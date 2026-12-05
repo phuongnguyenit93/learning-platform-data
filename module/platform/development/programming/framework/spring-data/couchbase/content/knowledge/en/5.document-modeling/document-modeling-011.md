@@ -1,162 +1,162 @@
-# Thiết kế kích thước tài liệu và tránh cấu trúc tăng không giới hạn trong Spring Data Couchbase
+# Document Size Design and Avoiding Unbounded Growth Structures in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giới hạn kích thước tối đa của Couchbase** với **ngân sách kích thước document** nên đặt ở tầng ứng dụng.
-2. Nhận diện các cấu trúc tăng không giới hạn như lịch sử giao dịch, `reviews`, `events`, `notifications`, danh sách người theo dõi và `Map` có key động.
-3. Chọn **nhúng hữu hạn**, **tham chiếu bằng document key**, **tách collection** hoặc **chia nhỏ theo phân đoạn (bucketed/chunked documents)** theo mẫu truy cập.
-4. Thiết kế entity Spring Data Couchbase, repository, `CouchbaseTemplate` và SQL++ để đọc nhanh dữ liệu cốt lõi, phân trang dữ liệu tăng trưởng.
-5. Hiểu giới hạn của **sub-document operations**, array index, CAS, TTL, transaction và reactive API đối với kích thước document và cạnh tranh ghi.
-6. Thiết lập chỉ số theo dõi, quy trình migration và kiểm thử tải để tránh phát hiện lỗi “document quá lớn” khi hệ thống đã vận hành.
+1. Distinguish **Couchbase's maximum document size limit** from the **document size budget** you should enforce at the application layer.
+2. Recognize unbounded growth structures such as transaction histories, `reviews`, `events`, `notifications`, follower lists, and `Map`s with dynamic keys.
+3. Choose between **bounded embedding**, **referencing by document key**, **splitting collections**, and **bucketed/chunked documents** based on access patterns.
+4. Design Spring Data Couchbase entities, repositories, `CouchbaseTemplate`, and SQL++ to read core data fast and paginate growing data.
+5. Understand the limits of **sub-document operations**, array indexes, CAS, TTL, transactions, and reactive APIs regarding document size and write contention.
+6. Establish monitoring metrics, migration workflows, and load tests to avoid discovering "document too large" errors in production.
 
-Bài thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**. Spring Data Couchbase ánh xạ Java object thành JSON trong bucket/scope/collection và cho phép truy cập qua repository, `CouchbaseTemplate`, Key-Value (KV) và SQL++. Khả năng nhúng object, list, set và map rất tiện, nhưng sự tiện lợi đó không đồng nghĩa với việc mọi dữ liệu liên quan nên được đưa mãi vào **một document**.
+This lesson belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module. Spring Data Couchbase maps Java objects to JSON in buckets/scopes/collections and enables access via repositories, `CouchbaseTemplate`, Key-Value (KV), and SQL++. Embedding objects, lists, sets, and maps is convenient, but that convenience does not mean all related data should be stuffed forever into **a single document**.
 
-## 1. Kích thước document: ngưỡng kỹ thuật không phải mục tiêu thiết kế
+## 1. Document Size: A Technical Ceiling Is Not a Design Target
 
-Theo tài liệu Couchbase Server hiện hành, **giá trị của một item (document JSON hoặc binary) có kích thước tối đa 20 MiB**, tương đương **20.971.520 byte**. Giới hạn này áp dụng cho giá trị document, không có nghĩa ứng dụng nên thường xuyên ghi document gần 20 MiB. Trong các cấu hình nén SDK/Server, giới hạn vẫn phải được thỏa mãn theo quy định đối với nội dung trước/sau nén; **nén không phải cách vượt giới hạn document**.
+According to current Couchbase Server documentation, **the value of a single item (JSON or binary document) has a maximum size of 20 MiB**, equivalent to **20,971,520 bytes**. This limit applies to the document value and does not mean applications should routinely write documents near 20 MiB. Even with SDK/Server compression enabled, limits must still be respected per rules for uncompressed/compressed payloads; **compression is not a way to bypass document limits**.
 
-Nguồn: [Couchbase Server — Items, Keys and Values](https://docs.couchbase.com/server/current/learn/data/data.html), [Java SDK — Compression](https://docs.couchbase.com/java-sdk/current/concept-docs/compression.html).
+Sources: [Couchbase Server — Items, Keys and Values](https://docs.couchbase.com/server/current/learn/data/data.html), [Java SDK — Compression](https://docs.couchbase.com/java-sdk/current/concept-docs/compression.html).
 
-Với ứng dụng thực tế, **ngân sách nội bộ** nên nhỏ hơn nhiều và được kiểm chứng bằng đo đạc. Ví dụ một API catalog có thể thử đặt mục tiêu p95 document dưới 64 KiB, cảnh báo khi vượt 256 KiB và rà soát thiết kế khi document vượt 1 MiB. **Đây là ví dụ SLO do nhóm tự chọn, không phải giới hạn mặc định hoặc khuyến cáo tuyệt đối của Couchbase.** Nội dung chứa dữ liệu hình ảnh/base64 hay payload chuyên biệt có thể cần ngân sách khác.
+For real applications, the **internal budget** should be much smaller and verified by measurement. For example, a catalog API might target p95 documents under 64 KiB, alert above 256 KiB, and trigger a design review above 1 MiB. **These are illustrative team-chosen SLOs, not Couchbase defaults or strict recommendations.** Payloads carrying image data/base64 or specialized payloads may require different budgets.
 
-### 1.1. Tại sao chưa đạt 20 MiB vẫn có thể quá lớn?
+### 1.1. Why Can a Document Still Be Too Large Below 20 MiB?
 
-| Tác động | Một document nhỏ, ổn định | Một document lớn và tiếp tục tăng |
+| Impact | Small, Stable Document | Large, Continuously Growing Document |
 | --- | --- | --- |
-| **KV get** | Truyền ít byte và ít đối tượng để decode | Đọc cả document dù màn hình chỉ cần vài field |
-| **KV replace/save** | Serialize và truyền payload vừa phải | Ghi lại body lớn khi chỉ đổi một thuộc tính |
-| **Java mapping** | Tạo số lượng object có kiểm soát | Dùng nhiều heap, CPU, GC khi dựng list/map lớn |
-| **Network** | Ít băng thông và độ trễ thấp hơn | Phụ thuộc băng thông, nén, timeout, kích thước frame |
-| **Replica/persistence** | Chi phí xử lý theo khối lượng vừa phải | Mutation lớn tăng áp lực sao chép và lưu trữ |
-| **Index** | Ít field/array entry cần duy trì | Array index có thể phát sinh nhiều index entries |
-| **CAS** | Cập nhật root ít xung đột nếu số writer thấp | Nhiều writer sửa các phần khác nhau vẫn đụng cùng root |
-| **Client/UI** | Pagination đơn giản khi dữ liệu ít | Chỉ để hiển thị 20 phần tử mà tải hàng nghìn phần tử |
+| **KV get** | Transfers fewer bytes and fewer objects to decode | Reads the entire document even if the screen needs only a few fields |
+| **KV replace/save** | Serializes and transfers moderate payloads | Rewrites a large body when changing a single attribute |
+| **Java mapping** | Allocates a controlled number of objects | Consumes heavy heap, CPU, and GC building huge lists/maps |
+| **Network** | Lower bandwidth and latency | Sensitive to bandwidth, compression, timeouts, and frame sizes |
+| **Replica/persistence** | Moderate replication/disk overhead | Large mutations strain replication and storage |
+| **Indexes** | Few fields/array entries to maintain | Array indexes can generate huge index entry fan-out |
+| **CAS** | Low root contention when writer count is low | Writers editing different sections still collide on the same root |
+| **Client/UI** | Simple pagination when data is small | Loads thousands of elements just to display 20 items |
 
-**Không nhầm kích thước JSON với số lượng phần tử**. Một mảng 100 object có thể lớn hơn mảng 10.000 số nguyên; cùng một số ký tự Java cũng không nhất thiết cùng số byte UTF-8. Các ký tự tiếng Việt, chuỗi dài và tên field lặp lại đều đóng góp vào kích thước sau serialize.
+**Do not confuse JSON byte size with element count.** An array of 100 objects can dwarf an array of 10,000 integers; the same Java character count does not equal the same UTF-8 byte count. Vietnamese diacritics, long strings, and repeated field names all add to serialized size.
 
-### 1.2. Document key, JSON body và index là các loại chi phí khác nhau
+### 1.2. Document Keys, JSON Bodies, and Indexes Are Different Costs
 
-- **Document key:** định danh một document trong collection; không phải một field JSON bắt buộc.
-- **JSON body:** phần value có giới hạn 20 MiB.
-- **CAS/expiry:** metadata của document, không tự tạo giới hạn riêng cho từng object con.
-- **Index entries:** cấu trúc phụ do Index Service quản lý, không được “trừ” khỏi 20 MiB body; tuy nhiên chúng làm tăng tổng lưu trữ và chi phí mutation.
+- **Document key:** identifies a document within a collection; not a mandatory JSON field.
+- **JSON body:** the value subject to the 20 MiB limit.
+- **CAS/expiry:** document metadata; does not establish separate limits per nested object.
+- **Index entries:** auxiliary structures managed by the Index Service, not "deducted" from the 20 MiB body; however, they increase total storage and mutation cost.
 
-Kích thước file JSON từ hệ thống xuất dữ liệu không phải luôn bằng payload thực tế do converter Spring Data gửi đi; cần đo trên biểu diễn JSON đã serialize hoặc đọc lại bằng SDK phù hợp.
+JSON file sizes from export tools do not always match the actual payload sent by Spring Data converters; measure on the serialized JSON representation or inspect via an appropriate SDK.
 
-## 2. Tại sao một cấu trúc tăng không giới hạn là lỗi thiết kế?
+## 2. Why Is an Unbounded Growth Structure a Design Bug?
 
-Một danh sách là **tăng không giới hạn** khi số phần tử không có giới hạn tin cậy dựa trên nghiệp vụ hoặc retention. Dù hôm nay mới có vài phần tử, hệ thống không biết đâu là kích thước lớn nhất sau một năm.
+A list has **unbounded growth** when element count lacks a reliable business or retention ceiling. Even with only a few items today, the system cannot bound its maximum size a year from now.
 
-Ví dụ một Product:
+Example `Product`:
 
 ~~~json
 {
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "reviews": [
-    {"reviewerId":"u100","rating":5,"comment":"Sản phẩm tốt"},
-    {"reviewerId":"u101","rating":4,"comment":"Giao nhanh"}
+    {"reviewerId":"u100","rating":5,"comment":"Great product"},
+    {"reviewerId":"u101","rating":4,"comment":"Fast delivery"}
   ]
 }
 ~~~
 
-Mỗi khi có đánh giá mới, code gọi `product.getReviews().add(...)` rồi `repository.save(product)`. Cách viết ban đầu đơn giản, nhưng review là dữ liệu **nhiều người cùng tạo**, tăng theo thời gian và thường cần phân trang, kiểm duyệt, xóa riêng.
+Each time a new review arrives, code calls `product.getReviews().add(...)` and `repository.save(product)`. This starts out simple, yet reviews are **multi-user generated data** that grow over time and typically need pagination, moderation, and individual deletion.
 
-Vấn đề không chỉ là document lớn lên: mọi writer cập nhật cùng Product sẽ cùng tranh chấp **một document key/CAS** và việc đọc thông tin giá hiện tại phải xử lý cả các review không cần thiết.
+The problem goes beyond document bloat: every writer updating the same `Product` contends on **one document key/CAS**, and reading current pricing must drag along unnecessary reviews.
 
 ~~~mermaid
 flowchart TB
-    P["Product"] --> R["reviews[] tiếp tục tăng"]
-    R --> S["Document body tăng"]
-    S --> N["Đọc/ghi truyền nhiều byte"]
-    S --> H["Mapping / heap / GC tăng"]
-    S --> I["Array index nhiều phần tử"]
-    R --> C["Nhiều writer cùng một CAS"]
-    N --> L["Latency tăng"]
+    P["Product"] --> R["reviews[] keeps growing"]
+    R --> S["Document body grows"]
+    S --> N["Reads/writes transfer more bytes"]
+    S --> H["Mapping / heap / GC increases"]
+    S --> I["Large array index entries"]
+    R --> C["Many writers share one CAS"]
+    N --> L["Latency increases"]
     H --> L
     I --> L
     C --> L
 ~~~
 
-### 2.1. Ước lượng tăng trưởng bằng số liệu, không bằng cảm giác
+### 2.1. Estimate Growth with Numbers, Not Intuition
 
-Một mô hình sơ bộ:
+A rough model:
 
 `documentBytes ≈ baseBytes + count × averageEntryBytes + JSONOverheadBytes`
 
-Giả sử:
+Suppose:
 
-- Root Product trung bình 2.000 byte.
-- Mỗi review sau serialize trung bình **500 byte**, gồm tên field, chuỗi và dấu phân cách.
-- Sau 10.000 review, riêng review chiếm khoảng 5.000.000 byte (~4,77 MiB), chưa tính metadata khác, nhiều review dài bất thường và index.
+- Root `Product` averages 2,000 bytes.
+- Each serialized review averages **500 bytes**, including field names, strings, and delimiters.
+- After 10,000 reviews, reviews alone take roughly 5,000,000 bytes (~4.77 MiB), before counting other metadata, unusually long reviews, and indexes.
 
-Đây là **phép ước lượng minh họa**. Kích thước thật phân phối không đều; cần đo **p50, p95, p99 và max** cho từng loại document. Ngay cả ở mức chưa tới giới hạn 20 MiB, một document vài MiB đã có thể không phù hợp với API chỉ cần tên và giá.
+This is an **illustrative estimate**. Real sizes distribute unevenly; measure **p50, p95, p99, and max** per document type. Even well below 20 MiB, a multi-MiB document is already unfit for an API that only needs name and price.
 
-### 2.2. Các trường hợp dễ tăng âm thầm
+### 2.2. Structures That Grow Silently
 
-| Cấu trúc nhúng | Vì sao tăng? | Hướng thiết kế nên đánh giá |
+| Embedded Structure | Why Does It Grow? | Design Direction to Evaluate |
 | --- | --- | --- |
-| `Product.reviews[]` | Mỗi lượt khách đánh giá | Review thành document độc lập, index theo `product_id` |
-| `Customer.orders[]` | Đơn hàng tích lũy suốt vòng đời | Order độc lập, field `customer_id`, query phân trang |
-| `User.notifications[]` | Hệ thống gửi thông báo liên tục | Notification riêng hoặc phân đoạn theo thời gian |
-| `Device.telemetry[]` | Mỗi giây thêm số đo | Event/chuỗi thời gian riêng, phân vùng và retention |
-| `Account.transactions[]` | Giao dịch không ngừng phát sinh | Transaction/ledger document riêng, không nhúng vào tài khoản |
-| `Product.stockMovements[]` | Nhập/xuất kho liên tục | Movement riêng; tổng tồn là state nhỏ được kiểm soát |
-| `Order.events[]` | Nhiều workflow/event phát sinh | Chỉ nhúng nếu workflow có số bước **thực sự hữu hạn** |
-| `Map<String,Object> properties` | Mọi tác nhân tạo key mới | Đặt whitelist, giới hạn số key, chuẩn hóa hoặc tách document |
-| `Cart.lines[]` | Người dùng thêm hàng | Có thể nhúng, **nhưng phải có giới hạn số dòng và payload** |
+| `Product.reviews[]` | Every customer review | Separate `Review` documents, indexed by `product_id` |
+| `Customer.orders[]` | Orders accumulate over lifetime | Separate `Order` documents, `customer_id` field, paginated queries |
+| `User.notifications[]` | System pushes notifications continuously | Separate `Notification` documents or time-bucketed partitions |
+| `Device.telemetry[]` | Measurements arrive every second | Separate event/time-series docs, partitioning, and retention |
+| `Account.transactions[]` | Transactions accrue endlessly | Separate transaction/ledger docs, never embedded in account |
+| `Product.stockMovements[]` | Continuous stock ins/outs | Separate movements; current stock is a small controlled state |
+| `Order.events[]` | Multiple workflow/events emitted | Embed only if workflow steps are **genuinely bounded** |
+| `Map<String,Object> properties` | Any actor adds new keys | Enforce allowlist, cap key count, normalize, or split docs |
+| `Cart.lines[]` | Users add items | Can embed, **provided line count and payload are capped** |
 
-Một mảng nhỏ hôm nay không chứng minh nó sẽ mãi nhỏ. Tiêu chí đúng là **đặc tính tăng trưởng theo miền nghiệp vụ**, không phải kích thước dữ liệu thử nghiệm.
+A small array in test data proves nothing about long-term size. The right criterion is **domain growth behavior**, not sample dataset size.
 
-## 3. Quyết định nhúng hay tách document theo workload
+## 3. Deciding Embed vs. Split Documents by Workload
 
-Nhúng vẫn là lựa chọn tốt khi phần dữ liệu:
+Embedding remains a good choice when the child data:
 
-1. Được **đọc cùng root** trong phần lớn request.
-2. Có **vòng đời gắn với root**, không cần quyền sửa/xóa riêng.
-3. Có **giới hạn cardinality** đáng tin cậy và giới hạn byte.
-4. Có invariant phải cập nhật cùng root, phù hợp một mutation/CAS.
+1. Is **read with the root** in most requests.
+2. Shares a **lifecycle bound to the root**, needing no separate edit/delete permissions.
+3. Has a reliable **cardinality bound** and byte bound.
+4. Has invariants that must update atomically with the root under one mutation/CAS.
 
-Ngược lại, tách document khi phần dữ liệu có thể tăng dài hạn, được phân trang, có TTL khác, nhiều writer độc lập hoặc được truy cập riêng.
+Conversely, split documents when data can grow long-term, requires pagination, has a distinct TTL, faces many independent writers, or is accessed separately.
 
-| Tiêu chí | Nhúng hữu hạn | Reference/document riêng |
+| Criterion | Bounded Embedding | Reference / Separate Document |
 | --- | --- | --- |
-| Đọc chi tiết root | Một KV get lấy đủ | Có thể cần thêm KV hoặc SQL++ |
-| Phân trang con | Thường không cần, mảng nhỏ | Tự nhiên và hiệu quả hơn |
-| Sửa nhiều phần con độc lập | Tranh chấp root CAS | Các document độc lập giảm tranh chấp |
-| Dung lượng tối đa | Phụ thuộc mảng lồng | Root ít tăng, mỗi child có kích thước riêng |
-| TTL riêng cho child | Không có TTL riêng trong body | Mỗi document có thể có expiry riêng |
-| Index theo con | Có thể cần array index | Field/index đơn giản trên child |
-| Số lần đọc | Ít hơn khi luôn cần tất cả con | Nhiều hơn nếu phải tải nhiều child |
-| Consistency | Một mutation root nguyên tử | Cần xử lý consistency giữa nhiều document |
+| Reading root details | One KV get suffices | May require extra KV gets or SQL++ |
+| Paginating children | Usually unnecessary; small array | Natural and far more efficient |
+| Independent child edits | Contends on root CAS | Independent documents reduce contention |
+| Max size | Depends on nested array | Root stays small; each child sized separately |
+| Per-child TTL | No per-element TTL in JSON body | Each document can carry its own expiry |
+| Indexing children | May need array indexes | Simple field/index on child documents |
+| Read count | Fewer when all children are always needed | More if loading many children |
+| Consistency | Single atomic root mutation | Requires cross-document consistency handling |
 
-**Bài toán không phải “nhúng hay tham chiếu tuyệt đối”**. Một Product thường hợp lý với **thông tin tóm tắt nhúng** + **khóa của vài review nổi bật** + **toàn bộ Review độc lập**.
+**The question is never "pure embed vs. pure reference."** A `Product` often pairs cleanly with **embedded summary info** + **a few highlighted review keys** + **independent `Review` documents**.
 
-## 4. Mô hình đề xuất: Product nhỏ, Review độc lập và read summary
+## 4. Recommended Model: Small Product, Independent Reviews, and Read Summary
 
-### 4.1. Phân tách data model
+### 4.1. Separating the Data Model
 
-Thiết kế ba lớp thông tin:
+Design three layers of information:
 
-- **Product root** trong `shop.catalog.products`: tên, giá, trạng thái bán, một vài URL ảnh, tối đa 5 khóa review nổi bật và dữ liệu tổng hợp nhỏ.
-- **Review** trong `shop.engagement.reviews`: mỗi đánh giá có key, `product_id`, người viết, điểm đánh giá, nội dung, thời gian và trạng thái kiểm duyệt.
-- **ReviewSummary** nhúng trong Product: `count`, `average_rating` hoặc giá trị tổng hợp phù hợp, có chính sách cập nhật lại khi Review thay đổi.
+- **Product root** in `shop.catalog.products`: name, price, active flag, a few image URLs, at most 5 highlighted review keys, and small aggregate summary data.
+- **Review** in `shop.engagement.reviews`: each review has its own key, `product_id`, author, rating, body, timestamp, and moderation status.
+- **ReviewSummary** embedded in `Product`: `count`, `average_rating`, or suitable aggregates, with an explicit refresh policy when Reviews change.
 
 ~~~mermaid
 flowchart LR
-    A["Product document<br/>nhỏ, đọc KV"] --> B["review_summary"]
-    A --> C["highlight_review_ids<br/>tối đa 5"]
+    A["Product document<br/>small, KV read"] --> B["review_summary"]
+    A --> C["highlight_review_ids<br/>max 5"]
     C -.->|"reference"| D["Review documents"]
-    E["Reviews theo product_id<br/>SQL++ + index"] --> D
+    E["Reviews by product_id<br/>SQL++ + index"] --> D
 ~~~
 
-JSON Product minh họa:
+Illustrative `Product` JSON:
 
 ~~~json
 {
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "active": true,
   "highlight_review_ids": [
@@ -177,29 +177,29 @@ Review `review::a120`:
   "product_id": "product::coffee250",
   "reviewer_id": "customer::u100",
   "rating": 5,
-  "body": "Đóng gói cẩn thận, hương thơm rõ",
+  "body": "Carefully packed, rich aroma",
   "status": "PUBLISHED",
   "created_at": "2026-11-25T08:00:00Z"
 }
 ~~~
 
-`review_summary.count` là **số lượng Review được tổng hợp**, không phải số phần tử trong mảng JSON. Khi nhiều Review được thêm, **Product không phải phình theo số Review**.
+`review_summary.count` is the **aggregated Review count**, not the length of a JSON array. As Reviews accumulate, **Product does not bloat with review volume**.
 
-### 4.2. Mối quan hệ với tính nhất quán
+### 4.2. Relationship to Consistency
 
-Nếu Review được lưu trước rồi Product summary cập nhật sau:
+If a `Review` is saved first and the `Product` summary updates afterward:
 
-- Có một khoảng thời gian `count` chưa phản ánh Review mới.
-- Một lỗi cập nhật summary có thể làm số đếm chênh lệch.
-- Hai writer sửa summary đồng thời có thể xung đột CAS hoặc ghi đè số đếm.
+- There is a window where `count` does not yet reflect the new `Review`.
+- A failed summary update can leave the count skewed.
+- Two writers updating the summary concurrently can collide on CAS or overwrite counts.
 
-Vì vậy phải định nghĩa **nguồn sự thật** (Review documents), mức chấp nhận độ trễ của summary, cách retry/idempotency, và công việc **rebuild summary** nếu lệch. Chỉ dùng transaction đa document khi bất biến nghiệp vụ thực sự đòi hỏi đồng bộ nguyên tử.
+Therefore, define the **source of truth** (`Review` documents), acceptable summary lag, retry/idempotency rules, and a **summary rebuild job** for drift recovery. Use multi-document transactions only when business invariants truly require atomic synchronization.
 
-Không giữ hàng nghìn khóa Review trong `highlight_review_ids`; nếu cần mọi ID, chính Review collection + index đã là công cụ truy cập phù hợp.
+Never keep thousands of Review keys in `highlight_review_ids`; when all IDs are needed, the `Review` collection plus indexes is already the proper access tool.
 
-## 5. Entity Spring Data Couchbase: giới hạn tại aggregate root
+## 5. Spring Data Couchbase Entities: Bounding at the Aggregate Root
 
-Ví dụ Java 17+, tên package và collection minh họa.
+Java 17+ examples; package and collection names are illustrative.
 
 ### 5.1. Product.java
 
@@ -244,7 +244,7 @@ public class Product {
         if (id == null || id.isBlank()
                 || displayName == null || displayName.isBlank()
                 || priceVnd < 0) {
-            throw new IllegalArgumentException("Product không hợp lệ");
+            throw new IllegalArgumentException("Invalid Product");
         }
         this.id = id;
         this.displayName = displayName;
@@ -253,13 +253,13 @@ public class Product {
 
     public void highlightReview(String reviewId) {
         if (reviewId == null || reviewId.isBlank()) {
-            throw new IllegalArgumentException("Review ID không hợp lệ");
+            throw new IllegalArgumentException("Invalid Review ID");
         }
         if (highlightReviewIds.contains(reviewId)) {
-            return; // idempotent nếu ID đã có.
+            return; // idempotent if ID already exists.
         }
         if (highlightReviewIds.size() >= MAX_HIGHLIGHTED_REVIEWS) {
-            throw new IllegalStateException("Đạt giới hạn review nổi bật");
+            throw new IllegalStateException("Highlighted review limit reached");
         }
         highlightReviewIds.add(reviewId);
     }
@@ -273,9 +273,9 @@ public class Product {
 }
 ~~~
 
-Cấu trúc này **không có `List<Review> reviews`**. Nó cố tình chỉ giữ tối đa 5 khóa, làm trường nhúng có cardinality hữu hạn. Các ràng buộc trong phương thức miền phục vụ **đường ghi của ứng dụng**; dữ liệu do SDK/SQL++ khác ghi vẫn cần được kiểm tra khi đọc hoặc qua quy trình validation riêng.
+This structure **has no `List<Review> reviews`**. It intentionally holds at most 5 keys, keeping the embedded field bounded in cardinality. Domain-method checks protect the **application write path**; data written by other SDKs/SQL++ still requires validation on reads or via separate validation jobs.
 
-`@Version` dùng CAS của root để ngăn ghi đè khi hai request cùng thay đổi danh sách nổi bật. Một lần `save(product)` là mutation document Product, không tạo transaction với document Review tương ứng.
+`@Version` uses the root's CAS to prevent overwrites when two requests edit highlighted reviews concurrently. A `save(product)` call mutates only the `Product` document and forms no transaction with the referenced `Review` documents.
 
 ### 5.2. ProductReview.java
 
@@ -324,7 +324,7 @@ public class ProductReview {
                 rating < 1 || rating > 5 ||
                 body == null || body.length() > 2000 ||
                 createdAt == null) {
-            throw new IllegalArgumentException("Review không hợp lệ");
+            throw new IllegalArgumentException("Invalid review");
         }
         this.id = id;
         this.productId = productId;
@@ -342,9 +342,9 @@ public class ProductReview {
 }
 ~~~
 
-Giới hạn 2.000 ký tự là **quy tắc minh họa**, không phải giới hạn của Couchbase. Nếu cần kiểm soát kích thước **theo byte**, hãy tính UTF-8 sau serialize hoặc áp ngân sách byte riêng, vì `String.length()` đo đơn vị UTF-16 chứ không phải số byte JSON.
+The 2,000-character limit is an **illustrative rule**, not a Couchbase limit. To enforce **byte-level** limits, measure UTF-8 bytes after serialization or apply a dedicated byte budget, since `String.length()` counts UTF-16 code units rather than JSON bytes.
 
-### 5.3. Repository và service
+### 5.3. Repositories and Service
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -358,7 +358,7 @@ public interface ProductReviewRepository
 }
 ~~~
 
-Ví dụ tạo Review với key phát sinh ở service:
+Example creating a `Review` with a service-generated key:
 
 ~~~java
 import java.time.Instant;
@@ -378,18 +378,18 @@ public ProductReview createReview(
 }
 ~~~
 
-**Lưu ý:** `save` ở ví dụ chỉ diễn tả ghi entity; với event/review phải có ngữ nghĩa chống tạo trùng, kiểm tra quyền người viết, chống spam và idempotency. Nếu một request HTTP được retry, sinh UUID mới mỗi lần sẽ có thể tạo hai Review giống nhau. Thiết kế key theo yêu cầu duy nhất hoặc idempotency token phù hợp.
+**Note:** `save` in the example only shows persisting an entity; for events/reviews, enforce duplicate-creation prevention, author authorization, anti-spam, and idempotency. If an HTTP request retries, generating a fresh `UUID` each time creates duplicate reviews. Design keys around uniqueness rules or an idempotency token.
 
-Nếu cần chắc chắn Product tồn tại, đọc Product theo ID trước khi tạo Review; nhưng kiểm tra và ghi là hai bước khác nhau, không tự tạo foreign key. Nếu nghiệp vụ yêu cầu nhất quán mạnh giữa nhiều document, chọn transaction/workflow phù hợp.
+If you must confirm `Product` exists, read `Product` by ID before creating the `Review`; however, checking and writing are two separate steps and do not act as a foreign key. If business rules demand strong cross-document consistency, choose an appropriate transaction or workflow.
 
-## 6. Truy vấn Review theo Product thay vì nhúng vào Product
+## 6. Querying Reviews by Product Instead of Embedding in Product
 
-Khi biết `productId`, trang chi tiết Product có thể:
+Given `productId`, the Product detail page can:
 
-1. Đọc Product bằng `findById(productId)`: thường là **KV**, không cần secondary index.
-2. Đọc một trang Review từ collection `shop.engagement.reviews`, lọc theo `product_id`.
-3. Lấy Review nổi bật theo một số ID đã biết nếu giao diện cần.
-4. Render hai luồng dữ liệu riêng; không phải trả cả danh sách review từ Product JSON.
+1. Read `Product` via `findById(productId)`: normally **KV**, requiring no secondary index.
+2. Fetch one page of `Review`s from `shop.engagement.reviews`, filtered by `product_id`.
+3. Fetch highlighted `Review`s by known IDs if the UI needs them.
+4. Render both streams independently without dragging the full review list inside Product JSON.
 
 SQL++:
 
@@ -404,7 +404,7 @@ ORDER BY r.created_at DESC, META(r).id DESC
 LIMIT 20;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_reviews_product_time
@@ -415,9 +415,9 @@ ON `shop`.`engagement`.`reviews`(
 );
 ~~~
 
-`META(r).id` dùng làm **tie-breaker** khi nhiều Review có cùng timestamp; điều này giúp thứ tự nhất quán khi phân trang. Không coi index trên là công thức tối ưu trong mọi môi trường: hãy dùng `EXPLAIN`, kiểm tra planner và workload, quyền truy cập, kích thước và chi phí index. Nếu query phải lọc `status="PUBLISHED"`, cân nhắc đưa điều kiện này vào thiết kế index phù hợp.
+`META(r).id` acts as a **tie-breaker** when multiple reviews share a timestamp; this keeps pagination order deterministic. Do not assume this index is optimal in every environment: inspect `EXPLAIN`, verify planner choices, workload, permissions, index size, and overhead. If queries also filter `status="PUBLISHED"`, factor that predicate into index design.
 
-### 6.1. Pagination: OFFSET dễ tốn chi phí với trang sâu
+### 6.1. Pagination: `OFFSET` Gets Expensive on Deep Pages
 
 ~~~sql
 SELECT META(r).id AS reviewKey, r.created_at
@@ -427,7 +427,7 @@ ORDER BY r.created_at DESC, META(r).id DESC
 LIMIT 20 OFFSET 10000;
 ~~~
 
-Truy vấn trang sâu với `OFFSET` có thể yêu cầu xử lý nhiều hàng trước khi bỏ 10.000 hàng. Khi dữ liệu lớn, chọn **keyset/cursor pagination** dựa trên khóa sắp xếp ổn định:
+Deep `OFFSET` pagination can force scanning and discarding 10,000 rows before returning 20. At scale, prefer **keyset/cursor pagination** using stable sort keys:
 
 ~~~sql
 SELECT META(r).id AS reviewKey,
@@ -445,55 +445,55 @@ ORDER BY r.created_at DESC, META(r).id DESC
 LIMIT 20;
 ~~~
 
-Đối với **trang đầu**, bỏ điều kiện cursor. Đối với trang sau, lưu timestamp và key của mục cuối đã trả. Cách này giảm tác động của OFFSET sâu, nhưng khi Review mới được thêm/xóa giữa các trang vẫn cần hợp đồng pagination rõ ràng. Phân trang không thay thế yêu cầu phân quyền và giới hạn `LIMIT` do server định nghĩa.
+For the **first page**, omit the cursor predicate. For subsequent pages, pass the timestamp and key of the last returned item. This avoids deep `OFFSET` overhead, though concurrent additions/deletions across pages still require a clear pagination contract. Pagination does not replace authorization checks or server-enforced `LIMIT` caps.
 
-### 6.2. SQL++ và consistency
+### 6.2. SQL++ and Consistency
 
-SQL++ thường sử dụng index để lọc/sắp xếp. Sau khi tạo Review mới, một query theo `product_id` có thể chưa thấy Review ngay nếu index chưa cập nhật và bạn dùng mức scan consistency mặc định. Nếu cần read-your-own-write, cân nhắc lấy theo document key vừa tạo hoặc cấu hình query consistency phù hợp; đo tác động latency.
+SQL++ typically relies on indexes for filtering/sorting. Right after creating a new `Review`, a query on `product_id` may not reflect it immediately if the index has not caught up and default scan consistency is used. If read-your-own-writes is required, fetch the newly created document key directly or configure appropriate query scan consistency, and measure the latency impact.
 
-**Không đặt toàn bộ Review trở lại Product chỉ để che độ trễ query.** Thay vào đó xác định UX, consistency và mục tiêu cập nhật chỉ mục.
+**Never cram all Reviews back into Product merely to mask query lag.** Instead, align UX, consistency settings, and index update targets.
 
-## 7. Một số dữ liệu vẫn nên nhúng, nhưng phải có giới hạn
+## 7. Some Data Should Still Be Embedded, Provided Bounds Are Enforced
 
-Nhúng không phải anti-pattern. Ví dụ:
+Embedding is not an anti-pattern. Examples:
 
-- `Order.lines` khi nghiệp vụ giới hạn tối đa 50 dòng và mọi dòng được chốt cùng Order.
-- `Product.imageUrls` với tối đa 8 URL, không nhúng ảnh nhị phân/base64 vào JSON.
-- `Catalog.tags` với tối đa 20 tag đã chuẩn hóa.
-- `Cart.lines` với số dòng và TTL có trần rõ ràng.
-- `ShippingAddress` là một value object kích thước nhỏ, đọc cùng đơn hàng.
+- `Order.lines` when business rules cap at 50 lines and all lines finalize with the `Order`.
+- `Product.imageUrls` with at most 8 URLs, never embedding binary/base64 images in JSON.
+- `Catalog.tags` with at most 20 normalized tags.
+- `Cart.lines` with an explicit cap on lines and TTL.
+- `ShippingAddress` as a small value object read alongside the order.
 
-Nhưng giới hạn phải được thực hiện **đúng điểm ghi dữ liệu**, không chỉ ghi trong tài liệu thiết kế.
+However, bounds must be enforced **at the write boundary**, not merely documented on paper.
 
-### 7.1. Giới hạn số phần tử và tổng số byte
+### 7.1. Bounding Both Element Count and Total Bytes
 
-Ví dụ chính sách domain:
+Example domain guard:
 
 ~~~java
 public void addImageUrl(String url) {
     if (url == null || url.isBlank() || url.length() > 300) {
-        throw new IllegalArgumentException("URL không hợp lệ");
+        throw new IllegalArgumentException("Invalid URL");
     }
     if (imageUrls.size() >= 8) {
-        throw new IllegalStateException("Tối đa 8 ảnh");
+        throw new IllegalStateException("Maximum 8 images");
     }
     imageUrls.add(url);
 }
 ~~~
 
-Đây là kiểm tra cơ bản nhưng chưa đủ nếu object khác chứa chuỗi rất dài. Một API có thể đặt **giới hạn body byte** trước khi ghi, sau khi tính cả field names và các object lồng nhau. Vì JSON encoding, escape và `_class` do mapper thêm có thể làm tăng byte, dự toán phải có khoảng dự phòng.
+This is a basic check, yet insufficient if other fields hold huge strings. APIs can enforce a **body byte budget** prior to writing after accounting for field names and nested objects. Because JSON encoding, escaping, and mapper-added `_class` increase byte count, leave headroom in your budget.
 
-Không ghi logic `if (jsonBytes < 20 * 1024 * 1024)` rồi coi hệ thống đã an toàn. Thường cần ngưỡng ứng dụng nhỏ hơn nhiều, cảnh báo sớm và hành vi từ chối có thông báo rõ (HTTP 413 hoặc lỗi validation phù hợp với contract).
+Never write `if (jsonBytes < 20 * 1024 * 1024)` and declare the system safe. Use a much smaller application threshold, alert early, and reject oversized payloads cleanly (HTTP 413 or validation errors per contract).
 
-### 7.2. Giới hạn trên phải độc lập với số người dùng
+### 7.2. Upper Bounds Must Be Independent of User Count
 
-Một Product có tối đa 8 ảnh **bất kể số khách** là bounded. Một Product có “tối đa một Review mỗi người dùng” vẫn **unbounded** khi lượng người dùng không có trần. Một User chứa “tối đa một notification mỗi ngày” vẫn tăng tuyến tính theo thời gian nếu không có retention.
+A `Product` having at most 8 images **regardless of user count** is bounded. A `Product` having "at most one review per user" is still **unbounded** when user count has no ceiling. A `User` storing "at most one notification per day" still grows linearly over time without retention pruning.
 
-**Đừng đánh đồng “mỗi người dùng một phần tử” với “mảng có kích thước tối đa hữu hạn ở cấp document”.**
+**Never equate "one item per user" with "a bounded document-level array."**
 
-## 8. Sub-document operations: giảm payload, không biến mảng vô hạn thành an toàn
+## 8. Sub-Document Operations: Smaller Payloads, Not Safe Unbounded Arrays
 
-Couchbase Java SDK hỗ trợ `lookupIn` và `mutateIn` để đọc/ghi **một phần document** mà không phải gửi toàn bộ body qua mạng. Ví dụ:
+The Couchbase Java SDK supports `lookupIn` and `mutateIn` to read/write **parts of a document** without transferring the entire body over the network. Example:
 
 ~~~java
 import java.util.List;
@@ -509,35 +509,35 @@ products.mutateIn(
 );
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Request có thể mang chỉ các thay đổi tại đường dẫn cụ thể.
-- Nhiều mutation sub-document trong **một** `mutateIn` trên cùng document có tính nguyên tử chung; nếu một thành phần thất bại, document không bị áp các thay đổi còn lại.
-- Với các thao tác mảng như `arrayAppend`, server có thể xử lý đồng thời mà không cần vòng đọc–ghi toàn bộ document và tránh kiểu mất update do ghi đè snapshot cũ.
+- Requests carry only targeted path mutations.
+- Multiple sub-document specs in **one** `mutateIn` on the same document are atomic together; if one fails, none apply.
+- For array ops like `arrayAppend`, the server applies mutations without a full-document read–modify–write loop, avoiding stale-snapshot overwrites.
 
-Nhưng **không giải quyết** các vấn đề:
+Yet sub-document operations **do not solve**:
 
-1. **Giới hạn 20 MiB vẫn áp dụng cho document sau mutation.**
-2. `arrayAppend` không tự giới hạn 5 phần tử, 10.000 phần tử hay số byte; nếu thao tác nhiều lần, mảng vẫn tăng.
-3. `arrayAppend` không thay thế invariant phức tạp của aggregate. Để giới hạn cứng hoặc duy nhất, cần thiết kế điều kiện/transaction/CAS hoặc mô hình lưu khác.
-4. Các update sub-document vẫn làm **CAS document thay đổi**; entity Spring Data đã load trước đó có thể bị stale khi `save`.
-5. Nếu root vẫn rất lớn, truy vấn toàn bộ/serialize toàn bộ/root hot key vẫn là vấn đề, dù một mutation tiết kiệm network.
+1. **The 20 MiB limit still applies to the resulting document.**
+2. `arrayAppend` does not enforce a 5-item, 10,000-item, or byte cap; repeated calls keep growing the array.
+3. `arrayAppend` does not replace complex aggregate invariants. Enforcing strict caps or uniqueness requires conditional checks/transactions/CAS or another storage model.
+4. Sub-document updates still **advance the document's CAS**; any previously loaded Spring Data entity becomes stale on `save`.
+5. If the root stays huge, full-document reads, full serialization, and root hot-key pressure persist despite smaller mutation payloads.
 
-**Trong ví dụ này, phương thức `highlightReview` trên entity có giới hạn 5 ID, nhưng `mutateIn(arrayAppend)` gọi trực tiếp sẽ vượt qua kiểm tra của entity.** Vì vậy không nên phối hợp hai đường ghi mà không có cơ chế cưỡng chế chung. Dùng sub-document cho thuộc tính giới hạn chỉ khi có kiểm soát đồng thời và bảo đảm giới hạn ở phía lưu trữ/ứng dụng.
+**In this example, `highlightReview` on the entity enforces a 5-ID cap, whereas calling `mutateIn(arrayAppend)` directly bypasses the entity check.** Never mix two write paths without shared enforcement. Use sub-document mutations on bounded properties only with concurrency controls and storage/app-level cap enforcement.
 
-Tham khảo: [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html).
+Reference: [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html).
 
-### 8.1. Khi nào dùng sub-document hợp lý?
+### 8.1. When Do Sub-Document Operations Make Sense?
 
-- Cập nhật một cờ `active`, bộ đếm, hoặc một nhánh JSON nhỏ trên document có cấu trúc **hữu hạn**.
-- Cập nhật nhiều field lồng nhau trong một mutation nguyên tử mà không truyền body đầy đủ.
-- Kiểm soát CAS hoặc sự cạnh tranh ghi bằng thao tác phù hợp với nghiệp vụ.
+- Updating an `active` flag, counter, or small JSON branch on a **bounded** document.
+- Mutating multiple nested fields atomically without transmitting the full body.
+- Controlling CAS or write contention with domain-appropriate specs.
 
-Khi cần ghi một nhật ký gồm hàng triệu phần tử, **sub-document không phải giải pháp chính**. Tách các event thành document riêng thường dễ vận hành hơn.
+For recording logs of millions of items, **sub-document operations are not the primary solution**. Splitting events into separate documents is far easier to operate.
 
-## 9. CAS và hot document khi nhiều writer cùng tăng một mảng
+## 9. CAS and Hot Documents When Many Writers Append to One Array
 
-Giả sử 100 request thêm Review vào `product::coffee250`:
+Suppose 100 requests append a Review to `product::coffee250`:
 
 ~~~text
 Request A --- load Product CAS=10 --- append --- save CAS=10
@@ -546,24 +546,24 @@ Request C --- load Product CAS=10 --- append --- save CAS=10
 ...
 ~~~
 
-Khi `@Version` được cấu hình đúng, chỉ một số cập nhật phù hợp phiên bản mới có thể thành công; các writer còn lại phải xử lý `OptimisticLockingFailureException` và đọc lại. Nếu không có kiểm tra CAS và các writer ghi nguyên document từ snapshot cũ, những Review mới có thể **bị ghi đè**.
+With `@Version` configured properly, only one concurrent update against a given version succeeds; others receive `OptimisticLockingFailureException` and must re-read. Without CAS checks, writers saving stale snapshots **overwrite** new reviews.
 
-Chuyển Review thành document riêng giúp phân tán thao tác ghi theo key Review khác nhau; tuy nhiên vẫn có thể có **điểm nóng** nếu mọi Review đều buộc cập nhật một counter/tổng hợp trong Product ngay lập tức.
+Moving Reviews into separate documents spreads writes across distinct Review keys; however, a **hot spot** can still form if every Review immediately updates a counter/aggregate inside `Product`.
 
-Cách giảm hot spot:
+Ways to reduce hot spots:
 
-- Viết Review độc lập với key được tạo có kiểm soát.
-- Tính tổng hợp từ luồng event hoặc xử lý bất đồng bộ với idempotency.
-- Nếu cần truy cập số liệu cập nhật thường xuyên, cân nhắc cơ chế counter hoặc phân đoạn theo key, đo độ chính xác/độ trễ.
-- Nếu invariant yêu cầu chính xác mạnh, lựa chọn transaction/thiết kế aggregate phải phù hợp; không chấp nhận stale summary một cách im lặng.
+- Write Reviews independently with controlled key generation.
+- Compute aggregates from event streams or asynchronous workers with idempotency.
+- If frequently updated metrics must be read, consider sharded counters or dedicated update mechanisms, measuring accuracy vs. latency.
+- If invariants demand strict accuracy, use appropriate transactions or aggregate boundaries rather than silently accepting stale summaries.
 
-**CAS giúp ngăn mất cập nhật, nhưng không khiến cấu trúc tăng vô hạn trở nên hiệu quả.**
+**CAS prevents lost updates, not the inefficiency of unbounded structures.**
 
-## 10. Chia nhỏ thành document theo phân đoạn khi cần đọc theo nhóm
+## 10. Bucketed/Chunked Documents When Group Reads Are Required
 
-Đôi khi workload cần **một nhóm event gần nhau** mỗi lần đọc và có thể chấp nhận lưu nhiều event vào một document nhỏ, hữu hạn. Khi ấy có thể dùng **bucketed/chunked documents**.
+Sometimes workloads read **a batch of nearby events** together and benefit from grouping multiple events into small, bounded documents—known as **bucketed/chunked documents**.
 
-Ví dụ telemetry của thiết bị:
+Example device telemetry keys:
 
 ~~~text
 telemetry::device42::2026-11-25T08:00::part-000
@@ -571,7 +571,7 @@ telemetry::device42::2026-11-25T08:00::part-001
 telemetry::device42::2026-11-25T08:01::part-000
 ~~~
 
-Body một chunk:
+Body of one chunk:
 
 ~~~json
 {
@@ -586,27 +586,27 @@ Body một chunk:
 }
 ~~~
 
-Mỗi chunk phải có giới hạn **thời gian, số mẫu hoặc byte**; ví dụ tối đa 500 mẫu **và** 256 KiB body, tùy workload. Khi chunk đạt giới hạn, writer chuyển sang chunk tiếp theo thay vì tiếp tục append.
+Every chunk must enforce **time, sample-count, or byte bounds**—for example, at most 500 samples **and** 256 KiB body, tuned to workload. Once a chunk reaches its limit, writers roll over to the next chunk rather than appending further.
 
-### 10.1. Đổi lại những khó khăn nào?
+### 10.1. What Complexity Does This Trade Off?
 
-- Cần chọn `part` hoặc khóa chunk mới khi cạnh tranh ghi; nhiều writer có thể cùng nghĩ `part-000` đã đầy rồi tạo `part-001`.
-- Cần bảo vệ idempotency để một mẫu không bị ghi hai lần sau retry.
-- Cần index/truy vấn theo `device_id` và `window_start` hoặc cơ chế tra cứu chunk theo key, tùy lịch sử truy cập.
-- TTL của chunk là **TTL toàn document**; dữ liệu trong chunk phải có cùng chính sách retention.
-- Một hot chunk có thể vẫn trở thành hot key. Khi throughput quá cao, mô hình **một event một document** hoặc hệ thống event/time-series chuyên dụng có thể phù hợp hơn.
+- Selecting `part` or creating new chunk keys under write contention; concurrent writers may both see `part-000` full and create `part-001`.
+- Protecting idempotency so retries do not duplicate samples.
+- Indexing/querying by `device_id` and `window_start` or deriving chunk keys predictably for access history.
+- Chunk TTL is **document-wide TTL**; all samples in a chunk must share the same retention policy.
+- An active chunk can still become a hot key. Under extreme throughput, **one document per event** or a dedicated event/time-series store may fit better.
 
-Chunking không có nghĩa kích thước được quản lý tự động. Tài liệu thiết kế phải quy định **điều kiện đóng chunk**, quyền tạo chunk mới và cách truy xuất đủ các chunk theo thứ tự.
+Chunking does not manage size automatically. Design specs must define **chunk-closing conditions**, chunk creation coordination, and ordered retrieval across chunks.
 
-## 11. TTL và retention: giới hạn tăng trưởng theo thời gian
+## 11. TTL and Retention: Bounding Growth Over Time
 
-Đặt TTL ở cấp document có thể giúp xóa dữ liệu tạm, nhưng không giải quyết một mảng lịch sử nằm **bên trong document lâu dài**.
+Document-level TTL cleans up temporary documents, yet cannot prune a historical array living **inside a long-lived document**.
 
-Ví dụ:
+Examples:
 
-- **Cart:** toàn giỏ có thể hết hạn sau một giờ; các dòng Cart có cùng vòng đời.
-- **Notification:** từng thông báo có retention 30 ngày; nếu tất cả thông báo nằm trong User document không hết hạn, TTL của User không thể xóa từng thông báo.
-- **Telemetry:** mỗi event/chunk có retention theo ngày; chia document riêng để áp expiry phù hợp.
+- **Cart:** the whole cart can expire after one hour; cart lines share that lifecycle.
+- **Notification:** each notification has 30-day retention; if all notifications live inside a non-expiring `User` document, User TTL cannot prune individual notifications.
+- **Telemetry:** each event/chunk has day-based retention; split documents to apply matching expiry.
 
 ~~~java
 @Document(expiry = 3600)
@@ -620,40 +620,40 @@ public class Cart {
 }
 ~~~
 
-`@Document(expiry = 3600)` là ví dụ TTL **ở document Cart** theo semantics/configuration của Spring Data Couchbase. Không có nghĩa mỗi `CartLine` hết hạn riêng; cập nhật document có thể liên hệ với chính sách expiry khác nhau tùy đường ghi và phiên bản SDK/Server, nên cần kiểm thử rõ.
+`@Document(expiry = 3600)` illustrates TTL **on the Cart document** per Spring Data Couchbase semantics/configuration. It does not expire individual `CartLine`s separately; document updates may interact with expiry policies differently depending on write path and SDK/Server version, so test thoroughly.
 
-### 11.1. TTL khác logic nghiệp vụ hết hạn
+### 11.1. TTL Differs from Business Expiration Logic
 
-Nếu một coupon trong Cart chỉ có hiệu lực tới 10:00 còn Cart sống tới 11:00, bạn phải:
+If a coupon in a `Cart` expires at 10:00 while the `Cart` lives until 11:00, you must either:
 
-- Lưu thời gian hiệu lực trong dữ liệu và kiểm tra khi tính giá; hoặc
-- Lưu thông tin coupon ở document có lifecycle độc lập với expiry phù hợp.
+- Store validity timestamps in data and check them during pricing; or
+- Store coupon data in an independent document with its own lifecycle and expiry.
 
-TTL làm document hết hạn ở tầng lưu trữ, **không thay cho kiểm tra điều kiện nghiệp vụ** vào thời điểm thanh toán.
+TTL removes documents at the storage layer; it **never replaces business validation** at checkout time.
 
-### 11.2. Archive trước khi xóa
+### 11.2. Archive Before Deletion
 
-Đối với dữ liệu phải lưu giữ vì audit hoặc tuân thủ, xóa theo TTL chưa chắc được phép. Có thể cần:
+For records retained for audit or compliance, TTL auto-deletion may be forbidden. You may need to:
 
-1. Chuyển dữ liệu sang nơi lưu dài hạn được phê duyệt;
-2. Đối chiếu đầy đủ, bảo toàn key/timestamp/metadata cần thiết;
-3. Chỉ sau đó xóa khỏi collection phục vụ online hoặc đặt expiry.
+1. Export data to an approved long-term archive;
+2. Reconcile completely, preserving required keys, timestamps, and metadata;
+3. Only then delete from the online collection or set expiry.
 
-Không đẩy dữ liệu sang archive bằng một công việc không có kiểm tra/đối chiếu rồi giả định dữ liệu đã an toàn.
+Never fire-and-forget an unverified archive job and assume data is safe to expire.
 
-## 12. Kích thước JSON và giới hạn tài nguyên trong Java
+## 12. JSON Size and Resource Limits in Java
 
-### 12.1. Đo theo byte UTF-8, không theo String.length()
+### 12.1. Measure UTF-8 Bytes, Not `String.length()`
 
-Ví dụ một JSON object có text tiếng Việt:
+Consider a JSON object with Vietnamese text:
 
 ~~~json
-{"display_name":"Cà phê hạt"}
+{"display_name":"Coffee Beans"}
 ~~~
 
-Số ký tự hiển thị và số byte UTF-8 khác nhau. `String.length()` ở Java đo số đơn vị UTF-16; không phải số byte mà Couchbase nhận.
+Visible character counts and UTF-8 byte counts differ. Java's `String.length()` counts UTF-16 code units, not the bytes Couchbase receives.
 
-Một phép **ước lượng** khi có JSON string:
+An **approximation** when holding a JSON string:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -662,32 +662,32 @@ String json = objectMapper.writeValueAsString(productDto);
 int approximateBytes = json.getBytes(StandardCharsets.UTF_8).length;
 
 if (approximateBytes > 256 * 1024) {
-    throw new IllegalArgumentException("Payload vượt ngân sách");
+    throw new IllegalArgumentException("Payload exceeds budget");
 }
 ~~~
 
-Đoạn này giả định service có `objectMapper` Jackson và DTO tương ứng. **Đây chỉ là ước lượng**: Jackson và Couchbase converter có thể sinh JSON body khác nhau (ví dụ `_class`, tên `@Field`, field bị bỏ qua). Để bảo đảm ngân sách ở đúng đường ghi, dùng codec/serialization path thực tế hoặc đo JSON body đã được ghi; để khoảng dự phòng.
+This snippet assumes the service has a Jackson `objectMapper` and DTO. **It is only an estimate**: Jackson and the Couchbase converter can emit slightly different JSON bodies (e.g., `_class`, `@Field` names, ignored fields). To enforce budgets on the real write path, measure using the actual codec/serialization path or inspect persisted bodies, keeping safety headroom.
 
-Ngoài tổng byte, theo dõi **số node/độ sâu nesting** nếu đối tượng có thể do người dùng kiểm soát. JSON lồng sâu và collection phức tạp có thể tốn CPU/stack khi parse và gây rủi ro DoS ứng dụng ngay cả khi dưới 20 MiB.
+Beyond total bytes, bound **node count and nesting depth** if objects come from user input. Deeply nested JSON and complex collections burn CPU/stack during parsing and pose application DoS risks even well under 20 MiB.
 
-### 12.2. Tránh base64 ảnh trong Product JSON
+### 12.2. Avoid Base64 Images in Product JSON
 
-Không nên lưu ảnh 2 MiB dưới dạng chuỗi base64 trong `Product.image` nếu màn hình catalog chỉ cần URL/thumbnail. Base64 làm payload phình hơn dữ liệu nhị phân gốc, mọi lần đọc Product phải mang thêm dữ liệu ảnh và tăng áp lực memory.
+Never store a 2 MiB image as a base64 string in `Product.image` when the catalog screen only needs a URL or thumbnail. Base64 inflates payloads beyond raw binary size, forcing every `Product` read to haul image bytes and spike memory pressure.
 
-Lưu ảnh trong object storage/CDN hoặc hệ thống phù hợp, rồi ghi **khóa/URL/tên asset** cùng metadata nhỏ trong Product. Nếu cần lưu binary trong Couchbase, thiết kế document binary riêng có key và lifecycle rõ; binary không được SQL++ parse như JSON.
+Store images in object storage/CDN or an appropriate media store, and save **keys/URLs/asset IDs** plus small metadata in `Product`. If storing binaries in Couchbase is truly required, use dedicated binary documents with clear keys and lifecycles; binary items are not parsed by SQL++ as JSON.
 
-### 12.3. Không dùng Map<String,Object> như kho dữ liệu vô hạn
+### 12.3. Never Use `Map<String,Object>` as an Unbounded Bucket
 
 ~~~java
 @Field
 private Map<String, Object> customAttributes;
 ~~~
 
-Không giới hạn key/value sẽ làm document tăng âm thầm, khó kiểm soát kiểu và index. Dùng whitelist key, trần entry, trần byte tổng hoặc tách sang document riêng nếu payload có vòng đời/owner khác nhau.
+Unconstrained keys and values grow documents silently and complicate typing and indexing. Enforce a key allowlist, entry count cap, total byte cap, or split payloads with separate lifecycles/owners into separate documents.
 
-## 13. Truy vấn kích thước mảng và phát hiện dữ liệu có nguy cơ
+## 13. Querying Array Lengths and Detecting At-Risk Data
 
-SQL++ hỗ trợ `ARRAY_LENGTH()` để lấy số phần tử trong array. Ví dụ xác định Product có quá nhiều Review lồng (nếu schema cũ vẫn dùng mảng `reviews`):
+SQL++ provides `ARRAY_LENGTH()` to count elements in an array. Example detecting `Product`s with too many embedded reviews (if an older schema still holds a `reviews` array):
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -699,9 +699,9 @@ ORDER BY reviewCount DESC
 LIMIT 100;
 ~~~
 
-`ARRAY_LENGTH` trả về số phần tử, **không trả về byte size**. Câu trên có thể cần index hoặc scan đáng kể để đánh giá từng document; dùng thận trọng ở môi trường production.
+`ARRAY_LENGTH` returns element count, **not byte size**. This query may require an index or heavy scan to evaluate each document; run cautiously in production.
 
-Muốn quan sát các schema cũ có `reviews` thiếu, NULL hoặc sai kiểu, kiểm tra trước:
+To inspect legacy schemas where `reviews` is missing, NULL, or the wrong type first:
 
 ~~~sql
 SELECT META(p).id AS productKey,
@@ -715,11 +715,11 @@ FROM `shop`.`catalog`.`products` AS p
 LIMIT 100;
 ~~~
 
-Đây là truy vấn đánh giá dữ liệu, **không** tự chuyển đổi schema hay bảo đảm index tối ưu. Đối với kích thước byte, SDK/tooling/metrics cho phép kiểm tra serialized value hoặc thông tin kích thước phù hợp phiên bản; không suy từ `ARRAY_LENGTH()`.
+This is a data-assessment query; it does **not** migrate schemas or guarantee optimal index usage. For byte sizes, inspect serialized values or version-appropriate SDK/tooling metrics rather than inferring from `ARRAY_LENGTH()`.
 
-### 13.1. Truy vấn đường lồng sâu và index
+### 13.1. Querying Deep Paths and Indexes
 
-Một array index có thể giúp lọc theo các phần tử mảng **có giới hạn**:
+An array index can accelerate filtering on **bounded** array elements:
 
 ~~~sql
 CREATE INDEX ix_products_tags
@@ -733,101 +733,101 @@ FROM `shop`.`catalog`.`products` AS p
 WHERE ANY tag IN p.tags SATISFIES tag = "organic" END;
 ~~~
 
-Nhưng nếu `tags` cũng tăng hàng triệu phần tử, array index không chữa lỗi mô hình; nó còn phải xử lý lượng entry lớn. Chọn array index khi mảng **phù hợp về cardinality** và truy vấn theo phần tử đủ thường xuyên, đo bằng `EXPLAIN`/latency.
+Yet if `tags` also grows to millions of elements, an array index will not fix the broken model; it will suffer massive index entry maintenance. Use array indexes when arrays have **appropriate cardinality** and element queries are frequent, verified via `EXPLAIN` and latency measurements.
 
-## 14. Quy trình migration: tách mảng lớn đang tồn tại
+## 14. Migration Workflow: Splitting an Existing Large Array
 
-Giả sử dữ liệu cũ:
+Suppose legacy data looks like:
 
 ~~~json
 {
-  "display_name": "Cà phê",
+  "display_name": "Coffee",
   "reviews": [
-    {"reviewerId":"u100","rating":5,"body":"Tốt"},
-    {"reviewerId":"u101","rating":4,"body":"Ổn"}
+    {"reviewerId":"u100","rating":5,"body":"Good"},
+    {"reviewerId":"u101","rating":4,"body":"Decent"}
   ]
 }
 ~~~
 
-Mục tiêu mới:
+Target state:
 
-- Product giữ trường nhỏ `review_summary`, không giữ mảng reviews vô hạn.
-- Mỗi Review có key riêng, `product_id`, timestamp/sequence và status phù hợp.
-- API đọc Review từ collection riêng có pagination.
+- `Product` keeps a small `review_summary` field, with no unbounded `reviews` array.
+- Each `Review` has its own key, `product_id`, timestamp/sequence, and status.
+- APIs read `Review`s from the separate collection with pagination.
 
-**Đừng lập kế hoạch bằng một câu `UNSET reviews` duy nhất.** Dữ liệu đã có phải được chuyển, đối chiếu, rồi mới xóa.
+**Never plan a migration as a single `UNSET reviews` statement.** Existing data must be migrated, reconciled, and only then removed.
 
-### 14.1. Các pha có thể triển khai
+### 14.1. Phased Rollout
 
-1. **Khảo sát:** thống kê kích thước, số phần tử, document lớn nhất, review thiếu ID/time và writer nào đang thêm vào mảng cũ.
-2. **Thiết kế schema mới:** quy ước key Review ổn định hoặc key idempotent; xác định Product reference, timestamp, thứ tự và metadata lịch sử.
-3. **Chuyển writer:** ngừng ghi review mới vào mảng cũ; chuyển sang viết Review độc lập. Nếu phải hỗ trợ hai phiên bản ứng dụng, triển khai logic đồng bộ/dual-write có idempotency và monitor.
-4. **Backfill:** đọc từng Product theo batch, tạo Review mới từng item với key chống trùng, ghi nhận checkpoint và lỗi.
-5. **Đối chiếu:** kiểm tra số Review theo Product, tổng điểm/summary, danh sách ID và tỷ lệ lỗi; xử lý duplicate và khoảng thiếu.
-6. **Chuyển reader:** API đọc Review collection, kiểm tra phân trang, latency, quyền truy cập và consistency.
-7. **Dọn mảng cũ:** chỉ xóa `reviews` trong Product khi backfill và reader/writer mới đã ổn định; dùng điều kiện/CAS phù hợp để không xóa cập nhật mới.
-8. **Quan sát/rollback:** giữ khả năng phục hồi trong giai đoạn chuyển tiếp, đặt thời hạn loại code tương thích và đánh giá tổng byte dữ liệu sau migration.
+1. **Audit:** measure sizes, element counts, largest documents, reviews lacking IDs/timestamps, and active writers appending to the old array.
+2. **Design target schema:** define stable or idempotent `Review` keys, `Product` references, timestamps, ordering, and historical metadata.
+3. **Switch writers:** stop appending new reviews to the old array; write independent `Review` documents instead. If two app versions coexist, implement idempotent dual-write/sync logic with monitoring.
+4. **Backfill:** read `Product`s in batches, write each item as a new `Review` using duplicate-safe keys, tracking checkpoints and errors.
+5. **Reconcile:** verify review counts per `Product`, rating totals/summaries, ID sets, and error rates; resolve duplicates and gaps.
+6. **Switch readers:** switch APIs to read the `Review` collection and verify pagination, latency, permissions, and consistency.
+7. **Prune old array:** remove `reviews` from `Product` only after backfill and new readers/writers are stable; use CAS/conditions so newer updates are never lost.
+8. **Observe/rollback:** keep rollback paths open during cutover, schedule removal of compatibility code, and verify total byte reduction afterward.
 
-### 14.2. Bảo toàn dữ liệu khi có concurrent writers
+### 14.2. Preserving Data Under Concurrent Writers
 
-Nếu bạn đọc Product với CAS A, backfill mảng rồi xóa mảng trong lúc writer khác thêm phần tử, có thể **mất review mới**. Một chiến lược là đóng băng đường ghi cũ trước khi backfill; nếu không thể, cần versioning, checkpoint hoặc reconciliation theo event, CAS và idempotency.
+If you read `Product` at CAS A, backfill the array, and then drop the array while another writer appends an element, you can **lose the new review**. One strategy freezes the old write path before backfilling; otherwise, use versioning, checkpoints, or event-based reconciliation with CAS and idempotency.
 
-Không dùng việc “đếm phần tử bằng nhau tại một thời điểm” làm bằng chứng tuyệt đối nếu writer vẫn đang thay đổi nguồn dữ liệu. Cần thiết kế thời điểm cutover và cách biết đã xử lý hết phần dữ liệu được ghi trong giai đoạn chuyển tiếp.
+Never rely on "element counts matching at one instant" as proof of completeness if writers are still mutating the source. Define a clear cutover point and verify all in-flight writes during transition.
 
-### 14.3. Di chuyển dữ liệu không đồng nghĩa với transaction khổng lồ
+### 14.3. Data Migration Is Not One Giant Transaction
 
-Transaction đa document có thể giúp một nghiệp vụ yêu cầu commit nguyên tử trên ít document. Nhưng migration hàng triệu Review **không nên được coi là một transaction đơn lẻ**; phải dùng batch, checkpoint, retry có giới hạn, đối chiếu và kế hoạch rollback.
+Multi-document transactions help business flows requiring atomic commits across a few documents. However, migrating millions of `Review`s **should not run as a single transaction**; use batching, checkpoints, bounded retries, reconciliation, and a rollback plan.
 
-Mục tiêu là **tính đúng đắn trong chuyển đổi schema** và tránh yêu cầu giữ nhiều document/lock trong một transaction quá lớn.
+The goal is **correct schema transformation** without holding locks/documents inside an oversized transaction.
 
-## 15. Giám sát vận hành: từ sớm thay vì chờ lỗi
+## 15. Operational Monitoring: Early Signals Instead of Waiting for Failures
 
-### 15.1. Chỉ số nên thu thập
+### 15.1. Metrics to Collect
 
-| Nhóm chỉ số | Ví dụ cần theo dõi | Tại sao hữu ích |
+| Metric Group | Examples to Track | Why Useful |
 | --- | --- | --- |
-| **Kích thước document** | p50/p95/p99/max serialized bytes, theo entity/keyspace | Phát hiện tăng trưởng và outlier |
-| **Cardinality** | Số item `tags`, `lines`, `reviews` cũ | Biết array có vượt hợp đồng |
-| **I/O** | KV get/replace payload bytes, request/response size | Tìm chỗ tốn băng thông |
-| **Latency** | p50/p95/p99 cho `findById`, `save`, query review | Thấy chi phí tăng trước khi lỗi |
-| **Concurrency** | CAS conflicts, retries, hot keys | Phân biệt vấn đề data model với lỗi mạng |
-| **Query/index** | `EXPLAIN`, index scans, mutations, index lag | Đánh giá SQL++ và chi phí array index |
-| **Heap/GC** | Allocation rate, pause, heap peak khi đọc entity lớn | Xác định chi phí materialization |
-| **Error** | Document too big, timeout, serialization, query OOM | Phát hiện sự cố do payload |
-| **Retention** | Số document quá hạn, backlog archive, cleanup lag | Tránh tăng trưởng ngoài dự đoán |
+| **Document size** | p50/p95/p99/max serialized bytes per entity/keyspace | Catches growth and outliers early |
+| **Cardinality** | Item counts in `tags`, `lines`, legacy `reviews` | Shows whether arrays obey contracts |
+| **I/O** | KV get/replace payload bytes, request/response sizes | Pinpoints bandwidth hotspots |
+| **Latency** | p50/p95/p99 for `findById`, `save`, review queries | Reveals rising cost before timeouts |
+| **Concurrency** | CAS conflicts, retries, hot keys | Separates data-model issues from network glitches |
+| **Query/index** | `EXPLAIN`, index scans, mutations, index lag | Tracks SQL++ and array-index overhead |
+| **Heap/GC** | Allocation rates, GC pauses, heap peaks on large entity reads | Quantifies materialization cost |
+| **Errors** | Document too big, timeouts, serialization errors, query OOM | Flags payload-driven failures |
+| **Retention** | Expired doc counts, archive backlogs, cleanup lag | Prevents unexpected growth |
 
-Nếu hệ thống không có sẵn thống kê byte theo entity, có thể lấy mẫu có kiểm soát qua SDK/log metrics, **không ghi toàn bộ document vào log** vì có thể chứa dữ liệu cá nhân và làm phình log.
+If per-entity byte stats are not built in, sample safely via SDK/log metrics, **never dumping full documents into logs** since they may carry personal data and bloat log storage.
 
-### 15.2. Ví dụ ngưỡng cảnh báo nội bộ
+### 15.2. Example Internal Alert Thresholds
 
-Giả sử nhóm catalog đặt SLO minh họa:
+Suppose the catalog team defines illustrative SLOs:
 
-- **Mục tiêu:** p95 Product dưới 64 KiB.
-- **Cảnh báo:** p99 Product vượt 256 KiB trong khoảng giám sát có đủ lưu lượng.
-- **Điều tra ngay:** bất kỳ Product nào vượt 1 MiB, có `tags` vượt 20 hoặc `highlight_review_ids` vượt 5.
-- **Hành động:** phân tích key/schema, xác nhận writer, quyết định giảm payload, migration hoặc tách document.
+- **Target:** p95 `Product` under 64 KiB.
+- **Alert:** p99 `Product` exceeds 256 KiB over an active monitoring window.
+- **Investigate immediately:** any `Product` exceeding 1 MiB, with > 20 `tags`, or > 5 `highlight_review_ids`.
+- **Action:** inspect key/schema, identify writers, and reduce payload, migrate, or split documents.
 
-Các giá trị này **không phải ngưỡng do Couchbase yêu cầu**. Một ứng dụng chuyên về profile có thể chọn thấp hơn, một hệ thống cần lưu JSON khối lớn có thể chọn khác; điều quan trọng là có **ngưỡng, trách nhiệm và quy trình phản ứng**.
+These values **are not Couchbase-mandated thresholds**. A profile service might set lower bounds, while a system storing large JSON blobs might set higher ones; what matters is having **thresholds, ownership, and an incident response playbook**.
 
-## 16. Những cách tối ưu giả tạo cần tránh
+## 16. False Optimizations to Avoid
 
-| Đề xuất thường gặp | Vì sao chưa đủ hoặc sai | Cách làm tốt hơn |
+| Common Suggestion | Why Insufficient or Wrong | Better Approach |
 | --- | --- | --- |
-| “Giới hạn Server 20 MiB nên 15 MiB vẫn ổn” | Không tính payload, index, heap, throughput và latency | Đặt ngân sách theo SLO workload, theo dõi p95/p99 |
-| “Bật nén là hết vấn đề” | Không vượt được giới hạn value; vẫn phải xử lý document khi giải nén | Giảm/đổi cấu trúc dữ liệu |
-| “Dùng sub-document append là mảng không còn lớn” | Document vẫn tăng theo mỗi phần tử | Giới hạn mảng hoặc tách child |
-| “Chỉ đọc 20 Review rồi cắt list trên Java” | KV đã tải và materialize **toàn bộ** mảng | Query Review riêng và pagination tại nguồn |
-| “Dùng reactive là không tốn RAM” | Mỗi payload lớn vẫn được giải mã/lưu trong bộ nhớ | Giới hạn kích thước, concurrency và backpressure |
-| “Array index cho mọi mảng” | Index tốn chi phí ghi và entries tăng theo số phần tử | Index theo truy vấn thực, mảng có kiểm soát |
-| “Đưa mọi thứ vào một Map” | Schema động, khó index, khó giới hạn và validation | Typed properties, whitelist, tách dữ liệu |
-| “Tách mọi field ra document riêng” | Tăng KV calls, JOIN và orchestration/consistency | Nhúng value object nhỏ có cùng lifecycle |
-| “TTL trên Product sẽ dọn Review lồng nhau” | TTL xóa toàn bộ Product, không xóa từng item | Review riêng có TTL/retention thích hợp |
-| “Counter trong Product luôn chính xác sau Review save” | Hai mutation khác document không tự nguyên tử | Thiết kế đồng bộ/transaction hoặc summary eventual consistency |
-| “Đổi key prefix là đổi vị trí dữ liệu” | Key không tự chọn collection; rename key không hỗ trợ tại chỗ | Thiết kế keyspace/ID ổn định, migration rõ |
+| "Server limit is 20 MiB so 15 MiB is fine" | Ignores payload, index, heap, throughput, and latency | Budget from workload SLOs; track p95/p99 |
+| "Just enable compression" | Does not bypass value limits; decompressed docs still strain memory | Shrink or restructure data |
+| "Sub-document append stops array bloat" | Document still grows with every element | Cap arrays or extract child documents |
+| "Fetch all Reviews and slice 20 in Java" | KV already transferred and materialized the **entire** array | Query Reviews separately and paginate at source |
+| "Reactive uses no RAM" | Each huge payload is still decoded and buffered in memory | Cap sizes, concurrency, and backpressure |
+| "Array-index every array" | Indexes add write cost and scale entries per element | Index real queries on bounded arrays |
+| "Put everything in one Map" | Loose schema, hard to index, cap, or validate | Typed properties, allowlists, separate docs |
+| "Split every single field into its own doc" | Multiplies KV calls, JOINs, and consistency complexity | Embed small co-lifecycle value objects |
+| "TTL on Product cleans up nested Reviews" | TTL deletes the entire Product, not individual items | Separate Reviews with matching TTL/retention |
+| "Counter in Product stays exact after saving Review" | Two mutations on separate docs are not atomic | Design sync/transactions or eventual-consistency summaries |
+| "Changing key prefix moves data" | Keys do not choose collections; in-place key rename does not exist | Design stable keyspaces/IDs and explicit migrations |
 
-## 17. Bài thực hành: từ User.notifications[] sang Notification documents
+## 17. Practice Exercise: From `User.notifications[]` to Notification Documents
 
-**Bối cảnh:** một ứng dụng lưu user profile và hàng nghìn thông báo trong cùng document:
+**Context:** an application stores user profiles and thousands of notifications inside one document:
 
 ~~~json
 {
@@ -837,36 +837,36 @@ Các giá trị này **không phải ngưỡng do Couchbase yêu cầu**. Một 
     "push": true
   },
   "notifications": [
-    {"type":"ORDER_STATUS","body":"Đơn đang giao","createdAt":"2026-11-20T08:00:00Z"},
-    {"type":"PROMO","body":"Khuyến mãi mới","createdAt":"2026-11-21T08:00:00Z"}
+    {"type":"ORDER_STATUS","body":"Order is out for delivery","createdAt":"2026-11-20T08:00:00Z"},
+    {"type":"PROMO","body":"New promotion","createdAt":"2026-11-21T08:00:00Z"}
   ]
 }
 ~~~
 
-Mỗi User có thể nhận nhiều thông báo mỗi ngày; màn hình thông báo cần phân trang 20 mục; profile chỉ cần settings. Thông báo được giữ 30 ngày. Hãy trả lời:
+Each User can receive many notifications daily; the notifications screen paginates 20 items; the profile screen needs only settings. Notifications are retained for 30 days. Answer:
 
-1. Dữ liệu nào nên giữ trong User, dữ liệu nào nên tách?
-2. Khóa Notification nên được tạo theo quy tắc nào?
-3. Câu SQL++ nào tìm 20 thông báo mới nhất của một user?
-4. Cần index gì, có cần secondary index để tải User theo key không?
-5. TTL 30 ngày nên được đặt ở đâu?
-6. Làm thế nào bảo đảm không mất thông báo khi migration?
+1. Which data stays in `User`, and which should be extracted?
+2. What rule should generate `Notification` keys?
+3. What SQL++ query fetches the 20 latest notifications for a user?
+4. Which indexes are needed, and is a secondary index needed to load `User` by key?
+5. Where should the 30-day TTL be applied?
+6. How do you avoid losing notifications during migration?
 
-### 17.1. Lời giải gợi ý
+### 17.1. Suggested Solution
 
-**User** giữ `display_name`, `notification_settings` và có thể một `unread_count` nhỏ với chính sách cập nhật/đối chiếu riêng. **Notification** là document riêng trong `shop.messaging.notifications`:
+**User** retains `display_name`, `notification_settings`, and optionally a small `unread_count` with an explicit update/reconciliation policy. **Notification** becomes its own document in `shop.messaging.notifications`:
 
 ~~~json
 {
   "user_id": "user::u100",
   "type": "ORDER_STATUS",
-  "body": "Đơn đang giao",
+  "body": "Order is out for delivery",
   "created_at": "2026-11-20T08:00:00Z",
   "read": false
 }
 ~~~
 
-Khóa ví dụ: `notification::01J...` (ID duy nhất, ổn định). Không chứa nguyên nội dung thông báo, email hoặc thông tin bí mật trong document key. Có thể dùng ULID/UUID do service phát sinh hoặc key idempotent theo event nguồn. Chọn key sao cho request retry không sinh bản sao ngoài ý muốn.
+Example key: `notification::01J...` (unique, stable ID). Never embed raw message bodies, emails, or secrets inside document keys. Use service-generated ULID/UUIDs or deterministic idempotent keys derived from source events so retries never create unintended duplicates.
 
 Query:
 
@@ -880,7 +880,7 @@ ORDER BY n.created_at DESC, META(n).id DESC
 LIMIT 20;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_notifications_user_time
@@ -891,55 +891,55 @@ ON `shop`.`messaging`.`notifications`(
 );
 ~~~
 
-`get(User)` theo document key không cần secondary index. Tìm Notification theo `user_id`/thời gian thường cần index phù hợp; đo `EXPLAIN`.
+`get(User)` by document key needs no secondary index. Querying `Notification` by `user_id`/time normally requires a matching index; verify with `EXPLAIN`.
 
-TTL **30 ngày cho từng Notification**, không đặt TTL 30 ngày trên User profile và không dùng TTL cho từng phần tử lồng trong User. Nếu thông báo bắt buộc giữ vì audit, dùng retention/archive phù hợp thay vì tự xóa.
+Apply **30-day TTL per Notification**, not on the `User` profile and not per nested element inside `User`. If notifications must be kept for audit, use proper retention/archival rather than auto-deletion.
 
-Migration: chuyển writer mới sang Notification documents, backfill từng item từ `notifications[]` với key idempotent, đối chiếu số lượng/thời gian, chuyển reader, sau đó mới xóa mảng cũ với CAS/điều kiện rõ. Theo dõi retry, lỗi import và notification được ghi trong giai đoạn cutover.
+Migration: switch new writers to `Notification` documents, backfill each item from `notifications[]` using idempotent keys, reconcile counts/timestamps, switch readers, and only then remove the old array with CAS/conditions. Monitor retries, import errors, and notifications written during cutover.
 
-### 17.2. Câu hỏi tự kiểm tra
+### 17.2. Self-Check Questions
 
-1. **Giới hạn value Couchbase Server hiện hành là bao nhiêu?** 20 MiB; không phải kích thước mục tiêu của mọi workload.
-2. **Một `List<Review>` trong Product có tự tạo document riêng không?** Không; các phần tử nằm trong body Product.
-3. **Tại sao “mỗi khách một Review” vẫn không giới hạn?** Số khách có thể tiếp tục tăng.
-4. **Sub-document `arrayAppend` có loại bỏ giới hạn kích thước document không?** Không.
-5. **CAS giúp được gì?** Ngăn hoặc phát hiện xung đột cập nhật trên cùng document khi được sử dụng phù hợp; không làm document nhỏ hơn.
-6. **Array index có chữa mô hình review vô hạn không?** Không; index cũng cần xử lý lượng phần tử lớn.
-7. **Phân trang Review trong Java sau `findById(Product)` có tránh đọc toàn bộ không?** Không, root đã được tải đầy đủ.
-8. **TTL có làm một phần tử trong mảng tự hết hạn riêng không?** Không, expiry thuộc document.
-9. **Nếu Product và Review tách document, summary.count có tự được đồng bộ không?** Không; cần workflow/transaction hoặc cơ chế eventual consistency và reconciliation.
-10. **Vì sao đo theo byte UTF-8 thay vì `String.length()`?** UTF-8 có số byte khác số đơn vị UTF-16 và JSON serializer có overhead.
-11. **Cần index cho `findById(Product)` không?** Không cần secondary index cho KV theo key.
-12. **Tách Review riêng có làm mất mọi chi phí không?** Không; phát sinh thêm đọc/query, phân trang, index và chính sách consistency cần thiết.
+1. **What is the current Couchbase Server value size limit?** 20 MiB; not a target size for normal workloads.
+2. **Does `List<Review>` inside `Product` automatically create separate documents?** No; elements stay inside `Product`'s body.
+3. **Why is "one Review per customer" still unbounded?** Customer count can grow without bound.
+4. **Does sub-document `arrayAppend` eliminate the document size limit?** No.
+5. **What does CAS help with?** Prevents or detects concurrent update conflicts on the same document when used properly; it does not shrink documents.
+6. **Does an array index fix an unbounded review model?** No; the index still has to maintain huge entry lists.
+7. **Does paginating Reviews in Java after `findById(Product)` avoid reading everything?** No, the entire root was already fetched.
+8. **Does TTL expire individual elements inside an array?** No, expiry belongs to the document.
+9. **When Product and Review are split documents, does `summary.count` stay synced automatically?** No; you need a workflow/transaction or eventual-consistency + reconciliation mechanism.
+10. **Why measure UTF-8 bytes instead of `String.length()`?** UTF-8 byte counts differ from UTF-16 code units, and JSON serializers add overhead.
+11. **Is an index needed for `findById(Product)`?** No secondary index is required for KV reads by key.
+12. **Does splitting Reviews eliminate all costs?** No; it introduces separate reads/queries, pagination, indexes, and consistency policies.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- [ ] Ghi rõ **giới hạn server 20 MiB** và **ngân sách ứng dụng nhỏ hơn** theo workload thật.
-- [ ] Đo serialized byte size theo p50/p95/p99/max và theo từng entity/keyspace.
-- [ ] Xác định mọi `List`, `Set`, `Map` có thể tăng theo số người dùng, thời gian hoặc event.
-- [ ] Dùng embeddable value object cho dữ liệu có vòng đời chung và giới hạn hữu hạn.
-- [ ] Với dữ liệu tăng, chọn document riêng/reference, pagination hoặc chunked model có cơ chế đóng chunk.
-- [ ] Ràng buộc số phần tử, độ dài field, tổng byte, độ sâu JSON và chính sách từ chối request.
-- [ ] Không nhúng ảnh/base64/binary lớn vào document nghiệp vụ chỉ chứa metadata.
-- [ ] Tách giá trị hiện hành và lịch sử: Product nhỏ, Review/Event/Transaction độc lập.
-- [ ] Thiết kế index theo query lọc/sắp xếp và đo `EXPLAIN`; không tạo array index chỉ vì có array.
-- [ ] Chú ý CAS/hot key khi nhiều writer cập nhật root hoặc summary.
-- [ ] Hiểu giới hạn sub-document: ít payload, cùng CAS/document và không ngăn mảng tăng.
-- [ ] Chọn TTL/retention **ở đúng đơn vị document**; có archive khi phải giữ dữ liệu.
-- [ ] Dùng pagination tại nguồn thay vì tải toàn bộ rồi cắt list trong Java.
-- [ ] Kiểm thử workload nhiều phần tử, text dài UTF-8, ghi đồng thời, retry, lỗi quá lớn và timeout.
-- [ ] Nếu migration, chuyển writer, backfill idempotent, đối chiếu và chỉ dọn mảng cũ sau cutover.
-- [ ] Theo dõi cảnh báo kích thước, tốc độ tăng, GC, latency, CAS conflicts và index lag.
-- [ ] Đánh giá reactive API/backpressure nhưng không coi reactive là giải pháp thay đổi data model.
+- [ ] Document both the **20 MiB server limit** and a **smaller application budget** matched to real workloads.
+- [ ] Measure serialized byte sizes at p50/p95/p99/max per entity and keyspace.
+- [ ] Identify every `List`, `Set`, and `Map` that can grow with users, time, or events.
+- [ ] Use embeddable value objects for shared-lifecycle, strictly bounded data.
+- [ ] For growing data, choose separate/referenced documents, pagination, or chunked models with closing rules.
+- [ ] Enforce element counts, field lengths, total bytes, JSON depth, and clear request-rejection policies.
+- [ ] Never embed images/base64/large binaries inside metadata-oriented business documents.
+- [ ] Separate live state from history: small `Product`, independent `Review`/`Event`/`Transaction` documents.
+- [ ] Design indexes for filter/sort queries and inspect `EXPLAIN`; never add array indexes merely because an array exists.
+- [ ] Watch CAS/hot keys when multiple writers update roots or summaries.
+- [ ] Understand sub-document limits: smaller wire payloads, still shares document CAS, and does not stop array growth.
+- [ ] Apply TTL/retention **at the right document granularity**; archive before deleting when retention is required.
+- [ ] Paginate at the source instead of loading whole documents and slicing lists in Java.
+- [ ] Load-test high element counts, long UTF-8 text, concurrent writes, retries, oversized errors, and timeouts.
+- [ ] During migrations, switch writers first, backfill idempotently, reconcile, and drop old arrays only after cutover.
+- [ ] Alert on size, growth rate, GC, latency, CAS conflicts, and index lag.
+- [ ] Evaluate reactive APIs/backpressure without treating reactive as a substitute for data-model fixes.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Couchbase Server — Data: Items, Keys, and Values](https://docs.couchbase.com/server/current/learn/data/data.html): document key, value và giới hạn 20 MiB.
-- [Couchbase Java SDK — Compression](https://docs.couchbase.com/java-sdk/current/concept-docs/compression.html): nén dữ liệu, giới hạn kích thước trước/sau nén và lưu ý vận hành.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, mảng, atomic mutation và concurrency.
-- [Couchbase Server — SQL++ Array Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/arrayfun.html): `ARRAY_LENGTH()` và các hàm thao tác mảng.
-- [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): điều kiện `ANY`, index trên phần tử mảng và giới hạn sử dụng.
-- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): secondary index và cấu trúc index keys.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Id`, `@Version` và mapping JSON.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV theo ID, repository query và SQL++.
-- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): chọn bucket/scope/collection cho các nhóm dữ liệu.
+- [Couchbase Server — Data: Items, Keys, and Values](https://docs.couchbase.com/server/current/learn/data/data.html): document keys, values, and the 20 MiB limit.
+- [Couchbase Java SDK — Compression](https://docs.couchbase.com/java-sdk/current/concept-docs/compression.html): data compression, pre/post-compression size limits, and operational notes.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`, `mutateIn`, arrays, atomic mutations, and concurrency.
+- [Couchbase Server — SQL++ Array Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/arrayfun.html): `ARRAY_LENGTH()` and array manipulation functions.
+- [Couchbase Server — SQL++ Array Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-arrays.html): `ANY` predicates, indexes over array elements, and usage limits.
+- [Couchbase Server — SQL++ CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): secondary indexes and index key structures.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Field`, `@Id`, `@Version`, and JSON mapping.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV by ID, repository queries, and SQL++.
+- [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): choosing bucket/scope/collection for data groups.

@@ -1,44 +1,44 @@
-# Capstone: Rà soát tính đúng dữ liệu, bảo mật và tiêu chí sẵn sàng triển khai
+# Capstone: Reviewing Data Accuracy, Security, and Deployment Readiness
 
-Bài thực hành tổng hợp này yêu cầu xây dựng và rà soát một ứng dụng Spring Data Neo4j trước khi triển khai. Bạn sẽ dùng kiến thức về node entity, relationship properties, repository, Cypher, transaction, optimistic locking, auditing, kiểm thử và vận hành để chứng minh rằng graph lưu đúng dữ liệu, người dùng chỉ truy cập được phạm vi được cấp quyền và hệ thống có thể được theo dõi, phục hồi khi có sự cố.
+This comprehensive lab requires building and reviewing a Spring Data Neo4j application prior to deployment. You will apply your knowledge of node entities, relationship properties, repositories, Cypher, transactions, optimistic locking, auditing, testing, and operations to demonstrate that the graph stores accurate data, users only access authorized scopes, and the system can be monitored and recovered when incidents occur.
 
-Capstone sử dụng một **nền tảng cộng tác tri thức theo workspace**. Người dùng thuộc một hoặc nhiều workspace; mỗi workspace chứa tài liệu; tài liệu có thể gắn tag. Thành viên có vai trò OWNER, EDITOR hoặc VIEWER. Các thao tác đọc/ghi phải tuân thủ membership của workspace.
+The capstone uses a **workspace-based knowledge collaboration platform**. Users belong to one or more workspaces; each workspace contains documents; documents can be tagged. Members hold the role OWNER, EDITOR, or VIEWER. Read/write operations must respect workspace membership.
 
-Đây là bài thực hành có tiêu chí nghiệm thu. Bạn cần nộp thiết kế, code, kiểm thử và bằng chứng vận hành. Chỉ có ứng dụng chạy được chưa đủ để kết luận hệ thống sẵn sàng production.
+This lab has formal acceptance criteria. You must submit design documentation, code, tests, and operational evidence. Having an application that merely runs is not enough to declare the system production-ready.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau khi hoàn thành, bạn cần chứng minh được các năng lực:
+Upon completion, you must demonstrate the ability to:
 
-1. Mô hình hóa graph đúng với nghiệp vụ workspace, membership, document và tag.
-2. Duy trì tính toàn vẹn bằng ID ổn định, uniqueness constraint, validation và transaction.
-3. Thực thi authorization ở mọi đường đọc/ghi, bao gồm custom Cypher.
-4. Ngăn Cypher injection, lộ bí mật và truy cập chéo tenant.
-5. Xử lý cập nhật đồng thời bằng optimistic locking hoặc câu lệnh Cypher nguyên tử.
-6. Kiểm thử rollback, quyền truy cập, dữ liệu biên và xung đột version bằng Neo4j thật hoặc Testcontainers.
-7. Theo dõi lỗi, độ trễ và dung lượng; có kế hoạch backup/restore và phát hành an toàn.
+1. Model the graph accurately for workspace, membership, document, and tag requirements.
+2. Maintain data integrity via stable IDs, uniqueness constraints, validation, and transactions.
+3. Enforce authorization on every read/write path, including custom Cypher.
+4. Prevent Cypher injection, secret exposure, and cross-tenant access.
+5. Handle concurrent updates using optimistic locking or atomic Cypher statements.
+6. Test rollbacks, access control, edge-case data, and version conflicts using real Neo4j or Testcontainers.
+7. Monitor errors, latency, and capacity; maintain backup/restore and safe release plans.
 
-Phạm vi capstone là một service Spring Boot dùng Spring Data Neo4j imperative. Có thể mở rộng reactive sau khi hoàn thành yêu cầu bắt buộc. Chọn một phiên bản Spring Boot, SDN, Neo4j Java Driver và Neo4j server tương thích; ghi rõ phiên bản trong README.
+The capstone scope is a Spring Boot service using imperative Spring Data Neo4j. You may extend it to reactive after completing the mandatory requirements. Pick compatible versions of Spring Boot, SDN, the Neo4j Java Driver, and Neo4j server; state those versions explicitly in the README.
 
-Không cần xây giao diện web hoàn chỉnh. Một REST API nhỏ, integration tests và tài liệu vận hành là đủ để đánh giá các yêu cầu.
+You do not need to build a full web UI. A small REST API, integration tests, and operational documentation are sufficient to evaluate all requirements.
 
-## 2. Bối cảnh nghiệp vụ
+## 2. Business Context
 
-Một tổ chức sử dụng ứng dụng để quản lý tài liệu tri thức trong các workspace:
+An organization uses the application to manage knowledge documents inside workspaces:
 
-- Một User có thể tham gia nhiều Workspace.
-- Một Workspace có nhiều thành viên với vai trò và trạng thái riêng.
-- Một Workspace chứa nhiều Document.
-- Một Document do một người tạo, có trạng thái DRAFT, PUBLISHED hoặc ARCHIVED.
-- Một Document có thể gắn nhiều Tag.
-- Thành viên chỉ được đọc tài liệu trong workspace mà họ đang là thành viên ACTIVE.
-- OWNER quản lý workspace và thành viên.
-- EDITOR tạo, sửa, gắn tag và lưu trữ tài liệu.
-- VIEWER chỉ đọc tài liệu.
+- A User can belong to multiple Workspaces.
+- A Workspace has multiple members with distinct roles and statuses.
+- A Workspace contains multiple Documents.
+- A Document is created by a person and has status DRAFT, PUBLISHED, or ARCHIVED.
+- A Document can carry multiple Tags.
+- Members may only read documents in workspaces where they hold ACTIVE membership.
+- OWNER manages the workspace and members.
+- EDITOR creates, edits, tags, and archives documents.
+- VIEWER only reads documents.
 
-Yêu cầu đa tenant là trọng tâm. Người dùng có thể đồng thời là editor của workspace A và viewer của workspace B. Không được dùng một quyền toàn cục để thay thế quyền trong từng workspace.
+Multi-tenancy is central. A user can simultaneously be an editor of workspace A and a viewer of workspace B. Never substitute a global role for per-workspace permissions.
 
-## 3. Mô hình graph đề xuất
+## 3. Proposed Graph Model
 
 ~~~text
 (User)-[:MEMBER_OF {role, status, joinedAt}]->(Workspace)
@@ -46,21 +46,21 @@ Yêu cầu đa tenant là trọng tâm. Người dùng có thể đồng thời 
 (Document)-[:HAS_TAG]->(Tag)
 ~~~
 
-Các node và relationship:
+Nodes and relationships:
 
-| Thành phần | Thuộc tính chính | Ràng buộc nghiệp vụ |
+| Component | Key properties | Business constraints |
 |---|---|---|
-| User | id, email, normalizedEmail, displayName, createdAt | id và normalizedEmail duy nhất |
-| Workspace | id, slug, name, createdAt | id và slug duy nhất |
-| Document | id, title, body, status, createdById, createdAt, updatedAt, version | id duy nhất; title không rỗng; version do SDN quản lý; DELETED là trạng thái tùy chọn khi xóa mềm |
-| Tag | id, name, normalizedName | id và normalizedName duy nhất trên toàn hệ thống trong mô hình này |
-| MEMBER_OF | role, status, joinedAt | Một membership active cho mỗi cặp user/workspace |
-| CONTAINS | Có thể thêm addedAt | Document thuộc workspace được chỉ định |
-| HAS_TAG | Có thể thêm addedAt | Không tạo liên kết trùng cùng tag/document |
+| User | id, email, normalizedEmail, displayName, createdAt | id and normalizedEmail unique |
+| Workspace | id, slug, name, createdAt | id and slug unique |
+| Document | id, title, body, status, createdById, createdAt, updatedAt, version | id unique; title non-blank; version managed by SDN; DELETED is an optional status for soft deletion |
+| Tag | id, name, normalizedName | id and normalizedName globally unique in this model |
+| MEMBER_OF | role, status, joinedAt | One active membership per user/workspace pair |
+| CONTAINS | Optional addedAt | Document belongs to the specified workspace |
+| HAS_TAG | Optional addedAt | No duplicate link for the same tag/document |
 
-createdById là dấu vết nghiệp vụ để biết người tạo. Bạn có thể mở rộng bằng relationship AUTHORED nếu cần truy vấn graph theo tác giả, nhưng phải định nghĩa rõ hướng và quyền truy cập. Không tạo thêm relationship chỉ để lặp lại dữ liệu mà không có use case.
+`createdById` provides a business trail identifying the creator. You can extend with an AUTHORED relationship if author-based graph queries are needed, provided direction and access rules are clearly defined. Never add redundant relationships duplicating data without a concrete use case.
 
-Ví dụ domain mapping cho membership:
+Example domain mapping for membership:
 
 ~~~java
 import java.time.Instant;
@@ -86,7 +86,7 @@ public class Membership {
 }
 ~~~
 
-Node User sở hữu membership:
+User node owning memberships:
 
 ~~~java
 import java.util.ArrayList;
@@ -114,7 +114,7 @@ public class User {
 }
 ~~~
 
-Node Document nên có @Version để phát hiện stale update:
+Document node should carry `@Version` to detect stale updates:
 
 ~~~java
 import java.time.Instant;
@@ -149,31 +149,31 @@ public class Document {
 }
 ~~~
 
-Các đoạn code trên là khung domain để triển khai. Bổ sung constructor, accessor, validation và relationship mapping theo thiết kế thực tế. Không expose version, createdById hoặc role như field có thể được client tùy ý sửa.
+The snippets above form the domain skeleton for implementation. Add constructors, accessors, validation, and relationship mappings per your actual design. Do not expose `version`, `createdById`, or `role` as client-editable fields.
 
-## 4. Định nghĩa quyền theo workspace
+## 4. Defining Per-Workspace Permissions
 
-Tạo một bảng quyền rõ ràng và dùng nhất quán trong service lẫn Cypher:
+Establish an explicit permission matrix and enforce it consistently in both services and Cypher:
 
-| Hành động | OWNER | EDITOR | VIEWER | Người không phải thành viên |
+| Action | OWNER | EDITOR | VIEWER | Non-member |
 |---|:---:|:---:|:---:|:---:|
-| Xem danh sách tài liệu | Có | Có | Có | Không |
-| Xem chi tiết tài liệu | Có | Có | Có | Không |
-| Tạo tài liệu | Có | Có | Không | Không |
-| Sửa tiêu đề/nội dung | Có | Có | Không | Không |
-| Gắn hoặc bỏ tag | Có | Có | Không | Không |
-| Archive tài liệu | Có | Có | Không | Không |
-| Thêm/xóa thành viên | Có | Không | Không | Không |
-| Đổi vai trò thành viên | Có | Không | Không | Không |
-| Xóa workspace | Có | Không | Không | Không |
+| List documents | Yes | Yes | Yes | No |
+| View document details | Yes | Yes | Yes | No |
+| Create document | Yes | Yes | No | No |
+| Edit title/body | Yes | Yes | No | No |
+| Add or remove tags | Yes | Yes | No | No |
+| Archive document | Yes | Yes | No | No |
+| Add/remove members | Yes | No | No | No |
+| Change member role | Yes | No | No | No |
+| Delete workspace | Yes | No | No | No |
 
-Membership có trạng thái ACTIVE, INVITED hoặc SUSPENDED. Chỉ ACTIVE mới được phép truy cập. Nếu người dùng bị xóa khỏi workspace hoặc bị suspend, mọi request tiếp theo phải bị từ chối dù client còn giữ URL hoặc document ID. Document có thể dùng thêm trạng thái DELETED nếu chọn chính sách xóa mềm.
+Memberships have statuses ACTIVE, INVITED, or SUSPENDED. Only ACTIVE allows access. If a user is removed from a workspace or suspended, every subsequent request must be denied even if the client still holds the URL or document ID. Documents may also use status DELETED if choosing a soft-delete policy.
 
-Không tin userId, role hoặc createdById do request body gửi lên. Lấy danh tính người dùng từ principal đã được Spring Security xác thực. Workspace ID từ URL chỉ là đối tượng cần truy cập; service vẫn phải xác minh membership trong workspace đó.
+Never trust `userId`, `role`, or `createdById` supplied in the request body. Extract user identity from the authenticated Spring Security principal. The workspace ID from the URL specifies only the target resource; the service must still verify membership in that workspace.
 
-## 5. Thiết kế schema và ràng buộc
+## 5. Designing Schema and Constraints
 
-Tạo migration schema có version và chạy trước khi ứng dụng nhận traffic. Ví dụ constraint cho Neo4j hỗ trợ cú pháp này:
+Create versioned schema migrations and run them before the application accepts traffic. Example constraints for Neo4j supporting this syntax:
 
 ~~~cypher
 CREATE CONSTRAINT user_id_unique IF NOT EXISTS
@@ -209,15 +209,15 @@ FOR (d:Document)
 ON (d.status, d.updatedAt);
 ~~~
 
-Trước khi tạo uniqueness constraint trên graph đang có dữ liệu, hãy truy vấn duplicate và xử lý xong. IF NOT EXISTS không tự giải quyết dữ liệu trùng. Chuẩn hóa email ở một quy tắc duy nhất (trim và lowercase theo chính sách sản phẩm) rồi lưu normalizedEmail; không dựa vào collation mặc định để so sánh email không phân biệt hoa thường. Index phải được chọn theo query thực tế và xác nhận bằng EXPLAIN/PROFILE.
+Before adding uniqueness constraints on an existing graph, query for duplicates and clean them up. `IF NOT EXISTS` does not resolve duplicate data. Normalize emails with one canonical rule (trim and lowercase per product policy) and store `normalizedEmail`; do not rely on default collation for case-insensitive email comparisons. Indexes must be chosen based on real queries and confirmed via EXPLAIN/PROFILE.
 
-Neo4j không tự áp đặt mọi quy tắc quan hệ của nghiệp vụ. Ví dụ uniqueness của node không ngăn hai relationship MEMBER_OF trùng nhau giữa cùng một user và workspace. Cần kiểm tra bằng query audit, viết thao tác idempotent và kiểm soát transaction. Nếu phiên bản/edition hỗ trợ relationship property uniqueness constraint, có thể cân nhắc khóa membership riêng; không giả định mọi edition đều hỗ trợ mọi loại constraint.
+Neo4j does not automatically enforce every domain relationship invariant. For instance, node uniqueness does not prevent two duplicate MEMBER_OF relationships between the same user and workspace. Verify via audit queries, write idempotent operations, and control transactions. If your Neo4j version/edition supports relationship property uniqueness constraints, consider adding a dedicated membership key; do not assume every edition supports every constraint type.
 
-## 6. Bảo đảm membership không bị tạo trùng
+## 6. Preventing Duplicate Memberships
 
-Một thao tác thêm thành viên cần có tính idempotent. Nếu cùng lời mời được xử lý hai lần, không được tạo hai cạnh membership active.
+Adding a member must be idempotent. If the same invitation is processed twice, it must not create two active membership edges.
 
-Cypher minh họa:
+Illustrative Cypher:
 
 ~~~cypher
 MATCH (u:User {id: $userId})
@@ -230,19 +230,19 @@ ON CREATE SET
 RETURN u.id AS userId, w.id AS workspaceId, m.role AS role;
 ~~~
 
-MERGE giúp tái sử dụng relationship cùng pattern. Ví dụ cố ý không đổi role hoặc status trong ON MATCH: gửi lại một lời mời không được vô tình kích hoạt lại membership SUSPENDED. Đổi role hoặc kích hoạt lại membership phải là thao tác riêng, có xác minh quyền OWNER và kiểm tra trạng thái chuyển hợp lệ.
+`MERGE` reuses a relationship matching the pattern. The example intentionally avoids changing role or status in `ON MATCH`: replaying an invitation must not accidentally reactivate a SUSPENDED membership. Changing roles or reactivating a membership must be a separate operation that verifies OWNER permission and checks valid state transitions.
 
-MERGE không phải lời hứa rằng mọi mô hình dữ liệu đều tự có uniqueness tuyệt đối khi nhiều transaction chạy đồng thời. Hãy kiểm tra khả năng uniqueness của schema, xử lý lỗi xung đột và viết integration test concurrency.
+`MERGE` is not a blanket guarantee of absolute uniqueness under concurrent transactions across all data models. Verify schema uniqueness capabilities, handle conflict errors, and write concurrency integration tests.
 
-Nếu cho phép giữ lịch sử lời mời hoặc nhiều membership theo thời gian, mô hình hóa trạng thái/lịch sử rõ ràng thay vì tái sử dụng một relationship không có quy tắc.
+If invitation history or multiple memberships over time must be retained, model state and history explicitly rather than reusing one relationship arbitrarily.
 
-Với thao tác tạo Document, dùng ID do server sinh và uniqueness constraint để ngăn hai node cùng ID. Nếu API hỗ trợ retry sau timeout, nhận một Idempotency-Key, lưu khóa đó cùng kết quả tạo trong một node/request record có uniqueness constraint, rồi trả lại kết quả cũ khi client gửi lại cùng khóa. Không chỉ dựa vào UUID mới được sinh ở mỗi lần retry, vì mỗi lần đó sẽ tạo một document khác.
+For Document creation, use server-generated IDs and uniqueness constraints to prevent two nodes with the same ID. If the API supports retries after timeouts, accept an `Idempotency-Key`, store that key alongside the creation result in a constraint-protected node/request record, and return the previous result when the client resends the same key. Do not rely solely on generating a fresh UUID on each retry, as each retry would create a separate document.
 
-## 7. Kiểm tra quyền ngay trong đường truy cập dữ liệu
+## 7. Enforcing Permissions Directly in Data Access Paths
 
-Authorization không chỉ là kiểm tra ở controller. Mọi repository query hoặc custom Cypher truy cập tài liệu theo workspace phải gắn với actor và membership. Nếu service kiểm tra quyền ở một query rồi chạy query ghi ở một transaction khác, membership có thể thay đổi giữa hai thao tác.
+Authorization is not just a controller check. Every repository query or custom Cypher accessing workspace documents must bind to the actor and membership. If a service checks permissions in one query and executes a write in a separate transaction, membership can change between the two steps.
 
-Ví dụ tạo document chỉ khi actor là thành viên active có vai trò owner/editor:
+Example creating a document only when the actor is an active member with role owner or editor:
 
 ~~~cypher
 MATCH (actor:User {id: $actorId})-[membership:MEMBER_OF]->(workspace:Workspace {id: $workspaceId})
@@ -263,9 +263,9 @@ CREATE (workspace)-[:CONTAINS]->(document)
 RETURN document.id AS id;
 ~~~
 
-Nếu membership không tồn tại, không active hoặc role không đủ quyền, query không trả về ID và không tạo document. Map trường hợp này thành kết quả authorization phù hợp, thường là 403 Forbidden hoặc 404 Not Found tùy chính sách chống dò tài nguyên.
+If membership does not exist, is inactive, or lacks sufficient role, the query returns no ID and creates no document. Map this outcome to the appropriate authorization response—typically 403 Forbidden or 404 Not Found depending on your resource-enumeration prevention policy.
 
-Ví dụ method repository dùng query này:
+Example repository method using this query:
 
 ~~~java
 import java.util.Optional;
@@ -304,19 +304,19 @@ public interface DocumentCommands extends Repository<Document, String> {
 }
 ~~~
 
-Trong service, actorId phải đến từ Spring Security principal. Không nhận actor ID từ body hoặc query parameter. Nếu một nghiệp vụ cần nhiều query, đặt các thao tác trong cùng @Transactional và thiết kế để mỗi query đều kiểm tra quyền cần thiết.
+In the service, `actorId` must come from the Spring Security principal. Never accept actor ID from the request body or query parameters. When a use case requires multiple queries, wrap them in the same `@Transactional` boundary and ensure every query enforces the needed permissions.
 
-## 8. Ngăn truy cập chéo workspace
+## 8. Preventing Cross-Workspace Access
 
-Mọi query đọc chi tiết document phải chứng minh actor là thành viên active của workspace chứa document. Không nên chỉ tìm document bằng ID:
+Every query reading document details must prove the actor is an active member of the workspace containing that document. Never look up a document by ID alone:
 
 ~~~cypher
-// Không đủ an toàn cho API đa tenant:
+// Not safe enough for a multi-tenant API:
 MATCH (d:Document {id: $documentId})
 RETURN d;
 ~~~
 
-Query đọc có membership:
+Membership-scoped read query:
 
 ~~~cypher
 MATCH (actor:User {id: $actorId})-[membership:MEMBER_OF]->(workspace:Workspace {id: $workspaceId})
@@ -334,7 +334,7 @@ RETURN document {
 } AS document;
 ~~~
 
-Danh sách tài liệu cũng phải neo vào workspace và membership:
+Document listing queries must also anchor on workspace and membership:
 
 ~~~cypher
 MATCH (actor:User {id: $actorId})-[membership:MEMBER_OF]->(workspace:Workspace {id: $workspaceId})
@@ -350,11 +350,11 @@ ORDER BY document.updatedAt DESC, document.id ASC
 LIMIT $pageSize;
 ~~~
 
-Không dùng workspaceId do client gửi làm bằng chứng quyền. Nó chỉ chọn workspace; membership query mới xác định actor có quyền.
+Never treat a client-supplied `workspaceId` as proof of authorization. It only selects the target workspace; the membership query determines whether the actor is permitted.
 
-## 9. Chống Cypher injection
+## 9. Preventing Cypher Injection
 
-Luôn bind dữ liệu người dùng thành parameter:
+Always bind user input as parameters:
 
 ~~~java
 client.query("""
@@ -367,14 +367,14 @@ client.query("""
     .run();
 ~~~
 
-Không ghép chuỗi request vào Cypher:
+Never concatenate request strings into Cypher:
 
 ~~~java
-// Không an toàn:
+// Unsafe:
 String cypher = "MATCH (d:Document {id: '" + documentId + "'}) RETURN d";
 ~~~
 
-Parameter hóa giá trị không có nghĩa mọi phần cú pháp đều có thể parameterize. Label, relationship type hoặc tên property được chọn động phải đi qua allowlist trong code. Ví dụ:
+Parameterizing values does not mean every syntax element can be parameterized. Dynamically selected labels, relationship types, or property names must pass through a code allowlist. For example:
 
 ~~~java
 String sortProperty = switch (requestedSort) {
@@ -384,35 +384,35 @@ String sortProperty = switch (requestedSort) {
 };
 ~~~
 
-Chỉ nối sortProperty sau khi đã chọn từ allowlist cố định của ứng dụng. Không cho client gửi trực tiếp tên label, relationship type hoặc đoạn ORDER BY.
+Interpolate `sortProperty` only after selecting it from the application's fixed allowlist. Never let clients pass raw label names, relationship types, or `ORDER BY` fragments.
 
-## 10. Tách xác thực, phân quyền ứng dụng và quyền database
+## 10. Separating Authentication, Application Authorization, and Database Privileges
 
-Ba lớp bảo vệ có mục đích khác nhau:
+These three defensive layers serve distinct purposes:
 
-- **Authentication** xác định người gọi là ai, ví dụ JWT được Spring Security xác minh.
-- **Authorization ứng dụng** xác định người đó được làm gì trong workspace cụ thể.
-- **Database privileges** giới hạn những thao tác mà tài khoản kết nối Neo4j được phép thực hiện.
+- **Authentication** verifies who the caller is, such as a JWT validated by Spring Security.
+- **Application authorization** determines what that caller can do within a specific workspace.
+- **Database privileges** restrict what operations the Neo4j connection account may execute.
 
-Tài khoản database của ứng dụng nên có quyền tối thiểu cần thiết trên database và graph được phép truy cập. Không dùng tài khoản admin/superuser trong runtime. Tài khoản migration có thể có quyền cao hơn nhưng chỉ dùng trong pipeline triển khai được kiểm soát.
+The application's database account should have least-privilege permissions on the permitted database and graph. Never run with an admin/superuser account at runtime. Migration accounts may hold elevated privileges, used solely within controlled deployment pipelines.
 
-Không dựa vào việc database user của ứng dụng là cùng một tài khoản cho mọi request để suy ra quyền người dùng cuối. Neo4j không tự biết JWT principal của ứng dụng; service phải thực thi authorization bằng query và business logic.
+Never infer end-user permissions from the fact that the application connects as a single database user across all requests. Neo4j is unaware of the application's JWT principal; the service must enforce authorization through queries and business logic.
 
-## 11. Quản lý bí mật và kết nối an toàn
+## 11. Secret Management and Secure Connections
 
-Không commit password, private key, JWT signing secret hoặc credential của Neo4j vào repository.
+Never commit passwords, private keys, JWT signing secrets, or Neo4j credentials into the repository.
 
-Yêu cầu tối thiểu:
+Minimum requirements:
 
-- Lấy credential từ secret manager hoặc environment được quản lý an toàn.
-- Không log connection URI có chứa credential.
-- Dùng TLS khi kết nối qua mạng không tin cậy; xác minh certificate theo cấu hình môi trường.
-- Xoay vòng credential theo quy trình và kiểm tra ứng dụng có thể nhận secret mới.
-- Dùng database/role riêng cho môi trường dev, test, staging và production.
-- Giới hạn network ingress tới Bolt port, chỉ cho phép application network và operator được cấp quyền.
-- Không expose Bolt trực tiếp ra internet công cộng.
+- Retrieve credentials from a secret manager or securely managed environment.
+- Never log connection URIs containing credentials.
+- Use TLS when connecting across untrusted networks; verify certificates per environment configuration.
+- Rotate credentials on schedule and verify the application picks up new secrets cleanly.
+- Use separate databases/roles for dev, test, staging, and production environments.
+- Restrict network ingress to the Bolt port, permitting only the application network and authorized operators.
+- Never expose Bolt directly to the public internet.
 
-Ví dụ cấu hình tham chiếu bằng biến môi trường:
+Example configuration referencing environment variables:
 
 ~~~yaml
 spring:
@@ -423,22 +423,22 @@ spring:
       password: <SECRET_FROM_SECRET_MANAGER>
 ~~~
 
-Không ghi giá trị secret thật trong file cấu hình được commit. Bảo đảm log khi khởi động không in password hoặc token.
+Never store real secret values in committed configuration files. Ensure startup logs do not print passwords or tokens.
 
-## 12. Tính đúng của document và optimistic locking
+## 12. Document Correctness and Optimistic Locking
 
-Hai editor có thể cùng tải một document rồi sửa gần như đồng thời. Nếu không có cơ chế phát hiện stale update, người lưu sau có thể ghi đè nội dung của người lưu trước.
+Two editors can load the same document and edit it nearly simultaneously. Without stale-update detection, the second save can overwrite the first editor's changes.
 
-Dùng @Version trên entity:
+Use `@Version` on the entity:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-SDN tăng version khi lưu thành công. Nếu object mang version cũ, SDN phát hiện xung đột và ném OptimisticLockingFailureException. API có thể chuyển lỗi này thành 409 Conflict và yêu cầu client tải lại dữ liệu.
+SDN increments `version` on successful saves. If the object carries an outdated version, SDN detects the conflict and throws `OptimisticLockingFailureException`. The API can translate this into `409 Conflict` and ask the client to reload the latest data.
 
-Không tự tăng version trong service. Nếu custom Cypher ghi trực tiếp document, hãy dùng compare-and-set với version dự kiến:
+Never increment `version` manually in services. If custom Cypher writes to the document directly, use compare-and-set against the expected version:
 
 ~~~cypher
 MATCH (actor:User {id: $actorId})-[membership:MEMBER_OF]->(workspace:Workspace {id: $workspaceId})
@@ -454,15 +454,15 @@ SET d.title = $title,
 RETURN d.version AS version;
 ~~~
 
-Không có record trả về nghĩa là document không tồn tại hoặc version không còn khớp. Nếu API cần phân biệt hai trường hợp, thực hiện kiểm tra bổ sung có authorization trong cùng transaction. Không trộn một custom query tự tăng version với repository.save() trên cùng object nếu chưa định nghĩa rõ bên nào quản lý version.
+Returning no record means either the document does not exist or the version no longer matches. If the API must distinguish those two cases, perform an authorized check within the same transaction. Never mix a custom query that increments version manually with `repository.save()` on the same object without clearly defining which layer owns version management.
 
-Trong ví dụ custom Cypher, version được cập nhật thủ công vì lệnh này bỏ qua quy trình save của SDN. Nếu dùng repository.save() với entity có @Version, để SDN quản lý version và không chạy thêm phép tăng version bằng Cypher cho cùng một lần cập nhật.
+In the custom Cypher example, `version` is updated manually because the statement bypasses SDN's save pipeline. When using `repository.save()` on an entity with `@Version`, let SDN manage `version` and do not run an extra Cypher version increment for the same update.
 
-## 13. Transaction cho thao tác nhiều bước
+## 13. Transactions for Multi-Step Operations
 
-Tạo document, liên kết workspace và ghi sự kiện nghiệp vụ phải là một đơn vị nhất quán. Nếu một bước thất bại, không được để document mồ côi.
+Creating a document, linking it to a workspace, and recording a domain event must form one atomic unit. If one step fails, no orphaned document may remain.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -503,38 +503,38 @@ public class DocumentService {
 }
 ~~~
 
-AuditWriter trong ví dụ phải dùng cùng Spring-managed Neo4j infrastructure để tham gia transaction hiện tại. Nếu ghi audit sang hệ thống ngoài, thao tác đó không rollback cùng Neo4j; dùng transactional outbox hoặc sự kiện AFTER_COMMIT.
+`AuditWriter` in this example must use the same Spring-managed Neo4j infrastructure to participate in the active transaction. If writing audit events to an external system, that operation will not roll back alongside Neo4j; use a transactional outbox or `AFTER_COMMIT` events.
 
-Không gọi dịch vụ thanh toán, email hoặc HTTP bên ngoài trong khi đang giữ transaction graph nếu không cần thiết. Giữ transaction ngắn và xác định rõ thao tác nào phải nguyên tử.
+Avoid calling external payment, email, or HTTP services while holding a graph transaction unless strictly necessary. Keep transactions short and define clearly which operations must be atomic.
 
-## 14. Kiểm soát xóa và tính toàn vẹn quan hệ
+## 14. Deletion Control and Relationship Integrity
 
-Không xóa workspace bằng một câu DETACH DELETE rộng mà chưa xác định chính sách lưu trữ tài liệu. Chọn một chính sách:
+Do not delete a workspace with a sweeping `DETACH DELETE` without defining a document retention policy. Choose a clear policy:
 
-- Xóa mềm workspace và chặn mọi truy cập mới.
-- Archive tài liệu rồi xóa membership.
-- Xóa cứng theo quy trình được audit, backup và xác nhận.
+- Soft-delete the workspace and block all new access.
+- Archive documents and remove memberships.
+- Hard-delete via an audited, backed-up, and confirmed workflow.
 
-Trước khi xóa hoặc archive:
+Before deleting or archiving:
 
-1. Xác minh actor là OWNER active.
-2. Kiểm tra các dependency hoặc retention policy.
-3. Thực hiện thay đổi trong transaction.
-4. Ghi audit event phù hợp.
-5. Xác minh không còn relationship mồ côi theo mô hình.
+1. Verify the actor is an active OWNER.
+2. Check dependencies or retention policies.
+3. Perform mutations inside a transaction.
+4. Record the appropriate audit event.
+5. Verify no orphaned relationships remain under your model.
 
-Nếu xóa mềm, thống nhất cách lọc trạng thái trong mọi query. Một query bỏ quên điều kiện status <> 'DELETED' có thể làm tài liệu đã xóa xuất hiện trở lại.
+If soft-deleting, apply status filtering consistently across every query. A single query forgetting `status <> 'DELETED'` can resurrect deleted documents.
 
-## 15. Auditing và dấu vết thao tác
+## 15. Auditing and Operation Trails
 
-Document cần có createdAt, updatedAt, createdById và version. Bổ sung audit log cho thao tác quan trọng:
+Documents should carry `createdAt`, `updatedAt`, `createdById`, and `version`. Add audit logs for critical actions:
 
-- Ai tạo, sửa, archive hoặc khôi phục tài liệu.
-- Workspace và document bị tác động.
-- Thời điểm và loại hành động.
-- Request/correlation ID để liên kết log ứng dụng.
+- Who created, edited, archived, or restored a document.
+- Which workspace and document were affected.
+- Timestamp and action type.
+- Request/correlation ID to correlate with application logs.
 
-Để các annotation auditing hoạt động khi ghi qua repository/template, bật auditing trong cấu hình:
+For auditing annotations to work when persisting via repositories/templates, enable auditing in configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -546,70 +546,70 @@ public class Neo4jAuditingConfiguration {
 }
 ~~~
 
-Các câu Cypher ghi trực tiếp không tự chạy auditing callback; chúng phải đặt timestamp và actor property cần thiết trong query như ví dụ tạo document ở trên.
+Direct Cypher writes do not trigger auditing callbacks automatically; they must set required timestamps and actor properties inside the query as shown in the document-creation example above.
 
-Không lưu nội dung bí mật, token, password hoặc toàn bộ body nhạy cảm vào audit log. Audit cần đủ để điều tra nhưng không biến thành kho dữ liệu nhạy cảm thứ hai.
+Never store secrets, tokens, passwords, or sensitive full document bodies in audit logs. Audit trails must suffice for investigation without becoming a secondary sensitive-data store.
 
-Nếu cần audit không thể sửa bởi người dùng ứng dụng, dùng role database hạn chế quyền ghi/xóa audit hoặc gửi sự kiện tới hệ thống log append-only phù hợp. Không dựa vào một label Audit đơn thuần để bảo đảm bất biến.
+If audit records must be immutable to application users, use a database role restricting audit modifications/deletions or forward events to an appropriate append-only logging system. Never rely solely on an `Audit` label to guarantee immutability.
 
-## 16. Bộ integration test bắt buộc
+## 16. Mandatory Integration Test Suite
 
-Chạy test với Neo4j Testcontainers hoặc Neo4j Test Harness tương thích với phiên bản ứng dụng. Không dùng mock repository để chứng minh Cypher, constraint, transaction hoặc mapping.
+Run tests with Neo4j Testcontainers or Neo4j Test Harness compatible with your application version. Do not use mock repositories to prove Cypher, constraints, transactions, or mapping.
 
-Các nhóm test:
+Test categories:
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Mapping | Lưu User, Workspace, Membership và đọc lại | Đúng label, type, direction, role và status |
-| Constraint | Tạo hai user cùng email | Lần ghi vi phạm uniqueness bị từ chối |
-| Authorization | Viewer tạo document | Bị từ chối, graph không đổi |
-| Authorization | User không thuộc workspace đọc document | Không nhận được nội dung |
-| Tenant isolation | Editor workspace A đoán ID document workspace B | Không đọc hoặc sửa được |
-| Membership | Thành viên bị suspend rồi gọi API | Bị từ chối ngay request tiếp theo |
-| Injection | Title chứa chuỗi giống Cypher | Chỉ được lưu như dữ liệu, không thay đổi cấu trúc graph |
-| Transaction | Lỗi sau khi tạo document nhưng trước audit hoàn tất | Không còn document hoặc relationship dở dang |
-| Concurrency | Hai editor lưu cùng version | Một cập nhật thắng; cập nhật stale nhận conflict |
-| Idempotency | Gửi lại cùng request tạo membership | Không tạo relationship trùng |
-| Pagination | Tạo nhiều document cùng timestamp | Thứ tự ổn định, không lặp hoặc bỏ sót giữa trang |
-| Soft delete | Đọc danh sách sau khi archive/delete mềm | Tài liệu không xuất hiện ở endpoint không phù hợp |
+| Mapping | Save User, Workspace, Membership, and read back | Accurate labels, types, directions, role, and status |
+| Constraint | Create two users with the same email | Uniqueness-violating write is rejected |
+| Authorization | Viewer attempts to create a document | Rejected; graph unchanged |
+| Authorization | Non-member reads a document | Receives no content |
+| Tenant isolation | Editor of workspace A guesses a document ID from workspace B | Cannot read or modify it |
+| Membership | Suspended member calls API | Rejected immediately on the next request |
+| Injection | Title contains a Cypher-like payload | Stored purely as literal data; graph structure unchanged |
+| Transaction | Error after creating document but before audit finishes | No partial document or relationship remains |
+| Concurrency | Two editors save the same version | One update wins; stale update receives conflict |
+| Idempotency | Resend identical membership creation request | No duplicate relationship created |
+| Pagination | Create multiple documents with identical timestamps | Deterministic order, no duplicates or skipped items across pages |
+| Soft delete | List documents after archiving/soft-deleting | Document does not appear on inappropriate endpoints |
 
-Với test slice @DataNeo4jTest, nhớ rằng transaction imperative của test có thể rollback khi test kết thúc. Khi cần kiểm tra transaction riêng của service, tắt test-managed transaction bằng Propagation.NOT_SUPPORTED và gọi service qua Spring proxy. Với reactive, dùng ReactiveTransactionManager/TransactionalOperator và StepVerifier.
+With the `@DataNeo4jTest` slice, remember that the test's imperative transaction may roll back at the end of the test. When testing a service's own transaction boundary, disable the test-managed transaction with `Propagation.NOT_SUPPORTED` and invoke the service through its Spring proxy. For reactive flows, use `ReactiveTransactionManager`/`TransactionalOperator` and `StepVerifier`.
 
-## 17. Kiểm thử authorization theo ma trận
+## 17. Matrix-Based Authorization Testing
 
-Tạo fixture có ít nhất:
+Create a fixture containing at least:
 
-- User A là OWNER của workspace A.
-- User B là EDITOR của workspace A.
-- User C là VIEWER của workspace A.
-- User D không phải thành viên workspace A.
-- User B đồng thời là VIEWER của workspace B.
-- Một membership có trạng thái SUSPENDED.
+- User A as OWNER of workspace A.
+- User B as EDITOR of workspace A.
+- User C as VIEWER of workspace A.
+- User D as non-member of workspace A.
+- User B simultaneously as VIEWER of workspace B.
+- One membership with status SUSPENDED.
 
-Kiểm tra các cặp actor/action/resource. Đặc biệt, kiểm tra User B không được dùng quyền editor ở workspace A để sửa tài liệu trong workspace B. Đây là lỗi confused-deputy thường xuất hiện khi service chỉ kiểm tra role toàn cục.
+Test every actor/action/resource combination. Specifically, verify User B cannot use editor rights in workspace A to edit a document in workspace B. That confused-deputy bug frequently occurs when a service checks only global roles.
 
-Với mỗi request bị từ chối, xác minh cả HTTP status và graph state. Không chỉ assert exception; cần chứng minh không có node, property hoặc relationship nào bị ghi một phần.
+For every denied request, assert both the HTTP status and the graph state. Do not assert only the exception; prove no node, property, or relationship was partially written.
 
-## 18. Kiểm thử Cypher injection và dữ liệu đầu vào
+## 18. Testing Cypher Injection and Input Validation
 
-Thử các giá trị:
+Test with inputs containing:
 
-- Dấu nháy đơn và kép.
-- Dấu ngoặc, dấu gạch chéo và ký tự Unicode.
-- Chuỗi có đoạn Cypher như chuỗi đóng nháy, theo sau bởi DETACH DELETE.
-- Chuỗi rất dài vượt giới hạn nghiệp vụ.
-- Sort field hoặc filter field không nằm trong allowlist.
-- ID sai định dạng hoặc rỗng.
+- Single and double quotes.
+- Brackets, slashes, and Unicode characters.
+- Strings embedding Cypher fragments such as closing quotes followed by `DETACH DELETE`.
+- Very long strings exceeding business limits.
+- Sort or filter fields outside the allowlist.
+- Malformed or blank IDs.
 
-Kết quả đúng là dữ liệu được xử lý theo validation và parameter binding; không câu lệnh nào ngoài ý định được thực thi. Đặt giới hạn độ dài title/body/tag ở tầng API/domain, không chỉ trông chờ database.
+The expected behavior is that data is handled through validation and parameter binding, with no unintended statements executed. Enforce length limits for title/body/tag at the API/domain layers rather than relying solely on the database.
 
-Không dùng chuỗi tấn công phá hoại trên database dùng chung. Chạy test injection trong database test riêng, tạo fixture có thể xóa và xác minh graph sau test.
+Never run destructive attack strings against a shared database. Run injection tests in an isolated test database, create disposable fixtures, and inspect the graph afterward.
 
-## 19. Kiểm tra dữ liệu trước khi phát hành
+## 19. Pre-Release Data Audit Checks
 
-Viết các query audit để tìm dữ liệu không hợp lệ:
+Write audit queries to catch invalid data:
 
-Tài liệu không thuộc workspace nào:
+Documents belonging to no workspace:
 
 ~~~cypher
 MATCH (d:Document)
@@ -619,7 +619,7 @@ WHERE NOT EXISTS {
 RETURN d.id AS documentId;
 ~~~
 
-Membership trùng giữa cùng user và workspace:
+Duplicate memberships between the same user and workspace:
 
 ~~~cypher
 MATCH (u:User)-[m:MEMBER_OF]->(w:Workspace)
@@ -630,7 +630,7 @@ RETURN u.id AS userId,
        relationshipCount;
 ~~~
 
-Document thuộc nhiều workspace trong khi nghiệp vụ chỉ cho phép một workspace:
+Documents attached to multiple workspaces when business rules allow only one:
 
 ~~~cypher
 MATCH (w:Workspace)-[:CONTAINS]->(d:Document)
@@ -639,7 +639,7 @@ WHERE size(workspaceIds) > 1
 RETURN d.id AS documentId, workspaceIds;
 ~~~
 
-Tài liệu có người tạo không tồn tại:
+Documents referencing a non-existent creator:
 
 ~~~cypher
 MATCH (d:Document)
@@ -650,7 +650,7 @@ WHERE d.createdById IS NOT NULL
 RETURN d.id AS documentId, d.createdById AS createdById;
 ~~~
 
-Tag không còn được dùng:
+Orphaned tags no longer referenced:
 
 ~~~cypher
 MATCH (t:Tag)
@@ -660,22 +660,22 @@ WHERE NOT EXISTS {
 RETURN t.id AS tagId, t.name AS name;
 ~~~
 
-Các query trên là ví dụ cho mô hình đã chọn. Nếu quy tắc nghiệp vụ cho phép document chưa thuộc workspace hoặc tag chưa được dùng, hãy điều chỉnh báo cáo thay vì coi mọi kết quả là lỗi. Lưu kết quả audit cùng thời điểm chạy và quyết định xử lý.
+These queries illustrate checks for the chosen model. If business rules allow unattached documents or unused tags, adjust the report rather than flagging valid states as errors. Archive audit outputs with execution timestamps and remediation decisions.
 
-## 20. Hiệu năng và giới hạn tài nguyên
+## 20. Performance and Resource Limits
 
-Trước khi release:
+Before release:
 
-- Kiểm tra query list/detail bằng EXPLAIN và PROFILE với dữ liệu gần thực tế.
-- Xác minh index được dùng cho các predicate quan trọng.
-- Giới hạn page size ở server; không tin giá trị do client yêu cầu.
-- Tránh trả toàn bộ graph khi endpoint chỉ cần DTO.
-- Tránh collect() hoặc collectList() không giới hạn với graph lớn.
-- Đặt timeout hợp lý cho request và query.
-- Kiểm tra connection pool, acquisition timeout và số replica ứng dụng.
-- Đo p50/p95/p99 và memory trong tải thường lẫn tải đỉnh.
+- Inspect list/detail queries with `EXPLAIN` and `PROFILE` on production-like data.
+- Verify indexes are used for critical predicates.
+- Enforce server-side page size limits; never trust client-requested sizes.
+- Avoid returning the full graph when an endpoint only needs a DTO.
+- Avoid unbounded `collect()` or `collectList()` on large graphs.
+- Configure sensible request and query timeouts.
+- Review connection pool sizing, acquisition timeouts, and application replica counts.
+- Measure p50/p95/p99 latency and memory under both normal and peak load.
 
-Ví dụ phân trang ổn định, có kiểm tra membership:
+Example deterministic pagination with membership enforcement:
 
 ~~~cypher
 MATCH (actor:User {id: $actorId})-[membership:MEMBER_OF]->(workspace:Workspace {id: $workspaceId})
@@ -694,155 +694,155 @@ ORDER BY d.updatedAt DESC, d.id ASC
 LIMIT $pageSize;
 ~~~
 
-Ví dụ trên chỉ cho phép mọi thành viên active đọc tài liệu đã publish. Cursor nên được encode/validate để client không thể thay đổi điều kiện phân trang tùy ý. Giới hạn pageSize ở server và kiểm tra quyền trước khi truy cập workspace.
+This example allows active members to read published documents only. Cursors should be encoded and validated so clients cannot tamper with pagination conditions. Cap `pageSize` on the server and verify permissions before accessing the workspace.
 
-## 21. Observability và xử lý sự cố
+## 21. Observability and Incident Handling
 
-Ứng dụng phải phát ra log có cấu trúc và metric đủ để trả lời:
+The application must emit structured logs and metrics sufficient to answer:
 
-- Request nào chậm, endpoint nào thường lỗi?
-- Query nào chiếm nhiều thời gian?
-- Có bao nhiêu lỗi authorization, validation, constraint hoặc optimistic lock?
-- Pool có thường xuyên hết kết nối hoặc chờ lâu không?
-- Có dấu hiệu tăng heap, queue hoặc transaction duration không?
-- Release mới có làm thay đổi latency hoặc error rate không?
+- Which requests are slow and which endpoints fail most often?
+- Which queries consume the most time?
+- How many authorization, validation, constraint, or optimistic lock errors occur?
+- Does the connection pool frequently exhaust or experience long wait times?
+- Are there signs of growing heap, queue depth, or transaction duration?
+- Did a new release shift latency or error rates?
 
-Gắn requestId/trace ID vào log. Ghi actor ID và workspace ID khi chính sách dữ liệu cho phép, nhưng không ghi token, password hoặc document body nhạy cảm. Phân biệt lỗi 401, 403/404, 409, 422, 429 và 5xx để dashboard không gộp mọi lỗi thành một nhóm.
+Attach a `requestId`/trace ID to logs. Log actor ID and workspace ID when permitted by data policy, but never log tokens, passwords, or sensitive document bodies. Distinguish `401`, `403`/`404`, `409`, `422`, `429`, and `5xx` errors so dashboards do not lump everything together.
 
-Health check cần xác minh ứng dụng có thể phục vụ request và kết nối database theo chính sách triển khai. Readiness nên loại instance khỏi traffic khi dependency bắt buộc không sẵn sàng; liveness không nên restart liên tục chỉ vì một lỗi query tạm thời.
+Health checks must verify the application can serve requests and reach the database per deployment policy. Readiness should remove an instance from traffic when required dependencies are unavailable; liveness should not restart instances repeatedly over a transient query error.
 
-## 22. Backup, restore và khôi phục sau sự cố
+## 22. Backup, Restore, and Disaster Recovery
 
-Backup chỉ có giá trị khi đã thử restore. Tài liệu vận hành cần nêu:
+A backup is only valuable once a restore has been tested. Operational documentation must specify:
 
-- Cơ chế backup phù hợp với phiên bản Neo4j, edition và kiến trúc triển khai.
-- Lịch backup, thời gian lưu, vị trí lưu và người chịu trách nhiệm.
-- Mã hóa dữ liệu backup và quyền truy cập.
-- RPO (mức mất dữ liệu tối đa chấp nhận được) và RTO (thời gian khôi phục mục tiêu).
-- Cách restore vào môi trường cô lập để kiểm tra tính toàn vẹn.
-- Quy trình xác nhận ứng dụng hoạt động sau restore.
+- Backup mechanism suited to the Neo4j version, edition, and deployment topology.
+- Backup schedule, retention period, storage location, and owner.
+- Backup encryption and access controls.
+- RPO (maximum acceptable data loss) and RTO (target recovery time).
+- How to restore into an isolated environment to verify integrity.
+- Steps to verify application functionality after restore.
 
-Không sao chép thư mục data đang chạy như một backup tùy tiện. Dùng công cụ backup được hỗ trợ cho phiên bản Neo4j đang vận hành và tuân thủ hướng dẫn edition/cluster. Không ghi credential hoặc bản backup chứa dữ liệu thật vào repository code.
+Never copy a live running data directory as an ad-hoc backup. Use supported backup tooling for your Neo4j version and follow edition/cluster guidelines. Never commit credentials or backups containing real data into the code repository.
 
-## 23. Migration schema và phát hành an toàn
+## 23. Schema Migrations and Safe Releases
 
-Schema migration cần có version, được review và có log trạng thái. Trước migration:
+Schema migrations must be versioned, reviewed, and status-logged. Before migrating:
 
-1. Backup và xác nhận khả năng restore.
-2. Kiểm tra duplicate hoặc dữ liệu vi phạm constraint.
-3. Ước lượng thời gian tạo index/constraint.
-4. Chạy migration trên staging với dữ liệu tương đương.
-5. Kiểm tra tương thích giữa schema mới và phiên bản ứng dụng cũ đang chạy.
+1. Back up and confirm restore capability.
+2. Check for duplicates or data violating constraints.
+3. Estimate index/constraint build time.
+4. Run the migration on staging with representative data.
+5. Verify compatibility between the new schema and older running application versions.
 
-Ưu tiên chiến lược expand-contract:
+Prefer the expand–contract strategy:
 
-- **Expand:** thêm property/label/relationship mới theo cách ứng dụng cũ vẫn chạy được.
-- **Migrate:** backfill dữ liệu theo batch có thể tiếp tục sau lỗi.
-- **Switch:** triển khai ứng dụng mới đọc/ghi schema mới.
-- **Contract:** chỉ xóa cấu trúc cũ sau khi mọi instance và consumer cũ đã ngừng sử dụng.
+- **Expand:** add new properties/labels/relationships in a way older application instances can still tolerate.
+- **Migrate:** backfill data in resumable batches.
+- **Switch:** deploy the new application version reading/writing the new schema.
+- **Contract:** remove legacy structures only after all old instances and consumers have stopped using them.
 
-Không gộp thay đổi schema phá hủy và release ứng dụng trong một bước không thể khôi phục. Nếu migration không thể rollback, phải có forward-fix hoặc restore plan được phê duyệt trước.
+Never bundle destructive schema changes and application releases into an irreversible single step. If a migration cannot be rolled back, have a pre-approved forward-fix or restore plan ready.
 
-## 24. Tiêu chí nghiệm thu capstone
+## 24. Capstone Acceptance Criteria
 
-Capstone chỉ được coi là đạt khi các tiêu chí bắt buộc dưới đây có bằng chứng:
+The capstone passes only when all mandatory criteria below are backed by evidence:
 
-| Mã | Tiêu chí | Bằng chứng |
+| Code | Criterion | Evidence |
 |---|---|---|
-| D1 | Domain graph đúng label, type, direction và relationship properties | Entity mapping và integration test |
-| D2 | ID, normalized email, workspace slug và normalized tag name có uniqueness constraint | Migration Cypher và test duplicate |
-| D3 | Không tạo membership trùng qua request lặp | Idempotency test |
-| D4 | Tài liệu luôn gắn với workspace theo quy tắc | Transaction test và query audit |
-| S1 | Mọi endpoint đọc/ghi kiểm tra membership active | Authorization matrix test |
-| S2 | Role được kiểm tra theo từng workspace | Test chéo workspace |
-| S3 | Query bind parameter, sort/filter động có allowlist | Code review và injection test |
-| S4 | Secret không nằm trong source/log; database role tối thiểu | Config mẫu, secret policy và role review |
-| T1 | Rollback loại bỏ toàn bộ thay đổi trong nghiệp vụ lỗi | Integration test |
-| T2 | Stale update bị phát hiện | Optimistic locking test |
-| T3 | API trả lỗi nhất quán cho conflict/validation/authorization | API test |
-| O1 | Có health/readiness, log và metric thiết yếu | Dashboard hoặc mẫu log/metric |
-| O2 | Query quan trọng có kế hoạch và latency đo được | EXPLAIN/PROFILE và kết quả load test |
-| O3 | Có backup/restore runbook và bằng chứng restore | Biên bản restore thử |
-| R1 | Schema migration có version và tương thích rollout | Migration scripts và release notes |
-| R2 | Có hướng rollback/forward-fix và xác định RPO/RTO | Runbook triển khai |
+| D1 | Domain graph has accurate labels, types, directions, and relationship properties | Entity mappings and integration tests |
+| D2 | ID, normalized email, workspace slug, and normalized tag name have uniqueness constraints | Migration Cypher and duplicate tests |
+| D3 | No duplicate memberships created on repeated requests | Idempotency test |
+| D4 | Documents always belong to workspaces per business rules | Transaction test and audit queries |
+| S1 | Every read/write endpoint verifies active membership | Authorization matrix tests |
+| S2 | Roles are verified per workspace | Cross-workspace tests |
+| S3 | Queries bind parameters; dynamic sort/filter uses allowlists | Code review and injection tests |
+| S4 | Secrets absent from source/logs; least-privilege database role | Sample config, secret policy, and role review |
+| T1 | Rollback removes all partial changes on business errors | Integration test |
+| T2 | Stale updates are detected | Optimistic locking test |
+| T3 | API returns consistent errors for conflict/validation/authorization | API tests |
+| O1 | Essential health/readiness, logs, and metrics present | Dashboard or sample logs/metrics |
+| O2 | Critical queries have measured plans and latencies | EXPLAIN/PROFILE and load test results |
+| O3 | Backup/restore runbook and restore evidence exist | Restore drill record |
+| R1 | Schema migrations are versioned and rollout-compatible | Migration scripts and release notes |
+| R2 | Rollback/forward-fix path and RPO/RTO defined | Deployment runbook |
 
-## 25. Thang điểm gợi ý
+## 25. Suggested Grading Rubric
 
-| Hạng mục | Điểm |
+| Category | Points |
 |---|---:|
-| Mô hình graph, ID, constraint và tính toàn vẹn | 20 |
-| Authorization, tenant isolation và Cypher safety | 25 |
-| Transaction, optimistic locking và idempotency | 15 |
-| Integration test và bằng chứng kiểm thử | 15 |
-| Hiệu năng, observability và quản lý tài nguyên | 10 |
-| Backup/restore, migration và release readiness | 15 |
-| **Tổng** | **100** |
+| Graph model, IDs, constraints, and integrity | 20 |
+| Authorization, tenant isolation, and Cypher safety | 25 |
+| Transactions, optimistic locking, and idempotency | 15 |
+| Integration tests and testing evidence | 15 |
+| Performance, observability, and resource limits | 10 |
+| Backup/restore, migrations, and release readiness | 15 |
+| **Total** | **100** |
 
-Các lỗi sau là điều kiện không đạt dù tổng điểm cao:
+Any of the following is an automatic failing condition regardless of total score:
 
-- Người dùng không phải thành viên đọc được tài liệu của workspace khác.
-- Viewer có thể tạo hoặc sửa tài liệu.
-- Query có thể bị injection qua dữ liệu đầu vào.
-- Một nghiệp vụ lỗi để lại document hoặc relationship dở dang.
-- Credential production được commit vào source.
-- Không có backup có thể restore hoặc không có cách phục hồi sau migration lỗi.
+- A non-member can read documents from another workspace.
+- A viewer can create or edit documents.
+- A query is vulnerable to injection through user input.
+- A failed operation leaves an orphaned document or partial relationship.
+- Production credentials are committed to source control.
+- No restorable backup exists or there is no recovery plan for a failed migration.
 
-## 26. Sản phẩm cần nộp
+## 26. Deliverables to Submit
 
-Tổ chức kết quả capstone thành các artifact:
+Organize capstone deliverables into artifacts:
 
-1. **README:** mục tiêu, phiên bản công nghệ, cách chạy local/test và sơ đồ kiến trúc.
-2. **Domain model:** node, relationship properties, ID strategy và quy tắc ownership.
-3. **Schema migrations:** constraint, index và các bước backfill có version.
-4. **Application code:** repository, custom query, service transaction, security và API.
-5. **Test suite:** mapping, constraint, authorization, injection, rollback, concurrency và pagination.
-6. **Security review:** threat model ngắn, quyền database, secret/TLS và log redaction.
-7. **Operations runbook:** health, metrics, backup/restore, migration, deploy và incident response.
-8. **Release evidence:** test report, EXPLAIN/PROFILE, kết quả load test và checklist nghiệm thu.
+1. **README:** objectives, technology versions, local/test execution instructions, and architecture diagram.
+2. **Domain model:** nodes, relationship properties, ID strategy, and ownership rules.
+3. **Schema migrations:** constraints, indexes, and versioned backfill steps.
+4. **Application code:** repositories, custom queries, transactional services, security, and API.
+5. **Test suite:** mapping, constraints, authorization, injection, rollback, concurrency, and pagination.
+6. **Security review:** concise threat model, database privileges, secrets/TLS, and log redaction.
+7. **Operations runbook:** health, metrics, backup/restore, migrations, deployment, and incident response.
+8. **Release evidence:** test reports, EXPLAIN/PROFILE output, load test results, and acceptance checklist.
 
-## 27. Kế hoạch thực hiện theo thứ tự
+## 27. Step-by-Step Execution Plan
 
-1. Vẽ graph model và viết các invariant nghiệp vụ.
-2. Tạo schema migration, constraint và fixture dữ liệu.
-3. Implement entity, relationship properties và repository.
-4. Implement authentication principal và workspace authorization.
-5. Viết query list/detail/create/update có parameter binding.
-6. Thêm transaction, auditing, optimistic locking và idempotency.
-7. Viết integration test trên Neo4j test instance.
-8. Chạy query audit và xử lý dữ liệu sai.
-9. Đo hiệu năng, cấu hình giới hạn và bổ sung observability.
-10. Thử backup/restore, diễn tập release và hoàn thiện runbook.
+1. Draw the graph model and document business invariants.
+2. Create schema migrations, constraints, and data fixtures.
+3. Implement entities, relationship properties, and repositories.
+4. Implement principal authentication and workspace authorization.
+5. Write list/detail/create/update queries with parameter binding.
+6. Add transactions, auditing, optimistic locking, and idempotency.
+7. Write integration tests against a Neo4j test instance.
+8. Run audit queries and resolve invalid data.
+9. Measure performance, configure limits, and add observability.
+10. Practice backup/restore, rehearse release, and finalize the runbook.
 
-Không chuyển sang bước triển khai production khi các tiêu chí chặn phát hành trong phần nghiệm thu còn thất bại.
+Do not proceed to production deployment while release-blocking acceptance criteria remain unsatisfied.
 
-## 28. Câu hỏi tự đánh giá
+## 28. Self-Assessment Questions
 
-- Nếu user bị suspend khi đang mở màn hình document, request tiếp theo được xử lý thế nào?
-- Nếu client đoán được ID document của workspace khác, query nào ngăn truy cập?
-- Nếu hai editor cùng lưu một version, API phản hồi gì và người dùng khôi phục thay đổi thế nào?
-- Nếu tạo document thành công nhưng ghi audit thất bại, graph còn trạng thái dở dang không?
-- Nếu request gửi lại sau timeout, làm sao tránh tạo membership hoặc document trùng?
-- Nếu một Cypher query trả về domain entity thiếu relationship rồi code gọi save(), có thể xảy ra điều gì?
-- Nếu index migration thất bại vì duplicate hiện có, quy trình xử lý và tiếp tục release ra sao?
-- Nếu backup gần nhất bị hỏng, bằng chứng nào cho thấy hệ thống có thể phục hồi?
-- Bạn sẽ quan sát chỉ số nào để phân biệt query chậm với pool acquisition timeout?
-- Quyền nào cần thiết cho runtime database user và quyền nào chỉ migration pipeline mới được có?
+- If a user is suspended while viewing a document screen, how is their next request handled?
+- If a client guesses a document ID from another workspace, which query blocks access?
+- If two editors save the same version concurrently, how does the API respond and how does the user recover changes?
+- If creating a document succeeds but writing the audit record fails, does the graph retain partial state?
+- If a request is retried after a timeout, how are duplicate memberships or documents avoided?
+- If a Cypher query returns a domain entity missing relationships and the code calls `save()`, what can happen?
+- If an index migration fails because of existing duplicates, what is the remediation and release continuation workflow?
+- If the latest backup is corrupted, what evidence demonstrates the system can recover?
+- Which metrics distinguish a slow query from a connection pool acquisition timeout?
+- Which privileges belong to the runtime database user vs. only the migration pipeline?
 
-## 29. Nguyên tắc hoàn thành
+## 29. Completion Principles
 
-- Mọi node và relationship đều có ý nghĩa nghiệp vụ, ownership và hướng rõ ràng.
-- Constraint bảo vệ tính duy nhất; validation và transaction bảo vệ các invariant còn lại.
-- Mọi query truy cập dữ liệu tenant đều xác minh actor và membership.
-- Client không quyết định actor ID, role hoặc cú pháp Cypher.
-- Transaction ngắn, atomic và có kiểm thử rollback.
-- Cập nhật cạnh tranh được phát hiện hoặc thực hiện bằng phép toán nguyên tử.
-- Test chạy trên Neo4j thực tế tương thích, không chỉ mock repository.
-- Log và metric đủ để phát hiện lỗi mà không làm lộ dữ liệu nhạy cảm.
-- Backup đã được restore thử; migration và release có kế hoạch phục hồi.
+- Every node and relationship has clear business meaning, ownership, and direction.
+- Constraints enforce uniqueness; validation and transactions enforce remaining invariants.
+- Every query accessing tenant data verifies the actor and membership.
+- Clients never dictate actor IDs, roles, or Cypher syntax.
+- Transactions are short, atomic, and rollback-tested.
+- Concurrent updates are detected or executed via atomic operations.
+- Tests run against compatible real Neo4j, not solely mock repositories.
+- Logs and metrics suffice to detect failures without leaking sensitive data.
+- Backups have been restore-tested; migrations and releases have recovery plans.
 
-Một ứng dụng Spring Data Neo4j sẵn sàng triển khai khi tính đúng của graph, quyền truy cập, khả năng phục hồi và bằng chứng vận hành đều được kiểm chứng. Capstone này kết thúc bằng một quyết định release dựa trên tiêu chí nghiệm thu và dữ liệu kiểm thử, thay vì chỉ dựa vào việc ứng dụng khởi động thành công.
+A Spring Data Neo4j application is ready for deployment when graph accuracy, access control, resilience, and operational evidence are all verified. This capstone concludes with a release decision grounded in acceptance criteria and test evidence rather than merely seeing the application start up.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Object Mapping and Schema](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j – Repository Queries and Custom Cypher](https://docs.spring.io/spring-data/neo4j/reference/appendix/query-creation.html)

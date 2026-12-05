@@ -1,45 +1,45 @@
-# Kiểm tra quan hệ giữa tham số, gói dịch vụ và quyền của khách hàng
+# Validating relationships between parameters, service plans, and customer entitlements
 
-Khi một nền tảng gửi yêu cầu provision hoặc update đến service broker, request thường chứa service ID, plan ID và một tập tham số do người dùng lựa chọn. Mỗi giá trị có thể hợp lệ khi xét riêng nhưng không hợp lệ khi kết hợp với các giá trị còn lại. Ví dụ, tham số bật backup nâng cao chỉ có ý nghĩa với plan hỗ trợ backup; vùng triển khai mà khách hàng yêu cầu có thể không nằm trong entitlement của tenant; dung lượng yêu cầu có thể vượt quota còn lại của khách hàng.
+When a platform sends a provision or update request to a service broker, the request typically contains a service ID, plan ID, and a set of user-selected parameters. Each value may be valid in isolation yet invalid when combined with the remaining values. For example, an advanced backup parameter only makes sense for a plan supporting backups; a requested deployment region may lie outside the tenant's entitlement; or requested storage may exceed the customer's remaining quota.
 
-Vì vậy, kiểm tra request của broker cần đánh giá đồng thời ba yếu tố:
+Therefore, broker request validation must evaluate three factors together:
 
-1. **Tham số** mô tả cấu hình người dùng muốn áp dụng.
-2. **Service plan** xác định tập năng lực, giới hạn và cấu hình mà broker có thể cung cấp.
-3. **Entitlement của khách hàng** xác định khách hàng/tenant được phép sử dụng service, plan, vùng và hạn mức nào.
+1. **Parameters** describe the configuration the user wants to apply.
+2. **Service plan** defines the capabilities, limits, and configurations the broker can provide.
+3. **Customer entitlement** defines which services, plans, regions, and quotas the customer/tenant is permitted to use.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, việc kiểm tra này nên nằm trong application/domain layer sau khi request OSB đã được chuyển thành mô hình nội bộ và danh tính caller/tenant đã được xác minh. Infrastructure adapter chỉ nhận command đã qua kiểm tra và thực hiện thao tác trên backend. Cách tổ chức đó giúp broker từ chối cấu hình không hợp lệ trước khi tạo tài nguyên, đồng thời tránh để dữ liệu do client gửi quyết định quyền của chính client.
+In the SPRING_CLOUD_SERVICE_BROKER module, this validation belongs in the application/domain layer after the OSB request has been mapped into internal models and the caller/tenant identity has been verified. Infrastructure adapters receive only validated commands and execute operations against the backend. This organization lets the broker reject invalid configurations before creating resources while preventing client-supplied data from determining the client's own permissions.
 
-## 1. Ba nguồn dữ liệu và mức độ tin cậy
+## 1. Three data sources and trust levels
 
-Không phải mọi dữ liệu trong request đều có cùng mức độ tin cậy. Broker cần biết dữ liệu nào do người dùng cung cấp, dữ liệu nào thuộc catalog do broker quản lý và dữ liệu nào đến từ hệ thống entitlement đáng tin cậy.
+Not all data in a request carries the same level of trust. The broker must distinguish user-supplied data, broker-managed catalog data, and data from a trusted entitlement system.
 
-| Nguồn | Ví dụ | Vai trò | Cách sử dụng |
+| Source | Examples | Role | How to use |
 |---|---|---|---|
-| Request OSB | service ID, plan ID, parameters, context | Diễn tả yêu cầu của caller | Xem là input cần xác thực và kiểm tra |
-| Catalog/plan registry của broker | plan ID, giới hạn RAM, tính năng backup, vùng hỗ trợ | Định nghĩa năng lực broker công bố | Dùng làm nguồn chuẩn để diễn giải plan và parameter |
-| Entitlement/quota service | tenant được dùng plan nào, hạn mức, vùng được phép | Xác định quyền và ngân sách của khách hàng | Lấy từ nguồn đã xác thực, có kiểm soát freshness |
-| State store của broker | owner, plan hiện tại, tài nguyên đã dùng, operation đang chạy | Phản ánh trạng thái instance và reservation | Dùng để kiểm tra quan hệ với tài nguyên hiện hữu |
+| OSB request | service ID, plan ID, parameters, context | Expresses the caller's request | Treat as input requiring authentication and validation |
+| Broker's catalog/plan registry | plan ID, RAM limits, backup feature, supported regions | Defines capabilities published by the broker | Use as the authoritative source to interpret plans and parameters |
+| Entitlement/quota service | plans permitted for tenant, quotas, allowed regions | Defines customer permissions and budgets | Fetch from an authenticated source with freshness controls |
+| Broker state store | owner, current plan, used resources, active operation | Reflects instance state and reservations | Use to verify relationships with existing resources |
 
-Không tin các trường như tenantId, customerId, owner, isAdmin hoặc quota chỉ vì chúng xuất hiện trong parameters hay context của request. Các trường đó có thể bị người gửi tự đặt. Tenant và principal phải được suy ra từ cơ chế xác thực/ủy quyền đã cấu hình, hoặc từ context nền tảng chỉ khi broker có kênh tin cậy để xác minh nguồn gốc.
+Never trust fields such as tenantId, customerId, owner, isAdmin, or quota solely because they appear in request parameters or context. Those fields can be fabricated by the sender. Tenant and principal must be derived from the configured authentication/authorization mechanism, or from platform context only when the broker has a trusted channel to verify its origin.
 
-Tương tự, không để client gửi một giá trị như maxStorageGb=1000 rồi xem đó là giới hạn được cấp. Giới hạn phải đến từ plan registry và entitlement đã được broker xác minh.
+Similarly, never let a client send a value like maxStorageGb=1000 and treat it as a granted limit. Limits must come from the broker's verified plan registry and entitlement records.
 
-## 2. Phân biệt validation từng lớp và validation quan hệ
+## 2. Distinguishing single-layer validation from relational validation
 
-Validation từng lớp kiểm tra một đối tượng riêng lẻ. Validation quan hệ kiểm tra nhiều đối tượng cùng lúc.
+Single-layer validation checks one object in isolation. Relational validation checks multiple objects together.
 
-| Loại kiểm tra | Ví dụ | Câu hỏi |
+| Check type | Example | Question |
 |---|---|---|
-| Cú pháp/type | storageGb là số nguyên dương | Giá trị có đúng kiểu và định dạng không? |
-| Schema tham số | backupEnabled là boolean, region là chuỗi trong tập cho phép | Tham số có được định nghĩa và có kiểu hợp lệ không? |
-| Ràng buộc tham số | storageGb nằm trong khoảng 10–500 | Giá trị có nằm trong giới hạn khai báo không? |
-| Ràng buộc theo plan | Plan Basic không hỗ trợ backup nâng cao | Plan này có hỗ trợ tham số/tính năng đó không? |
-| Ràng buộc theo khách hàng | Tenant A không có entitlement cho plan HA | Khách hàng có quyền dùng lựa chọn này không? |
-| Ràng buộc liên kết | Plan HA yêu cầu vùng có ít nhất hai availability zone | Các lựa chọn có tương thích với nhau không? |
-| Ràng buộc theo trạng thái | Instance đang UPDATE thì không nhận thêm update | Thao tác có hợp lệ với trạng thái hiện tại không? |
+| Syntax/type | storageGb is a positive integer | Does the value have the right type and format? |
+| Parameter schema | backupEnabled is boolean, region is a string in an allowed set | Is the parameter defined and validly typed? |
+| Parameter constraints | storageGb lies within 10–500 | Does the value fall within declared bounds? |
+| Plan constraints | Basic plan does not support advanced backup | Does this plan support that parameter/feature? |
+| Customer constraints | Tenant A lacks entitlement for the HA plan | Is the customer allowed to use this option? |
+| Cross-parameter constraints | HA plan requires a region with at least two availability zones | Are the selections mutually compatible? |
+| State constraints | An instance in UPDATE state rejects another update | Is the operation valid in the current state? |
 
-Một request có thể vượt qua schema nhưng vẫn thất bại ở bước quan hệ. Ví dụ:
+A request may pass schema validation and still fail at the relational step. Example:
 
     {
       "service_id": "postgres-service",
@@ -51,13 +51,13 @@ Một request có thể vượt qua schema nhưng vẫn thất bại ở bước
       }
     }
 
-Giả sử Basic cho phép tối đa 50 GB và không hỗ trợ backup nâng cao. Các giá trị đều có thể đúng kiểu, nhưng request không hợp lệ theo plan. Broker cần báo lỗi validation phù hợp trước khi gọi backend.
+Suppose Basic allows up to 50 GB and does not support advanced backups. All values may have valid types, yet the request is invalid for the plan. The broker must return an appropriate validation error before calling the backend.
 
-## 3. Mô hình hóa plan capability và customer entitlement
+## 3. Modeling plan capabilities and customer entitlements
 
-Không nên để logic kiểm tra dựa trên chuỗi tên hiển thị như Basic, Premium hoặc Enterprise. Hãy dùng ID ổn định và một mô hình có kiểu cho giới hạn và capability.
+Do not base validation logic on display-name strings like Basic, Premium, or Enterprise. Use stable IDs and strongly typed models for limits and capabilities.
 
-Ví dụ mô hình plan nội bộ:
+Example internal plan model:
 
     public record PlanDefinition(
             String serviceId,
@@ -69,7 +69,7 @@ Ví dụ mô hình plan nội bộ:
             int maxConnections) {
     }
 
-Entitlement của khách hàng có thể được biểu diễn riêng:
+Customer entitlement can be modeled separately:
 
     public record CustomerEntitlement(
             String tenantId,
@@ -81,68 +81,68 @@ Entitlement của khách hàng có thể được biểu diễn riêng:
             String status) {
     }
 
-Hai mô hình có mục đích khác nhau. Plan definition mô tả broker có thể cung cấp gì; entitlement mô tả một khách hàng được phép sử dụng phần nào của năng lực đó và còn bao nhiêu hạn mức. Không gộp entitlement vào catalog công khai, vì quyền của mỗi tenant có thể khác nhau và không nên được công bố cho tenant khác.
+The two models serve different purposes. A plan definition describes what the broker can supply; an entitlement describes which portion of that capability a customer is allowed to use and how much quota remains. Do not embed entitlements into the public catalog, because each tenant's permissions may differ and should not be disclosed to other tenants.
 
-Nếu catalog thay đổi theo tenant, broker có thể lọc những service/plan mà tenant được phép nhìn thấy. Tuy nhiên, lọc catalog chỉ cải thiện trải nghiệm sử dụng. Mỗi yêu cầu provision hoặc update vẫn phải được kiểm tra entitlement tại server vì caller có thể gửi trực tiếp ID của plan không xuất hiện trong catalog mà họ đã xem trước đó.
+If the catalog varies by tenant, the broker may filter the services/plans that a tenant is allowed to see. However, catalog filtering only improves user experience. Every provision or update request must still enforce entitlement checks on the server, because callers can directly submit IDs of plans absent from the catalog they previously viewed.
 
-## 4. Quy trình kiểm tra request
+## 4. Request validation workflow
 
-Một trình tự hợp lý cho yêu cầu provision:
+A sound sequence for a provision request:
 
-1. Xác thực caller của OSB endpoint.
-2. Xác định tenant/principal từ nguồn đáng tin cậy.
-3. Parse request và kiểm tra cấu trúc cơ bản.
-4. Tìm service definition và plan theo ID trong catalog/registry của broker.
-5. Xác nhận service và plan thuộc cùng một service, đang được phép provision.
-6. Nạp entitlement hiện hành của tenant; kiểm tra trạng thái, thời hạn và phạm vi quyền.
-7. Validate từng parameter theo schema chung.
-8. Validate quan hệ parameter–plan: tính năng, vùng, dung lượng, số lượng replica và các ràng buộc phụ thuộc.
-9. Validate quan hệ plan–entitlement: tenant có được dùng plan và các capability được yêu cầu hay không.
-10. Kiểm tra quota còn lại và trạng thái tài nguyên hiện hữu.
-11. Tạo reservation/operation một cách nguyên tử, sau đó mới gọi adapter hạ tầng.
+1. Authenticate the caller of the OSB endpoint.
+2. Identify the tenant/principal from a trusted source.
+3. Parse the request and verify basic structure.
+4. Look up the service definition and plan by ID in the broker's catalog/registry.
+5. Confirm the service and plan belong to the same service and allow provisioning.
+6. Load the tenant's current entitlement; check status, expiration, and permission scope.
+7. Validate each parameter against the general schema.
+8. Validate parameter–plan relationships: features, region, storage, replica count, and dependent constraints.
+9. Validate plan–entitlement relationships: whether the tenant is allowed to use the plan and requested capabilities.
+10. Check remaining quota and existing resource state.
+11. Atomically create the reservation/operation, and only then invoke the infrastructure adapter.
 
-Thứ tự này giúp broker từ chối sớm các request không có quyền và không tiêu thụ tài nguyên khi cấu hình không hợp lệ. Một số bước có thể cần chạy cùng transaction hoặc cần kiểm tra lại ngay trước khi commit để tránh quota bị hai request đồng thời tiêu thụ vượt mức.
+This sequence lets the broker reject unauthorized requests early and avoid consuming resources on invalid configurations. Some steps may need to run within the same transaction or be rechecked right before commit to prevent concurrent requests from overdrawing quota.
 
-Luồng tổng quát:
+General flow:
 
     OSB request
-        -> Xác thực caller
-        -> Xác định tenant đáng tin cậy
-        -> Đọc service và plan theo ID
-        -> Đọc entitlement
-        -> Validate schema parameters
-        -> Validate parameters với plan
-        -> Validate plan với entitlement
-        -> Kiểm tra quota và trạng thái
+        -> Authenticate caller
+        -> Resolve trusted tenant
+        -> Look up service and plan by ID
+        -> Load entitlement
+        -> Validate parameter schema
+        -> Validate parameters against plan
+        -> Validate plan against entitlement
+        -> Check quota and state
         -> Reservation + operation
         -> Infrastructure adapter
 
-Nếu schema, quan hệ plan, entitlement hoặc quota không hợp lệ, broker trả lỗi OSB phù hợp và không gọi infrastructure adapter.
+If the schema, plan relationship, entitlement, or quota is invalid, the broker returns an appropriate OSB error and does not invoke the infrastructure adapter.
 
-## 5. Ví dụ quan hệ giữa parameters và plan
+## 5. Examples of parameter–plan relationships
 
-Giả sử broker cung cấp database với ba plan:
+Suppose a broker offers databases with three plans:
 
 | Plan | Storage | Backup | Regions | Connections |
 |---|---:|---|---|---:|
-| Basic | 10–50 GB | Cơ bản | region-a | 50 |
-| Standard | 10–500 GB | Cơ bản/nâng cao | region-a, region-b | 200 |
-| High Availability | 50–2000 GB | Nâng cao | region-a, region-b | 1000 |
+| Basic | 10–50 GB | Basic | region-a | 50 |
+| Standard | 10–500 GB | Basic/advanced | region-a, region-b | 200 |
+| High Availability | 50–2000 GB | Advanced | region-a, region-b | 1000 |
 
-Một số quy tắc quan hệ:
+Some relational rules:
 
-- storageGb phải nằm trong khoảng của plan đã chọn.
-- backupEnabled=true chỉ hợp lệ nếu plan có feature backup tương ứng.
-- region phải nằm trong tập vùng plan hỗ trợ.
-- Nếu replicaCount lớn hơn 1, plan phải hỗ trợ replication và vùng phải có topology phù hợp.
-- connectionLimit không được vượt mức plan cung cấp.
-- Một tham số chỉ có ý nghĩa khi một tham số khác được bật phải được kiểm tra theo quan hệ điều kiện. Ví dụ backupRetentionDays chỉ được phép khi backupEnabled=true.
+- storageGb must fall within the selected plan's range.
+- backupEnabled=true is valid only if the plan includes the corresponding backup feature.
+- region must be in the set of regions supported by the plan.
+- If replicaCount exceeds 1, the plan must support replication and the region must support the required topology.
+- connectionLimit must not exceed what the plan provides.
+- A parameter that only makes sense when another parameter is enabled must be checked conditionally. For example, backupRetentionDays is allowed only when backupEnabled=true.
 
-Không nên chỉ kiểm tra từng tham số riêng lẻ. Ví dụ backupRetentionDays=30 có thể hợp lệ về khoảng số ngày nhưng không hợp lệ khi backupEnabled=false. Đây là một ràng buộc chéo giữa hai parameter.
+Never validate each parameter solely in isolation. For instance, backupRetentionDays=30 may be valid as a day count yet invalid when backupEnabled=false. This is a cross-parameter constraint.
 
-## 6. Ví dụ validator Java theo plan
+## 6. Example plan-aware Java validator
 
-Một cách thiết kế là chuyển parameters thô thành một command đã chuẩn hóa, sau đó kiểm tra command cùng plan definition. Ví dụ sau minh họa domain validator độc lập với HTTP và SDK hạ tầng:
+One design is transforming raw parameters into a normalized command, then validating that command against the plan definition. The following example illustrates a domain validator independent of HTTP and infrastructure SDKs:
 
     public record DatabaseParameters(
             long storageGb,
@@ -171,14 +171,14 @@ Một cách thiết kế là chuyển parameters thô thành một command đã 
                 issues.add(new ValidationIssue(
                         "storageGb",
                         "OUT_OF_PLAN_RANGE",
-                        "Dung lượng vượt giới hạn của plan"));
+                        "Storage exceeds plan limits"));
             }
 
             if (!plan.supportedRegions().contains(parameters.region())) {
                 issues.add(new ValidationIssue(
                         "region",
                         "REGION_NOT_SUPPORTED",
-                        "Vùng triển khai không được plan hỗ trợ"));
+                        "Deployment region is not supported by the plan"));
             }
 
             if (parameters.backupEnabled()
@@ -186,7 +186,7 @@ Một cách thiết kế là chuyển parameters thô thành một command đã 
                 issues.add(new ValidationIssue(
                         "backupEnabled",
                         "FEATURE_NOT_INCLUDED",
-                        "Plan không hỗ trợ backup"));
+                        "Plan does not support backup"));
             }
 
             if (!parameters.backupEnabled()
@@ -194,41 +194,41 @@ Một cách thiết kế là chuyển parameters thô thành một command đã 
                 issues.add(new ValidationIssue(
                         "backupRetentionDays",
                         "DEPENDENT_PARAMETER",
-                        "Thời gian lưu backup chỉ áp dụng khi bật backup"));
+                        "Backup retention period applies only when backup is enabled"));
             }
 
             if (parameters.connectionLimit() > plan.maxConnections()) {
                 issues.add(new ValidationIssue(
                         "connectionLimit",
                         "OUT_OF_PLAN_RANGE",
-                        "Số kết nối vượt giới hạn của plan"));
+                        "Connection limit exceeds plan limits"));
             }
 
             return List.copyOf(issues);
         }
     }
 
-Các lớp và exception trong ví dụ là mô hình do ứng dụng định nghĩa. Ở hệ thống thực, cần kiểm tra cả giá trị null, số âm, giá trị mặc định và việc chuyển kiểu từ JSON. Không nên ép kiểu trực tiếp từ Map<String, Object> sang long hoặc boolean mà không xử lý trường hợp sai kiểu, thiếu trường hay số vượt phạm vi.
+The classes and exceptions in the example are application-defined models. In a real system, you must also handle nulls, negative numbers, default values, and type conversions from JSON. Never cast directly from `Map<String, Object>` to long or boolean without handling mismatched types, missing fields, or out-of-range numbers.
 
-Một điểm hữu ích của việc trả về danh sách ValidationIssue là broker có thể báo nhiều lỗi cấu hình trong một lần, thay vì bắt người dùng sửa từng lỗi một. Tuy nhiên, lỗi không nên tiết lộ thông tin entitlement của tenant khác hoặc chi tiết nội bộ của backend.
+One advantage of returning a list of ValidationIssue is that the broker can report multiple configuration errors at once rather than forcing users to fix them one by one. However, errors must not leak another tenant's entitlement info or internal backend details.
 
-## 7. Kiểm tra entitlement của khách hàng
+## 7. Validating customer entitlements
 
-Entitlement trả lời câu hỏi khách hàng có quyền sử dụng service/plan và các tính năng liên quan hay không. Một tenant có thể được phép dùng service database nhưng chỉ có quyền dùng Basic và Standard; tenant khác có entitlement cho High Availability hoặc vùng triển khai riêng.
+Entitlement answers whether a customer is permitted to use a service/plan and its associated features. One tenant may be allowed to use the database service only on Basic and Standard plans; another tenant may hold entitlements for High Availability or dedicated deployment regions.
 
-Ví dụ:
+Example:
 
-| Thuộc tính entitlement | Giá trị của tenant A | Quy tắc |
+| Entitlement attribute | Tenant A value | Rule |
 |---|---|---|
-| Services | postgres-service | Service request phải thuộc danh sách |
-| Plans | basic-plan, standard-plan | Plan HA không được phép |
-| Regions | region-a | Không được chọn region-b |
-| Storage quota | 500 GB tổng | Reservation mới không được làm vượt quota |
-| Instance quota | 10 instances | Không tạo instance thứ 11 |
-| Status | ACTIVE | Entitlement hết hạn hoặc bị đình chỉ thì từ chối |
-| Expiration | Thời điểm trong tương lai | Kiểm tra theo đồng hồ server và chính sách gia hạn |
+| Services | postgres-service | Requested service must belong to the list |
+| Plans | basic-plan, standard-plan | HA plan is disallowed |
+| Regions | region-a | Cannot select region-b |
+| Storage quota | 500 GB total | New reservation must not exceed quota |
+| Instance quota | 10 instances | Cannot create an 11th instance |
+| Status | ACTIVE | Reject if entitlement is expired or suspended |
+| Expiration | Timestamp in the future | Check against server clock and renewal policy |
 
-Ví dụ service kiểm tra entitlement:
+Example entitlement validation service:
 
     public final class EntitlementValidator {
 
@@ -245,81 +245,81 @@ Ví dụ service kiểm tra entitlement:
                 issues.add(new ValidationIssue(
                         "entitlement",
                         "ENTITLEMENT_INACTIVE",
-                        "Quyền sử dụng dịch vụ hiện không hoạt động"));
+                        "Service entitlement is currently inactive"));
             }
 
             if (!entitlement.expiresAt().isAfter(now)) {
                 issues.add(new ValidationIssue(
                         "entitlement",
                         "ENTITLEMENT_EXPIRED",
-                        "Quyền sử dụng dịch vụ đã hết hạn"));
+                        "Service entitlement has expired"));
             }
 
             if (!entitlement.allowedServiceIds().contains(serviceId)) {
                 issues.add(new ValidationIssue(
                         "serviceId",
                         "SERVICE_NOT_ENTITLED",
-                        "Khách hàng không có quyền sử dụng service này"));
+                        "Customer is not entitled to use this service"));
             }
 
             if (!entitlement.allowedPlanIds().contains(planId)) {
                 issues.add(new ValidationIssue(
                         "planId",
                         "PLAN_NOT_ENTITLED",
-                        "Khách hàng không có quyền sử dụng plan này"));
+                        "Customer is not entitled to use this plan"));
             }
 
             if (!entitlement.allowedRegions().contains(region)) {
                 issues.add(new ValidationIssue(
                         "region",
                         "REGION_NOT_ENTITLED",
-                        "Khách hàng không có quyền triển khai tại vùng này"));
+                        "Customer is not entitled to deploy in this region"));
             }
 
             return List.copyOf(issues);
         }
     }
 
-Đoạn code minh họa giả định entitlement đã được lấy theo tenant đã xác minh. Trong ứng dụng thật, phải xử lý entitlement không tồn tại, thời điểm hết hạn null theo schema, trạng thái bị thu hồi và lỗi khi entitlement service không truy cập được. Không mặc định cho phép khi không thể xác minh quyền; chính sách fail-open hay fail-closed phải được xác định rõ, và với thao tác tạo tài nguyên có chi phí thường cần từ chối khi không thể xác minh entitlement.
+This illustrative snippet assumes the entitlement has already been fetched for the verified tenant. In a real application, handle missing entitlements, null expiration timestamps depending on schema, revoked states, and failures when the entitlement service is unreachable. Never default to allowing access when entitlement cannot be verified; a fail-open or fail-closed policy must be clearly defined, and cost-incurring resource creation generally requires rejecting requests when entitlement cannot be verified.
 
-## 8. Kiểm tra quota và tránh vượt hạn mức khi có request đồng thời
+## 8. Checking quotas and preventing over-allocation under concurrent requests
 
-Một lỗi thường gặp là đọc quota còn 100 GB, sau đó hai request cùng kiểm tra một lúc và mỗi request đều tạo tài nguyên 80 GB. Cả hai đều thấy request của mình hợp lệ, nhưng tổng 160 GB vượt quota.
+A common bug is reading 100 GB of remaining quota, then two concurrent requests both check at the same time and each creates an 80 GB resource. Both see their own request as valid, yet the combined 160 GB exceeds the quota.
 
-Vì vậy, kiểm tra quota và giữ chỗ tài nguyên phải có tính nguyên tử. Một cách tiếp cận:
+Therefore, quota checks and resource reservations must be atomic. One approach:
 
-1. Đọc entitlement và mức sử dụng hiện tại.
-2. Bắt đầu transaction hoặc dùng cơ chế reservation có atomic compare-and-set.
-3. Tạo reservation gắn với tenant và operation ID, bảo đảm tổng used + reserved + requested không vượt quota.
-4. Commit reservation trước khi dispatch công việc provision.
-5. Khi provision thành công, chuyển reservation thành usage thực tế.
-6. Khi thất bại hoàn toàn hoặc hủy operation, giải phóng reservation theo quy tắc idempotent.
+1. Read entitlement and current usage.
+2. Start a transaction or use an atomic compare-and-set reservation mechanism.
+3. Create a reservation tied to the tenant and operation ID, ensuring used + reserved + requested does not exceed quota.
+4. Commit the reservation before dispatching the provisioning job.
+5. When provisioning succeeds, convert the reservation into actual usage.
+6. On total failure or operation cancellation, release the reservation idempotently.
 
-Với nhiều broker replica, khóa trong bộ nhớ của một instance không đủ. Cần dùng database constraint, row-level lock, optimistic version, atomic update hoặc một quota service có API reservation đảm bảo tính nhất quán.
+With multiple broker replicas, an in-memory lock on a single instance is insufficient. Use database constraints, row-level locks, optimistic versioning, atomic updates, or a quota service with a consistent reservation API.
 
-Reservation cũng cần có thời hạn và quy trình reconcile. Nếu worker chết giữa chừng, reservation không nên bị giữ vô hạn; nhưng cũng không được giải phóng khi backend đã tạo tài nguyên. Reconciler phải đối chiếu operation, reservation và trạng thái thực tế của backend trước khi quyết định giải phóng hay chuyển thành usage.
+Reservations also need a TTL and a reconciliation process. If a worker crashes midway, a reservation should not remain held indefinitely; yet it also must not be released if the backend already created the resource. The reconciler must cross-check the operation, reservation, and actual backend state before deciding whether to release or convert to usage.
 
-## 9. Validation khi update plan hoặc parameters
+## 9. Validation when updating plans or parameters
 
-Provision và update có ngữ cảnh khác nhau. Khi provision, broker kiểm tra cấu hình khởi tạo. Khi update, broker còn phải so sánh trạng thái hiện tại với trạng thái đích và xác định thay đổi có thể thực hiện an toàn hay không.
+Provisioning and updating have different contexts. During provisioning, the broker validates initial configuration. During an update, the broker must also compare the current state against the target state and determine whether the change can be performed safely.
 
-Ví dụ một instance đang dùng Standard với 120 GB storage. Người dùng gửi update để chuyển về Basic có giới hạn tối đa 50 GB. Request có thể hợp lệ về schema nhưng không thể áp dụng vì dung lượng hiện tại vượt mức plan đích.
+For example, an instance is running on Standard with 120 GB of storage. A user sends an update to downgrade to Basic, which caps storage at 50 GB. The request may be schema-valid yet unapplicable because current storage exceeds the target plan's maximum.
 
-Khi update, cần kiểm tra:
+During an update, verify:
 
-- Instance tồn tại, thuộc đúng tenant và đang ở trạng thái cho phép update.
-- Service ID trong request khớp với service của instance đã lưu.
-- Plan đích thuộc service đó và entitlement hiện tại cho phép sử dụng.
-- Cặp plan nguồn/đích nằm trong transition policy.
-- Parameter mới hợp lệ theo plan đích.
-- Thay đổi không vi phạm dữ liệu hiện có, quota, vùng, binding hoặc phụ thuộc khác.
-- Không có operation thay đổi vòng đời khác đang chạy trên cùng instance.
+- The instance exists, belongs to the right tenant, and is in an updatable state.
+- The service ID in the request matches the persisted service of the instance.
+- The target plan belongs to that service and the current entitlement permits using it.
+- The source/target plan pair is allowed by the transition policy.
+- New parameters are valid under the target plan.
+- The change does not violate existing data, quotas, region, bindings, or other dependencies.
+- No other lifecycle-changing operation is currently running on the same instance.
 
-Không thay plan hiện tại trong state store ngay khi nhận request. Với update bất đồng bộ, lưu currentPlanId, targetPlanId và operation ID riêng. Chỉ cập nhật plan có hiệu lực sau khi backend xác nhận thành công. Nếu update thất bại một phần, cần reconcile hoặc rollback trước khi giải phóng reservation.
+Do not overwrite the current plan in the state store immediately upon receiving the request. For asynchronous updates, persist currentPlanId, targetPlanId, and operation ID separately. Update the effective plan only after the backend confirms success. If the update partially fails, reconcile or roll back before releasing the reservation.
 
-## 10. Tích hợp validation vào application service
+## 10. Integrating validation into the application service
 
-OSB handler nên làm nhiệm vụ chuyển request framework thành command. Application service điều phối các validator và repository. Một luồng khái niệm:
+The OSB handler should focus on translating framework requests into commands. The application service coordinates validators and repositories. A conceptual flow:
 
     public Mono<ProvisionResult> provision(ProvisionCommand command) {
         return tenantResolver.resolve(command.authenticatedCaller())
@@ -339,69 +339,69 @@ OSB handler nên làm nhiệm vụ chuyển request framework thành command. Ap
                                 compensateReservation(reservation, error)));
     }
 
-Đây là pseudocode Reactor mô tả thứ tự phụ thuộc, không phải một implementation hoàn chỉnh. Cần định nghĩa rõ transaction boundary, cách phân loại lỗi và hành vi khi infrastructureProvisioner timeout nhưng backend có thể đã thực hiện một phần. Nếu validation cần gọi nhiều dịch vụ blocking, không chạy chúng trực tiếp trên event-loop.
+This is Reactor pseudocode illustrating dependency order, not a complete implementation. Clearly define transaction boundaries, error classification, and behavior when infrastructureProvisioner times out even though the backend may have partially executed. If validation must call blocking services, do not run them directly on the event loop.
 
-Nên tách các thành phần để kiểm thử độc lập:
+Separate components for independent testing:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Parameter schema validator | Kiểm tra type, required, range, enum và cấu trúc |
-| Plan compatibility validator | Kiểm tra parameter và capability theo plan |
-| Entitlement validator | Kiểm tra quyền service, plan, feature và region |
-| Quota reservation service | Giữ chỗ quota nguyên tử và giải phóng an toàn |
-| Instance state validator | Kiểm tra trạng thái, owner và operation đang chạy |
-| Application service | Điều phối validation, reservation và provisioning |
-| OSB error mapper | Ánh xạ lỗi nghiệp vụ sang response phù hợp với OSB/framework |
+| Parameter schema validator | Checks types, required fields, ranges, enums, and structure |
+| Plan compatibility validator | Checks parameters and capabilities against the plan |
+| Entitlement validator | Checks service, plan, feature, and region permissions |
+| Quota reservation service | Atomically reserves and safely releases quota |
+| Instance state validator | Checks state, owner, and active operations |
+| Application service | Coordinates validation, reservation, and provisioning |
+| OSB error mapper | Maps domain errors to OSB/framework-compliant responses |
 
-## 11. Phản hồi lỗi và tránh rò rỉ thông tin
+## 11. Error responses and avoiding information leakage
 
-Khi validation thất bại, broker cần phân biệt lỗi request, lỗi quyền và lỗi phụ thuộc:
+When validation fails, the broker must distinguish request errors, authorization errors, and dependency errors:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Example | Handling |
 |---|---|---|
-| Invalid parameter | Sai kiểu, ngoài khoảng, thiếu trường bắt buộc | Trả lỗi request theo hợp đồng OSB |
-| Plan incompatibility | Tính năng không có trong plan hoặc region không hỗ trợ | Từ chối cấu hình và chỉ rõ trường liên quan ở mức an toàn |
-| Entitlement denied | Tenant không được dùng plan hoặc region | Từ chối theo chính sách authorization |
-| Quota exceeded | Hết storage quota hoặc instance quota | Từ chối hoặc hướng dẫn khách hàng xử lý quota |
-| Entitlement unavailable | Không thể xác minh quyền do hệ thống phụ thuộc lỗi | Không provision khi chưa xác minh được quyền |
-| Concurrent modification | Instance đang có operation khác hoặc version đã thay đổi | Yêu cầu caller đọc lại trạng thái hoặc xử lý theo quy tắc retry |
+| Invalid parameter | Wrong type, out of range, missing required field | Return a request error per OSB contract |
+| Plan incompatibility | Feature absent from plan or unsupported region | Reject configuration and safely identify the offending field |
+| Entitlement denied | Tenant not permitted to use the plan or region | Reject per authorization policy |
+| Quota exceeded | Storage quota or instance quota exhausted | Reject or guide the customer on handling quota |
+| Entitlement unavailable | Cannot verify permissions due to dependency failure | Do not provision while permissions remain unverified |
+| Concurrent modification | Instance has another active operation or version changed | Ask caller to re-read state or follow retry rules |
 
-Mã HTTP và body lỗi cụ thể phải theo phiên bản OSB và Spring Cloud Open Service Broker mà ứng dụng hỗ trợ. Không tự tạo response ngoài hợp đồng chỉ để biểu diễn một mã lỗi nội bộ. Error mapper nên giữ thông tin đủ để người dùng sửa request, nhưng không tiết lộ quota của tenant khác, quy tắc chống gian lận, secret, stack trace hoặc chi tiết API backend.
+Specific HTTP status codes and error bodies must match the OSB and Spring Cloud Open Service Broker versions supported by the application. Do not invent out-of-contract responses solely to expose an internal error code. Error mappers should provide enough info for users to fix requests without leaking other tenants' quotas, anti-fraud rules, secrets, stack traces, or backend API internals.
 
-Log cần có correlation ID, tenant ID đã chuẩn hóa, service/plan ID, operation ID và mã lỗi. Tránh ghi toàn bộ parameters nếu có thể chứa mật khẩu, token, dữ liệu cá nhân hoặc cấu hình nhạy cảm. Có thể ghi tên trường lỗi và loại validation để chẩn đoán mà không lưu giá trị nhạy cảm.
+Logs should include correlation ID, normalized tenant ID, service/plan ID, operation ID, and error code. Avoid logging full parameters if they may contain passwords, tokens, personal data, or sensitive settings. You can log invalid field names and validation types for diagnostics without storing sensitive values.
 
-## 12. Kiểm thử quan hệ parameter–plan–entitlement
+## 12. Testing parameter–plan–entitlement relationships
 
-Unit test nên bao phủ cả trường hợp hợp lệ lẫn trường hợp từng thành phần riêng lẻ hợp lệ nhưng quan hệ tổng thể không hợp lệ.
+Unit tests should cover both valid cases and cases where individual components look valid in isolation yet the overall relationship is invalid.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Parameter nằm trong giới hạn plan và tenant có entitlement | Validation thành công |
-| Storage vượt max của plan nhưng vẫn dưới quota tenant | Từ chối do plan constraint |
-| Plan hợp lệ nhưng tenant không có quyền dùng plan | Từ chối do entitlement |
-| Tenant có plan entitlement nhưng region không được plan hỗ trợ | Từ chối do plan compatibility |
-| Region được plan hỗ trợ nhưng tenant không có quyền ở region đó | Từ chối do entitlement |
-| Backup retention lớn hơn 0 khi backup bị tắt | Từ chối do phụ thuộc giữa parameters |
-| Plan đích hợp lệ nhưng instance đang UPDATE | Từ chối do state conflict |
-| Hai request đồng thời cùng sử dụng quota còn lại | Chỉ reservation phù hợp với hạn mức được commit |
-| Entitlement đã hết hạn | Từ chối provision/update theo chính sách |
-| Entitlement service không truy cập được | Không tự động cấp quyền khi chưa xác minh được entitlement |
-| Worker retry sau khi provision một phần | Reservation và tài nguyên được reconcile, không tạo trùng |
+| Parameters within plan limits and tenant holds entitlement | Validation succeeds |
+| Storage exceeds plan max while still below tenant quota | Rejected due to plan constraint |
+| Plan valid yet tenant lacks entitlement for the plan | Rejected due to entitlement |
+| Tenant holds plan entitlement yet region is unsupported by plan | Rejected due to plan compatibility |
+| Region supported by plan yet tenant lacks entitlement for that region | Rejected due to entitlement |
+| Backup retention greater than 0 when backup is disabled | Rejected due to inter-parameter dependency |
+| Target plan valid yet instance is currently UPDATE | Rejected due to state conflict |
+| Two concurrent requests competing for remaining quota | Only reservations fitting the quota are committed |
+| Entitlement expired | Provision/update rejected per policy |
+| Entitlement service unreachable | Never auto-grant access when entitlement cannot be verified |
+| Worker retries after partial provision | Reservation and resource reconciled without duplicates |
 
-Ngoài unit test, cần integration test cho transaction/reservation và contract test qua OSB endpoint. Các test concurrency nên chạy với nhiều transaction hoặc nhiều worker để chứng minh quota không bị vượt khi request đến đồng thời. Test phải kiểm tra cả trạng thái sau lỗi, vì chỉ xác nhận response HTTP không đủ để chứng minh broker đã giải phóng reservation hoặc giữ instance state chính xác.
+Beyond unit tests, write integration tests for transactions/reservations and contract tests through OSB endpoints. Concurrency tests should run across multiple transactions or workers to prove quota cannot be exceeded under concurrent requests. Tests must also verify post-failure state, since verifying the HTTP response alone does not prove the broker released reservations or preserved accurate instance state.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-- Chỉ validate từng parameter mà không kiểm tra quan hệ giữa các parameter.
-- Tin tenant ID, quota hoặc role do client gửi trong request.
-- Chỉ kiểm tra entitlement khi hiển thị catalog nhưng bỏ qua ở provision/update.
-- Dùng tên plan hiển thị để xác định giới hạn thay vì ID ổn định.
-- Coi free=true hoặc một metadata flag là bằng chứng khách hàng được cấp quyền.
-- Đọc quota rồi provision mà không reservation nguyên tử.
-- Giải phóng reservation ngay khi timeout dù backend có thể đã tạo tài nguyên.
-- Dùng cùng một validator cho provision và update mà không xét trạng thái instance hiện tại.
-- Trả chi tiết entitlement hoặc cấu hình backend trong lỗi công khai.
+- Validating individual parameters without checking cross-parameter relationships.
+- Trusting tenant IDs, quotas, or roles sent by the client in the request.
+- Checking entitlements only when rendering the catalog while skipping checks during provision/update.
+- Using display plan names to determine limits instead of stable IDs.
+- Treating free=true or a metadata flag as proof that a customer is entitled.
+- Reading quota and provisioning without atomic reservation.
+- Releasing a reservation immediately on timeout even though the backend may have created the resource.
+- Using the exact same validator for provision and update without considering current instance state.
+- Returning entitlement details or backend configuration in public errors.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra quan hệ giữa tham số, gói dịch vụ và quyền của khách hàng là bước bảo vệ quan trọng trước khi service broker tạo hoặc thay đổi tài nguyên. Broker cần diễn giải request bằng catalog/plan registry đáng tin cậy, xác định tenant từ caller đã xác thực, kiểm tra parameters theo capability của plan và đối chiếu entitlement/quota hiện hành. Với quota, cần reservation nguyên tử để xử lý request đồng thời; với update hoặc thao tác bất đồng bộ, cần giữ trạng thái và operation nhất quán qua retry, lỗi một phần và reconcile. Khi các kiểm tra này được tổ chức trong application/domain layer, broker Spring Cloud có thể cung cấp dịch vụ linh hoạt mà vẫn kiểm soát được quyền sử dụng và giới hạn tài nguyên của từng khách hàng.
+Validating relationships between parameters, service plans, and customer entitlements is an essential safeguard before a service broker creates or modifies resources. The broker must interpret requests using a trusted catalog/plan registry, determine the tenant from the authenticated caller, validate parameters against plan capabilities, and check current entitlements and quotas. For quotas, atomic reservations are required to handle concurrent requests; for updates or asynchronous operations, state and operations must stay consistent across retries, partial failures, and reconciliation. When these checks are structured inside the application/domain layer, a Spring Cloud broker can offer flexible services while enforcing each customer's permissions and resource limits.

@@ -1,52 +1,52 @@
-# Tệp script Spring Shell và giới hạn ngôn ngữ lệnh của nó
+# Spring Shell Script Files and Command Language Limitations
 
-Spring Shell cung cấp khả năng đọc một tệp chứa nhiều command rồi thực thi lần lượt. Cách này hữu ích khi cần khởi tạo dữ liệu, thiết lập môi trường, chạy một chuỗi thao tác lặp lại hoặc chuẩn bị phiên làm việc cho người vận hành.
+Spring Shell provides the ability to read a file containing multiple commands and execute them sequentially. This approach is useful when you need to initialize data, set up an environment, run a repeated sequence of operations, or prepare a working session for operators.
 
-Tệp script Spring Shell là danh sách các command mà chính Spring Shell hiểu. Nó dùng parser, cách đặt tên option, quy tắc dấu nháy và cơ chế thực thi command của ứng dụng. Tệp này không phải Bash script, PowerShell script hay một ngôn ngữ lập trình tổng quát. Các cấu trúc như biến shell, `if`, `for`, `&&`, pipe và chuyển hướng không tự nhiên có ý nghĩa trong tệp script Spring Shell.
+A Spring Shell script file is a list of commands understood by Spring Shell itself. It uses the application's parser, option naming conventions, quoting rules, and command execution mechanism. This file is not a Bash script, a PowerShell script, or a general-purpose programming language. Constructs such as shell variables, `if`, `for`, `&&`, pipes, and redirection do not inherently have meaning inside a Spring Shell script file.
 
-Bài học tập trung vào built-in `script`, cú pháp tệp được tài liệu hỗ trợ và những giới hạn cần biết khi tự động hóa. Các khác biệt được đối chiếu giữa Spring Shell 3.1.3 và Spring Shell 4.0.4.
+This lesson focuses on the built-in `script` command, the documented file syntax, and the limitations you need to know when automating. Differences are compared between Spring Shell 3.1.3 and Spring Shell 4.0.4.
 
-## 1. Tệp script Spring Shell dùng để làm gì?
+## 1. What Is a Spring Shell Script File Used For?
 
-Một tệp script chứa các command hợp lệ của ứng dụng Spring Shell. Khi chạy tệp, framework đọc từng dòng, phân tích dòng đó như một command và thực thi theo thứ tự.
+A script file contains valid commands for a Spring Shell application. When running the file, the framework reads each line, parses it as a command, and executes them in order.
 
-Ví dụ ứng dụng quản lý kho có các command:
+For example, an inventory management application has the following commands:
 
-- `warehouse list`: xem danh sách kho.
-- `product create`: tạo sản phẩm.
-- `stock adjust`: điều chỉnh tồn kho.
-- `stock report`: tạo báo cáo.
+- `warehouse list`: view the list of warehouses.
+- `product create`: create a product.
+- `stock adjust`: adjust inventory levels.
+- `stock report`: generate a report.
 
-Thay vì nhập từng command mỗi lần cần chuẩn bị dữ liệu thử nghiệm, có thể lưu chuỗi thao tác vào một tệp:
+Instead of typing each command every time you need to prepare test data, you can save the sequence of operations into a file:
 
 ```text
-// Kiểm tra phiên bản và danh sách kho
+// Check the version and warehouse list
 version
 warehouse list
 
-// Tạo sản phẩm mẫu
-product create --sku SKU-100 --name "Bàn phím cơ"
+// Create a sample product
+product create --sku SKU-100 --name "Mechanical keyboard"
 
-// Nhập số lượng ban đầu
+// Enter initial quantity
 stock adjust --sku SKU-100 --warehouse HN --quantity 20
 
-// Xem kết quả
+// View the result
 stock show --sku SKU-100 --warehouse HN
 ```
 
-Mỗi dòng command được thực thi theo thứ tự xuất hiện. Tệp có thể được dùng lại trong môi trường phát triển, kiểm thử hoặc thao tác vận hành nếu các command và dữ liệu đầu vào phù hợp.
+Each command line is executed in the order it appears. The file can be reused in development, testing, or operational tasks if the commands and input data are appropriate.
 
-## 2. Built-in command `script`
+## 2. The Built-in `script` Command
 
-Spring Shell cung cấp command tích hợp tên `script`. Command này đọc một tệp cục bộ và phát lại các command được tìm thấy trong đó. Có thể chạy `help script` trong ứng dụng để xem cú pháp chính xác của phiên bản đang dùng.
+Spring Shell provides a built-in command named `script`. This command reads a local file and replays the commands found in it. You can run `help script` in the application to see the exact syntax for the version you are using.
 
-Trong Spring Shell 3.1.x, tài liệu mô tả `script` nhận một tệp cục bộ làm đối số. Ví dụ thông dụng:
+In Spring Shell 3.1.x, the documentation describes `script` as accepting a local file as an argument. Common example:
 
 ```text
 shell:>script --file /opt/inventory/setup.shell
 ```
 
-Trong Spring Shell 4.0.4, tài liệu chỉ rõ option `--file` và hỗ trợ đường dẫn tuyệt đối hoặc Spring resource reference:
+In Spring Shell 4.0.4, the documentation specifies the `--file` option and supports absolute paths or Spring resource references:
 
 ```text
 shell:>script --file /opt/inventory/setup.shell
@@ -54,51 +54,51 @@ shell:>script --file file:/opt/inventory/setup.shell
 shell:>script --file classpath:scripts/setup.shell
 ```
 
-`classpath:` hữu ích khi tệp script được đóng gói cùng ứng dụng, chẳng hạn tài nguyên nằm trong `src/main/resources/scripts/`. `file:` chỉ rõ tài nguyên trên hệ thống file. Hỗ trợ classpath reference được bổ sung trong Spring Shell 4.0.4; không nên giả định cú pháp này có trong mọi bản 4.0.x trước đó.
+`classpath:` is useful when the script file is packaged with the application, such as resources located in `src/main/resources/scripts/`. `file:` explicitly specifies a resource on the filesystem. Classpath reference support was added in Spring Shell 4.0.4; you should not assume this syntax is available in earlier 4.0.x releases.
 
-Nếu đường dẫn có khoảng trắng, hãy đặt giá trị option trong dấu nháy theo parser của phiên bản đang chạy:
+If the path contains spaces, wrap the option value in quotes according to the parser of the running version:
 
 ```text
-shell:>script --file "/opt/inventory/scripts/setup kho.shell"
+shell:>script --file "/opt/inventory/scripts/setup warehouse.shell"
 ```
 
-## 3. Cấu trúc và cú pháp tệp script
+## 3. Script File Structure and Syntax
 
-Tài liệu Spring Shell 4.0.4 quy định tệp script chứa một command trên mỗi dòng và các command được thực thi theo thứ tự. Dòng comment bắt đầu bằng `//`.
+The Spring Shell 4.0.4 documentation specifies that a script file contains one command per line and commands are executed in order. Comment lines start with `//`.
 
 ```text
-// Bước 1: kiểm tra trạng thái
+// Step 1: check status
 version
 warehouse list
 
-// Bước 2: tạo dữ liệu
-product create --sku SKU-200 --name "Chuột không dây"
+// Step 2: create data
+product create --sku SKU-200 --name "Wireless mouse"
 stock adjust --sku SKU-200 --warehouse HCM --quantity 15
 
-// Bước 3: kiểm tra dữ liệu
+// Step 3: verify data
 stock show --sku SKU-200 --warehouse HCM
 ```
 
-Các nguyên tắc nên áp dụng:
+Principles to follow:
 
-1. Mỗi command hoàn chỉnh nằm trên một dòng để tệp dễ đọc và dễ chuyển giữa các phiên bản.
-2. Dùng `//` ở đầu dòng để ghi chú. Đây là dạng comment được tài liệu Spring Shell mô tả.
-3. Dùng dấu nháy quanh giá trị có khoảng trắng, ví dụ `--name "Chuột không dây"`.
-4. Dùng tên option, alias và giá trị đúng như command khai báo trong ứng dụng.
-5. Đặt các bước kiểm tra trước hoặc sau thao tác ghi dữ liệu để người vận hành dễ xác nhận kết quả.
+1. Keep each complete command on a single line so the file is readable and portable across versions.
+2. Use `//` at the beginning of a line for notes. This is the comment form described in the Spring Shell documentation.
+3. Use quotes around values containing spaces, such as `--name "Wireless mouse"`.
+4. Use option names, aliases, and values exactly as declared by the commands in the application.
+5. Place verification steps before or after data-modifying operations so operators can easily confirm the results.
 
-Không nên giả định `#`, `/* ... */` hoặc comment ở cuối một dòng command có cùng ý nghĩa với `//` ở đầu dòng. Những dạng này không nằm trong cú pháp script được tài liệu Spring Shell nêu; nếu cần ghi chú, hãy dùng một dòng riêng bắt đầu bằng `//`.
+Do not assume that `#`, `/* ... */`, or trailing comments at the end of a command line have the same meaning as `//` at the start of a line. Those forms are not part of the script syntax described by the Spring Shell documentation; when you need to add a note, use a separate line starting with `//`.
 
-## 4. Comment và nối dòng trong Spring Shell 3.x
+## 4. Comments and Line Continuation in Spring Shell 3.x
 
-Tài liệu Spring Shell 3.1.3 nói rõ rằng dòng bắt đầu bằng `//` được bỏ qua và dòng kết thúc bằng dấu gạch chéo ngược `\` kích hoạt line continuation. Các dòng nối tiếp được xem như một command dài.
+The Spring Shell 3.1.3 documentation explicitly states that lines starting with `//` are ignored and lines ending with a backslash `\` trigger line continuation. Continued lines are treated as a single long command.
 
-Ví dụ tệp `setup-3x.shell`:
+Example `setup-3x.shell` file:
 
 ```text
-// Tạo sản phẩm và nhập kho
+// Create product and stock entry
 product create --sku SKU-300 \
-  --name "Màn hình văn phòng" \
+  --name "Office monitor" \
   --category DISPLAY
 
 stock adjust --sku SKU-300 \
@@ -106,46 +106,46 @@ stock adjust --sku SKU-300 \
   --quantity 8
 ```
 
-Parser ghép các dòng được nối thành một command trước khi thực thi. Dấu `\` phải nằm ở cuối dòng để biểu thị tiếp tục. Nếu dấu này xuất hiện như dữ liệu của option hoặc đường dẫn, hãy dùng cách quote/escape phù hợp để tránh bị hiểu là ký hiệu nối dòng.
+The parser joins continued lines into a single command before execution. The `\` character must be at the end of the line to indicate continuation. If this character appears as option data or part of a path, use appropriate quoting/escaping so it is not interpreted as a line continuation marker.
 
-### 4.1. Khác biệt khi chuyển sang 4.x
+### 4.1. Differences When Moving to 4.x
 
-Tài liệu script Spring Shell 4.0.4 mô tả một command trên mỗi dòng và comment bắt đầu bằng `//`; tài liệu này không nêu bảo đảm về line continuation bằng `\` như tài liệu 3.1.3. Vì vậy, nếu một tệp cần chạy trên cả 3.x và 4.x, hãy viết mỗi command trên một dòng hoàn chỉnh. Nếu muốn dùng line continuation trong một phiên bản cụ thể, hãy kiểm tra trực tiếp bằng `help script` và thử trên đúng patch version trước khi đưa vào quy trình vận hành.
+The Spring Shell 4.0.4 script documentation describes one command per line and comments starting with `//`; it does not state a guarantee for line continuation with `\` as the 3.1.3 documentation does. Therefore, if a file needs to run on both 3.x and 4.x, write each command on a single complete line. If you want to use line continuation in a specific version, check directly with `help script` and test on the exact patch version before putting it into an operational workflow.
 
-## 5. Dấu nháy, khoảng trắng và parser
+## 5. Quotes, Spaces, and the Parser
 
-Nội dung trong tệp được phân tích theo quy tắc command của Spring Shell, tương tự cách nhập command tại prompt. Dấu nháy gom nhiều từ thành một giá trị option; parser xử lý việc tách token và chuyển giá trị cho command.
+Content in a script file is parsed according to Spring Shell's command rules, similar to typing commands at the prompt. Quotes group multiple words into a single option value; the parser handles tokenization and passes values to the command.
 
-Ví dụ:
+Example:
 
 ```text
-product create --sku SKU-400 --name "Bàn làm việc gỗ sồi"
-user note --username linh --text "Đã xác nhận lịch giao hàng"
-report export --format csv --output "/tmp/reports/stock tháng 11.csv"
+product create --sku SKU-400 --name "Oak office desk"
+user note --username linh --text "Delivery schedule confirmed"
+report export --format csv --output "/tmp/reports/stock november.csv"
 ```
 
-Không cần thêm dấu nháy cho mọi giá trị. Chỉ dùng khi giá trị chứa khoảng trắng hoặc ký tự có ý nghĩa đặc biệt với parser. Khi cần chứa dấu nháy bên trong chuỗi, hãy thử quy tắc escape của parser đúng phiên bản và giữ ví dụ trong tài liệu kiểm thử.
+You do not need to add quotes to every value. Use them only when a value contains spaces or characters that have special meaning to the parser. When you need to include quotes inside a string, test the escaping rules of the parser for your exact version and keep an example in your test suite.
 
-Đường dẫn file trong tệp command cũng là giá trị option thông thường. Nó không tự động trở thành đường dẫn tương đối với thư mục chứa script. Nếu command nhận đường dẫn tương đối, cách phân giải thường phụ thuộc working directory của tiến trình hoặc logic của command; hãy dùng đường dẫn tuyệt đối khi cần kết quả nhất quán.
+File paths in a command file are also regular option values. They do not automatically become relative to the directory containing the script. If a command takes a relative path, resolution usually depends on the process working directory or the command's own logic; use absolute paths when consistent results are needed.
 
-## 6. Tệp script không phải Bash hoặc PowerShell
+## 6. Script Files Are Not Bash or PowerShell
 
-Tệp script Spring Shell chỉ phát lại command mà ứng dụng đã đăng ký. Parser không phải shell hệ điều hành và không cung cấp đầy đủ các cấu trúc điều khiển của Bash, Zsh hay PowerShell.
+A Spring Shell script file only replays commands registered by the application. The parser is not an operating system shell and does not provide the full control structures of Bash, Zsh, or PowerShell.
 
-| Cú pháp thường gặp trong shell hệ điều hành | Ý nghĩa trong Bash/PowerShell | Trong tệp script Spring Shell |
+| Common OS shell syntax | Meaning in Bash/PowerShell | In a Spring Shell script file |
 |---|---|---|
-| `$NAME` hoặc `$env:NAME` | Đọc biến môi trường | Không có cơ chế nội suy biến shell được tài liệu script hỗ trợ |
-| `if ...; then ...; fi` hoặc `if (...) { ... }` | Rẽ nhánh theo điều kiện | Không phải cấu trúc điều khiển của script Spring Shell |
-| `for`, `while`, `foreach` | Lặp thao tác | Không có vòng lặp tích hợp trong cú pháp tệp |
-| `command1 && command2` | Chạy lệnh sau khi lệnh trước thành công | Không được định nghĩa là toán tử nối command trong tệp Spring Shell |
-| `command1 | command2` | Chuyển stdout sang stdin của tiến trình tiếp theo | Không tạo pipeline giữa các command Spring Shell |
-| `command > output.txt` | Chuyển hướng stdout vào file | Không ghi output vào file theo cú pháp chuyển hướng của hệ điều hành |
-| `$(command)` | Thay thế command bằng output của nó | Không có command substitution tích hợp |
-| `# comment` | Comment trong Bash/PowerShell | Dùng dòng bắt đầu bằng `//` theo cú pháp Spring Shell |
+| `$NAME` or `$env:NAME` | Read an environment variable | No shell variable interpolation mechanism supported by the script documentation |
+| `if ...; then ...; fi` or `if (...) { ... }` | Conditional branching | Not a control structure of Spring Shell scripts |
+| `for`, `while`, `foreach` | Loop operations | No built-in loops in the file syntax |
+| `command1 && command2` | Run the next command after the previous succeeds | Not defined as a command chaining operator in Spring Shell files |
+| `command1 | command2` | Pipe stdout to the stdin of the next process | Does not create a pipeline between Spring Shell commands |
+| `command > output.txt` | Redirect stdout to a file | Does not write output to a file using OS redirection syntax |
+| `$(command)` | Substitute a command with its output | No built-in command substitution |
+| `# comment` | Comment in Bash/PowerShell | Use a line starting with `//` per Spring Shell syntax |
 
-Nếu đưa những ký hiệu này vào tệp, parser có thể coi chúng là token hoặc dữ liệu của command hiện tại rồi báo lỗi phân tích, lỗi command hoặc lỗi tham số. Chúng không tự kích hoạt shell hệ điều hành.
+If you put these symbols into the file, the parser may treat them as tokens or data for the current command and report a parse error, command error, or parameter error. They do not invoke the operating system shell automatically.
 
-Ví dụ sau là cú pháp Bash, không phải tệp script Spring Shell:
+The following example is Bash syntax, not a Spring Shell script file:
 
 ```bash
 if [ "$ENVIRONMENT" = "test" ]; then
@@ -153,33 +153,33 @@ if [ "$ENVIRONMENT" = "test" ]; then
 fi
 ```
 
-Trong tệp script Spring Shell, hãy chỉ đặt các command:
+In a Spring Shell script file, put only the commands:
 
 ```text
 stock report --format csv
 ```
 
-Nếu cần điều kiện, vòng lặp, biến, pipe hoặc chuyển hướng, hãy viết Bash/PowerShell script bên ngoài để gọi ứng dụng ở chế độ non-interactive, hoặc triển khai một command Java thực hiện quy trình đó trong service/use case.
+If you need conditions, loops, variables, pipes, or redirection, write an external Bash/PowerShell script to invoke the application in non-interactive mode, or implement a Java command that performs that workflow in a service/use case.
 
-## 7. Chạy tệp bằng `@file` ở chế độ không tương tác
+## 7. Running a File with `@file` in Non-Interactive Mode
 
-Ngoài built-in command `script`, Spring Shell còn có cách yêu cầu runner thực thi tệp từ đối số tiến trình bằng tiền tố `@`.
+Besides the built-in `script` command, Spring Shell also provides a way to instruct a runner to execute a file from process arguments using the `@` prefix.
 
 ### 7.1. Spring Shell 3.1.x
 
-Spring Shell 3.1.x có `ScriptShellRunner`. API mô tả runner này tìm các đối số tiến trình bắt đầu bằng `@` và coi phần còn lại là tham chiếu đến tệp script để chạy rồi thoát.
+Spring Shell 3.1.x includes `ScriptShellRunner`. The API describes this runner as looking for process arguments starting with `@` and treating the remainder as a reference to a script file to run and then exit.
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar inventory-shell.jar @/opt/inventory/setup.shell
 ```
 
-Trong Spring Shell 3.1.x, các runner `InteractiveShellRunner`, `NonInteractiveShellRunner` và `ScriptShellRunner` được cấu hình riêng. Thuộc tính `spring.shell.script.enabled` điều khiển runner script; hãy kiểm tra cấu hình ứng dụng nếu `@file` không được xử lý.
+In Spring Shell 3.1.x, `InteractiveShellRunner`, `NonInteractiveShellRunner`, and `ScriptShellRunner` are configured separately. The `spring.shell.script.enabled` property controls the script runner; check the application configuration if `@file` is not being processed.
 
 ### 7.2. Spring Shell 4.x
 
-Spring Shell 4 tổ chức runner lại. `NonInteractiveShellRunner` có thể thực thi một command hoặc một tệp script được chỉ định bằng cách thêm ký tự `@` trước tên file. Để ứng dụng chọn chế độ non-interactive, đặt:
+Spring Shell 4 reorganizes the runners. `NonInteractiveShellRunner` can execute a single command or a script file specified by prefixing the file name with `@`. For the application to select non-interactive mode, set:
 
 ```yaml
 spring:
@@ -188,111 +188,111 @@ spring:
       enabled: false
 ```
 
-Sau đó gọi:
+Then invoke:
 
 ```bash
 java -jar inventory-shell.jar @/opt/inventory/setup.shell
 ```
 
-Trong Spring Shell 4, interactive mode mặc định được bật ngay cả khi có đối số dòng lệnh. Vì vậy, nếu muốn `NonInteractiveShellRunner` xử lý command hoặc `@file`, hãy cấu hình chế độ non-interactive rõ ràng. `@file` là cơ chế đầu vào của runner; nó khác với việc khởi động REPL rồi gõ built-in command `script --file ...`.
+In Spring Shell 4, interactive mode is enabled by default even when command-line arguments are present. Therefore, if you want `NonInteractiveShellRunner` to process a command or `@file`, explicitly configure non-interactive mode. `@file` is a runner input mechanism; it differs from starting the REPL and typing the built-in `script --file ...` command.
 
-## 8. Phân biệt ba cách chạy tệp
+## 8. Distinguishing the Three Ways to Run a File
 
-| Cách chạy | Ngữ cảnh | Phiên bản và mục đích |
+| Execution method | Context | Version and purpose |
 |---|---|---|
-| `script --file ...` tại prompt | REPL đang chạy | Đọc và phát lại tệp từ bên trong shell; có trong 3.x và 4.x |
-| `java -jar app.jar @commands.shell` | Runner xử lý đối số tiến trình | 3.1.x dùng `ScriptShellRunner`; 4.x dùng `NonInteractiveShellRunner` ở chế độ non-interactive |
-| `bash setup.sh` hoặc `pwsh setup.ps1` | Shell hệ điều hành | Chạy ngôn ngữ script của hệ điều hành; có thể gọi ứng dụng Spring Shell nhiều lần |
+| `script --file ...` at the prompt | Running REPL | Reads and replays a file from inside the shell; available in 3.x and 4.x |
+| `java -jar app.jar @commands.shell` | Runner handling process arguments | 3.1.x uses `ScriptShellRunner`; 4.x uses `NonInteractiveShellRunner` in non-interactive mode |
+| `bash setup.sh` or `pwsh setup.ps1` | Operating system shell | Runs the OS scripting language; can invoke the Spring Shell application multiple times |
 
-Ba cách trên có thể cùng được dùng trong một quy trình, nhưng nội dung file và cú pháp của chúng không thể thay thế lẫn nhau. Hãy đặt phần command Spring Shell trong `.shell` hoặc `.txt`; đặt logic điều khiển hệ điều hành trong `.sh` hoặc `.ps1` để người đọc nhận biết đúng loại file.
+These three methods can be used together in a workflow, but their file contents and syntax are not interchangeable. Put Spring Shell commands in `.shell` or `.txt` files; put OS control logic in `.sh` or `.ps1` files so readers immediately recognize the file type.
 
-## 9. Giới hạn về luồng điều khiển và trạng thái
+## 9. Limitations on Control Flow and State
 
-Một tệp Spring Shell thực hiện danh sách command theo thứ tự. Cú pháp file không có biến cục bộ, biểu thức điều kiện, vòng lặp, hàm, import hoặc cơ chế truyền dữ liệu giữa các dòng như một ngôn ngữ scripting tổng quát.
+A Spring Shell file executes a list of commands sequentially. The file syntax has no local variables, conditional expressions, loops, functions, imports, or mechanism to pass data between lines like a general-purpose scripting language.
 
-Ví dụ, nếu cần tạo nhiều sản phẩm với các mã khác nhau, không thể dùng một vòng `for` Bash ngay trong tệp `.shell`. Có thể viết từng command:
+For example, if you need to create multiple products with different codes, you cannot use a Bash `for` loop directly inside a `.shell` file. You can write each command explicitly:
 
 ```text
-product create --sku SKU-501 --name "Sản phẩm A"
-product create --sku SKU-502 --name "Sản phẩm B"
-product create --sku SKU-503 --name "Sản phẩm C"
+product create --sku SKU-501 --name "Product A"
+product create --sku SKU-502 --name "Product B"
+product create --sku SKU-503 --name "Product C"
 ```
 
-Nếu danh sách lớn hoặc thay đổi thường xuyên, hãy tạo một command như `product import --file products.csv` để command đọc dữ liệu bằng Java, xác thực từng dòng và gọi service. Cách này giữ logic xử lý dữ liệu trong ứng dụng, nơi có thể kiểm thử và quản lý lỗi tốt hơn.
+If the list is large or changes frequently, create a command such as `product import --file products.csv` so the command reads data in Java, validates each row, and calls the service. This keeps data-processing logic inside the application, where it can be tested and errors handled more effectively.
 
-Tệp script cũng không tạo một transaction chung cho tất cả command. Nếu command đầu đã ghi dữ liệu và command tiếp theo thất bại, không nên giả định các thay đổi trước đó tự động được rollback. Hãy thiết kế từng command an toàn khi chạy lại, kiểm tra trạng thái sau mỗi bước quan trọng và dùng transaction trong service cho một đơn vị nghiệp vụ cần tính nguyên tử.
+A script file also does not create a single shared transaction across all commands. If the first command writes data and the next command fails, do not assume earlier changes are automatically rolled back. Design each command to be safe to re-run, verify state after each critical step, and use transactions in the service layer for business units that require atomicity.
 
-Tài liệu mô tả thứ tự thực thi command nhưng không đưa ra một hợp đồng chung về rollback toàn tệp hoặc cú pháp `try/catch` cho từng dòng. Với quy trình cần xử lý lỗi có điều kiện, hãy triển khai logic điều phối trong Java hoặc trong shell script hệ điều hành.
+The documentation describes sequential command execution order, but does not define a general contract for whole-file rollback or line-by-line `try/catch` syntax. For workflows requiring conditional error handling, implement orchestration logic in Java or in an OS shell script.
 
-## 10. Lỗi thường gặp khi chạy script
+## 10. Common Errors When Running Scripts
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Không tìm thấy file | Đường dẫn tương đối được phân giải từ working directory khác dự kiến | Dùng đường dẫn tuyệt đối hoặc kiểm tra working directory |
-| `script --file classpath:...` không hoạt động ở bản cũ | Hỗ trợ classpath resource được bổ sung trong 4.0.4 | Dùng đường dẫn file phù hợp với phiên bản hoặc nâng lên 4.0.4+ |
-| Command có khoảng trắng bị tách tham số | Giá trị chưa được đặt trong dấu nháy | Quote giá trị theo parser Spring Shell |
-| Dòng dài bị tách thành hai command ở 4.x | Dựa vào line continuation chỉ được tài liệu 3.1.3 mô tả rõ | Viết mỗi command trên một dòng hoàn chỉnh hoặc kiểm thử đúng patch version |
-| `if`, `for` hoặc `$VAR` không hoạt động | Đang dùng cú pháp Bash/PowerShell trong tệp Spring Shell | Chuyển logic điều khiển sang `.sh`/`.ps1` hoặc command Java |
-| `>` không tạo file output | Parser Spring Shell không xử lý redirection của hệ điều hành | Dùng shell hệ điều hành hoặc option `--output` do command cung cấp |
-| `@file` không được chạy trong 4.x | Ứng dụng vẫn ở interactive mode | Đặt `spring.shell.interactive.enabled=false` để chọn non-interactive runner |
-| Script dừng hoặc cho kết quả một phần | Một command có lỗi sau khi các bước trước đã tạo side effect | Kiểm tra output từng bước, thiết kế command idempotent và xử lý lỗi ở service/runner |
-| Dòng comment làm phát sinh lỗi trên bản 4.0.0–4.0.1 | Các bản đầu 4.x có lỗi xử lý comment/empty line trong script | Dùng bản sửa mới hơn; Spring Shell 4.0.2 có các bản sửa liên quan script |
+| File not found | Relative path resolved from a different working directory than expected | Use an absolute path or check the working directory |
+| `script --file classpath:...` fails on older versions | Classpath resource support was added in 4.0.4 | Use a file path supported by your version or upgrade to 4.0.4+ |
+| Command with spaces splits parameters | Value is not wrapped in quotes | Quote the value according to the Spring Shell parser |
+| Long line splits into two commands in 4.x | Relying on line continuation documented explicitly only in 3.1.3 | Write each command on a single complete line or test on the exact patch version |
+| `if`, `for`, or `$VAR` does not work | Using Bash/PowerShell syntax inside a Spring Shell file | Move control logic to `.sh`/`.ps1` or a Java command |
+| `>` does not create an output file | The Spring Shell parser does not handle OS redirection | Use the OS shell or an `--output` option provided by the command |
+| `@file` is not executed in 4.x | The application is still in interactive mode | Set `spring.shell.interactive.enabled=false` to select the non-interactive runner |
+| Script stops or produces partial results | A command errored after earlier steps produced side effects | Inspect output per step, design idempotent commands, and handle errors in the service/runner |
+| Comment lines cause errors on 4.0.0–4.0.1 | Early 4.x releases had bugs handling comments/empty lines in scripts | Use a newer bugfix release; Spring Shell 4.0.2 includes script-related fixes |
 
-## 11. Thiết kế tệp script dễ bảo trì
+## 11. Designing Maintainable Script Files
 
-**Đặt tên theo mục đích.** Dùng tên như `setup-demo-data.shell`, `verify-stock.shell` hoặc `prepare-test-environment.shell` thay vì `script1.txt`.
+**Name files by purpose.** Use names like `setup-demo-data.shell`, `verify-stock.shell`, or `prepare-test-environment.shell` instead of `script1.txt`.
 
-**Ghi chú trước mỗi nhóm thao tác.** Dùng `//` để người vận hành hiểu mục đích của các command tiếp theo.
+**Add comments before each group of operations.** Use `//` so operators understand the purpose of the upcoming commands.
 
-**Giữ command có thể chạy lại.** Nếu script tạo dữ liệu, dùng mã định danh ổn định và thiết kế command để phát hiện dữ liệu đã tồn tại hoặc báo lỗi rõ ràng.
+**Keep commands safe to re-run.** If a script creates data, use stable identifiers and design commands to detect existing data or report clear errors.
 
-**Tách dữ liệu khỏi điều phối.** Với danh sách dài, dùng option `--file` của command nghiệp vụ để đọc CSV/JSON; không sao chép hàng trăm command vào tệp script.
+**Separate data from orchestration.** For long lists, use a business command's `--file` option to read CSV/JSON; do not copy hundreds of commands into a script file.
 
-**Tránh ghi bí mật trực tiếp.** Không lưu mật khẩu, token hoặc khóa truy cập trong tệp script được commit vào Git. Dùng cơ chế cấu hình/secret phù hợp và bảo đảm command không in giá trị nhạy cảm ra output.
+**Avoid writing secrets directly.** Do not store passwords, tokens, or access keys in script files committed to Git. Use appropriate configuration/secret mechanisms and ensure commands do not print sensitive values to output.
 
-**Kiểm tra trước khi chạy trên môi trường thật.** Đọc toàn bộ tệp, xác nhận profile và endpoint, thử trên dữ liệu không quan trọng rồi mới chạy ở môi trường có tác động thực tế.
+**Verify before running on real environments.** Read the entire file, confirm the active profile and endpoints, test on non-critical data, and only then run in environments with real impact.
 
-## 12. Quy trình kiểm thử tệp script
+## 12. Script File Testing Workflow
 
-Một tệp script nên được kiểm tra như một phần của ứng dụng, không chỉ kiểm tra bằng cách nhìn nội dung file.
+A script file should be tested as part of the application, not just visually inspected.
 
-1. Xác nhận từng command tồn tại bằng `help` và `help <command>`.
-2. Chạy từng command riêng lẻ để kiểm tra option, dấu nháy, giá trị mặc định và quyền truy cập.
-3. Chạy toàn bộ script trên môi trường thử nghiệm với dữ liệu có thể khôi phục.
-4. Kiểm tra trạng thái sau mỗi bước ghi dữ liệu và xác định command nào đã hoàn thành nếu có lỗi.
-5. Chạy lại script để đánh giá tính idempotent và cách ứng dụng xử lý dữ liệu trùng.
-6. Kiểm tra riêng `script --file ...` trong REPL và `@file` qua runner nếu ứng dụng hỗ trợ cả hai cách.
-7. Nếu hỗ trợ cả 3.x và 4.x, duy trì một tệp chỉ dùng cú pháp chung: một command trên mỗi dòng, comment `//`, không phụ thuộc line continuation.
-8. Nếu script dùng resource `classpath:`, kiểm tra file thực sự được đóng gói trong artifact sau khi build.
+1. Confirm each command exists using `help` and `help <command>`.
+2. Run each command individually to verify options, quoting, default values, and permissions.
+3. Run the entire script in a test environment with recoverable data.
+4. Check state after each data-writing step and identify which commands completed if an error occurs.
+5. Re-run the script to evaluate idempotency and how the application handles duplicate data.
+6. Separately test `script --file ...` inside the REPL and `@file` via the runner if the application supports both.
+7. If supporting both 3.x and 4.x, maintain a single file using only common syntax: one command per line, `//` comments, and no reliance on line continuation.
+8. If the script uses a `classpath:` resource, verify the file is actually packaged inside the built artifact.
 
-Có thể kiểm thử từng command bằng `ShellTestClient` và kiểm thử service bằng unit/integration test. Tuy nhiên, việc kiểm thử command riêng không thay thế kiểm thử toàn bộ tệp vì thứ tự, dữ liệu do bước trước tạo ra và tính idempotent chỉ thể hiện khi chạy theo chuỗi.
+You can test individual commands with `ShellTestClient` and test services with unit/integration tests. However, testing commands individually does not replace testing the whole file because ordering, data produced by earlier steps, and idempotency only surface when executed sequentially.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-Giả sử ứng dụng có các command `warehouse list`, `product create`, `stock adjust` và `stock show`.
+Suppose the application has the commands `warehouse list`, `product create`, `stock adjust`, and `stock show`.
 
-1. Tạo tệp `prepare-stock.shell` với comment `//`, một command liệt kê kho, một command tạo sản phẩm và một command nhập tồn kho.
-2. Chạy tệp trong REPL bằng built-in `script` và kiểm tra kết quả.
-3. Thêm giá trị có khoảng trắng như `--name "Bàn phím cơ"` và xác nhận parser giữ nguyên một giá trị.
-4. Với Spring Shell 3.1.x, nối một command dài bằng dấu `\` ở cuối dòng. Chạy lại để quan sát kết quả.
-5. Dùng `@prepare-stock.shell` với runner phù hợp; trên Spring Shell 4, bật non-interactive mode trước khi gọi `@file`.
-6. Thử đặt `if`, `for` hoặc `> output.txt` trong tệp `.shell`. Giải thích vì sao chúng không được xử lý như cú pháp Bash.
-7. Viết một file Bash hoặc PowerShell riêng để kiểm tra biến môi trường, gọi ứng dụng Spring Shell và chuyển hướng output.
-8. Chạy lại script hai lần trên môi trường thử nghiệm và ghi nhận command nào cần được thiết kế idempotent.
+1. Create a `prepare-stock.shell` file with `//` comments, a command to list warehouses, a command to create a product, and a command to adjust stock.
+2. Run the file in the REPL using the built-in `script` command and verify the results.
+3. Add a value with spaces such as `--name "Mechanical keyboard"` and confirm the parser preserves it as a single value.
+4. On Spring Shell 3.1.x, continue a long command using `\` at the end of the line. Re-run to observe the result.
+5. Use `@prepare-stock.shell` with the appropriate runner; on Spring Shell 4, enable non-interactive mode before invoking `@file`.
+6. Try putting `if`, `for`, or `> output.txt` inside the `.shell` file. Explain why they are not processed like Bash syntax.
+7. Write a separate Bash or PowerShell file to check an environment variable, invoke the Spring Shell application, and redirect output.
+8. Run the script twice in a test environment and note which commands need to be designed as idempotent.
 
-## 14. Tổng kết
+## 14. Summary
 
-Tệp script Spring Shell là danh sách command được parser của Spring Shell đọc và thực thi lần lượt. Dạng được tài liệu hỗ trợ gồm command trên từng dòng và comment bắt đầu bằng `//`; Spring Shell 3.1.3 còn mô tả line continuation bằng `\`. Spring Shell 4.0.4 hỗ trợ built-in `script --file` với đường dẫn tuyệt đối, `file:` và `classpath:`; runner non-interactive cũng có thể nhận tệp qua đối số `@file`.
+A Spring Shell script file is a list of commands read and executed sequentially by the Spring Shell parser. The documented form consists of one command per line and comments starting with `//`; Spring Shell 3.1.3 also documents line continuation with `\`. Spring Shell 4.0.4 supports the built-in `script --file` command with absolute paths, `file:`, and `classpath:` resources; the non-interactive runner can also accept a file via the `@file` argument.
 
-Giới hạn quan trọng là tệp `.shell` không phải Bash hoặc PowerShell: nó không cung cấp biến shell, điều kiện, vòng lặp, pipeline, chuyển hướng hay command substitution. Hãy dùng tệp này để sắp xếp các command Spring Shell theo trình tự. Khi cần logic điều khiển, xử lý file dữ liệu lớn hoặc phối hợp tiến trình hệ điều hành, hãy chuyển phần đó sang command Java hoặc shell script phù hợp.
+The key limitation is that a `.shell` file is not Bash or PowerShell: it does not provide shell variables, conditionals, loops, pipelines, redirection, or command substitution. Use it to sequence Spring Shell commands. When you need control logic, large data file processing, or OS process coordination, move that part into a Java command or an appropriate OS shell script.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — mục 4.8.5 Script và 10.2 Shell Runners.
-- [Spring Shell 3.1.x Script API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/commands/Script.html) — built-in command đọc và thực thi command từ một file.
-- [Spring Shell 3.1.x JLine package API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/jline/package-summary.html) — `ScriptShellRunner` xử lý đối số bắt đầu bằng `@`.
-- [Spring Shell 4.0.4 Script Documentation](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html) — option `--file`, absolute path, `file:` và `classpath:` resource, command-per-line và comment.
-- [Spring Shell 4.0.4 NonInteractiveShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) — thực thi một command hoặc script file qua tiền tố `@`.
-- [Spring Shell 4.0.4 Execution Documentation](https://docs.spring.io/spring-shell/reference/execution.html) — lựa chọn interactive/non-interactive runner.
-- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — thay đổi runner và mô hình thực thi khi nâng từ 3.x lên 4.x.
-- [Spring Shell Releases](https://github.com/spring-projects/spring-shell/releases) — các bản sửa lỗi script trong Spring Shell 4.0.2 và hỗ trợ classpath reference trong 4.0.4.
+- [Spring Shell 3.1.3 Reference Documentation](https://docs.spring.io/spring-shell/docs/3.1.3/docs/index.html) — sections 4.8.5 Script and 10.2 Shell Runners.
+- [Spring Shell 3.1.x Script API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/commands/Script.html) — built-in command that reads and executes commands from a file.
+- [Spring Shell 3.1.x JLine package API](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/jline/package-summary.html) — `ScriptShellRunner` handling arguments starting with `@`.
+- [Spring Shell 4.0.4 Script Documentation](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html) — `--file` option, absolute paths, `file:` and `classpath:` resources, command-per-line, and comments.
+- [Spring Shell 4.0.4 NonInteractiveShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html) — executing a single command or script file via the `@` prefix.
+- [Spring Shell 4.0.4 Execution Documentation](https://docs.spring.io/spring-shell/reference/execution.html) — selecting interactive/non-interactive runners.
+- [Spring Shell 4.x Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — runner and execution model changes when upgrading from 3.x to 4.x.
+- [Spring Shell Releases](https://github.com/spring-projects/spring-shell/releases) — script bug fixes in Spring Shell 4.0.2 and classpath reference support in 4.0.4.

@@ -1,59 +1,59 @@
-# Tùy chọn mô hình
+# Model Options
 
-## Chọn mô hình cho từng yêu cầu
+## Choosing a Model Per Request
 
-Một ứng dụng Spring AI có thể cần nhiều model cho những loại công việc khác nhau. Câu hỏi ngắn và thường gặp có thể dùng model nhanh, chi phí thấp; tác vụ phân tích phức tạp có thể cần model có năng lực suy luận cao hơn; yêu cầu xử lý hình ảnh hoặc âm thanh cần model hỗ trợ đúng loại dữ liệu. Chọn model phù hợp cho từng request giúp cân bằng chất lượng, độ trễ, chi phí và khả năng của ứng dụng.
+A Spring AI application may need multiple models for different types of work. Short, frequent questions can use a fast, low-cost model; complex analytical tasks may need a model with stronger reasoning capabilities; requests processing images or audio require a model that supports the corresponding data modality. Choosing the right model for each request helps balance quality, latency, cost, and application capabilities.
 
-Spring AI cung cấp `ChatOptions` để truyền các tùy chọn cho lần gọi model. Với một provider, ứng dụng có thể ghi đè model ID theo từng request bằng options tương ứng. Nếu cần chuyển giữa các provider hoặc các `ChatModel` khác nhau, ứng dụng phải chọn đúng client/model đã được cấu hình. Trường `model` trong options không tự chuyển request sang một nhà cung cấp khác.
+Spring AI provides `ChatOptions` to pass options for a model call. Within a single provider, the application can override the model ID per request using the corresponding options. If switching between different providers or different `ChatModel` instances is needed, the application must select the appropriately configured client/model. The `model` field in options does not automatically route a request to a different vendor.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Phân loại tác vụ và dữ liệu]
-    B --> C[Đọc chính sách chọn model ở server]
-    C --> D{Cùng provider?}
-    D -->|Có| E[Chọn model ID qua ChatOptions]
-    D -->|Không| F[Chọn ChatClient/ChatModel đã cấu hình]
-    E --> G[Kiểm tra capability, giới hạn và quyền]
+    A[Receive request] --> B[Classify task and data]
+    B --> C[Read server-side model selection policy]
+    C --> D{Same provider?}
+    D -->|Yes| E[Select model ID via ChatOptions]
+    D -->|No| F[Select configured ChatClient/ChatModel]
+    E --> G[Check capabilities, limits, and permissions]
     F --> G
-    G --> H[Tạo request với options]
+    G --> H[Build request with options]
     H --> I[ChatModel / provider]
-    I --> J[Đánh giá response và metadata]
-    J --> K[Trả kết quả]
+    I --> J[Evaluate response and metadata]
+    J --> K[Return result]
 ```
 
-### 1. Phân biệt provider, model và deployment
+### 1. Distinguishing Provider, Model, and Deployment
 
-Trước khi chọn model, cần phân biệt ba khái niệm:
+Before choosing a model, it is necessary to distinguish three concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Examples |
 | --- | --- | --- |
-| Provider | Dịch vụ hoặc nền tảng cung cấp API mô hình | OpenAI, Anthropic, Google Vertex AI |
-| Model | Mô hình cụ thể có năng lực, giới hạn và mức giá riêng | Một model chat nhanh hoặc một model suy luận |
-| Deployment | Tên triển khai của model trong một nền tảng quản lý deployment | Deployment name trong Azure OpenAI/Microsoft Foundry |
+| Provider | Service or platform providing the model API | OpenAI, Anthropic, Google Vertex AI |
+| Model | Specific model with its own capabilities, limits, and pricing | A fast chat model or a reasoning model |
+| Deployment | Deployment name of a model in a deployment-managed platform | Deployment name in Azure OpenAI/Microsoft Foundry |
 
-Một `ChatModel` implementation được cấu hình với provider, endpoint, thông tin xác thực và các mặc định. Model ID trong options thường chọn model thuộc provider đó. Ví dụ, đặt `model("model-a")` trong `OpenAiChatOptions` không làm Spring AI chuyển request sang Anthropic; nó yêu cầu OpenAI integration gọi model có ID tương ứng.
+A `ChatModel` implementation is configured with a provider, endpoint, credentials, and defaults. The model ID in options typically selects a model belonging to that provider. For example, setting `model("model-a")` in `OpenAiChatOptions` does not cause Spring AI to route the request to Anthropic; it asks the OpenAI integration to call the model with that corresponding ID.
 
-Với nền tảng dùng deployment, trường được gửi có thể là deployment name thay vì tên model nền. Cần kiểm tra tài liệu của provider starter và tài nguyên đã triển khai để không nhầm hai giá trị này.
+For platforms that use deployments, the field sent may be the deployment name instead of the base model name. Check the provider starter documentation and deployed resources so you do not confuse these two values.
 
-### 2. Chọn model theo đặc điểm của request
+### 2. Choosing a Model Based on Request Characteristics
 
-Không nên chọn model chỉ dựa trên tên hoặc mức giá. Hãy phân loại request theo những yêu cầu thực tế:
+Do not choose a model solely by name or price. Classify requests by their practical requirements:
 
-| Loại tác vụ | Nhu cầu chính | Tiêu chí chọn model |
+| Task Type | Primary Need | Model Selection Criteria |
 | --- | --- | --- |
-| Hỏi đáp ngắn, phân loại, trích xuất đơn giản | Độ trễ thấp, chi phí thấp | Model nhanh, đủ chất lượng và hỗ trợ output cần thiết |
-| Tóm tắt tài liệu dài | Context window phù hợp, giữ được thông tin quan trọng | Giới hạn context, chất lượng tóm tắt, token cost |
-| Lập luận hoặc phân tích nhiều bước | Độ chính xác và năng lực suy luận | Model có năng lực phù hợp, giới hạn thời gian và ngân sách |
-| Structured output | Tuân thủ schema | Hỗ trợ JSON mode hoặc structured output theo provider/model |
-| Tool calling | Tạo tool call đúng schema và chọn công cụ phù hợp | Hỗ trợ tool calling, định dạng tham số và vòng điều phối |
-| Ảnh, âm thanh hoặc video | Nhận đúng modality | Model và API hỗ trợ loại media, giới hạn kích thước và định dạng |
-| Streaming | Phản hồi từng phần | Provider/model hỗ trợ streaming với hành vi phù hợp |
+| Short Q&A, classification, simple extraction | Low latency, low cost | Fast model with sufficient quality and support for required output |
+| Long document summarization | Suitable context window, retaining key information | Context limit, summarization quality, token cost |
+| Multi-step reasoning or analysis | Accuracy and reasoning capability | Model with adequate capability, time and budget limits |
+| Structured output | Schema adherence | Support for JSON mode or structured output per provider/model |
+| Tool calling | Generate schema-valid tool calls and choose right tools | Support for tool calling, parameter formatting, and orchestration loop |
+| Images, audio, or video | Accept the right modality | Model and API supporting media types, size limits, and formats |
+| Streaming | Incremental responses | Provider/model supporting streaming with expected behavior |
 
-Một model có thể hỗ trợ chat văn bản nhưng không hỗ trợ ảnh, audio hoặc tool calling. Một model có context window lớn cũng chưa chắc là lựa chọn tốt nhất cho request ngắn. Capability cần được xác định theo model ID, provider API và phiên bản Spring AI đang dùng.
+A model may support text chat without supporting images, audio, or tool calling. A model with a large context window is not necessarily the best choice for short requests either. Capabilities must be determined by the specific model ID, provider API, and Spring AI version in use.
 
-### 3. Ghi nhận chính sách chọn model ở phía ứng dụng
+### 3. Capturing the Model Selection Policy in the Application
 
-Nên biểu diễn quyết định chọn model bằng một chính sách rõ ràng, thay vì để controller tự ghép tên model từ input của người dùng. Ví dụ:
+Express model selection decisions through an explicit policy rather than having controllers assemble model names from user input. For example:
 
 ```java
 public enum TaskKind {
@@ -71,22 +71,22 @@ public record ModelProfile(
 ) {}
 ```
 
-`ModelProfile` là kiểu dữ liệu thuộc ứng dụng, dùng để lưu những đặc tính mà chính sách định tuyến cần biết. Các giới hạn trong profile phải được xác minh từ tài liệu và cấu hình model thực tế; không suy đoán capability chỉ từ tên model.
+`ModelProfile` is an application-level type used to store the characteristics that the routing policy needs to know. Limits in the profile must be verified against actual model documentation and configuration; do not infer capabilities from the model name alone.
 
-Ví dụ một bảng chính sách:
+Example policy table:
 
-| TaskKind | Profile được chọn | Lý do |
+| TaskKind | Selected Profile | Reason |
 | --- | --- | --- |
-| `QUICK_ANSWER` | `fastProfile` | Tối ưu độ trễ cho câu hỏi đơn giản |
-| `DOCUMENT_SUMMARY` | `longContextProfile` | Có context window phù hợp tài liệu |
-| `COMPLEX_ANALYSIS` | `reasoningProfile` | Dành ngân sách cho tác vụ phân tích khó |
-| `IMAGE_QUESTION` | `visionProfile` | Chỉ chọn model đã xác nhận hỗ trợ ảnh |
+| `QUICK_ANSWER` | `fastProfile` | Optimize latency for simple questions |
+| `DOCUMENT_SUMMARY` | `longContextProfile` | Has a context window suitable for documents |
+| `COMPLEX_ANALYSIS` | `reasoningProfile` | Allocate budget for difficult analytical tasks |
+| `IMAGE_QUESTION` | `visionProfile` | Only select a model verified to support images |
 
-Định tuyến nên dựa trên loại tác vụ, modality, độ dài và yêu cầu sản phẩm đã được kiểm tra. Không cho client gửi bất kỳ model ID nào rồi chuyển thẳng vào `ChatOptions`: điều đó có thể cho phép gọi model ngoài allowlist, vượt ngân sách hoặc sử dụng model không phù hợp dữ liệu.
+Routing should be based on verified task type, modality, length, and product requirements. Do not let clients send arbitrary model IDs and forward them directly into `ChatOptions`: doing so can allow calling models outside the allowlist, exceeding budgets, or using models unsuitable for the data.
 
-### 4. Ghi đè model cho từng request trong cùng một provider
+### 4. Overriding the Model Per Request Within the Same Provider
 
-Khi ứng dụng dùng một provider nhưng muốn chọn model khác nhau cho từng request, có thể đặt model trong options của request. Ví dụ với OpenAI integration:
+When an application uses one provider but wants to select a different model per request, it can specify the model in the request options. Example with OpenAI integration:
 
 ```java
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -101,9 +101,9 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Trong ví dụ, `chatClient` đã được cấu hình với OpenAI `ChatModel`; `model(...)` chọn model ID được provider hỗ trợ cho lần gọi này. Hãy thay model ID bằng model đã được cấp quyền trong tài khoản và xác nhận nó hỗ trợ các tùy chọn đang dùng. Tên builder method và options cụ thể có thể thay đổi giữa các release train; đối chiếu API của phiên bản Spring AI trong dự án.
+In this example, `chatClient` is already configured with an OpenAI `ChatModel`; `model(...)` selects a provider-supported model ID for this call. Replace the model ID with one authorized in your account and confirm it supports the options being used. Specific builder methods and options may change across release trains; verify against the API of the Spring AI version in your project.
 
-Có thể đặt mặc định ở client builder rồi ghi đè một số giá trị trong request:
+You can set defaults on the client builder and override specific values per request:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -126,11 +126,11 @@ public class OpenAiClientDefaults {
 }
 ```
 
-Default options hữu ích khi phần lớn request dùng cùng model. Khi một tác vụ cần model khác, truyền options riêng qua `.options(...)`. Cần xác minh quy tắc kết hợp giữa default options và request options của release đang dùng; các giá trị được đặt ở request phải thể hiện rõ ý định của lần gọi đó.
+Default options are useful when most requests use the same model. When a task needs a different model, pass separate options via `.options(...)`. Verify the merging rules between default options and request options in your current release; values set on the request should clearly express the intent of that call.
 
-### 5. Chọn giữa nhiều ChatModel hoặc provider
+### 5. Selecting Among Multiple ChatModels or Providers
 
-Nếu model cần chọn thuộc các provider khác nhau, hãy cấu hình nhiều `ChatModel`/`ChatClient` riêng và định tuyến giữa chúng ở tầng ứng dụng. Ví dụ sau giả định `fastModel` và `reasoningModel` là hai bean `ChatModel` đã được cấu hình độc lập bằng provider starter và qualifier:
+If the candidate models belong to different providers, configure separate `ChatModel`/`ChatClient` instances and route between them at the application layer. The following example assumes `fastModel` and `reasoningModel` are two `ChatModel` beans configured independently with provider starters and qualifiers:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -154,7 +154,7 @@ public class ModelClientConfiguration {
 }
 ```
 
-Một service có thể chọn client theo task:
+A service can pick a client based on the task:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -179,7 +179,7 @@ public class ModelRoutingService {
             case QUICK_ANSWER -> fastClient;
             case COMPLEX_ANALYSIS -> reasoningClient;
             default -> throw new IllegalArgumentException(
-                "Task chưa có chính sách chọn model: " + task);
+                "No model selection policy for task: " + task);
         };
 
         return selected.prompt()
@@ -190,28 +190,28 @@ public class ModelRoutingService {
 }
 ```
 
-Tên bean trong ví dụ là tên do ứng dụng tự khai báo, không phải tên bean mặc định của mọi provider starter. Khi cấu hình thực tế, tạo `ChatModel` tương ứng và dùng `@Qualifier` để tránh inject nhầm. Nếu hai client dùng cùng provider nhưng model khác nhau, có thể cấu hình model mặc định riêng cho từng client hoặc truyền options theo request.
+The bean names in the example are application-defined names, not default bean names across all provider starters. In actual configuration, create the corresponding `ChatModel` beans and use `@Qualifier` to avoid injecting the wrong bean. If two clients use the same provider with different models, you can configure distinct default models per client or pass request-level options.
 
-### 6. Đặt tiêu chí và giới hạn cho từng profile
+### 6. Defining Criteria and Limits for Each Profile
 
-Một profile nên mô tả cả khả năng và giới hạn, không chỉ tên model. Các tiêu chí có thể bao gồm:
+A profile should describe both capabilities and limits, not just a model name. Criteria may include:
 
-- Model ID hoặc deployment name đã được allowlist.
-- Provider và vùng xử lý dữ liệu được phép.
-- Modality hỗ trợ: text, image, audio hoặc video.
-- Hỗ trợ tool calling, structured output và streaming.
-- Context window và giới hạn token đầu vào/đầu ra.
-- Ngân sách chi phí cho request hoặc người dùng.
-- Timeout, rate limit và mức độ sẵn sàng.
-- Yêu cầu bảo mật hoặc dữ liệu không được gửi ra ngoài một vùng nhất định.
+- Allowlisted model ID or deployment name.
+- Permitted provider and data processing region.
+- Supported modalities: text, image, audio, or video.
+- Support for tool calling, structured output, and streaming.
+- Context window and input/output token limits.
+- Cost budget per request or per user.
+- Timeout, rate limits, and availability tier.
+- Security requirements or restrictions on sending data outside a specific region.
 
-Ví dụ profile cho một tác vụ hình ảnh cần kiểm tra `supportsImages` trước khi gọi. Nếu model không hỗ trợ ảnh, ứng dụng phải từ chối hoặc chuyển sang quy trình có model phù hợp. Không nên xóa ảnh khỏi request rồi tiếp tục như thể model đã xử lý hình ảnh.
+For example, a profile for an image task must check `supportsImages` before making the call. If the model does not support images, the application must reject the request or route to a flow with a suitable model. Do not strip images from the request and proceed as if the model had processed them.
 
-Với dữ liệu nhạy cảm, chính sách chọn model còn phải xét vị trí xử lý, điều khoản lưu trữ, quyền sử dụng dữ liệu và cấu hình retention của provider. Model có điểm benchmark cao hơn không mặc nhiên được phép nhận dữ liệu của mọi người dùng.
+For sensitive data, the model selection policy must also consider processing location, storage terms, data usage rights, and provider retention settings. A model with higher benchmark scores is not automatically permitted to receive every user's data.
 
-### 7. Kết hợp model selection với ChatOptions
+### 7. Combining Model Selection with ChatOptions
 
-Sau khi chọn profile, ứng dụng có thể đặt model và các tùy chọn phù hợp cho request. Ví dụ:
+After selecting a profile, the application can set the appropriate model and options for the request. For example:
 
 ```java
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -223,88 +223,88 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
 
 String answer = chatClient.prompt()
     .options(options)
-    .system("Trả lời dựa trên dữ liệu được cung cấp; nêu rõ nếu thiếu căn cứ.")
+    .system("Answer based on the provided data; clearly state if evidence is lacking.")
     .user(question)
     .call()
     .content();
 ```
 
-Ví dụ này áp dụng khi profile thuộc OpenAI provider. Nếu profile trỏ đến Anthropic, Gemini hoặc provider khác, cần dùng `ChatOptions`/options class tương ứng và client được cấu hình cho provider đó. Không truyền `OpenAiChatOptions` sang một `ChatModel` khác với kỳ vọng các trường riêng sẽ tự chuyển đổi.
+This example applies when the profile belongs to the OpenAI provider. If the profile points to Anthropic, Gemini, or another provider, use the corresponding `ChatOptions`/options class and a client configured for that provider. Do not pass `OpenAiChatOptions` to another `ChatModel` expecting provider-specific fields to convert automatically.
 
-Các giá trị như `temperature`, token limit, top-p và thinking không có ý nghĩa giống nhau ở mọi model. Chính sách nên chỉ đặt options mà profile cho phép; tránh copy một bộ options cố định cho tất cả provider.
+Values such as `temperature`, token limits, top-p, and thinking do not have the same meaning across all models. The policy should only set options permitted by the profile; avoid copying a fixed set of options across all providers.
 
-### 8. Dự phòng khi model không khả dụng
+### 8. Fallback When a Model Is Unavailable
 
-Fallback có thể tăng khả năng sẵn sàng, nhưng chỉ nên chuyển sang model dự phòng khi model đó đáp ứng cùng yêu cầu dữ liệu và chức năng. Trước khi fallback, cần kiểm tra:
+Fallback can improve availability, but you should only switch to a backup model when that model meets the same data and functional requirements. Before falling back, check:
 
-1. Lỗi có thể phục hồi hay không, ví dụ timeout hoặc rate limit tạm thời.
-2. Model dự phòng có hỗ trợ modality, tool, schema và context cần thiết không.
-3. Provider dự phòng có được phép xử lý cùng loại dữ liệu không.
-4. Ngân sách và giới hạn gọi model có còn phù hợp không.
-5. Có nguy cơ request đã được xử lý ở provider đầu tiên nhưng response bị mất, dẫn đến gọi lặp và phát sinh chi phí hay không.
+1. Whether the error is recoverable, such as a transient timeout or rate limit.
+2. Whether the backup model supports the required modalities, tools, schema, and context.
+3. Whether the backup provider is permitted to process the same type of data.
+4. Whether budgets and model call limits still allow it.
+5. Whether there is a risk that the request was already processed by the first provider and the response was lost, leading to duplicate calls and extra cost.
 
-Không tự động fallback khi credential sai, request không hợp lệ hoặc người dùng không có quyền. Với tác vụ có tác động bên ngoài, không được thực thi lại mù quáng chỉ vì lần gọi model trước timeout; cần kiểm tra trạng thái và tính idempotent của thao tác.
+Do not automatically fall back when credentials are invalid, the request is malformed, or the user lacks permission. For operations with external side effects, never blindly re-execute just because a previous model call timed out; check the state and idempotency of the operation.
 
-Fallback nên có số lần giới hạn, timeout và log rõ model được chọn cùng lý do chuyển đổi. Nếu model dự phòng có chất lượng hoặc khả năng thấp hơn, ứng dụng cần quyết định liệu có thể trả kết quả với giới hạn được nêu hay phải báo dịch vụ tạm thời không khả dụng.
+Fallbacks should have bounded retries, timeouts, and clear logging of the chosen model and the reason for switching. If the backup model has lower quality or capability, the application must decide whether to return the result with stated limitations or report that the service is temporarily unavailable.
 
-### 9. Theo dõi quyết định chọn model
+### 9. Monitoring Model Selection Decisions
 
-Để giải thích chất lượng, độ trễ và chi phí, nên ghi nhận metadata của quyết định định tuyến:
+To explain quality, latency, and cost, record routing decision metadata:
 
-| Trường quan sát | Mục đích |
+| Observation Field | Purpose |
 | --- | --- |
-| Task kind | Biết loại tác vụ đã kích hoạt chính sách nào |
-| Provider và model/deployment | Xác định nơi request được gửi |
-| Lý do chọn profile | Phân tích vì sao chọn model nhanh, model suy luận hoặc model đa phương thức |
-| Thời gian đến response đầu tiên và tổng thời gian | Đo độ trễ, đặc biệt với streaming |
-| Token usage và chi phí ước tính | Kiểm soát ngân sách khi provider trả metadata phù hợp |
-| Fallback và lỗi | Theo dõi tính sẵn sàng và nguyên nhân chuyển model |
-| Kết quả kiểm tra capability | Biết request có phù hợp model được chọn không |
+| Task kind | Know which task type triggered which policy |
+| Provider and model/deployment | Identify where the request was sent |
+| Profile selection reason | Analyze why a fast, reasoning, or multimodal model was chosen |
+| Time to first response and total time | Measure latency, especially with streaming |
+| Token usage and estimated cost | Control budget when the provider returns appropriate metadata |
+| Fallbacks and errors | Track availability and reasons for model switching |
+| Capability check result | Know whether the request matched the selected model |
 
-Không ghi API key, nội dung prompt đầy đủ hoặc dữ liệu nhạy cảm vào log chỉ để theo dõi routing. Dùng correlation ID và metadata đã được lọc. Khi provider không trả usage, đánh dấu dữ liệu thiếu thay vì tự giả định token usage bằng 0.
+Do not log API keys, full prompt contents, or sensitive data just to monitor routing. Use correlation IDs and sanitized metadata. When a provider does not return usage, mark the data as missing rather than assuming token usage is 0.
 
-### 10. Kiểm thử chính sách chọn model
+### 10. Testing Model Selection Policies
 
-Tách chính sách định tuyến khỏi lời gọi provider để có thể kiểm thử bằng dữ liệu cố định. Các trường hợp nên có:
+Separate the routing policy from provider calls so it can be tested with fixed inputs. Cases to include:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Câu hỏi ngắn, tác vụ đơn giản | Chọn profile nhanh theo chính sách |
-| Phân tích phức tạp | Chọn profile có năng lực phù hợp |
-| Request chứa ảnh | Chỉ chọn profile hỗ trợ image input |
-| Model ID không nằm trong allowlist | Từ chối hoặc dùng lựa chọn mặc định đã được phê duyệt |
-| Provider không khả dụng | Fallback đúng điều kiện hoặc trả lỗi có kiểm soát |
-| Provider dự phòng không được phép nhận dữ liệu | Không fallback sang provider đó |
-| Request vượt giới hạn context | Từ chối hoặc rút gọn theo chính sách trước khi gọi |
-| Model trả lỗi xác thực | Không retry/fallback vô hạn để che lỗi cấu hình |
+| Short question, simple task | Selects fast profile according to policy |
+| Complex analysis | Selects profile with appropriate capability |
+| Request contains images | Only selects a profile supporting image input |
+| Model ID not in allowlist | Rejects or uses an approved default selection |
+| Provider unavailable | Falls back conditionally or returns a controlled error |
+| Backup provider not permitted to receive data | Does not fall back to that provider |
+| Request exceeds context limit | Rejects or truncates according to policy before calling |
+| Model returns authentication error | Does not retry/fall back indefinitely to mask configuration errors |
 
-Unit test nên kiểm tra profile/client được chọn mà không gọi mạng. Integration test có thể xác minh mỗi client thực sự kết nối đúng provider và model trong môi trường kiểm thử, với chi phí và timeout được giới hạn. Vì đầu ra LLM không tất định, test routing nên tập trung vào quyết định model và hợp đồng response, không so sánh nguyên văn câu trả lời.
+Unit tests should verify the selected profile/client without making network calls. Integration tests can verify that each client actually connects to the intended provider and model in a test environment, with bounded cost and timeouts. Because LLM outputs are non-deterministic, routing tests should focus on model selection decisions and response contracts rather than verbatim answer comparisons.
 
-### 11. Những lỗi thường gặp khi chọn model
+### 11. Common Mistakes When Selecting Models
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Model không tồn tại | Sai model ID hoặc deployment name | Đối chiếu danh sách model/deployment được cấp quyền |
-| Request gửi đến sai provider | Cho rằng `options.model` có thể đổi provider | Chọn `ChatClient`/`ChatModel` tương ứng ở tầng routing |
-| Model không hỗ trợ ảnh hoặc tool | Chính sách chỉ xét tên model, không xét capability | Dùng profile capability và kiểm tra trước khi gửi |
-| Một số request dùng sai temperature hoặc token limit | Options mặc định và options request chưa được quản lý rõ | Xác định mặc định, giá trị override và provider support |
-| Chi phí tăng bất ngờ | Cho phép client tự chọn model hoặc fallback lặp | Allowlist model, đặt ngân sách và giới hạn retry |
-| Fallback làm lộ dữ liệu sang vùng khác | Không kiểm tra chính sách dữ liệu giữa các provider | Ràng buộc provider theo phân loại dữ liệu và khu vực |
-| Không xác định được model đã trả lời | Không ghi nhận metadata định tuyến | Ghi model/provider cùng correlation ID và lý do chọn |
+| Model does not exist | Wrong model ID or deployment name | Verify against the authorized model/deployment list |
+| Request sent to wrong provider | Assuming `options.model` can switch providers | Select the corresponding `ChatClient`/`ChatModel` in the routing layer |
+| Model does not support images or tools | Policy only checks model name, not capabilities | Use capability profiles and validate before sending |
+| Some requests use wrong temperature or token limit | Default options and request options not clearly managed | Define defaults, override values, and provider support |
+| Cost spikes unexpectedly | Allowing clients to pick models freely or repeated fallbacks | Allowlist models, enforce budgets, and limit retries |
+| Fallback leaks data to another region | Not checking data policies across providers | Constrain providers by data classification and region |
+| Cannot identify which model answered | Routing metadata not recorded | Log model/provider with correlation ID and selection reason |
 
-### 12. Checklist trước khi gửi request
+### 12. Pre-Request Checklist
 
-- [ ] Đã phân loại tác vụ và modality của request.
-- [ ] Model được chọn nằm trong allowlist do server quản lý.
-- [ ] Đã phân biệt model ID với provider và deployment name.
-- [ ] Nếu đổi provider, đã chọn đúng `ChatModel`/`ChatClient` đã cấu hình.
-- [ ] Model hỗ trợ context, tool, structured output và media cần thiết.
-- [ ] Options được chọn theo khả năng của model cụ thể.
-- [ ] Giới hạn token, timeout, rate limit và ngân sách đã được kiểm tra.
-- [ ] Chính sách dữ liệu cho phép gửi request đến provider đã chọn.
-- [ ] Fallback có điều kiện, giới hạn và kiểm tra quyền tương đương.
-- [ ] Metadata định tuyến được ghi nhận mà không làm lộ dữ liệu nhạy cảm.
+- [ ] Task type and request modality have been classified.
+- [ ] Selected model is in the server-managed allowlist.
+- [ ] Model ID is distinguished from provider and deployment name.
+- [ ] If switching providers, the properly configured `ChatModel`/`ChatClient` is selected.
+- [ ] Model supports required context, tools, structured output, and media.
+- [ ] Options are chosen according to the capabilities of the specific model.
+- [ ] Token limits, timeouts, rate limits, and budget have been checked.
+- [ ] Data policy permits sending the request to the selected provider.
+- [ ] Fallback is conditional, bounded, and checks equivalent permissions.
+- [ ] Routing metadata is recorded without exposing sensitive data.
 
-### Tóm tắt
+### Summary
 
-Chọn model cho từng request bằng cách phân loại tác vụ, kiểm tra capability và áp dụng chính sách routing ở phía server. Trong cùng một provider, có thể ghi đè model ID qua options của request; khi chuyển giữa provider hoặc các `ChatModel` khác nhau, hãy chọn `ChatClient`/`ChatModel` tương ứng. Model selection phải xét chất lượng, độ trễ, chi phí, context, modality và quyền xử lý dữ liệu. Allowlist, fallback có kiểm soát, quan sát metadata và kiểm thử chính sách giúp việc định tuyến model an toàn, dễ giải thích và có thể vận hành.
+Choose a model per request by classifying the task, checking capabilities, and applying a server-side routing policy. Within the same provider, you can override the model ID via request options; when switching between different providers or `ChatModel` instances, select the corresponding `ChatClient`/`ChatModel`. Model selection must consider quality, latency, cost, context, modality, and data processing permissions. Allowlists, controlled fallbacks, metadata observability, and policy testing make model routing safe, explainable, and operable.

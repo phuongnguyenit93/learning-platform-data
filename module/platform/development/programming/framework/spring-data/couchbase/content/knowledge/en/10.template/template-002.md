@@ -1,68 +1,68 @@
-# API fluent: chọn thao tác, entity, tùy chọn và cách lấy kết quả
+# Fluent API: Choosing Operations, Entities, Options, and Result Retrieval
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc và tự xây dựng chuỗi gọi **fluent API** của `CouchbaseOperations`: chọn thao tác → chọn loại entity → cấu hình tùy chọn → thực thi và lấy kết quả.
-2. Chọn đúng giữa thao tác key-value (KV) và truy vấn SQL++, giữa `insert`, `upsert`, `replace`, `save`, `find` và `remove` theo ngữ nghĩa nghiệp vụ.
-3. Xác định document ID, bucket/scope/collection, các tùy chọn TTL, durability và scan consistency mà không nhầm chúng với dữ liệu trong entity.
-4. Hiểu sự khác nhau giữa `one(…)`, `all()` và kiểu kết quả imperative/reactive; xử lý trường hợp không tìm thấy, nhiều kết quả, xung đột ghi.
-5. Tổ chức code service dễ đọc, biết điểm đặt logging, index và kiểm thử để tránh lỗi hiệu năng hay nhất quán.
+1. Read and construct **fluent API** call chains on `CouchbaseOperations`: select operation → select entity type → configure options → execute and retrieve results.
+2. Choose appropriately between key-value (KV) operations and SQL++ queries, and among `insert`, `upsert`, `replace`, `save`, `find`, and `remove` based on business semantics.
+3. Specify document ID, bucket/scope/collection, TTL, durability, and scan consistency options without confusing them with data inside the entity.
+4. Understand the difference between `one(…)`, `all()`, and imperative/reactive return types; handle not-found, multiple results, and write conflict scenarios.
+5. Organize readable service code, and know where to place logging, indexes, and tests to avoid performance or consistency issues.
 
-**Ngữ cảnh module.** Trong `SPRING_DATA_COUCHBASE`, Spring Data đảm nhiệm document mapping, repository, `CouchbaseTemplate` và SQL++. Bài thuộc chương **Template** đi sâu vào cách sử dụng các thao tác fluently khi thiết kế tầng truy cập Couchbase với bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn API reactive. Nội dung giả định bạn đã có ứng dụng Spring Boot kết nối được Couchbase và hiểu khái niệm document ID.
+**Module context.** In `SPRING_DATA_COUCHBASE`, Spring Data handles document mapping, repositories, `CouchbaseTemplate`, and SQL++. This lesson in the **Template** chapter goes deeper into using fluent operations when designing a Couchbase data access layer with buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive API choices. The content assumes you already have a Spring Boot application connected to Couchbase and understand the concept of a document ID.
 
-## 1. Fluent API là gì và giải quyết vấn đề gì?
+## 1. What Is the Fluent API and What Problem Does It Solve?
 
-*Fluent API* là kiểu thiết kế cho phép gọi các bước cấu hình liên tiếp thành một biểu thức, thay vì truyền mọi tham số vào một phương thức dài. Với Spring Data Couchbase, một chuỗi gọi thường có hình dạng:
+A *Fluent API* is a design style that allows chaining consecutive configuration steps into a single expression, instead of passing every parameter into one long method. In Spring Data Couchbase, a call chain typically takes this form:
 
 ```java
 CartDocument cart = operations
-        .findById(CartDocument.class)  // 1. Chọn thao tác và entity
-        .inScope("commerce")           // 2. Chọn scope nếu cần ghi đè
-        .inCollection("carts")         // 3. Chọn collection nếu cần ghi đè
-        .one("cart::1001");            // 4. Thực thi bằng ID, nhận kết quả
+        .findById(CartDocument.class)  // 1. Choose operation and entity
+        .inScope("commerce")           // 2. Select scope if overriding
+        .inCollection("carts")         // 3. Select collection if overriding
+        .one("cart::1001");            // 4. Execute by ID, receive result
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `operations` là bean có kiểu `CouchbaseOperations`; `CouchbaseTemplate` là triển khai thường được Spring cung cấp.
-- `findById(CartDocument.class)` chỉ định **đọc document theo key**, đồng thời cho Spring biết cần map JSON về kiểu `CartDocument` nào.
-- `inScope("commerce")` và `inCollection("carts")` là **tùy chọn cho thao tác hiện tại**; chỉ có ý nghĩa khi bộ phận quản trị dữ liệu đã tạo đúng scope/collection.
-- `one("cart::1001")` là **terminal operation**: lệnh truy cập dữ liệu được thực hiện và kết quả trả về. Nếu không tồn tại document, thao tác tìm theo ID có thể trả `null` ở imperative API.
+- `operations` is a bean of type `CouchbaseOperations`; `CouchbaseTemplate` is the implementation normally provided by Spring.
+- `findById(CartDocument.class)` specifies **reading a document by key**, while telling Spring which `CartDocument` type to map the JSON into.
+- `inScope("commerce")` and `inCollection("carts")` are **options for the current operation**; they are only valid when data administrators have created the corresponding scope/collection.
+- `one("cart::1001")` is the **terminal operation**: the data access command is executed and the result is returned. If the document does not exist, a lookup by ID may return `null` in the imperative API.
 
-Đọc một chuỗi fluent bằng cách trả lời bốn câu hỏi: **Làm gì?** → **Với loại document nào?** → **Ở đâu và theo chính sách nào?** → **Lấy một hay nhiều kết quả?**
+Read a fluent chain by answering four questions: **What to do?** → **With which document type?** → **Where and under what policy?** → **Retrieve one or many results?**
 
 ```mermaid
 flowchart LR
-    A["CouchbaseOperations"] --> B["Chọn operation và entity"]
-    B --> C["Tùy chọn scope / collection / expiry / durability / query"]
-    C --> D["Lệnh kết thúc: one(...) / all()"]
-    D --> E["Kết quả Java hoặc Mono / Flux"]
+    A["CouchbaseOperations"] --> B["Select operation and entity"]
+    B --> C["Options: scope / collection / expiry / durability / query"]
+    C --> D["Terminal call: one(...) / all()"]
+    D --> E["Java result or Mono / Flux"]
 ```
 
-> **Nguyên tắc:** Chuỗi fluent không phải một DSL tự do. Mỗi loại thao tác chỉ hỗ trợ tập tùy chọn và terminal phù hợp với nó. Ví dụ, `withExpiry` dành cho những thao tác ghi có hỗ trợ expiry; `matching(Query)` dành cho truy vấn; không thể tùy ý ghép mọi method trong bảng API.
+> **Principle:** A fluent chain is not a free-form DSL. Each operation type only supports the set of options and terminals appropriate to it. For example, `withExpiry` is for write operations that support expiry; `matching(Query)` is for queries; you cannot arbitrarily mix any methods from the API reference.
 
-## 2. Bước 1 — chọn thao tác theo yêu cầu nghiệp vụ
+## 2. Step 1 — Choose the Operation Based on Business Requirements
 
-Cùng là “ghi document”, nhưng ngữ nghĩa khác nhau quan trọng hơn số dòng code:
+Even though they all "write a document", their semantic differences matter more than line count:
 
-| Mục tiêu | Lệnh fluent phổ biến | Ý nghĩa chính | Cần secondary index? |
+| Goal | Common Fluent Call | Main Semantics | Secondary Index Needed? |
 | --- | --- | --- | --- |
-| Đọc theo ID | `findById(T.class).one(id)` | Lấy đúng document key | Không |
-| Kiểm tra tồn tại theo ID | `existsById(T.class).one(id)` | Biết có key trong collection | Không |
-| Tạo mới và phát hiện ID trùng | `insertById(T.class).one(entity)` | Lỗi nếu ID đã tồn tại | Không |
-| Ghi với ngữ nghĩa tạo mới **hoặc** thay thế | `upsertById(T.class).one(entity)` | Có thể ghi đè document cùng ID | Không |
-| Chỉ thay thế document đang tồn tại | `replaceById(T.class).one(entity)` | Lỗi nếu document không tồn tại | Không |
-| Xóa theo ID | `removeById(T.class).one(id)` | Xóa key được chỉ định | Không |
-| Tìm theo các thuộc tính | `findByQuery(T.class).matching(query).all()` | Query Service chạy SQL++ | Thường cần |
-| Lưu entity theo trạng thái mapping | `save(entity)` | Convenience method, hành vi phụ thuộc version và ngữ cảnh | Không với thao tác theo ID |
+| Read by ID | `findById(T.class).one(id)` | Retrieve the exact document key | No |
+| Check existence by ID | `existsById(T.class).one(id)` | Check whether a key exists in the collection | No |
+| Create new and detect duplicate ID | `insertById(T.class).one(entity)` | Fails if ID already exists | No |
+| Write with create-new **or** replace semantics | `upsertById(T.class).one(entity)` | May overwrite document with the same ID | No |
+| Replace only an existing document | `replaceById(T.class).one(entity)` | Fails if document does not exist | No |
+| Delete by ID | `removeById(T.class).one(id)` | Delete the specified key | No |
+| Find by attributes | `findByQuery(T.class).matching(query).all()` | Query Service runs SQL++ | Usually yes |
+| Save entity according to mapping state | `save(entity)` | Convenience method; behavior depends on version and context | No for ID-based operations |
 
-Chẳng hạn, dịch vụ tạo giỏ hàng mới nên dùng `insert` để từ chối ID trùng. Dịch vụ đồng bộ dữ liệu được phép ghi đè có thể dùng `upsert`. Khi cần sửa một document mà không muốn vô tình tạo mới, cân nhắc `replace` và cơ chế kiểm soát CAS.
+For example, a service creating a new shopping cart should use `insert` to reject duplicate IDs. A data synchronization service allowed to overwrite may use `upsert`. When updating a document without accidentally creating a new one, consider `replace` along with CAS control.
 
-### Khác biệt quan trọng giữa KV và SQL++
+### Key Differences Between KV and SQL++
 
-Couchbase có nhiều dịch vụ truy cập dữ liệu. Với key chính xác, thao tác KV đến trực tiếp document trong collection. Với bộ lọc như “mọi giỏ hàng đang mở của khách A”, cần một truy vấn SQL++:
+Couchbase has multiple data access services. Given an exact key, a KV operation goes directly to the document in the collection. With a filter such as "all open carts for customer A", a SQL++ query is needed:
 
 ```java
 Query query = Query.query(
@@ -75,19 +75,19 @@ List<CartDocument> carts = operations
         .all();
 ```
 
-Đường truy vấn SQL++ có chi phí lập kế hoạch, thực thi và index khác KV. Không biến bài toán “đã biết ID” thành truy vấn để lấy một document nếu không cần điều kiện bổ sung.
+The SQL++ query path has different planning, execution, and indexing costs compared to KV. Do not turn a "known ID" problem into a query to fetch a single document if no extra conditions are required.
 
-## 3. Bước 2 — chọn entity và hiểu đối tượng nào được ánh xạ
+## 3. Step 2 — Choose the Entity and Understand What Is Mapped
 
-Các lời gọi dạng `findById(CartDocument.class)` và `findByQuery(CartDocument.class)` yêu cầu một `Class<T>`, giúp Spring Data biết:
+Calls like `findById(CartDocument.class)` and `findByQuery(CartDocument.class)` require a `Class<T>`, helping Spring Data know:
 
-- JSON được ánh xạ vào những thuộc tính Java nào.
-- Document ID ở trường nào.
-- Scope/collection mặc định của entity là gì, nếu có khai báo.
-- Có dùng `@Version` để theo dõi CAS và optimistic locking hay không.
-- Kết quả mà caller mong đợi có kiểu dữ liệu nào.
+- Which Java properties the JSON maps to.
+- Which field holds the Document ID.
+- What the entity's default scope/collection is, if declared.
+- Whether `@Version` is used to track CAS and optimistic locking.
+- What data type the caller expects in the result.
 
-Ví dụ entity minh họa:
+Illustrative entity example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -146,36 +146,36 @@ public class CartDocument {
 }
 ```
 
-Giả sử ứng dụng cấu hình bucket `appdata`, entity này mặc định trỏ đến `appdata.commerce.carts`. `@Id` ánh xạ document key; `@Field` ánh xạ thuộc tính JSON; `@Version` nắm giá trị **CAS** của Couchbase để phát hiện ghi đồng thời. CAS không phải số đếm phiên bản tăng dần do lập trình viên tự chỉnh.
+Assuming the application configures bucket `appdata`, this entity points by default to `appdata.commerce.carts`. `@Id` maps the document key; `@Field` maps a JSON property; `@Version` holds Couchbase's **CAS** value to detect concurrent writes. CAS is not an incrementing version counter manually modified by the developer.
 
-**Phân biệt type với instance:**
+**Distinguishing type from instance:**
 
 ```java
-// Đọc: chọn type khi khởi tạo thao tác, cung cấp ID lúc thực thi.
+// Read: select type when starting the operation, provide ID at execution.
 CartDocument loaded = operations
         .findById(CartDocument.class)
         .one("cart::1001");
 
-// Tạo: chọn type, cung cấp toàn bộ entity khi thực thi.
+// Create: select type, provide the full entity at execution.
 CartDocument created = operations
         .insertById(CartDocument.class)
         .one(new CartDocument(
                 "cart::1002", "customer::42", "OPEN", 250_000L));
 ```
 
-Không truyền `CartDocument.class` vào `one(…)`, vì `one(…)` ở các thao tác trên lần lượt cần **document ID** hoặc **entity instance**. Tùy nhánh fluent, Java compiler giúp phát hiện gọi sai kiểu; nhưng compiler không thể biết ID đã tồn tại trong Couchbase.
+Do not pass `CartDocument.class` into `one(…)`, because `one(…)` in the operations above expects a **document ID** or an **entity instance**, respectively. Depending on the fluent branch, the Java compiler helps catch wrong argument types; however, the compiler cannot know whether an ID already exists in Couchbase.
 
-### Nếu đặt `@Field("...")` hoặc chọn collection khác
+### If Using `@Field("...")` or Selecting a Different Collection
 
-Tên property trong Java có thể khác tên trường JSON. Với truy vấn thủ công, phải chú ý cách Spring Data xử lý ánh xạ tên trường và kiểm tra câu SQL++ thực tế, nhất là khi có nested field hoặc alias. Bucket, scope, collection là không gian chứa document; chúng không phải thuộc tính JSON thông thường.
+A Java property name may differ from the JSON field name. With manual queries, pay attention to how Spring Data handles field name mapping and inspect the actual SQL++ query, especially with nested fields or aliases. Bucket, scope, and collection are document containers; they are not regular JSON attributes.
 
-Bạn có thể ghi đè vị trí collection ở **một** thao tác bằng `inScope` và `inCollection`. Không nên để client tự truyền chuỗi tên scope/collection chưa được kiểm soát: đó là quyết định phân vùng dữ liệu và quyền truy cập.
+You can override the collection location for **a single** operation using `inScope` and `inCollection`. Do not let clients pass unchecked scope/collection name strings: that is a data partitioning and access control decision.
 
-## 4. Bước 3 — ghép các tùy chọn theo từng operation
+## 4. Step 3 — Attach Options Per Operation
 
-Fluent API giữ rõ thao tác chính, rồi mới bổ sung cấu hình nếu nghiệp vụ thực sự cần. Các tùy chọn được thể hiện trên nhánh builder cụ thể, không phải tham số toàn cục áp dụng cho tất cả truy vấn.
+The fluent API keeps the primary operation clear, then adds configuration only if business logic genuinely needs it. Options are expressed on a specific builder branch, not as global parameters applying to all queries.
 
-### 4.1. Chọn scope và collection
+### 4.1. Selecting Scope and Collection
 
 ```java
 CartDocument cart = operations
@@ -185,11 +185,11 @@ CartDocument cart = operations
         .one("cart::1001");
 ```
 
-Giá trị ghi đè này chỉ áp dụng với lệnh đang chạy. Khi entity đã có `@Scope("commerce")`, `@Collection("carts")` như ví dụ, thông thường có thể bỏ hai lời gọi để code gọn hơn. Các scope/collection phải tồn tại và account phải được cấp quyền phù hợp.
+These override values apply only to the currently executing command. When the entity already has `@Scope("commerce")`, `@Collection("carts")` as in the example, you can normally omit those two calls for cleaner code. The scope/collection must exist and the account must have appropriate permissions.
 
-### 4.2. TTL: document tồn tại trong bao lâu?
+### 4.2. TTL: How Long Does the Document Live?
 
-Với giỏ hàng tạm, có thể yêu cầu expiry khi tạo:
+For a temporary cart, you can request expiry at creation time:
 
 ```java
 import java.time.Duration;
@@ -201,9 +201,9 @@ CartDocument shortLivedCart = operations
                 "cart::temp-19", "customer::42", "OPEN", 250_000L));
 ```
 
-TTL là chính sách hết hạn của document, không phải field `expiresAt` do ví dụ tự ghi trong JSON. Nếu có thiết lập expiry trên `@Document` hoặc bucket, cần xác định quy tắc ưu tiên và cách expiry được xử lý khi update. Không áp dụng TTL cho hồ sơ cần lưu trữ lâu dài mà chưa có yêu cầu vòng đời dữ liệu rõ ràng.
+TTL is a document expiration policy, not an `expiresAt` field manually written into the JSON by the example. If expiry is also configured on `@Document` or the bucket, determine the precedence rules and how expiry is handled on updates. Do not apply TTL to records that require long-term retention without an explicit data lifecycle requirement.
 
-### 4.3. Durability: mức xác nhận của thao tác ghi
+### 4.3. Durability: Write Acknowledgment Level
 
 ```java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -215,11 +215,11 @@ CartDocument durable = operations
                 "cart::1003", "customer::99", "OPEN", 149_000L));
 ```
 
-`MAJORITY` có ý nghĩa về mức xác nhận durability của Couchbase cluster. Đây là chính sách ghi, không làm tăng độ chính xác của bộ lọc query. Durability cao hơn có thể tăng độ trễ; chỉ chọn mức phù hợp với yêu cầu nghiệp vụ và topology thực tế.
+`MAJORITY` specifies the durability acknowledgment level of the Couchbase cluster. This is a write policy and does not increase query filter accuracy. Higher durability may increase latency; choose only a level aligned with business requirements and actual topology.
 
-### 4.4. Điều kiện truy vấn, giới hạn và thứ tự
+### 4.4. Query Criteria, Limits, and Ordering
 
-Để lấy nhiều document theo thuộc tính, tạo `Query` trước rồi đưa vào `matching(…)`:
+To fetch multiple documents by attributes, build a `Query` first and pass it into `matching(…)`:
 
 ```java
 import org.springframework.data.couchbase.core.query.Query;
@@ -236,51 +236,51 @@ List<CartDocument> result = operations
         .all();
 ```
 
-`limit(20)` giới hạn số document trả về, nhưng **không bảo đảm thứ tự**. Nếu cần phân trang ổn định, hãy thiết kế sort có tiêu chí phân biệt rõ các document, xem xét chiến lược phân trang và chỉ mục tương ứng. Không ghép trực tiếp chuỗi từ người dùng thành SQL++ để tránh lỗi cú pháp và injection.
+`limit(20)` caps the number of returned documents, but **does not guarantee ordering**. If stable pagination is needed, design a sort with deterministic tie-breakers, and consider the pagination strategy and corresponding index. Never concatenate user-supplied strings directly into SQL++ to avoid syntax errors and injection.
 
-Ví dụ chỉ mục thứ cấp cho truy vấn trên:
+Example secondary index for the query above:
 
 ```sql
 CREATE INDEX `idx_carts_customer_state`
 ON `appdata`.`commerce`.`carts`(customerId, state);
 ```
 
-Cần tạo bucket `appdata`, scope `commerce` và collection `carts` trước khi chạy. Đây là chỉ mục minh họa; hiệu quả phải được kiểm chứng bằng `EXPLAIN`/query plan, trạng thái index và dữ liệu thực. Một số truy vấn do Spring Data sinh còn chứa điều kiện metadata loại entity, nên cần quan sát SQL++ thực tế.
+Bucket `appdata`, scope `commerce`, and collection `carts` must be created before running this. This is an illustrative index; effectiveness must be verified using `EXPLAIN`/query plans, index status, and real data. Some queries generated by Spring Data also include entity-type metadata conditions, so inspect the actual SQL++.
 
-### 4.5. Query scan consistency: nhìn thấy dữ liệu mới ghi
+### 4.5. Query Scan Consistency: Seeing Newly Written Data
 
-Đọc KV bằng ID và đọc bằng SQL++ theo chỉ mục có đặc tính nhất quán khác nhau. Sau khi ghi KV thành công, SQL++ dùng secondary index có thể tạm thời chưa thấy thay đổi do index cập nhật bất đồng bộ. Khi nghiệp vụ cần Query Service chờ index bắt kịp mutation liên quan trước khi chạy, cân nhắc scan consistency như `REQUEST_PLUS` trên API truy vấn được phiên bản Spring Data hỗ trợ.
+KV reads by ID and SQL++ reads via indexes have different consistency characteristics. After a KV write succeeds, SQL++ using a secondary index may temporarily not see the change because indexes update asynchronously. When business logic needs the Query Service to wait for the index to catch up with relevant mutations before running, consider a scan consistency level such as `REQUEST_PLUS` on the query API supported by your Spring Data version.
 
-Mức `REQUEST_PLUS` thường làm tăng độ trễ và **không tự biến nhiều thao tác độc lập thành một giao dịch**. Trường hợp chỉ cần đúng một ID, nên đánh giá trước liệu một lệnh KV `findById` đã đáp ứng yêu cầu hay chưa.
+`REQUEST_PLUS` typically increases latency and **does not automatically turn multiple independent operations into a transaction**. When you only need a single known ID, first evaluate whether a KV `findById` call already satisfies the requirement.
 
-## 5. Bước 4 — terminal operation và kiểu kết quả
+## 5. Step 4 — Terminal Operation and Return Types
 
-Trong chuỗi fluent, lệnh cuối cùng chuyển từ **mô tả thao tác** sang **thực thi**. Đây là phần thường gây nhầm lẫn nhất vì cùng tên `one` nhưng đối số khác nhau.
+In a fluent chain, the final call transitions from **describing the operation** to **executing it**. This is often the most confusing part because the same name `one` takes different arguments.
 
-| Chuỗi | Đầu vào ở terminal | Kết quả imperative kỳ vọng |
+| Chain | Terminal Input | Expected Imperative Result |
 | --- | --- | --- |
-| `findById(CartDocument.class).one(id)` | ID, ví dụ `"cart::1001"` | `CartDocument` hoặc `null` nếu không tìm thấy |
-| `existsById(CartDocument.class).one(id)` | ID | Boolean tồn tại/không tồn tại |
-| `insertById(CartDocument.class).one(cart)` | Entity có ID | Entity sau ghi hoặc exception |
-| `upsertById(CartDocument.class).one(cart)` | Entity có ID | Entity sau ghi hoặc exception |
-| `replaceById(CartDocument.class).one(cart)` | Entity có ID | Entity sau thay thế hoặc exception |
-| `removeById(CartDocument.class).one(id)` | ID | Thực hiện xóa; xác nhận contract trả về theo phiên bản API |
-| `findByQuery(CartDocument.class).matching(query).all()` | Query đã truyền ở `matching` | `List<CartDocument>`; có thể rỗng |
+| `findById(CartDocument.class).one(id)` | ID, e.g., `"cart::1001"` | `CartDocument` or `null` if not found |
+| `existsById(CartDocument.class).one(id)` | ID | Boolean indicating exists / does not exist |
+| `insertById(CartDocument.class).one(cart)` | Entity with ID | Saved entity or exception |
+| `upsertById(CartDocument.class).one(cart)` | Entity with ID | Saved entity or exception |
+| `replaceById(CartDocument.class).one(cart)` | Entity with ID | Replaced entity or exception |
+| `removeById(CartDocument.class).one(id)` | ID | Executes deletion; verify return contract per API version |
+| `findByQuery(CartDocument.class).matching(query).all()` | Query passed to `matching` | `List<CartDocument>`; may be empty |
 
-**Lưu ý:** Không phải nhánh nào cũng có `all()`. Một số nhánh truy vấn có những terminal khác như đếm hoặc lấy một bản ghi tùy phiên bản/thao tác. Hãy kiểm tra **kiểu trả về ở giao diện của operation** thay vì suy luận từ tên terminal. Đặc biệt, đừng cho rằng `one()` của truy vấn có cùng logic và đối số với `one(id)` của KV.
+**Note:** Not every branch has `all()`. Some query branches have other terminals such as counting or retrieving a single record depending on the version/operation. Check the **return type on the operation interface** rather than inferring from the terminal name. In particular, do not assume a query's `one()` has the same logic and arguments as KV's `one(id)`.
 
-### Empty result khác exception
+### Empty Result vs. Exception
 
-- Không tìm thấy một ID khi đọc: caller phải xử lý `null` ở imperative API hoặc `Mono.empty()` ở reactive API.
-- Tìm nhiều document bằng query mà không có match: trả về danh sách rỗng (hoặc `Flux` không phát item), đó có thể là kết quả hợp lệ.
-- `insert` với ID đã có, `replace` với ID không tồn tại, timeout, mất kết nối, thiếu quyền hay CAS không còn hợp lệ: đây là các tình huống lỗi cần xử lý riêng, không nên ép về “không có dữ liệu”.
-- Khi một terminal yêu cầu duy nhất một kết quả truy vấn, phải xác định hành vi nếu thực tế có nhiều bản ghi; không dùng nó thay cho thiết kế điều kiện unique.
+- ID not found when reading: the caller must handle `null` in the imperative API or `Mono.empty()` in the reactive API.
+- Querying multiple documents with no matches: returns an empty list (or a `Flux` emitting no items), which can be a valid result.
+- `insert` with an existing ID, `replace` with a non-existent ID, timeout, connection loss, missing permissions, or stale CAS: these are error conditions that need dedicated handling and should not be coerced into "no data".
+- When a terminal requires a single query result, define behavior if multiple records actually exist; do not use it in place of a uniqueness constraint design.
 
-Hạn chế bắt `Exception` rộng rồi trả `null`, vì làm mất thông tin cần phân biệt lỗi nghiệp vụ với lỗi hạ tầng.
+Avoid catching broad `Exception` and returning `null`, as that loses information needed to distinguish business errors from infrastructure failures.
 
-## 6. Ví dụ service hoàn chỉnh: mỗi method nói rõ một ngữ nghĩa
+## 6. Complete Service Example: Each Method Expresses Clear Semantics
 
-Mẫu sau đặt fluent call trong tầng truy cập dữ liệu. Entity `CartDocument` đã được khai báo ở phần 3; service nhận `CouchbaseOperations` qua constructor injection.
+The following pattern places fluent calls in the data access layer. The `CartDocument` entity was declared in section 3; the service receives `CouchbaseOperations` via constructor injection.
 
 ```java
 import java.util.List;
@@ -301,28 +301,28 @@ public class CartStore {
         this.operations = operations;
     }
 
-    // Tạo mới: ID trùng phải là lỗi, không âm thầm thay giỏ cũ.
+    // Create new: duplicate ID must fail, not silently replace an old cart.
     public CartDocument create(CartDocument cart) {
         return operations.insertById(CartDocument.class).one(cart);
     }
 
-    // Đọc bằng KV theo ID, không chạy SQL++.
+    // Read via KV by ID, does not execute SQL++.
     public Optional<CartDocument> find(String id) {
         return Optional.ofNullable(
                 operations.findById(CartDocument.class).one(id));
     }
 
-    // Sử dụng @Version (CAS) để phát hiện update đồng thời.
+    // Uses @Version (CAS) to detect concurrent updates.
     public CartDocument changeState(String id, String newState) {
         CartDocument cart = find(id)
                 .orElseThrow(() -> new NoSuchElementException(
-                        "Không tìm thấy giỏ hàng: " + id));
+                        "Cart not found: " + id));
 
         cart.setState(newState);
         return operations.save(cart);
     }
 
-    // Truy vấn theo thuộc tính, cần chỉ mục tương ứng.
+    // Query by attributes, requires a corresponding index.
     public List<CartDocument> findOpenByCustomer(String customerId) {
         Query query = Query.query(
                 QueryCriteria.where("customerId").is(customerId)
@@ -344,7 +344,7 @@ public class CartStore {
 }
 ```
 
-Luồng ứng dụng minh họa:
+Illustrative application flow:
 
 ```java
 CartDocument newCart = new CartDocument(
@@ -361,28 +361,28 @@ List<CartDocument> openCarts =
         cartStore.findOpenByCustomer("customer::42");
 ```
 
-Trong đoạn trên, nếu truy cập `findOpenByCustomer` ngay sau khi thay trạng thái, query dựa trên index có thể chưa phản ánh mutation mới nhất. Nếu cần hợp đồng đọc-sau-ghi mạnh hơn, lựa chọn KV hoặc scan consistency nên được quyết định theo yêu cầu thực tế.
+In the snippet above, if `findOpenByCustomer` is called immediately after changing state, the index-based query might not yet reflect the latest mutation. If a stronger read-after-write contract is needed, choosing KV or scan consistency should be decided based on actual requirements.
 
-### Những điều service phải quyết định ngoài cú pháp fluent
+### Decisions the Service Must Make Beyond Fluent Syntax
 
-- **ID:** chuẩn hóa quy tắc tạo key như `cart::1001`; tránh đặt những field dùng trong truy vấn quan trọng chỉ trong key nếu cần index JSON.
-- **Tính hợp lệ:** kiểm tra trạng thái chuyển đổi nghiệp vụ trước khi ghi; bản thân `save` không biết `OPEN → CHECKED_OUT` có được cho phép hay không.
-- **Cạnh tranh:** `@Version` lưu CAS từ lần đọc. Nếu dữ liệu đổi trước khi `save`, có thể xảy ra `OptimisticLockingFailureException`. Chỉ retry sau khi đọc lại và tính lại thay đổi.
-- **Xóa:** xác định chính sách idempotency và cách báo “đã không tồn tại” theo hợp đồng ứng dụng.
-- **Số lượng kết quả:** giữ `limit` hợp lý và dựa trên thiết kế index, đặc biệt khi phục vụ API public.
+- **ID:** standardize key generation rules such as `cart::1001`; avoid putting fields used in important queries solely inside the key if a JSON index is needed.
+- **Validity:** validate business state transitions before writing; `save` itself does not know whether `OPEN → CHECKED_OUT` is allowed.
+- **Concurrency:** `@Version` stores CAS from the read. If data changes before `save`, `OptimisticLockingFailureException` may occur. Retry only after re-reading and recomputing the change.
+- **Deletion:** define idempotency policy and how "no longer exists" is reported per the application contract.
+- **Result size:** keep `limit` reasonable and grounded in index design, especially when serving public APIs.
 
-## 7. So sánh imperative và reactive ngay tại terminal
+## 7. Comparing Imperative and Reactive Directly at the Terminal
 
-Spring Data Couchbase có hai họ API. Ý tưởng chọn operation và entity tương tự nhau, nhưng **cách nhận kết quả khác**.
+Spring Data Couchbase has two API families. The idea of choosing operations and entities is similar, but **how results are received differs**.
 
 | Imperative `CouchbaseOperations` | Reactive `ReactiveCouchbaseOperations` |
 | --- | --- |
-| `findById(T.class).one(id)` → entity hoặc `null` | `findById(T.class).one(id)` → `Mono<T>` |
+| `findById(T.class).one(id)` → entity or `null` | `findById(T.class).one(id)` → `Mono<T>` |
 | `findByQuery(T.class).matching(query).all()` → `List<T>` | `findByQuery(T.class).matching(query).all()` → `Flux<T>` |
-| Method hoàn tất rồi trả giá trị / ném lỗi | Publisher phát item, tín hiệu hoàn tất hoặc lỗi khi được subscribe |
-| Thích hợp xử lý synchronous thông thường | Thích hợp pipeline I/O không chặn, WebFlux và Reactor |
+| Method completes then returns a value / throws an error | Publisher emits items, completion signal, or error upon subscription |
+| Suitable for standard synchronous processing | Suitable for non-blocking I/O pipelines, WebFlux, and Reactor |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseOperations;
@@ -414,78 +414,78 @@ public class ReactiveCartReader {
 }
 ```
 
-Trong reactive API, biểu thức trả về `Mono`/`Flux` thường chỉ mô tả pipeline; truy cập dữ liệu diễn ra khi có subscription. Không gọi `block()` trên luồng xử lý WebFlux để ép về kiểu imperative. Nếu cần kết hợp nhiều thao tác, dùng các toán tử như `flatMap`/`then` và lập kế hoạch lỗi, backpressure và retry; ghép nhiều publisher không tự bảo đảm transaction nhiều document.
+In the reactive API, an expression returning `Mono`/`Flux` only describes the pipeline; data access takes place when there is a subscription. Do not call `block()` on a WebFlux processing thread to force it into imperative style. If you need to combine multiple operations, use operators like `flatMap`/`then` and plan for errors, backpressure, and retries; composing multiple publishers does not automatically guarantee a multi-document transaction.
 
-## 8. Ngộ nhận phổ biến khi viết fluent chain
+## 8. Common Misconceptions When Writing Fluent Chains
 
-### “Gọi `one` tức là chắc chắn trả về đúng một document”
+### "Calling `one` means it is guaranteed to return exactly one document"
 
-Không đúng. `one(id)` của `findById` có thể không tìm thấy. `one(entity)` của insert hoặc replace có thể thất bại do ID, CAS, permission hoặc timeout. Cần đọc hợp đồng của từng operation.
+Incorrect. `findById`'s `one(id)` may find nothing. `insert` or `replace`'s `one(entity)` may fail due to ID, CAS, permissions, or timeout. Always read the contract of each operation.
 
-### “`findById` và `findByQuery` đều chỉ là hai cách viết CRUD”
+### "`findById` and `findByQuery` are just two ways of writing CRUD"
 
-Chúng đi qua hai đường truy cập khác nhau. KV theo ID không cần secondary index; SQL++ theo điều kiện phụ thuộc chỉ mục và có đặc tính độ trễ/scan consistency khác.
+They go through two different access paths. KV by ID does not need a secondary index; SQL++ by condition depends on indexes and has different latency/scan consistency characteristics.
 
-### “Đã có `@Scope`/`@Collection` thì bắt buộc gọi `inScope`/`inCollection`”
+### "If `@Scope`/`@Collection` are present, you must still call `inScope`/`inCollection`"
 
-Không. Annotation là cách xác định vị trí mặc định. Fluent override hữu ích khi thao tác thực sự cần một collection khác; ghi đè tùy tiện dễ tạo lỗi truy cập sai tập dữ liệu.
+No. Annotations are how you specify the default location. Fluent overrides are useful when an operation genuinely needs a different collection; arbitrary overrides easily cause bugs accessing the wrong dataset.
 
-### “`upsert` là lựa chọn an toàn nhất cho mọi thao tác ghi”
+### "`upsert` is the safest choice for all write operations"
 
-`upsert` có thể ghi đè document cùng ID. Tạo dữ liệu yêu cầu uniqueness nên dùng `insert`. Sửa dữ liệu có concurrency cần cân nhắc `@Version`/CAS với `save` hoặc cơ chế thích hợp theo API.
+`upsert` can overwrite a document with the same ID. Creating data requiring uniqueness should use `insert`. Modifying data under concurrency should consider `@Version`/CAS with `save` or an appropriate mechanism per API.
 
-### “`limit(20)` đồng nghĩa với trang đầu tiên có thứ tự ổn định”
+### "`limit(20)` means the first page has a stable order"
 
-Không. Truy vấn không chỉ định thứ tự sẽ không cam kết danh sách ổn định giữa các lần chạy. Thiết kế pagination cần điều kiện sort, index và chiến lược phân trang thống nhất.
+No. Queries without an explicit order do not commit to a stable list across runs. Pagination design requires consistent sort criteria, indexes, and pagination strategy.
 
-### “Có durability cao thì query lập tức nhìn thấy thay đổi”
+### "With high durability, queries immediately see changes"
 
-Durability xử lý chính sách xác nhận ghi; scan consistency giải quyết nhu cầu chờ index cập nhật cho SQL++. Hai điều này độc lập.
+Durability handles write acknowledgment policy; scan consistency addresses waiting for indexes to update for SQL++. These two are independent.
 
-### “Nối hai fluent call sẽ thành transaction”
+### "Chaining two fluent calls creates a transaction"
 
-Không. Hai lần `operations.insertById(...).one(...)` là hai thao tác riêng. Nếu nghiệp vụ cần tính nguyên tử qua nhiều document, phải sử dụng cơ chế giao dịch Couchbase tương ứng, với cấu hình và xử lý retry phù hợp.
+No. Two `operations.insertById(...).one(...)` calls are two separate operations. If business logic requires atomicity across multiple documents, you must use the corresponding Couchbase transaction mechanism, with appropriate configuration and retry handling.
 
-## 9. Lỗi vận hành: đọc fluent chain để tìm đúng tầng gây lỗi
+## 9. Operational Errors: Reading the Fluent Chain to Find the Failing Layer
 
-| Triệu chứng | Chỗ nên kiểm tra trong chain | Hành động chẩn đoán |
+| Symptom | Where to Check in the Chain | Diagnostic Action |
 | --- | --- | --- |
-| Không tìm thấy document theo ID | `findById`, `inScope`, `inCollection`, giá trị `id` | Kiểm tra key nguyên dạng và vị trí collection |
-| Ghi mới báo trùng ID | `insertById`, quy tắc sinh key | Phân biệt xung đột ID hợp lệ với lỗi cố gắng ghi đè |
-| Replace hoặc save thất bại | `replaceById`/`save`, `@Version`/CAS | Đọc lại entity; xem có mutation đồng thời không |
-| Query báo không có index hoặc quá chậm | `findByQuery`, `matching(query)` | Kiểm tra query text thực tế, index ONLINE, `EXPLAIN` |
-| Vừa ghi mà query chưa thấy | SQL++ scan consistency | Đánh giá `REQUEST_PLUS` hoặc đọc KV theo ID |
-| Document biến mất sau một thời gian | `withExpiry`, `@Document`, bucket expiry | Kiểm tra TTL thực tế và chính sách thay đổi expiry khi ghi |
-| Ghi chậm hơn mong đợi | `withDurability`, cluster/SDK | Đo p95/p99, timeout, topology, durability và tải node |
-| Reactive không chạy hoặc chạy lặp | Publisher chưa subscribe hoặc subscribe nhiều lần | Kiểm tra pipeline và vị trí subscription, tránh `block()` |
+| Document not found by ID | `findById`, `inScope`, `inCollection`, `id` value | Verify the exact key and collection location |
+| New write reports duplicate ID | `insertById`, key generation rules | Distinguish valid ID conflict from an unintended overwrite attempt |
+| Replace or save fails | `replaceById`/`save`, `@Version`/CAS | Re-read entity; check for concurrent mutations |
+| Query reports missing index or is too slow | `findByQuery`, `matching(query)` | Check actual query text, ONLINE indexes, `EXPLAIN` |
+| Just wrote but query does not see it | SQL++ scan consistency | Evaluate `REQUEST_PLUS` or KV read by ID |
+| Document disappears after a while | `withExpiry`, `@Document`, bucket expiry | Check actual TTL and expiry update policy on writes |
+| Writes slower than expected | `withDurability`, cluster/SDK | Measure p95/p99, timeouts, topology, durability, and node load |
+| Reactive does not run or runs repeatedly | Unsubscribed publisher or multiple subscriptions | Inspect pipeline and subscription points, avoid `block()` |
 
-Đối với hệ thống vận hành thực tế, nên theo dõi riêng latency của KV và Query Service, số lần xung đột CAS, timeout, số lượng kết quả, thời gian chờ index và mức retry. Không ghi log toàn bộ document nếu có dữ liệu nhạy cảm.
+For real production systems, monitor KV and Query Service latencies separately, CAS conflict counts, timeouts, result counts, index wait times, and retry rates. Do not log entire documents if they contain sensitive data.
 
-## 10. Bài thực hành có lời dẫn
+## 10. Guided Hands-On Exercise
 
-Giả sử Couchbase đã có bucket `appdata`, scope `commerce`, collection `carts` cùng quyền truy cập, hãy thực hiện:
+Assuming Couchbase already has bucket `appdata`, scope `commerce`, collection `carts`, and access permissions, perform the following:
 
-1. Tạo ba giỏ hàng có ID khác nhau bằng `insertById`. Thử tạo lại một ID để thấy lỗi khác với `upsertById`.
-2. Dùng `findById` và `existsById` trên một ID có thật và một ID không tồn tại. Ghi lại chính xác kiểu kết quả.
-3. Dùng `withExpiry(Duration.ofMinutes(5))` khi tạo một giỏ thử nghiệm. Quan sát thời gian hết hạn và xác nhận giỏ khác không bị ảnh hưởng.
-4. Tạo secondary index cho `customerId, state`, rồi chạy `findByQuery(...).matching(...).all()` với `limit(20)`. Kiểm tra `EXPLAIN`.
-5. Dùng `@Version` để cho hai luồng đọc cùng document, sau đó cùng đổi `state`. Xác định thao tác nào bị xung đột CAS, thử thiết kế retry đúng.
-6. Chuyển method đọc theo ID sang `ReactiveCouchbaseOperations`; kiểm tra `Mono.empty()` khi thiếu key và cách controller subscribe publisher.
-7. Viết một hàm chọn thao tác hợp lý cho ba nghiệp vụ: **tạo giỏ mới**, **đồng bộ được phép ghi đè**, **lọc giỏ theo khách hàng**. Giải thích mỗi lựa chọn bằng điều kiện tồn tại, yêu cầu về index và kiểu terminal.
+1. Create three carts with different IDs using `insertById`. Try creating one of the IDs again to observe the error compared to `upsertById`.
+2. Use `findById` and `existsById` on an existing ID and a non-existent ID. Record the exact return types.
+3. Use `withExpiry(Duration.ofMinutes(5))` when creating a test cart. Observe the expiration time and confirm other carts are unaffected.
+4. Create a secondary index for `customerId, state`, then run `findByQuery(...).matching(...).all()` with `limit(20)`. Inspect `EXPLAIN`.
+5. Use `@Version` to have two threads read the same document, then both change `state`. Identify which operation gets a CAS conflict, and try designing a proper retry.
+6. Port the read-by-ID method to `ReactiveCouchbaseOperations`; observe `Mono.empty()` when the key is missing and how a controller subscribes to the publisher.
+7. Write a function choosing the appropriate operation for three business cases: **creating a new cart**, **sync allowed to overwrite**, **filtering carts by customer**. Explain each choice by existence conditions, index requirements, and terminal type.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Khi nhìn `operations.findByQuery(CartDocument.class).matching(query).all()`, đâu là thao tác, entity, tùy chọn và terminal?
-- Vì sao không thể thay `findById(...).one(id)` bằng `findByQuery(...).matching(query).all()` mà bỏ qua chi phí/query consistency?
-- Với dữ liệu có rủi ro tranh chấp, vì sao cần quan tâm CAS trước khi quyết định `replace` hoặc `save`?
-- Tại sao `Mono<CartDocument>` không thể được dùng như `CartDocument` trong code imperative?
+- Looking at `operations.findByQuery(CartDocument.class).matching(query).all()`, which parts are the operation, entity, options, and terminal?
+- Why can't you replace `findById(...).one(id)` with `findByQuery(...).matching(query).all()` while ignoring cost/query consistency?
+- For data at risk of contention, why must you care about CAS before deciding on `replace` or `save`?
+- Why can't `Mono<CartDocument>` be used like `CartDocument` in imperative code?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html)
 - [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html)
 - [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html)
 - [Spring Data Couchbase — API `CouchbaseOperations`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/CouchbaseOperations.html)
-- [Couchbase Server — Indexes và SQL++](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html)
+- [Couchbase Server — Indexes and SQL++](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html)
 
-> **Về phiên bản:** Tên method và các option cụ thể có thể thay đổi giữa các nhánh Spring Data Couchbase. Khi triển khai thực tế, đối chiếu đúng phiên bản dependency, đặc biệt các builder option về durability, expiry, scope/collection và scan consistency. Bài này giải thích ngữ nghĩa và cung cấp các mẫu fluent phổ biến, không thay thế kiểm thử tích hợp với cụm Couchbase đang dùng.
+> **On versions:** Method names and specific options may change across Spring Data Couchbase branches. In actual implementation, check against your exact dependency version, especially builder options for durability, expiry, scope/collection, and scan consistency. This lesson explains semantics and provides common fluent patterns; it does not replace integration testing against your Couchbase cluster.

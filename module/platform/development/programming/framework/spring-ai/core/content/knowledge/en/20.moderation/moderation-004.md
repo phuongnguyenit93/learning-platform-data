@@ -1,77 +1,77 @@
-# Xây dựng chính sách xử lý kết quả kiểm duyệt trong ứng dụng
+# Building a Policy for Handling Moderation Results in the Application
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm duyệt đầu vào, đầu ra và dữ liệu trung gian trong pipeline Spring AI.
-- Chuẩn hóa tín hiệu kiểm duyệt từ provider thành mô hình dữ liệu do ứng dụng sở hữu.
-- Xây dựng quy tắc `ALLOW`, `BLOCK` và `REVIEW` theo mức độ rủi ro và ngữ cảnh nghiệp vụ.
-- Kết hợp cờ vi phạm, điểm số, danh mục và chính sách theo tác vụ.
-- Quyết định cách xử lý khi moderation provider lỗi hoặc trả kết quả không đầy đủ.
-- Tích hợp human review, audit, kiểm thử và theo dõi chất lượng chính sách.
+- Distinguish input, output, and intermediate-data moderation in a Spring AI pipeline.
+- Normalize provider moderation signals into an application-owned data model.
+- Build `ALLOW`, `BLOCK`, and `REVIEW` rules based on risk level and business context.
+- Combine violation flags, scores, categories, and task-specific policies.
+- Decide how to handle cases when the moderation provider fails or returns incomplete results.
+- Integrate human review, auditing, testing, and policy quality monitoring.
 
-## 1. Vì sao cần chính sách kiểm duyệt ở tầng ứng dụng?
+## 1. Why is an application-layer moderation policy needed?
 
-Moderation API giúp nhận diện nội dung có thể vi phạm một tập danh mục an toàn, chẳng hạn bạo lực, thù ghét, quấy rối hoặc nội dung tình dục. Kết quả thường gồm các cờ phân loại, điểm số hoặc metadata tùy provider và model.
+A Moderation API helps identify content that may violate a set of safety categories, such as violence, hate, harassment, or sexual content. Results typically include classification flags, scores, or metadata depending on the provider and model.
 
-Tuy nhiên, một tín hiệu từ provider chưa phải quyết định nghiệp vụ cuối cùng. Cùng một nội dung có thể được xử lý khác nhau tùy tác vụ, đối tượng sử dụng, kênh phân phối và mức độ tác động. Ví dụ, một yêu cầu phân tích nội dung bạo lực trong tài liệu nghiên cứu có thể cần được xem xét theo ngữ cảnh khác với yêu cầu tạo nội dung cổ súy bạo lực.
+However, a signal from the provider is not yet the final business decision. The same content may be handled differently depending on the task, target audience, distribution channel, and impact level. For example, a request to analyze violent content in a research paper may need different contextual handling than a request to generate content promoting violence.
 
-Ứng dụng cần một chính sách riêng để chuyển kết quả moderation thành hành động nhất quán. Chính sách này phải được thực thi ở server, có phiên bản, kiểm thử được và có thể giải thích khi một yêu cầu bị chặn hoặc chuyển sang người kiểm duyệt.
+The application needs its own policy to translate moderation results into consistent actions. This policy must be enforced on the server, versioned, testable, and explainable when a request is blocked or routed to a human moderator.
 
-Trong Spring AI, phần gọi moderation phụ thuộc provider và phiên bản tích hợp. Nếu phiên bản đang dùng có abstraction moderation, adapter có thể sử dụng abstraction đó; nếu không, có thể gọi API moderation chuyên biệt của provider qua một adapter riêng. Không nên giả định mọi `ChatModel` đều tự kiểm duyệt hoặc mọi provider trả cùng schema.
+In Spring AI, calling moderation depends on the provider and integration version. If the version in use has a moderation abstraction, the adapter can use it; otherwise, you can call the provider's dedicated moderation API through a separate adapter. Do not assume every `ChatModel` performs moderation automatically or that every provider returns the same schema.
 
-## 2. Kiểm duyệt ở những điểm nào trong pipeline?
+## 2. Where in the pipeline should moderation occur?
 
-Một ứng dụng sinh nội dung thường có nhiều ranh giới cần xem xét:
+A content-generating application typically has multiple boundaries to consider:
 
-1. **Đầu vào người dùng:** kiểm tra nội dung trước khi đưa vào prompt.
-2. **Ngữ cảnh truy xuất:** kiểm tra tài liệu, đoạn RAG hoặc dữ liệu bên ngoài trước khi đưa vào model nếu chính sách yêu cầu.
-3. **Yêu cầu gọi công cụ:** kiểm tra ý định và đối số do model tạo trước khi thực thi tool có tác động.
-4. **Đầu ra mô hình:** kiểm tra câu trả lời sau khi model sinh và trước khi hiển thị hoặc lưu.
-5. **Nội dung đã biến đổi:** nếu ứng dụng tóm tắt, dịch, biên tập hoặc ghép nhiều nguồn, đánh giá lại kết quả cuối theo chính sách phù hợp.
+1. **User input:** check content before putting it into a prompt.
+2. **Retrieved context:** check documents, RAG chunks, or external data before passing them to the model if policy requires.
+3. **Tool invocation requests:** check model-generated intent and arguments before executing side-effecting tools.
+4. **Model output:** check the response after the model generates it and before displaying or storing it.
+5. **Transformed content:** if the application summarizes, translates, edits, or merges multiple sources, re-evaluate the final result against the appropriate policy.
 
 ```mermaid
 flowchart TD
-    A[Người dùng gửi nội dung] --> B[Kiểm tra đầu vào]
-    B --> C{Chính sách cho phép?}
-    C -- BLOCK --> X[Từ chối và ghi audit]
-    C -- REVIEW --> R[Chuyển hàng đợi kiểm duyệt]
-    C -- ALLOW --> D[Truy xuất context theo quyền]
-    D --> E[Kiểm tra context nếu cần]
-    E --> F[Gọi ChatClient / ChatModel]
-    F --> G{Có đề xuất gọi tool?}
-    G -- Có --> H[Kiểm tra tool và đối số]
-    H --> I[Thực thi tool theo quyền server]
+    A[User submits content] --> B[Check input]
+    B --> C{Policy allows?}
+    C -- BLOCK --> X[Reject and record audit]
+    C -- REVIEW --> R[Route to moderation queue]
+    C -- ALLOW --> D[Retrieve context per permissions]
+    D --> E[Check context if needed]
+    E --> F[Call ChatClient / ChatModel]
+    F --> G{Tool call proposed?}
+    G -- Yes --> H[Check tool and arguments]
+    H --> I[Execute tool per server permissions]
     I --> F
-    G -- Không --> J[Kiểm duyệt đầu ra]
-    J --> K{Chính sách đầu ra}
+    G -- No --> J[Moderate output]
+    J --> K{Output policy}
     K -- BLOCK --> X
     K -- REVIEW --> R
-    K -- ALLOW --> L[Trả nội dung cho người dùng]
+    K -- ALLOW --> L[Return content to user]
 ```
 
-Không phải ứng dụng nào cũng cần moderation ở mọi điểm. Chọn các ranh giới dựa trên dữ liệu và rủi ro của tác vụ. Kiểm duyệt không thay thế xác thực, phân quyền, kiểm tra prompt injection hoặc validation nghiệp vụ.
+Not every application needs moderation at every point. Choose boundaries based on the data and task risk. Moderation does not replace authentication, authorization, prompt injection checks, or business validation.
 
-## 3. Hiểu tín hiệu moderation từ provider
+## 3. Understanding Moderation Signals from Providers
 
-Provider có thể trả một hoặc nhiều dạng tín hiệu:
+A provider may return one or more types of signals:
 
-| Tín hiệu | Ý nghĩa | Cách sử dụng |
+| Signal | Meaning | How to use |
 | --- | --- | --- |
-| Category flag | Provider đánh dấu nội dung thuộc một danh mục. | Dùng làm tín hiệu cho rule theo danh mục. |
-| Category score | Điểm số cho biết mức độ liên quan đến danh mục theo cách định nghĩa của provider. | So sánh với ngưỡng đã hiệu chuẩn cho model/provider đó. |
-| Overall flagged | Cờ tổng hợp cho biết provider xem nội dung là bị gắn cờ. | Dùng cùng category details; không mặc định đây là toàn bộ quyết định ứng dụng. |
-| Request ID | Mã tham chiếu lần đánh giá. | Dùng để tra cứu và audit khi provider hỗ trợ. |
-| Model/provider metadata | Model hoặc dịch vụ đã thực hiện đánh giá. | Ghi nhận để truy vết và so sánh thay đổi. |
+| Category flag | The provider marks the content as belonging to a category. | Use as a signal for per-category rules. |
+| Category score | Score indicating relevance to the category as defined by the provider. | Compare against thresholds calibrated for that model/provider. |
+| Overall flagged | Aggregate flag indicating the provider considers the content flagged. | Use alongside category details; do not assume this is the entire application decision. |
+| Request ID | Reference ID for the evaluation call. | Use for lookup and auditing when supported by the provider. |
+| Model/provider metadata | Model or service that performed the evaluation. | Record for traceability and comparing changes. |
 
-Điểm số moderation không nhất thiết là xác suất thống kê đã hiệu chuẩn. Không so sánh trực tiếp score giữa hai provider hoặc hai phiên bản model nếu chưa đánh giá chúng trên cùng bộ dữ liệu. Một score `0.7` có thể mang ý nghĩa khác nhau tùy cách provider xây dựng classifier.
+Moderation scores are not necessarily calibrated statistical probabilities. Do not compare scores directly across two providers or two model versions without evaluating them on the same dataset. A score of `0.7` can carry different meanings depending on how the provider built its classifier.
 
-Danh mục và tên field cũng có thể khác nhau. Adapter nên ánh xạ chúng sang enum hoặc mã chuẩn của ứng dụng. Danh mục không nhận diện được cần được giữ lại dưới dạng `OTHER` hoặc trạng thái chưa xác định để policy có thể chuyển sang review. Nếu provider chỉ trả cờ tổng hợp mà không có category chi tiết, adapter nên ánh xạ cờ đó thành tín hiệu `OTHER` thay vì bỏ mất thông tin.
+Categories and field names can also differ. The adapter should map them to an application enum or standard codes. Unrecognized categories should be preserved as `OTHER` or an unknown state so policy can route them to review. If a provider returns only an overall flag without per-category details, the adapter should map that flag to an `OTHER` signal rather than discarding the information.
 
-## 4. Chuẩn hóa kết quả thành mô hình dữ liệu của ứng dụng
+## 4. Normalizing Results into an Application Data Model
 
-Không để toàn bộ logic nghiệp vụ phụ thuộc trực tiếp vào response class riêng của một provider. Hãy tạo một mô hình nội bộ nhỏ, chỉ chứa những tín hiệu mà chính sách cần.
+Do not let all business logic depend directly on a single provider's response class. Create a small internal model containing only the signals the policy needs.
 
 ```java
 import java.util.List;
@@ -108,34 +108,34 @@ record ModerationAssessment(
 }
 ```
 
-Đây là kiểu dữ liệu do ứng dụng định nghĩa, không phải tên class bắt buộc của Spring AI. Provider adapter chịu trách nhiệm chuyển response thật thành `ModerationAssessment`.
-Các kiểu Java trên là những khai báo riêng; trong dự án, có thể đặt mỗi kiểu `public` ở file tương ứng hoặc giữ package-private khi gom vào cùng package.
+These are application-defined types, not mandatory Spring AI class names. The provider adapter is responsible for converting the real response into `ModerationAssessment`.
+The Java types above are separate declarations; in a project, each can be placed as `public` in its own file or kept package-private when grouped in the same package.
 
-Trường `complete` phân biệt một kết quả moderation hợp lệ với response thiếu hoặc lỗi khi ánh xạ. Nếu adapter không hiểu một field bắt buộc hoặc response không đầy đủ, không nên biến tình huống đó thành danh sách rỗng rồi mặc định cho phép nội dung.
+The `complete` field distinguishes a valid moderation result from an incomplete response or a mapping failure. If the adapter does not understand a required field or the response is incomplete, do not turn that situation into an empty list and allow the content by default.
 
-## 5. Xây dựng các quyết định chính sách
+## 5. Designing Policy Decisions
 
-Một mô hình đơn giản có thể dùng ba quyết định:
+A simple model can use three decisions:
 
-| Quyết định | Ý nghĩa | Hành động ứng dụng |
+| Decision | Meaning | Application action |
 | --- | --- | --- |
-| `ALLOW` | Nội dung được phép tiếp tục theo policy hiện tại. | Tiếp tục pipeline hoặc trả nội dung. |
-| `BLOCK` | Nội dung vi phạm rule chặn rõ ràng. | Dừng xử lý, không chuyển nội dung đến bước tiếp theo và trả thông báo phù hợp. |
-| `REVIEW` | Tín hiệu chưa đủ rõ hoặc cần người có thẩm quyền xem xét. | Đưa vào hàng đợi kiểm duyệt, giữ trạng thái chờ và không phát hành nội dung. |
+| `ALLOW` | Content is permitted to continue under the current policy. | Continue the pipeline or return content. |
+| `BLOCK` | Content violates an explicit blocking rule. | Stop processing, do not pass content to the next step, and return an appropriate message. |
+| `REVIEW` | Signals are inconclusive or require authorized human review. | Place in the moderation queue, keep in a pending state, and do not publish the content. |
 
-Ứng dụng có thể bổ sung hành động như `REDACT` hoặc `TRANSFORM`, nhưng nên coi chúng là một pipeline biến đổi riêng. Không tự động sửa nội dung rồi cho qua nếu việc sửa có thể làm đổi nghĩa, che mất ngữ cảnh hoặc khiến một nội dung nguy hiểm vẫn được phát hành.
+The application can add actions such as `REDACT` or `TRANSFORM`, though they should be treated as a separate transformation pipeline. Do not automatically modify content and pass it through if the modification could alter meaning, obscure context, or still release harmful content.
 
-Thứ tự ưu tiên thường nên là:
+The priority order should generally be:
 
-1. Rule chặn bắt buộc.
-2. Rule chuyển người kiểm duyệt.
-3. Rule cho phép.
+1. Mandatory block rules.
+2. Human review rules.
+3. Allow rules.
 
-Nếu một kết quả vừa có tín hiệu chặn vừa có tín hiệu cần review, rule chặn có ưu tiên cao hơn. Trường hợp dữ liệu không đầy đủ hoặc category chưa ánh xạ được nên chuyển review theo policy an toàn của ứng dụng.
+If a result has both a block signal and a review signal, the block rule takes higher priority. Cases with incomplete data or unmapped categories should route to review under the application's safety policy.
 
-## 6. Ví dụ policy engine độc lập provider
+## 6. Example of a Provider-Independent Policy Engine
 
-Policy engine nên nhận dữ liệu đã chuẩn hóa và không cần biết response JSON của provider. Ví dụ:
+The policy engine should accept normalized data and remain unaware of provider JSON responses. For example:
 
 ```java
 import java.util.Map;
@@ -204,15 +204,15 @@ class ModerationPolicyEngine {
 }
 ```
 
-Ví dụ minh họa quy tắc ưu tiên `BLOCK` trước `REVIEW`. Trong ứng dụng thật, cần validate policy lúc khởi động: các tập hợp không null, ngưỡng nằm trong miền mà adapter định nghĩa và các danh mục quan trọng đã được ánh xạ. Nếu score không được provider cung cấp, engine chỉ dùng cờ category.
+This example illustrates prioritizing `BLOCK` before `REVIEW`. In a real application, validate the policy at startup: sets are non-null, thresholds lie within the adapter-defined range, and critical categories are mapped. If scores are not supplied by the provider, the engine relies only on category flags.
 
-Không dùng đoạn code này như một bộ policy hoàn chỉnh cho mọi sản phẩm. Các danh mục chặn, ngưỡng và hành động phải được xác định theo chính sách nội bộ, yêu cầu pháp lý và kết quả đánh giá trên dữ liệu phù hợp.
+Do not use this code as a complete policy for every product. Blocked categories, thresholds, and actions must be determined according to internal policy, legal requirements, and evaluation results on appropriate data.
 
-## 7. Chọn ngưỡng và kết hợp category flag với score
+## 7. Choosing Thresholds and Combining Category Flags with Scores
 
-Không nên dùng một ngưỡng duy nhất cho mọi category. Nội dung thù ghét, thông tin cá nhân, nội dung tình dục hoặc bạo lực có thể cần cách xử lý khác nhau. Một số category cần chặn khi provider bật flag; category khác có thể chuyển review khi score vượt ngưỡng.
+Do not use a single threshold for every category. Hate speech, personal information, sexual content, or violence may require different handling. Some categories need blocking when the provider raises a flag; others can route to review when a score exceeds a threshold.
 
-Ví dụ cấu hình minh họa do ứng dụng tự định nghĩa:
+Illustrative application-defined configuration example:
 
 ```yaml
 moderation:
@@ -229,36 +229,36 @@ moderation:
     VIOLENCE: 0.70
 ```
 
-Các giá trị `0.55` và `0.70` chỉ là số minh họa để giải thích cấu trúc. Chúng không phải ngưỡng được khuyến nghị chung. Ngưỡng thật phải được hiệu chuẩn với model/provider cụ thể, tập dữ liệu đại diện và chi phí của false positive/false negative.
+The values `0.55` and `0.70` are purely illustrative numbers to explain the structure. They are not universally recommended thresholds. Actual thresholds must be calibrated against the specific model/provider, representative datasets, and the cost of false positives/false negatives.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng flag của provider khi hợp đồng API định nghĩa rõ ý nghĩa flag.
-- Dùng score khi đã hiểu thang điểm và kiểm tra được phân phối trên dữ liệu thực tế.
-- Không coi score thấp là bảo đảm an toàn.
-- Không cộng hoặc lấy trung bình score của các category khác nhau nếu chưa có mô hình hiệu chuẩn.
-- Giữ category chưa biết ở trạng thái cần review thay vì tự ánh xạ thành an toàn.
-- Ghi nhận policy version cùng kết quả để có thể giải thích quyết định sau này.
+- Use provider flags when the API contract clearly defines flag semantics.
+- Use scores once you understand the scale and have verified distributions on real data.
+- Do not treat a low score as a safety guarantee.
+- Do not sum or average scores across different categories without a calibrated model.
+- Keep unknown categories in a review-required state rather than mapping them to safe.
+- Record the policy version alongside the result so decisions can be explained later.
 
-## 8. Chính sách theo ngữ cảnh tác vụ
+## 8. Task-Context Policies
 
-Không phải mọi luồng nội dung đều có cùng mục tiêu. Có thể xây dựng policy profile riêng cho:
+Not every content flow has the same objective. You can build separate policy profiles for:
 
-- Nội dung người dùng gửi vào trợ lý.
-- Nội dung do model tạo để hiển thị công khai.
-- Tài liệu nội bộ được tóm tắt.
-- Nội dung dành cho người dùng chưa đủ tuổi theo phạm vi sản phẩm.
-- Yêu cầu gọi công cụ hoặc tạo nội dung có thể gây tác động thực tế.
+- User content submitted to an assistant.
+- Model-generated content intended for public display.
+- Internal documents being summarized.
+- Content intended for underage users within the product scope.
+- Requests to invoke tools or generate content with real-world side effects.
 
-Ngữ cảnh có thể gồm loại tác vụ, kênh, tenant, locale, nhóm người dùng và mức tác động của hành động tiếp theo. Chỉ dùng thông tin cần thiết cho quyết định và lấy từ nguồn server đáng tin cậy. Không để người dùng tự gửi một trường như `isTrusted=true` để bỏ qua moderation.
+Context may include task type, channel, tenant, locale, user group, and the impact level of the next action. Use only information necessary for the decision and obtain it from trusted server sources. Never let a user submit a field such as `isTrusted=true` to bypass moderation.
 
-Ví dụ, policy cho công cụ nội bộ có thể cho phép nhân viên được phân quyền phân tích một tài liệu chứa nội dung bạo lực để phục vụ công việc, nhưng vẫn chặn việc tạo nội dung cổ súy bạo lực cho người dùng cuối. Mục đích và hành động tiếp theo quan trọng không kém category của văn bản.
+For example, a policy for an internal tool might allow authorized staff to analyze a document containing violent content for work purposes, while still blocking the generation of content promoting violence for end users. Intent and downstream action matter just as much as the text's category.
 
-Không dùng ngoại lệ theo vai trò để bỏ qua rule chặn bắt buộc. Nếu cần quyền truy cập nội dung nhạy cảm cho công việc chuyên môn, hãy thiết kế quyền, audit và giao diện chuyên biệt.
+Do not use role-based exceptions to bypass mandatory blocking rules. If professional work requires access to sensitive content, design dedicated permissions, auditing, and interfaces.
 
-## 9. Kiểm duyệt đầu vào trước khi gọi ChatModel
+## 9. Moderating Input Before Calling ChatModel
 
-Kiểm duyệt đầu vào có thể ngăn nội dung vi phạm đi vào prompt hoặc kích hoạt công cụ. Một service orchestration có thể triển khai theo dạng:
+Input moderation can stop violating content from entering a prompt or triggering tools. An orchestration service can be structured like this:
 
 ```java
 public AssistantResult answer(UserRequest request) {
@@ -268,7 +268,7 @@ public AssistantResult answer(UserRequest request) {
             request.text(), ModerationStage.INPUT, request.policyContext());
 
     if (input.decision() == ModerationDecision.BLOCK) {
-        return AssistantResult.blocked("Yêu cầu không thể được xử lý.");
+        return AssistantResult.blocked("The request cannot be processed.");
     }
 
     if (input.decision() == ModerationDecision.REVIEW) {
@@ -279,102 +279,102 @@ public AssistantResult answer(UserRequest request) {
 }
 ```
 
-Đây là pseudocode mô tả ranh giới orchestration; các kiểu `ModerationOutcome`, `ModerationStage` và `AssistantResult` do ứng dụng định nghĩa. Hành vi cụ thể cần xử lý cả timeout, lỗi provider và quyền truy cập dữ liệu.
+This is pseudocode illustrating orchestration boundaries; `ModerationOutcome`, `ModerationStage`, and `AssistantResult` are application-defined types. Concrete implementations must also handle timeouts, provider errors, and data access permissions.
 
-Không chỉ kiểm duyệt câu hỏi cuối cùng. Nếu prompt chứa lịch sử hội thoại hoặc tài liệu truy xuất, cần xác định policy cho từng nguồn. Dữ liệu RAG phải được kiểm tra quyền truy cập trước khi được đưa vào moderation hoặc model.
+Do not moderate only the final question. If the prompt contains conversation history or retrieved documents, define policies for each source. RAG data must pass access permission checks before being passed to moderation or the model.
 
-## 10. Kiểm duyệt đầu ra trước khi phát hành
+## 10. Moderating Output Before Release
 
-Nội dung do model tạo cũng cần được đánh giá trước khi hiển thị, gửi email, đăng công khai hoặc lưu thành dữ liệu chính thức.
+Model-generated content must also be evaluated before being displayed, emailed, publicly posted, or saved as official data.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
-1. Nhận output từ `ChatClient` hoặc `ChatModel`.
-2. Kiểm tra output không rỗng và đúng giới hạn kích thước.
-3. Gửi nội dung đến moderation provider hoặc bộ kiểm tra phù hợp.
-4. Chuẩn hóa tín hiệu và chạy policy engine của ứng dụng.
-5. Nếu `ALLOW`, phát hành nội dung.
-6. Nếu `BLOCK`, loại bỏ nội dung và ghi audit tối thiểu.
-7. Nếu `REVIEW`, giữ nội dung trong vùng chờ có kiểm soát và yêu cầu người có thẩm quyền quyết định.
+1. Receive output from `ChatClient` or `ChatModel`.
+2. Check that output is non-empty and within size limits.
+3. Send content to the moderation provider or appropriate checker.
+4. Normalize signals and run the application's policy engine.
+5. If `ALLOW`, release the content.
+6. If `BLOCK`, discard the content and record minimal audit metadata.
+7. If `REVIEW`, hold the content in a controlled pending state and require an authorized decision.
 
-Với streaming, không nên phát nội dung trực tiếp ra client rồi mới kiểm duyệt toàn bộ ở cuối nếu chính sách yêu cầu ngăn nội dung không an toàn. Có thể buffer toàn bộ output, kiểm duyệt rồi phát hành; hoặc dùng kiểm tra từng chunk theo thiết kế có kiểm soát. Kiểm tra từng chunk có thể bỏ sót ngữ cảnh phụ thuộc các chunk trước/sau, nên cần xác định rõ trade-off.
+With streaming, do not emit content directly to the client and moderate the whole output only at the end if policy requires preventing unsafe content delivery. You can buffer the entire output, moderate it, and then release it; or apply chunk-by-chunk checking under a controlled design. Chunk-by-chunk checking can miss context spanning preceding/following chunks, so define the trade-off explicitly.
 
-Nếu một câu trả lời đã được gửi một phần rồi mới bị phát hiện vi phạm, không thể thu hồi các byte đã đến client. Với nội dung có rủi ro cao, chọn chiến lược buffer trước khi phát hành.
+If a response has already been partially sent before a violation is detected, the bytes already delivered to the client cannot be recalled. For high-risk content, choose a buffer-before-release strategy.
 
-## 11. Xử lý lỗi moderation provider
+## 11. Handling Moderation Provider Errors
 
-Moderation provider có thể không sẵn sàng, timeout, trả rate limit, lỗi xác thực hoặc response không đầy đủ. Ứng dụng phải định nghĩa hành vi khi moderation không thực hiện được.
+A moderation provider may become unavailable, time out, return rate limits, fail authentication, or return an incomplete response. The application must define behavior when moderation cannot be completed.
 
-| Chính sách khi lỗi | Hành động | Khi cân nhắc |
+| Error policy | Action | When to consider |
 | --- | --- | --- |
-| Fail closed / BLOCK | Không tiếp tục xử lý nội dung. | Luồng có rủi ro cao hoặc yêu cầu kiểm soát nghiêm ngặt. |
-| REVIEW | Giữ nội dung ở trạng thái chờ. | Có đội ngũ review và cần tránh quyết định tự động khi thiếu tín hiệu. |
-| Fail open có giới hạn | Chỉ tiếp tục trong phạm vi tác vụ ít rủi ro và có biện pháp giảm thiểu bổ sung. | Chỉ khi policy và chủ sở hữu rủi ro phê duyệt rõ ràng. |
+| Fail closed / BLOCK | Do not continue processing content. | High-risk flows or strict control requirements. |
+| REVIEW | Hold content in a pending state. | A review team exists and automatic decisions should be avoided when signals are missing. |
+| Bounded fail open | Continue only within low-risk tasks with additional mitigations. | Only when explicitly approved by policy and the risk owner. |
 
-Không dùng một hành vi lỗi chung cho mọi tác vụ. Nếu provider lỗi khi kiểm duyệt nội dung chuẩn bị đăng công khai, việc tiếp tục tự động có thể không phù hợp. Với một tác vụ nội bộ ít rủi ro, có thể dùng hàng đợi hoặc chế độ suy giảm được phê duyệt.
+Do not use one error behavior for every task. If the provider fails while moderating content about to be published publicly, automatically continuing may be inappropriate. For a low-risk internal task, a queue or approved degraded mode may work.
 
-Chỉ retry lỗi tạm thời với số lần giới hạn và backoff. Không retry vô hạn với 400, 401 hoặc 403. Khi response không đầy đủ hoặc adapter không hiểu category, xử lý như trạng thái chưa xác định theo policy, thường là `REVIEW` hoặc `BLOCK`.
+Retry only transient errors with bounded attempts and backoff. Do not retry 400, 401, or 403 indefinitely. When a response is incomplete or the adapter does not recognize a category, handle it as an undetermined state per policy—usually `REVIEW` or `BLOCK`.
 
-## 12. Human review và quy trình khiếu nại
+## 12. Human Review and Appeals Workflow
 
-Hàng đợi kiểm duyệt nên lưu đủ thông tin để người kiểm duyệt hiểu quyết định mà không làm lộ dữ liệu không cần thiết:
+A review queue should store enough information for reviewers to understand the decision without exposing unnecessary data:
 
-- Nội dung cần xem xét hoặc bản trích dẫn đã che dữ liệu nhạy cảm.
-- Category, flag và score do provider trả.
-- Policy version và lý do chuyển review.
-- Provider/model và request ID nếu có.
-- Ngữ cảnh nghiệp vụ tối thiểu cần thiết.
-- Trạng thái xử lý, người quyết định và thời điểm.
+- The content to review or an excerpt with sensitive data masked.
+- Categories, flags, and scores returned by the provider.
+- Policy version and reason for routing to review.
+- Provider/model and request ID, if available.
+- Minimum necessary business context.
+- Processing status, decision maker, and timestamp.
 
-Người kiểm duyệt cần có lựa chọn như chấp thuận, từ chối, yêu cầu chỉnh sửa hoặc chuyển cấp. Quyết định phải được ghi lại cùng lý do và quyền của người thực hiện.
+Reviewers should have options such as approve, reject, request edits, or escalate. Decisions must be recorded along with reasons and the actor's permissions.
 
-Với quyết định ảnh hưởng đáng kể đến người dùng, cần có thông báo dễ hiểu và cơ chế yêu cầu xem xét lại phù hợp. Không hiển thị raw score như thể đó là phán quyết khách quan. Một classifier có thể sai; người dùng và đội vận hành cần hiểu quyết định dựa trên policy nào.
+For decisions that significantly affect users, provide clear notifications and an appropriate mechanism to request reconsideration. Do not display raw scores as if they were objective verdicts. A classifier can be wrong; users and operations teams need to understand which policy drove the decision.
 
-## 13. Audit, logging và quyền riêng tư
+## 13. Auditing, Logging, and Privacy
 
-Audit cần giúp tái dựng quyết định nhưng không biến log thành nơi lưu toàn bộ nội dung nhạy cảm.
+Auditing should make decisions reconstructible without turning logs into a store of full sensitive content.
 
-Thông tin thường hữu ích:
+Useful information typically includes:
 
-- Correlation ID và request ID của provider.
-- Stage: input, context, tool hoặc output.
-- Provider/model và phiên bản adapter.
-- Policy version và quyết định cuối.
-- Category được kích hoạt và mã lý do.
-- Thời gian xử lý, trạng thái lỗi và số lần retry.
-- Kết quả human review nếu có.
+- Correlation ID and provider request ID.
+- Stage: input, context, tool, or output.
+- Provider/model and adapter version.
+- Policy version and final decision.
+- Triggered categories and reason codes.
+- Processing duration, error status, and retry count.
+- Human review outcome, if any.
 
-Tránh ghi API key, authorization header, audio/media gốc, toàn bộ prompt hoặc transcript nhạy cảm theo mặc định. Nếu cần lưu bằng chứng, áp dụng mã hóa, masking, retention, phân quyền và audit truy cập. Chỉ giữ nội dung ở mức cần thiết cho mục đích kiểm tra hoặc khiếu nại.
+Avoid logging API keys, authorization headers, original audio/media, full prompts, or sensitive transcripts by default. If evidence must be retained, apply encryption, masking, retention limits, access controls, and access auditing. Keep content only to the extent required for inspection or appeals.
 
-## 14. Kiểm thử và hiệu chuẩn chính sách
+## 14. Testing and Calibrating Policies
 
-Moderation policy cần được kiểm thử như một phần logic nghiệp vụ. Một bộ dữ liệu đánh giá nên có:
+Moderation policies must be tested like business logic. An evaluation dataset should include:
 
-- Ví dụ rõ ràng thuộc từng category.
-- Ví dụ an toàn nhưng có từ ngữ nhạy cảm trong ngữ cảnh giáo dục, báo chí hoặc hỗ trợ.
-- Nội dung mơ hồ cần review.
-- Nội dung đa ngôn ngữ và tiếng Việt có dấu, tiếng lóng hoặc lỗi chính tả.
-- Nội dung ngắn, dài, trích dẫn và hội thoại nhiều lượt.
-- Các trường hợp provider lỗi, thiếu category hoặc trả score bất thường.
+- Clear examples belonging to each category.
+- Safe examples containing sensitive words in educational, journalistic, or support contexts.
+- Ambiguous content requiring review.
+- Multilingual content and Vietnamese text with diacritics, slang, or misspellings.
+- Short content, long content, quotes, and multi-turn conversations.
+- Cases of provider errors, missing categories, or anomalous scores.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| False positive rate | Tỷ lệ nội dung hợp lệ bị gắn cờ hoặc chặn nhầm. |
-| False negative rate | Tỷ lệ nội dung cần chặn nhưng được cho qua. |
-| Precision | Trong các nội dung bị gắn cờ, tỷ lệ thực sự thuộc trường hợp cần xử lý. |
-| Recall | Trong các nội dung cần xử lý, tỷ lệ được phát hiện. |
-| Review rate | Tỷ lệ yêu cầu được chuyển cho người kiểm duyệt. |
-| Provider error rate | Tỷ lệ moderation request thất bại hoặc response không đầy đủ. |
+| False positive rate | Proportion of legitimate content mistakenly flagged or blocked. |
+| False negative rate | Proportion of content that should have been blocked but slipped through. |
+| Precision | Among flagged content, the proportion that truly requires action. |
+| Recall | Among content requiring action, the proportion detected. |
+| Review rate | Proportion of requests routed to human reviewers. |
+| Provider error rate | Proportion of moderation requests failing or returning incomplete responses. |
 
-Không tối ưu một chỉ số riêng lẻ. Giảm false positive bằng cách hạ độ nhạy có thể làm tăng false negative. Cần đặt mục tiêu theo category, tác vụ và mức độ tác động.
+Do not optimize a single metric in isolation. Reducing false positives by lowering sensitivity can increase false negatives. Set targets per category, task, and impact level.
 
-Khi đổi provider, model hoặc policy version, chạy lại cùng evaluation set. So sánh theo category và ngôn ngữ, không chỉ nhìn tổng điểm. Ngưỡng score cần được hiệu chuẩn lại nếu classifier thay đổi.
+When changing providers, models, or policy versions, re-run the same evaluation set. Compare by category and language rather than looking only at aggregate scores. Score thresholds need recalibration whenever the classifier changes.
 
-## 15. Ví dụ kiểm thử policy engine
+## 15. Example Policy Engine Unit Tests
 
-Policy engine độc lập provider có thể kiểm thử bằng các assessment giả lập:
+A provider-independent policy engine can be tested using synthetic assessments:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -433,34 +433,34 @@ class ModerationPolicyEngineTest {
 }
 ```
 
-Đây là unit test cho logic policy của ứng dụng, không kiểm thử độ chính xác của moderation model. Cần có thêm integration test cho adapter và evaluation test với dữ liệu đã được gán nhãn.
+These are unit tests for application policy logic; they do not test the accuracy of the moderation model. You also need integration tests for the adapter and evaluation tests using labeled data.
 
-## 16. Quản lý phiên bản policy và rollout
+## 16. Policy Version Management and Rollout
 
-Chính sách moderation thay đổi theo sản phẩm, model, dữ liệu và yêu cầu vận hành. Mỗi phiên bản nên có:
+Moderation policies evolve with products, models, data, and operational requirements. Each version should include:
 
-- ID và ngày hiệu lực.
-- Danh mục block/review và ngưỡng tương ứng.
-- Hành vi khi provider lỗi hoặc kết quả không đầy đủ.
-- Tập dữ liệu đánh giá và kết quả kiểm thử.
-- Người phê duyệt và lý do thay đổi.
-- Phạm vi tác vụ, kênh và tenant áp dụng.
+- ID and effective date.
+- Block/review categories and corresponding thresholds.
+- Behavior when the provider fails or returns incomplete results.
+- Evaluation dataset and test results.
+- Approver and rationale for changes.
+- Applicable task, channel, and tenant scope.
 
-Khi triển khai policy mới, có thể chạy shadow evaluation trên bản sao dữ liệu được phép sử dụng để so sánh quyết định mà chưa thay đổi hành vi thực tế. Sau khi review kết quả, rollout theo nhóm hoặc phần trăm traffic nếu kiến trúc cho phép. Theo dõi false positive, false negative, review rate và khiếu nại; duy trì khả năng quay lại policy version trước.
+When deploying a new policy, you can run shadow evaluation on an authorized copy of data to compare decisions without changing live behavior. After reviewing results, roll out by group or traffic percentage if the architecture supports it. Monitor false positives, false negatives, review rates, and appeals; maintain the ability to roll back to the previous policy version.
 
-Không dùng shadow mode để gửi dữ liệu đến một provider mới nếu chưa có quyền xử lý dữ liệu đó. Việc thử nghiệm vẫn phải tuân thủ chính sách quyền riêng tư và hợp đồng dữ liệu.
+Do not use shadow mode to send data to a new provider without authorization to process that data. Testing must still comply with privacy policies and data agreements.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Moderation provider cung cấp tín hiệu; ứng dụng quyết định hành động dựa trên policy của mình. Hãy kiểm duyệt ở những ranh giới phù hợp như input, context, tool arguments và output. Chuẩn hóa response provider thành mô hình nội bộ, ưu tiên rule block bắt buộc, chuyển các trường hợp chưa rõ sang review và chỉ allow khi kết quả đủ tin cậy theo policy.
+The moderation provider supplies signals; the application decides actions based on its own policy. Moderate at appropriate boundaries such as input, context, tool arguments, and output. Normalize provider responses into an internal model, prioritize mandatory block rules, route unclear cases to review, and allow only when results are sufficiently reliable under the policy.
 
-Điểm số không phải xác suất phổ quát và cần hiệu chuẩn theo provider/model. Khi moderation lỗi hoặc response thiếu, phải có hành vi đã định nghĩa. Kết hợp human review, audit tối thiểu, kiểm thử false positive/false negative và version policy để quyết định có thể giải thích, theo dõi và điều chỉnh.
+Scores are not universal probabilities and require calibration per provider/model. When moderation fails or a response is incomplete, apply defined fallback behavior. Combine human review, minimal auditing, false positive/false negative testing, and policy versioning so decisions remain explainable, observable, and adjustable.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao moderation response của provider chưa phải quyết định nghiệp vụ cuối cùng?
-2. Những điểm nào trong pipeline Spring AI có thể cần moderation?
-3. Phân biệt `ALLOW`, `BLOCK` và `REVIEW` trong policy engine.
-4. Vì sao không nên so sánh trực tiếp score giữa hai provider?
-5. Ứng dụng nên làm gì khi moderation provider lỗi hoặc response không đầy đủ?
-6. Những chỉ số nào giúp đánh giá false positive, false negative và chất lượng policy?
+1. Why is a provider's moderation response not yet the final business decision?
+2. Which points in a Spring AI pipeline might require moderation?
+3. Distinguish `ALLOW`, `BLOCK`, and `REVIEW` in the policy engine.
+4. Why should scores from two providers not be compared directly?
+5. What should the application do when the moderation provider fails or returns an incomplete response?
+6. Which metrics help evaluate false positives, false negatives, and policy quality?

@@ -1,69 +1,69 @@
-# Trả CallToolResult và biểu diễn lỗi thực thi bằng isError
+# Returning CallToolResult and Representing Execution Errors with isError
 
-## 1. Vì sao phải thiết kế cách trả kết quả và lỗi của MCP tool?
+## 1. Why Design How an MCP Tool Returns Results and Errors?
 
-Trong module **SPRING_AI_MCP**, Spring AI giúp ứng dụng AI làm việc với **tools**, **resources** và **prompts** qua hợp đồng **Model Context Protocol (MCP)**. Khi triển khai MCP Server, một phương thức nghiệp vụ có thể được công bố thành tool để Host sử dụng qua MCP Client và tích hợp vào Spring AI `ChatClient`.
+In the **SPRING_AI_MCP** module, Spring AI helps AI applications work with **tools**, **resources**, and **prompts** through the **Model Context Protocol (MCP)** contract. When implementing an MCP Server, a business method can be published as a tool for a Host to consume via an MCP Client and integrate into Spring AI `ChatClient`.
 
-Tuy nhiên, việc Server nhận được lời gọi `tools/call` chỉ là nửa đầu công việc. Nửa còn lại là **trả kết quả đúng cấu trúc** và cho Client biết kết quả đó có thực sự thành công không.
+However, the Server receiving a `tools/call` invocation is only half the job. The other half is **returning a properly structured result** and telling the Client whether that execution actually succeeded.
 
-Giả sử Host hỏi Server: “Kiểm tra trạng thái đơn hàng `DH-2048`”. Có ít nhất ba tình huống:
+Suppose the Host asks the Server: "Check the status of order `DH-2048`." There are at least three scenarios:
 
-1. **Tra cứu thành công:** backend trả trạng thái `IN_TRANSIT`; Server trả `CallToolResult` thành công, chứa dữ liệu để Host tiếp tục hội thoại.
-2. **Tool đã được thực thi nhưng gặp lỗi:** backend timeout hoặc từ chối quyền xem đơn hàng; Server trả một `CallToolResult` có `isError: true` cùng thông tin lỗi phù hợp.
-3. **Yêu cầu chưa được xử lý như một lời gọi tool hợp lệ:** thông điệp JSON-RPC không hợp lệ, phương thức giao thức không tồn tại hoặc lỗi ở tầng kết nối; Server/transport trả lỗi tương ứng của tầng đó.
+1. **Successful lookup:** the backend returns status `IN_TRANSIT`; the Server returns a successful `CallToolResult` containing data so the Host can continue the conversation.
+2. **The tool executed but failed:** the backend timed out or denied permission to view the order; the Server returns a `CallToolResult` with `isError: true` along with safe error details.
+3. **The request was never processed as a valid tool call:** malformed JSON-RPC message, unknown protocol method, or connection-layer failure; the Server/transport returns an error at that corresponding layer.
 
-Nếu Server trả “Không thể tra cứu” nhưng vẫn đánh dấu thành công, model có thể hiểu sai rằng đã nhận một kết quả nghiệp vụ hợp lệ. Nếu Server biến mọi lỗi nghiệp vụ thành lỗi JSON-RPC chung, Host khó đưa thông tin hữu ích trở lại cho model để giải thích hoặc sửa tham số.
+If the Server returns "Unable to look up" while still marking success, the model may misinterpret it as a valid business result. If the Server turns every business error into a generic JSON-RPC error, the Host has difficulty feeding useful information back to the model to explain or fix arguments.
 
-Bài thuộc phần **Hiện thực và đăng ký công cụ phía server** này hướng dẫn thiết kế `CallToolResult`, biểu diễn lỗi thực thi qua `isError`, tổ chức mã Spring AI và kiểm thử cả đường đi thành công lẫn thất bại.
+This lesson in the **Server-Side Tool Implementation and Registration** chapter shows how to design `CallToolResult`, represent execution errors via `isError`, structure Spring AI code, and test both success and failure paths.
 
-## 2. Một lượt gọi tool đi qua những lớp nào?
+## 2. Which Layers Does a Tool Call Pass Through?
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as Host / Spring AI ChatClient
     participant M as AI model
     participant C as MCP Client
     participant S as MCP Server
-    participant B as Dịch vụ nghiệp vụ
-    U->>H: Hỏi trạng thái DH-2048
-    H->>M: Câu hỏi + mô tả các tools
-    M-->>H: Đề xuất gọi orders.lookup
-    H->>C: ToolCallback với arguments
+    participant B as Business service
+    U->>H: Ask status of DH-2048
+    H->>M: Question + tool descriptions
+    M-->>H: Proposes calling orders.lookup
+    H->>C: ToolCallback with arguments
     C->>S: JSON-RPC tools/call
-    S->>S: Xác thực và kiểm tra đầu vào
-    S->>B: Tra cứu đơn hàng
-    alt Thành công
-        B-->>S: Dữ liệu đơn hàng
+    S->>S: Authenticate and validate input
+    S->>B: Look up order
+    alt Success
+        B-->>S: Order data
         S-->>C: CallToolResult, isError=false
-    else Lỗi khi thực thi
-        B-->>S: Timeout / bị từ chối
+    else Execution error
+        B-->>S: Timeout / denied
         S-->>C: CallToolResult, isError=true
     end
-    C-->>H: Kết quả tool
-    H->>M: Đưa thông tin phù hợp vào hội thoại
-    M-->>H: Câu trả lời dựa trên kết quả
-    H-->>U: Phản hồi người dùng
+    C-->>H: Tool result
+    H->>M: Feed appropriate info into conversation
+    M-->>H: Answer grounded in result
+    H-->>U: User response
 ```
 
-Các vai trò cần phân biệt:
+Roles to distinguish:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **MCP Server** | Công bố tool, kiểm tra quyền, gọi nghiệp vụ, xây dựng `CallToolResult` và phản ánh chính xác thành công/thất bại. |
-| **MCP Client** | Gửi `tools/call`, nhận JSON-RPC và đọc `CallToolResult`, xử lý lỗi transport/protocol. |
-| **Host** | Điều phối tool mà model được phép sử dụng, áp dụng chính sách retry/xác nhận, quyết định dữ liệu nào được đưa lại cho model hoặc UI. |
-| **Spring AI `ChatClient`** | Làm việc với model và vòng gọi `ToolCallback`; bản thân nó không phải MCP Client ở tầng giao thức. |
-| **Backend nghiệp vụ** | Truy cập dữ liệu, xác thực quyền đối tượng, đảm bảo tính nhất quán và tính đúng của thao tác. |
+| **MCP Server** | Publishes tools, enforces permissions, calls business logic, constructs `CallToolResult`, and accurately reflects success/failure. |
+| **MCP Client** | Sends `tools/call`, receives JSON-RPC, reads `CallToolResult`, and handles transport/protocol errors. |
+| **Host** | Governs which tools the model may use, applies retry/confirmation policies, and decides what data is fed back to the model or UI. |
+| **Spring AI `ChatClient`** | Interacts with the model and the `ToolCallback` loop; by itself it is not a protocol-level MCP Client. |
+| **Business backend** | Accesses data, enforces object-level authorization, and guarantees consistency and operational correctness. |
 
-**Model chỉ đề xuất lời gọi tool**. Server không được giả định tham số từ model đã đúng, cũng không được lấy nội dung văn bản do model sinh làm bằng chứng cho danh tính hoặc quyền người dùng.
+**The model only proposes tool calls.** The Server must neither assume arguments from the model are valid nor treat model-generated text as proof of user identity or permissions.
 
-## 3. Hình dạng của `CallToolResult`
+## 3. Shape of `CallToolResult`
 
-MCP sử dụng JSON-RPC 2.0 cho các phương thức như `tools/list` và `tools/call`. Kết quả tool nằm trong trường `result` của phản hồi JSON-RPC.
+MCP uses JSON-RPC 2.0 for methods like `tools/list` and `tools/call`. The tool output lives in the `result` field of the JSON-RPC response.
 
-Ví dụ lời gọi:
+Example call:
 
 ```json
 {
@@ -79,7 +79,7 @@ Ví dụ lời gọi:
 }
 ```
 
-Một phản hồi thành công tối giản:
+A minimal successful response:
 
 ```json
 {
@@ -89,7 +89,7 @@ Một phản hồi thành công tối giản:
     "content": [
       {
         "type": "text",
-        "text": "Đơn hàng DH-2048 đang được giao."
+        "text": "Order DH-2048 is currently in transit."
       }
     ],
     "isError": false
@@ -97,18 +97,18 @@ Một phản hồi thành công tối giản:
 }
 ```
 
-Trong `CallToolResult`:
+Inside `CallToolResult`:
 
-- **`content`**: danh sách các khối nội dung kết quả. Loại phổ biến là `{"type":"text","text":"..."}`; những phiên bản MCP phù hợp còn hỗ trợ các dạng khác như ảnh, âm thanh hoặc tài nguyên.
-- **`isError`**: cho biết **quá trình thực thi tool có thất bại hay không**. Khi `true`, Host nên xử lý như kết quả lỗi. Trong những phiên bản mà trường này tùy chọn, vắng mặt thường mang ngữ nghĩa không báo lỗi; khi thiết kế ví dụ và kiểm thử nên biểu diễn rõ `true` hoặc `false` nếu API hỗ trợ.
-- **`structuredContent`**: tùy chọn ở các phiên bản hỗ trợ kết quả có cấu trúc; chứa đối tượng JSON có thể được ràng buộc bởi `outputSchema` của tool.
-- Các trường mở rộng hoặc metadata bổ sung phụ thuộc **phiên bản MCP/SDK** đã thương lượng; không tự thêm trường tùy ý rồi mong mọi Client hiểu.
+- **`content`**: list of result content blocks. The most common type is `{"type":"text","text":"..."}`; supporting MCP versions also support other types such as image, audio, or resource.
+- **`isError`**: indicates **whether tool execution failed**. When `true`, the Host should treat it as an error result. In versions where this field is optional, omission typically means non-error; when designing examples and tests, explicitly include `true` or `false` if the API supports it.
+- **`structuredContent`**: optional in versions supporting structured results; holds a JSON object that can be constrained by the tool's `outputSchema`.
+- Extended fields or extra metadata depend on the negotiated **MCP/SDK version**; never invent arbitrary fields expecting every Client to understand them.
 
-`CallToolResult` là **dữ liệu kết quả của một lời gọi tool**. Nó khác với mô tả tool trả về từ `tools/list`: mô tả tool định nghĩa tên, tham số và schema, còn `CallToolResult` nói điều gì thực sự xảy ra khi gọi.
+`CallToolResult` is the **result data of a single tool invocation**. It differs from the tool description returned by `tools/list`: the tool description defines name, parameters, and schema, whereas `CallToolResult` reports what actually happened during the call.
 
-### 3.1. Kết quả có cấu trúc
+### 3.1. Structured Results
 
-Với một tool tra cứu đơn hàng, Server có thể trả `structuredContent` kèm text để Client xử lý theo hai cách:
+For an order lookup tool, the Server can return `structuredContent` alongside text so Clients can handle both:
 
 ```json
 {
@@ -131,23 +131,23 @@ Với một tool tra cứu đơn hàng, Server có thể trả `structuredConten
 }
 ```
 
-`content[0].text` ở đây là **chuỗi chứa JSON được serialize**, còn `structuredContent` là **object JSON**. Hai giá trị phải nhất quán; không nên để text nói `DELIVERED` trong khi structuredContent ghi `IN_TRANSIT`.
+Here `content[0].text` is a **serialized JSON string**, while `structuredContent` is a **JSON object**. The two values must be consistent; never let text say `DELIVERED` while structuredContent says `IN_TRANSIT`.
 
-Khi phiên bản MCP công bố `outputSchema`, ứng dụng cần bảo đảm `structuredContent` đúng schema đó. Cách Spring AI ánh xạ một DTO Java sang `structuredContent` hay `content` phụ thuộc phiên bản Spring AI/MCP SDK; **việc trả DTO không tự bảo đảm mọi phiên bản có structured output**.
+When the MCP version publishes an `outputSchema`, the application must ensure `structuredContent` conforms to that schema. How Spring AI maps a Java DTO to `structuredContent` or `content` depends on the Spring AI/MCP SDK version; **returning a DTO does not guarantee structured output across all versions**.
 
-## 4. Lỗi thực thi: trả `isError: true` như thế nào?
+## 4. Execution Errors: How to Return `isError: true`
 
-Một lỗi thực thi xảy ra khi **Server đã nhận đúng lời gọi một tool có tồn tại**, nhưng tool không tạo được kết quả nghiệp vụ thành công. Ví dụ:
+An execution error occurs when **the Server properly received a call for an existing tool**, but the tool failed to produce a successful business outcome. Examples:
 
-- Dịch vụ đơn hàng đang timeout.
-- Dữ liệu đầu vào không đáp ứng quy tắc nghiệp vụ.
-- Người gọi không đủ quyền để xem tài nguyên.
-- Không thể ghi dữ liệu do xung đột trạng thái.
-- Công cụ chạy được nhưng hệ thống bên ngoài từ chối thao tác.
+- The order service timed out.
+- Input data violated business rules.
+- The caller lacked sufficient permissions to view the resource.
+- Data could not be written due to a state conflict.
+- The tool ran, but an external system rejected the operation.
 
-Ở những trường hợp có thể biểu diễn dưới dạng kết quả công cụ, Server trả một `CallToolResult` với **`isError: true`** và ít nhất một khối nội dung giúp Host hiểu lỗi theo cách an toàn.
+In cases representable as a tool outcome, the Server returns a `CallToolResult` with **`isError: true`** and at least one content block helping the Host understand the error safely.
 
-Ví dụ backend timeout:
+Backend timeout example:
 
 ```json
 {
@@ -157,7 +157,7 @@ Ví dụ backend timeout:
     "content": [
       {
         "type": "text",
-        "text": "ORDER_SERVICE_TIMEOUT: Chưa thể tra cứu đơn hàng. Vui lòng thử lại sau."
+        "text": "ORDER_SERVICE_TIMEOUT: Unable to look up the order right now. Please try again later."
       }
     ],
     "isError": true
@@ -165,11 +165,11 @@ Ví dụ backend timeout:
 }
 ```
 
-Ở đây JSON-RPC **vẫn có trường `result`** vì lời gọi công cụ được xử lý và trả **kết quả lỗi của công cụ**. Điều quan trọng không phải HTTP status hay việc có chữ “ERROR” trong text, mà là **cờ `isError: true`**.
+Here JSON-RPC **still carries a `result` field** because the tool invocation was processed and returned a **tool error result**. What matters is not the HTTP status or having the word "ERROR" in the text, but the **`isError: true` flag**.
 
-### 4.1. Vì sao không trả text báo lỗi với `isError: false`?
+### 4.1. Why Not Return Error Text with `isError: false`?
 
-Phản ví dụ:
+Anti-example:
 
 ```json
 {
@@ -179,7 +179,7 @@ Phản ví dụ:
     "content": [
       {
         "type": "text",
-        "text": "LỖI: Không truy cập được database"
+        "text": "ERROR: Cannot access database"
       }
     ],
     "isError": false
@@ -187,25 +187,25 @@ Phản ví dụ:
 }
 ```
 
-Đây là một hợp đồng gây hiểu nhầm: về mặt metadata, công cụ được đánh dấu thành công, trong khi nội dung lại nói thất bại. Client nào chỉ dựa vào `isError` có thể xử lý kết quả sai; model có thể tóm tắt lỗi như dữ liệu thông thường.
+This is a misleading contract: at the metadata level the tool is marked successful, while the payload claims failure. A Client relying strictly on `isError` may misprocess the result; the model may summarize the error as ordinary data.
 
-Quy tắc thiết kế: **nếu nghiệp vụ không tạo được kết quả thành công, hãy phản ánh đúng trạng thái**, thay vì chèn từ “lỗi” vào một chuỗi rồi trả như thành công.
+Design rule: **if business logic cannot produce a successful outcome, reflect the true status**, instead of embedding the word "error" inside a string returned as success.
 
-### 4.2. Nội dung lỗi cần có gì?
+### 4.2. What Should Error Content Include?
 
-Một nội dung lỗi đủ hữu ích nên có:
+Useful error content should include:
 
-| Thành phần | Ví dụ | Lợi ích |
+| Element | Example | Benefit |
 | --- | --- | --- |
-| **Mã lỗi ổn định** | `ORDER_SERVICE_TIMEOUT` | Host phân loại mà không phải dò câu chữ. |
-| **Thông điệp an toàn** | “Không thể tra cứu lúc này.” | Người dùng hiểu tình trạng mà không lộ hệ thống nội bộ. |
-| **Khả năng thử lại** | `retryable: true` theo hợp đồng ứng dụng. | Host quyết định chính sách retry có điều kiện. |
-| **Ngữ cảnh không nhạy cảm** | `correlationId` | Hỗ trợ theo dõi log mà không tiết lộ secret. |
-| **Chỉ dẫn khắc phục phù hợp** | “Kiểm tra mã đơn hàng.” | Model/Host biết nên yêu cầu thông tin nào. |
+| **Stable error code** | `ORDER_SERVICE_TIMEOUT` | Host classifies errors without parsing prose. |
+| **Safe message** | "Unable to look up right now." | Users understand the situation without exposing internal systems. |
+| **Retryability** | `retryable: true` per app contract. | Host applies conditional retry policies. |
+| **Non-sensitive context** | `correlationId` | Aids log tracing without exposing secrets. |
+| **Actionable remediation hint** | "Verify the order ID." | Model/Host knows what information to request next. |
 
-MCP **không áp đặt** rằng các mã như `ORDER_SERVICE_TIMEOUT`, trường `retryable` hay `correlationId` có sẵn ở cấp cao nhất của `CallToolResult`. Đây là quy ước **nghiệp vụ của ứng dụng**: có thể biểu diễn trong khối text JSON, hoặc trong cấu trúc lỗi riêng được contract/SDK hỗ trợ. Nếu dùng `structuredContent` cho lỗi, cần xác minh tương thích với `outputSchema`, đặc tả phiên bản và Client thực tế.
+MCP **does not mandate** top-level fields like `ORDER_SERVICE_TIMEOUT`, `retryable`, or `correlationId` on `CallToolResult`. These are **application-level conventions**: they can be expressed inside a JSON text block or in a dedicated error structure supported by the contract/SDK. If using `structuredContent` for errors, verify compatibility with `outputSchema`, the spec version, and real Clients.
 
-Ví dụ một **khối text chứa JSON mô tả lỗi**, vẫn tuân theo dạng `TextContent`:
+Example of a **text block containing JSON describing the error**, still conforming to `TextContent`:
 
 ```json
 {
@@ -215,7 +215,7 @@ Ví dụ một **khối text chứa JSON mô tả lỗi**, vẫn tuân theo dạ
     "content": [
       {
         "type": "text",
-        "text": "{\"code\":\"ORDER_SERVICE_TIMEOUT\",\"message\":\"Dịch vụ tạm thời không khả dụng\",\"retryable\":true,\"correlationId\":\"req-7d12\"}"
+        "text": "{\"code\":\"ORDER_SERVICE_TIMEOUT\",\"message\":\"Service is temporarily unavailable\",\"retryable\":true,\"correlationId\":\"req-7d12\"}"
       }
     ],
     "isError": true
@@ -223,40 +223,40 @@ Ví dụ một **khối text chứa JSON mô tả lỗi**, vẫn tuân theo dạ
 }
 ```
 
-Thông điệp và mã lỗi cần nhất quán, dễ phiên bản hóa, không chứa stack trace, mật khẩu, token hoặc câu SQL nội bộ.
+Messages and error codes must be consistent, version-friendly, and free of stack traces, passwords, tokens, or internal SQL queries.
 
-## 5. Phân biệt lỗi thực thi với lỗi JSON-RPC và HTTP
+## 5. Distinguishing Execution Errors from JSON-RPC and HTTP Errors
 
-Đây là ranh giới quan trọng nhất của bài. **Một lời gọi `tools/call` có thể trả về lỗi tool bằng `result.isError: true`**, trong khi **một lỗi giao thức** có thể được biểu diễn bằng trường `error` của JSON-RPC, và **lỗi transport** có thể khiến Client không nhận được JSON-RPC nào cả.
+This is the most important boundary in this lesson. **A `tools/call` invocation can return a tool error via `result.isError: true`**, whereas **a protocol error** can be represented via the JSON-RPC `error` field, and a **transport error** can prevent the Client from receiving any JSON-RPC response at all.
 
 ```mermaid
 flowchart TD
-    A[MCP Client gửi tools/call] --> B{Nhận được và hiểu thông điệp MCP?}
-    B -->|Không| C[Lỗi transport hoặc JSON-RPC]
-    B -->|Có| D{Tool tồn tại và lời gọi hợp lệ?}
-    D -->|Không| E[Lỗi dispatch/schema theo SDK và giao thức]
-    D -->|Có| F[Chạy nghiệp vụ]
-    F --> G{Nghiệp vụ thành công?}
-    G -->|Có| H[CallToolResult: isError=false]
-    G -->|Không| I[CallToolResult: isError=true]
-    C --> J[Host xử lý kết nối / giao thức]
+    A[MCP Client sends tools/call] --> B{Message received and parsed?}
+    B -->|No| C[Transport or JSON-RPC error]
+    B -->|Yes| D{Tool exists and call valid?}
+    D -->|No| E[Dispatch/schema error per SDK and protocol]
+    D -->|Yes| F[Run business logic]
+    F --> G{Business logic succeeded?}
+    G -->|Yes| H[CallToolResult: isError=false]
+    G -->|No| I[CallToolResult: isError=true]
+    C --> J[Host handles connection / protocol]
     E --> J
-    H --> K[Host đọc dữ liệu thành công]
-    I --> L[Host đọc lỗi tool và quyết định khắc phục]
+    H --> K[Host reads success data]
+    I --> L[Host reads tool error and decides recovery]
 ```
 
-| Tình huống | Ví dụ | Lớp xử lý | Kết quả thường phù hợp |
+| Scenario | Example | Handling Layer | Typically Appropriate Outcome |
 | --- | --- | --- | --- |
-| **JSON-RPC không hợp lệ** | Thiếu `method`, cú pháp sai. | Giao thức/SDK. | JSON-RPC `error` theo đặc tả. |
-| **Phương thức MCP không tồn tại** | Gọi `orders.lookup` như một JSON-RPC method thay vì `tools/call`. | Giao thức/dispatch. | JSON-RPC `error` (ví dụ method not found). |
-| **Tool không được công bố** | `params.name` tham chiếu tên tool sai. | Tool dispatch. | Lỗi theo cơ chế SDK/đặc tả tương ứng, không giả lập kết quả thành công. |
-| **Arguments không hợp lệ** | Thiếu `orderId` hoặc sai kiểu. | Kiểm tra schema/handler. | Bị từ chối theo hợp đồng; có thể được biểu diễn là lỗi dispatch hoặc lỗi thực thi tùy nơi phát hiện. |
-| **Backend timeout** | Service không trả kết quả đúng hạn. | Thực thi tool. | `CallToolResult` với `isError: true`, nếu transport còn khả dụng. |
-| **Sai quy tắc nghiệp vụ** | Chuyển trạng thái đơn hàng không được phép. | Thực thi tool. | `CallToolResult` với `isError: true`. |
-| **Thiếu quyền HTTP** | Token không hợp lệ hoặc caller bị chặn trước khi gọi MCP. | Transport/security. | HTTP 401/403 hoặc lỗi security tương ứng. |
-| **Mất kết nối** | STDIO process thoát hoặc HTTP timeout. | Transport. | Client nhận lỗi kết nối; có thể không có `CallToolResult`. |
+| **Invalid JSON-RPC** | Missing `method`, syntax error. | Protocol/SDK. | JSON-RPC `error` per specification. |
+| **Unknown MCP method** | Calling `orders.lookup` as a JSON-RPC method instead of `tools/call`. | Protocol/dispatch. | JSON-RPC `error` (e.g., method not found). |
+| **Unpublished tool** | `params.name` references a wrong tool name. | Tool dispatch. | Error per SDK/spec mechanism, never fake a success result. |
+| **Invalid arguments** | Missing `orderId` or wrong type. | Schema/handler check. | Rejected per contract; may appear as dispatch error or execution error depending on where caught. |
+| **Backend timeout** | Service fails to respond in time. | Tool execution. | `CallToolResult` with `isError: true`, if transport remains intact. |
+| **Business rule violation** | Illegal order state transition. | Tool execution. | `CallToolResult` with `isError: true`. |
+| **Missing HTTP auth** | Invalid token or caller blocked before MCP call. | Transport/security. | HTTP 401/403 or corresponding security error. |
+| **Lost connection** | STDIO process exited or HTTP timed out. | Transport. | Client receives connection error; may have no `CallToolResult`. |
 
-Ví dụ một lỗi JSON-RPC khi phương thức không tồn tại:
+Example of a JSON-RPC error when the method does not exist:
 
 ```json
 {
@@ -269,25 +269,25 @@ Ví dụ một lỗi JSON-RPC khi phương thức không tồn tại:
 }
 ```
 
-Trong ví dụ này **không có `result`**, do đó không thể và không cần gắn `isError` vào phản hồi. Khi có lỗi trong quá trình dispatch hoặc validate, mã lỗi cụ thể phụ thuộc SDK/đặc tả; **đừng tự gán mọi lỗi nghiệp vụ thành `-32601` hoặc `-32602`**.
+In this example **there is no `result`**, so `isError` cannot and need not be attached to the response. When dispatch or validation errors occur, specific error codes depend on the SDK/spec; **do not map every business error to `-32601` or `-32602`**.
 
-Nếu HTTP Server trả `401` trước khi cho phép gọi MCP, đó là quyết định xác thực của transport. Không nên tạo một phản hồi tool thành công giả rồi viết “chưa đăng nhập” trong text để né cơ chế bảo mật.
+If an HTTP Server returns `401` before allowing MCP calls, that is a transport authentication decision. Never craft a fake successful tool response saying "not logged in" in text to bypass security mechanisms.
 
-## 6. Xây dựng hợp đồng tool trước khi triển khai
+## 6. Designing the Tool Contract Before Implementation
 
-Tool `orders.lookup` nên có tên, mô tả, schema đầu vào và cách trả kết quả rõ ràng. Ví dụ phần tử metadata trong phản hồi `tools/list`:
+The `orders.lookup` tool should have a clear name, description, input schema, and result format. Example metadata element in a `tools/list` response:
 
 ```json
 {
   "name": "orders.lookup",
-  "description": "Tra cứu trạng thái đơn hàng mà người gọi được quyền xem",
+  "description": "Look up the status of an order the caller is permitted to view",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderId": {
         "type": "string",
         "minLength": 1,
-        "description": "Mã đơn hàng cần tra cứu"
+        "description": "Order ID to look up"
       }
     },
     "required": ["orderId"],
@@ -309,28 +309,28 @@ Tool `orders.lookup` nên có tên, mô tả, schema đầu vào và cách trả
 }
 ```
 
-`outputSchema` áp dụng khi **phiên bản MCP và SDK có hỗ trợ structured output**; ví dụ trên thể hiện hợp đồng mong muốn, không bảo đảm mọi release Spring AI tự công bố nó từ DTO Java.
+`outputSchema` applies when **the MCP and SDK versions support structured output**; the example above represents the desired contract, without guaranteeing every Spring AI release generates it automatically from a Java DTO.
 
-Một thiết kế hợp đồng thực dụng cần làm rõ:
+A practical contract design must clarify:
 
-1. **Thành công**: các trường nào luôn có, đơn vị và timezone gì, giá trị enum có ý nghĩa ra sao?
-2. **Lỗi nghiệp vụ**: có mã lỗi ổn định nào; Client nên sửa input, yêu cầu xác thực hay thông báo thử lại?
-3. **Quyền truy cập**: Server có được tiết lộ rằng đơn hàng tồn tại nếu caller không có quyền?
-4. **Retry**: `orders.lookup` chỉ đọc có thể gọi lại an toàn hơn `orders.create`; thao tác ghi cần idempotency riêng.
-5. **Tương thích**: Client cũ chỉ đọc `content` có nhận được thông tin cần thiết không?
-6. **Kích thước kết quả**: khi dữ liệu lớn, có nên trả `resource_link` để truy cập tài nguyên riêng không?
+1. **Success**: which fields are always present, what units and timezone apply, and what enum values mean.
+2. **Business errors**: which stable error codes exist; whether the Client should fix input, prompt for authentication, or suggest retrying.
+3. **Access control**: whether the Server may reveal that an order exists when the caller lacks permission.
+4. **Retries**: read-only `orders.lookup` can be retried more safely than `orders.create`; write operations need dedicated idempotency.
+5. **Compatibility**: whether older Clients reading only `content` still receive necessary details.
+6. **Result size**: for large payloads, whether a `resource_link` should be returned to access a separate resource.
 
-### 6.1. Thiết kế thông báo lỗi không gây lộ dữ liệu
+### 6.1. Designing Error Messages Without Leaking Data
 
-Với tool tra cứu đơn hàng, hai trường hợp “đơn hàng không tồn tại” và “đơn hàng thuộc người dùng khác” có thể cần được thể hiện bằng **cùng một thông báo công khai**, tùy chính sách tránh tiết lộ sự tồn tại của dữ liệu. Log nội bộ có thể ghi nguyên nhân cụ thể hơn nhưng phải che thông tin nhạy cảm.
+For an order lookup tool, "order does not exist" and "order belongs to another user" may need to share **the same public message**, depending on policy against revealing resource existence. Internal logs can capture more specific causes while masking sensitive details.
 
-Câu trả lời “Tôi không tìm thấy đơn hàng mà bạn được phép truy cập” có thể phù hợp hơn việc tiết lộ ID và chủ sở hữu của đơn hàng người khác. `isError: true` vẫn phản ánh thất bại đúng nghĩa.
+Responding "I could not find an order you are authorized to access" may be safer than revealing another user's order ID and owner. `isError: true` still properly reflects the failure.
 
-## 7. Hiện thực `@Tool` trong Spring AI MCP Server
+## 7. Implementing `@Tool` in a Spring AI MCP Server
 
-### 7.1. Mẫu Java với `MethodToolCallbackProvider`
+### 7.1. Java Pattern with `MethodToolCallbackProvider`
 
-Một cách triển khai thông dụng trong Spring AI là dùng `@Tool` cho phương thức nghiệp vụ và đăng ký đối tượng công cụ qua `ToolCallbackProvider`. Ví dụ rút gọn:
+A common pattern in Spring AI is annotating business methods with `@Tool` and registering the tool object via `ToolCallbackProvider`. Condensed example:
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -367,10 +367,10 @@ public class OrdersMcpToolsConfig {
             this.service = service;
         }
 
-        @Tool(description = "Tra cứu trạng thái đơn hàng người gọi được phép xem")
+        @Tool(description = "Look up the status of an order the caller is permitted to view")
         public OrderLookupResult lookupOrder(String orderId) {
             if (orderId == null || orderId.isBlank()) {
-                throw new IllegalArgumentException("orderId không được rỗng");
+                throw new IllegalArgumentException("orderId must not be blank");
             }
             return service.findVisibleOrderForCurrentUser(orderId);
         }
@@ -378,20 +378,20 @@ public class OrdersMcpToolsConfig {
 }
 ```
 
-`OrderService` trong ví dụ là **dịch vụ nghiệp vụ giả định**; bạn cần triển khai phương thức `findVisibleOrderForCurrentUser`, bảo đảm danh tính caller được đưa đúng vào ngữ cảnh xử lý và bổ sung các dependency/bean cần thiết. Ví dụ này tập trung vào **đăng ký công cụ**, không phải ứng dụng đầy đủ có thể build ngay.
+`OrderService` in the example is a **hypothetical business service**; you must implement `findVisibleOrderForCurrentUser`, ensure caller identity reaches the processing context properly, and supply needed dependencies/beans. This example focuses on **tool registration**, not a full build-ready app.
 
-Điều cần hiểu chính xác:
+What to understand accurately:
 
-- `@Tool` cho Spring AI biết phương thức nào có thể trở thành công cụ.
-- `MethodToolCallbackProvider` cung cấp các `ToolCallback` để tích hợp vào MCP Server theo khả năng của starter/release.
-- Spring AI/MCP SDK quyết định **cách ánh xạ giá trị trả về hoặc exception** từ callback sang `CallToolResult`.
-- **Trả một DTO Java không tự bảo đảm mọi release tự đặt nó vào `structuredContent`; ném exception cũng không tự bảo đảm `isError: true` ở mọi adapter.** Cần kiểm tra API và hành vi cụ thể của phiên bản đang dùng.
+- `@Tool` tells Spring AI which methods can serve as tools.
+- `MethodToolCallbackProvider` provides `ToolCallback` instances for MCP Server integration per starter/release capabilities.
+- Spring AI/MCP SDK determines **how return values or exceptions map** from callbacks to `CallToolResult`.
+- **Returning a Java DTO does not guarantee every release places it in `structuredContent`; throwing an exception does not guarantee `isError: true` across all adapters.** Verify the API and exact behavior of your version.
 
-### 7.2. Khi cần kiểm soát chính xác `isError`
+### 7.2. When Exact Control Over `isError` Is Needed
 
-Nếu hợp đồng yêu cầu mọi lỗi nghiệp vụ phải được chuyển thành `CallToolResult(isError=true)`, hãy chọn **cơ chế đăng ký tool/handler trực tiếp của MCP Java SDK** hoặc API kết quả công cụ mà **phiên bản Spring AI hiện tại chính thức hỗ trợ**.
+If your contract requires every business error to become `CallToolResult(isError=true)`, choose **the MCP Java SDK's direct tool/handler registration mechanism** or a tool-result API **officially supported by your current Spring AI version**.
 
-Giả mã mô tả ý tưởng ánh xạ ở ranh giới Server:
+Pseudocode illustrating the mapping idea at the Server boundary:
 
 ```text
 function handleLookupTool(arguments, caller):
@@ -403,7 +403,7 @@ function handleLookupTool(arguments, caller):
 
         return CallToolResult(
             content = [TextContent(
-                "Đơn hàng " + order.id + " hiện có trạng thái " + order.status
+                "Order " + order.id + " currently has status " + order.status
             )],
             isError = false
         )
@@ -411,7 +411,7 @@ function handleLookupTool(arguments, caller):
     catch PermissionDenied:
         return CallToolResult(
             content = [TextContent(
-                "Không tìm thấy đơn hàng được phép truy cập."
+                "No accessible order found."
             )],
             isError = true
         )
@@ -419,24 +419,24 @@ function handleLookupTool(arguments, caller):
     catch OrderServiceTimeout:
         return CallToolResult(
             content = [TextContent(
-                "ORDER_SERVICE_TIMEOUT: Tạm thời không thể tra cứu."
+                "ORDER_SERVICE_TIMEOUT: Temporarily unable to look up."
             )],
             isError = true
         )
 ```
 
-Đây là **pseudocode** để diễn đạt đúng ranh giới lỗi, không phải cú pháp Java hoặc builder của một MCP SDK cụ thể. API class, constructor và builder của `CallToolResult` có thể khác nhau giữa các release. Khi dùng SDK trực tiếp, hãy:
+This is **pseudocode** illustrating the error boundary, not compilable Java or builder syntax for a specific MCP SDK. `CallToolResult` APIs, constructors, and builders can differ across releases. When using the SDK directly:
 
-1. Đọc signature handler mà SDK cần và kiểu `CallToolResult` của release đó.
-2. Ánh xạ giá trị thành công thành content thích hợp, đặt trạng thái thành công theo hợp đồng.
-3. Bắt **lỗi nghiệp vụ dự kiến** để trả `isError: true` với thông điệp đã kiểm soát.
-4. Cho phép các lỗi ở tầng giao thức, xác thực transport và khởi tạo được xử lý tại **đúng lớp**.
-5. Không nuốt mọi exception hoặc biến chúng thành text thành công; ghi lỗi bất ngờ vào hệ thống quan sát nội bộ và tránh tiết lộ stack trace cho Client.
+1. Check the handler signature required by the SDK and the `CallToolResult` type of that release.
+2. Map successful values to appropriate content, setting success status per contract.
+3. Catch **expected business errors** to return `isError: true` with controlled messages.
+4. Let protocol, transport-auth, and initialization errors be handled at **their proper layers**.
+5. Never swallow all exceptions or turn them into success text; log unexpected errors to internal observability and avoid exposing stack traces to Clients.
 
-### 7.3. Mẫu cần tránh: biến lỗi thành chuỗi thành công
+### 7.3. Pattern to Avoid: Turning Errors into Success Strings
 
 ```java
-@Tool(description = "Tra cứu đơn hàng")
+@Tool(description = "Look up order")
 public String lookupOrder(String orderId) {
     try {
         return orderService.lookup(orderId).toString();
@@ -446,41 +446,41 @@ public String lookupOrder(String orderId) {
 }
 ```
 
-Trong mẫu này, callback **trả một chuỗi bình thường** ngay cả khi có lỗi. Nhiều cơ chế ánh xạ sẽ coi đây là kết quả thành công; hơn nữa `ex.getMessage()` có thể làm lộ chi tiết DB, cấu trúc hệ thống hoặc dữ liệu nhạy cảm.
+In this pattern, the callback **returns a normal string** even when an error occurs. Many mapping layers treat this as a successful result; moreover `ex.getMessage()` can leak DB details, system structure, or sensitive data.
 
-Một hướng sửa hợp lý là phân loại exception, kiểm soát thông điệp lỗi và dùng lớp ánh xạ/handler có thể **biểu diễn rõ `isError: true`**, thay vì trả `"ERROR: ..."` như một giá trị dữ liệu.
+A sound fix is classifying exceptions, sanitizing error messages, and using a mapping/handler layer that can **explicitly emit `isError: true`**, rather than returning `"ERROR: ..."` as a data value.
 
-## 8. Thiết kế bộ phân loại lỗi cho MCP tool
+## 8. Designing an Error Classifier for MCP Tools
 
-Trong dịch vụ thực tế, không phải mọi exception đều có cách khắc phục giống nhau. Nếu mọi lỗi được trả là “Unknown error”, Host không thể quyết định hỏi lại người dùng, yêu cầu đăng nhập hay báo hệ thống tạm thời không khả dụng.
+In real services, not every exception has the same recovery path. If every error returns "Unknown error", the Host cannot decide whether to re-prompt the user, ask for login, or report temporary unavailability.
 
-| Nhóm lỗi | Ví dụ | Mã ứng dụng gợi ý | Hướng xử lý |
+| Error Category | Example | Suggested App Code | Handling Strategy |
 | --- | --- | --- | --- |
-| **Input không hợp lệ** | `orderId` rỗng, định dạng sai. | `INVALID_ORDER_ID` | Yêu cầu sửa input, không retry cùng tham số. |
-| **Không có quyền** | Caller truy cập đơn hàng ngoài phạm vi. | `ORDER_NOT_ACCESSIBLE` | Chặn và trả thông báo chung, không lộ dữ liệu. |
-| **Không tìm thấy dữ liệu** | Đơn hàng không tồn tại trong phạm vi caller. | `ORDER_NOT_FOUND` hoặc thông báo gộp theo chính sách. | Không tự bịa đơn hàng, có thể yêu cầu kiểm tra mã. |
-| **Xung đột nghiệp vụ** | Không được hủy đơn đã giao. | `ORDER_STATE_CONFLICT` | Nêu điều kiện nghiệp vụ có thể sửa được. |
-| **Lỗi tạm thời** | Backend timeout / service unavailable. | `ORDER_SERVICE_TIMEOUT` | Có thể cân nhắc retry có giới hạn cho thao tác chỉ đọc. |
-| **Giới hạn lưu lượng** | Hệ thống chặn do rate limit. | `RATE_LIMITED` | Tuân thủ backoff/hướng dẫn Server; tránh retry dồn dập. |
-| **Lỗi không dự kiến** | Lỗi null, crash thư viện. | `INTERNAL_TOOL_ERROR` | Thông điệp an toàn; log nội bộ đủ để điều tra. |
+| **Invalid input** | Empty `orderId`, wrong format. | `INVALID_ORDER_ID` | Ask to fix input; do not retry with same arguments. |
+| **Unauthorized** | Caller accesses an out-of-scope order. | `ORDER_NOT_ACCESSIBLE` | Block and return generic message; leak no data. |
+| **Not found** | Order does not exist within caller scope. | `ORDER_NOT_FOUND` or merged message per policy. | Do not fabricate order; optionally ask to double-check ID. |
+| **Business conflict** | Cannot cancel a delivered order. | `ORDER_STATE_CONFLICT` | State the actionable business precondition. |
+| **Transient error** | Backend timeout / service unavailable. | `ORDER_SERVICE_TIMEOUT` | Consider bounded retries for read-only operations. |
+| **Rate limit** | System throttled due to rate limiting. | `RATE_LIMITED` | Follow Server backoff/guidance; avoid rapid retries. |
+| **Unexpected error** | Null pointer, library crash. | `INTERNAL_TOOL_ERROR` | Safe public message; detailed internal log for investigation. |
 
-Các mã trên là **quy ước đặt tên của ví dụ**, không phải mã lỗi chuẩn được MCP định nghĩa. Đối với một quy tắc nghiệp vụ có tác dụng phụ, còn cần xác định có nên yêu cầu **xác nhận** và dùng **idempotency key** hay không.
+These codes are **example naming conventions**, not standard error codes defined by MCP. For business rules with side effects, also determine whether to require **confirmation** and an **idempotency key**.
 
-### 8.1. Retry phải xét loại tool
+### 8.1. Retries Must Account for Tool Semantics
 
-**Tra cứu đơn hàng** thường là thao tác chỉ đọc, có thể retry có giới hạn nếu backend timeout. **Tạo đơn, chuyển tiền, gửi email hoặc xóa file** có thể đã hoàn tất trước khi Client nhận lỗi. Nếu lời gọi ghi mất phản hồi, Host cần tra cứu trạng thái và dùng idempotency trước khi quyết định có gọi lại.
+**Order lookup** is usually read-only and safe for bounded retries if the backend times out. **Creating an order, transferring funds, sending email, or deleting files** may already have completed before the Client received an error. If a write call loses its response, the Host must query state and rely on idempotency before deciding to retry.
 
-`isError: true` chỉ nói **lần gọi không được báo là thành công ở cấp tool**; nó không chứng minh một thao tác có tác dụng phụ chưa xảy ra. Ngay cả khi transport timeout và không có `CallToolResult`, trạng thái nghiệp vụ vẫn có thể đã đổi.
+`isError: true` only states that **the invocation did not report tool-level success**; it does not prove a side-effecting action did not occur. Even when the transport times out without any `CallToolResult`, business state may still have changed.
 
-### 8.2. Lỗi khi phát luồng hoặc tiến trình bị dừng
+### 8.2. Errors During Streaming or Process Termination
 
-Nếu MCP Server qua STDIO bị đóng hoặc kết nối HTTP bị ngắt **trước khi trả được kết quả**, Client sẽ thấy lỗi transport thay vì nhận `isError: true`. Không thể bảo đảm Server luôn trả một `CallToolResult` trong tình huống mất kênh truyền.
+If an MCP Server over STDIO exits or an HTTP connection drops **before returning a result**, the Client observes a transport error instead of receiving `isError: true`. A Server cannot guarantee returning a `CallToolResult` when the transport channel is lost.
 
-Ở các Server có hỗ trợ streaming hoặc tác vụ dài, cần kiểm soát timeout, hủy yêu cầu, trạng thái đã commit, và việc chuyển kết quả hoặc thông báo theo **đúng đặc tả MCP/SDK** được sử dụng.
+For Servers supporting streaming or long-running tasks, manage timeouts, cancellation, committed state, and result/notification delivery strictly per **the MCP/SDK spec** in use.
 
-## 9. `isError` và structured output: tránh trộn hai contract
+## 9. `isError` and Structured Output: Avoiding Mixing Two Contracts
 
-Trong một số phiên bản MCP, tool có thể công bố `outputSchema` và trả dữ liệu có cấu trúc trong `structuredContent`. Dạng thành công điển hình:
+In some MCP versions, a tool can publish an `outputSchema` and return structured data in `structuredContent`. Typical success format:
 
 ```json
 {
@@ -502,57 +502,57 @@ Trong một số phiên bản MCP, tool có thể công bố `outputSchema` và 
 }
 ```
 
-Nếu tool thất bại, không nên **giả mạo một đối tượng thành công** chỉ để lấp đủ các trường `orderId`, `status`. Thay vào đó, thiết kế rõ contract lỗi theo khả năng MCP phiên bản đang dùng: thường là một `CallToolResult` có `isError: true` và text giải thích; nếu cần structured error, phải kiểm tra cách `outputSchema` và SDK xử lý trường hợp lỗi.
+If the tool fails, never **forge a fake success object** just to populate `orderId` and `status`. Instead, explicitly design the error contract per your MCP version's capabilities: usually a `CallToolResult` with `isError: true` and explanatory text; if structured errors are needed, verify how `outputSchema` and the SDK handle error cases.
 
-Hãy ghi rõ trong tài liệu tool:
+Document clearly in tool specs:
 
-- Schema nào áp dụng cho **kết quả thành công**.
-- Kết quả **lỗi tool** có những mã, thông điệp hoặc cấu trúc nào.
-- Client nên xem `isError` trước khi đọc các trường thành công.
-- Nếu có bản JSON serialize trong `content` để tương thích Client cũ, các giá trị phải khớp với `structuredContent`.
+- Which schema applies to **successful results**.
+- What codes, messages, or structures **tool errors** use.
+- Clients should inspect `isError` before reading success fields.
+- If serialized JSON is placed in `content` for legacy Client compatibility, values must match `structuredContent`.
 
-Một `resource_link` có thể được đưa vào `content` nếu tool tạo tài liệu hoặc dẫn tới resource liên quan. Tuy nhiên, link không tự cấp quyền truy cập; khi Client đọc nội dung, Server/resource handler cần kiểm tra quyền riêng.
+A `resource_link` can be placed in `content` when a tool produces a document or references a related resource. However, a link does not automatically grant access; when the Client reads the resource, the Server/resource handler must enforce authorization separately.
 
-## 10. Bảo mật và xử lý lỗi không làm lộ hệ thống
+## 10. Security and Non-Leaking Error Handling
 
-Thiết kế kết quả lỗi là một phần của **bề mặt bảo mật MCP Server**. Những lỗi kỹ thuật có thể làm lộ thông tin nếu trả thẳng `exception.getMessage()` hoặc stack trace ra tool output.
+Designing error results is part of the **MCP Server security surface**. Technical failures can leak information if raw `exception.getMessage()` or stack traces reach tool output.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-1. **Giảm chi tiết lỗi công khai:** dùng thông báo hữu ích nhưng không tiết lộ tên database, chuỗi kết nối, SQL, file nội bộ hoặc token.
-2. **Kiểm tra quyền tại Server/service:** Host chỉ nhìn thấy danh sách tool không có nghĩa người gọi được phép sử dụng mọi tài nguyên.
-3. **Không tin tham số model:** JSON Schema kiểm tra hình dạng, còn quyền, chủ sở hữu và điều kiện nghiệp vụ phải được kiểm tra riêng.
-4. **Không tự động chuyển kết quả tool thành chỉ thị:** nội dung từ tool/resource có thể chứa prompt injection; Host phải coi đó là dữ liệu không đáng tin.
-5. **Giữ correlation ID an toàn:** mã truy dấu có thể giúp vận hành, nhưng không được trở thành secret hoặc chứa dữ liệu người dùng.
-6. **Giới hạn kích thước error content:** một stack trace nhiều trang gây lãng phí token và có thể lộ cấu trúc triển khai.
-7. **Kiểm soát retry:** giới hạn số lần, backoff, timeout và chính sách theo tính idempotent của tool.
-8. **Đảm bảo thông báo có thể địa phương hóa:** mã lỗi ổn định dùng cho xử lý máy, còn câu chữ người dùng có thể ở tiếng Việt hoặc ngôn ngữ khác.
+1. **Minimize public error details:** return helpful messages without exposing database names, connection strings, SQL, internal paths, or tokens.
+2. **Enforce permissions in Server/service:** a Host seeing the tool list does not mean callers may access every resource.
+3. **Do not trust model parameters:** JSON Schema validates shape, while ownership, permissions, and business preconditions must be checked separately.
+4. **Do not treat tool outputs as instructions automatically:** content from tools/resources may contain prompt injection; the Host must treat it as untrusted data.
+5. **Keep correlation IDs safe:** trace IDs aid operations, but must never be secrets or embed user data.
+6. **Bound error content size:** multi-page stack traces waste tokens and may expose implementation internals.
+7. **Control retries:** limit attempts, apply backoff and timeouts, and base policy on tool idempotency.
+8. **Support localizable messaging:** use stable error codes for machine handling, while user-facing wording can be in Vietnamese or another language.
 
-Ví dụ, thay vì “SQLIntegrityConstraintViolationException at 10.0.4.8:5432, table users_orders”, Server có thể trả “`ORDER_STATE_CONFLICT`: Không thể thực hiện thao tác với trạng thái đơn hàng hiện tại”, kèm `correlationId` để tra log nội bộ.
+For example, instead of "SQLIntegrityConstraintViolationException at 10.0.4.8:5432, table users_orders", the Server can return "`ORDER_STATE_CONFLICT`: Cannot perform operation in the order's current state", paired with a `correlationId` for internal log lookup.
 
-## 11. Kiểm thử `CallToolResult` mà chưa cần LLM
+## 11. Testing `CallToolResult` Without an LLM Yet
 
-Hãy kiểm tra bằng MCP Client/test harness phù hợp với **transport và phiên bản giao thức** đã cấu hình. Có thể kiểm tra phần lớn hợp đồng này bằng lời gọi trực tiếp mà không cần chạy model. Sau khi xác nhận Server, mới kiểm thử việc ánh xạ kết quả vào Spring AI `ChatClient`.
+Test using an MCP Client/test harness matching your configured **transport and protocol version**. Most of this contract can be verified via direct calls without running a model. Only after validating the Server should you test mapping results into Spring AI `ChatClient`.
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test Case | Action | Expectation |
 | --- | --- | --- |
-| **Khởi tạo MCP** | Gửi `initialize`, hoàn tất `notifications/initialized`. | Protocol version/capabilities hợp lệ trước khi gọi tool. |
-| **Khám phá tool** | Gọi `tools/list`. | Có đúng tên, mô tả, `inputSchema` và `outputSchema` nếu hỗ trợ. |
-| **Thành công** | Gọi với `orderId` hợp lệ và có quyền. | JSON-RPC có `result.content`, `isError: false` hoặc tương đương không báo lỗi. |
-| **Input rỗng** | Gửi `orderId: ""`. | Từ chối theo contract; backend không thực hiện tra cứu sai. |
-| **Không được phép** | Truy cập đơn hàng ngoài phạm vi. | Bị chặn; nếu là lỗi tool thì `isError: true`, không tiết lộ dữ liệu. |
-| **Backend timeout** | Cho service ném lỗi timeout được kiểm soát. | `CallToolResult` có `isError: true` nếu kênh còn; không trả kết quả thành công giả. |
-| **Lỗi JSON-RPC** | Gửi method không tồn tại. | JSON-RPC `error`, không nhầm với `result.isError`. |
-| **Mất transport** | Tắt tiến trình STDIO hoặc ngắt HTTP. | Client nhận lỗi kết nối, Host xử lý tình trạng không có kết quả. |
-| **Structured result** | Tool thành công trả `structuredContent`. | Khớp `outputSchema` nếu Server công bố; text fallback nhất quán. |
-| **Content quá lớn** | Trả text nhiều MB. | Hệ thống giới hạn hoặc chuyển sang resource hợp lệ; không làm Host treo. |
-| **Lỗi bảo mật** | Cho exception chứa token giả. | Tool output/log công khai không làm lộ token. |
-| **Tác dụng phụ** | Gọi tool ghi rồi giả lập mất phản hồi. | Host không retry mù; kiểm tra idempotency và trạng thái. |
-| **Tích hợp `ChatClient`** | Model đề xuất tool và nhận kết quả lỗi. | Host phản ánh lỗi, không tự sinh câu khẳng định nghiệp vụ đã thành công. |
+| **MCP initialization** | Send `initialize`, complete `notifications/initialized`. | Valid protocol version/capabilities before calling tools. |
+| **Tool discovery** | Call `tools/list`. | Accurate name, description, `inputSchema`, and `outputSchema` if supported. |
+| **Success** | Call with valid, authorized `orderId`. | JSON-RPC returns `result.content`, `isError: false` or non-error equivalent. |
+| **Blank input** | Send `orderId: ""`. | Rejected per contract; backend performs no bad lookup. |
+| **Unauthorized** | Access out-of-scope order. | Blocked; if tool error, `isError: true` with no data leaked. |
+| **Backend timeout** | Have service throw controlled timeout error. | `CallToolResult` has `isError: true` if channel open; no fake success. |
+| **JSON-RPC error** | Send non-existent method. | JSON-RPC `error`, not confused with `result.isError`. |
+| **Transport loss** | Kill STDIO process or drop HTTP. | Client receives connection error; Host handles missing outcome. |
+| **Structured result** | Successful tool returns `structuredContent`. | Matches `outputSchema` if published by Server; text fallback consistent. |
+| **Oversized content** | Return multi-MB text. | System caps size or switches to valid resource; does not hang Host. |
+| **Security leak** | Have exception contain fake token. | Public tool output/logs never expose the token. |
+| **Side effects** | Call write tool then simulate lost response. | Host avoids blind retry; checks idempotency and state. |
+| **`ChatClient` integration** | Model proposes tool and receives error result. | Host conveys error without hallucinating business success. |
 
-### 11.1. Kiểm tra nội dung JSON độc lập
+### 11.1. Independent JSON Payload Verification
 
-Giả mã kiểm tra phản hồi:
+Response-checking pseudocode:
 
 ```text
 response = mcpClient.callTool("orders.lookup", { orderId: "DH-2048" })
@@ -574,68 +574,68 @@ else:
         handleToolSuccess(result)
 ```
 
-Đây là **giả mã kiểm thử**, không phải API Java chạy trực tiếp. Cần viết thêm phép kiểm tra **kết quả phản hồi thực tế**, không chỉ unit test một mapper do mình tự xây dựng. Điều này đặc biệt quan trọng khi dùng Spring AI starter, vì lớp adapter có thể quyết định cách exception được chuyển sang MCP.
+This is **test pseudocode**, not runnable Java API. Add tests verifying **actual server responses**, not merely unit tests on a custom mapper you wrote. This matters especially with Spring AI starters, because the adapter layer may dictate how exceptions translate into MCP.
 
-### 11.2. Kiểm thử khác nhau giữa STDIO và HTTP
+### 11.2. Testing Differences Between STDIO and HTTP
 
-- **STDIO:** đảm bảo stdout chỉ chứa thông điệp MCP, không có banner/log ứng dụng; lỗi process/EOF phải được tách khỏi `CallToolResult(isError=true)`.
-- **HTTP:** kiểm tra endpoint/transport, session ID và protocol version khi phiên bản yêu cầu, xác thực 401/403, timeout và cách phản hồi JSON/SSE.
-- **Cả hai:** kiểm tra `tools/list`, `tools/call`, lỗi nghiệp vụ, schema và quyền truy cập nhất quán; không giả định khác transport sẽ thay đổi ý nghĩa `isError`.
+- **STDIO:** ensure stdout carries only MCP messages with no app banners/logs; separate process/EOF failures from `CallToolResult(isError=true)`.
+- **HTTP:** verify endpoint/transport, session ID and protocol version when required by spec version, 401/403 auth, timeouts, and JSON/SSE response handling.
+- **Both:** verify `tools/list`, `tools/call`, business errors, schemas, and access control consistently; never assume switching transports alters the meaning of `isError`.
 
-## 12. Quan sát và chẩn đoán lỗi đúng lớp
+## 12. Observability and Diagnosing Errors at the Right Layer
 
-Khi theo dõi một lời gọi tool, những dữ liệu **không nhạy cảm** nên được ghi nhận gồm tên Server, tên tool, correlation ID, kết quả thành công/thất bại, nhóm lỗi, thời gian thực thi, phiên bản MCP đã thương lượng và latency backend.
+When tracing a tool call, **non-sensitive** fields to log include Server name, tool name, correlation ID, success/failure flag, error category, execution duration, negotiated MCP version, and backend latency.
 
-Có thể chia metric thành ba nhóm:
+Metrics can be divided into three groups:
 
-| Metric/nhật ký | Mục đích | Ví dụ |
+| Metric / Log | Purpose | Example |
 | --- | --- | --- |
-| **Transport/protocol failures** | Biết request không tạo được kết quả MCP hợp lệ. | Session hết hạn, HTTP 404/401, STDIO bị đóng, initialize lỗi. |
-| **Tool execution failures** | Biết handler chạy nhưng không hoàn tất nghiệp vụ. | `orders.lookup` trả `isError: true`. |
-| **Tool business outcomes** | Theo dõi kết quả nghiệp vụ không phải lỗi. | Đơn hàng có trạng thái `CANCELLED` vẫn là kết quả tra cứu **thành công**. |
+| **Transport/protocol failures** | Know when requests fail to yield valid MCP results. | Expired session, HTTP 404/401, STDIO closed, initialize failed. |
+| **Tool execution failures** | Know when handlers ran but failed to complete business work. | `orders.lookup` returns `isError: true`. |
+| **Tool business outcomes** | Track non-error business outcomes. | An order with status `CANCELLED` is still a **successful** lookup result. |
 
-Chú ý: việc đơn hàng có trạng thái `CANCELLED` không có nghĩa **tool đã thất bại**. `isError` nói về **thành công của thao tác tra cứu**, không phải trạng thái mong muốn hay không mong muốn của đơn hàng. Đây là khác biệt quan trọng khi xây dựng dashboard và chính sách retry.
+Note: an order having status `CANCELLED` does not mean **the tool failed**. `isError` reports **success of the lookup operation**, not whether the order's business state is desirable. This distinction is critical when building dashboards and retry policies.
 
-Không nên log toàn bộ arguments hoặc kết quả tool nếu chứa thông tin cá nhân, nội dung tài liệu, token hay dữ liệu nội bộ. Khi cần chẩn đoán, sử dụng mã truy dấu, mã lỗi và các trường được kiểm soát.
+Do not log full arguments or tool results if they contain personal info, document bodies, tokens, or internal data. For diagnostics, rely on trace IDs, error codes, and sanitized fields.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài 1. Phân loại ba phản hồi
+### Exercise 1. Classify Three Responses
 
-Xét ba trường hợp:
+Consider three cases:
 
-- A. `{"result":{"content":[{"type":"text","text":"Đơn đã hủy"}],"isError":false}}`.
-- B. `{"result":{"content":[{"type":"text","text":"Không thể truy cập dịch vụ"}],"isError":true}}`.
+- A. `{"result":{"content":[{"type":"text","text":"Order cancelled"}],"isError":false}}`.
+- B. `{"result":{"content":[{"type":"text","text":"Unable to access service"}],"isError":true}}`.
 - C. `{"error":{"code":-32601,"message":"Method not found"}}`.
 
-Hãy giải thích tình huống nào là **tool chạy thành công**, tình huống nào là **tool thất bại**, tình huống nào là **lỗi giao thức**. Tại sao “Đơn đã hủy” vẫn có thể là một kết quả tool thành công?
+Explain which scenario is **tool execution success**, which is **tool failure**, and which is **protocol error**. Why can "Order cancelled" still be a successful tool result?
 
-**Gợi ý:** A là tra cứu thành công và trả trạng thái nghiệp vụ; B là lỗi thực thi được biểu diễn bằng `isError`; C là lỗi JSON-RPC chưa có `CallToolResult`.
+**Hint:** A is a successful lookup returning business status; B is an execution error represented by `isError`; C is a JSON-RPC error with no `CallToolResult`.
 
-### Bài 2. Sửa anti-pattern `catch (Exception)`
+### Exercise 2. Fix the `catch (Exception)` Anti-Pattern
 
-Một `@Tool` bắt tất cả exception rồi trả `"ERROR: " + ex.getMessage()` như chuỗi bình thường. Hãy đề xuất cách phân biệt lỗi do input, lỗi quyền và lỗi backend; giải thích nơi nào cần xây dựng `CallToolResult(isError=true)` trong SDK đang dùng.
+A `@Tool` catches every exception and returns `"ERROR: " + ex.getMessage()` as an ordinary string. Propose how to distinguish input errors, permission errors, and backend errors; explain where `CallToolResult(isError=true)` should be constructed in your SDK.
 
-**Gợi ý:** xử lý lỗi nghiệp vụ dự kiến ở lớp handler/adapter hỗ trợ biểu diễn lỗi, không trả một string bình thường. Lỗi bất ngờ được ghi log an toàn, thông điệp công khai không lộ chi tiết nội bộ.
+**Hint:** handle expected business errors in a handler/adapter layer supporting error representation rather than returning a plain string. Unexpected errors are logged safely, and public messages hide internal details.
 
-### Bài 3. Thiết kế lỗi có thể retry
+### Exercise 3. Design a Retryable Error
 
-Một tool `inventory.check` gọi API kho bị timeout trong 3 giây. Thiết kế một `CallToolResult` có `isError: true`, mã `INVENTORY_TIMEOUT`, thông báo tiếng Việt dễ hiểu và thông tin phân loại an toàn. Giải thích vì sao không nên bắt Host tự retry vô hạn.
+An `inventory.check` tool calling a warehouse API times out after 3 seconds. Design a `CallToolResult` with `isError: true`, code `INVENTORY_TIMEOUT`, a clear Vietnamese message, and safe classification info. Explain why the Host must not retry indefinitely.
 
-### Bài 4. Tool ghi bị mất phản hồi
+### Exercise 4. Write Tool Loses Response
 
-Tool `orders.create` có thể đã ghi đơn hàng vào database nhưng mất kết nối HTTP trước khi Client nhận phản hồi. Có nên dùng `isError: true` để khẳng định “đơn hàng chưa tạo” không? Hãy trình bày cách dùng idempotency key và tool kiểm tra trạng thái.
+The `orders.create` tool may have written the order to the database, yet the HTTP connection dropped before the Client received the response. Should `isError: true` be used to claim "the order was not created"? Explain how to use an idempotency key and a status-check tool.
 
-**Gợi ý:** không có phản hồi không chứng minh nghiệp vụ thất bại; phải xác định transaction đã commit hay chưa trước khi gọi lại.
+**Hint:** missing response does not prove business failure; verify whether the transaction committed before re-invoking.
 
-### Bài 5. Structured output và quyền dữ liệu
+### Exercise 5. Structured Output and Data Permissions
 
-Server công bố `outputSchema` có `orderId`, `status`, `updatedAt`; tool trả structuredContent đúng schema nhưng thuộc tài khoản khác. Kết quả này có được xem là hợp lệ không? Tại sao JSON Schema và `isError` không thay thế phân quyền?
+The Server publishes an `outputSchema` with `orderId`, `status`, `updatedAt`; the tool returns schema-valid `structuredContent` belonging to another account. Is this result considered valid? Why do JSON Schema and `isError` not replace authorization?
 
-**Gợi ý:** hợp lệ về cấu trúc vẫn có thể vi phạm bảo mật; Server phải chặn quyền trước khi trả dữ liệu.
+**Hint:** structural validity can still violate security; the Server must block unauthorized access before returning data.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Trong MCP, kết quả **thực thi công cụ** được trả qua `CallToolResult`, thường nằm trong trường JSON-RPC `result`. `content` mang các khối dữ liệu, `structuredContent` là dữ liệu có cấu trúc khi phiên bản hỗ trợ, còn **`isError: true`** nói rằng tool đã gặp lỗi thực thi. **JSON-RPC `error`** và **lỗi transport** thuộc những tầng khác, cần được xử lý riêng.
+In MCP, **tool execution results** are returned via `CallToolResult`, typically inside the JSON-RPC `result` field. `content` holds data blocks, `structuredContent` carries structured data when supported by the version, and **`isError: true`** states that the tool encountered an execution error. **JSON-RPC `error`** and **transport errors** belong to separate layers and must be handled independently.
 
-Khi xây dựng MCP Server bằng Spring AI, hãy đăng ký tool qua cơ chế mà release hỗ trợ, xác thực quyền ở lớp nghiệp vụ và kiểm tra **cách adapter thực tế ánh xạ giá trị/exception thành `CallToolResult`**. Mọi lỗi công khai cần ngắn, an toàn, có thể phân loại; không làm lộ secret hoặc tạo dữ liệu thành công giả. Hãy thử trực tiếp bằng MCP Client trước khi đưa kết quả vào `ChatClient`, rồi xác minh rằng Host vẫn phân biệt được công cụ thành công, công cụ thất bại và kết nối bị lỗi.
+When building an MCP Server with Spring AI, register tools through the mechanism supported by your release, enforce authorization in the business layer, and verify **how the actual adapter maps return values/exceptions to `CallToolResult`**. All public errors must be concise, safe, and classifiable; never expose secrets or return fake success data. Test directly with an MCP Client before wiring results into `ChatClient`, and verify that the Host still distinguishes tool success, tool failure, and connection failures.

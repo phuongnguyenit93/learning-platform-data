@@ -1,90 +1,90 @@
-# Spring Data Commons là gì và vì sao các mô-đun Spring Data cần nó?
+# What Is Spring Data Commons and Why Do Spring Data Modules Need It?
 
-Khi dùng Spring Data JPA để truy cập cơ sở dữ liệu quan hệ hoặc Spring Data MongoDB để làm việc với tài liệu, bạn thường gặp những tên quen thuộc như `Repository`, `CrudRepository`, `Pageable` và `Sort`. Các API này thuộc một nền tảng chung: **Spring Data Commons**.
+When using Spring Data JPA to access a relational database or Spring Data MongoDB to work with documents, you often encounter familiar names such as `Repository`, `CrudRepository`, `Pageable`, and `Sort`. These APIs belong to a shared foundation: **Spring Data Commons**.
 
-Spring Data Commons cung cấp các abstraction và hạ tầng dùng chung cho hệ sinh thái Spring Data. Các mô-đun dành cho từng loại kho dữ liệu sử dụng nền tảng đó để xây dựng repository và các tính năng truy cập dữ liệu phù hợp với công nghệ của mình.
+Spring Data Commons provides shared abstractions and infrastructure for the Spring Data ecosystem. Store-specific modules build on that foundation to provide repositories and data-access features tailored to their underlying technology.
 
-Bài học thuộc chương **Tổng quan** của mô-đun **SPRING_DATA_COMMONS**. Sau bài này, bạn cần giải thích được Commons giải quyết vấn đề gì, phân biệt nó với mô-đun dành cho kho dữ liệu cụ thể và nhận biết trách nhiệm của từng lớp khi một repository được gọi.
+This lesson belongs to the **Overview** chapter of the **SPRING_DATA_COMMONS** module. After this lesson, you should be able to explain what problem Commons solves, distinguish it from a store-specific module, and identify the responsibility of each layer when a repository is invoked.
 
-## 1. Vấn đề: nhiều kho dữ liệu, nhiều nhu cầu lập trình lặp lại
+## 1. The problem: multiple data stores, many repetitive programming needs
 
-Giả sử một hệ thống bán hàng lưu đơn hàng trong cơ sở dữ liệu quan hệ và danh mục tìm kiếm trong một kho tài liệu. Cách lưu trữ, ngôn ngữ truy vấn và khả năng giao dịch của hai nơi khác nhau. Tuy vậy, mã ứng dụng vẫn thường có những nhu cầu tương tự:
+Suppose an e-commerce system stores orders in a relational database and a search catalog in a document store. The storage model, query language, and transactional capabilities of the two systems differ. Even so, application code commonly shares similar needs:
 
-- Khai báo một đối tượng miền và kiểu định danh của nó.
-- Lưu, tìm theo định danh, kiểm tra sự tồn tại và xóa dữ liệu.
-- Diễn đạt truy vấn từ tên thuộc tính của mô hình.
-- Truyền yêu cầu phân trang và sắp xếp.
-- Chỉ lấy một phần dữ liệu qua projection.
-- Ghi nhận người tạo, thời điểm tạo, người sửa và thời điểm sửa.
-- Tái sử dụng một số hành vi repository hoặc cách đọc metadata.
+- Declaring a domain object and its identifier type.
+- Saving, finding by identifier, checking existence, and deleting data.
+- Expressing queries from model property names.
+- Passing pagination and sorting requests.
+- Retrieving only part of the data via projections.
+- Recording who created or modified an item and when.
+- Reusing certain repository behaviors or ways of reading metadata.
 
-Nếu từng mô-đun tự xây dựng toàn bộ những cơ chế này, hệ sinh thái sẽ có nhiều API gần giống nhau nhưng không tương thích. Người học phải làm quen lại với cách mô tả trang, khai báo repository và biểu diễn kết quả khi đổi công nghệ. Nhóm phát triển Spring Data cũng phải duy trì nhiều phần hạ tầng trùng lặp.
+If each module built all of these mechanisms independently, the ecosystem would end up with many similar-looking yet incompatible APIs. Learners would have to relearn how to describe pages, declare repositories, and represent results whenever they switched technologies. The Spring Data engineering team would also have to maintain duplicated infrastructure across modules.
 
-Commons tách những khái niệm có thể dùng chung thành nền tảng chung. Mỗi mô-đun vẫn chịu trách nhiệm chuyển các khái niệm đó thành thao tác thực tế của kho dữ liệu.
+Commons extracts the concepts that can be shared into a common foundation. Each module remains responsible for translating those concepts into actual operations for its data store.
 
-> Commons giúp thống nhất cách diễn đạt nhu cầu truy cập dữ liệu. Khả năng thực hiện nhu cầu đó vẫn phụ thuộc mô-đun và kho dữ liệu đang dùng.
+> Commons unifies how data-access needs are expressed. The ability to fulfill those needs still depends on the module and data store being used.
 
-## 2. Spring Data Commons nằm ở đâu trong hệ sinh thái?
+## 2. Where does Spring Data Commons fit in the ecosystem?
 
-Cần phân biệt ba khái niệm:
+It is important to distinguish three concepts:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Spring Data | Họ dự án cung cấp các cách truy cập dữ liệu theo nhiều công nghệ | Spring Data JPA, Spring Data MongoDB |
-| Spring Data Commons | Thư viện chứa abstraction và hạ tầng dùng chung | Repository, phân trang, sắp xếp, metadata |
-| Mô-đun dành cho kho dữ liệu | Tích hợp abstraction với một công nghệ cụ thể | JPA repository dùng JPA; MongoDB repository dùng MongoDB |
+| Spring Data | Umbrella family of projects providing data-access approaches across technologies | Spring Data JPA, Spring Data MongoDB |
+| Spring Data Commons | Library containing shared abstractions and infrastructure | Repository, pagination, sorting, metadata |
+| Store-specific module | Integrates the abstractions with a specific technology | JPA repository uses JPA; MongoDB repository uses MongoDB |
 
-Artifact thường gặp của Commons là `org.springframework.data:spring-data-commons`. Đây là một thư viện Java; bản thân nó không phải máy chủ cơ sở dữ liệu hay một kho lưu trữ trong bộ nhớ.
+The typical artifact for Commons is `org.springframework.data:spring-data-commons`. It is a Java library; by itself, it is neither a database server nor an in-memory data store.
 
-Commons không cung cấp driver để kết nối mọi cơ sở dữ liệu. Nó cũng không tự triển khai JPA, không thay thế một JPA provider như Hibernate và không tự chuyển mọi truy vấn thành SQL.
+Commons does not provide drivers to connect to every database. Nor does it implement JPA itself, replace a JPA provider such as Hibernate, or translate every query into SQL on its own.
 
-Trong một ứng dụng JPA, có thể hình dung các lớp trách nhiệm như sau:
+In a JPA application, you can visualize the layers of responsibility as follows:
 
 ```mermaid
 flowchart TD
-    A["Mã nghiệp vụ"] --> B["Interface repository của ứng dụng"]
-    B --> C["Proxy và hạ tầng repository"]
-    D["Spring Data Commons: contract, metadata, phân tích truy vấn"] -.-> C
-    E["Spring Data JPA: tích hợp JPA và thực thi repository"] -.-> C
-    C --> F["JPA provider và driver"]
-    F --> G["Cơ sở dữ liệu quan hệ"]
+    A["Business code"] --> B["Application repository interface"]
+    B --> C["Proxy and repository infrastructure"]
+    D["Spring Data Commons: contract, metadata, query parsing"] -.-> C
+    E["Spring Data JPA: JPA integration and repository execution"] -.-> C
+    C --> F["JPA provider and driver"]
+    F --> G["Relational database"]
 ```
 
-Đây là sơ đồ trách nhiệm khái niệm. Commons và mô-đun cụ thể phối hợp trong cùng hạ tầng; không nên hiểu rằng mọi lời gọi đều đi qua hai dịch vụ độc lập theo thứ tự cố định.
+This is a conceptual responsibility diagram. Commons and the store-specific module collaborate within the same infrastructure; you should not assume that every call passes through two independent services in a fixed sequence.
 
-Với MongoDB, lớp tích hợp JPA được thay bằng Spring Data MongoDB và công nghệ truy cập MongoDB tương ứng. Các khái niệm repository, phân trang và sắp xếp vẫn có thể quen thuộc, nhưng mapping và cách thực thi thay đổi.
+With MongoDB, the JPA integration layer is replaced by Spring Data MongoDB and the corresponding MongoDB access technology. The repository, pagination, and sorting concepts may still feel familiar, but the mapping and execution behavior change.
 
-## 3. Những thành phần nào thường đến từ Commons?
+## 3. Which components typically come from Commons?
 
-| Thành phần | Ý nghĩa | Giới hạn cần nhớ |
+| Component | Meaning | Limitation to remember |
 | --- | --- | --- |
-| `Repository<T, ID>` | Marker interface mô tả kiểu đối tượng miền và định danh | Bản thân interface này không khai báo các phương thức CRUD |
-| `CrudRepository<T, ID>` | Contract cho các thao tác CRUD thông dụng | Cách lưu, xóa và quản lý trạng thái do mô-đun cụ thể quyết định |
-| `PagingAndSortingRepository<T, ID>` | Contract nhận yêu cầu phân trang và sắp xếp | Không nên mặc định rằng mọi phiên bản đều kế thừa CRUD |
-| `Pageable`, `PageRequest`, `Sort` | Mô tả yêu cầu trang và thứ tự kết quả | Không chứa SQL, chỉ mục hoặc kế hoạch thực thi |
-| `Page<T>`, `Slice<T>` | Biểu diễn kết quả theo trang hoặc lát dữ liệu | Chúng cung cấp mức thông tin khác nhau |
-| Hạ tầng derived query | Phân tích tên phương thức thành cấu trúc điều kiện | Tập từ khóa và khả năng thực thi phụ thuộc mô-đun |
-| Hạ tầng projection | Hỗ trợ mô tả góc nhìn chỉ gồm một phần dữ liệu | Khả năng tối ưu truy vấn phụ thuộc dạng projection và mô-đun |
-| `Example<T>`, `ExampleMatcher` | Mô tả truy vấn theo một đối tượng mẫu | Không phải mọi điều kiện truy vấn đều biểu diễn được |
-| Hạ tầng auditing | Mô tả thông tin người tạo, người sửa và thời điểm | Cần được bật và tích hợp với vòng đời lưu trữ của mô-đun |
-| Mapping và repository metadata | Đọc, mô tả kiểu miền, thuộc tính và cấu trúc repository | Quy tắc mapping thực tế vẫn có phần riêng theo kho dữ liệu |
+| `Repository<T, ID>` | Marker interface describing the domain type and identifier type | This interface itself declares no CRUD methods |
+| `CrudRepository<T, ID>` | Contract for common CRUD operations | How saving, deleting, and state management work is decided by the specific module |
+| `PagingAndSortingRepository<T, ID>` | Contract accepting pagination and sorting requests | Do not assume every version extends CRUD |
+| `Pageable`, `PageRequest`, `Sort` | Describe page requests and result ordering | Do not contain SQL, indexes, or execution plans |
+| `Page<T>`, `Slice<T>` | Represent results as a page or a slice of data | They provide different levels of information |
+| Derived query infrastructure | Parses method names into condition structures | Supported keywords and execution capabilities depend on the module |
+| Projection infrastructure | Supports describing views containing only part of the data | Query optimization capability depends on the projection form and module |
+| `Example<T>`, `ExampleMatcher` | Describe queries using an example object | Not every query condition can be expressed this way |
+| Auditing infrastructure | Describes creator, modifier, and timestamp information | Must be enabled and integrated with the module's persistence lifecycle |
+| Mapping and repository metadata | Reads and describes domain types, properties, and repository structure | Actual mapping rules still have store-specific parts |
 
-Các dòng API hiện đại còn có những biến thể như `ListCrudRepository` để trả về `List` ở một số phương thức. Hãy xem interface bạn thực sự kế thừa khi cần một contract cụ thể, thay vì suy ra toàn bộ hành vi chỉ từ tên repository.
+Modern API lines also include variants such as `ListCrudRepository` to return `List` on certain methods. Check the interface you actually extend when you need a specific contract, rather than inferring the entire behavior solely from the repository name.
 
-Phần lớn lập trình viên bắt đầu bằng các abstraction công khai. Những thành phần hạ tầng như repository factory, metadata và phân tích tên truy vấn trở nên quan trọng hơn khi cần mở rộng hoặc chẩn đoán hành vi.
+Most developers start with the public abstractions. Infrastructure components such as the repository factory, metadata, and query-name parsing become more important when extending or diagnosing behavior.
 
-## 4. Ví dụ: một contract repository quen thuộc
+## 4. Example: a familiar repository contract
 
-Giả sử ứng dụng có đối tượng miền `Product` với các thuộc tính:
+Suppose the application has a `Product` domain object with these properties:
 
-| Thuộc tính | Kiểu Java | Ý nghĩa |
+| Property | Java Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh sản phẩm |
-| `name` | `String` | Tên sản phẩm |
-| `price` | `BigDecimal` | Giá bán |
-| `active` | `boolean` | Sản phẩm đang được mở bán |
+| `id` | `Long` | Product identifier |
+| `name` | `String` | Product name |
+| `price` | `BigDecimal` | Selling price |
+| `active` | `boolean` | Whether the product is currently listed for sale |
 
-Ví dụ sau minh họa **contract** của repository. Nó giả định `Product` đã có mapping hợp lệ và ứng dụng đã cấu hình một mô-đun Spring Data có hỗ trợ truy vấn này. Chỉ thêm Commons và khai báo interface chưa đủ để chạy ứng dụng.
+The following example illustrates a repository **contract**. It assumes `Product` already has valid mapping and the application has configured a Spring Data module that supports this query. Simply adding Commons and declaring the interface is not enough to run the application.
 
 ```java
 import java.math.BigDecimal;
@@ -102,23 +102,23 @@ public interface ProductRepository extends CrudRepository<Product, Long> {
 }
 ```
 
-Interface này thể hiện hai nhóm hành vi:
+This interface expresses two groups of behavior:
 
-1. `CrudRepository<Product, Long>` cung cấp contract CRUD cho `Product`, chẳng hạn `save`, `findById` và `deleteById`.
-2. Phương thức do ứng dụng khai báo diễn đạt điều kiện lọc sản phẩm đang bán, có giá không vượt quá giới hạn và trả kết quả theo trang.
+1. `CrudRepository<Product, Long>` provides the CRUD contract for `Product`, such as `save`, `findById`, and `deleteById`.
+2. The application-declared method expresses a condition filtering active products whose price does not exceed a limit and returning paged results.
 
-Tên phương thức có thể đọc thành:
+The method name can be read as:
 
-| Đoạn tên | Ý nghĩa dự kiến |
+| Name segment | Intended meaning |
 | --- | --- |
-| `findBy` | Bắt đầu phần điều kiện truy vấn |
-| `ActiveTrue` | Thuộc tính `active` có giá trị đúng |
-| `And` | Kết hợp hai điều kiện bằng phép AND |
-| `PriceLessThanEqual` | Thuộc tính `price` nhỏ hơn hoặc bằng tham số giá |
+| `findBy` | Begins the query condition section |
+| `ActiveTrue` | Property `active` is true |
+| `And` | Combines two conditions with logical AND |
+| `PriceLessThanEqual` | Property `price` is less than or equal to the price parameter |
 
-Commons cung cấp hạ tầng để phân tích cấu trúc đó. Mô-đun cụ thể kiểm tra điều kiện có được hỗ trợ hay không và xây dựng truy vấn tương ứng. Không có một chuỗi SQL chung nằm sẵn trong interface này.
+Commons provides the infrastructure to parse that structure. The specific module checks whether the condition is supported and builds the corresponding query. There is no generic SQL string embedded inside this interface.
 
-Trong một phương thức nghiệp vụ đã được inject `productRepository`, lời gọi có thể là:
+In a business method with `productRepository` injected, the call might look like:
 
 ```java
 import java.math.BigDecimal;
@@ -128,7 +128,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 
-// Đoạn mã nằm trong thân một phương thức nghiệp vụ.
+// This code resides inside a business method body.
 Pageable request = PageRequest.of(
     0,
     20,
@@ -143,71 +143,71 @@ Page<Product> result = productRepository
     );
 ```
 
-Ở đây:
+Here:
 
-- Số trang `0` biểu thị trang đầu tiên theo quy ước của `PageRequest`.
-- Kích thước trang là 20 phần tử.
-- Kết quả được sắp xếp tăng dần theo giá, sau đó theo định danh.
-- `price` và `id` là tên thuộc tính của mô hình Java trong contract này; không nên tự thay bằng tên cột của cơ sở dữ liệu.
-- Khóa sắp xếp bổ sung giúp xác định thứ tự khi nhiều sản phẩm có cùng giá. Nó không tạo ra một snapshot nhất quán nếu dữ liệu đang thay đổi giữa các lần lấy trang.
+- Page number `0` denotes the first page by `PageRequest` convention.
+- The page size is 20 elements.
+- Results are sorted ascending by price, then by identifier.
+- `price` and `id` are Java model property names in this contract; do not replace them with database column names on your own.
+- The additional sort key helps establish a deterministic order when multiple products share the same price. It does not create a consistent snapshot if data changes between page fetches.
 
-API truyền yêu cầu phân trang đến mô-đun; chất lượng chỉ mục, chi phí truy vấn và mức nhất quán vẫn là những vấn đề cần xử lý ở lớp lưu trữ.
+The API passes the pagination request to the module; index quality, query cost, and consistency guarantees remain concerns to handle at the storage layer.
 
-## 5. Ai thực sự thực thi phương thức repository?
+## 5. Who actually executes repository methods?
 
-Một câu hỏi thường gặp là: “Tôi chỉ viết interface, vậy ai viết phần triển khai?”
+A common question is: "I only wrote an interface, so who writes the implementation?"
 
-Trong ứng dụng Spring Data được cấu hình đầy đủ, hạ tầng repository tạo một đối tượng triển khai/proxy và đăng ký nó làm bean. Proxy biết cách chuyển lời gọi đến phần thực thi phù hợp.
+In a properly configured Spring Data application, the repository infrastructure creates an implementation/proxy object and registers it as a bean. The proxy knows how to route calls to the appropriate implementation.
 
-Với ví dụ JPA, quá trình có thể hiểu theo các bước:
+In the JPA example, the process can be understood in these steps:
 
-1. **Phát hiện repository:** cấu hình của mô-đun quét và nhận diện interface thuộc phạm vi quản lý.
-2. **Đọc metadata:** xác định kiểu miền `Product`, kiểu định danh `Long`, các phương thức và thông tin mapping liên quan.
-3. **Phân loại phương thức:** phân biệt phương thức CRUD, phương thức truy vấn, phương thức mặc định và hành vi tùy chỉnh.
-4. **Chuẩn bị đường thực thi:** dùng phần triển khai CRUD, cơ chế tạo truy vấn hoặc repository fragment phù hợp.
-5. **Thực thi trên kho dữ liệu:** mô-đun chuyển thao tác xuống công nghệ truy cập dữ liệu tương ứng.
-6. **Thích nghi kết quả:** trả về dạng kết quả mà contract khai báo, ví dụ `Optional<Product>` hoặc `Page<Product>`.
+1. **Repository discovery:** the module's configuration scans for and identifies interfaces within its managed scope.
+2. **Metadata reading:** determines the domain type `Product`, identifier type `Long`, methods, and related mapping information.
+3. **Method classification:** distinguishes CRUD methods, query methods, default methods, and custom behaviors.
+4. **Execution path preparation:** uses the appropriate CRUD implementation, query creation mechanism, or repository fragment.
+5. **Execution on the data store:** the module delegates the operation to the underlying data-access technology.
+6. **Result adaptation:** returns the result shape declared by the contract, such as `Optional<Product>` or `Page<Product>`.
 
-Thời điểm phân tích và xác thực một phương thức có thể phụ thuộc cấu hình khởi tạo repository. Không nên dựa vào giả định rằng mọi lỗi đều phải xuất hiện ngay ở cùng một thời điểm khởi động.
+When a method is parsed and validated can depend on repository initialization configuration. You should not rely on the assumption that every error must surface at the exact same startup moment.
 
-Commons đóng góp những cơ chế chung trong quy trình này. Mô-đun JPA, MongoDB hoặc mô-đun khác cung cấp factory, phần thực thi và tích hợp riêng. **Commons đứng một mình không tạo ra repository có thể tự lưu dữ liệu vào bất kỳ kho nào.**
+Commons contributes the shared mechanisms in this pipeline. The JPA, MongoDB, or other module supplies the factory, concrete execution, and store-specific integration. **Commons on its own cannot produce a repository capable of saving data to any store.**
 
-## 6. Vì sao các mô-đun Spring Data cần nền tảng chung?
+## 6. Why do Spring Data modules need a shared foundation?
 
-### 6.1. Giảm phần hạ tầng phải xây dựng lại
+### 6.1. Reducing infrastructure that must be rebuilt
 
-Việc phân tích một interface repository, quản lý metadata, nhận diện phương thức truy vấn hoặc biểu diễn một trang dữ liệu là những công việc có thể dùng chung ở nhiều mức độ.
+Inspecting a repository interface, managing metadata, recognizing query methods, or representing a page of data are tasks that can be shared to a large extent.
 
-Tách chúng vào Commons giúp các mô-đun tập trung vào những việc gắn với công nghệ lưu trữ: mapping, tạo truy vấn, thực thi, chuyển đổi dữ liệu và tích hợp vòng đời.
+Extracting them into Commons lets individual modules focus on what is tied to their storage technology: mapping, query generation, execution, data conversion, and lifecycle integration.
 
-Điều này không có nghĩa mọi mô-đun dùng toàn bộ tính năng của Commons. Một mô-đun chỉ có thể cung cấp những phần phù hợp với mô hình và khả năng của nó.
+This does not mean every module uses every feature in Commons. A module can only expose the parts that fit its model and capabilities.
 
-### 6.2. Tạo vốn kiến thức có thể tái sử dụng
+### 6.2. Building reusable knowledge
 
-Sau khi hiểu `Pageable`, bạn không phải học một kiểu biểu diễn trang hoàn toàn mới chỉ vì chuyển từ một mô-đun Spring Data sang mô-đun khác có hỗ trợ phân trang.
+Once you understand `Pageable`, you do not have to learn an entirely new page representation just because you switch from one Spring Data module to another that supports pagination.
 
-Tương tự, hiểu generic `<T, ID>`, derived query, projection và repository fragment giúp bạn đọc nhiều dự án nhanh hơn. Phần kiến thức cần học thêm là cách các abstraction đó được áp dụng cho kho dữ liệu cụ thể.
+Similarly, understanding generics `<T, ID>`, derived queries, projections, and repository fragments helps you read across projects faster. The additional knowledge you need to learn is how those abstractions apply to a specific data store.
 
-### 6.3. Cho phép cải tiến ở lớp chung
+### 6.3. Enabling improvements at the shared layer
 
-Một cơ chế chung được duy trì ở Commons có thể phục vụ nhiều mô-đun. Điều này hỗ trợ sự nhất quán của API và giảm việc mỗi mô-đun phải giải quyết lại cùng một bài toán.
+A shared mechanism maintained in Commons can serve many modules. This promotes API consistency and reduces the need for each module to solve the same problem again.
 
-Các mô-đun vẫn cần phiên bản tương thích với nhau. API chung không làm cho việc ghép tùy ý nhiều phiên bản Spring Data trở nên an toàn.
+Modules still need mutually compatible versions. A shared API does not make mixing arbitrary Spring Data versions safe.
 
-### 6.4. Tạo điểm mở rộng có cấu trúc
+### 6.4. Providing structured extension points
 
-Ứng dụng có thể tổ chức repository cơ sở, bổ sung hành vi bằng fragment hoặc tùy chỉnh hạ tầng ở mức sâu hơn. Những cách mở rộng này dựa trên một mô hình repository và metadata chung, thay vì phải thiết kế lại hoàn toàn khi thêm mô-đun mới.
+Applications can organize base repositories, add behavior via fragments, or customize infrastructure at a deeper level. These extension mechanisms rely on a shared repository and metadata model rather than having to be redesigned from scratch when adding a new module.
 
-Lợi ích lớn nhất là tái sử dụng cách tổ chức và contract ở nơi phù hợp. Việc dùng lại một implementation vẫn phải xét công nghệ truy cập dữ liệu mà implementation đó phụ thuộc.
+The primary benefit is reusing structure and contracts where appropriate. Reusing a concrete implementation still requires considering the data-access technology that the implementation depends on.
 
-## 7. API chung không xóa bỏ khác biệt giữa các kho dữ liệu
+## 7. A shared API does not erase differences between data stores
 
-So sánh hai hướng repository:
+Compare two repository directions:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
 
-// Product ở đây là một entity đã được mapping cho JPA.
+// Product here is an entity already mapped for JPA.
 public interface JpaProductRepository
         extends JpaRepository<Product, Long> {
 }
@@ -216,41 +216,41 @@ public interface JpaProductRepository
 ```java
 import org.springframework.data.mongodb.repository.MongoRepository;
 
-// ProductDocument ở đây được mapping cho MongoDB,
-// với kiểu định danh String trong ví dụ.
+// ProductDocument here is mapped for MongoDB,
+// with a String identifier type in this example.
 public interface MongoProductRepository
         extends MongoRepository<ProductDocument, String> {
 }
 ```
 
-Các đoạn mã minh họa hai hướng tích hợp riêng; chúng không yêu cầu một đối tượng miền phải đồng thời dùng cả hai mô hình mapping.
+These snippets illustrate two separate integration directions; they do not require a single domain object to use both mapping models simultaneously.
 
-Cả hai repository có thể cung cấp những thao tác quen thuộc, nhưng cần kiểm tra các khác biệt sau:
+Both repositories may provide familiar operations, but you need to examine the following differences:
 
-| Khía cạnh | Điều Commons giúp thống nhất | Điều phải xét theo mô-đun và kho dữ liệu |
+| Aspect | What Commons unifies | What must be evaluated per module and data store |
 | --- | --- | --- |
-| Kiểu miền và định danh | Cách biểu diễn generic của repository | Cách ánh xạ ID, sinh ID và nhận diện đối tượng mới |
-| CRUD | Tên và contract phương thức phổ biến | Cơ chế lưu, cập nhật, quản lý trạng thái và tính nguyên tử |
-| Derived query | Cấu trúc phân tích tên phương thức | Từ khóa được hỗ trợ, cách dịch và giới hạn truy vấn |
-| Phân trang, sắp xếp | Kiểu tham số và dạng kết quả | Chi phí count, offset, chỉ mục và giới hạn thao tác |
-| Projection | Cách khai báo góc nhìn dữ liệu | Cách lấy trường, chuyển đổi và tối ưu dữ liệu trả về |
-| Mapping | Hạ tầng mô tả mô hình và thuộc tính | Annotation, quan hệ, tài liệu lồng nhau, chuyển đổi kiểu |
-| Giao dịch | Không có một bảo đảm chung chỉ từ `Repository` | Transaction manager, cấu hình và phạm vi giao dịch |
-| Đồng thời | Không tự giải quyết chỉ nhờ contract chung | Locking, versioning và bảo đảm nhất quán thực tế |
+| Domain and identifier types | Generic repository representation | ID mapping, ID generation, and new-entity detection |
+| CRUD | Common method names and contracts | Saving, updating, state management, and atomicity |
+| Derived queries | Method-name parsing structure | Supported keywords, translation, and query limits |
+| Pagination, sorting | Parameter types and result shapes | Count cost, offsets, indexes, and operational limits |
+| Projections | How data views are declared | Field retrieval, conversion, and returned-data optimization |
+| Mapping | Infrastructure for describing models and properties | Annotations, relationships, nested documents, type conversion |
+| Transactions | No single guarantee from `Repository` alone | Transaction manager, configuration, and transaction scope |
+| Concurrency | Not solved automatically by a shared contract | Locking, versioning, and actual consistency guarantees |
 
-Ví dụ, một thao tác `save` trong JPA có liên hệ với vòng đời entity và persistence context. Một thao tác lưu tài liệu ở MongoDB có cơ chế khác. Cùng tên phương thức không đủ để suy ra số câu lệnh, thời điểm ghi dữ liệu hoặc cách xử lý mọi đối tượng liên quan.
+For example, a `save` operation in JPA is tied to the entity lifecycle and persistence context. Saving a document in MongoDB follows a different mechanism. Having the same method name is not enough to infer the number of statements, when data is flushed, or how related objects are handled.
 
-Do đó, thay `JpaRepository` bằng `MongoRepository` không phải một chiến lược chuyển đổi cơ sở dữ liệu hoàn chỉnh. Bạn vẫn cần xem lại mô hình dữ liệu, truy vấn, ràng buộc, giao dịch và hiệu năng.
+Therefore, replacing `JpaRepository` with `MongoRepository` is not a complete database migration strategy. You still need to review your data model, queries, constraints, transactions, and performance.
 
-## 8. Nhìn trước các abstraction sẽ học trong mô-đun
+## 8. Preview of the abstractions covered in this module
 
-### 8.1. Repository, CRUD và mở rộng repository
+### 8.1. Repository, CRUD, and repository extension
 
-`Repository<T, ID>` là điểm bắt đầu để mô tả một repository. `CrudRepository<T, ID>` bổ sung các contract CRUD. Interface theo kho dữ liệu, như `JpaRepository`, bổ sung hoặc kết hợp các khả năng phù hợp với mô-đun đó.
+`Repository<T, ID>` is the starting point for describing a repository. `CrudRepository<T, ID>` adds CRUD contracts. Store-specific interfaces such as `JpaRepository` add or combine capabilities suited to that module.
 
-Không nên cho rằng mọi interface có chữ “repository” đều cung cấp mọi thao tác. Chẳng hạn, ở các dòng API hiện đại, contract phân trang/sắp xếp và contract CRUD có thể cần được kế thừa riêng nếu bạn dùng trực tiếp các interface chung.
+Do not assume every interface with "repository" in its name provides every operation. For instance, in modern API lines, pagination/sorting contracts and CRUD contracts may need to be extended separately if you use the generic interfaces directly.
 
-Khi tạo interface trung gian dùng chung cho nhiều repository, `@NoRepositoryBean` giúp biểu thị rằng hạ tầng không nên tạo một repository bean trực tiếp từ interface cơ sở đó:
+When creating an intermediate interface shared across multiple repositories, `@NoRepositoryBean` indicates that the infrastructure should not instantiate a repository bean directly from that base interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -262,76 +262,76 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Đây mới là ví dụ về tổ chức contract. Khi thêm phương thức tùy chỉnh, bạn vẫn cần một đường thực thi hợp lệ: derived query được hỗ trợ, khai báo truy vấn phù hợp, default method hoặc một implementation/fragment tương ứng. Chỉ thêm một chữ ký phương thức không khiến hệ thống tự hiểu mọi thuật toán nghiệp vụ.
+This is only an example of organizing contracts. When adding custom methods, you still need a valid execution path: a supported derived query, an appropriate query declaration, a default method, or a corresponding implementation/fragment. Simply adding a method signature does not make the system automatically understand arbitrary business logic.
 
-### 8.2. Derived query
+### 8.2. Derived queries
 
-Derived query dùng quy ước tên phương thức để mô tả điều kiện. Nó phù hợp khi điều kiện rõ ràng và tên phương thức vẫn dễ đọc.
+Derived queries use method naming conventions to describe conditions. They fit well when conditions are straightforward and the method name remains readable.
 
-Tên phương thức dựa trên thuộc tính miền. Đổi tên thuộc tính có thể làm truy vấn không còn hợp lệ dù phương thức Java vẫn biên dịch. Khi truy vấn có nhiều nhánh logic hoặc đặc thù của kho dữ liệu, nên xem xét cơ chế truy vấn khác mà mô-đun cung cấp.
+Method names depend on domain properties. Renaming a property can invalidate a query even if the Java method still compiles. When a query involves many logical branches or store-specific features, consider another query mechanism provided by the module.
 
-### 8.3. Phân trang và sắp xếp
+### 8.3. Pagination and sorting
 
-`Pageable` mô tả yêu cầu trang. `Sort` mô tả thứ tự. `Page<T>` thường phục vụ giao diện cần biết tổng số phần tử và tổng số trang; việc có các tổng này có thể cần truy vấn đếm, tùy cách thực thi và tối ưu.
+`Pageable` describes a page request. `Sort` describes ordering. `Page<T>` typically serves UIs that need total element counts and total page counts; obtaining these totals can require a count query depending on execution and optimizations.
 
-`Slice<T>` phù hợp khi chỉ cần dữ liệu của lát hiện tại và thông tin còn lát tiếp theo hay không. Không nên hứa rằng đổi sang `Slice` sẽ giải quyết mọi vấn đề hiệu năng; cách lấy dữ liệu và chỉ mục vẫn cần được đánh giá.
+`Slice<T>` fits when you only need the current slice's data and whether a next slice exists. Do not assume switching to `Slice` solves every performance issue; data retrieval and indexing still need evaluation.
 
-### 8.4. Projection
+### 8.4. Projections
 
-Projection biểu diễn một góc nhìn dữ liệu, chẳng hạn danh sách sản phẩm chỉ có tên và giá. Điều này giúp contract phản ánh nhu cầu đọc dữ liệu của ứng dụng.
+Projections represent a data view—for example, a product list containing only names and prices. This allows contracts to reflect the application's read needs.
 
-Một số dạng projection và mô-đun có thể tối ưu phần dữ liệu được truy vấn. Tuy nhiên, chỉ nhìn kiểu trả về dạng projection chưa đủ để kết luận kho dữ liệu luôn chỉ đọc đúng vài trường hoặc không cần tải đối tượng khác.
+Some projection forms and modules can optimize which data is queried. However, looking at a projection return type alone is not enough to conclude that the data store always reads only those few fields or avoids loading other objects.
 
 ### 8.5. Query by Example
 
-Query by Example diễn đạt điều kiện từ một đối tượng mẫu, thường kết hợp `Example` và `ExampleMatcher`. Nó có thể phù hợp với biểu mẫu tìm kiếm có nhiều trường tùy chọn.
+Query by Example expresses conditions from an example object, typically combining `Example` and `ExampleMatcher`. It can fit search forms with many optional fields.
 
-Bạn cần kiểm soát cách xử lý `null`, thuộc tính cần bỏ qua và các giá trị mặc định. Một trường kiểu nguyên thủy như `boolean` không có trạng thái `null`; giá trị mặc định của nó có thể vô tình tham gia điều kiện nếu không được xử lý phù hợp.
+You must control how `null` values, ignored properties, and default values are handled. A primitive field such as `boolean` has no `null` state; its default value can unintentionally participate in conditions if not handled properly.
 
-QBE không thay thế mọi truy vấn phức tạp. Mức hỗ trợ, phép so sánh và cách thực thi phải được kiểm tra ở mô-đun đang dùng.
+QBE does not replace every complex query. Support level, matching operators, and execution behavior must be checked in the module you use.
 
-### 8.6. Auditing và metadata
+### 8.6. Auditing and metadata
 
-Auditing tập trung vào thông tin như thời điểm tạo/sửa và chủ thể tạo/sửa. Commons có các abstraction như `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy` và `AuditorAware`.
+Auditing focuses on details such as creation/modification timestamps and the acting principal. Commons provides abstractions such as `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, and `AuditorAware`.
 
-Annotation chỉ mô tả ý định. Để dữ liệu được điền, ứng dụng cần bật auditing theo mô-đun, có tích hợp vòng đời phù hợp và cung cấp nguồn xác định người dùng nếu cần ghi nhận chủ thể. Auditing cũng không tự tạo một lịch sử đầy đủ của mọi phiên bản đối tượng.
+Annotations only express intent. For data to be populated, the application must enable auditing for the module, have appropriate lifecycle integration, and supply a source to resolve the current user if actor tracking is needed. Auditing also does not automatically maintain a complete history of every object version.
 
-Metadata giúp hạ tầng hiểu repository quản lý kiểu miền nào, định danh là gì và các thuộc tính được tổ chức ra sao. Các API metadata đặc biệt hữu ích khi viết công cụ hoặc mở rộng framework; mã nghiệp vụ thông thường thường chỉ cần dùng contract repository.
+Metadata helps the infrastructure understand which domain type a repository manages, what its identifier is, and how properties are organized. Metadata APIs are particularly useful when writing tooling or extending the framework; ordinary business code usually only needs the repository contract.
 
-## 9. Ứng dụng cần gì ngoài Commons?
+## 9. What does an application need besides Commons?
 
-Một ứng dụng lưu trữ dữ liệu thường cần các thành phần sau:
+An application storing data typically needs the following components:
 
-1. **Mô-đun phù hợp:** ví dụ Spring Data JPA hoặc Spring Data MongoDB.
-2. **Công nghệ truy cập dữ liệu bên dưới:** JPA provider, driver hoặc client tương ứng.
-3. **Cấu hình kết nối:** địa chỉ, thông tin xác thực và các tùy chọn cần thiết.
-4. **Mapping của mô hình:** phù hợp với công nghệ lưu trữ.
-5. **Cấu hình repository:** bật và giới hạn phạm vi repository đúng mô-đun.
-6. **Các cấu hình bổ sung khi dùng tính năng tương ứng:** chẳng hạn giao dịch hoặc auditing.
+1. **An appropriate module:** such as Spring Data JPA or Spring Data MongoDB.
+2. **Underlying data-access technology:** the corresponding JPA provider, driver, or client.
+3. **Connection configuration:** address, credentials, and required options.
+4. **Model mapping:** appropriate for the storage technology.
+5. **Repository configuration:** enabling and scoping repositories to the right module.
+6. **Additional configurations when using corresponding features:** such as transactions or auditing.
 
-Trong ứng dụng Spring Boot, starter dành cho công nghệ lưu trữ thường đưa Commons vào thông qua dependency bắc cầu và cung cấp auto-configuration khi đủ điều kiện. Điều này giải thích vì sao bạn dùng các lớp của Commons dù không khai báo dependency trực tiếp.
+In a Spring Boot application, the starter for a storage technology typically pulls in Commons as a transitive dependency and provides auto-configuration when conditions are met. This explains why you can use Commons classes without declaring the dependency directly.
 
-Nếu dùng dependency management hoặc BOM, hãy để cơ chế đó quản lý bộ phiên bản tương thích. Việc tự ép riêng một phiên bản Commons cần có lý do và kiểm tra tương thích với các mô-đun khác.
+If you use dependency management or a BOM, let that mechanism manage compatible version sets. Manually forcing a separate Commons version requires justification and compatibility checks with the other modules.
 
-Khi nhiều mô-đun repository cùng có mặt, cần tổ chức package, kiểu repository và mapping rõ ràng để xác định repository nào thuộc mô-đun nào. Một interface chỉ kế thừa generic `CrudRepository` có thể không đủ để hạ tầng phân biệt trong mọi tình huống nhiều mô-đun.
+When multiple repository modules are present together, keep packages, repository types, and mappings clearly organized so it is unambiguous which repository belongs to which module. An interface extending only generic `CrudRepository` may not give the infrastructure enough information to distinguish modules in all multi-module scenarios.
 
-## 10. Những hiểu lầm cần tránh
+## 10. Misconceptions to avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Commons là một cơ sở dữ liệu dùng chung.” | Commons cung cấp thư viện abstraction và hạ tầng. Dữ liệu nằm trong kho do ứng dụng lựa chọn. |
-| “Có `CrudRepository` thì chỉ cần thêm Commons.” | Cần mô-đun cụ thể và cấu hình phù hợp để có repository thực thi được. |
-| “`Repository` đã có sẵn mọi hàm CRUD.” | `Repository` là marker interface; cần chọn contract có các phương thức mong muốn. |
-| “Tên phương thức nào cũng chuyển thành truy vấn được.” | Tên phải đúng thuộc tính, cấu trúc và khả năng mà mô-đun hỗ trợ. |
-| “API chung nghĩa là ngữ nghĩa và hiệu năng giống nhau.” | Mapping, giao dịch, truy vấn và chi phí thực thi vẫn khác theo kho dữ liệu. |
-| “`Page` chỉ là một `List` có số trang.” | `Page` còn cung cấp thông tin tổng; việc có thông tin đó có thể phát sinh chi phí. |
-| “Dùng projection luôn bảo đảm truy vấn ít cột hơn.” | Khả năng tối ưu phụ thuộc loại projection và mô-đun thực thi. |
-| “Gắn annotation auditing là mọi thứ tự chạy.” | Cần cấu hình và tích hợp auditing phù hợp; chủ thể thực hiện phải có nguồn cung cấp nếu dùng. |
-| “Commons biến repository đồng bộ thành reactive.” | Reactive repository có contract và yêu cầu tích hợp riêng; không tự xuất hiện từ một interface đồng bộ. |
+| "Commons is a shared database." | Commons provides an abstraction and infrastructure library. Data resides in the store chosen by the application. |
+| "To have `CrudRepository`, you only need to add Commons." | A specific module and proper configuration are needed to get an executable repository. |
+| "`Repository` already has all CRUD methods." | `Repository` is a marker interface; choose a contract that declares the methods you want. |
+| "Any method name can be turned into a query." | Names must match valid properties, structure, and capabilities supported by the module. |
+| "A shared API means identical semantics and performance." | Mapping, transactions, queries, and execution costs still differ by data store. |
+| "`Page` is just a `List` with a page number." | `Page` also supplies total counts; obtaining those totals can incur extra cost. |
+| "Using projections always guarantees querying fewer columns." | Optimization depends on the projection type and executing module. |
+| "Adding auditing annotations makes everything run automatically." | Proper auditing configuration and integration are required; an actor provider is needed if tracking principals. |
+| "Commons turns synchronous repositories into reactive ones." | Reactive repositories have separate contracts and integration requirements; they do not emerge automatically from a synchronous interface. |
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-check scenario
 
-Một nhóm phát triển tạo interface sau và chỉ thêm dependency `spring-data-commons`:
+A development team creates the following interface and only adds the `spring-data-commons` dependency:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -341,26 +341,26 @@ public interface OrderRepository
 }
 ```
 
-Nhóm kỳ vọng Spring sẽ tự biết lưu `Order` vào một cơ sở dữ liệu.
+The team expects Spring to automatically know how to save `Order` to a database.
 
-**Điều gì còn thiếu?**
+**What is missing?**
 
-Contract đã mô tả kiểu miền và các thao tác mong muốn, nhưng chưa chỉ ra cơ chế truy cập dữ liệu thực tế. Nhóm cần chọn mô-đun, cấu hình kho dữ liệu, mapping `Order` và bật hạ tầng repository phù hợp. Đăng ký quét component thông thường không tự thay thế các bước đó.
+The contract describes the domain type and desired operations, but it does not specify an actual data-access mechanism. The team needs to choose a module, configure the data store, map `Order`, and enable the appropriate repository infrastructure. Regular component scanning does not replace those steps.
 
-Tiếp theo, nhóm muốn chuyển từ cơ sở dữ liệu quan hệ sang MongoDB và giữ nguyên mọi hành vi vì “cùng là Spring Data”.
+Next, the team wants to migrate from a relational database to MongoDB and keep all behavior unchanged because "both are Spring Data."
 
-**Phần nào có thể tái sử dụng và phần nào cần xem lại?**
+**What can be reused and what must be reviewed?**
 
-Kiến thức về repository, định danh, phân trang, sắp xếp và nhiều quy ước truy vấn có thể tái sử dụng. Những contract ứng dụng đủ độc lập cũng có thể tiếp tục phù hợp. Tuy vậy, nhóm phải xem lại mapping, kiểu định danh, cấu trúc dữ liệu, điều kiện truy vấn được hỗ trợ, giao dịch và yêu cầu hiệu năng trước khi khẳng định hành vi tương đương.
+Knowledge of repositories, identifiers, pagination, sorting, and many query conventions can be reused. Application contracts that are sufficiently independent may also remain suitable. However, the team must review mapping, identifier types, data structure, supported query conditions, transactions, and performance requirements before claiming equivalent behavior.
 
-Bạn đã nắm được bài học khi trả lời được ba câu hỏi:
+You have mastered this lesson when you can answer three questions:
 
-1. **Commons cung cấp gì?** Các abstraction và hạ tầng dùng chung cho nhiều mô-đun Spring Data.
-2. **Ai biến contract thành thao tác lưu trữ?** Mô-đun cụ thể phối hợp với hạ tầng Commons và công nghệ truy cập dữ liệu bên dưới.
-3. **Vì sao cần học cả Commons lẫn mô-đun đang dùng?** Commons giúp hiểu mô hình chung; mô-đun cụ thể quyết định khả năng, quy tắc mapping và hành vi thực tế.
+1. **What does Commons provide?** Shared abstractions and infrastructure across Spring Data modules.
+2. **Who turns a contract into storage operations?** The store-specific module working with Commons infrastructure and the underlying data-access technology.
+3. **Why learn both Commons and the module in use?** Commons explains the common model; the specific module determines capabilities, mapping rules, and actual runtime behavior.
 
-## 12. Điểm cần ghi nhớ
+## 12. Key takeaways
 
-Spring Data Commons là nền tảng giúp các mô-đun Spring Data chia sẻ mô hình repository cùng các abstraction như CRUD, derived query, phân trang, sắp xếp, projection, QBE và auditing. Nó giảm phần hạ tầng lặp lại và tạo vốn kiến thức có thể áp dụng ở nhiều công nghệ.
+Spring Data Commons is the foundation that lets Spring Data modules share a repository model along with abstractions such as CRUD, derived queries, pagination, sorting, projections, QBE, and auditing. It reduces duplicated infrastructure and builds knowledge applicable across technologies.
 
-Khi sử dụng một API chung, luôn phân biệt **contract đang yêu cầu điều gì** với **mô-đun và kho dữ liệu thực hiện yêu cầu đó như thế nào**. Phân biệt này là cơ sở để mở rộng repository đúng cách, đọc metadata khi cần và áp dụng đúng khả năng của từng loại kho dữ liệu.
+Whenever you use a shared API, always distinguish **what the contract is requesting** from **how the module and data store execute that request**. Making this distinction is the basis for extending repositories properly, inspecting metadata when needed, and applying each data store's capabilities accurately.

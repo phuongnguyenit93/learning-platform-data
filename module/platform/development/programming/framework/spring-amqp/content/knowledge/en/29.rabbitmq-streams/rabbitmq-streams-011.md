@@ -1,35 +1,35 @@
-# Single Active Consumer trong RabbitMQ Super Stream
+# Single Active Consumer in RabbitMQ Super Streams
 
-## 1. Vì sao cần Single Active Consumer khi sử dụng super stream?
+## 1. Why Is Single Active Consumer Needed When Using Super Streams?
 
-Trong **SPRING_AMQP**, các ứng dụng thường gửi message bằng `RabbitTemplate` hoặc `RabbitStreamTemplate` và nhận bằng `@RabbitListener` hay listener container. Với nhu cầu xử lý bất đồng bộ có lưu lịch sử, replay và thông lượng cao, RabbitMQ cung cấp **Streams**: message nằm trong một log bền vững, consumer đọc theo **offset** thay vì làm message biến mất sau khi ack như queue truyền thống.
+In **SPRING_AMQP**, applications commonly send messages with `RabbitTemplate` or `RabbitStreamTemplate` and receive them with `@RabbitListener` or a listener container. For asynchronous workloads requiring history retention, replay, and high throughput, RabbitMQ provides **Streams**: messages stay in a durable log, and consumers read by **offset** rather than removing messages upon ACK like traditional queues.
 
-**Super stream** chia một logical stream thành nhiều **partition stream** để tăng thông lượng và khả năng mở rộng. Điều này đặt ra hai yêu cầu đồng thời:
+A **super stream** splits one logical stream into multiple **partition streams** to increase throughput and scalability. This introduces two simultaneous requirements:
 
-1. Xử lý song song **giữa** các partition.
-2. Tránh nhiều bản sao của cùng một ứng dụng xử lý **cùng partition** đồng thời khi scale ngang hoặc failover.
+1. Parallel processing **across** partitions.
+2. Preventing multiple replicas of the same application from processing the **same partition** concurrently during horizontal scaling or failover.
 
-Tính năng **Single Active Consumer (SAC)** của RabbitMQ Stream protocol đáp ứng yêu cầu thứ hai. Khi các consumer dùng **cùng tên consumer group**, broker chỉ cho phép **một consumer active trên mỗi partition stream**; những consumer còn lại đứng chờ để tiếp quản khi active consumer dừng.
+The **Single Active Consumer (SAC)** feature of the RabbitMQ Stream protocol addresses the second requirement. When consumers share the **same consumer group name**, the broker allows **only one active consumer per partition stream**; the remaining consumers wait on standby to take over if the active consumer stops.
 
-> **Điểm cần nhớ:** Với super stream có ba partition, SAC có thể cho phép **ba consumer active trong một group**, mỗi partition một consumer. Nó **không** giới hạn toàn bộ super stream chỉ còn một consumer active, và cũng **không** bảo đảm thứ tự toàn cục giữa các partition.
+> **Key point:** On a super stream with three partitions, SAC can allow **three active consumers within one group**—one per partition. It **does not** restrict the entire super stream to a single active consumer, nor does it guarantee global ordering across partitions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt stream, super stream, partition, composite consumer và nhóm Single Active Consumer.
-- Giải thích **consumer name**, active/standby, failover, rebalancing, offset tracking và thứ tự message theo partition.
-- Tạo super stream, gửi event định tuyến theo `orderId` rồi triển khai SAC với **RabbitMQ Stream Java Client** và **Spring AMQP `StreamListenerContainer`**.
-- Nhận diện giới hạn về concurrency, checkpoint, redelivery, xử lý lỗi và các khác biệt với `@RabbitListener` cho queue classic/quorum.
-- Thiết kế quan sát và kiểm thử thực tế khi tăng/giảm instance hoặc mất kết nối.
+- Distinguish streams, super streams, partitions, composite consumers, and Single Active Consumer groups.
+- Explain **consumer names**, active/standby roles, failover, rebalancing, offset tracking, and per-partition message ordering.
+- Create a super stream, publish events routed by `orderId`, and implement SAC using both the **RabbitMQ Stream Java Client** and **Spring AMQP `StreamListenerContainer`**.
+- Identify limits around concurrency, checkpointing, redeliveries, error handling, and differences from classic/quorum `@RabbitListener` queues.
+- Design observability and practical tests for scaling instances up/down or dropping connections.
 
-Ví dụ xuyên suốt: ứng dụng `orders-projection` nhận event đơn hàng từ super stream `orders.super` có 3 partition. Các bản sao ứng dụng chạy đồng thời nhưng chỉ một consumer mỗi partition thuộc nhóm `orders-projection-v1` được phép active.
+Running example throughout: an `orders-projection` application consumes order events from a 3-partition super stream `orders.super`. Multiple application replicas run concurrently, yet only one consumer per partition in the `orders-projection-v1` group is allowed to be active.
 
-## 2. Super stream và partition hoạt động như thế nào?
+## 2. How Do Super Streams and Partitions Work?
 
-Một **RabbitMQ stream** là append-only log: message được đọc nhiều lần khi còn nằm trong retention, và việc consumer xử lý không xóa trực tiếp message khỏi log. Một **super stream** là logical entity gồm nhiều stream thành phần, được tổ chức qua exchange, các partition stream và binding.
+A **RabbitMQ stream** is an append-only log: messages can be read repeatedly while within retention, and consumer processing does not directly delete messages from the log. A **super stream** is a logical entity spanning multiple constituent streams, wired via an exchange, partition streams, and bindings.
 
-Ví dụ tạo `orders.super` với 3 partition:
+Example creating `orders.super` with 3 partitions:
 
 ```text
 orders.super (logical super stream)
@@ -39,7 +39,7 @@ orders.super (logical super stream)
   +-- orders.super-2   (partition stream)
 ```
 
-Producer chọn **routing key** (ví dụ `orderId`). Với cơ chế hash routing nhất quán theo cấu hình, các message có cùng key thường được đưa tới cùng partition; điều này cho phép duy trì thứ tự **trong partition** cho các event liên quan tới một đơn hàng.
+The producer picks a **routing key** (such as `orderId`). Under configured consistent hash routing, messages sharing the same key route to the same partition, allowing ordering **within that partition** for events belonging to a single order.
 
 ```mermaid
 flowchart LR
@@ -52,24 +52,24 @@ flowchart LR
     S2 --> C2["SAC active: partition 2"]
 ```
 
-Hãy phân biệt hai khía cạnh:
+Distinguish these properties clearly:
 
-| Thuộc tính | Phạm vi |
+| Property | Scope |
 | --- | --- |
-| **Thứ tự ghi/đọc offset** | Trong **một** partition stream. |
-| **Thứ tự theo `orderId`** | Được giữ theo partition nếu producer luôn sử dụng cùng routing key/chiến lược và logic consumer không tự xử lý lệch thứ tự. |
-| **Thứ tự toàn bộ super stream** | **Không có** một tổng thứ tự toàn cục giữa các partition. |
-| **Offset** | Là giá trị **riêng của từng partition**, không phải một counter chung cho cả super stream. |
-| **Retention** | Do chính sách stream quản lý; lưu trữ không chờ consumer ack để xóa message. |
-| **SAC** | Chỉ định một active consumer **trên mỗi partition cho mỗi consumer name/group**. |
+| **Write/read offset order** | Within **one** partition stream. |
+| **Ordering by `orderId`** | Preserved per partition if producers always apply the same routing key/strategy and consumer logic does not reorder internally. |
+| **Order across the entire super stream** | **No** total global order exists across partitions. |
+| **Offset** | A value **specific to each partition**, not a shared counter across the super stream. |
+| **Retention** | Governed by stream policies; storage does not wait for consumer ACKs to remove messages. |
+| **SAC** | Designates one active consumer **per partition per consumer name/group**. |
 
-Chọn partition key sai, như random UUID của từng event thay vì `orderId`, có thể khiến sự kiện của cùng đơn hàng đi nhiều partition, gây khó bảo đảm thứ tự nghiệp vụ. Thay đổi số partition hoặc thuật toán routing cũng có thể đổi vị trí partition cho những key cũ; cần kế hoạch migration và kiểm soát ordering khi mở rộng topology.
+Picking the wrong partition key—such as a random UUID per event instead of `orderId`—scatters one order's events across multiple partitions, breaking business-order guarantees. Changing partition counts or routing algorithms can also relocate existing keys; plan migrations and ordering guards when scaling topology.
 
-## 3. SAC trên super stream có chính xác ý nghĩa gì?
+## 3. What Exactly Does SAC on a Super Stream Mean?
 
-### 3.1. Consumer group được nhận diện bằng `name`
+### 3.1. Consumer Groups Are Identified by `name`
 
-Trong RabbitMQ **Stream Java Client**, hai lời gọi quan trọng:
+In the RabbitMQ **Stream Java Client**, two calls are essential:
 
 ```java
 environment.consumerBuilder()
@@ -80,44 +80,44 @@ environment.consumerBuilder()
         .build();
 ```
 
-- `superStream("orders.super")`: yêu cầu thư viện tiêu thụ các partition thuộc logical stream.
-- `name("orders-projection-v1")`: tên **nhóm ứng dụng**; **bắt buộc** cho SAC, đồng thời là khóa định danh offset tracking.
-- `singleActiveConsumer()`: đăng ký SAC cho các consumer của từng partition.
+- `superStream("orders.super")`: instructs the library to consume all partitions of the logical stream.
+- `name("orders-projection-v1")`: the **application group** name; **required** for SAC and also serves as the offset-tracking key.
+- `singleActiveConsumer()`: enables SAC across each partition's consumers.
 
-**Tất cả bản sao cùng xử lý một projection phải dùng cùng `name`**. Nếu instance A tên `orders-projection-v1` còn instance B tên `orders-projection-v2`, RabbitMQ xem chúng là **hai nhóm khác nhau**, mỗi nhóm có một active trên từng partition và **cùng đọc các event**. Điều đó có thể đúng khi một ứng dụng analytics khác cần fan-out độc lập, nhưng là lỗi nếu mục tiêu chỉ là HA/scale cho cùng nghiệp vụ.
+**Every replica processing the same projection must use the exact same `name`.** If instance A uses `orders-projection-v1` and instance B uses `orders-projection-v2`, RabbitMQ treats them as **two separate groups**, giving each group its own active consumer per partition and **delivering events to both**. That works when a separate analytics app wants independent fan-out, but is a bug if your goal is HA/scaling for one business workload.
 
-### 3.2. Composite consumer và active consumer trên từng partition
+### 3.2. Composite Consumers and Per-Partition Active Consumers
 
-Một super stream consumer là **composite consumer**: client tự tìm danh sách partition và tạo các consumer nội bộ cho từng partition.
+A super stream consumer is a **composite consumer**: the client discovers the partition list and creates internal consumers for each partition.
 
-Giả sử 3 JVM (A, B, C), mỗi JVM tạo một composite consumer với cùng `name`:
+Suppose 3 JVMs (A, B, C) each create one composite consumer with the same `name`:
 
 ```text
-                           Nhóm "orders-projection-v1"
+                           Group "orders-projection-v1"
 Partition              JVM A          JVM B          JVM C
 orders.super-0       ACTIVE         standby        standby
 orders.super-1       standby        ACTIVE         standby
 orders.super-2       standby        standby        ACTIVE
 ```
 
-Đây chỉ là **một ví dụ phân công có thể xảy ra**. Broker có thể chọn khác, và một JVM cũng có thể active trên nhiều partition. Mỗi JVM tạo ba consumer nội bộ (tổng cộng 9); nhưng trong nhóm này **chỉ có tối đa 3 consumer active**, một trên mỗi partition.
+This is only **one possible assignment**. The broker may distribute them differently, and a single JVM may hold active status on multiple partitions. Each JVM opens three internal consumers (9 total), yet in this group **at most 3 consumers are active**—one per partition.
 
-| Số partition | Số JVM trong cùng group | Số consumer nội bộ có thể được tạo | Số active tối đa trong group |
+| Partitions | JVMs in the same group | Internal consumers potentially created | Max active consumers in group |
 | --- | --- | --- | --- |
 | 3 | 1 | 3 | 3 |
 | 3 | 2 | 6 | 3 |
 | 3 | 3 | 9 | 3 |
 | 3 | 5 | 15 | 3 |
 
-Các con số giả định mỗi JVM tạo **một** composite consumer; nếu framework tạo nhiều consumer composite trên mỗi JVM thì số nội bộ thay đổi, nhưng nguyên tắc **một active mỗi partition mỗi group** vẫn giữ nguyên.
+These numbers assume each JVM creates **one** composite consumer; if a framework creates multiple composite consumers per JVM, internal consumer counts change, while the rule of **one active per partition per group** stays invariant.
 
-### 3.3. Điều gì xảy ra khi active consumer mất kết nối?
+### 3.3. What Happens When an Active Consumer Disconnects?
 
-1. Instance A đang active trên `orders.super-0`.
-2. A dừng, bị lỗi hoặc connection bị mất và broker phát hiện consumer không còn hoạt động.
-3. Broker chọn một consumer standby **cùng tên** đang đăng ký ở partition 0, chẳng hạn instance B.
-4. B trở thành active, đọc lại từ **offset được lưu/điểm resume phù hợp**.
-5. Những partition khác vẫn có active consumer riêng; chúng có thể tiếp tục xử lý.
+1. Instance A is active on `orders.super-0`.
+2. A stops, crashes, or drops its connection and the broker detects the consumer is gone.
+3. The broker selects a standby consumer **with the same name** registered on partition 0—say instance B.
+4. B becomes active and resumes from the **stored offset / appropriate resume point**.
+5. Other partitions keep their own active consumers and continue processing undisturbed.
 
 ```mermaid
 sequenceDiagram
@@ -125,52 +125,52 @@ sequenceDiagram
     participant B as JVM B / standby p0
     participant R as RabbitMQ partition 0
     R->>A: Deliver offsets 100, 101, 102
-    A->>R: Store tracked offset (ví dụ 100)
-    A--xR: JVM A dừng hoặc mất kết nối
-    R->>B: Promote B thành active
-    B->>R: Tiếp tục từ điểm tracking hợp lệ
-    R->>B: Có thể giao lại 101, 102...
-    Note over B,R: Idempotency giúp xử lý redelivery an toàn
+    A->>R: Store tracked offset (e.g., 100)
+    A--xR: JVM A stops or loses connection
+    R->>B: Promote B to active
+    B->>R: Resume from valid tracked point
+    R->>B: May redeliver 101, 102...
+    Note over B,R: Idempotency handles redeliveries safely
 ```
 
-**SAC cung cấp active/standby và continuity, không biến processing thành exactly-once.** Nếu checkpoint đi sau tiến độ xử lý, B có thể thấy một số event A đã xử lý; nếu ứng dụng tự checkpoint **trước khi DB transaction hoàn tất**, có rủi ro bỏ qua hiệu ứng chưa được thực hiện.
+**SAC provides active/standby failover and continuity—it does not turn processing into exactly-once.** If the checkpoint lags behind actual processing, B may re-read events A already processed; if the app checkpoints **before the DB transaction commits**, unapplied effects risk being skipped.
 
-## 4. SAC không phải cơ chế single active của queue thông thường
+## 4. SAC Is Not Standard Queue Single Active Consumer
 
-RabbitMQ có tính năng **Single Active Consumer** cho classic/quorum queue trong AMQP 0-9-1, thường cấu hình với queue argument `x-single-active-consumer=true`. Tuy cùng tên, **API và mô hình tiêu thụ của streams khác**.
+RabbitMQ offers **Single Active Consumer** on classic/quorum queues over AMQP 0-9-1, configured via the `x-single-active-consumer=true` queue argument. Despite sharing a name, **the Stream API and consumption model are different**.
 
-| Câu hỏi | Classic/quorum queue SAC | Stream protocol SAC / super stream |
+| Question | Classic/quorum queue SAC | Stream protocol SAC / super stream |
 | --- | --- | --- |
-| Tạo SAC | Queue argument `x-single-active-consumer=true` ở lúc declare. | `ConsumerBuilder.singleActiveConsumer()` cùng `name`, hoặc API Spring stream container. |
-| Phạm vi | Một active consumer của **queue**. | Một active consumer của **mỗi partition** trong **group** có cùng name. |
-| Vị trí đọc | Message delivery, ack/nack, requeue. | **Offset** trên append-only log; có thể replay. |
-| Message sau xử lý | Thường được xóa khỏi queue sau ack. | Vẫn nằm trong stream đến khi retention xóa. |
-| Khi consumer fail | Unacked delivery có thể được requeue/redeliver. | Consumer khác tiếp quản từ offset/tracking. |
-| Kết hợp `@RabbitListener` | `SimpleMessageListenerContainer`/`DirectMessageListenerContainer`. | `StreamListenerContainer` hoặc `StreamRabbitListenerContainerFactory`. |
+| Enabling SAC | `x-single-active-consumer=true` argument at declaration | `ConsumerBuilder.singleActiveConsumer()` with `name`, or Spring stream container API |
+| Scope | One active consumer for the **queue** | One active consumer **per partition** in the **group** sharing a name |
+| Read position | Message deliveries, ACK/NACK, requeue | **Offsets** on an append-only log; replayable |
+| Message after handling | Normally removed from queue after ACK | Remains in stream until retention deletes it |
+| When consumer fails | UnACKed deliveries can be requeued/redelivered | Another consumer takes over from offset/tracking |
+| `@RabbitListener` integration | `SimpleMessageListenerContainer`/`DirectMessageListenerContainer` | `StreamListenerContainer` or `StreamRabbitListenerContainerFactory` |
 
-**Không** thêm `x-single-active-consumer=true` vào từng stream partition rồi mặc định coi đó là cấu hình đúng cho **stream protocol group SAC**. Trong bài này dùng chính API SAC của **RabbitMQ Stream Java Client**.
+**Do not** attach `x-single-active-consumer=true` to individual stream partitions assuming that configures **stream-protocol group SAC**. In this lesson, use the SAC API of the **RabbitMQ Stream Java Client**.
 
-## 5. Chuẩn bị môi trường
+## 5. Preparing the Environment
 
-### 5.1. Yêu cầu phiên bản và plugin
+### 5.1. Version and Plugin Requirements
 
-- RabbitMQ **3.11 trở lên** cho super stream và Single Active Consumer của Stream Java Client.
-- RabbitMQ Stream plugin và endpoint stream protocol (mặc định port **5552**) khả dụng; AMQP 0-9-1 thường trên port **5672**.
-- Java 17+ là mức thực hành hợp lý; cần version `spring-rabbit-stream` tương thích với `spring-amqp`/`spring-rabbit` và Stream Java Client.
-- Một broker hoặc cluster dành cho thử nghiệm, không dùng dữ liệu production để xóa/tạo lại super stream.
+- RabbitMQ **3.11 or newer** for super streams and Stream Java Client Single Active Consumer.
+- RabbitMQ Stream plugin enabled and stream protocol endpoint (default port **5552**) reachable; AMQP 0-9-1 typically uses port **5672**.
+- Java 17+ is a sound baseline; match `spring-rabbit-stream` to your `spring-amqp`/`spring-rabbit` and Stream Java Client versions.
+- A dedicated test broker or cluster—never delete/re-create production super streams during exercises.
 
-Ví dụ trên máy có RabbitMQ CLI và quyền quản trị:
+Example with RabbitMQ CLI and admin permissions:
 
 ```bash
 rabbitmq-plugins enable rabbitmq_stream rabbitmq_stream_management
 rabbitmq-streams add_super_stream orders.super --partitions 3
 ```
 
-Lệnh thứ hai tạo logical super stream và các partition stream/binding cần thiết. Trên hệ thống đã có topology, **không tạo lại mỗi lần ứng dụng start**. Có thể dùng `Environment.streamCreator()` của Stream Java Client hoặc Spring `SuperStream` bean kèm `RabbitAdmin` để provision thay cho lệnh CLI; hãy chọn **một** cơ chế chủ sở hữu topology.
+The second command creates the logical super stream along with its partition streams and bindings. Where topology already exists, **do not recreate it on every application startup**. You can alternatively provision via the Stream Java Client's `Environment.streamCreator()` or Spring's `SuperStream` bean with `RabbitAdmin`—pick **one** topology owner.
 
-### 5.2. Maven dependency
+### 5.2. Maven Dependencies
 
-Với ứng dụng Spring Boot quản lý version thư viện, thêm:
+In a Spring Boot app managing dependency versions:
 
 ```xml
 <dependency>
@@ -183,11 +183,11 @@ Với ứng dụng Spring Boot quản lý version thư viện, thêm:
 </dependency>
 ```
 
-Nếu chạy **Java Client trực tiếp** mà không dùng Spring stream integration, cần thư viện `com.rabbitmq:stream-client` tương ứng. Không đưa nhiều version lệch nhau của `spring-rabbit`, `spring-rabbit-stream` và RabbitMQ Stream Java Client vào classpath.
+If running the **pure Java Client** without Spring's stream integration, depend directly on `com.rabbitmq:stream-client`. Never mix mismatched versions of `spring-rabbit`, `spring-rabbit-stream`, and the RabbitMQ Stream Java Client on the classpath.
 
-### 5.3. Khởi tạo `Environment`
+### 5.3. Initializing `Environment`
 
-`Environment` thuộc **RabbitMQ Stream Java Client**; khác với `org.springframework.core.env.Environment`. Nó quản lý kết nối stream protocol, producer/consumer và một số tài nguyên client.
+`Environment` belongs to the **RabbitMQ Stream Java Client** (distinct from `org.springframework.core.env.Environment`). It manages stream protocol connections, producers/consumers, and client resources.
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -203,21 +203,21 @@ public class StreamConnectionConfig {
                 .port(5552)
                 .username("guest")
                 .password("guest")
-                // Để concurrency nhiều consumer trên stream container
-                // đạt mức mong muốn theo lưu ý của Spring AMQP.
+                // Allows stream container concurrency to scale as intended
+                // per Spring AMQP documentation.
                 .maxConsumersByConnection(1)
                 .build();
     }
 }
 ```
 
-Ví dụ trên chỉ dành cho môi trường local: tài khoản `guest` có hạn chế truy cập từ xa theo cấu hình mặc định của RabbitMQ. Khi triển khai thật, sử dụng user riêng, TLS, vhost và các endpoint được phép. `maxConsumersByConnection(1)` tăng số kết nối khi có nhiều consumer; phải cân bằng với giới hạn connection, tài nguyên và thông lượng.
+The snippet above is strictly for local testing: RabbitMQ blocks remote logins for `guest` by default. In production, use dedicated credentials, TLS, vhosts, and permitted endpoints. `maxConsumersByConnection(1)` increases connection counts when running multiple consumers; balance it against connection limits, resources, and throughput.
 
-## 6. Ví dụ 1: RabbitMQ Stream Java Client thuần
+## 6. Example 1: Pure RabbitMQ Stream Java Client
 
-Đây là cách quan sát API đầy đủ và cơ chế SAC trên super stream.
+This lets you see the full API and SAC mechanics on a super stream directly.
 
-### 6.1. Producer chọn partition theo `orderId`
+### 6.1. Producer Selecting Partition by `orderId`
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -225,7 +225,7 @@ import com.rabbitmq.stream.Message;
 import com.rabbitmq.stream.Producer;
 import java.nio.charset.StandardCharsets;
 
-// Environment đã được ứng dụng khởi tạo.
+// Environment has already been initialized by the application.
 Producer producer = environment.producerBuilder()
         .superStream("orders.super")
         .routing(message -> message.getApplicationProperties()
@@ -245,27 +245,27 @@ Message message = producer.messageBuilder()
 
 producer.send(message, confirmation -> {
     if (confirmation.isConfirmed()) {
-        System.out.println("Broker đã xác nhận publish " + payload);
+        System.out.println("Broker confirmed publish: " + payload);
     } else {
-        System.err.println("Publish chưa được xác nhận: " + payload);
+        System.err.println("Publish not confirmed: " + payload);
     }
 });
 
-// Trong ứng dụng thực tế, đóng producer khi không còn dùng.
+// In real applications, close the producer when no longer needed.
 ```
 
-Điểm đáng chú ý:
+Key observations:
 
-- Producer `superStream("orders.super")` dùng cơ chế route partition của Stream Java Client.
-- Cùng `orderId` phải được dùng ổn định làm routing key để các event của cùng aggregate vào cùng partition theo topology hiện tại.
-- `Producer#send` trả kết quả publish thông qua callback **asynchronous confirmation**. Đừng đóng producer ngay sau `send` mà chưa đợi/điều phối kết quả publish.
-- Khi producer mất confirm, outcome có thể không rõ; cân nhắc outbox, publisher deduplication phù hợp và consumer idempotency.
+- `superStream("orders.super")` uses the Stream Java Client's partition routing.
+- Pass the same `orderId` consistently as the routing key so events for one aggregate land in the same partition under the current topology.
+- `Producer#send` reports publish status via an **asynchronous confirmation** callback. Do not close the producer right after `send` without waiting for or coordinating confirmations.
+- When confirmations drop, outcomes can be unknown; combine an outbox, appropriate publisher deduplication, and consumer idempotency.
 
-Với Stream Java Client, **producer deduplication** sử dụng **producer name + publishing ID** và có các điều kiện nghiêm ngặt về thứ tự publishing ID. Đây là cơ chế khác với **consumer SAC**; SAC không thay thế việc chống duplicate ở producer.
+In the Stream Java Client, **producer deduplication** uses **producer name + publishing ID** with strict ordering requirements on publishing IDs. This is separate from **consumer SAC**; SAC does not replace producer-side deduplication.
 
-### 6.2. Consumer đăng ký SAC
+### 6.2. Consumer Registering for SAC
 
-Chạy đoạn sau trong **nhiều process/JVM** với cùng giá trị `consumer name`:
+Run the following across **multiple processes/JVMs** sharing the exact same `consumer name`:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -282,31 +282,31 @@ Consumer consumer = environment.consumerBuilder()
             String payload = new String(
                     message.getBodyAsBinary(), StandardCharsets.UTF_8);
 
-            // Bản demo xử lý đồng bộ; production gọi service idempotent.
+            // Demo processes synchronously; production calls an idempotent service.
             System.out.printf(
                     "partition=%s offset=%d payload=%s%n",
                     context.stream(), context.offset(), payload);
         })
         .build();
 
-// Consumer tồn tại suốt vòng đời ứng dụng.
-// Khi shutdown: consumer.close(); environment.close() (nếu do app sở hữu).
+// Consumer lives for the application's lifetime.
+// On shutdown: consumer.close(); environment.close() (if app-owned).
 ```
 
-Trong cấu hình trên:
+In this configuration:
 
-- `name("orders-projection-v1")` phải giống nhau ở các JVM cùng nhóm.
-- `singleActiveConsumer()` làm broker chỉ có một active trên **mỗi partition** trong group.
-- `offset(OffsetSpecification.first())` chỉ định điểm bắt đầu nếu **chưa có tracked offset**. Khi name đã có offset được lưu trên broker, client ưu tiên offset đã lưu để resume.
-- **Automatic offset tracking** được bật mặc định với consumer có name. Mọi thao tác ở handler cần được xử lý đúng trước khi coi offset đã an toàn.
+- `name("orders-projection-v1")` must match across every JVM in the group.
+- `singleActiveConsumer()` ensures the broker keeps only one active consumer **per partition** in the group.
+- `offset(OffsetSpecification.first())` sets the start position when **no tracked offset exists yet**. Once the name has a stored offset on the broker, the client prioritizes resuming from that stored offset.
+- **Automatic offset tracking** is enabled by default for named consumers. Ensure handler work completes properly before letting offsets advance.
 
-Đoạn mã chỉ in thông tin; nó **không** tự bảo đảm giao dịch nghiệp vụ hay việc xử lý mỗi event đúng một lần. Vì stream là log không xóa message sau khi đọc, muốn xử lý lại có thể khởi tạo consumer mới với chính sách offset phù hợp (và chú ý tên group khác/điểm resume).
+This snippet only prints output; it does **not** automatically guarantee business transactions or once-only event execution. Because streams retain logs after reading, replaying later is possible with a fresh consumer and appropriate offset policy (paying attention to distinct group names and resume points).
 
-## 7. Ví dụ 2: Spring AMQP `StreamListenerContainer`
+## 7. Example 2: Spring AMQP `StreamListenerContainer`
 
-Spring AMQP hỗ trợ RabbitMQ Stream plugin thông qua `spring-rabbit-stream`. Với super stream, sử dụng **`StreamListenerContainer.superStream(...)`** để bật SAC. Đây là API thuận tiện khi ứng dụng đang dùng Spring Boot, dependency injection, `RabbitTemplate`/`RabbitStreamTemplate` và các service nghiệp vụ.
+Spring AMQP supports the RabbitMQ Stream plugin via `spring-rabbit-stream`. For super streams, call **`StreamListenerContainer.superStream(...)`** to enable SAC. This fits cleanly when using Spring Boot, dependency injection, `RabbitTemplate`/`RabbitStreamTemplate`, and business services.
 
-### 7.1. Bean container lắng nghe super stream
+### 7.1. Container Bean Listening to a Super Stream
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -335,11 +335,11 @@ public class OrderStreamListenerConfig {
             String payload = new String(
                     message.getBody(), StandardCharsets.UTF_8);
 
-            // Lời gọi đồng bộ tới service đã được inject qua Spring proxy.
+            // Synchronous call to a Spring-injected transactional service.
             service.applyIdempotently(payload);
         });
 
-        // Điểm bắt đầu khi group chưa có stored offset.
+        // Initial position when the group has no stored offset yet.
         container.setConsumerCustomizer((id, builder) ->
                 builder.offset(OffsetSpecification.first()));
         return container;
@@ -347,22 +347,22 @@ public class OrderStreamListenerConfig {
 }
 ```
 
-`OrderProjectionService` là service nghiệp vụ bạn tự triển khai (ví dụ ở mục 9); ví dụ giả định bean đã có trong Spring context. Listener container là một `SmartLifecycle`, được Spring start/stop cùng application context khi bean đã cấu hình hợp lệ.
+`OrderProjectionService` is your business service (shown in section 9); this assumes the bean is present in the Spring context. The listener container implements `SmartLifecycle`, so Spring starts and stops it alongside the application context when configured properly.
 
-### 7.2. Ý nghĩa tham số `concurrency`
+### 7.2. Meaning of the `concurrency` Parameter
 
-`container.superStream("orders.super", "orders-projection-v1", 3)` cho phép framework tạo các consumer composite để xử lý super stream, với concurrency cấu hình là 3. **Concurrency trong một container không phải số active consumer toàn cục**:
+`container.superStream("orders.super", "orders-projection-v1", 3)` lets the framework create composite consumers for the super stream with concurrency set to 3. **Container concurrency is not a global count of active consumers**:
 
-- Broker quyết định active/standby **theo partition** giữa tất cả consumer có cùng name.
-- Số partition đặt giới hạn tối đa **active consumer có ích** trong một group.
-- Theo tài liệu Spring AMQP, khi `concurrency > 1`, mức song song thực tế còn phụ thuộc `Environment.maxConsumersByConnection`. Để đạt concurrency đầy đủ, tài liệu hướng dẫn đặt `maxConsumersByConnection(1)`.
-- Một process có thể active nhiều partition hoặc không active partition nào, tùy cách broker phân công.
+- The broker assigns active/standby roles **per partition** across all consumers sharing the same name.
+- The partition count caps the maximum **useful active consumers** in a group.
+- Per Spring AMQP documentation, when `concurrency > 1`, effective parallelism also depends on `Environment.maxConsumersByConnection`. To achieve full concurrency, the docs advise setting `maxConsumersByConnection(1)`.
+- One process may own multiple active partitions or zero active partitions depending on broker assignment.
 
-**Không** lấy `@RabbitListener(concurrency = "3")` của classic queue rồi suy ra Spring stream container dùng đúng giá trị đó. Spring stream listener chỉ hỗ trợ một tập thuộc tính annotation; hãy cấu hình super stream và concurrency **trên stream container**.
+**Never** look at classic-queue `@RabbitListener(concurrency = "3")` and assume Spring stream containers interpret that annotation attribute identically. Spring stream listeners only support a limited set of annotation attributes; configure super streams and concurrency **on the stream container**.
 
-### 7.3. Khai báo topology bằng Spring hoặc CLI
+### 7.3. Declaring Topology via Spring or CLI
 
-Ngoài lệnh CLI ở mục 5, Spring AMQP có abstraction `SuperStream`:
+In addition to the CLI command in section 5, Spring AMQP offers a `SuperStream` abstraction:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -374,17 +374,17 @@ SuperStream ordersSuperStream() {
 }
 ```
 
-`RabbitAdmin` có thể nhận `SuperStream` bean để khai báo logical exchange và partition streams. Tuy nhiên, `RabbitAdmin` dùng **kết nối AMQP 0-9-1**, còn `StreamListenerContainer` dùng **stream protocol**. Nếu ứng dụng chỉ có stream components và không có AMQP connection nào mở, không được mặc định rằng `RabbitAdmin` sẽ tự chạy: hãy dùng provisioning độc lập/CLI hoặc cấu hình cơ chế khai báo rõ ràng. **Chỉ chọn một cách provision** trong bài thực hành.
+`RabbitAdmin` can pick up a `SuperStream` bean to declare the logical exchange and partition streams. However, `RabbitAdmin` uses an **AMQP 0-9-1 connection**, whereas `StreamListenerContainer` uses the **stream protocol**. If your application contains only stream components and opens no AMQP connection, do not assume `RabbitAdmin` will run automatically: use standalone/CLI provisioning or configure declarations explicitly. **Pick only one provisioning method** in the lab.
 
-`SuperStream` thuộc package `org.springframework.rabbit.stream.config` của Spring AMQP. API khai báo và cơ chế quản trị topology phụ thuộc phiên bản `spring-rabbit-stream`/`spring-rabbit`; kiểm tra tài liệu khớp BOM của dự án.
+`SuperStream` lives in Spring AMQP's `org.springframework.rabbit.stream.config` package. Exact declaration APIs and topology management depend on your `spring-rabbit-stream`/`spring-rabbit` version; check the docs matching your project's BOM.
 
-## 8. Offset tracking là phần thiết yếu của failover
+## 8. Offset Tracking Is Essential to Failover
 
-Khác với classic queue, consumer Stream protocol **không ack để xóa message**. Consumer ghi nhận tiến độ bằng **offset tracking**, do broker lưu hoặc do ứng dụng lưu ở kho ngoài.
+Unlike classic queues, Stream protocol consumers **do not ACK to delete messages**. Consumers record progress via **offset tracking**, stored either on the broker or in an external store owned by the application.
 
-### 8.1. Automatic offset tracking
+### 8.1. Automatic Offset Tracking
 
-Khi consumer có `name`, Java Client dùng **automatic tracking** mặc định:
+When a consumer has a `name`, the Java Client enables **automatic tracking** by default:
 
 ```java
 Consumer consumer = environment.consumerBuilder()
@@ -396,28 +396,28 @@ Consumer consumer = environment.consumerBuilder()
             .flushInterval(java.time.Duration.ofSeconds(10))
         .builder()
         .messageHandler((context, message) -> {
-            processSynchronously(message); // phải hoàn tất trước return
+            processSynchronously(message); // must finish before returning
         })
         .build();
 ```
 
-Đây là cấu hình **minh họa**. Với super stream, Java Client điều chỉnh ngưỡng `messageCountBeforeStorage` theo số partition. Giá trị 30.000 trên super stream 3 partition tương ứng khoảng 10.000 message/partition trước khi đạt ngưỡng. Flush interval bảo đảm tiến độ được lưu theo chu kỳ; giá trị nên chọn bằng đo lường và yêu cầu replay, không dùng cứng cho mọi tải.
+This configuration is **illustrative**. On a super stream, the Java Client scales `messageCountBeforeStorage` across partitions: `30,000` on a 3-partition super stream corresponds to roughly 10,000 messages per partition before triggering a store. The flush interval guarantees periodic saves; tune values from measurements and replay requirements rather than hardcoding across all workloads.
 
-Trong luồng SAC, khi một consumer trở thành active, client tra cứu offset đã lưu để tiếp tục; khi mất vai trò active, client có cơ chế lưu tiến độ phù hợp. Tuy nhiên, offset có thể **đi sau** message cuối cùng đã xử lý, nên sau failover có thể đọc lại một đoạn.
+In a SAC flow, when a consumer becomes active, the client fetches the stored offset to resume; when losing active status, it attempts to flush its latest progress. Even so, the stored offset can **lag behind** the last processed message, meaning failover can redeliver a trailing slice.
 
 ```text
 Partition p0:
-offset:       100  101  102  103  104
-DB đã commit:  ✓    ✓    ✓
-stored offset:         100
-Mất kết nối --> new active có thể gặp lại 101, 102
+offset:        100  101  102  103  104
+DB committed:   ✓    ✓    ✓
+stored offset:          100
+Disconnect --> new active consumer may re-read 101, 102
 ```
 
-**Cần thiết kế idempotent**, ví dụ unique `eventId` và transaction DB bao cả dấu vết đã xử lý lẫn cập nhật projection.
+**Design for idempotency**, such as a unique `eventId` and a DB transaction committing both the processed marker and the projection update.
 
-### 8.2. Manual tracking khi cần kiểm soát tiến độ
+### 8.2. Manual Tracking for Explicit Progress Control
 
-Java Client hỗ trợ `manualTrackingStrategy()` và `MessageHandler.Context.storeOffset()`:
+The Java Client supports `manualTrackingStrategy()` and `MessageHandler.Context.storeOffset()`:
 
 ```java
 Consumer consumer = environment.consumerBuilder()
@@ -427,43 +427,43 @@ Consumer consumer = environment.consumerBuilder()
         .manualTrackingStrategy()
         .builder()
         .messageHandler((context, message) -> {
-            // Chỉ gọi storeOffset sau khi nghiệp vụ/DB commit thành công.
+            // Only call storeOffset after business/DB commit succeeds.
             processSynchronouslyAndCommit(message);
             context.storeOffset();
         })
         .build();
 ```
 
-Mẫu này diễn đạt **nguyên tắc thứ tự thao tác**, chưa phải cấu hình đầy đủ cho production. Khi dùng manual tracking với SAC, ứng dụng phải xử lý **active/inactive state transition**, đặc biệt bằng `consumerUpdateListener`, để quyết định offset resume và lưu tiến độ cuối cùng khi mất vai trò active. Không mặc định thư viện biết “offset cuối đã xử lý thành công” nếu handler đã chuyển việc sang thread khác.
+This pattern expresses **operation ordering**, not a full production setup. When combining manual tracking with SAC, the application must handle **active/inactive state transitions**—especially via `consumerUpdateListener`—to resolve the resume offset and save the final offset when losing active ownership. Never assume the library knows “the last successfully processed offset” if your handler dispatches work to another thread.
 
-Với super stream, sử dụng **`context.storeOffset()`** để client biết partition hiện tại. Không dùng `Consumer.store(long)` một cách chung cho super stream: offset numeric không có nghĩa độc lập với partition. Server-side stored offsets được quản lý theo consumer name và stream/partition.
+With super streams, always call **`context.storeOffset()`** so the client knows which partition you are checkpointing. Never call a super-stream-wide `Consumer.store(long)`: numeric offsets have no partition-independent meaning. Server-side stored offsets are tracked per consumer name and stream/partition.
 
-### 8.3. External offset store
+### 8.3. External Offset Store
 
-Khi yêu cầu khôi phục nhất quán với database, có thể lưu `(group_name, partition_stream, last_processed_offset)` trong DB **cùng transaction với thay đổi nghiệp vụ**. Khi partition được promote active, `consumerUpdateListener` đọc offset tương ứng và trả `OffsetSpecification.offset(lastProcessed + 1)`; nếu chưa có offset, chọn `first()`/`next()` theo chính sách bootstrap.
+When recovery must stay strictly consistent with a database, store `(group_name, partition_stream, last_processed_offset)` in the DB **in the same transaction as the business update**. When a partition promotes to active, `consumerUpdateListener` reads that row and returns `OffsetSpecification.offset(lastProcessed + 1)` (or `first()`/`next()` per bootstrap policy if none exists).
 
-Điểm cần làm rõ:
+Key rules:
 
-- Nếu dùng external store, đặt `noTrackingStrategy()` để tắt server-side automatic tracking nếu muốn **một nguồn sự thật duy nhất**.
-- Consumer vẫn **phải có name** để tham gia nhóm SAC, dù offset nằm ngoài broker.
-- Cơ chế lưu offset theo từng partition phải **atomic** với side effect cần bảo vệ; cập nhật offset trước khi DB commit có thể làm mất công việc.
-- Offset có thể **không liền kề** vì log có entries khác message; không dựa vào `offset % N` để đếm chính xác N message nghiệp vụ.
+- With an external store, set `noTrackingStrategy()` to disable server-side automatic tracking if you want **a single source of truth**.
+- The consumer **still needs a `name`** to participate in the SAC group, even when offsets live outside the broker.
+- Per-partition offset storage must be **atomic** with the protected side effect; updating the offset before DB commit risks losing work.
+- Offsets may **not be contiguous** because logs contain non-message entries; never rely on `offset % N` to count exact business messages.
 
-### 8.4. So sánh ba chiến lược
+### 8.4. Comparing the Three Strategies
 
-| Chiến lược | Lợi ích | Giới hạn/công việc cần làm |
+| Strategy | Benefits | Limitations / work required |
 | --- | --- | --- |
-| **Automatic tracking** | Dễ cấu hình; client hỗ trợ resume và SAC handoff. | Có thể replay một đoạn; phải xử lý đồng bộ/hoàn tất đúng trước checkpoint và có idempotency. |
-| **Manual tracking server-side** | Ứng dụng chủ động khi nào store offset. | Phải quản lý transition active/inactive, ghi offset đúng partition và xử lý lỗi lưu. |
-| **External tracking** | Có thể lưu offset cùng transaction DB. | Cần store riêng cho từng partition, `noTrackingStrategy` và `consumerUpdateListener` để resume. |
+| **Automatic tracking** | Easy to configure; client handles resume and SAC handoff. | May replay a recent window; requires synchronous completion before checkpointing and idempotency. |
+| **Manual server-side tracking** | Application explicitly controls when offsets store. | Must handle active/inactive transitions, per-partition offsets, and store errors. |
+| **External tracking** | Can commit offsets inside the DB transaction. | Requires per-partition storage, `noTrackingStrategy`, and `consumerUpdateListener` to resume. |
 
-## 9. Độ tin cậy nghiệp vụ: SAC khác exactly-once
+## 9. Business Reliability: SAC Is Not Exactly-Once
 
-SAC chỉ giải quyết **mỗi group có một active consumer trên mỗi partition tại một thời điểm**, không tự hoàn tất mọi khía cạnh độ tin cậy.
+SAC only solves **one active consumer per partition per group at a time**—it does not automatically solve every reliability concern.
 
-Giả sử listener nhận event `EVT-0001`, cập nhật PostgreSQL rồi instance dừng trước khi offset mới được lưu. Consumer standby trở thành active và có thể đọc lại `EVT-0001`.
+Suppose a listener processes `EVT-0001`, updates PostgreSQL, and crashes before saving the new offset. The standby consumer becomes active and can receive `EVT-0001` again.
 
-### 9.1. Idempotency bằng transaction DB
+### 9.1. Idempotency via DB Transactions
 
 ```sql
 CREATE TABLE consumed_stream_events (
@@ -501,7 +501,7 @@ public class OrderProjectionService {
         String[] values = payload.split("\\|", -1);
         if (values.length != 2 || values[0].isBlank()
                 || values[1].isBlank()) {
-            throw new IllegalArgumentException("Event không hợp lệ");
+            throw new IllegalArgumentException("Invalid event");
         }
 
         String orderId = values[0];
@@ -514,7 +514,7 @@ public class OrderProjectionService {
             """, "orders-projection-v1", eventId);
 
         if (claimed == 0) {
-            return; // Duplicate đã commit ở lần xử lý trước.
+            return; // Duplicate already committed in a prior run.
         }
 
         int rows = jdbc.update("""
@@ -525,165 +525,165 @@ public class OrderProjectionService {
 
         if (rows != 1) {
             throw new IllegalStateException(
-                    "Chưa có projection cho " + orderId);
+                    "Missing projection row for " + orderId);
         }
     }
 }
 ```
 
-Marker `consumed_stream_events` và `order_projection` nằm **trong một transaction**. Nếu cập nhật order lỗi, marker rollback; nếu replay sau DB commit, insert trùng trả 0 và không cộng bộ đếm lần nữa. Việc này không phụ thuộc vào JVM nào đang active.
+The `consumed_stream_events` marker and `order_projection` update live **inside one transaction**. If updating the order fails, the marker rolls back; on replay after a DB commit, the duplicate insert returns 0 and skips incrementing the counter again. This works regardless of which JVM is currently active.
 
-**Quan trọng:** đừng coi unique key là giải pháp đầy đủ cho thứ tự nghiệp vụ. Nếu cùng `orderId` có các sự kiện `v1, v2` mà producer đã gửi sai thứ tự hoặc ứng dụng chạy nhiều xử lý async nội bộ, cần thêm `aggregateVersion`/state machine và kiểm tra version phù hợp.
+**Important:** never treat a unique key as a complete solution for business ordering. If the same `orderId` has events `v1, v2` emitted out of order by producers or processed asynchronously inside your app, add `aggregateVersion`/state-machine guards as well.
 
-### 9.2. Không dùng `nack/requeue` kiểu queue cho native stream
+### 9.2. Do Not Use Queue-Style `nack/requeue` on Native Streams
 
-Trong listener queue classic/quorum, `basicAck`, `basicNack`, DLX và `AmqpRejectAndDontRequeueException` là các khái niệm quen thuộc. Khi dùng **Stream protocol**:
+In classic/quorum queue listeners, `basicAck`, `basicNack`, DLX, and `AmqpRejectAndDontRequeueException` are standard tools. With the **Stream protocol**:
 
-- Thao tác đọc không xóa message khỏi stream; tiến độ đọc được thể hiện bằng **offset**.
-- Lỗi nghiệp vụ không mặc nhiên đưa message tới DLX chỉ vì handler ném exception.
-- Cần quyết định **retry tại ứng dụng**, dừng/park partition, log/ghi trạng thái lỗi, hoặc **publish sang failure stream/DLQ riêng** bằng producer để điều tra.
-- Khi replay, cần bảo đảm message không tạo side effect lặp và tránh việc một event lỗi làm pipeline kẹt mãi.
+- Reading does not delete messages from the stream; progress is tracked by **offset**.
+- Business errors do not automatically route messages to a DLX just because a handler throws an exception.
+- You must explicitly decide whether to **retry in the application**, halt/park the partition, log/persist failure state, or **publish to a dedicated failure stream/DLQ** via a producer for investigation.
+- During replay, ensure messages neither repeat side effects nor stall the pipeline forever on one poison event.
 
-Spring AMQP có retry interceptor cho `StreamListenerContainer`/native stream messages ở các phiên bản hỗ trợ, nhưng **stateful retry** không được hỗ trợ như một số listener container truyền thống. Kiểm tra cơ chế retry và recoverer tương ứng thay vì sao chép cấu hình classic queue.
+Spring AMQP includes a retry interceptor for `StreamListenerContainer`/native stream messages in supporting versions, though **stateful retry** is not supported as on some traditional listener containers. Review the matching retry and recoverer mechanisms instead of copying classic-queue configs.
 
-### 9.3. Thứ tự xử lý không chỉ do broker quyết định
+### 9.3. Processing Order Does Not Depend on the Broker Alone
 
-Một active consumer có thể nhận message theo offset, nhưng ứng dụng vẫn có thể tạo race condition nếu handler:
+An active consumer may receive messages strictly by offset, yet your application can still introduce race conditions if the handler does this:
 
 ```java
-// Phản ví dụ: dispatch sang thread pool rồi return ngay.
+// Anti-pattern: dispatch to a thread pool and return immediately.
 messageHandler((context, message) -> {
     executor.submit(() -> updateDatabase(message));
-    // Callback kết thúc trước khi DB commit.
+    // Callback returns before the DB commit happens.
 });
 ```
 
-Lúc này message ở offset lớn có thể hoàn tất trước offset nhỏ; tự checkpoint theo “đã dispatch” có thể vượt qua event chưa xử lý. Nếu cần ordering per aggregate:
+Here, a higher offset can finish before a lower offset; checkpointing based on “dispatched” can skip past unfinished events. When per-aggregate ordering is needed:
 
-- Xử lý **tuần tự theo partition** hoặc dùng executor có **per-key sequencing**.
-- Chỉ đánh dấu offset đã xử lý theo **đoạn liên tiếp hoàn tất**, không chạy ahead qua offset lỗi.
-- Tách các partition để xử lý song song, không song song vô hạn các event của **một** partition.
-- Giới hạn in-flight, latency và backpressure để tránh chiếm tài nguyên.
+- Process **sequentially per partition** or use an executor providing **per-key sequencing**.
+- Advance checkpoints only along **contiguous completed offsets**, never skipping over failing offsets.
+- Parallelize across partitions, not unboundedly within a **single** partition.
+- Bound in-flight work, latency, and backpressure to protect resources.
 
-## 10. Scale, failover và các giới hạn cần đo lường
+## 10. Scaling, Failover, and Limits to Measure
 
-### 10.1. Thêm JVM không luôn tăng throughput
+### 10.1. More JVMs Do Not Always Raise Throughput
 
-Với 3 partition, group có tối đa 3 active consumer. Khi tăng từ 3 lên 10 JVM, bạn tăng số consumer standby, **không** tăng song song hữu ích vượt 3 partition. Muốn tăng mức song song cần xem **partition topology** và khả năng phân vùng nghiệp vụ; nhưng việc thay đổi partition count có thể thay đổi mapping của routing key và cần migration.
+With 3 partitions, a group has at most 3 active consumers. Scaling from 3 to 10 JVMs adds standby consumers—it **does not** raise active parallelism past 3 partitions. To scale further, examine **partition topology** and business partitioning, bearing in mind that changing partition counts shifts routing-key mappings and requires migration.
 
-### 10.2. Một instance active nhiều partition
+### 10.2. One Instance Holding Multiple Active Partitions
 
-Broker không cam kết mỗi JVM nhận đúng một partition khi số instance bằng số partition. Phân bổ là kết quả của đăng ký/selection; theo dõi thực tế thay vì dựa trên sơ đồ minh họa. Khi một JVM giữ nhiều active partition, cần bảo đảm worker/thread và tài nguyên đủ xử lý; `maxConsumersByConnection` ảnh hưởng mức concurrency của client.
+The broker does not promise a strict 1-to-1 partition mapping even when instance count equals partition count. Assignment comes from registration/selection; observe real placement instead of relying on diagrams. When one JVM holds several active partitions, ensure sufficient worker threads and resources; `maxConsumersByConnection` influences client concurrency.
 
-### 10.3. Failover có thể tạo replay
+### 10.3. Failover Can Trigger Replay
 
-Thay đổi active consumer không phải transaction phân tán giữa offset và DB. Nếu server-side stored offset cũ hơn tiến độ DB, consumer mới có thể xử lý lại một đoạn; idempotency là thiết kế chuẩn. Nếu offset vượt trước DB do xử lý async/chọn sai checkpoint, event chưa hoàn tất có thể bị bỏ qua trong tiến trình bình thường.
+Active-consumer handoff is not a distributed transaction between offsets and your DB. If the server-side stored offset lags behind DB commits, the newly promoted consumer will replay that trailing slice—making idempotency standard practice. If offsets race ahead of DB commits due to async handling or bad checkpointing, unfinished events can be skipped during normal operation.
 
-### 10.4. Retention và replay
+### 10.4. Retention and Replay
 
-Stream giữ message đến khi retention xóa theo chính sách. Nếu consumer group dừng quá lâu và offset đã lưu nằm trước điểm đầu còn được giữ, phần lịch sử đã hết hạn **không thể khôi phục chỉ bằng SAC**. Cần giám sát consumer lag, thời hạn retention, dung lượng disk và thời gian recovery mong muốn.
+Streams retain messages until retention deletes them by policy. If a consumer group stays offline longer than retention and its stored offset falls behind the earliest retained offset, expired history **cannot be recovered by SAC alone**. Monitor consumer lag, retention windows, disk space, and target recovery times.
 
-### 10.5. Nhiều group độc lập
+### 10.5. Multiple Independent Groups
 
-Group `orders-projection-v1` và `fraud-analysis-v1` cùng đọc `orders.super` sẽ có **mỗi group một active trên từng partition**. Đây là fan-out tiêu thụ lịch sử có chủ đích; đừng đặt tên consumer theo hostname/pod ID nếu mục tiêu là nhiều replica **cùng một** logical group.
+Groups `orders-projection-v1` and `fraud-analysis-v1` reading `orders.super` each get **one active consumer per partition per group**. That is intentional history fan-out; never name consumers after hostnames or pod IDs when multiple replicas should belong to the **same** logical group.
 
-## 11. Bài thực hành end-to-end
+## 11. End-to-End Hands-On Lab
 
-Chuẩn bị `orders.super` 3 partition từ mục 5, producer ở mục 6.1 và consumer Java Client **hoặc** container Spring AMQP ở mục 7. Chỉ dùng một phương án consumer cho mỗi process khi thử, tránh tạo thêm consumer không chủ ý.
+Set up the 3-partition `orders.super` from section 5, the producer from 6.1, and either the Java Client consumer or the Spring AMQP container from section 7. Run only one consumer implementation per process during testing to avoid accidental extra consumers.
 
-### 11.1. Kiểm tra một instance
+### 11.1. Single-Instance Check
 
-1. Chạy một consumer với name `orders-projection-v1`.
-2. Gửi một số event, xen kẽ `ORDER-1001`, `ORDER-2001`, `ORDER-3001`.
-3. Ghi log `context.stream()`, `context.offset()` và `orderId`.
-4. Xác minh cùng `orderId` vào cùng partition, thứ tự trong partition khớp trình tự publish được broker ghi nhận.
+1. Start one consumer with name `orders-projection-v1`.
+2. Send several events interleaving `ORDER-1001`, `ORDER-2001`, and `ORDER-3001`.
+3. Log `context.stream()`, `context.offset()`, and `orderId`.
+4. Verify events sharing an `orderId` land in the same partition and preserve broker publish order within that partition.
 
-### 11.2. Kiểm tra nhiều instance cùng name
+### 11.2. Multi-Instance Check with the Same Name
 
-1. Khởi chạy lần lượt ba JVM A, B, C, mỗi JVM dùng `name("orders-projection-v1")` và `singleActiveConsumer()`.
-2. Quan sát nhóm consumer: mỗi partition chỉ có **một active**, các đăng ký còn lại standby.
-3. Gửi thêm message; tất cả partition vẫn được phục vụ.
-4. Nếu cả A, B, C đều thực sự xử lý cùng mọi message, kiểm tra tên group có khác nhau hoặc `singleActiveConsumer()` chưa bật.
+1. Start three JVMs A, B, and C sequentially, each configured with `name("orders-projection-v1")` and `singleActiveConsumer()`.
+2. Observe the consumer group: each partition has **only one active**, with the rest on standby.
+3. Publish more messages; every partition continues to be served.
+4. If A, B, and C all process the exact same messages, check whether group names differ or `singleActiveConsumer()` was omitted.
 
-### 11.3. Kiểm tra failover và replay
+### 11.3. Failover and Replay Check
 
-1. Ghi nhận một partition do JVM A active.
-2. Cho A dừng đột ngột trong môi trường test.
-3. Đợi broker phát hiện mất consumer và promote standby ở JVM còn sống.
-4. Ghi log offset trước/sau handoff: có thể thấy lại message đã xử lý nhưng chưa lưu offset.
-5. Xác minh `consumed_stream_events` chặn side effect lặp; nếu dùng manual tracking, kiểm tra quy tắc lưu offset và active/inactive callback.
+1. Note a partition currently active on JVM A.
+2. Abruptly stop A in the test environment.
+3. Wait for the broker to detect the lost consumer and promote a standby on a surviving JVM.
+4. Log offsets before and after handoff: you may see redelivered messages processed earlier whose offsets had not been stored yet.
+5. Verify `consumed_stream_events` blocks duplicate side effects; if using manual tracking, inspect offset-saving rules and active/inactive callbacks.
 
-### 11.4. Kiểm tra sự khác nhau giữa hai group
+### 11.4. Comparing Two Groups
 
-Chạy một nhóm khác tên `audit-v1` song song nhóm `orders-projection-v1`. Hai group **đều có quyền đọc** các partition, mỗi nhóm có active riêng. Khi chỉ muốn scale một loại xử lý, các instance của loại đó phải **cùng name**.
+Run a second group named `audit-v1` alongside `orders-projection-v1`. Both groups **independently read** all partitions, each maintaining its own active consumers. When scaling a single workload, all replicas of that workload must share the **same name**.
 
-### 11.5. Kiểm tra concurrency của Spring container
+### 11.5. Checking Spring Container Concurrency
 
-Với container `superStream("orders.super", "orders-projection-v1", 3)`:
+With `superStream("orders.super", "orders-projection-v1", 3)`:
 
-- Đo mức active và throughput khi `maxConsumersByConnection` được cấu hình phù hợp.
-- Thử tăng concurrency vượt số partition; xác nhận không có hơn một active/partition/group.
-- Đo connection count, CPU, lưu lượng và độ trễ xử lý; concurrency cao có thể tăng resource nhưng không tăng throughput nếu giới hạn bởi partition.
+- Measure active consumer distribution and throughput with `maxConsumersByConnection` properly configured.
+- Try raising concurrency above the partition count; confirm there is still at most one active consumer per partition per group.
+- Monitor connection count, CPU, throughput, and latency; higher concurrency consumes extra resources without raising throughput once bottlenecked by partition count.
 
-### 11.6. Kiểm tra lỗi nghiệp vụ và retention
+### 11.6. Business Errors and Retention Check
 
-Cho service cố tình ném exception với một payload, xác minh strategy thực tế: lỗi có được retry, được ghi failure stream hay đang bị handler bỏ qua? Sau đó thử consumer khởi động từ offset cũ (trong cửa sổ retention) và kiểm tra idempotency. Đừng thao tác xóa stream dữ liệu thật trong lúc thử.
+Make the service intentionally throw an exception on a test payload and verify your actual strategy: does it retry, route to a failure stream, or get swallowed by the handler? Then restart a consumer from an earlier offset (within retention) and verify idempotency. Never delete real production data streams during testing.
 
-## 12. Quan sát hệ thống và hướng chẩn đoán
+## 12. Observability and Diagnostics
 
-Những chỉ số/log nên có:
+Recommended metrics and logs:
 
-| Nhóm quan sát | Cần kiểm tra |
+| Observability area | What to inspect |
 | --- | --- |
-| **Topology** | Logical super stream, số partition, leader/replica, retention. |
-| **SAC group** | Consumer name, active/standby trên **mỗi partition**, số lần chuyển active. |
-| **Offset** | Offset đang đọc, offset đã xử lý/đã lưu, chênh lệch lag và tiến độ theo partition. |
-| **Nghiệp vụ** | Latency xử lý, lỗi DB/HTTP, duplicate detection, số lần retry, failure stream depth. |
-| **Producer** | Publish confirms, timeout, retry, routing key/partition distribution. |
-| **Tài nguyên** | Connection count, consumer count, throughput, CPU, disk/retention, network. |
+| **Topology** | Logical super stream, partition count, leader/replicas, retention. |
+| **SAC group** | Consumer name, active/standby status **per partition**, active failover count. |
+| **Offsets** | Current read offset, processed/stored offset, lag gap, and per-partition progress. |
+| **Business logic** | Processing latency, DB/HTTP errors, duplicate detections, retry counts, failure stream depth. |
+| **Producer** | Publish confirms, timeouts, retries, routing key/partition distribution. |
+| **Resources** | Connection count, consumer count, throughput, CPU, disk/retention, network. |
 
-Log nên có `consumerName`, `partitionStream`, `offset`, `eventId` và correlation ID. Tránh đưa `eventId` vào tag metric có cardinality cao; chỉ đưa key có tập giá trị giới hạn như partition và outcome.
+Logs should include `consumerName`, `partitionStream`, `offset`, `eventId`, and correlation ID. Avoid putting `eventId` in high-cardinality metric tags; restrict tags to bounded values such as partition and outcome.
 
-### Lỗi thường gặp
+### Common Issues
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Remediation |
 | --- | --- | --- |
-| Nhiều replica cùng xử lý mọi event trên một partition. | Bỏ `singleActiveConsumer()` hoặc dùng **khác consumer name**. | Dùng cùng name và bật SAC trên mọi replica cùng group. |
-| Chỉ một process nhận tất cả partition. | Broker có thể giao nhiều active partition cho một instance. | Quan sát phân công thật; không mặc định một instance/partition. |
-| Thêm replica nhưng throughput không tăng. | Đã đạt trần active = số partition hoặc nghẽn DB/CPU. | Đo bottleneck; đánh giá partitioning/routing thay vì tăng instance mù quáng. |
-| Spring container concurrency không đạt kỳ vọng. | `Environment.maxConsumersByConnection` đang giới hạn. | Kiểm tra config Environment và số connection thực. |
-| Sau failover thấy event cũ. | Stored offset chưa tới event cuối đã commit. | Idempotency, checkpoint theo kết quả, điều chỉnh tracking. |
-| Bỏ sót event sau async handler. | Lưu offset theo message đã dispatch trước khi việc thật hoàn tất. | Chỉ checkpoint khi đã commit/hoàn tất theo thứ tự. |
-| Event của cùng đơn bị đảo thứ tự. | Routing key thay đổi, producer gửi đồng thời sai thứ tự, hoặc xử lý downstream song song. | Route nhất quán theo `orderId` và serialize processing theo partition/aggregate. |
-| Consumer mới không đọc lịch sử. | Name đã có stored offset hoặc cấu hình `next/last`. | Kiểm tra offset/group, chọn bootstrap policy có chủ đích. |
-| Group dừng lâu rồi mất một đoạn lịch sử. | Offset nằm ngoài cửa sổ retention. | Tăng retention theo SLA, cảnh báo lag và kế hoạch snapshot/rebuild. |
-| Dùng `basicNack`/DLX với native stream handler nhưng không có DLQ. | Nhầm API Stream protocol với AMQP queue consumer. | Thiết kế retry/parking/failure stream ở tầng ứng dụng. |
+| Multiple replicas process every event on one partition | Omitted `singleActiveConsumer()` or used **different consumer names** | Use the exact same name and enable SAC across all replicas in the group |
+| Only one process receives all partitions | Broker may assign multiple active partitions to one instance | Inspect actual assignments; do not assume 1-to-1 instance/partition |
+| Adding replicas does not raise throughput | Already at active cap = partition count, or DB/CPU bottleneck | Profile bottleneck; revisit partitioning/routing instead of blindly adding instances |
+| Spring container concurrency lower than expected | `Environment.maxConsumersByConnection` caps connections/consumers | Check `Environment` config and actual open connections |
+| Old events appear after failover | Stored offset lags behind committed DB writes | Use idempotency, checkpoint after results, and tune tracking |
+| Events skipped after async handler | Offset saved on dispatch before work actually finished | Checkpoint only after ordered completion/commit |
+| Events for one order processed out of order | Routing key changed, concurrent producers reordered, or downstream ran in parallel | Route consistently by `orderId` and serialize per partition/aggregate |
+| New consumer misses history | Name already has stored offset or uses `next`/`last` | Inspect offsets/groups and set an explicit bootstrap policy |
+| Group offline too long loses history | Offset fell outside the retention window | Size retention to SLAs, alert on lag, plan snapshots/rebuilds |
+| Using `basicNack`/DLX with native stream handler has no DLQ | Confusing Stream protocol API with AMQP queue consumers | Build application-level retries, parking, or failure streams |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Super stream có 6 partition và 10 JVM cùng `name`, cùng bật SAC: tối đa bao nhiêu consumer **active trong group**?
-2. Nếu JVM A/B dùng `name("projection-v1")` còn JVM C dùng `name("projection-v2")`, số nhóm xử lý độc lập là bao nhiêu?
-3. SAC trên super stream có đảm bảo event ở partition 0 xử lý trước event ở partition 1 không?
-4. Vì sao cần định tuyến theo `orderId` khi muốn giữ thứ tự sự kiện của một đơn hàng?
-5. Sau DB commit, process chết trước khi lưu offset. Consumer mới có thể nhận lại message không? Cách bảo vệ?
-6. Khi dùng manual offset tracking, vì sao `context.storeOffset()` phù hợp hơn `consumer.store(long)` trên super stream?
-7. Khác nhau giữa `StreamListenerContainer.superStream(..., concurrency)` và `@RabbitListener(concurrency = "...")` của queue thông thường là gì?
-8. Nếu consumer group dừng vượt retention, SAC có thể phục hồi toàn bộ event đã bị xóa không?
-9. Vì sao nâng số JVM từ 3 lên 9 với super stream 3 partition không tự làm throughput tăng ba lần?
+1. A super stream has 6 partitions and 10 JVMs sharing the same `name` with SAC enabled: how many consumers can be **active in the group** at most?
+2. If JVMs A/B use `name("projection-v1")` and JVM C uses `name("projection-v2")`, how many independent processing groups exist?
+3. Does SAC on a super stream guarantee events in partition 0 are processed before events in partition 1?
+4. Why must you route by `orderId` to preserve event ordering for a single order?
+5. After DB commit, the process crashes before saving the offset. Can the new active consumer receive the message again, and how do you protect against it?
+6. With manual offset tracking on a super stream, why is `context.storeOffset()` preferable to a generic `consumer.store(long)`?
+7. How does `StreamListenerContainer.superStream(..., concurrency)` differ from standard queue `@RabbitListener(concurrency = "...")`?
+8. If a consumer group stays down longer than retention, can SAC recover purged events?
+9. Why doesn't scaling from 3 to 9 JVMs on a 3-partition super stream triple throughput?
 
-**Đáp án gợi ý:** (1) tối đa 6 active (mỗi partition một); (2) hai group và mỗi group đọc độc lập; (3) không; (4) key ổn định đưa cùng aggregate vào cùng partition; (5) có, dùng idempotency + DB transaction; (6) mỗi partition có offset riêng; (7) stream container cấu hình concurrency theo API super stream và SAC; (8) không; (9) số partition, chi phí I/O và tài nguyên downstream vẫn giới hạn.
+**Suggested answers:** (1) at most 6 active (one per partition); (2) two groups, each reading independently; (3) no; (4) a stable key lands the same aggregate in the same partition; (5) yes—protect with idempotency + DB transactions; (6) each partition has its own offset; (7) the stream container configures concurrency via the super stream and SAC APIs; (8) no; (9) partition count, I/O overhead, and downstream resources still cap throughput.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Single Active Consumer trong RabbitMQ super stream** là cơ chế phối hợp các instance **cùng consumer name** sao cho **một consumer active trên mỗi partition**, standby tiếp quản khi active dừng. Nó kết hợp được **song song giữa partition**, **thứ tự trong partition** và **khả năng phục hồi consumer**. Muốn sử dụng trong Spring AMQP, chọn `StreamListenerContainer.superStream(name, consumerName, concurrency)` hoặc dùng trực tiếp `Stream Java Client .superStream(...).name(...).singleActiveConsumer()`.
+**Single Active Consumer in RabbitMQ super streams** coordinates instances sharing a **consumer name** so that **one consumer is active per partition**, while standbys take over if the active one stops. It combines **parallelism across partitions**, **ordering within a partition**, and **consumer failover**. In Spring AMQP, use `StreamListenerContainer.superStream(name, consumerName, concurrency)` or the Stream Java Client directly via `.superStream(...).name(...).singleActiveConsumer()`.
 
-Để hệ thống bất đồng bộ thật sự tin cậy, SAC phải đi kèm routing key ổn định, offset tracking theo từng partition, idempotent consumer, transaction DB, retry/failure strategy, publisher confirmation và quan sát độ trễ, lag, retention, failover. **Một active consumer mỗi partition không đồng nghĩa exactly-once end-to-end hoặc ordering toàn cục.**
+For truly reliable asynchronous systems, pair SAC with stable routing keys, per-partition offset tracking, idempotent consumers, DB transactions, retry/failure policies, publisher confirmations, and monitoring for latency, lag, retention, and failover. **One active consumer per partition does not mean end-to-end exactly-once or global ordering.**
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): bản chất stream/super stream, partition và Single Active Consumer.
-- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `superStream`, `singleActiveConsumer`, consumer name, automatic/manual offset tracking, handoff, routing và publisher confirms.
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `spring-rabbit-stream`, `StreamListenerContainer`, `SuperStream`, `RabbitStreamTemplate` và `superStream(..., concurrency)`.
-- [Spring AMQP — StreamListenerContainer Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/listener/StreamListenerContainer.html): API `superStream`, `setConsumerCustomizer` và lifecycle.
-- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): cấu hình stream protocol, port, stream client và plugin.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác biệt acknowledgement của queue và publisher confirms.
+- [RabbitMQ — Streams and Superstreams](https://www.rabbitmq.com/docs/streams): stream/super-stream architecture, partitions, and Single Active Consumer.
+- [RabbitMQ Stream Java Client — Reference Guide](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `superStream`, `singleActiveConsumer`, consumer names, automatic/manual offset tracking, handoff, routing, and publisher confirms.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `spring-rabbit-stream`, `StreamListenerContainer`, `SuperStream`, `RabbitStreamTemplate`, and `superStream(..., concurrency)`.
+- [Spring AMQP — StreamListenerContainer Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/listener/StreamListenerContainer.html): `superStream` API, `setConsumerCustomizer`, and lifecycle.
+- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): stream protocol configuration, ports, stream clients, and plugin setup.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between queue acknowledgments and publisher confirms.

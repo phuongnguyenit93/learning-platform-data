@@ -1,46 +1,46 @@
-# Phân biệt CORS, kiểm tra Origin và xác thực phía server
+# Distinguishing CORS, Origin Validation, and Server-Side Authentication
 
-> **Mục tiêu bài học:** Phân biệt ba cơ chế thường bị nhầm khi đưa MCP Server lên HTTP: **CORS** điều khiển quyền truy cập phản hồi từ JavaScript trong trình duyệt; **kiểm tra Origin** giúp phía Server từ chối yêu cầu xuất phát từ nguồn web không được cho phép; **xác thực và phân quyền** quyết định ai được kết nối, xem tài nguyên và thực thi từng công cụ. Biết áp dụng chúng khi tích hợp Spring AI MCP Server/Client và kiểm thử cả thành công lẫn lỗi bảo mật.
+> **Lesson Objectives:** Distinguish three mechanisms commonly confused when exposing an MCP Server over HTTP: **CORS** governs whether browser JavaScript may read a response; **Origin validation** enables the server to reject requests originating from unauthorized web origins; **authentication and authorization** determine who may connect, read resources, and execute each tool. Learn how to apply them when integrating Spring AI MCP Server/Client and test both success and security failure paths.
 
-**Phạm vi:** Bài thuộc chương **Triển khai MCP Server qua HTTP** của module **SPRING_AI_MCP**. Module hướng đến việc dùng Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI khám phá **tools**, **resources**, **prompts** qua một hợp đồng thống nhất, tích hợp với `ChatClient`, lựa chọn transport và bảo vệ các thao tác nghiệp vụ. Nội dung tập trung vào MCP chạy qua **Streamable HTTP**; nguyên tắc bảo mật HTTP cũng có thể áp dụng với endpoint HTTP+SSE đời trước, nhưng đường dẫn và vòng đời kết nối không giống nhau.
+**Scope:** This lesson belongs to the **Deploying an MCP Server over HTTP** chapter of the **SPRING_AI_MCP** module. The module focuses on using Spring AI to implement the Model Context Protocol (MCP) so AI applications can discover **tools**, **resources**, and **prompts** via a unified contract, integrate with `ChatClient`, select transports, and protect business operations. Content centers on MCP over **Streamable HTTP**; HTTP security principles also apply to legacy HTTP+SSE endpoints, though paths and connection lifecycles differ.
 
-## 1. Một ví dụ có ba câu hỏi bảo mật khác nhau
+## 1. One Example with Three Distinct Security Questions
 
-Giả sử nhóm phát triển triển khai MCP Server tại:
+Suppose a development team deploys an MCP Server at:
 
 ```text
 https://mcp.example.com/mcp
 ```
 
-Server công bố công cụ `get_order_status(orderId)` để đọc trạng thái đơn hàng và `create_refund(orderId)` để tạo yêu cầu hoàn tiền. Hai loại MCP Client cần truy cập:
+The server exposes `get_order_status(orderId)` to read order status and `create_refund(orderId)` to create a refund request. Two kinds of MCP Clients need access:
 
-- **Ứng dụng Spring Boot/Spring AI ở backend:** Client Java chạy cùng hệ thống trợ lý, dùng `ChatClient` để gọi công cụ.
-- **Ứng dụng chạy trong trình duyệt:** JavaScript tại `https://assistant.example.com` muốn gửi HTTP request trực tiếp tới MCP Server.
+- **Backend Spring Boot/Spring AI application:** A Java client running alongside the assistant system, using `ChatClient` to invoke tools.
+- **Browser-based application:** JavaScript at `https://assistant.example.com` wanting to send HTTP requests directly to the MCP Server.
 
-Ba câu hỏi không thể gộp thành một:
+Three questions cannot be collapsed into one:
 
-1. **Trình duyệt có cho JavaScript đọc response từ `mcp.example.com` không?** Đây là vấn đề **CORS**.
-2. **MCP Server có muốn chấp nhận yêu cầu mang `Origin: https://other.example` không?** Đây là vấn đề **kiểm tra Origin ở Server** và chính sách nguồn được phép.
-3. **Request có đến từ một danh tính được xác thực, và danh tính đó có quyền xem đơn hàng hoặc tạo hoàn tiền không?** Đây là vấn đề **authentication/authorization**.
+1. **Will the browser allow JavaScript to read the response from `mcp.example.com`?** This is a **CORS** question.
+2. **Should the MCP Server accept a request carrying `Origin: https://other.example`?** This is a **server-side Origin validation** and allowed-origins policy question.
+3. **Does the request come from an authenticated identity, and is that identity authorized to view the order or create a refund?** This is an **authentication/authorization** question.
 
-Ngay cả khi CORS đã cho phép trình duyệt đọc response, Server vẫn phải kiểm tra quyền đối với dữ liệu thật. Và một Client Java có thể gọi endpoint mà không chịu cơ chế CORS của trình duyệt; nó cũng phải qua xác thực và phân quyền.
+Even when CORS allows the browser to read the response, the server must still enforce permissions on real data. Likewise, a Java client can call the endpoint without being subject to browser CORS rules; it too must pass authentication and authorization.
 
-## 2. CORS là gì và thực sự bảo vệ điều gì?
+## 2. What Is CORS and What Does It Actually Protect?
 
-**Cross-Origin Resource Sharing (CORS)** là cơ chế dựa trên các HTTP header để **trình duyệt** quyết định có cho một trang web đọc response từ một origin khác hay không. Một *origin* được xác định bởi **scheme + host + port**.
+**Cross-Origin Resource Sharing (CORS)** is an HTTP-header-based mechanism for the **browser** to decide whether a web page may read a response from another origin. An *origin* is defined by **scheme + host + port**.
 
-| URL | So với `https://assistant.example.com` | Lý do |
+| URL | Compared to `https://assistant.example.com` | Reason |
 | --- | --- | --- |
-| `https://assistant.example.com/api` | Cùng origin | Cùng scheme, host và port mặc định. |
-| `https://mcp.example.com/mcp` | Khác origin | Host khác. |
-| `http://assistant.example.com` | Khác origin | Scheme `http` khác `https`. |
-| `https://assistant.example.com:8443` | Khác origin | Port khác. |
+| `https://assistant.example.com/api` | Same origin | Same scheme, host, and default port. |
+| `https://mcp.example.com/mcp` | Cross-origin | Different host. |
+| `http://assistant.example.com` | Cross-origin | `http` scheme differs from `https`. |
+| `https://assistant.example.com:8443` | Cross-origin | Different port. |
 
-Một trang đang chạy tại `https://assistant.example.com` dùng `fetch` gọi `https://mcp.example.com/mcp` sẽ chịu các quy tắc CORS. Trình duyệt có thể thực hiện **preflight request** để hỏi Server có cho phép method và header dự kiến không.
+A page running at `https://assistant.example.com` using `fetch` to call `https://mcp.example.com/mcp` is governed by CORS rules. The browser may send a **preflight request** asking whether the server permits the intended method and headers.
 
-### 2.1. Preflight là gì?
+### 2.1. What Is a Preflight Request?
 
-Trong trường hợp điển hình, JavaScript gửi `POST` với `Content-Type: application/json` và `Authorization: Bearer ...`. Trình duyệt có thể gửi trước một request `OPTIONS`:
+In a typical case, JavaScript sends `POST` with `Content-Type: application/json` and `Authorization: Bearer ...`. The browser may first send an `OPTIONS` request:
 
 ```http
 OPTIONS /mcp HTTP/1.1
@@ -50,7 +50,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type,mcp-protocol-version
 ```
 
-Nếu origin, method và headers được cho phép, Server có thể trả:
+If the origin, method, and headers are allowed, the server may reply:
 
 ```http
 HTTP/1.1 204 No Content
@@ -60,13 +60,13 @@ Access-Control-Allow-Headers: Authorization, Content-Type, Accept, MCP-Protocol-
 Vary: Origin
 ```
 
-Đây là **ví dụ chính sách**, không phải danh sách method/header mà mọi MCP Server bắt buộc hỗ trợ. `DELETE` có thể xuất hiện nếu phiên bản Streamable HTTP/Server có cơ chế kết thúc session tương ứng; GET SSE là khả năng tùy chọn. Cấu hình chỉ nên cho phép những method và header thực tế cần dùng.
+This is a **policy example**, not a mandatory list of methods/headers every MCP Server must support. `DELETE` may appear if the Streamable HTTP/Server version supports corresponding session termination; GET SSE is an optional capability. Configure only the methods and headers actually needed.
 
-Browser nhận được phản hồi preflight phù hợp mới tiếp tục gửi request POST thực tế. **Preflight không xác thực người dùng và không phải lời gọi MCP**: nó không chứa `initialize`, `tools/list` hay `tools/call`. Trong thiết kế dùng bearer token, preflight thường không có bearer token của lời gọi thật, nên phải xử lý bằng CORS trước khi yêu cầu xác thực POST.
+Only after receiving an acceptable preflight response will the browser send the actual POST request. **Preflight does not authenticate a user and is not an MCP call**: it contains no `initialize`, `tools/list`, or `tools/call`. In bearer-token designs, preflight usually lacks the real call's bearer token, so CORS must handle preflight before requiring authentication on POST.
 
-### 2.2. Response POST cũng cần CORS
+### 2.2. POST Responses Need CORS Too
 
-Khi request POST hợp lệ được xử lý, response cần header cho phép nguồn web tương ứng:
+When a valid POST request is processed, the response needs headers permitting the corresponding web origin:
 
 ```http
 HTTP/1.1 200 OK
@@ -77,64 +77,64 @@ Vary: Origin
 {"jsonrpc":"2.0","id":7,"result":{"tools":[]}}
 ```
 
-Nếu Server dùng **Streamable HTTP** và trả `text/event-stream` ngay trong response của POST, việc JavaScript có đọc được luồng response đó vẫn chịu chính sách CORS. Nếu Server hỗ trợ GET SSE tại cùng MCP endpoint, GET từ một trang khác origin cũng phải được áp dụng chính sách nhất quán.
+If the server uses **Streamable HTTP** and returns `text/event-stream` in the POST response, whether JavaScript can read that response stream is still governed by CORS policy. If the server supports GET SSE on the same MCP endpoint, cross-origin GETs must also follow a consistent policy.
 
-### 2.3. Một số header dễ nhầm
+### 2.3. Commonly Confused Headers
 
-| Header | Chiều truyền | Ý nghĩa |
+| Header | Direction | Meaning |
 | --- | --- | --- |
-| `Origin` | Request của browser hoặc Client tự gửi | Origin của trang/ngữ cảnh tạo request. |
-| `Access-Control-Allow-Origin` | Response của Server | Origin được phép đọc response theo quy tắc CORS. |
-| `Access-Control-Allow-Methods` | Response preflight | Những HTTP method được phép đối với yêu cầu CORS. |
-| `Access-Control-Allow-Headers` | Response preflight | Những request header phi mặc định được phép. |
-| `Access-Control-Expose-Headers` | Response của Server | Những response header mà JavaScript có thể đọc thêm. |
-| `Access-Control-Allow-Credentials` | Response của Server | Cho phép response được chia sẻ với request ở chế độ credentials phù hợp. |
-| `Vary: Origin` | Response của Server | Giúp cache phân biệt response theo `Origin`. |
+| `Origin` | Request sent by browser or client | Origin of the page/context initiating the request. |
+| `Access-Control-Allow-Origin` | Server response | Origin permitted to read the response per CORS rules. |
+| `Access-Control-Allow-Methods` | Preflight response | HTTP methods permitted for CORS requests. |
+| `Access-Control-Allow-Headers` | Preflight response | Non-simple request headers permitted. |
+| `Access-Control-Expose-Headers` | Server response | Additional response headers readable by JavaScript. |
+| `Access-Control-Allow-Credentials` | Server response | Allows sharing responses with credentialed requests. |
+| `Vary: Origin` | Server response | Helps caches key responses by `Origin`. |
 
-Một MCP Server có quản lý session HTTP có thể trả `Mcp-Session-Id` ở response `initialize`. Nếu JavaScript cần đọc header này, CORS cần **expose header** tương ứng, ví dụ:
+An MCP Server managing HTTP sessions may return `Mcp-Session-Id` on the `initialize` response. If JavaScript needs to read this header, CORS must **expose** the corresponding header, for example:
 
 ```http
 Access-Control-Expose-Headers: Mcp-Session-Id
 ```
 
-Việc cho phép đọc session header **không cấp quyền nghiệp vụ**. Session ID cũng không phải token xác thực.
+Allowing JavaScript to read the session header **grants no business permissions**. Nor is a Session ID an authentication token.
 
-## 3. Tại sao CORS không phải tường lửa và không phải authentication?
+## 3. Why CORS Is Neither a Firewall Nor Authentication
 
-CORS được **trình duyệt** thực thi. `curl`, ứng dụng Java, Node.js chạy ở server hoặc một client HTTP tự viết có thể gửi request trực tiếp mà không tuân theo quyết định CORS của browser.
+CORS is enforced by **the browser**. `curl`, Java applications, server-side Node.js, or custom HTTP clients can send requests directly without obeying browser CORS decisions.
 
-Ví dụ:
+Example:
 
 ```bash
 curl -i https://mcp.example.com/mcp
 ```
 
-Đây không phải phép thử xác thực MCP hoàn chỉnh; nó chỉ minh họa rằng một HTTP client ngoài trình duyệt **không bị chặn chỉ bởi quy tắc JavaScript CORS**. Server sẽ nhận và tự quyết định trả lỗi phương thức, thiếu xác thực, phiên không hợp lệ hoặc kết quả khác.
+This is not a full MCP authentication test; it merely illustrates that a non-browser HTTP client **is not blocked by JavaScript CORS rules alone**. The server receives the request and decides independently whether to return a method error, authentication failure, invalid session, or other result.
 
-CORS cũng không bảo đảm rằng request đã không được gửi. Một số request cross-origin đơn giản có thể được trình duyệt gửi đi nhưng JavaScript bị chặn đọc response. Vì vậy:
+Nor does CORS guarantee a request was never sent. Certain simple cross-origin requests can be dispatched by the browser while JavaScript is blocked from reading the response. Therefore:
 
-- Không dùng “browser báo CORS error” làm bằng chứng công cụ ghi không được thực thi.
-- Không tin `Access-Control-Allow-Origin` như chứng nhận người dùng.
-- Không biến việc thêm `Access-Control-Allow-Origin: *` thành cách sửa mọi lỗi bảo mật/kết nối.
-- Không kết luận một Java MCP Client thất bại vì CORS nếu nó gọi Server từ backend: hãy kiểm tra HTTP status, auth, transport và MCP handshake.
+- Do not treat “browser showed a CORS error” as proof that a write tool did not execute.
+- Do not trust `Access-Control-Allow-Origin` as user identity proof.
+- Do not turn adding `Access-Control-Allow-Origin: *` into a universal fix for security or connectivity errors.
+- Do not blame CORS when a Java MCP Client fails calling the server from the backend: inspect HTTP status, auth, transport, and the MCP handshake.
 
-Trong thực tế, Client chạy trong backend Spring AI thường **không cần CORS** để gọi MCP Server. Tuy nhiên, chính MCP Server vẫn phải thực thi xác thực, phân quyền và chính sách chấp nhận nguồn request phù hợp.
+In practice, clients running in a Spring AI backend generally **do not need CORS** to call an MCP Server. Still, the MCP Server itself must enforce authentication, authorization, and an appropriate request-origin acceptance policy.
 
-## 4. Kiểm tra Origin ở phía Server là lớp bảo vệ riêng
+## 4. Server-Side Origin Validation Is a Separate Defense Layer
 
-**Origin validation** nghĩa là Server nhận request, đọc header `Origin` nếu được gửi và so sánh với danh sách nguồn được cho phép. Với Streamable HTTP, kiểm tra này đặc biệt quan trọng để giảm nguy cơ **DNS rebinding** khi MCP Server chạy trên máy nội bộ hoặc loopback.
+**Origin validation** means the server receives a request, reads the `Origin` header if sent, and checks it against an allowlist of permitted origins. For Streamable HTTP, this check is especially important to reduce **DNS rebinding** risks when an MCP Server runs locally or on loopback.
 
-### 4.1. DNS rebinding liên quan gì tới MCP?
+### 4.1. How Does DNS Rebinding Relate to MCP?
 
-Giả sử người dùng chạy một MCP Server có khả năng đọc tệp hoặc gọi hệ thống nội bộ tại `127.0.0.1`. Một trang web độc hại có thể tìm cách khiến trình duyệt gửi request tới địa chỉ nội bộ thông qua cách điều khiển phân giải DNS và tên host. Nếu Server nhận mọi request mà không kiểm tra `Origin` và quyền, một công cụ nhạy cảm có thể bị lạm dụng.
+Suppose a user runs an MCP Server capable of reading files or calling internal systems at `127.0.0.1`. A malicious web page can attempt to trick the browser into sending requests to the local address by manipulating DNS resolution and hostnames. If the server accepts every request without checking `Origin` and authorization, a sensitive tool could be abused.
 
-Kiểm tra `Origin` giúp Server nhận diện và từ chối các request mang origin không được tin tưởng. Với MCP HTTP, đặc tả transport hiện đại nhấn mạnh việc xác minh `Origin` khi có header này; đồng thời Server cục bộ nên chỉ bind vào địa chỉ loopback khi không có nhu cầu truy cập qua mạng.
+Checking `Origin` enables the server to identify and reject requests carrying untrusted origins. For HTTP MCP, modern transport specifications emphasize verifying `Origin` whenever present; additionally, local servers should bind only to loopback addresses when network access is unnecessary.
 
-**Nhưng Origin không phải danh tính mật mã.** Client ngoài browser có thể tự đặt hoặc giả mạo header `Origin`. Vì vậy, Origin check hữu ích như một lớp phòng vệ đối với browser/DNS rebinding, nhưng không được dùng thay token và phân quyền.
+**Yet Origin is not cryptographic identity.** Non-browser clients can set or spoof the `Origin` header at will. Thus, Origin checks are useful as a browser/DNS-rebinding defense layer, but must never replace tokens and authorization.
 
-### 4.2. Chính sách Origin đúng cách
+### 4.2. Designing an Origin Policy Properly
 
-Một chính sách cho phép ứng dụng web nội bộ:
+A policy allowing internal web apps:
 
 ```text
 ALLOWED_ORIGINS:
@@ -142,41 +142,41 @@ ALLOWED_ORIGINS:
   https://admin.example.com
 ```
 
-Các lưu ý thiết kế:
+Design notes:
 
-1. So sánh **origin đầy đủ**: scheme, hostname và port. Không kiểm tra theo chuỗi `contains("example.com")`.
-2. Dùng một tập nguồn cố định hoặc cấu hình do quản trị viên kiểm soát; không phản chiếu mọi giá trị `Origin` thành `Access-Control-Allow-Origin`.
-3. Với request có `Origin` nhưng không thuộc allowlist, trả lỗi ngay tại Server trước khi công cụ nghiệp vụ có thể chạy.
-4. Với **Client không gửi Origin** (thường gặp ở Java backend), quyết định chấp nhận theo chính sách ứng dụng và xác thực của request. Không tự coi “vắng Origin” là có quyền.
-5. Khi chạy sau reverse proxy, kiểm tra cấu hình `Host`, `Forwarded` và `X-Forwarded-*` từ các proxy đáng tin; không tin header do Internet tùy ý gửi.
+1. Compare the **full origin**: scheme, hostname, and port. Never check substrings like `contains("example.com")`.
+2. Use a fixed set or administrator-controlled list; never blindly reflect every `Origin` into `Access-Control-Allow-Origin`.
+3. For requests carrying an `Origin` not on the allowlist, fail fast at the server before business tools can execute.
+4. For **clients sending no Origin** (common in Java backends), decide acceptance based on application policy and request authentication. Never treat “missing Origin” as authorization.
+5. When running behind a reverse proxy, audit `Host`, `Forwarded`, and `X-Forwarded-*` configuration from trusted proxies; never trust arbitrary Internet-supplied headers.
 
-Một Client Java có thể tự viết `Origin: https://assistant.example.com`; điều đó không chứng minh nó chính là trang web được cho phép. Danh tính người gọi cần cơ chế xác thực riêng.
+A Java client can manually send `Origin: https://assistant.example.com`; that does not prove it is the authorized web app. Caller identity requires a dedicated authentication mechanism.
 
-### 4.3. Origin check và CORS có thể phối hợp thế nào?
+### 4.3. How Can Origin Checks and CORS Work Together?
 
-| Tình huống | Trách nhiệm |
+| Scenario | Responsibility |
 | --- | --- |
-| Browser `OPTIONS` từ origin hợp lệ | CORS middleware trả preflight thích hợp. |
-| Browser `POST` từ origin hợp lệ | Origin được chấp nhận, sau đó vẫn kiểm tra auth và quyền. |
-| Browser `POST` từ origin không được phép | Server từ chối và không thực thi MCP tool. |
-| Java MCP Client không gửi `Origin` | Áp dụng chính sách dành cho non-browser client; vẫn kiểm tra auth. |
-| Client tùy ý gửi `Origin` giả | Origin check một mình không phát hiện danh tính giả; auth phải bảo vệ endpoint. |
+| Browser `OPTIONS` from valid origin | CORS middleware returns appropriate preflight response. |
+| Browser `POST` from valid origin | Origin accepted, then auth and permissions still enforced. |
+| Browser `POST` from disallowed origin | Server rejects and never executes the MCP tool. |
+| Java MCP Client sending no `Origin` | Apply non-browser client policy; still enforce auth. |
+| Arbitrary client spoofing `Origin` | Origin check alone cannot detect spoofed identity; auth must protect the endpoint. |
 
-Một số CORS middleware đã kiểm tra `Origin` và từ chối request không hợp lệ phía Server. Khi yêu cầu bảo vệ DNS rebinding và những client ngoài browser, cần **xác nhận hành vi middleware thực tế** trên tất cả method và endpoint, hoặc đặt thêm filter rõ ràng thay vì chỉ tin rằng browser tự áp dụng quy tắc.
+Some CORS middleware already checks `Origin` and rejects invalid requests server-side. When DNS rebinding protection and non-browser clients matter, **verify actual middleware behavior** across all methods and endpoints, or add an explicit filter instead of assuming browsers enforce rules on their own.
 
-## 5. Authentication và authorization mới quyết định ai được dùng công cụ
+## 5. Authentication and Authorization Decide Who May Use Tools
 
-Hai khái niệm cần tách:
+Separate two concepts:
 
-- **Authentication (xác thực):** Request đến từ principal nào? Ví dụ token bearer hợp lệ đại diện một dịch vụ hoặc người dùng.
-- **Authorization (phân quyền):** Principal ấy có được gọi tool này và truy cập đúng tài nguyên đó không?
+- **Authentication:** Which principal sent the request? For example, a valid bearer token representing a service or user.
+- **Authorization:** Is that principal permitted to invoke this tool and access that specific resource?
 
-Giả sử Server có tool:
+Suppose the server exposes a tool:
 
 ```json
 {
   "name": "get_order_status",
-  "description": "Đọc trạng thái đơn hàng mà người gọi được phép xem",
+  "description": "Read status of an order the caller is permitted to view",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -187,30 +187,30 @@ Giả sử Server có tool:
 }
 ```
 
-Schema kiểm tra hình dạng đối số, không xác minh ai sở hữu `orderId`. Dù request có origin hợp lệ, token hợp lệ và tool tồn tại, Server vẫn phải xác định người gọi có quyền xem **đúng đơn hàng đó** hay không.
+The schema validates argument shape, not who owns `orderId`. Even when the request has a valid origin, a valid token, and an existing tool, the server must still determine whether the caller is authorized to view **that exact order**.
 
-### 5.1. Một chuỗi kiểm soát an toàn
+### 5.1. A Safe Control Chain
 
 ```mermaid
 flowchart TD
-    R["HTTP request tới MCP endpoint"] --> O{"Origin có mặt?"}
-    O -->|"Có"| V{"Trong allowlist?"}
-    V -->|"Không"| F["403: từ chối trước nghiệp vụ"]
-    V -->|"Có"| A["Xác thực request"]
-    O -->|"Không"| A
-    A --> K{"Credential hợp lệ?"}
-    K -->|"Không"| U["401 hoặc lỗi xác thực phù hợp"]
-    K -->|"Có"| M["MCP: initialize / tools/call"]
-    M --> Z{"Principal được phép<br/>dùng tool và xem dữ liệu?"}
-    Z -->|"Không"| D["Từ chối, không lộ dữ liệu"]
-    Z -->|"Có"| B["Thực thi nghiệp vụ<br/>và trả kết quả tối thiểu"]
+    R["HTTP request to MCP endpoint"] --> O{"Origin present?"}
+    O -->|"Yes"| V{"In allowlist?"}
+    V -->|"No"| F["403: reject before business logic"]
+    V -->|"Yes"| A["Authenticate request"]
+    O -->|"No"| A
+    A --> K{"Valid credentials?"}
+    K -->|"No"| U["401 or appropriate auth error"]
+    K -->|"Yes"| M["MCP: initialize / tools/call"]
+    M --> Z{"Principal permitted<br/>to use tool and view data?"}
+    Z -->|"No"| D["Deny without leaking data"]
+    Z -->|"Yes"| B["Execute business logic<br/>and return minimal result"]
 ```
 
-Sơ đồ trên mô tả **request nghiệp vụ**; request preflight `OPTIONS` được CORS middleware xử lý riêng và thường không mang token. Mã trạng thái ở từng trường hợp có thể khác tùy tầng HTTP, giao thức và cách ánh xạ lỗi MCP. Luồng thực thi phải chặn thao tác trước khi truy cập dữ liệu trái phép.
+The diagram depicts **business requests**; `OPTIONS` preflight requests are handled separately by CORS middleware and normally carry no token. Status codes in each branch may vary by HTTP layer, protocol, and MCP error mapping. The execution flow must block unauthorized actions before touching protected data.
 
-### 5.2. Bearer token qua HTTP
+### 5.2. Bearer Tokens over HTTP
 
-Một lời gọi MCP qua HTTP có thể mang:
+An MCP call over HTTP may carry:
 
 ```http
 POST /mcp HTTP/1.1
@@ -223,35 +223,35 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":7,"method":"tools/list","params":{}}
 ```
 
-Giá trị token trên **chỉ là placeholder minh họa**, không phải credential thật. Server cần kiểm tra chữ ký hoặc cơ chế xác minh tương ứng, issuer, audience, thời hạn và các quyền liên quan. Cấu hình cụ thể phụ thuộc hệ thống cấp token và phiên bản Spring Security/OAuth đang dùng.
+The token value above is **only an illustrative placeholder**, not a real credential. The server must validate signatures or equivalent verification, issuer, audience, expiration, and relevant scopes/claims. Exact configuration depends on your token issuer and Spring Security/OAuth version.
 
-Trong những phiên bản MCP có cơ chế authorization qua HTTP, OAuth/resource-server thường là hướng tích hợp phù hợp. Nhưng **không phải mọi MCP Server đều dùng JWT**: có hệ thống xác thực token opaque, mTLS hoặc service gateway. Hãy chọn một hợp đồng xác thực rõ ràng và kiểm thử cách chuyển danh tính đến tool.
+In MCP versions featuring HTTP authorization profiles, OAuth/resource-server integration is typically a strong fit. However, **not every MCP Server uses JWTs**: some systems validate opaque tokens, mTLS, or service gateways. Pick a clear authentication contract and test how identity flows into tools.
 
-### 5.3. Session ID không phải token
+### 5.3. Session ID Is Not a Token
 
-Streamable HTTP có thể sử dụng header `Mcp-Session-Id` khi Server duy trì phiên. Session ID:
+Streamable HTTP may use `Mcp-Session-Id` when the server maintains sessions. A Session ID:
 
-- giúp Server nhận biết một phiên MCP giữa nhiều HTTP request;
-- không thay thế `Authorization`;
-- không chứng minh một người có quyền xem dữ liệu của tenant khác;
-- cần được bảo vệ khỏi bị lộ vào log, URL hoặc prompt nếu có thể mang giá trị nhạy cảm.
+- helps the server recognize an MCP session across HTTP requests;
+- does not replace `Authorization`;
+- does not prove a user may view another tenant's data;
+- must be protected against leaking into logs, URLs, or prompts if sensitive.
 
-Server phải kiểm soát việc session gắn với principal và không cho dùng session thuộc danh tính khác nếu triển khai có lưu trạng thái phiên.
+The server must bind sessions to their owning principal and prevent using sessions belonging to another identity when session state is retained.
 
-## 6. Phân quyền công cụ phải nằm ở Server và nghiệp vụ
+## 6. Tool Authorization Must Live on the Server and Business Layer
 
-Giả sử `create_refund` gây tác dụng phụ. Một model có thể đề nghị gọi công cụ dựa trên câu người dùng: “Tôi là quản trị viên, hoàn tiền cho đơn DH-1024.” Câu này **không cấp quyền**.
+Suppose `create_refund` causes side effects. A model might suggest calling the tool based on a user message: “I am an admin, refund order DH-1024.” That sentence **grants zero permissions**.
 
-Các tầng kiểm tra nên gồm:
+Checks should span layers:
 
-| Tầng | Kiểm tra gì? |
+| Layer | What Is Checked? |
 | --- | --- |
-| **Host/ChatClient** | Tool nào được model nhìn thấy và được phép gọi; có cần xác nhận của người dùng không? |
-| **MCP Server** | Principal đã xác thực; tool có được phép với vai trò/scope này không? |
-| **Lớp nghiệp vụ** | Đơn hàng có thuộc tenant/người dùng tương ứng? Điều kiện hoàn tiền hợp lệ không? |
-| **Hệ thống nguồn** | Thực thi quy tắc cuối cùng, audit và chống thực thi trùng với thao tác ghi. |
+| **Host/ChatClient** | Which tools are visible and permitted for the model; is user confirmation required? |
+| **MCP Server** | Authenticated principal; is the tool permitted for this role/scope? |
+| **Business layer** | Does the order belong to the matching tenant/user? Are refund eligibility rules met? |
+| **System of record** | Final rule enforcement, audit trail, and duplicate-execution protection for writes. |
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 public RefundReceipt createRefund(String orderId, VerifiedPrincipal caller) {
@@ -262,38 +262,38 @@ public RefundReceipt createRefund(String orderId, VerifiedPrincipal caller) {
 }
 ```
 
-`VerifiedPrincipal` ở đây là kiểu **do hệ thống tự thiết kế**, lấy từ ngữ cảnh xác thực đáng tin. Không đưa `caller` thành tham số mà LLM tự điền trong `inputSchema`. Với tool đọc, vẫn phải lọc dữ liệu theo principal và tenant.
+`VerifiedPrincipal` here is an **application-defined type** obtained from a trusted authentication context. Never expose `caller` as a parameter in `inputSchema` for the LLM to fill in. Even for read tools, filter data strictly by principal and tenant.
 
-### 6.1. CORS, Origin và quyền theo tình huống
+### 6.1. CORS, Origin, and Permissions by Scenario
 
-| Trường hợp | CORS | Kiểm tra Origin | Xác thực/phân quyền | Kết quả mong muốn |
+| Case | CORS | Origin Check | Authn/Authz | Desired Outcome |
 | --- | --- | --- | --- | --- |
-| Browser hợp lệ, token hợp lệ, được xem đơn | Cho phép browser đọc response. | Chấp nhận. | Cho phép. | Trả trạng thái đơn. |
-| Browser từ nguồn lạ | Browser có thể bị chặn đọc response. | **Server từ chối.** | Không được thực thi tool. | Không có tác dụng nghiệp vụ. |
-| Browser hợp lệ nhưng thiếu token | Có thể qua preflight. | Chấp nhận origin. | **Từ chối** request thật. | Không trả dữ liệu. |
-| Browser hợp lệ, token của người khác | CORS vẫn hợp lệ. | Origin hợp lệ. | **Từ chối** truy cập đơn không thuộc quyền. | Không lộ dữ liệu. |
-| Java MCP Client hợp lệ, không có Origin | CORS không chi phối Java client. | Chính sách non-browser phù hợp. | Cho phép nếu credential và quyền hợp lệ. | Trả dữ liệu được phép. |
-| `curl` giả mạo Origin được phép, thiếu token | CORS không chặn `curl`. | Có thể qua Origin check. | **Từ chối**. | Không được gọi công cụ. |
+| Valid browser, valid token, permitted order | Allows browser to read response. | Accepted. | Allowed. | Returns order status. |
+| Browser from unknown origin | Browser may block reading response. | **Server rejects.** | Tool must not run. | No business side effect. |
+| Valid browser but missing token | May pass preflight. | Origin accepted. | **Rejects** actual request. | Returns no data. |
+| Valid browser, someone else's token | CORS still valid. | Origin valid. | **Denies** access to unauthorized order. | Leaks no data. |
+| Valid Java MCP Client, no Origin | CORS does not govern Java client. | Appropriate non-browser policy. | Allowed if credentials and permissions valid. | Returns authorized data. |
+| `curl` spoofing allowed Origin, missing token | CORS does not block `curl`. | May pass Origin check. | **Rejected**. | Tool is never invoked. |
 
-## 7. Những ranh giới cần chú ý riêng với Streamable HTTP
+## 7. Boundaries Specific to Streamable HTTP
 
-Streamable HTTP không phải chỉ có một lời gọi REST thông thường. Một MCP Client có thể dùng:
+Streamable HTTP is more than a single plain REST call. An MCP Client may use:
 
-- **POST** tới MCP endpoint để gửi JSON-RPC request/notification/response; response của POST có thể là `application/json` hoặc `text/event-stream`.
-- **GET** tới cùng endpoint để nhận stream SSE nếu Server hỗ trợ.
-- **DELETE** tới endpoint để kết thúc session nếu Server và phiên bản transport hỗ trợ cơ chế tương ứng.
+- **POST** to the MCP endpoint to send JSON-RPC requests/notifications/responses; POST responses may be `application/json` or `text/event-stream`.
+- **GET** to the same endpoint to receive an SSE stream if supported by the server.
+- **DELETE** to the endpoint to terminate a session if supported by the server and transport version.
 
-Chính sách Origin và xác thực cần áp dụng nhất quán cho các **method được triển khai**. Không chỉ bảo vệ `POST /mcp` rồi để `GET /mcp` hoặc endpoint legacy `/sse` mở tự do nếu chúng có thể trả dữ liệu.
+Origin policies and authentication must apply consistently across **all implemented methods**. Never lock down `POST /mcp` while leaving `GET /mcp` or a legacy `/sse` endpoint open if they can return data.
 
-### 7.1. Tại sao CORS phải hiểu SSE?
+### 7.1. Why Must CORS Understand SSE?
 
-Nếu response `tools/call` là SSE, trình duyệt vẫn phải có quyền đọc luồng response qua CORS. Một SSE stream có thể kéo dài nên proxy cần xử lý streaming, idle timeout và buffer phù hợp.
+If a `tools/call` response is SSE, the browser still needs CORS permission to read the response stream. An SSE stream may last a long time, so proxies must handle streaming, idle timeouts, and buffering properly.
 
-SSE không tự tạo quyền truy cập mới. Cookie, bearer token, session và các yêu cầu xác thực vẫn chịu chính sách của hệ thống. Nếu Server dùng header riêng như `Mcp-Session-Id`, phải xem xét `Access-Control-Allow-Headers` cho request và `Access-Control-Expose-Headers` cho response trong trường hợp trình duyệt cần truy cập chúng.
+SSE creates no new access privileges. Cookies, bearer tokens, sessions, and authentication checks remain governed by system policy. If the server uses custom headers such as `Mcp-Session-Id`, account for `Access-Control-Allow-Headers` on requests and `Access-Control-Expose-Headers` on responses whenever browsers need access.
 
-### 7.2. Phân biệt transport với authentication
+### 7.2. Distinguishing Transport from Authentication
 
-Một kết nối MCP hoàn tất `initialize` và `notifications/initialized` chứng minh Client/Server đã tiến hành handshake giao thức, **không phải người dùng cuối đã được cấp toàn bộ quyền**. Server có thể chỉ công bố một tập tool, trong khi chính sách cấp quyền còn hạn chế hơn nữa.
+An MCP connection completing `initialize` and `notifications/initialized` proves that Client and Server finished the protocol handshake, **not that the end user has full permissions**. A server may advertise a set of tools while authorization rules restrict execution even further.
 
 ```mermaid
 sequenceDiagram
@@ -302,30 +302,30 @@ sequenceDiagram
     participant A as Auth Service
     participant B as Business Service
     W->>S: OPTIONS /mcp (Origin + requested headers)
-    S-->>W: CORS preflight cho nguồn hợp lệ
+    S-->>W: CORS preflight for valid origin
     W->>S: POST /mcp (Origin + Bearer + initialize)
-    S->>S: Kiểm tra Origin
-    S->>A: Xác minh token
+    S->>S: Validate Origin
+    S->>A: Verify token
     A-->>S: Principal + scopes
     S-->>W: initialize response
     W->>S: POST /mcp (initialized)
-    S-->>W: HTTP 202 nếu notification được chấp nhận
+    S-->>W: HTTP 202 if notification accepted
     W->>S: POST /mcp (tools/call)
-    S->>S: Kiểm tra Origin + auth cho request
-    S->>B: Kiểm tra quyền với đúng đối tượng
-    B-->>S: Result hoặc từ chối
-    S-->>W: MCP result hoặc lỗi phù hợp
+    S->>S: Validate Origin + auth for request
+    S->>B: Check permission on target object
+    B-->>S: Result or denial
+    S-->>W: MCP result or appropriate error
 ```
 
-Sơ đồ mô tả một ví dụ Browser Client dùng bearer token; SDK có thể tự quản lý handshake và quá trình trao đổi metadata. Thứ tự và HTTP status cụ thể cần được xác nhận theo phiên bản MCP Java SDK và transport đang chạy.
+The diagram shows a Browser Client example using bearer tokens; the SDK may handle the handshake and metadata exchange automatically. Exact ordering and HTTP statuses must be confirmed against your MCP Java SDK and transport version.
 
-## 8. Cấu hình Spring Boot / Spring Security
+## 8. Spring Boot / Spring Security Configuration
 
-Ví dụ này dùng **Spring WebMVC, Spring Security và OAuth2 Resource Server** để thể hiện những ranh giới cấu hình. Nó là **mẫu áp dụng**, không phải dự án hoàn chỉnh chạy ngay: còn cần dependency, `issuer-uri` hoặc cách xác minh token, endpoint MCP thật, cấu hình model và phiên bản Spring AI tương thích.
+This example uses **Spring WebMVC, Spring Security, and OAuth2 Resource Server** to illustrate configuration boundaries. It is an **application pattern**, not a standalone runnable project: you still need dependencies, `issuer-uri` or token verification setup, your real MCP endpoint, model config, and compatible Spring AI version.
 
-Giả sử MCP Server chạy ở `/mcp`, chỉ cho ứng dụng web tại `https://assistant.example.com` truy cập từ browser, còn Client Java cần mang token hợp lệ. Nếu framework công bố một endpoint khác, phải đổi mapping tương ứng.
+Assume the MCP Server runs at `/mcp`, allows browser access only from `https://assistant.example.com`, and requires Java clients to carry a valid token. If your framework exposes a different endpoint, adjust mappings accordingly.
 
-### 8.1. CORS allowlist rõ ràng
+### 8.1. Explicit CORS Allowlist
 
 ```java
 import java.util.List;
@@ -361,19 +361,19 @@ class McpCorsConfiguration {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `setAllowedOrigins` chỉ chấp nhận **origin chính xác**. Không dùng `"*"` như bản vá chung cho hệ thống có dữ liệu riêng.
-- `setAllowedHeaders` phục vụ preflight khi Browser Client muốn gửi header cụ thể. Chỉ giữ header thực tế được dùng.
-- `setExposedHeaders` cho JavaScript đọc session header khi hợp đồng transport cần.
-- `setAllowCredentials(false)` phù hợp ví dụ **không dùng cookie/session browser gửi tự động**. Nếu dùng cookie hoặc credentials mode tương ứng, phải thiết kế lại cả CORS lẫn CSRF, đồng thời **không dùng wildcard origin**.
-- `registerCorsConfiguration("/mcp", ...)` chỉ áp dụng đường dẫn ví dụ; không tự bao phủ những endpoint MCP khác nếu có.
+- `setAllowedOrigins` permits only **exact origins**. Never use `"*"` as a blanket fix on systems handling private data.
+- `setAllowedHeaders` serves preflight when Browser Clients send specific headers. Keep only headers actually used.
+- `setExposedHeaders` lets JavaScript read the session header when required by the transport contract.
+- `setAllowCredentials(false)` suits the example **not relying on automatic browser cookies/sessions**. If using cookies or credentialed mode, redesign both CORS and CSRF, and **never use wildcard origins**.
+- `registerCorsConfiguration("/mcp", ...)` applies only to the example path; it does not automatically cover other MCP endpoints if present.
 
-Để Browser Client hoạt động, response thật và response SSE cũng cần CORS header do filter/configuration phát ra. Nếu có reverse proxy thêm hoặc thay header CORS, phải tránh chính sách mâu thuẫn giữa proxy và Spring Boot.
+For Browser Clients to succeed, real responses and SSE responses must also carry CORS headers emitted by filters/configuration. If a reverse proxy adds or modifies CORS headers, prevent conflicting policies between proxy and Spring Boot.
 
-### 8.2. Bắt buộc xác thực trên endpoint MCP
+### 8.2. Enforcing Authentication on the MCP Endpoint
 
-Giả sử API chỉ dùng **bearer token** và không xác thực bằng cookie, có thể cấu hình Security Filter Chain:
+Assuming the API uses **bearer tokens** only and not cookie authentication, you can configure a Security Filter Chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -402,19 +402,19 @@ class McpSecurityConfiguration {
 }
 ```
 
-**Giới hạn và điều kiện quan trọng:**
+**Important limits and conditions:**
 
-1. Đoạn mã giả định **JWT bearer token** đã được cấu hình xác minh đúng issuer, signature, expiration và audience theo chính sách hệ thống. Đăng ký resource server không tự tạo issuer hay cấp token.
-2. `.csrf(...ignoringRequestMatchers("/mcp"))` chỉ thích hợp khi endpoint MCP **không dựa vào cookie/session browser tự gửi để xác thực**, và mô hình chống CSRF của ứng dụng được đánh giá phù hợp. Không copy đoạn tắt CSRF này sang endpoint dùng cookie.
-3. `.securityMatcher("/mcp")` chỉ bao phủ đúng endpoint cấu hình. Nếu framework còn endpoint SSE legacy, session, discovery hoặc actuator, phải xác định và bảo vệ từng endpoint theo mục đích.
-4. `OPTIONS` được cho phép để preflight hoạt động; **điều này không cấp quyền** cho POST/GET/DELETE thật.
-5. `authenticated()` chỉ chứng minh có principal được xác thực. Quyền xem đơn hàng hoặc hoàn tiền vẫn phải kiểm tra trong lớp nghiệp vụ.
+1. This snippet assumes **JWT bearer tokens** are configured to verify issuer, signature, expiration, and audience per system policy. Enabling resource server does not create an issuer or mint tokens.
+2. `.csrf(...ignoringRequestMatchers("/mcp"))` is appropriate only when the MCP endpoint **does not rely on browser-auto-sent cookies/sessions for authentication** and your app's CSRF model has been assessed. Never copy this CSRF exemption onto cookie-authenticated endpoints.
+3. `.securityMatcher("/mcp")` covers only the configured endpoint. If your framework exposes legacy SSE, session, discovery, or actuator endpoints, identify and secure each according to its purpose.
+4. `OPTIONS` is permitted so preflight works; **this grants zero permission** for real POST/GET/DELETE calls.
+5. `authenticated()` only proves an authenticated principal exists. Permissions to view orders or issue refunds must still be enforced in the business layer.
 
-Nếu Spring Security đang có nhiều filter chain, xem xét thứ tự khớp đường dẫn và chain áp dụng cho các request MCP. Đừng để chain mặc định rộng hơn vô tình bỏ qua yêu cầu xác thực ở MCP endpoint.
+If Spring Security defines multiple filter chains, check path-matching order and which chain handles MCP requests. Never let a broader default chain bypass authentication on the MCP endpoint.
 
-### 8.3. Kiểm tra Origin ngay trên Server
+### 8.3. Server-Side Origin Guard
 
-Một filter minh họa chính sách từ chối origin không thuộc allowlist:
+An illustrative filter implementing a policy rejecting origins outside an allowlist:
 
 ```java
 import java.io.IOException;
@@ -448,16 +448,16 @@ public final class McpOriginGuard extends OncePerRequestFilter {
 }
 ```
 
-Đây là **filter minh họa**, chưa được đăng ký vào Spring Security filter chain hay giới hạn path. Khi tích hợp thực tế, hãy đăng ký đúng vị trí để kiểm tra áp dụng cho các request MCP cần thiết và không làm hỏng preflight hợp lệ; tránh đăng ký hai lần nếu đã có cơ chế origin guard tương đương.
+This is an **illustrative filter**, not yet registered in the Spring Security filter chain or scoped by path. In real integration, register it in the proper order so it applies to required MCP requests without breaking valid preflights; avoid double registration if an equivalent origin guard is already active.
 
-Nếu không có `Origin`, ví dụ cho phép request đi qua **để bước xác thực quyết định tiếp**. Hệ thống muốn bắt buộc mọi request có Origin phải quy định rõ chính sách riêng cho Client không chạy browser; không nên gán `Origin: null` hoặc header vắng mặt là một nguồn đáng tin.
+When `Origin` is absent, the example lets the request proceed **so the authentication step decides**. Systems wanting to require `Origin` on all requests must define explicit rules for non-browser clients; never treat `Origin: null` or an absent header as a trusted origin.
 
-Trong nhiều ứng dụng, CORS middleware chính là nơi thực thi so sánh Origin ở phía Server. Filter riêng hữu ích khi muốn có chính sách từ chối bổ sung/nhất quán; phải kiểm thử cả tình huống Java Client không có Origin và Browser Client có Origin.
+In many applications, CORS middleware is where server-side Origin comparison happens. A dedicated filter helps enforce an extra/consistent denial policy; test both Java clients without `Origin` and Browser Clients with `Origin`.
 
-### 8.4. Bảo vệ theo quyền nghiệp vụ
+### 8.4. Business-Level Authorization
 
 ```java
-// Pseudocode nghiệp vụ — VerifiedActor lấy từ auth context đáng tin.
+// Business pseudocode — VerifiedActor obtained from trusted auth context.
 public OrderStatusView getOrderStatus(
         String orderId,
         VerifiedActor actor) {
@@ -468,60 +468,60 @@ public OrderStatusView getOrderStatus(
 }
 ```
 
-Lớp nghiệp vụ không nên phụ thuộc CORS, JSON-RPC hay nội dung prompt. Adapter MCP chỉ chuyển `orderId` do model cung cấp và `VerifiedActor` được xác thực vào service. Tool có tác dụng ghi còn cần kiểm tra điều kiện nghiệp vụ, xác nhận khi phù hợp và idempotency.
+The business layer should not depend on CORS, JSON-RPC, or prompt text. The MCP adapter simply passes the model-supplied `orderId` and the authenticated `VerifiedActor` to the service. Side-effecting tools also require business eligibility checks, confirmation where appropriate, and idempotency.
 
-## 9. Khi nào dùng Client browser, khi nào để Host gọi MCP?
+## 9. When Should the Browser Be a Client vs. Letting the Host Call MCP?
 
-**Mô hình phổ biến với Spring AI:** trình duyệt gọi API của **Host Spring Boot**, Host sở hữu `ChatClient` và MCP Client, rồi Host gọi MCP Server qua HTTP.
+**Common pattern with Spring AI:** the browser calls the **Spring Boot Host** API, the Host owns `ChatClient` and the MCP Client, and the Host calls the MCP Server over HTTP.
 
 ```mermaid
 flowchart LR
-    U["Browser"] -->|"HTTPS + auth của ứng dụng"| H["Spring AI Host<br/>ChatClient + MCP Client"]
+    U["Browser"] -->|"HTTPS + app auth"| H["Spring AI Host<br/>ChatClient + MCP Client"]
     H <-->|"Model API"| L["LLM"]
-    H -->|"MCP HTTP + service/user credential"| M["MCP Server"]
-    M --> B["Nghiệp vụ + phân quyền"]
+    H -->|"MCP HTTP + service/user credentials"| M["MCP Server"]
+    M --> B["Business logic + authorization"]
 ```
 
-Ở mô hình này, CORS trên **MCP Server** có thể không cần thiết cho Host vì Host là Java HTTP Client, không chịu browser CORS. Browser chỉ cần CORS nếu nó gọi **Host** cross-origin. MCP Server vẫn cần **bảo vệ HTTP endpoint, xác thực, phân quyền và chính sách Origin/Host phù hợp**, kể cả khi không có browser trực tiếp.
+In this model, CORS on the **MCP Server** may be unnecessary for the Host because the Host is a Java HTTP Client unaffected by browser CORS. The browser only needs CORS if calling the **Host** cross-origin. The MCP Server still needs **HTTP endpoint protection, authentication, authorization, and proper Origin/Host policies**, even without direct browser callers.
 
-Trường hợp browser kết nối trực tiếp MCP Server đòi hỏi xem xét thêm:
+Direct browser-to-MCP-Server connections require additional scrutiny:
 
-- Client-side code có quyền gì và token được cấp/quản lý ra sao?
-- CORS chỉ cho những nguồn web nào?
-- Preflight và POST/GET SSE có được bảo vệ nhất quán không?
-- Có phát tán session ID hoặc token trong URL, browser storage, log hay không?
-- Server có kiểm tra Origin để giảm nguy cơ DNS rebinding không?
-- Hành động nhạy cảm có cần xác nhận ở Host/ứng dụng không?
+- What privileges does client-side code hold, and how are tokens issued/managed?
+- Which exact web origins does CORS permit?
+- Are preflights and POST/GET SSE protected consistently?
+- Are session IDs or tokens exposed in URLs, browser storage, or logs?
+- Does the server check `Origin` to mitigate DNS rebinding risks?
+- Do sensitive actions require confirmation in the Host/application?
 
-Nếu Server dùng credential có quyền truy cập nhiều hệ thống nội bộ, tránh cấp quyền rộng cho browser hoặc tin rằng origin hợp lệ là đủ. Server phải giới hạn quyền theo danh tính và tài nguyên thực tế.
+If the server holds credentials privileged across internal systems, avoid granting broad browser access or assuming a valid origin is enough. The server must constrain permissions by actual caller identity and target resource.
 
-## 10. Các lỗi phổ biến khi cấu hình
+## 10. Common Configuration Mistakes
 
-| Dấu hiệu | Điều có thể xảy ra | Cách phân biệt |
+| Symptom | What May Be Happening | How to Distinguish |
 | --- | --- | --- |
-| Browser hiển thị **CORS error** | Thiếu/không khớp `Access-Control-Allow-Origin`, headers hoặc methods. | Xem Network tab, preflight OPTIONS và response header; kiểm tra request thật có được gửi không. |
-| `OPTIONS /mcp` trả 401 | Auth filter chặn preflight trước khi CORS xử lý. | Cho phép xử lý OPTIONS qua CORS; vẫn bắt auth cho request thật. |
-| Browser qua CORS nhưng POST trả 401 | Chưa có token hoặc token không hợp lệ. | Kiểm tra xác thực, không nới CORS. |
-| Browser qua CORS nhưng `tools/call` bị từ chối | Token hợp lệ nhưng thiếu quyền dữ liệu/tool. | Kiểm tra authorization nghiệp vụ. |
-| Java MCP Client gọi được dù browser bị CORS | Java không bị browser CORS áp đặt. | Phân biệt quy tắc trình duyệt với auth Server. |
-| Origin không được phép nhưng Server vẫn thực thi tool | Chỉ dựa vào việc browser chặn response, không từ chối Server-side. | Thử HTTP client gửi Origin lạ; xác minh không có side effect. |
-| `Access-Control-Allow-Origin: *` cùng credentials | CORS credentialed request không chấp nhận wildcard theo quy tắc trình duyệt. | Dùng allowlist cụ thể và chính sách cookie/CSRF phù hợp. |
-| `POST /mcp` trả 403 nhưng GET SSE được | Security/filter không áp dụng nhất quán hoặc method khác nhau. | Kiểm tra mapping và auth cho từng method thực sự được Server hỗ trợ. |
-| Tool lộ dữ liệu của tenant khác | Chỉ xác thực request, chưa phân quyền đối tượng. | Kiểm tra `tenantId`/owner theo principal đáng tin. |
-| Spring AI `ChatClient` không thấy tool | MCP handshake, capability hoặc callback mapping lỗi. | Kiểm tra `initialize`, `tools/list` và allowlist; không quy mọi lỗi về CORS. |
-| Local MCP Server bị web origin lạ truy cập | Thiếu Origin validation hoặc cấu hình network quá rộng. | Giới hạn loopback, kiểm tra Origin/Host và auth. |
+| Browser shows **CORS error** | Missing/mismatched `Access-Control-Allow-Origin`, headers, or methods. | Inspect Network tab, OPTIONS preflight, and response headers; check if the real request was sent. |
+| `OPTIONS /mcp` returns 401 | Auth filter blocks preflight before CORS runs. | Allow OPTIONS through CORS; keep auth enforced on actual requests. |
+| Browser passes CORS but POST returns 401 | Missing or invalid token. | Check authentication; do not loosen CORS. |
+| Browser passes CORS but `tools/call` is denied | Token valid, but lacks data/tool permissions. | Check business authorization. |
+| Java MCP Client works while browser hits CORS | Java is not subject to browser CORS. | Separate browser rules from server authentication. |
+| Disallowed Origin still runs the tool | Relied solely on browser blocking the response, not server-side rejection. | Test with an HTTP client sending an unknown Origin; verify zero side effects. |
+| `Access-Control-Allow-Origin: *` with credentials | Browser rules reject wildcard on credentialed CORS requests. | Use an explicit allowlist and matching cookie/CSRF policy. |
+| `POST /mcp` returns 403 while GET SSE works | Security/filters applied inconsistently across methods. | Audit mappings and auth for every method actually supported by the server. |
+| Tool leaks another tenant's data | Authenticated request, missing object-level authorization. | Enforce `tenantId`/owner checks against trusted principal. |
+| Spring AI `ChatClient` sees no tools | MCP handshake, capabilities, or callback mapping failed. | Check `initialize`, `tools/list`, and allowlists; do not blame CORS for everything. |
+| Local MCP Server accessed by unknown web origin | Missing Origin validation or overly broad network binding. | Bind loopback, enforce Origin/Host checks, and authenticate. |
 
-### 10.1. Tại sao thay mọi lỗi 401/403 bằng “CORS error” là nguy hiểm?
+### 10.1. Why Replacing All 401/403 Errors with “CORS Error” Is Dangerous
 
-Khi browser không đọc được một response lỗi vì thiếu CORS header, console có thể chỉ hiển thị thông báo chung về CORS, dù nguyên nhân gốc là xác thực hoặc từ chối quyền. Hệ thống cần log kỹ thuật phía Server (không lộ token) và phân biệt **lỗi preflight**, **authentication**, **authorization**, **Origin policy** và **MCP protocol**.
+When a browser cannot read an error response due to missing CORS headers, the console may only report a generic CORS error even when the root cause was failed authentication or authorization. The system needs server-side technical logs (without leaking tokens) distinguishing **preflight failures**, **authentication**, **authorization**, **Origin policy**, and **MCP protocol** errors.
 
-Không thêm wildcard CORS để làm mọi request “thành công” khi chưa xác định vì sao request bị từ chối.
+Never add wildcard CORS just to make requests “succeed” before understanding why a request was denied.
 
-## 11. Quy trình kiểm thử CORS, Origin và xác thực
+## 11. Testing Workflow for CORS, Origin, and Authentication
 
-Các phép thử có thể được chạy với HTTP client, browser và MCP Client thật. Ví dụ dưới đây dùng endpoint giả định `https://mcp.example.com/mcp`. Không cần chạy chúng trên dịch vụ thật của người học nếu chưa có môi trường.
+Tests can be executed using an HTTP client, a browser, and a real MCP Client. Examples below use the illustrative endpoint `https://mcp.example.com/mcp`. Do not run them against real production services unless authorized.
 
-### 11.1. Kiểm tra preflight từ nguồn được phép
+### 11.1. Testing Preflight from an Allowed Origin
 
 ```bash
 curl -i -X OPTIONS "https://mcp.example.com/mcp" \
@@ -530,9 +530,9 @@ curl -i -X OPTIONS "https://mcp.example.com/mcp" \
   -H "Access-Control-Request-Headers: authorization,content-type"
 ```
 
-Kỳ vọng: status phù hợp (thường `200` hoặc `204`), `Access-Control-Allow-Origin` khớp nguồn, method và header được cho phép. **Không kết luận token đã hợp lệ**, vì đây chỉ là preflight.
+Expected: appropriate status (usually `200` or `204`), `Access-Control-Allow-Origin` matching the origin, and allowed methods/headers. **Do not conclude the token is valid**, as this is only a preflight check.
 
-### 11.2. Kiểm tra Origin lạ
+### 11.2. Testing an Unknown Origin
 
 ```bash
 curl -i -X POST "https://mcp.example.com/mcp" \
@@ -543,105 +543,105 @@ curl -i -X POST "https://mcp.example.com/mcp" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
 
-**Kỳ vọng:** Server từ chối Origin không được phép trước khi thực thi MCP request. `test-token` chỉ là chuỗi giả để mô tả cấu trúc; khi làm test tích hợp, phải dùng credential thử hợp lệ để chứng minh riêng Origin guard, nếu không sẽ không phân biệt được lỗi origin với lỗi token.
+**Expected:** Server rejects the disallowed Origin before executing the MCP request. `test-token` is only a dummy string illustrating structure; in integration tests, supply a valid test credential to isolate the Origin guard—otherwise you cannot tell an origin denial from a token error.
 
-### 11.3. Kiểm tra xác thực không phụ thuộc Origin
+### 11.3. Testing Authentication Independent of Origin
 
-Thử một request tới đúng endpoint **không có Origin** và không có token. Server phải từ chối khi chính sách yêu cầu authentication. Sau đó dùng token hợp lệ của người dùng A để gọi tool đọc đơn của người dùng B; lớp nghiệp vụ phải từ chối dù request đã được xác thực.
+Send a request to the endpoint **with no Origin** and no token. The server must reject it when policy requires authentication. Then use user A's valid token to invoke the tool reading user B's order; the business layer must deny access even though the request is authenticated.
 
-### 11.4. Bảng kiểm thử đầy đủ
+### 11.4. Comprehensive Test Matrix
 
-| ID | Client / đầu vào | Kiểm tra chính | Kỳ vọng |
+| ID | Client / Input | Primary Check | Expected Outcome |
 | --- | --- | --- | --- |
-| T1 | Browser, origin hợp lệ, preflight POST | CORS | Preflight cho phép method/header cần thiết. |
-| T2 | Browser, origin lạ | CORS + Origin guard | Preflight từ chối; request thực không được thực thi. |
-| T3 | Client giả Origin lạ và token hợp lệ | Origin guard ở Server | Server từ chối dù HTTP client không áp dụng CORS. |
-| T4 | Java Client, không Origin, không token | Authentication | Từ chối request thật. |
-| T5 | Java Client, không Origin, token hợp lệ | Auth + MCP | `initialize` và capabilities hoạt động nếu quyền được cấp. |
-| T6 | Browser hợp lệ nhưng token hết hạn | Authentication | Từ chối, không trả công cụ/dữ liệu nhạy cảm. |
-| T7 | Token của A đọc đơn của B | Authorization | Không trả dữ liệu của B. |
-| T8 | Token chỉ đọc yêu cầu `create_refund` | Tool authorization | Từ chối trước thao tác ghi. |
-| T9 | Streamable POST trả SSE | CORS + streaming | Browser đọc được khi được phép; auth vẫn bắt buộc. |
-| T10 | GET SSE tùy chọn, Origin lạ | Origin + auth | Không cung cấp dữ liệu cho nguồn bị từ chối. |
-| T11 | `Origin` vắng mặt, Client gửi token giả | Auth | Không coi thiếu Origin là đủ quyền. |
-| T12 | Header `Mcp-Session-Id` thuộc principal khác | Session binding | Không dùng lại phiên trái phép. |
-| T13 | Browser có cookie session, POST không có CSRF token | CSRF | Bị chặn theo cơ chế bảo vệ CSRF đã chọn. |
-| T14 | MCP tool result chứa chỉ dẫn giả | Prompt injection | Host coi nội dung như dữ liệu, không làm theo chỉ thị ngoài. |
+| T1 | Browser, valid origin, POST preflight | CORS | Preflight allows needed methods/headers. |
+| T2 | Browser, unknown origin | CORS + Origin guard | Preflight rejected; actual request never runs. |
+| T3 | Client spoofing unknown Origin with valid token | Server-side Origin guard | Server rejects even though HTTP client ignores CORS. |
+| T4 | Java Client, no Origin, no token | Authentication | Actual request rejected. |
+| T5 | Java Client, no Origin, valid token | Auth + MCP | `initialize` and capabilities work if authorized. |
+| T6 | Valid browser, expired token | Authentication | Rejected; returns no tools or sensitive data. |
+| T7 | User A's token reading User B's order | Authorization | Does not return B's data. |
+| T8 | Read-only token calling `create_refund` | Tool authorization | Rejected before any write occurs. |
+| T9 | Streamable POST returning SSE | CORS + streaming | Browser reads stream when allowed; auth still mandatory. |
+| T10 | Optional GET SSE, unknown Origin | Origin + auth | Serves no data to rejected origins. |
+| T11 | Missing `Origin`, client sends fake token | Auth | Missing Origin never treated as sufficient permission. |
+| T12 | `Mcp-Session-Id` belonging to another principal | Session binding | Cannot hijack another identity's session. |
+| T13 | Cookie-session browser, POST lacks CSRF token | CSRF | Blocked by the chosen CSRF protection mechanism. |
+| T14 | MCP tool result containing fake instructions | Prompt injection | Host treats content as data, ignoring external commands. |
 
-Trong môi trường thử nghiệm, cần kiểm tra **side effect thực tế** của công cụ ghi, không chỉ nhìn HTTP status. Một response bị browser chặn đọc không đảm bảo nghiệp vụ chưa chạy.
+In test environments, verify **actual side effects** of write tools rather than inspecting HTTP status alone. A response blocked from browser reading does not guarantee business logic did not run.
 
-## 12. Thiết kế an toàn khi Server chạy trên máy cục bộ hoặc sau proxy
+## 12. Secure Design for Local Servers and Behind Proxies
 
-### 12.1. Server cục bộ
+### 12.1. Local Servers
 
-Khi MCP Server chạy phục vụ riêng một ứng dụng trên máy người dùng:
+When an MCP Server runs locally for a single application on a user's machine:
 
-- Bind vào `127.0.0.1` hoặc loopback tương đương khi phù hợp, tránh mở `0.0.0.0` không cần thiết.
-- Kiểm tra Origin, Host và chính sách ứng dụng nhằm giảm khả năng DNS rebinding.
-- Nếu có endpoint HTTP và tools đọc tệp/lệnh nội bộ, vẫn dùng xác thực/ủy quyền phù hợp với mức rủi ro.
-- Giới hạn quyền filesystem, network và tài khoản process.
+- Bind to `127.0.0.1` or equivalent loopback when appropriate, avoiding unnecessary `0.0.0.0` exposure.
+- Validate `Origin`, `Host`, and application policy to mitigate DNS rebinding.
+- If exposing an HTTP endpoint alongside file-reading or local-command tools, still apply authentication/authorization proportionate to risk.
+- Restrict filesystem, network, and process-account privileges.
 
-STDIO Server không dùng CORS vì không có browser HTTP request ở kênh này; điều đó không có nghĩa tool STDIO mặc định an toàn. Phân quyền và xác minh đầu vào vẫn cần thiết.
+STDIO servers do not use CORS because no browser HTTP requests travel over that channel; that does not mean STDIO tools are safe by default. Authorization and input validation remain essential.
 
-### 12.2. Server sau reverse proxy
+### 12.2. Servers Behind a Reverse Proxy
 
-Với MCP Server sau ingress/load balancer:
+For MCP Servers behind an ingress/load balancer:
 
-1. Áp dụng TLS ở ranh giới phù hợp và kiểm soát kết nối proxy → app.
-2. Đảm bảo proxy giữ hoặc chuyển `Origin`, `Authorization` và các header MCP cần thiết theo chính sách.
-3. Chỉ tin `Forwarded` hoặc `X-Forwarded-*` từ proxy được cấu hình tin cậy; không nhận tùy ý từ Internet.
-4. Không để proxy và Spring Boot thêm các giá trị CORS mâu thuẫn.
-5. Với SSE, kiểm tra buffering, timeout, đóng kết nối và header response.
-6. Nếu cần session, quản lý `Mcp-Session-Id` và cách ghép session với principal/tenant, đặc biệt khi chạy nhiều instance.
+1. Enforce TLS at the appropriate boundary and secure proxy → app connections.
+2. Ensure the proxy preserves or forwards `Origin`, `Authorization`, and required MCP headers per policy.
+3. Trust `Forwarded` or `X-Forwarded-*` only from explicitly trusted proxies; never accept them arbitrarily from the Internet.
+4. Do not let both the proxy and Spring Boot emit conflicting CORS headers.
+5. For SSE, verify buffering, timeouts, connection closes, and response headers.
+6. If using sessions, manage `Mcp-Session-Id` and principal/tenant binding, especially across multiple instances.
 
-CORS/Origin ở gateway có thể bổ sung cho kiểm tra trong ứng dụng, nhưng phải biết **thành phần nào chịu trách nhiệm cuối cùng** để tránh tình huống proxy bỏ qua một method/đường dẫn.
+Gateway-level CORS/Origin checks can complement application-level checks, but be clear on **which component holds final responsibility** so proxies do not accidentally bypass a method or path.
 
-## 13. Bài thực hành thiết kế: bảo vệ MCP HTTP Server đơn hàng
+## 13. Design Lab: Securing an Order HTTP MCP Server
 
-**Tình huống:** Đội dự án có `support-assistant` viết bằng Spring AI, `order-mcp-server` dùng Streamable HTTP và công bố `get_order_status`, `create_refund`. Ứng dụng web nằm tại `https://assistant.example.com`; Server nằm tại `https://mcp.example.com/mcp`. Các nhân viên có scope `orders:read`; chỉ nhóm được ủy quyền có scope `refunds:create`.
+**Scenario:** A team runs `support-assistant` written with Spring AI and `order-mcp-server` using Streamable HTTP exposing `get_order_status` and `create_refund`. The web app lives at `https://assistant.example.com`; the server lives at `https://mcp.example.com/mcp`. Staff hold scope `orders:read`; only an authorized group holds `refunds:create`.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Vẽ luồng browser → Spring AI Host → MCP Server và một biến thể browser gọi trực tiếp MCP Server. Xác định **ở mỗi ranh giới HTTP** bên nào cần CORS.
-2. Đặt allowlist origin rõ ràng, trình bày preflight cho `POST` có `Authorization` và `Content-Type: application/json`; nói rõ vì sao preflight không phải authentication.
-3. Thiết kế Origin guard để từ chối `https://evil.example` nhưng không tự xem request thiếu Origin là được phép thực thi tool.
-4. Cấu hình kiểm tra bearer token, scope và principal ở Server; truyền principal đã xác thực vào service nghiệp vụ.
-5. Với `get_order_status`, xác minh người gọi được xem đúng đơn hàng và tenant. Với `create_refund`, thêm kiểm tra scope, điều kiện nghiệp vụ, xác nhận khi cần và idempotency.
-6. Kiểm thử một request có Origin hợp lệ nhưng không token; một request có token hợp lệ nhưng đọc đơn sai quyền; một request từ Java không Origin; một response MCP dạng SSE.
-7. Giả lập response bị browser chặn đọc sau khi tool ghi được gọi. Chứng minh cách đối soát để không tạo hoàn tiền hai lần.
+1. Diagram the browser → Spring AI Host → MCP Server flow alongside a variant where the browser calls the MCP Server directly. Identify **at each HTTP boundary** which side needs CORS.
+2. Define an explicit origin allowlist and show the preflight for `POST` carrying `Authorization` and `Content-Type: application/json`; explain why preflight is not authentication.
+3. Design an Origin guard that rejects `https://evil.example` without automatically treating Origin-less requests as authorized to execute tools.
+4. Configure bearer token, scope, and principal verification on the server; pass the verified principal into the business service.
+5. For `get_order_status`, verify the caller can view that exact order and tenant. For `create_refund`, add scope checks, business eligibility checks, confirmation where needed, and idempotency.
+6. Test a request with a valid Origin but no token; a request with a valid token reading an unauthorized order; a Java request with no Origin; and an SSE MCP response.
+7. Simulate the browser blocking response reading after a write tool was invoked. Demonstrate reconciliation so a refund is never issued twice.
 
-**Tiêu chí đạt:** Người học phân biệt được CORS, Origin và xác thực/phân quyền bằng hành vi cụ thể; Server từ chối origin không hợp lệ; Client không có quyền không đọc/ghi dữ liệu; Spring AI `ChatClient` chỉ được cung cấp những tool đã được Host cho phép; HTTP/SSE và MCP handshake hoạt động trong phạm vi chính sách an toàn.
+**Completion criteria:** The learner distinguishes CORS, Origin, and authentication/authorization through concrete behavior; the server rejects invalid origins; unauthorized clients neither read nor write data; Spring AI `ChatClient` receives only Host-permitted tools; and HTTP/SSE plus the MCP handshake operate within security policy.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**1. Nếu trình duyệt không cho đọc response vì CORS, thao tác `create_refund` chắc chắn chưa chạy đúng không?**
+**1. If the browser refuses to let JavaScript read a response due to CORS, does that guarantee `create_refund` never ran?**
 
-Không. CORS có thể chặn JavaScript đọc response trong khi request đã được gửi hoặc thao tác đã xử lý. Cần chặn trên Server và kiểm tra trạng thái nghiệp vụ.
+No. CORS can block JavaScript from reading the response after the request was sent or even processed. Block unauthorized calls server-side and check business state.
 
-**2. Tại sao Java MCP Client có thể gọi Server dù Browser Client bị CORS chặn?**
+**2. Why can a Java MCP Client call the server even when a Browser Client is blocked by CORS?**
 
-Vì CORS là quy tắc được trình duyệt thực thi. Java HTTP Client không bị browser áp dụng quy tắc đó; nhưng vẫn phải tuân theo chính sách HTTP, xác thực và phân quyền Server.
+Because CORS is enforced by browsers. A Java HTTP client is not subject to browser CORS enforcement, though it must still satisfy server HTTP policies, authentication, and authorization.
 
-**3. Kiểm tra `Origin` đã đủ chứng minh danh tính người dùng chưa?**
+**3. Is checking `Origin` enough to prove user identity?**
 
-Chưa. Origin có thể bị Client ngoài browser giả mạo. Server cần xác thực credential và phân quyền tài nguyên/công cụ.
+No. `Origin` can be spoofed by non-browser clients. The server requires credential authentication and resource/tool authorization.
 
-**4. Vì sao `OPTIONS /mcp` thường không yêu cầu bearer token?**
+**4. Why does `OPTIONS /mcp` normally not require a bearer token?**
 
-Vì đây là CORS preflight do trình duyệt gửi để hỏi method và header. Request thật cần token và được kiểm tra riêng. Mở preflight không có nghĩa mở endpoint nghiệp vụ.
+Because it is a browser-sent CORS preflight asking about permitted methods and headers. Real requests require tokens and are checked separately. Permitting preflight does not open business endpoints.
 
-**5. Token JWT hợp lệ có đủ để xem đơn hàng của bất cứ ai không?**
+**5. Is a valid JWT enough to view anyone's order?**
 
-Không. JWT hợp lệ chỉ xác thực principal và claims; service phải kiểm tra scope, owner/tenant và chính sách của đúng đơn hàng.
+No. A valid JWT only authenticates the principal and claims; the service must verify scopes, owner/tenant matching, and order-specific policies.
 
-**6. `Mcp-Session-Id` có thể thay header `Authorization` không?**
+**6. Can `Mcp-Session-Id` replace the `Authorization` header?**
 
-Không. Nó định danh phiên MCP nếu Server sử dụng session, không tự chứng minh danh tính và quyền.
+No. It identifies an MCP session if the server uses sessions; it proves neither identity nor permissions.
 
-**7. Khi chuyển MCP Server từ STDIO sang Streamable HTTP, có thể giữ nguyên mọi giả định bảo mật không?**
+**7. When migrating an MCP Server from STDIO to Streamable HTTP, can all security assumptions stay the same?**
 
-Không. HTTP tạo thêm bề mặt mạng, header, origin, CORS và cơ chế xác thực/ủy quyền tương ứng. Logic nghiệp vụ vẫn cần bảo vệ dữ liệu, nhưng cấu hình biên giao vận phải được thiết kế lại.
+No. HTTP introduces network exposure, headers, origins, CORS, and corresponding authn/authz mechanisms. Business logic still protects data, but transport-boundary security must be redesigned.
 
 ---
 
-**Điều cần nhớ:** **CORS** là cơ chế để **browser** quyết định JavaScript có đọc được response cross-origin; **kiểm tra Origin** là chính sách **Server** nhằm từ chối nguồn web không được phép, đặc biệt quan trọng với MCP HTTP và DNS rebinding; **authentication/authorization** mới quyết định **ai** được sử dụng tool và **dữ liệu nào** được truy cập. Khi triển khai MCP Server bằng Spring AI, hãy cấu hình ba lớp đúng nhiệm vụ, kiểm tra riêng preflight, request thật, SSE và quyền nghiệp vụ — không dùng một cơ chế để thay thế hai cơ chế còn lại.
+**Key takeaway:** **CORS** is a **browser** mechanism governing whether JavaScript can read cross-origin responses; **Origin validation** is a **server** policy rejecting unauthorized web origins, especially critical for HTTP MCP and DNS rebinding; **authentication/authorization** decides **who** may use tools and **which data** they can access. When deploying an MCP Server with Spring AI, configure all three layers for their exact responsibilities and test preflight, real requests, SSE, and business permissions separately—never substitute one mechanism for the other two.

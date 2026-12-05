@@ -1,41 +1,41 @@
-# Diễn giải test failure
+# Interpreting test failures
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, kiểm thử giúp xác nhận application event được phát, định tuyến, xử lý và phục hồi đúng theo hợp đồng giữa các module. Khi một test thất bại, dòng báo đỏ chỉ cho biết một điều kiện mong đợi không được đáp ứng. Nó chưa tự nói nguyên nhân nằm ở logic nghiệp vụ, cấu hình Spring, transaction, bất đồng bộ, database, broker hay chính test.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, tests verify that application events are published, routed, handled, and recovered according to inter-module contracts. When a test fails, the red failure line only tells you an expected condition was not met. It does not by itself tell you whether the root cause lies in business logic, Spring configuration, transactions, asynchronous execution, the database, the broker, or the test itself.
 
-**Diễn giải test failure** là quá trình chuyển từ tín hiệu thất bại sang một giả thuyết có bằng chứng, xác định boundary có vấn đề và chọn bước kiểm tra tiếp theo. Mục tiêu là hiểu test đang chứng minh điều gì, thực tế đã xảy ra điều gì, hai điều đó khác nhau ở đâu và bằng chứng nào phân biệt được các nguyên nhân có thể.
+**Interpreting test failures** is the process of moving from a failure signal to an evidence-backed hypothesis, pinpointing the problematic boundary, and picking the next diagnostic check. The goal is understanding what the test proves, what actually happened, where the two diverge, and what evidence distinguishes candidate causes.
 
-Một cách điều tra tốt bắt đầu từ failure đầu tiên, đọc assertion cùng stack trace, dựng lại timeline của test và kiểm tra đúng phạm vi phụ thuộc. Không nên sửa ngay assertion hoặc tăng timeout chỉ để làm test xanh khi chưa hiểu hành vi nào đã thay đổi.
+A sound investigation starts from the first failure, reads the assertion alongside the stack trace, reconstructs the test timeline, and inspects the right dependency scope. Never tweak assertions or raise timeouts just to make a test green before understanding what behavior changed.
 
-## 1. Một test failure thực sự nói lên điều gì?
+## 1. What does a test failure actually tell you?
 
-Test failure có thể đến từ nhiều loại tín hiệu:
+Test failures can originate from several kinds of signals:
 
-- **Assertion failure:** kết quả thực tế khác kết quả mong đợi.
-- **Exception:** test hoặc code được gọi ném lỗi ngoài dự kiến.
-- **Timeout:** điều kiện chưa đạt trong khoảng thời gian cho phép.
-- **Context/bootstrap failure:** Spring không tạo được ApplicationContext hoặc bean.
-- **Infrastructure failure:** database, broker, HTTP service hoặc container không sẵn sàng.
-- **Test discovery/execution failure:** test không được phát hiện, bị bỏ qua hoặc runner không thực thi như dự kiến.
-- **Flaky failure:** cùng code và dữ liệu nhưng kết quả thay đổi giữa các lần chạy.
+- **Assertion failure:** the actual result differs from the expected result.
+- **Exception:** the test or code under test threw an unexpected error.
+- **Timeout:** a condition was not met within the allowed time window.
+- **Context/bootstrap failure:** Spring failed to build the ApplicationContext or a bean.
+- **Infrastructure failure:** a database, broker, HTTP service, or container is unavailable.
+- **Test discovery/execution failure:** the test was not discovered, was skipped, or did not execute as expected.
+- **Flaky failure:** the same code and data yield different outcomes across runs.
 
-Cần phân biệt test failure với test error theo cách test runner hiển thị. Assertion thường cho biết một kỳ vọng cụ thể sai; exception có thể khiến test dừng trước khi tới assertion. Tuy nhiên, tên phân loại của runner không đủ để kết luận nguyên nhân. Một assertion có thể thất bại do môi trường, còn exception có thể là bug nghiệp vụ.
+Distinguish a test failure from a test error in how the test runner reports it. An assertion typically indicates a specific expectation was violated; an exception may abort the test before reaching assertions. However, the runner's label alone is not enough to identify the root cause. An assertion can fail due to an environment issue, while an exception can stem from a business logic bug.
 
-Ví dụ, test chờ InventoryReserved nhưng timeout. Điều đó chỉ chứng minh event chưa được quan sát trong thời hạn test. Nó chưa chứng minh publisher không phát event: listener có thể chưa được đăng ký, transaction chưa commit, executor bị nghẽn, database ghi thất bại hoặc test đang chờ sai điều kiện.
+For example, a test waiting for `InventoryReserved` times out. That only proves the event was not observed within the test window. It does not prove the publisher failed to emit the event: the listener might not be registered, the transaction might not have committed, the executor might be saturated, database writes might have failed, or the test might be waiting on the wrong condition.
 
-## 2. Đọc failure theo thứ tự
+## 2. Reading a failure in order
 
-Khi test thất bại, hãy thu thập thông tin theo thứ tự để tránh bị cuốn vào các dòng log thứ yếu:
+When a test fails, gather evidence systematically so you do not get distracted by secondary log noise:
 
-1. Tên test, class, module và test runner.
-2. Failure đầu tiên theo thời gian, không chỉ failure cuối cùng trong báo cáo.
-3. Loại failure: assertion, exception, timeout, bootstrap hay infrastructure.
-4. Expected và actual value, nếu có.
-5. Exception type, message và nguyên nhân lồng bên trong (root cause).
-6. Stack trace tại frame đầu tiên thuộc code của dự án.
-7. Log và event timeline ngay trước thời điểm thất bại.
-8. Trạng thái database, queue, publication hoặc test fixture liên quan.
+1. Test name, class, module, and test runner.
+2. The first failure chronologically, not just the last failure in the report.
+3. Failure category: assertion, exception, timeout, bootstrap, or infrastructure.
+4. Expected and actual values, if present.
+5. Exception type, message, and nested root cause.
+6. The first stack trace frame belonging to project code.
+7. Logs and event timeline immediately preceding the failure.
+8. Relevant database, queue, publication, or test fixture state.
 
-Ví dụ assertion:
+Example assertion:
 
 ~~~text
 org.opentest4j.AssertionFailedError:
@@ -44,71 +44,71 @@ expected: <COMPLETED>
     at OrderScenarioTests.paymentCapturedCompletesOrder(OrderScenarioTests.java:84)
 ~~~
 
-Điều có thể kết luận ngay là test quan sát saga ở trạng thái WAITING_FOR_PAYMENT tại thời điểm assertion, trong khi kỳ vọng COMPLETED. Chưa thể kết luận Payment listener không chạy. Cần xem event PaymentCaptured đã được phát chưa, process manager đã nhận chưa, command tiếp theo có được ghi outbox không và test đã chờ đúng trạng thái cuối chưa.
+What can be concluded immediately is that the test observed the saga in `WAITING_FOR_PAYMENT` at assertion time, whereas it expected `COMPLETED`. You cannot yet conclude the Payment listener failed to run. Check whether `PaymentCaptured` was emitted, whether the process manager received it, whether the next command was written to the outbox, and whether the test waited for the right terminal state.
 
-Không chỉ đọc dòng cuối stack trace. Các frame của framework cho biết đường đi qua Spring, JUnit hoặc broker client; frame đầu tiên trong code ứng dụng thường chỉ ra nơi exception được ném hoặc assertion được thực hiện.
+Do not read only the bottom line of a stack trace. Framework frames reveal the path through Spring, JUnit, or the broker client; the first frame in application code usually indicates where the exception was thrown or the assertion failed.
 
-## 3. Phân biệt expected, actual và điều kiện quan sát
+## 3. Distinguishing expected, actual, and observation point
 
-Assertion luôn có ba phần cần hiểu:
+Every assertion has three parts to understand:
 
-- **Expected:** hợp đồng hoặc trạng thái test cho rằng phải xảy ra.
-- **Actual:** giá trị test thực sự quan sát được.
-- **Observation point:** thời điểm và cách test đọc giá trị đó.
+- **Expected:** the contract or state the test claims must happen.
+- **Actual:** the value the test actually observed.
+- **Observation point:** when and how the test read that value.
 
-Một expected đúng về nghiệp vụ vẫn có thể được kiểm tra quá sớm. Ví dụ, listener chạy bất đồng bộ và test đọc repository ngay sau khi publish event. Actual là trạng thái cũ vì consumer chưa hoàn tất, không nhất thiết vì logic sai.
+A business-wise valid expectation can still be checked too early. For instance, a listener runs asynchronously and the test queries the repository right after publishing the event. The actual value is stale because the consumer has not finished yet, not necessarily because the logic is broken.
 
-Ngược lại, một test có thể chờ quá lâu và vô tình che giấu độ trễ vượt SLO. Hãy xác định timeout có phải giới hạn kỹ thuật của test hay phản ánh yêu cầu nghiệp vụ.
+Conversely, a test might wait too long and accidentally mask latency exceeding an SLO. Determine whether the timeout is a technical test cap or reflects a business requirement.
 
-Khi assertion thất bại, viết lại thành câu rõ ràng: “Tại thời điểm T, test đọc trạng thái S, trong khi hành vi yêu cầu trạng thái E sau điều kiện C.” Câu này buộc việc điều tra xem xét cả dữ liệu, timeline và điều kiện kích hoạt.
+When an assertion fails, rephrase it as a concrete statement: "At time T, the test read state S, whereas behavior requires state E after condition C." That phrasing forces the investigation to check data, timeline, and trigger conditions together.
 
-## 4. Tìm failure đầu tiên và phân biệt lỗi dây chuyền
+## 4. Finding the first failure and separating cascading errors
 
-Một test suite có thể hiển thị hàng chục lỗi sau một nguyên nhân gốc. Ví dụ, Spring context không khởi động được khiến mọi test dùng context đó đều lỗi. Nếu chỉ sửa từng assertion phía sau, sẽ mất thời gian mà không giải quyết nguyên nhân.
+A test suite may display dozens of errors following one root cause. For example, a Spring context failing to start causes every test sharing that context to fail. Fixing downstream assertions one by one wastes time without resolving the underlying cause.
 
-Hãy tìm lỗi đầu tiên theo trình tự thực thi:
+Locate the earliest failure in execution order:
 
-- Lỗi tạo context có thể làm các test sau cùng context thất bại.
-- Database không khởi động có thể gây hàng loạt connection timeout.
-- Một test không cleanup queue có thể làm test tiếp theo nhận message cũ.
-- Một migration thất bại có thể khiến repository test lỗi vì schema không đúng.
-- Một event handler ném exception có thể khiến nhiều assertion downstream cùng timeout.
+- A context creation error can break all subsequent tests sharing that context.
+- A database failing to start can cause widespread connection timeouts.
+- A test failing to clean up a queue can feed stale messages into the next test.
+- A failed migration can break repository tests due to an invalid schema.
+- An exception in an event handler can cause multiple downstream assertions to time out together.
 
-Nhóm các failure theo cùng root cause, exception type, context hoặc dependency. Nếu nhiều test có cùng lỗi đầu tiên, điều tra failure chung trước khi đọc từng assertion còn lại.
+Group failures by shared root cause, exception type, context, or dependency. When multiple tests share the same initial error, investigate that common failure before reading remaining individual assertions.
 
-Tuy nhiên, không mặc định mọi lỗi xuất hiện sau là hệ quả. Một lần chạy có thể có nhiều failure độc lập. Sau khi sửa nguyên nhân gốc, chạy lại phạm vi phù hợp để xem failure nào còn tồn tại.
+However, do not assume every later error is merely a cascade. A single run can contain multiple independent failures. After fixing the root cause, re-run the relevant scope to see which failures remain.
 
-## 5. Phân loại nguyên nhân theo boundary
+## 5. Classifying root causes by boundary
 
-Một cách hữu ích là gắn failure với boundary có thể tạo ra nó:
+A practical approach is mapping a failure to the boundary capable of producing it:
 
-| Nhóm | Dấu hiệu thường gặp | Bằng chứng cần tìm |
+| Category | Common symptoms | Evidence to look for |
 |---|---|---|
-| Domain/application logic | Kết quả nghiệp vụ hoặc state transition sai | Input, state trước/sau, nhánh quyết định |
-| Module wiring | Bean hoặc listener không được tạo/đăng ký | ApplicationContext, component scan, module boundary |
-| Transaction | Hành vi phụ thuộc commit/rollback sai | Transaction timeline, transaction manager, database state |
-| Async execution | Timeout hoặc kết quả đến muộn | Executor, thread, queue task, completion condition |
-| Event publication | Publication thiếu hoặc chưa hoàn tất | Event ID, registry state, listener outcome |
-| Broker/transport | Routing, ACK, redelivery hoặc serialization lỗi | Queue/topic, headers, broker log, consumer log |
-| Test fixture/isolation | Dữ liệu cũ, test phụ thuộc thứ tự | Seed data, cleanup, namespace, execution order |
-| Infrastructure | Connection refused, resource unavailable | Health, endpoint, container logs, credentials |
-| Test expectation | Assertion dựa vào implementation hoặc thời điểm sai | Contract, observation point, setup và assertion |
+| Domain/application logic | Wrong business outcome or state transition | Inputs, before/after state, decision branches |
+| Module wiring | Bean or listener not created/registered | ApplicationContext, component scan, module boundaries |
+| Transaction | Wrong commit/rollback-dependent behavior | Transaction timeline, transaction manager, database state |
+| Async execution | Timeouts or late results | Executor, threads, task queue, completion condition |
+| Event publication | Missing or incomplete publications | Event ID, registry state, listener outcome |
+| Broker/transport | Routing, ACK, redelivery, or serialization errors | Queue/topic, headers, broker logs, consumer logs |
+| Test fixture/isolation | Stale data, test order dependency | Seed data, cleanup, namespaces, execution order |
+| Infrastructure | Connection refused, resource unavailable | Health checks, endpoints, container logs, credentials |
+| Test expectation | Assertion coupled to wrong implementation or timing | Contract, observation point, setup and assertions |
 
-Đây là cách phân loại để định hướng, không phải cây quyết định tuyệt đối. Một lỗi transaction có thể biểu hiện thành timeout async; một lỗi fixture có thể làm domain assertion sai. Hãy dùng bằng chứng để thu hẹp phạm vi.
+This classification guides investigation rather than acting as a rigid decision tree. A transaction bug can manifest as an async timeout; a fixture bug can cause a domain assertion to fail. Use evidence to narrow the scope.
 
-## 6. Đọc stack trace và root cause
+## 6. Reading stack traces and root causes
 
-Stack trace thường có nhiều lớp exception. Exception ngoài cùng có thể là **ListenerExecutionFailedException**, trong khi nguyên nhân bên trong là constraint violation, conversion error hoặc lỗi nghiệp vụ.
+Stack traces often wrap multiple exception layers. The outermost exception might be **ListenerExecutionFailedException**, while the inner cause is a constraint violation, conversion error, or business exception.
 
-Cách đọc:
+How to read them:
 
-1. Bắt đầu từ exception ngoài cùng để hiểu framework đang báo lỗi ở giai đoạn nào.
-2. Đi qua các chuỗi **Caused by** tới nguyên nhân sâu nhất có ý nghĩa.
-3. Tìm frame đầu tiên thuộc code ứng dụng.
-4. Xác định input hoặc message liên quan tới frame đó.
-5. Đối chiếu với log cùng correlationId/eventId.
+1. Start at the outermost exception to see which stage the framework reported failing.
+2. Walk down the **Caused by** chain to the deepest meaningful cause.
+3. Locate the first frame in application code.
+4. Identify the input or message tied to that frame.
+5. Correlate with logs sharing the same correlationId/eventId.
 
-Ví dụ:
+Example:
 
 ~~~text
 ListenerExecutionFailedException: Listener method failed
@@ -119,79 +119,79 @@ duplicate key value violates unique constraint "uq_event_id"
     at InventoryEventHandler.handle(InventoryEventHandler.java:41)
 ~~~
 
-Đoạn này gợi ý insert inbox gặp duplicate key. Có thể đây là duplicate delivery bình thường nhưng repository chưa xử lý insert-if-absent; cũng có thể test dùng eventId trùng ngoài dự kiến. Cần kiểm tra consumer scope, fixture và transaction semantics trước khi sửa unique constraint.
+This snippet indicates an inbox insert hit a duplicate key. It could be normal duplicate delivery where the repository lacks insert-if-absent handling, or the test might have reused an eventId unexpectedly. Inspect consumer scope, fixtures, and transaction semantics before touching the unique constraint.
 
-Không bỏ qua exception đầu tiên trong log nếu một listener retry nhiều lần. Lỗi ở lần đầu có thể khác lỗi cuối cùng sau khi retry hoặc sau khi message được dead-letter.
+Do not ignore the first exception in logs when a listener retries multiple times. The initial error can differ from the final error after retries or dead-lettering.
 
-## 7. Diễn giải lỗi khởi tạo Spring context
+## 7. Interpreting Spring context initialization failures
 
-Nếu test fail trước khi method test chạy, hãy xem đây là lỗi bootstrap cho tới khi có bằng chứng khác. Những nguyên nhân phổ biến:
+If a test fails before the test method body runs, treat it as a bootstrap failure until proven otherwise. Common causes:
 
-- Bean không được tìm thấy hoặc có nhiều candidate.
-- Configuration chỉ được bật ở profile khác.
-- Dependency ngoài bị tạo trong context nhưng không có endpoint test.
-- Module bootstrap mode không bao gồm dependency cần thiết.
-- Bean test double không được đăng ký hoặc bị trùng với bean thật.
-- Circular dependency hoặc module dependency không hợp lệ.
-- Property bắt buộc bị thiếu hoặc sai kiểu.
+- A bean cannot be found or has multiple candidates.
+- Configuration is only enabled under another profile.
+- An external dependency is instantiated in the context without a test endpoint.
+- The module bootstrap mode excludes a required dependency.
+- A test double bean is missing or conflicts with a real bean.
+- A circular dependency or invalid module dependency exists.
+- A required property is missing or has the wrong type.
 
-Với **@ApplicationModuleTest**, kiểm tra module test đang nằm trong package nào và bootstrap mode có phù hợp không. **STANDALONE**, **DIRECT_DEPENDENCIES** và **ALL_DEPENDENCIES** tạo phạm vi context khác nhau. Một test chạy ở mode hẹp có thể thiếu bean mà mode rộng hơn có; điều đó không tự động có nghĩa phải tăng mode. Hãy xác định dependency đó có thuộc hợp đồng module cần kiểm tra hay nên được thay bằng test double.
+With **@ApplicationModuleTest**, check which package the test resides in and whether the bootstrap mode fits. **STANDALONE**, **DIRECT_DEPENDENCIES**, and **ALL_DEPENDENCIES** construct different context scopes. A test running under a narrower mode may lack a bean present in a broader mode; that does not automatically mean you should widen the mode. Determine whether that dependency belongs to the module contract under test or should be replaced with a test double.
 
-Đọc phần đầu của context failure và **Caused by** đầu tiên có liên quan. Các lỗi “ApplicationContext failure threshold exceeded” ở test sau có thể chỉ là hậu quả của lần khởi tạo đầu tiên thất bại.
+Read the start of the context failure and the first relevant **Caused by**. Errors like "ApplicationContext failure threshold exceeded" on later tests are often just consequences of the initial startup failure.
 
-## 8. Diễn giải lỗi event không tới listener
+## 8. Interpreting events not reaching listeners
 
-Khi test publish event nhưng listener không tạo ra kết quả, hãy dựng lại chuỗi:
+When a test publishes an event yet the listener produces no outcome, reconstruct the chain:
 
-1. Use case có thực sự được gọi không?
-2. Publisher có được gọi với event đúng type và payload không?
-3. Event được publish trong transaction nào?
-4. Listener có được Spring đăng ký trong context test không?
-5. Listener có điều kiện filter, profile hoặc qualifier nào không?
-6. Event có được phát sau commit hay bị rollback?
-7. Listener có chạy bất đồng bộ không?
-8. Listener có ném exception hoặc retry không?
-9. Test đang quan sát kết quả ở đâu và sau bao lâu?
+1. Was the use case actually invoked?
+2. Was the publisher called with the right event type and payload?
+3. Within which transaction was the event published?
+4. Was the listener registered by Spring in the test context?
+5. Does the listener have filter conditions, profiles, or qualifiers?
+6. Was the event emitted after commit or rolled back?
+7. Does the listener execute asynchronously?
+8. Did the listener throw an exception or enter retry?
+9. Where and how long after is the test observing the outcome?
 
-Không dùng một mock publisher để kết luận event bus thật đã dispatch. Nếu mục tiêu là kiểm tra listener registration, hãy publish event qua Spring mechanism trong module test. Nếu mục tiêu chỉ là logic handler, gọi application service trực tiếp là phạm vi unit test phù hợp.
+Do not use a mocked publisher to conclude that the real event bus dispatched an event. When testing listener registration, publish events through Spring's mechanism in a module test. When testing only handler logic, calling the application service directly is an appropriate unit test scope.
 
-Với Spring Modulith, kiểm tra annotation listener, package/module placement, bootstrap configuration và loại listener được dùng. Listener thông thường, transactional listener và **@ApplicationModuleListener** có semantics khác nhau; đừng giả định mọi listener đều chạy ở cùng thời điểm hoặc cùng thread.
+With Spring Modulith, check listener annotations, package/module placement, bootstrap configuration, and the listener type in use. Standard listeners, transactional listeners, and **@ApplicationModuleListener** have different semantics; never assume all listeners execute at the same time or on the same thread.
 
-## 9. Diễn giải lỗi transaction và AFTER_COMMIT
+## 9. Interpreting transaction and AFTER_COMMIT failures
 
-Một test có thể thất bại vì event được phát khi transaction chưa commit, hoặc vì test không commit transaction nên listener AFTER_COMMIT không được kích hoạt.
+A test may fail because an event was emitted when the transaction had not yet committed, or because the test never committed the transaction so `AFTER_COMMIT` listeners never fired.
 
-Hãy lập timeline:
+Draw the timeline:
 
 ~~~text
-T1  Bắt đầu transaction
-T2  Use case thay đổi dữ liệu
-T3  Application event được publish
-T4  Transaction commit hoặc rollback
-T5  Transactional listener đủ điều kiện được kích hoạt
-T6  Listener xử lý và ghi dữ liệu đích
-T7  Test quan sát trạng thái
+T1  Start transaction
+T2  Use case mutates data
+T3  Application event is published
+T4  Transaction commits or rolls back
+T5  Eligible transactional listeners are triggered
+T6  Listener processes and writes target data
+T7  Test observes state
 ~~~
 
-Nếu test method tự động rollback khi kết thúc, T4 có thể là rollback thay vì commit. Khi đó listener AFTER_COMMIT không chạy theo kỳ vọng. Nếu listener async, T7 có thể xảy ra trước T6.
+If a test method automatically rolls back upon completion, T4 may be a rollback instead of a commit. In that case, `AFTER_COMMIT` listeners will not run as expected. If the listener is asynchronous, T7 may happen before T6.
 
-Để diễn giải chính xác, xác nhận transaction manager, propagation, phase của listener, test transaction và cách test chờ. Kiểm tra dữ liệu nguồn và đích sau commit. Không chỉ verify method publisher đã được gọi, vì publish event và listener hoàn tất là hai mốc khác nhau.
+To interpret accurately, confirm the transaction manager, propagation, listener phase, test transaction behavior, and how the test waits. Inspect both source and target data after commit. Do not merely verify the publisher method was called, because publishing an event and completing a listener are two distinct milestones.
 
-Nếu assertion yêu cầu listener không chạy khi rollback, test cần thực hiện rollback có chủ đích và quan sát tác dụng phụ ở module nhận. Nếu yêu cầu listener chạy sau commit, phải có một commit thực sự trong kịch bản test.
+If an assertion requires the listener not to run on rollback, the test must perform an intentional rollback and observe side effects in the receiving module. If the listener is expected to run after commit, an actual commit must occur in the test scenario.
 
-## 10. Diễn giải lỗi bất đồng bộ và timeout
+## 10. Interpreting asynchronous and timeout failures
 
-Timeout cho biết điều kiện chưa đạt trong thời gian chờ. Với listener bất đồng bộ, có thể có nhiều nguyên nhân:
+A timeout indicates the condition was not met within the wait window. With asynchronous listeners, there are several possible causes:
 
-- Executor chưa chạy task hoặc thread pool đã bão hòa.
-- Listener đang chờ database connection hoặc dependency ngoài.
-- Task bị chặn bởi lock hoặc deadlock.
-- Event chưa được commit nên listener chưa được kích hoạt.
-- Test chờ sai trạng thái hoặc dùng ID khác với event đã phát.
-- Listener đã thất bại nhưng exception chỉ được ghi log ở thread khác.
-- Timeout của test ngắn hơn độ trễ hợp lệ trong môi trường CI.
+- The executor has not run the task yet or the thread pool is saturated.
+- The listener is blocked waiting for a database connection or external dependency.
+- The task is blocked by a lock or deadlock.
+- The event has not committed yet, so the listener has not been triggered.
+- The test is waiting on the wrong state or a different ID than the emitted event.
+- The listener failed, yet the exception was only logged on another thread.
+- The test timeout is shorter than legitimate latency in the CI environment.
 
-Hãy kiểm tra log theo eventId/correlationId, executor metrics, thread dump nếu có, thời gian query và trạng thái database. Với Awaitility, điều kiện chờ nên quan sát kết quả nghiệp vụ:
+Check logs by eventId/correlationId, executor metrics, thread dumps if available, query timings, and database state. With Awaitility, wait conditions should observe business outcomes:
 
 ~~~java
 await()
@@ -202,157 +202,157 @@ await()
     );
 ~~~
 
-Không tăng timeout một cách máy móc. Trước tiên xác định thời gian thực tế và yêu cầu nghiệp vụ. Nếu listener hoàn tất trong 8 giây trong khi test cho 2 giây, cần tìm xem đó là môi trường chậm, executor nghẽn hay regression hiệu năng. Timeout dài hơn có thể giảm flaky nhưng cũng che giấu lỗi tiến độ.
+Do not increase timeouts mechanically. First determine actual timings and business expectations. If a listener takes 8 seconds while the test allows 2 seconds, find out whether it is a slow environment, a congested executor, or a performance regression. Longer timeouts reduce flakiness at the cost of hiding progress bugs.
 
-## 11. Diễn giải lỗi Event Publication Registry
+## 11. Interpreting Event Publication Registry failures
 
-Event Publication Registry theo dõi publication tới transactional listeners. Khi test báo publication incomplete hoặc resubmit không cho kết quả, cần phân biệt:
+The Event Publication Registry tracks publications to transactional listeners. When a test reports an incomplete publication or resubmission yields no effect, distinguish:
 
-- Listener chưa được kích hoạt do transaction chưa commit.
-- Listener đã chạy nhưng ném exception.
-- Publication persistence không được cấu hình như test kỳ vọng.
-- Listener hoàn tất nhưng trạng thái publication chưa được cập nhật.
-- Test đọc registry trước khi listener async kết thúc.
-- Resubmit không chọn publication hoặc listener phù hợp.
-- Test đang dùng persistence/context khác với nơi event được publish.
+- The listener was never triggered because the transaction never committed.
+- The listener ran and threw an exception.
+- Publication persistence is not configured as the test expects.
+- The listener completed, yet the publication status was not updated.
+- The test queried the registry before an asynchronous listener finished.
+- Resubmission did not select the matching publication or listener.
+- The test uses a different persistence store/context than where the event was published.
 
-Hãy ghi nhận event type, listener identifier, publication state, thời điểm tạo, thời điểm hoàn tất và exception cuối. Kiểm tra trạng thái qua API được hỗ trợ của phiên bản Spring Modulith thay vì phụ thuộc trực tiếp vào bảng nội bộ nếu không cần.
+Record the event type, listener identifier, publication state, creation time, completion time, and last exception. Inspect state via the API supported by your Spring Modulith version rather than relying directly on internal tables unnecessarily.
 
-Một publication incomplete không tự chứng minh event đã mất. Nó cho biết publication chưa được ghi nhận hoàn tất theo cơ chế registry. Điều tra listener outcome và transaction trước khi resubmit, đặc biệt khi handler có tác dụng phụ ngoài database. Consumer cần idempotency để resubmit không tạo tác dụng phụ lặp.
+An incomplete publication does not by itself prove the event was lost. It indicates the publication has not been recorded as completed by the registry mechanism. Investigate the listener outcome and transaction before resubmitting, especially when handlers perform side effects outside the database. Consumers need idempotency so resubmission does not duplicate side effects.
 
-## 12. Diễn giải lỗi broker và transport
+## 12. Interpreting broker and transport failures
 
-Khi event đi qua RabbitMQ hoặc Kafka, cần tách lỗi ở producer, broker, consumer và adapter.
+When events flow through RabbitMQ or Kafka, isolate errors across producer, broker, consumer, and adapter.
 
-**Producer:** serialization fail, publish exception, routing key sai, broker confirm không đến hoặc outbox không được dispatch.
+**Producer:** serialization failure, publish exception, wrong routing key, missing broker confirm, or outbox not dispatched.
 
-**Broker:** exchange/queue/topic chưa tồn tại, binding sai, permission thiếu, message hết TTL, partition/queue unavailable hoặc broker resource alarm.
+**Broker:** missing exchange/queue/topic, wrong binding, missing permissions, expired TTL, unavailable partition/queue, or broker resource alarms.
 
-**Consumer:** deserialize fail, listener exception, ACK/NACK sai, offset không commit hoặc consumer group không nhận partition.
+**Consumer:** deserialization failure, listener exception, incorrect ACK/NACK, uncommitted offsets, or consumer group not assigned partitions.
 
-**Adapter:** header mapping, converter, retry interceptor, error handler hoặc destination configuration không khớp.
+**Adapter:** mismatched header mapping, converters, retry interceptors, error handlers, or destination configuration.
 
-Đối chiếu eventId, routing key/topic, partition, delivery tag/offset, correlation ID và timestamp giữa các log. Kiểm tra queue depth, unacknowledged count, redelivery, DLQ hoặc consumer lag. Không kết luận publisher không gửi chỉ vì listener chưa xử lý; message có thể đã tới broker nhưng consumer không nhận hoặc không deserialize được.
+Correlate eventId, routing key/topic, partition, delivery tag/offset, correlation ID, and timestamps across logs. Check queue depth, unacknowledged counts, redeliveries, DLQs, or consumer lag. Do not conclude the publisher failed to send simply because the listener has not processed; the message may have reached the broker while the consumer failed to receive or deserialize it.
 
-Test dùng fake broker không chứng minh protocol semantics. Nếu failure liên quan ACK, redelivery, routing hoặc broker limits, cần kiểm tra bằng broker integration test trong môi trường cô lập.
+Tests using a fake broker do not prove protocol semantics. When failures involve ACKs, redeliveries, routing, or broker limits, verify with broker integration tests in an isolated environment.
 
-## 13. Phân biệt lỗi code với lỗi môi trường
+## 13. Distinguishing code bugs from environment issues
 
-Một lỗi môi trường thường có dấu hiệu dependency không sẵn sàng, DNS/connection failure, thiếu tài nguyên, credentials hoặc container startup. Một lỗi code thường có input hợp lệ nhưng kết quả sai lặp lại, exception từ logic hoặc contract mismatch.
+An environment issue typically shows symptoms like unavailable dependencies, DNS/connection failures, resource exhaustion, invalid credentials, or container startup problems. A code bug typically shows valid inputs consistently producing wrong results, logic exceptions, or contract mismatches.
 
-Tuy nhiên, môi trường có thể làm lộ bug code: database chậm khiến race condition xuất hiện; CI chạy song song làm lộ test dùng dữ liệu chung; clock khác timezone làm sai deadline; broker restart làm lộ consumer không idempotent.
+However, environments can expose code bugs: a slow database exposes a race condition; parallel CI runs expose tests sharing data; differing timezones break deadlines; broker restarts expose non-idempotent consumers.
 
-Để phân biệt, so sánh:
+To tell them apart, compare:
 
-- Cùng commit và test có fail local lẫn CI không?
-- Cùng fixture và cấu hình có cho kết quả ổn định không?
-- Dependency health có bình thường ở thời điểm fail không?
-- Failure có liên quan tới thời gian, concurrency hoặc thứ tự test không?
-- Có thay đổi profile, environment variable, timezone, locale hoặc version service không?
-- Khi chạy riêng test, failure có biến mất không?
+- Does the same commit and test fail both locally and in CI?
+- Do identical fixtures and configurations produce deterministic outcomes?
+- Was dependency health normal at the time of failure?
+- Is the failure tied to timing, concurrency, or test execution order?
+- Did any profile, environment variable, timezone, locale, or service version change?
+- Does the failure disappear when running the test in isolation?
 
-“Chạy lại thấy pass” chỉ chứng minh failure không tái hiện ở lần đó. Nó không chứng minh nguyên nhân là môi trường hoặc flaky test đã được khắc phục.
+"Re-running made it pass" only proves the failure did not reproduce on that attempt. It proves neither an environmental cause nor that a flaky test has been fixed.
 
-## 14. Nhận diện flaky test và race condition
+## 14. Identifying flaky tests and race conditions
 
-Flaky test là test có thể pass hoặc fail mà không có thay đổi đáng kể ở code hay input được kiểm soát. Các nguyên nhân phổ biến:
+A flaky test can pass or fail without meaningful changes to code or controlled inputs. Common causes:
 
-- Dựa vào Thread.sleep() và timing không ổn định.
-- Dùng Instant.now() trực tiếp thay vì Clock được kiểm soát.
-- Chia sẻ static state, database row, queue hoặc port giữa test.
-- Test chạy song song và ghi cùng business key.
-- Không cleanup message hoặc background task.
-- Dựa vào thứ tự event khi hệ thống không bảo đảm ordering.
-- Dùng random data không ghi lại seed.
-- Chờ một điều kiện không đại diện cho hoàn tất nghiệp vụ.
+- Relying on `Thread.sleep()` and unstable timing.
+- Calling `Instant.now()` directly instead of a controlled `Clock`.
+- Sharing static state, database rows, queues, or ports across tests.
+- Parallel tests writing to the same business key.
+- Failing to clean up messages or background tasks.
+- Relying on event ordering where the system guarantees none.
+- Using unseeded random data without logging the seed.
+- Waiting on a condition that does not represent business completion.
 
-Để điều tra, lưu seed, test order, thread/executor context, eventId và timestamp. Chạy riêng test và chạy trong suite có thể giúp phát hiện phụ thuộc thứ tự; chạy lặp lại có kiểm soát giúp xác định tần suất. Không biến việc chạy lặp thành bằng chứng rằng test đã được sửa.
+To investigate, record seeds, test execution order, thread/executor context, eventId, and timestamps. Running a test alone versus within the full suite exposes order dependencies; controlled repeated runs establish failure frequency. Never treat repeated passes as proof that a bug is fixed.
 
-Cách khắc phục thường là cô lập dữ liệu, dùng Clock cố định, chờ điều kiện có ý nghĩa, đồng bộ thread đúng cách, thiết lập namespace riêng và tránh chia sẻ mutable state. Không chỉ tăng retry cho test runner nếu lỗi phản ánh race condition thật.
+Typical fixes include isolating data, using a fixed `Clock`, waiting on meaningful conditions, synchronizing threads properly, assigning dedicated namespaces, and avoiding shared mutable state. Do not just raise test runner retries when a failure reflects a real race condition.
 
-## 15. Diễn giải assertion sai do test fixture
+## 15. Interpreting false assertions caused by test fixtures
 
-Fixture có thể tạo trạng thái khác với giả định của test. Ví dụ, test mong listener xử lý OrderConfirmed nhưng fixture lại tạo event có schemaVersion cũ, orderId trùng hoặc state saga đã ở WAITING_FOR_PAYMENT.
+Fixtures may establish a state different from what the test assumes. For instance, the test expects a listener to process `OrderConfirmed`, while the fixture creates an event with an outdated `schemaVersion`, a colliding `orderId`, or a saga already in `WAITING_FOR_PAYMENT`.
 
-Kiểm tra fixture theo các lớp:
+Inspect fixtures layer by layer:
 
-- Dữ liệu ban đầu trong database và cache.
-- Event type, eventId, schemaVersion và payload.
-- CorrelationId, causationId và aggregate version.
-- Trạng thái publication, inbox và outbox.
-- Queue/topic có message từ test trước không.
-- Clock, timezone và deadline.
-- Mock/stub có trả đúng kết quả theo nhánh test không.
+- Initial data in the database and caches.
+- Event type, eventId, schemaVersion, and payload.
+- CorrelationId, causationId, and aggregate version.
+- Publication, inbox, and outbox state.
+- Leftover messages in queues/topics from previous tests.
+- Clock, timezone, and deadlines.
+- Whether mocks/stubs return the expected values for the test branch.
 
-Fixture nên nhỏ, rõ và khai báo trực tiếp những field ảnh hưởng tới hành vi. Tránh factory tạo nhiều mặc định ẩn khiến người đọc khó biết state thực tế. Khi failure xảy ra, in hoặc log metadata cần thiết để tái tạo, nhưng không ghi payload nhạy cảm.
+Fixtures should be small, explicit, and declare fields affecting behavior directly. Avoid factories stuffed with hidden defaults that obscure the actual state. On failure, print or log metadata needed for reproduction without logging sensitive payloads.
 
-## 16. Đọc diff và thay đổi gần nhất
+## 16. Reading diffs and recent changes
 
-Khi test bắt đầu fail sau một thay đổi, đối chiếu failure với diff có liên quan:
+When tests start failing after a change, correlate the failure against the relevant diff:
 
-- DTO/event schema hoặc serializer vừa thay đổi?
-- Transaction boundary hoặc annotation listener thay đổi?
-- Package/module placement ảnh hưởng component scanning?
-- Profile hoặc property đổi bootstrap mode?
-- Retry/acknowledgement configuration thay đổi?
-- Migration làm thay đổi constraint hoặc column?
-- Test fixture, seed hoặc cleanup bị sửa?
-- Version broker/client/framework thay đổi?
+- Did a DTO/event schema or serializer change?
+- Did a transaction boundary or listener annotation change?
+- Did package/module placement affect component scanning?
+- Did a profile or property alter the bootstrap mode?
+- Did retry/acknowledgement configuration change?
+- Did a migration change constraints or columns?
+- Were test fixtures, seeds, or cleanup modified?
+- Did a broker/client/framework version change?
 
-Tập trung vào thay đổi có quan hệ nhân quả với failure. Không đọc hoặc revert toàn bộ diff một cách máy móc. Một failure mới sau commit không chứng minh dòng code cuối cùng là nguyên nhân; có thể commit chỉ làm lộ một vấn đề tồn tại từ trước.
+Focus on changes causally related to the failure. Do not blindly scan or revert the entire diff. A new failure after a commit does not prove the latest line of code caused it; the commit may simply have exposed a pre-existing bug.
 
-Nếu không có diff gần đây, vẫn có thể failure do dependency ngoài thay đổi, dữ liệu test tồn dư hoặc hạ tầng. Ghi nhận version và trạng thái dependency để tránh kết luận chỉ từ lịch sử Git.
+Even with no recent diff, failures can still arise from external dependency changes, leftover test data, or infrastructure shifts. Record dependency versions and states instead of assuming Git history holds every answer.
 
-## 17. Quy trình tái hiện và thu hẹp phạm vi
+## 17. Reproduction and scope-narrowing workflow
 
-Sau khi có giả thuyết ban đầu, tái hiện theo phạm vi tăng dần:
+Once you have an initial hypothesis, reproduce while progressively narrowing scope:
 
-1. Chạy đúng test đang fail với cùng cấu hình và fixture.
-2. Chạy class hoặc nhóm test liên quan để phát hiện shared state.
-3. Chạy module test với bootstrap mode đã xác định.
-4. Thêm database hoặc broker thật nếu giả thuyết liên quan tới semantics của chúng.
-5. Chạy suite rộng hơn để kiểm tra tương tác và thứ tự.
-6. So sánh kết quả trước/sau khi thay đổi một yếu tố.
+1. Run the exact failing test with the same configuration and fixture.
+2. Run the containing test class or related group to check for shared state.
+3. Run the module test with the identified bootstrap mode.
+4. Add a real database or broker if the hypothesis involves their semantics.
+5. Run the broader suite to inspect interactions and ordering.
+6. Compare outcomes before and after changing one factor.
 
-Mỗi lần thử chỉ thay đổi một yếu tố quan trọng: transaction commit, event payload, executor, broker, test data hoặc timeout. Nếu cùng lúc đổi nhiều cấu hình, kết quả pass không chỉ ra yếu tố nào đã giải quyết lỗi.
+Change only one significant factor per experiment: transaction commit, event payload, executor, broker, test data, or timeout. Changing multiple settings at once obscures which factor actually resolved the error.
 
-Ghi lại command, profile, test name, seed, dependency version và kết quả. Nếu failure chỉ xảy ra trong CI, so sánh môi trường và concurrency trước khi thêm điều kiện đặc biệt cho CI.
+Record the command, profile, test name, seed, dependency versions, and result. When a failure occurs only in CI, compare environment settings and concurrency before adding CI-specific workarounds.
 
-## 18. Sửa nguyên nhân và giữ assertion có ý nghĩa
+## 18. Fixing the root cause while keeping assertions meaningful
 
-Sau khi xác định nguyên nhân, sửa tại boundary sở hữu hành vi:
+Once the root cause is identified, fix it at the boundary that owns the behavior:
 
-- Domain state sai: sửa quy tắc hoặc transition.
-- Listener không đăng ký: sửa wiring/module placement.
-- Commit phase sai: sửa transaction boundary hoặc test setup.
-- Duplicate side effect: sửa idempotency/inbox.
-- Routing sai: sửa adapter/destination configuration.
-- Fixture bẩn: sửa setup/cleanup và isolation.
-- Timeout do nghẽn thật: xử lý bottleneck hoặc điều chỉnh capacity theo SLO.
+- Wrong domain state: fix the business rule or transition.
+- Unregistered listener: fix wiring/module placement.
+- Wrong commit phase: fix transaction boundaries or test setup.
+- Duplicate side effects: fix idempotency/inbox handling.
+- Wrong routing: fix adapter/destination configuration.
+- Dirty fixtures: fix setup/cleanup and isolation.
+- Timeout from real congestion: fix the bottleneck or size capacity to meet SLOs.
 
-Không làm test pass bằng cách xóa assertion, bỏ qua exception, tăng timeout tùy tiện hoặc mock chính thành phần cần kiểm tra. Nếu expected không còn phù hợp vì contract đã thay đổi có chủ đích, cập nhật assertion cùng contract và giải thích thay đổi nghiệp vụ.
+Never make a test pass by deleting assertions, swallowing exceptions, arbitrarily cranking up timeouts, or mocking the very component under test. If the expected outcome changed because the contract intentionally evolved, update the assertion alongside the contract and explain the business change.
 
-Một test tốt nên thất bại khi hành vi bị phá vỡ và pass khi hợp đồng được đáp ứng. Assertion cần kiểm tra điều có ý nghĩa với người dùng hoặc module consumer, không phụ thuộc quá mức vào thứ tự gọi method hay chi tiết nội bộ.
+A good test fails when behavior breaks and passes when the contract holds. Assertions should verify outcomes meaningful to users or consuming modules without over-coupling to method call order or internal details.
 
-## 19. Viết báo cáo test failure có thể hành động
+## 19. Writing actionable test failure reports
 
-Một báo cáo hữu ích cần ngắn gọn nhưng đủ bằng chứng để người khác tiếp tục điều tra:
+A useful failure report is concise yet provides enough evidence for someone else to continue investigating:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Test | Class, method, module và profile |
-| Kết quả | Assertion, exception, timeout hoặc bootstrap |
-| Expected/actual | Giá trị mong đợi và quan sát |
-| Root cause hiện tại | Đã xác nhận hay mới là giả thuyết |
-| Evidence | Stack frame, event ID, log, state hoặc broker metric |
-| Boundary | Domain, module, transaction, async, registry, broker hay fixture |
-| Reproduction | Command và điều kiện để tái hiện |
-| Thay đổi đề xuất | Sửa ở đâu và vì sao |
-| Validation còn thiếu | Kịch bản nào chưa được xác nhận |
+| Test | Class, method, module, and profile |
+| Outcome | Assertion, exception, timeout, or bootstrap |
+| Expected/actual | Expected and observed values |
+| Current root cause | Confirmed or still a hypothesis |
+| Evidence | Stack frames, event ID, logs, state, or broker metrics |
+| Boundary | Domain, module, transaction, async, registry, broker, or fixture |
+| Reproduction | Command and conditions to reproduce |
+| Proposed change | Where to fix and why |
+| Missing validation | Which scenarios remain unverified |
 
-Phân biệt rõ **đã xác nhận**, **nghi ngờ** và **chưa biết**. Không gọi một giả thuyết là root cause khi chưa có bằng chứng phân biệt. Nếu test fail vì dependency ngoài không sẵn sàng, báo cáo đúng là infrastructure blocker; không ghi thành bug nghiệp vụ.
+Clearly distinguish **confirmed**, **suspected**, and **unknown**. Never label a hypothesis as the root cause without discriminating evidence. When a test fails due to an unavailable external dependency, report it accurately as an infrastructure blocker rather than logging it as a business bug.
 
-Ví dụ báo cáo:
+Example report:
 
 ~~~text
 Test: OrderScenarioTests.paymentCapturedCompletesOrder
@@ -364,24 +364,23 @@ Next check: compare event sagaId/correlationId and persisted saga version
 Status: hypothesis, not yet confirmed
 ~~~
 
-Báo cáo này cho biết bằng chứng và bước tiếp theo mà không khẳng định quá sớm listener hoặc broker là nguyên nhân.
+This report presents evidence and the next diagnostic step without prematurely blaming listeners or the broker.
 
-## 20. Quy trình diễn giải test failure
+## 20. Workflow for interpreting test failures
 
-Khi nhận một test failure, thực hiện theo trình tự:
+When encountering a test failure, follow this sequence:
 
-1. Xác định test, môi trường, profile và thời điểm xảy ra.
-2. Tìm failure đầu tiên và phân loại assertion, exception, timeout, bootstrap hay infrastructure.
-3. Đọc expected, actual, observation point và root cause trong stack trace.
-4. Xác định boundary có thể tạo ra sai lệch.
-5. Dựng timeline của publish, transaction, listener, registry, broker và assertion.
-6. Đối chiếu eventId/correlationId cùng state ở nguồn và đích.
-7. Kiểm tra fixture, test isolation, async và dependency health.
-8. Tạo một giả thuyết có thể kiểm chứng.
-9. Tái hiện với phạm vi nhỏ nhất rồi mở rộng khi cần.
-10. Sửa nguyên nhân tại boundary sở hữu và giữ assertion theo contract.
-11. Chạy lại test liên quan, sau đó chạy phạm vi suite phù hợp.
-12. Ghi kết luận, bằng chứng còn thiếu và rủi ro chưa được kiểm tra.
+1. Identify the test, environment, profile, and timestamp of occurrence.
+2. Locate the first failure and classify it as assertion, exception, timeout, bootstrap, or infrastructure.
+3. Read expected, actual, observation point, and the root cause in the stack trace.
+4. Identify the boundary likely responsible for the divergence.
+5. Reconstruct the timeline across publish, transaction, listener, registry, broker, and assertion.
+6. Correlate eventId/correlationId along with source and target state.
+7. Check fixtures, test isolation, async execution, and dependency health.
+8. Formulate a testable hypothesis.
+9. Reproduce at the smallest possible scope and widen as needed.
+10. Fix the root cause at the owning boundary while keeping assertions aligned with the contract.
+11. Re-run the affected test, then run the appropriate suite scope.
+12. Document conclusions, remaining evidence gaps, and unverified risks.
 
-Diễn giải test failure là kỹ năng nối assertion với hành vi thực tế và timeline của hệ thống. Khi phân biệt expected/actual, tìm failure đầu tiên, đọc root cause, xác định module và transaction boundary, rồi kiểm tra event cùng correlation metadata, đội phát triển có thể tránh sửa triệu chứng. Báo cáo cần tách bằng chứng khỏi giả thuyết và nêu bước tái hiện cụ thể để việc xử lý failure có thể tiếp tục một cách nhất quán.
-
+Interpreting test failures is the skill of connecting an assertion back to real behavior and system timelines. By separating expected/actual, finding the first failure, reading root causes, pinpointing module and transaction boundaries, and correlating events with correlation metadata, teams avoid patching symptoms. Reports should separate evidence from hypotheses and provide concrete reproduction steps so failure resolution proceeds consistently.

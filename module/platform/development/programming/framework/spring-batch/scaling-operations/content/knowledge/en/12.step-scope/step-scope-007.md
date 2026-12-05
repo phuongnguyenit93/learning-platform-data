@@ -1,8 +1,8 @@
-# Placeholder input.fileName và late binding trong Spring Batch
+# The `input.fileName` Placeholder and Late Binding in Spring Batch
 
-## 1. Bài toán: tên tệp chỉ được biết khi job bắt đầu
+## 1. The Problem: File Name Known Only When the Job Starts
 
-Một hệ thống nhập dữ liệu theo ngày có thể phải đọc các tệp khác nhau:
+A daily data import system may need to read different files:
 
 ~~~text
 /data/import/customers-2026-11-24.csv
@@ -10,93 +10,93 @@ Một hệ thống nhập dữ liệu theo ngày có thể phải đọc các t�
 /data/import/customers-2026-11-26.csv
 ~~~
 
-Nếu ghi cứng đường dẫn vào bean `FlatFileItemReader`, mỗi lần đổi tệp phải sửa cấu hình hoặc triển khai lại ứng dụng. Cách tốt hơn là để bên khởi chạy job cung cấp tên tệp qua **job parameter** có khóa `input.fileName`; reader chỉ lấy giá trị ấy khi một `StepExecution` bắt đầu.
+If you hardcode the path into a `FlatFileItemReader` bean, every file change forces you to modify configuration or redeploy the application. A better approach is letting the job launcher pass the file name via a **job parameter** keyed as `input.fileName`; the reader retrieves that value only when a `StepExecution` starts.
 
-Trong Spring Batch, biểu thức thường gặp là:
+In Spring Batch, the common expression is:
 
 ~~~java
 @Value("#{jobParameters['input.fileName']}") String inputFileName
 ~~~
 
-Đây là **late binding**: bean được định nghĩa khi Spring tạo application context, còn giá trị `input.fileName` được gắn vào bean ở thời điểm step thực thi. Bean cần được khai báo **`@StepScope`** (hoặc scope thích hợp khác) để cơ chế hoạt động đúng.
+This is **late binding**: the bean is defined when Spring builds the application context, while the `input.fileName` value is bound to the bean at step execution time. The bean must be annotated with **`@StepScope`** (or another appropriate scope) for this mechanism to work properly.
 
-Bài học **“Placeholder input.fileName”** thuộc chương **Step scope** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán; vì vậy ta cần hiểu không chỉ cú pháp placeholder mà cả thread safety, retry/restart, worker service, đo nút thắt và tính đúng dữ liệu.
+This **"The `input.fileName` Placeholder"** lesson belongs to the **Step scope** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The module targets scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing; hence you need to understand not only placeholder syntax, but also thread safety, retry/restart, worker services, bottleneck measurement, and data correctness.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết chính xác `#{jobParameters['input.fileName']}` và hiểu từng phần của biểu thức.
-- Phân biệt **placeholder thuộc tính Spring** `${input.fileName}` với **SpEL** `#{...}` lấy từ job/step context.
-- Tạo reader `@StepScope` có tên, checkpoint và đường dẫn file lấy từ job parameter.
-- Truyền `input.fileName` khi launch job, hiểu identifying parameters và restart.
-- Chuyển từ một file cho một job sang một file cho mỗi partition bằng `stepExecutionContext`.
-- Chẩn đoán lỗi thiếu tham số, file không tồn tại, file thay đổi khi restart và worker không truy cập được đường dẫn.
+- Write `#{jobParameters['input.fileName']}` accurately and understand each part of the expression.
+- Distinguish **Spring property placeholders** `${input.fileName}` from **SpEL** `#{...}` reading from job/step contexts.
+- Build a `@StepScope` reader with a stable name, checkpointing, and a file path pulled from job parameters.
+- Pass `input.fileName` when launching a job, understanding identifying parameters and restarts.
+- Transition from one file per job to one file per partition using `stepExecutionContext`.
+- Diagnose missing-parameter errors, non-existent files, file mutations across restarts, and unreachable paths on workers.
 
-Ví dụ Java sử dụng **Java 17+, Spring Batch 5.x, Spring Boot 3.x**. Khi chuyển major version, cần kiểm tra lại API, import và cơ chế launch job của phiên bản đang dùng.
+Java examples use **Java 17+, Spring Batch 5.x, and Spring Boot 3.x**. When moving across major versions, verify the APIs, imports, and job-launching mechanisms of your specific version.
 
-## 2. input.fileName là một tên khóa có dấu chấm
+## 2. `input.fileName` Is a Dotted Key Name
 
-Phân tích cú pháp:
+Syntax breakdown:
 
 ~~~java
 @Value("#{jobParameters['input.fileName']}")
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `@Value(...)` | Spring inject kết quả expression vào parameter hoặc field của bean |
-| `#{...}` | Cú pháp Spring Expression Language (**SpEL**) |
-| `jobParameters` | Các tham số thuộc job execution đang chạy, được Spring Batch expose trong scope |
-| `['input.fileName']` | Truy cập **một key literal** tên chính xác `input.fileName` |
-| `inputFileName` | Tên biến Java, không bắt buộc trùng key |
+| `@Value(...)` | Spring injects the expression result into a bean parameter or field |
+| `#{...}` | Spring Expression Language (**SpEL**) syntax |
+| `jobParameters` | Parameters belonging to the running job execution, exposed by Spring Batch within scope |
+| `['input.fileName']` | Accesses **a literal key** named exactly `input.fileName` |
+| `inputFileName` | Java variable name; does not need to match the key |
 
-Dấu chấm trong `input.fileName` là **ký tự thuộc tên khóa**, không phải chỉ thị gọi property `fileName` trên đối tượng `input`. Cú pháp dùng dấu nháy bên trong dấu ngoặc vuông là lựa chọn rõ ràng:
+The dot in `input.fileName` is **a character inside the key name**, not a directive to access a `fileName` property on an `input` object. Bracket notation with quotes is the clear, explicit choice:
 
 ~~~java
-// Đúng: một key tên "input.fileName".
+// Correct: a single key named "input.fileName".
 @Value("#{jobParameters['input.fileName']}") String fileName
 
-// Không nên dùng để diễn tả key có dấu chấm:
+// Avoid using dot notation to express a dotted key:
 // @Value("#{jobParameters.input.fileName}") String fileName
 ~~~
 
-Những key như `input.fileName`, `input.fileFormat`, `import.businessDate` đều có thể tồn tại; tuy nhiên launcher, scheduler và worker phải thống nhất tuyệt đối chữ hoa/thường và dấu câu của key.
+Keys such as `input.fileName`, `input.fileFormat`, and `import.businessDate` can all exist; however, launchers, schedulers, and workers must agree strictly on key casing and punctuation.
 
-### Placeholder thuộc tính `${...}` khác SpEL `#{...}`
+### Property Placeholders `${...}` vs. SpEL `#{...}`
 
 ~~~java
-// Đọc thuộc tính môi trường ứng dụng, như application.yml:
+// Reads an application environment property, e.g. from application.yml:
 @Value("${input.fileName}") String configuredFile
 
-// Đọc JobParameters riêng cho lần chạy batch:
+// Reads JobParameters specific to a batch run:
 @Value("#{jobParameters['input.fileName']}") String runtimeFile
 ~~~
 
-| Biểu thức | Nguồn | Trường hợp phù hợp |
+| Expression | Source | Best-Suited Scenario |
 |---|---|---|
-| `${input.fileName}` | Spring `Environment`: application.yml, system properties, environment variables... | Đường dẫn mặc định hoặc cấu hình **deployment** |
-| `#{jobParameters['input.fileName']}` | `JobParameters` của lần chạy | Mỗi lần launch có thể chọn **file khác nhau** |
-| `#{jobExecutionContext['input.fileName']}` | `JobExecutionContext` | File do một step trước chuẩn bị cho step sau |
-| `#{stepExecutionContext['input.fileName']}` | `StepExecutionContext` | Mỗi step/partition được giao **file riêng** |
+| `${input.fileName}` | Spring `Environment`: `application.yml`, system properties, environment variables... | Default path or **deployment** configuration |
+| `#{jobParameters['input.fileName']}` | `JobParameters` of the current run | Each launch can pick a **different file** |
+| `#{jobExecutionContext['input.fileName']}` | `JobExecutionContext` | File prepared by an earlier step for a later step |
+| `#{stepExecutionContext['input.fileName']}` | `StepExecutionContext` | Each step/partition receives its **own dedicated file** |
 
-Một biểu thức SpEL có thể được Spring đánh giá trong quá trình tạo bean. Nếu bean được tạo quá sớm, **chưa có JobParameters của execution** để lấy. Vì vậy chỉ dùng đúng cú pháp `#{...}` là chưa đủ: bean phải được tạo đúng lúc.
+A SpEL expression can be evaluated by Spring during bean creation. If the bean is instantiated too early, **no execution `JobParameters` exist yet** to read. Thus, getting the `#{...}` syntax right is not enough by itself: the bean must also be instantiated at the right time.
 
-## 3. Vai trò của @StepScope và thời điểm late binding
+## 3. Role of `@StepScope` and Late Binding Timing
 
-Bean `@Bean` thông thường có scope singleton, được tạo khi application context bắt đầu. `@StepScope` khai báo một **scoped proxy** để đối tượng thực chỉ được tạo khi có `StepExecution` đang hoạt động.
+A regular `@Bean` is singleton-scoped and created when the application context starts. `@StepScope` declares a **scoped proxy** so the actual target object is created only when an active `StepExecution` exists.
 
 ~~~mermaid
 flowchart TD
-    A[Spring Boot startup] --> B[Đăng ký Job, Step, scoped reader proxy]
-    B --> C[JobLauncher chạy với JobParameters]
-    C --> D[StepExecution bắt đầu]
-    D --> E[StepScope tạo target reader]
-    E --> F["SpEL tra khóa input.fileName"]
-    F --> G[FlatFileItemReader mở tệp]
-    G --> H[Đọc chunk và checkpoint]
-    H --> I[Close reader, StepExecution kết thúc]
+    A[Spring Boot startup] --> B[Register Job, Step, scoped reader proxy]
+    B --> C[JobLauncher runs with JobParameters]
+    C --> D[StepExecution starts]
+    D --> E[StepScope creates target reader]
+    E --> F["SpEL looks up key input.fileName"]
+    F --> G[FlatFileItemReader opens file]
+    G --> H[Read chunks and checkpoint]
+    H --> I[Close reader, StepExecution ends]
 ~~~
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 @Bean
@@ -107,13 +107,13 @@ public FlatFileItemReader<CustomerRow> customerReader(
 }
 ~~~
 
-`createCustomerReader` ở đây là hàm minh họa; phần sau thay bằng builder đầy đủ. Mỗi `StepExecution` có target reader riêng, nên các partition có thể sử dụng giá trị context khác nhau mà không phải chia sẻ một cursor toàn cục.
+`createCustomerReader` here is an illustrative helper; the next section replaces it with a full builder. Each `StepExecution` gets its own target reader, allowing partitions to use distinct context values without sharing a global cursor.
 
-**`@StepScope` không tạo thêm thread.** Concurrency đến từ `TaskExecutor`, partition handler, parallel flow hoặc worker service. Ngược lại, nếu nhiều thread xử lý chung **một** `StepExecution`, `@StepScope` không tự làm `FlatFileItemReader` thread-safe; vẫn phải đánh giá cách truy cập cursor và checkpoint.
+**`@StepScope` does not create extra threads.** Concurrency comes from a `TaskExecutor`, partition handler, parallel flow, or worker service. Conversely, if multiple threads share **a single** `StepExecution`, `@StepScope` does not automatically make `FlatFileItemReader` thread-safe; you must still evaluate cursor access and checkpointing.
 
-### Vì sao return type của bean quan trọng?
+### Why Does the Bean's Return Type Matter?
 
-`FlatFileItemReader` cũng triển khai `ItemStream` và cần được gọi `open`, `update`, `close` để checkpoint/restart. Khi viết `@Bean`, nên trả về **kiểu cụ thể** (hoặc interface thể hiện đầy đủ `ItemStream`), thay vì chỉ `ItemReader<CustomerRow>`, để lifecycle được expose đúng qua proxy:
+`FlatFileItemReader` also implements `ItemStream` and must receive `open`, `update`, and `close` calls for checkpointing/restarts. When writing `@Bean`, return **the concrete type** (or an interface fully exposing `ItemStream`), rather than just `ItemReader<CustomerRow>`, so the lifecycle is properly exposed through the proxy:
 
 ~~~java
 @Bean
@@ -123,11 +123,11 @@ FlatFileItemReader<CustomerRow> customerReader(/* ... */) {
 }
 ~~~
 
-Đây không chỉ là vấn đề đẹp code. Khi stream lifecycle không được nhận diện đúng, một lần chạy có thể đọc dữ liệu nhưng **không lưu/khôi phục tiến độ** như mong đợi.
+This is not merely code style. When the stream lifecycle goes unrecognized, a run can read data yet **fail to save or restore progress** as expected.
 
-## 4. Ví dụ end-to-end: import CSV với input.fileName
+## 4. End-to-End Example: CSV Import with `input.fileName`
 
-Giả sử tệp CSV có header:
+Assume the CSV file has a header:
 
 ~~~csv
 id,email
@@ -136,7 +136,7 @@ id,email
 1003,c@example.org
 ~~~
 
-Và bảng PostgreSQL đích:
+And a PostgreSQL target table:
 
 ~~~sql
 CREATE TABLE customer_import (
@@ -145,9 +145,9 @@ CREATE TABLE customer_import (
 );
 ~~~
 
-### 4.1. Bean reader, writer, step và job
+### 4.1. Reader, Writer, Step, and Job Beans
 
-Đây là một class cấu hình Spring Batch 5.x. Ứng dụng phải cung cấp `JobRepository`, `PlatformTransactionManager`, `DataSource` và schema metadata Spring Batch tương ứng.
+This is a Spring Batch 5.x configuration class. The application must provide `JobRepository`, `PlatformTransactionManager`, `DataSource`, and the corresponding Spring Batch metadata schema.
 
 ~~~java
 import javax.sql.DataSource;
@@ -188,7 +188,7 @@ public class CustomerImportJobConfiguration {
                 .resource(new FileSystemResource(inputFileName))
                 .encoding("UTF-8")
                 .strict(true)
-                .linesToSkip(1) // Bỏ header "id,email"
+                .linesToSkip(1) // Skip header "id,email"
                 .delimited()
                 .names("id", "email")
                 .fieldSetMapper(fs -> new CustomerRow(
@@ -243,27 +243,27 @@ public class CustomerImportJobConfiguration {
 }
 ~~~
 
-Các điểm quan trọng:
+Key takeaways:
 
-1. Reader lấy tên file từ **`JobParameters` của execution đang chạy**, không phải biến môi trường hay field singleton.
-2. `@StepScope` làm cho tham số `@Value` được đánh giá khi step thực thi; khi cấu hình `Step`, dependency chỉ là proxy.
-3. `name("customerReader")` giúp `ItemStream` lưu checkpoint dưới một tên ổn định.
-4. `strict(true)` khiến resource không mở được thành lỗi rõ ràng thay vì xử lý lặng lẽ 0 record.
-5. `linesToSkip(1)` bỏ header CSV. Nếu file không có header, phải điều chỉnh.
-6. `chunk(200)` giới hạn số item trong mỗi transaction/chunk, **không** tạo 200 thread.
-7. SQL `ON CONFLICT` là cú pháp **PostgreSQL**; nó minh họa upsert lặp an toàn với cùng ID. Database khác cần cách upsert tương ứng.
+1. The reader pulls the file name from **`JobParameters` of the running execution**, not an environment variable or singleton field.
+2. `@StepScope` defers `@Value` evaluation until the step runs; when wiring the `Step`, the dependency is just a proxy.
+3. `name("customerReader")` allows `ItemStream` to persist checkpoints under a stable name.
+4. `strict(true)` ensures an unopenable resource fails loudly rather than silently processing 0 records.
+5. `linesToSkip(1)` skips the CSV header. Adjust this if the file has no header.
+6. `chunk(200)` caps the number of items per transaction/chunk; it does **not** spawn 200 threads.
+7. The SQL `ON CONFLICT` clause uses **PostgreSQL** syntax; it demonstrates idempotent upserts on the same ID. Other databases require their respective upsert syntax.
 
-Ứng dụng thật còn cần validation schema CSV, chính sách xử lý dòng hỏng, quyết định skip/retry và đối soát record. Upsert idempotent ở bảng này **không bảo đảm** các side effect khác (API, email, message broker) cũng idempotent.
+Real applications also need CSV schema validation, malformed-line policies, skip/retry rules, and record reconciliation. An idempotent upsert on this table **does not guarantee** that other side effects (APIs, emails, message brokers) are also idempotent.
 
-### 4.2. Cung cấp tham số khi launch job
+### 4.2. Providing Parameters When Launching the Job
 
-Dùng `JobParametersBuilder` để minh họa rõ ràng việc truyền key, không phụ thuộc cú pháp command-line của một phiên bản Spring Boot:
+Use `JobParametersBuilder` to clearly illustrate passing keys without relying on the CLI syntax of one specific Spring Boot version:
 
 ~~~java
 import org.springframework.batch.core.JobParameters;
 import org.springframework.batch.core.JobParametersBuilder;
 
-// Trong method của service đã được inject JobLauncher và Job:
+// Inside a service method with JobLauncher and Job injected:
 JobParameters parameters = new JobParametersBuilder()
         .addString("input.fileName",
                    "/data/import/customers-2026-11-26.csv", true)
@@ -273,9 +273,9 @@ JobParameters parameters = new JobParametersBuilder()
 jobLauncher.run(importCustomersJob, parameters);
 ~~~
 
-`true` trong `addString(..., true)` đánh dấu tham số **identifying**. Đoạn code được đặt bên trong method của service/command handler, còn `jobLauncher` và `importCustomersJob` là dependency được inject.
+`true` in `addString(..., true)` marks the parameter as **identifying**. This snippet belongs inside a service or command handler method, with `jobLauncher` and `importCustomersJob` injected as dependencies.
 
-Nếu chủ động launch job bằng API/scheduler/code, thường dùng:
+When launching jobs explicitly via an API, scheduler, or code, it is common to set:
 
 ~~~yaml
 spring:
@@ -284,39 +284,39 @@ spring:
       enabled: false
 ~~~
 
-để Spring Boot không tự chạy job lúc startup ngoài luồng điều phối dự kiến. **Đừng mặc định** tham số `--input.fileName=/path` trên command line trở thành một Spring Batch `JobParameter` trong mọi phiên bản hoặc cơ chế startup; nó có thể chỉ trở thành Spring `Environment` property. Hãy kiểm tra cách ứng dụng chuyển các argument vào `JobParameters`.
+so Spring Boot does not auto-run jobs at startup outside the intended orchestration flow. **Never assume** a command-line `--input.fileName=/path` argument automatically becomes a Spring Batch `JobParameter` across every version or startup mechanism; it may merely become a Spring `Environment` property. Always verify how your application maps arguments into `JobParameters`.
 
-### 4.3. Identifying parameter và JobInstance
+### 4.3. Identifying Parameters and `JobInstance`
 
-Spring Batch xác định `JobInstance` theo job name và **các identifying `JobParameters`**. Nếu đổi file là đổi tập dữ liệu, đánh dấu `input.fileName` identifying giúp mỗi file là một instance độc lập:
+Spring Batch identifies a `JobInstance` by job name and **identifying `JobParameters`**. If changing files means changing the dataset, marking `input.fileName` as identifying gives each file an independent instance:
 
-| Lần launch | `input.fileName` | `businessDate` | Kết quả về định danh |
+| Launch Attempt | `input.fileName` | `businessDate` | Identity Outcome |
 |---|---|---|---|
-| Lần 1 | `customers-2026-11-25.csv` | `2026-11-25` | Job instance cho ngày 25 |
-| Lần 2 | `customers-2026-11-26.csv` | `2026-11-26` | Job instance khác |
-| Restart lần 2 | `customers-2026-11-26.csv` | `2026-11-26` | Cùng identifying values, dùng metadata cũ theo lifecycle |
+| Run 1 | `customers-2026-11-25.csv` | `2026-11-25` | Job instance for the 25th |
+| Run 2 | `customers-2026-11-26.csv` | `2026-11-26` | Different job instance |
+| Restart of Run 2 | `customers-2026-11-26.csv` | `2026-11-26` | Same identifying values; reuses prior metadata per lifecycle |
 
-Nếu job instance đã `COMPLETED`, launch lại với identifying parameters cũ thường bị từ chối (ví dụ `JobInstanceAlreadyCompleteException`). Với instance thất bại, restart bằng cùng identifying parameters giúp framework dùng thông tin thực thi trước đó. Nếu tự thêm `run.id` mới, có thể vô tình tạo **job instance khác** và xử lý lại từ đầu.
+If a job instance is already `COMPLETED`, relaunching with the same identifying parameters is normally rejected (e.g., `JobInstanceAlreadyCompleteException`). For a failed instance, restarting with the same identifying parameters lets the framework reuse prior execution metadata. Injecting a new `run.id` can inadvertently create a **different job instance** and reprocess from the start.
 
-**Đường dẫn giống nhau không bảo đảm dữ liệu giống nhau.** File có thể bị ghi đè dưới cùng một tên. Khi cần khôi phục chính xác, hãy chốt thêm checksum, file version, object generation hoặc snapshot key và kiểm tra chúng trước khi restart.
+**An identical path does not guarantee identical data.** A file can be overwritten under the same name. When exact recovery is critical, lock down an additional checksum, file version, object generation, or snapshot key and verify it before restarting.
 
-## 5. Cùng key input.fileName nhưng có ba phạm vi dữ liệu khác nhau
+## 5. Same Key `input.fileName`, Three Different Data Scopes
 
-### 5.1. JobParameters: một file cho lần chạy
+### 5.1. `JobParameters`: One File per Run
 
 ~~~java
 @Value("#{jobParameters['input.fileName']}") String inputFileName
 ~~~
 
-Dùng khi scheduler hoặc API chọn file ở lúc launch. Mọi step trong cùng job execution có thể truy cập parameter đó; worker service từ xa cũng cần metadata execution phù hợp để late bind.
+Use when the scheduler or API picks the file at launch time. Every step in the same job execution can access that parameter; remote worker services also need the corresponding execution metadata for late binding.
 
-### 5.2. JobExecutionContext: file do step trước tạo
+### 5.2. `JobExecutionContext`: File Created by an Earlier Step
 
 ~~~java
 @Value("#{jobExecutionContext['input.fileName']}") String inputFileName
 ~~~
 
-Giả sử `prepareInputStep` tạo snapshot và ghi đường dẫn vào **step context** của chính nó. `consumeInputStep` **không tự đọc được** key đó bằng `stepExecutionContext[...]`, vì hai step sở hữu hai context khác nhau. Có thể promote key bằng `ExecutionContextPromotionListener`:
+Suppose `prepareInputStep` creates a snapshot and writes the path into its own **step context**. `consumeInputStep` **cannot read** that key via `stepExecutionContext[...]`, because the two steps own separate contexts. You can promote the key using `ExecutionContextPromotionListener`:
 
 ~~~text
 prepareInputStep:
@@ -327,15 +327,15 @@ consumeInputStep:
   @Value("#{jobExecutionContext['input.fileName']}")
 ~~~
 
-Phải đăng ký listener promotion vào step tạo dữ liệu và đặt thứ tự bước phù hợp. Không dùng `JobExecutionContext` như shared concurrent map để nhiều parallel step ghi liên tục; nếu cần manifest dùng chung, một record DB hoặc object store versioned thường dễ kiểm soát hơn.
+Attach the promotion listener to the data-producing step and enforce proper step ordering. Never treat `JobExecutionContext` as a shared concurrent map written continuously by multiple parallel steps; if a shared manifest is needed, a DB record or versioned object store entry is easier to manage.
 
-### 5.3. StepExecutionContext: một file cho mỗi partition
+### 5.3. `StepExecutionContext`: One File per Partition
 
 ~~~java
 @Value("#{stepExecutionContext['input.fileName']}") String inputFileName
 ~~~
 
-Đây là lựa chọn phù hợp khi **mỗi partition xử lý một file riêng**. Manager/`Partitioner` tạo các context khác nhau:
+This is the right choice when **each partition processes a separate file**. The manager/`Partitioner` produces separate contexts:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -364,9 +364,9 @@ public final class FileListPartitioner implements Partitioner {
 }
 ~~~
 
-`gridSize` không trực tiếp quyết định số partition trong ví dụ này: số entry bằng số file trong manifest bất biến. Production nên lấy danh sách file từ một manifest **ổn định trong suốt vòng đời job instance**, không quét lại một thư mục đang thay đổi rồi đánh số partition khác ở lúc restart.
+`gridSize` does not directly dictate the partition count in this example: the number of entries equals the number of files in the immutable manifest. Production should pull the file list from a manifest **stable across the job instance's lifecycle**, rather than rescanning a mutating directory and renumbering partitions on restart.
 
-Thay biểu thức của reader để lấy file của **đúng partition**:
+Update the reader's expression to fetch the file for the **exact partition**:
 
 ~~~java
 @Bean
@@ -389,17 +389,17 @@ public FlatFileItemReader<CustomerRow> partitionedCustomerReader(
 }
 ~~~
 
-Đây là **biến thể thay thế**, không phải bean dùng chung với `customerReader` trong cùng một step. `CustomerRow` là DTO/record ở ví dụ trước, cần import hoặc chuyển sang package dùng chung nếu đặt trong class khác.
+This is an **alternative variant**, not a bean shared alongside `customerReader` in the same step. `CustomerRow` is the DTO/record from the previous example and must be imported or moved to a shared package if placed in another class.
 
-**Cảnh báo:** nếu manager tạo 12 partition nhưng cả 12 reader vẫn lấy `#{jobParameters['input.fileName']}`, chúng có thể cùng đọc **toàn bộ cùng một file** và xử lý trùng. `@StepScope` giúp mỗi partition có reader riêng, **không tự chia ranh giới dữ liệu**. Ranh giới phải do partition plan hoặc reader đảm nhận.
+**Warning:** if the manager creates 12 partitions yet all 12 readers still evaluate `#{jobParameters['input.fileName']}`, they can all read **the exact same full file** and process duplicates. `@StepScope` gives each partition its own reader, **not automatic data boundary splitting**. Boundaries must come from the partition plan or the reader.
 
-### Tránh fallback âm thầm sang file chung
+### Avoiding Silent Fallback to a Shared File
 
-Một expression có thể chọn file ở step context khi có, rồi fallback về job parameter. Nhưng nếu mục tiêu là **mỗi partition một file**, fallback có thể che lỗi thiếu key trong dispatch và khiến nhiều worker xử lý file chung. Với tác vụ quan trọng, hãy **fail fast** nếu context của partition thiếu `input.fileName`.
+An expression could pick the step context file if present and fall back to a job parameter. However, if the intent is **one file per partition**, fallback can mask a missing-key dispatch bug and cause multiple workers to process the shared file. For critical jobs, **fail fast** if a partition context lacks `input.fileName`.
 
-## 6. Remote worker và đường dẫn tệp thực tế
+## 6. Remote Workers and Real File Paths
 
-Ở local partitioning, reader mở tệp trên filesystem của ứng dụng. Trong **remote partitioning**, target reader được tạo ở **worker process**; đường dẫn `input.fileName` phải truy cập được từ môi trường của worker, không chỉ máy manager.
+In local partitioning, the reader opens files on the application's local filesystem. In **remote partitioning**, the target reader is instantiated inside a **worker process**; `input.fileName` must be accessible from the worker's environment, not solely the manager's machine.
 
 ~~~mermaid
 flowchart LR
@@ -407,75 +407,75 @@ flowchart LR
     M -->|StepExecutionRequest| Q[(Broker)]
     Q --> W1[Worker A]
     Q --> W2[Worker B]
-    W1 -->|Đọc input.fileName| FS[(Shared storage)]
-    W2 -->|Đọc input.fileName| FS
+    W1 -->|Reads input.fileName| FS[(Shared storage)]
+    W2 -->|Reads input.fileName| FS
     M <-->|Metadata| JR[(JobRepository)]
     W1 <-->|Metadata| JR
     W2 <-->|Metadata| JR
 ~~~
 
-Manager chạy trên máy có `/home/me/customers.csv` không có nghĩa worker container cũng có file ở path đó. Một số mô hình phù hợp:
+Having `/home/me/customers.csv` on the manager host does not mean a worker container sees a file at that path. Suitable patterns include:
 
-- **Shared volume:** mount dữ liệu ở một đường dẫn nhất quán, ví dụ `/data/import/...`, trên mỗi worker pod.
-- **Object storage:** truyền object key/URI cùng version và dùng resource/adapter có khả năng tải/đọc đối tượng; `FileSystemResource` **không tự hiểu** URI như `s3://...`.
-- **Manifest:** chia danh sách file/key thành từng partition ổn định, mỗi worker tự đọc phần được giao.
-- **Staging step:** chuẩn bị snapshot tại nơi worker có quyền truy cập, ghi địa chỉ/version vào context rồi mới chạy step tiêu thụ.
+- **Shared volume:** mount data at a consistent path, e.g. `/data/import/...`, on every worker pod.
+- **Object storage:** pass an object key/URI with version and use a resource/adapter capable of streaming/reading objects; `FileSystemResource` **does not natively understand** URIs like `s3://...`.
+- **Manifest:** split a list of files/keys into stable partitions, with each worker reading its assigned slice.
+- **Staging step:** prepare snapshots somewhere workers can reach, write the location/version to context, and then run the consumer step.
 
-Job parameter thường chỉ chứa **định danh nguồn**, không chứa bytes của file. Một tệp lớn trên shared volume cũng có thể tạo nút thắt I/O khi nhiều worker đọc đồng thời; cần đo storage throughput và read latency trước khi tăng pod.
+Job parameters typically carry only **the source identifier**, not raw file bytes. A single large file on a shared volume can also become an I/O bottleneck when many workers read concurrently; measure storage throughput and read latency before scaling pods.
 
-### Bảo vệ khi tên tệp đến từ API
+### Hardening When File Names Originate From an API
 
-Nếu người gọi được truyền `input.fileName`, không nên mở bất kỳ path nào được nhập. Cần kiểm tra allowlist directory/prefix, quyền truy cập, extension/format, dung lượng, symlink/path traversal và resource ownership. Với object storage, áp IAM tối thiểu. Không lưu token, mật khẩu hoặc presigned URL nhạy cảm trong `JobParameters`/log nếu chúng có thể tồn tại lâu trong metadata.
+If callers can pass `input.fileName`, never blindly open arbitrary paths. Enforce directory/prefix allowlists, permissions, extension/format checks, size limits, symlink/path-traversal guards, and resource ownership. For object storage, enforce least-privilege IAM. Never store tokens, passwords, or sensitive presigned URLs in `JobParameters` or logs where metadata persists long-term.
 
-## 7. Checkpoint và restart với tên tệp động
+## 7. Checkpointing and Restarts with Dynamic File Names
 
-`FlatFileItemReader` triển khai `ItemStream`; khi xử lý chunk, framework điều phối việc đọc và lưu tiến độ vào `StepExecutionContext`. Một context có thể trông như:
+`FlatFileItemReader` implements `ItemStream`; during chunk processing, the framework coordinates reads and saves progress into `StepExecutionContext`. A context may look like:
 
 ~~~text
 JobParameters:
   input.fileName = "/data/import/customers-2026-11-26.csv"
 
 StepExecutionContext:
-  customerReader.read.count = 400  (minh họa)
-  ...                              (key nội bộ khác)
+  customerReader.read.count = 400  (illustrative)
+  ...                              (other internal keys)
 ~~~
 
-Không tự thay các key checkpoint do reader quản lý. Tên `customerReader` là một phần của cách lưu trạng thái; thay tên khi restart có thể khiến reader không tìm thấy checkpoint cũ.
+Do not manually alter checkpoint keys managed by the reader. The name `customerReader` forms part of how state keys are persisted; renaming it before a restart can prevent the reader from finding its prior checkpoint.
 
-Điều kiện phục hồi đáng tin cậy:
+Conditions for reliable recovery:
 
-1. Launch lại **cùng JobInstance** bằng identifying `JobParameters` cũ khi execution lỗi.
-2. Giữ nguyên file được tham chiếu **và nội dung/version của file**.
-3. Giữ tên step, tên partition và tên `ItemStream` ổn định.
-4. Bật lưu state và dùng lifecycle `open/update/close` đúng cách.
-5. Đảm bảo định dạng CSV, encoding, header và thứ tự dòng không thay đổi.
-6. Writer và side effect ngoài transaction phải có cơ chế idempotency.
+1. Relaunch **the same JobInstance** using the original identifying `JobParameters` after an execution fails.
+2. Keep the referenced file **and its contents/version** unchanged.
+3. Keep step names, partition names, and `ItemStream` names stable.
+4. Keep state persistence enabled and follow proper `open/update/close` lifecycles.
+5. Ensure CSV format, encoding, headers, and line ordering remain unchanged.
+6. Writers and out-of-transaction side effects must be idempotent.
 
-Nếu file bị ghi đè dưới cùng path khi worker đã xử lý 400 dòng, dòng thứ 401 lúc restart có thể là record khác. Spring Batch **không tự xác minh checksum** nếu ứng dụng chỉ cung cấp tên file. Đối với dữ liệu quan trọng, lưu và kiểm tra checksum/version, hoặc chuyển input sang immutable snapshot.
+If a file is overwritten at the same path after a worker has processed 400 lines, line 401 on restart may be an entirely different record. Spring Batch **does not automatically verify checksums** if the application provides only a file name. For critical data, record and verify checksums/versions, or move inputs onto immutable snapshots.
 
-### Retry và side effect
+### Retries and Side Effects
 
-Trong ví dụ PostgreSQL, upsert theo `id` cho phép thực thi lại cùng record mà không sinh row trùng. Nhưng nếu một writer còn gửi event hoặc gọi API, việc transaction database commit và side effect bên ngoài có thể không nguyên tử. Cần idempotency key, transactional outbox hoặc cơ chế deduplication, không chỉ dựa vào checkpoint.
+In the PostgreSQL example, upserting by `id` lets the same record re-execute without inserting duplicate rows. Yet if a writer also emits events or calls an API, committing the DB transaction and executing the external side effect may not be atomic. Use idempotency keys, transactional outboxes, or deduplication mechanisms rather than relying solely on checkpoints.
 
-**Không đổi `input.fileName` giữa một `StepExecution` đang chạy** để reader tự chuyển sang file khác. Nếu muốn xử lý nguồn mới, hãy dùng một step/partition hoặc job instance được định danh và điều phối rõ ràng.
+**Never mutate `input.fileName` inside a running `StepExecution`** expecting the reader to switch files mid-stream. To process a new source, use a separate step, partition, or clearly identified and orchestrated job instance.
 
-## 8. Lỗi thường gặp và cách chẩn đoán
+## 8. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `inputFileName == null` | Job không có key `input.fileName` hoặc key viết sai chữ hoa/thường | Kiểm tra parameter launch và validate bắt buộc |
-| `No context holder available for step scope` | Truy cập target bean ngoài `StepExecution` | Để framework chạy step hoặc dùng test scope utilities |
-| `${input.fileName}` không đổi giữa các job | Đang đọc application property thay vì parameter theo lần chạy | Dùng `#{jobParameters['input.fileName']}` |
-| SpEL key có dấu chấm đọc sai | Dùng property navigation thay vì literal key | Dùng `jobParameters['input.fileName']` |
-| Reader không mở được tệp | File không tồn tại trên worker, thiếu quyền, sai mount | Kiểm tra mount/permission tại đúng worker process |
-| Mọi partition đọc cùng file | Reader lấy parameter cấp job thay vì context riêng | Dùng `stepExecutionContext['input.fileName']` |
-| Restart đọc sai vị trí | Input thay đổi, reader đổi tên, không lưu checkpoint | Chốt snapshot, giữ stream name, test restart |
-| Job đã hoàn thành không chạy lại | Cùng identifying parameters với instance `COMPLETED` | Tôn trọng lifecycle hoặc tạo instance mới có chủ đích |
-| Tăng worker nhưng throughput giảm | Storage/DB pool bị nghẽn hoặc file bị phân bố lệch | Đo I/O, JDBC wait, duration từng partition |
+| `inputFileName == null` | Job lacks `input.fileName` key or key has casing typo | Check launch parameters and add required validation |
+| `No context holder available for step scope` | Accessing target bean outside `StepExecution` | Let the framework run the step or use test scope utilities |
+| `${input.fileName}` never changes across jobs | Reading application property instead of per-run parameter | Use `#{jobParameters['input.fileName']}` |
+| Dotted SpEL key misbehaves | Using property navigation instead of literal key lookup | Use `jobParameters['input.fileName']` |
+| Reader fails to open file | File missing on worker, insufficient permissions, wrong mount | Check mount/permissions inside the failing worker process |
+| All partitions read the same file | Reader reads job-level parameter instead of partition context | Use `stepExecutionContext['input.fileName']` |
+| Restart reads at wrong position | Input mutated, reader renamed, or checkpointing disabled | Lock snapshots, keep stream names fixed, test restarts |
+| Completed job refuses to re-run | Same identifying parameters as a `COMPLETED` instance | Respect lifecycle or intentionally create a new instance |
+| Adding workers lowers throughput | Storage/DB pool bottlenecked or skewed file sizes | Measure I/O, JDBC waits, and per-partition durations |
 
-### Kiểm tra scoped bean bằng spring-batch-test
+### Testing Scoped Beans with `spring-batch-test`
 
-`StepScopeTestUtils` giúp kích hoạt scope trong test. Đây là **khung minh họa**, chưa phải test đầy đủ:
+`StepScopeTestUtils` activates the scope in tests. This is an **illustrative skeleton**, not a full test:
 
 ~~~java
 import org.springframework.batch.core.StepExecution;
@@ -485,80 +485,80 @@ import org.springframework.batch.test.scope.StepScopeTestUtils;
 StepExecution execution = MetaDataInstanceFactory.createStepExecution();
 
 StepScopeTestUtils.doInStepScope(execution, () -> {
-    // Trong callback, lấy bean @StepScope từ ApplicationContext.
-    // Muốn kiểm tra jobParameters['input.fileName'], hãy tạo JobExecution
-    // với JobParameters có key đó và gắn StepExecution tương ứng.
+    // Inside the callback, fetch the @StepScope bean from ApplicationContext.
+    // To test jobParameters['input.fileName'], create a JobExecution
+    // with JobParameters containing that key and attach the StepExecution.
     return null;
 });
 ~~~
 
-Để chứng minh reader thật sự bind đúng, test cần khởi tạo `JobExecution` có `JobParameters` thông qua factory/builder phù hợp, resolve scoped reader, mở file test, đọc record đầu và đóng stream. Bổ sung integration test với DB metadata và file thực, bao gồm kịch bản lỗi giữa chunk rồi restart.
+To prove the reader binds properly, tests should construct a `JobExecution` carrying `JobParameters` via the appropriate factory/builder, resolve the scoped reader, open a test file, read the first record, and close the stream. Add integration tests backed by metadata DB and real files, including mid-chunk failure and restart scenarios.
 
-## 9. Hiệu năng và quan sát khi scale Spring Batch
+## 9. Performance and Observability When Scaling Spring Batch
 
-`@StepScope` giúp cô lập state, **không trực tiếp tăng throughput**. Số worker và năng lực I/O mới giới hạn tốc độ:
+`@StepScope` isolates state; it **does not directly increase throughput**. Worker count and I/O capacity govern speed:
 
-| Phạm vi | Chỉ số nên theo dõi | Câu hỏi |
+| Dimension | Metrics to Track | Question |
 |---|---|---|
-| Job/step | `jobExecutionId`, `stepExecutionId`, duration, `readCount`, `writeCount`, rollbacks | Reader đã lấy đúng nguồn và đọc đủ chưa? |
-| Partition | Tên partition, file key, số dòng, duration p95/p99 | Có file quá lớn làm job chờ partition chậm nhất? |
-| Storage | Read latency, throughput, open file descriptors, error rate | Nhiều worker có bão hòa storage? |
-| JVM | CPU, heap/GC, thread count, file handles | Có quá nhiều reader đồng thời? |
-| Database | JDBC pool active/pending, SQL latency, lock wait | Writer/metadata DB có là bottleneck? |
-| Nghiệp vụ | Record dự kiến, thành công, lỗi, trùng ID, input version | Restart có đúng dữ liệu không? |
+| Job/step | `jobExecutionId`, `stepExecutionId`, duration, `readCount`, `writeCount`, rollbacks | Did the reader pick the right source and read everything? |
+| Partition | Partition name, file key, row count, p95/p99 duration | Is one oversized file stalling the entire job? |
+| Storage | Read latency, throughput, open file descriptors, error rate | Are concurrent workers saturating storage? |
+| JVM | CPU, heap/GC, thread count, file handles | Are too many readers active at once? |
+| Database | JDBC pool active/pending, SQL latency, lock waits | Is the writer or metadata DB the bottleneck? |
+| Business | Expected, succeeded, failed, duplicate IDs, input version | Did restart preserve data correctness? |
 
-Ví dụ có 40 file và 4 worker, manager có thể tạo 40 partition nhưng tối đa 4 partition thực thi cùng lúc nếu mỗi worker chỉ nhận một nhiệm vụ. Tăng lên 8 worker có thể tăng throughput **nếu** storage, DB và pool còn capacity; ngược lại, nhiều worker đọc từ một đĩa chậm có thể làm latency tăng.
+For example, with 40 files and 4 workers, the manager can create 40 partitions while at most 4 execute concurrently if each worker handles one task at a time. Scaling to 8 workers can improve throughput **if** storage, DB, and pools have headroom; conversely, having more workers read from one slow disk can increase latency.
 
-Với **multi-threaded step** mà nhiều chunk cùng chia sẻ một reader trong một `StepExecution`, `FlatFileItemReader` không mặc định thread-safe. Thường nên tách thành các `StepExecution` độc lập theo file/range, hoặc thiết kế đồng bộ và checkpoint rất cẩn thận nếu không thể phân vùng.
+In a **multi-threaded step** where multiple chunks share one reader within a single `StepExecution`, `FlatFileItemReader` is not thread-safe by default. Usually it is better to split into independent `StepExecution` instances per file/range, or carefully engineer synchronization and checkpointing when partitioning is impossible.
 
-### Runbook lỗi tên tệp trên production
+### Production Runbook for File Name Errors
 
-1. Từ `jobExecutionId`, xem `JobParameters` có key `input.fileName` và giá trị nguồn nào; tránh log URI nhạy cảm.
-2. Kiểm tra reader lấy từ **job parameter** hay **step execution context** theo thiết kế.
-3. Xác minh file/object version, quyền truy cập và mount ở chính worker đang lỗi.
-4. Khi restart, đối chiếu checksum/version và checkpoint của `ItemStream`.
-5. Xác minh các partition không trùng file/range và đối soát số record trước khi phát lại.
-6. Đo storage/DB wait trước khi tăng concurrency hoặc thay cấu hình pool.
+1. Using `jobExecutionId`, inspect `JobParameters` for the `input.fileName` key and source value; avoid logging sensitive URIs.
+2. Check whether the reader is designed to pull from **job parameters** or **step execution context**.
+3. Verify file/object version, permissions, and mounts inside the exact failing worker.
+4. On restart, check checksum/version consistency and the `ItemStream` checkpoint.
+5. Verify partitions do not overlap files/ranges and reconcile record counts before replaying.
+6. Measure storage/DB waits before increasing concurrency or resizing pools.
 
-## 10. Checklist áp dụng placeholder đúng
+## 10. Checklist for Using Placeholders Properly
 
-- [ ] Tên key khi launch là `input.fileName`, đúng chữ hoa/thường.
-- [ ] Dùng `#{jobParameters['input.fileName']}` cho tham số theo lần chạy; không nhầm với `${input.fileName}`.
-- [ ] Reader dùng `@StepScope`, kiểu trả về expose `ItemStream`, tên reader ổn định.
-- [ ] Validation phát hiện key thiếu, path rỗng, file không mở được và sai định dạng.
-- [ ] Partition theo file dùng `#{stepExecutionContext['input.fileName']}` với file riêng cho từng partition.
-- [ ] Identifying parameters, manifest, input version và checkpoint nhất quán khi restart.
-- [ ] Worker service thực sự truy cập được file ở môi trường của nó.
-- [ ] Writer idempotent; side effect ngoài transaction có chống trùng.
-- [ ] Log/metric theo execution/partition và định danh input không nhạy cảm.
-- [ ] Đã thử file thiếu, header lỗi, worker chết giữa chunk và file bị thay đổi khi restart.
+- [ ] Launch key name is `input.fileName`, matching exact casing.
+- [ ] Use `#{jobParameters['input.fileName']}` for per-run parameters; do not confuse with `${input.fileName}`.
+- [ ] Reader uses `@StepScope`, return type exposes `ItemStream`, and reader name stays fixed.
+- [ ] Validation catches missing keys, blank paths, unopenable files, and malformed formats.
+- [ ] File-partitioned steps use `#{stepExecutionContext['input.fileName']}` with one file per partition.
+- [ ] Identifying parameters, manifests, input versions, and checkpoints remain consistent across restarts.
+- [ ] Worker services can actually access the file from their own environment.
+- [ ] Writers are idempotent; out-of-transaction side effects have deduplication.
+- [ ] Logs and metrics include execution/partition IDs and non-sensitive input identifiers.
+- [ ] Tested missing files, bad headers, worker crashes mid-chunk, and input mutation scenarios on restart.
 
-## 11. Bài tập và câu hỏi tự kiểm tra
+## 11. Exercises and Self-Check Questions
 
-### Bài tập 1 — So sánh hai placeholder
+### Exercise 1 — Comparing Two Placeholders
 
-Tạo `application.yml` chứa `input.fileName: /data/default.csv`, rồi launch job với `JobParametersBuilder.addString("input.fileName", "/data/actual.csv", true)`. Viết hai bean demo dùng `${input.fileName}` và `#{jobParameters['input.fileName']}`. Giải thích vì sao chúng đọc hai nguồn khác nhau.
+Create `application.yml` with `input.fileName: /data/default.csv`, then launch the job with `JobParametersBuilder.addString("input.fileName", "/data/actual.csv", true)`. Write two demo beans using `${input.fileName}` and `#{jobParameters['input.fileName']}`. Explain why they read from two different sources.
 
-### Bài tập 2 — Parameter không tồn tại
+### Exercise 2 — Missing Parameter
 
-Launch job thiếu key `input.fileName`, sau đó viết sai thành `input.filename`. Quan sát lỗi và thêm validation rõ ràng ngay khi reader được tạo. Kiểm tra rằng job không báo hoàn tất giả tạo với 0 record.
+Launch the job omitting the `input.fileName` key, then misspell it as `input.filename`. Observe the failure and add explicit validation as soon as the reader is created. Verify the job does not falsely report completion with 0 records.
 
-### Bài tập 3 — Một file mỗi partition
+### Exercise 3 — One File per Partition
 
-Tạo manifest gồm sáu CSV độc lập. Dùng `FileListPartitioner` để tạo sáu `StepExecutionContext` với `input.fileName` riêng; thay expression ở reader và chạy lần lượt bằng hai rồi bốn worker. Đối soát không file nào bị thiếu hoặc xử lý trùng.
+Create a manifest of six independent CSVs. Use `FileListPartitioner` to generate six `StepExecutionContext` entries with separate `input.fileName` values; update the reader expression and run with two, then four workers. Reconcile that no file is missing or processed twice.
 
-### Bài tập 4 — Restart theo checkpoint
+### Exercise 4 — Checkpoint-Based Restart
 
-Làm writer thất bại sau vài chunk. Restart với **cùng identifying `JobParameters`** và file bất biến, đối chiếu checkpoint và dữ liệu. Trong môi trường test riêng, thử sửa file dưới cùng path để giải thích vì sao không thể tin vào checkpoint nếu nguồn đã thay đổi.
+Make the writer fail after a few chunks. Restart with **the same identifying `JobParameters`** and an immutable file, comparing checkpoints and written rows. In an isolated test environment, try editing the file at the same path to explain why checkpoints cannot be trusted if the source mutated.
 
-### Bài tập 5 — Worker không thấy file
+### Exercise 5 — Worker Cannot See the File
 
-Giả sử manager dùng `/host/input/customers.csv` nhưng worker container chỉ mount `/mnt/data/customers.csv`. Thiết kế volume/path mapping hoặc object key dùng chung; thêm validation, phân quyền và log chẩn đoán an toàn.
+Suppose the manager uses `/host/input/customers.csv` while the worker container only mounts `/mnt/data/customers.csv`. Design a shared volume/path mapping or object key strategy; add validation, permissions, and safe diagnostic logging.
 
-**Tự kiểm tra:** Dấu chấm trong `input.fileName` mang ý nghĩa gì khi dùng `['...']`? Tại sao cần `@StepScope` khi SpEL đã đúng? Khác nhau giữa file name trong `JobParameters` và `StepExecutionContext` là gì? Vì sao restart phải giữ nguồn bất biến? Tại sao tăng từ hai lên tám worker không đảm bảo đọc file nhanh gấp bốn lần?
+**Self-Check:** What does the dot in `input.fileName` signify inside `['...']`? Why is `@StepScope` still needed even when the SpEL syntax is valid? What is the difference between a file name in `JobParameters` versus `StepExecutionContext`? Why must restarts keep the source immutable? Why does scaling from two to eight workers not guarantee reading files four times faster?
 
-## 12. Kết luận
+## 12. Conclusion
 
-`input.fileName` là một khóa đầu vào điển hình cho late binding. `#{jobParameters['input.fileName']}` cho phép mỗi lần launch chọn file khác nhau mà không sửa cấu hình ứng dụng; kết hợp `@StepScope` giúp reader nhận giá trị đúng lúc `StepExecution` bắt đầu và giữ checkpoint riêng.
+`input.fileName` is a classic input key for late binding. `#{jobParameters['input.fileName']}` allows every launch to select a different file without changing application configuration; combining it with `@StepScope` ensures the reader receives the value right when `StepExecution` starts and maintains an isolated checkpoint.
 
-Khi scale, chọn **đúng phạm vi của placeholder**: `JobParameters` cho đầu vào toàn job, `JobExecutionContext` cho dữ liệu được chuẩn bị và chia sẻ giữa các step, `StepExecutionContext` cho đầu vào riêng từng partition. Tính đúng còn phụ thuộc **file bất biến khi restart, quyền truy cập của worker, vòng đời ItemStream, idempotency và giới hạn tài nguyên thực tế**; không placeholder hay scope nào tự bảo đảm những điều kiện này.
+When scaling, pick **the right placeholder scope**: `JobParameters` for job-wide inputs, `JobExecutionContext` for data prepared and shared across steps, and `StepExecutionContext` for per-partition inputs. Correctness still depends on **immutable files across restarts, worker accessibility, the `ItemStream` lifecycle, idempotency, and real resource limits**; no placeholder or scope guarantees those conditions on its own.

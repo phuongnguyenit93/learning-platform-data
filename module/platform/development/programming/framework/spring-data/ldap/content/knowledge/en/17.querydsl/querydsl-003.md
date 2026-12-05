@@ -1,17 +1,17 @@
-# Tổ chức annotation processing trong bản dựng
+# Organizing Annotation Processing in the Build
 
-> **Chương:** Querydsl  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP bằng Spring Data LDAP, ánh xạ entry phân cấp qua object-directory mapping (ODM), thao tác với `LdapRepository` hoặc `LdapTemplate`.
+> **Chapter:** Querydsl  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory service with Spring Data LDAP, mapping hierarchical entries via object-directory mapping (ODM), and operating with `LdapRepository` or `LdapTemplate`.
 
-**Annotation processing** là bước chạy bộ xử lý annotation trong quá trình biên dịch Java để tạo thêm mã nguồn. Khi tích hợp Querydsl với Spring Data LDAP, bước này sinh ra các lớp **Q-type** từ entity được đánh dấu bằng `@Entry`. Nhờ Q-type, ứng dụng có thể viết điều kiện truy vấn có kiểm tra kiểu ngay lúc biên dịch, thay vì chỉ sử dụng các chuỗi tên field.
+**Annotation processing** is the step that runs an annotation processor during Java compilation to generate additional source code. When integrating Querydsl with Spring Data LDAP, this step generates **Q-type** classes from entities annotated with `@Entry`. Thanks to Q-types, applications can write compile-time type-checked query conditions instead of relying solely on string field names.
 
-Ví dụ, với class Java `DirectoryPerson` có field `uid`, annotation processor có thể sinh `QDirectoryPerson`; ứng dụng sau đó sử dụng biểu thức kiểu `QDirectoryPerson.directoryPerson.uid.eq("lan")`. Nếu lập trình viên đổi `uid` thành một field khác mà chưa cập nhật truy vấn, compiler có thể phát hiện sự không nhất quán.
+For example, given a Java class `DirectoryPerson` with a `uid` field, the annotation processor can generate `QDirectoryPerson`; the application then uses expressions like `QDirectoryPerson.directoryPerson.uid.eq("lan")`. If a developer renames `uid` to another field without updating the query, the compiler can catch the mismatch.
 
-Điểm quan trọng là **Spring Data LDAP có bộ xử lý riêng**: `org.springframework.data.ldap.repository.support.LdapAnnotationProcessor`. Không dùng bộ xử lý JPA `JPAAnnotationProcessor` để mong nó tự nhận diện `@Entry` của LDAP. Bài này giải thích cách tổ chức phụ thuộc và annotation processing cho **Gradle, Maven, IDE, CI/CD và dự án nhiều module**, rồi kiểm tra sản phẩm được sinh ra.
+Crucially, **Spring Data LDAP has its own processor**: `org.springframework.data.ldap.repository.support.LdapAnnotationProcessor`. Do not use the JPA processor `JPAAnnotationProcessor` expecting it to recognize LDAP's `@Entry`. This lesson explains how to organize dependencies and annotation processing for **Gradle, Maven, IDEs, CI/CD, and multi-module projects**, and how to inspect the generated artifacts.
 
-## 1. Annotation processor giải quyết bài toán gì?
+## 1. What Problem Does the Annotation Processor Solve?
 
-Không có Querydsl, một repository LDAP thường tìm kiếm qua tên phương thức hoặc filter:
+Without Querydsl, an LDAP repository typically searches via derived method names or filters:
 
 ~~~java
 public interface DirectoryPersonRepository
@@ -21,48 +21,48 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Đây là lựa chọn phù hợp cho điều kiện đơn giản, nhưng khi người dùng chọn nhiều điều kiện khác nhau theo một biểu mẫu tìm kiếm, số tổ hợp phương thức có thể tăng. Querydsl cho phép xây dựng `Predicate` từng bước, dựa vào thuộc tính Java đã có trong Q-type.
+This works well for simple conditions, but when users select varying combinations of criteria on a search form, the number of method combinations can grow rapidly. Querydsl lets you assemble a `Predicate` incrementally using Java properties already present in the Q-type.
 
-| Thành phần | Trách nhiệm | Thời điểm hoạt động |
+| Component | Responsibility | When it runs |
 |---|---|---|
-| `@Entry`, `@Attribute`, `@Id` | Mô tả cách entity Java ánh xạ vào LDAP entry | Được khai báo ở mã nguồn, sử dụng khi biên dịch và runtime |
-| `LdapAnnotationProcessor` | Tìm entity ODM và sinh mã Java `Q...` | **Compile time** |
-| `querydsl-apt` | Thư viện hạ tầng APT của Querydsl | **Compile time** |
-| `querydsl-core` | Cung cấp các kiểu `Predicate`, `StringPath`, biểu thức Querydsl | Compile time và runtime của truy vấn |
-| `QDirectoryPerson` | Mô hình truy vấn Java đã được sinh | Được compiler biên dịch cùng ứng dụng |
-| `QuerydslPredicateExecutor` | Tích hợp predicate vào Spring Data repository | **Runtime** |
-| Directory server | Thực hiện LDAP search theo schema, base DN và ACL | **Runtime** |
+| `@Entry`, `@Attribute`, `@Id` | Describe how a Java entity maps to an LDAP entry | Declared in source code, used at compile time and runtime |
+| `LdapAnnotationProcessor` | Find ODM entities and generate `Q...` Java code | **Compile time** |
+| `querydsl-apt` | Querydsl APT infrastructure library | **Compile time** |
+| `querydsl-core` | Provides `Predicate`, `StringPath`, and Querydsl expression types | Compile time and query runtime |
+| `QDirectoryPerson` | Generated Java query model | Compiled by the compiler alongside the application |
+| `QuerydslPredicateExecutor` | Integrates predicates into Spring Data repositories | **Runtime** |
+| Directory server | Executes LDAP searches according to schema, base DN, and ACLs | **Runtime** |
 
-Annotation processing **không kết nối LDAP** và **không cập nhật schema**. Nó phân tích entity Java đã có trong source, sinh mã để compiler dùng. LDAP server chỉ nhận yêu cầu khi ứng dụng thực sự chạy truy vấn.
+Annotation processing **does not connect to LDAP** and **does not update schemas**. It analyzes Java entities already in source code and generates code for the compiler. The LDAP server receives requests only when the application actually executes a query.
 
-## 2. Từ @Entry đến Q-type: luồng bản dựng
+## 2. From @Entry to Q-Type: The Build Flow
 
-Một quy trình giản lược:
+A simplified pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Entity Java được gắn @Entry"] --> B["Gradle compileJava / Maven compile"]
-    B --> C["javac gọi LdapAnnotationProcessor"]
-    C --> D["Querydsl APT sinh QDirectoryPerson.java"]
-    D --> E["javac biên dịch entity, Q-type và mã sử dụng chúng"]
-    E --> F["Ứng dụng có thể tạo Querydsl Predicate"]
-    F --> G["LdapRepository / QuerydslPredicateExecutor thực hiện LDAP search"]
+    A["Java Entity annotated with @Entry"] --> B["Gradle compileJava / Maven compile"]
+    B --> C["javac invokes LdapAnnotationProcessor"]
+    C --> D["Querydsl APT generates QDirectoryPerson.java"]
+    D --> E["javac compiles entity, Q-type, and consuming code"]
+    E --> F["Application can build Querydsl Predicates"]
+    F --> G["LdapRepository / QuerydslPredicateExecutor performs LDAP search"]
 ~~~
 
-Từng bước cụ thể:
+Step by step:
 
-1. Compiler đọc source chứa `@Entry`, `@Id` và `@Attribute`.
-2. Bộ xử lý `LdapAnnotationProcessor` nhận diện entity ODM.
-3. Hạ tầng Querydsl tạo các thuộc tính truy vấn theo kiểu Java, ví dụ `StringPath` cho field chuỗi.
-4. Generated source được đặt trong thư mục do hệ thống build quản lý.
-5. Compiler biên dịch Q-class để code ứng dụng có thể tham chiếu `QDirectoryPerson`.
-6. Khi chạy ứng dụng, Querydsl predicate được Spring Data LDAP chuyển thành điều kiện truy vấn phù hợp với directory.
+1. The compiler reads sources containing `@Entry`, `@Id`, and `@Attribute`.
+2. `LdapAnnotationProcessor` recognizes the ODM entities.
+3. Querydsl infrastructure creates typed query attributes, such as `StringPath` for string fields.
+4. Generated sources are placed in a directory managed by the build system.
+5. The compiler compiles the Q-class so application code can reference `QDirectoryPerson`.
+6. At runtime, Spring Data LDAP translates the Querydsl predicate into a search condition suitable for the directory.
 
-**Điểm phân biệt:** Q-class được sinh từ **entity Java**, không phải bằng cách đọc trực tiếp schema LDAP hoặc kết nối tới directory. Nếu Java mapping sai so với schema/server, build vẫn có thể thành công nhưng truy vấn hoặc thao tác CRUD vẫn có thể bị server từ chối.
+**Key distinction:** Q-classes are generated from **Java entities**, not by directly reading the LDAP schema or connecting to the directory. If the Java mapping disagrees with the server schema, the build can still succeed while queries or CRUD operations are rejected by the server.
 
-## 3. Entity ODM làm đầu vào cho processor
+## 3. ODM Entities as Input for the Processor
 
-Ví dụ một entity quản lý nhân viên:
+Example employee-management entity:
 
 ~~~java
 package org.example.directory;
@@ -96,17 +96,17 @@ public class DirectoryPerson {
     public DirectoryPerson() {
     }
 
-    // Getters/setters tương ứng phục vụ mapping ODM.
+    // Matching getters/setters for ODM mapping.
 }
 ~~~
 
-Khi processor chạy, trong cùng package thường xuất hiện một lớp có tên:
+When the processor runs, a class normally appears in the same package named:
 
 ~~~text
 org.example.directory.QDirectoryPerson
 ~~~
 
-Minh họa cách sử dụng sau khi sinh lớp:
+Illustration of usage after generation:
 
 ~~~java
 QDirectoryPerson person = QDirectoryPerson.directoryPerson;
@@ -115,45 +115,45 @@ Predicate criteria = person.uid.eq("lan")
         .and(person.commonName.startsWithIgnoreCase("Tran"));
 ~~~
 
-Trong code hoàn chỉnh, `Predicate` có thể import từ `com.querydsl.core.types.Predicate`. Cấu trúc field và phương thức cụ thể trong Q-type phụ thuộc vào kiểu thuộc tính và phiên bản Querydsl; ví dụ trên giả định processor nhận diện `uid` và `commonName` là thuộc tính kiểu chuỗi.
+In complete code, `Predicate` can be imported from `com.querydsl.core.types.Predicate`. The exact fields and methods in the Q-type depend on property types and Querydsl version; the example above assumes the processor recognizes `uid` and `commonName` as string properties.
 
-Không viết hoặc sửa thủ công `QDirectoryPerson.java` như source nghiệp vụ: mỗi lần ánh xạ Java thay đổi, Q-type cần được tái sinh theo model mới.
+Do not manually write or edit `QDirectoryPerson.java` as business source code: every time Java mappings change, the Q-type must be regenerated from the updated model.
 
-## 4. Chọn đúng annotation processor và thư viện
+## 4. Choosing the Right Annotation Processor and Libraries
 
-Spring Data LDAP hỗ trợ Querydsl thông qua các thành phần chính:
+Spring Data LDAP supports Querydsl through these primary components:
 
-- `LdapAnnotationProcessor`: sinh Q-type cho entry được gắn ODM annotation.
-- `QuerydslPredicateExecutor<T>`: mở rộng khả năng của `LdapRepository<T>` để nhận `Predicate`.
-- Hạ tầng query LDAP dựa trên Querydsl: chuyển predicate thành phép tìm kiếm LDAP được hỗ trợ.
+- `LdapAnnotationProcessor`: generates Q-types for entries annotated with ODM annotations.
+- `QuerydslPredicateExecutor<T>`: extends `LdapRepository<T>` to accept `Predicate`.
+- Querydsl-based LDAP query infrastructure: translates predicates into supported LDAP searches.
 
-**Tên lớp processor cần chỉ định tường minh:**
+**Processor class name to specify explicitly:**
 
 ~~~text
 org.springframework.data.ldap.repository.support.LdapAnnotationProcessor
 ~~~
 
-Tên này khác processor của Querydsl dành cho JPA:
+This differs from Querydsl's JPA processor:
 
 ~~~text
 com.querydsl.apt.jpa.JPAAnnotationProcessor
 ~~~
 
-Cả hai đều liên quan đến Querydsl, nhưng chú thích đầu vào khác nhau: LDAP sử dụng `org.springframework.ldap.odm.annotations.Entry`, JPA sử dụng `@Entity` tương ứng. Kích hoạt nhầm processor có thể khiến build chạy bình thường nhưng không sinh Q-class cho LDAP entity.
+Both belong to Querydsl, but their input annotations differ: LDAP uses `org.springframework.ldap.odm.annotations.Entry`, whereas JPA uses `@Entity`. Enabling the wrong processor can result in a build that succeeds without generating Q-classes for LDAP entities.
 
-### Lưu ý về phiên bản và namespace
+### Notes on Versions and Namespaces
 
-Một dự án có thể sử dụng Querydsl theo tọa độ `com.querydsl` hoặc bản fork OpenFeign `io.github.openfeign.querydsl`. Spring Data hỗ trợ fork theo khả năng tương thích của phiên bản đang dùng; **không trộn tùy tiện hai nhóm artifact trong cùng một bản dựng**.
+A project may use Querydsl under the `com.querydsl` coordinates or the OpenFeign fork `io.github.openfeign.querydsl`. Spring Data supports the fork depending on the compatibility of the version in use; **do not arbitrarily mix both artifact groups in the same build**.
 
-Các ví dụ Maven/Gradle dưới đây dùng họ **Querydsl 5.x với `com.querydsl`** và bản Spring Data LDAP có hỗ trợ `LdapAnnotationProcessor`. `5.1.0` là phiên bản ví dụ của Querydsl; phiên bản Spring Data LDAP phải khớp với BOM hoặc dependency management của dự án. Nếu chọn phiên bản khác, cần kiểm tra processor, dependency và tên API trong tài liệu chính thức tương ứng.
+The Maven/Gradle examples below use the **Querydsl 5.x family with `com.querydsl`** and a Spring Data LDAP version that supports `LdapAnnotationProcessor`. `5.1.0` is an illustrative Querydsl version; your Spring Data LDAP version must match your project's BOM or dependency management. If choosing a different version, verify processor names, dependencies, and APIs in the corresponding official documentation.
 
-Về `javax` và `jakarta`: `javax.naming.Name` của JNDI **vẫn là tên package Java hợp lệ** trong ứng dụng LDAP. Không đổi nó thành `jakarta.naming.Name`. `jakarta` classifier của một số artifact Querydsl thuộc về biến thể đóng gói Querydsl; nó **không** đổi annotation ODM `@Entry` thành JPA `@Entity`.
+Regarding `javax` and `jakarta`: JNDI's `javax.naming.Name` **remains a valid Java package name** in LDAP applications. Do not change it to `jakarta.naming.Name`. The `jakarta` classifier on certain Querydsl artifacts refers to a Querydsl packaging variant; it does **not** turn ODM `@Entry` into JPA `@Entity`.
 
-## 5. Gradle: đặt processor trên annotationProcessor classpath
+## 5. Gradle: Placing the Processor on the annotationProcessor Classpath
 
-Với dự án Gradle dùng Java và Spring Boot, nên khai báo phụ thuộc được dùng ở **runtime** và phụ thuộc chỉ dùng trong **annotation processing** bằng những configuration khác nhau.
+For Gradle projects using Java and Spring Boot, declare dependencies used at **runtime** and dependencies used only during **annotation processing** in separate configurations.
 
-Ví dụ phần cấu hình thêm vào `build.gradle` của dự án đã có Java plugin và quản lý phiên bản Spring Boot:
+Example configuration snippet to add to `build.gradle` in a project that already applies the Java plugin and Spring Boot dependency management:
 
 ~~~groovy
 def querydslVersion = '5.1.0'
@@ -174,23 +174,23 @@ tasks.named('compileJava', JavaCompile) {
 }
 ~~~
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `implementation spring-boot-starter-data-ldap` | Cung cấp Spring LDAP và Spring Data LDAP cho ứng dụng |
-| `implementation querydsl-core` | Các kiểu Querydsl mà Q-class và predicate dùng trong code |
-| `annotationProcessor spring-data-ldap` | Đưa `LdapAnnotationProcessor` vào processor path |
-| `annotationProcessor querydsl-apt` | Đưa lớp nền của Querydsl APT vào processor path |
-| `-processor LdapAnnotationProcessor` | Yêu cầu `javac` chạy **đúng** processor LDAP |
+| `implementation spring-boot-starter-data-ldap` | Provides Spring LDAP and Spring Data LDAP to the application |
+| `implementation querydsl-core` | Querydsl types used by Q-classes and predicates in code |
+| `annotationProcessor spring-data-ldap` | Places `LdapAnnotationProcessor` on the processor path |
+| `annotationProcessor querydsl-apt` | Places Querydsl APT base classes on the processor path |
+| `-processor LdapAnnotationProcessor` | Instructs `javac` to run the **exact** LDAP processor |
 
-Không đặt `querydsl-apt` ở `runtimeOnly` với kỳ vọng build sẽ sinh Q-type. Ngược lại, đưa toàn bộ annotation processor vào runtime classpath là không cần thiết cho ứng dụng đã biên dịch.
+Do not place `querydsl-apt` in `runtimeOnly` expecting the build to generate Q-types. Conversely, putting all annotation processors onto the runtime classpath is unnecessary for the compiled application.
 
-**Lưu ý với các processor khác:** tham số `-processor` chỉ định danh sách processor muốn chạy. Nếu dự án còn dùng Lombok, MapStruct hoặc processor khác, cần phối hợp cấu hình để không vô tình vô hiệu hóa chúng. Không thêm hai cơ chế chạy `LdapAnnotationProcessor` độc lập trong cùng một compile task vì có thể cố sinh trùng Q-file.
+**Note on other processors:** the `-processor` flag specifies the list of processors to execute. If the project also uses Lombok, MapStruct, or other processors, coordinate the configuration so they are not inadvertently disabled. Do not configure two independent mechanisms to run `LdapAnnotationProcessor` in the same compile task, as they may attempt to generate duplicate Q-files.
 
-### Thư mục generated sources của Gradle
+### Gradle's Generated Sources Directory
 
-Theo cấu hình Java plugin thông thường, output của main source set sẽ ở gần:
+Under standard Java plugin configuration, main source set output resides near:
 
 ~~~text
 build/
@@ -203,24 +203,24 @@ build/
                         └── QDirectoryPerson.java
 ~~~
 
-Gradle JavaCompile thông thường đưa generated sources vào luồng biên dịch; không cần chép file sinh ra vào `src/main/java`. Đường dẫn có thể khác nếu dự án chủ động thay đổi `options.annotationProcessorGeneratedSourcesDirectory` hoặc sử dụng plugin riêng.
+Gradle's `JavaCompile` automatically feeds generated sources into the compilation stream; there is no need to copy generated files into `src/main/java`. The path can differ if a project overrides `options.annotationProcessorGeneratedSourcesDirectory` or uses a custom plugin.
 
-Để thử luồng sinh Q-type từ đầu, ví dụ lệnh ở root dự án Gradle:
+To test Q-type generation from scratch, an example command at the Gradle project root is:
 
 ~~~bash
 ./gradlew clean compileJava
 ~~~
 
-Trên Windows, sử dụng `gradlew.bat clean compileJava`. Đây là lệnh minh họa dành cho người học trên dự án thực tế; **bài viết không thực thi bản dựng tại đây**.
+On Windows, use `gradlew.bat clean compileJava`. This command is an illustration for learners working on real projects; **this article does not execute a build here**.
 
-## 6. Maven: cấu hình processor trong maven-compiler-plugin
+## 6. Maven: Configuring the Processor in maven-compiler-plugin
 
-Maven cũng có thể sinh Q-type trong bước `compile`. Một cấu hình rõ ràng nên chỉ ra cả **processor class** và **processor path**. Dưới đây là ví dụ dùng `maven-compiler-plugin` trong dự án Spring Boot có dependency management:
+Maven can also generate Q-types during the `compile` phase. An explicit configuration should specify both the **processor class** and the **processor path**. Below is an example using `maven-compiler-plugin` in a Spring Boot project with dependency management:
 
 ~~~xml
 <properties>
     <querydsl.version>5.1.0</querydsl.version>
-    <!-- Phải chọn đúng version được Spring Boot/BOM của dự án quản lý. -->
+    <!-- Must match the version managed by your project's Spring Boot/BOM. -->
     <ldap.processor.version>4.1.2</ldap.processor.version>
 </properties>
 
@@ -267,21 +267,21 @@ Maven cũng có thể sinh Q-type trong bước `compile`. Một cấu hình rõ
 </build>
 ~~~
 
-Trong ví dụ này, `ldap.processor.version=4.1.2` là **giá trị minh họa**, không phải một yêu cầu nâng cấp. Cần đặt nó **bằng đúng phiên bản Spring Data LDAP mà dự án dùng ở compile/runtime**. Nếu BOM Spring Boot hiện tại quản lý phiên bản khác, phải thay `ldap.processor.version` cho đồng bộ hoặc tổ chức phiên bản bằng cách quản lý dependency phù hợp của dự án.
+In this example, `ldap.processor.version=4.1.2` is an **illustrative value**, not a mandate to upgrade. Set it **to match the exact Spring Data LDAP version your project uses at compile/runtime**. If your current Spring Boot BOM manages a different version, adjust `ldap.processor.version` accordingly or manage versions via your project's dependency management setup.
 
-Cũng cần dùng phiên bản `maven-compiler-plugin` hỗ trợ các phần tử cấu hình này; dự án dùng Spring Boot parent thường quản lý phiên bản plugin, còn dự án không dùng parent nên khai báo plugin version phù hợp. `<proc>full</proc>` yêu cầu biên dịch cùng annotation processing và giúp mục đích rõ ràng trên JDK mới, nơi việc tự động phát hiện processor đã thay đổi.
+You also need a `maven-compiler-plugin` version that supports these configuration elements; projects inheriting from Spring Boot parent usually have this plugin version managed, whereas projects without it should declare an appropriate plugin version. `<proc>full</proc>` requests both compilation and annotation processing and makes intent explicit on newer JDKs where automatic processor discovery has changed.
 
-**Ý nghĩa của `annotationProcessorPaths`:** cách ly công cụ sinh mã trên processor classpath, giúp hạn chế việc đưa APT phụ thuộc không cần thiết vào runtime. `annotationProcessors` xác định tên class xử lý LDAP cụ thể. Nếu dự án có các processor khác, phải thêm chúng đúng vào cấu hình và xử lý tương thích từng processor.
+**Purpose of `annotationProcessorPaths`:** isolates code-generation tools on the processor classpath, helping avoid leaking unnecessary APT dependencies into runtime. `annotationProcessors` identifies the specific LDAP processor class name. If your project uses other processors, add them properly to the configuration and handle compatibility for each.
 
-### Kiểm tra generated sources của Maven
+### Inspecting Maven's Generated Sources
 
-Biên dịch lại từ trạng thái sạch:
+Recompile from a clean state:
 
 ~~~bash
 mvn clean compile
 ~~~
 
-Với cấu hình `maven-compiler-plugin` thông thường, file nguồn được sinh vào:
+With standard `maven-compiler-plugin` settings, generated source files appear under:
 
 ~~~text
 target/
@@ -291,26 +291,26 @@ target/
             └── QDirectoryPerson.java
 ~~~
 
-Sau đó có thể thấy `QDirectoryPerson.class` trong output class tương ứng. Nếu generated source tồn tại nhưng compile vẫn báo `cannot find symbol QDirectoryPerson`, hãy kiểm tra package, source root của IDE và cấu hình compiler. Maven CLI có thể chạy đúng trong khi IDE chưa đánh dấu generated sources là code được tạo khi build.
+Afterward, `QDirectoryPerson.class` appears in the corresponding compiled classes output. If generated sources exist yet compilation reports `cannot find symbol QDirectoryPerson`, check packages, IDE source roots, and compiler configuration. Maven CLI may succeed while the IDE has not yet marked generated sources as build-generated code.
 
-## 7. Chỉ biên dịch một lần hay chạy processor thành bước riêng?
+## 7. Single Compilation Pass or a Separate Processor Step?
 
-Hai cơ chế triển khai phổ biến:
+Two common setups:
 
-| Phương án | Mô tả | Khi nào phù hợp |
+| Approach | Description | When suitable |
 |---|---|---|
-| **APT trong compileJava/compile** | `javac` chạy processor trong vòng biên dịch và nhận generated sources | Dự án Java thông thường, ít module |
-| **Tác vụ tạo mã riêng** | Một task riêng sinh Q-type, rồi bước compile sử dụng output | Dự án có nhiều bước sinh mã hoặc orchestration đặc biệt |
+| **APT inside compileJava/compile** | `javac` runs the processor during compilation and picks up generated sources | Standard Java projects with few modules |
+| **Dedicated code-gen task** | A separate task generates Q-types, then the compile step consumes its output | Projects with complex multi-step code generation or custom orchestration |
 
-Với Spring Data LDAP, phương án **APT trong bước compile** thường đơn giản hơn. Task build đã có đầy đủ dependency và compilation input; hệ thống build có thể theo dõi generated sources theo lifecycle của compiler.
+With Spring Data LDAP, running **APT inside the compile step** is usually simpler. The build task already has all dependencies and compilation inputs, and the build tool tracks generated sources within the compiler lifecycle.
 
-Nếu dự án đã dùng plugin hoặc task APT riêng, cần bảo đảm **một Q-type chỉ do một luồng sinh mã chịu trách nhiệm**. Chạy processor một lần trong task tạo mã và lần nữa trong `compileJava` với cùng output có thể gây lỗi `Attempt to recreate a file for type ...` hoặc sinh nhiều bản mã không đồng nhất.
+If the project already uses a dedicated APT plugin or task, ensure **each Q-type is owned by only one code-generation pipeline**. Running the processor once in a generation task and again in `compileJava` writing to the same output can cause `Attempt to recreate a file for type ...` errors or inconsistent generated copies.
 
-Vì vậy, trước khi thêm plugin APT mới, hãy kiểm tra Gradle/Maven hiện có đã chạy `LdapAnnotationProcessor` qua compiler task hay chưa.
+Therefore, before adding a new APT plugin, check whether Gradle/Maven already runs `LdapAnnotationProcessor` via the compiler task.
 
-## 8. Dùng Q-type với Spring Data LDAP repository
+## 8. Using Q-Types with a Spring Data LDAP Repository
 
-Khi Q-class đã được sinh và biên dịch, repository có thể nhận Querydsl predicate:
+Once the Q-class is generated and compiled, the repository can accept Querydsl predicates:
 
 ~~~java
 package org.example.directory;
@@ -324,7 +324,7 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Gọi ở service:
+Invoking from a service:
 
 ~~~java
 package org.example.directory;
@@ -349,17 +349,17 @@ public class DirectoryPersonSearch {
 }
 ~~~
 
-Ví dụ này dùng Q-type tương ứng với entity `DirectoryPerson` và phương thức `findAll(Predicate)` của Querydsl repository. Phần triển khai thực tế cần đúng dependency/phiên bản và LDAP directory đã được cấu hình.
+This example uses the Q-type corresponding to `DirectoryPerson` and the `findAll(Predicate)` method of the Querydsl repository. Actual deployment requires compatible dependencies/versions and a configured LDAP directory.
 
-**Querydsl không phải một database mới:** `QDirectoryPerson` chỉ là mô hình tạo biểu thức Java. Khi repository thực thi predicate, Spring Data LDAP vẫn phải xây dựng truy vấn trên directory, áp dụng base DN, objectClass, search scope và những giới hạn mà LDAP server hỗ trợ.
+**Querydsl is not a new database:** `QDirectoryPerson` is solely a model for constructing Java expressions. When the repository executes a predicate, Spring Data LDAP still builds a query against the directory, applying base DN, objectClass, search scope, and the limits supported by the LDAP server.
 
-Vì LDAP có đặc tính khác SQL, không mặc nhiên giả định mọi phép toán Querydsl, sắp xếp, phân trang hoặc join của JPA đều có cách thực hiện tương ứng trong LDAP. Một số thao tác repository sorting/paging có thể không được hỗ trợ như trong cơ sở dữ liệu quan hệ; cần tra tài liệu và kiểm thử trên phiên bản Spring LDAP/server thực tế.
+Because LDAP differs from SQL, do not assume every Querydsl operation, sort, page, or JPA join has a direct equivalent in LDAP. Some repository sorting/paging operations may not be supported as in relational databases; consult documentation and test against your actual Spring LDAP/server version.
 
-## 9. Source sinh ra nằm ở đâu, có nên commit không?
+## 9. Where Do Generated Sources Live, and Should They Be Committed?
 
-Thông thường `Q...java` là **build output có thể tái tạo**, nên có thể giữ ngoài hệ thống quản lý mã nguồn. Source chính thức vẫn là entity `@Entry`.
+Normally `Q...java` files are **reproducible build outputs**, so they can stay outside version control. The canonical source of truth remains the `@Entry` entity.
 
-Ví dụ tổ chức thư mục:
+Example directory layout:
 
 ~~~text
 project/
@@ -368,53 +368,53 @@ project/
 │   │   └── java/org/example/directory/DirectoryPerson.java
 │   └── test/
 │       └── java/org/example/directory/DirectoryPersonSearchTest.java
-├── build.gradle              # Hoặc pom.xml
-└── build/                    # Hoặc target/: output được sinh
+├── build.gradle              # Or pom.xml
+└── build/                    # Or target/: generated output
     └── generated/...
 ~~~
 
-Ưu điểm của cách để Q-class trong output:
+Advantages of keeping Q-classes in build output:
 
-- Tránh giữ hai bản nguồn gốc dữ liệu: entity Java và Q-source được commit thủ công.
-- Khi thay đổi field, generated sources có thể được tái tạo theo source hiện hành.
-- CI có thể build từ checkout sạch, chứng minh không phụ thuộc file sinh còn sót trên máy lập trình viên.
+- Avoids maintaining two sources of truth: Java entities and manually committed Q-sources.
+- When fields change, generated sources are automatically regenerated from current source code.
+- CI builds from a clean checkout, proving no reliance on leftover generated files on a developer's machine.
 
-Nếu tổ chức **chủ động** commit generated source, phải có quy trình cập nhật và so khớp tự động. Không vừa commit `QDirectoryPerson.java` trong `src/main/java` vừa chạy processor tạo cùng class ở output build, vì compiler có thể gặp duplicate type.
+If an organization **intentionally** commits generated sources, it must enforce automated updating and verification. Never both commit `QDirectoryPerson.java` into `src/main/java` and run the processor to output the same class in build output, as the compiler may fail with duplicate types.
 
-Tệp `.gitignore` thường đã bỏ qua `build/` hoặc `target/`; bài học không yêu cầu thay đổi tệp đó. Dùng đường dẫn generated sources do hệ thống build cung cấp, không cố định một path cho mọi dự án.
+`.gitignore` typically already ignores `build/` or `target/`; this lesson does not require modifying it. Rely on the generated sources path provided by the build tool rather than hardcoding one path across all projects.
 
-## 10. IDE phải hiểu generated sources
+## 10. Ensuring the IDE Understands Generated Sources
 
-Một vấn đề thường gặp: `./gradlew compileJava` hoặc `mvn compile` chạy được, nhưng IDE vẫn tô đỏ `QDirectoryPerson` vì chưa nhận diện thư mục generated source.
+A common issue: `./gradlew compileJava` or `mvn compile` succeeds, yet the IDE highlights `QDirectoryPerson` in red because it does not recognize the generated sources directory.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Xác nhận build bằng dòng lệnh từ checkout sạch có sinh `QDirectoryPerson.java`.
-2. Trong IntelliJ IDEA/Eclipse/IDE khác, bật annotation processing hoặc delegate build cho Gradle/Maven theo cơ chế được IDE hỗ trợ.
-3. Làm mới cấu hình dự án từ Gradle/Maven; kiểm tra IDE nhận `build/generated/sources/annotationProcessor/java/main` hoặc `target/generated-sources/annotations` là generated source.
-4. Đảm bảo compiler và IDE dùng **JDK tương thích** với phiên bản Spring Data LDAP/Querydsl.
-5. Nếu Q-class vẫn lỗi, xem compiler log và processor path trước khi thử xóa cache. Không copy file Q sang `src/main/java` để che một cấu hình APT sai.
+1. Confirm that a CLI build from a clean checkout generates `QDirectoryPerson.java`.
+2. In IntelliJ IDEA/Eclipse/other IDEs, enable annotation processing or delegate builds to Gradle/Maven using the IDE's supported integration.
+3. Reload the project from Gradle/Maven; verify the IDE marks `build/generated/sources/annotationProcessor/java/main` or `target/generated-sources/annotations` as generated sources.
+4. Ensure both compiler and IDE use a **compatible JDK** for your Spring Data LDAP/Querydsl version.
+5. If Q-classes still fail, inspect compiler logs and processor paths before clearing caches. Never copy Q-files into `src/main/java` to mask a broken APT setup.
 
-**Nguyên tắc kiểm chứng:** kết quả `clean compile` trên CLI/CI là chuẩn để xác định bản dựng có thể tái tạo; IDE chỉ là môi trường hỗ trợ chỉnh sửa. Một lớp Q chỉ có trong cache IDE nhưng không thể sinh trên CI là dấu hiệu cấu hình build chưa hoàn chỉnh.
+**Verification principle:** a `clean compile` result on CLI/CI is the standard for proving a reproducible build; the IDE is merely an editing environment. A Q-class that only exists in an IDE cache and cannot be generated in CI indicates an incomplete build configuration.
 
-## 11. Quản lý annotation processing trong dự án nhiều module
+## 11. Managing Annotation Processing in Multi-Module Projects
 
-Xét một hệ thống:
+Consider a system:
 
 ~~~text
-directory-model/      # Entity LDAP được gắn @Entry
-directory-service/    # Repository, service tạo Querydsl predicate
-directory-web/        # REST controller
+directory-model/      # LDAP entities annotated with @Entry
+directory-service/    # Repositories, services building Querydsl predicates
+directory-web/        # REST controllers
 ~~~
 
-Vị trí hợp lý để sinh `QDirectoryPerson` thường là **module sở hữu entity**, tức `directory-model`. Module này có `@Entry`, hiểu các field và chạy APT; module dịch vụ phụ thuộc vào output của nó.
+The sensible place to generate `QDirectoryPerson` is usually **the module owning the entity**, i.e., `directory-model`. This module owns `@Entry`, knows its fields, and runs APT; the service module depends on its output.
 
-Một sơ đồ phụ thuộc:
+Dependency diagram:
 
 ~~~mermaid
 flowchart LR
     M["directory-model<br/>@Entry + LdapAnnotationProcessor"]
-    Q["QDirectoryPerson.class<br/>được đóng gói cùng model"]
+    Q["QDirectoryPerson.class<br/>packaged alongside model"]
     S["directory-service<br/>Repository + Predicate"]
     W["directory-web<br/>HTTP API"]
     M --> Q
@@ -422,34 +422,34 @@ flowchart LR
     S --> W
 ~~~
 
-Với Gradle `java-library`, nếu Q-class xuất hiện trong chữ ký API hoặc được module khác dùng trực tiếp, cần đảm bảo module tiêu thụ nhận được `querydsl-core` trên compile classpath, chẳng hạn thông qua `api("com.querydsl:querydsl-core:...")` hoặc dependency tường minh. Với Maven, dependency của module cũng phải phản ánh nhu cầu đó.
+With Gradle's `java-library`, if Q-classes appear in public API signatures or are used directly by another module, ensure consuming modules receive `querydsl-core` on their compile classpath, for example via `api("com.querydsl:querydsl-core:...")` or an explicit dependency. With Maven, module dependencies must reflect this requirement as well.
 
-**Tránh các lỗi sau:**
+**Avoid these mistakes:**
 
-- Module service phụ thuộc source entity nhưng không phụ thuộc artifact chứa Q-class đã được biên dịch.
-- Chỉ cấu hình APT trong module web dù `@Entry` nằm ở module model.
-- Chạy hai processor trên cùng entity ở hai module, tạo bản Q-class trùng tên nhưng khác phiên bản.
-- Module model có Q-class sinh ra nhưng quá trình đóng gói/publish bỏ sót class được biên dịch.
-- Các module chọn khác phiên bản Querydsl khiến lỗi `NoSuchMethodError` hoặc `ClassNotFoundException` khi chạy.
+- Service module depends on entity sources without depending on the artifact containing compiled Q-classes.
+- Configuring APT only in the web module even though `@Entry` lives in the model module.
+- Running two processors on the same entity in two modules, producing identically named Q-classes with mismatched versions.
+- Model module generates Q-classes, yet packaging/publishing omits the compiled classes.
+- Modules selecting different Querydsl versions, causing `NoSuchMethodError` or `ClassNotFoundException` at runtime.
 
-Nếu test source chứa riêng các entity `@Entry` phục vụ kiểm thử, có thể cần processor trên `testAnnotationProcessor` của Gradle hoặc cấu hình test compilation tương ứng ở Maven. Không áp dụng APT cho test source nếu không có trường hợp sử dụng rõ ràng.
+If test sources define separate `@Entry` entities exclusively for testing, you may need the processor on Gradle's `testAnnotationProcessor` or Maven's corresponding test compilation config. Do not apply APT to test sources without a clear use case.
 
-## 12. CI/CD: xác minh bản dựng tự tái sinh Q-class
+## 12. CI/CD: Verifying the Build Regenerates Q-Classes
 
-Một pipeline đáng tin cậy không phụ thuộc file Q còn sót từ máy trước đó.
+A reliable pipeline never depends on leftover Q-files from an earlier run.
 
 ~~~mermaid
 flowchart TD
-    A["Checkout repository sạch"] --> B["Resolve dependency đã quản lý phiên bản"]
-    B --> C["Compile + chạy LdapAnnotationProcessor"]
-    C --> D{"Q-type được sinh và compile?"}
-    D -->|Không| E["Fail build; kiểm tra processor path và cấu hình"]
-    D -->|Có| F["Chạy unit test"]
-    F --> G["Integration test với LDAP test độc lập"]
-    G --> H["Đóng gói artifact ứng dụng"]
+    A["Clean repository checkout"] --> B["Resolve version-managed dependencies"]
+    B --> C["Compile + run LdapAnnotationProcessor"]
+    C --> D{"Q-type generated and compiled?"}
+    D -->|No| E["Fail build; inspect processor path and configuration"]
+    D -->|Yes| F["Run unit tests"]
+    F --> G["Integration test against isolated test LDAP"]
+    G --> H["Package application artifact"]
 ~~~
 
-Có thể dùng các lệnh CLI như sau:
+CLI commands you can use:
 
 ~~~bash
 # Gradle
@@ -459,129 +459,129 @@ Có thể dùng các lệnh CLI như sau:
 mvn clean verify
 ~~~
 
-Một bước CI đơn giản kiểm tra rằng class cần dùng đã được compile và mã service tham chiếu được Q-type. Việc chỉ kiểm tra có thư mục generated sources **chưa đủ** để chứng minh mọi predicate runtime thực thi đúng.
+A simple CI check verifies that required classes compiled and service code references the Q-type. Checking merely for the existence of a generated sources directory is **not enough** to prove runtime predicates execute properly.
 
-Các nguyên tắc chính:
+Core principles:
 
-- **Chốt phiên bản dependency**, ưu tiên BOM/dependency lock và không trôi phiên bản Querydsl ngầm ngoài ý muốn.
-- **Chạy compile từ checkout sạch** để phát hiện file generated cũ.
-- **Không coi APT là bước kiểm thử LDAP:** APT không cần địa chỉ server hoặc password, nên không cấp secret production cho bước tạo Q-class.
-- **Integration test phải dùng directory riêng:** kiểm tra schema, base DN, ACL, mapping và kết quả query ở runtime.
-- **Theo dõi thay đổi JDK:** JDK 23 trở lên không còn tự động chạy processor chỉ nhờ sự hiện diện trên classpath như một số môi trường trước đây. Việc cấu hình processor tường minh giúp tránh build “thành công” nhưng không sinh Q-class.
-- **Xem lại build cache/incremental compilation:** thay đổi entity hoặc annotation phải kích hoạt tái sinh Q-class khi cần. Một `clean compile` định kỳ hoặc trong CI giúp bắt lỗi phụ thuộc vào output cũ.
+- **Pin dependency versions**, favoring BOMs/dependency locking to prevent unintended Querydsl version drift.
+- **Run compilation from a clean checkout** to catch stale generated file dependencies.
+- **Do not treat APT as an LDAP test step:** APT needs neither server addresses nor passwords, so never expose production secrets to the Q-class generation step.
+- **Integration tests must use an isolated directory:** verify schemas, base DNs, ACLs, mappings, and runtime query results.
+- **Monitor JDK changes:** JDK 23 and later no longer run classpath-present processors automatically in the same way some earlier environments did. Explicit processor configuration prevents builds that "succeed" without generating Q-classes.
+- **Review build caches/incremental compilation:** entity or annotation changes must trigger Q-class regeneration when needed. Periodic or CI `clean compile` builds catch stale-output bugs.
 
-## 13. Những lỗi thường gặp khi không sinh được Q-class
+## 13. Common Errors When Q-Classes Fail to Generate
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `cannot find symbol: QDirectoryPerson` | Processor chưa chạy hoặc output không trên source path | Kiểm tra tên processor, annotationProcessor path và compiler log |
-| Không thấy file nào trong generated sources | Dùng nhầm `JPAAnnotationProcessor` hoặc chưa bật APT | Chọn `LdapAnnotationProcessor`, kiểm tra entity `@Entry` |
-| `ClassNotFoundException: LdapAnnotationProcessor` | Thiếu `spring-data-ldap` trên processor path | Thêm dependency cho APT và đồng bộ version |
-| `NoClassDefFoundError` liên quan Querydsl APT | Thiếu hoặc không tương thích Querydsl APT/core | Đồng bộ Querydsl, xem dependency tree |
-| `Attempt to recreate a file for type Q...` | Chạy hai processor/lifecycle sinh cùng Q hoặc có Q thủ công | Chọn một luồng sinh, bỏ bản Q trùng |
-| Build CLI thành công nhưng IDE báo đỏ Q-class | IDE không nhận generated source hoặc chưa import lại dự án | Cập nhật project từ Gradle/Maven, bật APT |
-| Q-class có field cũ | Incremental build/cache stale hoặc chưa compile lại entity | Tái biên dịch từ sạch, kiểm tra package/entity hiện tại |
-| Q-class ở sai package | Đổi package entity nhưng mã gọi vẫn dùng import cũ | Xác nhận package của generated source và import |
-| Test compilation không tìm được Q-type | Test entity nằm ở `src/test/java` nhưng test APT chưa cấu hình | Bật test annotation processing đúng source set |
-| Runtime báo lỗi API Querydsl | Hỗn hợp artifact hoặc phiên bản `com.querydsl`/fork không khớp | Kiểm tra dependency graph, dùng một hệ tọa độ nhất quán |
-| Truy vấn compile được nhưng LDAP trả kết quả sai | Base DN/filter/schema/ACL hoặc chức năng LDAP không hỗ trợ | Kiểm tra integration test với directory thật |
+| `cannot find symbol: QDirectoryPerson` | Processor did not run or output is not on the source path | Check processor name, `annotationProcessor` path, and compiler log |
+| No files appear in generated sources | Wrongly used `JPAAnnotationProcessor` or APT not enabled | Select `LdapAnnotationProcessor` and verify `@Entry` on entity |
+| `ClassNotFoundException: LdapAnnotationProcessor` | `spring-data-ldap` missing from processor path | Add dependency to APT path and align versions |
+| `NoClassDefFoundError` related to Querydsl APT | Missing or incompatible Querydsl APT/core | Align Querydsl versions and inspect dependency tree |
+| `Attempt to recreate a file for type Q...` | Two processors/lifecycles generating the same Q-class, or a hand-written Q file exists | Keep a single generation pipeline and remove duplicate Q files |
+| CLI build succeeds but IDE shows red Q-class | IDE does not recognize generated sources or project needs re-import | Reload project from Gradle/Maven and enable APT |
+| Q-class has outdated fields | Stale incremental build/cache or entity not recompiled | Run a clean recompile and check current package/entity |
+| Q-class is in the wrong package | Entity package changed while callers still use old imports | Verify generated source package and update imports |
+| Test compilation cannot find Q-type | Test entity is in `src/test/java` without test APT configured | Enable test annotation processing for the test source set |
+| Runtime Querydsl API errors | Mixed artifacts or mismatched `com.querydsl`/fork versions | Inspect dependency graph and stick to one coordinate family |
+| Query compiles, but LDAP returns wrong results | Base DN/filter/schema/ACL issues or unsupported LDAP feature | Run integration tests against an actual directory |
 
-### Phân tích theo ba tầng
+### Three-Layer Triage
 
-**Tầng 1 — Sinh mã:** có `QDirectoryPerson.java` sau lệnh clean compile không? Nếu chưa, xem processor path, tên processor, annotation `@Entry` và compiler log.
+**Layer 1 — Code generation:** does `QDirectoryPerson.java` exist after a clean compile? If not, inspect the processor path, processor name, `@Entry` annotation, and compiler log.
 
-**Tầng 2 — Biên dịch:** Q-class đã có nhưng Java báo lỗi? Kiểm tra package, version `querydsl-core`, source root và classpath của module tiêu thụ.
+**Layer 2 — Compilation:** does the Q-class exist while Java reports errors? Check packages, `querydsl-core` version, source roots, and the consuming module's classpath.
 
-**Tầng 3 — Runtime:** build được nhưng truy vấn LDAP lỗi? Đây thường là vấn đề về query support, connection, base DN, schema, ACL hoặc dữ liệu, không phải lỗi APT thuần túy.
+**Layer 3 — Runtime:** does the build pass while LDAP queries fail? This is usually a query support, connection, base DN, schema, ACL, or data issue—not purely an APT issue.
 
-## 14. Annotation processing và bảo mật LDAP
+## 14. Annotation Processing and LDAP Security
 
-Mặc dù Q-type giúp tạo truy vấn theo thuộc tính Java, cơ chế này không thay thế các lớp bảo vệ khi truy cập LDAP:
+Although Q-types help build queries from Java properties, this mechanism does not replace LDAP security layers:
 
-- **Q-type không thay thế LDAP schema.** Server vẫn kiểm tra `objectClass`, syntax, MUST/MAY khi CRUD.
-- **Q-type không tự kiểm tra ACL.** Repository hoạt động theo credential của `ContextSource`; phải hạn chế quyền tại directory server và phân quyền nghiệp vụ ở ứng dụng.
-- **Q-type không tự cố định search base.** Chức năng chỉ được tìm trong OU/tenant đã cấp quyền; kiểm thử search scope, DN và nhánh thực tế.
-- **Q-type không đồng nghĩa hỗ trợ mọi biểu thức Querydsl.** Chỉ dùng những predicate mà Spring Data LDAP và server thực hiện đúng.
-- **Biểu thức type-safe không thay thế kiểm tra input.** Giá trị người dùng cần được xử lý qua API truy vấn phù hợp; không tự ghép filter LDAP thô hoặc DN từ input.
-- **Kết nối phải được bảo vệ:** LDAPS hoặc StartTLS có xác minh chứng chỉ, service account có quyền tối thiểu và thông tin xác thực được cấp từ secret manager.
+- **Q-types do not replace the LDAP schema.** The server still enforces `objectClass`, syntax, and MUST/MAY rules during CRUD operations.
+- **Q-types do not enforce ACLs.** The repository operates under the `ContextSource` credentials; enforce least privilege on the directory server and business authorization in the application.
+- **Q-types do not lock the search base.** Features must search only authorized OUs/tenants; test search scopes, DNs, and actual branches.
+- **Q-types do not mean every Querydsl expression is supported.** Use only predicates properly executed by Spring Data LDAP and the server.
+- **Type-safe expressions do not replace input validation.** User values must pass through appropriate query APIs; never manually concatenate raw LDAP filters or DNs from user input.
+- **Connections must be protected:** LDAPS or StartTLS with certificate verification, least-privilege service accounts, and credentials retrieved from a secret manager.
 
-Build không cần bí mật LDAP để sinh Q-class. Nếu CI đòi credential production mới chạy được annotation processing, hãy xem lại việc trộn nhầm **code generation** với **integration test hoặc thao tác runtime**.
+Builds never need LDAP secrets to generate Q-classes. If CI demands production credentials just to run annotation processing, review your setup for conflating **code generation** with **integration testing or runtime operations**.
 
-## 15. Kiểm thử có ý nghĩa cho phần build và LDAP runtime
+## 15. Meaningful Tests for Build and LDAP Runtime
 
-Nên phân biệt hai nhóm kiểm tra:
+Distinguish two test categories:
 
-| Nhóm | Kiểm tra điều gì? | Có cần LDAP server? |
+| Category | What does it verify? | Requires LDAP server? |
 |---|---|---|
-| **Build/processor verification** | Q-class được sinh từ `@Entry`, compile được, import đúng | Không |
-| **Integration verification** | Predicate lọc đúng entry, không vượt base DN/ACL, xử lý schema và lỗi | Có, dùng directory test độc lập |
+| **Build/processor verification** | Q-class is generated from `@Entry`, compiles, imports cleanly | No |
+| **Integration verification** | Predicate filters expected entries, respects base DN/ACLs, handles schema and errors | Yes, using an isolated test directory |
 
-### Kịch bản A: thay đổi entity
+### Scenario A: Modifying an Entity
 
-1. Biên dịch model `DirectoryPerson` và xác nhận có `QDirectoryPerson`.
-2. Thêm thuộc tính `@Attribute(name = "mail") private String email;`.
-3. Recompile theo cơ chế build và xem Q-class đã có field `email` phù hợp chưa.
-4. Viết một predicate sử dụng `person.email.eq("lan@example.org")` và xác nhận compiler kiểm tra được thuộc tính.
-5. Đổi tên field Java và biên dịch lại từ sạch; code dùng field cũ phải báo lỗi biên dịch, giúp phát hiện chỗ chưa cập nhật.
+1. Compile the `DirectoryPerson` model and verify `QDirectoryPerson` exists.
+2. Add `@Attribute(name = "mail") private String email;`.
+3. Recompile via the build system and verify the Q-class now has a matching `email` field.
+4. Write a predicate using `person.email.eq("lan@example.org")` and confirm the compiler validates the property.
+5. Rename a Java field and recompile from clean; code referencing the old field must fail compilation, catching un-updated call sites.
 
-### Kịch bản B: chạy truy vấn thật
+### Scenario B: Running Real Queries
 
-1. Tạo directory LDAP test với `dc=example,dc=org` và `ou=people`.
-2. Nạp các entry `inetOrgPerson` hợp lệ có `uid`, `cn`, `sn`.
-3. Gọi repository `findAll(QDirectoryPerson.directoryPerson.uid.eq("lan"))`.
-4. Xác nhận chỉ các entry trong base DN và scope mong muốn được trả về.
-5. Thử `uid` có ký tự đặc biệt trong dữ liệu test; xác minh framework truyền giá trị query an toàn và kết quả không mở rộng bất ngờ.
-6. Dùng tài khoản có ACL hạn chế, xác nhận không thể đọc entry ngoài quyền.
-7. Kiểm tra lại sau khi đổi ODM mapping hoặc nâng phiên bản Spring Data LDAP/Querydsl.
+1. Spin up a test LDAP directory with `dc=example,dc=org` and `ou=people`.
+2. Load valid `inetOrgPerson` entries containing `uid`, `cn`, and `sn`.
+3. Invoke `repository.findAll(QDirectoryPerson.directoryPerson.uid.eq("lan"))`.
+4. Confirm only entries within the expected base DN and scope are returned.
+5. Test a `uid` containing special characters in test data; verify the framework passes query values safely without unexpected result expansion.
+6. Use an account with restricted ACLs and verify entries outside its permissions cannot be read.
+7. Re-test after changing ODM mappings or upgrading Spring Data LDAP/Querydsl versions.
 
-Đây là kiểm thử ở môi trường riêng; không nạp dữ liệu test hoặc chạy thao tác thay đổi hàng loạt trên production directory.
+These tests run in an isolated environment; never load test data or execute bulk modifications against a production directory.
 
-## 16. Checklist cho người review build
+## 16. Build Reviewer Checklist
 
-Trước khi merge thay đổi dùng Querydsl với Spring Data LDAP, hãy xác nhận:
+Before merging changes using Querydsl with Spring Data LDAP, confirm:
 
-- [ ] Entity nguồn có đúng `@Entry` của Spring LDAP ODM và package của nó được compiler xử lý.
-- [ ] Processor được khai báo là `org.springframework.data.ldap.repository.support.LdapAnnotationProcessor`.
-- [ ] `querydsl-core` phục vụ compile/runtime; `querydsl-apt` và `spring-data-ldap` có mặt trên processor path.
-- [ ] Phiên bản Querydsl, Spring Data LDAP và Spring Boot/BOM tương thích; không trộn hai fork.
-- [ ] Chỉ một luồng sinh Q-class, không vừa commit file Q thủ công vừa sinh file cùng tên.
-- [ ] `clean compile` từ checkout sạch sinh được Q-type trong đường dẫn output chuẩn.
-- [ ] IDE nhận generated source sau khi nhập lại Gradle/Maven project.
-- [ ] Module chứa entity chịu trách nhiệm APT; module dùng Q-class nhận được compiled class và dependency.
-- [ ] CI chạy build và test phù hợp, không cần LDAP production secret trong bước annotation processing.
-- [ ] Kiểm thử tích hợp xác minh predicate, search base, schema, ACL và giới hạn query của directory server.
+- [ ] Source entities carry Spring LDAP ODM's `@Entry` and their packages are processed by the compiler.
+- [ ] The processor is explicitly declared as `org.springframework.data.ldap.repository.support.LdapAnnotationProcessor`.
+- [ ] `querydsl-core` is present for compile/runtime; `querydsl-apt` and `spring-data-ldap` are on the processor path.
+- [ ] Querydsl, Spring Data LDAP, and Spring Boot/BOM versions are compatible; no mixing of forks.
+- [ ] Only one Q-class generation pipeline exists, without both hand-committed Q files and generated files of the same name.
+- [ ] `clean compile` from a clean checkout generates Q-types in the standard output path.
+- [ ] IDEs recognize generated sources after re-importing the Gradle/Maven project.
+- [ ] The module containing entities runs APT; consuming modules receive compiled Q-classes and dependencies.
+- [ ] CI runs builds and tests appropriately without requiring production LDAP secrets during annotation processing.
+- [ ] Integration tests verify predicates, search bases, schemas, ACLs, and directory server query limits.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-**Bối cảnh:** một dự án Spring Boot sử dụng `SPRING_DATA_LDAP` để tìm người dùng LDAP từ Java entity `DirectoryPerson`. Nhóm phát triển muốn tìm theo `uid`, `cn` và `mail` tùy chọn bằng Querydsl.
+**Scenario:** A Spring Boot project uses `SPRING_DATA_LDAP` to look up LDAP users via the Java entity `DirectoryPerson`. The team wants to search by `uid`, `cn`, and an optional `mail` field using Querydsl.
 
-Hãy thực hiện:
+Carry out the following steps:
 
-1. Tạo entity `DirectoryPerson` theo ví dụ, bổ sung `@Attribute(name = "mail")`.
-2. Chọn Maven hoặc Gradle và thêm dependency cùng processor LDAP đúng tên.
-3. Chạy `clean compile`; ghi nhận thư mục và tên `QDirectoryPerson.java` được sinh.
-4. Mở Q-class để xác định các trường Querydsl tương ứng với `uid`, `commonName` và `email`.
-5. Tạo repository kế thừa `LdapRepository<DirectoryPerson>` và `QuerydslPredicateExecutor<DirectoryPerson>`.
-6. Viết service tìm theo `person.uid.eq(input)` và kết hợp thêm điều kiện khi có `mail`.
-7. Đổi tên một field Java, compile lại và quan sát Q-type thay đổi; cập nhật chỗ gọi dựa theo lỗi compiler.
-8. Xóa output sinh mã, chạy build bằng dòng lệnh lần nữa để chứng minh không lệ thuộc IDE cache.
-9. Chạy integration test với LDAP riêng; xác minh query không tìm ngoài `ou=people` và tuân theo ACL.
-10. Thử bỏ cấu hình `-processor` hoặc processor dependency và mô tả lỗi quan sát được, rồi khôi phục cấu hình.
+1. Create `DirectoryPerson` following the example and add `@Attribute(name = "mail")`.
+2. Choose Maven or Gradle and add the dependencies along with the properly named LDAP processor.
+3. Run `clean compile`; note the directory and filename of the generated `QDirectoryPerson.java`.
+4. Open the Q-class to inspect the Querydsl fields generated for `uid`, `commonName`, and `email`.
+5. Create a repository extending `LdapRepository<DirectoryPerson>` and `QuerydslPredicateExecutor<DirectoryPerson>`.
+6. Write a service searching by `person.uid.eq(input)` and adding an additional condition when `mail` is provided.
+7. Rename a Java field, recompile, and observe the Q-type change; update call sites using compiler errors.
+8. Delete generated output and run the CLI build again to prove no reliance on IDE caches.
+9. Run integration tests against an isolated LDAP server; verify queries stay within `ou=people` and respect ACLs.
+10. Temporarily remove the `-processor` configuration or processor dependency, describe the resulting error, and then restore the configuration.
 
-**Tiêu chí hoàn thành:** Q-type được sinh tự động, build tái tạo được trên CLI và CI, service dùng predicate đã được type-check và truy vấn LDAP trả kết quả đúng trên directory test.
+**Completion criteria:** Q-types are generated automatically, builds are reproducible on CLI and CI, services use type-checked predicates, and LDAP queries return accurate results on a test directory.
 
-## 18. Ghi nhớ và tài liệu tham khảo
+## 18. Summary and References
 
-**Trong Spring Data LDAP, annotation processing là công đoạn của bản dựng sinh Q-class từ `@Entry`.** Cần đặt `LdapAnnotationProcessor` và Querydsl APT đúng processor path, còn `querydsl-core` cung cấp biểu thức sử dụng khi code được biên dịch và chạy. Hãy để hệ thống build quản lý generated sources, xác minh bằng clean compile và kiểm thử thực tế trên directory độc lập.
+**In Spring Data LDAP, annotation processing is the build step that generates Q-classes from `@Entry`.** Place `LdapAnnotationProcessor` and Querydsl APT on the processor path, while `querydsl-core` supplies expressions used when compiling and running code. Let the build system manage generated sources, verify via clean compiles, and test against an isolated directory.
 
-Không nhầm công việc sinh Q-type với việc tạo schema, thực thi truy vấn hoặc bảo vệ LDAP. Querydsl cung cấp kiểu truy vấn ở tầng Java; Spring Data LDAP, `LdapRepository`, `LdapTemplate` và directory server vẫn áp dụng base DN, objectClass, filter, ACL và bảo mật kết nối ở runtime.
+Do not confuse Q-type generation with schema creation, query execution, or LDAP security. Querydsl provides typed queries at the Java layer; Spring Data LDAP, `LdapRepository`, `LdapTemplate`, and the directory server still enforce base DN, objectClass, filters, ACLs, and connection security at runtime.
 
-Nguồn tham khảo chính thức:
+Official references:
 
-- [Spring Data LDAP — Querydsl Support](https://docs.spring.io/spring-data/ldap/reference/ldap/querydsl.html): processor LDAP và khả năng hỗ trợ predicate.
-- [Spring Data LDAP — Spring Data Extensions / Setting up Annotation Processing](https://docs.spring.io/spring-data/ldap/reference/repositories/core-extensions.html): ví dụ cấu hình Maven/Gradle.
-- [Spring Data LDAP — LdapAnnotationProcessor API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/LdapAnnotationProcessor.html): tên processor và các annotation được hỗ trợ.
+- [Spring Data LDAP — Querydsl Support](https://docs.spring.io/spring-data/ldap/reference/ldap/querydsl.html): LDAP processor and predicate support.
+- [Spring Data LDAP — Spring Data Extensions / Setting up Annotation Processing](https://docs.spring.io/spring-data/ldap/reference/repositories/core-extensions.html): Maven/Gradle configuration examples.
+- [Spring Data LDAP — LdapAnnotationProcessor API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/LdapAnnotationProcessor.html): processor name and supported annotations.
 - [Spring Data LDAP — Object-Directory Mapping](https://docs.spring.io/spring-data/ldap/reference/ldap/odm.html): `@Entry`, `@Id`, `@Attribute`.
-- [Gradle User Manual — Annotation Processors](https://docs.gradle.org/current/userguide/java_plugin.html#sec:java_compile_avoidance): phụ thuộc annotationProcessor và build Java.
-- [Maven Compiler Plugin — Annotation Processor Configuration](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): `annotationProcessorPaths` và `annotationProcessors`.
-- [OpenFeign Querydsl](https://github.com/OpenFeign/querydsl): một nhánh phát triển Querydsl; kiểm tra tính tương thích với phiên bản Spring Data dùng thực tế.
+- [Gradle User Manual — Annotation Processors](https://docs.gradle.org/current/userguide/java_plugin.html#sec:java_compile_avoidance): `annotationProcessor` dependencies and Java builds.
+- [Maven Compiler Plugin — Annotation Processor Configuration](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): `annotationProcessorPaths` and `annotationProcessors`.
+- [OpenFeign Querydsl](https://github.com/OpenFeign/querydsl): a Querydsl development fork; verify compatibility with your Spring Data version.

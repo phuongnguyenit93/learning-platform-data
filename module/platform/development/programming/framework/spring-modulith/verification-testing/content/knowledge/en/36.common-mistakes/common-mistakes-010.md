@@ -1,14 +1,14 @@
-# Suppress dependency cycle không có lý do
+# Suppressing Dependency Cycles Without Justification
 
-Trong chương **Lỗi thường gặp** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, một sai lầm nguy hiểm là **vô hiệu hóa kiểm tra chu trình phụ thuộc giữa các application module** chỉ để CI chuyển sang màu xanh, nhưng không ghi nhận nguyên nhân, phạm vi, người chịu trách nhiệm hoặc kế hoạch sửa.
+In the **Common Mistakes** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module, a dangerous mistake is **disabling dependency-cycle checks between application modules** solely to turn CI green, without recording the cause, scope, owner, or remediation plan.
 
-Spring Modulith hướng tới các module có ranh giới và hướng phụ thuộc có thể kiểm chứng. Một chu trình như `orders → invoicing → orders` khiến hai module không còn độc lập theo chiều phụ thuộc mã nguồn: thay đổi public API của một phía có thể kéo phía kia đổi theo; test bootstrap khó cô lập; việc chia tách module hoặc thay persistence implementation trở nên tốn kém. Việc “suppress” bằng `@Disabled`, bỏ `ApplicationModules.verify()` khỏi pipeline hoặc đóng băng toàn bộ vi phạm có thể che lỗi, nhưng **không làm đồ thị phụ thuộc trở thành phi chu trình**.
+Spring Modulith aims for modules with verifiable boundaries and dependency directions. A cycle such as `orders → invoicing → orders` destroys source-dependency independence between the two modules: changing one side's public API can force the other side to change; test bootstrapping becomes hard to isolate; extracting modules or swapping persistence implementations becomes costly. “Suppressing” via `@Disabled`, dropping `ApplicationModules.verify()` from the pipeline, or freezing all violations may hide the error, **but it does not make the dependency graph acyclic**.
 
-Bài tập trung vào **chu trình ở cấp Spring Modulith module** (static source dependency), có ví dụ Java 17+ và JUnit Jupiter, cách giải quyết qua event hoặc port, và quy trình xử lý ngoại lệ có kiểm soát. Mục tiêu là sử dụng `ApplicationModules.verify()`, `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và quality gate CI theo đúng trách nhiệm, không lẫn với các lỗi transaction/database hoặc bean wiring.
+This lesson focuses on **cycles at the Spring Modulith module level** (static source dependencies), featuring Java 17+ and JUnit Jupiter examples, resolution via events or ports, and a controlled exception-handling process. The goal is using `ApplicationModules.verify()`, `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and CI quality gates for their proper responsibilities, without conflating them with transaction/database or bean-wiring bugs.
 
-## 1. Một cycle là vấn đề kiến trúc, không phải một dòng cảnh báo vô hại
+## 1. A Cycle Is an Architectural Problem, Not a Harmless Warning
 
-Xét ứng dụng có hai application module:
+Consider an application with two application modules:
 
 ```text
 com.example.shop
@@ -21,10 +21,10 @@ com.example.shop
         └── OrderInvoicingListener.java
 ```
 
-- `orders.OrderPlacementService` import `invoicing.InvoiceCommands` để chủ động yêu cầu tạo hóa đơn.
-- `invoicing.internal.OrderInvoicingListener` import `orders.OrderPlaced` để nhận sự kiện đơn hàng.
+- `orders.OrderPlacementService` imports `invoicing.InvoiceCommands` to synchronously request invoice creation.
+- `invoicing.internal.OrderInvoicingListener` imports `orders.OrderPlaced` to receive order events.
 
-Đồ thị **phụ thuộc tĩnh**:
+**Static dependency** graph:
 
 ```mermaid
 flowchart LR
@@ -32,88 +32,88 @@ flowchart LR
     I -->|"OrderInvoicingListener imports OrderPlaced"| O
 ```
 
-Đây là chu trình **ở cấp module**, dù Java có thể compile và Spring có thể khởi động. Không nhất thiết phải có một vòng constructor injection trực tiếp giữa hai bean. Một chu trình kiến trúc còn có thể đến từ chữ ký method, implements interface, annotation, DTO hoặc class configuration.
+This is a **module-level** cycle, even though Java compiles and Spring starts up. There does not have to be a direct constructor-injection cycle between two beans. An architectural cycle can also arise from method signatures, interface implementations, annotations, DTOs, or configuration classes.
 
-### 1.1. Hệ quả cần quan sát được
+### 1.1. Observable Consequences
 
-| Hệ quả | Ví dụ thực tế | Bằng chứng kiểm tra |
+| Consequence | Practical example | Verification evidence |
 | --- | --- | --- |
-| Hai chiều coupling | Sửa `InvoiceCommands` kéo sửa `orders`; sửa `OrderPlaced` kéo sửa `invoicing` | Xem dependency/import graph |
-| Bootstrap khó cô lập | `@ApplicationModuleTest` của mỗi phía có nhiều dependency và cấu hình ngoài ý định | Xem module scope và bean startup |
-| Refactor thiếu an toàn | Tách `invoicing` khỏi monolith nhưng `orders` vẫn gọi interface nội bộ của phía ấy | Kiểm tra public contract và caller |
-| Dễ làm trùng nghiệp vụ | Orders gọi tạo hóa đơn trực tiếp, sau đó lại publish event để listener tạo nữa | Assert số invoice/result event theo `orderId` |
-| Mất hiệu lực kiến trúc gate | Test `ApplicationModules.verify()` bị tắt vì cycle | Kiểm tra trạng thái kiểm thử trong CI |
+| Bidirectional coupling | Changing `InvoiceCommands` forces `orders` changes; changing `OrderPlaced` forces `invoicing` changes | Inspect dependency/import graph |
+| Hard-to-isolate bootstrapping | Each side's `@ApplicationModuleTest` pulls in unintended dependencies and configuration | Inspect module scope and bean startup |
+| Unsafe refactoring | Extracting `invoicing` from the monolith while `orders` still calls its interfaces | Audit public contracts and callers |
+| Easy duplicate business work | Orders calls invoice creation directly, then publishes an event causing the listener to create another | Assert invoice/result-event count by `orderId` |
+| Loss of architectural gate | `ApplicationModules.verify()` test is disabled because of the cycle | Inspect CI test execution status |
 
-**Không suy rằng mọi cycle đều gây exception runtime ngay lập tức.** Một application có thể vẫn chạy ở hiện tại. Mục đích của architecture verification là chặn rủi ro cấu trúc **trước khi** nó biến thành lỗi hồi quy hoặc làm chậm thay đổi.
+**Do not assume every cycle throws an immediate runtime exception.** An application may still run today. The purpose of architecture verification is to block structural risk **before** it turns into regressions or slows down change.
 
-### 1.2. Ba dấu hiệu dễ gây nhầm
+### 1.2. Three Easily Confused Symptoms
 
-- **Static module cycle:** A phụ thuộc kiểu thuộc B và B phụ thuộc kiểu thuộc A; `ApplicationModules.verify()` kiểm tra mô hình module.
-- **Spring bean creation cycle:** hai hoặc nhiều bean cần nhau để constructor injection; Spring có thể báo `BeanCurrentlyInCreationException` khi khởi tạo context. Không cần có bean cycle thì mới có module cycle.
-- **Runtime event loop:** handler của event A phát B, handler B lại phát A lặp lại. Điều đó có thể xảy ra dù mã nguồn dùng public event abstractions và không có vòng phụ thuộc static tương ứng.
+- **Static module cycle:** A depends on types in B and B depends on types in A; `ApplicationModules.verify()` inspects the module model.
+- **Spring bean creation cycle:** two or more beans require each other for constructor injection; Spring may report `BeanCurrentlyInCreationException` at context startup. A bean cycle is not required for a module cycle to exist.
+- **Runtime event loop:** a handler for event A emits B, and B's handler emits A repeatedly. That can happen even when source code uses public event abstractions with no corresponding static dependency cycle.
 
-Mỗi loại cần bằng chứng và cách sửa riêng. Không tắt `verify()` vì nhìn thấy một stack trace bean cycle, và cũng không sửa event retry bằng cách di chuyển package ngẫu nhiên.
+Each category requires distinct evidence and fixes. Never disable `verify()` upon seeing a bean-cycle stack trace, and never try to fix event retries by randomly moving packages.
 
-## 2. Đọc đúng đồ thị: cạnh nào tạo cycle, cạnh nào chỉ là event flow?
+## 2. Reading the Graph Properly: Which Edge Creates the Cycle, and Which Is Only Event Flow?
 
-Định nghĩa một cạnh phụ thuộc tĩnh `A → B` khi source code của module A phụ thuộc một kiểu hoặc API thuộc module B. Vòng:
+Define a static dependency edge `A → B` when module A's source code depends on a type or API belonging to module B. Cycles:
 
 ```text
 orders → invoicing → orders
 ```
 
-có thể ngắn hai cạnh, nhưng trong hệ thống lớn còn có:
+can be two edges short, yet larger systems also form:
 
 ```text
 orders → payments → customers → orders
 ```
 
-Một dependency gián tiếp vẫn tạo cycle; không chỉ tìm hai class import qua lại trong cùng một package.
+Indirect dependencies still form cycles; do not look only for two classes importing each other in adjacent packages.
 
-### 2.1. Thứ tự kiểm tra cạnh
+### 2.1. Edge Investigation Order
 
-1. Ghi **module path** do verifier phát hiện, giữ thứ tự cạnh.
-2. Với từng cạnh, tìm **class nguồn**, **class đích** và cách reference: constructor, parameter, return type, generic, annotation, inheritance hoặc listener event type.
-3. Phân loại dependency: **synchronous command/query**, **public event contract**, **shared domain type**, **persistence implementation**, **test-only import**.
-4. Xác định ai **sở hữu invariant**: module nào là nguồn dữ liệu/quyết định nghiệp vụ?
-5. Đề xuất **loại một chiều phụ thuộc**, không đơn giản là đổi tên package.
-6. Chạy lại kiểm chứng kiến trúc và hành vi theo đúng hướng mới.
+1. Record the **module path** reported by the verifier, preserving edge order.
+2. For each edge, locate the **source class**, **target class**, and reference kind: constructor, parameter, return type, generic, annotation, inheritance, or listener event type.
+3. Classify the dependency: **synchronous command/query**, **public event contract**, **shared domain type**, **persistence implementation**, or **test-only import**.
+4. Determine who **owns the invariant**: which module is the source of business truth/decisions?
+5. Propose **removing one dependency direction**, rather than simply renaming packages.
+6. Re-run architectural and behavioral checks along the new direction.
 
-### 2.2. Đừng nhầm chiều event với chiều Java dependency
+### 2.2. Do Not Confuse Event Direction with Java Dependency Direction
 
-Giả sử `orders` publish `OrderPlaced` và `invoicing` lắng nghe:
+Suppose `orders` publishes `OrderPlaced` and `invoicing` listens:
 
 ```text
-Luồng event ở runtime:
+Runtime event flow:
 orders --OrderPlaced--> invoicing
 
-Quan hệ import ở source:
+Source import relationship:
 invoicing --import orders.OrderPlaced--> orders
 ```
 
-Publisher `orders` chỉ phụ thuộc Spring `ApplicationEventPublisher` và event type **do chính orders sở hữu**. Nó **không cần import consumer**. Đây là một hướng phụ thuộc có thể giữ phi chu trình.
+The producer `orders` depends only on Spring's `ApplicationEventPublisher` and the event type **owned by `orders` itself**. It **never needs to import the consumer**. That dependency direction can remain acyclic.
 
-Ngược lại, nếu `orders` vừa publish event vừa import `invoicing.InvoiceCommands`, ta bổ sung cạnh **orders → invoicing** và tạo cycle. **Luồng giao sự kiện theo một chiều không làm Java dependency tự động đi theo chiều ấy.**
+Conversely, if `orders` both publishes the event and imports `invoicing.InvoiceCommands`, we add the **`orders → invoicing`** edge and form a cycle. **A one-way event flow does not automatically make Java dependencies point that same way.**
 
-### 2.3. Nhận diện điểm cắt tối thiểu
+### 2.3. Identifying the Minimal Cut Point
 
-Với đồ thị hai chiều, chỉ cần loại **một cạnh** là hết vòng:
+In a bidirectional graph, removing **a single edge** breaks the cycle:
 
-| Điểm cắt | Ý nghĩa | Khi phù hợp |
+| Cut point | Meaning | When appropriate |
 | --- | --- | --- |
-| Bỏ `orders → invoicing` | Orders phát event, invoicing xử lý độc lập | Chấp nhận eventual processing |
-| Bỏ `invoicing → orders` | Invoicing không import event/type của orders | Có thể thiết kế contract khác thật sự độc lập |
-| Đảo chiều qua port thuộc bên gọi | Orders phụ thuộc interface **của chính orders**, invoicing triển khai | Cần câu trả lời đồng bộ mà muốn giảm coupling |
-| Tách domain/shared contract thành module thứ ba | Cả hai cùng phụ thuộc một abstraction độc lập | Kiểu hợp đồng thực sự dùng chung, không phải “dumping ground” |
-| Gộp lại thành một module | Hai phần không có ranh giới nghiệp vụ đủ độc lập | Một aggregate/invariant bắt buộc transaction đồng bộ |
+| Remove `orders → invoicing` | Orders emits an event; invoicing processes independently | Eventual processing is acceptable |
+| Remove `invoicing → orders` | Invoicing stops importing orders's events/types | A truly independent contract can be designed |
+| Invert via a caller-owned port | Orders depends on an interface **owned by orders**, and invoicing implements it | Synchronous answer is required while reducing coupling |
+| Extract shared/domain contract into a third module | Both depend on an independent abstraction | Genuine shared contract types, not a “dumping ground” |
+| Merge into one module | The two parts lack sufficiently independent business boundaries | One aggregate/invariant requires a synchronous transaction |
 
-Điểm cắt phải dựa trên **hợp đồng nghiệp vụ**, không chỉ để làm graph đẹp. Nếu việc tạo hóa đơn là một phần của quyết định không thể tách khỏi transaction đặt đơn, cần thiết kế transaction/port hoặc xem lại ranh giới module, không chuyển sang event bất đồng bộ mà bỏ invariant.
+The cut point must be rooted in the **business contract**, not just making the graph look pretty. If creating an invoice is an inseparable decision within the order-placement transaction, design a proper transaction/port or revisit module boundaries instead of switching to async events and dropping the invariant.
 
-## 3. Mã gây cycle: orders gọi invoicing, invoicing lại import orders
+## 3. Cycle-Inducing Code: `orders` Calls `invoicing`, `invoicing` Imports `orders`
 
-Ví dụ sau là **phiên bản lỗi để phân tích**, không phải các source file được giữ song song với bản sửa ở mục 5. Giả sử `ShopApplication` đặt tại `com.example.shop` và hai subpackage `orders`, `invoicing` là application modules.
+The example below is the **broken version for analysis**, not source files meant to coexist with the fixed version in Section 5. Assume `ShopApplication` sits in `com.example.shop` and the two subpackages `orders` and `invoicing` are application modules.
 
-Tệp `com/example/shop/invoicing/InvoiceCommands.java`:
+File `com/example/shop/invoicing/InvoiceCommands.java`:
 
 ```java
 package com.example.shop.invoicing;
@@ -126,7 +126,7 @@ public interface InvoiceCommands {
 }
 ```
 
-Tệp `com/example/shop/orders/OrderPlaced.java`:
+File `com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -140,7 +140,7 @@ public record OrderPlaced(
 }
 ```
 
-Tệp `com/example/shop/orders/OrderPlacementService.java`, **phiên bản gây cycle**:
+File `com/example/shop/orders/OrderPlacementService.java`, **cycle-inducing version**:
 
 ```java
 package com.example.shop.orders;
@@ -174,13 +174,13 @@ public class OrderPlacementService {
                     "amount must be positive");
         }
 
-        invoices.createForOrder(orderId, amount); // orders → invoicing
+        invoices.createForOrder(orderId, amount); // orders -> invoicing
         publisher.publishEvent(new OrderPlaced(orderId, amount));
     }
 }
 ```
 
-Trong module `invoicing` có một listener:
+In the `invoicing` module, there is a listener:
 
 ```java
 package com.example.shop.invoicing.internal;
@@ -193,33 +193,33 @@ import org.springframework.stereotype.Component;
 public class OrderInvoicingListener {
 
     @EventListener
-    public void on(OrderPlaced event) {  // invoicing → orders
+    public void on(OrderPlaced event) {  // invoicing -> orders
         // Prepare invoice according to domain contract.
     }
 }
 ```
 
-Trong hệ thống giả định này có **hai reference tĩnh ở hai chiều**:
+In this hypothetical system, there are **two bidirectional static references**:
 
-| Cạnh | Class nguồn | Class đích | Tại sao tạo cạnh? |
+| Edge | Source class | Target class | Why it creates an edge |
 | --- | --- | --- | --- |
-| `orders → invoicing` | `OrderPlacementService` | `InvoiceCommands` | Constructor field và method call |
-| `invoicing → orders` | `OrderInvoicingListener` | `OrderPlaced` | Parameter của `@EventListener` |
+| `orders → invoicing` | `OrderPlacementService` | `InvoiceCommands` | Constructor field and method call |
+| `invoicing → orders` | `OrderInvoicingListener` | `OrderPlaced` | `@EventListener` parameter |
 
-`InvoiceCommands` nằm ở API gốc của `invoicing`, nên Java import có vẻ đúng; listener cũng chỉ import public event ở API gốc của `orders`. **Hai cạnh có thể đều hợp lệ về độ hiển thị nhưng vẫn ghép thành một dependency cycle.** Bởi vậy, chỉ xem package `internal` hoặc `allowedDependencies` là chưa đủ.
+`InvoiceCommands` sits in `invoicing`'s root API, so the Java import looks fine; the listener also imports only the public event from `orders`'s root API. **Both edges can be individually valid in visibility yet still combine into a dependency cycle.** Therefore, checking only `internal` packages or `allowedDependencies` is insufficient.
 
-### 3.1. Đừng lẫn lỗi kiến trúc với lỗi double processing
+### 3.1. Do Not Confuse Architectural Bugs with Double-Processing Bugs
 
-Trong code lỗi, nếu `InvoiceCommands.createForOrder(…)` đã tạo hóa đơn, sau đó listener cũng làm điều đó vì `OrderPlaced`, có thể có **hai đường tạo hóa đơn**. Nhưng duplicate side effect **không tự xảy ra** nếu listener chỉ làm việc khác hoặc có idempotency. Hai vấn đề cần kiểm chứng độc lập:
+In the broken code, if `InvoiceCommands.createForOrder(…)` already creates an invoice and the listener does so again on `OrderPlaced`, there can be **two invoice-creation paths**. Yet duplicate side effects **do not automatically occur** if the listener does something else or is idempotent. Two distinct questions must be verified independently:
 
-- **Kiến trúc:** có chu trình static `orders ↔ invoicing` dù chưa xử lý một request nào.
-- **Hành vi:** một `orderId` có sinh thêm hóa đơn hoặc event kết quả quá số lần hợp đồng không?
+- **Architecture:** there is a static cycle `orders ↔ invoicing` even before handling a single request.
+- **Behavior:** does a single `orderId` produce more invoices or result events than the contract specifies?
 
-Không dùng việc “chưa thấy duplicate” để biện hộ cho một cycle; cũng không dùng `verify()` pass để chứng minh downstream side effect exactly-once.
+Do not use “we haven't seen duplicates yet” to excuse a cycle; nor use a passing `verify()` to prove downstream side effects are exactly-once.
 
-### 3.2. Hình thức fail cần được ghi đúng
+### 3.2. Recording the Failure Format Accurately
 
-Một test gọi `ApplicationModules.verify()` có thể báo lỗi kiến trúc từ phân tích module **trước khi chạy bất kỳ use case nào**. Không nên chép một stack trace tưởng tượng với tên exception/version cụ thể rồi gọi là kết quả đã chạy. Trong issue thực, hãy lưu:
+A test calling `ApplicationModules.verify()` can report architectural errors from module analysis **before running any use case**. Do not copy an invented stack trace with guessed exception/version names and pass it off as executed output. In a real issue, record:
 
 ```text
 Architecture verification: FAILED
@@ -230,13 +230,13 @@ Code revision: <actual commit>
 Verifier output excerpt: <actual message>
 ```
 
-Đây là **mẫu báo cáo**, các placeholder cần điền từ lần chạy thực.
+This is a **report template**; placeholders must be filled from an actual run.
 
-## 4. Những cách “suppress” không giải quyết được nguyên nhân
+## 4. “Suppressions” That Fail to Address the Root Cause
 
-### 4.1. Bỏ qua cả bài architecture test
+### 4.1. Disabling the Entire Architecture Test
 
-Anti-pattern rõ nhất:
+The most obvious anti-pattern:
 
 ```java
 package com.example.shop;
@@ -255,79 +255,79 @@ class DisabledArchitectureVerificationTests {
 }
 ```
 
-Annotation `@Disabled` khiến JUnit **không chạy** test này. Đó là **tắt toàn bộ quality gate**, không phải chấp nhận có chọn lọc một edge. Chu trình vẫn tồn tại; các cycle khác phát sinh sau đó cũng có thể lọt qua.
+`@Disabled` causes JUnit **not to run** this test. That **turns off the entire quality gate**, rather than selectively accepting one edge. The cycle persists, and any new cycles introduced afterward slip right through.
 
-Tương tự, việc loại class test khỏi build, bỏ job kiến trúc khỏi CI, cho job fail nhưng luôn báo success, hoặc chạy `./mvnw -DskipTests` thay cho một gate bắt buộc đều **không phải sửa cycle**.
+Likewise, excluding the test class from the build, removing the architecture job from CI, letting a failing job report success, or running `./mvnw -DskipTests` in place of a mandatory gate **never fixes a cycle**.
 
-### 4.2. @SuppressWarnings không tắt bộ kiểm chứng Modulith
+### 4.2. `@SuppressWarnings` Does Not Disable the Modulith Verifier
 
 ```java
 @SuppressWarnings("all")
 public class OrderPlacementService {
-    // Dependency tĩnh vẫn tồn tại.
+    // Static dependency still exists.
 }
 ```
 
-`@SuppressWarnings` là công cụ cho một số cảnh báo từ compiler/static tooling có hỗ trợ. Nó **không tự thay đổi module graph** và không phải API để `ApplicationModules.verify()` bỏ qua cyclic dependencies. Đừng nhầm một annotation trên class với cấu hình ngoại lệ có hiệu lực cho bộ kiểm chứng kiến trúc.
+`@SuppressWarnings` suppresses specific warnings from compilers or supported static tools. It **does not alter the module graph** and is not an API telling `ApplicationModules.verify()` to ignore cyclic dependencies. Never confuse a class-level compiler annotation with an active exception rule for the architecture verifier.
 
-### 4.3. allowedDependencies và NamedInterface không xóa vòng
+### 4.3. `allowedDependencies` and `NamedInterface` Do Not Break Cycles
 
-Giả sử mở allowlist hai phía:
+Suppose someone opens a bidirectional allowlist:
 
 ```java
-// orders/package-info.java — KHÔNG phải giải pháp cho cycle.
+// orders/package-info.java — NOT a fix for a cycle.
 @org.springframework.modulith.ApplicationModule(
         allowedDependencies = "invoicing")
 package com.example.shop.orders;
 ```
 
 ```java
-// invoicing/package-info.java — KHÔNG phải giải pháp cho cycle.
+// invoicing/package-info.java — NOT a fix for a cycle.
 @org.springframework.modulith.ApplicationModule(
         allowedDependencies = "orders")
 package com.example.shop.invoicing;
 ```
 
-`allowedDependencies` giới hạn module được phép tham chiếu; nó không phải cơ chế biến đồ thị có vòng thành DAG. `@NamedInterface` công bố một phần API của module, cũng **không tự bẻ gãy chiều import**. Hai câu hỏi phải tách biệt:
+`allowedDependencies` restricts which modules may be referenced; it is not a mechanism that turns a cyclic graph into a DAG. `@NamedInterface` exposes part of a module's API and **does not break import directions either**. Two questions must remain separate:
 
-1. **Cạnh A → B có được phép truy cập public/named interface không?**
-2. **Tổng đồ thị module có chu trình không?**
+1. **Is edge `A → B` permitted to access that public/named interface?**
+2. **Is the overall module graph free of cycles?**
 
-Một cạnh có thể hợp lệ theo câu hỏi thứ nhất nhưng vẫn tham gia chu trình theo câu hỏi thứ hai.
+An edge can satisfy the first question and still participate in a cycle under the second.
 
-### 4.4. Đóng băng toàn bộ lỗi bằng một baseline vĩnh viễn
+### 4.4. Freezing All Violations with a Permanent Baseline
 
-Một số đội dùng cơ chế baseline/“freeze existing violations” từ công cụ phân tích kiến trúc như ArchUnit. Cách này **có thể** giúp đưa legacy code vào kiểm soát dần, nhưng nếu chấp nhận toàn bộ violation mà không có owner và thời hạn thì:
+Some teams use baseline/“freeze existing violations” features from architecture analysis tools such as ArchUnit. That **can** help bring legacy code under incremental control, yet accepting all violations without an owner or expiration date means:
 
-- Cycle cũ không bao giờ được giảm.
-- Việc thêm cạnh mới có thể làm tình hình xấu hơn mà không ai nhận ra nếu baseline quá rộng.
-- Team mới không biết ngoại lệ dựa trên invariant hay chỉ do lịch sử.
-- Bản release vẫn mang rủi ro coupling.
+- Old cycles are never reduced.
+- Adding new edges can worsen the situation unnoticed if the baseline is overly broad.
+- New team members cannot tell whether an exception reflects an invariant or mere history.
+- Releases continue carrying coupling risk.
 
-Không giả định một API suppression nào của ArchUnit có thể truyền trực tiếp vào `ApplicationModules.verify()`. Nếu dùng baseline cho **một quy tắc ArchUnit riêng**, hãy mô tả rõ rule đó kiểm tra gì, có bảo toàn những rule còn lại không và cơ chế bổ sung nào vẫn chạy.
+Do not assume an ArchUnit suppression API can be passed directly into `ApplicationModules.verify()`. If you use a baseline on a **separate ArchUnit rule**, document clearly what that rule checks, whether remaining rules stay intact, and which complementary checks remain active.
 
-### 4.5. Một suppression “có lý do” cần gì?
+### 4.5. What Does a “Justified” Suppression Require?
 
-Ngay cả khi chưa thể refactor ngay, tối thiểu phải có:
+Even when immediate refactoring is impossible, at minimum document:
 
-| Thành phần | Ví dụ cần ghi |
+| Element | Example to record |
 | --- | --- |
-| **Cycle cụ thể** | `orders → invoicing → orders`, kèm class/file tạo mỗi cạnh |
-| **Lý do chưa thể sửa** | Đang chuyển API đồng bộ sang port, phải tương thích một hợp đồng đang triển khai |
-| **Tác động hiện tại** | Module test bị mở rộng, thay đổi API cần sửa hai phía |
-| **Owner** | Nhóm/phụ trách quyết định thiết kế |
-| **Ticket/ADR** | `ARCH-214` / ADR mô tả hướng xử lý |
-| **Thời hạn** | Mốc sprint/release có ngày cụ thể |
-| **Phạm vi cho phép** | Chỉ cycle cũ được ghi nhận, không cho thêm cycle mới |
-| **Tiêu chí gỡ ngoại lệ** | `verify()` pass khi bỏ chiều import đã xác định |
+| **Specific cycle** | `orders → invoicing → orders`, with exact classes/files creating each edge |
+| **Reason it cannot be fixed yet** | Migrating synchronous API to a port; must remain compatible with an in-flight contract |
+| **Current impact** | Module tests require widened scope; API changes touch both sides |
+| **Owner** | Team/person accountable for the design decision |
+| **Ticket/ADR** | `ARCH-214` / ADR describing the remediation plan |
+| **Expiration** | Concrete sprint/release date |
+| **Allowed scope** | Only the documented legacy cycle; zero new cycles allowed |
+| **Exit criteria** | `verify()` passes once the identified import direction is removed |
 
-Lưu ý: bảng này là **chính sách quản trị rủi ro**, không phải một annotation làm Spring Modulith tự chấp nhận cycle. Khi gate chuẩn vẫn fail, cần quyết định minh bạch về pipeline và một cơ chế giám sát phù hợp thay vì bí mật bỏ qua.
+Note: this table is a **risk-governance policy**, not an annotation that makes Spring Modulith accept cycles automatically. While the standard gate remains failing, make a transparent pipeline decision paired with proper monitoring rather than secretly ignoring it.
 
-## 5. Refactor trực tiếp: bỏ chiều orders → invoicing bằng public event
+## 5. Direct Refactor: Remove `orders → invoicing` Using a Public Event
 
-Giả định nghiệp vụ cho phép: **đơn được đặt trước, hóa đơn được chuẩn bị như một hệ quả** và không cần đợi hóa đơn hoàn tất để công nhận lệnh đặt đơn. Khi đó, `orders` không nên gọi `InvoiceCommands`. Nó chỉ publish public event `OrderPlaced`; `invoicing` là consumer độc lập.
+Assume the business permits: **an order is placed first, and the invoice is prepared as a consequence**, without waiting for invoice completion to accept the order. In that case, `orders` should not call `InvoiceCommands`. It simply publishes the public event `OrderPlaced`, and `invoicing` is an independent consumer.
 
-Sơ đồ sau khi sửa:
+Graph after the fix:
 
 ```mermaid
 flowchart LR
@@ -337,9 +337,9 @@ flowchart LR
     D["Static dependency: invoicing → orders"] -.-> I
 ```
 
-Trong code Java, **chỉ còn `invoicing → orders`** vì listener import type `OrderPlaced`. Đường event runtime đi theo chiều từ producer tới consumer, nhưng producer không import consumer.
+In Java code, **only `invoicing → orders` remains** because the listener imports `OrderPlaced`. Runtime events flow from producer to consumer, yet the producer never imports the consumer.
 
-### 5.1. Cấu trúc source sau refactor
+### 5.1. Source Structure After Refactoring
 
 ```text
 src/main/java/com/example/shop/
@@ -363,11 +363,11 @@ src/test/java/com/example/shop/
     └── InvoicingModuleTests.java
 ```
 
-Đây là **ví dụ self-contained về module, event và test** dùng in-memory state. Nó chưa mô phỏng DB transaction hoặc broker; phần sau sẽ nêu nơi cần test tích hợp nếu triển khai production có outbox/JPA.
+This is a **self-contained example of modules, events, and tests** using in-memory state. It does not simulate DB transactions or brokers; later sections note where integration tests are required if production deploys outbox/JPA.
 
-### 5.2. Spring Boot application root
+### 5.2. Spring Boot Application Root
 
-Tệp `src/main/java/com/example/shop/ShopApplication.java`:
+File `src/main/java/com/example/shop/ShopApplication.java`:
 
 ```java
 package com.example.shop;
@@ -384,9 +384,9 @@ public class ShopApplication {
 }
 ```
 
-### 5.3. Public event của orders giữ nguyên
+### 5.3. Keeping `orders`'s Public Event Intact
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+File `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -400,11 +400,11 @@ public record OrderPlaced(
 }
 ```
 
-Public event thuộc **module sở hữu hành vi đặt đơn**. `invoicing` có thể phụ thuộc type này để xử lý. Không chuyển `OrderPlaced` sang `invoicing.internal`; làm vậy đảo ngược ownership và tạo thêm dependency không mong muốn.
+The public event belongs to **the module that owns order placement**. `invoicing` may depend on this type to handle it. Do not move `OrderPlaced` into `invoicing.internal`; doing so inverts ownership and introduces unwanted dependencies.
 
-### 5.4. Service orders không import invoicing nữa
+### 5.4. `orders` Service No Longer Imports `invoicing`
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlacementService.java`, **phiên bản đã sửa**:
+File `src/main/java/com/example/shop/orders/OrderPlacementService.java`, **fixed version**:
 
 ```java
 package com.example.shop.orders;
@@ -439,11 +439,11 @@ public class OrderPlacementService {
 }
 ```
 
-So với code mục 3, **đã loại bỏ `import com.example.shop.invoicing.InvoiceCommands`, field `invoices` và lời gọi `invoices.createForOrder(…)`**. Hãy kiểm tra **mọi** đường code của module orders, không chỉ method `place`: một config, DTO hoặc utility khác còn import invoicing thì cycle có thể vẫn tồn tại.
+Compared to Section 3's code, **`import com.example.shop.invoicing.InvoiceCommands`, the `invoices` field, and `invoices.createForOrder(…)` have been removed**. Inspect **every** code path in the `orders` module, not only `place`: if another config, DTO, or utility still imports `invoicing`, the cycle persists.
 
-### 5.5. Public outcome và read contract của invoicing
+### 5.5. Public Outcome and Read Contract of `invoicing`
 
-Tệp `src/main/java/com/example/shop/invoicing/InvoiceCreated.java`:
+File `src/main/java/com/example/shop/invoicing/InvoiceCreated.java`:
 
 ```java
 package com.example.shop.invoicing;
@@ -457,7 +457,7 @@ public record InvoiceCreated(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/invoicing/InvoiceView.java`:
+File `src/main/java/com/example/shop/invoicing/InvoiceView.java`:
 
 ```java
 package com.example.shop.invoicing;
@@ -471,7 +471,7 @@ public record InvoiceView(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/invoicing/InvoiceQueries.java`:
+File `src/main/java/com/example/shop/invoicing/InvoiceQueries.java`:
 
 ```java
 package com.example.shop.invoicing;
@@ -484,11 +484,11 @@ public interface InvoiceQueries {
 }
 ```
 
-Public query ở đây có ý nghĩa khi một caller thật sự cần đọc hóa đơn. Nếu production không có yêu cầu query, test consumer có thể chỉ kiểm tra `InvoiceCreated`; **không thêm public API chỉ để một test nhìn được internal state**.
+The public query here makes sense when a real caller needs to read invoices. If production has no query requirement, consumer tests can verify `InvoiceCreated` alone; **do not add a public API solely so a test can inspect internal state**.
 
-### 5.6. In-memory store triển khai public query, nằm trong internal
+### 5.6. In-Memory Store Implementing the Public Query, Kept Internal
 
-Tệp `src/main/java/com/example/shop/invoicing/internal/InvoiceMemoryStore.java`:
+File `src/main/java/com/example/shop/invoicing/internal/InvoiceMemoryStore.java`:
 
 ```java
 package com.example.shop.invoicing.internal;
@@ -518,11 +518,11 @@ class InvoiceMemoryStore implements InvoiceQueries {
 }
 ```
 
-Store là package-private: module orders không cần biết nó tồn tại. `ConcurrentHashMap.putIfAbsent` hạn chế duplicate theo `orderId` trong **một JVM**; nó không bảo đảm transaction, durability hoặc exactly-once trên nhiều application instances.
+The store is package-private: the `orders` module does not need to know it exists. `ConcurrentHashMap.putIfAbsent` prevents duplicates per `orderId` within **a single JVM**; it does not guarantee transactions, durability, or exactly-once behavior across multiple application instances.
 
-### 5.7. Listener invoicing import duy nhất public OrderPlaced
+### 5.7. `invoicing` Listener Imports Only the Public `OrderPlaced`
 
-Tệp `src/main/java/com/example/shop/invoicing/internal/OrderInvoicingListener.java`:
+File `src/main/java/com/example/shop/invoicing/internal/OrderInvoicingListener.java`:
 
 ```java
 package com.example.shop.invoicing.internal;
@@ -560,15 +560,15 @@ class OrderInvoicingListener {
 }
 ```
 
-Module `invoicing` **phụ thuộc `orders` theo compile-time** thông qua public event. Module `orders` không phụ thuộc `invoicing`. Listener `@EventListener` đồng bộ trong demo, không cần transaction để kích hoạt; nếu production dùng `@TransactionalEventListener(AFTER_COMMIT)`, cần commit thật trước khi consumer chạy.
+The `invoicing` module **depends on `orders` at compile time** through the public event. The `orders` module does not depend on `invoicing`. The `@EventListener` in this demo is synchronous and needs no transaction to fire; if production uses `@TransactionalEventListener(AFTER_COMMIT)`, a real commit is required before the consumer runs.
 
-**Đừng chuyển mọi call đồng bộ sang event một cách máy móc.** Ở demo này, business contract đã định nghĩa việc chuẩn bị hóa đơn là hậu quả xử lý event. Với hạ tầng durable, cần thêm outbox/retry/idempotency tests, không được suy rằng `publishEvent` đồng nghĩa hóa đơn đã được commit.
+**Do not convert every synchronous call into an event mechanically.** In this demo, the business contract explicitly defines invoice preparation as a downstream event consequence. With durable infrastructure, add outbox/retry/idempotency tests, never assuming `publishEvent` means an invoice was committed.
 
-## 6. Kiểm chứng ranh giới thật: ApplicationModules.verify() phải chạy
+## 6. Real Boundary Verification: `ApplicationModules.verify()` Must Run
 
-Test kiến trúc sau refactor:
+Architecture test after refactoring:
 
-Tệp `src/test/java/com/example/shop/ArchitectureVerificationTests.java`:
+File `src/test/java/com/example/shop/ArchitectureVerificationTests.java`:
 
 ```java
 package com.example.shop;
@@ -585,49 +585,49 @@ class ArchitectureVerificationTests {
 }
 ```
 
-Điều cần thấy:
+What to expect:
 
-| Trạng thái source | Đồ thị | Architecture test mong đợi |
+| Source state | Graph | Expected architecture test result |
 | --- | --- | --- |
-| Có `orders → invoicing` **và** `invoicing → orders` | Cycle | **FAIL** |
-| Bỏ chỉ một lời gọi nhưng còn import invoicing khác ở orders | Có thể vẫn cycle | Không được kết luận PASS nếu chưa chạy verify |
-| Refactor toàn bộ orders không còn import invoicing, invoicing chỉ import public `orders.OrderPlaced` | Một chiều | **PASS** với giả định không có violation khác |
-| Tắt test bằng `@Disabled` | Không thực thi verify | **Không phải PASS** |
-| Dùng `allowedDependencies` cho cả hai chiều | Vòng vẫn tồn tại | Không coi là đã sửa cycle |
+| Both `orders → invoicing` **and** `invoicing → orders` exist | Cycle | **FAIL** |
+| Removed only one call, while another `invoicing` import remains in `orders` | May still cycle | Do not assume PASS without running verify |
+| Entire `orders` module has zero `invoicing` imports; `invoicing` imports only public `orders.OrderPlaced` | One-way | **PASS**, assuming no other violations |
+| Test disabled via `@Disabled` | Verify did not execute | **Not a PASS** |
+| Bidirectional `allowedDependencies` added | Cycle still exists | Do not treat as cycle fixed |
 
-`ApplicationModules.verify()` còn kiểm tra các quy tắc module khác mà Spring Modulith hỗ trợ, như access tới API nội bộ, mô hình dependencies được phép và chu trình. Vì vậy, một test vẫn có thể fail **sau khi đã loại cycle** do một vi phạm kiến trúc khác. Hãy đọc **toàn bộ báo cáo root cause**, không tự động quy mọi lỗi còn lại cho cycle cũ.
+`ApplicationModules.verify()` also verifies other module rules supported by Spring Modulith, such as internal API access, allowed dependencies, and cycles. Consequently, a test can still fail **after eliminating the cycle** due to a different architectural violation. Read **the full root-cause report** rather than blaming everything on the old cycle.
 
-### 6.1. Biện pháp chống “suppress bằng pipeline”
+### 6.1. Safeguards Against “Pipeline Suppression”
 
-Giữ architecture verification trong **bộ test bắt buộc**. Nếu dùng CI task riêng để chạy test này, cần bảo đảm:
+Keep architecture verification inside the **mandatory test suite**. If a dedicated CI job runs this test, ensure:
 
-1. Test được **discovered và executed** chứ không chỉ compile.
-2. Job fail khi `verify()` ném exception; không có `continue-on-error` hoặc logic bỏ exit code.
-3. Bài test không gắn `@Disabled`/exclude pattern.
-4. Nếu có report, số test **skipped** không bị đọc nhầm là passed.
-5. PR thay cấu trúc module cần có bằng chứng gate chạy, không chỉ ảnh chụp build xanh của task bỏ qua tests.
+1. The test is **discovered and executed**, not merely compiled.
+2. The job fails when `verify()` throws an exception; no `continue-on-error` or exit-code swallowing.
+3. The test class has no `@Disabled` or exclude pattern.
+4. In reports, **skipped** tests are never misread as passed.
+5. PRs altering module structure carry evidence that the gate ran, not just a green screenshot from a test-skipping task.
 
-Lệnh minh họa, chỉ dùng khi dự án thực sự có wrapper tương ứng:
+Illustrative commands, only when the project has the corresponding wrapper:
 
 ```bash
 ./mvnw -Dtest=ArchitectureVerificationTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.ArchitectureVerificationTests" --stacktrace
 ```
 
-**Các lệnh trên chưa được chạy khi soạn bài.** Khi áp dụng cho repository thật, lưu commit, build tool/version và output cụ thể; không bịa kết quả “verify pass”.
+**These commands were not run while authoring this lesson.** When applying them to a real repository, record the commit, build tool/version, and exact output; never fabricate a “verify passed” result.
 
-### 6.2. Phân biệt production code và test-only source
+### 6.2. Distinguishing Production Code from Test-Only Sources
 
-`ApplicationModules.of(ShopApplication.class).verify()` phân tích application module model và thường trọng tâm là **production classes**. Nếu chỉ trong `src/test/java` có test import `invoicing.internal.*`, không nên tự khẳng định lời gọi này chắc chắn đã kiểm tra toàn bộ test-only dependencies. Có thể cần thêm code review hoặc rule riêng chủ động import compiled test classes.
+`ApplicationModules.of(ShopApplication.class).verify()` analyzes the application module model and focuses primarily on **production classes**. If only a test under `src/test/java` imports `invoicing.internal.*`, do not assume this call automatically checked all test-only dependencies. Code review or a dedicated rule explicitly importing compiled test classes may be needed.
 
-Điều đó **không làm nhẹ đi cycle trong production source**. Với ví dụ mục 3, cả hai cạnh nằm ở `src/main/java` nên thuộc phạm vi kiến trúc cần được kiểm chứng.
+That **does not lessen cycles in production sources**. In Section 3's example, both edges live in `src/main/java`, putting them squarely inside the architectural scope under verification.
 
-### 6.3. Bằng chứng lỗi tối thiểu trong pull request
+### 6.3. Minimum Failure Evidence in a Pull Request
 
 ```text
 Root cause: cycle orders -> invoicing -> orders
@@ -640,15 +640,15 @@ Behavior tests: <actual publisher/consumer results>
 Remaining constraints: <transaction/outbox/integration tests if any>
 ```
 
-Nếu chưa chạy test, hãy ghi `not executed`; không đưa các dự đoán vào ô kết quả.
+If tests have not been executed yet, write `not executed`; never put guesses into result fields.
 
-## 7. Java/JUnit bảo vệ hành vi sau khi bẻ cycle
+## 7. Java/JUnit Guarding Behavior After Breaking the Cycle
 
-Architecture verification phát hiện chu trình tĩnh; nó **không chứng minh** sự kiện được publish đúng hoặc listener tạo hóa đơn. Do đó cần hai module tests với phạm vi ownership riêng.
+Architecture verification detects static cycles; it **does not prove** that events are published properly or that listeners create invoices. Therefore, write two module tests with separate ownership scopes.
 
-### 7.1. Test orders chỉ kiểm tra public OrderPlaced
+### 7.1. `orders` Test Checks Only Public `OrderPlaced`
 
-Tệp `src/test/java/com/example/shop/orders/OrderPlacementModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderPlacementModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -702,11 +702,11 @@ class OrderPlacementModuleTests {
 }
 ```
 
-**Ý nghĩa:** Test ở `orders` với `@ApplicationModuleTest` không cần bootstrap `invoicing` để xem `OrderPlaced` đã publish đúng. Đây là lợi ích thực tế của việc loại chiều dependency **orders → invoicing**: module producer có một contract test nhỏ, không cần fake `InvoiceCommands`.
+**Significance:** The `@ApplicationModuleTest` in `orders` does not need to bootstrap `invoicing` to verify `OrderPlaced` is published properly. That is a practical benefit of removing **`orders → invoicing`**: the producer module gets a lean contract test without faking `InvoiceCommands`.
 
-### 7.2. Test invoicing xử lý OrderPlaced và phát InvoiceCreated
+### 7.2. `invoicing` Test Handles `OrderPlaced` and Emits `InvoiceCreated`
 
-Tệp `src/test/java/com/example/shop/invoicing/InvoicingModuleTests.java`:
+File `src/test/java/com/example/shop/invoicing/InvoicingModuleTests.java`:
 
 ```java
 package com.example.shop.invoicing;
@@ -776,34 +776,34 @@ class InvoicingModuleTests {
 }
 ```
 
-Điểm phân biệt:
+Key distinctions:
 
-- Test consumer thuộc `invoicing`, nên listener nằm trong scope mà `@ApplicationModuleTest` cần kiểm tra.
-- Source event `OrderPlaced` là public contract từ `orders`; consumer test có thể kích hoạt nó trực tiếp mà không cần đưa `OrderPlacementService` vào test context.
-- `Scenario` chờ public outcome theo `orderId`; `InvoiceQueries` kiểm tra state observable, không đọc field của `InvoiceMemoryStore` nội bộ.
-- Test duplicate trong demo dùng `putIfAbsent`, kiểm tra một outcome khi cùng `orderId` được gửi lại; đây là **idempotency in-memory**, không thay database unique constraint.
+- The consumer test belongs to `invoicing`, so the listener sits within `@ApplicationModuleTest`'s verification scope.
+- The source event `OrderPlaced` is a public contract from `orders`; the consumer test can fire it directly without bringing `OrderPlacementService` into the test context.
+- `Scenario` waits for the public outcome by `orderId`; `InvoiceQueries` verifies observable state rather than reading fields of internal `InvoiceMemoryStore`.
+- The duplicate test in the demo relies on `putIfAbsent`, verifying a single outcome when the same `orderId` arrives twice; this is **in-memory idempotency**, not a replacement for database unique constraints.
 
-### 7.3. Vì sao hai tests chưa đủ cho production DB/async?
+### 7.3. Why Two Tests Are Still Not Enough for Production DB/Async
 
-Ví dụ demo là in-memory với `@EventListener` đồng bộ. Nếu production có JPA/`@TransactionalEventListener(AFTER_COMMIT)`, cần integration test riêng xác minh:
+The demo example is in-memory with a synchronous `@EventListener`. If production uses JPA/`@TransactionalEventListener(AFTER_COMMIT)`, separate integration tests must verify:
 
-1. Transaction nguồn thực sự commit trước callback hậu commit.
-2. Invoice row được persist đúng, có unique constraint theo business key.
-3. Consumer có idempotency khi event bị redeliver.
-4. Side effect đã commit mới được báo là thành công nếu contract yêu cầu.
-5. Listener/async executor còn đủ bean khi bootstrap đúng module.
+1. The source transaction genuinely commits before the after-commit callback.
+2. The invoice row persists properly with a unique constraint on the business key.
+3. The consumer is idempotent when events are redelivered.
+4. Side effects are committed before being reported as successful if the contract demands it.
+5. The listener/async executor has all needed beans when the module bootstraps properly.
 
-Không “sửa cycle” bằng cách thay `@EventListener` thành `@Async` một cách tùy tiện hoặc tăng `Scenario` timeout: asynchronous execution **không loại cạnh dependency tĩnh**.
+Never “fix a cycle” by arbitrarily turning `@EventListener` into `@Async` or increasing `Scenario` timeouts: asynchronous execution **does not remove static dependency edges**.
 
-## 8. Nếu nghiệp vụ cần đồng bộ: đảo chiều dependency qua port hoặc đổi ranh giới
+## 8. When Business Requires Synchronous Calls: Invert Dependency via a Port or Change Boundaries
 
-Event là lời giải phù hợp khi invoicing có thể xử lý **sau** việc đặt đơn. Nhưng nếu orders cần một quyết định ngay trong cùng use case, ví dụ **kiểm tra tín dụng trước khi accept order**, không nên chuyển sang event chỉ để che cycle mà bỏ kiểm tra bắt buộc.
+Events work well when invoicing can happen **after** order placement. However, if `orders` needs an immediate decision inside the same use case—such as **checking credit before accepting an order**—do not switch to events just to hide a cycle and drop a mandatory check.
 
-### 8.1. Định nghĩa port tại module gọi
+### 8.1. Defining the Port in the Calling Module
 
-Thay vì orders import `invoicing.CreditService`, orders định nghĩa contract nó **sở hữu**:
+Instead of `orders` importing `invoicing.CreditService`, `orders` defines a contract it **owns**:
 
-Tệp `orders/OrderCreditPolicy.java` (biến thể kiến trúc, **không phải** một phần của source demo event-only ở mục 5):
+File `orders/OrderCreditPolicy.java` (architectural variant, **not** part of the event-only demo source in Section 5):
 
 ```java
 package com.example.shop.orders;
@@ -816,7 +816,7 @@ public interface OrderCreditPolicy {
 }
 ```
 
-Service trong orders chỉ inject interface **thuộc orders**:
+The service in `orders` injects only the interface **owned by `orders`**:
 
 ```java
 @Service
@@ -842,9 +842,9 @@ public class OrderPlacementService {
 }
 ```
 
-Đây là **mẫu class rút gọn** để so sánh với service mục 5: khi triển khai thật phải bổ sung package, import, validation và bảo đảm nó **thay thế**, không đồng tồn tại, với phiên bản event-only. Mục đích là cho thấy signature dùng `OrderCreditPolicy` của **orders**, không phụ thuộc trực tiếp vào một kiểu thuộc `invoicing`.
+This is an **abbreviated class template** for comparison with Section 5's service: in a real implementation, add package, imports, validation, and ensure it **replaces** rather than coexists with the event-only version. The goal is showing that the signature uses `orders`'s `OrderCreditPolicy`, without directly depending on a type inside `invoicing`.
 
-Adapter triển khai nằm ở invoicing:
+The implementing adapter lives in `invoicing`:
 
 ```java
 package com.example.shop.invoicing.internal;
@@ -861,30 +861,30 @@ class InvoicingOrderCreditPolicy
     @Override
     public boolean mayPlaceOrder(
             UUID customerId, BigDecimal amount) {
-        // Demo: quyết định đơn giản; production cần policy thật.
+        // Demo: simple decision; production requires a real policy.
         return amount.signum() > 0
                 && amount.compareTo(new BigDecimal("1000.00")) <= 0;
     }
 }
 ```
 
-Đồ thị:
+Graph:
 
 ```text
 orders.OrderPlacementService
-  → orders.OrderCreditPolicy (cùng module)
+  -> orders.OrderCreditPolicy (same module)
 
 invoicing.internal.InvoicingOrderCreditPolicy
-  → orders.OrderCreditPolicy (module invoicing → orders)
+  -> orders.OrderCreditPolicy (module invoicing -> orders)
 
-Không có static dependency orders → invoicing.
+No static dependency orders -> invoicing.
 ```
 
-**Lưu ý runtime:** Trong `@ApplicationModuleTest` của orders `STANDALONE`, adapter thật từ invoicing có thể **không được bootstrap**. Một test contract có thể dùng `@TestConfiguration` để cấp fake `OrderCreditPolicy`; integration test với cả hai module dùng adapter thật. Đây là test-scope dependency cần cấu hình có chủ đích, không phải lý do quay lại import `invoicing.internal`.
+**Runtime note:** In a `STANDALONE` `@ApplicationModuleTest` of `orders`, the real adapter from `invoicing` may **not be bootstrapped**. A contract test can use `@TestConfiguration` to supply a fake `OrderCreditPolicy`; an integration test including both modules uses the real adapter. This is an intentionally configured test-scope dependency, not an excuse to go back to importing `invoicing.internal`.
 
-### 8.2. Unit/module test cho port có cả đường chấp nhận và từ chối
+### 8.2. Unit/Module Test for the Port Covering Both Accept and Reject Paths
 
-Ví dụ khi test phiên bản có port:
+Example testing the port-based variant:
 
 ```java
 @ApplicationModuleTest
@@ -937,26 +937,26 @@ class OrderCreditModuleTests {
 }
 ```
 
-Đây là **một class test minh họa khác**, yêu cầu import JUnit, AssertJ, `@Autowired`, `@TestConfiguration`, `@Bean`, `@Import`, `@ApplicationModuleTest`, `PublishedEvents`, `UUID` và `BigDecimal` phù hợp. Nó chỉ áp dụng khi service đã đổi sang phiên bản **port**. Không chạy cùng lớp `OrderPlacementService` event-only của mục 5 mà chưa thay signature.
+This is **another illustrative test class**, requiring appropriate imports for JUnit, AssertJ, `@Autowired`, `@TestConfiguration`, `@Bean`, `@Import`, `@ApplicationModuleTest`, `PublishedEvents`, `UUID`, and `BigDecimal`. It applies only when the service has switched to the **port** version. Do not run it against the event-only `OrderPlacementService` from Section 5 without updating the signature.
 
-### 8.3. Khi nào tách contract module, khi nào gộp module?
+### 8.3. When to Extract a Contract Module, and When to Merge Modules?
 
-Nếu `orders` và `invoicing` dùng chung một khái niệm ổn định thực sự (ví dụ `Money` hoặc credit decision contract có owner riêng), có thể tách module `financial-contracts`:
+If `orders` and `invoicing` share a genuinely stable concept (such as `Money` or a credit-decision contract with clear ownership), you can extract a `financial-contracts` module:
 
 ```text
 orders ──────→ financial-contracts
 invoicing ───→ financial-contracts
 ```
 
-**Không** chuyển tất cả DTO, entity và repository vào `common` chỉ để xóa cảnh báo cycle. Một shared module không có ownership rõ có thể trở thành “god module” mà mọi module phải phụ thuộc.
+**Do not** dump every DTO, entity, and repository into `common` just to silence cycle warnings. A shared module without clear ownership easily turns into a “god module” that every module ends up depending on.
 
-Nếu hai phần cùng cập nhật một aggregate bất biến không thể tách, một giải pháp có cơ sở hơn là **gộp chúng vào một application module** với ranh giới ở mức nghiệp vụ lớn hơn. Việc gộp này phải có ADR/đánh giá chứ không chỉ nhằm giấu cycle.
+If two parts mutate an inseparable invariant aggregate together, a sounder solution is **merging them into one application module** with a coarser business boundary. Any such merge must be backed by an ADR/review rather than done merely to hide a cycle.
 
-## 9. Nếu chưa sửa được ngay: quản lý ngoại lệ có chứng cứ, không bỏ cả gate
+## 9. When It Cannot Be Fixed Immediately: Manage Exceptions with Evidence, Never Drop the Gate
 
-Trong một hệ thống legacy, có thể cần thời gian để chuyển hai phía sang public event hoặc port. Một ngoại lệ tạm thời **chỉ có trách nhiệm** khi mọi người biết **đang chấp nhận rủi ro gì**, **tới khi nào** và **làm sao bảo đảm không phát sinh vòng mới**.
+In a legacy system, migrating both sides to public events or ports can take time. A temporary exception is **responsible only** when everyone knows **what risk is accepted**, **until when**, and **how new cycles are prevented**.
 
-### 9.1. Mẫu quyết định kỹ thuật/waiver
+### 9.1. Technical Decision / Waiver Template
 
 ```yaml
 decision_id: "ADR-ARCH-CYCLE-014"
@@ -980,82 +980,82 @@ exit_criteria:
 ci_controls: "<actual narrowly scoped controls and reports>"
 ```
 
-Đây là **mẫu tài liệu quyết định**, không phải cấu hình Spring Modulith. Các giá trị trong ngoặc nhọn phải được thay bằng dữ liệu xác nhận. Ngay cả khi có waiver, `ApplicationModules.verify()` **không tự chuyển thành PASS**: pipeline cần thể hiện minh bạch trạng thái vi phạm và không được gọi một gate bị vô hiệu hóa là “architecture verified”.
+This is a **decision document template**, not a Spring Modulith configuration file. Bracketed placeholders must be replaced with verified data. Even with a waiver, `ApplicationModules.verify()` **does not magically turn into PASS**: the pipeline must transparently display the violation status, and a disabled gate must never be labeled “architecture verified.”
 
-### 9.2. Ngoại lệ kỹ thuật cần hẹp, có thể gỡ bỏ
+### 9.2. Technical Exceptions Must Be Narrow and Removable
 
-Nếu đội dùng một rule ArchUnit riêng có khả năng baseline/ignore violations:
+If a team uses a separate ArchUnit rule capable of baselining/ignoring violations:
 
-- Chỉ ghi nhận **đường vi phạm đã biết**, không loại toàn bộ rule “không có cycle”.
-- Không cho phép auto-update baseline trên mọi PR mà không review.
-- Giữ một bài kiểm tra **không chấp nhận cycle mới**, theo rule và công cụ được xác nhận ở phiên bản đang dùng.
-- Mỗi ngoại lệ có owner, ticket và ngày review.
-- Thường xuyên so sánh số cycle và thành phần graph trước/sau thay đổi.
+- Record only **the known offending edge**, never disabling the entire “no cycles” rule.
+- Never allow auto-updating baselines on every PR without review.
+- Keep an active check that **rejects any new cycle**, using rules and tools verified on the active version.
+- Every exception has an owner, ticket, and review date.
+- Regularly compare cycle counts and graph components before and after changes.
 
-**Không bịa API exclude cho `ApplicationModules.verify()`.** Nếu giải pháp chỉ là tắt verifier và không có kiểm tra thay thế, hãy báo rõ CI đã **mất kiến trúc gate**, không diễn đạt thành “đã suppress an toàn”.
+**Do not invent an exclude API for `ApplicationModules.verify()`.** If the only workaround was turning off the verifier with no replacement check, state clearly that CI **lost its architecture gate** instead of calling it “safely suppressed.”
 
-### 9.3. Test xác minh các mốc theo lộ trình
+### 9.3. Tests Verifying Milestones Along the Roadmap
 
-| Mốc | Điều kiện bắt buộc | Điều chưa được phép tuyên bố |
+| Milestone | Mandatory condition | What must NOT be claimed yet |
 | --- | --- | --- |
-| **Ghi nhận** | Có graph edges, owner và ticket | “Cycle đã được sửa” |
-| **Bẻ cạnh static** | Code không còn import chiều ngược | “Behavior production đã chắc chắn đúng” |
-| **Architecture gate** | `ApplicationModules.verify()` chạy và PASS | “Listener đã commit DB đúng” |
-| **Module behavior** | Publisher và consumer tests pass | “Broker exactly-once” |
-| **Integration** | Transaction/database/outbox contract pass | “Không còn rủi ro ngoài phạm vi đã test” |
-| **Đóng waiver** | Loại ngoại lệ, báo cáo zero cycle trong phạm vi | “Có thể tắt gate từ nay” |
+| **Documented** | Recorded graph edges, owner, and ticket | “Cycle is fixed” |
+| **Static edge broken** | Code no longer imports the reverse direction | “Production behavior is definitely right” |
+| **Architecture gate** | `ApplicationModules.verify()` executes and PASSes | “Listener committed DB properly” |
+| **Module behavior** | Publisher and consumer tests pass | “Broker exactly-once” |
+| **Integration** | Transaction/database/outbox contracts pass | “Zero risk outside tested scope” |
+| **Waiver closed** | Exception removed; zero cycles reported in scope | “We can turn off the gate from now on” |
 
-Một thay đổi từ callback đồng bộ sang event có thể làm đổi consistency model; cần review cam kết nghiệp vụ và transaction, không chỉ dựa vào kết quả static graph.
+Switching from a synchronous callback to an event can change the consistency model; review business guarantees and transactions rather than relying solely on static graph results.
 
-## 10. Checklist review, bài tập ngắn và tiêu chí hoàn thành
+## 10. Review Checklist, Short Exercises, and Completion Criteria
 
-### 10.1. Checklist trước khi chấp nhận thay đổi module
+### 10.1. Checklist Before Accepting Module Changes
 
-- [ ] Đã xác định **đúng module cycle** và các class/reference tạo từng cạnh.
-- [ ] Không lẫn static module cycle với `BeanCurrentlyInCreationException` hoặc event feedback loop.
-- [ ] Có sơ đồ import graph **trước và sau** thay đổi.
-- [ ] Đã xác nhận public API/named interface **không tự giải quyết** cycle.
-- [ ] Không gắn `@Disabled` lên `ApplicationModules.verify()` để làm xanh CI.
-- [ ] Không dùng `@SuppressWarnings` như một cách “loại trừ” cyclic dependency.
-- [ ] Không thêm hai chiều `allowedDependencies` rồi tuyên bố module graph đã hợp lệ.
-- [ ] Không public hóa toàn package `internal` chỉ để test hoặc verifier bớt báo lỗi.
-- [ ] Cạnh bị loại phù hợp **ownership và business invariant**; event không làm mất yêu cầu đồng bộ.
-- [ ] `orders` module test assert event nguồn; `invoicing` module test assert outcome.
-- [ ] Khi dùng async/AFTER_COMMIT, có test commit và side effect phù hợp.
-- [ ] `ApplicationModules.verify()` được **thực thi** trong CI, không bị skip.
-- [ ] Nếu còn ngoại lệ legacy, có ADR/ticket, owner, deadline, scope, kế hoạch gỡ và giám sát cycle mới.
+- [ ] Identified the **exact module cycle** and the classes/references forming each edge.
+- [ ] Did not confuse a static module cycle with `BeanCurrentlyInCreationException` or an event feedback loop.
+- [ ] Included an import graph diagram **before and after** the change.
+- [ ] Confirmed that public APIs/`NamedInterface` **do not automatically resolve** cycles.
+- [ ] Did not put `@Disabled` on `ApplicationModules.verify()` to turn CI green.
+- [ ] Did not use `@SuppressWarnings` as a way to “exclude” cyclic dependencies.
+- [ ] Did not add bidirectional `allowedDependencies` and claim the module graph is valid.
+- [ ] Did not make an entire `internal` package public just to appease tests or the verifier.
+- [ ] Removed edge aligns with **ownership and business invariants**; events did not discard synchronous requirements.
+- [ ] `orders` module test asserts the source event; `invoicing` module test asserts the outcome.
+- [ ] When using async/`AFTER_COMMIT`, appropriate commit and side-effect tests exist.
+- [ ] `ApplicationModules.verify()` is **executed** in CI, never skipped.
+- [ ] If legacy exceptions remain, ADR/ticket, owner, deadline, scope, removal plan, and new-cycle monitoring are in place.
 
-### 10.2. Bài tập kiểm chứng
+### 10.2. Verification Exercises
 
-1. **Vẽ graph:** từ code mục 3, chỉ ra chính xác hai class và hai dòng import tạo chu trình `orders ↔ invoicing`.
-2. **Thử suppression sai:** thêm `@Disabled` cho architecture test. Giải thích tại sao CI xanh do test bị skipped khác hoàn toàn `verify()` PASS.
-3. **Kiểm tra allowlist:** thêm `allowedDependencies` hai chiều, vẽ lại graph và giải thích vì sao vòng không biến mất.
-4. **Refactor event:** bỏ `InvoiceCommands` khỏi orders; giữ `OrderPlaced` ở orders và listener ở invoicing. Nêu chiều static dependency còn lại.
-5. **Architecture assertion:** viết `ApplicationModules.of(ShopApplication.class).verify()`, ghi kết quả trước/sau refactor từ lần chạy thực, không đoán exception message.
-6. **Publisher contract:** viết `@ApplicationModuleTest` ở orders, dùng `PublishedEvents` xác minh một `OrderPlaced` cùng `orderId`/amount.
-7. **Consumer contract:** đặt test tại invoicing, publish `OrderPlaced` và dùng `Scenario` chờ `InvoiceCreated` theo `orderId`.
-8. **Tình huống đồng bộ:** giả sử orders bắt buộc phải được phê duyệt credit trước khi đặt đơn. Chọn port do orders sở hữu và viết fake có cả nhánh accept/reject.
-9. **DB integration:** nếu invoicing dùng JPA, thiết kế test commit thật và đọc invoice bằng repository thuộc module invoicing; không dựa vào một `Scenario` outcome để khẳng định durability.
-10. **Quản lý nợ kỹ thuật:** điền waiver mục 9, nêu exit criteria và cách bảo đảm không có cycle mới trong thời gian chuyển đổi.
+1. **Draw the graph:** from Section 3's code, pinpoint the exact two classes and two import lines creating the `orders ↔ invoicing` cycle.
+2. **Test invalid suppression:** add `@Disabled` to the architecture test. Explain why green CI due to a skipped test is completely different from `verify()` PASSing.
+3. **Inspect allowlists:** add bidirectional `allowedDependencies`, redraw the graph, and explain why the cycle does not disappear.
+4. **Event refactor:** remove `InvoiceCommands` from `orders`; keep `OrderPlaced` in `orders` and the listener in `invoicing`. State the remaining static dependency direction.
+5. **Architecture assertion:** write `ApplicationModules.of(ShopApplication.class).verify()`, record pre/post-refactor results from actual runs without guessing exception messages.
+6. **Publisher contract:** write `@ApplicationModuleTest` in `orders`, using `PublishedEvents` to verify one `OrderPlaced` with the right `orderId`/amount.
+7. **Consumer contract:** place a test in `invoicing`, publish `OrderPlaced`, and use `Scenario` to await `InvoiceCreated` by `orderId`.
+8. **Synchronous case:** suppose `orders` requires credit approval before placing an order. Choose an `orders`-owned port and write a fake covering both accept and reject branches.
+9. **DB integration:** if `invoicing` uses JPA, design a real commit test and read the invoice via an `invoicing`-owned repository; do not rely on a single `Scenario` outcome to claim durability.
+10. **Tech-debt governance:** fill out the Section 9 waiver, specifying exit criteria and how new cycles are blocked during the transition.
 
-### 10.3. Phân tầng quality gate trong CI
+### 10.3. Layering Quality Gates in CI
 
-| Gate | Dấu hiệu đạt | Dấu hiệu đỏ |
+| Gate | Passing signal | Red signal |
 | --- | --- | --- |
-| **Architecture** | `verify()` thực sự chạy và không phát hiện violation | Module cycle, internal access, allowed dependency violation |
-| **Publisher module** | Đúng `OrderPlaced` count/payload | Đơn hợp lệ không phát event hoặc phát sai |
-| **Consumer module** | `InvoiceCreated`/`InvoiceView` đúng contract | Listener không tạo outcome hoặc sai dữ liệu |
-| **Synchronous port contract** | Fake accept/reject theo rule | Service bỏ qua credit decision |
-| **DB/transaction** | Dữ liệu persisted sau commit khi contract yêu cầu | Side effect mất, duplicate, rollback sai |
-| **Waiver governance** | Có owner/timebox và không thêm violation mới | Ngoại lệ tồn tại vô thời hạn, baseline bị nới tự động |
+| **Architecture** | `verify()` actually runs and finds zero violations | Module cycle, internal access, allowed-dependency violation |
+| **Publisher module** | Accurate `OrderPlaced` count/payload | Valid order fails to emit or emits wrong event |
+| **Consumer module** | `InvoiceCreated`/`InvoiceView` match contract | Listener fails to produce outcome or produces bad data |
+| **Synchronous port contract** | Fake accepts/rejects per rule | Service bypasses credit decision |
+| **DB/transactions** | Data persisted after commit when contract requires | Lost side effects, duplicates, broken rollback |
+| **Waiver governance** | Owner/timebox exists and no new violations added | Indefinite exceptions, auto-loosened baselines |
 
-### 10.4. Kết luận
+### 10.4. Conclusion
 
-**Suppress dependency cycle không có lý do** là làm biến mất **cảnh báo**, không làm biến mất **phụ thuộc**. Một vòng `orders → invoicing → orders` có thể hình thành từ hai import public API tưởng đều hợp lệ; `@SuppressWarnings`, `allowedDependencies` hoặc việc bỏ `ApplicationModules.verify()` không tự bẻ được vòng này. Hướng sửa thực chất là **loại một cạnh theo ownership**: event-driven consumer khi nghiệp vụ cho phép xử lý hậu kỳ; port do module gọi sở hữu khi cần quyết định đồng bộ; hoặc tái thiết kế ranh giới module khi cả hai không thể độc lập.
+**Suppressing dependency cycles without justification** eliminates the **warning**, not the **dependency**. An `orders → invoicing → orders` cycle can emerge from two public-API imports that individually look legitimate; `@SuppressWarnings`, `allowedDependencies`, or dropping `ApplicationModules.verify()` will not break that cycle. The real fix is **removing one edge according to ownership**: an event-driven consumer when business semantics allow downstream processing; a caller-owned port when synchronous decisions are required; or redesigning module boundaries when the two cannot stay independent.
 
-Trong Spring Modulith, giữ `ApplicationModules.verify()` như quality gate kiến trúc, `@ApplicationModuleTest` + `PublishedEvents` cho producer, `Scenario` và public state contract cho consumer, cùng integration tests cho transaction/database. Nếu bắt buộc tạm chấp nhận nợ kỹ thuật, phải có **edge cụ thể, owner, thời hạn, giám sát và tiêu chí loại bỏ**; không gọi một test bị skipped là “đã kiểm chứng kiến trúc”.
+In Spring Modulith, keep `ApplicationModules.verify()` as the architecture quality gate, `@ApplicationModuleTest` + `PublishedEvents` for producers, `Scenario` and public state contracts for consumers, and integration tests for transactions/databases. Whenever technical debt must be accepted temporarily, require **specific edges, an owner, a deadline, monitoring, and exit criteria**; never call a skipped test “architecture verified.”
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

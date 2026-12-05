@@ -1,20 +1,20 @@
-# Persistable<T> và isNew
+# Persistable<T> and isNew
 
-Một entity có ID chưa chắc đã được lưu. Điều này thường gặp khi ứng dụng tự cấp UUID, mã nghiệp vụ hoặc một định danh khác trước khi gọi repository. Nếu cơ chế phát hiện trạng thái chỉ nhìn ID khác null, nó có thể coi object vừa được tạo là object đã tồn tại.
+An entity having an ID does not mean it has already been persisted. This often happens when the application assigns a UUID, business code, or another identifier before calling the repository. If the state detection mechanism only looks at a non-null ID, it may treat a freshly created object as an already-existing object.
 
-`Persistable` cho phép entity chủ động cung cấp câu trả lời cho câu hỏi “object này có được xem là mới ở đường xử lý persistence hiện tại không?”. Đổi lại, ứng dụng phải duy trì câu trả lời ấy đúng trong suốt vòng đời tạo mới, đọc lại và lưu dữ liệu.
+`Persistable` allows an entity to proactively supply the answer to "should this object be treated as new on the current persistence path?". In return, the application must keep that answer accurate throughout the lifecycle of creation, reloading, and saving data.
 
-Bài học thuộc chương **Phát hiện trạng thái** của **Spring Data Commons**. Trọng tâm là hợp đồng `Persistable` và `isNew()`, cách mở rộng hành vi repository bằng metadata trạng thái, cùng những giới hạn khác nhau giữa các module lưu trữ.
+This lesson belongs to the **State Detection** chapter of **Spring Data Commons**. The focus is on the `Persistable` and `isNew()` contract, extending repository behavior with state metadata, and the differing limits across storage modules.
 
-## 1. Tham số kiểu là kiểu ID
+## 1. The Type Parameter Is the ID Type
 
-Interface được dùng trong ứng dụng nằm ở package:
+The interface used in applications resides in the package:
 
 ```java
 org.springframework.data.domain.Persistable
 ```
 
-Dạng rút gọn của hợp đồng là:
+The concise form of the contract is:
 
 ```java
 public interface Persistable<ID> {
@@ -23,7 +23,7 @@ public interface Persistable<ID> {
 }
 ```
 
-Trong cách viết `Persistable<T>`, tham số `T` là **kiểu của định danh**, không phải kiểu entity. Vì vậy, một entity có ID kiểu `String` triển khai:
+In `Persistable<T>`, the type parameter `T` is **the type of the identifier**, not the entity type. Therefore, an entity with a `String` ID implements:
 
 ```java
 public class AssignedItem implements Persistable<String> {
@@ -31,61 +31,61 @@ public class AssignedItem implements Persistable<String> {
 }
 ```
 
-Không viết `Persistable<AssignedItem>` chỉ vì lớp entity tên là `AssignedItem`.
+Do not write `Persistable<AssignedItem>` just because the entity class is named `AssignedItem`.
 
-Hai phương thức đảm nhận hai việc khác nhau:
+The two methods handle two distinct responsibilities:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getId()` | Trả về định danh của object theo hợp đồng entity |
-| `isNew()` | Cung cấp kết quả phát hiện trạng thái mới cho hạ tầng có hỗ trợ `Persistable` |
+| `getId()` | Returns the object's identifier per the entity contract |
+| `isNew()` | Supplies the new-state detection result to infrastructure that supports `Persistable` |
 
-Tùy chiến lược cấp ID, `getId()` có thể trả null trước khi lưu. Với ID do ứng dụng cấp, nó có thể khác null ngay khi object vừa được tạo. Kiểu annotation nullability trên API phụ thuộc phiên bản; không suy ra trạng thái chỉ từ việc chữ ký rút gọn trong bài không hiển thị annotation.
+Depending on the ID assignment strategy, `getId()` may return `null` before saving. With application-assigned IDs, it may be non-null as soon as the object is created. Nullability annotations on the API depend on the version; do not infer state solely from the fact that the concise signatures in this article do not display annotations.
 
-## 2. isNew không phải một câu truy vấn tồn tại
+## 2. isNew Is Not an Existence Query
 
-`isNew()` là một quyết định trạng thái do object hoặc chiến lược của ứng dụng cung cấp. Nó không tự hỏi database xem bản ghi đã tồn tại chưa.
+`isNew()` is a state decision provided by the object or the application's strategy. It does not query the database to see whether a record exists yet.
 
-Cần phân biệt:
+Keep these distinctions clear:
 
 ```text
-Có ID                       khác với Đã được lưu
-isNew() == false            khác với Đã xác nhận bản ghi đang tồn tại
-isNew() == true             khác với Đã đặt trước thành công một ID trong database
-Object bị sửa dữ liệu       khác với Object mới
-Object đang managed bởi JPA khác với Kết quả duy nhất có thể suy ra từ isNew()
+Having an ID               is different from Already persisted
+isNew() == false           is different from Confirmed that the record currently exists
+isNew() == true            is different from Successfully reserved an ID in the database
+Object with mutated data   is different from New object
+Object managed by JPA      is different from The only outcome inferable from isNew()
 ```
 
-Ví dụ:
+Example:
 
 ```java
 String id = java.util.UUID.randomUUID().toString();
-AssignedItem item = AssignedItem.create(id, "Mặt hàng mới");
+AssignedItem item = AssignedItem.create(id, "New item");
 ```
 
-Object này đã có ID nhưng chưa được lưu. Ngược lại, một entity đọc từ kho dữ liệu vẫn là entity đã tồn tại dù thuộc tính nghiệp vụ của nó vừa bị thay đổi trong bộ nhớ.
+This object already has an ID, yet has not been saved. Conversely, an entity read from the datastore remains an existing entity even though its business properties were just modified in memory.
 
-`isNew()` cũng không thay thế trạng thái managed hoặc detached của JPA, dirty checking, optimistic locking hay kiểm tra quyền cập nhật. Đó là các cơ chế khác, có thể cùng tham gia một thao tác lưu.
+`isNew()` also does not replace JPA's managed or detached state, dirty checking, optimistic locking, or update authorization checks. Those are separate mechanisms that may participate alongside a save operation.
 
-## 3. Khi triển khai Persistable, ứng dụng nhận thêm trách nhiệm
+## 3. When Implementing Persistable, the Application Takes On Extra Responsibility
 
-Ở những đường repository hoặc mapping hỗ trợ cơ chế này, Spring Data ủy quyền việc xác định entity mới cho `Persistable.isNew()` thay vì chỉ áp dụng chiến lược metadata mặc định tại đường đó.
+On repository or mapping paths that support this mechanism, Spring Data delegates determining whether an entity is new to `Persistable.isNew()` instead of only applying that path's default metadata strategy.
 
-Chiến lược mặc định có thể xem ID, thuộc tính version hoặc metadata khác theo module. Không nên mô tả mọi store bằng một công thức duy nhất như “ID null là mới, ID khác null là cũ”.
+The default strategy may inspect the ID, a version property, or other metadata depending on the module. You should not describe all stores with a single formula like "null ID is new, non-null ID is old."
 
-Khi chủ động triển khai `Persistable`, cần trả lời đầy đủ:
+When actively implementing `Persistable`, you must fully answer:
 
-1. Object vừa được tạo có trả true không?
-2. Object được đọc từ store có trả false không?
-3. Sau một lần lưu mới, khi nào trạng thái chuyển thành false?
-4. Nếu save trả về một instance khác, ứng dụng tiếp tục dùng instance nào?
-5. Nếu thao tác ghi hoặc transaction thất bại, object trong bộ nhớ còn phù hợp để dùng lại không?
+1. Does a newly created object return `true`?
+2. Does an object read from the store return `false`?
+3. After a new save, when does the state transition to `false`?
+4. If `save` returns a different instance, which instance does the application continue using?
+5. If the write operation or transaction fails, is the object in memory still suitable for reuse?
 
-Spring Data Commons định nghĩa hợp đồng chung. Nó không cung cấp một phép chuyển cờ duy nhất, tự động đúng cho mọi module, mọi callback và mọi kiểu transaction.
+Spring Data Commons defines the shared contract. It does not provide a single flag-flipping mechanism that is automatically right for every module, every callback, and every transaction type.
 
-### 3.1. Tại sao chỉ kiểm tra ID đôi khi không đủ?
+### 3.1. Why Checking Only the ID Is Sometimes Not Enough
 
-Một implementation như sau vẫn phụ thuộc hoàn toàn vào ID:
+An implementation like the following still depends entirely on the ID:
 
 ```java
 @Override
@@ -94,40 +94,40 @@ public boolean isNew() {
 }
 ```
 
-Nó có thể phù hợp với một chiến lược ID cụ thể, nhưng không giải quyết trường hợp ứng dụng cấp ID trước khi lưu. Khi đó, object mới có ID khác null sẽ trả false.
+It may suit a specific ID strategy, but it does not solve the case where the application assigns the ID before saving. In that case, a new object with a non-null ID will return `false`.
 
-Nếu chiến lược mặc định của module đã đáp ứng đúng nhu cầu, không cần triển khai `Persistable` chỉ để lặp lại cùng một phép kiểm tra. Chỉ chọn abstraction này khi ứng dụng có một hợp đồng trạng thái rõ ràng để cung cấp.
+If the module's default strategy already meets your needs, there is no reason to implement `Persistable` just to repeat the same check. Only choose this abstraction when the application has an explicit state contract to provide.
 
-## 4. Thiết kế vòng đời trước khi viết cờ
+## 4. Design the Lifecycle Before Writing the Flag
 
-Với ID do ứng dụng cấp, một mô hình thường dùng là:
+With application-assigned IDs, a common model is:
 
 ```text
-Factory tạo entity mới
+Factory creates a new entity
         |
         v
 isNew = true
         |
-        | Ghi mới theo đường persistence của module
-        | Cập nhật trạng thái tại lifecycle point đã chọn
+        | Persist as new via the module's persistence path
+        | Update state at the chosen lifecycle point
         v
 isNew = false
 
-Đọc entity đã tồn tại từ store
+Read an existing entity from the store
         |
         v
 isNew = false
 ```
 
-Cờ này là metadata của vòng đời persistence, không phải trạng thái nghiệp vụ như `DRAFT`, `APPROVED` hoặc `ARCHIVED`.
+This flag is persistence lifecycle metadata, not a business status such as `DRAFT`, `APPROVED`, or `ARCHIVED`.
 
-Một đơn hàng đang ở trạng thái nghiệp vụ `DRAFT` có thể đã được lưu nhiều lần và phải trả `isNew() == false`. Ngược lại, một object vừa được tạo có thể mang trạng thái nghiệp vụ khác nhưng vẫn chưa được lưu.
+An order in business status `DRAFT` may have already been saved multiple times and must return `isNew() == false`. Conversely, a freshly created object may carry a different business status while still not yet saved.
 
-### 4.1. Trạng thái cần ổn định khi chỉ đọc
+### 4.1. State Must Be Stable Under Read-Only Inspection
 
-Hạ tầng có thể hỏi `isNew()` nhiều lần, chẳng hạn ở repository và ở một thành phần auditing có sử dụng phát hiện trạng thái. Không có hợp đồng rằng phương thức chỉ được gọi đúng một lần cho mỗi lần save.
+Infrastructure may query `isNew()` multiple times—for example, in the repository and in an auditing component that uses state detection. There is no contract guaranteeing the method is called strictly once per save.
 
-Vì vậy, tránh implementation có tác dụng phụ:
+Therefore, avoid implementations with side effects:
 
 ```java
 @Override
@@ -138,13 +138,13 @@ public boolean isNew() {
 }
 ```
 
-Chỉ việc kiểm tra đã làm thay đổi kết quả lần sau. Một lần log hoặc một callback có thể khiến repository đi theo nhánh khác.
+Merely checking the flag changed the outcome for the next call. A logging statement or callback could cause the repository to take a different branch.
 
-`isNew()` nên là một phép đọc nhanh, ổn định trong cùng trạng thái vòng đời và không thực hiện I/O.
+`isNew()` should be a fast read, stable within the same lifecycle state, and perform no I/O.
 
-## 5. Ví dụ dùng factory tạo mới và persistence constructor khôi phục
+## 5. Example Using a Creation Factory and Reconstruction Persistence Constructor
 
-Ví dụ sau phù hợp để minh họa một module có hỗ trợ constructor mapping và `Persistable`. Nó tách đường tạo mới với đường khôi phục object đã có trong store.
+The following example is suited to illustrating a module that supports constructor mapping and `Persistable`. It separates the creation path from the path that reconstructs an object already present in the store.
 
 ```java
 import java.beans.ConstructorProperties;
@@ -199,68 +199,68 @@ public final class AssignedItem implements Persistable<String> {
 }
 ```
 
-Những điểm cần đọc đúng:
+Key points to read accurately:
 
-- `create(...)` là đường tạo mới của ứng dụng nên chủ động bật cờ true.
-- Persistence constructor tạo object khôi phục với cờ false. Cách này chỉ đúng khi module thực sự sử dụng creator này cho materialization.
-- Cờ không là một tham số bắt buộc trong constructor mapping, vì nó không phải dữ liệu được lưu.
-- `markPersisted()` là một phương thức của ứng dụng, không phải callback mà Commons tự tìm và gọi theo tên.
-- Ứng dụng vẫn phải tích hợp việc gọi `markPersisted()` tại điểm vòng đời phù hợp với store và transaction.
+- `create(...)` is the application's creation path, so it explicitly sets the flag to `true`.
+- The persistence constructor builds the reconstructed object with the flag set to `false`. This works only when the module actually uses this creator for materialization.
+- The flag is not a required parameter in constructor mapping, because it is not persisted data.
+- `markPersisted()` is an application method, not a callback that Commons discovers and invokes by name.
+- The application still has to integrate calling `markPersisted()` at a lifecycle point appropriate for the store and transaction.
 
-Đoạn mã không phải một cấu hình hoàn chỉnh cho mọi kho dữ liệu. Store phải có mapping phù hợp, nhận diện creator và sử dụng `Persistable` tại đường lưu đang xét. Không dùng constructor private và annotation Commons ở đây như một cách thay thế mọi quy tắc entity của JPA.
+This snippet is not a complete configuration for every datastore. The store must have suitable mapping, recognize the creator, and use `Persistable` on the save path in question. Do not use a private constructor and Commons annotations here as a substitute for JPA entity rules.
 
-### 5.1. Đường lưu cần xử lý cả kết quả trả về
+### 5.1. The Save Path Needs to Handle the Returned Result as Well
 
-Về mặt ý tưởng, một đường đồng bộ có thể cần chuyển trạng thái sau khi repository đã hoàn thành thao tác lưu tương ứng:
+Conceptually, a synchronous path may need to transition state after the repository finishes the corresponding save operation:
 
 ```java
 AssignedItem saved = repository.save(item);
-// Tại điểm vòng đời được ứng dụng lựa chọn và kiểm chứng:
+// At the lifecycle point chosen and verified by the application:
 saved.markPersisted();
 return saved;
 ```
 
-Đoạn này minh họa trách nhiệm quản lý trạng thái, không cam kết rằng save đã đồng nghĩa transaction commit. Nếu store đã có callback xử lý cờ, không cần lặp lại việc quản lý thủ công mà không có lý do.
+This snippet illustrates state-management responsibility; it does not promise that `save` already equals transaction commit. If the store already has a callback handling the flag, there is no need to duplicate manual management without reason.
 
-`CrudRepository.save(...)` có thể trả về một instance khác với object đầu vào. Instance trả về cũng có thể chứa ID, version hoặc giá trị được cập nhật bởi hạ tầng. Hãy tiếp tục làm việc với kết quả đã lưu; không mặc định rằng cờ và toàn bộ dữ liệu của object đầu vào đã được đồng bộ.
+`CrudRepository.save(...)` may return an instance different from the input object. The returned instance may also contain an ID, version, or values updated by infrastructure. Keep working with the saved result; do not assume the input object's flag and all data were synchronized.
 
-Với ví dụ constructor khôi phục đặt cờ false, các bản sao do mapping tạo cần được hiểu theo đúng đường thực thi. Kiểm thử tích hợp phải xác nhận instance thực tế và thời điểm trạng thái đổi, thay vì suy luận chỉ từ mã factory.
+With the reconstruction constructor setting the flag to `false` in the example, copies produced by mapping must be understood along the exact execution path. Integration tests must verify the actual instance and when state changes, rather than inferring solely from factory code.
 
-### 5.2. Nếu dùng cờ mặc định true thì phải xử lý sau khi đọc
+### 5.2. If Using a Default True Flag, Handle It After Reading
 
-Một thiết kế khác khởi tạo cờ bằng true:
+Another design initializes the flag to `true`:
 
 ```java
 @Transient
 private boolean newEntity = true;
 ```
 
-Cách này thuận tiện cho đường tạo mới nhưng có một bẫy: materialization cũng có thể tạo instance với cờ true. Nếu không có bước chuyển sau khi đọc, entity lấy từ store vẫn tự nhận là mới.
+This approach is convenient for the creation path, but has a trap: materialization may also create instances with the flag set to `true`. Without a transition step after reading, entities fetched from the store still claim to be new.
 
-Khi chọn thiết kế đó, phải có lifecycle callback hoặc cơ chế khôi phục thích hợp để cờ trở thành false trên entity đã được đọc. JPA có một mẫu callback riêng được trình bày ở phần sau; không mang nguyên annotation JPA sang một store khác và kỳ vọng chúng hoạt động.
+When choosing that design, you must have a lifecycle callback or suitable reconstruction mechanism so the flag becomes `false` on loaded entities. JPA has a dedicated callback pattern shown later; do not copy JPA annotations verbatim into another store and expect them to work.
 
-## 6. @Transient phải phù hợp với hệ mapping
+## 6. @Transient Must Match the Mapping System
 
-Cờ `newEntity` thường không phải dữ liệu nghiệp vụ cần lưu. Khi dùng property access, phương thức `isNew()` cũng có thể được nhìn như một thuộc tính theo quy tắc truy cập bean.
+The `newEntity` flag is usually not business data to be saved. When property access is used, the `isNew()` method may also be viewed as a property under bean-access rules.
 
-Vì vậy, cần loại metadata trạng thái này khỏi mapping đúng cách:
+Therefore, exclude this state metadata from mapping properly:
 
-| Ngữ cảnh | Cơ chế cần phân biệt |
+| Context | Mechanism to Distinguish |
 | --- | --- |
-| Mapping của Spring Data sử dụng annotation Commons tương ứng | `org.springframework.data.annotation.Transient` |
-| Entity JPA | `jakarta.persistence.Transient` trong hệ JPA dùng Jakarta |
-| Java serialization | Keyword `transient` có vai trò riêng |
-| JSON hoặc một serializer khác | Có cơ chế cấu hình riêng; persistence transient không tự quyết định mọi hành vi serialization |
+| Spring Data mapping using the corresponding Commons annotation | `org.springframework.data.annotation.Transient` |
+| JPA entity | `jakarta.persistence.Transient` in a Jakarta-based JPA setup |
+| Java serialization | The `transient` keyword has its own role |
+| JSON or another serializer | Has its own configuration mechanism; persistence transient does not automatically govern all serialization behavior |
 
-Không coi các annotation cùng tên là thay thế cho nhau. Đặc biệt, nếu đã cấu hình property access, hãy bảo đảm `isNew()` không vô tình trở thành property được persistence lưu lại.
+Do not treat same-named annotations as interchangeable. In particular, if property access is configured, ensure `isNew()` does not accidentally become a property persisted by the mapping layer.
 
-Cũng không nên nhận trực tiếp cờ `newEntity` từ request rồi tin nó như quyết định của hạ tầng. Một DTO đầu vào mô tả lệnh tạo hoặc cập nhật giúp ứng dụng chủ động dựng đúng object và trạng thái vòng đời.
+Nor should you accept the `newEntity` flag directly from a request and trust it as an infrastructure decision. An input DTO describing a create or update command helps the application proactively construct the right object and lifecycle state.
 
-## 7. Mẫu riêng cho Spring Data JPA với ID do ứng dụng cấp
+## 7. Specific Pattern for Spring Data JPA with Application-Assigned IDs
 
-Spring Data JPA có thể dùng `Persistable.isNew()` để quyết định gọi `EntityManager.persist(...)` hay `EntityManager.merge(...)` trong implementation repository tiêu chuẩn.
+Spring Data JPA can use `Persistable.isNew()` to decide whether to call `EntityManager.persist(...)` or `EntityManager.merge(...)` in the standard repository implementation.
 
-Một mẫu thường dùng đặt cờ transient ban đầu là true và chuyển thành false bằng callback JPA sau khi persist hoặc sau khi load:
+A commonly used pattern sets the transient flag initially to `true` and flips it to `false` via JPA callbacks after persist or after load:
 
 ```java
 import jakarta.persistence.MappedSuperclass;
@@ -290,7 +290,7 @@ public abstract class AssignedIdEntity<ID> implements Persistable<ID> {
 }
 ```
 
-Một entity cụ thể có thể cung cấp ID:
+A concrete entity can supply the ID:
 
 ```java
 import java.util.Objects;
@@ -325,80 +325,80 @@ public class PurchaseOrder extends AssignedIdEntity<String> {
 }
 ```
 
-Ví dụ sử dụng field access qua vị trí `@Id`, có constructor không tham số cho JPA và dùng annotation thuộc `jakarta.persistence`. Dự án dùng hệ dependency khác phải tuân theo đúng API mà bộ JPA của nó hỗ trợ.
+The example uses field access via `@Id` placement, has a no-arg constructor for JPA, and uses `jakarta.persistence` annotations. Projects on a different dependency ecosystem must follow the exact API supported by their JPA stack.
 
-Vai trò của các callback:
+Role of the callbacks:
 
-- `@PostPersist`: chuyển cờ sau sự kiện persist tương ứng của JPA.
-- `@PostLoad`: bảo đảm entity đọc từ database không giữ cờ true từ quá trình tạo instance.
+- `@PostPersist`: flips the flag after JPA's corresponding persist event.
+- `@PostLoad`: ensures entities read from the database do not retain the `true` flag from instance creation.
 
-Callback của JPA không tự chạy cho một object do ứng dụng tạo bằng `new`, cũng không được Spring Data JDBC hoặc MongoDB tự diễn giải như callback của store đó.
+JPA callbacks do not run automatically for an object created by the application with `new`, nor are they automatically interpreted by Spring Data JDBC or MongoDB as callbacks of those stores.
 
-### 7.1. persist và merge không phải hai từ đồng nghĩa với INSERT và UPDATE
+### 7.1. persist and merge Are Not Synonyms for INSERT and UPDATE
 
-Trong repository JPA tiêu chuẩn:
+In standard JPA repositories:
 
 ```text
-isNew() == true  -> chọn persist
-isNew() == false -> chọn merge
+isNew() == true  -> chooses persist
+isNew() == false -> chooses merge
 ```
 
-Không rút gọn thành “true luôn là một câu INSERT ngay lập tức, false luôn là một câu UPDATE”. Thời điểm SQL phụ thuộc persistence context và flush; merge có ngữ nghĩa riêng của JPA và provider.
+Do not simplify this to "`true` is always an immediate INSERT statement, `false` is always an UPDATE statement." SQL timing depends on the persistence context and flush; `merge` has its own JPA and provider semantics.
 
-Với một object có ID nhưng chưa có dòng tương ứng, merge có thể dẫn đến đọc thêm, ghi mới hoặc lỗi tùy mapping, version và quy tắc của provider. Ngược lại, gọi persist cho một ID đã tồn tại có thể gây lỗi ở lúc ghi hoặc flush.
+For an object with an ID that has no corresponding row yet, `merge` may lead to an extra read, a new write, or an error depending on mapping, version, and provider rules. Conversely, calling `persist` for an already-existing ID can cause an error at write or flush time.
 
-`Persistable` chọn thông tin trạng thái cho đường repository, không viết lại ngữ nghĩa của JPA.
+`Persistable` supplies state information for the repository path; it does not rewrite JPA semantics.
 
-### 7.2. @PostPersist không phải thông báo đã commit
+### 7.2. @PostPersist Is Not a Commit Notification
 
-Một callback có thể đổi cờ thành false trong khi transaction còn chưa commit. Nếu transaction rollback sau đó, trạng thái trong bộ nhớ không nhất thiết tự trở lại true.
+A callback may flip the flag to `false` while the transaction has not yet committed. If the transaction rolls back afterward, the state in memory does not necessarily revert to `true`.
 
-Không dùng lại một object sau transaction thất bại chỉ vì cho rằng mọi field transient đã được hạ tầng phục hồi. Với một lần thử lại, cần có chiến lược rõ ràng: dựng lại object từ lệnh nghiệp vụ, đọc lại trạng thái cần thiết hoặc điều phối trạng thái theo transaction.
+Do not reuse an object after a failed transaction assuming the infrastructure restored all transient fields. For a retry, you need an explicit strategy: reconstruct the object from the business command, reload the necessary state, or coordinate state with the transaction.
 
-Nếu yêu cầu của ứng dụng là chỉ đánh dấu sau khi commit thành công, phải thiết kế tích hợp transaction tương ứng. Không đổi nghĩa của `@PostPersist` thành “đã bền vững trong database”.
+If the application requires marking only after a successful commit, you must design corresponding transaction integration. Do not reinterpret `@PostPersist` as meaning "durably committed in the database."
 
-## 8. Khác biệt giữa các module lưu trữ
+## 8. Differences Across Storage Modules
 
-Commons cung cấp hợp đồng, còn module quyết định kết quả phát hiện trạng thái được sử dụng thế nào.
+Commons supplies the contract, while the module decides how the state detection result is used.
 
-| Module hoặc ngữ cảnh | Vai trò thường gặp của phát hiện trạng thái | Giới hạn cần nhớ |
+| Module or Context | Typical Role of State Detection | Limits to Remember |
 | --- | --- | --- |
-| Spring Data JPA repository tiêu chuẩn | Chọn persist hoặc merge | SQL, flush, managed state và merge theo JPA/provider |
-| Spring Data JDBC | Tham gia lựa chọn đường lưu mới hay cập nhật aggregate | Không có persistence context và dirty checking như JPA |
-| Spring Data R2DBC | Tham gia lựa chọn insert hoặc update trên đường save tương ứng | Thực thi reactive và callback theo module |
-| Spring Data MongoDB repository tiêu chuẩn | Có thể chọn insert cho entity mới và đường save cho entity không mới | Save không version có thể mang ngữ nghĩa upsert; versioning có quy tắc riêng |
-| API insert/update tường minh hoặc custom fragment | Theo implementation cụ thể của API đó | Không mặc định mọi API đều hỏi `isNew()` |
+| Standard Spring Data JPA repository | Chooses `persist` or `merge` | SQL, flush, managed state, and merge depend on JPA/provider |
+| Spring Data JDBC | Participates in choosing new-save vs. aggregate-update path | No persistence context or dirty checking like JPA |
+| Spring Data R2DBC | Participates in choosing insert or update on the corresponding save path | Reactive execution and callbacks per module |
+| Standard Spring Data MongoDB repository | Can choose insert for new entities and save path for not-new entities | Unversioned save can carry upsert semantics; versioning has its own rules |
+| Explicit insert/update API or custom fragment | Follows that API's concrete implementation | Do not assume every API checks `isNew()` |
 
-Một entity trả false không có nghĩa mọi store sẽ yêu cầu bản ghi phải tồn tại theo cùng một cách. Đặc biệt, ngữ nghĩa upsert ở một document store không tương đương với merge của JPA hay update của một relational module.
+An entity returning `false` does not mean every store will require the record to exist in the same way. In particular, upsert semantics in a document store are not equivalent to JPA `merge` or a relational module's update.
 
-`saveAll(...)` cũng có thể dùng đường batch hoặc tối ưu riêng. Không thiết kế cờ dựa trên giả định mỗi phần tử chắc chắn được gọi qua chính phương thức `save(...)` mà ứng dụng đang quan sát.
+`saveAll(...)` may also use a batch path or its own optimization. Do not design flags assuming each element is guaranteed to go through the exact `save(...)` method the application is observing.
 
-Với API reactive, việc tạo một `Mono` hoặc `Flux` chưa đồng nghĩa thao tác ghi đã thực thi thành công. Không đánh dấu entity đã được lưu chỉ vì phương thức vừa trả về publisher. Chuyển trạng thái phải gắn với lifecycle và tín hiệu hoàn thành phù hợp, đồng thời xét transaction reactive nếu có.
+With reactive APIs, creating a `Mono` or `Flux` does not mean the write operation has executed successfully. Do not mark an entity as saved just because the method returned a publisher. State transitions must tie to the appropriate lifecycle and completion signals, while also accounting for reactive transactions if present.
 
-## 9. Auditing, version và việc phát hiện trạng thái
+## 9. Auditing, Version, and State Detection
 
-### 9.1. Auditing có thể cần biết entity mới hay cũ
+### 9.1. Auditing May Need to Know Whether an Entity Is New or Existing
 
-Những đường auditing hỗ trợ phát hiện trạng thái có thể dùng thông tin này để phân biệt ghi mới với cập nhật. Khi đó, một cờ sai có thể ảnh hưởng đến cách thiết lập metadata như thời điểm tạo hoặc sửa.
+Auditing paths that support state detection can use this information to distinguish new writes from updates. In that case, a wrong flag can affect how metadata such as creation or modification timestamps are set.
 
-Nếu đổi cờ thành false trước khi auditing cần kiểm tra entity mới, thông tin tạo mới có thể không được xử lý như dự kiến. Nếu entity đã tồn tại vẫn trả true, đường xử lý có thể áp dụng hành vi dành cho entity mới.
+If you flip the flag to `false` before auditing checks whether the entity is new, creation metadata may not be populated as expected. If an existing entity still returns `true`, the processing path may apply behavior meant for new entities.
 
-Trình tự callback và hành vi auditing phải được kiểm chứng theo module. Không gắn một callback tùy ý rồi giả định nó luôn chạy đúng trước hoặc sau mọi thành phần của store.
+Callback ordering and auditing behavior must be verified per module. Do not attach an arbitrary callback and assume it always runs before or after every store component.
 
-### 9.2. Persistable không thay thế optimistic locking
+### 9.2. Persistable Does Not Replace Optimistic Locking
 
-`@Version` và `isNew()` trả lời những câu hỏi khác nhau:
+`@Version` and `isNew()` answer different questions:
 
-- `isNew()` cung cấp quyết định entity mới tại đường phát hiện trạng thái đang dùng.
-- Version hỗ trợ phát hiện cập nhật cạnh tranh ở những module có tính năng tương ứng, và có thể tham gia chiến lược phát hiện trạng thái mặc định.
+- `isNew()` supplies the new-entity decision on the active state detection path.
+- Version supports detecting concurrent updates in modules with that feature, and can participate in the default state detection strategy.
 
-Khi module đã ủy quyền cho `Persistable`, cần hiểu rằng cờ của ứng dụng phải nhất quán với trạng thái entity; không kỳ vọng version tự sửa một `isNew()` luôn trả sai.
+Once a module has delegated to `Persistable`, understand that the application's flag must stay consistent with entity state; do not expect version to automatically fix a broken `isNew()` that always returns the wrong answer.
 
-Cũng không tự gán version hoặc reset cờ để né lỗi optimistic locking. Lỗi đó cần được xử lý theo hợp đồng cạnh tranh của nghiệp vụ và store.
+Also do not manually assign versions or reset flags to evade optimistic locking errors. Those errors must be handled according to the business and store concurrency contract.
 
-## 10. Những implementation sai thường gặp
+## 10. Common Broken Implementations
 
-### 10.1. Luôn trả true
+### 10.1. Always Returning true
 
 ```java
 @Override
@@ -407,9 +407,9 @@ public boolean isNew() {
 }
 ```
 
-Object đọc lại cũng bị coi là mới. Một lần lưu tiếp theo có thể đi vào insert hoặc persist không phù hợp và gặp xung đột định danh.
+Reloaded objects are also treated as new. A subsequent save may enter an inappropriate insert or persist path and hit an identifier conflict.
 
-### 10.2. Luôn trả false
+### 10.2. Always Returning false
 
 ```java
 @Override
@@ -418,18 +418,18 @@ public boolean isNew() {
 }
 ```
 
-Mọi object tạo mới bị đưa vào đường dành cho entity không mới. Một store có thể cập nhật không có dòng tương ứng; một store khác có thể merge hoặc upsert. Việc một thao tác vẫn có vẻ thành công không chứng minh hợp đồng trạng thái là đúng.
+Every newly created object is sent down the path meant for not-new entities. One store might update zero matching rows; another store might merge or upsert. The fact that an operation still appears to succeed does not prove the state contract is right.
 
-### 10.3. Đánh dấu không mới trước khi save
+### 10.3. Marking Not New Before save
 
 ```java
 item.markPersisted();
 repository.save(item);
 ```
 
-Cờ đã đổi trước khi repository đưa ra quyết định. Với entity cần ghi mới, thao tác này có thể trực tiếp đưa save vào sai nhánh.
+The flag already changed before the repository made its decision. For an entity needing a new write, this can send `save` directly down the wrong branch.
 
-### 10.4. Gọi repository trong isNew
+### 10.4. Calling a Repository Inside isNew
 
 ```java
 @Override
@@ -438,56 +438,56 @@ public boolean isNew() {
 }
 ```
 
-Thiết kế này làm một phép kiểm tra trạng thái trở thành I/O, có thể tạo thêm nhiều truy vấn và vòng phụ thuộc. Nó cũng không bảo đảm tính nguyên tử:
+This design turns a state check into I/O, potentially generating extra queries and circular dependencies. It also does not guarantee atomicity:
 
 ```text
-Luồng A: kiểm tra chưa có ID
-Luồng B: kiểm tra chưa có ID
-Luồng A: insert
-Luồng B: insert với cùng ID
+Thread A: checks that ID does not exist
+Thread B: checks that ID does not exist
+Thread A: inserts
+Thread B: inserts with the same ID
 ```
 
-Ràng buộc duy nhất, transaction và cơ chế xử lý xung đột của store vẫn cần thiết. Một lần `existsById` trước save không tạo ra một khóa bảo đảm entity sẽ được ghi theo ý muốn.
+Unique constraints, transactions, and store conflict-handling mechanisms are still required. An `existsById` call before save does not create a lock guaranteeing the entity will be written as intended.
 
-Nếu use case cần một thao tác upsert hoặc cập nhật có điều kiện, hãy dùng API và hợp đồng cạnh tranh phù hợp thay vì giấu chúng trong `isNew()`.
+If the use case needs an upsert or conditional update, use the appropriate API and concurrency contract instead of hiding them inside `isNew()`.
 
-### 10.5. Copy hoặc deserialize mà quên hợp đồng trạng thái
+### 10.5. Copying or Deserializing While Forgetting the State Contract
 
-Một constructor phục hồi, công cụ copy hoặc serializer có thể tạo object với cờ mặc định khác object ban đầu. Hãy quyết định rõ đó là:
+A reconstruction constructor, copy utility, or serializer may create an object with a different default flag than the original object. Decide clearly whether it is:
 
-- Bản sao của entity đã tồn tại.
-- Một entity mới với ID mới.
-- Một command hoặc DTO chưa phải entity.
+- A copy of an existing entity.
+- A new entity with a new ID.
+- A command or DTO that is not yet an entity.
 
-Không dùng cùng một đường copy cho cả ba ý nghĩa rồi trông chờ hạ tầng tự đoán.
+Do not reuse the same copy path for all three meanings and expect the infrastructure to guess.
 
-## 11. Ma trận ID và isNew
+## 11. Matrix of ID and isNew
 
-Ma trận này giúp xem trạng thái mà object công bố, không phải một bảng bảo đảm kết quả SQL:
+This matrix helps examine the state an object declares, not a table guaranteeing SQL results:
 
-| ID | `isNew()` | Cách diễn giải và điều cần kiểm tra |
+| ID | `isNew()` | Interpretation and What to Check |
 | --- | --- | --- |
-| Null | true | Có thể là entity mới chờ store cấp ID, nếu chiến lược đó được hỗ trợ |
-| Khác null | true | Trường hợp điển hình của entity mới có ID do ứng dụng cấp |
-| Khác null | false | Có thể là entity đã tồn tại; cờ không tự chứng minh bản ghi đang có trong store |
-| Null | false | Thường đáng kiểm tra vì đường entity không mới thiếu định danh; xử lý cụ thể phụ thuộc store |
+| Null | `true` | May be a new entity awaiting a store-assigned ID, if that strategy is supported |
+| Non-null | `true` | Typical case of a new entity with an application-assigned ID |
+| Non-null | `false` | May be an existing entity; the flag does not by itself prove the record is in the store |
+| Null | `false` | Usually worth checking because the not-new entity path lacks an identifier; specific handling depends on the store |
 
-Trong ví dụ `AssignedItem`, ID bắt buộc khác null vì ứng dụng chọn chiến lược tự cấp ID. Đó là hợp đồng của ví dụ, không phải yêu cầu chung rằng mọi `Persistable` đều phải có ID ngay khi được tạo.
+In the `AssignedItem` example, the ID is required to be non-null because the application chose a self-assigned ID strategy. That is the example's contract, not a general requirement that every `Persistable` must have an ID as soon as it is created.
 
-Nếu metadata version, ID và cờ đang biểu diễn các trạng thái mâu thuẫn, cần quay lại đường tạo hoặc khôi phục object, thay vì sửa từng điều kiện riêng lẻ để ép save chạy.
+If version metadata, ID, and flag represent contradictory states, revisit the object creation or reconstruction path instead of patching individual conditions to force `save` to run.
 
-## 12. Kiểm chứng ở hai tầng
+## 12. Two-Layer Verification
 
-### 12.1. Kiểm thử hợp đồng trong bộ nhớ
+### 12.1. Testing the In-Memory Contract
 
-Với mô hình factory của bài, các hành vi có ý nghĩa gồm:
+With the article's factory model, meaningful behaviors include:
 
 ```java
-AssignedItem item = AssignedItem.create("ITEM-42", "Bàn phím");
+AssignedItem item = AssignedItem.create("ITEM-42", "Keyboard");
 
 assertEquals("ITEM-42", item.getId());
 assertTrue(item.isNew());
-assertTrue(item.isNew()); // Đọc lại không làm thay đổi trạng thái.
+assertTrue(item.isNew()); // Reading again does not alter state.
 
 item.markPersisted();
 
@@ -495,39 +495,39 @@ assertFalse(item.isNew());
 assertFalse(item.isNew());
 ```
 
-Các assertion là ví dụ dùng với framework kiểm thử như JUnit. Chúng xác nhận hợp đồng của object, chưa xác nhận repository sử dụng cờ hoặc callback đã được đăng ký đúng.
+The assertions are examples for a testing framework such as JUnit. They verify the object's contract, not yet whether the repository uses the flag or whether callbacks are properly registered.
 
-### 12.2. Kiểm thử tích hợp qua repository và store thật của dự án
+### 12.2. Integration Testing Through the Project's Real Repository and Store
 
-Những kịch bản quan trọng:
+Important scenarios:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Tạo mới với ID khác null | Đường lưu phù hợp entity mới được sử dụng |
-| Đọc entity đã lưu | Object trả `isNew() == false` |
-| Lưu lại entity đã tồn tại | Không vô tình chọn đường ghi mới |
-| Save trả về instance khác | Ứng dụng dùng đúng kết quả và trạng thái của nó |
-| Ghi bị lỗi hoặc transaction rollback | Không dùng lại trạng thái trong bộ nhớ một cách thiếu kiểm soát |
-| Có auditing hoặc version | Metadata được xử lý nhất quán với vòng đời thực tế |
-| Hai lần tạo dùng cùng ID | Xung đột được xử lý bởi hợp đồng dữ liệu và store |
+| Create new with non-null ID | Save path suited for new entities is used |
+| Read persisted entity | Object returns `isNew() == false` |
+| Re-save existing entity | Does not accidentally choose the new-write path |
+| Save returns a different instance | Application uses the exact result and its state |
+| Write fails or transaction rolls back | In-memory state is not reused without control |
+| Auditing or version present | Metadata is handled consistently with actual lifecycle |
+| Two creations using the same ID | Conflict is handled by data and store contracts |
 
-Với JPA, nên xác nhận đường đọc thật sự xảy ra. Gọi `findById` trong cùng persistence context có thể trả lại instance đang managed thay vì materialize một instance mới. Muốn kiểm tra `@PostLoad`, cần bố trí kiểm thử để entity được load theo lifecycle dự kiến, chẳng hạn qua một context mới phù hợp.
+With JPA, verify that the read path actually happens. Calling `findById` within the same persistence context may return the currently managed instance instead of materializing a new instance. To test `@PostLoad`, structure the test so the entity is loaded along the expected lifecycle, such as through a suitable fresh context.
 
-Với mapping constructor, phải xác nhận hạ tầng thực sự chọn creator dành cho khôi phục. Với reactive API, phải kiểm tra sau khi publisher được thực thi và ở đúng ranh giới transaction.
+With constructor mapping, verify that infrastructure actually chooses the creator intended for reconstruction. With reactive APIs, test after the publisher executes and at the proper transaction boundary.
 
-Không chỉ kiểm tra “save không ném lỗi”. Merge hoặc upsert có thể che một quyết định trạng thái khác với ý định ban đầu; cần xác nhận dữ liệu, trạng thái và đường thực thi có ý nghĩa với module đang dùng.
+Do not check only that "save does not throw." Merge or upsert can mask a state decision different from your original intent; confirm that the data, state, and execution path make sense for the module in use.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Trong một dự án đã chọn module lưu trữ:
+In a project with a chosen storage module:
 
-1. Tạo entity có ID do ứng dụng cấp trước khi save.
-2. Xác định chiến lược newness mặc định của module và xem nó có phù hợp không.
-3. Triển khai `Persistable` với tham số kiểu là kiểu ID.
-4. Thiết kế đường tạo mới, đường đọc và điểm chuyển cờ sau ghi; loại cờ khỏi persistence mapping.
-5. Kiểm tra entity mới có ID nhưng vẫn trả true, còn entity được đọc lại trả false.
-6. Lưu lại entity đã tồn tại và xác nhận không chọn nhầm đường ghi mới.
-7. Thử một lỗi ghi hoặc rollback, sau đó giải thích vì sao không được mặc định object trong bộ nhớ đã trở về trạng thái ban đầu.
-8. Nếu dùng JPA, kiểm tra cả `@PostPersist` và `@PostLoad`; nếu dùng store khác, chọn lifecycle mechanism của chính module đó.
+1. Create an entity whose ID is assigned by the application before save.
+2. Identify the module's default newness strategy and see whether it fits.
+3. Implement `Persistable` with the ID type as the type parameter.
+4. Design the creation path, read path, and post-write flag transition point; exclude the flag from persistence mapping.
+5. Verify that a new entity has an ID yet still returns `true`, while a reloaded entity returns `false`.
+6. Re-save the existing entity and confirm it does not accidentally pick the new-write path.
+7. Trigger a write error or rollback, then explain why you must not assume the in-memory object reverted to its initial state.
+8. If using JPA, test both `@PostPersist` and `@PostLoad`; if using another store, choose that module's own lifecycle mechanism.
 
-`Persistable` hữu ích khi ứng dụng biết trạng thái mới theo một hợp đồng rõ ràng hơn phép kiểm tra metadata mặc định. Để dùng đúng, `isNew()` phải phản ánh vòng đời object, được đọc không có tác dụng phụ và luôn được hiểu cùng ngữ nghĩa lưu dữ liệu của store.
+`Persistable` is useful when the application knows new state under a clearer contract than default metadata checking. To use it properly, `isNew()` must reflect object lifecycle, remain side-effect-free on reads, and always be understood alongside the store's persistence semantics.

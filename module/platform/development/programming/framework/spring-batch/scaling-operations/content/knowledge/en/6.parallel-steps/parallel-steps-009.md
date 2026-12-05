@@ -1,28 +1,28 @@
-# Xử lý lỗi của một nhánh song song
+# Handling Failure in One Parallel Branch
 
-## 1. Bài toán: một flow lỗi thì toàn bộ job ra sao?
+## 1. Problem: What Happens to the Whole Job When One Flow Fails?
 
-Trong Spring Batch, **parallel steps** cho phép tổ chức một job thành nhiều **flow độc lập** và chạy các flow đồng thời qua `TaskExecutor`. Chẳng hạn một job dữ liệu cuối ngày vừa nhập hóa đơn vừa nhập thông tin khách hàng, sau đó chỉ công bố báo cáo khi **cả hai nhánh** đã đạt yêu cầu.
+In Spring Batch, **parallel steps** let you organize a job into multiple **independent flows** and run them concurrently via a `TaskExecutor`. For example, an end-of-day data job imports both invoices and customer records, then publishes a report only when **both branches** meet requirements.
 
-Điều gì xảy ra nếu nhánh hóa đơn thành công nhưng nhánh khách hàng gặp lỗi database? Người vận hành cần biết:
+What happens if the invoice branch succeeds while the customer branch encounters a database error? Operators need to know:
 
-- Nhánh hóa đơn có bị dừng hay rollback theo nhánh khách hàng không?
-- Bước tổng hợp/phát hành sau `split` có được chạy không?
-- Job sẽ có `BatchStatus` và `ExitStatus` nào?
-- Khi restart cùng `JobInstance`, bước đã hoàn thành có phải chạy lại không?
-- Nếu một nhánh đã gọi API ngoài transaction, có thể rollback toàn bộ job không?
+- Is the invoice branch stopped or rolled back along with the customer branch?
+- Does the post-`split` consolidation/publish step run?
+- What `BatchStatus` and `ExitStatus` will the job get?
+- When restarting the same `JobInstance`, do already completed steps have to re-run?
+- If one branch already called an external API outside a transaction, can the entire job be rolled back?
 
-**Câu trả lời ngắn:** parallel flows là các đơn vị thực thi độc lập. Spring Batch **chờ các flow trong split kết thúc rồi tổng hợp exit status trước khi chuyển tiếp**; thất bại ở một nhánh **không mặc nhiên hủy ngay** những nhánh đang chạy. Các transaction đã commit ở nhánh khác **không bị rollback chung**. Một cấu hình flow/restart đúng phải chịu được kết quả hoàn thành một phần.
+**Short answer:** parallel flows are independent execution units. Spring Batch **waits for all flows in the split to finish and aggregates exit statuses before transitioning**; a failure in one branch **does not automatically cancel** running branches immediately. Transactions already committed in other branches **are not rolled back together**. A sound flow/restart configuration must tolerate partial completion.
 
-Bài này thuộc chương **Parallel Steps** của module `SPRING_BATCH_SCALING_OPERATIONS`, tập trung vận hành workload lớn với thread safety, retry/restart, đo bottleneck và lựa chọn kiến trúc theo nguồn lực thực tế.
+This lesson belongs to the **Parallel Steps** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module, focusing on operating large workloads with thread safety, retry/restart, bottleneck measurement, and architecture selection within real resource constraints.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể diễn giải trạng thái của split khi một flow lỗi; cấu hình job để không chạy bước publish sai; phân biệt `BatchStatus` và `ExitStatus`; thiết kế nhánh an toàn để restart; và xây dựng runbook đo lường, cảnh báo, đối soát dữ liệu.
+After this lesson, you will be able to interpret the split's status when one flow fails; configure the job so the publish step does not run erroneously; distinguish `BatchStatus` from `ExitStatus`; design branches to be restart-safe; and build a runbook for measurement, alerting, and data reconciliation.
 
-## 2. Nhắc lại semantics của split flows
+## 2. Recap of Split Flow Semantics
 
-Một `Flow` có thể chứa nhiều `Step` nối tiếp. `split` dùng executor để chạy **các flow** đồng thời, không tự làm những step nối bằng `next(...)` trong cùng flow chạy song song.
+A `Flow` can contain multiple sequential `Step`s. `split` uses an executor to run **flows** concurrently; it does not make steps chained with `next(...)` inside the same flow run in parallel.
 
 ```mermaid
 flowchart TB
@@ -33,90 +33,90 @@ flowchart TB
     A1 --> A2["Step: orders.validate"]
     B --> B1["Step: customers.load"]
     B1 --> B2["Step: customers.normalize"]
-    A2 --> G{"Chờ tất cả flow kết thúc và tổng hợp status"}
+    A2 --> G{"Wait for all flows to finish and aggregate status"}
     B2 --> G
     G -->|COMPLETED| P["Step: warehouse.publish"]
-    G -->|FAILED / trạng thái không phù hợp| F["Job dừng hoặc chuyển nhánh xử lý lỗi theo cấu hình"]
+    G -->|FAILED / invalid status| F["Job stops or transitions to error-handling branch per configuration"]
 ```
 
-Ba nguyên tắc:
+Three principles:
 
-1. **Bên trong một flow:** các step chỉ chạy theo transition được khai báo, như `start(stepA).next(stepB)`; nếu `stepA` lỗi và không có đường xử lý đặc biệt, `stepB` thường không chạy.
-2. **Giữa các flow:** các nhánh chạy đồng thời nếu executor thực sự bất đồng bộ và có đủ capacity. Nếu nhánh A lỗi, nhánh B không tự động dừng ngay.
-3. **Sau split:** Spring Batch đợi các nhánh kết thúc và dùng kết quả tổng hợp để chọn bước tiếp theo. Không xem một flow hoàn thành sớm là tín hiệu cho phép publish dữ liệu.
+1. **Within a flow:** steps run only along declared transitions, such as `start(stepA).next(stepB)`; if `stepA` fails and there is no special error path, `stepB` normally does not run.
+2. **Between flows:** branches run concurrently if the executor is genuinely asynchronous and has sufficient capacity. If branch A fails, branch B does not automatically stop immediately.
+3. **After split:** Spring Batch waits for all branches to finish and uses the aggregated result to pick the next step. Do not treat one flow finishing early as a signal to publish data.
 
-Tài liệu Spring Batch mô tả `split` phải chờ mọi flow hoàn thành rồi **aggregate exit statuses**. Chính sách tổng hợp mặc định ưu tiên trạng thái có mức ưu tiên cao hơn (ví dụ một nhánh `FAILED` thường khiến kết quả split là `FAILED`), nhưng **exit code tùy biến** và transition riêng có thể thay đổi cách job kết thúc. Không giả định mọi chương trình đều luôn phản ứng giống nhau khi đã có cấu hình tùy biến.
+Spring Batch documentation states that `split` must wait for all flows to complete and then **aggregate exit statuses**. The default aggregation policy prioritizes higher-precedence statuses (e.g., one `FAILED` branch usually makes the split result `FAILED`), yet **custom exit codes** and custom transitions can change how the job finishes. Never assume every application behaves identically once custom configuration is introduced.
 
-## 3. Dòng thời gian: một nhánh thất bại, nhánh khác vẫn chạy
+## 3. Timeline: One Branch Fails, the Other Keeps Running
 
-Giả sử `flow.orders` và `flow.customers` bắt đầu gần cùng lúc:
+Suppose `flow.orders` and `flow.customers` start around the same time:
 
 ```text
-Thời gian →
+Time →
 flow.orders:
     orders.load -------- COMMIT / COMPLETED
     orders.validate ---- COMMIT / COMPLETED
-                                      [nhánh orders thành công]
+                                      [orders branch succeeds]
 
 flow.customers:
     customers.load ------- COMMIT / COMPLETED
     customers.normalize ------- ERROR / FAILED
-                                  [nhánh customers lỗi]
+                                  [customers branch fails]
 
 Split:
-    [chờ các flow kết thúc] --------> tổng hợp FAILED
+    [wait for flows to finish] -----> aggregates FAILED
 
 warehouse.publish:
-    [KHÔNG CHẠY theo luồng chuyển tiếp thành công thông thường]
+    [DOES NOT RUN on normal success transition path]
 ```
 
-Nếu flow customers lỗi **sớm hơn** lúc orders hoàn tất, orders vẫn có thể tiếp tục chạy và commit dữ liệu. Không dựa vào lỗi một nhánh để tự động dừng các API call hoặc transaction đang hoạt động ở nhánh kia.
+If the customers flow fails **before** orders finishes, orders can still keep running and committing data. Never rely on one branch failing to automatically halt active API calls or transactions in another branch.
 
-| Thành phần | Trạng thái ví dụ | Ghi chú |
+| Component | Example Status | Notes |
 | --- | --- | --- |
-| `orders.load` | COMPLETED | Dữ liệu đã commit không bị nhánh customers tự rollback |
-| `orders.validate` | COMPLETED | Có thể được bỏ qua ở lần restart cùng JobInstance |
-| `customers.load` | COMPLETED | Không bắt buộc chạy lại theo restart mặc định |
-| `customers.normalize` | FAILED | Cần sửa nguyên nhân và chạy lại an toàn |
-| Split | FAILED (ví dụ mặc định) | Kết quả được tổng hợp từ các flow |
-| `warehouse.publish` | Chưa bắt đầu | Không có `StepExecution` cho bước chưa chạy |
-| Job | FAILED (theo luồng mặc định) | Có thể restart nếu job được cấu hình cho phép và metadata hợp lệ |
+| `orders.load` | COMPLETED | Committed data is not automatically rolled back by customers failing |
+| `orders.validate` | COMPLETED | Can be skipped on restart of the same `JobInstance` |
+| `customers.load` | COMPLETED | Not forced to re-run under default restart behavior |
+| `customers.normalize` | FAILED | Must fix root cause and re-run safely |
+| Split | FAILED (default example) | Result aggregated from member flows |
+| `warehouse.publish` | Not started | No `StepExecution` for an unexecuted step |
+| Job | FAILED (default path) | Restartable if job configuration permits and metadata is valid |
 
-Các trạng thái trên là **kịch bản minh họa**, không phải dấu hiệu chắc chắn nếu job có custom transitions, `allowStartIfComplete`, custom aggregator hoặc listener đổi `ExitStatus`.
+The statuses above represent an **illustrative scenario**, not a fixed guarantee if the job uses custom transitions, `allowStartIfComplete`, a custom aggregator, or listeners altering `ExitStatus`.
 
-### Một điểm khó: “fail fast” không phải mặc định
+### One Tricky Point: "Fail Fast" Is Not the Default
 
-Fail fast có nghĩa phát hiện lỗi rồi lập tức hủy mọi nhánh khác. `split` thông thường **không bảo đảm** kiểu hủy tức thời đó. Nếu nghiệp vụ cần ngăn phát sinh side effect ngay khi có lỗi ở bất kỳ nhánh nào, phải thiết kế cơ chế phối hợp dừng và **cooperative cancellation**, hoặc thay đổi cấu trúc job để kiểm tra điều kiện trước khi tạo tác động phụ. Việc chủ động gọi dừng job cũng không bảo đảm task đang chờ I/O lập tức ngừng hay transaction đã commit được hoàn tác.
+Fail fast means detecting an error and immediately canceling all other branches. Standard `split` **does not guarantee** that kind of instant cancellation. If business requirements demand halting side effects immediately upon any branch failure, you must design coordinated stop signals and **cooperative cancellation**, or restructure the job to check preconditions before producing side effects. Even proactively issuing a job stop does not guarantee an I/O-blocked task stops instantly or committed transactions revert.
 
-## 4. Hai loại trạng thái: BatchStatus và ExitStatus
+## 4. Two Status Types: BatchStatus and ExitStatus
 
-Một trong những nguyên nhân dẫn tới xử lý lỗi sai là đánh đồng trạng thái quản lý với mã điều kiện luồng.
+One common cause of broken error handling is conflating management status with flow-routing codes.
 
-| Loại | Ví dụ | Dùng để làm gì? |
+| Type | Examples | Purpose |
 | --- | --- | --- |
-| `BatchStatus` | `STARTED`, `COMPLETED`, `FAILED`, `STOPPED` | Trạng thái vòng đời của `JobExecution` hoặc `StepExecution` |
-| `ExitStatus` / exit code | `COMPLETED`, `FAILED`, `COMPLETED WITH SKIPS`, mã tùy biến | Chỉ dẫn điều hướng qua `.on("...")`, `.next(...)` và các transition |
-| `FlowExecutionStatus` | Status do một flow/split trả về | Được tổng hợp để xác định đường đi tiếp theo trong đồ thị job |
+| `BatchStatus` | `STARTED`, `COMPLETED`, `FAILED`, `STOPPED` | Lifecycle status of `JobExecution` or `StepExecution` |
+| `ExitStatus` / exit code | `COMPLETED`, `FAILED`, `COMPLETED WITH SKIPS`, custom code | Drives routing via `.on("...")`, `.next(...)`, and transitions |
+| `FlowExecutionStatus` | Status returned by a flow/split | Aggregated to determine the next path in the job graph |
 
-Trong Spring Batch, `on("FAILED")` match **exit code**, không trực tiếp so sánh `BatchStatus`. Một listener có thể trả exit code tùy biến; ví dụ step chạy thành công với 5 skip nhưng exit code `COMPLETED WITH SKIPS`. Do đó điều kiện `on("COMPLETED")` có thể không match nếu mã trả về khác.
+In Spring Batch, `on("FAILED")` matches the **exit code**, not `BatchStatus` directly. A listener can return a custom exit code; for example, a step finishes with 5 skips and exit code `COMPLETED WITH SKIPS`. Thus an `on("COMPLETED")` condition may fail to match when a different code is returned.
 
-**Cẩn trọng với `end()` trên nhánh lỗi.** Transition `.on("FAILED").end()` có thể kết thúc **Job** với `BatchStatus.COMPLETED` ngay cả khi step đã thất bại. Một `JobInstance` có trạng thái `COMPLETED` thông thường **không thể restart lại cùng định danh**. Nếu muốn thất bại có thể restart, ưu tiên `fail()` hoặc luồng mặc định để Job giữ trạng thái `FAILED`. Sử dụng `stopAndRestart(...)` khi thật sự muốn Job dừng có chủ đích ở `STOPPED` và có điểm bắt đầu tiếp theo rõ ràng.
+**Be careful with `end()` on a failure branch.** A transition `.on("FAILED").end()` can finish the **Job** with `BatchStatus.COMPLETED` even though a step failed. A `JobInstance` in `COMPLETED` status normally **cannot be restarted with the same identity**. If failures should remain restartable, prefer `fail()` or the default flow so the Job keeps `FAILED` status. Use `stopAndRestart(...)` when you genuinely want the Job to pause intentionally in `STOPPED` with an explicit resumption point.
 
-| Transition được lựa chọn | Trạng thái Job mong muốn | Đặc điểm restart |
+| Chosen Transition | Expected Job Status | Restart Characteristics |
 | --- | --- | --- |
-| Không xử lý đặc biệt, lỗi không được khôi phục | `FAILED` | Có thể restart cùng JobInstance khi đáp ứng điều kiện |
-| `.on("FAILED").fail()` | `FAILED` | Không biến lỗi thành thành công giả |
-| `.on("FAILED").end()` | `COMPLETED` | **Không phù hợp** nếu muốn restart như một lỗi còn dang dở |
-| `stopAndRestart(step)` | `STOPPED` | Dùng để tạm dừng có chủ đích và chuyển tới bước chỉ định khi restart |
-| `.on("FAILED").to(alertStep)` | Phụ thuộc bước tiếp theo và kết thúc flow | Chạy alert không có nghĩa đã giữ trạng thái lỗi; cần thiết kế trạng thái cuối rõ ràng |
+| No special handling, unrecovered error | `FAILED` | Restartable on the same `JobInstance` when conditions hold |
+| `.on("FAILED").fail()` | `FAILED` | Does not turn a failure into a false success |
+| `.on("FAILED").end()` | `COMPLETED` | **Unsuitable** if you want to restart as an unfinished failure |
+| `stopAndRestart(step)` | `STOPPED` | Used for intentional pause and resuming at the designated step |
+| `.on("FAILED").to(alertStep)` | Depends on next step and flow termination | Running an alert does not mean error status is preserved; design final status explicitly |
 
-**Không nhầm** `end()` kết thúc *định nghĩa builder* (`.end().build()`) với transition `.on("FAILED").end()`. Chúng xuất hiện trong những ngữ cảnh khác nhau. Khi review code, đọc đầy đủ chuỗi fluent API và các nhánh kết thúc.
+**Do not confuse** `.end()` closing a *builder definition* (`.end().build()`) with the `.on("FAILED").end()` transition. They appear in different contexts. During code review, read the full fluent API chain and all terminal branches.
 
-## 5. Mẫu cấu hình Java: hai flow và bước publish
+## 5. Java Configuration Pattern: Two Flows and a Publish Step
 
-Ví dụ sau minh họa cách **không chạy publish khi split thất bại**. Các step nhập/kiểm tra là đơn vị nghiệp vụ thật, được tạo và inject vào flow. Đoạn mã lược bỏ import, chi tiết ItemReader/Writer hoặc Tasklet và hạ tầng `JobRepository`/`TransactionManager`.
+The example below shows how **not to run publish when the split fails**. The import/validation steps are real business units created and injected into flows. Imports, `ItemReader`/`Writer` or `Tasklet` internals, and `JobRepository`/`TransactionManager` infrastructure are omitted.
 
-### 5.1. Mỗi flow có trách nhiệm rõ ràng
+### 5.1. Each Flow Has a Clear Responsibility
 
 ```java
 @Bean
@@ -142,9 +142,9 @@ Flow customersFlow(
 }
 ```
 
-Các Step thực tế nên có tên ổn định, chẳng hạn `orders.load`, `orders.validate`, `customers.load`, `customers.normalize`. Tên bean có thể khác tên Step; chuỗi `StepBuilder("...")` mới quyết định `StepExecution.stepName`.
+Real Steps should have stable names such as `orders.load`, `orders.validate`, `customers.load`, and `customers.normalize`. Bean names can differ from Step names; the string in `StepBuilder("...")` determines `StepExecution.stepName`.
 
-### 5.2. Cấp executor có giới hạn
+### 5.2. Provide a Bounded Executor
 
 ```java
 @Bean("importSplitExecutor")
@@ -158,9 +158,9 @@ ThreadPoolTaskExecutor importSplitExecutor() {
 }
 ```
 
-Pool 2 worker đủ để **hai flow** có cơ hội chạy đồng thời nếu không có job khác chiếm pool và không bị hệ thống phụ thuộc chặn. Chọn pool size theo số flow cần chạy cùng lúc cùng năng lực database/network. `queueCapacity` chứa task đang chờ, không nhân đôi số flow chạy thực tế.
+A 2-worker pool gives **two flows** the chance to run concurrently if no other job occupies the pool and downstream systems do not block them. Size the pool based on concurrently running flows alongside database/network capacity. `queueCapacity` holds waiting tasks; it does not double the number of concurrently running flows.
 
-### 5.3. Cấu hình split trước bước publish
+### 5.3. Configure Split Before the Publish Step
 
 ```java
 @Bean
@@ -181,18 +181,18 @@ Job nightlyDataImportJob(
 }
 ```
 
-Đây là kiểu builder được minh họa trong tài liệu Spring Batch về **Split Flows**; `next(publish)` đặt publish **sau khi** split được đánh giá thành công theo transition thông thường.
+This is the builder pattern shown in Spring Batch's **Split Flows** documentation; `next(publish)` places publish **after** the split is evaluated as successful under normal transitions.
 
-- Nếu hai nhánh đều hoàn thành với exit status thành công phù hợp, job có thể chuyển đến publish.
-- Nếu một nhánh bị `FAILED` và không có transition khôi phục/nuốt lỗi, split kết thúc thất bại, publish không được phép chạy.
-- `.next(publish)` **không** có nghĩa publish chạy khi nhánh đầu tiên xong.
-- Các tasklet hoặc chunk-based steps có transaction độc lập; fail một step không tạo transaction rollback toàn job.
+- If both branches complete with appropriate success exit statuses, the job can proceed to publish.
+- If one branch is `FAILED` with no recovery/error-swallowing transition, the split ends in failure and publish is not allowed to run.
+- `.next(publish)` does **not** mean publish runs as soon as the first branch finishes.
+- Tasklets or chunk-based steps have independent transactions; one step failing does not create a job-wide transaction rollback.
 
-**Không cần thêm `.on("FAILED").end()` để “xử lý lỗi”**. Làm vậy có nguy cơ đưa Job sang `COMPLETED` khi dữ liệu vẫn thiếu, khiến vận hành và restart hiểu sai.
+**Do not add `.on("FAILED").end()` to "handle errors"**. Doing so risks marking the Job `COMPLETED` while data is still incomplete, misleading operations and restarts.
 
-### 5.4. Có thể tách split thành một Flow riêng
+### 5.4. Optionally Extract the Split into a Separate Flow
 
-Với sơ đồ phức tạp cần nhiều transition, tạo `Flow` có tên cho split rồi chuyển nó qua builder của Job:
+For complex graphs needing multiple transitions, create a named `Flow` for the split and pass it into the Job builder:
 
 ```java
 @Bean("parallelImportFlow")
@@ -208,66 +208,66 @@ Flow parallelImportFlow(
 }
 ```
 
-Cách này thuận tiện khi muốn đặt tên và tập trung quản lý điều kiện **sau split**. Nếu thêm `on("FAILED")`, `on("COMPLETED")` hoặc `on("*")`, phải thiết kế toàn bộ các exit codes có thể phát sinh; `on` match `ExitStatus` và precedence của pattern. Không nên mặc định một mã tùy biến sẽ đi đúng đường `COMPLETED`.
+This is convenient for naming and centralizing **post-split** conditions. If you add `on("FAILED")`, `on("COMPLETED")`, or `on("*")`, account for all exit codes that may occur; `on` matches `ExitStatus` and pattern precedence. Never assume a custom code automatically takes the `COMPLETED` route.
 
-## 6. Không rollback toàn bộ các nhánh như một transaction
+## 6. No Cross-Branch Rollback as a Single Transaction
 
-Hai flow chạy trong một Job vẫn có các transaction/`StepExecution` riêng. Khi orders đã commit 100.000 bản ghi nhưng customers thất bại giữa chừng, **không có transaction bao trùm tự động** để đảo ngược 100.000 bản ghi orders.
+Two flows running in one Job still have separate transactions/`StepExecution`s. When orders commits 100,000 rows while customers fails partway through, **there is no automatic overarching transaction** to revert those 100,000 order rows.
 
 ```text
 flow.orders:
-    [đọc/chuyển đổi/ghi] -- COMMIT ✓
-    [đọc/chuyển đổi/ghi] -- COMMIT ✓
+    [read/transform/write] -- COMMIT ✓
+    [read/transform/write] -- COMMIT ✓
     DONE
 
 flow.customers:
-    [đọc/chuyển đổi/ghi] -- COMMIT ✓
-    [đọc/chuyển đổi/ghi] -- ROLLBACK ✗
+    [read/transform/write] -- COMMIT ✓
+    [read/transform/write] -- ROLLBACK ✗
     FAILED
 
 Job:
-    FAILED; dữ liệu orders và chunk customers đã commit vẫn tồn tại
+    FAILED; committed orders data and customer chunks remain
 ```
 
-Các hậu quả:
+Consequences:
 
-1. **Đọc dữ liệu trung gian:** một consumer khác có thể nhìn thấy bảng orders đã cập nhật trong khi customers mới được xử lý một phần.
-2. **Ghi trùng khi restart:** nếu writer gọi API hoặc ghi file ngoài transaction, side effect có thể thành công trước khi step fail.
-3. **Lệch mốc nghiệp vụ:** nếu publish dùng dữ liệu mới nhất trước khi split hoàn thành, nó có thể lấy snapshot nửa chừng.
-4. **Lock contention:** hai flow khác trách nhiệm nhưng cùng chạm một bảng có thể gây deadlock hoặc tăng thời gian chờ.
+1. **Reading intermediate data:** another consumer may see the orders table updated while customers is only partially processed.
+2. **Duplicate writes on restart:** if a writer calls an API or writes a file outside a transaction, side effects may succeed before the step fails.
+3. **Skewed business cutoffs:** if publish reads the latest data before the split finishes, it can pick up a half-written snapshot.
+4. **Lock contention:** two flows with different responsibilities touching the same table can cause deadlocks or high wait times.
 
-### 6.1. Dùng vùng staging và bước publish làm “cổng”
+### 6.1. Use Staging Areas and a Publish Step as a "Gate"
 
-Một kiến trúc thường an toàn hơn:
+A typically safer architecture:
 
 ```mermaid
 flowchart LR
     O[ordersFlow] --> SO[(staging_orders / run_id)]
     C[customersFlow] --> SC[(staging_customers / run_id)]
-    SO --> G{Hai nhánh hoàn tất và đối soát?}
+    SO --> G{Both branches finished & reconciled?}
     SC --> G
-    G -->|Có| P[Publish phiên bản snapshot mới]
-    G -->|Không| E[Giữ snapshot cũ + báo lỗi]
+    G -->|Yes| P[Publish new snapshot version]
+    G -->|No| E[Keep old snapshot + report failure]
 ```
 
-Mỗi nhánh ghi vào vùng staging tách theo **run ID hoặc business batch ID**; bước publish chỉ chạy sau khi đủ điều kiện và đối soát số lượng/khóa. Với nguồn nhạy cảm, có thể cần lưu một **version marker** hoặc chuyển con trỏ tới snapshot mới trong transaction ngắn. Không có nghĩa mọi thao tác publish là atomic tự nhiên; phải thiết kế theo database/file/broker cụ thể.
+Each branch writes to staging isolated by **run ID or business batch ID**; the publish step runs only after criteria pass and counts/keys reconcile. For sensitive sources, you may need a **version marker** or a pointer flip to the new snapshot inside a short transaction. Not all publishing actions are naturally atomic; design according to your database/file/broker.
 
-**Nên phân biệt** `JobExecutionId` (lần chạy kỹ thuật, thay đổi khi restart) và **business batch ID** (định danh tập dữ liệu của một đợt xử lý). Nếu muốn restart dùng lại cùng staging set, chọn khóa nghiệp vụ bền vững, không vô tình tạo vùng dữ liệu hoàn toàn mới chỉ vì `JobExecutionId` thay đổi.
+**Distinguish** `JobExecutionId` (a technical run ID that changes on restart) from **business batch ID** (identifying a dataset for a processing cycle). If restarts should reuse the same staging set, pick a durable business key instead of accidentally creating a brand-new staging area just because `JobExecutionId` changed.
 
-## 7. Retry, skip và khi nào lỗi phải làm nhánh FAILED
+## 7. Retry, Skip, and When Errors Must Fail the Branch
 
-Không phải mọi exception đều cần làm cả job thất bại. Với chunk step, Spring Batch cho phép retry và skip khi đã cấu hình fault tolerance, nhưng phải tách **lỗi tạm thời** và **lỗi nghiệp vụ không thể tự phục hồi**.
+Not every exception needs to fail the whole job. For chunk steps, Spring Batch supports retry and skip when fault tolerance is configured, though you must separate **transient errors** from **unrecoverable business errors**.
 
-| Loại lỗi | Ví dụ | Phương án phù hợp |
+| Error Type | Examples | Appropriate Strategy |
 | --- | --- | --- |
-| Lỗi transient | Network timeout, deadlock có thể retry, HTTP 503 | Retry giới hạn và backoff; theo dõi số lần retry |
-| Dữ liệu sai có thể bỏ qua theo chính sách | Một dòng CSV sai định dạng không quan trọng | Skip có giới hạn, audit rõ item bị skip |
-| Dữ liệu bắt buộc phải có | Thiếu file khách hàng, checksum sai toàn bộ nguồn | Đánh dấu FAILED; không publish |
-| Lỗi xác thực/quyền | DB/broker credential sai, ACL deny | Fail và sửa cấu hình; không retry vô hạn |
-| Constraint violation liên quan trùng lặp | Khóa nghiệp vụ đã ghi ở lần trước | Kiểm tra idempotency/đối soát; không bỏ qua mù |
-| Quá tải downstream | Pool connections đầy, API 429 | Giảm concurrency, backoff và rate limit; cân nhắc fail kiểm soát |
+| Transient error | Network timeout, retryable deadlock, HTTP 503 | Bounded retry with backoff; monitor retry counts |
+| Policy-skippable bad data | One malformed non-critical CSV row | Bounded skip, thoroughly audit skipped items |
+| Mandatory missing data | Missing customer file, invalid full-source checksum | Mark FAILED; do not publish |
+| Auth/permission error | Wrong DB/broker credentials, ACL deny | Fail and fix config; do not retry indefinitely |
+| Duplicate-related constraint violation | Business key already written in an earlier run | Check idempotency/reconciliation; do not skip blindly |
+| Downstream overload | Full connection pools, HTTP 429 | Reduce concurrency, apply backoff and rate limits; consider controlled failure |
 
-Ví dụ một step có fault tolerance theo API Spring Batch 5.x (lược bỏ builder/infrastructure):
+Example fault-tolerant step in the Spring Batch 5.x API (builder/infrastructure boilerplate omitted):
 
 ```java
 new StepBuilder("customers.normalize", jobRepository)
@@ -283,24 +283,24 @@ new StepBuilder("customers.normalize", jobRepository)
     .build();
 ```
 
-Đây là ví dụ theo **API 5.x**; nếu đang dùng 6.x, cấu hình transaction của builder có cú pháp khác. `ValidationException` ở đây biểu thị **loại lỗi cụ thể do ứng dụng chọn**; không phải mọi lỗi validate đều nên được skip. Hãy xác minh type và fault-tolerance policy trong phiên bản đang chạy.
+This example follows the **5.x API**; if using 6.x, builder transaction configuration syntax differs. `ValidationException` here represents a **specific exception chosen by the application**; not every validation error should be skipped. Verify types and fault-tolerance policies on the version you run.
 
-Nếu step hoàn thành với 10 bản ghi skip theo policy, **BatchStatus** có thể vẫn là `COMPLETED`. Muốn chặn publish khi skip vượt ngưỡng nghiệp vụ, cần một bước kiểm tra dữ liệu/exit code cụ thể. Đừng coi `COMPLETED` luôn đồng nghĩa “100% bản ghi được xử lý thành công”.
+If a step completes after skipping 10 records under policy, **BatchStatus** may still be `COMPLETED`. To block publishing when skips exceed a business threshold, add explicit data/exit-code validation. Never assume `COMPLETED` always means "100% of records processed cleanly".
 
-### 7.1. Retry trong flow khác rollback của split
+### 7.1. Step-Level Retry vs. Split-Level Rollback
 
-Retry xảy ra trong step theo chính sách của nó. Khi đã retry hết hoặc lỗi không được phép skip, step có thể `FAILED`; flow và split mới tổng hợp kết quả đó. Không có cơ chế retry toàn bộ các nhánh đồng thời một cách tự động, và replay flow đã thành công có thể gây side effect không cần thiết.
+Retries occur inside a step per its policy. Once retries are exhausted or an unskippable error hits, the step can become `FAILED`; only then do the flow and split aggregate that result. There is no automatic mechanism to retry all parallel branches together, and replaying an already-succeeded flow can trigger unwanted side effects.
 
-Với API có side effect (gửi hóa đơn, thanh toán, gửi email), timeout có thể xảy ra **sau khi API đã thực hiện thành công**. Dùng idempotency key, kiểm tra kết quả trước retry hoặc outbox/transactional boundary phù hợp. Không dùng “thử lại cho đến khi OK” làm chiến lược mặc định.
+For APIs with side effects (invoicing, payments, sending emails), a timeout can occur **after the API already succeeded**. Use idempotency keys, check state before retrying, or use an outbox/transactional boundary. Never use "retry until OK" as a default strategy.
 
-## 8. Restart khi một nhánh đã COMPLETED
+## 8. Restarting When One Branch Already Completed
 
-Giả sử `flow.orders` hoàn tất, `flow.customers` thất bại và Job kết thúc `FAILED`. Khi khởi động lại **cùng `JobInstance`** (cùng job name + identifying JobParameters), Spring Batch thường:
+Suppose `flow.orders` completes, `flow.customers` fails, and the Job ends as `FAILED`. When restarting the **same `JobInstance`** (same job name + identifying `JobParameters`), Spring Batch typically:
 
-- Nhận biết những step `COMPLETED` và **không chạy lại** theo hành vi mặc định.
-- Tiếp tục/thử lại các step chưa thành công nếu job cho phép restart, trạng thái repository hợp lệ và điều kiện flow có thể tái đánh giá.
-- Chuyển tới bước publish sau khi tất cả điều kiện thành công được thỏa mãn.
-- Tôn trọng `allowStartIfComplete(true)` và `startLimit` nếu người lập trình đã cấu hình khác mặc định.
+- Recognizes `COMPLETED` steps and **does not re-run them** under default behavior.
+- Resumes/retries unsuccessful steps if the job allows restarts, repository state is valid, and flow conditions re-evaluate cleanly.
+- Proceeds to the publish step once all success criteria are met.
+- Respects `allowStartIfComplete(true)` and `startLimit` when explicitly configured otherwise.
 
 ```text
 Execution #1, JobInstance(importDate=2026-11-26):
@@ -312,68 +312,68 @@ Execution #1, JobInstance(importDate=2026-11-26):
 JobExecution #1             FAILED
 
 Execution #2, SAME JobInstance (restart):
-    orders.load             thường SKIPPED (already COMPLETED)
-    orders.validate         thường SKIPPED (already COMPLETED)
-    customers.load          thường SKIPPED (already COMPLETED)
-    customers.normalize     chạy lại theo policy và checkpoint
-    warehouse.publish       chạy sau split thành công
-JobExecution #2             COMPLETED nếu tất cả điều kiện đạt
+    orders.load             usually SKIPPED (already COMPLETED)
+    orders.validate         usually SKIPPED (already COMPLETED)
+    customers.load          usually SKIPPED (already COMPLETED)
+    customers.normalize     re-runs per policy and checkpoint
+    warehouse.publish       runs after split succeeds
+JobExecution #2             COMPLETED if all conditions pass
 ```
 
-*“Skipped” trong sơ đồ chỉ nghĩa Spring Batch **không thực thi lại một step đã hoàn thành**, không phải tạo một StepExecution mới với `BatchStatus.SKIPPED`; enum `BatchStatus` không có trạng thái này.*
+*"Skipped" in the diagram simply means Spring Batch **does not re-execute an already completed step**, not that a new `StepExecution` with `BatchStatus.SKIPPED` is created; `BatchStatus` has no such enum value.*
 
-### 8.1. Khi nào restart không thể thực hiện?
+### 8.1. When Is Restart Not Possible?
 
-- Job đã được kết thúc `COMPLETED`, chẳng hạn do một `.on("FAILED").end()` sai mục đích; restart cùng JobInstance thường bị từ chối.
-- Job cấu hình `preventRestart()`.
-- Đã hết `startLimit` của step hoặc metadata không hợp lệ.
-- Các `JobParameters` dùng để restart tạo ra **JobInstance khác** (ví dụ thêm tham số định danh ngẫu nhiên), thay vì tiếp tục instance bị lỗi.
-- Một số side effect bên ngoài không idempotent khiến việc chạy lại không an toàn, dù framework cho phép thực hiện.
+- The job ended as `COMPLETED`, e.g., due to an unintended `.on("FAILED").end()`; restarting the same `JobInstance` is normally rejected.
+- The job configured `preventRestart()`.
+- A step's `startLimit` is exhausted or metadata is invalid.
+- The `JobParameters` used to launch create a **different `JobInstance`** (such as adding a random identifying parameter) instead of resuming the failed instance.
+- Non-idempotent external side effects make re-running unsafe even when the framework allows it.
 
-### 8.2. Đừng mặc định “đã completed thì dữ liệu chắc chắn đúng”
+### 8.2. Never Assume "Completed Means Data Is Guaranteed Valid"
 
-Nếu một step gửi sự kiện ra broker rồi báo `COMPLETED` nhưng dữ liệu phía nhận được xử lý bất đồng bộ, `COMPLETED` chỉ khẳng định step đã xong theo logic của nó; không tự đảm bảo toàn bộ downstream đã xử lý. Khi cần bảo đảm toàn pipeline, phải có contract ack/đối soát cụ thể.
+If a step emits events to a broker and reports `COMPLETED` while the consumer processes them asynchronously, `COMPLETED` confirms only that the step finished its own logic—it does not guarantee downstream finished processing. When end-to-end guarantees are required, establish explicit ack/reconciliation contracts.
 
-### 8.3. Nếu cần chạy lại cả hai nhánh
+### 8.3. When Both Branches Must Re-Run
 
-Có thể nghiệp vụ yêu cầu đồng bộ lại cả orders và customers để tạo cùng một snapshot. Khi đó, không nên ép framework “quên” trạng thái completed bằng cách xóa metadata thủ công. Có thể dùng một **JobInstance mới** cho một đợt xử lý mới, hoặc thiết kế `allowStartIfComplete` trên những step cần chạy lại với checkpoint và idempotency đúng. Lựa chọn phụ thuộc business batch ID, snapshot strategy và yêu cầu không ghi trùng.
+The business may require re-syncing both orders and customers together to build a single fresh snapshot. In that case, do not force the framework to "forget" completed status by manually deleting metadata. Either use a **new `JobInstance`** for a fresh run, or configure `allowStartIfComplete` on the steps that must re-run with proper checkpoints and idempotency. Choose based on business batch ID, snapshot strategy, and duplicate-prevention rules.
 
-## 9. Stop, fail và lỗi nghiêm trọng giữa lúc split đang chạy
+## 9. Stop, Fail, and Severe Errors While Split Is Running
 
-Một số lỗi (mất credential, dữ liệu sai toàn bộ, nguy cơ ghi hỏng) đòi hỏi người vận hành dừng job đang chạy. Các thao tác dừng hợp lệ thường được khởi phát qua `JobOperator`/`JobExplorer` hay công cụ vận hành tương thích, nhưng **stop là cooperative**:
+Some failures (lost credentials, completely corrupt input, risk of writing bad data) require operators to stop a running job. Valid stop actions are usually triggered via `JobOperator`/`JobExplorer` or compatible operational tooling, yet **stop is cooperative**:
 
-1. Hệ thống đánh dấu yêu cầu dừng và các bước kiểm tra cờ dừng tại điểm phù hợp.
-2. Tasklet hoặc worker thread đang chờ I/O/lock có thể chưa phản hồi ngay.
-3. Các transaction đã commit trước đó vẫn còn.
-4. Không mặc định hủy tức thời bằng `Thread.interrupt()` sẽ tạo rollback/cleanup hoàn toàn an toàn.
-5. Khi status chuyển `STOPPED` hoặc `FAILED`, kiểm tra StepExecution thực tế trước khi quyết định restart.
+1. The system records a stop request and steps poll the stop flag at appropriate checkpoints.
+2. Tasklets or worker threads blocked on I/O or locks may not respond immediately.
+3. Previously committed transactions remain intact.
+4. Never assume abrupt cancellation via `Thread.interrupt()` guarantees clean rollbacks/cleanup.
+5. Once status moves to `STOPPED` or `FAILED`, inspect actual `StepExecution`s before deciding to restart.
 
-Đặc biệt với parallel flows, đừng điều khiển `ExecutionContext` như một biến toàn cục được hai thread sửa tùy tiện. Muốn chia sẻ tín hiệu stop/abort, dùng cơ chế phối hợp thread-safe và thiết kế dừng có thể retry, không dùng một flag local mà người quản trị không thể quan sát.
+Specifically with parallel flows, do not manipulate `ExecutionContext` like a global variable mutated by two threads at will. To share stop/abort signals, use thread-safe coordination and a retryable stop design rather than an unobservable local flag.
 
-### Các lớp lỗi cần tách
+### Separating Error Layers
 
-| Lớp | Dấu hiệu | Cần xử lý |
+| Layer | Signal | Action Required |
 | --- | --- | --- |
-| Lỗi item | Processor/writer exception | Fault tolerance, retry/skip policy, đối soát item |
-| Lỗi step | `StepExecution.FAILED` | Checkpoint, transaction, nguyên nhân, restart step |
-| Lỗi flow | Exit code của nhánh `FAILED` | Flow transitions, những step còn lại trong nhánh |
-| Lỗi split | Kết quả aggregate failure | Chặn publish, quan sát trạng thái **mọi** nhánh |
-| Lỗi job | `JobExecution.FAILED`/`STOPPED` | Quyết định restart JobInstance và làm sạch tác động ngoài transaction |
-| Lỗi infrastructure | Worker pool, DB, disk, broker | Xác định lỗi quá tải hay cấu hình, không retry vô hạn |
+| Item error | Processor/writer exception | Fault tolerance, retry/skip policy, item reconciliation |
+| Step error | `StepExecution.FAILED` | Checkpoints, transactions, root cause, step restart |
+| Flow error | Branch exit code `FAILED` | Flow transitions, remaining steps in branch |
+| Split error | Aggregated failure status | Block publish, inspect statuses of **all** branches |
+| Job error | `JobExecution.FAILED`/`STOPPED` | Decide `JobInstance` restart and clean up out-of-transaction effects |
+| Infrastructure error | Worker pool, DB, disk, broker | Distinguish overload from misconfiguration; avoid infinite retries |
 
-## 10. Quan sát lỗi theo nhánh và StepExecution
+## 10. Observing Failures by Branch and StepExecution
 
-Vì log từ nhiều worker thread có thể xen kẽ, mỗi sự kiện cần mang định danh đủ để người vận hành xác định nó thuộc nhánh nào.
+Because logs from multiple worker threads interleave, every event should carry enough identifiers for operators to tell which branch produced it.
 
-Nên dùng:
+Recommended fields:
 
-- `jobName` và `jobExecutionId` để phân biệt job logic với lần chạy.
-- `stepName` và `stepExecutionId` để phân biệt step cùng tên qua các lần chạy/restart.
-- `flowName` hoặc một trường `branch` do ứng dụng gắn rõ khi có thể; StepExecution thường chỉ lưu **step name**, không phải một hàng riêng cho Flow.
-- `threadName` để debug executor; không xem đây là ID nghiệp vụ.
-- `exitCode`, `status`, `readCount`, `writeCount`, `skipCount`, `commitCount`, category lỗi và thời gian.
+- `jobName` and `jobExecutionId` to distinguish logical job vs. run.
+- `stepName` and `stepExecutionId` to distinguish identically named steps across runs/restarts.
+- `flowName` or an app-supplied `branch` field where possible; `StepExecution` typically stores only **step name**, not a separate row for Flow.
+- `threadName` for executor debugging; do not treat it as a business ID.
+- `exitCode`, `status`, `readCount`, `writeCount`, `skipCount`, `commitCount`, error category, and timing.
 
-### 10.1. Listener log kết quả Step
+### 10.1. Step Outcome Logging Listener
 
 ```java
 @Component
@@ -396,16 +396,16 @@ class StepOutcomeLogger implements StepExecutionListener {
             stepExecution.getWriteCount(),
             stepExecution.getSkipCount()
         );
-        return null; // Không thay đổi ExitStatus hiện có
+        return null; // Preserve existing ExitStatus
     }
 }
 ```
 
-Đăng ký listener bằng `.listener(...)` vào các step. Đây là ví dụ theo các API phổ biến; điều chỉnh nếu phiên bản hoặc chính sách logging khác. Không log PII, mật khẩu, token, payload nhạy cảm hoặc toàn stack trace của item chứa dữ liệu khách hàng. Khi dùng MDC và thread pool, bảo đảm context được sao chép **và dọn sau task** để tránh thông tin giữa các job bị lẫn.
+Register the listener on steps with `.listener(...)`. This snippet uses common APIs; adapt to your version and logging policy. Never log PII, passwords, tokens, sensitive payloads, or full stack traces containing customer record data. When combining MDC and thread pools, ensure context is copied **and cleared after each task** so job details do not leak across executions.
 
-### 10.2. Query JobRepository để biết nhánh nào lỗi
+### 10.2. Querying JobRepository to Find Which Branch Failed
 
-Với schema mặc định Spring Batch JDBC:
+With the default Spring Batch JDBC schema:
 
 ```sql
 SELECT
@@ -430,150 +430,150 @@ WHERE je.JOB_EXECUTION_ID = :job_execution_id
 ORDER BY se.START_TIME, se.STEP_EXECUTION_ID;
 ```
 
-Tên bảng/cột và SQL dialect cần đối chiếu schema/version thực tế; schema prefix có thể được tổ chức tùy biến.
+Verify table/column names and SQL dialect against your actual schema/version; organizations may customize table prefixes.
 
-**Lưu ý:** step chưa chạy thường **không có row** trong `BATCH_STEP_EXECUTION` của lần thực thi đó. Nếu khi restart Spring Batch bỏ qua step `COMPLETED`, để hiểu lịch sử đầy đủ phải xem **các JobExecution trước của cùng JobInstance**; chỉ truy vấn một lần chạy có thể không hiển thị lại những step đã hoàn thành ở lần trước.
+**Note:** an unexecuted step normally has **no row** in `BATCH_STEP_EXECUTION` for that execution. If Spring Batch skips `COMPLETED` steps on restart, inspect **previous `JobExecution`s of the same `JobInstance`** to see full history; querying a single run may not show steps completed in an earlier run.
 
-## 11. Runbook khi một nhánh parallel bị FAILED
+## 11. Runbook When a Parallel Branch Is FAILED
 
-Một runbook có thể dùng theo thứ tự sau:
+A practical runbook sequence:
 
-1. **Xác định JobInstance/JobExecution:** ghi nhận job name, identifying parameters, `JobExecutionId` và trạng thái đang `FAILED` hay `STOPPED`. Không tự chạy instance mới chỉ để bỏ qua lỗi.
-2. **Liệt kê toàn bộ StepExecution của các nhánh:** nhận diện nhánh đã `COMPLETED`, nhánh `FAILED`, các step chưa chạy, exit code và last exception.
-3. **Xác định nguồn lỗi:** input, validation, DB lock, pool timeout, broker credential hoặc hệ thống ngoài. Đối chiếu metrics thời điểm lỗi.
-4. **Khoanh vùng dữ liệu đã commit:** kiểm tra staging, bảng đích, message đã gửi, API side effects và ID nghiệp vụ.
-5. **Quyết định khôi phục:** retry lỗi transient có backoff; sửa cấu hình; phục hồi input; tránh retry mù nếu đã có side effect.
-6. **Xác nhận khả năng restart:** Job chưa `COMPLETED`, `preventRestart`/`startLimit` không chặn, metadata và checkpoint còn nguyên.
-7. **Restart cùng JobInstance** khi phù hợp, có idempotency và khóa/đối soát dữ liệu. Không xóa `BATCH_*` thủ công.
-8. **Kiểm tra sau restart:** nhánh lỗi hoàn thành, publish chỉ chạy khi hợp lệ, số record **duy nhất** và tổng nghiệp vụ trùng kỳ vọng.
-9. **Đóng sự cố:** ghi nhận nguyên nhân gốc, số retry/skip, cải tiến alert/runbook và tải tài nguyên phù hợp.
+1. **Identify JobInstance/JobExecution:** record job name, identifying parameters, `JobExecutionId`, and whether status is `FAILED` or `STOPPED`. Do not blindly launch a new instance just to bypass the error.
+2. **List all branch StepExecutions:** identify `COMPLETED` branches, `FAILED` branches, unexecuted steps, exit codes, and last exceptions.
+3. **Pinpoint error source:** input, validation, DB locks, pool timeouts, broker credentials, or external systems. Correlate metrics around the failure timestamp.
+4. **Scope committed data:** inspect staging, target tables, emitted messages, API side effects, and business IDs.
+5. **Decide recovery:** retry transient errors with backoff; fix configuration; restore inputs; avoid blind retries when side effects already occurred.
+6. **Verify restartability:** Job is not `COMPLETED`, `preventRestart`/`startLimit` do not block, metadata and checkpoints are intact.
+7. **Restart the same `JobInstance`** when appropriate, with idempotency and data locks/reconciliation. Never delete `BATCH_*` tables manually.
+8. **Verify after restart:** failed branch completes, publish runs only when valid, **unique** record counts and business totals match expectations.
+9. **Close incident:** document root cause, retry/skip counts, alert/runbook improvements, and resource tuning.
 
-### Một nguyên tắc quan trọng: không tự phát hành khi thiếu dữ liệu
+### A Vital Rule: Never Publish Automatically When Data Is Missing
 
-Một lỗi customers không nên làm job `COMPLETED` rồi vẫn công bố báo cáo chỉ từ orders. Nếu nghiệp vụ thật sự cho phép **partial success**, phải xác định rõ contract: dữ liệu nào thiếu, exit code riêng (ví dụ `PARTIAL`), nhánh hậu xử lý riêng, người nhận biết rủi ro và cách đối soát sau đó. Không nên dùng `end()` để che trạng thái lỗi mà không có chính sách chấp nhận rõ.
+A customer branch error must not mark the job `COMPLETED` and publish a report built solely from orders. If the business truly permits **partial success**, define an explicit contract: which data is missing, a dedicated exit code (e.g., `PARTIAL`), a dedicated post-processing branch, stakeholder awareness of risks, and downstream reconciliation. Never use `end()` to mask an error without an explicit acceptance policy.
 
-## 12. Kiểm thử lỗi một nhánh, không chỉ happy path
+## 12. Test Single-Branch Failures, Not Just the Happy Path
 
-| Tình huống test | Trạng thái/điều kiện cần xác minh |
+| Test Scenario | Status / Condition to Verify |
 | --- | --- |
-| Hai nhánh đều thành công | Split thành công; publish chạy một lần; dữ liệu đối soát đúng |
-| Orders thành công, customers lỗi ngay | Orders có thể vẫn chạy; job FAILED; publish không chạy |
-| Customers lỗi sau khi commit một số chunk | Dữ liệu đã commit tồn tại; restart không ghi trùng |
-| Orders chậm, customers lỗi sớm | Split không “vội” publish/hủy orders mặc định; chờ đúng nhánh |
-| Cả hai nhánh cùng lỗi | Ghi nhận đủ hai nguyên nhân, không chỉ exception xuất hiện đầu tiên |
-| Một nhánh `COMPLETED WITH SKIPS` | Theo chính sách chất lượng dữ liệu: publish hoặc chặn đúng exit code |
-| Một nhánh có `.on("FAILED").end()` | Phát hiện việc Job có thể bị đánh dấu thành công giả và mất restart |
-| Restart sau lỗi | Step đã completed được bỏ qua theo mặc định; step lỗi chạy lại an toàn |
-| Restart với JobParameters khác định danh | Không nhầm job instance mới là restart của instance cũ |
-| Nhánh ghi API side effect rồi timeout | Idempotency hoặc đối soát không nhân đôi tác động |
-| Stop khi cả hai nhánh đang chạy | Stop hợp tác, không giả định rollback toàn cục |
-| Executor pool chỉ có một thread | Kiểm tra có thực sự song song không; không nhầm split với concurrency bảo đảm |
+| Both branches succeed | Split succeeds; publish runs once; data reconciles cleanly |
+| Orders succeeds, customers fails immediately | Orders may still run; job `FAILED`; publish does not run |
+| Customers fails after committing some chunks | Committed chunks remain; restart does not duplicate writes |
+| Orders is slow, customers fails early | Split does not prematurely publish or auto-cancel orders; awaits branches properly |
+| Both branches fail | Both root causes recorded, not only the first exception thrown |
+| One branch returns `COMPLETED WITH SKIPS` | Per data-quality policy: publish or block matching the exit code |
+| One branch has `.on("FAILED").end()` | Detect that the Job can be falsely marked successful and lose restartability |
+| Restart after failure | Completed steps skipped by default; failed step reruns safely |
+| Restart with different identifying `JobParameters` | Do not mistake a new job instance for restarting the old instance |
+| Branch commits API side effect then times out | Idempotency or reconciliation prevents duplicate effects |
+| Stop while both branches are running | Cooperative stop, no assumption of global rollback |
+| Executor pool has only one thread | Verify whether execution is truly parallel; do not confuse `split` with guaranteed concurrency |
 
-**Cách thiết kế test tích hợp:** dùng job với hai tasklet có barrier/latch và timeout trong môi trường test, cho một nhánh throw exception có kiểm soát. Lưu dấu thời điểm bắt đầu/kết thúc từng step và kiểm tra `warehouse.publish` không chạy khi một nhánh lỗi. Test restart phải dùng JobRepository thật tương thích để quan sát metadata. Không đặt `Thread.sleep` hoặc latch như logic nghiệp vụ production.
+**How to design integration tests:** build a job with two tasklets using barriers/latches and timeouts in a test harness, making one branch throw a controlled exception. Record start/end timestamps of each step and assert `warehouse.publish` does not run when one branch fails. Restart tests must use a real compatible `JobRepository` to verify metadata. Never put `Thread.sleep` or latches into production business logic.
 
-## 13. Đo throughput và critical path khi có lỗi
+## 13. Measuring Throughput and Critical Path Under Failure
 
-Trong split, thời gian hoàn thành (khi các flow được thực thi song song) thường gần **thời gian của nhánh chậm nhất + overhead điều phối**, không phải tổng thời gian từng nhánh. Nhưng một nhánh lỗi có thể khiến toàn job thất bại **sau khi vẫn tiêu tốn thời gian** để chờ các nhánh khác kết thúc.
+In a split, completion time (when flows execute in parallel) is typically close to **the slowest branch's runtime + orchestration overhead**, not the sum of all branches. However, one failing branch can still cause the entire job to fail **after spending time** waiting for other branches to finish.
 
-Giả sử số liệu **minh họa**:
+Consider **illustrative** numbers:
 
-| Flow | Thời gian | Kết quả |
+| Flow | Duration | Outcome |
 | --- | ---: | --- |
-| `flow.orders` | 260 giây | COMPLETED |
-| `flow.customers` | 90 giây | FAILED |
-| `flow.shipments` | 210 giây | COMPLETED |
-| Join split | ~260 giây, chưa tính overhead | FAILED |
+| `flow.orders` | 260 seconds | COMPLETED |
+| `flow.customers` | 90 seconds | FAILED |
+| `flow.shipments` | 210 seconds | COMPLETED |
+| Split join | ~260 seconds, excluding overhead | FAILED |
 
-Một retry trong customers có thể hoàn tất ở lần restart nhanh hơn, nhưng các step orders/shipments hoàn thành ở lần chạy trước sẽ thường không được thực thi lại theo default. Khi đo **thời gian khôi phục end-to-end**, hãy cộng thời gian sửa lỗi, restart, kiểm tra dữ liệu và publish, không chỉ runtime của lần restart.
+A customers retry may finish faster on restart, and orders/shipments steps completed in the prior run normally will not re-execute by default. When measuring **end-to-end recovery time**, include time to fix the error, restart, verify data, and publish—not just the restart execution's runtime.
 
-### Liên hệ tới thread pool và bottleneck
+### Connection to Thread Pools and Bottlenecks
 
-Nếu ba flow dùng một `ThreadPoolTaskExecutor` chỉ có hai worker, flow thứ ba có thể bị xếp hàng. Khi này một nhánh lỗi và kết quả split có thể tới chậm vì flow khác chưa chạy xong. Tăng pool tới ba worker có thể hữu ích nếu CPU/DB/API còn headroom. Nếu cả ba flow cùng gây DB lock, tăng thread có thể làm hệ thống chậm hơn và tăng xác suất lỗi.
+If three flows share a `ThreadPoolTaskExecutor` with only two workers, the third flow can queue. One failing branch and the split outcome may be delayed while another flow finishes. Growing the pool to three workers can help if CPU/DB/APIs still have headroom. If all three flows cause DB locks, adding threads can slow the system down and raise failure rates.
 
-Theo dõi:
+Monitor:
 
-- Tổng job duration, split wait duration, độ trễ từng Step và critical path.
-- `ThreadPoolTaskExecutor` active workers, queue depth, rejection.
-- DB connection pool, lock waits, deadlocks, transaction rollback.
-- API latency, 429/503, retry count và timeout.
-- Chất lượng dữ liệu, số record duy nhất, skip/error count và kết quả publish.
+- Total job duration, split wait duration, per-step latency, and critical path.
+- `ThreadPoolTaskExecutor` active workers, queue depth, and rejections.
+- DB connection pool, lock waits, deadlocks, and transaction rollbacks.
+- API latency, 429/503 responses, retry counts, and timeouts.
+- Data quality, unique record counts, skip/error counts, and publish results.
 
-**Mục tiêu scaling** là giảm tổng thời gian **mà không** tăng rủi ro lỗi hoặc sai dữ liệu vượt khả năng vận hành.
+**The scaling goal** is reducing total duration **without** raising failure risk or data corruption beyond operational tolerance.
 
-## 14. Tình huống thực tế: nhập ba nguồn cho kho dữ liệu
+## 14. Real-World Scenario: Three-Source Warehouse Ingestion
 
-Một doanh nghiệp đồng bộ ba nguồn CRM, ERP và tồn kho vào một data warehouse. Mỗi nguồn có một flow với step `extract` và `normalize` hoặc `validate`. Các flow chạy cùng lúc; bước `warehouse.publish` chỉ chuyển snapshot khi đủ cả ba.
+An enterprise syncs three sources—CRM, ERP, and inventory—into a data warehouse. Each source has a flow with `extract` and `normalize` or `validate`. The flows run concurrently; `warehouse.publish` switches the snapshot only when all three are complete.
 
-Trong một đêm:
+One night:
 
-- ERP hoàn thành và đã ghi vào `staging_erp`.
-- Inventory cũng hoàn thành.
-- CRM thất bại khi kết nối nguồn, sau khi đã commit một số chunk vào `staging_crm`.
-- Split tổng hợp lỗi và **không chạy** bước publish.
-- Nhân viên trực dùng `JobExecutionId`, `StepExecution.stepName` và exit code để xác định lỗi, không xóa staging hay metadata ngay.
-- Sáng hôm sau khi credential/network đã khôi phục, job được restart với **cùng định danh JobInstance**. Các step completed được bỏ qua theo mặc định; CRM tiếp tục với checkpoint/logic idempotent; bước publish chỉ chạy sau khi đối soát thành công.
+- ERP finishes and writes to `staging_erp`.
+- Inventory also finishes.
+- CRM fails connecting to its source after committing several chunks into `staging_crm`.
+- Split aggregates failure and **does not run** the publish step.
+- On-call staff use `JobExecutionId`, `StepExecution.stepName`, and exit codes to diagnose the failure without immediately wiping staging or metadata.
+- The next morning, once credentials/network recover, the job is restarted with the **same `JobInstance` identity**. Completed steps are skipped by default; CRM resumes via checkpoints/idempotent logic; publish runs only after reconciliation passes.
 
-Nếu business yêu cầu snapshot toàn vẹn, cần thêm **business batch ID** dùng chung cho staging ở lần chạy và restart. Không dùng tên file động hoặc `JobExecutionId` riêng từng lần làm khóa duy nhất của snapshot nếu điều đó khiến lần restart không nhận được dữ liệu đã ghi.
+If the business requires an atomic snapshot, include a shared **business batch ID** across initial run and restart staging. Do not use dynamic filenames or per-run `JobExecutionId`s as the sole snapshot key if doing so prevents restarts from locating already-written data.
 
-## 15. Những nhầm lẫn phổ biến
+## 15. Common Misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “Một nhánh lỗi thì mọi nhánh khác lập tức dừng.” | Split thông thường chờ tất cả flow hoàn tất; không bảo đảm fail-fast cancellation. |
-| “Một nhánh lỗi sẽ rollback mọi transaction ở nhánh khác.” | Mỗi step/chunk có transaction riêng; commit trước đó vẫn tồn tại. |
-| “Nhánh A thành công là có thể chạy publish.” | Bước sau split phụ thuộc trạng thái tổng hợp và transitions, không phải nhánh nhanh nhất. |
-| “`BatchStatus` và `ExitStatus` luôn giống nhau.” | Chúng khác mục đích; transition `on(...)` match exit code. |
-| “`.on("FAILED").end()` giữ Job FAILED.” | Sai: `end()` có thể đánh dấu Job COMPLETED, khiến không restart cùng JobInstance được. |
-| “Restart sẽ chạy lại tất cả step.” | Step đã COMPLETED thường được bỏ qua trừ khi cấu hình khác. |
-| “Một lần JobExecution mới luôn là một JobInstance mới.” | Không: restart cùng identifying JobParameters tạo JobExecution mới cho **cùng** JobInstance. |
-| “Skip một item luôn làm Step FAILED.” | Không nếu chính sách skip cho phép; cần kiểm tra điều kiện chất lượng dữ liệu. |
-| “`JobRepository` bảo đảm exactly-once cho mọi HTTP call.” | Không; side effect ngoài transaction cần idempotency/đối soát. |
-| “Tăng worker giúp xử lý lỗi nhanh hơn.” | Có thể làm tăng lock/timeout/rate limit; phải đo bottleneck và retry behavior. |
+| "When one branch fails, all other branches stop immediately." | Standard split waits for all flows to finish; fail-fast cancellation is not guaranteed. |
+| "One branch failing rolls back transactions in other branches." | Each step/chunk has its own transactions; prior commits remain. |
+| "Once branch A succeeds, publish can run." | Post-split steps depend on aggregated status and transitions, not the fastest branch. |
+| "`BatchStatus` and `ExitStatus` are always identical." | They serve different purposes; `on(...)` transitions match exit codes. |
+| "`.on("FAILED").end()` keeps the Job FAILED." | False: `end()` can mark the Job `COMPLETED`, blocking restart of the same `JobInstance`. |
+| "Restart re-runs every step." | Already `COMPLETED` steps are usually skipped unless configured otherwise. |
+| "A new `JobExecution` always means a new `JobInstance`." | No: restarting with the same identifying `JobParameters` creates a new `JobExecution` for the **same** `JobInstance`. |
+| "Skipping one item always fails the Step." | Not if skip policy allows it; inspect data quality criteria. |
+| "`JobRepository` guarantees exactly-once for HTTP calls." | No; out-of-transaction side effects require idempotency/reconciliation. |
+| "Adding workers makes error handling faster." | Can worsen locks/timeouts/rate limits; measure bottlenecks and retry behavior first. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Flow A lỗi ở giây thứ 15, flow B còn cần 2 phút. Split có tự động cắt flow B ngay không?
+**Question 1.** Flow A fails at second 15 while Flow B still needs 2 minutes. Does split automatically cut off Flow B immediately?
 
-*Gợi ý:* Không bảo đảm. Theo mô hình thông thường, split chờ các flow kết thúc trước khi tổng hợp exit status; đã commit thì không bị rollback bởi flow khác.
+*Hint:* Not guaranteed. In the standard model, split waits for flows to finish before aggregating exit statuses; already committed work is not rolled back by another flow.
 
-**Câu 2.** Nếu nhánh orders COMPLETED và customers FAILED, khi restart cùng JobInstance có nhất thiết đọc lại toàn bộ orders không?
+**Question 2.** If the orders branch is COMPLETED and customers is FAILED, must restarting the same `JobInstance` re-read all orders?
 
-*Gợi ý:* Không. Mặc định step đã hoàn thành thường được bỏ qua; còn tùy `allowStartIfComplete`, transitions và thiết kế checkpoint.
+*Hint:* No. By default, completed steps are usually skipped; exact behavior depends on `allowStartIfComplete`, transitions, and checkpoint design.
 
-**Câu 3.** Vì sao `.on("FAILED").end()` có thể là lỗi nghiêm trọng trong job đối soát?
+**Question 3.** Why can `.on("FAILED").end()` be a serious bug in a reconciliation job?
 
-*Gợi ý:* Nó có thể kết thúc Job với `BatchStatus.COMPLETED`, chặn restart cùng JobInstance trong khi dữ liệu chưa đủ.
+*Hint:* It can finish the Job with `BatchStatus.COMPLETED`, preventing restarts of the same `JobInstance` while data is still incomplete.
 
-**Câu 4.** Một step hoàn thành có skip 10 item, exit code `COMPLETED WITH SKIPS`. Cấu hình chỉ match `on("COMPLETED")` đã đầy đủ chưa?
+**Question 4.** A step finishes after skipping 10 items with exit code `COMPLETED WITH SKIPS`. Is a configuration matching only `on("COMPLETED")` sufficient?
 
-*Gợi ý:* Chưa chắc. `on` match exit code, cần quy định rõ partial success có được publish hay không và match exit codes phù hợp.
+*Hint:* Not necessarily. `on` matches exit codes; explicitly decide whether partial success is eligible to publish and match the right exit codes.
 
-**Câu 5.** Vì sao kết quả publish nên dùng business batch ID thay vì chỉ `JobExecutionId` khi job có restart?
+**Question 5.** Why should publish outputs use a business batch ID rather than only `JobExecutionId` when jobs are restartable?
 
-*Gợi ý:* Restart tạo JobExecution mới, trong khi business batch có thể vẫn là cùng đợt dữ liệu; dùng ID lần chạy làm khóa snapshot có thể tách dữ liệu ra hai staging set.
+*Hint:* Restart creates a new `JobExecution`, whereas the business batch may still represent the same data cycle; keying snapshots only by execution ID can split data across two staging sets.
 
-## 17. Checklist trước khi production
+## 17. Pre-Production Checklist
 
-- [ ] Sơ đồ split cho biết rõ tất cả flow, step, join và bước publish.
-- [ ] Mỗi step có tên ổn định, đủ để phân biệt khi truy vấn `StepExecution`.
-- [ ] Đã xác định hành vi khi từng flow `COMPLETED`, `FAILED`, `STOPPED` hoặc có exit code tùy biến.
-- [ ] Không dùng `end()` để vô tình che lỗi khiến Job thành COMPLETED.
-- [ ] Bước publish chỉ chạy sau khi tất cả điều kiện thành công và đối soát dữ liệu đạt yêu cầu.
-- [ ] Mỗi nhánh có transaction boundary rõ ràng; dữ liệu đã commit ở nhánh khác được xử lý đúng.
-- [ ] Writer và external side effects có idempotency hoặc cơ chế đối soát.
-- [ ] Retry, skip, backoff, timeout, start limit và restart policy được kiểm thử.
-- [ ] Có log và metric theo jobExecutionId/stepExecutionId/stepName, không lộ dữ liệu nhạy cảm.
-- [ ] Có runbook cho lỗi một nhánh, nhiều nhánh và trường hợp yêu cầu stop chủ động.
-- [ ] Executor đủ concurrency cho các flow, nhưng không vượt giới hạn CPU/DB/API.
-- [ ] Đã chạy test failure → restart → publish, kiểm tra số bản ghi **duy nhất** và business batch ID.
+- [ ] Split diagram clearly shows all flows, steps, join point, and publish step.
+- [ ] Every step has a stable name sufficient to distinguish it when querying `StepExecution`.
+- [ ] Behavior is defined for each flow returning `COMPLETED`, `FAILED`, `STOPPED`, or custom exit codes.
+- [ ] `end()` is never used to accidentally mask errors and mark a Job `COMPLETED`.
+- [ ] Publish runs only after all success conditions and data reconciliation pass.
+- [ ] Each branch has clear transaction boundaries; committed data in sibling branches is handled safely.
+- [ ] Writers and external side effects are idempotent or reconciled.
+- [ ] Retry, skip, backoff, timeout, start limit, and restart policies have been tested.
+- [ ] Logs and metrics include `jobExecutionId`/`stepExecutionId`/`stepName` without leaking sensitive data.
+- [ ] Runbooks exist for single-branch failure, multi-branch failure, and proactive stop requests.
+- [ ] Executor provides enough concurrency for flows without exceeding CPU/DB/API limits.
+- [ ] Failure → restart → publish flow has been tested, verifying **unique** record counts and business batch IDs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): parallel steps, split và chờ các flow hoàn thành trước khi aggregate.
-- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): `on(...)`, `BatchStatus` vs `ExitStatus`, `fail()`, `end()` và `stopAndRestart(...)`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): parallel steps, split, and waiting for flows to complete before aggregating.
+- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): `on(...)`, `BatchStatus` vs `ExitStatus`, `fail()`, `end()`, and `stopAndRestart(...)`.
 - [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart, `startLimit`, `allowStartIfComplete`.
-- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata `JobInstance`/`JobExecution`/`StepExecution`.
-- [Spring Batch Reference — Retry and Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): chính sách skip, cùng các phần fault tolerance liên quan.
-- [Spring Batch 5.2 API — MaxValueFlowExecutionAggregator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/job/flow/support/state/MaxValueFlowExecutionAggregator.html): cơ chế tổng hợp exit status từ nhiều flow.
+- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): `JobInstance`/`JobExecution`/`StepExecution` metadata.
+- [Spring Batch Reference — Retry and Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip policy and related fault-tolerance sections.
+- [Spring Batch 5.2 API — MaxValueFlowExecutionAggregator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/job/flow/support/state/MaxValueFlowExecutionAggregator.html): mechanism for aggregating exit statuses across multiple flows.
 
-**Điều cần nhớ:** xử lý lỗi một nhánh song song không chỉ là bắt exception. Bạn cần hiểu **nhánh nào đã commit**, **split tổng hợp trạng thái gì**, **Job có giữ khả năng restart không**, và **bước publish có bị chặn khi dữ liệu chưa đủ không**. Một thiết kế tốt cho phép khôi phục nhánh lỗi mà không phá dữ liệu đã hoàn thành hoặc nhân đôi side effect, ngay cả khi workload tiếp tục mở rộng.
+**Key takeaway:** handling a failure in one parallel branch is more than catching an exception. You need to know **which branch committed**, **what status the split aggregates**, **whether the Job preserves restartability**, and **whether publishing is blocked when data is incomplete**. A solid design recovers the failed branch without corrupting finished data or duplicating side effects, even as workloads keep scaling.

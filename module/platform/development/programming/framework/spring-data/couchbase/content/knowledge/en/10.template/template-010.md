@@ -1,64 +1,64 @@
-# Kết hợp nhiều thao tác mà vẫn giữ quyền sở hữu vòng đời rõ ràng
+# Composing Multiple Operations with Clear Lifecycle Ownership
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Kết thúc bài học, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân biệt **vòng đời tài nguyên** (Cluster, connection, Template), **vòng đời một thao tác** (query, mutation), **vòng đời transaction**, **vòng đời reactive publisher** và **vòng đời document** (TTL).
-2. Ghép nhiều thao tác của `CouchbaseOperations` hoặc repository thành một use case có trách nhiệm rõ ràng về đọc, ghi, xác thực, lỗi, retry và phản hồi.
-3. Nhận biết khi nào chuỗi *đọc → kiểm tra → ghi* là đủ với optimistic locking, và khi nào **nhiều document phải cùng commit** bằng Couchbase Transactions.
-4. Tránh tạo/đóng kết nối trong mỗi request, tự subscribe publisher trong service, hoặc thực hiện side effect ngoài database trong transaction callback có thể chạy lại.
-5. Phối hợp bucket/scope/collection, SQL++, secondary index, TTL, CAS, durability, timeout và scan consistency mà không lẫn lộn phạm vi bảo đảm.
-6. Thiết kế bài kiểm thử và chỉ số vận hành để chứng minh quyền sở hữu vòng đời và hợp đồng dữ liệu đã được thực thi đúng.
+1. Distinguish **resource lifecycle** (Cluster, connection, Template), **single-operation lifecycle** (query, mutation), **transaction lifecycle**, **reactive publisher lifecycle**, and **document lifecycle** (TTL).
+2. Compose multiple `CouchbaseOperations` or repository operations into a use case with clear responsibilities for reads, writes, validation, errors, retries, and responses.
+3. Recognize when a *read → check → write* sequence with optimistic locking is sufficient, and when **multiple documents must commit together** via Couchbase Transactions.
+4. Avoid creating/closing connections per request, subscribing to publishers inside services, or performing non-database side effects inside a transaction callback that can re-run.
+5. Coordinate bucket/scope/collection, SQL++, secondary indexes, TTL, CAS, durability, timeouts, and scan consistency without confusing their guarantee boundaries.
+6. Design tests and operational metrics to prove lifecycle ownership and data contracts are enforced properly.
 
-**Ngữ cảnh module:** `SPRING_DATA_COUCHBASE` hướng đến xây dựng tầng truy cập Couchbase qua Spring Data document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++. Trong chương **Template**, việc kết hợp nhiều thao tác không chỉ là ghép câu lệnh Java; cần biết ai quản lý bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để giữ hệ thống hiệu quả, nhất quán, dễ vận hành.
+**Module context:** `SPRING_DATA_COUCHBASE` aims to build the Couchbase data access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. In the **Template** chapter, composing multiple operations is more than stringing Java statements together; you must know who manages bucket/scope/collection, indexes, TTL, CAS, transactions, and reactive APIs to keep the system efficient, consistent, and operable.
 
-## 1. “Quyền sở hữu vòng đời” có nghĩa gì?
+## 1. What Does "Lifecycle Ownership" Mean?
 
-Trong một use case, có thể có nhiều đối tượng và hoạt động cùng tồn tại:
+Within a single use case, multiple objects and lifecycles can coexist:
 
-- Một `Cluster` duy trì kết nối và tài nguyên mạng cho **toàn ứng dụng**.
-- Một `CouchbaseTemplate`/`CouchbaseOperations` thường được tạo và quản lý như **Spring bean dùng lại**.
-- Một `Query` và entity đang sửa được tạo cho **một lời gọi nghiệp vụ**.
-- Một `@Transactional` hoặc `TransactionAttemptContext` xác định ranh giới **giao dịch** khi cần atomicity.
-- Một `Mono`/`Flux` mô tả **pipeline** có thời điểm thực thi và hủy do subscriber điều phối.
-- Một document có **CAS** để phát hiện cạnh tranh và có thể có **expiry** được Couchbase quản lý.
+- One `Cluster` maintains connections and network resources for the **entire application**.
+- One `CouchbaseTemplate`/`CouchbaseOperations` is typically created and managed as a **reusable Spring bean**.
+- A `Query` and mutable entities being edited are created for **a single business call**.
+- A `@Transactional` boundary or `TransactionAttemptContext` defines the **transaction** boundary when atomicity is needed.
+- A `Mono`/`Flux` describes a **pipeline** whose execution and cancellation timing are driven by its subscriber.
+- A document carries **CAS** to detect contention and may carry **expiry** managed by Couchbase.
 
-Quyền sở hữu vòng đời trả lời: **Ai tạo? Ai được phép sử dụng? Khi nào bắt đầu và kết thúc? Ai chịu trách nhiệm khi thất bại? Ai được phép retry hoặc đóng tài nguyên?**
+Lifecycle ownership answers: **Who creates it? Who is allowed to use it? When does it start and end? Who is responsible on failure? Who is allowed to retry or close resources?**
 
-| Đối tượng/phạm vi | Chủ sở hữu nên là | Khi nào kết thúc? | Lỗi nếu đặt sai chủ sở hữu |
+| Object / Scope | Who Should Own It | When Does It End? | Failure If Ownership Is Misplaced |
 | --- | --- | --- | --- |
-| `ClusterEnvironment`, `Cluster`, `Bucket`, `Scope`, `Collection` | Spring/SDK ở cấp ứng dụng | Khi ứng dụng shutdown | Kết nối bị tạo liên tục hoặc bị đóng khi request khác đang dùng |
-| `CouchbaseOperations` / repository | Spring container | Khi context ứng dụng dừng | Service tự `new`/đóng hoặc phụ thuộc vào cấu hình không thống nhất |
-| `Query`, criteria, entity mutable | Một lần gọi use case | Sau khi thao tác hoàn tất | Chia sẻ query/entity giữa request, vô tình rò trạng thái |
-| Luồng kiểm tra nghiệp vụ và điều phối nhiều operation | Application service | Khi hoàn tất use case | Controller ôm logic consistency, các đường ghi có quy tắc khác nhau |
-| Transaction | Transaction manager hoặc transaction context | Commit/rollback, kể cả retry nội bộ | Tưởng hai lời gọi ghi riêng đã nguyên tử; side effect bị chạy lại |
-| `Stream<T>` nếu dùng terminal stream | Caller dùng Stream | Sau xử lý, nên đóng bằng try-with-resources | Giữ tài nguyên lâu hoặc không đóng |
-| `Mono<T>`/`Flux<T>` | Subscriber ở ranh giới hệ thống (ví dụ WebFlux) | Complete/error/cancel | Fire-and-forget, thực thi lặp do subscribe nhiều lần |
-| TTL của document | Chính sách dữ liệu + Couchbase | Khi document hết hạn | Document cần lưu lâu bị xóa hoặc token hết hạn bị hồi sinh |
+| `ClusterEnvironment`, `Cluster`, `Bucket`, `Scope`, `Collection` | Spring/SDK at the application level | At application shutdown | Connections created repeatedly or closed while other requests are using them |
+| `CouchbaseOperations` / repository | Spring container | When application context stops | Services manually `new`/close it or rely on inconsistent configs |
+| `Query`, criteria, mutable entity | One use-case invocation | After the operation completes | Sharing queries/entities across requests, leaking state accidentally |
+| Business validation flow and multi-operation orchestration | Application service | When the use case finishes | Controllers owning consistency logic; different write paths having conflicting rules |
+| Transaction | Transaction manager or transaction context | Commit/rollback, including internal retries | Thinking two separate writes are atomic; side effects running twice |
+| `Stream<T>` when using stream terminal | Caller consuming the Stream | After processing; close via try-with-resources | Holding resources open too long or leaking unclosed streams |
+| `Mono<T>`/`Flux<T>` | Subscriber at the system boundary (e.g., WebFlux) | Complete/error/cancel | Fire-and-forget; repeated execution from multiple subscriptions |
+| Document TTL | Data policy + Couchbase | When the document expires | Long-lived documents deleted prematurely or expired tokens resurrected |
 
-Một thao tác *kết thúc về mặt Java* không nhất thiết là *cả use case đã thành công*: ví dụ `insertById` trả thành công nhưng lời gọi ghi audit kế tiếp thất bại. Tương tự, HTTP request bị timeout chưa đủ để biết mutation phía Couchbase đã được commit hay chưa.
+An operation *finishing in Java* does not necessarily mean *the entire use case succeeded*: for instance, `insertById` returns successfully but the subsequent audit write fails. Similarly, an HTTP request timeout is insufficient to know whether the mutation on Couchbase was committed.
 
 ```mermaid
 flowchart TD
-    A["Spring application context<br/>sở hữu Cluster và Template"] --> B["Application service<br/>sở hữu use case"]
-    B --> C["Operation 1: đọc dữ liệu"]
-    C --> D["Kiểm tra nghiệp vụ"]
-    D --> E{"Một hay nhiều document<br/>cần atomicity?"}
-    E -- "Một document" --> F["CAS/optimistic locking<br/>trên mutation"]
-    E -- "Nhiều document" --> G["Transaction manager / context"]
-    F --> H["Trả kết quả hoặc lỗi"]
+    A["Spring application context<br/>owns Cluster and Template"] --> B["Application service<br/>owns use case"]
+    B --> C["Operation 1: read data"]
+    C --> D["Validate business rules"]
+    D --> E{"One or multiple documents<br/>need atomicity?"}
+    E -- "One document" --> F["CAS/optimistic locking<br/>on mutation"]
+    E -- "Multiple documents" --> G["Transaction manager / context"]
+    F --> H["Return result or error"]
     G --> H
-    H --> I["Controller / subscriber<br/>sở hữu phản hồi"]
+    H --> I["Controller / subscriber<br/>owns response"]
 ```
 
-## 2. Vòng đời kết nối thuộc về ứng dụng, không thuộc một request
+## 2. Connection Lifecycle Belongs to the Application, Not a Request
 
-Couchbase Java SDK khuyến nghị **chia sẻ và tái sử dụng** các đối tượng `ClusterEnvironment`, `Cluster`, `Bucket`, `Scope`, `Collection` vì chúng được thiết kế để nhiều luồng sử dụng đồng thời. Tạo một `Cluster` mới cho từng HTTP request là tốn tài nguyên, tăng latency và làm quản lý shutdown phức tạp.
+The Couchbase Java SDK recommends **sharing and reusing** `ClusterEnvironment`, `Cluster`, `Bucket`, `Scope`, and `Collection` instances because they are designed for concurrent multi-threaded use. Creating a new `Cluster` for each HTTP request wastes resources, increases latency, and complicates shutdown management.
 
-### 2.1. Spring Boot quản lý hạ tầng
+### 2.1. Spring Boot Manages the Infrastructure
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spring:
@@ -71,9 +71,9 @@ spring:
       bucket-name: appdata
 ```
 
-Trong production, không hardcode mật khẩu. Nạp qua biến môi trường hoặc secret manager theo cách tích hợp của Spring Boot. Bucket `appdata` cần tồn tại, tài khoản phải có quyền thích hợp.
+In production, never hardcode passwords. Load them via environment variables or a secret manager as integrated with Spring Boot. The `appdata` bucket must exist, and the account must have appropriate permissions.
 
-Một service dùng dependency injection:
+A service using dependency injection:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseOperations;
@@ -96,35 +96,35 @@ public class OrderLookupService {
 }
 ```
 
-Service **không** gọi `Cluster.connect()`, không tạo `new CouchbaseTemplate(…)` và không đóng client ở cuối `find`. Vòng đời kết nối do Spring container và Couchbase SDK quản lý theo cấu hình; service chỉ mượn giao diện để thực hiện thao tác.
+The service does **not** call `Cluster.connect()`, does not instantiate `new CouchbaseTemplate(…)`, and does not close the client at the end of `find`. The connection lifecycle is managed by the Spring container and Couchbase SDK according to configuration; the service simply borrows the interface to execute operations.
 
-### 2.2. Nếu dùng SDK trực tiếp, trách nhiệm đóng kết nối phụ thuộc ai tạo
+### 2.2. When Using the SDK Directly, Closing Responsibility Follows Creation
 
-Ứng dụng tự khởi tạo `Cluster` ngoài Spring cần chủ động `cluster.disconnect()` khi **toàn ứng dụng dừng**, không phải sau mỗi thao tác. Nếu tự tạo và chia sẻ `ClusterEnvironment`, cần shutdown environment sau khi tất cả cluster sử dụng nó đã disconnect.
+Applications initializing `Cluster` outside Spring must explicitly call `cluster.disconnect()` when the **entire application stops**, not after each operation. If creating and sharing a custom `ClusterEnvironment`, shut down the environment after all clusters using it have disconnected.
 
-Quy tắc:
+Rules:
 
-- **Tài nguyên do Spring tạo:** ứng dụng sử dụng qua injection, không tùy tiện gọi `disconnect()` từ service.
-- **Tài nguyên do ứng dụng tự tạo:** chủ sở hữu ở cấp bootstrap chịu trách nhiệm đóng lúc shutdown.
-- **Collection handle do SDK lấy từ Cluster:** có thể tái sử dụng; không phải connection riêng cần đóng mỗi request.
-- **Query result hoặc dữ liệu JSON:** không đồng nghĩa một kết nối riêng phải tự đóng, trừ API thực sự trả một resource có contract đóng.
+- **Spring-created resources:** consume via injection; never arbitrarily call `disconnect()` from a service.
+- **Application-created resources:** the bootstrap-level owner is responsible for closing them on shutdown.
+- **Collection handles obtained from SDK Cluster:** reusable; not separate connections requiring per-request closing.
+- **Query results or JSON data:** do not represent a separate connection needing manual closing unless the API actually returns a closeable resource contract.
 
-> Không bọc mỗi lời gọi `operations.findById(...)` trong `try/finally { cluster.disconnect(); }`. Hành động đó có thể phá những request khác cùng dùng client.
+> Never wrap every `operations.findById(...)` call in `try/finally { cluster.disconnect(); }`. Doing so breaks concurrent requests sharing the client.
 
-## 3. Phân lớp trách nhiệm khi ghép nhiều thao tác
+## 3. Layering Responsibilities When Composing Multiple Operations
 
-Một kiến trúc thực tế tách ba nhóm trách nhiệm:
+A practical architecture separates three responsibility groups:
 
-| Tầng | Trách nhiệm chính | Không nên đảm nhận |
+| Layer | Primary Responsibility | Should NOT Take On |
 | --- | --- | --- |
-| Controller / message consumer | Xác thực, nhận dữ liệu, tạo context request, trả HTTP response/ack | Trực tiếp chọn CAS, quản lý kết nối, gọi nhiều mutation tùy tiện |
-| Application service | Điều phối use case, quy tắc nghiệp vụ, ranh giới transaction, idempotency | Mở/đóng `Cluster` theo request; giấu mọi lỗi bằng `null` |
-| Repository / Template adapter | Đọc/ghi document, mapping, query, định vị scope/collection | Quyết định side effect kinh doanh, retry vô hạn, gọi API thanh toán |
-| Spring container / SDK | Quản lý client, connection pool, timeout mặc định, shutdown | Tự hiểu unique key kinh doanh hoặc trạng thái đơn hàng hợp lệ |
+| Controller / message consumer | Authentication, input reception, request context creation, returning HTTP response/ack | Directly choosing CAS, managing connections, firing arbitrary mutations |
+| Application service | Orchestrating use case, business rules, transaction boundaries, idempotency | Opening/closing `Cluster` per request; hiding all errors as `null` |
+| Repository / Template adapter | Reading/writing documents, mapping, querying, locating scope/collection | Deciding business side effects, retrying infinitely, calling payment APIs |
+| Spring container / SDK | Managing clients, connection pools, default timeouts, shutdown | Understanding business key uniqueness or valid order state transitions |
 
-Repository và Template có thể **cùng tồn tại**: repository phù hợp CRUD và truy vấn cố định, còn `CouchbaseOperations` hữu ích với fluent API, query động hoặc tùy chọn như `withExpiry`/`withDurability`/`withConsistency`.
+Repositories and Template can **coexist**: repositories fit standard CRUD and fixed queries, while `CouchbaseOperations` shines for fluent APIs, dynamic queries, or options like `withExpiry`/`withDurability`/`withConsistency`.
 
-Ví dụ phối hợp hợp lý:
+Reasonable composition example:
 
 ```java
 @Service
@@ -142,7 +142,7 @@ public class OrderReadFacade {
     public OrderSummary getSummary(String orderId) {
         OrderDocument order = repository.findById(orderId)
                 .orElseThrow(() -> new java.util.NoSuchElementException(
-                        "Không thấy đơn " + orderId));
+                        "Order not found: " + orderId));
 
         Query query = Query.query(
                 QueryCriteria.where("orderId").is(orderId))
@@ -159,23 +159,23 @@ public class OrderReadFacade {
 }
 ```
 
-*Ví dụ này giả định `OrderRepository` là repository của `OrderDocument`, `OrderEventDocument` là entity sự kiện có trường `orderId` và `OrderSummary` là DTO trả về. Các import tương ứng gồm `List`, `Query` và `QueryCriteria`.*
+*This example assumes `OrderRepository` is the repository for `OrderDocument`, `OrderEventDocument` is an event entity with an `orderId` field, and `OrderSummary` is the returned DTO. Corresponding imports include `List`, `Query`, and `QueryCriteria`.*
 
-Hai thao tác đọc **không tự động cùng một snapshot**. Nếu có sự kiện được thêm giữa lần đọc đơn hàng và lần query sự kiện, `events.size()` có thể phản ánh thời điểm khác `order.status`. Chỉ đưa cả hai vào transaction khi sự nhất quán đó thực sự là yêu cầu nghiệp vụ và phiên bản framework hỗ trợ thao tác tương ứng.
+Two read operations **do not automatically share a snapshot**. If an event is added between reading the order and querying events, `events.size()` can reflect a different point in time than `order.status`. Put both inside a transaction only when that consistency is genuinely required by business rules and your framework version supports the corresponding operations.
 
-## 4. Entity, ID và collection: một mẫu dữ liệu thống nhất
+## 4. Entities, IDs, and Collections: A Unified Data Model
 
-Ví dụ tiếp theo dùng hai collection trong bucket `appdata` và scope `commerce`:
+The next examples use two collections in bucket `appdata` and scope `commerce`:
 
 ```text
 appdata.commerce.orders
-    order::1001        -> trạng thái đơn hàng
+    order::1001        -> order status
 
 appdata.commerce.order_events
-    order-event::cmd-9 -> dấu vết nghiệp vụ đã thay đổi đơn
+    order-event::cmd-9 -> business audit trail that modified the order
 ```
 
-### 4.1. Entity đơn hàng
+### 4.1. Order Entity
 
 ```java
 package com.example.commerce;
@@ -230,11 +230,11 @@ public class OrderDocument {
     }
 
     public Long getVersion() { return version; }
-    // CAS do Spring Data đọc từ metadata; không tự tăng hoặc sửa.
+    // CAS is read by Spring Data from metadata; do not increment or edit manually.
 }
 ```
 
-### 4.2. Entity audit/event
+### 4.2. Audit/Event Entity
 
 ```java
 package com.example.commerce;
@@ -292,32 +292,32 @@ public class OrderEventDocument {
 }
 ```
 
-`@Id` là key trong đúng collection, `@Scope`/`@Collection` xác định vị trí mặc định và `@Version Long` chứa CAS cho optimistic locking. Với Spring Data Couchbase Transactions, tài liệu yêu cầu entity có property `@Version Long`. Không đổi kiểu hoặc tự đặt CAS nếu chưa xác nhận contract của phiên bản framework đang dùng.
+`@Id` is the key within the exact collection, `@Scope`/`@Collection` set the default location, and `@Version Long` holds CAS for optimistic locking. For Spring Data Couchbase Transactions, documentation requires entities to have a `@Version Long` property. Do not change its type or manually set CAS without verifying the contract of your framework version.
 
-**ID sự kiện:** `order-event::cmd-9` chứa command ID đã được hệ thống tạo/xác thực trước khi chạy giao dịch. Một key ổn định giúp xử lý lại cùng yêu cầu; nhưng việc kiểm tra có trùng nghiệp vụ hay không vẫn thuộc application service.
+**Event ID:** `order-event::cmd-9` embeds a command ID generated/validated by the system before running the transaction. A deterministic key helps safely handle retries of the same request; however, checking business-level duplication still belongs to the application service.
 
-## 5. Ghép nhiều thao tác đọc: khi nào không cần transaction?
+## 5. Composing Multiple Reads: When Is a Transaction Unnecessary?
 
-Ví dụ giao diện cần vừa hiển thị đơn hàng theo ID, vừa lấy những sự kiện của đơn. Có thể chạy:
+Suppose a UI needs to display both an order by ID and its events. You can run:
 
-1. `findById(OrderDocument.class).one(orderId)` — KV theo key.
-2. `findByQuery(OrderEventDocument.class).matching(query).all()` — SQL++ theo `orderId`.
-3. Ánh xạ về DTO tổng hợp.
+1. `findById(OrderDocument.class).one(orderId)` — KV by key.
+2. `findByQuery(OrderEventDocument.class).matching(query).all()` — SQL++ by `orderId`.
+3. Map into an aggregated DTO.
 
-Ưu điểm: dễ hiểu, dễ kiểm soát số item, không giữ transaction nếu chỉ cần thông tin *best-effort*. Để truy vấn sự kiện hiệu quả, tạo index phù hợp:
+Advantages: simple to understand, easy to cap item counts, avoids holding a transaction when *best-effort* info suffices. To query events efficiently, create an appropriate index:
 
 ```sql
 CREATE INDEX `idx_order_events_order_id`
 ON `appdata`.`commerce`.`order_events`(orderId);
 ```
 
-**Điểm cần nói rõ với caller:** hai kết quả có thể không cùng thời điểm vì mutation đang xảy ra hoặc vì secondary index cập nhật bất đồng bộ. Với mục tiêu chỉ hiển thị tiến độ gần đúng, đó có thể là hợp đồng chấp nhận được.
+**Point to communicate clearly to callers:** the two results might not reflect the exact same point in time because mutations may be ongoing or secondary indexes update asynchronously. When the goal is merely displaying approximate progress, that can be an acceptable contract.
 
-Nếu cần query nhìn thấy mutation vừa ghi, cân nhắc `withConsistency(QueryScanConsistency.REQUEST_PLUS)` trên nhánh `findByQuery`. Tùy chọn này chờ index phù hợp đạt mức quét yêu cầu, có thể tăng latency; nó không tự tạo snapshot nguyên tử cho hai lệnh khác nhau.
+If the query needs to see recently written mutations, consider `withConsistency(QueryScanConsistency.REQUEST_PLUS)` on the `findByQuery` branch. This option waits for matching indexes to reach the requested scan level, which can increase latency; it does not create an atomic snapshot across two separate commands.
 
-### Không dùng SQL++ để tìm một key đã biết
+### Do Not Use SQL++ to Fetch a Known Key
 
-Nếu có ID `order::1001`, đọc bằng `findById` thường hiệu quả hơn query:
+When you have ID `order::1001`, reading via `findById` is typically more efficient than querying:
 
 ```java
 OrderDocument order = operations
@@ -325,17 +325,17 @@ OrderDocument order = operations
         .one("order::1001");
 ```
 
-Truy vấn theo field dùng SQL++ cần index, trong khi KV theo ID đi thẳng tới collection. Chọn đúng đường truy cập trước khi tối ưu transaction và timeout.
+Attribute queries use SQL++ and require indexes, whereas KV by ID goes directly to the collection. Pick the right access path before tuning transactions and timeouts.
 
-## 6. Đọc–sửa–ghi một document: CAS là chủ sở hữu cạnh tranh
+## 6. Read–Modify–Write on One Document: CAS Owns Concurrency
 
-Đối với một đơn hàng có nhiều người cùng cập nhật, chuỗi đơn giản là:
+For a single order updated by multiple actors, the clean sequence is:
 
-1. Đọc document và CAS đang có.
-2. Kiểm tra điều kiện nghiệp vụ.
-3. Thay đổi entity.
-4. Ghi với điều kiện phiên bản (optimistic locking).
-5. Khi CAS xung đột, đọc lại và tính lại điều kiện.
+1. Read the document and its current CAS.
+2. Validate business rules.
+3. Mutate the entity.
+4. Write with version condition (optimistic locking).
+5. On CAS conflict, re-read and recompute conditions.
 
 ```java
 import java.util.NoSuchElementException;
@@ -348,11 +348,11 @@ public OrderDocument confirmSingleOrder(String id) {
             .one(id);
 
     if (current == null) {
-        throw new NoSuchElementException("Không tồn tại đơn " + id);
+        throw new NoSuchElementException("Order does not exist: " + id);
     }
     if (!"NEW".equals(current.getStatus())) {
         throw new IllegalStateException(
-                "Chỉ được xác nhận đơn ở trạng thái NEW");
+                "Only orders in NEW status can be confirmed");
     }
 
     current.setStatus("CONFIRMED");
@@ -360,36 +360,36 @@ public OrderDocument confirmSingleOrder(String id) {
 }
 ```
 
-*Method minh họa thuộc một service đã có field `CouchbaseOperations operations` được injection.*
+*Illustrative method belonging to a service that already has an injected `CouchbaseOperations operations` field.*
 
-Khi `@Version` được đọc từ Couchbase, `save` sử dụng optimistic locking theo contract của Spring Data. Nếu document bị worker khác thay đổi, có thể nhận `OptimisticLockingFailureException`. Đây là **xung đột dữ liệu hợp lệ cần phân loại**, không phải lý do tự chuyển sang `upsertById` để ghi đè.
+When `@Version` is read from Couchbase, `save` uses optimistic locking per Spring Data's contract. If another worker modified the document, `OptimisticLockingFailureException` can be thrown. This is a **valid data conflict to classify properly**, not a reason to switch to `upsertById` to force an overwrite.
 
-### Vì sao CAS chưa giải quyết “đơn hàng + audit event”?
+### Why Doesn't CAS Solve "Order + Audit Event"?
 
-Một mutation theo CAS bảo vệ **document đơn hàng đó**. Nếu sau khi cập nhật đơn, service `insertById` một sự kiện audit khác mà lệnh thứ hai thất bại, hệ thống có thể ở trạng thái:
+A CAS mutation protects **that specific order document**. If, after updating the order, the service calls `insertById` for another audit event and the second call fails, the system can end up in this state:
 
 ```text
-Đơn hàng: CONFIRMED   (đã ghi thành công)
-Audit:    chưa có     (ghi thất bại)
+Order: CONFIRMED   (write succeeded)
+Audit: missing     (write failed)
 ```
 
-Đó là **partial success giữa hai document**. Hai lệnh thuộc một Java method không tự tạo giao dịch. Nếu yêu cầu “đổi trạng thái và ghi sự kiện phải cùng thành công hoặc cùng thất bại”, cần transaction.
+That is **partial success across two documents**. Two commands inside one Java method do not automatically create a transaction. If the requirement is "status change and event insertion must both succeed or both fail", a transaction is needed.
 
-## 7. Vòng đời transaction: ai mở, commit, rollback và retry?
+## 7. Transaction Lifecycle: Who Opens, Commits, Rolls Back, and Retries?
 
-Couchbase hỗ trợ transaction nhiều document. Spring Data Couchbase có thể tham gia transaction qua `@Transactional` hoặc transactional operator trên các phiên bản hỗ trợ; Couchbase Java SDK cũng có `cluster.transactions().run(ctx -> …)`.
+Couchbase supports multi-document transactions. Spring Data Couchbase can participate in transactions via `@Transactional` or transactional operators on supported versions; the Couchbase Java SDK also provides `cluster.transactions().run(ctx -> …)`.
 
-Tư duy đúng:
+Right mental model:
 
-- **Application service** quyết định ranh giới transaction ở một use case.
-- **Transaction manager/context** thực hiện cơ chế commit/rollback.
-- **Các thao tác trong transaction** phải tham gia đúng context đó.
-- **Transaction callback có thể chạy lại** do xung đột/retry của thư viện; code bên trong phải được thiết kế có thể thực thi lại an toàn.
-- **Email, gọi cổng thanh toán, message broker trực tiếp** không được Couchbase tự rollback khi transaction thất bại.
+- **Application service** defines the transaction boundary for a use case.
+- **Transaction manager/context** executes commit/rollback mechanics.
+- **Operations inside the transaction** must participate in that exact context.
+- **Transaction callbacks can re-run** due to library conflict/retry handling; code inside must be designed to execute safely on retries.
+- **Emails, payment gateway calls, direct message broker publishes** are not automatically rolled back by Couchbase when a transaction fails.
 
-### 7.1. Spring Data: @Transactional ở ranh giới public service
+### 7.1. Spring Data: @Transactional at the Public Service Boundary
 
-Ví dụ nghiệp vụ xác nhận đơn và tạo dấu vết audit trong cùng transaction:
+Business example confirming an order and creating an audit trail in the same transaction:
 
 ```java
 package com.example.commerce;
@@ -420,21 +420,21 @@ public class OrderWorkflowService {
 
         if (order == null) {
             throw new NoSuchElementException(
-                    "Không tìm thấy đơn hàng " + orderId);
+                    "Order not found: " + orderId);
         }
         if (!tenantId.equals(order.getTenantId())) {
             throw new SecurityException(
-                    "Không có quyền thao tác trên đơn hàng");
+                    "Not authorized to operate on this order");
         }
 
-        // Lặp cùng commandId có thể được xem là đã xử lý.
+        // Repeating the same commandId can be treated as already processed.
         if ("CONFIRMED".equals(order.getStatus())
                 && commandId.equals(order.getLastCommandId())) {
             return;
         }
         if (!"NEW".equals(order.getStatus())) {
             throw new IllegalStateException(
-                    "Trạng thái không cho phép xác nhận");
+                    "Status does not allow confirmation");
         }
 
         order.setStatus("CONFIRMED");
@@ -452,28 +452,28 @@ public class OrderWorkflowService {
 }
 ```
 
-Với **Spring Data Couchbase transaction manager đã cấu hình và kích hoạt**, hai thao tác Template nêu trên có thể tham gia cùng transaction. Tài liệu Spring Data Couchbase yêu cầu entity trong giao dịch có `@Version Long` để lưu CAS.
+With a **configured and enabled Spring Data Couchbase transaction manager**, the two Template operations above can participate in the same transaction. Spring Data Couchbase documentation requires transactional entities to have `@Version Long` to store CAS.
 
-Các điều kiện phải kiểm tra trước khi dùng ví dụ thật:
+Conditions to verify before using this example in production:
 
-1. Ứng dụng đã bật transaction management và có `CouchbaseTransactionManager` phù hợp; nếu có nhiều transaction manager, chọn chính xác manager Couchbase.
-2. Method `@Transactional` được gọi qua **Spring proxy** từ bean khác, không self-invocation (ví dụ `this.confirm(...)`) khiến advice bị bỏ qua ở chế độ proxy thông thường.
-3. Các operation của Template/repository dùng trong method thực sự được phiên bản Spring Data hỗ trợ tham gia transaction; không tùy tiện xen một lệnh SDK thường với transaction.
-4. Mỗi entity có `@Version Long` và mapping đúng collection.
-5. `commandId` do server xác thực, bất biến cho một yêu cầu. Chỉ chứa dữ liệu công việc thuần trong body vì framework có thể thực thi lại transaction.
-6. Idempotency thực tế còn phải xử lý request đồng thời, timeout/commit ambiguous và khả năng command ID bị dùng nhầm cho đơn khác.
+1. The application has transaction management enabled and an appropriate `CouchbaseTransactionManager`; if multiple transaction managers exist, explicitly select the Couchbase manager.
+2. The `@Transactional` method is invoked through a **Spring proxy** from another bean, not via self-invocation (e.g., `this.confirm(...)`) which bypasses proxy advice in default proxy mode.
+3. The Template/repository operations used in the method are actually supported by your Spring Data version for transaction participation; do not arbitrarily mix plain SDK calls into a transaction.
+4. Every entity has `@Version Long` and maps to the right collection.
+5. `commandId` is server-validated and immutable for a request. Keep only pure work logic inside the body since the framework may replay the transaction.
+6. Production idempotency must also handle concurrent requests, timeout/ambiguous commits, and the possibility of a command ID being misused for a different order.
 
-**Lưu ý:** `@Transactional` không làm tất cả thao tác bất kỳ trở thành transactional. Những query/operation nằm ngoài tập được hỗ trợ, hoặc thực hiện trên client không tham gia context, cần được đánh giá riêng; không suy luận từ cú pháp annotation.
+**Note:** `@Transactional` does not make every arbitrary operation transactional. Queries/operations outside the supported set, or executed on a client not participating in the context, must be evaluated separately; never infer transactionality from annotation syntax alone.
 
-### 7.2. Không tự commit khi Spring là chủ sở hữu transaction
+### 7.2. Do Not Manually Commit When Spring Owns the Transaction
 
-Trong method `@Transactional` ở trên, code **không** tự gọi `commit()` hoặc `rollback()`. Nó trả về hoặc ném exception; transaction manager xử lý vòng đời theo contract. Đừng tạo transaction SDK thứ hai lồng tùy tiện chỉ vì một helper muốn được “an toàn hơn”.
+Inside the `@Transactional` method above, the code does **not** manually call `commit()` or `rollback()`. It returns or throws an exception; the transaction manager manages the lifecycle per contract. Never open a second nested SDK transaction arbitrarily just because a helper wants to feel "safer".
 
-Một phương thức helper được gọi cùng luồng, cùng context Spring chỉ nên làm thao tác dữ liệu phù hợp. Các ranh giới phức tạp như propagation, isolation hay kết hợp với JDBC phải được thiết kế và xác minh theo đúng transaction manager; không mặc nhiên có một transaction phân tán tự động giữa Couchbase và database khác.
+A helper method invoked on the same thread within the same Spring context should simply perform the appropriate data operations. Complex boundaries such as propagation, isolation, or combining with JDBC must be designed and verified against the exact transaction manager; never assume an automatic distributed transaction spans Couchbase and another database.
 
-### 7.3. SDK: transaction callback sở hữu nhóm thao tác qua ctx
+### 7.3. SDK: Transaction Callback Owns Its Operation Group via ctx
 
-Ví dụ thuần Couchbase Java SDK, không dùng converter Spring Data trong cùng đoạn:
+Pure Couchbase Java SDK example without Spring Data converters in the same snippet:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -507,7 +507,7 @@ public class DirectOrderTransaction {
 
             if (!"NEW".equals(content.getString("status"))) {
                 throw new IllegalStateException(
-                        "Đơn không còn ở trạng thái NEW");
+                        "Order is no longer in NEW status");
             }
 
             content.put("status", "CONFIRMED");
@@ -526,46 +526,46 @@ public class DirectOrderTransaction {
 }
 ```
 
-`ctx.get`, `ctx.replace` và `ctx.insert` là API transactional của SDK. **Không dùng `orders.upsert(…)` hoặc `events.insert(…)` (lệnh SDK thường) bên trong callback rồi tưởng chúng thuộc transaction.** Callback có thể được chạy lại, nên không gọi thanh toán, gửi email hoặc sinh UUID mới trong đó.
+`ctx.get`, `ctx.replace`, and `ctx.insert` are the SDK's transactional APIs. **Never call `orders.upsert(…)` or `events.insert(…)` (standard SDK calls) inside the callback assuming they belong to the transaction.** Because the callback may re-run, never charge payments, send emails, or generate new UUIDs inside it.
 
-Đường SDK thuần này trả/nhận `JsonObject`. Nó không tự áp dụng `@Document`, `@Field`, `@Version` hay Spring Data entity callbacks. Spring Data có hỗ trợ transaction qua Template trong một số cơ chế tích hợp, nhưng cần chọn **một đường giao dịch chủ đạo cho use case** và kiểm chứng mọi thao tác có tham gia đúng context.
+This pure SDK path sends/receives `JsonObject`. It does not automatically apply `@Document`, `@Field`, `@Version`, or Spring Data entity callbacks. Spring Data supports transactions via Template in certain integrations, yet you must pick **one primary transaction path per use case** and verify every operation participates in the right context.
 
-## 8. Bên ngoài transaction: side effect và transactional outbox
+## 8. Outside the Transaction: Side Effects and Transactional Outbox
 
-Giả sử sau khi xác nhận đơn, ứng dụng phải gửi email và publish sự kiện cho hệ thống vận chuyển. Một cách viết dễ gây lỗi:
+Suppose after confirming an order, the application must send an email and publish an event to a shipping system. An error-prone way to write it:
 
 ```java
 @Transactional
 public void confirmAndNotify(...) {
-    // Đọc và ghi đơn...
-    // Gửi email ngay ở đây: SAI nếu transaction retry/rollback.
-    // Publish message ra broker ngay ở đây: SAI nếu chưa commit.
+    // Read and write order...
+    // Send email right here: WRONG if transaction retries/rolls back.
+    // Publish message to broker right here: WRONG before commit.
 }
 ```
 
-Nếu callback bị chạy lại, có thể gửi hai email. Nếu email thành công nhưng database rollback, khách hàng nhận thông báo cho đơn chưa được xác nhận.
+If the callback re-runs, two emails can be sent. If the email succeeds and the database rolls back, the customer receives a notification for an unconfirmed order.
 
-**Chiến lược outbox:** trong transaction chỉ thay đổi đơn và ghi một **outbox event document** có ID ổn định. Một worker khác đọc outbox sau commit rồi publish/gửi thông báo; đánh dấu trạng thái gửi thành công hoặc retry với idempotency của consumer.
+**Outbox strategy:** inside the transaction, only update the order and insert an **outbox event document** with a deterministic ID. A separate worker reads the outbox after commit and publishes/notifies; it marks delivery status or retries alongside consumer idempotency.
 
 ```mermaid
 flowchart LR
     A["OrderWorkflowService"] --> B["Transaction"]
-    B --> C["Cập nhật OrderDocument"]
+    B --> C["Update OrderDocument"]
     B --> D["Insert OutboxEvent"]
     C --> E["Commit"]
     D --> E
     E --> F["Outbox worker"]
     F --> G["Publish message / email"]
-    G --> H["Đối soát delivery và deduplication"]
+    G --> H["Delivery reconciliation and deduplication"]
 ```
 
-Outbox không tự tạo exactly-once delivery. Worker có thể publish thành công rồi timeout khi đánh dấu trạng thái, dẫn đến publish lại. Thiết kế downstream idempotency key và retry/observability là bắt buộc khi tác vụ quan trọng. TTL của outbox cũng phải dựa trên retention/audit policy, không xóa quá sớm trước khi delivery được xác nhận.
+Outbox does not automatically guarantee exactly-once delivery. A worker can publish successfully and then time out while marking status, causing a duplicate publish. Downstream idempotency keys and retry/observability design are mandatory for critical tasks. Outbox TTL must also align with retention/audit policies rather than expiring prematurely before delivery is confirmed.
 
-## 9. Vòng đời reactive: trả publisher, không sở hữu subscription trong service
+## 9. Reactive Lifecycle: Return the Publisher, Do Not Own Subscriptions in the Service
 
-Ở WebFlux, `ReactiveCouchbaseOperations` trả `Mono<T>`/`Flux<T>`. Application service **xây pipeline**, còn framework/subscriber ở ranh giới hệ thống chịu trách nhiệm kích hoạt và hủy khi phù hợp.
+In WebFlux, `ReactiveCouchbaseOperations` returns `Mono<T>`/`Flux<T>`. The application service **builds the pipeline**, while the framework/subscriber at the system boundary is responsible for triggering and canceling it appropriately.
 
-Ví dụ chỉ cập nhật **một** document:
+Example updating **one** document:
 
 ```java
 import java.util.NoSuchElementException;
@@ -587,12 +587,12 @@ public class ReactiveOrderWorkflow {
                 .one(id)
                 .switchIfEmpty(Mono.error(
                         new NoSuchElementException(
-                                "Không tìm thấy đơn " + id)))
+                                "Order not found: " + id)))
                 .flatMap(current -> {
                     if (!"NEW".equals(current.getStatus())) {
                         return Mono.error(
                                 new IllegalStateException(
-                                        "Trạng thái không hợp lệ"));
+                                        "Invalid status"));
                     }
 
                     current.setStatus("CONFIRMED");
@@ -602,14 +602,14 @@ public class ReactiveOrderWorkflow {
 }
 ```
 
-Trong method này:
+In this method:
 
-- `findById(...).one(id)` phát entity khi có document; không có document thì `Mono.empty()`.
-- `switchIfEmpty` biến tình trạng không có document thành lỗi nghiệp vụ rõ ràng.
-- `flatMap` chỉ ghi sau khi có entity hợp lệ; kết quả `save` được nối thành một pipeline.
-- Method **không** gọi `subscribe()`, `block()` hoặc bắt đầu một luồng độc lập rồi trả về trước khi ghi xong.
+- `findById(...).one(id)` emits the entity if found; otherwise `Mono.empty()`.
+- `switchIfEmpty` turns the absent-document case into a clear business error.
+- `flatMap` writes only after obtaining a valid entity; the `save` result is chained into one pipeline.
+- The method does **not** call `subscribe()`, `block()`, or start a detached thread and return before the write completes.
 
-Một controller WebFlux có thể trả publisher cho framework:
+A WebFlux controller can return the publisher to the framework:
 
 ```java
 @PostMapping("/orders/{id}/confirm")
@@ -620,9 +620,9 @@ public Mono<OrderResponse> confirm(@PathVariable String id) {
 }
 ```
 
-*Mẫu controller trên giả định `workflow` là bean `ReactiveOrderWorkflow` đã inject, `OrderResponse` là DTO và các annotation/import Spring WebFlux đã có trong dự án.*
+*The controller sample above assumes `workflow` is an injected `ReactiveOrderWorkflow` bean, `OrderResponse` is a DTO, and Spring WebFlux annotations/imports are present in the project.*
 
-### 9.1. Ghép hai mutation reactive chưa phải một transaction
+### 9.1. Chaining Two Reactive Mutations Is Not Yet a Transaction
 
 ```java
 public Mono<OrderDocument> confirmAndAudit(String id,
@@ -639,30 +639,30 @@ public Mono<OrderDocument> confirmAndAudit(String id,
 }
 ```
 
-Đoạn trên bảo đảm **thứ tự thực thi trong pipeline**: ghi đơn thành công rồi mới tạo event. Nhưng nếu ghi event thất bại, đơn đã được cập nhật; đây không phải atomicity. Nếu bắt buộc cùng commit, dùng **reactive Couchbase transaction** hoặc phương thức `@Transactional` được hỗ trợ cho reactive với cấu hình transaction manager/operator đúng phiên bản.
+The snippet above guarantees **execution order in the pipeline**: the order write succeeds before creating the event. However, if event insertion fails, the order is already updated; this is not atomicity. If committing together is mandatory, use **reactive Couchbase transactions** or `@Transactional` supported for reactive with the proper transaction manager/operator configuration for your version.
 
-**Phân biệt:** `thenReturn(saved)` chỉ chờ publisher mutation hoàn tất rồi trả `saved`, không hề tạo transaction hay rollback thao tác trước đó. Cũng không được dùng `flatMap` sau một `Mono<Void>` rồi chờ lambda chạy: publisher rỗng chỉ phát complete, cần `then(...)`.
+**Distinction:** `thenReturn(saved)` merely waits for the mutation publisher to complete and then returns `saved`; it neither creates a transaction nor rolls back earlier operations. Also never chain `flatMap` after a `Mono<Void>` expecting the lambda to run: an empty publisher only signals completion, so `then(...)` is required.
 
-### 9.2. Một publisher có thể được thực thi nhiều lần
+### 9.2. A Publisher Can Execute Multiple Times
 
-Một `Mono` thường là lazy. Nếu được subscribe hai lần, pipeline có thể thực hiện hai lần đọc/ghi. Với thao tác insert, lần thứ hai có thể báo trùng ID; với update, CAS cũ có thể dẫn đến conflict; với gửi sự kiện, có thể tạo side effect lặp.
+A `Mono` is typically lazy. If subscribed twice, the pipeline can execute reads/writes twice. On insert, the second run can hit duplicate ID; on update, stale CAS can cause conflict; on sending events, duplicate side effects can happen.
 
-Không gọi `subscribe()` bên trong service như sau:
+Never call `subscribe()` inside a service like this:
 
 ```java
-// MẪU SAI: fire-and-forget, caller không biết lúc nào hoàn thành.
+// ANTI-PATTERN: fire-and-forget; caller does not know when it finishes.
 public Mono<OrderDocument> unsafe(String id) {
     Mono<OrderDocument> work = confirmSingle(id);
     work.subscribe();
-    return work; // Subscriber của caller có thể chạy lại work.
+    return work; // Caller's subscriber may run work a second time.
 }
 ```
 
-**Cách đúng:** trả chính publisher, để caller/controller/worker điều phối subscription, timeout, retry và lỗi. Đối với background job đã có orchestrator riêng, subscription nằm ở ranh giới job với quy tắc lifecycle rõ ràng, không bị rải trong helper.
+**Right approach:** return the publisher itself and let the caller/controller/worker coordinate subscription, timeouts, retries, and errors. For background jobs with their own orchestrator, subscription sits at the job boundary with explicit lifecycle rules rather than scattered in helpers.
 
-### 9.3. flatMap, concatMap và thứ tự khi xử lý nhiều ID
+### 9.3. flatMap, concatMap, and Ordering When Processing Multiple IDs
 
-`flatMap` có thể xử lý nhiều item đồng thời và không bảo đảm thứ tự kết quả theo nguồn. `concatMap` tuần tự hóa việc xử lý và giữ thứ tự trong pipeline:
+`flatMap` can process multiple items concurrently and does not preserve source order. `concatMap` serializes processing and preserves pipeline order:
 
 ```java
 public Flux<OrderDocument> confirmSequentially(
@@ -672,19 +672,19 @@ public Flux<OrderDocument> confirmSequentially(
 }
 ```
 
-Dùng `concatMap` khi thứ tự hoặc việc tránh quá nhiều mutation đồng thời quan trọng. Dùng `flatMap` với giới hạn concurrency khi các ID độc lập và không cần thứ tự; nếu nhiều item cùng trỏ đến **cùng document**, CAS conflict vẫn có thể xảy ra. Dù xử lý tuần tự trong `Flux`, nhiều document vẫn không thuộc một transaction nếu chưa có transaction context.
+Use `concatMap` when ordering or avoiding excessive concurrent mutations matters. Use `flatMap` with bounded concurrency when IDs are independent and ordering is unnecessary; if multiple items point to the **same document**, CAS conflicts can still occur. Even when processed sequentially in a `Flux`, multiple documents still do not belong to a transaction without an explicit transaction context.
 
-### 9.4. Cancellation và timeout không đồng nghĩa rollback
+### 9.4. Cancellation and Timeout Do Not Mean Rollback
 
-Reactor `timeout(Duration)` giới hạn thời gian chờ tín hiệu của publisher. Nó không tự bảo đảm một mutation server đã tiếp nhận bị hoàn tác. Một HTTP client đóng kết nối có thể hủy subscriber, nhưng việc ghi đã gửi sang Couchbase có thể hoàn tất hoặc có trạng thái chưa chắc chắn.
+Reactor's `timeout(Duration)` limits how long to wait for publisher signals. It does not guarantee a mutation already accepted by the server is undone. An HTTP client closing its connection can cancel the subscriber, while a write already sent to Couchbase may complete or remain in an ambiguous state.
 
-Vì vậy cần idempotency, deadline thống nhất và quy tắc đối soát kết quả khi caller retry. Tránh gọi `block()` trên event loop WebFlux.
+Therefore, idempotency, unified deadlines, and result-reconciliation rules are needed when callers retry. Avoid calling `block()` on a WebFlux event loop.
 
-## 10. Vòng đời query, stream và bộ nhớ
+## 10. Lifecycle of Queries, Streams, and Memory
 
-### 10.1. Tạo Query theo mỗi lời gọi
+### 10.1. Create a Query Per Call
 
-`Query` và các builder điều kiện được tạo cho thao tác hiện tại. Đừng chia sẻ một đối tượng Query có thể bị sửa cấu hình skip/limit/sort giữa nhiều request.
+`Query` and criteria builders are created for the current operation. Do not share a `Query` object whose skip/limit/sort config could be mutated across multiple requests.
 
 ```java
 public List<OrderEventDocument> recentEvents(String orderId) {
@@ -699,11 +699,11 @@ public List<OrderEventDocument> recentEvents(String orderId) {
 }
 ```
 
-Không chạy query không giới hạn rồi gọi `list.subList(0, 50)` tại Java: như vậy dữ liệu đã được tải về trước khi cắt. Nếu cần paging, truyền `Pageable`/limit/sort vào `Query` và thiết kế index phù hợp.
+Do not run an unbounded query and then call `list.subList(0, 50)` in Java: that loads all data before slicing. If paging is needed, pass `Pageable`/limit/sort into `Query` and design matching indexes.
 
-### 10.2. Stream có phạm vi sử dụng riêng
+### 10.2. Streams Have Their Own Usage Scope
 
-Với terminal `stream()`, caller sở hữu `Stream<T>` và nên đóng theo Java resource contract:
+With the `stream()` terminal, the caller owns `Stream<T>` and should close it per Java's resource contract:
 
 ```java
 try (java.util.stream.Stream<OrderEventDocument> stream =
@@ -719,28 +719,28 @@ try (java.util.stream.Stream<OrderEventDocument> stream =
 }
 ```
 
-*Đoạn trên giả định có biến `orderId` và `operations` hợp lệ.*
+*The snippet above assumes valid `orderId` and `operations` variables.*
 
-Không giữ Stream bên trong field singleton hoặc trả nó ra controller khi scope tài nguyên không còn kiểm soát được. `stream()` không phải lối tắt để bỏ qua chi phí query, index hoặc bộ nhớ cho một tập dữ liệu khổng lồ.
+Never keep a Stream in a singleton field or return it to a controller where resource scope can no longer be controlled. `stream()` is not a shortcut to bypass query, index, or memory costs for massive datasets.
 
-### 10.3. Scope/collection phải nhất quán trong use case
+### 10.3. Scope/Collection Must Stay Consistent Within a Use Case
 
-Các entity đã có `@Scope("commerce")` và `@Collection` tương ứng. Nếu một lời gọi ghi bị override sang `archive.orders`, còn lời gọi đọc sau đó quay về default `commerce.orders`, cùng ID sẽ dẫn tới **hai document độc lập**.
+Entities already carry `@Scope("commerce")` and their corresponding `@Collection`. If a write call overrides to `archive.orders` while a subsequent read falls back to default `commerce.orders`, the same ID accesses **two independent documents**.
 
-Nên có quy ước rõ:
+Follow clear conventions:
 
-- Metadata entity phù hợp nơi lưu mặc định.
-- Override `inScope`/`inCollection` chỉ tại use case yêu cầu rõ ràng và cùng sử dụng resolver đã xác thực.
-- Với multi-tenant, tenant lấy từ security context; không chấp nhận tên collection raw tùy ý từ HTTP client.
-- Các thao tác trong transaction phải tác động **đúng collection**. Transaction không tự phát hiện sai tenant hoặc sai không gian tên.
+- Entity metadata matches the default storage location.
+- Override `inScope`/`inCollection` only in use cases that explicitly require it and use the same validated resolver.
+- In multi-tenant setups, derive tenant from the security context; never accept arbitrary raw collection names from HTTP clients.
+- Operations inside a transaction must target the **exact right collections**. Transactions do not automatically detect wrong tenants or wrong namespaces.
 
-## 11. TTL và CAS: vòng đời document thuộc chính sách dữ liệu
+## 11. TTL and CAS: Document Lifecycles Belong to Data Policy
 
-Vòng đời một document khác hoàn toàn vòng đời một request. Document có thể còn tồn tại nhiều năm, vài giờ hoặc tự hết hạn sau phút.
+A document's lifecycle is completely separate from a request's lifecycle. Documents may live for years, a few hours, or expire automatically after minutes.
 
-### 11.1. TTL định nghĩa retention, không phải timeout request
+### 11.1. TTL Defines Retention, Not Request Timeout
 
-Ví dụ token xác nhận chỉ tồn tại 10 phút:
+Example verification token lasting only 10 minutes:
 
 ```java
 import java.time.Duration;
@@ -753,118 +753,118 @@ operations.insertById(CheckoutToken.class)
         .one(token);
 ```
 
-*`CheckoutToken` ở ví dụ là entity riêng của collection token có `@Id`; cần khai báo mapping tương ứng trong dự án.*
+*`CheckoutToken` in the example is a separate entity for a token collection with `@Id`; declare its corresponding mapping in the project.*
 
-- `withExpiry` đặt expiry metadata của document, không phải timeout của lệnh insert.
-- Không gán TTL ngắn cho document đơn hàng cần lưu giữ theo retention policy.
-- Mutation về sau có thể đặt lại hoặc bảo toàn TTL tùy option/API; fixed expiry và sliding expiry là hai chính sách khác nhau.
-- Nếu document đã hết hạn, một `replace` có thể thất bại; không tự `upsert` để hồi sinh token đã bị loại bỏ theo chính sách.
+- `withExpiry` sets the document's expiry metadata, not the timeout of the insert command.
+- Never attach short TTLs to order documents that must be kept per retention policies.
+- Subsequent mutations may reset or preserve TTL depending on options/APIs; fixed expiry and sliding expiry are two different policies.
+- If a document has expired, a `replace` can fail; do not automatically `upsert` to resurrect a token removed by policy.
 
-### 11.2. CAS là điều kiện của một mutation, không phải khóa toàn use case
+### 11.2. CAS Is a Condition on One Mutation, Not a Lock for the Entire Use Case
 
-`@Version` chứa CAS của entity. CAS cũ có thể không còn khớp khi worker khác thay đổi document, kể cả lúc hai worker cùng thao tác một trạng thái nghiệp vụ.
+`@Version` holds the entity's CAS. An old CAS can stop matching when another worker modifies the document, even when both workers act on the same business status.
 
-Khi có conflict, quyết định retry thuộc use case. Ví dụ xử lý “đơn mới → đã xác nhận” có thể đọc lại và chỉ cho phép chuyển trạng thái nếu vẫn `NEW`. Không retry vô hạn bằng entity giữ CAS cũ.
+When a conflict happens, the retry decision belongs to the use case. For instance, handling "new order → confirmed" can re-read and allow the transition only if status is still `NEW`. Never retry indefinitely with an entity holding a stale CAS.
 
-### 11.3. Durability và transaction có phạm vi khác nhau
+### 11.3. Durability and Transactions Have Different Scopes
 
-Một thao tác `insertById(OrderDocument.class).withDurability(DurabilityLevel.MAJORITY).one(order)` yêu cầu mức xác nhận ghi của cluster cho mutation đó. Nhưng durability **không** biến hai document ghi liên tiếp thành một transaction và không tạo điều kiện CAS. Với transaction, để transaction manager/SDK quản lý cấu hình durability/timeout tương ứng theo phiên bản; không tự tách mutation ra khỏi context vì muốn truyền một option đặc biệt.
+An `insertById(OrderDocument.class).withDurability(DurabilityLevel.MAJORITY).one(order)` call requests cluster write acknowledgment for that mutation. However, durability does **not** turn two consecutive document writes into a transaction and does not create a CAS check. Inside transactions, let the transaction manager/SDK manage durability/timeout settings per your version; never pull a mutation out of the transaction context just to pass a custom option.
 
-## 12. Deadline, lỗi và retry: trách nhiệm của use case
+## 12. Deadlines, Errors, and Retries: Responsibility of the Use Case
 
-Một API có thể thực hiện hai lệnh Couchbase và một bước xử lý nghiệp vụ. Nếu mỗi lệnh có timeout năm giây, tổng request có thể vượt mốc năm giây; retry còn cộng thêm thời gian. Cần phân rã latency budget và tránh duplicate work.
+An API may run two Couchbase commands and one business step. If each command has a five-second timeout, the total request can exceed five seconds; retries add even more time. Break down the latency budget and avoid duplicate work.
 
-| Tình huống | Ý nghĩa | Trách nhiệm |
+| Situation | Meaning | Responsibility |
 | --- | --- | --- |
-| Không tìm thấy document khi đọc KV | Có thể key sai, sai collection hoặc đã TTL | Service phân biệt 404 nghiệp vụ với lỗi hạ tầng |
-| `OptimisticLockingFailureException` | CAS đã đổi so với bản đọc | Application service đọc lại, tính lại luật, retry có giới hạn hoặc trả 409 |
-| Transaction failed | Nhóm thao tác không commit theo kết quả đã xác nhận | Transaction manager/context xử lý rollback/retry; service phân loại lỗi |
-| Commit ambiguous | Không thể khẳng định giao dịch đã commit hay chưa | Đối soát bằng command ID/state trước khi chạy lại |
-| Query SQL++ không thấy mutation mới | Secondary index có thể cập nhật bất đồng bộ | Chọn KV theo ID hoặc REQUEST_PLUS khi phù hợp |
-| Timeout ghi | Có thể server đã nhận hoặc hoàn tất ghi | Không kết luận chắc chắn thất bại; idempotency và đối soát |
-| Client reactive cancel | Subscriber dừng chờ kết quả | Không giả định server rollback mutation |
-| Gửi email trong transaction callback | Side effect có thể bị lặp hoặc xảy ra trước commit | Đưa ra ngoài transaction, thường qua outbox |
+| Document not found on KV read | May be wrong key, wrong collection, or expired by TTL | Service distinguishes business 404 from infrastructure errors |
+| `OptimisticLockingFailureException` | CAS changed since read | Application service re-reads, recomputes rules, bounded retry or return 409 |
+| Transaction failed | Operation group did not commit per confirmed outcome | Transaction manager/context handles rollback/retry; service classifies error |
+| Commit ambiguous | Cannot confirm whether transaction committed | Reconcile by command ID/state before running again |
+| SQL++ query misses recent mutation | Secondary index may update asynchronously | Choose KV by ID or REQUEST_PLUS when appropriate |
+| Write timeout | Server may have received or completed the write | Do not conclude failure with certainty; idempotency and reconciliation |
+| Reactive client cancels | Subscriber stops waiting for result | Do not assume server rolled back the mutation |
+| Sending email inside transaction callback | Side effect can repeat or happen before commit | Move outside transaction, typically via outbox |
 
-### Mẫu quyết định retry
+### Retry Decision Pattern
 
-1. Xác định thao tác thất bại hay kết quả **chưa rõ**.
-2. Kiểm tra có khả năng phục hồi bằng retry hay không (lỗi quyền, sai index không thể sửa bằng retry mù).
-3. Xác định thao tác đã có **idempotency key** hoặc điều kiện CAS/transaction thích hợp chưa.
-4. Với CAS conflict, **đọc lại document** và kiểm tra lại toàn bộ quy tắc nghiệp vụ.
-5. Với transaction commit ambiguous, **đối soát trạng thái** theo command ID trước khi tạo giao dịch mới.
-6. Giới hạn số lần retry, backoff/jitter và tổng deadline.
+1. Determine whether the operation definitely failed or its outcome is **uncertain**.
+2. Check if the error is recoverable by retry (permission errors and missing indexes cannot be fixed by blind retries).
+3. Verify the operation already has an **idempotency key** or proper CAS/transaction conditions.
+4. On CAS conflicts, **re-read the document** and re-evaluate all business rules.
+5. On ambiguous transaction commits, **reconcile state** by command ID before starting a new transaction.
+6. Bound retry counts, backoff/jitter, and overall deadline.
 
-Không bắt mọi `Exception` rồi trả `null` hoặc `Collections.emptyList()`. Làm vậy khiến caller không biết use case đã thực sự hoàn thành, thất bại hay chỉ không có dữ liệu.
+Never catch all `Exception` types and return `null` or `Collections.emptyList()`. Doing so leaves callers unable to tell whether the use case succeeded, failed, or simply had no data.
 
-## 13. Không trộn các cam kết nhất quán
+## 13. Do Not Mix Consistency Guarantees
 
-Các tình huống sau rất dễ bị đồng nhất sai:
+The following scenarios are easily conflated:
 
-| Muốn bảo đảm | Cơ chế thích hợp | Không dùng để thay thế |
+| Desired Guarantee | Right Mechanism | Do NOT Use as a Substitute |
 | --- | --- | --- |
-| Một document không bị ghi đè từ bản đọc cũ | CAS/optimistic locking | Durability cao |
-| Hai document cùng commit hoặc cùng rollback | Couchbase Transactions | Hai lệnh trong một Java method |
-| Query theo field nhận biết index mới được cập nhật | Query scan consistency `REQUEST_PLUS` khi phù hợp | CAS |
-| Mutation đạt mức xác nhận replication/persistence | Durability | Transaction hoặc uniqueness |
-| Document tự hết hạn sau thời gian | TTL/expiry | Timeout request |
-| Khách không xử lý trùng khi client retry | Idempotency key + đối soát nghiệp vụ | Chỉ dựa vào HTTP timeout hoặc subscribe một lần |
-| Truy vấn theo field đủ nhanh | Secondary index + query plan | Tăng timeout vô hạn |
-| Nhiều request cùng dùng tài nguyên kết nối an toàn | Reuse client do Spring/SDK quản lý | Mở/đóng Cluster theo từng request |
+| One document is not overwritten from a stale read | CAS/optimistic locking | High durability |
+| Two documents commit or roll back together | Couchbase Transactions | Two calls inside one Java method |
+| Attribute query sees newly updated indexes | Query scan consistency `REQUEST_PLUS` when appropriate | CAS |
+| Mutation reaches replication/persistence acknowledgment | Durability | Transactions or uniqueness |
+| Document auto-expires after a duration | TTL/expiry | Request timeouts |
+| Avoid duplicate processing when client retries | Idempotency key + business reconciliation | Relying solely on HTTP timeout or single subscription |
+| Attribute query runs fast enough | Secondary index + query plan | Raising timeouts infinitely |
+| Multiple requests share connection resources safely | Client reused and managed by Spring/SDK | Opening/closing Cluster per request |
 
-Khi một use case cần **nhiều** bảo đảm cùng lúc, phải kết hợp chúng đúng phạm vi. Ví dụ “cập nhật hai document, có audit và giao hàng ngoài hệ thống” thường cần transaction cho hai document, outbox cho message và idempotency cho downstream. Tăng durability riêng không thay các cơ chế còn lại.
+When a use case needs **multiple** guarantees simultaneously, combine them within their exact scopes. For example, "update two documents, record an audit, and notify an external shipping system" typically needs a transaction for the two documents, an outbox for messaging, and idempotency downstream. Increasing durability alone does not replace the remaining mechanisms.
 
-## 14. Kiểm thử vòng đời và kiểm thử dữ liệu
+## 14. Lifecycle Testing and Data Testing
 
-Một test chỉ xác minh kết quả cuối với đường đi thuận lợi sẽ không bắt được lỗi ranh giới. Nên có các kịch bản:
+A test that only checks final output on the happy path will miss boundary bugs. Include scenarios such as:
 
-| Test | Cách thực hiện | Điều cần xác nhận |
+| Test | How to Run | What to Verify |
 | --- | --- | --- |
-| Reuse connection | Gọi nhiều request song song qua service Spring | Không tạo Cluster mới mỗi request; client không bị đóng giữa chừng |
-| Một doc, hai worker | Cùng đọc CAS rồi ghi trạng thái khác nhau | Một mutation CAS cũ bị từ chối; không có lost update |
-| Hai doc, không transaction | Gây lỗi khi insert audit sau save order | Thấy được partial success để hiểu rủi ro |
-| Hai doc, có transaction | Cố tình gây lỗi khi insert audit | Không có trạng thái commit một phần nếu giao dịch rollback |
-| Transaction callback retry | Gây conflict trong môi trường test | Không gửi email hay message trùng từ callback |
-| Self invocation | Gọi `this.confirm(...)` trong cùng bean | Xác minh advice transaction không bị vô tình bypass |
-| Reactive subscribe hai lần | Subscribe cùng publisher ghi ở môi trường thử | Quan sát khả năng chạy lại mutation và cách idempotency bảo vệ |
-| Reactive cancel/timeout | Mô phỏng request chậm, cancel | Không mặc định server không ghi; có cơ chế đối soát |
-| TTL document | Tạo token thử nghiệm có expiry ngắn | Hết hạn đúng chính sách mà không xóa đơn hàng |
-| Sai scope/collection | Cùng ID ở active/archive | Không truy cập nhầm collection hoặc tenant |
-| SQL++ index lag | Ghi KV rồi query theo field | Biết tác động của REQUEST_PLUS đến dữ liệu và latency |
-| Stream resource scope | Mở stream, xử lý trong try-with-resources | Không rò tài nguyên ở luồng xử lý kéo dài |
+| Connection reuse | Send many parallel requests through Spring service | No new Cluster per request; client not closed mid-flight |
+| One doc, two workers | Concurrently read CAS then write different statuses | Stale-CAS mutation is rejected; no lost updates |
+| Two docs, no transaction | Trigger error when inserting audit after saving order | Partial success occurs, demonstrating the risk |
+| Two docs, with transaction | Deliberately fail during audit insert | No partial-commit state when transaction rolls back |
+| Transaction callback retry | Force conflict in test environment | No duplicate emails or messages sent from callback |
+| Self invocation | Call `this.confirm(...)` within same bean | Verify transaction advice is not accidentally bypassed |
+| Reactive double subscribe | Subscribe twice to a write publisher in test environment | Observe potential re-execution and how idempotency protects |
+| Reactive cancel/timeout | Simulate slow request, cancel | Do not assume server did not write; reconciliation works |
+| TTL document | Create test token with short expiry | Expires per policy without deleting orders |
+| Wrong scope/collection | Same ID in active/archive | No accidental cross-collection or cross-tenant access |
+| SQL++ index lag | Write KV then query by field | Understand REQUEST_PLUS impact on data and latency |
+| Stream resource scope | Open stream, process inside try-with-resources | No resource leaks in long-running processing flows |
 
-Không cố tình làm hỏng dữ liệu production để kiểm chứng rollback hoặc timeout. Sử dụng môi trường tích hợp có cluster/collection riêng, có khả năng cô lập và reset dữ liệu.
+Never deliberately corrupt production data to verify rollbacks or timeouts. Use an integration environment with isolated clusters/collections capable of data isolation and reset.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Hands-On Lab
 
-Chuẩn bị bucket `appdata`, scope `commerce`, collection `orders` và `order_events`. Cấu hình Spring Data Couchbase và transaction manager phù hợp với phiên bản thư viện, cùng account có quyền cần thiết.
+Prepare bucket `appdata`, scope `commerce`, and collections `orders` and `order_events`. Configure Spring Data Couchbase and a transaction manager appropriate for your library version, along with an account having required permissions.
 
-1. **Ownership map:** Vẽ sơ đồ xác định ai tạo/đóng Cluster, ai tạo Template, ai sở hữu từng Query, transaction và reactive subscription.
-2. **Mapping:** Tạo entity `OrderDocument` và `OrderEventDocument` có `@Version Long`; kiểm tra ID metadata, CAS và collection mapping.
-3. **Đọc kết hợp:** Gọi `findById` cho đơn, rồi `findByQuery` cho các event. Tạo index `(orderId)` và quan sát query plan.
-4. **CAS:** Cho hai luồng đọc và sửa cùng đơn. Xác minh conflict và viết chính sách retry không ghi đè trái phép.
-5. **Không transaction:** Thử ghi đơn rồi cố tình để insert event thất bại. Giải thích partial success.
-6. **Có transaction:** Đặt hai mutation trong method `@Transactional` được gọi qua Spring proxy; tạo lỗi để xác minh rollback.
-7. **Idempotency:** Gửi lại cùng `commandId` và kiểm tra không tạo thêm event nghiệp vụ. Thử `commandId` mới với trạng thái không hợp lệ để thấy service từ chối.
-8. **SDK transaction:** Viết lại use case bằng `cluster.transactions().run(ctx -> …)`; kiểm tra mọi mutation trong callback đi qua `ctx`.
-9. **Side effect:** Thay lời gọi publish trực tiếp bằng outbox event; thiết kế worker đối soát delivery và xử lý publish lại.
-10. **Reactive:** Trả `Mono<OrderDocument>` từ method đọc–sửa–ghi, không gọi `subscribe()` nội bộ. Thử `thenReturn` sau insert event và xác nhận đó chưa phải transaction.
-11. **TTL:** Tạo document token tạm với expiry; giải thích vì sao token hết hạn không được tự upsert lại sau một lỗi replace.
-12. **Vận hành:** Thiết kế latency budget, log operation/collection, số lần retry, tỉ lệ CAS conflict, transaction failed/ambiguous và timeout; đề xuất cảnh báo.
+1. **Ownership map:** Draw a diagram showing who creates/closes `Cluster`, who creates `Template`, and who owns each `Query`, transaction, and reactive subscription.
+2. **Mapping:** Create `OrderDocument` and `OrderEventDocument` entities with `@Version Long`; verify ID metadata, CAS, and collection mapping.
+3. **Combined reads:** Call `findById` for an order, then `findByQuery` for events. Create index `(orderId)` and inspect the query plan.
+4. **CAS:** Have two threads read and modify the same order. Verify conflict and write a retry policy that does not overwrite illegally.
+5. **Without transaction:** Write an order then deliberately fail inserting the event. Explain partial success.
+6. **With transaction:** Put both mutations in a `@Transactional` method called via Spring proxy; trigger an error to verify rollback.
+7. **Idempotency:** Resend the same `commandId` and verify no extra business event is created. Try a new `commandId` with an invalid status to confirm rejection.
+8. **SDK transaction:** Rewrite the use case using `cluster.transactions().run(ctx -> …)`; verify every mutation inside the callback goes through `ctx`.
+9. **Side effects:** Replace direct publish calls with an outbox event; design a worker reconciling delivery and handling republication.
+10. **Reactive:** Return `Mono<OrderDocument>` from a read–modify–write method without calling `subscribe()` internally. Try `thenReturn` after event insert and confirm it is not yet a transaction.
+11. **TTL:** Create a temporary token document with expiry; explain why an expired token must not be auto-upserted after a replace failure.
+12. **Operations:** Design a latency budget, operation/collection logging, retry counts, CAS conflict rates, failed/ambiguous transaction metrics, and timeouts; propose alerts.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Nếu `OrderLookupService` được Spring inject `CouchbaseOperations`, ai có trách nhiệm đóng Cluster?
-- Hai câu `operations.save(order)` và `operations.insertById(event).one(event)` trong cùng method có mặc nhiên atomic không?
-- `@Transactional` ở public method có hiệu lực khi gọi từ `this.confirm(...)` không, trong cơ chế Spring proxy thường dùng?
-- Vì sao transaction callback không được gửi email hoặc tự sinh command ID mới mỗi lần chạy?
-- CAS có bảo vệ hai document khác collection trong cùng use case không?
-- `REQUEST_PLUS` có tạo snapshot đồng nhất cho `findById` và `findByQuery` chạy riêng lẻ không?
-- Tại sao `Mono.thenReturn(…)` chỉ diễn đạt thứ tự, chứ không cung cấp rollback?
-- Khi subscribe hai lần vào publisher ghi, những hành vi nào có thể phát sinh?
-- Khi HTTP request timeout sau một durable write, vì sao cần đối soát bằng idempotency key?
-- Resource scope của `Stream<T>` khác gì vòng đời của Spring bean `CouchbaseTemplate`?
+- If `OrderLookupService` receives an injected `CouchbaseOperations` from Spring, who is responsible for closing `Cluster`?
+- Are `operations.save(order)` and `operations.insertById(event).one(event)` inside the same method implicitly atomic?
+- Does `@Transactional` on a public method take effect when called via `this.confirm(...)` under standard Spring proxy mode?
+- Why must a transaction callback never send emails or generate a fresh command ID on every run?
+- Does CAS protect two documents in different collections within the same use case?
+- Does `REQUEST_PLUS` create a consistent snapshot across separately executed `findById` and `findByQuery` calls?
+- Why does `Mono.thenReturn(…)` only express ordering and not provide rollback?
+- When subscribing twice to a write publisher, what behaviors can arise?
+- When an HTTP request times out after a durable write, why is reconciliation via an idempotency key necessary?
+- How does the resource scope of `Stream<T>` differ from the lifecycle of the `CouchbaseTemplate` Spring bean?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html).
@@ -875,4 +875,4 @@ Chuẩn bị bucket `appdata`, scope `commerce`, collection `orders` và `order_
 - [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 - [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/).
 
-> **Giới hạn triển khai:** Ví dụ minh họa cách phân định ownership và phối hợp thao tác. Hãy đối chiếu Javadoc/transaction support của đúng phiên bản Spring Data Couchbase, Couchbase Java SDK và Spring Boot mà dự án đang dùng, đặc biệt `@Transactional`, entity `@Version Long`, manager bean, lệnh hỗ trợ transaction và retry. Nội dung thuộc bước viết Knowledge (STEP 4), chưa thay thế kiểm thử tích hợp hoặc vòng Content QA ở STEP 6.
+> **Implementation limits:** Examples illustrate how to establish ownership and compose operations. Cross-check the Javadoc/transaction support of the exact Spring Data Couchbase, Couchbase Java SDK, and Spring Boot versions used by your project—especially `@Transactional`, `@Version Long` entities, manager beans, transaction-supported commands, and retries. This content belongs to Knowledge authoring (STEP 4) and does not replace integration testing or Content QA in STEP 6.

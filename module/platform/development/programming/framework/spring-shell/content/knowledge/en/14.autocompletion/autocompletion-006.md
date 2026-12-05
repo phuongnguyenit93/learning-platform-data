@@ -1,14 +1,14 @@
-# Cấu hình gợi ý giá trị cho mô hình annotation 3.x
+# Configuring Value Suggestions for the 3.x Annotation Model
 
-Khi người dùng nhập command trong Spring Shell, phím Tab có thể hiển thị các giá trị phù hợp cho option hoặc argument hiện tại. Ví dụ, khi nhập `deploy --environment `, shell có thể gợi ý `dev`, `staging` và `production`; khi nhập `project show --name `, shell có thể gợi ý tên các dự án đang hoạt động.
+When a user types a command in Spring Shell, pressing the Tab key can display matching values for the current option or argument. For example, when typing `deploy --environment `, the shell can suggest `dev`, `staging`, and `production`; when typing `project show --name `, the shell can suggest names of active projects.
 
-Trong mô hình annotation legacy của Spring Shell 3.x, cơ chế gợi ý giá trị cho tham số được cấu hình bằng `ValueProvider` và thuộc tính `valueProvider` của `@ShellOption`. Provider nhận `CompletionContext` và trả về danh sách `CompletionProposal`. Spring Shell gọi provider khi người dùng yêu cầu hoàn thành trong shell tương tác.
+In the legacy annotation model of Spring Shell 3.x, value suggestions for a parameter are configured using `ValueProvider` and the `valueProvider` attribute of `@ShellOption`. The provider receives a `CompletionContext` and returns a list of `CompletionProposal` instances. Spring Shell calls the provider when the user requests completion in the interactive shell.
 
-Bài học tập trung vào cách gắn provider vào tham số, đăng ký provider thành Spring bean, dùng provider có sẵn cho enum và file, tự xây dựng gợi ý động từ dữ liệu ứng dụng, và kiểm thử kết quả. Nội dung cũng phân biệt gợi ý giá trị với validation, chuyển đổi kiểu và completion của shell hệ điều hành.
+This lesson focuses on attaching a provider to a parameter, registering providers as Spring beans, using built-in providers for enums and files, building dynamic suggestions from application data, and testing the results. It also distinguishes value suggestions from validation, type conversion, and OS shell completion.
 
-## 1. Gợi ý giá trị giúp người dùng nhập đúng tham số
+## 1. Value Suggestions Help Users Enter Correct Parameters
 
-Một command có thể nhận các giá trị thuộc một tập hợp đã biết:
+A command may accept values from a known set:
 
 ~~~text
 deploy --environment staging
@@ -16,15 +16,15 @@ report export --format csv
 project show --name inventory-api
 ~~~
 
-Nếu người dùng phải nhớ mọi giá trị, họ có thể nhập sai tên môi trường, định dạng hoặc tài nguyên. Completion giảm thao tác ghi nhớ bằng cách hiển thị các lựa chọn phù hợp với vị trí con trỏ hiện tại.
+If users must memorize every value, they may mistype an environment name, format, or resource. Completion reduces memorization by displaying choices suited to the current cursor position.
 
-Ví dụ, khi nhập:
+For example, when typing:
 
 ~~~text
 shell:> deploy --environment <TAB>
 ~~~
 
-Shell có thể đưa ra:
+the shell can suggest:
 
 ~~~text
 dev
@@ -32,13 +32,13 @@ staging
 production
 ~~~
 
-Khi nhập:
+When typing:
 
 ~~~text
 shell:> report export --format <TAB>
 ~~~
 
-Shell có thể đưa ra:
+the shell can suggest:
 
 ~~~text
 csv
@@ -46,21 +46,21 @@ json
 xml
 ~~~
 
-Completion cải thiện khả năng khám phá command và giá trị tham số. Nó không tự bảo đảm giá trị được chọn hợp lệ hoặc người dùng có quyền sử dụng giá trị đó. Command vẫn cần validation và kiểm tra nghiệp vụ khi thực thi.
+Completion improves discoverability of commands and parameter values. It does not guarantee by itself that a chosen value is valid or that the user has permission to use it. Commands still require validation and business checks at execution time.
 
-## 2. Các thành phần của completion trong Spring Shell 3.x
+## 2. Completion Components in Spring Shell 3.x
 
-Trong mô hình annotation legacy, các kiểu quan trọng thuộc package `org.springframework.shell` và `org.springframework.shell.standard`:
+In the legacy annotation model, key types belong to `org.springframework.shell` and `org.springframework.shell.standard`:
 
-| Thành phần | Package | Vai trò |
+| Component | Package | Role |
 |---|---|---|
-| `ValueProvider` | `org.springframework.shell.standard` | Hợp đồng tạo gợi ý cho tham số |
-| `CompletionContext` | `org.springframework.shell` | Cung cấp ngữ cảnh dòng lệnh tại vị trí Tab |
-| `CompletionProposal` | `org.springframework.shell` | Biểu diễn một giá trị được đề xuất |
-| `@ShellOption` | `org.springframework.shell.standard` | Gắn provider vào tham số |
-| `@ShellMethod` | `org.springframework.shell.standard` | Khai báo command method |
+| `ValueProvider` | `org.springframework.shell.standard` | Contract for generating parameter suggestions |
+| `CompletionContext` | `org.springframework.shell` | Provides command-line context at the Tab position |
+| `CompletionProposal` | `org.springframework.shell` | Represents a suggested value |
+| `@ShellOption` | `org.springframework.shell.standard` | Attaches a provider to a parameter |
+| `@ShellMethod` | `org.springframework.shell.standard` | Declares a command method |
 
-Hợp đồng `ValueProvider` rất nhỏ:
+The `ValueProvider` contract is minimal:
 
 ~~~java
 public interface ValueProvider {
@@ -70,26 +70,26 @@ public interface ValueProvider {
 }
 ~~~
 
-Spring Shell truyền `CompletionContext` cho phương thức `complete`. Provider trả về danh sách `CompletionProposal` tương ứng với vị trí người dùng đang nhập.
+Spring Shell passes a `CompletionContext` to the `complete` method. The provider returns a list of `CompletionProposal` items corresponding to the position where the user is typing.
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhấn Tab"] --> B["Spring Shell tạo CompletionContext"]
-    B --> C["Xác định tham số và ValueProvider"]
-    C --> D["Gọi complete(context)"]
-    D --> E["Provider tạo CompletionProposal"]
-    E --> F["JLine hiển thị các lựa chọn"]
-    F --> G["Người dùng chọn hoặc tiếp tục nhập"]
-    G --> H["Command nhận giá trị khi thực thi"]
+    A["User presses Tab"] --> B["Spring Shell creates CompletionContext"]
+    B --> C["Identifies parameter and ValueProvider"]
+    C --> D["Calls complete(context)"]
+    D --> E["Provider creates CompletionProposal items"]
+    E --> F["JLine displays choices"]
+    F --> G["User selects or continues typing"]
+    G --> H["Command receives value at execution"]
 ~~~
 
-Với command khai báo bằng annotation, provider được chỉ định trực tiếp trên `@ShellOption` của tham số cần gợi ý.
+For annotation-declared commands, the provider is specified directly on `@ShellOption` for the parameter needing suggestions.
 
-## 3. Gắn ValueProvider vào @ShellOption
+## 3. Attaching ValueProvider to @ShellOption
 
-Giả sử command triển khai nhận tên môi trường:
+Suppose a deployment command takes an environment name:
 
 ~~~java
 @ShellComponent
@@ -107,9 +107,9 @@ public class DeploymentCommands {
 }
 ~~~
 
-Thuộc tính `valueProvider` nhận class triển khai `ValueProvider`. Khi người dùng hoàn thành giá trị của option `--environment`, Spring Shell sử dụng provider được khai báo để lấy danh sách gợi ý.
+The `valueProvider` attribute accepts a class implementing `ValueProvider`. When the user completes the value for `--environment`, Spring Shell uses the declared provider to obtain the suggestion list.
 
-Provider đơn giản có thể trả về một tập giá trị cố định:
+A simple provider can return a fixed set of values:
 
 ~~~java
 @Component
@@ -127,7 +127,7 @@ public class EnvironmentValueProvider implements ValueProvider {
 }
 ~~~
 
-Các import chính:
+Main imports:
 
 ~~~java
 import java.util.List;
@@ -138,15 +138,15 @@ import org.springframework.shell.standard.ValueProvider;
 import org.springframework.stereotype.Component;
 ~~~
 
-`ValueProvider` tùy chỉnh dùng với annotation-based command phải là Spring bean. Có thể đăng ký bằng `@Component` như ví dụ hoặc bằng `@Bean`; nếu dùng `@Bean`, bảo đảm kiểu bean khớp với class được tham chiếu trong `valueProvider` và không đăng ký trùng cùng một provider.
+A custom `ValueProvider` used with annotation-based commands must be a Spring bean. You can register it with `@Component` as shown or with `@Bean`; if using `@Bean`, ensure the bean type matches the class referenced in `valueProvider` and do not register duplicate beans of the same provider.
 
-## 4. Dùng provider có sẵn cho enum và file
+## 4. Using Built-in Providers for Enums and Files
 
-Spring Shell 3.x cung cấp một số implementation `ValueProvider` để phục vụ các kiểu dữ liệu phổ biến.
+Spring Shell 3.x provides several `ValueProvider` implementations for common data types.
 
 ### 4.1. EnumValueProvider
 
-`EnumValueProvider` tạo gợi ý từ các hằng số của enum. Ví dụ:
+`EnumValueProvider` generates suggestions from enum constants. For example:
 
 ~~~java
 public enum ReportFormat {
@@ -156,7 +156,7 @@ public enum ReportFormat {
 }
 ~~~
 
-Khai báo command:
+Declaring the command:
 
 ~~~java
 @ShellComponent
@@ -174,18 +174,18 @@ public class ReportCommands {
 }
 ~~~
 
-Provider có thể gợi ý các giá trị enum `CSV`, `JSON` và `XML`. Tham số method vẫn có kiểu `ReportFormat`, vì vậy Spring Shell còn phải chuyển đổi giá trị đã chọn thành enum khi command được thực thi.
+The provider can suggest the enum values `CSV`, `JSON`, and `XML`. The method parameter remains typed as `ReportFormat`, so Spring Shell must still convert the selected value into the enum when the command executes.
 
-Nếu ứng dụng yêu cầu cách viết khác, chẳng hạn `csv` thay vì `CSV`, hãy xác định rõ quy tắc chuyển đổi và kiểm thử với phiên bản đang sử dụng. Gợi ý hiển thị và quy tắc chuyển đổi kiểu là hai việc liên quan nhưng không đồng nhất.
+If the application requires a different casing, such as `csv` instead of `CSV`, define the conversion rule clearly and test it against your version. Display suggestions and type conversion rules are related but distinct concerns.
 
 
-Trong cấu hình chuẩn Spring Shell 3.1, `StandardAPIAutoConfiguration` đã đăng ký sẵn bean cho `EnumValueProvider` và `FileValueProvider`. Khi dùng Spring Shell starter cùng auto-configuration mặc định, có thể tham chiếu trực tiếp các class này trong `@ShellOption`; không cần tự tạo thêm bean cùng loại. Nếu ứng dụng tắt hoặc thay thế standard API auto-configuration, hãy kiểm tra lại các bean provider có mặt hay không.
+In the standard Spring Shell 3.1 configuration, `StandardAPIAutoConfiguration` pre-registers beans for `EnumValueProvider` and `FileValueProvider`. When using the Spring Shell starter with default auto-configuration, you can reference these classes directly in `@ShellOption`; you do not need to create duplicate beans of the same type. If your application disables or replaces standard API auto-configuration, verify whether those provider beans are present.
 
 ### 4.2. FileValueProvider
 
-`FileValueProvider` gợi ý tên các file và thư mục trên máy cục bộ, có thể là đường dẫn tuyệt đối hoặc tương đối với working directory hiện tại.
+`FileValueProvider` suggests names of local files and directories, either as absolute paths or relative to the current working directory.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellComponent
@@ -203,23 +203,23 @@ public class ImportCommands {
 }
 ~~~
 
-Khi người dùng nhập `data import --file ` rồi nhấn Tab, provider có thể gợi ý các file và thư mục phù hợp từ filesystem cục bộ.
+When the user types `data import --file ` and presses Tab, the provider can suggest matching files and directories from the local filesystem.
 
-File completion không thay thế kiểm tra đường dẫn. Khi thực thi, command vẫn cần kiểm tra file tồn tại, định dạng có được hỗ trợ và người dùng có quyền đọc file hay không.
+File completion does not replace path checks. At execution time, the command still needs to verify that the file exists, its format is supported, and the user has permission to read it.
 
 ### 4.3. CommandValueProvider
 
-`CommandValueProvider` tạo gợi ý từ tên các command đã đăng ký trong `CommandCatalog`. Provider này hữu ích khi một tham số cần nhận tên command, chẳng hạn command dùng để chạy một tác vụ hoặc tạo shortcut.
+`CommandValueProvider` generates suggestions from command names registered in `CommandCatalog`. This provider is useful when a parameter takes a command name, such as a command that runs a task or creates a shortcut.
 
-`StandardAPIAutoConfiguration` cũng đăng ký sẵn `CommandValueProvider` dưới dạng bean và inject `CommandCatalog` đang được shell sử dụng. Vì vậy, trong cấu hình mặc định của Spring Shell 3.1, có thể dùng trực tiếp `CommandValueProvider.class` trong `@ShellOption`. Không tự tạo một `CommandCatalog` riêng để cấp dữ liệu cho provider, vì danh sách command khi đó có thể không phản ánh catalog thực tế của shell.
+`StandardAPIAutoConfiguration` also pre-registers `CommandValueProvider` as a bean and injects the `CommandCatalog` used by the shell. Therefore, in the default Spring Shell 3.1 configuration, you can use `CommandValueProvider.class` directly in `@ShellOption`. Do not instantiate a separate `CommandCatalog` to feed the provider, as its command list may not reflect the shell's actual catalog.
 
-## 5. Tạo provider động từ dữ liệu ứng dụng
+## 5. Building a Dynamic Provider from Application Data
 
-Các giá trị gợi ý thường thay đổi theo dữ liệu hiện tại. Ví dụ, command `project show` chỉ nên gợi ý những dự án người dùng có thể truy cập hoặc đang hoạt động.
+Suggested values often change with current data. For example, the `project show` command should only suggest projects that are active or accessible to the user.
 
-Ta có thể inject service vào provider và truy vấn danh sách phù hợp khi cần.
+You can inject a service into the provider and query the matching list when needed.
 
-Giả sử service trả về các lựa chọn:
+Suppose a service returns project choices:
 
 ~~~java
 import java.util.List;
@@ -276,7 +276,7 @@ public class ProjectNameValueProvider implements ValueProvider {
 }
 ~~~
 
-Gắn provider vào tham số:
+Attaching the provider to the parameter:
 
 ~~~java
 @ShellComponent
@@ -294,79 +294,79 @@ public class ProjectCommands {
 }
 ~~~
 
-Khi người dùng nhập:
+When the user types:
 
 ~~~text
 shell:> project show --name inven<TAB>
 ~~~
 
-Provider đọc phần văn bản tại con trỏ, lọc các dự án có tên bắt đầu bằng `inven` và trả về tối đa 20 gợi ý.
+the provider reads the text at the cursor, filters projects whose names start with `inven`, and returns at most 20 suggestions.
 
-Ví dụ này minh họa các thao tác thường gặp:
+This example illustrates common practices:
 
-- Inject service để lấy dữ liệu.
-- Dùng `currentWordUpToCursor()` để đọc phần người dùng đang nhập.
-- Gửi prefix và giới hạn kết quả xuống service để truy vấn hiệu quả.
-- Dùng `description` và `category` để cung cấp thêm ngữ cảnh cho từng lựa chọn.
+- Inject a service to fetch data.
+- Use `currentWordUpToCursor()` to read what the user is currently typing.
+- Pass the prefix and result limit down to the service for efficient querying.
+- Use `description` and `category` to provide extra context for each choice.
 
-Trong ứng dụng thật, service nên lọc theo prefix và giới hạn kết quả ngay tại nguồn dữ liệu, đồng thời áp dụng cùng phạm vi dữ liệu và quyền truy cập của người dùng hiện tại. Không nên gợi ý tên tài nguyên mà người dùng không được phép xem.
+In a real application, the service should filter by prefix and limit results at the data source while applying the same data scope and access permissions as the current user. Never suggest resource names the user is not authorized to view.
 
-## 6. Đọc CompletionContext
+## 6. Reading CompletionContext
 
-`CompletionContext` mô tả trạng thái dòng nhập tại thời điểm completion được yêu cầu. API Spring Shell 3.1.x cung cấp các thông tin quan trọng:
+`CompletionContext` describes the input line state when completion is requested. The Spring Shell 3.1.x API provides key members:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getWords()` | Các từ trong buffer, không bao gồm tên command |
-| `getWordIndex()` | Chỉ số từ hiện tại |
-| `getPosition()` | Vị trí con trỏ bên trong từ hiện tại |
-| `currentWord()` | Toàn bộ từ đang chứa con trỏ; có thể là `null` nếu con trỏ ở sau từ cuối |
-| `currentWordUpToCursor()` | Phần từ từ đầu token đến vị trí con trỏ |
-| `upToCursor()` | Nội dung buffer đến vị trí con trỏ |
-| `getCommandRegistration()` | Registration của command hiện tại |
-| `getCommandOption()` | Metadata option hiện tại nếu completion đang ở ngữ cảnh option |
-| `drop(int)` | Tạo context mới sau khi bỏ một số từ đầu |
+| `getWords()` | Words in the buffer, excluding the command name |
+| `getWordIndex()` | Index of the current word |
+| `getPosition()` | Cursor position within the current word |
+| `currentWord()` | Entire word containing the cursor; may be `null` if the cursor is after the last word |
+| `currentWordUpToCursor()` | Portion of the word from the start of the token up to the cursor position |
+| `upToCursor()` | Buffer content up to the cursor position |
+| `getCommandRegistration()` | Registration of the current command |
+| `getCommandOption()` | Metadata of the current option if completion is in an option context |
+| `drop(int)` | Creates a new context after skipping leading words |
 
-Ví dụ, với dòng đang nhập:
+For example, with the input line:
 
 ~~~text
 project show --name inven
 ~~~
 
-Provider có thể dùng `currentWordUpToCursor()` để lấy `inven`. Nếu người dùng đặt con trỏ giữa token, giá trị này chỉ phản ánh phần trước con trỏ, giúp provider lọc gợi ý phù hợp với vị trí đang sửa.
+the provider can use `currentWordUpToCursor()` to obtain `inven`. If the user places the cursor in the middle of a token, this value reflects only the portion before the cursor, helping the provider filter suggestions for the position being edited.
 
-Không nên giả định `getCommandOption()` luôn khác `null` trong mọi ngữ cảnh. Provider cần kiểm tra ngữ cảnh trước khi đọc metadata option, nhất là khi logic được dùng chung hoặc được gọi từ nhiều vị trí.
+Do not assume `getCommandOption()` is always non-`null` in every context. Providers should check the context before reading option metadata, especially when logic is shared or invoked from multiple places.
 
-## 7. Tùy biến CompletionProposal
+## 7. Customizing CompletionProposal
 
-Mỗi gợi ý được biểu diễn bằng `CompletionProposal`. Constructor nhận giá trị sẽ được chèn vào dòng lệnh:
+Each suggestion is represented by a `CompletionProposal`. The constructor takes the value to be inserted into the command line:
 
 ~~~java
 new CompletionProposal("staging")
 ~~~
 
-Có thể bổ sung metadata:
+You can attach metadata:
 
 ~~~java
 CompletionProposal proposal =
         new CompletionProposal("production")
                 .displayText("production")
-                .description("Môi trường triển khai chính thức")
+                .description("Official production deployment environment")
                 .category("Environment");
 ~~~
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `value` | Nội dung đề xuất được dùng để hoàn thành |
-| `displayText` | Văn bản hiển thị cho người dùng |
-| `description` | Mô tả bổ sung |
-| `category` | Nhóm phân loại đề xuất |
-| `complete` | Metadata cho biết trạng thái hoàn thành của đề xuất |
-| `dontQuote` | Điều khiển việc không tự thêm dấu nháy cho đề xuất |
+| `value` | Proposal content used to complete the input |
+| `displayText` | Text displayed to the user |
+| `description` | Additional description |
+| `category` | Group/category for classifying proposals |
+| `complete` | Metadata indicating whether the proposal completes the token |
+| `dontQuote` | Controls whether to skip auto-quoting the proposal |
 
-Ví dụ dùng tên hiển thị khác với giá trị được chèn:
+Example using a display label different from the inserted value:
 
 ~~~java
 return List.of(
@@ -376,11 +376,11 @@ return List.of(
                 .category("Environment"));
 ~~~
 
-Khi cần gợi ý đường dẫn hoặc giá trị chứa khoảng trắng, hãy kiểm tra cách shell quote proposal trên parser thực tế. Không đặt dấu nháy thủ công trong `value` nếu chưa xác định rõ quy tắc quoting, vì shell có thể tự xử lý việc này.
+When suggesting paths or values containing spaces, test how the shell quotes proposals against the actual parser. Do not manually add quotes inside `value` without confirming quoting rules, as the shell may handle quoting itself.
 
-## 8. Nhiều lựa chọn và logic theo ngữ cảnh
+## 8. Multiple Choices and Context-Aware Logic
 
-Một command có thể có nhiều option, mỗi option cần tập gợi ý riêng:
+A command can have multiple options, each requiring its own suggestion set:
 
 ~~~java
 @ShellComponent
@@ -402,39 +402,39 @@ public class DeploymentCommands {
 }
 ~~~
 
-Mỗi tham số gắn với một `ValueProvider` riêng. Đây là cách rõ ràng khi các danh sách gợi ý độc lập.
+Each parameter is bound to its own `ValueProvider`. This is clean when suggestion lists are independent.
 
-Nếu gợi ý của option thứ hai phụ thuộc vào option thứ nhất, provider có thể đọc `CompletionContext` và metadata command để xác định ngữ cảnh hiện tại. Tuy nhiên, không nên dựa vào dữ liệu chưa được phân tích hoặc giả định mọi option trước đó luôn có mặt. Hãy xử lý trường hợp người dùng chưa nhập option phụ thuộc và trả về danh sách rỗng hoặc danh sách mặc định phù hợp.
+If suggestions for the second option depend on the first option, the provider can inspect `CompletionContext` and command metadata to determine the current context. However, do not rely on unparsed data or assume preceding options are always present. Handle the case where the user has not entered the dependent option yet by returning an empty list or an appropriate default list.
 
-Ví dụ, danh sách region có thể thay đổi theo environment:
+For example, the region list may vary by environment:
 
 - `dev`: `local`, `dev-east`.
 - `staging`: `stage-east`, `stage-west`.
 - `production`: `prod-east`, `prod-west`.
 
-Provider cần đọc được giá trị environment từ ngữ cảnh đã có theo API của phiên bản đang sử dụng. Nếu không có đủ thông tin, trả về lựa chọn chung hoặc không đưa ra gợi ý thay vì suy đoán.
+The provider needs to read the environment value from the available context according to the version's API. If sufficient information is missing, return general choices or no suggestions rather than guessing.
 
-## 9. Phân biệt completion của tham số với completion của command
+## 9. Distinguishing Parameter Completion from Command Completion
 
-Spring Shell 3.x có nhiều cơ chế completion:
+Spring Shell 3.x has multiple completion mechanisms:
 
-| Cơ chế | Mục đích | Cách cấu hình |
+| Mechanism | Purpose | Configuration |
 |---|---|---|
-| `ValueProvider` | Gợi ý giá trị của một tham số | `@ShellOption(valueProvider = ...)` |
-| `CompletionResolver` | Gợi ý dùng chung cho nhiều command | Đăng ký resolver bean |
-| Completion trên `CommandRegistration` | Gợi ý option trong command đăng ký bằng builder | Cấu hình completion trên option |
-| `CommandValueProvider` | Gợi ý tên command | Dùng catalog command |
-| Completion command của OS shell | Gợi ý khi nhập lệnh trực tiếp trong Bash | Tạo và nạp script completion |
+| `ValueProvider` | Suggests values for a parameter | `@ShellOption(valueProvider = ...)` |
+| `CompletionResolver` | Shared suggestions across multiple commands | Register resolver bean |
+| Completion on `CommandRegistration` | Suggests options in commands registered via builder | Configure completion on the option |
+| `CommandValueProvider` | Suggests command names | Uses the command catalog |
+| OS shell completion command | Suggests when typing commands directly in Bash | Generate and source completion script |
 
-Trong bài này, trọng tâm là `ValueProvider` cho annotation legacy. Không nên nhầm nó với `CompletionResolver` toàn cục hoặc completion của shell hệ điều hành.
+In this article, the focus is `ValueProvider` for legacy annotations. Do not confuse it with global `CompletionResolver` or OS shell completion.
 
-Spring Shell 3.1 có cả mô hình annotation legacy và mô hình annotation mới. Thuộc tính `valueProvider` nằm trên `@ShellOption` của mô hình legacy. Annotation `@Command` mới trong 3.1 không có thuộc tính tương đương; nếu đăng ký command theo mô hình mới bằng `CommandRegistration`, có thể cấu hình completion trực tiếp trên option bằng builder `.completion(...)`. API completion cấp command của Spring Shell 4.x là một thiết kế khác, không áp dụng nguyên trạng cho annotation 3.x.
+Spring Shell 3.1 includes both the legacy annotation model and the newer annotation model. The `valueProvider` attribute sits on `@ShellOption` in the legacy model. The newer `@Command` annotation in 3.1 has no equivalent attribute; if registering commands via `CommandRegistration`, you can configure completion directly on the option via builder `.completion(...)`. The command-level completion API of Spring Shell 4.x is a different design and does not apply verbatim to 3.x annotations.
 
-### 9.1. CompletionResolver dùng chung
+### 9.1. Shared CompletionResolver
 
-Một resolver tổng quát có thể được đăng ký thành bean để bổ sung gợi ý dùng chung cho nhiều tình huống. Spring Shell 3.x có `CompletionResolver`, một interface dựa trên `CompletionContext` và trả về danh sách `CompletionProposal`.
+A general-purpose resolver can be registered as a bean to provide shared suggestions across many situations. Spring Shell 3.x has `CompletionResolver`, an interface taking `CompletionContext` and returning a list of `CompletionProposal`.
 
-Ví dụ khái quát:
+High-level example:
 
 ~~~java
 import java.util.List;
@@ -458,27 +458,27 @@ public class CommonValueCompletionResolver implements CompletionResolver {
 }
 ~~~
 
-Resolver dùng chung phù hợp với logic hoàn thành có thể áp dụng trên phạm vi rộng. Nếu chỉ một tham số cần danh sách riêng, `ValueProvider` gắn trực tiếp trên `@ShellOption` dễ hiểu và dễ bảo trì hơn.
+A shared resolver fits completion logic applicable across a broad scope. If only one parameter needs a dedicated list, attaching `ValueProvider` directly to `@ShellOption` is easier to understand and maintain.
 
-### 9.2. Completion của shell hệ điều hành
+### 9.2. OS Shell Completion
 
-Completion trong prompt Spring Shell sử dụng JLine và có thể gọi `ValueProvider` khi người dùng nhấn Tab.
+Completion at the Spring Shell prompt uses JLine and can invoke `ValueProvider` when the user presses Tab.
 
-Completion khi người dùng nhập lệnh trực tiếp trong Bash là một cơ chế khác. Spring Shell 3.x cung cấp command tích hợp `completion` để tạo script cho Bash. Tài liệu 3.1.x mô tả Bash là implementation command-line completion được hỗ trợ tại thời điểm đó.
+Completion when the user types commands directly in Bash is a different mechanism. Spring Shell 3.x provides the built-in `completion` command to generate a script for Bash. The 3.1.x documentation describes Bash as the supported command-line completion implementation at that time.
 
-Vì vậy:
+Therefore:
 
-- `ValueProvider` phục vụ gợi ý giá trị trong phiên shell tương tác.
-- Script completion của Bash phục vụ gợi ý ở prompt Bash trước khi command được gửi tới tiến trình.
-- Khi chạy file script không tương tác, người dùng thường cung cấp giá trị trực tiếp; không có thao tác nhấn Tab trong quá trình thực thi script.
+- `ValueProvider` serves value suggestions inside the interactive shell session.
+- A Bash completion script serves suggestions at the Bash prompt before the command is sent to the process.
+- When running a non-interactive script file, users normally supply values directly; there is no Tab interaction during script execution.
 
-## 10. Thiết kế provider hiệu quả và an toàn
+## 10. Designing Efficient and Safe Providers
 
-Provider có thể được gọi nhiều lần khi người dùng di chuyển con trỏ hoặc tiếp tục nhập. Vì vậy, việc tạo gợi ý cần nhanh, có giới hạn và không tạo tác dụng phụ.
+A provider may be called repeatedly as the user moves the cursor or continues typing. Therefore, generating suggestions must be fast, bounded, and free of side effects.
 
-### 10.1. Giới hạn số lượng gợi ý
+### 10.1. Limiting Suggestion Counts
 
-Không trả về hàng nghìn lựa chọn cùng lúc. Hãy lọc theo prefix và giới hạn kết quả:
+Do not return thousands of choices at once. Filter by prefix and cap the results:
 
 ~~~java
 return service.findCandidates(prefix).stream()
@@ -487,40 +487,40 @@ return service.findCandidates(prefix).stream()
         .toList();
 ~~~
 
-Nếu dữ liệu lớn, service nên truy vấn theo prefix và giới hạn ngay tại nguồn dữ liệu thay vì tải toàn bộ danh sách rồi mới lọc trong Java.
+If the dataset is large, the service should filter by prefix and apply the limit directly at the data source instead of loading the entire list and filtering in Java.
 
-### 10.2. Tránh thao tác chậm hoặc có tác dụng phụ
+### 10.2. Avoiding Slow Operations or Side Effects
 
-Không nên:
+Avoid:
 
-- Thực hiện transaction ghi dữ liệu trong provider.
-- Gọi API mạng không có timeout.
-- Quét toàn bộ filesystem mỗi lần nhấn Tab.
-- Tạo kết nối mới chỉ để lấy gợi ý.
-- Thực hiện cập nhật trạng thái nghiệp vụ.
+- Executing write transactions inside a provider.
+- Calling network APIs without timeouts.
+- Scanning the entire filesystem on every Tab press.
+- Opening new connections just to fetch suggestions.
+- Performing business state updates.
 
-Nếu dữ liệu gợi ý đến từ dịch vụ bên ngoài, hãy dùng cache hoặc một nguồn dữ liệu đã được cập nhật có kiểm soát. Provider chỉ nên đọc dữ liệu và tạo đề xuất.
+If suggestion data comes from an external service, use a cache or a controlled refreshed data source. A provider should only read data and produce proposals.
 
-### 10.3. Không tiết lộ dữ liệu nhạy cảm
+### 10.3. Do Not Expose Sensitive Data
 
-Danh sách gợi ý cũng là một dạng hiển thị dữ liệu. Không đưa vào completion:
+A suggestion list is also a form of data output. Do not include in completion:
 
-- Tài nguyên người dùng không có quyền xem.
-- Token, mật khẩu hoặc secret.
-- Đường dẫn nội bộ không được phép tiết lộ.
-- Tên tài khoản hoặc dữ liệu cá nhân không liên quan.
+- Resources the user is not authorized to view.
+- Tokens, passwords, or secrets.
+- Internal paths that must not be disclosed.
+- Unrelated account names or personal data.
 
-Áp dụng cùng phạm vi quyền truy cập cho completion và command thực thi. Dù provider chỉ gợi ý, command vẫn cần xác minh quyền khi nhận giá trị.
+Enforce the same access scope for completion and command execution. Even though the provider only suggests values, the command must still verify permissions upon receiving the value.
 
-### 10.4. Provider nên stateless
+### 10.4. Providers Should Be Stateless
 
-Một `ValueProvider` thường được quản lý như Spring bean và có thể được dùng lại. Không lưu prefix hoặc kết quả của lần gọi trước trong field mutable. Hãy dùng biến cục bộ trong `complete()` để tránh dữ liệu giữa các lần gọi ảnh hưởng lẫn nhau.
+A `ValueProvider` is typically managed as a Spring bean and reused. Do not store the prefix or results of a previous call in mutable fields. Use local variables inside `complete()` so calls do not interfere with one another.
 
-## 11. Completion không thay thế validation và conversion
+## 11. Completion Does Not Replace Validation and Conversion
 
-Gợi ý chỉ giúp người dùng chọn giá trị. Người dùng vẫn có thể nhập thủ công một giá trị không nằm trong danh sách.
+Suggestions only help users pick a value. Users can still manually type a value not in the list.
 
-Ví dụ, provider gợi ý:
+For example, the provider suggests:
 
 ~~~text
 dev
@@ -528,33 +528,33 @@ staging
 production
 ~~~
 
-Nhưng người dùng vẫn có thể nhập:
+Yet the user can still enter:
 
 ~~~text
 deploy --environment test
 ~~~
 
-Do đó, command hoặc service cần kiểm tra `test` có được hỗ trợ hay không.
+Thus, the command or service must check whether `test` is supported.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Cơ chế | Trách nhiệm |
+| Mechanism | Responsibility |
 |---|---|
-| Completion | Gợi ý giá trị có thể nhập |
-| Conversion | Chuyển chuỗi sang kiểu Java |
-| Validation | Kiểm tra định dạng và ràng buộc đầu vào |
-| Authorization | Xác minh người dùng có quyền thao tác |
-| Business logic | Thực hiện nghiệp vụ với dữ liệu đã được kiểm tra |
+| Completion | Suggests enterable values |
+| Conversion | Converts strings to Java types |
+| Validation | Checks format and input constraints |
+| Authorization | Verifies the user has permission to act |
+| Business logic | Executes business operations with validated data |
 
-Không nên xem danh sách completion là whitelist bảo mật. Danh sách gợi ý có thể thay đổi hoặc không đầy đủ, và lệnh vẫn phải tự bảo vệ ở phía thực thi.
+Do not treat a completion list as a security whitelist. Suggestion lists can become stale or incomplete, and the command must still protect itself at execution time.
 
-## 12. Kiểm thử ValueProvider
+## 12. Testing ValueProvider
 
-Provider nên được kiểm thử độc lập trước, sau đó kiểm thử tích hợp với Spring Shell.
+Providers should be tested in isolation first, then integration-tested with Spring Shell.
 
-### 12.1. Unit test
+### 12.1. Unit Tests
 
-Ví dụ kiểm tra provider tĩnh:
+Example testing a static provider:
 
 ~~~java
 import java.util.List;
@@ -584,70 +584,70 @@ class EnvironmentValueProviderTests {
 }
 ~~~
 
-Constructor của `CompletionContext` nhận danh sách từ trong buffer (không gồm tên command), chỉ số từ, vị trí con trỏ, command registration và option hiện tại. Test trên dùng context tối thiểu vì provider tĩnh không đọc metadata command. Với provider phụ thuộc option hoặc prefix, hãy tạo context có dữ liệu tương ứng và kiểm tra cả prefix rỗng lẫn prefix đã nhập.
+The `CompletionContext` constructor takes the list of words in the buffer (excluding the command name), word index, cursor position, command registration, and current option. The test above uses a minimal context because the static provider does not read command metadata. For providers depending on options or prefixes, build a context with corresponding data and test both empty prefixes and typed prefixes.
 
-### 12.2. Kiểm thử provider động
+### 12.2. Testing Dynamic Providers
 
-Với provider sử dụng service, mock service để kiểm tra:
+For providers backed by a service, mock the service to verify:
 
-- Chỉ các tài nguyên đang hoạt động được đề xuất.
-- Prefix lọc đúng.
-- Số lượng kết quả không vượt quá giới hạn.
-- Danh sách rỗng khi không có kết quả.
-- Không trả về tài nguyên ngoài phạm vi quyền.
-- Service lỗi được xử lý theo chính sách phù hợp.
+- Only active resources are proposed.
+- Prefix filtering works properly.
+- Result counts do not exceed the limit.
+- An empty list is returned when there are no matches.
+- Resources outside the permission scope are not returned.
+- Service errors are handled according to policy.
 
-### 12.3. Kiểm thử tích hợp trong shell
+### 12.3. Integration Testing in the Shell
 
-Kiểm thử tích hợp cần xác minh:
+Integration tests should verify:
 
-1. `@ShellComponent` được phát hiện.
-2. Command method được đăng ký.
-3. `@ShellOption` tham chiếu đúng provider class.
-4. Provider đã có bean trong ApplicationContext.
-5. Completion được gọi cho đúng tham số.
-6. Proposal hiển thị đúng giá trị và metadata.
-7. Giá trị được chọn vẫn đi qua conversion và validation khi thực thi.
+1. `@ShellComponent` is discovered.
+2. Command methods are registered.
+3. `@ShellOption` references the correct provider class.
+4. The provider exists as a bean in the `ApplicationContext`.
+5. Completion is invoked for the right parameter.
+6. Proposals display the expected values and metadata.
+7. Selected values still go through conversion and validation at execution time.
 
-Unit test gọi trực tiếp `complete()` chưa chứng minh Spring Shell đã kết nối provider với tham số. Cần có test cho cấu hình annotation thực tế hoặc kiểm tra thủ công bằng Tab trong prompt.
+A unit test calling `complete()` directly does not prove Spring Shell wired the provider to the parameter. Include tests covering the actual annotation configuration or verify manually with Tab at the prompt.
 
-## 13. Những lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Nhấn Tab không có gợi ý | Provider chưa được đăng ký thành bean | Dùng `@Component` hoặc `@Bean` |
-| Gợi ý xuất hiện ở sai tham số | Gắn `valueProvider` nhầm `@ShellOption` | Kiểm tra annotation trên từng tham số |
-| Provider trả danh sách nhưng shell không dùng | Class provider không được Spring quản lý đúng cách | Kiểm tra ApplicationContext và component scan |
-| Provider luôn trả danh sách cũ | Đang cache dữ liệu không cập nhật | Xác định chính sách refresh hoặc cache |
-| Gợi ý quá nhiều | Không lọc prefix hoặc giới hạn số lượng | Lọc theo input và đặt giới hạn |
-| Gợi ý chậm | Provider truy vấn dữ liệu lớn hoặc gọi dịch vụ mạng | Tối ưu truy vấn, timeout hoặc cache |
-| Giá trị gợi ý không thực thi được | Completion không khớp với conversion hoặc validation | Kiểm tra cả pipeline thực thi |
-| File provider không thấy file | Working directory khác với dự kiến | Kiểm tra thư mục làm việc và quyền |
-| Enum gợi ý khác kiểu chữ mong muốn | Enum constant và quy tắc convert không đồng nhất | Chuẩn hóa quy tắc hiển thị và conversion |
-| Bash không có completion | Chưa tạo hoặc nạp script completion | Dùng command tích hợp `completion bash` theo tài liệu phiên bản |
+| Pressing Tab yields no suggestions | Provider is not registered as a bean | Use `@Component` or `@Bean` |
+| Suggestions appear on the wrong parameter | `valueProvider` placed on the wrong `@ShellOption` | Check annotations on each parameter |
+| Provider returns a list but shell ignores it | Provider class is not properly managed by Spring | Check `ApplicationContext` and component scan |
+| Provider always returns stale data | Caching data without refresh | Define refresh or cache policy |
+| Too many suggestions | Not filtering by prefix or limiting results | Filter by input and set a limit |
+| Slow suggestions | Provider queries large datasets or calls network services | Optimize queries, add timeouts, or cache |
+| Suggested value fails to execute | Completion does not match conversion or validation | Inspect the entire execution pipeline |
+| File provider finds no files | Working directory differs from expectation | Check working directory and permissions |
+| Enum suggestions differ in expected casing | Enum constants and conversion rules are inconsistent | Standardize display and conversion rules |
+| Bash has no completion | Completion script not generated or not sourced | Use built-in `completion bash` per version docs |
 
-## 14. Bài thực hành: gợi ý môi trường và dự án
+## 14. Practice Lab: Suggesting Environments and Projects
 
-Xây dựng ứng dụng Spring Shell 3.x có command:
+Build a Spring Shell 3.x application with the command:
 
 ~~~text
 deploy --environment <value> --project <name>
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `EnvironmentValueProvider` trả về `dev`, `staging`, `production`.
-2. Gắn provider vào option `--environment` bằng `@ShellOption(valueProvider = ...)`.
-3. Tạo `ProjectNameValueProvider` lấy dự án đang hoạt động từ `ProjectQueryService`.
-4. Lọc gợi ý dự án theo prefix người dùng đã nhập.
-5. Giới hạn tối đa 20 kết quả.
-6. Bổ sung `description` hoặc `category` cho từng proposal.
-7. Đăng ký cả hai provider thành Spring bean.
-8. Kiểm thử provider với prefix rỗng và prefix cụ thể.
-9. Kiểm thử command vẫn từ chối environment không hợp lệ.
-10. Thử nhấn Tab trong shell tương tác để xác nhận trải nghiệm.
+1. Create `EnvironmentValueProvider` returning `dev`, `staging`, `production`.
+2. Attach the provider to `--environment` via `@ShellOption(valueProvider = ...)`.
+3. Create `ProjectNameValueProvider` fetching active projects from `ProjectQueryService`.
+4. Filter project suggestions by the prefix the user typed.
+5. Limit to at most 20 results.
+6. Add `description` or `category` to each proposal.
+7. Register both providers as Spring beans.
+8. Test providers with an empty prefix and a concrete prefix.
+9. Verify the command still rejects an invalid environment.
+10. Press Tab in the interactive shell to confirm the experience.
 
-Kịch bản mong đợi:
+Expected scenario:
 
 ~~~text
 shell:> deploy --environment <TAB>
@@ -663,35 +663,35 @@ shell:> deploy --environment production --project inventory-api
 Deploying inventory-api to production
 ~~~
 
-Bổ sung kiểm tra quyền để provider chỉ gợi ý dự án người dùng hiện tại được phép triển khai.
+Add a permission check so the provider only suggests projects the current user is allowed to deploy.
 
-## 15. Checklist cấu hình completion
+## 15. Completion Configuration Checklist
 
-- [ ] Xác định đúng mô hình annotation legacy 3.x đang dùng.
-- [ ] Khai báo command bằng `@ShellComponent` và `@ShellMethod`.
-- [ ] Gắn `valueProvider` trên đúng `@ShellOption`.
-- [ ] Provider triển khai `ValueProvider.complete(CompletionContext)`.
-- [ ] Provider trả về `List<CompletionProposal>`.
-- [ ] Provider được đăng ký thành Spring bean.
-- [ ] Sử dụng `EnumValueProvider` hoặc `FileValueProvider` khi phù hợp.
-- [ ] Đọc prefix và vị trí con trỏ từ `CompletionContext`.
-- [ ] Lọc và giới hạn số lượng proposal.
-- [ ] Bổ sung display text, description hoặc category khi cần.
-- [ ] Giữ provider nhanh, stateless và không có tác dụng phụ.
-- [ ] Không gợi ý dữ liệu người dùng không có quyền xem.
-- [ ] Kiểm tra giá trị được chọn qua conversion và validation.
-- [ ] Phân biệt completion trong REPL với completion của Bash.
-- [ ] Có unit test và integration test cho provider.
+- [ ] Confirmed the 3.x legacy annotation model in use.
+- [ ] Declared commands with `@ShellComponent` and `@ShellMethod`.
+- [ ] Attached `valueProvider` on the exact `@ShellOption`.
+- [ ] Provider implements `ValueProvider.complete(CompletionContext)`.
+- [ ] Provider returns `List<CompletionProposal>`.
+- [ ] Provider is registered as a Spring bean.
+- [ ] Used `EnumValueProvider` or `FileValueProvider` when appropriate.
+- [ ] Read prefix and cursor position from `CompletionContext`.
+- [ ] Filtered and limited proposal counts.
+- [ ] Added display text, description, or category where needed.
+- [ ] Kept provider fast, stateless, and free of side effects.
+- [ ] Did not suggest data the user is not authorized to view.
+- [ ] Checked selected values via conversion and validation.
+- [ ] Distinguished REPL completion from Bash completion.
+- [ ] Added unit tests and integration tests for the provider.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Trong mô hình annotation legacy của Spring Shell 3.x, gợi ý giá trị cho tham số được cấu hình bằng `@ShellOption(valueProvider = ...)`. Class provider triển khai `ValueProvider`, nhận `CompletionContext` và trả về các `CompletionProposal`. Provider phải được đăng ký thành Spring bean để Spring Shell có thể sử dụng khi người dùng nhấn Tab.
+In the legacy annotation model of Spring Shell 3.x, parameter value suggestions are configured with `@ShellOption(valueProvider = ...)`. The provider class implements `ValueProvider`, receives a `CompletionContext`, and returns `CompletionProposal` items. The provider must be registered as a Spring bean so Spring Shell can invoke it when the user presses Tab.
 
-Có thể dùng `EnumValueProvider` cho enum, `FileValueProvider` cho file cục bộ hoặc tự xây dựng provider động từ service của ứng dụng. Provider nên lọc theo prefix, giới hạn số lượng kết quả, phản hồi nhanh và tôn trọng phạm vi quyền truy cập.
+You can use `EnumValueProvider` for enums, `FileValueProvider` for local files, or build dynamic providers backed by application services. Providers should filter by prefix, cap result counts, respond quickly, and respect access permissions.
 
-Completion chỉ hỗ trợ nhập liệu. Giá trị được chọn vẫn phải đi qua conversion, validation, authorization và business logic trước khi command thực hiện hành động. Hãy kiểm thử cả provider độc lập lẫn tích hợp trong shell để bảo đảm gợi ý hiển thị đúng tại tham số cần thiết.
+Completion only assists input. Selected values must still pass through conversion, validation, authorization, and business logic before the command performs any action. Test both the standalone provider and its shell integration to ensure suggestions appear on the right parameters.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.0 Reference: Completion](https://docs.spring.io/spring-shell/docs/3.1.0/docs/index.html)
 - [Spring Shell 3.1.6 Reference: Completion](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
@@ -706,4 +706,3 @@ Completion chỉ hỗ trợ nhập liệu. Giá trị được chọn vẫn ph�
 - [Spring Shell 3.1 API: `StandardAPIAutoConfiguration`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/boot/StandardAPIAutoConfiguration.html)
 - [Spring Shell 3.4 Reference: Completion](https://docs.spring.io/spring-shell/reference/completion.html)
 - [Spring Shell v4 Migration Guide: Command completion](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
-

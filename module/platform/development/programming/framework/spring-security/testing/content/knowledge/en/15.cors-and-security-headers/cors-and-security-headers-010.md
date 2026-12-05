@@ -1,176 +1,176 @@
-# CSP, chống nhúng khung và các tùy biến của ứng dụng
+# CSP, Frame Protection, and Application Customizations
 
-> **Chương:** CORS và header bảo vệ  
-> **Module:** SPRING_SECURITY_TESTING — kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng spring-security-test trên ứng dụng Servlet và Reactive.
+> **Chapter:** CORS and Security Headers  
+> **Module:** SPRING_SECURITY_TESTING — verifying authentication, authorization, and real HTTP protection using spring-security-test on Servlet and Reactive applications.
 
-## 1. Mục tiêu: kiểm soát nội dung được tải và nơi được phép nhúng ứng dụng
+## 1. Goal: Control Loaded Content and Where the Application May Be Embedded
 
-Một ứng dụng Spring có trang đăng nhập, bảng điều khiển và API. Nếu một trang độc hại có thể nhúng bảng điều khiển vào iframe rồi lừa người dùng bấm nút, ứng dụng có nguy cơ bị clickjacking. Nếu trang cho phép tải script từ nguồn không tin cậy, kẻ tấn công có thể lợi dụng lỗ hổng injection để chạy mã trong origin của ứng dụng.
+A Spring application has a login page, a dashboard, and an API. If a malicious site can embed the dashboard inside an iframe and trick users into clicking buttons, the application faces clickjacking risk. If a page allows loading scripts from untrusted sources, attackers can exploit injection vulnerabilities to run code in the application's origin.
 
-Hai nhóm response header thường được dùng để giảm các rủi ro này:
+Two groups of response headers are commonly used to mitigate these risks:
 
-- **Content Security Policy (CSP):** giới hạn nguồn và loại tài nguyên mà browser được phép tải hoặc thực thi, đồng thời kiểm soát ai có thể nhúng trang.
-- **Frame protection:** ngăn website khác nhúng giao diện nhạy cảm bằng X-Frame-Options và/hoặc CSP frame-ancestors.
+- **Content Security Policy (CSP):** restricts the sources and types of resources the browser is allowed to load or execute, while also controlling who may embed the page.
+- **Frame protection:** prevents other websites from embedding sensitive UIs using X-Frame-Options and/or CSP frame-ancestors.
 
-Spring Security có thể phát các header này thông qua security header writers. Tuy nhiên, CSP cần được thiết kế theo tài nguyên thực tế của từng ứng dụng. Một policy quá lỏng làm giảm hiệu quả bảo vệ; policy quá chặt có thể làm hỏng script, style, ảnh, font, API, OAuth popup hoặc tích hợp thanh toán.
+Spring Security can emit these headers via security header writers. However, CSP must be tailored to each application's actual resources. An overly loose policy weakens protection; an overly strict policy can break scripts, styles, images, fonts, APIs, OAuth popups, or payment integrations.
 
-Trong module **SPRING_SECURITY_TESTING**, mục tiêu là kiểm tra header thực sự được phát qua filter chain, giá trị và directive đúng policy, các response lỗi không làm mất header, và browser thực thi CSP/frame policy như mong muốn.
+In the **SPRING_SECURITY_TESTING** module, the goal is to verify that headers are actually emitted through the filter chain, values and directives match policy, error responses do not lose headers, and browsers enforce CSP/frame policies as intended.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của CSP, X-Frame-Options và frame-ancestors.
-2. Phân biệt frame-src với frame-ancestors.
-3. Thiết kế CSP theo script, style, image, font, API, form và frame của ứng dụng.
-4. Tùy biến policy theo endpoint, CDN, nonce/hash và chế độ Report-Only.
-5. Kiểm thử Servlet bằng MockMvc, Reactive bằng WebTestClient và kiểm chứng hành vi browser bằng E2E.
+1. Explain the roles of CSP, X-Frame-Options, and frame-ancestors.
+2. Distinguish frame-src from frame-ancestors.
+3. Design a CSP for your application's scripts, styles, images, fonts, APIs, forms, and frames.
+4. Customize policies per endpoint, CDN, nonce/hash, and Report-Only mode.
+5. Test Servlet with MockMvc, Reactive with WebTestClient, and verify browser behavior with E2E.
 
-## 2. Content Security Policy hoạt động như thế nào?
+## 2. How Does Content Security Policy Work?
 
-CSP là một tập quy tắc browser áp dụng cho tài liệu. Server gửi policy qua response header:
+CSP is a set of rules the browser applies to a document. The server sends the policy via a response header:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ~~~
 
-Browser đọc policy và dùng nó để quyết định tài nguyên nào được phép tải hoặc thực thi. Ví dụ:
+The browser parses the policy and uses it to decide which resources may be loaded or executed. For example:
 
-- Trang chỉ tải script từ origin của chính nó.
-- Trang chỉ tải ảnh từ origin của ứng dụng và một CDN đã tin cậy.
-- Không cho phép plugin/object.
-- Không cho phép trang từ bất kỳ origin nào nhúng trang hiện tại.
-- Chỉ cho phép form submit về origin đã chỉ định.
+- The page only loads scripts from its own origin.
+- The page only loads images from the application's origin and an approved CDN.
+- Plugins/objects are disallowed.
+- Pages from any origin are disallowed from embedding the current page.
+- Forms may only submit to the specified origin.
 
-CSP không tự sửa dữ liệu đầu vào, không thay thế output encoding và không làm cho HTML injection trở nên an toàn. Nó là một lớp phòng vệ bổ sung; ứng dụng vẫn cần template escaping, validation và sanitization đúng cách.
+CSP does not sanitize input data itself, does not replace output encoding, and does not make HTML injection safe. It is an additional defense-in-depth layer; applications still require proper template escaping, validation, and sanitization.
 
-### 2.1. Directive quan trọng
+### 2.1. Key directives
 
-| Directive | Kiểm soát | Ví dụ |
+| Directive | Controls | Example |
 | --- | --- | --- |
-| **default-src** | Nguồn mặc định cho nhiều loại tài nguyên khi không có directive chuyên biệt | default-src 'self' |
-| **script-src** | Script được tải hoặc thực thi | script-src 'self' |
-| **style-src** | CSS và style | style-src 'self' |
-| **img-src** | Ảnh | img-src 'self' https://images.example-cdn.test |
-| **font-src** | Font | font-src 'self' https://fonts.example-cdn.test |
-| **connect-src** | Fetch, XHR, WebSocket, EventSource và các kết nối tương tự | connect-src 'self' https://api.example.test wss://socket.example.test |
+| **default-src** | Default source for many resource types when no dedicated directive is set | default-src 'self' |
+| **script-src** | Scripts loaded or executed | script-src 'self' |
+| **style-src** | CSS and styles | style-src 'self' |
+| **img-src** | Images | img-src 'self' https://images.example-cdn.test |
+| **font-src** | Fonts | font-src 'self' https://fonts.example-cdn.test |
+| **connect-src** | Fetch, XHR, WebSocket, EventSource, and similar connections | connect-src 'self' https://api.example.test wss://socket.example.test |
 | **media-src** | Audio/video | media-src 'self' |
-| **object-src** | Plugin và object/embed | object-src 'none' |
-| **frame-src** | Những nguồn mà trang hiện tại được phép tải vào iframe | frame-src https://pay.example.test |
-| **frame-ancestors** | Những origin được phép nhúng trang hiện tại | frame-ancestors 'self' https://portal.example.test |
-| **base-uri** | Nguồn hợp lệ cho phần tử base | base-uri 'self' |
-| **form-action** | Đích gửi form | form-action 'self' https://login.example.test |
-| **upgrade-insecure-requests** | Yêu cầu browser nâng cấp URL tài nguyên không an toàn lên HTTPS | upgrade-insecure-requests |
+| **object-src** | Plugins and object/embed elements | object-src 'none' |
+| **frame-src** | Sources the current page is allowed to load in an iframe | frame-src https://pay.example.test |
+| **frame-ancestors** | Origins allowed to embed the current page | frame-ancestors 'self' https://portal.example.test |
+| **base-uri** | Valid sources for the base element | base-uri 'self' |
+| **form-action** | Form submission targets | form-action 'self' https://login.example.test |
+| **upgrade-insecure-requests** | Instructs browsers to upgrade insecure resource URLs to HTTPS | upgrade-insecure-requests |
 
-### 2.2. frame-src và frame-ancestors không thay thế nhau
+### 2.2. frame-src and frame-ancestors do not replace each other
 
-Hai directive có chiều kiểm soát ngược nhau:
+The two directives control opposite directions:
 
-- **frame-src** trả lời: trang của tôi được phép nhúng nội dung từ đâu?
-- **frame-ancestors** trả lời: những trang nào được phép nhúng trang của tôi?
+- **frame-src** answers: from where may my page embed content?
+- **frame-ancestors** answers: which pages may embed my page?
 
-Ví dụ một cổng quản trị cần nhúng trang thanh toán bên ngoài:
+For example, an admin portal that needs to embed an external payment page:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src https://checkout.example-pay.test; frame-ancestors 'none'
 ~~~
 
-Policy cho phép trang quản trị tải iframe thanh toán, nhưng không cho website khác nhúng chính trang quản trị. Đây là hai quyết định độc lập.
+The policy allows the admin page to load the payment iframe, while preventing other websites from embedding the admin page itself. These are two independent decisions.
 
-### 2.3. Fallback và nguồn tài nguyên
+### 2.3. Fallbacks and resource sources
 
-**default-src 'self'** là fallback cho nhiều loại tài nguyên nếu không có directive cụ thể. Khi thêm **script-src** hoặc **img-src**, directive cụ thể sẽ quyết định loại tài nguyên đó; không nên giả định browser luôn cộng các nguồn từ default-src.
+**default-src 'self'** serves as a fallback for many resource types when no specific directive exists. When you add **script-src** or **img-src**, that specific directive governs that resource type; do not assume browsers always merge sources from default-src.
 
-Các source expression thường gặp:
+Common source expressions:
 
-- **'self'**: origin hiện tại.
-- **'none'**: không cho phép nguồn nào.
-- **https:**: mọi nguồn HTTPS; khá rộng, không nên dùng nếu có thể allowlist host cụ thể.
-- **https://cdn.example.test**: một host cụ thể.
-- **'nonce-...'**: script/style có nonce phù hợp với response.
-- **'sha256-...'**: nội dung inline khớp hash đã khai báo.
+- **'self'**: current origin.
+- **'none'**: allow no sources.
+- **https:**: any HTTPS source; quite broad, avoid if you can allowlist explicit hosts.
+- **https://cdn.example.test**: a specific host.
+- **'nonce-...'**: scripts/styles whose nonce matches the response.
+- **'sha256-...'**: inline content matching the declared hash.
 
-Các keyword như 'self', 'none', 'unsafe-inline' và 'unsafe-eval' cần đặt trong dấu nháy đơn. Host nguồn và scheme không đặt trong dấu nháy.
+Keywords like 'self', 'none', 'unsafe-inline', and 'unsafe-eval' must be enclosed in single quotes. Source hosts and schemes are not quoted.
 
-## 3. X-Frame-Options và chống clickjacking
+## 3. X-Frame-Options and Clickjacking Protection
 
-X-Frame-Options là response header cũ nhưng vẫn hữu ích để tương thích với browser. Hai giá trị phổ biến:
+X-Frame-Options is an older response header that remains useful for browser compatibility. Two common values:
 
 ~~~http
 X-Frame-Options: DENY
 ~~~
 
-Không cho trang được nhúng trong frame.
+Prevents the page from being embedded in any frame.
 
 ~~~http
 X-Frame-Options: SAMEORIGIN
 ~~~
 
-Chỉ cho phép frame từ cùng origin.
+Allows framing only from the same origin.
 
-**ALLOW-FROM** đã lỗi thời và không được browser hiện đại hỗ trợ nhất quán. Nếu cần cho phép một tập parent origin cụ thể, hãy dùng CSP frame-ancestors.
+**ALLOW-FROM** is deprecated and not consistently supported by modern browsers. When you need to allow a specific set of parent origins, use CSP frame-ancestors.
 
-### 3.1. frame-ancestors là chính sách chi tiết hơn
+### 3.1. frame-ancestors is a finer-grained policy
 
-Ví dụ chỉ cho portal cùng origin và một cổng đối tác tin cậy nhúng:
+For example, allowing only the same-origin portal and one trusted partner portal to embed:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://partner.example.test
 ~~~
 
-Chỉ những ancestor phù hợp với policy mới được phép nhúng tài liệu. Browser kiểm tra toàn bộ chuỗi ancestor; nếu một ancestor không được cho phép, tài liệu bị chặn trong frame.
+Only ancestors matching the policy may embed the document. Browsers inspect the entire ancestor chain; if any ancestor is disallowed, the document is blocked in the frame.
 
-**frame-ancestors** phải được gửi bằng HTTP response header; directive này không có tác dụng khi khai báo trong thẻ meta. X-Frame-Options và CSP frame-ancestors nên được thiết kế nhất quán. Browser hiện đại hỗ trợ CSP thường ưu tiên frame-ancestors, nhưng X-Frame-Options vẫn có thể ảnh hưởng tới browser cũ.
+**frame-ancestors** must be sent via an HTTP response header; this directive has no effect inside a meta tag. X-Frame-Options and CSP frame-ancestors should be designed consistently. Modern browsers supporting CSP generally prioritize frame-ancestors, though X-Frame-Options can still affect older browsers.
 
-### 3.2. Khi ứng dụng cần được nhúng bởi origin ngoài
+### 3.2. When the application needs to be embedded by an external origin
 
-Nếu trang quản trị cần nhúng bởi https://portal.example.test, policy có thể là:
+If an admin page must be embedded by https://portal.example.test, the policy may be:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-ancestors 'self' https://portal.example.test
 ~~~
 
-X-Frame-Options không có giá trị tương đương để chỉ định một origin bên ngoài tùy ý. Nếu response đồng thời có X-Frame-Options DENY hoặc SAMEORIGIN, browser cũ có thể từ chối nhúng dù CSP cho phép. Hãy quyết định hỗ trợ browser nào, và cấu hình frame header phù hợp cho endpoint đó. Không tắt frame protection toàn ứng dụng chỉ để phục vụ một trang cần nhúng.
+X-Frame-Options has no equivalent value to specify an arbitrary external origin. If the response simultaneously includes X-Frame-Options DENY or SAMEORIGIN, older browsers may refuse embedding even when CSP allows it. Decide which browsers to support and configure the frame header appropriately for that endpoint. Do not disable frame protection across the entire application just to serve one embeddable page.
 
-## 4. Thiết kế CSP theo nhu cầu thực tế của ứng dụng
+## 4. Designing CSP Around Actual Application Needs
 
-Một CSP an toàn không phải lúc nào cũng chỉ có default-src 'self'. Hãy lập danh sách tài nguyên mà trang thực sự sử dụng.
+A secure CSP does not always consist solely of default-src 'self'. Inventory the resources the page actually uses.
 
-Ví dụ ứng dụng SPA có:
+For example, an SPA has:
 
-- Script và style từ origin của ứng dụng.
-- Ảnh từ CDN.
-- Font từ font host đã phê duyệt.
-- API và WebSocket tới backend.
-- Iframe thanh toán từ một nhà cung cấp.
-- Form đăng nhập gửi về identity provider.
+- Scripts and styles from the application's origin.
+- Images from a CDN.
+- Fonts from an approved font host.
+- API and WebSocket calls to the backend.
+- A payment iframe from a provider.
+- A login form submitting to an identity provider.
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://login.example.test; script-src 'self'; style-src 'self'; img-src 'self' https://images.example-cdn.test; font-src 'self' https://fonts.example-cdn.test; connect-src 'self' https://api.example.test wss://socket.example.test; frame-src https://checkout.example-pay.test
 ~~~
 
-Không sao chép nguyên policy này nếu ứng dụng dùng inline script, CSS framework, analytics, OAuth popup hoặc tài nguyên khác. Hãy kiểm tra browser Console và network requests để bổ sung đúng nguồn cần thiết.
+Do not copy this policy verbatim if your application uses inline scripts, a CSS framework, analytics, OAuth popups, or other resources. Inspect the browser Console and network requests to add the exact sources needed.
 
-### 4.1. Tránh các nguồn quá rộng
+### 4.1. Avoid overly broad sources
 
-Những cấu hình sau làm CSP yếu đi đáng kể:
+The following configurations substantially weaken CSP:
 
-- **script-src \*** cho phép script từ quá nhiều nguồn.
-- **script-src 'unsafe-inline'** cho phép inline script không có nonce/hash.
-- **script-src 'unsafe-eval'** cho phép các cơ chế đánh giá chuỗi thành mã.
-- **default-src https:** cho phép mọi host HTTPS, không chỉ host đã tin cậy.
+- **script-src \*** allows scripts from far too many sources.
+- **script-src 'unsafe-inline'** permits inline scripts without a nonce/hash.
+- **script-src 'unsafe-eval'** permits mechanisms that evaluate strings as code.
+- **default-src https:** permits every HTTPS host, not only trusted hosts.
 
-Nếu framework cũ cần inline script/style, hãy đánh giá nonce hoặc hash và nâng cấp cách render. Không thêm unsafe-inline chỉ để xóa cảnh báo CSP trong Console.
+If a legacy framework requires inline scripts/styles, evaluate nonces or hashes and upgrade the rendering approach. Never add unsafe-inline just to silence CSP warnings in the Console.
 
-### 4.2. Nonce cho script inline
+### 4.2. Nonces for inline scripts
 
-Nonce là một giá trị ngẫu nhiên, khó đoán, được tạo mới cho mỗi response. Server đưa nonce vào CSP:
+A nonce is a random, unpredictable value generated fresh for each response. The server includes the nonce in CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-r4nd0mPerResponseValue'
 ~~~
 
-Và gắn cùng nonce vào script được phép:
+And attaches the same nonce to the authorized script:
 
 ~~~html
 <script nonce="r4nd0mPerResponseValue">
@@ -178,11 +178,11 @@ Và gắn cùng nonce vào script được phép:
 </script>
 ~~~
 
-Nonce phải giống nhau giữa header và phần tử script trong cùng response, nhưng không được tái sử dụng cố định qua nhiều response. Nếu nonce bị đoán hoặc tái sử dụng lâu dài, lợi ích bảo vệ giảm mạnh.
+The nonce must match between the header and the script element in the same response, and must never be reused statically across multiple responses. If a nonce can be guessed or is reused over time, its protective benefit drops sharply.
 
-Với Spring MVC/Thymeleaf, một cách triển khai là tạo nonce trước khi render view, lưu vào request attribute, dùng cùng giá trị trong template và CSP header writer. Đảm bảo filter tạo nonce chạy trước phần ghi header/render view; không cache HTML chứa nonce theo cách khiến nonce cũ được phục vụ cho response khác.
+With Spring MVC/Thymeleaf, one approach is generating a nonce before rendering the view, storing it in a request attribute, and using that same value in both the template and the CSP header writer. Ensure the nonce-generating filter runs before header writing/view rendering; never cache HTML containing a nonce in a way that serves an old nonce to another response.
 
-Ví dụ luồng sinh nonce an toàn:
+Example of a secure nonce-generation flow:
 
 ~~~java
 byte[] nonceBytes = new byte[32];
@@ -190,39 +190,39 @@ secureRandom.nextBytes(nonceBytes);
 String nonce = Base64.getEncoder().encodeToString(nonceBytes);
 
 request.setAttribute("cspNonce", nonce);
-// Template đọc cspNonce; CSP header writer dùng cùng nonce.
+// Template reads cspNonce; CSP header writer uses the same nonce.
 ~~~
 
-Sử dụng SecureRandom và Base64 theo cách biểu diễn phù hợp. Không log nonce hoặc đặt nonce vào dữ liệu có thể bị cache dùng chung. Đoạn mã trên minh họa luồng dữ liệu; ứng dụng cần khai báo và inject SecureRandom, tích hợp request attribute với template engine, và dùng một header writer đọc đúng nonce của request.
+Use SecureRandom and Base64 with appropriate encoding. Do not log nonces or put them into data that can be cached and shared. The snippet above illustrates the data flow; the application must declare and inject SecureRandom, wire the request attribute into the template engine, and use a header writer reading the exact nonce for that request.
 
-### 4.3. Hash cho inline script tĩnh
+### 4.3. Hashes for static inline scripts
 
-Nếu inline script không thay đổi, có thể dùng hash SHA-256 của chính nội dung script. Browser chỉ thực thi đoạn inline khớp hash đã khai báo. Bất kỳ thay đổi whitespace hoặc nội dung nào cũng làm hash thay đổi; pipeline build cần cập nhật hash khi source thay đổi.
+If an inline script never changes, you can use a SHA-256 hash of the script's exact content. The browser only executes inline blocks matching a declared hash. Any change in whitespace or content changes the hash; the build pipeline must update the hash whenever the source changes.
 
-Nonce phù hợp nội dung động theo response; hash phù hợp đoạn script tĩnh, ổn định. Cả hai đều tốt hơn việc mở rộng unsafe-inline không có kiểm soát.
+Nonces suit dynamic per-response content; hashes suit static, stable inline scripts. Both are far better than loosening unsafe-inline without control.
 
-## 5. Report-Only để triển khai CSP an toàn
+## 5. Report-Only for Safe CSP Rollout
 
-CSP enforcement có thể làm hỏng tính năng nếu policy chưa phản ánh đủ nguồn tài nguyên. Trước khi chặn thật, ứng dụng có thể phát:
+CSP enforcement can break features if the policy does not yet reflect all resource sources. Before actively blocking, the application can emit:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; object-src 'none'; frame-ancestors 'none'
 ~~~
 
-Browser báo cáo vi phạm nhưng không chặn tài nguyên theo policy Report-Only. Cách này giúp nhóm thu thập lỗi trong staging hoặc một giai đoạn giám sát trước khi bật enforcement.
+Browsers report violations without blocking resources under the Report-Only policy. This lets the team collect issues in staging or during a monitoring period before turning on enforcement.
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-- **Content-Security-Policy:** policy được thực thi, tài nguyên vi phạm có thể bị chặn.
-- **Content-Security-Policy-Report-Only:** policy chỉ báo cáo, không chặn theo policy đó.
-- **report-uri** là cơ chế cũ; **report-to** sử dụng Reporting API và cần cấu hình endpoint báo cáo tương ứng.
-- Báo cáo CSP có thể chứa URL, directive và thông tin về trang; endpoint nhận báo cáo cần được bảo vệ khỏi spam và không ghi dữ liệu nhạy cảm không cần thiết.
+- **Content-Security-Policy:** enforced policy; violating resources can be blocked.
+- **Content-Security-Policy-Report-Only:** reporting-only policy; does not block under that policy.
+- **report-uri** is the legacy mechanism; **report-to** uses the Reporting API and requires configuring the corresponding reporting endpoint.
+- CSP reports can contain URLs, directives, and page information; the receiving endpoint must be protected against spam and avoid logging unnecessary sensitive data.
 
-Có thể phát đồng thời một policy enforcement và một policy Report-Only để quan sát policy chặt hơn trước khi bật. Hai policy được đánh giá độc lập; Report-Only không nới lỏng policy enforcement.
+You can emit both an enforcement policy and a Report-Only policy simultaneously to observe a stricter candidate policy before enabling it. The two policies are evaluated independently; Report-Only never relaxes the enforcement policy.
 
-## 6. Cấu hình CSP và frame protection trong Spring Security Servlet
+## 6. Configuring CSP and Frame Protection in Spring Security Servlet
 
-Ví dụ dùng Spring Security DSL. Policy này dành cho một ứng dụng không cần nhúng trong iframe:
+Example using Spring Security's DSL. This policy is intended for an application that does not need to be embedded in an iframe:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -254,11 +254,11 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Spring Security phát CSP và X-Frame-Options qua header writers. Browser thực thi policy; test phía server cần xác nhận response mang đúng header.
+Spring Security emits CSP and X-Frame-Options through header writers. The browser enforces the policy; server-side tests must confirm responses carry the right headers.
 
-### 6.1. Cấu hình Report-Only
+### 6.1. Configuring Report-Only
 
-Có thể dùng chế độ Report-Only khi triển khai policy thử nghiệm:
+You can use Report-Only mode when rolling out an experimental policy:
 
 ~~~java
 .headers(headers -> headers
@@ -268,27 +268,27 @@ Có thể dùng chế độ Report-Only khi triển khai policy thử nghiệm:
         .reportOnly()))
 ~~~
 
-Đặt Report-Only trong môi trường quan sát trước khi chuyển sang enforcement. Khi cần cả policy hiện hành và policy thử nghiệm, cần cấu hình hai response header riêng một cách có chủ đích; không thay policy enforcement bằng Report-Only rồi cho rằng nội dung đã được bảo vệ.
+Use Report-Only in an observation environment before switching to enforcement. When you need both an active policy and an experimental policy, intentionally configure two separate response headers; never replace an enforcement policy with Report-Only and assume content is still protected.
 
-### 6.2. Tùy biến theo endpoint
+### 6.2. Customizing per endpoint
 
-Một ứng dụng có thể có trang quản trị không cho nhúng, nhưng một trang widget cần cho phép portal tin cậy nhúng. Không nên dùng một policy rộng cho toàn bộ ứng dụng nếu yêu cầu khác nhau theo route.
+An application may have admin pages that forbid embedding alongside a widget page that a trusted portal must embed. Do not apply a single broad policy across the entire application if requirements differ by route.
 
-Có thể tổ chức nhiều SecurityFilterChain với matcher cụ thể và thứ tự rõ ràng, hoặc dùng header writer/filter tùy chỉnh chọn policy theo request. Nếu có nhiều chain, kiểm tra chain đầu tiên khớp request và xác nhận policy được áp dụng đúng path. Đừng để một chain catch-all đứng trước chain chuyên biệt.
+You can organize multiple SecurityFilterChains with explicit matchers and clear ordering, or use a custom header writer/filter that chooses a policy per request. When using multiple chains, verify the first chain matching the request and confirm the policy is applied to the right paths. Do not place a catch-all chain ahead of a specialized chain.
 
-Ví dụ policy mong muốn:
+Example desired policies:
 
 | Endpoint | CSP frame-ancestors | Frame policy |
 | --- | --- | --- |
 | /admin/** | 'none' | DENY |
-| /portal/widget/** | 'self' https://portal.example.test | Cần đánh giá tương thích X-Frame-Options |
-| /public/** | Theo nhu cầu nội dung | Chọn policy tối thiểu phù hợp |
+| /portal/widget/** | 'self' https://portal.example.test | Must evaluate X-Frame-Options compatibility |
+| /public/** | Per content requirements | Choose appropriate minimal policy |
 
-Đây là yêu cầu policy; cấu hình thực tế có thể dùng chain riêng hoặc writer tùy chỉnh. Nếu cho phép external ancestor, không phát X-Frame-Options mâu thuẫn trên endpoint đó cho các browser mà ứng dụng hỗ trợ.
+These are policy requirements; actual configuration may use separate chains or a custom writer. If external ancestors are permitted, do not emit conflicting X-Frame-Options on that endpoint for the browsers your application supports.
 
-## 7. Cấu hình CSP và frame protection trong Reactive
+## 7. Configuring CSP and Frame Protection in Reactive
 
-Với WebFlux, cấu hình qua ServerHttpSecurity.headers(...):
+With WebFlux, configure via ServerHttpSecurity.headers(...):
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -319,13 +319,13 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-API DSL có thể khác theo phiên bản Spring Security của dự án. Hãy dùng phiên bản dependency làm chuẩn khi áp dụng. Nguyên tắc kiểm thử không đổi: response từ chain Reactive phải chứa CSP/frame header theo policy, kể cả khi request bị từ chối bởi authentication/authorization nếu response đi qua chain đó.
+DSL APIs may vary across Spring Security versions. Use your project's dependency version as the reference when applying this. The testing principle stays the same: responses from the Reactive chain must include CSP/frame headers per policy, including when a request is rejected by authentication/authorization if the response traverses that chain.
 
-## 8. Kiểm thử Servlet bằng MockMvc
+## 8. Testing Servlet with MockMvc
 
-### 8.1. Kiểm tra CSP và X-Frame-Options trên response thành công
+### 8.1. Checking CSP and X-Frame-Options on success responses
 
-Dùng @SpringBootTest và @AutoConfigureMockMvc để request đi qua security filter chain:
+Use @SpringBootTest and @AutoConfigureMockMvc so requests traverse the security filter chain:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -365,9 +365,9 @@ class CspHeaderTests {
 }
 ~~~
 
-Thay /public bằng endpoint thực của ứng dụng. Assertion tách theo directive giúp thông báo rõ policy nào thiếu. Không so sánh toàn bộ chuỗi nếu thứ tự directive không phải một phần hợp đồng.
+Replace /public with your application's real endpoint. Splitting assertions per directive makes failure messages clarify which policy directive is missing. Do not compare the entire string if directive ordering is not part of the contract.
 
-### 8.2. Kiểm tra Report-Only tách biệt enforcement
+### 8.2. Checking Report-Only separately from enforcement
 
 ~~~java
 @Test
@@ -380,9 +380,9 @@ void responseCoCspReportOnlyTheoPolicy() throws Exception {
 }
 ~~~
 
-Test này chỉ xác nhận server phát header Report-Only. Nó không chứng minh browser đã gửi report hoặc endpoint báo cáo hoạt động. Nếu ứng dụng không dùng Report-Only, không cần tạo test cho header này.
+This test only confirms the server emits the Report-Only header. It does not prove browsers sent reports or that the reporting endpoint works. If the application does not use Report-Only, you do not need a test for this header.
 
-### 8.3. Security headers trên response lỗi
+### 8.3. Security headers on error responses
 
 ~~~java
 @Test
@@ -394,11 +394,11 @@ void unauthorizedResponseVanCoCspVaFrameProtection() throws Exception {
 }
 ~~~
 
-Kỳ vọng 401 giả định ứng dụng có entry point trả 401; form login có thể redirect. Điều cần kiểm tra là header protection vẫn xuất hiện trên response được tạo bởi security chain.
+The 401 expectation assumes the application has an entry point returning 401; form login may redirect. What needs verification is that protection headers still appear on responses produced by the security chain.
 
-### 8.4. Kiểm tra endpoint cho phép parent cụ thể
+### 8.4. Checking an endpoint that permits a specific parent
 
-Nếu widget cho phép portal nhúng, kiểm tra đúng policy của endpoint:
+If a widget allows a portal to embed it, verify that endpoint's exact policy:
 
 ~~~java
 @Test
@@ -412,11 +412,11 @@ void widgetChoPhepPortalDuocChiDinh() throws Exception {
 }
 ~~~
 
-Nếu endpoint này không cho external frame, hãy kiểm tra 'none' hoặc policy tương ứng. Không chỉ kiểm tra header tồn tại; giá trị cần phản ánh đúng yêu cầu tích hợp.
+If this endpoint does not allow external frames, check for 'none' or the corresponding policy. Do not check only for header existence; the value must reflect actual integration requirements.
 
-## 9. Kiểm thử Reactive bằng WebTestClient
+## 9. Testing Reactive with WebTestClient
 
-Với WebFlux, dùng WebTestClient gắn với application context và Spring Security:
+With WebFlux, use WebTestClient bound to the application context and Spring Security:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -457,20 +457,20 @@ class ReactiveCspHeaderTests {
 }
 ~~~
 
-Các test giả định ứng dụng Reactive có endpoint và entry point tương ứng. Nếu test client được dựng thủ công, bảo đảm nó đã gắn SecurityWebFilterChain; test chỉ bind controller không chứng minh security headers đã chạy.
+These tests assume the Reactive application has the corresponding endpoints and entry point. If the test client is constructed manually, ensure it has SecurityWebFilterChain attached; tests binding only a controller do not prove security headers ran.
 
-## 10. Kiểm tra browser thực thi CSP và frame policy
+## 10. Verifying Browser Enforcement of CSP and Frame Policies
 
-MockMvc/WebTestClient xác minh server phát header; browser E2E mới xác minh browser thực thi policy. Có thể dùng Playwright để mở một trang kiểm thử và quan sát hành vi.
+MockMvc/WebTestClient verify the server emits the headers; browser E2E verifies the browser enforces the policy. You can use Playwright to open a test page and observe behavior.
 
-### 10.1. CSP chặn script ngoài allowlist
+### 10.1. CSP blocks scripts outside the allowlist
 
-Trang test cần có một script từ host không được phép. Trong browser test, lắng nghe sự kiện securitypolicyviolation:
+The test page must attempt a script from a disallowed host. In the browser test, listen for the securitypolicyviolation event:
 
 ~~~typescript
 import { test, expect } from "@playwright/test";
 
-test("CSP chan script ngoai allowlist", async ({ page }) => {
+test("CSP blocks script outside allowlist", async ({ page }) => {
   await page.goto("https://app.example.test/csp-probe");
 
   const violation = await page.evaluate(() => {
@@ -492,95 +492,95 @@ test("CSP chan script ngoai allowlist", async ({ page }) => {
 });
 ~~~
 
-Trang probe phải trả CSP enforcement có directive script-src không cho phép host không tin cậy. Nếu dùng Report-Only, browser chỉ báo cáo vi phạm và vẫn có thể tải script; test phải phân biệt hai chế độ.
+The probe page must return an enforced CSP whose script-src directive disallows the untrusted host. With Report-Only, the browser only reports the violation and may still load the script; tests must distinguish the two modes.
 
-### 10.2. Trang bị chặn khi nhúng từ origin không được phép
+### 10.2. Page is blocked when embedded from a disallowed origin
 
-Một trang attacker test có thể tạo iframe tới ứng dụng:
+An attacker test page can create an iframe pointing to the application:
 
 ~~~html
 <iframe src="https://app.example.test/admin/reports"></iframe>
 ~~~
 
-Browser test truy cập trang attacker, quan sát lỗi frame/CSP trong Console hoặc kiểm tra nội dung frame không thể được tải/đọc theo policy. Không chỉ dựa vào việc frame element tồn tại: browser vẫn tạo node iframe dù navigation bên trong bị chặn. Hãy kiểm tra event vi phạm, lỗi navigation hoặc nội dung trang theo browser engine.
+The browser test visits the attacker page, observes the frame/CSP error in the Console, or checks that the frame content cannot be loaded/read per policy. Do not rely solely on whether the iframe element exists: the browser still creates the iframe DOM node even when the inner navigation is blocked. Check violation events, navigation failures, or frame contents depending on the browser engine.
 
-### 10.3. Parent được phép vẫn có thể nhúng
+### 10.3. Allowed parents can still embed
 
-Nếu ứng dụng cho phép https://portal.example.test trong frame-ancestors, cần một test positive từ đúng origin đó. Nếu chỉ test negative, policy có thể vô tình chặn tất cả parent. Browser E2E cần kiểm tra cả parent được phép và parent bị cấm.
+If the application permits https://portal.example.test in frame-ancestors, include a positive test from that exact origin. Testing only negative cases could allow a policy that accidentally blocks all parents. Browser E2E must verify both allowed and disallowed parents.
 
-## 11. CSP và frame policy theo tùy biến ứng dụng
+## 11. CSP and Frame Policy According to Application Customizations
 
-### 11.1. CDN và dịch vụ bên ngoài
+### 11.1. CDNs and external services
 
-Nếu trang sử dụng CDN, font provider, analytics, API hoặc WebSocket, chỉ thêm host cần thiết vào directive tương ứng. Không đưa một host vào default-src chỉ vì một loại tài nguyên cần nó; dùng directive cụ thể như img-src, font-src hoặc connect-src.
+If a page uses CDNs, font providers, analytics, APIs, or WebSockets, add only the needed hosts to the corresponding directives. Do not add a host to default-src just because one resource type needs it; use specific directives like img-src, font-src, or connect-src.
 
-### 11.2. SPA và API
+### 11.2. SPAs and APIs
 
-SPA có thể tải script từ origin frontend, gọi API ở origin khác và mở WebSocket. CSP của trang frontend cần connect-src cho API/WebSocket; CORS của API là policy riêng để browser cho phép JavaScript đọc response. **CSP connect-src và CORS bổ sung nhau**, không thay thế nhau.
+An SPA may load scripts from the frontend origin, call an API on another origin, and open a WebSocket. The frontend page's CSP needs connect-src for the API/WebSocket; the API's CORS is a separate policy letting browsers allow JavaScript to read responses. **CSP connect-src and CORS complement each other**, they do not replace each other.
 
-### 11.3. OAuth popup và thanh toán
+### 11.3. OAuth popups and payments
 
-Một số luồng đăng nhập dùng popup, cửa sổ khác origin hoặc iframe từ nhà cung cấp. Các policy như frame-ancestors, frame-src và COOP có thể ảnh hưởng luồng này. Kiểm thử login/payment trên browser thật sau khi thay đổi header; test response header đơn thuần không chứng minh popup hoặc redirect hoạt động.
+Some login flows use popups, cross-origin windows, or provider iframes. Policies like frame-ancestors, frame-src, and COOP can affect these flows. Test login/payment in a real browser after header changes; response-header tests alone do not prove popups or redirects work.
 
-### 11.4. Nhiều policy CSP
+### 11.4. Multiple CSP policies
 
-Nếu response có nhiều CSP header, browser thực thi tất cả policy enforcement; các policy không được hợp nhất theo kiểu lấy nguồn rộng nhất. Kết quả thường là hạn chế giao nhau: tài nguyên phải đáp ứng mọi policy đang được thực thi. Một proxy thêm CSP thứ hai có thể vô tình làm trang không tải được.
+If a response carries multiple CSP headers, the browser enforces all active enforcement policies; policies are not merged by taking the broadest sources. The effective result is the intersection of restrictions: a resource must satisfy every enforced policy. A proxy adding a second CSP can inadvertently prevent the page from loading.
 
-Vì vậy, kiểm tra số lượng và nội dung CSP header ở response cuối tuyến. Nếu gateway và Spring cùng quản lý CSP, thống nhất một nơi sở hữu policy hoặc xác định rõ cách kết hợp.
+Therefore, inspect the count and contents of CSP headers in the end-of-route response. If both a gateway and Spring manage CSP, designate one policy owner or define explicitly how they combine.
 
-### 11.5. Nhiều SecurityFilterChain
+### 11.5. Multiple SecurityFilterChains
 
-Nếu trang admin và widget có policy khác nhau, nhiều chain có thể giúp tách cấu hình. Kiểm tra thứ tự matcher, tránh chain rộng bắt request trước chain chuyên biệt và xác nhận endpoint thuộc đúng chain. Với một route cần policy động theo tenant hoặc request, dùng writer tùy chỉnh có kiểm soát thay vì tạo quá nhiều chain.
+If admin pages and widgets need different policies, multiple chains can separate configuration cleanly. Check matcher ordering, avoid letting a broad chain capture requests before a specialized chain, and confirm endpoints belong to the right chain. For a route needing dynamic per-tenant or per-request policies, use a controlled custom writer instead of creating excessive chains.
 
-## 12. Ma trận kiểm thử đề xuất
+## 12. Suggested Test Matrix
 
-| Mã | Tình huống | Kiểm thử server | Kiểm thử browser |
+| ID | Scenario | Server test | Browser test |
 | --- | --- | --- | --- |
-| CSP-01 | Trang công khai | CSP có directive bắt buộc | Tài nguyên hợp lệ tải được |
-| CSP-02 | Script ngoài allowlist | Header không cho host lạ | Browser chặn script |
-| CSP-03 | Report-Only | Có header Report-Only, không nhầm enforcement | Browser ghi nhận violation nhưng không chặn theo policy đó |
-| CSP-04 | Nonce | Header có nonce theo response | Script có nonce chạy; script không có nonce bị chặn |
-| CSP-05 | CDN | Directive chỉ chứa CDN đã duyệt | Asset từ CDN tải được |
-| FRAME-01 | Trang admin | frame-ancestors 'none', XFO DENY | Parent bên ngoài không nhúng được |
-| FRAME-02 | Widget đối tác | frame-ancestors chứa parent cụ thể | Parent được phép nhúng thành công |
-| FRAME-03 | Parent lạ | Không có origin ngoài allowlist | Browser chặn nhúng |
-| CHAIN-01 | Admin và widget khác policy | Header theo đúng chain/path | Cả hai luồng hoạt động theo yêu cầu |
-| PROXY-01 | Response qua gateway | CSP không trùng hoặc bị ghi đè sai | Browser nhận policy cuối cùng |
+| CSP-01 | Public page | CSP has mandatory directives | Legitimate resources load |
+| CSP-02 | Script outside allowlist | Header excludes unknown host | Browser blocks script |
+| CSP-03 | Report-Only | Report-Only header present, not confused with enforcement | Browser logs violation without blocking under that policy |
+| CSP-04 | Nonce | Header has per-response nonce | Script with nonce runs; script without nonce is blocked |
+| CSP-05 | CDN | Directive lists only approved CDN | Assets from CDN load |
+| FRAME-01 | Admin page | frame-ancestors 'none', XFO DENY | External parent cannot embed |
+| FRAME-02 | Partner widget | frame-ancestors includes specific parent | Allowed parent embeds successfully |
+| FRAME-03 | Unknown parent | No unlisted origin allowed | Browser blocks embedding |
+| CHAIN-01 | Admin and widget different policies | Headers match chain/path | Both flows work as required |
+| PROXY-01 | Response via gateway | CSP not duplicated or wrongly overwritten | Browser receives final policy |
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Trang trắng sau khi bật CSP | Script/style/API/font bị chặn | Đọc Console và bổ sung nguồn cụ thể cần thiết |
-| Inline script không chạy | Thiếu nonce/hash hoặc policy vẫn cấm inline | Dùng nonce/hash; tránh mở unsafe-inline |
-| Iframe thanh toán không tải | frame-src chưa cho phép provider | Thêm đúng host vào frame-src |
-| Website đối tác không nhúng được widget | frame-ancestors thiếu parent hoặc XFO mâu thuẫn | Kiểm tra cả CSP và X-Frame-Options |
-| CSP Report-Only không chặn script | Đây là hành vi đúng của Report-Only | Chuyển sang enforcement sau khi đánh giá |
-| CSP có nhiều header | Spring và proxy cùng phát policy | Kiểm tra response cuối tuyến và thống nhất chủ sở hữu |
-| MockMvc pass nhưng browser vẫn lỗi | Header đúng ở app nhưng gateway/browser policy khác | Kiểm tra Network, Console và response cuối |
-| Header không có trên 401/403 | Response lỗi đi qua chain/handler khác | Kiểm tra SecurityFilterChain và error path |
-| Nonce bị cache hoặc lặp lại | HTML/header được cache sai hoặc nonce tĩnh | Tạo nonce mới mỗi response và điều chỉnh cache |
-| Widget được nhúng ở mọi nơi | frame-ancestors quá rộng hoặc không có | Giới hạn parent origin cụ thể |
+| Blank page after enabling CSP | Script/style/API/font blocked | Check Console and add specific needed sources |
+| Inline script does not run | Missing nonce/hash or policy still blocks inline | Use nonce/hash; avoid enabling unsafe-inline |
+| Payment iframe fails to load | frame-src does not permit provider | Add exact host to frame-src |
+| Partner site cannot embed widget | frame-ancestors lacks parent or XFO conflicts | Check both CSP and X-Frame-Options |
+| CSP Report-Only does not block script | This is expected Report-Only behavior | Switch to enforcement after evaluation |
+| Multiple CSP headers | Spring and proxy both emit policies | Inspect end-of-route response and unify ownership |
+| MockMvc passes yet browser fails | Headers right in app yet gateway/browser policy differs | Check Network, Console, and final response |
+| Headers missing on 401/403 | Error response takes a different chain/handler | Check SecurityFilterChain and error path |
+| Nonce cached or repeated | HTML/header wrongly cached or static nonce | Generate fresh nonce per response and adjust caching |
+| Widget embeddable everywhere | frame-ancestors too broad or absent | Restrict to explicit parent origins |
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Practice Exercise and Completion Criteria
 
-Một ứng dụng có ba trang:
+An application has three pages:
 
-- /admin/reports: không được nhúng trong frame.
-- /portal/widget: chỉ portal https://portal.example.test được nhúng.
-- /app: tải script từ origin ứng dụng, ảnh từ CDN và gọi API/WebSocket đã phê duyệt.
+- /admin/reports: must not be embedded in frames.
+- /portal/widget: only portal https://portal.example.test may embed it.
+- /app: loads scripts from the app origin, images from a CDN, and calls approved API/WebSocket endpoints.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Thiết kế CSP riêng cho script, style, image, font, connect, form, object và frame theo tài nguyên thực tế.
-2. Cấu hình frame-ancestors 'none' và frame protection cho trang admin.
-3. Cấu hình widget cho phép đúng portal; xử lý X-Frame-Options nhất quán với browser mục tiêu.
-4. Dùng Report-Only để quan sát policy mới trước khi bật enforcement nếu ứng dụng có nhiều tài nguyên.
-5. Nếu có inline script, chọn nonce hoặc hash; không dùng nonce tĩnh và không cache HTML chứa nonce dùng chung.
-6. Viết MockMvc test cho CSP, X-Frame-Options và response lỗi trên Servlet; viết WebTestClient tương ứng cho Reactive.
-7. Viết browser E2E xác nhận script không tin cậy bị chặn, admin không nhúng được và widget chỉ nhúng được từ parent đã cho phép.
-8. Kiểm tra response qua gateway để phát hiện CSP header trùng hoặc bị ghi đè.
+1. Design tailored CSP directives for script, style, image, font, connect, form, object, and frame based on actual resources.
+2. Configure frame-ancestors 'none' and frame protection for the admin page.
+3. Configure the widget to allow only the designated portal; handle X-Frame-Options consistently with target browsers.
+4. Use Report-Only to observe the new policy before enforcing if the application loads many resources.
+5. If inline scripts exist, choose nonces or hashes; never use static nonces and never cache HTML containing shared nonces.
+6. Write MockMvc tests for CSP, X-Frame-Options, and error responses on Servlet; write WebTestClient equivalents for Reactive.
+7. Write browser E2E tests confirming untrusted scripts are blocked, admin cannot be embedded, and widget can only be embedded by the allowed parent.
+8. Inspect responses through the gateway to catch duplicate or overwritten CSP headers.
 
-**Tiêu chí hoàn thành:** bạn chứng minh được CSP và frame policy được cấu hình đúng trên response, policy thay đổi theo endpoint có chủ đích, test server xác nhận header qua filter chain và browser E2E xác nhận hành vi thực thi.
+**Completion criteria:** you prove that CSP and frame policies are properly configured on responses, policies vary intentionally per endpoint, server tests verify headers through the filter chain, and browser E2E tests confirm enforcement.
 
-**Điểm cần nhớ:** CSP là policy browser thực thi, còn MockMvc/WebTestClient kiểm tra policy server phát ra. X-Frame-Options và frame-ancestors bảo vệ theo những cách liên quan nhưng không đồng nhất; hãy thiết kế chúng cùng yêu cầu nhúng thực tế của từng trang và kiểm tra cả positive lẫn negative cases.
+**Key takeaway:** CSP is a browser-enforced policy, while MockMvc/WebTestClient verify the policy the server emits. X-Frame-Options and frame-ancestors protect in related but non-identical ways; design them alongside each page's actual embedding requirements and test both positive and negative cases.

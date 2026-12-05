@@ -1,29 +1,29 @@
-# Lập lịch lời gọi hạ tầng chặn luồng trong ứng dụng WebFlux
+# Scheduling Blocking Infrastructure Calls in a WebFlux Application
 
-## Mục tiêu và bối cảnh
+## Goals and Context
 
-Spring Cloud Service Broker thường kết hợp các API reactive của Spring WebFlux và Reactor với SDK của nhà cung cấp hạ tầng. Một số SDK vẫn dùng I/O blocking: gọi JDBC, đọc file, truy vấn thư viện quản lý cloud, chạy lệnh đồng bộ hoặc gọi HTTP client cũ. Nếu gọi trực tiếp các API đó trên Reactor event loop, một thao tác chậm có thể giữ thread xử lý nhiều request khác và làm giảm khả năng phục vụ của toàn broker.
+Spring Cloud Service Broker frequently combines the reactive APIs of Spring WebFlux and Reactor with infrastructure provider SDKs. Some SDKs still rely on blocking I/O: JDBC calls, file reads, querying cloud management libraries, running synchronous commands, or calling legacy HTTP clients. If those APIs are called directly on a Reactor event loop, a single slow operation can hold the thread serving many other requests and degrade the availability of the entire broker.
 
-Bài học này trình bày cách lập lịch lời gọi blocking vào scheduler phù hợp trong ứng dụng WebFlux. Mục tiêu là giữ luồng reactive không bị chặn, giới hạn số tác vụ đồng thời và xử lý đúng timeout, lỗi, cancellation cùng context của request.
+This lesson explains how to schedule blocking calls onto an appropriate scheduler in a WebFlux application. The goal is to keep the reactive flow non-blocking, bound concurrency, and properly handle timeouts, errors, cancellation, and request context.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện lời gọi blocking trong service broker.
-- Giải thích vai trò của event loop, subscribeOn và publishOn.
-- Bao bọc SDK blocking bằng Mono hoặc Flux và chuyển sang bounded elastic scheduler.
-- Tạo scheduler riêng với giới hạn thread và hàng đợi khi cần.
-- Kết hợp reactive API với adapter blocking mà không chặn event loop.
-- Giới hạn concurrency, đặt timeout và xử lý retry an toàn.
-- Kiểm thử để phát hiện blocking call chạy sai thread.
-- Quyết định khi nào nên dùng scheduler và khi nào nên chuyển công việc sang worker bền vững.
+- Identify blocking calls inside a service broker.
+- Explain the roles of the event loop, `subscribeOn`, and `publishOn`.
+- Wrap a blocking SDK with `Mono` or `Flux` and shift it to the bounded elastic scheduler.
+- Create a dedicated scheduler with thread and queue limits when needed.
+- Combine reactive APIs with blocking adapters without blocking the event loop.
+- Bound concurrency, configure timeouts, and handle retries safely.
+- Write tests to detect blocking calls running on the wrong thread.
+- Decide when to use a scheduler and when to offload work to a durable worker.
 
-## 1. Vì sao WebFlux cần tránh blocking?
+## 1. Why Must WebFlux Avoid Blocking?
 
-WebFlux được xây dựng trên mô hình non-blocking. Reactor Netty thường dùng một nhóm nhỏ event loop để nhận kết nối, đọc dữ liệu, điều phối callback và ghi response. Một event loop có thể phục vụ nhiều request theo kiểu asynchronous.
+WebFlux is built on a non-blocking model. Reactor Netty typically uses a small group of event loops to accept connections, read data, dispatch callbacks, and write responses. A single event loop can serve many requests asynchronously.
 
-Nếu một handler gọi phương thức blocking, thread hiện tại phải chờ cho đến khi I/O hoàn tất. Trong thời gian đó, event loop không thể xử lý các callback khác được giao cho nó.
+If a handler invokes a blocking method, the current thread must wait until I/O finishes. During that time, the event loop cannot process any other callbacks assigned to it.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public Mono<ServiceInstance> getInstance(String id) {
@@ -32,50 +32,50 @@ public Mono<ServiceInstance> getInstance(String id) {
 }
 ~~~
 
-Phương thức findInstance được gọi ngay khi getInstance chạy. Nếu controller hoặc service gọi nó trên event loop, event loop bị chặn trước cả khi Mono được trả về.
+`findInstance` is called immediately when `getInstance` executes. If a controller or service invokes it on the event loop, the event loop is blocked before `Mono` is even returned.
 
-Một request có thể chỉ chậm vài trăm mili giây, nhưng khi nhiều request cùng chờ backend, các event loop có thể bị chiếm hết. Người dùng sẽ thấy latency tăng, request timeout và throughput giảm dù CPU chưa chắc đã bận.
+A single request might only take a few hundred milliseconds, but when many requests wait on the backend simultaneously, all event loops can become occupied. Users experience rising latency, request timeouts, and falling throughput even when CPU usage is not high.
 
-### 1.1. Các nguồn blocking thường gặp
+### 1.1. Common Sources of Blocking
 
-| Nguồn | Ví dụ | Hướng xử lý |
+| Source | Example | Handling approach |
 |---|---|---|
-| JDBC | JDBC Template, JPA repository đồng bộ | Chuyển phần gọi JDBC sang scheduler blocking hoặc dùng R2DBC |
-| HTTP client đồng bộ | RestTemplate, Apache client blocking | Dùng WebClient hoặc bao bọc client trong bounded elastic |
-| SDK cloud | SDK quản lý database, bucket, network theo kiểu đồng bộ | Dùng SDK async nếu phù hợp hoặc adapter blocking |
-| File I/O | Đọc chứng thư, cấu hình hoặc file lớn | Dùng API async hoặc scheduler dành cho I/O |
-| Process I/O | Chờ lệnh hệ điều hành, đọc stdout đồng bộ | Chuyển sang worker có giới hạn và quản lý timeout |
-| Sleep/wait | Thread.sleep, Future.get, CountDownLatch.await | Tránh trong reactive path; dùng delay hoặc coordination reactive |
+| JDBC | `JdbcTemplate`, synchronous JPA repositories | Offload JDBC calls to a blocking scheduler or use R2DBC |
+| Synchronous HTTP client | `RestTemplate`, blocking Apache client | Use `WebClient` or wrap the client on `boundedElastic` |
+| Cloud SDK | Synchronous SDKs managing databases, buckets, networks | Use an async SDK if suitable or a blocking adapter |
+| File I/O | Reading certificates, configs, or large files | Use async APIs or a scheduler dedicated to I/O |
+| Process I/O | Waiting on OS commands, reading stdout synchronously | Offload to a bounded worker and manage timeouts |
+| Sleep/wait | `Thread.sleep`, `Future.get`, `CountDownLatch.await` | Avoid on the reactive path; use reactive delays or coordination |
 
-Không phải mọi phương thức có vẻ đồng bộ đều chắc chắn blocking. Cần kiểm tra hợp đồng thư viện và cách triển khai. Một method trả về Mono nhưng bên trong lại gọi blocking API ngay lập tức vẫn có thể chặn event loop.
+Not every method that looks synchronous is necessarily blocking. Inspect the library contract and implementation. Conversely, a method that returns a `Mono` yet calls a blocking API eagerly inside its body can still block the event loop.
 
-### 1.2. CPU-bound và I/O-bound khác nhau
+### 1.2. CPU-Bound vs. I/O-Bound Work
 
-Tác vụ CPU-bound như tính toán mã hóa hoặc nén dữ liệu cần scheduler dành cho tính toán, thường là parallel scheduler với concurrency phù hợp số CPU. Tác vụ I/O-bound blocking như chờ JDBC hoặc SDK cloud phù hợp với bounded elastic scheduler.
+CPU-bound tasks such as cryptographic calculations or data compression need a scheduler designed for computation, typically the `parallel` scheduler with concurrency matched to CPU cores. Blocking I/O-bound tasks such as waiting on JDBC or a cloud SDK fit the `boundedElastic` scheduler.
 
-Không chuyển tất cả công việc sang cùng một scheduler mà không phân loại. Nếu dùng scheduler CPU-bound cho lời gọi blocking, các thread tính toán có thể bị giữ trong lúc chờ I/O. Nếu dùng bounded elastic cho tính toán CPU nặng không giới hạn, số thread có thể tăng không cần thiết và làm hệ thống khó dự đoán.
+Do not send all work onto the same scheduler without classification. If a CPU-bound scheduler is used for blocking calls, compute threads get tied up waiting on I/O. If `boundedElastic` is used for unbounded heavy CPU computation, thread counts can grow unnecessarily and make system behavior unpredictable.
 
-## 2. Reactor event loop và scheduler
+## 2. Reactor Event Loops and Schedulers
 
-Reactor tách việc mô tả pipeline khỏi nơi pipeline được thực thi. Scheduler quyết định thread hoặc nhóm thread thực hiện các callback được lập lịch.
+Reactor separates pipeline definition from where the pipeline executes. A `Scheduler` determines which thread or thread pool runs scheduled callbacks.
 
-Một số scheduler thường gặp:
+Common schedulers:
 
-| Scheduler | Mục đích | Ví dụ sử dụng |
+| Scheduler | Purpose | Example usage |
 |---|---|---|
-| immediate | Thực thi ngay trên thread hiện tại | Tình huống đặc biệt cần thực thi trực tiếp |
-| single | Một thread tuần tự | Tác vụ cần tuần tự hóa trên một scheduler |
-| parallel | Tác vụ CPU-bound | Tính toán độc lập, không blocking |
-| boundedElastic | Tác vụ I/O blocking | JDBC hoặc SDK đồng bộ |
-| Scheduler riêng | Nhóm thread với giới hạn do ứng dụng định nghĩa | Cô lập một backend hoặc nhóm tác vụ |
+| `immediate` | Runs immediately on the current thread | Special cases requiring direct execution |
+| `single` | A single sequential thread | Tasks requiring serialization on one scheduler |
+| `parallel` | CPU-bound work | Independent, non-blocking computation |
+| `boundedElastic` | Blocking I/O work | JDBC or synchronous SDKs |
+| Custom scheduler | Thread pool with application-defined limits | Isolating a specific backend or task group |
 
-WebFlux không yêu cầu mọi đoạn code phải chạy trên một thread duy nhất. Pipeline có thể chuyển thread tại các ranh giới được lập lịch. Điều cần tránh là thực hiện thao tác blocking trên event loop hoặc trên scheduler không được thiết kế cho việc chờ I/O.
+WebFlux does not require all code to run on a single thread. A pipeline can switch threads at scheduled boundaries. What must be avoided is running blocking operations on the event loop or on a scheduler not designed for I/O waiting.
 
-## 3. Dùng subscribeOn để chuyển blocking source
+## 3. Using `subscribeOn` to Offload a Blocking Source
 
-Cách phổ biến để bao bọc một lời gọi blocking là dùng Mono.fromCallable hoặc Mono.fromRunnable rồi áp dụng subscribeOn với Schedulers.boundedElastic().
+A common pattern for wrapping a blocking call is `Mono.fromCallable` or `Mono.fromRunnable` combined with `subscribeOn(Schedulers.boundedElastic())`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<CloudDatabase> findDatabase(String databaseId) {
@@ -86,13 +86,13 @@ public Mono<CloudDatabase> findDatabase(String databaseId) {
 }
 ~~~
 
-Mono.fromCallable trì hoãn việc gọi hàm cho đến khi có subscription. subscribeOn yêu cầu source và phần xử lý upstream chạy trên scheduler được chỉ định. Vì vậy lời gọi blocking được thực hiện trên bounded elastic thay vì event loop.
+`Mono.fromCallable` defers invoking the function until subscription. `subscribeOn` directs the source and upstream processing to run on the specified scheduler. As a result, the blocking call runs on `boundedElastic` instead of the event loop.
 
-Đây là điểm khác biệt quan trọng so với ví dụ gọi client trước khi tạo Mono. Không gọi SDK blocking ở ngoài fromCallable rồi mới bọc kết quả vào Mono.just.
+This is the key difference from calling the client before constructing the `Mono`. Never call a blocking SDK outside `fromCallable` and then wrap the result with `Mono.just`.
 
-### 3.1. Bao bọc một chuỗi thao tác blocking
+### 3.1. Wrapping a Sequence of Blocking Operations
 
-Nếu một nghiệp vụ gồm nhiều lời gọi đồng bộ có quan hệ phụ thuộc, có thể gom phần blocking vào một callable:
+If an operation consists of multiple dependent synchronous calls, the blocking sequence can be grouped into a single callable:
 
 ~~~java
 public Mono<ProvisionResult> provisionDatabase(ProvisionCommand command) {
@@ -114,11 +114,11 @@ public Mono<ProvisionResult> provisionDatabase(ProvisionCommand command) {
 }
 ~~~
 
-Trong ví dụ này, cả chuỗi gọi blocking chạy trên bounded elastic. Không cần tạo một scheduler switch cho từng dòng lệnh. Tuy nhiên, nếu từng bước cần retry, timeout, compensation hoặc lưu operation riêng, nên tách chúng thành các bước workflow có trạng thái thay vì gom tất cả vào một callable dài.
+In this example, the entire blocking call sequence runs on `boundedElastic`. There is no need to switch schedulers on every line. However, if individual steps need separate retries, timeouts, compensation, or operation persistence, split them into stateful workflow steps rather than bundling everything into one long callable.
 
-### 3.2. Bao bọc một thao tác không trả kết quả
+### 3.2. Wrapping an Operation That Returns No Result
 
-Với method blocking trả void, dùng Mono.fromRunnable:
+For a blocking `void` method, use `Mono.fromRunnable`:
 
 ~~~java
 public Mono<Void> revokeCredential(String principalId) {
@@ -130,18 +130,18 @@ public Mono<Void> revokeCredential(String principalId) {
 }
 ~~~
 
-Mono chỉ hoàn tất sau khi lệnh revoke kết thúc. Nếu lệnh ném exception, lỗi được chuyển thành tín hiệu onError của reactive pipeline.
+The `Mono` completes only after the `revoke` call finishes. If the call throws an exception, the error is converted into an `onError` signal on the reactive pipeline.
 
-Không dùng Mono.just để bao bọc một method void đã được gọi trước đó. Ví dụ Mono.just(blockingClient.delete(id)) vẫn gọi delete ngay khi biểu thức được đánh giá.
+Do not use `Mono.just` to wrap a call already evaluated beforehand. For instance, `Mono.just(blockingClient.delete(id))` would still invoke `delete` eagerly when the expression is evaluated.
 
-## 4. subscribeOn và publishOn khác nhau thế nào?
+## 4. How `subscribeOn` and `publishOn` Differ
 
-Hai toán tử đều có thể thay đổi thread thực thi, nhưng phạm vi tác động khác nhau.
+Both operators can change the execution thread, but their scope of effect differs.
 
-- subscribeOn ảnh hưởng quá trình subscribe vào source và các thao tác upstream.
-- publishOn chuyển việc xử lý các operator phía downstream sang scheduler được chỉ định tại vị trí đó.
+- `subscribeOn` affects subscription to the source and upstream operations.
+- `publishOn` switches execution of downstream operators to the specified scheduler from that point onward.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono.fromCallable(() -> blockingClient.fetchConfiguration())
@@ -151,15 +151,15 @@ Mono.fromCallable(() -> blockingClient.fetchConfiguration())
         .map(this::calculateSummary);
 ~~~
 
-Trong pipeline này:
+In this pipeline:
 
-1. fetchConfiguration chạy trên bounded elastic.
-2. toDomainModel nằm upstream của publishOn và thường tiếp tục trên thread phát tín hiệu từ source.
-3. calculateSummary chạy trên parallel scheduler sau ranh giới publishOn.
+1. `fetchConfiguration` runs on `boundedElastic`.
+2. `toDomainModel` is upstream of `publishOn` and usually continues on the thread emitting from the source.
+3. `calculateSummary` runs on the `parallel` scheduler after the `publishOn` boundary.
 
-Nếu chỉ đặt publishOn sau một lời gọi blocking đã được thực hiện trước khi tạo Mono, nó không thể chuyển lời gọi đó sang thread khác.
+Placing `publishOn` after a blocking call that already ran before creating the `Mono` cannot move that call onto another thread.
 
-Một mẫu dễ gây nhầm:
+A common misleading pattern:
 
 ~~~java
 CloudConfiguration config = blockingClient.fetchConfiguration();
@@ -168,11 +168,11 @@ return Mono.just(config)
         .publishOn(Schedulers.boundedElastic());
 ~~~
 
-Lời gọi fetchConfiguration đã hoàn tất trước khi publishOn có cơ hội tác động. Hãy bọc lời gọi trong fromCallable và đặt subscribeOn ở source.
+The `fetchConfiguration` call already finished before `publishOn` had any chance to act. Wrap the call in `fromCallable` and place `subscribeOn` on the source.
 
-### 4.1. Chọn đúng vị trí subscribeOn
+### 4.1. Choosing the Right Placement for `subscribeOn`
 
-Thông thường, đặt subscribeOn gần source blocking để ý định rõ ràng:
+Typically, place `subscribeOn` close to the blocking source so the intent is clear:
 
 ~~~java
 Mono.fromCallable(() -> legacySdk.describeResource(resourceId))
@@ -180,24 +180,24 @@ Mono.fromCallable(() -> legacySdk.describeResource(resourceId))
         .map(this::toResourceView);
 ~~~
 
-Không cần thêm nhiều subscribeOn giống nhau nếu không có lý do cụ thể. Nhiều lần chuyển scheduler không tự làm pipeline nhanh hơn; chúng có thể làm tăng chi phí điều phối và khiến việc theo dõi thread khó hơn.
+There is no need to add multiple identical `subscribeOn` operators without a specific reason. Repeated scheduler hops do not automatically make a pipeline faster; they add scheduling overhead and make thread behavior harder to trace.
 
-## 5. Dùng boundedElastic mặc định hay scheduler riêng?
+## 5. Default `boundedElastic` or a Dedicated Scheduler?
 
-Reactor cung cấp Schedulers.boundedElastic() cho tác vụ blocking. Đây là lựa chọn phù hợp khi ứng dụng cần một cách đơn giản để cô lập các lời gọi blocking có thời gian chờ I/O.
+Reactor provides `Schedulers.boundedElastic()` for blocking work. This is a good choice when the application needs a simple way to isolate blocking calls with I/O wait times.
 
 ~~~java
 return Mono.fromCallable(() -> legacyClient.loadResource(id))
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Scheduler mặc định được quản lý bởi Reactor. Ứng dụng không nên dispose scheduler toàn cục này trong vòng đời của một request hoặc service bean.
+The default scheduler is managed by Reactor. Applications should not dispose this global scheduler within the lifecycle of a request or service bean.
 
-### 5.1. Khi nào nên tạo scheduler riêng?
+### 5.1. When Should You Create a Dedicated Scheduler?
 
-Nếu broker có nhiều nhóm backend với đặc tính khác nhau, scheduler riêng giúp cô lập tải. Ví dụ, SDK quản lý database có thể chậm hơn SDK quản lý secret. Nếu dùng chung một pool và database API bị nghẽn, các tác vụ secret cũng có thể phải chờ.
+If the broker integrates multiple backend groups with different performance characteristics, dedicated schedulers provide load isolation. For example, a database management SDK may be much slower than a secrets management SDK. If both share one pool and the database API stalls, secret operations could end up waiting as well.
 
-Có thể tạo scheduler riêng với giới hạn thread và hàng đợi:
+You can create a dedicated scheduler with thread and queue limits:
 
 ~~~java
 @Configuration
@@ -214,29 +214,29 @@ public class BlockingSchedulerConfiguration {
 }
 ~~~
 
-Các con số 16 thread và 500 task đang chờ chỉ là giá trị minh họa. Cần chọn theo giới hạn kết nối backend, quota API, thời gian xử lý và tài nguyên của container.
+The numbers 16 threads and 500 queued tasks are illustrative values only. Choose them based on backend connection limits, API quotas, execution times, and container resources.
 
-Spring quản lý bean scheduler và gọi dispose khi application context đóng. Không tạo scheduler mới cho từng request; việc đó gây rò rỉ thread và làm mất khả năng kiểm soát concurrency.
+Spring manages the scheduler bean and calls `dispose` when the application context shuts down. Never create a new scheduler per request; doing so leaks threads and eliminates concurrency control.
 
-### 5.2. Giới hạn queue cũng quan trọng như giới hạn thread
+### 5.2. Queue Limits Matter as Much as Thread Limits
 
-Bounded elastic có thể xếp hàng tác vụ khi thread đang bận. Nếu hàng đợi quá lớn, request có thể nằm chờ lâu trước khi lời gọi backend bắt đầu. Khi đó timeout ở tầng HTTP có thể xảy ra dù backend chưa nhận request.
+A bounded elastic scheduler can queue tasks when threads are busy. If the queue is too large, requests may sit waiting for a long time before the backend call even begins. HTTP-layer timeouts can then occur before the backend ever receives the request.
 
-Cần đặt giới hạn queue phù hợp và theo dõi:
+Set appropriate queue limits and monitor:
 
-- Số thread đang hoạt động.
-- Số tác vụ đang chờ.
-- Thời gian chờ trước khi bắt đầu.
-- Số lần scheduler từ chối nhận task.
-- Thời gian thực hiện blocking call.
+- Active thread count.
+- Queued task count.
+- Queue wait time before execution starts.
+- Number of tasks rejected by the scheduler.
+- Execution duration of blocking calls.
 
-Nếu scheduler quá tải, broker nên phản hồi bằng lỗi quá tải có kiểm soát hoặc điều tiết request ở tầng application, thay vì để hàng đợi tăng vô hạn.
+If a scheduler becomes saturated, the broker should respond with a controlled overload error or throttle requests at the application layer instead of allowing the queue to grow unboundedly.
 
-## 6. Thiết kế adapter cho SDK blocking
+## 6. Designing Adapters for Blocking SDKs
 
-Không nên để chi tiết SDK blocking lan ra controller và domain service. Hãy cô lập chúng trong adapter hoặc gateway có hợp đồng reactive.
+Do not let blocking SDK details leak into controllers and domain services. Isolate them behind an adapter or gateway with a reactive contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface CloudResourceGateway {
@@ -248,7 +248,7 @@ public interface CloudResourceGateway {
 }
 ~~~
 
-Implementation bọc SDK blocking:
+Implementation wrapping the blocking SDK:
 
 ~~~java
 @Component
@@ -293,7 +293,7 @@ public class BlockingCloudResourceGateway
 }
 ~~~
 
-Domain service có thể compose gateway mà không cần biết SDK dùng blocking:
+Domain services can compose the gateway without knowing the SDK is blocking:
 
 ~~~java
 public Mono<ProvisionResult> provision(
@@ -310,13 +310,13 @@ public Mono<ProvisionResult> provision(
 }
 ~~~
 
-Cách tách này giúp thay SDK blocking bằng SDK reactive hoặc WebClient trong tương lai mà không thay đổi logic nghiệp vụ.
+This separation allows replacing the blocking SDK with a reactive SDK or `WebClient` in the future without changing business logic.
 
-## 7. Kết hợp reactive và blocking trong một workflow
+## 7. Combining Reactive and Blocking Steps in One Workflow
 
-Một service broker có thể dùng WebClient để gọi một backend, R2DBC để lưu operation và SDK blocking để cấu hình tài nguyên. Không phải toàn bộ workflow cần chạy trên bounded elastic; chỉ đoạn blocking phải được cô lập.
+A service broker might use `WebClient` for one backend, R2DBC to persist operations, and a blocking SDK to configure resources. The entire workflow does not need to run on `boundedElastic`; only the blocking segment needs isolation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<ProvisionResult> provision(
@@ -344,23 +344,23 @@ public Mono<ProvisionResult> provision(
 }
 ~~~
 
-Nếu cloudGateway là adapter blocking đã dùng subscribeOn, các thao tác R2DBC vẫn chạy trên scheduler reactive phù hợp. Không chuyển toàn bộ pipeline sang bounded elastic chỉ vì một adapter có blocking I/O.
+If `cloudGateway` is a blocking adapter that already applies `subscribeOn`, the R2DBC operations still execute on an appropriate reactive scheduler. Do not move the entire pipeline onto `boundedElastic` just because one adapter performs blocking I/O.
 
-Nếu dùng JDBC đồng bộ thay vì R2DBC, các thao tác database cũng phải được cô lập khỏi event loop. Có thể dùng một JDBC repository adapter riêng chạy trên bounded elastic hoặc cân nhắc chuyển persistence sang R2DBC nếu kiến trúc yêu cầu reactive end-to-end.
+If synchronous JDBC is used instead of R2DBC, database operations must also be isolated from the event loop. You can use a dedicated JDBC repository adapter running on `boundedElastic`, or consider migrating persistence to R2DBC if the architecture requires end-to-end reactivity.
 
-### 7.1. Không trộn transaction reactive và transaction JDBC tùy tiện
+### 7.1. Do Not Arbitrarily Mix Reactive and JDBC Transactions
 
-Reactive transaction manager thường quản lý transaction qua Reactor Context. JDBC transaction manager dùng thread-bound transaction context. Không giả định một transaction reactive tự động bao trùm một lời gọi JDBC blocking được chuyển sang thread khác.
+Reactive transaction managers usually manage transactions via the Reactor `Context`. JDBC transaction managers use thread-bound transaction contexts. Never assume a reactive transaction automatically spans a blocking JDBC call offloaded to another thread.
 
-Nếu cần transaction JDBC, thực hiện phần JDBC trong ranh giới transaction đồng bộ được quản lý phù hợp trên blocking scheduler. Không giữ transaction database mở trong khi gọi API cloud hoặc HTTP bên ngoài. Dùng operation record và outbox để điều phối side effect giữa các hệ thống.
+If a JDBC transaction is needed, execute the JDBC section inside a properly managed synchronous transaction boundary on the blocking scheduler. Do not hold a database transaction open while calling external cloud or HTTP APIs. Use operation records and outbox patterns to coordinate side effects across systems.
 
-## 8. Giới hạn concurrency và bảo vệ backend
+## 8. Limiting Concurrency and Protecting Backends
 
-Chuyển blocking call sang bounded elastic ngăn event loop bị chặn, nhưng không có nghĩa broker có thể gửi số lượng request không giới hạn tới backend.
+Moving blocking calls onto `boundedElastic` keeps the event loop unblocked, but it does not mean the broker can send unlimited requests to the backend.
 
-Ví dụ, backend chỉ cho phép 20 kết nối đồng thời. Nếu scheduler có 100 thread và mọi thread đều gọi backend, broker có thể vượt quota hoặc làm backend quá tải.
+For example, suppose a backend allows only 20 concurrent connections. If the scheduler has 100 threads and every thread calls the backend, the broker can exceed quotas or overload the backend.
 
-Cần áp dụng bulkhead hoặc semaphore theo backend:
+Apply a per-backend bulkhead or semaphore:
 
 ~~~java
 public Mono<CloudResource> find(String id) {
@@ -372,9 +372,9 @@ public Mono<CloudResource> find(String id) {
 }
 ~~~
 
-Đoạn code minh họa với Resilience4j Reactor integration; dependency và cách cấu hình cần khớp phiên bản thư viện trong ứng dụng. Có thể dùng Semaphore hoặc giới hạn concurrency ở tầng service nếu không dùng Resilience4j.
+This snippet illustrates Resilience4j Reactor integration; dependencies and configuration must match the library version in your application. A `Semaphore` or service-level concurrency cap can be used if Resilience4j is not present.
 
-Một pipeline xử lý nhiều tài nguyên có thể giới hạn số tác vụ đồng thời bằng flatMap:
+A pipeline processing multiple resources can limit concurrent tasks using `flatMap`:
 
 ~~~java
 Flux.fromIterable(resourceIds)
@@ -384,22 +384,22 @@ Flux.fromIterable(resourceIds)
         );
 ~~~
 
-Ở đây tối đa tám lời gọi reactive đang được subscribe đồng thời qua gateway. Concurrency phải phù hợp với scheduler, connection pool và quota backend. Không dùng parallel() như một cách thay thế cho giới hạn I/O blocking.
+Here, at most eight reactive calls are subscribed concurrently through the gateway. Concurrency must align with scheduler capacity, connection pools, and backend quotas. Do not use `parallel()` as a substitute for limiting blocking I/O.
 
-### 8.1. Backpressure không tự giới hạn mọi lời gọi blocking
+### 8.1. Backpressure Does Not Automatically Bound All Blocking Calls
 
-Reactive Streams có cơ chế backpressure, nhưng khi ứng dụng chuyển dữ liệu sang các API imperative hoặc tạo nhiều task nóng ngoài pipeline, backpressure có thể không bảo vệ được backend.
+Reactive Streams provides backpressure, but when an application bridges to imperative APIs or spawns hot tasks outside the pipeline, backpressure may not protect the backend.
 
-Hãy giữ công việc ở dạng lazy Publisher, tránh tạo Future hoặc submit task thủ công trước khi có demand. Kết hợp giới hạn concurrency, queue capacity và rate limit ở ranh giới adapter.
+Keep work in lazy `Publisher` form and avoid creating `Future` instances or manually submitting tasks before downstream demand arrives. Combine concurrency limits, queue capacity, and rate limits at adapter boundaries.
 
-## 9. Timeout và cancellation
+## 9. Timeouts and Cancellation
 
-Có ít nhất hai loại timeout cần phân biệt:
+At least two kinds of timeouts must be distinguished:
 
-- Timeout ở Reactor pipeline: giới hạn thời gian chờ của subscriber.
-- Timeout ở client/backend: giới hạn thời gian kết nối, đọc hoặc thực thi tại thư viện bên dưới.
+- Reactor pipeline timeout: limits how long the subscriber waits.
+- Client/backend timeout: limits connection, read, or execution time in the underlying library.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<CloudResource> find(String id) {
@@ -409,21 +409,21 @@ public Mono<CloudResource> find(String id) {
 }
 ~~~
 
-Timeout Reactor phát tín hiệu lỗi khi thời gian vượt quá giới hạn. Tuy nhiên, điều đó không bảo đảm một lời gọi blocking đang chạy sẽ lập tức dừng. Một số thư viện không hỗ trợ interrupt hoặc cancellation. Vì vậy cần cấu hình connect/read/request timeout ngay trong SDK nếu có.
+A Reactor timeout emits an error signal when the time limit is exceeded. However, that does not guarantee an in-flight blocking call immediately stops. Some libraries do not support thread interruption or cancellation. Therefore, always configure connect/read/request timeouts inside the SDK itself where available.
 
-Nếu timeout xảy ra sau khi backend đã thực hiện side effect, kết quả có thể không xác định. Với create/delete, broker cần dùng idempotency key hoặc lookup backend trước khi retry. Không coi timeout là bằng chứng thao tác chưa xảy ra.
+If a timeout occurs after the backend has executed a side effect, the outcome may be indeterminate. For create/delete operations, the broker must use an idempotency key or query the backend before retrying. Never treat a timeout as proof that the operation did not take place.
 
-### 9.1. Cancellation không phải rollback
+### 9.1. Cancellation Is Not a Rollback
 
-Platform hoặc client có thể đóng kết nối sau khi request đã được chấp nhận. Cancellation của reactive subscription không tự động thu hồi tài nguyên đã tạo ở backend.
+A platform or client may close the connection after a request has been accepted. Canceling the reactive subscription does not automatically reclaim resources created at the backend.
 
-Đối với thao tác ngắn đồng bộ, cancellation có thể ngăn các bước tiếp theo nếu chúng chưa bắt đầu. Đối với workflow provision/deprovision dài, broker nên lưu operation bền vững và điều phối bằng worker. Không gắn toàn bộ vòng đời tài nguyên vào sự tồn tại của HTTP subscription.
+For short synchronous operations, cancellation can stop subsequent steps if they have not started yet. For long provision/deprovision workflows, the broker should persist an operation durably and coordinate it with a worker. Never tie the entire lifecycle of a resource to the lifetime of an HTTP subscription.
 
-Nếu cần hỗ trợ hủy nghiệp vụ, hãy xây dựng một lệnh cancel riêng với state machine, kiểm tra bước hiện tại và compensation. Không dùng việc client ngắt kết nối như một lệnh hủy ngầm.
+If business-level cancellation needs to be supported, build a dedicated cancel command with a state machine that inspects the current step and triggers compensation. Never treat client disconnection as an implicit cancel command.
 
-## 10. Retry và lỗi khi gọi SDK blocking
+## 10. Retries and Errors When Calling Blocking SDKs
 
-Retry một lời gọi blocking thường được thực hiện ở mức Publisher:
+Retrying a blocking call is typically configured at the `Publisher` level:
 
 ~~~java
 return Mono.fromCallable(() -> client.describe(resourceId))
@@ -434,27 +434,27 @@ return Mono.fromCallable(() -> client.describe(resourceId))
         );
 ~~~
 
-Khi retry, callable được subscribe lại và SDK được gọi lại. Điều này chỉ an toàn nếu thao tác là read-only hoặc backend hỗ trợ idempotency. Không tự động retry create, charge, revoke hoặc delete chỉ vì lỗi có vẻ tạm thời.
+On retry, the callable is re-subscribed and the SDK is invoked again. This is safe only if the operation is read-only or the backend supports idempotency. Never automatically retry `create`, `charge`, `revoke`, or `delete` simply because an error looks transient.
 
-Phân loại lỗi:
+Error classification:
 
-| Lỗi | Xử lý gợi ý |
+| Error | Recommended handling |
 |---|---|
-| Connect timeout trước khi gửi request | Có thể retry theo chính sách |
-| HTTP 429 hoặc rate limit | Tôn trọng Retry-After, giảm concurrency |
-| HTTP 5xx | Retry có giới hạn nếu thao tác an toàn |
-| Authentication/authorization | Không retry mù quáng; sửa credentials hoặc quyền |
-| Validation error | Không retry; sửa input |
-| Timeout sau khi gửi create | Tra cứu resource hoặc dùng idempotency key |
-| Cancellation | Không tự coi là lỗi backend hay rollback |
+| Connect timeout before request dispatch | May retry according to policy |
+| HTTP 429 or rate limit | Honor `Retry-After`, reduce concurrency |
+| HTTP 5xx | Limited retry if the operation is safe |
+| Authentication/authorization | Do not retry blindly; fix credentials or permissions |
+| Validation error | Do not retry; fix input |
+| Timeout after sending create | Look up the resource or use an idempotency key |
+| Cancellation | Do not automatically treat as backend failure or rollback |
 
-Không retry mọi exception. Cần giới hạn số lần thử, dùng backoff có jitter và ghi metric. Với tác vụ dài, retry nên được lưu bền vững trong operation/queue thay vì giữ HTTP request mở.
+Do not retry every exception. Limit retry attempts, apply exponential backoff with jitter, and emit metrics. For long-running tasks, persist retry state in the operation/queue rather than holding the HTTP request open.
 
-## 11. Context propagation và logging
+## 11. Context Propagation and Logging
 
-Khi pipeline chuyển từ event loop sang bounded elastic, thread thay đổi. Các giá trị lưu trong ThreadLocal như MDC, security context hoặc request-scoped data có thể không tự xuất hiện trên thread mới.
+When a pipeline switches from an event loop to `boundedElastic`, the thread changes. Values stored in `ThreadLocal` such as MDC, security context, or request-scoped data may not automatically appear on the new thread.
 
-Trong Reactor, dữ liệu theo subscription nên được truyền bằng Reactor Context thay vì giả định một thread cố định. Ví dụ:
+In Reactor, per-subscription data should be passed using the Reactor `Context` instead of assuming a fixed thread. Example:
 
 ~~~java
 Mono.deferContextual(context -> {
@@ -468,40 +468,40 @@ Mono.deferContextual(context -> {
 });
 ~~~
 
-Ví dụ này đọc correlation ID từ Reactor Context rồi truyền tường minh vào SDK. Nếu cần tích hợp MDC hoặc tracing, dùng cơ chế context propagation tương thích với phiên bản Reactor, Micrometer Tracing và Spring đang triển khai.
+This example reads the correlation ID from the Reactor `Context` and passes it explicitly to the SDK. If MDC or tracing integration is needed, use a context propagation mechanism compatible with your Reactor, Micrometer Tracing, and Spring versions.
 
-Không lưu tenant identity hoặc quyền truy cập chỉ trong ThreadLocal rồi kỳ vọng chúng tự truyền qua scheduler. Dữ liệu authorization quan trọng nên được truyền rõ qua command hoặc security context đã được xác thực.
+Do not store tenant identity or permissions solely in `ThreadLocal` and expect them to propagate across schedulers automatically. Critical authorization data should be passed explicitly via commands or a verified security context.
 
-Log nên có:
+Logs should include:
 
-- operation_id và instance_id.
-- backend/provider.
-- loại thao tác.
-- thời gian chờ scheduler và thời gian gọi SDK.
-- kết quả hoặc mã lỗi đã chuẩn hóa.
-- correlation/trace ID.
+- `operation_id` and `instance_id`.
+- Backend/provider name.
+- Operation type.
+- Scheduler wait duration and SDK call duration.
+- Outcome or standardized error code.
+- Correlation/trace ID.
 
-Không ghi password, access token hoặc toàn bộ parameters nhạy cảm.
+Never log passwords, access tokens, or full sensitive parameter payloads.
 
-## 12. Phân biệt blocking call ngắn với operation dài
+## 12. Distinguishing Short Blocking Calls from Long Operations
 
-Bounded elastic là cơ chế cô lập blocking call, không phải hệ thống quản lý workflow bền vững.
+`boundedElastic` is a mechanism to isolate blocking calls, not a durable workflow engine.
 
-Có thể dùng scheduler cho thao tác blocking ngắn trong request path, ví dụ đọc metadata hoặc gọi SDK để xác minh trạng thái. Nhưng nếu provision database mất vài phút, có nhiều bước, cần retry sau restart hoặc cần platform polling tiến độ, nên ghi operation và chuyển sang worker bền vững.
+A scheduler is suitable for short blocking operations on the request path, such as reading metadata or calling an SDK to verify state. However, if provisioning a database takes several minutes, involves multiple steps, needs retries across restarts, or requires platform progress polling, persist an operation and delegate it to a durable worker.
 
-| Đặc điểm | Bounded elastic trong request | Queue/worker bền vững |
+| Characteristic | `boundedElastic` in request | Durable queue/worker |
 |---|---|---|
-| Thời gian | Ngắn, có giới hạn | Dài hoặc nhiều bước |
-| Sống sót khi restart | Subscription bị mất; không tự phục hồi | Operation và message được lưu bền vững |
-| Retry | Trong thời gian subscription | Có lịch retry và trạng thái lưu |
-| Theo dõi | Response HTTP | Operation/last_operation |
-| Phù hợp | I/O blocking nhỏ, có timeout | Provision, update, deprovision kéo dài |
+| Duration | Short, bounded | Long or multi-step |
+| Survives restart | Subscription is lost; does not self-recover | Operations and messages are durably persisted |
+| Retry | Within the lifetime of the subscription | Scheduled retry policy with persisted state |
+| Tracking | HTTP response | Operation/`last_operation` |
+| Best suited for | Small blocking I/O with timeouts | Long-running provision, update, or deprovision |
 
-Một worker nền vẫn có thể gọi SDK blocking. Khi đó worker cần executor hoặc scheduler có giới hạn riêng, đồng thời dùng operation record, lease, idempotency và retry bền vững.
+A background worker can still call a blocking SDK. In that case, the worker needs its own bounded executor or scheduler, alongside operation records, leases, idempotency, and durable retries.
 
-## 13. Kiểm thử để phát hiện blocking trên event loop
+## 13. Testing to Detect Blocking on the Event Loop
 
-Một test hữu ích là kiểm tra tên thread trong lời gọi blocking adapter:
+A useful test is asserting the thread name inside the blocking adapter call:
 
 ~~~java
 @Test
@@ -523,86 +523,86 @@ void blockingClientRunsOutsideReactorEventLoop() {
 }
 ~~~
 
-Tên thread cụ thể phụ thuộc runtime và cấu hình, vì vậy test thực tế nên kiểm tra scheduler hoặc thread prefix đã cấu hình thay vì dựa duy nhất vào một tên mặc định.
+Exact thread names depend on runtime and configuration, so real tests should verify against the configured scheduler or thread prefix rather than relying solely on a default name.
 
-Các kịch bản nên kiểm thử:
+Scenarios to test:
 
-- Callable chỉ chạy khi có subscription.
-- Blocking call chạy trên scheduler được chọn.
-- Event loop vẫn phục vụ request khác khi SDK chậm.
-- Timeout được phát đúng thời hạn.
-- Lỗi SDK được chuyển thành onError và được ánh xạ đúng.
-- Retry chỉ xảy ra với lỗi được cho phép.
-- Concurrency không vượt giới hạn bulkhead.
-- Cancellation không làm broker đánh dấu operation thành công giả.
-- Context/correlation ID vẫn được truyền đúng.
-- Scheduler được dispose khi application context đóng.
+- The callable executes only upon subscription.
+- Blocking calls run on the chosen scheduler.
+- Event loops continue serving other requests when the SDK is slow.
+- Timeouts fire at the configured deadline.
+- SDK errors translate into `onError` and are mapped properly.
+- Retries occur only for permitted errors.
+- Concurrency never exceeds bulkhead limits.
+- Cancellation does not cause the broker to mark an operation as falsely successful.
+- Context/correlation IDs propagate accurately.
+- The scheduler is disposed when the application context closes.
 
-Có thể dùng BlockHound trong môi trường test để phát hiện một số lời gọi blocking trên thread được đánh dấu non-blocking. Cần cấu hình tương thích với phiên bản Reactor và thư viện đang dùng, đồng thời xử lý các trường hợp blocking được cho phép có chủ đích.
+You can use BlockHound in test environments to detect certain blocking calls on threads marked non-blocking. Ensure compatibility with your Reactor and library versions, and explicitly allow intentional blocking cases where appropriate.
 
-## 14. Quan sát scheduler và chẩn đoán nghẽn
+## 14. Observing Schedulers and Diagnosing Bottlenecks
 
-Khi latency tăng, cần phân biệt:
+When latency rises, distinguish among:
 
-- Event loop bị block.
-- Bounded elastic thread đã bão hòa.
-- Hàng đợi scheduler tăng.
-- Backend chậm hoặc giới hạn quota.
-- Connection pool cạn.
-- CPU-bound computation chiếm scheduler parallel.
+- Blocked event loops.
+- Saturated `boundedElastic` threads.
+- Growing scheduler queues.
+- Slow backends or quota throttling.
+- Exhausted connection pools.
+- CPU-bound computation saturating the `parallel` scheduler.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Blocking task duration | Thời gian thực thi SDK/JDBC |
-| Scheduler queue delay | Thời gian task chờ trước khi chạy |
-| Active blocking threads | Số thread đang thực thi blocking call |
-| Rejected task count | Số task không được scheduler nhận |
-| Backend timeout rate | Tỷ lệ timeout từ SDK |
-| Bulkhead rejected count | Số lời gọi bị từ chối do giới hạn concurrency |
-| Event loop latency | Độ trễ xử lý event loop |
-| Request latency | Độ trễ endpoint broker |
+| Blocking task duration | Execution duration of SDK/JDBC calls |
+| Scheduler queue delay | Time tasks wait before starting |
+| Active blocking threads | Number of threads actively executing blocking calls |
+| Rejected task count | Number of tasks rejected by the scheduler |
+| Backend timeout rate | Rate of SDK timeouts |
+| Bulkhead rejected count | Calls rejected due to concurrency limits |
+| Event loop latency | Event loop processing delay |
+| Request latency | Broker endpoint latency |
 
-Không dùng instance ID hoặc tenant ID làm metric label có cardinality cao. Dùng label có tập giá trị giới hạn như provider, operation type và result.
+Do not use instance IDs or tenant IDs as high-cardinality metric labels. Use bounded-value labels such as provider, operation type, and result.
 
-Khi điều tra, hãy so sánh thời gian chờ scheduler với thời gian backend. Nếu queue delay cao nhưng backend latency bình thường, scheduler có thể thiếu capacity hoặc nhận quá nhiều task. Nếu queue delay thấp nhưng backend latency cao, cần kiểm tra provider, network và timeout.
+During investigation, compare scheduler wait time against backend duration. If queue delay is high while backend latency is normal, the scheduler may lack capacity or be receiving too many tasks. If queue delay is low while backend latency is high, investigate the provider, network, and timeouts.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-- **Gọi SDK trước khi tạo Mono:** blocking đã xảy ra trên thread hiện tại.
-- **Chỉ dùng publishOn sau Mono.just:** không chuyển lời gọi đã chạy sang scheduler khác.
-- **Dùng parallel cho I/O blocking:** chiếm thread dành cho CPU-bound work.
-- **Dùng @Async tùy tiện:** tạo thêm executor nhưng không có giới hạn hoặc quản lý lifecycle rõ ràng.
-- **Tạo scheduler cho từng request:** gây rò rỉ thread và khó kiểm soát tải.
-- **Không giới hạn queue:** tác vụ chờ quá lâu, làm tăng latency và bộ nhớ.
-- **Chỉ đặt timeout Reactor:** SDK blocking có thể tiếp tục chạy sau khi subscriber timeout.
-- **Retry create không idempotent:** tạo tài nguyên trùng sau timeout.
-- **Dùng block() trong WebFlux handler:** chặn event loop và phá vỡ pipeline reactive.
-- **Gọi subscribe() thủ công trong service:** tách side effect khỏi lifecycle và error handling của caller.
-- **Giữ transaction trong lúc gọi cloud API:** giữ connection/lock quá lâu và tạo rủi ro nhất quán.
-- **Coi scheduler là durable queue:** công việc đang chạy không tự phục hồi sau process restart.
+- **Calling the SDK before constructing the `Mono`:** blocking has already occurred on the current thread.
+- **Using only `publishOn` after `Mono.just`:** cannot move an already-executed call onto another scheduler.
+- **Using `parallel` for blocking I/O:** ties up threads reserved for CPU-bound work.
+- **Using `@Async` arbitrarily:** spawns extra executors without clear bounds or lifecycle management.
+- **Creating a scheduler per request:** causes thread leaks and breaks load control.
+- **Unbounded queues:** tasks wait too long, inflating latency and memory usage.
+- **Setting only a Reactor timeout:** the blocking SDK call can keep running after the subscriber times out.
+- **Retrying non-idempotent creates:** creates duplicate resources after timeouts.
+- **Calling `block()` inside a WebFlux handler:** blocks the event loop and breaks the reactive pipeline.
+- **Calling `subscribe()` manually inside a service:** detaches side effects from caller lifecycle and error handling.
+- **Holding a transaction open while calling cloud APIs:** holds connections/locks too long and introduces consistency risks.
+- **Treating a scheduler as a durable queue:** in-flight work does not recover automatically after a process restart.
 
-## 16. Quy trình áp dụng trong Spring Cloud Service Broker
+## 16. Process for Applying in Spring Cloud Service Broker
 
-Khi tích hợp một thư viện hạ tầng vào broker, hãy thực hiện:
+When integrating an infrastructure library into the broker, follow these steps:
 
-1. Kiểm tra API có thực sự non-blocking hay không.
-2. Nếu có API reactive/async ổn định, ưu tiên dùng API đó.
-3. Nếu buộc dùng SDK blocking, cô lập trong adapter.
-4. Bao bọc lời gọi bằng Mono.fromCallable, fromRunnable hoặc cơ chế Publisher phù hợp.
-5. Đặt subscribeOn trên boundedElastic hoặc scheduler riêng.
-6. Đặt giới hạn thread, queue và concurrency theo quota backend.
-7. Cấu hình timeout tại SDK và timeout tổng ở reactive pipeline.
-8. Chỉ retry thao tác an toàn hoặc có idempotency key.
-9. Truyền correlation và security context một cách tường minh.
-10. Không gọi block hoặc subscribe thủ công trong handler.
-11. Dùng operation/queue bền vững cho workflow dài.
-12. Kiểm thử thread, timeout, cancellation, retry và quá tải.
-13. Theo dõi scheduler queue delay, backend latency và event loop responsiveness.
+1. Check whether the API is genuinely non-blocking.
+2. If a stable reactive/async API exists, prefer it.
+3. If a blocking SDK must be used, isolate it in an adapter.
+4. Wrap the call with `Mono.fromCallable`, `fromRunnable`, or an appropriate `Publisher` factory.
+5. Apply `subscribeOn` with `boundedElastic` or a dedicated scheduler.
+6. Configure thread, queue, and concurrency limits aligned with backend quotas.
+7. Configure timeouts at both the SDK level and the reactive pipeline level.
+8. Retry only safe operations or those protected by an idempotency key.
+9. Propagate correlation and security contexts explicitly.
+10. Never call `block` or manual `subscribe` inside handlers.
+11. Use durable operations/queues for long-running workflows.
+12. Test threads, timeouts, cancellation, retries, and overload behavior.
+13. Monitor scheduler queue delay, backend latency, and event loop responsiveness.
 
-## Kết luận
+## Conclusion
 
-Trong WebFlux, lời gọi blocking phải được cô lập khỏi Reactor event loop. Với thao tác I/O ngắn, hãy bọc SDK bằng Mono.fromCallable hoặc fromRunnable và dùng subscribeOn với boundedElastic hoặc scheduler riêng có giới hạn. publishOn chỉ chuyển các operator phía sau nó; nó không thể sửa một lời gọi blocking đã chạy trước khi Publisher được tạo.
+In WebFlux, blocking calls must be isolated from the Reactor event loop. For short I/O operations, wrap the SDK with `Mono.fromCallable` or `fromRunnable` and apply `subscribeOn` using `boundedElastic` or a bounded dedicated scheduler. `publishOn` only switches downstream operators; it cannot fix a blocking call that already ran before the `Publisher` was created.
 
-Trong Spring Cloud Service Broker, hãy đặt ranh giới blocking tại adapter, giới hạn concurrency theo khả năng backend, cấu hình timeout ở cả Reactor và SDK, đồng thời chỉ retry khi thao tác an toàn. Scheduler giúp chạy lời gọi blocking mà không chiếm event loop; nó không thay thế operation record và worker bền vững cho provision, update hoặc deprovision kéo dài.
+In Spring Cloud Service Broker, keep blocking boundaries inside adapters, limit concurrency to backend capacity, configure both Reactor and SDK timeouts, and retry only when safe. Schedulers allow blocking calls to execute without stalling the event loop; they do not replace durable operation records and workers for long-running provision, update, or deprovision workflows.

@@ -1,68 +1,68 @@
-# Truy cập field, accessor và thuộc tính dẫn xuất
+# Field Access, Accessors, and Derived Properties
 
-Trong chương **Khởi tạo và gán thuộc tính** của **SPRING_DATA_COMMONS**, bài này giải thích cách cơ chế mapping đọc và gán giá trị qua field, getter/setter hoặc accessor của hạ tầng. Từ đó, ta phân biệt được thuộc tính lưu trữ với thuộc tính tính toán, thiết kế đối tượng immutable và tránh phụ thuộc vào setter không được gọi.
+In the **Object Instantiation and Properties** chapter of **SPRING_DATA_COMMONS**, this article explains how the mapping mechanism reads and assigns values via fields, getters/setters, or infrastructure accessors. From there, we distinguish stored properties from computed properties, design immutable objects, and avoid relying on setters that are never called.
 
-Ví dụ xuyên suốt gồm thông tin liên hệ và hàng tồn kho. Một trường cần được giữ nguyên như dữ liệu đã lưu; một trường được xử lý qua setter; một giá trị tổng được tính từ đơn giá và số lượng. Cách truy cập và chính sách lưu của từng thuộc tính phải được chọn có chủ đích.
+The running examples cover contact details and inventory items. One field should be kept exactly as stored; one field is processed through a setter; a total value is computed from unit price and quantity. Each property's access path and storage policy must be chosen deliberately.
 
-## 1. Phạm vi của cơ chế mapping
+## 1. Scope of the Mapping Mechanism
 
-Các quy tắc ở đây áp dụng cho module Spring Data tự triển khai object mapping, chẳng hạn MongoDB hoặc Spring Data Relational. Spring Data JPA giao việc mapping entity cho JPA provider; cần dùng quy tắc và annotation của JPA khi làm việc với entity JPA. Phạm vi này được nêu trong [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
+The rules here apply to Spring Data modules that implement their own object mapping, such as MongoDB or Spring Data Relational. Spring Data JPA delegates entity mapping to the JPA provider; use JPA rules and annotations when working with JPA entities. This scope is stated in [Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
 
-Các class Java trong bài minh họa mô hình miền. Chúng chưa bao gồm cấu hình kết nối, repository cụ thể hoặc converter cho một kho dữ liệu. Muốn thực hành đọc/ghi, cần chọn module và bổ sung ánh xạ phù hợp.
+The Java classes in this article illustrate domain models. They do not yet include connection configuration, concrete repositories, or converters for a specific datastore. To practice actual reads and writes, choose a module and add matching mappings.
 
-Trong các ví dụ:
+In the examples:
 
-- `@Id`, `@Transient` và `@AccessType` được import từ `org.springframework.data.annotation`.
-- Mỗi class public nằm trong file Java riêng tương ứng.
-- Constructor nhận tham số cần có metadata tên tham số phù hợp, chẳng hạn biên dịch với `-parameters`.
-- Việc chuyển kiểu dữ liệu từ kho vẫn thuộc trách nhiệm converter của module.
+- `@Id`, `@Transient`, and `@AccessType` are imported from `org.springframework.data.annotation`.
+- Each public class resides in its corresponding Java file.
+- Constructors taking parameters require suitable parameter name metadata, such as compiling with `-parameters`.
+- Converting data types from the store remains the responsibility of the module's converter.
 
-Không suy rằng một cơ chế gán thuộc tính dùng được đồng nghĩa mọi kho hỗ trợ cùng truy vấn, kiểu khóa hoặc chiến lược cập nhật.
+Do not infer that because a property population mechanism works, every store supports the same queries, key types, or update strategies.
 
-## 2. Phân biệt field, property và hai nghĩa của accessor
+## 2. Distinguishing Fields, Properties, and Two Meanings of Accessor
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Field | Biến thành viên thực sự nằm trong class | `private String displayName` |
-| Thuộc tính miền | Một thành phần trạng thái hoặc thông tin của đối tượng | Tên hiển thị của khách hàng |
-| Persistent property | Thuộc tính được hạ tầng mapping quản lý bằng metadata | Tên, kiểu, field, getter, setter, chính sách truy cập |
-| Java accessor | Phương thức dùng để đọc hoặc thay đổi thuộc tính | `getDisplayName()`, `setDisplayName(...)` |
-| Accessor của hạ tầng | Đối tượng trung gian giúp framework truy cập thuộc tính | `PersistentPropertyAccessor<T>` |
+| Field | Actual member variable inside the class | `private String displayName` |
+| Domain property | A piece of state or information on the object | Customer's display name |
+| Persistent property | Property managed by mapping infrastructure via metadata | Name, type, field, getter, setter, access policy |
+| Java accessor | Method used to read or modify a property | `getDisplayName()`, `setDisplayName(...)` |
+| Infrastructure accessor | Intermediary object helping the framework access properties | `PersistentPropertyAccessor<T>` |
 
-Không phải mọi phương thức bắt đầu bằng `get` đều cần trở thành dữ liệu lưu trữ. Ngược lại, một field private không có setter public vẫn có thể được mapper quản lý.
+Not every method starting with `get` needs to become stored data. Conversely, a private field without a public setter can still be managed by the mapper.
 
-Metadata `PersistentProperty` có thể cung cấp field, getter, setter hoặc wither tương ứng; một số thành phần có thể không tồn tại. Xem [PersistentProperty API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html).
+`PersistentProperty` metadata can provide the corresponding field, getter, setter, or wither; some members may not exist. See [PersistentProperty API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html).
 
-Hai câu hỏi cần trả lời riêng:
+Two separate questions must be answered:
 
-1. Thuộc tính này có thuộc mô hình persistence không?
-2. Nếu có, framework truy cập giá trị qua đường nào?
+1. Does this property belong to the persistence model?
+2. If so, through which path does the framework access its value?
 
-`@Transient` liên quan câu hỏi thứ nhất. `@AccessType` liên quan câu hỏi thứ hai. Đổi từ field access sang property access không tự loại thuộc tính khỏi dữ liệu lưu.
+`@Transient` relates to the first question. `@AccessType` relates to the second question. Switching from field access to property access does not exclude a property from stored data.
 
-## 3. Vị trí của việc gán thuộc tính trong quá trình đọc
+## 3. Where Property Population Fits in the Read Process
 
-Mapper trước hết tạo instance qua creator đã chọn. Các thuộc tính còn lại được hoàn thiện sau đó; thuộc tính đã được creator nhận không được mặc định gán lại. Với thuộc tính cần hoàn thiện, cơ chế hỗ trợ wither hoặc bản sao cho immutable, setter khi dùng property access và gán field khi phù hợp. Định danh được ưu tiên nếu chưa được creator nhận. Xem [Property population](https://docs.spring.io/spring-data/commons/reference/object-mapping.html#mapping.property-population).
+The mapper first creates an instance via the selected creator. Remaining properties are populated afterward; properties already received by the creator are not reassigned by default. For properties requiring population, the mechanism supports withers or copies for immutable types, setters when using property access, and direct field assignment where appropriate. The identifier is prioritized if it was not already received by the creator. See [Property population](https://docs.spring.io/spring-data/commons/reference/object-mapping.html#mapping.property-population).
 
-Có thể hình dung bằng các trách nhiệm:
+You can picture the responsibilities as:
 
 ~~~text
-Dữ liệu từ kho
-  → chuyển đổi và giải quyết đầu vào cho creator
-  → tạo instance
-  → hoàn thiện những thuộc tính chưa được creator nhận
-  → trả đối tượng sau cùng
+Data from store
+  → convert and resolve inputs for creator
+  → create instance
+  → populate properties not yet received by creator
+  → return final object
 ~~~
 
-Điều quan trọng là **không có bảo đảm mọi thuộc tính đều đi qua setter**.
+Crucially, **there is no guarantee that every property goes through a setter**.
 
-Một setter tồn tại trong source không chứng minh mapper sử dụng nó. Ngay cả khi property access được cấu hình, thuộc tính đã có giá trị qua constructor có thể không cần bước gán tiếp theo.
+A setter existing in source code does not prove the mapper uses it. Even when property access is configured, a property already supplied through the constructor may need no subsequent assignment step.
 
-Thứ tự nêu trên cũng không phải hợp đồng để viết setter phụ thuộc tùy ý vào trạng thái của các field khác. Khi setter được gọi trong giai đoạn hoàn thiện, đối tượng có thể chưa đủ mọi thuộc tính còn lại.
+Nor is the sequence above a contract allowing you to write setters that arbitrarily depend on the state of other fields. When a setter is called during population, the object might not yet have all remaining properties populated.
 
-## 4. Ví dụ đối chiếu field access và property access
+## 4. Example Contrasting Field Access and Property Access
 
-### 4.1. Mô hình có hai đường truy cập
+### 4.1. Model with Two Access Paths
 
 ~~~java
 package com.acme.mapping;
@@ -108,19 +108,19 @@ public class CustomerContact {
 }
 ~~~
 
-Hai setter đều có logic bỏ khoảng trắng ở đầu và cuối. Tuy nhiên, chỉ `displayName` được chỉ định property access.
+Both setters contain logic to strip leading and trailing whitespace. However, only `displayName` specifies property access.
 
-Theo hợp đồng `@AccessType`, mặc định là field access; có thể chọn `FIELD` hoặc `PROPERTY`. Annotation có thể đặt trên kiểu hoặc thành phần được hỗ trợ. Xem [AccessType API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/AccessType.html).
+Under the `@AccessType` contract, the default is field access; you can select `FIELD` or `PROPERTY`. The annotation can be placed on a type or supported member. See [AccessType API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/AccessType.html).
 
-Ở ví dụ:
+In the example:
 
-- `id` được constructor nhận.
-- `displayName` còn cần được hoàn thiện và sử dụng setter theo cấu hình.
-- `email` còn cần được hoàn thiện và giữ chính sách field access mặc định.
+- `id` is received by the constructor.
+- `displayName` still needs population and uses the setter as configured.
+- `email` still needs population and keeps the default field access policy.
 
-### 4.2. Giá trị có thể khác nhau dù setter trông giống nhau
+### 4.2. Values Can Differ Even When Setters Look Identical
 
-Giả sử nguồn dữ liệu cung cấp:
+Suppose the data source supplies:
 
 ~~~text
 id          = "C-14"
@@ -128,21 +128,21 @@ displayName = "  Lan  "
 email       = "  lan@example.com  "
 ~~~
 
-Khi được materialize theo cấu hình trên:
+When materialized with the configuration above:
 
-| Thuộc tính | Đường nhận giá trị | Giá trị trong đối tượng |
+| Property | Path receiving value | Value in object |
 | --- | --- | --- |
 | `id` | Constructor | `"C-14"` |
 | `displayName` | Setter | `"Lan"` |
 | `email` | Field | `"  lan@example.com  "` |
 
-Setter `setEmail` vẫn hữu ích cho lời gọi chủ động của mã ứng dụng, nhưng nó không trở thành đường gán mặc định của mapper chỉ vì tồn tại.
+The `setEmail` setter remains useful for explicit calls from application code, yet it does not become the mapper's default assignment path simply by existing.
 
-Nếu việc chuẩn hóa email là một bất biến bắt buộc, thiết kế này chưa bảo đảm bất biến cho mọi đường tạo đối tượng. Cần đặt chính sách vào nơi bao phủ đúng các đường vào, hoặc chủ động thống nhất constructor và đường truy cập.
+If normalizing email is a mandatory invariant, this design does not enforce that invariant across all object-creation entry points. Place the policy where it covers all entry paths, or deliberately align constructors and access paths.
 
-### 4.3. Thêm tham số constructor có thể thay đổi đường xử lý
+### 4.3. Adding Constructor Parameters Can Change the Processing Path
 
-Xét một biến thể **thay constructor hiện tại** bằng:
+Consider a variant **replacing the current constructor** with:
 
 ~~~java
 public CustomerContact(
@@ -155,33 +155,33 @@ public CustomerContact(
 }
 ~~~
 
-Đây là thay thế constructor, không phải yêu cầu thêm một constructor overload vào ví dụ trước.
+This is a replacement constructor, not a request to add an overloaded constructor to the previous example.
 
-Nếu constructor này được dùng làm creator, `displayName` đã được nhận và gán ngay tại bước khởi tạo. Không nên kỳ vọng setter sau đó sẽ tự chạy để bỏ khoảng trắng.
+If this constructor is used as the creator, `displayName` is already received and assigned right at instantiation. Do not expect the setter to run afterward to strip whitespace.
 
-Nếu muốn cùng một quy tắc ở cả hai đường, có thể:
+If you want the same rule on both paths, you can:
 
-- Đưa phép chuẩn hóa thuần túy vào một hàm dùng chung.
-- Gọi hàm đó từ constructor và phương thức thay đổi có chủ đích.
-- Hoặc xác định rằng persistence phải giữ nguyên dữ liệu, còn chuẩn hóa chỉ xảy ra khi thực hiện nghiệp vụ mới.
+- Extract the pure normalization into a shared function.
+- Call that function from constructors and intentional mutation methods.
+- Or decide that persistence must preserve stored data as-is, and normalization only occurs on new business operations.
 
-Lựa chọn cuối cùng tùy ý nghĩa dữ liệu. Việc đọc dữ liệu cũ rồi tự chuẩn hóa có thể là thay đổi trạng thái ngoài dự kiến.
+The last choice depends on data semantics. Reading legacy data and automatically normalizing it can cause unintended state changes.
 
-## 5. Getter cũng có thể tác động tới giá trị được ghi
+## 5. Getters Can Also Affect Written Values
 
-Property access không chỉ liên quan setter. Khi lấy giá trị của một persistent property theo đường accessor, getter phải phản ánh đúng giá trị mà hợp đồng persistence mong đợi.
+Property access does not involve setters alone. When reading a persistent property's value via an accessor path, the getter must accurately reflect the value expected by the persistence contract.
 
-Ví dụ một getter dùng cho hiển thị:
+Example of a getter meant for display:
 
 ~~~java
 public String getDisplayName() {
-    return "Khách hàng: " + displayName;
+    return "Customer: " + displayName;
 }
 ~~~
 
-Nếu getter này nằm trên một persistent property dùng property access, chuỗi thêm tiền tố có thể trở thành giá trị mapper đọc để ghi. Getter không còn chỉ là việc trình bày thông tin lên giao diện.
+If this getter sits on a persistent property using property access, the prefixed string may become the value the mapper reads to write back. The getter is no longer merely UI presentation logic.
 
-Thiết kế rõ hơn là giữ getter trạng thái đơn giản và tách phần hiển thị:
+A cleaner design keeps the state getter simple and separates presentation:
 
 ~~~java
 public String getDisplayName() {
@@ -190,21 +190,21 @@ public String getDisplayName() {
 
 @org.springframework.data.annotation.Transient
 public String getDisplayLabel() {
-    return "Khách hàng: " + displayName;
+    return "Customer: " + displayName;
 }
 ~~~
 
-Getter phục vụ mapping nên có ý nghĩa ổn định, chi phí phù hợp và tránh side effect. Không đặt thao tác gửi thông báo, tăng bộ đếm nghiệp vụ hoặc ghi dữ liệu vào getter.
+Getters serving mapping should have stable semantics, reasonable cost, and avoid side effects. Do not put notification dispatch, business counter increments, or data writes inside getters.
 
-Cũng cần tránh getter âm thầm truy vấn kho dữ liệu. Một thao tác serialize, ghi entity hoặc dựng màn hình danh sách có thể gọi getter nhiều lần, làm chi phí và số lượng truy vấn khó dự đoán.
+You should also avoid getters that silently query a datastore. Serialization, entity saving, or rendering a list screen may invoke getters many times, making cost and query counts unpredictable.
 
-Logic validation ở setter cũng cần được xem xét tương tự. Nếu setter bắt buộc hai thuộc tính khác đã được gán xong, một lần materialize theo thứ tự khác có thể làm validation thất bại dù bản ghi hoàn chỉnh là hợp lệ.
+Validation logic in setters needs similar scrutiny. If a setter requires two other properties to already be assigned, materializing in a different order can cause validation to fail even though the complete record is valid.
 
-## 6. Accessor của hạ tầng và đối tượng immutable
+## 6. Infrastructure Accessors and Immutable Objects
 
-Với đối tượng immutable, “gán một thuộc tính” không nhất thiết sửa instance hiện tại. Có thể tạo một instance mới chứa giá trị thay thế.
+With immutable objects, "setting a property" does not necessarily mutate the current instance. It can produce a new instance holding the replacement value.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.mapping;
@@ -243,21 +243,21 @@ public final class StockEntry {
 }
 ~~~
 
-Lời gọi Java thông thường:
+Typical Java calls:
 
 ~~~java
 StockEntry original = new StockEntry(null, "BOOK-01", 3);
 StockEntry identified = original.withId(42L);
 
-// original.getId() vẫn là null.
-// identified.getId() là 42L.
+// original.getId() is still null.
+// identified.getId() is 42L.
 ~~~
 
-Wither phải giữ các thuộc tính không đổi. Nếu `withId` quên truyền `quantity`, việc cập nhật định danh có thể làm mất dữ liệu khác.
+The wither must preserve unchanged properties. If `withId` forgets to pass `quantity`, updating the identifier will drop other data.
 
-`PersistentPropertyAccessor` có thể giữ instance mới sau khi thực hiện thay đổi. Hợp đồng yêu cầu lấy đối tượng hiện hành qua `getBean()`; tham chiếu có thể thay đổi giữa các lần cập nhật. Xem [PersistentPropertyAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyAccessor.html).
+`PersistentPropertyAccessor` can hold a new instance after applying a change. Its contract requires retrieving the current object via `getBean()`; the reference may change across updates. See [PersistentPropertyAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyAccessor.html).
 
-Ví dụ minh họa ở tầng hạ tầng, với metadata và id property đã được lấy đúng từ cùng mô hình:
+Illustrative example at the infrastructure layer, assuming metadata and the id property were obtained from the same model:
 
 ~~~java
 PersistentPropertyAccessor<StockEntry> accessor =
@@ -268,27 +268,27 @@ accessor.setProperty(idProperty, 42L);
 StockEntry updated = accessor.getBean();
 ~~~
 
-Các kiểu `PersistentPropertyAccessor` và metadata thuộc `org.springframework.data.mapping`. Đây là phác thảo sử dụng API metadata, không phải mã service cần viết cho mọi repository.
+`PersistentPropertyAccessor` and metadata types belong to `org.springframework.data.mapping`. This is a sketch using the metadata API, not service code you write for every repository.
 
-Ứng dụng gọi repository thường chỉ cần dùng đúng kết quả trả về:
+Applications calling repositories typically only need to use the returned result properly:
 
 ~~~java
 StockEntry saved = stockRepository.save(candidate);
 ~~~
 
-Biến `stockRepository` trong đoạn trên giả định đã được inject với kiểu repository thích hợp. Hợp đồng `CrudRepository.save` yêu cầu tiếp tục sử dụng instance trả về vì thao tác lưu có thể thay instance. Xem [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+The `stockRepository` variable above is assumed to be injected with an appropriate repository type. The `CrudRepository.save` contract requires continuing to use the returned instance because saving may replace the instance. See [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-Có wither không có nghĩa kho dữ liệu tự sinh được ID hoặc mọi thao tác đều gọi wither. Chiến lược định danh, khả năng chuyển đổi và đường cập nhật vẫn phụ thuộc module.
+Having a wither does not mean the datastore automatically generates IDs or every operation invokes the wither. Identifier strategy, conversion capabilities, and update paths still depend on the module.
 
-## 7. Thuộc tính dẫn xuất tính theo trạng thái hiện tại
+## 7. Derived Properties Computed from Current State
 
-Thuộc tính dẫn xuất là giá trị có thể tính từ thông tin khác. Ví dụ giá trị hàng tồn kho:
+A derived property is a value computable from other information. For example, inventory value:
 
 ~~~text
 stockValue = unitPrice × quantity
 ~~~
 
-Nếu chỉ cần giá trị này trong ứng dụng, có thể tính khi gọi getter và không lưu riêng:
+If this value is only needed in the application, it can be computed inside a getter and not stored separately:
 
 ~~~java
 package com.acme.mapping;
@@ -344,7 +344,7 @@ public final class InventoryItem {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 InventoryItem item = new InventoryItem(
@@ -354,27 +354,27 @@ InventoryItem item = new InventoryItem(
 );
 
 BigDecimal stockValue = item.getStockValue();
-// Giá trị số là 375000.
+// Numeric value is 375000.
 ~~~
 
-Ở thiết kế này:
+In this design:
 
-- Nguồn dữ liệu là `unitPrice` và `quantity`.
-- Không có field cache `stockValue`.
-- Getter thể hiện phép tính thuần túy.
-- Annotation nêu rõ giá trị này không thuộc dữ liệu persistence.
+- Data sources are `unitPrice` and `quantity`.
+- There is no cached `stockValue` field.
+- The getter expresses a pure calculation.
+- The annotation explicitly states this value is not part of persisted data.
 
-Constructor từ chối giá âm và số lượng âm. Điều đó cũng có nghĩa dữ liệu lịch sử vi phạm quy tắc có thể không đọc được; cần xử lý dữ liệu hoặc chính sách tương thích khi đưa mô hình vào hệ thống thực tế.
+The constructor rejects negative prices and negative quantities. That also means historical data violating the rule might fail to read; handle data cleanup or compatibility policies when introducing the model to a live system.
 
-`@Transient` của Spring Data loại thuộc tính khỏi cơ chế persistence. Nó độc lập với từ khóa `transient` phục vụ Java Serialization. Xem [Transient API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Transient.html).
+Spring Data's `@Transient` excludes a property from persistence mechanisms. It is independent of Java Serialization's `transient` keyword. See [Transient API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/annotation/Transient.html).
 
-Không suy rằng annotation này đồng thời ẩn giá trị khỏi JSON, log hoặc giao diện. Mỗi cơ chế có hợp đồng riêng.
+Do not infer that this annotation simultaneously hides the value from JSON, logs, or UI. Each mechanism has its own contract.
 
-## 8. Giá trị dẫn xuất được lưu như một snapshot
+## 8. Derived Values Stored as a Snapshot
 
-Có trường hợp cần lưu kết quả tính toán: làm báo cáo, truy vấn nhanh hoặc giữ kết quả của một quy tắc nghiệp vụ tại thời điểm trước.
+Sometimes a computed result must be persisted: for reporting, fast querying, or preserving the output of a business rule as of an earlier point in time.
 
-Khi đó, giá trị dẫn xuất trở thành một phần trạng thái persistence có chủ đích:
+In that case, the derived value becomes an intentional part of persistent state:
 
 ~~~java
 package com.acme.mapping;
@@ -436,25 +436,25 @@ public final class ValuationSnapshot {
 }
 ~~~
 
-Factory `capture` thể hiện phép tính khi chụp snapshot mới. Constructor đầy đủ cho phép phục hồi giá trị `total` đã lưu.
+The `capture` factory captures the calculation when taking a new snapshot. The full constructor allows restoring the stored `total` value.
 
-Ví dụ cố ý tách hai chính sách:
+The example deliberately separates two policies:
 
-| Hành động | Chính sách với total |
+| Action | Policy for total |
 | --- | --- |
-| Chụp snapshot mới | Tính từ dữ liệu đầu vào |
-| Đọc snapshot đã lưu | Nhận kết quả đã lưu |
-| Đổi công thức nghiệp vụ | Không mặc định viết lại snapshot cũ |
+| Capturing a new snapshot | Compute from input data |
+| Reading a stored snapshot | Accept the stored result |
+| Changing the business formula | Do not overwrite old snapshots by default |
 
-Trong hệ thống thực tế, cần bổ sung validation và xác định snapshot bất biến đến mức nào. Nếu cho phép cập nhật đơn giá hoặc số lượng, phải có chính sách đồng bộ `total`.
+In a real system, add validation and determine how immutable the snapshot should be. If updates to unit price or quantity are allowed, define a policy for keeping `total` synchronized.
 
-Nếu mọi bản ghi phải tuân theo cùng một công thức hiện hành, dữ liệu dư thừa tạo thêm một ràng buộc nhất quán. Các đường ghi như repository, template, bulk update và tác vụ nhập dữ liệu đều cần được xét.
+If every record must follow the exact same current formula, redundant data introduces an extra consistency constraint. All write paths—repositories, templates, bulk updates, and data import jobs—must be reviewed.
 
-Với tổng tiền có thuế, chiết khấu hoặc quy tắc làm tròn, một phép nhân đơn giản có thể chưa đủ. Cần lưu hoặc xác định các đầu vào và phiên bản quy tắc cần thiết để giải thích snapshot.
+For totals involving taxes, discounts, or rounding rules, simple multiplication may not suffice. Store or identify the inputs and rule versions needed to explain the snapshot.
 
-## 9. Bẫy: field final được tính trong constructor nhưng vẫn là persistent property
+## 9. Trap: A Final Field Computed in the Constructor Yet Still Persistent
 
-Một thiết kế dễ gây lỗi:
+An error-prone design:
 
 ~~~java
 package com.acme.mapping;
@@ -488,56 +488,56 @@ public final class BrokenStockTotal {
 }
 ~~~
 
-Constructor đã gán `total` theo góc nhìn Java. Tuy nhiên, `total` không có trong danh sách tham số creator và không được loại khỏi persistence.
+From Java's perspective, the constructor assigned `total`. However, `total` is neither in the creator parameter list nor excluded from persistence.
 
-Mapper không mặc định phân tích phần thân constructor để biết field này đã được tính đúng. Nếu nó cần phục hồi `total` như một persistent property, thiết kế không có setter, wither hoặc tham số tương ứng để thay thế giá trị một cách rõ ràng.
+The mapper does not analyze the constructor body by default to realize this field was already computed properly. If it needs to restore `total` as a persistent property, the design lacks a setter, wither, or matching constructor parameter to supply the value cleanly.
 
-Các hướng sửa phải dựa trên ý nghĩa dữ liệu:
+Fixes must be based on data semantics:
 
-| Ý nghĩa mong muốn | Hướng thiết kế |
+| Intended meaning | Design direction |
 | --- | --- |
-| Total luôn được tính từ trạng thái hiện tại | Getter tính toán, loại thuộc tính khỏi persistence |
-| Total là kết quả cần giữ nguyên từ kho | Đưa total vào creator đầy đủ |
-| Total là cache nội bộ không lưu | Loại field cache khỏi persistence và quản lý vòng đời cache |
-| Chủ động tính lại dù kho còn giá trị cũ | Thiết kế chính sách phục hồi và migration rõ ràng |
+| Total is always derived from current state | Computed getter, exclude property from persistence |
+| Total is a result to preserve from the store | Include `total` in the full creator |
+| Total is an unstored internal cache | Exclude cache field from persistence and manage cache lifecycle |
+| Deliberately recompute even if store has old value | Design explicit rehydration and migration policy |
 
-Trong trường hợp đặc biệt, creator có thể nhận tham số của thuộc tính nhưng ứng dụng chủ động tính lại giá trị thay vì sử dụng dữ liệu đã lưu. Đây phải là quyết định tường minh: đối tượng trong bộ nhớ có thể khác dữ liệu mà kho dùng để lọc hoặc sắp xếp.
+In special cases, a creator might accept the property's parameter while the application intentionally recomputes the value rather than using stored data. That must be an explicit decision: the in-memory object may differ from the data the store uses for filtering or sorting.
 
-Không dùng khả năng sửa field final bằng reflection như nền tảng cho thiết kế. Một mô hình có constructor đầy đủ hoặc chính sách không lưu rõ ràng dễ kiểm chứng hơn.
+Do not rely on mutating final fields via reflection as the foundation of a design. A model with a full constructor or an explicit non-persistent policy is much easier to verify.
 
-## 10. Giá trị tính toán không tự trở thành khả năng truy vấn
+## 10. Computed Values Do Not Automatically Become Query Capabilities
 
-“Thuộc tính dẫn xuất” và “derived query” là hai khái niệm khác nhau:
+"Derived property" and "derived query" are two different concepts:
 
-- Thuộc tính dẫn xuất nói về cách tính giá trị.
-- Derived query nói về cách hạ tầng phân tích tên phương thức repository để tạo truy vấn.
+- A derived property describes how a value is calculated.
+- A derived query describes how the infrastructure parses repository method names to generate queries.
 
-Getter `getStockValue()` trong `InventoryItem` là mã Java. Nó không tự trở thành một biểu thức nhân được thực thi trong kho dữ liệu.
+The `getStockValue()` getter in `InventoryItem` is Java code. It does not automatically turn into a multiplication expression executed inside the datastore.
 
-Do đó, không tự suy rằng các thao tác sau hoạt động chỉ vì getter tồn tại:
+Therefore, do not assume the following operations work merely because the getter exists:
 
 ~~~java
-// Không phải cam kết được hỗ trợ:
+// Not a supported guarantee:
 // findByStockValueGreaterThan(...)
 // Sort.by("stockValue")
 ~~~
 
-Tương tự, một thuộc tính không lưu không tự trở thành điều kiện Query by Example trong kho. Cần xem chính xác module hỗ trợ những thuộc tính và phép toán nào.
+Likewise, a non-persistent property does not automatically become a Query by Example predicate in the store. Check exactly which properties and operations your module supports.
 
-Nếu muốn lọc hoặc sắp xếp theo giá trị tính toán, các lựa chọn có thể gồm:
+If you need to filter or sort by a computed value, options may include:
 
-- Truy vấn có biểu thức hoặc aggregation mà kho hỗ trợ.
-- Cột hoặc field dẫn xuất được lưu và đồng bộ.
-- Một read model hoặc projection được thiết kế cho nhu cầu đó.
-- Tính trong ứng dụng khi tập dữ liệu nhỏ và phạm vi xử lý cho phép.
+- Queries with expressions or aggregations supported by the store.
+- A persisted and synchronized derived column or field.
+- A read model or projection tailored for that need.
+- Computing in the application when the dataset is small and scope allows.
 
-Không xem các lựa chọn là tương đương về chi phí và tính đúng đắn. Chẳng hạn, đọc một trang 20 dòng rồi sắp xếp theo getter trong Java chỉ sắp xếp 20 dòng ấy; nó không tạo ra trang đầu tiên có giá trị lớn nhất trong toàn bộ tập kết quả.
+Do not treat these options as equivalent in cost or correctness. For instance, fetching one page of 20 rows and sorting by a getter in Java only sorts those 20 rows; it does not produce the true top page across the entire dataset.
 
-Một getter dẫn xuất trong projection có thể hữu ích cho trình bày, nhưng không chứng minh kho đã lọc, tính tổng hoặc sắp xếp theo chính giá trị ấy.
+A derived getter on a projection can be useful for display, yet it does not prove the store filtered, summed, or sorted by that value.
 
-## 11. Không để cache dẫn xuất bị lệch khỏi nguồn
+## 11. Do Not Let a Derived Cache Drift from Its Source
 
-Giả sử mô hình mutable lưu cả ba field:
+Suppose a mutable model stores all three fields:
 
 ~~~text
 unitPrice
@@ -545,88 +545,88 @@ quantity
 cachedStockValue
 ~~~
 
-Nếu chỉ tính cache trong constructor, lời gọi thay đổi quantity sau đó có thể làm cache cũ:
+If the cache is computed only in the constructor, a subsequent call changing quantity can leave the cache stale:
 
 ~~~text
-Ban đầu: quantity = 2, cachedStockValue = 200
-Sau sửa: quantity = 5, cachedStockValue vẫn = 200
+Initially: quantity = 2, cachedStockValue = 200
+After edit: quantity = 5, cachedStockValue still = 200
 ~~~
 
-Thêm `@Transient` cho cache chỉ giải quyết chuyện không lưu cache; annotation không tự tính lại cache khi đầu vào thay đổi.
+Adding `@Transient` to the cache only prevents persisting the cache; the annotation does not recompute the cache when inputs change.
 
-Các lựa chọn thường rõ ràng hơn:
+Clearer alternatives are usually:
 
-- Tính trực tiếp trong getter nếu chi phí thấp.
-- Dùng đối tượng immutable và tạo lại mọi trạng thái liên quan khi thay đổi.
-- Gom thay đổi nghiệp vụ vào một phương thức duy trì đầy đủ bất biến.
-- Nếu dùng cache, có cơ chế vô hiệu hóa hoặc cập nhật tại mọi đường thay đổi.
+- Compute directly in the getter if the calculation is cheap.
+- Use immutable objects and recreate all related state on every change.
+- Consolidate business mutations into a method that maintains full invariants.
+- If caching is needed, invalidate or update it across every mutation path.
 
-Không dựa vào setter để duy trì cache nếu mapper có thể gán trực tiếp field hoặc constructor nhận toàn bộ dữ liệu. Cần kiểm chứng tất cả đường tạo và thay đổi, kể cả đường persistence.
+Do not rely on setters to maintain caches if the mapper can assign fields directly or if a constructor takes all data. Verify every creation and mutation path, including persistence paths.
 
-Giá trị phụ thuộc thời gian hiện tại, người dùng hoặc locale còn có vấn đề riêng. Một nhãn hiển thị theo ngôn ngữ không nên được coi là trạng thái persistence ổn định chỉ vì ứng dụng có getter cho nó.
+Values depending on current time, current user, or locale carry their own caveats. A localized display label should not be treated as stable persistent state simply because the application exposes a getter for it.
 
-## 12. Chi tiết runtime và giới hạn của abstraction
+## 12. Runtime Details and Abstraction Limits
 
-Accessor của hạ tầng có thể được tối ưu bằng mã sinh ở runtime; việc truy cập field private không nhất thiết đi qua setter public. Quyền truy cập, cấu trúc class và môi trường Java ảnh hưởng đường thực thi.
+Infrastructure accessors can be optimized via runtime-generated code; accessing private fields does not necessarily go through public setters. Visibility rules, class structure, and the Java runtime environment affect the actual execution path.
 
-Không nên đưa tỷ lệ tăng tốc cố định vào quyết định thiết kế của ứng dụng. Nếu mapping là điểm nghẽn thực tế, cần đo trên module, dữ liệu và runtime đang dùng.
+Do not bake fixed speedup ratios into application design decisions. If mapping is an actual bottleneck, measure on the specific module, data, and runtime in use.
 
-Các nguyên tắc thiết kế vẫn giữ nguyên:
+The core design principles remain unchanged:
 
-- Cung cấp đường phục hồi có đủ dữ liệu cần thiết.
-- Giữ field và getter của cùng một persistent property có ý nghĩa nhất quán.
-- Dùng annotation đúng namespace và đúng mục đích.
-- Không mặc định việc thiếu setter làm thuộc tính không được lưu.
-- Không mặc định việc có setter làm setter luôn được gọi.
-- Với immutable, giữ và sử dụng instance sau cùng.
+- Provide a rehydration path carrying all required data.
+- Keep fields and getters of the same persistent property semantically consistent.
+- Use annotations from the right namespace and for the right purpose.
+- Do not assume lacking a setter prevents a property from being persisted.
+- Do not assume having a setter guarantees the setter will be called.
+- For immutable objects, retain and use the latest instance.
 
-Nếu kế thừa làm superclass và subclass có các field cùng tên, cần xem xét xung đột metadata và ý nghĩa dữ liệu. Dùng tên khác nhau thường rõ hơn việc kỳ vọng field hoặc setter của một lớp tự đại diện cho cả hai phần trạng thái.
+If inheritance gives a superclass and subclass fields with the same name, check for metadata conflicts and data semantics. Distinct names are usually clearer than expecting one class's field or setter to represent both pieces of state.
 
-Một thuộc tính được auditing hoặc kho quản lý cũng cần đường nhận giá trị phù hợp. Đặt annotation auditing lên một field không tự giải quyết mọi giới hạn của constructor, wither và khả năng gán giá trị.
+Properties managed by auditing or the store also need an appropriate path to receive values. Placing an auditing annotation on a field does not by itself lift constraints on constructors, withers, or property mutability.
 
-## 13. Kế hoạch kiểm chứng và cách chẩn đoán
+## 13. Verification Plan and Diagnosis
 
-Các tình huống dưới đây là kế hoạch cho người học, chưa phải kết quả chạy thử kèm bài:
+The scenarios below are a verification plan for learners, not test outputs included with this article:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 | --- | --- |
-| CustomerContact dùng cấu hình ban đầu | DisplayName đi qua setter, email giữ đường field |
-| Creator nhận displayName trực tiếp | Không dựa vào một lần gọi setter bổ sung |
-| Getter dùng property access có biến đổi | Giá trị mapper ghi đúng hợp đồng đã chọn |
-| Gọi withId | Các thuộc tính khác được giữ và instance cũ không bị sửa |
-| Accessor tạo bản sao | Lấy instance sau cùng qua getBean |
-| Getter stockValue không lưu | Dữ liệu ghi không có thuộc tính tính toán này |
-| Snapshot lưu total | Đọc lại giữ giá trị total đã lưu |
-| Đổi quantity trong mô hình mutable | Không để cache dẫn xuất trở nên lỗi thời |
-| Lọc hoặc sắp xếp theo giá trị tính toán | Thực hiện ở đúng tầng và đúng phạm vi dữ liệu |
+| `CustomerContact` with initial configuration | `displayName` goes via setter, `email` stays on field path |
+| Creator receives `displayName` directly | Do not rely on an extra setter call |
+| Getter using property access transforms value | Mapper writes value matching the chosen contract |
+| Calling `withId` | Other properties are preserved and old instance is unchanged |
+| Accessor creates a copy | Latest instance retrieved via `getBean` |
+| Unpersisted `stockValue` getter | Written data omits this computed property |
+| Snapshot storing `total` | Reading back preserves stored `total` |
+| Changing `quantity` in mutable model | Derived cache never becomes stale |
+| Filtering or sorting by computed value | Executed at the right layer and data scope |
 
-Cần kiểm tra cả chiều đọc và chiều ghi. Một đối tượng nhìn đúng sau `findById` chưa chứng minh dữ liệu được ghi đúng, nhất là khi getter có biến đổi.
+Check both read and write directions. An object looking right after `findById` does not prove data was written properly, especially when getters transform values.
 
-Có thể chẩn đoán theo từng câu hỏi:
+You can diagnose step by step with these questions:
 
-1. Thuộc tính có thực sự được đăng ký trong mô hình persistence không?
-2. Nó đã được creator nhận chưa?
-3. Metadata chọn field hay property access?
-4. Nếu immutable, có wither hoặc đường tạo bản sao phù hợp không?
-5. Đối tượng được kiểm tra có phải instance sau cùng không?
-6. Giá trị sai xuất phát từ dữ liệu lưu, chuyển đổi kiểu hay logic accessor?
-7. Nếu là thuộc tính dẫn xuất, hệ thống mong tính lại hay giữ snapshot?
+1. Is the property actually registered in the persistence model?
+2. Has it already been received by the creator?
+3. Does metadata select field or property access?
+4. If immutable, is there a matching wither or copy path?
+5. Is the inspected object the latest resulting instance?
+6. Does an incorrect value originate from stored data, type conversion, or accessor logic?
+7. If it is a derived property, does the system intend to recompute it or preserve a snapshot?
 
-Gọi trực tiếp setter chỉ chứng minh setter chạy đúng. Để xác nhận mapper sử dụng setter, cần materialize qua converter hoặc repository của module đã chọn.
+Calling a setter directly only proves the setter logic runs. To confirm the mapper uses the setter, materialize through the converter or repository of your chosen module.
 
-Khi kiểm tra thuộc tính không lưu, hãy quan sát dữ liệu thực sự được ghi bằng cơ chế phù hợp của kho. Không chỉ dựa vào JSON từ API, vì JSON serialization và persistence là hai đường khác nhau.
+When checking non-persistent properties, inspect the actual data written using a tool appropriate for the store. Do not rely solely on JSON from an API, since JSON serialization and persistence are two separate paths.
 
-## 14. Bài thực hành: mô hình dòng hàng
+## 14. Hands-On Exercise: Order Line Model
 
-Thiết kế `OrderLine` có `id`, `unitPrice`, `quantity` và một nhãn hiển thị.
+Design `OrderLine` with `id`, `unitPrice`, `quantity`, and a display label.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn rõ field access hoặc property access cho từng thuộc tính lưu.
-2. Không phụ thuộc vào setter để thực thi một quy tắc mà creator có thể bỏ qua.
-3. Cung cấp `lineTotal` tính theo trạng thái hiện tại và loại nó khỏi persistence.
-4. Tạo một mô hình snapshot riêng nếu cần giữ tổng đã chốt theo quy tắc cũ.
-5. Với ID immutable, cung cấp đường phục hồi hoặc thay thế giá trị phù hợp và giữ đúng instance trả về.
-6. Giải thích cách lọc, sắp xếp toàn bộ tập dữ liệu theo tổng tiền nếu nghiệp vụ yêu cầu.
+1. Explicitly choose field access or property access for each persisted property.
+2. Do not depend on a setter to enforce a rule that the creator might bypass.
+3. Provide `lineTotal` computed from current state and exclude it from persistence.
+4. Create a separate snapshot model if a total locked under an old rule must be preserved.
+5. For an immutable ID, provide an appropriate rehydration or value-replacement path and retain the returned instance.
+6. Explain how to filter and sort the entire dataset by total amount if business logic requires it.
 
-Dùng một bản ghi có khoảng trắng trong nhãn và một tổng snapshot khác giá trị tính theo công thức hiện tại. Hai dữ kiện này giúp quan sát đúng đường accessor và phát hiện việc vô tình thay đổi ý nghĩa dữ liệu khi đọc lại.
+Use a test record with whitespace in the label and a snapshot total differing from the value computed by the current formula. Those two facts let you observe the exact accessor path and catch accidental changes to data meaning on read-back.

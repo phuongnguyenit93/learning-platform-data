@@ -1,102 +1,102 @@
-# Kiểm thử lựa chọn cổng, namespace và bộ lọc
+# Testing Port Selection, Namespaces, and Filters
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, kiểm thử discovery cần trả lời ba câu hỏi: ứng dụng nhìn vào namespace nào, service nào được đưa vào kết quả và cổng nào được gắn vào mỗi instance.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, discovery testing needs to answer three questions: which namespaces does the application look into, which services make it into the result, and which port is attached to each instance?
 
-Một danh sách không rỗng chưa đủ để kết luận đúng. Ứng dụng có thể tìm thấy đúng tên service nhưng nhầm namespace, hoặc chọn cổng metrics thay vì HTTP. Bài này xây dựng kiểm thử có dữ liệu đối chứng, dùng DiscoveryClient thật để phát hiện các sai lệch đó.
+A non-empty list is not enough to conclude correctness. The application might find the right service name yet in the wrong namespace, or select the metrics port instead of HTTP. This lesson builds tests with control data using the real `DiscoveryClient` to catch those discrepancies.
 
-## 1. Phạm vi và điều kiện thực hành
+## 1. Scope and Practice Prerequisites
 
-Ví dụ Java sử dụng **Fabric8 blocking `KubernetesDiscoveryClient` của Spring Cloud Kubernetes nhánh 3.3**, với cách gọi API công khai được đối chiếu ở tag `v3.3.0`. Dùng JDK 17 trở lên và bộ dependency Spring Boot/Spring Cloud tương thích do BOM của dự án quản lý. Khi dùng nhánh khác, đối chiếu lại class, cấu hình và hành vi trước khi chuyển nguyên ví dụ.
+The Java example uses **Spring Cloud Kubernetes 3.3 branch's Fabric8 blocking `KubernetesDiscoveryClient`**, with public API calls checked against tag `v3.3.0`. Use JDK 17 or higher and compatible Spring Boot/Spring Cloud dependencies managed by your project's BOM. When using another branch, verify classes, properties, and behavior before porting the example verbatim.
 
-Bài thực hành dùng:
+This lab uses:
 
-- JUnit Jupiter, AssertJ và `ApplicationContextRunner` từ Spring Boot Test.
-- Starter `spring-cloud-starter-kubernetes-fabric8`.
-- Một cluster thử nghiệm, chẳng hạn kind hoặc minikube, truy cập được từ JVM chạy test.
-- Kubeconfig có context được chỉ định tường minh.
-- Tài khoản thử nghiệm có quyền tạo/xóa namespace và quản lý Service/Endpoints của fixture.
+- JUnit Jupiter, AssertJ, and `ApplicationContextRunner` from Spring Boot Test.
+- The `spring-cloud-starter-kubernetes-fabric8` starter.
+- A test cluster, such as kind or minikube, reachable from the test JVM.
+- A kubeconfig with an explicitly specified context.
+- A test account with permissions to create/delete namespaces and manage fixture Services/Endpoints.
 
-Mẫu tạo **Service không có selector** cùng **Endpoints được quản lý thủ công**. Không cần image hay Pod backend vì phép thử chỉ đọc mô hình discovery, không gửi lưu lượng tới địa chỉ instance.
+The sample creates **selectorless Services** alongside **manually managed Endpoints**. No backend image or Pods are needed because the test only reads the discovery model without sending traffic to instance addresses.
 
-`Endpoints` ở đây là lựa chọn tương thích với implementation đang kiểm thử. Với hệ thống dùng EndpointSlice, cần tạo fixture EndpointSlice và chạy client tương ứng; không đổi tên API object rồi giữ nguyên test. Xem [Kubernetes Service không có selector](https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors) và [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+`Endpoints` here is a compatibility choice for the implementation under test. For systems using EndpointSlice, create EndpointSlice fixtures and run the corresponding client; never just rename the API object and keep the same test. See [Kubernetes Services without selectors](https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors) and [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Không bật ConfigMap/Secret PropertySource, Configuration Watcher hoặc LoadBalancer trong context tối thiểu này. Các thành phần đó có kiểm thử tích hợp riêng; phạm vi hiện tại là lựa chọn instance của discovery.
+Do not enable ConfigMap/Secret PropertySources, Configuration Watcher, or LoadBalancer in this minimal context. Those components have separate integration tests; the current scope is discovery instance selection.
 
-## 2. Chọn đúng đối tượng để assert
+## 2. Selecting the Right Target to Assert
 
-Cần quan sát cả hai phương thức:
+Observe both methods:
 
-| Phương thức | Cần kiểm tra | Chưa chứng minh được |
+| Method | What to Check | What Remains Unproven |
 | --- | --- | --- |
-| `getServices()` | Tập service ID được tìm thấy | Mỗi instance thuộc namespace nào |
-| `getInstances(serviceId)` | Service ID, namespace, host, port và thuộc tính liên quan | Backend có thực sự nhận request thành công hay không |
+| `getServices()` | Set of discovered service IDs | Which namespace each instance belongs to |
+| `getInstances(serviceId)` | Service ID, namespace, host, port, and relevant metadata | Whether the backend actually accepts requests successfully |
 
-Trong ví dụ, một kết quả được biểu diễn bằng bộ:
+In the example, a result is represented by the tuple:
 
 ~~~text
 (serviceId, namespace, host, port)
 ~~~
 
-Hai instance `orders` trong hai namespace khác nhau phải là hai phần tử phân biệt, dù `getServices()` chỉ trả tên `orders` một lần. Dùng metadata `k8s_namespace` để giữ dấu hiệu namespace khi làm việc qua giao diện `ServiceInstance`.
+Two `orders` instances in two different namespaces must remain two distinct entries, even though `getServices()` returns the name `orders` once. Use the `k8s_namespace` metadata entry to preserve namespace identity when working through the `ServiceInstance` interface.
 
-Tránh chỉ assert `hasSize(2)`: hai phần tử đó có thể đều thuộc một namespace sai. Assert tập giá trị đầy đủ giúp phát hiện cả kết quả thiếu lẫn kết quả thừa.
+Avoid asserting only `hasSize(2)`: both elements could belong to the wrong namespace. Asserting the full tuple set catches both missing and extra entries.
 
-## 3. Tách ba lớp lựa chọn
+## 3. Separating Three Selection Layers
 
 ~~~mermaid
 flowchart LR
-    N["Phạm vi namespace"] --> L["Điều kiện nhãn service"]
-    L --> F["Biểu thức lọc service"]
-    F --> E["Endpoint được đưa vào kết quả"]
-    E --> P["Chọn tên cổng và số cổng"]
+    N["Namespace scope"] --> L["Service label conditions"]
+    L --> F["Service filter expression"]
+    F --> E["Endpoints included in result"]
+    E --> P["Port name and port number selection"]
     P --> I["ServiceInstance: namespace, host, port"]
 ~~~
 
-Sơ đồ là mô hình suy luận để thiết kế ca kiểm thử; nó không cam kết thứ tự từng HTTP request nội bộ.
+This diagram is a conceptual model for designing test cases; it makes no guarantee about the exact ordering of internal HTTP calls.
 
 ### Namespace
 
-Dùng ba cấu hình riêng:
+Use three separate configurations:
 
-- Không đặt danh sách namespace: kiểm tra namespace mà client/provider phân giải.
-- Đặt `spring.cloud.kubernetes.discovery.namespaces`: kiểm tra đúng tập namespace được chọn.
-- Đặt `spring.cloud.kubernetes.discovery.all-namespaces=true`: kiểm tra phạm vi toàn cluster trong môi trường thử nghiệm.
+- Do not set a namespace list: verify which namespace the client/provider resolves.
+- Set `spring.cloud.kubernetes.discovery.namespaces`: verify the exact set of namespaces selected.
+- Set `spring.cloud.kubernetes.discovery.all-namespaces=true`: verify cluster-wide scope in the test environment.
 
-Đừng bật đồng thời danh sách namespace và `all-namespaces` trong fixture chuẩn. Nếu dự án cho phép tổ hợp này, cần một ca đặc tả riêng theo phiên bản thay vì suy luận thứ tự ưu tiên.
+Do not enable both a namespace list and `all-namespaces` together in baseline fixtures. If the project allows that combination, write a version-specific test case instead of guessing precedence.
 
-### Nhãn và biểu thức
+### Labels and Expressions
 
-`spring.cloud.kubernetes.discovery.service-labels` là map điều kiện nhãn. Biểu thức `spring.cloud.kubernetes.discovery.filter` được đánh giá trên object Service của client đang dùng; ví dụ Fabric8 sử dụng `io.fabric8.kubernetes.api.model.Service`.
+`spring.cloud.kubernetes.discovery.service-labels` is a label-condition map. The `spring.cloud.kubernetes.discovery.filter` expression is evaluated against the active client's Service object; for instance, Fabric8 uses `io.fabric8.kubernetes.api.model.Service`.
 
-Một biểu thức dễ kiểm chứng:
+An easy-to-verify expression:
 
 ~~~text
 #root.metadata.name matches '^orders(-.*)?$'
 ~~~
 
-Dùng toán tử `matches` hoặc truy cập map để tránh phụ thuộc vào khả năng gọi phương thức của evaluation context. Xem [DiscoveryClient nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Use the `matches` operator or map access to avoid depending on method invocation support in the evaluation context. See [DiscoveryClient 3.3 branch](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Trong fixture Endpoints thủ công của bài, các nhãn discovery cần được gắn nhất quán lên Service và Endpoints. Đường đọc Endpoints của implementation này cũng áp điều kiện nhãn lên Endpoints. Thiếu nhãn ở một phía có thể tạo ra tình huống `getServices()` nhìn thấy tên nhưng `getInstances()` rỗng. Cách đọc này thể hiện trong [Fabric8KubernetesDiscoveryClientUtils tại v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/Fabric8KubernetesDiscoveryClientUtils.java).
+In this lesson's manual Endpoints fixture, discovery labels must be applied consistently to both the Service and Endpoints. This implementation's Endpoints read path also applies label filters to Endpoints. Missing labels on one side can cause `getServices()` to see the name while `getInstances()` is empty. This read path is visible in [Fabric8KubernetesDiscoveryClientUtils at v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/Fabric8KubernetesDiscoveryClientUtils.java).
 
-### Cổng
+### Ports
 
-Cố tình dùng số khác nhau để tránh một assertion sai vẫn pass:
+Intentionally use distinct numbers so a wrong assertion cannot pass by coincidence:
 
-| Tên cổng | Service.port | targetPort | Endpoints port | Kết quả mong đợi khi chọn backend |
+| Port Name | `Service.port` | `targetPort` | Endpoints Port | Expected Result When Selecting Backend |
 | --- | --- | --- | --- | --- |
 | `http` | 80 | 8080 | 8080 | 8080 |
 | `metrics` | 9090 | 19090 | 19090 | 19090 |
-| `https`, nếu được thêm | 443 | 8443 | 8443 | 8443 |
+| `https`, if added | 443 | 8443 | 8443 | 8443 |
 
-Với client trực tiếp đọc Endpoints trong ví dụ, `ServiceInstance.port` lấy từ dữ liệu endpoint theo tên cổng. Không assert 80 chỉ vì manifest Service có `port: 80`. Xem [KubernetesDiscoveryClient tại v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/KubernetesDiscoveryClient.java).
+For the client directly reading Endpoints in this example, `ServiceInstance.port` comes from the endpoint data by port name. Do not assert 80 merely because the Service manifest has `port: 80`. See [KubernetesDiscoveryClient at v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-fabric8-discovery/src/main/java/org/springframework/cloud/kubernetes/fabric8/discovery/KubernetesDiscoveryClient.java).
 
-Với nhiều cổng, cần kiểm tra label `primary-port-name` của Service, property `discovery.primary-port-name` và các nhánh dự phòng. Đừng suy luận từ thứ tự manifest. Mã chọn cổng được mô tả trong [DiscoveryClientUtils tại v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java).
+With multiple ports, test the Service's `primary-port-name` label, the `discovery.primary-port-name` property, and fallback branches. Do not infer behavior from manifest ordering. Port-selection code is in [DiscoveryClientUtils at v3.3.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java).
 
-## 4. Ma trận kiểm thử trước khi viết mã
+## 4. Test Matrix Before Writing Code
 
-Fixture dùng ba namespace A, B, C, đều có hậu tố riêng cho mỗi lần chạy:
+The fixture uses three namespaces A, B, and C, each with a per-run unique suffix:
 
-| Namespace | Service | Nhãn `tier` | IP giả |
+| Namespace | Service | `tier` Label | Synthetic IP |
 | --- | --- | --- | --- |
 | A | `orders` | `backend` | `192.0.2.11` |
 | B | `orders` | `backend` | `192.0.2.21` |
@@ -104,32 +104,32 @@ Fixture dùng ba namespace A, B, C, đều có hậu tố riêng cho mỗi lần
 | A | `orders-admin` | `internal` | `192.0.2.12` |
 | A | `inventory` | `backend` | `192.0.2.13` |
 | A | `orders-shadow` | `frontend` | `192.0.2.14` |
-| A | `orders-no-tier` | Không có | `192.0.2.15` |
+| A | `orders-no-tier` | None | `192.0.2.15` |
 
-Mỗi resource còn có nhãn `fixture-run=<runId>`. Điều kiện này giúp phép thử `all-namespaces` tránh lấy dữ liệu của lượt chạy khác. IP chỉ là dữ liệu giả trong API, không được dùng để gọi mạng.
+Each resource also carries the label `fixture-run=<runId>`. This condition keeps `all-namespaces` tests from picking up data from other runs. IPs are synthetic API fixture data and must not be used for network calls.
 
-Các ca tối thiểu:
+Minimum test cases:
 
-| Ca | Thay đổi cấu hình/fixture | Kỳ vọng chính |
+| Case | Configuration/Fixture Change | Key Expectation |
 | --- | --- | --- |
-| N1 | Namespace mặc định A | `orders` chỉ có IP của A |
-| N2 | Danh sách A, B | Có IP của A và B; không có C |
-| N3 | All namespaces | Có IP của cả A, B, C |
-| L1 | Nhãn `tier=backend` | Giữ `orders`, `inventory` ở A |
-| F1 | Chỉ biểu thức tên `orders...` | Giữ các tên orders; loại inventory |
-| F2 | Nhãn backend và biểu thức tên | Chỉ giữ orders ở A |
-| P1 | Property chọn `metrics` | Cổng 19090 |
-| P2 | Label chọn metrics, property chọn http | Label thắng: 19090 |
-| P3 | Một cổng duy nhất | Dùng cổng duy nhất |
-| P4 | Có http và https, không chỉ định primary | Chọn https: 8443 |
-| P5 | Đổi thứ tự khai báo, primary vẫn là http | Vẫn chọn 8080 |
-| P6 | Label trỏ tên không tồn tại | Ghi nhận nhánh dự phòng của phiên bản |
+| N1 | Default namespace A | `orders` only has A's IP |
+| N2 | List A, B | Has A and B's IPs; excludes C |
+| N3 | All namespaces | Has IPs from A, B, and C |
+| L1 | Label `tier=backend` | Keeps `orders`, `inventory` in A |
+| F1 | Name expression `orders...` only | Keeps `orders*` names; excludes `inventory` |
+| F2 | `backend` label and name expression | Keeps only `orders` in A |
+| P1 | Property selects `metrics` | Port 19090 |
+| P2 | Label selects `metrics`, property selects `http` | Label wins: 19090 |
+| P3 | Single port only | Uses the single port |
+| P4 | Both `http` and `https`, no primary specified | Picks `https`: 8443 |
+| P5 | Reorder declarations, primary stays `http` | Still picks 8080 |
+| P6 | Label points to non-existent port name | Records the version's fallback branch |
 
-Điểm quan trọng là có **C ngoài allowlist**, có service **đúng nhãn nhưng sai tên**, **đúng tên nhưng sai nhãn** và **thiếu nhãn**. Nếu chỉ tạo dữ liệu thỏa tất cả điều kiện, test chưa kiểm tra được việc loại trừ.
+The key point is having **C outside the allowlist**, a service with **right label but wrong name**, **right name but wrong label**, and **missing label**. If you only create data matching every filter, the test never verifies exclusion.
 
-## 5. Tạo context tối thiểu cho client thật
+## 5. Building a Minimal Context for the Real Client
 
-Trong `pom.xml` của dự án thực hành, cần các dependency sau; để BOM quản lý version:
+In the lab project's `pom.xml`, add these dependencies and let the BOM manage versions:
 
 ~~~xml
 <dependency>
@@ -143,17 +143,17 @@ Trong `pom.xml` của dự án thực hành, cần các dependency sau; để BO
 </dependency>
 ~~~
 
-Context của bài dùng binder thật cho `KubernetesDiscoveryProperties` và tạo `KubernetesDiscoveryClient` thật bằng factory công khai. Vì vậy, thay đổi property phải tác động tới kết quả thực tế; không mock `getInstances()` để tự trả chính danh sách đang được assert.
+The lesson's context uses the real binder for `KubernetesDiscoveryProperties` and constructs the real `KubernetesDiscoveryClient` via its public factory. Therefore, changing properties affects actual results; do not mock `getInstances()` to return the exact list being asserted.
 
-Đây là kiểm thử binding và lựa chọn discovery có truy cập API thật. Nó chưa kiểm tra toàn bộ auto-configuration của ứng dụng production. Để kiểm tra việc starter tự đăng ký bean trong production, bổ sung một smoke test với cấu hình ứng dụng thực.
+This is a binding and discovery-selection test accessing the real API. It does not yet test the full production application auto-configuration. To verify starter bean auto-registration in production, add a smoke test with real application configuration.
 
-`ApplicationContextRunner` tạo và đóng context cho từng lần `run`; xem [API ApplicationContextRunner](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/context/runner/ApplicationContextRunner.html).
+`ApplicationContextRunner` creates and closes a context per `run`; see [ApplicationContextRunner API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/context/runner/ApplicationContextRunner.html).
 
-## 6. Ví dụ integration test hoàn chỉnh
+## 6. Complete Integration Test Example
 
-Đặt lớp sau trong `src/test/java/com/example/discovery/DiscoverySelectionIT.java` của dự án thực hành. Lớp tạo namespace riêng cho từng test, quản lý fixture trực tiếp qua Kubernetes API và đóng client khi kết thúc.
+Place the following class in `src/test/java/com/example/discovery/DiscoverySelectionIT.java` of the lab project. It creates isolated namespaces per test, manages fixtures directly through the Kubernetes API, and closes the client on completion.
 
-Mã không yêu cầu ứng dụng chính khởi động. `DiscoveryConfiguration` đăng ký client thật và để Spring gọi lifecycle `EnvironmentAware` của nó; không viết lại thuật toán chọn cổng hoặc lọc.
+The code does not require starting the main application. `DiscoveryConfiguration` registers the real client and lets Spring invoke its `EnvironmentAware` lifecycle rather than reimplementing port-selection or filtering algorithms.
 
 ~~~java
 package com.example.discovery;
@@ -217,7 +217,7 @@ class DiscoverySelectionIT {
     void createFixture() {
         contextName = System.getenv("TEST_KUBE_CONTEXT");
         if (contextName == null || contextName.isBlank()) {
-            throw new IllegalStateException("Phải đặt TEST_KUBE_CONTEXT");
+            throw new IllegalStateException("TEST_KUBE_CONTEXT must be set");
         }
 
         runId = UUID.randomUUID().toString().substring(0, 8);
@@ -366,7 +366,7 @@ class DiscoverySelectionIT {
         if (config.getCurrentContext() == null
                 || !contextName.equals(config.getCurrentContext().getName())) {
             throw new IllegalStateException(
-                    "Không phân giải được context thử nghiệm đã chỉ định");
+                    "Could not resolve the specified test context");
         }
         return new KubernetesClientBuilder().withConfig(config).build();
     }
@@ -410,7 +410,7 @@ class DiscoverySelectionIT {
                     if (labels == null
                             || !runId.equals(labels.get("fixture-run"))) {
                         throw new IllegalStateException(
-                                "Namespace không còn thuộc fixture: " + namespace);
+                                "Namespace no longer belongs to fixture: " + namespace);
                     }
                     admin.namespaces().withName(namespace).delete();
                 }
@@ -571,26 +571,26 @@ class DiscoverySelectionIT {
 }
 ~~~
 
-### Cách đọc các assertion
+### How to Read the Assertions
 
-Ca namespace A/B assert chính xác hai bộ giá trị. Nếu implementation vô tình mở rộng sang toàn cluster, instance trong C làm test fail. Nếu implementation bỏ qua B, tập kết quả cũng không khớp.
+The A/B namespace case asserts exact pairs of tuples. If the implementation accidentally expands cluster-wide, C's instance fails the test. If it omits B, the result set fails to match.
 
-Ca nhãn có một lượt không lọc để chứng minh service bị loại thực sự có endpoint trước đó. Nhờ vậy, kết quả rỗng sau khi lọc không chỉ là hậu quả của fixture thiếu dữ liệu.
+The label case includes an unfiltered pass to prove excluded services actually had endpoints beforehand. That way, an empty filtered result cannot merely be an artifact of missing fixture data.
 
-Ca kết hợp nhãn và SpEL dùng bốn đối chứng:
+The combined label and SpEL case uses four controls:
 
-- `inventory` đúng nhãn nhưng sai tên.
-- `orders-shadow` đúng tên nhưng sai nhãn.
-- `orders-admin` đúng tên nhưng thuộc tier khác.
-- `orders-no-tier` đúng tên nhưng thiếu nhãn cần thiết.
+- `inventory`: matching label, wrong name.
+- `orders-shadow`: matching name, wrong label.
+- `orders-admin`: matching name, different tier.
+- `orders-no-tier`: matching name, missing required label.
 
-Cả `getServices()` và `getInstances()` đều được kiểm tra. Nếu chỉ lọc danh sách tên nhưng vẫn trả endpoint khi gọi trực tiếp service ID bị loại, test sẽ phát hiện.
+Both `getServices()` and `getInstances()` are asserted. If filtering only trimmed the name list while still returning endpoints when querying an excluded service ID directly, the test catches it.
 
-Ca `unmatchedLabelFallsBackInsteadOfTryingThePropertyAgain` là kiểm thử đặc tả cho nhánh 3.3 đã nêu: label chọn một tên không có trong endpoint không khiến client thử lại property `metrics`; nhánh dự phòng có `http` nên trả 8080. Nếu nâng phiên bản làm hành vi thay đổi, hãy xem xét lại hợp đồng thay vì sửa assertion chỉ để build xanh.
+The `unmatchedLabelFallsBackInsteadOfTryingThePropertyAgain` case is a specification test for the 3.3 branch cited above: a label naming an absent port does not cause the client to fall back to the `metrics` property; the fallback branch finds `http` and returns 8080. If an upgrade changes that behavior, re-evaluate the contract instead of changing assertions just to make the build green.
 
-## 7. Chạy bằng Maven Failsafe
+## 7. Running with Maven Failsafe
 
-Để tên lớp `*IT` được thực thi trong pha integration test, thêm cấu hình plugin vào phần `build/plugins` của dự án thực hành. Dùng version plugin được quản lý bởi parent/BOM/plugin management của dự án:
+To execute `*IT` classes during the integration test phase, add the plugin configuration to `build/plugins` in the lab project. Use a plugin version managed by the project's parent/BOM/plugin management:
 
 ~~~xml
 <plugin>
@@ -610,137 +610,137 @@ Ca `unmatchedLabelFallsBackInsteadOfTryingThePropertyAgain` là kiểm thử đ�
 </plugin>
 ~~~
 
-Failsafe mặc định nhận các mẫu tên như `*IT`. Chỉ chạy `mvn test` thường chưa thực thi lớp này. Xem [quy tắc chọn test của Maven Failsafe](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html).
+Failsafe matches patterns like `*IT` by default. Running only `mvn test` usually does not execute this class. See [Maven Failsafe test selection rules](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html).
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $env:TEST_KUBE_CONTEXT = "kind-sck-dev"
 
 kubectl --context $env:TEST_KUBE_CONTEXT cluster-info
-if ($LASTEXITCODE -ne 0) { throw "Không truy cập được cluster thử nghiệm." }
+if ($LASTEXITCODE -ne 0) { throw "Cannot access the test cluster." }
 
 .\mvnw.cmd verify "-Dit.test=DiscoverySelectionIT"
-if ($LASTEXITCODE -ne 0) { throw "Integration test không thành công." }
+if ($LASTEXITCODE -ne 0) { throw "Integration test failed." }
 ~~~
 
-Khi dùng minikube hoặc cluster khác, thay context bằng giá trị đã có trong kubeconfig. JVM và `kubectl` phải sử dụng cùng nguồn kubeconfig. Ví dụ dùng `Config.autoConfigure(contextName)` và kiểm tra context đã phân giải; cấu hình Fabric8 vẫn cần được quản lý nhất quán trong môi trường chạy. Tham khảo [Fabric8 Config](https://github.com/fabric8io/kubernetes-client/blob/v7.3.1/kubernetes-client-api/src/main/java/io/fabric8/kubernetes/client/Config.java).
+When using minikube or another cluster, replace the context with one already present in your kubeconfig. The JVM and `kubectl` must read the same kubeconfig source. The example calls `Config.autoConfigure(contextName)` and checks the resolved context; Fabric8 configuration must still be managed consistently in the runtime environment. Refer to [Fabric8 Config](https://github.com/fabric8io/kubernetes-client/blob/v7.3.1/kubernetes-client-api/src/main/java/io/fabric8/kubernetes/client/Config.java).
 
-Nếu không đặt `TEST_KUBE_CONTEXT` hoặc không truy cập được API, bộ integration test phải fail rõ ràng. Trong CI, tạo một job có cluster và quyền cần thiết để chạy lớp này; không coi một lượt chạy không có test hoặc bị skip là bằng chứng lựa chọn discovery đúng.
+If `TEST_KUBE_CONTEXT` is unset or the API is unreachable, the integration suite must fail explicitly. In CI, create a job with a cluster and required permissions to run this class; never treat a run with zero tests or skipped tests as evidence of proper discovery selection.
 
-Kết quả cần lưu cùng báo cáo gồm:
+Artifacts to save alongside the report include:
 
-- Phiên bản Spring Boot, Spring Cloud Kubernetes và Fabric8 thực tế.
-- Chế độ client, loại API endpoint và context thử nghiệm.
-- Số test đã chạy, kết quả và lỗi nếu có.
-- Fixture/namespace liên quan khi thất bại, không lưu credential kubeconfig.
+- Actual Spring Boot, Spring Cloud Kubernetes, and Fabric8 versions.
+- Client mode, API endpoint type, and test context.
+- Executed test count, results, and any errors.
+- Relevant fixtures/namespaces on failure, without storing kubeconfig credentials.
 
-## 8. Kiểm tra thêm các biên quan trọng
+## 8. Testing Additional Important Boundaries
 
-Ví dụ trên có thể được mở rộng theo các chiều sau:
+The example above can be extended along these dimensions:
 
-| Biên | Fixture và assertion nên bổ sung |
+| Boundary | Fixture and Assertion to Add |
 | --- | --- |
-| Nhiều điều kiện nhãn | Service thỏa cả hai, chỉ một hoặc không điều kiện nào; xác nhận ngữ nghĩa kết hợp |
-| Namespace rỗng | Namespace tồn tại nhưng không có service phù hợp; assert kết quả rỗng có chủ đích |
-| Cấu hình namespace sai | Phân biệt namespace không tồn tại, không có dữ liệu và không đủ quyền |
-| Không có endpoint sẵn sàng | Tạo ready/not-ready address riêng, kiểm tra `include-not-ready-addresses` |
-| Nhiều subset | Mỗi subset có địa chỉ và cổng đã biết; kiểm tra toàn bộ tuple |
-| Không có tên cổng mong muốn | Có và không có `http`/`https`; tách hành vi dự phòng khỏi chính sách của ứng dụng |
-| Nhãn primary đặt nhầm lên Pod | Service không có label đó; test phải cho thấy label Pod không điều khiển lựa chọn primary của Service |
-| Nhãn dùng ký tự đặc biệt hợp lệ | Kiểm tra cú pháp map binding và metadata của fixture |
-| SpEL sai cú pháp | Kiểm tra lỗi khởi tạo context hoặc thời điểm đánh giá theo implementation |
-| SpEL trả false với mọi service | Assert rỗng và có một control không lọc chứng minh fixture tồn tại |
-| HTTP discovery client | Kiểm tra cấu hình namespace/filter trên discovery server, không chỉ phía consumer |
+| Multiple label conditions | Services matching both, only one, or neither; confirm conjunction semantics |
+| Empty namespace | Namespace exists with no matching services; assert intentional empty result |
+| Misconfigured namespace | Distinguish missing namespace, empty data, and insufficient permissions |
+| No ready endpoints | Create separate ready/not-ready addresses; test `include-not-ready-addresses` |
+| Multiple subsets | Each subset has known addresses and ports; assert all tuples |
+| Missing desired port name | With and without `http`/`https`; separate library fallback from application policy |
+| Primary label mistakenly placed on Pod | Service lacks that label; test should show Pod labels do not control Service primary port selection |
+| Labels with valid special characters | Test map-binding syntax and fixture metadata |
+| Invalid SpEL syntax | Test context startup or evaluation-time error depending on implementation |
+| SpEL returns false for all services | Assert empty and include an unfiltered control proving fixtures exist |
+| HTTP discovery client | Test namespace/filter configuration on Discovery Server, not just consumer side |
 
-Nhiều điều kiện nhãn phải được hiểu theo selector thực tế; tham khảo [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Multiple label conditions must align with actual selector semantics; refer to [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Không ép tạo Service không hợp lệ trên API thật chỉ để đi qua một nhánh xử lý dữ liệu lỗi. Những trường hợp không thể biểu diễn bằng resource hợp lệ có thể được kiểm tra ở tầng thấp hơn bằng fixture mô hình hoặc API giả, kèm giải thích phạm vi.
+Do not force invalid Services onto a real API just to reach a malformed-data handling branch. Cases that cannot be represented by valid resources can be tested at a lower layer using model fixtures or mock APIs, with scope documented.
 
-Nếu không chỉ định được một cổng có ý nghĩa và client rơi vào nhánh chọn phần tử đầu tiên, đừng biến thứ tự ngẫu nhiên đó thành hợp đồng nghiệp vụ. Test ứng dụng nên phát hiện cấu hình thiếu định danh hoặc bổ sung quy tắc cấu hình bắt buộc. Việc thư viện có fallback không đồng nghĩa fallback đó phù hợp với ứng dụng.
+If no meaningful port is specified and the client falls back to picking the first element, do not turn that arbitrary ordering into a business contract. Application tests should catch missing port identifiers or enforce required configuration rules. The fact that a library has a fallback does not mean that fallback suits your application.
 
-## 9. Phân biệt discovery, load balancing và kết nối mạng
+## 9. Separating Discovery, Load Balancing, and Network Connectivity
 
-Bộ test trên chứng minh client tạo ra instance đúng dữ liệu API. Nó chưa chứng minh DNS, NetworkPolicy, TLS certificate hoặc backend HTTP thực sự hoạt động.
+The test suite above proves the client builds instances matching API data. It does not prove DNS, NetworkPolicies, TLS certificates, or HTTP backends actually work.
 
-Đặc biệt, không dùng test DiscoveryClient để suy ra mọi cấu hình LoadBalancer có cùng quy tắc cổng:
+In particular, do not use DiscoveryClient tests to infer that every LoadBalancer configuration shares the same port rules:
 
-| Đường đi | Đích cần kiểm chứng |
+| Path | Target to Verify |
 | --- | --- |
-| Discovery trực tiếp tới endpoint | IP backend và cổng endpoint |
-| LoadBalancer dùng instance discovery | Instance được supplier/balancer chọn, request đích và cơ chế cache |
-| Chế độ LoadBalancer đi qua Service | Tên Service theo namespace và cổng Service của chế độ đó |
+| Direct discovery to endpoints | Backend IP and endpoint port |
+| LoadBalancer using discovery instances | Instance chosen by supplier/balancer, request target, and caching |
+| LoadBalancer mode routing through Service | Namespaced Service name and Service port for that mode |
 
-`spring.cloud.kubernetes.discovery.primary-port-name` và `spring.cloud.kubernetes.loadbalancer.portName` phục vụ các đường chọn cổng khác nhau. Khi dùng chế độ Service của Kubernetes LoadBalancer, cần test riêng URL và cổng tương ứng. Xem [LoadBalancer nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+`spring.cloud.kubernetes.discovery.primary-port-name` and `spring.cloud.kubernetes.loadbalancer.portName` serve different port-selection paths. When using Kubernetes LoadBalancer Service mode, test its URL and port separately. See [LoadBalancer 3.3 branch](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-Tương tự, `isSecure() = true` và scheme `https` chỉ là thuộc tính của instance trong test. Chưa có TLS handshake diễn ra vì IP của fixture là dữ liệu giả.
+Similarly, `isSecure() = true` and the `https` scheme are only instance attributes in the test. No TLS handshake occurred because fixture IPs are synthetic data.
 
-Một bộ test đầy đủ cho ứng dụng có thể gồm:
+A complete test suite for an application may include:
 
-1. Test lựa chọn discovery như bài này.
-2. Smoke test với auto-configuration và ServiceAccount thực của ứng dụng.
-3. Test request qua Spring Cloud LoadBalancer tới backend thật có dấu hiệu nhận biết instance.
-4. Test mạng và readiness của Pod trong cluster.
+1. Discovery selection tests like this lesson.
+2. Smoke tests with production auto-configuration and the application's real ServiceAccount.
+3. Request tests through Spring Cloud LoadBalancer to real backends with instance-identifying markers.
+4. Cluster network and Pod readiness tests.
 
-Không cần bật thêm ConfigMap/Secret API hoặc Configuration Watcher chỉ để chạy test lựa chọn discovery. Cấu hình và quyền bổ sung cần gắn với tính năng đang được xác minh.
+You do not need to enable ConfigMap/Secret APIs or Configuration Watcher just to run discovery-selection tests. Additional configuration and permissions should tie strictly to the feature being verified.
 
-## 10. Tránh test pass sai và test chập chờn
+## 10. Avoiding False Passes and Flaky Tests
 
-### Không tự tạo kết quả mong đợi bằng chính thuật toán cần kiểm thử
+### Never Compute Expected Values Using the Algorithm Under Test
 
-Tránh viết một hàm chọn cổng trong test rồi dùng nó tính expected port. Nếu hàm đó sao chép cùng lỗi với production, test vẫn pass.
+Avoid writing a port-selection helper in the test and using it to compute the expected port. If that helper duplicates a production bug, the test still passes.
 
-Các số 8080, 19090 và 8443 trong ví dụ là giá trị đầu vào đã biết của fixture. Assertion ghi rõ giá trị nào phải được chọn trong từng trường hợp.
+The numbers 8080, 19090, and 8443 in the example are known fixture inputs. Assertions specify exactly which value must be chosen in each case.
 
-### Không dựa vào phần tử đầu tiên hoặc thứ tự trả về
+### Never Rely on the First Element or Return Order
 
-Kubernetes list và quá trình xử lý nội bộ không tạo ra một thứ tự nghiệp vụ đáng tin cậy. Dùng `containsExactlyInAnyOrder` cho tập instance; chỉ dùng `containsExactly` khi kỳ vọng đúng một phần tử.
+Kubernetes lists and internal processing do not guarantee a stable business order. Use `containsExactlyInAnyOrder` for instance sets; use `containsExactly` only when expecting a single element.
 
-### Không biến lỗi quyền thành kết quả rỗng hợp lệ
+### Never Turn Permission Errors into Valid Empty Results
 
-Lỗi `403`, timeout hoặc context không khởi động phải làm test fail. Không catch mọi exception rồi trả `List.of()`. Một test kết quả rỗng chỉ có giá trị khi API hoạt động và fixture đối chứng tồn tại.
+`403` errors, timeouts, or context startup failures must fail the test. Never catch all exceptions and return `List.of()`. An empty-result test is valid only when the API works and control fixtures exist.
 
-### Chờ theo điều kiện khi có informer/cache
+### Wait Conditionally When Informers/Caches Are Present
 
-Client blocking cụ thể của ví dụ đọc API trực tiếp; mẫu không dùng vòng chờ cho việc khởi tạo informer. Nếu chuyển sang implementation có cache, cần chờ điều kiện quan sát được với timeout hữu hạn, chẳng hạn tập tuple đã khớp expected.
+The specific blocking client in this example queries the API directly; the sample needs no wait loop for informer startup. When switching to a cached implementation, wait on an observable condition with a finite timeout—such as the tuple set matching expected.
 
-Tránh `Thread.sleep(5000)` cố định. Với assertion loại trừ, trước tiên chứng minh cache đã nhìn thấy dữ liệu đối chứng hoặc đã hoàn tất lần đồng bộ cần thiết; danh sách rỗng ngay lúc cache chưa tải xong không chứng minh bộ lọc đúng.
+Avoid fixed `Thread.sleep(5000)`. For exclusion assertions, first prove the cache has observed control data or completed the necessary sync; an empty list before the cache finishes loading does not prove the filter works.
 
-### Cô lập fixture và kết thúc tài nguyên
+### Isolate Fixtures and Clean Up Resources
 
-Mỗi test dùng namespace và `fixture-run` riêng. Không dùng namespace chung rồi xóa toàn bộ service sau test. Mẫu chỉ yêu cầu xóa namespace đã tạo và còn mang marker của lượt chạy.
+Each test uses isolated namespaces and `fixture-run`. Never share a common namespace and wipe all services after a test. The sample only deletes namespaces it created that still carry the run's marker.
 
-Xóa namespace có thể hoàn tất bất đồng bộ. CI cần kiểm tra việc dọn môi trường theo timeout của job, đặc biệt khi có admission policy/finalizer. Nếu cleanup lỗi, báo lỗi đó thay vì che giấu; không mở rộng phạm vi xóa để làm sạch bằng mọi giá.
+Namespace deletion can complete asynchronously. CI should monitor cleanup within the job's timeout, especially when admission policies/finalizers exist. If cleanup fails, report that failure rather than hiding it; do not widen deletion scope just to clean up at all costs.
 
-## 11. Đọc lỗi để xác định nguyên nhân
+## 11. Reading Failures to Pinpoint Root Causes
 
-| Kết quả quan sát | Điểm cần kiểm tra đầu tiên |
+| Observed Outcome | First Place to Check |
 | --- | --- |
-| `getServices()` có tên nhưng instance rỗng | Endpoints cùng tên/namespace, nhãn trên Endpoints, ready address |
-| Có IP của C trong test A/B | Cấu hình namespace thực tế, binding danh sách, trạng thái context |
-| Mất instance của B | Resource trong B, quyền đọc B, danh sách namespace |
-| Port là 80 thay vì 8080 | Đang kiểm tra đường đi Service hay endpoint; số cổng trong fixture |
-| Port là 19090 khi mong 8080 | Label `primary-port-name` của Service và property được bind |
-| Chỉ filter tên pass, gọi trực tiếp ID bị loại vẫn có instance | Đường lọc `getInstances` và phiên bản client |
-| Test tất cả namespace có dữ liệu lạ | Nhãn `fixture-run` trên cả Service/Endpoints, môi trường test |
-| Context không khởi tạo | Dependency, property binding, biểu thức sai cú pháp, tạo client |
-| `403 Forbidden` | Danh tính client thử nghiệm và RBAC cần cho phép thử |
-| Scheme https đúng nhưng request thật lỗi | TLS/network thuộc tầng kiểm thử kết nối riêng |
+| `getServices()` has the name yet instances are empty | Endpoints with same name/namespace, labels on Endpoints, ready addresses |
+| C's IP shows up in A/B test | Effective namespace config, list binding, context state |
+| Missing B's instance | Resources in B, read permissions on B, namespace list |
+| Port is 80 instead of 8080 | Whether Service path or endpoint path is under test; fixture port numbers |
+| Port is 19090 when expecting 8080 | Service `primary-port-name` label and bound property |
+| Name filter passes alone, direct query on excluded ID still returns instances | `getInstances` filtering path and client version |
+| `all-namespaces` test contains unexpected data | `fixture-run` label on both Services/Endpoints, test environment |
+| Context fails to initialize | Dependencies, property binding, syntax error in expression, client creation |
+| `403 Forbidden` | Test client identity and RBAC needed for the test |
+| `https` scheme is right yet real requests fail | TLS/network belongs to a separate connectivity test layer |
 
-Khi điều tra, ghi lại cấu hình đã bind và các tuple không nhạy cảm. Có thể lấy Service/Endpoints của đúng namespace để đối chiếu, nhưng không dump kubeconfig hay token vào log.
+During investigation, record bound configuration and non-sensitive tuples. You can capture Services/Endpoints from the exact namespace for comparison, but never dump kubeconfigs or tokens into logs.
 
-Đừng sửa expected chỉ dựa trên kết quả vừa nhìn thấy. Đầu tiên xác định test đang kiểm tra hợp đồng nào, input thực tế là gì và implementation/version nào đã chạy.
+Do not adjust expected values solely based on what you just observed. First confirm which contract the test verifies, what the real inputs were, and which implementation/version executed.
 
-## 12. Bài thực hành tự kiểm chứng
+## 12. Self-Verification Exercise
 
-Hoàn thành các việc sau:
+Complete the following steps:
 
-1. Chạy ma trận namespace mặc định, A/B và toàn cluster; giải thích vì sao C là đối chứng cần thiết.
-2. Chạy bộ lọc nhãn, bộ lọc biểu thức và tổ hợp cả hai; chỉ ra từng fixture bị loại vì điều kiện nào.
-3. Xác nhận property chọn metrics trả 19090, không phải 9090.
-4. Xác nhận label của Service ưu tiên hơn property trong ca có chủ đích.
-5. Đổi thứ tự cổng và xác nhận chọn theo tên vẫn ổn định.
-6. Thêm một ca namespace đúng nhưng thiếu quyền, bảo đảm lỗi không bị biến thành danh sách rỗng.
-7. Ghi rõ những gì test chưa chứng minh: traffic backend, TLS, cache LoadBalancer và auto-configuration production.
+1. Run the matrix of default namespace, A/B, and cluster-wide; explain why C is a necessary control.
+2. Run label filtering, expression filtering, and both combined; identify why each excluded fixture was dropped.
+3. Confirm the property selecting `metrics` returns 19090, not 9090.
+4. Confirm the Service label overrides the property in the intentional test case.
+5. Reorder ports and confirm named selection remains stable.
+6. Add a case with a valid namespace lacking permissions, ensuring the error does not become an empty list.
+7. Document what the tests do not prove yet: backend traffic, TLS, LoadBalancer caching, and production auto-configuration.
 
-Một bộ kiểm thử đạt mục tiêu khi có thể chỉ ra chính xác **service nào được giữ, service nào bị loại, instance thuộc namespace nào và vì sao cổng đó được chọn**.
+A test suite meets its objective when it can pinpoint **which services are kept, which services are excluded, which namespace each instance belongs to, and why that port was chosen**.

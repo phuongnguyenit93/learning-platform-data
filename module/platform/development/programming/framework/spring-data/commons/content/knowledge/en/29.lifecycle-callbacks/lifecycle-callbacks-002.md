@@ -1,88 +1,88 @@
-# EntityCallbacks và ReactiveEntityCallbacks
+# EntityCallbacks and ReactiveEntityCallbacks
 
-## 1. Callback là một điểm can thiệp trong đường xử lý entity
+## 1. A Callback Is an Intervention Point in the Entity Processing Path
 
-Trong chương **Vòng đời và callback** của module **SPRING_DATA_COMMONS**, `EntityCallbacks` và `ReactiveEntityCallbacks` cung cấp cơ chế gọi callback theo kiểu entity và nhận lại kết quả xử lý.
+In the **Lifecycle and Callbacks** chapter of the **SPRING_DATA_COMMONS** module, `EntityCallbacks` and `ReactiveEntityCallbacks` provide the mechanism to invoke callbacks by entity type and receive the processed result.
 
-Ví dụ, trước khi chuyển một đơn hàng thành dữ liệu lưu trữ, ứng dụng muốn chuẩn hóa mã tham chiếu:
+For example, before converting an order into storage data, the application wants to normalize the reference code:
 
 ~~~text
 "  order-2025-001  " → "ORDER-2025-001"
 ~~~
 
-Vấn đề không chỉ là gọi một hàm. Hạ tầng cần xác định callback nào áp dụng cho kiểu entity, thứ tự giữa các callback và cách chuyển kết quả sang bước kế tiếp. Với reactive, kết quả còn phải nằm trong một chuỗi Publisher thay vì bị xử lý tách rời.
+The issue is not just calling a function. The infrastructure must determine which callbacks apply to the entity type, the order among callbacks, and how to pass the result to the next step. With reactive, the result must also stay inside a Publisher chain rather than being processed in a detached way.
 
-Hai abstraction của Commons giải quyết việc điều phối đó. Các điểm vòng đời như before-convert hoặc before-save và chữ ký callback cụ thể do module Spring Data cung cấp.
+These two Commons abstractions solve that dispatching problem. Lifecycle points such as before-convert or before-save and concrete callback signatures are provided by the Spring Data module.
 
-Không nên suy ra rằng mọi lời gọi `save` trong mọi store đều đi qua cùng tập callback.
+Do not assume every `save` call in every store goes through the same set of callbacks.
 
-## 2. Ba thành phần cần phân biệt
+## 2. Three Components to Distinguish
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `EntityCallback<T>` | Marker interface chung cho callback gắn với kiểu entity `T` |
-| Interface callback cụ thể | Định nghĩa phương thức, đối số bổ sung và kiểu kết quả của một điểm can thiệp |
-| `EntityCallbacks` hoặc `ReactiveEntityCallbacks` | Tìm và gọi các callback phù hợp, truyền kết quả trong một lần dispatch |
+| `EntityCallback<T>` | Common marker interface for callbacks bound to entity type `T` |
+| Concrete callback interface | Defines the method, additional arguments, and result type of an intervention point |
+| `EntityCallbacks` or `ReactiveEntityCallbacks` | Finds and invokes matching callbacks, passing results through in one dispatch |
 
-`EntityCallback<T>` không tự định nghĩa một phương thức chung như `onSave(T)`. Interface con xác định phương thức cần gọi.
+`EntityCallback<T>` does not itself define a common method such as `onSave(T)`. Sub-interfaces define the method to invoke.
 
-Ví dụ, hai module có thể đều có callback trước khi lưu nhưng nhận đối số khác nhau:
+For example, two modules may both have a before-save callback yet accept different arguments:
 
-- Một module document có thể cung cấp document đã được chuyển đổi và tên collection.
-- Một module relational có thể cung cấp thông tin thay đổi aggregate.
-- Một interface do ứng dụng định nghĩa có thể nhận một nhãn ngữ cảnh riêng.
+- A document module may provide the converted document and the collection name.
+- A relational module may provide aggregate change information.
+- An application-defined interface may accept a custom logical context label.
 
-Không thể đổi import từ module này sang module khác rồi mặc định phương thức vẫn giống nhau.
+You cannot simply swap an import from one module to another and assume the method stays identical.
 
-### 2.1. Hai bộ điều phối
+### 2.1. Two Dispatchers
 
-| Tiêu chí | EntityCallbacks | ReactiveEntityCallbacks |
+| Criterion | EntityCallbacks | ReactiveEntityCallbacks |
 | --- | --- | --- |
-| Cách nhận kết quả dispatch | Entity trực tiếp | `Mono<T>` |
-| Phương thức của callback cụ thể | Trả entity theo hợp đồng đồng bộ | Trả Publisher chứa entity theo hợp đồng reactive |
-| Báo lỗi | Ném ngoại lệ | Phát tín hiệu lỗi trong pipeline; cũng cần tránh lỗi eager ngoài ý muốn |
-| Cách nối các callback | Kết quả trước thành đầu vào sau | Kết quả reactive trước được nối vào bước sau |
-| Đường persistence sử dụng | Hạ tầng đồng bộ có tích hợp | Hạ tầng reactive có tích hợp |
+| How dispatch result is received | Direct entity | `Mono<T>` |
+| Concrete callback method | Returns entity per synchronous contract | Returns Publisher containing entity per reactive contract |
+| Error reporting | Throws exception | Emits error signal in pipeline; must also avoid unintended eager errors |
+| How callbacks are chained | Previous result becomes next input | Previous reactive result is chained into the next step |
+| Persistence path used | Integrated synchronous infrastructure | Integrated reactive infrastructure |
 
-Cả hai dùng marker `EntityCallback<T>` trong mô hình callback của Commons. Tính reactive không xuất phát từ một annotation đặt lên một callback đồng bộ, mà từ interface callback và đường điều phối được sử dụng.
+Both use the `EntityCallback<T>` marker in the Commons callback model. Reactiveness does not come from placing an annotation on a synchronous callback, but from the callback interface and dispatch path used.
 
-## 3. Luồng xử lý: entity trả về là dữ liệu của bước kế tiếp
+## 3. Processing Flow: The Returned Entity Is Input to the Next Step
 
-Một lần dispatch có thể được hình dung như sau:
+A single dispatch can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Entity đầu vào"] --> B["Chọn callback theo interface và kiểu entity"]
-    B --> C["Callback thứ nhất"]
-    C --> D["Entity kết quả thứ nhất"]
-    D --> E["Callback tiếp theo"]
-    E --> F["Entity kết quả cuối"]
-    F --> G["Bước xử lý tiếp theo của caller"]
+    A["Input entity"] --> B["Select callbacks by interface and entity type"]
+    B --> C["First callback"]
+    C --> D["First resulting entity"]
+    D --> E["Next callback"]
+    E --> F["Final resulting entity"]
+    F --> G["Caller's next processing step"]
 ~~~
 
-Entity đầu ra không bắt buộc phải là cùng một object với đầu vào.
+The output entity does not have to be the same object instance as the input.
 
-Điều này quan trọng với mô hình immutable:
+This matters for immutable models:
 
 ~~~text
-order ban đầu
-    → callback tạo order mới
-    → store cần dùng order mới để tiếp tục
+initial order
+    → callback creates new order
+    → store must use new order to continue
 ~~~
 
-Nếu ứng dụng gọi callback nhưng bỏ qua giá trị trả về, thay đổi có thể bị mất.
+If the application invokes a callback but ignores the return value, changes can be lost.
 
-Với callback đồng bộ, phương thức phải trả một entity hợp lệ theo hợp đồng. Nếu không cần thay đổi, trả chính entity đã nhận; không trả `null` để biểu thị “bỏ qua”.
+For synchronous callbacks, the method must return a valid entity per contract. If no change is needed, return the received entity itself; do not return `null` to indicate "skip".
 
-Với callback reactive, trả một Publisher phát entity. Không dùng Publisher rỗng như cách mặc định để nói “không thay đổi”.
+For reactive callbacks, return a Publisher that emits an entity. Do not use an empty Publisher as a default way to say "no change".
 
-## 4. Ví dụ độc lập với store: callback đồng bộ
+## 4. Store-Independent Example: Synchronous Callback
 
-Phần này minh họa cách dùng bộ điều phối trực tiếp. Interface do ứng dụng định nghĩa không tự trở thành một điểm vòng đời của repository.
+This section illustrates using the dispatcher directly. An application-defined interface does not automatically become a repository lifecycle point.
 
-Khi áp dụng, mỗi public type được đặt trong một file Java riêng. Ví dụ dùng lớp immutable để làm rõ vai trò của kết quả trả về.
+In practice, each public type is placed in its own Java file. The example uses an immutable class to clarify the role of the return value.
 
-### 4.1. Entity minh họa
+### 4.1. Sample Entity
 
 ~~~java
 import java.util.Objects;
@@ -112,9 +112,9 @@ public final class PurchaseOrder {
 }
 ~~~
 
-Lớp này phục vụ ví dụ dispatch. Việc mapping entity immutable, chọn constructor và gán ID khi persistence phải tuân theo khả năng của store thực tế.
+This class serves the dispatch example. Immutable entity mapping, constructor selection, and ID assignment during persistence must follow the capabilities of the actual store.
 
-### 4.2. Interface callback
+### 4.2. Callback Interface
 
 ~~~java
 import org.springframework.data.mapping.callback.EntityCallback;
@@ -126,9 +126,9 @@ public interface NormalizeReferenceCallback<T>
 }
 ~~~
 
-`logicalScope` là đối số do caller của ví dụ truyền vào. Commons không tự tìm tenant, request hay collection để gán vào đối số này.
+`logicalScope` is an argument passed in by the example caller. Commons does not automatically look up tenant, request, or collection to supply for this argument.
 
-### 4.3. Implementation có thứ tự
+### 4.3. Ordered Implementation
 
 ~~~java
 import java.util.Locale;
@@ -157,9 +157,9 @@ public final class OrderReferenceCallback
 }
 ~~~
 
-`Locale.ROOT` giúp phép chuẩn hóa kỹ thuật này không phụ thuộc locale mặc định của máy. Quy tắc chuẩn hóa chỉ là lựa chọn minh họa; ứng dụng cần dùng quy tắc đúng với mã tham chiếu của mình.
+`Locale.ROOT` ensures this technical normalization does not depend on the machine's default locale. The normalization rule is just an illustrative choice; the application must use the rule appropriate for its reference codes.
 
-### 4.4. Gọi bộ điều phối
+### 4.4. Calling the Dispatcher
 
 ~~~java
 import org.springframework.data.mapping.callback.EntityCallbacks;
@@ -178,50 +178,50 @@ public final class SynchronousCallbackExample {
 }
 ~~~
 
-Nếu input có reference `"  order-2025-001  "`, kết quả trả về có reference `"ORDER-2025-001"`.
+If the input has reference `"  order-2025-001  "`, the returned result has reference `"ORDER-2025-001"`.
 
-Đối tượng ban đầu vẫn giữ reference cũ vì callback tạo một bản sao.
+The original object still keeps the old reference because the callback creates a copy.
 
-Việc tạo dispatcher trong phương thức chỉ để ví dụ dễ đọc. Trong ứng dụng, có thể cấu hình và tái sử dụng một dispatcher phù hợp, thay vì tạo lại registry cho từng entity.
+Creating the dispatcher inside the method is only to keep the example readable. In an application, you can configure and reuse an appropriate dispatcher rather than recreating the registry per entity.
 
-Quan trọng hơn, đoạn mã này là lời gọi chủ động của ứng dụng. Repository sẽ không tự gọi `NormalizeReferenceCallback` chỉ vì interface đó kế thừa `EntityCallback`.
+More importantly, this code is an explicit application call. A repository will not automatically invoke `NormalizeReferenceCallback` just because that interface extends `EntityCallback`.
 
-## 5. Đăng ký callback và phát hiện kiểu entity
+## 5. Callback Registration and Entity Type Discovery
 
-Có hai hướng sử dụng cần tách biệt:
+Two usage directions must be kept distinct:
 
-1. **Dispatch do ứng dụng chủ động:** tạo registry với callback cụ thể rồi gọi `callback(...)`.
-2. **Lifecycle của store:** đăng ký implementation của interface mà module đó thực sự gọi trong pipeline.
+1. **Application-driven dispatch:** create a registry with concrete callbacks and call `callback(...)`.
+2. **Store lifecycle:** register an implementation of the interface that the module actually invokes in its pipeline.
 
-Hạ tầng có thể khám phá callback từ bean trong Spring container khi được cấu hình tương ứng. Tạo một dispatcher riêng không tự thay dispatcher mà store đang dùng.
+Infrastructure can discover callbacks from beans in the Spring container when configured accordingly. Creating a standalone dispatcher does not automatically replace the dispatcher used by the store.
 
-Khi callback được chọn theo kiểu entity, thông tin generic giúp giới hạn phạm vi:
+When callbacks are selected by entity type, generic type information helps narrow the scope:
 
 ~~~text
 BeforeConvertCallback<PurchaseOrder>
 ~~~
 
-khác về ý định với:
+differs in intent from:
 
 ~~~text
 BeforeConvertCallback<Object>
 ~~~
 
-Một callback khai báo cho `Object` có thể có phạm vi rất rộng. Chỉ nên dùng khi thực sự muốn xử lý nhiều loại entity và đã kiểm soát các điều kiện áp dụng.
+A callback declared for `Object` can have a very broad scope. Only use it when you genuinely want to handle multiple entity types and have controlled the applicability conditions.
 
-### 5.1. Ưu tiên implementation có thông tin kiểu rõ ràng
+### 5.1. Prefer Implementations with Clear Type Information
 
-Lớp hoặc enum triển khai interface callback cụ thể thường giúp framework xác định kiểu entity dễ hơn.
+A class or enum implementing a concrete callback interface generally helps the framework resolve the entity type more easily.
 
-Lambda có thể làm thông tin generic khó suy ra từ lớp runtime. Điều này có thể ảnh hưởng khả năng lọc callback và chi phí dispatch.
+Lambdas can make generic type information harder to infer from the runtime class. That can affect callback filtering and dispatch cost.
 
-Không nên mặc định rằng một lambda được gán cho biến có generic ở mã nguồn luôn để lại đầy đủ metadata generic cho cơ chế khám phá bean.
+Do not assume a lambda assigned to a generic variable in source code always retains complete generic metadata for bean discovery mechanisms.
 
-Các ví dụ trong bài dùng lớp có tên để thể hiện rõ interface, kiểu entity và thứ tự.
+The examples in this lesson use named classes to make the interface, entity type, and ordering explicit.
 
-### 5.2. Đối số phải đúng với phương thức callback
+### 5.2. Arguments Must Match the Callback Method
 
-Khi dispatch trực tiếp, caller phải cung cấp các đối số bổ sung theo chữ ký interface:
+When dispatching directly, the caller must supply additional arguments matching the interface signature:
 
 ~~~java
 callbacks.callback(
@@ -230,43 +230,43 @@ callbacks.callback(
         "orders");
 ~~~
 
-Chuỗi `"orders"` ở đây chỉ là nhãn logic. Nó không tự trở thành tên collection được store xác thực.
+The string `"orders"` here is only a logical label. It does not automatically become a store-validated collection name.
 
-Đừng đưa đối số của một callback MongoDB vào interface JDBC hoặc interface tự định nghĩa chỉ vì chúng cùng diễn ra “trước lưu”.
+Do not force arguments from a MongoDB callback into a JDBC or custom interface just because they both happen "before save".
 
-## 6. Thứ tự callback và giới hạn của thứ tự đó
+## 6. Callback Ordering and Its Limits
 
-Callback có thể khai báo thứ tự bằng cơ chế của Spring, chẳng hạn triển khai `Ordered` hoặc dùng `@Order` khi được hạ tầng hỗ trợ.
+Callbacks can declare order using Spring mechanisms, such as implementing `Ordered` or using `@Order` when supported by the infrastructure.
 
-Giá trị order nhỏ hơn có ưu tiên chạy trước.
+Lower order values take precedence and run earlier.
 
-Ví dụ trong một lần dispatch:
+Example within a single dispatch:
 
 ~~~text
--100: chuẩn hóa reference
-   0: kiểm tra reference sau chuẩn hóa
- 100: bổ sung thông tin dẫn xuất
+-100: normalize reference
+   0: validate reference after normalization
+ 100: enrich derived information
 ~~~
 
-Như vậy, callback kiểm tra có thể nhận entity đã được callback chuẩn hóa trả về.
+That way, the validation callback can receive the entity returned by the normalization callback.
 
-Nếu hai callback có cùng order, không nên dựa vào một thứ tự tương đối chưa được cam kết. Hãy đặt thứ tự khác nhau khi logic có phụ thuộc.
+If two callbacks have the same order, do not rely on an uncommitted relative order. Assign distinct orders whenever logic has dependencies.
 
-Có ba ranh giới quan trọng:
+There are three important boundaries:
 
-- Order trong một nhóm callback không tự sắp lại các giai đoạn before-convert và before-save.
-- Order của callback không mặc định dùng chung với order của application event listener.
-- Order trong một thao tác không tuần tự hóa các yêu cầu persistence chạy đồng thời.
+- Order within one callback group does not reorder the before-convert and before-save stages themselves.
+- Callback order is not shared by default with application event listener order.
+- Order within a single operation does not serialize concurrent persistence requests.
 
-Nếu callback B luôn cần kết quả của A, cần kiểm tra cả thứ tự và việc caller tiếp tục bằng entity trả về, thay vì chỉ dựa vào thay đổi trên object gốc.
+If callback B always needs the output of A, verify both the ordering and that the caller continues with the returned entity, rather than relying only on mutations to the original object.
 
-## 7. Ví dụ reactive: Publisher phải chứa entity kết quả
+## 7. Reactive Example: The Publisher Must Contain the Resulting Entity
 
-Với reactive, không đổi callback đồng bộ thành reactive bằng cách gọi `subscribe()` bên trong nó.
+For reactive, do not turn a synchronous callback into reactive by calling `subscribe()` inside it.
 
-Cần một interface có hợp đồng trả Publisher và một đường dispatch reactive.
+You need an interface with a Publisher-returning contract and a reactive dispatch path.
 
-### 7.1. Interface reactive riêng của ví dụ
+### 7.1. Example's Custom Reactive Interface
 
 ~~~java
 import org.reactivestreams.Publisher;
@@ -280,9 +280,9 @@ public interface ReactiveNormalizeReferenceCallback<T>
 }
 ~~~
 
-Interface này vẫn dùng marker `EntityCallback<T>`. Phương thức trả Publisher và caller dùng `ReactiveEntityCallbacks`.
+This interface still uses the `EntityCallback<T>` marker. The method returns a Publisher and the caller uses `ReactiveEntityCallbacks`.
 
-### 7.2. Implementation không block
+### 7.2. Non-Blocking Implementation
 
 ~~~java
 import java.util.Locale;
@@ -308,11 +308,11 @@ public final class ReactiveOrderReferenceCallback
 }
 ~~~
 
-`Mono<PurchaseOrder>` là một kiểu trả về cụ thể phù hợp với hợp đồng `Publisher<PurchaseOrder>`.
+`Mono<PurchaseOrder>` is a concrete return type conforming to the `Publisher<PurchaseOrder>` contract.
 
-`Mono.fromSupplier(...)` trì hoãn phần chuẩn hóa đến khi publisher đó được thực thi theo subscription. Ví dụ không thực hiện I/O.
+`Mono.fromSupplier(...)` defers normalization until the publisher is executed upon subscription. The example performs no I/O.
 
-### 7.3. Giữ kết quả trong pipeline
+### 7.3. Keeping the Result in the Pipeline
 
 ~~~java
 import org.springframework.data.mapping.callback.ReactiveEntityCallbacks;
@@ -334,65 +334,65 @@ public final class ReactiveCallbackExample {
 }
 ~~~
 
-Caller tiếp tục trả hoặc nối `Mono` này vào pipeline của mình.
+The caller continues returning or chaining this `Mono` into its pipeline.
 
-Chỉ tạo một `Mono` chưa đủ để chứng minh thao tác đã hoàn tất. Luồng reactive cần được subscribe ở ranh giới phù hợp, chẳng hạn do web framework hoặc thành phần điều phối ứng dụng thực hiện.
+Merely constructing a `Mono` is not enough to prove the operation completed. The reactive stream must be subscribed at the appropriate boundary, such as by the web framework or application orchestration layer.
 
-Interface reactive tự định nghĩa ở đây cũng không tự được store gọi. Nó minh họa cơ chế điều phối độc lập với điểm vòng đời của module.
+The custom reactive interface here is not automatically invoked by a store either. It illustrates the dispatch mechanism independently of a module's lifecycle hooks.
 
-## 8. Những quy tắc quan trọng của callback reactive
+## 8. Important Rules for Reactive Callbacks
 
-### 8.1. Không subscribe nội bộ
+### 8.1. Do Not Subscribe Internally
 
-Mẫu sau làm công việc rời khỏi chuỗi xử lý chính:
+The following pattern detaches work from the main processing chain:
 
 ~~~java
 auditService.record(entity).subscribe();
 return Mono.just(entity);
 ~~~
 
-Khi đó caller có thể nhận entity trước khi `record` hoàn tất. Lỗi của công việc phụ cũng không còn được truyền theo cùng pipeline.
+Then the caller can receive the entity before `record` finishes. Errors from the side work also no longer propagate along the same pipeline.
 
-Nếu công việc thực sự thuộc callback, cần nối nó vào publisher trả về:
+If the work genuinely belongs in the callback, chain it into the returned publisher:
 
 ~~~java
 return auditService.record(entity)
         .thenReturn(entity);
 ~~~
 
-Đoạn này giả định `record` trả về một publisher hoàn tất khi tác vụ cần thiết đã xong. Nó chỉ minh họa cách composition, không khẳng định việc gọi dịch vụ bên ngoài là phù hợp ở mọi callback.
+This assumes `record` returns a publisher that completes once the required task is done. It only illustrates composition and does not claim calling external services is appropriate in every callback.
 
-### 8.2. Không block để lấy kết quả
+### 8.2. Do Not Block to Obtain Results
 
-Gọi `block()` trong callback reactive có thể chặn luồng xử lý, phá mô hình thực thi và gây vấn đề khi luồng không cho phép blocking.
+Calling `block()` inside a reactive callback can stall processing threads, break the execution model, and fail on threads that disallow blocking.
 
-Đổi kiểu trả về thành `Mono` không làm một lời gọi JDBC hoặc HTTP đồng bộ bên trong trở thành nonblocking.
+Changing the return type to `Mono` does not make an inner synchronous JDBC or HTTP call non-blocking.
 
-Nếu còn phụ thuộc blocking, cần một thiết kế tích hợp và bố trí thực thi phù hợp. Không xem việc bọc tùy ý bằng `Mono.just(...)` là đã xử lý xong vấn đề.
+If blocking dependencies remain, an appropriate integration design and execution scheduler are needed. Do not treat arbitrarily wrapping with `Mono.just(...)` as having solved the issue.
 
-### 8.3. Không trả publisher rỗng để nói “giữ nguyên”
+### 8.3. Do Not Return an Empty Publisher to Mean "Keep Unchanged"
 
-Nếu không thay đổi entity:
+If the entity is unchanged:
 
 ~~~java
 return Mono.just(entity);
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~java
 return Mono.empty();
 ~~~
 
-Publisher rỗng không phát entity để truyền sang callback hoặc bước lưu kế tiếp. Không nên dựa vào một hành vi fallback chưa được cam kết.
+An empty publisher emits no entity to pass to subsequent callbacks or save steps. Do not rely on uncommitted fallback behavior.
 
-Tương tự, `then()` làm mất giá trị entity. Khi cần đợi một bước hoàn tất rồi trả lại entity, có thể dùng `thenReturn(entity)` nếu đúng ngữ nghĩa.
+Similarly, `then()` drops the entity value. When you need to wait for a step to finish and return the entity, `thenReturn(entity)` can be used when semantically appropriate.
 
-Hợp đồng callback là một entity kết quả cho một entity đầu vào. Không dùng một `Flux` phát nhiều entity để nhân bản thao tác lưu.
+The callback contract is one resulting entity per input entity. Do not use a `Flux` emitting multiple entities to multiply save operations.
 
-### 8.4. Đặt phần việc cần trì hoãn đúng chỗ
+### 8.4. Place Deferred Work in the Right Spot
 
-Hai đoạn sau không có cùng thời điểm thực hiện công việc:
+The following two snippets do not execute work at the same time:
 
 ~~~java
 return Mono.just(normalize(entity));
@@ -402,33 +402,33 @@ return Mono.just(normalize(entity));
 return Mono.fromSupplier(() -> normalize(entity));
 ~~~
 
-Đoạn đầu gọi `normalize` khi biểu thức Java được thực thi để tạo publisher. Đoạn sau gọi supplier khi publisher đó được subscribe.
+The first calls `normalize` when the Java expression is evaluated to build the publisher. The second calls the supplier when that publisher is subscribed.
 
-Nếu cần truy cập context theo subscription hoặc trì hoãn phần việc có thể ném ngoại lệ, chọn composition tương ứng thay vì tạo kết quả quá sớm.
+If you need subscription-time context access or to defer work that may throw exceptions, choose the appropriate composition instead of eagerly computing results too early.
 
-Callback phải bảo đảm kết quả không null. Supplier trả null có thể tạo một publisher không phát giá trị, làm mất entity trong chuỗi.
+Callbacks must ensure non-null results. A supplier returning null can create a publisher that emits no value, dropping the entity from the chain.
 
-### 8.5. Retry và subscribe lại có thể chạy công việc lại
+### 8.5. Retries and Resubscriptions Can Re-Run Work
 
-Một pipeline lạnh có thể được subscribe nhiều lần. Việc retry ở phạm vi bao gồm callback cũng có thể chạy lại callback.
+A cold pipeline can be subscribed multiple times. Retrying within a scope that includes the callback can also re-run the callback.
 
-Chuẩn hóa chuỗi theo cùng quy tắc thường dễ thiết kế theo tính idempotent:
+String normalization under the same rule is generally easy to design to be idempotent:
 
 ~~~text
 normalize(normalize(value)) = normalize(value)
 ~~~
 
-Ngược lại, gửi thông báo, tăng bộ đếm bên ngoài hoặc tạo tài nguyên mới có thể lặp lại nếu callback được chạy lại.
+Conversely, sending notifications, incrementing external counters, or creating new resources can repeat if the callback re-runs.
 
-Không nên mặc định callback chỉ được thực thi đúng một lần trong toàn bộ vòng đời một entity.
+Do not assume a callback executes strictly once over an entity's entire lifecycle.
 
-## 9. Ví dụ tích hợp store: before-convert của MongoDB
+## 9. Store Integration Example: MongoDB Before-Convert
 
-Hai ví dụ tiếp theo sử dụng interface thật của Spring Data MongoDB. Chúng minh họa implementation callback, chưa cung cấp toàn bộ cấu hình MongoDB hoặc mapping immutable entity của một ứng dụng.
+The next two examples use real Spring Data MongoDB interfaces. They illustrate callback implementations and do not supply full MongoDB configuration or immutable entity mapping for an application.
 
-Callback đồng bộ và reactive là hai interface khác nhau. Chọn implementation tương ứng với pipeline MongoDB mà ứng dụng sử dụng.
+Synchronous and reactive callbacks are two distinct interfaces. Choose the implementation matching the MongoDB pipeline your application uses.
 
-### 9.1. Callback đồng bộ
+### 9.1. Synchronous Callback
 
 ~~~java
 import java.util.Locale;
@@ -454,11 +454,11 @@ public final class MongoOrderBeforeConvert
 }
 ~~~
 
-Khi hạ tầng MongoDB tương ứng phát hiện bean và gọi điểm before-convert cho entity này, entity trả về được dùng trong đường xử lý tiếp theo.
+When the corresponding MongoDB infrastructure detects the bean and invokes the before-convert hook for this entity, the returned entity is used in the rest of the pipeline.
 
-`collection` là đối số do điểm tích hợp MongoDB cung cấp. Nó không phải một đối số có sẵn trong mọi callback của Commons.
+`collection` is an argument provided by the MongoDB integration point. It is not an argument present in every Commons callback.
 
-### 9.2. Callback reactive
+### 9.2. Reactive Callback
 
 ~~~java
 import java.util.Locale;
@@ -488,136 +488,136 @@ public final class ReactiveMongoOrderBeforeConvert
 }
 ~~~
 
-Đăng ký một `BeforeConvertCallback` đồng bộ không có nghĩa reactive template sẽ tự chuyển nó thành `ReactiveBeforeConvertCallback`. Chiều ngược lại cũng không tự xảy ra.
+Registering a synchronous `BeforeConvertCallback` does not mean a reactive template will automatically adapt it to `ReactiveBeforeConvertCallback`. The reverse does not happen automatically either.
 
-Nếu ứng dụng dùng cả hai đường truy cập, cần cấu hình và kiểm chứng từng đường. Có thể dùng chung một hàm chuẩn hóa thuần để tránh lặp quy tắc, nhưng vẫn cần adapter theo đúng interface.
+If an application uses both access paths, configure and verify each path separately. You can share a pure normalization function to avoid duplicating rules, while still needing adapters for the exact interfaces.
 
-### 9.3. Before-convert và before-save không tương đương
+### 9.3. Before-Convert and Before-Save Are Not Equivalent
 
-Với MongoDB, trước-convert là nơi thuận tiện để thay đổi giá trị domain trước khi nó được chuyển thành `Document`.
+In MongoDB, before-convert is the convenient place to alter domain values before they are converted into a `Document`.
 
-Ở before-save, document lưu trữ đã được tạo. Chữ ký callback của module có thể cung cấp cả entity và document để xử lý.
+At before-save, the storage document has already been created. The module's callback signature can provide both the entity and the document for processing.
 
-Vì vậy:
+Therefore:
 
-- Thay entity trước conversion cho phép conversion nhìn thấy giá trị mới.
-- Thay entity khi document đã được tạo không tự chứng minh document cũng thay đổi.
-- Thay document trực tiếp cần giữ rõ quan hệ giữa dữ liệu lưu và entity trả về.
+- Modifying the entity before conversion lets conversion see the new values.
+- Modifying the entity after the document is created does not by itself guarantee the document changes too.
+- Modifying the document directly requires keeping the relationship between stored data and returned entity clear.
 
-Ví dụ này giải thích vì sao phải chọn đúng điểm vòng đời. Nó không đặt ra một chữ ký before-save chung cho JDBC, R2DBC hoặc các store khác.
+This example explains why you must choose the right lifecycle point. It does not prescribe a universal before-save signature for JDBC, R2DBC, or other stores.
 
-## 10. Phạm vi hỗ trợ theo module và đường thao tác
+## 10. Support Scope by Module and Operation Path
 
-| Hạ tầng | Cách đọc đúng về callback |
+| Infrastructure | Accurate Reading About Callbacks |
 | --- | --- |
-| Spring Data Commons | Cung cấp marker và bộ điều phối; không tự nối mọi repository vào mọi callback |
-| Spring Data MongoDB | Có callback theo giai đoạn mapping, với interface đồng bộ và reactive tương ứng |
-| Spring Data JDBC | Có các điểm callback trong đường xử lý aggregate; chữ ký và ngữ nghĩa thuộc module relational |
-| Spring Data R2DBC | Có các điểm callback reactive theo đường persistence của module |
-| Spring Data JPA | Lifecycle như `@PrePersist` và entity listener do JPA provider xử lý; không đồng nhất với dispatch của Commons |
-| Các module khác | Phải kiểm tra interface, giai đoạn và thao tác được tích hợp ở module thực tế |
+| Spring Data Commons | Provides markers and dispatchers; does not automatically wire every repository to every callback |
+| Spring Data MongoDB | Has mapping-stage callbacks, with corresponding synchronous and reactive interfaces |
+| Spring Data JDBC | Has callback hooks in aggregate processing paths; signatures and semantics belong to the relational module |
+| Spring Data R2DBC | Has reactive callback hooks along the module's persistence path |
+| Spring Data JPA | Lifecycles like `@PrePersist` and entity listeners are handled by the JPA provider; not identical to Commons dispatch |
+| Other modules | Must verify interfaces, stages, and integrated operations in the actual module |
 
-Không nên tạo một implementation của `EntityCallback` rồi mặc định nó sẽ được gọi chỉ vì repository kế thừa `CrudRepository`.
+Do not create an `EntityCallback` implementation and assume it will be called solely because the repository extends `CrudRepository`.
 
-`CrudRepository` và `ReactiveCrudRepository` mô tả hợp đồng truy cập dữ liệu. Store implementation và pipeline cụ thể quyết định các điểm callback.
+`CrudRepository` and `ReactiveCrudRepository` describe data-access contracts. The specific store implementation and pipeline determine the callback points.
 
-### 10.1. Bulk update có thể không materialize từng entity
+### 10.1. Bulk Updates May Not Materialize Individual Entities
 
-Một câu lệnh update trực tiếp theo điều kiện có thể không tạo từng entity trong bộ nhớ. Khi đó không nên kỳ vọng callback dựa trên chuyển đổi entity sẽ chạy giống `save(entity)`.
+A direct conditional update statement may not instantiate individual entities in memory. In that case, do not expect entity-conversion callbacks to run the way they do for `save(entity)`.
 
-Các đường thao tác cần xem riêng bao gồm:
+Operation paths to examine separately include:
 
-- Save hoặc insert entity.
-- Save nhiều entity.
-- Update bằng câu lệnh hay API điều kiện.
-- Delete theo entity hoặc theo ID.
-- Bulk operation.
-- Đọc entity, DTO hoặc projection.
+- Saving or inserting an entity.
+- Saving multiple entities.
+- Updating via statement or conditional API.
+- Deleting by entity or by ID.
+- Bulk operations.
+- Reading entities, DTOs, or projections.
 
-Danh sách này không khẳng định tất cả đường trên đều có hoặc đều không có callback. Nó nhắc rằng mỗi đường cần được kiểm tra theo module.
+This list does not assert that all of the paths above do or do not have callbacks. It reminds you that each path must be checked per module.
 
-### 10.2. Callback của aggregate root không bảo đảm callback cho mọi object con
+### 10.2. Aggregate Root Callbacks Do Not Guarantee Callbacks for Every Child Object
 
-Một aggregate có thể chứa nhiều object lồng nhau. Store không nhất thiết dispatch callback riêng cho từng object trong toàn bộ đồ thị.
+An aggregate may contain multiple nested objects. Stores do not necessarily dispatch separate callbacks for every object across the entire graph.
 
-Nếu cần chuẩn hóa dữ liệu con, có thể thực hiện quy tắc ở aggregate hoặc một hàm domain rõ ràng, thay vì mặc định mọi object lồng nhau đều là mục tiêu lifecycle độc lập.
+If child data needs normalization, you can enforce the rule in the aggregate or an explicit domain function, rather than assuming every nested object is an independent lifecycle target.
 
-## 11. Callback, application event và domain event
+## 11. Callbacks, Application Events, and Domain Events
 
-Ba cơ chế có thể xuất hiện cùng một ứng dụng nhưng có mục đích khác nhau.
+All three mechanisms may appear in the same application, yet they serve different purposes.
 
-| Cơ chế | Điểm cần nhớ |
+| Mechanism | Key Point to Remember |
 | --- | --- |
-| Entity callback | Tham gia pipeline có hợp đồng nhận lại entity hoặc Publisher entity |
-| Application event của store | Thông báo sự kiện theo cơ chế sự kiện và đường phát của module |
-| Domain event của aggregate | Biểu diễn điều đã xảy ra ở mức nghiệp vụ theo cơ chế publication được cấu hình |
+| Entity callback | Participates in a pipeline with a contract to return an entity or entity Publisher |
+| Store application event | Notifies events per the module's event mechanism and publication paths |
+| Aggregate domain event | Represents what happened at the business level per configured publication mechanism |
 
-Application event listener không mặc nhiên có cùng hợp đồng biến đổi entity với callback.
+Application event listeners do not inherently share the same entity-transformation contract as callbacks.
 
-Nếu application event multicaster được cấu hình bất đồng bộ, không thể mặc định listener đã hoàn tất trước khi đường lưu tiếp tục. Entity callbacks thích hợp khi cần một bước nằm trong chuỗi xử lý và cần sử dụng entity trả về.
+If the application event multicaster is configured asynchronously, you cannot assume listeners have finished before the save path continues. Entity callbacks are appropriate when you need a step inside the processing chain whose returned entity will be used.
 
-Một số module vẫn có cả sự kiện mapping và entity callbacks. Không nên đăng ký cùng một quy tắc ở cả hai rồi mặc định nó chỉ chạy một lần.
+Some modules have both mapping events and entity callbacks. Do not register the same rule in both and assume it only runs once.
 
-Cũng không dùng `@Order` của listener để suy ra thứ tự chung giữa mọi event và callback. Phải xem pipeline của module.
+Also do not use `@Order` on listeners to infer a global order across all events and callbacks. You must inspect the module's pipeline.
 
-## 12. After-save không đồng nghĩa transaction đã commit
+## 12. After-Save Does Not Mean the Transaction Has Committed
 
-Một callback sau lưu thường nói về một điểm trong thao tác persistence của store. Nó không tự bảo đảm transaction bao quanh đã commit thành công.
+An after-save callback usually refers to a point in the store's persistence operation. It does not itself guarantee the enclosing transaction has committed successfully.
 
-Tình huống có thể xảy ra:
+Possible scenario:
 
-1. Một thao tác lưu hoàn tất bước ghi trong transaction.
-2. Callback hoặc phần code tiếp theo chạy.
-3. Một lỗi khác khiến transaction rollback.
+1. A save operation completes the write step inside a transaction.
+2. The callback or subsequent code runs.
+3. Another error causes the transaction to roll back.
 
-Nếu đã gửi email hoặc gọi dịch vụ ngoài ở bước 2, rollback database không tự thu hồi tác động bên ngoài.
+If an email was sent or an external service was called in step 2, rolling back the database does not automatically undo external side effects.
 
-Vì vậy, cần chọn cơ chế theo mục tiêu:
+Therefore, choose the mechanism based on your goal:
 
-- Thay đổi entity trước persistence: dùng callback phù hợp nếu đường store hỗ trợ.
-- Chỉ thực hiện sau commit: dùng cơ chế gắn với transaction completion phù hợp.
-- Bảo đảm ghi nhận yêu cầu phát sự kiện cùng dữ liệu: cân nhắc thiết kế outbox và xử lý publication riêng.
+- Modify entity before persistence: use an appropriate callback if the store path supports it.
+- Execute only after commit: use an appropriate transaction-completion mechanism.
+- Ensure event publication intent is recorded with data: consider an outbox design and handle publication separately.
 
-Các lựa chọn này vẫn cần cấu hình transaction và đường I/O thực tế. Callback không tự mở transaction, không tự làm nhiều hệ thống trở thành một giao dịch.
+These options still require actual transaction configuration and I/O paths. Callbacks do not open transactions or turn multiple systems into a single transaction.
 
-Với reactive cũng tương tự: một publisher hoàn tất tại điểm callback không phải cam kết rằng toàn bộ transaction ứng dụng đã commit.
+The same applies to reactive: a publisher completing at a callback point is not a guarantee that the entire application transaction has committed.
 
-## 13. Auditing và các callback tùy chỉnh
+## 13. Auditing and Custom Callbacks
 
-Auditing có thể được tích hợp bằng callback của store hoặc cơ chế lifecycle khác tùy module.
+Auditing may be integrated via store callbacks or other lifecycle mechanisms depending on the module.
 
-Khi dùng `@CreatedDate`, `@LastModifiedDate` hoặc thông tin người tạo, cần bật và cấu hình auditing tương ứng. Thêm một callback tùy chỉnh không tự bật auditing.
+When using `@CreatedDate`, `@LastModifiedDate`, or creator info, you must enable and configure auditing accordingly. Adding a custom callback does not automatically enable auditing.
 
-Nếu callback của ứng dụng phụ thuộc một field auditing:
+If an application callback depends on an auditing field:
 
-1. Xác định auditing diễn ra ở giai đoạn nào.
-2. Kiểm tra thứ tự với callback cùng giai đoạn nếu có.
-3. Bảo đảm callback dùng entity đã được bước trước trả về.
-4. Không dựa vào order của một module khác.
+1. Identify which stage auditing runs in.
+2. Check ordering relative to same-stage callbacks if applicable.
+3. Ensure callbacks use the entity returned by the preceding step.
+4. Do not rely on the ordering of a different module.
 
-Không nên tự đặt lại thời gian tạo ở mọi before-save nếu auditing đang quản lý field đó. Hai cơ chế cùng ghi một field có thể tạo kết quả khó dự đoán.
+Do not manually reset creation time on every before-save if auditing manages that field. Two mechanisms writing to the same field can produce unpredictable results.
 
-Với reactive auditing, nguồn người dùng cũng cần được giải quyết trong reactive context theo cấu hình của module. Đọc người dùng từ một biến thread-local không tự bảo đảm đúng khi pipeline chuyển luồng.
+With reactive auditing, the auditor source must also be resolved within the reactive context as configured by the module. Reading the user from a thread-local variable is not guaranteed to work when the pipeline switches threads.
 
-## 14. Lỗi, đồng thời và trách nhiệm của callback
+## 14. Errors, Concurrency, and Callback Responsibilities
 
-### 14.1. Lỗi phải đi theo hợp đồng của pipeline
+### 14.1. Errors Must Follow the Pipeline Contract
 
-Callback đồng bộ có thể từ chối dữ liệu bằng ngoại lệ. Callback reactive nên phát lỗi trong publisher khi điều kiện xử lý không thỏa mãn.
+Synchronous callbacks can reject data with exceptions. Reactive callbacks should emit errors in the publisher when processing conditions are not met.
 
-Không nên nuốt mọi lỗi rồi trả entity gốc nếu quy tắc đó là bắt buộc. Ví dụ, chuẩn hóa thất bại hoặc thiếu metadata cần thiết không nên bị biến thành một lần lưu có vẻ thành công.
+Do not swallow all errors and return the original entity when a rule is mandatory. For instance, failed normalization or missing required metadata should not be turned into an apparently successful save.
 
-Một lỗi callback không tự đảo ngược mọi tác động đã xảy ra trước đó. Khả năng rollback phụ thuộc transaction, store và các tài nguyên đã tham gia.
+A callback error does not automatically revert every side effect that happened earlier. Rollback capability depends on the transaction, store, and participating resources.
 
-### 14.2. Callback bean nên tránh trạng thái theo request
+### 14.2. Callback Beans Should Avoid Per-Request State
 
-Callback thường có thể được dùng bởi nhiều thao tác đồng thời. Không giữ entity hiện tại hoặc tenant hiện tại trong field mutable của một bean dùng chung.
+Callbacks can typically be used by multiple concurrent operations. Do not hold the current entity or current tenant in a mutable field on a shared bean.
 
-Trạng thái an toàn hơn là cấu hình immutable được inject vào constructor.
+Safer state is immutable configuration injected via the constructor.
 
-Nếu cần dữ liệu theo subscription trong reactive, có thể dùng cơ chế Reactor Context ở đúng ranh giới. Context đó phải được caller đưa vào; dispatcher không tự tạo tenant hoặc người dùng hiện tại.
+If per-subscription data is needed in reactive, you can use Reactor Context at the right boundary. That context must be populated by the caller; the dispatcher does not automatically create the current tenant or user.
 
-Ví dụ khung truy cập context trong một callback reactive:
+Skeleton example reading context in a reactive callback:
 
 ~~~java
 return Mono.deferContextual(context -> {
@@ -631,143 +631,143 @@ return Mono.deferContextual(context -> {
 });
 ~~~
 
-Ví dụ chỉ minh họa việc đọc context tại subscription. Trong ứng dụng, cần quyết định rõ kiểu dữ liệu của key, nơi ghi context và cách xử lý thiếu context.
+The example only illustrates reading context at subscription time. In an application, clearly decide the key's data type, where context is written, and how missing context is handled.
 
-Không dùng các biến context tùy ý như bằng chứng người dùng đã được xác thực.
+Do not treat arbitrary context variables as proof that a user has been authenticated.
 
-### 14.3. Immutable entity giúp kiểm soát việc tái sử dụng
+### 14.3. Immutable Entities Help Control Reuse
 
-Nếu hai pipeline cùng dùng một object mutable, callback thay đổi object đó có thể tạo tương tác ngoài ý muốn.
+If two pipelines share a mutable object, a callback mutating that object can create unintended interactions.
 
-Trả một bản sao immutable giúp dữ liệu đầu vào và đầu ra rõ ràng hơn. Caller vẫn phải tiếp tục bằng bản sao trả về.
+Returning an immutable copy makes inputs and outputs clearer. The caller must still continue with the returned copy.
 
-Callback cũng không thay thế việc entity giữ các invariant quan trọng. Nếu một quy tắc domain phải luôn đúng, cần thiết kế nó ở domain hoặc tầng nghiệp vụ phù hợp, đặc biệt khi có đường cập nhật bỏ qua callback.
+Callbacks also do not replace having entities uphold critical invariants. If a domain rule must always hold, design it in the domain or appropriate business layer, especially when update paths bypass callbacks.
 
-## 15. Liên hệ với repository, query và projection
+## 15. Relationship with Repositories, Queries, and Projections
 
-### 15.1. Dùng kết quả save
+### 15.1. Using the Save Result
 
-Ngoài kết quả callback, caller cũng cần dùng kết quả persistence:
+Besides callback results, the caller must also use the persistence result:
 
 ~~~java
 PurchaseOrder saved = repository.save(order);
 ~~~
 
-Tham chiếu `saved` có thể mang các giá trị hoặc bản sao mà pipeline trả về. Không nên mặc định mọi thay đổi đều xuất hiện trên `order` ban đầu.
+The `saved` reference may hold values or a copy returned by the pipeline. Do not assume all changes appear on the original `order`.
 
-Với repository reactive:
+With a reactive repository:
 
 ~~~java
 return repository.save(order);
 ~~~
 
-Giữ kết quả đó trong pipeline. Mẫu `thenReturn(order)` sau save có thể làm caller nhận lại object đầu vào thay vì entity mà persistence trả về.
+Keep that result in the pipeline. A pattern like `thenReturn(order)` after save can make the caller receive the input object instead of the entity returned by persistence.
 
-Các đoạn này giả định repository đã được cấu hình cho domain và store tương ứng; chúng không tạo một repository hoạt động chỉ từ dispatcher của Commons.
+These snippets assume the repository is configured for the corresponding domain and store; they do not create a working repository solely from Commons' dispatcher.
 
-### 15.2. Derived query cần cùng quy ước dữ liệu
+### 15.2. Derived Queries Need the Same Data Convention
 
-Nếu callback chuẩn hóa reference thành chữ hoa trước khi lưu, tham số tìm kiếm cũng cần được xử lý theo hợp đồng query của ứng dụng.
+If a callback normalizes reference to uppercase before saving, search parameters must also be processed according to the application's query contract.
 
-Callback trước ghi không tự chuẩn hóa mọi tham số của `findByReference(...)`.
+A before-write callback does not automatically normalize every argument passed to `findByReference(...)`.
 
-Cũng cần xem tác động đến dữ liệu cũ: thêm callback hôm nay không tự sửa những bản ghi đã lưu trước đó.
+Also consider impact on existing data: adding a callback today does not automatically fix previously saved records.
 
-### 15.3. Phân trang và sort
+### 15.3. Pagination and Sorting
 
-Callback có thể bổ sung giá trị dùng để sort khi ghi. Tuy nhiên, nó không tự tạo index hoặc bảo đảm thứ tự ổn định cho phân trang.
+A callback can populate values used for sorting at write time. However, it does not automatically create indexes or guarantee stable ordering for pagination.
 
-Nếu giá trị được tính lại khi đọc, việc đó không có nghĩa store đã sắp xếp theo giá trị mới. Sort ở database diễn ra theo dữ liệu và biểu thức query mà store thực sự dùng.
+If a value is recomputed on read, that does not mean the store sorted by the new value. Database sorting occurs according to the stored data and query expression the store actually uses.
 
-### 15.4. Projection và Query by Example
+### 15.4. Projections and Query by Example
 
-Một query trả DTO hoặc projection có thể đi qua đường mapping khác với query trả entity đầy đủ. Không mặc định mọi callback của entity đều áp dụng cho từng dạng kết quả.
+A query returning a DTO or projection may take a different mapping path from a query returning a full entity. Do not assume every entity callback applies to every result shape.
 
-Query by Example dùng probe và matcher theo khả năng store. Callback lưu entity không tự biến probe thành một bản đã chuẩn hóa.
+Query by Example uses probes and matchers according to store capabilities. Entity save callbacks do not automatically convert a probe into a normalized version.
 
-Nếu quy tắc chuẩn hóa cần dùng chung cho ghi, tìm kiếm và probe, nên tách một hàm quy tắc thuần rồi gọi ở đúng các điểm, thay vì kỳ vọng callback được thực hiện ở mọi đường.
+If a normalization rule must be shared across writes, searches, and probes, extract a pure rule function and call it at the appropriate places, rather than expecting callbacks to run on every path.
 
-## 16. Cách kiểm chứng theo hợp đồng
+## 16. How to Verify According to Contract
 
-Không chỉ kiểm tra rằng một callback đã được gọi. Cần kiểm tra entity nào được truyền tiếp và dữ liệu nào thực sự đi vào store.
+Do not merely verify that a callback was invoked. Verify which entity is passed forward and what data actually reaches the store.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Callback trả một bản sao | Bước tiếp theo nhận bản sao, object cũ không bị dùng nhầm |
-| Có hai callback theo thứ tự | Callback sau thấy kết quả callback trước |
-| Kiểu entity không thuộc phạm vi | Callback không bị áp dụng ngoài ý định |
-| Không thay đổi dữ liệu | Callback vẫn trả entity hợp lệ |
-| Callback đồng bộ ném lỗi | Đường persistence báo lỗi đúng hợp đồng |
-| Callback reactive trả lỗi | Lỗi được truyền trong pipeline, không bị subscribe tách rời |
-| Publisher chưa được subscribe | Không suy ra công việc đã hoàn tất |
-| Retry hoặc subscribe lại | Tác động lặp được kiểm soát |
-| Đọc context theo subscription | Context đúng với từng pipeline, không bị giữ nhầm trong field |
-| Save entity qua repository thật | Store sử dụng callback đã cấu hình |
-| Update trực tiếp hoặc bulk | Xác định rõ có đi qua callback hay không |
-| Auditing và callback tùy chỉnh | Giai đoạn và thứ tự cho kết quả mong muốn |
-| Transaction rollback sau save | Tác động ngoài database không bị hiểu nhầm là đã rollback theo |
-| Projection hoặc DTO | Không suy rộng callback từ đường trả entity đầy đủ |
+| Callback returns a copy | Next step receives the copy; old object is not mistakenly reused |
+| Two ordered callbacks | Later callback sees the result of the earlier callback |
+| Out-of-scope entity type | Callback is not applied unintentionally |
+| No data changes | Callback still returns a valid entity |
+| Synchronous callback throws error | Persistence path reports error per contract |
+| Reactive callback emits error | Error propagates in pipeline, not detached by internal subscribe |
+| Publisher not yet subscribed | Work is not inferred to have completed |
+| Retry or resubscription | Repeated side effects are controlled |
+| Reading per-subscription context | Context matches each pipeline, not leaked in fields |
+| Save entity via real repository | Store invokes configured callbacks |
+| Direct or bulk update | Clearly verify whether it passes through callbacks or not |
+| Auditing and custom callbacks | Stages and order produce desired outcome |
+| Transaction rolls back after save | External side effects are not mistaken as rolled back too |
+| Projection or DTO | Do not generalize callbacks from the full-entity return path |
 
-Có hai mức kiểm chứng khác nhau:
+There are two distinct verification levels:
 
-- Dispatch độc lập xác minh lựa chọn callback, thứ tự và việc truyền entity kết quả.
-- Tích hợp store xác minh điểm vòng đời, conversion, dữ liệu lưu và các đường truy cập thực tế.
+- Standalone dispatch verifies callback selection, ordering, and passing of resulting entities.
+- Store integration verifies lifecycle points, conversion, persisted data, and actual access paths.
 
-Một lời gọi dispatcher thành công chưa chứng minh repository sử dụng registry đó.
+A successful dispatcher call does not prove the repository uses that registry.
 
-Các đoạn mã trong bài là ví dụ minh họa. Chúng không phải báo cáo đã chạy kiểm thử, khởi động store hoặc xác nhận cấu hình của một dự án cụ thể.
+The code snippets in this lesson are illustrative examples. They are not reports of executed tests, running stores, or verified configuration for a specific project.
 
-## 17. Chẩn đoán các lỗi thường gặp
+## 17. Diagnosing Common Errors
 
-| Biểu hiện | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to Check | Resolution Approach |
 | --- | --- | --- |
-| Callback không chạy khi save | Sai interface, thiếu đăng ký hoặc đường thao tác không tích hợp | Kiểm tra store, pipeline và cách khám phá callback |
-| Callback tự định nghĩa không chạy tự động | Chưa có caller dispatch interface đó | Gọi chủ động hoặc tích hợp vào adapter của ứng dụng |
-| Callback chạy nhưng giá trị không được lưu | Bỏ qua entity trả về hoặc chọn giai đoạn sau conversion | Kiểm tra entity tiếp tục và biểu diễn lưu trữ |
-| Reactive không có tác động | Publisher chưa được subscribe hoặc không được nối vào pipeline | Trả publisher qua đúng ranh giới xử lý |
-| Lưu hoàn tất trước tác vụ phụ | Có subscribe nội bộ | Nối tác vụ vào publisher trả về nếu nó thuộc hợp đồng callback |
-| Entity biến mất trong chuỗi | Publisher rỗng, supplier trả null hoặc dùng then làm mất giá trị | Bảo đảm phát entity kết quả |
-| Quy tắc chạy hai lần | Đăng ký cả event listener và callback, hoặc retry | Loại bỏ xử lý trùng và kiểm tra tính idempotent |
-| Callback áp dụng quá rộng | Generic quá rộng hoặc khó suy ra kiểu implementation | Dùng lớp có kiểu entity cụ thể |
-| Hai thao tác làm lẫn dữ liệu | Callback giữ trạng thái mutable theo request | Dùng trạng thái immutable và context đúng phạm vi |
-| After-save đã gửi thông báo nhưng transaction rollback | Nhầm điểm lifecycle với after-commit | Chọn cơ chế transaction completion hoặc outbox thích hợp |
+| Callback does not run on save | Wrong interface, missing registration, or unintegrated operation path | Inspect store, pipeline, and callback discovery |
+| Custom-defined callback does not run automatically | No caller dispatches that interface | Invoke explicitly or integrate into application adapter |
+| Callback runs but value is not saved | Returned entity ignored or post-conversion stage chosen | Inspect continuing entity and storage representation |
+| Reactive has no effect | Publisher not subscribed or not chained into pipeline | Return publisher across the proper processing boundary |
+| Save finishes before side task | Internal subscribe present | Chain task into returned publisher if part of callback contract |
+| Entity vanishes in chain | Empty publisher, supplier returning null, or `then` dropping value | Ensure resulting entity is emitted |
+| Rule runs twice | Registered both event listener and callback, or retries | Remove duplicate processing and verify idempotency |
+| Callback applies too broadly | Overly broad generic or hard-to-infer implementation type | Use class with concrete entity type |
+| Two operations mix data | Callback holds mutable per-request state | Use immutable state and properly scoped context |
+| After-save sent notification but transaction rolled back | Confused lifecycle point with after-commit | Choose appropriate transaction-completion or outbox mechanism |
 
-Không nên giải quyết lỗi bằng cách gọi lại `repository.save(...)` từ callback đang nằm trong chính đường save nếu chưa có thiết kế rõ ràng. Cách đó có thể tạo đệ quy, lặp tác động hoặc thêm lần ghi ngoài dự kiến.
+Do not fix errors by calling `repository.save(...)` again from inside a callback already within the save path without a clear design. That can cause recursion, repeated side effects, or unintended extra writes.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-Check
 
-**EntityCallback có phải một interface chứa sẵn phương thức onSave không?**
+**Is `EntityCallback` an interface containing a built-in `onSave` method?**
 
-Không. Nó là marker có generic entity. Interface callback cụ thể định nghĩa phương thức và đối số.
+No. It is a marker with an entity generic parameter. Concrete callback interfaces define the method and arguments.
 
-**Vì sao callback được phép trả một entity mới?**
+**Why is a callback allowed to return a new entity?**
 
-Để bước xử lý tiếp theo có thể dùng kết quả biến đổi, kể cả với entity immutable. Vì vậy phải giữ và truyền giá trị trả về.
+So the next processing step can use the transformed result, including with immutable entities. Therefore the return value must be retained and passed along.
 
-**Tự định nghĩa callback interface có làm repository gọi nó không?**
+**Does defining a custom callback interface cause a repository to invoke it?**
 
-Không. Cần một caller dispatch interface đó. Lifecycle của store chỉ tích hợp những điểm được module hỗ trợ.
+No. You need a caller that dispatches that interface. Store lifecycles only integrate points supported by the module.
 
-**Callback đồng bộ có tự chạy trong pipeline reactive không?**
+**Do synchronous callbacks run automatically in reactive pipelines?**
 
-Không mặc định. Phải dùng interface và đường điều phối phù hợp với store reactive.
+Not by default. You must use the interface and dispatch path matching the reactive store.
 
-**Vì sao không dùng Mono.empty khi không có thay đổi?**
+**Why not use `Mono.empty` when there is no change?**
 
-Vì chuỗi cần một entity để tiếp tục. Hãy phát chính entity nhận vào nếu không cần thay đổi.
+Because the chain needs an entity to continue. Emit the incoming entity itself if no change is needed.
 
-**Order có bảo đảm hai request không chạy đồng thời không?**
+**Does `Order` guarantee two requests will not run concurrently?**
 
-Không. Nó sắp thứ tự callback trong phạm vi dispatch, không khóa toàn bộ ứng dụng.
+No. It orders callbacks within a dispatch scope, not across the entire application as a lock.
 
-**Before-save có luôn thích hợp để thay một field domain không?**
+**Is before-save always appropriate for changing a domain field?**
 
-Không. Nếu biểu diễn lưu trữ đã được tạo, đổi entity chưa chắc đổi dữ liệu sắp ghi. Cần chọn giai đoạn và hợp đồng của store.
+No. If the storage representation has already been built, changing the entity may not change the data about to be written. Choose the stage and store contract carefully.
 
-**After-save có nghĩa transaction đã commit không?**
+**Does after-save mean the transaction has committed?**
 
-Không. Transaction bao quanh có thể chưa hoàn tất. Tác động cần xảy ra sau commit phải dùng cơ chế phù hợp với transaction.
+No. The enclosing transaction may not have finished yet. Side effects that must occur after commit must use an appropriate transaction mechanism.
 
-**Điều gì cần nhớ khi dùng callback cùng các abstraction của Commons?**
+**What should be remembered when using callbacks alongside Commons abstractions?**
 
-Callback điều phối việc xử lý entity tại những điểm được tích hợp. Repository, derived query, projection, phân trang, Query by Example và auditing vẫn có đường xử lý và giới hạn riêng theo store.
+Callbacks coordinate entity processing at integrated points. Repositories, derived queries, projections, pagination, Query by Example, and auditing still have store-specific processing paths and limitations.

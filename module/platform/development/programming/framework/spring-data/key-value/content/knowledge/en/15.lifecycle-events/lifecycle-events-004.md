@@ -1,55 +1,55 @@
-# Sự kiện trước và sau khi xóa keyspace
+# Events Before and After Dropping a Keyspace
 
-Spring Data KeyValue phát các sự kiện vòng đời để ứng dụng biết một thao tác lưu trữ đang diễn ra ở giai đoạn nào. Với thao tác xóa toàn bộ một keyspace, hai sự kiện quan trọng là `KeyValueEvent.BeforeDropKeySpaceEvent` và `KeyValueEvent.AfterDropKeySpaceEvent`.
+Spring Data KeyValue publishes lifecycle events so applications know which stage a storage operation is currently in. For operations that drop an entire keyspace, the two key events are `KeyValueEvent.BeforeDropKeySpaceEvent` and `KeyValueEvent.AfterDropKeySpaceEvent`.
 
-Sự kiện trước được phát trước khi adapter xóa các phần tử trong keyspace. Sự kiện sau được phát khi thao tác xóa keyspace qua adapter đã hoàn tất. Ứng dụng có thể dùng chúng để ghi nhận hoạt động, cập nhật cache, phát thông báo hoặc thực hiện công việc hậu xử lý. Cần phân biệt chúng với sự kiện xóa một bản ghi theo ID và hiểu rõ sự kiện chỉ là thông báo về vòng đời, không tự tạo transaction hay cơ chế khôi phục dữ liệu.
+The before event is published before the adapter deletes the entries in the keyspace. The after event is published once the keyspace drop operation through the adapter has completed. Applications can use them to record activity, update caches, emit notifications, or run post-processing tasks. Distinguish them from single-record delete-by-ID events, and keep in mind that events are solely lifecycle notifications—they do not create transactions or data recovery mechanisms.
 
-## 1. Phân biệt xóa một bản ghi và xóa keyspace
+## 1. Distinguishing Single-Record Delete from Keyspace Drop
 
-Spring Data KeyValue có các sự kiện khác nhau cho hai phạm vi xóa:
+Spring Data KeyValue provides distinct events for the two delete scopes:
 
-| Phạm vi thao tác | Sự kiện trước | Sự kiện sau | Thông tin chính |
+| Operation Scope | Before Event | After Event | Primary Information |
 |---|---|---|---|
-| Xóa một đối tượng theo ID | `KeyValueEvent.BeforeDeleteEvent` | `KeyValueEvent.AfterDeleteEvent` | ID, keyspace, kiểu entity; sự kiện sau có thể mang đối tượng đã xóa |
-| Xóa toàn bộ một keyspace | `KeyValueEvent.BeforeDropKeySpaceEvent` | `KeyValueEvent.AfterDropKeySpaceEvent` | Keyspace và kiểu entity |
+| Delete a single object by ID | `KeyValueEvent.BeforeDeleteEvent` | `KeyValueEvent.AfterDeleteEvent` | ID, keyspace, entity type; the after event may carry the deleted object |
+| Drop an entire keyspace | `KeyValueEvent.BeforeDropKeySpaceEvent` | `KeyValueEvent.AfterDropKeySpaceEvent` | Keyspace and entity type |
 
-Ví dụ, xóa một sản phẩm theo ID thường đi qua thao tác như:
+For example, deleting a single product by ID typically goes through an operation such as:
 
 ~~~java
 operations.delete("p-100", Product.class);
 ~~~
 
-Thao tác này nhắm đến một mục trong keyspace của Product và liên quan đến cặp sự kiện `BeforeDeleteEvent` / `AfterDeleteEvent`.
+This operation targets a single entry in Product's keyspace and relates to the `BeforeDeleteEvent` / `AfterDeleteEvent` pair.
 
-Nếu muốn xóa toàn bộ phần tử trong keyspace của một kiểu entity, dùng:
+If you want to delete all entries in the keyspace of an entity type, use:
 
 ~~~java
 operations.delete(Product.class);
 ~~~
 
-Đường thao tác này phát cặp `BeforeDropKeySpaceEvent` / `AfterDropKeySpaceEvent`. Sự kiện drop keyspace không phải một sự kiện được phát riêng cho từng entity trong keyspace.
+This execution path publishes the `BeforeDropKeySpaceEvent` / `AfterDropKeySpaceEvent` pair. A keyspace drop event is not an individual event published separately for each entity in the keyspace.
 
-Trong mô hình nhiều entity cùng dùng một `@KeySpace`, xóa theo kiểu có thể ảnh hưởng đến các đối tượng khác có thể gán cho kiểu đó theo quy tắc mapping. Hãy kiểm tra keyspace được phân giải và phạm vi dữ liệu trước khi thực hiện thao tác.
+In a model where multiple entities share the same `@KeySpace`, deleting by type may affect other objects assignable to that type according to mapping rules. Verify the resolved keyspace and data scope before executing the operation.
 
-## 2. Nội dung của sự kiện drop keyspace
+## 2. Contents of a Keyspace Drop Event
 
-Hai sự kiện drop keyspace là lớp lồng bên trong `KeyValueEvent`:
+The two keyspace drop events are nested classes inside `KeyValueEvent`:
 
 - `KeyValueEvent.BeforeDropKeySpaceEvent<T>`
 - `KeyValueEvent.AfterDropKeySpaceEvent<T>`
 
-Cả hai kế thừa `KeyValueEvent`, vì vậy có thể đọc tên keyspace qua `getKeyspace()`. Phương thức `getSource()` trả về kiểu entity liên quan đến thao tác.
+Both extend `KeyValueEvent`, so the keyspace name can be read via `getKeyspace()`. The `getSource()` method returns the entity type associated with the operation.
 
-Ví dụ, với Product được ánh xạ vào keyspace `products`, event có thể cho biết:
+For example, with Product mapped to the `products` keyspace, the event can indicate:
 
-- Keyspace bị tác động: `products`.
-- Kiểu entity dùng để yêu cầu xóa: `Product.class`.
+- Affected keyspace: `products`.
+- Entity type used to request deletion: `Product.class`.
 
-Event drop keyspace không chứa danh sách mọi đối tượng đã bị xóa. Nếu cần lưu bản chụp dữ liệu trước khi xóa, ứng dụng phải chủ động đọc dữ liệu trước thao tác và lưu ở một nơi phù hợp. Không nên kỳ vọng event tự chứa payload của toàn bộ keyspace.
+Keyspace drop events do not contain a list of all deleted objects. If you need to save a data snapshot before deletion, the application must proactively read the data beforehand and store it in an appropriate location. Do not expect the event itself to carry the entire keyspace's payload.
 
-## 3. Đăng ký listener bằng @EventListener
+## 3. Registering Listeners with @EventListener
 
-Có thể đăng ký listener trong Spring application context bằng annotation `@EventListener`:
+You can register listeners in the Spring application context using the `@EventListener` annotation:
 
 ~~~java
 import org.slf4j.Logger;
@@ -69,7 +69,7 @@ public class ProductKeyspaceListener {
     public void beforeDrop(
             KeyValueEvent.BeforeDropKeySpaceEvent<?> event) {
         log.info(
-            "Chuẩn bị xóa keyspace '{}' cho kiểu '{}'",
+            "Preparing to drop keyspace '{}' for type '{}'",
             event.getKeyspace(),
             event.getSource().getName()
         );
@@ -79,7 +79,7 @@ public class ProductKeyspaceListener {
     public void afterDrop(
             KeyValueEvent.AfterDropKeySpaceEvent<?> event) {
         log.info(
-            "Đã hoàn tất thao tác xóa keyspace '{}' cho kiểu '{}'",
+            "Completed dropping keyspace '{}' for type '{}'",
             event.getKeyspace(),
             event.getSource().getName()
         );
@@ -87,15 +87,15 @@ public class ProductKeyspaceListener {
 }
 ~~~
 
-Spring phát sự kiện trong application context đến các listener phù hợp. Dùng kiểu event cụ thể giúp phương thức chỉ nhận thông báo đúng giai đoạn. Thông tin keyspace và kiểu entity đủ để ghi log, đo metric hoặc xác định cache cần làm mới.
+Spring dispatches events in the application context to matching listeners. Using a specific event type ensures the method only receives notifications for the right stage. The keyspace and entity type information are sufficient for logging, metrics, or identifying caches to invalidate.
 
-Nếu cần xử lý nhiều loại keyspace, listener có thể kiểm tra `event.getKeyspace()` hoặc `event.getSource()` để áp dụng chính sách phù hợp. Tránh ép kiểu tùy tiện hoặc giả định mọi event đều liên quan đến Product.
+If you need to handle multiple keyspaces, the listener can check `event.getKeyspace()` or `event.getSource()` to apply the appropriate policy. Avoid arbitrary casts or assuming every event relates to Product.
 
-## 4. Cấu hình KeyValueTemplate để phát event
+## 4. Configuring KeyValueTemplate to Publish Events
 
-`KeyValueTemplate` triển khai `ApplicationEventPublisherAware` và có phương thức `setEventTypesToPublish` để chọn các loại event được phát. Trong ứng dụng Spring, template cần được quản lý như bean để nhận `ApplicationEventPublisher`; nếu tự tạo template bên ngoài container, cần cung cấp publisher một cách tường minh.
+`KeyValueTemplate` implements `ApplicationEventPublisherAware` and provides `setEventTypesToPublish` to select which event types are published. In a Spring application, the template should be managed as a bean to receive `ApplicationEventPublisher`; if instantiating the template manually outside the container, supply the publisher explicitly.
 
-Ví dụ cấu hình một template chỉ phát hai sự kiện drop keyspace:
+Example configuring a template to publish only the two keyspace drop events:
 
 ~~~java
 import java.util.Set;
@@ -129,71 +129,71 @@ public class KeyValueEventConfiguration {
 }
 ~~~
 
-Nếu ứng dụng đã có một `KeyValueTemplate` do cấu hình repository tạo ra, hãy cấu hình đúng template đang được sử dụng. Không tạo thêm một template riêng rồi kỳ vọng repository tự động phát event qua bean mới đó.
+If the application already has a `KeyValueTemplate` created by repository configuration, configure the exact template being used. Do not create an extra separate template and expect repositories to automatically publish events through that new bean.
 
-Theo API hiện hành, `setEventTypesToPublish` nhận tập lớp event cần phát; truyền `null` hoặc tập rỗng sẽ tắt việc phát event. Nếu cần theo dõi thêm thao tác xóa từng bản ghi, bổ sung `BeforeDeleteEvent.class` và `AfterDeleteEvent.class` vào tập cấu hình.
+According to the current API, `setEventTypesToPublish` accepts a set of event classes to publish; passing `null` or an empty set disables event publishing. If you also need to track individual record deletions, add `BeforeDeleteEvent.class` and `AfterDeleteEvent.class` to the configured set.
 
-Không nên nhầm việc có listener với việc event chắc chắn được phát. Listener có thể đã đăng ký nhưng template chưa được nối với publisher hoặc loại event đã bị loại khỏi cấu hình phát.
+Do not confuse having a listener with guaranteeing that events are published. A listener may be registered while the template is not wired to a publisher or the event type has been excluded from the publishing configuration.
 
-## 5. Thứ tự trước và sau khi xóa keyspace
+## 5. Before and After Order When Dropping a Keyspace
 
-Với thao tác `KeyValueTemplate.delete(Product.class)`, trình tự xử lý ở mức khái niệm như sau:
+For `KeyValueTemplate.delete(Product.class)`, the conceptual processing sequence is as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Template as KeyValueTemplate
     participant Events as ApplicationEventPublisher
     participant Adapter as KeyValueAdapter
 
     App->>Template: delete(Product.class)
-    Template->>Template: Phân giải keyspace
+    Template->>Template: Resolve keyspace
     Template->>Events: BeforeDropKeySpaceEvent
     Template->>Adapter: deleteAllOf(keyspace)
-    Adapter-->>Template: Hoàn tất thao tác
+    Adapter-->>Template: Operation completed
     Template->>Events: AfterDropKeySpaceEvent
-    Template-->>App: Kết thúc lời gọi
+    Template-->>App: Call finished
 ~~~
 
-Sự kiện trước được phát trước lời gọi xóa keyspace trên adapter. Sự kiện sau được phát sau khi lời gọi adapter trả về. Nếu adapter ném exception trong lúc xóa, luồng xử lý có thể không đi đến bước phát sự kiện sau.
+The before event is published before the adapter keyspace deletion call. The after event is published after the adapter call returns. If the adapter throws an exception during deletion, the execution flow may not reach the after-event publishing step.
 
-Thứ tự phát event trong lời gọi template không đồng nghĩa với thứ tự hoàn tất của mọi listener nếu ứng dụng cấu hình event multicaster chạy bất đồng bộ. Với listener đồng bộ mặc định, xử lý listener diễn ra trong luồng phát sự kiện; khi thêm executor hoặc cơ chế async, listener có thể hoàn tất sau khi thao tác lưu trữ đã tiếp tục. Nếu cần đảm bảo thứ tự cho một quy trình nghiệp vụ, hãy thiết kế cơ chế điều phối riêng thay vì phụ thuộc vào timing của listener.
+Event publishing order inside the template call does not equate to completion order of all listeners if the application configures an asynchronous event multicaster. With default synchronous listeners, listener execution runs within the event-publishing flow; when adding an executor or async mechanism, listeners may finish after the storage operation has already continued. If you need guaranteed ordering for a business workflow, design a dedicated coordination mechanism instead of relying on listener timing.
 
-## 6. Dùng BeforeDrop và AfterDrop cho công việc nào?
+## 6. What Should BeforeDrop and AfterDrop Be Used For?
 
-**BeforeDropKeySpaceEvent** phù hợp với công việc cần thực hiện khi thao tác xóa sắp bắt đầu:
+**BeforeDropKeySpaceEvent** is suitable for tasks that need to run as the drop operation is about to begin:
 
-- Ghi nhận keyspace và kiểu entity sẽ bị xóa.
-- Gửi cảnh báo vận hành hoặc tăng metric về yêu cầu xóa.
-- Chuẩn bị một bản snapshot nếu ứng dụng có cơ chế đọc và lưu dữ liệu riêng.
-- Ghi lại người yêu cầu xóa nếu ngữ cảnh người dùng được truyền qua một cơ chế nghiệp vụ phù hợp.
+- Recording the keyspace and entity type about to be deleted.
+- Sending operational alerts or incrementing metrics on drop requests.
+- Preparing a snapshot if the application has its own data read and storage mechanism.
+- Recording the user requesting the drop if user context is passed through an appropriate business mechanism.
 
-**AfterDropKeySpaceEvent** phù hợp với công việc sau khi adapter đã hoàn tất thao tác:
+**AfterDropKeySpaceEvent** is suitable for tasks after the adapter has completed the operation:
 
-- Xóa hoặc làm mới cache liên quan.
-- Ghi metric về số lần xóa keyspace.
-- Gửi thông báo cho thành phần khác.
-- Cập nhật trạng thái điều phối của một tác vụ dọn dữ liệu.
+- Clearing or refreshing related caches.
+- Recording metrics on keyspace drop counts.
+- Sending notifications to other components.
+- Updating coordination state for a data cleanup job.
 
-Event chỉ mang keyspace và kiểu entity, không tự biết người dùng nào yêu cầu thao tác hoặc lý do nghiệp vụ. Nếu cần thông tin này, hãy ghi nhận ở service trước khi gọi template hoặc truyền context qua một cơ chế audit riêng.
+Events only carry the keyspace and entity type; they do not automatically know which user requested the operation or the business reason. If you need that information, record it in the service before calling the template or pass context through a separate audit mechanism.
 
-## 7. Giới hạn: event không phải transaction hay cơ chế veto
+## 7. Limitations: Events Are Neither Transactions Nor a Veto Mechanism
 
-Lifecycle event có ích để quan sát và phối hợp công việc, nhưng không thay thế các cơ chế đảm bảo dữ liệu:
+Lifecycle events are useful for observing and coordinating work, but they do not replace data-integrity mechanisms:
 
-- **Không tự tạo transaction:** cặp before/after không làm thao tác xóa trở thành transaction có thể rollback.
-- **Không tự khôi phục dữ liệu:** AfterDrop không chứa bản sao các entity đã bị xóa.
-- **Không phải cơ chế chặn nghiệp vụ:** không dùng listener như một hợp đồng veto đáng tin cậy để từ chối thao tác xóa. Nếu phải kiểm tra quyền hoặc điều kiện trước khi xóa, thực hiện trong service trước khi gọi template.
-- **Không bảo đảm listener hoàn tất trước thao tác tiếp theo khi chạy async:** cần thiết kế đồng bộ hoặc xác nhận hoàn tất riêng nếu công việc hậu xử lý bắt buộc phải xong.
-- **Không bảo đảm giao nhận bền vững:** application event trong bộ nhớ không tương đương message broker hoặc outbox bền vững.
+- **Do not create transactions:** the before/after pair does not turn the delete operation into a rollback-capable transaction.
+- **Do not restore data:** AfterDrop does not contain a copy of the deleted entities.
+- **Not a business blocking mechanism:** do not use listeners as a reliable veto contract to reject a drop operation. If you must check permissions or preconditions before dropping, perform them in the service before calling the template.
+- **Do not guarantee listeners finish before subsequent operations when running async:** design synchronously or confirm completion separately if post-processing is mandatory.
+- **Do not guarantee durable delivery:** in-memory application events are not equivalent to a message broker or durable outbox.
 
-Với Map-backed adapter, xóa keyspace tác động lên Map trong bộ nhớ của tiến trình. Event không biến thao tác đó thành thao tác bền vững, không lưu lịch sử tự động và không chia sẻ thông báo sang instance khác nếu chúng không cùng application event context.
+With a Map-backed adapter, dropping a keyspace affects the in-memory Map of the process. Events do not make that operation durable, do not automatically retain history, and do not share notifications to other instances if they do not share the same application event context.
 
-Nếu yêu cầu audit không được mất, hãy ghi audit vào kho bền vững hoặc dùng outbox/message broker phù hợp. Nếu cần sao lưu trước khi xóa, thực hiện snapshot trước thao tác và xác nhận snapshot hoàn tất.
+If audit records must not be lost, write audits to a durable store or use an appropriate outbox/message broker. If a backup is needed before dropping, take the snapshot prior to the operation and verify that the snapshot completed.
 
-## 8. Kiểm thử sự kiện vòng đời
+## 8. Testing Lifecycle Events
 
-Có thể kiểm thử event bằng `ApplicationEvents` trong Spring Test hoặc một listener test ghi nhận các event nhận được. Ví dụ với listener đơn giản:
+You can test events using `ApplicationEvents` in Spring Test or a test listener that records received events. Example with a simple listener:
 
 ~~~java
 import java.util.ArrayList;
@@ -230,36 +230,35 @@ public class TestKeyspaceEventRecorder {
 }
 ~~~
 
-Trong test, tạo dữ liệu trước, gọi `operations.delete(Product.class)`, sau đó xác nhận:
+In tests, seed data first, call `operations.delete(Product.class)`, and then verify:
 
-1. Listener nhận được event trước với keyspace mong đợi.
-2. Listener nhận được event sau với cùng keyspace.
-3. Dữ liệu trong keyspace đã bị xóa sau thao tác.
-4. Xóa một ID chỉ phát cặp event delete theo ID, không nhầm thành drop keyspace.
-5. Khi event type bị tắt trong cấu hình template, listener không nhận loại event đó.
+1. The listener receives the before event with the expected keyspace.
+2. The listener receives the after event with the same keyspace.
+3. Data in the keyspace has been deleted after the operation.
+4. Deleting a single ID only publishes the ID-based delete event pair, not a keyspace drop event.
+5. When an event type is disabled in template configuration, the listener does not receive that event type.
 
-Nếu dùng listener bất đồng bộ, cần đồng bộ test bằng latch hoặc cơ chế chờ có giới hạn; không dùng sleep cố định vì dễ gây test chập chờn.
+If using asynchronous listeners, synchronize tests with a latch or bounded wait mechanism; do not use fixed sleeps, which easily lead to flaky tests.
 
-## 9. Checklist triển khai
+## 9. Implementation Checklist
 
-- [ ] Xác định thao tác là xóa một ID hay xóa toàn keyspace.
-- [ ] Dùng `BeforeDropKeySpaceEvent` và `AfterDropKeySpaceEvent` cho thao tác xóa keyspace.
-- [ ] Đọc keyspace qua `getKeyspace()` và kiểu entity qua `getSource()`.
-- [ ] Bảo đảm KeyValueTemplate được nối với ApplicationEventPublisher.
-- [ ] Kiểm tra `setEventTypesToPublish` có cho phép hai event cần dùng.
-- [ ] Không kỳ vọng event drop chứa toàn bộ entity bị xóa.
-- [ ] Thực hiện authorization và điều kiện nghiệp vụ trước khi gọi delete.
-- [ ] Không coi event là transaction, veto hoặc audit bền vững.
-- [ ] Kiểm thử cả thứ tự event lẫn trạng thái dữ liệu sau thao tác.
-- [ ] Nếu dùng async listener, xác định cách chờ hoặc xác nhận hoàn tất.
+- [ ] Determine whether the operation deletes a single ID or drops the entire keyspace.
+- [ ] Use `BeforeDropKeySpaceEvent` and `AfterDropKeySpaceEvent` for keyspace drop operations.
+- [ ] Read the keyspace via `getKeyspace()` and the entity type via `getSource()`.
+- [ ] Ensure `KeyValueTemplate` is wired with `ApplicationEventPublisher`.
+- [ ] Check whether `setEventTypesToPublish` enables both required events.
+- [ ] Do not expect drop events to contain all deleted entities.
+- [ ] Enforce authorization and business preconditions before calling delete.
+- [ ] Do not treat events as transactions, vetoes, or durable audits.
+- [ ] Test both event ordering and post-operation data state.
+- [ ] If using async listeners, define how to wait for or confirm completion.
 
-Khi dùng đúng cặp sự kiện trước và sau khi xóa keyspace, ứng dụng có thể quan sát vòng đời thao tác lưu trữ và phối hợp các công việc liên quan. Hãy giữ phần quyết định có được phép xóa ở tầng nghiệp vụ, còn listener tập trung vào ghi nhận và xử lý các tác động phụ phù hợp.
+When using the right before/after event pair around keyspace drops, applications can observe the storage operation lifecycle and coordinate related tasks. Keep the decision of whether deletion is allowed in the business layer, while letting listeners focus on recording and handling appropriate side effects.
 
-## Tài liệu tham khảo
+## References
 
 - [KeyValueEvent API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/event/KeyValueEvent.html)
 - [BeforeDropKeySpaceEvent API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/event/KeyValueEvent.BeforeDropKeySpaceEvent.html)
 - [AfterDropKeySpaceEvent API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/event/KeyValueEvent.AfterDropKeySpaceEvent.html)
 - [KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueOperations.html)
-

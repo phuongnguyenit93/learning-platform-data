@@ -1,46 +1,46 @@
-# `authentication()` với một `Authentication` cụ thể
+# `authentication()` with a Specific `Authentication`
 
-Trong kiểm thử Spring Security, đôi khi một tên người dùng và role đơn giản không đủ để tái hiện tình huống cần kiểm tra. Ứng dụng có thể dùng principal của riêng mình, một loại `Authentication` do cơ chế xác thực tạo ra, hoặc các thuộc tính bổ sung mà controller và tầng phân quyền đọc trực tiếp. Với `MockMvc` trên Servlet stack, `SecurityMockMvcRequestPostProcessors.authentication(authentication)` cho phép **đưa một đối tượng `Authentication` do bài test chuẩn bị vào đúng request đang kiểm thử**.
+In Spring Security testing, sometimes a simple username and role are not enough to reproduce the scenario under test. An application may use a custom principal, a specific `Authentication` implementation produced by an authentication mechanism, or additional attributes read directly by controllers and the authorization layer. With `MockMvc` on the Servlet stack, `SecurityMockMvcRequestPostProcessors.authentication(authentication)` lets you **attach a test-prepared `Authentication` object directly to the request under test**.
 
-Bài này thuộc chương **Danh tính trên yêu cầu** của module `SPRING_SECURITY_TESTING`: kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Trọng tâm ở đây là cách tạo, truyền và kiểm chứng một `Authentication` cụ thể bằng `MockMvc`. Các kỹ thuật với `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC và `WebTestClient` được đối chiếu để người học chọn đúng công cụ cho từng loại danh tính và hiểu rõ giới hạn của việc giả lập.
+This lesson belongs to the **Request Identity** chapter of the `SPRING_SECURITY_TESTING` module: verifying authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. The focus here is how to build, pass, and verify a specific `Authentication` using `MockMvc`. Techniques with `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC, and `WebTestClient` are compared so you can choose the right tool for each identity type and understand the boundaries of mocking.
 
-## 1. `Authentication` biểu diễn những thông tin nào?
+## 1. What Information Does `Authentication` Represent?
 
-Trong Spring Security, `Authentication` là giao diện vừa mô tả yêu cầu xác thực, vừa có thể biểu diễn kết quả xác thực đã thành công. Nó mở ra các thông tin sau:
+In Spring Security, `Authentication` is an interface that describes both an authentication request and a successful authentication result. It exposes the following information:
 
-| Thuộc tính/phương thức | Ý nghĩa trong kiểm thử |
+| Property/method | Meaning in testing |
 | --- | --- |
-| `getPrincipal()` | Đối tượng đại diện chủ thể: username, `UserDetails`, principal nghiệp vụ, `Jwt`... |
-| `getCredentials()` | Thông tin chứng thực (mật khẩu, token...); nhiều tình huống đã xác thực có thể để `null` |
-| `getAuthorities()` | Danh sách `GrantedAuthority` dùng cho quyết định phân quyền |
-| `isAuthenticated()` | Cờ cho biết đối tượng được đánh dấu đã xác thực; riêng anonymous cần cách nhận diện phù hợp |
-| `getName()` | Tên chủ thể theo giao diện `Principal` |
-| `getDetails()` | Thông tin đi kèm tùy loại authentication, ví dụ dữ liệu của request hoặc metadata tùy chỉnh |
+| `getPrincipal()` | Object representing the subject: username, `UserDetails`, domain principal, `Jwt`, etc. |
+| `getCredentials()` | Credential data (password, token, etc.); in many post-authentication scenarios this can be `null` |
+| `getAuthorities()` | List of `GrantedAuthority` instances used for authorization decisions |
+| `isAuthenticated()` | Flag indicating the object is marked authenticated; anonymous tokens require appropriate detection |
+| `getName()` | Subject name according to the `Principal` interface |
+| `getDetails()` | Accompanying metadata depending on the authentication type, such as request data or custom metadata |
 
-Một `Authentication` thường nằm trong `SecurityContext`, được truy xuất từ `SecurityContextHolder` khi Spring Security xử lý request:
+An `Authentication` typically resides inside a `SecurityContext`, retrieved from `SecurityContextHolder` when Spring Security processes a request:
 
 ```mermaid
 flowchart LR
-    A["MockMvc.perform(request.with(authentication(auth)))"] --> B["SecurityContext trong request"]
+    A["MockMvc.perform(request.with(authentication(auth)))"] --> B["SecurityContext in the request"]
     B --> C["Authentication: principal + authorities + details"]
-    C --> D["SecurityFilterChain và quy tắc quyền"]
-    D --> E["Controller / service hoặc HTTP từ chối"]
+    C --> D["SecurityFilterChain and access rules"]
+    D --> E["Controller / service or HTTP rejection"]
 ```
 
-**`Authentication` cụ thể là gì?** Đó là một instance thực sự của một kiểu triển khai, chẳng hạn `UsernamePasswordAuthenticationToken`, `TestingAuthenticationToken` hoặc `JwtAuthenticationToken`, có principal và danh sách quyền do bài test quyết định. Test không cần dựa vào tài khoản có sẵn trong database để chuẩn bị instance này.
+**What is a specific `Authentication`?** It is a concrete instance of an implementation class—such as `UsernamePasswordAuthenticationToken`, `TestingAuthenticationToken`, or `JwtAuthenticationToken`—whose principal and authority list are defined by the test. The test does not need an existing database account to prepare this instance.
 
-Điều quan trọng là phân biệt **chuẩn bị trạng thái đã xác thực** và **thực hiện quy trình xác thực**. Khi dùng `authentication(auth)`, Spring Security Test không tự kiểm tra password, giải mã token, xác minh chữ ký JWT hay gọi OAuth2 provider. Đối tượng được test cung cấp chính là đầu vào cho quyết định truy cập.
+It is essential to distinguish **preparing an authenticated state** from **executing an authentication pipeline**. When using `authentication(auth)`, Spring Security Test does not validate passwords, decode tokens, verify JWT signatures, or call an OAuth2 provider. The test-supplied object itself is the input to the access decision.
 
-## 2. Cú pháp `authentication(...)` của `SecurityMockMvcRequestPostProcessors`
+## 2. Syntax of `SecurityMockMvcRequestPostProcessors.authentication(...)`
 
-Hàm `authentication(Authentication)` nằm trong package:
+The `authentication(Authentication)` method lives in package:
 
 ```java
 org.springframework.security.test.web.servlet.request
     .SecurityMockMvcRequestPostProcessors
 ```
 
-Cách gọi trên `MockMvc` dùng `.with(...)`:
+Calling it on `MockMvc` uses `.with(...)`:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -56,46 +56,46 @@ Authentication auth = UsernamePasswordAuthenticationToken.authenticated(
 mockMvc.perform(get("/api/me").with(authentication(auth)));
 ```
 
-Ở đây, `UsernamePasswordAuthenticationToken.authenticated(...)` tạo token có trạng thái đã xác thực và `ROLE_USER`. Thông tin đó được đưa vào `SecurityContext` của request test khi `MockMvc` tích hợp đúng Spring Security. Nó **không gửi** username/password qua HTTP header, không làm phát sinh quá trình login và không đăng ký Alice trong hệ thống.
+Here, `UsernamePasswordAuthenticationToken.authenticated(...)` creates a token marked as authenticated with `ROLE_USER`. That information is placed into the test request's `SecurityContext` when `MockMvc` has Spring Security properly integrated. It **does not send** a username/password over HTTP headers, does not trigger a login flow, and does not register Alice in the system.
 
-### Các cách tạo token cần phân biệt
+### Token creation forms to distinguish
 
 ```java
-// Đã xác thực: thích hợp kiểm tra phân quyền sau khi đăng nhập.
+// Authenticated: suitable for testing post-login authorization.
 Authentication signedIn = UsernamePasswordAuthenticationToken.authenticated(
         "alice", null,
         List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))
 );
 
-// Chưa được xác thực: chỉ là một yêu cầu chứa username/password.
+// Unauthenticated: merely an authentication request carrying username/password.
 Authentication rawCredentials =
         UsernamePasswordAuthenticationToken.unauthenticated(
                 "alice", "test-password");
 ```
 
-`authentication(rawCredentials)` **không tự gọi `AuthenticationManager` để chuyển nó thành token đã xác thực**. Vì vậy đừng dùng một token chưa xác thực rồi mặc định rằng chỉ cần `.with(authentication(...))` là controller được phép truy cập.
+`authentication(rawCredentials)` **does not automatically invoke `AuthenticationManager` to turn it into an authenticated token**. Therefore, do not supply an unauthenticated token and assume `.with(authentication(...))` alone grants access to the controller.
 
-Với các loại token khác, hãy kiểm tra cách khởi tạo của chính loại đó. Tránh tùy tiện dùng `setAuthenticated(true)` trên token chưa xác thực để mô phỏng đăng nhập; một số implementation cố tình ngăn thao tác này nhằm tránh nâng quyền sai cách. Khi kiểm thử sau xác thực, ưu tiên constructor/factory dành cho trạng thái đã xác thực với danh sách quyền rõ ràng.
+For other token types, check how that specific type is constructed. Avoid casually calling `setAuthenticated(true)` on an unauthenticated token to simulate login; some implementations deliberately disallow this to prevent improper privilege escalation. For post-authentication tests, prefer constructors or factories designed for an authenticated state with an explicit authority list.
 
-## 3. Khi nào chọn `authentication(...)` thay vì `user(...)`?
+## 3. When to Choose `authentication(...)` Over `user(...)`?
 
-Hai API có điểm chung: đều đặt thông tin danh tính giả lập vào request `MockMvc`. Khác biệt là **mức độ kiểm soát đối tượng**.
+Both APIs share a trait: both attach mocked identity information to a `MockMvc` request. The difference is **the level of control over the object**.
 
-| Cách làm | Thứ ta chủ động cung cấp | Trường hợp phù hợp |
+| Approach | What you explicitly supply | Suitable use case |
 | --- | --- | --- |
-| `user("alice").roles("ADMIN")` | Username, password giả lập và role | Kiểm tra quyền truy cập đơn giản với principal kiểu `UserDetails` |
-| `user(customUserDetails)` | `UserDetails` tùy chỉnh | Controller cần thông tin tài khoản từ custom `UserDetails` |
-| `authentication(authentication)` | **Toàn bộ `Authentication` instance**, bao gồm kiểu, principal, authorities, details | Cần một authentication đặc thù, principal không triển khai `UserDetails`, hoặc kiểm tra logic dựa trên kiểu token |
-| `securityContext(context)` | Cả `SecurityContext` đã được dựng sẵn | Cần kiểm soát trực tiếp context đưa vào request |
-| `@WithMockUser` | Security context mặc định của test method/class | Nhiều request trong cùng test dùng chung username và roles |
+| `user("alice").roles("ADMIN")` | Username, mock password, and roles | Simple access control checks with a `UserDetails` principal |
+| `user(customUserDetails)` | Custom `UserDetails` | Controller needs account data from a custom `UserDetails` |
+| `authentication(authentication)` | **The entire `Authentication` instance**, including type, principal, authorities, details | Need a specialized authentication, a non-`UserDetails` principal, or logic that inspects token type |
+| `securityContext(context)` | An entire pre-built `SecurityContext` | Need direct control over the context attached to the request |
+| `@WithMockUser` | Default security context for a test method/class | Multiple requests in one test share the same username and roles |
 
-Ví dụ, nếu controller đọc một `AuthenticatedPrincipal`/`Principal` tùy chỉnh không triển khai `UserDetails`, `user("alice")` không tạo đúng kiểu. `authentication(...)` có thể mang chính principal đó mà vẫn đi qua security filter chain.
+For example, if a controller reads a custom `AuthenticatedPrincipal`/`Principal` that does not implement `UserDetails`, `user("alice")` does not create the right type. `authentication(...)` can carry that exact principal while still passing through the security filter chain.
 
-Nếu bài test phải kiểm chứng token thực được **tạo ra như thế nào** từ HTTP Basic, form login, bearer token hoặc OIDC authorization code, hãy gửi dữ liệu xác thực qua đường HTTP thực sự và cho cơ chế bảo mật ứng dụng xử lý. `authentication(...)` phù hợp để kiểm thử **sau bước xác thực**, đặc biệt là quyền và thông tin principal ở các tầng phía sau.
+If a test needs to verify **how a real token is produced** from HTTP Basic, form login, a bearer token, or an OIDC authorization code, send the authentication data through the actual HTTP channel and let the application's security mechanism process it. `authentication(...)` fits **post-authentication** testing, especially permissions and principal data in downstream layers.
 
-## 4. Ví dụ principal nghiệp vụ và `Authentication` rõ ràng
+## 4. Example: A Domain Principal and Explicit `Authentication`
 
-Giả sử hệ thống nhiều tổ chức (`tenant`) cần biết người dùng nào đang gửi yêu cầu và họ thuộc tổ chức nào. Ta định nghĩa một principal nhỏ, triển khai `java.security.Principal`:
+Suppose a multi-tenant system needs to know which user is sending a request and which tenant they belong to. We define a small principal implementing `java.security.Principal`:
 
 ```java
 import java.security.Principal;
@@ -112,7 +112,7 @@ public record ActorPrincipal(
 }
 ```
 
-`ActorPrincipal` không triển khai `UserDetails`. Ta có thể đặt nó vào một `UsernamePasswordAuthenticationToken` đã xác thực:
+`ActorPrincipal` does not implement `UserDetails`. We can place it inside an authenticated `UsernamePasswordAuthenticationToken`:
 
 ```java
 import java.util.List;
@@ -136,24 +136,24 @@ private static Authentication actor(
 }
 ```
 
-Ví dụ `actor("alice", "acme", "reports:read")` chứa:
+For example, `actor("alice", "acme", "reports:read")` contains:
 
-- Principal đúng kiểu `ActorPrincipal`, username `alice` và `tenantId` là `acme`.
-- Authority **`reports:read`** viết đúng chuỗi nghiệp vụ.
-- `isAuthenticated() == true` nhờ factory cho token đã xác thực.
-- Credentials là `null` vì test không cần hay không nên giữ mật khẩu thật.
+- A principal of exact type `ActorPrincipal`, username `alice`, and `tenantId` `acme`.
+- Authority **`reports:read`** written with the exact domain string.
+- `isAuthenticated() == true` via the authenticated token factory.
+- `null` credentials because tests do not need and should not retain real passwords.
 
-Nếu controller yêu cầu `@AuthenticationPrincipal ActorPrincipal`, việc truyền đúng principal giúp phát hiện lỗi ánh xạ danh tính thay vì chỉ kiểm tra response status.
+If a controller requires `@AuthenticationPrincipal ActorPrincipal`, passing the exact principal catches identity-mapping mistakes rather than merely checking HTTP status codes.
 
-## 5. Một ứng dụng Servlet mẫu để kiểm tra xác thực và phân quyền
+## 5. Sample Servlet Application for Testing Authentication and Authorization
 
-Ví dụ cung cấp ba endpoint:
+The example provides three endpoints:
 
-- `GET /api/me`: người dùng đã đăng nhập được đọc danh tính.
-- `GET /api/tenants/{tenantId}/reports`: yêu cầu authority `reports:read`; trong controller kiểm tra thêm tenant của principal có trùng URL.
-- `GET /api/admin`: yêu cầu role `ADMIN`, tương ứng authority `ROLE_ADMIN` mặc định.
+- `GET /api/me`: an authenticated user can read their identity.
+- `GET /api/tenants/{tenantId}/reports`: requires the `reports:read` authority; inside the controller, it also verifies whether the principal's tenant matches the URL.
+- `GET /api/admin`: requires the `ADMIN` role, corresponding to the default `ROLE_ADMIN` authority.
 
-Cấu hình Spring Security 6:
+Spring Security 6 configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -185,7 +185,7 @@ class RequestAuthenticationSecurityConfig {
 }
 ```
 
-Controller mẫu:
+Sample controller:
 
 ```java
 import java.util.Map;
@@ -231,13 +231,13 @@ class RequestAuthenticationController {
 }
 ```
 
-Trong ví dụ này, `SecurityFilterChain` kiểm tra quyền HTTP trước khi controller chạy. Quy tắc đối chiếu tenant được controller thực hiện khi người dùng đã có authority `reports:read`. Đây là hai cơ chế độc lập nhưng cùng cần được kiểm tra.
+In this example, `SecurityFilterChain` checks HTTP permissions before the controller runs. The tenant comparison rule is executed by the controller once the user already holds the `reports:read` authority. These are two independent mechanisms, yet both must be tested.
 
-Vì các endpoint dùng `GET` nên CSRF không phải điều kiện mặc định của những request này. Nếu chuyển sang `POST`/`PUT`/`PATCH`/`DELETE`, cần kiểm tra bảo vệ CSRF riêng khi cấu hình yêu cầu, tránh nhầm `403` do thiếu CSRF với `403` do thiếu quyền.
+Because the endpoints use `GET`, CSRF is not required by default for these requests. When switching to `POST`/`PUT`/`PATCH`/`DELETE`, test CSRF protection separately when required by configuration to avoid confusing a `403` caused by missing CSRF with a `403` caused by missing authorization.
 
-## 6. Cấu hình `MockMvc` cùng Spring Security filter chain
+## 6. Configuring `MockMvc` with the Spring Security Filter Chain
 
-Để biên soạn và thực thi ví dụ, dự án cần `spring-security-test` trong test dependencies:
+To compile and run the example, the project needs `spring-security-test` in test dependencies:
 
 ```xml
 <dependency>
@@ -247,7 +247,7 @@ Vì các endpoint dùng `GET` nên CSRF không phải điều kiện mặc đị
 </dependency>
 ```
 
-Trong Spring Boot, test có thể được khai báo như sau:
+In Spring Boot, the test class can be declared as follows:
 
 ```java
 @SpringBootTest
@@ -258,7 +258,7 @@ class RequestAuthenticationSecurityTest {
 }
 ```
 
-`@AutoConfigureMockMvc` thông thường tự tích hợp những servlet filter mà ứng dụng khai báo, bao gồm Spring Security nếu được cấu hình. Nếu tự tạo builder:
+`@AutoConfigureMockMvc` normally integrates servlet filters registered by the application, including Spring Security when configured. If constructing via builder manually:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -270,13 +270,13 @@ MockMvc mockMvc = MockMvcBuilders
         .build();
 ```
 
-`springSecurity()` kết hợp security filter chain và hỗ trợ `SecurityContext` của Spring Security Test. Chỉ chạy `standaloneSetup(controller)` mà thiếu security filter, hoặc dùng `@AutoConfigureMockMvc(addFilters = false)`, có thể khiến các assertions về xác thực và phân quyền không phản ánh cơ chế bảo mật HTTP của ứng dụng.
+`springSecurity()` wires the security filter chain and Spring Security Test `SecurityContext` support. Running `standaloneSetup(controller)` alone without a security filter, or using `@AutoConfigureMockMvc(addFilters = false)`, can cause authentication and authorization assertions to fail to reflect the application's HTTP security mechanisms.
 
-Cấu hình cần **phù hợp ngữ cảnh test**: controller, security configuration và các bean liên quan phải hiện diện trong `ApplicationContext`. Các đoạn ví dụ là thành phần để ghép vào một ứng dụng Spring Boot Servlet sử dụng Spring Security, không phải các class có thể chạy độc lập không cần project.
+Configuration must **match the test context**: the controller, security configuration, and related beans must be present in the `ApplicationContext`. These code snippets are components to assemble into a Spring Boot Servlet application using Spring Security, not standalone classes runnable without a project.
 
-## 7. Bộ ca kiểm thử bằng `authentication(auth)`
+## 7. Test Suite Using `authentication(auth)`
 
-Sau khi đã định nghĩa `ActorPrincipal`, hai controller và security configuration, test tạo các loại `Authentication` theo từng request:
+With `ActorPrincipal`, the controller, and the security configuration defined, the tests construct specific `Authentication` instances per request:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -382,29 +382,29 @@ class RequestAuthenticationSecurityTest {
 }
 ```
 
-Kết quả theo cấu hình HTTP Basic minh họa:
+Results under the illustrated HTTP Basic configuration:
 
-| Tình huống | Principal và quyền | Kết quả | Nguyên nhân |
+| Scenario | Principal and authority | Result | Cause |
 | --- | --- | --- | --- |
-| Đọc `/api/me` | Alice, `reports:read` | `200` | Token đã xác thực, endpoint yêu cầu `authenticated()` |
-| Xem reports, thiếu quyền | Alice, `reports:write` | `403` | Security filter chain chặn |
-| Xem reports, đúng tenant | Alice, `reports:read`, tenant `acme` | `200` | Đủ quyền và tenant khớp |
-| Xem reports, sai tenant | Alice, `reports:read`, tenant `other` | `403` | Controller từ chối theo quy tắc nghiệp vụ |
-| Đọc `/api/admin`, thiếu role | Alice, `ROLE_USER` | `403` | Thiếu `ROLE_ADMIN` |
-| Đọc `/api/admin`, đủ role | Root, `ROLE_ADMIN` | `200` | Có authority yêu cầu |
-| Đọc `/api/me` khi vô danh | `anonymous()` | `401` | HTTP Basic yêu cầu xác thực |
+| Read `/api/me` | Alice, `reports:read` | `200` | Authenticated token; endpoint requires `authenticated()` |
+| View reports, missing permission | Alice, `reports:write` | `403` | Blocked by security filter chain |
+| View reports, matching tenant | Alice, `reports:read`, tenant `acme` | `200` | Sufficient authority and matching tenant |
+| View reports, wrong tenant | Alice, `reports:read`, tenant `other` | `403` | Rejected by controller per business rule |
+| Read `/api/admin`, missing role | Alice, `ROLE_USER` | `403` | Missing `ROLE_ADMIN` |
+| Read `/api/admin`, sufficient role | Root, `ROLE_ADMIN` | `200` | Holds required authority |
+| Read `/api/me` anonymously | `anonymous()` | `401` | HTTP Basic challenges for authentication |
 
-Hai test cùng trả `403` vẫn có thể đang xác minh **những hành vi khác nhau**. Nếu thiếu authority, controller không được gọi. Nếu đủ authority nhưng sai tenant, controller mới quyết định từ chối. Cần tách chúng để tránh nhầm hiệu lực của security rule và logic nghiệp vụ.
+Two tests returning `403` may still verify **different behaviors**. If the authority is missing, the controller is never called. If the authority is present but the tenant is wrong, the controller makes the decision to reject. Separate them to avoid conflating security rule enforcement with business logic.
 
-**Mã `401` phụ thuộc cấu hình.** Với form login, khách vô danh có thể nhận redirect `302`; với API tùy biến có thể nhận JSON lỗi. Mã `403` của người dùng đã xác thực thiếu authority là điển hình, nhưng cần đối chiếu `AccessDeniedHandler` thực tế.
+**Status `401` depends on configuration.** With form login, an anonymous visitor may receive a `302` redirect; with a custom API, they may receive a JSON error. `403` for an authenticated user missing an authority is typical, though it should be verified against the actual `AccessDeniedHandler`.
 
-## 8. `Authentication` tùy chỉnh: kiểm tra đúng principal, name, details và authorities
+## 8. Custom `Authentication`: Verifying the Exact Principal, Name, Details, and Authorities
 
-Mục tiêu quan trọng của `authentication(...)` là kiểm chứng **đúng loại `Authentication`** mà ứng dụng mong đợi. Không nhất thiết principal phải triển khai `UserDetails`. Nó có thể triển khai `Principal` như ví dụ `ActorPrincipal`, hoặc là một đối tượng của domain được một `Authentication` riêng chứa bên trong.
+A key goal of `authentication(...)` is verifying the **exact `Authentication` type** expected by the application. The principal does not have to implement `UserDetails`. It can implement `Principal` like `ActorPrincipal` in the example, or be a domain object wrapped inside a custom `Authentication`.
 
-Với `ActorPrincipal` implements `Principal`, `UsernamePasswordAuthenticationToken.getName()` lấy tên từ `principal.getName()`. Điều này giúp các endpoint nhận `Authentication` qua method parameter hoặc qua `SecurityContextHolder` có thể sử dụng username chính xác.
+With `ActorPrincipal` implementing `Principal`, `UsernamePasswordAuthenticationToken.getName()` obtains the name from `principal.getName()`. This allows endpoints reading `Authentication` via a method parameter or `SecurityContextHolder` to use the exact username.
 
-Ví dụ controller nhận cả authentication:
+Example controller receiving the entire authentication:
 
 ```java
 @GetMapping("/api/authentication-info")
@@ -419,11 +419,11 @@ Map<String, Object> info(Authentication authentication) {
 }
 ```
 
-Để chạy ví dụ này, cần khai báo mapping trong controller và mở quyền tương ứng trong `SecurityFilterChain`. Không lấy `Authentication.getCredentials()` để trả về client; nhiều implementation có thể chứa secret hoặc dữ liệu không nên xuất hiện trong response/log.
+To run this example, declare the mapping in the controller and open the corresponding rule in `SecurityFilterChain`. Never extract `Authentication.getCredentials()` to return to clients; many implementations may hold secrets or data that must never appear in responses or logs.
 
-### Một đối tượng `TestingAuthenticationToken` đơn giản
+### A simple `TestingAuthenticationToken`
 
-Spring Security có `TestingAuthenticationToken`, thuận tiện khi chỉ muốn gán principal và authorities trong test:
+Spring Security provides `TestingAuthenticationToken`, convenient when you only want to assign a principal and authorities in a test:
 
 ```java
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -435,11 +435,11 @@ mockMvc.perform(get("/api/authentication-info")
         .with(authentication(testAuth)));
 ```
 
-`TestingAuthenticationToken` ở đây có principal kiểu `String`. Nó **không** tương thích với controller yêu cầu `@AuthenticationPrincipal ActorPrincipal`, và không có ý nghĩa kiểm chứng username/password đã qua provider thật. Nếu endpoint dựa trên loại principal cụ thể, hãy tạo đúng loại và sử dụng một `Authentication` phù hợp.
+`TestingAuthenticationToken` here has a `String` principal. It is **not** compatible with a controller requiring `@AuthenticationPrincipal ActorPrincipal`, and does not signify that a username/password passed a real provider. When an endpoint relies on a specific principal class, construct that exact class and supply a fitting `Authentication`.
 
-### Kiểm tra `details` khi nghiệp vụ phụ thuộc metadata
+### Testing `details` when business logic relies on metadata
 
-Một số ứng dụng tự đặt metadata vào `Authentication.setDetails(...)` để lưu thông tin nguồn xác thực hoặc request. Với một implementation cho phép đặt details:
+Some applications attach metadata via `Authentication.setDetails(...)` to store authentication source or request information. With an implementation that allows setting details:
 
 ```java
 var testAuth = new TestingAuthenticationToken(
@@ -451,11 +451,11 @@ mockMvc.perform(get("/api/authentication-info")
         .with(authentication(testAuth)));
 ```
 
-Đây chỉ là ví dụ về dữ liệu test chủ động cung cấp. `authentication(...)` không tự sinh metadata như remote address hoặc session ID; nếu ứng dụng thực sự dựa vào những dữ liệu đó, cần mô hình hóa chúng nhất quán với implementation đang dùng và có assertions tương ứng.
+This is merely an example of test-supplied data. `authentication(...)` does not automatically generate metadata such as remote address or session ID; if the application actually relies on such metadata, model it consistently with the active implementation and add matching assertions.
 
-## 9. Gắn trực tiếp một `JwtAuthenticationToken` đã chuẩn bị
+## 9. Directly Attaching a Prepared `JwtAuthenticationToken`
 
-Với OAuth2 Resource Server, danh tính sau xác thực thường có kiểu `JwtAuthenticationToken`. Khi cần kiểm tra hành vi dựa trên JWT principal/authorities đã được chuẩn bị, ta có thể truyền trực tiếp token đó:
+For an OAuth2 Resource Server, the post-authentication identity typically has type `JwtAuthenticationToken`. When you need to test behavior based on a prepared JWT principal/authorities, you can pass that token directly:
 
 ```java
 import java.util.List;
@@ -480,19 +480,19 @@ mockMvc.perform(get("/api/reports")
         .with(authentication(jwtAuth)));
 ```
 
-Ví dụ giả định ứng dụng có endpoint `GET /api/reports` phù hợp với `JwtAuthenticationToken` và rule như `hasAuthority("SCOPE_reports.read")`. Nó minh họa cách giữ chính xác loại authentication của Resource Server. Quyền `SCOPE_reports.read` đã được test **đặt sẵn**, không phải kết quả một `JwtAuthenticationConverter` vừa chạy.
+This example assumes the application exposes `GET /api/reports` compatible with `JwtAuthenticationToken` and a rule such as `hasAuthority("SCOPE_reports.read")`. It illustrates how to preserve the Resource Server's exact authentication type. The `SCOPE_reports.read` authority was **pre-assigned** by the test, not produced by a `JwtAuthenticationConverter` that just ran.
 
-Trong `spring-security-test` còn có `jwt()` và `opaqueToken()` dành riêng cho `MockMvc` để chuẩn bị các loại bearer authentication thuận tiện hơn. Chọn `authentication(jwtAuth)` khi cần chủ động dựng sẵn toàn bộ instance; chọn `jwt()` khi chỉ muốn quy định các claims và authorities bằng API dễ đọc.
+`spring-security-test` also provides `jwt()` and `opaqueToken()` specifically for `MockMvc` to prepare bearer authentication types more conveniently. Choose `authentication(jwtAuth)` when you want to explicitly construct the full instance yourself; choose `jwt()` when you only want to specify claims and authorities with a concise fluent API.
 
-**Giới hạn:** cả `authentication(jwtAuth)` lẫn `jwt()` đều không chứng minh token thật có chữ ký hợp lệ, chưa hết hạn, đúng issuer/audience hoặc được decoder chấp nhận. Để kiểm chứng những bước này, cần test khác gửi Bearer token thực qua security filter, dùng decoder/validator được cấu hình cho mục tiêu test.
+**Limitation:** neither `authentication(jwtAuth)` nor `jwt()` proves that a real token has a valid signature, is unexpired, has the expected issuer/audience, or is accepted by the decoder. To verify those steps, write a separate test sending a real Bearer token through the security filter, using a decoder/validator configured for the test goal.
 
-Tương tự, nếu ứng dụng sử dụng `OAuth2AuthenticationToken` hoặc `OidcUser`, việc chuẩn bị một `Authentication` tương ứng cho test chỉ xác minh logic **sau khi đăng nhập**. Luồng OAuth2 authorization code, redirect, trao đổi token và xác minh ID Token phải được kiểm chứng riêng nếu nằm trong yêu cầu chất lượng.
+Similarly, if the application uses `OAuth2AuthenticationToken` or `OidcUser`, preparing a matching `Authentication` for tests only verifies **post-login** logic. The OAuth2 authorization code flow, redirects, token exchange, and ID Token validation must be tested separately when covered by quality requirements.
 
-## 10. `authentication(...)` khác gì `securityContext(...)` và `@WithMockUser`?
+## 10. How Does `authentication(...)` Differ from `securityContext(...)` and `@WithMockUser`?
 
-### So sánh với `securityContext(...)`
+### Comparison with `securityContext(...)`
 
-`authentication(auth)` nhận một `Authentication` và chuẩn bị ngữ cảnh thích hợp cho request. Khi cần kiểm soát trực tiếp một `SecurityContext` được dựng sẵn, có thể dùng `securityContext(context)`:
+`authentication(auth)` takes an `Authentication` and prepares the appropriate context for the request. When you need direct control over a pre-constructed `SecurityContext`, use `securityContext(context)`:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -502,11 +502,11 @@ mockMvc.perform(get("/api/me").with(securityContext(context)))
     .andExpect(status().isOk());
 ```
 
-Cách này hữu ích khi test đã có sẵn một `SecurityContext` từ factory hoặc helper. Nếu chỉ cần đưa **một authentication cụ thể**, `authentication(auth)` ngắn gọn, thể hiện đúng ý định.
+This is useful when a test already has a `SecurityContext` from a factory or helper. If you only need to supply **a specific authentication**, `authentication(auth)` is shorter and communicates the intent directly.
 
-### So sánh với `@WithMockUser`
+### Comparison with `@WithMockUser`
 
-`@WithMockUser` tạo một `SecurityContext` mặc định cho **toàn bộ phương thức hoặc lớp test**:
+`@WithMockUser` creates a default `SecurityContext` for **an entire test method or class**:
 
 ```java
 @Test
@@ -517,9 +517,9 @@ void userFromAnnotation() throws Exception {
 }
 ```
 
-Đoạn trên hợp lệ vì endpoint `/api/admin` chỉ kiểm tra authority và không yêu cầu principal tùy chỉnh. Tuy nhiên, nếu đổi sang controller `/api/me` trong ví dụ này, nơi yêu cầu `ActorPrincipal` với `errorOnInvalidType = true`, principal thông thường từ `@WithMockUser` **không có đúng kiểu**. Annotation phù hợp hơn với endpoint chỉ đọc username/authorities thông thường. Khi controller cần `ActorPrincipal`, hãy cung cấp `Authentication` mang đúng principal, như `actor(...)`.
+The snippet above works because `/api/admin` only checks an authority and does not require a custom principal. However, if switched to `/api/me` in this example—which requires `ActorPrincipal` with `errorOnInvalidType = true`—the standard principal from `@WithMockUser` **does not have the right type**. The annotation is better suited for endpoints that only read standard usernames/authorities. When a controller requires `ActorPrincipal`, supply an `Authentication` carrying the right principal, such as `actor(...)`.
 
-Chọn `.with(authentication(auth))` khi cần hai danh tính khác nhau trong cùng một phương thức:
+Choose `.with(authentication(auth))` when two different identities are needed within the same test method:
 
 ```java
 @Test
@@ -534,37 +534,37 @@ void comparePermissionsOnTwoRequests() throws Exception {
 }
 ```
 
-`.with(authentication(...))` là **danh tính của request được tạo**, không phải cam kết một session đăng nhập đã được lưu. Nếu test dùng `defaultRequest(...)`, session chung hoặc cấu hình lưu/khôi phục context, cần kiểm soát rõ các nguồn danh tính để tránh một request dùng principal ngoài ý muốn.
+`.with(authentication(...))` is **the identity of the built request**, not a guarantee that a login session has been persisted. If a test uses `defaultRequest(...)`, a shared session, or context persistence/restoration configuration, manage identity sources explicitly so a request does not receive an unintended principal.
 
-## 11. Những hiểu lầm khiến bài kiểm thử có kết luận sai
+## 11. Misconceptions That Lead Tests to Wrong Conclusions
 
-### Hiểu lầm 1: Chỉ cần gắn `Authentication` là đã kiểm tra login
+### Misconception 1: Simply attaching an `Authentication` means login was tested
 
-Sai. `authentication(...)` không kiểm tra `AuthenticationManager`, `AuthenticationProvider`, `UserDetailsService`, `PasswordEncoder` hay quá trình Bearer token decoding. Muốn kiểm tra mật khẩu sai, hãy gửi credentials qua `httpBasic(...)` hoặc form login theo cấu hình thực tế; muốn kiểm tra JWT thật, hãy kiểm tra request Bearer đi qua decoder/validator.
+False. `authentication(...)` does not exercise `AuthenticationManager`, `AuthenticationProvider`, `UserDetailsService`, `PasswordEncoder`, or Bearer token decoding. To test a wrong password, submit credentials via `httpBasic(...)` or form login per the real configuration; to test real JWTs, send a Bearer request through the decoder/validator.
 
-### Hiểu lầm 2: Bất cứ token nào cũng có thể đại diện bất cứ principal nào
+### Misconception 2: Any token can stand in for any principal
 
-Ví dụ, `UsernamePasswordAuthenticationToken` chứa `ActorPrincipal` không thay thế hoàn toàn `JwtAuthenticationToken` khi controller ép kiểu hoặc kiểm tra claims JWT. Cần mô phỏng **đúng loại authentication mà endpoint kỳ vọng**. Một bài test với principal kiểu `String` không chứng minh controller dùng `@AuthenticationPrincipal ActorPrincipal` chạy được.
+For example, a `UsernamePasswordAuthenticationToken` holding `ActorPrincipal` cannot fully replace `JwtAuthenticationToken` if the controller casts or inspects JWT claims. Simulate **the exact authentication type expected by the endpoint**. A test with a `String` principal does not prove a controller using `@AuthenticationPrincipal ActorPrincipal` works.
 
-### Hiểu lầm 3: `isAuthenticated() == true` đồng nghĩa chắc chắn đã login thật
+### Misconception 3: `isAuthenticated() == true` guarantees a real login occurred
 
-Một số token giả lập và cả anonymous authentication có thể có cờ `isAuthenticated()` là `true`. Spring Security phân biệt anonymous với authenticated thực sự bằng cơ chế chuyên biệt như `AuthenticationTrustResolver`. Trong kiểm thử phân quyền, dùng rules `authenticated()`/`anonymous()` và ca `anonymous()` tường minh, thay vì chỉ nhìn mỗi boolean.
+Some mock tokens and even anonymous authentication can have `isAuthenticated()` set to `true`. Spring Security distinguishes anonymous from genuinely authenticated users through dedicated mechanisms such as `AuthenticationTrustResolver`. In authorization tests, use `authenticated()`/`anonymous()` rules and explicit `anonymous()` test cases rather than inspecting a boolean alone.
 
-### Hiểu lầm 4: `403` chắc chắn vì thiếu authority
+### Misconception 4: `403` always means missing authority
 
-`403` cũng có thể đến từ CSRF ở request thay đổi trạng thái hoặc từ logic tenant/business trong controller. Nếu kiểm tra rule quyền trên `POST`/`PUT`/`DELETE` và CSRF đang bật, hãy cung cấp token hợp lệ (`with(csrf())`) rồi viết ca CSRF lỗi riêng. Với các request `GET` ở ví dụ trên, nguyên nhân `403` được tách thành thiếu authority và sai tenant.
+A `403` can also originate from CSRF on state-changing requests or from tenant/business logic in a controller. When testing authority rules on `POST`/`PUT`/`DELETE` with CSRF enabled, provide a valid token (`with(csrf())`) and write separate failing CSRF tests. On the `GET` requests in the examples above, the cause of `403` is separated into missing authority and wrong tenant.
 
-### Hiểu lầm 5: Không cần chạy filter chain trong `MockMvc`
+### Misconception 5: No need to run the filter chain in `MockMvc`
 
-Khi test bỏ qua Spring Security filter chain, việc controller trả `200` không khẳng định endpoint được bảo vệ. Dùng `@AutoConfigureMockMvc` với filters được bật hoặc `webAppContextSetup(...).apply(springSecurity())`. Đảm bảo method security có hiệu lực khi cần kiểm tra `@PreAuthorize`/`@PostAuthorize`.
+When tests bypass the Spring Security filter chain, a controller returning `200` does not confirm the endpoint is protected. Use `@AutoConfigureMockMvc` with filters enabled or `webAppContextSetup(...).apply(springSecurity())`. Ensure method security is active when testing `@PreAuthorize`/`@PostAuthorize`.
 
-### Hiểu lầm 6: `authentication(auth)` áp dụng cho mọi HTTP request tiếp theo
+### Misconception 6: `authentication(auth)` applies to every subsequent HTTP request
 
-Nó được áp dụng ở **request mà `RequestPostProcessor` xử lý**. Nếu muốn nhiều request dùng chung mặc định, điều đó phải được thiết lập có chủ đích bằng fixture/builder hoặc session phù hợp; đừng suy luận từ một lần `perform(...)`. Để kiểm tra duy trì/đăng xuất session, cần một bài test riêng.
+It applies only to **the request processed by that `RequestPostProcessor`**. If multiple requests should share a default, configure that intentionally via a fixture/builder or appropriate session—do not extrapolate from a single `perform(...)`. Testing session persistence or logout requires a dedicated test.
 
-## 12. Ranh giới Servlet và Reactive
+## 12. Servlet and Reactive Boundary
 
-`SecurityMockMvcRequestPostProcessors.authentication(...)` là API dành cho `MockMvc` và `MockHttpServletRequest` trên Servlet stack. Ứng dụng WebFlux dùng `WebTestClient` và các bộ cấu hình từ `SecurityMockServerConfigurers`. Ví dụ kiểm thử một người dùng giả lập trong Reactive:
+`SecurityMockMvcRequestPostProcessors.authentication(...)` is an API for `MockMvc` and `MockHttpServletRequest` on the Servlet stack. WebFlux applications use `WebTestClient` and configurers from `SecurityMockServerConfigurers`. Example testing a mocked user in Reactive:
 
 ```java
 WebTestClient securedClient = WebTestClient
@@ -582,18 +582,18 @@ securedClient.mutateWith(
     .expectStatus().isOk();
 ```
 
-Ví dụ chỉ áp dụng nếu ứng dụng Reactive có `GET /api/me` cho phép `ROLE_USER` và context WebFlux được cấu hình tương ứng. Với Reactive JWT có thể dùng `mockJwt()`; với Reactive OAuth2 Login/OIDC có các bộ hỗ trợ riêng tương ứng. Không truyền `RequestPostProcessor` của `MockMvc` trực tiếp vào `WebTestClient`.
+The example only applies if the Reactive application has `GET /api/me` permitting `ROLE_USER` and the WebFlux context is configured accordingly. For Reactive JWT you can use `mockJwt()`; for Reactive OAuth2 Login/OIDC there are corresponding dedicated helpers. Do not pass a `MockMvc` `RequestPostProcessor` directly to `WebTestClient`.
 
-## 13. Bài tập: tự dựng một `Authentication` có chủ đích
+## 13. Exercise: Building an Intentional `Authentication`
 
-Giả sử API `GET /api/tenants/{tenantId}/orders` yêu cầu authority `orders:read` và chỉ cho phép xem dữ liệu của cùng tenant.
+Suppose an API `GET /api/tenants/{tenantId}/orders` requires the `orders:read` authority and only allows viewing data for the matching tenant.
 
-1. Tạo `ActorPrincipal("lan", "north")` và một `UsernamePasswordAuthenticationToken` đã xác thực có `orders:read`. Assert request đến `/api/tenants/north/orders` thành công.
-2. Giữ nguyên principal nhưng đổi authority thành `orders:write`; mong đợi `403` từ filter chain.
-3. Giữ `orders:read` nhưng gọi `/api/tenants/south/orders`; mong đợi `403` từ kiểm tra tenant trong controller.
-4. Gửi cùng endpoint bằng `anonymous()`; xác định phản hồi theo `AuthenticationEntryPoint` thực tế, chẳng hạn `401` khi bật HTTP Basic.
-5. Thay `ActorPrincipal` bằng một principal kiểu `String` nhưng vẫn giữ authorities. Quan sát điều gì xảy ra khi controller yêu cầu `@AuthenticationPrincipal ActorPrincipal`.
-6. Tạo `Authentication` bằng factory `unauthenticated(...)` rồi giải thích vì sao `authentication(...)` không tự xác minh nó thành công.
-7. Nếu endpoint được đổi sang `POST`, bổ sung CSRF token hợp lệ khi kiểm tra authority và thêm test CSRF bị thiếu/sai riêng.
+1. Create `ActorPrincipal("lan", "north")` and an authenticated `UsernamePasswordAuthenticationToken` with `orders:read`. Assert that a request to `/api/tenants/north/orders` succeeds.
+2. Keep the same principal but change the authority to `orders:write`; expect `403` from the filter chain.
+3. Keep `orders:read` but call `/api/tenants/south/orders`; expect `403` from the controller's tenant check.
+4. Call the same endpoint with `anonymous()`; verify the response according to the actual `AuthenticationEntryPoint`, such as `401` when HTTP Basic is enabled.
+5. Replace `ActorPrincipal` with a `String` principal while keeping the authorities. Observe what happens when the controller expects `@AuthenticationPrincipal ActorPrincipal`.
+6. Create an `Authentication` via the `unauthenticated(...)` factory and explain why `authentication(...)` does not authenticate it automatically.
+7. If the endpoint is changed to `POST`, supply a valid CSRF token when testing authorities and add a separate test for missing/invalid CSRF.
 
-Mỗi ca cần chỉ ra rõ **kiểu `Authentication`**, **principal**, **authorities**, **trạng thái đã xác thực**, **rule HTTP** và **nơi tạo response**. Khi những thành phần này được kiểm soát tường minh, `authentication(auth)` trở thành công cụ mạnh để kiểm chứng hành vi phân quyền và sử dụng danh tính sau xác thực, đồng thời giữ ranh giới rõ ràng với các kiểm thử đăng nhập và xác minh token thực tế.
+Each case should clearly identify the **`Authentication` type**, **principal**, **authorities**, **authenticated state**, **HTTP rule**, and **where the response is produced**. When these elements are explicitly controlled, `authentication(auth)` becomes a powerful tool for verifying authorization and post-authentication identity usage while preserving a clear boundary from real login and real token validation tests.

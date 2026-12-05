@@ -1,43 +1,43 @@
-# Vai trò của Spring IoC, Spring Boot và JLine
+# The Roles of Spring IoC, Spring Boot, and JLine
 
-Khi xây dựng ứng dụng dòng lệnh bằng Spring Shell, ta cần giải quyết ba nhóm vấn đề khác nhau: quản lý các đối tượng và dịch vụ của ứng dụng, khởi tạo và cấu hình toàn bộ chương trình, và tương tác trực tiếp với người dùng qua terminal. Spring IoC, Spring Boot và JLine đảm nhiệm ba nhóm việc đó. Spring Shell kết nối chúng thành một môi trường để khai báo, phân tích và thực thi command.
+When building a command-line application with Spring Shell, you need to address three distinct groups of concerns: managing the application's objects and services, bootstrapping and configuring the overall program, and interacting directly with the user through a terminal. Spring IoC, Spring Boot, and JLine handle those three concerns. Spring Shell connects them into an environment for declaring, parsing, and executing commands.
 
-Hiểu đúng ranh giới giữa các thành phần giúp thiết kế ứng dụng CLI dễ mở rộng, dễ kiểm thử và dễ vận hành. Một command có thể gọi dịch vụ nghiệp vụ, dịch vụ có thể phụ thuộc repository hoặc client HTTP, trong khi người dùng vẫn thao tác với chương trình bằng prompt, phím tắt, lịch sử lệnh và gợi ý hoàn thành.
+Understanding the boundaries between these components helps you design a CLI application that is easy to extend, easy to test, and easy to operate. A command can call a business service, the service can depend on a repository or HTTP client, while the user interacts with the program through prompts, keyboard shortcuts, command history, and completion suggestions.
 
-## 1. Bức tranh tổng thể
+## 1. The big picture
 
-Có thể hình dung một ứng dụng Spring Shell qua bốn thành phần:
+You can think of a Spring Shell application in terms of four components:
 
-- **Spring IoC Container** quản lý vòng đời các object của ứng dụng, tạo bean và kết nối các dependency.
-- **Spring Boot** khởi động ứng dụng, nạp cấu hình và tự động thiết lập các thành phần hạ tầng phù hợp.
-- **JLine** cung cấp lớp tương tác với terminal như đọc dòng lệnh, di chuyển con trỏ, lịch sử lệnh, completion và hiển thị prompt.
-- **Spring Shell** cung cấp mô hình command và runtime để ánh xạ lệnh người dùng nhập thành lời gọi method trong ứng dụng.
+- **Spring IoC Container** manages the lifecycle of application objects, creates beans, and wires dependencies.
+- **Spring Boot** starts the application, loads configuration, and automatically configures the appropriate infrastructure components.
+- **JLine** provides the terminal interaction layer such as line reading, cursor movement, command history, completion, and prompt display.
+- **Spring Shell** provides the command model and runtime to map commands entered by the user into method calls inside the application.
 
-Ba công nghệ được đề cập không thay thế nhau. Spring IoC không phải bộ đọc command; Spring Boot không phải thư viện chỉnh sửa dòng nhập; JLine không quản lý service nghiệp vụ. Spring Shell đứng ở lớp ứng dụng CLI, sử dụng các khả năng nền tảng này để tạo thành trải nghiệm thống nhất.
+The first three technologies do not replace each other. Spring IoC is not a command reader; Spring Boot is not a line-editing library; JLine does not manage business services. Spring Shell sits at the CLI application layer, leveraging these foundational capabilities to deliver a unified experience.
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng tại terminal"] --> J["JLine<br/>Đọc dòng nhập và hiển thị"]
-    J --> S["Spring Shell<br/>Phân tích và phân phối command"]
+    U["User at terminal"] --> J["JLine<br/>Reads input lines and displays output"]
+    J --> S["Spring Shell<br/>Parses and dispatches commands"]
     S --> C["Command bean"]
-    C --> V["Service nghiệp vụ"]
-    V --> R["Repository / API / tài nguyên"]
-    B["Spring Boot<br/>Khởi động và cấu hình"] --> I["Spring IoC Container"]
-    I -. quản lý bean .-> C
-    I -. quản lý bean .-> V
-    B -. thiết lập runtime .-> S
-    B -. tích hợp terminal .-> J
+    C --> V["Business service"]
+    V --> R["Repository / API / resource"]
+    B["Spring Boot<br/>Bootstraps and configures"] --> I["Spring IoC Container"]
+    I -. manages beans .-> C
+    I -. manages beans .-> V
+    B -. sets up runtime .-> S
+    B -. integrates terminal .-> J
 ~~~
 
-Sơ đồ thể hiện hai luồng liên quan. Luồng khởi động do Spring Boot điều phối và tạo Spring ApplicationContext. Trong context đó, Spring IoC quản lý các bean, bao gồm command và service. Khi ứng dụng đã sẵn sàng, luồng tương tác nhận dữ liệu từ terminal, chuyển qua Spring Shell để tìm command phù hợp và gọi method tương ứng.
+The diagram illustrates two related flows. The startup flow is orchestrated by Spring Boot and creates the Spring ApplicationContext. Within that context, Spring IoC manages beans, including commands and services. Once the application is ready, the interactive flow receives input from the terminal, routes it through Spring Shell to find the matching command, and invokes the corresponding method.
 
-## 2. Spring IoC: quản lý object và dependency
+## 2. Spring IoC: managing objects and dependencies
 
-### 2.1. Vấn đề khi tự tạo object
+### 2.1. The problem with instantiating objects manually
 
-Giả sử ứng dụng có command tra cứu khách hàng. Command cần một CustomerService; service lại cần CustomerRepository để đọc dữ liệu.
+Suppose the application has a command to look up a customer. The command needs a CustomerService; the service, in turn, needs a CustomerRepository to read data.
 
-Nếu tự khởi tạo object bằng toán tử new, command phải biết cách tạo service, service phải biết cách tạo repository. Khi cấu trúc ứng dụng lớn lên, việc khởi tạo bị phân tán ở nhiều nơi:
+If you instantiate objects manually with the `new` operator, the command must know how to create the service, and the service must know how to create the repository. As the application grows, object creation becomes scattered across many places:
 
 ~~~java
 CustomerRepository repository = new CustomerRepository();
@@ -45,21 +45,21 @@ CustomerService service = new CustomerService(repository);
 CustomerCommands commands = new CustomerCommands(service);
 ~~~
 
-Cách làm này có thể hoạt động trong ví dụ nhỏ, nhưng các lớp dần phụ thuộc vào cách tạo cụ thể của nhau. Việc thay repository thật bằng repository giả khi kiểm thử, thay cấu hình kết nối theo môi trường, hoặc quản lý tài nguyên cần đóng sẽ khó hơn.
+This approach may work in a small example, but classes gradually become tightly coupled to how each other is constructed. Replacing a real repository with a fake repository during testing, switching connection settings per environment, or managing resources that must be closed becomes harder.
 
-### 2.2. Inversion of Control và Dependency Injection
+### 2.2. Inversion of Control and Dependency Injection
 
-Inversion of Control (IoC) là nguyên tắc chuyển quyền điều phối việc tạo và kết nối object từ mã ứng dụng sang một thành phần quản lý bên ngoài. Trong Spring, thành phần đó là IoC Container, thường được truy cập thông qua ApplicationContext.
+Inversion of Control (IoC) is the principle of delegating the orchestration of object creation and wiring from application code to an external manager. In Spring, that manager is the IoC Container, typically accessed through ApplicationContext.
 
-Các object do Spring quản lý được gọi là **bean**. Container có thể:
+Objects managed by Spring are called **beans**. The container can:
 
-1. Phát hiện bean từ component scanning, chẳng hạn các lớp có annotation như **@Component**, **@Service** hoặc **@Repository**.
-2. Tạo bean từ các phương thức **@Bean** trong lớp cấu hình.
-3. Tìm dependency phù hợp và inject vào bean cần sử dụng.
-4. Quản lý callback vòng đời, scope và các xử lý liên quan đến bean.
-5. Cung cấp bean cho những thành phần khác trong ứng dụng.
+1. Discover beans through component scanning, such as classes annotated with **@Component**, **@Service**, or **@Repository**.
+2. Create beans from **@Bean** methods in configuration classes.
+3. Locate matching dependencies and inject them into consuming beans.
+4. Manage lifecycle callbacks, scopes, and bean-related processing.
+5. Supply beans to other components across the application.
 
-Dependency Injection (DI) là một cách thực hiện IoC: thay vì một lớp tự tìm hoặc tự tạo dependency, dependency được truyền vào từ bên ngoài. Constructor injection thường là lựa chọn rõ ràng vì dependency bắt buộc được thể hiện ngay trong constructor.
+Dependency Injection (DI) is one way to implement IoC: instead of a class looking up or creating its own dependencies, dependencies are passed in from outside. Constructor injection is usually the clearest option because required dependencies are explicit in the constructor.
 
 ~~~java
 @Service
@@ -76,11 +76,11 @@ public class CustomerService {
 }
 ~~~
 
-Spring tạo CustomerService và truyền một bean CustomerRepository phù hợp vào constructor. CustomerService chỉ cần biết hợp đồng mà nó sử dụng; nó không cần biết repository được tạo ra ở đâu hoặc cấu hình kết nối thế nào.
+Spring instantiates CustomerService and passes a matching CustomerRepository bean into the constructor. CustomerService only needs to know the contract it uses; it does not need to know where the repository was created or how connections are configured.
 
-### 2.3. IoC trong ứng dụng Spring Shell
+### 2.3. IoC in a Spring Shell application
 
-Command cũng là một thành phần của ứng dụng và có thể được Spring quản lý như bean. Khi command cần service, ta khai báo dependency qua constructor:
+A command is also an application component and can be managed by Spring as a bean. When a command needs a service, you declare the dependency via the constructor:
 
 ~~~java
 @ShellComponent
@@ -91,31 +91,31 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @ShellMethod(key = "customer find", value = "Tra cứu khách hàng theo mã")
+    @ShellMethod(key = "customer find", value = "Look up a customer by ID")
     public String find(@ShellOption(value = "--id") long id) {
         return customerService.findById(id);
     }
 }
 ~~~
 
-Trong ví dụ này, Spring Shell nhận diện method là một command thông qua annotation. Spring IoC chịu trách nhiệm tạo CustomerCommands và inject CustomerService. Khi người dùng chạy command, Spring Shell gọi method trên bean đã được quản lý.
+In this example, Spring Shell recognizes the method as a command through annotations. Spring IoC is responsible for creating CustomerCommands and injecting CustomerService. When the user runs the command, Spring Shell invokes the method on the managed bean.
 
-Điều này mang lại một số lợi ích:
+This brings several benefits:
 
-- **Tách trách nhiệm:** command xử lý giao tiếp đầu vào/đầu ra; service xử lý nghiệp vụ.
-- **Dễ kiểm thử:** có thể tạo command với một service giả hoặc mock, hoặc kiểm thử service độc lập.
-- **Dễ thay thế implementation:** cấu hình bean có thể thay đổi theo môi trường mà command không cần biết chi tiết.
-- **Quản lý vòng đời tập trung:** các dependency dùng chung như repository, client hoặc cấu hình được quản lý nhất quán.
+- **Separation of concerns:** commands handle input/output interaction; services handle business logic.
+- **Ease of testing:** you can instantiate a command with a fake or mock service, or test the service independently.
+- **Easy implementation replacement:** bean configuration can change per environment without the command needing to know the details.
+- **Centralized lifecycle management:** shared dependencies such as repositories, clients, or configuration are managed consistently.
 
-IoC Container không phân tích chuỗi lệnh mà người dùng nhập. Nó bảo đảm các object mà Spring Shell cần gọi đã được tạo và kết nối đúng.
+The IoC Container does not parse the command string entered by the user. It ensures that the objects Spring Shell needs to invoke have already been created and properly wired.
 
-## 3. Spring Boot: khởi động và cấu hình ứng dụng
+## 3. Spring Boot: bootstrapping and configuring the application
 
-Spring Framework cung cấp IoC Container và nhiều cơ chế nền tảng, nhưng một ứng dụng vẫn cần mã khởi động, cấu hình và cách tích hợp các thư viện. Spring Boot giảm phần cấu hình thủ công này bằng cơ chế auto-configuration, starter và các quy ước khởi tạo.
+Spring Framework provides the IoC Container and many foundational mechanisms, but an application still needs startup code, configuration, and library integration. Spring Boot reduces this manual configuration through auto-configuration, starters, and startup conventions.
 
-### 3.1. Điểm vào của chương trình
+### 3.1. Program entry point
 
-Một ứng dụng Spring Boot thường bắt đầu tại method main:
+A Spring Boot application typically begins at the main method:
 
 ~~~java
 @SpringBootApplication
@@ -126,87 +126,87 @@ public class CustomerCliApplication {
 }
 ~~~
 
-**@SpringBootApplication** kết hợp các chức năng thường dùng: đánh dấu lớp cấu hình, bật auto-configuration và kích hoạt component scanning từ package của lớp ứng dụng. **SpringApplication.run(...)** khởi tạo môi trường chạy, tạo ApplicationContext, nạp cấu hình và làm cho các bean sẵn sàng hoạt động.
+**@SpringBootApplication** combines commonly used capabilities: marking a configuration class, enabling auto-configuration, and activating component scanning from the application class's package. **SpringApplication.run(...)** initializes the runtime environment, creates the ApplicationContext, loads configuration, and makes beans ready for use.
 
-Khi tích hợp Spring Shell, các cấu hình tự động và bean do thư viện cung cấp giúp ứng dụng thiết lập command runtime cùng các thành phần terminal cần thiết. Người phát triển tập trung vào command và nghiệp vụ thay vì phải tự dựng toàn bộ hạ tầng khởi động.
+When integrating Spring Shell, the auto-configurations and beans provided by the library set up the command runtime along with the required terminal components. Developers focus on commands and business logic instead of building the entire startup infrastructure manually.
 
-### 3.2. Những việc Spring Boot đảm nhiệm
+### 3.2. What Spring Boot handles
 
-**Khởi tạo ApplicationContext.** Spring Boot tạo và làm mới context, từ đó Spring IoC quản lý các bean trong ứng dụng.
+**Initializing the ApplicationContext.** Spring Boot creates and refreshes the context, from which Spring IoC manages the beans in the application.
 
-**Auto-configuration.** Boot dựa trên classpath, bean hiện có và cấu hình để lựa chọn các thiết lập phù hợp. Khi thêm starter tương ứng, ứng dụng có thể nhận được cấu hình tích hợp mà không cần khai báo từng thành phần bằng tay.
+**Auto-configuration.** Boot inspects the classpath, existing beans, and configuration to choose suitable settings. When you add the corresponding starter, the application can receive integrated configuration without declaring each component manually.
 
-**Quản lý cấu hình bên ngoài.** Các giá trị như địa chỉ API, thông tin kết nối, chế độ hoạt động hoặc mức log có thể được đưa vào file cấu hình, biến môi trường hay tham số khởi động. Nhờ đó, cùng một gói ứng dụng có thể chạy ở nhiều môi trường với cấu hình khác nhau.
+**Externalized configuration.** Values such as API URLs, connection details, operating modes, or log levels can be placed in configuration files, environment variables, or startup arguments. As a result, the same application package can run across multiple environments with different configurations.
 
-**Quản lý dependency và đóng gói.** Hệ sinh thái starter và cơ chế quản lý dependency giúp chọn các thư viện tương thích. Ứng dụng cũng có thể được đóng gói và chạy theo cách triển khai của Spring Boot.
+**Dependency management and packaging.** The starter ecosystem and dependency management mechanism help select compatible libraries. The application can also be packaged and executed using Spring Boot's deployment model.
 
-**Tích hợp các thành phần hạ tầng.** Boot tạo nền tảng để Spring Shell đăng ký command, thiết lập runtime và tích hợp với terminal.
+**Integrating infrastructure components.** Boot provides the foundation for Spring Shell to register commands, set up the runtime, and integrate with the terminal.
 
-### 3.3. Boot không thay thế Spring Shell
+### 3.3. Boot does not replace Spring Shell
 
-Spring Boot giúp ứng dụng Spring khởi động thuận tiện, nhưng bản thân Boot không định nghĩa ý nghĩa của một command như customer find, cũng không cung cấp đầy đủ mô hình khai báo command của Spring Shell.
+Spring Boot makes starting a Spring application convenient, yet Boot itself neither defines the meaning of a command like `customer find` nor provides Spring Shell's full command declaration model.
 
-Có thể phân biệt như sau:
+You can distinguish them as follows:
 
-| Câu hỏi | Thành phần chính |
+| Question | Primary component |
 |---|---|
-| Ứng dụng bắt đầu chạy từ đâu? | Spring Boot |
-| Bean nào cần được tạo và kết nối với nhau? | Spring IoC Container |
-| Chuỗi customer find --id 1001 tương ứng với method nào? | Spring Shell |
-| Người dùng di chuyển con trỏ, dùng lịch sử hoặc nhận gợi ý trong terminal ra sao? | JLine |
+| Where does the application start running? | Spring Boot |
+| Which beans need to be created and wired together? | Spring IoC Container |
+| Which method corresponds to the string `customer find --id 1001`? | Spring Shell |
+| How does the user move the cursor, use history, or get suggestions in the terminal? | JLine |
 
-## 4. JLine: lớp tương tác với terminal
+## 4. JLine: the terminal interaction layer
 
-### 4.1. Terminal cần nhiều hơn việc đọc một chuỗi
+### 4.1. A terminal needs more than reading a string
 
-Một chương trình CLI đơn giản có thể đọc dữ liệu bằng Scanner hoặc System.in. Tuy nhiên, trải nghiệm tương tác tốt thường cần nhiều khả năng hơn:
+A simple CLI program can read input using Scanner or System.in. However, a good interactive experience usually requires more capabilities:
 
-- Người dùng có thể di chuyển con trỏ, sửa một phần dòng lệnh và xóa ký tự.
-- Lệnh đã chạy được lưu trong history để gọi lại.
-- Khi gõ command hoặc tham số, chương trình có thể gợi ý phần còn lại.
-- Prompt, màu sắc và ký tự điều khiển được hiển thị phù hợp với terminal.
-- Chương trình xử lý khác biệt giữa các môi trường terminal và hệ điều hành.
+- Users can move the cursor, edit part of the command line, and delete characters.
+- Previously run commands are saved in history for recall.
+- While typing a command or parameter, the program can suggest the rest.
+- Prompts, colors, and control characters render appropriately for the terminal.
+- The program handles differences across terminal environments and operating systems.
 
-JLine là thư viện Java cung cấp các API để làm việc với terminal và dòng nhập tương tác. Spring Shell sử dụng JLine làm một phần nền tảng cho trải nghiệm shell.
+JLine is a Java library that provides APIs for working with terminals and interactive input lines. Spring Shell uses JLine as a foundational layer for the shell experience.
 
-### 4.2. Các khả năng thường gặp của JLine
+### 4.2. Common JLine capabilities
 
-**Line editing:** hỗ trợ sửa dòng đang nhập, di chuyển con trỏ, chọn và xóa nội dung theo các thao tác bàn phím.
+**Line editing:** supports editing the line being typed, moving the cursor, and selecting or deleting text via keyboard shortcuts.
 
-**Command history:** lưu các dòng đã nhập để người dùng duyệt lại và chạy lại lệnh trước đó.
+**Command history:** stores entered lines so users can browse back and re-run previous commands.
 
-**Completion:** hiển thị gợi ý khi người dùng nhấn phím hoàn thành. Trong ứng dụng Spring Shell, metadata của command và tham số có thể được dùng để cung cấp các gợi ý phù hợp.
+**Completion:** displays suggestions when the user presses the completion key. In a Spring Shell application, command and parameter metadata can be used to provide relevant suggestions.
 
-**Prompt và hiển thị terminal:** hỗ trợ xây dựng prompt, định dạng văn bản và sử dụng các khả năng hiển thị của terminal.
+**Prompt and terminal rendering:** helps construct prompts, format text, and leverage terminal display capabilities.
 
-**Terminal abstraction:** cung cấp lớp trừu tượng để ứng dụng làm việc với nhiều loại terminal mà không phải tự xử lý toàn bộ chi tiết nền tảng.
+**Terminal abstraction:** provides an abstraction layer so the application works across various terminal types without handling every low-level platform detail itself.
 
-### 4.3. JLine phối hợp với Spring Shell
+### 4.3. JLine working together with Spring Shell
 
-JLine xử lý tương tác ở lớp terminal. Spring Shell hiểu cấu trúc command của ứng dụng và điều phối việc thực thi. Ví dụ, khi người dùng nhập:
+JLine handles interaction at the terminal layer. Spring Shell understands the application's command structure and coordinates execution. For example, when the user types:
 
 ~~~text
 shell:> customer find --id 1001
 ~~~
 
-JLine thu nhận dòng nhập. Spring Shell phân tích tên command và đối số, tìm command tương ứng, chuyển giá trị 1001 vào tham số id, rồi gọi method trên command bean. Method sử dụng service để xử lý nghiệp vụ và trả kết quả. Spring Shell đưa kết quả ra terminal thông qua lớp tương tác.
+JLine captures the input line. Spring Shell parses the command name and arguments, looks up the matching command, passes the value `1001` into the `id` parameter, and invokes the method on the command bean. The method uses the service to perform business logic and returns a result. Spring Shell writes the result to the terminal through the interaction layer.
 
-Như vậy, JLine không cần biết khách hàng là gì hoặc quy tắc tra cứu ra sao. Nó tập trung vào thao tác terminal. Spring Shell xử lý ý nghĩa của command và lời gọi. Các bean nghiệp vụ vẫn được Spring IoC quản lý.
+Thus, JLine does not need to know what a customer is or how lookup rules work. It focuses on terminal operations. Spring Shell handles command semantics and invocation. Business beans remain managed by Spring IoC.
 
-Khi sử dụng Spring Shell, phần lớn ứng dụng không cần tự tạo và quản lý Terminal hay LineReader của JLine. Chỉ nên làm việc trực tiếp với API JLine khi có yêu cầu terminal đặc thù mà abstraction sẵn có của Spring Shell chưa đáp ứng.
+When using Spring Shell, most applications do not need to create and manage JLine's Terminal or LineReader directly. Only work directly with JLine APIs when you have specialized terminal requirements not covered by Spring Shell's built-in abstractions.
 
-## 5. Luồng khởi động và thực thi một command
+## 5. Startup flow and command execution flow
 
-Hai luồng dưới đây cho thấy vai trò của từng thành phần trong vòng đời một ứng dụng CLI.
+The two flows below show the role of each component in the lifecycle of a CLI application.
 
-### 5.1. Luồng khởi động
+### 5.1. Startup flow
 
-1. JVM gọi method main của lớp ứng dụng.
-2. SpringApplication.run(...) của Spring Boot bắt đầu quá trình khởi động.
-3. Boot đọc cấu hình, áp dụng auto-configuration và tạo ApplicationContext.
-4. Spring IoC phát hiện hoặc đăng ký các bean, sau đó tạo và inject dependency.
-5. Cấu hình Spring Shell thiết lập command runtime; các thành phần terminal như JLine được tích hợp.
-6. Ứng dụng sẵn sàng nhận lệnh theo chế độ chạy đã cấu hình.
+1. The JVM invokes the application class's main method.
+2. Spring Boot's SpringApplication.run(...) begins the startup process.
+3. Boot reads configuration, applies auto-configuration, and creates the ApplicationContext.
+4. Spring IoC discovers or registers beans, then instantiates them and injects dependencies.
+5. Spring Shell configuration sets up the command runtime; terminal components such as JLine are integrated.
+6. The application is ready to accept commands according to the configured execution mode.
 
 ~~~mermaid
 sequenceDiagram
@@ -216,49 +216,49 @@ sequenceDiagram
     participant Shell as Spring Shell
     participant JLine
     Main->>Boot: SpringApplication.run()
-    Boot->>IoC: Tạo ApplicationContext
-    IoC->>IoC: Tạo bean và inject dependency
-    Boot->>Shell: Khởi tạo command runtime
-    Shell->>JLine: Thiết lập tương tác terminal
-    JLine-->>Shell: Terminal sẵn sàng
-    Shell-->>Main: Ứng dụng sẵn sàng
+    Boot->>IoC: Create ApplicationContext
+    IoC->>IoC: Create beans and inject dependencies
+    Boot->>Shell: Initialize command runtime
+    Shell->>JLine: Set up terminal interaction
+    JLine-->>Shell: Terminal ready
+    Shell-->>Main: Application ready
 ~~~
 
-### 5.2. Luồng thực thi command tương tác
+### 5.2. Interactive command execution flow
 
-1. Người dùng nhập một dòng lệnh tại prompt.
-2. JLine đọc và hỗ trợ chỉnh sửa dòng nhập.
-3. Spring Shell phân tích command, đối số và tùy chọn.
-4. Spring Shell xác định method command tương ứng và chuyển đổi dữ liệu đầu vào sang kiểu tham số.
-5. Method command gọi service đã được inject bởi Spring IoC.
-6. Service thực hiện nghiệp vụ và trả kết quả.
-7. Spring Shell hiển thị kết quả cho người dùng qua terminal.
+1. The user types a command line at the prompt.
+2. JLine reads and supports editing the input line.
+3. Spring Shell parses the command, arguments, and options.
+4. Spring Shell identifies the corresponding command method and converts input data to parameter types.
+5. The command method invokes the service injected by Spring IoC.
+6. The service executes business logic and returns a result.
+7. Spring Shell displays the result to the user through the terminal.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant JLine
     participant Shell as Spring Shell
     participant Command as Command bean
     participant Service as Service bean
     User->>JLine: customer find --id 1001
-    JLine->>Shell: Dòng lệnh đã nhập
-    Shell->>Shell: Phân tích command và đối số
-    Shell->>Command: Gọi method find(id=1001)
+    JLine->>Shell: Entered command line
+    Shell->>Shell: Parse command and arguments
+    Shell->>Command: Invoke method find(id=1001)
     Command->>Service: findById(1001)
-    Service-->>Command: Kết quả nghiệp vụ
-    Command-->>Shell: Chuỗi kết quả
-    Shell-->>JLine: Nội dung cần hiển thị
-    JLine-->>User: Hiển thị kết quả
+    Service-->>Command: Business result
+    Command-->>Shell: Result string
+    Shell-->>JLine: Content to display
+    JLine-->>User: Display result
 ~~~
 
-Trong luồng này, Spring IoC đã hoàn thành việc tạo command và service từ trước khi method được gọi. Việc gọi command không đồng nghĩa với việc tạo lại toàn bộ dependency ở mỗi lần người dùng nhập lệnh.
+In this flow, Spring IoC has already finished creating the command and service before the method is invoked. Invoking a command does not mean recreating all dependencies every time the user enters a command.
 
-## 6. Ví dụ kết hợp các thành phần
+## 6. Example combining the components
 
-Ví dụ sau minh họa cách tổ chức một command tra cứu khách hàng. Các import được lược bỏ để tập trung vào quan hệ giữa các lớp.
+The following example illustrates how to organize a customer lookup command. Imports are omitted to focus on the relationships between classes.
 
-Lớp khởi động:
+Startup class:
 
 ~~~java
 @SpringBootApplication
@@ -269,7 +269,7 @@ public class CustomerCliApplication {
 }
 ~~~
 
-Service chứa logic ứng dụng:
+Service containing application logic:
 
 ~~~java
 @Service
@@ -278,12 +278,12 @@ public class CustomerService {
         if (id == 1001L) {
             return "1001 - Nguyen An";
         }
-        return "Không tìm thấy khách hàng có mã " + id;
+        return "Customer not found with ID " + id;
     }
 }
 ~~~
 
-Command công bố giao diện cho người dùng:
+Command exposing the interface to the user:
 
 ~~~java
 @ShellComponent
@@ -294,73 +294,72 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @ShellMethod(key = "customer find", value = "Tra cứu khách hàng theo mã")
+    @ShellMethod(key = "customer find", value = "Look up a customer by ID")
     public String find(@ShellOption(value = "--id") long id) {
         return customerService.findById(id);
     }
 }
 ~~~
 
-Khi ứng dụng chạy, Spring Boot khởi tạo context. Spring IoC phát hiện CustomerService và CustomerCommands, tạo hai bean và inject CustomerService vào constructor của CustomerCommands. Spring Shell nhận diện method find là command customer find. JLine cung cấp trải nghiệm nhập lệnh trong phiên terminal tương tác.
+When the application runs, Spring Boot initializes the context. Spring IoC discovers CustomerService and CustomerCommands, creates both beans, and injects CustomerService into CustomerCommands's constructor. Spring Shell recognizes the `find` method as the `customer find` command. JLine provides the command-entry experience in the interactive terminal session.
 
-Ví dụ phiên chạy:
+Example session output:
 
 ~~~text
 shell:> customer find --id 1001
 1001 - Nguyen An
 
 shell:> customer find --id 2002
-Không tìm thấy khách hàng có mã 2002
+Customer not found with ID 2002
 ~~~
 
-Các lớp có ranh giới trách nhiệm rõ ràng: lớp main khởi động ứng dụng, command nhận và trình bày yêu cầu, service xử lý nghiệp vụ. Khi thay cách lưu trữ khách hàng, có thể bổ sung repository và inject vào service mà không cần thay đổi cách JLine đọc dòng lệnh.
+The classes have clear responsibility boundaries: the main class starts the application, the command accepts and presents requests, and the service handles business logic. When changing how customers are stored, you can add a repository and inject it into the service without changing how JLine reads command lines.
 
-Ví dụ dùng mô hình annotation command phổ biến của Spring Shell. Khi triển khai, cần sử dụng API và cấu hình phù hợp với phiên bản Spring Shell được chọn trong dự án.
+The example uses Spring Shell's common annotation-based command model. When implementing, use the API and configuration appropriate for the Spring Shell version chosen in your project.
 
-## 7. Chế độ tương tác và chế độ chạy command/script
+## 7. Interactive mode and command/script execution mode
 
-Ứng dụng CLI có thể được sử dụng theo nhiều cách. Trong phiên **interactive**, người dùng làm việc liên tục tại prompt. Các tính năng line editing, history và completion của JLine có giá trị rõ rệt.
+A CLI application can be used in multiple ways. In an **interactive** session, the user works continuously at the prompt. JLine's line editing, history, and completion features provide clear value.
 
-Trong chế độ **non-interactive** hoặc khi chạy command/script, đầu vào có thể được cung cấp sẵn từ tham số, script hay tiến trình gọi chương trình. Khi đó, trải nghiệm chỉnh sửa dòng lệnh tương tác có thể không xuất hiện hoặc không cần thiết. Tuy nhiên, mô hình bean, dependency injection và logic command vẫn thuộc ứng dụng Spring.
+In **non-interactive** mode or when running commands/scripts, input may be supplied upfront via arguments, a script, or a calling process. In that case, interactive line-editing features may not appear or may be unnecessary. However, the bean model, dependency injection, and command logic still belong to the Spring application.
 
-Điểm cần nhớ là ba thành phần vẫn giữ vai trò riêng:
+The key point to remember is that each component keeps its own role:
 
-- Spring Boot chuẩn bị ứng dụng và cấu hình runtime.
-- Spring IoC cung cấp command bean cùng các dependency của chúng.
-- Spring Shell điều phối command trong cả quy trình thực thi phù hợp.
-- JLine hỗ trợ trải nghiệm terminal tương tác khi chế độ chạy cần đến nó.
+- Spring Boot prepares the application and runtime configuration.
+- Spring IoC provides command beans along with their dependencies.
+- Spring Shell dispatches commands across the appropriate execution flow.
+- JLine supports the interactive terminal experience when the execution mode requires it.
 
-Khi thiết kế command dùng được cả từ người dùng trực tiếp lẫn script, nên ưu tiên tham số rõ ràng, kết quả có cấu trúc ổn định và mã thoát phù hợp. Không nên để logic nghiệp vụ phụ thuộc vào thao tác bàn phím hoặc trạng thái hiển thị của terminal.
+When designing commands usable both directly by users and from scripts, prefer explicit parameters, stably structured output, and appropriate exit codes. Do not let business logic depend on keyboard interactions or terminal display state.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Spring IoC đọc và phân tích command. | Spring IoC quản lý bean và dependency; Spring Shell phân tích và phân phối command. |
-| Spring Boot chính là framework CLI. | Boot khởi động và cấu hình ứng dụng; Spring Shell cung cấp mô hình và runtime cho command. |
-| JLine xử lý nghiệp vụ của command. | JLine xử lý terminal và dòng nhập; nghiệp vụ thuộc service của ứng dụng. |
-| Mỗi lần gọi command phải tạo mới service. | Bean do Spring quản lý thường được tạo theo scope đã cấu hình; command sử dụng dependency được inject. |
-| Dùng Spring Shell thì luôn phải gọi trực tiếp API JLine. | Spring Shell đã tích hợp JLine cho các chức năng terminal thông dụng; chỉ dùng trực tiếp khi có nhu cầu đặc thù. |
-| Chạy script cần toàn bộ tính năng tương tác của JLine. | Script và non-interactive thường không cần line editing hoặc prompt tương tác. |
+| Spring IoC reads and parses commands. | Spring IoC manages beans and dependencies; Spring Shell parses and dispatches commands. |
+| Spring Boot itself is the CLI framework. | Boot starts and configures the application; Spring Shell provides the command model and runtime. |
+| JLine handles command business logic. | JLine handles the terminal and input lines; business logic belongs to application services. |
+| A new service must be created on every command invocation. | Spring-managed beans are typically created according to their configured scope; commands use injected dependencies. |
+| Using Spring Shell means always calling JLine APIs directly. | Spring Shell already integrates JLine for common terminal features; use it directly only for specialized needs. |
+| Running scripts requires all interactive features of JLine. | Script and non-interactive modes typically do not need line editing or an interactive prompt. |
 
-Một lỗi thiết kế phổ biến là đặt toàn bộ truy cập dữ liệu và quy tắc nghiệp vụ trực tiếp trong method command. Cách đó khiến command khó kiểm thử và khó tái sử dụng. Nên giữ command mỏng, chuyển nghiệp vụ sang service và để Spring IoC kết nối các thành phần.
+A common design mistake is placing all data access and business rules directly inside the command method. That makes commands hard to test and hard to reuse. Keep commands thin, move business logic into services, and let Spring IoC wire the components.
 
-Một lỗi khác là tự khởi tạo dependency bằng new bên trong command trong khi dependency đó đã được cấu hình như bean Spring. Việc này có thể bỏ qua cấu hình, proxy hoặc vòng đời do container quản lý. Hãy ưu tiên constructor injection cho dependency thuộc ứng dụng Spring.
+Another mistake is manually instantiating a dependency with `new` inside a command when that dependency is already configured as a Spring bean. Doing so can bypass configuration, proxies, or container-managed lifecycles. Prefer constructor injection for dependencies belonging to the Spring application.
 
-## 9. Kiểm thử theo đúng ranh giới trách nhiệm
+## 9. Testing along the right responsibility boundaries
 
-Phân tách ba lớp cũng giúp chọn cách kiểm thử phù hợp:
+Separating the layers also helps choose the right testing approach:
 
-- **Service:** kiểm thử độc lập quy tắc nghiệp vụ bằng unit test. Không cần khởi động terminal hay Spring Shell nếu logic không phụ thuộc chúng.
-- **Command:** kiểm tra việc nhận tham số, gọi đúng service và định dạng kết quả. Có thể cung cấp service giả để kiểm soát đầu vào và đầu ra.
-- **Tích hợp Spring:** dùng kiểm thử context khi cần xác minh component scanning, bean wiring hoặc cấu hình auto-configuration.
-- **Terminal/JLine:** kiểm tra tích hợp terminal khi ứng dụng có cấu hình prompt, completion hoặc hành vi nhập liệu tùy biến.
+- **Service:** test business rules independently with unit tests. There is no need to start a terminal or Spring Shell if the logic does not depend on them.
+- **Command:** verify parameter reception, calling the right service, and formatting results. You can supply a fake service to control inputs and outputs.
+- **Spring integration:** use context tests when you need to verify component scanning, bean wiring, or auto-configuration settings.
+- **Terminal/JLine:** run terminal integration tests when the application has custom prompt, completion, or input-handling configuration.
 
-Không nên dùng kiểm thử terminal để xác minh mọi quy tắc nghiệp vụ. Kiểm thử ở đúng lớp giúp xác định lỗi nhanh hơn: lỗi tạo bean thuộc cấu hình Spring, lỗi ánh xạ command thuộc Spring Shell, lỗi nhập liệu thuộc lớp terminal, còn lỗi xử lý dữ liệu thuộc service.
+Do not use terminal tests to verify every business rule. Testing at the right layer helps isolate failures faster: bean creation errors belong to Spring configuration, command mapping errors belong to Spring Shell, input errors belong to the terminal layer, and data-processing errors belong to the service.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Trong một ứng dụng Spring Shell, Spring IoC, Spring Boot và JLine tạo thành nền tảng cho các trách nhiệm khác nhau. Spring IoC quản lý object và dependency; Spring Boot khởi động, cấu hình và tích hợp ứng dụng; JLine cung cấp trải nghiệm làm việc với terminal. Spring Shell kết nối các khả năng đó bằng cách biến method của bean thành command có thể gọi từ dòng lệnh.
+In a Spring Shell application, Spring IoC, Spring Boot, and JLine form the foundation for distinct responsibilities. Spring IoC manages objects and dependencies; Spring Boot starts, configures, and integrates the application; JLine provides the terminal interaction experience. Spring Shell ties these capabilities together by turning bean methods into commands callable from the command line.
 
-Khi hiểu rõ sự phối hợp này, ta có thể tổ chức ứng dụng theo hướng command mỏng, service tập trung nghiệp vụ và dependency được quản lý qua container. Cách tổ chức đó hỗ trợ cả phiên CLI tương tác lẫn quy trình chạy command/script, đồng thời giúp ứng dụng dễ mở rộng và kiểm thử.
-
+When you understand how they collaborate, you can structure your application with thin commands, business-focused services, and container-managed dependencies. That organization supports both interactive CLI sessions and command/script execution workflows while keeping the application easy to extend and test.

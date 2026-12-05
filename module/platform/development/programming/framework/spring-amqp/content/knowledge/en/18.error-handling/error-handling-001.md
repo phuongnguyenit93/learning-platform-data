@@ -1,23 +1,23 @@
-# Lỗi kết nối, lỗi chuyển đổi thông điệp và lỗi nghiệp vụ trong Spring AMQP
+# Connection Errors, Message Conversion Errors, and Business Errors in Spring AMQP
 
-Một hệ thống dùng **RabbitMQ và Spring AMQP** có thể gặp lỗi ở nhiều thời điểm khác nhau: ứng dụng chưa kết nối được broker, một message đến queue nhưng không thể giải mã, hoặc `@RabbitListener` nhận payload hợp lệ rồi thất bại khi ghi database. Cả ba trường hợp có thể xuất hiện trong log dưới dạng exception, nhưng **không nên áp dụng cùng một chiến lược retry**.
+A system using **RabbitMQ and Spring AMQP** can encounter errors at different points: the application cannot connect to the broker, a message arrives at a queue but cannot be decoded, or `@RabbitListener` receives a valid payload and then fails when writing to the database. All three cases may appear in the logs as exceptions, yet **the same retry strategy should not be applied to them**.
 
-Ví dụ, service xử lý đơn hàng nhận sự kiện `order.created`:
+For example, an order-processing service receives an `order.created` event:
 
-- RabbitMQ tạm thời không thể truy cập → lỗi **kết nối/hạ tầng**; cần phát hiện, khôi phục connection và tránh làm mất trạng thái publish chưa xác nhận.
-- Producer gửi body không phải JSON, trong khi consumer chỉ nhận JSON → lỗi **chuyển đổi/hợp đồng dữ liệu**; retry vô hạn không tự sửa byte đã sai.
-- JSON hợp lệ nhưng database của consumer đang quá tải → lỗi **nghiệp vụ hoặc phụ thuộc tạm thời**; có thể retry với backoff và giới hạn.
-- JSON hợp lệ nhưng đơn hàng đã bị hủy hoặc vi phạm quy tắc → lỗi **nghiệp vụ vĩnh viễn**; cần quyết định reject, DLQ hoặc ghi nhận kết quả từ chối.
+- RabbitMQ is temporarily unreachable → **connection/infrastructure** error; requires detecting and recovering the connection while avoiding losing unconfirmed publish state.
+- The producer sends a non-JSON body, while the consumer only accepts JSON → **conversion/data contract** error; infinite retries will not fix malformed bytes.
+- The JSON is valid, but the consumer's database is overloaded → **transient business or dependency** error; can be retried with backoff and limits.
+- The JSON is valid, but the order has already been canceled or violates business rules → **permanent business** error; requires deciding whether to reject, send to a DLQ, or record a rejection result.
 
-Bài học thuộc chương **Xử lý lỗi**, nằm trong phạm vi Spring AMQP: `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống. Mục tiêu không chỉ là bắt exception, mà là **xác định message đang ở đâu, ai có trách nhiệm xử lý tiếp và tín hiệu nào đủ để ghi nhận thành công**.
+This lesson belongs to the **Error Handling** chapter, within the scope of Spring AMQP: `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, delivery acknowledgements, retries, dead-lettering, transactions, and observability. The goal is not merely catching exceptions, but **determining where the message is, who is responsible for handling it next, and what signal is sufficient to record success**.
 
-Sau bài học, bạn có thể phân loại các nhóm lỗi theo tầng, nhận diện lỗi xảy ra trước hoặc sau khi gọi listener, cấu hình ACK/NACK và retry an toàn, xây DLQ cho poison message, rồi kiểm chứng bằng log, metrics và các bài thử lỗi có chủ đích.
+After this lesson, you will be able to classify error groups by layer, identify errors occurring before or after listener invocation, configure safe ACK/NACK and retries, build a DLQ for poison messages, and verify behavior with logs, metrics, and intentional fault tests.
 
-## 1. Đặt lỗi vào đúng vị trí của pipeline
+## 1. Placing Errors in the Pipeline
 
 ```mermaid
 flowchart LR
-    P["Ứng dụng publisher<br/>RabbitTemplate"] --> CF["ConnectionFactory<br/>channel"]
+    P["Publisher application<br/>RabbitTemplate"] --> CF["ConnectionFactory<br/>channel"]
     CF -->|"basic.publish"| EX["Exchange"]
     EX -->|"routing key + binding"| Q["Queue"]
     Q --> CON["Listener container<br/>@RabbitListener"]
@@ -27,44 +27,44 @@ flowchart LR
     CON -. "consumer ACK/NACK" .-> Q
 ```
 
-Trong thực tế, converter ở phía nhận được listener adapter/container gọi trước khi method nhận DTO, và connection/channel cũng tồn tại phía consumer. Sơ đồ đặt các bước theo trách nhiệm chính, không phải mô tả mọi lớp nội bộ của framework.
+In practice, the converter on the receiving side is invoked by the listener adapter/container before the method receives the DTO, and connections/channels also exist on the consumer side. The diagram orders the steps by primary responsibility rather than describing every internal framework class.
 
-| Nhóm lỗi | Bước có thể gặp | Ví dụ | Có nên thử lại y nguyên? |
+| Error Group | Step Where It Occurs | Examples | Should You Retry As-Is? |
 | --- | --- | --- | --- |
-| **Kết nối/hạ tầng** | Mở TCP/TLS, xác thực, AMQP channel, publish/consume | Broker mất kết nối, network timeout, connection bị đóng | Có thể sau khi kiểm tra điều kiện, với backoff |
-| **Topology/quyền** | Declare/publish/bind/consume | Exchange không tồn tại, sai vhost, `ACCESS_REFUSED` | Không retry nóng trước khi sửa cấu hình |
-| **Chuyển đổi thông điệp** | Encode payload khi gửi; decode trước listener | JSON sai cú pháp, `contentType` sai, DTO không tương thích | Thường **không**, nếu payload cố định đã sai |
-| **Validation/hợp đồng** | Kiểm tra dữ liệu sau decode | Thiếu `orderId`, version không hỗ trợ | Thường không; cần sửa nguồn hoặc xử lý dữ liệu lỗi |
-| **Nghiệp vụ tạm thời** | Chạy listener | DB timeout, HTTP 503, lock contention | Thường có, với backoff và giới hạn |
-| **Nghiệp vụ vĩnh viễn** | Chạy listener | Đơn hàng không hợp lệ, quy tắc không cho phép | Không retry cùng dữ liệu vô hạn |
-| **Không rõ kết quả** | Mất connection giữa publish và confirm/ACK | Broker đã nhận nhưng ACK/confirm chưa tới caller | Cần truy vết và idempotency, không đoán |
+| **Connection/infrastructure** | Opening TCP/TLS, authentication, AMQP channel, publish/consume | Broker disconnected, network timeout, connection closed | Possibly after checking conditions, with backoff |
+| **Topology/permissions** | Declare/publish/bind/consume | Exchange does not exist, wrong vhost, `ACCESS_REFUSED` | Do not hot-retry before fixing configuration |
+| **Message conversion** | Encoding payload on send; decoding before listener | Malformed JSON, wrong `contentType`, incompatible DTO | Usually **no**, if the fixed payload is already invalid |
+| **Validation/contract** | Validating data after decoding | Missing `orderId`, unsupported version | Usually no; fix the source or quarantine invalid data |
+| **Transient business** | Executing listener | DB timeout, HTTP 503, lock contention | Usually yes, with backoff and limits |
+| **Permanent business** | Executing listener | Invalid order, disallowed business rule | Do not retry the same data infinitely |
+| **Unknown outcome** | Connection lost between publish and confirm/ACK | Broker received it, but ACK/confirm never reached caller | Requires tracing and idempotency, not guessing |
 
-**Một exception Java không tự cho biết broker đã nhận message hay chưa.** Muốn hiểu chính xác cần xác định **giai đoạn lỗi**, **vhost/queue**, **exchange/routing key**, **event ID** và **trạng thái xác nhận**.
+**A Java exception alone does not tell you whether the broker received the message.** To understand accurately, you need to identify the **error stage**, **vhost/queue**, **exchange/routing key**, **event ID**, and **acknowledgement state**.
 
-## 2. Lỗi kết nối: thất bại trước, trong và sau khi giao message
+## 2. Connection Errors: Failures Before, During, and After Message Delivery
 
-RabbitMQ sử dụng connection và channel theo AMQP 0-9-1. Spring AMQP thường quản lý chúng qua `CachingConnectionFactory`; `RabbitTemplate` và listener container mượn hoặc duy trì tài nguyên tùy nhu cầu.
+RabbitMQ uses connections and channels per AMQP 0-9-1. Spring AMQP typically manages them via `CachingConnectionFactory`; `RabbitTemplate` and listener containers borrow or maintain resources as needed.
 
-### 2.1. Những nguyên nhân điển hình
+### 2.1. Typical Causes
 
-| Tình huống | Triệu chứng thường gặp | Điều cần kiểm tra |
+| Scenario | Common Symptoms | What to Check |
 | --- | --- | --- |
-| Broker chưa chạy, host/port sai | Kết nối thất bại, timeout, connection refused | DNS, TCP 5672/5671, service, firewall |
-| TLS hoặc credential sai | Lỗi handshake, authentication failure, connection shutdown | Truststore, hostname, user/password, TLS policy |
-| Virtual host sai/không tồn tại | Kết nối vào vhost thất bại hoặc publish không thấy tài nguyên | Cấu hình `virtual-host`, quyền user |
-| Mạng chập chờn | Connection đóng/mở lại, heartbeat timeout | Network path, broker logs, heartbeat, timeouts |
-| Broker restart/failover | Listener reconnect, channel/consumer được khởi tạo lại | Recovery, topology, queue availability |
-| Channel bị broker đóng | `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `406 PRECONDITION_FAILED` tùy thao tác | Exchange/queue, quyền, khai báo tương đương |
-| Broker báo thiếu tài nguyên | Connection blocked, publish chậm | Memory/disk alarms, queue backlog |
-| Client hết tài nguyên | Chờ channel/connection, checkout timeout | Channel cache, concurrency, executor, số connection |
+| Broker not running, wrong host/port | Connection failure, timeout, connection refused | DNS, TCP 5672/5671, service, firewall |
+| Wrong TLS or credentials | Handshake error, authentication failure, connection shutdown | Truststore, hostname, user/password, TLS policy |
+| Wrong/missing virtual host | Connection to vhost fails or publish cannot find resources | `virtual-host` configuration, user permissions |
+| Unstable network | Connection closes/reopens, heartbeat timeout | Network path, broker logs, heartbeat, timeouts |
+| Broker restart/failover | Listener reconnects, channels/consumers are recreated | Recovery, topology, queue availability |
+| Channel closed by broker | `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `406 PRECONDITION_FAILED` depending on operation | Exchange/queue, permissions, equivalent declarations |
+| Broker reports resource shortage | Connection blocked, slow publish | Memory/disk alarms, queue backlog |
+| Client resource exhaustion | Waiting for channel/connection, checkout timeout | Channel cache, concurrency, executor, connection count |
 
-Ví dụ `NOT_FOUND - no exchange ...` khi publish vào exchange không tồn tại thường **đóng channel**, không nhất thiết đóng cả connection. Đây là lỗi topology/protocol, **không phải** message bị return vì routing key không khớp binding.
+For example, `NOT_FOUND - no exchange ...` when publishing to a non-existent exchange usually **closes the channel**, not necessarily the entire connection. This is a topology/protocol error, **not** a returned message due to an unmatched routing key.
 
-Một lỗi `PRECONDITION_FAILED` khi declare queue cùng tên nhưng durability/arguments khác cũng có thể khiến channel bị đóng; thử lại cùng declaration không thay đổi kết quả nếu không giải quyết xung đột topology.
+A `PRECONDITION_FAILED` error when declaring a queue with the same name but different durability/arguments can also close the channel; retrying the same declaration will not change the outcome without resolving the topology conflict.
 
-### 2.2. Retry kết nối khác retry publish
+### 2.2. Connection Retry Differs from Publish Retry
 
-Giả sử client gửi event `evt-1001`:
+Suppose a client sends event `evt-1001`:
 
 ```mermaid
 sequenceDiagram
@@ -73,171 +73,171 @@ sequenceDiagram
     participant B as RabbitMQ broker
     A->>C: basic.publish(evt-1001)
     C->>B: Publish frames
-    B-->>C: Broker xử lý publish
-    Note over A,B: Kết nối mất trước khi confirm đến ứng dụng
+    B-->>C: Broker processes publish
+    Note over A,B: Connection lost before confirm reaches application
     C--xA: Connection/channel shutdown
-    A->>A: Kết quả publish chưa xác định
-    Note over A,B: Gửi lại có thể tạo event trùng nếu lần trước đã được nhận
+    A->>A: Publish outcome undetermined
+    Note over A,B: Resending may create duplicate events if the previous attempt was received
 ```
 
-Khi connection được khôi phục, **không được tự suy luận** lần publish trước chắc chắn thất bại. Publisher confirm/return giúp theo dõi kết quả; nếu mất phản hồi, trường hợp đó có thể là **UNKNOWN**. Muốn phát lại an toàn, cần:
+When the connection recovers, **do not assume** the previous publish definitely failed. Publisher confirms/returns help track outcomes; if the response is lost, the case may be **UNKNOWN**. To replay safely, you need:
 
-- Đặt **event ID ổn định** trên mỗi sự kiện nghiệp vụ.
-- Với giao dịch DB tạo sự kiện, cân nhắc **transactional outbox** để giữ bản ghi chưa được xác nhận.
-- Chỉ xóa/đánh dấu outbox hoàn tất theo điều kiện publish đã xác định (ví dụ confirm ACK và không có return khi routing bắt buộc).
-- Thiết kế **consumer idempotency** vì publish retry có thể tạo bản trùng.
-- Dùng retry với backoff, hạn mức và cảnh báo; không tạo vòng lặp vô hạn khi broker chưa sẵn sàng.
+- Assign a **stable event ID** to each business event.
+- For DB transactions that produce events, consider a **transactional outbox** to retain unconfirmed records.
+- Only delete/mark outbox records complete upon a confirmed publish outcome (e.g., confirm ACK and no return when routing is mandatory).
+- Design **consumer idempotency** because publish retries can produce duplicates.
+- Use retries with backoff, limits, and alerts; avoid infinite loops when the broker is unavailable.
 
-**Publisher confirm** là phản hồi cho lần publish; **consumer ACK** xác nhận một delivery sau xử lý. Chúng không thay thế nhau, cũng không tạo transaction nguyên tử với database.
+**Publisher confirm** is feedback for a publish attempt; **consumer ACK** confirms a delivery after processing. They do not replace each other, nor do they form an atomic transaction with the database.
 
-### 2.3. Phục hồi listener khi mất connection
+### 2.3. Listener Recovery on Connection Loss
 
-Listener container của Spring AMQP có cơ chế thiết lập lại consumer khi connection/channel bị ngắt theo điều kiện phục hồi. Tuy nhiên:
+Spring AMQP's listener container has mechanisms to re-establish consumers when a connection/channel drops under recovery conditions. However:
 
-1. Lúc mất connection, delivery **chưa ACK** có thể được broker giao lại sau khi phát hiện channel đóng.
-2. Listener có thể đã commit side effect trong DB trước khi ACK bị mất.
-3. Container khôi phục không tự khử trùng lặp event.
-4. Việc tái khai báo exchange/queue/binding tùy cấu hình `RabbitAdmin` hoặc quy trình provisioning.
-5. Queue đang thiếu, quyền không đúng hoặc khai báo xung đột có thể khiến listener không khởi động/recover như mong đợi.
+1. When a connection drops, **unacked** deliveries may be redelivered by the broker after detecting the closed channel.
+2. The listener may have already committed side effects in the DB before the ACK was lost.
+3. Container recovery does not automatically deduplicate events.
+4. Re-declaring exchanges/queues/bindings depends on `RabbitAdmin` configuration or provisioning workflows.
+5. Missing queues, incorrect permissions, or conflicting declarations can prevent the listener from starting or recovering as expected.
 
-`missingQueuesFatal`, chiến lược recovery/backoff và cách xử lý queue lỗi là những thiết lập khác với retry xử lý **một message lỗi nghiệp vụ**. Không dùng chúng để “chữa” một message JSON sai.
+`missingQueuesFatal`, recovery/backoff strategies, and handling missing queues are settings distinct from retrying **a single message with a business error**. Do not use them to "fix" a malformed JSON message.
 
-### 2.4. Timeout không có một nghĩa duy nhất
+### 2.4. Timeout Does Not Have a Single Meaning
 
-| Timeout | Diễn giải |
+| Timeout | Interpretation |
 | --- | --- |
-| TCP connection timeout | Không thiết lập được kết nối tới RabbitMQ trong hạn |
-| Heartbeat / socket read failure | Phát hiện kết nối đã lỗi hoặc peer không phản hồi |
-| `channelCheckoutTimeout` | Chờ channel/connection từ `CachingConnectionFactory` khi cơ chế giới hạn được bật |
-| Publisher confirm wait timeout | Chưa nhận xác nhận publish trong thời hạn theo dõi |
-| `RabbitTemplate.replyTimeout` | Chưa nhận reply cho lời gọi request–reply/RPC |
-| Listener retry backoff | Đợi giữa các lần thử xử lý message, không phải timeout mạng |
+| TCP connection timeout | Failed to establish a connection to RabbitMQ within the limit |
+| Heartbeat / socket read failure | Detected that the connection failed or peer is unresponsive |
+| `channelCheckoutTimeout` | Waiting for a channel/connection from `CachingConnectionFactory` when limits are enabled |
+| Publisher confirm wait timeout | Did not receive publish confirmation within the tracking deadline |
+| `RabbitTemplate.replyTimeout` | Did not receive a reply for a request–reply/RPC call |
+| Listener retry backoff | Waiting between message processing attempts, not a network timeout |
 
-Khi điều tra, ghi lại **loại exception, cause gốc, thời điểm và API đang chạy**, không gom tất cả thành “RabbitMQ timeout”.
+When investigating, record the **exception type, root cause, timestamp, and running API**, rather than lumping everything together as "RabbitMQ timeout".
 
-## 3. Lỗi chuyển đổi thông điệp: dữ liệu bị từ chối trước nghiệp vụ
+## 3. Message Conversion Errors: Data Rejected Before Business Logic
 
-Spring AMQP trao đổi body ở dạng `byte[]` và properties như `contentType`, `contentEncoding`, message ID và headers. `MessageConverter` quyết định cách chuyển giữa object Java và message.
+Spring AMQP exchanges bodies as `byte[]` alongside properties such as `contentType`, `contentEncoding`, message ID, and headers. `MessageConverter` determines how Java objects and messages are converted between one another.
 
-### 3.1. Có thể lỗi ở publisher hoặc consumer
+### 3.1. Can Occur at Publisher or Consumer
 
 **Publisher:**
 
 ```java
-// Converter được cấu hình trong RabbitTemplate biến payload thành Message.
+// The converter configured on RabbitTemplate turns the payload into a Message.
 rabbitTemplate.convertAndSend("orders.events", "order.created", event);
 ```
 
-Lỗi encode có thể xảy ra **trước khi publish** nếu object không hỗ trợ converter, dữ liệu không serialize được hoặc định dạng không hợp lệ. Cần phân biệt lỗi này với lỗi broker.
+An encoding error can occur **before publishing** if the object is not supported by the converter, cannot be serialized, or has an invalid format. Distinguish this from a broker error.
 
 **Consumer:**
 
 ```java
 @RabbitListener(queues = "orders.created")
 public void handle(OrderCreatedEvent event) {
-    // Method chỉ được gọi khi adapter/converter đã ánh xạ được payload.
+    // Method is only called once the adapter/converter has mapped the payload.
 }
 ```
 
-Nếu incoming body không phải JSON hợp lệ, có `contentType` sai hoặc metadata type không khớp, conversion có thể thất bại **trước khi method `handle` được gọi**. Lúc đó:
+If the incoming body is not valid JSON, has the wrong `contentType`, or has mismatched type metadata, conversion can fail **before the `handle` method is invoked**. In that case:
 
-- `try/catch` **bên trong** `handle` không thể bắt exception phát sinh trước khi gọi method.
-- Lỗi xuất hiện trong listener adapter/container hoặc `MessageConverter`.
-- Chính sách xử lý phụ thuộc error handler, retry advice, Spring AMQP version và trạng thái ACK.
-- Message có thể trở thành **poison message**: mỗi lần nhận lại đều thất bại theo cùng cách.
+- A `try/catch` **inside** `handle` cannot catch exceptions thrown before the method call.
+- The error surfaces in the listener adapter/container or `MessageConverter`.
+- Handling policy depends on the error handler, retry advice, Spring AMQP version, and ACK state.
+- The message can become a **poison message**: every redelivery fails the exact same way.
 
-### 3.2. Các loại lỗi conversion phổ biến
+### 3.2. Common Conversion Errors
 
-| Lỗi | Nguyên nhân | Hành động nên làm |
+| Error | Cause | Recommended Action |
 | --- | --- | --- |
-| Body JSON sai cú pháp | Byte bị hỏng hoặc producer gửi sai định dạng | Reject/quarantine, sửa producer |
-| `contentType` sai | Gửi JSON nhưng khai báo là text hoặc Java serialization | Thống nhất converter và contract |
-| Class/DTO không tương thích | Đổi tên trường, cấu trúc hoặc schema version | Versioning/migration, hỗ trợ tương thích |
-| Header type không được tin cậy | Sender điều khiển type mapping không hợp lệ | Giới hạn trusted types; dùng DTO cụ thể |
-| Java native deserialization không an toàn | Dữ liệu serialized object không đáng tin | Tránh Java serialization; dùng allowlist/filter khi buộc phải giữ legacy |
-| Payload quá lớn | JSON sâu, mảng khổng lồ, body vượt hạn mức | Giới hạn kích thước/độ sâu trước và trong parse |
-| Encoding không đúng | Byte UTF-8 nhưng consumer đọc theo encoding khác | Sửa encoding contract |
-| Message có gzip nhưng chưa giải nén | Converter parse byte GZIP như JSON | Giải nén có kiểm soát trước conversion |
+| Malformed JSON body | Corrupted bytes or producer sent wrong format | Reject/quarantine, fix producer |
+| Wrong `contentType` | Sending JSON while declaring text or Java serialization | Align converter and contract |
+| Incompatible class/DTO | Renamed fields, changed structure, or schema version | Versioning/migration, compatibility support |
+| Untrusted type header | Sender controls invalid type mapping | Restrict trusted types; use explicit DTOs |
+| Unsafe Java native deserialization | Untrusted serialized object data | Avoid Java serialization; use allowlist/filter if legacy is unavoidable |
+| Payload too large | Deep JSON, huge arrays, body exceeding limit | Enforce size/depth limits before and during parsing |
+| Incorrect encoding | UTF-8 bytes read with a different encoding by consumer | Fix encoding contract |
+| Gzipped message not decompressed | Converter parses GZIP bytes as JSON | Perform controlled decompression before conversion |
 
-**Không tự thêm mọi class vào danh sách tin cậy** chỉ vì gặp lỗi deserialization. Việc đó có thể mở rộng quyền dựng object từ dữ liệu không đáng tin. Với hợp đồng mới, ưu tiên JSON/schema được kiểm soát và DTO xác định.
+**Do not blindly add every class to the trusted list** just to get past deserialization errors. Doing so can expand object instantiation privileges from untrusted data. For new contracts, prefer controlled JSON/schemas and explicit DTOs.
 
-### 3.3. Error handler mặc định xử lý lỗi nào?
+### 3.3. Which Errors Does the Default Error Handler Handle?
 
-Trong các phiên bản Spring AMQP thường dùng, listener container có `ConditionalRejectingErrorHandler` làm error handler mặc định. Handler có cơ chế phân loại một số lỗi **fatal**, ví dụ lỗi chuyển đổi/đối số listener không hợp lệ, để từ chối mà không requeue nhằm tránh xử lý vô hạn một payload không thể đọc.
+In commonly used Spring AMQP versions, the listener container uses `ConditionalRejectingErrorHandler` as its default error handler. This handler classifies certain **fatal** errors, such as conversion/invalid listener argument errors, to reject without requeuing in order to avoid infinitely reprocessing an unreadable payload.
 
-Tuy nhiên, **không nên coi mọi lỗi parse đều tự được đưa vào DLQ**:
+However, **do not assume every parse error automatically goes to a DLQ**:
 
-- Loại lỗi được đánh giá fatal thay đổi theo chain exception và phiên bản.
-- Retry advice có thể can thiệp trước khi error handler quyết định xử lý cuối.
-- `defaultRequeueRejected` và các exception đặc biệt có thể điều khiển requeue.
-- Queue cần **DLX và binding đúng** để broker dead-letter; nếu không message bị reject không requeue có thể mất khỏi queue chính.
+- Which errors are treated as fatal varies by exception chain and version.
+- Retry advice may intercept before the error handler makes the final decision.
+- `defaultRequeueRejected` and special exceptions can control requeuing.
+- The queue needs a **proper DLX and binding** for the broker to dead-letter; otherwise a rejected non-requeued message can be dropped from the main queue.
 
-Kiểm thử trực tiếp với **malformed JSON** và một DTO/schema không hỗ trợ là cách tốt hơn việc suy từ tên exception.
+Testing directly with **malformed JSON** and an unsupported DTO/schema is better than inferring from exception names.
 
-## 4. Lỗi nghiệp vụ: tách tạm thời khỏi vĩnh viễn
+## 4. Business Errors: Separating Transient from Permanent
 
-Một listener nhận message **hợp lệ về mặt cú pháp** chưa chắc đã xử lý thành công. Ví dụ: thanh toán tạm thời không truy cập được database, hoặc đơn hàng không tồn tại.
+A listener receiving a **syntactically valid** message is not guaranteed to succeed. For example, payment processing might temporarily lose database access, or the order might not exist.
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Category | Examples | Handling Approach |
 | --- | --- | --- |
-| **Transient** | Database timeout, HTTP 503, network timeout tới service khác, deadlock có thể thử lại | Retry giới hạn + backoff; sau đó retry queue/DLQ hoặc cảnh báo |
-| **Permanent/domain** | Order ID vô nghĩa, trạng thái không cho phép nghiệp vụ, schema version lạ | Không retry nóng; reject, DLQ/quarantine hoặc lưu kết quả từ chối |
-| **Programming defect** | Null pointer, dữ liệu giả định sai trong code | Theo dõi lỗi, sửa code; không coi retry vô hạn là giải pháp |
-| **Duplicate event** | Publisher gửi lại hoặc broker redelivery | Idempotency theo event ID/khóa nghiệp vụ; ACK nếu đã xử lý an toàn |
-| **Unknown outcome** | DB đã commit nhưng connection RabbitMQ đóng trước ACK | Có thể redeliver; cần idempotency |
+| **Transient** | Database timeout, HTTP 503, network timeout to another service, retryable deadlock | Bounded retry + backoff; then retry queue/DLQ or alert |
+| **Permanent/domain** | Nonsensical order ID, disallowed business state, unknown schema version | No hot retry; reject, DLQ/quarantine, or persist rejection outcome |
+| **Programming defect** | Null pointer, flawed data assumption in code | Track error, fix code; do not treat infinite retry as a solution |
+| **Duplicate event** | Producer resend or broker redelivery | Idempotency by event ID/business key; ACK if safely processed |
+| **Unknown outcome** | DB committed, but RabbitMQ connection closed before ACK | May redeliver; requires idempotency |
 
-### 4.1. Trách nhiệm của listener
+### 4.1. Listener Responsibilities
 
-Một consumer có độ tin cậy cao nên:
+A reliable consumer should:
 
-1. Validate event ID, schema version và dữ liệu nghiệp vụ.
-2. Kiểm tra xem event ID đã được xử lý chưa.
-3. Thực hiện side effect dưới transaction phù hợp, **commit trước khi xác nhận delivery**.
-4. Nếu xử lý thành công hoặc event đã được xử lý an toàn, để listener hoàn tất/ACK.
-5. Nếu lỗi tạm thời, ném exception để retry policy có thể phân loại.
-6. Nếu lỗi vĩnh viễn, quyết định đưa vào DLQ/quarantine hoặc ghi trạng thái từ chối; tránh requeue nóng.
+1. Validate event ID, schema version, and business data.
+2. Check whether the event ID has already been processed.
+3. Execute side effects under an appropriate transaction, **committing before acknowledging delivery**.
+4. If processing succeeds or the event was already safely processed, let the listener complete/ACK.
+5. If a transient error occurs, throw an exception so the retry policy can classify it.
+6. If a permanent error occurs, route to a DLQ/quarantine or record a rejected state; avoid hot requeueing.
 
-Không có cơ chế ACK mode nào tự làm một transaction database và một ACK của RabbitMQ thành **một transaction nguyên tử end-to-end**. Một lần redelivery sau khi commit phải được xử lý idempotent.
+No ACK mode automatically makes a database transaction and a RabbitMQ ACK into an **end-to-end atomic transaction**. Redelivery after a commit must be handled idempotently.
 
-## 5. ACK/NACK quyết định điều gì khi listener lỗi?
+## 5. What Do ACK/NACK Decide When a Listener Fails?
 
-Ví dụ queue chính nhận event và listener dùng `AcknowledgeMode.AUTO` của Spring.
+Suppose the main queue receives events and the listener uses Spring's `AcknowledgeMode.AUTO`.
 
 ```mermaid
 flowchart TD
     Q["RabbitMQ queue"] --> L["Spring listener container"]
-    L --> V{"Đọc payload<br/>và xử lý?"}
-    V -->|"Thành công"| A["basic.ack"]
-    V -->|"Lỗi tạm thời"| R["Retry có giới hạn<br/>và backoff"]
-    R -->|"Thành công"| A
-    R -->|"Hết lần thử"| N["basic.reject/nack<br/>requeue=false"]
-    V -->|"Lỗi permanent"| N
-    N --> DLX["Dead-letter exchange<br/>nếu đã cấu hình"]
+    L --> V{"Read payload<br/>and process?"}
+    V -->|"Success"| A["basic.ack"]
+    V -->|"Transient error"| R["Bounded retry<br/>with backoff"]
+    R -->|"Success"| A
+    R -->|"Retries exhausted"| N["basic.reject/nack<br/>requeue=false"]
+    V -->|"Permanent error"| N
+    N --> DLX["Dead-letter exchange<br/>if configured"]
     DLX --> DLQ["DLQ / quarantine"]
 ```
 
-### 5.1. AUTO, MANUAL và NONE trong Spring
+### 5.1. AUTO, MANUAL, and NONE in Spring
 
-| Mode | Khi listener thành công | Khi listener thất bại |
+| Mode | When Listener Succeeds | When Listener Fails |
 | --- | --- | --- |
-| **`AUTO`** | Spring container gửi ACK theo chính sách | Container/error handler/retry quyết định reject/NACK, requeue hay không |
-| **`MANUAL`** | Application tự gọi `basicAck` trên đúng channel/tag | Application chủ động `basicReject`/`basicNack`; cần xử lý lỗi ACK |
-| **`NONE`** | RabbitMQ tiêu thụ ở chế độ no-ack | Broker **không đợi** ACK; lỗi xử lý Java không tự làm delivery đó quay lại |
+| **`AUTO`** | Spring container sends ACK per policy | Container/error handler/retry decides reject/NACK and whether to requeue |
+| **`MANUAL`** | Application explicitly calls `basicAck` on the right channel/tag | Application explicitly calls `basicReject`/`basicNack`; must handle ACK errors |
+| **`NONE`** | RabbitMQ consumes in no-ack mode | Broker **does not wait** for ACK; a Java processing error does not automatically return that delivery |
 
-**AUTO của Spring không phải broker auto-ack.** Nếu muốn phục hồi delivery chưa xử lý sau consumer crash, AUTO/MANUAL thường phù hợp hơn NONE.
+**Spring's AUTO is not broker auto-ack.** If you want to recover unprocessed deliveries after a consumer crash, AUTO/MANUAL are usually more appropriate than NONE.
 
-### 5.2. defaultRequeueRejected và exception điều khiển
+### 5.2. defaultRequeueRejected and Control Exceptions
 
-Theo cấu hình thông thường, khi listener ném exception và không có recoverer/logic đặc biệt, container có thể reject với requeue theo `defaultRequeueRejected`.
+Under typical configuration, when a listener throws an exception and there is no special recoverer/logic, the container may reject with requeue according to `defaultRequeueRejected`.
 
-- `defaultRequeueRejected=true` có nguy cơ **requeue vô hạn** một message lỗi vĩnh viễn.
-- `defaultRequeueRejected=false` giúp reject không requeue ở giai đoạn xử lý cuối, nhưng không tạo DLQ.
-- `AmqpRejectAndDontRequeueException` biểu đạt chủ đích không requeue đối với message lỗi.
-- `ImmediateRequeueAmqpException` biểu đạt chủ đích requeue ngay theo cơ chế Spring listener tương ứng.
+- `defaultRequeueRejected=true` risks **infinitely requeueing** a permanently failing message.
+- `defaultRequeueRejected=false` rejects without requeuing at the final handling stage, but does not create a DLQ.
+- `AmqpRejectAndDontRequeueException` expresses explicit intent not to requeue the failed message.
+- `ImmediateRequeueAmqpException` expresses explicit intent to requeue immediately via the corresponding Spring listener mechanism.
 
-Không nên sử dụng exception requeue như một “retry vô hạn” không có giám sát. Với lỗi transient, **backoff và số lần thử hữu hạn** thường tốt hơn.
+Do not use requeue exceptions as an unsupervised "infinite retry". For transient errors, **backoff and a finite attempt limit** are usually better.
 
-### 5.3. Thứ tự ACK ảnh hưởng tới xử lý trùng
+### 5.3. ACK Ordering Affects Duplicate Processing
 
 ```mermaid
 sequenceDiagram
@@ -245,23 +245,23 @@ sequenceDiagram
     participant L as Listener AUTO
     participant DB as Database
     B->>L: Deliver evt-1001
-    L->>DB: Begin + ghi idempotency/event + nghiệp vụ
-    DB-->>L: Commit thành công
-    Note over L,B: Connection lỗi trước ACK
-    B--xL: Không nhận được basic.ack
-    B->>L: Có thể redeliver evt-1001 sau phục hồi
-    L->>DB: Kiểm tra evt-1001 đã xử lý
-    DB-->>L: Đã có
-    L->>B: basic.ack sau khi xác minh an toàn
+    L->>DB: Begin + write idempotency/event + business logic
+    DB-->>L: Commit succeeded
+    Note over L,B: Connection fails before ACK
+    B--xL: basic.ack not received
+    B->>L: May redeliver evt-1001 after recovery
+    L->>DB: Check evt-1001 already processed
+    DB-->>L: Already exists
+    L->>B: basic.ack after safe verification
 ```
 
-Message có thể được xử lý **nhiều lần ở tầng delivery**, nhưng tác động nghiệp vụ có thể được làm **idempotent**. Đây là mục tiêu thực tiễn hơn so với giả định RabbitMQ luôn giao đúng một lần.
+A message may be delivered **multiple times at the delivery layer**, while its business effect can be made **idempotent**. This is a more practical goal than assuming RabbitMQ always delivers exactly once.
 
-## 6. Ví dụ end-to-end: phân loại lỗi theo contract và nghiệp vụ
+## 6. End-to-End Example: Classifying Errors by Contract and Business Logic
 
-Thiết kế ví dụ dùng một **topic exchange** `orders.events`, queue `orders.processing`, routing key `order.created`, dead-letter exchange `orders.dlx` và DLQ `orders.processing.dlq`.
+The example design uses a **topic exchange** `orders.events`, queue `orders.processing`, routing key `order.created`, dead-letter exchange `orders.dlx`, and DLQ `orders.processing.dlq`.
 
-### 6.1. Khai báo exchange, queue, binding, DLX và DLQ
+### 6.1. Declaring Exchange, Queue, Binding, DLX, and DLQ
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -323,13 +323,13 @@ public class OrderMessagingTopology {
 }
 ```
 
-Các bean là mô tả topology. Chúng chỉ được khai báo tại RabbitMQ khi `RabbitAdmin` hoặc quy trình provisioning chạy phù hợp; **phải cùng virtual host** với publisher và consumer.
+These beans describe the topology. They are declared in RabbitMQ only when `RabbitAdmin` or the provisioning workflow runs appropriately; **they must share the same virtual host** as the publisher and consumer.
 
-Trong production, chính sách DLX bằng **RabbitMQ policy** thường dễ thay đổi hơn so với queue arguments cố định. Khi dùng queue arguments như ví dụ, việc đổi chúng trên một queue đã tồn tại có thể yêu cầu kế hoạch migration; không xóa queue đang có dữ liệu để “sửa cho nhanh”.
+In production, DLX policies via **RabbitMQ policy** are often easier to change than fixed queue arguments. When using queue arguments as in this example, changing them on an existing queue may require a migration plan; do not delete a queue holding live data just for a "quick fix".
 
-### 6.2. Message contract
+### 6.2. Message Contract
 
-Để tránh native Java serialization, ví dụ gửi **JSON** và consumer đọc vào DTO cụ thể:
+To avoid native Java serialization, the example sends **JSON** and the consumer reads into an explicit DTO:
 
 ```java
 public record OrderCreatedEvent(
@@ -339,9 +339,9 @@ public record OrderCreatedEvent(
 ) {}
 ```
 
-Event ID cần ổn định qua lần phát lại cùng một sự kiện. Consumer phải validate version và các trường bắt buộc; converter thành công không có nghĩa message đúng nghiệp vụ.
+The event ID must remain stable across replays of the same event. The consumer must validate the version and required fields; a successful converter pass does not mean the message is business-valid.
 
-### 6.3. Publisher tạo JSON và ghi metadata
+### 6.3. Publisher Generates JSON and Writes Metadata
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -383,13 +383,13 @@ public class OrderEventPublisher {
 }
 ```
 
-Ở đây publisher **chủ động serialize JSON**; nếu JSON serializer không thể xử lý object, lỗi xuất hiện ở publisher trước khi gửi. Còn lỗi network/publish có thể đến từ `RabbitTemplate.send` hoặc được quan sát **bất đồng bộ** qua publisher confirm/channel shutdown.
+Here the publisher **explicitly serializes JSON**; if the JSON serializer cannot process the object, the error occurs on the publisher before sending. Meanwhile, network/publish errors may come from `RabbitTemplate.send` or be observed **asynchronously** via publisher confirms/channel shutdown.
 
-**Gửi không đồng nghĩa broker đã nhận bền vững.** Nếu cần bảo đảm, bật correlated publisher confirms, returns và mandatory phù hợp với hợp đồng routing, rồi xử lý kết quả.
+**Sending does not mean the broker durably persisted the message.** If guarantees are needed, enable correlated publisher confirms, returns, and mandatory according to the routing contract, then handle the outcomes.
 
-### 6.4. Consumer parse JSON và phân loại lỗi
+### 6.4. Consumer Parses JSON and Classifies Errors
 
-Ví dụ listener nhận `Message` trực tiếp để **chủ động xác định ranh giới conversion**. Điều này tránh việc converter tự ánh xạ DTO trước khi method chạy; với listener nhận DTO trực tiếp, lỗi parse có thể nằm ngoài method.
+This example listener receives `Message` directly to **explicitly define the conversion boundary**. This avoids having the converter automatically map the DTO before the method runs; with listeners taking a DTO directly, parse errors can occur outside the method.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -439,20 +439,20 @@ public class OrderProcessingListener {
                     "Invalid or unsupported event contract");
         }
 
-        // Service phải tự quản lý transaction và idempotency.
-        // Nếu DB/service tạm thời lỗi, exception được propagate.
+        // Service must manage transactions and idempotency itself.
+        // If DB/service fails transiently, the exception is propagated.
         service.process(event);
     }
 }
 ```
 
-`OrderProcessingService` trong ví dụ là **service nghiệp vụ** do ứng dụng hiện thực: nó nên xử lý event ID idempotent và commit DB trước khi method listener thành công. Không nên thay đoạn này bằng thao tác side effect chạy nền rồi trả về ngay khi container dùng AUTO.
+`OrderProcessingService` in this example is an application-implemented **business service**: it should handle the event ID idempotently and commit the DB before the listener method returns. Do not replace this with a background side effect that returns immediately when the container uses AUTO.
 
-**Chú ý khi thêm retry advice:** một interceptor thử lại chung có thể thử cả `AmqpRejectAndDontRequeueException` trước khi nó tới container. Muốn tránh lãng phí với lỗi vĩnh viễn, cần thiết kế **retry classifier/policy** chỉ retry exception transient; không suy diễn rằng riêng việc ném exception “dont requeue” luôn khiến mọi tầng retry bỏ qua ngay.
+**Note when adding retry advice:** a generic retry interceptor may retry even `AmqpRejectAndDontRequeueException` before it reaches the container. To avoid wasting attempts on permanent errors, design a **retry classifier/policy** that only retries transient exceptions; do not assume throwing a "dont requeue" exception alone causes every retry layer to skip it immediately.
 
-### 6.5. Cấu hình listener theo hướng fail-safe
+### 6.5. Fail-Safe Listener Configuration
 
-Ví dụ dùng `SimpleRabbitListenerContainerFactory` với Spring-managed ACK và reject không requeue ở bước cuối:
+Example using `SimpleRabbitListenerContainerFactory` with Spring-managed ACK and reject without requeue at the final step:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -479,13 +479,13 @@ public class OrderListenerConfiguration {
 }
 ```
 
-Cấu hình trên **chưa bật retry**: exception không được một tầng recovery thích hợp xử lý có thể dẫn tới reject/NACK không requeue, rồi vào DLX nếu topology ở phần 6.1 tồn tại.
+The configuration above **does not yet enable retry**: an exception not handled by an appropriate recovery layer can lead to reject/NACK without requeue, and then to the DLX if the topology from section 6.1 exists.
 
-Đây là điểm bắt đầu để thử **phân loại lỗi**. Với transient exception, một hệ thống thực tế có thể gắn Spring Retry advice có classifier, hoặc chuyển message vào retry queue có TTL/backoff. Không tự cho rằng `defaultRequeueRejected=false` là chiến lược retry.
+This is a starting point for testing **error classification**. For transient exceptions, a production system can attach Spring Retry advice with a classifier, or route messages to a retry queue with TTL/backoff. Do not assume `defaultRequeueRejected=false` is a retry strategy.
 
-### 6.6. Cấu hình Spring Boot
+### 6.6. Spring Boot Configuration
 
-Ví dụ cấu hình kết nối và quan sát publish cho ứng dụng ở trên:
+Example connection and publish-observability configuration for the application above:
 
 ```yaml
 # application.yml
@@ -506,23 +506,23 @@ spring:
         prefetch: 10
 ```
 
-Vhost `/orders` cần tồn tại và user phải có quyền khai báo/publish/consume phù hợp. Vì listener ví dụ đã chỉ định `containerFactory="ordersListenerFactory"`, cấu hình factory Java là nguồn quyết định cho endpoint đó; **không giả định mọi thuộc tính `listener.simple.*` sẽ tự được áp dụng lên một factory ứng dụng tạo thủ công**.
+The `/orders` vhost must exist and the user must have appropriate declare/publish/consume permissions. Because the example listener specifies `containerFactory="ordersListenerFactory"`, the Java factory bean configuration is the source of truth for that endpoint; **do not assume every `listener.simple.*` property automatically applies to a manually created factory**.
 
-Nếu dùng auto-configured factory của Spring Boot, có thể thiết lập `spring.rabbitmq.listener.simple.default-requeue-rejected` và nhóm `listener.simple.retry.*`; tuy nhiên cần kiểm tra **tên property, policy và phiên bản đang chạy**. Cấu hình retry generic có thể thử cả lỗi permanent nếu không có classifier.
+If using Spring Boot's auto-configured factory, you can set `spring.rabbitmq.listener.simple.default-requeue-rejected` and `listener.simple.retry.*`; however, verify the **property names, policy, and running version**. A generic retry configuration may retry permanent errors if no classifier is set.
 
-## 7. Thiết kế retry: bao nhiêu lần, chờ bao lâu, thử ở đâu?
+## 7. Designing Retries: How Many Times, How Long to Wait, Where to Retry?
 
-Có ít nhất ba địa điểm có thể retry:
+There are at least three places where retries can happen:
 
-1. **Publisher retry:** khi chưa thể gửi hoặc kết quả publish chưa xác định.
-2. **Listener retry cục bộ:** thử lại nghiệp vụ trên cùng delivery trong process consumer trước khi ACK/NACK.
-3. **Broker-delayed retry:** chuyển message qua retry queue/exchange với TTL/DLX hoặc cơ chế trì hoãn đã được thiết kế, sau đó giao lại.
+1. **Publisher retry:** when sending fails or the publish outcome is undetermined.
+2. **Local listener retry:** retrying business logic on the same delivery within the consumer process before ACK/NACK.
+3. **Broker-delayed retry:** routing the message through a retry queue/exchange with TTL/DLX or a designed delay mechanism, then redelivering.
 
-Chúng có **ngữ nghĩa khác nhau** và không nên cộng bừa tất cả cơ chế, vì số lần thực hiện side effect có thể bùng nổ.
+They have **different semantics** and should not be stacked indiscriminately, as the total number of side-effect executions can explode.
 
-### 7.1. Retry cục bộ với Spring Retry
+### 7.1. Local Retry with Spring Retry
 
-Spring AMQP hỗ trợ advice chain để chèn interceptor retry vào listener container. Đoạn cấu hình minh họa:
+Spring AMQP supports an advice chain to insert a retry interceptor into the listener container. Illustrative configuration snippet:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -544,37 +544,37 @@ factory.setAdviceChain(
 );
 ```
 
-Đây là một đoạn **minh họa cấu hình**, không phải factory bean hoàn chỉnh. Mặc định kiểu retry trên có thể thử lại **nhiều loại exception**, bao gồm cả lỗi dữ liệu vĩnh viễn. Với sản phẩm thật, cần bổ sung classifier/policy, giới hạn số attempt phù hợp, logging, metrics và test để tránh retry poison message.
+This is an **illustrative configuration snippet**, not a complete factory bean. By default, this kind of retry may retry **many exception types**, including permanent data errors. For production, add a classifier/policy, appropriate attempt limits, logging, metrics, and tests to avoid retrying poison messages.
 
-`maxAttempts(3)` bao gồm **lần xử lý ban đầu** và các lần thử lại; không nên ghi nhận nhầm là “thêm ba lần” ngoài lần đầu. `backOffOptions` ở đây minh họa thời gian chờ theo mili giây với hệ số tăng và mức tối đa. Các builder/API phụ thuộc phiên bản Spring AMQP và Spring Retry đang dùng.
+`maxAttempts(3)` includes the **initial processing attempt** plus retries; do not mistake it for "three extra retries" beyond the first attempt. `backOffOptions` here illustrates wait times in milliseconds with a multiplier and maximum cap. Exact builders/APIs depend on the Spring AMQP and Spring Retry versions in use.
 
-### 7.2. Retry và backoff là công cụ, không phải nguồn đảm bảo duy nhất
+### 7.2. Retry and Backoff Are Tools, Not the Sole Source of Reliability
 
-- **Lỗi transient** có thể hồi phục nếu đợi vài trăm mili giây hoặc vài giây.
-- **Lỗi permanent** không thể được chữa chỉ bằng cách chờ.
-- **Lỗi hệ thống kéo dài** có thể gây bão retry; giới hạn số lần, delay, concurrency và circuit breaker giúp giảm tải.
-- **Khi retry cục bộ chạy**, delivery có thể vẫn đang **unacked**, chiếm prefetch slot và tài nguyên consumer.
-- **Retry broker** giải phóng consumer nhưng đòi hỏi topology/properties đúng; thao tác dead-letter/re-publish phải theo dõi độ tin cậy phù hợp.
+- **Transient errors** may recover after waiting a few hundred milliseconds or a few seconds.
+- **Permanent errors** cannot be cured merely by waiting.
+- **Prolonged system outages** can cause retry storms; capping attempts, delays, concurrency, and using circuit breakers help reduce load.
+- **While local retry runs**, the delivery may remain **unacked**, occupying a prefetch slot and consumer resources.
+- **Broker-level retry** frees up the consumer but requires proper topology/properties; dead-letter/re-publish operations must maintain appropriate reliability tracking.
 
-Với lỗi transient kéo dài hàng phút, việc giữ một consumer thread chờ lâu có thể không hiệu quả. Có thể chọn retry queue có TTL/backoff, hoặc quản lý job state trong DB.
+For transient errors lasting minutes, holding a consumer thread waiting for a long time can be inefficient. You can choose a retry queue with TTL/backoff, or manage job state in the DB.
 
-### 7.3. Dead-letter không đồng nghĩa “retry tự động”
+### 7.3. Dead-Lettering Does Not Mean "Automatic Retry"
 
-RabbitMQ có thể dead-letter khi message bị reject/nack không requeue, hết TTL, queue vượt giới hạn, hoặc một số giới hạn delivery của queue type. Nếu DLX route vào DLQ, nó chỉ **chuyển nơi chứa message**. Muốn phát lại, ứng dụng hoặc quy trình vận hành phải có chính sách rõ ràng.
+RabbitMQ can dead-letter a message when it is rejected/nacked without requeuing, exceeds TTL, hits queue length limits, or hits certain delivery limits for a queue type. If a DLX routes to a DLQ, it only **relocates the message**. To replay it, the application or operations process must have an explicit policy.
 
-Khi thiết kế retry loop bằng DLX/TTL cần tránh:
+When designing a DLX/TTL retry loop, avoid:
 
-- Chu trình queue A → retry queue → A không giới hạn số lần.
-- Thử lại message lỗi schema vĩnh viễn.
-- Mất thông tin event ID, correlation ID hoặc tăng attempt count không nhất quán.
-- Tạo thông lượng DLX lớn làm quá tải broker.
-- Nhầm header `x-death` do RabbitMQ bổ sung với trạng thái nghiệp vụ duy nhất để chống trùng.
+- Unbounded queue A → retry queue → A loops.
+- Retrying messages with permanent schema errors.
+- Losing event ID, correlation ID, or inconsistently incrementing attempt counts.
+- Generating high DLX throughput that overloads the broker.
+- Confusing RabbitMQ's `x-death` header with the sole business state for deduplication.
 
-**DLQ là nơi cách ly và quan sát lỗi cuối**, không phải kho rác để bỏ quên message quan trọng.
+**A DLQ is a place to isolate and inspect terminal failures**, not a dumping ground where important messages are forgotten.
 
-## 8. Phân biệt error handler và exception ở từng ranh giới
+## 8. Distinguishing Error Handlers and Exceptions at Each Boundary
 
-### 8.1. try/catch trong listener chỉ bắt được lỗi sau khi listener bắt đầu
+### 8.1. try/catch Inside a Listener Only Catches Errors After the Listener Starts
 
 ```java
 @RabbitListener(queues = "orders.processing")
@@ -582,133 +582,133 @@ public void process(OrderCreatedEvent event) {
     try {
         domainService.process(event);
     } catch (TemporaryDatabaseException ex) {
-        // Có thể log với eventId rồi propagate để container xử lý.
+        // Can log with eventId then propagate for container handling.
         throw ex;
     }
 }
 ```
 
-Nếu converter không thể tạo `OrderCreatedEvent`, code trong method **không chạy**. Muốn xử lý conversion error, cấu hình message converter, container error handler và đường DLQ/monitoring ở đúng lớp.
+If the converter cannot construct `OrderCreatedEvent`, code inside the method **never runs**. To handle conversion errors, configure the message converter, container error handler, and DLQ/monitoring path at the right layer.
 
-Không bắt `Exception` rồi chỉ log và trả về bình thường trên listener AUTO; như vậy container có thể coi message **đã xử lý thành công** và ACK, dù nghiệp vụ thất bại.
+Do not catch `Exception`, only log it, and return normally in an AUTO listener; doing so lets the container consider the message **successfully processed** and ACK it, even though business logic failed.
 
-### 8.2. ConditionalRejectingErrorHandler và RabbitListenerErrorHandler không giống nhau
+### 8.2. ConditionalRejectingErrorHandler and RabbitListenerErrorHandler Are Not the Same
 
-- **`ConditionalRejectingErrorHandler`:** xử lý lỗi ở cấp container, bao gồm khả năng phân loại một số lỗi fatal; thường liên quan đến chính sách reject/no-requeue.
-- **`RabbitListenerErrorHandler`:** cơ chế tùy chỉnh lỗi ở lớp adapter của endpoint annotation trong những ngữ cảnh hỗ trợ; không thay thế toàn bộ error handler ở container và không bảo đảm bắt được mọi lỗi trước khi tạo listener invocation.
-- **Spring Retry advice/recoverer:** can thiệp vào quá trình thử lại listener, có thể quyết định kết thúc bằng exception/reject khi hết lần thử.
-- **`RabbitTemplate` publish exception/confirm callback:** thuộc phía gửi, không được xử lý bởi listener error handler.
+- **`ConditionalRejectingErrorHandler`:** handles errors at the container level, including classifying certain fatal errors; typically tied to reject/no-requeue policy.
+- **`RabbitListenerErrorHandler`:** custom error-handling hook at the annotation endpoint adapter layer in supported contexts; does not replace the full container error handler and does not guarantee catching every error before listener invocation is created.
+- **Spring Retry advice/recoverer:** intervenes in listener retry execution and can conclude with an exception/rejection once attempts are exhausted.
+- **`RabbitTemplate` publish exception/confirm callback:** belongs to the sending side and is not handled by listener error handlers.
 
-Không viết một global handler chung để tùy tiện trả về “thành công” cho mọi lỗi; điều đó thường biến lỗi nghiêm trọng thành **ACK mất message**.
+Do not write a catch-all global handler that arbitrarily returns "success" for every error; that usually turns serious failures into **ACKs that drop messages**.
 
-### 8.3. MANUAL ACK đòi hỏi trách nhiệm lớn hơn
+### 8.3. MANUAL ACK Demands Greater Responsibility
 
-Nếu chuyển factory sang `AcknowledgeMode.MANUAL`, ứng dụng phải ACK/NACK đúng `deliveryTag` trên **channel nhận**. Delivery đã ACK không thể được NACK lần nữa. Một code path quên ACK có thể giữ message unacked cho tới khi channel đóng; ACK sai tag có thể đóng channel.
+If you switch the factory to `AcknowledgeMode.MANUAL`, the application must ACK/NACK with the exact `deliveryTag` on the **receiving channel**. A delivery already ACKed cannot be NACKed again. A code path that forgets to ACK can leave the message unacked until the channel closes; ACKing an invalid tag can close the channel.
 
-Với Spring AUTO, nên giữ listener đồng bộ đơn giản trước, chỉ dùng MANUAL khi có yêu cầu ranh giới ACK rõ ràng và kiểm thử lỗi kỹ.
+With Spring AUTO, keep listeners synchronous and simple first; use MANUAL only when explicit ACK boundaries are required and thoroughly fault-tested.
 
-## 9. Quan sát: xác định lỗi ở client, broker hay nghiệp vụ
+## 9. Observability: Determining Whether an Error Is Client, Broker, or Business
 
-Một báo cáo lỗi hữu ích nên có:
+A useful error report should include:
 
-| Trường/metric | Ý nghĩa |
+| Field/Metric | Meaning |
 | --- | --- |
-| Event ID, correlation ID, schema version | Ghép log xuyên publisher–consumer và nhận diện gửi trùng |
-| Exchange, routing key, queue, virtual host | Phân biệt routing, topology và lỗi consume |
-| Connection/channel shutdown reason | Chẩn đoán network, permission, `404 NOT_FOUND`, `406 PRECONDITION_FAILED` |
-| Publisher confirm ACK/NACK/timeout, returns | Trạng thái phía gửi; trả lời broker đã tiếp nhận/routing ra sao |
-| Consumer `messages_ready` / `messages_unacknowledged` | Backlog và delivery chưa ACK |
-| Retry count / redelivery / DLQ depth | Phát hiện poison message và vòng lặp retry |
-| Parse/validation error count | Biết producer đang gửi không đúng contract |
-| Business latency, DB timeout, external 5xx | Xác định nút thắt sau khi parse |
-| Consumer count, prefetch, ACK rate | Đánh giá throughput và khả năng xử lý |
+| Event ID, correlation ID, schema version | Correlate logs across publisher–consumer and detect duplicates |
+| Exchange, routing key, queue, virtual host | Distinguish routing, topology, and consumption errors |
+| Connection/channel shutdown reason | Diagnose network, permission, `404 NOT_FOUND`, `406 PRECONDITION_FAILED` |
+| Publisher confirm ACK/NACK/timeout, returns | Sender-side status; shows how the broker accepted/routed the message |
+| Consumer `messages_ready` / `messages_unacknowledged` | Backlog and unacknowledged deliveries |
+| Retry count / redelivery / DLQ depth | Detect poison messages and retry loops |
+| Parse/validation error count | Identify producers sending non-conforming contracts |
+| Business latency, DB timeout, external 5xx | Pinpoint post-parse bottlenecks |
+| Consumer count, prefetch, ACK rate | Evaluate throughput and processing capacity |
 
-RabbitMQ Management UI, logs của Spring và RabbitMQ server, Micrometer/Actuator nếu có, và dashboard riêng bổ sung cho nhau. Một mình `messages_ready=0` không chứng minh mọi event đã được xử lý thành công: message có thể đã ACK, đã bị dead-letter hoặc đang ở `unacked`.
+RabbitMQ Management UI, Spring and RabbitMQ server logs, Micrometer/Actuator if available, and custom dashboards complement one another. `messages_ready=0` alone does not prove every event succeeded: messages may have been ACKed, dead-lettered, or currently sitting in `unacked`.
 
-### 9.1. Một số lệnh RabbitMQ CLI
+### 9.1. Useful RabbitMQ CLI Commands
 
 ```bash
-# Quan sát exchange, queue, binding theo vhost thử nghiệm
+# Inspect exchanges, queues, and bindings in the test vhost
 rabbitmqctl list_exchanges -p /orders name type durable
 rabbitmqctl list_bindings -p /orders source_name destination_name routing_key
 rabbitmqctl list_queues -p /orders name messages_ready messages_unacknowledged consumers
 
-# Kiểm tra connection/channel trên broker
+# Inspect connections/channels on the broker
 rabbitmqctl list_connections name user vhost state channels
 rabbitmqctl list_channels connection number consumer_count messages_unacknowledged
 ```
 
-Phải có quyền quản trị phù hợp để chạy các lệnh trên. Khi listener hoạt động nhanh, snapshot từ CLI có thể không bắt được mọi biến động; kết hợp log theo event ID và metrics khoảng thời gian thay vì chỉ một lần đọc.
+Appropriate administrative permissions are required to run these commands. When listeners run quickly, CLI snapshots may miss rapid fluctuations; combine event ID logs and time-window metrics rather than relying on a single read.
 
-### 9.2. Bảng chẩn đoán nhanh
+### 9.2. Quick Diagnostic Table
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra trước tiên |
+| Symptom | Likely Cause | Check First |
 | --- | --- | --- |
-| Publisher thỉnh thoảng timeout | Mạng, broker blocked, confirm chậm, channel pool chờ | Connection logs, resource alarms, loại timeout |
-| Log `NOT_FOUND - no exchange` | Tên exchange sai hoặc không có trong vhost | `list_exchanges`, vhost và quyền |
-| Listener không được gọi nhưng có queue backlog | Queue/consumer chưa sẵn sàng hoặc converter lỗi trước method | Consumer count, listener startup, error handler |
-| Message vào queue rồi đi thẳng DLQ | Fatal conversion/validation, policy reject không requeue | DLQ headers, stack trace, schema và content type |
-| Cùng message lặp lại liên tục | Requeue nóng, retry loop hoặc publisher gửi trùng | Retry policy, ACK/NACK, event ID và `x-death` |
-| Queue có nhiều `unacked` | Handler chậm, prefetch cao, ACK/transaction chưa xong | DB latency, listener threads, channel status |
-| DB đã ghi nhưng message xuất hiện lần nữa | ACK bị mất hoặc publisher retry | Event ID, commit transaction và idempotency |
-| Message lỗi bị “mất” | Reject không requeue nhưng không có DLX phù hợp, hoặc dùng no-ack | Queue arguments/policy và ACK mode |
-| Lỗi khi giải tuần tự object Java | Converter/format không tương thích hoặc deserialize bị chặn | Converter, contentType, allowlist, classpath |
-| Sự cố tăng mạnh sau scale consumer | Pool DB/client, channel/thread hoặc broker quá tải | Concurrency, CPU, cache, prefetch và downstream limits |
+| Publisher occasionally times out | Network, broker blocked, slow confirms, channel pool wait | Connection logs, resource alarms, timeout type |
+| Log shows `NOT_FOUND - no exchange` | Wrong exchange name or missing in vhost | `list_exchanges`, vhost, and permissions |
+| Listener not called despite queue backlog | Queue/consumer not ready or converter failing before method | Consumer count, listener startup, error handler |
+| Messages enter queue and go straight to DLQ | Fatal conversion/validation, reject-without-requeue policy | DLQ headers, stack trace, schema, and content type |
+| Same message repeats continuously | Hot requeue, retry loop, or duplicate publisher sends | Retry policy, ACK/NACK, event ID, and `x-death` |
+| Queue has many `unacked` messages | Slow handler, high prefetch, unfinished ACK/transaction | DB latency, listener threads, channel status |
+| DB updated yet message reappears | Lost ACK or publisher retry | Event ID, transaction commit, and idempotency |
+| Failed message appears "lost" | Rejected without requeue and no proper DLX, or using no-ack | Queue arguments/policy and ACK mode |
+| Error deserializing Java objects | Incompatible converter/format or blocked deserialization | Converter, contentType, allowlist, classpath |
+| Failures spike after scaling consumers | DB/client pool, channel/thread, or broker overload | Concurrency, CPU, cache, prefetch, and downstream limits |
 
-## 10. Kịch bản kiểm thử trước khi vận hành thật
+## 10. Pre-Production Test Scenarios
 
-Dùng **vhost thử nghiệm** và các event ID phân biệt được. Đừng xóa queue production hoặc tắt broker thật để tái hiện lỗi.
+Use a **test vhost** and distinguishable event IDs. Never delete production queues or shut down a live broker to reproduce failures.
 
-### 10.1. Bộ test đề xuất
+### 10.1. Recommended Test Suite
 
-| Tình huống | Cách làm | Kết quả cần xác nhận |
+| Scenario | How to Execute | Expected Result to Verify |
 | --- | --- | --- |
-| Broker không truy cập được | Dừng broker thử nghiệm hoặc chặn kết nối | Publisher báo lỗi/kết quả chưa xác định; listener reconnect sau phục hồi |
-| Sai credential/vhost | Sửa cấu hình ở môi trường test | Có lỗi rõ ràng, không retry nóng không giới hạn |
-| Exchange không tồn tại | Publish tới tên sai có chủ đích | Broker đóng channel với `404 NOT_FOUND`; phân biệt lỗi routing return |
-| Sai routing key | Exchange tồn tại, không có binding khớp | Với mandatory/returns, nhận returned message; không nhầm lỗi channel |
-| JSON sai cú pháp | Gửi body malformed với `contentType=application/json` | Conversion/validation bị từ chối, policy DLQ được kiểm chứng |
-| DTO/schema không hỗ trợ | Gửi event version lạ | Không retry nóng; ghi nhận và cách ly |
-| DB lỗi tạm thời | Mô phỏng connection timeout trong service | Retry có giới hạn/backoff, rồi recover hoặc DLQ |
-| Nghiệp vụ vĩnh viễn | Order ID không hợp lệ | Không chạy lại vô hạn cùng payload |
-| Consumer crash trước ACK | Ngắt process test sau DB commit nhưng trước ACK | Message có thể redeliver; idempotency tránh side effect lặp |
-| Retry publisher sau confirm timeout | Giả lập mất phản hồi confirm | Có khả năng event trùng; ID ổn định và consumer idempotent |
-| Queue thiếu DLX | Reject không requeue trong môi trường tách biệt | Xác nhận điều gì bị drop; lập lại topology DLQ đúng |
-| Backlog và quá tải | Gửi nhanh hơn tốc độ xử lý | Theo dõi ready/unacked, consumer throughput, latency, tài nguyên |
+| Broker unreachable | Stop test broker or block connectivity | Publisher reports error/undetermined outcome; listener reconnects after recovery |
+| Wrong credentials/vhost | Misconfigure test environment | Clear error logged, no unbounded hot retry |
+| Non-existent exchange | Intentionally publish to wrong name | Broker closes channel with `404 NOT_FOUND`; distinguish from routing return |
+| Wrong routing key | Exchange exists, no matching binding | With mandatory/returns, receive returned message; do not mistake for channel error |
+| Malformed JSON | Send malformed body with `contentType=application/json` | Conversion/validation rejected, DLQ policy verified |
+| Unsupported DTO/schema | Send event with unknown version | No hot retry; logged and quarantined |
+| Transient DB failure | Simulate connection timeout in service | Bounded retry/backoff, then recover or DLQ |
+| Permanent business error | Invalid order ID | Not retried infinitely with the same payload |
+| Consumer crash before ACK | Kill test process after DB commit but before ACK | Message may redeliver; idempotency prevents duplicate side effects |
+| Publisher retry after confirm timeout | Simulate lost confirm response | Potential duplicate event; stable ID and idempotent consumer handle it |
+| Queue missing DLX | Reject without requeue in isolated environment | Verify what is dropped; configure proper DLQ topology |
+| Backlog and overload | Publish faster than consumption rate | Observe ready/unacked, consumer throughput, latency, resources |
 
-### 10.2. Trình tự phân tích khi có lỗi thực tế
+### 10.2. Investigation Sequence for Production Errors
 
-1. **Khoanh vùng:** lỗi phía publisher, broker, conversion, listener hay downstream?
-2. **Xác định message:** event ID, exchange/routing key, queue, vhost và thời điểm.
-3. **Xác định trạng thái:** publish confirm/return, queue ready/unacked, ACK/NACK, DLQ.
-4. **Phân loại:** lỗi transient, permanent, topology hay unknown outcome?
-5. **Chọn hành động:** sửa cấu hình, retry có backoff, cách ly message, đối soát hoặc phát lại.
-6. **Kiểm tra tác dụng phụ:** có thể đã commit DB/gửi email chưa? có idempotency?
-7. **Chặn tái phát:** bổ sung validation, policy, alert, kiểm thử hồi quy và giới hạn tài nguyên.
+1. **Isolate:** is the failure in the publisher, broker, conversion, listener, or downstream?
+2. **Identify the message:** event ID, exchange/routing key, queue, vhost, and timestamp.
+3. **Determine state:** publish confirm/return, queue ready/unacked, ACK/NACK, DLQ.
+4. **Classify:** transient, permanent, topology, or unknown outcome?
+5. **Choose action:** fix configuration, retry with backoff, quarantine message, reconcile, or replay.
+6. **Check side effects:** could DB commits/emails have already happened? Is idempotency in place?
+7. **Prevent recurrence:** add validation, policies, alerts, regression tests, and resource limits.
 
-Không sửa lỗi bằng cách tắt ACK, tăng retry vô hạn hoặc nuốt exception. Các cách đó thường che khuất nguyên nhân và làm việc phục hồi message khó hơn.
+Never fix errors by disabling ACKs, raising retries to infinity, or swallowing exceptions. Those shortcuts hide root causes and make message recovery harder.
 
-## 11. Checklist thiết kế xử lý lỗi
+## 11. Error Handling Design Checklist
 
-- [ ] Biết nơi exception xuất hiện: publisher, network/channel, converter trước listener hay business handler.
-- [ ] Phân biệt publish confirm, publisher return và consumer ACK/NACK.
-- [ ] Phân biệt lỗi topology/permission với lỗi kết nối tạm thời; không retry y nguyên tên exchange sai.
-- [ ] Không coi timeout confirm hoặc connection drop là bằng chứng chắc chắn message chưa tới broker.
-- [ ] Có hợp đồng định dạng payload, `contentType`/encoding và schema version rõ ràng.
-- [ ] Không giải tuần tự Java object không tin cậy; dùng DTO/JSON và validation phù hợp.
-- [ ] Kiểm tra lỗi xảy ra **trước method `@RabbitListener`** bằng test với message sai.
-- [ ] Phân loại transient/permanent; retry chỉ loại có khả năng hồi phục, có backoff và giới hạn.
-- [ ] Biết Spring `AUTO` gửi ACK theo kết quả listener; broker auto-ack tương ứng Spring `NONE`.
-- [ ] Cấu hình queue DLX/DLQ đúng vhost và binding; không chỉ đặt `defaultRequeueRejected=false`.
-- [ ] Chống vòng lặp retry nóng và lưu thông tin event ID/attempt count hợp lý.
-- [ ] Commit side effect dưới transaction phù hợp, dùng idempotency khi redelivery hoặc gửi trùng.
-- [ ] Nếu sự kiện bắt buộc được publish sau commit DB, cân nhắc transactional outbox.
-- [ ] Quan sát queue ready/unacked, channel errors, publisher confirm, retry, DLQ và business latency.
-- [ ] Diễn tập broker unavailable, malformed payload, DB timeout, consumer crash và replay có kiểm soát.
+- [ ] Know where exceptions arise: publisher, network/channel, converter before listener, or business handler.
+- [ ] Distinguish publish confirms, publisher returns, and consumer ACK/NACK.
+- [ ] Distinguish topology/permission errors from transient connection errors; do not retry a wrong exchange name as-is.
+- [ ] Do not treat confirm timeouts or connection drops as proof that a message never reached the broker.
+- [ ] Define clear payload format, `contentType`/encoding, and schema version contracts.
+- [ ] Do not deserialize untrusted Java objects; use DTO/JSON and proper validation.
+- [ ] Test errors occurring **before `@RabbitListener` method invocation** using malformed messages.
+- [ ] Classify transient vs. permanent; retry only recoverable failures, with backoff and limits.
+- [ ] Understand that Spring `AUTO` sends ACK based on listener outcome; broker auto-ack corresponds to Spring `NONE`.
+- [ ] Configure DLX/DLQ on the correct vhost and binding; do not just set `defaultRequeueRejected=false`.
+- [ ] Prevent hot retry loops and preserve event ID/attempt count appropriately.
+- [ ] Commit side effects under proper transactions and use idempotency for redeliveries or duplicate publishes.
+- [ ] If events must be published after a DB commit, consider a transactional outbox.
+- [ ] Monitor queue ready/unacked, channel errors, publisher confirms, retries, DLQ, and business latency.
+- [ ] Rehearse broker unavailability, malformed payloads, DB timeouts, consumer crashes, and controlled replays.
 
-**Ghi nhớ:** Lỗi **kết nối** cần phục hồi tài nguyên và xử lý trạng thái publish/ACK có thể chưa xác định; lỗi **chuyển đổi thông điệp** thường là lỗi contract không nên retry mãi; lỗi **nghiệp vụ** cần phân loại tạm thời/vĩnh viễn trước khi chọn retry, reject hoặc DLQ. Trong Spring AMQP, xử lý lỗi đáng tin cậy là sự kết hợp của topology đúng, xác nhận publisher/consumer, giới hạn retry, dead-letter, idempotency, giao dịch nghiệp vụ và quan sát từng ranh giới, chứ không phải một khối `try/catch` dùng chung.
+**Key takeaway:** **Connection** errors require resource recovery and handling potentially undetermined publish/ACK states; **message conversion** errors are usually contract failures that should not be retried forever; **business** errors must be classified as transient or permanent before choosing retry, reject, or DLQ. In Spring AMQP, reliable error handling comes from combining proper topology, publisher/consumer acknowledgements, bounded retries, dead-lettering, idempotency, business transactions, and boundary-level observability—not a single catch-all `try/catch` block.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html)
 - [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)
@@ -720,4 +720,3 @@ Không sửa lỗi bằng cách tắt ACK, tăng retry vô hạn hoặc nuốt e
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
 - [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections)
 - [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability)
-

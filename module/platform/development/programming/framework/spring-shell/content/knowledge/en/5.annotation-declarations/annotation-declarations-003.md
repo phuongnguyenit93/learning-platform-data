@@ -1,30 +1,30 @@
-# Mô hình `@Command` và `@Option` trong Spring Shell 3.x
+# The `@Command` and `@Option` Model in Spring Shell 3.x
 
-Spring Shell 3.x cung cấp mô hình annotation mới để biến các phương thức Java thành command của ứng dụng dòng lệnh. `@Command` xác định command và cách tổ chức tên lệnh; `@Option` mô tả những tham số có tên mà người dùng truyền vào khi gọi command. Khi kết hợp với Spring component model, hai annotation này giúp mã CLI gọn, dễ đọc và có thể tự tạo trợ giúp từ metadata khai báo.
+Spring Shell 3.x provides a new annotation model for turning Java methods into command-line application commands. `@Command` defines the command and how its name is structured; `@Option` describes the named parameters users pass when invoking the command. Combined with the Spring component model, these two annotations keep CLI code concise, readable, and capable of generating help output directly from declared metadata.
 
-Trong module `SPRING_SHELL`, mô hình này là nền tảng để khai báo command, xử lý đối số, kiểm tra dữ liệu đầu vào, cung cấp trợ giúp và tự hoàn thành. Bài học tập trung vào API `org.springframework.shell.command.annotation` của Spring Shell 3.x. Đây là API khác với bộ annotation legacy `@ShellComponent`, `@ShellMethod`, `@ShellOption` và cũng khác tên package, thuộc tính của API Spring Shell 4.x.
+In the `SPRING_SHELL` module, this model serves as the foundation for declaring commands, handling arguments, validating input data, providing help, and enabling autocompletion. This lesson focuses on the `org.springframework.shell.command.annotation` API in Spring Shell 3.x. It is distinct from the legacy `@ShellComponent`, `@ShellMethod`, and `@ShellOption` annotations, and also differs in package names and attributes from the Spring Shell 4.x API.
 
-## 1. Vai trò của `@Command` và `@Option`
+## 1. Roles of `@Command` and `@Option`
 
-Một command thường có ba phần: tên thao tác, mô tả cho người dùng và các giá trị đầu vào. Trong mô hình annotation của Spring Shell 3.x, các phần này được khai báo như sau:
+A command typically has three parts: the action name, a description for the user, and input values. In Spring Shell 3.x's annotation model, these parts are declared as follows:
 
-| Annotation | Vị trí sử dụng | Vai trò |
+| Annotation | Usage Location | Role |
 | --- | --- | --- |
-| `@Command` | Trên lớp hoặc phương thức | Đánh dấu command target, đặt tên command, mô tả, nhóm và các metadata liên quan |
-| `@Option` | Trên tham số phương thức | Định nghĩa tên option dài/ngắn, giá trị mặc định, tính bắt buộc và mô tả |
-| `@Argument` | Trên tham số phương thức | Định nghĩa tham số theo vị trí trong dòng lệnh |
+| `@Command` | On a class or method | Marks a command target, sets the command name, description, group, and related metadata |
+| `@Option` | On a method parameter | Defines long/short option names, default value, required status, and description |
+| `@Argument` | On a method parameter | Defines a positional parameter on the command line |
 
-Ví dụ một lệnh tạo người dùng:
+Example command for creating a user:
 
 ```text
 user create --username linh --role editor
 ```
 
-Trong đó `user create` là đường dẫn command; `--username` và `--role` là option. Spring Shell phân giải tên command trước, sau đó liên kết giá trị của option với các tham số phương thức tương ứng.
+Here `user create` is the command path; `--username` and `--role` are options. Spring Shell resolves the command name first, then binds option values to the corresponding method parameters.
 
-## 2. Đăng ký command target trong ứng dụng
+## 2. Registering Command Targets in the Application
 
-Một lớp có annotation `@Command` cần được Spring quản lý như một bean. Đồng thời, ứng dụng phải bật cơ chế đăng ký command target. Trong Spring Boot, cách thường dùng là đặt `@CommandScan` trên lớp ứng dụng để quét các command trong package của lớp đó và những package con.
+A class annotated with `@Command` needs to be managed by Spring as a bean. At the same time, the application must enable command target registration. In Spring Boot, the common approach is to place `@CommandScan` on the application class to scan commands in that class's package and its subpackages.
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -41,7 +41,7 @@ public class CliApplication {
 }
 ```
 
-Nếu muốn chỉ định rõ lớp command thay vì quét package, có thể dùng `@EnableCommand` trên một lớp cấu hình:
+If you want to specify command classes explicitly instead of scanning packages, you can use `@EnableCommand` on a configuration class:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -53,11 +53,11 @@ public class ShellCommandConfiguration {
 }
 ```
 
-`@Command` đánh dấu lớp hoặc phương thức là ứng viên command; riêng annotation này không tự đăng ký mọi lớp command vào ứng dụng. `@CommandScan` hoặc `@EnableCommand` xác định những command target được đưa vào registry. Nếu quên bước đăng ký, ứng dụng vẫn có thể khởi động nhưng command không xuất hiện trong trợ giúp và không được gọi từ shell.
+`@Command` marks a class or method as a command candidate; the annotation alone does not automatically register every command class into the application. `@CommandScan` or `@EnableCommand` determines which command targets enter the registry. If you forget the registration step, the application can still start, but the command will not appear in help and cannot be invoked from the shell.
 
-## 3. Khai báo command bằng `@Command`
+## 3. Declaring Commands with `@Command`
 
-`@Command` có thể được đặt trên phương thức để định nghĩa một command độc lập. Thuộc tính `command` nhận tên command; `description` cung cấp mô tả ngắn; `group` gom các command liên quan trong trợ giúp.
+`@Command` can be placed on a method to define a standalone command. The `command` attribute takes the command name; `description` provides a short description; `group` clusters related commands in help output.
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -68,27 +68,27 @@ public class SystemCommands {
 
     @Command(
         command = "status",
-        description = "Hiển thị trạng thái của ứng dụng.",
+        description = "Display the application status.",
         group = "System"
     )
     public String status() {
-        return "Ứng dụng đang hoạt động";
+        return "Application is running";
     }
 }
 ```
 
-Sau khi được đăng ký, người dùng gọi command:
+Once registered, the user invokes the command:
 
 ```text
 shell:> status
-Ứng dụng đang hoạt động
+Application is running
 ```
 
-Nếu phương thức trả về một giá trị, Spring Shell chuyển giá trị đó tới output của shell. Ví dụ trên trả về `String` để shell hiển thị. Với command cần in nhiều dòng hoặc định dạng phức tạp, có thể dùng các kiểu trả về và cơ chế output phù hợp với thiết kế ứng dụng.
+If the method returns a value, Spring Shell sends that value to the shell output. The example above returns a `String` for the shell to display. For commands that need multi-line output or complex formatting, use return types and output mechanisms suited to your application design.
 
-### Đặt tiền tố chung ở cấp lớp
+### Setting a Shared Prefix at the Class Level
 
-Annotation `@Command` cũng có thể đặt trên lớp để khai báo tiền tố chung và metadata mặc định cho những phương thức command bên trong. Khi lớp có `@Command(command = "user")` và phương thức có `@Command(command = "create")`, đường dẫn hoàn chỉnh là `user create`.
+The `@Command` annotation can also be placed on a class to declare a shared prefix and default metadata for the command methods inside. When the class has `@Command(command = "user")` and a method has `@Command(command = "create")`, the full command path is `user create`.
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -98,66 +98,66 @@ import org.springframework.stereotype.Component;
 @Command(command = "user", group = "User Management")
 public class UserCommands {
 
-    @Command(command = "create", description = "Tạo người dùng mới.")
+    @Command(command = "create", description = "Create a new user.")
     public String create() {
-        return "Đã tạo người dùng";
+        return "User created";
     }
 
-    @Command(command = "list", description = "Liệt kê người dùng.")
+    @Command(command = "list", description = "List users.")
     public String list() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 }
 ```
 
-Người dùng gọi hai command:
+The user invokes both commands:
 
 ```text
 shell:> user create
-Đã tạo người dùng
+User created
 
 shell:> user list
-Danh sách người dùng
+User list
 ```
 
-Khai báo ở cấp lớp còn có thể cung cấp `group`, `description`, `hidden`, `alias` và `interactionMode` làm metadata dùng chung. Giá trị đặt ở cấp phương thức có thể ghi đè metadata tương ứng khi API hỗ trợ kế thừa thuộc tính đó. Nhờ vậy, một lớp có thể gom command theo nghiệp vụ mà không phải lặp lại cùng cấu hình trên mọi phương thức.
+A class-level declaration can also supply `group`, `description`, `hidden`, `alias`, and `interactionMode` as shared metadata. Values placed at the method level can override the corresponding metadata when the API supports inheriting that attribute. This allows a class to group commands by business domain without repeating the same configuration on every method.
 
-## 4. Khai báo option bằng `@Option`
+## 4. Declaring Options with `@Option`
 
-`@Option` được đặt trực tiếp trên tham số phương thức. Các thuộc tính thường dùng gồm:
+`@Option` is placed directly on a method parameter. Commonly used attributes include:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Attribute | Type | Meaning |
 | --- | --- | --- |
-| `longNames` | `String[]` | Tên option dài, thường được gọi bằng tiền tố `--`; phần tử đầu là tên chính, các phần tử sau là bí danh |
-| `shortNames` | `char[]` | Tên option ngắn, thường được gọi bằng một dấu gạch ngang; phần tử đầu là tên chính |
-| `required` | `boolean` | Đánh dấu option bắt buộc; mặc định là `false` |
-| `defaultValue` | `String` | Giá trị mặc định khi người dùng không truyền option |
-| `description` | `String` | Mô tả option trong trợ giúp |
-| `label` | `String` | Nhãn gợi ý cho giá trị option trong phần trợ giúp |
-| `arity`, `arityMin`, `arityMax` | Enum hoặc `int` | Điều khiển số lượng giá trị mà một option có thể nhận |
+| `longNames` | `String[]` | Long option names, typically invoked with the `--` prefix; the first element is the primary name and subsequent elements are aliases |
+| `shortNames` | `char[]` | Short option names, typically invoked with a single hyphen; the first element is the primary name |
+| `required` | `boolean` | Marks the option as required; defaults to `false` |
+| `defaultValue` | `String` | Default value when the user omits the option |
+| `description` | `String` | Option description in help output |
+| `label` | `String` | Suggested label for the option value in help output |
+| `arity`, `arityMin`, `arityMax` | Enum or `int` | Controls the number of values an option can accept |
 
-Ví dụ:
+Example:
 
 ```java
-@Command(command = "create", description = "Tạo người dùng mới.")
+@Command(command = "create", description = "Create a new user.")
 public String create(
         @Option(
             longNames = {"username", "user"},
             shortNames = 'u',
             required = true,
-            description = "Tên đăng nhập"
+            description = "Username"
         ) String username,
         @Option(
             longNames = "role",
             shortNames = 'r',
             defaultValue = "viewer",
-            description = "Vai trò của người dùng"
+            description = "User role"
         ) String role) {
-    return "Đã tạo " + username + " với vai trò " + role;
+    return "Created " + username + " with role " + role;
 }
 ```
 
-Với command trên, những cách gọi sau tương đương về mặt ý nghĩa:
+With the command above, the following invocations are semantically equivalent:
 
 ```text
 create --username linh --role editor
@@ -166,13 +166,13 @@ create -u linh -r editor
 create --username linh
 ```
 
-Lệnh cuối bỏ qua `--role`, nên phương thức nhận giá trị mặc định `viewer`. Option `username` là bắt buộc; nếu không truyền, shell báo lỗi phân tích đầu vào và không gọi command với một tên người dùng hợp lệ giả định.
+The last command omits `--role`, so the method receives the default value `viewer`. The `username` option is required; if omitted, the shell reports an input parsing error and does not invoke the command with an assumed valid username.
 
-Tên option dài không cần chứa dấu gạch ngang trong giá trị annotation. Ví dụ `longNames = "username"` tạo cú pháp `--username`; `shortNames = 'u'` tạo cú pháp `-u`. Nếu khai báo nhiều tên, phần tử đầu tiên là tên chính và những phần tử còn lại là bí danh.
+Long option names do not need hyphens inside the annotation value. For example, `longNames = "username"` creates `--username`; `shortNames = 'u'` creates `-u`. If multiple names are declared, the first element is the primary name and the remaining elements are aliases.
 
-## 5. Ghép `@Command` và `@Option` trong một ví dụ hoàn chỉnh
+## 5. Combining `@Command` and `@Option` in a Complete Example
 
-Ví dụ dưới đây tổ chức command theo nhóm `user`, sử dụng option bắt buộc, option có giá trị mặc định và một option boolean. Lớp được đánh dấu `@Validated` để các ràng buộc Bean Validation trên tham số có thể được áp dụng khi method validation đã được cấu hình trong ứng dụng.
+The following example organizes commands under the `user` group, using a required option, an option with a default value, and a boolean option. The class is annotated with `@Validated` so Bean Validation constraints on parameters can be enforced when method validation is configured in the application.
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -188,24 +188,24 @@ import org.springframework.validation.annotation.Validated;
 @Command(command = "user", group = "User Management")
 public class UserCommands {
 
-    @Command(command = "create", description = "Tạo người dùng mới.")
+    @Command(command = "create", description = "Create a new user.")
     public String create(
             @Option(
                 longNames = "username",
                 shortNames = 'u',
                 required = true,
-                description = "Tên đăng nhập"
+                description = "Username"
             ) @NotBlank String username,
             @Option(
                 longNames = "role",
                 shortNames = 'r',
                 defaultValue = "viewer",
-                description = "Vai trò người dùng"
+                description = "User role"
             ) String role,
             @Option(
                 longNames = "enabled",
                 defaultValue = "false",
-                description = "Đánh dấu tài khoản được kích hoạt"
+                description = "Mark account as enabled"
             ) boolean enabled) {
 
         return "username=" + username
@@ -213,21 +213,21 @@ public class UserCommands {
                 + ", enabled=" + enabled;
     }
 
-    @Command(command = "find", description = "Tìm người dùng theo mã.")
+    @Command(command = "find", description = "Find user by ID.")
     public String find(
             @Option(
                 longNames = "id",
                 shortNames = 'i',
                 required = true,
-                description = "Mã người dùng"
+                description = "User ID"
             ) @Positive long id) {
 
-        return "Đang tìm người dùng có mã " + id;
+        return "Finding user with ID " + id;
     }
 }
 ```
 
-Ví dụ lời gọi:
+Example invocations:
 
 ```text
 shell:> user create --username linh --role editor --enabled
@@ -237,23 +237,23 @@ shell:> user create -u minh
 username=minh, role=viewer, enabled=false
 
 shell:> user find --id 42
-Đang tìm người dùng có mã 42
+Finding user with ID 42
 ```
 
-`@Command(command = "user")` ở cấp lớp tạo tiền tố cho hai phương thức. `@Command(command = "create")` và `@Command(command = "find")` xác định phần cuối của đường dẫn. `@Option` ánh xạ từng option vào tham số tương ứng; `@NotBlank` và `@Positive` diễn tả các điều kiện hợp lệ ở mức dữ liệu.
+Class-level `@Command(command = "user")` sets the prefix for both methods. `@Command(command = "create")` and `@Command(command = "find")` define the final segment of the path. `@Option` maps each option to its corresponding parameter; `@NotBlank` and `@Positive` express data-level validity rules.
 
-Để dùng các constraint Jakarta Validation trong ứng dụng Spring Boot, cần có implementation Bean Validation trên classpath, thường được thêm bằng dependency `spring-boot-starter-validation`. `@Validated` bật method validation cho bean theo cơ chế Spring. Các constraint giúp phát hiện đầu vào sai trước khi logic nghiệp vụ tiếp tục; thông báo lỗi nên đủ rõ để người dùng biết phải sửa option nào.
+To use Jakarta Validation constraints in a Spring Boot application, a Bean Validation implementation must be on the classpath, usually added via the `spring-boot-starter-validation` dependency. `@Validated` enables Spring method validation on the bean. Constraints catch invalid input before business logic proceeds; error messages should be clear enough for users to know which option to fix.
 
-Option boolean có thể được dùng như một cờ. Khi người dùng chỉ truyền `--enabled`, giá trị boolean được bật; nếu bỏ qua option, `defaultValue = "false"` được sử dụng. Với các kiểu tham số khác, option thường cần giá trị đi kèm, ví dụ `--username linh` hoặc `--id 42`.
+A boolean option can act as a flag. When the user passes `--enabled` alone, the boolean value becomes true; if omitted, `defaultValue = "false"` is used. For other parameter types, options normally require an accompanying value, such as `--username linh` or `--id 42`.
 
-## 6. `@Option` và tham số theo vị trí
+## 6. `@Option` and Positional Parameters
 
-Option có tên và argument theo vị trí phục vụ hai kiểu cú pháp khác nhau:
+Named options and positional arguments serve two different syntax styles:
 
-- Option có tên được nhận diện qua `longNames` hoặc `shortNames`, ví dụ `--id 42` hay `-i 42`.
-- Argument được nhận diện theo vị trí trong dòng lệnh, ví dụ `user show 42`.
+- Named options are identified by `longNames` or `shortNames`, such as `--id 42` or `-i 42`.
+- Arguments are identified by position on the command line, such as `user show 42`.
 
-Trong mô hình annotation 3.x, tham số theo vị trí có thể được khai báo bằng `@Argument`. Khi một command có nhiều tham số, option có tên thường dễ đọc và ít phụ thuộc thứ tự hơn. Argument phù hợp với giá trị ngắn, tự nhiên và có thứ tự ổn định, như tên tệp hoặc mã đối tượng.
+In the 3.x annotation model, positional parameters can be declared with `@Argument`. When a command has multiple parameters, named options are usually easier to read and less order-dependent. Arguments suit short, natural values with a fixed order, such as a file name or an entity ID.
 
 ```java
 import org.springframework.shell.command.annotation.Argument;
@@ -262,97 +262,97 @@ import org.springframework.shell.command.annotation.Option;
 
 @Command(command = "show")
 public String show(
-        @Argument(index = 0, description = "Mã người dùng") long id,
+        @Argument(index = 0, description = "User ID") long id,
         @Option(longNames = "details", defaultValue = "false") boolean details) {
-    return details ? "Chi tiết người dùng " + id : "Người dùng " + id;
+    return details ? "User details " + id : "User " + id;
 }
 ```
 
-Lời gọi `show 42 --details` truyền `42` vào argument vị trí đầu tiên và bật option `details`. Không nên dùng `@Option` để mô tả một giá trị theo vị trí, hoặc dùng `@Argument` khi cú pháp cần tên option rõ ràng.
+Calling `show 42 --details` passes `42` into the first positional argument and enables the `details` option. Avoid using `@Option` to describe a positional value, or using `@Argument` when the syntax calls for an explicit option name.
 
-## 7. Giá trị mặc định, tính bắt buộc và kiểu dữ liệu
+## 7. Default Values, Requiredness, and Data Types
 
-`required` và `defaultValue` giải quyết hai nhu cầu khác nhau. `required = true` yêu cầu người dùng truyền option; `defaultValue` cung cấp giá trị thay thế khi option bị bỏ qua. Khi một option không bắt buộc và không có giá trị mặc định, kiểu dữ liệu tham số ảnh hưởng tới cách biểu diễn trạng thái thiếu.
+`required` and `defaultValue` address two different needs. `required = true` requires the user to pass the option; `defaultValue` supplies a fallback value when the option is omitted. When an option is optional and has no default value, the parameter's data type affects how the missing state is represented.
 
-| Khai báo | Hành vi khi bỏ qua option |
+| Declaration | Behavior When Omitting the Option |
 | --- | --- |
-| `@Option(required = true) String name` | Shell yêu cầu người dùng cung cấp giá trị |
-| `@Option(defaultValue = "viewer") String role` | Tham số nhận chuỗi `viewer` |
-| `@Option String note` | Tham số có thể không có giá trị; dùng kiểu tham chiếu nếu cần biểu diễn `null` |
-| `@Option(defaultValue = "false") boolean enabled` | Tham số nhận `false` |
+| `@Option(required = true) String name` | The shell requires the user to supply a value |
+| `@Option(defaultValue = "viewer") String role` | The parameter receives the string `viewer` |
+| `@Option String note` | The parameter may have no value; use a reference type if you need to represent `null` |
+| `@Option(defaultValue = "false") boolean enabled` | The parameter receives `false` |
 
-Giá trị của `defaultValue` được khai báo dưới dạng chuỗi và được chuyển đổi sang kiểu tham số. Vì vậy, `defaultValue = "42"` có thể dùng cho một tham số số; giá trị mặc định phải chuyển đổi được sang kiểu đã khai báo.
+The value of `defaultValue` is declared as a string and converted to the parameter type. Thus, `defaultValue = "42"` can be used for a numeric parameter; the default value must be convertible to the declared type.
 
-Spring Shell hỗ trợ các kiểu cơ bản như `String`, boolean, số, enum và mảng. Khi dùng enum, giá trị nhập phải tương ứng với một hằng số enum được khai báo. Với danh sách hoặc nhiều giá trị, hãy xác định rõ arity để người dùng biết một option nhận một hay nhiều giá trị. Nếu trạng thái “không truyền” khác với `false`, hãy cân nhắc dùng `Boolean` thay cho `boolean` để có thể phân biệt giá trị thiếu với giá trị false.
+Spring Shell supports basic types such as `String`, booleans, numbers, enums, and arrays. When using an enum, the input value must match one of the declared enum constants. For lists or multiple values, define arity clearly so users know whether an option accepts one or multiple values. If the "not passed" state differs from `false`, consider using `Boolean` instead of `boolean` so a missing value can be distinguished from false.
 
-## 8. Metadata của command và trợ giúp
+## 8. Command Metadata and Help
 
-`@Command` không chỉ đăng ký tên lệnh. Các metadata của nó còn giúp shell tổ chức danh sách command và mô tả cách sử dụng:
+`@Command` does more than register a command name. Its metadata also helps the shell organize the command list and describe usage:
 
-- `description`: mô tả ngắn xuất hiện trong danh sách command.
-- `group`: gom command theo chức năng trong trợ giúp.
-- `alias`: khai báo tên thay thế cho command.
-- `hidden`: ẩn command khỏi danh sách trợ giúp thông thường khi cần giữ một thao tác nội bộ.
-- `interactionMode`: gợi ý chế độ tương tác mà command phù hợp, chẳng hạn chỉ dùng trong phiên tương tác hoặc chế độ không tương tác.
+- `description`: short description shown in the command listing.
+- `group`: groups commands by functionality in help.
+- `alias`: declares alternative names for the command.
+- `hidden`: hides the command from standard help output when keeping an internal operation.
+- `interactionMode`: indicates which interaction mode the command suits, such as interactive sessions only or non-interactive mode.
 
-`@Option(description = "...")` bổ sung mô tả cho từng giá trị đầu vào. Hãy viết mô tả theo hướng giải thích mục đích của option, đơn vị hoặc định dạng giá trị cần truyền. Tên option tốt kết hợp với mô tả rõ ràng giúp người dùng hiểu command qua `help` mà không cần mở mã nguồn.
+`@Option(description = "...")` adds a description for each input value. Write descriptions that explain the option's purpose, units, or expected value format. Well-chosen option names paired with clear descriptions help users understand a command through `help` without reading source code.
 
-Ví dụ một command có bí danh và mô tả đầy đủ:
+Example of a command with an alias and complete descriptions:
 
 ```java
 @Command(
     command = "list",
     alias = "ls",
-    description = "Liệt kê người dùng.",
+    description = "List users.",
     group = "User Management"
 )
 public String list(
-        @Option(longNames = "active-only", description = "Chỉ hiển thị tài khoản đang hoạt động")
+        @Option(longNames = "active-only", description = "Show only active accounts")
         boolean activeOnly) {
-    return activeOnly ? "Danh sách tài khoản đang hoạt động" : "Tất cả người dùng";
+    return activeOnly ? "Active accounts list" : "All users";
 }
 ```
 
-Nếu phương thức này nằm trong lớp có tiền tố `@Command(command = "user")`, người dùng gọi command chính bằng `user list` và bí danh bằng `user ls`. Nên thử `help` sau khi đăng ký để xác nhận tên, bí danh, nhóm và mô tả hiển thị như dự kiến.
+If this method resides in a class prefixed with `@Command(command = "user")`, users invoke the primary command via `user list` and the alias via `user ls`. Test `help` after registration to confirm the name, alias, group, and description appear as expected.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| Command không xuất hiện trong `help` | Lớp chưa là Spring bean hoặc chưa được `@CommandScan`/`@EnableCommand` đăng ký | Kiểm tra component scan và cấu hình đăng ký command target |
-| Command có tên sai | Ghép tiền tố cấp lớp với tên phương thức không đúng | Kiểm tra `command` ở cả cấp lớp và cấp phương thức |
-| Không nhận ra `--username` | `longNames` không khớp tên option người dùng nhập | Dùng đúng tên đã khai báo; nhớ rằng `longNames` không chứa tiền tố `--` |
-| `-u` không hoạt động | Chưa khai báo `shortNames = 'u'` hoặc nhập sai ký tự | Kiểm tra short name và gọi bằng `-u` |
-| Thiếu option nhưng command vẫn chạy | Option chưa được đánh dấu `required = true` | Đánh dấu bắt buộc hoặc đặt default phù hợp với nghiệp vụ |
-| Giá trị mặc định không chuyển đổi được | `defaultValue` không phù hợp kiểu tham số | Sửa giá trị mặc định hoặc kiểu dữ liệu |
-| Constraint không được áp dụng | Thiếu validation provider hoặc bean chưa bật method validation | Thêm implementation Bean Validation và cấu hình `@Validated` đúng cách |
-| Command không được nhóm đúng trong trợ giúp | `group` chưa khai báo hoặc bị ghi đè ở cấp phương thức | Kiểm tra metadata ở cả lớp và phương thức |
+| Command does not appear in `help` | The class is not a Spring bean or not registered via `@CommandScan`/`@EnableCommand` | Check component scanning and command target registration configuration |
+| Command has the wrong name | Class-level prefix combined with method command incorrectly | Check `command` at both the class level and method level |
+| `--username` is not recognized | `longNames` does not match the option name entered by the user | Use the exact declared name; remember `longNames` does not include the `--` prefix |
+| `-u` does not work | `shortNames = 'u'` was not declared or wrong character entered | Check the short name and invoke with `-u` |
+| Command still runs when option is missing | Option was not marked `required = true` | Mark it required or set a default appropriate for business logic |
+| Default value fails to convert | `defaultValue` is incompatible with the parameter type | Fix the default value or the parameter data type |
+| Constraint is not applied | Missing validation provider or method validation not enabled on the bean | Add a Bean Validation implementation and configure `@Validated` properly |
+| Command is grouped incorrectly in help | `group` is missing or overridden at the method level | Check metadata on both the class and the method |
 
-Khi kiểm tra một command, hãy thử tối thiểu các trường hợp: gọi đủ option hợp lệ; bỏ option bắt buộc; bỏ option có giá trị mặc định; truyền giá trị sai kiểu; truyền giá trị vi phạm constraint; và gọi bằng bí danh hoặc short name. Những trường hợp này xác nhận cả bước phân giải command lẫn bước liên kết và kiểm tra tham số.
+When testing a command, cover at least these cases: calling with all valid options; omitting a required option; omitting an option with a default value; passing a wrong-type value; passing a value that violates a constraint; and invoking via alias or short name. These cases verify both command resolution and parameter binding and validation.
 
-## 10. Lưu ý tương thích giữa các thế hệ Spring Shell
+## 10. Compatibility Notes Across Spring Shell Generations
 
-Spring Shell 3.x có hai mô hình annotation có thể gặp trong dự án:
+In Spring Shell 3.x, you may encounter two annotation models in projects:
 
-| Mô hình | Annotation tiêu biểu | Đặc điểm |
+| Model | Representative Annotations | Characteristics |
 | --- | --- | --- |
-| Annotation mới | `@Command`, `@Option`, `@Argument` trong `org.springframework.shell.command.annotation` | Có thể đặt `@Command` ở cấp lớp để tạo tiền tố; dùng `longNames` và `shortNames` cho option |
-| Annotation legacy | `@ShellComponent`, `@ShellMethod`, `@ShellOption` trong `org.springframework.shell.standard` | Mô hình cũ với `key`, `value` và cách khai báo option riêng |
+| New annotations | `@Command`, `@Option`, `@Argument` in `org.springframework.shell.command.annotation` | Allows `@Command` at the class level for prefixes; uses `longNames` and `shortNames` for options |
+| Legacy annotations | `@ShellComponent`, `@ShellMethod`, `@ShellOption` in `org.springframework.shell.standard` | Older model with `key`, `value`, and its own option declaration style |
 
-Không trộn annotation legacy với annotation mới trong cùng một command class nếu chưa có chủ đích chuyển đổi rõ ràng. Khi đọc ví dụ trên Internet, hãy kiểm tra phiên bản tài liệu vì Spring Shell 4.x tiếp tục thay đổi package và tên thuộc tính; ví dụ 4.x có thể dùng `name`, `longName`, `shortName` thay cho API `command`, `longNames`, `shortNames` của 3.x.
+Do not mix legacy annotations and new annotations in the same command class unless performing an intentional migration. When reading examples online, verify the documentation version because Spring Shell 4.x further changes packages and attribute names; for example, 4.x may use `name`, `longName`, and `shortName` instead of 3.x's `command`, `longNames`, and `shortNames` API.
 
-## 11. Checklist khi khai báo command
+## 11. Command Declaration Checklist
 
-- Lớp command là Spring bean và được đăng ký bằng `@CommandScan` hoặc `@EnableCommand`.
-- `@Command` ở cấp lớp và cấp phương thức ghép thành đường dẫn đúng.
-- Mỗi command có mô tả ngắn và group phù hợp để trợ giúp dễ đọc.
-- `@Option` dùng đúng `longNames` và `shortNames`; bí danh không gây trùng lặp.
-- Option bắt buộc, tùy chọn và giá trị mặc định phản ánh đúng yêu cầu nghiệp vụ.
-- Kiểu tham số và `defaultValue` tương thích; constraint được kích hoạt khi cần.
-- Command được thử với dữ liệu hợp lệ, thiếu option, sai kiểu và sai ràng buộc.
-- Ví dụ và hướng dẫn sử dụng khớp với đúng phiên bản Spring Shell 3.x của dự án.
+- The command class is a Spring bean and is registered via `@CommandScan` or `@EnableCommand`.
+- Class-level and method-level `@Command` combine into the intended command path.
+- Every command has a concise description and an appropriate group so help is easy to read.
+- `@Option` uses the right `longNames` and `shortNames`; aliases do not collide.
+- Required options, optional options, and default values accurately reflect business requirements.
+- Parameter types and `defaultValue` are compatible; constraints are enabled where needed.
+- Commands are tested with valid inputs, missing options, wrong types, and invalid constraints.
+- Examples and usage instructions match the project's exact Spring Shell 3.x version.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.2 — Annotation-Based Command Registration](https://docs.spring.io/spring-shell/reference/3.2/commands/registration/annotation.html)
 - [Spring Shell 3.4 — `@Command` API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Command.html)

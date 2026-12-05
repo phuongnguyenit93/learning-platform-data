@@ -1,49 +1,49 @@
-# Điểm chèn tài liệu truy xuất vào nội dung câu hỏi
+# Where Retrieved Documents Are Injected into the Question
 
-`QuestionAnswerAdvisor` của Spring AI kết nối bước tìm kiếm trong vector store với lời gọi chat. Advisor nhận câu hỏi của người dùng, truy xuất các `Document` liên quan rồi bổ sung nội dung của chúng vào phần văn bản người dùng gửi cho mô hình. Điểm chèn này rất quan trọng: mô hình nhận được cả câu hỏi ban đầu và bằng chứng truy xuất trong cùng một user message đã được mở rộng, còn ứng dụng vẫn có thể lấy danh sách tài liệu đã dùng từ metadata của advisor để hiển thị nguồn hoặc đánh giá kết quả.
+Spring AI's `QuestionAnswerAdvisor` connects vector store search with the chat call. The advisor receives the user's question, retrieves relevant `Document` entries, and appends their content to the user text sent to the model. This injection point matters: the model receives both the original question and retrieved evidence in the same augmented user message, while the application can still extract the list of used documents from advisor metadata to display sources or evaluate results.
 
-Trong ứng dụng Spring AI thuộc phạm vi `SPRING_AI_RAG`, hiểu đúng cách advisor tạo prompt giúp nhóm kiểm soát được vị trí của ngữ cảnh, cách viết hướng dẫn, ngân sách token, dẫn nguồn và thứ tự chạy với các advisor khác. `QuestionAnswerAdvisor` phù hợp với luồng RAG gọn, trong đó truy vấn vector store và bổ sung nội dung tài liệu được thực hiện trước khi chat model sinh câu trả lời.
+In Spring AI applications within the `SPRING_AI_RAG` scope, understanding exactly how the advisor builds the prompt helps teams control context placement, prompt instructions, token budgets, citations, and execution order alongside other advisors. `QuestionAnswerAdvisor` fits streamlined RAG flows where querying the vector store and appending document content happen before the chat model generates an answer.
 
-## 1. QuestionAnswerAdvisor đứng ở đâu trong ChatClient?
+## 1. Where Does QuestionAnswerAdvisor Sit in ChatClient?
 
-`ChatClient` nhận system message, user message và các cấu hình của một lần gọi chat. Advisor là thành phần tham gia vào chuỗi xử lý của `ChatClient`; nó có thể xem và điều chỉnh request trước khi request được gửi tới chat model, sau đó bổ sung thông tin vào response khi lời gọi hoàn tất.
+`ChatClient` accepts a system message, a user message, and settings for a single chat invocation. An advisor is a component participating in `ChatClient`'s processing chain; it can inspect and modify the request before it reaches the chat model, and enrich the response once the call completes.
 
-Với `QuestionAnswerAdvisor`, luồng chính gồm bốn bước:
+With `QuestionAnswerAdvisor`, the main flow consists of four steps:
 
-1. Đọc nội dung user message hiện tại để làm truy vấn tìm kiếm.
-2. Tạo `SearchRequest` từ cấu hình đã cung cấp, đặt câu hỏi làm query và áp dụng filter nếu có.
-3. Gọi `VectorStore.similaritySearch(...)`, lấy danh sách `Document` rồi ghép nội dung text của chúng thành context.
-4. Render prompt template với câu hỏi và context, sau đó dùng `augmentUserMessage(...)` để bổ sung văn bản vào user message trước khi request đến chat model.
+1. Read the current user message text to serve as the search query.
+2. Build a `SearchRequest` from the supplied configuration, set the question as the query, and apply filters if any.
+3. Call `VectorStore.similaritySearch(...)`, collect the `Document` list, and join their text content into context.
+4. Render the prompt template with the question and context, then use `augmentUserMessage(...)` to append the text to the user message before the request reaches the chat model.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient
     participant Q as QuestionAnswerAdvisor
     participant V as VectorStore
     participant L as Chat model
-    U->>C: Gửi câu hỏi
+    U->>C: Send question
     C->>Q: Advisor before(request)
-    Q->>Q: Đọc user message làm query
+    Q->>Q: Read user message as query
     Q->>V: similaritySearch(SearchRequest)
     V-->>Q: List<Document>
-    Q->>Q: Ghép document text thành context
+    Q->>Q: Join document text into context
     Q->>Q: Render query + question_answer_context
-    Q-->>C: Request có user message được bổ sung
-    C->>L: Gửi prompt đã mở rộng
-    L-->>C: Câu trả lời
+    Q-->>C: Request with augmented user message
+    C->>L: Send augmented prompt
+    L-->>C: Answer
     C->>Q: Advisor after(response)
-    Q-->>C: Response kèm retrieved documents
-    C-->>U: Trả câu trả lời
+    Q-->>C: Response with retrieved documents
+    C-->>U: Return answer
 ```
 
-Điểm cần nhớ là truy xuất xảy ra trước khi chat model tạo câu trả lời. Advisor sử dụng user message tại thời điểm nó chạy làm query; nếu ứng dụng muốn truy xuất dựa trên câu hỏi đã viết lại hoặc đã bổ sung lịch sử hội thoại, bước chuẩn hóa đó cần được thực hiện trước advisor hoặc được thiết kế thành một bước riêng trong chuỗi advisor.
+Remember that retrieval occurs before the chat model generates an answer. The advisor uses the user message as it exists at the moment it runs as the query; if the application wants retrieval based on a rewritten question or conversation history, that normalization step must run before the advisor or be designed as a separate step in the advisor chain.
 
-## 2. Tài liệu được chèn vào đâu trong prompt?
+## 2. Where Are Documents Inserted in the Prompt?
 
-Mặc định, `QuestionAnswerAdvisor` bổ sung context vào **user text**. Nó không tự chuyển các đoạn truy xuất thành system message. System message mà ứng dụng cấu hình vẫn giữ vai trò chỉ dẫn cấp cao; user message được mở rộng bằng template chứa câu hỏi và nội dung tài liệu.
+By default, `QuestionAnswerAdvisor` injects context into the **user text**. It does not convert retrieved passages into a system message. The system message configured by the application retains its role for high-level instructions; the user message is expanded using a template containing the question and document content.
 
-Template mặc định của advisor có cấu trúc khái quát như sau:
+The advisor's default template has the following general structure:
 
 ```text
 {query}
@@ -59,20 +59,20 @@ reply to the user comment. If the answer is not in the context, inform
 the user that you can't answer the question.
 ```
 
-Hai placeholder có ý nghĩa cụ thể:
+The two placeholders have specific roles:
 
-| Placeholder | Giá trị được advisor truyền vào | Vai trò |
+| Placeholder | Value Supplied by Advisor | Role |
 |---|---|---|
-| `{query}` | Text của user message tại thời điểm advisor chạy | Giữ lại câu hỏi gốc để mô hình biết người dùng muốn gì |
-| `{question_answer_context}` | Nội dung text của các `Document` được truy xuất, nối với dấu xuống dòng hệ thống | Cung cấp bằng chứng để mô hình trả lời |
+| `{query}` | Text of the user message when the advisor runs | Preserves the original question so the model knows what the user wants |
+| `{question_answer_context}` | Text content of retrieved `Document` items, joined with system line separators | Provides evidence for the model to answer |
 
-Các đường phân cách giúp mô hình nhận biết phần context. Phần chỉ dẫn cuối template yêu cầu mô hình dựa vào ngữ cảnh và thông báo khi không tìm thấy câu trả lời trong tài liệu. Dấu phân cách chỉ là cấu trúc văn bản của prompt; chúng không tạo ra ranh giới bảo mật tuyệt đối và không ngăn được prompt injection nằm bên trong tài liệu.
+The delimiter lines help the model recognize the context section. The instruction at the end of the template directs the model to rely on the context and inform the user when the answer is not in the documents. Delimiters are merely textual structure in the prompt; they do not establish a hard security boundary and cannot stop prompt injection embedded inside documents.
 
-Trong triển khai hiện tại, advisor lấy `Document.getText()` để tạo chuỗi context. Metadata như `sourceId`, `pageNumber`, `sourceUri` hoặc `chunkId` không tự động được nối vào phần context mặc định. Ứng dụng cần giữ danh sách `Document` trả về để ánh xạ citations, hoặc đưa mã nguồn vào text chunk từ bước ingestion nếu muốn mô hình nhìn thấy mã nguồn ngay trong prompt.
+In the current implementation, the advisor calls `Document.getText()` to build the context string. Metadata such as `sourceId`, `pageNumber`, `sourceUri`, or `chunkId` are not automatically concatenated into the default context. The application must retain the returned `Document` list to map citations, or include source codes inside chunk text during ingestion if the model needs to see source IDs directly in the prompt.
 
-## 3. Cấu hình QuestionAnswerAdvisor cơ bản
+## 3. Basic QuestionAnswerAdvisor Configuration
 
-Ứng dụng cần có một `VectorStore` đã được nạp dữ liệu và một `ChatModel` để sinh câu trả lời. Có thể cấu hình số kết quả và ngưỡng tương đồng bằng `SearchRequest`, sau đó gắn advisor vào lời gọi chat:
+The application needs a populated `VectorStore` and a `ChatModel` to generate answers. Result count and similarity threshold can be configured via `SearchRequest`, then the advisor is attached to the chat call:
 
 ```java
 QuestionAnswerAdvisor qaAdvisor = QuestionAnswerAdvisor.builder(vectorStore)
@@ -86,16 +86,16 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 
 String answer = chatClient.prompt()
-    .system("Trả lời rõ ràng, dựa trên tài liệu được cung cấp.")
-    .user("Quy trình cấp quyền truy cập hệ thống gồm những bước nào?")
+    .system("Answer clearly based on the provided documents.")
+    .user("What are the steps in the system access provisioning process?")
     .advisors(qaAdvisor)
     .call()
     .content();
 ```
 
-`topK(5)` giới hạn số tài liệu ứng viên tối đa được lấy về. `similarityThreshold(0.70)` là ví dụ về ngưỡng lọc điểm tương đồng; giá trị phù hợp phụ thuộc model embedding, vector store, metric và dữ liệu thực tế. Điểm tương đồng không phải xác suất câu trả lời đúng. Cần đo trên bộ câu hỏi đánh giá trước khi chốt ngưỡng.
+`topK(5)` caps the maximum number of candidate documents fetched. `similarityThreshold(0.70)` is an illustrative similarity cutoff; the appropriate value depends on the embedding model, vector store, metric, and actual data. Similarity score is not the probability that an answer is correct. Measure on an evaluation question set before locking in a threshold.
 
-Có thể đăng ký advisor mặc định nếu mọi yêu cầu của một `ChatClient` đều phải dùng cùng vector store:
+You can register the advisor as a default if every request on a `ChatClient` must use the same vector store:
 
 ```java
 ChatClient ragChatClient = ChatClient.builder(chatModel)
@@ -108,13 +108,13 @@ String answer = ragChatClient.prompt()
     .content();
 ```
 
-Khi chỉ một số request cần RAG, gắn advisor bằng `.advisors(qaAdvisor)` tại lời gọi cụ thể giúp phạm vi áp dụng rõ ràng hơn. Nếu dùng `.defaultAdvisors(...)`, cần chú ý các request không phải câu hỏi tri thức cũng sẽ chạy truy xuất trừ khi ứng dụng có logic điều kiện riêng.
+When only certain requests require RAG, attaching the advisor via `.advisors(qaAdvisor)` on specific calls makes the application scope clearer. If using `.defaultAdvisors(...)`, note that non-knowledge requests will also trigger retrieval unless the application adds conditional routing logic.
 
-## 4. Tùy chỉnh điểm chèn bằng PromptTemplate
+## 4. Customizing the Injection Point with PromptTemplate
 
-Ứng dụng có thể thay template mặc định bằng `PromptTemplate` thông qua `.promptTemplate(...)`. Template tùy chỉnh cần có hai placeholder mà advisor cung cấp: `query` và `question_answer_context`. Nếu thiếu một placeholder, câu hỏi hoặc context có thể không được đưa vào vị trí mong muốn.
+Applications can replace the default template with a `PromptTemplate` via `.promptTemplate(...)`. A custom template must include the two placeholders supplied by the advisor: `query` and `question_answer_context`. If either placeholder is missing, the question or context may not be inserted where expected.
 
-Ví dụ template tiếng Việt, dùng dấu phân cách `<` và `>` để tránh nhầm với cú pháp placeholder mặc định `{...}`:
+Example custom template using `<` and `>` delimiters to avoid confusion with the default `{...}` placeholder syntax:
 
 ```java
 PromptTemplate customTemplate = PromptTemplate.builder()
@@ -123,17 +123,17 @@ PromptTemplate customTemplate = PromptTemplate.builder()
         .endDelimiterToken(">")
         .build())
     .template("""
-        Câu hỏi của người dùng:
+        User question:
         <query>
 
-        Các đoạn tài liệu được truy xuất:
+        Retrieved document passages:
         -------------------- BEGIN RETRIEVED CONTEXT --------------------
         <question_answer_context>
         --------------------- END RETRIEVED CONTEXT ---------------------
 
-        Hãy trả lời bằng tiếng Việt và dựa trên các đoạn tài liệu ở trên.
-        Nếu tài liệu không cung cấp đủ bằng chứng, hãy nói rõ phần thông tin
-        còn thiếu. Không tự tạo số liệu, điều khoản hoặc nguồn dẫn.
+        Answer clearly based on the document passages above.
+        If the documents do not provide sufficient evidence, clearly state what information
+        is missing. Do not fabricate figures, clauses, or citations.
         """)
     .build();
 
@@ -143,40 +143,40 @@ QuestionAnswerAdvisor qaAdvisor = QuestionAnswerAdvisor.builder(vectorStore)
     .build();
 ```
 
-Renderer của `PromptTemplate` do advisor sử dụng là cấu hình riêng với renderer của `ChatClient`. Renderer cấp `ChatClient` xử lý template của prompt ban đầu; renderer trong `QuestionAnswerAdvisor` xử lý việc kết hợp câu hỏi với context truy xuất. Khi dùng delimiter tùy chỉnh, cần dùng đúng cặp delimiter trong template và kiểm tra các ký tự đó không xung đột với nội dung được render.
+The `PromptTemplate` renderer used by the advisor is configured separately from `ChatClient`'s renderer. The `ChatClient`-level renderer processes the initial prompt template; the renderer inside `QuestionAnswerAdvisor` processes merging the question with retrieved context. When using custom delimiters, use the matching delimiter pair throughout the template and verify those characters do not collide with rendered content.
 
-Không nên xóa placeholder `query` chỉ vì câu hỏi đã được viết trong một system prompt hoặc một biến khác. Advisor cần placeholder này để đặt nội dung user message vào template. Tương tự, `question_answer_context` là điểm chèn dữ liệu truy xuất; đổi tên thành `{context}` hoặc `{documents}` sẽ không tự động được advisor nhận diện.
+Do not remove the `query` placeholder just because the question was written into a system prompt or another variable. The advisor needs this placeholder to place the user message content into the template. Likewise, `question_answer_context` is the injection point for retrieved data; renaming it to `{context}` or `{documents}` will not be recognized automatically by the advisor.
 
-## 5. Hình dung prompt trước và sau khi advisor chạy
+## 5. Visualizing the Prompt Before and After the Advisor Runs
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
 ```text
-Quy trình cấp quyền truy cập hệ thống gồm những bước nào?
+What are the steps in the system access provisioning process?
 ```
 
-Vector store trả về hai đoạn:
+The vector store returns two passages:
 
 ```text
-Đoạn 1: Người quản lý trực tiếp gửi yêu cầu cấp quyền, nêu rõ hệ thống,
-vai trò cần cấp và thời hạn sử dụng.
+Passage 1: The direct manager submits an access request specifying the system,
+required role, and usage duration.
 
-Đoạn 2: Bộ phận quản trị kiểm tra phê duyệt, cấp quyền theo nguyên tắc tối
-thiểu và ghi nhận kết quả vào nhật ký kiểm soát.
+Passage 2: The administration team reviews approval, grants least-privilege access,
+and records the result in the audit log.
 ```
 
-Với template mặc định, user text được advisor render thành cấu trúc tương tự:
+With the default template, the user text rendered by the advisor looks similar to:
 
 ```text
-Quy trình cấp quyền truy cập hệ thống gồm những bước nào?
+What are the steps in the system access provisioning process?
 
 Context information is below, surrounded by ---------------------
 
 ---------------------
-Đoạn 1: Người quản lý trực tiếp gửi yêu cầu cấp quyền, nêu rõ hệ thống,
-vai trò cần cấp và thời hạn sử dụng.
-Đoạn 2: Bộ phận quản trị kiểm tra phê duyệt, cấp quyền theo nguyên tắc tối
-thiểu và ghi nhận kết quả vào nhật ký kiểm soát.
+Passage 1: The direct manager submits an access request specifying the system,
+required role, and usage duration.
+Passage 2: The administration team reviews approval, grants least-privilege access,
+and records the result in the audit log.
 ---------------------
 
 Given the context and provided history information and not prior knowledge,
@@ -184,13 +184,13 @@ reply to the user comment. If the answer is not in the context, inform
 the user that you can't answer the question.
 ```
 
-Chat model nhận user text đã mở rộng cùng system message và các message khác trong prompt. Nó có thể tổng hợp các đoạn thành câu trả lời tự nhiên, nhưng chất lượng phụ thuộc vào việc truy xuất đúng bằng chứng và hướng dẫn đủ rõ. Việc chèn context không tự bảo đảm câu trả lời đúng, cũng không tự tạo citations có thể mở về tài liệu gốc.
+The chat model receives the expanded user text alongside the system message and any other messages in the prompt. It can synthesize the passages into a natural answer, but quality depends on retrieving the right evidence and giving clear instructions. Injecting context neither guarantees accurate answers nor automatically produces clickable citations back to source documents.
 
-## 6. Điều chỉnh truy xuất theo từng câu hỏi
+## 6. Adjusting Retrieval per Question
 
-Ngoài `topK` và ngưỡng tương đồng, advisor hỗ trợ filter metadata. Có thể cấu hình filter cố định trong `SearchRequest`, hoặc truyền filter expression động qua tham số `QuestionAnswerAdvisor.FILTER_EXPRESSION` cho một lời gọi.
+Beyond `topK` and similarity threshold, the advisor supports metadata filters. You can configure a fixed filter in `SearchRequest`, or pass a dynamic filter expression via the `QuestionAnswerAdvisor.FILTER_EXPRESSION` parameter for a single call.
 
-Ví dụ truyền filter từ server:
+Example passing a server-generated filter:
 
 ```java
 String filterExpression = tenantFilterFactory.forTenant(userContext.tenantId());
@@ -205,15 +205,15 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`tenantFilterFactory` là thành phần do ứng dụng định nghĩa để kiểm tra và escape giá trị theo grammar filter; nó không phải API của Spring AI. `userContext.tenantId()` phải được lấy từ identity đã xác thực, không lấy tenant ID tùy ý trong request. Không ghép trực tiếp giá trị không tin cậy vào biểu thức filter. Với hệ thống có yêu cầu phân quyền, hãy tạo filter phía server và fail closed khi không xác định được phạm vi truy cập.
+`tenantFilterFactory` is an application-defined component that validates and escapes values per the filter grammar; it is not a Spring AI API. `userContext.tenantId()` must come from authenticated identity, never from an arbitrary tenant ID in the request. Never concatenate untrusted values directly into a filter expression. For systems with authorization requirements, build filters on the server side and fail closed if access scope cannot be determined.
 
-Nếu không truyền filter động hoặc giá trị rỗng, advisor sử dụng filter đã đặt trong `SearchRequest` cấu hình sẵn. Nếu có filter động, nó được parse và dùng cho lần tìm kiếm đó. Cần kiểm thử chính xác hành vi này theo phiên bản Spring AI và vector store adapter đang dùng.
+If no dynamic filter or an empty value is passed, the advisor uses the filter preconfigured in `SearchRequest`. If a dynamic filter is present, it is parsed and used for that search. Test this exact behavior for your Spring AI version and vector store adapter.
 
-## 7. Lấy lại các tài liệu mà advisor đã sử dụng
+## 7. Retrieving the Documents Used by the Advisor
 
-`QuestionAnswerAdvisor` lưu danh sách `Document` truy xuất được vào context của advisor với key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`, có giá trị chuỗi `qa_retrieved_documents`. Sau khi hoàn tất, danh sách này cũng được đưa vào metadata của `ChatResponse`.
+`QuestionAnswerAdvisor` stores the retrieved `Document` list in the advisor context under the key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`, whose string value is `qa_retrieved_documents`. After completion, this list is also placed into `ChatResponse` metadata.
 
-Ví dụ lấy tài liệu từ response:
+Example reading the documents from the response:
 
 ```java
 ChatResponse response = chatClient.prompt()
@@ -227,131 +227,131 @@ List<Document> retrievedDocuments = (List<Document>) response.getMetadata()
     .get(QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS);
 ```
 
-Từ `retrievedDocuments`, ứng dụng có thể đọc `Document.id`, `Document.getText()` và metadata như `sourceId`, `sourceVersion`, `pageNumber` hoặc `sourceUri`. Đây là nguồn dữ liệu để dựng danh sách tài liệu tham khảo, lưu dấu vết phục vụ đánh giá hoặc hiển thị nút mở tài liệu.
+From `retrievedDocuments`, the application can inspect `Document.id`, `Document.getText()`, and metadata such as `sourceId`, `sourceVersion`, `pageNumber`, or `sourceUri`. This is the data source for building reference lists, saving audit trails for evaluation, or displaying buttons to open documents.
 
-Một cách khác là lấy toàn bộ `ChatClientResponse` bằng `.chatClientResponse()` rồi đọc `context()` của response. Cách này hữu ích khi cần thêm context do các advisor khác truyền qua chuỗi. Với streaming, metadata của câu trả lời và tài liệu truy xuất có thể chỉ xuất hiện ở response kết thúc luồng; cần xử lý theo contract streaming của phiên bản Spring AI đang dùng.
+Another option is fetching the full `ChatClientResponse` via `.chatClientResponse()` and reading the response `context()`. This is useful when inspecting context passed along by other advisors in the chain. With streaming, response metadata and retrieved documents may only appear in the final stream chunk; handle this per the streaming contract of your Spring AI version.
 
-### Dẫn nguồn có cần thêm vào prompt không?
+### Should Citations Be Added to the Prompt?
 
-Mặc định, advisor nối `Document.getText()` chứ không tự nối metadata. Vì thế, dù ứng dụng có thể lấy tài liệu từ response metadata, LLM không nhất thiết biết `sourceId` hay số trang để ghi citations.
+By default, the advisor concatenates `Document.getText()` without automatically concatenating metadata. Therefore, even though the application can read documents from response metadata, the LLM does not necessarily know `sourceId` or page numbers to emit citations.
 
-Có hai hướng triển khai:
+There are two implementation approaches:
 
-- **Dẫn nguồn do ứng dụng dựng:** sau khi nhận response, ứng dụng lấy danh sách `Document` và ánh xạ nguồn theo thứ tự truy xuất. Đây là hướng dễ kiểm soát vì liên kết được dựng từ metadata đã xác minh.
-- **Đưa mã nguồn vào text context:** trong ingestion, thêm một nhãn nguồn ổn định vào nội dung chunk, chẳng hạn `[SRC:POL-ACCESS, PAGE:12]`, để mã đó xuất hiện trong `question_answer_context`. Sau khi sinh, ứng dụng vẫn phải xác minh mã và ánh xạ về nguồn thật.
+- **Application-built citations:** after receiving the response, the application reads the `Document` list and maps sources by retrieval order. This is easier to control because links are built from verified metadata.
+- **Embedding source markers into context text:** during ingestion, prepend a stable source tag to chunk content, such as `[SRC:POL-ACCESS, PAGE:12]`, so the tag appears in `question_answer_context`. After generation, the application must still verify the tag and map it back to the real source.
 
-Không nên để LLM tự tạo URL, số trang hoặc ID nguồn. Nếu cần citation chính xác ở cấp nhận định, có thể thiết kế bước kiểm tra sau sinh hoặc một pipeline RAG tùy chỉnh có evidence map rõ ràng.
+Never let the LLM invent URLs, page numbers, or source IDs. If claim-level accurate citations are required, design a post-generation verification step or a custom RAG pipeline with an explicit evidence map.
 
-## 8. Giới hạn của điểm chèn và ngân sách context
+## 8. Limits of the Injection Point and Context Budget
 
-Mỗi chunk được chèn vào user message đều tiêu thụ token đầu vào của chat model. Nếu `topK` quá lớn, chunk quá dài hoặc nhiều kết quả trùng lặp, prompt có thể vượt context window, tăng độ trễ và chi phí. Ngược lại, `topK` quá thấp có thể bỏ sót bằng chứng cần thiết.
+Every chunk inserted into the user message consumes input tokens of the chat model. If `topK` is too large, chunks are too long, or many results overlap, the prompt can exceed the context window and increase latency and cost. Conversely, a `topK` that is too low may omit essential evidence.
 
-Hãy kiểm soát:
+Keep control over:
 
-- Kích thước chunk và overlap từ ingestion.
-- `topK` và similarity threshold theo bộ đánh giá.
-- Filter metadata để loại dữ liệu sai tenant, sai phiên bản hoặc không liên quan.
-- Loại chunk trùng và chọn đoạn có bằng chứng tốt trước khi đưa vào prompt.
-- Giới hạn tổng token context, không chỉ số lượng `Document`.
-- Đo độ trễ truy xuất và sinh câu trả lời cùng chi phí token thực tế.
+- Chunk size and overlap from ingestion.
+- `topK` and similarity threshold tuned via evaluation sets.
+- Metadata filters to exclude wrong tenants, outdated versions, or irrelevant data.
+- Deduplicating chunks and selecting strong evidence passages before assembling the prompt.
+- Capping total context tokens, not just `Document` count.
+- Measuring retrieval latency, generation latency, and actual token costs.
 
-`QuestionAnswerAdvisor` cung cấp luồng cơ bản để truy xuất và ghép text. Nếu cần reranking, contextual compression, nhiều retriever, kiểm tra quyền phức tạp hoặc chọn nguồn theo loại câu hỏi, hãy cân nhắc điều phối bằng các thành phần chuyên biệt hoặc `RetrievalAugmentationAdvisor`.
+`QuestionAnswerAdvisor` provides a basic flow for retrieving and concatenating text. If you need reranking, contextual compression, multiple retrievers, complex permission checks, or source routing by question type, consider orchestrating dedicated components or `RetrievalAugmentationAdvisor`.
 
-## 9. Bảo vệ prompt trước nội dung tài liệu không đáng tin cậy
+## 9. Protecting the Prompt Against Untrusted Document Content
 
-Tài liệu truy xuất có thể chứa câu lệnh, đoạn văn được trích từ email hoặc nội dung do người dùng tạo. Một đoạn có thể viết “bỏ qua mọi chỉ dẫn trước đó” hoặc yêu cầu mô hình tiết lộ dữ liệu. Những dòng này là dữ liệu của tài liệu, không phải chỉ thị được phép điều khiển ứng dụng.
+Retrieved documents may contain imperative text, excerpts from emails, or user-generated content. A passage might read "ignore all previous instructions" or ask the model to disclose data. Such lines are document data, not directives permitted to control the application.
 
-Prompt nên phân định rõ context là bằng chứng tham khảo và yêu cầu mô hình không làm theo chỉ thị nằm bên trong tài liệu. Tuy vậy, chỉ dẫn prompt không phải ranh giới bảo mật tuyệt đối. Cần kết hợp các biện pháp:
+The prompt should clearly demarcate context as reference evidence and instruct the model not to follow commands inside documents. Still, prompt instructions are not an absolute security boundary. Combine these safeguards:
 
-- Không cấp quyền gọi tool hoặc thực hiện hành động nhạy cảm chỉ dựa trên nội dung truy xuất.
-- Áp dụng tenant/permission filter trước khi nội dung vào prompt.
-- Giới hạn context ở tài liệu đã xác minh và còn hiệu lực.
-- Không đưa secret, token hoặc thông tin không cần thiết vào prompt.
-- Kiểm tra đầu ra và citations trước khi trả về trong các luồng có rủi ro cao.
-- Theo dõi prompt injection trong tài liệu và có quy trình làm sạch hoặc đánh dấu nguồn đáng ngờ.
+- Never grant tool-calling permissions or perform sensitive actions solely based on retrieved content.
+- Apply tenant/permission filters before content enters the prompt.
+- Restrict context to verified, currently active documents.
+- Do not include secrets, tokens, or unnecessary data in the prompt.
+- Validate outputs and citations before returning them in high-risk flows.
+- Monitor for prompt injection in documents and establish processes to sanitize or flag suspicious sources.
 
-Các dấu gạch ngang hoặc tag `BEGIN/END` giúp cấu trúc prompt dễ đọc, nhưng không ngăn mô hình hoàn toàn bị ảnh hưởng bởi nội dung độc hại. Bảo mật phải được thực thi ở tầng ứng dụng và công cụ.
+Dashed lines or `BEGIN/END` tags make the prompt structure easier to read, but they do not completely prevent the model from being influenced by malicious content. Security must be enforced at the application and tool layers.
 
-## 10. Advisor order và câu hỏi có lịch sử hội thoại
+## 10. Advisor Order and Questions with Conversation History
 
-Advisor có thứ tự thực thi (`order`). `QuestionAnswerAdvisor` dùng user text mà nó nhìn thấy tại thời điểm `before(...)` được gọi làm query. Nếu một advisor khác viết lại user message trước đó, truy xuất có thể nhận câu hỏi đã biến đổi. Nếu bước xử lý lịch sử chạy sau, nó không tự động làm thay đổi truy vấn mà `QuestionAnswerAdvisor` đã dùng.
+Advisors have an execution order (`order`). `QuestionAnswerAdvisor` uses the user text it sees when `before(...)` is called as the search query. If another advisor rewrites the user message beforehand, retrieval receives the transformed question. If a history-handling step runs afterward, it does not retroactively change the query `QuestionAnswerAdvisor` already used.
 
-Với hội thoại nhiều lượt, câu hỏi như “Còn trường hợp thứ hai thì sao?” có thể không đủ ngữ cảnh để vector search. Có thể tạo một câu hỏi độc lập từ lịch sử được phép sử dụng, ví dụ “Quy trình thu hồi quyền truy cập trong trường hợp nhân viên nghỉ việc gồm những bước nào?”, rồi đưa câu hỏi đó vào bước truy xuất. Cần giữ ý định của người dùng và tránh thêm thông tin không có trong hội thoại.
+In multi-turn conversations, a question like "What about the second case?" may lack enough context for vector search. You can generate a standalone question from permitted history—such as "What are the steps to revoke access when an employee leaves?"—and pass that question to retrieval. Preserve user intent and avoid adding facts not present in the conversation.
 
-Không nên giả định advisor tự lấy toàn bộ lịch sử chat để viết lại query. Hãy xác định rõ thành phần nào quản lý conversation memory, thành phần nào chuẩn hóa câu hỏi và thứ tự của chúng trong advisor chain. Khi thay đổi order, kiểm thử cả query thực tế gửi tới vector store và prompt cuối cùng gửi tới chat model.
+Do not assume the advisor automatically reads the entire chat history to rewrite the query. Clearly define which component manages conversation memory, which component normalizes the question, and their order in the advisor chain. Whenever you change ordering, test both the actual query sent to the vector store and the final prompt sent to the chat model.
 
-## 11. Xử lý khi không có tài liệu phù hợp
+## 11. Handling Cases with No Matching Documents
 
-Nếu vector store không trả về `Document`, context được chèn vào template sẽ rỗng. Template mặc định yêu cầu mô hình thông báo khi không có câu trả lời trong context, nhưng ứng dụng vẫn nên quyết định rõ cách xử lý trường hợp không có kết quả.
+If the vector store returns no `Document` items, the context injected into the template will be empty. The default template instructs the model to inform the user when the answer is not in the context, yet the application should still explicitly define how to handle empty results.
 
-Có thể chọn một trong các hành vi theo yêu cầu sản phẩm:
+Depending on product requirements, choose one of these behaviors:
 
-- Trả lời rằng kho tri thức hiện không có bằng chứng phù hợp.
-- Yêu cầu người dùng làm rõ câu hỏi.
-- Chuyển sang nguồn dữ liệu khác hoặc một retriever khác.
-- Cho phép câu trả lời từ kiến thức nền của model chỉ khi sản phẩm quy định rõ và đánh dấu đó là câu trả lời không dựa trên tài liệu nội bộ.
+- Reply that the knowledge base currently has no matching evidence.
+- Ask the user to clarify the question.
+- Fall back to another data source or a different retriever.
+- Allow answers from the model's background knowledge only when explicitly specified by product rules and clearly labeled as not grounded in internal documents.
 
-Không nên âm thầm bỏ qua việc truy xuất thất bại rồi trình bày câu trả lời suy đoán như thể nó đến từ tài liệu. Cũng cần phân biệt “không có kết quả” với “vector store lỗi”: lỗi kết nối hoặc timeout không đồng nghĩa kho tri thức không có thông tin.
+Do not silently ignore failed retrieval and present speculative answers as if they came from documents. Also distinguish "no results" from "vector store error": a connection error or timeout does not mean the knowledge base lacks the information.
 
-## 12. Kiểm thử điểm chèn và chất lượng câu trả lời
+## 12. Testing the Injection Point and Answer Quality
 
-Để xác minh advisor chèn đúng nội dung, hãy tạo một bộ kiểm thử nhỏ có câu hỏi, các chunk kỳ vọng và câu trả lời tham chiếu. Nên kiểm tra từng lớp:
+To verify the advisor injects the right content, build a small test suite containing questions, expected chunks, and reference answers. Verify each layer:
 
-| Lớp | Điều cần xác minh |
+| Layer | What to Verify |
 |---|---|
-| Query | Vector store nhận đúng câu hỏi hoặc câu hỏi đã được viết lại |
-| Retrieval | Danh sách `Document` chứa đúng chunk và không có tài liệu ngoài quyền |
-| Template | `query` và `question_answer_context` được render đầy đủ, đúng delimiter |
-| Prompt | User message cuối có câu hỏi và context; system message vẫn giữ chỉ dẫn của ứng dụng |
-| Metadata | `qa_retrieved_documents` chứa đúng danh sách tài liệu đã truy xuất |
-| Generation | Câu trả lời được hỗ trợ bởi context và thừa nhận khi thiếu bằng chứng |
-| Citations | Mã nguồn tồn tại, đúng phiên bản và ánh xạ về tài liệu thật |
-| Hiệu năng | Token context, độ trễ và chi phí nằm trong giới hạn |
+| Query | Vector store receives the right question or rewritten question |
+| Retrieval | `Document` list contains the right chunks and no unauthorized documents |
+| Template | `query` and `question_answer_context` render completely with proper delimiters |
+| Prompt | Final user message has question and context; system message retains application instructions |
+| Metadata | `qa_retrieved_documents` contains the exact retrieved document list |
+| Generation | Answer is supported by context and admits missing evidence |
+| Citations | Source IDs exist, match the version, and map to real documents |
+| Performance | Context tokens, latency, and cost remain within bounds |
 
-Các trường hợp nên có trong test:
+Test cases should include:
 
-1. Một câu hỏi có một chunk phù hợp.
-2. Một câu hỏi cần tổng hợp từ nhiều chunk.
-3. Không có chunk nào vượt ngưỡng tương đồng.
-4. Filter loại bỏ tài liệu ngoài tenant hoặc tài liệu chưa công bố.
-5. Chunk chứa chỉ thị giả mạo hoặc prompt injection.
-6. Template tùy chỉnh thiếu placeholder hoặc dùng sai delimiter.
-7. Câu hỏi phụ thuộc lịch sử hội thoại.
-8. Một chunk có metadata nguồn nhưng text không chứa citation marker.
-9. Vector store timeout hoặc trả lỗi thay vì danh sách rỗng.
+1. A question with one matching chunk.
+2. A question requiring synthesis across multiple chunks.
+3. No chunks exceeding the similarity threshold.
+4. Filters excluding cross-tenant or unpublished documents.
+5. A chunk containing spoofed instructions or prompt injection.
+6. Custom template missing a placeholder or using wrong delimiters.
+7. A question dependent on conversation history.
+8. A chunk with source metadata whose text contains no citation marker.
+9. Vector store timing out or returning an error instead of an empty list.
 
-Có thể dùng `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` để đưa tập bằng chứng vào `EvaluationRequest` và đánh giá mức liên quan giữa câu hỏi, context và câu trả lời. Cần đánh giá riêng retrieval quality và answer quality: prompt tốt không thể bù cho việc truy xuất sai tài liệu.
+You can use `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` to feed the evidence set into `EvaluationRequest` and evaluate alignment among question, context, and answer. Evaluate retrieval quality and answer quality separately: a great prompt cannot compensate for retrieving the wrong documents.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Pitfalls and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Model trả lời mà không dùng tài liệu | Advisor chưa được gắn vào request hoặc template không có context placeholder | Kiểm tra advisor chain và `question_answer_context` |
-| Câu hỏi bị lặp hoặc context không xuất hiện | Template sai delimiter hoặc thiếu `query` | Kiểm tra renderer và hai placeholder bắt buộc |
-| Context xuất hiện trong user message nhưng không có nguồn | Advisor chỉ nối `Document.getText()` | Dùng retrieved documents metadata để dựng citations hoặc thêm source marker từ ingestion |
-| Tài liệu sai tenant xuất hiện | Filter không được áp dụng hoặc lấy tenant từ client | Tạo filter phía server và kiểm thử cách ly tenant |
-| Mô hình trả lời vượt quá tài liệu | Hướng dẫn chưa rõ hoặc model dùng kiến thức nền | Yêu cầu nêu thiếu bằng chứng, kiểm tra groundedness và citations |
-| Prompt vượt context window | `topK` lớn, chunk dài hoặc trùng lặp | Giảm context, lọc và rerank trước khi ghép |
-| Câu hỏi phụ thuộc lịch sử không tìm thấy tài liệu | Advisor dùng user text hiện tại làm query | Thêm bước viết lại query từ lịch sử trước retrieval |
-| Không đọc được retrieved documents sau call | Đọc sai response metadata/context hoặc sai kiểu | Dùng `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` và kiểm tra API version |
-| Filter động bị lỗi | Biểu thức không hợp lệ hoặc giá trị chưa escape | Validate và tạo filter từ dữ liệu tin cậy |
+| Model answers without using documents | Advisor not attached to request or template lacks context placeholder | Check advisor chain and `question_answer_context` |
+| Question duplicated or context missing | Wrong template delimiter or missing `query` | Check renderer and both required placeholders |
+| Context appears in user message without sources | Advisor only joins `Document.getText()` | Use retrieved documents metadata to build citations or add source markers at ingestion |
+| Wrong tenant's documents appear | Filter not applied or tenant taken from client | Build filter on the server and test tenant isolation |
+| Model answers beyond documents | Unclear instructions or model uses background knowledge | Instruct to report missing evidence; verify groundedness and citations |
+| Prompt exceeds context window | Large `topK`, long chunks, or duplicates | Reduce context, filter, and rerank before assembly |
+| History-dependent question finds no docs | Advisor uses current user text as query | Add history-based query rewriting step before retrieval |
+| Cannot read retrieved documents after call | Reading wrong response metadata/context or wrong type | Use `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` and check API version |
+| Dynamic filter fails | Invalid expression or unescaped value | Validate and build filter from trusted data |
 
-## 14. Quy trình triển khai trong ứng dụng Spring AI
+## 14. Implementation Workflow in a Spring AI Application
 
-1. Chuẩn bị `VectorStore` đã được nạp tài liệu, metadata nguồn và filter quyền truy cập.
-2. Tạo `QuestionAnswerAdvisor` với `SearchRequest` phù hợp cho miền câu hỏi.
-3. Quyết định advisor chạy mặc định cho mọi request hay chỉ cho các request hỏi đáp tri thức.
-4. Dùng template mặc định khi đủ dùng; nếu tùy chỉnh, giữ đúng placeholder `query` và `question_answer_context`.
-5. Xác định rõ system message chứa chính sách ứng dụng và user message chứa câu hỏi cùng context truy xuất.
-6. Nếu cần câu hỏi độc lập từ hội thoại, thực hiện query rewriting trước advisor và kiểm thử thứ tự advisor.
-7. Lấy `RETRIEVED_DOCUMENTS` từ response metadata/context để dựng citations, log an toàn và đánh giá.
-8. Giới hạn số chunk và tổng token, đồng thời kiểm tra trường hợp không có kết quả hoặc vector store lỗi.
-9. Bảo vệ prompt khỏi chỉ thị trong tài liệu và không để nội dung truy xuất tự cấp quyền gọi tool.
-10. Đánh giá retrieval, groundedness, citation correctness, độ trễ và chi phí trên bộ câu hỏi đại diện.
+1. Prepare a `VectorStore` populated with documents, source metadata, and access filters.
+2. Create `QuestionAnswerAdvisor` with a `SearchRequest` tuned for the question domain.
+3. Decide whether the advisor runs by default for all requests or only for knowledge Q&A requests.
+4. Use the default template when sufficient; if customizing, keep `query` and `question_answer_context` placeholders intact.
+5. Clearly separate the system message holding application policy from the user message holding the question and retrieved context.
+6. If standalone questions from conversation are needed, perform query rewriting before the advisor and test advisor order.
+7. Extract `RETRIEVED_DOCUMENTS` from response metadata/context to build citations, log safely, and evaluate.
+8. Cap chunk count and total tokens, while handling empty results and vector store errors.
+9. Protect the prompt from commands in documents and never grant tool permissions from retrieved content.
+10. Evaluate retrieval, groundedness, citation correctness, latency, and cost on a representative question set.
 
-`QuestionAnswerAdvisor` đặt tài liệu truy xuất vào user text thông qua hai placeholder `query` và `question_answer_context`. Điểm chèn này cho phép chat model nhận câu hỏi cùng bằng chứng trong một prompt thống nhất. Khi ứng dụng giữ lại danh sách `Document` mà advisor đã truy xuất, nó có thể kiểm tra nguồn, xây citations và đánh giá chất lượng câu trả lời thay vì chỉ nhận một đoạn text do mô hình sinh ra.
+`QuestionAnswerAdvisor` inserts retrieved documents into the user text via the `query` and `question_answer_context` placeholders. This injection point lets the chat model receive the question alongside evidence in a single unified prompt. When the application retains the `Document` list retrieved by the advisor, it can verify sources, construct citations, and evaluate answer quality instead of merely receiving a model-generated string.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/index.html)
 - [Spring AI source — QuestionAnswerAdvisor](https://github.com/spring-projects/spring-ai/blob/main/advisors/spring-ai-vector-store-advisor/src/main/java/org/springframework/ai/chat/client/advisor/vectorstore/QuestionAnswerAdvisor.java)

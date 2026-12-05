@@ -1,106 +1,106 @@
-# Đối soát giữa module
+# Cross-module reconciliation
 
-## Vì sao cần đối soát giữa module?
+## Why is cross-module reconciliation needed?
 
-Trong ứng dụng Spring Modulith, mỗi module sở hữu dữ liệu và quy tắc nghiệp vụ của mình. Các module phối hợp qua application event, module API hoặc các hợp đồng được công bố. Khi một thay đổi được truyền bất đồng bộ, các mô hình dữ liệu ở những module khác nhau có thể cập nhật lệch thời điểm.
+In a Spring Modulith application, each module owns its own data and business rules. Modules coordinate via application events, module APIs, or published contracts. When a change propagates asynchronously, data models in different modules can update at different times.
 
-Ví dụ, Orders xác nhận đơn hàng và phát OrderConfirmed. Billing cập nhật khoản phải thu, Fulfillment chuẩn bị giao hàng, còn một read model tổng hợp cập nhật màn hình quản trị. Nếu một listener lỗi, event bị xử lý trễ hoặc một projection bị cập nhật sai, trạng thái giữa các module có thể không còn khớp với nhau.
+For example, Orders confirms an order and emits OrderConfirmed. Billing updates receivables, Fulfillment prepares shipment, and an aggregated read model updates the admin dashboard. If a listener fails, an event is processed late, or a projection is updated incorrectly, states across modules can drift out of sync.
 
-**Đối soát giữa module** là quy trình kiểm tra định kỳ hoặc theo yêu cầu để xác định dữ liệu, trạng thái hay các bất biến nghiệp vụ liên quan giữa các module có còn nhất quán hay không. Khi phát hiện sai lệch, hệ thống ghi nhận nguyên nhân và chọn cách khắc phục có kiểm soát.
+**Cross-module reconciliation** is a scheduled or on-demand verification process to determine whether related data, states, or business invariants across modules remain consistent. When a discrepancy is detected, the system records the cause and chooses a controlled remediation.
 
-Đối soát bổ sung cho giao sự kiện. Event giúp truyền thay đổi trong luồng bình thường; đối soát giúp phát hiện sai lệch còn sót lại do lỗi, cấu hình, triển khai, dữ liệu cũ hoặc những trường hợp mà luồng event không thể tự sửa.
+Reconciliation complements event delivery. Events propagate changes during normal flow; reconciliation catches remaining drift caused by bugs, configuration issues, deployments, legacy data, or edge cases that the event flow cannot self-heal.
 
 ~~~mermaid
 flowchart TD
-    O[Orders module: nguồn dữ liệu đơn hàng] -->|OrderConfirmed| B[Billing module]
+    O[Orders module: order data source] -->|OrderConfirmed| B[Billing module]
     O -->|OrderConfirmed| F[Fulfillment module]
     O -->|OrderConfirmed| P[Read model]
     B --> C[Reconciliation process]
     F --> C
     P --> C
-    C --> D{Phát hiện sai lệch?}
-    D -->|Không| E[Ghi nhận lần đối soát thành công]
-    D -->|Có| G[Phân loại và lưu discrepancy]
-    G --> H[Khắc phục qua module API hoặc event]
-    H --> I[Đối soát lại và xác nhận]
+    C --> D{Discrepancy detected?}
+    D -->|No| E[Record successful reconciliation run]
+    D -->|Yes| G[Classify and store discrepancy]
+    G --> H[Remediate via module API or event]
+    H --> I[Reconcile again and verify]
 ~~~
 
-Đối soát không nên trở thành một đường ghi dữ liệu tùy tiện xuyên qua ranh giới module. Mỗi module vẫn chịu trách nhiệm thay đổi dữ liệu do mình sở hữu.
+Reconciliation must never become an arbitrary backdoor write path across module boundaries. Each module remains responsible for modifying the data it owns.
 
-## Đối soát khác gì với xử lý application event?
+## How does reconciliation differ from application event processing?
 
-| Cơ chế | Vai trò | Thời điểm |
+| Mechanism | Role | Timing |
 |---|---|---|
-| Application event | Thông báo một sự kiện nghiệp vụ đã xảy ra | Trong luồng xử lý nghiệp vụ |
-| Retry/resubmission | Thử lại một publication hoặc lần xử lý bị lỗi | Khi phát hiện xử lý chưa hoàn tất |
-| Projection rebuild | Tạo lại read model từ nguồn dữ liệu hoặc event history | Khi cần phục hồi hoặc thay đổi cấu trúc projection |
-| Reconciliation | So sánh các trạng thái liên quan để phát hiện sai lệch | Theo lịch, theo yêu cầu hoặc sau sự cố |
+| Application event | Announces that a business event occurred | During the business processing flow |
+| Retry/resubmission | Retries a failed publication or processing attempt | When incomplete processing is detected |
+| Projection rebuild | Recreates a read model from source data or event history | When recovery or projection schema changes are needed |
+| Reconciliation | Compares related states to detect discrepancies | Scheduled, on-demand, or post-incident |
 
-Retry xử lý một công việc đã được ghi nhận là chưa hoàn tất. Đối soát tìm những sai lệch mà retry có thể không biết đến, chẳng hạn một bản ghi bị thiếu do lỗi logic cũ, dữ liệu được sửa thủ công hoặc một consumer từng bỏ qua event.
+Retries handle work already recorded as incomplete. Reconciliation finds discrepancies retries may be unaware of, such as a missing record from an old logic bug, manually edited data, or a consumer that previously skipped an event.
 
-Đối soát cũng không đồng nghĩa với replay toàn bộ event. Một hệ thống có thể đối soát bằng snapshot hiện tại và version mà không cần lưu toàn bộ lịch sử sự kiện.
+Reconciliation is also not synonymous with replaying all events. A system can reconcile using current snapshots and versions without retaining complete event history.
 
-Event Publication Registry của Spring Modulith theo dõi publication cho các listener được quản lý và trạng thái hoàn tất của chúng. Registry hỗ trợ phát hiện publication chưa hoàn tất theo cấu hình persistence, nhưng không mặc nhiên là event store lưu lịch sử vô hạn để dùng làm nguồn đối soát toàn bộ dữ liệu.
+Spring Modulith's Event Publication Registry tracks publications for managed listeners and their completion status. The registry helps detect incomplete publications under its persistence configuration, but is not by default an unbounded event store intended as the reconciliation source for all data.
 
-## Xác định nguồn dữ liệu có thẩm quyền
+## Identifying the authoritative data source
 
-Trước khi so sánh, phải biết dữ liệu nào là nguồn có thẩm quyền (*source of truth*) cho từng thuộc tính. Không nên so sánh hai bản sao rồi tùy ý chọn một bản để ghi đè bản còn lại.
+Before comparing, you must know which data is the authoritative source (*source of truth*) for each attribute. Never compare two copies and arbitrarily pick one to overwrite the other.
 
-Ví dụ:
+For example:
 
-| Dữ liệu | Module sở hữu | Module khác có thể giữ |
+| Data | Owning module | Other modules that may hold copies |
 |---|---|---|
-| Trạng thái đơn hàng | Orders | Fulfillment, Billing, read model |
-| Trạng thái thanh toán | Payments | Orders, Billing, read model |
-| Tồn kho khả dụng | Inventory | Catalog, Orders |
-| Trạng thái giao hàng | Shipping | Orders, Notification |
-| Tên hiển thị khách hàng | Customers | Orders, read model |
+| Order status | Orders | Fulfillment, Billing, read model |
+| Payment status | Payments | Orders, Billing, read model |
+| Available inventory | Inventory | Catalog, Orders |
+| Shipment status | Shipping | Orders, Notification |
+| Customer display name | Customers | Orders, read model |
 
-Nếu Billing giữ một bản sao trạng thái đơn hàng để phục vụ xử lý hóa đơn, Orders vẫn là nơi quyết định đơn hàng đã xác nhận hay bị hủy. Billing có thể yêu cầu Orders cung cấp snapshot qua module API hoặc nhận event đã công bố; Billing không nên sửa trực tiếp bảng của Orders.
+If Billing keeps a copy of order status for invoicing, Orders remains the authority on whether the order is confirmed or canceled. Billing can request a snapshot from Orders via a module API or listen to published events; Billing should not directly edit Orders tables.
 
-Một số dữ liệu có thể được nhiều module sở hữu độc lập. Ví dụ, Orders sở hữu tổng tiền đơn hàng đã chốt, còn Payments sở hữu số tiền thực thu. Hai giá trị này không nhất thiết bằng nhau trong mọi thời điểm. Quy tắc đối soát phải dựa trên invariant nghiệp vụ, không dựa vào giả định mọi field trùng tên đều phải bằng nhau.
+Some data may be owned independently by different modules. For example, Orders owns the finalized order total, while Payments owns the actual collected amount. These two values need not be equal at every moment. Reconciliation rules must be grounded in business invariants, not an assumption that identically named fields must always match.
 
-## Định nghĩa invariant cần kiểm tra
+## Defining invariants to check
 
-Invariant là điều kiện nghiệp vụ phải luôn đúng hoặc phải đúng khi đạt đến một trạng thái xác định. Đối soát cần chuyển invariant thành điều kiện có thể kiểm tra.
+An invariant is a business condition that must always hold or must hold once a defined state is reached. Reconciliation translates invariants into checkable conditions.
 
-Ví dụ:
+For example:
 
-- Một đơn hàng đã xác nhận phải có bản ghi yêu cầu giao hàng, trừ các loại đơn không cần giao.
-- Tổng phân bổ thanh toán không được vượt số tiền phải thu của hóa đơn.
-- Một projection đơn hàng không được mang aggregate version thấp hơn version đã công bố trong snapshot mới nhất.
-- Một yêu cầu hoàn tiền đã hoàn tất phải có trạng thái tương ứng trong Payments.
-- Tồn kho đã giữ cho đơn hàng phải được giải phóng khi đơn hàng bị hủy theo quy tắc nghiệp vụ.
+- A confirmed order must have a shipment request record, except for non-shippable order types.
+- Total payment allocations must not exceed the invoice's amount due.
+- An order projection must not hold a lower aggregate version than the version published in the latest snapshot.
+- A completed refund request must have a corresponding status in Payments.
+- Inventory reserved for an order must be released when the order is canceled under business rules.
 
-Mỗi invariant cần nêu rõ:
+Each invariant should specify:
 
-1. Các module hoặc dữ liệu tham gia.
-2. Module nào có thẩm quyền cho từng thuộc tính.
-3. Điều kiện áp dụng và các trường hợp ngoại lệ.
-4. Thời gian cho phép dữ liệu hội tụ.
-5. Cách xác định sai lệch và mức độ nghiêm trọng.
-6. Ai hoặc quy trình nào có quyền khắc phục.
+1. Participating modules or datasets.
+2. Which module is authoritative for each attribute.
+3. Applicability conditions and exceptions.
+4. Allowed convergence window for the data.
+5. How discrepancies are identified and their severity.
+6. Who or which workflow is authorized to remediate.
 
-Không nên đánh dấu sai lệch ngay khi event vừa phát nhưng listener chưa có thời gian xử lý. Nếu hệ thống cho phép hội tụ trong 30 giây, đối soát cần phân biệt một trạng thái đang chờ hợp lệ với một sai lệch đã vượt thời hạn.
+Do not flag a discrepancy the instant an event is published before listeners have had time to process it. If the system allows 30 seconds for convergence, reconciliation must distinguish a valid in-flight state from an overdue discrepancy.
 
-## Các kiểu sai lệch thường gặp
+## Common discrepancy types
 
-| Loại sai lệch | Ví dụ | Cách kiểm tra |
+| Discrepancy type | Example | How to check |
 |---|---|---|
-| Thiếu bản ghi | Orders đã xác nhận nhưng Fulfillment chưa có shipment request | Tìm ID nguồn không tồn tại ở module nhận |
-| Bản ghi mồ côi | Fulfillment có shipment cho order ID không tồn tại hoặc không hợp lệ | Tìm bản ghi đích không có nguồn tương ứng |
-| Trạng thái không khớp | Orders đã hủy nhưng Billing vẫn giữ trạng thái cần thu tiền | So sánh trạng thái theo mapping nghiệp vụ |
-| Giá trị tổng hợp sai | Read model có tổng tiền khác nguồn | So sánh giá trị đã chuẩn hóa |
-| Projection cũ | Read model đang ở version 7 trong khi nguồn đã ở version 9 | So sánh version/checkpoint |
-| Quan hệ bị thiếu | Invoice không có tham chiếu tới order hợp lệ | Kiểm tra foreign reference qua API hoặc snapshot |
+| Missing record | Orders confirmed but Fulfillment lacks a shipment request | Find source IDs missing in the receiving module |
+| Orphan record | Fulfillment has a shipment for a nonexistent or invalid order ID | Find target records lacking a matching source |
+| Status mismatch | Orders canceled while Billing still holds a collectible status | Compare statuses via business mapping |
+| Wrong aggregate value | Read model has a different total amount from source | Compare normalized values |
+| Stale projection | Read model is at version 7 while source is at version 9 | Compare versions/checkpoints |
+| Missing relationship | Invoice lacks a reference to a valid order | Verify foreign references via API or snapshot |
 
-Một discrepancy cần chứa đủ thông tin để điều tra mà không buộc người vận hành phải đoán dữ liệu nào được so sánh.
+A discrepancy record should contain enough context for investigation without forcing operators to guess what data was compared.
 
-## Thiết kế hợp đồng snapshot cho đối soát
+## Designing snapshot contracts for reconciliation
 
-Khi cần so sánh dữ liệu thuộc module khác, hãy dùng module API hoặc hợp đồng snapshot được công bố. Không truy cập trực tiếp repository hoặc bảng nội bộ của module khác.
+When comparing data belonging to another module, use a module API or published snapshot contract. Never directly access repositories or internal tables of another module.
 
-Một snapshot có thể chứa:
+A snapshot can contain:
 
 ~~~java
 public record OrderConsistencySnapshot(
@@ -112,7 +112,7 @@ public record OrderConsistencySnapshot(
 ) {}
 ~~~
 
-Module Orders cung cấp snapshot thông qua API có quyền kiểm soát:
+The Orders module exposes snapshots via a controlled API:
 
 ~~~java
 public interface OrdersConsistencyApi {
@@ -126,87 +126,87 @@ public interface OrdersConsistencyApi {
 }
 ~~~
 
-Đây là ví dụ về hợp đồng nội bộ được công bố cho mục đích tích hợp; cách phân trang và kiểu trả về cần được điều chỉnh theo kiến trúc ứng dụng. API nên chỉ trả các field cần cho invariant và không làm lộ entity hoặc cấu trúc persistence.
+This is an example of an internal contract exposed for integration purposes; pagination and return types should be adapted to your application architecture. The API should return only fields required for invariants without leaking entities or persistence structures.
 
-Nếu đối soát giữa hai hệ thống độc lập, có thể trao đổi snapshot qua API, file export có version hoặc event snapshot. Cần có thời điểm tạo snapshot, version dữ liệu và định danh nguồn để biết hai phía đang so sánh những mốc nào.
+If reconciling across two independent systems, snapshots can be exchanged via API, versioned file exports, or snapshot events. Include snapshot creation time, data version, and source identifier so both sides know which points in time are being compared.
 
-## So sánh theo version thay vì chỉ theo timestamp
+## Comparing by version rather than timestamp alone
 
-Timestamp hữu ích để quan sát, nhưng không luôn đủ để xác định thứ tự thay đổi. Clock giữa các máy có thể lệch và nhiều cập nhật có thể xảy ra trong cùng một đơn vị thời gian.
+Timestamps are useful for observation, but not always sufficient to determine change order. Clocks across machines can drift and multiple updates can occur within the same time unit.
 
-Aggregate version hoặc sequence tăng đơn điệu thường phù hợp hơn để kiểm tra projection đã theo kịp nguồn chưa.
+A monotonically increasing aggregate version or sequence is usually better suited for checking whether a projection has caught up with the source.
 
-Ví dụ:
+For example:
 
-- Orders trả snapshot order A với version 12.
-- Projection của Fulfillment ghi nhận version 11.
-- Đối soát xác định projection đang cũ và tạo discrepancy loại STALE_PROJECTION.
-- Nếu projection nhận event version 12 sau đó, lần đối soát tiếp theo có thể xác nhận sai lệch đã được khắc phục.
+- Orders returns a snapshot for order A with version 12.
+- Fulfillment's projection records version 11.
+- Reconciliation identifies the projection as stale and creates a `STALE_PROJECTION` discrepancy.
+- If the projection later receives event version 12, the next reconciliation run can confirm the discrepancy is resolved.
 
-Cần phân biệt version của từng aggregate với offset của Kafka partition. Offset biểu diễn vị trí trong partition, không phải version nghiệp vụ của một đơn hàng. Một projection nhận event từ nhiều partition có thể cần checkpoint riêng theo aggregate hoặc theo từng nguồn.
+Distinguish per-aggregate versions from Kafka partition offsets. An offset represents position within a partition, not the business version of an order. A projection consuming events from multiple partitions may need separate checkpoints per aggregate or per source.
 
-Timestamp vẫn cần thiết để đo độ trễ và đặt SLA. Không dùng timestamp làm khóa duy nhất để bỏ qua event hoặc quyết định dữ liệu mới hơn nếu hệ thống không bảo đảm clock và thứ tự.
+Timestamps remain necessary for measuring lag and setting SLOs. Do not use timestamps as the sole key for skipping events or deciding newer data unless the system guarantees clock synchronization and strict ordering.
 
-## Đối soát theo snapshot và watermark
+## Snapshot- and watermark-based reconciliation
 
-Một lần đối soát có thể kéo dài trong khi dữ liệu vẫn tiếp tục thay đổi. Nếu đọc từng module tại các thời điểm khác nhau, kết quả so sánh có thể phản ánh hai trạng thái không cùng thời điểm.
+A reconciliation run can take time while data continues changing. If modules are read at different moments, comparison results may reflect two non-simultaneous states.
 
-Có một số chiến lược:
+Several strategies exist:
 
-- **Snapshot nhất quán:** đọc dữ liệu từ một snapshot transaction hoặc API hỗ trợ snapshot token.
-- **Watermark:** chốt mốc version, timestamp hoặc offset đến đó dữ liệu được xem là ổn định để đối soát.
-- **Version recheck:** khi phát hiện mismatch, đọc lại version nguồn và đích trước khi tạo hành động sửa.
-- **Eventual reconciliation:** chấp nhận dữ liệu hai phía được đọc ở thời điểm gần nhau, sau đó kiểm tra lại trước khi kết luận sai lệch cần can thiệp.
+- **Consistent snapshot:** read data from a snapshot transaction or an API supporting a snapshot token.
+- **Watermark:** establish a version, timestamp, or offset boundary up to which data is considered stable for reconciliation.
+- **Version recheck:** upon detecting a mismatch, re-read source and target versions before issuing a repair action.
+- **Eventual reconciliation:** accept reading both sides close in time, then recheck before concluding a discrepancy requires intervention.
 
-Không phải mọi database hoặc module API đều hỗ trợ một snapshot phân tán xuyên nhiều module. Không nên tuyên bố một lần quét là snapshot toàn hệ thống nếu không có cơ chế đảm bảo điều đó.
+Not every database or module API supports a distributed snapshot across multiple modules. Do not claim a scan represents a global system snapshot without a mechanism guaranteeing it.
 
-Một cách thực tế là đối soát theo cửa sổ thời gian và version. Ghi lại thời điểm bắt đầu, watermark của từng nguồn và checkpoint phân trang. Khi một bản ghi thay đổi trong lúc quét, version recheck giúp tránh khắc phục dựa trên dữ liệu đã lỗi thời.
+A practical approach is reconciling by time window and version. Record the start time, each source's watermark, and pagination checkpoints. When a record changes during the scan, version recheck prevents repairing based on stale data.
 
-## Chạy đối soát theo lô và phân trang an toàn
+## Running reconciliation in batches with safe pagination
 
-Không tải toàn bộ dữ liệu của các module vào bộ nhớ. Hãy chia thành lô nhỏ và dùng keyset pagination theo khóa ổn định.
+Do not load entire module datasets into memory. Split work into small batches and use keyset pagination on a stable key.
 
-Luồng tổng quát:
+General flow:
 
 ~~~text
-Bắt đầu reconciliation run
+Start reconciliation run
     |
     v
-Lấy trang snapshot nguồn sau checkpoint
+Fetch source snapshot page after checkpoint
     |
     v
-Lấy trạng thái tương ứng từ module đích
+Fetch corresponding state from target module
     |
     v
-Chuẩn hóa và so sánh theo invariant
+Normalize and compare against invariants
     |
-    +--> Khớp: ghi nhận kết quả trang
+    +--> Match: record page result
     |
-    +--> Sai lệch: lưu discrepancy
-    |
-    v
-Commit checkpoint và tiếp tục trang sau
+    +--> Discrepancy: store discrepancy
     |
     v
-Hoàn tất run và tổng hợp kết quả
+Commit checkpoint and advance to next page
+    |
+    v
+Complete run and summarize results
 ~~~
 
-Một checkpoint có thể lưu:
+A checkpoint can store:
 
 - reconciliation run ID.
-- module nguồn và module đích.
-- khóa cuối cùng đã xử lý.
-- watermark hoặc version snapshot.
-- thời điểm bắt đầu và cập nhật gần nhất.
-- trạng thái run và số bản ghi đã kiểm tra.
+- source module and target module.
+- last processed key.
+- watermark or snapshot version.
+- start time and last updated time.
+- run status and count of inspected records.
 
-Keyset pagination thường ổn định hơn offset pagination khi bảng có dữ liệu mới được thêm trong lúc quét. Khóa phân trang cần có thứ tự ổn định và duy nhất; nếu dùng timestamp, thêm ID làm khóa phụ để tránh bỏ sót các bản ghi cùng timestamp.
+Keyset pagination is generally more stable than offset pagination when rows are inserted during a scan. The pagination key must have a stable, unique order; if using a timestamp, add ID as a tie-breaker to avoid skipping rows sharing the same timestamp.
 
-Mỗi batch nên có transaction ngắn. Không giữ một transaction kéo dài trong suốt hàng triệu bản ghi vì có thể giữ lock, tăng áp lực transaction log và gây ảnh hưởng đến nghiệp vụ trực tuyến.
+Each batch should run in a short transaction. Never hold one long transaction across millions of rows, as that holds locks, pressures transaction logs, and degrades online business operations.
 
-## Lưu discrepancy có thể truy vết
+## Storing traceable discrepancies
 
-Một bản ghi sai lệch nên lưu thông tin so sánh và vòng đời xử lý. Ví dụ schema khái niệm:
+A discrepancy record should store comparison metadata and its resolution lifecycle. Conceptual schema example:
 
 ~~~sql
 CREATE TABLE reconciliation_discrepancy (
@@ -224,188 +224,188 @@ CREATE TABLE reconciliation_discrepancy (
 );
 ~~~
 
-Có thể lưu thêm giá trị đã chuẩn hóa hoặc hash của hai phía để điều tra. Cần cân nhắc quyền riêng tư và dung lượng trước khi lưu payload đầy đủ.
+You can also store normalized values or hashes of both sides for investigation. Consider privacy and storage size before storing full payloads.
 
-Các trạng thái thường gặp:
+Common statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| DETECTED | Sai lệch vừa được phát hiện |
-| INVESTIGATING | Đang xác định nguyên nhân |
-| REPAIR_PENDING | Đã chọn cách sửa nhưng chưa thực hiện |
-| REPAIRING | Hành động sửa đang chạy |
-| RESOLVED | Đã xác minh dữ liệu khớp |
-| IGNORED_WITH_REASON | Sai lệch được chấp nhận theo ngoại lệ có ghi nhận |
+| DETECTED | Discrepancy was just detected |
+| INVESTIGATING | Root cause is being investigated |
+| REPAIR_PENDING | Remediation chosen but not yet executed |
+| REPAIRING | Remediation action is in progress |
+| RESOLVED | Data verified as matching |
+| IGNORED_WITH_REASON | Discrepancy accepted under a documented exception |
 
-Dùng khóa idempotency hoặc unique constraint phù hợp để một lần quét lặp không tạo vô số discrepancy giống nhau. Có thể dùng tổ hợp invariant, aggregate ID, source version và target version làm định danh sai lệch; khi version thay đổi, đó có thể là một sự cố khác cần lưu dấu riêng.
+Use an appropriate idempotency key or unique constraint so repeated scans do not create endless duplicate discrepancies. You can use the combination of invariant, aggregate ID, source version, and target version as the discrepancy identity; when versions change, it may represent a separate incident to track distinctly.
 
-Không xóa discrepancy ngay khi vừa gửi yêu cầu sửa. Giữ lịch sử phát hiện, hành động và kết quả để có thể audit.
+Do not delete discrepancies immediately upon issuing a repair request. Retain detection, action, and outcome history for auditing.
 
-## Phân loại và chọn cách khắc phục
+## Classifying and choosing remediation
 
-Không phải mọi sai lệch đều nên tự động sửa. Cần phân loại theo nguyên nhân, mức độ ảnh hưởng và quyền sở hữu dữ liệu.
+Not every discrepancy should be auto-repaired. Classify by cause, impact, and data ownership.
 
-| Nguyên nhân | Cách khắc phục có thể dùng |
+| Cause | Possible remediation |
 |---|---|
-| Listener chưa xử lý publication | Resubmit publication theo cơ chế Spring Modulith đã cấu hình |
-| Projection bị cũ nhưng event còn khả dụng | Replay event hoặc cập nhật lại projection theo version |
-| Projection sai do bug mapping | Sửa handler, rebuild/backfill projection |
-| Thiếu bản ghi nghiệp vụ ở module nhận | Gửi command qua module API hoặc phát event bù theo nghiệp vụ |
-| Dữ liệu nguồn không hợp lệ | Chuyển cho chủ sở hữu nghiệp vụ điều tra |
-| Sai lệch do thao tác thủ công | Ghi nhận audit và thực hiện quy trình sửa có phê duyệt phù hợp |
+| Listener has not processed publication | Resubmit publication via the configured Spring Modulith mechanism |
+| Projection is stale while events remain available | Replay events or update projection by version |
+| Projection wrong due to mapping bug | Fix handler, rebuild/backfill projection |
+| Missing business record in receiving module | Send command via module API or emit compensating business event |
+| Invalid source data | Escalate to business owner for investigation |
+| Drift from manual intervention | Record audit and follow an approved repair workflow |
 
-Hành động sửa phải đi qua API của module sở hữu dữ liệu. Ví dụ, nếu cần tạo lại shipment request, gọi use case công khai của Fulfillment hoặc phát một command/event phù hợp; không insert trực tiếp vào bảng Fulfillment từ một job đối soát đặt trong Orders.
+Repair actions must go through the API of the data-owning module. For example, to recreate a shipment request, invoke Fulfillment's public use case or emit an appropriate command/event; never insert directly into Fulfillment's table from a reconciliation job located in Orders.
 
-Nếu cần thay đổi trạng thái nghiệp vụ, hãy tạo một hành động nghiệp vụ rõ ràng như ReopenShipmentRequest hoặc PaymentAllocationCorrected. Không sửa dữ liệu lịch sử bằng cách giả mạo event cũ như thể nó vừa xảy ra.
+If business state must change, issue an explicit business action such as ReopenShipmentRequest or PaymentAllocationCorrected. Never rewrite historical data by faking an old event as if it had just occurred.
 
-## Tránh race condition khi khắc phục
+## Avoiding race conditions during repair
 
-Một sai lệch được phát hiện lúc version 10 có thể đã tự hết khi event version 11 đến trước lúc job sửa chạy. Nếu job ghi đè snapshot dựa trên kết quả cũ, nó có thể tạo ra sai lệch mới.
+A discrepancy detected at version 10 may already have resolved itself when event version 11 arrives before the repair job executes. If the job overwrites state based on stale findings, it can introduce a new discrepancy.
 
-Quy trình sửa an toàn nên:
+A safe repair workflow should:
 
-1. Đọc lại snapshot nguồn và đích ngay trước khi sửa.
-2. So sánh version hiện tại với version đã ghi trong discrepancy.
-3. Nếu version đã đổi, đánh dấu discrepancy cũ là stale/recheck và chạy lại phép so sánh.
-4. Gửi command sửa có idempotency key và expected version nếu module hỗ trợ.
-5. Để module sở hữu dữ liệu kiểm tra invariant trong transaction của chính nó.
-6. Đọc lại snapshot sau sửa và xác nhận invariant đã đúng.
-7. Lưu resolution reference và thời điểm hoàn tất.
+1. Re-read source and target snapshots immediately before repairing.
+2. Compare current versions against the versions recorded in the discrepancy.
+3. If versions changed, mark the old discrepancy as stale/recheck and re-run the comparison.
+4. Send the repair command with an idempotency key and expected version if the module supports it.
+5. Let the data-owning module validate invariants in its own transaction.
+6. Re-read the snapshot after repair and confirm the invariant now holds.
+7. Record the resolution reference and completion timestamp.
 
-Optimistic locking hoặc conditional update giúp ngăn sửa dựa trên trạng thái cũ. Không giữ lock xuyên qua nhiều module hoặc qua network call để cố tạo một transaction phân tán giả tạo.
+Optimistic locking or conditional updates prevent repairs based on stale state. Never hold locks across multiple modules or across network calls to simulate a fake distributed transaction.
 
-## Idempotency cho hành động sửa
+## Idempotency for repair actions
 
-Job đối soát có thể chạy lại sau timeout hoặc restart. Một command sửa có thể được gửi nhiều lần nếu worker không biết lần gửi trước đã thành công hay chưa.
+Reconciliation jobs can rerun after timeouts or restarts. A repair command may be sent multiple times if a worker cannot tell whether the previous attempt succeeded.
 
-Mỗi hành động sửa nên có idempotency key ổn định, ví dụ:
+Each repair action should have a stable idempotency key, for example:
 
 ~~~text
 reconcile:<invariant-code>:<aggregate-id>:<source-version>:<target-version>
 ~~~
 
-Module nhận lưu key hoặc operation ID cùng kết quả trong transaction với thay đổi nghiệp vụ. Khi nhận lại cùng yêu cầu, module trả kết quả đã có thay vì áp dụng thay đổi lần thứ hai.
+The receiving module stores the key or operation ID along with the result in the same transaction as the business change. When receiving the same request again, the module returns the existing outcome instead of applying the change a second time.
 
-Nếu command sửa tạo application event, event cần mang reference tới reconciliation run hoặc discrepancy để truy vết. Không dùng một key mới mỗi lần retry vì điều đó làm mất khả năng nhận diện cùng một hành động.
+If a repair command emits an application event, the event should carry a reference to the reconciliation run or discrepancy for traceability. Never generate a new key on every retry, as that defeats recognizing the same action.
 
-## Tách phát hiện sai lệch khỏi hành động sửa
+## Separating discrepancy detection from repair actions
 
-Trong nhiều hệ thống, nên tách hai bước:
+In many systems, it is best to separate two steps:
 
-- **Detection:** đọc snapshot, so sánh invariant và lưu discrepancy.
-- **Repair:** nhận discrepancy đã được phân loại, kiểm tra lại dữ liệu hiện tại và gọi module API để khắc phục.
+- **Detection:** read snapshots, compare invariants, and persist discrepancies.
+- **Repair:** take classified discrepancies, re-verify current data, and invoke module APIs to remediate.
 
-Tách bước giúp có thể chạy chế độ chỉ phát hiện (*dry run*), xem xét kết quả trước khi sửa, giới hạn số hành động đồng thời và áp dụng chính sách riêng cho từng loại sai lệch.
+Separating these steps allows running in detection-only (*dry run*) mode, reviewing findings before repairing, throttling concurrent repairs, and applying distinct policies per discrepancy category.
 
-Với lỗi nghiêm trọng hoặc hành động có tác động tài chính, nên yêu cầu người có thẩm quyền xem xét trước khi thực hiện. Với projection có thể tái tạo và rủi ro thấp, có thể tự động repair sau khi kiểm tra version và idempotency.
+For severe errors or financially impactful actions, require authorized human review before execution. For low-risk rebuildable projections, auto-repair can proceed after version and idempotency checks.
 
-Một reconciliation run nên có mode rõ ràng như DETECT_ONLY hoặc DETECT_AND_REPAIR. Ghi lại ai hoặc hệ thống nào khởi chạy, cấu hình invariant, watermark và số hành động sửa đã thực hiện.
+A reconciliation run should have an explicit mode such as DETECT_ONLY or DETECT_AND_REPAIR. Record who or which system triggered it, invariant configuration, watermarks, and the number of repairs executed.
 
-## Đối soát projection và read model
+## Reconciling projections and read models
 
-Projection là trường hợp phổ biến của đối soát giữa module. Nguồn dữ liệu có thẩm quyền cung cấp aggregate version hoặc snapshot; read model lưu version cuối cùng đã áp dụng.
+Projections are a common use case for cross-module reconciliation. The authoritative source provides an aggregate version or snapshot; the read model stores the last applied version.
 
-Ví dụ:
+Example:
 
-| Order ID | Version nguồn | Version projection | Kết quả |
+| Order ID | Source version | Projection version | Outcome |
 |---|---:|---:|---|
-| A-100 | 12 | 12 | Khớp |
-| A-101 | 9 | 7 | Projection cũ |
-| A-102 | 5 | Không có | Thiếu projection |
-| A-103 | 8 | 10 | Projection vượt version nguồn, cần điều tra |
+| A-100 | 12 | 12 | Match |
+| A-101 | 9 | 7 | Stale projection |
+| A-102 | 5 | None | Missing projection |
+| A-103 | 8 | 10 | Projection ahead of source version, requires investigation |
 
-Projection có version lớn hơn nguồn không nên tự động bị ghi đè. Có thể nguồn snapshot được đọc ở thời điểm cũ hơn, projection nhận event mới hơn, hoặc version hai phía không cùng phạm vi. Hãy xác nhận semantics của version trước khi kết luận dữ liệu sai.
+A projection with a higher version than the source must not be blindly overwritten. The source snapshot might have been read earlier, the projection might have received a newer event, or the two versions may not share the same scope. Verify version semantics before concluding data is wrong.
 
-Nếu projection là snapshot có thể dựng lại, repair có thể lấy snapshot mới nhất từ module sở hữu và upsert theo version. Nếu projection là incremental model phụ thuộc mọi delta, cần kiểm tra event gap và backfill đúng thứ tự thay vì chỉ ghi đè một vài field.
+If the projection is a rebuildable snapshot, repair can fetch the latest snapshot from the owning module and upsert by version. If the projection is an incremental model dependent on every delta, check for event gaps and backfill in order rather than overwriting a few fields.
 
-## Đối soát dữ liệu tổng hợp và số tiền
+## Reconciling aggregated data and monetary amounts
 
-So sánh số tiền cần quy tắc chuẩn hóa rõ ràng:
+Comparing monetary amounts requires clear normalization rules:
 
-- Cùng currency và scale.
-- Cùng quy tắc làm tròn.
-- Phân biệt amount trước thuế, sau thuế và số tiền thực thu.
-- Xác định thời điểm chốt dữ liệu.
-- Quy định tolerance nếu nghiệp vụ cho phép sai số.
+- Same currency and scale.
+- Same rounding rules.
+- Distinguish pre-tax, post-tax, and actual collected amounts.
+- Define the data cutoff point.
+- Specify tolerance if business rules allow rounding variance.
 
-Không so sánh BigDecimal bằng cách chuyển sang double vì có thể phát sinh sai số dấu phẩy động. Dùng phép so sánh decimal và quy tắc scale/currency được công bố.
+Never compare `BigDecimal` by converting to `double`, as floating-point precision errors can arise. Use decimal comparison and published scale/currency rules.
 
-Một tổng hợp có thể thay đổi trong lúc đối soát. Cần dùng snapshot hoặc watermark nhất quán, và không tự động điều chỉnh số dư bằng một phép cộng/trừ chỉ dựa trên chênh lệch chưa được xác minh. Với dữ liệu tài chính, mọi correction nên có reference, lý do, actor và dấu vết audit.
+An aggregate may change during reconciliation. Use consistent snapshots or watermarks, and never automatically adjust balances with an addition/subtraction based solely on an unverified difference. For financial data, every correction should include a reference, reason, actor, and audit trail.
 
-## Lập lịch và kiểm soát tải đối soát
+## Scheduling and throttling reconciliation load
 
-Đối soát có thể chạy theo lịch, theo sự kiện vận hành hoặc theo yêu cầu hỗ trợ. Tần suất phụ thuộc mức độ quan trọng và chi phí truy vấn.
+Reconciliation can run on a schedule, upon operational events, or on support request. Frequency depends on criticality and query cost.
 
-Nên thiết kế:
+Design for:
 
-- Chạy incremental theo changed-since hoặc checkpoint để tránh quét toàn bộ mỗi lần.
-- Có full scan định kỳ với tần suất thấp hơn để phát hiện sai lệch bị bỏ sót.
-- Giới hạn page size, concurrency và tốc độ gọi module API.
-- Dùng lease hoặc distributed lock nếu nhiều instance có thể khởi chạy cùng một run.
-- Cho phép resume từ checkpoint sau restart.
-- Có timeout và cancellation để tránh run kéo dài không kiểm soát.
-- Ưu tiên giờ tải thấp nếu truy vấn đối soát ảnh hưởng hệ thống trực tuyến.
+- Incremental runs via changed-since or checkpoints to avoid scanning everything every time.
+- Less frequent periodic full scans to catch missed discrepancies.
+- Limits on page size, concurrency, and module API call rates.
+- Leases or distributed locks if multiple instances might start the same run.
+- Resuming from checkpoints after restarts.
+- Timeouts and cancellation to prevent runaway runs.
+- Off-peak scheduling if reconciliation queries impact online systems.
 
-Không nên dùng một distributed lock làm cơ chế bảo đảm correctness duy nhất. Dù có lock, vẫn cần idempotency và conditional update vì lease có thể hết hạn hoặc worker cũ có thể tiếp tục sau khi mất quyền sở hữu.
+Never rely on a distributed lock as the sole correctness guarantee. Even with locks, idempotency and conditional updates remain essential because leases can expire or an old worker can continue after losing ownership.
 
-## Kiểm thử đối soát giữa module
+## Testing cross-module reconciliation
 
-Kiểm thử cần bao phủ phát hiện, race condition, hành động sửa và khả năng chạy lại:
+Tests should cover detection, race conditions, repair actions, and rerunnability:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Hai phía khớp | Không tạo discrepancy |
-| Thiếu bản ghi đích | Phát hiện đúng aggregate và invariant |
-| Version đích thấp hơn nguồn | Phân loại stale projection |
-| Version thay đổi trong lúc repair | Không ghi đè dữ liệu mới; yêu cầu recheck |
-| Đối soát chạy lại | Không tạo discrepancy hoặc correction trùng |
-| Module API từ chối command | Lưu trạng thái lỗi và có thể retry |
-| Nguồn trả trang rỗng | Kết thúc run đúng checkpoint |
-| Dữ liệu thay đổi khi phân trang | Không bỏ sót hoặc kết luận sai do pagination |
-| Sai lệch được sửa | Đọc lại và xác nhận invariant trước khi RESOLVED |
-| Một module tạm ngừng hoạt động | Run ghi nhận partial failure, không đánh dấu toàn bộ thành công |
+| Both sides match | No discrepancy created |
+| Missing target record | Correct aggregate and invariant identified |
+| Target version lower than source | Classified as stale projection |
+| Version changes during repair | Newer data is not overwritten; recheck requested |
+| Reconciliation rerun | No duplicate discrepancies or duplicate repairs |
+| Module API rejects command | Error state stored and retryable |
+| Source returns empty page | Run completes cleanly with checkpoint |
+| Data mutates during pagination | No missed records or false positives from pagination |
+| Discrepancy repaired | Re-read and invariant verified before marking RESOLVED |
+| One module temporarily unavailable | Run records partial failure, does not mark overall run successful |
 
-Có thể dùng module integration test để xác nhận ranh giới API và event contract. Test đối soát không nên truy cập repository nội bộ của module khác để tạo shortcut; hãy dùng public API hoặc fixture được công bố cho kiểm thử.
+You can use module integration tests to verify API boundaries and event contracts. Reconciliation tests should not shortcut into another module's internal repositories; use public APIs or published test fixtures.
 
-Với job bất đồng bộ, dùng điều kiện chờ có giới hạn và kiểm tra checkpoint. Tránh sleep cố định.
+For asynchronous jobs, use bounded waiting conditions and inspect checkpoints. Avoid fixed sleeps.
 
-## Quan sát và audit
+## Observability and auditing
 
-Mỗi lần đối soát cần có run ID để nối log, metric và discrepancy. Các chỉ số hữu ích:
+Each reconciliation run needs a run ID linking logs, metrics, and discrepancies. Useful metrics include:
 
-- Số bản ghi đã kiểm tra theo module và invariant.
-- Số discrepancy mới, đang xử lý, đã giải quyết và bị bỏ qua có lý do.
-- Thời gian chạy và số batch.
-- Số lần gọi module API, tỷ lệ lỗi và latency.
-- Số command repair thành công/thất bại.
-- Tuổi discrepancy cũ nhất.
-- Số run dở dang hoặc bị resume.
-- Số lần phát hiện version gap hoặc projection lag.
+- Records inspected by module and invariant.
+- New, in-progress, resolved, and reason-ignored discrepancies.
+- Run duration and batch count.
+- Module API call count, error rate, and latency.
+- Succeeded/failed repair command counts.
+- Age of the oldest open discrepancy.
+- Interrupted or resumed run counts.
+- Counts of detected version gaps or projection lag.
 
-Log nên có run ID, discrepancy ID, aggregate ID ở dạng phù hợp, invariant code và resolution reference. Không ghi payload nhạy cảm hoặc dữ liệu cá nhân không cần thiết.
+Logs should contain run ID, discrepancy ID, suitably formatted aggregate ID, invariant code, and resolution reference. Avoid logging sensitive payloads or unnecessary personal data.
 
-Metric label nên có cardinality giới hạn như module, invariant code và discrepancy type. Không dùng aggregate ID hoặc event ID làm label metric.
+Metric labels should have bounded cardinality, such as module, invariant code, and discrepancy type. Never use aggregate ID or event ID as metric labels.
 
-Audit cần ghi ai hoặc thành phần nào khởi chạy run, cấu hình nào được dùng, dữ liệu snapshot/version nào được so sánh, hành động nào đã thực hiện và kết quả xác minh. Nếu một discrepancy được chấp nhận như ngoại lệ, phải lưu lý do và người có thẩm quyền xác nhận.
+Audits should record who or which component started the run, configuration used, snapshots/versions compared, actions taken, and verification results. If a discrepancy is accepted as an exception, store the reason and authorizing approver.
 
-## Quy trình thiết kế đối soát giữa module
+## Process for designing cross-module reconciliation
 
-Khi thêm một quy trình reconciliation, hãy thực hiện theo thứ tự:
+When adding a reconciliation workflow, follow this sequence:
 
-1. Xác định invariant nghiệp vụ và module sở hữu từng field.
-2. Chọn snapshot API hoặc hợp đồng dữ liệu được công bố cho từng nguồn.
-3. Xác định watermark, version và cách phân trang ổn định.
-4. Chuẩn hóa dữ liệu và định nghĩa chính xác điều kiện khớp.
-5. Lưu run, checkpoint và discrepancy có thể truy vết.
-6. Phân loại sai lệch và xác định cách repair được phép.
-7. Thực hiện repair qua module API hoặc event có idempotency key.
-8. Đọc lại dữ liệu và xác nhận invariant sau sửa.
-9. Theo dõi backlog, tuổi discrepancy, lỗi API và kết quả run.
-10. Kiểm thử chạy lặp, dữ liệu thay đổi đồng thời và phục hồi sau restart.
+1. Identify business invariants and the owning module for each field.
+2. Choose snapshot APIs or published data contracts for each source.
+3. Define watermarks, versions, and stable pagination.
+4. Normalize data and define exact matching criteria.
+5. Persist traceable runs, checkpoints, and discrepancies.
+6. Classify discrepancies and define permitted repairs.
+7. Execute repairs via module APIs or events with idempotency keys.
+8. Re-read data and verify invariants after repair.
+9. Monitor backlog, discrepancy age, API errors, and run outcomes.
+10. Test repeated runs, concurrent data changes, and restart recovery.
 
-Đối soát giữa module giúp phát hiện những sai lệch mà luồng event bình thường có thể để sót. Khi xác định rõ nguồn có thẩm quyền, so sánh theo invariant và version, lưu discrepancy có audit, rồi khắc phục qua API của module sở hữu dữ liệu, hệ thống có thể phục hồi nhất quán mà vẫn giữ được ranh giới nghiệp vụ.
+Cross-module reconciliation catches discrepancies that normal event flows may miss. When authoritative sources are clear, comparisons rely on invariants and versions, discrepancies are audited, and repairs go through the owning module's API, the system can recover consistency while preserving business boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Modulith Reference — Application Events and Event Publication Registry: https://docs.spring.io/spring-modulith/reference/events.html
 - Spring Modulith Reference — Application Module Structure and Boundaries: https://docs.spring.io/spring-modulith/reference/fundamentals.html

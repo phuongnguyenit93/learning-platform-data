@@ -1,89 +1,89 @@
-# Cập nhật lần truy cập cuối và thời gian không hoạt động
+# Updating Last Accessed Time and Inactivity Timeout
 
-Trong Spring Session, một phiên có thể hết hạn sau một khoảng thời gian người dùng không gửi request gắn với phiên đó. Cơ chế này dựa trên hai giá trị: **lần truy cập cuối** (`lastAccessedTime`) và **thời gian không hoạt động tối đa** (`maxInactiveInterval`). Khi request hợp lệ tiếp tục sử dụng phiên, mốc truy cập cuối được cập nhật và thời điểm hết hạn được đẩy về phía trước. Khi không còn hoạt động đủ lâu, repository coi phiên đã hết hạn và không trả phiên đó cho ứng dụng.
+In Spring Session, a session can expire after a period in which the user does not send requests associated with that session. This mechanism relies on two values: **last accessed time** (`lastAccessedTime`) and **maximum inactive interval** (`maxInactiveInterval`). When a valid request continues using the session, the last accessed timestamp is updated and the expiration time is pushed forward. When there is no activity for long enough, the repository considers the session expired and stops returning it to the application.
 
-Đây là cơ chế timeout trượt (sliding inactivity timeout). Nó phù hợp với đăng nhập web, giỏ hàng và trạng thái quy trình ngắn hạn. Để vận hành đúng trong nhiều instance, cần hiểu cách Spring Session cập nhật mốc thời gian, cách repository thực thi TTL, sự khác nhau giữa hết hạn logic và dọn dữ liệu vật lý, cũng như cách kiểm thử request đồng thời.
+This is a sliding inactivity timeout mechanism. It fits web logins, shopping carts, and short-lived workflow state. To operate properly across multiple instances, you need to understand how Spring Session updates the timestamp, how the repository enforces TTL, the difference between logical expiration and physical cleanup, as well as how to test concurrent requests.
 
-## 1. Hai mốc thời gian quyết định thời hạn phiên
+## 1. Two Timestamps That Determine Session Lifetime
 
 ### 1.1. `lastAccessedTime`
 
-`lastAccessedTime` là thời điểm gần nhất client gửi request được liên kết với phiên. Nó cho biết phiên đã được sử dụng gần đây đến đâu. Trong API Spring Session, giá trị này được biểu diễn bằng `java.time.Instant`:
+`lastAccessedTime` is the most recent time a client sent a request associated with the session. It indicates how recently the session was used. In the Spring Session API, this value is represented as `java.time.Instant`:
 
 ```java
 Instant lastAccessed = session.getLastAccessedTime();
 session.setLastAccessedTime(Instant.now());
 ```
 
-Trong ứng dụng Servlet, `HttpSession.getLastAccessedTime()` trả về số mili giây tính từ epoch; `HttpSession.getMaxInactiveInterval()` trả về số giây. Spring Session ánh xạ khái niệm này sang API `Session` có kiểu `Instant` và `Duration`.
+In a Servlet application, `HttpSession.getLastAccessedTime()` returns milliseconds since the epoch; `HttpSession.getMaxInactiveInterval()` returns seconds. Spring Session maps this concept to the `Session` API using `Instant` and `Duration`.
 
-Không nên nhầm `lastAccessedTime` với thời điểm tạo phiên (`creationTime`), thời điểm đăng nhập, thời điểm cập nhật thuộc tính cuối cùng hay thời điểm phản hồi HTTP được gửi xong. Đây là mốc theo dõi lần request gắn với phiên được sử dụng.
+Do not confuse `lastAccessedTime` with session creation time (`creationTime`), login time, last attribute update time, or HTTP response completion time. It is the timestamp tracking when a request associated with the session was used.
 
 ### 1.2. `maxInactiveInterval`
 
-`maxInactiveInterval` là khoảng thời gian tối đa một phiên được phép không hoạt động trước khi bị vô hiệu hóa. Trong Spring Session, kiểu dữ liệu là `Duration`:
+`maxInactiveInterval` is the maximum duration a session is allowed to remain inactive before being invalidated. In Spring Session, the data type is `Duration`:
 
 ```java
 session.setMaxInactiveInterval(Duration.ofMinutes(30));
 Duration allowedIdleTime = session.getMaxInactiveInterval();
 ```
 
-Nếu thời gian không hoạt động là 30 phút, phiên có thể được dùng tiếp khi request hợp lệ đến trước hạn. Một khoảng thời gian mới được tính từ lần truy cập đó. Nếu không có hoạt động mới, phiên sẽ hết hạn khi vượt qua giới hạn.
+If the inactive interval is 30 minutes, the session can continue to be used when a valid request arrives before the deadline. A new interval is then calculated from that access. Without new activity, the session expires once the limit passes.
 
-API `Session` quy định khoảng thời gian âm có nghĩa phiên không bao giờ hết hạn do inactivity timeout. Đây là lựa chọn cần cân nhắc rất kỹ trong ứng dụng đăng nhập vì phiên có thể tồn tại lâu hơn dự kiến. Với `HttpSession`, `setMaxInactiveInterval(int)` nhận đơn vị giây; giá trị âm cũng biểu thị không timeout. Một số annotation cấu hình repository JDBC yêu cầu số giây không âm, vì vậy cần dùng đúng API và kiểm tra ràng buộc của phiên bản đang sử dụng.
+The `Session` API specifies that a negative duration means the session never expires due to inactivity timeout. This choice requires careful consideration in authenticated applications because the session can persist longer than expected. With `HttpSession`, `setMaxInactiveInterval(int)` takes seconds; a negative value likewise indicates no timeout. Some JDBC repository configuration annotations require non-negative seconds, so use the right API and check the constraints of the version in use.
 
-### 1.3. Công thức thời điểm hết hạn
+### 1.3. Expiration Time Formula
 
-Có thể tính thời điểm hết hạn logic như sau:
+The logical expiration time can be calculated as follows:
 
 \[
 T_{expire} = T_{lastAccess} + I_{maxInactive}
 \]
 
-Trong đó:
+Where:
 
-- `T_lastAccess` là `lastAccessedTime`.
-- `I_maxInactive` là `maxInactiveInterval`.
-- `T_expire` là thời điểm phiên không còn hợp lệ do không hoạt động.
+- `T_lastAccess` is `lastAccessedTime`.
+- `I_maxInactive` is `maxInactiveInterval`.
+- `T_expire` is the time when the session is no longer valid due to inactivity.
 
-Ví dụ, phiên có lần truy cập cuối lúc 10:00 và thời gian không hoạt động tối đa 30 phút thì hạn logic là 10:30. Nếu người dùng gửi request hợp lệ lúc 10:20, mốc truy cập cuối được cập nhật thành 10:20 và hạn mới là 10:50. Nếu không có request mới trước 10:50, phiên hết hạn.
+For example, if a session has a last accessed time of 10:00 and a maximum inactive interval of 30 minutes, the logical deadline is 10:30. If the user sends a valid request at 10:20, the last accessed time is updated to 10:20 and the new deadline becomes 10:50. If there is no new request before 10:50, the session expires.
 
 ```mermaid
 timeline
-    title Timeout trượt 30 phút
-    10:00 : Request gắn với session
+    title 30-minute sliding timeout
+    10:00 : Request associated with session
           : lastAccessedTime = 10:00
-          : Hạn dự kiến = 10:30
-    10:20 : Request tiếp theo
+          : Expected deadline = 10:30
+    10:20 : Next request
           : lastAccessedTime = 10:20
-          : Hạn mới = 10:50
-    10:50 : Không có hoạt động mới
-          : Session hết hạn logic
+          : New deadline = 10:50
+    10:50 : No new activity
+          : Session logically expired
 ```
 
-Điều này khác với thời hạn tuyệt đối. Nếu yêu cầu bảo mật là “bắt đăng nhập lại sau 8 giờ kể từ lúc đăng nhập dù người dùng vẫn hoạt động”, chỉ đặt `maxInactiveInterval` là chưa đủ. Cần thêm giới hạn tuổi tối đa dựa trên `creationTime`, thời điểm xác thực gần nhất hoặc chính sách của hệ thống định danh.
+This differs from an absolute lifetime. If a security requirement states "require re-login after 8 hours from login even if the user remains active", setting `maxInactiveInterval` alone is not enough. You must add a maximum age limit based on `creationTime`, the latest authentication timestamp, or the identity system's policy.
 
-## 2. Spring Session cập nhật lần truy cập cuối như thế nào?
+## 2. How Does Spring Session Update Last Accessed Time?
 
-### 2.1. Khi dùng `HttpSession` trong Servlet
+### 2.1. When Using `HttpSession` in Servlet
 
-Trong ứng dụng Servlet, Spring Session thay phần triển khai `HttpSession` bằng một implementation dựa trên repository thông qua `SessionRepositoryFilter`. Filter này phải chạy trước các thành phần khác truy cập `HttpSession`, để controller và Spring Security nhìn thấy cùng một phiên do Spring Session quản lý.
+In a Servlet application, Spring Session replaces the `HttpSession` implementation with a repository-backed implementation via `SessionRepositoryFilter`. This filter must run before other components that access `HttpSession`, so that controllers and Spring Security see the same session managed by Spring Session.
 
-Luồng tổng quát:
+General flow:
 
-1. Trình duyệt gửi cookie chứa session ID (hoặc resolver được cấu hình cung cấp ID qua header).
-2. `SessionRepositoryFilter` dùng ID để tìm phiên trong repository.
-3. Nếu phiên tồn tại và chưa hết hạn, request có thể sử dụng phiên thông qua API `HttpSession`.
-4. Trong quá trình xử lý và lưu phiên, Spring Session cập nhật thời điểm truy cập cuối.
-5. Repository lưu lại trạng thái phiên và cập nhật thời hạn tương ứng.
+1. The browser sends a cookie containing the session ID (or a configured resolver provides the ID via a header).
+2. `SessionRepositoryFilter` uses the ID to look up the session in the repository.
+3. If the session exists and has not expired, the request can use the session via the `HttpSession` API.
+4. During processing and saving the session, Spring Session updates the last accessed time.
+5. The repository saves the session state and updates the corresponding expiration time.
 
-Phần lớn ứng dụng không cần tự gọi `setLastAccessedTime()` trong controller. Việc quản lý vòng đời được thực hiện bởi filter và repository. Hãy dùng `HttpSession` theo API Servlet bình thường, đặt timeout phù hợp và để Spring Session quản lý mốc truy cập.
+Most applications do not need to call `setLastAccessedTime()` manually in controllers. Lifecycle management is handled by the filter and repository. Use `HttpSession` through the standard Servlet API, set an appropriate timeout, and let Spring Session manage the access timestamp.
 
-### 2.2. Khi thao tác trực tiếp với `SessionRepository`
+### 2.2. When Working Directly with `SessionRepository`
 
-Trong code dùng trực tiếp repository, Spring Session tự cập nhật `lastAccessedTime` khi gọi `SessionRepository.save(session)`. Tài liệu API cũng nêu rằng `findById` trả về `null` nếu phiên đã hết hạn. Vì vậy, không nên tự đặt mốc truy cập bằng `Instant.now()` trong mọi service rồi mới lưu, trừ khi đang xây dựng một repository hoặc quy trình đặc biệt có quy tắc riêng.
+In code that uses the repository directly, Spring Session automatically updates `lastAccessedTime` when calling `SessionRepository.save(session)`. The API documentation also states that `findById` returns `null` if the session has expired. Therefore, you should not manually set the access time with `Instant.now()` in every service before saving, unless you are building a custom repository or specialized workflow with its own rules.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Duration;
@@ -116,21 +116,21 @@ public class SessionActivityService<S extends Session> {
 }
 ```
 
-Trong ví dụ, repository quản lý mốc truy cập khi lưu. Phương thức `lastActivity` trả về `null` nếu ID không tìm thấy hoặc phiên đã hết hạn theo repository. Trong ứng dụng web, nên ưu tiên thao tác gián tiếp qua `HttpSession` thay vì để service nghiệp vụ tự quản lý repository.
+In this example, the repository manages the access timestamp on save. The `lastActivity` method returns `null` if the ID is not found or the session has expired according to the repository. In web applications, prefer interacting indirectly through `HttpSession` rather than having business services manage the repository directly.
 
-### 2.3. Request có cookie chưa chắc là hoạt động nghiệp vụ
+### 2.3. A Request with a Cookie Is Not Always Business Activity
 
-Một request có thể mang cookie session ID nhưng không nhất thiết thực hiện hành động nghiệp vụ có ý nghĩa. Ví dụ, một endpoint heartbeat có thể được gọi định kỳ chỉ để kéo dài thời gian đăng nhập. Nếu ứng dụng coi mọi heartbeat là hoạt động người dùng, một tab bị bỏ quên có thể giữ phiên tồn tại rất lâu.
+A request may carry a session ID cookie without performing a meaningful business action. For example, a heartbeat endpoint might be called periodically just to extend the login duration. If the application treats every heartbeat as user activity, an abandoned browser tab could keep the session alive for a very long time.
 
-Hãy quyết định rõ loại hoạt động nào được phép làm mới inactivity timeout. Trong ứng dụng dùng HTTP session tiêu chuẩn, mốc truy cập được quản lý theo request gắn với session bởi tích hợp Servlet. Nếu yêu cầu nghiệp vụ cần phân biệt “người dùng thực sự hoạt động” với request nền, hãy lưu thêm mốc hoạt động nghiệp vụ riêng và áp dụng chính sách đó ở tầng ứng dụng.
+Clearly decide which types of activity are allowed to refresh the inactivity timeout. In applications using standard HTTP sessions, the access timestamp is managed per session-associated request by the Servlet integration. If business requirements need to distinguish "genuine user activity" from background requests, store a separate business activity timestamp and enforce that policy at the application layer.
 
-WebSocket cũng cần được xem xét riêng: sau handshake, dữ liệu có thể tiếp tục trao đổi qua kết nối WebSocket mà không tạo thêm HTTP request thông thường. Không nên mặc định rằng mỗi frame WebSocket sẽ làm mới HTTP session timeout. Nếu kết nối dài cần có thời hạn hoặc cần xác thực lại, hãy thiết kế heartbeat, thời hạn kết nối và kiểm tra quyền riêng cho WebSocket.
+WebSockets also require separate consideration: after the handshake, data can continue flowing over the WebSocket connection without creating additional standard HTTP requests. Do not assume that every WebSocket frame refreshes the HTTP session timeout. If long-lived connections need an expiration or re-authentication, design heartbeats, connection lifetimes, and permission checks specifically for WebSockets.
 
-## 3. Cấu hình thời gian không hoạt động
+## 3. Configuring Inactivity Timeout
 
 ### 3.1. Spring Boot
 
-Với ứng dụng Servlet dùng Spring Boot và Spring Session, có thể cấu hình thời gian không hoạt động bằng `spring.session.timeout`:
+For Servlet applications using Spring Boot and Spring Session, you can configure the inactivity timeout with `spring.session.timeout`:
 
 ```yaml
 spring:
@@ -138,9 +138,9 @@ spring:
     timeout: 30m
 ```
 
-Nếu `spring.session.timeout` không được đặt trong ứng dụng Servlet, auto-configuration của Spring Boot sử dụng `server.servlet.session.timeout` làm giá trị dự phòng. Cần kiểm tra cấu hình hiệu lực để tránh đặt hai giá trị khác nhau rồi khó xác định timeout thực tế.
+If `spring.session.timeout` is not set in a Servlet application, Spring Boot auto-configuration uses `server.servlet.session.timeout` as a fallback. Check the effective configuration to avoid setting two different values and making the actual timeout hard to determine.
 
-Ví dụ dùng cấu hình Servlet container:
+Example using Servlet container configuration:
 
 ```yaml
 server:
@@ -149,11 +149,11 @@ server:
       timeout: 20m
 ```
 
-Khi Spring Session được auto-configure, ưu tiên dùng `spring.session.timeout` để thể hiện rõ timeout của Spring Session. Với ứng dụng không dùng Spring Session, `server.servlet.session.timeout` là cấu hình session của Servlet container.
+When Spring Session is auto-configured, prefer `spring.session.timeout` to explicitly express the Spring Session timeout. For applications without Spring Session, `server.servlet.session.timeout` configures the Servlet container session.
 
-### 3.2. Annotation cấu hình Spring Session
+### 3.2. Spring Session Configuration Annotations
 
-Nếu tự cấu hình Spring Session JDBC, có thể đặt timeout bằng `maxInactiveIntervalInSeconds`:
+If configuring Spring Session JDBC manually, you can set the timeout via `maxInactiveIntervalInSeconds`:
 
 ```java
 @Configuration
@@ -162,7 +162,7 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Với Redis:
+With Redis:
 
 ```java
 @Configuration
@@ -171,98 +171,98 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Hai ví dụ dùng 1.800 giây, tương đương 30 phút. Khi dùng Spring Boot starter, có thể để auto-configuration tạo repository và dùng property thay vì khai báo annotation thủ công. Nếu chuyển sang cấu hình thủ công, kiểm tra cơ chế auto-configuration back-off và bảo đảm chỉ có một repository/filter được kích hoạt.
+Both examples use 1,800 seconds, equivalent to 30 minutes. When using a Spring Boot starter, you can let auto-configuration create the repository and use properties instead of declaring annotations manually. If switching to manual configuration, verify auto-configuration back-off and ensure only one repository/filter is active.
 
-### 3.3. Timeout theo từng session
+### 3.3. Per-Session Timeout
 
-Một số luồng có thể cần timeout khác nhau. Ví dụ, session dành cho quy trình thanh toán có thể ngắn hơn session duyệt danh mục. Với `HttpSession`, có thể đặt timeout cho phiên hiện tại bằng số giây:
+Some flows may require different timeouts. For example, a session for a checkout flow may be shorter than a catalog browsing session. With `HttpSession`, you can set the timeout for the current session in seconds:
 
 ```java
 @PostMapping("/checkout/start")
 public String startCheckout(HttpSession session) {
-    session.setMaxInactiveInterval(10 * 60); // 10 phút
+    session.setMaxInactiveInterval(10 * 60); // 10 minutes
     session.setAttribute("checkoutStarted", true);
     return "checkout-started";
 }
 ```
 
-Giá trị này chỉ áp dụng cho session tương ứng. Không nhầm nó với timeout mặc định dùng khi tạo session mới. Nếu session có timeout riêng, cần kiểm tra repository và cách cập nhật phiên để chắc chắn giá trị đó được lưu cùng session.
+This value applies only to that specific session. Do not confuse it with the default timeout used when creating new sessions. If a session has a custom timeout, check the repository and update behavior to make sure that value is saved with the session.
 
-## 4. Thời hạn session và TTL của kho dữ liệu
+## 4. Session Lifetime and Data Store TTL
 
-### 4.1. Hạn logic và thời điểm xóa vật lý
+### 4.1. Logical Expiration vs. Physical Deletion Time
 
-Hết hạn logic có nghĩa repository không còn chấp nhận phiên. Dữ liệu vật lý có thể còn tồn tại thêm một khoảng thời gian trước khi bị dọn. Điều này đặc biệt quan trọng khi điều tra Redis hoặc JDBC: nhìn thấy một key hay một row chưa chắc phiên vẫn hợp lệ.
+Logical expiration means the repository no longer accepts the session. Physical data may still exist for a period of time before being cleaned up. This is especially important when investigating Redis or JDBC: seeing a key or a row does not necessarily mean the session is still valid.
 
-Repository cần kiểm tra `lastAccessedTime` và `maxInactiveInterval` khi tìm phiên. API `SessionRepository.findById` được thiết kế để không trả về session đã hết hạn. Vì vậy, tầng ứng dụng nên dựa vào kết quả repository thay vì chỉ nhìn thấy dữ liệu còn nằm trong kho.
+The repository must check `lastAccessedTime` and `maxInactiveInterval` when looking up a session. The `SessionRepository.findById` API is designed not to return expired sessions. Therefore, the application layer should rely on the repository result rather than merely seeing data remaining in the store.
 
 ### 4.2. Redis
 
-Spring Session Redis lưu thông tin như `creationTime`, `lastAccessedTime`, `maxInactiveInterval` và các thuộc tính phiên. TTL của khóa được thiết lập dựa trên `maxInactiveInterval`.
+Spring Session Redis stores metadata such as `creationTime`, `lastAccessedTime`, `maxInactiveInterval`, and session attributes. Key TTLs are set based on `maxInactiveInterval`.
 
-Với `RedisIndexedSessionRepository`, khóa chứa dữ liệu session có thể được đặt TTL dài hơn hạn logic khoảng năm phút. Khoảng đệm này giúp Spring Session còn cơ hội đọc dữ liệu phiên khi xử lý sự kiện hết hạn và dọn tài nguyên liên quan. Một khóa riêng theo dõi thời điểm hết hạn có TTL bằng thời gian không hoạt động. Vì thế, khi dùng `redis-cli TTL`, không nên suy ra hạn đăng nhập chính xác chỉ từ TTL của hash chứa session.
+With `RedisIndexedSessionRepository`, the key containing session data can be given a TTL about five minutes longer than the logical deadline. This buffer gives Spring Session a chance to read the session data when handling expiration events and cleaning up related resources. A separate key tracking the expiration time has a TTL equal to the inactivity interval. Therefore, when using `redis-cli TTL`, you should not infer the exact login deadline solely from the TTL of the hash containing the session.
 
-Spring Session dùng Redis keyspace notifications và cơ chế theo dõi expiration để phát hiện phiên hết hạn, phục vụ sự kiện như `SessionExpiredEvent` và dọn tài nguyên liên quan. Thời điểm Redis phát sự kiện có thể không chính xác tuyệt đối theo giây; repository vẫn phải từ chối phiên hết hạn khi đọc. Sự kiện là cơ chế thông báo và dọn dẹp, không phải điều kiện duy nhất quyết định phiên có hợp lệ hay không.
+Spring Session uses Redis keyspace notifications and expiration tracking mechanisms to detect expired sessions, supporting events like `SessionExpiredEvent` and related resource cleanup. The exact timing of Redis event emission may not be accurate to the second; the repository must still reject expired sessions on read. Events are a notification and cleanup mechanism, not the sole condition determining whether a session is valid.
 
-`RedisSessionRepository` cơ bản và `RedisIndexedSessionRepository` có khác biệt về khả năng phát sự kiện. Nếu ứng dụng phụ thuộc vào session destroyed/expired events, hãy chọn repository có hỗ trợ và cấu hình Redis keyspace notifications theo yêu cầu môi trường. Với Redis được quản trị chặt, ứng dụng có thể không được phép tự thay đổi cấu hình `notify-keyspace-events`; khi đó cần phối hợp với quản trị hạ tầng.
+The basic `RedisSessionRepository` and `RedisIndexedSessionRepository` differ in event-publishing capabilities. If the application relies on session destroyed/expired events, choose a repository that supports them and configure Redis keyspace notifications according to environment requirements. In tightly managed Redis environments, the application might not be permitted to change `notify-keyspace-events` itself; in that case, coordinate with infrastructure administrators.
 
 ### 4.3. JDBC
 
-Spring Session JDBC lưu các thông tin liên quan đến thời hạn trong bảng session, bao gồm:
+Spring Session JDBC stores expiration-related information in the session table, including:
 
-- `LAST_ACCESS_TIME`: thời điểm truy cập cuối.
-- `MAX_INACTIVE_INTERVAL`: khoảng không hoạt động tối đa.
-- `EXPIRY_TIME`: thời điểm hết hạn được tính từ hai giá trị trên.
+- `LAST_ACCESS_TIME`: last accessed timestamp.
+- `MAX_INACTIVE_INTERVAL`: maximum inactive interval.
+- `EXPIRY_TIME`: expiration timestamp calculated from the two values above.
 
-Repository dùng `EXPIRY_TIME` để lọc hoặc dọn phiên đã hết hạn. Spring Session JDBC chạy tác vụ dọn các phiên hết hạn theo lịch, mặc định mỗi phút. Do đó, row của phiên đã hết hạn có thể còn trong bảng cho tới lần chạy dọn tiếp theo. Sự tồn tại của row không đồng nghĩa request tiếp theo được phép dùng session đó.
+The repository uses `EXPIRY_TIME` to filter or clean up expired sessions. Spring Session JDBC runs a scheduled task to clean up expired sessions, by default every minute. As a result, a row for an expired session may remain in the table until the next cleanup run. The existence of the row does not mean the next request is allowed to use that session.
 
-Có thể thay lịch dọn qua `cleanupCron` của `@EnableJdbcHttpSession` hoặc property `spring.session.jdbc.cleanup-cron` trong Spring Boot. Không nên giảm chu kỳ quá mức nếu bảng lớn hoặc cơ sở dữ liệu đang chịu tải; hãy theo dõi thời gian truy vấn, chỉ mục `EXPIRY_TIME` và số lượng row tồn đọng.
+You can change the cleanup schedule via `cleanupCron` on `@EnableJdbcHttpSession` or the `spring.session.jdbc.cleanup-cron` property in Spring Boot. Do not shorten the interval excessively if the table is large or the database is under load; monitor query times, the `EXPIRY_TIME` index, and the number of leftover rows.
 
-### 4.4. Map hoặc repository tự triển khai
+### 4.4. Map or Custom Repositories
 
-Khi dùng repository trong bộ nhớ như `MapSessionRepository`, việc kiểm tra `isExpired()` có thể diễn ra khi tìm session, nhưng cơ chế dọn dữ liệu khỏi map là trách nhiệm của triển khai. Với `@EnableSpringHttpSession` và repository tự cung cấp, Spring Session không tự cấu hình một cơ chế dọn hết hạn chung cho mọi loại kho. Nếu map giữ các phiên hết hạn vô thời hạn, bộ nhớ sẽ tăng dần dù các phiên không còn được trả về cho ứng dụng.
+When using an in-memory repository like `MapSessionRepository`, the `isExpired()` check may occur during session lookup, but cleaning data out of the map is the responsibility of the implementation. With `@EnableSpringHttpSession` and a custom-provided repository, Spring Session does not automatically configure a generic expiration cleanup mechanism for every store type. If the map holds expired sessions indefinitely, memory usage will grow over time even though those sessions are no longer returned to the application.
 
-Repository tự triển khai cần định nghĩa rõ:
+A custom repository implementation needs to clearly define:
 
-1. Khi nào kiểm tra `isExpired()`.
-2. Có xóa session hết hạn ngay khi đọc hay dùng tác vụ nền.
-3. Cách tránh tác vụ dọn dữ liệu xóa nhầm session vừa được gia hạn.
-4. Cách giữ hành vi nhất quán khi nhiều instance cùng truy cập kho.
+1. When to check `isExpired()`.
+2. Whether to delete expired sessions immediately on read or use a background task.
+3. How to prevent the cleanup task from accidentally deleting a session that was just extended.
+4. How to keep behavior consistent when multiple instances access the store concurrently.
 
-## 5. Cookie, timeout và thời hạn tuyệt đối
+## 5. Cookies, Timeouts, and Absolute Lifetime
 
-Cookie thường chứa session ID. Thời hạn cookie điều khiển thời gian trình duyệt giữ và gửi ID; `maxInactiveInterval` điều khiển thời gian máy chủ chấp nhận phiên khi không hoạt động. Hai giá trị liên quan nhưng không thay thế nhau.
+Cookies typically hold the session ID. The cookie lifetime controls how long the browser keeps and sends the ID; `maxInactiveInterval` controls how long the server accepts the session when inactive. The two values are related but do not replace each other.
 
-| Thành phần | Kiểm soát điều gì? | Ví dụ |
+| Component | What Does It Control? | Example |
 |---|---|---|
-| `maxInactiveInterval` | Thời gian không hoạt động tối đa của session ở phía máy chủ | 30 phút kể từ lần truy cập cuối |
-| Cookie `Max-Age`/`Expires` | Thời gian trình duyệt lưu cookie session ID | Cookie bị xóa sau 8 giờ |
-| Thời hạn tuyệt đối | Tuổi tối đa của phiên tính từ thời điểm tạo hoặc xác thực | Bắt đăng nhập lại sau 8 giờ |
-| TTL kho dữ liệu | Thời gian key/row tồn tại vật lý theo cơ chế repository | Redis key hoặc JDBC cleanup |
+| `maxInactiveInterval` | Maximum server-side session inactivity time | 30 minutes from last access |
+| Cookie `Max-Age`/`Expires` | Duration the browser stores the session ID cookie | Cookie deleted after 8 hours |
+| Absolute lifetime | Maximum age of the session from creation or authentication time | Force re-login after 8 hours |
+| Data store TTL | Physical key/row lifetime according to repository mechanism | Redis key or JDBC cleanup |
 
-Nếu cookie hết hạn trước session, trình duyệt có thể mất ID trong khi dữ liệu phiên vẫn còn ở kho. Nếu cookie còn lâu hơn session, trình duyệt vẫn gửi ID nhưng repository từ chối vì phiên đã hết hạn. Nếu cần thời hạn tuyệt đối, hãy lưu `creationTime` hoặc thời điểm xác thực và kiểm tra riêng; việc request tiếp tục cập nhật `lastAccessedTime` không được phép kéo dài tuổi tối đa đó.
+If the cookie expires before the session, the browser can lose the ID while session data still exists in the store. If the cookie lasts longer than the session, the browser keeps sending the ID, but the repository rejects it because the session has expired. If an absolute lifetime is needed, store `creationTime` or the authentication timestamp and check it separately; requests continuing to update `lastAccessedTime` must not be allowed to extend that maximum age.
 
-## 6. Nhiều instance và đồng hồ hệ thống
+## 6. Multiple Instances and System Clocks
 
-Với Redis hoặc JDBC dùng chung, mọi instance có thể đọc cùng `lastAccessedTime` và `maxInactiveInterval`. Điều này giúp phiên tiếp tục hoạt động khi load balancer chuyển request từ instance A sang instance B.
+With shared Redis or JDBC, all instances can read the same `lastAccessedTime` and `maxInactiveInterval`. This allows sessions to keep working when a load balancer routes requests from instance A to instance B.
 
-Các instance cần đồng bộ đồng hồ hệ thống. Nếu một máy chủ nhanh hơn hoặc chậm hơn đáng kể, việc tính `Instant.now()` và so sánh với thời điểm truy cập cuối có thể làm session hết hạn sớm hoặc muộn. Nên đồng bộ thời gian qua NTP, dùng UTC/`Instant` cho mốc thời gian và theo dõi clock drift.
+Instances need synchronized system clocks. If one server is significantly ahead or behind, computing `Instant.now()` and comparing it against the last accessed time can cause sessions to expire too early or too late. Synchronize time via NTP, use UTC/`Instant` for timestamps, and monitor clock drift.
 
-Request đồng thời có thể tạo ra các cập nhật gần nhau cho cùng session. Ví dụ, hai request cùng đọc session tại thời điểm gần như đồng thời, một request cập nhật giỏ hàng và request kia cập nhật locale. Nếu repository ghi toàn bộ trạng thái cũ, request hoàn tất sau có thể ghi đè dữ liệu request trước. Một số repository tối ưu bằng cách chỉ ghi những thuộc tính thay đổi, nhưng không nên coi đó là bảo đảm transaction cho mọi cập nhật nghiệp vụ.
+Concurrent requests can produce near-simultaneous updates to the same session. For example, two requests read the session at nearly the same time, one updates the shopping cart and the other updates the locale. If the repository writes the entire old state, the request that finishes later may overwrite the earlier request's data. Some repositories optimize by writing only changed attributes, but this should not be treated as a transactional guarantee for all business updates.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Giữ dữ liệu session nhỏ và phân chia thuộc tính theo trách nhiệm.
-- Tránh dùng session làm nơi lưu trạng thái nghiệp vụ cần tính nhất quán cao.
-- Kiểm thử request song song cùng session, bao gồm cập nhật thuộc tính và refresh timeout.
-- Với dữ liệu quan trọng, dùng transaction, optimistic locking hoặc cơ chế đồng bộ phù hợp ở tầng dữ liệu nghiệp vụ.
-- Đảm bảo tất cả instance dùng cùng timeout mặc định, phiên bản tương thích và cấu hình repository.
+- Keep session data small and separate attributes by responsibility.
+- Avoid using the session to store business state requiring high consistency.
+- Test parallel requests sharing the same session, including attribute updates and timeout refreshes.
+- For critical data, use transactions, optimistic locking, or appropriate synchronization mechanisms in the business data layer.
+- Ensure all instances use the same default timeout, compatible versions, and repository configuration.
 
-## 7. Kiểm thử lần truy cập cuối và inactivity timeout
+## 7. Testing Last Accessed Time and Inactivity Timeout
 
-### 7.1. Kiểm thử `Session` trực tiếp
+### 7.1. Testing `Session` Directly
 
-Có thể kiểm tra `MapSession` độc lập bằng cách đặt một thời điểm truy cập cũ và thời hạn ngắn:
+You can test `MapSession` independently by setting an old access time and a short timeout:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -295,73 +295,73 @@ class SessionExpirationTest {
 }
 ```
 
-Kiểm thử này xác minh quy tắc tính hết hạn của đối tượng session. Nó không chứng minh repository đang lưu TTL đúng hoặc filter Servlet cập nhật `lastAccessedTime` đúng trong một HTTP request.
+This test verifies the expiration calculation rule of the session object. It does not prove that the repository is storing TTL correctly or that the Servlet filter updates `lastAccessedTime` properly during an HTTP request.
 
-### 7.2. Kiểm thử repository
+### 7.2. Testing the Repository
 
-Khi dùng `SessionRepository`, cần kiểm tra:
+When using `SessionRepository`, test:
 
-1. Tạo session và đặt `maxInactiveInterval`.
-2. Lưu session rồi đọc lại bằng ID.
-3. Xác minh `lastAccessedTime` được cập nhật khi `save`.
-4. Đặt hoặc mô phỏng thời điểm truy cập cũ vượt timeout.
-5. Xác minh `findById` không trả session đã hết hạn.
-6. Kiểm tra thao tác xóa và dọn dữ liệu vật lý theo triển khai.
+1. Creating a session and setting `maxInactiveInterval`.
+2. Saving the session and reading it back by ID.
+3. Verifying `lastAccessedTime` is updated on `save`.
+4. Setting or simulating an old access time beyond the timeout.
+5. Verifying `findById` does not return the expired session.
+6. Testing deletion and physical data cleanup according to the implementation.
 
-Không dùng `Thread.sleep` dài trong mọi unit test nếu có thể kiểm tra trực tiếp `Instant` hoặc `isExpired()`. Với kiểm thử tích hợp HTTP, timeout ngắn vài giây có thể hữu ích nhưng nên tách rõ thời gian chờ từ trình duyệt, network và scheduler dọn dữ liệu.
+Do not use long `Thread.sleep` calls in every unit test if you can directly verify `Instant` or `isExpired()`. For HTTP integration tests, short timeouts of a few seconds can be useful, but clearly separate wait times from browser, network, and cleanup scheduler delays.
 
-### 7.3. Kiểm thử HTTP qua nhiều instance
+### 7.3. HTTP Testing Across Multiple Instances
 
-Một kịch bản tích hợp hữu ích:
+A useful integration scenario:
 
-| Bước | Thực hiện | Điều cần xác minh |
+| Step | Action | What to Verify |
 |---|---|---|
-| 1 | Đăng nhập qua instance A và nhận cookie | Session được tạo, timeout đúng |
-| 2 | Gửi request hợp lệ qua instance B với cookie đó | B đọc cùng session từ kho dùng chung |
-| 3 | Đọc mốc truy cập cuối sau request | `lastAccessedTime` đã tiến lên |
-| 4 | Chờ gần hết timeout, rồi gửi request mới qua A | Session được gia hạn theo chính sách |
-| 5 | Không gửi request vượt quá timeout | Request tiếp theo bị xem là chưa xác thực hoặc cần đăng nhập lại |
-| 6 | Kiểm tra Redis/JDBC sau đó | Dữ liệu vật lý được dọn theo cơ chế của repository |
+| 1 | Log in via instance A and receive cookie | Session is created, timeout is correct |
+| 2 | Send a valid request via instance B with that cookie | B reads the same session from the shared store |
+| 3 | Read the last access time after the request | `lastAccessedTime` has moved forward |
+| 4 | Wait nearly until timeout, then send a new request via A | Session is extended according to policy |
+| 5 | Send no requests past the timeout | Next request is treated as unauthenticated or requires re-login |
+| 6 | Inspect Redis/JDBC afterward | Physical data is cleaned up according to the repository's mechanism |
 
-Nên bổ sung tình huống hai request đồng thời cùng dùng cookie, một request chỉ đọc và một request cập nhật thuộc tính; request tới endpoint không cần session; request heartbeat; WebSocket mở lâu; và kho dữ liệu tạm thời mất kết nối.
+Add scenarios for two concurrent requests sharing a cookie, one read-only and one updating attributes; requests to endpoints that do not require a session; heartbeat requests; long-lived WebSockets; and temporary data store disconnections.
 
-## 8. Theo dõi và xử lý lỗi khi vận hành
+## 8. Monitoring and Troubleshooting in Production
 
-Theo dõi số lượng session đang hoạt động, session hết hạn, session bị xóa, số lần người dùng bị yêu cầu đăng nhập lại, độ trễ đọc/ghi repository và lỗi kết nối kho dữ liệu. Với Redis, theo dõi TTL, memory, keyspace notifications, replication và latency. Với JDBC, theo dõi row hết hạn tồn đọng, lịch cleanup, thời gian truy vấn, connection pool và chỉ mục `EXPIRY_TIME`.
+Monitor active session count, expired sessions, deleted sessions, frequency of forced re-logins, repository read/write latency, and data store connection errors. With Redis, monitor TTL, memory, keyspace notifications, replication, and latency. With JDBC, monitor leftover expired rows, cleanup schedule, query duration, connection pool, and the `EXPIRY_TIME` index.
 
-Một số dấu hiệu và nguyên nhân thường gặp:
+Common symptoms and causes:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| Người dùng bị đăng xuất sớm | Timeout hiệu lực thấp hơn dự kiến, request không được liên kết với session, cookie không được gửi hoặc đồng hồ instance lệch | Kiểm tra `spring.session.timeout`, `server.servlet.session.timeout`, cookie, filter và clock drift |
-| Session tồn tại trong Redis/JDBC nhưng không dùng được | Dữ liệu vật lý chưa được dọn sau khi hết hạn logic | Kiểm tra `lastAccessedTime`, `maxInactiveInterval`, `EXPIRY_TIME` và kết quả `findById` |
-| Session không bao giờ hết hạn | Timeout âm, endpoint heartbeat liên tục làm mới session hoặc repository không kiểm tra hết hạn | Kiểm tra timeout, luồng request nền và logic repository |
-| JDBC có nhiều row hết hạn | Cleanup job không chạy, thiếu quyền xóa, query chậm hoặc chỉ mục không phù hợp | Kiểm tra scheduler, log, `cleanupCron`, SQL và index |
-| Redis phát sự kiện hết hạn chậm | Redis keyspace notification hoặc cơ chế quét expiration chưa hoạt động như kỳ vọng | Kiểm tra `notify-keyspace-events`, listener và tác vụ truy cập key hết hạn |
-| Hai request ghi đè dữ liệu phiên | Cập nhật đồng thời và ngữ nghĩa save của repository | Kiểm tra SaveMode, thay đổi thuộc tính và dữ liệu nghiệp vụ nên chuyển khỏi session |
-| Các instance cho kết quả khác nhau | Cấu hình timeout, version, serializer hoặc đồng hồ không đồng nhất | So sánh cấu hình và log giữa các instance |
+| Users are logged out early | Effective timeout is lower than expected, requests are not associated with the session, cookie is not sent, or instance clocks are skewed | Check `spring.session.timeout`, `server.servlet.session.timeout`, cookies, filters, and clock drift |
+| Session exists in Redis/JDBC but cannot be used | Physical data has not been cleaned up after logical expiration | Check `lastAccessedTime`, `maxInactiveInterval`, `EXPIRY_TIME`, and `findById` result |
+| Session never expires | Negative timeout, heartbeat endpoint continuously refreshes session, or repository fails to check expiration | Check timeout, background request flows, and repository logic |
+| JDBC accumulates many expired rows | Cleanup job is not running, missing delete permissions, slow query, or unsuitable index | Check scheduler, logs, `cleanupCron`, SQL, and indexes |
+| Redis emits expiration events slowly | Redis keyspace notifications or expiration scanning is not operating as expected | Check `notify-keyspace-events`, listeners, and tasks accessing expired keys |
+| Two requests overwrite session data | Concurrent updates and repository save semantics | Check SaveMode, attribute changes, and business data that should move out of session |
+| Instances produce different results | Inconsistent timeout configuration, versions, serializers, or clocks | Compare configuration and logs across instances |
 
-Không nên dùng việc xóa cookie ở trình duyệt làm cách xử lý duy nhất cho session bị xâm phạm hoặc cần đăng xuất từ xa. Muốn vô hiệu hóa phiên, cần xóa hoặc invalidate session ở repository dùng chung để các instance đều từ chối ID cũ.
+Do not rely on deleting the browser cookie as the sole handling for a compromised session or remote logout. To invalidate a session, delete or invalidate the session in the shared repository so all instances reject the old ID.
 
-## 9. Quy trình thiết kế timeout
+## 9. Timeout Design Process
 
-Khi thiết kế inactivity timeout cho Spring Session, hãy thực hiện theo các bước:
+When designing an inactivity timeout for Spring Session, follow these steps:
 
-1. Xác định khoảng không hoạt động tối đa theo mức độ nhạy cảm của chức năng.
-2. Phân biệt inactivity timeout với tuổi tối đa của phiên và thời hạn cookie.
-3. Cấu hình một giá trị rõ ràng qua Spring Boot property hoặc annotation phù hợp.
-4. Để Spring Session/Servlet integration quản lý `lastAccessedTime`; tránh tự cập nhật ở nhiều tầng.
-5. Xác minh repository thực thi hết hạn logic và có cơ chế dọn dữ liệu vật lý phù hợp.
-6. Đồng bộ đồng hồ giữa các instance và kiểm thử request chuyển máy chủ.
-7. Kiểm thử request đồng thời, heartbeat, WebSocket và sự cố kho dữ liệu.
-8. Theo dõi session hết hạn, row/key tồn đọng và tỷ lệ đăng nhập lại trong môi trường thật.
+1. Determine the maximum inactive interval based on the sensitivity of the feature.
+2. Distinguish inactivity timeout from maximum session age and cookie lifetime.
+3. Configure one explicit value via the appropriate Spring Boot property or annotation.
+4. Let Spring Session/Servlet integration manage `lastAccessedTime`; avoid updating it manually across multiple layers.
+5. Verify the repository enforces logical expiration and has an appropriate physical cleanup mechanism.
+6. Synchronize clocks across instances and test requests moving between servers.
+7. Test concurrent requests, heartbeats, WebSockets, and data store failures.
+8. Monitor expired sessions, leftover rows/keys, and re-login rates in production.
 
-`lastAccessedTime` cho biết lần request gần nhất gắn với session; `maxInactiveInterval` xác định thời gian được phép không hoạt động. Khi hai giá trị được cập nhật và kiểm tra nhất quán, Spring Session có thể duy trì timeout trượt trên nhiều instance. Thiết kế tốt cần đồng thời tính đến thời hạn cookie, tuổi tuyệt đối, cơ chế dọn dữ liệu của Redis/JDBC và hành vi khi nhiều request cùng cập nhật một phiên.
+`lastAccessedTime` indicates the most recent request associated with a session; `maxInactiveInterval` defines how long inactivity is allowed. When both values are updated and checked consistently, Spring Session can maintain a sliding timeout across multiple instances. A sound design must also account for cookie lifetime, absolute age, Redis/JDBC cleanup mechanisms, and behavior when multiple requests update the same session concurrently.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Session API — Session và thời hạn không hoạt động](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/Session.html)
-- [Spring Session API — cập nhật last accessed time khi save](https://docs.spring.io/spring-session/reference/api.html)
-- [Spring Session Redis — lưu session và expiration TTL](https://docs.spring.io/spring-session/reference/api.html#_using_redisindexedsessionrepository)
-- [Spring Session JDBC — schema, expiry time và cleanup job](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
-- [Spring Boot — Spring Session và session timeout](https://docs.spring.io/spring-boot/reference/web/spring-session.html)
+- [Spring Session API — Session and Inactivity Timeout](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/Session.html)
+- [Spring Session API — Updating Last Accessed Time on Save](https://docs.spring.io/spring-session/reference/api.html)
+- [Spring Session Redis — Session Storage and Expiration TTL](https://docs.spring.io/spring-session/reference/api.html#_using_redisindexedsessionrepository)
+- [Spring Session JDBC — Schema, Expiry Time, and Cleanup Job](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
+- [Spring Boot — Spring Session and Session Timeout](https://docs.spring.io/spring-boot/reference/web/spring-session.html)

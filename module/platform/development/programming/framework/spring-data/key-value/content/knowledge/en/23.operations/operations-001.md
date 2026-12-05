@@ -1,12 +1,12 @@
-# Đánh giá nguy cơ mất dữ liệu khi dừng, lỗi hoặc khởi động lại JVM
+# Assessing Data Loss Risks on JVM Stop, Failure, or Restart
 
-Với Spring Data KeyValue dùng Map adapter, dữ liệu được giữ trong bộ nhớ của tiến trình JVM. Một lần gọi `save()` hoặc `insert()` thành công thường chỉ xác nhận object đã được đưa vào Map đang chạy; nó không có nghĩa dữ liệu đã được ghi xuống đĩa. Khi JVM kết thúc và Map bị giải phóng, dữ liệu đó mất nếu ứng dụng không có một cơ chế lưu trữ hoặc khôi phục riêng.
+With Spring Data KeyValue using the Map adapter, data is kept in the memory of the JVM process. A successful `save()` or `insert()` call typically only confirms that the object has been placed into the running Map; it does not mean the data has been written to disk. When the JVM terminates and the Map is released, that data is lost unless the application has its own separate storage or recovery mechanism.
 
-Vì vậy, trước khi dùng Map-backed repository cho một chức năng, cần xác định dữ liệu có thể tái tạo hay không, mất bao nhiêu dữ liệu là chấp nhận được và hệ thống sẽ làm gì sau restart. Map phù hợp với cache, dữ liệu tạm, demo và bài thực hành trong một tiến trình. Với dữ liệu nghiệp vụ cần tồn tại qua sự cố, phải có nguồn lưu trữ bền vững hoặc một chiến lược persistence được thiết kế và kiểm thử rõ ràng.
+Therefore, before using a Map-backed repository for a feature, you need to determine whether the data can be regenerated, how much data loss is acceptable, and what the system will do after a restart. Map is suitable for caches, temporary data, demos, and single-process exercises. For business data that must survive failures, you must have a durable storage source or a clearly designed and tested persistence strategy.
 
-## 1. Map-backed store tồn tại trong vòng đời của JVM
+## 1. Map-Backed Stores Exist Within the JVM Lifecycle
 
-Map adapter giữ các entry trong object graph của ứng dụng. Có thể hình dung:
+The Map adapter keeps entries inside the application's object graph. You can visualize it as follows:
 
 ~~~text
 JVM process
@@ -23,34 +23,34 @@ JVM process
                     +-- session-01 -> Session
 ~~~
 
-Khi tiến trình còn sống và adapter còn được giữ tham chiếu, các entry vẫn có thể được đọc. Khi tiến trình kết thúc, toàn bộ heap của tiến trình không còn là nơi lưu dữ liệu để lần chạy tiếp theo sử dụng.
+While the process is alive and the adapter still holds references, entries can still be read. When the process terminates, the entire process heap is no longer a storage place for the next run to use.
 
-Các đặc điểm cần nhớ:
+Key characteristics to remember:
 
-- Map store không tự serialize entity thành file.
-- Repository API không tự tạo backup hoặc write-ahead log.
-- `save()` thành công không phải xác nhận durability trên đĩa.
-- Tạo JVM mới đồng nghĩa với một Map store mới, trừ khi ứng dụng chủ động nạp dữ liệu từ nguồn khác.
-- GC không phải cơ chế persistence; GC chỉ thu hồi object không còn reachable trong JVM hiện tại.
+- The Map store does not automatically serialize entities into files.
+- The Repository API does not automatically create backups or a write-ahead log.
+- A successful `save()` is not a confirmation of durability on disk.
+- Starting a new JVM means a new Map store, unless the application proactively loads data from another source.
+- GC is not a persistence mechanism; GC only reclaims objects that are no longer reachable in the current JVM.
 
-## 2. Những tình huống có thể làm mất dữ liệu
+## 2. Scenarios That Can Cause Data Loss
 
-| Tình huống | Điều gì xảy ra với Map trong heap? | Kết quả khi chạy lại |
+| Scenario | What happens to the Map in the heap? | Result on restart |
 |---|---|---|
-| Đóng ApplicationContext và kết thúc JVM bình thường | Object store được giải phóng cùng tiến trình | Map mới rỗng nếu không có bước restore |
-| Restart ứng dụng sau deploy | Tiến trình cũ dừng, tiến trình mới khởi tạo store mới | Entry cũ không tự xuất hiện |
-| JVM crash hoặc process bị kill cưỡng bức | Shutdown callback có thể không chạy | Dữ liệu trong heap mất |
-| Container bị OOM kill hoặc node khởi động lại | Bộ nhớ của container/process không còn | Map trong tiến trình bị mất |
-| `OutOfMemoryError` trong lúc xử lý | JVM có thể ở trạng thái không an toàn; process có thể tiếp tục lỗi hoặc thoát tùy cấu hình | Có thể mất toàn bộ Map nếu tiến trình kết thúc |
-| Chỉ một instance bị restart trong hệ thống nhiều instance | Map cục bộ của instance đó mất; Map instance khác vẫn độc lập | Dữ liệu không đồng nhất giữa các instance |
+| Normal ApplicationContext close and JVM exit | The store object is released along with the process | The new Map is empty if there is no restore step |
+| Application restart after deployment | The old process stops; the new process initializes a new store | Old entries do not appear automatically |
+| JVM crash or forced process kill | Shutdown callbacks may not run | Data in the heap is lost |
+| Container OOM kill or node reboot | Container/process memory is gone | The in-process Map is lost |
+| `OutOfMemoryError` during processing | The JVM may be in an unsafe state; the process may keep failing or exit depending on configuration | The entire Map can be lost if the process exits |
+| Only one instance restarts in a multi-instance system | That instance's local Map is lost; other instances' Maps remain independent | Data is inconsistent across instances |
 
-Một lần dừng bình thường có thể cho Spring cơ hội đóng bean và giải phóng tài nguyên. Điều đó không tự động biến dữ liệu trong Map thành dữ liệu bền vững. Khi bị kill cưỡng bức, hệ thống cũng không thể dựa vào callback để lưu trạng thái cuối.
+A normal stop may give Spring a chance to close beans and release resources. That does not automatically turn data in the Map into durable data. When forcefully killed, the system also cannot rely on callbacks to save the final state.
 
-## 3. Graceful shutdown không đồng nghĩa với persistence
+## 3. Graceful Shutdown Does Not Equal Persistence
 
-Spring bean có các cơ chế lifecycle như `@PreDestroy`, `DisposableBean.destroy()` hoặc `SmartLifecycle.stop()`. Chúng hữu ích để đóng connection, dừng executor, hoàn tất công việc đang chạy hoặc thực hiện một bước shutdown do ứng dụng định nghĩa.
+Spring beans have lifecycle mechanisms such as `@PreDestroy`, `DisposableBean.destroy()`, or `SmartLifecycle.stop()`. They are useful for closing connections, stopping executors, completing in-flight work, or running an application-defined shutdown step.
 
-Ví dụ đóng tài nguyên của một adapter kết nối tới backend:
+Example of closing resources for an adapter connected to a backend:
 
 ~~~java
 import jakarta.annotation.PreDestroy;
@@ -72,13 +72,13 @@ public class RemoteStoreResources {
 }
 ~~~
 
-Đoạn code đóng client giả định backend có tài nguyên cần giải phóng. Nó không lưu dữ liệu Map và cũng không phải cơ chế backup. Nếu muốn chụp snapshot khi shutdown, ứng dụng phải tự triển khai serialization, ghi file hoặc ghi vào kho bền vững.
+The client-closing snippet assumes the backend has resources that need to be released. It does not persist Map data and is not a backup mechanism. If you want to take a snapshot on shutdown, the application must implement serialization, file writing, or writing to a durable store itself.
 
-Ngay cả khi đã có callback snapshot, đây vẫn chỉ là một cơ hội lưu cuối cùng khi shutdown diễn ra có trật tự. Callback không được bảo đảm chạy khi process bị `SIGKILL`, máy chủ mất điện, container bị kill tức thời hoặc JVM crash nghiêm trọng. Không dùng shutdown hook làm bản sao dữ liệu duy nhất.
+Even with a snapshot callback in place, this is still only a last-chance save during an orderly shutdown. Callbacks are not guaranteed to run when a process receives `SIGKILL`, the server loses power, a container is killed immediately, or a severe JVM crash occurs. Do not use a shutdown hook as the sole copy of your data.
 
-## 4. Dữ liệu mất khi tạo JVM mới
+## 4. Data Loss When Creating a New JVM
 
-Ví dụ sau mô tả một Map adapter trong tiến trình hiện tại:
+The following example illustrates a Map adapter in the current process:
 
 ~~~java
 import org.springframework.data.map.MapKeyValueAdapter;
@@ -93,7 +93,7 @@ public class MapStoreExample {
         long beforeRestart = firstRun.count("orders");
         // beforeRestart == 1
 
-        // Mô phỏng store mới được tạo trong một JVM mới.
+        // Simulate a new store created in a new JVM.
         MapKeyValueAdapter nextRun = new MapKeyValueAdapter();
 
         long afterRestart = nextRun.count("orders");
@@ -102,34 +102,34 @@ public class MapStoreExample {
 }
 ~~~
 
-Ví dụ tạo hai adapter để mô phỏng hai vòng đời store độc lập. Nó không thay thế một test khởi động và dừng process thật, nhưng thể hiện rõ rằng Map adapter mới không tự biết dữ liệu của adapter cũ.
+The example creates two adapters to simulate two independent store lifecycles. It does not replace a real test that starts and stops a process, but it clearly shows that a new Map adapter has no knowledge of the old adapter's data.
 
-Nếu ứng dụng chạy nhiều instance, mỗi instance có Map riêng. Request ghi vào instance A không tự làm thay đổi Map của instance B. Load balancer có thể gửi request đọc tới instance khác và khiến người dùng thấy dữ liệu “biến mất” dù instance ghi trước vẫn đang sống.
+If the application runs multiple instances, each instance has its own Map. A write request to instance A does not automatically change instance B's Map. A load balancer may route a read request to another instance, making users see data "disappear" even though the instance that wrote it earlier is still alive.
 
-Sticky session không tạo durability và cũng không giải quyết việc instance bị restart. Nếu dữ liệu phải được chia sẻ giữa instance, cần một backend chung hoặc một cơ chế đồng bộ có độ bền phù hợp.
+Sticky sessions do not provide durability and do not solve instance restarts. If data must be shared across instances, you need a shared backend or a synchronization mechanism with appropriate durability.
 
-## 5. Phân loại dữ liệu trước khi chọn Map adapter
+## 5. Classifying Data Before Choosing the Map Adapter
 
-Không phải mọi dữ liệu mất sau restart đều là sự cố. Cần đánh giá theo vai trò của dữ liệu:
+Not all data lost after a restart is an incident. You need to evaluate based on the role of the data:
 
-| Loại dữ liệu | Có thể dùng Map làm nơi giữ chính? | Cách xử lý khi restart |
+| Data type | Can Map be used as the primary holder? | How to handle on restart |
 |---|---|---|
-| Cache có thể tái tạo | Có, nếu chấp nhận cache miss | Nạp lại từ nguồn dữ liệu chính |
-| Kết quả tính toán tạm | Có, nếu có thể tính lại | Chạy lại tác vụ hoặc tính lại khi cần |
-| Session ngắn hạn | Chỉ khi mất session được chấp nhận | Người dùng đăng nhập lại hoặc dùng session store bền vững |
-| Trạng thái workflow đang xử lý | Không nên nếu cần tiếp tục sau crash | Lưu checkpoint/event ở backend bền vững |
-| Đơn hàng, thanh toán, số dư | Không dùng Map làm nguồn dữ liệu duy nhất | Ghi vào database hoặc store có durability |
-| Audit và lịch sử giao dịch | Không | Lưu vào kho bền vững, có backup và retention |
+| Regenerable cache | Yes, if cache misses are acceptable | Reload from the primary data source |
+| Temporary computation results | Yes, if they can be recomputed | Re-run the task or recompute when needed |
+| Short-lived session | Only if losing sessions is acceptable | Users log in again or use a durable session store |
+| In-progress workflow state | Not recommended if it must resume after a crash | Store checkpoints/events in a durable backend |
+| Orders, payments, balances | Do not use Map as the sole data source | Write to a database or a store with durability |
+| Audit and transaction history | No | Store in a durable repository with backups and retention |
 
-Một câu hỏi hữu ích là: “Nếu tiến trình bị xóa ngay sau khi repository trả về thành công, tổ chức có thể chấp nhận mất entry này không?” Nếu câu trả lời là không, Map không nên là nơi lưu duy nhất.
+A helpful question is: "If the process is terminated right after the repository returns success, can the organization accept losing this entry?" If the answer is no, Map should not be the only place storing it.
 
-## 6. Các chiến lược bảo vệ dữ liệu
+## 6. Data Protection Strategies
 
-### Dùng backend bền vững làm nguồn dữ liệu chính
+### Using a Durable Backend as the Primary Data Source
 
-Đây là hướng phù hợp khi dữ liệu cần tồn tại qua restart hoặc phải được chia sẻ giữa nhiều instance. Ứng dụng ghi dữ liệu vào database hoặc key-value server có cơ chế persistence được cấu hình và vận hành phù hợp. Map có thể làm cache cục bộ để tăng tốc đọc.
+This is the right approach when data must survive restarts or be shared across multiple instances. The application writes data to a database or key-value server with appropriately configured and operated persistence. Map can serve as a local cache to speed up reads.
 
-Luồng thường gặp:
+Common flow:
 
 ~~~mermaid
 flowchart LR
@@ -141,112 +141,111 @@ flowchart LR
     F --> B
 ~~~
 
-Với cache-aside, ứng dụng đọc Map trước; nếu không có entry thì đọc nguồn chính rồi nạp cache. Khi ghi, cần xác định thứ tự cập nhật nguồn chính và cache, cũng như cách xử lý lỗi giữa hai bước. Không báo thành công nghiệp vụ chỉ vì cache đã được cập nhật nếu database ghi thất bại.
+With cache-aside, the application reads from the Map first; if the entry is missing, it reads from the primary source and then populates the cache. When writing, you need to define the order of updating the primary source and the cache, as well as how to handle errors between the two steps. Do not report business success just because the cache was updated if the database write failed.
 
-### Write-through
+### Write-Through
 
-Write-through yêu cầu ghi vào nguồn bền vững trước hoặc trong cùng hợp đồng thao tác với cache. Chỉ xác nhận thành công sau khi backend chính đã xác nhận ghi theo durability level mà ứng dụng yêu cầu.
+Write-through requires writing to the durable source before or within the same operation contract as the cache. Confirm success only after the primary backend has acknowledged the write at the durability level required by the application.
 
-Cách này giảm khoảng thời gian dữ liệu chỉ tồn tại trong RAM. Tuy nhiên, durability thực tế vẫn phụ thuộc backend: cấu hình flush, replication, acknowledgment, transaction và chính sách backup.
+This approach reduces the window during which data exists only in RAM. However, actual durability still depends on the backend: flush configuration, replication, acknowledgment, transactions, and backup policies.
 
-### Write-behind có hàng đợi bền vững
+### Write-Behind with a Durable Queue
 
-Write-behind ghi vào bộ nhớ trước rồi chuyển dữ liệu xuống backend sau. Cách này có thể tăng throughput, nhưng tạo một cửa sổ mất dữ liệu giữa lúc xác nhận request và lúc dữ liệu được persist.
+Write-behind writes to memory first and transfers data to the backend later. This can increase throughput, but it creates a data-loss window between acknowledging the request and persisting the data.
 
-Nếu dùng write-behind, hàng đợi cần được lưu bền vững hoặc có outbox/WAL để replay sau crash. Một `ExecutorService` và queue trong heap không đủ bảo đảm: chúng mất cùng JVM nếu chưa xử lý xong.
+If using write-behind, the queue needs to be durably stored or backed by an outbox/WAL to replay after a crash. An `ExecutorService` and an in-heap queue are not sufficient guarantees: they are lost with the JVM if processing has not finished.
 
-## 7. Snapshot và checkpoint nếu tự triển khai
+## 7. Self-Implemented Snapshots and Checkpoints
 
-Ứng dụng có thể tự chụp snapshot Map để rút ngắn thời gian khởi động lại, nhưng phải coi đây là một cơ chế persistence do ứng dụng sở hữu. Snapshot cần giải quyết:
+The application can take Map snapshots itself to shorten restart time, but this must be treated as a persistence mechanism owned by the application. Snapshots need to address:
 
-- Phiên bản schema và khả năng tương thích khi entity thay đổi.
-- Ghi snapshot nhất quán khi có request đang cập nhật.
-- File tạm và thao tác thay thế nguyên tử để tránh file snapshot dở dang.
-- Flush dữ liệu xuống thiết bị lưu trữ theo yêu cầu durability.
-- Checksum hoặc metadata để phát hiện file hỏng.
-- Backup snapshot và chính sách giữ nhiều phiên bản.
-- Quy trình restore và xử lý snapshot không tương thích.
+- Schema versioning and compatibility when entities change.
+- Writing a consistent snapshot while requests are updating data.
+- Temporary files and atomic replacement operations to avoid incomplete snapshot files.
+- Flushing data to the storage device according to durability requirements.
+- Checksums or metadata to detect corrupted files.
+- Snapshot backups and a multi-version retention policy.
+- Restore procedures and handling incompatible snapshots.
 
-Một quy trình tổng quát:
+A general workflow:
 
 ~~~text
 CREATE SNAPSHOT
-  1. Chọn một điểm nhất quán của dữ liệu
-  2. Serialize dữ liệu và metadata phiên bản
-  3. Ghi ra file tạm
-  4. Flush theo yêu cầu durability
-  5. Kiểm tra checksum
-  6. Thay thế snapshot hiện hành bằng thao tác atomic khi filesystem hỗ trợ
+  1. Choose a consistent point of the data
+  2. Serialize data and version metadata
+  3. Write to a temporary file
+  4. Flush according to durability requirements
+  5. Verify checksum
+  6. Replace the current snapshot using an atomic operation when the filesystem supports it
 
 RESTORE
-  1. Đọc snapshot mới nhất hợp lệ
-  2. Kiểm tra checksum và schema version
-  3. Deserialize vào store mới
-  4. Kiểm tra số lượng/metadata
-  5. Mở traffic sau khi restore hoàn tất
+  1. Read the latest valid snapshot
+  2. Verify checksum and schema version
+  3. Deserialize into the new store
+  4. Verify counts/metadata
+  5. Open traffic after restore completes
 ~~~
 
-Snapshot định kỳ vẫn có thể mất các thay đổi kể từ snapshot gần nhất. Nếu snapshot chạy mỗi 5 phút, sự cố ngay trước lần snapshot tiếp theo có thể làm mất phần thay đổi chưa được ghi. Muốn giảm cửa sổ này, cần kết hợp log thay đổi bền vững (write-ahead log) hoặc ghi trực tiếp vào backend chính.
+Periodic snapshots can still lose changes made since the most recent snapshot. If snapshots run every 5 minutes, a failure right before the next snapshot can lose the unwritten changes. To shrink this window, combine with a durable change log (write-ahead log) or write directly to the primary backend.
 
-Không nên serialize tùy tiện toàn bộ Spring ApplicationContext, repository proxy, client hoặc object chứa tài nguyên. Chỉ snapshot dữ liệu miền cần khôi phục bằng định dạng có version và hợp đồng rõ ràng.
+Do not arbitrarily serialize the entire Spring ApplicationContext, repository proxies, clients, or objects holding resources. Only snapshot the domain data needed for recovery using a versioned format with a clear contract.
 
-## 8. RPO, RTO và cửa sổ mất dữ liệu
+## 8. RPO, RTO, and the Data Loss Window
 
-Khi đánh giá nguy cơ, có thể dùng hai mục tiêu vận hành:
+When assessing risk, you can use two operational objectives:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường quy đổi thành khoảng thời gian thay đổi.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để khôi phục dịch vụ sau sự cố.
+- **RPO (Recovery Point Objective):** the maximum acceptable amount of data loss, usually expressed as a time window of changes.
+- **RTO (Recovery Time Objective):** the maximum acceptable time to restore the service after an incident.
 
-Ví dụ:
+Examples:
 
-| Thiết kế | RPO thực tế | Ảnh hưởng tới RTO |
+| Design | Practical RPO | Impact on RTO |
 |---|---|---|
-| Chỉ dùng Map trong JVM | Toàn bộ dữ liệu chưa tái tạo có thể mất khi process kết thúc | Cần nạp lại hoặc tính lại dữ liệu |
-| Snapshot mỗi 5 phút | Có thể mất thay đổi sau snapshot gần nhất | Phải đọc và restore snapshot |
-| Snapshot + WAL bền vững | Có thể replay log sau snapshot tới điểm commit được bảo đảm | Restore snapshot rồi replay log |
-| Backend durable có backup/replication | Phụ thuộc cấu hình commit, replication và backup | Phụ thuộc quy trình failover/restore |
+| In-JVM Map only | All non-regenerable data may be lost when the process exits | Must reload or recompute data |
+| Snapshot every 5 minutes | Changes after the latest snapshot may be lost | Must read and restore the snapshot |
+| Snapshot + durable WAL | Can replay the log after the snapshot up to the guaranteed commit point | Restore snapshot then replay log |
+| Durable backend with backup/replication | Depends on commit, replication, and backup configuration | Depends on failover/restore procedures |
 
-Không gán một RPO/RTO chung cho mọi database hoặc key-value server. Cần đọc cấu hình backend và kiểm thử kịch bản lỗi thực tế. Replication không tự thay thế backup; lỗi xóa nhầm hoặc ghi sai có thể được replicate sang bản sao.
+Do not assign a single generic RPO/RTO to all databases or key-value servers. Read the backend configuration and test real failure scenarios. Replication does not automatically replace backups; accidental deletes or bad writes can be replicated to replicas.
 
-## 9. Kiểm thử restart và crash
+## 9. Testing Restarts and Crashes
 
-Một test chỉ tạo hai Map adapter trong cùng JVM giúp kiểm tra tính process-local, nhưng chưa kiểm chứng quy trình vận hành thật. Nên có kiểm thử tích hợp chạy ứng dụng như một process độc lập:
+A test that only creates two Map adapters in the same JVM verifies process-local behavior, but it does not validate real operational procedures. You should have integration tests that run the application as an independent process:
 
-1. Khởi động ứng dụng với một thư mục dữ liệu hoặc backend test riêng.
-2. Ghi một vài entity qua repository.
-3. Xác nhận API đọc được dữ liệu trước khi dừng.
-4. Dừng process theo cách graceful; khởi động lại process mới.
-5. Kiểm tra dữ liệu có được restore đúng theo thiết kế hay không.
-6. Lặp lại với kill cưỡng bức hoặc container restart để kiểm tra trường hợp shutdown callback không chạy.
-7. Nếu có snapshot/WAL, thử khởi động từ snapshot cũ, snapshot hỏng và log chưa hoàn tất.
-8. Nếu chạy nhiều instance, ghi ở instance A rồi đọc ở instance B và restart riêng từng instance.
+1. Start the application with a dedicated test data directory or backend.
+2. Write several entities through the repository.
+3. Confirm the API can read the data before stopping.
+4. Stop the process gracefully; start a new process.
+5. Verify whether data is restored according to the design.
+6. Repeat with a forced kill or container restart to test cases where shutdown callbacks do not run.
+7. If snapshots/WAL are used, test starting from an old snapshot, a corrupted snapshot, and an incomplete log.
+8. If running multiple instances, write on instance A, read on instance B, and restart each instance individually.
 
-Với Map adapter không có persistence bổ sung, kỳ vọng sau restart là keyspace bắt đầu rỗng. Test cần xác nhận đây là hành vi được chấp nhận cho cache/dữ liệu tạm, hoặc chứng minh ứng dụng đã có bước nạp lại từ nguồn bền vững.
+For a Map adapter with no additional persistence, the expectation after a restart is that the keyspace starts empty. Tests need to confirm this is acceptable behavior for caches/temporary data, or prove the application has a step to reload from a durable source.
 
-Không dùng test chỉ gọi `context.close()` để đại diện cho crash. Đóng context là luồng shutdown có trật tự; kill process và mất node là các tình huống khác.
+Do not use a test that only calls `context.close()` to represent a crash. Closing the context is an orderly shutdown flow; process kills and node loss are different situations.
 
-## 10. Checklist trước khi đưa vào vận hành
+## 10. Pre-Production Checklist
 
-- [ ] Phân loại dữ liệu: cache tái tạo được hay dữ liệu nghiệp vụ bắt buộc giữ lại.
-- [ ] Xác nhận `save()` vào Map chỉ cập nhật bộ nhớ của process.
-- [ ] Xác định hành vi khi restart: chấp nhận rỗng, warm-up hay restore.
-- [ ] Không dùng Map cục bộ làm nguồn dữ liệu duy nhất cho thanh toán, đơn hàng hoặc audit.
-- [ ] Nếu chạy nhiều instance, xác định nơi lưu dữ liệu dùng chung.
-- [ ] Nếu dùng backend khác, kiểm tra durability, replication, backup và acknowledgment thực tế.
-- [ ] Không dựa vào `@PreDestroy` hoặc shutdown hook làm bảo đảm lưu dữ liệu.
-- [ ] Nếu có snapshot, kiểm tra atomic write, checksum, schema version và restore.
-- [ ] Nếu có write-behind, bảo đảm queue/log có độ bền phù hợp.
-- [ ] Đo và công bố RPO/RTO theo kịch bản sự cố.
-- [ ] Kiểm thử graceful shutdown, crash, OOM kill và restart.
-- [ ] Kiểm tra dữ liệu sau recovery trước khi mở traffic.
+- [ ] Classify data: regenerable cache or business data that must be retained.
+- [ ] Confirm that `save()` to a Map only updates process memory.
+- [ ] Define restart behavior: accept empty, warm-up, or restore.
+- [ ] Do not use a local Map as the sole data source for payments, orders, or audit.
+- [ ] If running multiple instances, define the shared data storage location.
+- [ ] If using another backend, verify actual durability, replication, backup, and acknowledgment.
+- [ ] Do not rely on `@PreDestroy` or shutdown hooks as a guarantee for saving data.
+- [ ] If using snapshots, verify atomic writes, checksums, schema versioning, and restore.
+- [ ] If using write-behind, ensure the queue/log has appropriate durability.
+- [ ] Measure and publish RPO/RTO per incident scenario.
+- [ ] Test graceful shutdown, crash, OOM kill, and restart.
+- [ ] Verify data after recovery before opening traffic.
 
-Map-backed Spring Data KeyValue hữu ích khi dữ liệu có vòng đời gắn với một tiến trình và có thể tái tạo. Rủi ro mất dữ liệu trở nên nghiêm trọng khi ứng dụng xem Map như nguồn dữ liệu chính dù store không có persistence. Hãy quyết định durability từ yêu cầu nghiệp vụ, chọn backend hoặc cơ chế snapshot/log phù hợp và kiểm thử cả đường restart bình thường lẫn sự cố cưỡng bức.
+Map-backed Spring Data KeyValue is useful when data has a lifecycle tied to a single process and can be regenerated. Data loss risks become severe when the application treats the Map as the primary data source even though the store has no persistence. Decide durability from business requirements, choose an appropriate backend or snapshot/log mechanism, and test both normal restarts and forced failures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.1/keyvalue/repository/map-repositories.html)
 - [MapKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)
 - [Spring Framework — Bean Lifecycle](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
 - [Spring Boot — Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html)
 - [Java Garbage Collection Tuning Guide](https://docs.oracle.com/en/java/javase/21/gctuning/)
-

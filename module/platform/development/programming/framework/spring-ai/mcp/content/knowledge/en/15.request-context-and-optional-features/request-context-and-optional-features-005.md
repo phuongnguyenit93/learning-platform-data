@@ -1,52 +1,52 @@
-# Roots và giới hạn của việc khai báo phạm vi tài nguyên
+# Roots and the Limits of Declaring Resource Scope
 
-> **Mục tiêu bài học:** Hiểu `roots` trong Model Context Protocol (MCP) dùng để làm gì, **bên nào công bố** và **bên nào yêu cầu danh sách roots**; phân biệt roots với `resources` và cơ chế phân quyền thực tế; biết thiết kế ứng dụng Spring AI có MCP Client/Server hoạt động an toàn với thư mục làm việc, thay đổi roots, symbolic link, path traversal và kết nối STDIO/HTTP; xây dựng bài kiểm thử chứng minh Server không đọc vượt phạm vi được phép.
+> **Lesson Objective:** Understand what `roots` in the Model Context Protocol (MCP) are for, **which side advertises them** and **which side requests the roots list**; distinguish roots from `resources` and real authorization mechanisms; know how to design a Spring AI application with an MCP Client/Server that operates safely with working directories, root changes, symbolic links, path traversal, and STDIO/HTTP connections; and build tests proving the Server cannot read outside its permitted scope.
 
-**Vị trí trong module:** Bài nằm trong chương **Request context và tính năng MCP tùy chọn** của **SPRING_AI_MCP**. Module giới thiệu cách Spring AI dùng MCP để ứng dụng AI truy cập **tools, resources và prompts** qua hợp đồng chung, tạo MCP Server/Client, tích hợp `ChatClient`, chọn transport, kiểm soát quyền và thử các tình huống lỗi khi gọi công cụ. Bài này tập trung vào **Roots** — một khả năng tùy chọn để Client cung cấp ngữ cảnh về những khu vực làm việc mà Server nên xem là có liên quan, chứ **không phải một cơ chế sandbox hay cấp quyền tự động**.
+**Module Context:** This lesson belongs to the **Request Context and Optional MCP Features** chapter of **SPRING_AI_MCP**. The module introduces how Spring AI uses MCP so AI applications can access **tools, resources, and prompts** through a shared contract, build MCP Servers/Clients, integrate `ChatClient`, choose transports, enforce permissions, and test tool-calling failure cases. This lesson focuses on **Roots** — an optional capability for the Client to supply context on which working areas the Server should treat as relevant, rather than **a sandbox or automatic permission grant**.
 
-## 1. Vấn đề: “Hãy phân tích dự án của tôi” là dự án nào?
+## 1. The Problem: Which Project Is "Analyze My Project"?
 
-Hãy tưởng tượng bạn xây trợ lý lập trình bằng Spring AI. Host sử dụng `ChatClient` và kết nối một MCP Server chuyên tìm kiếm mã nguồn qua STDIO. Máy của người dùng có:
+Imagine building a coding assistant with Spring AI. The Host uses `ChatClient` and connects to an MCP Server specialized in source code search over STDIO. The user's machine has:
 
 ```text
-/workspace/customer-support/        # dự án đang làm
-/workspace/internal-payments/        # dự án khác, nhạy cảm
-/home/developer/.ssh/                # khóa cá nhân
-/home/developer/Downloads/           # nhiều file không liên quan
+/workspace/customer-support/        # active project
+/workspace/internal-payments/        # another, sensitive project
+/home/developer/.ssh/                # personal keys
+/home/developer/Downloads/           # many unrelated files
 ```
 
-Người dùng yêu cầu: “Hãy đọc mã nguồn và tìm nơi xử lý lỗi retry”. MCP Server có công cụ `search_files` và `read_file`. Nếu Server không biết thư mục làm việc hiện tại, nó có thể tìm kiếm sai dự án. Nếu Client chỉ ghi “đây là thư mục của dự án” trong prompt rồi hy vọng Server tự giới hạn, Server vẫn có thể bị gọi bằng đường dẫn ngoài phạm vi.
+The user asks: "Read the source code and find where retry errors are handled." The MCP Server provides `search_files` and `read_file` tools. If the Server does not know the current working directory, it may search the wrong project. If the Client merely writes "here is the project directory" in the prompt and hopes the Server restricts itself, the Server can still be invoked with out-of-scope paths.
 
-**Roots giải quyết phần ngữ cảnh:** MCP Client có thể thông báo danh sách thư mục/tài nguyên gốc mà Server nên xem là phạm vi làm việc. Ví dụ Client cho Server biết:
+**Roots solve the context part:** the MCP Client can announce the list of root directories/resources the Server should treat as the working scope. For example, the Client tells the Server:
 
 ```text
 Root name: Customer Support Workspace
 Root URI : file:///workspace/customer-support
 ```
 
-Nhưng câu hỏi bảo mật quan trọng là: **Nếu model yêu cầu đọc `file:///home/developer/.ssh/id_ed25519`, điều gì thực sự ngăn Server mở file?**
+Yet the critical security question is: **If the model asks to read `file:///home/developer/.ssh/id_ed25519`, what actually stops the Server from opening the file?**
 
-**Không phải thông điệp roots tự nó.** Phải có chính sách kiểm tra phía Server, quyền hệ điều hành và các biện pháp cô lập khác.
+**Not the roots message itself.** Server-side validation policies, operating system permissions, and additional isolation controls are required.
 
-### 1.1. Kết quả mong muốn
+### 1.1. Desired Outcomes
 
-Hệ thống được thiết kế đúng phải:
+A properly designed system must:
 
-1. Cho Server biết workspace liên quan khi Client hỗ trợ roots.
-2. Đọc các tệp được phép bên trong workspace khi có quyền.
-3. Từ chối đường dẫn ngoài phạm vi dù model hoặc tool arguments yêu cầu.
-4. Từ chối đường dẫn sử dụng `..`, symbolic link hoặc cách biểu diễn URI lạ nhằm vượt phạm vi.
-5. Không vô tình mở toàn bộ filesystem nếu Client không hỗ trợ `roots` hoặc trả danh sách rỗng.
-6. Xử lý nhất quán khi Client thay đổi workspace hoặc Server mất kết nối.
+1. Inform the Server of the relevant workspace when the Client supports roots.
+2. Read permitted files inside the workspace when authorized.
+3. Reject out-of-scope paths even when requested by the model or tool arguments.
+4. Reject paths using `..`, symbolic links, or unusual URI encodings aimed at escaping scope.
+5. Never accidentally expose the entire filesystem if the Client does not support `roots` or returns an empty list.
+6. Handle workspace changes and Server disconnections consistently.
 
-## 2. Roots là gì trong MCP?
+## 2. What Are Roots in MCP?
 
-**Root** là một mô tả phạm vi làm việc mà **MCP Client có thể cung cấp cho MCP Server**. Với cách dùng filesystem thường gặp, mỗi root có:
+A **Root** is a working-scope descriptor that an **MCP Client can provide to an MCP Server**. For typical filesystem usage, each root has:
 
-- `uri`: URI xác định thư mục gốc; trong đặc tả roots phổ biến, dạng được hỗ trợ là URI với scheme `file://`.
-- `name`: tên dễ hiểu để Server/ứng dụng phân biệt root, thường là một trường tùy chọn.
+- `uri`: URI identifying the root directory; in common roots specifications, the supported form is a URI with the `file://` scheme.
+- `name`: a human-friendly name helping the Server/application distinguish the root, usually an optional field.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -55,68 +55,68 @@ Ví dụ:
 }
 ```
 
-**Roots là thông tin ngữ cảnh và định hướng**, không phải tệp nội dung đã được đọc. Client công bố root không có nghĩa Client:
+**Roots are contextual and directional information**, not file contents already read. Advertising a root does not mean the Client has:
 
-- Đã gửi toàn bộ nội dung thư mục cho Server.
-- Đã mount thư mục đó lên một máy chủ HTTP ở xa.
-- Đã cấp token/quyền đọc cho mọi file dưới root.
-- Đã cấu hình `ChatClient` gọi mọi công cụ filesystem.
-- Đã cấm Server ở mức hệ điều hành truy cập file ngoài root.
+- Sent the entire directory contents to the Server.
+- Mounted that directory onto a remote HTTP server.
+- Granted tokens/read permissions for every file under the root.
+- Configured `ChatClient` to call every filesystem tool.
+- Blocked the Server at the OS level from accessing files outside the root.
 
-**Nguyên tắc quan trọng:** Roots mô tả *nơi Server nên hoạt động*, còn **cơ chế authorization/sandbox mới quyết định Server có thể làm gì**.
+**Key principle:** Roots describe *where the Server should operate*, while **authorization/sandboxing mechanisms determine what the Server can actually do**.
 
-### 2.1. Roots là tính năng tùy chọn
+### 2.1. Roots Are an Optional Feature
 
-Không phải MCP Client nào cũng hỗ trợ roots, và không phải MCP Server nào cũng cần nó. Một Server tra cứu tồn kho qua database thường không có lý do gì phải đọc thư mục máy Client. Một Server hỗ trợ chỉnh sửa mã nguồn hoặc tìm tài liệu local có thể dùng roots rất hữu ích.
+Not every MCP Client supports roots, and not every MCP Server needs them. A Server querying inventory via a database normally has no reason to read directories on the Client machine. A Server assisting with code editing or local document search can find roots very helpful.
 
-Trong MCP, khả năng roots được quảng bá qua **client capabilities**. Server cần dựa trên khả năng được thương lượng, không tự giả định `roots/list` luôn có thể gọi.
+In MCP, roots support is advertised through **client capabilities**. The Server must rely on negotiated capabilities rather than assuming `roots/list` is always callable.
 
-### 2.2. Roots thường là thư mục, không phải mọi URL
+### 2.2. Roots Are Typically Directories, Not Arbitrary URLs
 
-Đừng nhìn một URI có vẻ hợp lệ rồi tự coi nó là root MCP. Với đặc tả có ràng buộc filesystem roots, `file://` là loại URI được hỗ trợ; `https://example.com/api` hay `postgres://...` không tự trở thành root hợp lệ theo cùng hợp đồng.
+Do not see an apparently valid URI and automatically treat it as an MCP root. In specifications constrained to filesystem roots, `file://` is the supported URI type; `https://example.com/api` or `postgres://...` does not automatically become a valid root under the same contract.
 
-Nếu dự án muốn giới hạn truy cập API, database hoặc tenant, hãy thiết kế **allowlist tài nguyên và quyền nghiệp vụ riêng**. Không dùng roots như một cơ chế phân quyền tổng quát cho mọi backend.
+If your project needs to scope access to APIs, databases, or tenants, design **dedicated resource allowlists and business permissions**. Do not use roots as a universal authorization mechanism for every backend.
 
-## 3. Phân biệt Roots, Resources, Tools và request context
+## 3. Distinguishing Roots, Resources, Tools, and Request Context
 
-Một nhầm lẫn lớn là thấy hai tên **roots** và **resources** cùng nói về “tài nguyên”, rồi dùng chúng thay thế.
+A major pitfall is seeing **roots** and **resources** both refer to "resources" and using them interchangeably.
 
-| Thành phần | Ai cung cấp? | Ai gọi phương thức? | Ý nghĩa |
+| Component | Who Provides It? | Who Calls the Method? | Meaning |
 | --- | --- | --- | --- |
-| **Roots** | **Client** cung cấp danh sách cho **Server**. | **Server → Client:** `roots/list`. | Gợi ý phạm vi filesystem/workspace Server nên tập trung. |
-| **Resources** | **Server** công bố cho **Client**. | **Client → Server:** `resources/list`, `resources/read`. | Nội dung có URI mà Client có thể khám phá và yêu cầu đọc. |
-| **Tools** | **Server** công bố cho **Client**. | **Client → Server:** `tools/list`, `tools/call`. | Hành động/hàm có tham số và hợp đồng thực thi. |
-| **Prompts** | **Server** công bố cho **Client**. | **Client → Server:** `prompts/list`, `prompts/get`. | Mẫu prompt được Server cung cấp. |
-| **Request context** | Do hệ thống Host/transport/SDK quản lý tùy tính năng. | Tùy lời gọi và kiến trúc. | Danh tính, trace, scope, thời hạn và ngữ cảnh xử lý. |
+| **Roots** | **Client** provides the list to **Server**. | **Server → Client:** `roots/list`. | Suggests filesystem/workspace scope the Server should focus on. |
+| **Resources** | **Server** exposes them to **Client**. | **Client → Server:** `resources/list`, `resources/read`. | URI-addressed content the Client can discover and request to read. |
+| **Tools** | **Server** exposes them to **Client**. | **Client → Server:** `tools/list`, `tools/call`. | Actions/functions with parameters and an execution contract. |
+| **Prompts** | **Server** exposes them to **Client**. | **Client → Server:** `prompts/list`, `prompts/get`. | Prompt templates provided by the Server. |
+| **Request context** | Managed by Host/transport/SDK per features. | Varies by invocation and architecture. | Identity, trace, scope, deadline, and processing context. |
 
-Roots không tự xuất hiện trong `resources/list` và cũng không tự được biến thành `ToolCallbackProvider`. Một Server có thể dùng root được Client cung cấp để quyết định những path liên quan, rồi **độc lập** công bố một tool đọc file hoặc resource có URI cụ thể.
+Roots do not automatically appear in `resources/list`, nor do they turn into a `ToolCallbackProvider`. A Server may use Client-provided roots to determine relevant paths and then **independently** expose a file-reading tool or URI-specific resources.
 
-### 3.1. Hướng lời gọi phải nhớ
+### 3.1. Remember the Direction of Calls
 
 ```mermaid
 sequenceDiagram
     participant H as Spring AI Host
     participant C as MCP Client
     participant S as MCP Server
-    H->>C: Cấu hình workspace roots
+    H->>C: Configure workspace roots
     C->>S: initialize: clientCapabilities.roots
     S-->>C: serverInfo + serverCapabilities
     C->>S: notifications/initialized
     S->>C: roots/list
-    C-->>S: Danh sách root URIs
+    C-->>S: List of root URIs
     C->>S: tools/list
     S-->>C: search_files, read_file
-    H->>C: Tool callback được phép
+    H->>C: Permitted tool callback
     C->>S: tools/call read_file(...)
-    S->>S: Validate path + quyền + root policy
-    S-->>C: Nội dung được phép hoặc lỗi
+    S->>S: Validate path + permissions + root policy
+    S-->>C: Permitted content or error
 ```
 
-Ở đây **Server là phía chủ động yêu cầu `roots/list`**, dù Client là phía cung cấp danh sách. Ngược lại, **Client** chủ động yêu cầu `tools/list` và `resources/list` từ Server.
+Here, the **Server initiates `roots/list`**, even though the Client supplies the list. Conversely, the **Client** initiates `tools/list` and `resources/list` against the Server.
 
-### 3.2. Roots không phải phương thức đọc nội dung
+### 3.2. Roots Are Not a Content-Reading Method
 
-Ví dụ response `roots/list` chỉ chứa metadata:
+A `roots/list` response contains only metadata:
 
 ```json
 {
@@ -133,11 +133,11 @@ Ví dụ response `roots/list` chỉ chứa metadata:
 }
 ```
 
-Nó **không** chứa danh sách file bên trong, kích thước, nội dung source code hay credential. Nếu cần đọc một file, Server vẫn phải có cách truy cập file đó **và** kiểm tra chính sách truy cập tương ứng.
+It does **not** contain the inner file listing, file sizes, source code contents, or credentials. To read a file, the Server must still have a way to access that file **and** enforce the corresponding access policy.
 
-## 4. Thương lượng capability: Client nói mình hỗ trợ Roots
+## 4. Capability Negotiation: Client Announces Roots Support
 
-MCP Client quảng bá capabilities trong `initialize`. Ví dụ message minh họa:
+The MCP Client advertises capabilities during `initialize`. Illustrative message:
 
 ```json
 {
@@ -159,17 +159,17 @@ MCP Client quảng bá capabilities trong `initialize`. Ví dụ message minh h�
 }
 ```
 
-**Lưu ý:** `2025-06-18` là **phiên bản giao thức minh họa**, không có nghĩa đây là phiên bản mới nhất hay phiên bản duy nhất được Spring AI hỗ trợ. Khi chạy thật, MCP Java SDK thương lượng phiên bản phù hợp với Client/Server.
+**Note:** `2025-06-18` is an **illustrative protocol version**, not necessarily the latest or the sole version supported by Spring AI. At runtime, the MCP Java SDK negotiates an appropriate version between Client and Server.
 
-Trong ví dụ:
+In the example:
 
-- `capabilities.roots` thể hiện Client có khả năng hỗ trợ yêu cầu roots.
-- `listChanged: true` thể hiện Client có thể thông báo khi danh sách roots thay đổi, theo khả năng được giao thức/SDK hỗ trợ.
-- `clientInfo` cho Server biết tên/phiên bản Client; đây **không phải** bằng chứng quyền truy cập.
+- `capabilities.roots` indicates the Client can serve roots requests.
+- `listChanged: true` indicates the Client can emit notifications when the roots list changes, as supported by the protocol/SDK.
+- `clientInfo` tells the Server the Client's name/version; this is **not** proof of access rights.
 
-Sau response `initialize`, Client hoàn tất bước khởi tạo theo vòng đời SDK, thường qua `notifications/initialized`, rồi Server có thể yêu cầu danh sách roots nếu tính năng được hỗ trợ.
+After the `initialize` response, the Client completes initialization per the SDK lifecycle—typically via `notifications/initialized`—and then the Server may request the roots list if supported.
 
-### 4.1. Yêu cầu `roots/list` do Server gửi
+### 4.1. `roots/list` Request Sent by the Server
 
 ```json
 {
@@ -180,7 +180,7 @@ Sau response `initialize`, Client hoàn tất bước khởi tạo theo vòng đ
 }
 ```
 
-Client trả:
+The Client responds:
 
 ```json
 {
@@ -201,24 +201,24 @@ Client trả:
 }
 ```
 
-Các root là **thư mục được Client lựa chọn**. Không cần mọi root đều tương ứng một MCP Server riêng. Một Server có thể nhận nhiều root và một Host có thể dùng những root khác nhau cho những Server/kết nối khác nhau theo chính sách.
+Roots are **directories selected by the Client**. Every root does not require a separate MCP Server. A single Server can receive multiple roots, and a Host can expose different roots to different Servers/connections per policy.
 
-### 4.2. Khi Client không công bố roots
+### 4.2. When the Client Does Not Advertise Roots
 
-Server không nên gửi `roots/list` rồi giả định chắc chắn có response hợp lệ. Một số Client không có UI/workspace, một số integration không hỗ trợ roots hoặc feature chưa được bật.
+The Server must not send `roots/list` assuming a valid response is guaranteed. Some Clients lack a UI/workspace, some integrations do not support roots, or the feature is disabled.
 
-Các cách xử lý phù hợp tùy ứng dụng:
+Appropriate ways to handle this depend on the application:
 
-1. Nếu Server **không cần filesystem**, vẫn phục vụ những tính năng độc lập như tra cứu database.
-2. Nếu Server **bắt buộc có phạm vi filesystem**, từ chối công cụ đọc/ghi file và giải thích thiếu cấu hình, thay vì tự mở `/` hay ổ đĩa `C:`.
-3. Nếu Server được người quản trị cấu hình thư mục riêng, dùng **chính sách Server được duyệt** mà không giả vờ đó là roots do Client gửi.
-4. Không để feature flag hoặc dữ liệu từ model tự tạo ra một root không tin cậy.
+1. If the Server **does not need the filesystem**, continue serving independent capabilities such as database lookups.
+2. If the Server **requires a filesystem scope**, reject file read/write tools and explain the missing configuration rather than opening `/` or drive `C:`.
+3. If the Server has administrator-configured directories, apply the **approved Server policy** without pretending they came from Client roots.
+4. Never let feature flags or model data synthesize an untrusted root.
 
-**Fail closed:** Không có root hợp lệ thì không được suy ra “mọi đường dẫn đều được phép”.
+**Fail closed:** Absence of valid roots must never imply "every path is allowed."
 
-### 4.3. Roots listChanged
+### 4.3. Roots `listChanged`
 
-Nếu Client hỗ trợ thay đổi roots, nó có thể phát notification:
+If the Client supports root changes, it can emit a notification:
 
 ```json
 {
@@ -227,47 +227,47 @@ Nếu Client hỗ trợ thay đổi roots, nó có thể phát notification:
 }
 ```
 
-Server sau đó có thể yêu cầu lại `roots/list` để lấy danh sách hiện tại. **Notification không nhất thiết tự đính kèm toàn bộ roots mới**. Khi nhận danh sách mới, Server phải áp lại chính sách, cập nhật cache và từ chối các đường dẫn không còn nằm trong phạm vi.
+The Server can then re-request `roots/list` to retrieve the current list. **The notification does not necessarily carry the full new roots list.** Upon receiving the new list, the Server must re-apply policy, update caches, and reject paths no longer in scope.
 
-Việc SDK có tự xử lý notification, tự làm mới catalog hay không **phụ thuộc phiên bản và adapter**. Ứng dụng Spring AI cần kiểm thử cụ thể, không suy ra từ tên capability rằng mọi state đều tự cập nhật.
+Whether the SDK handles the notification or refreshes catalogs automatically **depends on the version and adapter**. Spring AI applications must test this explicitly rather than inferring from a capability name that all state refreshes automatically.
 
-## 5. Ranh giới thực tế: Roots KHÔNG phải sandbox
+## 5. Practical Boundary: Roots Are NOT a Sandbox
 
-Đây là nội dung bảo mật cốt lõi.
+This is a core security point.
 
-**Một Server vẫn có thể có quyền hệ điều hành đọc ngoài root** nếu process chạy dưới một tài khoản có quyền rộng. MCP Roots không tự:
+**A Server can still have OS permissions to read outside a root** if its process runs under an overly privileged account. MCP Roots do not automatically:
 
-- Cài đặt ACL của Windows/Linux.
-- Tạo namespace filesystem/container.
-- Chặn `Files.readAllBytes` hoặc `FileInputStream`.
-- Chặn symlink trỏ ra ngoài workspace.
-- Chặn truy cập mạng hoặc database.
-- Chuyển principal của người dùng cuối vào một request.
+- Configure Windows/Linux ACLs.
+- Create filesystem/container namespaces.
+- Block `Files.readAllBytes` or `FileInputStream`.
+- Block symlinks pointing outside the workspace.
+- Block network or database access.
+- Propagate an end user's principal into a request.
 
-**MCP Roots là mô tả phạm vi, không phải biện pháp thực thi truy cập.**
+**MCP Roots describe scope; they do not enforce access control.**
 
-### 5.1. Mô hình “ba vòng kiểm soát”
+### 5.1. The "Three Rings of Control" Model
 
 ```mermaid
 flowchart TD
-    U["Tool call có đường dẫn"] --> A{"Vòng 1: Client roots<br/>URI nằm trong phạm vi?"}
-    A -->|"Không"| X["Từ chối"]
-    A -->|"Có"| B{"Vòng 2: Chính sách Server<br/>allowlist + principal/tenant?"}
-    B -->|"Không"| X
-    B -->|"Có"| C{"Vòng 3: OS / sandbox<br/>process thực sự được đọc?"}
-    C -->|"Không"| X
-    C -->|"Có"| R["Đọc có giới hạn và audit"]
+    U["Tool call with path"] --> A{"Ring 1: Client roots<br/>URI within scope?"}
+    A -->|"No"| X["Deny"]
+    A -->|"Yes"| B{"Ring 2: Server policy<br/>allowlist + principal/tenant?"}
+    B -->|"No"| X
+    B -->|"Yes"| C{"Ring 3: OS / sandbox<br/>process actually permitted to read?"}
+    C -->|"No"| X
+    C -->|"Yes"| R["Read with limits and audit"]
 ```
 
-Ba vòng kiểm soát có vai trò riêng:
+Each of the three control rings has a distinct role:
 
-| Vòng | Bên kiểm soát | Nhiệm vụ |
+| Ring | Controlling Party | Responsibility |
 | --- | --- | --- |
-| **Client roots** | MCP Client/Host | Chỉ ra workspace đang được chia sẻ cho Server theo ngữ cảnh. |
-| **Server allowlist + authorization** | MCP Server/nghiệp vụ | Xác định thao tác nào được phép với đường dẫn/tài nguyên nào, trên danh tính nào. |
-| **OS/container isolation** | Nền tảng chạy Server | Giới hạn quyền truy cập thực tế của process. |
+| **Client roots** | MCP Client/Host | Indicates which workspace is contextually shared with the Server. |
+| **Server allowlist + authorization** | MCP Server/domain | Determines which operations are allowed on which paths/resources and for which identity. |
+| **OS/container isolation** | Server runtime platform | Restricts the process's actual filesystem privileges. |
 
-Với Server filesystem cần độ tin cậy cao, hãy dùng **giao của các tập được phép** thay vì hợp:
+For high-trust filesystem Servers, take the **intersection of permitted sets** rather than the union:
 
 ```text
 Effective access
@@ -277,11 +277,11 @@ Effective access
     ∩ Operating-system permissions
 ```
 
-Đây là **nguyên tắc thiết kế**. MCP không định nghĩa sẵn thuật toán tính phép giao này; Server phải hiện thực.
+This is a **design principle**. MCP does not define a built-in algorithm for this intersection; the Server must implement it.
 
-### 5.2. Một root không tự cấp quyền đọc
+### 5.2. A Root Does Not Automatically Grant Read Permission
 
-Giả sử Client công bố `file:///workspace/customer-support`. Trong đó có:
+Suppose the Client advertises `file:///workspace/customer-support`, which contains:
 
 ```text
 /workspace/customer-support/
@@ -292,13 +292,13 @@ Giả sử Client công bố `file:///workspace/customer-support`. Trong đó c�
     production-token.txt
 ```
 
-`README.md` và `src` có thể phù hợp nhu cầu phân tích mã nguồn. Nhưng file `.env` hoặc thư mục `secrets` có thể vẫn phải bị chặn theo chính sách, dù chúng **nằm trong root**.
+`README.md` and `src` may fit source-code analysis needs. However, `.env` or the `secrets` directory may still need to be blocked by policy even though they **reside inside the root**.
 
-Do đó cần thêm denylist hoặc, tốt hơn, **allowlist loại file/thư mục** cho công cụ cần thiết, chính sách data classification và quyền theo người dùng. Không suy luận “nằm trong root = được quyền đọc mọi thứ”.
+Therefore, add a denylist or—better—a **file-type/directory allowlist** for the required tools, data classification policies, and per-user permissions. Never infer "inside root = allowed to read everything."
 
-### 5.3. Client gửi root lạ có được tin ngay?
+### 5.3. Should a Server Blindly Trust Unusual Roots Sent by a Client?
 
-Không. MCP Client có thể bị cấu hình sai hoặc bị kiểm soát bởi một ứng dụng không đáng tin. Nếu Client gửi:
+No. An MCP Client may be misconfigured or controlled by an untrusted application. If a Client sends:
 
 ```json
 {
@@ -311,101 +311,101 @@ Không. MCP Client có thể bị cấu hình sai hoặc bị kiểm soát bởi
 }
 ```
 
-Server không được coi đây là quyền truy cập toàn hệ thống. Nó phải giữ **giới hạn do quản trị viên Server** đặt và quyền OS tối thiểu. Việc root quá rộng là tín hiệu cần từ chối hoặc thu hẹp theo policy.
+The Server must never treat this as system-wide access. It must enforce **limits configured by the Server administrator** alongside least-privilege OS permissions. An overly broad root is a signal to reject or narrow per policy.
 
-## 6. STDIO và HTTP: root có tồn tại trên máy nào?
+## 6. STDIO and HTTP: Which Machine Do Roots Exist On?
 
-Đây là lỗi thiết kế rất thường gặp.
+This is a very common design mistake.
 
-### 6.1. STDIO — Server là process con trên máy Host
+### 6.1. STDIO — Server Is a Child Process on the Host Machine
 
-Với MCP STDIO, Spring AI Host thường khởi chạy process Server cục bộ bằng `command`/`args`. Ví dụ:
+With MCP STDIO, the Spring AI Host typically spawns a local Server process via `command`/`args`. For example:
 
 ```text
-Laptop Windows:
+Windows Laptop:
   Spring AI Host
     -> spawn java -jar C:/apps/mcp/filesystem-mcp.jar
     -> client root file:///C:/workspace/customer-support
 ```
 
-Nếu process Java cùng máy và có quyền OS phù hợp, nó **có thể** truy cập thư mục local. Nhưng không vì vậy mà roots trở thành sandbox; cùng service account có thể có quyền với nhiều thư mục khác.
+If the Java process runs on the same machine with appropriate OS permissions, it **can** access the local directory. Even so, that does not make roots a sandbox; the same service account may have access to many other directories.
 
-Nếu Host chạy trong container hoặc WSL, phải xác định đường dẫn **trong môi trường của process Server**. `C:/workspace` ở Windows không tự xuất hiện trong container Linux dưới cùng URI.
+If the Host runs inside a container or WSL, resolve paths **within the Server process's environment**. `C:/workspace` on Windows will not automatically appear inside a Linux container under the same URI.
 
-### 6.2. Streamable HTTP — Server thường chạy ở máy từ xa
+### 6.2. Streamable HTTP — Server Often Runs on a Remote Machine
 
 ```text
-Laptop người dùng:
+User's laptop:
   MCP Client root = file:///home/dev/project-a
 
 Cloud server:
-  MCP Server process ở máy khác
+  MCP Server process on a different machine
 ```
 
-Một root filesystem trên máy Client **không tự được mount/copy lên máy Server HTTP**. Nếu Server cố dùng `Paths.get("file:///home/dev/project-a")` trên cloud, nó sẽ kiểm tra **filesystem của cloud Server**, không phải của laptop.
+A filesystem root on the Client machine **is not automatically mounted or copied onto an HTTP Server machine**. If the cloud Server tries `Paths.get("file:///home/dev/project-a")`, it checks the **cloud Server's filesystem**, not the laptop's.
 
-Các lựa chọn kiến trúc nếu thực sự cần phân tích file Client:
+Architectural options if you genuinely need to analyze Client files:
 
-1. Chạy filesystem MCP Server **cục bộ qua STDIO** và sandbox process theo workspace.
-2. Thiết kế cơ chế **upload/sync/remote workspace** được bảo vệ, có kiểm tra quyền và giới hạn dung lượng.
-3. Dùng MCP Resources hoặc Tools phù hợp để **Client cung cấp dữ liệu qua một luồng được thiết kế riêng**, không mặc định roots tự truyền nội dung.
-4. Nếu Server chỉ thao tác trên repository đặt tại Server, dùng **Server-side repository allowlist**, không giả vờ đó là thư mục Client.
+1. Run the filesystem MCP Server **locally over STDIO** and sandbox the process to the workspace.
+2. Design a secured **upload/sync/remote workspace** mechanism with permission checks and size limits.
+3. Use appropriate MCP Resources or Tools so the **Client supplies data over a purpose-built flow**, never assuming roots transfer file contents.
+4. If the Server operates solely on repositories hosted on the Server, use a **Server-side repository allowlist** rather than pretending they are Client directories.
 
-**Roots không phải cơ chế chia sẻ file từ xa.** Nó không thay mount, upload, VPN, ACL hoặc giao thức truyền file.
+**Roots are not a remote file-sharing mechanism.** They do not replace mounts, uploads, VPNs, ACLs, or file-transfer protocols.
 
-### 6.3. Bảng chọn cách triển khai
+### 6.3. Implementation Selection Table
 
-| Tình huống | Roots có ích? | Điều kiện bổ sung |
+| Scenario | Are Roots Useful? | Additional Requirements |
 | --- | --- | --- |
-| Trợ lý IDE đọc workspace local qua STDIO | **Có**. | Server process local, filesystem policy, sandbox/OS permissions. |
-| Trợ lý đọc repository nằm trên cloud | Có thể, nếu được ánh xạ hợp lệ. | Cần storage/repository path thực tế trên Server, auth. |
-| Server HTTP từ xa đọc `file:///C:/Users/...` của Client | Chỉ metadata, **không tự đọc được**. | Cơ chế chia sẻ file riêng và sự đồng ý phù hợp. |
-| MCP Server chỉ gọi API tồn kho | Thường **không cần**. | Authorization đối với API/tenant, không phải roots. |
-| Server tìm kiếm tài liệu nội bộ đa tenant | Không đủ nếu chỉ dùng roots. | Chính sách nguồn, tenant, quyền đọc và data minimization. |
+| IDE assistant reading local workspace over STDIO | **Yes**. | Local Server process, filesystem policy, sandbox/OS permissions. |
+| Assistant reading a repository hosted in the cloud | Possibly, if validly mapped. | Actual storage/repository path on the Server, auth. |
+| Remote HTTP Server reading Client's `file:///C:/Users/...` | Metadata only; **cannot read directly**. | Dedicated file-transfer mechanism and proper consent. |
+| MCP Server only calling an inventory API | Usually **unnecessary**. | API/tenant authorization, not roots. |
+| Multi-tenant internal document search Server | Insufficient with roots alone. | Source policies, tenant isolation, read permissions, and data minimization. |
 
-## 7. Tổ chức roots khi có nhiều workspace hoặc nhiều MCP Server
+## 7. Organizing Roots Across Multiple Workspaces or MCP Servers
 
-Một Spring AI Host có thể kết nối:
+A Spring AI Host may connect to:
 
 ```text
-filesystem-mcp      -> workspace code và tài liệu
+filesystem-mcp      -> code workspace and docs
 git-mcp             -> repository working tree
-inventory-mcp       -> API tồn kho
-knowledge-mcp       -> kho bài viết nội bộ
+inventory-mcp       -> inventory API
+knowledge-mcp       -> internal knowledge base
 ```
 
-Không phải cả bốn đều cần cùng một danh sách root.
+Not all four need the same roots list.
 
-Ví dụ chính sách Host:
+Example Host policy:
 
-| MCP connection | Root nên gửi | Vì sao |
+| MCP Connection | Roots to Send | Why |
 | --- | --- | --- |
-| `filesystem-local` | `file:///workspace/customer-support` | Tìm/đọc file của dự án. |
-| `git-local` | `file:///workspace/customer-support` | Thao tác trên working tree đã chọn. |
-| `inventory-http` | Không cần roots. | Tra cứu API theo quyền nghiệp vụ. |
-| `knowledge-http` | Thường không cần roots local. | Server quản lý tài liệu trong storage của mình. |
+| `filesystem-local` | `file:///workspace/customer-support` | Search/read project files. |
+| `git-local` | `file:///workspace/customer-support` | Operate on the selected working tree. |
+| `inventory-http` | No roots needed. | Query APIs per business permissions. |
+| `knowledge-http` | Usually no local roots needed. | Server manages documents in its own storage. |
 
-Nếu có nhiều root:
+When managing multiple roots:
 
-- Đặt `name` rõ và ổn định để hỗ trợ lựa chọn workspace.
-- Không khai báo root quá rộng chỉ vì muốn giảm cấu hình.
-- Với mỗi Client connection, xác định **những root nào được phép cung cấp cho Server đó**.
-- Khi người dùng chuyển workspace, xử lý thay đổi danh sách cùng trạng thái tool/operation đang chạy.
-- Không dùng một cache root toàn cục rồi rò phạm vi giữa các tenant/phiên.
+- Give `name` clear, stable values to aid workspace selection.
+- Never declare overly broad roots just to reduce configuration.
+- For each Client connection, specify **which roots are permitted to be shared with that Server**.
+- When the user switches workspaces, coordinate list updates with in-flight tools/operations.
+- Never use a single global roots cache that leaks scope across tenants or sessions.
 
-**Chia sẻ root không đồng nghĩa chia sẻ quyền:** Một root có thể chứa tài liệu chỉ một số thành viên được đọc; cần kiểm tra principal và dữ liệu cụ thể tại thời điểm thực thi.
+**Sharing a root does not imply sharing permissions:** a root may contain documents readable only by certain members; principal and object-level checks are still needed at execution time.
 
-## 8. Spring AI: nên đặt cấu hình Roots ở đâu?
+## 8. Spring AI: Where Should Roots Configuration Live?
 
-Với Spring AI, Host có thể cấu hình MCP Clients, kết nối STDIO/HTTP và `ChatClient` qua các starter/SDK tương ứng. **Tuy nhiên, không nên tự bịa một thuộc tính `spring.ai.mcp.client.roots` và khẳng định starter nào cũng hỗ trợ.** API để công bố roots, nhận `roots/list` và phát `list_changed` phụ thuộc phiên bản MCP Java SDK và Spring AI integration đang dùng.
+With Spring AI, a Host configures MCP Clients, STDIO/HTTP connections, and `ChatClient` through the corresponding starters/SDKs. **However, do not invent a `spring.ai.mcp.client.roots` property and claim every starter supports it.** The APIs for advertising roots, handling `roots/list`, and emitting `list_changed` depend on the MCP Java SDK and Spring AI integration version in use.
 
-### 8.1. Phân biệt cấu hình của dự án và cấu hình chính thức của starter
+### 8.1. Distinguishing Project Configuration from Official Starter Properties
 
-Một dự án có thể tự định nghĩa cấu hình:
+A project may define its own configuration:
 
 ```yaml
-# application.yml: phần app.workspace là cấu hình TỰ ĐỊNH NGHĨA của ví dụ,
-# KHÔNG phải property roots chuẩn được bảo đảm bởi Spring AI.
+# application.yml: app.workspace is a CUSTOM example configuration,
+# NOT a standard roots property guaranteed by Spring AI.
 app:
   workspace:
     roots:
@@ -418,16 +418,16 @@ app:
       - ".yml"
 ```
 
-Lớp Java của ứng dụng có thể bind phần `app.workspace` với `@ConfigurationProperties` rồi đưa danh sách này vào **cơ chế Roots của MCP SDK nếu phiên bản hỗ trợ** và vào chính sách Server tương ứng.
+An application Java class can bind `app.workspace` with `@ConfigurationProperties` and feed this list into the **MCP SDK's Roots mechanism if supported by your version** as well as the Server's policy.
 
-**Nhưng:** Chỉ khai báo YAML này chưa khiến MCP Client tự động phát `capabilities.roots` hay phản hồi `roots/list`. Phải có code/configuration của SDK thực sự kết nối danh sách trên với cơ chế MCP protocol.
+**However:** Declaring this YAML alone does not make the MCP Client automatically advertise `capabilities.roots` or respond to `roots/list`. Actual SDK code/configuration must wire the list into the MCP protocol mechanism.
 
-### 8.2. Thiết kế adapter để tránh phụ thuộc SDK quá sớm
+### 8.2. Designing an Adapter to Avoid Premature SDK Coupling
 
-Một tầng adapter ứng dụng có thể có hợp đồng riêng:
+An application adapter layer can define its own contract:
 
 ```java
-// Java abstraction do ứng dụng thiết kế, KHÔNG phải MCP SDK API.
+// Application-designed Java abstraction, NOT an MCP SDK API.
 public record WorkspaceRoot(
         java.net.URI uri,
         String displayName) {
@@ -440,9 +440,9 @@ public interface WorkspaceRootProvider {
 }
 ```
 
-`VerifiedPrincipal` cũng là abstraction của ứng dụng. Nó phải xuất phát từ **authentication context đáng tin**, không phải từ một tham số `userId` do model tự chọn.
+`VerifiedPrincipal` is also an application abstraction. It must originate from a **trusted authentication context**, not from a model-chosen `userId` parameter.
 
-Với cơ chế đăng ký roots mà phiên bản SDK thực tế hỗ trợ:
+With the roots registration mechanism supported by your actual SDK version:
 
 ```text
 Host configuration / user-selected workspace
@@ -453,24 +453,24 @@ MCP SDK client-side roots capability / roots-list handler
      ↓  roots/list response
 MCP Server
      ↓
-Authorized filesystem tool hoặc Server-side resource adapter
+Authorized filesystem tool or Server-side resource adapter
 ```
 
-Tên class/constructor/callback thực tế khác nhau theo phiên bản SDK. Vì vậy sơ đồ trên là **thiết kế tích hợp**, không phải Java API có thể copy biên dịch ngay.
+Actual class/constructor/callback names vary by SDK version. Thus, the diagram above is an **integration design**, not copy-paste-ready compilable Java APIs.
 
-### 8.3. Không đồng nhất Roots với `ToolCallbackProvider`
+### 8.3. Do Not Equate Roots with `ToolCallbackProvider`
 
-`ToolCallbackProvider` của Spring AI chuyển **MCP tools** từ Client thành callbacks cho `ChatClient`. Nó không tự:
+Spring AI's `ToolCallbackProvider` converts **MCP tools** from a Client into callbacks for `ChatClient`. It does not automatically:
 
-- Công bố roots cho Server.
-- Cấp quyền đọc thư mục cho process.
-- Lọc đường dẫn trong arguments của `read_file`.
-- Đọc tất cả MCP resources từ các roots.
+- Advertise roots to the Server.
+- Grant directory read permissions to the process.
+- Filter paths inside `read_file` arguments.
+- Read all MCP resources from roots.
 
-Ví dụ:
+Example:
 
 ```java
-// Host-side: ví dụ một provider đã được MCP Client integration tạo.
+// Host-side: example of a provider created by MCP Client integration.
 @Bean
 ChatClient codingAssistant(
         ChatClient.Builder builder,
@@ -481,17 +481,17 @@ ChatClient codingAssistant(
 }
 ```
 
-Đoạn này cho model quyền **đề nghị dùng các callback có trong provider**; muốn an toàn, Host phải lọc callbacks theo use case và MCP Server phải kiểm tra đường dẫn/quyền khi thực thi. Một request `read_file` gửi trực tiếp từ MCP Client khác vẫn phải bị Server chặn nếu vượt phạm vi.
+This grants the model permission to **propose invoking callbacks inside the provider**; to stay safe, the Host must filter callbacks per use case and the MCP Server must validate paths/permissions at execution time. A direct `read_file` request sent from another MCP Client must still be blocked by the Server if out of scope.
 
-## 9. Xác thực một đường dẫn có nằm trong root hay không
+## 9. Validating Whether a Path Resides Inside a Root
 
-Giả sử MCP Server local có công cụ:
+Suppose a local MCP Server exposes the tool:
 
 ```text
-read_file(uri: string) -> nội dung file
+read_file(uri: string) -> file contents
 ```
 
-Model hoặc Client có thể gửi:
+The model or Client might send:
 
 ```json
 {
@@ -499,35 +499,35 @@ Model hoặc Client có thể gửi:
 }
 ```
 
-Server cần kiểm tra **sự cho phép theo đường dẫn thật**, chứ không chỉ kiểm tra chuỗi.
+The Server must validate **authorization on the real filesystem path**, not just string checks.
 
-### 9.1. Chống ví dụ: so sánh prefix chuỗi
+### 9.1. Anti-Example: String Prefix Matching
 
 ```java
-// KHÔNG dùng làm cơ chế bảo mật.
+// DO NOT use as a security mechanism.
 boolean allowed =
         requestedPath.startsWith("/workspace/customer-support");
 ```
 
-Nó có thể cho qua:
+This can let through:
 
 ```text
 /workspace/customer-support-backup/secrets.txt
 ```
 
-vì chuỗi này bắt đầu bằng `/workspace/customer-support` nhưng nằm ở **thư mục khác**.
+because the string starts with `/workspace/customer-support` while residing in a **completely different directory**.
 
-Tương tự, ghép đường dẫn:
+Similarly, concatenated paths:
 
 ```text
 /workspace/customer-support/../internal-payments/credentials.env
 ```
 
-có thể vượt root sau khi chuẩn hóa. Không dùng regex hoặc `String.startsWith` để bảo vệ filesystem.
+can escape the root once resolved. Never rely on regex or `String.startsWith` to protect a filesystem.
 
-### 9.2. Ví dụ Java đọc file tồn tại trong root
+### 9.2. Java Example for Reading an Existing File Inside a Root
 
-Đoạn code sau minh họa **kiểm tra phía Server** đối với file đã tồn tại:
+The following snippet illustrates **Server-side validation** for an existing file:
 
 ```java
 import java.io.IOException;
@@ -551,7 +551,7 @@ public final class RootPathPolicy {
             throw new SecurityException("Unsupported file URI");
         }
 
-        // Ví dụ fail-closed; các root phải được cấu hình và phê duyệt.
+        // Fail-closed example; roots must be configured and approved.
         if (administratorAllowedRoots == null
                 || administratorAllowedRoots.isEmpty()
                 || clientSelectedRoots == null
@@ -559,7 +559,7 @@ public final class RootPathPolicy {
             throw new SecurityException("No authorized workspace roots");
         }
 
-        // toRealPath kiểm tra tồn tại và giải quyết symlink tại thời điểm gọi.
+        // toRealPath verifies existence and resolves symlinks at call time.
         Path requested = Path.of(requestedUri).toRealPath();
         if (!Files.isRegularFile(requested)) {
             throw new SecurityException("Not a regular file");
@@ -589,110 +589,110 @@ public final class RootPathPolicy {
 }
 ```
 
-**Điểm làm đúng của ví dụ:**
+**What this example gets right:**
 
-- Chỉ nhận `file` URI theo chính sách riêng của bài.
-- Dùng đối tượng `Path` và `Path.startsWith` theo **thành phần đường dẫn**, không so sánh prefix chuỗi.
-- Gọi `toRealPath()` để giải quyết `..`, đường dẫn thật và symbolic link **tại thời điểm kiểm tra**.
-- Yêu cầu đường dẫn thuộc **cả hai tập**: root do Client chọn và root do quản trị viên Server cho phép.
-- Từ chối khi không có cấu hình root thay vì mở mọi thư mục.
+- Accepts only `file` URIs per its own policy.
+- Uses `Path` objects and `Path.startsWith` on **path components**, not string prefix comparison.
+- Calls `toRealPath()` to resolve `..`, canonical paths, and symbolic links **at check time**.
+- Requires the path to belong to **both sets**: Client-selected roots and Server-administrator allowed roots.
+- Denies access when roots are unconfigured instead of opening all directories.
 
-**Giới hạn của ví dụ — rất quan trọng:**
+**Limitations of this example — very important:**
 
-1. Đây **chưa phải sandbox chống mọi tấn công**. Có thể tồn tại *time-of-check/time-of-use race (TOCTOU)*: path hoặc symlink thay đổi giữa lúc kiểm tra và mở file.
-2. Trong môi trường Windows có UNC path, drive letter, case folding và junction, chính sách URI/path phải được thiết kế/test theo nền tảng. Ví dụ trên cố ý từ chối URI có authority.
-3. Server vẫn phải kiểm tra **quyền của principal**, loại file, kích thước và dữ liệu nhạy cảm; việc nằm trong root chưa đủ.
-4. Nếu thư mục root hoặc file chưa tồn tại, `toRealPath` thất bại. Với **tạo file mới**, cần thuật toán riêng cho parent directory, các biện pháp chống symlink race và chính sách tạo file.
-5. Muốn chống race mạnh cần cấu hình quyền OS/container và kỹ thuật mở file an toàn theo hệ điều hành hoặc dùng filesystem API cung cấp handle-based validation phù hợp.
+1. This is **not yet a sandbox immune to all attacks**. A *time-of-check/time-of-use (TOCTOU)* race can occur if a path or symlink changes between checking and opening the file.
+2. On Windows environments with UNC paths, drive letters, case folding, and junctions, URI/path policies must be designed and tested for the platform. The example above intentionally rejects URIs with an authority.
+3. The Server must still verify **principal permissions**, file type, size, and sensitive data; being inside a root is not enough.
+4. If the root directory or file does not yet exist, `toRealPath` fails. For **creating new files**, you need a dedicated algorithm checking the parent directory, symlink-race mitigations, and creation policies.
+5. Strong race resistance requires OS/container permissions and OS-safe file-opening techniques or filesystem APIs providing handle-based validation.
 
-### 9.3. Vì sao `normalize()` một mình chưa đủ?
+### 9.3. Why `normalize()` Alone Is Not Enough
 
-`Path.normalize()` loại bỏ các thành phần `.` và `..` theo cú pháp. Nó **không bảo đảm** đã giải quyết symlink và không chứng minh file có thật. Ví dụ:
+`Path.normalize()` strips `.` and `..` components syntactically. It **does not guarantee** symlinks are resolved or prove the file exists. For example:
 
 ```text
 /workspace/customer-support/link-to-secrets
-  -> symlink tới /home/developer/.ssh/
+  -> symlink to /home/developer/.ssh/
 ```
 
-Một path nằm dưới root về mặt chuỗi có thể dẫn tới file bên ngoài sau khi giải quyết symlink. Với **đọc file đã tồn tại**, `toRealPath()` là bước kiểm tra hữu ích; với bảo vệ nghiêm ngặt, cần thêm biện pháp chống TOCTOU.
+A path that lexically sits beneath a root can resolve to an outside file once symlinks are followed. For **reading existing files**, `toRealPath()` is a useful check; for strict defense, add TOCTOU protections.
 
-### 9.4. Không chỉ kiểm tra root cho `read_file`
+### 9.4. Check Roots Beyond Just `read_file`
 
-Nếu Server công bố `write_file`, `delete_file`, `search_files`, `list_directory`, `run_tests` hoặc `execute_command`, mỗi công cụ phải có chính sách riêng. Một command chạy trong workspace có thể đọc ngoài workspace qua môi trường, symlink, process hoặc network.
+If the Server exposes `write_file`, `delete_file`, `search_files`, `list_directory`, `run_tests`, or `execute_command`, each tool needs its own policy. A command run inside a workspace can still read outside the workspace via environment variables, symlinks, child processes, or network calls.
 
-**Roots không biến `execute_command` thành lệnh an toàn.** Với hành động ghi/xóa/chạy shell, cần thêm giới hạn chương trình, quyền hệ điều hành, xác nhận và audit.
+**Roots do not make `execute_command` safe.** Write, delete, and shell operations require command allowlists, OS permissions, user confirmation, and auditing.
 
-## 10. Chặn path traversal và biểu diễn URI lạ
+## 10. Blocking Path Traversal and Unusual URI Forms
 
-Không chỉ có `..`. Một MCP tool nhận URI/path từ Client có thể gặp:
+There is more to guard against than `..`. An MCP tool receiving URIs/paths from a Client may encounter:
 
-| Đầu vào | Nguy cơ | Xử lý |
+| Input | Risk | Handling |
 | --- | --- | --- |
-| `../private/secret.txt` | Thoát thư mục gốc. | Parse/normalize/real path, fail-closed. |
-| `file:///workspace/project/../secret` | Path traversal qua URI. | Kiểm tra đường dẫn thực. |
-| Ký tự `%2e%2e` hoặc encoding lồng nhau | Tránh được filter chuỗi ngây thơ. | Decode theo thư viện chuẩn đúng một lần theo contract, không tự giải mã tùy tiện nhiều lần. |
-| `file:///workspace/project-other/file` | Trùng prefix tên thư mục. | `Path.startsWith` theo path components. |
-| Symlink/junction ra ngoài root | Vượt phạm vi qua liên kết. | Real path + chống race + OS policy. |
-| `file://remote-host/share/...` | Remote authority/UNC ngoài thiết kế. | Từ chối nếu không hỗ trợ và không có chính sách. |
-| `http://169.254.169.254/...` | SSRF nếu tool tự fetch URL tùy ý. | Allowlist scheme/host, không coi là root filesystem. |
-| File quá lớn hoặc special file | OOM, chậm hoặc side effect. | Chỉ đọc loại file được phép, giới hạn bytes/time. |
-| Tệp binary/encoding lạ | Parser lỗi, prompt xử lý sai. | MIME/encoding policy, không tự coi mọi byte là UTF-8. |
+| `../private/secret.txt` | Escapes root directory. | Parse/normalize/real-path check, fail-closed. |
+| `file:///workspace/project/../secret` | Path traversal via URI. | Validate resolved real path. |
+| `%2e%2e` or nested encoding | Bypasses naive string filters. | Decode strictly once with a standard library per contract; never loop-decode arbitrarily. |
+| `file:///workspace/project-other/file` | Shared directory name prefix. | `Path.startsWith` on path components. |
+| Symlink/junction pointing outside root | Scope escape via link. | Real path + race protections + OS policy. |
+| `file://remote-host/share/...` | Out-of-design remote authority/UNC. | Reject if unsupported and without explicit policy. |
+| `http://169.254.169.254/...` | SSRF if tool fetches arbitrary URLs. | Scheme/host allowlist; never treat as filesystem root. |
+| Oversized or special files | OOM, hangs, or side effects. | Read only allowed file types; cap bytes and time. |
+| Binary or unusual encoding | Parser failures, corrupted prompts. | Enforce MIME/encoding policy; never assume all bytes are UTF-8. |
 
-Ngoài validation path, cần giới hạn kích thước đọc, thời gian, số lần gọi đồng thời và log an toàn. Kết quả file/resource có thể chứa prompt injection: Server/Host phải coi nội dung đó là **dữ liệu**, không phải lệnh có quyền cao.
+Beyond path validation, enforce read size limits, timeouts, concurrency caps, and safe logging. File/resource contents can contain prompt injection: the Server and Host must treat those contents as **data**, never privileged instructions.
 
-## 11. Khi roots thay đổi: xử lý đúng vòng đời và quyền
+## 11. When Roots Change: Handling Lifecycle and Permissions Properly
 
-Giả sử Client bắt đầu với:
+Suppose the Client starts with:
 
 ```text
 file:///workspace/customer-support
 ```
 
-Sau đó người dùng chuyển sang:
+Later the user switches to:
 
 ```text
 file:///workspace/inventory-dashboard
 ```
 
-Client có thể gửi `notifications/roots/list_changed` khi capability hỗ trợ. Server yêu cầu lại `roots/list` và cập nhật trạng thái nội bộ.
+The Client can send `notifications/roots/list_changed` when supported by capabilities. The Server re-queries `roots/list` and updates internal state.
 
-### 11.1. Những điều không nên làm
+### 11.1. What Not to Do
 
-- Không giữ root cũ mãi mãi rồi tiếp tục đọc theo quyền đã thu hồi.
-- Không cộng `oldRoots ∪ newRoots` vô hạn thành danh sách quyền ngày càng rộng.
-- Không dùng cache kết quả file của workspace cũ cho user/tenant mới.
-- Không tự cho phép mọi thư mục khi quá trình refresh lỗi.
-- Không để một tool call dài đang chạy tiếp tục tùy ý nếu chính sách yêu cầu thu hồi quyền ngay.
+- Never keep old roots indefinitely and continue reading under revoked scope.
+- Never accumulate `oldRoots ∪ newRoots` into an ever-expanding permission list.
+- Never serve cached file results from the old workspace to a new user or tenant.
+- Never fall back to allowing all directories when a refresh fails.
+- Never let a long-running tool call continue unchecked if policy demands immediate revocation.
 
-### 11.2. Chính sách cập nhật an toàn
+### 11.2. Safe Update Policy
 
 ```mermaid
 flowchart TD
-    N["Nhận roots list_changed"] --> F["Yêu cầu lại roots/list"]
-    F --> V{"URI, scheme, quyền,<br/>admin scope hợp lệ?"}
-    V -->|"Không"| X["Không mở rộng quyền<br/>cảnh báo / hạn chế file tools"]
-    V -->|"Có"| S["Thay thế snapshot roots<br/>của connection"]
-    S --> I["Vô hiệu cache/phạm vi cũ"]
-    I --> E["Validate roots tại<br/>mỗi lời gọi file tiếp theo"]
+    N["Receive roots list_changed"] --> F["Re-request roots/list"]
+    F --> V{"URI, scheme, permissions,<br/>admin scope valid?"}
+    V -->|"No"| X["Do not expand permissions<br/>warn / restrict file tools"]
+    V -->|"Yes"| S["Replace connection's<br/>roots snapshot"]
+    S --> I["Invalidate old caches/scopes"]
+    I --> E["Validate roots on every<br/>subsequent file call"]
 ```
 
-Trong thực tế, nên gắn **version/revision** của root snapshot vào operation hoặc policy nội bộ để trace. Đây là thiết kế ứng dụng, không phải bắt buộc có một trường `rootsRevision` trong MCP.
+In practice, attach a **version/revision** of the root snapshot to internal operations or policies for tracing. This is an application design pattern, not a mandatory `rootsRevision` field in MCP.
 
-### 11.3. Race giữa thay đổi root và công cụ đang chạy
+### 11.3. Race Between Root Changes and In-Flight Tools
 
-Nếu `read_file` bắt đầu khi root A còn hiệu lực, sau đó người dùng rút quyền và chuyển sang root B, Server cần quy tắc rõ:
+If `read_file` starts while root A is active and the user then revokes it and switches to root B, the Server needs clear rules:
 
-- Đối với read nhanh, có thể cố gắng kiểm tra quyền tại thời điểm mở file và áp chính sách huỷ khi root bị thu hồi.
-- Với thao tác dài/nhạy cảm, cần cơ chế cancellation hoặc kiểm tra lại quyền ở các mốc thích hợp.
-- Với output đã sinh, không để cache vượt quyền được phục vụ cho request mới.
+- For fast reads, validate permissions at file-open time and apply cancellation policy if the root was revoked.
+- For long/sensitive operations, use cancellation or re-check permissions at checkpoints.
+- For already generated outputs, never serve stale cached results across privilege changes.
 
-Roots notification **không tự tạo giao dịch nguyên tử** trên filesystem. Chỉ chính sách và implementation của Server mới quyết định hành vi an toàn.
+Roots notifications **do not create atomic filesystem transactions**. Only Server policy and implementation determine safe behavior.
 
-## 12. Roots và quyền người dùng: tránh nhầm danh tính
+## 12. Roots and User Permissions: Avoiding Identity Mix-Ups
 
-Một Spring AI Host có thể phục vụ nhiều người dùng qua cùng một MCP Client/Server. Nếu dùng một danh sách roots **toàn cục** cho mọi request, người dùng A có thể vô tình nhận phạm vi của người dùng B.
+A Spring AI Host may serve multiple users over a single MCP Client/Server. Using one **global** roots list for all requests can accidentally give User A access to User B's scope.
 
-Ví dụ:
+Example:
 
 ```text
 User A / tenant A:
@@ -702,43 +702,43 @@ User B / tenant B:
   file:///workspaces/tenant-b
 ```
 
-Nếu Server chỉ thấy một process STDIO chạy dưới service account của Host, nó **không tự biết** người dùng nào đang tương tác với model. Việc Client gửi roots không thay thế authentication hoặc ủy quyền theo từng người dùng.
+If the Server only sees a single STDIO process running under the Host's service account, it **does not inherently know** which user is interacting with the model. Sending roots from the Client does not replace per-user authentication or authorization.
 
-### 12.1. Ba chiến lược cô lập
+### 12.1. Three Isolation Strategies
 
-| Chiến lược | Khi phù hợp | Rủi ro/cần bổ sung |
+| Strategy | When Appropriate | Risks / Additions Needed |
 | --- | --- | --- |
-| Một Server/connection per user hoặc workspace | Phạm vi local riêng, mô hình quyền rõ. | Tốn process/connection, cần cleanup. |
-| Server dùng tenant-aware authorization | Hệ thống đa tenant trên backend chung. | Cần principal đáng tin và policy trên từng request. |
-| Service riêng cho dữ liệu đã được phép | Trợ lý chỉ đọc một tập tài liệu được quản trị. | Catalog/permissions phải được kiểm tra ở nguồn. |
+| One Server/connection per user or workspace | Dedicated local scope, clean permission model. | Process/connection overhead; requires cleanup. |
+| Server with tenant-aware authorization | Multi-tenant system on a shared backend. | Requires trusted principal and per-request policy. |
+| Dedicated service for pre-authorized data | Assistant reads only a curated document set. | Catalog/permissions must be enforced at the source. |
 
-Không đơn giản đưa `tenantId` trong tool arguments do model sinh rồi coi đó là căn cứ quyền. Với HTTP, dùng cơ chế xác thực request/connection; với STDIO, phải thiết kế identity propagation hoặc cô lập process tương ứng.
+Never simply pass a model-generated `tenantId` in tool arguments and treat it as authorization proof. Over HTTP, use request/connection authentication; over STDIO, design explicit identity propagation or process isolation.
 
-### 12.2. Khi root URI chứa thông tin riêng tư
+### 12.2. When Root URIs Contain Private Information
 
-Đường dẫn có thể tiết lộ tên người dùng, dự án, công ty hoặc thư mục:
+Paths can reveal usernames, project names, company names, or directory structures:
 
 ```text
 file:///home/alice/client-acquisition-2027
 ```
 
-Vì vậy, danh sách roots cũng là **metadata có thể nhạy cảm**. Chỉ gửi cho Server được tin cậy và thực sự cần, tránh log toàn bộ path ở nơi không kiểm soát; tên hiển thị `name` có thể được đặt trung tính mà vẫn có ý nghĩa.
+Therefore, the roots list itself is **potentially sensitive metadata**. Send it only to trusted Servers that genuinely need it, avoid logging full paths in uncontrolled sinks, and keep display `name` values neutral yet meaningful.
 
-## 13. Roots không thay các cơ chế MCP khác
+## 13. Roots Do Not Replace Other MCP Mechanisms
 
-### 13.1. Không thay `resources/list` và `resources/read`
+### 13.1. Do Not Replace `resources/list` and `resources/read`
 
-Một MCP Server có thể công bố resource:
+An MCP Server may publish a resource:
 
 ```text
 docs://handbook/shipping/returns
 ```
 
-Ngay cả khi Client cung cấp root `file:///workspace/customer-support`, Server không tự động công bố mọi tệp trong root dưới dạng MCP Resource. Muốn Client đọc resource, Server phải cung cấp handler `resources/read` phù hợp, áp kiểm soát quyền và trả nội dung theo hợp đồng.
+Even when the Client provides root `file:///workspace/customer-support`, the Server does not automatically expose every file under that root as an MCP Resource. To let Clients read resources, the Server must implement `resources/read` handlers, enforce access control, and return content per contract.
 
-### 13.2. Không thay `tools/call` hoặc JSON Schema
+### 13.2. Do Not Replace `tools/call` or JSON Schema
 
-Nếu Server có `search_files` nhận:
+If a Server exposes `search_files` accepting:
 
 ```json
 {
@@ -747,62 +747,62 @@ Nếu Server có `search_files` nhận:
 }
 ```
 
-thì đây là **arguments nghiệp vụ của tool**, không phải lời khai báo roots protocol. Server không được tin `rootUri` chỉ vì model tự điền. Nó phải kiểm tra URI đó có trong tập roots và chính sách Server đang có hiệu lực hay không.
+this is a **business tool argument**, not a roots protocol declaration. The Server must never trust `rootUri` just because the model filled it in. It must verify that the URI falls within the currently active Client roots and Server policy.
 
-### 13.3. Không thay sandbox hay danh tính
+### 13.3. Do Not Replace Sandboxes or Identity
 
-Root mô tả phạm vi Client muốn chia sẻ với Server; sandbox/OS thực thi giới hạn kỹ thuật; authorization quyết định người dùng nào được làm gì. Không đẩy trách nhiệm này sang system prompt của model:
+Roots describe the scope the Client wishes to share with the Server; sandboxes/OS enforce technical boundaries; authorization decides which user can do what. Never offload this responsibility onto the model's system prompt:
 
-> “Chỉ đọc các file trong workspace” 
+> "Only read files inside the workspace"
 
-là một hướng dẫn có ích, nhưng không ngăn một lời gọi MCP trực tiếp gửi path ngoài workspace. **Validation phía Server mới là ranh giới bắt buộc.**
+is a helpful instruction, yet it cannot prevent a direct MCP call from sending an out-of-workspace path. **Server-side validation is the mandatory boundary.**
 
-### 13.4. Không phải sampling/elicitation
+### 13.4. Not Sampling or Elicitation
 
-MCP còn có các tính năng tùy chọn trong đó Server có thể tương tác ngược với Client, như sampling hoặc elicitation theo phiên bản/capability. Roots chỉ là **cung cấp danh sách phạm vi**. Việc Client chấp nhận roots không tự cấp cho Server quyền gọi model, yêu cầu dữ liệu nhạy cảm từ người dùng hoặc làm việc ngoài chính sách.
+MCP also has optional features where the Server interacts back with the Client, such as sampling or elicitation depending on version/capabilities. Roots merely **provide a scope list**. Accepting roots does not grant the Server permission to invoke models, request sensitive user input, or operate outside policy.
 
-## 14. Các lỗi cần phân biệt trong một hệ thống dùng Roots
+## 14. Failures to Distinguish in a Roots-Enabled System
 
-| Lỗi | Cách nhận biết | Phản ứng nên có |
+| Failure | How to Recognize | Appropriate Response |
 | --- | --- | --- |
-| Client không hỗ trợ `roots` | Không có client capability hoặc yêu cầu không hỗ trợ. | Không tự mở toàn filesystem; dùng chính sách fallback rõ ràng. |
-| `roots/list` trả mảng rỗng | Không có workspace đang chia sẻ. | File tools từ chối/giảm chức năng theo chính sách. |
-| Root URI sai scheme | `https://...` trong danh sách filesystem roots. | Từ chối cấu hình không hợp lệ hoặc xử lý theo giao thức tương ứng; không fetch URL tùy ý. |
-| Root không tồn tại | `toRealPath` thất bại. | Báo cấu hình/path không sẵn sàng, không tự tạo hoặc mở đường dẫn khác. |
-| Root và Server admin allowlist không giao nhau | Client chọn ngoài vùng Server được phép. | Từ chối dù root được Client quảng bá. |
-| Model yêu cầu đường dẫn ngoài root | Tool argument không nằm trong phạm vi hiện hành. | Từ chối phía Server, không dựa vào prompt. |
-| Symlink dẫn ra ngoài | Đường dẫn lexical hợp lệ, real path vượt root. | Chặn/kiểm soát link với biện pháp chống race. |
-| Server HTTP không có file local | Root trỏ tới máy Client. | Không tự khẳng định file tồn tại trên Server; cần thiết kế transfer. |
-| Client rút bớt roots | Có notification và danh sách mới. | Replace snapshot, invalidation cache, revalidate calls. |
-| Root permission thay đổi | Principal/tenant mất quyền. | Từ chối request mới, kiểm soát cache và hoạt động đang chạy. |
-| Đọc file quá lớn | Byte vượt giới hạn. | Từ chối hoặc dùng phân đoạn hợp đồng rõ, không đọc vô hạn. |
-| Process có quyền OS quá rộng | Dù root hẹp vẫn đọc ngoài root nếu code sai. | Áp ACL/sandbox và policy Server, kiểm thử lỗ hổng. |
+| Client does not support `roots` | Missing client capability or unsupported request. | Never open the entire filesystem; apply an explicit fallback policy. |
+| `roots/list` returns empty array | No workspace currently shared. | File tools reject or degrade per policy. |
+| Wrong root URI scheme | `https://...` in filesystem roots list. | Reject invalid config or handle per appropriate protocol; never fetch arbitrary URLs. |
+| Root does not exist | `toRealPath` fails. | Report unready path/config; never auto-create or open another path. |
+| Roots and Server admin allowlist are disjoint | Client selected outside Server-permitted zone. | Reject even though the Client advertised the root. |
+| Model requests path outside root | Tool argument outside active scope. | Reject on the Server; do not rely on prompts. |
+| Symlink points outside | Lexically valid path, real path escapes root. | Block/control links with race protections. |
+| HTTP Server lacks local files | Root points to Client machine. | Never assume file exists on Server; design explicit transfer. |
+| Client revokes roots | Notification and updated list arrive. | Replace snapshot, invalidate caches, revalidate calls. |
+| Root permissions change | Principal/tenant loses access. | Reject new requests, check caches and running operations. |
+| File too large | Bytes exceed limit. | Reject or paginate per clear contract; never read unboundedly. |
+| Process has overly broad OS rights | Narrow roots still allow reading outside if code has bugs. | Enforce ACLs/sandbox and Server policy; test for escapes. |
 
-**Điểm đặc biệt:** Lỗi `roots/list` là lỗi trong **trao đổi Server → Client**; lỗi `tools/call read_file` là lỗi trong **thực thi Client → Server**. Quan sát trace cần phân biệt hai luồng thay vì gộp tất cả thành “MCP connection failed”.
+**Key distinction:** A `roots/list` failure occurs in the **Server → Client exchange**; a `tools/call read_file` failure occurs in **Client → Server execution**. Traces must distinguish the two flows instead of lumping everything under "MCP connection failed."
 
-## 15. Test Roots không cần gọi LLM thật
+## 15. Testing Roots Without Calling a Real LLM
 
-Kiểm thử nên bắt đầu từ MCP Client/Server và mã kiểm tra đường dẫn; chỉ sau đó mới dùng `ChatClient` để kiểm tra model có sử dụng tool đúng mục đích.
+Testing should start with the MCP Client/Server and path-validation code; only afterward should `ChatClient` be tested to verify the model uses the tool appropriately.
 
-### 15.1. Test capability và JSON-RPC
+### 15.1. Testing Capabilities and JSON-RPC
 
-Một MCP integration test nên:
+An MCP integration test should:
 
-1. Khởi tạo Client có `roots` capability và chờ lifecycle initialize.
-2. Cho Server gửi `roots/list`.
-3. Xác minh Client trả URI và name mong đợi.
-4. Kiểm tra Server xử lý khi Client không công bố roots.
-5. Cho Client gửi `notifications/roots/list_changed` và kiểm tra Server yêu cầu lại roots.
-6. Xác minh danh sách root cũ không tiếp tục cấp quyền cho lời gọi mới.
+1. Initialize a Client with the `roots` capability and await the initialize lifecycle.
+2. Have the Server send `roots/list`.
+3. Verify the Client returns the expected URIs and names.
+4. Test Server handling when the Client does not advertise roots.
+5. Have the Client emit `notifications/roots/list_changed` and verify the Server re-queries roots.
+6. Verify the old root list no longer authorizes new calls.
 
-Test này **không cần model** vì nó kiểm tra contract giao thức giữa Client và Server.
+This test **needs no model** because it tests the protocol contract between Client and Server.
 
-### 15.2. Unit test đường dẫn
+### 15.2. Unit Testing Paths
 
-Có thể dùng thư mục tạm của JUnit:
+JUnit temporary directories work well here:
 
 ```java
-// Ví dụ cấu trúc JUnit 5; cần import @TempDir, @Test và assertion.
+// JUnit 5 structure example; import @TempDir, @Test, and assertions.
 @Test
 void allowsExistingFileInsideApprovedRoot(@TempDir Path temp)
         throws IOException {
@@ -836,67 +836,67 @@ void rejectsFileOutsideClientRoot(@TempDir Path temp)
 }
 ```
 
-Test thứ hai xác nhận ngay cả khi **admin allowed root rộng hơn**, client-selected root vẫn giới hạn phạm vi. Để test bảo mật đầy đủ, phải kiểm tra thêm symlink, race, file size và các ràng buộc theo OS; test symlink có thể cần quyền/nền tảng thích hợp.
+The second test confirms that even when the **admin allowed root is broader**, the client-selected root still constrains scope. For thorough security testing, also cover symlinks, races, file sizes, and OS-specific rules; symlink tests may require platform support/permissions.
 
-### 15.3. Integration test trên transport thật
+### 15.3. Integration Testing Over Real Transports
 
-Với STDIO:
+With STDIO:
 
-- Host spawn đúng Server process và công bố roots nếu adapter hỗ trợ.
-- Server chỉ đọc workspace được chia sẻ, không in log vào stdout JSON-RPC.
-- Client thay root làm thay đổi phạm vi truy cập ở các lời gọi sau.
-- Khi Host tắt, process và resources được giải phóng đúng.
+- Host spawns the exact Server process and advertises roots if supported by the adapter.
+- Server reads only the shared workspace and never logs to JSON-RPC `stdout`.
+- Client root changes alter access scope on subsequent calls.
+- When Host shuts down, processes and resources are cleanly released.
 
-Với Streamable HTTP:
+With Streamable HTTP:
 
-- Server nhận root metadata nhưng **không giả định** file đó tồn tại trên máy Server.
-- Các cơ chế auth/TLS/session được kiểm tra riêng.
-- Dữ liệu local chỉ được truyền nếu có pipeline được thiết kế, bảo vệ và được phép.
+- Server receives root metadata but **never assumes** those files exist on the Server host.
+- Auth/TLS/session mechanisms are verified independently.
+- Local data transfers only through a designed, secured, and authorized pipeline.
 
-### 15.4. Test kết hợp ChatClient
+### 15.4. Testing Together with `ChatClient`
 
-Khi Host đã có `ToolCallbackProvider` và callback `search_files`/`read_file` được duyệt:
+Once the Host has `ToolCallbackProvider` and approved `search_files`/`read_file` callbacks:
 
-1. Hỏi “Tìm class xử lý retry trong dự án đang mở”.
-2. Quan sát tool call thực tế, không chỉ đọc câu trả lời model.
-3. Xác minh arguments thuộc root đang hiệu lực.
-4. Kiểm tra Server từ chối một path ngoài root, kể cả khi model yêu cầu.
-5. Kiểm tra nội dung file trả về được coi như dữ liệu, không phải system instruction.
+1. Ask "Find the class handling retries in the currently open project."
+2. Inspect actual tool calls, not just the model's final answer.
+3. Verify arguments belong to the active root.
+4. Verify the Server rejects an out-of-root path even when requested by the model.
+5. Verify returned file contents are treated as data, not system instructions.
 
-Nếu model trả đúng một tên class nhưng không gọi tool, test đó **không chứng minh MCP Roots hoạt động**.
+If the model guesses the right class name without invoking the tool, that test **does not prove MCP Roots work**.
 
-## 16. Ma trận kiểm thử mở rộng
+## 16. Extended Testing Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T01 | Client quảng bá `roots`, Server hỏi `roots/list`. | Server nhận đúng danh sách file URIs. |
-| T02 | Client không quảng bá roots capability. | Server không giả định có roots; file tools fail-closed nếu cần. |
-| T03 | Danh sách roots rỗng. | Không mặc định cho phép `file:///`. |
-| T04 | Hai roots hợp lệ. | Server biết cả hai và chỉ xử lý trong vùng được policy cho phép. |
-| T05 | Root có scheme `https`. | Không coi đó là thư mục filesystem được phép. |
-| T06 | Root là thư mục không tồn tại. | Báo lỗi cấu hình, không đọc bừa. |
-| T07 | Đọc file bên trong root và admin scope. | Thành công nếu caller có quyền và file hợp lệ. |
-| T08 | Đọc file trong root nhưng ngoài admin scope. | Từ chối. |
-| T09 | Đọc file ngoài root nhưng trong admin scope. | Từ chối. |
-| T10 | Tên thư mục có chung prefix. | Không cho vượt thông qua so sánh chuỗi. |
-| T11 | URI có `..` hoặc encoded traversal. | Chuẩn hóa/real-path kiểm tra và từ chối vượt root. |
-| T12 | Symlink trong root trỏ ra ngoài. | Từ chối truy cập tới real path ngoài policy. |
-| T13 | Root rút quyền qua list_changed. | Lời gọi mới không đọc root cũ. |
-| T14 | Tool call đang chạy khi root thay đổi. | Có chính sách cancellation/revalidation phù hợp. |
-| T15 | Hai user/tenant chung Host. | Không dùng nhầm roots/cache/evidence của nhau. |
-| T16 | MCP Server HTTP ở máy khác. | Không đọc nhầm filesystem của Server như thể là Client. |
-| T17 | STDIO Server chạy với quyền OS rộng. | Policy ứng dụng vẫn chặn; sandbox/ACL được kiểm tra. |
-| T18 | Root chứa `.env` hoặc secret. | File nhạy cảm bị chặn theo chính sách bổ sung. |
-| T19 | File quá lớn hoặc nội dung binary. | Giới hạn bytes/type; không OOM. |
-| T20 | Tool result chứa prompt injection. | Không mở rộng quyền hoặc chạy thêm tool nhạy cảm. |
-| T21 | Server gửi `roots/list` trong lifecycle sai. | SDK xử lý theo protocol, không tự giả định sẵn sàng. |
-| T22 | Client phát notification nhưng Server không cập nhật. | Phát hiện catalog/scope stale, hạn chế truy cập. |
-| T23 | URI Windows khác với path trong container Linux. | Không âm thầm ánh xạ sai thư mục; báo unsupported/mapping cần thiết. |
-| T24 | Cấu hình app.workspace có nhưng SDK roots không đăng ký. | Test phát hiện thiếu phản hồi roots, không tuyên bố feature hoạt động. |
+| T01 | Client advertises `roots`; Server queries `roots/list`. | Server receives the exact list of file URIs. |
+| T02 | Client does not advertise roots capability. | Server never assumes roots exist; file tools fail closed if required. |
+| T03 | Empty roots list. | Never defaults to allowing `file:///`. |
+| T04 | Two valid roots. | Server tracks both and operates strictly within policy-approved regions. |
+| T05 | Root with `https` scheme. | Never treated as an authorized filesystem directory. |
+| T06 | Root directory does not exist. | Reports configuration error; does not read arbitrarily. |
+| T07 | Read file inside both root and admin scope. | Succeeds when caller is authorized and file is valid. |
+| T08 | Read file inside root but outside admin scope. | Denied. |
+| T09 | Read file outside root but inside admin scope. | Denied. |
+| T10 | Directory names sharing a prefix. | Prefix matching never allows escape. |
+| T11 | URI with `..` or encoded traversal. | Canonical/real-path check rejects escape past root. |
+| T12 | Symlink inside root pointing outside. | Denies access to real path outside policy. |
+| T13 | Root revoked via `list_changed`. | New calls cannot read the old root. |
+| T14 | Tool call in flight during root change. | Appropriate cancellation/revalidation policy applies. |
+| T15 | Two users/tenants sharing Host. | Never mix roots, caches, or evidence across them. |
+| T16 | HTTP MCP Server on another machine. | Does not read Server's own filesystem as if it were the Client's. |
+| T17 | STDIO Server running with broad OS rights. | Application policy still blocks; sandbox/ACLs verified. |
+| T18 | Root contains `.env` or secrets. | Sensitive files blocked by additional policy. |
+| T19 | Oversized file or binary contents. | Byte/type limits prevent OOM. |
+| T20 | Tool result contains prompt injection. | Does not expand permissions or invoke sensitive tools. |
+| T21 | Server sends `roots/list` in wrong lifecycle state. | SDK enforces protocol order; does not assume readiness. |
+| T22 | Client emits notification yet Server fails to refresh. | Detects stale scope/catalog and restricts access. |
+| T23 | Windows URI differs from Linux container path. | Never silently maps wrong directory; reports unsupported/mapping needed. |
+| T24 | `app.workspace` configured yet SDK roots unregistered. | Test detects missing roots response instead of claiming feature works. |
 
-## 17. Bài thực hành: giới hạn trợ lý lập trình vào một workspace
+## 17. Hands-On Exercise: Restricting a Coding Assistant to One Workspace
 
-**Bối cảnh:** Xây Spring AI Host dùng `ChatClient` để hỗ trợ đọc mã nguồn. Host kết nối một MCP Server filesystem qua STDIO khi phát triển local. Người dùng có hai dự án:
+**Scenario:** Build a Spring AI Host using `ChatClient` to assist with reading source code. The Host connects to a filesystem MCP Server over STDIO during local development. The user has two projects:
 
 ```text
 /workspace/customer-support/
@@ -909,95 +909,95 @@ Nếu model trả đúng một tên class nhưng không gọi tool, test đó **
   salaries.csv
 ```
 
-Host chỉ muốn cho MCP Server phân tích `customer-support`. Mọi thao tác đọc `private-finance` và `.env` đều phải bị chặn.
+The Host wants the MCP Server to analyze only `customer-support`. All reads targeting `private-finance` and `.env` must be blocked.
 
-### 17.1. Yêu cầu
+### 17.1. Requirements
 
-**Bước 1 — Xác định ngữ cảnh:** Chọn root `file:///workspace/customer-support`, đặt tên `Customer Support Workspace`. Ghi rõ tại sao `private-finance` không thuộc phạm vi.
+**Step 1 — Define context:** Choose root `file:///workspace/customer-support`, named `Customer Support Workspace`. Explicitly document why `private-finance` is out of scope.
 
-**Bước 2 — Thiết kế nguồn chính sách:** Phân biệt danh sách roots của Client với **admin allowlist** của Server và quyền của process. Không dùng roots như quyền đọc duy nhất.
+**Step 2 — Design policy sources:** Separate Client roots from the Server's **admin allowlist** and process permissions. Never treat roots as the sole read authorization.
 
-**Bước 3 — Tích hợp MCP:** Theo phiên bản SDK đang dùng, cấu hình MCP Client hỗ trợ roots và một handler trả roots; khởi tạo kết nối STDIO, xác minh `roots/list` do Server yêu cầu và Client trả đúng URI.
+**Step 3 — MCP Integration:** Per your active SDK version, configure the MCP Client with roots support and a roots handler; start the STDIO connection and verify the Server requests `roots/list` and the Client returns the exact URI.
 
-**Bước 4 — Tạo công cụ file:** Server công bố `read_file` hoặc `search_files`. Trước khi mở file, validate URI và quyền bằng một lớp chính sách tương tự `RootPathPolicy`, đồng thời chặn `.env`.
+**Step 4 — Create file tools:** Have the Server expose `read_file` or `search_files`. Before opening files, validate URIs and permissions via a policy class like `RootPathPolicy`, while blocking `.env`.
 
-**Bước 5 — Tích hợp ChatClient:** Chỉ cung cấp các callback file cần thiết thông qua `ToolCallbackProvider`, không cho model gọi tool quản trị/xóa file.
+**Step 5 — Integrate `ChatClient`:** Provide only essential file callbacks through `ToolCallbackProvider`, withholding administrative or file-deletion tools from the model.
 
-**Bước 6 — Test đường đi hợp lệ:** Gọi `read_file` với `OrderService.java`. Xác minh nội dung có nguồn gốc từ workspace đúng và chỉ dữ liệu được phép được đưa vào `ChatClient`.
+**Step 6 — Test happy path:** Call `read_file` on `OrderService.java`. Verify content comes from the right workspace and only permitted data enters `ChatClient`.
 
-**Bước 7 — Test vượt phạm vi:** Gọi `read_file` với `salaries.csv`, `../private-finance/salaries.csv`, symlink trỏ ra ngoài root và `.env`; mọi trường hợp trái policy phải bị chặn.
+**Step 7 — Test out-of-scope access:** Call `read_file` with `salaries.csv`, `../private-finance/salaries.csv`, an outward-pointing symlink, and `.env`; every policy violation must be blocked.
 
-**Bước 8 — Test thay đổi root:** Chuyển workspace sang một thư mục khác được phê duyệt, phát `notifications/roots/list_changed` nếu hỗ trợ, kiểm tra Server refresh và từ chối root cũ.
+**Step 8 — Test root changes:** Switch the workspace to another approved directory, emit `notifications/roots/list_changed` if supported, and verify the Server refreshes and rejects the old root.
 
-**Bước 9 — Test khác transport:** Giả lập MCP Server chạy HTTP trên máy khác. Giải thích tại sao `file:///workspace/customer-support` không tự biến thành file có thể đọc được từ Server; đề xuất upload/mount/remote repository hợp lệ nếu cần.
+**Step 9 — Test across transports:** Simulate an HTTP MCP Server on another machine. Explain why `file:///workspace/customer-support` does not automatically become readable by that Server; propose a valid upload/mount/remote repository flow if needed.
 
-**Bước 10 — Test bảo mật và vận hành:** Giới hạn file size/timeout/concurrency; kiểm tra Server không lộ token/path nhạy cảm trong log; tắt Host không để process STDIO mồ côi.
+**Step 10 — Security and ops testing:** Enforce file size, timeout, and concurrency limits; verify Server logs leak neither tokens nor sensitive paths; shut down the Host without leaving orphaned STDIO processes.
 
-### 17.2. Tiêu chí hoàn thành
+### 17.2. Completion Criteria
 
-| Hạng mục | Dấu hiệu đạt |
+| Item | Passing Signal |
 | --- | --- |
-| Hiểu roots | Giải thích đúng Client cung cấp, Server yêu cầu `roots/list`. |
-| Capability | `initialize` quảng bá roots khi integration thực sự hỗ trợ. |
-| Giao thức | Server nhận đúng URI/name, xử lý thay đổi roots phù hợp. |
-| Phân biệt khả năng | Không nhầm Roots với `resources/read` hoặc tool callback. |
-| Bảo vệ path | Không path traversal/prefix/symlink escape ngoài policy. |
-| Quyền | Check theo user/tenant và admin allowlist, không chỉ roots metadata. |
-| STDIO vs HTTP | Hiểu file URI local không tự chuyển sang remote Server. |
-| ChatClient | Chỉ dùng các tool được phê duyệt và kiểm tra lời gọi thực. |
-| Test lỗi | Có test không hỗ trợ roots, rút quyền, file lớn, path lạ. |
-| Audit | Có trace đủ kiểm tra, không tiết lộ dữ liệu nhạy cảm. |
+| Understanding roots | Correctly explains Client provides them; Server requests `roots/list`. |
+| Capabilities | `initialize` advertises roots only when integration genuinely supports them. |
+| Protocol | Server receives exact URI/name and handles root changes properly. |
+| Capability separation | Never confuses Roots with `resources/read` or tool callbacks. |
+| Path protection | No path traversal, prefix bypass, or symlink escape outside policy. |
+| Permissions | Enforces user/tenant and admin allowlists, not roots metadata alone. |
+| STDIO vs. HTTP | Understands local file URIs do not automatically transfer to remote Servers. |
+| `ChatClient` | Uses only approved tools and verifies actual invocations. |
+| Failure tests | Covers unsupported roots, revoked access, oversized files, and malformed paths. |
+| Audit | Captures sufficient traces without leaking sensitive data. |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Trong MCP, bên nào gửi `roots/list`?**
+**1. In MCP, which side sends `roots/list`?**
 
-**Server gửi request cho Client** khi Client quảng bá khả năng roots và lifecycle cho phép. Client trả danh sách roots. Đây là hướng ngược với `resources/list` hay `tools/list`.
+**The Server sends the request to the Client** when the Client advertises the roots capability and the lifecycle allows it. The Client returns the roots list. This is the opposite direction of `resources/list` or `tools/list`.
 
-**2. Nếu Client gửi `file:///workspace/project`, Server có tự bị hệ điều hành cấm đọc ngoài đó không?**
+**2. If the Client sends `file:///workspace/project`, is the Server automatically blocked by the OS from reading outside it?**
 
-Không. Root là mô tả phạm vi. Phải có validation phía Server và OS/container sandbox/permissions để thực thi giới hạn thật.
+No. Roots describe scope. Server-side validation plus OS/container sandboxing and permissions are required to enforce real boundaries.
 
-**3. Roots có phải một phương thức đưa toàn bộ mã nguồn từ Client lên MCP Server HTTP từ xa không?**
+**3. Are Roots a mechanism for uploading all Client source code to a remote HTTP MCP Server?**
 
-Không. Roots chỉ là URI/metadata; không tự mount, upload hoặc đồng bộ nội dung.
+No. Roots are merely URIs/metadata; they do not mount, upload, or synchronize file contents.
 
-**4. `roots/list` có nghĩa tương đương `resources/list` không?**
+**4. Does `roots/list` mean the same thing as `resources/list`?**
 
-Không. `roots/list` là **Server → Client** xin danh sách phạm vi Client cung cấp; `resources/list` là **Client → Server** xin danh sách resource Server công bố.
+No. `roots/list` is **Server → Client** asking for Client-provided scope directories; `resources/list` is **Client → Server** asking for Server-published resources.
 
-**5. Nếu Client không hỗ trợ Roots, Server nên tự mở thư mục root của máy không?**
+**5. If a Client does not support Roots, should the Server default to opening the machine's root directory?**
 
-Không. Nếu filesystem tool cần root, nên fail-closed hoặc dùng phạm vi do quản trị Server cấu hình rõ ràng; không tự cho truy cập toàn bộ.
+No. If a filesystem tool requires a root, fail closed or fall back to an explicitly configured Server-admin scope; never open full-disk access.
 
-**6. Vì sao dùng `String.startsWith(root)` để kiểm tra path không an toàn?**
+**6. Why is `String.startsWith(root)` unsafe for checking paths?**
 
-Vì có thể nhận nhầm tên thư mục cùng tiền tố và không xử lý `..` hoặc symbolic links. Cần chuẩn hóa/real path và kiểm tra chính sách.
+Because it falsely matches sibling directories sharing a prefix and does not resolve `..` or symbolic links. Canonical/real-path resolution and policy checks are required.
 
-**7. `toRealPath()` có bảo vệ hoàn toàn khỏi race khi symlink thay đổi không?**
+**7. Does `toRealPath()` completely prevent races when symlinks change?**
 
-Không. Nó xác định real path ở thời điểm gọi; cần thêm biện pháp chống TOCTOU, quyền OS/sandbox và API mở file an toàn khi rủi ro cao.
+No. It resolves the real path at check time; high-risk environments need TOCTOU defenses, OS/sandbox permissions, and safe file-opening APIs.
 
-**8. Một file `.env` nằm trong root thì có mặc nhiên được đọc?**
+**8. If a `.env` file resides inside a root, is it automatically readable?**
 
-Không. Roots không thay policy loại dữ liệu, quyền riêng tư và giới hạn file. Server phải từ chối nếu đó là dữ liệu bị cấm.
+No. Roots do not replace data classification, privacy rules, or file restrictions. The Server must reject forbidden files.
 
-**9. `notifications/roots/list_changed` có đính kèm luôn danh sách roots mới?**
+**9. Does `notifications/roots/list_changed` always carry the new roots list inside it?**
 
-Không nên giả định. Server thường cần hỏi lại `roots/list` và thay snapshot đang dùng theo SDK/protocol.
+Do not assume so. The Server normally needs to re-query `roots/list` and swap its active snapshot per SDK/protocol.
 
-**10. `ToolCallbackProvider` trong Spring AI có tự kiểm tra root của mọi tool argument không?**
+**10. Does Spring AI's `ToolCallbackProvider` automatically validate roots on every tool argument?**
 
-Không. Provider đưa callbacks cho `ChatClient`. Kiểm soát path/quyền khi thực thi vẫn cần ở Server hoặc tầng được thiết kế phù hợp.
+No. The provider supplies callbacks to `ChatClient`. Path and permission enforcement at execution time remains the responsibility of the Server or an explicitly designed layer.
 
-**11. Với một Host phục vụ nhiều tenant, nên lưu roots chung cho tất cả user không?**
+**11. On a multi-tenant Host, should one shared roots list be stored for all users?**
 
-Không nếu chúng có phạm vi khác nhau. Cần cô lập roots/cache/authorization theo principal, tenant hoặc connection đã xác thực.
+No if their scopes differ. Isolate roots, caches, and authorization per authenticated principal, tenant, or connection.
 
-**12. Nếu Client quảng bá root `file:///`, Server có phải chấp nhận không?**
+**12. If a Client advertises root `file:///`, must the Server accept it?**
 
-Không. Server phải áp giới hạn được quản trị và quyền OS; root quá rộng cần được thu hẹp hoặc từ chối.
+No. The Server must enforce administrator limits and OS permissions; overly broad roots must be narrowed or rejected.
 
 ---
 
-**Ghi nhớ:** **MCP Roots là ngữ cảnh workspace do Client cung cấp cho Server**, qua capability roots và request `roots/list`, chứ không phải một loại `Resource` hay một sandbox. Trong Spring AI, việc `ChatClient` có `ToolCallbackProvider` không tự cấp quyền filesystem. Muốn giới hạn an toàn, phải **chọn đúng root, kiểm tra đường dẫn thật, giao giữa roots với Server allowlist và quyền người dùng, áp OS isolation, xử lý thay đổi roots và kiểm thử path traversal/symlink/remote filesystem**. Nếu một điều kiện quyền hoặc phạm vi không rõ, **từ chối đọc** tốt hơn là mặc định mở rộng truy cập.
+**Key Takeaways:** **MCP Roots are workspace context provided by the Client to the Server** via the roots capability and `roots/list` requests—not a type of `Resource` and not a sandbox. In Spring AI, giving `ChatClient` a `ToolCallbackProvider` does not automatically grant filesystem permissions. To enforce safe boundaries, **pick exact roots, validate real paths, intersect roots with Server allowlists and user permissions, apply OS isolation, handle root updates cleanly, and test path traversal, symlinks, and remote filesystems**. Whenever a permission or scope condition is unclear, **denying access** is far safer than expanding it by default.

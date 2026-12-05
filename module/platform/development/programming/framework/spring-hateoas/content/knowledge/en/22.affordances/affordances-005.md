@@ -1,27 +1,27 @@
-# Affordance cho PUT
+# Affordances for PUT
 
-Trong REST API có hypermedia, một link thông thường cho client biết tài nguyên hoặc endpoint có thể truy cập qua `href`. Affordance bổ sung mô tả về một thao tác có thể thực hiện tại link đó, chẳng hạn HTTP method, kiểu nội dung và các trường đầu vào. Với thao tác cập nhật tài nguyên bằng `PUT`, Spring HATEOAS có thể suy ra metadata từ mapping controller và kiểu request body, sau đó công bố metadata đó trong định dạng hỗ trợ affordance như HAL-FORMS.
+In a hypermedia-enabled REST API, a regular link tells the client which resource or endpoint can be accessed via `href`. An affordance adds a description of an operation that can be performed at that link, such as the HTTP method, content type, and input fields. For updating a resource with `PUT`, Spring HATEOAS can infer metadata from the controller mapping and request body type, and then advertise that metadata in an affordance-supporting format such as HAL-FORMS.
 
-Affordance giúp client khám phá cách cập nhật tài nguyên từ response hiện tại. Client có thể đọc link `self`, xem template PUT được công bố, tạo request với đúng method và các trường dữ liệu được mô tả. Server vẫn chịu trách nhiệm xác thực, phân quyền và kiểm tra dữ liệu khi request PUT thực sự được gửi tới.
+Affordances help clients discover how to update a resource from the current response. A client can read the `self` link, inspect the advertised PUT template, and construct a request with the right method and described data fields. The server remains responsible for authentication, authorization, and data validation when the actual PUT request arrives.
 
-## PUT và affordance khác nhau thế nào?
+## How Do PUT and Affordances Differ?
 
-`PUT` là HTTP method dùng để tạo hoặc thay thế trạng thái của tài nguyên tại URI đích. Trong hợp đồng REST, PUT có tính idempotent: gửi cùng một request nhiều lần phải tạo ra cùng trạng thái đích như gửi một lần. Với endpoint cập nhật, API thường yêu cầu client gửi representation đầy đủ theo quy ước của tài nguyên.
+`PUT` is an HTTP method used to create or replace the state of a resource at the target URI. In a REST contract, PUT is idempotent: sending the same request multiple times must produce the same target state as sending it once. For an update endpoint, the API typically requires the client to send a full representation according to the resource's convention.
 
-Affordance không phải một HTTP method mới. Nó là metadata gắn với link, mô tả thao tác có thể thực hiện tại URI đó. Một link `self` có thể đồng thời cung cấp affordance cho `PUT`, trong khi `href` vẫn là URI của tài nguyên.
+An affordance is not a new HTTP method. It is metadata attached to a link, describing an operation that can be performed at that URI. A `self` link can simultaneously provide an affordance for `PUT`, while `href` remains the resource's URI.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `rel` | Ý nghĩa của link | `self` |
-| `href` | URI đích | `/api/employees/42` |
-| Affordance | Mô tả thao tác có thể thực hiện | `PUT` tới URI của nhân viên |
-| Input metadata | Mô tả dữ liệu client cần gửi | `displayName`, `email`, `department` |
+| `rel` | Meaning of the link | `self` |
+| `href` | Target URI | `/api/employees/42` |
+| Affordance | Description of the operation that can be performed | `PUT` to the employee's URI |
+| Input metadata | Description of the data the client needs to send | `displayName`, `email`, `department` |
 
-Nếu API chỉ trả một link `self`, client biết nơi đọc tài nguyên nhưng phải biết trước cách cập nhật. Khi link có affordance PUT và response dùng HAL-FORMS, client có thêm thông tin để xây dựng request cập nhật.
+If the API only returns a `self` link, the client knows where to read the resource, yet must know ahead of time how to update it. When the link includes a PUT affordance and the response uses HAL-FORMS, the client has additional information to build the update request.
 
-## Khai báo endpoint PUT
+## Declaring the PUT Endpoint
 
-Trước tiên, controller cần có endpoint PUT với mapping, path variable và request body rõ ràng. Ví dụ, API thay thế thông tin công khai của một nhân viên:
+First, the controller needs a PUT endpoint with an explicit mapping, path variable, and request body. For example, an API replacing an employee's public information:
 
 ```java
 import java.util.UUID;
@@ -46,7 +46,7 @@ public ResponseEntity<Void> replace(
 }
 ```
 
-`ReplaceEmployeeRequest` mô tả input mà client gửi tới PUT:
+`ReplaceEmployeeRequest` describes the input the client sends to PUT:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -59,13 +59,13 @@ public record ReplaceEmployeeRequest(
 ) {}
 ```
 
-`@Valid` yêu cầu Spring kích hoạt Bean Validation cho request body khi nhận request. Các ràng buộc như `@NotBlank` và `@Email` được kiểm tra ở server; việc affordance mô tả input không thay thế validation này. Cần xác định rõ PUT có ý nghĩa thay thế đầy đủ representation nào, trường nào bắt buộc và cách xử lý giá trị bị bỏ qua.
+`@Valid` instructs Spring to trigger Bean Validation on the request body when receiving a request. Constraints such as `@NotBlank` and `@Email` are checked on the server; having an affordance describe the input does not replace this validation. Be sure to define clearly what representation PUT replaces, which fields are required, and how omitted values are handled.
 
-Nếu endpoint chỉ cập nhật một phần tài nguyên, hãy cân nhắc `PATCH` với semantics và media type phù hợp. Không nên dùng PUT như một bản cập nhật từng trường nếu hợp đồng API định nghĩa PUT là thay thế toàn bộ trạng thái có thể chỉnh sửa.
+If the endpoint only updates part of a resource, consider `PATCH` with the appropriate semantics and media type. Do not use PUT as a field-by-field partial update if the API contract defines PUT as replacing the entire editable state.
 
-## Gắn affordance PUT vào self link
+## Attaching a PUT Affordance to the self Link
 
-Spring HATEOAS cho phép tạo affordance từ lời gọi controller được mô tả bởi `methodOn(...)`. Sau đó, gắn affordance vào link bằng `andAffordance(...)`.
+Spring HATEOAS lets you create an affordance from a controller call described by `methodOn(...)`. Then attach the affordance to the link using `andAffordance(...)`.
 
 ```java
 import java.util.UUID;
@@ -100,13 +100,13 @@ public class EmployeeModelAssembler implements
 }
 ```
 
-`methodOn(EmployeeController.class).replace(id, null)` là cách Spring HATEOAS đọc mapping và chữ ký của endpoint PUT. Controller proxy được dùng để thu thập metadata; phương thức `replace(...)` không được thực thi và không có dữ liệu nào được cập nhật ở bước tạo affordance. `null` là placeholder cho tham số request body; kiểu `ReplaceEmployeeRequest` được xác định từ chữ ký phương thức.
+`methodOn(EmployeeController.class).replace(id, null)` is how Spring HATEOAS reads the mapping and signature of the PUT endpoint. A controller proxy is used to gather metadata; the `replace(...)` method is not executed and no data is updated during affordance creation. `null` is a placeholder for the request body parameter; the `ReplaceEmployeeRequest` type is determined from the method signature.
 
-`andAffordance(...)` gắn thao tác PUT vào link `self`. Link vẫn có relation `self` và URI của endpoint đọc tài nguyên; affordance mô tả thao tác PUT tại URI đó. Khi controller có nhiều thao tác tại cùng URI, có thể gắn thêm affordance tương ứng vào cùng link.
+`andAffordance(...)` attaches the PUT operation to the `self` link. The link still has the `self` relation and the URI of the resource-reading endpoint; the affordance describes the PUT operation at that URI. When a controller has multiple operations at the same URI, additional corresponding affordances can be attached to the same link.
 
-## Tích hợp assembler và controller
+## Integrating the Assembler and Controller
 
-Để response của endpoint GET công bố affordance PUT, assembler tạo content và self link. Controller chỉ cần lấy dữ liệu rồi trả model:
+For the GET endpoint's response to advertise the PUT affordance, the assembler builds the content and the self link. The controller only needs to fetch the data and return the model:
 
 ```java
 import java.util.UUID;
@@ -153,20 +153,20 @@ public class EmployeeController {
 }
 ```
 
-`one(...)` và `replace(...)` cùng ánh xạ tới `/api/employees/{id}`. Assembler tham chiếu tới đúng phương thức PUT để mô tả thao tác cập nhật; controller không cần tự tạo template JSON.
+`one(...)` and `replace(...)` both map to `/api/employees/{id}`. The assembler references the exact PUT method to describe the update operation; the controller does not need to build JSON templates manually.
 
-## HAL-FORMS biểu diễn affordance PUT
+## HAL-FORMS Representation of PUT Affordances
 
-HAL cơ bản biểu diễn relation và `href` trong `_links`, nhưng không có cấu trúc chuẩn để mô tả đầy đủ input template cho thao tác PUT. HAL-FORMS bổ sung `_templates`, trong đó mỗi template mô tả method, target, content type và các property đầu vào.
+Basic HAL represents relations and `href` in `_links`, yet has no standard structure to fully describe an input template for a PUT operation. HAL-FORMS adds `_templates`, where each template describes the method, target, content type, and input properties.
 
-Client yêu cầu HAL-FORMS bằng media type:
+The client requests HAL-FORMS with the media type:
 
 ```http
 GET /api/employees/42 HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Response minh họa có thể chứa:
+An illustrative response might contain:
 
 ```json
 {
@@ -194,13 +194,13 @@ Response minh họa có thể chứa:
 }
 ```
 
-Đây là response minh họa để giải thích cấu trúc HAL-FORMS. Các property và metadata thực tế được tạo dựa trên chữ ký endpoint, kiểu request body, Jackson mapping và cấu hình Spring HATEOAS. Hãy kiểm tra response thực tế của phiên bản thư viện đang dùng thay vì giả định mọi annotation validation đều được chuyển thành thuộc tính template giống hệt nhau.
+This is an illustrative response to explain the HAL-FORMS structure. Actual properties and metadata are generated based on the endpoint signature, request body type, Jackson mapping, and Spring HATEOAS configuration. Check the actual response from the library version you are using instead of assuming every validation annotation translates into identical template attributes.
 
-Với template `default`, client biết method là `PUT`, target là URI cập nhật và content type là JSON. Các property mô tả những trường input mà template công bố. Client có thể dùng metadata đó để tạo biểu mẫu cập nhật mà không phải tự đoán tên trường từ response GET.
+With the `default` template, the client knows the method is `PUT`, the target is the update URI, and the content type is JSON. The properties describe the input fields advertised by the template. The client can use that metadata to build an update form without having to guess field names from the GET response.
 
-## Cấu hình và thương lượng media type HAL-FORMS
+## Configuring and Negotiating the HAL-FORMS Media Type
 
-Spring HATEOAS hỗ trợ HAL-FORMS như một media type hypermedia. Spring Boot cung cấp auto-configuration cho tích hợp Spring HATEOAS; khi cần HAL-FORMS, hãy xác nhận media type và converter tương ứng được bật trong cấu hình ứng dụng. Với cấu hình Spring MVC tự quản lý, có thể bật rõ loại hypermedia:
+Spring HATEOAS supports HAL-FORMS as a hypermedia media type. Spring Boot provides auto-configuration for Spring HATEOAS integration; when HAL-FORMS is needed, verify that the corresponding media type and converter are enabled in the application configuration. With self-managed Spring MVC configuration, the hypermedia type can be enabled explicitly:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -213,7 +213,7 @@ public class HypermediaConfiguration {
 }
 ```
 
-Endpoint trả representation cần cho phép media type HAL-FORMS. Có thể khai báo `produces` nếu muốn giới hạn endpoint:
+The endpoint returning the representation needs to allow the HAL-FORMS media type. You can declare `produces` if you want to restrict the endpoint:
 
 ```java
 @GetMapping(
@@ -225,11 +225,11 @@ public EntityModel<EmployeeResponse> one(@PathVariable UUID id) {
 }
 ```
 
-Nếu ứng dụng cần hỗ trợ nhiều dạng response, cấu hình converter và media type để đáp ứng những giá trị `Accept` mà client gửi. Khi client yêu cầu `application/hal+json`, server có thể trả HAL thông thường mà không biểu diễn input template HAL-FORMS. Client cần yêu cầu đúng media type nếu muốn đọc `_templates`.
+If the application needs to support multiple response formats, configure converters and media types to handle the `Accept` values sent by clients. When a client requests `application/hal+json`, the server can return regular HAL without rendering HAL-FORMS input templates. Clients must request the right media type if they want to read `_templates`.
 
-## Dùng input DTO để mô tả các trường PUT
+## Using an Input DTO to Describe PUT Fields
 
-Affordance được suy ra từ endpoint mà nó tham chiếu. Vì vậy, chữ ký phương thức PUT cần thể hiện đúng kiểu request body. DTO riêng giúp kiểm soát trường nào client được phép gửi:
+An affordance is inferred from the endpoint it references. Therefore, the PUT method signature needs to reflect the exact request body type. A dedicated DTO helps control which fields the client is allowed to send:
 
 ```java
 public record ReplaceEmployeeRequest(
@@ -239,28 +239,28 @@ public record ReplaceEmployeeRequest(
 ) {}
 ```
 
-Không dùng trực tiếp entity persistence làm request body nếu entity có trường nội bộ như `id`, `createdAt`, `salaryGrade` hoặc cờ quản trị mà client không được sửa. DTO cập nhật xác định ranh giới dữ liệu mà endpoint cho phép nhận.
+Do not use a persistence entity directly as the request body if the entity contains internal fields such as `id`, `createdAt`, `salaryGrade`, or administrative flags that the client must not modify. The update DTO defines the data boundary that the endpoint permits receiving.
 
-Jackson annotation như `@JsonProperty` và `@JsonIgnore` ảnh hưởng tên và khả năng tuần tự hóa property. Khi thay đổi DTO hoặc Jackson configuration, hãy kiểm tra lại template HAL-FORMS vì danh sách property công bố có thể thay đổi theo metadata được introspect.
+Jackson annotations such as `@JsonProperty` and `@JsonIgnore` affect property names and serializability. Whenever you change the DTO or Jackson configuration, re-check the HAL-FORMS template because the advertised property list may change according to introspected metadata.
 
-Bean Validation như `@NotBlank`, `@Email` và `@Size` vẫn có nhiệm vụ kiểm tra request tại server. Template affordance hỗ trợ client hiểu input nhưng không đảm bảo request hợp lệ. Server cần trả lỗi validation phù hợp nếu dữ liệu gửi lên vi phạm quy tắc.
+Bean Validation annotations such as `@NotBlank`, `@Email`, and `@Size` still carry the responsibility of validating requests on the server. The affordance template helps clients understand the input, yet does not guarantee a valid request. The server must return an appropriate validation error if submitted data violates the rules.
 
-## Phân biệt affordance PUT và affordance PATCH
+## Distinguishing PUT Affordances and PATCH Affordances
 
-PUT thường mô tả thay thế trạng thái tài nguyên theo hợp đồng đã công bố. PATCH thường mô tả cập nhật một phần và cần xác định rõ định dạng patch, ví dụ JSON Merge Patch hoặc JSON Patch. Không nên suy ra rằng hai method có cùng danh sách trường hoặc cùng cách xử lý trường bị bỏ qua.
+PUT typically describes replacing resource state according to the published contract. PATCH typically describes a partial update and requires clearly defining the patch format, such as JSON Merge Patch or JSON Patch. Do not assume the two methods share the same list of fields or the same handling of omitted fields.
 
-| Tiêu chí | PUT | PATCH |
+| Criterion | PUT | PATCH |
 |---|---|---|
-| Ý nghĩa thường dùng | Thay thế representation có thể chỉnh sửa | Áp dụng thay đổi một phần |
-| Tính idempotent | Có theo semantics HTTP | Không được bảo đảm cho mọi định dạng patch |
-| Input | Thường là representation thay thế | Tài liệu hóa các thao tác hoặc trường cần thay đổi |
-| Affordance | Template có method `PUT` | Template có method `PATCH` và content type patch tương ứng |
+| Common meaning | Replace the editable representation | Apply partial changes |
+| Idempotency | Yes according to HTTP semantics | Not guaranteed for every patch format |
+| Input | Usually the replacement representation | Documents the operations or fields to change |
+| Affordance | Template with method `PUT` | Template with method `PATCH` and corresponding patch content type |
 
-Affordance chỉ mô tả endpoint được công bố. Việc chọn PUT hay PATCH phải xuất phát từ semantics của API và cách server xử lý request body.
+An affordance only describes the published endpoint. Choosing PUT or PATCH must come from the API's semantics and how the server processes the request body.
 
-## Kiểm thử affordance PUT
+## Testing PUT Affordances
 
-Kiểm thử cần xác nhận response có link `self`, template PUT và các property input mong đợi. Với MockMvc, yêu cầu HAL-FORMS:
+Tests should verify that the response contains the `self` link, the PUT template, and the expected input properties. With MockMvc, request HAL-FORMS:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -282,9 +282,9 @@ mockMvc.perform(get("/api/employees/{id}", employeeId)
             .value("displayName"));
 ```
 
-Tên template và thứ tự property trong response có thể phụ thuộc cấu hình và phiên bản. Với test hợp đồng dài hạn, nên tìm property theo tên hoặc kiểm tra tập hợp property thay vì phụ thuộc vào thứ tự mảng nếu thứ tự không phải yêu cầu của API.
+Template names and property ordering in the response may depend on configuration and version. For long-term contract tests, look up properties by name or check the set of properties rather than relying on array order if order is not an API requirement.
 
-Có thể kiểm tra request PUT thực sự được xử lý và validation hoạt động:
+You can verify that the actual PUT request is handled and validation works:
 
 ```java
 mockMvc.perform(put("/api/employees/{id}", employeeId)
@@ -299,32 +299,32 @@ mockMvc.perform(put("/api/employees/{id}", employeeId)
     .andExpect(status().isNoContent());
 ```
 
-Test đầu xác nhận affordance được công bố trong response; test thứ hai xác nhận endpoint PUT thực sự hoạt động. Cần có thêm test dữ liệu không hợp lệ để xác nhận Bean Validation và exception handler trả lỗi đúng hợp đồng.
+The first test verifies that the affordance is advertised in the response; the second test verifies that the PUT endpoint actually works. Add tests for invalid data as well to verify that Bean Validation and the exception handler return errors matching the contract.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Chỉ trả link `self` | Client biết URI nhưng không biết cách cập nhật | Gắn affordance PUT vào link |
-| Gắn affordance vào sai mapping | Template trỏ tới method hoặc URI không đúng | Dùng `methodOn(...)` với đúng phương thức PUT |
-| Dùng entity làm request body | Có thể công bố trường nội bộ hoặc trường không được phép sửa | Tạo DTO input riêng |
-| Dùng PUT cho cập nhật một phần mà không định nghĩa semantics | Client và server hiểu khác nhau về trường bị bỏ qua | Chọn PUT thay thế đầy đủ hoặc PATCH có semantics rõ |
-| Chỉ kiểm tra `_links` | Không phát hiện template hoặc input property bị thiếu | Yêu cầu HAL-FORMS và kiểm tra `_templates` |
-| Client chỉ yêu cầu HAL JSON | Không nhận metadata template HAL-FORMS | Thương lượng `application/prs.hal-forms+json` |
-| Xem affordance là cơ chế phân quyền | Client có thể gọi endpoint trực tiếp | Xác thực và phân quyền ở endpoint PUT |
-| Cho rằng template thay thế validation | Request vẫn có thể chứa dữ liệu sai | Dùng Bean Validation và kiểm thử lỗi |
+| Returning only the `self` link | Client knows the URI but not how to update | Attach a PUT affordance to the link |
+| Attaching the affordance to the wrong mapping | Template points to an incorrect method or URI | Use `methodOn(...)` with the exact PUT method |
+| Using an entity as the request body | May expose internal fields or fields that must not be edited | Create a dedicated input DTO |
+| Using PUT for partial updates without defining semantics | Client and server disagree on omitted fields | Choose full-replacement PUT or PATCH with clear semantics |
+| Checking only `_links` | Misses missing templates or input properties | Request HAL-FORMS and assert `_templates` |
+| Client requesting only HAL JSON | Does not receive HAL-FORMS template metadata | Negotiate `application/prs.hal-forms+json` |
+| Treating affordances as an authorization mechanism | Clients can call endpoints directly | Authenticate and authorize on the PUT endpoint |
+| Assuming templates replace validation | Requests can still contain invalid data | Use Bean Validation and test error cases |
 
-## Quy trình triển khai affordance PUT
+## Workflow for Implementing PUT Affordances
 
-1. Xác định tài nguyên và URI dùng chung cho GET và PUT.
-2. Khai báo endpoint `@PutMapping` với request DTO thể hiện input được phép cập nhật.
-3. Định nghĩa semantics PUT rõ ràng, gồm trường bắt buộc và cách thay thế dữ liệu.
-4. Tạo self link bằng `linkTo(methodOn(...).one(id))`.
-5. Gắn affordance bằng `andAffordance(afford(methodOn(...).replace(id, null)))`.
-6. Trả representation qua endpoint GET và cấu hình HAL-FORMS khi cần công bố template.
-7. Kiểm thử `_links`, `_templates`, method, content type và các property input.
-8. Kiểm thử endpoint PUT riêng cho trường hợp hợp lệ, validation lỗi và quyền truy cập.
+1. Identify the resource and shared URI for GET and PUT.
+2. Declare the `@PutMapping` endpoint with a request DTO expressing the updatable input.
+3. Define clear PUT semantics, including required fields and how data is replaced.
+4. Build the self link using `linkTo(methodOn(...).one(id))`.
+5. Attach the affordance with `andAffordance(afford(methodOn(...).replace(id, null)))`.
+6. Return the representation through the GET endpoint and configure HAL-FORMS when templates need to be advertised.
+7. Test `_links`, `_templates`, method, content type, and input properties.
+8. Test the PUT endpoint separately for valid cases, validation errors, and access permissions.
 
-## Kết luận
+## Conclusion
 
-Affordance cho PUT giúp response hypermedia mô tả thao tác thay thế tài nguyên cùng URI, method và dữ liệu đầu vào cần thiết. Spring HATEOAS tạo affordance từ chữ ký `@PutMapping` bằng `afford(methodOn(...))`, rồi gắn nó vào self link. Khi response được tuần tự hóa theo HAL-FORMS, client có thể khám phá template PUT trong `_templates` và xây dựng request phù hợp. DTO input, semantics PUT rõ ràng, validation ở server và kiểm thử cả template lẫn endpoint giúp hợp đồng cập nhật tài nguyên dễ khám phá và đáng tin cậy.
+Affordances for PUT let a hypermedia response describe the resource-replacement operation along with its URI, method, and required input data. Spring HATEOAS creates the affordance from the `@PutMapping` signature using `afford(methodOn(...))`, and attaches it to the self link. When the response is serialized as HAL-FORMS, clients can discover the PUT template in `_templates` and build appropriate requests. A dedicated input DTO, clear PUT semantics, server-side validation, and tests for both templates and endpoints make the resource-update contract discoverable and reliable.

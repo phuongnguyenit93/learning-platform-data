@@ -1,11 +1,11 @@
-# Truy cập thông tin base bằng BaseLdapPathAware khi cần
+# Accessing Base Path Information with BaseLdapPathAware When Needed
 
-> **Chương:** LdapTemplate  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP, ánh xạ entry phân cấp thành đối tượng Java, truy vấn và CRUD với `LdapRepository`/`LdapTemplate`.
+> **Chapter:** LdapTemplate  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP, mapping hierarchical entries to Java objects, and querying and performing CRUD with `LdapRepository`/`LdapTemplate`.
 
-Khi cấu hình Spring LDAP, ta thường khai báo một **base DN** cho `ContextSource`, chẳng hạn `dc=example,dc=org`. Từ đó, `LdapTemplate` và các lớp ánh xạ trong ứng dụng có thể làm việc với **DN tương đối** như `uid=lan,ou=people` thay vì phải lặp lại hậu tố `dc=example,dc=org` ở mọi thao tác.
+When configuring Spring LDAP, you normally declare a **base DN** on `ContextSource`, such as `dc=example,dc=org`. From then on, `LdapTemplate` and mapping classes in the application can work with **relative DNs** like `uid=lan,ou=people` instead of repeating the `dc=example,dc=org` suffix on every operation.
 
-Tuy nhiên, một vài nghiệp vụ vẫn cần **DN đầy đủ** (*full DN*), chẳng hạn ghi giá trị `member` cho nhóm `groupOfNames`:
+However, some business flows still need the **full DN**, for example when writing a `member` value for a `groupOfNames` group:
 
 ~~~ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -15,30 +15,30 @@ cn: developers
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Nếu code chỉ biết `uid=lan,ou=people`, nó cần biết base DN để xây giá trị `member` đúng. Spring LDAP có cơ chế truyền base DN đã cấu hình vào các bean: API lịch sử là **`BaseLdapPathAware`**, còn API được khuyến nghị trong các phiên bản hiện đại là **`BaseLdapNameAware`**.
+If the code only knows `uid=lan,ou=people`, it needs the base DN to construct the right `member` value. Spring LDAP provides a mechanism to inject the configured base DN into beans: the legacy API is **`BaseLdapPathAware`**, while the recommended API in modern versions is **`BaseLdapNameAware`**.
 
-> **Quan trọng về phiên bản:** `org.springframework.ldap.core.support.BaseLdapPathAware` đã bị **deprecated từ Spring LDAP 2.0** và nhận kiểu `DistinguishedName` cũ. Các dự án mới nên dùng `org.springframework.ldap.core.support.BaseLdapNameAware` với `javax.naming.ldap.LdapName`. Đừng nhầm hai interface này dù chúng cùng có phương thức mang tên `setBaseLdapPath`.
+> **Important version note:** `org.springframework.ldap.core.support.BaseLdapPathAware` has been **deprecated since Spring LDAP 2.0** and accepts the legacy `DistinguishedName` type. New projects should use `org.springframework.ldap.core.support.BaseLdapNameAware` with `javax.naming.ldap.LdapName`. Do not confuse these two interfaces even though both declare a method named `setBaseLdapPath`.
 
-Bài học giải thích khi nào cần biết base, cách Spring truyền base vào bean, cách tạo DN tuyệt đối một cách an toàn, các lựa chọn cấu hình, và cách kiểm thử để không ghép hoặc lặp DN sai.
+This lesson explains when knowing the base is necessary, how Spring injects the base into beans, how to construct absolute DNs safely, configuration options, and how to test so you avoid duplicating or misassembling DNs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `base` trong `ContextSource` và sự khác nhau giữa DN tương đối với DN đầy đủ.
-2. Biết **khi nào** thao tác `LdapTemplate` chỉ cần DN tương đối, khi nào một giá trị thuộc tính LDAP cần DN tuyệt đối.
-3. Phân biệt API cũ `BaseLdapPathAware` với `BaseLdapNameAware` hiện đại.
-4. Đăng ký `BaseLdapPathBeanPostProcessor`, nhận `LdapName` vào service và tạo full DN bằng `LdapNameBuilder`.
-5. Xử lý trường hợp nhiều `ContextSource`, base rỗng, thay đổi môi trường và cấu hình sai base.
-6. Viết test cho DN composition, mapping và thao tác nhóm có `member`.
-7. Áp dụng escaping, giới hạn phạm vi dữ liệu và ACL mà không xem việc lấy base DN là cơ chế phân quyền.
+1. Explain the role of `base` in `ContextSource` and the difference between a relative DN and a full DN.
+2. Know **when** an `LdapTemplate` operation only needs a relative DN and when an LDAP attribute value requires an absolute DN.
+3. Distinguish the legacy `BaseLdapPathAware` API from the modern `BaseLdapNameAware`.
+4. Register `BaseLdapPathBeanPostProcessor`, receive `LdapName` in a service, and construct full DNs with `LdapNameBuilder`.
+5. Handle multiple `ContextSource`s, empty bases, environment changes, and misconfigured bases.
+6. Write tests for DN composition, mapping, and group operations involving `member`.
+7. Apply escaping, data scope limits, and ACLs without treating base DN retrieval as an authorization mechanism.
 
-## 2. Base DN là gì và tác động đến các thao tác LDAP?
+## 2. What Is the Base DN and How Does It Affect LDAP Operations?
 
-Xét cây thư mục đơn giản:
+Consider a simple directory tree:
 
 ~~~text
-dc=example,dc=org                          ← base DN cấu hình
+dc=example,dc=org                          ← configured base DN
 ├── ou=people
 │   ├── uid=lan
 │   └── uid=binh
@@ -46,17 +46,17 @@ dc=example,dc=org                          ← base DN cấu hình
     └── cn=developers
 ~~~
 
-Nếu cấu hình `spring.ldap.base=dc=example,dc=org` thì:
+If `spring.ldap.base=dc=example,dc=org` is configured:
 
-| Khái niệm | Giá trị minh họa | Dùng vào đâu? |
+| Concept | Example Value | Where Is It Used? |
 |---|---|---|
-| **Base DN** | `dc=example,dc=org` | Gốc mà các thao tác LDAP của `ContextSource` được đặt tương đối |
-| **DN tương đối với base** | `uid=lan,ou=people` | Tham số của `LdapTemplate.lookup(...)`, `bind(...)`, `modifyAttributes(...)`... |
-| **DN đầy đủ** | `uid=lan,ou=people,dc=example,dc=org` | Tên hoàn chỉnh trong directory; giá trị `member` tham chiếu người dùng |
-| **Search base tương đối** | `ou=people` | Chỉ định nơi tìm bên trong base khi gọi `LdapTemplate.search(...)` |
-| **RDN** | `uid=lan` | Một thành phần dùng để đặt tên entry |
+| **Base DN** | `dc=example,dc=org` | Root to which `ContextSource` LDAP operations are relative |
+| **DN relative to base** | `uid=lan,ou=people` | Parameter to `LdapTemplate.lookup(...)`, `bind(...)`, `modifyAttributes(...)`, etc. |
+| **Full DN** | `uid=lan,ou=people,dc=example,dc=org` | Complete name in the directory; `member` value referencing a user |
+| **Relative search base** | `ou=people` | Specifies where to search within the base when calling `LdapTemplate.search(...)` |
+| **RDN** | `uid=lan` | Single naming component of an entry |
 
-Một thao tác:
+An operation such as:
 
 ~~~java
 Name relativeDn = LdapNameBuilder
@@ -67,41 +67,41 @@ Name relativeDn = LdapNameBuilder
 Person person = ldapTemplate.lookup(relativeDn, mapper);
 ~~~
 
-chỉ truyền `uid=lan,ou=people` cho `LdapTemplate` (trong đoạn trên, `mapper` là `ContextMapper<Person>` hay `AttributesMapper<Person>` đã khai báo đúng overload).
+passes only `uid=lan,ou=people` to `LdapTemplate` (above, `mapper` is a `ContextMapper<Person>` or `AttributesMapper<Person>` matching the intended overload).
 
-`ContextSource` biết base nên định vị entry tương ứng với full DN `uid=lan,ou=people,dc=example,dc=org`. Nếu bạn truyền **full DN đó trực tiếp** cho một API đang kỳ vọng DN tương đối với base, việc xử lý có thể dẫn đến DN sai, ví dụ base bị nối hai lần, hoặc lỗi không tìm thấy entry.
+`ContextSource` knows the base and therefore resolves the entry corresponding to full DN `uid=lan,ou=people,dc=example,dc=org`. If you pass **that full DN directly** to an API expecting a DN relative to the base, processing can produce an invalid DN—for example, appending the base twice—or fail with entry not found.
 
-**Quy tắc thực hành:** dùng DN tương đối cho các thao tác `LdapTemplate` được neo vào `ContextSource`; chỉ xây DN đầy đủ khi hợp đồng nghiệp vụ hoặc thuộc tính yêu cầu nó.
+**Practical rule:** use relative DNs for `LdapTemplate` operations anchored to `ContextSource`; build full DNs only when a business contract or attribute requires them.
 
-## 3. Khi nào thực sự cần biết base DN?
+## 3. When Do You Actually Need to Know the Base DN?
 
-Trong nhiều chức năng CRUD, ứng dụng **không cần lấy base ra** vì `ContextSource` đã xử lý nó. Các trường hợp cần full DN thường xuất hiện ở ranh giới hệ thống:
+In many CRUD features, the application **does not need to retrieve the base** because `ContextSource` handles it. Cases requiring a full DN usually appear at system boundaries:
 
-| Trường hợp | Có cần truy xuất base? | Lý do |
+| Scenario | Need to Retrieve Base? | Reason |
 |---|---|---|
-| Đọc `uid=lan,ou=people` bằng `lookup` | Thường không | `ContextSource` đã có base |
-| Tìm người dưới `ou=people` | Thường không | Search base chỉ cần tương đối |
-| Cập nhật `mail` tại DN tương đối | Không | `modifyAttributes` hoạt động theo context base |
-| Ghi `member` của `groupOfNames` | **Có** | Giá trị của thuộc tính là DN đầy đủ của thành viên |
-| Ghi `uniqueMember` cho `groupOfUniqueNames` | **Có** | Giá trị tham chiếu DN theo syntax của attribute |
-| Cung cấp DN tham chiếu cho hệ thống khác | Có thể | Hợp đồng bên ngoài có thể yêu cầu full DN |
-| Hiển thị một đường dẫn dễ đọc cho quản trị viên | Có thể | Cần phân biệt DN tuyệt đối và DN tương đối |
-| Đọc full DN từ một `DirContextOperations` đã cung cấp nó | Không nhất thiết | Không cần nối base lần nữa nếu giá trị đã tuyệt đối |
+| Reading `uid=lan,ou=people` with `lookup` | Usually no | `ContextSource` already knows the base |
+| Searching people under `ou=people` | Usually no | Search base only needs to be relative |
+| Updating `mail` at a relative DN | No | `modifyAttributes` operates relative to context base |
+| Writing `member` on `groupOfNames` | **Yes** | Attribute value is the full DN of the member |
+| Writing `uniqueMember` on `groupOfUniqueNames` | **Yes** | Attribute syntax requires a DN reference |
+| Providing a reference DN to another system | Possibly | External contracts may expect a full DN |
+| Displaying a human-readable path to administrators | Possibly | Must distinguish absolute vs. relative DNs |
+| Reading a full DN from a `DirContextOperations` that already returns it | Not necessarily | Do not append base again if the value is already absolute |
 
-Lấy base DN **không thay thế việc thiết kế cấu trúc OU**, không khiến một DN tự nằm trong nhánh được phép và không xác nhận entry thực sự tồn tại. Việc tạo full DN chỉ tạo một **tên hợp cú pháp**; tìm kiếm, quyền và tính toàn vẹn tham chiếu là trách nhiệm khác.
+Retrieving the base DN **does not replace designing the OU structure**, does not place a DN inside an authorized branch, and does not verify the entry actually exists. Building a full DN produces only a **syntactically valid name**; searching, permissions, and referential integrity are separate responsibilities.
 
-## 4. Hai API dễ nhầm: BaseLdapPathAware và BaseLdapNameAware
+## 4. Two Easily Confused APIs: BaseLdapPathAware and BaseLdapNameAware
 
-Tên bài đề cập `BaseLdapPathAware` do đó cần biết lịch sử của nó.
+The lesson title mentions `BaseLdapPathAware`, so it is important to know its history.
 
-| API | Kiểu nhận vào | Tình trạng | Nên dùng ở đâu? |
+| API | Parameter Type | Status | Where to Use? |
 |---|---|---|---|
-| `BaseLdapPathAware` | `org.springframework.ldap.core.DistinguishedName` | **Deprecated** từ Spring LDAP 2.0 | Chỉ để đọc và bảo trì code cũ |
-| `BaseLdapNameAware` | `javax.naming.ldap.LdapName` | API hiện đại được khuyến nghị | Dự án Spring LDAP mới |
-| `BaseLdapPathSource` | Getter `getBaseLdapName()` | Nguồn cung cấp base | Khi muốn đọc trực tiếp từ context source |
-| `BaseLdapPathContextSource` | Kết hợp `ContextSource` và `BaseLdapPathSource` | Interface cho context source có base | Khi wiring trực tiếp đối tượng context source |
+| `BaseLdapPathAware` | `org.springframework.ldap.core.DistinguishedName` | **Deprecated** since Spring LDAP 2.0 | Only for reading and maintaining legacy code |
+| `BaseLdapNameAware` | `javax.naming.ldap.LdapName` | Recommended modern API | New Spring LDAP projects |
+| `BaseLdapPathSource` | Getter `getBaseLdapName()` | Base provider interface | When reading directly from the context source |
+| `BaseLdapPathContextSource` | Combines `ContextSource` and `BaseLdapPathSource` | Interface for base-aware context sources | When wiring the context source object directly |
 
-**Legacy API** có chữ ký:
+The **legacy API** signature is:
 
 ~~~java
 import org.springframework.ldap.core.DistinguishedName;
@@ -119,7 +119,7 @@ class LegacyPersonService implements BaseLdapPathAware {
 }
 ~~~
 
-Đây là ví dụ nhận diện code cũ, **không phải gợi ý tạo service mới** bằng `DistinguishedName`. Các class/method liên quan tới `DistinguishedName` đã được deprecated. Trong dự án mới, thay bằng interface `BaseLdapNameAware` và dùng `LdapNameBuilder`.
+This example is for recognizing legacy code, **not a recommendation to write new services** with `DistinguishedName`. Classes and methods tied to `DistinguishedName` are deprecated. In new projects, replace it with `BaseLdapNameAware` and use `LdapNameBuilder`.
 
 **Modern API:**
 
@@ -138,11 +138,11 @@ public class PersonDnService implements BaseLdapNameAware {
 }
 ~~~
 
-Chú ý: cả hai interface có phương thức tên **`setBaseLdapPath`**, nhưng tham số thuộc hai kiểu khác nhau. `javax.naming.ldap.LdapName` là kiểu thuộc JNDI trong Java, **không có package `jakarta.naming.ldap.LdapName`**.
+Note: both interfaces declare a method named **`setBaseLdapPath`**, yet the parameters have different types. `javax.naming.ldap.LdapName` is a standard Java JNDI type; **there is no `jakarta.naming.ldap.LdapName` package**.
 
-## 5. Cơ chế Spring tiêm base vào bean
+## 5. How Spring Injects the Base into Beans
 
-Việc service implements `BaseLdapNameAware` **chưa đủ** để tự nhận base. Spring LDAP cần một **`BaseLdapPathBeanPostProcessor`** trong ApplicationContext để phát hiện bean và gọi `setBaseLdapPath(...)`.
+Having a service implement `BaseLdapNameAware` **is not enough** to receive the base automatically. Spring LDAP requires a **`BaseLdapPathBeanPostProcessor`** in the ApplicationContext to detect beans and invoke `setBaseLdapPath(...)`.
 
 ~~~mermaid
 sequenceDiagram
@@ -152,23 +152,23 @@ sequenceDiagram
     participant BPP as BaseLdapPathBeanPostProcessor
     participant SVC as PersonDnService
 
-    APP->>CS: Tạo ContextSource theo LDAP base
-    APP->>BPP: Đăng ký BeanPostProcessor
-    APP->>SVC: Tạo Spring-managed service
-    BPP->>CS: Lấy base qua BaseLdapPathSource
+    APP->>CS: Create ContextSource with LDAP base
+    APP->>BPP: Register BeanPostProcessor
+    APP->>SVC: Create Spring-managed service
+    BPP->>CS: Get base via BaseLdapPathSource
     CS-->>BPP: LdapName base
     BPP->>SVC: setBaseLdapPath(LdapName)
-    APP-->>SVC: Bean sẵn sàng nhận request
+    APP-->>SVC: Bean ready to serve requests
 ~~~
 
-Có **hai điều kiện**:
+There are **two requirements**:
 
-1. Bean nhận base phải là **Spring-managed bean** (ví dụ `@Service` hoặc được khai báo bằng `@Bean`) và implements `BaseLdapNameAware`.
-2. ApplicationContext phải có `BaseLdapPathBeanPostProcessor`. Bộ xử lý lấy base từ một `BaseLdapPathSource`, thường là `LdapContextSource`.
+1. The receiving bean must be a **Spring-managed bean** (e.g., `@Service` or declared via `@Bean`) and implement `BaseLdapNameAware`.
+2. The ApplicationContext must contain a `BaseLdapPathBeanPostProcessor`. The post-processor retrieves the base from a `BaseLdapPathSource`, typically `LdapContextSource`.
 
-Không tự tạo `new PersonDnService()` bên ngoài Spring rồi mong post-processor sẽ chạy. Khi có nhiều context source, cần cấu hình chọn **đúng nguồn base** thay vì để việc nhận base không rõ ràng.
+Do not instantiate `new PersonDnService()` outside Spring and expect the post-processor to run. When multiple context sources exist, configure which **base source** to use rather than leaving base resolution ambiguous.
 
-### Ví dụ đăng ký bằng Java Configuration
+### Example Registration via Java Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -186,13 +186,13 @@ public class LdapBaseInjectionConfig {
 }
 ~~~
 
-Việc khai báo bean hậu xử lý dạng `static @Bean` tránh tạo instance của configuration class sớm chỉ để khởi tạo post-processor. Một số dự án có thể đã đăng ký post-processor qua XML/namespace hoặc cấu hình sẵn; cần kiểm tra để tránh đăng ký trùng.
+Declaring the post-processor as `static @Bean` avoids instantiating the configuration class early solely to create the post-processor. Some projects already register the post-processor via XML/namespace or existing configuration; check first to avoid duplicate registration.
 
-Ví dụ này giả định `ApplicationContext` có đúng **một** `BaseLdapPathSource` phù hợp. Nếu có nhiều nguồn, xem mục dành cho multi-directory bên dưới.
+This example assumes the `ApplicationContext` has exactly **one** matching `BaseLdapPathSource`. If multiple sources exist, see the multi-directory section below.
 
-## 6. Cấu hình Spring Boot và base DN
+## 6. Spring Boot Configuration and the Base DN
 
-Với Spring Boot có Spring LDAP/Spring Data LDAP dependency, có thể cấu hình:
+In Spring Boot with Spring LDAP / Spring Data LDAP dependencies, you can configure:
 
 ~~~yaml
 spring:
@@ -203,28 +203,28 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Giá trị test:
+Test values:
 
 ~~~text
 LDAP_URL=ldaps://ldap-test.example.org:636
 LDAP_BASE_DN=dc=example,dc=org
 LDAP_BIND_DN=uid=svc-reader,ou=services,dc=example,dc=org
-LDAP_BIND_PASSWORD=<được-cấp-từ-secret-manager>
+LDAP_BIND_PASSWORD=<provided-by-secret-manager>
 ~~~
 
-Với các property chuẩn như `spring.ldap.base`, Spring Boot có thể khởi tạo `LdapContextSource` tương ứng khi auto-configuration được áp dụng. Post-processor sẽ lấy **base hiệu lực của context source**, không cần giữ thêm một chuỗi hardcode `dc=example,dc=org` trong service.
+With standard properties like `spring.ldap.base`, Spring Boot can create the corresponding `LdapContextSource` when auto-configuration applies. The post-processor reads the **effective base of the context source**, eliminating the need to hardcode `dc=example,dc=org` in services.
 
-Chú ý:
+Notes:
 
-- Nếu service thật sự cần ghi nhóm, bind account ví dụ `svc-reader` phải được thay bằng một account có ACL phù hợp cho các thao tác được cấp phép; tên `svc-reader` không mang lại quyền ghi.
-- Kết nối qua LDAPS hoặc StartTLS phải xác minh chứng chỉ, không bỏ qua TLS verification.
-- Các môi trường dev/test/prod có thể dùng base khác nhau; điều quan trọng là service nhận base từ **context source đang phục vụ các thao tác**.
-- Nếu không cấu hình base, getter base sẽ trả một LDAP name rỗng; khi đó các DN truyền cho `LdapTemplate` phải được hiểu theo gốc tương ứng, không tùy tiện cộng thêm một hậu tố tưởng tượng.
-- Nếu thay đổi giá trị secret hoặc base bên ngoài, bean đang chạy không tự động thay đổi trừ khi hệ thống có cơ chế refresh/recreate đúng đắn. Thông thường cần rollout/restart theo quy trình vận hành.
+- If the service actually writes groups, a bind account like `svc-reader` must be replaced with an account granted appropriate ACLs for permitted operations; the name `svc-reader` confers no write privileges.
+- Connections over LDAPS or StartTLS must verify certificates; never disable TLS verification.
+- Dev/test/prod environments may use different bases; the key is that services receive the base from the **context source backing their operations**.
+- If no base is configured, the base getter returns an empty LDAP name; DNs passed to `LdapTemplate` must then reflect the corresponding root without arbitrarily appending an assumed suffix.
+- Changing secrets or base properties externally does not automatically update running beans unless a proper refresh/recreation mechanism exists. Normally a rollout/restart per operational procedures is needed.
 
-## 7. Ví dụ hoàn chỉnh: xây full DN bằng BaseLdapNameAware
+## 7. Complete Example: Building Full DNs with BaseLdapNameAware
 
-Service sau chỉ chịu trách nhiệm **xây DN**. Nó không trực tiếp kết nối LDAP và có thể được unit test một cách độc lập.
+The following service is responsible solely for **building DNs**. It does not connect to LDAP directly and can be unit tested independently.
 
 ~~~java
 package org.example.directory;
@@ -279,23 +279,23 @@ public class PersonDnService implements BaseLdapNameAware {
 }
 ~~~
 
-Ví dụ khi base là `dc=example,dc=org` và UID là `lan`:
+Example when the base is `dc=example,dc=org` and UID is `lan`:
 
-| Lời gọi | DN thu được |
+| Call | Resulting DN |
 |---|---|
 | `relativePersonDn("lan")` | `uid=lan,ou=people` |
 | `absolutePersonDn("lan")` | `uid=lan,ou=people,dc=example,dc=org` |
 
-Ở đây, `LdapNameBuilder.newInstance(baseLdapPath).add(relativePersonDn(uid))` **không ghép chuỗi thủ công**. Nó làm việc trên cấu trúc DN và tự xử lý việc biểu diễn RDN. Hàm `validateUid` áp dụng chính sách định danh của ứng dụng minh họa, còn builder chịu trách nhiệm escaping DN. Hệ thống thực có thể chọn chính sách UID rộng hơn sau khi xác định ranh giới danh tính.
+Here, `LdapNameBuilder.newInstance(baseLdapPath).add(relativePersonDn(uid))` **avoids manual string concatenation**. It operates structurally on the DN and handles RDN representation automatically. `validateUid` enforces the sample application's identifier policy, while the builder handles DN escaping. Real systems may adopt a broader UID policy once identity boundaries are defined.
 
-**Lưu ý vòng đời:** service nhận base sau khi được Spring xử lý, không phải trong constructor. Đừng gọi `absolutePersonDn(...)` trong constructor của chính service. Nếu cần sử dụng base ngay khi khởi tạo một object bất biến, cân nhắc inject một `BaseLdapPathContextSource` trực tiếp rồi lấy base trong constructor (mục 11).
+**Lifecycle note:** the service receives the base after Spring post-processes the bean, not inside the constructor. Do not call `absolutePersonDn(...)` in the service's constructor. If you need the base immediately while initializing an immutable object, consider injecting `BaseLdapPathContextSource` directly and reading the base in the constructor (section 11).
 
-## 8. Trường hợp điển hình: gán member cho groupOfNames
+## 8. Classic Use Case: Assigning `member` for `groupOfNames`
 
-Trong schema LDAP phổ biến, `groupOfNames` có attribute `member` chứa các DN đầy đủ của thành viên. Vì vậy khi thêm `lan` vào nhóm, ta **dùng hai dạng DN khác nhau**:
+In standard LDAP schemas, `groupOfNames` has a `member` attribute holding full DNs of its members. Thus, when adding `lan` to a group, you **use two different DN forms**:
 
-- DN **tương đối** của nhóm để gọi `LdapTemplate.modifyAttributes(...)`.
-- DN **đầy đủ** của người dùng làm **giá trị** của `member`.
+- The group's **relative** DN when calling `LdapTemplate.modifyAttributes(...)`.
+- The user's **full** DN as the **value** of `member`.
 
 ~~~java
 package org.example.directory;
@@ -346,23 +346,23 @@ public class GroupMembershipService {
 }
 ~~~
 
-Khi gọi `addMember("developers", "lan")`:
+When calling `addMember("developers", "lan")`:
 
 ~~~text
-DN thao tác Modify:
+Modify operation DN:
   cn=developers,ou=groups
-  (tương đối với dc=example,dc=org)
+  (relative to dc=example,dc=org)
 
-Giá trị được thêm vào member:
+Value added to member:
   uid=lan,ou=people,dc=example,dc=org
-  (DN đầy đủ)
+  (full DN)
 ~~~
 
-Đây là một **thao tác LDAP Modify**, không phải tạo nhóm mới. Nhóm `cn=developers` phải tồn tại, có objectClass phù hợp, có quyền sửa thuộc tính `member` và không chứa giá trị thành viên trùng.
+This is an **LDAP Modify operation**, not creating a new group. Group `cn=developers` must already exist, have the proper objectClass, allow modifying `member` under ACLs, and not already contain a duplicate member value.
 
-LDAP có thể trả `attributeOrValueExists (20)` khi thêm một giá trị đã tồn tại. Với API muốn hành vi idempotent, phải thiết kế cách xử lý “đã là thành viên” theo chính sách cụ thể, không `catch` mọi exception rồi bỏ qua.
+LDAP may return `attributeOrValueExists (20)` when adding an already existing value. For APIs needing idempotent behavior, design explicit handling for "already a member" per policy rather than catching and ignoring every exception.
 
-### Xóa đúng một DN thành viên
+### Removing One Specific Member DN
 
 ~~~java
 ModificationItem removal = new ModificationItem(
@@ -378,20 +378,20 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] { removal });
 ~~~
 
-Đoạn trên giả định `ldapTemplate` và `personDnService` đã có trong service.
+The snippet above assumes `ldapTemplate` and `personDnService` are available in the service.
 
-Với `groupOfNames`, `member` là thuộc tính **MUST** theo schema tiêu chuẩn. Nếu xóa thành viên cuối cùng và không còn giá trị `member`, server thực thi schema có thể từ chối thao tác. Đừng chọn cách gửi `REMOVE_ATTRIBUTE` không có giá trị để xóa toàn bộ `member` nếu chỉ muốn xóa một người.
+With `groupOfNames`, `member` is a **MUST** attribute in the standard schema. If you remove the last member leaving no `member` values, a schema-enforcing server may reject the operation. Never send `REMOVE_ATTRIBUTE` with no value to wipe all `member` values when you only intend to remove one person.
 
-## 9. Cấu tạo DN đúng thứ tự và escaping
+## 9. DN Ordering and Escaping
 
-DN LDAP có thứ tự biểu diễn **RDN cụ thể trước, phần gốc sau**:
+LDAP DNs are ordered **most specific RDN first, root portion last**:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
-^ entry  ^ nhánh  ^ base
+^ entry  ^ branch  ^ base
 ~~~
 
-Mã nên dùng builder:
+Code should use the builder:
 
 ~~~java
 Name absolute = LdapNameBuilder
@@ -401,33 +401,33 @@ Name absolute = LdapNameBuilder
         .build();
 ~~~
 
-Và tránh:
+And avoid:
 
 ~~~java
 String unsafe = "uid=" + uid + ",ou=people," + baseString;
 ~~~
 
-Vì dấu phẩy, dấu cộng, dấu bằng, backslash và các ký tự đặc biệt có thể nằm trong giá trị RDN, nối chuỗi thô có nguy cơ làm sai cú pháp hoặc thay đổi ý nghĩa của DN. `LdapNameBuilder.add("uid", uid)` diễn giải `uid` là **giá trị** của RDN và thực hiện escaping khi biểu diễn DN.
+Because commas, plus signs, equals signs, backslashes, and special characters can appear in RDN values, raw string concatenation risks invalid syntax or altering DN structure. `LdapNameBuilder.add("uid", uid)` treats `uid` as the RDN **value** and escapes it when formatting the DN.
 
-**DN escaping khác LDAP filter escaping.** Ví dụ `(uid=lan*)` là một filter substring, còn `uid=lan*` là một thành phần tên và có quy tắc diễn giải riêng. Dùng `LdapQueryBuilder` hoặc các filter API của Spring LDAP khi xây điều kiện tìm kiếm từ giá trị người dùng; không dùng `LdapNameBuilder` thay cho filter builder.
+**DN escaping differs from LDAP filter escaping.** For example, `(uid=lan*)` is a substring filter, whereas `uid=lan*` is a naming component with its own rules. Use `LdapQueryBuilder` or Spring LDAP's filter APIs when building search criteria from user values; never substitute `LdapNameBuilder` for a filter builder.
 
-### Quy tắc chống lặp base
+### Rules to Avoid Duplicating the Base
 
-Trước khi nối, xác định dữ liệu hiện tại là loại nào:
+Before combining parts, classify the current value:
 
-| Đầu vào | Có nối thêm base không? | Ví dụ |
+| Input | Append Base? | Example |
 |---|---|---|
-| RDN `uid=lan` | Có, nhưng thêm cả nhánh tương đối | `uid=lan,ou=people,dc=example,dc=org` |
-| DN tương đối `uid=lan,ou=people` | Có, **một lần** | `uid=lan,ou=people,dc=example,dc=org` |
-| DN đầy đủ `uid=lan,ou=people,dc=example,dc=org` | **Không** | Giữ nguyên |
-| DN nhận từ một thuộc tính `member` | Thường **không** nếu schema lưu full DN | Parse/kiểm tra trước khi sử dụng |
-| Search base `ou=people` cho `LdapTemplate.search` | Không tự nối khi context đã có base | Dùng search base tương đối |
+| RDN `uid=lan` | Yes, plus relative branch | `uid=lan,ou=people,dc=example,dc=org` |
+| Relative DN `uid=lan,ou=people` | Yes, **once** | `uid=lan,ou=people,dc=example,dc=org` |
+| Full DN `uid=lan,ou=people,dc=example,dc=org` | **No** | Keep as is |
+| DN read from a `member` attribute | Usually **no** if schema stores full DNs | Parse/validate before use |
+| Search base `ou=people` for `LdapTemplate.search` | Do not append when context already has base | Use relative search base |
 
-Trên giai đoạn di chuyển DN, một người dùng có thể đổi OU/RDN. Full DN được xây từ UID và cấu trúc OU dự kiến **không chứng minh** entry thực tế đang nằm ở đó. Khi ứng dụng có nhiều OU hoặc nhiều người cùng UID, cần cơ chế định vị entry, kiểm tra ranh giới và xử lý uniqueness rõ ràng.
+During DN migrations, a user may change OUs or RDNs. A full DN constructed from a UID and an assumed OU layout **does not prove** the entry actually lives there. When an application has multiple OUs or multiple entries with the same UID, use explicit entry lookup, boundary validation, and uniqueness handling.
 
-## 10. Trả về DN tuyệt đối hay tương đối khi đọc entry?
+## 10. Returning Absolute or Relative DNs When Reading Entries?
 
-Một `AttributesMapper<T>` chỉ nhận đối tượng `Attributes`, thích hợp để đọc `cn`, `mail`, `uid` nhưng **không mặc nhiên cung cấp DN**:
+An `AttributesMapper<T>` receives only `Attributes`, which suits reading `cn`, `mail`, and `uid` but **does not provide the DN automatically**:
 
 ~~~java
 ldapTemplate.search(
@@ -437,7 +437,7 @@ ldapTemplate.search(
                 (String) attrs.get("cn").get());
 ~~~
 
-Nếu cần DN, sử dụng API mapper có ngữ cảnh hoặc ODM phù hợp, ví dụ `ContextMapper<T>` với `DirContextOperations`; kiểm tra rõ phương thức nào trả tên tương đối và tên đầy đủ theo phiên bản thư viện.
+If you need the DN, use a context-aware mapper or appropriate ODM mapping, such as `ContextMapper<T>` with `DirContextOperations`; verify which method returns the relative name vs. full name in your library version.
 
 ~~~java
 import javax.naming.Name;
@@ -452,9 +452,9 @@ ContextMapper<Name> dnMapper = context -> {
 };
 ~~~
 
-`getDn()` của `DirContextOperations` thường được dùng để nhận DN của entry **tương đối với context base**. Khi cần full DN, hãy dựa trên API hợp đồng tương ứng của Spring LDAP hoặc kết hợp với base đã biết **đúng một lần**. Không dùng `getDn()` và `getNameInNamespace()` thay thế qua lại mà chưa kiểm tra chúng trả DN theo cách nào ở phiên bản đang sử dụng.
+`DirContextOperations.getDn()` is typically used to obtain the entry's DN **relative to the context base**. When you need the full DN, rely on the corresponding Spring LDAP API contract or combine with the known base **exactly once**. Never swap `getDn()` and `getNameInNamespace()` interchangeably without verifying how each behaves in your version.
 
-Đối với entity `@Entry`:
+For an `@Entry` entity:
 
 ~~~java
 import javax.naming.Name;
@@ -486,15 +486,15 @@ public class DirectoryPerson {
     public DirectoryPerson() {
     }
 
-    // Getter/setter tùy ứng dụng và yêu cầu ODM.
+    // Getters/setters per application and ODM requirements.
 }
 ~~~
 
-Đừng chỉ dựa vào `@Id Name dn` để kết luận entity đang giữ full DN hay relative DN trong mọi ngữ cảnh. Hãy đối chiếu tài liệu ODM và thử bằng một entry test khi thực hiện API có tham chiếu DN.
+Do not rely solely on `@Id Name dn` to assume whether an entity holds a full DN or relative DN in every context. Check the ODM documentation and verify with a test entry when implementing DN-referencing APIs.
 
-## 11. Lựa chọn khác: lấy base trực tiếp từ ContextSource
+## 11. Alternative: Reading Base Directly from ContextSource
 
-Nếu không muốn dựa trên `BeanPostProcessor`, một service có thể phụ thuộc vào interface `BaseLdapPathContextSource` để nhận base trong constructor:
+If you prefer not to rely on a `BeanPostProcessor`, a service can depend on `BaseLdapPathContextSource` to receive the base in its constructor:
 
 ~~~java
 package org.example.directory;
@@ -527,24 +527,24 @@ public class DirectBaseDnService {
 }
 ~~~
 
-Trong ví dụ, `LdapContextSource` thường thực hiện interface `BaseLdapPathContextSource`. Cách này có thể phù hợp khi dependency đã rõ và service không cần interface aware. Cần **giới hạn/validate UID**, kiểm soát OU và đảm bảo loại context source thực tế đúng với interface; ví dụ rút gọn trên tập trung vào cách lấy base.
+In this example, `LdapContextSource` typically implements `BaseLdapPathContextSource`. This approach fits well when dependencies are already explicit and the service does not need an aware interface. You still must **restrict/validate the UID**, control the OU, and ensure the actual context source matches the interface; the concise snippet above focuses on retrieving the base.
 
-### So sánh hai phương án hiện đại
+### Comparing the Two Modern Approaches
 
-| Tiêu chí | `BaseLdapNameAware` + post-processor | `BaseLdapPathContextSource.getBaseLdapName()` |
+| Criterion | `BaseLdapNameAware` + post-processor | `BaseLdapPathContextSource.getBaseLdapName()` |
 |---|---|---|
-| Nhận base | Setter được framework gọi sau khi tạo bean | Constructor hoặc phương thức của service |
-| Cần đăng ký post-processor | **Có** | Không |
-| Service phụ thuộc trực tiếp vào ContextSource | Không | Có |
-| Dễ tạo object để unit test | Gọi setter trong test | Truyền context source test/mock |
-| Có nhiều context sources | Chỉ định nguồn base trong post-processor | `@Qualifier` hoặc wiring rõ nguồn đúng |
-| Rủi ro chính | Quên post-processor, base chưa được inject | Inject nhầm context source của directory khác |
+| Receives base | Setter invoked by framework after bean creation | Service constructor or method |
+| Requires registering post-processor | **Yes** | No |
+| Service depends directly on ContextSource | No | Yes |
+| Ease of instantiating for unit tests | Call setter in test | Pass test/mock context source |
+| Multiple context sources | Specify base source in post-processor | `@Qualifier` or explicit wiring to the right source |
+| Primary risk | Forgetting post-processor, leaving base uninjected | Injecting the context source of the wrong directory |
 
-Không có phương án nào biến base DN thành nguồn quyết định quyền truy cập. Dù lấy base bằng setter hay getter, caller vẫn phải được giới hạn OU, `objectClass`, thao tác và ACL.
+Neither approach turns the base DN into an access control mechanism. Whether retrieved via setter or getter, callers must still be constrained by OU, `objectClass`, allowed operations, and ACLs.
 
-## 12. Nhiều ContextSource: chọn đúng base
+## 12. Multiple ContextSources: Choosing the Right Base
 
-Một ứng dụng đôi khi kết nối nhiều directory hoặc nhiều naming context:
+An application sometimes connects to multiple directories or naming contexts:
 
 ~~~text
 peopleContextSource:
@@ -554,7 +554,7 @@ partnersContextSource:
   base=dc=partners,dc=example,dc=net
 ~~~
 
-Nếu có nhiều `BaseLdapPathSource` trong ApplicationContext, `BaseLdapPathBeanPostProcessor` có thể không biết chọn nguồn nào. Cần chỉ định tên context source thích hợp bằng phương thức `setBaseLdapPathSourceName(...)`.
+When multiple `BaseLdapPathSource` beans exist in the ApplicationContext, `BaseLdapPathBeanPostProcessor` may not know which source to pick. Specify the appropriate context source bean name using `setBaseLdapPathSourceName(...)`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -579,11 +579,11 @@ public class PeopleBaseConfig {
 }
 ~~~
 
-`peopleContextSource` phải là **tên bean thực tế** có cung cấp base LDAP, không phải một chuỗi tự nhận diện magic của Spring Boot. Cần xác định tên bean thông qua cấu hình Spring của ứng dụng.
+`peopleContextSource` must be the **actual bean name** providing the LDAP base, not a magic auto-detected Spring Boot string. Verify bean names in your application's Spring configuration.
 
-**Điểm cần thiết kế thêm:** một post-processor được cấu hình chọn nguồn `peopleContextSource` có thể cung cấp base đó cho **mọi bean implements `BaseLdapNameAware`** mà nó xử lý. Nếu một ứng dụng đồng thời có nhiều service cần base từ **nhiều directory khác nhau**, một nguồn global không đủ để phân biệt ý định từng service. Khi đó nên dùng constructor injection kèm `@Qualifier`, hoặc các factory/service riêng gắn với từng context source.
+**Additional design consideration:** a single post-processor configured with `peopleContextSource` supplies that base to **every `BaseLdapNameAware` bean** it processes. If an application simultaneously has services needing bases from **different directories**, one global source cannot distinguish each service's intent. In that case, use constructor injection with `@Qualifier`, or separate factories/services bound to each context source.
 
-### Ví dụ constructor injection có qualifier
+### Example Constructor Injection with Qualifier
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -598,15 +598,15 @@ public PartnerDnService(
 }
 ~~~
 
-Đây là **đoạn constructor minh họa** trong class `PartnerDnService` có field `private final LdapName base;`, cần thêm import `LdapName` và các method thực tế khi triển khai. Khi có nhiều `LdapTemplate`, phải đảm bảo **base dùng để xây DN** đến từ chính `ContextSource` mà template của nghiệp vụ đó sử dụng, không phải chỉ từ một bean có tên gần giống.
+This is an **illustrative constructor snippet** for a `PartnerDnService` class with field `private final LdapName base;`; add the `LdapName` import and concrete methods when implementing. When multiple `LdapTemplate` beans exist, ensure the **base used to build DNs** comes from the exact `ContextSource` used by that business flow's template, not merely a similarly named bean.
 
-## 13. Base rỗng, base thay đổi và vùng dữ liệu khác nhau
+## 13. Empty Base, Changing Base, and Different Data Regions
 
-Không phải cấu hình nào cũng có base cố định.
+Not every configuration has a fixed base.
 
-### Trường hợp base rỗng
+### Empty Base Case
 
-Nếu `ContextSource` được cấu hình không có base, `getBaseLdapName()` trả một `LdapName` rỗng. Khi đó:
+If `ContextSource` is configured with no base, `getBaseLdapName()` returns an empty `LdapName`. Then:
 
 ~~~text
 base = ""
@@ -614,11 +614,11 @@ relativePersonDn("lan") = uid=lan,ou=people
 absolutePersonDn("lan") = uid=lan,ou=people
 ~~~
 
-Chú ý “absolute” ở đây chỉ là tên được ghép từ `base + relativeDN` của ứng dụng. Nếu directory thực tế có naming context `dc=example,dc=org` và yêu cầu DN dưới đó, phải cấu hình base/nhánh đúng; không mặc định chuỗi `uid=lan,ou=people` là DN đầy đủ của entry production.
+Note that "absolute" here is only the result of combining `base + relativeDN` in the application. If the actual directory has naming context `dc=example,dc=org` and requires DNs beneath it, configure the base/branch properly; never assume `uid=lan,ou=people` is the full DN of a production entry.
 
-### Thay đổi base giữa các môi trường
+### Changing Base Across Environments
 
-Ví dụ:
+For example:
 
 ~~~text
 Dev:  dc=dev,dc=example,dc=org
@@ -626,17 +626,17 @@ Test: dc=test,dc=example,dc=org
 Prod: dc=example,dc=org
 ~~~
 
-Nếu hardcode `dc=example,dc=org` vào `member` hoặc code dựng DN, ứng dụng trong môi trường test có thể ghi tham chiếu tới một naming context **khác**. Dùng `BaseLdapNameAware` hoặc getter của context source giúp service lấy base hiệu lực theo môi trường, giảm một loại cấu hình trùng lặp.
+If you hardcode `dc=example,dc=org` into `member` or DN-building code, the application in the test environment could write references pointing to a **different** naming context. Using `BaseLdapNameAware` or the context source getter lets services pick up the effective environment base, reducing duplicated configuration.
 
-Nhưng nếu ứng dụng nhận nhiều directory hoặc tenant có base khác nhau **trong cùng một process**, một field base cố định lấy khi bean khởi tạo không thể đại diện cho mọi request. Cần chọn context source và base theo tenant trong thiết kế, không cố thay setter trên singleton từ các thread/request khác nhau.
+However, if the application serves multiple directories or tenants with different bases **inside the same process**, a single fixed base field captured at bean initialization cannot serve every request. Route to the proper context source and base per tenant in your design, rather than mutating a singleton's setter from concurrent threads/requests.
 
-### Refresh cấu hình khi đang chạy
+### Runtime Configuration Refresh
 
-`setBaseLdapPath(...)` thường được post-processor gọi trong quá trình khởi tạo bean, **không phải kênh cập nhật base liên tục**. Nếu cấu hình base hoặc topology đổi sau khi ứng dụng khởi động, phải điều phối refresh/recreate bean và các pool/template liên quan hoặc restart theo chính sách triển khai. Thay chuỗi config ở secret manager không tự cập nhật `LdapName` trong một singleton đã khởi tạo.
+`setBaseLdapPath(...)` is normally invoked by the post-processor during bean initialization, **not as a live base-update channel**. If the base or topology changes after startup, coordinate bean refresh/recreation along with related pools/templates or restart per deployment policy. Updating a string in a secret manager does not automatically update an `LdapName` cached inside an already-initialized singleton.
 
-## 14. LdapRepository, @Entry và base path
+## 14. LdapRepository, @Entry, and Base Path
 
-Spring Data LDAP cung cấp ODM với `@Entry` và repository:
+Spring Data LDAP provides ODM with `@Entry` and repositories:
 
 ~~~java
 @Entry(
@@ -658,54 +658,54 @@ public class PersonEntry {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructor/getter/setter phù hợp.
+    // Appropriate constructors/getters/setters.
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `spring.ldap.base` đặt **gốc của ContextSource**, ví dụ `dc=example,dc=org`.
-- `@Entry(base="ou=people")` mô tả nhánh entity trong phạm vi context base.
-- `@Id` biểu diễn DN của entry theo cơ chế ODM.
-- `LdapRepository<PersonEntry>` hoạt động dựa trên cấu hình repository và context source tương ứng.
+- `spring.ldap.base` sets the **ContextSource root**, e.g., `dc=example,dc=org`.
+- `@Entry(base="ou=people")` describes the entity's branch within the context base.
+- `@Id` represents the entry's DN under ODM.
+- `LdapRepository<PersonEntry>` operates using the corresponding repository and context source configuration.
 
-Không “đánh đồng” base của `@Entry` và base của `ContextSource`. Trường hợp ví dụ, full DN của person là:
+Do not equate the `@Entry` base with the `ContextSource` base. In the example, the person's full DN is:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
          ^ @Entry   ^ ContextSource base
 ~~~
 
-Nếu entry cần giá trị `member` là full DN, phải biết cả **nhánh của entry** và **context base**, không chỉ gọi `getBaseLdapName()` rồi bỏ qua `ou=people`.
+When an entry needs a `member` value as a full DN, you must account for both **the entry's branch** and **the context base**, not just call `getBaseLdapName()` and omit `ou=people`.
 
-### Khi nào repository đủ, khi nào cần LdapTemplate?
+### When Is a Repository Enough, and When Do You Need LdapTemplate?
 
-Repository phù hợp để đọc/ghi entity theo mapping ODM đã thiết kế. `LdapTemplate` thường tiện hơn khi cần sửa một giá trị trong attribute đa trị, ghi trực tiếp `member`, chỉ tải vài thuộc tính hoặc điều khiển DN chính xác.
+Repositories fit reading and writing entities using a designed ODM mapping. `LdapTemplate` is often more convenient when modifying a single value in a multi-valued attribute, writing `member` directly, loading only a few attributes, or controlling DNs precisely.
 
-Không sử dụng `repository.save(...)` trên entity chỉ được nạp một phần rồi kỳ vọng tất cả các thuộc tính khác luôn được giữ nguyên. Khi làm việc với `member` hoặc `telephoneNumber`, dùng thao tác `ModificationItem` có chủ đích và kiểm thử dữ liệu nhiều giá trị.
+Do not call `repository.save(...)` on a partially loaded entity and expect all other attributes to remain untouched. When managing `member` or `telephoneNumber`, use deliberate `ModificationItem` operations and test multi-valued data carefully.
 
-## 15. Những lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `baseLdapPath == null` trong service | Quên `BaseLdapPathBeanPostProcessor` hoặc tự `new` service | Đăng ký post-processor, dùng Spring-managed bean hoặc inject context source trực tiếp |
-| `ClassCastException` với kiểu base | Nhầm `DistinguishedName` và `LdapName` | Dùng `BaseLdapNameAware` cùng `LdapName` |
-| `NoSuchObject (32)` khi lookup | Truyền full DN vào API mong relative DN; base lặp | Kiểm tra DN hiệu lực và cách `ContextSource` áp dụng base |
-| Group không nhận thành viên | `member` lưu DN tương đối thiếu hậu tố | Lấy full DN từ base + relativeDN |
-| Group thêm thành viên báo lỗi | Giá trị trùng, ACL, DN không hợp lệ hoặc group sai schema | Kiểm tra `member`, `groupOfNames`, quyền và mã LDAP |
-| Cấu hình dev chạy nhưng test sai | Base bị hardcode ở service | Đọc base hiệu lực từ context source |
-| Có nhiều LDAP sources, lấy nhầm base | Post-processor không được chọn đúng nguồn | Cấu hình `setBaseLdapPathSourceName` hoặc `@Qualifier` |
-| Unit test pass nhưng integration fail | Unit test chỉ so chuỗi DN, không kiểm tra server | Test đọc/Modify trên directory thật độc lập |
-| Full DN có hai hậu tố `dc=...` | Nối base hai lần | Phân biệt relative/full DN, test chuỗi kết quả |
-| Lỗi tên chứa dấu phẩy hoặc ký tự đặc biệt | Ghép DN từ chuỗi thô | `LdapNameBuilder.add(attribute, value)` |
-| Lỗi khi đổi OU hoặc rename | DN tham chiếu trong group không tự cập nhật | Dùng quy trình đổi DN và cập nhật tham chiếu |
-| Service lấy base mới nhưng template dùng base cũ | Refresh cấu hình không đồng bộ | Recreate context/template/service nhất quán |
+| `baseLdapPath == null` in service | Forgot `BaseLdapPathBeanPostProcessor` or instantiated service with `new` | Register post-processor, use a Spring-managed bean, or inject context source directly |
+| `ClassCastException` with base type | Confused `DistinguishedName` and `LdapName` | Use `BaseLdapNameAware` with `LdapName` |
+| `NoSuchObject (32)` on lookup | Passed full DN to an API expecting a relative DN; duplicated base | Check effective DN and how `ContextSource` applies base |
+| Group rejects member | `member` holds relative DN missing suffix | Build full DN from base + relativeDN |
+| Adding group member fails | Duplicate value, ACL, invalid DN, or wrong group schema | Check `member`, `groupOfNames`, permissions, and LDAP code |
+| Works in dev, fails in test | Base hardcoded in service | Read effective base from context source |
+| Multiple LDAP sources, wrong base picked | Post-processor source not specified | Configure `setBaseLdapPathSourceName` or `@Qualifier` |
+| Unit tests pass, integration tests fail | Unit tests only compare DN strings without hitting server | Test reads/Modifies against an isolated real directory |
+| Full DN has two `dc=...` suffixes | Base appended twice | Distinguish relative vs. full DN; test resulting string |
+| Error with names containing commas or special chars | Raw string concatenation for DN | Use `LdapNameBuilder.add(attribute, value)` |
+| Failure after OU change or rename | Member DN references in groups did not update automatically | Follow a DN change workflow and update references |
+| Service gets new base while template uses old base | Unsynchronized configuration refresh | Recreate context/template/service consistently |
 
-**Chẩn đoán theo thứ tự:** xác minh `spring.ldap.base` → xác minh nguồn `BaseLdapPathSource` → xác minh tên và kiểu DN mà method đang sử dụng → xác minh objectClass/ACL → thử với directory test. Tránh bắt mọi ngoại lệ và coi `NoSuchObject` luôn nghĩa là entry không tồn tại.
+**Diagnostic order:** verify `spring.ldap.base` → verify the `BaseLdapPathSource` bean → verify the DN value and type passed to the method → verify objectClass/ACL → test against a test directory. Avoid catching all exceptions and assuming `NoSuchObject` always means the entry does not exist.
 
-## 16. Kiểm thử đơn vị cho việc ghép DN
+## 16. Unit Testing DN Composition
 
-Unit test quan trọng nhất là chứng minh cấu trúc **base + DN tương đối** đúng, không nối trùng và không phụ thuộc môi trường.
+The most important unit test proves that **base + relative DN** is structured properly, never duplicated, and environment-independent.
 
 ~~~java
 import javax.naming.Name;
@@ -771,13 +771,13 @@ class PersonDnServiceTest {
 }
 ~~~
 
-`LdapName.equals(...)` so sánh cấu trúc tên theo cơ chế JNDI, không phụ thuộc vào phép nối chuỗi tự viết. Bài test không kết nối LDAP và chỉ xác minh composition/validation trong Java, **không chứng minh entry tồn tại, server cho phép DN, hay group membership đã được cập nhật**.
+`LdapName.equals(...)` compares name structure using JNDI semantics rather than custom string concatenation. This test does not connect to LDAP and verifies only Java composition/validation; **it does not prove the entry exists, that the server accepts the DN, or that group membership was updated**.
 
-Nếu ứng dụng hỗ trợ UID có dấu phẩy hoặc Unicode hợp lệ, nên bổ sung test round-trip cho escaping với `LdapNameBuilder`. Ví dụ đang dùng regex hẹp để tách biệt kiểm tra policy với chức năng encode RDN.
+If the application allows UIDs with valid commas or Unicode characters, add round-trip escaping tests with `LdapNameBuilder`. The example uses a strict regex to separate policy validation from RDN encoding.
 
-## 17. Kiểm thử tích hợp: bean injection và group membership
+## 17. Integration Testing: Bean Injection and Group Membership
 
-Một bộ integration test nên xác minh **cả base injection và thao tác LDAP thật**. Bố trí môi trường:
+An integration test suite should verify **both base injection and real LDAP operations**. Environment layout:
 
 ~~~text
 dc=test,dc=example,dc=org
@@ -787,14 +787,14 @@ dc=test,dc=example,dc=org
     └── cn=developers
 ~~~
 
-Dữ liệu cần có:
+Required data:
 
-- User `uid=lan` với `objectClass: inetOrgPerson` và các thuộc tính MUST `cn`/`sn`.
-- Group `cn=developers` với `objectClass: groupOfNames` và ít nhất một `member` hợp lệ theo schema.
-- `ContextSource` cấu hình base `dc=test,dc=example,dc=org` và bind account có ACL cần thiết.
-- `BaseLdapPathBeanPostProcessor` đã đăng ký trong Spring context.
+- User `uid=lan` with `objectClass: inetOrgPerson` and schema-required MUST attributes `cn`/`sn`.
+- Group `cn=developers` with `objectClass: groupOfNames` and at least one schema-valid `member`.
+- `ContextSource` configured with base `dc=test,dc=example,dc=org` and a bind account with required ACLs.
+- `BaseLdapPathBeanPostProcessor` registered in the Spring context.
 
-### Kiểm tra base đã được tiêm cho Spring bean
+### Verifying Base Injection on a Spring Bean
 
 ~~~java
 import javax.naming.ldap.LdapName;
@@ -825,81 +825,81 @@ class BasePathInjectionIntegrationTest {
 }
 ~~~
 
-Test này yêu cầu bean được Spring quản lý và profile test dùng base đúng. Nếu Spring context có nhiều context source, cần chỉ định nguồn phù hợp hoặc đổi cách inject trực tiếp như mục 12.
+This test requires the bean to be Spring-managed and the `test` profile to use the matching base. If the Spring context defines multiple context sources, specify the target source or switch to direct injection as shown in section 12.
 
-### Kiểm tra member thực sự được ghi
+### Verifying `member` Is Actually Written
 
-Khi chạy `GroupMembershipService.addMember("developers", "lan")`, dùng `LdapTemplate.lookup(...)` trên DN **tương đối** của group để đọc `member` và xác nhận có **DN đầy đủ**. Nếu group đã có thành viên từ fixture khác, kiểm tra rằng những giá trị đó vẫn tồn tại; thao tác thêm một giá trị không được biến thành REPLACE toàn bộ attribute.
+After running `GroupMembershipService.addMember("developers", "lan")`, call `LdapTemplate.lookup(...)` on the group's **relative** DN to read `member` and verify it contains the **full DN**. If the group already had members from other fixtures, verify those values are still present; adding one value must not turn into a full attribute REPLACE.
 
-Một ma trận kiểm thử bổ sung:
+Additional test matrix:
 
-| Kịch bản | Đầu vào | Kết quả mong đợi |
+| Scenario | Input | Expected Outcome |
 |---|---|---|
-| Base đơn | Chỉ một `LdapContextSource` | Injection đúng |
-| Không đăng ký post-processor | Service implements `BaseLdapNameAware` | Base không tự xuất hiện; fail fast theo code |
-| Nhiều base | Hai context sources | Chọn rõ nguồn đúng |
-| Base rỗng | Không cấu hình base | Chính sách DN được áp dụng có chủ đích |
-| Relative DN | `uid=lan,ou=people` | `LdapTemplate.lookup` tìm đúng entry trong base |
-| Full DN làm `member` | DN có base đúng một lần | Server chấp nhận giá trị theo schema/ACL |
-| Thêm member trùng | Giá trị đã tồn tại | Lỗi/response idempotent theo hợp đồng |
-| Xóa member cuối | `groupOfNames` còn một member | Server có thể từ chối vì MUST |
-| DN đã rename | DN thành viên thay đổi | Cần cập nhật group references theo cơ chế được chọn |
-| Thiếu ACL | Bind account không được sửa group | Operation thất bại, không nới quyền tự động |
+| Single base | Only one `LdapContextSource` | Injected properly |
+| Post-processor not registered | Service implements `BaseLdapNameAware` | Base is not injected automatically; fails fast per code |
+| Multiple bases | Two context sources | Explicitly selects the right source |
+| Empty base | No base configured | Intentional DN policy applied |
+| Relative DN | `uid=lan,ou=people` | `LdapTemplate.lookup` finds the entry under base |
+| Full DN as `member` | DN includes base exactly once | Server accepts value per schema/ACL |
+| Add duplicate member | Value already exists | Error or idempotent response per contract |
+| Remove last member | `groupOfNames` with one member left | Server may reject due to MUST |
+| Renamed DN | Member DN changed | Group references must be updated per chosen mechanism |
+| Missing ACL | Bind account cannot modify group | Operation fails; privileges not silently broadened |
 
-**Không chạy các bài Add/Remove trên directory production.** Với môi trường staging, dùng fixture và credential tách biệt; chỉ dùng LDAPS/StartTLS với kiểm tra chứng chỉ và hạn chế quyền.
+**Never run Add/Remove tests against a production directory.** In staging, use isolated fixtures and credentials; always use LDAPS/StartTLS with certificate verification and minimal permissions.
 
-## 18. An toàn dữ liệu và ranh giới bảo mật
+## 18. Data Safety and Security Boundaries
 
-Việc lấy base DN không phải một cơ chế phân quyền. Một service có thể tạo DN nằm trong nhánh `ou=admins` nếu nó nhận OU từ client tùy ý, dù base vẫn đúng. Vì vậy cần:
+Retrieving the base DN is not an authorization mechanism. A service could still construct a DN under `ou=admins` if it accepts arbitrary OUs from clients, even with the right base. Therefore:
 
-1. **Cố định hoặc allowlist nhánh hợp lệ.** Ví dụ `ou=people` cho người dùng và `ou=groups` cho nhóm; đừng để request chọn DN tuyệt đối tùy ý.
-2. **Dùng DN builder.** Không ghép dấu phẩy hoặc dấu bằng từ input không được kiểm soát.
-3. **Đối chiếu ACL.** Service account chỉ nên có quyền cần cho thao tác trên OU tương ứng. Việc `LdapTemplate` dùng DN hợp lệ không khiến thao tác vượt qua ACL.
-4. **Giới hạn dữ liệu API trả ra.** Full DN có thể tiết lộ cấu trúc tổ chức/OU; chỉ trả khi hợp đồng thật sự cần và caller được phép xem.
-5. **Không log bí mật.** Đừng ghi bind password hay raw `Attributes` nhạy cảm trong trace. DN và UID cũng có thể là thông tin cá nhân, cần bảo vệ theo chính sách.
-6. **Bảo vệ đường truyền.** Bind và thao tác dữ liệu qua LDAPS hoặc StartTLS có xác minh TLS.
-7. **Xác nhận entry tồn tại khi cần.** Tạo chuỗi full DN không chứng minh user/group đang có trong directory; nếu nghiệp vụ đòi tham chiếu hợp lệ, dùng lookup/scope/ACL tương ứng.
-8. **Không tự thay đổi base trong singleton theo request.** Nếu có nhiều tenant, dùng một context/factory rõ ràng cho từng vùng dữ liệu hoặc cơ chế routing được kiểm thử.
-9. **Không dùng cấu hình base rỗng để vượt giới hạn phạm vi.** Phải chọn directory naming context và search scope theo yêu cầu nghiệp vụ.
+1. **Fix or allowlist valid branches.** For example, `ou=people` for users and `ou=groups` for groups; never let requests pick arbitrary absolute DNs.
+2. **Use DN builders.** Never concatenate commas or equals signs from untrusted input.
+3. **Align ACLs.** The service account should only have permissions needed on the respective OUs. Passing a valid DN to `LdapTemplate` does not bypass ACLs.
+4. **Limit exposed API data.** Full DNs can reveal organizational/OU structure; return them only when genuinely required by the contract and authorized for the caller.
+5. **Never log secrets.** Never write bind passwords or sensitive raw `Attributes` to traces. DNs and UIDs may also constitute personal data and must be protected per policy.
+6. **Protect transport.** Bind and perform data operations over LDAPS or StartTLS with TLS verification.
+7. **Verify entry existence when required.** Formatting a full DN string does not prove the user/group exists in the directory; if business rules require valid references, verify with lookup/scope/ACL accordingly.
+8. **Never mutate a singleton's base per request.** For multi-tenant apps, use explicit context/factory routing per data region with thorough tests.
+9. **Never use an empty base to bypass scope limits.** Select the directory naming context and search scope per business requirements.
 
-Khi kết hợp Spring Security LDAP, hãy phân biệt **bind DN của tài khoản dịch vụ** với DN của người dùng cần xác thực. Full DN được tạo để lưu `member` không tự cấp quyền hay chứng minh người dùng đã được xác thực.
+When combining with Spring Security LDAP, distinguish the **service account's bind DN** from the DN of the user being authenticated. A full DN constructed for `member` does not grant permissions or prove the user has authenticated.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercise
 
-**Bối cảnh:** một ứng dụng Spring Data LDAP lưu người dùng ở `ou=people` và nhóm ở `ou=groups`, với `ContextSource` base khác nhau ở dev/test/prod. Nhóm phát triển phải thêm nhân viên vào `groupOfNames` nhưng không được hardcode hậu tố `dc=...`.
+**Context:** a Spring Data LDAP application stores users under `ou=people` and groups under `ou=groups`, with different `ContextSource` bases in dev/test/prod. The development team must add employees to `groupOfNames` without hardcoding the `dc=...` suffix.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Cấu hình `spring.ldap.base` qua môi trường, dùng LDAP test có base `dc=test,dc=example,dc=org`.
-2. Tạo bean `PersonDnService` implements `BaseLdapNameAware`.
-3. Đăng ký `BaseLdapPathBeanPostProcessor`; giải thích vì sao chỉ implements interface chưa đủ.
-4. Viết `relativePersonDn("lan")` và `absolutePersonDn("lan")` bằng `LdapNameBuilder`; so sánh kết quả.
-5. Viết unit test cho base dev/test/prod khác nhau và cho trường hợp chưa được injection.
-6. Dùng `LdapTemplate.lookup(relativeDn, ...)` để đọc user từ directory test.
-7. Dùng `GroupMembershipService.addMember(...)` ghi full DN vào `member`, đọc lại và kiểm tra các giá trị thành viên khác không bị mất.
-8. Thử lỗi cố tình truyền full DN cho thao tác kỳ vọng relative DN; quan sát cách API/provider phản hồi và giải thích vì sao cần hợp đồng rõ ràng.
-9. Tạo hai `ContextSource` trong Spring test context, chỉ định `baseLdapPathSourceName`; giải thích tại sao singleton post-processor không phù hợp khi mỗi service cần base khác nhau.
-10. Thay triển khai bằng constructor injection `BaseLdapPathContextSource` và so sánh ưu/nhược điểm.
-11. Thêm test DN có ký tự đặc biệt với `LdapNameBuilder`, phân biệt escaping DN và escaping LDAP filter.
-12. Thực hiện xóa một giá trị `member` trong directory test, kiểm tra chính sách `groupOfNames` không cho bỏ thuộc tính MUST.
-13. Trình bày khi nào API nên trả full DN, khi nào nên trả UID ổn định, và rủi ro nếu DN thay đổi do rename/move.
+1. Configure `spring.ldap.base` via environment properties, using a test LDAP directory with base `dc=test,dc=example,dc=org`.
+2. Create a `PersonDnService` bean implementing `BaseLdapNameAware`.
+3. Register `BaseLdapPathBeanPostProcessor`; explain why implementing the interface alone is insufficient.
+4. Implement `relativePersonDn("lan")` and `absolutePersonDn("lan")` with `LdapNameBuilder`; compare the outputs.
+5. Write unit tests for different dev/test/prod bases and for the uninjected-base case.
+6. Use `LdapTemplate.lookup(relativeDn, ...)` to read the user from the test directory.
+7. Use `GroupMembershipService.addMember(...)` to write the full DN into `member`, read it back, and verify existing members are preserved.
+8. Intentionally trigger an error by passing a full DN to an operation expecting a relative DN; observe how the API/provider responds and explain why a clear contract matters.
+9. Define two `ContextSource` beans in a Spring test context and configure `baseLdapPathSourceName`; explain why a singleton post-processor is unsuitable when different services need different bases.
+10. Replace the implementation with constructor injection of `BaseLdapPathContextSource` and compare pros and cons.
+11. Add a test for DNs with special characters using `LdapNameBuilder`, distinguishing DN escaping from LDAP filter escaping.
+12. Remove a `member` value in the test directory and verify `groupOfNames` policy prevents removing the MUST attribute completely.
+13. Explain when an API should return a full DN, when it should return a stable UID, and the risks when a DN changes due to rename/move.
 
-**Tiêu chí hoàn thành:** người học nhận được base từ đúng `ContextSource`, phân biệt relative/full DN và dùng full DN đúng chỗ trong `member`, không lặp base, không ghép chuỗi DN/filter không an toàn và kiểm chứng thao tác với directory test.
+**Completion criteria:** you retrieve the base from the right `ContextSource`, distinguish relative vs. full DNs, use the full DN properly in `member`, avoid duplicating base, avoid unsafe DN/filter string concatenation, and verify operations against a test directory.
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and References
 
-**`BaseLdapPathAware` là API lịch sử cho phép Spring đưa base DN vào bean nhưng đã deprecated; ứng dụng hiện đại nên dùng `BaseLdapNameAware` với `LdapName`.** Để cơ chế tự injection hoạt động, bean phải được Spring quản lý và `BaseLdapPathBeanPostProcessor` phải được đăng ký. Nếu thích wiring tường minh, có thể lấy base qua `BaseLdapPathContextSource.getBaseLdapName()`.
+**`BaseLdapPathAware` is the historical API for Spring to inject the base DN into beans, now deprecated; modern applications should use `BaseLdapNameAware` with `LdapName`.** For automatic injection to work, the bean must be Spring-managed and `BaseLdapPathBeanPostProcessor` must be registered. If you prefer explicit wiring, obtain the base from `BaseLdapPathContextSource.getBaseLdapName()`.
 
-Trong phần lớn thao tác `LdapTemplate`, hãy **giữ DN tương đối** vì `ContextSource` đã biết base. Chỉ tạo **DN đầy đủ** khi dữ liệu hoặc hệ thống ngoài yêu cầu, chẳng hạn `member` trong `groupOfNames`. Dùng `LdapNameBuilder`, kiểm soát OU, định danh, ACL và schema; tránh lặp base hoặc coi full DN là quyền truy cập.
+For most `LdapTemplate` operations, **keep DNs relative** because `ContextSource` already knows the base. Construct **full DNs** only when data or external systems require them, such as `member` in `groupOfNames`. Use `LdapNameBuilder`, enforce OU boundaries, validation, ACLs, and schemas, and avoid duplicating the base or treating a full DN as authorization.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring LDAP — Configuration / Obtaining a Reference to the Base LDAP Path](https://docs.spring.io/spring-ldap/reference/configuration.html): giải thích relative DN, `BaseLdapNameAware` và `BaseLdapPathBeanPostProcessor`.
-- [BaseLdapPathAware API (deprecated)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/BaseLdapPathAware.html): interface cũ dùng `DistinguishedName`.
+- [Spring LDAP — Configuration / Obtaining a Reference to the Base LDAP Path](https://docs.spring.io/spring-ldap/reference/configuration.html): explains relative DNs, `BaseLdapNameAware`, and `BaseLdapPathBeanPostProcessor`.
+- [BaseLdapPathAware API (deprecated)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/BaseLdapPathAware.html): legacy interface using `DistinguishedName`.
 - [BaseLdapNameAware API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/BaseLdapNameAware.html): `setBaseLdapPath(LdapName)`.
-- [BaseLdapPathSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/BaseLdapPathSource.html): `getBaseLdapName()` và các getter khác.
-- [BaseLdapPathContextSource API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/BaseLdapPathContextSource.html): context source cung cấp base.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `LdapRepository` và giới hạn ánh xạ.
-- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cách biểu diễn/escaping DN.
-- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): escaping filter, phân biệt với DN.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify và cách định danh entry.
+- [BaseLdapPathSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/BaseLdapPathSource.html): `getBaseLdapName()` and other getters.
+- [BaseLdapPathContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/BaseLdapPathContextSource.html): base-providing context source.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, `@Entry`, `LdapRepository`, and mapping limits.
+- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [RFC 4515 — LDAP Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter escaping, distinct from DNs.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify, and entry identification.

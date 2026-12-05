@@ -1,14 +1,14 @@
-# DynamicProxyable và đổi đích truy cập của repository trong Spring Data Couchbase
+# DynamicProxyable and Switching Repository Targets in Spring Data Couchbase
 
-Trong một ứng dụng **Spring Data Couchbase**, repository thường được ánh xạ tới một scope và collection cố định qua cấu hình hoặc annotation. Tuy nhiên, có những trường hợp cùng một kiểu document và cùng bộ phương thức repository phải làm việc với nhiều tập dữ liệu: đơn hàng hiện hành và đơn hàng lưu trữ, dữ liệu ở các môi trường khác nhau, hay những vùng dữ liệu đã được phân quyền theo khách hàng.
+In a **Spring Data Couchbase** application, a repository is normally mapped to a fixed scope and collection via configuration or annotations. However, there are cases where the same document type and the same set of repository methods must work across multiple datasets: active orders and archived orders, data in different environments, or data partitions authorized per customer.
 
-Interface **`DynamicProxyable<REPO>`** của Spring Data Couchbase giải quyết tình huống này bằng cách cho repository tạo ra một **proxy truy cập với scope/collection được lựa chọn tại thời điểm gọi**. Hai phương thức quan trọng nhất là `withScope(String)` và `withCollection(String)`.
+Spring Data Couchbase's **`DynamicProxyable<REPO>`** interface solves this scenario by letting a repository produce an **access proxy with the scope/collection chosen at call time**. The two most important methods are `withScope(String)` and `withCollection(String)`.
 
-Bài thuộc chương **Scope và Collection** của module `SPRING_DATA_COUCHBASE`. Bạn sẽ học cách khai báo repository hỗ trợ lựa chọn động, hiểu thứ tự ưu tiên của cơ chế định tuyến, thực hiện CRUD và query đúng keyspace, áp dụng với reactive repository và nhận diện rủi ro về chỉ mục, quyền, TTL, CAS và tính nhất quán.
+This lesson belongs to the **Scopes and Collections** chapter of the `SPRING_DATA_COUCHBASE` module. You will learn how to declare a repository supporting dynamic selection, understand the precedence order of routing mechanisms, execute CRUD and queries on the right keyspace, apply it to reactive repositories, and identify risks around indexes, permissions, TTL, CAS, and consistency.
 
-## 1. Bài toán: một repository, nhiều nơi lưu document
+## 1. The Problem: One Repository, Multiple Document Locations
 
-Giả sử bucket `shop` chứa các scope và collection sau:
+Suppose the `shop` bucket contains the following scopes and collections:
 
 ```text
 Bucket: shop
@@ -21,36 +21,36 @@ Bucket: shop
     └── Collection: orders_history
 ```
 
-Repository đơn hàng bình thường dùng `shop.commerce.orders`. Khi chức năng tra cứu lịch sử chạy, ta muốn sử dụng **cùng các phương thức repository** để đọc `shop.archive.orders_history`.
+The standard order repository uses `shop.commerce.orders`. When the historical lookup feature runs, we want to use **the same repository methods** to read `shop.archive.orders_history`.
 
-Ví dụ hai vị trí có cùng document key `order::1001`:
+Example of two locations sharing the same document key `order::1001`:
 
-| Keyspace | Document key | Giá trị `status` minh họa |
+| Keyspace | Document Key | Sample `status` Value |
 | --- | --- | --- |
 | `shop.commerce.orders` | `order::1001` | `CONFIRMED` |
 | `shop.archive.orders_history` | `order::1001` | `ARCHIVED` |
 
-Đây là **hai document độc lập**. Key của Couchbase chỉ định danh duy nhất trong một collection; thay đổi scope hoặc collection làm thay đổi không gian khóa được truy cập.
+These are **two independent documents**. A Couchbase key is unique only within a single collection; changing the scope or collection changes the keyspace being accessed.
 
-Có thể tạo hai repository riêng với `@Scope` và `@Collection`, nhưng khi các collection có cùng model và cùng thao tác, việc lặp lại nhiều interface làm mã kém gọn. `DynamicProxyable` là một lựa chọn cho những trường hợp cần **định tuyến repository theo ngữ cảnh của lời gọi**.
+You could create two separate repositories with `@Scope` and `@Collection`, but when collections share the same model and operations, repeating multiple interfaces makes the codebase less concise. `DynamicProxyable` is an option for cases that require **routing a repository based on the invocation context**.
 
-## 2. DynamicProxyable là gì?
+## 2. What Is DynamicProxyable?
 
-`DynamicProxyable<REPO>` là một interface trong package:
+`DynamicProxyable<REPO>` is an interface in the package:
 
 ```java
 import org.springframework.data.couchbase.repository.DynamicProxyable;
 ```
 
-Các phương thức chính theo Javadoc Spring Data Couchbase:
+Main methods according to the Spring Data Couchbase Javadoc:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return Type | Meaning |
 | --- | --- | --- |
-| `withScope(String scope)` | `REPO` | Trả về một đối tượng repository có scope được chỉ định. |
-| `withCollection(String collection)` | `REPO` | Trả về một đối tượng repository có collection được chỉ định. |
-| `withOptions(CommonOptions<?> options)` | `REPO` | Trả về repository với tùy chọn SDK chung, dành cho các nhu cầu nâng cao. |
+| `withScope(String scope)` | `REPO` | Returns a repository instance with the specified scope. |
+| `withCollection(String collection)` | `REPO` | Returns a repository instance with the specified collection. |
+| `withOptions(CommonOptions<?> options)` | `REPO` | Returns a repository with common SDK options, for advanced use cases. |
 
-Ký hiệu generic **`REPO` phải là kiểu interface repository cụ thể** mà bạn đang định nghĩa. Ví dụ:
+The generic type parameter **`REPO` must be the exact repository interface type** you are defining. For example:
 
 ```java
 public interface OrderRepository
@@ -59,17 +59,17 @@ public interface OrderRepository
 }
 ```
 
-Ở đây, `DynamicProxyable<OrderRepository>` cho phép kết quả của `withScope()` và `withCollection()` vẫn có kiểu **`OrderRepository`**, nên vẫn gọi được `findById()`, `save()` và các finder tùy chỉnh.
+Here, `DynamicProxyable<OrderRepository>` ensures the return type of `withScope()` and `withCollection()` remains **`OrderRepository`**, so you can still invoke `findById()`, `save()`, and custom finders.
 
-Cách này được tài liệu Spring Data Couchbase hỗ trợ cho cả repository **imperative** (`CouchbaseRepository`) và **reactive** (`ReactiveCouchbaseRepository`). Yêu cầu nền cho Scope/Collection là Couchbase Server **7.0 trở lên** và Spring Data Couchbase **4.3.1 trở lên**; kiểm tra phiên bản cụ thể của dự án khi áp dụng.
+This approach is documented in Spring Data Couchbase for both **imperative** (`CouchbaseRepository`) and **reactive** (`ReactiveCouchbaseRepository`) repositories. The baseline requirements for Scopes/Collections are Couchbase Server **7.0 or later** and Spring Data Couchbase **4.3.1 or later**; verify your project's exact versions when applying this.
 
-**Phân biệt:** `DynamicProxyable` là cơ chế của **repository Spring Data**, không phải class tạo Couchbase scope/collection mới và không phải Java SDK `Collection`.
+**Distinction:** `DynamicProxyable` is a **Spring Data repository** mechanism, not a class that creates new Couchbase scopes/collections and not the Java SDK `Collection`.
 
-## 3. Ví dụ đầy đủ: khai báo entity và repository
+## 3. Complete Example: Declaring the Entity and Repository
 
-### 3.1. Entity đơn hàng
+### 3.1. Order Entity
 
-Một document dùng chung cho đơn hàng hiện hành và bản lưu trữ:
+A shared document for active orders and archived records:
 
 ```java
 package example.shop;
@@ -121,9 +121,9 @@ public class OrderDocument {
 }
 ```
 
-Entity không cố định `@Scope` hay `@Collection`. Phạm vi mặc định sẽ đến từ cấu hình và annotation ở các cấp khác; khi cần, lời gọi `withScope()`/`withCollection()` sẽ chọn nơi khác.
+The entity does not hardcode `@Scope` or `@Collection`. The default scope comes from configuration and annotations at other levels; when needed, `withScope()`/`withCollection()` calls select a different target.
 
-### 3.2. Repository vừa có CRUD vừa có khả năng định tuyến động
+### 3.2. A Repository Supporting Both CRUD and Dynamic Routing
 
 ```java
 package example.shop;
@@ -147,17 +147,17 @@ public interface OrderRepository
 }
 ```
 
-Có ba điểm cần chú ý:
+Three points to note:
 
-1. `CouchbaseRepository<OrderDocument, String>` mang lại các thao tác chuẩn như `save`, `findById`, `existsById`, `deleteById`.
-2. `DynamicProxyable<OrderRepository>` bổ sung `withScope` và `withCollection` với kiểu trả về đúng interface.
-3. `@Scope("commerce")` và `@Collection("orders")` khai báo **đích mặc định** của repository. Hai annotation này thuộc package `org.springframework.data.couchbase.repository`, khác với `org.springframework.context.annotation.Scope` dùng cho Spring bean.
+1. `CouchbaseRepository<OrderDocument, String>` provides standard operations such as `save`, `findById`, `existsById`, and `deleteById`.
+2. `DynamicProxyable<OrderRepository>` adds `withScope` and `withCollection` returning the exact interface type.
+3. `@Scope("commerce")` and `@Collection("orders")` declare the repository's **default target**. These two annotations belong to the `org.springframework.data.couchbase.repository` package, distinct from `org.springframework.context.annotation.Scope` used for Spring beans.
 
-Với bucket ứng dụng được cấu hình là `shop`, lời gọi `orderRepository.findById(id)` thông thường sẽ đọc từ `shop.commerce.orders`.
+With the application bucket configured as `shop`, a regular `orderRepository.findById(id)` call reads from `shop.commerce.orders`.
 
-## 4. Dùng withScope() và withCollection() để đổi đích
+## 4. Using withScope() and withCollection() to Switch Targets
 
-Ví dụ một service cần đọc đơn hàng hiện hành và đơn hàng lịch sử:
+Example of a service that reads both active and historical orders:
 
 ```java
 package example.shop;
@@ -188,16 +188,16 @@ public class OrderLookupService {
 }
 ```
 
-Giả sử bucket là `shop`, kết quả định tuyến:
+Assuming bucket `shop`, the routing result is:
 
-| Lệnh gọi | Scope | Collection |
+| Call | Scope | Collection |
 | --- | --- | --- |
 | `orderRepository.findById(id)` | `commerce` | `orders` |
 | `orderRepository.withScope("archive").withCollection("orders_history").findById(id)` | `archive` | `orders_history` |
 
-Lệnh `withScope(...)` và `withCollection(...)` trả về **một repository proxy đã được cấu hình lựa chọn phạm vi**. Hãy sử dụng đối tượng trả về cho thao tác cần đổi đích. Không cần thay annotation trên interface và không nên coi đây là lệnh thay cấu hình chung của ứng dụng.
+`withScope(...)` and `withCollection(...)` return **a repository proxy configured with the selected scope**. Use the returned object for the operation that needs the target change. There is no need to alter interface annotations, and this should not be treated as changing the global application configuration.
 
-Có thể tách proxy thành biến để mã dễ đọc:
+You can extract the proxy into a variable for readability:
 
 ```java
 OrderRepository historicalOrders = orderRepository
@@ -208,21 +208,21 @@ Optional<OrderDocument> oldOrder =
         historicalOrders.findById("order::1001");
 ```
 
-Biến `historicalOrders` tiếp tục dùng được các phương thức của `OrderRepository`, bao gồm các finder được khai báo trên interface.
+The `historicalOrders` variable can continue calling `OrderRepository` methods, including custom finders declared on the interface.
 
-**Thói quen tốt:** tạo proxy có đích rõ ràng trong phạm vi xử lý cần dùng, hoặc truyền proxy đã cấu hình tới lớp chịu trách nhiệm tương ứng. Tránh dùng chung một tham chiếu proxy định tuyến động cho nhiều luồng có yêu cầu truy cập khác nhau nếu luồng sử dụng chưa được thiết kế, kiểm thử và quản lý rõ.
+**Good practice:** create a proxy with a clear target within the processing scope where it is needed, or pass the configured proxy to the responsible layer. Avoid sharing a single dynamically routed proxy reference across multiple flows with different access requirements unless its usage is explicitly designed, tested, and managed.
 
-## 5. Chọn cả scope lẫn collection: không tách rời keyspace
+## 5. Selecting Both Scope and Collection: Do Not Split the Keyspace
 
-Spring Data có thể kế thừa tên collection từ annotation hoặc cấu hình nếu bạn chỉ gọi `withScope(...)`. Điều này chỉ phù hợp khi **collection còn hiệu lực thực sự tồn tại trong scope mới**.
+Spring Data can inherit the collection name from annotations or configuration if you call only `withScope(...)`. This works only when **the effective collection name actually exists in the new scope**.
 
-Ví dụ repository mặc định dùng `commerce.orders`:
+For example, a repository defaulting to `commerce.orders`:
 
 ```java
 OrderRepository archive = orderRepository.withScope("archive");
 ```
 
-Nếu không có override collection nào khác, `archive` có thể tiếp tục sử dụng tên collection `orders`. Nhưng cấu trúc ví dụ của chúng ta chỉ có `archive.orders_history`. Vì vậy, cách rõ ràng là:
+If there is no other collection override, `archive` may continue using the collection name `orders`. However, our example structure only has `archive.orders_history`. Therefore, the explicit approach is:
 
 ```java
 OrderRepository archive = orderRepository
@@ -230,32 +230,32 @@ OrderRepository archive = orderRepository
         .withCollection("orders_history");
 ```
 
-Cũng tương tự, nếu chỉ đổi collection trong scope hiện hành:
+Similarly, if changing only the collection within the current scope:
 
 ```java
 OrderRepository anotherCollection =
         orderRepository.withCollection("orders_backup");
 ```
 
-Lệnh này chỉ có ý nghĩa khi `commerce.orders_backup` **đã tồn tại** và đúng với nghiệp vụ. Đừng giả định rằng `withCollection` tự tạo collection hoặc sao chép dữ liệu.
+This call only makes sense if `commerce.orders_backup` **already exists** and matches the business intent. Do not assume `withCollection` creates the collection or copies data.
 
-### Cặp scope và collection hợp lệ
+### Valid Scope and Collection Pairs
 
-| Scope | Collection | Hợp lệ? |
+| Scope | Collection | Valid? |
 | --- | --- | --- |
-| `_default` | `_default` | Có, collection mặc định của bucket. |
-| `_default` | `audit` | Có, nếu `audit` đã được tạo. |
-| `commerce` | `orders` | Có, nếu cả hai tài nguyên đã được tạo. |
-| `archive` | `orders_history` | Có, nếu cả hai tài nguyên đã được tạo. |
-| `archive` | `_default` | **Không**: scope tùy chỉnh không có collection `_default`. |
+| `_default` | `_default` | Yes, the bucket's default collection. |
+| `_default` | `audit` | Yes, if `audit` has already been created. |
+| `commerce` | `orders` | Yes, if both resources have been created. |
+| `archive` | `orders_history` | Yes, if both resources have been created. |
+| `archive` | `_default` | **No**: custom scopes do not have a `_default` collection. |
 
-Việc chọn scope tùy chỉnh đòi hỏi collection tùy chỉnh phù hợp. Tên đầy đủ của nơi lưu là `bucket.scope.collection`; chọn sai bất kỳ thành phần nào cũng có thể khiến thao tác đọc/ghi không tìm thấy dữ liệu như mong đợi.
+Selecting a custom scope requires a valid custom collection. The full storage path is `bucket.scope.collection`; getting any component wrong can prevent reads/writes from finding the expected data.
 
-## 6. Không chỉ đọc: save, delete và các finder cũng đổi đích
+## 6. Not Just Reads: save, delete, and Finders Also Switch Targets
 
-Vì proxy có kiểu `OrderRepository`, nó cung cấp cả những lệnh repository gốc.
+Because the proxy has type `OrderRepository`, it exposes all original repository commands as well.
 
-### Lưu document vào collection lịch sử
+### Saving a Document to the Archive Collection
 
 ```java
 OrderDocument snapshot = new OrderDocument(
@@ -271,11 +271,11 @@ OrderRepository archiveRepo = orderRepository
 archiveRepo.save(snapshot);
 ```
 
-Lệnh `save(snapshot)` ghi vào `shop.archive.orders_history`, theo mapping của repository và proxy đang dùng. **Nó không tự xóa bản ghi ở `shop.commerce.orders`**.
+`save(snapshot)` writes to `shop.archive.orders_history`, according to the repository mapping and active proxy. **It does not automatically delete the record in `shop.commerce.orders`**.
 
-Nếu cần một quy trình lưu trữ thật, có thể phải đọc bản hiện hành, tạo bản lưu, kiểm tra kết quả và xử lý bản hiện hành theo chính sách. Khi có thao tác nhiều document và yêu cầu nguyên tử, cần nghiên cứu cơ chế transaction tương ứng của Couchbase.
+If a true archival workflow is needed, you may need to read the active record, write the archive copy, verify the result, and handle the active record according to policy. When multiple documents must be updated atomically, examine Couchbase's corresponding transaction mechanisms.
 
-### Truy vấn theo thuộc tính
+### Querying by Property
 
 ```java
 List<OrderDocument> current = orderRepository
@@ -287,9 +287,9 @@ List<OrderDocument> archived = orderRepository
         .findByStatus("ARCHIVED");
 ```
 
-Finder `findByStatus` được Spring Data suy ra từ tên phương thức, thường dùng SQL++ và cần **chỉ mục phù hợp trên đúng collection được chọn**. Một repository động không làm chỉ mục của collection hiện hành có hiệu lực trên collection lưu trữ.
+The `findByStatus` finder is derived by Spring Data from the method name, usually uses SQL++, and requires **an appropriate index on the exact selected collection**. A dynamic repository does not make the active collection's index valid for the archive collection.
 
-### Xóa theo ID tại đúng nơi
+### Deleting by ID in the Right Place
 
 ```java
 orderRepository
@@ -298,24 +298,24 @@ orderRepository
         .deleteById("order::1001");
 ```
 
-Thao tác trên không đụng đến document cùng key tại `commerce.orders`. Trong hệ thống thực, cần kiểm tra quyền và điều kiện nghiệp vụ trước khi xóa.
+This operation does not touch the document sharing the same key in `commerce.orders`. In a real system, verify permissions and business preconditions before deleting.
 
-**Kết luận kỹ thuật:** việc chọn phạm vi động tác động tới các thao tác truy cập repository dùng proxy tương ứng. Nó không phải một thao tác đọc đặc biệt; các lệnh ghi cũng có thể hướng tới đích mới.
+**Technical conclusion:** dynamic scope selection affects repository operations executed through that proxy. It is not a read-only trick; write operations are also routed to the new target.
 
-## 7. Thứ tự ưu tiên so với annotation và cấu hình
+## 7. Precedence Relative to Annotations and Configuration
 
-Spring Data Couchbase cung cấp nhiều cách chọn scope/collection, và chúng có thứ tự ưu tiên. Theo tài liệu chính thức, từ cao xuống thấp:
+Spring Data Couchbase provides multiple ways to select a scope/collection, and they follow a precedence order. According to the official documentation, from highest to lowest:
 
-| Thứ tự | Cơ chế | Ví dụ |
+| Order | Mechanism | Example |
 | --- | --- | --- |
-| **1** | Fluent API của thao tác Template | `inScope(...).inCollection(...)` |
-| **2** | Repository/Template proxy với phạm vi được chọn | `withScope(...).withCollection(...)` |
-| **3** | Annotation trên phương thức repository | `@Scope` / `@Collection` tại finder |
-| **4** | Annotation trên repository interface | `@Scope` / `@Collection` trên interface |
-| **5** | Annotation trên entity | `@Scope` / `@Collection` trên class `@Document` |
-| **6** | Cấu hình ứng dụng | `getScopeName()` hoặc thuộc tính scope tương ứng |
+| **1** | Fluent API on a Template operation | `inScope(...).inCollection(...)` |
+| **2** | Repository/Template proxy with selected scope | `withScope(...).withCollection(...)` |
+| **3** | Annotation on a repository method | `@Scope` / `@Collection` on a finder |
+| **4** | Annotation on a repository interface | `@Scope` / `@Collection` on the interface |
+| **5** | Annotation on an entity | `@Scope` / `@Collection` on the `@Document` class |
+| **6** | Application configuration | `getScopeName()` or the corresponding scope property |
 
-Ví dụ repository có annotation:
+Example repository with annotations:
 
 ```java
 @Scope("commerce")
@@ -330,9 +330,9 @@ public interface OrderRepository
 }
 ```
 
-Khi gọi trực tiếp `orderRepository.findByStatus("ARCHIVED")`, annotation cấp **phương thức** có ưu tiên hơn annotation cấp interface, nên phương thức chọn `archive.orders_history`.
+When calling `orderRepository.findByStatus("ARCHIVED")` directly, the **method-level** annotation takes precedence over the interface-level annotation, so the method selects `archive.orders_history`.
 
-Nhưng với:
+However, with:
 
 ```java
 List<OrderDocument> result = orderRepository
@@ -341,20 +341,20 @@ List<OrderDocument> result = orderRepository
         .findByStatus("CONFIRMED");
 ```
 
-Giá trị từ `withScope/withCollection` có ưu tiên **cao hơn annotation cấp phương thức**, do đó lời gọi qua proxy đã chọn `commerce.orders`.
+Values from `withScope/withCollection` have **higher precedence than method-level annotations**, so the call via the proxy selects `commerce.orders`.
 
-**Đọc code theo thứ tự:** xác định repository được gọi có phải proxy tạo qua `withScope/withCollection` không, sau đó mới xét annotation trên method, interface, entity và cấu hình nền. Tránh nhìn riêng `@Scope` trên một lớp rồi kết luận toàn bộ thao tác chắc chắn truy cập scope đó.
+**Read code in precedence order:** check whether the repository being invoked is a proxy created via `withScope/withCollection`, and only then check method, interface, entity annotations, and baseline configuration. Avoid looking solely at `@Scope` on a class and assuming every operation targets that scope.
 
-## 8. DynamicProxyable so với repository cố định và CouchbaseTemplate
+## 8. DynamicProxyable vs. Fixed Repositories and CouchbaseTemplate
 
-| Cách tiếp cận | Điểm mạnh | Trường hợp dùng |
+| Approach | Strengths | When to Use |
 | --- | --- | --- |
-| Repository có `@Scope/@Collection` cố định | Mã dễ lần theo, ranh giới dữ liệu rõ ràng | Một nghiệp vụ luôn dùng cùng collection. |
-| Repository mở rộng `DynamicProxyable` | Tái sử dụng cùng API repository, chọn đích khi gọi | Cùng entity/finder dùng cho current và archive. |
-| `CouchbaseTemplate` với `inScope/inCollection` | Điều khiển từng thao tác, dựng query hoặc KV linh hoạt | Các thao tác đặc thù không biểu diễn thuận tiện qua repository. |
-| `ReactiveCouchbaseRepository` + `DynamicProxyable` | Cơ chế chọn đích tương tự, trả về publisher | Luồng dữ liệu reactive cần chọn scope/collection. |
+| Repository with fixed `@Scope/@Collection` | Easy-to-trace code, clear data boundaries | A domain always uses the same collection. |
+| Repository extending `DynamicProxyable` | Reuses the same repository API, chooses target at call time | Same entity/finders used for both current and archive. |
+| `CouchbaseTemplate` with `inScope/inCollection` | Per-operation control, flexible query or KV construction | Specialized operations not conveniently expressed via a repository. |
+| `ReactiveCouchbaseRepository` + `DynamicProxyable` | Similar target-selection mechanism, returns publishers | Reactive data flows requiring scope/collection selection. |
 
-Ví dụ lựa chọn qua Template:
+Example selection via Template:
 
 ```java
 OrderDocument current = couchbaseTemplate
@@ -364,7 +364,7 @@ OrderDocument current = couchbaseTemplate
         .one("order::1001");
 ```
 
-Ví dụ tương đương về ý định qua repository động:
+Conceptually equivalent example via dynamic repository:
 
 ```java
 Optional<OrderDocument> current = orderRepository
@@ -373,13 +373,13 @@ Optional<OrderDocument> current = orderRepository
         .findById("order::1001");
 ```
 
-Cách trả kết quả khác nhau theo API; mục đích chọn keyspace giống nhau. Khi cần query nhiều điều kiện, các API `CouchbaseTemplate` có thể kiểm soát tiêu chí truy vấn chi tiết hơn.
+The return types differ by API; the keyspace-selection goal is the same. When multi-condition queries are required, `CouchbaseTemplate` APIs provide finer-grained control over query criteria.
 
-**Không nên chuyển toàn bộ repository sang định tuyến động chỉ vì tính năng này tồn tại.** Nếu toàn hệ thống luôn dùng `commerce.orders`, annotation tĩnh đơn giản và dễ bảo trì hơn. Chỉ dùng lựa chọn động khi thực sự có nhiều đích và có quy tắc chọn rõ ràng.
+**Do not convert every repository to dynamic routing just because the feature exists.** If the entire system always uses `commerce.orders`, static annotations are simpler and easier to maintain. Use dynamic selection only when multiple targets truly exist and selection rules are explicit.
 
-## 9. Sử dụng với ReactiveCouchbaseRepository
+## 9. Using with ReactiveCouchbaseRepository
 
-`DynamicProxyable` cũng có thể được gắn vào interface `ReactiveCouchbaseRepository`. Mẫu ví dụ:
+`DynamicProxyable` can also be attached to a `ReactiveCouchbaseRepository` interface. Example template:
 
 ```java
 package example.shop;
@@ -401,7 +401,7 @@ public interface ReactiveOrderRepository
 }
 ```
 
-Lời gọi:
+Calls:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -418,13 +418,13 @@ Flux<OrderDocument> many = reactiveOrderRepository
         .findByStatus("ARCHIVED");
 ```
 
-- `Mono<OrderDocument>` biểu diễn luồng tối đa một document.
-- `Flux<OrderDocument>` biểu diễn luồng nhiều document.
-- Lựa chọn scope/collection vẫn phải phù hợp với nơi dữ liệu thực sự tồn tại và quyền được cấp.
-- Việc tạo `Mono` hoặc `Flux` không xác nhận một thao tác đã hoàn thành; luồng reactive cần được subscribe/tiêu thụ bởi tầng gọi thích hợp.
-- Không nên gọi `block()` trên event loop của một ứng dụng reactive chỉ để lấy kết quả đồng bộ.
+- `Mono<OrderDocument>` represents a stream of at most one document.
+- `Flux<OrderDocument>` represents a stream of multiple documents.
+- Scope/collection selection must still match where the data actually exists and what permissions are granted.
+- Constructing a `Mono` or `Flux` does not confirm an operation has completed; the reactive stream must be subscribed to/consumed by the appropriate caller layer.
+- Do not call `block()` on the event loop of a reactive application simply to obtain synchronous results.
 
-Có thể kết hợp repository dynamic với Reactor trong service:
+You can combine a dynamic repository with Reactor inside a service:
 
 ```java
 public Mono<OrderDocument> loadArchived(
@@ -437,13 +437,13 @@ public Mono<OrderDocument> loadArchived(
 }
 ```
 
-Không cần tạo một entity riêng chỉ vì dùng reactive. Reactive ảnh hưởng mô hình xử lý bất đồng bộ; quy tắc bucket/scope/collection của document không thay đổi.
+There is no need to create a separate entity just because you are using reactive. Reactive affects the asynchronous processing model; document bucket/scope/collection rules remain unchanged.
 
-## 10. Chỉ mục và SQL++ khi repository đổi collection
+## 10. Indexes and SQL++ When a Repository Switches Collections
 
-Couchbase thường truy cập theo **KV** khi thao tác trên một document đã biết ID, ví dụ `findById`. Những finder theo thuộc tính như `findByCustomerId` hoặc `findByStatus` thường được Spring Data chuyển thành truy vấn **SQL++** (tên cũ N1QL).
+Couchbase typically uses **KV** access when operating on a document with a known ID, such as `findById`. Property-based finders such as `findByCustomerId` or `findByStatus` are generally translated by Spring Data into **SQL++** (formerly N1QL) queries.
 
-Ví dụ cùng một điều kiện lọc trên hai keyspace:
+Example of the same filter condition across two keyspaces:
 
 ```sql
 SELECT META(o).id AS documentId, o.status
@@ -457,7 +457,7 @@ FROM `shop`.`archive`.`orders_history` AS h
 WHERE h.customerId = "customer::42";
 ```
 
-Câu SQL++ nên chỉ rõ bucket, scope và collection nếu thực thi bên ngoài ngữ cảnh query được cấu hình sẵn. Chỉ mục cũng phải tạo **trên collection tương ứng**:
+SQL++ statements should specify the bucket, scope, and collection if executed outside a preconfigured query context. Indexes must also be created **on the corresponding collection**:
 
 ```sql
 CREATE INDEX ix_orders_customer
@@ -467,17 +467,17 @@ CREATE INDEX ix_history_customer
 ON `shop`.`archive`.`orders_history`(customerId);
 ```
 
-Nếu repository dùng một finder trên `orders_history` mà index chỉ tồn tại tại `commerce.orders`, truy vấn có thể không có chỉ mục thích hợp để thực thi hoặc gặp vấn đề hiệu năng.
+If a repository runs a finder on `orders_history` while the index exists only on `commerce.orders`, the query may lack a suitable index to execute or suffer performance issues.
 
-**Lưu ý mapping:** Spring Data có thể lưu metadata phân biệt kiểu entity. Nếu dữ liệu lịch sử được chép bằng SDK trực tiếp mà làm mất metadata cần thiết, một query repository có thể trả kết quả khác so với câu SQL++ tự viết. Khi di chuyển document giữa các collection, cần xác minh cấu trúc và metadata thực tế.
+**Mapping note:** Spring Data may store entity type-discriminator metadata. If historical data was copied using the raw SDK and lost the required metadata, a repository query may return different results than a hand-written SQL++ query. When moving documents between collections, verify the actual structure and metadata.
 
-### Consistency khi tìm ngay sau ghi
+### Consistency When Querying Immediately After a Write
 
-Sau khi `save` một document mới bằng KV, một truy vấn SQL++ có thể tạm thời chưa thấy document nếu index chưa bắt kịp mutation. Vì vậy, khi truy vấn sau ghi, cần kiểm tra cả **đường dẫn keyspace** lẫn mức scan consistency; không mặc định mọi hiện tượng “chưa thấy dữ liệu” đều do `DynamicProxyable` chọn sai nơi.
+After `save` writes a new document via KV, a SQL++ query might temporarily miss the document if the index has not yet caught up with the mutation. Therefore, when querying immediately after a write, check both the **keyspace path** and the scan consistency level; do not assume every "data not found" symptom means `DynamicProxyable` picked the wrong location.
 
-## 11. Thiết kế chọn đích an toàn trong ứng dụng nhiều tenant
+## 11. Designing Safe Target Selection in Multi-Tenant Applications
 
-Giả sử ứng dụng hỗ trợ hai tập đơn hàng: current và archive. Thay vì nhận tên scope và collection tùy ý từ HTTP request, service nên ánh xạ từ một tập lựa chọn được phép:
+Suppose an application supports two order datasets: current and archive. Instead of accepting arbitrary scope and collection names from an HTTP request, the service should map from an allowed set of options:
 
 ```java
 public enum OrderDataSet {
@@ -502,35 +502,35 @@ public OrderRepository selectRepository(
 }
 ```
 
-Ví dụ trên dùng cú pháp `switch` expression của Java hiện đại. Nếu ứng dụng dùng Java cũ hơn, có thể thay bằng `switch` thông thường.
+The example above uses modern Java `switch` expression syntax. If the application uses an older Java version, it can be replaced with a standard `switch`.
 
-Việc chọn dataset vẫn phải đi kèm **kiểm tra quyền của người dùng** ở service: không phải ai cũng được phép xem đơn hàng lưu trữ. Quyền Couchbase của tài khoản dịch vụ cũng cần giới hạn phù hợp ở cấp bucket/scope/collection.
+Dataset selection must still be paired with **user authorization checks** in the service: not every user is allowed to view archived orders. The service account's Couchbase permissions should also be appropriately restricted at the bucket/scope/collection level.
 
-Với nhiều tenant, không nên chỉ lấy `tenantId` từ request rồi ghép thẳng thành tên scope:
+In multi-tenant systems, do not take `tenantId` from a request and interpolate it directly into a scope name:
 
 ```java
-// Không nên dùng trực tiếp dữ liệu không đáng tin cậy:
+// Do not pass untrusted input directly:
 OrderRepository selected = orderRepository
         .withScope(requestedScope)
         .withCollection(requestedCollection);
 ```
 
-Cần kiểm tra người dùng có quyền truy cập tenant được yêu cầu, sử dụng ánh xạ tenant → keyspace do hệ thống kiểm soát, và chỉ cho phép các tên đã được provision. **DynamicProxyable chỉ chọn vị trí dữ liệu, không tự thực hiện tenant isolation hay authorization.**
+Verify that the user is authorized to access the requested tenant, use a system-controlled tenant → keyspace mapping, and allow only provisioned names. **`DynamicProxyable` only selects the data location; it does not enforce tenant isolation or authorization.**
 
-## 12. TTL, CAS, transaction và chuyển dữ liệu
+## 12. TTL, CAS, Transactions, and Data Migration
 
-Một số tính chất dữ liệu **không tự thay đổi** chỉ vì repository đã đổi keyspace:
+Several data properties **do not automatically change** just because a repository switched keyspaces:
 
-| Khía cạnh | Ý nghĩa khi đổi scope/collection |
+| Aspect | Meaning When Switching Scope/Collection |
 | --- | --- |
-| **TTL/expiry** | Mỗi document có thể có expiry riêng. Chọn collection khác không tự bảo toàn expiry của bản dữ liệu cũ. |
-| **CAS** | Mỗi document có phiên bản/CAS riêng trong collection của nó. Hai document cùng ID ở hai collection không chia sẻ CAS. |
-| **Transaction** | Ghi nhiều document/collection có yêu cầu nguyên tử phải dùng cơ chế transaction phù hợp với phiên bản Couchbase và API của ứng dụng. |
-| **Index** | Index được xây dựng theo collection; cần tạo index riêng cho keyspace mới. |
-| **RBAC** | Service account phải có quyền thao tác trên keyspace được chọn. |
-| **Migration** | `withScope()`/`withCollection()` không tạo scope, không tạo collection và không chuyển tài liệu cũ. |
+| **TTL/expiry** | Each document can have its own expiry. Choosing another collection does not automatically preserve the old record's expiry. |
+| **CAS** | Each document has its own version/CAS within its collection. Two documents with the same ID in two collections do not share CAS. |
+| **Transactions** | Atomic writes across multiple documents/collections require an appropriate transaction mechanism supported by your Couchbase version and application API. |
+| **Indexes** | Indexes are built per collection; separate indexes must be created for the new keyspace. |
+| **RBAC** | The service account must have permissions to operate on the selected keyspace. |
+| **Migration** | `withScope()`/`withCollection()` do not create scopes, do not create collections, and do not move old documents. |
 
-Ví dụ, nếu hệ thống muốn chuyển một đơn hàng từ current sang archive, chỉ gọi:
+For example, if the system wants to move an order from current to archive, merely calling:
 
 ```java
 orderRepository
@@ -539,39 +539,39 @@ orderRepository
         .save(order);
 ```
 
-là **chưa đủ để “di chuyển”**: document ở `commerce.orders` vẫn tồn tại trừ khi có bước xử lý khác. Quy trình chuyển dữ liệu cần xác định cách xử lý việc ghi đồng thời, điều kiện thành công, chính sách TTL, cấu trúc document và khả năng quay lại.
+is **not enough to "move" it**: the document in `commerce.orders` still exists unless another step handles it. A data migration process must define how to handle concurrent writes, success criteria, TTL policies, document structure, and rollback capability.
 
-Khi cần tránh ghi đè cạnh tranh, cân nhắc phiên bản entity với `@Version` hoặc API CAS phù hợp. Ghi bằng repository proxy ở một collection không cho phép dùng CAS của document khác trong collection kia để tạo một quy trình cập nhật nguyên tử.
+When preventing concurrent overwrites is necessary, consider entity versioning with `@Version` or appropriate CAS APIs. Writing through a repository proxy in one collection cannot use the CAS of a different document in another collection to form an atomic update workflow.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không gọi được `withScope()` hoặc `withCollection()` trên repository. | Interface chưa mở rộng `DynamicProxyable<ChínhRepository>` hoặc phiên bản dependency chưa hỗ trợ. | Xem định nghĩa interface, import và phiên bản Spring Data Couchbase. |
-| Có `DynamicProxyable` nhưng lỗi kiểu trả về. | Tham số generic không phải kiểu repository hiện tại. | Dùng `DynamicProxyable<OrderRepository>` khi interface là `OrderRepository`. |
-| `findById` không thấy document dù Console có cùng key. | Proxy chọn scope/collection khác nơi dữ liệu tồn tại. | So sánh đầy đủ `bucket.scope.collection` và ID. |
-| Chỉ gọi `withScope("archive")` rồi gặp lỗi collection. | Tên collection kế thừa là `orders` nhưng archive chỉ có `orders_history`. | Gọi đủ cả `withScope` và `withCollection`. |
-| `findById` hoạt động, `findByStatus` lỗi. | Query SQL++ thiếu index hoặc quyền Query ở collection mới. | Kiểm tra index, keyspace và quyền. |
-| Vừa lưu xong chưa thấy document khi tìm theo thuộc tính. | Độ trễ cập nhật secondary index. | Kiểm tra bằng KV theo ID, sau đó xem scan consistency. |
-| Repository không sử dụng annotation trên method như dự kiến. | Proxy động với `withScope/withCollection` có ưu tiên cao hơn annotation. | Kiểm tra thứ tự ưu tiên và nơi tạo proxy. |
-| Một tenant thấy dữ liệu tenant khác. | Ánh xạ tenant → keyspace hoặc phân quyền ứng dụng sai. | Rà soát authorization, allowlist, cấu hình RBAC. |
-| Dữ liệu đã `save` sang archive nhưng current vẫn còn. | `save` không phải thao tác move. | Thiết kế migration/sao chép và bước xóa riêng nếu nghiệp vụ yêu cầu. |
-| Dữ liệu tạo bằng SDK thô không hiện qua finder repository. | Mapping metadata hoặc cấu trúc document không phù hợp. | Kiểm tra các field thực tế và SQL++ mà Spring Data tạo ra. |
+| Cannot call `withScope()` or `withCollection()` on a repository. | The interface does not extend `DynamicProxyable<ThisRepository>` or the dependency version does not support it. | Check interface definition, imports, and Spring Data Couchbase version. |
+| `DynamicProxyable` is present, but return type errors occur. | The generic argument is not the current repository type. | Use `DynamicProxyable<OrderRepository>` when the interface is `OrderRepository`. |
+| `findById` does not find the document even though the Console shows the same key. | The proxy selects a different scope/collection from where the data exists. | Compare the full `bucket.scope.collection` and ID. |
+| Calling only `withScope("archive")` causes a collection error. | The inherited collection name is `orders`, while `archive` only has `orders_history`. | Call both `withScope` and `withCollection`. |
+| `findById` works, `findByStatus` fails. | SQL++ query lacks an index or Query permissions on the new collection. | Check indexes, keyspace, and permissions. |
+| Right after saving, property-based search does not see the document. | Secondary index update lag. | Verify via KV by ID, then check scan consistency. |
+| Repository does not use method annotation as expected. | A dynamic proxy with `withScope/withCollection` has higher precedence than annotations. | Check the precedence order and where the proxy is created. |
+| One tenant sees another tenant's data. | Incorrect tenant → keyspace mapping or application authorization. | Review authorization, allowlists, and RBAC configuration. |
+| Data saved to archive still remains in current. | `save` is not a move operation. | Design migration/copying and a separate deletion step if required by business logic. |
+| Data created via raw SDK does not appear in repository finders. | Mapping metadata or document structure mismatch. | Inspect actual document fields and the SQL++ generated by Spring Data. |
 
-### Checklist kiểm tra khi phát triển
+### Development Checklist
 
-1. Xác định đúng bucket và tên scope/collection của từng trường hợp sử dụng.
-2. Xác nhận repository mở rộng `CouchbaseRepository` hoặc `ReactiveCouchbaseRepository` **cùng** `DynamicProxyable<RepositoryCụThể>`.
-3. Kiểm tra annotation trên entity, repository và method; đối chiếu ưu tiên với `withScope/withCollection`.
-4. Tạo đầy đủ scope/collection và cấp quyền phù hợp trước khi chạy ứng dụng.
-5. Tạo index phù hợp cho từng query finder trên collection được định tuyến tới.
-6. Kiểm tra cả luồng đọc và ghi, nhất là khi cùng ID tồn tại ở nhiều nơi.
-7. Nếu dùng tenant/dataset động, giới hạn lựa chọn theo quyền và ánh xạ được quản lý.
-8. Nếu chuyển dữ liệu, có quy trình migrate và xác minh độc lập; không coi việc đổi đích proxy là di chuyển document.
+1. Confirm the exact bucket and scope/collection names for each use case.
+2. Confirm the repository extends `CouchbaseRepository` or `ReactiveCouchbaseRepository` **alongside** `DynamicProxyable<SpecificRepository>`.
+3. Check annotations on entity, repository, and method; compare precedence against `withScope/withCollection`.
+4. Provision all scopes/collections and grant appropriate permissions before running the application.
+5. Create suitable indexes for every query finder on each routed collection.
+6. Test both read and write flows, especially when the same ID exists in multiple locations.
+7. If using dynamic tenant/dataset selection, restrict choices via authorization and managed mappings.
+8. If migrating data, implement an independent migration and verification workflow; do not treat switching proxy targets as moving documents.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Cho bucket `shop` và repository:
+Given bucket `shop` and the repository:
 
 ```java
 @Scope("commerce")
@@ -588,17 +588,17 @@ public interface OrderRepository
 }
 ```
 
-Hãy xác định đích của các thao tác sau.
+Determine the target of the following operations.
 
-**Câu 1:**
+**Question 1:**
 
 ```java
 orderRepository.findById("order::1001");
 ```
 
-**Đáp án:** `shop.commerce.orders`. Không có override tại lời gọi; repository khai báo scope và collection hiện hành.
+**Answer:** `shop.commerce.orders`. There is no override at the call site; the repository declares the active scope and collection.
 
-**Câu 2:**
+**Question 2:**
 
 ```java
 orderRepository.withScope("archive")
@@ -606,17 +606,17 @@ orderRepository.withScope("archive")
         .findById("order::1001");
 ```
 
-**Đáp án:** `shop.archive.orders_history` vì proxy đã chọn phạm vi tại runtime.
+**Answer:** `shop.archive.orders_history` because the proxy selected the scope at runtime.
 
-**Câu 3:**
+**Question 3:**
 
 ```java
 orderRepository.findByStatus("ARCHIVED");
 ```
 
-**Đáp án:** `shop.archive.orders_history`, do `@Scope` và `@Collection` trên phương thức `findByStatus` có ưu tiên hơn annotation interface.
+**Answer:** `shop.archive.orders_history`, because `@Scope` and `@Collection` on the `findByStatus` method take precedence over interface annotations.
 
-**Câu 4:**
+**Question 4:**
 
 ```java
 orderRepository.withScope("commerce")
@@ -624,29 +624,28 @@ orderRepository.withScope("commerce")
         .findByStatus("CONFIRMED");
 ```
 
-**Đáp án:** `shop.commerce.orders`. `withScope/withCollection` trên proxy có ưu tiên cao hơn annotation trên phương thức.
+**Answer:** `shop.commerce.orders`. `withScope/withCollection` on the proxy has higher precedence than method annotations.
 
-**Câu 5:** Sau khi `save(order)` qua proxy `archive.orders_history`, cùng key ở `commerce.orders` có tự mất đi không?
+**Question 5:** After calling `save(order)` through the `archive.orders_history` proxy, does the same key in `commerce.orders` disappear automatically?
 
-**Đáp án:** Không. Hai collection độc lập; cần có quy trình di chuyển hoặc xóa rõ ràng nếu nghiệp vụ yêu cầu.
+**Answer:** No. Both collections are independent; an explicit migration or deletion workflow is needed if business logic requires it.
 
-**Câu 6:** Một finder chạy được trên `commerce.orders` nhưng lỗi Query Service khi chuyển qua `archive.orders_history`. Nên kiểm tra gì trước?
+**Question 6:** A finder runs on `commerce.orders` but fails with a Query Service error when switched to `archive.orders_history`. What should be checked first?
 
-**Đáp án:** Xác minh keyspace mới, quyền Query và index ở `archive.orders_history`; index của collection hiện hành không áp dụng thay cho collection lịch sử.
+**Answer:** Verify the new keyspace, Query permissions, and indexes on `archive.orders_history`; indexes on the active collection do not substitute for the archive collection.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`DynamicProxyable<REPO>`** cho repository khả năng trả về một repository proxy với scope/collection được chọn qua `withScope()` và `withCollection()`.
-- Generic `REPO` là **kiểu interface repository cụ thể**, ví dụ `DynamicProxyable<OrderRepository>`.
-- Lựa chọn động ở cấp repository có ưu tiên cao hơn annotation trên method, interface, entity và cấu hình nền.
-- Dùng cả `withScope()` lẫn `withCollection()` khi đổi giữa những keyspace có tên collection khác nhau.
-- Repository động giữ nguyên các phương thức CRUD và finder; KV theo ID và SQL++ theo thuộc tính có yêu cầu vận hành khác nhau.
-- DynamicProxyable **không tự tạo collection, không migrate document và không tự cấp quyền truy cập**. Cần kiểm tra RBAC, chỉ mục, TTL, CAS và transaction theo yêu cầu nghiệp vụ.
+- **`DynamicProxyable<REPO>`** gives a repository the ability to return a repository proxy with a scope/collection chosen via `withScope()` and `withCollection()`.
+- The generic parameter `REPO` is **the specific repository interface type**, e.g., `DynamicProxyable<OrderRepository>`.
+- Dynamic selection at the repository level has higher precedence than annotations on methods, interfaces, entities, and baseline configuration.
+- Call both `withScope()` and `withCollection()` when switching between keyspaces that have different collection names.
+- A dynamic repository preserves CRUD and finder methods; ID-based KV operations and property-based SQL++ queries have different operational requirements.
+- `DynamicProxyable` **does not automatically create collections, migrate documents, or grant access permissions**. Verify RBAC, indexes, TTL, CAS, and transactions according to business requirements.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): cách dùng `DynamicProxyable` và thứ tự ưu tiên các cơ chế chọn scope/collection.
-2. [Spring Data Couchbase — DynamicProxyable Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/DynamicProxyable.html): kiểu generic và chữ ký của `withScope`, `withCollection`, `withOptions`.
-3. [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): đặc điểm KV theo ID, SQL++ của các repository query và yêu cầu chỉ mục.
-4. [Couchbase — Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html): cấu trúc tổ chức dữ liệu và phạm vi collection.
-
+1. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): using `DynamicProxyable` and precedence order of scope/collection selection mechanisms.
+2. [Spring Data Couchbase — DynamicProxyable Javadoc](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/DynamicProxyable.html): generic type and signatures of `withScope`, `withCollection`, and `withOptions`.
+3. [Spring Data Couchbase — Couchbase repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): ID-based KV characteristics, SQL++ in repository queries, and index requirements.
+4. [Couchbase — Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html): data organization structure and collection scopes.

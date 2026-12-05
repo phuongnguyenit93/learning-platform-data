@@ -1,70 +1,70 @@
-# Đo thời gian phản hồi đầu tiên và thời gian hoàn tất
+# Measuring Time to First Response and Time to Completion
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot có thể gọi mô hình qua `ChatModel` hoặc `ChatClient` theo kiểu đồng bộ hay streaming. Để đánh giá trải nghiệm và năng lực xử lý, chỉ đo tổng thời gian request là chưa đủ. Với streaming, người dùng quan tâm khi nào nội dung đầu tiên xuất hiện; đội vận hành còn cần biết khi nào toàn bộ luồng kết thúc, kết thúc do lỗi hay bị hủy.
+In the **SPRING_AI_CORE** module, a Spring Boot application can call a model via `ChatModel` or `ChatClient` either synchronously or via streaming. To evaluate user experience and processing capacity, measuring only the total request duration is not enough. With streaming, users care about when the first content appears; operations teams also need to know when the entire stream finishes, whether it failed, or whether it was cancelled.
 
-Hai chỉ số quan trọng là **time to first chunk** (thời gian từ lúc bắt đầu gọi đến khi ứng dụng nhận chunk nội dung đầu tiên) và **time to completion** (thời gian từ lúc bắt đầu đến khi luồng hoàn tất bình thường). Nhiều tài liệu gọi chỉ số đầu là time to first token (TTFT), nhưng `Flux<String>` của Spring AI phát các chunk có kích thước phụ thuộc adapter/provider; một chunk không nhất thiết tương ứng chính xác với một token. Vì vậy, cần đặt tên metric đúng với điểm mà ứng dụng thực sự quan sát được.
+Two key metrics are **time to first chunk** (the time from starting the call until the application receives the first content chunk) and **time to completion** (the time from starting the call until the stream completes normally). Many sources refer to the first metric as time to first token (TTFT), but Spring AI's `Flux<String>` emits chunks whose size depends on the adapter/provider; a single chunk does not necessarily correspond to exactly one token. Therefore, name metrics accurately after what the application actually observes.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt thời gian phản hồi đầu tiên, thời gian hoàn tất model stream và thời gian HTTP end-to-end.
-- Hiểu vì sao `ChatClient.call()` đo được tổng latency nhưng không cung cấp TTFT.
-- Đo chunk đầu tiên và trạng thái kết thúc của `Flux` bằng đồng hồ đơn điệu.
-- Phân biệt complete, error và cancel khi tính latency.
-- Đo ở các lớp controller, provider và client để xác định độ trễ thực tế.
-- Ghi nhận histogram, percentile và các dimension hiệu năng có cardinality thấp.
-- Phân tích nguyên nhân TTFT cao hoặc thời gian hoàn tất kéo dài.
-- Kiểm thử phép đo bằng publisher giả lập mà không phụ thuộc model thật.
+- Distinguish time to first response, model stream completion time, and end-to-end HTTP duration.
+- Understand why `ChatClient.call()` measures total latency but does not provide TTFT.
+- Measure the first chunk and terminal state of a `Flux` using a monotonic clock.
+- Distinguish completion, error, and cancellation when computing latency.
+- Measure at the controller, provider, and client layers to identify real-world latency.
+- Record histograms, percentiles, and low-cardinality performance dimensions.
+- Analyze causes of high TTFT or prolonged completion time.
+- Test measurements with simulated publishers without depending on a real model.
 
-## 1. Những mốc thời gian cần phân biệt
+## 1. Timestamps to Distinguish
 
-Một request AI đi qua nhiều giai đoạn: client gửi request, ứng dụng nhận và xác thực, ứng dụng có thể chờ limiter/queue, gọi provider, nhận chunk, truyền dữ liệu qua HTTP và cuối cùng client nhận hết response. Nếu chỉ ghi một con số, rất khó biết độ trễ xuất hiện ở đâu.
+An AI request goes through multiple stages: the client sends the request, the application receives and authenticates it, the application may wait on a limiter/queue, calls the provider, receives chunks, transfers data over HTTP, and finally the client finishes receiving the response. If you record only one number, it is very hard to tell where latency occurs.
 
-| Mốc | Ý nghĩa | Nơi đo thường phù hợp |
+| Milestone | Meaning | Typical Measurement Point |
 |---|---|---|
-| Request received | Ứng dụng bắt đầu xử lý HTTP request. | Filter/interceptor hoặc controller. |
-| Model call started | Bắt đầu gọi `ChatClient`/provider. | Application service hoặc provider adapter. |
-| First chunk received | Ứng dụng nhận chunk nội dung đầu tiên từ publisher. | `doOnNext` trên `Flux<String>`. |
-| Model stream completed | Publisher kết thúc bình thường sau khi phát hết nội dung. | `doOnComplete` hoặc `doFinally(ON_COMPLETE)`. |
-| HTTP response completed | Server đã hoàn tất ghi response. | Web server/HTTP instrumentation. |
-| First event observed by client | Client thực sự nhận event/chunk đầu tiên. | Browser/mobile/HTTP client. |
+| Request received | The application starts handling the HTTP request. | Filter/interceptor or controller. |
+| Model call started | Calling `ChatClient`/provider begins. | Application service or provider adapter. |
+| First chunk received | The application receives the first content chunk from the publisher. | `doOnNext` on `Flux<String>`. |
+| Model stream completed | The publisher completes normally after emitting all content. | `doOnComplete` or `doFinally(ON_COMPLETE)`. |
+| HTTP response completed | The server finishes writing the response. | Web server/HTTP instrumentation. |
+| First event observed by client | The client actually receives the first event/chunk. | Browser/mobile/HTTP client. |
 
-Các mốc này tạo ra những chỉ số khác nhau:
+These milestones produce different metrics:
 
-- **Application TTFC:** thời gian từ lúc bắt đầu gọi model đến chunk nội dung đầu tiên mà ứng dụng nhận được.
-- **End-to-end TTFC:** thời gian từ lúc client gửi request đến khi client thực sự nhận được event/chunk đầu tiên.
-- **Model stream duration:** thời gian từ lúc bắt đầu gọi model đến khi publisher hoàn tất bình thường.
-- **HTTP total latency:** thời gian từ lúc request đến ứng dụng đến khi response HTTP được gửi xong.
+- **Application TTFC:** time from starting the model call to the first content chunk received by the application.
+- **End-to-end TTFC:** time from when the client sends the request until the client actually receives the first event/chunk.
+- **Model stream duration:** time from starting the model call until the publisher completes normally.
+- **HTTP total latency:** time from when the request arrives at the application until the HTTP response finishes sending.
 
-Không dùng lẫn các metric này. `doOnNext` đo được thời điểm chunk đến ứng dụng; nó không chứng minh chunk đã được flush qua proxy và hiển thị trên trình duyệt. Nếu cần đo trải nghiệm người dùng, phải có phép đo ở phía client.
+Do not conflate these metrics. `doOnNext` measures when a chunk arrives at the application; it does not prove the chunk has been flushed through proxies and rendered in the browser. If you need to measure user experience, you must take measurements on the client side.
 
-## 2. Định nghĩa time to first token và time to first chunk
+## 2. Defining Time to First Token and Time to First Chunk
 
-Trong hệ thống model, TTFT thường chỉ khoảng thời gian từ lúc request được gửi đến khi token đầu tiên được phát ra. Tuy nhiên, abstraction streaming của ứng dụng có thể gom nhiều token thành một chunk, hoặc provider có thể gửi event metadata trước khi gửi text. Vì vậy, cần xác định chính xác sự kiện nào được tính là “đầu tiên”.
+In model systems, TTFT usually refers to the interval from when a request is sent until the first token is emitted. However, an application's streaming abstraction may group multiple tokens into a single chunk, or a provider may send metadata events before sending text. Therefore, you must define precisely which event counts as "first".
 
-Với `Flux<String>` từ `ChatClient.stream().content()`, định nghĩa thực tế và có thể kiểm tra là:
+For `Flux<String>` from `ChatClient.stream().content()`, a practical and testable definition is:
 
 \[
 TTFC = t_{first\_nonempty\_chunk} - t_{model\_call\_started}
 \]
 
-Nếu adapter cung cấp token delta thực sự và ứng dụng quan sát được từng token, có thể đặt tên metric TTFT. Nếu adapter phát chunk văn bản, hãy dùng TTFC hoặc `time_to_first_content_chunk` để tránh tuyên bố độ chính xác vượt quá dữ liệu có sẵn.
+If the adapter provides genuine token deltas and the application observes individual tokens, you can name the metric TTFT. If the adapter emits text chunks, use TTFC or `time_to_first_content_chunk` to avoid claiming precision beyond the available data.
 
-Chunk đầu tiên nên được định nghĩa nhất quán. Ví dụ, chỉ tính chunk có nội dung (`chunk != null && !chunk.isEmpty()`), bỏ qua event metadata hoặc heartbeat nếu pipeline có thể phát chúng. Không dùng `isBlank()` nếu khoảng trắng là một phần hợp lệ của stream và metric được định nghĩa là chunk văn bản đầu tiên.
+The first chunk should be defined consistently. For example, count only chunks with content (`chunk != null && !chunk.isEmpty()`), skipping metadata events or heartbeats if the pipeline can emit them. Do not use `isBlank()` if whitespace is a valid part of the stream and the metric is defined as the first text chunk.
 
-## 3. Thời gian hoàn tất có nhiều phạm vi
+## 3. Completion Time Has Multiple Scopes
 
-Với streaming, có ít nhất hai thời điểm hoàn tất:
+With streaming, there are at least two completion points:
 
-- **Model stream completion:** publisher kết thúc bình thường sau khi model đã phát hết nội dung mà integration cung cấp.
-- **HTTP/client completion:** server hoặc client hoàn tất việc truyền/đọc response.
+- **Model stream completion:** the publisher completes normally after the model has emitted all content provided by the integration.
+- **HTTP/client completion:** the server or client finishes transmitting/reading the response.
 
-Hai thời điểm có thể khác nhau vì còn serialization, buffer, flush, network và tốc độ tiêu thụ của client. Nếu publisher lỗi hoặc subscriber hủy, đó không phải một lần hoàn tất thành công. Cần ghi outcome riêng để percentile completion không bị trộn với timeout hoặc cancellation.
+These two points can differ due to serialization, buffering, flushing, network transfer, and client consumption speed. If the publisher errors or the subscriber cancels, that is not a successful completion. You must record outcomes separately so completion percentiles are not mixed with timeouts or cancellations.
 
-Với endpoint đồng bộ dùng `ChatClient.call()`, ứng dụng chỉ nhận nội dung khi lời gọi hoàn tất. Có thể đo tổng thời gian của lời gọi, nhưng không đo được thời điểm token/chunk đầu tiên từ API này. Muốn đo TTFC, cần dùng streaming API hoặc instrumentation ở tầng provider có cung cấp sự kiện đầu tiên.
+With synchronous endpoints using `ChatClient.call()`, the application only receives content once the call finishes. You can measure the total call duration, but you cannot measure the first token/chunk timestamp from this API. To measure TTFC, use a streaming API or provider-layer instrumentation that exposes the first event.
 
-## 4. Dùng đồng hồ đơn điệu để đo duration
+## 4. Using a Monotonic Clock to Measure Duration
 
-Đo thời lượng bằng `System.nanoTime()`, không lấy hiệu hai giá trị `System.currentTimeMillis()`. `nanoTime()` là đồng hồ đơn điệu phù hợp để tính khoảng thời gian; giá trị của nó không phải timestamp ngày giờ và không nên ghi như thời điểm lịch.
+Measure durations with `System.nanoTime()`, not by subtracting two `System.currentTimeMillis()` values. `nanoTime()` is a monotonic clock suitable for elapsed intervals; its value is not a wall-clock date/time timestamp and should not be logged as a calendar time.
 
 ```java
 long startedAt = System.nanoTime();
@@ -78,11 +78,11 @@ long durationNanos = System.nanoTime() - startedAt;
 long durationMillis = durationNanos / 1_000_000;
 ```
 
-Đoạn mã trên đo thời gian của lời gọi đồng bộ từ lúc ngay trước `call()` đến khi nội dung được trả về. Nó không đo thời gian HTTP từ lúc client bắt đầu gửi request, cũng không đo TTFC. Nếu muốn đo end-to-end trong ứng dụng, hãy bắt đầu đồng hồ ở filter/controller và dừng ở điểm response hoàn tất phù hợp.
+The code above measures the duration of the synchronous call from right before `call()` until the content is returned. It does not measure HTTP time from when the client started sending the request, nor does it measure TTFC. If you want to measure end-to-end inside the application, start the clock in a filter/controller and stop it at the appropriate response completion point.
 
-## 5. Đo tổng latency cho ChatClient.call()
+## 5. Measuring Total Latency for ChatClient.call()
 
-Với tác vụ đồng bộ, có thể đo thời gian gọi model trong application service:
+For synchronous tasks, you can measure model call duration in the application service:
 
 ```java
 import java.time.Duration;
@@ -98,7 +98,7 @@ public interface AiLatencyRecorder {
 }
 ```
 
-Đây là hợp đồng quan sát do ứng dụng định nghĩa. `failureKind` nên là nhóm lỗi có số lượng giá trị hữu hạn như `timeout`, `rate_limited` hoặc `provider_error`, không phải thông điệp exception nguyên văn.
+This is an observation contract defined by the application. `failureKind` should be a bounded set of failure categories such as `timeout`, `rate_limited`, or `provider_error`, not the verbatim exception message.
 
 ```java
 import java.time.Duration;
@@ -142,15 +142,15 @@ public class TimedAssistantService {
 }
 ```
 
-`AiLatencyRecorder` là interface do ứng dụng định nghĩa. Đoạn mã ghi riêng thành công và thất bại để không xem mọi lần gọi đều là completion thành công. Trong ứng dụng thực tế, không nên truyền toàn bộ exception hoặc nội dung prompt vào metric; recorder chỉ nên lấy nhóm lỗi đã chuẩn hóa.
+`AiLatencyRecorder` is an application-defined interface. The code records successes and failures separately so not every call is treated as a successful completion. In a real application, do not pass entire exceptions or prompt contents into metrics; the recorder should only take normalized failure categories.
 
-`classifyFailure(exception)` trong ví dụ là hàm nội bộ của ứng dụng, ánh xạ exception sang một nhóm lỗi hữu hạn. Không dùng message của exception làm nhãn metric vì message có thể chứa dữ liệu thay đổi theo request hoặc thông tin nhạy cảm.
+`classifyFailure(exception)` in the example is an internal application method that maps an exception to a bounded failure category. Do not use the exception message as a metric label because messages can contain per-request variable data or sensitive information.
 
-Nếu service còn thực hiện validation, moderation hoặc truy vấn dữ liệu trước/sau model, hãy đo riêng các giai đoạn. Tổng thời gian service có thể dài hơn thời gian provider call; việc có cả hai metric giúp nhận diện phần thời gian ngoài model.
+If the service also performs validation, moderation, or data queries before/after the model, measure those stages separately. Total service time may be longer than provider call time; having both metrics helps isolate the non-model overhead.
 
-## 6. Đo chunk đầu tiên và thời gian hoàn tất với Flux
+## 6. Measuring First Chunk and Completion Time with Flux
 
-Để đo thời điểm ứng dụng nhận chunk đầu tiên, cần bắt đầu đồng hồ khi subscription thực sự bắt đầu. `Flux.defer(...)` tạo mốc thời gian cho mỗi subscription, tránh dùng chung timestamp giữa nhiều subscriber.
+To measure when the application receives the first chunk, start the clock when subscription actually begins. `Flux.defer(...)` creates a timestamp per subscription, avoiding shared timestamps across multiple subscribers.
 
 ```java
 import java.time.Duration;
@@ -217,82 +217,82 @@ public class StreamingAssistantService {
 }
 ```
 
-`AiLatencyRecorder` đại diện cho bộ ghi metric/log của ứng dụng. Các phương thức trong interface cần được triển khai theo hệ thống quan sát đang dùng. Ví dụ này đo chunk đầu tiên không rỗng và thời lượng đến khi publisher kết thúc. `doFinally` phân biệt `ON_COMPLETE`, `ON_ERROR` và `CANCEL`; không ghi cancellation thành completion thành công.
+`AiLatencyRecorder` represents the application's metric/log recorder. Its interface methods must be implemented according to the observability system in use. This example measures the first non-empty chunk and the duration until the publisher terminates. `doFinally` distinguishes `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`; do not record cancellations as successful completions.
 
-Nếu publisher hoàn tất mà không phát chunk, ứng dụng ghi nhận empty stream và không có TTFC. Nếu stream lỗi trước chunk đầu, ghi lỗi nhưng không tự gán TTFC bằng 0. Mỗi subscription có timestamp và `AtomicBoolean` riêng, nên mỗi lần retry hoặc subscriber mới cần có attempt ID riêng để tránh gộp các lần gọi.
+If the publisher completes without emitting any chunk, the application records an empty stream and has no TTFC. If the stream errors before the first chunk, record the error without defaulting TTFC to 0. Each subscription has its own timestamp and `AtomicBoolean`, so each retry or new subscriber should have its own attempt ID to avoid merging separate invocations.
 
-## 7. Đo end-to-end ở phía client
+## 7. Measuring End-to-End on the Client Side
 
-Đo tại application service chưa phản ánh đầy đủ thời gian người dùng cảm nhận. Ví dụ, ứng dụng có thể nhận chunk đầu sau 800 ms, nhưng reverse proxy đang buffer response nên browser chỉ nhận được dữ liệu sau 2 giây.
+Measuring in the application service does not fully reflect what the user perceives. For example, the application might receive the first chunk after 800 ms, yet a reverse proxy buffers the response so the browser receives data only after 2 seconds.
 
-Với SSE hoặc streaming HTTP, có thể đo ở client:
+With SSE or HTTP streaming, you can measure on the client:
 
-1. Ghi thời điểm ngay trước khi gửi request.
-2. Ghi thời điểm response headers đến.
-3. Ghi thời điểm event/chunk nội dung đầu tiên được đọc.
-4. Ghi thời điểm nhận event complete hoặc stream đóng.
-5. Phân biệt kết thúc bình thường, lỗi HTTP và client abort.
+1. Record the timestamp right before sending the request.
+2. Record when response headers arrive.
+3. Record when the first content event/chunk is read.
+4. Record when the complete event is received or the stream closes.
+5. Distinguish normal completion, HTTP errors, and client aborts.
 
-Ở browser, dùng `performance.now()` để đo duration đơn điệu. Nếu đọc `fetch()` response body, chỉ tính chunk nội dung đầu tiên sau khi parse framing của giao thức; một chunk mạng có thể chứa nhiều SSE event hoặc chỉ một phần của event. Đừng đồng nhất ranh giới chunk TCP với ranh giới chunk model.
+In the browser, use `performance.now()` for monotonic duration measurement. When reading a `fetch()` response body, count the first content chunk only after parsing the protocol framing; a single network chunk can contain multiple SSE events or only part of an event. Do not equate TCP chunk boundaries with model chunk boundaries.
 
-Nếu API dùng SSE, có thể phát event `chunk`, `complete` và `error` riêng. Client chỉ nên đánh dấu hoàn tất khi nhận event complete hoặc khi giao thức xác nhận kết thúc bình thường. Mất kết nối mà chưa có event complete cần được xem là trạng thái gián đoạn.
+If the API uses SSE, you can emit distinct `chunk`, `complete`, and `error` events. The client should mark completion only when receiving the complete event or when the protocol confirms normal termination. Losing the connection without a complete event should be treated as an interrupted state.
 
-## 8. Phân biệt các khoảng đo trong một request
+## 8. Distinguishing Measurement Intervals Within a Request
 
-Một hệ thống có thể ghi nhiều timer cho cùng một request:
+A system can record multiple timers for the same request:
 
-| Metric | Công thức | Dùng để phân tích |
+| Metric | Formula | Purpose |
 |---|---|---|
-| `ai.request.duration` | HTTP response complete − request received | Thời gian tổng mà ứng dụng xử lý request. |
-| `ai.model.call.duration` | Model call complete − model call started | Thời gian provider call đồng bộ. |
-| `ai.stream.time_to_first_chunk` | First non-empty chunk − model call started | Thời gian chờ nội dung đầu tiên ở application boundary. |
-| `ai.stream.duration` | Stream complete − model call started | Thời gian hoàn tất stream bình thường. |
-| `ai.http.time_to_first_event` | First event observed by client − request sent | Trải nghiệm nhận nội dung đầu tiên của client. |
-| `ai.http.response.duration` | Client finished reading − request sent | Thời gian client nhận hết response. |
+| `ai.request.duration` | HTTP response complete − request received | Total time the application spends processing the request. |
+| `ai.model.call.duration` | Model call complete − model call started | Synchronous provider call duration. |
+| `ai.stream.time_to_first_chunk` | First non-empty chunk − model call started | Wait time for first content at the application boundary. |
+| `ai.stream.duration` | Stream complete − model call started | Normal stream completion duration. |
+| `ai.http.time_to_first_event` | First event observed by client − request sent | Client's experience receiving the first content. |
+| `ai.http.response.duration` | Client finished reading − request sent | Total time for the client to receive the entire response. |
 
-Tên metric cần ghi rõ phạm vi. Không đặt tên `ttft` cho một timer bắt đầu sau khi đã thực hiện authentication hoặc queue nếu đội vận hành hiểu TTFT là từ lúc request được gửi. Có thể lưu cả thời gian end-to-end và thời gian provider để phân tách phần chờ trước model.
+Metric names should clearly state their scope. Do not name a timer `ttft` if it starts after authentication or queueing when the operations team understands TTFT to start from when the request is sent. You can store both end-to-end duration and provider duration to isolate pre-model waiting time.
 
-## 9. Ghi nhận retry và từng attempt
+## 9. Recording Retries and Individual Attempts
 
-Một logical request có thể tạo nhiều provider attempts do retry, fallback hoặc nhiều vòng tool calling. Nếu chỉ ghi một thời gian tổng, khó biết attempt nào chậm hoặc gây lỗi.
+A single logical request can trigger multiple provider attempts due to retries, fallbacks, or multiple rounds of tool calling. If you record only one total duration, it is hard to know which attempt was slow or caused failures.
 
-Nên lưu tối thiểu:
+At a minimum, record:
 
-- `requestId`: định danh logical request ở cấp ứng dụng.
-- `attemptId` hoặc số thứ tự attempt: phân biệt từng lần gọi provider.
-- Provider/model thực tế của attempt.
-- Thời điểm bắt đầu, TTFC (nếu streaming), duration và outcome.
-- Lý do retry/fallback và khoảng backoff.
-- Token usage/chi phí của từng attempt nếu có.
+- `requestId`: application-level identifier of the logical request.
+- `attemptId` or attempt sequence number: distinguishes each provider invocation.
+- Actual provider/model used for the attempt.
+- Start time, TTFC (if streaming), duration, and outcome.
+- Retry/fallback reason and backoff interval.
+- Token usage/cost per attempt if available.
 
-TTFC của attempt thứ hai không được nối vào attempt thứ nhất. Khi tổng hợp latency cho người dùng, có thể đo từ request đầu đến chunk đầu tiên thực sự được hiển thị; đồng thời giữ metric từng attempt để chẩn đoán. Nếu một attempt đã phát một phần nội dung rồi lỗi, lần retry là một lần sinh mới và cần được đánh dấu riêng.
+The TTFC of a second attempt must not be appended to the first attempt. When aggregating user-facing latency, you can measure from the first request to the first chunk actually displayed, while keeping per-attempt metrics for diagnostics. If an attempt already emitted partial content and then failed, the retry is a fresh generation and must be marked separately.
 
-Với tool calling, thời gian tổng có thể bao gồm nhiều model calls và thời gian thực thi tool. Nên đo từng span: model attempt, tool execution, model follow-up và tổng logical request. Đừng cộng thời gian các span song song như thể chúng luôn tuần tự.
+With tool calling, total duration can include multiple model calls and tool execution time. Measure each span: model attempt, tool execution, follow-up model call, and overall logical request. Do not add up parallel span durations as if they were always sequential.
 
-## 10. Percentile có ý nghĩa hơn chỉ số trung bình
+## 10. Percentiles Are More Meaningful Than Averages
 
-Latency thường có phân phối lệch: phần lớn request nhanh nhưng một số request chậm do prompt dài, provider queue, model load hoặc mạng. Giá trị trung bình có thể che khuất tail latency.
+Latency typically has a skewed distribution: most requests are fast, while some are slow due to long prompts, provider queues, model load, or networking. Averages can hide tail latency.
 
-Các percentile thường dùng:
+Commonly used percentiles:
 
-- **p50:** một nửa request hoàn tất không quá thời gian này; đại diện mức điển hình.
-- **p90:** 90% request có thời gian bằng hoặc thấp hơn.
-- **p95:** hữu ích để theo dõi phần lớn trải nghiệm chậm hơn bình thường.
-- **p99:** cho thấy tail latency và các trường hợp chậm hiếm nhưng đáng chú ý.
+- **p50:** half of requests finish within this time; represents the typical level.
+- **p90:** 90% of requests have a duration equal to or lower than this.
+- **p95:** useful for tracking the majority of slower-than-normal experiences.
+- **p99:** reveals tail latency and rare but notable slow cases.
 
-Ví dụ bảng dashboard:
+Example dashboard table:
 
-| Chỉ số | p50 | p95 | p99 |
+| Metric | p50 | p95 | p99 |
 |---|---:|---:|---:|
-| TTFC streaming | 0,9 s | 2,8 s | 5,4 s |
-| Model stream duration | 4,2 s | 12,0 s | 24,0 s |
-| HTTP end-to-end | 1,3 s | 3,6 s | 6,8 s |
+| Streaming TTFC | 0.9 s | 2.8 s | 5.4 s |
+| Model stream duration | 4.2 s | 12.0 s | 24.0 s |
+| HTTP end-to-end | 1.3 s | 3.6 s | 6.8 s |
 
-Các số trên chỉ là dữ liệu minh họa cách trình bày, không phải benchmark của Spring AI hay provider cụ thể. Cần tính percentile trên cửa sổ đủ dữ liệu và tách theo model, tính năng, modality và outcome để tránh so sánh các nhóm request khác nhau.
+The numbers above only illustrate presentation format and are not benchmarks of Spring AI or any specific provider. Compute percentiles over a window with sufficient data and split by model, feature, modality, and outcome to avoid comparing unlike groups of requests.
 
-## 11. Dùng Micrometer để ghi Timer
+## 11. Using Micrometer to Record Timers
 
-Trong Spring Boot, Micrometer cung cấp `Timer` để ghi thời lượng và xuất dữ liệu đến hệ thống metrics được cấu hình. Có thể tạo recorder:
+In Spring Boot, Micrometer provides `Timer` to record durations and export data to the configured metrics backend. You can create a recorder:
 
 ```java
 import java.time.Duration;
@@ -368,56 +368,56 @@ public class MicrometerAiLatencyRecorder implements AiLatencyRecorder {
 }
 ```
 
-`requestId` không được dùng làm metric tag vì mỗi request có một giá trị riêng, làm tăng cardinality. Nếu cần truy vết một request cụ thể, đặt ID trong log hoặc trace có kiểm soát.
+`requestId` must not be used as a metric tag because each request has a unique value, causing high cardinality. If you need to trace a specific request, place the ID in controlled logs or traces.
 
-Trong production, nên tạo timer với các tag có số lượng giá trị hữu hạn như `provider`, `model_family`, `feature`, `mode` và `outcome`. Chỉ thêm model tag nếu tập model được quản lý và không chứa deployment ID ngẫu nhiên. Có thể cấu hình histogram/percentile theo backend metrics và retention của tổ chức.
+In production, create timers with bounded-cardinality tags such as `provider`, `model_family`, `feature`, `mode`, and `outcome`. Add a model tag only if the model set is managed and does not contain random deployment IDs. Histograms/percentiles can be configured according to your metrics backend and organizational retention policy.
 
-## 12. Những yếu tố ảnh hưởng đến TTFC
+## 12. Factors Affecting TTFC
 
-TTFC cao có thể xuất phát từ nhiều giai đoạn trước khi chunk đầu tiên đến:
+High TTFC can originate from several stages before the first chunk arrives:
 
-- Prompt/context quá dài làm tăng thời gian xử lý input hoặc prefill.
-- Provider queue hoặc model đang tải cao.
-- Kết nối mới cần DNS, TCP/TLS handshake hoặc thiết lập HTTP session.
-- Ứng dụng chờ rate limiter, semaphore hoặc hàng đợi nội bộ.
-- Tool call xảy ra trước khi model phát nội dung người dùng có thể nhìn thấy.
-- Provider hoặc adapter buffer một lượng nội dung trước khi phát chunk.
-- Gateway/proxy buffer response trước khi client nhận được dữ liệu.
+- Overly long prompts/context increasing input processing or prefill time.
+- Provider queues or models under heavy load.
+- New connections requiring DNS, TCP/TLS handshakes, or HTTP session setup.
+- Application waiting on rate limiters, semaphores, or internal queues.
+- Tool calls occurring before the model emits user-visible content.
+- Provider or adapter buffering a certain amount of content before emitting a chunk.
+- Gateway/proxy buffering responses before the client receives data.
 
-Để xác định nguyên nhân, đo riêng thời gian trước provider, thời gian đến chunk đầu ở application boundary và thời gian đến event đầu ở client. Nếu ứng dụng nhận chunk nhanh nhưng browser chậm, kiểm tra proxy buffering, compression, flush và giao thức. Nếu provider call bắt đầu muộn, kiểm tra limiter, queue và xử lý trước model.
+To pinpoint the cause, separately measure pre-provider time, time to first chunk at the application boundary, and time to first event at the client. If the application receives chunks quickly while the browser is slow, check proxy buffering, compression, flushing, and protocol behavior. If the provider call starts late, check limiters, queues, and pre-model processing.
 
-## 13. Những yếu tố ảnh hưởng đến thời gian hoàn tất
+## 13. Factors Affecting Completion Time
 
-Thời gian hoàn tất thường tăng theo:
+Completion time usually increases with:
 
-- Số token đầu ra cần sinh.
-- Tốc độ sinh token của model và tải provider.
-- Số vòng tool call hoặc model follow-up.
-- Độ trễ của các dịch vụ mà tool gọi.
-- Kích thước và tốc độ truyền media/context.
-- Buffer/backpressure khi client đọc chậm.
-- Retry hoặc fallback.
+- Number of output tokens to generate.
+- Model token generation speed and provider load.
+- Number of tool-call rounds or model follow-ups.
+- Latency of services invoked by tools.
+- Size and transfer speed of media/context.
+- Buffering/backpressure when the client reads slowly.
+- Retries or fallbacks.
 
-Nếu TTFC tốt nhưng completion duration cao, model có thể bắt đầu trả lời nhanh nhưng sinh phần còn lại chậm, output quá dài hoặc phải gọi nhiều tool. Nếu cả TTFC và completion đều cao, cần xem prompt/context, provider queue, kết nối và tải model. Nếu completion ở application nhanh nhưng HTTP completion chậm, xem serialization, mạng và client consumption.
+If TTFC is good but completion duration is high, the model may start answering quickly yet generate the remainder slowly, produce overly long output, or invoke many tools. If both TTFC and completion are high, inspect prompt/context, provider queue, networking, and model load. If application completion is fast while HTTP completion is slow, check serialization, networking, and client consumption.
 
-## 14. Đo công bằng khi so sánh model hoặc provider
+## 14. Fair Measurement When Comparing Models or Providers
 
-Không so sánh hai provider bằng một vài request có prompt và output khác nhau. Một phép benchmark có ý nghĩa cần giữ các điều kiện tương đương:
+Do not compare two providers using a few requests with different prompts and outputs. A meaningful benchmark must hold equivalent conditions:
 
-- Cùng tập prompt và kích thước context gần tương đương.
-- Cùng giới hạn output token và kiểu tác vụ.
-- Cùng modality, số lượng ảnh/trang hoặc thời lượng audio/video.
-- Cùng chế độ streaming hoặc đồng bộ.
-- Ghi rõ model/version, region, endpoint và model options.
-- Phân biệt request warm connection với cold connection.
-- Chạy đủ mẫu và báo p50/p95/p99 cùng tỷ lệ lỗi.
-- Ghi token usage và chi phí cùng latency.
+- Same prompt set and roughly equivalent context sizes.
+- Same output token limits and task types.
+- Same modalities, number of images/pages, or audio/video duration.
+- Same streaming or synchronous mode.
+- Explicitly document model/version, region, endpoint, and model options.
+- Separate warm-connection requests from cold-connection requests.
+- Run enough samples and report p50/p95/p99 alongside error rates.
+- Record token usage and cost alongside latency.
 
-Không loại bỏ các request chậm hoặc lỗi khỏi báo cáo mà không nêu rõ quy tắc lọc. Một model có TTFC thấp nhưng tỷ lệ timeout cao không nhất thiết đem lại trải nghiệm tốt hơn. Cần nhìn latency, reliability, chất lượng đầu ra và chi phí cùng nhau.
+Do not exclude slow or failed requests from reports without clearly stating the filtering rule. A model with low TTFC but a high timeout rate does not necessarily deliver a better experience. Latency, reliability, output quality, and cost must be evaluated together.
 
-## 15. Kiểm thử phép đo latency
+## 15. Testing Latency Measurements
 
-Có thể kiểm thử logic Reactor bằng `StepVerifier` và publisher giả lập, không cần gọi provider thật. Ví dụ kiểm tra thời điểm chunk đầu và completion có thể dùng một recorder giả để lưu duration được ghi nhận:
+You can test Reactor logic using `StepVerifier` and simulated publishers without calling a real provider. For example, testing first-chunk timing and completion can use a fake recorder to store recorded durations:
 
 ```java
 import java.time.Duration;
@@ -462,38 +462,38 @@ class StreamLatencyMeasurementTest {
 }
 ```
 
-`FakeAiLatencyRecorder` là test double do dự án định nghĩa; ví dụ minh họa vị trí đặt phép đo. Với test production-quality, nên tách operator đo latency thành hàm dùng chung rồi kiểm tra riêng các trường hợp complete, error trước chunk đầu, error sau chunk đầu, empty stream và cancel. Không khẳng định thời gian cụ thể bằng một số mili giây cố định trong unit test vì scheduler và máy chạy test có thể khác nhau.
+`FakeAiLatencyRecorder` is a project-defined test double; the example illustrates where to place the instrumentation. For production-quality tests, extract the latency-measuring operator into a shared function and separately test completion, error before first chunk, error after first chunk, empty stream, and cancellation. Do not assert exact millisecond numbers in unit tests because schedulers and test machines vary.
 
-Với `StepVerifier.withVirtualTime`, có thể kiểm thử logic timeout của publisher dùng scheduler hỗ trợ virtual time. Nhưng `System.nanoTime()` không tự tiến theo virtual scheduler; nếu cần test duration chính xác, inject một `LongSupplier`/clock đơn điệu giả lập hoặc tách hàm tính duration khỏi operator. Integration test mới đo latency mạng/provider thật.
+With `StepVerifier.withVirtualTime`, you can test timeout logic on publishers using schedulers that support virtual time. However, `System.nanoTime()` does not advance with a virtual scheduler; if you need to test exact durations, inject a simulated `LongSupplier`/monotonic clock or separate duration computation from the operator. Integration tests are what measure real network/provider latency.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Gọi `.call()` nhưng không có TTFC | API đồng bộ chỉ trả nội dung sau khi hoàn tất. | Dùng streaming API hoặc chỉ báo total call duration. |
-| Metric TTFT thấp hơn thời gian người dùng thấy | Đo chunk tại ứng dụng, trong khi proxy/client còn buffer. | Đo first event ở client và kiểm tra flush/buffering. |
-| Completion duration ghi cả cancel là thành công | Không phân biệt signal cuối. | Tách `ON_COMPLETE`, `ON_ERROR`, `CANCEL`. |
-| TTFC bằng 0 khi stream lỗi sớm | Gán giá trị mặc định khi không có chunk. | Để TTFC absent và ghi outcome lỗi riêng. |
-| Retry làm latency trông nhanh bất thường | Chỉ đo attempt cuối hoặc bỏ thời gian backoff. | Ghi từng attempt và end-to-end logical request. |
-| Dashboard chỉ có trung bình | Dùng gauge/average thay vì histogram. | Dùng Timer histogram và theo dõi p50/p95/p99. |
-| Metric backend quá nhiều series | Dùng request ID, user ID hoặc prompt làm tag. | Chỉ dùng tag cardinality thấp; ID chi tiết đặt trong trace/log. |
-| So sánh model không công bằng | Prompt, output limit, modality hoặc warm/cold connection khác nhau. | Chuẩn hóa workload và báo cả latency, lỗi, usage, chất lượng. |
+| Calling `.call()` gives no TTFC | Synchronous API returns content only after completion. | Use the streaming API or report total call duration only. |
+| TTFT metric is lower than user-perceived time | Measuring chunks at the app while proxy/client buffers. | Measure first event at the client and check flushing/buffering. |
+| Completion duration logs cancellations as success | Not distinguishing terminal signals. | Separate `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`. |
+| TTFC equals 0 when stream fails early | Assigning a default value when no chunk arrives. | Leave TTFC absent and record the error outcome separately. |
+| Retries make latency look unusually fast | Measuring only the last attempt or omitting backoff time. | Record each attempt and end-to-end logical request. |
+| Dashboard shows only averages | Using gauge/average instead of histogram. | Use Timer histograms and track p50/p95/p99. |
+| Metrics backend has too many series | Using request ID, user ID, or prompt as tags. | Use only low-cardinality tags; put detailed IDs in traces/logs. |
+| Unfair model comparison | Different prompts, output limits, modalities, or warm/cold connections. | Normalize workloads and report latency, errors, usage, and quality. |
 
-## 17. Checklist đo thời gian phản hồi
+## 17. Response Time Measurement Checklist
 
-- [ ] Định nghĩa rõ mốc bắt đầu và kết thúc của từng metric.
-- [ ] Phân biệt TTFT với TTFC theo khả năng quan sát thực tế của adapter.
-- [ ] Không dùng `ChatClient.call()` để suy ra thời điểm chunk đầu tiên.
-- [ ] Dùng `System.nanoTime()` để đo duration.
-- [ ] Bắt đầu timer streaming tại thời điểm subscription thực sự bắt đầu.
-- [ ] Đo first non-empty content chunk và chỉ ghi một lần cho mỗi attempt.
-- [ ] Phân biệt complete, error, cancel và empty stream.
-- [ ] Đo riêng provider call, application request và client-observed latency.
-- [ ] Ghi nhận từng attempt, retry, fallback và tool span.
-- [ ] Dùng histogram/percentile p50, p95, p99 thay vì chỉ xem trung bình.
-- [ ] Tag metrics có cardinality thấp; không dùng prompt hoặc request ID làm tag.
-- [ ] Benchmark với workload, model options và điều kiện kết nối tương đương.
-- [ ] Kiểm thử complete/error/cancel/empty stream bằng publisher giả lập.
-- [ ] Đối chiếu metric với token usage, output length, lỗi và chi phí.
+- [ ] Clearly define the start and end milestones of each metric.
+- [ ] Distinguish TTFT from TTFC based on what the adapter actually observes.
+- [ ] Do not use `ChatClient.call()` to infer first-chunk timing.
+- [ ] Use `System.nanoTime()` to measure durations.
+- [ ] Start the streaming timer when subscription actually begins.
+- [ ] Measure the first non-empty content chunk and record it only once per attempt.
+- [ ] Distinguish completion, error, cancellation, and empty stream.
+- [ ] Measure provider call, application request, and client-observed latency separately.
+- [ ] Record individual attempts, retries, fallbacks, and tool spans.
+- [ ] Use histograms/percentiles p50, p95, p99 instead of averages alone.
+- [ ] Tag metrics with low-cardinality labels; never use prompts or request IDs as tags.
+- [ ] Benchmark with equivalent workloads, model options, and connection conditions.
+- [ ] Test completion/error/cancellation/empty stream using simulated publishers.
+- [ ] Correlate latency metrics with token usage, output length, errors, and cost.
 
-Đo thời gian phản hồi đầu tiên cho biết người dùng phải chờ bao lâu trước khi thấy nội dung; thời gian hoàn tất cho biết toàn bộ luồng cần bao lâu để kết thúc. Trong Spring AI, hãy đo TTFC trên stream ở đúng ranh giới ứng dụng, đo completion theo signal thực tế và bổ sung phép đo phía client khi cần phản ánh trải nghiệm end-to-end. Khi phân biệt rõ các mốc, outcome và từng attempt, đội phát triển có thể tìm đúng nguyên nhân độ trễ và so sánh model/provider công bằng hơn.
+Measuring time to first response shows how long users wait before seeing content; completion time shows how long the entire stream takes to finish. In Spring AI, measure TTFC on streams at the right application boundary, measure completion by actual terminal signals, and add client-side measurements when reflecting end-to-end experience. By clearly separating milestones, outcomes, and individual attempts, development teams can pinpoint latency causes accurately and compare models/providers more fairly.

@@ -1,33 +1,33 @@
-# Chẩn đoán timeout bằng thread dump và log
+# Diagnosing Timeouts with Thread Dumps and Logs
 
-Một bài kiểm thử Spring Modulith có thể bị **timeout** khi đang khởi tạo `@ApplicationModuleTest`, chờ `Scenario` quan sát một event hoặc đợi listener cập nhật cơ sở dữ liệu. Trong cả ba trường hợp, kết quả bề ngoài có thể chỉ là “quá thời gian chờ”, nhưng **nguyên nhân và cách khắc phục rất khác nhau**: thiếu bean, giao dịch không commit, listener không được nạp, executor hết luồng, connection pool cạn, SQL bị khóa, hoặc đơn giản là assertion đang chờ sai sự kiện.
+A Spring Modulith test can **time out** while bootstrapping `@ApplicationModuleTest`, waiting for `Scenario` to observe an event, or awaiting a listener updating the database. In all three cases, the surface failure may just read "wait timed out," yet **the root causes and fixes differ greatly**: missing beans, uncommitted transactions, unloaded listeners, exhausted executors, depleted connection pools, SQL locks, or simply an assertion waiting for the wrong event.
 
-**Thread dump** là ảnh chụp các luồng Java tại một thời điểm, bao gồm trạng thái, stack trace và thông tin khóa. **Log có tương quan** cho biết những mốc nghiệp vụ và mốc bootstrap đã xảy ra trước khi test đứng lại. Ghép hai nguồn này với kết quả test và dữ liệu database giúp trả lời câu hỏi: **“Đang chờ cái gì, ai phải làm việc tiếp theo và vì sao việc ấy chưa xảy ra?”**
+A **thread dump** is a point-in-time snapshot of Java threads, including thread states, stack traces, and lock ownership. **Correlated logs** reveal which business and bootstrap milestones occurred before the test stalled. Combining both with test results and database state answers the question: **"What are we waiting for, who should act next, and why hasn't that happened yet?"**
 
-Bài thuộc chương **Observability tests** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng quan sát lỗi trong `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp; đồng thời giữ `ApplicationModules.verify()` thành quality gate độc lập trong CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Observability tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track: honing skills to observe failures in `@ApplicationModuleTest`, event, database, and integration tests, while keeping `ApplicationModules.verify()` as an independent CI quality gate to prevent invalid dependencies and regressions.
 
-> **Điểm quan trọng:** Một test bị timeout **không tự chứng minh có deadlock**. Một thread mang trạng thái `WAITING` **không tự chứng minh ứng dụng bị treo**. Cần đặt dump bên cạnh **thời điểm, correlation ID, điều kiện mà test chờ và ít nhất một nguồn bằng chứng khác** trước khi kết luận.
+> **Key point:** A timed-out test **does not prove a deadlock**. A thread in `WAITING` state **does not prove the application is hung**. Always place thread dumps alongside **timing, correlation IDs, the exact awaited condition, and at least one other piece of evidence** before drawing conclusions.
 
-## 1. Xác định chính xác timeout xảy ra ở đâu
+## 1. Pinpointing Exactly Where the Timeout Occurs
 
-Trong Spring Modulith, có ít nhất sáu dạng timeout dễ bị gọi chung là “test bị treo”:
+In Spring Modulith, at least six distinct timeout types are easily lumped together as "hung tests":
 
-| Triệu chứng | Phạm vi xảy ra | Điều cần xác nhận trước |
+| Symptom | Where it occurs | What to verify first |
 | --- | --- | --- |
-| **Context bootstrap chậm hoặc không hoàn tất** | Trước khi method `@Test` chạy | Lớp cấu hình nào, bean nào và hạ tầng nào đang được khởi tạo? |
-| **`Scenario` chờ event mãi** | Sau stimulus, trong bước chờ event | Event có thực sự publish? Predicate có khớp đúng correlation ID? |
-| **Awaitility chờ side effect** | Sau khi service trả về | Listener đã nhận event? Giao dịch đã commit? Database đã ghi chưa? |
-| **JUnit `@Timeout` hoặc timeout ở test runner** | Toàn method/test | Test đang chờ điều kiện, bị block trên lock, hay bị hạ tầng chậm? |
-| **Timeout từ database/connection pool** | Trong repository/transaction | Hết connection, SQL lock, network I/O hay truy vấn chậm? |
-| **CI job timeout** | Toàn bước build, có thể bị hệ thống CI kết thúc | JVM/test worker có còn tồn tại để chụp dump không? |
+| **Context bootstrap slow or incomplete** | Before `@Test` method runs | Which config classes, beans, and infrastructure are initializing? |
+| **`Scenario` waits indefinitely for an event** | After stimulus, during event wait | Was the event actually published? Does the predicate match the right correlation ID? |
+| **Awaitility waits for a side effect** | After the service returns | Did the listener receive the event? Did the transaction commit? Did the database persist it? |
+| **JUnit `@Timeout` or test runner timeout** | Entire method/test | Is the test waiting on a condition, blocked on a lock, or facing slow infrastructure? |
+| **Database/connection pool timeout** | Inside repository/transaction | Exhausted connections, SQL locks, network I/O, or slow queries? |
+| **CI job timeout** | Entire build step, possibly killed by CI runner | Is the JVM/test worker still alive to capture a dump? |
 
-**Thứ tự chẩn đoán nên là:** xác định tầng gây timeout → thu thập mốc log và dump khi JVM còn sống → xem các stack liên quan → đối chiếu với event/transaction/DB → tái hiện có kiểm soát → viết test chống hồi quy.
+**The diagnostic sequence should be:** identify the timeout layer → capture milestone logs and dumps while the JVM is alive → inspect relevant stacks → cross-check events/transactions/DB → reproduce in a controlled scope → add regression tests.
 
-Không nên sửa mọi trường hợp bằng cách tăng `atMost(...)` từ 5 lên 60 giây. Thời gian chờ lớn hơn có thể tạm che giấu executor không xử lý hoặc transaction không bao giờ commit.
+Never fix every timeout by bumping `atMost(...)` from 5 to 60 seconds. Longer wait times merely mask idle executors or transactions that never commit.
 
-## 2. Mô hình minh họa: `order` phát, `billing` nghe sự kiện
+## 2. Sample Model: `order` Emits, `billing` Listens
 
-Giả sử ứng dụng có `StoreApplication` ở package `com.example.store`. Theo quy ước phát hiện module mặc định, các package `order` và `billing` là hai application module.
+Suppose the application has `StoreApplication` in `com.example.store`. Under default module detection conventions, `order` and `billing` are two application modules.
 
 ```text
 com.example.store
@@ -48,7 +48,7 @@ com.example.store
         └── InvoiceRepository.java
 ```
 
-Chiều **phụ thuộc Java**: `billing → order::events`, do listener trong `billing` import `OrderPlaced`. Chiều **thực hiện nghiệp vụ**: `order` phát event, `billing` nhận và ghi hóa đơn. Hai chiều này không nên bị nhầm khi đọc thread dump.
+**Java dependency** direction: `billing → order::events`, because the listener in `billing` imports `OrderPlaced`. **Business execution** direction: `order` emits the event, `billing` receives it and writes an invoice. Never confuse these two directions when reading thread dumps.
 
 ```mermaid
 flowchart LR
@@ -64,16 +64,16 @@ flowchart LR
         I["internal: InvoiceService / InvoiceRepository"]
         L --> I
     end
-    L -->|"tham chiếu order::events"| E
+    L -->|"references order::events"| E
 ```
 
-Công bố event:
+Exposing the event:
 
 ```java
 // src/main/java/com/example/store/order/events/package-info.java
 /**
- * Sự kiện order được công bố cho các application module khác.
- * correlationId liên kết stimulus, event và kết quả listener.
+ * Order events exposed to other application modules.
+ * correlationId links stimulus, event, and listener outcomes.
  */
 @org.springframework.modulith.NamedInterface("events")
 package com.example.store.order.events;
@@ -93,7 +93,7 @@ public record OrderPlaced(
 ) {}
 ```
 
-Module tiêu thụ giới hạn quyền phụ thuộc:
+Consuming module restricts dependency permissions:
 
 ```java
 // src/main/java/com/example/store/billing/package-info.java
@@ -103,11 +103,11 @@ Module tiêu thụ giới hạn quyền phụ thuộc:
 package com.example.store.billing;
 ```
 
-**Trong ví dụ này**, `OrderPlacementService.placeOrder(correlationId)` là một Spring bean có `@Transactional`: nó lưu đơn qua repository nội bộ và phát `OrderPlaced`. `OrderPlacedListener` có `@ApplicationModuleListener` và gọi `InvoiceService.createOnce(orderId, correlationId)` để tạo hóa đơn. Các kiểu repository/entity và schema phải được hiện thực trong dự án thật; phần minh họa tập trung vào **đo và chẩn đoán timeout**, không cung cấp một ứng dụng JPA hoàn chỉnh.
+**In this example**, `OrderPlacementService.placeOrder(correlationId)` is a `@Transactional` Spring bean: it saves an order via an internal repository and publishes `OrderPlaced`. `OrderPlacedListener` carries `@ApplicationModuleListener` and invokes `InvoiceService.createOnce(orderId, correlationId)` to create an invoice. Real repository/entity types and schemas must be implemented in a real project; this illustration focuses on **measuring and diagnosing timeouts**, rather than supplying a complete JPA app.
 
-## 3. Sơ đồ timeline để không nhầm nơi bị kẹt
+## 3. Timeline Diagram to Avoid Misidentifying the Bottleneck
 
-Trước khi mở dump, hãy chia một scenario thành các mốc có thể quan sát:
+Before opening a dump, break a scenario into observable milestones:
 
 ```mermaid
 sequenceDiagram
@@ -117,32 +117,32 @@ sequenceDiagram
     participant B as billing listener
     participant D as Database
     T->>O: T0 placeOrder(correlationId)
-    O->>D: lưu đơn trong transaction
+    O->>D: save order inside transaction
     O->>E: publish OrderPlaced
-    Note over O,E: Event được phát không đồng nghĩa listener đã hoàn thành
-    O-->>T: T1 service trả kết quả
-    E-->>B: dispatch phù hợp sau commit
-    B->>D: ghi invoice
-    D-->>T: T3 test nhìn thấy invoice
-    Note over T,D: Nếu T3 không xuất hiện, Awaitility timeout
+    Note over O,E: Published event does not mean listener completed
+    O-->>T: T1 service returns result
+    E-->>B: dispatched appropriately post-commit
+    B->>D: write invoice
+    D-->>T: T3 test sees invoice
+    Note over T,D: If T3 never appears, Awaitility times out
 ```
 
-Thứ tự sự kiện recorder nhìn thấy (`T2`) và thời điểm service trả về (`T1`) có thể khác tùy transaction/listener. Vì vậy cần ghi log tại các mốc, không tự suy luận thứ tự chỉ từ tên phương thức.
+The order in which a recorder observes the event (`T2`) and when the service returns (`T1`) can vary by transaction/listener setup. Therefore, log milestones explicitly instead of guessing ordering from method names.
 
-| Mốc | Log nên có | Nếu thiếu thì hỏi |
+| Milestone | Recommended log | If missing, ask |
 | --- | --- | --- |
-| **T0 — STIMULUS_STARTED** | `correlationId`, loại yêu cầu | Test đã gọi đúng service chưa? |
-| **T1 — STIMULUS_RETURNED** | `orderId`, elapsed | Service bị block hay transaction không trả về? |
-| **T2 — EVENT_PUBLISHED** | `eventType`, `orderId`, `correlationId` | Có thật sự phát event, event đúng payload không? |
-| **T2b — LISTENER_STARTED** | `listener`, `orderId`, `correlationId` | Listener có được đăng ký và dispatch không? |
-| **T3 — SIDE_EFFECT_VISIBLE** | Dữ liệu invoice đã commit và nhìn thấy | DB writer có lỗi hoặc bị khóa không? |
-| **T4 — PUBLICATION_COMPLETED** | Trạng thái registry nếu được cấu hình | Có lỗi giữa side effect và bước đánh dấu hoàn tất không? |
+| **T0 — STIMULUS_STARTED** | `correlationId`, request type | Did the test call the right service? |
+| **T1 — STIMULUS_RETURNED** | `orderId`, elapsed | Is the service blocked or transaction failing to return? |
+| **T2 — EVENT_PUBLISHED** | `eventType`, `orderId`, `correlationId` | Was the event actually published with the right payload? |
+| **T2b — LISTENER_STARTED** | `listener`, `orderId`, `correlationId` | Was the listener registered and dispatched? |
+| **T3 — SIDE_EFFECT_VISIBLE** | Committed and visible invoice data | Did the DB writer error or hit a lock? |
+| **T4 — PUBLICATION_COMPLETED** | Registry status if configured | Did a failure occur between side effect and completion marking? |
 
-**Đừng dùng một dòng `PUBLISHED` để khẳng định `LISTENER_COMPLETED`.** Nếu cần kiểm chứng trạng thái publication được lưu bền vững, phải dùng Event Publication Registry/backend phù hợp, không chỉ phân tích log của publisher.
+**Never use a `PUBLISHED` log line to claim `LISTENER_COMPLETED`.** To verify durable publication state, use an appropriate Event Publication Registry/backend rather than inspecting publisher logs alone.
 
-## 4. Tạo test có timeout hữu hạn và thông tin điều tra tốt
+## 4. Writing Tests with Bounded Timeouts and Rich Diagnostic Info
 
-Một test tích hợp có thể dùng `@SpringBootTest` và Awaitility chờ hóa đơn của **đúng stimulus**. Giả sử bảng `billing_invoices` có các cột `order_id`, `correlation_id`, và bean `OrderPlacementService` cùng listener đã được cài đặt.
+An integration test can use `@SpringBootTest` and Awaitility to await the invoice for the **exact stimulus**. Assume `billing_invoices` has `order_id` and `correlation_id` columns, and both `OrderPlacementService` and the listener beans are configured.
 
 ```java
 // src/test/java/com/example/store/OrderToBillingTest.java
@@ -211,10 +211,10 @@ class OrderToBillingTest {
             try {
                 ThreadDumpDiagnostics.printAllThreads();
             } catch (RuntimeException diagnosticError) {
-                // Không để lỗi thu dump che mất timeout ban đầu.
+                // Do not let dump collection mask the original timeout.
                 timeout.addSuppressed(diagnosticError);
             }
-            throw timeout; // Giữ test FAIL và stack trace gốc.
+            throw timeout; // Keep test FAIL and original stack trace.
         } finally {
             long elapsedMs = Duration.ofNanos(
                     System.nanoTime() - started
@@ -227,22 +227,22 @@ class OrderToBillingTest {
 }
 ```
 
-**Điều kiện chạy:** ví dụ cần `OrderPlacementService`, `InvoiceService`, Spring Data JPA/JDBC, transaction manager, schema test, Awaitility và các dependency Spring Boot Test tương ứng. Không tự coi ví dụ là test đã được chạy trong repository hiện tại.
+**Prerequisites:** this example needs `OrderPlacementService`, `InvoiceService`, Spring Data JPA/JDBC, a transaction manager, test schema, Awaitility, and corresponding Spring Boot Test dependencies. Do not treat this snippet as already executed in the current repository.
 
-Những điểm đáng chú ý:
+Notable details:
 
-- `correlationId` được tạo riêng cho từng stimulus; test **không đếm mọi invoice trong database**.
-- `await().atMost(...)` giới hạn việc chờ để test không treo vô hạn.
-- `pollInterval(...)` xác định khoảng thăm dò, không phải chu kỳ xử lý của listener.
-- Khi timeout, giữ exception gốc và thu thập thread dump **trước khi test kết thúc**, lúc JVM còn sống.
-- `finally` ghi elapsed dù test thất bại; đây là **thời gian quan sát của test**, không phải SLA của ứng dụng.
-- Test **không gắn `@Transactional` ở lớp test**, tránh trường hợp transaction test rollback khiến listener sau commit không chạy.
+- `correlationId` is generated per stimulus; the test **does not count every invoice in the database**.
+- `await().atMost(...)` bounds waiting so tests do not hang indefinitely.
+- `pollInterval(...)` controls polling frequency, not listener execution cadence.
+- On timeout, preserve the original exception and collect a thread dump **before the test finishes**, while the JVM is still alive.
+- `finally` logs elapsed duration even on failure; this is **test-observed duration**, not an application SLA.
+- The test **omits `@Transactional` at the test class level**, avoiding test-transaction rollbacks that suppress post-commit listeners.
 
-**Nếu SQL query tự treo trong một lần polling**, Awaitility không phải lúc nào cũng chủ động hủy được một JDBC call bị block bên dưới. Phải có **query/statement timeout, connection timeout hoặc timeout hạ tầng** phù hợp, và dùng dump/log để phân biệt một condition không thỏa với một polling query không trả về.
+**If a SQL query itself hangs inside a polling attempt**, Awaitility cannot always abort an underlying blocked JDBC call cleanly. Configure proper **query/statement timeouts, connection timeouts, or infrastructure timeouts**, and use dumps/logs to distinguish an unmet condition from a stalled polling query.
 
-## 5. Chụp thread dump tự động khi Awaitility timeout
+## 5. Capturing Thread Dumps Automatically on Awaitility Timeout
 
-Để đoạn test ở trên hoàn chỉnh về mặt chẩn đoán, thêm một helper trong **test source set**. Nó đọc dữ liệu từ `ThreadMXBean` thuộc JDK, không cần thư viện native:
+To make the test above diagnostically complete, add a helper in the **test source set**. It reads data from JDK's `ThreadMXBean` with no native libraries needed:
 
 ```java
 // src/test/java/com/example/store/ThreadDumpDiagnostics.java
@@ -291,87 +291,87 @@ final class ThreadDumpDiagnostics {
 }
 ```
 
-**Giới hạn của phương pháp trong test:**
+**Limitations of this in-test approach:**
 
-1. Helper chỉ chạy nếu code đã đến `catch` và JVM còn hoạt động.
-2. Một lỗi ở **Spring context bootstrap** xảy ra trước khi method `@Test` chạy sẽ không gọi helper này.
-3. Nếu cả thread thực thi test hoặc JVM bị block nghiêm trọng, đoạn `catch` có thể không có cơ hội thực thi.
-4. Thread dump có thể rất dài và chứa tên method/class nội bộ, thậm chí giá trị nhạy cảm trong một số biểu diễn; chỉ lưu ở nơi có quyền truy cập phù hợp.
-5. Một dump tại một thời điểm **không đủ** để kết luận deadlock; cần đối chiếu log và thường nên có nhiều ảnh chụp theo thời gian.
+1. The helper runs only if execution reaches `catch` and the JVM remains responsive.
+2. Failures during **Spring context bootstrap** occur before `@Test` runs and will not invoke this helper.
+3. If the test runner thread or JVM itself stalls severely, the `catch` block may never get to execute.
+4. Thread dumps can be huge and contain internal class/method names—or sensitive values in certain contexts—so restrict access to stored logs appropriately.
+5. A single point-in-time dump **is not enough** to prove deadlock; correlate with logs and ideally take multiple snapshots over time.
 
-Trong môi trường có quy định bảo mật nghiêm ngặt, có thể lọc/chia sẻ chỉ những thread liên quan. Nhưng khi điều tra deadlock hoặc cạn thread pool, một dump toàn bộ JVM thường hữu ích hơn vì nguyên nhân nằm ở **thread khác** với thread test đang đợi.
+In strict security environments, you may filter/share only relevant threads. However, when investigating deadlocks or thread-pool exhaustion, a full-JVM dump is usually more helpful because the root cause lies in a **different thread** from the waiting test thread.
 
-**Không nên biến helper thành một đoạn bắt mọi exception rồi trả về PASS.** Mục tiêu là tăng bằng chứng khi timeout, không thay đổi kết quả kiểm thử.
+**Never turn the helper into a catch-all that suppresses exceptions and returns PASS.** The goal is extra evidence on timeout, not altering test verdicts.
 
-## 6. Thu thập thread dump từ JVM còn sống bằng `jcmd`
+## 6. Collecting Thread Dumps from a Live JVM Using `jcmd`
 
-Khi test **chưa tới `catch`**, context bootstrap treo hoặc một thread bị kẹt trong I/O, cần chụp dump **bên ngoài JVM đang chạy**. Công cụ `jcmd` đi kèm JDK là lựa chọn thường gặp.
+When a test **never reaches `catch`**, context bootstrap hangs, or a thread stalls in I/O, capture a dump **from outside the running JVM**. The JDK's `jcmd` tool is the standard choice.
 
-### Bước 1 — Tìm đúng Java process
+### Step 1 — Find the Right Java Process
 
-Trên môi trường đã cài JDK và có quyền truy cập JVM:
+In an environment with the JDK installed and access permissions to the JVM:
 
 ```bash
 jcmd -l
 ```
 
-Danh sách có thể gồm Gradle daemon, Maven, ứng dụng thử nghiệm và **JVM test worker**. Với Gradle, quá trình thực thi test thường là **worker JVM riêng**, không nhất thiết là process `gradle` hoặc Gradle daemon mà bạn nhìn thấy đầu tiên.
+The list may include the Gradle daemon, Maven, the application under test, and **the test worker JVM**. With Gradle, test execution typically runs in a **separate worker JVM**, not necessarily the `gradle` process or daemon you spot first.
 
-**Phải chọn PID của JVM chứa thread test đang kẹt**. Chụp dump Gradle daemon trong khi test chạy ở process khác có thể cho hàng trăm thread không liên quan và khiến kết luận sai.
+**Pick the PID of the JVM running the stalled test thread.** Dumping the Gradle daemon while tests run in a worker process yields hundreds of unrelated threads and misleading conclusions.
 
-### Bước 2 — Chụp ít nhất hai ảnh cách nhau một khoảng
+### Step 2 — Capture at Least Two Snapshots Spaced Apart
 
-Ví dụ trên Linux/macOS hoặc shell tương thích:
+Example on Linux/macOS or compatible shells:
 
 ```bash
-# Thay 13842 bằng PID đã xác định bằng jcmd -l.
+# Replace 13842 with the PID identified via jcmd -l.
 jcmd 13842 Thread.print -l > dump-1.txt
 
-# Sau vài giây, khi test vẫn đang kẹt:
+# A few seconds later, while the test is still stuck:
 jcmd 13842 Thread.print -l > dump-2.txt
 ```
 
-Có thể dùng công cụ `jstack` của JDK tương ứng nếu môi trường hỗ trợ:
+You can also use the matching JDK's `jstack` if supported in your environment:
 
 ```bash
 jstack -l 13842 > dump-jstack.txt
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 jcmd 13842 Thread.print -l |
     Out-File -FilePath dump-1.txt -Encoding utf8
 ```
 
-Đây là **lệnh hướng dẫn để thực hành**, không phải lệnh đã thực thi trên workspace. Trong môi trường thực tế, chức năng attach có thể bị giới hạn bởi người dùng hệ điều hành, container, chính sách bảo mật, khác phiên bản/kiến trúc JDK hoặc việc JVM đã bị dừng.
+These are **example practice commands**, not commands executed in the workspace. In real environments, attach capabilities can be restricted by OS user, container permissions, security policies, mismatched JDK versions/architectures, or an already-terminated JVM.
 
-### Vì sao nên có nhiều dump?
+### Why Take Multiple Dumps?
 
-Một luồng ở `TIMED_WAITING` tại cả hai thời điểm có thể đang chờ sự kiện hợp lệ, nhưng nếu cả hai dump đều cho thấy nó đứng tại cùng một lock và thread sở hữu lock cũng không tiến triển, khả năng bị kẹt cần được điều tra kỹ hơn.
+A thread in `TIMED_WAITING` at both timestamps might simply be polling normally, whereas if both dumps show it stuck on the same lock while the lock owner makes zero progress, the stall warrants deeper investigation.
 
-Đặc biệt, **so sánh stack của thread xử lý event** và các thread giữ tài nguyên cùng lúc; đừng chỉ tìm chữ `BLOCKED` ở bất cứ đâu rồi gắn nhãn deadlock.
+In particular, **compare the event-handling thread's stack** and resource-holding threads together; never search blindly for `BLOCKED` anywhere in the dump and label it a deadlock.
 
-### Trường hợp JVM đã bị CI kết thúc
+### When CI Has Already Killed the JVM
 
-Nếu job CI timeout và hệ thống đã kill JVM, `jcmd` **không thể chụp lại quá khứ**. Cần thiết kế một bước chẩn đoán **trước** giới hạn timeout của CI, hoặc thu dump tại timeout ở tầng test khi JVM còn sống. Đặt timeout toàn job lớn hơn timeout chẩn đoán/test để có cơ hội lưu artifact, nhưng không kéo dài vô hạn.
+If a CI job times out and the runner kills the JVM, `jcmd` **cannot capture the past**. Design a diagnostic step **prior to** the CI job timeout, or capture dumps on test-level timeouts while the JVM is still alive. Set the overall job timeout higher than test/diagnostic timeouts so artifact upload has a chance to run, without stretching job timeouts indefinitely.
 
-Không tùy tiện chạy các công cụ attach trên production mà chưa hiểu ảnh hưởng tới độ trễ và yêu cầu phân quyền. Với dữ liệu production, thread dump có thể là hiện vật nhạy cảm.
+Never attach diagnostic tools casually in production without understanding latency impact and authorization requirements. For production workloads, thread dumps can be sensitive artifacts.
 
-## 7. Cách đọc trạng thái thread mà không suy diễn quá mức
+## 7. Reading Thread States Without Over-Interpreting
 
-Một thread dump JVM thường có tên thread, trạng thái và các stack frame. Các trạng thái thường gặp:
+A JVM thread dump typically shows thread name, state, and stack frames. Common states:
 
-| Trạng thái | Ý nghĩa trong Java | Cạm bẫy khi diễn giải |
+| State | Meaning in Java | Interpretation pitfall |
 | --- | --- | --- |
-| **`RUNNABLE`** | Thread sẵn sàng hoặc đang thực thi theo mô hình JVM | Có thể nằm trong native/network I/O; **không chứng minh đang tiêu thụ CPU cao** |
-| **`BLOCKED`** | Chờ lấy Java monitor lock (ví dụ `synchronized`) | Có thể là contention ngắn; cần xem lock owner và dump khác |
-| **`WAITING`** | Chờ vô thời hạn cho tín hiệu/thao tác khác | Thread pool rảnh có thể ở trạng thái này hoàn toàn bình thường |
-| **`TIMED_WAITING`** | Chờ có thời hạn như sleep/park/wait | Awaitility polling hoặc executor idle có thể ở trạng thái này |
-| **`NEW`** | Thread chưa được start | Hiếm khi là bằng chứng chính về timeout event |
-| **`TERMINATED`** | Thread đã kết thúc | Thường không xuất hiện trong dump các thread còn sống |
+| **`RUNNABLE`** | Thread is runnable or executing per JVM model | May be blocked in native/network I/O; **does not prove high CPU usage** |
+| **`BLOCKED`** | Waiting to acquire a Java monitor lock (e.g., `synchronized`) | May be brief contention; check lock owner and a second dump |
+| **`WAITING`** | Waiting indefinitely for a signal/action | Idle thread-pool workers sit in this state completely normally |
+| **`TIMED_WAITING`** | Timed wait such as sleep/park/wait | Awaitility polling or idle executors sit in this state |
+| **`NEW`** | Thread not yet started | Rarely primary evidence for event timeouts |
+| **`TERMINATED`** | Thread finished execution | Usually absent from live thread dumps |
 
-Một vài ví dụ **minh họa**, không phải output đã chụp:
+A few **illustrative examples**, not captured outputs:
 
 ```text
 "Test worker" TIMED_WAITING
@@ -384,9 +384,9 @@ Một vài ví dụ **minh họa**, không phải output đã chụp:
     at java.util.concurrent.ThreadPoolExecutor.getTask(...)
 ```
 
-Ở đây thread test đang chờ một điều kiện, còn worker executor có thể đang **rảnh**. Chưa thể kết luận event bị mất. Cần kiểm tra event đã publish, listener có đăng ký đúng không và executor có task nào được submit không.
+Here the test thread is awaiting a condition while the executor worker may simply be **idle**. You cannot yet conclude the event was lost. Check whether the event was published, whether the listener was registered, and whether any task was submitted to the executor.
 
-Ví dụ khác:
+Another example:
 
 ```text
 "applicationTaskExecutor-2" RUNNABLE
@@ -397,28 +397,28 @@ Ví dụ khác:
     at org.awaitility...
 ```
 
-Stack của listener/DB thread có thể chỉ ra nó đang đợi phản hồi database ở mức native I/O. Trạng thái `RUNNABLE` **không loại trừ việc I/O bị chặn**. Muốn phân biệt SQL lock, network chậm hay query chậm phải xem tiếp log JDBC, connection pool và trạng thái database, không chỉ thread dump.
+The listener/DB thread's stack suggests it is waiting on a database response in native I/O. `RUNNABLE` **does not rule out blocked I/O**. Distinguishing a SQL lock, slow network, or slow query requires inspecting JDBC logs, connection pools, and database state—not the thread dump alone.
 
-### Tìm đường từ test đến nguồn tài nguyên
+### Tracing from Test to Resource Bottleneck
 
-Một quy trình đọc dump hữu ích:
+A practical dump-reading workflow:
 
-1. Tìm thread test hoặc tên method có liên quan đến `Scenario`/`Awaitility`.
-2. Đọc stack để biết nó đang **đợi điều kiện** hay bị block khi **chạy điều kiện**.
-3. Tìm thread đang xử lý listener của event tương ứng (nếu có).
-4. Quan sát thread đó đang gọi service, repository, JDBC, queue hay lock nào.
-5. Xác định thread khác đang giữ monitor/connection/resource hoặc nguyên nhân không có worker nào xử lý.
-6. Đối chiếu **hai dump** và log có correlation ID để xem có tiến triển giữa các mốc không.
+1. Locate the test thread or frames mentioning `Scenario`/`Awaitility`.
+2. Read its stack to see whether it is **awaiting a condition** or blocked **evaluating the condition**.
+3. Locate the thread handling the corresponding event listener (if present).
+4. Check which service, repository, JDBC call, queue, or lock that thread holds or awaits.
+5. Identify which other thread holds the monitor/connection/resource, or why no worker is running.
+6. Cross-check **two dumps** and correlated logs to see whether progress occurs between snapshots.
 
-Đôi khi thread dump cho biết **không có listener thread hoạt động** — điều này cũng có giá trị. Khi ấy hướng điều tra chuyển sang **event không publish, listener không được bootstrap, transaction chưa commit hoặc task chưa vào executor**.
+Sometimes the dump reveals **no active listener thread at all**—which is equally informative. Investigation then shifts to **unpublished events, unbootstrapped listeners, uncommitted transactions, or tasks never submitted to the executor**.
 
-## 8. Phân biệt Java deadlock, SQL lock và executor starvation
+## 8. Distinguishing Java Deadlock, SQL Lock, and Executor Starvation
 
-Ba dạng “kẹt” này có triệu chứng giống nhau ở test nhưng bằng chứng rất khác.
+These three stall types look identical from the test timeout, yet produce very different evidence.
 
-### 8.1. Java monitor deadlock
+### 8.1. Java Monitor Deadlock
 
-Hai thread giữ hai monitor rồi chờ monitor của nhau. Thread dump có thể cho thấy hai thread `BLOCKED`, mỗi thread đang đợi lock do thread kia giữ. `ThreadMXBean.findDeadlockedThreads()` có thể hỗ trợ xác định các deadlock Java-level mà JVM phát hiện.
+Two threads each hold one monitor while waiting for the other's. Thread dumps show two `BLOCKED` threads, each waiting on a lock held by the other. `ThreadMXBean.findDeadlockedThreads()` helps detect JVM-visible Java-level deadlocks:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -437,51 +437,51 @@ if (deadlocked != null) {
 }
 ```
 
-**Giới hạn:** phương thức này không phát hiện mọi loại “kẹt”, như lock nằm trong database, thread chờ message không tới hoặc deadlock phân tán giữa hai dịch vụ. Một kết quả `null` không đồng nghĩa không có nguyên nhân gây timeout.
+**Limitation:** this method does not detect every stall—such as database locks, threads waiting on missing messages, or distributed deadlocks across services. A `null` return value does not mean there is no stall cause.
 
-### 8.2. SQL lock hoặc transaction giữ quá lâu
+### 8.2. SQL Lock or Long-Running Transaction
 
-Thread trong Java có thể đang ở phương thức JDBC/driver chờ database. Việc tra cứu `pg_stat_activity`, lock views hoặc transaction diagnostics là **phụ thuộc hệ quản trị database**. Đừng kết luận SQL deadlock chỉ từ một frame `SocketDispatcher.read0`.
+A Java thread may sit inside a JDBC/driver call waiting on the database. Inspecting `pg_stat_activity`, lock views, or transaction diagnostics is **database-engine specific**. Never diagnose a SQL deadlock solely from a `SocketDispatcher.read0` stack frame.
 
-Cần đối chiếu:
+Cross-check:
 
-- SQL nào đang được thực thi, bao lâu, trong transaction nào.
-- Pool còn connection không, số connection active/idle/pending ra sao.
-- Database đang chờ row lock/table lock hay đang gặp network delay.
-- Transaction tạo đơn đã commit chưa; listener `AFTER_COMMIT` có cơ hội được kích hoạt chưa.
-- Test có dùng transaction rollback hoặc data fixture giữ lock không.
+- Which SQL statement is running, for how long, and in which transaction.
+- Whether the pool has available connections, and active/idle/pending connection counts.
+- Whether the database is awaiting a row/table lock or experiencing network delay.
+- Whether the order-creation transaction committed so `AFTER_COMMIT` listeners can fire.
+- Whether a test transaction rollback or fixture holds an open lock.
 
-### 8.3. Executor starvation / queue backlog
+### 8.3. Executor Starvation / Queue Backlog
 
-Một event listener bất đồng bộ cần thread từ executor. Nếu toàn bộ worker đang xử lý tác vụ dài hoặc đang chờ những tác vụ chỉ có **chính executor đó** mới thực thi được, task mới có thể nằm trong queue rất lâu.
+An asynchronous event listener needs a thread from an executor. If all workers are busy with long tasks—or blocked waiting on work that **only the same executor** can run—new tasks sit queued indefinitely.
 
-Dấu hiệu cần kết hợp:
+Signals to correlate:
 
-| Quan sát | Ý nghĩa có thể | Kiểm tra tiếp |
+| Observation | Possible meaning | Next check |
 | --- | --- | --- |
-| Tất cả worker bận, queue tăng | Executor thiếu năng lực/đang nghẽn | Số worker, queue, tác vụ dài, cấu hình executor |
-| Worker thread đều `WAITING` ở `getTask` | Có thể executor đang rảnh | Listener có thật sự được đăng ký hoặc task được submit chưa? |
-| Test chờ `Future.get()` trong thread thuộc cùng pool | Nguy cơ tự chặn nếu pool không còn worker | Tách chờ và xử lý, điều chỉnh thiết kế async |
-| Log có `TaskRejectedException` | Task bị từ chối khi quá tải/đóng pool | Chính sách queue/rejection và lỗi caller |
-| Event publish xuất hiện nhưng không có log listener | Chưa đủ để kết luận queue nghẽn | Kiểm tra after-commit, listener registration, registry |
+| All workers busy, queue growing | Executor under-provisioned / saturated | Worker count, queue size, slow tasks, executor config |
+| Workers all `WAITING` in `getTask` | Executor is likely idle | Was listener really registered or task submitted? |
+| Test awaits `Future.get()` on a thread in the same pool | Self-deadlock risk when pool is full | Separate waiting from execution, adjust async design |
+| Logs show `TaskRejectedException` | Tasks rejected on overload/shutdown | Queue/rejection policy and caller error handling |
+| Event publish appears, zero listener logs | Insufficient to blame queue backlog | Check after-commit, listener registration, registry |
 
-Không mặc định tăng số thread là cách sửa. Nếu worker đang bị SQL lock, mở rộng pool có thể làm database chịu tải nặng hơn.
+Never blindly raise thread counts as a universal fix. If workers are blocked on SQL locks, widening the thread pool can overload the database further.
 
-## 9. Timeout khi khởi tạo `@ApplicationModuleTest`
+## 9. Timeouts During `@ApplicationModuleTest` Bootstrap
 
-Một bài test module có thể không bao giờ chạy tới dòng `LOG.info` trong method vì **Spring test context thất bại trước đó**. Khi ấy helper trong `catch (ConditionTimeoutException)` ở phần 4 không có tác dụng.
+A module test may never reach the `LOG.info` line inside the test method because **Spring test context startup failed earlier**. In that case, the helper in section 4's `catch (ConditionTimeoutException)` never runs.
 
-### Chọn đúng phạm vi module
+### Choosing the Right Module Scope
 
-`@ApplicationModuleTest` hỗ trợ các chế độ bootstrap thường gặp:
+`@ApplicationModuleTest` supports common bootstrap modes:
 
-| `BootstrapMode` | Phạm vi application module | Rủi ro khi chẩn đoán |
+| `BootstrapMode` | Application module scope | Diagnostic risk |
 | --- | --- | --- |
-| **`STANDALONE`** | Module đích, không tự đưa implementation của module phụ thuộc vào | Thiếu bean phụ thuộc ngoài nếu chưa có test double |
-| **`DIRECT_DEPENDENCIES`** | Module đích và module phụ thuộc trực tiếp | Có thể kéo theo datasource/bean hạ tầng của dependency |
-| **`ALL_DEPENDENCIES`** | Module đích và dependency bắc cầu | Context rộng, khó cô lập lỗi hơn |
+| **`STANDALONE`** | Target module only; does not pull in dependent module implementations | Missing external dependency beans without test doubles |
+| **`DIRECT_DEPENDENCIES`** | Target module and directly depended-on modules | May drag in dependencies' datasources/infrastructure beans |
+| **`ALL_DEPENDENCIES`** | Target module and transitive dependencies | Broad context, harder to isolate faults |
 
-Ví dụ test riêng module `order`:
+Example testing `order` in isolation:
 
 ```java
 package com.example.store.order;
@@ -495,31 +495,31 @@ class OrderModuleBootstrapTest {
 
     @Test
     void moduleStarts() {
-        // Method này chỉ chạy sau khi test context được khởi tạo.
+        // This method only runs after test context initialization succeeds.
     }
 }
 ```
 
-Một test `STANDALONE` của `order` **không tự nạp `billing`** chỉ vì `billing` nghe `OrderPlaced`. Nếu test chỉ chờ hóa đơn mà không có listener `billing` trong context, chờ mãi không giải quyết vấn đề. Để kiểm thử cả hai module, hãy dùng **integration test có phạm vi đầy đủ**, không nới bootstrap mode một cách mù quáng.
+A `STANDALONE` test of `order` **does not automatically load `billing`** merely because `billing` listens to `OrderPlaced`. Waiting for an invoice without `billing`'s listener in the context will wait forever without resolving anything. To test both modules together, use an **explicitly scoped integration test** rather than widening bootstrap modes blindly.
 
-### Các bước khi context bootstrap timeout
+### Steps When Context Bootstrap Times Out
 
-1. Xem test report và log Spring Boot/Spring Test để xác định bean/configuration cuối cùng được khởi tạo.
-2. Xác định timeout xảy ra trước method `@Test` hay trong assertion.
-3. Kiểm tra `BootstrapMode`, `@ActiveProfiles`, datasource, migration, broker và test container.
-4. Chụp dump của **JVM test worker đang sống** bằng `jcmd`, vì code trong test chưa chạy.
-5. Xem thread đang kết nối DB, chờ bean initialization, lock hoặc network.
-6. Đối chiếu profile/cấu hình; chỉ thêm test double hoặc phụ thuộc đúng khi thực sự cần.
-7. Chạy lại test module và test kiến trúc riêng để bảo đảm sửa bootstrap không phá ranh giới.
+1. Read the test report and Spring Boot/Spring Test logs to locate the last bean/configuration initializing.
+2. Determine whether the timeout occurs before `@Test` or inside an assertion.
+3. Verify `BootstrapMode`, `@ActiveProfiles`, datasource, migrations, broker, and test containers.
+4. Capture a dump of the **live test worker JVM** with `jcmd`, since in-test code has not executed.
+5. Inspect threads connecting to DBs, awaiting bean initialization, locks, or network calls.
+6. Check profiles/config; add test doubles or dependencies only when genuinely required.
+7. Re-run module tests and independent architecture tests to ensure bootstrap fixes never broke boundaries.
 
-**Không chuyển mọi test sang `ALL_DEPENDENCIES` chỉ để mất lỗi thiếu bean**. Context rộng hơn có thể che giấu thiết kế thiếu hợp đồng hoặc làm test chậm, không ổn định.
+**Never switch every test to `ALL_DEPENDENCIES` just to silence missing-bean errors.** Broader contexts hide missing contracts and make tests slower and flakier.
 
-## 10. Timeout của `Scenario`: event chưa tới hay predicate không khớp?
+## 10. `Scenario` Timeouts: Unarrived Event or Mismatched Predicate?
 
-Spring Modulith hỗ trợ DSL `Scenario` trong kiểm thử module. Một test có thể chờ event thuộc đúng `correlationId`:
+Spring Modulith supports the `Scenario` DSL in module tests. A test can await an event carrying the right `correlationId`:
 
 ```java
-// Trích đoạn nằm trong @ApplicationModuleTest của module order.
+// Snippet inside @ApplicationModuleTest for the order module.
 @Test
 void waitsForMatchingOrderPlaced(Scenario scenario) {
     UUID correlationId = UUID.randomUUID();
@@ -537,22 +537,22 @@ void waitsForMatchingOrderPlaced(Scenario scenario) {
 }
 ```
 
-Đoạn này giả định test class có field `orders`, import `org.springframework.modulith.test.Scenario` và AssertJ. Chi tiết tùy chọn timeout của DSL có thể khác giữa các phiên bản; đối chiếu reference/Javadoc của phiên bản dự án thay vì tự đoán tên method.
+This snippet assumes the test class has an `orders` field, imports `org.springframework.modulith.test.Scenario`, and uses AssertJ. Exact DSL timeout options vary by version; consult your project version's reference/Javadoc instead of guessing method names.
 
-Nếu test hết thời gian chờ, điều tra theo trình tự:
+If this test times out, investigate in order:
 
-1. **Stimulus có được thực thi?** Log T0/T1; có exception hoặc transaction rollback không?
-2. **Có event kiểu `OrderPlaced` được phát?** Dùng `@RecordApplicationEvents`/`ApplicationEvents` để xác nhận E1.
-3. **`correlationId` có khớp?** Một event cùng kiểu của stimulus khác không thỏa predicate.
-4. **Test đang chờ publish hay side effect?** `andWaitForEventOfType(...)` không tự kiểm tra listener đã ghi invoice.
-5. **Có test `@Transactional` bao ngoài?** Transaction test thường rollback, khiến listener sau commit không được gọi.
-6. **Listener có được bootstrap?** Test module `order` cô lập không bảo đảm nạp `billing`.
-7. **Có dấu hiệu executor/DB bị nghẽn?** Lúc đó mới dùng dump để phân tích thread và lock.
+1. **Did the stimulus execute?** Check T0/T1 logs; was there an exception or rollback?
+2. **Was an `OrderPlaced` event published?** Use `@RecordApplicationEvents`/`ApplicationEvents` to verify E1.
+3. **Did `correlationId` match?** An event of the same type from another stimulus fails the predicate.
+4. **Is the test awaiting publish or side effect?** `andWaitForEventOfType(...)` does not check that the listener wrote an invoice.
+5. **Is there an enclosing `@Transactional` on the test?** Test transactions usually roll back, preventing after-commit listeners from running.
+6. **Was the listener bootstrapped?** An isolated `order` module test does not necessarily load `billing`.
+7. **Are there executor/DB bottleneck signs?** Only then inspect dumps for threads and locks.
 
-### Recorder giúp tách “không publish” với “listener chưa xử lý”
+### Recorder Separates "Not Published" from "Listener Has Not Run"
 
 ```java
-// Trong @ApplicationModuleTest + @RecordApplicationEvents.
+// Inside @ApplicationModuleTest + @RecordApplicationEvents.
 UUID correlationId = UUID.randomUUID();
 
 orders.placeOrder(correlationId);
@@ -565,18 +565,18 @@ var matching = recordedEvents.stream(OrderPlaced.class)
 assertThat(matching).hasSize(1);
 ```
 
-`recordedEvents` là field kiểu `org.springframework.test.context.event.ApplicationEvents` được inject vào test. Đoạn này xác minh **đã publish event phù hợp**. Nó không kiểm tra commit, listener delivery hay publication completion.
+`recordedEvents` is an injected `org.springframework.test.context.event.ApplicationEvents` field. This snippet verifies **a matching event was published**. It does not verify commit, listener delivery, or publication completion.
 
-**Nếu recorder không thấy event**, đừng vội kiểm tra listener thread; trước tiên sửa publisher hoặc test setup. **Nếu recorder thấy event nhưng hóa đơn không xuất hiện**, chuyển sang transaction boundary, listener bootstrap và database.
+**If the recorder sees no event**, do not jump straight to listener threads; fix the publisher or test setup first. **If the recorder sees the event yet no invoice appears**, examine transaction boundaries, listener bootstrap, and the database.
 
-## 11. Timeout vì listener `AFTER_COMMIT` không bao giờ chạy
+## 11. Timeouts Because an `AFTER_COMMIT` Listener Never Runs
 
-`@ApplicationModuleListener` thường được dùng cho luồng xử lý event phù hợp với ranh giới module và transaction. Một cạm bẫy phổ biến: test được gắn `@Transactional` ở cấp test, sau đó transaction **tự rollback khi test kết thúc**.
+`@ApplicationModuleListener` is commonly used for event handling aligned with module and transaction boundaries. A frequent pitfall: annotating the test class/method with `@Transactional`, causing the transaction to **roll back automatically when the test ends**.
 
-Tình huống:
+Scenario:
 
 ```java
-// PHẢN VÍ DỤ: dễ gây ngộ nhận khi test chờ listener sau commit.
+// COUNTEREXAMPLE: misleading when testing after-commit listeners.
 @SpringBootTest
 @Transactional
 class IncorrectOrderBillingTest {
@@ -584,32 +584,32 @@ class IncorrectOrderBillingTest {
     @Test
     void waitsForInvoice() {
         orders.placeOrder(correlationId);
-        // Awaitility chờ invoice do listener AFTER_COMMIT ghi.
-        // Test transaction có thể chưa bao giờ commit tại đây.
+        // Awaitility awaits the invoice written by an AFTER_COMMIT listener.
+        // The test transaction may never have committed here.
     }
 }
 ```
 
-Nếu `placeOrder` tham gia transaction bao ngoài của test, listener sau commit không được kích hoạt trước khi test rollback. Thread dump có thể chỉ thấy **Awaitility đang đợi bình thường** và worker executor rảnh; không có Java deadlock nào để sửa.
+If `placeOrder` joins the test's enclosing transaction, the after-commit listener never triggers before the test rolls back. Thread dumps simply show **Awaitility waiting normally** and idle executor workers; there is no Java deadlock to fix.
 
-Cách xử lý:
+How to fix:
 
-- Tránh `@Transactional` bao ngoài test end-to-end khi muốn quan sát listener sau commit.
-- Gọi service transactional qua Spring proxy để transaction thật sự kết thúc/commit.
-- Nếu cần điều khiển transaction của test, dùng cơ chế của Spring Test như `TestTransaction` hoặc `TransactionTemplate` với cấu hình phù hợp.
-- Sau khi commit, chờ **tác dụng phụ có correlation ID đúng**, rồi kiểm tra DB và listener logs.
-- Tách riêng test publisher E1 và test side effect E3; không suy luận E3 chỉ từ recorder.
+- Omit enclosing `@Transactional` on end-to-end tests when observing post-commit listeners.
+- Call the transactional service through its Spring proxy so its transaction truly finishes/commits.
+- If test-controlled transactions are required, use Spring Test mechanisms such as `TestTransaction` or `TransactionTemplate` properly.
+- After commit, await **the side effect carrying the right correlation ID**, then check DB and listener logs.
+- Separate E1 publisher tests from E3 side-effect tests; never infer E3 from the recorder alone.
 
-**Không nên khắc phục bằng cách tắt transaction của listener** chỉ để test PASS, nếu yêu cầu nghiệp vụ đòi hỏi xử lý sau commit.
+**Never "fix" this by disabling the listener's transactional phase** just to make tests pass if business rules require after-commit execution.
 
-## 12. Sử dụng log theo correlation ID để nối các thread
+## 12. Correlating Threads Using Correlation IDs in Logs
 
-Một thread dump chỉ cho biết thread đang ở đâu, không tự nói nó xử lý **đơn nào**. Ngược lại, log có `correlationId` cho biết luồng nghiệp vụ nhưng không luôn chỉ ra thread nào đang block. Kết hợp cả hai bằng tên thread và mốc timestamp sẽ giúp điều tra.
+A thread dump only tells where a thread is parked, not **which order** it is handling. Conversely, logs with `correlationId` identify the business flow without always identifying which thread stalled. Joining both via thread names and timestamps accelerates debugging.
 
-Một listener có thể lấy correlation ID từ **event payload**, thay vì trông chờ MDC truyền qua thread bất đồng bộ:
+A listener can pull the correlation ID from the **event payload** instead of expecting MDC to cross async threads:
 
 ```java
-// Trích đoạn từ OrderPlacedListener, đã có field InvoiceService invoices.
+// Snippet from OrderPlacedListener, assuming field InvoiceService invoices exists.
 @org.springframework.modulith.events.ApplicationModuleListener
 void on(com.example.store.order.events.OrderPlaced event) {
 
@@ -638,9 +638,9 @@ void on(com.example.store.order.events.OrderPlaced event) {
 }
 ```
 
-Đây là **trích đoạn method**, không phải class Java độc lập: cần field `invoices`, logger `LOG` và implementation thực tế. Đặt correlation ID trong MDC **ngay tại thread listener** vì MDC dựa trên thread-local không mặc nhiên truyền qua executor.
+This is a **method snippet**, not a standalone Java class: it requires `invoices`, logger `LOG`, and a real implementation. Setting `correlationId` in MDC **directly on the listener thread** is necessary because thread-local MDC does not propagate across executors by default.
 
-Một log format có thể thêm tên thread và correlation ID; ví dụ cấu hình Logback/Spring Boot theo quy ước dự án:
+A log format can include thread name and correlation ID; example Logback/Spring Boot config per project convention:
 
 ```yaml
 logging:
@@ -648,7 +648,7 @@ logging:
     console: "%d{HH:mm:ss.SSS} [%thread] %-5level %logger{24} correlationId=%X{correlationId} - %msg%n"
 ```
 
-Log minh họa:
+Illustrative log:
 
 ```text
 10:22:01.102 [Test worker] INFO  order   correlationId=C1 - STIMULUS_STARTED
@@ -657,56 +657,56 @@ Log minh họa:
 10:22:09.210 [Test worker] ERROR test    correlationId=C1 - SCENARIO_TIMEOUT
 ```
 
-**Đây không phải output đã chụp.** Timestamps và thread names chỉ minh họa. Khi dump được lấy quanh `10:22:09`, hãy tìm thread `task-2` trong dump rồi kiểm tra stack, database logs và trạng thái executor. Nếu thread listener không có trong dump, đó là một tín hiệu cần kiểm tra **nó đã hoàn thành, thất bại hay chưa từng được chạy**, không phải bằng chứng tức thời về “event bị mất”.
+**This is not a captured output.** Timestamps and thread names are illustrative. When a dump is captured around `10:22:09`, locate thread `task-2` in the dump and inspect its stack, database logs, and executor state. If the listener thread is absent from the dump, check **whether it finished, failed, or never started**—do not jump straight to "event lost."
 
-Không log token, mật khẩu, thông tin thanh toán, toàn bộ entity hay giá trị nhạy cảm để debug. Correlation ID nên là mã định danh không chứa thông tin cá nhân.
+Never log tokens, passwords, payment details, full entities, or sensitive values for debugging. Correlation IDs should be non-PII identifiers.
 
-## 13. Event Publication Registry và timeout khôi phục
+## 13. Event Publication Registry and Recovery Timeouts
 
-Khi ứng dụng dùng **Spring Modulith Event Publication Registry** với publication store phù hợp, cần phân biệt thêm:
+When an application uses the **Spring Modulith Event Publication Registry** with an appropriate publication store, distinguish these additional states:
 
-- **Published:** ứng dụng đã gọi `publishEvent`.
-- **Recorded publication:** registry đã ghi publication cho target listener phù hợp.
-- **Listener succeeded:** handler thực hiện thành công theo định nghĩa của nó.
-- **Publication completed:** registry ghi nhận hoàn tất theo semantics backend.
-- **Pending/recovery:** publication còn chưa hoàn tất và cần xử lý lại.
+- **Published:** the application called `publishEvent`.
+- **Recorded publication:** the registry recorded a publication for an eligible target listener.
+- **Listener succeeded:** the handler succeeded by its own definition.
+- **Publication completed:** the registry recorded completion per backend semantics.
+- **Pending/recovery:** the publication remains incomplete and requires reprocessing.
 
-Một timeout khi chờ hóa đơn có thể xảy ra **dù publication được ghi nhận**. Ngược lại, hóa đơn có thể được ghi nhưng completion cập nhật chậm hoặc lỗi. Không suy luận từ một thread dump rằng publication đã completed.
+An invoice wait timeout can occur **even though the publication was recorded**. Conversely, an invoice might be written while completion updates slowly or fails. Never infer from a thread dump that a publication completed.
 
-| Quan sát | Điều có thể kết luận | Việc cần làm tiếp |
+| Observation | What can be concluded | Next action |
 | --- | --- | --- |
-| Recorder có event, registry không có publication | Chưa chắc có listener/registry backend phù hợp | Kiểm tra cấu hình, target và transaction |
-| Registry có publication chưa hoàn tất, listener log lỗi | Có công việc cần khôi phục theo semantics backend | Xem stack trace, recovery và idempotency |
-| Listener đã ghi hóa đơn, publication chưa completed | Side effect và completion là hai mốc khác nhau | Kiểm tra lỗi giữa DB commit và completion |
-| Retry xảy ra nhiều lần với cùng event | Nguy cơ side effect trùng | Dùng khóa nghiệp vụ và test idempotency |
-| Không thấy event ở recorder | Publisher/test setup có vấn đề | Điều tra E1 trước E4 |
+| Recorder saw event, registry has no publication | May lack eligible listener/registry backend | Check configuration, target, and transaction |
+| Registry has incomplete publication, listener logged error | Work requires recovery per backend semantics | Inspect stack trace, recovery, and idempotency |
+| Listener wrote invoice, publication not completed | Side effect and completion are two separate milestones | Check for errors between DB commit and completion |
+| Retries repeat multiple times for same event | Duplicate side-effect risk | Enforce business keys and test idempotency |
+| No event seen in recorder | Publisher/test setup issue | Investigate E1 before E4 |
 
-API, schema và cơ chế retry của registry phụ thuộc phiên bản Spring Modulith và module lưu trữ (JDBC/JPA hoặc backend tương ứng). **Không tự đoán bảng/cột hay method** để viết một “test registry” không dựa trên API/backend thực tế.
+Registry APIs, schemas, and retry mechanics depend on the Spring Modulith version and storage module (JDBC/JPA or matching backend). **Never guess table/column names or methods** to write a "registry test" disconnected from real APIs/backends.
 
-## 14. Kết hợp thread dump với database và executor metrics
+## 14. Combining Thread Dumps with Database and Executor Metrics
 
-Để chẩn đoán một timeout có thể do hạ tầng, nên thu các tín hiệu vừa đủ theo phạm vi:
+To diagnose a potentially infrastructure-induced timeout, collect scoped signals across layers:
 
-| Tầng | Chỉ số/log hữu ích | Bằng chứng cần đối chiếu |
+| Layer | Useful metrics/logs | Evidence to cross-check |
 | --- | --- | --- |
-| **Spring test** | Loại test, `BootstrapMode`, phase bootstrap/method | Test đã chạy đến đoạn chờ chưa? |
-| **Event publisher** | `correlationId`, event type, orderId, mốc publish | Có E1 cho đúng stimulus không? |
-| **Transaction** | Commit/rollback, exception, transaction boundary | AFTER_COMMIT có thể được gọi chưa? |
-| **Executor** | Active threads, queue length, task rejection | Listener đã được submit/chạy chưa? |
-| **JDBC pool** | Active/idle/pending connections, acquisition time | Có cạn pool hoặc đợi connection không? |
-| **Database** | Slow query, lock wait, transaction age | Query nào hoặc transaction nào đang giữ tài nguyên? |
-| **Event registry** | Pending/completed theo listener target | Publication đang ở giai đoạn nào? |
-| **CI** | JUnit report, stack trace, JVM dump và elapsed | Timeout phát ra từ đâu, trước khi job bị kill? |
+| **Spring test** | Test type, `BootstrapMode`, bootstrap/method phase | Did the test reach the wait step? |
+| **Event publisher** | `correlationId`, event type, `orderId`, publish timestamp | Did E1 fire for the right stimulus? |
+| **Transaction** | Commit/rollback, exceptions, transaction boundary | Could `AFTER_COMMIT` be invoked? |
+| **Executor** | Active threads, queue length, task rejections | Was the listener submitted/executed? |
+| **JDBC pool** | Active/idle/pending connections, acquisition time | Pool exhaustion or waiting for connections? |
+| **Database** | Slow queries, lock waits, transaction age | Which query or transaction holds locks? |
+| **Event registry** | Pending/completed per listener target | Which stage is the publication in? |
+| **CI** | JUnit reports, stack traces, JVM dump, elapsed | Where did timeout trigger before job termination? |
 
-Nếu ứng dụng có Micrometer/Actuator, nhiều hệ thống cung cấp metrics về executor hoặc connection pool khi đã instrument và cấu hình. **Không mặc định mọi metric luôn tồn tại**; phải xác nhận tên và khả năng thu thập theo phiên bản Spring Boot, provider và backend đã bật.
+If the application uses Micrometer/Actuator, many setups expose executor and connection-pool metrics when instrumented and configured. **Never assume every metric exists by default**; verify exact names and collection behavior for your Spring Boot version, providers, and enabled backends.
 
-Một thread `RUNNABLE` trong driver JDBC cùng lúc Hikari pool báo pending cao là dấu hiệu đáng chú ý, nhưng chưa đủ để kết luận database deadlock. Cần query/transaction diagnostics để tìm nguyên nhân chính.
+A `RUNNABLE` thread inside the JDBC driver alongside high Hikari pool pending counts is a strong clue, yet still insufficient to prove a database deadlock. Use query/transaction diagnostics to find the root cause.
 
-## 15. Ranh giới module vẫn phải được kiểm chứng riêng
+## 15. Module Boundaries Still Need Independent Verification
 
-Thread dump và log có thể chỉ ra listener `billing` đang gọi trực tiếp `order.internal.OrderRepository`. Kể cả khi việc đó không gây timeout, nó vẫn là **vi phạm ranh giới kiến trúc** trong một closed module.
+Thread dumps and logs might show `billing`'s listener calling `order.internal.OrderRepository` directly. Even when that causes no timeout, it remains an **architectural boundary violation** in a closed module.
 
-Đặt một JUnit architecture test ở package gốc:
+Place a JUnit architecture test in the root package:
 
 ```java
 // src/test/java/com/example/store/ModulithArchitectureTest.java
@@ -724,27 +724,27 @@ class ModulithArchitectureTest {
 }
 ```
 
-`ApplicationModules.verify()` kiểm chứng các quy tắc cấu trúc, gồm phụ thuộc tới API đã công bố, `allowedDependencies` và những chu trình bị cấm. Nó **không chạy listener, không quan sát thread stack và không biết transaction đã commit**.
+`ApplicationModules.verify()` verifies structural rules, including dependencies on exposed APIs, `allowedDependencies`, and forbidden cycles. It **does not run listeners, inspect thread stacks, or check whether transactions committed**.
 
-| Trường hợp | `verify()` | Test event/DB | Dump/log |
+| Case | `verify()` | Event/DB tests | Dumps/logs |
 | --- | --- | --- | --- |
-| `billing` chỉ dùng `order::events` | PASS nếu toàn mô hình hợp lệ | Cần để kiểm chứng hành vi | Hữu ích khi thất bại/timeout |
-| `billing` phụ thuộc vào `order.internal` | **FAIL** nếu quan hệ được phân tích | Có thể vẫn PASS | Không thay thế kiến trúc test |
-| `order` phụ thuộc ngược vào `billing`, tạo chu trình | **FAIL** | Không nhất thiết phát hiện | Có thể chẳng có timeout |
-| Listener không được nạp | Có thể PASS | **FAIL/timeout** | Thường không có thread listener hoạt động |
-| Test transaction rollback, không có AFTER_COMMIT | Có thể PASS | **FAIL/timeout** | Thread Awaitility có thể đang đợi bình thường |
-| DB lock khiến listener bị block | Có thể PASS | **FAIL/timeout** | Dump + DB diagnostics quan trọng |
-| Event payload sai correlation ID | Có thể PASS | **FAIL/timeout** nếu lọc đúng | Log giúp truy ra ID sai |
+| `billing` uses only `order::events` | PASS if entire model is valid | Needed to verify behavior | Helpful on failures/timeouts |
+| `billing` depends on `order.internal` | **FAIL** if dependency is analyzed | May still PASS | Does not replace architecture test |
+| `order` depends back on `billing`, forming cycle | **FAIL** | May not catch | May show zero timeouts |
+| Listener not loaded | May PASS | **FAIL/timeout** | Usually no active listener thread |
+| Test transaction rolls back, no `AFTER_COMMIT` | May PASS | **FAIL/timeout** | Awaitility thread waits normally |
+| DB lock blocks listener | May PASS | **FAIL/timeout** | Dumps + DB diagnostics crucial |
+| Event payload has wrong correlation ID | May PASS | **FAIL/timeout** if filtered properly | Logs trace the wrong ID |
 
-Để tạo ca vi phạm kiến trúc có thể biên dịch, dùng kiểu `public` giả lập trong `order.internal` và tham chiếu thực sự từ `billing`. Nếu class package-private, Java thường chặn trước khi `verify()` chạy; chỉ thêm `import` thừa có thể không tạo phụ thuộc trong bytecode.
+To craft a compilable architectural violation, place a dummy `public` type in `order.internal` and reference it directly from `billing`. Package-private classes are usually blocked by Java before `verify()` runs; unused `import` statements alone may not create dependencies in bytecode.
 
-Không sửa timeout bằng cách mở toàn bộ module, đưa repository vào named interface hoặc nới `allowedDependencies` vô điều kiện.
+Never fix timeouts by opening every module, moving repositories into named interfaces, or widening `allowedDependencies` unconditionally.
 
-## 16. Thu thập bằng chứng trong CI trước khi job kết thúc
+## 16. Collecting Evidence in CI Before the Job Terminates
 
-Một pipeline tốt cần **bảo đảm test FAIL nếu timeout**, đồng thời giữ được **stack trace và log** phục vụ chẩn đoán. Thread dump trong `catch` có thể được ghi vào output của test nếu cấu hình log phù hợp.
+A solid pipeline **ensures timed-out tests FAIL** while preserving **stack traces and logs** for diagnostics. Thread dumps printed inside `catch` appear in test output if logging is configured properly.
 
-Ví dụ Gradle Groovy DSL:
+Example Gradle Groovy DSL:
 
 ```groovy
 tasks.named('test') {
@@ -758,21 +758,21 @@ tasks.named('test') {
 }
 ```
 
-Chạy test:
+Run tests:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc trong project Maven/JUnit 5 đã cấu hình:
+Or in a configured Maven/JUnit 5 project:
 
 ```bash
 mvn -B test
 ```
 
-**Một lệnh `test` không mặc định chạy mọi integration test** nếu dự án tách chúng vào `integrationTest`, Maven Failsafe hoặc một task riêng. Đối với test listener/JPA, CI cần chạy **đúng suite** cùng database/test infrastructure phù hợp.
+**A single `test` command does not run every integration test by default** if the project separates them into `integrationTest`, Maven Failsafe, or a dedicated task. For listener/JPA tests, CI must run **the right suite** with matching database/test infrastructure.
 
-### Ví dụ workflow GitHub Actions
+### Example GitHub Actions Workflow
 
 ```yaml
 name: Modulith timeout diagnostics
@@ -815,92 +815,92 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là **một cấu hình minh họa**, không phải workflow đã triển khai trên repository được giao. Nó giả định Gradle wrapper nằm ở root, Java 21 phù hợp, task `integrationTest` tồn tại và test database đã được cấu hình. Thư mục `build/diagnostics` chỉ hữu ích nếu dự án **thực sự có bước ghi file dump vào đó**; ví dụ helper ở phần 5 chỉ log dump, không tự tạo file.
+This is **an illustrative configuration**, not a workflow deployed to the assigned repository. It assumes the Gradle wrapper sits at the root, Java 21 is compatible, an `integrationTest` task exists, and the test database is configured. The `build/diagnostics` path is only useful if the project **actually writes dump files there**; the helper in section 5 logs dumps rather than creating files.
 
-**Quan trọng về timeout CI:**
+**Important note on CI timeouts:**
 
-- `timeout-minutes` giới hạn job, **không tự chụp thread dump**.
-- Nếu job bị hệ thống CI kill trước khi test có cơ hội log, có thể không còn dump để upload.
-- Muốn bảo đảm có dump trong tình huống test thật sự treo, cần watchdog/đoạn điều phối **được thiết kế riêng** để nhận diện JVM test worker và chạy `jcmd` **trước** khi job timeout; đây không phải khả năng tự động của GitHub Actions.
-- Không chạy một script attach vào PID đoán mò: có thể chụp nhầm Gradle daemon hoặc process khác.
-- Nếu test-level timeout gọi helper và giữ JUnit output, artifact thường dễ thu thập hơn, nhưng vẫn không xử lý được tình huống JVM hoàn toàn không phản hồi.
+- `timeout-minutes` bounds the job; **it does not automatically capture thread dumps**.
+- If the CI runner kills the job before tests log anything, no dump may remain to upload.
+- To guarantee dumps when tests truly hang, build a **dedicated watchdog/orchestration step** that identifies the test worker JVM and runs `jcmd` **before** the job timeout hits; this is not an automatic GitHub Actions feature.
+- Never run a script attaching to guessed PIDs: you might dump the Gradle daemon or an unrelated process.
+- Having test-level timeouts invoke the helper and preserve JUnit output makes artifacts easier to collect, though it still cannot handle a completely unresponsive JVM.
 
-Một gate chỉ thật sự bảo vệ pull request khi repository yêu cầu **status check của job** thành công trước khi merge. Upload artifact bằng `if: always()` là để điều tra, không được biến test thất bại thành PASS.
+A gate only protects pull requests when the repository marks **the job's status check** as required before merge. Uploading artifacts with `if: always()` enables investigation without turning failed tests into PASSes.
 
-## 17. Quy trình điều tra timeout trong 10 phút đầu
+## 17. Timeout Triage in the First 10 Minutes
 
-Khi một bài test thất bại, thứ tự sau giúp tránh chạy nhiều công cụ mà không có giả thuyết:
+When a test fails, this order keeps you from running random tools without a hypothesis:
 
-1. **Phân loại:** bootstrap, `Scenario`, Awaitility, JDBC, JUnit hay CI job timeout? Ghi lại tên test, runner và thời điểm.
-2. **Tìm stimulus:** có `STIMULUS_STARTED` và `STIMULUS_RETURNED` cùng correlation ID không?
-3. **Tìm publish:** có event loại đúng, đúng `orderId` và `correlationId` không? Nếu cần dùng `ApplicationEvents`.
-4. **Tìm commit/listener:** transaction đã commit? Listener có được nạp/đã bắt đầu? Nếu không, chưa cần kết luận database lock.
-5. **Chụp dump khi còn sống:** chọn đúng JVM test worker; lấy ít nhất hai snapshot nếu lỗi tái hiện lâu.
-6. **Đọc stack liên quan:** test đang chờ điều kiện hay SQL query; listener đang làm việc, đợi lock hay vắng mặt?
-7. **Đối chiếu hạ tầng:** pool, executor queue, SQL lock và publication registry theo công nghệ được dùng.
-8. **Tái hiện hẹp:** chạy lại đúng test và dữ liệu độc lập; không che lỗi bằng cách tăng timeout vô hạn.
-9. **Sửa nguyên nhân:** ranh giới transaction, listener bootstrap, executor/DB hoặc predicate; tránh nới `allowedDependencies` thiếu căn cứ.
-10. **Khóa bằng test:** kiến trúc `verify()`, event/payload, side effect sau commit và timeout hợp lý đều phải PASS trong CI.
+1. **Classify:** bootstrap, `Scenario`, Awaitility, JDBC, JUnit, or CI job timeout? Record test name, runner, and timestamp.
+2. **Check stimulus:** do `STIMULUS_STARTED` and `STIMULUS_RETURNED` exist for that correlation ID?
+3. **Check publish:** was an event of the right type, `orderId`, and `correlationId` emitted? Use `ApplicationEvents` if needed.
+4. **Check commit/listener:** did the transaction commit? Was the listener loaded/started? If not, do not jump to database locks yet.
+5. **Dump while alive:** select the right test worker JVM; capture at least two snapshots if the stall persists.
+6. **Read relevant stacks:** is the test awaiting a condition or a SQL query; is the listener busy, waiting on a lock, or missing?
+7. **Cross-check infrastructure:** pools, executor queues, SQL locks, and publication registry per the stack in use.
+8. **Reproduce narrowly:** re-run the specific test with isolated data; never mask bugs with infinite timeouts.
+9. **Fix root cause:** transaction boundaries, listener bootstrap, executor/DB, or predicate; avoid relaxing `allowedDependencies` without justification.
+10. **Lock with tests:** architecture `verify()`, event/payload, post-commit side effects, and reasonable timeouts must all PASS in CI.
 
-Mỗi kết luận cần được viết theo dạng **“bằng chứng A + B cho thấy khả năng X”**. Nếu dump chỉ cho thấy `WAITING`, hãy nói “thread đang đợi” chứ chưa vội nói “deadlock”.
+State each conclusion as **"evidence A + B indicates likelihood X."** If a dump only shows `WAITING`, say "the thread is waiting" rather than rushing to declare "deadlock."
 
-## 18. Bài thực hành: ba timeout trông giống nhau nhưng nguyên nhân khác nhau
+## 18. Exercise: Three Lookalike Timeouts with Different Root Causes
 
-### Bối cảnh
+### Context
 
-Ứng dụng có hai module `order` và `billing`. `order` publish `OrderPlaced`; `billing` tạo hóa đơn. Test tích hợp dùng Awaitility chờ bản ghi `billing_invoices` đúng `orderId` và `correlationId`.
+An application has `order` and `billing`. `order` publishes `OrderPlaced`; `billing` creates invoices. An integration test uses Awaitility to await a `billing_invoices` row matching `orderId` and `correlationId`.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Tạo baseline:** công bố `order::events`, khai báo `billing` chỉ phụ thuộc `order::events`; dùng `ApplicationModules.of(StoreApplication.class).verify()` để kiểm chứng cấu trúc.
-2. **Tạo test publisher:** dùng `@ApplicationModuleTest`, `@RecordApplicationEvents` và `ApplicationEvents` để xác nhận event đúng correlation ID được publish.
-3. **Tạo test integration:** dùng `@SpringBootTest`, datasource, listener thật và Awaitility timeout hữu hạn để chờ hóa đơn đúng đơn.
-4. **Gắn log:** ghi các mốc `STIMULUS_STARTED`, `STIMULUS_RETURNED`, `EVENT_PUBLISHED`, `LISTENER_STARTED`, `SIDE_EFFECT_VISIBLE`.
-5. **Thêm thread dump helper:** khi Awaitility timeout, thu stack bằng `ThreadMXBean`, ghi log và **ném lại exception**.
-6. **Thử ca A — Không có commit:** tạm thêm transaction test bao ngoài gây rollback hoặc tạo điều kiện listener after-commit không chạy; quan sát recorder có thể vẫn thấy event nhưng side effect timeout.
-7. **Thử ca B — Listener không được bootstrap:** chuyển test sang phạm vi module `order` cô lập nhưng vẫn chờ hóa đơn; kiểm tra bean/context và vì sao thread dump không có worker billing đang xử lý.
-8. **Thử ca C — Listener chờ hạ tầng:** dùng một test double có latch hoặc một cơ chế điều phối an toàn để làm listener chờ có kiểm soát; chụp hai thread dump và tìm thread/listener liên quan.
-9. **Thử ca D — Predicate sai:** cố ý dùng correlation ID khác khi chờ; test timeout dù listener có thể đã ghi dữ liệu đúng cho stimulus thực. Sửa predicate và xác nhận PASS.
-10. **Chạy `jcmd`:** khi JVM còn sống, dùng `jcmd -l` để tìm đúng test worker, chụp `Thread.print -l` hai lần rồi so sánh.
-11. **Thử lỗi ranh giới:** cho `billing` tham chiếu kiểu `public` giả lập trong `order.internal`; xác nhận `verify()` FAIL, rồi khôi phục.
-12. **Khóa CI:** chạy architecture, publisher, module và integration suites; lưu báo cáo khi FAIL, bảo đảm job là required status check và timeout chẩn đoán xảy ra trước timeout toàn job.
+1. **Create baseline:** expose `order::events`, restrict `billing` to `order::events`; run `ApplicationModules.of(StoreApplication.class).verify()` to verify structure.
+2. **Create publisher test:** use `@ApplicationModuleTest`, `@RecordApplicationEvents`, and `ApplicationEvents` to confirm the event with matching correlation ID is published.
+3. **Create integration test:** use `@SpringBootTest`, datasource, real listener, and bounded Awaitility timeout to await the matching invoice.
+4. **Add logs:** log milestones `STIMULUS_STARTED`, `STIMULUS_RETURNED`, `EVENT_PUBLISHED`, `LISTENER_STARTED`, and `SIDE_EFFECT_VISIBLE`.
+5. **Add thread dump helper:** on Awaitility timeout, collect stacks via `ThreadMXBean`, log them, and **rethrow the exception**.
+6. **Case A — No commit:** temporarily add an outer rolling-back test transaction or prevent after-commit execution; observe the recorder still sees the event while side effects time out.
+7. **Case B — Listener not bootstrapped:** switch the test to isolated `order` module scope while still awaiting an invoice; check beans/context and see why dumps show no active billing worker.
+8. **Case C — Listener stalled on infrastructure:** use a test double with a latch or safe coordination mechanism to stall the listener deliberately; capture two thread dumps and locate the listener thread.
+9. **Case D — Wrong predicate:** intentionally wait using a different correlation ID; watch the test time out even though the listener wrote the right row for the actual stimulus. Fix the predicate and confirm PASS.
+10. **Run `jcmd`:** while the JVM is alive, run `jcmd -l` to find the exact test worker, run `Thread.print -l` twice, and compare.
+11. **Test boundary violation:** make `billing` reference a dummy `public` type in `order.internal`; confirm `verify()` FAILS, then revert.
+12. **Lock CI:** run architecture, publisher, module, and integration suites; preserve reports on FAIL, ensure the job is a required status check, and ensure diagnostic timeouts trigger before the whole job times out.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-| Tình huống | Event recorder | Hóa đơn sau commit | Thread dump/log | `verify()` |
+| Scenario | Event recorder | Post-commit invoice | Thread dump/logs | `verify()` |
 | --- | --- | --- | --- | --- |
-| **Baseline** | Có event đúng ID | Có invoice đúng ID | Có đủ mốc, không timeout | PASS nếu mô hình hợp lệ |
-| **Không có commit** | Có thể có event | Không xuất hiện theo luồng after-commit | Awaitility đợi; không nhất thiết có deadlock | Có thể PASS |
-| **Không bootstrap billing** | Có thể có event | Không có | Không thấy listener hoạt động; xem phạm vi context | Có thể PASS |
-| **Listener kẹt latch/DB** | Có thể có event | Chưa xuất hiện | Stack liên quan tới chờ/lệnh DB | Có thể PASS |
-| **Predicate sai ID** | Event đúng ID thật | Dữ liệu có thể đã đúng | Test vẫn timeout vì assertion lọc sai | Có thể PASS |
-| **Phụ thuộc vào `order.internal`** | Có thể PASS | Có thể PASS | Timeout không bắt buộc xảy ra | **FAIL** |
+| **Baseline** | Event with matching ID | Invoice with matching ID | All milestones logged, no timeout | PASS if model is valid |
+| **No commit** | May see event | Never appears via after-commit path | Awaitility waiting; not necessarily a deadlock | May PASS |
+| **Billing not bootstrapped** | May see event | Absent | No active listener seen; inspect context scope | May PASS |
+| **Listener blocked on latch/DB** | May see event | Not yet visible | Stack shows wait / DB call | May PASS |
+| **Predicate wrong ID** | Event has real ID | Data may already be right | Test still times out due to wrong filter | May PASS |
+| **Depends on `order.internal`** | May PASS | May PASS | Timeout not guaranteed | **FAIL** |
 
-Đây là **kết quả kỳ vọng của bài tập**, không phải báo cáo đo đạc trong một repository đã chạy.
+These are **exercise expectations**, not benchmark reports from an executed repository.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. Thread `WAITING` có chứng minh deadlock không?** Không. Worker executor rảnh hoặc thread Awaitility đang chờ điều kiện có thể `WAITING`/`TIMED_WAITING` bình thường. Cần đối chiếu stack, lock owner, nhiều dump và log.
+**1. Does a `WAITING` thread prove a deadlock?** No. Idle executor workers or an Awaitility thread awaiting a condition sit in `WAITING`/`TIMED_WAITING` normally. Cross-check stacks, lock owners, multiple dumps, and logs.
 
-**2. Vì sao `jcmd` có thể chụp nhầm process khi chạy Gradle?** Vì Gradle daemon và JVM thực thi test có thể là các process khác nhau. Phải xác định PID của test worker.
+**2. Why can `jcmd` dump the wrong process under Gradle?** Because the Gradle daemon and test execution JVM can be separate processes. Identify the test worker's PID.
 
-**3. Vì sao test `@Transactional` có thể chờ mãi listener after-commit?** Transaction do test quản lý thường rollback; nếu service tham gia transaction đó, listener sau commit không được kích hoạt.
+**3. Why can a `@Transactional` test wait forever for an after-commit listener?** Test-managed transactions normally roll back; if the service joins that transaction, post-commit listeners never fire.
 
-**4. Vì sao recorder thấy event mà integration test vẫn timeout?** Recorder xác nhận publish, không xác nhận commit, dispatch, listener completion hoặc side effect DB.
+**4. Why can the recorder see an event while the integration test still times out?** The recorder proves publish, not commit, dispatch, listener completion, or DB side effects.
 
-**5. Một thread `RUNNABLE` ở driver JDBC nói gì?** Có thể đang thực thi hoặc chờ native/network I/O; cần database/pool diagnostics để xác định có SQL lock hay không.
+**5. What does a `RUNNABLE` thread inside a JDBC driver indicate?** It may be executing or waiting on native/network I/O; inspect database/pool diagnostics to determine whether a SQL lock exists.
 
-**6. Khi CI đã kill JVM, có thể `jcmd` để lấy dump không?** Không. Cần thu dump trước khi process chết, hoặc qua helper khi test-level timeout trong JVM còn sống.
+**6. Once CI kills the JVM, can `jcmd` still collect a dump?** No. Capture dumps before the process dies, or via an in-test timeout helper while the JVM is alive.
 
-**7. `ApplicationModules.verify()` giúp gì trong sự cố runtime?** Nó kiểm chứng ranh giới phụ thuộc tĩnh để ngăn dùng API nội bộ hoặc tạo chu trình, nhưng không xác định chính xác thread/transaction gây timeout.
+**7. How does `ApplicationModules.verify()` help with runtime incidents?** It checks static dependency boundaries to prevent internal API access or cycles, though it does not pinpoint the exact thread/transaction causing a timeout.
 
-**8. Vì sao phải ném lại `ConditionTimeoutException` sau khi log dump?** Để giữ tính đúng đắn của quality gate: timeout vẫn là lỗi test và job CI phải FAIL.
+**8. Why must `ConditionTimeoutException` be rethrown after logging a dump?** To preserve quality-gate integrity: a timeout remains a test failure and the CI job must FAIL.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-**Chẩn đoán timeout bằng thread dump và log là một quy trình suy luận dựa trên bằng chứng, không phải tìm một stack có chữ `WAITING`.** Hãy bắt đầu bằng việc phân loại timeout, đánh dấu stimulus/event/listener bằng correlation ID, thu dump của **đúng JVM test worker khi nó còn sống**, so sánh nhiều ảnh chụp và đối chiếu với transaction, executor, connection pool, database cùng publication registry. Sử dụng `@ApplicationModuleTest`, `Scenario`, `@RecordApplicationEvents` và Awaitility để kiểm chứng đúng tầng; dùng `ApplicationModules.verify()` làm **architecture gate riêng**. Trong CI, giới hạn chờ hữu hạn, giữ stack trace/log/test report và bảo đảm test timeout vẫn FAIL. Mục tiêu không chỉ là làm bài test hết treo mà còn **loại bỏ nguyên nhân và ngăn hồi quy**.
+**Diagnosing timeouts with thread dumps and logs is an evidence-driven investigation, not hunting for a stack containing `WAITING`.** Start by classifying the timeout, tagging stimulus/event/listener with correlation IDs, capturing dumps from **the right live test worker JVM**, comparing multiple snapshots, and cross-checking transactions, executors, connection pools, databases, and the publication registry. Use `@ApplicationModuleTest`, `Scenario`, `@RecordApplicationEvents`, and Awaitility to verify the right layer; keep `ApplicationModules.verify()` as an **independent architecture gate**. In CI, enforce finite wait bounds, preserve stack traces/logs/test reports, and ensure timed-out tests FAIL. The goal is not merely stopping a test from hanging, but **eliminating root causes and preventing regressions**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

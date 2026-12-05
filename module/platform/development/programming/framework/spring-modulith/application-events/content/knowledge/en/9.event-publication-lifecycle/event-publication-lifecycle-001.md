@@ -1,122 +1,122 @@
-# Tạo event trong chu kỳ phát hành Spring Modulith
+# Creating Events in the Spring Modulith Publication Lifecycle
 
-## 1. Tạo event là bước đầu của chu kỳ phát hành
+## 1. Event creation is the first step of the publication lifecycle
 
-Trong Spring Modulith, các module nghiệp vụ trao đổi thông tin thông qua **application events** để giảm lời gọi trực tiếp và bảo vệ ranh giới module. Ví dụ, module `orders` xác nhận một đơn hàng đã được đặt, sau đó công bố sự kiện `OrderPlaced`; module `notifications` gửi thông báo, `loyalty` xét cộng điểm và `audit` ghi lại hoạt động.
+In Spring Modulith, business modules exchange information via **application events** to reduce direct calls and protect module boundaries. For example, the `orders` module confirms that an order has been placed, then publishes an `OrderPlaced` event; the `notifications` module sends a notification, `loyalty` evaluates awarding points, and `audit` records the activity.
 
-Chu kỳ xử lý một sự kiện có thể được nhìn ở nhiều bước:
+The processing lifecycle of an event can be viewed across multiple steps:
 
 ~~~mermaid
 flowchart LR
-    A["Xử lý nghiệp vụ<br/>và kiểm tra điều kiện"] --> B["Tạo object<br/>OrderPlaced"]
-    B --> C["Công bố<br/>publishEvent"]
-    C --> D["Commit<br/>giao dịch"]
-    D --> E["Listener<br/>sau commit"]
-    E --> F["Xử lý / ghi nhận<br/>kết quả"]
+    A["Business processing<br/>and condition checks"] --> B["Create<br/>OrderPlaced object"]
+    B --> C["Publish<br/>publishEvent"]
+    C --> D["Commit<br/>transaction"]
+    D --> E["After-commit<br/>listener"]
+    E --> F["Process / record<br/>outcome"]
 ~~~
 
-Sơ đồ thể hiện **luồng điển hình khi dùng listener sau commit**, không phải thứ tự bắt buộc với mọi loại listener. `@EventListener` đồng bộ thông thường có thể chạy ngay lúc `publishEvent`, trước khi transaction commit; `@ApplicationModuleListener` xử lý sau commit theo mô hình của Spring Modulith.
+The diagram illustrates the **typical flow when using after-commit listeners**, not a mandatory order for every listener type. A standard synchronous `@EventListener` may run immediately at `publishEvent`, before the transaction commits; `@ApplicationModuleListener` processes after commit according to the Spring Modulith model.
 
-**Tạo event** là **xây dựng một đối tượng mô tả sự thật nghiệp vụ**. Đây là bước khác với **công bố event**, tức chuyển đối tượng đó vào `ApplicationEventPublisher`, và cũng khác với **listener xử lý event**, tức thực hiện phản ứng ở module khác.
+**Creating an event** means **constructing an object that describes a business fact**. This is distinct from **publishing an event**, which passes that object to `ApplicationEventPublisher`, and also distinct from **handling an event in a listener**, which performs a reaction in another module.
 
 ~~~java
-// (1) Tạo object sự kiện trong JVM.
+// (1) Create the event object in the JVM.
 OrderPlaced event = new OrderPlaced(
         eventId, orderId, occurredAt, totalAmount
 );
 
-// (2) Công bố object vừa tạo qua hạ tầng Spring.
+// (2) Publish the created object through Spring infrastructure.
 applicationEventPublisher.publishEvent(event);
 ~~~
 
-Lời gọi constructor chỉ tạo dữ liệu trong bộ nhớ. Nó **không tự đăng ký listener, không gửi thông điệp ra broker, không lưu bản ghi publication và không bảo đảm bất kỳ side effect nào đã hoàn tất**.
+The constructor call only creates data in memory. It **does not register listeners, does not send messages to a broker, does not store a publication record, and does not guarantee that any side effect has completed**.
 
-Bài học thuộc chương **Chu kỳ phát hành** của `SPRING_MODULITH_APPLICATION_EVENTS`, tập trung vào cách xác định **khi nào tạo event**, **tạo từ dữ liệu nào**, **giữ tính nhất quán với transaction** và **thiết kế event để giao lại an toàn**.
+This lesson belongs to the **Event Publication Lifecycle** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`, focusing on how to determine **when to create an event**, **what data to create it from**, **how to maintain consistency with transactions**, and **how to design events for safe redelivery**.
 
-## 2. Khi nào một sự kiện được phép tồn tại?
+## 2. When is an event allowed to exist?
 
-Không phải hành động bắt đầu là một sự thật đã xảy ra. Cần phân biệt:
+Starting an action is not the same as a fact that has already occurred. Distinguish between:
 
-| Trạng thái nghiệp vụ | Có nên tạo `OrderPlaced`? | Vì sao |
+| Business state | Should `OrderPlaced` be created? | Why |
 | --- | --- | --- |
-| Khách gửi yêu cầu tạo đơn | Chưa | Mới là command/yêu cầu. |
-| Yêu cầu không hợp lệ, bị từ chối | Không | Đơn hàng chưa được chấp nhận. |
-| Đang tính giá và kiểm tra quy tắc | Chưa | Kết quả có thể thất bại. |
-| Dữ liệu đơn đã được nghiệp vụ xác nhận để lưu | Có thể tạo object trong transaction | Đây là thời điểm đủ thông tin để mô tả sự thật dự kiến được commit. |
-| Transaction lưu đơn rollback | Không có `OrderPlaced` **đã commit** | Event object có thể từng được tạo trong JVM nhưng không đại diện cho một đơn hàng tồn tại bền vững. |
-| Transaction commit thành công | Sự thật tạo đơn được xác lập | Listener sau commit có thể phản ứng theo cấu hình. |
+| Customer submits an order creation request | Not yet | It is still just a command/request. |
+| Invalid request, rejected | No | The order has not been accepted. |
+| Calculating pricing and checking rules | Not yet | The outcome could still fail. |
+| Order data has been confirmed by business logic for persistence | Can create the object inside the transaction | This is when enough information is available to describe the fact expected to be committed. |
+| Transaction saving the order rolls back | No **committed** `OrderPlaced` exists | The event object may have been created in the JVM, but it does not represent a durably persisted order. |
+| Transaction commits successfully | The order-placed fact is established | After-commit listeners can react according to configuration. |
 
-Điều kiện tạo sự kiện phải xuất phát từ **module sở hữu nghiệp vụ**, chẳng hạn orders xác nhận đơn được tạo, payments xác nhận đã thu tiền hoặc shipping xác nhận đã bàn giao kiện hàng.
+The condition for creating an event must originate from the **module that owns the business logic**, such as `orders` confirming the order was created, `payments` confirming payment was captured, or `shipping` confirming the package was handed over.
 
-Không nên công bố `OrderPlaced` ngay sau khi API nhận một HTTP request. Tên này nói rằng **đơn hàng đã được đặt thành công**, không phải **người dùng muốn đặt hàng**. Khi cần mô tả một yêu cầu đang xử lý, nên dùng command như `PlaceOrder`.
+Do not publish `OrderPlaced` as soon as the API receives an HTTP request. That name states that **the order has been successfully placed**, not that **the user wants to place an order**. When you need to describe an incoming request being processed, use a command such as `PlaceOrder`.
 
-### Quy tắc nghiệp vụ làm phát sinh event
+### Business rules that give rise to an event
 
-Ví dụ trình tự tạo đơn:
+Example order creation sequence:
 
-1. Đọc yêu cầu và kiểm tra dữ liệu.
-2. Kiểm tra giới hạn/quy tắc nghiệp vụ cần có trước khi chấp nhận đơn.
-3. Tạo aggregate đơn hàng và tính giá cuối cùng.
-4. Ghi đơn hàng vào repository trong transaction.
-5. Dựng `OrderPlaced` từ các giá trị đã chốt.
-6. Gọi `publishEvent` trong transaction để listener sau commit có thể nhận đúng ngữ nghĩa giao dịch.
-7. Transaction commit, rồi các listener sau commit bắt đầu xử lý.
+1. Read the request and validate the input data.
+2. Check limits/business rules required before accepting the order.
+3. Create the order aggregate and calculate the final price.
+4. Persist the order to the repository within a transaction.
+5. Construct `OrderPlaced` from the finalized values.
+6. Call `publishEvent` inside the transaction so after-commit listeners receive the proper transactional semantics.
+7. The transaction commits, and then after-commit listeners begin processing.
 
-Trình tự cụ thể có thể thay đổi theo mô hình aggregate hoặc cách sinh ID. Điều **bất biến về ngữ nghĩa** là publisher không được phát `OrderPlaced` cho trường hợp nghiệp vụ bị từ chối và không được coi một object được tạo trước rollback là một đơn hàng đã commit.
+The exact sequence may vary depending on the aggregate design or ID generation strategy. The **semantic invariant** is that the publisher must not emit `OrderPlaced` for a rejected business case and must not treat an object created before a rollback as a committed order.
 
-## 3. Phân biệt event, aggregate và publication
+## 3. Distinguishing event, aggregate, and publication
 
-Ba đối tượng này thường xuất hiện gần nhau nhưng có vai trò khác nhau:
+These three objects often appear close together, yet have different roles:
 
-| Đối tượng | Ví dụ | Vai trò |
+| Object | Example | Role |
 | --- | --- | --- |
-| **Aggregate/entity nghiệp vụ** | `Order` | Giữ trạng thái và invariant của đơn hàng. |
-| **Event object** | `OrderPlaced` | Snapshot bất biến về sự thật đã xảy ra, được truyền giữa các module. |
-| **Event publication record** | Bản ghi do Event Publication Registry quản lý khi đã cấu hình | Theo dõi việc giao sự kiện đến từng listener và trạng thái hoàn tất. |
+| **Business aggregate/entity** | `Order` | Holds the state and invariants of the order. |
+| **Event object** | `OrderPlaced` | Immutable snapshot of a fact that occurred, passed between modules. |
+| **Event publication record** | Record managed by the Event Publication Registry when configured | Tracks event delivery to each listener and completion status. |
 
-Không nên đồng nhất `Order` với `OrderPlaced`. Entity thường được cập nhật qua nhiều giao dịch; event phải mô tả một thời điểm cụ thể.
+Do not equate `Order` with `OrderPlaced`. An entity is often updated across multiple transactions; an event must describe a specific point in time.
 
-Cũng không nên tự tạo một bảng `event_publications` chỉ vì cần gọi `new OrderPlaced(...)`. Spring Modulith có **Event Publication Registry** và các tích hợp lưu trữ của nó cho mục tiêu theo dõi publication. Việc tạo object Java **chưa tự kích hoạt** cơ chế lưu đó.
+Likewise, do not create your own `event_publications` table just because you need to call `new OrderPlaced(...)`. Spring Modulith provides the **Event Publication Registry** and its persistence integrations for tracking publications. Instantiating a Java object **does not automatically activate** that persistence mechanism.
 
-Một event có thể được phát cho **nhiều listener**, do đó trạng thái xử lý của notifications và loyalty có thể khác nhau. Đơn hàng có thể đã commit, email gửi thất bại, trong khi điểm thưởng đã ghi thành công.
+A single event can be dispatched to **multiple listeners**, so the processing state of `notifications` and `loyalty` may differ. The order may have committed, sending the email may have failed, while loyalty points were recorded successfully.
 
-## 4. Xác định event contract trước khi viết constructor
+## 4. Define the event contract before writing the constructor
 
-Trước khi tạo event, cần trả lời: listener cần biết những gì để phản ứng mà không phải truy cập implementation của module phát hành?
+Before creating an event, answer: what do listeners need to know in order to react without accessing the publishing module's implementation?
 
-Ví dụ một hợp đồng nhỏ:
+Example of a minimal contract:
 
 ~~~text
 OrderPlaced
-  eventId         : UUID        - định danh sự kiện
-  orderId         : UUID        - định danh đơn hàng
-  occurredAt      : Instant     - thời điểm nghiệp vụ
-  currencyCode    : String      - mã tiền tệ
-  totalAmount     : BigDecimal  - tổng tiền đã chốt
+  eventId         : UUID        - event identifier
+  orderId         : UUID        - order identifier
+  occurredAt      : Instant     - business occurrence timestamp
+  currencyCode    : String      - currency code
+  totalAmount     : BigDecimal  - finalized total amount
 ~~~
 
-Các field này có ý nghĩa:
+These fields mean:
 
-- **`eventId`**: nhận diện *lần xảy ra* sự kiện; cùng event được retry phải giữ nguyên ID. Không phải field Spring bắt buộc.
-- **`orderId`**: tham chiếu đơn hàng. Một đơn có thể phát nhiều sự kiện khác nhau.
-- **`occurredAt`**: thời điểm xác lập sự kiện theo nghiệp vụ, không nhất thiết bằng thời điểm consumer xử lý.
-- **`currencyCode`**: đơn vị của số tiền; giá trị `500000` không có ý nghĩa tài chính nếu thiếu đơn vị.
-- **`totalAmount`**: số tiền đã chốt theo quy tắc của orders, không phải giá niêm yết hiện tại.
+- **`eventId`**: identifies the *event occurrence*; if the same event is retried, it must keep the same ID. This is not a Spring-mandated field.
+- **`orderId`**: references the order. A single order can emit multiple different events.
+- **`occurredAt`**: the timestamp when the event was established in business terms, not necessarily when a consumer processes it.
+- **`currencyCode`**: the unit of the amount; a value like `500000` has no financial meaning without a currency unit.
+- **`totalAmount`**: the amount finalized by `orders` rules, not the current catalog price.
 
-Một contract tốt cũng xác định field bắt buộc/tùy chọn, bất biến dữ liệu, các giá trị hợp lệ, thông tin nhạy cảm được phép công bố và cách thay đổi schema qua phiên bản.
+A good contract also specifies required/optional fields, data immutability, valid value ranges, what sensitive information is allowed to be published, and how the schema evolves across versions.
 
-**Tránh lấy toàn bộ JPA entity làm payload** chỉ vì constructor dễ viết:
+**Avoid using an entire JPA entity as the payload** just because the constructor is easy to write:
 
 ~~~java
-// Không nên: rò rỉ chi tiết nội bộ, mutable, lazy loading.
+// Avoid: leaks internal details, mutable, lazy loading.
 public record OrderPlaced(OrderEntity order) {}
 ~~~
 
-Một listener chạy sau commit hoặc ở luồng khác có thể gặp entity detached/lazy loading hoặc nhìn thấy trạng thái đã thay đổi. Event nên là một object độc lập và mang dữ liệu có ý nghĩa.
+A listener running after commit or on another thread may encounter a detached entity, lazy loading issues, or observe mutated state. An event should be a self-contained object carrying meaningful data.
 
-## 5. Thiết kế record bất biến bằng Java
+## 5. Designing immutable records in Java
 
-Với Java hiện đại, `record` là lựa chọn thuận tiện cho event chứa dữ liệu. Ví dụ:
+In modern Java, a `record` is a convenient choice for data-carrying events. Example:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -152,15 +152,15 @@ public record OrderPlaced(
 }
 ~~~
 
-Các điều kiện trên là invariant minh họa. `[A-Z]{3}` chỉ kiểm tra hình thức mã tiền tệ, chưa xác nhận mã nằm trong danh mục được nghiệp vụ hỗ trợ. `totalAmount >= 0` phù hợp ví dụ tạo đơn thông thường; sự kiện hoàn tiền hoặc điều chỉnh tiền có thể cần quy tắc khác.
+The conditions above are illustrative invariants. `[A-Z]{3}` only checks the format of the currency code and does not verify that the code belongs to a business-supported list. `totalAmount >= 0` fits a standard order-placement example; refund or adjustment events may require different rules.
 
-Vì `UUID`, `Instant`, `String` và `BigDecimal` là các kiểu bất biến, record này an toàn khi chia sẻ dữ liệu giữa listener ở mức object.
+Because `UUID`, `Instant`, `String`, and `BigDecimal` are immutable types, this record is safe for sharing data across listeners at the object level.
 
-### Record có tự làm mọi thứ bất biến không?
+### Does a record automatically make everything immutable?
 
-Không. `record` chỉ tạo field `final`; các component chứa object mutable vẫn có thể bị chỉnh sửa.
+No. A `record` only makes its fields `final`; components holding mutable objects can still be modified.
 
-Nếu event chứa danh sách sản phẩm:
+If an event contains a list of items:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -184,15 +184,15 @@ public record OrderItemsCaptured(
 }
 ~~~
 
-`List.copyOf` tạo bản danh sách không thể thay đổi qua accessor, nhưng **không deep-copy các phần tử**. Trong ví dụ, `OrderLineSnapshot` cũng cần bất biến (chẳng hạn record chỉ chứa `String`, `int`, `BigDecimal`). Với nested mutable object hay `byte[]`, cần áp dụng defensive copy hoặc chọn kiểu dữ liệu khác.
+`List.copyOf` creates a list that cannot be modified via the accessor, but it **does not deep-copy the elements**. In this example, `OrderLineSnapshot` must also be immutable (for instance, a record containing only `String`, `int`, `BigDecimal`). For nested mutable objects or `byte[]`, apply defensive copying or choose different data types.
 
-### Không dùng entity hoặc service trong event
+### Do not put entities or services inside an event
 
-Payload không nên chứa `EntityManager`, repository, Spring bean, `HttpServletRequest`, lazy proxy, transaction context hoặc callback. Những thành phần này không mô tả sự thật nghiệp vụ và thường không phù hợp với việc lưu lại/phát lại một event.
+A payload should not contain an `EntityManager`, repository, Spring bean, `HttpServletRequest`, lazy proxy, transaction context, or callback. These components do not describe a business fact and are generally unsuitable for persisting or replaying an event.
 
-## 6. Sở hữu event theo module nghiệp vụ
+## 6. Event ownership by business module
 
-Một cấu trúc đơn giản:
+A simple structure:
 
 ~~~text
 com/acme/shop/
@@ -213,9 +213,9 @@ com/acme/shop/
         └── LoyaltyPointsListener.java
 ~~~
 
-`orders` sở hữu `OrderPlaced`, vì module này quyết định điều kiện tạo đơn thành công. Các module khác chỉ **sử dụng hợp đồng event được công khai**, không phải service/repository nội bộ của orders.
+`orders` owns `OrderPlaced`, because this module decides the conditions under which an order succeeds. Other modules only **consume the exposed event contract**, not `orders`' internal services or repositories.
 
-Với Spring Modulith, có thể công khai package `orders.events` qua named interface:
+With Spring Modulith, you can expose the `orders.events` package via a named interface:
 
 ~~~java
 // orders/events/package-info.java
@@ -223,7 +223,7 @@ Với Spring Modulith, có thể công khai package `orders.events` qua named in
 package com.acme.shop.orders.events;
 ~~~
 
-Consumer có thể hạn chế phụ thuộc:
+A consumer can restrict its dependencies:
 
 ~~~java
 // notifications/package-info.java
@@ -233,11 +233,11 @@ Consumer có thể hạn chế phụ thuộc:
 package com.acme.shop.notifications;
 ~~~
 
-Nếu hợp đồng ít, event cũng có thể đặt trực tiếp tại package gốc `orders` thuộc API mặc định của module. Việc chọn package là quyết định thiết kế, nhưng **không nên để notifications định nghĩa event mô tả một sự thật do orders sở hữu**.
+If the contract surface is small, the event can also be placed directly in the root `orders` package as part of the module's default API. Package placement is a design choice, but **do not let `notifications` define an event describing a fact owned by `orders`**.
 
-## 7. Tạo event từ trạng thái nghiệp vụ đã chốt
+## 7. Creating an event from finalized business state
 
-Giả sử use case tạo đơn đã kiểm tra đầu vào và tính tiền. Một service trong module orders có thể dựng `OrderPlaced` tại thời điểm có dữ liệu cuối cùng.
+Suppose the order-placement use case has validated input and calculated totals. A service in the `orders` module can construct `OrderPlaced` once the final data is available.
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -285,26 +285,26 @@ public class OrderService {
 }
 ~~~
 
-Các kiểu `Order`, `OrderRepository` và `PlaceOrderCommand` là các kiểu nghiệp vụ minh họa; chúng cần được định nghĩa và cung cấp trong dự án thật. Ví dụ giả định `repository.save` trả về entity có ID đã được gán và tổng tiền đã xác định.
+The types `Order`, `OrderRepository`, and `PlaceOrderCommand` are illustrative domain types; they must be defined and provided in a real project. The example assumes `repository.save` returns an entity with its assigned ID and finalized total amount.
 
-**Lý do dựng event sau khi tạo trạng thái:**
+**Reasons for constructing the event after creating state:**
 
-1. Không phát event khi việc kiểm tra yêu cầu thất bại.
-2. Dùng `orderId` thực tế của đối tượng được lưu.
-3. Chụp tổng tiền/tiền tệ đã tính theo nghiệp vụ, tránh để consumer tính lại theo dữ liệu mới nhất.
-4. Gắn việc publish với transaction đang cập nhật đơn, tạo điều kiện cho các listener sau commit chỉ phản ứng khi transaction thành công.
+1. Do not emit an event when request validation fails.
+2. Use the actual `orderId` of the persisted object.
+3. Capture the total amount and currency computed by business rules, avoiding consumers recalculating from current data.
+4. Tie publication to the transaction updating the order, enabling after-commit listeners to react only when the transaction succeeds.
 
-Nếu ID do database sinh ra, bảo đảm nó sẵn có tại thời điểm dựng event theo cơ chế persistence thực tế. Nếu dự án dùng ID được gán từ application, có thể xác định ID ngay khi khởi tạo aggregate.
+If the ID is database-generated, ensure it is available at the time the event is constructed according to the actual persistence mechanism. If the project uses application-assigned IDs, the ID can be determined as soon as the aggregate is instantiated.
 
-### Không nhầm tính đúng của object với tính đúng của transaction
+### Do not confuse object validity with transaction success
 
-Lời gọi `new OrderPlaced(...)` có thể thành công, và `publishEvent(event)` có thể được gọi, nhưng transaction **vẫn có thể rollback**. Tạo object hợp lệ là điều kiện cần; nó không chứng minh bản ghi đơn hàng đã commit.
+The call `new OrderPlaced(...)` may succeed, and `publishEvent(event)` may be invoked, yet the transaction **can still roll back**. Creating a valid object is a necessary condition; it does not prove that the order record has been committed.
 
-Với `@ApplicationModuleListener` hoặc `@TransactionalEventListener(AFTER_COMMIT)`, xử lý được gắn với sự kiện transaction commit. Còn listener `@EventListener` đồng bộ thông thường có thể xử lý **trước commit**, cần được cân nhắc khi có tác dụng phụ khó hoàn tác.
+With `@ApplicationModuleListener` or `@TransactionalEventListener(AFTER_COMMIT)`, processing is bound to transaction commit. By contrast, a regular synchronous `@EventListener` may run **before commit**, which must be considered when side effects are hard to undo.
 
-## 8. Tạo event và công bố event: hai trách nhiệm khác nhau
+## 8. Event creation and event publication: two separate responsibilities
 
-Một thiết kế có thể tách việc **sản sinh dữ liệu sự kiện** khỏi **cách phát sự kiện**. Ví dụ:
+A design may separate **producing event data** from **emitting the event**. Example:
 
 ~~~java
 final class OrderEventFactory {
@@ -327,64 +327,64 @@ final class OrderEventFactory {
 }
 ~~~
 
-Factory ở đây minh họa việc tập trung quy tắc dựng event. Nó không bắt buộc: nếu chỉ có một sự kiện đơn giản, tạo record ngay trong application service cũng đủ rõ.
+The factory here illustrates centralizing event construction rules. It is optional: if there is only a simple event, creating the record directly in the application service is clear enough.
 
-Khi dùng factory cần tránh **tự động phát event trong constructor** hoặc một phương thức getter. Tạo và công bố là hai quyết định có ngữ nghĩa khác nhau:
+When using a factory, avoid **auto-publishing events inside a constructor** or a getter method. Creating and publishing are two decisions with different semantics:
 
-- Tạo dữ liệu nên dễ kiểm thử như một thao tác thuần từ state và clock/ID generator.
-- Công bố cần đúng thời điểm nghiệp vụ và transaction.
-- Một object được dựng để kiểm thử, preview hoặc tính toán **không nhất thiết phải được phát**.
-- Nếu transaction nghiệp vụ thất bại, không được coi event object chưa công bố là một publication thực sự.
+- Creating data should be easy to test as a pure operation from state and a clock/ID generator.
+- Publishing requires the right business and transactional timing.
+- An object constructed for testing, previewing, or calculation **does not necessarily have to be published**.
+- If the business transaction fails, an unpublished event object must not be treated as a real publication.
 
-Có dự án chọn aggregate ghi nhận domain events nội bộ, sau đó application service thu thập và phát các event ở ranh giới use case. Mẫu này cũng hợp lệ nếu định nghĩa rõ điểm phát, cách tránh phát trùng và liên hệ với transaction.
+Some projects choose to have aggregates record internal domain events, which the application service then collects and publishes at the use-case boundary. This pattern is also valid if the publication point, duplicate-prevention strategy, and transaction relationship are clearly defined.
 
-## 9. Chọn thời điểm và nguồn dữ liệu cho event
+## 9. Choosing the timing and data source for an event
 
-### 9.1. Dữ liệu lịch sử cần snapshot
+### 9.1. Historical data requires a snapshot
 
-Nếu email xác nhận phải chứa giá tại thời điểm mua, event nên có snapshot giá/line item khi những dữ liệu đó đã chốt. Listener chạy trễ có thể đọc bảng giá đã thay đổi nếu event chỉ chứa `orderId`.
+If a confirmation email must include the price at the time of purchase, the event should include a snapshot of the price and line items once they are finalized. A delayed listener might read an updated price table if the event only contains `orderId`.
 
-### 9.2. Dữ liệu hiện tại có thể truy vấn sau
+### 9.2. Current data can be queried later
 
-Một consumer chỉ cần trạng thái khách hàng mới nhất có thể tra cứu qua **API công khai** của module sở hữu thông tin đó. Không nên nhét mọi trường của customer vào event rồi vô tình phát tán dữ liệu cá nhân cho nhiều listener.
+A consumer that only needs the latest customer status can look it up through the **public API** of the module owning that information. Do not stuff every customer field into the event and inadvertently broadcast personal data to many listeners.
 
-### 9.3. Phân biệt event mỏng và event giàu dữ liệu
+### 9.3. Distinguishing thin events and fat events
 
-| Cách tạo | Ví dụ payload | Phù hợp khi |
+| Creation approach | Payload example | Best suited when |
 | --- | --- | --- |
-| Event mỏng | `orderId`, `eventId`, `occurredAt` | Consumer chỉ cần định danh hoặc có API truy vấn ổn định. |
-| Event giàu dữ liệu | ID, thời điểm, giá đã chốt, line item snapshot | Consumer cần dữ kiện lịch sử, muốn giảm truy vấn ngược. |
+| Thin event | `orderId`, `eventId`, `occurredAt` | Consumers only need an identifier or have a stable query API. |
+| Fat (data-rich) event | ID, timestamp, finalized price, line item snapshot | Consumers need historical facts and want to avoid callback queries. |
 
-Hai lựa chọn đều có đánh đổi. Event giàu dữ liệu tăng tính độc lập của listener nhưng làm hợp đồng và persisted publication lớn hơn. Event mỏng nhỏ gọn nhưng có thể tạo phụ thuộc truy vấn runtime. Chọn theo **sự thật cần truyền và nhu cầu dữ liệu của consumer**, không theo số field càng nhiều càng tốt.
+Both options involve trade-offs. Fat events increase listener independence but enlarge the contract and persisted publications. Thin events are compact but can create runtime query dependencies. Choose based on **the fact that needs to be communicated and consumers' data requirements**, not by maximizing field count.
 
-## 10. Event identity, timestamp và correlation
+## 10. Event identity, timestamp, and correlation
 
-Khi tạo event, cần phân biệt ba khái niệm:
+When creating an event, distinguish three concepts:
 
-**`eventId`** là định danh cho một *lần xảy ra sự kiện*. Nếu cùng event được giao lại cho listener do retry/replay, phải giữ nguyên `eventId` để consumer nhận ra cùng một event.
+**`eventId`** identifies a *single event occurrence*. If the same event is redelivered to a listener due to retry/replay, it must retain the same `eventId` so consumers recognize it as the same event.
 
-**`aggregateId`** (ví dụ `orderId`) là ID đối tượng nghiệp vụ. Một đơn có thể có `OrderPlaced`, `OrderPaid`, `OrderCancelled`; không được dùng một quy tắc “mỗi `orderId` chỉ xử lý một lần” cho tất cả các event đó.
+**`aggregateId`** (for example, `orderId`) is the business object's ID. One order can emit `OrderPlaced`, `OrderPaid`, `OrderCancelled`; do not apply a single "process each `orderId` only once" rule across all of those events.
 
-**`correlationId`** là định danh liên kết các thao tác trong cùng một yêu cầu hoặc quy trình nhiều bước, nếu ứng dụng lựa chọn mang theo nó. Có thể phân biệt nhiều event cùng phát sinh từ một request bằng các `eventId` riêng, đồng thời dùng một `correlationId` chung để trace.
+**`correlationId`** is an identifier linking operations belonging to the same request or multi-step workflow, if the application chooses to carry it. Multiple events originating from one request can be distinguished by their individual `eventId` values while sharing a common `correlationId` for tracing.
 
 ~~~text
 command PlaceOrder (correlationId = C-100)
     ├── OrderPlaced (eventId = E-101, orderId = O-1)
     └── OrderReservationRequested (eventId = E-102, orderId = O-1)
 
-retry delivery của OrderPlaced:
-    eventId vẫn là E-101
+retry delivery of OrderPlaced:
+    eventId remains E-101
 ~~~
 
-`occurredAt` nên phản ánh thời điểm nghiệp vụ được ghi nhận theo quy tắc của hệ thống. Nó khác với **thời điểm listener xử lý**, có thể đến sau hàng giây/phút hoặc sau khi hệ thống recovery. Không nên ghi lại `occurredAt = Instant.now()` mỗi lần replay vì như vậy làm biến đổi lịch sử.
+`occurredAt` should reflect the business timestamp recorded according to the system's rules. It differs from **when a listener processes the event**, which may arrive seconds/minutes later or after system recovery. Do not overwrite `occurredAt = Instant.now()` on every replay, as doing so alters history.
 
-### Tạo ID trước hay sau khi lưu?
+### Generate the ID before or after saving?
 
-Nếu sự kiện liên quan tới entity có ID do database sinh, hãy tạo event sau khi đã nhận được ID ổn định. Nếu hệ thống dùng UUID ứng dụng tạo sẵn, có thể gán `orderId` ngay khi khởi tạo entity. Tránh tạo event với ID tạm rồi sửa object event sau đó: event nên bất biến ngay từ lúc dựng xong.
+If the event references an entity with a database-generated ID, create the event after obtaining the stable ID. If the system uses application-generated UUIDs, `orderId` can be assigned when instantiating the entity. Avoid creating an event with a temporary ID and mutating the event object afterward: an event should be immutable as soon as it is constructed.
 
-## 11. Transaction và sự kiện có hiệu lực
+## 11. Transactions and effective events
 
-Giả sử method `placeOrder()` được gắn `@Transactional`:
+Suppose the `placeOrder()` method is annotated with `@Transactional`:
 
 ~~~mermaid
 sequenceDiagram
@@ -396,37 +396,37 @@ sequenceDiagram
     participant L as After-commit listener
 
     C->>O: placeOrder(command)
-    O->>DB: Lưu order (trong transaction)
+    O->>DB: Save order (within transaction)
     O->>O: new OrderPlaced(...)
     O->>P: publishEvent(event)
-    alt Commit thành công
+    alt Commit succeeds
         O->>DB: COMMIT
-        P-->>L: Kích hoạt xử lý sau commit
+        P-->>L: Trigger after-commit processing
         O-->>C: orderId
-    else Transaction rollback
+    else Transaction rolls back
         O->>DB: ROLLBACK
-        Note over P,L: Listener sau commit không xử lý event đó
-        O-->>C: Lỗi / kết quả thất bại
+        Note over P,L: After-commit listener does not process that event
+        O-->>C: Error / failure result
     end
 ~~~
 
-Sơ đồ thể hiện ý nghĩa, **không cam kết thứ tự các callback bất đồng bộ so với việc gửi HTTP response**. Khi transaction hoàn tất, listener sau commit có thể được lên lịch và chạy độc lập; `placeOrder` trả về không có nghĩa mọi listener đã chạy xong.
+The diagram illustrates semantics and **does not promise the ordering of asynchronous callbacks relative to sending the HTTP response**. Once the transaction finishes, after-commit listeners can be scheduled and run independently; `placeOrder` returning does not mean every listener has finished running.
 
-### Ba loại listener cần phân biệt
+### Three listener types to distinguish
 
-| Listener | Quan hệ với transaction phát hành | Hệ quả đối với event vừa tạo |
+| Listener | Relationship to publishing transaction | Consequence for the newly created event |
 | --- | --- | --- |
-| `@EventListener` | Theo cấu hình mặc định, được gọi đồng bộ khi publish. | Có thể chạy cả khi transaction sau đó rollback. |
-| `@TransactionalEventListener` | Mặc định `AFTER_COMMIT`; hỗ trợ các phase khác. | Chỉ chạy ở phase tương ứng khi có transaction; mặc định không chạy nếu không có transaction. |
-| `@ApplicationModuleListener` | Trong Spring Modulith, xử lý bất đồng bộ sau commit và có transaction riêng. | Phù hợp các tác vụ giữa module sau khi nghiệp vụ gốc đã commit. |
+| `@EventListener` | By default, invoked synchronously on publish. | Can execute even if the transaction subsequently rolls back. |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT`; supports other phases. | Runs in the corresponding phase only when a transaction is active; by default does not run if there is no transaction. |
+| `@ApplicationModuleListener` | In Spring Modulith, processes asynchronously after commit with its own transaction. | Suitable for cross-module work after the originating business transaction commits. |
 
-`@TransactionalEventListener` có cấu hình `fallbackExecution` khi không có transaction; mặc định là `false`. Không giả định một listener transactional sẽ tự chạy khi publisher nằm ngoài transaction.
+`@TransactionalEventListener` has a `fallbackExecution` setting when no transaction is present; the default is `false`. Do not assume a transactional listener will automatically run when the publisher operates outside a transaction.
 
-Không cố gửi email hoặc gọi hệ thống thanh toán trực tiếp trong quá trình tạo `OrderPlaced` nếu tác dụng phụ đó chỉ hợp lệ sau commit. Nếu transaction rollback sau khi email đã gửi, hệ thống sẽ tạo ra xác nhận sai.
+Do not attempt to send an email or call a payment gateway directly while creating `OrderPlaced` if that side effect is only valid after commit. If the transaction rolls back after the email has been sent, the system will produce a false confirmation.
 
-## 12. Listener nhận event đã tạo
+## 12. Listeners receiving the created event
 
-Ví dụ module notifications tiêu thụ hợp đồng công khai:
+Example of the `notifications` module consuming the public contract:
 
 ~~~java
 package com.acme.shop.notifications.internal;
@@ -456,55 +456,55 @@ class OrderPlacedListener {
 }
 ~~~
 
-`ConfirmationSender` là giao diện/dịch vụ nội bộ của module notifications cần được xây dựng trong ứng dụng thực tế.
+`ConfirmationSender` is an internal interface/service of the `notifications` module that must be implemented in the real application.
 
-**Trách nhiệm được tách rõ:**
+**Responsibilities are clearly separated:**
 
-- `orders`: khi nào đơn đã hợp lệ để phát `OrderPlaced`.
-- `orders.events`: cấu trúc và ngữ nghĩa của hợp đồng event.
-- `notifications`: điều kiện và cách gửi xác nhận.
-- `loyalty`: chính sách tính điểm từ đơn hàng.
-- Hạ tầng Spring Modulith: phối hợp giao sự kiện và, khi cấu hình, theo dõi publication.
+- `orders`: decides when an order is valid to emit `OrderPlaced`.
+- `orders.events`: structure and semantics of the event contract.
+- `notifications`: conditions and logic for sending confirmations.
+- `loyalty`: policy for calculating points from an order.
+- Spring Modulith infrastructure: coordinates event delivery and, when configured, tracks publications.
 
-Publisher không cần biết tên lớp `OrderPlacedListener` hay có bao nhiêu listener nhận sự kiện.
+The publisher does not need to know the class name `OrderPlacedListener` or how many listeners receive the event.
 
-## 13. Tạo event không tự bảo đảm giao sự kiện bền vững
+## 13. Creating an event does not automatically guarantee durable delivery
 
-Trong Spring thông thường, `ApplicationEventPublisher` chuyển event qua hạ tầng application event **trong tiến trình ứng dụng**. Nó không phải broker hoặc persistent event log mặc định.
+In standard Spring, `ApplicationEventPublisher` dispatches events through the **in-process** application event infrastructure. It is not a message broker or a persistent event log by default.
 
-Spring Modulith có **Event Publication Registry** hỗ trợ theo dõi việc giao event đến các transactional event listener. Khi cấu hình persistent store phù hợp, hệ thống có thể ghi nhận publication chưa hoàn tất và đánh dấu hoàn tất sau khi listener xử lý thành công.
+Spring Modulith provides the **Event Publication Registry** to help track event delivery to transactional event listeners. When an appropriate persistent store is configured, the system can record incomplete publications and mark them completed once the listener succeeds.
 
-Các bước cần phân biệt:
+Steps to distinguish:
 
-| Thời điểm | Ý nghĩa |
+| Moment | Meaning |
 | --- | --- |
-| `new OrderPlaced(...)` | Object sự kiện được tạo trong bộ nhớ. |
-| `publishEvent(event)` | Hạ tầng Spring được yêu cầu công bố event. |
-| Ghi nhận publication (nếu dùng registry/persistence) | Hệ thống có dữ liệu theo dõi giao sự kiện cho listener tương ứng. |
-| Transaction tạo đơn commit | Sự thật nghiệp vụ gốc được xác lập. |
-| Listener sau commit xử lý | Mỗi consumer thực hiện tác vụ của mình. |
-| Registry đánh dấu hoàn tất | Consumer cụ thể đã hoàn tất theo cơ chế của registry. |
-| Recovery/republication | Xử lý publication chưa hoàn tất theo công cụ và chính sách đã cấu hình. |
+| `new OrderPlaced(...)` | The event object is created in memory. |
+| `publishEvent(event)` | Spring infrastructure is asked to publish the event. |
+| Record publication (if using registry/persistence) | The system stores tracking data for delivering the event to the corresponding listener. |
+| Order-creation transaction commits | The originating business fact is established. |
+| After-commit listener processes | Each consumer performs its work. |
+| Registry marks complete | That specific consumer has finished according to the registry mechanism. |
+| Recovery/republication | Handles incomplete publications according to configured tooling and policies. |
 
-Đăng ký một record event đơn thuần không đồng nghĩa registry đã được cấu hình. Hơn nữa, Event Publication Registry **không tự đảm bảo exactly-once đối với side effect bên ngoài**.
+Simply declaring an event record does not mean the registry is configured. Furthermore, the Event Publication Registry **does not automatically guarantee exactly-once execution for external side effects**.
 
-Nếu ứng dụng chỉ công bố sự kiện trong bộ nhớ và dừng trước khi listener nhận/xử lý, không thể suy ra hệ thống sẽ tự khôi phục publication đó. Tính bền vững phụ thuộc cơ chế giao, cấu hình storage, transaction và cách vận hành.
+If the application only publishes events in memory and stops before listeners receive/process them, you cannot assume the system will automatically recover that publication. Durability depends on the delivery mechanism, storage configuration, transactions, and operational setup.
 
-## 14. Retry và idempotency bắt đầu từ cách tạo event
+## 14. Retries and idempotency start with how events are created
 
-Một sự kiện có thể được giao lại vì listener lỗi hoặc tiến trình dừng trước khi registry ghi nhận hoàn tất:
+An event can be redelivered because a listener fails or the process stops before the registry records completion:
 
 ~~~text
-1. orders tạo OrderPlaced(eventId=E-1) và commit.
-2. notifications gửi email thành công.
-3. Ứng dụng dừng trước khi publication được đánh dấu hoàn tất.
-4. Publication được replay theo cơ chế recovery.
-5. notifications nhận lại OrderPlaced(eventId=E-1).
+1. orders creates OrderPlaced(eventId=E-1) and commits.
+2. notifications sends the email successfully.
+3. The application stops before the publication is marked completed.
+4. The publication is replayed by the recovery mechanism.
+5. notifications receives OrderPlaced(eventId=E-1) again.
 ~~~
 
-Nếu consumer không chống trùng, khách hàng có thể nhận hai email. Vì thế event nên có **khóa nhận dạng ổn định**. Consumer phải chọn khóa idempotency theo ý nghĩa nghiệp vụ, ví dụ `(consumerName, eventId)` hoặc `(orderId, notificationType)`.
+If the consumer does not deduplicate, the customer may receive two emails. Therefore, an event should have a **stable identifying key**. Consumers must choose an idempotency key matching business semantics, such as `(consumerName, eventId)` or `(orderId, notificationType)`.
 
-Ví dụ bảng ghi nhận:
+Example tracking table:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -515,67 +515,67 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Với side effect là ghi dữ liệu vào **cùng một cơ sở dữ liệu**, thao tác đánh dấu và cập nhật nghiệp vụ có thể được đặt trong cùng transaction để chống trùng một cách nguyên tử, kết hợp unique constraint.
+When the side effect is writing data to **the same database**, recording the processed marker and performing the business update can be placed inside the same transaction for atomic deduplication, combined with a unique constraint.
 
-Với gửi email hoặc gọi API ngoài, transaction DB không tự tạo atomicity với dịch vụ ngoài. Cần một chiến lược riêng như idempotency key được downstream hỗ trợ, trạng thái gửi/đối soát hoặc cơ chế gửi được thiết kế để chịu được retry. Đánh dấu “đã gửi” trước khi thực sự gửi email có nguy cơ làm mất thông báo khi gửi lỗi.
+For sending emails or calling external APIs, a database transaction does not create atomicity with the external service. You need a dedicated strategy such as a downstream-supported idempotency key, delivery/reconciliation state, or a sending mechanism designed to tolerate retries. Marking "sent" before actually sending the email risks losing notifications if sending fails.
 
-**Không tạo `eventId` mới khi xử lý lại cùng publication.** ID mới làm cơ chế chống trùng hiểu nhầm đây là sự kiện mới. Chỉ tạo event mới với ID mới nếu đó **thực sự là một lần phát sinh nghiệp vụ mới**.
+**Do not generate a new `eventId` when reprocessing the same publication.** A new ID misleads deduplication mechanisms into treating it as a new event. Only create a new event with a new ID if it is **genuinely a new business occurrence**.
 
-### Khác biệt giữa retry command và retry delivery
+### Difference between command retry and delivery retry
 
-Hai lần HTTP request tạo đơn có thể là hai **command invocation** khác nhau, còn hai lần giao cùng `OrderPlaced` là **delivery attempts** của một sự kiện.
+Two HTTP requests to place an order may be two different **command invocations**, whereas two deliveries of the same `OrderPlaced` are **delivery attempts** of a single event.
 
-Nếu người dùng gửi `PlaceOrder` hai lần do timeout, chống tạo đơn trùng thường cần một **idempotency key của command** hoặc quy tắc nghiệp vụ cấp đơn. `eventId` chỉ giúp consumer nhận biết giao trùng của **event đã được tạo**; nó không giải quyết tự động việc tạo hai aggregate khác nhau.
+If a user submits `PlaceOrder` twice due to a timeout, preventing duplicate orders typically requires a **command idempotency key** or order-level business rules. `eventId` only helps consumers detect duplicate deliveries of an **already-created event**; it does not automatically prevent creating two distinct aggregates.
 
-## 15. Những lỗi thường gặp tại thời điểm tạo event
+## 15. Common mistakes at event creation time
 
-### 15.1. Tạo event trước khi xác nhận tính hợp lệ
+### 15.1. Creating the event before confirming validity
 
 ~~~java
-// Sai ngữ nghĩa: event mô tả đơn đã được đặt,
-// nhưng nghiệp vụ còn có thể từ chối ngay sau đó.
+// Semantically wrong: the event states the order has been placed,
+// yet business logic may still reject it right afterward.
 events.publishEvent(new OrderPlaced(...));
 validateAndSaveOrder(command);
 ~~~
 
-Chỉ tạo và phát `OrderPlaced` khi nghiệp vụ đã xác nhận dữ liệu để giao dịch có thể commit. Tách lỗi validation khỏi sự kiện đã xảy ra.
+Only create and publish `OrderPlaced` after business logic has validated the data so the transaction can commit. Separate validation errors from facts that have already occurred.
 
-### 15.2. Dùng `Instant.now()` ở mọi listener
+### 15.2. Using `Instant.now()` inside every listener
 
-Mỗi listener chạy tại thời điểm khác nhau, gây lệch dữ liệu lịch sử. Nên chụp `occurredAt` **một lần khi tạo event**; consumer lưu thêm `processedAt` riêng nếu cần theo dõi độ trễ.
+Each listener executes at a different moment, skewing historical data. Capture `occurredAt` **once when creating the event**; consumers can store a separate `processedAt` if they need to track latency.
 
-### 15.3. Gắn snapshot vào entity mutable
+### 15.3. Attaching the snapshot to a mutable entity
 
 ~~~java
-// Dữ liệu order có thể thay đổi sau publish.
+// Order data may change after publish.
 new OrderPlaced(orderEntity);
 ~~~
 
-Snapshot nên chứa dữ liệu bất biến đã chốt. Không dựa vào vòng đời persistence context của publisher trong một listener bất đồng bộ.
+The snapshot should hold finalized immutable data. Do not rely on the publisher's persistence context lifecycle inside an asynchronous listener.
 
-### 15.4. Tạo event mỗi lần đọc dữ liệu
+### 15.4. Creating an event on every read
 
-Một getter như `getOrderDetails()` không nên âm thầm tạo `OrderPlaced` và publish. Event phải phát sinh từ **thao tác thay đổi nghiệp vụ có điều kiện rõ ràng**, không từ việc đọc.
+A getter like `getOrderDetails()` should not silently create and publish `OrderPlaced`. Events must arise from **state-changing business operations with clear conditions**, not from reads.
 
-### 15.5. Phát nhiều lần vì gọi lặp application service
+### 15.5. Emitting multiple times because an application service is retried
 
-Nếu application service bị retry nguyên phương thức, một nghiệp vụ có thể bị thực hiện lặp nếu không có idempotency của command. Chỉ có `eventId` trong record không ngăn trùng đơn hàng. Cần bảo vệ riêng cho use case tạo đơn.
+If an entire application service method is retried, a business operation can execute multiple times unless command idempotency is enforced. Having an `eventId` on the record alone does not prevent duplicate orders. Dedicated protection is needed for the order-creation use case.
 
-### 15.6. Cho rằng mọi listener đều sau commit
+### 15.6. Assuming every listener is after-commit
 
-`@EventListener` thông thường không có ngữ nghĩa mặc định giống `@ApplicationModuleListener`. Chọn annotation theo yêu cầu transaction, không theo tên sự kiện.
+A plain `@EventListener` does not share the default semantics of `@ApplicationModuleListener`. Choose the annotation based on transactional requirements, not the event's name.
 
-### 15.7. Quá nhiều dữ liệu nhạy cảm trong event
+### 15.7. Too much sensitive data in the event
 
-Sự kiện có thể được nhiều module tiêu thụ và được lưu để phát lại. Không đưa token, thông tin thẻ hoặc dữ liệu cá nhân không cần thiết vào một event chung; log cũng không nên ghi toàn bộ payload.
+Events may be consumed by multiple modules and stored for replay. Do not put tokens, card details, or unnecessary personal data into a shared event; logs should likewise avoid dumping the entire payload.
 
-### 15.8. Event name không phản ánh sự thật
+### 15.8. Event name does not reflect the actual fact
 
-`OrderPlaced` và `PaymentCaptured` không phải một. Nếu nghiệp vụ cần chờ thanh toán mới xác nhận đơn, phải phát sự kiện theo đúng thời điểm hoặc định nghĩa các trạng thái/sự kiện khác nhau, không làm mờ ngữ nghĩa `OrderPlaced`.
+`OrderPlaced` and `PaymentCaptured` are not the same. If the business requires waiting for payment before confirming the order, emit the event at the appropriate time or define distinct states/events rather than blurring the meaning of `OrderPlaced`.
 
-## 16. Kiểm thử bước tạo event
+## 16. Testing the event creation step
 
-### 16.1. Test constructor và invariant
+### 16.1. Testing constructors and invariants
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -622,19 +622,19 @@ class OrderPlacedContractTest {
 }
 ~~~
 
-Test này kiểm tra **hợp đồng dữ liệu**, chưa xác minh thời điểm publish hay transaction commit.
+This test verifies the **data contract**; it does not yet verify publication timing or transaction commit.
 
-### 16.2. Test publisher có tạo đúng event hay không
+### 16.2. Testing whether the publisher creates the right event
 
-Spring Modulith hỗ trợ `@ApplicationModuleTest` và `PublishedEvents` để kiểm tra event do module công bố. Các kiểm tra nên gồm:
+Spring Modulith supports `@ApplicationModuleTest` and `PublishedEvents` to verify events published by a module. Checks should include:
 
-- Command hợp lệ tạo ra đúng một `OrderPlaced` với `orderId` và số tiền đã chốt.
-- Command bị từ chối **không phát** `OrderPlaced`.
-- `occurredAt` dùng clock được kiểm soát để test ổn định.
-- Các field snapshot khớp dữ liệu nghiệp vụ tại thời điểm xác nhận.
-- Module phát hành không import implementation của notifications/loyalty.
+- A valid command produces exactly one `OrderPlaced` with the finalized `orderId` and amount.
+- A rejected command **does not emit** `OrderPlaced`.
+- `occurredAt` uses a controlled clock so tests stay deterministic.
+- Snapshot fields match business data at confirmation time.
+- The publishing module does not import implementations from `notifications`/`loyalty`.
 
-Ví dụ hình thức kiểm tra bằng `PublishedEvents`:
+Example of verification using `PublishedEvents`:
 
 ~~~java
 @ApplicationModuleTest
@@ -645,7 +645,7 @@ class OrderModuleEventsTest {
 
     @Test
     void publishesPlacedEvent(PublishedEvents events) {
-        // Fixture hợp lệ là thành phần do dự án tự định nghĩa.
+        // Valid fixture is defined by your project.
         var command = OrderFixtures.validPlaceOrder();
         UUID orderId = orders.placeOrder(command);
 
@@ -656,20 +656,20 @@ class OrderModuleEventsTest {
 }
 ~~~
 
-Ví dụ này yêu cầu các import JUnit, AssertJ, Spring injection, Spring Modulith test support và fixture `OrderFixtures` phù hợp trong dự án. `PublishedEvents` kiểm tra **đã publish**, không tự khẳng định listener bất đồng bộ đã hoàn tất.
+This example requires the appropriate JUnit, AssertJ, Spring injection, Spring Modulith test support imports, and an `OrderFixtures` fixture in the project. `PublishedEvents` verifies **that the event was published**; it does not itself assert that asynchronous listeners have finished.
 
-### 16.3. Test commit và rollback
+### 16.3. Testing commit and rollback
 
-Với listener sau commit, cần có kiểm thử tích hợp:
+For after-commit listeners, integration tests are needed:
 
-1. Lưu đơn và publish event trong transaction hợp lệ.
-2. Xác nhận listener sau commit xử lý khi transaction commit.
-3. Cho transaction rollback sau publish; xác nhận listener sau commit không tạo side effect.
-4. Tạo sự cố ở listener và kiểm tra publication chưa hoàn tất/recovery khi đã có cấu hình registry tương ứng.
+1. Save an order and publish the event inside a valid transaction.
+2. Verify that after-commit listeners process the event when the transaction commits.
+3. Force the transaction to roll back after publish; verify that after-commit listeners produce no side effects.
+4. Simulate a listener failure and verify incomplete publications/recovery when the corresponding registry is configured.
 
-Không thể chứng minh đầy đủ ngữ nghĩa transaction và recovery bằng việc chỉ mock `ApplicationEventPublisher` trong unit test.
+Transaction and recovery semantics cannot be fully proven simply by mocking `ApplicationEventPublisher` in a unit test.
 
-### 16.4. Test ranh giới Spring Modulith
+### 16.4. Testing Spring Modulith boundaries
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -684,17 +684,17 @@ class ModularityTest {
 }
 ~~~
 
-Hãy đảm bảo `OrderPlaced` thuộc API công khai hoặc named interface của module orders, và các listener không truy cập trực tiếp repository/entity nội bộ. Tên package Java công khai không có nghĩa ranh giới Spring Modulith tự động cho phép mọi phụ thuộc.
+Ensure `OrderPlaced` belongs to the public API or a named interface of the `orders` module, and that listeners do not directly access internal repositories or entities. A public Java package name does not mean Spring Modulith boundaries automatically allow every dependency.
 
-## 17. Quan sát từ lúc tạo đến khi xử lý
+## 17. Observability from creation through processing
 
-Khả năng quan sát cần phân biệt ít nhất ba tín hiệu:
+Observability should distinguish at least three signals:
 
-1. **Đã dựng event:** object hợp lệ được tạo trong module orders; có thể mới là dữ liệu trong transaction chưa commit.
-2. **Đã công bố event:** phương thức `publishEvent` được gọi; chưa chắc consumer sau commit đã hoàn tất.
-3. **Listener đã hoàn tất:** consumer xử lý thành công và trạng thái publication được ghi nhận nếu registry đang được sử dụng.
+1. **Event constructed:** a valid object was created in the `orders` module; it may still be data inside an uncommitted transaction.
+2. **Event published:** `publishEvent` was called; after-commit consumers may not have finished yet.
+3. **Listener completed:** the consumer processed successfully and publication status was recorded if the registry is in use.
 
-Ví dụ các dòng log do ứng dụng tự quy ước:
+Example application-defined log lines:
 
 ~~~text
 event=OrderPlaced eventId=E-1 orderId=O-1 stage=CREATED
@@ -703,45 +703,44 @@ event=OrderPlaced eventId=E-1 listener=notifications stage=COMPLETED
 event=OrderPlaced eventId=E-1 listener=loyalty stage=FAILED attempt=1
 ~~~
 
-Đây không phải format log tự có của Spring Modulith. `CREATED` hoặc `PUBLISHED` trong log cũng **không đồng nghĩa transaction đã commit**. Với production, nên ghi nhận rõ `orderId`, `eventId`, loại sự kiện, listener, thời điểm, trạng thái và lỗi theo chính sách không lộ dữ liệu nhạy cảm.
+This is not a built-in Spring Modulith log format. `CREATED` or `PUBLISHED` in logs also **does not mean the transaction has committed**. In production, clearly log `orderId`, `eventId`, event type, listener, timestamp, status, and errors according to policies that avoid exposing sensitive data.
 
-Khi cần độ tin cậy cao, hãy giám sát publication chưa hoàn tất, thời gian xử lý, số lần retry và lỗi deserialize khi khôi phục event cũ. Event Publication Registry giúp theo dõi giao sự kiện nếu persistence và recovery được thiết lập; dashboard/alert vẫn cần cấu hình của ứng dụng.
+When high reliability is required, monitor incomplete publications, processing duration, retry counts, and deserialization errors when recovering older events. The Event Publication Registry helps track event delivery when persistence and recovery are configured; dashboards and alerts still require application-level setup.
 
-## 18. Checklist trước khi phát event mới
+## 18. Checklist before emitting a new event
 
-| Câu hỏi | Câu trả lời kỳ vọng |
+| Question | Expected answer |
 | --- | --- |
-| Event mô tả điều gì đã xảy ra? | Tên và ngữ nghĩa của sự thật nghiệp vụ rõ ràng. |
-| Module nào sở hữu? | Module xác lập sự thật, không phải module xử lý hậu quả. |
-| Trường hợp nào không được tạo event? | Validation thất bại, nghiệp vụ bị từ chối hoặc không có trạng thái thay đổi hợp lệ. |
-| Dữ liệu đã chốt chưa? | Payload có ID, timestamp, giá trị lịch sử phù hợp. |
-| Payload có bất biến? | Không lộ mutable entity, defensive copy khi cần. |
-| Transaction chứa thao tác nào? | Lưu dữ liệu và publish theo ranh giới transaction dự kiến. |
-| Listener cần sau commit? | Chọn `@ApplicationModuleListener` hoặc transactional listener phù hợp. |
-| Có eventId ổn định? | Có khi cần trace/retry/idempotency; replay giữ nguyên ID. |
-| Có dữ liệu riêng tư hoặc payload quá lớn? | Tối thiểu hóa và kiểm soát retention/truy cập. |
-| Có cần recovery? | Cấu hình publication registry/persistence và cách phát lại. |
-| Consumer chịu được giao lại? | Có khóa và logic idempotency phù hợp side effect. |
-| Có kiểm thử? | Constructor, publisher, rollback, consumer, replay, module boundaries. |
+| What happened does the event describe? | Clear name and semantics of the business fact. |
+| Which module owns it? | The module that establishes the fact, not a downstream consumer module. |
+| When must the event NOT be created? | Validation failure, rejected business logic, or no valid state change. |
+| Is the data finalized? | Payload contains appropriate ID, timestamp, and historical values. |
+| Is the payload immutable? | No mutable entities exposed; defensive copying where needed. |
+| What operations are in the transaction? | Data persistence and publication align with the intended transaction boundary. |
+| Does the listener need after-commit? | Choose `@ApplicationModuleListener` or an appropriate transactional listener. |
+| Is there a stable eventId? | Present when needed for tracing/retries/idempotency; replays keep the same ID. |
+| Is there private data or an oversized payload? | Minimize payload and control retention/access. |
+| Is recovery required? | Configure the publication registry/persistence and replay strategy. |
+| Can consumers tolerate redelivery? | Have an idempotency key and logic suited to the side effect. |
+| Are there tests? | Constructor, publisher, rollback, consumer, replay, and module boundaries. |
 
-## 19. Bài tập thực hành: phát OrderPlaced đúng thời điểm
+## 19. Hands-on exercise: emitting OrderPlaced at the right time
 
-Xây dựng module orders và notifications cho yêu cầu sau:
+Build the `orders` and `notifications` modules for the following requirement:
 
-**Nghiệp vụ:** Khách hàng đặt một đơn hàng tổng `550000 VND`. Module orders chỉ chấp nhận đơn khi các dòng hàng hợp lệ. Notifications phải gửi xác nhận **chỉ sau khi đơn hàng commit**.
+**Business rule:** A customer places an order totaling `550000 VND`. The `orders` module accepts the order only when all line items are valid. `notifications` must send a confirmation **only after the order commits**.
 
-Yêu cầu thực hiện:
+Implementation requirements:
 
-1. Định nghĩa `OrderPlaced(eventId, orderId, occurredAt, currencyCode, totalAmount)` là record bất biến có invariant rõ ràng.
-2. Trong `OrderService.placeOrder` có `@Transactional`, kiểm tra đơn, lưu đơn, tạo `OrderPlaced` từ số tiền đã chốt rồi công bố qua `ApplicationEventPublisher`.
-3. Đặt event trong API của orders, ví dụ `orders.events` với `@NamedInterface("events")`.
-4. Đặt listener `@ApplicationModuleListener` của notifications trong module notifications; không import `orders.internal`.
-5. Dùng `Clock.fixed(...)` trong test để chứng minh `occurredAt` được tạo đúng thời điểm và không thay đổi khi xử lý muộn.
-6. Cho tạo đơn lỗi sau publish và transaction rollback; xác minh listener sau commit không thực hiện gửi xác nhận.
-7. Mô phỏng listener lỗi sau khi gửi email thành công; thiết kế idempotency cho lần phát lại cùng `eventId`.
-8. Nếu hệ thống bật Event Publication Registry, kiểm tra publication chưa hoàn tất và thực hiện recovery theo cơ chế đã cấu hình.
+1. Define `OrderPlaced(eventId, orderId, occurredAt, currencyCode, totalAmount)` as an immutable record with clear invariants.
+2. In `OrderService.placeOrder` annotated with `@Transactional`, validate the order, save it, construct `OrderPlaced` from the finalized total, and publish it via `ApplicationEventPublisher`.
+3. Place the event in the `orders` API, for example `orders.events` with `@NamedInterface("events")`.
+4. Place the `@ApplicationModuleListener` for `notifications` inside the `notifications` module; do not import `orders.internal`.
+5. Use `Clock.fixed(...)` in tests to prove `occurredAt` is captured at creation time and does not change when processed late.
+6. Force order creation to fail after publish and roll back the transaction; verify the after-commit listener does not send a confirmation.
+7. Simulate a listener failure after successfully sending the email; design idempotency for redelivery with the same `eventId`.
+8. If the Event Publication Registry is enabled, inspect incomplete publications and run recovery using the configured mechanism.
 
-**Các câu hỏi cần trả lời:** Tại sao `new OrderPlaced(...)` không phải `publishEvent(...)`? Khi transaction rollback, object event trong bộ nhớ có thể đã được tạo nhưng sự kiện nghiệp vụ có được coi là hoàn tất không? Vì sao retry delivery phải giữ nguyên `eventId`? Nếu hai HTTP request tạo đơn trùng lặp, `eventId` có đủ để ngăn tạo hai đơn không?
+**Questions to answer:** Why is `new OrderPlaced(...)` not `publishEvent(...)`? When a transaction rolls back, an event object may have been created in memory, so is the business event considered completed? Why must delivery retries keep the same `eventId`? If two duplicate HTTP requests create an order, is `eventId` enough to prevent creating two orders?
 
-**Điểm ghi nhớ:** Tạo event trong Spring Modulith là bước **chụp lại một sự thật nghiệp vụ bằng dữ liệu bất biến** ở đúng ranh giới module và thời điểm nghiệp vụ. Từ object event tới giao sự kiện đáng tin cậy còn có publish, commit, listener, registry, retry và xử lý lỗi. Thiết kế đúng event ngay từ lúc tạo — về tên, dữ liệu, ID, timestamp, transaction và khả năng chống trùng — giúp module giao tiếp ít phụ thuộc, dễ kiểm thử và có thể quan sát, khôi phục khi vận hành.
-
+**Key takeaway:** Creating an event in Spring Modulith is the step of **capturing a business fact with immutable data** at the right module boundary and business moment. Turning an event object into reliable event delivery also involves publishing, committing, listeners, the registry, retries, and error handling. Designing the event properly from creation—in name, data, ID, timestamp, transaction alignment, and deduplication—helps modules communicate with low coupling, testability, and operational observability and recoverability.

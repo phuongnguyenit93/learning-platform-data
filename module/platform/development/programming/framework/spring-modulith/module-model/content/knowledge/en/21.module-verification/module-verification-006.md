@@ -1,14 +1,14 @@
-# detectViolations() trả về tập vi phạm
+# detectViolations() Returns the Violation Collection
 
-Khi kiểm tra kiến trúc một ứng dụng Spring Modulith, nhóm có thể cần biết toàn bộ lỗi đang tồn tại để hiển thị báo cáo, phân loại hoặc xử lý theo từng nhóm. Trong trường hợp đó, `ApplicationModules.detectViolations()` trả về một đối tượng `Violations` chứa các vi phạm được phát hiện, thay vì dừng luồng kiểm tra bằng exception ngay tại lời gọi như `verify()`.
+When verifying the architecture of a Spring Modulith application, a team may need to see all existing errors to render reports, classify issues, or handle them by group. In that case, `ApplicationModules.detectViolations()` returns a `Violations` object containing the detected violations, instead of halting execution with an exception immediately at the call like `verify()`.
 
-`detectViolations()` giúp tách hai việc: phát hiện vấn đề kiến trúc và quyết định cách ứng dụng xử lý kết quả. Ta có thể kiểm tra xem có vi phạm hay không, lấy danh sách thông điệp, lọc một số vi phạm cần quan tâm hoặc chủ động ném exception nếu muốn kiểm tra theo kiểu fail-fast.
+`detectViolations()` separates two concerns: detecting architectural problems and deciding how the application handles the results. You can check whether violations exist, retrieve the list of messages, filter a subset of interest, or explicitly throw an exception if you want fail-fast checking.
 
-## 1. Từ mô hình module đến kết quả kiểm tra
+## 1. From the Module Model to Verification Results
 
-Spring Modulith xây dựng mô hình application module từ package và metadata của ứng dụng. Mô hình đó chứa các module, API được công bố, package nội bộ và dependency giữa các module.
+Spring Modulith builds the application module model from the application's packages and metadata. That model contains modules, exposed APIs, internal packages, and dependencies between modules.
 
-Ví dụ, một ứng dụng bán hàng có các module:
+For example, an e-commerce application has these modules:
 
 ~~~text
 com.acme.shop
@@ -26,18 +26,18 @@ com.acme.shop
         └── PaymentRepository.java
 ~~~
 
-Các quy tắc kiến trúc có thể yêu cầu:
+Architectural rules may require:
 
-- Module chỉ truy cập API được công bố của module khác.
-- Dependency phải tuân thủ danh sách `allowedDependencies`.
-- Các module không tạo dependency cycle.
-- Các package nội bộ không bị module khác tham chiếu trái phép.
+- Modules only access exposed APIs of other modules.
+- Dependencies must comply with the `allowedDependencies` list.
+- Modules do not form dependency cycles.
+- Internal packages are not improperly referenced by other modules.
 
-Khi kiểm tra mô hình, Spring Modulith có thể phát hiện nhiều vi phạm. `detectViolations()` tập hợp chúng để chương trình có thể xem xét kết quả trước khi quyết định bước tiếp theo.
+When checking the model, Spring Modulith may detect multiple violations. `detectViolations()` collects them so the program can inspect the results before deciding the next step.
 
-## 2. Gọi detectViolations()
+## 2. Calling detectViolations()
 
-Tạo mô hình từ lớp ứng dụng rồi gọi phương thức:
+Build the model from the application class and call the method:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -54,34 +54,34 @@ class ModuleArchitectureReport {
         if (violations.hasViolations()) {
             violations.getMessages().forEach(System.err::println);
         } else {
-            System.out.println("Không phát hiện vi phạm kiến trúc.");
+            System.out.println("No architectural violations detected.");
         }
     }
 }
 ~~~
 
-`ApplicationModules.of(ShopApplication.class)` tạo mô hình module từ ứng dụng. `detectViolations()` thực hiện các bước kiểm chứng được cấu hình và trả về một đối tượng `Violations`.
+`ApplicationModules.of(ShopApplication.class)` builds the module model from the application. `detectViolations()` runs the configured verification steps and returns a `Violations` object.
 
-Đối tượng này luôn được trả về. Nếu không có lỗi, nó biểu diễn một tập vi phạm rỗng. Vì vậy, hãy dùng `hasViolations()` để kiểm tra trạng thái thay vì dựa vào việc phương thức có trả về `null` hay không.
+This object is always returned. When there are no errors, it represents an empty violation collection. Therefore, use `hasViolations()` to check its state rather than relying on whether the method returns `null`.
 
-## 3. Violations chứa những gì?
+## 3. What Does Violations Contain?
 
-`Violations` là một kiểu kết quả trong package `org.springframework.modulith.core`. Nó kế thừa `RuntimeException`, đồng thời cung cấp các phương thức để đọc và xử lý tập lỗi.
+`Violations` is a result type in package `org.springframework.modulith.core`. It extends `RuntimeException` while providing methods to read and process the error collection.
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `hasViolations()` | Cho biết tập kết quả có ít nhất một vi phạm hay không |
-| `getMessages()` | Trả về danh sách thông điệp của tất cả vi phạm |
-| `getMessage()` | Trả về thông điệp tổng hợp của đối tượng |
-| `filter(Predicate<Violation>)` | Tạo một tập `Violations` chỉ chứa các vi phạm thỏa điều kiện |
-| `throwIfPresent()` | Ném chính đối tượng `Violations` nếu tập có ít nhất một vi phạm |
+| `hasViolations()` | Indicates whether the result set contains at least one violation |
+| `getMessages()` | Returns the list of messages for all violations |
+| `getMessage()` | Returns the aggregated message of the object |
+| `filter(Predicate<Violation>)` | Creates a `Violations` collection containing only violations matching the predicate |
+| `throwIfPresent()` | Throws the `Violations` object itself if the collection contains at least one violation |
 
-Mỗi phần tử được lọc có kiểu `Violation`. Kiểu này đại diện cho một vi phạm riêng lẻ và cung cấp:
+Each filtered element has type `Violation`. This type represents an individual violation and provides:
 
-- `getMessage()` để lấy thông điệp.
-- `hasMessageContaining(String)` để kiểm tra thông điệp có chứa một đoạn văn bản hay không.
+- `getMessage()` to retrieve the message.
+- `hasMessageContaining(String)` to check whether the message contains a given substring.
 
-Ví dụ đọc toàn bộ thông điệp:
+Example reading all messages:
 
 ~~~java
 Violations violations =
@@ -92,47 +92,47 @@ for (String message : violations.getMessages()) {
 }
 ~~~
 
-`getMessages()` hữu ích khi cần ghi log, tạo báo cáo CI hoặc hiển thị danh sách lỗi trong công cụ nội bộ. Nội dung thông điệp giúp người phát triển xác định module, kiểu hoặc dependency cần xem xét.
+`getMessages()` is useful when logging, generating CI reports, or displaying a list of errors in an internal tool. Message contents help developers identify which modules, types, or dependencies need attention.
 
-## 4. Phân biệt detectViolations() và verify()
+## 4. Distinguishing detectViolations() and verify()
 
-Hai phương thức thực hiện kiểm chứng kiến trúc nhưng phục vụ cách xử lý kết quả khác nhau:
+Both methods perform architectural verification, yet serve different result-handling styles:
 
-| Tiêu chí | `detectViolations()` | `verify()` |
+| Criterion | `detectViolations()` | `verify()` |
 | --- | --- | --- |
-| Kết quả | Trả về `Violations` | Trả về `ApplicationModules` nếu kiểm tra thành công |
-| Khi có vi phạm | Trả về tập lỗi để chương trình xử lý | Ném exception |
-| Khi không có vi phạm | Trả về tập rỗng | Hoàn tất bình thường |
-| Đọc thông điệp | Có thể lấy qua `getMessages()` | Thông điệp nằm trong exception nếu kiểm tra thất bại |
-| Lọc lỗi trước khi xử lý | Có `filter(...)` | Không cung cấp tập lỗi để lọc tại lời gọi |
-| Lần gọi lặp lại | Luôn thực thi kiểm tra | Chỉ thực thi nếu chưa được kiểm tra trước đó |
+| Return value | Returns `Violations` | Returns `ApplicationModules` if verification succeeds |
+| When violations exist | Returns the error collection for programmatic handling | Throws an exception |
+| When no violations exist | Returns an empty collection | Completes normally |
+| Reading messages | Accessible via `getMessages()` | Messages are inside the exception if verification fails |
+| Filtering errors before handling | Provides `filter(...)` | Does not return a collection to filter at the call site |
+| Repeated calls | Always executes verification | Only executes if not previously verified |
 
-Ví dụ dùng `verify()` theo kiểu kiểm tra trực tiếp:
+Example using `verify()` for direct checking:
 
 ~~~java
 ApplicationModules.of(ShopApplication.class).verify();
 ~~~
 
-Nếu có vi phạm, lời gọi này ném exception và test thường thất bại ngay tại đó.
+If violations exist, this call throws an exception and a test typically fails right there.
 
-Ví dụ dùng `detectViolations()` để quyết định cách xử lý:
+Example using `detectViolations()` to decide how to handle results:
 
 ~~~java
 Violations violations =
         ApplicationModules.of(ShopApplication.class).detectViolations();
 
 if (violations.hasViolations()) {
-    // Có thể ghi log, lọc, hiển thị hoặc chuyển thành exception.
+    // You can log, filter, display, or convert them into an exception.
 }
 ~~~
 
-Một điểm khác biệt đáng chú ý là `detectViolations()` luôn chạy lại các kiểm tra. Theo API, `verify()` thực thi kiểm tra nếu chúng chưa được thực hiện trước đó. Điều này hữu ích khi muốn chủ động lấy kết quả mới trong một quy trình báo cáo hoặc chẩn đoán.
+A notable difference is that `detectViolations()` always re-runs the checks. Per the API, `verify()` runs checks if they have not already been run before. This is useful when you want to proactively retrieve fresh results in a reporting or diagnostic workflow.
 
-## 5. Lọc vi phạm bằng filter()
+## 5. Filtering Violations with filter()
 
-Đôi khi một báo cáo có nhiều lỗi thuộc nhiều module. Ta có thể lọc các lỗi có thông điệp nhắc đến một module hoặc một package cụ thể.
+Sometimes a report contains many errors across multiple modules. You can filter errors whose messages mention a specific module or package.
 
-Ví dụ:
+Example:
 
 ~~~java
 Violations allViolations =
@@ -147,9 +147,9 @@ if (inventoryViolations.hasViolations()) {
 }
 ~~~
 
-`filter()` nhận một `Predicate<Violation>` và trả về một `Violations` mới chỉ gồm các phần tử phù hợp. Đối tượng ban đầu vẫn có thể được dùng để xem toàn bộ kết quả.
+`filter()` accepts a `Predicate<Violation>` and returns a new `Violations` instance containing only matching elements. The original object can still be used to view the full results.
 
-Có thể lọc theo một đoạn thông điệp khác:
+You can filter by another message fragment:
 
 ~~~java
 Violations packageViolations = allViolations.filter(
@@ -157,11 +157,11 @@ Violations packageViolations = allViolations.filter(
 );
 ~~~
 
-Trong thực tế, thông điệp lỗi là dữ liệu chẩn đoán. Không nên xây dựng logic nghiệp vụ lâu dài dựa trên toàn bộ câu chữ hoặc định dạng thông điệp vì nội dung có thể thay đổi giữa các phiên bản. Hãy dùng lọc theo thông điệp để hỗ trợ báo cáo và điều tra; quy tắc kiến trúc cốt lõi vẫn nên được thể hiện bằng cấu hình module và kiểm thử tương ứng.
+In practice, error messages are diagnostic data. Do not build long-term business logic around exact wording or formatting of messages, as wording can change across versions. Use message filtering to assist reporting and investigation; core architectural rules should still be expressed through module configuration and corresponding tests.
 
-## 6. Chỉ ném exception khi thực sự cần
+## 6. Throwing an Exception Only When Needed
 
-Sau khi thu thập hoặc lọc vi phạm, có thể chủ động yêu cầu chương trình dừng bằng `throwIfPresent()`:
+After collecting or filtering violations, you can explicitly stop execution using `throwIfPresent()`:
 
 ~~~java
 ApplicationModules modules =
@@ -172,9 +172,9 @@ Violations violations = modules.detectViolations();
 violations.throwIfPresent();
 ~~~
 
-Nếu tập có vi phạm, `throwIfPresent()` ném chính đối tượng `Violations`. Nếu tập rỗng, phương thức kết thúc bình thường.
+If the collection has violations, `throwIfPresent()` throws the `Violations` object itself. If empty, the method completes normally.
 
-Cách này hữu ích khi muốn thực hiện thêm bước ghi log hoặc tạo báo cáo trước khi làm test thất bại:
+This approach is useful when you want to perform additional logging or reporting before failing the test:
 
 ~~~java
 Violations violations =
@@ -187,11 +187,11 @@ if (violations.hasViolations()) {
 violations.throwIfPresent();
 ~~~
 
-Khi dùng trong CI, test vẫn thất bại nếu có lỗi, nhưng log đã có thể chứa danh sách thông điệp để nhóm xử lý.
+When used in CI, the test still fails if errors exist, while logs can already contain the message list for the team to address.
 
-## 7. Lọc trước khi ném exception
+## 7. Filtering Before Throwing an Exception
 
-Có thể chỉ muốn một bước kiểm tra quan tâm đến một nhóm vi phạm nhất định. Ví dụ, một báo cáo phụ chỉ theo dõi các dependency đi vào package `internal`:
+You may want a check step to focus only on a specific group of violations. For example, a secondary report only tracks dependencies reaching into `internal` packages:
 
 ~~~java
 Violations internalAccessViolations =
@@ -203,13 +203,13 @@ Violations internalAccessViolations =
 internalAccessViolations.throwIfPresent();
 ~~~
 
-Điều này chỉ làm cho tập được ném chứa các vi phạm phù hợp bộ lọc. Các vi phạm khác vẫn có trong kết quả ban đầu nếu ta còn giữ tham chiếu đến nó.
+This only makes the thrown collection contain the violations matching the filter. Other violations remain in the original result if you kept a reference to it.
 
-Không nên dùng bộ lọc để vô tình bỏ qua lỗi kiến trúc trong kiểm thử chính. Nếu mục tiêu của test là bảo đảm toàn bộ ứng dụng tuân thủ ranh giới module, hãy gọi `throwIfPresent()` trên toàn bộ tập kết quả. Lọc chỉ phù hợp khi phạm vi kiểm tra đã được xác định rõ và các lỗi ngoài phạm vi được xử lý ở một bước khác.
+Do not use filters to accidentally ignore architectural errors in your main test. If a test's goal is to ensure the whole application respects module boundaries, call `throwIfPresent()` on the full result set. Filtering is only appropriate when the check scope is clearly defined and out-of-scope errors are handled in another step.
 
-## 8. Viết kiểm thử kiến trúc với kết quả Violations
+## 8. Writing Architecture Tests with Violations Results
 
-Một test đơn giản có thể xác nhận ứng dụng không có vi phạm:
+A simple test can assert that the application has no violations:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -229,7 +229,7 @@ class ModularityTests {
 }
 ~~~
 
-Nếu muốn test thất bại bằng exception có sẵn của Spring Modulith, có thể viết:
+If you want the test to fail with Spring Modulith's built-in exception, you can write:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -246,13 +246,13 @@ class ModularityTests {
 }
 ~~~
 
-Test thứ hai dùng `detectViolations()` để lấy kết quả rồi chuyển kết quả thành lỗi test nếu tập không rỗng. Cách này cho phép bổ sung log hoặc báo cáo trước khi gọi `throwIfPresent()`.
+The second test uses `detectViolations()` to retrieve results and then turns them into a test failure if the collection is non-empty. This approach allows adding logs or reports before calling `throwIfPresent()`.
 
-Với một test kiểm tra bộ lọc, hãy tạo tình huống kiến trúc có chủ đích trong fixture hoặc dùng kết quả từ một mô hình thử nghiệm riêng. Không nên làm hỏng package sản phẩm chỉ để tạo lỗi cho test.
+For a test verifying a filter, set up an intentional architectural scenario in a fixture or use results from a dedicated test model. Do not break production packages just to manufacture errors for a test.
 
-## 9. Tùy chỉnh phạm vi kiểm chứng bằng VerificationOptions
+## 9. Customizing Verification Scope with VerificationOptions
 
-`ApplicationModules` cung cấp overload `detectViolations(VerificationOptions)` để chạy kiểm tra theo tùy chọn đã cấu hình:
+`ApplicationModules` provides the overload `detectViolations(VerificationOptions)` to run checks according to configured options:
 
 ~~~java
 import com.tngtech.archunit.lang.ArchRule;
@@ -278,41 +278,41 @@ class CustomModuleVerification {
 }
 ~~~
 
-`VerificationOptions.defaults()` tạo bộ tùy chọn mặc định và đưa các kiểm tra jMolecules vào nếu thư viện đó có trên classpath. Ví dụ trên bổ sung một ArchRule riêng bằng `andAdditionalVerifications(...)`.
+`VerificationOptions.defaults()` creates the default option set and includes jMolecules checks if that library is on the classpath. The example above appends a custom ArchRule using `andAdditionalVerifications(...)`.
 
-`withAdditionalVerifications(...)` dùng để chỉ định tập kiểm tra bổ sung thay cho tập mặc định; `withoutAdditionalVerifications()` tắt các kiểm tra bổ sung được đăng ký mặc định. Chọn cách cấu hình theo phạm vi dự án và giữ bộ quy tắc nhất quán giữa môi trường phát triển và CI.
+`withAdditionalVerifications(...)` specifies a custom set of additional checks replacing the default set; `withoutAdditionalVerifications()` disables the additional checks registered by default. Choose the configuration matching your project's scope and keep the rule set consistent between local development and CI.
 
-Khi không có nhu cầu tùy chỉnh, dùng `detectViolations()` mặc định là đủ. Không nên thêm các tùy chọn chỉ để làm mất một vi phạm đang tồn tại; hãy xác định nguyên nhân và sửa ranh giới hoặc dependency tương ứng.
+When customization is unnecessary, default `detectViolations()` is sufficient. Do not add options merely to make an existing violation disappear; identify the root cause and fix the corresponding boundary or dependency.
 
-## 10. Ví dụ quy trình báo cáo trong CI
+## 10. Example CI Reporting Workflow
 
-Một bước kiểm tra kiến trúc có thể thực hiện theo luồng:
+An architectural check step can follow this flow:
 
 ~~~text
-Khởi tạo ApplicationModules
+Initialize ApplicationModules
           |
           v
-Gọi detectViolations()
+Call detectViolations()
           |
           v
-Kiểm tra hasViolations()
+Check hasViolations()
       /         \
-    Không        Có
-     |            |
-     v            v
-  Báo PASS     Lấy getMessages()
-                  |
-                  v
-              Ghi log/báo cáo
-                  |
-                  v
-            throwIfPresent()
-                  |
-                  v
-              Test thất bại
+    No          Yes
+     |           |
+     v           v
+Report PASS   Call getMessages()
+                 |
+                 v
+             Log/report
+                 |
+                 v
+           throwIfPresent()
+                 |
+                 v
+             Test fails
 ~~~
 
-Ví dụ mã:
+Code example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -327,7 +327,7 @@ class ArchitectureReportTest {
                 ApplicationModules.of(ShopApplication.class).detectViolations();
 
         if (violations.hasViolations()) {
-            System.err.println("Phát hiện vi phạm kiến trúc:");
+            System.err.println("Architectural violations detected:");
             violations.getMessages().forEach(System.err::println);
         }
 
@@ -336,56 +336,56 @@ class ArchitectureReportTest {
 }
 ~~~
 
-Kết quả log có thể được CI lưu lại để người phát triển xem các vi phạm sau khi build thất bại. Với hệ thống báo cáo riêng, `getMessages()` có thể được chuyển thành nội dung JSON hoặc danh sách hiển thị; việc định dạng đó thuộc trách nhiệm của công cụ tích hợp.
+Log output can be archived by CI so developers can inspect violations after a build fails. For custom reporting systems, `getMessages()` can be transformed into JSON payloads or display lists; that formatting is the responsibility of the integration tool.
 
-## 11. Những giới hạn cần hiểu đúng
+## 11. Limitations to Understand Correctly
 
-`detectViolations()` giúp thu thập kết quả từ các quy tắc verification của Spring Modulith, nhưng không phải một bộ phân tích mọi lỗi có thể xảy ra trong ứng dụng.
+`detectViolations()` helps collect results from Spring Modulith's verification rules, but it is not an analyzer for every possible error in an application.
 
-- Nó kiểm tra cấu trúc và dependency module theo mô hình cùng tùy chọn đã cấu hình.
-- Nó không chứng minh logic nghiệp vụ đúng.
-- Nó không thay thế kiểm thử Spring application context, tích hợp database hoặc kiểm thử API.
-- Nó không tự sửa package, dependency hay metadata.
-- Nó không đảm bảo mọi vấn đề runtime đều được phát hiện.
-- Nội dung `Violation` chủ yếu được trình bày qua thông điệp; không nên coi câu chữ là mã lỗi ổn định để điều khiển nghiệp vụ.
+- It checks module structure and dependencies against the configured model and options.
+- It does not prove business logic is correct.
+- It does not replace Spring application context tests, database integration tests, or API tests.
+- It does not automatically fix packages, dependencies, or metadata.
+- It does not guarantee all runtime issues will be detected.
+- `Violation` content is mainly presented via messages; do not treat wording as stable error codes for driving business logic.
 
-Nếu jMolecules hoặc các tích hợp verification khác có mặt trên classpath, các quy tắc bổ sung có thể được thực hiện theo cấu hình mặc định. Khi cần kiểm soát chính xác phạm vi, hãy xem xét `VerificationOptions` và tài liệu của phiên bản Spring Modulith mà dự án đang sử dụng.
+If jMolecules or other verification integrations are present on the classpath, additional rules may run under default settings. When you need precise scope control, review `VerificationOptions` and the documentation for the exact Spring Modulith version your project uses.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng `detectViolations()` trả về `null` khi không có lỗi.** Phương thức luôn trả về `Violations`. Dùng `hasViolations()` để xác định tập có rỗng hay không.
+**Assuming `detectViolations()` returns `null` when there are no errors.** The method always returns `Violations`. Use `hasViolations()` to determine whether the collection is empty.
 
-**Cho rằng `detectViolations()` tự ném exception ngay khi tìm thấy lỗi.** Phương thức thu thập kết quả. Chương trình có thể đọc và lọc chúng trước; `throwIfPresent()` mới ném nếu tập không rỗng.
+**Assuming `detectViolations()` throws an exception as soon as it finds an error.** The method collects results. The program can read and filter them first; `throwIfPresent()` is what throws if the collection is non-empty.
 
-**Cho rằng `verify()` và `detectViolations()` giống nhau hoàn toàn.** Cả hai thực hiện kiểm chứng, nhưng cách xử lý kết quả và hành vi khi gọi lặp lại khác nhau.
+**Assuming `verify()` and `detectViolations()` are identical.** Both execute verification, but their result handling and behavior on repeated invocations differ.
 
-**Chỉ đọc `getMessage()` rồi bỏ qua danh sách lỗi.** `getMessages()` giúp xử lý từng thông điệp riêng, dễ ghi log và tạo báo cáo hơn.
+**Only reading `getMessage()` and ignoring the error list.** `getMessages()` makes it easier to process each message individually for logging and reporting.
 
-**Lọc mọi lỗi không mong muốn để test luôn xanh.** Lọc chỉ có ý nghĩa khi phạm vi kiểm tra được chủ ý giới hạn. Nếu test nhằm bảo vệ toàn bộ kiến trúc, hãy xử lý toàn bộ tập vi phạm.
+**Filtering out all unwanted errors so tests always pass.** Filtering only makes sense when the check scope is intentionally narrowed. If a test is meant to protect the entire architecture, address the full set of violations.
 
-**Dùng thông điệp lỗi như một API nghiệp vụ ổn định.** Thông điệp được tạo để chẩn đoán. Không nên phụ thuộc vào toàn bộ câu chữ hoặc định dạng của nó qua nhiều phiên bản.
+**Treating error messages as a stable business API.** Messages are produced for diagnostics. Do not rely on exact phrasing or formatting across versions.
 
-**Cho rằng kiểm tra kiến trúc thay thế mọi test khác.** Module có thể tuân thủ dependency nhưng vẫn có lỗi nghiệp vụ, lỗi cấu hình hoặc lỗi tích hợp. Hãy kết hợp các loại kiểm thử phù hợp.
+**Assuming architectural checks replace all other tests.** Modules may comply with dependency rules while still containing business bugs, configuration mistakes, or integration errors. Combine the appropriate types of tests.
 
-## 13. Checklist sử dụng detectViolations()
+## 13. Checklist for Using detectViolations()
 
-- [ ] Tạo mô hình bằng `ApplicationModules.of(...)` với lớp ứng dụng hoặc package gốc phù hợp.
-- [ ] Gọi `detectViolations()` để thực thi các kiểm tra và thu thập kết quả.
-- [ ] Dùng `hasViolations()` để xác định có lỗi hay không.
-- [ ] Dùng `getMessages()` để đọc toàn bộ thông điệp.
-- [ ] Dùng `filter(...)` khi cần báo cáo một nhóm lỗi có phạm vi rõ.
-- [ ] Gọi `throwIfPresent()` nếu cần biến tập lỗi thành exception.
-- [ ] Dùng overload nhận `VerificationOptions` khi dự án cần tùy chỉnh quy tắc.
-- [ ] Tránh dựa vào nội dung thông điệp như mã lỗi ổn định.
-- [ ] Giữ kiểm thử kiến trúc trong CI để phát hiện vi phạm sớm.
+- [ ] Build the model with `ApplicationModules.of(...)` using the appropriate application class or root package.
+- [ ] Call `detectViolations()` to execute checks and collect results.
+- [ ] Use `hasViolations()` to check whether errors exist.
+- [ ] Use `getMessages()` to read all messages.
+- [ ] Use `filter(...)` when reporting a clearly scoped subset of errors.
+- [ ] Call `throwIfPresent()` if you need to turn a non-empty collection into an exception.
+- [ ] Use the overload accepting `VerificationOptions` when the project needs custom rules.
+- [ ] Avoid relying on message text as stable error codes.
+- [ ] Keep architecture tests in CI to detect violations early.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`ApplicationModules.detectViolations()` cho phép ứng dụng thực thi các kiểm tra kiến trúc và nhận lại kết quả dưới dạng `Violations`. Từ kết quả này, nhóm có thể kiểm tra `hasViolations()`, đọc `getMessages()`, lọc bằng `filter(...)` và chủ động ném exception bằng `throwIfPresent()`.
+`ApplicationModules.detectViolations()` allows an application to run architectural checks and receive results as a `Violations` collection. From that result, teams can check `hasViolations()`, read `getMessages()`, filter with `filter(...)`, and explicitly throw an exception via `throwIfPresent()`.
 
-Hãy dùng `detectViolations()` khi cần kiểm soát cách báo cáo và xử lý lỗi. Dùng `verify()` khi muốn một lệnh kiểm tra trực tiếp theo kiểu fail-fast. Dù chọn cách nào, mục tiêu vẫn là đưa các quy tắc module vào kiểm thử tự động để dependency sai, truy cập package nội bộ hoặc các vi phạm kiến trúc khác được phát hiện trước khi thay đổi đi xa hơn.
+Use `detectViolations()` when you need control over error reporting and handling. Use `verify()` when you want a direct fail-fast check. Either way, the goal remains bringing module rules into automated tests so invalid dependencies, internal package access, or other architectural violations are caught before changes go further.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — `ApplicationModules` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

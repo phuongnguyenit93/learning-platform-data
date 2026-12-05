@@ -1,29 +1,29 @@
-# Xóa entry có con và thiết kế thứ tự thao tác
+# Deleting Entries with Children and Designing Operation Order
 
-Một entry LDAP có thể chứa nhiều entry con. Ví dụ OU `ou=engineering` có user, group con và các OU theo nhóm. Khi cần xóa toàn bộ nhánh này, gọi một lệnh delete trực tiếp trên OU cha thường không thành công: LDAP chuẩn chỉ cho phép DeleteRequest xóa entry lá, tức entry không còn subordinate entries.
+An LDAP entry can contain many child entries. For example, an OU `ou=engineering` may hold users, sub-groups, and team OUs. When you need to delete that entire branch, issuing a delete directly on the parent OU typically fails: standard LDAP only allows `DeleteRequest` to delete leaf entries, i.e., entries with no subordinate entries.
 
-Vì vậy, xóa một nhánh directory cần có **thứ tự thao tác**. Phải xóa các entry sâu nhất trước, sau đó mới xóa entry cha. Spring LDAP cung cấp `LdapTemplate.unbind(dn, true)` để thực hiện thao tác unbind đệ quy; với một số directory server, có thể có control xóa subtree phía server. Các cách này có phạm vi hỗ trợ và cách xử lý lỗi khác nhau, nên cần chọn theo directory đang dùng và quy mô subtree.
+Therefore, deleting a directory branch requires an **operation order**. You must delete the deepest entries first, and only then delete the parent entry. Spring LDAP provides `LdapTemplate.unbind(dn, true)` to perform recursive unbinding; for certain directory servers, a server-side subtree-delete control may be available. These approaches differ in support scope and error handling, so choose based on the directory in use and subtree size.
 
-Bài thuộc chương **Ghi dữ liệu** của module `SPRING_DATA_LDAP`. Module hướng dẫn truy cập directory LDAP qua Spring Data LDAP repository và ánh xạ entry phân cấp sang Java object, bao gồm DN, objectClass, schema, repository, `LdapTemplate`, CRUD, filter an toàn, bảo mật kết nối và kiểm thử. Bài tập trung vào việc xóa entry có con, lựa chọn chiến lược xóa và thiết kế thứ tự thao tác để tránh để lại subtree ở trạng thái dở dang.
+This lesson belongs to the **Data Writes** chapter of the `SPRING_DATA_LDAP` module. The module covers accessing LDAP directories via Spring Data LDAP repositories and mapping hierarchical entries to Java objects, including DNs, `objectClass`, schemas, repositories, `LdapTemplate`, CRUD, safe filters, connection security, and testing. This lesson focuses on deleting entries that have children, choosing a deletion strategy, and designing operation order to avoid leaving a subtree in a half-deleted state.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao LDAP DeleteRequest thông thường chỉ xóa entry lá.
-- Nhận diện result code `notAllowedOnNonLeaf` (66).
-- Dựng thứ tự xóa theo kiểu post-order: con trước, cha sau.
-- Phân biệt xóa một entry, xóa descendants nhưng giữ root và xóa toàn bộ subtree gồm root.
-- Dùng `LdapTemplate.unbind(Name)` và `unbind(Name, true)` đúng mục đích.
-- Hiểu Spring LDAP recursive unbind duyệt và xóa descendants ở phía client.
-- Biết khi nào có thể dùng subtree-delete control đặc thù của directory server.
-- Lập kế hoạch preview, authorization, giới hạn phạm vi và kiểm tra kết quả.
-- Xử lý partial failure, retry, concurrent writer và kết nối bị mất.
-- Viết integration test cho cây nhiều tầng và trường hợp xóa thất bại.
+- Explain why a standard LDAP `DeleteRequest` only deletes leaf entries.
+- Recognize the `notAllowedOnNonLeaf` (66) result code.
+- Construct a post-order deletion sequence: children first, parent afterward.
+- Distinguish deleting a single entry, deleting descendants while keeping the root, and deleting an entire subtree including the root.
+- Use `LdapTemplate.unbind(Name)` and `unbind(Name, true)` appropriately.
+- Understand that Spring LDAP recursive unbind traverses and deletes descendants on the client side.
+- Know when a directory-server-specific subtree-delete control can be used.
+- Plan previews, authorization, scope bounds, and result verification.
+- Handle partial failures, retries, concurrent writers, and lost connections.
+- Write integration tests for multi-level trees and deletion failure scenarios.
 
-## 2. Mô hình cây LDAP và quan hệ cha-con
+## 2. The LDAP Tree Model and Parent-Child Relationships
 
-Directory tổ chức entry theo cây tên phân biệt. Ví dụ:
+A directory organizes entries in a distinguished-name tree. Example:
 
 ~~~text
 dc=example,dc=org
@@ -37,7 +37,7 @@ dc=example,dc=org
         └── uid=hoa
 ~~~
 
-Mỗi entry có một DN duy nhất trong cây:
+Each entry has a unique DN in the tree:
 
 | Entry | DN |
 |---|---|
@@ -46,67 +46,67 @@ Mỗi entry có một DN duy nhất trong cây:
 | OU Platform | `ou=platform,ou=engineering,ou=departments,dc=example,dc=org` |
 | User An | `uid=an,ou=platform,ou=engineering,ou=departments,dc=example,dc=org` |
 
-Trong cây này, `ou=engineering` có subordinate entries là `uid=lan`, `uid=minh` và `ou=platform`. OU Platform lại có user An là entry con.
+In this tree, `ou=engineering` has subordinate entries `uid=lan`, `uid=minh`, and `ou=platform`. OU Platform in turn has user An as a child entry.
 
-Khi xóa OU Engineering, cần xử lý toàn bộ descendants. Nếu xóa OU cha trước, các entry con vẫn tồn tại và cấu trúc directory không cho phép thao tác đó theo DeleteRequest thông thường.
+When deleting OU Engineering, all descendants must be handled. Deleting the parent OU first leaves child entries dangling, and directory structure rules disallow that under a standard `DeleteRequest`.
 
-### 2.1. Leaf entry và non-leaf entry
+### 2.1. Leaf entries and non-leaf entries
 
-- **Leaf entry**: entry không có subordinate entries. Ví dụ `uid=lan` nếu nó không chứa entry con.
-- **Non-leaf entry**: entry có ít nhất một subordinate entry. Ví dụ `ou=engineering` trong cây trên.
+- **Leaf entry**: an entry with no subordinate entries. For example, `uid=lan` if it contains no child entries.
+- **Non-leaf entry**: an entry with at least one subordinate entry. For example, `ou=engineering` in the tree above.
 
-Một entry có thể là leaf hôm nay và trở thành non-leaf sau khi một entry con được thêm vào. Vì vậy, kết quả kiểm tra trước khi xóa chỉ là snapshot tại thời điểm kiểm tra; nếu có writer khác tạo child sau đó, thao tác delete vẫn có thể thất bại.
+An entry can be a leaf today and become a non-leaf after a child entry is added. Therefore, a pre-delete check is only a snapshot at the moment of inspection; if another writer creates a child afterward, deletion can still fail.
 
-## 3. Vì sao DeleteRequest không xóa được entry có con?
+## 3. Why Can't `DeleteRequest` Delete an Entry with Children?
 
-RFC 4511 `4.8 mô tả Delete operation. `DelRequest` mang DN của entry cần xóa và server chỉ được xóa leaf entry. Nếu entry vẫn có subordinate entries, server có thể trả `notAllowedOnNonLeaf`, mã kết quả LDAP 66. [RFC 4511 — `4.8 Delete Operation](https://www.rfc-editor.org/rfc/rfc4511#section-4.8) · [RFC 4511 — Result Codes](https://www.rfc-editor.org/rfc/rfc4511#section-4.1.9).
+RFC 4511 Section 4.8 describes the Delete operation. `DelRequest` carries the DN of the entry to delete, and the server may only delete a leaf entry. If the entry still has subordinate entries, the server returns `notAllowedOnNonLeaf`, LDAP result code 66. [RFC 4511 — Section 4.8 Delete Operation](https://www.rfc-editor.org/rfc/rfc4511#section-4.8) · [RFC 4511 — Result Codes](https://www.rfc-editor.org/rfc/rfc4511#section-4.1.9).
 
-Ví dụ:
+Example:
 
 ~~~text
 DeleteRequest:
 ou=engineering,ou=departments,dc=example,dc=org
 ~~~
 
-Nếu `uid=lan` hoặc `ou=platform` vẫn còn bên dưới, thao tác xóa OU Engineering không thể hoàn tất bằng DeleteRequest thông thường.
+If `uid=lan` or `ou=platform` still exists underneath, deleting OU Engineering cannot succeed with a standard `DeleteRequest`.
 
-Một số mã kết quả thường gặp:
+Common result codes:
 
-| LDAP result code | Tên | Ý nghĩa trong luồng xóa |
+| LDAP result code | Name | Meaning in Deletion Flow |
 |---:|---|---|
-| 0 | `success` | Entry mục tiêu đã được xóa |
-| 32 | `noSuchObject` | DN mục tiêu không tồn tại hoặc không được tìm thấy trong naming context |
-| 50 | `insufficientAccessRights` | Bind identity không có quyền xóa entry hoặc một phần subtree |
-| 53 | `unwillingToPerform` | Server từ chối thao tác theo policy hoặc giới hạn riêng |
-| 66 | `notAllowedOnNonLeaf` | Entry còn subordinate entries |
-| 11 | `adminLimitExceeded` | Có thể gặp với một số thao tác subtree-delete có giới hạn xử lý |
+| 0 | `success` | Target entry deleted |
+| 32 | `noSuchObject` | Target DN does not exist or was not found in naming context |
+| 50 | `insufficientAccessRights` | Bind identity lacks permission to delete the entry or part of the subtree |
+| 53 | `unwillingToPerform` | Server refuses operation due to policy or custom constraints |
+| 66 | `notAllowedOnNonLeaf` | Entry still has subordinate entries |
+| 11 | `adminLimitExceeded` | May occur on some subtree-delete operations with processing limits |
 
-Không nên bắt mọi lỗi xóa rồi chuyển thành “entry không tồn tại”. Mã lỗi giúp phân biệt sai thứ tự thao tác, sai DN, thiếu quyền và giới hạn server.
+Do not catch every deletion error and turn it into "entry does not exist". Result codes distinguish wrong operation order, wrong DN, missing permissions, and server limits.
 
-### 3.1. Delete không dereference alias
+### 3.1. Delete does not dereference aliases
 
-RFC 4511 quy định server không dereference alias khi xác định entry đích của DeleteRequest. Nếu DN trỏ tới một alias entry, request tác động lên chính alias entry theo quy tắc server; nó không có nghĩa là xóa object mà alias trỏ tới. Khi preview subtree có alias, phải phân biệt alias entry với target object và không mở rộng phạm vi xóa qua alias một cách ngầm định.
+RFC 4511 specifies that the server does not dereference aliases when locating the target entry of a `DeleteRequest`. If a DN points to an alias entry, the request acts on the alias entry itself per server rules; it does not delete the object the alias points to. When previewing a subtree containing aliases, distinguish alias entries from target objects and never implicitly expand deletion scope across aliases.
 
-## 4. Quy tắc thứ tự: xóa con trước, cha sau
+## 4. Ordering Rule: Children First, Parent Afterward
 
-Thứ tự phù hợp là duyệt cây theo **post-order traversal**:
+The right order is a **post-order traversal** of the tree:
 
-1. Đi tới từng child.
-2. Xóa toàn bộ descendants của child.
-3. Xóa chính child.
-4. Khi mọi child đã biến mất, xóa parent.
+1. Visit each child.
+2. Delete all descendants of the child.
+3. Delete the child itself.
+4. Once all children are gone, delete the parent.
 
-Với cây Engineering:
+For the Engineering tree:
 
 ~~~text
-Bắt đầu:
+Start:
 ou=engineering
 ├── uid=lan
 ├── uid=minh
 └── ou=platform
     └── uid=an
 
-Thứ tự xóa hợp lệ:
+Valid deletion order:
 1. uid=lan
 2. uid=minh
 3. uid=an
@@ -114,11 +114,11 @@ Thứ tự xóa hợp lệ:
 5. ou=engineering
 ~~~
 
-Thứ tự giữa các nhánh ngang hàng có thể khác nhau nếu chúng độc lập. Ràng buộc quan trọng là một entry phải được xóa trước ancestor của nó.
+The order among sibling branches may vary if they are independent. The key constraint is that every entry must be deleted before its ancestor.
 
-### 4.1. Ví dụ thứ tự bằng độ sâu DN
+### 4.1. Ordering example by DN depth
 
-Nếu một snapshot subtree chứa DN đầy đủ và tất cả DN dùng cùng một base, entry có nhiều RDN hơn thường nằm sâu hơn. Có thể sắp xếp độ sâu giảm dần:
+If a subtree snapshot contains full DNs and all DNs share the same base, entries with more RDNs generally sit deeper. You can sort by descending depth:
 
 ~~~java
 List<LdapName> deletionOrder = treeReader.findSubtreeIncludingRoot(rootDn);
@@ -132,47 +132,47 @@ for (LdapName dn : deletionOrder) {
 }
 ~~~
 
-`findSubtreeIncludingRoot` là method của ứng dụng để tìm toàn bộ subtree và trả về DN đầy đủ, bao gồm root. Ví dụ chỉ đúng khi snapshot đã hoàn tất, mọi DN ở cùng naming context và không có entry mới được thêm trong lúc xóa.
+`findSubtreeIncludingRoot` is an application method that finds the entire subtree and returns full DNs including the root. This example is valid only when the snapshot is complete, all DNs belong to the same naming context, and no new entries are added during deletion.
 
-Không dùng độ dài chuỗi DN (`String.length()`) để suy ra độ sâu. Escape, Unicode và độ dài giá trị RDN không phản ánh số cấp trong cây.
+Never use string length of the DN (`String.length()`) to infer depth. Escapes, Unicode, and RDN value lengths do not reflect tree depth.
 
-### 4.2. Sơ đồ luồng
+### 4.2. Flow diagram
 
 ~~~mermaid
 flowchart TD
-    A["Xác định root DN"] --> B["Preview toàn bộ subtree"]
-    B --> C{"Phạm vi và quyền hợp lệ?"}
-    C -- "Không" --> X["Dừng, không xóa"]
-    C -- "Có" --> D["Chặn hoặc phối hợp writer"]
-    D --> E["Xóa các leaf entries"]
-    E --> F{"Còn child?"}
-    F -- "Có" --> E
-    F -- "Không" --> G["Xóa parent"]
-    G --> H["Xác minh subtree đã biến mất"]
+    A["Determine root DN"] --> B["Preview entire subtree"]
+    B --> C{"Scope and permissions valid?"}
+    C -- "No" --> X["Stop, do not delete"]
+    C -- "Yes" --> D["Block or coordinate writers"]
+    D --> E["Delete leaf entries"]
+    E --> F{"Children remain?"}
+    F -- "Yes" --> E
+    F -- "No" --> G["Delete parent"]
+    G --> H["Verify subtree is gone"]
 ~~~
 
-## 5. Ba chiến lược xóa subtree
+## 5. Three Subtree Deletion Strategies
 
-Có ba hướng thường gặp:
+Three approaches are common:
 
-| Chiến lược | Cách hoạt động | Phù hợp khi |
+| Strategy | How It Works | Suitable When |
 |---|---|---|
-| Tự duyệt và xóa leaf-first | Ứng dụng tìm child, xóa sâu nhất rồi xóa cha | Cần kiểm soát từng entry, audit và xử lý nghiệp vụ riêng |
-| Spring LDAP recursive unbind | `LdapTemplate` duyệt các subcontext và xóa descendants đệ quy | Subtree có quy mô vừa, muốn dùng API Spring LDAP |
-| Server-side subtree-delete control | Gửi DeleteRequest kèm control đặc thù do server hỗ trợ | Directory có control phù hợp, subtree lớn và đã xác minh giới hạn |
+| Manual traversal and leaf-first deletion | Application discovers children, deletes deepest first, then parent | Fine-grained per-entry control, auditing, and custom business rules needed |
+| Spring LDAP recursive unbind | `LdapTemplate` traverses subcontexts and deletes descendants recursively | Moderate-sized subtree, preferring Spring LDAP API |
+| Server-side subtree-delete control | Sends `DeleteRequest` with a server-supported extension control | Directory supports the control, large subtree, and limits are verified |
 
-Không có một cách xóa subtree duy nhất áp dụng cho mọi LDAP server. RFC 4511 DeleteRequest tiêu chuẩn chỉ xóa leaf; subtree-delete control là extension do server hỗ trợ, không nên suy ra từ việc server hỗ trợ LDAPv3.
+There is no single subtree-deletion mechanism universal to every LDAP server. Standard RFC 4511 `DeleteRequest` deletes only leaves; subtree-delete controls are server extensions and must not be assumed simply because a server supports LDAPv3.
 
-## 6. Dùng LdapTemplate.unbind đúng cách
+## 6. Using `LdapTemplate.unbind` Properly
 
-Spring LDAP có các overload:
+Spring LDAP offers these overloads:
 
-- `unbind(Name dn)` hoặc `unbind(String dn)`: xóa một entry; entry phải là leaf.
-- `unbind(Name dn, boolean recursive)` hoặc overload String tương ứng: tùy chọn xóa tất cả subcontexts/descendants.
+- `unbind(Name dn)` or `unbind(String dn)`: deletes one entry; the entry must be a leaf.
+- `unbind(Name dn, boolean recursive)` or the corresponding String overload: optionally deletes all subcontexts/descendants.
 
-Tài liệu `LdapOperations` ghi rõ nếu `recursive` là `false` và entry có child, thao tác sẽ thất bại. `LdapTemplate` cũng công bố helper `deleteRecursively(DirContext, Name)` để xóa tất cả subcontexts, bao gồm entry bắt đầu. [Spring LDAP — LdapOperations.unbind](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html) · [Spring LDAP — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
+`LdapOperations` documentation specifies that if `recursive` is `false` and the entry has children, the operation fails. `LdapTemplate` also exposes the helper `deleteRecursively(DirContext, Name)` to remove all subcontexts including the starting entry. [Spring LDAP — LdapOperations.unbind](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html) · [Spring LDAP — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).
 
-Ví dụ xóa một leaf:
+Example deleting a leaf:
 
 ~~~java
 ldapTemplate.unbind(
@@ -180,7 +180,7 @@ ldapTemplate.unbind(
 );
 ~~~
 
-Ví dụ xóa subtree gồm cả OU Engineering và descendants:
+Example deleting a subtree including OU Engineering and its descendants:
 
 ~~~java
 ldapTemplate.unbind(
@@ -189,43 +189,43 @@ ldapTemplate.unbind(
 );
 ~~~
 
-Nếu `ContextSource` cấu hình base DN là `dc=example,dc=org`, DN trong ví dụ là relative DN so với base đó. Nếu không cấu hình base, truyền DN đầy đủ theo naming context. Luôn thống nhất quy ước DN của service; không nối base DN hai lần.
+If `ContextSource` configures base DN `dc=example,dc=org`, the DNs in these examples are relative to that base. If no base is configured, pass the full DN for the naming context. Always keep your service's DN convention consistent; never double-append the base DN.
 
-### 6.1. recursive=true xóa cả entry gốc
+### 6.1. `recursive=true` deletes the root entry as well
 
-Đây là điểm dễ nhầm: `unbind(rootDn, true)` xóa root và toàn bộ descendants của nó. Nếu yêu cầu nghiệp vụ là **chỉ xóa các entry con và giữ OU cha**, cần duyệt child của root và xóa từng child subtree, không gọi recursive unbind trực tiếp trên root.
+This is an easy mistake: `unbind(rootDn, true)` deletes the root and all its descendants. If the business requirement is **delete only child entries and keep the parent OU**, iterate over the root's children and delete each child subtree rather than calling recursive unbind directly on the root.
 
-Ví dụ:
+Example:
 
 ~~~text
-Root cần giữ:
+Root to keep:
 ou=engineering,ou=departments,dc=example,dc=org
 
-Cần xóa:
+Entries to delete:
 uid=lan,...
 uid=minh,...
 ou=platform,...
 ~~~
 
-Sau khi xóa, OU Engineering vẫn tồn tại nhưng rỗng. Đây là hai yêu cầu khác nhau về phạm vi và cần được thể hiện rõ trong API/service method.
+After deletion, OU Engineering still exists, empty. These are two different scopes and should be clearly separated in API/service methods.
 
-### 6.2. Spring recursive unbind không phải một DeleteRequest duy nhất
+### 6.2. Spring recursive unbind is not a single `DeleteRequest`
 
-Recursive unbind là thao tác do Spring LDAP thực hiện thông qua `DirContext` và việc duyệt subcontexts. Nó khác với một control server-side yêu cầu directory xóa subtree trong một DeleteRequest.
+Recursive unbind is performed by Spring LDAP via `DirContext` and subcontext traversal. It differs from a server-side control instructing the directory to delete a subtree in one `DeleteRequest`.
 
-Hệ quả:
+Consequences:
 
-- Có thể có nhiều lệnh LDAP được gửi theo thứ tự.
-- Một lỗi ở giữa có thể để lại một phần subtree đã bị xóa.
-- Không có bảo đảm toàn bộ subtree được xóa nguyên tử.
-- Cần kiểm tra lại directory sau lỗi hoặc timeout.
+- Multiple LDAP commands may be sent sequentially.
+- A mid-way error can leave part of the subtree deleted.
+- There is no guarantee that the entire subtree is deleted atomically.
+- You must re-inspect the directory after errors or timeouts.
 
-Đừng coi `recursive=true` là transaction bao trùm mọi entry con.
-## 7. Tự duyệt subtree bằng DirContext
+Never treat `recursive=true` as a transaction spanning all child entries.
+## 7. Manual Subtree Traversal with `DirContext`
 
-Khi cần kiểm soát từng bước, có thể dùng LdapTemplate.executeReadWrite để thao tác trên một DirContext. Ý tưởng là lấy danh sách child trực tiếp, đóng enumeration, xóa từng child subtree, rồi mới unbind entry hiện tại.
+When step-by-step control is required, use `LdapTemplate.executeReadWrite` to operate on a `DirContext`. The idea is to list direct children, close the enumeration, recursively delete each child subtree, and only then unbind the current entry.
 
-Ví dụ sau là một triển khai minh họa cho cây có độ sâu vừa phải:
+The following example illustrates an implementation for moderate-depth trees:
 
 ~~~java
 import java.util.ArrayList;
@@ -263,7 +263,7 @@ public class DirectoryTreeDeleter {
             deleteRecursively(ctx, childDn);
         }
 
-        // Chỉ xóa entry hiện tại sau khi tất cả child đã biến mất.
+        // Delete current entry only after all children are gone.
         ctx.unbind(dn);
     }
 
@@ -292,21 +292,21 @@ public class DirectoryTreeDeleter {
 }
 ~~~
 
-LdapName lưu RDN theo thứ tự từ phải sang trái. Phương thức add(Rdn) thêm RDN vào cuối chuỗi thành phần nội bộ; khi hiển thị DN, RDN mới trở thành phần bên trái nhất, tức RDN của child. Đây là lý do đoạn code có thể clone parent rồi add RDN do list trả về.
+`LdapName` stores RDNs from right to left. `add(Rdn)` appends an RDN to the end of the internal component list; when rendered as a DN string, the newly added RDN becomes the leftmost component—the child's RDN. That is why the code clones the parent and adds the RDN returned by `list`.
 
-Trong JNDI, tên truyền vào DirContext là relative với context đang thao tác. list(parentDn) liệt kê các binding trực tiếp bên dưới parent; tên của mỗi kết quả tương đối với parent đó. Ví dụ giả định LDAP provider trả về mỗi child dưới dạng một RDN hợp lệ, có thể parse bằng Rdn. [Java SE — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html) · [Spring LDAP — executeReadWrite](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html).
+In JNDI, names passed to `DirContext` are relative to the active context. `list(parentDn)` enumerates direct bindings beneath the parent; each result's name is relative to that parent. This example assumes the LDAP provider returns each child as a valid RDN parseable by `Rdn`. [Java SE — DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html) · [Spring LDAP — executeReadWrite](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html).
 
-### 7.1. Vì sao phải đóng enumeration trước khi xóa?
+### 7.1. Why close the enumeration before deleting?
 
-Method directChildren đọc hết tên child vào list rồi đóng NamingEnumeration. Vòng lặp đệ quy bắt đầu sau đó.
+`directChildren` reads all child names into a list and closes the `NamingEnumeration`. The recursive loop begins afterward.
 
-Cách này tránh giữ một search/list enumeration mở trong lúc sửa chính nhánh đang được liệt kê. Nó cũng làm rõ snapshot của từng cấp: child nào được phát hiện trong lần list đó sẽ được xử lý.
+This avoids keeping a search/list enumeration open while modifying the very branch being enumerated. It also makes each level's snapshot explicit: only children observed during that `list` call are processed.
 
-Tuy nhiên, đây vẫn là một snapshot tại từng cấp. Nếu writer khác thêm child sau khi list xong, thao tác ctx.unbind(parentDn) có thể thất bại với notAllowedOnNonLeaf. Muốn xóa ổn định, cần phối hợp writer hoặc có cơ chế khóa/maintenance window.
+Still, this remains a per-level snapshot. If another writer adds a child after `list` completes, `ctx.unbind(parentDn)` can fail with `notAllowedOnNonLeaf`. For stable deletion, coordinate writers or use a lock/maintenance window.
 
-### 7.2. Chỉ xóa descendants và giữ lại root
+### 7.2. Deleting only descendants while keeping the root
 
-Nếu muốn giữ root rỗng, tách thao tác thành hai bước: liệt kê child trực tiếp của root, gọi deleteRecursively cho từng child, và không gọi ctx.unbind(rootDn).
+To keep an empty root, split the operation: list the root's direct children, call `deleteRecursively` on each child, and omit `ctx.unbind(rootDn)`.
 
 ~~~java
 public void deleteChildrenOnly(LdapName rootDn) {
@@ -319,76 +319,76 @@ public void deleteChildrenOnly(LdapName rootDn) {
 }
 ~~~
 
-Đặt tên method thể hiện rõ phạm vi xóa. Tránh một method tên chung deleteDepartment nhưng lúc thì xóa root, lúc thì giữ root tùy boolean khó hiểu.
+Name methods to make the deletion scope explicit. Avoid a generic method named `deleteDepartment` that sometimes deletes the root and sometimes keeps it via an obscure boolean.
 
-### 7.3. Giới hạn của cách đệ quy thủ công
+### 7.3. Limitations of manual recursion
 
-Đệ quy dễ đọc, nhưng có một số giới hạn:
+Recursion is readable, yet it has limits:
 
-- Mỗi cấp mở một danh sách child và giữ stack lời gọi cho đến khi subtree được xóa.
-- Một cây cực sâu có thể làm tăng stack depth.
-- Một subtree lớn giữ DirContext write context trong thời gian dài.
-- Một lỗi giữa chừng để lại phần đã xóa và phần còn tồn tại.
-- list có thể gặp referral, quyền bị giới hạn hoặc lỗi provider-specific.
+- Each level allocates a child list and holds a call stack frame until the subtree is deleted.
+- Extremely deep trees increase stack depth.
+- Large subtrees hold a write `DirContext` open for a long duration.
+- A mid-way failure leaves some parts deleted and others intact.
+- `list` can encounter referrals, restricted permissions, or provider-specific errors.
 
-Với cây rất sâu/lớn, cân nhắc thuật toán iterative dùng stack tường minh, chia batch, hoặc control server-side nếu directory hỗ trợ. Luôn kiểm thử trên loại server và phiên bản thực tế.
+For very deep/large trees, consider an iterative algorithm with an explicit stack, batching, or a server-side control if supported by the directory. Always test against the real server type and version.
 
-## 8. Subtree-delete control của Active Directory
+## 8. Active Directory Subtree-Delete Control
 
-Microsoft Active Directory hỗ trợ control LDAP_SERVER_TREE_DELETE_OID có OID:
+Microsoft Active Directory supports the `LDAP_SERVER_TREE_DELETE_OID` control with OID:
 
 ~~~text
 1.2.840.113556.1.4.805
 ~~~
 
-Control được gửi kèm một LDAP Delete operation để yêu cầu Domain Controller xóa cả subtree bên dưới entry chỉ định, bao gồm chính entry gốc. Đây là extension riêng của AD, không phải hành vi DeleteRequest mặc định của RFC 4511. [Microsoft — LDAP_SERVER_TREE_DELETE_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b8ee2305-b0eb-41be-894f-b94b5d29ca9e).
+This control is sent alongside an LDAP Delete operation to ask the Domain Controller to delete the entire subtree under the specified entry, including the root entry itself. It is an AD-specific extension, not default RFC 4511 `DeleteRequest` behavior. [Microsoft — LDAP_SERVER_TREE_DELETE_OID](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b8ee2305-b0eb-41be-894f-b94b5d29ca9e).
 
-Các điểm quan trọng:
+Key points:
 
-- Control không cần controlValue; trường này được bỏ qua.
-- Server phải có quyền phù hợp và có thể từ chối theo policy hoặc trạng thái object.
-- Một request xử lý tối đa 16.384 object.
-- Nếu server không thể xóa toàn bộ tree trong một request, nó không xóa root và trả adminLimitExceeded / ERROR_DS_TREE_DELETE_NOT_FINISHED.
-- Các descendant đã được xử lý trước khi chạm giới hạn có thể đã bị xóa; vì vậy không xem lỗi này là “không có gì thay đổi”.
-- Tài liệu Microsoft cho phép gửi lại request tree-delete cho đến khi nhận success; trước khi retry trong ứng dụng, vẫn cần xác minh root và phạm vi mục tiêu.
+- The control requires no `controlValue`; any value is ignored.
+- The server requires appropriate permissions and may reject based on policy or object state.
+- A single request processes at most 16,384 objects.
+- If the server cannot delete the entire tree in one request, it leaves the root undeleted and returns `adminLimitExceeded` / `ERROR_DS_TREE_DELETE_NOT_FINISHED`.
+- Descendants processed before hitting the limit may already be deleted; therefore never treat this error as "nothing changed".
+- Microsoft documentation permits resending the tree-delete request until `success` is received; before retrying in an application, re-verify the root and target scope.
 
 [Microsoft — Tree-delete Operation](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/12616f59-c05d-4b4e-8026-2a65db152342) · [Microsoft — LDAP_SERVER_TREE_DELETE_OID control](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ldap/ldap-server-tree-delete-oid).
 
-### 8.1. Kiểm tra server có hỗ trợ control
+### 8.1. Checking if the server supports the control
 
-RootDSE của LDAP server có thuộc tính supportedControl để công bố control OID được hỗ trợ. Với AD, kiểm tra OID 1.2.840.113556.1.4.805 trước khi chọn chiến lược này.
+An LDAP server's RootDSE exposes the `supportedControl` attribute advertising supported control OIDs. For AD, verify OID `1.2.840.113556.1.4.805` before selecting this strategy.
 
-Không suy luận rằng mọi server hiểu OID đó. Một server LDAP khác có thể từ chối control hoặc trả unavailableCriticalExtension nếu control được gửi với criticality bắt buộc mà server không hỗ trợ.
+Never assume every server understands that OID. Another LDAP server may reject the control or return `unavailableCriticalExtension` if sent as critical when unsupported.
 
-### 8.2. Tree-delete control và Spring recursive unbind là hai cơ chế khác nhau
+### 8.2. Tree-delete control vs. Spring recursive unbind are two different mechanisms
 
-| Thuộc tính | Spring unbind(dn, true) | AD tree-delete control |
+| Property | Spring `unbind(dn, true)` | AD tree-delete control |
 |---|---|---|
-| Ai duyệt cây? | Spring/client qua JNDI | Domain Controller |
-| Cách xóa | Nhiều thao tác unbind theo thứ tự | Một DeleteRequest kèm control |
-| Phạm vi | Root và descendants | Root và descendants |
-| Tính nguyên tử | Không có transaction nguyên tử cho toàn cây | Có thể partial progress khi vượt giới hạn; root chưa bị xóa |
-| Khả năng tương thích | API Spring LDAP, tùy provider/JNDI | Chỉ directory server hỗ trợ OID |
-| Kiểm soát từng entry | Dễ chèn audit/logic giữa các bước hơn | Ít cơ hội can thiệp giữa các entry |
+| Who traverses the tree? | Spring/client via JNDI | Domain Controller |
+| How it deletes | Multiple ordered unbind operations | One `DeleteRequest` with control |
+| Scope | Root and descendants | Root and descendants |
+| Atomicity | No atomic transaction across the whole tree | May make partial progress when hitting limits; root stays undeleted |
+| Compatibility | Spring LDAP API, provider/JNDI dependent | Only directory servers supporting the OID |
+| Per-entry control | Easier to insert per-step auditing/logic | Less opportunity to intervene between entries |
 
-LdapTemplate.unbind(dn, true) không tự động có nghĩa là Spring gửi AD tree-delete control. Nếu muốn dùng control, phải cấu hình/gửi control qua LDAP API phù hợp và xác minh provider/server hỗ trợ.
+`LdapTemplate.unbind(dn, true)` does not automatically send the AD tree-delete control. To use the control, configure/send it via the appropriate LDAP API and verify provider/server support.
 
-## 9. Preview và xác nhận phạm vi trước khi xóa
+## 9. Previewing and Confirming Scope Before Deletion
 
-Xóa subtree có thể ảnh hưởng hàng trăm hoặc hàng nghìn entry. Trước khi thực hiện, cần một bước preview chỉ đọc.
+Subtree deletion can affect hundreds or thousands of entries. Before executing, run a read-only preview step.
 
-Một kế hoạch xóa nên xác định:
+A deletion plan should capture:
 
-- DN root chính xác.
-- Root có nằm dưới naming context/base DN mà service được phép quản lý không.
-- Số descendants và số cấp sâu nhất.
-- Những loại entry sẽ bị xóa: user, group, OU, service account, application config.
-- Có entry hệ thống, replication agreement, service account hoặc object được bảo vệ trong nhánh không.
-- Những tham chiếu từ bên ngoài subtree có thể bị ảnh hưởng.
-- Danh tính service account thực hiện xóa và quyền xóa cần thiết.
-- Người/luồng nghiệp vụ đã phê duyệt phạm vi.
+- Exact root DN.
+- Whether the root lies under a naming context/base DN the service is allowed to manage.
+- Descendant count and maximum depth.
+- Entry types to be deleted: users, groups, OUs, service accounts, application configs.
+- Whether system entries, replication agreements, service accounts, or protected objects exist in the branch.
+- External references that could be affected.
+- Service account identity executing the deletion and required permissions.
+- Person/workflow approving the scope.
 
-Một preview DTO có thể chứa:
+A preview DTO might look like:
 
 ~~~java
 public record SubtreeDeletePlan(
@@ -400,109 +400,109 @@ public record SubtreeDeletePlan(
 ) {}
 ~~~
 
-Đây là model minh họa. entryCount cần tính cả root nếu chiến lược cuối cùng xóa root. Nếu preview phát hiện protected entry, service nên dừng hoặc yêu cầu quy trình xử lý riêng thay vì âm thầm bỏ qua entry đó rồi vẫn xóa ancestor.
+This is an illustrative model. `entryCount` should include the root if the final strategy deletes the root. If the preview detects protected entries, the service should stop or require a dedicated handling workflow rather than silently skipping them and still deleting ancestors.
 
-### 9.1. Không dùng filter quá rộng làm target xóa
+### 9.1. Do not use overly broad filters as deletion targets
 
-Không xây filter từ input không tin cậy rồi dùng kết quả search làm danh sách xóa. DN root phải được xác định và kiểm tra theo policy server-side; filter search phải được parameterize/escape đúng cú pháp LDAP.
+Never build a filter from untrusted input and feed search results straight into deletion. The root DN must be validated against server-side policies; search filters must be parameterized/escaped properly per LDAP syntax.
 
-Nếu service cho phép xóa theo ou hoặc uid, hãy resolve identifier nghiệp vụ thành DN duy nhất, hiển thị preview và xác minh lại trước khi bắt đầu.
+If the service allows deleting by `ou` or `uid`, resolve the business identifier to a unique DN, display a preview, and re-verify before starting.
 
-### 9.2. Naming context và ranh giới referral
+### 9.2. Naming context and referral boundaries
 
-Một subtree search có thể chạm tới referral hoặc naming context khác tùy cấu hình directory. Không giả định mọi entry hiển thị dưới một base đều có thể xóa bằng cùng một bind connection hoặc cùng server.
+A subtree search may hit referrals or other naming contexts depending on directory configuration. Never assume every entry visible under a base can be deleted over the same bind connection or same server.
 
-Với AD, referral có thể xuất hiện khi search đi qua naming context/domain boundary. Hãy xác minh scope và endpoint; đừng bật bỏ qua partial result rồi coi danh sách preview là đầy đủ nếu không có cơ chế xử lý referral khác.
+With AD, referrals can appear when searches cross naming context/domain boundaries. Verify scope and endpoints; do not ignore partial results and treat the preview list as complete without a dedicated referral-handling strategy.
 
-## 10. Xử lý quyền và bảo vệ entry quan trọng
+## 10. Handling Permissions and Protecting Critical Entries
 
-Bind identity phải có quyền xóa từng entry trong subtree. Quyền xóa parent không nhất thiết đồng nghĩa có quyền xóa mọi child nếu ACL khác nhau.
+The bind identity must have permission to delete every entry in the subtree. Permission to delete a parent does not automatically imply permission to delete all children if ACLs differ.
 
-Các tình huống cần dự kiến:
+Scenarios to anticipate:
 
-- Service account có quyền xóa OU nhưng không có quyền xóa user con.
-- Một entry được bảo vệ bằng ACL hoặc cờ bảo vệ đặc thù của server.
-- Server từ chối xóa một object hệ thống hoặc object đang giữ vai trò hạ tầng.
-- Có referral hoặc child ở naming context khác.
-- Một entry con được tạo trong khi thao tác đang chạy.
+- Service account can delete the OU but lacks permission to delete child users.
+- An entry is guarded by an ACL or server-specific protection flag.
+- Server refuses to delete a system object or infrastructure-role object.
+- Referrals or children exist in another naming context.
+- A child entry is created while the operation is running.
 
-Nên cấp quyền tối thiểu đúng phạm vi OU và chỉ dùng credential của service account qua TLS. Không nâng service account thành domain administrator chỉ để làm cho thao tác xóa chạy qua.
+Grant least-privilege permissions scoped to the target OU and send service account credentials only over TLS. Never elevate the service account to domain administrator just to push a deletion through.
 
-### 10.1. Cơ chế bảo vệ khỏi xóa nhầm
+### 10.1. Safeguards against accidental deletion
 
-Một service xóa subtree có thể yêu cầu đồng thời:
+A subtree deletion service can enforce simultaneously:
 
-1. Caller có role nghiệp vụ cho phép xóa OU.
-2. Root DN thuộc allowlist naming context.
-3. Preview count không vượt ngưỡng cấu hình.
-4. Không có protected entry trong subtree.
-5. Có plan ID hoặc confirmation token gắn với preview.
-6. Snapshot được kiểm tra lại ngay trước khi xóa.
+1. Caller holds the business role permitting OU deletion.
+2. Root DN belongs to an allowlisted naming context.
+3. Preview count does not exceed a configured threshold.
+4. No protected entries exist in the subtree.
+5. A plan ID or confirmation token tied to the preview is present.
+6. The snapshot is re-verified right before deletion.
 
-Nếu count thay đổi giữa preview và lúc thực hiện, yêu cầu preview lại hoặc dừng để người vận hành đánh giá. Không tiếp tục theo một plan đã cũ khi subtree đã thay đổi đáng kể.
+If the count changes between preview and execution, require a fresh preview or halt for operator review. Never proceed with a stale plan when the subtree has changed significantly.
 
-## 11. Phối hợp writer và xử lý race condition
+## 11. Coordinating Writers and Handling Race Conditions
 
-Ngay cả khi preview báo một OU có 20 descendants, một ứng dụng khác có thể thêm child thứ 21 trước khi xóa hoàn tất. Khi đó:
+Even if preview reports an OU has 20 descendants, another application may add a 21st child before deletion finishes. Then:
 
-1. Service đã xóa một số leaf.
-2. Writer khác thêm entry con mới.
-3. Service tới bước xóa parent.
-4. LDAP server trả notAllowedOnNonLeaf.
+1. The service deletes several leaves.
+2. Another writer adds a new child entry.
+3. The service reaches the step to delete the parent.
+4. The LDAP server returns `notAllowedOnNonLeaf`.
 
-Đây không phải lỗi có thể sửa bằng cách retry riêng parent mãi mãi nếu writer vẫn tiếp tục tạo child.
+This cannot be fixed by retrying only the parent forever while a writer keeps creating children.
 
-Các cách phối hợp:
+Coordination strategies:
 
-- Đưa OU vào trạng thái maintenance trong ứng dụng trước khi xóa.
-- Chặn các API tạo entry mới bên dưới root.
-- Dùng distributed lock theo root DN nếu nhiều instance service có thể cùng thao tác.
-- Đặt giới hạn thời gian cho maintenance và giải phóng lock trong finally.
-- Sau khi khóa writer, tạo lại preview hoặc xác minh số lượng entry trước khi xóa.
+- Place the OU into maintenance state in the application before deleting.
+- Block APIs that create new entries under that root.
+- Use a distributed lock keyed by root DN if multiple service instances can operate concurrently.
+- Set a timeout for maintenance and release the lock in `finally`.
+- After locking out writers, regenerate the preview or verify entry counts before deleting.
 
-LDAP không cung cấp transaction bao trùm toàn bộ subtree delete tiêu chuẩn. Lock trong ứng dụng chỉ điều phối những writer tuân theo lock đó; nó không chặn quản trị viên hoặc ứng dụng bên ngoài directory. Nếu có writer ngoài hệ thống, cần maintenance window hoặc policy/ACL ở directory để khóa việc thêm child.
+LDAP does not provide a transaction wrapping an entire standard subtree delete. An application lock coordinates only writers that respect that lock; it does not block external administrators or applications. If external writers exist, use a maintenance window or directory-level policy/ACL to block child creation.
 
-### 11.1. Hai lần xóa đồng thời trên cùng root
+### 11.1. Two concurrent deletions on the same root
 
-Nếu hai worker cùng xóa một subtree, chúng có thể cùng liệt kê child và một worker xóa entry trước worker còn lại. Worker thứ hai có thể nhận noSuchObject, hoặc lỗi do parent/child đã biến mất.
+If two workers delete the same subtree simultaneously, both may list children and one deletes an entry before the other. The second worker may receive `noSuchObject`, or errors because a parent/child disappeared.
 
-Không coi mọi noSuchObject là success một cách vô điều kiện. Chỉ chấp nhận trạng thái “đã xóa” khi service xác minh lại rằng entry mục tiêu và descendants trong phạm vi đã biến mất, và request hiện tại vẫn thuộc cùng plan/root identity.
+Never unconditionally treat every `noSuchObject` as success. Only accept a "deleted" state once the service re-verifies that the target entry and in-scope descendants are gone, and that the current request still belongs to the same plan/root identity.
 
-### 11.2. Không giữ lock quá lâu mà thiếu timeout
+### 11.2. Do not hold locks for long periods without timeouts
 
-Recursive deletion có thể chạy lâu. Lock phải có lease/timeout, heartbeat hoặc cơ chế phục hồi nếu process chết. Nếu lease hết hạn trong khi xóa vẫn đang chạy, writer có thể bắt đầu tạo child mới. Vì vậy, thời hạn lock phải được gia hạn khi thao tác tiến triển hoặc trạng thái maintenance phải được giữ bền vững cho đến khi reconciliation hoàn tất.
-## 12. Xóa subtree không phải transaction nguyên tử
+Recursive deletion can run for a long time. Locks must have a lease/timeout, heartbeat, or recovery mechanism in case the process crashes. If the lease expires while deletion is still running, writers could resume creating children. Therefore, renew the lock as progress continues or persist maintenance state until reconciliation finishes.
+## 12. Subtree Deletion Is Not an Atomic Transaction
 
-LDAP Delete operation áp dụng cho một entry. Khi ứng dụng xóa nhiều entry theo thứ tự, mỗi lần unbind là một operation riêng. Nếu operation thứ 5 thất bại, bốn entry đầu có thể đã bị xóa và các entry còn lại vẫn tồn tại.
+An LDAP Delete operation applies to a single entry. When an application deletes multiple entries in order, each unbind is a separate operation. If the 5th operation fails, the first four entries are already deleted while the rest remain.
 
-Ví dụ:
+Example:
 
 ~~~text
-Kế hoạch:
-uid=lan       -> success
-uid=minh      -> success
-uid=an        -> success
-ou=platform   -> insufficientAccessRights
-ou=engineering -> chưa thực hiện
+Plan:
+uid=lan        -> success
+uid=minh       -> success
+uid=an         -> success
+ou=platform    -> insufficientAccessRights
+ou=engineering -> not executed yet
 ~~~
 
-Trạng thái thực tế sau lỗi:
+Actual state after failure:
 
 ~~~text
 ou=engineering
-├── uid=minh       (đã xóa)
-├── uid=lan        (đã xóa)
-└── ou=platform    (còn tồn tại)
-    └── uid=an     (đã xóa)
+├── uid=minh       (deleted)
+├── uid=lan        (deleted)
+└── ou=platform    (still exists)
+    └── uid=an     (deleted)
 ~~~
 
-Không có rollback tự động để tạo lại các entry đã xóa. Tạo lại entry có thể không khôi phục đầy đủ operational attributes, UUID, timestamps, ACL, password hash hoặc quan hệ do server quản lý.
+There is no automatic rollback to recreate deleted entries. Recreating entries may fail to restore operational attributes, UUIDs, timestamps, ACLs, password hashes, or server-managed relationships.
 
-Vì vậy, xóa subtree nên được thiết kế như một workflow có trạng thái, không coi nó là một lệnh CRUD đơn giản.
+Therefore, subtree deletion should be designed as a stateful workflow, not treated as a simple CRUD command.
 
-### 12.1. Lưu tiến độ và kết quả từng entry
+### 12.1. Persisting progress and per-entry outcomes
 
-Một record tiến độ có thể lưu:
+A progress record can store:
 
 ~~~java
 public record DeleteItemResult(
@@ -513,142 +513,142 @@ public record DeleteItemResult(
 ) {}
 ~~~
 
-Các trạng thái ứng dụng gợi ý:
+Suggested application statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PLANNED | Entry nằm trong snapshot cần xóa |
-| DELETE_STARTED | Service đã bắt đầu gửi delete |
-| DELETED | Server trả success hoặc đã xác minh entry biến mất |
-| FAILED | Server trả lỗi xác định, entry vẫn tồn tại |
-| OUTCOME_UNKNOWN | Kết nối mất trước khi nhận response; cần đọc lại trạng thái |
-| SKIPPED | Entry bị loại khỏi phạm vi theo policy được phê duyệt |
+| PLANNED | Entry is in the snapshot to delete |
+| DELETE_STARTED | Service started sending delete |
+| DELETED | Server returned success or verified entry is gone |
+| FAILED | Server returned a definite error; entry still exists |
+| OUTCOME_UNKNOWN | Connection lost before receiving response; re-read state needed |
+| SKIPPED | Entry excluded from scope per approved policy |
 
-Không lưu mật khẩu, secret hoặc toàn bộ attribute nhạy cảm trong journal. Chỉ lưu DN, plan ID, thời điểm, kết quả và correlation ID cần cho phục hồi.
+Never store passwords, secrets, or full sensitive attributes in the journal. Only store the DN, plan ID, timestamp, outcome, and correlation ID needed for recovery.
 
-## 13. Retry và reconciliation sau lỗi
+## 13. Retries and Reconciliation After Failure
 
-Retry phải dựa trên trạng thái directory hiện tại. Không phát lại mù một danh sách delete cũ mà không xác minh entry nào đã biến mất.
+Retries must be driven by current directory state. Never blindly replay an old delete list without checking which entries are already gone.
 
-Quy trình phục hồi:
+Recovery procedure:
 
-1. Đọc lại root DN và kiểm tra root còn tồn tại không.
-2. Nếu root còn, liệt kê subtree hiện tại từ server.
-3. Đối chiếu danh sách hiện tại với plan/journal đã lưu.
-4. Xác định entry đã xóa, còn tồn tại, hoặc không còn truy cập được.
-5. Kiểm tra writer có tạo thêm child hay không.
-6. Chạy lại thứ tự leaf-first trên phần còn tồn tại sau khi phê duyệt tiếp tục.
-7. Khi hoàn tất, xác minh root và descendants không còn trong scope.
-8. Đánh dấu plan hoàn thành, hoặc ghi rõ phần không thể xóa và nguyên nhân.
+1. Re-read the root DN and check whether the root still exists.
+2. If the root remains, list the current subtree from the server.
+3. Reconcile the live list against the saved plan/journal.
+4. Identify which entries are deleted, still present, or inaccessible.
+5. Check whether any writer created additional children.
+6. Re-run leaf-first deletion on remaining entries after approval to resume.
+7. Upon completion, verify the root and descendants are no longer in scope.
+8. Mark the plan completed, or record exactly what could not be deleted and why.
 
-### 13.1. Phân biệt noSuchObject với thành công
+### 13.1. Distinguishing `noSuchObject` from success
 
-Nếu request delete trả `noSuchObject`, có thể entry đã bị xóa bởi lần chạy trước hoặc bởi một actor khác. Nhưng cũng có thể DN sai, base DN không đúng hoặc entry đã bị move.
+If a delete request returns `noSuchObject`, the entry may have been deleted by an earlier run or another actor. Yet it could also mean a wrong DN, wrong base DN, or that the entry was moved.
 
-Chỉ đánh dấu DELETED sau khi service xác minh DN không còn ở vị trí dự kiến và đối chiếu đúng root/plan. Với hệ thống có audit requirement, ghi lại nguồn nào đã xóa entry nếu có thể xác định.
+Mark `DELETED` only after the service verifies the DN is no longer at the expected location and reconciles with the right root/plan. For systems with audit requirements, record which source deleted the entry if determinable.
 
-### 13.2. Mất kết nối sau khi gửi delete
+### 13.2. Connection loss after sending delete
 
-Nếu client gửi DeleteRequest nhưng mất kết nối trước khi nhận DeleteResponse, kết quả operation là chưa biết. Server có thể đã xóa entry hoặc chưa xử lý request.
+If the client sends a `DeleteRequest` and loses the connection before receiving `DeleteResponse`, the outcome is unknown. The server may have deleted the entry or not yet processed the request.
 
-Hành vi an toàn:
+Safe behavior:
 
-- Không giả định request thất bại chỉ vì client timeout.
-- Reconnect tới directory authority phù hợp.
-- Lookup DN mục tiêu và kiểm tra parent/descendants.
-- Nếu entry còn, xác minh identity và quyền trước khi retry.
-- Nếu entry không còn, xác nhận trạng thái theo plan và tiếp tục phần còn lại.
+- Do not assume the request failed simply because the client timed out.
+- Reconnect to the appropriate authoritative directory.
+- Look up the target DN and inspect parent/descendants.
+- If the entry remains, verify identity and permissions before retrying.
+- If the entry is gone, confirm state in the plan and proceed with the rest.
 
-Không retry một request subtree-control hoặc recursive workflow theo cách có thể mở rộng phạm vi ngoài plan ban đầu.
+Never retry a subtree-control request or recursive workflow in a way that could expand scope beyond the original plan.
 
-## 14. Xử lý các lỗi thường gặp
+## 14. Handling Common Errors
 
-| Lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Error | Common Cause | Resolution |
 |---|---|---|
-| `notAllowedOnNonLeaf` (66) | Parent vẫn còn child hoặc writer vừa tạo child | Liệt kê child hiện tại, xóa leaf-first, phối hợp writer |
-| `noSuchObject` (32) | DN sai, entry đã xóa hoặc đã move | Xác minh DN/base và plan; không tự động bỏ qua |
-| `insufficientAccessRights` (50) | ACL thiếu quyền xóa một entry trong subtree | Xác định DN bị từ chối và xin quyền tối thiểu phù hợp |
-| `unwillingToPerform` (53) | Policy, object protection hoặc server constraint | Đọc diagnostic message, kiểm tra loại entry và policy |
-| `adminLimitExceeded` (11) | Subtree-delete control vượt giới hạn server | Với AD tree-delete, xác minh partial progress rồi gửi lại theo hướng dẫn server |
-| `referral` (10) | Entry thuộc naming context/server khác | Resolve referral hoặc xử lý theo endpoint có thẩm quyền |
-| Timeout / connection reset | Không nhận được response | Reconnect và reconcile state trước khi retry |
+| `notAllowedOnNonLeaf` (66) | Parent still has children or writer just created one | List current children, delete leaf-first, coordinate writers |
+| `noSuchObject` (32) | Wrong DN, entry already deleted or moved | Verify DN/base and plan; do not silently ignore |
+| `insufficientAccessRights` (50) | ACL lacks permission to delete an entry in the subtree | Identify denied DN and request minimum appropriate permissions |
+| `unwillingToPerform` (53) | Policy, object protection, or server constraint | Read diagnostic message; check entry type and policy |
+| `adminLimitExceeded` (11) | Subtree-delete control exceeded server limit | For AD tree-delete, verify partial progress and resend per server docs |
+| `referral` (10) | Entry belongs to another naming context/server | Resolve referral or handle via authoritative endpoint |
+| Timeout / connection reset | No response received | Reconnect and reconcile state before retrying |
 
-Diagnostic message của LDAP server có thể chứa thông tin triển khai. Chỉ ghi log đã kiểm soát; không trả nguyên diagnostic string cho caller bên ngoài nếu nó tiết lộ DN nội bộ, hostname hoặc policy.
+LDAP server diagnostic messages may contain deployment details. Log them only under controlled logging; never return raw diagnostic strings to external callers if they expose internal DNs, hostnames, or policies.
 
-## 15. Ảnh hưởng tới tham chiếu và dữ liệu bên ngoài subtree
+## 15. Impact on References and Data Outside the Subtree
 
-Xóa entry không đồng nghĩa mọi tham chiếu tới entry đó ở nơi khác sẽ tự được dọn sạch. LDAP schema có thể có attribute chứa DN như `member`, `manager`, `uniqueMember` hoặc thuộc tính custom. Hành vi referential integrity tùy server và cấu hình.
+Deleting an entry does not automatically clean up every reference to that entry elsewhere. LDAP schemas may have DN-valued attributes such as `member`, `manager`, `uniqueMember`, or custom attributes. Referential integrity behavior depends on server and configuration.
 
-Trước khi xóa, xác định:
+Before deleting, identify:
 
-- Group nào đang chứa DN của user trong subtree.
-- Entry nào trỏ tới manager/owner trong subtree.
-- Ứng dụng nào lưu DN trong database, cache hoặc message.
-- Có linked attributes hoặc referential-integrity plugin nào tự cập nhật/xóa reference không.
-- Quan hệ nào phải được giữ audit history dù target entry đã biến mất.
+- Which groups contain DNs of users in the subtree.
+- Which entries point to managers/owners inside the subtree.
+- Which applications cache or store DNs in databases, caches, or messages.
+- Whether any linked attributes or referential-integrity plugins automatically update/remove references.
+- Which relationships must preserve audit history even after the target entry is gone.
 
-Với Active Directory, một số linked attributes có semantics riêng và được server quản lý; không suy rộng hành vi đó sang mọi attribute DN-valued hoặc mọi LDAP server.
+In Active Directory, certain linked attributes have server-managed semantics; do not generalize that behavior to every DN-valued attribute or every LDAP server.
 
-### 15.1. Thứ tự giữa việc gỡ reference và xóa entry
+### 15.1. Ordering between removing references and deleting entries
 
-Nếu schema/server không tự xử lý reference, quy trình nghiệp vụ có thể cần:
+If the schema/server does not automatically maintain references, the business workflow may need to:
 
-1. Tìm các reference bên ngoài subtree.
-2. Gỡ hoặc thay thế reference theo policy.
-3. Xác minh không còn reference cản trở xóa.
-4. Xóa subtree theo thứ tự leaf-first.
-5. Cập nhật database/cache sau khi directory đã xác nhận kết quả.
+1. Find references outside the subtree.
+2. Remove or replace references per policy.
+3. Verify no blocking references remain.
+4. Delete the subtree in leaf-first order.
+5. Update databases/caches after the directory confirms the outcome.
 
-Nếu reference là audit history, có thể giữ lại trong hệ thống nghiệp vụ dưới dạng stable identifier và trạng thái “directory object deleted”, thay vì xóa sạch lịch sử.
+If references belong to audit history, retain them in business systems using a stable identifier and a "directory object deleted" status rather than erasing history.
 
-Không dùng `member` hoặc `manager` như một khóa ngoại database được đảm bảo có cascade-delete. LDAP server không mặc định triển khai cascade cho mọi thuộc tính.
-## 16. Hiệu năng và giới hạn khi subtree lớn
+Never treat `member` or `manager` like a database foreign key guaranteed to cascade-delete. LDAP servers do not implement universal cascading for all attributes by default.
+## 16. Performance and Limits on Large Subtrees
 
-Khi subtree có nhiều entry, chi phí không chỉ là số DeleteRequest. Còn có chi phí search/list, bind context, round trip, replication, ACL evaluation và cập nhật index của server.
+When a subtree has many entries, cost is not limited to the number of `DeleteRequest`s. There is also the cost of search/list calls, bind contexts, round trips, replication, ACL evaluation, and server index updates.
 
-Một số điểm cần đánh giá:
+Factors to evaluate:
 
-- **Count limit**: server có thể giới hạn số kết quả search trả về.
-- **Time limit**: search hoặc thao tác có thể vượt thời gian cho phép.
-- **Paging**: subtree snapshot lớn cần paged search để tránh mất kết quả do size limit.
-- **Referral**: một phần subtree có thể thuộc naming context khác.
-- **Connection lifetime**: recursive traversal giữ context mở trong thời gian dài.
-- **Depth**: đệ quy sâu có thể tăng stack và làm thời gian xử lý khó dự đoán.
-- **Replication**: các thao tác xóa lớn có thể tạo tải đáng kể cho replication topology.
-- **Server policy**: một số entry có protection hoặc policy riêng.
+- **Count limit**: the server may cap search results returned.
+- **Time limit**: searches or operations may exceed allowed execution time.
+- **Paging**: large subtree snapshots require paged search to avoid truncated results from size limits.
+- **Referral**: part of the subtree may belong to another naming context.
+- **Connection lifetime**: recursive traversal keeps a context open for a long time.
+- **Depth**: deep recursion increases stack usage and makes duration unpredictable.
+- **Replication**: large deletions can create substantial load on replication topology.
+- **Server policy**: certain entries carry protection flags or custom policies.
 
-Không bắt đầu xóa nếu bước preview bị cắt cụt do size limit hoặc partial result. Nếu không biết đầy đủ subtree, không thể bảo đảm thứ tự và phạm vi xóa.
+Never begin deletion if the preview step was truncated by a size limit or partial result. Without knowing the full subtree, deletion order and scope cannot be guaranteed.
 
-### 16.1. Chia batch và checkpoint
+### 16.1. Batching and checkpointing
 
-Với subtree rất lớn, có thể chia công việc thành các batch leaf entries:
+For very large subtrees, split work into batches of leaf entries:
 
-1. Tạo snapshot hoặc duyệt theo từng nhánh.
-2. Ghi lại DN của batch cùng plan ID.
-3. Xóa batch leaf entries.
-4. Xác minh batch đã hoàn tất.
-5. Ghi checkpoint bền vững.
-6. Tiếp tục nhánh tiếp theo.
-7. Chỉ xóa parent khi toàn bộ descendants đã được xác nhận biến mất.
+1. Take a snapshot or traverse branch by branch.
+2. Record batch DNs along with the plan ID.
+3. Delete the batch of leaf entries.
+4. Verify the batch completed.
+5. Persist a durable checkpoint.
+6. Move to the next branch.
+7. Delete parents only after all descendants are confirmed gone.
 
-Nếu dùng paging, cookie paging phải được xử lý đúng theo session/context và server. Không lưu một page cookie rồi dùng với một connection khác nếu implementation/server yêu cầu cookie gắn với session.
+If using paging, handle paging cookies properly per session/context and server. Never persist a page cookie and reuse it on a different connection if the implementation/server ties cookies to a session.
 
-### 16.2. Khi nào nên dùng tree-delete control của AD?
+### 16.2. When should you use AD's tree-delete control?
 
-Cân nhắc AD tree-delete control khi:
+Consider the AD tree-delete control when:
 
-- Endpoint thực sự là Active Directory hỗ trợ OID.
-- Root DN và phạm vi đã được preview/phê duyệt.
-- Service account có quyền phù hợp.
-- Đã tính đến giới hạn 16.384 object mỗi request.
-- Đã có quy trình xử lý adminLimitExceeded và partial progress.
-- Đã test trên phiên bản/domain policy tương ứng.
+- The endpoint is genuinely Active Directory supporting the OID.
+- The root DN and scope have been previewed/approved.
+- The service account holds appropriate permissions.
+- The 16,384-object-per-request limit is accounted for.
+- Procedures exist to handle `adminLimitExceeded` and partial progress.
+- Tested against the corresponding AD version/domain policy.
 
-Nếu cần audit từng entry hoặc có quy tắc nghiệp vụ riêng cho từng child, client-side traversal có thể phù hợp hơn dù tốn nhiều round trip.
+If per-entry auditing or custom per-child business rules are required, client-side traversal may fit better despite extra round trips.
 
-## 17. Thiết kế service xóa có trạng thái
+## 17. Designing a Stateful Deletion Service
 
-Một service production nên tách bước lập kế hoạch, thực thi và xác minh:
+A production service should separate planning, execution, and verification:
 
 ~~~java
 public interface SubtreeDeleteService {
@@ -664,7 +664,7 @@ public interface SubtreeDeleteService {
 }
 ~~~
 
-Các type trên là abstraction minh họa. Trạng thái plan có thể là:
+These types are illustrative abstractions. Plan states might be:
 
 ~~~text
 CREATED
@@ -675,34 +675,34 @@ CREATED
   -> VERIFYING
   -> COMPLETED
 
-Các nhánh lỗi:
+Error branches:
   -> FAILED
   -> OUTCOME_UNKNOWN
   -> NEEDS_REVIEW
 ~~~
 
-Quy tắc quan trọng:
+Important rules:
 
-- Plan gắn với root DN, directory endpoint, thời điểm preview và số lượng dự kiến.
-- Approval gắn với plan cụ thể; không dùng approval cũ cho root khác.
-- Nếu snapshot thay đổi đáng kể, chuyển NEEDS_REVIEW.
-- Nếu có lỗi giữa chừng, lưu DN cuối cùng đã xử lý và lỗi tương ứng.
-- Reconcile đọc trạng thái thực tế từ directory, không chỉ dựa vào journal.
-- Chỉ đánh dấu COMPLETED khi xác minh toàn bộ phạm vi đã biến mất.
+- Bind each plan to the root DN, directory endpoint, preview timestamp, and expected count.
+- Bind approval to a specific plan; never reuse an old approval for a different root.
+- If the snapshot changes significantly, transition to `NEEDS_REVIEW`.
+- On mid-way failure, record the last processed DN and corresponding error.
+- Reconciliation reads live state from the directory, not only from the journal.
+- Mark `COMPLETED` only after verifying the entire scope is gone.
 
-### 17.1. Không ghi journal trước rồi giả định thao tác chắc chắn xảy ra
+### 17.1. Do not write the journal first and assume the operation occurred
 
-Có thể ghi DELETE_STARTED trước khi gửi request, nhưng trạng thái này chỉ cho biết client chuẩn bị thực hiện. Nếu process chết ngay sau đó, entry có thể chưa bị xóa.
+You may record `DELETE_STARTED` before sending the request, yet that state only indicates the client prepared to execute. If the process crashes immediately afterward, the entry may still exist.
 
-Sau khi nhận response success, ghi DELETED. Nếu không biết response có tới hay không, ghi OUTCOME_UNKNOWN rồi reconciliation.
+Record `DELETED` after receiving a success response. If it is unknown whether a response arrived, record `OUTCOME_UNKNOWN` and trigger reconciliation.
 
-Journal giúp khôi phục luồng điều khiển; directory mới là nguồn sự thật về entry còn tồn tại hay không.
+The journal helps recover control flow; the directory remains the source of truth for whether an entry still exists.
 
-## 18. Kiểm thử với LDAP directory
+## 18. Testing with an LDAP Directory
 
-Unit test có thể kiểm tra thuật toán post-order bằng một cây giả lập, nhưng cần integration test để xác minh hành vi thật của server.
+Unit tests can verify post-order logic using a mock tree, but integration tests are needed to verify real server behavior.
 
-Một fixture mẫu:
+A sample fixture:
 
 ~~~text
 ou=delete-test,dc=example,dc=org
@@ -713,22 +713,22 @@ ou=delete-test,dc=example,dc=org
     └── uid=an
 ~~~
 
-Các test cần có:
+Essential test cases:
 
-1. Delete một leaf thành công.
-2. Delete parent còn child trả notAllowedOnNonLeaf hoặc exception tương ứng.
-3. Recursive unbind xóa toàn bộ descendants và root.
-4. Xóa children-only giữ lại root.
-5. Một child không đủ quyền làm thao tác dừng ở trạng thái partial.
-6. Child được tạo đồng thời khiến xóa parent thất bại.
-7. DN không tồn tại được xử lý theo policy idempotency.
-8. Referral/size limit được phát hiện, không bị coi là snapshot đầy đủ.
-9. Với AD, tree-delete control được test riêng trên AD test domain.
-10. Sau khi hoàn tất, search lại root/subtree xác nhận không còn entry trong phạm vi.
+1. Deleting a single leaf succeeds.
+2. Deleting a parent with children returns `notAllowedOnNonLeaf` or the corresponding exception.
+3. Recursive unbind deletes all descendants and the root.
+4. Children-only deletion preserves the root.
+5. One child lacking permissions halts the operation in a partial state.
+6. A concurrently created child causes parent deletion to fail.
+7. Non-existent DN is handled per idempotency policy.
+8. Referrals/size limits are detected and never treated as a complete snapshot.
+9. For AD, the tree-delete control is tested separately on an AD test domain.
+10. After completion, re-searching the root/subtree confirms no in-scope entries remain.
 
-### 18.1. Test thứ tự bằng fake directory
+### 18.1. Testing order with a fake directory
 
-Với unit test, ghi lại thứ tự delete mà thuật toán phát ra:
+In unit tests, record the deletion sequence emitted by your algorithm:
 
 ~~~java
 List<String> deleted = new ArrayList<>();
@@ -748,114 +748,114 @@ assertThat(deleted).containsExactly(
 );
 ~~~
 
-Ví dụ giả định treeDeleter dùng thứ tự duyệt depth-first như fixture. Nếu implementation duyệt sibling theo thứ tự khác, assertion nên kiểm tra quan hệ bắt buộc: mỗi child phải xuất hiện trước parent của nó, thay vì khóa cứng toàn bộ thứ tự sibling.
+This example assumes `treeDeleter` uses the same depth-first sibling order as the fixture. If an implementation traverses siblings in a different order, assert the invariant: every child must appear before its parent, rather than hardcoding sibling ordering.
 
-### 18.2. Integration test phải tạo fixture riêng
+### 18.2. Integration tests must create isolated fixtures
 
-Không dùng OU đang chứa dữ liệu thật làm test target. Tạo naming context/OU riêng có tiền tố test, thêm entry con, chạy thao tác xóa, rồi xác minh kết quả.
+Never use an OU containing live data as a test target. Create a dedicated `test`-prefixed naming context/OU, populate child entries, execute deletion, and verify results.
 
-Dọn fixture trong finally hoặc test teardown; nếu test thất bại giữa chừng, teardown cần xóa phần còn lại theo leaf-first hoặc recursive helper.
+Clean up fixtures in `finally` or test teardown; if a test fails midway, teardown must remove remaining entries using leaf-first order or a recursive helper.
 
-## 19. Logging, audit và metrics
+## 19. Logging, Auditing, and Metrics
 
-Xóa subtree là thao tác quản trị có tác động lớn. Audit event nên ghi:
+Subtree deletion is a high-impact administrative operation. Audit events should record:
 
-- Plan ID và correlation ID.
-- Root DN đã mask theo chính sách.
-- Directory endpoint hoặc directory key.
-- Bind identity/service account (không ghi credential).
-- Số entry dự kiến và số entry đã xóa.
-- Chiến lược xóa: manual, Spring recursive hoặc server control.
-- Thời gian bắt đầu/kết thúc.
-- Kết quả cuối và LDAP result code.
-- Số entry còn lại sau reconciliation.
-- Actor/approval tham chiếu.
+- Plan ID and correlation ID.
+- Policy-masked root DN.
+- Directory endpoint or directory key.
+- Bind identity/service account (never log credentials).
+- Planned entry count and deleted entry count.
+- Deletion strategy: manual, Spring recursive, or server control.
+- Start/end timestamps.
+- Final outcome and LDAP result code.
+- Remaining entry count after reconciliation.
+- Actor/approval reference.
 
-Metrics có thể gồm:
+Metrics may include:
 
-- ldap_subtree_delete_entries_planned
-- ldap_subtree_delete_entries_deleted
-- ldap_subtree_delete_duration
-- ldap_subtree_delete_failures
-- ldap_subtree_delete_partial
-- ldap_subtree_delete_reconcile_required
+- `ldap_subtree_delete_entries_planned`
+- `ldap_subtree_delete_entries_deleted`
+- `ldap_subtree_delete_duration`
+- `ldap_subtree_delete_failures`
+- `ldap_subtree_delete_partial`
+- `ldap_subtree_delete_reconcile_required`
 
-Không ghi toàn bộ attributes của entry vào log. DN có thể chứa tên người dùng, email hoặc dữ liệu tổ chức; mask hoặc hash theo policy nếu không cần lưu nguyên văn.
+Never log all attributes of an entry. DNs can contain user names, emails, or organizational data; mask or hash them per policy if verbatim storage is unnecessary.
 
-## 20. Checklist trước khi đưa vào production
+## 20. Pre-Production Checklist
 
-| Kiểm tra | Tiêu chí |
+| Check | Criterion |
 |---|---|
-| Đúng root DN? | Đã resolve và xác minh naming context |
-| Đúng phạm vi? | Preview bao gồm đúng descendants và root theo yêu cầu |
-| Có phân biệt giữ root/xóa root? | API method diễn đạt rõ semantics |
-| Đúng thứ tự? | Leaf/deepest entries được xóa trước ancestor |
-| Snapshot đầy đủ? | Không có size limit/referral/partial result chưa xử lý |
-| Có phối hợp writer? | Chặn hoặc điều phối tạo child mới |
-| Đủ quyền? | Service account có quyền xóa đúng entries |
-| Có protected entries? | Đã kiểm tra policy và ngoại lệ |
-| Có reference bên ngoài? | Đã đánh giá member/manager và dữ liệu ứng dụng |
-| Có xử lý partial failure? | Journal, retry và reconciliation |
-| Có xử lý timeout? | Outcome unknown được xác minh trước retry |
-| Có giới hạn subtree? | Count, depth, time và batch limits rõ ràng |
-| Dùng AD tree-delete? | Đã xác minh OID, quyền và giới hạn server |
-| Có integration test? | Test trên cùng loại directory server |
-| Có audit? | Plan ID, actor, result code và số lượng |
-| Có rollback plan? | Có backup/export/restore hoặc quy trình phục hồi phù hợp |
+| Correct root DN? | Resolved and verified against naming context |
+| Correct scope? | Preview includes exact descendants and root as required |
+| Distinguish keep-root vs. delete-root? | API methods clearly express semantics |
+| Correct order? | Leaf/deepest entries deleted before ancestors |
+| Complete snapshot? | No unhandled size limits/referrals/partial results |
+| Writers coordinated? | New child creation blocked or coordinated |
+| Sufficient permissions? | Service account holds delete rights on exact entries |
+| Protected entries? | Policies and exceptions verified |
+| External references? | Evaluated `member`/`manager` and application data |
+| Partial failure handling? | Journal, retries, and reconciliation |
+| Timeout handling? | Unknown outcomes verified before retrying |
+| Subtree limits? | Clear count, depth, time, and batch limits |
+| Using AD tree-delete? | Verified OID, permissions, and server limits |
+| Integration tests? | Tested against same directory server type |
+| Auditing? | Plan ID, actor, result codes, and counts |
+| Rollback plan? | Appropriate backup/export/restore or recovery workflow |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1 — Vì sao parent không xóa được?
+### Exercise 1 — Why can't the parent be deleted?
 
-Tạo OU có hai user con. Gọi `unbind(parentDn)` và quan sát exception/result code. Giải thích ý nghĩa `notAllowedOnNonLeaf` (66).
+Create an OU with two child users. Call `unbind(parentDn)` and observe the exception/result code. Explain the meaning of `notAllowedOnNonLeaf` (66).
 
-### Bài 2 — Thiết kế post-order
+### Exercise 2 — Designing post-order
 
-Cho cây có bốn tầng và nhiều sibling. Viết thứ tự xóa hợp lệ, giải thích vì sao mọi child phải được xóa trước parent.
+Given a four-level tree with multiple siblings, write a valid deletion order and explain why every child must be deleted before its parent.
 
-### Bài 3 — Giữ root lại
+### Exercise 3 — Keeping the root
 
-Viết method xóa toàn bộ descendants của một OU nhưng giữ OU đó. So sánh với `unbind(rootDn, true)`.
+Write a method that deletes all descendants of an OU while keeping the OU itself. Compare it with `unbind(rootDn, true)`.
 
-### Bài 4 — Recursive unbind và tree-delete control
+### Exercise 4 — Recursive unbind vs. tree-delete control
 
-So sánh Spring recursive unbind với AD tree-delete control theo số request, phạm vi hỗ trợ, audit và partial failure.
+Compare Spring recursive unbind with the AD tree-delete control in terms of request count, support scope, auditing, and partial failures.
 
-### Bài 5 — Concurrent writer
+### Exercise 5 — Concurrent writer
 
-Trong lúc service xóa subtree, một request khác tạo child mới. Giải thích vì sao parent delete thất bại và đề xuất cách điều phối writer.
+While the service deletes a subtree, another request creates a new child. Explain why parent deletion fails and propose how to coordinate writers.
 
-### Bài 6 — Retry sau timeout
+### Exercise 6 — Retrying after timeout
 
-Client mất kết nối ngay sau khi gửi delete. Thiết kế bước reconciliation để xác định entry đã bị xóa hay chưa trước khi retry.
+The client loses the connection right after sending delete. Design a reconciliation step to determine whether the entry was deleted before retrying.
 
-### Bài 7 — Subtree lớn hơn giới hạn AD
+### Exercise 7 — Subtree larger than AD limit
 
-Một AD tree-delete request vượt giới hạn object. Giải thích adminLimitExceeded, partial progress và cách tiếp tục mà không mở rộng phạm vi xóa.
+An AD tree-delete request exceeds the object limit. Explain `adminLimitExceeded`, partial progress, and how to continue without expanding deletion scope.
 
-### Bài 8 — Tham chiếu từ group
+### Exercise 8 — Group references
 
-Một group ngoài subtree có member DN trỏ tới user sắp bị xóa. Xác minh server có referential-integrity behavior nào và quyết định thứ tự xử lý.
+A group outside the subtree has a `member` DN pointing to a user about to be deleted. Identify what referential-integrity behavior the server has and decide the processing order.
 
-### Bài 9 — Preview bị thiếu kết quả
+### Exercise 9 — Truncated preview results
 
-Search preview bị size limit hoặc referral. Vì sao không được bắt đầu xóa theo danh sách hiện có? Thiết kế cách paging/resolve referral.
+The preview search hits a size limit or referral. Why must deletion not start from the partial list? Design paging/referral resolution.
 
-### Bài 10 — Audit và phục hồi
+### Exercise 10 — Auditing and recovery
 
-Thiết kế journal cho một lần xóa subtree có thể kéo dài nhiều phút. Xác định các trạng thái, checkpoint và điều kiện COMPLETED.
+Design a journal for a subtree deletion that may take several minutes. Define statuses, checkpoints, and the `COMPLETED` condition.
 
-## 22. Kết luận và tài liệu tham khảo
+## 22. Conclusion and References
 
-LDAP DeleteRequest tiêu chuẩn chỉ xóa entry lá. Khi xóa một entry có con, phải xóa descendants theo thứ tự từ sâu nhất lên root, hoặc dùng một subtree-delete control mà directory server cụ thể hỗ trợ.
+Standard LDAP `DeleteRequest` deletes only leaf entries. When deleting an entry with children, you must delete descendants from deepest up to the root, or use a subtree-delete control supported by your specific directory server.
 
-Spring LDAP cung cấp LdapTemplate.unbind(dn, true) để xóa root cùng descendants bằng cơ chế recursive phía client. Cơ chế này hữu ích nhưng không tạo transaction nguyên tử cho toàn subtree. Với Active Directory, LDAP_SERVER_TREE_DELETE_OID có thể thực hiện tree-delete phía server, nhưng là extension riêng của AD và có giới hạn/partial progress cần xử lý.
+Spring LDAP provides `LdapTemplate.unbind(dn, true)` to delete a root and its descendants using client-side recursion. This mechanism is convenient, yet it does not form an atomic transaction across the whole subtree. With Active Directory, `LDAP_SERVER_TREE_DELETE_OID` can perform server-side tree deletion, though it is an AD-specific extension with limits and partial progress to handle.
 
-Thiết kế production cần preview đầy đủ, xác minh quyền và phạm vi, phối hợp writer, lưu tiến độ, xử lý lỗi từng entry và reconciliation sau timeout. Phải phân biệt rõ xóa root cùng descendants với xóa descendants nhưng giữ root; đồng thời đánh giá tham chiếu DN từ bên ngoài subtree trước khi thực hiện.
+Production designs need complete previews, permission and scope checks, writer coordination, progress persistence, per-entry error handling, and post-timeout reconciliation. Clearly distinguish deleting the root with descendants from deleting descendants while keeping the root, and evaluate DN references outside the subtree beforehand.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [RFC 4511 — LDAPv3, `4.8 Delete Operation](https://www.rfc-editor.org/rfc/rfc4511#section-4.8)
+- [RFC 4511 — LDAPv3, Section 4.8 Delete Operation](https://www.rfc-editor.org/rfc/rfc4511#section-4.8)
 - [RFC 4511 — LDAP Result Codes](https://www.rfc-editor.org/rfc/rfc4511#section-4.1.9)
 - [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)
 - [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)

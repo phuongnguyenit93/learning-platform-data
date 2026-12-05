@@ -1,45 +1,45 @@
-# Tạo repository ngoài ApplicationContext bằng factory phù hợp
+# Creating Repositories Outside ApplicationContext with an Appropriate Factory
 
-## 1. Repository không bắt buộc phải được lấy từ ApplicationContext
+## 1. Repositories Do Not Have to Be Obtained from an ApplicationContext
 
-Trong ứng dụng Spring thông thường, repository được phát hiện, đăng ký thành bean rồi inject vào service. Nhưng đó không phải con đường duy nhất để sử dụng repository abstraction.
+In a typical Spring application, repositories are discovered, registered as beans, and injected into services. However, that is not the only path for using the repository abstraction.
 
-Một chương trình Java độc lập có thể tự:
+A standalone Java program can itself:
 
-1. Chuẩn bị hạ tầng truy cập dữ liệu.
-2. Tạo factory dành cho store.
-3. Yêu cầu factory tạo repository proxy từ interface cụ thể.
-4. Gọi repository trong vòng đời tài nguyên và transaction do chương trình quản lý.
+1. Prepare the data access infrastructure.
+2. Create a factory for the store.
+3. Ask the factory to create a repository proxy from a concrete interface.
+4. Invoke the repository within a resource and transaction lifecycle managed by the program.
 
-Cách này hữu ích cho một công cụ nhập dữ liệu nhỏ, một chương trình thử nghiệm tập trung hoặc một tình huống tích hợp không khởi tạo Spring ApplicationContext.
+This approach is useful for a small data-import utility, a focused experimental program, or an integration scenario that does not boot a Spring ApplicationContext.
 
-Trong module **SPRING_DATA_COMMONS**, cần phân biệt hạ tầng tạo repository dùng chung với các factory tích hợp theo store. Các hợp đồng CRUD, derived query, phân trang và projection vẫn có thể được sử dụng khi điều kiện tương ứng được chuẩn bị đầy đủ.
+Within the **SPRING_DATA_COMMONS** module, distinguish the shared repository creation infrastructure from store-specific integration factories. CRUD contracts, derived queries, pagination, and projections can still be used once the corresponding prerequisites are prepared in full.
 
-Không tạo ApplicationContext không có nghĩa là không dùng thư viện Spring. Factory và repository vẫn là thành phần Spring Data cùng các dependency cần thiết.
+Not creating an ApplicationContext does not mean not using Spring libraries. Factories and repositories remain Spring Data components along with their required dependencies.
 
-## 2. Từ interface đến repository proxy
+## 2. From Interface to Repository Proxy
 
-### 2.1. Factory dùng chung và factory theo store
+### 2.1. Shared Factory and Store-Specific Factories
 
-Commons cung cấp lớp nền:
+Commons provides the base class:
 
 ```java
 org.springframework.data.repository.core.support.RepositoryFactorySupport
 ```
 
-Đây là abstraction cho việc tạo repository. Bạn sử dụng một factory cụ thể có khả năng làm việc với store đã chọn.
+This is the abstraction for repository creation. You use a concrete factory capable of working with the chosen store.
 
-| Store hoặc mô hình | Factory tiêu biểu | Hạ tầng đầu vào |
+| Store or model | Typical factory | Input infrastructure |
 | --- | --- | --- |
 | JPA | `JpaRepositoryFactory` | `EntityManager` |
-| MongoDB đồng bộ | `MongoRepositoryFactory` | `MongoOperations`, thường qua MongoTemplate |
-| MongoDB reactive | `ReactiveMongoRepositoryFactory` | Hạ tầng MongoDB reactive tương ứng |
+| Synchronous MongoDB | `MongoRepositoryFactory` | `MongoOperations`, typically via MongoTemplate |
+| Reactive MongoDB | `ReactiveMongoRepositoryFactory` | Corresponding reactive MongoDB infrastructure |
 
-Các factory thuộc module của store. Việc thêm spring-data-commons không tự cung cấp toàn bộ chúng hoặc tạo kết nối đến cơ sở dữ liệu.
+The factories belong to the store's module. Adding spring-data-commons does not provide all of them or establish database connections on its own.
 
-Constructor, tùy chọn và mức hỗ trợ phải được đối chiếu với phiên bản đang dùng. Các ví dụ chính trong bài dùng nhánh JPA với `jakarta.persistence`.
+Constructors, options, and support levels must be checked against the version in use. The primary examples in this lesson use the JPA branch with `jakarta.persistence`.
 
-### 2.2. Ba dòng cốt lõi với JPA
+### 2.2. Three Core Lines with JPA
 
 ```java
 JpaRepositoryFactory factory =
@@ -49,49 +49,49 @@ ProductRepository products =
         factory.getRepository(ProductRepository.class);
 ```
 
-Ở đây:
+Here:
 
-- EntityManager đã tồn tại và có mapping domain phù hợp.
-- ProductRepository là interface cụ thể, đã đóng kiểu domain và ID.
-- Factory tạo một proxy thực hiện interface đó.
-- Proxy phối hợp implementation cơ sở, hạ tầng truy vấn và các phần mở rộng được cấu hình.
+- EntityManager already exists and has appropriate domain mappings.
+- ProductRepository is a concrete interface with bound domain and ID types.
+- The factory creates a proxy implementing that interface.
+- The proxy coordinates the base implementation, query infrastructure, and configured extensions.
 
-Bạn không gọi `new ProductRepository()`. Interface không phải class có thể khởi tạo trực tiếp.
+You do not call `new ProductRepository()`. An interface is not a class that can be instantiated directly.
 
-### 2.3. Điều factory không tự tạo từ ba dòng trên
+### 2.3. What the Factory Does Not Create from Those Three Lines
 
-Đoạn code chưa:
+The snippet does not:
 
-- Tạo EntityManagerFactory hoặc kết nối.
-- Khai báo entity mapping.
-- Bắt đầu một transaction.
-- Tìm mọi repository trong package.
-- Tự inject các bean của ứng dụng.
-- Tự đóng tài nguyên sau khi dùng.
-- Tái hiện toàn bộ cấu hình mà một repository bean trong ứng dụng Spring có thể nhận.
+- Create an EntityManagerFactory or connection.
+- Declare entity mappings.
+- Start a transaction.
+- Scan packages for repositories.
+- Auto-inject application beans.
+- Close resources automatically after use.
+- Reproduce every configuration a repository bean might receive inside a Spring application.
 
-Có repository proxy là một bước quan trọng, nhưng chưa phải toàn bộ môi trường thực thi.
+Having a repository proxy is an important step, not the entire execution environment.
 
-## 3. Phân biệt RepositoryFactory và FactoryBean
+## 3. Distinguishing RepositoryFactory from FactoryBean
 
-Trong cấu hình dựa vào Spring container, bạn có thể gặp một FactoryBean của store, chẳng hạn JpaRepositoryFactoryBean.
+In Spring-container-based configuration, you may encounter a store's FactoryBean, such as JpaRepositoryFactoryBean.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Repository factory | Tạo repository proxy bằng hạ tầng store đã được cung cấp |
-| Repository FactoryBean | Tích hợp việc tạo repository vào vòng đời và cấu hình bean của Spring |
-| Repository scanning | Phát hiện các interface cần đăng ký |
-| ApplicationContext | Quản lý bean và phối hợp các thành phần ứng dụng |
+| Repository factory | Creates repository proxies using supplied store infrastructure |
+| Repository FactoryBean | Integrates repository creation into Spring's bean lifecycle and configuration |
+| Repository scanning | Discovers interfaces to be registered |
+| ApplicationContext | Manages beans and coordinates application components |
 
-Khi tạo repository độc lập, thường bắt đầu trực tiếp từ factory của store. Không cần khởi tạo một FactoryBean rồi giả định mọi callback, BeanFactory hoặc post-processor đã tự xuất hiện.
+When creating repositories standalone, you usually start directly with the store's factory. Do not instantiate a FactoryBean and assume all callbacks, BeanFactory hooks, or post-processors appear automatically.
 
-Các annotation kích hoạt như `@EnableJpaRepositories` chỉ có tác dụng khi được cơ chế cấu hình Spring xử lý. Đặt annotation lên một class rồi chạy main không tự tạo context hoặc quét repository.
+Activation annotations such as `@EnableJpaRepositories` take effect only when processed by Spring's configuration mechanism. Putting the annotation on a class and running main does not create a context or scan repositories automatically.
 
-## 4. Chuẩn bị ví dụ JPA độc lập
+## 4. Preparing the Standalone JPA Example
 
-### 4.1. Dependency cần có
+### 4.1. Required Dependencies
 
-Một cấu hình Maven minh họa gồm:
+An illustrative Maven configuration includes:
 
 ```xml
 <dependencies>
@@ -118,13 +118,13 @@ Một cấu hình Maven minh họa gồm:
 </dependencies>
 ```
 
-Đoạn dependency giả định dự án đã có dependency management tương thích hoặc bổ sung version phù hợp cho từng artifact. Chọn đồng bộ Spring Data JPA, Commons, Spring Framework, JPA API, Hibernate và JDK.
+This dependencies snippet assumes the project already has compatible dependency management or adds matching versions for each artifact. Choose compatible versions across Spring Data JPA, Commons, Spring Framework, JPA API, Hibernate, and JDK.
 
-Spring Data BOM quản lý các module Spring Data trong phạm vi của nó; không mặc định BOM đó quản lý luôn mọi provider, driver và thư viện khác trong ví dụ.
+The Spring Data BOM manages Spring Data modules within its scope; do not assume that BOM also manages every provider, driver, and other library in the example.
 
-Không cần Spring Boot để gọi factory. Nếu dùng dependency management của Boot để quản lý phiên bản, việc đó cũng không bắt buộc chương trình phải chạy SpringApplication hoặc tạo ApplicationContext.
+Spring Boot is not required to invoke a factory. If you use Boot's dependency management for version alignment, that still does not force the program to run SpringApplication or create an ApplicationContext.
 
-### 4.2. Cấu trúc ví dụ
+### 4.2. Example Structure
 
 ```text
 src/main/java/example/standalone/
@@ -136,11 +136,11 @@ src/main/resources/META-INF/
     persistence.xml
 ```
 
-Mỗi public type nằm trong tệp riêng. Các đoạn dưới dùng package example.standalone.
+Each public type sits in its own file. The snippets below use the package example.standalone.
 
-Phần cấu hình chỉ dùng cơ sở dữ liệu H2 trong bộ nhớ, dành cho chương trình thử nghiệm. Không dùng cấu hình tạo/xóa schema này cho một cơ sở dữ liệu đang lưu dữ liệu nghiệp vụ.
+The configuration uses an in-memory H2 database solely for the experimental program. Do not use this schema create/drop configuration against a database storing real business data.
 
-## 5. Entity và repository cụ thể
+## 5. Concrete Entity and Repository
 
 ### 5.1. Product
 
@@ -213,7 +213,7 @@ public class Product {
 }
 ```
 
-Field access được chọn thông qua vị trí annotation mapping trên các field. Không cần setter cho các phép đọc của ví dụ này.
+Field access is selected through the placement of mapping annotations on fields. No setters are needed for the read operations in this example.
 
 ### 5.2. ProductRepository
 
@@ -238,15 +238,15 @@ public interface ProductRepository
 }
 ```
 
-Không cần đặt `@Repository` lên interface để gọi `getRepository` trực tiếp. Bạn đã truyền chính interface cần tạo cho factory.
+You do not need `@Repository` on the interface to call `getRepository` directly. You are already passing the exact interface to instantiate to the factory.
 
-Repository phải gắn với domain cụ thể. Một base generic có `@NoRepositoryBean` là hợp đồng trung gian; nó không phải lựa chọn thay thế cho ProductRepository trong lời gọi getRepository.
+The repository must bind a concrete domain type. A generic base annotated with `@NoRepositoryBean` is an intermediate contract; it is not a substitute for ProductRepository in a getRepository call.
 
-`@NoRepositoryBean` chủ yếu tham gia quy trình phát hiện repository. Trong cách tạo trực tiếp, trách nhiệm chọn đúng interface thuộc về code gọi factory.
+`@NoRepositoryBean` primarily participates in repository discovery. In direct creation, the responsibility for picking the right interface belongs to the code calling the factory.
 
-## 6. Khai báo persistence unit
+## 6. Declaring the Persistence Unit
 
-Đặt nội dung sau trong META-INF/persistence.xml của chương trình ví dụ:
+Place the following content in META-INF/persistence.xml for the example program:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -298,15 +298,15 @@ Repository phải gắn với domain cụ thể. Một base generic có `@NoRepo
 </persistence>
 ```
 
-Tên persistence unit phải khớp chuỗi truyền cho Persistence.createEntityManagerFactory.
+The persistence unit name must match the string passed to Persistence.createEntityManagerFactory.
 
-Entity được liệt kê rõ, không dựa vào component scanning. Provider, JDBC driver và resource cấu hình phải nằm trên classpath của chương trình.
+Entities are listed explicitly rather than relying on component scanning. The provider, JDBC driver, and configuration resource must reside on the program's classpath.
 
-Các thuộc tính `spring.datasource.*` hoặc `spring.jpa.*` trong một file cấu hình Boot không tự được JPA bootstrap chuẩn này xử lý. Ở đây dùng thuộc tính Jakarta Persistence và Hibernate mà bootstrap tương ứng hiểu.
+Boot properties such as `spring.datasource.*` or `spring.jpa.*` in a Boot configuration file are not automatically processed by this standard JPA bootstrap. Here, Jakarta Persistence and Hibernate properties understood by the respective bootstrap are used.
 
-## 7. Chương trình main tạo và sử dụng repository
+## 7. Main Program Creating and Using the Repository
 
-Các đoạn Java của ví dụ dùng Java 17 trở lên và tập thư viện tương thích với nhánh Jakarta Persistence đã chọn.
+The Java snippets in this example use Java 17 or higher and libraries compatible with the chosen Jakarta Persistence branch.
 
 ```java
 package example.standalone;
@@ -360,19 +360,19 @@ public class StandaloneRepositoryDemo {
             List<Product> saved = products.saveAll(List.of(
                     new Product(
                             "KEY-001",
-                            "Bàn phím cơ",
+                            "Mechanical keyboard",
                             new BigDecimal("1200000"),
                             true
                     ),
                     new Product(
                             "MOU-001",
-                            "Chuột không dây",
+                            "Wireless mouse",
                             new BigDecimal("450000"),
                             true
                     ),
                     new Product(
                             "MON-001",
-                            "Màn hình 24 inch",
+                            "24-inch monitor",
                             new BigDecimal("3500000"),
                             false
                     )
@@ -381,7 +381,7 @@ public class StandaloneRepositoryDemo {
             tx.commit();
 
             System.out.println(
-                    "Đã lưu: " + saved.size() + " sản phẩm"
+                    "Saved: " + saved.size() + " products"
             );
 
             em.clear();
@@ -403,21 +403,21 @@ public class StandaloneRepositoryDemo {
                     products.findByActiveTrue(request);
 
             System.out.println(
-                    "SKU đang hoạt động: "
+                    "Active SKUs: "
                             + active.stream()
                                 .map(Product::getSku)
                                 .toList()
             );
 
             System.out.println(
-                    "Trang đầu: "
+                    "First page: "
                             + firstPage.getContent().stream()
                                 .map(Product::getSku)
                                 .toList()
             );
 
             System.out.println(
-                    "Tổng đang hoạt động: "
+                    "Total active: "
                             + firstPage.getTotalElements()
             );
 
@@ -437,104 +437,104 @@ public class StandaloneRepositoryDemo {
 }
 ```
 
-### 7.1. Luồng tài nguyên
+### 7.1. Resource Flow
 
 ```text
-Tạo EntityManagerFactory
+Create EntityManagerFactory
     |
-    +-- Tạo EntityManager
+    +-- Create EntityManager
     |      |
-    |      +-- Tạo JpaRepositoryFactory
+    |      +-- Create JpaRepositoryFactory
     |      |
-    |      +-- Lấy ProductRepository proxy
+    |      +-- Obtain ProductRepository proxy
     |      |
-    |      +-- Transaction 1: lưu fixture, commit
+    |      +-- Transaction 1: save fixtures, commit
     |      |
     |      +-- Clear persistence context
     |      |
-    |      +-- Transaction 2: truy vấn, commit
+    |      +-- Transaction 2: query, commit
     |      |
-    |      +-- Đóng EntityManager
+    |      +-- Close EntityManager
     |
-    +-- Đóng EntityManagerFactory
+    +-- Close EntityManagerFactory
 ```
 
-Repository được sử dụng trong khoảng EntityManager còn mở. Factory không sở hữu việc đóng EntityManager mà bạn đã truyền vào.
+The repository is used while the EntityManager remains open. The factory does not take ownership of closing the EntityManager you passed in.
 
-Ví dụ cố ý có hai transaction: dữ liệu được commit ở giai đoạn nạp, sau đó được đọc trong transaction kế tiếp. Nếu giai đoạn đọc gặp lỗi, việc rollback transaction đọc không hủy transaction nạp đã commit.
+The example intentionally uses two transactions: data is committed in the seeding step, then read in the subsequent transaction. If the read step fails, rolling back the read transaction does not undo the already committed seeding transaction.
 
-### 7.2. Kết quả mong đợi
+### 7.2. Expected Output
 
-Ngoài log khởi tạo và SQL, phần kết quả của chương trình có ý nghĩa:
+Aside from startup and SQL logs, the meaningful program output is:
 
 ```text
-Đã lưu: 3 sản phẩm
-SKU đang hoạt động: [MOU-001, KEY-001]
-Trang đầu: [MOU-001]
-Tổng đang hoạt động: 2
+Saved: 3 products
+Active SKUs: [MOU-001, KEY-001]
+First page: [MOU-001]
+Total active: 2
 ```
 
-Không cố định ID được sinh hoặc chuỗi SQL nguyên văn. Các chi tiết đó có thể phụ thuộc provider, dialect và phiên bản.
+Do not hardcode generated IDs or exact SQL strings. Those details can depend on provider, dialect, and version.
 
-Factory vẫn tạo được derived query và phân trang dù không có ApplicationContext. Điều kiện là metadata domain, implementation store và tài nguyên cần thiết đã tồn tại.
+The factory still creates derived queries and pagination even without an ApplicationContext. The condition is that domain metadata, store implementation, and required resources already exist.
 
-## 8. Transaction không tự xuất hiện nhờ annotation trên interface
+## 8. Transactions Do Not Appear Automatically from Interface Annotations
 
-### 8.1. Repository factory trực tiếp và đường bean không giống hệt nhau
+### 8.1. Direct Repository Factory and the Bean Path Are Not Identical
 
-Trong ứng dụng Spring, hạ tầng đăng ký repository có thể bổ sung các interceptor và post-processor liên quan đến transaction.
+In a Spring application, the repository registration infrastructure can attach transaction-related interceptors and post-processors.
 
-Khi chỉ dùng:
+When using only:
 
 ```java
 new JpaRepositoryFactory(em)
         .getRepository(ProductRepository.class);
 ```
 
-không được mặc định rằng toàn bộ chuỗi tích hợp transaction của repository bean đã được thiết lập.
+do not assume that the entire transaction-integration chain of a repository bean has been wired up.
 
-Annotation `@Transactional` cần cơ chế xử lý tương ứng. Sự xuất hiện của annotation trên implementation hoặc interface không tự bắt đầu transaction trong một chương trình Java độc lập.
+The `@Transactional` annotation requires a corresponding processing mechanism. Placing the annotation on an implementation or interface does not automatically start a transaction in a standalone Java program.
 
-Ví dụ dùng `EntityTransaction` tường minh để ranh giới ghi và đọc không phụ thuộc giả định đó.
+The example uses `EntityTransaction` explicitly so write and read boundaries do not rely on that assumption.
 
-### 8.2. Vì sao save có thể báo cần transaction?
+### 8.2. Why Can save Report That a Transaction Is Required?
 
-Một repository proxy có thể tồn tại và phương thức Java có thể gọi được, nhưng persist, merge hoặc flush vẫn cần transaction thích hợp.
+A repository proxy may exist and Java methods may be callable, yet persist, merge, or flush still require an active transaction.
 
-Nếu gọi ghi ngoài transaction trong cấu hình resource-local này, bạn có thể gặp lỗi yêu cầu transaction. Cách sửa là chuẩn bị ranh giới transaction đúng, không phải thêm `@Repository` hoặc `@Transactional` rồi để chúng không được xử lý.
+If you invoke a write outside a transaction in this resource-local configuration, you may hit an error requiring a transaction. The fix is to establish proper transaction boundaries, not to add `@Repository` or `@Transactional` and leave them unprocessed.
 
-### 8.3. Có thể dùng hạ tầng transaction của Spring mà không có context không?
+### 8.3. Can Spring's Transaction Infrastructure Be Used Without a Context?
 
-Có thể lập trình với các thành phần transaction được khởi tạo và cấu hình tường minh, chẳng hạn một transaction manager phù hợp và TransactionTemplate.
+You can program directly with explicitly instantiated and configured transaction components, such as an appropriate transaction manager and TransactionTemplate.
 
-Tuy nhiên, tất cả thành phần phải phối hợp với cùng tài nguyên. Không mở transaction trên một EntityManager được quản lý qua cơ chế này rồi gọi repository đang giữ một EntityManager độc lập khác và mặc định chúng là một.
+However, all components must coordinate over the same resource. Do not start a transaction on an EntityManager managed via one mechanism and then call a repository holding a different independent EntityManager assuming they are the same.
 
-Bài thực hành dùng transaction JPA trực tiếp để tránh trộn hai cơ chế quản lý tài nguyên. Nếu chọn một cơ chế khác, thiết kế rõ cách repository lấy tài nguyên tham gia transaction đó.
+This lesson uses direct JPA transactions to avoid mixing two resource management mechanisms. If you choose another mechanism, design clearly how the repository obtains the resource participating in that transaction.
 
-## 9. Hợp đồng chung vẫn hoạt động đến đâu?
+## 9. How Much of the Shared Contract Still Works?
 
-Với cấu hình đơn giản của ví dụ:
+With the simple configuration of the example:
 
-| Khả năng | Vì sao có thể dùng |
+| Capability | Why it can be used |
 | --- | --- |
-| CRUD chuẩn | Factory tích hợp implementation cơ sở của JPA |
-| Derived query | Interface và domain metadata đủ để phân tích và tạo truy vấn |
-| Page, Pageable, Sort | Hợp đồng chung được Spring Data JPA chuyển sang truy vấn phù hợp |
-| Default method đơn giản | Có thân Java để proxy điều phối |
-| Projection được store hỗ trợ | Có thể dùng nếu truy vấn và dạng projection phù hợp |
-| Metadata repository | Domain type và ID type được suy ra từ interface cụ thể |
+| Standard CRUD | Factory integrates JPA's base implementation |
+| Derived queries | Interface and domain metadata suffice to parse and build queries |
+| Page, Pageable, Sort | Shared contracts are translated by Spring Data JPA into matching queries |
+| Simple default methods | Have a Java body for the proxy to dispatch |
+| Store-supported projections | Usable when the query and projection shape fit |
+| Repository metadata | Domain type and ID type are inferred from the concrete interface |
 
-Nhưng không nên coi bảng này là bảo đảm mọi dạng truy vấn hoặc projection đều chạy mà không cần cấu hình thêm.
+However, do not treat this table as a guarantee that every query form or projection runs without additional configuration.
 
-Những tính năng tham chiếu bean, evaluation context mở rộng hoặc các thành phần ứng dụng khác cần được xem riêng.
+Features referencing beans, extended evaluation contexts, or other application components must be examined separately.
 
-Factory không đọc ý định từ tên class cấu hình của bạn. Nó chỉ sử dụng những gì được cung cấp và những mặc định thực sự thuộc đường factory đó.
+The factory does not read intent from your configuration class names. It only uses what is supplied and the defaults genuinely belonging to that factory path.
 
-## 10. Đăng ký fragment tường minh ngoài container
+## 10. Registering Fragments Explicitly Outside the Container
 
-### 10.1. Nhu cầu tùy chỉnh
+### 10.1. Custom Need
 
-Giả sử cần lấy giá cao nhất trong các sản phẩm đang hoạt động:
+Suppose you need to retrieve the highest price among active products:
 
 ```java
 package example.standalone;
@@ -547,7 +547,7 @@ public interface ProductPriceLookup {
 }
 ```
 
-Implementation JPA:
+JPA implementation:
 
 ```java
 package example.standalone;
@@ -580,20 +580,20 @@ public class ProductPriceLookupImpl
 }
 ```
 
-Repository cụ thể mở rộng thêm ProductPriceLookup bên cạnh JpaRepository. Giữ các phương thức truy vấn đã có:
+The concrete repository extends ProductPriceLookup alongside JpaRepository. Keep the existing query methods:
 
 ```java
 public interface ProductRepository
         extends JpaRepository<Product, Long>,
                 ProductPriceLookup {
 
-    // Giữ các phương thức đã khai báo ở phần trước.
+    // Keep the methods declared in the previous section.
 }
 ```
 
-Đoạn khai báo này là phiên bản mở rộng thay thế interface trước, không tạo thêm một ProductRepository trùng tên.
+This declaration is an extended replacement for the earlier interface, not a second ProductRepository with a duplicate name.
 
-### 10.2. Truyền implementation cho factory
+### 10.2. Passing the Implementation to the Factory
 
 ```java
 import org.springframework.data.repository.core.support.RepositoryComposition.RepositoryFragments;
@@ -610,23 +610,23 @@ ProductRepository products = factory.getRepository(
 );
 ```
 
-Đặt phần tạo repository này thay cho lời gọi getRepository ban đầu khi thực hành fragment, rồi gọi `highestActivePrice()` trong transaction đọc thích hợp.
+Put this repository creation in place of the original getRepository call when practicing fragments, then call `highestActivePrice()` inside an appropriate read transaction.
 
-Với fixture, giá cao nhất của sản phẩm đang hoạt động là 1.200.000 VND. Sản phẩm MON-001 giá 3.500.000 bị loại vì active bằng false.
+With the fixture data, the highest price of an active product is 1,200,000 VND. Product MON-001 priced at 3,500,000 is excluded because active is false.
 
-### 10.3. Điểm khác với phát hiện fragment qua cấu hình ứng dụng
+### 10.3. Difference from Fragment Discovery via Application Configuration
 
-Trong đường tạo trực tiếp này, chương trình khởi tạo implementation và đưa nó cho factory.
+In this direct creation path, the program instantiates the implementation and supplies it to the factory.
 
-Không dựa vào giả định rằng tên ProductPriceLookupImpl tự khiến một factory độc lập đi quét package, tạo instance và inject EntityManager.
+Do not rely on the assumption that naming a class ProductPriceLookupImpl causes a standalone factory to scan packages, instantiate it, and inject EntityManager automatically.
 
-Implementation fragment cũng sử dụng tài nguyên do bạn quản lý. Annotation transaction hoặc injection trên một object được tạo bằng new không tự có hiệu lực nếu không có cơ chế bổ sung tương ứng.
+Fragment implementations also use resources you manage. Transaction or injection annotations on an object constructed via new do not take effect without corresponding supporting infrastructure.
 
-## 11. Đối chiếu với MongoRepositoryFactory
+## 11. Comparing with MongoRepositoryFactory
 
-### 11.1. Domain và repository MongoDB
+### 11.1. MongoDB Domain and Repository
 
-Trong một ví dụ MongoDB riêng, giả sử dùng domain:
+In a separate MongoDB example, suppose the domain is:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -681,11 +681,11 @@ public interface CustomerDocumentRepository
 }
 ```
 
-Mỗi public type vẫn nằm trong tệp riêng. Đây là domain MongoDB, không tái sử dụng annotation entity JPA của ví dụ trước.
+Each public type still resides in its own file. This is a MongoDB domain, not reusing JPA entity annotations from the previous example.
 
-### 11.2. Tạo hạ tầng và factory tương ứng
+### 11.2. Creating the Corresponding Infrastructure and Factory
 
-Với MongoDB driver đồng bộ và Spring Data MongoDB tương thích, đoạn sau nằm trong một phương thức của chương trình:
+With a compatible synchronous MongoDB driver and Spring Data MongoDB, the following sits inside a program method:
 
 ```java
 import com.mongodb.client.MongoClient;
@@ -718,7 +718,7 @@ try (MongoClient client = MongoClients.create(
             )
     );
 
-    System.out.println("Đã lưu: " + saved.getId());
+    System.out.println("Saved: " + saved.getId());
 
     CustomerDocument found = customers
             .findByEmail("mai@example.com")
@@ -728,149 +728,148 @@ try (MongoClient client = MongoClients.create(
 }
 ```
 
-Ví dụ yêu cầu MongoDB server đang có tại địa chỉ cấu hình. Factory không tự khởi động server. Dùng database và collection dành riêng cho thực hành.
+The example requires a MongoDB server running at the configured address. The factory does not start a server automatically. Use a database and collection dedicated to practice.
 
-Email là điều kiện tìm kiếm trong ví dụ, không tự có ràng buộc duy nhất chỉ vì phương thức trả Optional. Cần bảo đảm dữ liệu thử chỉ có một kết quả phù hợp hoặc thiết kế index/ràng buộc theo nghiệp vụ.
+Email is a search criterion in the example; it does not automatically carry a uniqueness constraint just because the method returns Optional. Ensure test data contains only one matching result or design indexes/constraints per business rules.
 
-### 11.3. Điểm giống và khác
+### 11.3. Similarities and Differences
 
-| Nội dung | JPA | MongoDB |
+| Aspect | JPA | MongoDB |
 | --- | --- | --- |
-| API tạo proxy | `getRepository(interface)` | `getRepository(interface)` |
-| Hạ tầng chính truyền cho factory | EntityManager | MongoOperations |
-| Mapping domain | JPA entity | MongoDB document |
-| Tài nguyên tự tạo cần quản lý | EntityManager, EntityManagerFactory | MongoClient và tài nguyên liên quan |
-| Transaction của ví dụ | EntityTransaction resource-local | Không tự có transaction nhiều thao tác chỉ từ factory |
-| Provider/driver | JPA provider và JDBC driver | MongoDB driver |
+| Proxy creation API | `getRepository(interface)` | `getRepository(interface)` |
+| Primary infrastructure passed to factory | EntityManager | MongoOperations |
+| Domain mapping | JPA entity | MongoDB document |
+| Self-created resources to manage | EntityManager, EntityManagerFactory | MongoClient and related resources |
+| Example transaction | Resource-local EntityTransaction | No automatic multi-operation transaction from factory alone |
+| Provider/driver | JPA provider and JDBC driver | MongoDB driver |
 
-Đoạn MongoDB không hứa chuỗi save rồi find nằm trong một transaction nhiều thao tác. Nếu nghiệp vụ cần transaction MongoDB, phải chuẩn bị hạ tầng, session và điều kiện triển khai phù hợp.
+The MongoDB snippet does not promise that the save followed by find executes inside a multi-operation transaction. If business logic requires MongoDB transactions, prepare appropriate infrastructure, sessions, and deployment conditions.
 
-Không dùng JpaRepositoryFactory cho một MongoRepository rồi trông chờ Commons tự đổi EntityManager thành MongoTemplate. Hợp đồng chung không thay thế factory và đường truy cập của store.
+Do not pass a MongoRepository to JpaRepositoryFactory expecting Commons to convert EntityManager into MongoTemplate. Shared contracts do not replace store factories and access paths.
 
-## 12. Những tích hợp cần chuẩn bị thêm khi không có container
+## 12. Integrations to Prepare Explicitly Without a Container
 
 ### 12.1. Auditing
 
-Annotation như `@CreatedDate` hay `@CreatedBy` biểu đạt vai trò metadata. Chỉ có annotation và repository proxy chưa đủ chứng minh auditing đã được kích hoạt đúng.
+Annotations like `@CreatedDate` or `@CreatedBy` express metadata roles. Having annotations and a repository proxy alone is not enough to prove auditing is properly activated.
 
-Cần chuẩn bị cơ chế auditing theo store, nguồn thời gian hoặc auditor khi cần, và callback/listener tương ứng.
+You must prepare the store's auditing mechanism, time or auditor sources when needed, and corresponding callbacks/listeners.
 
-Phân biệt điều đó với callback JPA định nghĩa trực tiếp trên entity: provider vẫn có thể thực hiện callback vòng đời theo mapping mà không cần ApplicationContext. Nhưng một listener phụ thuộc bean hoặc hạ tầng Spring khác cần được tích hợp riêng.
+Distinguish this from JPA callbacks defined directly on an entity: the provider can still execute lifecycle callbacks per mapping without an ApplicationContext. However, a listener depending on Spring beans or other Spring infrastructure must be integrated separately.
 
-Không suy rằng “không có context thì mọi callback đều biến mất”, cũng không suy rằng mọi annotation auditing tự hoạt động.
+Do not conclude “without a context, every callback disappears,” nor conclude that every auditing annotation works automatically.
 
-### 12.2. Dependency injection và bean tham chiếu trong biểu thức
+### 12.2. Dependency Injection and Bean References in Expressions
 
-Một fragment được tạo bằng new phải nhận dependency qua code bạn viết. Các field có Autowired không tự được inject.
+A fragment constructed via new must receive dependencies through code you write. Fields annotated with Autowired are not injected automatically.
 
-Một truy vấn hoặc biểu thức tham chiếu một bean trong container cũng cần môi trường phân giải bean tương ứng. Trong chương trình không có BeanFactory, không thể mặc định tên bean sẽ tự được tìm ra.
+A query or expression referencing a bean in the container also requires a corresponding bean-resolution environment. In a program without a BeanFactory, you cannot assume bean names will be resolved automatically.
 
-Các ví dụ của bài tránh phụ thuộc đó bằng constructor và đối tượng được truyền tường minh.
+The examples in this lesson avoid that dependency via constructors and explicitly passed objects.
 
-### 12.3. Exception translation
+### 12.3. Exception Translation
 
-Đường đăng ký repository trong Spring có thể được bổ sung hạ tầng chuyển exception theo cấu hình của ứng dụng.
+Spring's repository registration path may be augmented with exception-translation infrastructure per application configuration.
 
-Factory trực tiếp không bảo đảm tự tái hiện toàn bộ cấu hình post-processor đó. Một số tầng vẫn có thể chuyển đổi exception theo cơ chế riêng, nhưng không nên mặc định mọi lỗi JPA/provider đều xuất hiện đúng như trong một repository bean đã cấu hình đầy đủ.
+A direct factory does not guarantee reproducing that entire post-processor setup automatically. Some layers may still translate exceptions through their own mechanisms, but do not assume every JPA/provider exception surfaces identically to a fully configured repository bean.
 
-Khi xử lý lỗi, quan sát loại exception và nguyên nhân thực tế trong chương trình độc lập.
+When handling errors, inspect the actual exception types and causes in your standalone program.
 
-### 12.4. Event publication và các post-processor khác
+### 12.4. Event Publication and Other Post-Processors
 
-Nếu ứng dụng dựa vào publication sự kiện domain, interceptor tùy chỉnh hoặc các phần mở rộng được đăng ký qua container, cần xác định chúng được gắn vào đường factory trực tiếp như thế nào.
+If the application relies on domain event publication, custom interceptors, or container-registered extensions, determine how they attach to the direct factory path.
 
-Việc interface giống nhau không chứng minh chuỗi proxy và post-processor ở hai môi trường giống nhau.
+Identical interfaces do not prove that the proxy and post-processor chain is identical across both environments.
 
-Chọn tạo trực tiếp khi phạm vi tích hợp đủ rõ để quản lý. Khi phải dựng lại nhiều cơ chế của ứng dụng Spring, một context nhỏ có thể dễ tổ chức hơn.
+Choose direct creation when integration scope is clear enough to manage. When you need to rebuild many Spring application mechanisms, a small context may be easier to organize.
 
-## 13. Quản lý vòng đời và chia sẻ giữa các luồng
+## 13. Lifecycle Management and Thread Sharing
 
-### 13.1. Factory không kéo dài tuổi thọ tài nguyên
+### 13.1. Factories Do Not Extend Resource Lifetimes
 
-Repository giữ liên hệ với hạ tầng được cung cấp. Sau khi EntityManager đã đóng, không tiếp tục dùng repository gắn với nó để gọi truy vấn.
+A repository retains a reference to the provided infrastructure. Once EntityManager is closed, do not continue using the repository bound to it to issue queries.
 
-Tương tự, đóng MongoClient do chương trình sở hữu làm các thao tác cần client đó không còn khả năng hoạt động bình thường.
+Similarly, closing a program-owned MongoClient prevents operations needing that client from functioning normally.
 
-Giữ một tham chiếu repository trong biến static không làm tài nguyên bên dưới sống lại.
+Keeping a repository reference in a static variable does not bring the underlying resource back to life.
 
-### 13.2. EntityManager không phải tài nguyên chia sẻ tùy ý
+### 13.2. EntityManager Is Not a Freely Shared Resource
 
-EntityManager thông thường không được dùng đồng thời tùy ý giữa nhiều luồng. Repository được tạo với chính EntityManager đó chịu giới hạn tương ứng.
+A regular EntityManager must not be used concurrently across arbitrary threads. A repository created with that EntityManager inherits the same constraint.
 
-Một mô hình dễ theo dõi cho chương trình độc lập là tạo EntityManager theo đơn vị công việc, tạo repository gắn với nó, hoàn thành transaction rồi đóng tài nguyên.
+An easy-to-follow pattern for standalone programs is to create an EntityManager per unit of work, create the repository bound to it, complete the transaction, and then close the resource.
 
-EntityManagerFactory thường có vòng đời dài hơn và có thể phục vụ việc tạo EntityManager. Không cần tạo lại toàn bộ factory persistence cho từng bản ghi.
+EntityManagerFactory usually has a longer lifetime and can serve to create EntityManagers. There is no need to rebuild the entire persistence factory for every record.
 
-Không kết luận mọi repository của mọi store đều có cùng quy tắc chia sẻ luồng. Với MongoDB, MongoClient và MongoTemplate có mô hình vòng đời khác; cần dựa vào hợp đồng của các thành phần thực tế.
+Do not assume every repository of every store follows the same thread-sharing rules. With MongoDB, MongoClient and MongoTemplate have different lifecycle models; rely on the contracts of the actual components.
 
-### 13.3. Dữ liệu lazy sau khi đóng tài nguyên
+### 13.3. Lazy Data After Closing Resources
 
-Trong JPA, một entity hoặc association lazy có thể cần persistence context còn phù hợp để tải dữ liệu. Trả một object ra ngoài rồi đóng EntityManager có thể khiến bước truy cập sau đó thất bại.
+In JPA, a lazy entity or association may need an active persistence context to load data. Returning an object and closing EntityManager can cause subsequent access steps to fail.
 
-Product của ví dụ chỉ có các thuộc tính đơn giản, nên không dùng nó làm bằng chứng rằng mọi domain có quan hệ đều an toàn sau khi đóng context.
+The Product in this example has only simple properties, so do not use it as evidence that every domain with relationships is safe after closing the context.
 
-Nếu kết quả cần đi qua ranh giới tài nguyên, xác định dữ liệu cần đọc và chuyển thành DTO trong phạm vi thích hợp.
+If results need to cross resource boundaries, determine which data must be read and map it to a DTO within the appropriate scope.
 
-## 14. Chẩn đoán lỗi theo tầng
+## 14. Diagnosing Errors by Layer
 
-| Hiện tượng | Tầng nên kiểm tra |
+| Symptom | Layer to inspect |
 | --- | --- |
-| Không tìm thấy JpaRepositoryFactory | Dependency Spring Data JPA và phiên bản |
-| Không tìm thấy persistence unit | Đường dẫn resource, tên unit, cấu hình đóng gói |
-| Không tìm thấy provider hoặc driver | Dependency runtime và classpath |
-| Domain không phải managed type | Entity mapping và danh sách class trong persistence unit |
-| Không giải quyết được generic domain | Interface truyền vào getRepository chưa cụ thể hoặc khai báo sai |
-| Ghi dữ liệu báo cần transaction | Ranh giới transaction thực tế, không chỉ annotation |
-| Fragment chưa có implementation | Đối tượng implementation đã được truyền vào factory chưa |
-| Derived query báo sai thuộc tính | Tên thuộc tính Java của domain và chữ ký method |
-| Repository lỗi sau khi đóng EntityManager | Vòng đời repository đang vượt vòng đời tài nguyên |
-| Annotation không kích hoạt hành vi mong đợi | Thiếu cơ chế xử lý, callback hoặc post-processor tương ứng |
+| JpaRepositoryFactory not found | Spring Data JPA dependency and version |
+| Persistence unit not found | Resource path, unit name, packaging configuration |
+| Provider or driver not found | Runtime dependencies and classpath |
+| Domain is not a managed type | Entity mapping and class list in persistence unit |
+| Cannot resolve generic domain | Interface passed to getRepository is not concrete or is declared incorrectly |
+| Data write reports transaction required | Actual transaction boundaries, not just annotations |
+| Fragment has no implementation | Was the implementation instance passed to the factory |
+| Derived query reports wrong property | Java property name on domain and method signature |
+| Repository fails after closing EntityManager | Repository lifetime exceeds resource lifetime |
+| Annotation does not trigger expected behavior | Missing corresponding processor, callback, or post-processor |
 
-Không giải quyết mọi dòng bằng cách thêm ApplicationContext một cách máy móc. Trước hết xác định phần đang thiếu.
+Do not solve every issue by mechanically adding an ApplicationContext. Identify what is actually missing first.
 
-Ngược lại, đừng cố dùng factory trực tiếp nếu yêu cầu thực tế phụ thuộc nhiều hạ tầng container mà chương trình chưa cung cấp.
+Conversely, do not force direct factory usage if real requirements depend heavily on container infrastructure the program does not supply.
 
-## 15. Bài thực hành kiểm tra mức hiểu
+## 15. Practice Exercises to Check Understanding
 
-### Bài 1: chạy luồng JPA độc lập
+### Exercise 1: Run the Standalone JPA Flow
 
-Trên môi trường đã chuẩn bị dependency phù hợp, thực hiện chương trình và đối chiếu:
+In an environment with appropriate dependencies prepared, run the program and verify:
 
-- Lưu được ba sản phẩm.
-- Truy vấn active trả MOU-001 rồi KEY-001.
-- Trang đầu kích thước 1 có MOU-001.
-- Tổng số sản phẩm active là 2.
-- EntityManager và EntityManagerFactory được đóng khi kết thúc.
+- Three products are saved.
+- The active query returns MOU-001 then KEY-001.
+- The first page of size 1 contains MOU-001.
+- Total active products is 2.
+- EntityManager and EntityManagerFactory are closed at the end.
 
-Kết quả này xác nhận đường cấu hình cụ thể của bài, không phải mọi tùy chọn Spring Data đều tự được kích hoạt.
+This result verifies the specific configuration path of the lesson, not that every Spring Data option is automatically enabled.
 
-### Bài 2: quan sát transaction
+### Exercise 2: Observe Transactions
 
-Trong một biến thể test riêng, thử gọi thao tác ghi mà không bắt đầu transaction.
+In a separate test variant, try invoking a write operation without starting a transaction.
 
-Giải thích lỗi dựa vào tài nguyên JPA, rồi khôi phục ranh giới transaction tường minh. Không dùng việc thêm annotation chưa được xử lý làm bằng chứng đã sửa lỗi.
+Explain the error based on JPA resources, then restore explicit transaction boundaries. Do not treat adding an unprocessed annotation as proof of a fix.
 
-### Bài 3: thêm fragment
+### Exercise 3: Add a Fragment
 
-Mở rộng repository với ProductPriceLookup, truyền ProductPriceLookupImpl bằng RepositoryFragments và xác nhận giá cao nhất của sản phẩm active là 1.200.000 VND.
+Extend the repository with ProductPriceLookup, pass ProductPriceLookupImpl via RepositoryFragments, and confirm the highest price of active products is 1,200,000 VND.
 
-Giải thích vì sao chỉ đặt tên class kết thúc bằng Impl chưa đủ để thay thế bước truyền đối tượng trong luồng trực tiếp này.
+Explain why simply naming a class ending in Impl is not enough to replace passing the object in this direct flow.
 
-### Bài 4: kiểm tra ownership tài nguyên
+### Exercise 4: Check Resource Ownership
 
-Vẽ lại thứ tự tạo và đóng tài nguyên. Chỉ ra ai chịu trách nhiệm rollback khi có lỗi và ai sở hữu EntityManager.
+Redraw the creation and closing order of resources. Identify who is responsible for rollback on errors and who owns EntityManager.
 
-Nếu repository được trả từ một phương thức nhưng EntityManager bị đóng trước khi người gọi sử dụng, hãy xác định vì sao thiết kế vòng đời đó không phù hợp.
+If a repository is returned from a method yet EntityManager is closed before the caller uses it, explain why that lifecycle design is inappropriate.
 
-### Bài 5: đổi store
+### Exercise 5: Switch Stores
 
-Giữ yêu cầu đọc một domain theo thuộc tính nhưng chuyển sang ví dụ MongoDB. Liệt kê phần được giữ ở mức hợp đồng và phần phải thay ở mức mapping, factory, kết nối và transaction.
+Keep the requirement of reading a domain by property, but switch to the MongoDB example. List what stays the same at the contract level and what must change at the mapping, factory, connection, and transaction levels.
 
-Không chỉ thay import của factory mà giữ nguyên toàn bộ hạ tầng JPA.
+Do not merely swap factory imports while leaving all JPA infrastructure intact.
 
-## 16. Nguyên tắc cần giữ
+## 16. Principles to Keep
 
-Tạo repository ngoài ApplicationContext là việc sử dụng hạ tầng Spring Data theo chương trình: cung cấp tài nguyên store, chọn factory phù hợp, tạo proxy cho interface cụ thể và quản lý phần tích hợp còn lại một cách tường minh.
+Creating repositories outside ApplicationContext means using Spring Data infrastructure programmatically: supplying store resources, selecting the right factory, creating proxies for concrete interfaces, and managing remaining integrations explicitly.
 
-Commons cung cấp nền tạo repository và các hợp đồng chung. Factory của store biến chúng thành một repository có thể truy cập dữ liệu. Transaction, auditing, fragment, exception translation và vòng đời tài nguyên phải được chuẩn bị theo đường thực thi mà bạn thực sự chọn.
-
+Commons supplies the repository creation foundation and shared contracts. The store's factory turns them into a repository capable of accessing data. Transactions, auditing, fragments, exception translation, and resource lifecycles must be prepared according to the execution path you actually choose.

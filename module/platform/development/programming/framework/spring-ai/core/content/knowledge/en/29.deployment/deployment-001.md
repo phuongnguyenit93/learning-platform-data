@@ -1,64 +1,64 @@
-# Chuẩn bị cấu hình và bí mật cho từng môi trường
+# Preparing Configuration and Secrets per Environment
 
-Ứng dụng Spring AI thường chạy ở nhiều môi trường: máy phát triển cá nhân, môi trường kiểm thử, staging và production. Mỗi môi trường có thể dùng provider, model, endpoint, giới hạn token, timeout, quota và credential khác nhau. Nếu những giá trị này bị gắn cứng trong mã nguồn hoặc file cấu hình được đóng gói vào ứng dụng, việc triển khai dễ gây nhầm lẫn, rò rỉ secret hoặc gửi dữ liệu đến sai dịch vụ.
+Spring AI applications typically run across multiple environments: personal development machines, testing environments, staging, and production. Each environment may use different providers, models, endpoints, token limits, timeouts, quotas, and credentials. If these values are hardcoded in source code or configuration files packaged into the application, deployment can easily cause confusion, secret leaks, or requests being sent to the wrong service.
 
-Spring Boot hỗ trợ externalized configuration để ứng dụng nhận cấu hình từ file, profile, biến môi trường, tham số JVM, command line hoặc config tree. Spring AI dùng các property này để cấu hình provider và model. Secret như API key phải được cấp từ hệ thống quản lý bí mật hoặc môi trường triển khai, với quyền tối thiểu và thời hạn phù hợp.
+Spring Boot supports externalized configuration so an application can receive configuration from files, profiles, environment variables, JVM arguments, the command line, or config trees. Spring AI uses these properties to configure providers and models. Secrets such as API keys must be supplied from a secret management system or deployment environment, with least privilege and appropriate lifetimes.
 
-Bài học này hướng dẫn chuẩn bị cấu hình theo từng môi trường, tách cấu hình thông thường khỏi credential, kiểm tra giá trị khi khởi động và triển khai an toàn. Ví dụ dùng Spring Boot với Spring AI; tên property cụ thể có thể thay đổi theo provider integration và phiên bản Spring AI đang sử dụng.
+This lesson guides you through preparing configuration per environment, separating regular configuration from credentials, validating values at startup, and deploying safely. Examples use Spring Boot with Spring AI; specific property names may vary depending on the provider integration and the Spring AI version in use.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cấu hình ứng dụng, cấu hình provider và secret.
-- Dùng externalized configuration và Spring profiles cho local, test, staging, production.
-- Cấp API key từ biến môi trường, config tree hoặc secret manager.
-- Khai báo cấu hình có kiểu và xác thực các giá trị bắt buộc khi khởi động.
-- Quản lý model, endpoint, timeout, token limit và lựa chọn provider theo môi trường.
-- Giữ secret khỏi repository, image, log, artifact và client.
-- Thiết kế quyền truy cập, xoay vòng và thu hồi credential.
-- Kiểm thử cấu hình mà không dùng API key production.
-- Phát hiện cấu hình thiếu, sai hoặc bị ghi đè trước khi nhận traffic.
+- Distinguish application configuration, provider configuration, and secrets.
+- Use externalized configuration and Spring profiles for local, test, staging, and production.
+- Supply API keys from environment variables, config trees, or a secret manager.
+- Declare strongly-typed configuration and validate required values at startup.
+- Manage models, endpoints, timeouts, token limits, and provider selection per environment.
+- Keep secrets out of repositories, images, logs, artifacts, and clients.
+- Design access permissions, rotation, and revocation for credentials.
+- Test configuration without using production API keys.
+- Detect missing, incorrect, or overridden configuration before receiving traffic.
 
-## 1. Phân biệt cấu hình và secret
+## 1. Distinguishing Configuration and Secrets
 
-Không phải mọi property đều có cùng mức độ nhạy cảm. Hãy phân loại trước khi chọn nơi lưu:
+Not every property has the same sensitivity level. Classify them before choosing where to store them:
 
-| Loại | Ví dụ | Nơi quản lý phù hợp |
+| Category | Examples | Appropriate management location |
 |---|---|---|
-| Cấu hình hành vi | Feature flag, giới hạn prompt, timeout, số lần retry | File cấu hình theo môi trường hoặc config service |
-| Cấu hình provider | Provider, model ID, base URL, embedding model | Spring Boot configuration, deployment configuration |
-| Secret | API key, access token, private key, password | Secret manager, secret store của nền tảng, config tree được mount |
-| Dữ liệu runtime | Conversation ID, prompt, response, tool arguments | Request/service layer; không phải application configuration |
+| Behavioral configuration | Feature flags, prompt limits, timeouts, retry counts | Environment-specific config files or config service |
+| Provider configuration | Provider, model ID, base URL, embedding model | Spring Boot configuration, deployment configuration |
+| Secret | API key, access token, private key, password | Secret manager, platform secret store, mounted config tree |
+| Runtime data | Conversation ID, prompt, response, tool arguments | Request/service layer; not application configuration |
 
-Ví dụ, tên model có thể là cấu hình không bí mật; API key dùng để gọi model là secret. Base URL thường không phải credential nhưng vẫn cần kiểm soát vì nó quyết định request được gửi đến dịch vụ nào. Không để người dùng cuối tùy ý thay base URL nếu ứng dụng không có cơ chế allowlist.
+For example, a model name can be non-secret configuration; the API key used to call the model is a secret. A base URL is typically not a credential, yet it still requires control because it determines which service requests are sent to. Do not allow end users to arbitrarily change the base URL unless the application has an allowlist mechanism.
 
-Một nguyên tắc hữu ích là:
+A useful rule of thumb is:
 
-- Cấu hình mô tả ứng dụng nên hoạt động như thế nào.
-- Secret chứng minh ứng dụng được phép truy cập tài nguyên nào.
-- Dữ liệu runtime mô tả request cụ thể của người dùng.
+- Configuration describes how the application should behave.
+- Secrets prove which resources the application is permitted to access.
+- Runtime data describes a specific user request.
 
-Không đưa prompt, hội thoại hoặc dữ liệu khách hàng vào application YAML chỉ để tiện cấu hình. Những dữ liệu đó thuộc luồng xử lý và cần chính sách quyền truy cập/retention riêng.
+Do not place prompts, conversations, or customer data into application YAML purely for configuration convenience. That data belongs to the processing flow and requires its own access control and retention policies.
 
-## 2. Externalized configuration trong Spring Boot
+## 2. Externalized Configuration in Spring Boot
 
-Externalized configuration cho phép cùng một artifact chạy với nhiều cấu hình mà không cần sửa mã nguồn. Ứng dụng đọc property từ nhiều nguồn; nguồn có độ ưu tiên cao hơn có thể ghi đè nguồn thấp hơn.
+Externalized configuration allows the same artifact to run with multiple configurations without modifying source code. The application reads properties from multiple sources; higher-precedence sources can override lower-precedence ones.
 
-Các nguồn thường gặp:
+Common sources include:
 
-- File cấu hình trong classpath như `application.yaml`.
-- File profile như `application-prod.yaml`.
-- File cấu hình bên ngoài artifact.
+- Configuration files on the classpath such as `application.yaml`.
+- Profile files such as `application-prod.yaml`.
+- Configuration files outside the artifact.
 - OS environment variables.
 - Java system properties.
 - Command-line arguments.
 - `SPRING_APPLICATION_JSON`.
-- Config tree được mount từ nền tảng triển khai.
+- Config trees mounted from the deployment platform.
 
-Thứ tự ưu tiên chính xác phụ thuộc loại nguồn và phiên bản Spring Boot. Khi một giá trị khác với mong đợi, hãy kiểm tra profile đang active, nguồn cấu hình đã import và các giá trị override từ môi trường triển khai. Không giả định property trong file luôn thắng biến môi trường.
+The exact precedence order depends on the source type and Spring Boot version. When a value differs from expectations, check the active profiles, imported configuration sources, and overrides from the deployment environment. Do not assume properties in a file always take precedence over environment variables.
 
-### 2.1. Giữ cấu hình dùng chung trong application.yaml
+### 2.1. Keeping Shared Configuration in application.yaml
 
-File cấu hình chung nên chứa những giá trị không bí mật và áp dụng cho nhiều môi trường:
+The shared configuration file should contain non-secret values that apply across multiple environments:
 
 ~~~yaml
 spring:
@@ -79,11 +79,11 @@ app:
       max-attempts: 2
 ~~~
 
-Đây là cấu hình minh họa. Hãy xác nhận property được provider integration hỗ trợ trong phiên bản dự án. Không đặt API key thật trong file này.
+This is an illustrative configuration. Verify which properties are supported by the provider integration in your project version. Do not put real API keys in this file.
 
-### 2.2. Tách profile theo môi trường
+### 2.2. Separating Profiles by Environment
 
-Một cấu trúc đơn giản:
+A simple structure:
 
 ~~~text
 src/main/resources/
@@ -94,7 +94,7 @@ src/main/resources/
   application-prod.yaml
 ~~~
 
-Profile có thể thay đổi model, endpoint, timeout, giới hạn token hoặc các feature flag:
+Profiles can change models, endpoints, timeouts, token limits, or feature flags:
 
 ~~~yaml
 # application-local.yaml
@@ -114,23 +114,23 @@ app:
       max-attempts: 2
 ~~~
 
-Kích hoạt profile từ môi trường triển khai:
+Activate a profile from the deployment environment:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=prod
 ~~~
 
-Không xem profile là ranh giới bảo mật. File `application-prod.yaml` có thể nằm trong artifact và được đọc bởi người có quyền truy cập artifact. Chỉ đặt cấu hình không bí mật trong profile file; cấp credential từ secret store.
+Do not treat a profile as a security boundary. The `application-prod.yaml` file may reside inside the artifact and be readable by anyone with access to the artifact. Only put non-secret configuration in profile files; supply credentials from a secret store.
 
-### 2.3. Tránh tạo quá nhiều profile chồng lấn
+### 2.3. Avoiding Too Many Overlapping Profiles
 
-Profile nên biểu diễn khác biệt có chủ đích giữa môi trường. Nếu có nhiều profile như `prod`, `region-a`, `provider-x`, hãy ghi rõ profile nào được kích hoạt cùng nhau và property nào ghi đè property nào.
+Profiles should represent intentional differences between environments. If you have multiple profiles such as `prod`, `region-a`, and `provider-x`, document clearly which profiles are activated together and which properties override which.
 
-Không tạo profile chỉ để lưu một API key. Credential cần được quản lý theo cơ chế secret, không phụ thuộc việc developer có nhớ bật đúng profile hay không.
+Do not create a profile solely to store an API key. Credentials must be managed via a secret mechanism, rather than relying on a developer remembering to enable the right profile.
 
-## 3. Cấu hình Spring AI provider
+## 3. Configuring the Spring AI Provider
 
-Spring AI cung cấp property theo từng provider integration. Ví dụ minh họa cho OpenAI:
+Spring AI provides properties for each provider integration. Illustrative example for OpenAI:
 
 ~~~yaml
 spring:
@@ -142,7 +142,7 @@ spring:
           temperature: 0.2
 ~~~
 
-Model ID trong ví dụ chỉ mang tính minh họa. Trong ứng dụng thực tế, credential và model có thể được bind từ nguồn runtime như sau:
+The model ID in the example is illustrative only. In a real application, credentials and the model can be bound from runtime sources as follows:
 
 ~~~yaml
 spring:
@@ -154,30 +154,30 @@ spring:
           model: ${SPRING_AI_OPENAI_CHAT_MODEL}
 ~~~
 
-Các property như `spring.ai.openai.api-key` và `spring.ai.openai.chat.options.model` là ví dụ theo OpenAI integration. Provider khác có namespace và tên property riêng; kiểm tra reference documentation đúng phiên bản Spring AI trong dự án.
+Properties like `spring.ai.openai.api-key` and `spring.ai.openai.chat.options.model` are examples for the OpenAI integration. Other providers have their own namespaces and property names; check the reference documentation for the exact Spring AI version in your project.
 
-### 3.1. Cấu hình endpoint và model rõ ràng
+### 3.1. Configuring Endpoints and Models Explicitly
 
-Nếu dùng endpoint tùy chỉnh hoặc gateway nội bộ, đặt base URL theo cấu hình của provider integration và chỉ cho phép endpoint đã được phê duyệt. Không lấy URL provider trực tiếp từ request người dùng.
+If using a custom endpoint or internal gateway, set the base URL via the provider integration's configuration and allow only approved endpoints. Do not take the provider URL directly from user requests.
 
-Model ID nên được cấu hình rõ theo môi trường. Tránh phụ thuộc vào default model ngầm vì default có thể thay đổi theo phiên bản thư viện hoặc cấu hình provider. Khi nâng phiên bản, kiểm tra model ID, capability, context window, structured output, streaming và multimodal support.
+Model IDs should be explicitly configured per environment. Avoid relying on implicit default models because defaults can change across library versions or provider configurations. When upgrading versions, verify the model ID, capabilities, context window, structured output, streaming, and multimodal support.
 
-### 3.2. Cấu hình nhiều provider
+### 3.2. Configuring Multiple Providers
 
-Nếu ứng dụng hỗ trợ nhiều provider:
+If the application supports multiple providers:
 
-- Cấp credential riêng cho từng provider.
-- Chọn provider bằng cấu hình backend có kiểm soát.
-- Kiểm tra model ID tương ứng với provider.
-- Không chuyển API key của provider này sang request của provider khác.
-- Ghi nhận provider/model đã chọn ở metadata observability, không ghi credential.
-- Kiểm thử fallback và hành vi khi provider chính không khả dụng.
+- Provision separate credentials for each provider.
+- Select the provider via controlled backend configuration.
+- Verify that the model ID matches the provider.
+- Never forward one provider's API key to another provider's request.
+- Record the selected provider/model in observability metadata, without logging credentials.
+- Test fallback behavior when the primary provider is unavailable.
 
-Không tự động fallback sang provider khác nếu việc chuyển vùng xử lý hoặc điều khoản dữ liệu chưa được phê duyệt. Fallback có thể thay đổi nơi dữ liệu được gửi đến và capability của model.
+Do not automatically fall back to another provider if switching processing regions or data terms has not been approved. Fallback can change where data is sent and the model's capabilities.
 
-## 4. Cấp secret qua environment variables
+## 4. Supplying Secrets via Environment Variables
 
-Với môi trường đơn giản, nền tảng triển khai có thể cấp secret dưới dạng environment variable. File cấu hình tham chiếu tên biến thay vì chứa giá trị:
+For simple environments, the deployment platform can provide secrets as environment variables. Configuration files reference the variable name instead of containing the value:
 
 ~~~yaml
 spring:
@@ -186,33 +186,33 @@ spring:
       api-key: ${SPRING_AI_OPENAI_API_KEY}
 ~~~
 
-Ở runtime, nền tảng cấp giá trị cho biến `SPRING_AI_OPENAI_API_KEY`. Giá trị thật không cần xuất hiện trong repository hoặc image.
+At runtime, the platform populates the `SPRING_AI_OPENAI_API_KEY` variable. The actual value does not need to appear in the repository or image.
 
-Environment variable là cách phổ biến, nhưng không phải secret vault. Người có quyền xem process environment, cấu hình container hoặc diagnostic dump có thể đọc được giá trị. Hạn chế quyền truy cập host/container và tránh in environment trong log.
+Environment variables are a common approach, but they are not a secret vault. Anyone with permission to inspect the process environment, container configuration, or diagnostic dumps can read the value. Restrict host/container access and avoid printing the environment in logs.
 
-Không đặt giá trị bí mật trong:
+Do not place secret values in:
 
-- Source code hoặc test fixture đã commit.
-- `application.yaml` hoặc profile YAML trong repository.
+- Source code or committed test fixtures.
+- `application.yaml` or profile YAML files in the repository.
 - Dockerfile `ARG`/`ENV`.
 - Docker build arguments.
-- Command line có thể xuất hiện trong process listing hoặc shell history.
-- CI log, artifact, cache, crash dump hoặc support bundle.
+- Command lines that may appear in process listings or shell history.
+- CI logs, artifacts, caches, crash dumps, or support bundles.
 
-Với local development, có thể dùng secret store cá nhân hoặc file local nằm ngoài repository. File ví dụ như `.env.example` chỉ chứa tên biến và placeholder; file chứa giá trị thật phải được loại khỏi version control và được bảo vệ theo quyền của máy.
+For local development, you can use a personal secret store or a local file outside the repository. Example files such as `.env.example` should only contain variable names and placeholders; files containing real values must be excluded from version control and protected by machine permissions.
 
-## 5. Cấp secret bằng config tree
+## 5. Supplying Secrets with a Config Tree
 
-Spring Boot hỗ trợ config tree để đọc property từ các file trong một thư mục được mount. Cách này hữu ích khi nền tảng cung cấp secret dưới dạng file.
+Spring Boot supports config trees to read properties from files inside a mounted directory. This is useful when the platform provides secrets as files.
 
-Ví dụ, thư mục secret được mount tại `/run/secrets/`:
+For example, a secret directory mounted at `/run/secrets/`:
 
 ~~~text
 /run/secrets/
   spring.ai.openai.api-key
 ~~~
 
-File `spring.ai.openai.api-key` chứa giá trị secret. Cấu hình import:
+The `spring.ai.openai.api-key` file contains the secret value. Import configuration:
 
 ~~~yaml
 spring:
@@ -220,48 +220,48 @@ spring:
     import: configtree:/run/secrets/
 ~~~
 
-Spring Boot đọc tên file như property key và nội dung file như property value. Tên file trong ví dụ phải khớp property mà provider integration sử dụng.
+Spring Boot reads the filename as the property key and the file contents as the property value. The filename in the example must match the property used by the provider integration.
 
-Nếu secret bắt buộc trong production, tránh dùng tiền tố `optional:` cho config import. Dùng optional có thể khiến ứng dụng tiếp tục khởi động khi secret chưa được mount, rồi chỉ thất bại khi request đầu tiên gọi model. Fail fast giúp phát hiện lỗi triển khai sớm.
+If a secret is required in production, avoid using the `optional:` prefix on config import. Using optional can allow the application to keep starting when the secret has not been mounted, only to fail when the first request calls the model. Failing fast helps detect deployment errors early.
 
-Mount secret ở chế độ read-only, giới hạn user/group có quyền đọc và không đưa thư mục secret vào image. Không copy secret file vào thư mục làm việc hoặc log nội dung file khi chẩn đoán.
+Mount secrets in read-only mode, restrict the user/group allowed to read them, and do not bake the secret directory into the image. Do not copy secret files into the working directory or log file contents during diagnostics.
 
-## 6. Secret manager và nền tảng triển khai
+## 6. Secret Managers and Deployment Platforms
 
-Trong production, ưu tiên secret manager hoặc cơ chế quản lý secret gốc của nền tảng:
+In production, prefer a secret manager or the platform's native secret management mechanism:
 
-- Secret manager của cloud provider.
-- Kubernetes Secrets được bảo vệ bằng RBAC và encryption at rest.
+- Cloud provider secret managers.
+- Kubernetes Secrets protected by RBAC and encryption at rest.
 - Docker/Swarm secrets.
-- Vault hoặc hệ thống quản lý credential của tổ chức.
-- Workload identity hoặc cơ chế cấp credential ngắn hạn nếu provider hỗ trợ.
+- Vault or an organization-managed credential system.
+- Workload identity or short-lived credential issuance if supported by the provider.
 
-Luồng điển hình:
+Typical flow:
 
-1. Workload được xác thực với nền tảng.
-2. Workload chỉ được phép đọc secret cần cho service đó.
-3. Nền tảng cấp secret qua file mount hoặc biến môi trường.
-4. Spring Boot bind property khi khởi động.
-5. Ứng dụng sử dụng credential khi gọi provider.
-6. Quyền đọc, lịch sử truy cập và vòng đời secret được quản lý tập trung.
+1. The workload authenticates with the platform.
+2. The workload is permitted to read only the secrets needed for that service.
+3. The platform supplies the secret via a file mount or environment variable.
+4. Spring Boot binds the property at startup.
+5. The application uses the credential when calling the provider.
+6. Read permissions, access history, and secret lifecycle are managed centrally.
 
-Không dùng một key dùng chung cho local, staging và production. Tạo credential riêng để có thể giới hạn quota, thu hồi và điều tra theo môi trường.
+Do not share a single key across local, staging, and production. Create separate credentials so you can limit quotas, revoke, and investigate per environment.
 
-### 6.1. Kubernetes Secret
+### 6.1. Kubernetes Secrets
 
-Kubernetes Secret có thể được mount thành file hoặc inject thành environment variable. Cần cấu hình RBAC để chỉ workload cần thiết được đọc secret; bật encryption at rest cho dữ liệu secret trong etcd theo chính sách cluster; giới hạn quyền truy cập node và namespace.
+A Kubernetes Secret can be mounted as a file or injected as an environment variable. Configure RBAC so only the required workloads can read the secret; enable encryption at rest for secret data in etcd per cluster policy; and restrict node and namespace access.
 
-Không đặt secret trong ConfigMap. Không commit manifest chứa giá trị base64 của secret: base64 là encoding, không phải encryption. Với GitOps, dùng external secret operator hoặc cơ chế mã hóa/secret reference đã được tổ chức phê duyệt.
+Do not place secrets in a ConfigMap. Do not commit manifests containing base64-encoded secret values: base64 is encoding, not encryption. For GitOps, use an external secrets operator or an encryption/secret-reference mechanism approved by your organization.
 
-### 6.2. Workload identity
+### 6.2. Workload Identity
 
-Nếu provider hoặc gateway hỗ trợ identity-based authentication, cân nhắc credential ngắn hạn thay cho API key dài hạn. Khi đó cần cấu hình audience, scope, role binding và thời hạn token đúng. Không tự tạo token trong prompt hoặc để model xử lý quy trình cấp credential.
+If the provider or gateway supports identity-based authentication, consider short-lived credentials instead of long-lived API keys. In that case, configure the audience, scope, role binding, and token lifetime properly. Do not generate tokens inside prompts or let the model handle credential-issuance flows.
 
-## 7. Tạo cấu hình có kiểu và fail fast khi khởi động
+## 7. Creating Typed Configuration and Failing Fast at Startup
 
-Các property riêng của ứng dụng nên được gom bằng `@ConfigurationProperties` thay vì rải nhiều `@Value` ở các class. Cách này giúp nhóm cấu hình, kiểm tra kiểu và áp dụng validation.
+Application-specific properties should be grouped using `@ConfigurationProperties` rather than scattering `@Value` annotations across classes. This helps group configuration, enforce type checking, and apply validation.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Validated
@@ -275,7 +275,7 @@ public record AiRuntimeProperties(
 ) {}
 ~~~
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(AiRuntimeProperties.class)`:
+Register the properties with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(AiRuntimeProperties.class)`:
 
 ~~~java
 @SpringBootApplication
@@ -287,58 +287,58 @@ public class AiApplication {
 }
 ~~~
 
-Ví dụ cần có Jakarta Bean Validation implementation trên classpath. Nếu thiếu property bắt buộc hoặc giá trị ngoài miền, ứng dụng nên thất bại khi khởi động thay vì chạy với cấu hình nửa vời.
+This example requires a Jakarta Bean Validation implementation on the classpath. If a required property is missing or a value is out of range, the application should fail at startup rather than running with a half-valid configuration.
 
-### 7.1. Kiểm tra cấu hình provider bắt buộc
+### 7.1. Validating Required Provider Configuration
 
-Property API key do Spring AI quản lý. Hãy bảo đảm property tương ứng có mặt trong nguồn cấu hình được cấp. Không log giá trị key khi kiểm tra. Có thể kiểm tra trạng thái có/không, nhưng không ghi prefix, suffix hoặc hash của secret ra log trừ khi có quy trình bảo mật cho việc đó.
+API key properties are managed by Spring AI. Ensure the corresponding property is present in the provided configuration sources. Do not log the key value during validation. You may check presence/absence status, but never write a prefix, suffix, or hash of the secret to logs unless there is an explicit security procedure for doing so.
 
-Không dùng default giả như chuỗi rỗng hoặc chuỗi “changeme” trong production. Nếu ứng dụng cần chạy không có provider ở một số môi trường, biểu diễn rõ bằng feature flag và điều kiện tạo bean; đừng để lỗi chỉ xuất hiện khi endpoint đầu tiên được gọi.
+Do not use dummy defaults like an empty string or `"changeme"` in production. If the application needs to run without a provider in some environments, express that explicitly with a feature flag and conditional bean creation; do not let errors appear only when the first endpoint is called.
 
-### 7.2. Giới hạn cấu hình theo capability
+### 7.2. Restricting Configuration by Capability
 
-Validation kiểu dữ liệu không đủ để xác nhận model hỗ trợ cấu hình. Ví dụ, token limit hợp lệ về số học có thể vượt giới hạn model. Khi khởi động hoặc khi deploy:
+Data-type validation is not enough to confirm the model supports a configuration. For example, a numerically valid token limit might exceed the model's limit. At startup or deployment time:
 
-- Kiểm tra provider/model được phép dùng.
-- Đối chiếu token limit và context window.
-- Kiểm tra tính năng streaming/structured output/multimodal cần thiết.
-- Xác định timeout và retry phù hợp.
-- Xác định quota/budget và giới hạn đồng thời.
+- Verify the provider/model is permitted for use.
+- Cross-check token limits and the context window.
+- Verify required streaming/structured output/multimodal features.
+- Determine appropriate timeouts and retries.
+- Determine quota/budget and concurrency limits.
 
-Các kiểm tra capability có thể nằm trong deployment validation hoặc startup check. Tránh gọi model tốn phí ở mỗi lần health check.
+Capability checks can live in deployment validation or a startup check. Avoid making billable model calls on every health check.
 
-## 8. Cấu hình theo môi trường
+## 8. Configuration per Environment
 
-Một bảng cấu hình giúp review khác biệt giữa các môi trường:
+A configuration matrix helps review differences across environments:
 
-| Thành phần | Local | Test/CI | Staging | Production |
+| Component | Local | Test/CI | Staging | Production |
 |---|---|---|---|---|
-| Provider | Mock hoặc sandbox | Fake/mock mặc định | Provider thử nghiệm được phê duyệt | Provider đã được phê duyệt |
-| Credential | Secret cá nhân | Không dùng key production | Key riêng, quota thấp | Key riêng, scope tối thiểu |
-| Model | Model dev phù hợp | Stub hoặc model test khi cần | Model gần production | Model đã xác nhận capability |
-| Timeout | Linh hoạt cho debug | Ngắn và xác định | Gần production | Theo SLO |
-| Retry | Ít lần | Thường tắt với fake | Có giới hạn | Backoff, jitter và budget |
-| Logging | Debug có redaction | Không log secret/prompt thật | Metadata có kiểm soát | Metadata tối thiểu, retention chặt |
-| Dữ liệu | Synthetic/sample | Synthetic | Dữ liệu đã được phê duyệt | Theo policy và quyền truy cập |
+| Provider | Mock or sandbox | Fake/mock by default | Approved test provider | Approved provider |
+| Credential | Personal secret | Do not use production keys | Dedicated key, low quota | Dedicated key, least-privilege scope |
+| Model | Suitable dev model | Stub or test model when needed | Near-production model | Capability-verified model |
+| Timeout | Flexible for debugging | Short and deterministic | Near-production | Aligned with SLO |
+| Retry | Few attempts | Usually disabled with fakes | Bounded | Backoff, jitter, and budget |
+| Logging | Debug with redaction | Do not log real secrets/prompts | Controlled metadata | Minimal metadata, strict retention |
+| Data | Synthetic/sample | Synthetic | Approved data | Subject to policy and access control |
 
-Không dùng production credential để chạy test local hoặc CI. Không gửi dữ liệu khách hàng thật đến provider thử nghiệm nếu chưa được phê duyệt.
+Do not use production credentials to run local or CI tests. Do not send real customer data to experimental providers unless approved.
 
-## 9. Bảo vệ secret trong CI/CD
+## 9. Protecting Secrets in CI/CD
 
-Pipeline build/deploy cần lấy secret từ kho được bảo vệ ở thời điểm deploy:
+Build/deploy pipelines need to fetch secrets from a protected store at deploy time:
 
-- Dùng secret store/credential binding của CI.
-- Giới hạn job và branch nào được phép đọc secret production.
-- Mask giá trị trong log nhưng không dựa vào masking như biện pháp duy nhất.
-- Không ghi secret vào artifact, cache hoặc file build output.
-- Không đưa secret vào build args của Docker.
-- Tách quyền build image và quyền deploy production.
-- Dùng short-lived credential nếu nền tảng hỗ trợ.
-- Audit ai/runner nào đã đọc secret.
+- Use your CI's secret store/credential binding.
+- Restrict which jobs and branches are allowed to read production secrets.
+- Mask values in logs, but do not rely on masking as the sole defense.
+- Do not write secrets into artifacts, caches, or build output files.
+- Do not pass secrets into Docker build args.
+- Separate image-build permissions from production-deploy permissions.
+- Use short-lived credentials if the platform supports them.
+- Audit which users/runners have read secrets.
 
-Build artifact nên giống nhau giữa các môi trường; cấu hình và secret được inject khi chạy. Cách này giảm nguy cơ một image staging vô tình chứa credential production.
+The build artifact should be identical across environments; configuration and secrets are injected at runtime. This reduces the risk of a staging image accidentally containing production credentials.
 
-Ví dụ pipeline chỉ tham chiếu tên secret:
+Example pipeline referencing only secret names:
 
 ~~~yaml
 env:
@@ -346,53 +346,53 @@ env:
   SPRING_PROFILES_ACTIVE: prod
 ~~~
 
-Đây là minh họa cú pháp khái quát; mỗi CI provider có cách tham chiếu secret riêng. Không đặt giá trị thật trong pipeline YAML.
+This illustrates generic syntax; each CI provider has its own way of referencing secrets. Never place real values in pipeline YAML.
 
-## 10. Xoay vòng, thu hồi và phân quyền credential
+## 10. Rotating, Revoking, and Scoping Credentials
 
-API key dài hạn có thể bị lộ qua log, máy developer, image hoặc hệ thống bên thứ ba. Cần quy trình vòng đời:
+Long-lived API keys can be exposed via logs, developer machines, images, or third-party systems. A lifecycle process is needed:
 
-1. Tạo key riêng cho môi trường và workload.
-2. Cấp quyền tối thiểu, quota và budget phù hợp.
-3. Lưu trong secret manager.
-4. Cấp key cho workload qua runtime.
-5. Theo dõi usage và cảnh báo bất thường.
-6. Xoay vòng theo lịch hoặc khi có dấu hiệu lộ.
-7. Thu hồi key cũ sau khi workload dùng key mới thành công.
+1. Create separate keys per environment and workload.
+2. Grant least privilege, appropriate quotas, and budgets.
+3. Store in a secret manager.
+4. Supply keys to workloads at runtime.
+5. Monitor usage and alert on anomalies.
+6. Rotate on schedule or upon signs of exposure.
+7. Revoke old keys after the workload successfully uses the new key.
 
-Khi xoay vòng, tránh thu hồi key cũ trước khi key mới đã được cấp và xác minh. Nếu ứng dụng chỉ đọc secret lúc khởi động, cần restart/rollout có kiểm soát để nạp giá trị mới. Không giả định Spring Boot tự động reload mọi secret mount hoặc provider client tự thay credential đang giữ trong bộ nhớ.
+When rotating, avoid revoking the old key before the new key has been provisioned and verified. If the application only reads secrets at startup, perform a controlled restart/rollout to load the new value. Do not assume Spring Boot automatically reloads every secret mount or that provider clients replace credentials already held in memory.
 
-Nếu nghi ngờ key bị lộ:
+If key exposure is suspected:
 
-- Thu hồi credential bị ảnh hưởng.
-- Cấp key mới và triển khai lại workload.
-- Kiểm tra usage, request bất thường và chi phí.
-- Xác định nguồn rò rỉ và xóa bản sao có thể kiểm soát.
-- Không ghi lại key bị lộ vào ticket hoặc chat hỗ trợ.
+- Revoke the affected credential.
+- Issue a new key and redeploy the workload.
+- Inspect usage, anomalous requests, and costs.
+- Identify the leak source and remove copies you control.
+- Do not paste the exposed key into tickets or support chats.
 
-## 11. Không làm lộ secret qua Actuator, logs và diagnostics
+## 11. Preventing Secret Exposure via Actuator, Logs, and Diagnostics
 
-Spring Boot Actuator có thể cung cấp endpoint thông tin cấu hình và môi trường. Các endpoint như `env` và `configprops` có thể tiết lộ tên property, nguồn cấu hình hoặc giá trị nếu cấu hình exposure/masking không phù hợp.
+Spring Boot Actuator can expose configuration and environment information endpoints. Endpoints such as `env` and `configprops` may reveal property names, configuration sources, or values if exposure/masking settings are misconfigured.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ expose endpoint cần thiết.
-- Bảo vệ bằng authentication/authorization và network policy.
-- Không mở endpoint môi trường/configuration ra internet công khai.
-- Kiểm tra masking/sanitization trên đúng phiên bản Spring Boot.
-- Không log toàn bộ Environment hoặc bean cấu hình có secret.
-- Không in exception/provider request chứa authorization header.
-- Không đưa secret vào trace baggage, metric label hoặc health response.
+- Expose only the endpoints you need.
+- Protect them with authentication/authorization and network policies.
+- Never expose environment/configuration endpoints to the public internet.
+- Verify masking/sanitization on your exact Spring Boot version.
+- Never log the entire `Environment` or configuration beans containing secrets.
+- Never print exceptions/provider requests containing authorization headers.
+- Never place secrets into trace baggage, metric labels, or health responses.
 
-Health endpoint nên trả trạng thái tổng quát, không trả API key, endpoint nội bộ hoặc nguyên nhân chi tiết có thể giúp kẻ tấn công. Diagnostic bundle cần redaction trước khi chia sẻ.
+Health endpoints should return overall status, not API keys, internal endpoints, or detailed causes that could aid an attacker. Diagnostic bundles must be redacted before sharing.
 
-## 12. Kiểm thử cấu hình và secret
+## 12. Testing Configuration and Secrets
 
-Kiểm thử cấu hình phải xác nhận ứng dụng nhận đúng giá trị cho từng môi trường mà không phụ thuộc credential thật.
+Configuration tests must verify that the application receives the right values for each environment without depending on real credentials.
 
-### 12.1. Test binding và validation
+### 12.1. Testing Binding and Validation
 
-Dùng `ApplicationContextRunner` hoặc `@SpringBootTest` với property test:
+Use `ApplicationContextRunner` or `@SpringBootTest` with test properties:
 
 ~~~java
 class AiRuntimePropertiesTest {
@@ -422,97 +422,97 @@ class AiRuntimePropertiesTest {
 }
 ~~~
 
-Test thêm trường hợp thiếu model, timeout null/không hợp lệ, token limit bằng 0 và giá trị vượt giới hạn. Mục tiêu là ứng dụng báo lỗi cấu hình rõ ràng ngay lúc khởi động.
+Also test missing models, null/invalid timeouts, zero token limits, and out-of-bounds values. The goal is for the application to report clear configuration errors right at startup.
 
-### 12.2. Test profile và precedence
+### 12.2. Testing Profiles and Precedence
 
-Tạo test xác nhận:
+Create tests verifying:
 
-- Profile local dùng endpoint/model local.
-- Profile test dùng fake provider hoặc mock bean.
-- Profile staging và production không dùng default model ngoài ý muốn.
-- Biến môi trường/override được áp dụng theo precedence đã dự kiến.
-- Cấu hình production thiếu secret làm deployment fail fast.
+- The local profile uses the local endpoint/model.
+- The test profile uses a fake provider or mock bean.
+- Staging and production profiles do not use unintended default models.
+- Environment variables/overrides are applied with the expected precedence.
+- Production configuration missing a secret makes deployment fail fast.
 
-Không test bằng cách in toàn bộ property source ra log. Assert giá trị không nhạy cảm và chỉ assert secret tồn tại/không tồn tại mà không đọc hoặc in nội dung thật.
+Do not test by printing all property sources to logs. Assert non-sensitive values and assert only secret presence/absence without reading or printing the actual contents.
 
-### 12.3. Test secret không xuất hiện trong log
+### 12.3. Testing That Secrets Never Appear in Logs
 
-Trong test, dùng secret giả duy nhất như `test-secret-never-log`. Ghi log qua test appender, kích hoạt nhánh lỗi provider và xác nhận marker không xuất hiện. Không dùng key thật trong test này.
+In tests, use a unique dummy secret such as `test-secret-never-log`. Capture logs via a test appender, trigger provider error branches, and verify the marker never appears. Never use real keys in this test.
 
-### 12.4. Test provider bằng fake
+### 12.4. Testing Providers with Fakes
 
-Unit/integration test thông thường nên dùng fake `ChatModel` hoặc adapter để kiểm tra luồng ứng dụng. Test gọi provider thật cần được tách riêng, có credential test riêng, quota giới hạn và dữ liệu tổng hợp.
+Routine unit/integration tests should use a fake `ChatModel` or adapter to test application flows. Tests that call real providers must be isolated, use dedicated test credentials, have bounded quotas, and use synthetic data.
 
-Không làm cho build thông thường phụ thuộc API key của developer. Nếu thiếu credential integration, test provider thật có thể được đánh dấu/tag riêng để chỉ chạy trong pipeline phù hợp.
+Do not make regular builds depend on a developer's API key. If integration credentials are absent, real-provider tests can be tagged/marked separately so they run only in the appropriate pipeline.
 
-## 13. Quy trình chuẩn bị một môi trường mới
+## 13. Checklist for Provisioning a New Environment
 
-Khi triển khai một môi trường mới, thực hiện theo trình tự:
+When rolling out a new environment, follow this sequence:
 
-1. Chọn provider và model đã được phê duyệt.
-2. Xác nhận model có capability cần cho ứng dụng.
-3. Chọn base URL/region và network egress được phép.
-4. Tạo credential riêng cho môi trường.
-5. Lưu credential vào secret manager.
-6. Cấp workload identity/quyền đọc secret tối thiểu.
-7. Thiết lập profile và non-secret configuration.
-8. Kiểm tra binding, validation và startup fail-fast.
-9. Chạy smoke test bằng dữ liệu tổng hợp.
-10. Xác minh logs/Actuator không tiết lộ secret.
-11. Theo dõi usage, latency, lỗi và budget sau rollout.
-12. Ghi nhận owner, rotation date và quy trình revoke.
+1. Select an approved provider and model.
+2. Confirm the model has the capabilities required by the application.
+3. Select the base URL/region and permitted network egress.
+4. Create dedicated credentials for the environment.
+5. Store credentials in the secret manager.
+6. Grant workload identity/least-privilege secret read permissions.
+7. Set up profiles and non-secret configuration.
+8. Verify binding, validation, and startup fail-fast behavior.
+9. Run smoke tests with synthetic data.
+10. Verify logs/Actuator do not reveal secrets.
+11. Monitor usage, latency, errors, and budget after rollout.
+12. Record the owner, rotation date, and revocation procedure.
 
-Không bật traffic người dùng thật cho tới khi credential, model, endpoint và policy dữ liệu đã được xác nhận.
+Do not enable real user traffic until credentials, models, endpoints, and data policies have been verified.
 
-## 14. Những lỗi cấu hình thường gặp
+## 14. Common Configuration Mistakes
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Problem | Improvement |
 |---|---|---|
-| Commit API key vào YAML | Secret tồn tại trong Git history và artifact | Dùng secret manager/runtime injection |
-| Dùng chung key mọi môi trường | Khó giới hạn quota và thu hồi | Credential riêng theo workload/environment |
-| Đặt secret trong profile file | Profile không phải secret vault | Profile chỉ chứa non-secret config |
-| Dùng Docker ARG cho API key | Build metadata/layer có thể lưu giá trị | Inject secret lúc runtime |
-| Dùng default model ngầm | Nâng version có thể đổi hành vi | Khai báo model ID rõ ràng |
-| Dùng optional config tree cho secret bắt buộc | Ứng dụng khởi động thiếu credential | Fail fast ở production |
-| Log toàn bộ Environment | Rò rỉ secret | Log metadata đã lọc |
-| Expose Actuator env công khai | Lộ cấu hình nội bộ | Giới hạn endpoint và bảo vệ truy cập |
-| Xoay key nhưng không reload workload | Ứng dụng tiếp tục dùng key cũ | Rollout/reload có kiểm soát |
-| Fallback provider không review | Dữ liệu có thể chuyển sang nơi xử lý khác | Phê duyệt provider/region và test fallback |
+| Committing API keys to YAML | Secrets remain in Git history and artifacts | Use a secret manager/runtime injection |
+| Sharing one key across all environments | Hard to limit quotas and revoke | Dedicated credentials per workload/environment |
+| Putting secrets in profile files | Profiles are not secret vaults | Profiles should contain only non-secret config |
+| Using Docker ARG for API keys | Build metadata/layers can retain values | Inject secrets at runtime |
+| Relying on implicit default models | Version upgrades may change behavior | Declare model IDs explicitly |
+| Using optional config tree for required secrets | Application starts without credentials | Fail fast in production |
+| Logging the entire Environment | Secret leakage | Log filtered metadata |
+| Exposing Actuator env publicly | Internal configuration exposure | Restrict endpoints and protect access |
+| Rotating keys without reloading workloads | Application continues using old key | Controlled rollout/reload |
+| Unreviewed provider fallback | Data may shift to another processing location | Approve provider/region and test fallback |
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercise
 
-Chuẩn bị cấu hình cho một dịch vụ Spring AI chạy local, test và production:
+Prepare configuration for a Spring AI service running in local, test, and production:
 
-1. Tạo `application.yaml` cho cấu hình dùng chung không bí mật.
-2. Tạo profile `local`, `test` và `prod` với khác biệt rõ ràng.
-3. Cấu hình provider/model qua property Spring AI tương ứng.
-4. Tham chiếu API key qua environment variable hoặc config tree.
-5. Tạo `AiRuntimeProperties` bằng `@ConfigurationProperties` và validation.
-6. Viết test binding hợp lệ, thiếu property và giá trị ngoài miền.
-7. Viết test xác nhận profile test không dùng credential production.
-8. Dùng fake provider cho test thông thường.
-9. Tạo secret giả và xác nhận log/diagnostic không in giá trị đó.
-10. Viết runbook ngắn mô tả cách cấp, xoay vòng và thu hồi key.
-11. Kiểm tra container image không chứa file secret hoặc `.env` thật.
-12. Thực hiện smoke test bằng dữ liệu tổng hợp trước khi bật traffic.
+1. Create `application.yaml` for shared non-secret configuration.
+2. Create `local`, `test`, and `prod` profiles with clear differences.
+3. Configure the provider/model via the corresponding Spring AI properties.
+4. Reference the API key via an environment variable or config tree.
+5. Create `AiRuntimeProperties` using `@ConfigurationProperties` and validation.
+6. Write tests for valid binding, missing properties, and out-of-range values.
+7. Write tests verifying the test profile does not use production credentials.
+8. Use a fake provider for regular tests.
+9. Create a dummy secret and verify logs/diagnostics do not print that value.
+10. Write a short runbook describing how to issue, rotate, and revoke keys.
+11. Verify the container image contains no real secret files or `.env`.
+12. Run smoke tests with synthetic data before enabling traffic.
 
-Hoàn thành khi cùng một artifact có thể chạy ở các môi trường bằng cấu hình runtime, ứng dụng từ chối khởi động khi thiếu property bắt buộc và không có secret thật trong source, image, log hoặc test.
+You are done when the same artifact can run across environments via runtime configuration, the application refuses to start when required properties are missing, and no real secrets exist in source, images, logs, or tests.
 
-## 16. Những điểm cần nhớ
+## 16. Key Takeaways
 
-- Externalized configuration cho phép cùng artifact chạy với cấu hình khác nhau.
-- Spring profiles dùng để phân biệt cấu hình môi trường, không phải nơi lưu secret.
-- Provider/model/base URL cần được khai báo rõ và kiểm soát theo môi trường.
-- API key phải được cấp từ secret manager hoặc runtime secret store.
-- Config tree hữu ích khi nền tảng mount secret thành file; secret bắt buộc nên làm ứng dụng fail fast nếu thiếu.
-- Dùng `@ConfigurationProperties` và validation cho cấu hình riêng của ứng dụng.
-- Không commit secret, đưa secret vào Docker build args, log hoặc Actuator công khai.
-- Dùng credential riêng, quyền tối thiểu và quy trình xoay vòng/thu hồi.
-- Test profile, property precedence và provider adapter bằng dữ liệu giả/fake.
-- Chỉ bật traffic sau khi xác minh provider, model, endpoint, credential và policy dữ liệu.
+- Externalized configuration allows the same artifact to run with different configurations.
+- Spring profiles separate environment configurations; they are not a place to store secrets.
+- Providers, models, and base URLs must be declared explicitly and controlled per environment.
+- API keys must be supplied from a secret manager or runtime secret store.
+- Config trees are useful when the platform mounts secrets as files; required secrets should make the application fail fast if missing.
+- Use `@ConfigurationProperties` and validation for application-specific configuration.
+- Never commit secrets or put secrets into Docker build args, logs, or public Actuator endpoints.
+- Use separate credentials, least privilege, and a rotation/revocation process.
+- Test profiles, property precedence, and provider adapters using dummy/fake data.
+- Enable traffic only after verifying the provider, model, endpoint, credentials, and data policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html)

@@ -1,30 +1,30 @@
-# maintenance_info và yêu cầu bảo trì phụ thuộc phiên bản giao thức
+# `maintenance_info` and Protocol-Version-Dependent Maintenance Requests
 
-## Bối cảnh
+## Context
 
-Một service broker theo Open Service Broker API (OSB API) công bố các service và service plan trong catalog. Plan mô tả gói dịch vụ mà Platform có thể cung cấp cho người dùng, chẳng hạn database tiêu chuẩn, database hiệu năng cao hoặc một cụm cache có dung lượng xác định. Sau khi instance được cấp phát, nhà cung cấp có thể cần đưa ra bản bảo trì mới: cập nhật hệ điều hành, vá lỗ hổng, nâng phiên bản engine hoặc thay đổi cấu hình vận hành.
+A service broker following the Open Service Broker API (OSB API) publishes services and service plans in its catalog. A plan describes a service tier that a Platform can provision for users, such as a standard database, a high-performance database, or a cache cluster of fixed capacity. After an instance is provisioned, the provider may need to release a new maintenance update: OS updates, vulnerability patches, engine version upgrades, or operational configuration changes.
 
-OSB API có trường `maintenance_info` trong đối tượng service plan để broker công bố phiên bản bảo trì hiện có. Platform có thể dùng thông tin đó để nhận biết instance đang chạy phiên bản bảo trì cũ và điều phối thao tác cập nhật. Khi gửi yêu cầu cập nhật, Platform có thể cung cấp thông tin bảo trì trước đó trong `previous_values`, giúp broker xác định trạng thái mà instance đang có.
+The OSB API includes a `maintenance_info` field on the service plan object so the broker can publish the currently available maintenance version. The Platform can use that information to detect instances running an older maintenance version and orchestrate updates. When sending an update request, the Platform can provide the prior maintenance info in `previous_values`, helping the broker identify the state the instance is currently in.
 
-Tính năng này liên quan đến hai loại phiên bản độc lập:
+This feature involves two independent version types:
 
-- **Phiên bản bảo trì của plan** nằm trong `maintenance_info.version`, mô tả phiên bản phần mềm hoặc cấu hình dịch vụ mà broker đang cung cấp.
-- **Phiên bản giao thức OSB API** nằm trong header `X-Broker-API-Version`, mô tả hợp đồng HTTP mà Platform dùng để gọi broker.
+- **The plan's maintenance version** in `maintenance_info.version`, describing the software or service configuration version currently offered by the broker.
+- **The OSB API protocol version** in the `X-Broker-API-Version` header, describing the HTTP contract the Platform uses to call the broker.
 
-Broker phải xử lý cả hai thông tin một cách nhất quán. `maintenance_info.version` không thay thế `X-Broker-API-Version`; một giá trị là phiên bản dịch vụ, giá trị còn lại là phiên bản giao thức tích hợp.
+The broker must handle both consistently. `maintenance_info.version` does not replace `X-Broker-API-Version`; one is a service version, while the other is the integration protocol version.
 
-## 1. `maintenance_info` trong service plan
+## 1. `maintenance_info` in Service Plans
 
-`maintenance_info` là một đối tượng metadata tùy chọn trong service plan của catalog. Khi broker cung cấp thông tin bảo trì, đối tượng này mô tả phiên bản bảo trì hiện tại và có thể kèm mô tả thân thiện với người vận hành.
+`maintenance_info` is an optional metadata object inside a catalog service plan. When a broker provides maintenance information, this object describes the current maintenance version and may include an operator-friendly description.
 
-Các thuộc tính chính:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| `version` | Định danh phiên bản bảo trì của plan | Là trường quan trọng để Platform nhận biết có bản bảo trì mới |
-| `description` | Mô tả ngắn về nội dung hoặc mục đích của bản bảo trì | Dùng để hiển thị hoặc hỗ trợ người vận hành; không chứa bí mật |
+| `version` | Identifier of the plan's maintenance version | Key field for the Platform to detect a new maintenance release |
+| `description` | Short description of the maintenance release's contents or purpose | Used for display or operator support; must not contain secrets |
 
-Ví dụ catalog response rút gọn:
+Simplified catalog response example:
 
 ~~~json
 {
@@ -51,31 +51,31 @@ Ví dụ catalog response rút gọn:
 }
 ~~~
 
-Trong ví dụ, `14.8.2` là phiên bản bảo trì do broker công bố cho plan `postgres-standard`. Nó có thể biểu diễn phiên bản engine, bản phát hành image hoặc một mã phiên bản bảo trì được broker quản lý. Ý nghĩa cụ thể phải nhất quán trong toàn bộ vòng đời của plan.
+In the example, `14.8.2` is the maintenance version published by the broker for the `postgres-standard` plan. It can represent an engine version, an image release, or a broker-managed maintenance version identifier. Its specific meaning must remain consistent across the entire lifecycle of the plan.
 
-Nếu broker không có thông tin bảo trì để công bố, không cần tự tạo một giá trị giả. Có thể bỏ trường `maintenance_info` theo schema của OSB API mà broker triển khai. Khi trường này được công bố, `version` phải có giá trị hợp lệ theo hợp đồng; `description` có thể được dùng để giải thích thay đổi.
+If the broker has no maintenance info to publish, do not fabricate a dummy value. You can omit `maintenance_info` per the OSB API schema the broker implements. When the field is published, `version` must hold a valid value per the contract; `description` can be used to explain the change.
 
-### Quy tắc quản lý phiên bản bảo trì
+### Rules for Managing Maintenance Versions
 
-Một giá trị `maintenance_info.version` nên nhận diện duy nhất một bản bảo trì có ý nghĩa. Khi có bản phát hành mới cần áp dụng cho các instance đang chạy, broker cập nhật giá trị trong catalog. Nên sử dụng quy ước phiên bản rõ ràng, có thứ tự và đáp ứng định dạng mà phiên bản OSB API đang hỗ trợ; Semantic Versioning là lựa chọn dễ hiểu khi bản phát hành có cấu trúc major/minor/patch.
+A `maintenance_info.version` value should uniquely identify a meaningful maintenance release. When a new release must be rolled out to running instances, the broker updates the value in the catalog. Use a clear, ordered versioning convention compliant with the format supported by the OSB API version in use; Semantic Versioning is an intuitive choice when releases follow a major/minor/patch structure.
 
-Ví dụ chuỗi thay đổi:
+Example change progression:
 
-| Thời điểm | `maintenance_info.version` | Mô tả |
+| Stage | `maintenance_info.version` | Description |
 |---|---|---|
-| Ban đầu | `14.8.1` | Bản engine và image đang triển khai |
-| Có bản vá | `14.8.2` | Vá lỗi bảo mật và cập nhật chứng thư |
-| Có nâng cấp tương thích | `14.9.0` | Bổ sung bản vá và thay đổi cấu hình mặc định |
+| Initial | `14.8.1` | Currently deployed engine and image release |
+| Patch available | `14.8.2` | Security patches and certificate renewal |
+| Compatible upgrade | `14.9.0` | Additional patches and updated default settings |
 
-Không thay đổi `version` chỉ vì mô tả được viết lại hoặc catalog được triển khai lại. Ngược lại, khi nội dung bảo trì thực sự thay đổi và broker muốn Platform nhận biết một bản mới, cần cập nhật version theo quy ước đã thống nhất. Tránh tái sử dụng version cũ cho nội dung khác vì Platform có thể không phát hiện được bản phát hành mới.
+Do not change `version` merely because the description text was reworded or the catalog was redeployed. Conversely, when maintenance contents actually change and the broker wants the Platform to recognize a new release, increment the version according to the agreed convention. Avoid reusing an old version for different contents because the Platform might fail to detect the new release.
 
-`description` nên ngắn, có ý nghĩa với người vận hành và không tiết lộ chi tiết nhạy cảm như CVE chưa công bố, địa chỉ nội bộ, credential hoặc thông tin cấu hình bí mật. Nếu cần mô tả chi tiết, hãy dùng hệ thống quản lý thay đổi hoặc tài liệu phát hành có kiểm soát truy cập.
+`description` should be short, meaningful to operators, and must not disclose sensitive details such as unpatched CVEs, internal addresses, credentials, or secret configuration data. If detailed notes are needed, use a change management system or access-controlled release notes.
 
-## 2. Platform nhận biết bản bảo trì mới như thế nào?
+## 2. How Does the Platform Detect a New Maintenance Release?
 
-Platform đọc catalog từ endpoint `GET /v2/catalog`. Khi catalog được làm mới, Platform có thể so sánh `maintenance_info.version` của từng plan với phiên bản bảo trì mà nó ghi nhận cho các instance đã cấp phát. Nếu phiên bản plan mới hơn phiên bản instance đang chạy, Platform có thể đánh dấu instance có bản bảo trì sẵn sàng.
+The Platform reads the catalog from `GET /v2/catalog`. When the catalog refreshes, the Platform can compare each plan's `maintenance_info.version` with the maintenance version it recorded for provisioned instances. If the plan's version is newer than the version the instance is running, the Platform can flag the instance as having maintenance available.
 
-Quy trình khái quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -84,26 +84,26 @@ sequenceDiagram
     participant O as Operator
     participant S as Service Instance
 
-    B-->>P: GET /v2/catalog (maintenance_info.version mới)
-    P->>P: So sánh phiên bản plan với instance
-    P-->>O: Thông báo có bản bảo trì
-    O->>P: Yêu cầu cập nhật instance
+    B-->>P: GET /v2/catalog (new maintenance_info.version)
+    P->>P: Compare plan version with instance
+    P-->>O: Notify maintenance available
+    O->>P: Request instance update
     P->>B: PATCH /v2/service_instances/{id}
-    Note over P,B: previous_values.maintenance_info chứa phiên bản trước đó
-    B->>S: Điều phối cập nhật theo policy của broker
-    S-->>B: Kết quả bảo trì
-    B-->>P: 200 OK hoặc 202 Accepted
+    Note over P,B: previous_values.maintenance_info contains the prior version
+    B->>S: Orchestrate update per broker policy
+    S-->>B: Maintenance result
+    B-->>P: 200 OK or 202 Accepted
 ~~~
 
-Catalog chỉ công bố trạng thái phiên bản và khả năng của plan. Việc Platform tự động thông báo, yêu cầu người dùng xác nhận hay lên lịch bảo trì phụ thuộc vào nền tảng và chính sách vận hành. Broker không nên giả định rằng thay đổi catalog sẽ tự động nâng cấp mọi instance ngay lập tức.
+The catalog only advertises the version status and plan capabilities. Whether the Platform automatically notifies users, asks for confirmation, or schedules maintenance depends on the platform and operational policy. The broker should not assume that updating the catalog automatically upgrades all instances right away.
 
-Đối với broker, việc công bố version mới có nghĩa là có một bản bảo trì có thể được áp dụng. Nó không có nghĩa mọi instance đã được cập nhật. Broker cần lưu phiên bản thực tế của từng instance và cập nhật giá trị đó sau khi thao tác bảo trì thành công.
+For the broker, publishing a new version means a maintenance release is available to apply. It does not mean every instance has already been updated. The broker must store each instance's actual version and update that value after the maintenance operation succeeds.
 
-## 3. `previous_values.maintenance_info` trong yêu cầu update
+## 3. `previous_values.maintenance_info` in Update Requests
 
-Khi Platform gọi endpoint cập nhật service instance, phần `previous_values` có thể chứa thông tin trạng thái trước cập nhật. Với bảo trì, Platform có thể gửi `previous_values.maintenance_info` để cho broker biết phiên bản bảo trì mà Platform ghi nhận ở instance trước thao tác.
+When the Platform calls the service instance update endpoint, `previous_values` can carry pre-update state information. For maintenance, the Platform can send `previous_values.maintenance_info` to tell the broker which maintenance version the Platform recorded on the instance prior to the operation.
 
-Ví dụ request:
+Request example:
 
 ~~~http
 PATCH /v2/service_instances/db-instance-42?accepts_incomplete=true HTTP/1.1
@@ -129,65 +129,65 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là ví dụ minh họa cho luồng update cùng plan để áp dụng maintenance release. `previous_values.maintenance_info.version` là thông tin phiên bản trước đó mà Platform gửi; nó không phải phiên bản đích. Broker xác định phiên bản đích từ trạng thái catalog hiện tại và chính sách bảo trì của mình.
+This illustrates a same-plan update flow to apply a maintenance release. `previous_values.maintenance_info.version` is the prior version sent by the Platform; it is not the target version. The broker determines the target version from its current catalog state and maintenance policy.
 
-Broker nên thực hiện các bước sau:
+The broker should perform the following steps:
 
-1. Xác thực request và kiểm tra phiên bản OSB API.
-2. Tải instance theo `instance_id` cùng phạm vi tenant/platform; xác minh quyền sở hữu.
-3. Đọc service và plan hiện tại từ mô hình catalog của broker.
-4. Đối chiếu `previous_values.maintenance_info` với phiên bản broker đã lưu cho instance.
-5. Xác định bản bảo trì đích hiện đang được công bố và có thể áp dụng cho instance.
-6. Kiểm tra điều kiện tương thích, cửa sổ bảo trì, backup, quota và chính sách downtime.
-7. Tạo operation và điều phối cập nhật đồng bộ hoặc bất đồng bộ.
-8. Chỉ ghi phiên bản bảo trì mới vào instance sau khi quá trình cập nhật đã thành công.
+1. Authenticate the request and validate the OSB API version.
+2. Load the instance by `instance_id` along with tenant/platform scope; verify ownership.
+3. Read the current service and plan from the broker's catalog model.
+4. Reconcile `previous_values.maintenance_info` against the version stored by the broker for the instance.
+5. Determine the target maintenance release currently published and applicable to the instance.
+6. Check compatibility conditions, maintenance windows, backups, quotas, and downtime policies.
+7. Create an operation and orchestrate synchronous or asynchronous updating.
+8. Record the new maintenance version on the instance only after the update process succeeds.
 
-`previous_values` là dữ liệu mô tả trạng thái trước đó, không phải nguồn dữ liệu đáng tin cậy duy nhất. Broker cần đối chiếu với bản ghi nội bộ của instance để phát hiện request cũ, retry hoặc dữ liệu không còn đồng bộ. Không được chỉ tin version do caller gửi để quyết định rằng instance đã chạy một bản phát hành nào đó.
+`previous_values` describes prior state, not the sole authoritative data source. The broker must cross-check against its internal instance record to detect stale requests, retries, or out-of-sync data. Never trust the caller-supplied version alone to conclude that an instance is already running a given release.
 
-## 4. Phân biệt maintenance update và plan update
+## 4. Distinguishing Maintenance Updates from Plan Updates
 
-Một service instance có thể được cập nhật vì nhiều lý do: đổi plan, thay đổi tham số cấu hình hoặc áp dụng bản bảo trì mới trong cùng plan. Các trường hợp này dùng chung endpoint update nhưng mang ý nghĩa nghiệp vụ khác nhau.
+A service instance can be updated for several reasons: switching plans, changing configuration parameters, or applying a new maintenance release within the same plan. These cases share the update endpoint yet carry different business meanings.
 
-| Trường hợp | `plan_id` | `maintenance_info.version` | Mục tiêu |
+| Case | `plan_id` | `maintenance_info.version` | Goal |
 |---|---|---|---|
-| Đổi plan | Có thể thay đổi | Có thể thay đổi theo plan đích | Chuyển instance sang gói dịch vụ khác |
-| Đổi tham số | Thường giữ nguyên | Thường giữ nguyên | Thay đổi cấu hình instance |
-| Bảo trì trong cùng plan | Giữ nguyên | Chuyển từ bản cũ sang bản mới | Vá lỗi hoặc nâng cấp thành phần vận hành |
+| Plan change | May change | May change per target plan | Move instance to a different service tier |
+| Parameter change | Usually unchanged | Usually unchanged | Modify instance configuration |
+| Same-plan maintenance | Unchanged | Moves from old version to new version | Patch bugs or upgrade operational components |
 
-Thuộc tính `plan_updateable` trong catalog mô tả khả năng cập nhật plan theo hợp đồng OSB API. Nó không phải phiên bản bảo trì và không nên được dùng để lưu trạng thái bảo trì của instance. Khi thiết kế broker, cần tách policy đổi plan khỏi policy áp dụng maintenance release, dù cả hai có thể đi qua cùng service update.
+The `plan_updateable` attribute in the catalog describes plan update support under the OSB API contract. It is not a maintenance version and should not be used to store an instance's maintenance state. When designing the broker, separate plan-change policy from maintenance-release application policy, even if both flow through the same service update.
 
-Ví dụ: instance `db-instance-42` đang dùng plan `postgres-standard`, maintenance version `14.8.1`. Broker công bố `14.8.2`. Khi Platform yêu cầu bảo trì, `plan_id` vẫn là `postgres-standard`; broker tạo backup, nâng image hoặc engine, chạy kiểm tra sau nâng cấp rồi ghi version mới `14.8.2`. Đây không phải thao tác chuyển sang plan `postgres-premium`.
+For example, instance `db-instance-42` is on plan `postgres-standard`, maintenance version `14.8.1`. The broker publishes `14.8.2`. When the Platform requests maintenance, `plan_id` remains `postgres-standard`; the broker takes a backup, upgrades the image or engine, runs post-upgrade checks, and then records the new version `14.8.2`. This is not a switch to the `postgres-premium` plan.
 
-## 5. Yêu cầu phiên bản giao thức OSB API
+## 5. OSB API Protocol Version Requirements
 
-Không phải mọi Platform đều hiểu mọi trường hoặc hành vi được bổ sung trong các minor version của OSB API. Vì vậy, broker cần xác định tính năng giao thức mà mình sử dụng và phiên bản tối thiểu mà tính năng đó yêu cầu.
+Not every Platform understands every field or behavior introduced across OSB API minor versions. Therefore, the broker must identify which protocol features it uses and the minimum version required by each feature.
 
-Header `X-Broker-API-Version` cho biết phiên bản API Platform đang sử dụng. Broker cần đọc và xác thực header trên request OSB API trước khi gọi service nghiệp vụ. Khi triển khai tính năng phụ thuộc vào một minor version mới, policy cần xác minh Platform khai báo phiên bản đủ mới theo đặc tả OSB API tương ứng.
+The `X-Broker-API-Version` header indicates which API version the Platform is using. The broker must read and validate this header on OSB API requests before invoking business services. When implementing a feature that depends on a newer minor version, policy must verify the Platform declares a sufficiently recent version per the corresponding OSB API specification.
 
-Quy tắc quan trọng:
+Important rules:
 
-- Không suy ra phiên bản OSB API từ phiên bản Spring Boot hoặc phiên bản dependency `spring-cloud-open-service-broker`.
-- Không so sánh `maintenance_info.version` với `X-Broker-API-Version`; hai giá trị có miền ý nghĩa khác nhau.
-- Không yêu cầu Platform dùng đúng một minor version nếu request vẫn tương thích với hợp đồng mà broker triển khai.
-- Chỉ đặt mức phiên bản tối thiểu khi broker thật sự cần một trường hoặc hành vi giao thức được bổ sung ở phiên bản đó.
-- Kiểm tra phiên bản trước khi ghi operation, cập nhật instance hoặc gọi provider.
+- Do not infer the OSB API version from the Spring Boot version or the `spring-cloud-open-service-broker` dependency version.
+- Do not compare `maintenance_info.version` with `X-Broker-API-Version`; the two values belong to different semantic domains.
+- Do not force the Platform to use an exact minor version if the request remains compatible with the contract implemented by the broker.
+- Set a minimum version only when the broker truly requires a field or protocol behavior introduced in that version.
+- Validate the version before persisting operations, updating instances, or calling providers.
 
-### Xác định minimum API version
+### Determining the Minimum API Version
 
-Mỗi tính năng được sử dụng cần có một bản ghi trong ma trận tương thích nội bộ:
+Each feature used should have an entry in an internal compatibility matrix:
 
-| Tính năng | Nguồn hợp đồng | Cách kiểm tra |
+| Feature | Contract Source | How to Verify |
 |---|---|---|
-| `maintenance_info` trong catalog plan | Schema catalog của OSB API | Xác định minor version đầu tiên định nghĩa trường và schema của phiên bản broker hỗ trợ |
-| `previous_values.maintenance_info` trong update request | Schema update service instance | Xác định minor version đầu tiên cho phép Platform gửi dữ liệu này |
-| Async update và `last_operation` | Hợp đồng async operation | Xác minh Platform chấp nhận incomplete operation và broker triển khai polling |
-| Trường hoặc hành vi bổ sung khác | Đúng phần tương ứng trong OSB API specification | Ghi rõ phiên bản tối thiểu và endpoint chịu ảnh hưởng |
+| `maintenance_info` in catalog plan | OSB API catalog schema | Identify the first minor version defining the field and the schema supported by the broker version |
+| `previous_values.maintenance_info` in update request | Service instance update schema | Identify the first minor version allowing the Platform to send this data |
+| Async update and `last_operation` | Async operation contract | Verify the Platform accepts incomplete operations and the broker implements polling |
+| Other additional fields or behaviors | Corresponding section of the OSB API specification | Explicitly document the minimum version and affected endpoints |
 
-Các giá trị phiên bản tối thiểu phải được lấy từ revision chính thức của OSB API mà dự án chọn làm chuẩn. Không đoán mốc phiên bản dựa trên số phiên bản thư viện Java. Khi nâng cấp thư viện, cần kiểm tra release note và schema để xác định khả năng giao thức thực tế.
+Minimum version values must be taken from the official OSB API revision chosen as the project's baseline. Do not guess version milestones from Java library version numbers. When upgrading libraries, check release notes and schemas to verify actual protocol capabilities.
 
-Nếu request thiếu `X-Broker-API-Version` hoặc giá trị sai định dạng, broker có thể trả `400 Bad Request` theo hợp đồng. Nếu request có định dạng hợp lệ nhưng Platform dùng phiên bản thấp hơn mức tối thiểu bắt buộc cho tính năng mà broker cần, broker có thể trả `412 Precondition Failed` với thông báo yêu cầu nâng cấp. Response nên giúp Platform operator xác định phiên bản cần thiết.
+If a request lacks `X-Broker-API-Version` or has a malformed value, the broker may return `400 Bad Request` per the contract. If the request is well-formed yet the Platform uses a version lower than the minimum required for a feature the broker needs, the broker may return `412 Precondition Failed` with an upgrade-required message. The response should help Platform operators identify the required version.
 
-Ví dụ lỗi phiên bản:
+Version error example:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -199,11 +199,11 @@ Content-Type: application/json
 }
 ~~~
 
-`UnsupportedApiVersion` là mã lỗi minh họa do broker định nghĩa. Khi áp dụng thực tế, mô tả nên nêu phiên bản tối thiểu cụ thể đã được xác minh từ hợp đồng mà broker triển khai.
+`UnsupportedApiVersion` is an illustrative error code defined by the broker. In production usage, the description should state the exact minimum version verified from the contract the broker implements.
 
-### Kiểm tra phiên bản theo tính năng
+### Feature-Based Version Checking
 
-Broker có thể tổ chức policy tập trung thay vì rải các điều kiện so sánh header trong từng service:
+The broker can organize policy centrally instead of scattering header comparisons across individual services:
 
 ~~~java
 record OsbApiVersion(int major, int minor)
@@ -233,13 +233,13 @@ void requireFeatureVersion(
 }
 ~~~
 
-Đây là mã mô hình hóa, không phải class có sẵn của Spring Cloud Open Service Broker. Bảng `OsbFeature` giúp gắn yêu cầu phiên bản với tính năng; cấu hình `minimumVersion` phải lấy từ OSB API specification đã chọn. Parser thực tế cần kiểm tra định dạng `MAJOR.MINOR`, giới hạn số nguyên và xử lý major version riêng.
+This is modeling code, not built-in classes from Spring Cloud Open Service Broker. The `OsbFeature` enum ties version requirements to features; `minimumVersion` values must come from the chosen OSB API specification. A real parser must validate `MAJOR.MINOR` syntax, integer bounds, and handle major versions separately.
 
-## 6. Thiết kế dữ liệu maintenance trong broker
+## 6. Designing Maintenance Data in the Broker
 
-Để xử lý update đáng tin cậy, broker nên lưu cả phiên bản bảo trì mà catalog đang công bố và phiên bản thực tế đã áp dụng trên từng instance.
+To process updates reliably, the broker should store both the maintenance version currently published in the catalog and the actual version applied to each instance.
 
-Một mô hình dữ liệu rút gọn:
+A simplified data model:
 
 ~~~text
 ServicePlan
@@ -269,42 +269,42 @@ ServiceOperation
   errorCode
 ~~~
 
-`ServicePlan.maintenanceVersion` là phiên bản broker công bố trong catalog. `ServiceInstance.appliedMaintenanceVersion` là phiên bản đã được áp dụng thành công cho instance. `ServiceOperation` lưu nguồn, đích và tiến trình để có thể retry, polling và audit.
+`ServicePlan.maintenanceVersion` is the version the broker publishes in the catalog. `ServiceInstance.appliedMaintenanceVersion` is the version successfully applied to the instance. `ServiceOperation` stores source, target, and progress to support retries, polling, and auditing.
 
-Không cập nhật `appliedMaintenanceVersion` ngay khi nhận request. Nếu broker ghi phiên bản mới trước khi provider nâng cấp xong, Platform và broker có thể tin rằng instance đã được bảo trì trong khi tài nguyên thực tế vẫn ở phiên bản cũ. Chỉ cập nhật trường này sau khi mọi bước bắt buộc hoàn tất và kết quả đã được xác minh.
+Do not update `appliedMaintenanceVersion` immediately upon receiving the request. If the broker records the new version before the provider finishes upgrading, both the Platform and broker may believe the instance has been maintained while the underlying resource remains on the old version. Update this field only after all mandatory steps finish and the outcome is verified.
 
-### Instance cũ chưa có maintenance version
+### Legacy Instances Without a Maintenance Version
 
-Trong quá trình đưa `maintenance_info` vào broker đang vận hành, nhiều instance có thể được tạo trước khi broker lưu phiên bản bảo trì. Giá trị null khi đó có nghĩa là chưa biết hoặc chưa được ghi nhận, không nhất thiết là `0.0.0`.
+When introducing `maintenance_info` into a running broker, many instances may have been created before the broker tracked maintenance versions. A null value then means unknown or unrecorded, not necessarily `0.0.0`.
 
-Broker cần có chính sách chuyển đổi:
+The broker needs a transition policy:
 
-- Đối chiếu dữ liệu provider hoặc metadata đã lưu để xác định phiên bản thực tế.
-- Nếu không thể xác định, đánh dấu trạng thái `UNKNOWN` hoặc cần reconcile.
-- Chỉ áp dụng maintenance update sau khi đã xác định điểm xuất phát an toàn.
-- Có thể thực hiện một lần đồng bộ metadata riêng nếu không cần thay đổi tài nguyên.
-- Ghi audit về nguồn dữ liệu và kết quả reconcile.
+- Reconcile against provider data or stored metadata to determine the actual version.
+- If it cannot be determined, mark the state as `UNKNOWN` or reconciliation-needed.
+- Apply a maintenance update only after establishing a safe starting point.
+- Optionally run a dedicated metadata sync pass if no resource changes are required.
+- Write audit logs capturing the data source and reconciliation outcome.
 
-Không tự động coi mọi instance thiếu version là đang chạy phiên bản cũ nhất. Điều đó có thể làm broker chạy lại migration không cần thiết hoặc bỏ qua bước chuẩn bị quan trọng.
+Do not automatically assume every instance missing a version is running the oldest version. That could cause the broker to rerun unnecessary migrations or skip critical preparation steps.
 
-## 7. Quy trình bảo trì đồng bộ và bất đồng bộ
+## 7. Synchronous and Asynchronous Maintenance Workflows
 
-Một bản bảo trì có thể yêu cầu restart, backup, chuyển dữ liệu hoặc rolling update. Nếu thao tác hoàn tất nhanh và nằm trong timeout request, broker có thể xử lý đồng bộ. Nếu công việc kéo dài, broker nên dùng asynchronous operation khi Platform cho phép.
+A maintenance release may require restarts, backups, data migrations, or rolling updates. If the task completes quickly within request timeouts, the broker can process it synchronously. If the work takes longer, the broker should use an asynchronous operation when the Platform allows it.
 
-### Luồng đồng bộ
+### Synchronous Flow
 
-1. Nhận update request và xác thực API version.
-2. Kiểm tra quyền, trạng thái instance và version nguồn.
-3. Tính version đích từ plan hiện tại.
-4. Thực hiện backup hoặc pre-check.
-5. Gọi provider để nâng cấp tài nguyên.
-6. Chạy health check và kiểm tra tương thích.
-7. Lưu `appliedMaintenanceVersion` mới và kết thúc operation.
-8. Trả response thành công theo hợp đồng OSB API.
+1. Receive the update request and validate the API version.
+2. Check authorization, instance state, and source version.
+3. Resolve the target version from the current plan.
+4. Perform backups or pre-checks.
+5. Call the provider to upgrade resources.
+6. Run health checks and compatibility verification.
+7. Persist the new `appliedMaintenanceVersion` and close the operation.
+8. Return a success response per the OSB API contract.
 
-### Luồng bất đồng bộ
+### Asynchronous Flow
 
-Nếu cần xử lý nền, broker tạo operation bền vững và trả `202 Accepted` khi request được chấp nhận. Worker thực hiện backup, nâng cấp, kiểm tra và cập nhật trạng thái. Platform gọi endpoint `last_operation` để đọc tiến độ cho đến khi operation kết thúc.
+If background processing is needed, the broker creates a durable operation and returns `202 Accepted` once the request is accepted. A worker executes backups, upgrades, checks, and state updates. The Platform polls the `last_operation` endpoint for progress until the operation finishes.
 
 ~~~mermaid
 sequenceDiagram
@@ -332,101 +332,101 @@ sequenceDiagram
     B-->>P: in progress / succeeded / failed
 ~~~
 
-Khi sử dụng hàng đợi, nên ghi operation và outbox event trong cùng transaction để tránh mất lệnh bảo trì sau khi database commit. Worker cần xử lý thông điệp theo cơ chế at-least-once một cách idempotent. Nếu worker bị dừng giữa chừng, broker phải có thể xác định bước cuối cùng đã hoàn tất và tiếp tục hoặc reconcile an toàn.
+When using a queue, write the operation and outbox event in the same transaction to avoid losing the maintenance command after the database commits. The worker must process messages idempotently under at-least-once delivery. If a worker stops mid-way, the broker must be able to identify the last completed step and safely resume or reconcile.
 
-## 8. Idempotency, retry và an toàn dữ liệu
+## 8. Idempotency, Retries, and Data Safety
 
-Platform có thể gửi lại PATCH khi không nhận được response. Worker cũng có thể nhận lại cùng một sự kiện khi hàng đợi retry. Broker cần nhận diện cùng một yêu cầu bảo trì để không chạy migration hoặc restart lặp gây hỏng dữ liệu.
+The Platform may resend `PATCH` when it does not receive a response. A worker may also receive the same event again when the queue retries. The broker must recognize the same maintenance request so it does not rerun migrations or restarts that could corrupt data.
 
-Một khóa idempotency nội bộ có thể kết hợp:
+An internal idempotency key can combine:
 
-- Phạm vi Platform và `instance_id`.
-- Loại operation (maintenance update).
-- Version nguồn và version đích.
-- Request identity hoặc operation ID nếu có.
+- Platform scope and `instance_id`.
+- Operation type (maintenance update).
+- Source version and target version.
+- Request identity or operation ID if present.
 
-Khi nhận lại request:
+When receiving a duplicate request:
 
-- Nếu cùng version đích đã hoàn tất, trả kết quả hiện có theo hợp đồng.
-- Nếu operation cùng mục tiêu đang chạy, trả thông tin operation hiện có.
-- Nếu instance đang chạy operation khác, áp dụng chính sách xung đột hoặc tuần tự hóa.
-- Nếu version nguồn trong `previous_values` không khớp bản ghi nội bộ, kiểm tra trạng thái và trả lỗi phù hợp thay vì ghi đè dữ liệu.
-- Nếu provider đã nâng cấp nhưng broker chưa lưu kết quả, thực hiện reconcile trước khi gọi lại thao tác có side effect.
+- If the same target version already succeeded, return the existing result per contract.
+- If an operation with the same target is already running, return the existing operation info.
+- If the instance is running a different operation, apply conflict policy or serialization.
+- If the source version in `previous_values` mismatches the internal record, inspect state and return an appropriate error instead of overwriting data.
+- If the provider already upgraded while the broker failed to save the result, reconcile before re-invoking side-effecting steps.
 
-Trước bảo trì có ảnh hưởng dữ liệu, broker nên kiểm tra backup, khả năng phục hồi và giới hạn downtime. Với migration không thể rollback, cần thiết kế forward recovery hoặc quy trình phục hồi riêng. Không đánh dấu operation thành công chỉ vì API provider trả về HTTP 2xx; cần kiểm tra tài nguyên thực tế đạt trạng thái mong muốn.
+Before data-impacting maintenance, the broker should verify backups, recovery capability, and downtime limits. For non-rollbackable migrations, design forward recovery or a dedicated recovery procedure. Never mark an operation succeeded merely because the provider API returned HTTP 2xx; verify the actual resource reached the desired state.
 
-## 9. Bảo mật và kiểm soát vận hành
+## 9. Security and Operational Controls
 
-`maintenance_info.description` có thể được hiển thị cho operator hoặc người dùng cuối, do đó không chứa dữ liệu bí mật. Request update cần được xác thực và kiểm tra quyền sở hữu instance. Broker phải bảo vệ credential provider, dữ liệu backup, connection string và log thao tác.
+`maintenance_info.description` may be shown to operators or end users, so it must not contain secrets. Update requests must be authenticated and checked for instance ownership. The broker must protect provider credentials, backup data, connection strings, and operation logs.
 
-Các kiểm soát nên có:
+Recommended controls:
 
-- Chỉ Platform/caller được ủy quyền mới được yêu cầu maintenance update.
-- Kiểm tra tenant, service instance và plan trước khi thực hiện.
-- Dùng TLS giữa Platform và broker, cũng như giữa broker và provider.
-- Không ghi token, password, connection string hoặc nội dung backup vào log.
-- Có giới hạn concurrency để tránh bảo trì đồng thời quá nhiều instance.
-- Hỗ trợ maintenance window hoặc policy tránh giờ cao điểm nếu sản phẩm yêu cầu.
-- Ghi audit ai/Platform nào yêu cầu, version nguồn, version đích, operation ID và kết quả.
-- Giám sát tỷ lệ thất bại, thời gian nâng cấp và số instance còn ở version cũ.
+- Only authorized Platforms/callers may request maintenance updates.
+- Verify tenant, service instance, and plan before execution.
+- Use TLS between the Platform and broker, as well as between the broker and provider.
+- Do not log tokens, passwords, connection strings, or backup contents.
+- Enforce concurrency limits to avoid maintaining too many instances simultaneously.
+- Support maintenance windows or peak-hour avoidance policies if required by the product.
+- Audit who/which Platform requested the update, source version, target version, operation ID, and outcome.
+- Monitor failure rates, upgrade durations, and the count of instances still on older versions.
 
-Một broker phục vụ nhiều Platform cần lưu đúng phạm vi instance. Cùng một `instance_id` có thể tồn tại ở các Platform khác nhau; khóa dữ liệu và idempotency nên bao gồm định danh Platform để không áp dụng nhầm bản bảo trì cho tenant khác.
+A broker serving multiple Platforms must store instance scopes accurately. The same `instance_id` may exist across different Platforms; data keys and idempotency keys should include the Platform identifier so maintenance is never mistakenly applied to another tenant.
 
-## 10. Tích hợp với Spring Cloud Open Service Broker
+## 10. Integrating with Spring Cloud Open Service Broker
 
-Trong ứng dụng Spring Cloud Open Service Broker, framework cung cấp các endpoint và request/response model của OSB API. Ứng dụng triển khai service quản lý service instance để xử lý update. Cấu hình catalog cần cung cấp plan có `maintenance_info` theo mô hình và API của đúng phiên bản thư viện đang dùng.
+In a Spring Cloud Open Service Broker application, the framework provides the OSB API endpoints and request/response models. The application implements the service instance management service to handle updates. Catalog configuration must supply plans carrying `maintenance_info` using the model and API of the exact library version in use.
 
-Một cách tổ chức lớp ứng dụng:
+One way to structure application layers:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Catalog configuration/service | Công bố service plan và `maintenance_info` hiện tại |
-| OSB protocol boundary | Kiểm tra `X-Broker-API-Version` và schema request |
-| Service instance update handler | Nhận update request, đọc `previous_values`, kiểm tra policy |
-| Maintenance application service | Điều phối backup, migration, version state và operation |
-| Repository | Lưu version của plan, version đã áp dụng và lịch sử operation |
-| Infrastructure adapter | Thực hiện nâng cấp trên database engine, Kubernetes hoặc cloud provider |
+| Catalog configuration/service | Publishes service plans and current `maintenance_info` |
+| OSB protocol boundary | Validates `X-Broker-API-Version` and request schemas |
+| Service instance update handler | Receives update requests, reads `previous_values`, checks policy |
+| Maintenance application service | Orchestrates backups, migrations, version state, and operations |
+| Repository | Stores plan versions, applied versions, and operation history |
+| Infrastructure adapter | Executes upgrades on database engines, Kubernetes, or cloud providers |
 
-Không nên để catalog service tự sửa trạng thái instance hoặc để adapter Kubernetes quyết định chính sách tương thích OSB. Catalog công bố phiên bản đích; application service quyết định cách áp dụng; adapter chỉ thực thi thao tác hạ tầng theo lệnh đã được chuẩn hóa.
+Do not let the catalog service mutate instance state or let the Kubernetes adapter decide OSB compatibility policy. The catalog publishes the target version; the application service decides how to apply it; the adapter only executes infrastructure actions from normalized commands.
 
-Tên builder hoặc constructor để gắn `maintenance_info` có thể thay đổi theo phiên bản Spring Cloud Open Service Broker. Hãy dùng API được tài liệu của dependency đang cài đặt hỗ trợ. Các ví dụ JSON và mô hình dữ liệu trong bài mô tả hợp đồng OSB và kiến trúc ứng dụng, không phải chữ ký Java cụ thể của mọi phiên bản thư viện.
+Builder or constructor names for attaching `maintenance_info` may vary across Spring Cloud Open Service Broker versions. Use the API documented by the installed dependency. The JSON examples and data models in this lesson illustrate the OSB contract and application architecture rather than exact Java signatures for every library version.
 
-## 11. Kiểm thử
+## 11. Testing
 
-Kiểm thử nên bao phủ catalog, protocol compatibility và vòng đời maintenance update:
+Testing should cover catalog output, protocol compatibility, and the maintenance update lifecycle:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 |---|---|
-| Catalog có `maintenance_info` | Version và description được serialize đúng schema |
-| Không có maintenance release | Broker không công bố version giả |
-| Version plan tăng | Platform có thể nhận biết phiên bản mới sau khi refresh catalog |
-| Update request có previous maintenance version | Broker đối chiếu được version nguồn với bản ghi instance |
-| API version thiếu hoặc sai định dạng | Request bị từ chối trước nghiệp vụ |
-| API version thấp hơn mức tính năng yêu cầu | Trả lỗi phiên bản phù hợp, không tạo operation hoặc side effect |
-| Update đồng bộ thành công | Instance lưu version đích sau khi provider được xác minh |
-| Update bất đồng bộ | Trả `202`, polling phản ánh trạng thái operation |
-| Provider thất bại | Instance không bị đánh dấu đã áp dụng version mới |
-| Request hoặc queue message bị lặp | Không chạy migration hai lần |
-| Instance thiếu version lịch sử | Reconcile theo policy, không tự giả định version nguồn |
-| Hai Platform có cùng instance ID | Không trộn trạng thái hoặc operation giữa hai phạm vi |
+| Catalog includes `maintenance_info` | Version and description serialize matching schema |
+| No maintenance release | Broker does not publish a dummy version |
+| Plan version increments | Platform can detect the new version after refreshing catalog |
+| Update request has previous maintenance version | Broker reconciles source version against instance record |
+| Missing or malformed API version | Request rejected before business logic |
+| API version below feature requirement | Returns appropriate version error without creating operations or side effects |
+| Synchronous update succeeds | Instance persists target version after provider verification |
+| Asynchronous update | Returns `202`, polling reflects operation progress |
+| Provider fails | Instance is not marked as having applied the new version |
+| Duplicate request or queue message | Migration does not run twice |
+| Instance missing historical version | Reconciles per policy rather than guessing source version |
+| Two Platforms share an instance ID | State and operations never leak between scopes |
 
-Nên có contract test cho request/response OSB API, unit test cho version policy và state transition, integration test cho repository/outbox, cùng adapter test cho provider. Với async workflow, kiểm thử worker restart ở giữa từng bước để xác nhận operation có thể tiếp tục hoặc reconcile mà không làm hỏng instance.
+Include contract tests for OSB API request/response payloads, unit tests for version policies and state transitions, integration tests for repositories/outbox, and adapter tests for providers. For async workflows, test worker restarts between each step to confirm operations can resume or reconcile without corrupting instances.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] Plan catalog công bố `maintenance_info.version` hợp lệ khi có maintenance release.
-- [ ] `description` dễ hiểu và không chứa thông tin bí mật.
-- [ ] Version bảo trì được quản lý nhất quán, không tái sử dụng cho nội dung khác.
-- [ ] Broker lưu riêng version trong catalog và version đã áp dụng trên từng instance.
-- [ ] `previous_values.maintenance_info` được đọc như dữ liệu trạng thái trước đó và đối chiếu với repository.
-- [ ] `X-Broker-API-Version` được kiểm tra trước khi gọi use case update.
-- [ ] Minimum API version của từng tính năng được lấy từ OSB API specification đã chọn.
-- [ ] Phân biệt maintenance update với đổi plan và đổi parameters.
-- [ ] Update đồng bộ/bất đồng bộ có trạng thái và operation rõ ràng.
-- [ ] Worker và provider adapter xử lý retry idempotent, có reconcile khi kết quả không chắc chắn.
-- [ ] Chỉ ghi version mới sau khi provider và health check xác nhận thành công.
-- [ ] Có audit, metric và policy cho maintenance window/concurrency.
+- [ ] Catalog plan publishes a valid `maintenance_info.version` when a maintenance release exists.
+- [ ] `description` is clear and contains no secret information.
+- [ ] Maintenance versions are managed consistently and never reused for different contents.
+- [ ] Broker stores catalog versions separately from versions applied to individual instances.
+- [ ] `previous_values.maintenance_info` is read as prior state data and reconciled against the repository.
+- [ ] `X-Broker-API-Version` is validated before invoking update use cases.
+- [ ] Minimum API version per feature is sourced from the selected OSB API specification.
+- [ ] Maintenance updates are distinguished from plan changes and parameter changes.
+- [ ] Synchronous/asynchronous updates track explicit state and operations.
+- [ ] Workers and provider adapters handle retries idempotently and reconcile when outcomes are uncertain.
+- [ ] New versions are persisted only after provider and health checks confirm success.
+- [ ] Auditing, metrics, and maintenance window/concurrency policies are in place.
 
-## Kết luận
+## Conclusion
 
-`maintenance_info` cho phép broker công bố phiên bản bảo trì của từng service plan để Platform nhận biết khi có bản cập nhật mới. Khi Platform yêu cầu update, `previous_values.maintenance_info` giúp broker hiểu phiên bản trước đó mà Platform ghi nhận; broker cần đối chiếu dữ liệu này với trạng thái nội bộ, xác định phiên bản đích và thực hiện bảo trì có kiểm soát. Luồng này phải tuân theo phiên bản OSB API mà Platform khai báo qua `X-Broker-API-Version`, đồng thời giữ riêng version giao thức và version bảo trì. Với dữ liệu trạng thái bền vững, idempotency, operation bất đồng bộ và kiểm tra sau nâng cấp, broker có thể cung cấp maintenance update an toàn trên nhiều nền tảng.
+`maintenance_info` enables a broker to publish the maintenance version of each service plan so the Platform can recognize when a new update is available. When the Platform requests an update, `previous_values.maintenance_info` helps the broker understand the prior version recorded by the Platform; the broker must reconcile this data with internal state, determine the target version, and execute maintenance under control. This flow must obey the OSB API version declared by the Platform via `X-Broker-API-Version`, while keeping protocol versions and maintenance versions distinct. With durable state tracking, idempotency, asynchronous operations, and post-upgrade verification, a broker can deliver safe maintenance updates across multiple platforms.

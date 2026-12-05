@@ -1,51 +1,51 @@
-# Kiểm tra compiler và IDE nhận annotation
+# Verifying Compiler and IDE Annotation Recognition
 
-Khi khai báo metadata cho application module, cần phân biệt ba việc: Java compiler có chấp nhận annotation hay không, Spring Modulith có đọc được metadata từ bytecode hay không, và IDE có cập nhật mô hình module để hỗ trợ người phát triển hay không. Ba việc này liên quan với nhau nhưng không phải cùng một cơ chế.
+When declaring metadata for an application module, distinguish three things: whether the Java compiler accepts the annotation, whether Spring Modulith can read the metadata from bytecode, and whether the IDE updates the module model to assist developers. These three are related, but they are not the same mechanism.
 
-Một điểm dễ nhầm là `@PackageInfo` không đặt trực tiếp trước câu lệnh `package`. Annotation này có `@Target(TYPE)` và `@Retention(RUNTIME)`: nó đánh dấu một class như lựa chọn thay thế cho `package-info.java` của Java. Vì vậy, compiler chỉ chấp nhận nó trên một type. Bài học này hướng dẫn cách viết đúng, cách kiểm tra từng tầng và cách xử lý khi IDE chưa nhận ra metadata.
+A common point of confusion is that `@PackageInfo` is not placed directly before the `package` statement. This annotation has `@Target(TYPE)` and `@Retention(RUNTIME)`: it marks a class as an alternative to Java's `package-info.java`. Therefore, the compiler only accepts it on a type. This lesson explains how to write it properly, how to verify each layer, and how to handle cases where the IDE has not yet picked up the metadata.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra annotation của Java compiler với kiểm tra kiến trúc của Spring Modulith.
-- Đọc `@Target` và `@Retention` để biết annotation được phép đặt ở đâu và được giữ đến giai đoạn nào.
-- Dùng `@PackageInfo` trên một type metadata thay cho `package-info.java`.
-- Chọn đúng cách khai báo package metadata cho Java và các ngôn ngữ không hỗ trợ `package-info.java`.
-- Xác minh metadata đã xuất hiện trong bytecode và được Spring Modulith đọc.
-- Làm mới mô hình module trong IntelliJ IDEA hoặc Spring Tools khi metadata chưa cập nhật.
-- Phân loại lỗi compiler, lỗi cấu hình dependency, lỗi kiểm tra kiến trúc và lỗi cache của IDE.
+- Distinguish Java compiler annotation checks from Spring Modulith architecture verification.
+- Read `@Target` and `@Retention` to know where an annotation may be placed and how long it is retained.
+- Use `@PackageInfo` on a metadata type as an alternative to `package-info.java`.
+- Choose the appropriate way to declare package metadata for Java and languages that do not support `package-info.java`.
+- Verify that metadata appears in bytecode and is read by Spring Modulith.
+- Refresh the module model in IntelliJ IDEA or Spring Tools when metadata has not updated yet.
+- Classify compiler errors, dependency configuration errors, architecture verification errors, and IDE cache issues.
 
-## Ba tầng nhận diện annotation
+## Three Layers of Annotation Recognition
 
-Khi bạn thêm annotation vào mã nguồn, kết quả được kiểm tra qua các tầng sau:
+When you add an annotation to source code, the result is checked across the following layers:
 
-| Tầng | Thành phần | Câu hỏi cần trả lời |
+| Layer | Component | Question to Answer |
 |---|---|---|
-| Source và compile | Java compiler | Annotation có tồn tại trên compile classpath, đúng target và đúng giá trị thuộc tính không? |
-| Bytecode và mô hình | Spring Modulith | Metadata có được giữ trong class file và có được đọc vào `ApplicationModules` không? |
-| Trải nghiệm phát triển | IDE hoặc language server | IDE đã tải đúng dependency, build output và mô hình module mới nhất chưa? |
+| Source and compile | Java compiler | Does the annotation exist on the compile classpath, have the right target, and have valid attribute values? |
+| Bytecode and model | Spring Modulith | Is the metadata retained in the class file and read into `ApplicationModules`? |
+| Developer experience | IDE or language server | Has the IDE loaded the right dependencies, build output, and latest module model? |
 
 ```mermaid
 flowchart TD
-    Source[Source: package-info.java hoặc ModuleMetadata.java]
-    Compiler[Java compiler kiểm tra annotation]
-    Bytecode[package-info.class hoặc ModuleMetadata.class]
-    Modulith[Spring Modulith đọc metadata]
-    IDE[IDE cập nhật module model và inspections]
+    Source[Source: package-info.java or ModuleMetadata.java]
+    Compiler[Java compiler checks annotation]
+    Bytecode[package-info.class or ModuleMetadata.class]
+    Modulith[Spring Modulith reads metadata]
+    IDE[IDE updates module model and inspections]
     Source --> Compiler --> Bytecode --> Modulith --> IDE
 ```
 
-Nếu compiler báo lỗi, cần sửa source hoặc classpath trước. Nếu compile thành công nhưng Spring Modulith không thấy metadata, cần kiểm tra bytecode và phạm vi quét. Nếu mô hình Spring Modulith đã đúng nhưng IDE vẫn hiển thị trạng thái cũ, hãy làm mới project hoặc metadata của IDE.
+If the compiler reports an error, fix the source or classpath first. If compilation succeeds but Spring Modulith does not see the metadata, check bytecode and scan scope. If the Spring Modulith model is correct while the IDE still displays stale state, refresh the project or IDE metadata.
 
-## Đọc `@Target` và `@Retention`
+## Reading `@Target` and `@Retention`
 
-Annotation Java có metadata mô tả nơi được phép sử dụng và thời gian lưu giữ. Hai meta-annotation thường cần kiểm tra là:
+Java annotations have metadata describing where they may be used and how long they are kept. Two meta-annotations you should regularly check are:
 
-- `@Target`: giới hạn vị trí có thể đặt annotation, ví dụ `TYPE`, `PACKAGE`, `METHOD` hoặc `FIELD`.
-- `@Retention`: quy định annotation được giữ ở source, trong bytecode hay có thể đọc lúc runtime.
+- `@Target`: restricts where the annotation can be placed, such as `TYPE`, `PACKAGE`, `METHOD`, or `FIELD`.
+- `@Retention`: specifies whether the annotation is kept only in source, in bytecode, or readable at runtime.
 
-Spring Modulith khai báo `@PackageInfo` với:
+Spring Modulith declares `@PackageInfo` with:
 
 ```java
 @Target(ElementType.TYPE)
@@ -53,41 +53,41 @@ Spring Modulith khai báo `@PackageInfo` với:
 public @interface PackageInfo {}
 ```
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. `@PackageInfo` phải gắn với một type như class hoặc interface. Nó không thể gắn trực tiếp với package declaration.
-2. Annotation được giữ trong bytecode và có thể được đọc bằng reflection hoặc công cụ phân tích lúc runtime.
+1. `@PackageInfo` must be attached to a type such as a class or interface. It cannot be attached directly to a package declaration.
+2. The annotation is retained in bytecode and can be read via reflection or analysis tools at runtime.
 
-Nếu đặt `@PackageInfo` trước dòng `package`, compiler sẽ báo lỗi vì `TYPE` không bao gồm `PACKAGE`. Đây là lỗi target của annotation, không phải lỗi cấu hình Spring Modulith.
+If you place `@PackageInfo` before the `package` line, the compiler will report an error because `TYPE` does not include `PACKAGE`. This is an annotation target error, not a Spring Modulith configuration error.
 
-## Hai cách khai báo metadata package
+## Two Ways to Declare Package Metadata
 
-### Dùng `package-info.java`
+### Using `package-info.java`
 
-Java hỗ trợ `package-info.java` để đặt Javadoc và annotation có target `PACKAGE` ở cấp package. Đây là cách tự nhiên khi dự án viết Java:
+Java supports `package-info.java` for placing Javadoc and annotations targeting `PACKAGE` at the package level. This is the natural approach when a project is written in Java:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 ```
 
-Một named interface có thể được khai báo tương tự:
+A named interface can be declared similarly:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.orders.spi;
 ```
 
-Ở cách này, annotation đặt trực tiếp lên package declaration. Không cần thêm `@PackageInfo` vào file `package-info.java` của Java chỉ để đánh dấu package.
+In this approach, the annotation is placed directly on the package declaration. There is no need to add `@PackageInfo` to a Java `package-info.java` file just to mark the package.
 
-### Dùng một type thay thế `package-info.java`
+### Using a Type as an Alternative to `package-info.java`
 
-`@PackageInfo` cho phép đánh dấu một type như nguồn metadata thay thế cho `package-info.java`. Cách này hữu ích với Kotlin hoặc trong trường hợp không thể khai báo metadata theo cơ chế package-info của Java.
+`@PackageInfo` lets you mark a type as an alternative metadata source instead of `package-info.java`. This is useful in Kotlin or in situations where metadata cannot be declared via Java's package-info mechanism.
 
-Ví dụ, metadata module được đặt trên một class trong package gốc:
+For example, module metadata placed on a class in the base package:
 
 ```java
 package com.acme.orders;
@@ -98,14 +98,14 @@ import org.springframework.modulith.PackageInfo;
 @PackageInfo
 @ApplicationModule(
     id = "orders",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 class ModuleMetadata {}
 ```
 
-Spring Modulith xem type được đánh dấu `@PackageInfo` như một nguồn thay thế khi tra cứu annotation của package chứa type đó. `@PackageInfo` không tự tạo application module; metadata `@ApplicationModule` mới mô tả module trong ví dụ này.
+Spring Modulith treats a type annotated with `@PackageInfo` as an alternative source when looking up annotations for the package containing that type. `@PackageInfo` does not create an application module on its own; the `@ApplicationModule` metadata is what describes the module in this example.
 
-Đối với named interface, có thể dùng một type metadata trong package cần công bố:
+For a named interface, you can use a metadata type inside the package to be exposed:
 
 ```java
 package com.acme.orders.spi;
@@ -118,15 +118,15 @@ import org.springframework.modulith.PackageInfo;
 class SpiMetadata {}
 ```
 
-`@PackageInfo` cho Spring Modulith biết cần xét type này khi tra metadata package. `@NamedInterface("spi")` xác định package là API được công bố với tên `spi`.
+`@PackageInfo` tells Spring Modulith to consider this type when looking up package metadata. `@NamedInterface("spi")` defines the package as an exposed API named `spi`.
 
-Hai cách khai báo có mục đích tương đương ở cấp metadata package, nhưng cú pháp và vị trí annotation khác nhau. Chọn cách phù hợp với ngôn ngữ và quy ước của dự án; tránh khai báo hai nguồn metadata mâu thuẫn cho cùng một package.
+The two declaration styles have equivalent intent at the package metadata level, though their syntax and annotation placement differ. Choose the approach that fits the project's language and conventions; avoid declaring two conflicting metadata sources for the same package.
 
-## Kiểm tra Java compiler có nhận annotation
+## Checking Whether the Java Compiler Recognizes the Annotation
 
-Compiler cần tìm được annotation type trên compile classpath. Với Spring Modulith, annotation `@PackageInfo` thuộc artifact `spring-modulith-core` và có từ Spring Modulith 1.2.
+The compiler must be able to find the annotation type on the compile classpath. In Spring Modulith, the `@PackageInfo` annotation belongs to the `spring-modulith-core` artifact and has been available since Spring Modulith 1.2.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -134,7 +134,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -143,9 +143,9 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Trong dự án Spring Boot dùng BOM hoặc dependency management của Spring Modulith, hãy để dependency version được quản lý tập trung theo phiên bản dự án. Nếu chỉ sử dụng `ApplicationModules` trong test, dependency có thể được khai báo ở test scope theo cấu hình dự án; nhưng mã nguồn production có sử dụng `@PackageInfo` thì artifact chứa annotation phải có trên compile classpath của source set đó.
+In a Spring Boot project using the Spring Modulith BOM or dependency management, let the dependency version be managed centrally according to the project version. If `ApplicationModules` is only used in tests, that dependency can be declared in test scope according to project configuration; however, for production source code using `@PackageInfo`, the artifact containing the annotation must be on the compile classpath of that source set.
 
-Một ví dụ class metadata tối thiểu:
+A minimal metadata class example:
 
 ```java
 package com.acme.orders;
@@ -156,50 +156,50 @@ import org.springframework.modulith.PackageInfo;
 class ModuleMetadata {}
 ```
 
-Khi compile, compiler kiểm tra:
+During compilation, the compiler checks:
 
-- Import `org.springframework.modulith.PackageInfo` có phân giải được không.
-- Annotation có được dùng trên type đúng target không.
-- Cú pháp Java và giá trị thuộc tính có hợp lệ không.
+- Whether the `org.springframework.modulith.PackageInfo` import resolves.
+- Whether the annotation is used on a type matching its target.
+- Whether the Java syntax and attribute values are valid.
 
-Compiler không tự xác minh rằng `orders` có ranh giới nghiệp vụ tốt, named interface được dùng đúng hoặc module khác không truy cập implementation trái phép. Đó là trách nhiệm của kiểm tra kiến trúc Spring Modulith.
+The compiler does not automatically verify that `orders` has sound business boundaries, that named interfaces are used properly, or that other modules are not accessing internal implementations illegally. That is the responsibility of Spring Modulith architecture verification.
 
-## Kiểm tra bytecode đã giữ metadata
+## Checking Whether Bytecode Retained the Metadata
 
-Vì `@PackageInfo` dùng `RetentionPolicy.RUNTIME`, annotation phải hiện diện trong file `.class` sau khi compile. Với class metadata ở trên, kiểm tra output tương ứng, ví dụ:
+Because `@PackageInfo` uses `RetentionPolicy.RUNTIME`, the annotation must be present in the `.class` file after compilation. For the metadata class above, check the corresponding output, for example:
 
 ```text
 build/classes/java/main/com/acme/orders/ModuleMetadata.class
 ```
 
-Với `package-info.java`, file biên dịch thường có dạng:
+For `package-info.java`, the compiled file typically looks like:
 
 ```text
 build/classes/java/main/com/acme/orders/package-info.class
 ```
 
-Có thể dùng `javap` để xem annotation được ghi vào bytecode:
+You can use `javap` to view annotations written into bytecode:
 
 ```bash
 javap -v build/classes/java/main/com/acme/orders/ModuleMetadata.class
 ```
 
-Trong kết quả, tìm `org.springframework.modulith.PackageInfo` ở phần runtime-visible annotations. Nếu annotation không có trong class file, kiểm tra lại source set, compiler output và cấu hình build.
+In the output, look for `org.springframework.modulith.PackageInfo` under runtime-visible annotations. If the annotation is missing from the class file, check the source set, compiler output, and build configuration.
 
-Lưu ý: `package-info.class` và `ModuleMetadata.class` là hai hình thức bytecode khác nhau. Khi dùng class thay thế, cần kiểm tra đúng class metadata thay vì chỉ tìm `package-info.class`.
+Note: `package-info.class` and `ModuleMetadata.class` are two different bytecode forms. When using a substitute class, inspect the actual metadata class rather than looking only for `package-info.class`.
 
-## Kiểm tra Spring Modulith đọc được metadata
+## Checking Whether Spring Modulith Reads the Metadata
 
-Sau khi compile, tạo mô hình module từ đúng lớp ứng dụng:
+After compiling, build the module model from the right application class:
 
 ```java
 var modules = ApplicationModules.of(Application.class);
 modules.forEach(System.out::println);
 ```
 
-Đầu ra giúp kiểm tra module base package, logical name, các Spring bean và visibility. Nếu metadata được dùng để khai báo `@ApplicationModule`, hãy xác nhận module xuất hiện với tên và cấu hình mong đợi. Nếu metadata công bố named interface, hãy xác nhận type thuộc package đó được đưa vào API của module.
+The output lets you inspect each module's base package, logical name, Spring beans, and visibility. If metadata was used to declare `@ApplicationModule`, confirm the module appears with the expected name and configuration. If metadata exposes a named interface, confirm types in that package are included in the module's API.
 
-Giữ kiểm thử kiến trúc trong dự án:
+Keep architecture tests in the project:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -214,91 +214,91 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc module và dependency trên mô hình đã được tạo. Nó là bằng chứng kiến trúc mạnh hơn việc compiler chỉ chấp nhận annotation, nhưng cũng không thay thế việc xem metadata thực tế khi cần chẩn đoán.
+`verify()` checks module and dependency rules against the constructed model. It provides stronger architectural evidence than the compiler merely accepting the annotation, though it does not replace inspecting the actual metadata when troubleshooting is needed.
 
-## IDE nhận metadata như thế nào?
+## How Does the IDE Recognize Metadata?
 
-IDE thường kết hợp source analysis, dependency model, bytecode và plugin hoặc language server để cung cấp hỗ trợ Spring Modulith. Vì vậy, compiler build thành công là điều kiện quan trọng nhưng không đảm bảo mọi view trong IDE cập nhật ngay lập tức.
+IDEs typically combine source analysis, the dependency model, bytecode, and plugins or language servers to provide Spring Modulith support. Therefore, a successful compiler build is an important prerequisite, but does not guarantee that every IDE view updates immediately.
 
 ### IntelliJ IDEA
 
-IntelliJ IDEA có hỗ trợ Spring Modulith thông qua plugin Spring Modulith. Plugin cung cấp logical structure, module view, inspections và quick-fixes để nhận diện dependency đi vào phần nội bộ của module.
+IntelliJ IDEA supports Spring Modulith through the Spring Modulith plugin. The plugin provides logical structure, a module view, inspections, and quick-fixes to identify dependencies entering a module's internals.
 
-Một số điểm cần nhớ:
+A few things to keep in mind:
 
-- Kiểm tra plugin Spring Modulith đã được bật trong Settings → Plugins.
-- Đảm bảo project đã import đúng Maven hoặc Gradle model và có dependency `spring-modulith-core`.
-- Dùng Project hoặc Structure view để xem danh sách module, identifier, allowed dependencies và named interfaces.
-- Inspections có thể gạch chân một tham chiếu vi phạm boundary. Cảnh báo IDE không đồng nghĩa Java compiler sẽ từ chối compile.
-- Kiểm tra kiến trúc vẫn cần chạy qua test Spring Modulith. Từ Spring Modulith 2.0, có thể bật strict runtime verification bằng `spring.modulith.runtime.verification-enabled=true` khi ứng dụng sử dụng artifact `spring-modulith-runtime`.
+- Check that the Spring Modulith plugin is enabled in Settings → Plugins.
+- Ensure the project has properly imported the Maven or Gradle model and includes the `spring-modulith-core` dependency.
+- Use the Project or Structure view to inspect the module list, identifiers, allowed dependencies, and named interfaces.
+- Inspections may underline a boundary-violating reference. An IDE warning does not mean the Java compiler will reject compilation.
+- Architecture verification still needs to run through Spring Modulith tests. Starting in Spring Modulith 2.0, strict runtime verification can be enabled via `spring.modulith.runtime.verification-enabled=true` when the application uses the `spring-modulith-runtime` artifact.
 
-Nếu source đã thay đổi nhưng module view chưa cập nhật, hãy reload Maven/Gradle project, build lại project và chờ IDE hoàn tất indexing. Sau đó mở lại module view hoặc chạy lại inspection.
+If source code changed but the module view has not updated, reload the Maven/Gradle project, rebuild the project, and wait for the IDE to finish indexing. Then reopen the module view or rerun inspections.
 
-### Spring Tools trong Eclipse hoặc VS Code
+### Spring Tools in Eclipse or VS Code
 
-Spring Tools tạo module metadata dựa trên các class đã biên dịch. Công cụ dùng `ApplicationModulesExporter` với classpath của project để lấy cùng cách sắp xếp module mà Spring Modulith sử dụng.
+Spring Tools builds module metadata from compiled classes. The tooling uses `ApplicationModulesExporter` with the project's classpath to obtain the same module arrangement that Spring Modulith uses.
 
-Điều này có nghĩa:
+This means:
 
-- Project cần được build để có các file `.class`.
-- Thay đổi `package-info.java` cần tạo lại `package-info.class` trước khi tooling thấy metadata mới.
-- Spring Tools theo dõi output folder và cập nhật metadata trong nền khi class file thay đổi.
-- Nếu mô hình hiển thị rỗng hoặc cũ, build lại project rồi yêu cầu refresh Modulith metadata nếu cần.
+- The project needs to be built so `.class` files exist.
+- Changes to `package-info.java` require regenerating `package-info.class` before tooling sees the new metadata.
+- Spring Tools watches the output folder and updates metadata in the background when class files change.
+- If the model appears empty or stale, rebuild the project and trigger a Modulith metadata refresh if needed.
 
-Trong Eclipse, có thể dùng thao tác **Spring → Refresh Modulith Metadata** từ project hoặc file build. Trong VS Code, kiểm tra Java project đã import và build hoàn tất; nếu tính năng tracking bị tắt, bật lại setting theo hướng dẫn Spring Tools.
+In Eclipse, you can use **Spring → Refresh Modulith Metadata** from the project or build file. In VS Code, verify that the Java project is imported and built completely; if tracking is disabled, re-enable the setting according to the Spring Tools documentation.
 
-## Compiler và IDE có thể cho kết quả khác nhau
+## Compiler and IDE Can Produce Different Results
 
-| Tình huống | Compiler | Spring Modulith test | IDE |
+| Scenario | Compiler | Spring Modulith Test | IDE |
 |---|---|---|---|
-| Thiếu dependency chứa `@PackageInfo` | Báo không tìm thấy annotation type | Không thể chạy nếu source không compile | Có thể gạch đỏ import hoặc báo thiếu dependency |
-| Đặt `@PackageInfo` trên package declaration | Báo sai annotation target | Chưa tới bước kiểm tra | Thường hiển thị lỗi target ngay trong editor |
-| Đặt annotation đúng target nhưng module dependency sai | Compile có thể thành công | `verify()` báo vi phạm kiến trúc | Inspection có thể cảnh báo tham chiếu sai |
-| Bytecode đã mới nhưng IDE dùng cache cũ | Compile thành công | Test chạy trên class output mới sẽ thấy metadata | View có thể chưa cập nhật cho đến khi refresh |
-| IDE cảnh báo nhưng build/test không thất bại | Compile có thể vẫn thành công | Kết quả phụ thuộc test và runtime verification | Inspection đang cung cấp cảnh báo riêng |
+| Missing dependency containing `@PackageInfo` | Reports annotation type not found | Cannot run if source fails to compile | May highlight the import in red or report missing dependency |
+| Placing `@PackageInfo` on package declaration | Reports invalid annotation target | Does not reach verification step | Usually displays target error directly in the editor |
+| Placing annotation on valid target but invalid module dependency | Compilation may succeed | `verify()` reports architectural violation | Inspection may warn about invalid reference |
+| Bytecode is fresh but IDE uses stale cache | Compilation succeeds | Tests running on fresh class output see metadata | View may not update until refreshed |
+| IDE warns while build/tests pass | Compilation may still succeed | Result depends on tests and runtime verification | Inspection is providing an independent warning |
 
-Điểm quan trọng là không dùng một dấu hiệu để kết luận cả ba tầng đã đúng. Compiler xác nhận cú pháp và target; Spring Modulith xác nhận mô hình kiến trúc; IDE hỗ trợ phát hiện sớm và điều hướng trong quá trình phát triển.
+The key point is not to use a single signal to conclude all three layers are correct. The compiler validates syntax and target; Spring Modulith validates the architectural model; the IDE assists with early detection and navigation during development.
 
-## Quy trình chẩn đoán khi IDE không nhận annotation
+## Diagnostic Workflow When the IDE Does Not Recognize Annotations
 
-Thực hiện theo thứ tự để xác định chính xác tầng gặp lỗi:
+Proceed in order to pinpoint the exact layer where the problem occurs:
 
-1. **Kiểm tra import.** Đảm bảo annotation đến từ `org.springframework.modulith.PackageInfo`, không phải một class trùng tên do dự án tự tạo.
-2. **Kiểm tra dependency.** Xác nhận `spring-modulith-core` có trên compile classpath của source set chứa metadata và phiên bản hỗ trợ annotation.
-3. **Kiểm tra target.** `@PackageInfo` phải đặt trên class hoặc type; không đặt trực tiếp trên package declaration.
-4. **Build project.** Xác nhận compiler tạo class file cho `ModuleMetadata` hoặc `package-info.java`.
-5. **Kiểm tra bytecode.** Dùng `javap -v` hoặc công cụ tương đương để xác nhận runtime-visible annotation.
-6. **Kiểm tra mô hình.** Dùng `ApplicationModules.of(Application.class)` để xem Spring Modulith có nhận metadata không.
-7. **Làm mới IDE.** Reload build model, rebuild và refresh Modulith metadata hoặc indexing.
-8. **Chạy test kiến trúc.** Xác nhận module, named interface và dependency rule thực sự đúng.
+1. **Check the import.** Ensure the annotation comes from `org.springframework.modulith.PackageInfo`, not a project-defined class with the same name.
+2. **Check the dependency.** Confirm `spring-modulith-core` is on the compile classpath of the source set containing the metadata and that the version supports the annotation.
+3. **Check the target.** `@PackageInfo` must be placed on a class or type; do not place it directly on a package declaration.
+4. **Build the project.** Confirm the compiler produces the class file for `ModuleMetadata` or `package-info.java`.
+5. **Inspect bytecode.** Use `javap -v` or an equivalent tool to confirm the runtime-visible annotation.
+6. **Inspect the model.** Use `ApplicationModules.of(Application.class)` to check whether Spring Modulith picks up the metadata.
+7. **Refresh the IDE.** Reload the build model, rebuild, and refresh Modulith metadata or indexing.
+8. **Run architecture tests.** Confirm that modules, named interfaces, and dependency rules are actually valid.
 
-Nếu compiler thành công nhưng `ApplicationModules` không thấy metadata, hãy kiểm tra package của class metadata có đúng package cần mô tả và package đó có nằm trong phạm vi module scan hay không. Nếu mô hình đúng nhưng IDE sai, tập trung vào class output và cache của IDE.
+If compilation succeeds yet `ApplicationModules` does not see the metadata, check whether the metadata class's package matches the intended package and whether that package falls within the module scan scope. If the model is right while the IDE is wrong, focus on class outputs and IDE caches.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Dấu hiệu | Cách xử lý |
+| Mistake | Symptom | Resolution |
 |---|---|---|
-| Đặt `@PackageInfo` trước `package` | Compiler báo annotation không áp dụng được cho package | Đặt annotation trên một class metadata |
-| Không có `spring-modulith-core` trên compile classpath | Import `PackageInfo` không phân giải | Thêm đúng dependency và reload build model |
-| Dùng phiên bản Spring Modulith trước 1.2 | Không tìm thấy annotation trong artifact | Dùng phiên bản hỗ trợ hoặc cách package-info native |
-| Chờ IDE cập nhật mà chưa build | Module view rỗng hoặc cũ | Build để tạo class file rồi refresh metadata |
-| Nhầm cảnh báo IDE với lỗi compiler | Editor báo lỗi nhưng build có thể vẫn thành công | Chạy compiler và Modulith test để phân loại |
-| Annotation được compile nhưng đặt sai package | Spring Modulith không gắn metadata vào module mong muốn | Kiểm tra package declaration và vị trí class metadata |
-| Chỉ nhìn `package-info.class` khi dùng class thay thế | Không thấy file dù metadata đã nằm trong `ModuleMetadata.class` | Kiểm tra đúng class file được đánh dấu `@PackageInfo` |
+| Placing `@PackageInfo` before `package` | Compiler reports annotation is not applicable to package | Place the annotation on a metadata class |
+| Missing `spring-modulith-core` on the compile classpath | `PackageInfo` import does not resolve | Add the proper dependency and reload the build model |
+| Using a Spring Modulith version before 1.2 | Annotation not found in the artifact | Use a supported version or native package-info approach |
+| Waiting for IDE update without building | Module view is empty or stale | Build to generate class files, then refresh metadata |
+| Mistaking an IDE warning for a compiler error | Editor shows an error while build may still succeed | Run the compiler and Modulith tests to classify |
+| Annotation compiles but is in the wrong package | Spring Modulith does not attach metadata to the intended module | Check the package declaration and metadata class location |
+| Looking only for `package-info.class` when using a substitute class | File not found even though metadata is in `ModuleMetadata.class` | Inspect the exact class file annotated with `@PackageInfo` |
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một nhóm viết Kotlin và cần khai báo `allowedDependencies = "orders :: spi"` cho module `shipping`. Nhóm tạo class `ModuleMetadata` nhưng compiler báo lỗi import `PackageInfo`; sau khi thêm dependency, compile thành công nhưng IntelliJ vẫn hiển thị module view cũ.
+A team writes Kotlin and needs to declare `allowedDependencies = "orders :: spi"` for the `shipping` module. The team creates a `ModuleMetadata` class, but the compiler reports an error importing `PackageInfo`; after adding the dependency, compilation succeeds, yet IntelliJ still displays the old module view.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao Kotlin dùng type metadata thay cho `package-info.java`?
-2. `@PackageInfo` có `@Target` và `@Retention` nào, và điều đó ảnh hưởng ra sao đến vị trí khai báo?
-3. `ModuleMetadata` cần những annotation nào để khai báo dependency của `shipping`?
-4. Vì sao compile thành công chưa chứng minh dependency `orders :: spi` hợp lệ?
-5. Bạn sẽ làm gì để IntelliJ cập nhật module view và xác minh kiến trúc?
+1. Why does Kotlin use a metadata type instead of `package-info.java`?
+2. What `@Target` and `@Retention` does `@PackageInfo` have, and how does that affect where it is declared?
+3. Which annotations does `ModuleMetadata` need to declare `shipping`'s dependency?
+4. Why does successful compilation not yet prove the `orders :: spi` dependency is valid?
+5. What will you do so IntelliJ updates the module view and to verify the architecture?
 
-Một cách khai báo metadata cho module tiêu thụ là:
+One way to declare metadata for the consuming module is:
 
 ```kotlin
 package com.acme.shipping
@@ -311,13 +311,13 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Sau khi compile, kiểm tra class metadata có annotation trong bytecode, reload project và build lại để IDE cập nhật mô hình. Cuối cùng chạy `ApplicationModules.of(Application.class).verify()` trong test kiến trúc. Nếu module `orders` chưa công bố named interface `spi`, test sẽ phát hiện dependency không hợp lệ dù compiler đã chấp nhận annotation.
+After compiling, verify the metadata class has the annotation in bytecode, reload the project, and rebuild so the IDE updates the model. Finally, run `ApplicationModules.of(Application.class).verify()` in an architecture test. If the `orders` module has not exposed the `spi` named interface, the test will catch the invalid dependency even though the compiler accepted the annotation.
 
-## Kết luận
+## Conclusion
 
-Java compiler, Spring Modulith và IDE kiểm tra metadata ở các tầng khác nhau. `@PackageInfo` là annotation có target `TYPE` và retention `RUNTIME`, dùng để đánh dấu một type thay thế cho `package-info.java`; không đặt nó trực tiếp trên package declaration. Hãy xác nhận dependency và target khi compile, kiểm tra bytecode và module model sau build, rồi làm mới IDE nếu view chưa cập nhật. Cách kiểm tra theo từng tầng giúp tìm đúng nguyên nhân thay vì nhầm cảnh báo editor với lỗi kiến trúc.
+The Java compiler, Spring Modulith, and the IDE inspect metadata at different layers. `@PackageInfo` is an annotation with target `TYPE` and retention `RUNTIME`, used to mark a type as an alternative to `package-info.java`; do not place it directly on a package declaration. Verify dependencies and targets at compile time, inspect bytecode and the module model after building, and refresh the IDE if views have not updated. Checking layer by layer helps pinpoint the real root cause rather than confusing editor warnings with architectural errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `PackageInfo`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/PackageInfo.html)

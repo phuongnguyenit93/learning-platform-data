@@ -1,20 +1,20 @@
-# Kiểu wrapper tùy chỉnh và thư viện collection được hỗ trợ
+# Custom Wrapper Types and Supported Collection Libraries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một query method không nhất thiết phải trả `List<T>`. Spring Data có cơ chế làm việc với `Streamable<T>`, một số wrapper tùy chỉnh bao quanh tập kết quả và các kiểu collection của thư viện được tích hợp. Những lựa chọn này giúp hợp đồng repository diễn đạt ngôn ngữ nghiệp vụ rõ hơn, nhưng vẫn cần tuân theo quy tắc nhận diện và khả năng của store.
+A query method does not have to return `List<T>`. Spring Data has mechanisms to work with `Streamable<T>`, certain custom wrappers around result sets, and collection types from integrated libraries. These options help repository contracts express domain language more clearly, while still obeying discovery rules and store capabilities.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của `Streamable<T>` trong hợp đồng kết quả truy vấn.
-- Viết một wrapper tùy chỉnh đáp ứng điều kiện để Spring Data tạo trực tiếp từ kết quả.
-- Phân biệt wrapper tập kết quả với entity, projection và metadata phân trang.
-- Nhận diện các dạng collection Vavr thường được hỗ trợ và cách chuyển đổi từ nguồn Java phù hợp.
-- Tránh suy luận sai về streaming, tính bất biến, số lượng kết quả và chi phí xử lý.
+- Explain the role of `Streamable<T>` in the query result contract.
+- Write a custom wrapper that meets the conditions for Spring Data to construct directly from results.
+- Distinguish a result-set wrapper from entities, projections, and pagination metadata.
+- Identify commonly supported Vavr collection types and how they convert from appropriate Java sources.
+- Avoid wrong inferences about streaming, immutability, result counts, and processing costs.
 
-## 1. Vì sao cần một kiểu bao tập kết quả?
+## 1. Why Is a Result-Set Wrapper Type Needed?
 
-Giả sử module có domain sản phẩm:
+Suppose a module has a product domain:
 
 ```text
 Product
@@ -25,35 +25,35 @@ Product
 └── active: boolean
 ```
 
-Trong ví dụ, mọi giá đều được biểu diễn bằng VND, có giá trị khác null và tuân theo cùng quy tắc tiền tệ của ứng dụng. Domain phải được mapping theo store thực tế; mô hình trên chưa tự tạo bảng hay collection.
+In the examples, all prices are expressed in VND, have non-null values, and follow the same application currency rules. The domain must be mapped according to the actual store; the model above does not automatically create a table or collection.
 
-Repository trả danh sách là một lựa chọn thông thường:
+A repository returning a list is a standard option:
 
 ```java
 List<Product> findByTenantIdAndActiveTrue(String tenantId);
 ```
 
-Nếu nhiều nơi đều cần tính tổng giá niêm yết, chọn sản phẩm vượt một mức giá hoặc kết hợp các tập kết quả, logic đó dễ bị lặp lại ở người gọi. Một kiểu `Products` có thể tập trung hành vi liên quan đến tập sản phẩm:
+If many places need to sum listed prices, select products above a price threshold, or combine result sets, that logic easily gets duplicated at call sites. A `Products` type can centralize behaviors related to a product collection:
 
 ```text
-Tập kết quả Product
+Product result set
         │
         ▼
 Products
-├── duyệt từng sản phẩm
-├── dùng các phép toán của Streamable
-└── tính tổng giá theo quy tắc đã xác định
+├── iterate over each product
+├── use Streamable operations
+└── compute total price per defined rules
 ```
 
-`Products` ở đây là kiểu bao tập kết quả đọc. Nó không tự trở thành một aggregate được lưu trữ và không tạo thêm quan hệ trong domain persistence.
+`Products` here is a read-result wrapper type. It does not automatically become a persisted aggregate and does not create additional relationships in the persistence domain.
 
-Cần chọn wrapper khi nó bổ sung ý nghĩa hoặc hành vi hữu ích. Chỉ đổi tên `List<Product>` thành một lớp có một field mà không có hợp đồng rõ ràng chưa chắc làm API dễ dùng hơn.
+Choose a wrapper when it adds meaningful semantics or useful behavior. Merely renaming `List<Product>` to a class holding one field without a clear contract does not necessarily make the API easier to use.
 
-## 2. `Streamable<T>` là abstraction gì?
+## 2. What Abstraction Is `Streamable<T>`?
 
-`org.springframework.data.util.Streamable<T>` là abstraction của Spring Data Commons dựa trên `Iterable<T>`. Nó cho phép duyệt các phần tử, tạo một Java Stream không song song và sử dụng các thao tác tiện ích như `map`, `filter` hoặc kết hợp nguồn bằng `and`.
+`org.springframework.data.util.Streamable<T>` is a Spring Data Commons abstraction built on `Iterable<T>`. It lets you traverse elements, create a non-parallel Java Stream, and use convenience operations like `map`, `filter`, or combining sources with `and`.
 
-Ví dụ với một tập sản phẩm đã có:
+Example with an existing set of products:
 
 ```java
 import java.math.BigDecimal;
@@ -72,34 +72,34 @@ List<String> expensiveNames = products
         .collect(Collectors.toList());
 ```
 
-`existingProducts` là một `Iterable<Product>`; `Product` có các getter tương ứng. Các phép lọc trong đoạn này được áp dụng khi duyệt nguồn Java. Chúng không tự được chuyển thành điều kiện truy vấn ở database.
+`existingProducts` is an `Iterable<Product>`; `Product` has the corresponding getters. The filtering operations in this snippet are applied while traversing the Java source. They are not automatically translated into database query predicates.
 
-### 2.1. Có thể dùng trực tiếp làm kiểu trả về
+### 2.1. Can Be Used Directly as a Return Type
 
-Với store hỗ trợ hợp đồng này, query method có thể trả:
+With stores supporting this contract, a query method can return:
 
 ```java
 Streamable<Product> findByTenantIdAndActiveTrue(String tenantId);
 ```
 
-Không có kết quả được biểu diễn bằng một nguồn không có phần tử theo hợp đồng kết quả nhiều phần tử. Không cần thêm `Optional<Streamable<Product>>` chỉ để diễn đạt tập rỗng.
+No results are represented by a source with zero elements per the multi-result contract. There is no need to add `Optional<Streamable<Product>>` just to express an empty set.
 
-### 2.2. `Streamable` không tự bảo đảm datastore streaming
+### 2.2. `Streamable` Does Not Automatically Guarantee Datastore Streaming
 
-`Streamable` giúp biểu diễn và xử lý một tập có thể duyệt. Nó không tự cam kết rằng driver sẽ đọc dần bằng cursor, rằng dữ liệu chưa được materialize hoặc rằng bộ nhớ sử dụng là hằng số.
+`Streamable` helps represent and process an iterable set. It does not automatically promise that the driver will read incrementally with a cursor, that data has not been materialized, or that memory usage is constant.
 
-Một store có thể đã lấy kết quả vào collection trước khi trả wrapper. Những phép toán được hoãn ở tầng Java chỉ hoãn việc xử lý nguồn, không tự làm truy vấn database trở thành lazy.
+A store may have already fetched results into a collection before returning the wrapper. Operations deferred at the Java layer only defer source processing; they do not automatically make the database query lazy.
 
-`Streamable` cũng không cung cấp cùng hợp đồng vòng đời với một repository method trả `Stream<T>` có thể đang giữ tài nguyên datastore. Không dùng wrapper này để thay thế nghĩa vụ quản lý transaction, connection hoặc đóng stream theo yêu cầu của store.
+`Streamable` also does not provide the same lifecycle contract as a repository method returning `Stream<T>` that may be holding datastore resources. Do not use this wrapper to replace obligations around managing transactions, connections, or closing streams as required by the store.
 
-## 3. Điều kiện để Spring Data nhận diện wrapper tùy chỉnh
+## 3. Conditions for Spring Data to Recognize a Custom Wrapper
 
-Đối với cơ chế wrapper dựa trên `Streamable`, kiểu trả về tùy chỉnh cần đáp ứng hai điều kiện chính:
+For the `Streamable`-based wrapper mechanism, a custom return type must satisfy two main conditions:
 
-1. Implement `Streamable<T>` với kiểu phần tử phù hợp.
-2. Có cách tạo wrapper từ một `Streamable`, thông qua constructor phù hợp hoặc static factory method tên `of(…)` hay `valueOf(…)` nhận một `Streamable`.
+1. Implement `Streamable<T>` with the appropriate element type.
+2. Provide a way to construct the wrapper from a `Streamable`, via an appropriate constructor or a static factory method named `of(…)` or `valueOf(…)` taking a `Streamable`.
 
-Ví dụ hình dạng được mong đợi:
+Example of the expected shape:
 
 ```text
 Products implements Streamable<Product>
@@ -107,11 +107,11 @@ Products implements Streamable<Product>
         └── static Products of(Streamable<Product> source)
 ```
 
-Các điều kiện này mô tả cơ chế nhận diện wrapper, không bảo đảm mọi loại query của mọi module đều hỗ trợ kiểu trả về đó. Cần đối chiếu khả năng và phiên bản của Commons cùng module lưu trữ đang dùng.
+These conditions describe the wrapper recognition mechanism; they do not guarantee that every query type of every module supports that return type. Check the capabilities and versions of Commons and the storage module in use.
 
-### 3.1. Vì sao chỉ có một field `List` chưa đủ?
+### 3.1. Why Having Only a `List` Field Is Not Enough
 
-Lớp sau có thể là DTO hợp lệ của ứng dụng:
+The following class can be a valid application DTO:
 
 ```java
 final class ProductsResponse {
@@ -123,19 +123,19 @@ final class ProductsResponse {
 }
 ```
 
-Tuy vậy, chỉ khai báo nó làm kiểu trả về không yêu cầu Spring Data tự suy ra rằng mọi `List<Product>` phải được bọc vào lớp này. Nó chưa đáp ứng cơ chế wrapper `Streamable` vừa mô tả.
+However, simply declaring it as a return type does not instruct Spring Data to infer that every `List<Product>` should be wrapped into this class. It does not satisfy the `Streamable` wrapper mechanism just described.
 
-Tương tự, một factory tên `fromList(List<Product>)` không tự trở thành factory `of(Streamable)` hoặc `valueOf(Streamable)` được nhận diện bởi cơ chế đó. Tên và chữ ký factory là một phần hợp đồng kỹ thuật cần tuân thủ.
+Similarly, a factory named `fromList(List<Product>)` does not automatically become an `of(Streamable)` or `valueOf(Streamable)` factory recognized by that mechanism. Factory names and signatures are part of the technical contract to follow.
 
-### 3.2. Constructor và factory là các lựa chọn thay thế
+### 3.2. Constructor and Factory Are Alternative Options
 
-Bạn có thể dùng một constructor nhận `Streamable<Product>` thay cho factory, hoặc factory `valueOf` thay cho `of`. Không cần thêm mọi dạng khởi tạo chỉ để Spring Data có nhiều lựa chọn.
+You can use a constructor taking `Streamable<Product>` instead of a factory, or a `valueOf` factory instead of `of`. There is no need to add every initialization form just to give Spring Data multiple choices.
 
-Với một wrapper, nên giữ một đường tạo đối tượng rõ ràng. Giữ generic `Product` nhất quán giữa kiểu `Streamable` được implement, nguồn đầu vào và iterator giúp hạ tầng nhận diện phần tử đúng và giúp mã Java an toàn kiểu hơn.
+For a given wrapper, keep one clear creation path. Keeping the `Product` generic consistent across the implemented `Streamable` type, input source, and iterator helps the infrastructure identify elements accurately and keeps Java code more type-safe.
 
-## 4. Viết một wrapper hoàn chỉnh
+## 4. Writing a Complete Wrapper
 
-Ví dụ không cần Lombok hoặc thư viện collection ngoài JDK:
+Example without needing Lombok or collection libraries outside the JDK:
 
 ```java
 import java.math.BigDecimal;
@@ -169,31 +169,31 @@ public final class Products implements Streamable<Product> {
 }
 ```
 
-Những phần quan trọng:
+Key parts:
 
-- Lớp implement `Streamable<Product>` để thể hiện đây là một tập phần tử `Product`.
-- Factory công khai `of` nhận đúng abstraction `Streamable<Product>`.
-- `iterator()` ủy quyền cho nguồn.
-- `totalPriceVnd()` là hành vi tính toán trên các phần tử hiện có.
-- Kiểm tra nguồn khác null bảo vệ trạng thái wrapper; nó không cấm một nguồn rỗng.
+- The class implements `Streamable<Product>` to indicate it is a set of `Product` elements.
+- The public `of` factory accepts the exact `Streamable<Product>` abstraction.
+- `iterator()` delegates to the source.
+- `totalPriceVnd()` is a calculation behavior over the contained elements.
+- The non-null check on the source protects the wrapper's state; it does not forbid an empty source.
 
-Ví dụ giả định `getPrice()` không trả null và mọi phần tử dùng cùng đơn vị tiền tệ. Nếu domain có nhiều tiền tệ, cần phân nhóm hoặc chuyển đổi theo hợp đồng rõ ràng trước khi cộng. Wrapper không tự biết tỷ giá hay quy tắc làm tròn.
+The example assumes `getPrice()` does not return null and all elements use the same currency unit. If the domain has multiple currencies, group or convert according to an explicit contract before summing. The wrapper does not automatically know exchange rates or rounding rules.
 
-### 4.1. Tập rỗng là một giá trị hợp lệ
+### 4.1. An Empty Set Is a Valid Value
 
-Với nguồn rỗng, `totalPriceVnd()` trả `BigDecimal.ZERO` vì phép `reduce` có giá trị khởi đầu là số không.
+With an empty source, `totalPriceVnd()` returns `BigDecimal.ZERO` because the `reduce` operation has zero as its identity value.
 
-Đó là quyết định nghiệp vụ của phương thức tổng. Một phương thức tính trung bình hoặc lấy sản phẩm đắt nhất sẽ cần quyết định riêng cho tập rỗng; không nên mặc định mọi phép tổng hợp đều trả được số không.
+That is a business decision of the sum method. A method computing an average or picking the most expensive product will need its own decision for an empty set; do not assume every aggregation can return zero.
 
-### 4.2. Wrapper chưa tự là một snapshot bất biến
+### 4.2. A Wrapper Is Not Automatically an Immutable Snapshot
 
-Field `source` là `final`, nhưng điều đó chỉ ngăn gán lại tham chiếu trong wrapper. Nó không tự đóng băng collection nguồn hoặc trạng thái của từng `Product`.
+The `source` field is `final`, yet that only prevents reassigning the reference inside the wrapper. It does not freeze the underlying collection or the state of each `Product`.
 
-Nếu cần một snapshot độc lập ở tầng ứng dụng, phải thiết kế việc sao chép dữ liệu hoặc ánh xạ sang các giá trị bất biến phù hợp. Ví dụ trên chỉ bao nguồn được cung cấp, không tự tạo bản sao sâu của entity.
+If an independent snapshot is needed at the application layer, design data copying or mapping into appropriate immutable values. The example above merely wraps the provided source and does not deep-copy entities.
 
-## 5. Trả wrapper trực tiếp từ repository
+## 5. Returning a Wrapper Directly from a Repository
 
-Với store hỗ trợ, có thể khai báo:
+With a supporting store, you can declare:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -206,20 +206,20 @@ interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    A[Query method trả Products] --> B[Nhận diện Product là kiểu phần tử]
-    B --> C[Store thực hiện điều kiện tenantId và active]
-    C --> D[Chuẩn bị nguồn kết quả phù hợp]
-    D --> E[Tạo wrapper qua of nhận Streamable]
-    E --> F[Người gọi nhận Products]
+    A[Query method returns Products] --> B[Identify Product as element type]
+    B --> C[Store executes tenantId and active criteria]
+    C --> D[Prepare suitable result source]
+    D --> E[Create wrapper via of taking Streamable]
+    E --> F[Caller receives Products]
 ```
 
-Đây là mô hình giải thích việc thích nghi kết quả, không phải thứ tự chi tiết của mọi thành phần trong mọi module.
+This is a model explaining result adaptation, not the detailed sequence of every component in every module.
 
-Người gọi có thể dùng:
+Callers can use it as follows:
 
 ```java
 Products products = repository.findByTenantIdAndActiveTrue(
@@ -230,9 +230,9 @@ Products products = repository.findByTenantIdAndActiveTrue(
 BigDecimal total = products.totalPriceVnd();
 ```
 
-Điều kiện lọc tenant và trạng thái nằm ở query method. `Sort` điều khiển thứ tự theo khả năng của store. `Products` bổ sung hành vi trên kết quả, không tự thêm hai điều kiện lọc đó.
+Tenant and status filters belong to the query method. `Sort` controls ordering according to the store's capabilities. `Products` adds behavior on top of the result; it does not inject those two filter conditions on its own.
 
-### 5.1. Các phép toán ở wrapper không tự được đẩy xuống database
+### 5.1. Operations on the Wrapper Are Not Automatically Pushed to the Database
 
 ```java
 Products products = repository.findByTenantIdAndActiveTrue(
@@ -245,66 +245,66 @@ long expensiveCount = products
         .count();
 ```
 
-Phép lọc giá trong đoạn này là xử lý Java trên nguồn đã được repository trả về. Nó không tự bổ sung `price > ...` vào query method đã gọi.
+The price filter in this snippet is Java-side processing over the source returned by the repository. It does not automatically append `price > ...` to the invoked query method.
 
-Nếu dữ liệu lớn và chỉ cần số lượng hoặc tổng, hãy cân nhắc query đếm, aggregation hoặc truy vấn khai báo mà store hỗ trợ. Một wrapper giúp tổ chức API; nó không tự tối ưu kế hoạch thực thi.
+If data is large and only a count or sum is needed, consider a count query, aggregation, or declared query supported by the store. A wrapper helps organize the API; it does not automatically optimize the execution plan.
 
-### 5.2. Kết hợp nguồn không đồng nghĩa hợp nhất truy vấn
+### 5.2. Combining Sources Does Not Mean Merging Queries
 
-`Streamable.and(...)` có thể kết hợp việc duyệt hai nguồn. Nếu hai nguồn đến từ hai lời gọi repository, chúng vẫn có thể là hai truy vấn riêng.
+`Streamable.and(...)` can combine iterating over two sources. If the two sources come from two repository calls, they can still be two separate queries.
 
-Phép kết hợp này cũng không tự khử trùng, tạo một thứ tự chung hay bảo đảm cả hai lần đọc thuộc cùng snapshot dữ liệu. Những yêu cầu đó cần được thiết kế riêng theo nghiệp vụ và store.
+This combination also does not deduplicate, create a unified sort order, or guarantee both reads belong to the same data snapshot. Those requirements must be designed separately according to business logic and the store.
 
-## 6. Wrapper, projection và phân trang giải quyết các việc khác nhau
+## 6. Wrappers, Projections, and Pagination Solve Different Problems
 
-| Cơ chế | Thay đổi chính |
+| Mechanism | Primary responsibility |
 | --- | --- |
-| Wrapper như `Products` | Bao tập phần tử và bổ sung hành vi trên tập |
-| Projection | Mô tả hình dạng mỗi phần tử kết quả |
-| `Optional<Product>` | Biểu đạt tối đa một phần tử có thể vắng mặt |
-| `Page<Product>` | Bao dữ liệu trang cùng metadata tổng số |
-| `Slice<Product>` | Bao một lát dữ liệu cùng thông tin còn lát tiếp theo |
+| Wrapper such as `Products` | Wraps an element set and adds behavior over the set |
+| Projection | Describes the shape of each result element |
+| `Optional<Product>` | Expresses at most one element that may be absent |
+| `Page<Product>` | Wraps page data together with total-count metadata |
+| `Slice<Product>` | Wraps a slice of data together with next-slice availability |
 
-### 6.1. Wrapper không tự tạo projection
+### 6.1. A Wrapper Does Not Automatically Create a Projection
 
-`Products implements Streamable<Product>` vẫn biểu đạt phần tử là `Product`. Thêm một phương thức `names()` vào wrapper để lấy tên không tự yêu cầu backend chỉ đọc trường `name`.
+`Products implements Streamable<Product>` still declares the element type as `Product`. Adding a `names()` method to the wrapper to extract names does not instruct the backend to read only the `name` field.
 
-Nếu cần một hình dạng phần tử khác, hãy chọn projection hoặc DTO theo cơ chế được store hỗ trợ. Việc có thể tối ưu lượng dữ liệu đọc còn phụ thuộc loại projection và truy vấn thực tế.
+If a different element shape is needed, choose a projection or DTO supported by the store. Whether read data volume can be optimized also depends on the projection type and the actual query.
 
-### 6.2. Wrapper không tự có tổng số bản ghi
+### 6.2. A Wrapper Does Not Automatically Know the Total Record Count
 
-Một wrapper chỉ nhận `Streamable<Product>` không được cung cấp tự động các thông tin như:
+A wrapper taking only `Streamable<Product>` is not automatically supplied with information such as:
 
-- Tổng số phần tử của toàn bộ điều kiện trong database.
-- Chỉ số trang và kích thước trang.
-- Tổng số trang.
-- Thông tin có trang tiếp theo.
+- Total number of elements matching the entire condition in the database.
+- Page index and page size.
+- Total number of pages.
+- Whether a next page exists.
 
-Duyệt nguồn rồi đếm chỉ cho biết số phần tử trong nguồn đó. Nếu nguồn chỉ có mười sản phẩm do truy vấn giới hạn, số đếm không trở thành tổng số sản phẩm trong kho dữ liệu.
+Iterating over the source and counting only tells you the number of elements in that source. If the source only holds ten products because the query was limited, that count does not become the total number of products in the data store.
 
-Một lớp yêu cầu constructor `(Streamable<Product> items, long totalElements)` cũng chưa đáp ứng đường tạo wrapper một nguồn đã nêu. Hạ tầng không tự phát minh truy vấn đếm để cung cấp tham số thứ hai.
+A class requiring a constructor `(Streamable<Product> items, long totalElements)` also does not match the single-source wrapper creation path described earlier. The infrastructure does not invent a count query to supply the second parameter.
 
-Nếu cần metadata trang, có thể giữ `Page<Product>` tại hợp đồng repository và xây dựng kiểu phản hồi ở service. Một `Products` được tạo từ `page.getContent()` chỉ bao nội dung trang đó; metadata của `Page` cần được giữ riêng nếu người gọi cần dùng.
+If page metadata is needed, you can keep `Page<Product>` at the repository contract and construct the response type in the service. A `Products` instance built from `page.getContent()` only wraps that page's content; `Page` metadata must be kept separately if callers need it.
 
-## 7. Collection của thư viện ngoài: chỉ các dạng được tích hợp
+## 7. External Library Collections: Only Integrated Forms
 
-Việc một thư viện collection xuất hiện trên classpath không có nghĩa mọi kiểu của thư viện đó đều dùng trực tiếp làm kiểu trả về repository.
+Having a collection library on the classpath does not mean every type from that library can be used directly as a repository return type.
 
-Một ví dụ tích hợp trong Spring Data Commons là Vavr. Khi dùng bản Commons có hỗ trợ tương ứng, dependency phù hợp hiện diện và store hỗ trợ hợp đồng kết quả đó, repository có thể sử dụng những dạng Vavr được nhận diện.
+One integration example in Spring Data Commons is Vavr. When using a Commons version with matching support, the appropriate dependency is present, and the store supports that result contract, a repository can use recognized Vavr types.
 
-Các dạng chuyển đổi thường được mô tả như sau:
+Common conversion forms are described as follows:
 
-| Kiểu collection Vavr | Implementation Vavr được dùng khi thích nghi nguồn Java | Nguồn Java phù hợp |
+| Vavr collection type | Vavr implementation used when adapting Java source | Appropriate Java source |
 | --- | --- | --- |
 | `io.vavr.collection.Seq` | `io.vavr.collection.List` | `java.lang.Iterable` |
 | `io.vavr.collection.Set` | `io.vavr.collection.LinkedHashSet` | `java.lang.Iterable` |
 | `io.vavr.collection.Map` | `io.vavr.collection.LinkedHashMap` | `java.util.Map` |
 
-Bảng thể hiện cơ chế thích nghi collection, không bảo đảm mọi backend đều tạo được mọi dạng nguồn. Những kiểu cụ thể như Vavr `List` cũng cần được đối chiếu với tập kiểu trả về mà phiên bản Commons/module đang dùng hỗ trợ.
+The table illustrates collection adaptation mechanics; it does not guarantee every backend can produce every source form. Specific types such as Vavr `List` must also be checked against the set of return types supported by the Commons/module version in use.
 
-Không cần cố định một phiên bản dependency trong ví dụ bài học. Khi triển khai, dùng bộ phiên bản tương thích của dự án và kiểm tra hỗ trợ của đúng module lưu trữ.
+There is no need to pin a specific dependency version in the lesson examples. When implementing, use your project's compatible version set and verify support in the exact storage module.
 
-### 7.1. Ví dụ repository trả Vavr
+### 7.1. Example of a Repository Returning Vavr
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -320,13 +320,13 @@ interface ProductVavrRepository extends Repository<Product, Long> {
 }
 ```
 
-Dùng tên đầy đủ trong ví dụ giúp tránh nhầm với các interface `List`, `Set` hoặc `Map` của JDK. Trong mã nguồn thực tế, có thể import kiểu được chọn nếu không tạo ra sự mơ hồ.
+Using fully qualified names in the example avoids confusion with JDK `List`, `Set`, or `Map` interfaces. In real source code, you can import the chosen type if it does not introduce ambiguity.
 
-Các điều kiện `ActiveTrue` và `StartingWith` vẫn phải được store hỗ trợ. Đổi collection từ JDK sang Vavr không làm một keyword chưa được store hỗ trợ trở nên hợp lệ.
+Conditions such as `ActiveTrue` and `StartingWith` must still be supported by the store. Switching collections from JDK to Vavr does not make an unsupported store keyword valid.
 
-### 7.2. Bất biến của collection là bất biến nông
+### 7.2. Collection Immutability Is Shallow Immutability
 
-Một Vavr collection không sửa chính cấu trúc của nó theo cách mutable collection thông thường. Những phép như thêm phần tử trả về collection mới:
+A Vavr collection does not mutate its structure in place like a typical mutable collection. Operations such as appending an element return a new collection:
 
 ```java
 io.vavr.collection.Seq<Product> original =
@@ -335,145 +335,145 @@ io.vavr.collection.Seq<Product> original =
 io.vavr.collection.Seq<Product> extended = original.append(extraProduct);
 ```
 
-`original` vẫn giữ cấu trúc cũ. Tuy vậy, các đối tượng `Product` bên trong có thể vẫn mutable. Collection bất biến không tự biến entity thành value object bất biến hoặc tự tách entity khỏi persistence context.
+`original` retains its old structure. However, the `Product` objects inside may still be mutable. An immutable collection does not automatically turn entities into immutable value objects or detach entities from the persistence context.
 
-Nếu mục đích là chia sẻ dữ liệu đọc không thể thay đổi, cần xem xét cả cấu trúc collection lẫn kiểu phần tử.
+If the goal is sharing read-only data that cannot be modified, examine both the collection structure and the element type.
 
-## 8. `Seq`, `Set` và `Map` có hợp đồng riêng
+## 8. `Seq`, `Set`, and `Map` Have Distinct Contracts
 
-### 8.1. `Seq` giữ một chuỗi phần tử
+### 8.1. `Seq` Holds a Sequence of Elements
 
-`Seq` phù hợp khi người gọi cần một dãy và muốn sử dụng API collection của Vavr. Nó không tự loại bỏ những phần tử bằng nhau.
+`Seq` fits when the caller needs a sequence and wants to use Vavr's collection API. It does not automatically remove equal elements.
 
-Thứ tự có ý nghĩa phải được xác lập qua truy vấn, `Sort` hoặc quy tắc phù hợp. Một dãy giữ thứ tự của nguồn không biến nguồn chưa có thứ tự xác định thành danh sách luôn ổn định giữa các lần truy vấn.
+Meaningful order must be established through the query, `Sort`, or an appropriate rule. A sequence preserving the source's order does not turn an unordered source into a list that stays stable across queries.
 
-### 8.2. `Set` loại trùng theo equality của phần tử
+### 8.2. `Set` Deduplicates by Element Equality
 
-Một `Set` loại các phần tử bằng nhau theo quy tắc equality/hash code của kiểu phần tử và implementation tương ứng. Với entity, điều này khiến cách thiết kế `equals` và `hashCode` trở nên quan trọng.
+A `Set` removes equal elements according to the equality/hash code rules of the element type and the corresponding implementation. For entities, this makes the design of `equals` and `hashCode` important.
 
-Không dùng việc đổi `List` thành `Set` để chữa một truy vấn join sai hoặc thay thế unique constraint. Hai bản ghi vi phạm một khóa nghiệp vụ chưa chắc được xem là hai object bằng nhau; ngược lại, một quy tắc equality không phù hợp có thể làm mất phần tử bạn cần giữ.
+Do not swap `List` for `Set` to fix a broken join query or replace a unique constraint. Two records violating a business key are not necessarily considered equal objects; conversely, an inappropriate equality rule can drop elements you needed to keep.
 
-Việc adapter chọn một implementation giữ thứ tự duyệt như `LinkedHashSet` chỉ giúp bảo toàn thứ tự nguồn trong cơ chế đó. Nó không tự thêm `ORDER BY` hoặc index vào database.
+The adapter choosing an iteration-order-preserving implementation like `LinkedHashSet` only preserves source order within that mechanism. It does not automatically add `ORDER BY` or an index to the database.
 
-### 8.3. `Map` cần một nguồn có ý nghĩa khóa và giá trị
+### 8.3. `Map` Requires a Source with Key and Value Semantics
 
-Hỗ trợ thích nghi một Java `Map` sang Vavr `Map` không có nghĩa bạn có thể viết một query method đọc nhiều `Product` rồi tự nhận được map theo `id` mà không định nghĩa cách tạo khóa.
+Support for adapting a Java `Map` to a Vavr `Map` does not mean you can write a query method reading multiple `Product` instances and automatically receive a map keyed by `id` without defining how keys are built.
 
-Cần biết:
+You must know:
 
-- Backend/query trả dạng dữ liệu nào?
-- Khóa là gì và giá trị là gì?
-- Nếu hai phần tử tạo cùng khóa thì xử lý thế nào?
-- Kiểu `Map` được store hỗ trợ trong ngữ cảnh đó có đang mô tả một hàng dữ liệu, một projection hay một cấu trúc khác?
+- What data shape does the backend/query return?
+- What is the key and what is the value?
+- If two elements produce the same key, how is that handled?
+- Does the `Map` type supported by the store in that context describe a data row, a projection, or another structure?
 
-Nếu nhu cầu là lập chỉ mục các sản phẩm theo `id`, có thể chuyển đổi rõ ràng ở service hoặc một wrapper phù hợp. Đây là thao tác của ứng dụng, không phải hệ quả tự động của việc khai báo `Map<Long, Product>`.
+If the need is indexing products by `id`, convert explicitly in the service or an appropriate wrapper. That is an application operation, not an automatic consequence of declaring `Map<Long, Product>`.
 
-## 9. Những kiểu wrapper không được suy ra tự động
+## 9. Wrapper Types That Are Not Inferred Automatically
 
-Các hình dạng sau cần được phân tích theo cơ chế cụ thể thay vì dựa vào tên lớp:
+The following shapes need to be analyzed by specific mechanism rather than relying on class names:
 
-| Kiểu mong muốn | Vì sao chưa đủ để suy ra hỗ trợ |
+| Desired type | Why support cannot be inferred automatically |
 | --- | --- |
-| `ApiResponse<List<Product>>` | Một envelope API không tự thuộc cơ chế wrapper `Streamable` |
-| `ProductsResponse` có constructor nhận `List<Product>` | Chưa đáp ứng hình dạng nhận diện wrapper được nêu |
-| `SearchResult<Product>` cần thêm tổng số và thời gian chạy | Query method không tự cung cấp các metadata đó |
-| Một immutable collection bất kỳ | Cần adapter/tích hợp cho đúng kiểu, không chỉ dependency |
-| Wrapper generic dùng raw type | Có thể mất metadata phần tử và làm hợp đồng khó nhận diện |
+| `ApiResponse<List<Product>>` | An API envelope does not automatically belong to the `Streamable` wrapper mechanism |
+| `ProductsResponse` with a constructor taking `List<Product>` | Does not match the wrapper recognition shape described |
+| `SearchResult<Product>` needing total count and runtime duration | A query method does not supply that metadata automatically |
+| An arbitrary immutable collection | Needs an adapter/integration for that exact type, not just a dependency |
+| Generic wrapper using raw types | Can lose element metadata and make the contract hard to recognize |
 
-Việc đăng ký một converter ở một `ConversionService` của ứng dụng cũng không tự bảo đảm đường xử lý kết quả repository sẽ sử dụng converter đó cho mọi kiểu trả về. Cần phân biệt cơ chế chuyển đổi dữ liệu, mapping của store và cơ chế thích nghi wrapper của repository.
+Registering a converter in an application's `ConversionService` also does not guarantee the repository result-handling pipeline will apply that converter to every return type. Distinguish data conversion mechanisms, store mapping, and repository wrapper adaptation.
 
-Nếu một kiểu không được hỗ trợ trực tiếp, cách triển khai rõ ràng là trả kiểu đã được store hỗ trợ rồi bọc ở service, hoặc dùng fragment tùy biến khi cần kiểm soát cách truy vấn và chuyển đổi.
+If a type is not supported directly, the clear implementation path is to return a type already supported by the store and wrap it in the service, or use a custom fragment when control over querying and conversion is needed.
 
-## 10. Chi phí và vòng đời của kết quả vẫn cần được quản lý
+## 10. Result Cost and Lifecycle Still Must Be Managed
 
-Wrapper không tự thay đổi những đặc tính sau:
+A wrapper does not alter the following characteristics on its own:
 
-- Số phần tử mà truy vấn thực tế đọc về.
-- Chi phí ánh xạ từng phần tử.
-- Số lần duyệt nguồn khi gọi nhiều phép tổng hợp.
-- Truy vấn bổ sung do truy cập thuộc tính lazy của entity, nếu có.
-- Vòng đời transaction và tài nguyên datastore.
+- How many elements the query actually reads.
+- Mapping cost per element.
+- Number of source traversals when calling multiple aggregations.
+- Additional queries triggered by accessing lazy entity properties, if any.
+- Transaction and datastore resource lifecycles.
 
-`totalPriceVnd()` trong ví dụ duyệt toàn bộ nguồn mỗi lần được gọi. Nếu gọi liên tiếp nhiều phép tổng hợp, có thể xảy ra nhiều lần duyệt. Điều này có thể hợp lý với một tập nhỏ, nhưng không nên được xem như một phép tổng hợp đã chạy ở database.
+`totalPriceVnd()` in the example traverses the entire source each time it is called. Calling multiple aggregations sequentially can cause multiple traversals. This may be reasonable for a small set, yet it should not be mistaken for an aggregation executed on the database.
 
-Wrapper cũng không tự cache kết quả hoặc thiết lập thời điểm dữ liệu có hiệu lực. Nếu cần snapshot, cache hoặc một báo cáo nhất quán, hãy thiết kế chúng như những yêu cầu riêng.
+A wrapper also does not cache results or establish a point-in-time validity window. If snapshots, caching, or consistent reporting are needed, design them as separate requirements.
 
-Với tác vụ chỉ cần một tổng số lớn, aggregation ở backend có thể phù hợp hơn tải mọi entity rồi cộng trong Java. Lựa chọn còn phụ thuộc store, độ chính xác phép tính và yêu cầu nghiệp vụ.
+For tasks needing only one large aggregate value, backend aggregation can be more appropriate than loading every entity and summing in Java. The choice also depends on the store, calculation precision, and business requirements.
 
-## 11. Chọn kiểu trả về theo nhu cầu
+## 11. Choosing a Return Type by Requirement
 
-| Nhu cầu | Lựa chọn có thể dùng |
+| Requirement | Possible choices |
 | --- | --- |
-| Người gọi chỉ cần danh sách đơn giản | `List<T>` hoặc collection thông dụng được hỗ trợ |
-| Cần API duyệt và kết hợp tiện ích của Commons | `Streamable<T>` |
-| Cần hành vi nghiệp vụ trên một tập kết quả | Wrapper implement `Streamable<T>` có đường tạo phù hợp |
-| Dự án sử dụng Vavr nhất quán | Collection Vavr được Commons và store hỗ trợ |
-| Cần tổng số trang hoặc thông tin trang tiếp theo | `Page<T>` hoặc `Slice<T>` theo khả năng của store |
-| Cần đọc dần kèm quản lý tài nguyên | Hợp đồng streaming/cursor của đúng module |
-| Cần envelope HTTP với nhiều metadata | Xây dựng phản hồi ở service/controller từ kết quả repository |
+| Caller only needs a simple list | `List<T>` or a commonly supported collection |
+| Need Commons' convenient traversal and combination API | `Streamable<T>` |
+| Need domain behavior over a result set | Wrapper implementing `Streamable<T>` with an appropriate creation path |
+| Project uses Vavr consistently | Vavr collections supported by Commons and the store |
+| Need total pages or next-page info | `Page<T>` or `Slice<T>` per store capabilities |
+| Need incremental reading with resource management | Streaming/cursor contract of the exact module |
+| Need an HTTP envelope with rich metadata | Build the response in service/controller from repository results |
 
-Một repository có thể trả `Products` mà không yêu cầu API HTTP phải serialize nguyên wrapper đó. Hình dạng phản hồi bên ngoài là một hợp đồng riêng; có thể ánh xạ wrapper sang DTO khi cần.
+A repository can return `Products` without requiring the HTTP API to serialize that wrapper directly. The external response shape is a separate contract; you can map the wrapper to a DTO when needed.
 
-## 12. Nhận diện lỗi theo đúng tầng
+## 12. Identifying Errors at the Right Layer
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Kiểu wrapper bị coi là phần tử cần mapping | Generic và điều kiện nhận diện `Streamable` có đúng không? |
-| Không tạo được wrapper | Constructor/factory có đúng tên, kiểu đầu vào và khả năng truy cập không? |
-| Vavr collection không được chấp nhận | Dependency, phiên bản và mức hỗ trợ của module có phù hợp không? |
-| Trả `Map` nhưng không có ánh xạ khóa mong muốn | Nguồn truy vấn có thật sự là map với hợp đồng khóa/giá trị đó không? |
-| Tập kết quả mất phần tử khi đổi sang `Set` | Equality và hash code của phần tử có đúng ý định không? |
-| Mất tổng số trang khi bọc dữ liệu | Có đang chỉ bọc nội dung của một `Page` không? |
-| Dữ liệu vẫn bị tải nhiều | Có đang lọc/tổng hợp sau truy vấn thay vì tại backend không? |
-| Collection bất biến nhưng entity vẫn thay đổi | Có đang nhầm bất biến cấu trúc với bất biến của phần tử không? |
-| Kết quả lỗi khi dùng ngoài transaction | Phần tử hoặc nguồn còn phụ thuộc tài nguyên/lazy loading không? |
+| Wrapper type is treated as an element needing mapping | Are generics and `Streamable` recognition conditions correct? |
+| Wrapper cannot be instantiated | Do constructor/factory have the right name, input type, and visibility? |
+| Vavr collection is rejected | Are dependency, version, and module support level compatible? |
+| Returns `Map` without the expected key mapping | Does the query source actually produce a map with that key/value contract? |
+| Result set loses elements when switched to `Set` | Do element equality and hash code match intent? |
+| Page total count lost when wrapping data | Are you wrapping only the content of a `Page`? |
+| Too much data is still being loaded | Is filtering/aggregation running post-query instead of on the backend? |
+| Immutable collection yet entities still change | Are you confusing structural immutability with element immutability? |
+| Result fails when used outside a transaction | Do elements or the source still depend on resources/lazy loading? |
 
-Khi xác minh một wrapper, các trường hợp có ích gồm nguồn rỗng, một phần tử, nhiều phần tử, phần tử bằng nhau và nhiều lần duyệt. Với collection thư viện, cần kiểm tra đúng loại runtime mà API hứa hỗ trợ, thứ tự mong muốn và cách dữ liệu được chuyển đổi.
+When verifying a wrapper, useful cases include an empty source, single element, multiple elements, equal elements, and multiple traversals. For library collections, test the exact runtime type the API promises to support, the expected order, and how data is converted.
 
-Đây là việc kiểm tra hợp đồng kết quả. Nó không thay thế việc kiểm tra điều kiện lọc tenant, mapping, index hoặc khả năng truy vấn của backend.
+This verifies the result contract. It does not replace verifying tenant filter conditions, mappings, indexes, or backend query capabilities.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Nhận diện wrapper
+### Exercise 1: Wrapper Recognition
 
-Một lớp `Products` có field `List<Product>` và constructor nhận `List<Product>`, nhưng không implement `Streamable`. Có đủ để Spring Data tự bọc kết quả bằng cơ chế trong bài không?
+A `Products` class has a `List<Product>` field and a constructor taking `List<Product>`, but does not implement `Streamable`. Is that enough for Spring Data to automatically wrap results using the mechanism in this lesson?
 
-**Gợi ý đáp án:** Chưa đủ. Cần implement `Streamable<Product>` và có constructor hoặc factory `of`/`valueOf` nhận `Streamable` phù hợp. Nếu không dùng cơ chế đó, hãy bọc rõ ràng ở tầng ứng dụng hoặc chọn implementation tùy biến.
+**Answer Hint:** Not enough. It must implement `Streamable<Product>` and have an appropriate constructor or `of`/`valueOf` factory taking `Streamable`. Without that mechanism, wrap explicitly at the application layer or use a custom implementation.
 
-### Bài 2: Tổng giá chạy ở đâu?
+### Exercise 2: Where Does Total Price Run?
 
-Repository trả `Products`, sau đó service gọi `totalPriceVnd()`. Có thể kết luận backend đã chạy một câu tổng hợp `SUM` không?
+The repository returns `Products`, and then the service calls `totalPriceVnd()`. Can you conclude the backend ran a `SUM` aggregation query?
 
-**Gợi ý đáp án:** Không. Phương thức trong ví dụ cộng các phần tử bằng Java Stream. Nếu muốn backend tính tổng, phải dùng khả năng truy vấn/aggregation tương ứng.
+**Answer Hint:** No. The method in the example sums elements using a Java Stream. To have the backend compute the sum, use the corresponding query/aggregation capability.
 
-### Bài 3: Có tổng số toàn bộ không?
+### Exercise 3: Is There an Overall Total Count?
 
-Một wrapper được tạo từ mười phần tử của một trang. Duyệt nguồn và đếm được mười phần tử có đồng nghĩa toàn bộ điều kiện chỉ khớp mười sản phẩm không?
+A wrapper is created from ten elements of a single page. Iterating the source and counting ten elements—does that mean the entire filter matches only ten products?
 
-**Gợi ý đáp án:** Không. Đó chỉ là kích thước nguồn hiện tại. Tổng số toàn bộ cần metadata hoặc truy vấn phù hợp; `Streamable` không tự cung cấp thông tin đó.
+**Answer Hint:** No. That is only the size of the current source. The overall total needs appropriate metadata or a count query; `Streamable` does not supply that information automatically.
 
-### Bài 4: Tính bất biến
+### Exercise 4: Immutability
 
-Một Vavr `Seq<Product>` không thể bị sửa cấu trúc tại chỗ. Có thể kết luận các `Product` bên trong cũng không thay đổi được không?
+A Vavr `Seq<Product>` cannot have its structure mutated in place. Can you conclude the `Product` objects inside also cannot be modified?
 
-**Gợi ý đáp án:** Không. Cấu trúc collection bất biến không tự làm entity bất biến. Cần xem hợp đồng của chính kiểu phần tử.
+**Answer Hint:** No. An immutable collection structure does not automatically make entities immutable. Check the contract of the element type itself.
 
-### Bài 5: Map theo định danh
+### Exercise 5: Map by Identifier
 
-Bạn muốn nhận `Map<Long, Product>` với khóa là `id`. Chỉ đổi kiểu trả về của derived query đọc nhiều sản phẩm sang Vavr `Map` có tự thiết lập quy tắc khóa này không?
+You want `Map<Long, Product>` keyed by `id`. Does merely changing the return type of a derived query reading multiple products to Vavr `Map` establish this key rule?
 
-**Gợi ý đáp án:** Không. Cần một nguồn map được store hỗ trợ hoặc thao tác chuyển đổi rõ ràng với quy tắc tạo khóa và xử lý trùng khóa.
+**Answer Hint:** No. You need a store-supported map source or an explicit transformation specifying the key-generation rule and duplicate-key handling.
 
-### Bài 6: Wrapper và streaming
+### Exercise 6: Wrappers and Streaming
 
-Một query method trả `Products implements Streamable<Product>`. Có đủ để cam kết truy vấn không materialize toàn bộ kết quả và luôn dùng bộ nhớ cố định không?
+A query method returns `Products implements Streamable<Product>`. Is that enough to guarantee the query does not materialize the entire result and always uses constant memory?
 
-**Gợi ý đáp án:** Không. Cần kiểm tra cách store, provider và driver thực thi. `Streamable` mô tả khả năng duyệt, không phải cam kết cursor hay tài nguyên của backend.
+**Answer Hint:** No. Check how the store, provider, and driver execute it. `Streamable` describes traversal capability, not a backend cursor or resource guarantee.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Wrapper dựa trên `Streamable` cần đúng interface cùng constructor hoặc factory `of`/`valueOf` nhận nguồn phù hợp.
-- Wrapper bổ sung hành vi trên tập kết quả; projection, phân trang và streaming có hợp đồng riêng.
-- Vavr là một ví dụ collection được tích hợp; cần xác nhận đúng kiểu, dependency, phiên bản và store.
-- `Seq`, `Set` và `Map` khác nhau về thứ tự, equality và hợp đồng khóa; không thay thế lẫn nhau chỉ để làm truy vấn chạy được.
-- API collection thuận tiện không tự thay đổi số dữ liệu đọc, vị trí thực hiện phép tính hay vòng đời tài nguyên datastore.
+- `Streamable`-based wrappers need the exact interface plus a constructor or `of`/`valueOf` factory taking an appropriate source.
+- Wrappers add behavior over a result set; projections, pagination, and streaming have separate contracts.
+- Vavr is an integrated collection example; verify the exact type, dependency, version, and store support.
+- `Seq`, `Set`, and `Map` differ in ordering, equality, and key contracts; do not swap them interchangeably just to make a query compile or run.
+- Convenient collection APIs do not automatically change how much data is read, where calculations run, or datastore resource lifecycles.

@@ -1,12 +1,12 @@
-# search-paths và placeholder theo ứng dụng, profile hoặc label
+# search-paths and Placeholders by Application, Profile, or Label
 
-Git backend của Spring Cloud Config Server có thể đọc cấu hình từ nhiều thư mục trong cùng một repository. Thuộc tính `search-paths` khai báo các thư mục mà server cần tìm file cấu hình. Trong các đường dẫn này, có thể dùng placeholder `{application}`, `{profile}` và `{label}` để chọn thư mục theo request hiện tại.
+The Spring Cloud Config Server Git backend can read configuration from multiple directories within the same repository. The `search-paths` property declares the directories where the server should look for configuration files. Within these paths, you can use `{application}`, `{profile}`, and `{label}` placeholders to select directories based on the current request.
 
-Cách tổ chức này hữu ích khi repository có nhiều ứng dụng, nhiều môi trường hoặc nhiều dòng cấu hình. Thay vì đặt tất cả file ở thư mục gốc, nhóm có thể phân chia theo phạm vi rồi để Config Server tìm đúng vị trí dựa trên thông tin client gửi lên. Cần hiểu rõ placeholder được thay thế ở phía Git backend, cách các thư mục được kết hợp và cách kiểm tra property source để tránh đọc nhầm cấu hình.
+This organization is helpful when a repository holds many applications, environments, or configuration lines. Rather than placing every file at the root directory, teams can separate by scope and let Config Server locate the right folders based on information sent by clients. You must understand how placeholders are substituted on the Git backend side, how directories are combined, and how to inspect property sources to avoid reading the wrong configuration.
 
-## 1. search-paths giải quyết vấn đề gì?
+## 1. What problem does search-paths solve?
 
-Một repository nhỏ có thể đặt tất cả file cấu hình ở thư mục gốc:
+A small repository might place all configuration files in the root directory:
 
 ```text
 config-repo/
@@ -18,9 +18,9 @@ config-repo/
 └── payment-service-prod.yml
 ```
 
-Khi số lượng ứng dụng và profile tăng, thư mục gốc có thể trở nên khó quản lý. Tên file vẫn cho biết application và profile, nhưng các nhóm muốn tách vùng sở hữu, cấu hình dùng chung và cấu hình theo release thành các thư mục riêng.
+As the number of applications and profiles grows, the root directory can become hard to manage. Filenames still indicate application and profile, yet teams want to separate ownership boundaries, shared configuration, and release-specific configuration into distinct directories.
 
-Ví dụ, có thể tổ chức:
+For example, it can be organized as:
 
 ```text
 config-repo/
@@ -47,13 +47,13 @@ config-repo/
         └── application.yml
 ```
 
-Config Server cần được chỉ dẫn để tìm trong các thư mục này. Đó là vai trò của `spring.cloud.config.server.git.search-paths`.
+Config Server needs instructions to search inside these directories. That is the role of `spring.cloud.config.server.git.search-paths`.
 
-`search-paths` là danh sách đường dẫn tương đối bên trong Git working tree mà backend Git sử dụng. Mỗi phần tử có thể là đường dẫn cụ thể hoặc pattern có placeholder và wildcard. Server tìm các file cấu hình phù hợp với application/profile trong các vị trí được chỉ định rồi đưa chúng vào Environment trả về cho client.
+`search-paths` is a list of relative paths inside the Git working tree used by the Git backend. Each entry can be a concrete path or a pattern with placeholders and wildcards. The server locates configuration files matching the application/profile within the specified locations and adds them to the Environment returned to the client.
 
-## 2. Cấu hình search-paths tĩnh
+## 2. Static search-paths configuration
 
-Nếu repository có một số thư mục cố định, có thể khai báo trực tiếp:
+If the repository has a set of fixed directories, they can be declared directly:
 
 ```yaml
 spring:
@@ -70,23 +70,23 @@ spring:
             - profiles
 ```
 
-Cấu hình trên yêu cầu Git backend tìm file cấu hình trong các thư mục `shared`, `applications` và `profiles`. Tuy nhiên, nếu mỗi ứng dụng nằm trong một thư mục con riêng, chỉ khai báo `applications` có thể chưa đủ để chỉ đúng các thư mục con cần tìm. Khi đó, dùng placeholder hoặc wildcard để mô tả cấu trúc sâu hơn.
+The configuration above instructs the Git backend to search for configuration files in `shared`, `applications`, and `profiles`. However, if each application lives in its own subdirectory, declaring only `applications` may not be enough to target those subdirectories. In that case, use placeholders or wildcards to describe deeper structures.
 
-Đường dẫn trong `search-paths` được tính từ gốc repository đã checkout. Nếu muốn tiếp tục sử dụng file ở thư mục gốc, có thể thêm `.` vào danh sách search path. Nếu toàn bộ cấu hình đã được chuyển vào các thư mục con, không cần thêm thư mục gốc.
+Paths in `search-paths` are resolved relative to the root of the checked-out repository. If you want to continue using files in the root directory, you can add `.` to the search path list. If all configuration has been moved into subdirectories, you do not need to include the root directory.
 
-Nên khai báo các path rõ ràng và giới hạn phạm vi tìm kiếm. Một pattern quá rộng có thể khiến server đọc thêm file của ứng dụng khác hoặc tạo ra nhiều property source khó kiểm soát.
+Declare explicit paths and limit the search scope. An overly broad pattern can cause the server to read files from other applications or produce too many property sources that are hard to reason about.
 
-## 3. Placeholder {application}, {profile} và {label}
+## 3. `{application}`, `{profile}`, and `{label}` placeholders
 
-Git backend hỗ trợ ba placeholder chính trong search path:
+The Git backend supports three main placeholders in search paths:
 
-| Placeholder | Giá trị được thay thế | Ví dụ request |
+| Placeholder | Substituted value | Request example |
 | --- | --- | --- |
-| `{application}` | Tên application mà client yêu cầu | `orders-service` |
-| `{profile}` | Profile mà client yêu cầu | `prod` |
-| `{label}` | Label Git được yêu cầu | `release-2026.11` |
+| `{application}` | Application name requested by the client | `orders-service` |
+| `{profile}` | Profile requested by the client | `prod` |
+| `{label}` | Git label requested | `release-2026.11` |
 
-Có thể khai báo:
+You can declare:
 
 ```yaml
 spring:
@@ -103,13 +103,13 @@ spring:
             - "snapshots/{label}"
 ```
 
-Các chuỗi chứa dấu ngoặc nhọn được đặt trong dấu nháy để YAML hiểu đó là scalar. Khi nhận request:
+Strings containing curly braces are wrapped in quotes so YAML treats them as scalars. When receiving the request:
 
 ```text
 /orders-service/prod/release-2026.11
 ```
 
-Các search path có placeholder được mở rộng thành:
+The search paths with placeholders expand to:
 
 ```text
 shared
@@ -118,13 +118,13 @@ profiles/prod
 snapshots/release-2026.11
 ```
 
-Server tìm file cấu hình trong các vị trí này trên revision Git đã chọn. Ví dụ, `{application}` giúp mỗi ứng dụng có một thư mục riêng; `{profile}` giúp gom file theo môi trường; `{label}` có thể dùng khi repository có cấu trúc thư mục nội bộ gắn với nhãn phát hành.
+The server searches for configuration files in these locations on the selected Git revision. For example, `{application}` gives each application its own directory; `{profile}` groups files by environment; `{label}` can be used when the repository has an internal directory structure tied to release labels.
 
-Lưu ý quan trọng: `{label}` trong search path là tên label được thay vào đường dẫn thư mục bên trong revision đã checkout. Label vẫn quyết định branch, tag hoặc commit mà Git backend đọc. Nếu chọn label `release-2026.11`, server trước hết đọc revision Git đó, sau đó search path `snapshots/{label}` trỏ tới thư mục `snapshots/release-2026.11` bên trong chính revision đó. Đây không phải một lần checkout Git thứ hai.
+Important note: `{label}` in a search path is the label name substituted into a directory path inside the already checked-out revision. The label still determines which branch, tag, or commit the Git backend reads. If label `release-2026.11` is chosen, the server first reads that Git revision, and then search path `snapshots/{label}` points to `snapshots/release-2026.11` inside that same revision. It is not a second Git checkout.
 
-## 4. Kết hợp search-paths với tên file cấu hình
+## 4. Combining search-paths with configuration filenames
 
-Placeholder xác định thư mục cần tìm; quy tắc đặt tên file vẫn dựa trên application và profile. Trong ví dụ trên, request có application `orders-service`, profile `prod` và label `release-2026.11`. Một số file server có thể tìm thấy là:
+Placeholders determine which directories to search; filename conventions still rely on application and profile. In the example above, the request has application `orders-service`, profile `prod`, and label `release-2026.11`. Some files the server may find are:
 
 ```text
 shared/application.yml
@@ -136,9 +136,9 @@ profiles/prod/orders-service-prod.yml
 snapshots/release-2026.11/application.yml
 ```
 
-Mỗi thư mục có thể chứa file dùng chung hoặc file riêng theo application/profile. Không bắt buộc mọi thư mục phải có đủ mọi loại file. Nếu một file không tồn tại ở một search path, server tiếp tục xử lý các nguồn còn lại.
+Each directory can contain shared files or application/profile-specific files. Not every directory is required to contain every file type. If a file does not exist in one search path, the server proceeds to process the remaining sources.
 
-Ví dụ nội dung:
+Example contents:
 
 ```yaml
 # shared/application.yml
@@ -169,13 +169,13 @@ platform:
   configuration-release: "2026.11"
 ```
 
-Với request production của `orders-service`, các file phù hợp có thể đóng góp các key khác nhau vào Environment. Giá trị `orders.retry.max-attempts` được khai báo ở nhiều nơi nên cần kiểm tra thứ tự property source trong response để xác nhận giá trị nào có hiệu lực.
+For a production request of `orders-service`, matching files can contribute different keys to the Environment. Since `orders.retry.max-attempts` is declared in multiple places, inspect the property source order in the response to confirm which value takes effect.
 
-Không nên giả định thứ tự thư mục trong Git hoặc thứ tự alphabet của file chính là thứ tự ưu tiên. Hãy kiểm tra danh sách `propertySources` mà Config Server trả về. Nếu một key được khai báo lặp lại, response JSON là căn cứ để xem nguồn nào được đặt trước và nguồn nào bị ghi đè.
+Do not assume that directory order in Git or alphabetical order of filenames dictates precedence. Inspect the `propertySources` list returned by Config Server. When a key is declared repeatedly, the JSON response is the authoritative evidence showing which source comes first and which is overridden.
 
-## 5. Dùng wildcard trong search-paths
+## 5. Using wildcards in search-paths
 
-Ngoài placeholder, search path có thể dùng wildcard để khớp nhiều thư mục. Ví dụ:
+Besides placeholders, search paths can use wildcards to match multiple directories. Example:
 
 ```yaml
 spring:
@@ -189,21 +189,21 @@ spring:
             - "teams/*/config"
 ```
 
-Một số tình huống có thể dùng wildcard:
+Some scenarios where wildcards can be used:
 
-- `applications/*`: tìm trong các thư mục con trực tiếp của `applications`.
-- `teams/*/config`: tìm trong thư mục `config` của từng nhóm.
-- `*/{application}`: tìm thư mục ứng dụng dưới các vùng phân loại ở cấp đầu tiên.
+- `applications/*`: searches inside direct subdirectories of `applications`.
+- `teams/*/config`: searches inside each team's `config` directory.
+- `*/{application}`: searches for an application directory under top-level category directories.
 
-Khi dùng wildcard cùng placeholder, hãy kiểm tra pattern thực tế có khớp với cấu trúc Git hay không. Wildcard giúp giảm cấu hình lặp lại nhưng có thể mở rộng phạm vi đọc rộng hơn dự kiến. Nếu hai thư mục cùng chứa key giống nhau, nhiều property source có thể cùng xuất hiện và tạo ra kết quả khó đoán nếu không review thứ tự.
+When combining wildcards with placeholders, verify whether the actual pattern matches your Git structure. Wildcards reduce repetitive configuration but can widen the search scope beyond what was intended. If two directories happen to contain the same key, multiple property sources may appear together and yield unpredictable results if precedence is not reviewed.
 
-Với repository có hàng trăm ứng dụng, pattern rộng có thể khiến server phải tìm kiếm nhiều vị trí hơn. Hãy cân bằng giữa tính linh hoạt và khả năng truy vết; ưu tiên cấu trúc thư mục có quy ước rõ ràng, chỉ dùng wildcard khi số lượng thư mục thực sự cần mở rộng động.
+In repositories with hundreds of applications, broad patterns can force the server to search many locations. Balance flexibility with traceability; prefer a well-defined directory convention, and use wildcards only when the number of directories genuinely needs dynamic expansion.
 
-## 6. Phân biệt placeholder search path với placeholder trong giá trị
+## 6. Distinguishing search-path placeholders from value placeholders
 
-Hai cú pháp có vẻ gần giống nhau nhưng được xử lý ở các giai đoạn khác nhau.
+Two syntaxes look similar but are processed at different stages.
 
-**Placeholder trong search path** dùng dấu ngoặc nhọn đơn:
+**Search-path placeholders** use single curly braces:
 
 ```yaml
 search-paths:
@@ -211,9 +211,9 @@ search-paths:
   - "profiles/{profile}"
 ```
 
-Git backend thay các placeholder này bằng thông tin của request để xác định thư mục cần tìm.
+The Git backend replaces these placeholders with request metadata to determine which directories to search.
 
-**Placeholder trong giá trị cấu hình** thường dùng cú pháp `${...}`:
+**Placeholders in configuration values** typically use `${...}` syntax:
 
 ```yaml
 orders:
@@ -221,19 +221,19 @@ orders:
   region: ${PLATFORM_REGION:ap-southeast-1}
 ```
 
-Đây là placeholder của Spring Property Resolver. Nó được phân giải khi ứng dụng sử dụng Environment, theo các nguồn thuộc tính có sẵn và cú pháp mặc định nếu có. Nó không điều khiển thư mục Git mà Config Server tìm kiếm.
+This is a Spring Property Resolver placeholder. It is resolved when the application uses the Environment, according to available property sources and any default-value syntax. It does not control which Git directories Config Server searches.
 
-Không viết `${application}` thay cho `{application}` trong `search-paths`; đó là hai cơ chế khác nhau. Ngược lại, không dùng `{profile}` trong giá trị cấu hình nếu mục tiêu là tham chiếu property của Spring.
+Do not write `${application}` instead of `{application}` in `search-paths`; those are two different mechanisms. Conversely, do not use `{profile}` inside a configuration value when the goal is referencing a Spring property.
 
-## 7. Truy vấn và kiểm tra kết quả
+## 7. Querying and verifying results
 
-Sau khi cấu hình server, gọi endpoint Environment với đúng application, profile và label:
+After configuring the server, call the Environment endpoint with the appropriate application, profile, and label:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/release-2026.11
 ```
 
-Response JSON có danh sách property source. Một ví dụ rút gọn:
+The JSON response contains a list of property sources. A shortened example:
 
 ```json
 {
@@ -266,36 +266,36 @@ Response JSON có danh sách property source. Một ví dụ rút gọn:
 }
 ```
 
-Đây là response minh họa để giải thích cách quan sát nguồn; thứ tự và tên source thực tế phụ thuộc kết quả xử lý của server. Khi kiểm tra, chú ý:
+This is an illustrative response explaining how to observe sources; actual source ordering and names depend on server processing. When verifying, check:
 
-1. `name` có đúng application mà client yêu cầu không.
-2. `profiles` có chứa profile dự kiến không.
-3. `label` và `version` có trỏ đến revision cần triển khai không.
-4. Các `propertySources[].name` có cho thấy đúng các thư mục dự kiến được tìm kiếm không.
-5. Một key xuất hiện ở nhiều source thì source nào có độ ưu tiên cao hơn theo thứ tự response.
+1. Whether `name` matches the application requested by the client.
+2. Whether `profiles` includes the expected profile(s).
+3. Whether `label` and `version` point to the revision intended for deployment.
+4. Whether `propertySources[].name` shows that the expected directories were searched.
+5. If a key appears in multiple sources, which source has higher priority according to the response order.
 
-Có thể yêu cầu YAML hoặc properties để xem cấu hình tổng hợp:
+You can request YAML or properties to view the aggregated configuration:
 
 ```bash
 curl http://localhost:8888/orders-service-prod.yml
 curl http://localhost:8888/orders-service-prod.properties
 ```
 
-Endpoint Environment JSON hữu ích hơn khi chẩn đoán vì nó cho biết metadata và từng property source. YAML/properties tiện đọc hoặc chuyển tiếp nhưng thường không giữ đầy đủ thông tin nguồn gốc như response JSON.
+The Environment JSON endpoint is more useful for diagnostics because it reveals metadata and individual property sources. YAML/properties endpoints are convenient to read or forward, but usually do not preserve full origin information the way the JSON response does.
 
-Nếu server không trả file từ một thư mục dự kiến, kiểm tra search path đã được bind đúng, placeholder được thay bằng giá trị mong đợi, file nằm trong revision đang yêu cầu và file có tên phù hợp với application/profile.
+If the server fails to return files from an expected directory, verify that `search-paths` bound properly, placeholders were substituted with expected values, the file exists in the requested revision, and the filename matches the application/profile.
 
-## 8. Tác động của nhiều profile và label
+## 8. Impact of multiple profiles and labels
 
-Khi client gửi nhiều profile, ví dụ `prod,observability`, Config Server có thể cần tìm các file theo từng profile. Search path có `{profile}` vì thế cần được kiểm tra với chính request nhiều profile đó. Đừng giả định một chuỗi profile luôn tương ứng với một thư mục duy nhất như `profiles/prod,observability`. Hãy xem endpoint Environment JSON để xác nhận server đã mở rộng các profile và tạo property source như thế nào trong phiên bản đang sử dụng.
+When a client sends multiple profiles, such as `prod,observability`, Config Server may need to search files for each profile. Search paths containing `{profile}` should therefore be tested with that exact multi-profile request. Do not assume a profile string always maps to a single directory like `profiles/prod,observability`. Inspect the Environment JSON endpoint to confirm how the server expands profiles and constructs property sources in your running version.
 
-Tương tự, label có thể là branch, tag hoặc commit. Nếu label là branch có dấu gạch chéo, cách biểu diễn label trong URL cần tuân theo quy tắc của Config Server. Khi placeholder `{label}` được dùng trong thư mục, tên label được đưa vào đường dẫn sau khi server xử lý request. Với branch phức tạp hoặc label chứa ký tự đặc biệt, nên thử endpoint trước và dùng tên tag đơn giản nếu quy ước repository cho phép.
+Similarly, a label can be a branch, tag, or commit. If the label is a branch containing slashes, representing the label in the URL must follow Config Server's rules. When the `{label}` placeholder is used in a directory, the label name is placed into the path after the server processes the request. For complex branches or labels with special characters, test the endpoint first and use simple tag names if repository conventions allow.
 
-Label quyết định Git revision, còn placeholder `{label}` chỉ định một thư mục bên trong revision đó. Đừng dùng search path để thay thế quy trình phát hành Git hoặc để giả lập branch. Để rollback, chọn lại tag hoặc commit đã được phê duyệt, sau đó xác nhận response Environment có revision mong muốn.
+The label selects the Git revision, whereas the `{label}` placeholder specifies a directory inside that revision. Do not use search paths to replace Git release workflows or simulate branches. To roll back, select a previously approved tag or commit, then confirm the Environment response reflects the desired revision.
 
-## 9. Tổ chức repository cho nhiều ứng dụng
+## 9. Organizing a repository for multiple applications
 
-Một cấu trúc dễ quản lý thường chia theo trách nhiệm và chỉ lặp lại những gì thực sự khác nhau:
+A manageable structure typically separates by responsibility and repeats only what genuinely differs:
 
 ```text
 config-repo/
@@ -324,7 +324,7 @@ config-repo/
     └── release-2026.11/
 ```
 
-Có thể bắt đầu với các search path:
+You can start with these search paths:
 
 ```yaml
 spring:
@@ -339,65 +339,65 @@ spring:
             - "snapshots/{label}"
 ```
 
-Với cấu trúc này:
+With this structure:
 
-- `shared` chứa giá trị dùng chung cho mọi ứng dụng.
-- `applications/{application}` cô lập cấu hình theo service.
-- `profiles/{profile}` chứa phần điều chỉnh theo môi trường.
-- `snapshots/{label}` chỉ nên dùng nếu repository thực sự cần thư mục nội bộ tương ứng với label.
+- `shared` holds values common to all applications.
+- `applications/{application}` isolates configuration per service.
+- `profiles/{profile}` holds environment-specific adjustments.
+- `snapshots/{label}` should only be used if the repository truly needs internal directories corresponding to labels.
 
-Không bắt buộc phải dùng đủ cả bốn kiểu path. Nếu profile đã được biểu diễn hoàn toàn bằng hậu tố file, có thể bỏ `profiles/{profile}`. Nếu không có cấu trúc thư mục gắn với label, bỏ `snapshots/{label}`; Git label vẫn hoạt động bình thường để chọn revision. Tránh tạo thư mục rỗng chỉ để làm cho cấu hình trông tổng quát.
+Using all four path types is not mandatory. If profiles are already fully represented via filename suffixes, you can omit `profiles/{profile}`. If there is no label-tied directory structure, omit `snapshots/{label}`; Git labels still work normally to select the revision. Avoid creating empty directories just to make the configuration look generic.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Config Server không tìm thấy file theo application | Tên thư mục không khớp `spring.application.name` hoặc sai placeholder | So sánh request và thư mục đã mở rộng |
-| Profile-specific config không xuất hiện | Profile không được truyền hoặc thư mục không khớp `{profile}` | Kiểm tra `profiles` trong Environment response |
-| Label-specific directory không được đọc | Label request khác tên thư mục hoặc revision Git không chứa path | Kiểm tra `label`, `version` và nội dung Git revision |
-| File ở thư mục con không được tìm thấy | Thiếu path trong `search-paths` hoặc pattern không khớp | Kiểm tra cấu hình Git backend và response propertySources |
-| Giá trị bị ghi đè ngoài dự kiến | Nhiều search path cung cấp cùng key | Kiểm tra thứ tự property source và loại bỏ khai báo trùng |
-| Config Server vẫn trả dữ liệu cũ | Đang dùng label/branch khác hoặc server chưa fetch revision mới | Kiểm tra Git ref, fetch policy và trường version |
-| Placeholder không được thay thế | Sai cú pháp, đặt trong property khác hoặc YAML parse sai | Dùng `{application}`, `{profile}`, `{label}` đúng trong search path |
-| Tìm thấy cấu hình của ứng dụng khác | Wildcard quá rộng hoặc thư mục dùng chung có key riêng không phù hợp | Thu hẹp pattern và phân tách quyền sở hữu file |
+| Config Server cannot find application files | Directory name does not match `spring.application.name` or wrong placeholder | Compare request and expanded directories |
+| Profile-specific config does not appear | Profile not passed or directory does not match `{profile}` | Check `profiles` in the Environment response |
+| Label-specific directory is not read | Request label differs from directory name or Git revision lacks the path | Check `label`, `version`, and Git revision contents |
+| File in subdirectory is not found | Path missing from `search-paths` or pattern does not match | Check Git backend configuration and `propertySources` response |
+| Value overridden unexpectedly | Multiple search paths supply the same key | Inspect property source order and remove duplicate declarations |
+| Config Server still returns stale data | Using a different label/branch or server has not fetched new revision | Check Git ref, fetch policy, and the `version` field |
+| Placeholder is not substituted | Syntax error, placed in wrong property, or YAML parsing error | Use `{application}`, `{profile}`, `{label}` properly in search paths |
+| Found configuration of another application | Wildcard too broad or shared directory has inappropriate service-specific keys | Narrow patterns and separate file ownership |
 
-Quy trình chẩn đoán nên đi từ request đến repository:
+Troubleshooting should progress from the request to the repository:
 
-1. Ghi nhận application, profile và label client thực sự gửi.
-2. Xem cấu hình `spring.cloud.config.server.git.search-paths` mà server đã nạp.
-3. Thay placeholder bằng giá trị request để liệt kê các đường dẫn kỳ vọng.
-4. Xác nhận các đường dẫn tồn tại trong Git revision đã chọn.
-5. Gọi endpoint Environment JSON và xem property source thực tế.
-6. Kiểm tra key bị trùng và thứ tự ưu tiên trước khi chỉnh file.
+1. Record the application, profile, and label the client actually sent.
+2. Check the `spring.cloud.config.server.git.search-paths` configuration loaded by the server.
+3. Substitute placeholders with request values to list the expected paths.
+4. Confirm those paths exist in the selected Git revision.
+5. Call the Environment JSON endpoint and inspect actual property sources.
+6. Check duplicate keys and precedence order before editing files.
 
-Không nên sửa file hoặc thêm wildcard ngay khi thấy thiếu một thuộc tính. Trước tiên xác định Config Server có tìm đến đúng thư mục hay không; sau đó mới kiểm tra tên file, profile, label và precedence.
+Do not edit files or add wildcards immediately when a property appears missing. First determine whether Config Server is searching the right directory; only then check filenames, profiles, labels, and precedence.
 
-## 11. Bảo mật và quản trị search path
+## 11. Security and search-path governance
 
-Search path xác định vùng repository có thể đóng góp cấu hình cho một request. Nếu wildcard quá rộng hoặc cấu trúc thư mục thiếu quy ước, ứng dụng có thể nhận nhầm key từ nhóm khác. Hãy giới hạn path theo application, profile và phạm vi sở hữu; review thay đổi search path như một thay đổi kiến trúc của Config Server.
+Search paths determine which areas of the repository can contribute configuration to a request. If wildcards are too broad or directory conventions are lacking, an application could accidentally pick up keys from another team. Constrain paths by application, profile, and ownership scope; review `search-paths` changes as architectural changes to Config Server.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Không đặt secret dạng rõ trong repository; dùng secret manager hoặc cơ chế mã hóa có quản lý khóa.
-- Giới hạn quyền đọc Git repository và bảo vệ thông tin xác thực backend.
-- Bảo vệ endpoint Config Server bằng TLS, xác thực và phân quyền phù hợp.
-- Không expose Actuator hoặc API cấu hình ra mạng công cộng nếu chưa có kiểm soát.
-- Review wildcard để tránh đọc cấu hình của service không liên quan.
-- Ghi nhận label hoặc commit đã triển khai để có thể tái hiện và rollback.
-- Kiểm tra response JSON sau khi thay đổi search path trước khi rollout đến nhiều client.
+- Do not place plaintext secrets in the repository; use a secret manager or encryption with managed keys.
+- Restrict Git repository read access and protect backend credentials.
+- Protect Config Server endpoints with TLS, authentication, and proper authorization.
+- Do not expose Actuator or configuration APIs to public networks without controls.
+- Review wildcards to avoid reading configuration belonging to unrelated services.
+- Record the deployed label or commit so it can be reproduced and rolled back.
+- Verify the JSON response after changing `search-paths` before rolling out to many clients.
 
-Thay đổi `search-paths` có thể ảnh hưởng đồng thời nhiều ứng dụng. Nên thử với một application/profile/label đại diện, kiểm tra toàn bộ property source và giá trị cuối cùng, rồi mới triển khai cấu hình server mới cho các client.
+Changing `search-paths` can affect many applications simultaneously. Test with a representative application/profile/label, verify all property sources and final values, and only then roll out the new server configuration to clients.
 
-## 12. Nguyên tắc sử dụng
+## 12. Usage guidelines
 
-- Dùng `search-paths` để tổ chức nơi Config Server tìm file trong Git working tree.
-- Dùng `{application}` để tách cấu hình theo tên ứng dụng.
-- Dùng `{profile}` để tìm thư mục gắn với môi trường hoặc profile.
-- Dùng `{label}` khi repository có thư mục nội bộ gắn với label; nhớ rằng label vẫn chọn Git revision.
-- Dùng wildcard có giới hạn và kiểm tra những thư mục thực sự được khớp.
-- Phân biệt placeholder search path `{application}` với placeholder giá trị Spring `${...}`.
-- Kiểm tra endpoint Environment JSON để xác nhận property source, revision và thứ tự ưu tiên.
-- Chỉ giữ các search path cần thiết, tránh mở rộng phạm vi đọc không có chủ đích.
+- Use `search-paths` to organize where Config Server looks for files in the Git working tree.
+- Use `{application}` to isolate configuration by application name.
+- Use `{profile}` to locate directories associated with an environment or profile.
+- Use `{label}` when the repository has internal label-mapped directories; remember that the label still selects the Git revision.
+- Use bounded wildcards and verify which directories are actually matched.
+- Distinguish search-path placeholders `{application}` from Spring value placeholders `${...}`.
+- Check the Environment JSON endpoint to confirm property sources, revision, and precedence order.
+- Keep only necessary search paths, avoiding unintended expansion of read scope.
 
-Khi repository được chia thành các vùng rõ ràng và search path phản ánh đúng cấu trúc đó, Config Server có thể tìm cấu hình cho nhiều ứng dụng mà vẫn giữ được khả năng truy vết. Application, profile và label cung cấp ngữ cảnh của request; các placeholder chuyển ngữ cảnh đó thành đường dẫn Git; property source trả về cho biết những file nào đã tham gia tạo nên Environment của client.
+When the repository is divided into clear zones and search paths accurately reflect that structure, Config Server can locate configuration for many applications while preserving traceability. Application, profile, and label supply the request context; placeholders translate that context into Git paths; returned property sources show which files participated in building the client's Environment.
 

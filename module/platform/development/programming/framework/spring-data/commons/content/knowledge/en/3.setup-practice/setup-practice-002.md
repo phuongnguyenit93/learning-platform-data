@@ -1,30 +1,30 @@
-# Chuẩn bị mô hình miền, dữ liệu và cấu hình tối thiểu
+# Prepare the Domain Model, Data, and Minimal Configuration
 
-Một môi trường thực hành Spring Data Commons cần giúp bạn phân biệt được hai phần: **contract truy cập dữ liệu dùng chung** và **thành phần thực thi contract trên kho dữ liệu cụ thể**. Nếu chỉ thêm Commons rồi khai báo repository, bạn chưa có đủ một ứng dụng có thể lưu và truy vấn dữ liệu.
+A Spring Data Commons practice environment needs to help you distinguish two parts: the **shared data access contract** and the **component that executes the contract against a specific data store**. If you only add Commons and declare a repository, you do not yet have an application capable of storing and querying data.
 
-Bài học thuộc chương **Khởi tạo thực hành** của mô-đun **SPRING_DATA_COMMONS**. Chúng ta chuẩn bị một mô hình sản phẩm nhỏ, bộ dữ liệu có chủ đích và cấu hình tối thiểu để thực hành CRUD, derived query, phân trang và sắp xếp. Cùng mô hình này còn có thể dùng làm điểm xuất phát cho projection, Query by Example, auditing và mở rộng repository.
+This lesson belongs to the **Setup Practice** chapter of the **SPRING_DATA_COMMONS** module. We will prepare a small product model, an intentional dataset, and a minimal configuration to practice CRUD, derived queries, pagination, and sorting. The same model can also serve as a starting point for projections, Query by Example, auditing, and repository extensions.
 
-## 1. Phạm vi của môi trường thực hành
+## 1. Scope of the Practice Environment
 
-Bài học chọn **Spring Data JPA và H2 trong bộ nhớ** làm một môi trường thực thi cụ thể.
+This lesson chooses **Spring Data JPA and in-memory H2** as a concrete execution environment.
 
-| Thành phần | Vai trò trong bài |
+| Component | Role in This Lesson |
 | --- | --- |
-| Spring Data Commons | Cung cấp các contract như `CrudRepository`, `PagingAndSortingRepository`, `Pageable`, `Page` và `Sort` |
-| Spring Data JPA | Tạo repository thực thi các contract và truy vấn trên JPA |
-| JPA provider | Thực hiện mapping entity và thao tác persistence |
-| H2 | Lưu dữ liệu thực hành trong bộ nhớ của tiến trình |
-| Spring Boot | Tự cấu hình các thành phần phù hợp và khởi tạo ứng dụng |
+| Spring Data Commons | Provides contracts such as `CrudRepository`, `PagingAndSortingRepository`, `Pageable`, `Page`, and `Sort` |
+| Spring Data JPA | Creates repositories implementing the contracts and queries on JPA |
+| JPA provider | Handles entity mapping and persistence operations |
+| H2 | Stores practice data in the process's memory |
+| Spring Boot | Auto-configures appropriate components and bootstraps the application |
 
-H2 không phải một phần của Commons. Các annotation JPA trong mô hình cũng không phải annotation chung bắt buộc cho mọi mô-đun Spring Data.
+H2 is not part of Commons. Nor are the JPA annotations in the model mandatory shared annotations across every Spring Data module.
 
-Ví dụ mã trong bài dùng **Spring Boot 3.x, Jakarta Persistence và Java 17 trở lên**, với một bộ phiên bản tương thích đã được chọn cho dự án. Phần kiểm thử dùng package annotation của dòng Spring Boot 3.x. Không trộn `javax.persistence` với `jakarta.persistence` trong mô hình này.
+Code examples in this lesson use **Spring Boot 3.x, Jakarta Persistence, and Java 17 or newer**, with a compatible set of versions chosen for the project. The test section uses the annotation package from the Spring Boot 3.x line. Do not mix `javax.persistence` with `jakarta.persistence` in this model.
 
-Bài học trình bày các đoạn mã để tạo môi trường thực hành; không mặc định rằng chúng đã được chạy trong một dự án của bạn.
+The lesson presents code snippets to build the practice environment; it does not assume they have already been run in a project of yours.
 
-## 2. Chuẩn bị dependency theo bộ phiên bản đã chọn
+## 2. Prepare Dependencies According to the Chosen Version Set
 
-Giả sử dự án Spring Boot đã có parent hoặc dependency management phù hợp. Những dependency cần cho ví dụ Maven là:
+Assume the Spring Boot project already has an appropriate parent or dependency management setup. The dependencies needed for the Maven example are:
 
 ```xml
 <dependencies>
@@ -47,15 +47,15 @@ Giả sử dự án Spring Boot đã có parent hoặc dependency management ph�
 </dependencies>
 ```
 
-Đây là phần dependency, không phải toàn bộ một `pom.xml` độc lập. Phiên bản đến từ cơ chế quản lý của dự án.
+This is the dependencies section, not a complete standalone `pom.xml`. Versions come from the project's dependency management mechanism.
 
-Starter JPA đưa vào mô-đun JPA và các dependency liên quan, trong đó có Commons. Không cần tự chọn thêm một phiên bản Commons khác để làm bài này.
+The JPA starter brings in the JPA module and related dependencies, including Commons. You do not need to pick a separate Commons version manually for this lesson.
 
-H2 được dùng khi chạy ứng dụng. Starter kiểm thử cung cấp hạ tầng cần cho kiểm tra ở cuối bài. Môi trường này chưa cần web starter, controller hay API HTTP để quan sát hành vi repository.
+H2 is used at application runtime. The test starter provides the infrastructure needed for verification at the end of the lesson. This environment does not yet need a web starter, controllers, or HTTP APIs to observe repository behavior.
 
-## 3. Tổ chức package để cấu hình tự động nhận diện đúng
+## 3. Organize Packages for Correct Auto-Configuration Detection
 
-Cấu trúc minh họa:
+Illustrative structure:
 
 ```text
 src/main/java/example/commonspractice/
@@ -74,7 +74,7 @@ src/test/java/example/commonspractice/repository/
   ProductRepositoryTest.java
 ```
 
-Lớp ứng dụng đặt tại package cha:
+The application class sits in the parent package:
 
 ```java
 package example.commonspractice;
@@ -94,37 +94,37 @@ public class CommonsPracticeApplication {
 }
 ```
 
-Với cấu trúc này và auto-configuration phù hợp của starter JPA, entity và repository nằm trong phạm vi package mà ứng dụng dùng để phát hiện các thành phần liên quan.
+With this structure and appropriate auto-configuration from the JPA starter, entities and repositories fall within the package scope the application uses to detect related components.
 
-Không cần thêm `@EnableJpaRepositories` hoặc `@EntityScan` cho cấu trúc đơn giản trên. Nếu chuyển entity hoặc repository ra ngoài phạm vi đó, phải điều chỉnh cấu hình tương ứng; không nên thêm annotation một cách ngẫu nhiên khi chưa xác định lỗi package.
+You do not need to add `@EnableJpaRepositories` or `@EntityScan` for the simple structure above. If you move entities or repositories outside that scope, you must adjust configuration accordingly; do not add annotations randomly before identifying a package issue.
 
-## 4. Chọn mô hình nhỏ nhưng đủ để tạo các tình huống khác nhau
+## 4. Choose a Small Model That Still Creates Distinct Scenarios
 
-Đối tượng miền của bài là `Product`:
+The domain object in this lesson is `Product`:
 
-| Thuộc tính | Kiểu Java | Mục đích thực hành |
+| Property | Java Type | Practice Purpose |
 | --- | --- | --- |
-| `id` | `Long` | Tìm, lưu và xóa theo định danh |
-| `name` | `String` | Truy vấn chuỗi và projection |
-| `category` | `String` | Lọc nhóm sản phẩm |
-| `price` | `BigDecimal` | Lọc khoảng giá và sắp xếp |
-| `active` | `boolean` | Điều kiện trạng thái và giá trị mặc định khi dùng QBE |
+| `id` | `Long` | Find, save, and delete by identifier |
+| `name` | `String` | String queries and projections |
+| `category` | `String` | Filtering product groups |
+| `price` | `BigDecimal` | Price range filtering and sorting |
+| `active` | `boolean` | Status condition and default values when using QBE |
 
-Mô hình chưa có quan hệ với entity khác. Điều này giúp tập trung vào abstraction repository mà chưa phải xử lý quan hệ, lazy loading hoặc cascade.
+The model does not yet have relationships to other entities. This keeps the focus on repository abstractions without having to deal with associations, lazy loading, or cascading.
 
-Một số quyết định cần được hiểu rõ:
+Several decisions should be understood clearly:
 
-- Dùng `Long` thay vì `long` cho ID được sinh để trạng thái chưa có định danh có thể biểu diễn bằng `null`.
-- Dùng `BigDecimal` để biểu diễn giá tiền với số chữ số thập phân có chủ đích.
-- Dùng mã danh mục ổn định như `ACCESSORY` thay vì phụ thuộc cách viết hoa/thường của nhãn hiển thị.
-- Không coi tên sản phẩm là duy nhất.
-- Có cả sản phẩm đang bán và ngừng bán để phát hiện truy vấn thiếu điều kiện.
+- Use `Long` instead of `long` for the generated ID so the unassigned state can be represented by `null`.
+- Use `BigDecimal` to represent prices with an explicit number of decimal places.
+- Use stable category codes like `ACCESSORY` instead of relying on casing of display labels.
+- Do not treat product names as unique.
+- Include both active and discontinued products so queries missing a filter condition are easy to spot.
 
-Với một kho dữ liệu khác, bạn có thể giữ nhiều khái niệm miền này nhưng phải xem lại mapping, kiểu ID và khả năng truy vấn. Không mặc định entity JPA có thể được dùng nguyên trạng cho mọi mô-đun.
+With a different data store, you can keep many of these domain concepts, but you must revisit mapping, ID types, and query capabilities. Do not assume a JPA entity can be used as-is for every module.
 
-## 5. Cài đặt entity Product
+## 5. Implement the Product Entity
 
-Nội dung minh họa cho `domain/Product.java`:
+Illustrative contents for `domain/Product.java`:
 
 ```java
 package example.commonspractice.domain;
@@ -161,7 +161,7 @@ public class Product {
     private boolean active;
 
     protected Product() {
-        // JPA sử dụng constructor không tham số.
+        // JPA uses the no-arg constructor.
     }
 
     public Product(
@@ -181,7 +181,7 @@ public class Product {
             int maxLength) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                field + " không được rỗng"
+                field + " must not be blank"
             );
         }
 
@@ -189,7 +189,7 @@ public class Product {
 
         if (result.length() > maxLength) {
             throw new IllegalArgumentException(
-                field + " vượt quá độ dài cho phép"
+                field + " exceeds maximum allowed length"
             );
         }
 
@@ -197,7 +197,7 @@ public class Product {
     }
 
     private static BigDecimal validPrice(BigDecimal value) {
-        Objects.requireNonNull(value, "price không được null");
+        Objects.requireNonNull(value, "price must not be null");
 
         BigDecimal result = value.setScale(
             2,
@@ -206,7 +206,7 @@ public class Product {
 
         if (result.signum() < 0 || result.precision() > 12) {
             throw new IllegalArgumentException(
-                "price phải không âm và phù hợp precision 12, scale 2"
+                "price must be non-negative and fit precision 12, scale 2"
             );
         }
 
@@ -235,21 +235,21 @@ public class Product {
 }
 ```
 
-### Vì sao mapping được đặt như vậy?
+### Why Is the Mapping Configured This Way?
 
-Annotation định danh nằm trên field, nên JPA dùng field access cho mô hình này. Không cần sinh setter công khai chỉ để JPA có thể gán các field.
+The identifier annotation sits on the field, so JPA uses field access for this model. You do not need to generate public setters merely so JPA can populate fields.
 
-Constructor không tham số có mức truy cập `protected` phục vụ JPA. Constructor công khai dùng để tạo sản phẩm mới có dữ liệu hợp lệ.
+The no-argument constructor has `protected` visibility for JPA's use. The public constructor is used to create new products with valid data.
 
-`GenerationType.IDENTITY` là lựa chọn cho bài thực hành JPA/H2 này. Nó không phải chiến lược định danh chung do Commons áp đặt.
+`GenerationType.IDENTITY` is a choice for this JPA/H2 practice exercise. It is not a universal identifier strategy imposed by Commons.
 
-Giá được chuẩn hóa về hai chữ số thập phân. `RoundingMode.UNNECESSARY` yêu cầu phép chuẩn hóa không làm mất giá trị; một giá cần làm tròn, chẳng hạn `1.234`, sẽ bị từ chối. Đây là quyết định của mô hình ví dụ, không phải hành vi tự có từ repository.
+Prices are normalized to two decimal places. `RoundingMode.UNNECESSARY` requires normalization not to lose precision; a price needing rounding, such as `1.234`, will be rejected. This is a decision of the example model, not built-in repository behavior.
 
-Khi khởi tạo giá trong mã, dùng chuỗi như `new BigDecimal("350000.00")` để biểu đạt giá trị thập phân rõ ràng.
+When constructing prices in code, use strings like `new BigDecimal("350000.00")` to express decimal values cleanly.
 
-## 6. Khai báo repository bằng contract của Commons
+## 6. Declare the Repository Using Commons Contracts
 
-Nội dung minh họa cho `repository/ProductRepository.java`:
+Illustrative contents for `repository/ProductRepository.java`:
 
 ```java
 package example.commonspractice.repository;
@@ -272,25 +272,25 @@ public interface ProductRepository
 }
 ```
 
-Repository này cho phép thực hành ba nhóm hành vi:
+This repository lets you practice three groups of behavior:
 
-| Khai báo | Khả năng được sử dụng |
+| Declaration | Capability Used |
 | --- | --- |
-| `CrudRepository<Product, Long>` | `save`, `saveAll`, `findById`, `count`, xóa theo contract CRUD |
-| `PagingAndSortingRepository<Product, Long>` | `findAll(Pageable)` và `findAll(Sort)` |
-| `findByActiveTrueAndCategory` | Derived query theo trạng thái và danh mục, nhận yêu cầu trang |
+| `CrudRepository<Product, Long>` | `save`, `saveAll`, `findById`, `count`, and delete via the CRUD contract |
+| `PagingAndSortingRepository<Product, Long>` | `findAll(Pageable)` and `findAll(Sort)` |
+| `findByActiveTrueAndCategory` | Derived query by status and category accepting a page request |
 
-Việc kế thừa rõ cả hai interface giúp không dựa vào giả định rằng contract phân trang luôn kế thừa CRUD ở mọi dòng API.
+Explicitly extending both interfaces avoids assuming the paging contract always extends CRUD across every API line.
 
-Tên `Active` và `Category` trong phương thức dựa trên thuộc tính của mô hình Java. Không thay chúng bằng tên bảng hoặc tên cột SQL.
+The names `Active` and `Category` in the method are based on the Java model's properties. Do not replace them with SQL table or column names.
 
-Không cần viết implementation cho phương thức này trong môi trường JPA được cấu hình phù hợp. Hạ tầng Spring Data JPA sử dụng các cơ chế chung và tích hợp JPA để cung cấp implementation.
+You do not need to write an implementation for this method in a properly configured JPA environment. Spring Data JPA infrastructure uses shared mechanisms and JPA integration to supply the implementation.
 
-Ngược lại, nếu chỉ có Commons trên classpath thì interface trên vẫn chưa có một engine tự lưu dữ liệu vào H2.
+Conversely, if only Commons is on the classpath, the interface above still has no engine to persist data to H2 on its own.
 
-## 7. Cấu hình riêng cho profile thực hành
+## 7. Configure a Dedicated Practice Profile
 
-Nội dung minh họa cho `application-practice.yml`:
+Illustrative contents for `application-practice.yml`:
 
 ```yaml
 spring:
@@ -304,53 +304,53 @@ spring:
     show-sql: true
 ```
 
-Ý nghĩa của từng phần:
+Meaning of each setting:
 
-| Cấu hình | Tác dụng |
+| Setting | Effect |
 | --- | --- |
-| `jdbc:h2:mem:commons_practice` | Kết nối tới cơ sở dữ liệu H2 trong bộ nhớ của tiến trình |
-| `username`, `password` | Thông tin kết nối cho cơ sở dữ liệu thực hành |
-| `ddl-auto: create-drop` | Cho Hibernate tạo schema khi khởi tạo và thực hiện dọn schema khi đóng |
-| `show-sql: true` | Hỗ trợ quan sát SQL do provider thực thi |
+| `jdbc:h2:mem:commons_practice` | Connects to an in-memory H2 database for the process |
+| `username`, `password` | Connection credentials for the practice database |
+| `ddl-auto: create-drop` | Tells Hibernate to create the schema on startup and drop it on shutdown |
+| `show-sql: true` | Helps observe the SQL executed by the provider |
 
-Dữ liệu H2 trong cấu hình này không phải dữ liệu bền vững sau khi tiến trình kết thúc. Cơ chế `create-drop` phục vụ môi trường thực hành tạm thời này, không thay thế quy trình migration của một hệ thống cần lưu dữ liệu lâu dài.
+H2 data in this configuration is not persistent after the process exits. The `create-drop` mechanism serves this temporary practice environment and does not replace migration workflows in a system that needs durable data storage.
 
-Không cần đặt dialect hoặc driver class thủ công cho trường hợp tối thiểu nếu auto-configuration nhận diện được H2 từ URL và dependency.
+You do not need to set a dialect or driver class manually for the minimal case if auto-configuration detects H2 from the URL and dependencies.
 
-Để dùng cấu hình, chạy lớp ứng dụng trong IDE với program argument:
+To use this configuration, run the application class in your IDE with the program argument:
 
 ```text
 --spring.profiles.active=practice
 ```
 
-Tên file `application-practice.yml` không tự làm profile trở thành active. Nếu không bật profile, cả cấu hình riêng và bộ nạp dữ liệu gắn profile ở phần sau sẽ không được áp dụng theo cách bài học dự kiến.
+The filename `application-practice.yml` does not activate the profile by itself. If you do not enable the profile, neither this configuration nor the profile-bound data loader in the next section will be applied as the lesson expects.
 
-## 8. Thiết kế bộ dữ liệu mẫu có thể đối chiếu
+## 8. Design a Referenceable Sample Dataset
 
-Dữ liệu mẫu cần có nhiều hơn một dòng và có những khác biệt phục vụ từng kiểu truy vấn:
+The sample data needs more than one row and deliberate variations to serve different query patterns:
 
-| Tên | Danh mục | Giá | Đang bán |
+| Name | Category | Price | Active |
 | --- | --- | ---: | --- |
-| Bàn phím cơ | ACCESSORY | 850000.00 | true |
-| Chuột không dây | ACCESSORY | 350000.00 | true |
-| Đế laptop | ACCESSORY | 350000.00 | true |
-| Tai nghe cũ | ACCESSORY | 250000.00 | false |
-| Màn hình 24 inch | DISPLAY | 3200000.00 | true |
-| Cáp USB-C | CABLE | 120000.00 | true |
+| Mechanical Keyboard | ACCESSORY | 850000.00 | true |
+| Wireless Mouse | ACCESSORY | 350000.00 | true |
+| Laptop Stand | ACCESSORY | 350000.00 | true |
+| Used Headphones | ACCESSORY | 250000.00 | false |
+| 24-inch Monitor | DISPLAY | 3200000.00 | true |
+| USB-C Cable | CABLE | 120000.00 | true |
 
-Bộ dữ liệu có những đặc điểm có chủ đích:
+The dataset has intentional characteristics:
 
-- Có ba danh mục để kiểm tra điều kiện lọc.
-- Danh mục `ACCESSORY` có bốn sản phẩm, nhưng chỉ ba sản phẩm đang bán.
-- Sản phẩm ngừng bán có giá thấp hơn các sản phẩm đang bán cùng danh mục, giúp phát hiện việc quên điều kiện `active`.
-- Hai sản phẩm có cùng giá để quan sát nhu cầu thêm khóa sắp xếp phụ.
-- Ba sản phẩm đang bán thuộc `ACCESSORY` vừa đủ tạo hai trang khi kích thước trang là hai.
+- Three categories to test filter conditions.
+- The `ACCESSORY` category has four products, but only three are active.
+- The inactive product is priced lower than the active products in the same category, making it easy to catch a missing `active` condition.
+- Two products share the same price so you can observe the need for a secondary sort key.
+- Three active products in `ACCESSORY` neatly produce two pages when the page size is two.
 
-Không gắn kỳ vọng vào các ID cụ thể như 1, 2, 3. ID được sinh là chi tiết của cơ chế lưu trữ; một bộ kiểm tra tốt nên dùng ID từ kết quả lưu.
+Do not attach expectations to specific IDs such as 1, 2, or 3. Generated IDs are an implementation detail of the storage mechanism; a well-written check should use IDs returned from persistence.
 
-## 9. Nạp dữ liệu sau khi ứng dụng khởi tạo
+## 9. Load Data After Application Startup
 
-Nội dung minh họa cho `config/PracticeDataConfiguration.java`:
+Illustrative contents for `config/PracticeDataConfiguration.java`:
 
 ```java
 package example.commonspractice.config;
@@ -376,63 +376,63 @@ public class PracticeDataConfiguration {
         return args -> {
             if (products.count() != 0) {
                 throw new IllegalStateException(
-                    "Bài thực hành yêu cầu kho dữ liệu ban đầu rỗng"
+                    "The practice exercise requires an initially empty data store"
                 );
             }
 
             products.saveAll(List.of(
                 new Product(
-                    "Bàn phím cơ", "ACCESSORY",
+                    "Mechanical Keyboard", "ACCESSORY",
                     new BigDecimal("850000.00"), true
                 ),
                 new Product(
-                    "Chuột không dây", "ACCESSORY",
+                    "Wireless Mouse", "ACCESSORY",
                     new BigDecimal("350000.00"), true
                 ),
                 new Product(
-                    "Đế laptop", "ACCESSORY",
+                    "Laptop Stand", "ACCESSORY",
                     new BigDecimal("350000.00"), true
                 ),
                 new Product(
-                    "Tai nghe cũ", "ACCESSORY",
+                    "Used Headphones", "ACCESSORY",
                     new BigDecimal("250000.00"), false
                 ),
                 new Product(
-                    "Màn hình 24 inch", "DISPLAY",
+                    "24-inch Monitor", "DISPLAY",
                     new BigDecimal("3200000.00"), true
                 ),
                 new Product(
-                    "Cáp USB-C", "CABLE",
+                    "USB-C Cable", "CABLE",
                     new BigDecimal("120000.00"), true
                 )
             ));
 
             System.out.println(
-                "Đã nạp " + products.count()
-                    + " sản phẩm thực hành."
+                "Loaded " + products.count()
+                    + " practice products."
             );
         };
     }
 }
 ```
 
-`ApplicationRunner` chạy sau khi các thành phần ứng dụng cần thiết đã được khởi tạo. Ở môi trường này, nó dùng repository đã được tạo để nạp dữ liệu.
+`ApplicationRunner` runs after the required application components have been initialized. In this environment, it uses the created repository to load data.
 
-Điều kiện kho rỗng giúp tránh việc vô tình chấp nhận một tập dữ liệu khác mà vẫn tưởng đang dùng đúng fixture của bài. Với H2 tạm thời và `create-drop`, mỗi lần khởi tạo môi trường như thiết kế sẽ bắt đầu từ schema mới.
+The empty-store check prevents accidentally accepting a different dataset while assuming you are using the lesson's exact fixture. With temporary H2 and `create-drop`, each startup as designed begins with a fresh schema.
 
-Bài chọn một cách nạp dữ liệu bằng Java. Không cần đồng thời thêm `data.sql` để chèn lại cùng các dòng, vì như vậy có thể gây trùng dữ liệu hoặc khiến số lượng thực tế khác kỳ vọng.
+The lesson chooses a single Java-based data loading approach. Do not simultaneously add `data.sql` to re-insert the same rows, as that can cause duplicate data or make actual counts differ from expectations.
 
-Khi chạy thành công, thông báo dự kiến là:
+When run successfully, the expected output is:
 
 ```text
-Đã nạp 6 sản phẩm thực hành.
+Loaded 6 practice products.
 ```
 
-Đây là kết quả kỳ vọng để bạn đối chiếu, không phải báo cáo một lần thực thi trong bài viết.
+This is the expected result for comparison, not a report of an execution run in this article.
 
-## 10. Xác định kết quả truy vấn trước khi chạy
+## 10. Determine Expected Query Results Before Running
 
-Từ bộ dữ liệu trên, lời gọi sau cần trả về ba sản phẩm phù hợp trên hai trang:
+From the dataset above, the following call should return three matching products across two pages:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -440,7 +440,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 
-// Đoạn mã nằm trong phương thức đã có productRepository.
+// Snippet resides inside a method that already has productRepository.
 Pageable request = PageRequest.of(
     0,
     2,
@@ -452,29 +452,29 @@ Page<Product> firstPage = productRepository
     .findByActiveTrueAndCategory("ACCESSORY", request);
 ```
 
-Ở đoạn mã trên, `Product` là entity đã khai báo; nếu dùng trong một lớp khác, cần import kiểu từ package `example.commonspractice.domain`.
+In the snippet above, `Product` is the declared entity; if used in another class, import the type from package `example.commonspractice.domain`.
 
-Kỳ vọng:
+Expectations:
 
-| Thuộc tính kết quả | Giá trị |
+| Result Property | Value |
 | --- | --- |
-| Tổng số sản phẩm phù hợp | 3 |
-| Tổng số trang | 2 |
-| Số phần tử ở trang đầu | 2 |
-| Giá của hai phần tử trang đầu | 350000.00 và 350000.00 |
-| Còn trang tiếp theo | true |
-| Số phần tử ở trang thứ hai | 1 |
-| Giá của phần tử trang thứ hai | 850000.00 |
+| Total matching products | 3 |
+| Total pages | 2 |
+| Elements on first page | 2 |
+| Prices of the two elements on first page | 350000.00 and 350000.00 |
+| Has next page | true |
+| Elements on second page | 1 |
+| Price of element on second page | 850000.00 |
 
-Khóa `id` bổ sung làm rõ thứ tự giữa hai sản phẩm cùng giá trong tập dữ liệu hiện tại. Không cần khẳng định sản phẩm nào có ID nhỏ hơn nếu bài kiểm tra không dựa vào ID được lưu thực tế.
+The additional `id` sort key makes the order between the two equally priced products deterministic within the current dataset. You do not need to assert which product has the smaller ID unless the test relies on the actually persisted IDs.
 
-Sắp xếp rõ ràng không tạo ra snapshot nhất quán qua nhiều lần đọc khi dữ liệu đang thay đổi. Ở giai đoạn khởi tạo này, bộ dữ liệu cố định giúp tách vấn đề đó khỏi việc học API.
+Explicit sorting does not create a consistent snapshot across multiple reads while data is concurrently changing. At this setup stage, a fixed dataset isolates that concern from learning the API.
 
-## 11. Mã kiểm tra môi trường thực hành
+## 11. Code to Verify the Practice Environment
 
-Có thể dùng một JPA slice test để xác minh mapping, repository và truy vấn cùng hoạt động.
+A JPA slice test can be used to verify that mapping, repository, and queries work together.
 
-Ví dụ cho `ProductRepositoryTest.java`:
+Example for `ProductRepositoryTest.java`:
 
 ```java
 package example.commonspractice.repository;
@@ -505,27 +505,27 @@ class ProductRepositoryTest {
     void prepareData() {
         products.saveAll(List.of(
             new Product(
-                "Bàn phím cơ", "ACCESSORY",
+                "Mechanical Keyboard", "ACCESSORY",
                 new BigDecimal("850000.00"), true
             ),
             new Product(
-                "Chuột không dây", "ACCESSORY",
+                "Wireless Mouse", "ACCESSORY",
                 new BigDecimal("350000.00"), true
             ),
             new Product(
-                "Đế laptop", "ACCESSORY",
+                "Laptop Stand", "ACCESSORY",
                 new BigDecimal("350000.00"), true
             ),
             new Product(
-                "Tai nghe cũ", "ACCESSORY",
+                "Used Headphones", "ACCESSORY",
                 new BigDecimal("250000.00"), false
             ),
             new Product(
-                "Màn hình 24 inch", "DISPLAY",
+                "24-inch Monitor", "DISPLAY",
                 new BigDecimal("3200000.00"), true
             ),
             new Product(
-                "Cáp USB-C", "CABLE",
+                "USB-C Cable", "CABLE",
                 new BigDecimal("120000.00"), true
             )
         ));
@@ -582,7 +582,7 @@ class ProductRepositoryTest {
     void savesAndFindsUsingTheGeneratedId() {
         Product saved = products.save(
             new Product(
-                "Sổ tay", "STATIONERY",
+                "Notebook", "STATIONERY",
                 new BigDecimal("45000.00"), true
             )
         );
@@ -591,7 +591,7 @@ class ProductRepositoryTest {
 
         assertThat(products.findById(saved.getId()))
             .hasValueSatisfying(found -> {
-                assertThat(found.getName()).isEqualTo("Sổ tay");
+                assertThat(found.getName()).isEqualTo("Notebook");
                 assertThat(found.getPrice())
                     .isEqualByComparingTo("45000.00");
             });
@@ -599,57 +599,57 @@ class ProductRepositoryTest {
 }
 ```
 
-Trong cấu hình mặc định phù hợp với ví dụ, `@DataJpaTest` sử dụng môi trường kiểm thử JPA với cơ sở dữ liệu nhúng có trên classpath và rollback giao dịch sau mỗi test. Vì vậy, mỗi test tự nạp fixture và không dựa vào kết quả của test khác.
+In the default configuration suitable for this example, `@DataJpaTest` sets up a JPA test environment using the embedded database on the classpath and rolls back the transaction after each test. Thus, each test loads its own fixture and does not depend on the outcome of other tests.
 
-Không bật profile `practice` cho lớp test này. Bộ nạp `ApplicationRunner` thuộc luồng chạy ứng dụng không phải nguồn dữ liệu mà test dựa vào.
+Do not activate the `practice` profile for this test class. The `ApplicationRunner` loader belongs to the application startup flow, not the data source that the test relies on.
 
-Mã kiểm tra xác minh hai điều có ý nghĩa:
+The test code verifies two meaningful things:
 
-- Dữ liệu được mapping, lưu và tìm lại bằng ID do kho dữ liệu sinh.
-- Điều kiện trạng thái, danh mục, phân trang và sắp xếp tạo đúng tập kết quả dự kiến.
+- Data is mapped, saved, and retrieved using the ID generated by the data store.
+- Status filtering, category filtering, pagination, and sorting produce the expected result set.
 
-Đây là kiểm tra tích hợp trong môi trường JPA/H2 đã chọn. Nó không chứng minh mọi kho dữ liệu khác có cùng mapping, SQL hoặc hành vi giao dịch.
+This is an integration test within the chosen JPA/H2 environment. It does not prove every other data store has the same mapping, SQL, or transactional behavior.
 
-## 12. Nhận diện lỗi thiết lập từ dấu hiệu cụ thể
+## 12. Identify Setup Errors from Concrete Symptoms
 
-| Dấu hiệu | Điều nên kiểm tra trước |
+| Symptom | What to Check First |
 | --- | --- |
-| Không có bean `ProductRepository` | Dependency JPA, auto-configuration và phạm vi package repository |
-| Entity không được quản lý | Annotation `@Entity`, import Jakarta Persistence và phạm vi entity scan |
-| Không tìm thấy driver hoặc không tạo được datasource | Dependency H2 runtime và cấu hình kết nối thực tế |
-| Không xuất hiện sáu dòng dữ liệu mẫu | Profile `practice` có được bật và runner có chạy thành công không |
-| Số lượng dữ liệu lớn hơn sáu | Có đồng thời runner, SQL initializer hoặc cơ chế nạp khác không |
-| Truy vấn báo không có thuộc tính | Tên Java trong derived query và sort có khớp entity không |
-| Không gọi được `findAll(Pageable)` | Interface có kế thừa contract phân trang phù hợp không |
-| Giá không phù hợp dữ liệu kỳ vọng | Cách tạo `BigDecimal`, scale và ràng buộc precision |
-| Test phụ thuộc thứ tự chạy | Fixture có tự đủ cho từng test và giao dịch có được cô lập như dự kiến không |
+| No `ProductRepository` bean | JPA dependency, auto-configuration, and repository package scope |
+| Entity is not managed | `@Entity` annotation, Jakarta Persistence import, and entity scan scope |
+| Driver not found or datasource cannot be created | Runtime H2 dependency and actual connection configuration |
+| Six sample rows do not appear | Whether the `practice` profile is enabled and the runner executed successfully |
+| Data count is greater than six | Whether another runner, SQL initializer, or loading mechanism is also active |
+| Query reports missing property | Whether Java names in the derived query and sort match the entity |
+| Cannot call `findAll(Pageable)` | Whether the interface extends the appropriate paging contract |
+| Price does not match expected data | `BigDecimal` construction, scale, and precision constraints |
+| Tests depend on execution order | Whether the fixture is self-contained per test and transactions are isolated as expected |
 
-Không xử lý mọi lỗi bằng cách thêm dependency hoặc annotation. Hãy xác định lỗi thuộc classpath, mapping, repository, kết nối hay dữ liệu trước.
+Do not treat every error by blindly adding dependencies or annotations. Identify first whether the issue belongs to the classpath, mapping, repository, connection, or data.
 
-## 13. Những gì đã sẵn sàng và những gì sẽ bổ sung theo bài sau
+## 13. What Is Ready Now and What Will Be Added in Later Lessons
 
-Môi trường hiện tại đủ để:
+The current environment is sufficient to:
 
-- Thực hành các phương thức CRUD theo định danh.
-- Tạo derived query đơn giản trên thuộc tính.
-- Quan sát sự khác nhau giữa dữ liệu phù hợp điều kiện và toàn bộ dữ liệu.
-- Thực hành `Pageable`, `Sort` và kết quả `Page`.
-- Bổ sung projection dựa trên những thuộc tính đã có.
+- Practice identifier-based CRUD methods.
+- Create simple derived queries on properties.
+- Observe the difference between filtered data and the full dataset.
+- Practice `Pageable`, `Sort`, and `Page` results.
+- Add projections based on existing properties.
 
-Một số khả năng cần chuẩn bị thêm khi đi vào bài tương ứng:
+Several capabilities will need extra preparation when reaching their corresponding lessons:
 
-| Khả năng | Phần cần bổ sung hoặc quyết định |
+| Capability | Additions or Decisions Needed |
 | --- | --- |
-| Query by Example | Contract executor phù hợp, cách tạo probe và `ExampleMatcher`; chú ý `active` là kiểu nguyên thủy |
-| Auditing | Field thời gian/chủ thể, annotation và cơ chế kích hoạt auditing của mô-đun |
-| Repository fragment | Interface hành vi tùy chỉnh và implementation phù hợp |
-| Kiểm soát đồng thời | Chiến lược phiên bản hoặc cơ chế của kho dữ liệu theo yêu cầu |
-| Mapping quan hệ | Ranh giới aggregate, kiểu quan hệ và hành vi tải/lưu cần thiết |
+| Query by Example | Suitable executor contract, how to build the probe and `ExampleMatcher`; note that `active` is a primitive type |
+| Auditing | Timestamp/actor fields, annotations, and the module's auditing activation mechanism |
+| Repository fragment | Custom behavior interface and corresponding implementation |
+| Concurrency control | Versioning strategy or store mechanism as required |
+| Relationship mapping | Aggregate boundaries, relationship types, and required loading/saving behavior |
 
-Không cần bật tất cả ngay từ đầu. Cấu hình tối thiểu tốt giúp bạn biết chính xác một khả năng mới đã thêm những thành phần nào và thay đổi hành vi ở đâu.
+You do not need to enable everything from the start. A good minimal configuration lets you see exactly which components a new capability adds and where it changes behavior.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Môi trường thực hành có ích khi mô hình nhỏ, dữ liệu có chủ đích và kết quả dự kiến có thể đối chiếu. Trong bài này, `Product`, sáu dòng fixture và một profile H2 riêng tạo nền tảng để học các abstraction của Spring Data Commons qua một mô-đun JPA cụ thể.
+A practice environment is useful when the model is small, the data is intentional, and expected results can be verified directly. In this lesson, `Product`, six fixture rows, and a dedicated H2 profile establish the foundation for learning Spring Data Commons abstractions through a concrete JPA module.
 
-Hãy giữ rõ ba lớp trách nhiệm: **Commons mô tả contract**, **mô-đun lưu trữ thực thi contract**, và **cấu hình cùng dữ liệu mẫu tạo điều kiện để quan sát hành vi**. Khi ba phần đó rõ ràng, việc bổ sung projection, QBE, auditing và các điểm mở rộng repository sẽ dễ kiểm soát hơn.
+Keep the three layers of responsibility clear: **Commons defines the contract**, **the storage module executes the contract**, and **configuration along with sample data enables observing behavior**. When those three parts are clear, adding projections, QBE, auditing, and repository extension points becomes much easier to control.

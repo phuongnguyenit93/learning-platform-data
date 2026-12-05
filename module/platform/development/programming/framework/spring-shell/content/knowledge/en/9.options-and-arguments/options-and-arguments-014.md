@@ -1,32 +1,32 @@
-# Nhãn giá trị trong trợ giúp và các thay đổi ở 4.x
+# Value Labels in Help Output and Changes in 4.x
 
-Khi người dùng chạy `help <command>`, Spring Shell trình bày cú pháp và các tham số mà command chấp nhận. Với một option, phần trợ giúp thường cần chỉ ra người dùng phải cung cấp loại giá trị nào. Ví dụ, `--output` cần một đường dẫn file, `--date` cần một ngày và `--limit` cần một số nguyên.
+When a user runs `help <command>`, Spring Shell presents the syntax and parameters accepted by the command. For an option, help output often needs to indicate what kind of value the user must provide. For example, `--output` needs a file path, `--date` needs a date, and `--limit` needs an integer.
 
-Trong Spring Shell 3.x, thuộc tính `label` cho phép thay tên kiểu Java chung chung bằng một nhãn dễ hiểu trong phần trợ giúp. Spring Shell 4.x đã loại bỏ thuộc tính này. Khi nâng cấp, cần hiểu đúng vai trò của label và dùng metadata trợ giúp còn được hỗ trợ để diễn đạt cú pháp rõ ràng.
+In Spring Shell 3.x, the `label` attribute let you replace generic Java type names with an intuitive label in help output. Spring Shell 4.x removed this attribute. When upgrading, it is important to understand the exact role of labels and use the remaining supported help metadata to express syntax clearly.
 
-## Label là gì?
+## What Is a Label?
 
-`label` là văn bản đại diện cho giá trị của một option trong nội dung trợ giúp. Nó giúp người đọc hiểu giá trị mong đợi mà không cần suy luận từ kiểu Java. Ví dụ, thay vì hiển thị `--output String`, trợ giúp có thể hiển thị `--output FILE_PATH`.
+`label` is text representing an option's value in help content. It helps readers understand the expected value without inferring it from the Java type. For instance, instead of displaying `--output String`, help can display `--output FILE_PATH`.
 
-Label chỉ phục vụ việc trình bày trợ giúp. Nó không đổi tên option, không chuyển đổi giá trị, không đặt giá trị mặc định, không làm option bắt buộc và không thay đổi cách parser nhận dòng lệnh.
+Labels serve help presentation only. They do not rename options, convert values, set default values, make options required, or change how the parser reads the command line.
 
-| Metadata | Mục đích | Ví dụ |
+| Metadata | Purpose | Example |
 |---|---|---|
-| `label` (3.x) | Tên gợi nhớ cho giá trị trong help | `FILE_PATH`, `ISO_DATE`, `PAGE_SIZE` |
-| `description` | Giải thích ý nghĩa của option | `Đường dẫn file báo cáo cần tạo` |
-| `defaultValue` | Giá trị thực tế được dùng khi người dùng bỏ qua option | `./reports/today.csv` |
-| `required` | Xác định người dùng có bắt buộc truyền option hay không | `true` |
-| Kiểu Java | Kiểu dữ liệu mà Spring Shell chuyển đổi giá trị đầu vào thành | `String`, `LocalDate`, `Integer` |
+| `label` (3.x) | Mnemonic placeholder name for the value in help | `FILE_PATH`, `ISO_DATE`, `PAGE_SIZE` |
+| `description` | Explains the meaning of the option | `Path of the report file to generate` |
+| `defaultValue` | Actual value used when the user omits the option | `./reports/today.csv` |
+| `required` | Specifies whether the user must pass the option | `true` |
+| Java type | Data type Spring Shell converts the input value into | `String`, `LocalDate`, `Integer` |
 
-Ví dụ, `label = "FILE_PATH"` không có nghĩa là ứng dụng tự tạo một file hoặc tự gán chuỗi `FILE_PATH` vào tham số. Người dùng vẫn truyền một đường dẫn thật, chẳng hạn `--output ./reports/today.csv`.
+For example, `label = "FILE_PATH"` does not mean the application automatically creates a file or assigns the string `FILE_PATH` to the parameter. The user still passes a real path, such as `--output ./reports/today.csv`.
 
-## Label trong Spring Shell 3.x
+## Labels in Spring Shell 3.x
 
-Spring Shell 3.x có hai cách khai báo command phổ biến: annotation model mới và đăng ký programmatic bằng `CommandRegistration`. Cả hai mô hình này đều có thể gán label cho option. Annotation legacy `@ShellOption` không hỗ trợ thuộc tính label.
+Spring Shell 3.x has two common ways to declare commands: the new annotation model and programmatic registration via `CommandRegistration`. Both models can assign labels to options. The legacy `@ShellOption` annotation does not support the label attribute.
 
-### Dùng annotation @Option
+### Using the @Option Annotation
 
-Trong annotation model mới của Spring Shell 3.x, `@Option` có thuộc tính `label`:
+In the new annotation model of Spring Shell 3.x, `@Option` has a `label` attribute:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -36,20 +36,20 @@ import org.springframework.stereotype.Component;
 @Component
 class ReportCommands {
 
-    @Command(command = "report-export", description = "Xuất báo cáo")
+    @Command(command = "report-export", description = "Export report")
     public String export(
             @Option(
                     longNames = "output",
                     label = "FILE_PATH",
-                    description = "Đường dẫn file báo cáo cần tạo",
+                    description = "Path of the report file to generate",
                     required = true
             ) String output) {
-        return "Đã tạo báo cáo tại " + output;
+        return "Created report at " + output;
     }
 }
 ```
 
-Khi người dùng xem `help report-export`, label được dùng trong phần mô tả cú pháp và danh sách option. Theo ví dụ trong tài liệu Spring Shell 3.4.1, phần trợ giúp có dạng:
+When a user runs `help report-export`, the label is used in the syntax summary and option list. According to the example in the Spring Shell 3.4.1 documentation, help output looks like:
 
 ```text
 NAME
@@ -63,103 +63,103 @@ OPTIONS
        [Mandatory]
 ```
 
-Tên `FILE_PATH` chỉ là gợi ý trực quan cho người đọc. Lệnh thực tế vẫn truyền một giá trị:
+The name `FILE_PATH` is only a visual hint for readers. The actual command still passes a real value:
 
 ```text
 shell:>report-export --output ./reports/today.csv
-Đã tạo báo cáo tại ./reports/today.csv
+Created report at ./reports/today.csv
 ```
 
-### Dùng CommandRegistration
+### Using CommandRegistration
 
-Với mô hình programmatic, gọi `label(...)` trên option spec của `CommandRegistration.Builder`:
+With the programmatic model, call `label(...)` on the option spec of `CommandRegistration.Builder`:
 
 ```java
 import org.springframework.shell.command.CommandRegistration;
 
 CommandRegistration exportCommand = CommandRegistration.builder()
         .command("report-export")
-        .description("Xuất báo cáo")
+        .description("Export report")
         .withOption()
             .longNames("output")
             .type(String.class)
             .label("FILE_PATH")
-            .description("Đường dẫn file báo cáo cần tạo")
+            .description("Path of the report file to generate")
             .required()
             .and()
         .withTarget()
             .function(context -> {
                 String output = context.getOptionValue("output");
-                return "Đã tạo báo cáo tại " + output;
+                return "Created report at " + output;
             })
             .and()
         .build();
 ```
 
-`label("FILE_PATH")` điều chỉnh cách option xuất hiện trong trợ giúp. `longNames("output")` mới là tên mà người dùng nhập sau dấu `--`; `type(String.class)` xác định kiểu dữ liệu; `required()` quy định option bắt buộc. Các thiết lập này có vai trò riêng.
+`label("FILE_PATH")` adjusts how the option appears in help. `longNames("output")` is what users actually type after `--`; `type(String.class)` defines the data type; `required()` marks the option mandatory. Each setting has its own distinct role.
 
-### Label không được hỗ trợ với annotation legacy
+### Labels Are Not Supported with Legacy Annotations
 
-Mô hình legacy dùng `@ShellMethod` và `@ShellOption`. Tài liệu Spring Shell 3.x ghi rõ label không được hỗ trợ với legacy annotation. Không thêm `label` vào `@ShellOption` và kỳ vọng nó thay đổi help output.
+The legacy model uses `@ShellMethod` and `@ShellOption`. Spring Shell 3.x documentation states explicitly that labels are not supported with legacy annotations. Do not add `label` to `@ShellOption` expecting it to change help output.
 
-Nếu ứng dụng còn dùng annotation legacy nhưng cần nhãn tùy chỉnh, có thể chuyển command đó sang annotation model mới (`@Command` và `@Option`) hoặc đăng ký bằng `CommandRegistration`. Hãy chuyển theo đúng phiên bản 3.x đang sử dụng và kiểm thử lại output `help`.
+If an application still uses legacy annotations but needs custom labels, migrate that command to the new annotation model (`@Command` and `@Option`) or register it with `CommandRegistration`. Migrate according to the exact 3.x version in use and re-test `help` output.
 
-## Label không phải tên option hay mô tả option
+## A Label Is Neither an Option Name nor an Option Description
 
-Ba loại thông tin sau thường bị nhầm lẫn:
+These three pieces of information are frequently confused:
 
 ```text
 report-export --output FILE_PATH
              |        |
-             |        +-- label: giá trị mong đợi, chỉ dùng trong help (3.x)
-             +----------- tên option: khóa parser nhận diện
+             |        +-- label: expected value hint, used in help only (3.x)
+             +----------- option name: key recognized by the parser
 ```
 
-- Tên option là `output`, được nhập thành `--output`.
-- Label là `FILE_PATH`, giúp người dùng hiểu giá trị cần truyền.
-- Description giải thích option dùng để làm gì, ví dụ `Đường dẫn file báo cáo cần tạo`.
+- The option name is `output`, entered as `--output`.
+- The label is `FILE_PATH`, helping users understand the value to pass.
+- Description explains what the option does, e.g., `Path of the report file to generate`.
 
-Không dùng label để thay thế description. Một nhãn như `DATE` có thể ngắn gọn trong synopsis nhưng chưa giải thích định dạng ngày nào được chấp nhận. Description nên nói rõ điều đó, ví dụ `Ngày báo cáo theo định dạng yyyy-MM-dd`.
+Do not use a label as a substitute for a description. A label like `DATE` can be concise in the synopsis, yet it does not explain which date format is accepted. The description should clarify that, e.g., `Report date in yyyy-MM-dd format`.
 
-## Điều gì thay đổi trong Spring Shell 4.x?
+## What Changed in Spring Shell 4.x?
 
-Spring Shell 4 loại bỏ option label. Hướng dẫn migration giải thích rằng label không được dùng để sắp xếp, lọc hoặc nhóm option; nó chỉ được dùng trong chuỗi trợ giúp. Vì vậy, API 4.x không còn thuộc tính label trong `@Option`, `CommandOption` hoặc builder tương ứng.
+Spring Shell 4 removes option labels. The migration guide explains that labels were not used for sorting, filtering, or grouping options; they were only used in help strings. Consequently, the 4.x API no longer includes a label attribute in `@Option`, `CommandOption`, or their builders.
 
-| Thành phần | Spring Shell 3.x | Spring Shell 4.x |
+| Component | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|
-| Annotation option | `org.springframework.shell.command.annotation.Option` | `org.springframework.shell.core.command.annotation.Option` |
-| Tên option dài | `longNames` (mảng, có thể có alias) | `longName` (một tên) |
-| Tên option ngắn | `shortNames` (mảng, có thể có alias) | `shortName` (một tên) |
-| Nhãn giá trị | Có `label` | Đã loại bỏ |
-| Mô tả option | `description` | `description` vẫn được hỗ trợ |
-| Giá trị mặc định | `defaultValue` | `defaultValue` vẫn được hỗ trợ |
-| Mô hình legacy | `@ShellOption` còn tồn tại | Annotation legacy đã bị loại bỏ |
+| Option annotation | `org.springframework.shell.command.annotation.Option` | `org.springframework.shell.core.command.annotation.Option` |
+| Long option name | `longNames` (array, aliases allowed) | `longName` (single name) |
+| Short option name | `shortNames` (array, aliases allowed) | `shortName` (single name) |
+| Value label | Has `label` | Removed |
+| Option description | `description` | `description` still supported |
+| Default value | `defaultValue` | `defaultValue` still supported |
+| Legacy model | `@ShellOption` still exists | Legacy annotations removed |
 
-API `@Option` trong Spring Shell 4.x chỉ còn các thuộc tính như `longName`, `shortName`, `description`, `required` và `defaultValue`. `CommandOption` cũng lưu tên ngắn, tên dài, mô tả, tính bắt buộc, giá trị mặc định, giá trị hiện tại và kiểu dữ liệu; không có thành phần label.
+The `@Option` API in Spring Shell 4.x keeps attributes such as `longName`, `shortName`, `description`, `required`, and `defaultValue`. `CommandOption` likewise stores short name, long name, description, required flag, default value, current value, and data type; there is no label field.
 
-Vì vậy, code sau hợp lệ trong annotation model 3.x nhưng không biên dịch trong 4.x:
+Therefore, the following code is valid in the 3.x annotation model but will not compile in 4.x:
 
 ```java
 // Spring Shell 3.x
 @Option(longNames = "output", label = "FILE_PATH") String output
 ```
 
-Trong Spring Shell 4.x, không có thuộc tính thay thế trực tiếp cho `label`:
+In Spring Shell 4.x, there is no direct replacement attribute for `label`:
 
 ```java
 // Spring Shell 4.x
 @Option(
         longName = "output",
-        description = "Đường dẫn file báo cáo cần tạo",
+        description = "Path of the report file to generate",
         required = true
 ) String output
 ```
 
-Không đổi `label` thành `description` một cách máy móc. Hai thuộc tính có mục đích khác nhau: description là câu giải thích option, không phải placeholder hiển thị thay kiểu dữ liệu trong synopsis.
+Do not mechanically convert `label` into `description`. The two attributes have different purposes: `description` is a sentence explaining the option, not a placeholder displayed in place of the data type in the synopsis.
 
-## Viết trợ giúp dễ hiểu trong Spring Shell 4.x
+## Writing Clear Help in Spring Shell 4.x
 
-Khi không còn label, hãy dùng `description` của option để giải thích giá trị và `help` của command để ghi cú pháp hoặc ví dụ cụ thể. `@Command(help = "...")` bổ sung phần hướng dẫn riêng cho command; mô hình programmatic có `Command.Builder.help(String)` tương ứng.
+Without labels, use the option's `description` to explain the value and the command's `help` to show syntax or concrete examples. `@Command(help = "...")` adds dedicated guidance for the command; the programmatic model has the corresponding `Command.Builder.help(String)`.
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -171,60 +171,60 @@ class ReportCommands {
 
     @Command(
             name = "report-export",
-            description = "Xuất báo cáo ra file",
+            description = "Export report to a file",
             help = """
-                    Xuất báo cáo ra đường dẫn được chỉ định.
+                    Export a report to the specified path.
 
-                    Cú pháp:
+                    Syntax:
                       report-export --output=<file-path>
 
-                    Ví dụ:
+                    Example:
                       report-export --output=./reports/today.csv
                     """
     )
     public String export(
             @Option(
                     longName = "output",
-                    description = "Đường dẫn file báo cáo cần tạo",
+                    description = "Path of the report file to generate",
                     required = true
             ) String output) {
-        return "Đã tạo báo cáo tại " + output;
+        return "Created report at " + output;
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `description` ngắn gọn giải thích ý nghĩa của option `--output`.
-- `help` cung cấp cách dùng có placeholder `<file-path>` và một lệnh mẫu có thể sao chép.
-- `required = true` vẫn kiểm soát việc người dùng có phải truyền option hay không.
+- `description` concisely explains the meaning of the `--output` option.
+- `help` provides usage with a `<file-path>` placeholder and a copyable sample command.
+- `required = true` still controls whether the user must supply the option.
 
-Ở Spring Shell 4.0.4, bộ dựng trợ giúp chi tiết tạo các phần NAME, DESCRIPTION, SYNOPSIS và các phần dành cho option, argument, alias. Nội dung `help` của command được đặt trong phần DESCRIPTION. Vì vậy, placeholder do bạn viết trong `help` là hướng dẫn bằng văn bản; nó không thay đổi metadata hoặc placeholder tự sinh trong SYNOPSIS.
+In Spring Shell 4.0.4, the detailed help builder generates sections for NAME, DESCRIPTION, SYNOPSIS, and sections for options, arguments, and aliases. The command's `help` content is placed inside the DESCRIPTION section. Thus, placeholders you write in `help` are textual guidance; they do not modify metadata or auto-generated placeholders in SYNOPSIS.
 
-### Cách viết help hiệu quả
+### How to Write Effective Help
 
-Khi thay label bằng nội dung trợ giúp, hãy ưu tiên các thông tin sau:
+When replacing labels with help text, prioritize the following details:
 
-1. Viết description ngắn, tập trung vào ý nghĩa nghiệp vụ của option.
-2. Ghi định dạng giá trị nếu có quy ước cụ thể, ví dụ `Ngày theo ISO-8601 (yyyy-MM-dd)`.
-3. Đưa một cú pháp hoàn chỉnh vào `help`, dùng placeholder dễ hiểu như `<file-path>`, `<iso-date>` hoặc `<page-size>`.
-4. Thêm ít nhất một ví dụ lệnh với giá trị thật có thể chạy.
-5. Nếu option có default value, ghi rõ giá trị mặc định trong mô tả khi người dùng cần biết.
+1. Write a short description focused on the business meaning of the option.
+2. State the value format if there is a specific convention, e.g., `Date in ISO-8601 format (yyyy-MM-dd)`.
+3. Include a complete syntax line in `help`, using intuitive placeholders like `<file-path>`, `<iso-date>`, or `<page-size>`.
+4. Add at least one runnable command example with realistic values.
+5. If an option has a default value, note the default clearly in the description when users need to know it.
 
-Ví dụ nội dung trợ giúp:
+Example help content:
 
 ```text
 report-export --output=<file-path> --date=<yyyy-MM-dd>
 
-Ví dụ:
+Example:
 report-export --output=./reports/sales.csv --date=2026-11-26
 ```
 
-Người dùng đọc được định dạng cần truyền ngay cả khi synopsis tự sinh không còn placeholder tùy chỉnh.
+Users can immediately see the required format even though the auto-generated synopsis no longer carries custom placeholders.
 
-## Đăng ký command bằng code trong 4.x
+## Registering Commands in Code in 4.x
 
-Mô hình programmatic 4.x cũng không có label trên `CommandOption.Builder`. Có thể đặt `description` cho từng option và `help` cho toàn command:
+The 4.x programmatic model also has no label on `CommandOption.Builder`. You can set `description` for each option and `help` for the whole command:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -236,39 +236,39 @@ import org.springframework.shell.core.command.CommandContext;
 Command reportExportCommand() {
     CommandOption outputOption = CommandOption.with()
             .longName("output")
-            .description("Đường dẫn file báo cáo cần tạo")
+            .description("Path of the report file to generate")
             .required(true)
             .type(String.class)
             .build();
 
     return Command.builder()
             .name("report-export")
-            .description("Xuất báo cáo ra file")
-            .help("Cú pháp: report-export --output=<file-path>. "
-                    + "Ví dụ: report-export --output=./reports/today.csv")
+            .description("Export report to a file")
+            .help("Syntax: report-export --output=<file-path>. "
+                    + "Example: report-export --output=./reports/today.csv")
             .options(outputOption)
             .execute((CommandContext context) -> {
-                context.outputWriter().println("Đã nhận yêu cầu xuất báo cáo.");
+                context.outputWriter().println("Report export request received.");
             });
 }
 ```
 
-`CommandOption.with()` cung cấp builder cho metadata option. Các phương thức hiện có gồm `longName`, `shortName`, `description`, `required`, `defaultValue`, `value` và `type`; không có `label`. `Command.Builder.help(...)` giữ phần hướng dẫn của command ở mức command, phù hợp để mô tả cú pháp và ví dụ.
+`CommandOption.with()` provides a builder for option metadata. Available methods include `longName`, `shortName`, `description`, `required`, `defaultValue`, `value`, and `type`; there is no `label`. `Command.Builder.help(...)` holds command-level guidance, suitable for describing syntax and examples.
 
-## Các thay đổi liên quan khi nâng từ 3.x lên 4.x
+## Related Changes When Upgrading from 3.x to 4.x
 
-Ngoài việc loại bỏ label, migration guide còn nêu một số thay đổi có thể xuất hiện cùng lúc trong phần khai báo option:
+In addition to removing labels, the migration guide lists several changes that often appear alongside them in option declarations:
 
-| Nội dung | Trước 4.x | Trong 4.x |
+| Item | Before 4.x | In 4.x |
 |---|---|---|
-| Package annotation mới | `org.springframework.shell.command.annotation` | `org.springframework.shell.core.command.annotation` |
-| Thuộc tính tên command | `command` | `name` |
-| Nhiều tên dài/ngắn cho một option | Có thể khai báo mảng `longNames`/`shortNames` | Một `longName` và một `shortName` |
-| Label | Có thể dùng trong help | Bị loại bỏ |
-| Legacy `@ShellOption` | Có trong 3.x | Đã bị loại bỏ |
-| Mô tả và hướng dẫn command | `description`, `help` | Tiếp tục dùng `description`, `help` |
+| New annotation package | `org.springframework.shell.command.annotation` | `org.springframework.shell.core.command.annotation` |
+| Command name attribute | `command` | `name` |
+| Multiple long/short names per option | Arrays `longNames`/`shortNames` allowed | Single `longName` and `shortName` |
+| Label | Available in help | Removed |
+| Legacy `@ShellOption` | Present in 3.x | Removed |
+| Command description and guidance | `description`, `help` | Continues using `description`, `help` |
 
-Ví dụ chuyển một method từ 3.x sang 4.x:
+Example migrating a method from 3.x to 4.x:
 
 ```java
 // Spring Shell 3.x
@@ -283,53 +283,53 @@ public String export(
 // Spring Shell 4.x
 @Command(
         name = "report-export",
-        help = "Cú pháp: report-export --output=<file-path>"
+        help = "Syntax: report-export --output=<file-path>"
 )
 public String export(
         @Option(
                 longName = "output",
-                description = "Đường dẫn file báo cáo cần tạo"
+                description = "Path of the report file to generate"
         ) String output) {
     return output;
 }
 ```
 
-Khi chuyển đổi, cần kiểm tra mọi chỗ dùng `label`, `longNames`, `shortNames`, `@ShellOption` và thuộc tính `command` của `@Command`. Không chỉ đổi import rồi giữ nguyên các thuộc tính cũ.
+During migration, check every occurrence of `label`, `longNames`, `shortNames`, `@ShellOption`, and the `command` attribute of `@Command`. Do not simply update imports while leaving old attributes unchanged.
 
-## Kiểm thử phần trợ giúp
+## Testing Help Output
 
-Nên kiểm tra trợ giúp ở cả hai phiên bản để bảo đảm người dùng hiểu được giá trị cần truyền:
+Test help output in both versions to ensure users understand what values to supply:
 
-1. Trong 3.x, gọi `help <command>` và xác nhận label xuất hiện trong SYNOPSIS và OPTIONS.
-2. Xác nhận thay đổi label không làm thay đổi tên option hoặc giá trị parser nhận.
-3. Với legacy `@ShellOption`, xác nhận không dựa vào label vì mô hình này không hỗ trợ thuộc tính đó.
-4. Trong 4.x, gọi `help <command>` và kiểm tra description của option được hiển thị.
-5. Xác nhận nội dung `@Command(help = ...)` hoặc `Command.Builder.help(...)` xuất hiện trong phần hướng dẫn command.
-6. Chạy ví dụ được ghi trong help để chắc chắn cú pháp mô tả khớp với parser.
-7. Kiểm tra option bắt buộc, giá trị mặc định và chuyển đổi kiểu vẫn hoạt động độc lập với nội dung help.
-8. Sau khi nâng phiên bản, tìm và loại bỏ các thuộc tính `label` còn sót lại để tránh lỗi biên dịch.
+1. In 3.x, invoke `help <command>` and verify the label appears in SYNOPSIS and OPTIONS.
+2. Verify that changing a label does not alter the option name or the value received by the parser.
+3. With legacy `@ShellOption`, verify nothing relies on `label` because that model does not support it.
+4. In 4.x, invoke `help <command>` and verify the option description is displayed.
+5. Verify `@Command(help = ...)` or `Command.Builder.help(...)` content appears in the command guidance section.
+6. Run the examples written in help to ensure documented syntax matches the parser.
+7. Verify required options, default values, and type conversion still work independently of help text.
+8. After upgrading versions, search for and remove any leftover `label` attributes to avoid compilation errors.
 
-Nếu sản phẩm cần thay đổi hoàn toàn bố cục help, hãy kiểm tra extension point của phiên bản Spring Shell đang dùng và viết kiểm thử cho output đó. Không nên chỉnh sửa chuỗi help để giả vờ rằng label vẫn là metadata của option.
+If your product needs to customize the entire help layout, inspect the extension points of your Spring Shell version and write tests for that output. Do not patch help strings to pretend labels are still option metadata.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 |---|---|---|
-| `label` không được nhận diện trong `@Option` | Đang dùng Spring Shell 4.x | Bỏ `label`; dùng `description` và `@Command(help = ...)` |
-| `.label(...)` không biên dịch | `CommandOption.Builder` 4.x không có phương thức này | Chuyển nội dung cần giải thích vào `description` hoặc `help` |
-| Help vẫn hiển thị kiểu Java thay vì `FILE_PATH` | Đang kỳ vọng label 3.x trong 4.x | Viết cú pháp có placeholder trong phần help của command |
-| Người dùng nhầm label là giá trị mặc định | Chưa phân biệt label với `defaultValue` | Chỉ dùng `defaultValue` để đặt giá trị runtime |
-| Description quá dài và khó quét | Dùng description thay cho toàn bộ hướng dẫn | Giữ description ngắn; chuyển ví dụ và cú pháp sang `help` |
-| Annotation legacy không hiển thị label | `@ShellOption` không hỗ trợ label từ trước | Chuyển sang annotation model mới hoặc programmatic registration trong 3.x |
-| Code 3.x không biên dịch sau nâng cấp | Còn `longNames`, `shortNames`, `command` hoặc `@ShellOption` | Chuyển sang `longName`, `shortName`, `name` và annotation package 4.x |
+| `label` is not recognized in `@Option` | Using Spring Shell 4.x | Remove `label`; use `description` and `@Command(help = ...)` |
+| `.label(...)` fails to compile | 4.x `CommandOption.Builder` has no such method | Move explanatory content into `description` or `help` |
+| Help still displays Java type instead of `FILE_PATH` | Expecting 3.x label behavior in 4.x | Write syntax with placeholders in command help text |
+| Users mistake label for default value | Confusing label with `defaultValue` | Only use `defaultValue` to set runtime fallback values |
+| Description is too long and hard to scan | Using description for the entire user guide | Keep description short; move examples and syntax to `help` |
+| Legacy annotation does not show label | `@ShellOption` never supported labels | Switch to the new annotation model or programmatic registration in 3.x |
+| 3.x code fails to compile after upgrade | Leftover `longNames`, `shortNames`, `command`, or `@ShellOption` | Switch to `longName`, `shortName`, `name`, and 4.x annotation package |
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.4.1 — Label](https://docs.spring.io/spring-shell/reference/options/label.html): mục đích của label, cách khai báo programmatic/annotation và ví dụ help output.
-- [Spring Shell 3.4.3 API — Option](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Option.html): thuộc tính `label` trong annotation model 3.x.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): lý do loại bỏ option labels và các thay đổi về tên option trong 4.x.
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): khai báo option, description và help của command.
-- [Spring Shell 4.0.3 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): các thuộc tính còn được hỗ trợ trong `@Option` 4.x.
-- [Spring Shell 4.0.4 API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): cấu trúc metadata option không còn thành phần label.
-- [Spring Shell 4.0.4 API — CommandOption.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.Builder.html): các phương thức builder programmatic của option.
-- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): `Command.Builder` và thuộc tính help của command.
+- [Spring Shell 3.4.1 — Label](https://docs.spring.io/spring-shell/reference/options/label.html): purpose of labels, programmatic/annotation declarations, and help output examples.
+- [Spring Shell 3.4.3 API — Option](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Option.html): the `label` attribute in the 3.x annotation model.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): rationale for removing option labels and option naming changes in 4.x.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): declaring options, descriptions, and command help.
+- [Spring Shell 4.0.3 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): attributes still supported on `@Option` in 4.x.
+- [Spring Shell 4.0.4 API — CommandOption](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.html): option metadata structure without the label component.
+- [Spring Shell 4.0.4 API — CommandOption.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.Builder.html): programmatic builder methods for options.
+- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): `Command.Builder` and the command's help attribute.

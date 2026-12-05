@@ -1,25 +1,25 @@
-# Ánh xạ Kubernetes Service sang dịch vụ của ứng dụng
+# Mapping a Kubernetes Service to an Application Service
 
-Kubernetes Service và “dịch vụ” trong ứng dụng Spring có liên quan nhưng không phải cùng một đối tượng. Kubernetes Service là tài nguyên cung cấp tên mạng, selector, port và tập backend. Dịch vụ của ứng dụng là một capability mà code gọi tới, thường được nhận diện bằng service ID, URL hoặc một client cụ thể.
+A Kubernetes Service and a "service" in a Spring application are related, but they are not the same object. A Kubernetes Service is a resource that provides a network name, selector, ports, and a set of backends. An application service is a capability that code calls, typically identified by a service ID, URL, or specific client.
 
-Bài học thuộc chương **Khám phá dịch vụ** của module **Spring Cloud Kubernetes** (`SPRING_CLOUD_KUBERNETES`). Module học tích hợp ứng dụng Spring với Kubernetes qua `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher; bài này tập trung vào cách nối tên Service, namespace, port và instance Kubernetes với service identifier mà Spring dùng để gọi downstream.
+This lesson belongs to the **Service Discovery** chapter of the **Spring Cloud Kubernetes** module (`SPRING_CLOUD_KUBERNETES`). The module covers integrating Spring applications with Kubernetes via `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher; this lesson focuses on connecting Kubernetes Service names, namespaces, ports, and instances with the service identifier Spring uses to call downstream services.
 
-Mục tiêu là hiểu đường ánh xạ:
+The goal is to understand the mapping path:
 
 ```text
 Kubernetes Service
   → Service metadata + namespace + port
   → DiscoveryClient / DNS
-  → ServiceInstance hoặc base URL
+  → ServiceInstance or base URL
   → HTTP client / LoadBalancer
-  → lời gọi dịch vụ ứng dụng
+  → application service call
 ```
 
-Khi ánh xạ đúng, `catalog-service` có thể gọi `inventory-service` ổn định dù Pod backend thay đổi. Khi ánh xạ sai, ứng dụng có thể tìm thấy tên nhưng gọi nhầm port, nhầm namespace, nhầm scheme hoặc chọn instance chưa sẵn sàng.
+When mapped correctly, `catalog-service` can call `inventory-service` reliably even as backend Pods change. When mapped incorrectly, the application may resolve the name yet call the wrong port, wrong namespace, wrong scheme, or pick an unready instance.
 
-## 1. Kubernetes Service là hợp đồng mạng
+## 1. A Kubernetes Service is a network contract
 
-Một Service minh họa:
+An illustrative Service:
 
 ```yaml
 apiVersion: v1
@@ -40,92 +40,92 @@ spec:
   type: ClusterIP
 ```
 
-Service này mô tả:
+This Service describes:
 
-- tên logic là `inventory-service`;
-- namespace là `shop`;
-- selector chọn Pod có label `app.kubernetes.io/name: inventory`;
-- client gọi cổng Service `8080`;
-- backend Pod nhận ở `targetPort: 8081`;
-- Service chỉ dùng nội bộ theo kiểu `ClusterIP`.
+- the logical name is `inventory-service`;
+- the namespace is `shop`;
+- the selector matches Pods with label `app.kubernetes.io/name: inventory`;
+- clients call Service port `8080`;
+- backend Pods receive traffic at `targetPort: 8081`;
+- the Service is internal-only with type `ClusterIP`.
 
-Kubernetes Service không biết controller Java nào sẽ xử lý request. Nó chỉ chuyển tiếp traffic tới backend phù hợp. Phần Spring cần biết tên logical service, scheme, port, path, timeout và cách chọn instance.
+A Kubernetes Service does not know which Java controller will handle the request. It simply forwards traffic to matching backends. The Spring side needs to know the logical service name, scheme, port, path, timeouts, and how instances are chosen.
 
-## 2. Hai mô hình ánh xạ chính
+## 2. Two primary mapping models
 
-### Mô hình A: gọi DNS của Service
+### Model A: calling the Service's DNS
 
-Ứng dụng dùng tên Service làm hostname:
+The application uses the Service name as the hostname:
 
 ```text
 http://inventory-service:8080
 ```
 
-Nếu `catalog-service` và `inventory-service` cùng namespace `shop`, tên ngắn thường đủ. Nếu khác namespace:
+If `catalog-service` and `inventory-service` are in the same `shop` namespace, the short name is usually sufficient. If they are in different namespaces:
 
 ```text
 http://inventory-service.shop:8080
 ```
 
-Ở mô hình này, Kubernetes Service thực hiện việc chuyển tiếp tới backend. Ứng dụng không cần đọc Service/Endpoint qua Kubernetes API chỉ để biết địa chỉ.
+In this model, the Kubernetes Service handles forwarding to backends. The application does not need to read Services/Endpoints via the Kubernetes API just to know the address.
 
-### Mô hình B: DiscoveryClient tạo ServiceInstance
+### Model B: DiscoveryClient produces ServiceInstances
 
-Ứng dụng đọc Service và dữ liệu endpoint qua Spring Cloud Kubernetes `DiscoveryClient`, rồi dùng `ServiceInstance` cho HTTP client hoặc Spring Cloud LoadBalancer:
+The application reads Services and endpoint data through Spring Cloud Kubernetes `DiscoveryClient`, then passes `ServiceInstance` objects to an HTTP client or Spring Cloud LoadBalancer:
 
 ```text
 service ID inventory-service
   → DiscoveryClient
   → ServiceInstance(host, port, scheme, metadata)
-  → LoadBalancer chọn instance
-  → HTTP client gọi đích
+  → LoadBalancer selects instance
+  → HTTP client calls target
 ```
 
-Mô hình này cho phép ứng dụng có dữ liệu instance và logic chọn phía client, nhưng kéo theo RBAC, cache, watch/list và xử lý trạng thái endpoint.
+This model gives the application instance data and client-side selection logic, but brings along RBAC, caching, watch/list, and endpoint state handling.
 
-| Nhu cầu | Mô hình khởi đầu phù hợp |
+| Need | Suitable starting model |
 |---|---|
-| Gọi một Service nội bộ theo tên ổn định | DNS của Kubernetes |
-| Cần danh sách instance | DiscoveryClient |
-| Cần chọn instance phía client | DiscoveryClient + LoadBalancer |
-| Routing phức tạp ngoài code | Gateway/mesh hoặc hạ tầng routing phù hợp |
+| Calling an internal Service by a stable name | Kubernetes DNS |
+| Needing an instance list | DiscoveryClient |
+| Needing client-side instance selection | DiscoveryClient + LoadBalancer |
+| Complex routing outside application code | Gateway/mesh or appropriate routing infrastructure |
 
-Không bật DiscoveryClient chỉ vì ứng dụng được chạy trên Kubernetes. Hãy bắt đầu từ yêu cầu ánh xạ thật.
+Do not enable DiscoveryClient simply because the application runs on Kubernetes. Start from the actual mapping requirement.
 
-## 3. Service name và service ID
+## 3. Service name and service ID
 
-Trong DiscoveryClient, service ID thường được dùng để tìm logical service. Service ID cần có quy tắc nhất quán:
+In DiscoveryClient, the service ID is typically used to look up a logical service. The service ID needs a consistent convention:
 
 ```text
 inventory-service
 ```
 
-Tên này nên khớp với `metadata.name` của Kubernetes Service nếu không có lớp mapping riêng. Tránh để service ID là tên Deployment trong khi Service có tên khác, trừ khi adapter ghi rõ quy tắc chuyển đổi.
+This name should match the Kubernetes Service's `metadata.name` if there is no separate mapping layer. Avoid setting the service ID to the Deployment name when the Service has a different name, unless an adapter explicitly defines the translation rule.
 
-Nếu có nhiều namespace cùng chứa Service `inventory-service`, service ID chỉ có tên có thể không đủ:
+If multiple namespaces contain a Service named `inventory-service`, a service ID with only the name may not suffice:
 
 ```text
 inventory-service@shop
 inventory-service@test
 ```
 
-Có thể giải quyết bằng cách cố định DiscoveryClient theo một namespace, đưa namespace vào service ID, hoặc lọc metadata trước khi LoadBalancer nhận danh sách. Điều quan trọng là không để hai Service cùng tên trộn vào cùng một pool không có quy tắc.
+You can address this by pinning DiscoveryClient to a single namespace, embedding the namespace in the service ID, or filtering metadata before LoadBalancer receives the list. The key is to avoid mixing two identically named Services into the same pool without rules.
 
-## 4. Từ Service tới ServiceInstance
+## 4. From Service to ServiceInstance
 
-Một `ServiceInstance` thường cần biểu diễn tối thiểu:
+A `ServiceInstance` typically needs a minimal representation:
 
 ```text
 serviceId = inventory-service
-host      = địa chỉ Service hoặc địa chỉ backend
-port      = cổng client được phép gọi
-secure    = scheme có TLS hay không
-metadata  = namespace, port name, label hoặc thông tin hỗ trợ
+host      = Service address or backend address
+port      = port the client is allowed to call
+secure    = whether the scheme uses TLS
+metadata  = namespace, port name, labels, or supporting information
 ```
 
-Địa chỉ và port cụ thể phụ thuộc chế độ discovery. Không được giả định `host` luôn là IP Pod. Một implementation có thể trả địa chỉ Service, một implementation/chế độ khác có thể trả endpoint backend.
+The exact address and port depend on the discovery mode. Do not assume `host` is always a Pod IP. One implementation may return the Service address, while another implementation or mode may return backend endpoints.
 
-Ứng dụng nên chuyển dữ liệu discovery về DTO nội bộ nếu cần:
+The application should convert discovery data into an internal DTO when needed:
 
 ```java
 record ApplicationTarget(
@@ -137,11 +137,11 @@ record ApplicationTarget(
 }
 ```
 
-Khi tạo target, phải kiểm tra `port` là port mà client có thể gọi. Nếu Service có `port: 8080` và `targetPort: 8081`, client DNS/Service thường gọi `8080`, không gọi trực tiếp `8081` trừ khi discovery mode chủ động trả endpoint Pod và hợp đồng đó được thiết kế rõ.
+When creating a target, verify that `port` is the port the client is allowed to call. If the Service defines `port: 8080` and `targetPort: 8081`, DNS/Service clients normally call `8080`, not `8081` directly—unless the discovery mode intentionally returns Pod endpoints and that contract is explicitly designed.
 
-## 5. Ánh xạ port và scheme
+## 5. Mapping port and scheme
 
-Sai port là một lỗi ánh xạ phổ biến:
+A wrong port is a common mapping mistake:
 
 ```text
 Spring Boot inventory: server.port=8081
@@ -150,31 +150,31 @@ Service port:          8080
 Client URL:            inventory-service:8080
 ```
 
-Bảng đối chiếu cần có trong review:
+Checklist to cross-reference during review:
 
-| Lớp | Giá trị |
+| Layer | Value |
 |---|---|
-| Tiến trình Spring Boot | Cổng bind thực tế, ví dụ `8081` |
-| Pod/container | `containerPort`, tên cổng tài liệu |
-| Service | `port`, ví dụ `8080` |
-| Service | `targetPort`, ví dụ `8081` |
-| ServiceInstance/client | Port mà client thực sự dùng |
-| Probe | Port/path health check |
+| Spring Boot process | Actual bind port, e.g., `8081` |
+| Pod/container | `containerPort`, documented port name |
+| Service | `port`, e.g., `8080` |
+| Service | `targetPort`, e.g., `8081` |
+| ServiceInstance/client | Port the client actually calls |
+| Probe | Health check port/path |
 
-Nếu Service có port name `http`, adapter có thể dùng metadata để chọn đúng port khi Service có nhiều port. Không nên chọn port đầu tiên trong danh sách chỉ vì thứ tự manifest.
+If a Service has a port named `http`, an adapter can use metadata to pick the right port when the Service exposes multiple ports. Do not pick the first port in the list solely based on manifest order.
 
-Scheme cũng là một phần mapping:
+The scheme is also part of the mapping:
 
 ```text
 http://inventory-service:8080
 https://inventory-service:8443
 ```
 
-`port: 8443` không tự chứng minh Service dùng TLS. Client cần biết scheme từ cấu hình, metadata hoặc hợp đồng ứng dụng. Gọi HTTPS tới endpoint HTTP tạo lỗi handshake; gọi HTTP tới endpoint HTTPS tạo lỗi protocol hoặc bảo mật.
+`port: 8443` does not by itself prove the Service uses TLS. The client needs the scheme from configuration, metadata, or the application contract. Calling HTTPS against an HTTP endpoint causes handshake failures; calling HTTP against an HTTPS endpoint causes protocol or security errors.
 
-## 6. Selector và tập backend
+## 6. Selector and backend set
 
-Service chỉ ánh xạ tới Pod có label khớp selector:
+A Service only maps to Pods whose labels match its selector:
 
 ```yaml
 spec:
@@ -182,7 +182,7 @@ spec:
     app.kubernetes.io/name: inventory
 ```
 
-Pod template phải có label tương ứng:
+The Pod template must have the corresponding label:
 
 ```yaml
 spec:
@@ -192,7 +192,7 @@ spec:
         app.kubernetes.io/name: inventory
 ```
 
-Tên Service đúng và DNS phân giải được chưa đủ. Nếu selector sai, Service có thể không có endpoint ready. Nếu endpoint có nhưng port mapping sai, client vẫn thất bại ở tầng kết nối.
+Having the right Service name and resolvable DNS is not enough. If the selector is wrong, the Service may have no ready endpoints. If endpoints exist but port mapping is wrong, the client still fails at the connection layer.
 
 ```mermaid
 flowchart LR
@@ -200,15 +200,15 @@ flowchart LR
     B --> C[selector labels]
     C --> D[ready backend set]
     D --> E[port/scheme]
-    E --> F[ServiceInstance hoặc DNS]
+    E --> F[ServiceInstance or DNS]
     F --> G[HTTP client]
 ```
 
-DiscoveryClient có thể cache tập instance. Khi label, readiness hoặc endpoint thay đổi, kết quả client có thể cập nhật sau một khoảng trễ. Timeout và retry phải xử lý được giai đoạn chuyển tiếp.
+DiscoveryClient may cache the instance set. When labels, readiness, or endpoints change, client results may update after a delay. Timeouts and retries must handle the transition window.
 
-## 7. Readiness và instance được phép gọi
+## 7. Readiness and callable instances
 
-Pod `Running` không đồng nghĩa Pod đã sẵn sàng phục vụ. Readiness probe có thể loại Pod khỏi tập backend thông thường:
+A `Running` Pod does not mean the Pod is ready to serve. A readiness probe can exclude a Pod from the normal backend set:
 
 ```yaml
 readinessProbe:
@@ -218,55 +218,55 @@ readinessProbe:
   periodSeconds: 10
 ```
 
-Một discovery implementation có thể trả endpoint theo cách riêng và mức độ phản ánh readiness phụ thuộc dữ liệu mà nó đọc. Ứng dụng không nên giả định mọi client đều loại Pod chưa ready ngay lập tức.
+A discovery implementation may return endpoints in its own way, and how closely it reflects readiness depends on the data it reads. The application should not assume every client removes unready Pods instantaneously.
 
-Khi endpoint đổi:
+When endpoints change:
 
 ```text
-readiness thay đổi
-  → Kubernetes cập nhật backend
-  → discovery/cache cập nhật
-  → LoadBalancer chọn danh sách mới
+readiness changes
+  → Kubernetes updates backend
+  → discovery/cache updates
+  → LoadBalancer chooses new list
 ```
 
-Trong khoảng trễ, client có thể thử một instance cũ. Cần timeout, retry có giới hạn và xử lý lỗi kết nối. Retry không thay thế readiness hoặc sửa selector.
+During the delay window, a client may try an old instance. Timeouts, bounded retries, and connection error handling are needed. Retries do not replace readiness or fix selectors.
 
-## 8. Namespace trong mapping
+## 8. Namespace in mapping
 
-Service `inventory-service` trong `shop` và `test` là hai đích khác nhau:
+The `inventory-service` Service in `shop` and `test` are two different targets:
 
 ```text
 inventory-service.shop
 inventory-service.test
 ```
 
-Nếu DiscoveryClient được scope một namespace, service ID `inventory-service` có thể đủ. Nếu scope nhiều namespace, namespace phải nằm trong filter, metadata hoặc service ID.
+If DiscoveryClient is scoped to a single namespace, the service ID `inventory-service` may suffice. If scoped across multiple namespaces, the namespace must be included in the filter, metadata, or service ID.
 
-Một cache discovery sai:
-
-```java
-Map<String, List<ServiceInstance>> cache;
-// cache key chỉ dùng "inventory-service"
-```
-
-Cache đúng khi nhiều namespace:
+An incorrect discovery cache:
 
 ```java
 Map<String, List<ServiceInstance>> cache;
-// key có dạng "shop/inventory-service"
+// cache key only uses "inventory-service"
 ```
 
-Log cũng phải ghi namespace:
+A correct cache for multiple namespaces:
+
+```java
+Map<String, List<ServiceInstance>> cache;
+// key has the form "shop/inventory-service"
+```
+
+Logs must also record the namespace:
 
 ```text
 serviceId=inventory-service namespace=shop port=8080
 ```
 
-Không ghi Secret hoặc token vào metadata. Namespace là thông tin định tuyến/scope, không phải credential.
+Do not put Secrets or tokens into metadata. Namespace is routing/scope information, not a credential.
 
-## 9. Mapping bằng DNS trong ứng dụng Spring
+## 9. Mapping via DNS in a Spring application
 
-Nếu gọi DNS, giữ base URL trong cấu hình ngoài image:
+When calling via DNS, keep the base URL in configuration external to the image:
 
 ```yaml
 inventory:
@@ -275,7 +275,7 @@ inventory:
   response-timeout: 2s
 ```
 
-Controller/service nghiệp vụ dùng client được cấu hình theo base URL:
+The business controller/service uses a client configured with the base URL:
 
 ```java
 @Service
@@ -298,60 +298,60 @@ class InventoryGateway {
 }
 ```
 
-Tên class chỉ minh họa cho mô hình MVC; client cụ thể có thể là `WebClient` hoặc client khác. Base URL phải bao gồm đúng namespace và Service port. Thời gian timeout, retry và path là một phần của mapping vận hành.
+The class name illustrates the MVC model; the concrete client could be `WebClient` or another client. The base URL must include the proper namespace and Service port. Timeouts, retries, and paths are part of the operational mapping.
 
-## 10. Mapping bằng DiscoveryClient
+## 10. Mapping via DiscoveryClient
 
-Khi dùng DiscoveryClient, ứng dụng thường gọi bằng service ID thay vì hard-code host:
+When using DiscoveryClient, the application usually calls by service ID instead of hard-coding a host:
 
 ```text
 serviceId = inventory-service
   → discovery.getInstances(serviceId)
-  → LoadBalancer chọn instance
-  → HTTP client xây URI
+  → LoadBalancer selects instance
+  → HTTP client builds URI
 ```
 
-Với ứng dụng reactive, pipeline có thể được biểu diễn bằng `Mono`/`Flux`; với MVC, client có thể nhận danh sách đồng bộ. Dù runtime nào, hãy xác định:
+For reactive applications, the pipeline may be expressed with `Mono`/`Flux`; for MVC, the client may receive a synchronous list. Regardless of runtime, identify:
 
-- service ID lấy từ đâu;
-- DiscoveryClient scope namespace nào;
-- host/port trả về là Service hay Pod;
-- scheme và path được thêm ở đâu;
-- ai chọn instance;
-- cache cập nhật theo event hay polling.
+- where the service ID comes from;
+- which namespaces DiscoveryClient scopes;
+- whether the returned host/port belongs to the Service or Pod;
+- where scheme and path are added;
+- who chooses the instance;
+- whether the cache updates via events or polling.
 
-Không để mỗi controller tự gọi DiscoveryClient và tự ghép URI. Nên có gateway/adapter duy nhất để giữ quy tắc mapping.
+Do not let every controller call DiscoveryClient and assemble URIs on its own. Keep a single gateway/adapter to enforce mapping rules.
 
-## 11. Spring Cloud LoadBalancer ở vị trí nào?
+## 11. Where does Spring Cloud LoadBalancer fit?
 
-LoadBalancer thường nằm sau bước discovery và trước HTTP client:
+LoadBalancer typically sits after discovery and before the HTTP client:
 
 ```text
 logical service ID
   → DiscoveryClient
-  → danh sách ServiceInstance
+  → ServiceInstance list
   → Spring Cloud LoadBalancer
   → chosen instance
   → HTTP request
 ```
 
-LoadBalancer không tự sửa metadata sai. Nếu danh sách có port `0`, scheme sai hoặc host không truy cập được, chiến lược chọn round-robin vẫn chọn một đích lỗi.
+LoadBalancer does not automatically fix wrong metadata. If the list contains port `0`, a wrong scheme, or an unreachable host, round-robin selection will still pick a broken target.
 
-Khi có nhiều instance, cần xem:
+When there are multiple instances, examine:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 |---|---|
-| Instance có ready không? | Tránh chọn backend chưa phục vụ |
-| Port có phải port client không? | Tránh nhầm `targetPort` |
-| Host có thể truy cập từ Pod nguồn không? | Network policy/routing |
-| Scheme đúng không? | HTTP/TLS handshake |
-| Cache có stale không? | Endpoint vừa thay đổi |
+| Is the instance ready? | Avoids picking an unready backend |
+| Is the port the client port? | Avoids confusing it with `targetPort` |
+| Is the host reachable from the source Pod? | Network policy/routing |
+| Is the scheme right? | HTTP/TLS handshake |
+| Is the cache stale? | Endpoints recently changed |
 
-Nếu chỉ cần Kubernetes Service routing, gọi DNS có thể giảm số lớp và quyền cần thiết. Nếu cần chọn phía client, hãy xác định lý do rõ ràng và kiểm thử cache/failure.
+If you only need Kubernetes Service routing, calling DNS can reduce the number of layers and permissions required. If client-side selection is needed, clarify the reason and test caching and failure cases.
 
-## 12. Metadata và port name
+## 12. Metadata and port names
 
-Service có thể có nhiều port:
+A Service can expose multiple ports:
 
 ```yaml
 ports:
@@ -363,7 +363,7 @@ ports:
     targetPort: 9091
 ```
 
-Ứng dụng nghiệp vụ nên gọi port `http`, không gọi `management` chỉ vì port được liệt kê trước. Nếu discovery trả metadata port name, adapter nên lọc theo tên port yêu cầu:
+Business applications should call the `http` port, not `management` simply because a port happens to be listed first. If discovery returns port-name metadata, the adapter should filter by the required port name:
 
 ```text
 serviceId=inventory-service
@@ -371,20 +371,20 @@ requiredPortName=http
 → port=8080
 ```
 
-Metadata label/annotation có thể hỗ trợ phân loại, nhưng không nên coi annotation tùy ý là một hợp đồng chuẩn nếu không có quy ước và validation. Khi metadata thiếu hoặc mâu thuẫn, fail fast hoặc loại instance theo policy thay vì đoán.
+Label/annotation metadata can help classify targets, but arbitrary annotations should not be treated as a standard contract without conventions and validation. When metadata is missing or conflicting, fail fast or filter out the instance by policy instead of guessing.
 
-## 13. Cross-namespace và service ID
+## 13. Cross-namespace and service IDs
 
-Nếu `catalog-service` ở `shop` gọi `inventory-service` ở `shared`, có hai cách:
+If `catalog-service` in `shop` calls `inventory-service` in `shared`, there are two approaches:
 
 ```text
 DNS: http://inventory-service.shared:8080
 Discovery: scope=shared, serviceId=inventory-service
 ```
 
-Cả hai đều cần quyền/network phù hợp. Với DiscoveryClient, Role của `catalog-app` phải cho phép đọc resource trong `shared`; Role chỉ ở `shop` không đủ.
+Both require appropriate permissions and network access. With DiscoveryClient, `catalog-app`'s Role must allow reading resources in `shared`; a Role only in `shop` is not enough.
 
-Đừng cho phép namespace đến từ request người dùng rồi dùng nó để chọn Service tùy ý. Namespace đích nên đến từ cấu hình trusted hoặc mapping whitelist:
+Do not accept a namespace from user requests and use it to select an arbitrary Service. The target namespace should come from trusted configuration or a whitelisted mapping:
 
 ```yaml
 downstreams:
@@ -393,9 +393,9 @@ downstreams:
     service: inventory-service
 ```
 
-## 14. RBAC cho discovery
+## 14. RBAC for discovery
 
-Một Role minh họa cho discovery trong namespace `shop`:
+An illustrative Role for discovery in namespace `shop`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -412,76 +412,76 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Resource và verb thực tế phụ thuộc implementation/version. Nếu ứng dụng chỉ gọi DNS Service, không cần cấp quyền discovery qua API chỉ vì Service tồn tại. Nếu dùng Configuration Watcher và DiscoveryClient cùng một identity, hãy xem tổng quyền hai tính năng và cân nhắc tách ServiceAccount.
+Actual resources and verbs depend on the implementation and version. If the application only calls a Service via DNS, do not grant API discovery permissions simply because the Service exists. If Configuration Watcher and DiscoveryClient share the same identity, review the combined permissions of both features and consider separating ServiceAccounts.
 
-## 15. Chẩn đoán ánh xạ sai
+## 15. Diagnosing mapping errors
 
-Khi `catalog-service` không gọi được inventory, kiểm tra theo lớp:
+When `catalog-service` cannot reach inventory, inspect layer by layer:
 
-### Lớp 1: logical mapping
+### Layer 1: logical mapping
 
-Service ID hoặc base URL có đúng `inventory-service` không? Có typo hoặc tên Deployment thay cho Service không?
+Is the service ID or base URL accurately `inventory-service`? Is there a typo or a Deployment name used instead of the Service name?
 
-### Lớp 2: namespace
+### Layer 2: namespace
 
-Client và Service ở namespace nào? Tên ngắn có trỏ đúng namespace không? Context ngoài cluster có đúng cluster không?
+Which namespaces are the client and Service in? Does a short name point to the right namespace? Does an out-of-cluster context point to the right cluster?
 
-### Lớp 3: Service selector
+### Layer 3: Service selector
 
-Selector có khớp label Pod không? Service có endpoint ready không?
+Does the selector match Pod labels? Does the Service have ready endpoints?
 
-### Lớp 4: port/scheme
+### Layer 4: port/scheme
 
-Client gọi `port` của Service hay nhầm `targetPort`? HTTP/HTTPS có khớp không? Path có đúng không?
+Is the client calling the Service `port` or mistakenly calling `targetPort`? Do HTTP/HTTPS match? Is the path correct?
 
-### Lớp 5: discovery/RBAC
+### Layer 5: discovery/RBAC
 
-DiscoveryClient có đọc đúng resource/API group không? ServiceAccount có `list/watch` nếu implementation cần không?
+Is DiscoveryClient reading the right resource/API group? Does the ServiceAccount have `list/watch` if the implementation requires it?
 
-### Lớp 6: runtime network
+### Layer 6: runtime network
 
-Pod nguồn có route tới host/port không? Network policy có chặn không? TLS certificate có phù hợp không?
+Does the source Pod have a route to the host/port? Is a NetworkPolicy blocking traffic? Is the TLS certificate valid for the target?
 
-## 16. Ma trận lỗi
+## 16. Failure matrix
 
-| Triệu chứng | Chặng mapping cần kiểm tra |
+| Symptom | Mapping stage to inspect |
 |---|---|
-| DNS không phân giải được | Tên Service, namespace, cluster DNS |
-| DNS phân giải nhưng timeout | Endpoint, network policy, backend, readiness |
+| DNS fails to resolve | Service name, namespace, cluster DNS |
+| DNS resolves but times out | Endpoints, network policy, backend, readiness |
 | Connection refused | `targetPort`, server port, listener interface |
-| HTTP 404 | Path hoặc API contract của ứng dụng |
-| Discovery rỗng | Service ID, namespace filter, RBAC, endpoint resource |
-| Discovery có instance nhưng gọi sai | Host/port/scheme metadata |
-| `Forbidden` khi list Service | Role/RoleBinding/API group/namespace |
-| Gọi được test thay vì shop | Base URL, context hoặc cache key thiếu namespace |
-| Một replica dùng đích khác | Cache/discovery update và thời điểm rollout |
+| HTTP 404 | Application path or API contract |
+| Empty discovery | Service ID, namespace filter, RBAC, endpoint resource |
+| Discovery has instances but calls fail/misroute | Host/port/scheme metadata |
+| `Forbidden` when listing Services | Role/RoleBinding/API group/namespace |
+| Calls `test` instead of `shop` | Base URL, context, or cache key missing namespace |
+| One replica uses a different target | Cache/discovery update and rollout timing |
 
-Không sửa RBAC khi lỗi là `targetPort`. Không tăng retry khi Service selector không có backend. Không đổi service ID khi client chỉ đang gọi sai namespace.
+Do not adjust RBAC when the bug is `targetPort`. Do not increase retries when the Service selector matches no backends. Do not change the service ID when the client is simply calling the wrong namespace.
 
-## 17. Test mapping bằng resource không nhạy cảm
+## 17. Testing mappings with non-sensitive resources
 
-Một bài test integration có thể tạo:
+An integration test can set up:
 
 ```text
 namespace shop
-  Service inventory-service → backend shop
+  Service inventory-service → shop backend
 namespace test
-  Service inventory-service → backend test
+  Service inventory-service → test backend
 ```
 
-Client phải chứng minh:
+The client must prove:
 
-- `inventory-service.shop` tới backend shop;
-- `inventory-service.test` tới backend test;
-- service ID scope `shop` không nhận instance test;
-- Role chỉ đọc shop không đọc được test;
-- thay đổi readiness của backend shop không làm ứng dụng gọi nhầm test.
+- `inventory-service.shop` reaches the shop backend;
+- `inventory-service.test` reaches the test backend;
+- a `shop`-scoped service ID does not receive `test` instances;
+- a Role reading only `shop` cannot read `test`;
+- readiness changes in the `shop` backend do not cause the application to mistakenly call `test`.
 
-Kết quả test nên ghi service ID, namespace, host/port đã chọn và response marker không nhạy cảm. Không dùng IP Pod cố định làm assertion vì Pod có thể thay đổi.
+Test output should log the service ID, namespace, chosen host/port, and non-sensitive response markers. Do not assert on fixed Pod IPs since Pods can change.
 
-## 18. Một adapter mapping rõ ràng
+## 18. A clean mapping adapter
 
-Nên gom quy tắc mapping vào một lớp:
+Mapping rules should be consolidated into a single class:
 
 ```java
 final class InventoryServiceRef {
@@ -495,55 +495,55 @@ final class InventoryServiceRef {
         this.portName = requireText(portName);
     }
 
-    // Adapter dùng ba giá trị này để gọi DNS hoặc DiscoveryClient.
+    // The adapter uses these three values to call DNS or DiscoveryClient.
 }
 ```
 
-Ở lớp adapter, kiểm tra:
+At the adapter layer, validate:
 
 ```text
-service ID không rỗng
-namespace thuộc allowlist/cấu hình tin cậy
-port name hoặc port số hợp lệ
-scheme đúng policy
-instance có host/port hợp lệ
+service ID is non-empty
+namespace belongs to allowlist/trusted configuration
+port name or numeric port is valid
+scheme matches policy
+instance has valid host/port
 ```
 
-Controller không nên tự ghép `http://` + service name + port. Cách ghép phân tán làm các endpoint khác nhau áp dụng rule khác nhau và khó audit.
+Controllers should not assemble `http://` + service name + port themselves. Scattered string concatenation leads different endpoints to apply inconsistent rules and makes auditing difficult.
 
-## 19. Chọn DNS hay DiscoveryClient
+## 19. Choosing DNS or DiscoveryClient
 
-| Câu hỏi | Nếu trả lời có | Hướng |
+| Question | If yes | Direction |
 |---|---|---|
-| Chỉ cần gọi một Service ổn định? | Có | DNS Service |
-| Cần đọc danh sách instance? | Có | DiscoveryClient |
-| Cần client tự chọn instance? | Có | Discovery + LoadBalancer |
-| Cần routing theo namespace/metadata? | Có | Discovery với scope/filter rõ |
-| Muốn giảm RBAC và connection tới API? | Có | Ưu tiên DNS nếu đáp ứng |
-| Có gateway/mesh đảm nhiệm routing? | Có | Đánh giá dùng hạ tầng thay vì client-side |
+| Only need to call a stable Service? | Yes | Service DNS |
+| Need to read the instance list? | Yes | DiscoveryClient |
+| Need the client to select instances? | Yes | Discovery + LoadBalancer |
+| Need namespace/metadata-based routing? | Yes | Discovery with explicit scope/filter |
+| Want to reduce RBAC and API connections? | Yes | Prefer DNS if it meets requirements |
+| Already have a gateway/mesh handling routing? | Yes | Evaluate using infrastructure rather than client-side |
 
-DNS không cung cấp cho ứng dụng danh sách instance theo cùng cách DiscoveryClient, nhưng đổi lại mô hình đơn giản hơn. Discovery không tự tạo giá trị nếu ứng dụng không có nhu cầu sử dụng metadata/instance.
+DNS does not provide the application with an instance list the way DiscoveryClient does, but in return it offers a simpler model. Discovery does not create value on its own if the application has no need for instance-level data or metadata.
 
-## 20. Checklist production
+## 20. Production checklist
 
-- [ ] Tên Service và service ID có mapping rõ ràng.
-- [ ] Namespace là một phần của mapping khi cần.
-- [ ] Client gọi đúng `port`, không nhầm `targetPort`.
-- [ ] Scheme HTTP/HTTPS và port name được xác định rõ.
-- [ ] Selector khớp label Pod.
-- [ ] Readiness và endpoint cache được tính tới.
-- [ ] Discovery scope không vô tình bao phủ namespace ngoài yêu cầu.
-- [ ] RBAC có đúng resource, API group và verb.
-- [ ] Cache key, log và event giữ namespace khi có thể trùng tên.
-- [ ] Timeout, retry và connection pool có giới hạn.
-- [ ] Không cho request người dùng tự chọn namespace tùy ý.
-- [ ] Có test hai namespace dùng cùng tên Service.
-- [ ] Log chẩn đoán không chứa Secret/token.
+- [ ] Service name and service ID have a clear mapping.
+- [ ] Namespace is included in the mapping when needed.
+- [ ] Client calls the correct `port`, not `targetPort` by mistake.
+- [ ] HTTP/HTTPS scheme and port name are explicitly defined.
+- [ ] Selector matches Pod labels.
+- [ ] Readiness and endpoint caching are accounted for.
+- [ ] Discovery scope does not accidentally cover unintended namespaces.
+- [ ] RBAC specifies the exact resources, API groups, and verbs.
+- [ ] Cache keys, logs, and events preserve namespace when name collisions are possible.
+- [ ] Timeouts, retries, and connection pools are bounded.
+- [ ] User requests cannot choose arbitrary namespaces.
+- [ ] Tested with two namespaces using the same Service name.
+- [ ] Diagnostic logs do not contain Secrets or tokens.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Ánh xạ Kubernetes Service sang dịch vụ ứng dụng là quá trình nối nhiều lớp: metadata và namespace của Service, selector và backend ready, port/scheme, DNS hoặc DiscoveryClient, rồi HTTP client/LoadBalancer. Tên Service đúng chỉ là điểm bắt đầu.
+Mapping a Kubernetes Service to an application service is a process that connects multiple layers: Service metadata and namespace, selector and ready backends, port/scheme, DNS or DiscoveryClient, and then the HTTP client/LoadBalancer. Having the right Service name is only the starting point.
 
-Ứng dụng Spring nên giữ một quy tắc mapping rõ ràng, coi namespace là một phần của định danh khi cần, dùng DNS nếu chỉ cần địa chỉ ổn định và chỉ thêm DiscoveryClient khi cần instance hoặc metadata. Khi dùng discovery, phải kiểm tra RBAC, cache, readiness và port mà `ServiceInstance` thật sự trả về.
+A Spring application should maintain a clear mapping rule, treat namespace as part of the identity when needed, use DNS when only a stable address is required, and add DiscoveryClient only when instance lists or metadata are needed. When using discovery, verify RBAC, caching, readiness, and the actual port returned by `ServiceInstance`.
 
-Một mapping tốt cho phép thay Pod, scale Deployment và triển khai nhiều namespace mà caller không cần biết IP backend. Một mapping mơ hồ có thể vẫn khởi động thành công nhưng gọi sai môi trường. Hãy kiểm chứng bằng service ID, namespace, host, port, scheme và response thực tế ở đúng runtime của ứng dụng.
+A clean mapping lets Pods be replaced, Deployments scaled, and multiple namespaces deployed without callers knowing backend IPs. An ambiguous mapping may still boot cleanly while calling the wrong environment. Verify with the actual service ID, namespace, host, port, scheme, and responses in the application's real runtime.

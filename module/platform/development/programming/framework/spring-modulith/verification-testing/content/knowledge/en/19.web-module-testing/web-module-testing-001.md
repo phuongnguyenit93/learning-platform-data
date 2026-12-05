@@ -1,48 +1,48 @@
-# Kiểm thử module có web adapter bằng bootstrap phù hợp
+# Testing Modules with Web Adapters Using the Appropriate Bootstrap Mode
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kiểm thử **web adapter** của một application module với kiểm thử MVC slice và kiểm thử HTTP toàn hệ thống.
-2. Cấu hình `@ApplicationModuleTest` cho module chứa `@RestController` bằng `webEnvironment = MOCK` và `@AutoConfigureMockMvc`.
-3. Chọn `BootstrapMode.STANDALONE`, `DIRECT_DEPENDENCIES` hay `ALL_DEPENDENCIES` theo đúng mục đích, tránh khởi tạo cả ứng dụng chỉ để kiểm tra một endpoint.
-4. Dùng `@MockitoBean` thay thế một bean thuộc module khác, kiểm thử HTTP status, JSON, validation và ánh xạ lỗi nghiệp vụ.
-5. Chẩn đoán lỗi khởi tạo context, thiếu `MockMvc`, lỗi Spring Security, dữ liệu và phụ thuộc xuyên module.
-6. Kết hợp kiểm thử web module với `ApplicationModules.verify()`, `@ApplicationModuleTest`, các bài kiểm thử sự kiện/database và quality gate CI.
+1. Distinguish testing an application module's **web adapter** from MVC slice testing and full-system HTTP testing.
+2. Configure `@ApplicationModuleTest` for a module containing a `@RestController` using `webEnvironment = MOCK` and `@AutoConfigureMockMvc`.
+3. Choose `BootstrapMode.STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES` for the right purpose, avoiding bootstrapping the entire application just to test a single endpoint.
+4. Use `@MockitoBean` to replace a bean from another module, testing HTTP status codes, JSON, validation, and business error mapping.
+5. Diagnose context initialization errors, missing `MockMvc`, Spring Security errors, data issues, and cross-module dependencies.
+6. Combine web module testing with `ApplicationModules.verify()`, `@ApplicationModuleTest`, event/database tests, and CI quality gates.
 
-Bài thuộc chương **Web module testing** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc phụ thuộc và các lớp kiểm thử module, sự kiện, cơ sở dữ liệu, tích hợp. Trọng tâm bài này là **chọn phạm vi bootstrap hợp lý cho module có web adapter**, không đánh đồng một bài kiểm thử HTTP với việc chạy toàn bộ hệ thống.
+This lesson belongs to the **Web module testing** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** track: building skills to verify architectural boundaries with `ApplicationModules`, dependency rules, and module, event, database, and integration test layers. The focus of this lesson is **choosing an appropriate bootstrap scope for modules with web adapters**, rather than equating an HTTP test with running the entire system.
 
-> **Phạm vi phiên bản của ví dụ:** Mã Java bên dưới minh họa Spring Boot **3.4–3.5**, Spring Modulith **1.3–1.4**, JUnit 5 và Spring MVC. Ở Spring Boot 4, một số package của annotation kiểm thử MVC đã đổi; hãy dùng import theo phiên bản Boot thực tế. `@MockitoBean` là API Spring Framework 6.2+/Spring Boot 3.4+; với dự án cũ hơn cần đối chiếu API mock được hỗ trợ thay vì sao chép nguyên import.
+> **Example version scope:** The Java code below illustrates Spring Boot **3.4–3.5**, Spring Modulith **1.3–1.4**, JUnit 5, and Spring MVC. In Spring Boot 4, some MVC test annotation packages have changed; use imports matching your actual Boot version. `@MockitoBean` is a Spring Framework 6.2+ / Spring Boot 3.4+ API; for older projects, check the supported mock API instead of copying imports verbatim.
 
-## 1. Web adapter nằm ở đâu trong một application module?
+## 1. Where Does a Web Adapter Live in an Application Module?
 
-Giả sử ứng dụng `com.example.shop` có hai module nghiệp vụ `orders` và `catalog`. Module `orders` nhận HTTP request, thực thi quy tắc đặt hàng, rồi gọi một hợp đồng công khai của `catalog` để kiểm tra sản phẩm.
+Suppose the `com.example.shop` application has two business modules: `orders` and `catalog`. The `orders` module receives HTTP requests, executes ordering rules, and calls a public contract of `catalog` to check product availability.
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java
 ├── catalog/
-│   └── CatalogLookup.java                <- API công khai của catalog
+│   └── CatalogLookup.java                <- public API of catalog
 └── orders/
-    ├── OrderManagement.java              <- API công khai của orders
+    ├── OrderManagement.java              <- public API of orders
     ├── internal/
-    │   ├── OrderService.java             <- service nghiệp vụ
+    │   ├── OrderService.java             <- business service
     │   └── ProductUnavailableException.java
     └── web/
         ├── OrderController.java          <- web adapter
-        └── OrderExceptionHandler.java    <- ánh xạ lỗi HTTP
+        └── OrderExceptionHandler.java    <- HTTP error mapping
 
 src/test/java/com/example/shop/orders/
 └── OrdersWebModuleTests.java
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `orders` là **một application module** được phát hiện theo package con trực tiếp của `com.example.shop`.
-- `orders.web` là **package con của orders**, không phải module độc lập.
-- `OrderController` chuyển HTTP/JSON thành lệnh gọi `OrderManagement`; việc xử lý nghiệp vụ nằm trong `OrderService`.
-- `catalog.CatalogLookup` là một hợp đồng **bên ngoài module orders**. Với bootstrap `STANDALONE`, bean triển khai trong `catalog` không tự được kéo vào context test.
+- `orders` is **an application module** detected as a direct subpackage of `com.example.shop`.
+- `orders.web` is a **subpackage of orders**, not an independent module.
+- `OrderController` translates HTTP/JSON into calls to `OrderManagement`; business processing resides in `OrderService`.
+- `catalog.CatalogLookup` is a contract **outside the orders module**. With `STANDALONE` bootstrap, the implementation bean in `catalog` is not automatically pulled into the test context.
 
 ```mermaid
 flowchart LR
@@ -54,13 +54,13 @@ flowchart LR
     S -->|"CatalogLookup"| K["module catalog"]
 ```
 
-Mục tiêu của bài test web module là kiểm chứng luồng **HTTP → controller → service trong module** với Spring MVC thật, nhưng quyết định rõ **module ngoài được mock hay chạy thật**. Nó khác một unit test chỉ gọi trực tiếp phương thức controller và khác một bài end-to-end test chạy mọi module, database và hệ thống ngoài.
+The goal of a web module test is to verify the **HTTP → controller → service within the module** flow with real Spring MVC, while explicitly deciding **whether external modules are mocked or run for real**. It differs from a unit test that only calls controller methods directly and from an end-to-end test that runs all modules, databases, and external systems.
 
-## 2. `@ApplicationModuleTest` thay đổi bootstrap như thế nào?
+## 2. How Does `@ApplicationModuleTest` Change Bootstrapping?
 
-Spring Modulith cung cấp `org.springframework.modulith.test.ApplicationModuleTest`. Annotation này được xây dựng trên `@SpringBootTest`, nhưng giới hạn việc khởi tạo Spring context theo application module của lớp test.
+Spring Modulith provides `org.springframework.modulith.test.ApplicationModuleTest`. This annotation is built on top of `@SpringBootTest`, but restricts Spring context initialization to the test class's application module.
 
-Theo mặc định, test:
+By default, the test:
 
 ```java
 @ApplicationModuleTest
@@ -68,28 +68,28 @@ class OrdersWebModuleTests {
 }
 ```
 
-có hai đặc điểm:
+has two characteristics:
 
-1. **`BootstrapMode.STANDALONE`**: chỉ khởi tạo các bean nằm trong module đang kiểm thử, bên cạnh các thành phần framework cần cho context.
-2. **`webEnvironment = SpringBootTest.WebEnvironment.MOCK`**: tạo web application context dạng mock khi ứng dụng sử dụng stack web phù hợp; **không mở cổng HTTP thật**.
+1. **`BootstrapMode.STANDALONE`**: initializes only the beans residing in the module under test, alongside the framework components needed for the context.
+2. **`webEnvironment = SpringBootTest.WebEnvironment.MOCK`**: creates a mock web application context when the application uses a suitable web stack; **it does not open a real HTTP port**.
 
-Spring Modulith còn điều chỉnh phạm vi component scanning và các package liên quan auto-configuration/entity scanning để test tập trung vào module. Một số auto-configuration nền tảng vẫn tham gia; do đó “STANDALONE” không có nghĩa chỉ tồn tại vài đối tượng Java thuần, cũng không bảo đảm test không cần database nếu chính module có repository yêu cầu database.
+Spring Modulith also adjusts component scanning scope and packages related to auto-configuration/entity scanning so the test focuses on the module. Some foundational auto-configurations still participate; therefore, "STANDALONE" does not mean only plain Java objects exist, nor does it guarantee the test needs no database if the module itself has repositories requiring one.
 
-### Ba bootstrap mode
+### Three Bootstrap Modes
 
-| `BootstrapMode` | Những module được bootstrap | Khi nào chọn? |
+| `BootstrapMode` | Modules Bootstrapped | When to Choose? |
 | --- | --- | --- |
-| `STANDALONE` *(mặc định)* | Module của lớp test | Kiểm tra web adapter và service của module, mock dependency ngoài module |
-| `DIRECT_DEPENDENCIES` | Module hiện tại và các module mà nó phụ thuộc **trực tiếp** | Cần kiểm thử phối hợp thật với module sát bên |
-| `ALL_DEPENDENCIES` | Module hiện tại và toàn bộ cây dependency theo chiều đi ra, gồm bắc cầu | Cần tích hợp nhiều module upstream của module đang test |
+| `STANDALONE` *(default)* | The test class's module | Testing the module's web adapter and services, mocking cross-module dependencies |
+| `DIRECT_DEPENDENCIES` | The current module and modules it depends on **directly** | Needing to test real collaboration with adjacent modules |
+| `ALL_DEPENDENCIES` | The current module and the entire outgoing dependency tree, including transitive ones | Needing to integrate multiple upstream modules of the module under test |
 
-**Không có chế độ nào đồng nghĩa “chạy tất cả các module của ứng dụng”.** Những module không nằm trong cây phụ thuộc của module test sẽ không tự được chọn chỉ vì chúng cùng tồn tại trong dự án.
+**No mode means "run all modules of the application."** Modules outside the test module's dependency tree will not be automatically selected just because they coexist in the project.
 
-Trong ví dụ `orders → catalog`, `STANDALONE` không khởi tạo bean triển khai `CatalogLookup` nằm trong `catalog`; `DIRECT_DEPENDENCIES` có thể bao gồm `catalog`. `ALL_DEPENDENCIES` chỉ khác thêm nếu `catalog` lại phụ thuộc module khác.
+In the `orders → catalog` example, `STANDALONE` does not initialize the `CatalogLookup` implementation bean in `catalog`; `DIRECT_DEPENDENCIES` can include `catalog`. `ALL_DEPENDENCIES` only differs further if `catalog` itself depends on other modules.
 
-## 3. Chuẩn bị project và các hợp đồng Java
+## 3. Preparing the Project and Java Contracts
 
-Đặt `ShopApplication` tại package gốc:
+Place `ShopApplication` in the root package:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -107,7 +107,7 @@ public class ShopApplication {
 }
 ```
 
-Các phụ thuộc cơ bản, minh họa cho Gradle Groovy DSL khi dự án đã quản lý phiên bản Spring Modulith qua BOM:
+Basic dependencies, illustrated for Gradle Groovy DSL when the project already manages Spring Modulith versions via a BOM:
 
 ```groovy
 dependencies {
@@ -120,9 +120,9 @@ dependencies {
 }
 ```
 
-Ví dụ dùng Spring MVC/Servlet. Nếu ứng dụng dùng Spring WebFlux thuần hoặc Spring Boot 4, cần chọn các starter, import và công cụ kiểm thử tương ứng. Một đoạn khai báo dependency **không đủ** để xác định phiên bản tương thích; nên dùng BOM/parent phù hợp với Spring Boot đang chạy.
+This example uses Spring MVC/Servlet. If the application uses pure Spring WebFlux or Spring Boot 4, select the corresponding starters, imports, and testing tools. A dependency snippet alone is **not enough** to determine compatible versions; use a BOM/parent matching the running Spring Boot version.
 
-### API của module catalog
+### The `catalog` Module API
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogLookup.java
@@ -133,9 +133,9 @@ public interface CatalogLookup {
 }
 ```
 
-Ở giai đoạn test `STANDALONE`, ta chỉ cần **kiểu hợp đồng** này trên classpath, không cần khởi tạo service/repository thật của `catalog`.
+In the `STANDALONE` testing phase, we only need this **contract type** on the classpath, without initializing `catalog`'s real service or repository.
 
-### API và service trong module orders
+### API and Service in the `orders` Module
 
 ```java
 // src/main/java/com/example/shop/orders/OrderManagement.java
@@ -185,9 +185,9 @@ class OrderService implements OrderManagement {
 }
 ```
 
-`OrderService` thực thi hợp đồng `OrderManagement` của chính `orders` và dùng API công khai `CatalogLookup` của module khác. Phần tạo ID cố định theo SKU chỉ để bài test dễ quan sát; hệ thống thực thường có repository, ID sinh riêng và transaction cần kiểm thử ở cấp tích hợp.
+`OrderService` implements `orders`'s own `OrderManagement` contract and uses another module's public API `CatalogLookup`. Generating a fixed ID from the SKU is only to make the test easy to observe; real systems typically have repositories, generated IDs, and transactions that require integration-level testing.
 
-## 4. Tạo web adapter và ánh xạ lỗi
+## 4. Creating the Web Adapter and Error Mapping
 
 ```java
 // src/main/java/com/example/shop/orders/web/OrderController.java
@@ -228,9 +228,9 @@ public class OrderController {
 }
 ```
 
-`@Valid` kết hợp `@NotBlank` yêu cầu Bean Validation provider có mặt; trong Spring Boot 3, `spring-boot-starter-validation` là lựa chọn thông thường. Nếu thiếu dependency phù hợp, một bài test mong đợi HTTP 400 cho SKU rỗng có thể không hoạt động như dự tính.
+`@Valid` combined with `@NotBlank` requires a Bean Validation provider to be present; in Spring Boot 3, `spring-boot-starter-validation` is the usual choice. Without the proper dependency, a test expecting HTTP 400 for a blank SKU may not behave as intended.
 
-Định nghĩa cách chuyển lỗi nghiệp vụ thành HTTP 409:
+Define how business errors map to HTTP 409:
 
 ```java
 // src/main/java/com/example/shop/orders/web/OrderExceptionHandler.java
@@ -256,11 +256,11 @@ class OrderExceptionHandler {
 }
 ```
 
-Các kiểu `OrderController`, `OrderExceptionHandler`, `OrderService` đều thuộc module `orders`, dù chúng nằm trong các package con khác nhau. Không cần biến `orders.web` thành module riêng để kiểm thử web adapter của `orders`.
+The types `OrderController`, `OrderExceptionHandler`, and `OrderService` all belong to the `orders` module, even though they reside in different subpackages. There is no need to turn `orders.web` into a separate module to test `orders`'s web adapter.
 
-## 5. Test HTTP bằng `@ApplicationModuleTest` và `MockMvc`
+## 5. Testing HTTP with `@ApplicationModuleTest` and `MockMvc`
 
-Đặt test **dưới package của module `orders`** để Spring Modulith biết module nào cần bootstrap:
+Place the test **under the `orders` module package** so Spring Modulith knows which module to bootstrap:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersWebModuleTests.java
@@ -312,21 +312,21 @@ class OrdersWebModuleTests {
 }
 ```
 
-**Điều gì thực sự diễn ra?**
+**What actually happens?**
 
-1. `@ApplicationModuleTest` tạo Spring test context giới hạn theo module `orders`; `STANDALONE` được dùng vì không chỉ định `mode`.
-2. `webEnvironment = MOCK` dùng môi trường web giả lập, không mở TCP port.
-3. `@AutoConfigureMockMvc` cung cấp bean `MockMvc`, cho phép gửi request qua Spring MVC `DispatcherServlet`, message converter và các thành phần MVC được cấu hình.
-4. `@MockitoBean CatalogLookup` tạo mock thay cho bean thực ở module `catalog`. Nhờ vậy, `OrderService` vẫn có dependency cần thiết dù module `catalog` không được bootstrap.
-5. Test đi qua **controller và service thật của `orders`**; nó không đơn thuần gọi thẳng `OrderController.create(...)` như unit test thuần.
+1. `@ApplicationModuleTest` creates a Spring test context scoped to the `orders` module; `STANDALONE` is used because `mode` is not specified.
+2. `webEnvironment = MOCK` uses a mock web environment without opening a TCP port.
+3. `@AutoConfigureMockMvc` provides the `MockMvc` bean, allowing requests to be dispatched through Spring MVC's `DispatcherServlet`, message converters, and configured MVC components.
+4. `@MockitoBean CatalogLookup` creates a mock replacing the real bean in the `catalog` module. As a result, `OrderService` still gets its required dependency even though `catalog` is not bootstrapped.
+5. The test goes through **`orders`'s real controller and service**; it does not simply call `OrderController.create(...)` directly like a plain unit test.
 
-`@AutoConfigureMockMvc` là **thành phần bổ sung cần thiết** cho ví dụ dùng `MockMvc` trong Spring Boot 3. Với Boot 4, import annotation này thay đổi (ví dụ sang `org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc`), nhưng ý tưởng bootstrap module và cấu hình MVC mock vẫn giữ nguyên.
+`@AutoConfigureMockMvc` is a **necessary addition** for the `MockMvc` example in Spring Boot 3. In Boot 4, this annotation's import changes (for example, to `org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc`), but the idea of module bootstrapping and mock MVC configuration remains the same.
 
-> `@ApplicationModuleTest(webEnvironment = MOCK)` **không có nghĩa MockMvc tự xuất hiện**. `webEnvironment` chọn kiểu môi trường web; `@AutoConfigureMockMvc` đảm nhận việc cấu hình đối tượng test HTTP trong môi trường đó.
+> `@ApplicationModuleTest(webEnvironment = MOCK)` **does not mean `MockMvc` automatically appears**. `webEnvironment` chooses the type of web environment; `@AutoConfigureMockMvc` takes care of configuring the HTTP test object in that environment.
 
-## 6. Kiểm tra validation và ánh xạ lỗi
+## 6. Testing Validation and Error Mapping
 
-Một web adapter không chỉ trả 201 cho trường hợp hợp lệ. Với cùng cấu hình `OrdersWebModuleTests`, bổ sung:
+A web adapter does not just return 201 for valid cases. With the same `OrdersWebModuleTests` configuration, add:
 
 ```java
 @Test
@@ -358,22 +358,22 @@ void mapsUnavailableProductToConflict() throws Exception {
 }
 ```
 
-Hai test trên là **phương thức bổ sung trong cùng lớp** `OrdersWebModuleTests` ở mục 5, nên dùng các field `mvc` và `catalog` đã khai báo tại đó.
+The two tests above are **additional methods in the same `OrdersWebModuleTests` class** from section 5, so they use the `mvc` and `catalog` fields declared there.
 
-Các nhóm assertion có ý nghĩa khác nhau:
+Different assertion groups serve different purposes:
 
-| Kiểm tra | Mục đích | Thứ gì đang chạy thật? |
+| Check | Purpose | What Is Running for Real? |
 | --- | --- | --- |
-| 201 + `$.orderId` | HTTP status, JSON response, route, service delegation | MVC + controller + service của `orders` |
-| 400 cho `sku=""` | JSON binding và Bean Validation | MVC validation, không cần gọi catalog |
-| 409 + mã lỗi | Ánh xạ exception nghiệp vụ ra hợp đồng HTTP | Service + `@RestControllerAdvice` |
-| Mockito `should()` | Xác nhận lời gọi qua cổng phụ thuộc ngoài module | Mock thay cho implementation của `catalog` |
+| 201 + `$.orderId` | HTTP status, JSON response, route, service delegation | MVC + `orders` controller + service |
+| 400 for `sku=""` | JSON binding and Bean Validation | MVC validation, no need to call catalog |
+| 409 + error code | Mapping business exception to HTTP contract | Service + `@RestControllerAdvice` |
+| Mockito `should()` | Confirming calls across the external module dependency port | Mock replacing `catalog`'s implementation |
 
-Nếu ứng dụng có **Spring Security**, request còn chạy qua filter chain. Khi endpoint yêu cầu xác thực, test phải chuẩn bị người dùng/authority và CSRF token theo chính sách bảo mật (thường qua `spring-security-test`). Không nên mặc định `@AutoConfigureMockMvc(addFilters = false)` để làm test xanh, vì như vậy bỏ qua một phần quan trọng của hợp đồng web.
+If the application has **Spring Security**, requests also pass through the filter chain. When an endpoint requires authentication, the test must prepare user/authorities and CSRF tokens according to the security policy (typically via `spring-security-test`). You should not default to `@AutoConfigureMockMvc(addFilters = false)` just to make tests pass, as doing so bypasses an important part of the web contract.
 
-## 7. Chọn bootstrap mode thay vì mở rộng theo phản xạ
+## 7. Choosing Bootstrap Mode Instead of Expanding Reflexively
 
-Giả sử `orders` phụ thuộc trực tiếp `catalog`, và `catalog` lại phụ thuộc `pricing`:
+Suppose `orders` directly depends on `catalog`, and `catalog` in turn depends on `pricing`:
 
 ```mermaid
 flowchart LR
@@ -381,13 +381,13 @@ flowchart LR
     C --> P["pricing"]
 ```
 
-| Mục tiêu test | Mode đề xuất | Cách xử lý dependency |
+| Test Goal | Recommended Mode | How to Handle Dependencies |
 | --- | --- | --- |
-| Kiểm tra request/response, validation, error mapping của orders | `STANDALONE` | Mock `CatalogLookup` |
-| Kiểm tra orders thật sự tương tác với API và bean của catalog | `DIRECT_DEPENDENCIES` | Dùng implementation và cấu hình của catalog; mock phần ngoài nếu cần |
-| Kiểm tra luồng phụ thuộc cả `pricing` ở cấp xa hơn | `ALL_DEPENDENCIES` | Khởi tạo chuỗi module phụ thuộc, chuẩn bị tài nguyên thực tế |
+| Verify request/response, validation, error mapping of orders | `STANDALONE` | Mock `CatalogLookup` |
+| Verify orders genuinely interacts with catalog's API and beans | `DIRECT_DEPENDENCIES` | Use catalog's implementation and configuration; mock external parts if needed |
+| Verify a dependency flow including `pricing` further upstream | `ALL_DEPENDENCIES` | Initialize the dependent module chain, prepare real resources |
 
-Ví dụ mở rộng sang direct dependencies:
+Example expanding to direct dependencies:
 
 ```java
 import static org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES;
@@ -398,13 +398,13 @@ import static org.springframework.modulith.test.ApplicationModuleTest.BootstrapM
 )
 @AutoConfigureMockMvc
 class OrdersWithCatalogTests {
-    // Kiểm thử khi muốn dùng bean CatalogLookup thật
+    // Test when wanting to use the real CatalogLookup bean
 }
 ```
 
-Trong lựa chọn này, phải có **bean triển khai `CatalogLookup` thật** thuộc `catalog` và cấu hình các tài nguyên cần thiết. Nếu `catalog` không có implementation hoặc cần database chưa được cấu hình, test vẫn thất bại. Chọn `DIRECT_DEPENDENCIES` không tự tạo các bean còn thiếu.
+In this option, there must be a **real `CatalogLookup` implementation bean** belonging to `catalog` and configuration for required resources. If `catalog` lacks an implementation or needs an unconfigured database, the test still fails. Choosing `DIRECT_DEPENDENCIES` does not automatically create missing beans.
 
-Nếu muốn điều khiển toàn bộ chuỗi:
+If you want to include the entire chain:
 
 ```java
 import static org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode.ALL_DEPENDENCIES;
@@ -415,15 +415,15 @@ import static org.springframework.modulith.test.ApplicationModuleTest.BootstrapM
 )
 @AutoConfigureMockMvc
 class OrdersUpstreamIntegrationTests {
-    // Kiểm thử module orders cùng các dependency bắc cầu
+    // Test orders module together with transitive dependencies
 }
 ```
 
-**Không dùng `ALL_DEPENDENCIES` như cách chữa mọi lỗi thiếu bean.** Test sẽ kém cô lập, chạy chậm và có thể kéo thêm JPA, broker, hệ thống ngoài. Khi mục tiêu chỉ là HTTP contract của `orders`, mock hợp đồng ngoài module thường rõ ràng và ổn định hơn.
+**Do not use `ALL_DEPENDENCIES` as a fix-all for every missing-bean error.** Tests will become poorly isolated, run slowly, and may pull in JPA, brokers, and external systems. When the goal is only `orders`'s HTTP contract, mocking external module contracts is usually clearer and more stable.
 
-### Khi nào dùng `extraIncludes`?
+### When to Use `extraIncludes`?
 
-`@ApplicationModuleTest` hỗ trợ `extraIncludes = {"ten-module"}` để thêm module ngoài phạm vi mode đã chọn. Đây là **lựa chọn chủ đích**, không thay cho thiết kế dependency có định hướng:
+`@ApplicationModuleTest` supports `extraIncludes = {"module-name"}` to add modules outside the selected mode's scope. This is an **intentional choice**, not a substitute for purposeful dependency design:
 
 ```java
 @ApplicationModuleTest(
@@ -434,13 +434,13 @@ class OrdersIncludingCatalogTests {
 }
 ```
 
-Nếu phải dùng `extraIncludes` quá nhiều, xem lại ranh giới hoặc cách test đang phụ thuộc vào implementation của nhiều module. Với web adapter, giữ test tối thiểu rồi chỉ mở rộng những module bắt buộc cho mục tiêu tích hợp đã nêu.
+If you have to use `extraIncludes` too often, review your module boundaries or how tests are depending on implementations of multiple modules. For web adapters, keep tests minimal and only include modules required for the stated integration goal.
 
-## 8. Kiểm thử ngoài package module: chỉ rõ module và lớp ứng dụng
+## 8. Testing Outside the Module Package: Specifying Module and Application Class
 
-Spring Modulith thường suy ra module cần chạy từ **package của lớp test**. Đặt `OrdersWebModuleTests` tại `com.example.shop.orders` (hoặc package con của nó) là cách ít cấu hình nhất.
+Spring Modulith usually infers the module to run from **the test class's package**. Placing `OrdersWebModuleTests` in `com.example.shop.orders` (or a subpackage of it) requires the least configuration.
 
-Nếu tổ chức test trong một package kiểm thử chung ngoài các module, Spring Modulith **1.3+** hỗ trợ khai báo tường minh:
+If organizing tests in a shared test package outside the modules, Spring Modulith **1.3+** supports explicit declaration:
 
 ```java
 // src/test/java/com/example/shop/testing/OrdersHttpContractTests.java
@@ -456,30 +456,30 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 )
 @AutoConfigureMockMvc
 class OrdersHttpContractTests {
-    // Có thể đặt MockMvc/MockitoBean và các @Test ở đây
+    // MockMvc/MockitoBean and @Test methods can be placed here
 }
 ```
 
-`module = "orders"` là **định danh logic** được `ApplicationModules` phát hiện; không phải tên class `OrderController`. `classes` giúp tìm lớp Spring Boot chính khi vị trí test không đủ để suy ra cấu hình.
+`module = "orders"` is the **logical identifier** discovered by `ApplicationModules`; it is not the class name `OrderController`. `classes` helps locate the main Spring Boot class when the test's location is not enough to infer configuration.
 
-Với dự án có chiến lược đặt tên module riêng, in danh sách `getIdentifier()` trước khi sử dụng một chuỗi `module` cố định.
+For projects with a custom module naming strategy, print the list of `getIdentifier()` values before hardcoding a `module` string.
 
-## 9. Vì sao không chỉ dùng `@WebMvcTest`?
+## 9. Why Not Just Use `@WebMvcTest`?
 
-`@WebMvcTest`, `@ApplicationModuleTest` và `@SpringBootTest` có mục tiêu khác nhau:
+`@WebMvcTest`, `@ApplicationModuleTest`, and `@SpringBootTest` have different goals:
 
-| Tiêu chí | `@WebMvcTest` | `@ApplicationModuleTest` + `@AutoConfigureMockMvc` | `@SpringBootTest` toàn ứng dụng |
+| Criterion | `@WebMvcTest` | `@ApplicationModuleTest` + `@AutoConfigureMockMvc` | Full-Application `@SpringBootTest` |
 | --- | --- | --- | --- |
-| Đơn vị cần kiểm thử | MVC slice: controller và hạ tầng MVC | Application module có web adapter và các bean trong module | Cả ứng dụng theo cấu hình |
-| Service nghiệp vụ trong module | Thường phải mock/import thêm | Có thể khởi tạo thật nếu thuộc phạm vi module | Thường được khởi tạo thật |
-| Phụ thuộc module khác | Mock các bean cần thiết | Mock hoặc chọn bootstrap mode | Thường khởi tạo theo cấu hình ứng dụng |
-| Khả năng thấy lỗi wiring trong module | Có giới hạn của MVC slice | Phù hợp để phát hiện wiring trong module | Rộng nhất nhưng tốn chi phí |
-| Khả năng kiểm thử HTTP không mở port | Có với MockMvc | Có với `webEnvironment = MOCK` và MockMvc | Có nếu dùng MOCK và cấu hình MockMvc |
+| Unit under test | MVC slice: controller and MVC infrastructure | Application module with web adapter and beans in the module | The entire application as configured |
+| Business services in module | Usually mocked/imported explicitly | Can be initialized for real if within module scope | Usually initialized for real |
+| Other module dependencies | Mock required beans | Mock or choose bootstrap mode | Usually initialized per application config |
+| Ability to spot intra-module wiring errors | Limited to MVC slice | Well-suited for catching intra-module wiring | Broadest, but costly |
+| Ability to test HTTP without opening a port | Yes, with MockMvc | Yes, with `webEnvironment = MOCK` and MockMvc | Yes, if using MOCK and MockMvc config |
 
-Ví dụ riêng cho MVC slice:
+Example specifically for an MVC slice:
 
 ```java
-// Test đặt tại com.example.shop.orders.web để truy cập OrderController
+// Test placed in com.example.shop.orders.web to access OrderController
 package com.example.shop.orders.web;
 
 import com.example.shop.orders.OrderManagement;
@@ -499,13 +499,13 @@ class OrderControllerSliceTests {
 }
 ```
 
-Ở `@WebMvcTest`, `OrderManagement` được mock nên bài test **không đi qua `OrderService` thật**. Đây là lựa chọn rất tốt cho HTTP serialization, validation và mapping khi muốn một test hẹp. Với `@ApplicationModuleTest`, bạn muốn kiểm tra HTTP adapter phối hợp với các thành phần thật **bên trong cùng module**.
+In `@WebMvcTest`, `OrderManagement` is mocked, so the test **does not go through the real `OrderService`**. This is a great choice for HTTP serialization, validation, and mapping when you want a narrow test. With `@ApplicationModuleTest`, you want to test the HTTP adapter collaborating with real components **inside the same module**.
 
-**Không nên đặt cả `@WebMvcTest` và `@ApplicationModuleTest` trên một lớp** rồi hy vọng framework tự kết hợp hai cơ chế bootstrap. Chúng sử dụng các thiết lập test context khác nhau (`@WebMvcTest` là slice, `@ApplicationModuleTest` dựa trên `@SpringBootTest`); chọn một chiến lược cho mỗi lớp test.
+**Do not put both `@WebMvcTest` and `@ApplicationModuleTest` on the same class** expecting the framework to merge the two bootstrap mechanisms. They use different test context setups (`@WebMvcTest` is a slice, `@ApplicationModuleTest` is based on `@SpringBootTest`); pick one strategy per test class.
 
-## 10. Khi nào cần `webEnvironment = RANDOM_PORT`?
+## 10. When Do You Need `webEnvironment = RANDOM_PORT`?
 
-Nếu yêu cầu là kiểm tra **cổng HTTP thật**, cấu hình server, filter/serialization trong môi trường embedded server, có thể dùng:
+If the requirement is to test a **real HTTP port**, server configuration, or filters/serialization in an embedded server environment, you can use:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -515,49 +515,49 @@ import org.springframework.modulith.test.ApplicationModuleTest;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
 class OrdersHttpServerTests {
-    // Dùng HTTP client được hỗ trợ để gửi request tới port ngẫu nhiên
+    // Use a supported HTTP client to send requests to the random port
 }
 ```
 
-Đây vẫn là test phạm vi module theo Spring Modulith, nhưng nó **mở embedded server** trên một cổng ngẫu nhiên. HTTP client thích hợp có thể là `TestRestTemplate` trong những phiên bản Spring Boot hỗ trợ hoặc client kiểm thử HTTP mới của phiên bản tương ứng.
+This is still a module-scoped test in Spring Modulith, but it **starts an embedded server** on a random port. An appropriate HTTP client might be `TestRestTemplate` in Spring Boot versions that support it, or the newer HTTP test client for that version.
 
-Lưu ý:
+Notes:
 
-- `RANDOM_PORT` không tự biến test thành end-to-end của toàn hệ thống; bootstrap mode vẫn quyết định module nào được khởi tạo.
-- Các dependency ngoài module vẫn phải được mock hoặc bootstrap có chủ đích.
-- Kiểm thử giao dịch qua HTTP thật có thể khác kiểm thử dùng transaction trực tiếp trong test thread; không nên mặc định một `@Transactional` ở test sẽ rollback mọi thao tác trên server thread.
-- Khi chỉ cần xác minh controller mapping, JSON và HTTP status, **`MOCK + MockMvc` thường phù hợp hơn** vì không cần cổng mạng thật.
+- `RANDOM_PORT` does not automatically turn the test into a full-system end-to-end test; bootstrap mode still decides which modules are initialized.
+- Cross-module dependencies must still be mocked or intentionally bootstrapped.
+- Testing transactions over real HTTP can differ from tests running transactions directly on the test thread; do not assume a `@Transactional` on the test will roll back operations executed on the server thread.
+- When you only need to verify controller mapping, JSON, and HTTP status, **`MOCK + MockMvc` is usually preferable** since no real network port is needed.
 
-Nếu module sử dụng **WebFlux** thay cho Spring MVC, lựa chọn `WebTestClient` và auto-configuration tương ứng với phiên bản Spring Boot; không bê nguyên `MockMvc` của Servlet stack sang reactive stack.
+If the module uses **WebFlux** instead of Spring MVC, choose `WebTestClient` and the auto-configuration matching your Spring Boot version; do not copy `MockMvc` from the Servlet stack over to the reactive stack.
 
-## 11. Chẩn đoán lỗi bootstrap và web test
+## 11. Diagnosing Bootstrap and Web Test Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException: CatalogLookup` | Test `STANDALONE` không bootstrap module `catalog` | Dùng `@MockitoBean CatalogLookup`, hoặc chủ động chọn `DIRECT_DEPENDENCIES` |
-| Không inject được `MockMvc` | Có web context MOCK nhưng chưa cấu hình MockMvc | Thêm `@AutoConfigureMockMvc`, kiểm tra starter web/test |
-| POST trả 404 | Controller không nằm trong module được bootstrap, sai mapping hoặc sai package test | Xác nhận package/module, URL và cấu hình MVC |
-| Test mong đợi 201 nhưng trả 401/403 | Spring Security filter chain, xác thực hoặc CSRF | Dùng người dùng test và CSRF đúng chính sách; không tắt filter một cách tùy tiện |
-| SKU rỗng nhưng không trả 400 | Thiếu Bean Validation provider, thiếu `@Valid`/`@NotBlank` | Kiểm tra starter validation và annotation trên DTO |
-| Trả 500 thay vì 409 | Không quét được `@RestControllerAdvice` hoặc exception khác dự kiến | Đảm bảo advice cùng phạm vi module và đúng kiểu exception |
-| Test chạy chậm, cần database và broker | Mode quá rộng hoặc module tự dùng JPA/broker | Thu hẹp mode, mock boundary phù hợp, cấp Testcontainers nếu kiểm thử tích hợp thật |
-| Module test bootstraps nhầm module | Lớp test đặt sai package hoặc dùng ID không đúng | Đặt test dưới package module, hoặc khai báo `module`/`classes` |
-| Context hợp lệ nhưng request không đi qua service | Đã dùng `@WebMvcTest` và mock service nội bộ | Chuyển sang module test nếu mục tiêu là wiring thật trong module |
-| `verifyAutomatically` báo lỗi ranh giới | Dependency tĩnh sai, không phải chỉ lỗi web context | Sửa import/API giữa module; không vội tắt verify |
+| `NoSuchBeanDefinitionException: CatalogLookup` | `STANDALONE` test does not bootstrap the `catalog` module | Use `@MockitoBean CatalogLookup`, or deliberately choose `DIRECT_DEPENDENCIES` |
+| Cannot inject `MockMvc` | `MOCK` web context exists, but MockMvc is not configured | Add `@AutoConfigureMockMvc`, check web/test starters |
+| POST returns 404 | Controller is not in the bootstrapped module, wrong mapping, or wrong test package | Verify package/module, URL, and MVC configuration |
+| Test expects 201 but returns 401/403 | Spring Security filter chain, authentication, or CSRF | Use test users and CSRF matching policy; do not disable filters arbitrarily |
+| Blank SKU does not return 400 | Missing Bean Validation provider, missing `@Valid`/`@NotBlank` | Check validation starter and DTO annotations |
+| Returns 500 instead of 409 | `@RestControllerAdvice` not scanned or exception differs from expected | Ensure advice is within module scope and handles the exact exception type |
+| Test runs slowly, needs database and broker | Mode too broad or module itself uses JPA/broker | Narrow the mode, mock boundaries appropriately, provide Testcontainers if testing real integration |
+| Module test bootstraps the wrong module | Test class placed in the wrong package or uses wrong ID | Place test under module package, or declare `module`/`classes` |
+| Context is valid, but request skips service | Used `@WebMvcTest` and mocked internal service | Switch to module test if real intra-module wiring is the goal |
+| `verifyAutomatically` reports boundary error | Invalid static dependency, not just a web context issue | Fix cross-module imports/APIs; do not rush to disable verification |
 
-### Đọc log bootstrap để xác nhận phạm vi
+### Reading Bootstrap Logs to Confirm Scope
 
-Khi điều tra, bật DEBUG cho Spring Modulith trong test:
+When investigating, enable DEBUG logging for Spring Modulith in tests:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log giúp xác nhận **module nào đang được chạy** và các module nào được bootstrap thêm. Nó đặc biệt hữu ích khi vô tình đặt test dưới package gốc ứng dụng thay vì dưới package `orders`, hoặc khi tăng mode đã kéo vào những module không cần thiết.
+The logs confirm **which module is running** and which additional modules are bootstrapped. This is especially useful when a test is accidentally placed in the root application package instead of under `orders`, or when increasing the mode pulls in unnecessary modules.
 
-### Không tắt tự kiểm chứng để “sửa” lỗi
+### Do Not Disable Auto-Verification to "Fix" Errors
 
-`@ApplicationModuleTest` có thuộc tính `verifyAutomatically` (mặc định **`true`**). Nếu quá trình dựng mô hình phát hiện dependency sai, một cách xử lý thiếu an toàn là đổi sang:
+`@ApplicationModuleTest` has the `verifyAutomatically` attribute (default **`true`**). If model construction detects an invalid dependency, an unsafe workaround is changing it to:
 
 ```java
 @ApplicationModuleTest(verifyAutomatically = false)
@@ -565,22 +565,22 @@ class TemporaryTest {
 }
 ```
 
-Cấu hình này chỉ nên dùng trong trường hợp có lý do kiểm chứng rõ ràng và có bài `ApplicationModules.verify()` độc lập kiểm soát rủi ro. Nó **không làm phụ thuộc sai trở thành hợp lệ**. Chất lượng bài web module test phụ thuộc vào việc mô hình đang phản ánh đúng ranh giới đã thống nhất.
+This setting should only be used when there is a clear verification reason and a standalone `ApplicationModules.verify()` test controlling the risk. It **does not make an invalid dependency valid**. The quality of a web module test depends on the model accurately reflecting agreed-upon boundaries.
 
-## 12. Phối hợp test web với kiến trúc, sự kiện và database
+## 12. Combining Web Tests with Architecture, Events, and Database
 
-Web adapter là **cửa vào** của module, nhưng không phải toàn bộ hệ thống. Một bộ kiểm thử cân đối có thể gồm:
+A web adapter is the **entry point** of a module, not the entire system. A balanced test suite can include:
 
-| Lớp kiểm thử | Câu hỏi cần trả lời | Ví dụ |
+| Test Layer | Question to Answer | Example |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Dependency giữa module có vi phạm ranh giới? | `orders` có lén gọi `catalog.internal`? |
-| `@WebMvcTest` | HTTP adapter xử lý request/response đúng? | JSON, path, validation |
-| `@ApplicationModuleTest` + MockMvc | Web adapter có phối hợp đúng với bean nội bộ của module? | POST → `OrderService` → `CatalogLookup` mock |
-| `@ApplicationModuleTest` với dependency thật | Module phối hợp đúng với một số module upstream? | `orders` dùng `catalog` thật |
-| Test sự kiện | Sự kiện đã được publish và listener xử lý đúng? | `OrderPlaced` được ghi nhận |
-| Test database/tích hợp | Transaction, repository và kết nối đúng? | Lưu đơn hàng rồi đọc lại từ DB |
+| `ApplicationModules.verify()` | Do cross-module dependencies violate boundaries? | Does `orders` sneakily call `catalog.internal`? |
+| `@WebMvcTest` | Does the HTTP adapter handle request/response correctly? | JSON, path, validation |
+| `@ApplicationModuleTest` + MockMvc | Does the web adapter collaborate properly with internal module beans? | POST → `OrderService` → mock `CatalogLookup` |
+| `@ApplicationModuleTest` with real dependencies | Does the module collaborate properly with selected upstream modules? | `orders` using real `catalog` |
+| Event tests | Was the event published and handled properly by listeners? | `OrderPlaced` recorded |
+| Database/integration tests | Are transactions, repositories, and connections right? | Save order and read it back from DB |
 
-Để có một quality gate kiến trúc độc lập:
+For an independent architecture quality gate:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -598,61 +598,61 @@ class ModuleArchitectureTests {
 }
 ```
 
-Với những luồng đơn hàng thật có database, ngoài bài HTTP mock cần thêm test repository/transaction với DB kiểm thử phù hợp (ví dụ Testcontainers). Với nghiệp vụ phát `OrderPlaced`, thêm module/integration test chứng minh sự kiện được công bố và tiêu thụ như kỳ vọng; **một HTTP 201 không tự chứng minh giao dịch đã commit hoặc listener đã chạy**.
+For real order flows backed by a database, besides mocked HTTP tests, add repository/transaction tests with an appropriate test DB (e.g., Testcontainers). For business logic publishing `OrderPlaced`, add module/integration tests proving the event is published and consumed as expected; **an HTTP 201 alone does not prove the transaction committed or listeners ran**.
 
-### Tổ chức chạy trong CI
+### Organizing CI Execution
 
-Trong dự án Gradle đã có JUnit 5 và dependency phù hợp:
+In a Gradle project already configured with JUnit 5 and appropriate dependencies:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Đưa các bài test web module, kiểm chứng kiến trúc và những integration test bắt buộc vào pipeline. Nếu chia test thành nhiều task/profile, bảo đảm CI thực sự chạy mọi nhóm cần thiết; lệnh `test` đơn lẻ chỉ chạy các test được build tool cấu hình cho task đó.
+Include web module tests, architecture verification, and required integration tests in the pipeline. If tests are split into multiple tasks or profiles, ensure CI actually runs every needed group; a standalone `test` command only runs tests configured by the build tool for that task.
 
-Nên xem thời gian chạy và lỗi theo nhóm: nếu một test HTTP contract đơn giản bắt buộc khởi động nhiều hệ thống ngoài, kiểm tra lại bootstrap mode trước khi chấp nhận chi phí tăng.
+Monitor execution time and failures by group: if a simple HTTP contract test forces many external systems to start, recheck the bootstrap mode before accepting the added cost.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Nhóm muốn bảo đảm endpoint `POST /orders` hoạt động đúng, nhưng không muốn mỗi thay đổi controller lại phải khởi động database và module `catalog` thật.
+**Scenario:** The team wants to ensure the `POST /orders` endpoint works properly, without having to start a real database and the `catalog` module on every controller change.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo hai module `orders`, `catalog` và lớp `ShopApplication` theo cấu trúc mục 1.
-2. Viết `CatalogLookup`, `OrderManagement`, `OrderService`, `OrderController`, `OrderExceptionHandler` như ví dụ. Đảm bảo test có dependency MVC, validation và Spring Modulith phù hợp.
-3. Đặt `OrdersWebModuleTests` dưới `com.example.shop.orders`, gắn `@ApplicationModuleTest(webEnvironment = MOCK)` và `@AutoConfigureMockMvc`.
-4. Bắt đầu **không có `@MockitoBean CatalogLookup`** để quan sát lỗi bean phụ thuộc từ module ngoài trong `STANDALONE`; sau đó thêm mock và chạy lại.
-5. Viết test HTTP 201 cho SKU hợp lệ, 400 cho SKU rỗng, 409 khi sản phẩm không có; xác nhận JSON và lời gọi mock.
-6. Bật logging `org.springframework.modulith=DEBUG`, ghi nhận module nào được bootstrap và giải thích vì sao `catalog` không chạy trong bước 5.
-7. Tạo một implementation `CatalogLookup` thật trong module `catalog`, thử `DIRECT_DEPENDENCIES` trên nhánh thực hành và bỏ mock; giải thích sự thay đổi phạm vi và các bean bắt đầu cần thiết.
-8. So sánh một test `@WebMvcTest(OrderController.class)` mock `OrderManagement` với test `@ApplicationModuleTest` dùng `OrderService` thật.
-9. Viết `ApplicationModules.of(ShopApplication.class).verify()` trong bài test kiến trúc; bổ sung test sự kiện/database nếu luồng đặt hàng thực tế sử dụng chúng.
+1. Create two modules `orders`, `catalog`, and the `ShopApplication` class following the structure in section 1.
+2. Write `CatalogLookup`, `OrderManagement`, `OrderService`, `OrderController`, and `OrderExceptionHandler` as shown in the examples. Ensure tests have the appropriate MVC, validation, and Spring Modulith dependencies.
+3. Place `OrdersWebModuleTests` under `com.example.shop.orders`, annotated with `@ApplicationModuleTest(webEnvironment = MOCK)` and `@AutoConfigureMockMvc`.
+4. Start **without `@MockitoBean CatalogLookup`** to observe the missing cross-module dependency bean error in `STANDALONE`; then add the mock and rerun.
+5. Write tests returning HTTP 201 for a valid SKU, 400 for a blank SKU, and 409 when the product is unavailable; verify the JSON and mock invocations.
+6. Enable `org.springframework.modulith=DEBUG` logging, record which module is bootstrapped, and explain why `catalog` did not run in step 5.
+7. Create a real `CatalogLookup` implementation in the `catalog` module, try `DIRECT_DEPENDENCIES` on a practice branch and remove the mock; explain the change in scope and the beans that become required.
+8. Compare a `@WebMvcTest(OrderController.class)` test mocking `OrderManagement` against an `@ApplicationModuleTest` using the real `OrderService`.
+9. Write `ApplicationModules.of(ShopApplication.class).verify()` in an architecture test; add event/database tests if the real ordering flow uses them.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được vì sao `MOCK` không tương đương có sẵn `MockMvc`, khi nào cần `@MockitoBean`, ba bootstrap mode khác nhau thế nào, và vì sao web module test chưa thay thế kiểm thử database, sự kiện hay end-to-end.
+**Completion criteria:** You can explain why `MOCK` does not automatically imply `MockMvc` is available, when `@MockitoBean` is needed, how the three bootstrap modes differ, and why web module tests do not replace database, event, or end-to-end testing.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `@ApplicationModuleTest` mặc định bootstrap những module nào và sử dụng `webEnvironment` gì?
-2. Vì sao `@AutoConfigureMockMvc` cần có trong ví dụ mặc dù `webEnvironment = MOCK`?
-3. Ở `STANDALONE`, điều gì xảy ra khi `OrderService` yêu cầu một bean `CatalogLookup` thực thi trong module `catalog`?
-4. Khi nào nên mock module ngoài, khi nào nên dùng `DIRECT_DEPENDENCIES`?
-5. Vì sao `ALL_DEPENDENCIES` không mặc nhiên tương đương khởi động toàn bộ ứng dụng?
-6. `@WebMvcTest` khác `@ApplicationModuleTest` ở mức bean mà bài test kiểm tra như thế nào?
-7. Điều gì thay đổi khi chọn `RANDOM_PORT` thay vì `MOCK`?
-8. Nếu POST trả 403 trong một dự án có Spring Security, vì sao không nên tắt mọi filter chỉ để bài test xanh?
-9. HTTP 201 có chứng minh event đã được tiêu thụ và transaction đã commit hay chưa? Bạn sẽ thêm kiểu kiểm thử nào?
+1. By default, which modules does `@ApplicationModuleTest` bootstrap and what `webEnvironment` does it use?
+2. Why is `@AutoConfigureMockMvc` needed in the example even though `webEnvironment = MOCK` is set?
+3. In `STANDALONE`, what happens when `OrderService` requires a `CatalogLookup` bean implemented in the `catalog` module?
+4. When should external modules be mocked, and when should `DIRECT_DEPENDENCIES` be used?
+5. Why is `ALL_DEPENDENCIES` not implicitly equivalent to starting the entire application?
+6. How does `@WebMvcTest` differ from `@ApplicationModuleTest` in terms of the beans verified by the test?
+7. What changes when choosing `RANDOM_PORT` instead of `MOCK`?
+8. If POST returns 403 in a project with Spring Security, why shouldn't you disable all filters just to make the test pass?
+9. Does HTTP 201 prove that events were consumed and the transaction committed? What test types would you add?
 
-## Tổng kết
+## Summary
 
-Với module có web adapter, **bootstrap đúng phạm vi quan trọng hơn bootstrap thật rộng**. Dùng `@ApplicationModuleTest` cùng `webEnvironment = MOCK` và `@AutoConfigureMockMvc` để kiểm thử HTTP qua controller và bean nội bộ của module mà không mở server thật. Giữ `STANDALONE` khi muốn cô lập module và mock API bên ngoài bằng `@MockitoBean`; chỉ dùng `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` khi mục tiêu thực sự cần tích hợp với các module upstream. `@WebMvcTest` phù hợp cho MVC slice hẹp, còn `RANDOM_PORT` dành cho kiểm thử HTTP qua server thật. Kết hợp `ApplicationModules.verify()`, test web, `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp trong CI để ngăn cả **phụ thuộc sai** lẫn **hồi quy hành vi**.
+For modules with web adapters, **bootstrapping the right scope matters more than bootstrapping broadly**. Use `@ApplicationModuleTest` with `webEnvironment = MOCK` and `@AutoConfigureMockMvc` to test HTTP through the module's controller and internal beans without opening a real server. Keep `STANDALONE` when isolating a module and mocking external APIs with `@MockitoBean`; only use `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` when the goal genuinely requires integrating upstream modules. `@WebMvcTest` fits narrow MVC slices, while `RANDOM_PORT` is for HTTP testing through a real server. Combine `ApplicationModules.verify()`, web tests, `@ApplicationModuleTest`, event tests, database tests, and integration tests in CI to prevent both **invalid dependencies** and **behavioral regressions**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — ApplicationModuleTest API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

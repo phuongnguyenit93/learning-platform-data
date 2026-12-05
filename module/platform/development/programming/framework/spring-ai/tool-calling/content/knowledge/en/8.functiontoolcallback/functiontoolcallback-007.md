@@ -1,37 +1,37 @@
-# Đóng gói thành ToolCallback bean và tái sử dụng
+# Packaging as a ToolCallback Bean for Reuse
 
-Sau khi tạo được một `FunctionToolCallback`, ứng dụng có thể đóng gói callback đó thành Spring bean để nhiều thành phần dùng lại. Cách làm này tách việc xây dựng hợp đồng công cụ khỏi nơi gọi hội thoại: cấu hình tạo callback một lần, Spring quản lý vòng đời và dependency, còn từng `ChatClient` hoặc từng prompt quyết định khi nào công cụ được cung cấp cho mô hình.
+After building a `FunctionToolCallback`, an application can package that callback as a Spring bean so multiple components can reuse it. This separates constructing the tool contract from where conversations are invoked: configuration builds the callback once, Spring manages its lifecycle and dependencies, while each `ChatClient` or individual prompt decides when the tool is made available to the model.
 
-Điểm cần phân biệt là **đăng ký bean** và **đăng ký công cụ cho mô hình**. Khai báo `@Bean` giúp ứng dụng inject và tái sử dụng `ToolCallback`; nó không tự động khiến mọi hội thoại nhìn thấy công cụ. Ứng dụng phải đưa callback vào `ChatClient` bằng `defaultToolCallbacks(...)` hoặc vào một prompt cụ thể bằng `toolCallbacks(...)`.
+A distinction must be drawn between **registering a bean** and **registering a tool for the model**. Declaring a `@Bean` allows the application to inject and reuse `ToolCallback`; it does not automatically make the tool visible to every conversation. The application must pass the callback into `ChatClient` via `defaultToolCallbacks(...)` or into a specific prompt via `toolCallbacks(...)`.
 
-Trong module `SPRING_AI_TOOL_CALLING`, callback là cầu nối từ tool call có cấu trúc tới service nghiệp vụ. Mô hình chọn công cụ và sinh đối số; callback chuyển đối số sang kiểu Java; service thực hiện tra cứu hoặc hành động sau khi áp dụng quy tắc nghiệp vụ và quyền truy cập.
+In the `SPRING_AI_TOOL_CALLING` module, a callback bridges structured tool calls to business services. The model picks the tool and generates arguments; the callback converts arguments to Java types; the service performs the lookup or action after applying business rules and access control.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tạo một `FunctionToolCallback` trong phương thức `@Bean`.
-- Inject service nghiệp vụ vào function và trả về DTO có cấu trúc.
-- Tái sử dụng cùng callback ở nhiều assistant hoặc `ChatClient`.
-- Chọn giữa đăng ký mặc định cho mọi prompt và đăng ký theo từng prompt.
-- Thiết kế callback singleton an toàn khi nhiều request chạy đồng thời.
-- Kiểm thử bean, đối số, kết quả và việc công cụ được cung cấp đúng phạm vi.
+- Build a `FunctionToolCallback` inside a `@Bean` method.
+- Inject a business service into the function and return a structured DTO.
+- Reuse the same callback across multiple assistants or `ChatClient` instances.
+- Choose between default registration for all prompts and per-prompt registration.
+- Design a singleton callback that is safe when multiple requests run concurrently.
+- Test the bean, arguments, results, and proper scoping of tool exposure.
 
-## 1. Vì sao đóng gói callback thành bean?
+## 1. Why package a callback as a bean?
 
-Nếu tạo callback trực tiếp trong mỗi phương thức xử lý hội thoại, mã ứng dụng có thể lặp lại tên công cụ, mô tả, schema và logic kết nối service. Khi cần đổi schema hoặc giới hạn kết quả, nhiều nơi có thể phải sửa đồng thời.
+If you construct callbacks inline in every conversation handler method, application code can end up duplicating tool names, descriptions, schemas, and service wiring logic. When a schema or result limit needs to change, many places may have to be updated simultaneously.
 
-Đóng gói callback thành bean đem lại một điểm cấu hình rõ ràng:
+Packaging a callback as a bean provides a single clear configuration point:
 
-- Spring tạo callback và inject dependency cần thiết.
-- Các assistant có thể inject cùng callback thay vì tự dựng lại.
-- Tên, mô tả, kiểu đầu vào và function thực thi được định nghĩa tập trung.
-- Kiểm thử callback độc lập với luồng hội thoại dễ dàng hơn.
-- Ứng dụng có thể quyết định từng `ChatClient` hoặc prompt nào được phép dùng công cụ.
+- Spring instantiates the callback and injects required dependencies.
+- Assistants can inject the same callback instead of rebuilding it themselves.
+- Name, description, input type, and execution function are defined centrally.
+- Testing the callback independently from the conversation flow is easier.
+- The application can decide which specific `ChatClient` or prompt is allowed to use the tool.
 
-Một callback được tái sử dụng nên có hành vi ổn định và không lưu trạng thái riêng của request. Những dữ liệu thay đổi theo người dùng, tenant hoặc phiên hội thoại phải được truyền trong ngữ cảnh của lần gọi và kiểm tra ở phía ứng dụng.
+A reusable callback should behave consistently and store no per-request state. Data that varies by user, tenant, or conversation session must be passed in the call's context and checked on the application side.
 
-## 2. Xây dựng hợp đồng đầu vào và đầu ra
+## 2. Building the input and output contract
 
-Ví dụ xuyên suốt là công cụ tra cứu tồn kho theo mã sản phẩm và kho. Mô hình cần cung cấp hai trường nghiệp vụ:
+The running example is an inventory lookup tool by product SKU and warehouse code. The model needs to provide two business fields:
 
 ```java
 public record InventoryLookupRequest(
@@ -40,10 +40,10 @@ public record InventoryLookupRequest(
 ) {
     public InventoryLookupRequest {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("sku không được để trống");
+            throw new IllegalArgumentException("sku must not be blank");
         }
         if (warehouseCode == null || warehouseCode.isBlank()) {
-            throw new IllegalArgumentException("warehouseCode không được để trống");
+            throw new IllegalArgumentException("warehouseCode must not be blank");
         }
 
         sku = sku.strip();
@@ -52,7 +52,7 @@ public record InventoryLookupRequest(
 }
 ```
 
-Kết quả nên là một DTO nhỏ chỉ chứa thông tin cần thiết để mô hình trả lời:
+The result should be a small DTO containing only the information needed for the model to answer:
 
 ```java
 public record InventoryLookupResult(
@@ -63,7 +63,7 @@ public record InventoryLookupResult(
 ) {}
 ```
 
-`InventoryService` là service nghiệp vụ của ứng dụng. Callback sẽ gọi service qua một hợp đồng như sau:
+`InventoryService` is the application's business service. The callback invokes the service through a contract like this:
 
 ```java
 public interface InventoryService {
@@ -71,13 +71,13 @@ public interface InventoryService {
 }
 ```
 
-DTO đầu vào và đầu ra là hợp đồng dữ liệu của công cụ. Không dùng trực tiếp entity JPA hoặc trả cả đối tượng nội bộ của service nếu mô hình chỉ cần số lượng còn hàng. Kết quả gọn giúp giảm lượng dữ liệu gửi tới mô hình và tránh vô tình để lộ trường không liên quan.
+Input and output DTOs form the tool's data contract. Do not use JPA entities directly or return entire internal service objects if the model only needs the available quantity. Concise results reduce the data sent to the model and prevent accidentally exposing unrelated fields.
 
-## 3. Tạo `FunctionToolCallback` trong `@Bean`
+## 3. Creating a `FunctionToolCallback` inside `@Bean`
 
-Spring AI cung cấp `FunctionToolCallback` để đóng gói một hàm Java cùng định nghĩa công cụ. Với một `Function<I, O>`, tham số generic `I` là kiểu đầu vào và `O` là kiểu kết quả.
+Spring AI provides `FunctionToolCallback` to wrap a Java function along with its tool definition. With a `Function<I, O>`, the generic parameter `I` is the input type and `O` is the result type.
 
-Ta tạo callback bằng `FunctionToolCallback.builder(...)`, cung cấp tên, mô tả và kiểu đầu vào:
+We construct the callback using `FunctionToolCallback.builder(...)`, providing the name, description, and input type:
 
 ```java
 import java.util.function.Function;
@@ -96,29 +96,29 @@ public class InventoryToolConfiguration {
             inventoryService.lookup(request.sku(), request.warehouseCode());
 
         return FunctionToolCallback.builder("lookup_inventory", function)
-            .description("Tra cứu số lượng tồn kho của một mã sản phẩm tại một kho. "
-                + "Chỉ đọc tồn kho, không thay đổi số lượng.")
+            .description("Look up inventory quantity for a product SKU at a warehouse. "
+                + "Only reads inventory, does not modify quantity.")
             .inputType(InventoryLookupRequest.class)
             .build();
     }
 }
 ```
 
-Phương thức `@Bean` nhận `InventoryService` như một tham số. Spring giải quyết dependency và truyền service vào khi tạo bean. Function đóng vai trò adapter: nhận `InventoryLookupRequest`, gọi service và trả `InventoryLookupResult`.
+The `@Bean` method accepts `InventoryService` as a parameter. Spring resolves the dependency and passes the service in when creating the bean. The function acts as an adapter: accepting `InventoryLookupRequest`, calling the service, and returning `InventoryLookupResult`.
 
-Các thành phần có ý nghĩa riêng:
+Each component has a distinct role:
 
-- `"lookup_inventory"` là tên công cụ mà mô hình sẽ yêu cầu.
-- `.description(...)` giúp mô hình hiểu công cụ làm gì và giới hạn của nó.
-- `.inputType(InventoryLookupRequest.class)` cho Spring AI biết kiểu Java dùng để chuyển đối số JSON.
-- Function là mã được callback gọi khi ứng dụng thực thi tool call.
-- `ToolCallback` là kiểu abstraction mà cấu hình `ChatClient` có thể nhận.
+- `"lookup_inventory"` is the tool name the model will request.
+- `.description(...)` helps the model understand what the tool does and its limitations.
+- `.inputType(InventoryLookupRequest.class)` tells Spring AI the Java type used to convert JSON arguments.
+- The function is the code invoked by the callback when the application executes the tool call.
+- `ToolCallback` is the abstraction type accepted by `ChatClient` configuration.
 
-Spring AI có thể suy ra schema đầu vào từ `inputType` và metadata mà schema generator hỗ trợ. Nếu cần schema tùy chỉnh, có thể cung cấp input schema tường minh theo API builder của phiên bản đang dùng. Dù dùng cách nào, hãy kiểm tra schema thực tế để xác nhận tên trường, kiểu, required và mô tả khớp với hợp đồng Java.
+Spring AI can infer the input schema from `inputType` and metadata supported by the schema generator. If a custom schema is needed, an explicit input schema can be provided via the builder API of your active version. Either way, inspect the actual schema to confirm field names, types, required flags, and descriptions match the Java contract.
 
-## 4. Bean được tạo một lần và được tái sử dụng như thế nào?
+## 4. How is a bean created once and reused?
 
-Spring bean mặc định có scope singleton trong mỗi application context. Với ví dụ trên, Spring tạo callback `inventoryLookupTool` một lần, sau đó có thể inject cùng instance vào nhiều assistant hoặc cấu hình `ChatClient`.
+Spring beans default to singleton scope per application context. In the example above, Spring creates the `inventoryLookupTool` callback once, and can then inject the same instance into multiple assistants or `ChatClient` configurations.
 
 ```mermaid
 flowchart TD
@@ -126,19 +126,19 @@ flowchart TD
     F --> C[FunctionToolCallback bean]
     C --> A1[InventoryAssistant]
     C --> A2[WarehouseAssistant]
-    C --> A3[ChatClient chuyên tra cứu]
+    C --> A3[Dedicated lookup ChatClient]
     A1 --> P1[Prompt 1]
     A2 --> P2[Prompt 2]
     A3 --> P3[Prompt 3]
 ```
 
-Việc dùng chung callback không có nghĩa là dùng chung dữ liệu của người dùng. Mỗi lần gọi callback vẫn nhận một bộ arguments riêng và gọi service bằng dữ liệu của lần đó. Không lưu `sku`, `warehouseCode`, `userId` hoặc `tenantId` của request trước vào field mutable của lớp cấu hình hay callback.
+Sharing a callback does not mean sharing user data. Each callback invocation still receives its own set of arguments and calls the service with that turn's data. Never store `sku`, `warehouseCode`, `userId`, or `tenantId` from a previous request in mutable fields of the configuration class or callback.
 
-Singleton phù hợp khi callback chỉ giữ các dependency an toàn để dùng đồng thời và function không giữ state theo request. Nếu service phụ thuộc vào transaction, security context hoặc request scope, hãy để Spring và service quản lý các dependency đó theo đúng cơ chế của ứng dụng; không tự cache đối tượng request vào callback dùng chung.
+Singleton scope works well when the callback only holds thread-safe dependencies and the function retains no per-request state. If the service relies on transactions, security context, or request scope, let Spring and the service manage those dependencies via the application's standard mechanisms; never manually cache request objects inside a shared callback.
 
-## 5. Đăng ký callback cho một `ChatClient` chuyên biệt
+## 5. Registering the callback for a dedicated `ChatClient`
 
-Nếu một `ChatClient` chỉ phục vụ nghiệp vụ tồn kho, có thể đăng ký callback làm công cụ mặc định của client bằng `defaultToolCallbacks(...)`:
+If a `ChatClient` solely serves inventory workflows, you can register the callback as a default tool of that client using `defaultToolCallbacks(...)`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -156,9 +156,9 @@ ChatClient inventoryChatClient(
 }
 ```
 
-Mọi prompt được gửi qua `inventoryChatClient` sẽ có callback này trong tập công cụ mặc định, trừ khi cấu hình hoặc luồng gọi cụ thể thay đổi tập công cụ theo API tương ứng.
+Every prompt sent through `inventoryChatClient` will include this callback in its default tool set, unless specific configuration or call flows alter the tool set via the corresponding API.
 
-Ví dụ assistant sử dụng client chuyên biệt:
+Example assistant using the dedicated client:
 
 ```java
 @Service
@@ -180,11 +180,11 @@ public class InventoryAssistant {
 }
 ```
 
-Ưu điểm của cách này là assistant không phải truyền lại callback trong mỗi prompt. Cách này phù hợp khi mọi tác vụ đi qua client đều có thể sử dụng cùng một công cụ. Vì callback trở thành công cụ mặc định, hãy cân nhắc phạm vi client và quyền của các caller trước khi chọn cách đăng ký này.
+The advantage here is that the assistant does not need to pass the callback again on every prompt. This fits when every task routed through the client may use the same tool. Because the callback becomes a default tool, consider the client's scope and caller permissions before choosing this registration approach.
 
-## 6. Đăng ký callback theo từng prompt
+## 6. Registering the callback per prompt
 
-Nếu một `ChatClient` được dùng cho nhiều loại tác vụ, không phải prompt nào cũng cần công cụ tồn kho. Khi đó, inject callback bean rồi chỉ thêm nó vào prompt cần thiết bằng `.toolCallbacks(...)`:
+If a `ChatClient` handles multiple kinds of tasks, not every prompt needs the inventory tool. In that case, inject the callback bean and attach it only to prompts that need it via `.toolCallbacks(...)`:
 
 ```java
 @Service
@@ -210,18 +210,18 @@ public class ProductSupportAssistant {
 }
 ```
 
-Trong trường hợp này, callback bean vẫn được tái sử dụng, nhưng chỉ prompt có `.toolCallbacks(inventoryLookupTool)` mới nhận công cụ đó từ đoạn mã này. Đây là cách hữu ích để giới hạn tập công cụ theo mục đích của request.
+In this case, the callback bean is still reused, yet only prompts with `.toolCallbacks(inventoryLookupTool)` receive that tool from this code. This is a useful way to restrict the tool set based on request intent.
 
-| Cách đăng ký | Phạm vi công cụ | Phù hợp khi |
+| Registration method | Tool scope | Best suited when |
 |---|---|---|
-| `defaultToolCallbacks(...)` | Mặc định cho mọi prompt của `ChatClient` | Client chuyên biệt, mọi tác vụ đều cần công cụ |
-| `toolCallbacks(...)` | Prompt hiện tại | Client dùng chung cho nhiều luồng, mỗi luồng có quyền/công cụ khác nhau |
+| `defaultToolCallbacks(...)` | Default for every prompt on the `ChatClient` | Dedicated client where all tasks need the tool |
+| `toolCallbacks(...)` | Current prompt only | Shared client serving multiple flows with differing permissions/tools |
 
-Đừng đăng ký cùng một callback cả ở mặc định và một lần nữa trên prompt nếu không có lý do rõ ràng. Tránh để các callback có cùng tên trong cùng tập công cụ vì mô hình và bộ điều phối cần phân giải tên một cách duy nhất.
+Do not register the same callback both as a default and again on the prompt without a clear reason. Avoid placing callbacks with identical names in the same tool set because the model and orchestrator need unique name resolution.
 
-## 7. Tái sử dụng callback ở nhiều assistant
+## 7. Reusing a callback across multiple assistants
 
-Một callback có thể được inject vào nhiều assistant nếu các assistant cần cùng một hành vi nghiệp vụ. Ví dụ, `InventoryAssistant` trả lời câu hỏi về tồn kho, còn `WarehouseAssistant` hỗ trợ nhân viên kho. Cả hai có thể dùng `inventoryLookupTool` mà không tạo hai bản function khác nhau.
+A single callback can be injected into multiple assistants when those assistants need the same business behavior. For instance, `InventoryAssistant` answers general inventory questions while `WarehouseAssistant` supports warehouse staff. Both can use `inventoryLookupTool` without duplicating the function logic.
 
 ```java
 @Service
@@ -239,7 +239,7 @@ public class WarehouseAssistant {
 
     public String answer(String question) {
         return chatClient.prompt()
-            .system("Hỗ trợ nhân viên kho tra cứu tồn kho. Không thay đổi dữ liệu.")
+            .system("Assist warehouse staff with inventory lookups. Do not modify data.")
             .user(question)
             .toolCallbacks(inventoryLookupTool)
             .call()
@@ -248,13 +248,13 @@ public class WarehouseAssistant {
 }
 ```
 
-Tái sử dụng callback giúp thống nhất tên, schema và hành vi thực thi. Tuy nhiên, việc cùng dùng một callback không tự động có nghĩa hai assistant có cùng quyền nghiệp vụ. Service cần nhận diện caller đã xác thực và kiểm tra quyền theo chức năng, tenant hoặc tài nguyên. Nếu hai nhóm người dùng có quyền khác nhau, hãy truyền context đáng tin cậy theo từng request hoặc dùng các callback/service có chính sách rõ ràng.
+Reusing a callback keeps the name, schema, and execution behavior consistent. However, sharing a callback does not automatically mean both assistants have identical business permissions. The service must identify the authenticated caller and enforce permissions by role, tenant, or resource. If two user groups have different permissions, pass trusted per-request context or use callbacks/services with explicit policies.
 
-## 8. Khi có nhiều `ToolCallback` bean
+## 8. When multiple `ToolCallback` beans exist
 
-Trong ứng dụng thực tế có thể có nhiều callback bean như `inventoryLookupTool`, `orderStatusTool` và `customerProfileTool`. Khi inject một callback theo kiểu `ToolCallback`, Spring có thể không biết bean nào cần chọn nếu có nhiều ứng viên.
+In a real application, there may be several callback beans such as `inventoryLookupTool`, `orderStatusTool`, and `customerProfileTool`. When injecting a single callback by type `ToolCallback`, Spring will not know which bean to pick if multiple candidates exist.
 
-Dùng `@Qualifier` để chỉ rõ bean:
+Use `@Qualifier` to specify the bean explicitly:
 
 ```java
 public InventoryAssistant(
@@ -265,7 +265,7 @@ public InventoryAssistant(
 }
 ```
 
-Nếu một client thực sự cần một nhóm callback, có thể inject danh sách callback hoặc khai báo rõ từng callback trong cấu hình:
+If a client genuinely needs a group of callbacks, you can inject a list of callbacks or declare each callback explicitly in configuration:
 
 ```java
 @Bean
@@ -280,16 +280,16 @@ ChatClient operationsChatClient(
 }
 ```
 
-Chỉ đưa vào tập công cụ những callback cần thiết cho client hoặc prompt đó. Một client được cung cấp quá nhiều công cụ có thể khiến mô hình khó lựa chọn và mở rộng phạm vi hành động mà ứng dụng phải bảo vệ.
+Include only the callbacks needed by that client or prompt in its tool set. Giving a client too many tools can make it harder for the model to choose accurately and widens the action surface the application must guard.
 
-## 9. Dữ liệu theo request và `ToolContext`
+## 9. Per-request data and `ToolContext`
 
-Một callback singleton có thể phục vụ nhiều request đồng thời. Vì vậy, không được tạo function bằng cách đóng (capture) dữ liệu thay đổi theo người dùng tại thời điểm khởi động ứng dụng.
+A singleton callback can serve multiple concurrent requests. Therefore, never construct the function by capturing user-varying data at application startup time.
 
-Không nên viết kiểu sau:
+Avoid writing code like this:
 
 ```java
-// Không dùng: tenantId bị cố định khi callback bean được tạo.
+// Do not use: tenantId is fixed when the callback bean is created.
 @Bean
 ToolCallback inventoryTool(InventoryService service, CurrentUser currentUser) {
     String tenantId = currentUser.tenantId();
@@ -299,9 +299,9 @@ ToolCallback inventoryTool(InventoryService service, CurrentUser currentUser) {
 }
 ```
 
-Nếu nghiệp vụ cần tenant hoặc principal, dữ liệu đó phải gắn với lần gọi. Dùng cơ chế `ToolContext`/callback có hỗ trợ context của phiên bản Spring AI đang sử dụng hoặc một triển khai callback phù hợp để chuyển context từ ứng dụng tới hàm thực thi. Không đưa tenant, role, user ID hay quyền vào schema để mô hình tự khai báo.
+If business logic needs a tenant or principal, that data must be bound to the invocation. Use the context-supporting `ToolContext`/callback mechanism of your active Spring AI version or an appropriate callback implementation to pass context from the application to the execution function. Never put tenant, role, user ID, or permissions in the schema for the model to self-report.
 
-Ví dụ ở phía `ChatClient`, ứng dụng có thể gắn context đáng tin cậy cho prompt:
+For example, on the `ChatClient` side, the application can attach trusted context to the prompt:
 
 ```java
 chatClient.prompt()
@@ -312,44 +312,44 @@ chatClient.prompt()
     .content();
 ```
 
-Đoạn gọi trên chỉ truyền context vào luồng tool calling. Callback function đơn giản có chữ ký `Function<I, O>` không tự nhận tham số `ToolContext`; nếu function cần đọc context, hãy dùng biến thể callback/context-aware được Spring AI phiên bản đó hỗ trợ hoặc viết adapter riêng. Không giả định rằng gọi `.toolContext(...)` sẽ tự động làm context xuất hiện trong mọi function.
+That call merely passes context into the tool calling flow. A simple callback function with signature `Function<I, O>` does not automatically receive a `ToolContext` parameter; if the function needs to read context, use the context-aware callback variant supported by that Spring AI version or write a dedicated adapter. Do not assume calling `.toolContext(...)` automatically makes context appear in every function.
 
-Service vẫn phải kiểm tra quyền ở cấp tài nguyên. Biết `tenantId` không có nghĩa người dùng được đọc mọi mã sản phẩm hoặc kho. Không đưa access token, mật khẩu hay secret vào schema hoặc context nếu thao tác không thực sự cần.
+The service must still enforce resource-level permissions. Knowing `tenantId` does not mean the user may read every product SKU or warehouse. Do not pass access tokens, passwords, or secrets in the schema or context if the operation does not truly require them.
 
-## 10. Đảm bảo function và service an toàn khi dùng chung
+## 10. Keeping functions and services thread-safe when shared
 
-Vì callback bean thường là singleton, function và dependency cần phù hợp với nhiều lần gọi đồng thời:
+Because callback beans are typically singletons, the function and its dependencies must be safe for concurrent invocations:
 
-- Không lưu arguments của request vào field mutable.
-- Không giữ `SecurityContext`, principal hoặc tenant của một request trong biến instance sau khi function kết thúc.
-- Không dùng chung một `Map` mutable để ghi dữ liệu tạm giữa các lần gọi.
-- Dùng service/repository được thiết kế cho truy cập đồng thời và để Spring quản lý transaction.
-- Giới hạn số kết quả, thời gian chờ và kích thước payload trả về.
-- Với thao tác ghi, áp dụng kiểm tra quyền, idempotency và xác nhận phù hợp trước khi tạo tác động phụ.
+- Do not store request arguments in mutable fields.
+- Do not retain `SecurityContext`, principal, or tenant from one request in instance variables after the function finishes.
+- Do not share a mutable `Map` to record temporary data across calls.
+- Use services/repositories designed for concurrent access and let Spring manage transactions.
+- Bound result counts, timeouts, and returned payload sizes.
+- For write operations, apply authorization checks, idempotency, and appropriate confirmations before causing side effects.
 
-Function lambda trong ví dụ chỉ chuyển request sang service và không giữ state. Đây là kiểu adapter phù hợp để tái sử dụng. Nếu callback phải duy trì trạng thái dài hạn, hãy xác định rõ vòng đời, đồng bộ hóa và quyền sở hữu dữ liệu trước khi dùng chung bean.
+The function lambda in our example simply forwards the request to the service and holds no state. That is the right adapter pattern for reuse. If a callback must maintain long-lived state, explicitly define its lifecycle, synchronization, and data ownership before sharing the bean.
 
-## 11. Xử lý lỗi và định dạng kết quả
+## 11. Error handling and result formatting
 
-Khi callback thực thi, các lỗi có thể đến từ dữ liệu đầu vào, service nghiệp vụ hoặc hệ thống phụ trợ. Nên phân biệt:
+When a callback runs, errors can originate from input data, business services, or downstream systems. Distinguish them clearly:
 
-| Loại lỗi | Cách xử lý |
+| Error type | Handling |
 |---|---|
-| SKU hoặc mã kho không hợp lệ | Từ chối đầu vào trước khi truy vấn |
-| Không tìm thấy sản phẩm/kho | Trả kết quả nghiệp vụ rõ ràng theo hợp đồng |
-| Không đủ quyền | Dừng thao tác và không tiết lộ dữ liệu ngoài phạm vi |
-| Service timeout | Đặt timeout; retry có giới hạn khi thao tác an toàn để lặp |
-| Lỗi nội bộ | Ghi chi tiết kỹ thuật trong log có kiểm soát, trả lỗi an toàn |
+| Invalid SKU or warehouse code | Reject input before querying |
+| Product/warehouse not found | Return a clear business result according to the contract |
+| Insufficient permissions | Halt the operation and do not leak out-of-scope data |
+| Service timeout | Set timeouts; apply bounded retries only when the operation is safe to repeat |
+| Internal error | Log technical details in controlled logs, return a safe error |
 
-Không bắt mọi exception rồi trả về `available: true` hoặc một kết quả mặc định có vẻ thành công. Nếu không tra cứu được, kết quả phải phản ánh lỗi để mô hình không khẳng định tồn kho đã được xác nhận.
+Do not catch every exception and return `available: true` or a seemingly successful default result. If lookup fails, the result must reflect the failure so the model does not claim inventory was confirmed.
 
-Giữ output nhỏ và ổn định. `InventoryLookupResult` có thể chứa mã sản phẩm, mã kho, số lượng có thể bán và cờ còn hàng. Không trả thông tin nhà cung cấp, giá vốn, ghi chú nội bộ hoặc dữ liệu cá nhân nếu người dùng không cần và không có quyền xem.
+Keep output small and stable. `InventoryLookupResult` can contain product SKU, warehouse code, sellable quantity, and an availability flag. Do not return supplier info, cost basis, internal notes, or personal data if the user does not need and is not permitted to see them.
 
-## 12. Kiểm thử callback bean và khả năng tái sử dụng
+## 12. Testing callback beans and reusability
 
-Nên kiểm thử ở ba mức.
+Test at three levels.
 
-**Kiểm thử function/callback:** gọi callback bằng JSON mẫu, xác nhận JSON được chuyển thành `InventoryLookupRequest`, service nhận đúng SKU và mã kho, kết quả được serialize theo hợp đồng.
+**Function/callback test:** invoke the callback with sample JSON, verify JSON converts into `InventoryLookupRequest`, the service receives the right SKU and warehouse code, and the result serializes per contract.
 
 ```java
 @Test
@@ -366,45 +366,45 @@ void inventoryCallbackDelegatesToService() {
 }
 ```
 
-Kiểu kết quả chuỗi cụ thể phụ thuộc result converter của phiên bản Spring AI đang dùng. Với JSON output, nên parse JSON và kiểm tra property thay vì phụ thuộc khoảng trắng hoặc thứ tự trường.
+The exact string result format depends on the result converter of your Spring AI version. For JSON output, parse the JSON and assert properties rather than relying on whitespace or field order.
 
-**Kiểm thử Spring context:** khởi tạo context, lấy bean theo tên `inventoryLookupTool` và xác nhận callback được tạo với dependency cần thiết. Nếu có nhiều bean cùng kiểu, xác nhận các `@Qualifier` phân giải đúng.
+**Spring context test:** initialize the context, retrieve the bean named `inventoryLookupTool`, and confirm the callback is built with required dependencies. When multiple beans share the same type, verify `@Qualifier` resolves cleanly.
 
-**Kiểm thử đăng ký với ChatClient:** dùng model giả hoặc phản hồi tool call cố định để xác nhận callback có mặt trong đúng client/prompt. Kiểm tra client chuyên biệt có callback mặc định; client dùng chung chỉ có callback khi prompt gọi `.toolCallbacks(...)`.
+**ChatClient registration test:** use a mock model or fixed tool call response to verify the callback is present on the right client/prompt. Confirm the dedicated client has the default callback, while the shared client only has the callback when the prompt calls `.toolCallbacks(...)`.
 
-Ma trận kiểm thử nên có:
+Recommended test matrix:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Arguments hợp lệ | Service được gọi đúng một lần với đúng trường |
-| Thiếu SKU hoặc mã kho | Request bị từ chối; service không được gọi |
-| SKU không tồn tại | Kết quả không tìm thấy theo hợp đồng |
-| Service phát sinh lỗi | Callback không trả kết quả thành công giả |
-| Hai assistant dùng cùng callback | Mỗi request giữ đúng arguments riêng |
-| Hai request chạy đồng thời | Không lẫn dữ liệu hoặc context giữa request |
-| Prompt không đăng ký callback | Mô hình không được cung cấp công cụ từ callback đó |
-| Prompt có đăng ký callback | Tool call được ánh xạ tới đúng callback |
+| Valid arguments | Service is invoked once with exact fields |
+| Missing SKU or warehouse code | Request is rejected; service is not called |
+| Non-existent SKU | Not-found result returned per contract |
+| Service throws an error | Callback does not return a fake success result |
+| Two assistants share the same callback | Each request retains its own arguments |
+| Two requests run concurrently | No cross-request data or context leakage |
+| Prompt does not register the callback | Model is not provided the tool from that callback |
+| Prompt registers the callback | Tool call is mapped to the right callback |
 
-## 13. Lỗi thường gặp khi đóng gói callback thành bean
+## 13. Common mistakes when packaging callbacks as beans
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không tìm thấy bean `ToolCallback` | Phương thức `@Bean` chưa được component scan hoặc cấu hình chưa được import | Đặt configuration trong vùng scan hoặc import cấu hình rõ ràng |
-| `NoUniqueBeanDefinitionException` | Có nhiều callback cùng kiểu | Dùng `@Qualifier` hoặc inject tập callback có chủ đích |
-| Bean tồn tại nhưng mô hình không gọi được | Callback chưa được đăng ký vào ChatClient/prompt | Thêm `defaultToolCallbacks(...)` hoặc `.toolCallbacks(...)` |
-| Công cụ xuất hiện ở prompt không mong muốn | Đăng ký mặc định vào client dùng chung quá rộng | Dùng client chuyên biệt hoặc đăng ký theo từng prompt |
-| Nhiều request dùng nhầm tenant | Function capture tenant lúc khởi tạo hoặc giữ state mutable | Truyền context theo request và kiểm tra quyền trong service |
-| Schema không khớp arguments | `inputType` sai hoặc DTO thay đổi nhưng callback không cập nhật | Kiểm tra schema được sinh và kiểm thử hợp đồng |
-| Callback trả dữ liệu quá lớn | Dùng entity hoặc kết quả không giới hạn | Trả DTO nhỏ, giới hạn số bản ghi và trường dữ liệu |
+| `ToolCallback` bean not found | `@Bean` method is outside component scan or configuration was not imported | Place configuration in scanned packages or import it explicitly |
+| `NoUniqueBeanDefinitionException` | Multiple callbacks share the same type | Use `@Qualifier` or inject a deliberate collection of callbacks |
+| Bean exists but model cannot call it | Callback not registered with `ChatClient`/prompt | Add `defaultToolCallbacks(...)` or `.toolCallbacks(...)` |
+| Tool appears in unintended prompts | Registered as default on an overly broad shared client | Use a dedicated client or register per prompt |
+| Multiple requests use the wrong tenant | Function captured tenant at startup or kept mutable state | Pass context per request and enforce permissions in the service |
+| Schema mismatches arguments | Wrong `inputType` or DTO changed without updating callback | Inspect generated schema and write contract tests |
+| Callback returns overly large data | Using entities or unbounded results | Return a small DTO, cap record counts and fields |
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- Tạo `FunctionToolCallback` trong `@Bean` giúp Spring quản lý và inject callback như một dependency có thể tái sử dụng.
-- Function nhận kiểu đầu vào đã khai báo bằng `inputType`, gọi service nghiệp vụ và trả kết quả có cấu trúc.
-- Bean được tạo và quản lý không đồng nghĩa công cụ tự động được gửi cho mô hình.
-- `defaultToolCallbacks(...)` áp dụng callback mặc định cho `ChatClient`; `.toolCallbacks(...)` thêm callback vào một prompt cụ thể.
-- Callback singleton phải stateless và an toàn khi nhiều request thực thi đồng thời. Không capture dữ liệu theo người dùng lúc khởi tạo bean.
-- Dữ liệu tin cậy theo request phải được truyền qua context phù hợp; service vẫn chịu trách nhiệm xác thực và phân quyền.
-- Kiểm thử riêng callback, Spring bean và phạm vi đăng ký của `ChatClient`.
+- Creating `FunctionToolCallback` in a `@Bean` lets Spring manage and inject the callback as a reusable dependency.
+- The function accepts the input type declared by `inputType`, calls the business service, and returns a structured result.
+- Having a bean created and managed does not mean the tool is automatically sent to the model.
+- `defaultToolCallbacks(...)` applies default callbacks to a `ChatClient`; `.toolCallbacks(...)` attaches callbacks to a specific prompt.
+- Singleton callbacks must be stateless and safe under concurrent requests. Never capture per-user data during bean initialization.
+- Trusted per-request data must be passed through appropriate context; the service remains responsible for authentication and authorization.
+- Test the callback, Spring bean, and `ChatClient` registration scope independently.
 
-Khi muốn tái sử dụng một công cụ, hãy đóng gói function thành `ToolCallback` bean, inject service bằng dependency injection và giữ function không lưu state request. Sau đó quyết định client hoặc prompt nào được cung cấp callback, rồi kiểm thử cả việc thực thi lẫn phạm vi công cụ được công bố cho mô hình.
+When you want to reuse a tool, package the function as a `ToolCallback` bean, inject the service via dependency injection, and keep the function free of request state. Then decide which client or prompt receives the callback, and test both execution and the tool scope exposed to the model.

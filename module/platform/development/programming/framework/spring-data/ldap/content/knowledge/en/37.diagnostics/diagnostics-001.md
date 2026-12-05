@@ -1,21 +1,21 @@
-# Không tạo được ContextSource, LdapTemplate hoặc Repository
+# Unable to Create ContextSource, LdapTemplate, or Repository
 
-> **Chương:** Chẩn đoán  
-> **Phạm vi:** SPRING_DATA_LDAP — truy cập directory LDAP qua repository Spring Data LDAP, ánh xạ entry thành đối tượng Java và thao tác mức thấp bằng Spring LDAP (`LdapTemplate`).
+> **Chapter:** Diagnostics  
+> **Scope:** SPRING_DATA_LDAP — accessing an LDAP directory via Spring Data LDAP repositories, mapping entries to Java objects, and performing low-level operations with Spring LDAP (`LdapTemplate`).
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi **thiếu bean**, **bean khởi tạo thất bại**, **repository không được phát hiện** và **kết nối directory thất bại**.
-2. Lần theo chuỗi phụ thuộc `ContextSource` → `LdapTemplate` → `LdapRepository` để tìm nguyên nhân gốc.
-3. Kiểm tra starter, BOM, cấu hình `spring.ldap.*`, các điều kiện auto-configuration và phạm vi quét package.
-4. Khắc phục lỗi mapping `@Entry`, `@Id`, DN, `objectClass`, method truy vấn và tên bean template.
-5. Chẩn đoán LDAP server/bind/TLS/schema bằng thao tác read-only an toàn, đồng thời chuẩn bị kiểm thử tích hợp với directory.
+1. Distinguish between **missing bean**, **bean initialization failure**, **repository not discovered**, and **directory connection failure** errors.
+2. Trace the dependency chain `ContextSource` → `LdapTemplate` → `LdapRepository` to locate the root cause.
+3. Verify the starter, BOM, `spring.ldap.*` configuration, auto-configuration conditions, and package scanning scope.
+4. Resolve `@Entry`, `@Id`, DN, `objectClass`, query method, and template bean name mapping errors.
+5. Diagnose the LDAP server/bind/TLS/schema using safe read-only operations while preparing integration tests with a directory.
 
-## 1. Hiểu đường đi của một yêu cầu LDAP
+## 1. Understanding the Path of an LDAP Request
 
-Spring Boot hỗ trợ auto-configuration cho LDAP. Khi classpath và điều kiện phù hợp, Boot có thể tạo `LdapContextSource` từ thuộc tính `spring.ldap.*`, cùng `LdapTemplate`; Spring Data LDAP tạo repository proxy để làm việc với các đối tượng ODM.
+Spring Boot supports auto-configuration for LDAP. When the classpath and conditions match, Boot can create an `LdapContextSource` from `spring.ldap.*` properties along with `LdapTemplate`; Spring Data LDAP creates repository proxies to work with ODM objects.
 
 ```mermaid
 flowchart TD
@@ -25,18 +25,18 @@ flowchart TD
     E["Repository scan + @Entry, @Id"] --> D
     D --> F["Service / Controller"]
     C --> G["LDAP directory: DN, schema, ACL"]
-    B -. "cấp LDAP context / bind khi dùng" .-> G
+    B -. "provides LDAP context / bind on use" .-> G
 ```
 
-- **`ContextSource`** chịu trách nhiệm cung cấp các LDAP context (thường là kết nối/bind). Nó chứa URL, base DN, danh tính bind và cấu hình xác thực.
-- **`LdapTemplate`** gọi `ContextSource` để thực hiện search, lookup, bind, update, unbind và giải phóng tài nguyên.
-- **`LdapRepository`** là interface Spring Data LDAP; Spring khởi tạo implementation/proxy cho CRUD và các method truy vấn dựa trên domain mapping.
+- **`ContextSource`** is responsible for providing LDAP contexts (typically connections/binds). It holds the URL, base DN, bind identity, and authentication configuration.
+- **`LdapTemplate`** calls `ContextSource` to perform search, lookup, bind, update, unbind, and resource cleanup.
+- **`LdapRepository`** is a Spring Data LDAP interface; Spring initializes an implementation/proxy for CRUD and query methods based on domain mapping.
 
-**Điểm rất quan trọng:** bean `LdapContextSource` có thể được tạo thành công **trước khi** LDAP server thực sự được truy cập. Nếu app gọi `repository.findAll()` ngay trong `@PostConstruct`, lỗi mạng xuất hiện trong startup và có thể bị bao trong `BeanCreationException`; lúc này nguyên nhân thực sự vẫn là giao tiếp với directory.
+**Crucial point:** the `LdapContextSource` bean can be created successfully **before** the LDAP server is actually contacted. If the app calls `repository.findAll()` inside `@PostConstruct`, a network error occurs during startup and may be wrapped in `BeanCreationException`; in this case, the real root cause is still directory communication.
 
-## 2. Đọc stack trace đúng cách
+## 2. Reading Stack Traces Properly
 
-Ví dụ:
+Example:
 
 ```text
 UnsatisfiedDependencyException: Error creating bean 'personService'
@@ -45,23 +45,23 @@ UnsatisfiedDependencyException: Error creating bean 'personService'
       No bean named 'ldapTemplate' available
 ```
 
-Không bắt đầu bằng cách sửa constructor `PersonService`. Đây là lớp ngoài cùng của một chuỗi lỗi: repository cần template tên `ldapTemplate` nhưng Spring chưa cung cấp. Hãy lấy **`Caused by` sâu nhất, tên bean và thời điểm phát sinh**, sau đó kiểm tra từng lớp phụ thuộc.
+Do not start by modifying the `PersonService` constructor. This is the outermost layer of an error chain: the repository needs a template named `ldapTemplate`, but Spring has not provided it. Extract the **deepest `Caused by`, bean name, and timing of failure**, then inspect each dependency layer.
 
-| Dấu hiệu | Nhóm lỗi | Bước kiểm tra đầu tiên |
+| Symptom | Error Category | First Check |
 | --- | --- | --- |
-| `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError` | Dependency thiếu hoặc không tương thích | Starter, runtime classpath, Spring Boot BOM |
-| `No qualifying bean of type 'ContextSource'` | Bean nguồn chưa đăng ký | Auto-configuration, `@SpringBootApplication`, bean tự khai báo |
-| `Error creating bean with name 'contextSource'` | Bean nguồn đăng ký nhưng khởi tạo lỗi | `Caused by`, binding thuộc tính, TLS/SSL bundle, lifecycle |
-| `No qualifying bean of type 'LdapTemplate'` | Template vắng mặt | `ContextSource`, điều kiện auto-config, config thủ công |
-| `NoUniqueBeanDefinitionException` | Nhiều bean cùng type | `@Primary`, `@Qualifier` và cấu hình chọn template |
-| `No qualifying bean of type 'PersonRepository'` | Repository không được phát hiện | Package scan, interface và starter Spring Data LDAP |
-| `Error creating bean with name 'personRepository'` | Proxy/ODM/truy vấn thất bại | `ldapTemplateRef`, `@Entry`, `@Id`, tên property |
-| `CommunicationException`, `AuthenticationException` | Kết nối hoặc bind LDAP | URL/port, firewall, TLS, tài khoản bind |
-| `NameNotFoundException`, `SchemaViolationException` | DN, entry hoặc schema | Base DN, objectClass, thuộc tính và ACL |
+| `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError` | Missing or incompatible dependency | Starter, runtime classpath, Spring Boot BOM |
+| `No qualifying bean of type 'ContextSource'` | Source bean not registered | Auto-configuration, `@SpringBootApplication`, manually declared bean |
+| `Error creating bean with name 'contextSource'` | Source bean registered but failed to initialize | `Caused by`, property binding, TLS/SSL bundle, lifecycle |
+| `No qualifying bean of type 'LdapTemplate'` | Template missing | `ContextSource`, auto-config conditions, manual config |
+| `NoUniqueBeanDefinitionException` | Multiple beans of the same type | `@Primary`, `@Qualifier`, and template selection configuration |
+| `No qualifying bean of type 'PersonRepository'` | Repository not discovered | Package scan, interface, and Spring Data LDAP starter |
+| `Error creating bean with name 'personRepository'` | Proxy/ODM/query failure | `ldapTemplateRef`, `@Entry`, `@Id`, property name |
+| `CommunicationException`, `AuthenticationException` | LDAP connection or bind | URL/port, firewall, TLS, bind account |
+| `NameNotFoundException`, `SchemaViolationException` | DN, entry, or schema | Base DN, objectClass, attributes, and ACL |
 
-## 3. Thiết lập baseline tối thiểu để so sánh
+## 3. Establishing a Minimal Baseline for Comparison
 
-Với dự án Spring Boot dùng Maven và parent/BOM Spring Boot, dependency thông thường:
+For a Spring Boot project using Maven and the Spring Boot parent/BOM, the standard dependency is:
 
 ```xml
 <dependency>
@@ -70,7 +70,7 @@ Với dự án Spring Boot dùng Maven và parent/BOM Spring Boot, dependency th
 </dependency>
 ```
 
-Với Gradle:
+For Gradle:
 
 ```groovy
 dependencies {
@@ -78,9 +78,9 @@ dependencies {
 }
 ```
 
-Spring Boot quản lý phiên bản Spring Data LDAP và Spring LDAP bằng BOM. **Không tự ghép các bản Spring Data LDAP/Spring LDAP khác major version**. Có `spring-ldap-core` thì dùng được `LdapTemplate`, nhưng riêng nó chưa đủ để khai báo repository Spring Data LDAP nếu thiếu các module repository/ODM.
+Spring Boot manages Spring Data LDAP and Spring LDAP versions via the BOM. **Do not manually mix Spring Data LDAP/Spring LDAP versions across different major versions**. Having `spring-ldap-core` allows using `LdapTemplate`, but by itself it is not enough to declare Spring Data LDAP repositories if the repository/ODM modules are missing.
 
-Cấu hình kết nối LDAP phát triển, ví dụ:
+Example development LDAP connection configuration:
 
 ```yaml
 spring:
@@ -91,34 +91,34 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Các placeholder yêu cầu biến môi trường tương ứng. Không đưa mật khẩu production vào repository, tham số command line hoặc nhật ký. Khi cấu hình profile, phải xác nhận `application-dev.yml`/`application-test.yml` thực sự được nạp và không bị environment variable khác ghi đè.
+The placeholders require corresponding environment variables. Do not put production passwords in repositories, command-line arguments, or logs. When configuring profiles, confirm that `application-dev.yml`/`application-test.yml` is actually loaded and not overridden by another environment variable.
 
-Ý nghĩa các property:
+Meaning of the properties:
 
-- `spring.ldap.urls` là URL kết nối đến directory, cần đúng scheme, hostname, port và mạng.
-- `spring.ldap.base` là hậu tố DN cho thao tác LDAP tương đối. Nếu đã đặt `dc=example,dc=org` thì search base `ou=people` sẽ tương ứng `ou=people,dc=example,dc=org`.
-- `spring.ldap.username` là danh tính bind, nhiều directory dùng full DN nhưng Active Directory có thể hỗ trợ định dạng khác.
-- `spring.ldap.password` cung cấp bí mật của tài khoản bind.
-- `spring.ldap.ssl.*` trên các nhánh Spring Boot hỗ trợ dùng cho LDAPS và cần được cấu hình theo đúng phiên bản đang chạy.
+- `spring.ldap.urls` is the connection URL to the directory, requiring the correct scheme, hostname, port, and network access.
+- `spring.ldap.base` is the DN suffix for relative LDAP operations. If `dc=example,dc=org` is set, a search base of `ou=people` corresponds to `ou=people,dc=example,dc=org`.
+- `spring.ldap.username` is the bind identity; many directories use a full DN, though Active Directory may support other formats.
+- `spring.ldap.password` provides the secret for the bind account.
+- `spring.ldap.ssl.*` on supported Spring Boot branches is used for LDAPS and must be configured according to the exact running version.
 
-### Kiểm tra phiên bản trong runtime
+### Checking Runtime Versions
 
 ```bash
 mvn dependency:tree
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-data-ldap --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-ldap-core --configuration runtimeClasspath
 ```
 
-Kiểm tra rằng starter có hiệu lực ở runtime, không chỉ được khai báo `testImplementation`, và phiên bản được resolve phù hợp với BOM. Với ứng dụng Windows, dùng `gradlew.bat` thay `./gradlew`.
+Verify that the starter is active at runtime, not only declared in `testImplementation`, and that resolved versions match the BOM. On Windows, use `gradlew.bat` instead of `./gradlew`.
 
-## 4. Không tạo được `ContextSource`
+## 4. Unable to Create `ContextSource`
 
-Thông báo điển hình:
+Typical message:
 
 ```text
 Parameter 0 of constructor in ...PersonService
@@ -126,52 +126,52 @@ required a bean of type 'org.springframework.ldap.core.ContextSource'
 that could not be found.
 ```
 
-Thông báo **thiếu bean** này không đồng nghĩa LDAP server đang tắt. Spring đang không tìm được đối tượng Java tương ứng trong application context.
+This **missing bean** message does not mean the LDAP server is down. Spring cannot find the corresponding Java object in the application context.
 
-### Nguyên nhân có thể gặp
+### Possible Causes
 
-1. **Thiếu starter:** chưa đưa `spring-boot-starter-data-ldap` hoặc `spring-ldap-core` vào runtime classpath.
-2. **Auto-configuration không chạy:** thiếu `@SpringBootApplication`/`@EnableAutoConfiguration`, classpath không đạt điều kiện, hoặc có cấu hình exclude LDAP auto-configuration.
-3. **Custom `ContextSource` bị bỏ ngoài component scan:** class `@Configuration` không được scan/import.
-4. **Có bean tùy chỉnh làm cấu hình mặc định lùi lại:** một custom source nhưng sai dependency, lifecycle hoặc điều kiện tạo.
-5. **Nhiều bean nguồn:** lỗi thực tế là `NoUniqueBeanDefinitionException` thay vì thiếu bean; kiểm tra tên và kiểu các candidate.
+1. **Missing starter:** `spring-boot-starter-data-ldap` or `spring-ldap-core` has not been added to the runtime classpath.
+2. **Auto-configuration did not run:** missing `@SpringBootApplication`/`@EnableAutoConfiguration`, classpath does not satisfy conditions, or LDAP auto-configuration is excluded.
+3. **Custom `ContextSource` outside component scan:** the `@Configuration` class is not scanned or imported.
+4. **A custom bean caused the default configuration to back off:** a custom source with wrong dependencies, lifecycle, or creation conditions.
+5. **Multiple source beans:** the actual error is `NoUniqueBeanDefinitionException` instead of a missing bean; check candidate names and types.
 
-### Chẩn đoán các điều kiện auto-configuration
+### Diagnosing Auto-Configuration Conditions
 
-Khởi động với `--debug`:
+Start the application with `--debug`:
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.arguments=--debug
 ```
 
-Hoặc:
+Or:
 
 ```bash
 java -jar app.jar --debug
 ```
 
-Trong **Condition Evaluation Report**, tìm các cấu hình liên quan LDAP, xem chúng là positive matches hay negative matches. Các lý do thường có: thiếu class, bean tương ứng đã tồn tại, hoặc auto-configuration bị loại. Đây là cách xác định **vì sao Spring không tạo bean** thay vì thử thêm `@Bean` liên tiếp.
+In the **Condition Evaluation Report**, search for LDAP-related configurations and check whether they are positive matches or negative matches. Common reasons include: missing class, a corresponding bean already exists, or auto-configuration was excluded. This identifies **why Spring did not create the bean** instead of repeatedly adding `@Bean` methods.
 
-`--debug` chỉ hỗ trợ quan sát ứng dụng Spring; nó không kiểm tra kết nối mạng LDAP. Giữ log ở mức cần thiết, không ghi credentials hoặc filter chứa dữ liệu nhạy cảm.
+`--debug` only helps observe the Spring application; it does not test the LDAP network connection. Keep logs at the necessary level and do not log credentials or filters containing sensitive data.
 
-## 5. Không tạo được `LdapTemplate`
+## 5. Unable to Create `LdapTemplate`
 
-Ví dụ:
+Example:
 
 ```text
 No qualifying bean of type 'org.springframework.ldap.core.LdapTemplate'
 available: expected at least 1 bean
 ```
 
-Đi theo thứ tự:
+Check in order:
 
-1. `ContextSource` đã có bean hợp lệ chưa?
-2. Spring Boot có đang chạy LDAP template auto-configuration không?
-3. `LdapTemplate` có bị định nghĩa bằng config thủ công nằm ngoài package scan không?
-4. Có nhiều `ContextSource` và tham số constructor template đang nhận nhầm bean không?
-5. Repository có đang tìm template tên mặc định `ldapTemplate` trong khi bạn tạo một template tên khác không?
+1. Is there already a valid `ContextSource` bean?
+2. Is Spring Boot running LDAP template auto-configuration?
+3. Is `LdapTemplate` defined in manual configuration outside package scan?
+4. Are there multiple `ContextSource` beans and is the template constructor parameter receiving the wrong bean?
+5. Is the repository looking for the default template named `ldapTemplate` while you created a template with a different name?
 
-Nếu cần tự khai báo cả hai bean vì dự án không sử dụng auto-configuration, ví dụ JavaConfig một LDAP endpoint:
+If you need to declare both beans manually because the project does not use auto-configuration, here is a JavaConfig example for a single LDAP endpoint:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -206,22 +206,22 @@ public class ManualLdapConfiguration {
 }
 ```
 
-Đây là ví dụ cho **một LDAP URL và simple bind**. Khi bean `LdapContextSource` do Spring quản lý, Spring thực hiện lifecycle initialization cho nó; không cần gọi `afterPropertiesSet()` thủ công. Muốn dùng LDAPS/StartTLS, referral hoặc nhiều endpoints phải bổ sung cấu hình thích hợp.
+This example is for **a single LDAP URL and simple bind**. When the `LdapContextSource` bean is managed by Spring, Spring handles lifecycle initialization for it; there is no need to call `afterPropertiesSet()` manually. To use LDAPS/StartTLS, referrals, or multiple endpoints, add the appropriate configuration.
 
-Trong ứng dụng Boot bình thường, ưu tiên để auto-configuration tạo bean. Việc thêm đồng thời các bean tùy chỉnh không có kế hoạch dễ dẫn đến trùng bean, chọn sai bean hoặc mất cấu hình SSL vốn chỉ áp dụng cho auto-configured source.
+In a standard Boot application, prefer letting auto-configuration create the beans. Unplanned addition of custom beans alongside it easily leads to duplicate beans, wrong bean selection, or losing SSL configuration that only applies to the auto-configured source.
 
-## 6. Không tạo được Spring Data LDAP Repository
+## 6. Unable to Create Spring Data LDAP Repository
 
-Có hai tình huống hoàn toàn khác nhau.
+There are two completely different scenarios.
 
-### 6.1. Spring không tìm thấy repository bean
+### 6.1. Spring Cannot Find the Repository Bean
 
 ```text
 No qualifying bean of type
 'com.example.directory.ldap.PersonRepository' available
 ```
 
-Kiểm tra phạm vi quét package. Ví dụ cấu trúc hợp lệ:
+Check the package scanning scope. Example valid structure:
 
 ```text
 com.example.directory
@@ -233,7 +233,7 @@ com.example.directory
     └── PersonService.java
 ```
 
-`@SpringBootApplication` ở package gốc `com.example.directory` giúp auto-configuration quét repositories và domain trong vùng mặc định. Khi repository ở ngoài cây package này, chỉ định vị trí đúng bằng `@EnableLdapRepositories`:
+Having `@SpringBootApplication` in the root package `com.example.directory` allows auto-configuration to scan repositories and domain types in the default area. When repositories are outside this package tree, specify the exact location with `@EnableLdapRepositories`:
 
 ```java
 package com.example.directory;
@@ -251,9 +251,9 @@ public class DirectoryApplication {
 }
 ```
 
-`com.acme.identity.ldap.repo` là tên ví dụ phải thay cho đường dẫn package thực tế. Tránh khai báo trùng phạm vi qua nhiều `@EnableLdapRepositories`; nếu domain ở ngoài vùng scan có thể cần điều chỉnh package/domain scan như `@EntityScan` tương ứng.
+`com.acme.identity.ldap.repo` is an example name that must be replaced with the actual package path. Avoid overlapping scopes across multiple `@EnableLdapRepositories` annotations; if domain classes are outside the scan area, adjust domain/package scanning such as `@EntityScan` accordingly.
 
-Một repository Spring Data LDAP phải được khai báo bằng interface thuộc cơ chế này:
+A Spring Data LDAP repository must be declared as an interface under this mechanism:
 
 ```java
 package com.example.directory.ldap;
@@ -265,11 +265,11 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ```
 
-Với Spring Data LDAP, `LdapRepository` **chỉ nhận một type parameter** là entity LDAP; ID mặc định là `javax.naming.Name`. Không sử dụng nhầm `JpaRepository<Person, Long>`.
+In Spring Data LDAP, `LdapRepository` **takes only one type parameter**, the LDAP entity; the default ID type is `javax.naming.Name`. Do not mistakenly use `JpaRepository<Person, Long>`.
 
-### 6.2. Repository được phát hiện nhưng proxy tạo thất bại
+### 6.2. Repository Is Discovered but Proxy Creation Fails
 
-Ví dụ:
+Example:
 
 ```text
 Error creating bean with name 'personRepository'
@@ -277,16 +277,16 @@ Caused by: PropertyReferenceException:
 No property 'surnamee' found for type 'Person'
 ```
 
-Ở đây sửa package scan không giải quyết được vì Spring đã tìm thấy interface. Cần soát:
+Fixing package scanning will not help here because Spring has already found the interface. Check:
 
-- **Tên property trong method:** `findBySurnamee` không khớp property `surname` của Java class.
-- **Annotation ODM:** `@Entry`, `@Id`, `@Attribute` phải import từ `org.springframework.ldap.odm.annotations`. `@Id` của JPA/Spring Data Commons không thay thế LDAP ODM `@Id`.
-- **DN/ID:** trường ID kiểu `javax.naming.Name`, không dùng mặc định một numeric primary key như database quan hệ.
-- **`objectClass` và schema:** thuộc tính bắt buộc như `cn`, `sn` của `inetOrgPerson` và DN hợp lệ phải phù hợp directory.
-- **Kết nối template:** repository tìm bean template đúng tên và kiểu chưa? Xem mục 6.3.
-- **Hỗ trợ API repository:** một số mẫu `Pageable`, `Sort` của JPA không được Spring Data LDAP hỗ trợ.
+- **Property names in methods:** `findBySurnamee` does not match the `surname` property on the Java class.
+- **ODM annotations:** `@Entry`, `@Id`, and `@Attribute` must be imported from `org.springframework.ldap.odm.annotations`. JPA/Spring Data Commons `@Id` cannot replace LDAP ODM `@Id`.
+- **DN/ID:** the ID field has type `javax.naming.Name`; do not default to a numeric primary key like in a relational database.
+- **`objectClass` and schema:** required attributes such as `cn`, `sn` of `inetOrgPerson` and a valid DN must match the directory.
+- **Template wiring:** does the repository find a template bean with the right name and type? See section 6.3.
+- **Repository API support:** some `Pageable` and `Sort` patterns from JPA are not supported by Spring Data LDAP.
 
-Ví dụ entity ánh xạ:
+Example mapped entity:
 
 ```java
 package com.example.directory.ldap;
@@ -329,11 +329,11 @@ public class Person {
 }
 ```
 
-`@Entry(base="ou=people")` ở đây là đường dẫn tương đối với base `dc=example,dc=org`. Tên `cn`, `sn`, `uid` cần tồn tại trong schema. Khai báo class Java không tạo tự động entry `ou=people` ở server; bạn vẫn cần dữ liệu LDAP hợp lệ.
+`@Entry(base="ou=people")` here is a path relative to the base `dc=example,dc=org`. The names `cn`, `sn`, and `uid` must exist in the schema. Declaring the Java class does not automatically create the `ou=people` entry on the server; valid LDAP data is still required.
 
-### 6.3. Repository sử dụng sai template
+### 6.3. Repository Uses the Wrong Template
 
-Spring Data LDAP mặc định chọn bean template tên **`ldapTemplate`**. Khi bạn dùng template tên khác hoặc nhiều directory, có thể cấu hình chính xác:
+Spring Data LDAP defaults to selecting the template bean named **`ldapTemplate`**. When using a different template name or multiple directories, configure it explicitly:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -345,32 +345,32 @@ import org.springframework.data.ldap.repository.config.EnableLdapRepositories;
     ldapTemplateRef = "peopleLdapTemplate"
 )
 public class PeopleRepositoryConfiguration {
-    // Bean tên peopleLdapTemplate phải tồn tại trong context.
+    // Bean named peopleLdapTemplate must exist in the context.
 }
 ```
 
-Cần bảo đảm cùng một repository không bị đăng ký thêm lần nữa qua cấu hình scan khác. Khi inject nhiều source/template theo type, dùng `@Qualifier` hoặc `@Primary` một cách rõ ràng; `ldapTemplateRef` là cách chọn bean **theo tên** cho repository.
+Ensure the same repository is not registered a second time through another scan configuration. When injecting multiple sources/templates by type, use `@Qualifier` or `@Primary` explicitly; `ldapTemplateRef` is the way to select the bean **by name** for repositories.
 
-## 7. Bean có mặt nhưng kết nối/bind với directory thất bại
+## 7. Beans Exist but Connecting/Binding to the Directory Fails
 
-Các lỗi dưới đây thường xuất hiện khi chạy `LdapTemplate.search(...)` hoặc `repository.findByUid(...)`. Nếu ứng dụng truy vấn directory ngay lúc khởi động, chúng cũng có thể xuất hiện trong `BeanCreationException`.
+The errors below typically appear when running `LdapTemplate.search(...)` or `repository.findByUid(...)`. If the application queries the directory during startup, they may also appear wrapped inside `BeanCreationException`.
 
-| Lỗi từ Java/LDAP | Nghi vấn ưu tiên | Cách kiểm tra |
+| Java/LDAP Error | Primary Suspect | How to Check |
 | --- | --- | --- |
-| `ConnectException: Connection refused`, `CommunicationException` | Server không chạy, host/port sai | DNS, TCP port, service LDAP |
-| Timeout | Firewall, route, server chậm | Mạng giữa app host và directory |
-| `AuthenticationException`, LDAP result code 49 | Bind DN/password, tài khoản hoặc policy | Xác minh danh tính bind bằng công cụ LDAP |
-| `SSLHandshakeException`, `PKIX path building failed` | Chứng chỉ/CA/hostname không được tin cậy | Chuỗi chứng chỉ và trust material của JVM |
-| `NameNotFoundException`, code 32 | Search base hoặc entry DN không tồn tại | Soát `spring.ldap.base` và DN tương đối |
-| `NoPermissionException`, code 50 | ACL không cho phép thao tác | Tài khoản đang bind, quyền đọc/ghi |
-| `SchemaViolationException`, code 65 | `objectClass`/thuộc tính thiếu hoặc sai | LDIF, schema và mapping `@Entry` |
-| `PartialResultException` | Referral hoặc đặc thù Active Directory | Cấu hình referral, cây dữ liệu thực |
+| `ConnectException: Connection refused`, `CommunicationException` | Server not running, wrong host/port | DNS, TCP port, LDAP service |
+| Timeout | Firewall, routing, slow server | Network between app host and directory |
+| `AuthenticationException`, LDAP result code 49 | Bind DN/password, account, or policy | Verify bind identity with an LDAP tool |
+| `SSLHandshakeException`, `PKIX path building failed` | Untrusted certificate/CA/hostname | Certificate chain and JVM trust material |
+| `NameNotFoundException`, code 32 | Search base or entry DN does not exist | Review `spring.ldap.base` and relative DN |
+| `NoPermissionException`, code 50 | ACL does not permit the operation | Bound account, read/write permissions |
+| `SchemaViolationException`, code 65 | Missing or invalid `objectClass`/attribute | LDIF, schema, and `@Entry` mapping |
+| `PartialResultException` | Referral or Active Directory specifics | Referral config, actual directory tree |
 
-**Không đổi version Spring chỉ vì lỗi bind, DN hoặc schema.** Đó là phản hồi từ LDAP server, cần chẩn đoán ở lớp directory.
+**Do not change Spring versions just because of bind, DN, or schema errors.** Those are responses from the LDAP server and must be diagnosed at the directory layer.
 
-### Đối chiếu bằng một truy vấn LDAP độc lập
+### Cross-Checking with an Independent LDAP Query
 
-Với `ldapsearch` (OpenLDAP client) và **directory thử nghiệm**:
+Using `ldapsearch` (OpenLDAP client) against a **test directory**:
 
 ```bash
 ldapsearch -x \
@@ -381,13 +381,13 @@ ldapsearch -x \
   "(uid=lan)" dn cn sn objectClass
 ```
 
-`-W` yêu cầu nhập mật khẩu tương tác, không hiển thị mật khẩu trực tiếp trong câu lệnh. Nếu lệnh ngoài Java cũng không kết nối hoặc bind được thì cần xử lý server, mạng, tài khoản, ACL. Nếu LDAP client hoạt động mà Java lỗi, soát SSL trust material, cấu hình profile, base DN và implementation `ContextSource`.
+`-W` prompts for the password interactively so it is not exposed directly in the command. If the command outside Java also fails to connect or bind, fix the server, network, account, or ACL. If the LDAP client works while Java fails, inspect SSL trust material, profile configuration, base DN, and the `ContextSource` implementation.
 
-Với LDAPS, dùng `-H ldaps://host:636` và thiết lập CA/trust tin cậy đúng cách. StartTLS thường dùng `ldap://` kết hợp `-ZZ` khi server hỗ trợ. Không tắt kiểm tra chứng chỉ để xử lý tạm lỗi production.
+For LDAPS, use `-H ldaps://host:636` and configure a trusted CA/truststore properly. StartTLS typically uses `ldap://` combined with `-ZZ` when supported by the server. Do not disable certificate validation as a temporary fix for production errors.
 
-### Phân biệt LDAPS và StartTLS trong Spring Boot 4.2
+### Distinguishing LDAPS and StartTLS in Spring Boot 4.2
 
-Spring Boot 4.2 hỗ trợ `spring.ldap.ssl.bundle` hoặc `spring.ldap.ssl.enabled` cho **auto-configured LDAPS context source**:
+Spring Boot 4.2 supports `spring.ldap.ssl.bundle` or `spring.ldap.ssl.enabled` for the **auto-configured LDAPS context source**:
 
 ```yaml
 spring:
@@ -397,18 +397,18 @@ spring:
       bundle: "directory"
 ```
 
-Bean SSL bundle tên `directory` phải được cấu hình trust material phù hợp ở nơi khác. Đoạn YAML này chỉ minh họa cấu hình tham chiếu; chưa phải cấu hình TLS hoàn chỉnh.
+An SSL bundle named `directory` must be configured with the appropriate trust material elsewhere. This YAML snippet only illustrates the reference configuration; it is not a complete TLS configuration.
 
-- Nếu bật SSL bundle cùng URL `ldap://`, Spring Boot 4.2 **báo lỗi khi khởi động**: bundle áp dụng cho `ldaps://`.
-- StartTLS nâng cấp một kết nối `ldap://` và **không được thiết lập bằng các property SSL bundle**. Cần authentication strategy thích hợp, ví dụ `DefaultTlsDirContextAuthenticationStrategy`.
-- Nếu tự tạo `ContextSource`, thuộc tính `spring.ldap.ssl.*` dành cho auto-configured source **không tự áp dụng**; phải cấu hình TLS cho bean tùy chỉnh.
-- Kiểm tra chứng chỉ máy chủ/hostname/trust chain và mức bảo mật phù hợp; không dùng LDAP không mã hóa cho secret bind trong môi trường sản xuất.
+- If an SSL bundle is enabled with an `ldap://` URL, Spring Boot 4.2 **fails on startup**: bundles apply to `ldaps://`.
+- StartTLS upgrades an `ldap://` connection and **is not configured via SSL bundle properties**. An appropriate authentication strategy is needed, such as `DefaultTlsDirContextAuthenticationStrategy`.
+- If you create `ContextSource` manually, `spring.ldap.ssl.*` properties meant for the auto-configured source **do not apply automatically**; you must configure TLS on the custom bean.
+- Verify the server certificate/hostname/trust chain and appropriate security level; do not use unencrypted LDAP for secret binds in production environments.
 
-Với Spring Boot 3.x, xem đúng trang tham khảo của nhánh đang dùng trước khi áp dụng các property mới của 4.x.
+For Spring Boot 3.x, consult the exact reference page for the branch in use before applying new 4.x properties.
 
-## 8. Quan sát danh sách bean trong ứng dụng chạy được
+## 8. Inspecting the Bean List in a Running Application
 
-Nếu context **khởi động thành công**, có thể sử dụng một `ApplicationRunner` chẩn đoán tạm thời:
+If the context **starts successfully**, you can use a temporary diagnostic `ApplicationRunner`:
 
 ```java
 import java.util.Arrays;
@@ -434,40 +434,40 @@ public class LdapBeansProbe {
 }
 ```
 
-Probe này giúp quan sát tên/type bean và không tự truy vấn directory hoặc in credentials. Nếu startup đã lỗi, `ApplicationRunner` chưa được gọi; dùng stack trace và `--debug` ở mục 4. Khi hoàn tất sửa lỗi, hãy loại bỏ probe tạm thời.
+This probe helps observe bean names/types without querying the directory or printing credentials. If startup already fails, `ApplicationRunner` is not invoked; use the stack trace and `--debug` in section 4. Once troubleshooting is complete, remove the temporary probe.
 
-Ở môi trường có Spring Boot Actuator, các endpoint `/actuator/beans` và `/actuator/conditions` cũng hỗ trợ quan sát. Bảo vệ endpoint và giới hạn khả năng truy cập vì chúng tiết lộ cấu trúc nội bộ ứng dụng.
+In environments with Spring Boot Actuator, the `/actuator/beans` and `/actuator/conditions` endpoints also aid observation. Protect these endpoints and restrict access because they expose internal application structure.
 
-## 9. Phương pháp sửa lỗi theo thứ tự
+## 9. Ordered Troubleshooting Methodology
 
 ```mermaid
 flowchart TD
-    A["Lỗi LDAP / Spring lúc chạy"] --> B{"ApplicationContext khởi động?"}
-    B -->|Không| C["Đọc Caused by sâu nhất + --debug"]
-    C --> D{"Dạng lỗi?"}
-    D -->|"Thiếu ContextSource"| E["Dependency + auto-config + custom config"]
-    D -->|"Thiếu LdapTemplate"| F["ContextSource + template + bean name"]
+    A["LDAP / Spring runtime error"] --> B{"Did ApplicationContext start?"}
+    B -->|No| C["Read deepest Caused by + --debug"]
+    C --> D{"Error type?"}
+    D -->|"Missing ContextSource"| E["Dependency + auto-config + custom config"]
+    D -->|"Missing LdapTemplate"| F["ContextSource + template + bean name"]
     D -->|"Repository"| G["Package scan + ODM + query method + ldapTemplateRef"]
-    B -->|Có| H{"Thao tác LDAP chạy được?"}
-    H -->|Không| I["URL / TLS / bind / DN / schema / ACL"]
-    H -->|Có| J["Xác minh dữ liệu và nghiệp vụ CRUD"]
-    E --> K["Sửa nguyên nhân và kiểm chứng lại"]
+    B -->|Yes| H{"Do LDAP operations succeed?"}
+    H -->|No| I["URL / TLS / bind / DN / schema / ACL"]
+    H -->|Yes| J["Verify data and CRUD business logic"]
+    E --> K["Fix root cause and re-verify"]
     F --> K
     G --> K
     I --> K
 ```
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Ghi nhận lỗi đầu tiên:** tên bean, class, cause sâu nhất, điểm khởi tạo hay thao tác search/bind.
-2. **Kiểm tra dependency:** starter/BOM, không trộn major version, kiểm tra classpath runtime.
-3. **Kiểm tra auto-configuration:** `@SpringBootApplication`, active profile, điều kiện report và exclusion.
-4. **Kiểm tra bean chain:** `ContextSource` rồi `LdapTemplate` rồi repository; giải quyết missing/duplicate trước khi đụng LDAP server.
-5. **Nếu repository lỗi:** kiểm tra đúng package, `LdapRepository<Person>`, `@Entry`/`@Id` ODM, `ldapTemplateRef` và thuộc tính trong derived query.
-6. **Nếu bean đã hoạt động:** kiểm tra directory với `ldapsearch`, base DN, filter, bind, chứng chỉ, ACL/schema.
-7. **Kiểm chứng sau sửa:** chạy truy vấn read-only tối thiểu, theo dõi lỗi thực tế, xóa probe tạm và giữ bí mật khỏi log.
+1. **Record the initial error:** bean name, class, deepest cause, and whether it occurred during startup or during search/bind.
+2. **Check dependencies:** starter/BOM, no mixing of major versions, verify runtime classpath.
+3. **Check auto-configuration:** `@SpringBootApplication`, active profiles, condition evaluation report, and exclusions.
+4. **Check the bean chain:** `ContextSource` then `LdapTemplate` then repository; resolve missing/duplicate beans before touching the LDAP server.
+5. **If repository fails:** check exact package, `LdapRepository<Person>`, ODM `@Entry`/`@Id`, `ldapTemplateRef`, and properties in derived queries.
+6. **If beans are active:** inspect the directory with `ldapsearch`, base DN, filter, bind, certificates, and ACL/schema.
+7. **Verify after fixing:** run a minimal read-only query, monitor real errors, remove temporary probes, and keep secrets out of logs.
 
-Truy vấn Java dùng filter an toàn:
+Safe filter-based Java query:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -487,31 +487,31 @@ public final class LdapSmokeCheck {
 }
 ```
 
-`where("uid").is(uid)` giúp xây giá trị filter an toàn; tránh ghép chuỗi `"(uid=" + uid + ")"` với input người dùng. Search base `ou=people` giả định `spring.ldap.base=dc=example,dc=org`. Nếu kết quả rỗng, rà lại search base, phạm vi, filter, quyền đọc và dữ liệu mẫu.
+`where("uid").is(uid)` safely builds the filter value; avoid concatenating `"(uid=" + uid + ")"` with user input. The search base `ou=people` assumes `spring.ldap.base=dc=example,dc=org`. If results are empty, re-check search base, scope, filter, read permissions, and sample data.
 
-## 10. Ba ca lỗi thực tế để luyện chẩn đoán
+## 10. Three Real-World Cases for Diagnostic Practice
 
-### Ca A — Chuyển package khiến repository biến mất
+### Case A — Moving a Package Causes the Repository to Disappear
 
-`PersonService` vẫn ở `com.example.app` nhưng `PersonRepository` được chuyển sang `com.acme.identity.repo`. Ứng dụng báo thiếu `PersonRepository`, trong khi `LdapTemplate` vẫn có.
+`PersonService` remains in `com.example.app`, while `PersonRepository` is moved to `com.acme.identity.repo`. The application reports `PersonRepository` is missing, while `LdapTemplate` still exists.
 
-**Cách xử lý:** chỉnh phạm vi `@EnableLdapRepositories` hoặc chuyển repository về vùng được scan. Nếu domain entity cũng nằm ngoài vùng quét, điều chỉnh quét model. Không sửa password LDAP: chưa có thao tác LDAP nào diễn ra.
+**Resolution:** adjust `@EnableLdapRepositories` scope or move the repository back into the scanned area. If the domain entity is also outside the scan area, adjust model scanning. Do not change the LDAP password: no LDAP operation has taken place yet.
 
-### Ca B — Hai LDAP server, nhiều `ContextSource`
+### Case B — Two LDAP Servers, Multiple `ContextSource` Beans
 
-Ứng dụng thêm source thứ hai cho directory khác; constructor template hoặc service báo nhiều candidate. Có thể repository đã khởi tạo nhưng truy vấn nhầm server.
+The application adds a second source for another directory; the template or service constructor reports multiple candidates. Alternatively, the repository initializes but queries the wrong server.
 
-**Cách xử lý:** dùng tên bean rõ nghĩa, `@Qualifier`/`@Primary` cho injection theo type và `ldapTemplateRef` cho repository; bảo đảm mỗi package repository chỉ được đăng ký một lần.
+**Resolution:** use descriptive bean names, `@Qualifier`/`@Primary` for injection by type, and `ldapTemplateRef` for repositories; ensure each repository package is registered only once.
 
-### Ca C — Startup thành công, `findByUid` trả lỗi khi gọi
+### Case C — Startup Succeeds, `findByUid` Throws an Error When Called
 
-`ContextSource`, `LdapTemplate`, `PersonRepository` đều tồn tại. Lần gọi đầu gặp `AuthenticationException` hoặc `NameNotFoundException`.
+`ContextSource`, `LdapTemplate`, and `PersonRepository` all exist. The first call hits `AuthenticationException` or `NameNotFoundException`.
 
-**Cách xử lý:** xác minh bind DN/password hoặc DN tìm kiếm; nếu đặt `spring.ldap.base` rồi lại đưa full base vào `@Entry`/query, hãy sửa DN tương đối để tránh nhân đôi base. So sánh cùng truy vấn bằng `ldapsearch` và kiểm tra ACL/schema trước khi thay đổi dependency.
+**Resolution:** verify the bind DN/password or search DN; if `spring.ldap.base` is set and the full base is also placed in `@Entry`/query, fix the relative DN to avoid duplicating the base. Compare the same query with `ldapsearch` and check ACL/schema before changing dependencies.
 
-## 11. Kiểm thử với LDAP nhúng và directory thật
+## 11. Testing with Embedded LDAP and Real Directories
 
-Để kiểm tra wiring/mapping mà không ảnh hưởng LDAP doanh nghiệp, Spring Boot có thể chạy UnboundID embedded LDAP cho integration test. Ví dụ Maven (scope test):
+To verify wiring/mapping without affecting enterprise LDAP, Spring Boot can run UnboundID embedded LDAP for integration tests. Maven example (test scope):
 
 ```xml
 <dependency>
@@ -521,7 +521,7 @@ public final class LdapSmokeCheck {
 </dependency>
 ```
 
-Ví dụ `application-test.yml`:
+Example `application-test.yml`:
 
 ```yaml
 spring:
@@ -532,35 +532,34 @@ spring:
     base: "dc=example,dc=org"
 ```
 
-File `test-users.ldif` phải được chuẩn bị riêng trong **dự án test** với entry gốc/OU và các entry `inetOrgPerson` hợp lệ. Đây là minh họa cấu hình, chưa đủ để chạy test nếu file LDIF chưa có.
+The `test-users.ldif` file must be prepared separately in the **test project** with the root/OU entries and valid `inetOrgPerson` entries. This is a configuration illustration and is not enough to run tests if the LDIF file does not exist yet.
 
-Hãy kiểm chứng hai tầng:
+Verify at two layers:
 
-- **Tầng Spring:** có thể inject `ContextSource`, `LdapTemplate` và `PersonRepository`; method query compile và tạo proxy đúng.
-- **Tầng directory:** tìm được `uid` mẫu; DN, `objectClass` và các thuộc tính phù hợp schema; test CRUD bằng tài khoản có quyền trong directory test.
+- **Spring layer:** `ContextSource`, `LdapTemplate`, and `PersonRepository` can be injected; query methods compile and create proxies properly.
+- **Directory layer:** sample `uid` is found; DN, `objectClass`, and attributes match the schema; test CRUD with an account that has permissions in the test directory.
 
-Với LDAP nhúng, Spring Boot có thể cấp port ngẫu nhiên và ghi đè URL/credential client bằng thông tin embedded server; do đó kết quả test nhúng **không thay thế** kiểm tra LDAPS, TLS, ACL, referral và schema của LDAP thật.
+With embedded LDAP, Spring Boot may assign a random port and override client URL/credentials with the embedded server details; therefore, embedded test results **do not replace** testing LDAPS, TLS, ACLs, referrals, and schemas of a real LDAP server.
 
-## 12. Checklist hoàn tất chẩn đoán
+## 12. Diagnostic Completion Checklist
 
-- [ ] Đã đọc `Caused by` cuối cùng, xác định lỗi thiếu bean, trùng bean, tạo bean hay giao tiếp directory.
-- [ ] Đã kiểm tra `spring-boot-starter-data-ldap`, BOM và runtime classpath.
-- [ ] Đã kiểm tra auto-configuration, active profile và exclusions bằng `--debug`.
-- [ ] Đã thấy `ContextSource` và `LdapTemplate` đúng số lượng/loại/tên; nếu nhiều bean, chọn rõ bean phù hợp.
-- [ ] Đã xác minh package repository, `LdapRepository<Entity>`, `@Entry`, ODM `@Id` kiểu `javax.naming.Name` và `ldapTemplateRef`.
-- [ ] Đã kiểm tra tên method query, DN tương đối/base, `objectClass`, schema và quyền LDAP.
-- [ ] Đã xác minh URL/bind/TLS bằng truy vấn read-only an toàn.
-- [ ] Không lưu credentials hoặc dữ liệu directory nhạy cảm trong log; xóa probe debug sau khi sửa.
-- [ ] Đã kiểm thử wiring và hành vi LDAP độc lập với directory dùng cho test.
+- [ ] Read the final `Caused by`, identified whether the error is a missing bean, duplicate bean, bean creation failure, or directory communication issue.
+- [ ] Checked `spring-boot-starter-data-ldap`, BOM, and runtime classpath.
+- [ ] Checked auto-configuration, active profiles, and exclusions using `--debug`.
+- [ ] Confirmed `ContextSource` and `LdapTemplate` have the right count/type/name; if multiple beans exist, explicitly selected the appropriate one.
+- [ ] Verified repository package, `LdapRepository<Entity>`, `@Entry`, ODM `@Id` of type `javax.naming.Name`, and `ldapTemplateRef`.
+- [ ] Checked query method names, relative/base DNs, `objectClass`, schema, and LDAP permissions.
+- [ ] Verified URL/bind/TLS with a safe read-only query.
+- [ ] Kept credentials and sensitive directory data out of logs; removed debug probes after fixing.
+- [ ] Tested wiring and LDAP behavior independently against a test directory.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Spring Boot — LDAP: kết nối, ContextSource, LdapTemplate, repositories và LDAPS](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
-- [Spring Boot — Auto-configuration và Condition Evaluation Report](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html)
+- [Spring Boot — LDAP: Connections, ContextSource, LdapTemplate, Repositories, and LDAPS](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
+- [Spring Boot — Auto-configuration and Condition Evaluation Report](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html)
 - [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html)
-- [Spring Data LDAP — Configuration và ODM](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
+- [Spring Data LDAP — Configuration and ODM](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
 - [Spring Data LDAP — EnableLdapRepositories API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/config/EnableLdapRepositories.html)
 - [Spring LDAP — ContextSource / LdapTemplate Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html)
 - [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
-

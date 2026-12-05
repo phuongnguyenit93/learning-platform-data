@@ -1,35 +1,35 @@
-# Đánh giá phạm vi hỗ trợ interface theo phiên bản SDN
+# Evaluating Interface Support Scope Across SDN Versions
 
-Trong Spring Data Neo4j (SDN), từ **interface** có thể chỉ nhiều vai trò khác nhau: interface repository, interface projection hoặc interface được dùng làm kiểu trong hệ phân cấp domain. Ba vai trò này có phạm vi hỗ trợ và giới hạn riêng. Một repository được khai báo bằng interface không có nghĩa SDN cho phép dùng chính interface đó làm kiểu entity đại diện cho node.
+In Spring Data Neo4j (SDN), the term **interface** can refer to several distinct roles: repository interfaces, projection interfaces, or interfaces used as types in a domain hierarchy. Each of these three roles has its own support scope and limitations. Declaring a repository as an interface does not mean SDN allows using that interface itself as a node entity type.
 
-Khi đánh giá hỗ trợ interface, cần đối chiếu đúng phiên bản SDN đang chạy và xác định mục đích sử dụng. SDN 5.x dựa trên Neo4j-OGM với mô hình `@NodeEntity`; từ SDN 6.x, mapping được xây dựng trực tiếp trên Neo4j Java Driver với annotation `@Node`. Tài liệu SDN 6.0.x đã ghi nhận hỗ trợ interface trong một số domain-class hierarchy, nhưng interface không phải entity type hợp lệ cho repository vì không thể khai báo field định danh. Interface projection vẫn là một khả năng riêng và được hỗ trợ ở cả các dòng phiên bản này.
+When evaluating interface support, you must check the exact SDN version in use and identify the intended purpose. SDN 5.x was built on Neo4j-OGM with the `@NodeEntity` model; starting with SDN 6.x, mapping is built directly on the Neo4j Java Driver with the `@Node` annotation. SDN 6.0.x documentation introduced support for interfaces in certain domain-class hierarchies, yet an interface is not a valid repository entity type because it cannot declare an identifier field. Interface projections remain a separate capability and are supported across all of these version lines.
 
-## 1. Ba nghĩa khác nhau của interface
+## 1. Three Different Meanings of Interface
 
-| Vai trò | Ví dụ | Ý nghĩa |
+| Role | Example | Meaning |
 | --- | --- | --- |
-| Repository interface | `PersonRepository extends Neo4jRepository<Person, String>` | Khai báo API truy cập dữ liệu; Spring tạo implementation lúc chạy |
-| Projection interface | `PersonSummary` có `getName()` và `getEmail()` | Mô tả một góc nhìn chỉ đọc gồm một phần thuộc tính của entity |
-| Domain interface | `PaymentMethod` được `CardPayment` và `BankTransfer` triển khai | Cho phép một thuộc tính quan hệ hoặc tham chiếu dùng kiểu hợp đồng chung cho nhiều entity cụ thể |
+| Repository interface | `PersonRepository extends Neo4jRepository<Person, String>` | Declares the data access API; Spring generates the implementation at runtime |
+| Projection interface | `PersonSummary` with `getName()` and `getEmail()` | Describes a read-only view comprising a subset of entity properties |
+| Domain interface | `PaymentMethod` implemented by `CardPayment` and `BankTransfer` | Allows a relationship property or reference to use a shared contract type for multiple concrete entities |
 
-Đây là các cơ chế độc lập. Repository interface là phần của Spring Data Repository abstraction. Projection interface là kiểu trả về của query method. Domain interface là một phần của mô hình đối tượng được SDN ánh xạ vào graph. Không nên dùng tài liệu về một vai trò để suy ra rằng các vai trò còn lại cũng được hỗ trợ theo cùng cách.
+These are independent mechanisms. Repository interfaces belong to the Spring Data Repository abstraction. Projection interfaces are return types of query methods. Domain interfaces are part of the object model mapped by SDN into the graph. Do not use documentation about one role to infer that the remaining roles are supported in the same way.
 
-## 2. Phạm vi theo các dòng phiên bản
+## 2. Scope Across Version Lines
 
-Bảng dưới đây tóm tắt những gì tài liệu chính thức của từng dòng phiên bản xác nhận. Đây là đánh giá theo tài liệu tham chiếu, không thay thế việc kiểm tra patch version và dependency thực tế của dự án.
+The table below summarizes what the official documentation for each version line confirms. This is a reference-documentation assessment and does not replace verifying the actual patch version and resolved dependencies in your project.
 
-| Dòng SDN | Công nghệ mapping và annotation | Interface trong domain hierarchy | Interface projection |
+| SDN Line | Mapping Technology and Annotations | Interfaces in Domain Hierarchy | Interface Projections |
 | --- | --- | --- | --- |
-| 5.3.x | Neo4j-OGM; dùng `@NodeEntity`, `@RelationshipEntity` và API OGM | OGM có quy tắc kế thừa `@NodeEntity` qua supertype/interface. Đây là mô hình cũ, không đồng nhất với domain-interface mapping của SDN 6+ | Có projection interface. Tài liệu 5.3.x ghi closed projection chưa tối ưu việc giới hạn trường đọc; truy vấn nhạy hiệu năng có thể cần custom query hoặc `@QueryResult` |
-| 6.0.x | Mapping native dựa trên Neo4j Java Driver; dùng `@Node`, `@Relationship` và `@RelationshipProperties` | Được hỗ trợ trong một số tình huống. Interface có thể là kiểu tham chiếu trong hierarchy, nhưng không phải domain type hợp lệ cho repository | Có proxy projection, closed/open projection, nested và dynamic projection; SDN dùng projection để giới hạn dữ liệu cần truyền |
-| 6.1.x–7.x | Tiếp tục mô hình mapping native | Tài liệu tiếp tục mô tả interface hierarchy và giới hạn interface không có ID | Interface projection và DTO projection tiếp tục được hỗ trợ |
-| 8.x | Mô hình mapping native hiện hành | Tài liệu 8.1/8.2 tiếp tục xác nhận hỗ trợ có giới hạn trong domain hierarchy; interface không phải repository entity type | Tiếp tục hỗ trợ proxy projection, multi-level projection và dynamic projection |
+| 5.3.x | Neo4j-OGM; uses `@NodeEntity`, `@RelationshipEntity`, and OGM APIs | OGM had `@NodeEntity` inheritance rules across supertypes/interfaces. This is a legacy model, not identical to SDN 6+ domain-interface mapping | Supports projection interfaces. 5.3.x docs note closed projections do not optimize field limiting; performance-sensitive queries may need custom queries or `@QueryResult` |
+| 6.0.x | Native mapping built on Neo4j Java Driver; uses `@Node`, `@Relationship`, and `@RelationshipProperties` | Supported in certain scenarios. Interfaces can be reference types in a hierarchy, but are not valid domain types for repositories | Supports proxy projections, closed/open projections, nested and dynamic projections; SDN uses projections to limit transferred data |
+| 6.1.x–7.x | Continues native mapping model | Documentation continues describing interface hierarchies and the limitation that interfaces lack IDs | Interface projections and DTO projections continue to be supported |
+| 8.x | Current native mapping model | 8.1/8.2 docs continue confirming limited support in domain hierarchies; interfaces are not repository entity types | Continues supporting proxy projections, multi-level projections, and dynamic projections |
 
-Điểm mốc có thể xác nhận từ tài liệu là: interface trong domain-class hierarchy đã được SDN 6.0.x mô tả rõ; tài liệu SDN 8.2.0 hiện hành vẫn giữ cách hỗ trợ có giới hạn này. Không nên diễn giải thành “mọi interface đều là entity” hoặc “có thể tạo repository cho interface”.
+The verifiable milestone from the documentation is that interfaces in domain-class hierarchies were explicitly documented in SDN 6.0.x, and current SDN 8.2.0 documentation maintains this scoped support. Do not interpret this as “every interface is an entity” or “you can create a repository for an interface”.
 
-## 3. Repository interface: interface là API, entity vẫn là lớp có định danh
+## 3. Repository Interfaces: The Interface Is the API, the Entity Remains a Class with an Identifier
 
-Repository của Spring Data được khai báo bằng interface. Generic type đầu tiên là domain type mà repository quản lý; generic type thứ hai là kiểu ID của domain type.
+A Spring Data repository is declared as an interface. The first generic type parameter is the domain type managed by the repository; the second generic type parameter is the ID type of that domain type.
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -38,7 +38,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`PersonRepository` là interface để Spring tạo proxy implementation. `Person` mới là domain entity được ánh xạ thành node và có định danh. Ví dụ:
+`PersonRepository` is an interface for which Spring generates a proxy implementation. `Person` is the domain entity mapped to a node and carrying an identifier. For example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -56,9 +56,9 @@ public class Person {
 }
 ```
 
-Một interface nghiệp vụ như `PersonView` hoặc `PaymentMethod` không thể thay thế `Person` trong khai báo `Neo4jRepository<PaymentMethod, ...>`. SDN ghi rõ interface không thể định nghĩa field identifier; vì vậy interface không phải entity type hợp lệ cho repository. Hãy dùng lớp cụ thể có `@Node` và `@Id`, hoặc một abstract base class được mapping phù hợp.
+A domain interface such as `PersonView` or `PaymentMethod` cannot replace `Person` in a `Neo4jRepository<PaymentMethod, ...>` declaration. SDN explicitly states that an interface cannot define an identifier field; therefore, an interface is not a valid entity type for a repository. Use a concrete class annotated with `@Node` and `@Id`, or a properly mapped abstract base class.
 
-Các interface dùng để mở rộng repository cũng là một trường hợp riêng. Chẳng hạn, custom repository fragment có thể khai báo API bằng interface và được triển khai bằng một Spring bean:
+Interfaces used to extend a repository are also a distinct case. For instance, a custom repository fragment can declare its API via an interface and be implemented by a Spring bean:
 
 ```java
 import java.util.List;
@@ -74,11 +74,11 @@ public interface PersonRepository
 }
 ```
 
-Trong trường hợp này `PersonSearch` là một phần API repository, không phải domain entity. Phần triển khai custom fragment cung cấp logic thực thi. Nếu tạo interface cơ sở chỉ để tái sử dụng và không muốn Spring tạo repository instance trực tiếp, dùng `@NoRepositoryBean` theo quy tắc của Spring Data.
+In this case, `PersonSearch` is part of the repository API, not a domain entity. The custom fragment implementation provides the execution logic. If you create a base interface purely for reuse and do not want Spring to instantiate a repository bean for it directly, use `@NoRepositoryBean` following Spring Data rules.
 
-## 4. Interface projection: lấy một phần dữ liệu của entity
+## 4. Interface Projections: Retrieving a Subset of Entity Data
 
-Interface projection phù hợp khi API chỉ cần một số thuộc tính của aggregate. SDN tạo proxy runtime cho interface và chuyển lời gọi getter sang property của domain object tương ứng.
+Interface projections are appropriate when an API needs only a subset of an aggregate's attributes. SDN creates a runtime proxy for the interface and delegates getter calls to properties of the corresponding domain object.
 
 ```java
 import java.util.Optional;
@@ -91,7 +91,7 @@ public interface PersonSummary {
 }
 ```
 
-Repository có thể trả projection này:
+A repository can return this projection:
 
 ```java
 import java.util.List;
@@ -104,13 +104,13 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Tên getter phải khớp property của domain type: `getName()` ánh xạ tới `name`, `getEmail()` ánh xạ tới `email`. Projection không cần khai báo tất cả field của entity. Nó cũng không cần kế thừa entity hoặc triển khai interface của domain type.
+Getter names must match properties of the domain type: `getName()` maps to `name`, `getEmail()` maps to `email`. A projection does not need to declare every field of the entity. Nor does it need to extend the entity or implement an interface of the domain type.
 
-Projection interface là proxy đọc dữ liệu từ đối tượng đích. Nó không phải một entity độc lập có ID và vòng đời persistence riêng. Nếu cần sửa dữ liệu, hãy cập nhật entity thực hoặc dùng cơ chế lưu projection có chủ đích của `Neo4jTemplate`; không coi setter trên một projection interface là cách cập nhật entity tự động.
+A projection interface is a proxy that reads data from the target object. It is not an independent entity with its own ID and persistence lifecycle. If you need to modify data, update the real entity or use `Neo4jTemplate`'s deliberate projection-saving mechanism; do not treat setters on a projection interface as an automatic entity update mechanism.
 
-### Closed và open projection
+### Closed and Open Projections
 
-Closed projection chỉ khai báo accessor tương ứng với property đã biết của domain type:
+A closed projection declares only accessors corresponding to known properties of the domain type:
 
 ```java
 public interface PersonName {
@@ -118,9 +118,9 @@ public interface PersonName {
 }
 ```
 
-Vì SDN biết trước tập thuộc tính cần thiết, closed projection có thể giúp giới hạn property và relationship được lấy từ database. Đây là điểm khác biệt hiệu năng cần lưu ý khi so sánh tài liệu SDN 5.3 với các dòng 6.x trở đi: tài liệu 5.3 ghi rõ cơ chế tối ưu trường của closed projection chưa được triển khai ở thời điểm đó.
+Because SDN knows the required set of properties in advance, closed projections can help restrict which properties and relationships are fetched from the database. This is a performance difference to keep in mind when comparing SDN 5.3 documentation with 6.x onward: 5.3 docs explicitly noted that closed-projection field optimization had not yet been implemented at that time.
 
-Open projection có thể tính giá trị mới bằng `@Value` và SpEL:
+An open projection can compute new values using `@Value` and SpEL:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -134,11 +134,11 @@ public interface PersonLabel {
 }
 ```
 
-Vì SpEL có thể truy cập các thuộc tính khác của target, SDN không thể suy ra chính xác trước những trường nào cần đọc để tính kết quả. Do đó, open projection không có cùng lợi ích tối ưu truy vấn như closed projection. Với logic tính toán phức tạp, nên chuyển phần xử lý sang service hoặc bean chuyên trách thay vì đặt biểu thức dài trong annotation.
+Because SpEL can access arbitrary properties on `target`, SDN cannot accurately deduce in advance which fields must be read to compute the result. Consequently, open projections do not provide the same query optimization benefits as closed projections. For complex calculation logic, move the processing into a dedicated service or bean instead of placing long expressions inside annotations.
 
-### Nested và dynamic projection
+### Nested and Dynamic Projections
 
-Projection có thể lồng nhau để giới hạn dữ liệu ở nhiều cấp:
+Projections can be nested to restrict data across multiple levels:
 
 ```java
 public interface PersonProfile {
@@ -154,7 +154,7 @@ public interface PersonProfile {
 }
 ```
 
-Dynamic projection cho phép chọn kiểu kết quả tại thời điểm gọi:
+Dynamic projections let you select the result type at call time:
 
 ```java
 import java.util.Collection;
@@ -175,17 +175,17 @@ Collection<PersonSummary> summaries =
     repository.findByNameContaining("An", PersonSummary.class);
 ```
 
-Cùng một query method có thể trả entity đầy đủ hoặc projection được chọn. Hãy kiểm tra quy tắc dynamic projection và kiểu tham số `Class<T>` của phiên bản Spring Data đang dùng nếu chính method đó cần truyền một giá trị `Class` như tham số truy vấn thông thường.
+The same query method can return full entities or a chosen projection. Check the dynamic projection rules and `Class<T>` parameter handling in your Spring Data version if the method itself also needs to pass a `Class` value as a regular query parameter.
 
-## 5. Interface trong domain-class hierarchy
+## 5. Interfaces in Domain-Class Hierarchies
 
-Từ SDN 6.0.x, interface có thể tham gia domain-class hierarchy trong một số tình huống. Mục đích là cho phép một property hoặc relationship tham chiếu đến một hợp đồng chung, trong khi object thực tế được dựng thành một trong các lớp cụ thể.
+Since SDN 6.0.x, interfaces can participate in domain-class hierarchies in certain scenarios. The goal is to let a property or relationship reference a common contract, while the actual object is instantiated as one of the concrete classes.
 
-Điểm quan trọng: interface không tự trở thành entity độc lập. Lớp triển khai cụ thể vẫn phải là kiểu được SDN ánh xạ và mang định danh.
+Crucially, an interface does not become an independent entity on its own. Concrete implementing classes must still be the types mapped by SDN and carrying identifiers.
 
-### Một implementation
+### Single Implementation
 
-Khi chỉ có một implementation, có thể dùng interface làm kiểu tham chiếu và đặt `@Node` trên lớp triển khai với primary label phù hợp:
+When there is only a single implementation, you can use the interface as the reference type and place `@Node` on the implementing class with the appropriate primary label:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -212,7 +212,7 @@ public class CardPayment implements PaymentMethod {
 }
 ```
 
-Một entity khác có thể tham chiếu tới interface:
+Another entity can reference the interface:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -230,11 +230,11 @@ public class PurchaseOrder {
 }
 ```
 
-Khi SDN đọc relationship `PAID_WITH`, nó có thể dựng implementation cụ thể tương ứng với label và mapping metadata. Trong mẫu một implementation, tài liệu SDN minh họa việc đồng bộ primary label của implementation với tên interface; nếu cần tách tên Java khỏi label graph, có thể khai báo label tường minh theo cơ chế `@Node` được tài liệu phiên bản đó hỗ trợ.
+When SDN reads the `PAID_WITH` relationship, it can instantiate the concrete implementation matching the label and mapping metadata. In the single-implementation pattern, SDN documentation illustrates aligning the implementation's primary label with the interface name; if you need to decouple the Java name from graph labels, you can declare explicit labels according to the `@Node` mechanism supported by that version's documentation.
 
-### Nhiều implementation và polymorphism
+### Multiple Implementations and Polymorphism
 
-Nếu cùng một interface có nhiều lớp triển khai, SDN cần đủ label để nhận diện cả nhóm interface lẫn loại cụ thể. Tài liệu SDN yêu cầu tối thiểu hai label: một label xác định interface và một label xác định implementation.
+If the same interface has multiple implementing classes, SDN needs enough labels to identify both the interface group and the concrete type. SDN documentation requires at least two labels: one label identifying the interface and one label identifying the implementation.
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -277,20 +277,20 @@ public class BankTransfer implements PaymentMethod {
 }
 ```
 
-Node cụ thể cần mang label interface và label implementation, ví dụ:
+Concrete nodes must carry both the interface label and the implementation label, for example:
 
 ```cypher
 (:PaymentMethod:CardPayment {displayName: "Visa ending 1234"})
 (:PaymentMethod:BankTransfer {displayName: "Bank account"})
 ```
 
-Entity cha có thể khai báo field kiểu `PaymentMethod` mà không phải biết implementation cụ thể. Khi đọc, SDN dựa trên label để xác định `CardPayment` hay `BankTransfer`.
+The parent entity can declare a field of type `PaymentMethod` without knowing the concrete implementation. On read, SDN uses the labels to determine whether it is `CardPayment` or `BankTransfer`.
 
-Không được chỉ đặt một label chung `PaymentMethod` cho mọi implementation rồi mong SDN tự đoán lớp cụ thể từ các property. Cần label riêng cho từng implementation theo mô hình polymorphic được tài liệu mô tả. Nếu hai implementation không có khác biệt label, SDN thiếu thông tin để chọn kiểu đích.
+Do not place only a single shared `PaymentMethod` label on all implementations expecting SDN to guess the concrete class from properties. Distinct labels are required for each implementation per the documented polymorphic model. If two implementations lack distinguishing labels, SDN lacks the information needed to choose the target type.
 
-### Abstract base class là lựa chọn khác
+### Abstract Base Classes as an Alternative
 
-Nếu các implementation chia sẻ ID và state chung, abstract class có thể phù hợp hơn interface:
+If implementations share an ID and common state, an abstract class may be more suitable than an interface:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -313,46 +313,46 @@ public class CardPayment extends PaymentMethodBase {
 }
 ```
 
-SDN hỗ trợ polymorphic mapping qua abstract base class được đánh dấu `@Node`. Label của base class được dùng như label bổ sung cùng label của implementation cụ thể. `@Node` không tự được kế thừa từ superclass hoặc interface, vì vậy hãy khai báo annotation trên các cấp domain class theo đúng mô hình và phiên bản.
+SDN supports polymorphic mapping via an abstract base class annotated with `@Node`. The base class label serves as an additional label alongside the concrete implementation's label. `@Node` is not automatically inherited from a superclass or interface, so declare the annotation on domain class levels according to your model and version.
 
-## 6. Các giới hạn cần ghi nhớ
+## 6. Limitations to Remember
 
-| Tình huống | Phạm vi hỗ trợ và lưu ý |
+| Scenario | Support Scope and Notes |
 | --- | --- |
-| Repository có kiểu `Neo4jRepository<SomeInterface, ID>` | Không được hỗ trợ như entity repository domain type; interface không định nghĩa ID field |
-| Repository interface quản lý entity class | Được hỗ trợ và là cách khai báo repository tiêu chuẩn |
-| Interface projection trả một phần field | Được hỗ trợ; getter phải khớp property của domain type |
-| Interface projection có SpEL `@Value` | Được hỗ trợ như open projection, nhưng không có cùng khả năng tối ưu tập field |
-| Interface dùng làm kiểu relationship/thuộc tính trong domain hierarchy | Được hỗ trợ trong các kịch bản được tài liệu SDN 6+ mô tả; implementation cụ thể phải có mapping và label phù hợp |
-| Interface tự khai báo ID và được lưu như entity độc lập | Không được hỗ trợ; dùng lớp cụ thể hoặc abstract base class |
-| Nhiều implementation nhưng chỉ có một label chung | Không đủ thông tin để phân biệt kiểu cụ thể; cần label interface và label implementation |
+| Repository typed `Neo4jRepository<SomeInterface, ID>` | Not supported as an entity repository domain type; interfaces cannot define an ID field |
+| Repository interface managing an entity class | Supported and is the standard way to declare a repository |
+| Interface projection returning a subset of fields | Supported; getters must match domain type properties |
+| Interface projection with SpEL `@Value` | Supported as an open projection, but lacks the same field-limiting optimization |
+| Interface used as a relationship/property type in a domain hierarchy | Supported in scenarios documented in SDN 6+; concrete implementations must have proper mappings and labels |
+| Interface declaring its own ID and saved as a standalone entity | Not supported; use a concrete class or an abstract base class |
+| Multiple implementations sharing only one common label | Insufficient information to distinguish concrete types; requires both interface and implementation labels |
 
-Một số giới hạn khác cũng phụ thuộc loại projection. Interface projection là proxy dựa trên entity đích; DTO projection dùng constructor hoặc property mapping; projection interface không tự cung cấp lifecycle như entity. Với custom query, result shape phải khớp kiểu projection/DTO. Nếu query trả scalar, không nên mong SDN tự dựng một entity graph đầy đủ từ dữ liệu thiếu.
+Other limitations also depend on the projection type. An interface projection is a proxy backed by the target entity; a DTO projection uses constructor or property mapping; a projection interface does not provide entity lifecycle semantics on its own. With custom queries, the result shape must match the projection/DTO type. If a query returns scalars, do not expect SDN to assemble a full entity graph from incomplete data.
 
-## 7. Cách xác định đúng hỗ trợ trong dự án
+## 7. How to Determine Exact Support in a Project
 
-Không thể kết luận phiên bản chỉ từ tên Spring Boot hoặc từ một bài viết cũ. Hãy kiểm tra dependency `org.springframework.data:spring-data-neo4j` thực tế được resolve trong build. Nếu dùng Spring Boot dependency management, version SDN có thể được quản lý gián tiếp qua BOM. Sau đó mở tài liệu tham chiếu đúng dòng phiên bản, kiểm tra mục *Metadata-based Mapping*, *Class hierarchies* và *Projections*.
+You cannot conclude the version solely from a Spring Boot name or an outdated article. Check the actual `org.springframework.data:spring-data-neo4j` dependency resolved in your build. If using Spring Boot dependency management, the SDN version may be managed transitively via a BOM. Then open the reference documentation for that exact version line and inspect the *Metadata-based Mapping*, *Class hierarchies*, and *Projections* sections.
 
-Khi nâng cấp qua ranh giới SDN 5.x sang 6.x, cần xem đây là thay đổi mô hình mapping lớn: SDN 5.x dựa trên Neo4j-OGM và dùng `@NodeEntity`; SDN 6.x dùng mapping native với `@Node` và Neo4j Java Driver. Interface hierarchy của OGM và interface hierarchy trong native mapping không nên được coi là cùng một contract. Hãy kiểm tra lại annotation, label, ID, repository domain type, query và dữ liệu graph sau migration.
+When upgrading across the SDN 5.x to 6.x boundary, treat it as a major mapping model change: SDN 5.x is based on Neo4j-OGM using `@NodeEntity`; SDN 6.x uses native mapping with `@Node` and the Neo4j Java Driver. OGM interface hierarchies and native mapping interface hierarchies should not be assumed to share the exact same contract. Re-verify annotations, labels, IDs, repository domain types, queries, and graph data after migration.
 
-Quy trình đánh giá thực tế:
+Practical evaluation workflow:
 
-1. Xác định chính xác phiên bản SDN và Neo4j Java Driver đang được resolve.
-2. Xác định interface cần dùng là repository API, projection hay domain hierarchy.
-3. Nếu là repository, bảo đảm generic domain type là một entity có ID.
-4. Nếu là projection, kiểm tra getter, nested property, closed/open projection và result shape.
-5. Nếu là domain hierarchy, xác định concrete implementation, `@Node` và label phân biệt từng kiểu.
-6. Viết kiểm thử mapping cho từng implementation và relationship tham chiếu interface.
-7. Khi nâng cấp, đối chiếu lại tài liệu của đúng version và kiểm tra behavior bằng integration test với Neo4j phù hợp.
+1. Identify the exact SDN and Neo4j Java Driver versions being resolved.
+2. Determine whether the interface is intended as a repository API, a projection, or a domain hierarchy type.
+3. If it is a repository, ensure the generic domain type is an entity with an ID.
+4. If it is a projection, check getters, nested properties, closed/open projection behavior, and result shape.
+5. If it is a domain hierarchy, define concrete implementations, `@Node` annotations, and distinguishing labels for each type.
+6. Write mapping tests for each implementation and for relationships referencing the interface.
+7. When upgrading, cross-check the documentation for the exact target version and verify behavior with integration tests against a compatible Neo4j instance.
 
-## Kết luận
+## Conclusion
 
-SDN hỗ trợ interface theo nhiều cách, nhưng không đồng nghĩa interface nào cũng là entity. Repository interface là API truy cập dữ liệu; interface projection là proxy cung cấp góc nhìn một phần; domain interface trong SDN 6.x trở đi có thể dùng trong một số hierarchy để hỗ trợ polymorphism, nhưng interface không thể làm repository domain type vì không có ID field. SDN 5.x dùng mô hình Neo4j-OGM và có quy tắc kế thừa/projection riêng. Hãy xác định đúng phiên bản và vai trò của interface trước khi chọn thiết kế, sau đó kiểm tra bằng mapping test thay vì suy luận từ tên annotation.
+SDN supports interfaces in multiple ways, but that does not mean every interface is an entity. A repository interface is a data access API; an interface projection is a proxy providing a partial view; a domain interface in SDN 6.x onward can participate in certain hierarchies to enable polymorphism, yet an interface cannot act as a repository domain type because it has no ID field. SDN 5.x uses the Neo4j-OGM model and has its own inheritance and projection rules. Verify the exact version and role of an interface before choosing a design, then validate with mapping tests rather than guessing from annotation names.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j 5.3.x Reference — Projections và Neo4j-OGM](https://docs.spring.io/spring-data/neo4j/docs/5.3.x/reference/html/)
-- [Spring Data Neo4j 6.0.x Reference — Interface trong domain hierarchy và Projections](https://docs.spring.io/spring-data/neo4j/docs/6.0.x/reference/html/)
+- [Spring Data Neo4j 5.3.x Reference — Projections and Neo4j-OGM](https://docs.spring.io/spring-data/neo4j/docs/5.3.x/reference/html/)
+- [Spring Data Neo4j 6.0.x Reference — Interfaces in Domain Hierarchies and Projections](https://docs.spring.io/spring-data/neo4j/docs/6.0.x/reference/html/)
 - [Spring Data Neo4j 6.1.3 Reference](https://www.springframework.org/spring-data/neo4j/docs/6.1.3/reference/html/)
 - [Spring Data Neo4j 7.0.0 Reference](https://docs.spring.io/spring-data/neo4j/docs/7.0.0/reference/html/)
 - [Spring Data Neo4j 8.2.0 — Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

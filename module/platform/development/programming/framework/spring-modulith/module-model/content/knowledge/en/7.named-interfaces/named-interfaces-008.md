@@ -1,12 +1,12 @@
-# Kiểm tra type thuộc named interface nào
+# Checking Which Named Interface a Type Belongs To
 
-Khi một application module công khai nhiều nhóm API, chỉ nhìn tên package đôi khi chưa đủ để xác định một type thuộc hợp đồng nào. Spring Modulith mô hình hóa các nhóm đó bằng `NamedInterface`. Ta có thể dùng mô hình `ApplicationModules` để tìm module sở hữu type, sau đó kiểm tra từng named interface xem nó có chứa type đó hay không.
+When an application module exposes multiple API groups, looking at the package name alone is sometimes not enough to determine which contract a type belongs to. Spring Modulith models these groups using `NamedInterface`. You can use the `ApplicationModules` model to locate the module that owns a type, then inspect each named interface to check whether it contains that type.
 
-Điều cần nhớ là **named interface là một nhóm type trong hợp đồng kiến trúc của application module**. Nó không nhất thiết là một Java `interface`. Một nhóm có thể được tạo từ package được đánh dấu bằng `@NamedInterface`, hoặc từ các type được đánh dấu cùng tên.
+Keep in mind that **a named interface is a group of types in an application module's architectural contract**. It does not necessarily mean a Java `interface`. A group can be formed from a package marked with `@NamedInterface`, or from types marked with the same name.
 
-## 1. Mỗi module có default interface và named interface tường minh
+## 1. Each module has a default interface and explicit named interfaces
 
-Giả sử ứng dụng có module `inventory`:
+Suppose an application has an `inventory` module:
 
 ```text
 com.example.shop.inventory
@@ -20,21 +20,21 @@ com.example.shop.inventory
     └── StockRepository.java
 ```
 
-Theo quy ước mặc định:
+By default convention:
 
-- Các type nằm trực tiếp trong base package `com.example.shop.inventory` thuộc **unnamed interface** (default interface) của module.
-- Package `api` có thể được công khai thành named interface tên `api`.
-- Type `ReservationPolicy` có thể được đưa vào named interface tên `spi` bằng annotation đặt trực tiếp trên type.
-- Package `internal` không được công khai nếu không có khai báo named interface tương ứng.
+- Types located directly in the base package `com.example.shop.inventory` belong to the module's **unnamed interface** (default interface).
+- The `api` package can be exposed as a named interface named `api`.
+- The `ReservationPolicy` type can be placed into a named interface named `spi` via an annotation placed directly on the type.
+- The `internal` package is not exposed if there is no corresponding named interface declaration.
 
-Ví dụ, `inventory/api/package-info.java` khai báo:
+For example, `inventory/api/package-info.java` declares:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.example.shop.inventory.api;
 ```
 
-Và type có thể được gắn vào một named interface theo cách khác:
+And a type can be attached to a named interface in another way:
 
 ```java
 package com.example.shop.inventory.spi;
@@ -46,11 +46,11 @@ public interface ReservationPolicy {
 }
 ```
 
-Trong trường hợp đầu, annotation trên package đưa các type thuộc package `api` vào named interface `api`. Trong trường hợp thứ hai, annotation trên type đưa `ReservationPolicy` vào named interface `spi`. Các type được đánh dấu cùng tên sẽ được nhóm vào cùng named interface của module.
+In the first case, the package annotation places types in the `api` package into the `api` named interface. In the second case, the annotation on the type places `ReservationPolicy` into the `spi` named interface. Types marked with the same name are grouped into the same named interface of the module.
 
-## 2. Tìm module sở hữu type trước
+## 2. Find the owning module first
 
-Muốn biết một type thuộc named interface nào, trước hết cần xác định application module chứa type đó. `ApplicationModules.getModuleByType(Class<?>)` trả về `Optional<ApplicationModule>` tương ứng với module sở hữu type.
+To know which named interface a type belongs to, first identify the application module that contains the type. `ApplicationModules.getModuleByType(Class<?>)` returns an `Optional<ApplicationModule>` corresponding to the module owning the type.
 
 ```java
 import com.example.shop.ShopApplication;
@@ -66,13 +66,13 @@ Optional<ApplicationModule> owner =
         modules.getModuleByType(StockReservation.class);
 ```
 
-Nếu `owner` rỗng, Spring Modulith không tìm thấy application module chứa type trong mô hình hiện tại. Hãy kiểm tra package của type, application root package và chiến lược phát hiện module. Một type ở ngoài phạm vi module không thể được kết luận là thuộc named interface của một module.
+If `owner` is empty, Spring Modulith did not find an application module containing the type in the current model. Check the type's package, the application root package, and the module detection strategy. A type outside module scope cannot be concluded to belong to a module's named interface.
 
-Nếu tìm thấy module, ta có thể đọc các named interface mà module công khai bằng `ApplicationModule.getNamedInterfaces()`.
+If the module is found, you can read the named interfaces exposed by the module using `ApplicationModule.getNamedInterfaces()`.
 
-## 3. Dùng NamedInterface.contains(Class<?>) để xác định chính xác
+## 3. Use NamedInterface.contains(Class<?>) for exact identification
 
-API `NamedInterface` cung cấp `contains(Class<?>)`. Cách đáng tin cậy là duyệt các interface của module sở hữu và lọc những interface chứa chính type cần kiểm tra:
+The `NamedInterface` API provides `contains(Class<?>)`. A reliable approach is to stream the owning module's interfaces and filter for those containing the exact type being checked:
 
 ```java
 import com.example.shop.ShopApplication;
@@ -88,7 +88,7 @@ Class<?> candidateType = StockReservation.class;
 
 ApplicationModule owner = modules.getModuleByType(candidateType)
         .orElseThrow(() -> new IllegalArgumentException(
-                "Type không thuộc application module nào"));
+                "Type does not belong to any application module"));
 
 List<NamedInterface> matches = owner.getNamedInterfaces().stream()
         .filter(namedInterface -> namedInterface.contains(candidateType))
@@ -97,7 +97,7 @@ List<NamedInterface> matches = owner.getNamedInterfaces().stream()
 System.out.println("Module: " + owner.getName());
 
 if (matches.isEmpty()) {
-    System.out.println("Type không thuộc named interface được công khai nào.");
+    System.out.println("Type does not belong to any exposed named interface.");
 } else {
     for (NamedInterface namedInterface : matches) {
         String name = namedInterface.isUnnamed()
@@ -109,34 +109,34 @@ if (matches.isEmpty()) {
 }
 ```
 
-Đoạn mã thực hiện ba bước:
+The code snippet performs three steps:
 
-1. `getModuleByType(candidateType)` tìm module sở hữu type.
-2. `getNamedInterfaces().stream()` lấy các named interface của module đó.
-3. `contains(candidateType)` kiểm tra type có nằm trong từng interface hay không.
+1. `getModuleByType(candidateType)` finds the module owning the type.
+2. `getNamedInterfaces().stream()` retrieves that module's named interfaces.
+3. `contains(candidateType)` checks whether the type is inside each interface.
 
-`isUnnamed()` giúp phân biệt default interface với named interface được khai báo tường minh. Với default interface, không nên suy ra tên kỹ thuật từ display name của module; hãy kiểm tra bằng `isUnnamed()`.
+`isUnnamed()` distinguishes the default interface from explicitly declared named interfaces. For the default interface, do not infer a technical name from the module's display name; check using `isUnnamed()`.
 
-## 4. Diễn giải kết quả
+## 4. Interpreting the results
 
-Giả sử module `inventory` có ba nhóm API:
+Suppose the `inventory` module has three API groups:
 
-| Type cần kiểm tra | Vị trí khai báo | Kết quả mong đợi |
+| Type to check | Declaration location | Expected result |
 |---|---|---|
-| `StockAvailability` | Trực tiếp trong `com.example.shop.inventory` | Unnamed interface (default) |
-| `StockReservation` | Trong package được đánh dấu `@NamedInterface("api")` | Named interface `api` |
-| `ReservationPolicy` | Được đánh dấu `@NamedInterface("spi")` trên type | Named interface `spi` |
-| `StockRepository` | Trong `inventory.internal`, không có annotation công khai | Không thuộc named interface công khai nào |
+| `StockAvailability` | Directly in `com.example.shop.inventory` | Unnamed interface (default) |
+| `StockReservation` | In package marked `@NamedInterface("api")` | Named interface `api` |
+| `ReservationPolicy` | Marked `@NamedInterface("spi")` on the type | Named interface `spi` |
+| `StockRepository` | In `inventory.internal`, no public annotation | Does not belong to any exposed named interface |
 
-Hai trường hợp cuối cần được phân biệt cẩn thận: một type có thể thuộc module nhưng vẫn là internal. Nếu `getModuleByType()` tìm thấy module mà danh sách `matches` rỗng, điều đó thường cho biết type chưa nằm trong bất kỳ named interface nào được module công khai. Nó không có nghĩa type không tồn tại hoặc không thuộc module.
+The last two cases must be distinguished carefully: a type can belong to a module while still being internal. If `getModuleByType()` finds the module yet `matches` is empty, that usually indicates the type is not yet in any named interface exposed by the module. It does not mean the type does not exist or does not belong to the module.
 
-Nếu `getModuleByType()` không tìm thấy module, hãy kiểm tra xem type có nằm ngoài application root package, ở package không được phát hiện, hoặc bị loại khỏi mô hình bởi cấu hình discovery hay không.
+If `getModuleByType()` does not find the module, check whether the type lies outside the application root package, in an undiscovered package, or excluded from the model by discovery configuration.
 
-Thông thường một type được mong đợi nằm trong một named interface. Nếu danh sách `matches` có nhiều phần tử, hãy kiểm tra cách các package và type được đánh dấu, cũng như chiến lược phát hiện named interface tùy chỉnh; đừng tự chọn phần tử đầu tiên rồi bỏ qua các kết quả còn lại.
+Normally, a type is expected to belong to a single named interface. If the `matches` list has multiple elements, inspect how packages and types are marked as well as any custom named interface detection strategy; do not simply pick the first element and ignore the remaining results.
 
-## 5. Dùng kết quả để khai báo allowedDependencies
+## 5. Using the result to declare allowedDependencies
 
-Khi một module khác cần sử dụng type thuộc named interface, tên dependency phải trỏ tới đúng module và named interface. Ví dụ, nếu `orders` cần dùng `StockReservation` thuộc `inventory::api`, có thể khai báo trong `package-info.java` của `orders`:
+When another module needs to use a type belonging to a named interface, the dependency name must point to the right module and named interface. For example, if `orders` needs to use `StockReservation` in `inventory::api`, you can declare it in `orders`'s `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -145,13 +145,13 @@ Khi một module khác cần sử dụng type thuộc named interface, tên depe
 package com.example.shop.orders;
 ```
 
-Cú pháp `moduleName::namedInterfaceName` xác định chính xác hợp đồng mà module gọi được phép sử dụng. Nếu type nằm trong unnamed interface của `inventory`, dependency có thể được khai báo bằng tên module `inventory`.
+The `moduleName::namedInterfaceName` syntax specifies the exact contract that the calling module is allowed to use. If the type resides in `inventory`'s unnamed interface, the dependency can be declared using the module name `inventory`.
 
-Việc kiểm tra type trước giúp tránh khai báo nhầm `inventory::api` trong khi type thực tế nằm trong default interface, hoặc cho phép cả module khi bên gọi chỉ cần một nhóm API cụ thể.
+Checking the type beforehand avoids mistakenly declaring `inventory::api` when the type actually lives in the default interface, or granting access to the entire module when the caller only needs one specific API group.
 
-## 6. Kiểm tra named interface trong bài test kiến trúc
+## 6. Verifying named interfaces in architecture tests
 
-Ta có thể biến kỳ vọng về vị trí API thành kiểm thử để phát hiện khi ai đó di chuyển type hoặc thay đổi annotation:
+You can turn expectations about API placement into a test to catch when someone moves a type or changes an annotation:
 
 ```java
 package com.example.shop;
@@ -183,18 +183,18 @@ class NamedInterfaceTests {
 }
 ```
 
-Kiểm thử này xác nhận đồng thời type thuộc module `inventory`, interface có tên `api` và interface đó thực sự chứa type. Nếu chỉ kiểm tra `getName()` mà không gọi `contains()`, ta mới biết module có một interface tên `api`, chứ chưa biết type đang xét có thuộc interface ấy hay không.
+This test simultaneously verifies that the type belongs to the `inventory` module, the interface is named `api`, and that interface actually contains the type. If you only check `getName()` without calling `contains()`, you only know the module has an interface named `api`, not whether the type in question belongs to it.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| Named interface luôn là một Java `interface` | Đây là nhóm type công khai của module; có thể được tạo từ package hoặc các type được đánh dấu |
-| Mọi sub-package đều tự động là named interface | Sub-package mặc định là nội bộ cho đến khi được công khai bằng cơ chế phù hợp |
-| Type ở package gốc thuộc named interface có tên `api` | Type ở base package thuộc unnamed interface theo mặc định |
-| Chỉ cần xem tên package để kết luận type thuộc interface nào | Dùng `NamedInterface.contains(Class<?>)` để kiểm tra membership của chính type |
-| Không tìm thấy named interface nghĩa là type không thuộc module | Type có thể thuộc module nhưng vẫn là internal |
+| A named interface is always a Java `interface` | It is an exposed group of types in a module; it can be formed from a package or annotated types |
+| Every sub-package is automatically a named interface | Sub-packages are internal by default until exposed via an appropriate mechanism |
+| Types in the root package belong to a named interface named `api` | Types in the base package belong to the unnamed interface by default |
+| Looking at the package name alone is enough to know which interface a type belongs to | Use `NamedInterface.contains(Class<?>)` to check membership of the type itself |
+| Finding no named interface means the type does not belong to any module | The type can belong to a module while still being internal |
 
-Hãy bắt đầu bằng `getModuleByType()`, sau đó kiểm tra `getNamedInterfaces()` và `contains()`. Cách làm này cho biết rõ type thuộc module nào, được công khai qua named interface nào, hay vẫn là chi tiết nội bộ cần được giữ kín.
+Start with `getModuleByType()`, then check `getNamedInterfaces()` and `contains()`. This approach clearly tells you which module a type belongs to, which named interface exposes it, or whether it remains an internal detail that should stay encapsulated.
 
-Tài liệu API tham khảo: [ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html), [NamedInterfaces](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/NamedInterfaces.html) và [NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/NamedInterface.html).
+Reference API documentation: [ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html), [NamedInterfaces](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/NamedInterfaces.html), and [NamedInterface](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/NamedInterface.html).

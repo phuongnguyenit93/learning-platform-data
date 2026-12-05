@@ -1,20 +1,20 @@
-# Detection dựa trên package của lớp Spring Boot chính
+# Detection Based on the Main Spring Boot Class Package
 
-Spring Modulith dùng package của lớp ứng dụng Spring Boot làm điểm bắt đầu để phát hiện application module. Với chiến lược mặc định, mỗi package con trực tiếp của package này được nhận diện là một module. Vì vậy, vị trí package trong mã nguồn của lớp `@SpringBootApplication` quyết định phạm vi mà Spring Modulith xem xét khi xây dựng mô hình module.
+Spring Modulith uses the package of the Spring Boot application class as the starting point for detecting application modules. Under the default strategy, each direct sub-package of this package is recognized as a module. Therefore, the package location of the `@SpringBootApplication` class in the source code determines the scope Spring Modulith examines when building the module model.
 
-Ví dụ, nếu `ShopApplication` thuộc package `com.acme.shop`, các package `com.acme.shop.catalog`, `com.acme.shop.order` và `com.acme.shop.customer` sẽ được nhận diện thành các module. Nếu đặt lớp ứng dụng trong `com.acme.shop.bootstrap`, Spring Modulith lấy `com.acme.shop.bootstrap` làm root; các package `com.acme.shop.catalog` và `com.acme.shop.order` khi đó không còn là package con trực tiếp của root này.
+For example, if `ShopApplication` resides in the package `com.acme.shop`, the packages `com.acme.shop.catalog`, `com.acme.shop.order`, and `com.acme.shop.customer` will be recognized as modules. If the application class is placed in `com.acme.shop.bootstrap`, Spring Modulith takes `com.acme.shop.bootstrap` as the root; `com.acme.shop.catalog` and `com.acme.shop.order` are then no longer direct sub-packages of this root.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định root package từ lớp ứng dụng Spring Boot.
-- Dự đoán các module được phát hiện từ vị trí package của lớp ứng dụng.
-- Nhận biết lỗi đặt lớp ứng dụng quá sâu trong cây package.
-- Phân biệt package dùng để phát hiện module với phạm vi component scan của Spring Boot.
-- Bổ sung root package bằng `@Modulithic` và kiểm tra mô hình bằng `ApplicationModules`.
+- Identify the root package from the Spring Boot application class.
+- Predict the modules detected from the application class's package location.
+- Recognize the mistake of placing the application class too deep in the package tree.
+- Distinguish the package used for module detection from Spring Boot's component scan scope.
+- Add root packages using `@Modulithic` and verify the model with `ApplicationModules`.
 
-## 1. Package của lớp ứng dụng là root package
+## 1. The Application Class's Package Is the Root Package
 
-Một ứng dụng Spring Boot thường có lớp chính được đánh dấu `@SpringBootApplication`:
+A Spring Boot application typically has a main class annotated with `@SpringBootApplication`:
 
 ```java
 package com.acme.shop;
@@ -31,7 +31,7 @@ public class ShopApplication {
 }
 ```
 
-Trong ví dụ này, package của `ShopApplication` là `com.acme.shop`. Spring Modulith sử dụng package đó làm root package khi tạo mô hình từ lớp ứng dụng. Với detection strategy mặc định `directSubPackage`, các package con trực tiếp là những module được phát hiện.
+In this example, the package of `ShopApplication` is `com.acme.shop`. Spring Modulith uses that package as the root package when building the model from the application class. With the default `directSubPackage` detection strategy, the direct sub-packages are the detected modules.
 
 ```text
 com.acme.shop                         <- root package
@@ -48,13 +48,13 @@ com.acme.shop                         <- root package
     └── CustomerService.java
 ```
 
-Kết quả phát hiện là ba module `catalog`, `order` và `customer`. Tên module được xác định từ package module, nên package `com.acme.shop.order` có logical name là `order`.
+The detection result is three modules: `catalog`, `order`, and `customer`. The module name is derived from the module package, so `com.acme.shop.order` has the logical name `order`.
 
-Các package sâu hơn như `com.acme.shop.order.internal` thuộc module `order`. Chúng không tự trở thành module ngang hàng. Đây là lý do cấu trúc package nên phản ánh ranh giới nghiệp vụ ở cấp trực tiếp dưới root package.
+Deeper packages such as `com.acme.shop.order.internal` belong to the `order` module. They do not automatically become sibling modules. This is why the package structure should reflect business boundaries directly beneath the root package.
 
-## 2. Điều gì xảy ra nếu lớp ứng dụng nằm quá sâu?
+## 2. What Happens If the Application Class Is Placed Too Deep?
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 com.acme.shop
@@ -64,7 +64,7 @@ com.acme.shop
     └── ShopApplication.java
 ```
 
-Lớp `ShopApplication` khai báo:
+The `ShopApplication` class declares:
 
 ```java
 package com.acme.shop.bootstrap;
@@ -75,13 +75,13 @@ public class ShopApplication {
 }
 ```
 
-Root package mà Spring Modulith lấy từ lớp ứng dụng lúc này là `com.acme.shop.bootstrap`. Theo chiến lược `directSubPackage`, Spring Modulith tìm các package con trực tiếp bên dưới root đó. `catalog` và `order` là package ngang hàng với `bootstrap`, nên không được phát hiện như module con của root `com.acme.shop.bootstrap`.
+The root package Spring Modulith derives from the application class is now `com.acme.shop.bootstrap`. Under the `directSubPackage` strategy, Spring Modulith searches for direct sub-packages beneath that root. `catalog` and `order` are sibling packages alongside `bootstrap`, so they are not detected as child modules of the `com.acme.shop.bootstrap` root.
 
-Để ứng dụng có mô hình dễ dự đoán, hãy đặt lớp ứng dụng ở package chung phía trên các module:
+For a predictable application model, place the application class in the shared package above the modules:
 
 ```text
 com.acme.shop
-├── ShopApplication.java              <- đặt lớp ứng dụng tại đây
+├── ShopApplication.java              <- place the application class here
 ├── bootstrap
 │   └── StartupConfiguration.java
 ├── catalog
@@ -89,13 +89,13 @@ com.acme.shop
 └── customer
 ```
 
-Nếu có lý do kiến trúc khiến lớp ứng dụng phải nằm trong package riêng, hãy chủ động cấu hình root package bổ sung thay vì giả định Spring Modulith sẽ tự suy ra package cha.
+If an architectural reason requires the application class to reside in a separate package, proactively configure additional root packages instead of assuming Spring Modulith will automatically infer the parent package.
 
-## 3. Tên package Java quyết định cấu trúc, không phải tên thư mục hiển thị
+## 3. Java Package Names Determine Structure, Not Displayed Folder Names
 
-Java xác định package bằng khai báo `package` trong mã nguồn. Trong dự án thông thường, đường dẫn thư mục phản ánh tên package, nhưng điều Spring Modulith phân tích là package của các kiểu được biên dịch.
+Java determines packages by the `package` declaration in source code. In a standard project, directory paths mirror package names, yet what Spring Modulith analyzes are the packages of compiled types.
 
-Ví dụ:
+For example:
 
 ```java
 package com.acme.shop.order;
@@ -104,15 +104,15 @@ public class OrderService {
 }
 ```
 
-Kiểu này thuộc `com.acme.shop.order`, bất kể tên file là `OrderService.java` và được lưu trong source set nào. Để việc phát hiện module rõ ràng, hãy duy trì sự nhất quán giữa khai báo package và cấu trúc thư mục nguồn.
+This type belongs to `com.acme.shop.order`, regardless of whether the file is named `OrderService.java` and which source set it is stored in. To keep module detection clear, maintain consistency between `package` declarations and the source directory structure.
 
-Đừng đặt lớp `@SpringBootApplication` trong package mặc định hoặc một package quá rộng như `com`. Root quá rộng có thể khiến nhiều namespace không liên quan bị đưa vào phạm vi phân tích; root quá sâu có thể bỏ sót các module nghiệp vụ là package ngang hàng. Hãy chọn package gốc thể hiện ranh giới của đúng một ứng dụng.
+Do not place the `@SpringBootApplication` class in the default package or an overly broad package such as `com`. An overly broad root can pull unrelated namespaces into the analysis scope; an overly deep root can miss business modules that are sibling packages. Choose a root package that expresses the boundary of a single application.
 
-## 4. Root package của Modulith và component scan là hai khái niệm riêng
+## 4. Modulith Root Package and Component Scan Are Two Separate Concepts
 
-`@SpringBootApplication` cũng kích hoạt component scan của Spring Boot. Theo mặc định, Spring Boot quét package của lớp ứng dụng và các package con để tìm bean. Thuộc tính `scanBasePackages` có thể thay đổi phạm vi component scan.
+`@SpringBootApplication` also activates Spring Boot's component scan. By default, Spring Boot scans the application class's package and its sub-packages for beans. The `scanBasePackages` attribute can alter the component scan scope.
 
-Ví dụ:
+For example:
 
 ```java
 @SpringBootApplication(scanBasePackages = {
@@ -123,22 +123,22 @@ public class ShopApplication {
 }
 ```
 
-Khai báo trên điều chỉnh nơi Spring Boot tìm component. Nó không nên được xem là cách khai báo root package bổ sung cho mô hình Spring Modulith. Spring Modulith có cấu hình riêng cho việc đó qua `@Modulithic(additionalPackages = ...)`.
+The declaration above adjusts where Spring Boot looks for components. It should not be treated as a way to declare additional root packages for the Spring Modulith model. Spring Modulith provides its own configuration for that via `@Modulithic(additionalPackages = ...)`.
 
-Phân biệt trách nhiệm:
+Distinguishing responsibilities:
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| Package của `ShopApplication` | Root package mặc định để Spring Modulith phát hiện module |
-| `@SpringBootApplication(scanBasePackages = ...)` | Các package Spring Boot quét để tìm component |
-| `@Modulithic(additionalPackages = ...)` | Các root package bổ sung được đưa vào mô hình Spring Modulith |
-| `spring.modulith.detection-strategy` | Cách chọn module base package bên trong các root package |
+| Package of `ShopApplication` | Default root package for Spring Modulith module detection |
+| `@SpringBootApplication(scanBasePackages = ...)` | Packages Spring Boot scans to find components |
+| `@Modulithic(additionalPackages = ...)` | Additional root packages included in the Spring Modulith model |
+| `spring.modulith.detection-strategy` | How module base packages are selected inside root packages |
 
-Việc bean được Spring component scan tìm thấy không tự động chứng minh package đó đã được nhận diện là một application module. Hãy kiểm tra mô hình Modulith riêng biệt.
+A bean being found by Spring component scan does not automatically prove that its package has been recognized as an application module. Inspect the Modulith model separately.
 
-## 5. Bổ sung root package bằng `@Modulithic`
+## 5. Adding Root Packages with `@Modulithic`
 
-Khi ứng dụng cần phân tích thêm một namespace độc lập, bạn có thể dùng `@Modulithic` trên lớp ứng dụng:
+When an application needs to analyze an additional independent namespace, you can use `@Modulithic` on the application class:
 
 ```java
 package com.acme.shop;
@@ -152,9 +152,9 @@ public class ShopApplication {
 }
 ```
 
-Trong cấu hình này, `com.acme.shop` vẫn là root lấy từ package của lớp ứng dụng; `com.acme.shared` được bổ sung như một root package khác cho việc phân tích Modulith. Các package con của từng root được xử lý theo detection strategy đang sử dụng.
+In this configuration, `com.acme.shop` remains the root taken from the application class's package; `com.acme.shared` is added as another root package for Modulith analysis. Sub-packages of each root are processed according to the active detection strategy.
 
-Bạn có thể chỉ định nhiều package bổ sung:
+You can specify multiple additional packages:
 
 ```java
 @Modulithic(additionalPackages = {
@@ -166,11 +166,11 @@ public class ShopApplication {
 }
 ```
 
-Chỉ thêm những root package thực sự thuộc phạm vi kiến trúc cần kiểm tra. Nếu một namespace chỉ chứa thư viện dùng chung và không phải application module, hãy cân nhắc cơ chế shared modules hoặc cách tổ chức phù hợp với mục đích thay vì biến mọi package thành module nghiệp vụ.
+Only add root packages that truly belong to the architectural scope to be verified. If a namespace contains only shared libraries and is not an application module, consider the shared modules mechanism or an organization suited to that purpose rather than turning every package into a business module.
 
-## 6. Chọn đúng lớp khi tạo `ApplicationModules`
+## 6. Choosing the Right Class When Creating `ApplicationModules`
 
-Trong bài kiểm tra kiến trúc, lớp truyền vào `ApplicationModules.of(...)` xác định ứng dụng mà mô hình được xây dựng từ đó:
+In an architectural test, the class passed to `ApplicationModules.of(...)` determines the application from which the model is built:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -185,9 +185,9 @@ class ModularityTests {
 }
 ```
 
-Hãy truyền lớp ứng dụng chính của ứng dụng đang kiểm tra. Nếu truyền nhầm một lớp cấu hình nằm sâu trong package `com.acme.shop.bootstrap`, package đó có thể trở thành điểm bắt đầu của mô hình được tạo từ lớp ấy, dẫn đến kết quả phát hiện khác với mô hình dự kiến.
+Pass the main application class of the application under test. If you accidentally pass a configuration class nestled deep inside `com.acme.shop.bootstrap`, that package can become the starting point of the model built from that class, leading to detection results that differ from the intended model.
 
-Để quan sát module được phát hiện trước khi xác minh:
+To observe discovered modules before verifying:
 
 ```java
 var modules = ApplicationModules.of(ShopApplication.class);
@@ -195,27 +195,27 @@ modules.forEach(System.out::println);
 modules.verify();
 ```
 
-Khi đọc kết quả, đối chiếu logical name và base package của từng module với cây package thực tế. Nếu module bị thiếu, hãy kiểm tra package của lớp ứng dụng, detection strategy và cấu hình `additionalPackages` trước khi chỉnh sửa metadata của từng module.
+When reading the output, match the logical name and base package of each module against the actual package tree. If a module is missing, check the application class's package, the detection strategy, and `additionalPackages` configuration before editing individual module metadata.
 
-## 7. Checklist thiết kế package cho lớp ứng dụng
+## 7. Package Design Checklist for the Application Class
 
-Khi khởi tạo hoặc tái cấu trúc ứng dụng Spring Modulith, hãy kiểm tra:
+When initializing or refactoring a Spring Modulith application, check:
 
-1. Lớp `@SpringBootApplication` nằm trong package gốc chung của ứng dụng.
-2. Mỗi module nghiệp vụ là package con trực tiếp của root theo chiến lược mặc định.
-3. Các package sâu hơn được tổ chức bên trong module sở hữu chúng.
-4. Không nhầm `scanBasePackages` với root package của Spring Modulith.
-5. Root package độc lập bổ sung được khai báo bằng `@Modulithic(additionalPackages = ...)` khi cần.
-6. Bài kiểm tra dùng đúng lớp ứng dụng trong `ApplicationModules.of(...)`.
-7. `ApplicationModules.verify()` chạy trong bộ kiểm tra kiến trúc của dự án.
+1. The `@SpringBootApplication` class resides in the application's common root package.
+2. Each business module is a direct sub-package of the root under the default strategy.
+3. Deeper packages are organized inside the module that owns them.
+4. `scanBasePackages` is not confused with Spring Modulith's root package.
+5. Additional independent root packages are declared via `@Modulithic(additionalPackages = ...)` when needed.
+6. Tests pass the right application class to `ApplicationModules.of(...)`.
+7. `ApplicationModules.verify()` runs in the project's architectural test suite.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-Package của lớp ứng dụng Spring Boot là root package mặc định để Spring Modulith phát hiện module. Với chiến lược `directSubPackage`, các package con trực tiếp của root là application module; package con sâu hơn thuộc module cha. Đặt lớp ứng dụng quá sâu có thể khiến các module nghiệp vụ nằm ngoài phạm vi phát hiện. `scanBasePackages` điều khiển component scan của Spring Boot, còn `@Modulithic(additionalPackages = ...)` bổ sung root package cho mô hình Modulith. Luôn tạo mô hình bằng đúng lớp ứng dụng và xác minh kết quả bằng `ApplicationModules.verify()`.
+The package of the Spring Boot application class is the default root package for Spring Modulith module detection. Under the `directSubPackage` strategy, direct sub-packages of the root are application modules; deeper sub-packages belong to their parent module. Placing the application class too deep can leave business modules outside the detection scope. `scanBasePackages` controls Spring Boot component scanning, whereas `@Modulithic(additionalPackages = ...)` adds root packages to the Modulith model. Always construct the model using the proper application class and verify the results with `ApplicationModules.verify()`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules)
 - [Spring Modulith Fundamentals – Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.detection)
 - [Spring Modulith API – `@Modulithic`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/Modulithic.html)
-- [Spring Boot – `@SpringBootApplication` và component scan](https://docs.spring.io/spring-boot/reference/using/using-the-springbootapplication-annotation.html)
+- [Spring Boot – `@SpringBootApplication` and component scan](https://docs.spring.io/spring-boot/reference/using/using-the-springbootapplication-annotation.html)

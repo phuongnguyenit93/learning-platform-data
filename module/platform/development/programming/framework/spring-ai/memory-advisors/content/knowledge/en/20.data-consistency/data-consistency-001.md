@@ -1,84 +1,84 @@
-# Phân biệt an toàn luồng với tính nguyên tử của đọc, sửa và ghi
+# Distinguishing Thread Safety from Atomicity of Read, Modify, and Write
 
-Trong một ứng dụng trợ lý AI, hai yêu cầu có thể cùng cập nhật **một conversation ID**. Chẳng hạn người dùng gửi hai tin nhắn gần như đồng thời từ hai tab, hoặc một luồng streaming bị đăng ký lại khi retry. Ngay cả khi **ChatMemoryRepository** dùng cấu trúc dữ liệu an toàn luồng như `ConcurrentHashMap`, lịch sử cuối cùng **vẫn có thể bị mất cập nhật** nếu quy trình gồm nhiều bước riêng biệt: **đọc lịch sử → sửa danh sách → ghi lại**.
+In an AI assistant application, two requests can update **the same conversation ID** concurrently. For example, a user might send two messages nearly simultaneously from two tabs, or a streaming flow might be re-subscribed on retry. Even when **ChatMemoryRepository** uses a thread-safe data structure such as `ConcurrentHashMap`, the final history **can still suffer lost updates** if the workflow consists of multiple separate steps: **read history → modify list → write back**.
 
-Bài học thuộc chương **Nhất quán dữ liệu** của module **SPRING_AI_MEMORY_ADVISORS**. Module hướng dẫn quản lý ngữ cảnh bằng **ChatMemory**, **ChatMemoryRepository**, các **Advisor** gắn với **ChatClient**, cửa sổ thông điệp, truy xuất bộ nhớ ngữ nghĩa với **Vector Store**, cùng các vấn đề quyền riêng tư, chi phí và tính nhất quán. Bài này tập trung vào ranh giới giữa **thread safety ở từng thao tác** và **atomicity của cả một phép cập nhật logic**, từ bộ nhớ RAM đến database nhiều instance.
+This lesson belongs to the **Data Consistency** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module covers context management with **ChatMemory**, **ChatMemoryRepository**, **Advisors** attached to **ChatClient**, message windows, semantic memory retrieval with **Vector Store**, as well as privacy, cost, and consistency issues. This lesson focuses on the boundary between **thread safety of individual operations** and **atomicity of an entire logical update**, from in-memory stores to multi-instance databases.
 
-> **Quy tắc then chốt:** “Mỗi lệnh gọi repository đều an toàn khi có nhiều thread” **không suy ra** “toàn bộ lượt đọc, sửa, ghi qua nhiều lệnh là nguyên tử”. Muốn ngăn lost update, phải có một cơ chế đồng bộ hóa hoặc kiểm soát cạnh tranh **bao phủ đúng đơn vị dữ liệu và toàn bộ phép biến đổi**.
+> **Key rule:** "Every repository call is safe under multiple threads" **does not imply** "the entire read, modify, write cycle across multiple calls is atomic." To prevent lost updates, you must have a synchronization or concurrency-control mechanism **covering the right unit of data and the entire transformation**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thread safety**, **atomicity**, **visibility**, **isolation**, **ordering**, **idempotency** và **durability**.
-2. Vẽ lịch thực thi làm xuất hiện lỗi **lost update** khi hai request cùng đọc một snapshot.
-3. Giải thích tại sao `ConcurrentHashMap.get()` và `put()` đều thread-safe nhưng tổ hợp `get → modify → put` không tự thành một transaction.
-4. Sử dụng `ConcurrentHashMap.compute(...)` với dữ liệu bất biến để thực hiện cập nhật nguyên tử **theo một key trong một JVM**.
-5. Phân biệt **khóa trong một tiến trình** với giải pháp đa instance như **database transaction, row lock, optimistic locking/CAS, serialization theo conversation ID**.
-6. Giải thích giới hạn của `ChatMemoryRepository` và `MessageWindowChatMemory` trong một pipeline ChatClient có nhiều lượt đồng thời.
-7. Xây ví dụ **versioned update** bảo vệ dữ liệu và nhận diện lỗi tranh chấp.
-8. Phân biệt **thứ tự nhận request**, **thứ tự phản hồi AI**, **thứ tự commit** và **thứ tự message hiển thị**.
-9. Viết unit test tái hiện mất cập nhật có kiểm soát, rồi kiểm thử giải pháp nguyên tử.
-10. Xây chiến lược chống ghi trùng khi **streaming, retry, tool calling, xóa dữ liệu** hoặc lưu ra nhiều backend.
+1. Distinguish **thread safety**, **atomicity**, **visibility**, **isolation**, **ordering**, **idempotency**, and **durability**.
+2. Draw an execution schedule that exposes a **lost update** bug when two requests read the same snapshot.
+3. Explain why `ConcurrentHashMap.get()` and `put()` are both thread-safe yet the combination `get → modify → put` does not automatically form a transaction.
+4. Use `ConcurrentHashMap.compute(...)` with immutable data to perform atomic updates **per key within a single JVM**.
+5. Distinguish **in-process locking** from multi-instance solutions such as **database transactions, row locks, optimistic locking/CAS, and serialization by conversation ID**.
+6. Explain the limitations of `ChatMemoryRepository` and `MessageWindowChatMemory` in a ChatClient pipeline with multiple concurrent turns.
+7. Build a **versioned update** example that protects data and detects contention errors.
+8. Distinguish **request arrival order**, **AI response order**, **commit order**, and **displayed message order**.
+9. Write unit tests that deterministically reproduce a lost update, then test the atomic solution.
+10. Design strategies to prevent duplicate writes during **streaming, retries, tool calling, data deletion**, or multi-backend persistence.
 
-Kiến thức đầu vào: Java, Spring Boot, Concurrent Collections, ChatClient, ChatMemory và căn bản về SQL transaction.
+Prerequisites: Java, Spring Boot, Concurrent Collections, ChatClient, ChatMemory, and SQL transaction fundamentals.
 
-## 2. Bối cảnh: một conversation được nhiều request sử dụng
+## 2. Context: One Conversation Used by Multiple Requests
 
-Một ChatClient có thể gắn `MessageChatMemoryAdvisor`, dùng `MessageWindowChatMemory` để chỉ giữ một số thông điệp gần nhất:
+A ChatClient can attach `MessageChatMemoryAdvisor`, using `MessageWindowChatMemory` to keep only a certain number of recent messages:
 
 ~~~mermaid
 flowchart TD
-    A["Request A: USER hỏi câu 1"] --> C["ChatClient + Memory Advisor"]
-    B["Request B: USER hỏi câu 2"] --> C
+    A["Request A: USER asks question 1"] --> C["ChatClient + Memory Advisor"]
+    B["Request B: USER asks question 2"] --> C
     C --> M["MessageWindowChatMemory"]
     M --> R[("ChatMemoryRepository<br/>conversation ID → Message list")]
     C --> L["ChatModel"]
 ~~~
 
-Giả sử cả A và B được phép sử dụng cùng conversation ID. Một hoặc hai request có thể đọc một lịch sử giống nhau, gọi ChatModel với prompt riêng, rồi ghi thêm thông điệp. Nếu kết quả AI hoàn tất không theo thứ tự request đến, lịch sử có thể **không tương ứng với thứ tự người dùng nhìn thấy**.
+Suppose both A and B are authorized to use the same conversation ID. Two or more requests may read the exact same history, call ChatModel with their own prompts, and then append messages. If the AI results finish out of request arrival order, the stored history may **not match the order the user expects to see**.
 
-**Điều cần đánh giá không chỉ là collection có bị lỗi hay không.** Cần kiểm tra mỗi lượt đã ghi đủ message chưa, có mất một lượt không, các message còn đúng thứ tự không, và một lượt có bị thực thi hoặc lưu hai lần không.
+**What needs to be evaluated is not just whether the collection throws an error.** You must verify whether each turn persisted all its messages, whether any turn was lost, whether messages remain in the right order, and whether a turn was executed or saved twice.
 
-## 3. Các khái niệm không được đánh đồng
+## 3. Concepts That Must Not Be Conflated
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question It Answers | Example |
 |---|---|---|
-| **Thread safety** | Nhiều thread gọi API đồng thời có làm hỏng trạng thái/cấu trúc và vi phạm hợp đồng của API không? | Một `ConcurrentHashMap` có thể cho phép get/put đồng thời |
-| **Atomicity** | Một phép biến đổi logic có được xem như một bước không thể quan sát trạng thái trung gian không? | “Thêm đúng một message vào lịch sử” là một thao tác nguyên tử |
-| **Visibility** | Khi một thread cập nhật, thread khác có nhìn thấy giá trị phù hợp theo Java Memory Model không? | `volatile`, khóa và collection concurrent tạo quan hệ đồng bộ |
-| **Isolation** | Các transaction đồng thời có nhìn thấy thay đổi của nhau ở mức nào? | `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` |
-| **Ordering** | Sự kiện có được sắp theo một thứ tự xác định và được giữ khi lưu không? | `turn_sequence` cho mỗi conversation |
-| **Idempotency** | Thử lại cùng một lượt logic có tạo thêm tác động không mong muốn không? | Hai HTTP retries với cùng `turnId` không nhân đôi message |
-| **Durability** | Dữ liệu đã commit có sống qua restart và lỗi máy chủ không? | JDBC/DB persistent so với kho RAM |
-| **Application consistency** | Các bất biến nghiệp vụ còn đúng sau khi xử lý cạnh tranh không? | Mỗi lượt chỉ có một kết quả cuối được công nhận |
+| **Thread safety** | Can multiple threads calling an API concurrently corrupt internal state/structure and violate the API contract? | A `ConcurrentHashMap` safely allows concurrent get/put calls |
+| **Atomicity** | Is a logical transformation treated as a single indivisible step where intermediate states cannot be observed? | "Append exactly one message to history" as an atomic operation |
+| **Visibility** | When one thread updates a value, do other threads see a consistent value under the Java Memory Model? | `volatile`, locks, and concurrent collections establish happens-before relationships |
+| **Isolation** | To what extent do concurrent transactions observe each other's uncommitted or concurrent changes? | `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` |
+| **Ordering** | Are events assigned a deterministic order and preserved when persisted? | `turn_sequence` per conversation |
+| **Idempotency** | Does retrying the same logical turn produce unwanted additional side effects? | Two HTTP retries with the same `turnId` do not duplicate messages |
+| **Durability** | Does committed data survive process restarts and server crashes? | Persistent JDBC/DB storage vs. in-memory store |
+| **Application consistency** | Do business invariants still hold after handling concurrency? | Each turn has only one accepted final outcome |
 
-Một hệ thống có thể **thread-safe nhưng không atomic ở tầng nghiệp vụ**. Ngược lại, một SQL `UPDATE` có thể là nguyên tử trên một row nhưng nếu API nhận nhầm conversation ID của người khác thì **vẫn sai về phân quyền**.
+A system can be **thread-safe yet not atomic at the business level**. Conversely, a SQL `UPDATE` may be atomic on a single row, yet if the API accepts someone else's conversation ID by mistake, it **still fails authorization**.
 
-### 3.1. Thread-safe không nhất thiết là linearizable toàn bộ workflow
+### 3.1. Thread-Safe Does Not Automatically Make the Whole Workflow Linearizable
 
-Một operation **linearizable** có thể được xem như xảy ra tại một thời điểm giữa lúc bắt đầu và kết thúc. Nhiều concurrent collection cung cấp hợp đồng nguyên tử cho **các phương thức cụ thể**, chẳng hạn `ConcurrentHashMap.compute` trên một key. Nhưng một workflow gồm **nhiều phương thức liên tiếp** không tự có một điểm linearization chung.
+A **linearizable** operation can be viewed as taking effect at a single point in time between its invocation and completion. Many concurrent collections provide atomic contracts for **specific individual methods**, such as `ConcurrentHashMap.compute` on a single key. However, a workflow made of **multiple consecutive method calls** does not automatically share a single linearization point.
 
-Ngay cả khi `get()`, `put()` và `remove()` đều có hành vi đúng riêng lẻ, caller vẫn có thể mắc lỗi nếu:
+Even when `get()`, `put()`, and `remove()` each behave properly on their own, the caller can still introduce bugs if it does:
 
 ~~~text
 1. get(key)
-2. thay đổi giá trị trong một biến cục bộ
-3. put(key, giá trị mới)
+2. modify the value in a local variable
+3. put(key, newValue)
 ~~~
 
-Đây chính là chỗ dễ nhầm khi ứng dụng tự tùy biến ChatMemoryRepository.
+This is exactly where developers get tripped up when customizing ChatMemoryRepository.
 
-## 4. Lost update: hai request cùng đọc một snapshot
+## 4. Lost Update: Two Requests Reading the Same Snapshot
 
-Ban đầu:
+Initially:
 
 ~~~text
 Conversation c-01:
   [U1, A1]
 ~~~
 
-Hai request A và B cùng muốn thêm một UserMessage:
+Two requests A and B both want to append a UserMessage:
 
 ~~~mermaid
 sequenceDiagram
@@ -91,36 +91,36 @@ sequenceDiagram
     B->>B: nextB = [U1,A1,UB]
     A->>R: save(c-01,nextA)
     B->>R: save(c-01,nextB)
-    Note over R: Nếu save thay snapshot,<br/>kết quả có thể chỉ còn UB
+    Note over R: If save replaces the snapshot,<br/>the result may only contain UB
 ~~~
 
-Nếu repository dùng kiểu **thay thế toàn bộ snapshot**, kết quả cuối có thể là:
+If the repository uses **full-snapshot replacement**, the final result can be:
 
 ~~~text
-Mong đợi:
-  [U1, A1, UA, UB]    (hoặc UB, UA theo quy tắc thứ tự)
+Expected:
+  [U1, A1, UA, UB]    (or UB, UA depending on ordering rules)
 
-Thực tế có thể:
-  [U1, A1, UB]        (UA bị mất)
+Actual possible result:
+  [U1, A1, UB]        (UA is lost)
 ~~~
 
-Đây là **lịch thực thi minh họa lost update**, không phải khẳng định mọi backend `ChatMemoryRepository.saveAll(...)` luôn thay snapshot hoặc luôn mất message. Một backend append độc lập, một transaction có kiểm soát hoặc một thiết kế event log có thể có hành vi khác. Bài học nằm ở **tổ hợp read–modify–write do ứng dụng thực hiện** khi không có cơ chế đồng bộ.
+This is an **execution schedule illustrating a lost update**, not a claim that every `ChatMemoryRepository.saveAll(...)` backend always replaces snapshots or always loses messages. An append-only backend, a guarded transaction, or an event-log design may behave differently. The lesson lies in the **application-level read–modify–write sequence** without synchronization.
 
-### 4.1. Vì sao lỗi khó phát hiện?
+### 4.1. Why Is This Bug Hard to Spot?
 
-Ứng dụng có thể:
+The application may:
 
-- không có exception, vì cả hai lần ghi đều hợp lệ ở mức API;
-- trả hai câu trả lời đúng cho hai HTTP request riêng biệt;
-- chỉ mất một message trong history ở lượt tiếp theo;
-- phát hiện lỗi sau khi người dùng nói “Bạn vừa quên câu hỏi của tôi”;
-- chỉ gặp khi có tải hoặc request thực thi chồng lấn, khó tái hiện khi debug tuần tự.
+- throw no exceptions, because both writes are valid at the API level;
+- return two valid answers to two separate HTTP requests;
+- only miss one message in history on the subsequent turn;
+- surface only when a user says "You just forgot my previous question";
+- occur only under load or overlapping requests, making it hard to reproduce in sequential debugging.
 
-**Đọc lại repository sau một lượt** là cần thiết để phát hiện lịch sử mất message, nhưng vẫn nên có test chủ động ép hai request cùng đọc một trạng thái ban đầu.
+**Re-reading the repository after a turn** is necessary to spot missing messages in history, and you should still write proactive tests that force two requests to read the same initial state.
 
-## 5. Ví dụ Java: ConcurrentHashMap vẫn có thể mất cập nhật
+## 5. Java Example: ConcurrentHashMap Can Still Lose Updates
 
-Đây là ví dụ thuần Java, không phụ thuộc Spring AI, để nhìn rõ cơ chế:
+Here is a pure Java example, without Spring AI dependencies, to show the mechanism clearly:
 
 ~~~java
 import java.util.ArrayList;
@@ -133,13 +133,13 @@ public final class UnsafeHistoryStore {
             new ConcurrentHashMap<>();
 
     public void append(String conversationId, String message) {
-        // get() thread-safe ...
+        // get() is thread-safe ...
         List<String> snapshot = new ArrayList<>(
                 history.getOrDefault(conversationId, List.of()));
 
-        snapshot.add(message); // thay đổi bản sao cục bộ
+        snapshot.add(message); // mutates a local copy
 
-        // ... put() cũng thread-safe, nhưng cả chuỗi KHÔNG atomic.
+        // ... put() is also thread-safe, but the whole sequence is NOT atomic.
         history.put(conversationId, List.copyOf(snapshot));
     }
 
@@ -149,36 +149,36 @@ public final class UnsafeHistoryStore {
 }
 ~~~
 
-Nếu hai thread cùng chạy `append("c-01", ...)`, chúng có thể cùng lấy danh sách trước khi bất kỳ thread nào ghi lại. Kết quả là **mỗi thread ghi một danh sách hợp lệ**, nhưng lần ghi sau vô tình loại bỏ message do lần trước thêm.
+If two threads run `append("c-01", ...)` concurrently, both can retrieve the list before either writes back. As a result, **each thread writes a valid list**, yet the second write inadvertently drops the message added by the first.
 
-**Điểm tích cực:** ví dụ tạo bản sao và lưu `List.copyOf`, nên không chia sẻ một `ArrayList` mutable giữa các thread. Cấu trúc Map không bị hỏng, nhưng **logic cập nhật vẫn sai**. Đây là minh họa rõ nhất cho sự khác biệt giữa **an toàn cấu trúc dữ liệu** và **nguyên tử ở mức nghiệp vụ**.
+**The good part:** the example copies the list and stores `List.copyOf`, so no mutable `ArrayList` is shared across threads. The Map structure is not corrupted, yet **the update logic is still wrong**. This is the clearest illustration of the difference between **data-structure safety** and **business-level atomicity**.
 
-### 5.1. Dùng synchronizedList hay volatile có đủ không?
+### 5.1. Are synchronizedList or volatile Enough?
 
-Không tự động:
+Not automatically:
 
 ~~~java
-// Chỉ làm biến tham chiếu có visibility, không làm phép cộng nguyên tử:
+// Only provides visibility for the reference/variable, not atomic increment:
 volatile int count = 0;
-// count++ vẫn gồm đọc, tính toán, ghi.
+// count++ still consists of read, compute, write.
 ~~~
 
-Tương tự, `Collections.synchronizedList(...)` đồng bộ từng lời gọi `list.add` hoặc `list.get`, nhưng **lặp và sửa qua nhiều lời gọi** vẫn cần vùng khóa thống nhất theo hợp đồng của collection.
+Similarly, `Collections.synchronizedList(...)` synchronizes individual `list.add` or `list.get` calls, but **iterating and modifying across multiple calls** still requires a unified lock block according to the collection's contract.
 
-Ví dụ counter:
+Counter example:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
 
 AtomicInteger counter = new AtomicInteger();
-int value = counter.incrementAndGet(); // một phép tăng atomic
+int value = counter.incrementAndGet(); // a single atomic increment
 ~~~
 
-`AtomicInteger.incrementAndGet()` giải quyết phép tăng đơn giản, nhưng **không làm cho ChatMemoryRepository.read → ChatModel.call → save trở thành một giao dịch nguyên tử**.
+`AtomicInteger.incrementAndGet()` solves a simple counter increment, but it **does not turn ChatMemoryRepository.read → ChatModel.call → save into an atomic transaction**.
 
-## 6. Cách sửa trong một JVM: ConcurrentHashMap.compute
+## 6. How to Fix It in a Single JVM: ConcurrentHashMap.compute
 
-Với kho RAM do ứng dụng tự xây, `ConcurrentHashMap.compute(key, fn)` cho phép **tính và thay giá trị của một key nguyên tử** theo hợp đồng Java:
+For a custom in-memory store, `ConcurrentHashMap.compute(key, fn)` lets you **compute and replace the value for a single key atomically** per Java's contract:
 
 ~~~java
 import java.util.ArrayList;
@@ -205,31 +205,31 @@ public final class AtomicInMemoryHistoryStore {
 }
 ~~~
 
-Ưu điểm của ví dụ:
+Advantages of this approach:
 
-1. Mọi thao tác cập nhật trên **cùng key** qua `compute` được thực thi nguyên tử theo hợp đồng của `ConcurrentHashMap`.
-2. Hàm remapping làm việc ngắn, chỉ tạo danh sách mới và trả về trạng thái, không gọi ChatModel hoặc I/O.
-3. Danh sách trả về là **bất biến ở giao diện**, tránh một thread bí mật sửa chung `ArrayList` sau khi đã put.
-4. Các key conversation khác nhau có thể được xử lý đồng thời, phù hợp phân vùng tự nhiên theo ID.
+1. Every update on the **same key** via `compute` executes atomically according to `ConcurrentHashMap`'s contract.
+2. The remapping function does minimal work—creating a new list and returning the next state—without calling ChatModel or performing I/O.
+3. The returned list is **immutable at the interface**, preventing another thread from secretly mutating a shared `ArrayList` after it has been stored.
+4. Different conversation keys can be processed concurrently, naturally partitioning by ID.
 
-**Không làm những việc sau trong compute:** gọi mạng, truy vấn database chậm, gọi model AI, thay đổi chính Map từ bên trong hàm remapping hoặc giữ một tài nguyên blocking lâu. Các thao tác cập nhật khác trên Map có thể bị chặn trong thời gian remapping.
+**Do not do the following inside `compute`:** make network calls, run slow database queries, invoke an AI model, mutate the same Map from inside the remapping function, or hold a long blocking resource. Other updates on the Map may be blocked for the duration of remapping.
 
-### 6.1. Giới hạn của compute
+### 6.1. Limitations of compute
 
-`compute` chỉ bảo vệ **một instance Map bên trong một JVM**. Nếu ứng dụng có hai pod:
+`compute` only protects **a single Map instance inside one JVM**. If the application runs two pods:
 
 ~~~text
 Pod A: ConcurrentHashMap A
 Pod B: ConcurrentHashMap B
 ~~~
 
-thì **hai Map là hai trạng thái độc lập**. Chúng không chia sẻ lịch sử; `compute` không cung cấp đồng bộ liên tiến trình. Nếu cả hai pod dùng cùng một JDBC/Redis repository ở tầng dưới, khóa trên một Map cục bộ cũng **không tự bảo vệ thao tác trên backend chung**.
+then **the two Maps hold two independent states**. They do not share history; `compute` provides no inter-process synchronization. If both pods talk to the same underlying JDBC/Redis repository, locking on a local Map also **does not automatically protect operations on the shared backend**.
 
-Hơn nữa, bài toán một lượt AI gồm nhiều I/O và thời điểm commit; `compute` không thích hợp để giữ khóa bao trùm cả thời gian mô hình suy luận.
+Moreover, an AI turn involves multiple I/O steps and commit points; `compute` is unsuitable for holding a lock across model inference time.
 
-## 7. Ví dụ Spring AI: một lượt chat là nhiều thao tác
+## 7. Spring AI Example: One Chat Turn Is Multiple Operations
 
-Với API ChatMemory của Spring AI (dòng legacy), ứng dụng có thể dùng:
+With Spring AI's ChatMemory API (legacy line), an application might do:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -249,58 +249,58 @@ void processTurn(
     List<Message> promptHistory =
             memory.get(conversationId);
 
-    // Gọi ChatModel bằng promptHistory ...
-    // Sau đó lưu AssistantMessage.
+    // Call ChatModel using promptHistory ...
+    // Then save AssistantMessage.
 }
 ~~~
 
-Hoặc ứng dụng dùng `MessageChatMemoryAdvisor` với `ChatClient`, nơi việc lấy lịch sử và cập nhật message được Advisor quản lý.
+Or the application uses `MessageChatMemoryAdvisor` with `ChatClient`, where retrieving history and updating messages are managed by the Advisor.
 
-**Cả hai cách đều cần cân nhắc concurrent turns.** Những bước quan trọng có thể nằm trên một khoảng thời gian lớn:
+**Both approaches must account for concurrent turns.** Critical steps can span a large time window:
 
 ~~~text
 Request A:
-  lấy history -- gửi prompt tới ChatModel -- nhận response -- ghi history
+  read history -- send prompt to ChatModel -- receive response -- write history
 
 Request B:
-       lấy history -- gửi prompt tới ChatModel -- nhận response -- ghi history
+       read history -- send prompt to ChatModel -- receive response -- write history
 ~~~
 
-Trong khoảng hai lời gọi model chồng nhau, cả hai có thể dựa trên cùng một snapshot. Kể cả backend **không mất dữ liệu**, câu trả lời của A và B có thể cùng **không biết sự tồn tại của lượt còn lại**. Đây là vấn đề **tính nhất quán của ngữ cảnh mà model thực sự sử dụng**, không chỉ vấn đề lưu message.
+While the two model calls overlap, both can be built from the same snapshot. Even if the backend **does not lose data**, A's and B's responses may **be completely unaware of each other's turn**. This is an issue of **consistency of the context the model actually uses**, not merely message persistence.
 
-### 7.1. MessageWindowChatMemory và read–modify–write
+### 7.1. MessageWindowChatMemory and Read–Modify–Write
 
-`MessageWindowChatMemory` giới hạn số Message theo chính sách cửa sổ, đồng thời giữ các `SystemMessage` theo quy tắc của implementation và tránh cắt giữa một turn khi loại bỏ message. Giới hạn `maxMessages` là **quy tắc giữ lịch sử**, **không phải giao thức concurrency**.
+`MessageWindowChatMemory` caps the number of Messages according to a window policy while preserving `SystemMessage`s per the implementation's rules and avoiding splitting across a turn when evicting messages. The `maxMessages` limit is a **history retention rule**, **not a concurrency protocol**.
 
-Ví dụ nếu hai thread cùng:
+For example, if two threads concurrently:
 
-1. đọc cùng danh sách trước khi cắt;
-2. thêm những message khác nhau;
-3. mỗi thread tính cửa sổ giữ lại;
-4. lưu kết quả đã tính;
+1. read the same list before truncation;
+2. add different messages;
+3. each thread computes its retained window;
+4. save their computed results;
 
-thì tùy backend và cách triển khai, ta có thể thấy **lost update**, **mất nguyên một lượt** hoặc một cửa sổ không phản ánh thứ tự hoạt động mong muốn. **Không được giả định** bản thân việc giới hạn cửa sổ sẽ deduplicate hoặc serialize các lượt AI.
+then depending on the backend and implementation, you can see **lost updates**, **dropping an entire turn**, or a window that does not reflect the intended operation order. **Never assume** that windowing itself deduplicates or serializes AI turns.
 
-### 7.2. Thread-safe của repository không bảo đảm nguyên tử toàn bộ pipeline
+### 7.2. Repository Thread Safety Does Not Guarantee End-to-End Pipeline Atomicity
 
-Tài liệu Spring AI nêu `InMemoryChatMemoryRepository` lưu message bằng **ConcurrentHashMap**. Điều đó là thông tin về **cấu trúc lưu trữ**. Nó **không phải** hợp đồng bảo đảm mọi tổ hợp `findByConversationId`, `saveAll`, `deleteByConversationId` cùng với gọi model đều diễn ra như một transaction.
+Spring AI documentation notes that `InMemoryChatMemoryRepository` stores messages using a **ConcurrentHashMap**. That describes the **storage structure**. It is **not** a contract guaranteeing that any combination of `findByConversationId`, `saveAll`, `deleteByConversationId`, and model calls runs as a single transaction.
 
-Với **JDBC, Redis, MongoDB** và các backend khác, cần xem hợp đồng của implementation cụ thể: việc lưu có thể có transaction/locking/append riêng. **Không kết luận chắc chắn repository nào mất cập nhật nếu chưa có bằng chứng từ implementation hoặc kiểm thử đồng thời**.
+For **JDBC, Redis, MongoDB**, and other backends, check the contract of the specific implementation: persistence may have its own transaction, locking, or append behavior. **Do not assert with certainty that a given repository loses updates without evidence from its implementation or concurrency tests.**
 
-### 7.3. Chọn conversation ID đúng phạm vi
+### 7.3. Choosing the Right Conversation ID Scope
 
-Với mọi thao tác:
+For every operation:
 
-- server phải xác thực user/tenant và kiểm tra quyền đối với conversation ID;
-- hai người dùng khác nhau không được vô tình chia sẻ một ID mặc định;
-- cùng một ID chỉ có thể được dùng bởi các actor đã có quyền theo chính sách;
-- một khóa khó đoán không thay thế permission check.
+- the server must authenticate the user/tenant and verify authorization for the conversation ID;
+- two different users must never accidentally share a default ID;
+- the same ID may only be used by actors authorized under policy;
+- an unguessable key does not replace a permission check.
 
-Sai quyền conversation là lỗi **cách ly dữ liệu**, độc lập với lỗi lost update.
+Incorrect conversation authorization is a **data isolation** vulnerability, independent of lost updates.
 
-## 8. Dùng synchronized hoặc Lock: có hiệu lực tới đâu?
+## 8. Using synchronized or Lock: How Far Does It Reach?
 
-Nếu toàn bộ conversation được xử lý trên **một JVM**, bạn có thể bảo vệ một đoạn code bằng khóa theo conversation ID:
+If an entire conversation is handled inside **a single JVM**, you can guard a block of code with a lock per conversation ID:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -326,37 +326,37 @@ public final class LocalConversationLocks {
 }
 ~~~
 
-Nếu **mọi writer và reader cần bảo vệ** đều dùng chung instance `LocalConversationLocks`, đoạn `task` được thực thi tuần tự cho cùng conversation ID trên cùng JVM. Nhưng:
+If **all writers and readers that require protection** share the same `LocalConversationLocks` instance, `task` runs sequentially for the same conversation ID within that JVM. However:
 
-1. **Hai pod khác nhau có hai bộ khóa khác nhau**; Redis/JDBC chung vẫn có thể nhận yêu cầu đồng thời.
-2. Khóa chỉ bảo vệ các đường code **thực sự dùng khóa**. Một Memory Advisor ghi trực tiếp xuống repository mà không đi qua wrapper vẫn có thể chen vào.
-3. Map chứa khóa có thể tăng không giới hạn theo số conversation. **Không tự xóa khóa ngay sau unlock** nếu còn thread đang đợi dùng cùng khóa; việc loại khóa cần một cơ chế vòng đời an toàn.
-4. Nếu `task` chứa gọi ChatModel kéo dài hàng chục giây, khóa có thể gây độ trễ lớn, nghẽn tài nguyên và khó hủy.
-5. `ReentrantLock` không tạo transaction JDBC/Redis và không bảo đảm I/O giữa nhiều kho thành công hoặc rollback cùng nhau.
+1. **Two different pods have two separate lock maps**; shared Redis/JDBC can still receive concurrent requests.
+2. A lock only protects code paths that **actually acquire the lock**. A Memory Advisor writing straight to the repository without going through the wrapper can still interleave.
+3. The lock map can grow unboundedly with the number of conversations. **Do not remove a lock immediately after `unlock`** if another thread may still be waiting on that same lock object; eviction needs a safe lifecycle mechanism.
+4. If `task` includes a ChatModel call taking tens of seconds, locking can cause severe latency, resource exhaustion, and difficult cancellation.
+5. `ReentrantLock` does not create a JDBC/Redis transaction and does not guarantee that I/O across multiple stores succeeds or rolls back together.
 
-**Khi nào dùng được?** Demo một instance; tác vụ cập nhật dữ liệu trong RAM rất ngắn; hoặc một hệ thống đã điều phối toàn bộ lượt ở cùng tiến trình. Với dịch vụ production nhiều instance, cần đồng bộ ở **kho dữ liệu/điều phối phân tán**, không chỉ đặt `synchronized` quanh một service bean.
+**When is it usable?** Single-instance demos; very short in-memory updates; or systems that already route all turns for a conversation to the same process. For multi-instance production services, synchronization is needed at the **data store / distributed coordination layer**, not just by placing `synchronized` around a service bean.
 
-### 8.1. Không giữ khóa trong suốt network call nếu chưa chọn rõ đánh đổi
+### 8.1. Do Not Hold a Lock Across a Network Call Without Explicitly Choosing the Trade-Off
 
-Giả sử:
+Consider:
 
 ~~~text
 lock(conversation)
   read history
-  await ChatModel.call()   ← có thể rất chậm
+  await ChatModel.call()   ← can be very slow
   save result
 unlock(conversation)
 ~~~
 
-Điều này có thể tuần tự hóa một cuộc hội thoại, nhưng cái giá là **head-of-line blocking**, timeout và trách nhiệm dọn khóa khi worker lỗi. Nếu muốn có **một lượt đang chạy tại mỗi conversation**, nên dùng một **turn queue/lease** có trạng thái rõ ràng, thay vì giữ một SQL transaction hoặc monitor JVM xuyên suốt lời gọi mạng.
+This can serialize a conversation, at the cost of **head-of-line blocking**, timeouts, and lock cleanup responsibility when a worker fails. If you want **at most one active turn per conversation**, use an explicit **turn queue/lease** with clear state transitions rather than holding a SQL transaction or JVM monitor across a network call.
 
-## 9. Dùng database để bảo vệ read–modify–write
+## 9. Using a Database to Protect Read–Modify–Write
 
-Khi nhiều JVM chia sẻ cùng database, transaction và constraint có thể làm nền tảng cho tính nguyên tử. Tuy nhiên, **`@Transactional` không phải phép màu**: cần bảo đảm mọi lệnh cần bảo vệ thuộc cùng transaction/resource, chọn isolation/locking phù hợp và xử lý conflict.
+When multiple JVMs share the same database, transactions and constraints can form the foundation for atomicity. However, **`@Transactional` is not magic**: you must ensure all guarded statements share the same transaction/resource, pick the right isolation/locking mode, and handle conflicts.
 
-### 9.1. Atomic SQL statement
+### 9.1. Atomic SQL Statement
 
-Ví dụ một counter trong PostgreSQL:
+Example of a counter in PostgreSQL:
 
 ~~~sql
 UPDATE app_conversation
@@ -364,7 +364,7 @@ UPDATE app_conversation
  WHERE conversation_id = :id;
 ~~~
 
-Phép cộng được thực hiện **ngay trong một lệnh UPDATE**, tránh mô hình:
+The increment happens **directly inside a single UPDATE statement**, avoiding this pattern:
 
 ~~~sql
 SELECT accepted_turn_count FROM app_conversation WHERE conversation_id = :id;
@@ -372,11 +372,11 @@ SELECT accepted_turn_count FROM app_conversation WHERE conversation_id = :id;
 UPDATE app_conversation SET accepted_turn_count = :count WHERE conversation_id = :id;
 ~~~
 
-Ví dụ dùng counter chỉ để minh họa **đưa phép sửa vào cùng một lệnh ghi**, không phải khẳng định thứ tự/đầy đủ của danh sách Message đã được bảo vệ. Để lưu một transcript, cần schema và invariants riêng.
+The counter example only illustrates **moving the modification into the write statement itself**; it does not mean a Message list's ordering or completeness is already protected. Persisting a transcript requires its own schema and invariants.
 
-### 9.2. Optimistic locking: chỉ ghi nếu version chưa đổi
+### 9.2. Optimistic Locking: Write Only If the Version Has Not Changed
 
-Ứng dụng có thể lưu một snapshot có version. Schema sau là **schema tùy biến của ứng dụng**, **không phải schema mặc định của Spring AI JDBC ChatMemoryRepository**:
+An application can store a versioned snapshot. The following schema is an **application-defined custom schema**, **not the default Spring AI JDBC ChatMemoryRepository schema**:
 
 ~~~sql
 CREATE TABLE app_conversation_snapshot (
@@ -389,7 +389,7 @@ CREATE TABLE app_conversation_snapshot (
 );
 ~~~
 
-Hai request cùng đọc `version = 7` rồi tự xây JSON mới. Chỉ request ghi trước mới đổi được version:
+Two requests both read `version = 7` and build their own new JSON. Only the first request to write advances the version:
 
 ~~~sql
 UPDATE app_conversation_snapshot
@@ -402,12 +402,12 @@ UPDATE app_conversation_snapshot
    AND version = :expected_version;
 ~~~
 
-Kiểm tra **số hàng bị cập nhật**:
+Check the **updated row count**:
 
-- `1`: dữ liệu đã được thay cùng với việc tăng version trong **một SQL UPDATE**.
-- `0`: bản ghi đã đổi, không tồn tại, không thuộc quyền hoặc trạng thái không cho phép; **không được im lặng coi là đã ghi thành công**.
+- `1`: the data was replaced and the version incremented in **a single SQL UPDATE**.
+- `0`: the record changed, does not exist, is unauthorized, or is in a disallowed state; **never silently treat this as a successful write**.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -420,12 +420,12 @@ sequenceDiagram
     D-->>A: updated=1, version=8
     B->>D: UPDATE ... WHERE version=7
     D-->>B: updated=0 (conflict)
-    Note over B: Đọc lại và tính lại hoặc trả conflict
+    Note over B: Re-read and recompute or return conflict
 ~~~
 
-**Điểm mạnh:** không có ghi đè im lặng như ví dụ lost update. **Giới hạn:** sau conflict, caller phải quyết định **đọc lại và tính lại** hay trả lỗi/đưa lượt vào queue. Nếu dữ liệu mới là câu trả lời AI đã sinh từ snapshot cũ, **không đơn giản retry ghi y nguyên** rồi cho rằng ngữ cảnh đã đúng.
+**Strength:** no silent overwrites as in the lost-update example. **Limitation:** after a conflict, the caller must decide whether to **re-read and recompute** or return an error / enqueue the turn. If the new data is an AI answer generated from the old snapshot, **do not simply retry writing the exact same answer** and assume the context is still valid.
 
-### 9.3. Ví dụ Java: CAS bằng JdbcTemplate
+### 9.3. Java Example: CAS with JdbcTemplate
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -470,26 +470,26 @@ public final class VersionedSnapshotWriter {
 }
 ~~~
 
-**Giải thích:** `nextMessagesJson` phải được tạo bởi serializer có kiểm soát và dữ liệu hợp lệ. Bài này không tự xây serializer cho các lớp Message, vì nhiều loại message chứa media/tool data với hợp đồng khác nhau. API này chỉ mô tả một **snapshot store do ứng dụng sở hữu**, không thay thế trực tiếp một implementation ChatMemoryRepository bất kỳ.
+**Explanation:** `nextMessagesJson` must be produced by a controlled serializer with validated data. This lesson does not build a serializer for Message classes because different message types carry media or tool data with distinct contracts. This API only illustrates an **application-owned snapshot store**, not a drop-in replacement for an arbitrary ChatMemoryRepository implementation.
 
-Ở production, cần thêm điều kiện trạng thái (ACTIVE/not expired) và trả thông báo lỗi phù hợp mà không tiết lộ conversation thuộc user khác. Nếu hỗ trợ nhiều tenant, không cho client trực tiếp cung cấp `authenticatedTenantId` hoặc `authenticatedUserId`; chúng phải được lấy từ principal đã kiểm chứng.
+In production, add state conditions (ACTIVE/not expired) and return an appropriate error message without leaking whether a conversation belongs to another user. In multi-tenant setups, never let the client supply `authenticatedTenantId` or `authenticatedUserId` directly; derive them from the verified security principal.
 
-### 9.4. Ghi memory và tăng version ở hai kho có thật sự atomic không?
+### 9.4. Are Writing Memory and Incrementing Version Across Two Stores Truly Atomic?
 
-**Không mặc định.** Ví dụ:
+**Not by default.** For example:
 
 ~~~text
 1. UPDATE app_conversation SET version=version+1  (DB A)
-2. ChatMemoryRepository.saveAll(...)               (Redis hoặc DB B)
+2. ChatMemoryRepository.saveAll(...)               (Redis or DB B)
 ~~~
 
-Nếu bước 1 thành công nhưng bước 2 lỗi, version và history có thể lệch nhau. Ngược lại, nếu ghi history thành công rồi tăng version thất bại, caller có thể thử lại và tạo bản sao.
+If step 1 succeeds but step 2 fails, version and history can drift out of sync. Conversely, if writing history succeeds and incrementing the version fails, the caller may retry and create duplicates.
 
-Chỉ có thể nói “một transaction” khi tất cả dữ liệu cần thay đổi **đều tham gia cùng transaction thật sự** với commit/rollback thống nhất. Với Redis + JDBC hoặc Vector Store + JDBC, thường cần **outbox/saga, trạng thái từng bước, retry idempotent hoặc đối soát**. Không lấy `@Transactional` ở service làm bằng chứng atomic xuyên nhiều backend.
+You can only call it "one transaction" when all data being modified **participates in the same true transaction** with unified commit/rollback. Across Redis + JDBC or Vector Store + JDBC, you typically need **outbox/saga, per-step state, idempotent retries, or reconciliation**. Never treat `@Transactional` on a service method as proof of atomicity across multiple backends.
 
-## 10. Pessimistic locking: SELECT FOR UPDATE
+## 10. Pessimistic Locking: SELECT FOR UPDATE
 
-Một lựa chọn khác là **khóa row conversation** trong một transaction ngắn rồi thực hiện thao tác ghi liên quan:
+Another option is to **lock the conversation row** inside a short transaction and then perform the related writes:
 
 ~~~sql
 BEGIN;
@@ -499,22 +499,22 @@ SELECT version
  WHERE conversation_id = :id
  FOR UPDATE;
 
--- Đọc/kiểm tra trạng thái và thực hiện UPDATE cùng transaction.
+-- Read/validate state and run UPDATE in the same transaction.
 
 COMMIT;
 ~~~
 
-Với PostgreSQL, `FOR UPDATE` khóa row được chọn để chặn các transaction khác cập nhật/xóa row đó cho tới khi transaction kết thúc. Nhưng cần chú ý:
+In PostgreSQL, `FOR UPDATE` locks the selected row to block other transactions from updating or deleting it until the transaction ends. Keep these caveats in mind:
 
-1. **Row phải tồn tại** mới có row để khóa. Với conversation mới, cần tạo registry/record hoặc sử dụng một cách đồng bộ thích hợp.
-2. **Mọi writer phải tuân thủ cùng giao thức khóa** hoặc các ràng buộc database đủ mạnh; một thành phần khác không tham gia transaction vẫn có thể làm lịch sử lệch.
-3. Khóa giữ tới commit/rollback, nên **không giữ nó trong lúc ChatModel gọi API mạng kéo dài**.
-4. Một isolation level cao có thể gây **serialization failure** và yêu cầu retry **toàn bộ transaction**, không chỉ thử lại lệnh UPDATE cuối.
-5. Khóa một row registry **không tự khóa** một Redis key hay nội dung trong VectorStore.
+1. **The row must already exist** in order to be locked. For a new conversation, create a registry/record first or use an appropriate synchronization approach.
+2. **Every writer must follow the same locking protocol** or sufficiently strong database constraints; another component bypassing the transaction can still cause history drift.
+3. Locks are held until commit/rollback, so **do not hold them during long network calls to ChatModel**.
+4. Higher isolation levels can trigger **serialization failures** and require retrying the **entire transaction**, not just the final UPDATE statement.
+5. Locking a registry row **does not automatically lock** a Redis key or entries in a VectorStore.
 
-### 10.1. @Transactional và isolation
+### 10.1. @Transactional and Isolation
 
-Ví dụ khung service:
+Service skeleton example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -542,24 +542,24 @@ public class ConversationCommitService {
 }
 ~~~
 
-`ConversationCommitDao` và `PreparedTurn` là **kiểu ứng dụng giả định**, không phải Spring AI API. Các phương thức DAO phải dùng **cùng DataSource và transaction** để khung này có ý nghĩa. Chỉ thực hiện những thao tác I/O ngắn, có kiểm chứng và nằm trong cơ sở dữ liệu hỗ trợ transaction đó. **Không gọi ChatModel ở bên trong phương thức commit này.**
+`ConversationCommitDao` and `PreparedTurn` are **hypothetical application types**, not Spring AI APIs. The DAO methods must share the **same DataSource and transaction** for this skeleton to hold. Only perform short, verifiable I/O inside the database supporting that transaction. **Never call ChatModel inside this commit method.**
 
-### 10.2. Chọn optimistic hay pessimistic?
+### 10.2. Choosing Optimistic or Pessimistic?
 
-| Chiến lược | Phù hợp khi | Điểm cần kiểm soát |
+| Strategy | Best When | What Must Be Controlled |
 |---|---|---|
-| **Optimistic version/CAS** | Xung đột không quá thường xuyên; muốn tránh giữ lock lâu | Phát hiện conflict, đọc lại, tính lại, retry có giới hạn |
-| **Pessimistic row lock** | Cần commit các thao tác ngắn theo thứ tự, xung đột cao | Lock contention, timeout, deadlock, transaction scope |
-| **Atomic append bằng SQL** | Schema lưu từng message/event độc lập | Unique key, thứ tự và idempotency |
-| **Queue theo conversation ID** | Muốn các lượt AI cùng conversation chạy tuần tự | Queue durability, throughput, crash recovery |
-| **Khóa trong JVM** | Một instance và critical section ngắn | Không bảo vệ pod khác; tránh rò rỉ lock object |
-| **Distributed lease + fencing token** | Phải điều phối công việc dài qua nhiều instance | Token monotonic, kiểm tra tại nơi ghi, hết lease |
+| **Optimistic version/CAS** | Contention is infrequent; you want to avoid holding locks | Conflict detection, re-reading, recomputing, bounded retries |
+| **Pessimistic row lock** | Short operations must commit in order under high contention | Lock contention, timeouts, deadlocks, transaction scope |
+| **Atomic SQL append** | Schema stores each message/event independently | Unique keys, ordering, and idempotency |
+| **Queue by conversation ID** | AI turns in the same conversation should run sequentially | Queue durability, throughput, crash recovery |
+| **In-JVM lock** | Single instance and very short critical sections | Does not protect other pods; avoid leaking lock objects |
+| **Distributed lease + fencing token** | Long work must be coordinated across multiple instances | Monotonic tokens, validation at write time, lease expiry |
 
-Không tồn tại một cơ chế tốt nhất cho mọi workload. Bắt đầu bằng việc **xác định invariants**, sau đó chọn kỹ thuật đáp ứng chúng với chi phí và độ phức tạp chấp nhận được.
+There is no single best mechanism for every workload. Start by **defining your invariants**, then choose a technique that satisfies them at acceptable cost and complexity.
 
-## 11. Event log append-only và thứ tự message
+## 11. Append-Only Event Log and Message Ordering
 
-Một cách tránh “ghi đè toàn bộ lịch sử” là lưu **các sự kiện bất biến**, rồi xây prompt từ tập sự kiện đã commit. Ví dụ:
+One way to avoid "overwriting the whole history" is to store **immutable events** and reconstruct prompts from the committed event set. Example:
 
 ~~~sql
 CREATE TABLE app_conversation_event (
@@ -578,13 +578,13 @@ CREATE UNIQUE INDEX uq_conversation_turn_event
     );
 ~~~
 
-Đây là **schema minh họa**. Unique key theo `turn_id, event_type` chỉ phù hợp khi mỗi turn có **tối đa một event của từng loại**. Với tool calling có nhiều **TOOL_CALL/TOOL_RESULT**, cần thêm `step_index` hoặc `event_id` để phân biệt sự kiện hợp lệ, không nên dùng constraint trên làm mất các tool event.
+This is an **illustrative schema**. A unique key on `turn_id, event_type` only fits when each turn has **at most one event of each type**. With tool calling that emits multiple **TOOL_CALL/TOOL_RESULT** steps, add `step_index` or `event_id` to distinguish valid events rather than letting that constraint drop tool events.
 
-### 11.1. event_seq phải do server cấp an toàn
+### 11.1. event_seq Must Be Allocated Safely by the Server
 
-Nếu hai worker cùng tính `MAX(event_seq) + 1` rồi insert, chúng có thể lấy **cùng số**. Primary key sẽ từ chối ít nhất một lần ghi; không có nghĩa hệ thống đã tự xử lý retry hoặc giữ đúng thứ tự.
+If two workers both compute `MAX(event_seq) + 1` and then insert, they can pick **the same number**. The primary key will reject at least one write; that does not mean the system automatically handles retries or preserves order.
 
-Một cách tạo sequence là dùng một row counter/registry cho conversation và atomic SQL:
+One way to allocate sequence numbers is a per-conversation counter/registry row with atomic SQL:
 
 ~~~sql
 UPDATE app_conversation
@@ -593,24 +593,24 @@ UPDATE app_conversation
  RETURNING last_event_seq;
 ~~~
 
-Sau đó insert event cùng **một transaction database** nếu cần bảo đảm cấp số và ghi sự kiện đi chung. Cần xử lý trường hợp transaction rollback và các quy tắc ID/authorization. Nếu dùng database sequence toàn cục, số có thể nhảy hoặc không phản ánh thứ tự commit như mong muốn; chọn rõ hợp đồng ordering.
+Then insert the event in the **same database transaction** if sequence allocation and event persistence must succeed together. Handle transaction rollbacks as well as ID and authorization rules. If using a global database sequence, numbers may have gaps or may not reflect the desired commit order; choose your ordering contract explicitly.
 
-### 11.2. Event log không tự giải quyết ngữ cảnh stale
+### 11.2. An Event Log Does Not Automatically Solve Stale Context
 
-Append-only giúp tránh ghi đè các sự kiện đã lưu và hỗ trợ audit. Tuy vậy:
+Append-only prevents overwriting previously stored events and aids auditing. Even so:
 
 ~~~text
-A và B cùng đọc đến event_seq=10.
-A tạo câu trả lời dựa trên history 1..10.
-B cũng tạo câu trả lời dựa trên history 1..10.
-A và B đều append event hợp lệ sau đó.
+A and B both read up to event_seq=10.
+A generates an answer based on history 1..10.
+B also generates an answer based on history 1..10.
+Both A and B validly append events afterward.
 ~~~
 
-Dù **không mất message**, câu trả lời B **không hề dựa trên câu trả lời A**. Nếu nghiệp vụ yêu cầu một mạch hội thoại tuyến tính, cần **serialize turns**, kiểm tra `parent_version` hoặc quyết định tách nhánh khi hai lượt cạnh tranh.
+Even though **no message is lost**, B's answer **was not informed by A's answer at all**. If business logic requires a linear conversation thread, you must **serialize turns**, check `parent_version`, or explicitly branch when two turns race.
 
-### 11.3. Lưu một turn theo quan hệ rõ ràng
+### 11.3. Storing a Turn with Explicit Relationships
 
-Với trợ lý có tool, một turn có thể gồm:
+For an assistant with tools, a turn can consist of:
 
 ~~~text
 turn-42:
@@ -620,89 +620,89 @@ turn-42:
   ASSISTANT_FINAL     seq=104
 ~~~
 
-Không dùng riêng `created_at` hoặc thứ tự trả về của VectorStore similarity search để tái dựng vòng gọi tool. Cần event sequence, turn ID, toolCallId, loại dữ liệu và schema hỗ trợ. Trong Spring AI 2.1, **Session Memory** được thiết kế theo hướng session/event log và là lựa chọn được khuyến nghị cho ứng dụng mới; `ChatMemory` legacy đã deprecated.
+Do not rely solely on `created_at` or the return order of a VectorStore similarity search to reconstruct a tool-calling loop. You need an event sequence, turn ID, toolCallId, payload type, and supporting schema. In Spring AI 2.1, **Session Memory** is designed around a session/event-log model and is the recommended choice for new applications; legacy `ChatMemory` is deprecated.
 
-## 12. Ba loại thứ tự trong một cuộc hội thoại
+## 12. Three Kinds of Ordering in a Conversation
 
-Một cuộc hội thoại có thể bị sai ngay cả khi không một message nào bị mất. Phân biệt:
+A conversation can become wrong even when not a single message is lost. Distinguish:
 
-1. **Thứ tự tiếp nhận:** server nhận request A trước B.
-2. **Thứ tự snapshot:** A và B được xây prompt từ history version nào.
-3. **Thứ tự hoàn tất/commit:** model trả lời hoặc database ghi xong A trước hay B trước.
+1. **Arrival order:** the server receives request A before B.
+2. **Snapshot order:** which history version A and B used to build their prompts.
+3. **Completion/commit order:** whether the model finishes or the database commits A or B first.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00:00.000  Server nhận A: "Tôi muốn học JDBC."
-10:00:00.050  Server nhận B: "Hãy cho ví dụ về nó."
-10:00:00.100  B đọc history trước khi A hoàn tất.
-10:00:00.300  B hoàn tất; không biết "nó" là JDBC.
-10:00:01.500  A hoàn tất.
+10:00:00.000  Server receives A: "I want to learn JDBC."
+10:00:00.050  Server receives B: "Give me an example of it."
+10:00:00.100  B reads history before A completes.
+10:00:00.300  B finishes; does not know "it" is JDBC.
+10:00:01.500  A finishes.
 ~~~
 
-Nếu chỉ lưu cả hai phản hồi theo thứ tự hoàn tất, lịch sử có thể **đầy đủ nhưng vô nghĩa về ngữ cảnh**. Nếu sắp theo thứ tự request nhận, câu trả lời B vẫn có thể được sinh khi chưa thấy A.
+If you merely save both responses in completion order, the history can be **complete yet contextually nonsensical**. Even if sorted by request arrival order, B's answer was still generated without seeing A.
 
-### 12.1. Hợp đồng tuyến tính theo conversation
+### 12.1. Per-Conversation Linear Contract
 
-Một trợ lý giáo dục đơn giản có thể chọn: **mỗi conversation chỉ xử lý một lượt logic tại một thời điểm**. Khi nhận B trong lúc A đang chạy:
+A simple educational assistant can enforce: **each conversation processes only one logical turn at a time**. When B arrives while A is running:
 
 ~~~text
 Accept A → RUNNING A → COMMIT A
           Accept B (queued)
-                       → load history có A
+                       → load history including A
                        → RUNNING B → COMMIT B
 ~~~
 
-Cách làm này có thể dùng **queue phân vùng theo conversation ID** hoặc một worker/actor per conversation. Độ trễ của B sẽ tăng, nhưng B có ngữ cảnh phù hợp hơn. Cần thiết kế queue bền vững và xử lý worker crash.
+This can use a **queue partitioned by conversation ID** or a single worker/actor per conversation. B's latency increases, but B receives the proper context. Design the queue for durability and worker crash recovery.
 
-### 12.2. Chấp nhận xử lý song song có điều kiện
+### 12.2. Conditionally Accepting Parallel Processing
 
-Một hệ khác có thể cho phép nhiều nhánh hội thoại song song. Khi ấy cần lưu:
+Another system may permit parallel conversation branches. In that case, store:
 
-- `turn_id` và actor/tenant;
-- `parent_version` hoặc `based_on_event_seq` của snapshot dùng để tạo prompt;
-- `attempt_id` nếu retry;
-- kết quả model và mốc commit;
-- quan hệ nhánh hoặc thứ tự hiển thị do nghiệp vụ quyết định.
+- `turn_id` and actor/tenant;
+- `parent_version` or `based_on_event_seq` of the snapshot used to construct the prompt;
+- `attempt_id` on retries;
+- model result and commit timestamp;
+- branch relationships or display order defined by business rules.
 
-Nếu B được sinh từ version 12, trong khi A đã commit version 13, hệ thống có thể **chấp nhận một nhánh độc lập**, đánh dấu B là **stale** hoặc yêu cầu user gửi lại. **Không im lặng ghi đè version 13 bằng snapshot version 12**.
+If B was generated from version 12 while A already committed version 13, the system can **accept an independent branch**, mark B as **stale**, or ask the user to resend. **Never silently overwrite version 13 with a version 12 snapshot.**
 
-### 12.3. Thời điểm hiển thị khác thời điểm commit
+### 12.3. Display Time Differs from Commit Time
 
-Trong HTTP streaming, người dùng có thể **đã nhìn thấy một phần câu trả lời** trước khi transaction lưu kết quả cuối thành công. Nếu commit thất bại vì version conflict, bạn không thể “thu hồi” các token đã gửi như rollback SQL.
+In HTTP streaming, the user may **already see part of the answer** before the transaction committing the final result succeeds. If commit fails due to a version conflict, you cannot "unsend" streamed tokens the way SQL rolls back.
 
-Do đó cần định nghĩa:
+Therefore, define:
 
-1. Một phản hồi streaming đã phát chunk nhưng chưa commit có được coi là final không?
-2. UI hiển thị trạng thái **Đang xử lý**, **Đã hoàn tất**, **Cần thử lại** như thế nào?
-3. Nếu conflict xảy ra, hệ thống giữ phản hồi ở một nhánh hay từ chối commit?
-4. Chính sách retry có cho phép gọi model lại và tính phí tiếp không?
+1. Is a streaming response that emitted chunks but has not committed considered final?
+2. How does the UI represent **Processing**, **Completed**, and **Retry needed** states?
+3. If a conflict occurs, does the system keep the response on a branch or reject the commit?
+4. Does retry policy allow calling the model again and incurring further cost?
 
-**Transaction database và trải nghiệm người dùng không có cùng ranh giới atomicity.** Đây là lý do các ứng dụng nghiêm ngặt cần định nghĩa cả giao thức **turn** chứ không chỉ một câu `UPDATE`.
+**Database transactions and user experience do not share the same atomicity boundary.** This is why rigorous applications must define a **turn protocol**, not just a single `UPDATE` statement.
 
-## 13. Idempotency: hai lần thực thi không có nghĩa hai lượt logic
+## 13. Idempotency: Two Executions Do Not Mean Two Logical Turns
 
-Một yêu cầu có thể được gửi lại vì:
+A request may be sent again because:
 
-- trình duyệt bị timeout nhưng server vẫn chạy;
-- proxy hoặc client retry request;
-- Reactor `Flux` bị subscribe nhiều lần;
-- retry của ChatClient hoặc provider;
-- worker crash sau khi commit nhưng trước khi trả HTTP response.
+- the browser timed out while the server kept running;
+- a proxy or client retried the request;
+- a Reactor `Flux` was subscribed to multiple times;
+- ChatClient or the provider performed a retry;
+- a worker crashed after committing but before sending the HTTP response.
 
-Nếu chỉ dùng conversation ID, hệ thống **không phân biệt được** “hai câu hỏi thật sự khác nhau” với “hai lần thử xử lý cùng một câu hỏi”.
+Using only a conversation ID, the system **cannot distinguish** "two genuinely different questions" from "two attempts to process the same question."
 
-### 13.1. turnId, idempotency key và attemptId
+### 13.1. turnId, Idempotency Key, and attemptId
 
-| Định danh | Phạm vi | Tác dụng |
+| Identifier | Scope | Purpose |
 |---|---|---|
-| `conversationId` | Toàn bộ cuộc hội thoại | Chọn bộ nhớ/chuỗi sự kiện |
-| `turnId` | Một lượt logic được chấp nhận | Xác định đúng một lượt cần commit |
-| `idempotencyKey` | Request của caller trong phạm vi user/tenant | Nhận diện việc gửi lại cùng một lượt |
-| `attemptId` | Một lần thực thi model/workflow | Phân biệt retry, lỗi và chi phí |
-| `parentVersion` | Snapshot mà model dựa vào | Phát hiện ngữ cảnh đã thay đổi |
+| `conversationId` | Entire conversation | Selects memory / event stream |
+| `turnId` | One accepted logical turn | Identifies the exact turn to commit |
+| `idempotencyKey` | Caller request within user/tenant scope | Detects resubmission of the same turn |
+| `attemptId` | One model/workflow execution | Distinguishes retries, failures, and cost |
+| `parentVersion` | Snapshot the model relied on | Detects whether context changed |
 
-Mẫu bảng nghiệp vụ:
+Business table pattern:
 
 ~~~sql
 CREATE TABLE app_chat_turn (
@@ -724,40 +724,40 @@ CREATE TABLE app_chat_turn (
 );
 ~~~
 
-Khi nhận lại cùng key, server truy vấn **lượt đã có** và áp dụng chính sách trả trạng thái/kết quả, **không mặc định mở một lượt model mới**. Idempotency key phải được kiểm tra theo **actor đã xác thực**, không cho user A tìm kết quả của user B chỉ bằng cách đoán key.
+When receiving the same key again, the server queries the **existing turn** and applies its policy to return the stored status/result rather than **starting a new model turn by default**. The idempotency key must be scoped to the **authenticated actor**, preventing user A from discovering user B's result by guessing a key.
 
-**Cần lưu ý:** unique constraint chỉ ngăn **tạo hai row có cùng key**. Nó **không tự ngăn hai worker đều gọi model** trên cùng một row nếu worker claim/lease không được thiết kế chặt chẽ. Các side effect bên ngoài như gửi email hoặc thanh toán cần idempotency riêng tại chính dịch vụ được gọi.
+**Note:** a unique constraint only prevents **creating two rows with the same key**. It **does not automatically prevent two workers from both calling the model** for the same row unless worker claim/lease logic is tightly designed. External side effects like sending emails or payments need their own idempotency at the target service.
 
-### 13.2. Phân biệt retry CAS với retry ChatModel
+### 13.2. Distinguishing CAS Retry from ChatModel Retry
 
-Khi câu lệnh `UPDATE ... WHERE version = expected` bị conflict, có hai dạng thử lại:
+When `UPDATE ... WHERE version = expected` hits a conflict, there are two kinds of retries:
 
-1. **Retry transaction cập nhật:** đọc snapshot mới và tính lại phép cập nhật thuần. Phù hợp với cộng counter hoặc thêm event đã được xác nhận.
-2. **Retry cả lượt AI:** đọc history mới, gửi lại prompt cho ChatModel rồi tạo câu trả lời mới. Tốn token, có thể tạo văn bản khác và cần chính sách UI nếu stream đã gửi partial output.
+1. **Update-transaction retry:** read the latest snapshot and recompute a pure state update. Suitable for incrementing a counter or appending an already finalized event.
+2. **Full AI-turn retry:** read the latest history, resend the prompt to ChatModel, and generate a new answer. Consumes tokens, may produce different text, and requires a UI policy if streaming already sent partial output.
 
-**Không nhầm hai loại retry.** Với câu trả lời sinh từ dữ liệu cũ, tự động chỉ thử lại câu lệnh ghi SQL có thể “lưu thành công” một câu trả lời **đã lỗi ngữ cảnh**.
+**Do not confuse the two retry types.** For an answer generated from stale data, automatically retrying only the SQL write can "successfully save" an answer whose **context is already outdated**.
 
-## 14. Streaming và Memory Advisor làm phức tạp tính nhất quán
+## 14. Streaming and Memory Advisors Complicate Consistency
 
-`chatClient.prompt().stream().content()` thường trả một **Flux**. Với nguồn lạnh, **mỗi subscription có thể kích hoạt thêm một lần thực thi**. Ví dụ:
+`chatClient.prompt().stream().content()` typically returns a **Flux**. With a cold source, **each subscription can trigger another execution**. For example:
 
 ~~~java
 Flux<String> answer = chatClient.prompt()
-        .user("Giải thích RAG và memory.")
+        .user("Explain RAG and memory.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId))
         .stream()
         .content();
 
-// ANTI-PATTERN: có thể tạo hai executions trên cold Flux.
+// ANTI-PATTERN: can trigger two executions on a cold Flux.
 answer.subscribe(chunk -> collectForLogging(chunk));
-return answer; // WebFlux có thể subscribe lần nữa.
+return answer; // WebFlux may subscribe again.
 ~~~
 
-Đoạn này giả định nằm trong một phương thức trả `Flux<String>`; `collectForLogging` là hàm minh họa. Đừng áp dụng nguyên mẫu trên trong production.
+This snippet assumes a method returning `Flux<String>`; `collectForLogging` is an illustrative function. Do not use the anti-pattern above in production.
 
-**Cách quan sát đúng** là gắn operator vào cùng Publisher do subscriber chính sử dụng:
+**The right way to observe** is to attach operators to the same Publisher used by the primary subscriber:
 
 ~~~java
 return answer
@@ -771,33 +771,33 @@ return answer
                 metrics.onStreamFinished(signal));
 ~~~
 
-`metrics` là dịch vụ ứng dụng tự định nghĩa. Các operator không tạo một subscriber phụ, nhưng khi một Publisher được đăng ký nhiều lần, chúng cũng có thể chạy nhiều lần. **Không suy đoán số lần ChatModel được gọi chỉ từ số chunk**.
+`metrics` is an application-defined service. These operators do not create a second subscriber, though if the Publisher is subscribed to multiple times, they will also run multiple times. **Do not infer how many times ChatModel was called solely from chunk counts.**
 
-### 14.1. Các trường hợp cần quy định
+### 14.1. Cases That Must Be Specified
 
-| Tình huống | Điều có thể xảy ra | Invariant cần kiểm tra |
+| Scenario | What Can Happen | Invariant to Verify |
 |---|---|---|
-| Stream hoàn tất | Có final response | Turn được commit tối đa một lần |
-| Stream lỗi sau vài chunk | UI nhận partial | Không đánh dấu final nếu chưa đạt điều kiện |
-| Client cancel | Upstream có thể dừng nhưng tác động trước đó vẫn còn | Lưu trạng thái CANCELLED và xử lý writer |
-| `retry(1)` | Có thể subscribe lại, gọi model lần nữa | Attempt ID, retry budget, không ghi trùng |
-| Hai tab cùng ID | Hai history snapshot khác thứ tự | Serialize turns hoặc có parentVersion |
-| Tool được gọi | Tool có thể có side effect | Tool-call ID, idempotency và quyền công cụ |
-| VectorStore memory | Có thể index Document trùng | Source event/turn ID ổn định và chính sách dọn |
+| Stream completes | Final response exists | Turn is committed at most once |
+| Stream errors after several chunks | UI received partial output | Do not mark final unless completion criteria are met |
+| Client cancels | Upstream may stop while prior side effects remain | Record CANCELLED state and handle active writer |
+| `retry(1)` | May re-subscribe and call the model again | Attempt ID, retry budget, no duplicate writes |
+| Two tabs same ID | Two history snapshots out of order | Serialize turns or enforce parentVersion |
+| Tool called | Tool may have external side effects | Tool-call ID, idempotency, and tool authorization |
+| VectorStore memory | May index duplicate Documents | Stable source event/turn ID and cleanup policy |
 
-### 14.2. Tool calls và thứ tự event
+### 14.2. Tool Calls and Event Ordering
 
-Một lượt có thể chứa:
+A turn can contain:
 
 ~~~text
 USER → ASSISTANT_TOOL_CALL → TOOL_RESULT → ASSISTANT_FINAL
 ~~~
 
-Đừng chỉ lưu câu trả lời cuối rồi suy ra log công cụ nguyên bản. Nếu cần audit hoặc phát lại chính xác, dùng **Session Memory/event log** hỗ trợ cấu trúc, toolCallId và sequence. Với công cụ có hiệu ứng thực (đặt hàng, gửi email), transaction của ChatMemory **không bảo vệ** hiệu ứng của công cụ.
+Do not save only the final answer and assume raw tool logs can be inferred later. If you need auditing or exact replay, use a **Session Memory/event log** that supports structure, toolCallId, and sequences. For tools with real-world side effects (placing orders, sending emails), ChatMemory transactions **do not protect** the tool's side effects.
 
-## 15. Tính nhất quán khi xóa và giữ dữ liệu
+## 15. Consistency During Deletion and Data Retention
 
-Giả sử một job TTL hoặc người dùng yêu cầu xóa conversation:
+Suppose a TTL job or user requests deletion of a conversation:
 
 ~~~mermaid
 sequenceDiagram
@@ -805,133 +805,133 @@ sequenceDiagram
     participant R as Conversation registry
     participant J as Cleanup job
     participant M as ChatMemoryRepository
-    A->>R: Kiểm tra ACTIVE và quyền
-    A->>M: Đọc history
-    J->>R: Chuyển state=DELETING
+    A->>R: Check ACTIVE and authorization
+    A->>M: Read history
+    J->>R: Transition state=DELETING
     J->>M: deleteByConversationId(id)
-    A->>M: Ghi AssistantMessage đến muộn
-    Note over M: Dữ liệu có thể xuất hiện lại
+    A->>M: Late write of AssistantMessage
+    Note over M: Data may reappear
 ~~~
 
-Lỗi này là **write-after-delete**, không phải chỉ lost update. Một repository thread-safe vẫn có thể chấp nhận thao tác ghi xảy ra **sau** thao tác xóa một cách hoàn toàn hợp lệ theo hợp đồng từng method.
+This bug is **write-after-delete**, not merely a lost update. A thread-safe repository can still accept a write occurring **after** a delete entirely legally under its per-method contract.
 
-Để ngăn:
+To prevent this:
 
-1. **Conversation registry** lưu `state`, owner/tenant, version và thời hạn.
-2. Khi bắt đầu xóa, chuyển sang **CLOSING/DELETING** để không nhận lượt mới.
-3. Theo dõi những lượt đang chạy; đợi/hủy và bảo vệ **đường ghi cuối** bằng trạng thái hoặc fencing.
-4. Chỉ thực hiện physical deletion khi không còn writer có thể ghi trở lại.
-5. Lặp lại/đối soát thao tác xóa nếu backend hoặc process gặp lỗi.
+1. **Conversation registry** stores `state`, owner/tenant, version, and expiration.
+2. When deletion starts, transition to **CLOSING/DELETING** so no new turns are accepted.
+3. Track in-flight turns; wait for or cancel them and guard the **final write path** with state checks or fencing.
+4. Perform physical deletion only once no writer can write back.
+5. Retry/reconcile deletion if a backend or process fails.
 
-**Chỉ kiểm tra trạng thái trước khi gửi prompt không đủ** cho một model call kéo dài. Nếu việc kiểm tra trạng thái ở thời điểm commit và việc ghi repository là hai thao tác rời rạc, giữa chúng vẫn có race; cần đồng bộ ở điểm lưu hoặc cơ chế điều phối writer.
+**Checking state only before sending the prompt is insufficient** for a long-running model call. If the commit-time state check and the repository write are two separate operations, a race remains between them; synchronize at the persistence point or via writer coordination.
 
-### 15.1. Memory Repository và VectorStore là hai nơi lưu khác nhau
+### 15.1. Memory Repository and VectorStore Are Two Separate Storage Locations
 
-Một hệ thống có thể cập nhật:
+A system may update:
 
 ~~~text
-ChatMemoryRepository: thêm USER/ASSISTANT
-VectorStore: index fact hoặc tóm tắt cuộc hội thoại
-Conversation registry: cập nhật trạng thái/phiên bản
+ChatMemoryRepository: append USER/ASSISTANT
+VectorStore: index conversation facts or summary
+Conversation registry: update state/version
 ~~~
 
-Ba bước này không mặc định cùng một transaction. Nếu VectorStore lưu thành công nhưng ChatMemory không lưu, một **fact semantic memory** có thể tồn tại dù lượt chưa được công nhận là hoàn tất. Ngược lại, history đã có lời nhắc nhưng vector index chưa cập nhật.
+These three steps are not in a single transaction by default. If VectorStore succeeds while ChatMemory fails, a **semantic memory fact** can exist even though the turn was never accepted as complete. Conversely, history may contain the prompt while the vector index lags behind.
 
-Nếu yêu cầu hai kho nhất quán theo thời gian, có thể dùng:
+When the two stores must converge consistently over time, you can use:
 
-- **Outbox:** commit message/turn và sự kiện cần index trong cùng một transaction nguồn; worker index vector sau, retry theo event ID.
-- **Saga/workflow:** lưu trạng thái từng bước, retry và compensation nếu cần.
-- **Reconciliation job:** phát hiện Document thiếu hoặc mồ côi theo `source_event_id`.
-- **Version/provenance:** gắn nguồn, actor, timestamp và trạng thái đã duyệt trước khi đưa fact vào prompt.
+- **Outbox:** commit the message/turn and the indexing event in the same source transaction; a worker indexes vectors asynchronously and retries by event ID.
+- **Saga/workflow:** persist per-step state, retries, and compensation if needed.
+- **Reconciliation job:** detect missing or orphaned Documents via `source_event_id`.
+- **Version/provenance:** attach source, actor, timestamp, and approved status before injecting facts into prompts.
 
-Không để vector similarity search trở thành công cụ xác định sự kiện nào “đã commit” hoặc “mới nhất”; nó chỉ tìm gần nghĩa và thường không bảo toàn thứ tự nghiệp vụ.
+Never let vector similarity search decide which event is "committed" or "latest"; it searches by semantic similarity and generally does not preserve business ordering.
 
-### 15.2. Distributed lock hoặc lease có đủ không?
+### 15.2. Is a Distributed Lock or Lease Enough?
 
-Redis hoặc một hệ điều phối có thể cấp **lease tạm thời** để một worker xử lý conversation. Nhưng phải tính đến:
+Redis or a coordinator can grant a **temporary lease** for a worker to process a conversation. However, you must account for:
 
-- **Lease hết hạn** trong khi worker A vẫn còn chạy ChatModel.
-- Worker B nhận lease mới và bắt đầu lượt mới.
-- Worker A quay lại, tưởng mình vẫn giữ quyền và ghi kết quả cũ.
-- Lỗi mạng khiến không thể biết chắc A còn sống hay đã ngừng.
+- **Lease expiration** while worker A is still running ChatModel.
+- Worker B acquires a new lease and starts a new turn.
+- Worker A returns, thinks it still holds ownership, and writes stale results.
+- Network partitions making it impossible to know for sure whether A is alive or dead.
 
-Trong bài toán cần an toàn mạnh, kết hợp **fencing token tăng đơn điệu** với kiểm tra token/version **tại điểm commit**: backend phải từ chối writer có token đã cũ. Một UUID ngẫu nhiên dùng nhận diện worker **không phải** fencing token có thứ tự; token cần cơ chế cấp và so sánh phù hợp.
+When strong safety is needed, combine a **monotonically increasing fencing token** with token/version validation **at the commit point**: the backend must reject writers presenting stale tokens. A random UUID used to identify a worker **is not** an ordered fencing token; tokens need a proper allocation and comparison mechanism.
 
-**Không giữ Redis lock xuyên suốt lời gọi AI rồi coi TTL của lock là đủ**. Lock chỉ hữu ích khi mọi writer tuân thủ giao thức và backend lưu dữ liệu cũng kiểm tra quyền ghi còn hiệu lực.
+**Do not hold a Redis lock across an AI call and assume the lock TTL is enough.** Locks only help when every writer obeys the protocol and the storage backend itself enforces write validity.
 
-## 16. Quy trình một lượt hội thoại có kiểm soát
+## 16. A Controlled Conversation Turn Workflow
 
-Đối với sản phẩm muốn lịch sử nhất quán, có thể định nghĩa **protocol** như sau:
+For products requiring consistent history, you can define a **protocol** like this:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request + authenticated actor"] --> B["Kiểm tra tenant, owner, conversation ACTIVE"]
-    B --> C{"Idempotency key đã tồn tại?"}
-    C -->|"Có"| D["Trả trạng thái/kết quả turn cũ"]
-    C -->|"Chưa"| E["Tạo turnId, trạng thái ACCEPTED"]
-    E --> F["Queue / claim lượt theo conversation"]
-    F --> G["Đọc history kèm version và scope"]
-    G --> H["ChatModel: call hoặc stream"]
-    H --> I{"Commit còn hợp lệ?"}
-    I -->|"Không"| J["CONFLICT/FAILED, không ghi đè âm thầm"]
-    I -->|"Có"| K["Commit event/message + version, chỉ một lần"]
-    K --> L["Gửi sự kiện outbox cập nhật VectorStore"]
-    L --> M["Đánh dấu COMPLETED và trả kết quả"]
+    A["HTTP request + authenticated actor"] --> B["Verify tenant, owner, conversation ACTIVE"]
+    B --> C{"Idempotency key already exists?"}
+    C -->|"Yes"| D["Return existing turn status/result"]
+    C -->|"No"| E["Create turnId, state ACCEPTED"]
+    E --> F["Queue / claim turn by conversation"]
+    F --> G["Read history with version and scope"]
+    G --> H["ChatModel: call or stream"]
+    H --> I{"Commit still valid?"}
+    I -->|"No"| J["CONFLICT/FAILED, no silent overwrite"]
+    I -->|"Yes"| K["Commit event/message + version, once"]
+    K --> L["Emit outbox event to update VectorStore"]
+    L --> M["Mark COMPLETED and return result"]
 ~~~
 
-Với **streaming**, việc “trả kết quả” trong sơ đồ có thể bắt đầu trước commit; khi đó phải đánh dấu rõ dữ liệu **partial** và cách báo lỗi nếu commit cuối thất bại. Giao thức nào cũng cần quyết định rõ lúc nào user được phép xem/tiếp tục lượt mới.
+With **streaming**, "return result" in the diagram may begin before commit; in that case, clearly mark data as **partial** and define how errors are reported if the final commit fails. Any protocol must specify when the user is allowed to view or start the next turn.
 
-### 16.1. Invariants nên viết thành tiêu chí kiểm thử
+### 16.1. Invariants That Should Be Written as Test Criteria
 
-| Invariant | Diễn giải |
+| Invariant | Explanation |
 |---|---|
-| **Không lost update** | Một lượt đã commit không bị lượt khác ghi đè/mất âm thầm |
-| **Không duplicate final** | Một `turnId` chỉ có tối đa một final answer được công nhận |
-| **Không trộn tenant** | Actor A không đọc/ghi conversation hoặc Document của B |
-| **Không stale overwrite** | Writer dựa trên version cũ không thay snapshot mới mà không báo conflict |
-| **Không resurrection** | Conversation đã DELETING/DELETED không có message mới từ worker cũ |
-| **Có thứ tự có nghĩa** | Event có sequence hoặc branch/parent rõ ràng |
-| **Có trạng thái lỗi** | Timeout/cancel/retry không tự biến thành COMPLETED |
-| **Có đối soát xuyên kho** | Fact vector trỏ đến nguồn còn được phép và có trạng thái hợp lệ |
+| **No lost updates** | A committed turn is never silently overwritten or lost to another turn |
+| **No duplicate finals** | A `turnId` has at most one accepted final answer |
+| **No tenant mixing** | Actor A never reads/writes B's conversation or Documents |
+| **No stale overwrites** | A writer based on an older version never replaces a newer snapshot without reporting a conflict |
+| **No resurrection** | A DELETING/DELETED conversation receives no new messages from an old worker |
+| **Meaningful ordering** | Events have explicit sequences or branch/parent relationships |
+| **Explicit error states** | Timeouts/cancellations/retries never silently become COMPLETED |
+| **Cross-store reconciliation** | Vector facts point to sources that remain authorized and in a valid state |
 
-**Mức độ nhất quán phải được phát biểu cụ thể.** Ví dụ một trò chuyện thử nghiệm có thể chấp nhận eventual consistency cho semantic memory, nhưng không được chấp nhận việc hiển thị dữ liệu sai tenant.
+**Consistency guarantees must be stated concretely.** For instance, an experimental chat might tolerate eventual consistency for semantic memory, but it must never tolerate showing data from the wrong tenant.
 
-### 16.2. Tránh gọi mô hình bên trong transaction dài
+### 16.2. Avoid Calling the Model Inside a Long Transaction
 
-Không nên:
+Avoid:
 
 ~~~text
 BEGIN TRANSACTION
 SELECT ... FOR UPDATE
-  -> gọi LLM trong 20–60 giây
-  -> gọi tool bên ngoài
-  -> ghi dữ liệu
+  -> call LLM for 20–60 seconds
+  -> call external tools
+  -> write data
 COMMIT
 ~~~
 
-Thay vào đó, **claim lượt** trong transaction ngắn → gọi model ngoài transaction → **commit có kiểm tra version/lease/state** trong transaction ngắn. Nếu sản phẩm yêu cầu một lượt active mỗi conversation, queue/turn registry sẽ ngăn việc xếp hàng mơ hồ mà không cần giữ row lock trong lúc gọi mạng.
+Instead, **claim the turn** in a short transaction → call the model outside any transaction → **commit with version/lease/state checks** in a short transaction. If the product requires one active turn per conversation, a queue/turn registry prevents ambiguous piling up without holding a database row lock across network calls.
 
-## 17. So sánh lựa chọn lưu trữ và nhất quán
+## 17. Comparing Storage and Consistency Options
 
-| Nguồn lưu | Có thể thread-safe? | Có thể bảo đảm atomic RMW? | Cần kiểm tra thêm |
+| Storage Option | Can Be Thread-Safe? | Can Guarantee Atomic RMW? | What Needs Further Verification |
 |---|---|---|---|
-| **ConcurrentHashMap** | Có cho API theo hợp đồng | `compute` theo key; `get + put` không | Một JVM, không có durability |
-| **InMemoryChatMemoryRepository** | Dùng ConcurrentHashMap theo tài liệu Spring AI | Không suy ra toàn bộ turn atomic | Hợp đồng add/get/save và window của version |
-| **JDBC repository** | DB xử lý concurrent requests | Tùy transaction, khóa và cách repository lưu | Isolation, row lock, conflict, message ordering |
-| **Redis repository** | Một lệnh Redis có semantics nguyên tử riêng | Nhiều lệnh cần Lua/transaction/CAS hoặc protocol khác | TTL, key layout, retry, multi-instance |
-| **MongoDB repository** | Driver/server xử lý truy cập đồng thời | Atomicity theo mức document/transaction được dùng | Filter version, update document, index |
-| **VectorStore** | Có khả năng đọc/ghi đa luồng tùy backend | Không suy ra atomic với ChatMemory | ID/provenance, upsert semantics, delete, filter |
-| **Session event store** | Tùy implementation | Có thể thiết kế atomic append/sequence | Turn boundaries, tool events, conflict/transaction |
+| **ConcurrentHashMap** | Yes, per API contract | `compute` per key; `get + put` no | Single JVM, no durability |
+| **InMemoryChatMemoryRepository** | Uses ConcurrentHashMap per Spring AI docs | Does not imply whole-turn atomicity | add/get/save contract and version's window behavior |
+| **JDBC repository** | DB handles concurrent requests | Depends on transactions, locks, and repository writes | Isolation, row locks, conflicts, message ordering |
+| **Redis repository** | Single Redis commands have atomic semantics | Multi-command flows need Lua/transactions/CAS or another protocol | TTL, key layout, retries, multi-instance |
+| **MongoDB repository** | Driver/server handle concurrent access | Atomicity at document/transaction scope used | Version filters, document updates, indexes |
+| **VectorStore** | Multi-threaded read/write depending on backend | Does not imply atomicity with ChatMemory | ID/provenance, upsert semantics, deletion, filtering |
+| **Session event store** | Depends on implementation | Can be designed for atomic append/sequence | Turn boundaries, tool events, conflicts/transactions |
 
-**Không đánh đồng khả năng của database với hợp đồng Spring AI repository**. PostgreSQL hỗ trợ transactions không có nghĩa mọi lần `ChatMemoryRepository.saveAll` đều tự khóa conversation đúng cách, và Redis hỗ trợ Lua không có nghĩa adapter Spring AI dùng Lua để bảo vệ toàn bộ read–modify–write.
+**Do not equate database capabilities with Spring AI repository contracts.** PostgreSQL supporting transactions does not mean every `ChatMemoryRepository.saveAll` call locks a conversation properly, and Redis supporting Lua does not mean a Spring AI adapter uses Lua to guard the whole read–modify–write cycle.
 
-## 18. Kiểm thử đồng thời không phụ thuộc may rủi
+## 18. Concurrency Testing Without Relying on Luck
 
-Test concurrency chỉ tạo hai thread rồi hy vọng chúng “vừa đúng lúc” chồng lên nhau rất dễ **PASS giả**. Một cách tốt hơn là dùng **`CountDownLatch`**, `CyclicBarrier` hoặc một fake repository có cổng chặn rõ ràng để **ép hai worker cùng đọc snapshot cũ**.
+Concurrency tests that merely spin up two threads and hope they overlap "at just the right time" easily **pass falsely**. A better approach is to use **`CountDownLatch`**, `CyclicBarrier`, or a fake repository with explicit gates to **force both workers to read the same old snapshot**.
 
-### 18.1. Test chứng minh get–put có lost update
+### 18.1. Test Proving That get–put Has a Lost Update
 
-Ví dụ JUnit 5 + AssertJ:
+JUnit 5 + AssertJ example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -985,8 +985,8 @@ class HistoryAtomicityTest {
             a.get(3, TimeUnit.SECONDS);
             b.get(3, TimeUnit.SECONDS);
 
-            // Chỉ có seed + một append cuối:
-            // Hai thread đã cùng đọc seed, một update bị mất.
+            // Only seed + one final append:
+            // Both threads read seed, so one update was lost.
             assertThat(store.get(id)).hasSize(2);
         }
         finally {
@@ -997,13 +997,13 @@ class HistoryAtomicityTest {
 }
 ~~~
 
-**Tại sao test này có sức thuyết phục?** Hai thread bị chặn ở điểm sau khi đọc, vì thế **chắc chắn chúng cùng dùng danh sách `["seed"]`**. Khi cùng được thả, mỗi thread put một danh sách dài 2; lịch sử cuối chỉ dài 2 thay vì 3. Test không cần gọi ChatModel và không chờ race tự xuất hiện.
+**Why is this test convincing?** Both threads are held right after reading, so **they are guaranteed to work off the same `["seed"]` list**. Once released together, each thread puts a list of size 2; the final history has size 2 instead of 3. The test needs no ChatModel call and does not wait for a race to occur by chance.
 
-Đoạn test này cố ý khẳng định **hậu quả của mã không an toàn**, không phải kiểm thử một yêu cầu production phải cho phép mất dữ liệu.
+This test intentionally asserts **the consequence of unsafe code**, not a production requirement allowing data loss.
 
-### 18.2. Test compute giữ đủ cả hai cập nhật
+### 18.2. Test Confirming compute Preserves Both Updates
 
-Với `AtomicInMemoryHistoryStore` ở mục 6:
+For `AtomicInMemoryHistoryStore` from section 6:
 
 ~~~java
 @Test
@@ -1032,103 +1032,103 @@ void computeKeepsBothAppends() throws Exception {
 }
 ~~~
 
-Đoạn này là phương thức test nằm **trong class có import ở mục 18.1**. Nó kiểm tra **không mất message**, nhưng **không giả định thứ tự A/B** vì hai thread chạy đồng thời. Muốn thứ tự nghiệp vụ xác định cần một giao thức event sequence hoặc queue.
+This test method belongs **inside the class with the imports from section 18.1**. It checks **no lost messages**, while **not assuming A/B order** since both threads run concurrently. Deterministic business order requires an event sequence or queue protocol.
 
-### 18.3. Test CAS phát hiện conflict
+### 18.3. Test Confirming CAS Detects Conflicts
 
-Với test PostgreSQL và bảng `app_conversation_snapshot`:
+With a PostgreSQL test and the `app_conversation_snapshot` table:
 
-1. Tạo một row `conversationId` với `version=5`.
-2. Hai reader cùng lấy snapshot và `expectedVersion=5`.
-3. Writer A gọi `saveIfUnchanged(..., 5, nextA)`, kỳ vọng cập nhật thành công.
-4. Writer B gọi `saveIfUnchanged(..., 5, nextB)`, kỳ vọng `OptimisticLockingFailureException`.
-5. Đọc row cuối: version=6 và `messages_json=nextA`, không âm thầm thành nextB.
-6. Đọc lại version=6, tính **nextB mới từ snapshot hiện hành** nếu chính sách cho phép, rồi thử commit lại.
+1. Create a `conversationId` row with `version=5`.
+2. Two readers both fetch the snapshot and `expectedVersion=5`.
+3. Writer A calls `saveIfUnchanged(..., 5, nextA)`, expecting the update to succeed.
+4. Writer B calls `saveIfUnchanged(..., 5, nextB)`, expecting `OptimisticLockingFailureException`.
+5. Read the final row: `version=6` and `messages_json=nextA`, never silently overwritten with `nextB`.
+6. Re-read `version=6`, compute a **new `nextB` from the current snapshot** if policy permits, and retry committing.
 
-**Lưu ý:** một conflict cũng có thể do sai quyền/ID không tồn tại nếu SQL dùng chung predicate. API nên **không tiết lộ sự tồn tại của conversation khác** trong thông báo lỗi. Ở tầng nghiệp vụ, phân biệt conflict thật với lỗi quyền bằng truy vấn có phân quyền phù hợp và thông báo nhất quán.
+**Note:** a conflict can also result from missing authorization or a non-existent ID if the SQL uses a combined predicate. The API should **not reveal the existence of another user's conversation** in error messages. At the business layer, distinguish real conflicts from authorization errors via scoped queries and consistent error responses.
 
-### 18.4. Test tích hợp Spring AI bằng ChatModel giả
+### 18.4. Spring AI Integration Test Using a Fake ChatModel
 
-Trong môi trường test, tạo `ChatClient` có `MessageChatMemoryAdvisor`, `MessageWindowChatMemory` và repository đang đánh giá. Dùng **fake ChatModel** để điều khiển thời điểm trả lời của request A/B:
+In a test environment, wire a `ChatClient` with `MessageChatMemoryAdvisor`, `MessageWindowChatMemory`, and the repository under evaluation. Use a **fake ChatModel** to control when requests A/B respond:
 
 ~~~text
-Given conversation C có [U1,A1]
-When A và B cùng đi qua Memory Advisor
-And fake ChatModel chặn cả hai tại thời điểm đã nhận prompt
-Then kiểm tra mỗi prompt dựa trên snapshot nào
-When mở chặn cho B rồi A
-Then đọc lại repository và kiểm tra:
-  - không mất message đã commit
-  - không ghi hai final responses cho cùng turnId
-  - xử lý đúng phiên bản/ngữ cảnh stale
-  - lịch sử có thứ tự nhất quán theo policy
+Given conversation C with [U1,A1]
+When A and B enter Memory Advisor concurrently
+And fake ChatModel blocks both once each has received its prompt
+Then inspect which snapshot each prompt was built from
+When releasing B then A
+Then re-read the repository and assert:
+  - no committed message is lost
+  - two final responses are not written for the same turnId
+  - stale version/context is handled properly
+  - history ordering is consistent with policy
 ~~~
 
-Đừng hard-code giả định **một request luôn gọi repository.get hoặc add đúng một lần**; số thao tác phụ thuộc Advisor, phiên bản Spring AI và đường call/stream. Thay vào đó, so sánh baseline một request với tình huống đồng thời và xác minh **invariants**.
+Do not hard-code assumptions that **a single request always calls `repository.get` or `add` exactly once**; exact call counts depend on the Advisor, Spring AI version, and call/stream path. Instead, compare a single-request baseline against the concurrent case and verify **invariants**.
 
-### 18.5. Test hai instance và nhiều backend
+### 18.5. Multi-Instance and Multi-Backend Tests
 
-Các ca nên có:
+Cases to include:
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expectation |
 |---|---|---|
-| Hai JVM cùng conversation ID | Hai application context/instance, cùng JDBC | Cơ chế CAS/DB lock chống lost update |
-| Một JVM nhiều thread | Dùng Map chung | compute giữ đủ message |
-| Writer bypass khóa JVM | Một đường ghi trực tiếp repository | Test cho thấy khóa cục bộ không bao phủ writer đó |
-| Redis multi-instance | Hai service cùng key, retry xen kẽ | Không giả định atomic toàn lượt nếu thiếu protocol |
-| CAS conflict | Hai writer dùng cùng version | Một thành công, một được báo conflict |
-| Streaming cancel | Fake Flux phát vài chunk rồi cancel | Không đánh dấu turn COMPLETED sai |
-| Hai subscriptions | Cùng cold Flux bị subscribe hai lần | Đếm attempts và kiểm tra idempotency |
-| Tool retry | Gọi cùng tool với cùng operation key | Không phát sinh hành động bên ngoài hai lần |
-| Xóa giữa model call | Chuyển DELETING trước khi response A về | Không có message bị ghi lại sau khi xóa |
-| Vector index lỗi | Outbox đã commit nhưng index chưa xong | Retry/đối soát không tạo fact trùng vô hạn |
+| Two JVMs, same conversation ID | Two application contexts/instances sharing JDBC | CAS/DB locking prevents lost updates |
+| Single JVM, multiple threads | Shared Map | `compute` preserves all messages |
+| Writer bypassing JVM lock | One path writing straight to repository | Test shows local lock fails to cover that writer |
+| Redis multi-instance | Two services on same key, interleaved retries | Do not assume whole-turn atomicity without a protocol |
+| CAS conflict | Two writers using same version | One succeeds, one receives conflict |
+| Streaming cancel | Fake Flux emits several chunks then cancels | Turn is not erroneously marked COMPLETED |
+| Two subscriptions | Same cold Flux subscribed twice | Count attempts and verify idempotency |
+| Tool retry | Invoke same tool with same operation key | External action does not occur twice |
+| Delete mid-model-call | Transition to DELETING before response A returns | No message is written back after deletion |
+| Vector indexing failure | Outbox committed but indexing incomplete | Retries/reconciliation do not create infinite duplicate facts |
 
-Các integration test có thể cần Testcontainers hoặc backend test thật. **Đừng thay bằng unit test RAM rồi kết luận SQL isolation, Redis Lua hoặc phân tán đã an toàn**.
+Integration tests may require Testcontainers or real test backends. **Do not substitute in-memory unit tests and conclude that SQL isolation, Redis Lua, or distributed behavior is safe.**
 
-## 19. Giám sát và xử lý sự cố
+## 19. Monitoring and Troubleshooting
 
-Khi lỗi chỉ xảy ra dưới tải, quan sát những thông số giúp phân biệt nguyên nhân:
+When bugs only appear under load, observing these signals helps pinpoint the cause:
 
-| Metric/log an toàn | Ý nghĩa |
+| Safe Metric / Log | Meaning |
 |---|---|
-| `conversation_id` dạng correlation ID được bảo vệ | Liên kết sự kiện cùng cuộc hội thoại trong log có quyền |
-| `turn_id`, `attempt_id` | Phân biệt lượt logic với lần thực thi |
-| `parent_version`, `committed_version` | Nhận diện ngữ cảnh stale hoặc conflict |
-| `cas_conflict_total` | Tần suất conflict khi commit |
-| `turn_duplicate_suppressed_total` | Lượt retry được dedup |
-| `active_turns_per_conversation` | Có bao nhiêu lượt chồng lấn một ID |
-| `memory_reads/writes` | Nhận diện tác động lặp từ Advisor/Flux |
-| `stream_cancel/error/complete` | Phân biệt vòng đời streaming |
-| `queue_wait_seconds` | Độ trễ do serialize turns |
-| `vector_outbox_lag_seconds` | Độ trễ đồng bộ semantic memory |
-| `write_after_delete_rejected_total` | Phát hiện writer cũ bị chặn |
+| Protected correlation `conversation_id` | Links events of the same conversation in authorized logs |
+| `turn_id`, `attempt_id` | Distinguishes a logical turn from an execution attempt |
+| `parent_version`, `committed_version` | Identifies stale context or conflicts |
+| `cas_conflict_total` | Frequency of conflicts at commit time |
+| `turn_duplicate_suppressed_total` | Retries deduplicated |
+| `active_turns_per_conversation` | How many turns overlap on one ID |
+| `memory_reads/writes` | Detects repeated activity from Advisor/Flux |
+| `stream_cancel/error/complete` | Distinguishes streaming lifecycle outcomes |
+| `queue_wait_seconds` | Latency introduced by turn serialization |
+| `vector_outbox_lag_seconds` | Sync lag for semantic memory |
+| `write_after_delete_rejected_total` | Detects blocked stale writers |
 
-Không log **nguyên transcript, prompt hệ thống, API key, kết quả công cụ nhạy cảm hoặc embedding** để sửa một lỗi đồng thời. Dùng ID/metric tổng hợp và dữ liệu giả trong môi trường test.
+Never log **raw transcripts, system prompts, API keys, sensitive tool outputs, or embeddings** to debug a concurrency issue. Use IDs/aggregate metrics and synthetic data in test environments.
 
-### 19.1. Bảng xử lý lỗi thường gặp
+### 19.1. Common Troubleshooting Table
 
-| Triệu chứng | Nhầm lẫn/nguyên nhân | Hướng xử lý |
+| Symptom | Misconception / Cause | Remediation |
 |---|---|---|
-| ConcurrentHashMap được dùng nhưng vẫn thiếu message | get–modify–put không atomic | Dùng compute một key hoặc protocol DB |
-| Số message đúng nhưng câu trả lời B không hiểu A | Hai model calls đọc cùng history cũ | Serialize turns, parentVersion, retry có chính sách |
-| Khóa `synchronized` vẫn mất update khi scale pod | Khóa chỉ ở JVM | Dùng DB/CAS/queue phân tán |
-| `@Transactional` vẫn không đồng bộ Redis | Transaction JDBC không bao Redis | Outbox/compensation hoặc protocol tương ứng |
-| Một UPDATE fail nhưng API vẫn trả 200 | Bỏ qua số rows=0 khi CAS | Bắt conflict, không báo commit giả |
-| Retry sau lỗi tạo câu trả lời mới | Retry model thay vì chỉ retry transaction | Turn/attempt ID, budget và UI contract |
-| Một response stream được ghi hai lần | Hai subscribers hoặc retry | Một subscriber chính, idempotency |
-| History chỉ còn một message gần nhất | Lost update, window eviction hoặc TTL | Kiểm tra từng tầng, đừng mặc định nguyên nhân |
-| Tool thực thi hai lần dù history chỉ lưu một | Công cụ ngoài transaction | Idempotency tại tool và turn |
-| Xóa rồi message xuất hiện lại | Writer đến muộn | State + fencing/điều phối in-flight turn |
-| VectorStore có fact chưa commit | Index trước khi transaction nguồn hoàn tất | Outbox và provenance |
-| Người dùng thấy history của người khác | Thiếu ownership check conversation ID | Kiểm tra ACL trước mọi memory/retrieval |
+| ConcurrentHashMap used yet messages still missing | get–modify–put is non-atomic | Use per-key `compute` or a DB protocol |
+| Message count right yet answer B ignores A | Two model calls read the same old history | Serialize turns, check parentVersion, policy-driven retry |
+| `synchronized` lock still loses updates when scaling pods | Lock is local to one JVM | Use DB/CAS/distributed queue |
+| `@Transactional` still leaves Redis out of sync | JDBC transaction does not cover Redis | Outbox/compensation or appropriate protocol |
+| An UPDATE fails yet API returns 200 | Ignored `rows=0` on CAS | Catch conflict, never report false commit |
+| Retry after error generates a brand-new answer | Retried model instead of transaction only | Turn/attempt IDs, retry budget, and UI contract |
+| One stream response saved twice | Two subscribers or retry | Single primary subscriber, idempotency |
+| History keeps only the latest message | Lost update, window eviction, or TTL | Check each layer; never assume one cause |
+| Tool executes twice even though history saved once | Tool runs outside transaction | Idempotency at tool and turn level |
+| Message reappears after deletion | Late-arriving writer | State + fencing / in-flight turn coordination |
+| VectorStore holds uncommitted fact | Indexed before source transaction committed | Outbox and provenance |
+| User sees another user's history | Missing conversation ID ownership check | Enforce ACL before every memory/retrieval call |
 
-**Chẩn đoán theo tầng:** nếu số message bị thiếu, kiểm tra write protocol; nếu tất cả message tồn tại nhưng nghĩa của câu trả lời sai, kiểm tra history snapshot và order; nếu lặp hành động, kiểm tra retry/subscription/idempotency; nếu rò rỉ dữ liệu, kiểm tra owner/tenant ACL chứ không chỉ đồng thời.
+**Layer-by-layer diagnosis:** if messages are missing, inspect the write protocol; if all messages exist yet answer semantics are wrong, inspect history snapshots and ordering; if actions repeat, inspect retries/subscriptions/idempotency; if data leaks, inspect owner/tenant ACLs rather than concurrency alone.
 
-## 20. Bài thực hành
+## 20. Hands-On Exercises
 
-### Bài 1 — Tìm điểm không nguyên tử
+### Exercise 1 — Find the Non-Atomic Point
 
-Cho code:
+Given the code:
 
 ~~~java
 List<String> messages = store.get(conversationId);
@@ -1137,106 +1137,105 @@ next.add(newMessage);
 store.put(conversationId, List.copyOf(next));
 ~~~
 
-Hãy vẽ một interleaving của hai thread khiến mất một update. Giải thích tại sao mỗi `get` và `put` của ConcurrentHashMap đúng hợp đồng mà kết quả cuối vẫn sai.
+Draw an interleaving of two threads that loses an update. Explain why each ConcurrentHashMap `get` and `put` satisfies its contract yet the final result is still wrong.
 
-**Tiêu chí đạt:** xác định được bước đọc chung snapshot và hai lần ghi đè.
+**Pass criteria:** identifies the shared snapshot read and the two overwriting writes.
 
-### Bài 2 — Chuyển sang compute
+### Exercise 2 — Switch to compute
 
-Viết một `AtomicInMemoryHistoryStore` chỉ dùng `compute` để thêm message, lưu danh sách bất biến. Cho 10 thread cập nhật một conversation ID rồi đếm message.
+Write an `AtomicInMemoryHistoryStore` using only `compute` to append messages, storing immutable lists. Have 10 threads update one conversation ID and count the messages.
 
-**Tiêu chí đạt:** đủ các message; không phụ thuộc thứ tự thread; không gọi I/O bên trong remapping.
+**Pass criteria:** all messages preserved; independent of thread ordering; no I/O inside remapping.
 
-### Bài 3 — Atomicity và thread safety khác durability
+### Exercise 3 — Atomicity and Thread Safety vs. Durability
 
-Giả sử lưu lịch sử bằng ConcurrentHashMap.compute và ứng dụng restart. Hãy giải thích vì sao cập nhật có thể atomic và thread-safe **trước restart** nhưng dữ liệu vẫn mất.
+Suppose history is stored with `ConcurrentHashMap.compute` and the application restarts. Explain why updates can be atomic and thread-safe **before the restart** yet data is still lost.
 
-**Tiêu chí đạt:** phân biệt atomicity/thread safety với persistence/durability.
+**Pass criteria:** distinguishes atomicity/thread safety from persistence/durability.
 
-### Bài 4 — Optimistic locking
+### Exercise 4 — Optimistic Locking
 
-Tạo bảng snapshot có `version`; viết lệnh `UPDATE ... WHERE version=?`. Chạy hai writer cùng đọc version cũ.
+Create a versioned snapshot table; write an `UPDATE ... WHERE version=?` statement. Run two writers that both read the old version.
 
-**Tiêu chí đạt:** không có ghi đè im lặng; một writer phải nhận conflict và có chính sách xử lý.
+**Pass criteria:** no silent overwrites; one writer detects a conflict and follows a handling policy.
 
-### Bài 5 — Đánh giá nội dung từ ngữ cảnh cũ
+### Exercise 5 — Evaluating Content from Stale Context
 
-Hai request A/B cùng đọc history version 7 và tạo hai câu trả lời. A commit trước thành version 8. B nhận CAS conflict.
+Two requests A/B both read history version 7 and generate two answers. A commits first to version 8. B hits a CAS conflict.
 
-**Yêu cầu:** giải thích tại sao không nên chỉ ghi lại câu trả lời B đã sinh từ version 7; đề xuất retry model hoặc tạo nhánh độc lập.
+**Requirement:** explain why you should not simply persist B's answer generated from version 7; propose retrying the model or creating an independent branch.
 
-**Tiêu chí đạt:** phân biệt data loss với stale contextual answer.
+**Pass criteria:** distinguishes data loss from stale contextual answers.
 
-### Bài 6 — Session/turn queue
+### Exercise 6 — Session/Turn Queue
 
-Thiết kế state machine cho một cuộc hội thoại chỉ cho phép một lượt RUNNING, nhiều lượt ACCEPTED xếp hàng và một lượt COMPLETED. Giải thích cách recover sau worker crash.
+Design a state machine for a conversation allowing only one `RUNNING` turn, multiple queued `ACCEPTED` turns, and `COMPLETED` turns. Explain how to recover after a worker crash.
 
-**Tiêu chí đạt:** không giữ transaction SQL xuyên mạng, có lease hoặc ownership và retry an toàn.
+**Pass criteria:** does not hold SQL transactions across network calls; uses leases or ownership with safe retries.
 
-### Bài 7 — Tool calling và idempotency
+### Exercise 7 — Tool Calling and Idempotency
 
-Một tool giả lập đặt hàng nhận operation ID. Client timeout rồi retry cùng `turnId`. Thiết kế cơ chế để không tạo hai đơn hàng.
+A mock order-placement tool accepts an operation ID. The client times out and retries with the same `turnId`. Design a mechanism that prevents creating two orders.
 
-**Tiêu chí đạt:** tool service có idempotency theo operation ID, không chỉ dựa vào ChatMemory.
+**Pass criteria:** the tool service enforces idempotency by operation ID rather than relying solely on ChatMemory.
 
-### Bài 8 — Dọn dữ liệu khi có request đang chạy
+### Exercise 8 — Data Cleanup with an In-Flight Request
 
-Cho lượt AI chạy 20 giây; sau giây thứ 5, người dùng xóa conversation. Hãy thiết kế các bước chặn lượt mới, hủy/đợi writer cũ và dọn history/vector.
+An AI turn takes 20 seconds; at second 5, the user deletes the conversation. Design the steps to block new turns, cancel/wait for the old writer, and clean up history/vectors.
 
-**Tiêu chí đạt:** không có write-after-delete; có kiểm tra quyền và trạng thái conversation ở thời điểm cần thiết.
+**Pass criteria:** no write-after-delete; checks authorization and conversation state at the required points.
 
-### Bài 9 — Đánh giá nhiều instance
+### Exercise 9 — Multi-Instance Evaluation
 
-Khởi tạo hai instance ứng dụng chia sẻ JDBC memory repository. Chạy đồng thời hai lượt cùng ID, ghi lại prompt snapshot, kết quả lưu và số xung đột.
+Start two application instances sharing a JDBC memory repository. Run two concurrent turns on the same ID, recording prompt snapshots, persisted results, and conflict counts.
 
-**Tiêu chí đạt:** không coi khóa JVM là biện pháp đủ; giải thích rõ mức bảo đảm của JDBC adapter được kiểm thử.
+**Pass criteria:** does not treat JVM locks as sufficient; clearly explains the guarantees of the JDBC adapter under test.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Thread safety khác atomicity ở điểm nào?
-2. `ConcurrentHashMap.get()` và `put()` thread-safe có làm `get → modify → put` thành atomic không?
-3. Vì sao `List.copyOf` giúp tránh shared mutation nhưng chưa chữa lost update?
-4. `compute` bảo vệ phạm vi nào: một key, toàn Map, hay toàn hệ thống phân tán?
-5. Vì sao không nên gọi ChatModel hoặc I/O chậm trong `compute`?
-6. Khóa `synchronized` của một bean có bảo vệ request chạy trên pod khác không?
-7. Thread-safe có tự bảo đảm dữ liệu sống qua restart không?
-8. Lost update và stale contextual answer khác nhau như thế nào?
-9. Một SQL `UPDATE count = count + 1` có ưu thế gì so với SELECT rồi UPDATE?
-10. Optimistic locking phát hiện conflict bằng điều kiện gì?
-11. Vì sao CAS conflict của một câu trả lời AI không luôn sửa được bằng retry SQL?
-12. `SELECT FOR UPDATE` khóa gì, trong bao lâu và khi nào nên tránh?
-13. Vì sao không giữ transaction database trong khi gọi model 30 giây?
-14. `@Transactional` có bao trùm JDBC + Redis + VectorStore mặc định không?
-15. Append-only event log có tự bảo đảm model B đã đọc câu trả lời A không?
-16. Vì sao event_seq không nên tính đơn giản bằng `MAX(seq)+1` khi có concurrency?
-17. `turnId`, `attemptId` và `conversationId` khác nhau ra sao?
-18. Vì sao unique idempotency key chưa đủ nếu hai worker vẫn thực thi cùng turn?
-19. Cold Flux bị subscribe hai lần có thể ảnh hưởng thế nào tới ChatMemory?
-20. Tool gọi side effect có được bảo vệ bởi transaction của ChatMemory không?
-21. Làm sao ngăn AssistantMessage ghi lại sau khi conversation đã bị xóa?
-22. Vì sao vector memory không được xem là nguồn thứ tự sự kiện chính xác?
-23. Test dùng CountDownLatch có lợi thế gì so với test chạy hai thread ngẫu nhiên?
-24. Invariants quan trọng nhất của một cuộc hội thoại nhiều tenant là gì?
+1. How does thread safety differ from atomicity?
+2. Do thread-safe `ConcurrentHashMap.get()` and `put()` make `get → modify → put` atomic?
+3. Why does `List.copyOf` prevent shared mutation yet still fail to fix lost updates?
+4. What scope does `compute` protect: one key, the whole Map, or the entire distributed system?
+5. Why shouldn't you invoke ChatModel or slow I/O inside `compute`?
+6. Does a `synchronized` lock on a bean protect requests running on another pod?
+7. Does thread safety automatically ensure data survives a restart?
+8. How do a lost update and a stale contextual answer differ?
+9. What advantage does `UPDATE count = count + 1` have over `SELECT` followed by `UPDATE`?
+10. What condition does optimistic locking use to detect conflicts?
+11. Why can't a CAS conflict on an AI answer always be fixed by retrying SQL alone?
+12. What does `SELECT FOR UPDATE` lock, for how long, and when should it be avoided?
+13. Why shouldn't you hold a database transaction open during a 30-second model call?
+14. Does `@Transactional` cover JDBC + Redis + VectorStore by default?
+15. Does an append-only event log automatically guarantee model B read model A's answer?
+16. Why shouldn't `event_seq` simply be computed as `MAX(seq)+1` under concurrency?
+17. How do `turnId`, `attemptId`, and `conversationId` differ?
+18. Why is a unique idempotency key insufficient if two workers still execute the same turn?
+19. How can subscribing twice to a cold Flux affect ChatMemory?
+20. Are tool side effects protected by ChatMemory's transaction?
+21. How do you prevent an AssistantMessage from being written after a conversation is deleted?
+22. Why shouldn't vector memory be treated as an accurate source of event order?
+23. What advantage does a test using `CountDownLatch` have over a test running two random threads?
+24. What are the most important invariants of a multi-tenant conversation?
 
-## 22. Tổng kết
+## 22. Summary
 
-**An toàn luồng** nói về việc các thao tác đồng thời tuân thủ hợp đồng của cấu trúc hay API; **tính nguyên tử của đọc–sửa–ghi** nói về việc cả phép biến đổi nghiệp vụ có được bảo vệ như một đơn vị hay không. Một `ConcurrentHashMap` có thể hoàn toàn thread-safe trong khi `get → copy → append → put` vẫn mất message. `compute` sửa được phạm vi **một key trong một JVM**, nhưng không thay thế cơ chế đồng bộ đa instance, transaction hoặc giao thức lượt hội thoại.
+**Thread safety** concerns whether concurrent operations honor a data structure's or API's contract; **read–modify–write atomicity** concerns whether the entire business transformation is protected as one unit. A `ConcurrentHashMap` can be completely thread-safe while `get → copy → append → put` still drops messages. `compute` fixes the scope of **one key in one JVM**, but it does not replace multi-instance synchronization, transactions, or conversation turn protocols.
 
-Với **Spring AI ChatMemory và ChatMemoryRepository**, cần nhìn xa hơn một lần `get`/`add`: **MessageWindowChatMemory** quản lý cửa sổ, Memory Advisor tham gia chuỗi request/response, ChatModel xử lý bất đồng bộ, và nhiều lượt có thể dùng **snapshot cũ** ngay cả khi repository không mất dữ liệu. Khi cần nhất quán mạnh, hãy xác định invariants, chọn **CAS/version, transaction/row lock, append-only event log hoặc queue theo conversation ID**, đồng thời xử lý **turnId, idempotency, streaming, tool calling và xóa dữ liệu**.
+With **Spring AI ChatMemory and ChatMemoryRepository**, look beyond a single `get`/`add`: **MessageWindowChatMemory** manages the window, Memory Advisors participate in the request/response chain, ChatModel processes asynchronously, and multiple turns can rely on **stale snapshots** even when the repository loses no data. When strong consistency is required, define your invariants, choose **CAS/versioning, transactions/row locks, an append-only event log, or a per-conversation queue**, and handle **turnId, idempotency, streaming, tool calling, and deletion**.
 
-**Không có kỹ thuật concurrency nào tự tạo quyền truy cập.** Mọi request vẫn phải xác minh actor/tenant và conversation ID trước khi truy xuất lịch sử hoặc Document. Với ứng dụng Spring AI 2.1 trở lên, ưu tiên đánh giá **Session Memory** được khuyến nghị; dù thay API bộ nhớ, các nguyên tắc về tính nguyên tử, thứ tự, quyền và nhất quán xuyên backend vẫn giữ nguyên.
+**No concurrency technique creates authorization on its own.** Every request must still verify the actor/tenant and conversation ID before accessing history or Documents. For Spring AI 2.1 and newer applications, prioritize evaluating the recommended **Session Memory**; even when swapping memory APIs, the principles of atomicity, ordering, authorization, and cross-backend consistency remain unchanged.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): ChatMemory, MessageWindowChatMemory, InMemoryChatMemoryRepository và phạm vi conversation ID.
-- [Spring AI Reference — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): thay ChatMemory legacy bằng Session Memory theo hướng event log.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Memory Advisor, cấu hình ChatClient và các lượt call/stream.
-- [Java SE 21 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): hợp đồng thread safety, compute nguyên tử theo key và giới hạn remapping.
-- [Java SE 21 — AtomicInteger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): phép cập nhật atomic đơn giản.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation levels và xử lý serialization conflicts.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `SELECT FOR UPDATE`, khóa row và thời hạn transaction.
-- [Project Reactor — Hot versus Cold](https://projectreactor.io/docs/core/release/reference/advancedFeatures/reactor-hotCold.html): subscription và khả năng chạy lại nguồn.
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): ChatMemory, MessageWindowChatMemory, InMemoryChatMemoryRepository, and conversation ID scope.
+- [Spring AI Reference — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): replacing legacy ChatMemory with event-log-oriented Session Memory.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Memory Advisors, ChatClient configuration, and call/stream turns.
+- [Java SE 21 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): thread-safety contract, per-key atomic compute, and remapping constraints.
+- [Java SE 21 — AtomicInteger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): simple atomic updates.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): isolation levels and handling serialization conflicts.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): `SELECT FOR UPDATE`, row locks, and transaction duration.
+- [Project Reactor — Hot versus Cold](https://projectreactor.io/docs/core/release/reference/advancedFeatures/reactor-hotCold.html): subscriptions and source re-execution behavior.
 
 
 

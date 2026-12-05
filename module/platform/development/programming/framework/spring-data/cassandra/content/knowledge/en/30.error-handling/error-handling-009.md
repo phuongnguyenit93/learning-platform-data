@@ -1,52 +1,52 @@
-# Speculative execution và nguy cơ lặp thao tác ghi
+# Speculative Execution and the Risk of Duplicate Write Operations
 
-Trong ứng dụng sử dụng **Spring Data Cassandra**, một thao tác truy cập cơ sở dữ liệu thường đi qua `Repository`, `CassandraTemplate` hoặc `CqlSession` của Apache Cassandra Java Driver. Khi một node phản hồi chậm, driver có thể gửi **cùng một request CQL** tới coordinator khác nhằm nhận kết quả sớm hơn. Cơ chế này gọi là *speculative execution* (thực thi dự phòng). Nó có thể cải thiện độ trễ của các truy vấn phù hợp, nhưng sẽ nguy hiểm nếu request làm thay đổi dữ liệu theo cách không thể lặp lại an toàn.
+In an application using **Spring Data Cassandra**, database operations typically flow through a `Repository`, `CassandraTemplate`, or the Apache Cassandra Java Driver's `CqlSession`. When a node responds slowly, the driver can send **the exact same CQL request** to another coordinator to obtain a result sooner. This mechanism is called *speculative execution*. It can improve latency for eligible queries, yet becomes dangerous if a request mutates data in ways that cannot be safely repeated.
 
-Bài học thuộc chương **Xử lý lỗi**, tập trung vào cơ chế speculative execution ở **phía client/driver**, cách nhận biết ghi bị thực thi nhiều lần, và cách sử dụng an toàn khi thiết kế bảng theo truy vấn, làm việc với `Repository`, `CassandraTemplate` và CQL trên một hệ Cassandra phân tán.
+This lesson belongs to the **Error Handling** chapter and focuses on **client/driver-side** speculative execution, how to recognize writes executed multiple times, and how to use it safely alongside query-driven table design, `Repository`, `CassandraTemplate`, and CQL on a distributed Cassandra system.
 
-## 1. Speculative execution hoạt động như thế nào?
+## 1. How Does Speculative Execution Work?
 
-Với một request bình thường, driver chọn một Cassandra node làm **coordinator** và chờ phản hồi. Nếu đã bật speculative execution cho request phù hợp, driver có thể bắt đầu một lần thực thi bổ sung qua coordinator khác khi lần đầu vẫn chưa hoàn thành sau một ngưỡng thời gian. Driver nhận kết quả thành công phù hợp theo cơ chế của nó; các request đã gửi có thể vẫn đang được xử lý tại cluster.
+For a normal request, the driver chooses one Cassandra node as the **coordinator** and waits for a response. When speculative execution is enabled for an eligible request, the driver can start an additional execution via another coordinator if the first has not completed after a threshold delay. The driver accepts a qualifying success response according to its rules; previously sent requests may still be processing in the cluster.
 
-Ví dụ với ngưỡng chờ minh họa là `120 ms`:
+Example with an illustrative `120 ms` delay threshold:
 
-| Thời điểm | Diễn biến |
+| Time | Event |
 | --- | --- |
-| `t = 0 ms` | Driver gửi request `R` đến coordinator A. |
-| `t = 120 ms` | A chưa phản hồi; nếu policy cho phép và có node phù hợp, driver gửi **cùng request R** đến coordinator B. |
-| `t = 150 ms` | B phản hồi thành công; ứng dụng có thể nhận kết quả từ B. |
-| `t = 200 ms` | A có thể đã thực hiện thao tác trước khi bị hủy, hoặc vẫn hoàn tất muộn. Không được coi việc ứng dụng chỉ nhận một phản hồi là bằng chứng chỉ có một lần thực thi. |
+| `t = 0 ms` | Driver sends request `R` to coordinator A. |
+| `t = 120 ms` | A has not responded; if allowed by policy and another eligible node exists, the driver sends **the same request R** to coordinator B. |
+| `t = 150 ms` | B responds with success; the application can receive the result from B. |
+| `t = 200 ms` | A may have already executed the operation before cancellation, or still complete late. Never treat the application receiving a single response as proof that only one execution occurred. |
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring
+    participant App as Spring Application
     participant Driver as Cassandra Java Driver
     participant A as Coordinator A
     participant B as Coordinator B
-    App->>Driver: Gửi request R
-    Driver->>A: R (lần đầu)
-    Note over Driver,A: A phản hồi chậm
-    Driver->>B: R (lần dự phòng)
-    B-->>Driver: Kết quả thành công
-    Driver-->>App: Một kết quả cho lời gọi
-    A-->>Driver: Có thể hoàn tất muộn
+    App->>Driver: Send request R
+    Driver->>A: R (initial attempt)
+    Note over Driver,A: A responds slowly
+    Driver->>B: R (speculative attempt)
+    B-->>Driver: Success result
+    Driver-->>App: Single result for caller
+    A-->>Driver: May complete late
 ```
 
-**Điểm quyết định:** speculative execution tăng **số lần gửi cùng request**, không tăng số lần gọi phương thức Java trong ứng dụng. Hai coordinator có thể tiếp tục ghi tới các replica tương ứng ngay cả khi ứng dụng đã nhận một kết quả.
+**Key point:** speculative execution increases **how many times the same request is sent**, not how many times the Java method is called in the application. Both coordinators can proceed to write to their respective replicas even after the application already received a result.
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Cơ chế | Khi nào xảy ra? | Điều cần lưu ý |
+| Mechanism | When Does It Happen? | What to Watch Out For |
 | --- | --- | --- |
-| **Speculative execution của Java Driver** | Một request chưa hoàn thành đủ nhanh; driver chủ động gửi thêm lần thực thi trong khi lần đầu có thể vẫn đang chạy. | Có khả năng **thực thi song song** cùng CQL. |
-| **Retry của driver/ứng dụng** | Gặp lỗi hoặc timeout; một policy hoặc mã ứng dụng quyết định thử lại. | Lần trước có thể đã ghi thành công dù client không nhận được ACK. |
-| **`speculative_retry` phía Cassandra** | Cơ chế nội bộ coordinator khi đọc từ replica; đây là tùy chọn liên quan đến đường đọc trong Cassandra. | Khác với speculative execution do Java Driver phát động và không phải cách chống ghi trùng. |
+| **Java Driver speculative execution** | A request has not finished fast enough; the driver proactively sends an extra execution while the first may still be running. | Can execute the same CQL **in parallel**. |
+| **Driver/application retry** | After an error or timeout; a policy or app code decides to try again. | The prior attempt may have succeeded even without an ACK reaching the client. |
+| **Cassandra server-side `speculative_retry`** | Internal coordinator mechanism when reading from replicas; a Cassandra read-path option. | Distinct from Java Driver speculative execution and not a write deduplication tool. |
 
-Mức consistency như `ONE` hay `LOCAL_QUORUM` quy định yêu cầu xác nhận và tính nhất quán của request; **không** biến request thành một thao tác *exactly once* và **không** tự loại bỏ lần ghi trùng.
+Consistency levels like `ONE` or `LOCAL_QUORUM` specify acknowledgment and consistency requirements for a request; they do **not** turn a request into an *exactly-once* operation and do **not** automatically deduplicate repeated writes.
 
-## 2. Vì sao một lệnh ghi có thể bị lặp?
+## 2. Why Can a Write Command Be Duplicated?
 
-Giả sử hệ thống quản lý số lượng đã giữ chỗ bằng bảng counter:
+Suppose a system tracks inventory reservations using a counter table:
 
 ```sql
 CREATE TABLE reservations_counter_by_sku (
@@ -59,63 +59,63 @@ SET reserved = reserved + 1
 WHERE sku = 'SKU-42';
 ```
 
-Mục tiêu nghiệp vụ là tăng `reserved` **một lần**. Nếu request trên bị đánh dấu nhầm là an toàn để speculative execution, cả A và B có thể thực hiện `UPDATE`. Mỗi lần thực thi counter update đều có tác dụng cộng `1`, vì vậy kết quả có thể là **tăng `2` dù ứng dụng chỉ gọi `execute(...)` một lần**.
+The business goal is to increment `reserved` **once**. If this request is mistakenly marked safe for speculative execution, both A and B can execute the `UPDATE`. Each counter update execution adds `1`, so the outcome can be **an increment of `2` even though the app called `execute(...)` only once**.
 
-Nguy cơ tương tự xuất hiện ở các thao tác:
+The same risk arises in operations such as:
 
-- `UPDATE ... SET counter_col = counter_col + 1`: mỗi lần xử lý là một lần tăng counter.
-- `UPDATE ... SET events = events + ['item']`: thêm phần tử vào **list** có thể tạo hai phần tử giống nhau.
-- `INSERT` hoặc `UPDATE` có TTL tính từ thời điểm ghi: thực thi lại có thể làm thay đổi thời điểm hết hạn.
-- CQL có biểu thức không xác định như `now()` tạo `timeuuid`: các lần thực thi có thể tạo giá trị khác nhau.
-- `INSERT ... IF NOT EXISTS` hoặc `UPDATE ... IF ...`: kết quả điều kiện của lần thứ hai có thể khác lần đầu, khiến ứng dụng diễn giải sai việc gì đã xảy ra.
+- `UPDATE ... SET counter_col = counter_col + 1`: each execution increments the counter again.
+- `UPDATE ... SET events = events + ['item']`: appending to a **list** can create two identical elements.
+- `INSERT` or `UPDATE` with a write-time-relative TTL: re-execution can shift the expiration timestamp.
+- CQL with non-deterministic expressions such as `now()` generating a `timeuuid`: separate executions can produce different values.
+- `INSERT ... IF NOT EXISTS` or `UPDATE ... IF ...`: the second attempt's condition outcome may differ from the first, misleading the app about what happened.
 
-Hai lần ghi cùng giá trị vào một ô thường có vẻ vô hại vì Cassandra áp dụng quy tắc xung đột dựa trên timestamp. Tuy nhiên, cách nhìn này chỉ đúng trong những điều kiện nhất định. Nếu có TTL, timestamp khác nhau, các cập nhật đồng thời hoặc xử lý ngoài Cassandra, kết quả có thể không còn tương đương một lần ghi. Do đó, **không suy ra mọi `INSERT`/`UPDATE` đều an toàn chỉ vì Cassandra dùng upsert**.
+Two writes of the same value to a cell often seem harmless because Cassandra applies timestamp-based conflict resolution. However, that assumption holds only under specific conditions. With TTLs, differing timestamps, concurrent updates, or processing outside Cassandra, the result may no longer equal a single write. Thus, **do not infer every `INSERT`/`UPDATE` is safe simply because Cassandra uses upserts**.
 
-### Idempotence là điều kiện cốt lõi
+### Idempotence Is the Core Requirement
 
-Một thao tác *idempotent* nếu thực hiện nó nhiều lần với cùng đầu vào vẫn tạo ra hiệu ứng mong muốn tương đương một lần thực hiện. Khái niệm này được xét theo **ngữ nghĩa thực tế của ứng dụng**, không chỉ theo tên lệnh CQL.
+An operation is *idempotent* if executing it multiple times with the same inputs produces the intended effect equivalent to executing it once. This concept is evaluated by **the application's actual semantics**, not merely the CQL command name.
 
-| Thao tác | Đánh giá thực tế |
+| Operation | Practical Assessment |
 | --- | --- |
-| `SELECT` thông thường, không gây tác dụng phụ nghiệp vụ | Thường **idempotent**, thích hợp để cân nhắc speculative execution. |
-| Gán `status = 'CONFIRMED'` cho cùng khóa và giá trị cố định, không TTL hoặc hiệu ứng phụ | **Có thể idempotent** về trạng thái hàng; vẫn cần xét cập nhật đồng thời và timestamp. |
-| `INSERT` cùng primary key và các giá trị cố định | **Có điều kiện**; phải kiểm tra TTL, timestamp, trường được sinh động và các hiệu ứng đi kèm. |
-| Tăng counter, nối list, cập nhật dựa trên hiệu ứng tích lũy | **Không idempotent**; gửi hai lần có thể thay đổi dữ liệu hai lần. |
-| CQL sử dụng `now()`, `uuid()` hay tạo ID mới khi thực thi | **Không mặc nhiên idempotent**; kết quả có thể khác ở mỗi lần. |
-| `IF NOT EXISTS`, `IF <điều kiện>` (LWT) | **Không tự cho là an toàn**; lần lặp có thể trả `[applied] = false` sau một lần thành công. |
+| Plain `SELECT` with no business side effects | Usually **idempotent**, suitable for considering speculative execution. |
+| Setting `status = 'CONFIRMED'` for the same key and fixed value, no TTL or side effects | **Potentially idempotent** on row state; still check concurrent updates and timestamps. |
+| `INSERT` with the same primary key and fixed values | **Conditional**; verify TTL, timestamps, dynamically generated fields, and side effects. |
+| Counter increments, list appends, accumulative updates | **Non-idempotent**; sending twice can mutate data twice. |
+| CQL using `now()`, `uuid()`, or generating new IDs on execution | **Not idempotent by default**; results can differ per attempt. |
+| `IF NOT EXISTS`, `IF <condition>` (LWT) | **Do not assume safe**; a repeated run may return `[applied] = false` after a successful first attempt. |
 
-Ví dụ về điểm khác biệt:
+Example illustrating the distinction:
 
 ```sql
--- Có khả năng an toàn về trạng thái hàng nếu mọi điều kiện khác giữ nguyên:
+-- Likely safe on row state if all other conditions hold:
 UPDATE orders_by_id
 SET status = 'PAID'
 WHERE tenant_id = 7 AND order_id = 105;
 
--- Không an toàn để lặp khi muốn một lần tăng counter:
+-- Unsafe to repeat when intending a single counter increment:
 UPDATE reservations_counter_by_sku
 SET reserved = reserved + 1
 WHERE sku = 'SKU-42';
 ```
 
-Với lệnh gán `status`, hãy vẫn kiểm tra cạnh tranh cập nhật: một lần ghi đến muộn với timestamp khác có thể ảnh hưởng trạng thái mới hơn. Idempotence về kết quả khi chạy lặp trong môi trường tĩnh **không có nghĩa** an toàn tuyệt đối trước mọi thứ tự thực thi đồng thời.
+Even for setting `status`, check for update races: a late write with a different timestamp could affect newer state. Static sequential outcome idempotence **does not mean** absolute safety under every concurrent execution order.
 
-## 3. Java Driver quyết định speculative execution dựa trên điều gì?
+## 3. What Does the Java Driver Base Speculative Execution On?
 
-Trong Cassandra Java Driver 4.x, cơ chế speculative execution được cấu hình bởi **speculative execution policy** và trạng thái **idempotent của statement**. Theo cấu hình mặc định thông dụng, speculative execution bị tắt; ứng dụng cần bật chủ động khi có lý do và số liệu hỗ trợ.
+In Cassandra Java Driver 4.x, speculative execution is governed by the **speculative execution policy** and the **statement's idempotent state**. Under common defaults, speculative execution is disabled; applications enable it deliberately when justified by evidence and metrics.
 
-- Driver chỉ được phép speculative execute những statement được xác định là idempotent theo metadata/cấu hình của driver.
-- `setIdempotent(true)` là **khai báo của lập trình viên**, không phải phép kiểm chứng rằng CQL chắc chắn an toàn. Driver không thể hiểu toàn bộ quy tắc nghiệp vụ, callback và cập nhật đồng thời của ứng dụng.
-- `setIdempotent(false)` cho biết statement không an toàn để thực thi lại; tránh cho request đó bị speculative execution theo cơ chế thông thường của driver.
-- Retry policy và speculative execution là hai quyết định khác nhau; phải đánh giá cả hai nếu ứng dụng cần kiểm soát ghi lặp.
+- The Driver may only speculatively execute statements identified as idempotent according to driver metadata/configuration.
+- `setIdempotent(true)` is a **developer declaration**, not a proof that the CQL is guaranteed safe. The Driver cannot understand the application's full business rules, callbacks, or concurrent updates.
+- `setIdempotent(false)` indicates the statement is unsafe to re-execute, preventing it from speculative execution under standard driver mechanisms.
+- Retry policies and speculative execution are two separate decisions; evaluate both when duplicate writes must be prevented.
 
-Điều này đặc biệt quan trọng với **Spring Data Cassandra**. `Repository.save(...)` hoặc `CassandraTemplate` có thể che đi cách tạo statement ở tầng driver. Không nên xem mọi `save()` là idempotent, cũng không nên bật speculative execution toàn cục rồi giả định tất cả thao tác ghi đã được bảo vệ. Cần xem cách framework ánh xạ entity, xác định ID, TTL, timestamp, conditional write, callback và execution profile được áp dụng ở phiên bản đang sử dụng.
+This matters especially with **Spring Data Cassandra**. `Repository.save(...)` or `CassandraTemplate` can obscure how statements are constructed at the driver layer. Do not treat every `save()` as idempotent, and do not enable speculative execution globally assuming all writes are protected. Examine how the framework maps entities, assigns IDs, handles TTLs, timestamps, conditional writes, callbacks, and applies execution profiles in your active version.
 
-## 4. Cấu hình an toàn: ưu tiên truy vấn đọc
+## 4. Safe Configuration: Favor Read Queries
 
-Một cách triển khai dễ kiểm soát là để **profile mặc định không dùng speculative execution**, đồng thời tạo profile riêng cho các truy vấn đọc đã được đánh giá là idempotent.
+An easily controlled approach is keeping **speculative execution disabled on the default profile**, while creating a dedicated profile for read queries verified to be idempotent.
 
-Ví dụ cấu hình HOCON của Java Driver 4.x trong `application.conf` trên classpath (các khóa và cách tích hợp có thể cần điều chỉnh theo phiên bản driver/Spring Boot):
+Example Java Driver 4.x HOCON config in `application.conf` on the classpath (keys and integration details may vary by driver/Spring Boot version):
 
 ```hocon
 datastax-java-driver {
@@ -131,14 +131,14 @@ datastax-java-driver {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `fast_reads` là tên **execution profile** chỉ dùng khi ứng dụng chủ động chọn nó.
-- `delay` là khoảng chờ trước khi cân nhắc gửi một lần speculative execution.
-- `max-executions` giới hạn số lần **thực thi dự phòng thêm**, không phải số dòng CQL hay số replica Cassandra.
-- Giá trị `120 ms` chỉ để minh họa. Cần chọn theo phân bố độ trễ thực tế, tải cluster và yêu cầu dịch vụ; đặt quá thấp có thể tạo thêm lưu lượng đáng kể khi hệ thống vốn đang chậm.
+- `fast_reads` is an **execution profile** name applied only when explicitly selected by the application.
+- `delay` is the wait period before considering sending a speculative execution.
+- `max-executions` caps the number of **extra speculative executions**, not CQL rows or Cassandra replicas.
+- `120 ms` is purely illustrative. Choose it from real latency distributions, cluster load, and service requirements; setting it too low can generate substantial extra traffic when the cluster is already slow.
 
-Ví dụ dùng `CqlSession` được Spring quản lý, một API driver nền tảng mà Spring Data Cassandra sử dụng:
+Example using Spring-managed `CqlSession`, an underlying driver API utilized by Spring Data Cassandra:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -168,9 +168,9 @@ public final class OrderQueryGateway {
 }
 ```
 
-Ví dụ giả định bảng `orders_by_id` đã được thiết kế để truy cập bằng `(tenant_id, order_id)` theo khóa phù hợp. Việc chỉ định `fast_reads` giúp khoanh vùng tối ưu độ trễ cho truy vấn đọc; `setIdempotent(true)` thể hiện rằng ứng dụng đã đánh giá lệnh đọc này có thể chạy nhiều lần.
+This example assumes `orders_by_id` is designed to be queried by `(tenant_id, order_id)` with appropriate keys. Specifying `fast_reads` scopes latency optimization to the read query; `setIdempotent(true)` indicates the application evaluated this read as safe to run multiple times.
 
-Với thao tác cập nhật counter, khai báo rõ tính không idempotent:
+For counter updates, explicitly declare non-idempotence:
 
 ```java
 SimpleStatement increaseReserved = SimpleStatement.builder(
@@ -183,24 +183,24 @@ SimpleStatement increaseReserved = SimpleStatement.builder(
 session.execute(increaseReserved);
 ```
 
-Ở ví dụ này, statement ghi **không chọn profile `fast_reads`** và được đánh dấu `false`. Với các thao tác qua `CassandraRepository`, `CassandraTemplate` hoặc `ReactiveCassandraTemplate`, cần kiểm tra cơ chế đặt idempotence/execution profile tại đường đi thực tế; nếu cần kiểm soát chính xác từng request, có thể đưa câu CQL nhạy cảm vào lớp gateway sử dụng `CqlSession` như trên. Không nên gắn `true` cho toàn bộ thao tác ghi chỉ nhằm đạt lợi ích độ trễ.
+Here, the write statement **does not select the `fast_reads` profile** and is marked `false`. For operations via `CassandraRepository`, `CassandraTemplate`, or `ReactiveCassandraTemplate`, verify how idempotence/execution profiles are applied along the actual call path; if precise per-request control is needed, place sensitive CQL in a gateway layer using `CqlSession` as shown above. Never set `true` across all write operations just to chase latency gains.
 
-## 5. Khi timeout, không thể kết luận thao tác ghi chưa xảy ra
+## 5. On Timeout, You Cannot Conclude a Write Never Happened
 
-Trong hệ phân tán, mất phản hồi không đồng nghĩa với mất thao tác. Một coordinator có thể đã gửi mutation đến replica và nhận xác nhận đủ, nhưng ACK về client bị trễ hoặc đứt kết nối. Khi driver báo timeout, ứng dụng không luôn biết liệu request trước đã được áp dụng hay chưa.
+In distributed systems, a lost response does not mean a lost operation. A coordinator may have forwarded the mutation to replicas and received sufficient acknowledgments, yet the ACK back to the client was delayed or disconnected. When the driver reports a timeout, the application does not always know whether the earlier request was applied.
 
-Hệ quả:
+Consequences:
 
-1. **Không retry mù** lệnh tăng counter, nối list, thu tiền hoặc cập nhật có tác dụng tích lũy.
-2. Không dùng thành công của một speculative execution để suy ra lần thực thi khác không tác động dữ liệu.
-3. Không coi tăng consistency level, dùng batch hay bật LWT là công tắc tự động bảo đảm *exactly once*.
-4. Khi cần chống lặp ở nghiệp vụ, thiết kế **idempotency key** ổn định cho mỗi yêu cầu, quy trình xác nhận trạng thái và ranh giới ghi rõ ràng.
+1. **Never blindly retry** counter increments, list appends, payment charges, or accumulative updates.
+2. Never use one speculative execution's success to infer another execution had no data effect.
+3. Never treat higher consistency levels, batches, or LWTs as an automatic *exactly-once* switch.
+4. When business deduplication is needed, design a stable **idempotency key** per request, a state verification workflow, and clear write boundaries.
 
-Ví dụ nhận thanh toán với `payment_id` cố định: hệ thống có thể dùng một bản ghi trạng thái yêu cầu và ghi có điều kiện (`IF NOT EXISTS`/`IF status = ...`) để kiểm soát chuyển trạng thái. Tuy nhiên, nếu sau đó còn tăng counter ở bảng khác hoặc gọi dịch vụ thanh toán ngoài, **một LWT đơn lẻ không tạo giao dịch nguyên tử xuyên các hệ thống**. Phải thiết kế quy trình riêng, chẳng hạn lưu yêu cầu duy nhất, consumer idempotent, outbox hoặc cơ chế đối soát, để việc chạy lại không tạo tác dụng phụ hai lần.
+For example, when processing payments with a fixed `payment_id`: the system can use a request-state record and conditional writes (`IF NOT EXISTS`/`IF status = ...`) to control state transitions. However, if afterward it increments a counter in another table or calls an external payment provider, **a single LWT does not create an atomic cross-system transaction**. Design explicit mechanisms—such as unique request records, idempotent consumers, outboxes, or reconciliation—so re-execution does not trigger duplicate side effects.
 
-### LWT có giải quyết hoàn toàn vấn đề không?
+### Does LWT Solve the Problem Completely?
 
-Không. Xét:
+No. Consider:
 
 ```sql
 INSERT INTO processed_events (event_id, status)
@@ -208,33 +208,33 @@ VALUES (8f1a4b39-68d9-47a4-aafc-2fe11b919c15, 'DONE')
 IF NOT EXISTS;
 ```
 
-Nếu lần đầu đã được áp dụng nhưng phản hồi thất lạc, lần kế tiếp có thể trả `[applied] = false`. Kết quả `false` lúc này có thể có nghĩa **lần trước của chính yêu cầu này đã thành công**. Ứng dụng cần đọc trạng thái theo event ID và đối chiếu dữ liệu đã lưu để phân biệt yêu cầu lặp với một yêu cầu xung đột; không diễn giải `false` một cách máy móc thành thất bại nghiệp vụ.
+If the first attempt was applied yet the response was lost, the next attempt may return `[applied] = false`. Here, `false` can mean **this exact request's previous attempt already succeeded**. The application must read state by event ID and compare stored data to distinguish a retried request from a conflicting one; never mechanically interpret `false` as a business failure.
 
-## 6. Hiệu năng, quan sát và kiểm thử
+## 6. Performance, Observability, and Testing
 
-Speculative execution thường được xem xét khi muốn giảm **tail latency** (độ trễ ở các percentile cao) của những truy vấn đọc idempotent. Nó đánh đổi độ trễ lấy tải: cùng một request có thể tiêu thụ thêm CPU, mạng, connection pool và công việc tại các replica. Nếu tất cả coordinator đều chậm vì overload, gửi thêm request có thể làm tình hình nặng hơn.
+Speculative execution is typically considered when trying to reduce **tail latency** (high-percentile latency) of idempotent read queries. It trades load for latency: a single request can consume extra CPU, network, connection pool slots, and replica work. If all coordinators are slow due to overload, sending extra requests can make things worse.
 
-Khi đưa vào vận hành, nên theo dõi:
+When operating in production, track:
 
-| Nhóm chỉ số | Câu hỏi cần trả lời |
+| Metric Group | Question to Answer |
 | --- | --- |
-| Latency `p95/p99` và timeout theo loại truy vấn | Có cải thiện đáng kể sau khi bật speculative execution không? |
-| Số lần speculative execution và tỷ lệ request cần thực thi bổ sung (nếu driver bật metric tương ứng) | Cơ chế này được kích hoạt thường xuyên đến mức nào? |
-| CPU, request rate, network, hàng đợi và lỗi tại các node Cassandra | Cluster có chịu thêm tải vượt lợi ích độ trễ không? |
-| Số lượng yêu cầu nghiệp vụ theo `request_id`/`event_id` và hiệu ứng thực tế | Có dấu hiệu ghi trùng hay cập nhật bất thường không? |
+| `p95/p99` latency and timeouts by query type | Did latency improve meaningfully after enabling speculative execution? |
+| Speculative execution count and percentage of requests triggering extra runs (if enabled in driver metrics) | How frequently is this mechanism firing? |
+| CPU, request rate, network, queues, and errors on Cassandra nodes | Does the extra cluster load outweigh the latency benefit? |
+| Business request counts by `request_id`/`event_id` and actual outcomes | Are there signs of duplicate writes or anomalous updates? |
 
-Tên metric cụ thể phụ thuộc phiên bản Java Driver, framework tích hợp Micrometer/metrics và cấu hình quan sát. Không giả định mọi metric đều tự bật.
+Exact metric names depend on Java Driver version, Micrometer/metrics framework integration, and observability config. Never assume all metrics are enabled automatically.
 
-Kiểm thử nên bao gồm trường hợp coordinator A chậm, coordinator B trả nhanh, và **cả hai có thể cùng hoàn tất**. Với profile đọc, xác minh kết quả truy vấn và mức giảm độ trễ. Với counter, list append và các thao tác ghi nhạy cảm, xác minh đường gọi thực tế không cho phép speculative execution; đồng thời thử timeout/retry ở tầng ứng dụng để đánh giá xử lý kết quả không xác định. Nên thực hiện kiểm thử gây trễ trên môi trường thử nghiệm có kiểm soát.
+Testing should cover coordinator A being slow, coordinator B responding fast, and **both completing**. For read profiles, verify query accuracy and latency reduction. For counters, list appends, and sensitive writes, verify the actual execution path disallows speculative execution; also test application-level timeouts/retries to validate handling of indeterminate outcomes. Delay-injection tests should run in controlled test environments.
 
-## 7. Checklist trước khi bật speculative execution
+## 7. Checklist Before Enabling Speculative Execution
 
-- [ ] Xác định **CQL thực sự được gửi** qua `Repository`, `CassandraTemplate` hay `CqlSession`.
-- [ ] Phân loại idempotence theo hiệu ứng nghiệp vụ, kiểm tra counter, list, TTL, timestamp, LWT, giá trị sinh động và cập nhật đồng thời.
-- [ ] Bật speculative execution bằng execution profile cho các truy vấn đọc đã xác minh; tránh áp dụng tràn lan vào mọi statement.
-- [ ] Chỉ đặt `setIdempotent(true)` khi có cơ sở; đặt `false` cho thao tác tích lũy hoặc chưa đủ chắc chắn.
-- [ ] Rà soát retry policy, timeout và logic retry của ứng dụng vì cả ba có thể dẫn đến xử lý lặp.
-- [ ] Đo `p95/p99`, timeout, số lần gửi bổ sung và tải Cassandra trước/sau thay đổi.
-- [ ] Với yêu cầu có tác dụng ngoài Cassandra, thiết kế khóa chống trùng và quy trình khôi phục theo trạng thái lưu bền vững.
+- [ ] Identify the **actual CQL sent** via `Repository`, `CassandraTemplate`, or `CqlSession`.
+- [ ] Classify idempotency by business effect, checking counters, lists, TTLs, timestamps, LWTs, dynamic values, and concurrent updates.
+- [ ] Enable speculative execution via execution profiles for verified read queries; avoid applying it broadly to every statement.
+- [ ] Set `setIdempotent(true)` only when justified; set `false` for accumulative or uncertain operations.
+- [ ] Review retry policies, timeouts, and application retry logic, since all three can trigger repeated execution.
+- [ ] Measure `p95/p99`, timeouts, extra executions, and Cassandra load before and after changes.
+- [ ] For requests with effects outside Cassandra, design deduplication keys and recovery workflows backed by durable state.
 
-**Ghi nhớ:** speculative execution là kỹ thuật **giảm độ trễ khi một coordinator phản hồi chậm**, không phải tính năng bảo đảm ghi thành công đúng một lần. Trong Spring Data Cassandra, cách an toàn là quản lý rõ **loại request**, **idempotence** và **execution profile** từ tầng gọi CQL đến quy tắc nghiệp vụ. Chỉ tối ưu sau khi đã chứng minh rằng chạy cùng request nhiều lần không gây hậu quả ngoài ý muốn.
+**Takeaway:** speculative execution is a technique to **cut latency when one coordinator responds slowly**, not a feature guaranteeing once-only writes. In Spring Data Cassandra, the safe approach is explicitly managing **request type**, **idempotency**, and **execution profiles** from the CQL call layer up to business rules. Optimize only after proving that executing the same request multiple times causes no unintended consequences.

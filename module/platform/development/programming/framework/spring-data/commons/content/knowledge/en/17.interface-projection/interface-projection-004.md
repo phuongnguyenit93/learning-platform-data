@@ -1,10 +1,10 @@
-# Default method cho giá trị dẫn xuất đơn giản
+# Default methods for simple derived values
 
-## 1. Khi projection cần thêm một giá trị để hiển thị
+## 1. When a projection needs an extra value for display
 
-Một interface projection có thể khai báo các getter lấy dữ liệu từ kết quả truy vấn. Đôi khi người gọi còn cần một giá trị đơn giản được tính từ những getter đó: tên hiển thị từ họ và tên, nhãn từ hai thuộc tính hoặc thành tiền từ đơn giá và số lượng.
+An interface projection can declare getters that read data from query results. Sometimes the caller also needs a simple value computed from those getters: a display name from first and last name, a label from two properties, or a line total from unit price and quantity.
 
-Nếu phép tính chỉ phụ thuộc vào dữ liệu đã có trong projection, Java default method là một cách biểu đạt trực tiếp:
+If the computation depends solely on data already present in the projection, a Java default method is a direct way to express it:
 
 ```java
 public interface CustomerNameView {
@@ -25,66 +25,66 @@ public interface CustomerNameView {
 }
 ```
 
-Trong ví dụ, `firstName` là tên gọi, `lastName` là họ, và quy ước hiển thị của ứng dụng là **họ trước, tên sau**. Với `lastName = "Nguyễn"` và `firstName = "Minh An"`, kết quả là `"Nguyễn Minh An"`.
+In this example, `firstName` is the given name, `lastName` is the family name, and the application's display convention is **family name first, given name second**. With `lastName = "Nguyễn"` and `firstName = "Minh An"`, the result is `"Nguyễn Minh An"`.
 
-`getDisplayName()` là phương thức Java có thân, không phải yêu cầu framework tìm thêm một thuộc tính `displayName` trong entity. Nó được tính từ hai getter của projection khi người gọi sử dụng phương thức.
+`getDisplayName()` is a Java method with a body, not a request for the framework to look up an extra `displayName` property on the entity. It is computed from the projection's two getters when the caller invokes the method.
 
-Trong phạm vi **SPRING_DATA_COMMONS**, đây là khả năng của interface projection. Việc query nào tạo được projection, cách lấy dữ liệu và mức tối ưu truy vấn vẫn phụ thuộc mô-đun kho dữ liệu cùng phiên bản đang dùng.
+Within **SPRING_DATA_COMMONS**, this is a capability of interface projections. Which queries can produce a projection, how data is fetched, and the level of query optimization still depend on the datastore module and version in use.
 
-## 2. Điều kiện để dùng default method phù hợp
+## 2. Conditions for appropriate use of default methods
 
-Một giá trị dẫn xuất thường phù hợp với default method khi đáp ứng các điểm sau:
+A derived value is typically a good fit for a default method when it meets the following criteria:
 
-- Chỉ phụ thuộc vào các accessor mà projection đã cung cấp.
-- Phép tính ngắn, rõ ràng và có kết quả xác định từ dữ liệu đầu vào.
-- Không cần gọi repository khác, dịch vụ bên ngoài hoặc đọc trạng thái toàn cục.
-- Không cần cập nhật entity hay điều khiển transaction.
-- Có quy tắc rõ ràng cho dữ liệu thiếu hoặc không hợp lệ.
+- Depends only on accessors already exposed by the projection.
+- The calculation is short, clear, and deterministic from its input data.
+- Does not need to call another repository, an external service, or read global state.
+- Does not need to update entities or manage transactions.
+- Has explicit rules for missing or invalid data.
 
-Ví dụ phù hợp gồm ghép tên, tạo nhãn ngắn hoặc nhân hai giá trị số đã có. Ví dụ cần cân nhắc nơi khác gồm tính giá cuối cùng dựa trên chương trình khuyến mãi, quyền của người dùng hiện tại, tỷ giá trực tuyến hoặc nhiều nguồn dữ liệu.
+Good fits include combining names, formatting short labels, or multiplying two available numeric values. Cases that belong elsewhere include calculating a final price based on active promotions, current user permissions, live exchange rates, or multiple data sources.
 
-Default method có từ Java 8. Các ví dụ trong bài sử dụng cú pháp phù hợp với Java 8, nhưng phiên bản Java thực tế của dự án vẫn phải đáp ứng yêu cầu của phiên bản Spring Data đang dùng.
+Default methods have been available since Java 8. The examples in this lesson use Java 8-compatible syntax, though your project's actual Java version must still meet the requirements of the Spring Data version in use.
 
-## 3. Phân biệt getter dữ liệu với phương thức dẫn xuất
+## 3. Distinguishing data getters from derived methods
 
-Trong `CustomerNameView`, ba phương thức có vai trò khác nhau:
+In `CustomerNameView`, the three methods play different roles:
 
-| Phương thức | Vai trò | Dữ liệu cần có |
+| Method | Role | Required data |
 | --- | --- | --- |
-| `getFirstName()` | Accessor của projection | Thuộc tính hoặc giá trị ánh xạ `firstName` |
-| `getLastName()` | Accessor của projection | Thuộc tính hoặc giá trị ánh xạ `lastName` |
-| `getDisplayName()` | Default method tính trong Java | Kết quả của hai accessor trên |
+| `getFirstName()` | Projection accessor | Mapped property or value `firstName` |
+| `getLastName()` | Projection accessor | Mapped property or value `lastName` |
+| `getDisplayName()` | Default method computed in Java | Results of the two accessors above |
 
-Nếu entity không có thuộc tính `displayName`, việc thêm một getter trừu tượng như sau không tự định nghĩa phép ghép tên:
+If the entity lacks a `displayName` property, adding an abstract getter like the following does not automatically define the name-concatenation logic:
 
 ```java
 public interface IncorrectNameView {
     String getFirstName();
     String getLastName();
 
-    // Chưa có thân phương thức hay cơ chế ánh xạ cho giá trị này.
+    // No method body or mapping mechanism for this value.
     String getDisplayName();
 }
 ```
 
-Chỉ đặt tên getter không đủ để framework suy ra công thức. Cần một default method, một cơ chế biểu thức được hỗ trợ, hoặc một giá trị đã được query tạo và ánh xạ rõ ràng.
+Simply naming a getter is not enough for the framework to infer a formula. You need a default method, a supported expression mechanism, or a value explicitly produced and mapped by the query.
 
-Các getter dữ liệu vẫn phải khớp đúng hợp đồng mapping của truy vấn. Default method không sửa được tên thuộc tính sai, alias thiếu hoặc kiểu dữ liệu không tương thích ở các getter nguồn.
+Data getters must still match the query's mapping contract. A default method cannot fix misspelled property names, missing aliases, or incompatible types on the source getters.
 
-## 4. Ví dụ repository sử dụng projection
+## 4. Repository example using the projection
 
-Giả sử domain type `Customer` đã được mapping với những thuộc tính sau:
+Suppose the `Customer` domain type is mapped with the following properties:
 
-| Thuộc tính | Kiểu minh họa | Ý nghĩa |
+| Property | Example type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh khách hàng |
-| `firstName` | `String` | Tên gọi |
-| `lastName` | `String` | Họ |
-| `status` | `String` | Trạng thái khách hàng |
+| `id` | `Long` | Customer identifier |
+| `firstName` | `String` | Given name |
+| `lastName` | `String` | Family name |
+| `status` | `String` | Customer status |
 
-Projection `CustomerNameView` là một interface riêng cho kết quả đọc. Domain type không cần implement interface này để có thể được chiếu sang nó.
+The `CustomerNameView` projection is a separate interface for read results. The domain type does not need to implement this interface in order to be projected onto it.
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.List;
@@ -98,9 +98,9 @@ public interface CustomerRepository extends Repository<Customer, Long> {
 }
 ```
 
-Ví dụ giả định mô-đun và phiên bản hỗ trợ derived query cùng interface projection tương ứng. Mapping của `Customer` và cấu hình repository phải được thiết lập theo kho dữ liệu cụ thể.
+The example assumes the module and version support derived queries with the corresponding interface projection. Mapping for `Customer` and repository configuration must be set up for your specific datastore.
 
-Cách sử dụng:
+Usage:
 
 ```java
 List<CustomerNameView> names =
@@ -111,51 +111,51 @@ for (CustomerNameView name : names) {
 }
 ```
 
-Bộ lọc `status` và tiêu chí sort là yêu cầu của query. Projection mô tả những accessor cần cho kết quả đọc. Các thuộc tính dùng trong bộ lọc hoặc sort không nhất thiết đều phải trở thành getter công khai của projection, nếu dạng truy vấn và mô-đun cho phép.
+The `status` filter and sort criteria are query requirements. The projection describes the accessors needed for the read result. Properties used in filters or sorting do not all have to become public getters on the projection, if the query type and module allow it.
 
-`getDisplayName()` không chạy trong database. Nó được gọi trên từng đối tượng projection khi vòng lặp xử lý kết quả.
+`getDisplayName()` does not run in the database. It is invoked on each projection instance as the loop processes the results.
 
-## 5. Proxy thực thi default method như thế nào?
+## 5. How does the proxy execute a default method?
 
-Trong cơ chế interface projection thông thường của Spring Data, framework tạo một proxy thực hiện interface được khai báo. Getter dữ liệu được xử lý theo nguồn kết quả, còn default method có thân Java để thực thi.
+In Spring Data's standard interface projection mechanism, the framework creates a proxy implementing the declared interface. Data getters are backed by the result source, while default methods have a Java method body to execute.
 
-Luồng sử dụng có thể hình dung như sau:
+You can visualize the execution flow as follows:
 
 ```text
-Caller gọi view.getDisplayName()
-    → thực thi thân default method
-    → gọi view.getLastName() và view.getFirstName()
-    → proxy cung cấp dữ liệu cho từng accessor
-    → Java ghép chuỗi và trả giá trị dẫn xuất
+Caller invokes view.getDisplayName()
+    → executes default method body
+    → calls view.getLastName() and view.getFirstName()
+    → proxy supplies data for each accessor
+    → Java concatenates strings and returns the derived value
 ```
 
-Có hai hệ quả:
+There are two consequences:
 
-1. Không cần tạo một lớp implementation thủ công chỉ để ghép hai getter.
-2. Công thức phải làm việc thông qua hợp đồng projection, không giả định `this` là entity.
+1. You do not need to write a manual implementation class just to combine two getters.
+2. The formula must work through the projection contract, not assume `this` is the entity.
 
-Không ép kiểu proxy sang domain type để lấy thêm dữ liệu:
+Do not cast the proxy to the domain type to read extra data:
 
 ```java
-// Không dùng cách này trong projection.
+// Do not do this inside a projection.
 // Customer customer = (Customer) this;
 ```
 
-Projection là một góc nhìn của dữ liệu. Nếu phép tính cần thêm một thuộc tính nguồn, hãy thể hiện nhu cầu đó bằng accessor hợp lệ và đánh giá lại phạm vi dữ liệu được lấy.
+A projection is a view of data. If a computation needs another source property, express that need with a valid accessor and re-evaluate the scope of fetched data.
 
-### 5.1. Không mặc định có cache cho giá trị dẫn xuất
+### 5.1. Do not assume derived values are cached
 
-Mỗi lần gọi default method có thể thực hiện lại thân phương thức. Không dựa vào giả định rằng framework tự ghi nhớ kết quả của lần gọi đầu tiên.
+Every call to a default method can re-execute the method body. Do not rely on the assumption that the framework automatically memoizes the first call's result.
 
-Một công thức ghép chuỗi đơn giản thường phù hợp với điều này. Một phép tính tốn kém, đọc thời gian hiện tại hoặc gọi tài nguyên bên ngoài sẽ có hành vi và chi phí khó dự đoán hơn nếu getter bị gọi nhiều lần, chẳng hạn trong lúc log hoặc tuần tự hóa.
+A simple string concatenation formula usually fits this well. An expensive computation, reading the current time, or calling external resources will behave and cost less predictably if the getter is invoked multiple times, such as during logging or serialization.
 
-Interface cũng không cung cấp một trường trạng thái riêng cho từng instance để tự lưu cache theo cách thông thường của một class. Không dùng biến static như cache dùng chung cho các projection khác nhau.
+An interface also does not provide per-instance state fields for self-caching in the way a regular class does. Do not use static variables as a shared cache across different projection instances.
 
-## 6. Quan hệ với closed projection
+## 6. Relationship to closed projections
 
-Một closed projection có các accessor dữ liệu khớp với thuộc tính của aggregate đích. Khi biết rõ dữ liệu nào cần cho projection, Spring Data và mô-đun có thể có cơ hội tối ưu truy vấn.
+A closed projection has data accessors matching properties of the target aggregate. When the data required by the projection is clearly known, Spring Data and the module may have an opportunity to optimize the query.
 
-Default method dẫn xuất từ các accessor có sẵn không tự làm projection trở thành open projection. Trong ví dụ:
+A default method derived from existing accessors does not by itself turn a projection into an open projection. In the example:
 
 ```java
 public interface CustomerNameView {
@@ -174,38 +174,38 @@ public interface CustomerNameView {
 }
 ```
 
-Những đầu vào dữ liệu vẫn là `firstName` và `lastName`; không cần một thuộc tính nguồn riêng tên `displayName` chỉ để thực thi phương thức này.
+The data inputs remain `firstName` and `lastName`; there is no need for a separate source property named `displayName` just to execute this method.
 
-Tuy nhiên, **có khả năng tối ưu không đồng nghĩa bảo đảm mọi truy vấn chỉ đọc đúng hai cột**. Kết quả thực tế phụ thuộc mô-đun, dạng query, mapping, quan hệ dữ liệu và cấu hình. Query viết tường minh cũng có hình dạng kết quả riêng cần đáp ứng.
+However, **having an optimization opportunity does not guarantee every query reads only those exact two columns**. Actual behavior depends on the module, query form, mapping, associations, and configuration. Explicitly written queries also have their own result shapes to satisfy.
 
-Không suy ra SQL hoặc lượng dữ liệu đọc chỉ từ việc interface có default method. Khi yêu cầu hiệu năng cụ thể quan trọng, cần quan sát truy vấn thực tế của hệ thống đang chạy.
+Do not infer SQL or data read volume solely from whether an interface has a default method. When specific performance requirements matter, observe the actual queries of the running system.
 
-## 7. So sánh với biểu thức và các nơi tính toán khác
+## 7. Comparison with expressions and other places to compute values
 
-Một open projection có thể dùng `@Value` để tính giá trị bằng biểu thức được hỗ trợ. Chẳng hạn một getter dùng biểu thức truy cập `target` có thể tham chiếu dữ liệu của đối tượng nguồn ngoài những accessor khai báo trực tiếp.
+An open projection can use `@Value` to compute a value via a supported expression. For instance, a getter using an expression that accesses `target` can reference data on the source object beyond the directly declared accessors.
 
-Đối với công thức chỉ dựa vào vài getter đã có, default method thường dễ kiểm tra bằng công cụ Java và không cần biểu thức chuỗi.
+For formulas relying only on a few existing getters, default methods are generally easier to check with Java tooling and avoid expression strings.
 
-| Cách tính | Phù hợp khi | Điều cần cân nhắc |
+| Computation approach | Suitable when | Considerations |
 | --- | --- | --- |
-| Default method trong interface projection | Giá trị ngắn, dẫn xuất từ các accessor có sẵn | Giữ phép tính cục bộ, rõ ràng và ít tốn kém |
-| Getter dùng `@Value` hoặc SpEL | Cần biểu thức hoặc cơ chế tích hợp tương ứng | Phụ thuộc hỗ trợ, khó xác định đầy đủ đầu vào để tối ưu như closed projection |
-| Tính trong query | Cần lọc, sort, tổng hợp hoặc tính toán tại kho dữ liệu | Cú pháp, alias và khả năng thực thi tùy mô-đun |
-| Service hoặc assembler tạo DTO | Cần nhiều nguồn, quy tắc nghiệp vụ hoặc định dạng theo ngữ cảnh | Quản lý dependency và phạm vi xử lý rõ ràng |
-| Thuộc tính domain được mô hình hóa riêng | Giá trị là một phần của mô hình và cần quản lý vòng đời | Xác định nguồn chân lý, cách cập nhật và tính nhất quán |
+| Default method in interface projection | Short value derived from available accessors | Keep computation local, clear, and inexpensive |
+| Getter using `@Value` or SpEL | Expression or integration mechanism is needed | Support-dependent; hard to determine full inputs for closed-projection optimization |
+| Compute in query | Need to filter, sort, aggregate, or calculate at the datastore | Syntax, aliases, and execution capability depend on the module |
+| Service or assembler building DTO | Need multiple sources, business rules, or contextual formatting | Explicit dependency management and processing scope |
+| Separately modeled domain property | Value is part of the model and requires lifecycle management | Define source of truth, updates, and consistency |
 
-Không cần thêm `@Value` chỉ để gọi lại một công thức Java đơn giản đã biểu đạt bằng default method. Cũng không nên đẩy một quy tắc nghiệp vụ phức tạp vào getter chỉ để giữ response ngắn hơn.
+Do not add `@Value` just to delegate back to a simple Java formula already expressible as a default method. Nor should you push complex business rules into a getter just to keep a response shorter.
 
-## 8. Quy tắc xử lý null phải được chọn có chủ đích
+## 8. Null-handling rules must be chosen deliberately
 
-Công thức ghép tên ban đầu có hợp đồng cụ thể:
+The initial name-concatenation formula has a specific contract:
 
-- `null` ở một thành phần được coi là chuỗi rỗng cho mục đích hiển thị.
-- Bỏ khoảng trắng đầu và cuối của từng thành phần bằng `String.trim()`.
-- Ghép theo quy ước họ trước, tên sau.
-- Nếu cả hai thành phần không có nội dung, trả chuỗi rỗng.
+- A `null` component is treated as an empty string for display purposes.
+- Leading and trailing whitespace of each component is stripped with `String.trim()`.
+- Concatenated in family-name-first, given-name-second order.
+- If neither component has content, returns an empty string.
 
-Một số ví dụ:
+Some examples:
 
 | `firstName` | `lastName` | `getDisplayName()` |
 | --- | --- | --- |
@@ -216,21 +216,21 @@ Một số ví dụ:
 | `"  "` | `null` | `""` |
 | `null` | `null` | `""` |
 
-Đây là quy tắc của ví dụ, không phải quy tắc ghép tên mặc định của Spring Data. Nếu sản phẩm yêu cầu cách hiển thị theo locale hoặc cấu trúc tên khác, cần chọn hợp đồng phù hợp thay vì coi tên người luôn chỉ có hai thành phần theo cùng một thứ tự.
+This is an example rule, not Spring Data's default name-concatenation rule. If a product requires locale-aware formatting or different name structures, choose an appropriate contract instead of assuming personal names always have two components in the same order.
 
-`trim()` cũng không phải một cơ chế chuẩn hóa đầy đủ mọi loại khoảng trắng Unicode hay khoảng trắng bên trong tên. Nếu có yêu cầu chuẩn hóa sâu hơn, hãy đặt quy tắc ở nơi có thể dùng lại và kiểm tra rõ ràng.
+Nor is `trim()` a complete normalization mechanism for all Unicode whitespace or internal whitespace within a name. If deeper normalization is required, place the rule where it can be reused and clearly tested.
 
-### 8.1. Không dùng giá trị mặc định để che lỗi mapping
+### 8.1. Do not use default values to mask mapping errors
 
-Cần phân biệt dữ liệu thật sự thiếu với accessor không được ánh xạ đúng. Nếu query viết tường minh không trả alias cần thiết hoặc tên thuộc tính sai, trả chuỗi rỗng ở cuối không có nghĩa truy vấn đã đúng.
+Distinguish genuinely missing data from an improperly mapped accessor. If an explicitly written query fails to return a needed alias or has a misspelled property name, returning an empty string at the end does not mean the query is correct.
 
-Khi thấy nhiều giá trị dẫn xuất rỗng bất thường, hãy kiểm tra các getter nguồn trước. Xử lý null ở tầng hiển thị không thay thế kiểm tra mapping và chất lượng dữ liệu.
+When unusually many derived values come back empty, inspect the source getters first. Null handling at the presentation layer does not replace mapping verification and data quality checks.
 
-## 9. Dùng nullable wrapper trong accessor
+## 9. Using nullable wrappers in accessors
 
-Spring Data hỗ trợ một số kiểu nullable wrapper trong interface projection, trong đó có `java.util.Optional` theo khả năng tích hợp tương ứng. Với thuộc tính nguồn nullable, wrapper giúp biểu đạt sự thiếu vắng giá trị.
+Spring Data supports certain nullable wrapper types in interface projections, including `java.util.Optional` depending on the integration. For nullable source properties, wrappers help express the absence of a value.
 
-Ví dụ giả định domain type có thuộc tính `email`:
+Example assuming the domain type has an `email` property:
 
 ```java
 import java.util.Optional;
@@ -248,15 +248,15 @@ public interface CustomerContactView {
 }
 ```
 
-Trong hợp đồng projection hỗ trợ wrapper, giá trị nguồn có mặt được bọc trong Optional; giá trị nguồn `null` được biểu đạt bằng Optional rỗng. Getter wrapper không được thiết kế để trả `null` thay cho `Optional.empty()`.
+In a projection contract supporting wrappers, a present source value is wrapped in `Optional`; a `null` source value is represented by an empty `Optional`. A wrapper getter is not designed to return `null` instead of `Optional.empty()`.
 
-`isContactable()` ở đây chỉ nói có một chuỗi email không rỗng sau khi trim. Nó không xác nhận email đúng định dạng, đã được xác minh hay người dùng cho phép liên hệ. Tên và hợp đồng trong ứng dụng thực tế phải phản ánh chính xác mức bảo đảm cần dùng.
+Here `isContactable()` only states that there is a non-empty email string after trimming. It does not confirm that the email is validly formatted, verified, or that the user has opted in to contact. Naming and contracts in a real application must accurately reflect the level of guarantee required.
 
-Wrapper không làm một thuộc tính chưa tồn tại bỗng trở thành thuộc tính hợp lệ. `getEmail()` vẫn cần một nguồn dữ liệu được ánh xạ đúng.
+A wrapper does not turn a nonexistent property into a valid one. `getEmail()` still requires a properly mapped data source.
 
-## 10. Ví dụ số học đơn giản với BigDecimal
+## 10. Simple arithmetic example with `BigDecimal`
 
-Một projection dòng hàng có thể cung cấp đơn giá và số lượng:
+An order-line projection can expose unit price and quantity:
 
 ```java
 import java.math.BigDecimal;
@@ -282,88 +282,88 @@ public interface OrderLineView {
 }
 ```
 
-Ví dụ giả định hai thuộc tính đã được mapping và hợp đồng yêu cầu có đủ dữ liệu. Nó chủ động báo lỗi khi thiếu giá trị thay vì tự coi mọi giá trị thiếu là số 0.
+The example assumes both properties are mapped and the contract requires complete data. It fails explicitly on missing values rather than silently treating missing values as zero.
 
-Các điểm cần giữ rõ:
+Key points to keep clear:
 
-- Dùng `BigDecimal` cho phép tính minh họa với số thập phân, không chuyển qua `double` giữa chừng.
-- `Integer` cho phép kiểm tra null trước khi sử dụng. Nếu accessor là `int` nhưng nguồn có thể null, lỗi unboxing có thể xảy ra ngay khi gọi getter.
-- Kết quả này chỉ là đơn giá nhân số lượng. Thuế, chiết khấu, quy tắc làm tròn và tiền tệ chưa được định nghĩa ở đây.
-- Nếu cần tổng hợp nhiều dòng hoặc lọc theo thành tiền tại database, phải thiết kế query hoặc tầng xử lý tương ứng.
+- Uses `BigDecimal` for illustrative decimal arithmetic without converting through `double` along the way.
+- `Integer` allows null checking before use. If the accessor were `int` while the source could be null, an unboxing failure could occur right when calling the getter.
+- This result is only unit price times quantity. Taxes, discounts, rounding rules, and currency are not defined here.
+- If you need to aggregate across lines or filter by line total in the database, design the corresponding query or processing layer.
 
-Một phép nhân cục bộ có thể phù hợp với default method. Toàn bộ bộ máy tính giá của đơn hàng thường cần một hợp đồng nghiệp vụ riêng.
+A local multiplication can fit a default method well. An entire order pricing engine usually belongs in a dedicated domain contract.
 
-## 11. Getter dẫn xuất không tự trở thành thuộc tính truy vấn
+## 11. Derived getters do not automatically become query properties
 
-Giả sử domain type `Customer` không có thuộc tính `displayName`. Việc projection có `getDisplayName()` không làm query sau tự có nghĩa:
+Suppose the `Customer` domain type has no `displayName` property. Adding `getDisplayName()` to the projection does not automatically give meaning to the following query:
 
 ```java
-// Không suy ra thuộc tính domain từ default method của projection.
+// Do not infer a domain property from a projection's default method.
 List<CustomerNameView> findByDisplayName(String displayName);
 ```
 
-Derived query được phân tích theo domain model và khả năng của mô-đun, không bằng cách chạy ngược thân Java của default method để tìm một biểu thức database.
+Derived queries are parsed against the domain model and module capabilities, not by reverse-evaluating the Java body of a default method into a database expression.
 
-Tương tự, không giả định rằng:
+Similarly, do not assume that:
 
 ```java
 Sort.by("displayName");
 ```
 
-sẽ tự sắp xếp tại database bằng công thức ghép tên trong projection. Query viết tường minh hoặc cơ chế sort theo alias có thể có hỗ trợ riêng ở một số mô-đun, nhưng phải được khai báo và kiểm tra riêng; default method không tạo ra hỗ trợ đó.
+will automatically sort in the database using the projection's name-concatenation formula. Explicitly written queries or alias-based sorting may have module-specific support, which must be declared and tested separately; a default method does not create that support.
 
-Nếu cần lọc hoặc sort theo tên ghép, có thể cân nhắc:
+If you need to filter or sort by a combined name, consider:
 
-1. Diễn đạt điều kiện hoặc biểu thức tại query bằng cơ chế được mô-đun hỗ trợ.
-2. Mô hình hóa một thuộc tính nguồn riêng nếu nghiệp vụ thực sự cần và có cách duy trì nhất quán.
-3. Tính và xử lý trong bộ nhớ khi tập dữ liệu đủ nhỏ và hợp đồng cho phép.
+1. Expressing the condition or expression in the query using module-supported mechanisms.
+2. Modeling a separate source property if the domain truly needs it and has a way to maintain consistency.
+3. Computing and processing in memory when the dataset is small enough and the contract permits it.
 
-Nếu chọn xử lý trong bộ nhớ sau khi phân trang, cần hiểu rằng sắp xếp hoặc lọc lại **một trang** không tương đương sắp xếp hoặc lọc toàn bộ tập dữ liệu trước khi lấy trang. Metadata tổng số và thứ tự giữa các trang cũng không tự được điều chỉnh theo getter dẫn xuất.
+If you choose in-memory processing after pagination, understand that re-sorting or filtering **one page** is not equivalent to sorting or filtering the entire dataset before slicing a page. Total counts and cross-page ordering are also not automatically adjusted to match the derived getter.
 
-## 12. Giữ default method cục bộ và ít phụ thuộc
+## 12. Keep default methods local and low-dependency
 
-### 12.1. Không gọi truy vấn cho từng projection
+### 12.1. Do not issue queries per projection
 
-Default method không nên trở thành nơi mở thêm query để lấy dữ liệu còn thiếu. Nếu mỗi hàng lại cần một lần truy cập dữ liệu khác, chi phí có thể tăng theo số hàng và làm người gọi khó thấy nơi phát sinh I/O.
+A default method should not become a place that fires additional queries to fetch missing data. If each row triggers another data lookup, costs can scale with row count and hide where I/O occurs from the caller.
 
-Thay vào đó, hãy thiết kế projection hoặc query đủ dữ liệu cần thiết, hoặc xử lý việc phối hợp nhiều nguồn ở service.
+Instead, design the projection or query to fetch all needed data, or coordinate multiple sources in the service layer.
 
-### 12.2. Không giả định mọi getter đều rẻ
+### 12.2. Do not assume every getter is cheap
 
-Một getter nguồn đơn giản ở tầng interface có thể liên quan đến projection lồng nhau hoặc association. Tùy mô-đun và cách query được xây dựng, truy cập sâu vào quan hệ có thể phát sinh thêm dữ liệu, join hoặc lazy loading.
+A seemingly simple source getter on an interface may involve nested projections or associations. Depending on the module and query construction, traversing deep associations can pull extra data, joins, or lazy loading.
 
-Một default method chỉ có vài dòng nhưng đi qua nhiều quan hệ chưa chắc là phép tính cục bộ rẻ. Cần đánh giá toàn bộ những accessor mà nó gọi, không chỉ nhìn độ dài thân phương thức.
+A default method that is only a few lines long yet traverses several associations is not necessarily a cheap local computation. Evaluate every accessor it calls, not just the method body's line count.
 
-### 12.3. Không để kết quả phụ thuộc ngầm vào thời gian hoặc người dùng
+### 12.3. Do not let results depend implicitly on time or user context
 
-Các giá trị như tuổi tính theo ngày hiện tại, nhãn theo ngôn ngữ người dùng hoặc giá theo quyền truy cập cần một ngữ cảnh rõ ràng. Đọc thời gian hệ thống hay trạng thái thread ngầm từ getter làm kết quả khó kiểm tra và có thể khác giữa các lần gọi.
+Values such as age calculated from the current date, user-locale labels, or permission-dependent prices require explicit context. Reading system time or implicit thread state inside a getter makes results harder to test and inconsistent across calls.
 
-Nếu phép tính thực sự cần tham số, có thể thiết kế một phương thức Java có tham số rõ ràng. Tuy nhiên, nó không còn là một getter không tham số mà serializer hay caller có thể sử dụng theo cách thông thường. Với logic hiển thị phụ thuộc nhiều ngữ cảnh, service hoặc assembler tạo DTO thường thể hiện trách nhiệm rõ hơn.
+If a computation genuinely needs parameters, you can design a Java method with explicit parameters. However, it is no longer a zero-argument getter that serializers or callers can treat as a standard property. For display logic dependent on rich context, a service or DTO assembler usually expresses the responsibility more clearly.
 
-### 12.4. Không dùng default method để cập nhật dữ liệu
+### 12.4. Do not use default methods to mutate data
 
-Projection phục vụ nhu cầu đọc. Một default getter nên trả giá trị dẫn xuất, thay vì thay đổi entity, gọi `save` hoặc gây hiệu ứng bên ngoài.
+Projections serve read needs. A default getter should return a derived value rather than mutating an entity, calling `save`, or causing external side effects.
 
-Điều này giúp việc gọi getter khi log, debug hoặc tuần tự hóa không vô tình trở thành một thao tác nghiệp vụ có trạng thái.
+This prevents invoking a getter during logging, debugging, or serialization from accidentally becoming a stateful business operation.
 
-## 13. Phân biệt default method trong projection và repository
+## 13. Distinguishing default methods in projections vs. repositories
 
-Cả hai đều là cú pháp Java nhưng vai trò khác nhau:
+Both use Java syntax, but their roles differ:
 
-| Vị trí | Ví dụ trách nhiệm | Dữ liệu phương thức làm việc với |
+| Location | Example responsibility | Data the method operates on |
 | --- | --- | --- |
-| Interface projection | Ghép tên, tạo nhãn từ các getter | Dữ liệu của một đối tượng kết quả đọc |
-| Interface repository | Phối hợp hoặc ủy quyền các thao tác repository đã có | Query method và thao tác truy cập dữ liệu |
+| Projection interface | Combine names, build labels from getters | Data of a single read result object |
+| Repository interface | Coordinate or delegate existing repository operations | Query methods and data-access operations |
 
-Thêm default method vào projection không tự tạo một query method mới và không tự thêm transaction interceptor của một service. Nếu getter nguồn phụ thuộc session hoặc lazy association, phạm vi tài nguyên vẫn phải được quản lý ở nơi truy cập và sử dụng dữ liệu.
+Adding a default method to a projection does not create a new query method, nor does it add a service's transaction interceptor. If a source getter depends on an active session or lazy association, resource scope must still be managed where data is accessed and consumed.
 
-Cũng không đặt dependency repository hay service vào interface projection bằng biến static để cố tạo cơ chế injection. Khi cần dependency bên ngoài, hãy chọn tầng xử lý phù hợp hoặc cơ chế tích hợp có hợp đồng rõ ràng.
+Also never place repository or service dependencies into a projection interface via static fields to simulate injection. When external dependencies are needed, pick an appropriate processing layer or an integration mechanism with an explicit contract.
 
-## 14. Kiểm chứng phép tính và việc tích hợp là hai mức khác nhau
+## 14. Verifying formulas and verifying integration are two different levels
 
-### 14.1. Kiểm chứng thân default method bằng Java
+### 14.1. Verifying a default method body in Java
 
-Có thể tạo một implementation nhỏ để quan sát công thức mà không cần database:
+You can create a small implementation to observe the formula without a database:
 
 ```java
 CustomerNameView view = new CustomerNameView() {
@@ -381,11 +381,11 @@ CustomerNameView view = new CustomerNameView() {
 System.out.println(view.getDisplayName()); // Nguyễn Minh An
 ```
 
-Ví dụ này kiểm tra được hành vi Java của default method. Nó không chứng minh query thật đã ánh xạ đúng `firstName` và `lastName`.
+This example checks the Java behavior of the default method. It does not prove that a real query maps `firstName` and `lastName` correctly.
 
-### 14.2. Quan sát proxy projection từ dữ liệu trong bộ nhớ
+### 14.2. Observing projection proxies from in-memory data
 
-Có thể minh họa cơ chế proxy bằng ProjectionFactory của Spring Data Commons:
+You can demonstrate the proxy mechanism with Spring Data Commons' `ProjectionFactory`:
 
 ```java
 import java.util.HashMap;
@@ -406,87 +406,87 @@ CustomerNameView view =
 System.out.println(view.getDisplayName()); // Nguyễn Minh An
 ```
 
-Dù factory này có khả năng hỗ trợ SpEL, `CustomerNameView` trong ví dụ vẫn dùng default method Java và không có getter `@Value`.
+Even though this factory supports SpEL, `CustomerNameView` in the example still uses a Java default method and has no `@Value` getter.
 
-Mức kiểm chứng này cho thấy proxy và default method phối hợp được với một nguồn Map. Nó chưa chứng minh truy vấn database, alias, hiệu năng hoặc transaction của repository thật.
+This level of verification shows that the proxy and default method work together over a `Map` source. It does not prove database queries, aliases, performance, or transactions of a real repository.
 
-### 14.3. Những ca cần kiểm tra khi tích hợp vào dự án
+### 14.3. Cases to verify when integrating into a project
 
-| Ca | Điều cần xác nhận |
+| Case | What to confirm |
 | --- | --- |
-| Hai thành phần tên đều có giá trị | Đúng thứ tự và dấu cách theo hợp đồng |
-| Một thành phần null hoặc rỗng | Không phát sinh lỗi ngoài dự kiến |
-| Cả hai thành phần không có nội dung | Kết quả rỗng hoặc chính sách thay thế đúng yêu cầu |
-| Dữ liệu có dấu tiếng Việt | Giá trị được giữ đúng, không tự mất dấu |
-| Gọi default method nhiều lần | Kết quả và chi phí phù hợp; không có side effect |
-| Query trả interface projection thật | Các getter nguồn ánh xạ đúng |
-| Query viết tường minh | Alias hoặc cách mapping đáp ứng accessor cần dùng |
-| Getter đi qua quan hệ | Tài nguyên và số lần truy cập dữ liệu chấp nhận được |
-| Dùng cùng phân trang hoặc sort | Không hiểu nhầm giá trị Java là thuộc tính query |
-| Đưa projection ra response | Serializer biểu diễn các getter đúng hợp đồng API |
+| Both name components have values | Correct order and spacing per contract |
+| One component is null or empty | No unexpected exceptions occur |
+| Neither component has content | Empty result or fallback policy matches requirements |
+| Data with Vietnamese diacritics | Values are preserved intact without losing accents |
+| Calling the default method multiple times | Consistent result and cost; no side effects |
+| Query returning the real interface projection | Source getters map accurately |
+| Explicitly written query | Aliases or mapping satisfy required accessors |
+| Getter traversing an association | Resource usage and data access count are acceptable |
+| Used alongside pagination or sorting | Java-computed values are not mistaken for query properties |
+| Exposing projection in a response | Serializer represents getters according to the API contract |
 
-Không cần suy ra việc tối ưu truy vấn chỉ từ việc kết quả hiển thị đúng. Nếu có yêu cầu giới hạn dữ liệu đọc, cần quan sát cả phần truy vấn và hành vi của mô-đun.
+Do not infer query optimization simply from the display output looking right. If there is a requirement to limit fetched data, inspect both the query and the module's behavior.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Framework tìm thuộc tính không tồn tại | Getter dẫn xuất để abstract nhưng không có mapping | Viết default method hoặc định nghĩa nguồn giá trị rõ ràng |
-| Ghép tên bị lỗi NullPointerException | Gọi trực tiếp phương thức String trên giá trị nullable | Chọn chính sách null và áp dụng trước khi ghép |
-| Kết quả hiện chữ `null` | Nối chuỗi trực tiếp với thành phần null | Chuẩn hóa dữ liệu đầu vào của công thức |
-| Giá trị dẫn xuất luôn rỗng | Getter nguồn không có dữ liệu hoặc mapping sai | Kiểm tra từng getter và kết quả query gốc |
-| Query theo `displayName` không hợp lệ | Nhầm getter Java với thuộc tính domain | Thiết kế điều kiện query theo khả năng mô-đun |
-| Gọi getter làm tăng truy vấn | Truy cập quan hệ hoặc dependency ẩn | Giảm phạm vi getter và thiết kế lại nguồn dữ liệu |
-| Tính toán lặp lại tốn thời gian | Giả định getter dẫn xuất được cache | Giữ công thức nhỏ hoặc materialize kết quả ở tầng phù hợp |
-| Hiển thị sai thứ tự giữa các trang | Sort lại sau khi đã lấy từng trang | Xác định sort ở query trước khi phân trang |
-| Response có thêm các getter nguồn | Serializer xử lý cả accessor và getter dẫn xuất | Chọn DTO hoặc cấu hình response rõ ràng |
+| Framework looks for a nonexistent property | Derived getter left abstract with no mapping | Write a default method or define an explicit value source |
+| Name concatenation throws `NullPointerException` | Calling `String` methods directly on nullable values | Define a null policy and apply it before concatenating |
+| Output contains literal `"null"` | Direct string concatenation with a null component | Normalize formula inputs |
+| Derived value is always empty | Source getter has no data or wrong mapping | Inspect each getter and raw query results |
+| Query by `displayName` is invalid | Confused a Java getter with a domain property | Design query criteria per module capabilities |
+| Calling getter increases query count | Accessing associations or hidden dependencies | Narrow getter scope and redesign data sources |
+| Repeated computation is slow | Assumed derived getter is memoized | Keep formula small or materialize results at the right layer |
+| Wrong display order across pages | Re-sorted after fetching individual pages | Define sorting in the query before pagination |
+| Response includes extra source getters | Serializer emits both accessors and derived getters | Choose a DTO or configure response serialization explicitly |
 
-## 16. Tình huống tự đánh giá
+## 16. Self-assessment scenarios
 
-### A. Chỉ thêm getter tên hiển thị
+### A. Adding only a display name getter
 
-Entity chỉ có `firstName` và `lastName`. Projection thêm `String getDisplayName()` nhưng không có thân phương thức.
+The entity only has `firstName` and `lastName`. The projection adds `String getDisplayName()` with no method body.
 
-Giải thích vì sao framework không tự biết công thức ghép tên. Viết lại bằng default method có chính sách null rõ ràng.
+Explain why the framework does not automatically know the concatenation formula. Rewrite it as a default method with an explicit null policy.
 
-### B. Tìm kiếm theo getter dẫn xuất
+### B. Searching by a derived getter
 
-Sau khi tạo `getDisplayName()`, nhóm phát triển thêm `findByDisplayName(...)` vào repository.
+After creating `getDisplayName()`, the development team adds `findByDisplayName(...)` to the repository.
 
-Phân biệt domain property với phương thức Java của projection. Đề xuất nơi biểu đạt điều kiện tìm kiếm nếu cần lọc theo tên ghép.
+Distinguish a domain property from a Java projection method. Propose where to express the search condition if filtering by the combined name is needed.
 
-### C. Default method gọi quan hệ lồng nhau
+### C. Default method accessing nested associations
 
-Một getter dẫn xuất đọc `getAddress().getCountry().getName()` cho từng khách hàng và được gọi trong quá trình xuất nhiều bản ghi.
+A derived getter reads `getAddress().getCountry().getName()` for each customer and is called while exporting many records.
 
-Nêu những giả định về dữ liệu thiếu, tài nguyên và truy cập dữ liệu cần kiểm tra. Giải thích vì sao vài dòng Java chưa đủ để kết luận phép tính rẻ.
+List the assumptions regarding missing data, resources, and data access that must be checked. Explain why a few lines of Java are not enough to conclude the computation is cheap.
 
-### D. Tính tổng đơn hàng trong getter
+### D. Calculating order total inside a getter
 
-Nhóm muốn getter tự lấy tỷ giá, chương trình giảm giá đang hoạt động và phí giao hàng từ nhiều dịch vụ.
+The team wants a getter to fetch exchange rates, active discounts, and shipping fees from multiple services.
 
-Xác định những yếu tố đã vượt khỏi phép dẫn xuất đơn giản từ accessor. Chọn nơi đặt logic để dependency và yêu cầu kiểm tra được thể hiện rõ.
+Identify which factors go beyond simple derivation from accessors. Choose where to place the logic so dependencies and testing requirements remain clear.
 
-### E. Sắp xếp sau khi lấy một trang
+### E. Sorting after fetching a single page
 
-Ứng dụng lấy trang thứ hai theo `id`, sau đó sort các projection trong trang bằng `getDisplayName()` và hiển thị như đã sắp xếp toàn bộ khách hàng theo tên.
+The application fetches the second page ordered by `id`, then sorts the page's projections by `getDisplayName()` and presents them as if all customers were sorted by name.
 
-Giải thích phạm vi thực sự đã được sắp xếp và điều cần thay đổi nếu yêu cầu là thứ tự tên trên toàn bộ tập dữ liệu.
+Explain the actual scope that was sorted and what must change if the requirement is name ordering across the entire dataset.
 
-### F. Proxy test đúng nhưng repository trả sai
+### F. Proxy test passes but repository returns wrong values
 
-Ví dụ tạo projection từ Map cho tên hiển thị đúng. Query viết tường minh trong ứng dụng lại trả giá trị nguồn thiếu hoặc sai.
+The example creating a projection from a `Map` produces the right display name. An explicitly written query in the application returns missing or wrong source values.
 
-Nêu phần nào đã được ví dụ trong bộ nhớ kiểm chứng và phần nào vẫn cần kiểm tra tích hợp với mô-đun kho dữ liệu.
+Identify what the in-memory example verified and what still needs integration testing with the datastore module.
 
-## 17. Quy trình áp dụng
+## 17. Adoption workflow
 
-1. Chọn các getter nguồn đúng với dữ liệu mà projection cần.
-2. Đặt công thức ngắn trong default method nếu chỉ phụ thuộc vào các getter đó.
-3. Định nghĩa hành vi với null, chuỗi rỗng và dữ liệu không hợp lệ.
-4. Giữ phép tính không có side effect, không gọi thêm I/O và không phụ thuộc ngữ cảnh ngầm.
-5. Phân biệt rõ giá trị tính bằng Java với thuộc tính dùng trong query.
-6. Kiểm tra riêng công thức và việc repository ánh xạ dữ liệu thật.
-7. Đánh giá transaction, quan hệ lồng nhau và hiệu năng theo mô-đun đang dùng.
+1. Select the source getters matching the data the projection needs.
+2. Place short formulas in a default method if they depend solely on those getters.
+3. Define behavior for null, empty strings, and invalid data.
+4. Keep computations free of side effects, extra I/O, and implicit context dependencies.
+5. Clearly distinguish Java-computed values from properties used in queries.
+6. Verify the formula and actual repository data mapping separately.
+7. Evaluate transactions, nested associations, and performance according to the module in use.
 
-Default method giúp interface projection cung cấp một giá trị dẫn xuất ngay cạnh các accessor nguồn. Cách dùng hiệu quả nhất là giữ công thức nhỏ, hợp đồng đầu vào rõ ràng và trách nhiệm truy vấn ở đúng tầng truy cập dữ liệu.
+Default methods let an interface projection provide derived values right alongside source accessors. The most effective approach is keeping formulas small, input contracts clear, and query responsibilities in the data-access layer where they belong.

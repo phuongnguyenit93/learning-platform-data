@@ -1,34 +1,34 @@
-# Phân biệt chiều chuyển đổi khi cả hai kiểu đều là kiểu đơn giản
+# Distinguishing Conversion Direction When Both Types Are Simple Types
 
-## 1. Bài toán: String → Long đang phục vụ chiều nào?
+## 1. The Problem: Which Direction Does String → Long Serve?
 
-Một converter có chữ ký:
+A converter with the signature:
 
 ```java
 Converter<String, Long>
 ```
 
-chỉ cho biết source là `String` và target là `Long`. Chữ ký đó chưa đủ để diễn đạt mục đích persistence.
+only indicates that the source is `String` and the target is `Long`. That signature is not enough to express the persistence intent.
 
-Nó có thể được dùng để:
+It could be used to:
 
-- Đọc chuỗi từ store và tạo giá trị `Long` cho model Java.
-- Lấy chuỗi từ model Java và ghi số `Long` xuống store.
+- Read a string from the store and produce a `Long` value for the Java model.
+- Take a string from the Java model and write a `Long` number to the store.
 
-Nếu cả `String` và `Long` đều là kiểu đơn giản được store hỗ trợ, framework không thể suy ra duy nhất vai trò đọc hay ghi chỉ từ việc đầu nào là kiểu native.
+If both `String` and `Long` are simple types supported by the store, the framework cannot infer a single read or write role solely from which side is a native type.
 
-Spring Data Commons cung cấp hai annotation để khai báo mục đích khi đăng ký custom conversion:
+Spring Data Commons provides two annotations to declare intent when registering a custom conversion:
 
 ```java
 import org.springframework.data.convert.ReadingConverter;
 import org.springframework.data.convert.WritingConverter;
 ```
 
-Điểm quan trọng là **chiều persistence được xác định theo dòng dữ liệu giữa store và model**, không theo tên kiểu hoặc tên class converter.
+The key point is that **persistence direction is determined by the data flow between the store and the model**, not by type names or converter class names.
 
-## 2. Tách chiều Java khỏi chiều persistence
+## 2. Separating Java Direction from Persistence Direction
 
-### 2.1. Source và target là chiều của hàm convert
+### 2.1. Source and Target Are the Direction of the convert Function
 
 ```java
 public interface Converter<S, T> {
@@ -36,88 +36,88 @@ public interface Converter<S, T> {
 }
 ```
 
-Với `Converter<String, Long>`:
+With `Converter<String, Long>`:
 
 ```text
 String → Long
 ```
 
-Annotation không đảo chữ ký này.
+Annotations do not invert this signature.
 
-### 2.2. Reading và writing là vai trò trong ánh xạ
+### 2.2. Reading and Writing Are Roles in Mapping
 
 ```text
 READ:
-Giá trị từ store → converter → giá trị cho model Java
+Value from store → converter → value for Java model
 
 WRITE:
-Giá trị từ model Java → converter → giá trị cho store
+Value from Java model → converter → value for store
 ```
 
-Cùng một chữ ký có thể phục vụ một trong hai vai trò:
+The same signature can serve either role:
 
-| Khai báo | Source thuộc phía nào? | Target thuộc phía nào? |
+| Declaration | Which side is Source? | Which side is Target? |
 | --- | --- | --- |
-| `@ReadingConverter Converter<String, Long>` | Chuỗi đọc từ store | Số dùng trong model |
-| `@WritingConverter Converter<String, Long>` | Chuỗi trong model | Số ghi xuống store |
-| `@ReadingConverter Converter<Long, String>` | Số đọc từ store | Chuỗi dùng trong model |
-| `@WritingConverter Converter<Long, String>` | Số trong model | Chuỗi ghi xuống store |
+| `@ReadingConverter Converter<String, Long>` | String read from store | Number used in model |
+| `@WritingConverter Converter<String, Long>` | String in model | Number written to store |
+| `@ReadingConverter Converter<Long, String>` | Number read from store | String used in model |
+| `@WritingConverter Converter<Long, String>` | Number in model | String written to store |
 
-Không có quy tắc “String luôn là dữ liệu database” hoặc “Long luôn là dữ liệu domain”.
+There is no rule that "String is always database data" or "Long is always domain data."
 
-Ví dụ, một mã nghiệp vụ được ứng dụng biểu diễn bằng `String` nhưng hệ thống cũ lưu bằng số có thể cần:
+For example, a business code represented by `String` in the application while a legacy system stores it as a number may require:
 
 ```text
-Ghi: String của domain → Long của store
-Đọc: Long của store → String của domain
+Write: Domain String → Store Long
+Read: Store Long → Domain String
 ```
 
-Ngược lại, một thuộc tính numeric của domain được lưu thành chuỗi lại cần cặp converter theo chiều khác.
+Conversely, a numeric domain property stored as a string requires a converter pair in the opposite direction.
 
-## 3. Kiểu đơn giản phải được hiểu theo store
+## 3. Simple Types Must Be Understood According to the Store
 
-“Kiểu đơn giản” trong mapping không chỉ là Java primitive.
+"Simple type" in mapping does not mean only Java primitives.
 
-Một store có thể hỗ trợ trực tiếp các kiểu như:
+A store can directly support types such as:
 
 - `String`.
 - `Long`, `Integer`, `Boolean`.
-- Kiểu ngày giờ hoặc binary cụ thể.
-- Các kiểu đặc thù do driver và module cung cấp.
+- Specific date/time or binary types.
+- Specialized types provided by the driver and module.
 
-Tập kiểu được hỗ trợ phụ thuộc module, driver, custom conversions và phiên bản.
+The supported set of types depends on the module, driver, custom conversions, and version.
 
-Trong một trường hợp dễ suy luận:
+In a straightforward case:
 
 ```text
-Money của domain → Decimal128 của MongoDB
+Domain Money → MongoDB Decimal128
 ```
 
-một phía là kiểu domain riêng, phía còn lại là kiểu lưu trữ được store hiểu. Hạ tầng có thêm cơ sở để phân loại converter.
+one side is a dedicated domain type and the other side is a storage type understood by the store. The infrastructure has a clearer basis to classify the converter.
 
-Nhưng với:
+But with:
 
 ```text
 String ↔ Long
 ```
 
-cả hai đầu có thể đều là native/simple type. Việc xét “đầu nào được store hỗ trợ” không còn xác định được một vai trò duy nhất.
+both ends can be native/simple types. Checking "which end is supported by the store" no longer determines a single role.
 
-### SimpleTypeHolder và CustomConversions
+### SimpleTypeHolder and CustomConversions
 
-Ở mức abstraction của Commons:
+At the Commons abstraction level:
 
-- Metadata về simple types giúp mapper phân biệt giá trị đơn giản với object cần ánh xạ cấu trúc.
-- `CustomConversions` quản lý các conversion được đăng ký và thông tin chiều đọc/ghi.
-- Module store cung cấp tập kiểu và các conversion tích hợp của nó.
+- Metadata about simple types helps the mapper distinguish simple values from objects requiring structural mapping.
+- `CustomConversions` manages registered conversions and read/write direction metadata.
+- The store module provides its built-in type set and conversions.
 
-Đánh dấu một kiểu là simple không tự tạo ra converter. Có converter Java cũng chưa có nghĩa converter đã nằm trong registry persistence mà ứng dụng thực sự sử dụng.
+Marking a type as simple does not automatically create a converter. Having a Java converter does not mean the converter is already in the persistence registry actually used by the application.
 
-Không suy khả năng của MongoDB từ tập kiểu của JDBC hoặc ngược lại.
+Do not infer MongoDB's capabilities from JDBC's type set or vice versa.
 
-## 4. Vai trò của @ReadingConverter và @WritingConverter
+## 4. The Role of @ReadingConverter and @WritingConverter
 
-### 4.1. Khai báo vai trò rõ ràng
+### 4.1. Declaring Roles Explicitly
 
 ```java
 @ReadingConverter
@@ -135,55 +135,55 @@ public final class SomeWritingConverter
 }
 ```
 
-Các tên `StoreValue` và `DomainValue` ở đây là ký hiệu minh họa vai trò.
+The names `StoreValue` and `DomainValue` here are symbols illustrating roles.
 
-Annotation giúp Spring Data phân loại converter khi xây dựng thông tin custom read/write conversion. Điều này đặc biệt cần thiết khi cả source và target đều là kiểu native.
+Annotations help Spring Data classify converters when building custom read/write conversion metadata. This is especially necessary when both source and target are native types.
 
-### 4.2. Annotation không tự làm những việc sau
+### 4.2. What Annotations Do Not Do Automatically
 
-Hai annotation không tự:
+The two annotations do not automatically:
 
-- Đảo source và target.
-- Sinh converter ngược.
-- Đưa class vào registry persistence.
-- Giới hạn converter cho một field có tên cụ thể.
-- Tạo schema hoặc thay đổi kiểu dữ liệu đang lưu.
-- Thay thế việc kiểm tra conversion thực tế của store.
+- Swap source and target.
+- Generate the reverse converter.
+- Place the class into the persistence registry.
+- Restrict the converter to a field with a specific name.
+- Generate schema or change existing stored data types.
+- Replace verifying the store's actual conversion behavior.
 
-Đánh dấu `Converter<String, Long>` bằng `@WritingConverter` không tạo ra `Converter<Long, String>` cho chiều đọc.
+Marking `Converter<String, Long>` with `@WritingConverter` does not create a `Converter<Long, String>` for the read direction.
 
-Cũng không nên gắn cả hai annotation để tránh phải xác định mục đích. Nếu một cặp cần dùng cho cả hai vai trò trong một thiết kế cụ thể, đó phải là lựa chọn có chủ đích và có kiểm thử.
+You should also avoid attaching both annotations to dodge specifying intent. If a pair needs to serve both roles in a specific design, that must be an intentional, tested choice.
 
-### 4.3. Đây không phải cơ chế khóa mọi lời gọi convert
+### 4.3. This Is Not a Mechanism That Locks Every convert Call
 
-Annotation được Spring Data sử dụng để mô tả vai trò đăng ký custom conversion. Nó không làm method `convert` biết mình đang được gọi từ một luồng đọc hay ghi.
+Annotations are used by Spring Data to describe custom conversion registration roles. They do not make the `convert` method aware of whether it is being called from a read or write flow.
 
-Code sau vẫn là lời gọi Java thông thường:
+The following code is still an ordinary Java call:
 
 ```java
 Long value = new DecimalNumberWritingConverter().convert("1250");
 ```
 
-Ngoài ra, một `ConversionService` tổng quát có thể có các converter tích hợp hoặc fallback khác. Vì vậy, không diễn giải `@WritingConverter` thành cam kết “trên toàn ứng dụng, cặp kiểu này tuyệt đối không thể xuất hiện trong chiều đọc”.
+In addition, a general-purpose `ConversionService` may have other built-in or fallback converters. Therefore, do not interpret `@WritingConverter` as a guarantee that "across the entire application, this type pair can never appear in the read direction."
 
-Cần kiểm tra chính mapper và đường gọi đang sử dụng. Annotation xác định vai trò trong registry Spring Data, không phải một cơ chế kiểm soát truy cập.
+Inspect the actual mapper and call path in use. Annotations define the role in the Spring Data registry, not an access control mechanism.
 
-## 5. Ví dụ: chuỗi số của domain được lưu thành Long
+## 5. Example: Domain Numeric String Stored as Long
 
-Giả sử ứng dụng dùng mã ngoài dưới dạng chuỗi canonical, còn store yêu cầu lưu số nguyên 64-bit không âm.
+Suppose the application uses an external code as a canonical string, while the store requires saving a non-negative 64-bit integer.
 
-Hợp đồng:
+Contract:
 
 - Domain: `"1250"`.
 - Store: `1250L`.
-- Không chấp nhận số âm, dấu cộng, khoảng trắng hoặc số có zero ở đầu.
-- Giá trị phải nằm trong miền không âm của `long`.
+- Reject negative numbers, plus signs, whitespace, or numbers with leading zeros.
+- Value must fall within the non-negative range of `long`.
 
-Quy tắc canonical tránh trường hợp `"001250"` bị biến thành `"1250"` sau một vòng lưu–đọc.
+The canonical rule avoids cases where `"001250"` turns into `"1250"` after a save-read cycle.
 
-Ví dụ này minh họa sự mơ hồ của hai kiểu đơn giản. Cặp `String ↔ Long` có phạm vi rất rộng; phần sau trình bày cách dùng một kiểu domain riêng để thu hẹp tác động.
+This example illustrates the ambiguity of two simple types. The `String ↔ Long` pair has a very broad scope; a later section shows how to use a dedicated domain type to narrow the impact.
 
-### 5.1. Converter ghi
+### 5.1. Writing Converter
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -206,17 +206,17 @@ public final class DecimalNumberWritingConverter
 }
 ```
 
-`Long.valueOf` từ chối giá trị vượt phạm vi 64-bit. Không dùng phép ép kiểu có thể làm mất dữ liệu.
+`Long.valueOf` rejects values outside the 64-bit range. Do not use casts that could cause data loss.
 
-Chiều nghiệp vụ:
+Business direction:
 
 ```text
-Giá trị model "1250"
+Model value "1250"
     → DecimalNumberWritingConverter
-    → Long 1250 cho store
+    → Long 1250 for store
 ```
 
-### 5.2. Converter đọc
+### 5.2. Reading Converter
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -238,48 +238,48 @@ public final class DecimalNumberReadingConverter
 }
 ```
 
-Chiều nghiệp vụ:
+Business direction:
 
 ```text
-Long 1250 từ store
+Long 1250 from store
     → DecimalNumberReadingConverter
-    → giá trị model "1250"
+    → model value "1250"
 ```
 
-Hai converter có chữ ký ngược nhau và annotation khác nhau vì hợp đồng domain/store khác nhau ở mỗi chiều.
+The two converters have opposite signatures and different annotations because the domain/store contract differs in each direction.
 
-### 5.3. Null không phải một mã mặc định
+### 5.3. Null Is Not a Default Code
 
-Các method trên kiểm tra null nếu được gọi trực tiếp. Trong nhiều đường conversion tiêu chuẩn, null được hạ tầng xử lý mà không gọi converter cho giá trị không null.
+The methods above check for null if called directly. In many standard conversion paths, null is handled by the infrastructure without invoking converters meant for non-null values.
 
-Do đó, không dựa vào `convert(null)` để tự động tạo `0L` hoặc chuỗi rỗng cho mọi field thiếu dữ liệu.
+Therefore, do not rely on `convert(null)` to automatically produce `0L` or an empty string for every missing field.
 
-Phải xác định riêng:
+Separately determine:
 
-- Field có nullable không?
-- Field không tồn tại khác field có giá trị null như thế nào?
-- Constructor của domain có chấp nhận null không?
-- Mapper xử lý dữ liệu thiếu ra sao?
+- Is the field nullable?
+- How does an absent field differ from a field with a null value?
+- Does the domain constructor accept null?
+- How does the mapper handle missing data?
 
-Converter không thay thế toàn bộ chính sách nullability của model.
+A converter does not replace the model's entire nullability policy.
 
-## 6. Đăng ký trong đúng registry của store
+## 6. Registering in the Store's Proper Registry
 
-### 6.1. Annotation không làm converter tự được phát hiện
+### 6.1. Annotations Do Not Make Converters Auto-Discovered
 
-Một class có `@ReadingConverter` hoặc `@WritingConverter` vẫn cần được đăng ký theo cơ chế của module.
+A class with `@ReadingConverter` or `@WritingConverter` still needs to be registered according to the module's mechanism.
 
-Tương tự:
+Similarly:
 
-- Bean `Converter` của Spring MVC không tự chứng minh persistence sử dụng nó.
-- `@Component` trên converter không bảo đảm mọi mapper tự thêm nó vào registry.
-- Một `ConversionService` tự tạo trong test không nhất thiết là conversion service bên trong store converter.
+- A Spring MVC `Converter` bean does not prove persistence uses it.
+- `@Component` on a converter does not guarantee every mapper automatically adds it to its registry.
+- A `ConversionService` created manually in a test is not necessarily the conversion service inside the store converter.
 
-Cần đi tới đúng điểm cấu hình của Spring Data MongoDB, JDBC, R2DBC hoặc module đang sử dụng.
+You must go to the right configuration point of Spring Data MongoDB, JDBC, R2DBC, or whichever module is in use.
 
-### 6.2. Ví dụ cấu hình MongoDB
+### 6.2. MongoDB Configuration Example
 
-Với nhánh Spring Data MongoDB có API `MongoCustomConversions.create`:
+For a Spring Data MongoDB branch that has the `MongoCustomConversions.create` API:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -301,13 +301,13 @@ public class MongoConversionConfiguration {
 }
 ```
 
-Đưa cấu hình vào đúng cơ chế tạo converter của ứng dụng. Nếu đang dùng một base configuration hoặc một `MongoTemplate` tự tạo, cần kết nối custom conversions với converter mà template đó thực sự sử dụng.
+Plug the configuration into the application's actual converter creation mechanism. If using a base configuration or a manually constructed `MongoTemplate`, connect custom conversions to the converter that the template actually uses.
 
-Với nhánh có API cấu hình khác, dùng hook hoặc constructor tương ứng của nhánh đó. Không tạo thêm một converter song song rồi chỉ kiểm tra converter mới trong test.
+For branches with a different configuration API, use that branch's corresponding hook or constructor. Do not create a parallel converter and only test the new converter in tests.
 
-### 6.3. Khi tự dựng MappingMongoConverter
+### 6.3. When Constructing MappingMongoConverter Manually
 
-Fixture hoặc cấu hình thủ công cần thống nhất registry và mapping context:
+A fixture or manual configuration must align the registry and mapping context:
 
 ```java
 MongoCustomConversions conversions =
@@ -332,17 +332,17 @@ converter.setCustomConversions(conversions);
 converter.afterPropertiesSet();
 ```
 
-Các class thuộc package MongoDB tương ứng được trình bày đầy đủ trong ví dụ test bên dưới.
+The classes from the corresponding MongoDB packages are shown in full in the test example below.
 
-Việc cung cấp `SimpleTypeHolder` đặc biệt quan trọng khi custom conversion khiến một value object của domain được xử lý như một giá trị đơn giản, thay vì một object con cần mapping cấu trúc.
+Providing `SimpleTypeHolder` is especially important when a custom conversion causes a domain value object to be treated as a simple value, rather than a nested object requiring structural mapping.
 
-Fixture này không cần kết nối database nếu chỉ kiểm tra document conversion và không sử dụng DBRef.
+This fixture does not require a database connection if only testing document conversion and not using DBRefs.
 
-## 7. Hệ quả của converter toàn cục String → Long
+## 7. Consequences of a Global String → Long Converter
 
-Đăng ký converter ghi theo source `String` không mang nghĩa “chỉ áp dụng cho thuộc tính externalNumber”.
+Registering a writing converter with source `String` does not mean "apply only to the `externalNumber` property."
 
-Giả sử model có:
+Suppose the model has:
 
 ```java
 public record LegacyDocument(
@@ -351,39 +351,39 @@ public record LegacyDocument(
 }
 ```
 
-Dữ liệu:
+Data:
 
 ```text
 externalNumber = "1250"
 description    = "Notebook"
 ```
 
-Một converter ghi `String → Long` toàn cục có thể trở thành ứng viên cho các thuộc tính chuỗi khác trong đường mapping. Khi gặp `"Notebook"`, quy tắc numeric sẽ thất bại.
+A global `String → Long` writing converter can become a candidate for other string properties along the mapping path. When encountering `"Notebook"`, the numeric rule will fail.
 
-Các field ID dạng chuỗi, tên người dùng, email và chuỗi bên trong object con cũng cần được xem xét theo đường mapping thực tế.
+String ID fields, usernames, emails, and strings inside nested objects must also be evaluated along the actual mapping path.
 
-### Những cách xử lý không giải quyết đúng phạm vi
+### Approaches That Do Not Properly Solve Scope
 
-Không nên sửa converter thành:
+Do not modify the converter into:
 
 ```java
-// Không phải giải pháp giới hạn converter cho một field.
-// Nếu chuỗi không phải số thì trả 0.
+// Not a solution to scope a converter to a single field.
+// If the string is not a number, return 0.
 ```
 
-Điều đó chỉ thay lỗi rõ ràng bằng việc làm sai dữ liệu.
+That only replaces a clear error with silent data corruption.
 
-Cũng không tạo một converter `String → Object` trả về lúc thì chuỗi, lúc thì số để né hợp đồng kiểu mà chưa thiết kế rõ hành vi mapping.
+Nor should you create a `String → Object` converter that sometimes returns a string and sometimes returns a number to dodge the type contract without clearly designing mapping behavior.
 
-Các lựa chọn phù hợp hơn là:
+Better options are:
 
-- Dùng value object riêng cho mã ngoài.
-- Dùng property-level conversion nếu module và phiên bản hỗ trợ.
-- Thực hiện chuyển đổi tường minh trong adapter khi chỉ một đường tích hợp cần nó.
+- Use a dedicated value object for the external code.
+- Use property-level conversion if supported by the module and version.
+- Perform explicit conversion at an adapter when only one integration path needs it.
 
-## 8. Thu hẹp bằng value object
+## 8. Narrowing with a Value Object
 
-### 8.1. Kiểu domain
+### 8.1. Domain Type
 
 ```java
 public record ExternalNumber(String value) {
@@ -400,9 +400,9 @@ public record ExternalNumber(String value) {
 }
 ```
 
-Constructor xác nhận cùng hợp đồng numeric ngay khi tạo domain value. Nếu mã ngoài phải giữ zero ở đầu hoặc có thể vượt `long`, cần chọn một biểu diễn lưu trữ khác.
+The constructor enforces the same numeric contract as soon as the domain value is created. If the external code must preserve leading zeros or can exceed `long`, choose a different storage representation.
 
-### 8.2. Converter ghi có source hẹp
+### 8.2. Writing Converter with Narrow Source
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -419,7 +419,7 @@ public final class ExternalNumberWritingConverter
 }
 ```
 
-### 8.3. Converter đọc có target hẹp
+### 8.3. Reading Converter with Narrow Target
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -445,22 +445,22 @@ public record ScopedLegacyDocument(
 }
 ```
 
-Bây giờ:
+Now:
 
 ```text
 ExternalNumber("1250") → Long 1250
-String "Notebook"     → vẫn là chuỗi theo mapping thông thường
+String "Notebook"     → remains a string under normal mapping
 ```
 
-Đăng ký cặp converter mới **thay cho** cặp `String ↔ Long` rộng trong cấu hình ứng dụng này. Giữ cả cặp rộng lẫn cặp hẹp sẽ không tự loại bỏ tác động lên các thuộc tính chuỗi khác.
+Register the new converter pair **instead of** the broad `String ↔ Long` pair in this application configuration. Keeping both the broad pair and the narrow pair will not automatically eliminate the impact on other string properties.
 
-Việc dùng value object cũng làm cho API repository hoặc query có thể thể hiện đúng ý nghĩa của tham số, thay vì dùng `String` cho mọi loại dữ liệu.
+Using a value object also allows repository or query APIs to express the parameter's true meaning, instead of using `String` for every kind of data.
 
-## 9. Kiểm thử đúng cả vai trò lẫn dữ liệu thực tế
+## 9. Testing Both Roles and Real Data Properly
 
-### 9.1. Test trực tiếp chỉ chứng minh thuật toán
+### 9.1. Direct Tests Only Prove the Algorithm
 
-Có thể kiểm tra:
+You can check:
 
 ```java
 assertEquals(
@@ -472,26 +472,26 @@ assertEquals(
         new DecimalNumberReadingConverter().convert(1250L));
 ```
 
-Nhưng test này chưa chứng minh:
+However, this test does not prove:
 
-- Annotation được registry nhận diện.
-- Converter đã đăng ký trong mapper.
-- Model không bị ghi thành cấu trúc khác.
-- Kiểu native trong document đúng.
-- Những field không liên quan không bị ảnh hưởng.
+- Annotations are recognized by the registry.
+- Converters are registered in the mapper.
+- The model is not written as a different structure.
+- The native type in the document is right.
+- Unrelated fields are unaffected.
 
-Cần kiểm thử qua converter persistence thực tế.
+You must test through the actual persistence converter.
 
-### 9.2. Fixture MongoDB minh họa cặp hai kiểu đơn giản
+### 9.2. MongoDB Fixture Illustrating a Pair of Simple Types
 
-Model dùng trong test chỉ có một field để cô lập ví dụ converter rộng:
+The model used in the test has only one field to isolate the broad converter example:
 
 ```java
 public record LegacyNumberDocument(String externalNumber) {
 }
 ```
 
-Ví dụ sử dụng JUnit Jupiter và phiên bản MongoDB mapping có hỗ trợ record:
+Example using JUnit Jupiter and a MongoDB mapping version that supports records:
 
 ```java
 import org.bson.Document;
@@ -574,13 +574,13 @@ class DecimalNumberMappingTest {
 }
 ```
 
-Fixture đọc được tạo độc lập bằng raw `Document`, không chỉ lấy kết quả của chính converter ghi. Nhờ đó có thể phát hiện sự khác nhau giữa schema cần có và một round-trip tự nhất quán nhưng sai biểu diễn.
+The read fixture is built independently using a raw `Document`, not merely taking the output of the writing converter itself. This helps detect discrepancies between the required schema and a self-consistent round-trip that uses the wrong representation.
 
-Các file Java trong ví dụ được hiểu là những đơn vị source tương ứng trong project kiểm thử, không phải nhiều public class ghép vào cùng một file.
+The Java files in the example are understood as corresponding source units in the test project, not multiple public classes combined into the same file.
 
-### 9.3. Với value object, thêm kiểm tra phạm vi
+### 9.3. With Value Objects, Add Scope Checks
 
-Khi chuyển sang cặp converter hẹp, một test quan trọng là:
+When switching to the narrow converter pair, an important test is:
 
 ```text
 Input:
@@ -588,153 +588,153 @@ externalNumber = ExternalNumber("1250")
 description    = "Notebook"
 
 Document:
-externalNumber có giá trị Long 1250
-description vẫn có giá trị String "Notebook"
+externalNumber has value Long 1250
+description still has value String "Notebook"
 ```
 
-Test phải dùng registry chỉ chứa cặp tùy biến mong muốn. Không để cấu hình test vô tình giữ converter rộng từ một configuration khác.
+The test must use a registry containing only the intended custom pair. Do not let the test configuration accidentally retain the broad converter from another configuration.
 
-### 9.4. Cùng giá trị số chưa chắc cùng kiểu runtime
+### 9.4. Same Numeric Value May Not Have the Same Runtime Type
 
-Trong MongoDB, số nguyên có thể có biểu diễn 32-bit hoặc 64-bit. Raw fixture:
+In MongoDB, integers can have a 32-bit or 64-bit representation. The raw fixture:
 
 ```java
 new Document("externalNumber", 1250)
 ```
 
-khác với:
+differs from:
 
 ```java
 new Document("externalNumber", 1250L)
 ```
 
-Cặp `Converter<Long, ...>` không nên được mặc định là đã kiểm chứng mọi đầu vào `Integer`, `Double` hoặc `Decimal128`.
+A `Converter<Long, ...>` pair should not be assumed to have verified all `Integer`, `Double`, or `Decimal128` inputs.
 
-Nếu dữ liệu lịch sử có nhiều kiểu numeric, phải thiết kế conversion và test cho từng kiểu liên quan. Không mở source thành `Number` rồi bỏ qua vấn đề phần thập phân, tràn số hoặc mất chính xác.
+If historical data contains multiple numeric types, design conversions and tests for each relevant type. Do not widen the source to `Number` and ignore fractional parts, overflow, or precision loss.
 
-## 10. Query, projection và thao tác ghi khác
+## 10. Queries, Projections, and Other Write Operations
 
-### 10.1. Query cần dùng cùng biểu diễn lưu trữ
+### 10.1. Queries Must Use the Same Storage Representation
 
-Nếu field được lưu bằng `Long`, một truy vấn raw với chuỗi `"1250"` có thể không tương đương truy vấn với số `1250L`.
+If a field is stored as `Long`, a raw query with the string `"1250"` may not be equivalent to querying with the number `1250L`.
 
-Repository và query mapper có thể áp dụng conversion dựa trên metadata thuộc tính. Nhưng native query hoặc native driver có thể không đi qua cùng đường conversion.
+Repositories and query mappers can apply conversions based on property metadata. However, native queries or native drivers may bypass the same conversion path.
 
-Cần kiểm tra:
+Check:
 
-- Derived query có chuyển đúng tham số không?
-- Template query có dùng metadata entity không?
-- Update có ánh xạ giá trị theo thuộc tính không?
-- Raw document hoặc native client có bỏ qua conversion không?
+- Does a derived query convert parameters properly?
+- Does a template query use entity metadata?
+- Does an update map values according to the property?
+- Do raw documents or native clients bypass conversion?
 
-Không chỉ chứng minh `save` ghi đúng rồi coi mọi truy vấn cũng đúng.
+Do not merely prove `save` writes properly and assume all queries also work properly.
 
-### 10.2. Kiểu lưu quyết định ngữ nghĩa so sánh
+### 10.2. Stored Type Determines Comparison Semantics
 
-Chuỗi và số có thể có thứ tự khác nhau:
+Strings and numbers can have different ordering:
 
 ```text
-Theo chuỗi: "10" đứng trước "2"
-Theo số:    2 nhỏ hơn 10
+As strings:  "10" comes before "2"
+As numbers:  2 is less than 10
 ```
 
-Đổi biểu diễn lưu từ chuỗi sang số có thể ảnh hưởng:
+Changing the stored representation from string to number can affect:
 
-- Sort.
-- Điều kiện khoảng.
-- Index và dữ liệu index hiện có.
-- Kiểu tham số truy vấn.
-- Dữ liệu lịch sử chưa được migration.
+- Sorting.
+- Range conditions.
+- Indexes and existing index data.
+- Query parameter types.
+- Unmigrated historical data.
 
-Converter không tự migration toàn bộ collection hoặc bảng.
+A converter does not automatically migrate an entire collection or table.
 
-### 10.3. Projection cũng có target type
+### 10.3. Projections Also Have a Target Type
 
-Một projection trả `String` có thể có nhu cầu conversion khác projection trả `Long` hoặc value object.
+A projection returning `String` may have different conversion needs than a projection returning `Long` or a value object.
 
-Khả năng dựng DTO phụ thuộc dữ liệu được chọn, target type và mapper của module. Không dùng việc entity đọc được làm bằng chứng mọi DTO constructor cũng nhận đúng kiểu.
+DTO construction capability depends on the selected data, target type, and the module's mapper. Do not use the fact that an entity reads cleanly as proof that every DTO constructor also receives the right type.
 
-Nếu một DTO chỉ phục vụ hiển thị, cân nhắc định dạng ở tầng phù hợp thay vì thay conversion persistence toàn ứng dụng.
+If a DTO is solely for display, consider formatting at the appropriate layer rather than changing application-wide persistence conversion.
 
-## 11. Các store khác áp dụng cấu hình riêng
+## 11. Other Stores Apply Their Own Configuration
 
-| Ngữ cảnh | Điều cần dùng hoặc kiểm tra |
+| Context | What to use or check |
 | --- | --- |
-| Spring Data MongoDB | Mongo custom conversions, document converter và query mapping tương ứng |
-| Spring Data JDBC | JDBC custom conversions, kiểu cột/driver và metadata cần cho chiều ghi |
-| Spring Data R2DBC | R2DBC custom conversions và kiểu giá trị do driver reactive cung cấp |
-| Spring Data JPA | Cơ chế của JPA provider, như `AttributeConverter`, khi phù hợp |
-| Spring MVC hoặc binding request | Conversion service của web, khác registry persistence |
-| Native driver | Quy tắc chuyển đổi của driver hoặc adapter do ứng dụng tự quản lý |
+| Spring Data MongoDB | Mongo custom conversions, document converter, and corresponding query mapping |
+| Spring Data JDBC | JDBC custom conversions, column/driver types, and metadata needed for the write direction |
+| Spring Data R2DBC | R2DBC custom conversions and value types provided by the reactive driver |
+| Spring Data JPA | JPA provider mechanisms, such as `AttributeConverter`, when appropriate |
+| Spring MVC or request binding | Web conversion service, separate from the persistence registry |
+| Native driver | Driver conversion rules or adapters managed by the application |
 
-Không coi `@WritingConverter` là yêu cầu chung buộc mọi module ghi cùng một kiểu vật lý.
+Do not treat `@WritingConverter` as a universal directive forcing every module to write the same physical type.
 
-Ví dụ, trong JDBC có trường hợp cần thông tin kiểu SQL ngoài giá trị Java. Trong MongoDB cần quan tâm BSON type. Trong JPA, converter được provider quản lý không tự được cấu hình chỉ bằng annotation đọc/ghi của Commons.
+For example, in JDBC there are cases requiring SQL type metadata in addition to the Java value. In MongoDB, BSON types matter. In JPA, provider-managed converters are not configured merely by Commons read/write annotations.
 
-Trước khi dùng ví dụ cho một module khác, xác định lại:
+Before applying the example to another module, re-verify:
 
-1. Source runtime là kiểu nào?
-2. Target runtime phải là kiểu nào?
-3. Registry nào được mapper sử dụng?
-4. Annotation nào có hiệu lực trong đường đó?
-5. Thao tác query/update có đi qua converter hay không?
+1. What is the source runtime type?
+2. What must the target runtime type be?
+3. Which registry does the mapper use?
+4. Which annotations take effect on that path?
+5. Do query/update operations go through the converter?
 
-## 12. Trường hợp cùng source và target type
+## 12. Case Where Source and Target Types Are the Same
 
-Một converter như:
+A converter such as:
 
 ```text
 String → String
 ```
 
-còn khó phân biệt hơn vì chữ ký không thể hiện thay đổi biểu diễn kiểu.
+is even harder to distinguish because the signature does not show a change in type representation.
 
-Ngay cả khi có annotation đọc/ghi, phạm vi của một converter theo kiểu vẫn không tự thu hẹp đến một field cụ thể. Ngoài ra, một đường mapper có thể xử lý giá trị đã đúng kiểu theo cách không giống đường custom conversion mà ứng dụng kỳ vọng.
+Even with read/write annotations, the scope of a type-based converter still does not automatically narrow to a specific field. Additionally, a mapper path may handle a value that already has the right type in a way that differs from the custom conversion path the application expects.
 
-Không dùng converter cùng kiểu toàn cục như một cách ngầm biến đổi mọi chuỗi nếu nghiệp vụ chỉ liên quan một thuộc tính.
+Do not use a global same-type converter as a way to implicitly transform every string when business rules only concern one property.
 
-Nên cân nhắc:
+Consider:
 
-- Value object riêng.
-- Property-level converter được module hỗ trợ.
-- Logic chuyển đổi tường minh tại ranh giới tích hợp.
+- A dedicated value object.
+- A property-level converter supported by the module.
+- Explicit conversion logic at the integration boundary.
 
-Sau đó kiểm thử qua đúng mapper để xác nhận converter thực sự được gọi.
+Then test through the actual mapper to confirm the converter is actually invoked.
 
-## 13. Lỗi thường gặp và chẩn đoán
+## 13. Common Errors and Diagnostics
 
-| Biểu hiện | Khả năng cần xem xét | Hướng kiểm tra |
+| Symptom | Possibilities to consider | How to inspect |
 | --- | --- | --- |
-| Converter chạy trực tiếp nhưng persistence không dùng | Chưa đăng ký hoặc đăng ký nhầm context | Kiểm tra custom conversions của mapper thật |
-| Dữ liệu bị đổi kiểu ở chiều ngoài dự kiến | Converter native-to-native chưa được phân loại rõ | Xem annotation đọc/ghi và cặp source/target |
-| Thêm annotation nhưng không thay đổi gì | Annotation không tự đăng ký hoặc API đang bỏ qua mapper | Xác định đường gọi thực tế |
-| Tên/email bắt đầu lỗi sau khi thêm converter | Cặp String → Long quá rộng | Chuyển sang value object hoặc conversion theo property |
-| Đọc số nhỏ được, số khác lỗi | Runtime type hoặc phạm vi numeric khác fixture | Kiểm tra Integer/Long/decimal và giới hạn |
-| Mã có zero đầu bị thay đổi | Lưu mã định danh bằng số làm mất biểu diễn | Chốt lại hợp đồng domain và kiểu lưu |
-| Ghi đúng nhưng tìm không ra | Query dùng kiểu tham số khác biểu diễn lưu | Kiểm tra query mapping và raw request |
-| Null trở thành lỗi constructor | Mapping thiếu dữ liệu không được converter tạo default | Kiểm tra nullability và creator |
-| Unit test PASS, ứng dụng lỗi | Fixture không dùng conversion configuration thực tế | Thêm integration test với mapper ứng dụng |
-| Đổi converter làm dữ liệu cũ không đọc được | Chưa có chính sách tương thích hoặc migration | Chuẩn bị raw fixture lịch sử |
-| String → String không chạy như dự kiến | Đường mapper xử lý cùng kiểu hoặc phạm vi không phù hợp | Dùng cơ chế theo property và kiểm chứng |
+| Converter runs directly but persistence does not use it | Not registered or registered in wrong context | Check the real mapper's custom conversions |
+| Data changes type in an unexpected direction | Native-to-native converter not clearly classified | Check read/write annotations and source/target pair |
+| Added annotation but nothing changed | Annotation does not auto-register or API bypasses mapper | Identify the actual call path |
+| Names/emails start failing after adding converter | `String → Long` pair is too broad | Switch to a value object or per-property conversion |
+| Small numbers read fine, others fail | Runtime type or numeric range differs from fixture | Check Integer/Long/decimal and bounds |
+| Codes with leading zeros get altered | Storing identifier codes as numbers loses representation | Finalize domain contract and storage type |
+| Write succeeds but query finds nothing | Query uses a parameter type different from stored representation | Check query mapping and raw requests |
+| Null turns into constructor error | Missing data in mapping does not get a default from converter | Check nullability and creator |
+| Unit test passes, application fails | Fixture does not use the actual conversion configuration | Add an integration test with the application mapper |
+| Changing converter breaks reading old data | No compatibility policy or migration in place | Prepare historical raw fixtures |
+| String → String does not run as expected | Same-type mapper path or unsuitable scope | Use a property-level mechanism and verify |
 
-Khi chẩn đoán, ghi lại module, phiên bản, class runtime của source, target mong muốn và thao tác đang thực hiện. Tên Java của field không đủ để giải thích converter nào được chọn.
+When diagnosing, record the module, version, runtime class of the source, expected target, and operation being performed. A field's Java name alone is not enough to explain which converter gets selected.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Một hệ thống lưu mã khách hàng dưới dạng số 64-bit, trong khi ứng dụng muốn biểu diễn mã theo một domain type riêng.
+A system stores customer codes as 64-bit numbers, while the application wants to represent the code as a dedicated domain type.
 
-Thực hiện:
+Tasks:
 
-1. Mô tả rõ chiều store → domain và domain → store.
-2. Viết cặp converter với annotation phù hợp.
-3. Đăng ký trong custom conversions của store đã chọn.
-4. Tạo raw fixture có đúng runtime type.
-5. Kiểm tra riêng chiều đọc và chiều ghi.
-6. Kiểm tra mã 0, mã lớn nhất hợp lệ, giá trị vượt phạm vi và mã có zero đầu.
-7. Thêm một thuộc tính chuỗi thông thường và chứng minh nó không bị đổi.
-8. Kiểm tra query theo mã bằng API ứng dụng thực sự sử dụng.
-9. Xác định cách xử lý dữ liệu cũ đang lưu bằng kiểu khác.
+1. Clearly describe the store → domain and domain → store directions.
+2. Write the converter pair with appropriate annotations.
+3. Register them in the chosen store's custom conversions.
+4. Create raw fixtures with the exact runtime type.
+5. Test the read direction and write direction separately.
+6. Test code 0, maximum valid code, out-of-range values, and codes with leading zeros.
+7. Add an ordinary string property and prove it is not modified.
+8. Test querying by code using the API the application actually uses.
+9. Determine how to handle legacy data stored under a different type.
 
-Tiêu chí hoàn thành là giải thích được vì sao mỗi converter được phân loại là đọc hoặc ghi, registry nào sử dụng nó và những thuộc tính nào có thể chịu tác động.
+Completion criteria are being able to explain why each converter is classified as reading or writing, which registry uses it, and which properties may be affected.
 
-Khi cả hai đầu đều là kiểu đơn giản, chữ ký converter không còn đủ để diễn đạt vai trò persistence. Khai báo chiều rõ ràng, đăng ký đúng mapper và thu hẹp kiểu domain giúp conversion trở thành một hợp đồng có thể kiểm chứng.
+When both ends are simple types, the converter signature is no longer enough to express the persistence role. Declaring direction explicitly, registering with the right mapper, and narrowing domain types make conversion a verifiable contract.

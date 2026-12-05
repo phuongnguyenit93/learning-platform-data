@@ -1,129 +1,129 @@
-# Commit count và rollback count trong Spring Batch: Đọc đúng metrics giao dịch khi scale
+# Commit Count and Rollback Count in Spring Batch: Reading Transaction Metrics Correctly When Scaling
 
-> **Chương:** Metrics  
-> **Phạm vi:** Đo, giải thích và vận hành hai bộ đếm `commitCount` và `rollbackCount` của `StepExecution` khi Spring Batch chạy chunk-oriented step, retry/skip, multi-threaded step, parallel steps, partitioning và remote processing. Ví dụ sử dụng **Spring Batch 5.2.x**, Java 17, Spring JDBC, PostgreSQL và Micrometer.  
-> **Mục tiêu thực hành:** Không nhầm transaction count với item count, tìm được bottleneck do rollback/retry, truy vấn metadata an toàn và xây dashboard không đếm đôi.
+> **Chapter:** Metrics  
+> **Scope:** Measuring, interpreting, and operating the two `StepExecution` counters `commitCount` and `rollbackCount` when Spring Batch runs chunk-oriented steps, retry/skip, multi-threaded steps, parallel steps, partitioning, and remote processing. Examples use **Spring Batch 5.2.x**, Java 17, Spring JDBC, PostgreSQL, and Micrometer.  
+> **Practical goal:** Avoid confusing transaction counts with item counts, pinpoint bottlenecks caused by rollbacks/retries, query metadata safely, and build dashboards without double-counting.
 
-## 1. Tình huống: Throughput giảm nhưng số item không thay đổi
+## 1. Scenario: Throughput Drops Even Though Item Count Does Not Change
 
-Một job nhập 2 triệu bản ghi qua bốn partition ghi PostgreSQL. Sau khi tăng số worker từ 4 lên 12, thời gian chạy **tăng**, dù CPU chưa quá tải. Dashboard cho biết:
+A job ingests 2 million records across four partitions writing to PostgreSQL. After increasing workers from 4 to 12, runtime **increases**, even though CPU is not saturated. The dashboard shows:
 
 ```text
 Run A: 4 worker threads
-  writeCount    = 2.000.000
-  commitCount   = 10.100
+  writeCount    = 2,000,000
+  commitCount   = 10,100
   rollbackCount = 30
-  elapsed       = 18 phút
+  elapsed       = 18 minutes
 
 Run B: 12 worker threads
-  writeCount    = 2.000.000
-  commitCount   = 10.320
-  rollbackCount = 2.200
-  elapsed       = 26 phút
+  writeCount    = 2,000,000
+  commitCount   = 10,320
+  rollbackCount = 2,200
+  elapsed       = 26 minutes
 ```
 
-Đây là **số liệu giả định để học cách đọc metrics**, không phải benchmark thật. Việc `rollbackCount` tăng mạnh khiến ta nghi ngờ DB lock contention, deadlock, lỗi ghi hoặc cơ chế retry/skip phải xử lý lại nhiều lần. Đồng thời, `commitCount` cũng có thể thay đổi do kích thước chunk, recovery scan hoặc cấu trúc partition.
+These are **hypothetical figures for learning how to read metrics**, not a real benchmark. The sharp jump in `rollbackCount` raises suspicion of DB lock contention, deadlocks, write errors, or retry/skip mechanisms reprocessing repeatedly. Meanwhile, `commitCount` can also shift due to chunk size, recovery scans, or partition structure.
 
-Nếu chỉ nhìn `writeCount`, cả hai run đều xử lý cùng số lượng item nên có vẻ tương đương. Nếu chỉ nhìn số thread, run B có vẻ phải nhanh hơn. Hai counters transaction giúp trả lời câu hỏi khác: **Hệ thống đã phải mở và kết thúc các giao dịch thành công/thất bại bao nhiêu lần để xử lý số item ấy?**
+If you look only at `writeCount`, both runs processed the same number of items and appear equivalent. If you look only at thread count, Run B looks like it should be faster. The two transaction counters help answer a different question: **How many times did the system have to open and terminate successful or failed transactions to process that volume of items?**
 
-**Điểm quan trọng:** Commit/rollback count là **counters metadata của Spring Batch**, không phải bộ đếm transaction toàn database, cũng không phải số item được ghi, lỗi, retry hay dead-letter messages.
+**Key point:** Commit/rollback counts are **Spring Batch metadata counters**, not database-wide transaction counters, and not counts of written items, errors, retries, or dead-letter messages.
 
-## 2. Chính xác commitCount và rollbackCount nghĩa là gì?
+## 2. What Do commitCount and rollbackCount Exactly Mean?
 
-Theo mô hình miền của Spring Batch 5.2:
+Under the Spring Batch 5.2 domain model:
 
-| Thuộc tính `StepExecution` | Ý nghĩa | Không có nghĩa |
+| `StepExecution` property | Meaning | What it does NOT mean |
 | --- | --- | --- |
-| `getCommitCount()` | Số transaction do step quản lý đã được commit trong execution đó | Số row insert, số item thành công, số lần gọi writer |
-| `getRollbackCount()` | Số lần business transaction do step quản lý bị rollback trong execution đó | Số item bị skip, số retry attempts chính xác, số transaction rollback của toàn ứng dụng |
-| `getReadCount()` | Số item được đọc thành công theo semantics Batch | Số DB row đích đã commit |
-| `getWriteCount()` | Số item được ghi thành công theo contract Batch | Số physical INSERT mới khi writer idempotent no-op |
-| `getFilterCount()` | Số item processor lọc bằng cách trả `null` | Số skip do exception |
-| `getReadSkipCount()` | Số item bị skip trong read | Số read retry |
-| `getProcessSkipCount()` | Số item bị skip trong process | Số processor invocation thất bại |
-| `getWriteSkipCount()` | Số item bị skip trong write | Số transaction rollback của writer |
+| `getCommitCount()` | Number of step-managed transactions committed in that execution | Number of inserted rows, successful items, or writer invocations |
+| `getRollbackCount()` | Number of times a step-managed business transaction rolled back in that execution | Number of skipped items, exact retry attempts, or application-wide transaction rollbacks |
+| `getReadCount()` | Number of items successfully read per Batch semantics | Number of committed target DB rows |
+| `getWriteCount()` | Number of items successfully written per the Batch contract | Number of new physical INSERTs when an idempotent writer no-ops |
+| `getFilterCount()` | Number of items filtered by the processor returning `null` | Skips caused by exceptions |
+| `getReadSkipCount()` | Number of items skipped during read | Read retries |
+| `getProcessSkipCount()` | Number of items skipped during process | Failed processor invocations |
+| `getWriteSkipCount()` | Number of items skipped during write | Writer transaction rollbacks |
 
-Trong mã Java 5.2, đọc hai counters bằng:
+In Java 5.2 code, read the two counters with:
 
 ```java
 long commits = stepExecution.getCommitCount();
 long rollbacks = stepExecution.getRollbackCount();
 ```
 
-Cả hai gắn với **một `StepExecution` cụ thể**, được lưu ở metadata. Khi job restart, một `JobExecution` mới thường tạo `StepExecution` mới cho các step cần chạy lại. Không coi counter của lần chạy mới là phần tăng tiếp theo của **cùng ID execution cũ**.
+Both are tied to **one specific `StepExecution`** stored in metadata. When a job restarts, a new `JobExecution` typically creates new `StepExecution`s for the steps that need to run again. Do not treat the new run's counter as a continuation of the **same old execution ID**.
 
-### Vì sao commitCount không bằng writeCount?
+### Why Does commitCount Not Equal writeCount?
 
-Một chunk có thể ghi **200 item** rồi commit **một transaction**. Khi đó phần công việc tương ứng có thể tăng `writeCount` thêm 200, nhưng `commitCount` thường chỉ tăng 1. Với writer có `ON CONFLICT DO NOTHING`, cả 200 item được writer tiếp nhận nhưng chỉ 170 row mới được insert. Framework vẫn có thể ghi nhận `writeCount=200` theo số item Batch coi là được ghi thành công.
+A single chunk may write **200 items** and then commit **one transaction**. That unit of work can increment `writeCount` by 200 while `commitCount` typically increments by 1. With a writer using `ON CONFLICT DO NOTHING`, all 200 items are accepted by the writer even though only 170 new rows are inserted. The framework can still record `writeCount=200` for the items Batch considers successfully written.
 
-### Vì sao rollbackCount không bằng retryCount?
+### Why Does rollbackCount Not Equal retryCount?
 
-Một lỗi ghi có thể làm rollback chunk, sau đó framework retry, quét từng item để xác định lỗi được phép skip, hoặc một lỗi hạ tầng làm step thất bại. Những đường này có thể tạo nhiều rollback cho cùng item/chunk. Ngược lại, một retry thuộc HTTP client riêng có thể không làm một chunk transaction rollback tương ứng.
+A write error can roll back the chunk, after which the framework retries, scans item-by-item to isolate skippable errors, or fails the step on an infrastructure error. Those paths can produce multiple rollbacks for the same item/chunk. Conversely, a retry inside an HTTP client may not cause a corresponding chunk transaction rollback.
 
-**Do đó: `rollbackCount` đo áp lực rollback transaction trong step; muốn biết retry attempts chính xác phải instrument retry policy/listener riêng.**
+**Therefore: `rollbackCount` measures transaction rollback pressure in the step; to know exact retry attempts, instrument the retry policy/listener separately.**
 
-## 3. Vòng đời chunk và nơi counters được cập nhật
+## 3. Chunk Lifecycle and Where Counters Are Updated
 
-Chunk-oriented processing xử lý một tập item trong ranh giới transaction do `TaskletStep`/transaction manager quản lý:
+Chunk-oriented processing handles a batch of items within a transaction boundary managed by `TaskletStep`/the transaction manager:
 
 ```mermaid
 flowchart TD
-    START["Bắt đầu StepExecution"] --> BEGIN["BEGIN chunk transaction"]
-    BEGIN --> READ["Đọc item tới chunk boundary"]
+    START["Start StepExecution"] --> BEGIN["BEGIN chunk transaction"]
+    BEGIN --> READ["Read items up to chunk boundary"]
     READ --> PROCESS["Process / filter"]
     PROCESS --> WRITE["ItemWriter.write(chunk)"]
-    WRITE -->|Thành công| META["Áp StepContribution<br/>cập nhật ExecutionContext/metadata"]
+    WRITE -->|Succeeded| META["Apply StepContribution<br/>update ExecutionContext/metadata"]
     META --> COMMIT["COMMIT transaction"]
-    COMMIT --> C["commitCount tăng cho commit hợp lệ"]
-    C --> NEXT{"Còn việc?"}
-    NEXT -->|Có| BEGIN
-    NEXT -->|Không| END["Kết thúc StepExecution"]
-    WRITE -->|Exception cần rollback| RB["ROLLBACK chunk transaction"]
-    RB --> R["rollbackCount phản ánh rollback"]
-    R --> RETRY{"Retry/skip/recovery<br/>còn được phép?"}
-    RETRY -->|Có| BEGIN
-    RETRY -->|Không| FAIL["Step FAILED"]
+    COMMIT --> C["commitCount increments for valid commit"]
+    C --> NEXT{"More work?"}
+    NEXT -->|Yes| BEGIN
+    NEXT -->|No| END["End StepExecution"]
+    WRITE -->|Exception requiring rollback| RB["ROLLBACK chunk transaction"]
+    RB --> R["rollbackCount reflects rollback"]
+    R --> RETRY{"Retry/skip/recovery<br/>still permitted?"}
+    RETRY -->|Yes| BEGIN
+    RETRY -->|No| FAIL["Step FAILED"]
 ```
 
-Đây là **sơ đồ khái niệm**, không phải trace chi tiết mọi đường thực thi `TaskletStep`. Spring Batch có buffering, `StepContribution`, các hook listener, write scan và cập nhật repository trong transaction; việc cập nhật counters và phục hồi khi commit fail là một phần nội bộ của framework.
+This is a **conceptual diagram**, not a detailed trace of every `TaskletStep` execution path. Spring Batch includes buffering, `StepContribution`, listener hooks, write scanning, and in-transaction repository updates; counter updates and commit-failure recovery are internal framework responsibilities.
 
-Điều quan trọng:
+Key points:
 
-1. Một chunk thường được xử lý trong **một giao dịch**; khi lỗi cần rollback, các DB writes tham gia transaction ấy được hoàn tác.
-2. Commit thành công không nhất thiết chứa **đúng `chunkSize` item**, vì chunk cuối có thể ít item, dữ liệu bị filter/skip, hoặc transaction phục vụ một vòng kiểm tra cuối.
-3. Một `TaskletStep` tùy biến có thể dùng transaction cho từng lần lặp tasklet mà **không có read/write item count**.
-4. Một worker `StepExecution` có thể chứa nhiều chunk transactions. Trong multi-threaded step, nhiều chunk của cùng execution có thể hoạt động đồng thời.
-5. Nếu dùng datasource/transaction manager khác nhau cho metadata và output, không suy rằng mọi counter tuyệt đối khớp những side effects đã commit ở nơi khác.
-6. Khi commit gặp lỗi hoặc kết quả commit không rõ, metadata cũng có thể cần recovery; không suy đoán trạng thái giao dịch từ con số vừa nhìn thấy trong bộ nhớ.
+1. A chunk is usually processed inside **one transaction**; when an error triggers rollback, DB writes participating in that transaction are undone.
+2. A successful commit does not necessarily contain **exactly `chunkSize` items**, because the final chunk may have fewer items, items may be filtered/skipped, or a transaction may serve a final check iteration.
+3. A custom `TaskletStep` may use one transaction per tasklet iteration with **no read/write item counts**.
+4. A worker `StepExecution` can span many chunk transactions. In a multi-threaded step, multiple chunks of the same execution may run concurrently.
+5. If different datasources/transaction managers are used for metadata and output, do not assume every counter strictly matches side effects committed elsewhere.
+6. When commit fails or has an uncertain outcome, metadata may also need recovery; never infer transaction state from a number just observed in memory.
 
-## 4. Tại sao chunkSize không quyết định chính xác commitCount?
+## 4. Why chunkSize Does Not Strictly Determine commitCount
 
-Giả sử có 1.000 item và `chunk(100)`. Người học có thể tính:
+Suppose there are 1,000 items and `chunk(100)`. A learner might calculate:
 
 \[
 \left\lceil \frac{1000}{100} \right\rceil = 10
 \]
 
-và kết luận `commitCount` **phải bằng 10**. Đây là **ước lượng số nhóm item đầy**, không phải invariant của Spring Batch.
+and conclude `commitCount` **must equal 10**. That is an **estimate of full item groups**, not a Spring Batch invariant.
 
-Một `TaskletStep` có thể thực hiện thêm một lần lặp/transaction để phát hiện reader đã hết dữ liệu; chunk cuối có thể rỗng hoặc nhỏ hơn commit interval; callback/reader/filter/skip ảnh hưởng đến diễn tiến. Vì vậy số commit thực tế có thể **không bằng** phép chia trần ở trên.
+A `TaskletStep` may run an extra iteration/transaction to detect that the reader is exhausted; the final chunk may be empty or smaller than the commit interval; callbacks, readers, filters, and skips affect execution flow. Thus, actual commit count may **not equal** the ceiling division above.
 
-| Tình huống | Vì sao commitCount thay đổi? |
+| Scenario | Why does commitCount change? |
 | --- | --- |
-| Chunk cuối còn 37 item | Cần transaction cho chunk cuối |
-| Reader cần một lần đọc để xác nhận hết nguồn | Có thể có vòng transaction khác không ghi item |
-| Có filter từ processor | Số item thực sự đưa cho writer khác readCount |
-| Writer gặp lỗi có skip recovery | Framework có thể cô lập item, thực hiện nhiều transaction nhỏ |
-| Có retry sau rollback | Các attempt thất bại làm tăng rollbackCount, thành công sau retry đóng góp commit |
-| Tasklet lặp nhiều lần | Mỗi lượt tasklet có transaction, không phụ thuộc item count |
-| Một phần input đã được commit trước restart | Execution mới chỉ chạy phần còn lại |
-| Nhiều partition | Mỗi worker step có counters riêng; manager có thể aggregate |
+| Final chunk has 37 items | Needs a transaction for the final chunk |
+| Reader needs one read to confirm source exhaustion | May execute an extra transaction cycle writing zero items |
+| Processor filters items | Number of items actually sent to writer differs from `readCount` |
+| Writer hits errors with skip recovery | Framework may isolate items, executing multiple smaller transactions |
+| Retries after rollback | Failed attempts increase `rollbackCount`; eventual success adds a commit |
+| Tasklet loops multiple times | Each tasklet iteration has a transaction independent of item counts |
+| Part of input committed before restart | New execution processes only the remaining portion |
+| Multiple partitions | Each worker step has its own counters; manager may aggregate |
 
-**Cách kiểm tra:** Đừng assert `commitCount == ceil(writeCount/chunkSize)` trong test production. Kiểm tra tính đúng dữ liệu cuối, giới hạn mức biến động kỳ vọng và trace transaction thực tế.
+**How to verify:** Do not assert `commitCount == ceil(writeCount/chunkSize)` in production tests. Verify final data correctness, expected variance bounds, and actual transaction traces.
 
-## 5. Rollback có thể là bước phục hồi bình thường, không đồng nghĩa Step FAILED
+## 5. Rollback Can Be Normal Recovery, Not Step FAILED
 
-Một chunk chứa các item `[A, B, C, D]`:
+A chunk contains items `[A, B, C, D]`:
 
 ```text
 BEGIN TX #1
@@ -132,14 +132,14 @@ BEGIN TX #1
   write C → deadlock
 ROLLBACK TX #1
 
-Áp retryLimit/backoff theo policy
+Apply retryLimit/backoff per policy
 
 BEGIN TX #2
-  write A, B, C, D (hoặc đường xử lý phù hợp của framework)
+  write A, B, C, D (or appropriate framework recovery path)
 COMMIT TX #2
 ```
 
-Ở cuối, step hoàn toàn có thể có:
+At the end, the step can completely legitimately have:
 
 ```text
 BatchStatus  = COMPLETED
@@ -147,19 +147,19 @@ rollbackCount > 0
 commitCount   > 0
 ```
 
-`rollbackCount > 0` không nhất thiết là báo động nghiêm trọng nếu hệ thống dự kiến có một lượng nhỏ lỗi transient và phục hồi được. Ngược lại, một step `FAILED` do lỗi validation **trước khi transaction chunk bắt đầu** có thể có `rollbackCount = 0`.
+`rollbackCount > 0` is not automatically a critical alarm if the system expects a small amount of transient errors and recovers. Conversely, a step that `FAILED` on a validation error **before any chunk transaction began** may have `rollbackCount = 0`.
 
-**Đừng dùng một điều kiện duy nhất `rollbackCount > 0 → job lỗi`.** Hãy kết hợp trạng thái cuối, exception family, retry exhausted, skip, thời gian chunk và business reconciliation.
+**Never use a single rule `rollbackCount > 0 → job failed`.** Combine final status, exception family, retry exhaustion, skips, chunk duration, and business reconciliation.
 
-### Lỗi PostgreSQL thường cần transaction mới
+### PostgreSQL Errors Often Require a Fresh Transaction
 
-Ví dụ deadlock hoặc một lỗi SQL khiến transaction PostgreSQL bị đánh dấu aborted. Bắt exception rồi retry SQL trong **cùng transaction hỏng** có thể tạo thêm lỗi. Spring Batch cần rollback transaction chunk và thử lại trong transaction hợp lệ theo retry policy.
+For example, a deadlock or SQL error marks a PostgreSQL transaction as aborted. Catching the exception and retrying SQL inside the **same broken transaction** will only cause further errors. Spring Batch must roll back the chunk transaction and retry inside a valid transaction per the retry policy.
 
-`rollbackCount` phản ánh các rollback do step quản lý, nhưng **không tự chứng minh** một lần retry đã diễn ra trong đúng transaction mới; điều này phải được xác minh bằng integration test.
+`rollbackCount` reflects rollbacks managed by the step, but **does not by itself prove** a retry ran inside a proper fresh transaction; that must be verified with integration tests.
 
-## 6. Mối quan hệ với retryLimit và skipLimit
+## 6. Relationship with retryLimit and skipLimit
 
-Hai bộ đếm transaction rất hữu ích để chẩn đoán retry/skip, nhưng **không thay thế** các policy đó:
+Both transaction counters are valuable for diagnosing retries/skips, yet **they do not replace** those policies:
 
 ```java
 .faultTolerant()
@@ -169,32 +169,32 @@ Hai bộ đếm transaction rất hữu ích để chẩn đoán retry/skip, nh�
 .skipLimit(5)
 ```
 
-Trong Spring Batch 5.2, `retryLimit(3)` là tối đa **ba attempts tính cả lần đầu** cho item theo retry context, không phải ba retries bổ sung. `skipLimit(5)` giới hạn số skip theo `StepExecution`.
+In Spring Batch 5.2, `retryLimit(3)` allows at most **three attempts including the initial try** per item in the retry context, not three extra retries. `skipLimit(5)` caps skips per `StepExecution`.
 
-Ví dụ bảng tình huống:
+Example scenario table:
 
-| Tình huống | commitCount | rollbackCount | Skip counters | Kết quả có thể |
+| Scenario | commitCount | rollbackCount | Skip counters | Possible outcome |
 | --- | --- | --- | --- | --- |
-| Không lỗi, các chunks commit | Tăng theo giao dịch | Thường không tăng | 0 | COMPLETED |
-| Writer deadlock, retry thành công | Tăng khi có commit | Có thể tăng | 0 | COMPLETED |
-| Một item sai ở processor, được skip | Vẫn có transactions commit | Tùy rollback/recovery path | processSkipCount tăng | COMPLETED |
-| Writer lỗi gây write scan để skip | Có thể nhiều commit nhỏ | Có thể nhiều rollback | writeSkipCount tăng | COMPLETED |
-| Retry exhausted, không skip | Chỉ các transactions trước đó commit | Tăng khi lỗi gây rollback | Có thể 0 | FAILED |
-| Lỗi thiếu bảng trước khi step khởi chạy | Có thể 0 | Có thể 0 | 0 | FAILED |
-| HTTP client retry GET ba lần bên trong processor | Có thể một chunk TX | Có thể 0 nếu processor không ném lỗi tới Step | 0 | COMPLETED |
-| Broker redelivery do mất ACK | Phụ thuộc worker protocol | Không tự phản ánh trong cùng StepExecution | Phụ thuộc processing | Có thể không rõ |
+| No errors, chunks commit | Increments per transaction | Usually does not increment | 0 | COMPLETED |
+| Writer deadlock, retry succeeds | Increments on commits | May increment | 0 | COMPLETED |
+| One bad item in processor, skipped | Transactions still commit | Depends on rollback/recovery path | `processSkipCount` increments | COMPLETED |
+| Writer error triggers write scan to skip | May have multiple small commits | May have multiple rollbacks | `writeSkipCount` increments | COMPLETED |
+| Retry exhausted, not skippable | Only prior transactions commit | Increments when error rolls back | May be 0 | FAILED |
+| Missing table error before step starts | May be 0 | May be 0 | 0 | FAILED |
+| HTTP client retries GET 3 times inside processor | May be one chunk TX | May be 0 if processor does not throw to Step | 0 | COMPLETED |
+| Broker redelivery from lost ACK | Depends on worker protocol | Not automatically reflected in same `StepExecution` | Depends on processing | May be ambiguous |
 
-Cột “có thể” là chủ đích: **hành vi phụ thuộc exception phase, transaction boundary, fault-tolerance và phiên bản/runtime**. Không biến bảng này thành công thức cố định về số lượng.
+The "possible" wording is intentional: **behavior depends on exception phase, transaction boundaries, fault tolerance, and version/runtime**. Do not turn this table into rigid numerical formulas.
 
-### Write scan làm commitCount “lạ” nhưng có thể đúng
+### Write Scanning Makes commitCount Look "Strange" Yet Valid
 
-Khi writer nhận một chunk chứa item lỗi có thể skip, Spring Batch fault tolerance có thể chia/scan lại để cô lập item gây lỗi. Các giao dịch nhỏ bổ sung phục vụ recovery có thể làm `commitCount` lớn hơn số chunks tính bằng `chunkSize`.
+When a writer receives a chunk containing a skippable failing item, Spring Batch fault tolerance can split/re-scan to isolate the offending item. Extra small transactions during recovery can push `commitCount` higher than the chunk count implied by `chunkSize`.
 
-Không tắt retry/skip chỉ để ép biểu đồ commitCount đẹp hơn. Trước hết phải xem xét nghiệp vụ có cho phép bỏ item, error quarantine, idempotency và cost của transaction không.
+Do not disable retry/skip just to make a `commitCount` chart look prettier. First evaluate whether business rules allow omitting items, error quarantine, idempotency, and transaction cost.
 
-## 7. Đọc counters bằng StepExecutionListener
+## 7. Reading Counters with StepExecutionListener
 
-Một cách đơn giản để ghi nhận số cuối step là `StepExecutionListener.afterStep`.
+A simple way to record end-of-step counts is `StepExecutionListener.afterStep`.
 
 ```java
 package com.example.batch.metrics;
@@ -235,13 +235,13 @@ public class StepTransactionSummaryListener
             stepExecution.getProcessSkipCount(),
             stepExecution.getWriteSkipCount());
 
-        // null giữ nguyên ExitStatus hiện tại.
+        // null preserves the current ExitStatus.
         return null;
     }
 }
 ```
 
-Đăng ký trong step:
+Register it on the step:
 
 ```java
 @Bean
@@ -261,25 +261,25 @@ Step importInvoicesStep(
 }
 ```
 
-Đoạn bean `Step` là **mảnh cấu hình Spring Batch 5.2**: `Invoice`, reader, writer, JobRepository và transaction manager phải được khai báo bởi ứng dụng.
+The `Step` bean snippet is a **Spring Batch 5.2 configuration fragment**: `Invoice`, reader, writer, `JobRepository`, and transaction manager must be declared by your application.
 
-**Những giới hạn cần hiểu:**
+**Limitations to understand:**
 
-1. `afterStep` chạy khi framework kết thúc step bình thường/theo đường lỗi mà process còn sống; nếu JVM bị `kill -9`, listener có thể không chạy và log cuối không tồn tại.
-2. Đây là **đọc snapshot counters**, không phải increment metrics hoặc sửa lifecycle.
-3. `StepExecutionListener.afterStep` không nên sửa `commitCount`/`rollbackCount` chỉ để dashboard trông đúng; framework sở hữu counters.
-4. `afterStep` được gọi gần cuối vòng đời step, và việc lưu metadata cuối cùng phụ thuộc lifecycle repository. Đừng dùng log `afterStep` như bằng chứng DB business output đã được đối soát.
-5. Gọi listener ở manager partition có thể thấy **số đã aggregate**, khác với listener ở từng worker partition.
+1. `afterStep` runs when the framework finishes the step normally or along an error path while the process is still alive; if the JVM gets `kill -9`, the listener may not run and the final log will not exist.
+2. This **reads a snapshot of counters**, not incrementing metrics or altering lifecycle.
+3. `StepExecutionListener.afterStep` should not mutate `commitCount`/`rollbackCount` just to make a dashboard look right; the framework owns those counters.
+4. `afterStep` runs near the end of the step lifecycle, and final metadata persistence depends on repository lifecycle. Do not treat an `afterStep` log as proof that business DB output has been reconciled.
+5. Attaching a listener to a partition manager can observe **aggregated counts**, unlike a listener on each worker partition.
 
-## 8. Quan sát từng chunk bằng ChunkListener
+## 8. Observing Each Chunk with ChunkListener
 
-`ChunkListener` trong Spring Batch 5.2 có các callback:
+`ChunkListener` in Spring Batch 5.2 has these callbacks:
 
-- `beforeChunk(ChunkContext)`: trước xử lý chunk, **bên trong transaction**.
-- `afterChunk(ChunkContext)`: sau chunk, **bên ngoài transaction**, khi đường thành công.
-- `afterChunkError(ChunkContext)`: trên đường chunk rollback; theo Javadoc, callback xảy ra sau rollback nhưng resource gắn transaction có thể vẫn còn active.
+- `beforeChunk(ChunkContext)`: before chunk processing, **inside the transaction**.
+- `afterChunk(ChunkContext)`: after the chunk, **outside the transaction**, on the success path.
+- `afterChunkError(ChunkContext)`: on the chunk rollback path; per Javadoc, the callback occurs after rollback, though transaction-bound resources may still be active.
 
-Đây là vị trí hữu ích để quan sát trạng thái, nhưng không phải lý do để tự viết metadata.
+This is a useful hook for observing state, not a reason to hand-write metadata.
 
 ```java
 package com.example.batch.metrics;
@@ -322,7 +322,7 @@ public class ChunkTransactionLogListener implements ChunkListener {
 }
 ```
 
-Đăng ký listener:
+Register the listener:
 
 ```java
 new StepBuilder("importInvoicesStep", repository)
@@ -333,24 +333,24 @@ new StepBuilder("importInvoicesStep", repository)
         .build();
 ```
 
-**Không đặt business write trong `afterChunkError`** chỉ để “ghi log lỗi xuống cùng DB”: transaction cũ có thể đã rollback/ở trạng thái không hợp lệ. Nếu cần audit độc lập bền vững, phải dùng transaction riêng có semantics rõ, **không ghi marker “thành công” trước khi chunk commit**. Với logging/metrics thông thường, dùng hệ logging hoặc telemetry ngoài transaction.
+**Do not put business writes inside `afterChunkError`** just to "log errors into the same DB": the previous transaction may already be rolled back or in an invalid state. If durable independent auditing is required, use a separate transaction with clear semantics, and **never write a "success" marker before the chunk commits**. For normal logging/metrics, use a logging system or out-of-transaction telemetry.
 
-### Logging per chunk có đắt không?
+### Is Per-Chunk Logging Expensive?
 
-Với 100 triệu items và chunk size 100, có thể có xấp xỉ **1 triệu** chunk callbacks, chưa tính recovery. Ghi một log INFO cho mỗi chunk có thể tạo chi phí IO lớn.
+With 100 million items and chunk size 100, there can be roughly **1 million** chunk callbacks, excluding recovery. Writing an INFO log per chunk can create heavy I/O overhead.
 
-Thường nên:
+Prefer to:
 
-- Log DEBUG/SAMPLED theo chunk.
-- Log INFO summary theo StepExecution.
-- Đưa các số liệu thời gian/tải vào Micrometer.
-- Lưu chi tiết nguyên nhân lỗi trong structured log riêng khi retry/rollback tăng bất thường.
+- Log DEBUG/SAMPLED per chunk.
+- Log INFO summaries per `StepExecution`.
+- Feed timing and load numbers into Micrometer.
+- Record detailed error causes in separate structured logs when retries/rollbacks spike abnormally.
 
-**Cảnh báo:** `afterChunkError` không phải “một item lỗi”. Nó có thể được gọi trong các đường rollback/recovery; số callback không luôn bằng `rollbackCount` trong mọi cấu hình.
+**Warning:** `afterChunkError` does not mean "one failed item." It can be invoked during rollback/recovery paths; callback counts do not always equal `rollbackCount` across all configurations.
 
-## 9. Đọc metadata bằng JobExplorer khi job đang chạy
+## 9. Reading Metadata with JobExplorer While a Job Is Running
 
-Nếu muốn dashboard hoặc runbook đọc trạng thái đã lưu, dùng `JobExplorer` thay vì truy cập object `StepExecution` đang được một worker sửa trực tiếp.
+If dashboards or runbooks need saved state, use `JobExplorer` instead of directly reading a `StepExecution` object being mutated live by a worker.
 
 ```java
 package com.example.batch.metrics;
@@ -406,22 +406,22 @@ public class StepCountersQueryService {
 }
 ```
 
-Ưu điểm:
+Benefits:
 
-- Đọc metadata qua API Spring Batch, không phải tự suy từ SQL.
-- Trả DTO typed để monitor hoặc REST API.
-- Không sửa `JobRepository` và không động vào checkpoint.
-- Có thể dùng cho step đã kết thúc khi tiến trình worker không còn sống.
+- Reads metadata via the Spring Batch API rather than guessing SQL structures.
+- Returns a typed DTO for monitors or REST APIs.
+- Does not modify `JobRepository` or touch checkpoints.
+- Works for finished steps even after the worker process is gone.
 
-**Giới hạn:** Dữ liệu `JobExplorer` là **ảnh chụp đã được persist**, có thể trễ so với memory counters hoặc hệ thống business DB. Trong multi-threaded step, metadata có thể được cập nhật theo các mốc commit; không bảo đảm mọi thay đổi hiện ra tức thì. Nếu worker crash giữa lúc transaction/metadata update, phải đối soát trạng thái và input/output, không chỉ tin vào snapshot cuối.
+**Limitations:** `JobExplorer` data is a **persisted snapshot**, which can lag behind in-memory counters or the business DB. In a multi-threaded step, metadata may update at commit boundaries; changes are not guaranteed to appear instantaneously. If a worker crashes mid-transaction or mid-metadata update, reconcile state and input/output rather than trusting only the final snapshot.
 
-**Đừng poll quá dày** khi có hàng nghìn partitions: đọc JobRepository nhiều lần/giây từ dashboard có thể góp phần làm cạn DB pool của chính batch workload.
+**Do not poll too aggressively** when there are thousands of partitions: querying `JobRepository` multiple times per second from a dashboard can help exhaust the DB pool used by the batch workload itself.
 
-## 10. Truy vấn read-only bảng BATCH_STEP_EXECUTION
+## 10. Read-Only Queries Against BATCH_STEP_EXECUTION
 
-Spring Batch lưu transaction counts trong bảng metadata `BATCH_STEP_EXECUTION` (khi dùng JDBC JobRepository và schema/table prefix mặc định).
+Spring Batch stores transaction counts in the `BATCH_STEP_EXECUTION` metadata table (when using JDBC `JobRepository` with default schema/table prefix).
 
-Ví dụ PostgreSQL/SQL read-only:
+Read-only PostgreSQL/SQL example:
 
 ```sql
 SELECT
@@ -445,9 +445,9 @@ WHERE s.JOB_EXECUTION_ID = ?
 ORDER BY s.STEP_EXECUTION_ID;
 ```
 
-Dấu `?` là bind parameter kiểu `PreparedStatement`, **không** chèn execution ID từ REST request trực tiếp bằng string concatenation.
+The `?` is a `PreparedStatement`-style bind parameter; **do not** interpolate execution IDs from REST requests via string concatenation.
 
-Ví dụ SQL đối chiếu job name:
+SQL example joining job name:
 
 ```sql
 SELECT
@@ -468,32 +468,32 @@ WHERE e.JOB_EXECUTION_ID = ?
 ORDER BY s.STEP_NAME, s.STEP_EXECUTION_ID;
 ```
 
-**Chỉ SELECT.** Không sửa trực tiếp `COMMIT_COUNT`, `ROLLBACK_COUNT`, `VERSION`, `STATUS` hay `LAST_UPDATED` để làm đẹp số liệu; có thể làm JobRepository optimistic locking và restart sai.
+**SELECT only.** Never manually edit `COMMIT_COUNT`, `ROLLBACK_COUNT`, `VERSION`, `STATUS`, or `LAST_UPDATED` to prettify numbers; doing so can break `JobRepository` optimistic locking and restarts.
 
-### Chỉ số theo lần chạy, không phải tích lũy tự động qua các lần restart
+### Per-Run Metrics, Not Automatic Accumulation Across Restarts
 
-`BATCH_JOB_EXECUTION` có thể có nhiều rows cho cùng `JobInstance` khi restart. Mỗi row `BATCH_STEP_EXECUTION` thuộc một `JOB_EXECUTION_ID` cụ thể. Nếu muốn biết **tổng công việc đã thử** qua các lần restart, phải xác định rõ có cộng các executions hay không và loại bỏ manager aggregates/duplicate work.
+`BATCH_JOB_EXECUTION` can hold multiple rows for the same `JobInstance` upon restarts. Each `BATCH_STEP_EXECUTION` row belongs to one specific `JOB_EXECUTION_ID`. If you want **total attempted work** across restarts, define explicitly whether executions should be summed and exclude manager aggregates/duplicate work.
 
-Với business throughput, hãy đối soát output thật theo business event key. Tổng `writeCount` của tất cả JobExecutions có thể **đếm lại** item được replay, ngay cả khi output chỉ giữ một row do idempotency.
+For business throughput, reconcile actual output by business event key. Summing `writeCount` across all `JobExecution`s can **double-count** replayed items, even when idempotency keeps only one output row.
 
-## 11. Một ví dụ tính toán có ghi rõ giới hạn
+## 11. A Worked Calculation Example with Explicit Limits
 
-Giả sử một `StepExecution` cuối cùng có:
+Suppose a finished `StepExecution` reports:
 
 ```text
-readCount     = 200.000
-writeCount    = 190.000
-filterCount   =  10.000
+readCount     = 200,000
+writeCount    = 190,000
+filterCount   =  10,000
 commitCount   =     970
 rollbackCount =      30
 status        = COMPLETED
-elapsed       = 600 giây
+elapsed       = 600 seconds
 chunkSize     = 200
 ```
 
-Từ hai counters, có thể tính một vài **chỉ số chẩn đoán**, nhưng không gán nghĩa “tỷ lệ lỗi item”.
+From these two counters, you can compute several **diagnostic indicators**, without labeling them "item error rate."
 
-### 11.1. Tỷ lệ áp lực rollback theo transaction outcomes
+### 11.1. Rollback Pressure Ratio by Transaction Outcomes
 
 \[
 p_{\text{rollback}} =
@@ -501,26 +501,26 @@ p_{\text{rollback}} =
 {\text{commitCount}+\text{rollbackCount}}
 \]
 
-Với dữ liệu minh họa:
+With the illustrative numbers:
 
 \[
 p_{\text{rollback}} = \frac{30}{970+30} = 0.03 = 3\%
 \]
 
-**Đây là proxy vận hành**, không phải “3% item hỏng”, không phải xác suất một item thất bại và không phải error rate của toàn DB. Các attempts, commit/rollback nội bộ hay callbacks được tính có semantics khác nhau giữa step types/configurations.
+**This is an operational proxy**, not "3% corrupt items," not the failure probability of a single item, and not the error rate of the entire DB. Counted attempts, internal commits/rollbacks, and callbacks have different semantics across step types and configurations.
 
-Khi mẫu số bằng 0, chỉ số **không xác định**; không tự báo 0% để che job chưa chạy.
+When the denominator is 0, the metric is **undefined**; do not report 0% to disguise a job that has not run.
 
-### 11.2. Số item writer thành công trên mỗi commit (xấp xỉ)
+### 11.2. Successful Writer Items per Commit (Approximate)
 
 \[
 a = \frac{\text{writeCount}}{\text{commitCount}}
 = \frac{190000}{970} \approx 195.9
 \]
 
-Giá trị này **không phải actual chunk size**: commit có thể phục vụ lượt đọc cuối không có item, filter/skip hoặc recovery; writer còn có thể no-op duplicate. Nó chỉ giúp nhận ra dấu hiệu rất bất thường, ví dụ `a` giảm mạnh khi chunk size không đổi.
+This value is **not the actual chunk size**: a commit may serve a final empty read iteration, filtering/skipping, or recovery; the writer may also no-op duplicates. It only helps spot glaring anomalies—for instance, `a` dropping sharply while `chunkSize` stays constant.
 
-### 11.3. Throughput theo số item Batch ghi nhận
+### 11.3. Throughput by Batch-Recorded Items
 
 \[
 q_{\text{batch}} =
@@ -529,9 +529,9 @@ q_{\text{batch}} =
 \approx 316.7\ \text{items/s}
 \]
 
-Đây là throughput **theo metadata writeCount**, không nhất thiết là số business rows mới được insert. Nếu writer dùng `ON CONFLICT DO NOTHING` hoặc API ngoài DB, phải đo `newlyApplied`/business outcomes riêng.
+This is throughput **according to `writeCount` metadata**, not necessarily newly inserted business rows. If the writer uses `ON CONFLICT DO NOTHING` or external APIs, measure `newlyApplied`/business outcomes separately.
 
-### 11.4. Rollbacks trên 1.000 commits
+### 11.4. Rollbacks per 1,000 Commits
 
 \[
 r_{1000} =
@@ -539,30 +539,30 @@ r_{1000} =
 {\max(1,\text{commitCount})}
 \]
 
-Ở đây: `1000 × 30 / 970 ≈ 30,93` rollbacks/1.000 commits. Chỉ số này dùng so sánh các run **cùng cấu hình**, không phải xác suất thất bại.
+Here: `1000 × 30 / 970 ≈ 30.93` rollbacks per 1,000 commits. This metric compares runs **with the same configuration**, not failure probability.
 
-**Không có một công thức duy nhất từ commitCount + rollbackCount suy ra số row bị thất lạc.**
+**No single formula from `commitCount` + `rollbackCount` yields the number of lost rows.**
 
-## 12. Những công thức dễ sai khi dựng dashboard
+## 12. Common Dashboard Formula Mistakes
 
-| Công thức / kết luận sai | Vì sao sai? | Cách diễn giải đúng |
+| Wrong formula / conclusion | Why is it wrong? | Correct interpretation |
 | --- | --- | --- |
-| `commitCount = writeCount` | Một commit có thể ghi nhiều item | Hai counters thuộc hai đơn vị khác nhau |
-| `commitCount = ceil(readCount/chunkSize)` | Có final/empty iteration, skip/recovery/tasklet | Chỉ là phép ước lượng workload |
-| `rollbackCount = retry attempts` | Retry có thể diễn ra ở processor/client/broker, recovery tạo rollback | Instrument retry riêng |
-| `rollbackCount = skipped items` | Skip có thể xảy ra sau các rollback khác nhau | Dùng skip counters và quarantine |
-| `commitCount - rollbackCount = total success` | Hai counters không phải success/failure item | Đọc status, writeCount và business outcomes |
-| `rollbackCount > 0 → BatchStatus.FAILED` | Retry/skip có thể phục hồi | Kết hợp status và error family |
-| `rollbackCount = 0 → không có lỗi` | Lỗi có thể xảy ra trước TX, bên ngoài Step hoặc bị xử lý trong client | Theo dõi exceptions/health riêng |
-| `writeCount = rows inserted` | Writer có thể no-op duplicate, upsert, ghi nhiều bảng | Đối soát DB business key |
-| `sum(all step rows) = job totals` | Manager partition có thể đã aggregate worker totals | Chọn một cấp tổng hợp |
-| `commitCount tăng = mọi DB side effect đều commit` | Có external resource/multi-transaction/uncertain outcome | Idempotency và reconcile |
+| `commitCount = writeCount` | One commit can write many items | The two counters measure different units |
+| `commitCount = ceil(readCount/chunkSize)` | Final/empty iterations, skips/recovery, tasklets occur | Only a rough workload estimate |
+| `rollbackCount = retry attempts` | Retries can happen in processor/client/broker, recovery creates rollbacks | Instrument retries separately |
+| `rollbackCount = skipped items` | Skips can happen after varying numbers of rollbacks | Use skip counters and quarantine |
+| `commitCount - rollbackCount = total success` | Neither counter is item success/failure | Read status, `writeCount`, and business outcomes |
+| `rollbackCount > 0 → BatchStatus.FAILED` | Retry/skip can recover | Combine status and error family |
+| `rollbackCount = 0 → no errors` | Errors can occur before TX, outside Step, or inside clients | Track exceptions/health separately |
+| `writeCount = rows inserted` | Writer may no-op duplicates, upsert, or write multiple tables | Reconcile DB business keys |
+| `sum(all step rows) = job totals` | Manager partition may already aggregate worker totals | Pick a single aggregation level |
+| `commitCount increased = all DB side effects committed` | External resources/multi-transaction/uncertain outcomes exist | Idempotency and reconciliation |
 
-**Đừng dùng transaction counters như tiêu chí chất lượng dữ liệu duy nhất.** Một job `COMPLETED` với `rollbackCount=0` vẫn có thể có sai sót upstream, duplicate bị che, sai mapping hoặc mất item nếu reader/checkpoint thiết kế lỗi.
+**Never use transaction counters as your sole data-quality criterion.** A `COMPLETED` job with `rollbackCount=0` can still suffer from upstream bugs, masked duplicates, bad mapping, or dropped items due to buggy reader/checkpoint design.
 
-## 13. Multi-threaded step: Một StepExecution, nhiều chunk transactions
+## 13. Multi-threaded Step: One StepExecution, Many Chunk Transactions
 
-Với `TaskExecutor`, một chunk-oriented step có thể chạy nhiều chunk **trong cùng `StepExecution`**. Từng chunk có transaction riêng nhưng counters được tổng hợp vào cùng object/row metadata của step.
+With a `TaskExecutor`, a chunk-oriented step can run multiple chunks **inside the same `StepExecution`**. Each chunk gets its own transaction while counters aggregate into the same step metadata object/row.
 
 ```mermaid
 flowchart LR
@@ -582,33 +582,33 @@ flowchart LR
     D --> SE
 ```
 
-**Ý nghĩa khi đọc counters:**
+**Implications when reading counters:**
 
-- `rollbackCount` có thể tăng vì một chunk của thread C, trong khi A/B/D tiếp tục commit.
-- Nếu `commitCount` tăng, không kết luận tất cả threads đã hoàn thành.
-- Với đa luồng, thứ tự commit có thể khác thứ tự item được đọc.
-- Một `StepExecution` không tự cấp một checkpoint riêng cho từng thread; reader/state phải thread-safe và restart-safe.
-- `JobRepository` có thể chịu tranh chấp metadata nếu cập nhật `StepExecution` không được điều phối đúng.
-- `TaskletStep` và Spring Batch có cơ chế đồng bộ nhất định, nhưng **không làm mọi custom reader/processor/writer trở nên thread-safe**.
+- `rollbackCount` may increment from a chunk on thread C while A/B/D keep committing.
+- If `commitCount` increases, do not conclude all threads have finished.
+- With multi-threading, commit order can differ from item read order.
+- A single `StepExecution` does not automatically give each thread a separate checkpoint; readers/state must be thread-safe and restart-safe.
+- `JobRepository` can experience metadata contention if `StepExecution` updates are not properly coordinated.
+- `TaskletStep` and Spring Batch include certain synchronization, but **do not automatically make arbitrary custom readers/processors/writers thread-safe**.
 
-### Đo nút thắt đúng
+### Measuring the Right Bottleneck
 
-Nếu tăng workers từ 4 lên 16 và `rollbackCount` tăng mạnh, hãy đo đồng thời:
+If scaling workers from 4 to 16 causes `rollbackCount` to jump, measure simultaneously:
 
-1. DB lock waits/deadlocks, connection pool pending.
-2. Queue depth/active threads của executor.
+1. DB lock waits/deadlocks and connection pool pending requests.
+2. Executor queue depth and active threads.
 3. Chunk duration p50/p95/p99.
-4. Retry attempts và loại exception.
-5. Item throughput và business rows mới thực sự áp dụng.
-6. CPU, memory, disk I/O và mức skew theo business key.
+4. Retry attempts and exception types.
+5. Item throughput and newly applied business rows.
+6. CPU, memory, disk I/O, and skew by business key.
 
-Không tăng retryLimit để che contention liên tục nếu nguyên nhân là **hot row** hoặc lock order không ổn định.
+Do not raise `retryLimit` to hide continuous contention if the cause is a **hot row** or inconsistent lock ordering.
 
-## 14. Partitioning: Bẫy cộng đôi manager và worker
+## 14. Partitioning: The Manager and Worker Double-Counting Trap
 
-Trong partitioning, `PartitionStep` đóng vai trò **manager**; mỗi partition có `StepExecution` riêng cho worker.
+In partitioning, `PartitionStep` acts as the **manager**; each partition has its own worker `StepExecution`.
 
-Ví dụ:
+Example:
 
 ```text
 loadManager             : commitCount=40, rollbackCount=4
@@ -618,9 +618,9 @@ loadWorker:partition2   : commitCount=10, rollbackCount=2
 loadWorker:partition3   : commitCount=10, rollbackCount=1
 ```
 
-Ở đây giả định `loadManager` dùng `DefaultStepExecutionAggregator` để tổng hợp các child counters. Manager có thể có **40 commits và 4 rollbacks đúng bằng tổng workers**.
+Here, assume `loadManager` uses `DefaultStepExecutionAggregator` to sum child counters. The manager can show **40 commits and 4 rollbacks, matching the sum of the workers**.
 
-Nếu dashboard làm:
+If a dashboard runs:
 
 ```sql
 SELECT
@@ -630,20 +630,20 @@ FROM BATCH_STEP_EXECUTION
 WHERE JOB_EXECUTION_ID = ?;
 ```
 
-thì kết quả sẽ là **80 commits và 8 rollbacks** — **đếm đôi** dữ liệu workers + manager, không phải có thêm 40 business transactions thật.
+the result will be **80 commits and 8 rollbacks** — **double-counting** workers + manager, not 40 extra real business transactions.
 
-Spring Batch 5.2 có `DefaultStepExecutionAggregator`; Javadoc xác nhận `commitCount`, `rollbackCount` và các counters tương tự được tổng hợp **bằng phép cộng** từ child executions vào manager `StepExecution`.
+Spring Batch 5.2 provides `DefaultStepExecutionAggregator`; the Javadoc confirms `commitCount`, `rollbackCount`, and similar counters are aggregated **by addition** from child executions into the manager `StepExecution`.
 
-### Quy tắc aggregate
+### Aggregation Rule
 
-Chọn **một** trong hai phạm vi để báo cáo:
+Pick **one** of the two scopes for reporting:
 
-- **Manager aggregate:** Dùng manager `StepExecution` như bản tổng hợp công việc partition nếu implementation và thời điểm aggregate đã được xác minh.
-- **Worker leaves:** Cộng **chỉ các child `StepExecution`** đã tham gia, hữu ích để tìm partition nào có rollback cao.
+- **Manager aggregate:** Use the manager `StepExecution` as the partition work summary once its implementation and aggregation timing are verified.
+- **Worker leaves:** Sum **only the participating child `StepExecution`s**, useful for finding which partition has high rollbacks.
 
-Không cộng cả hai. Không trộn StepExecution từ **JobExecution lần trước** vào execution mới trừ khi dashboard chủ đích hiển thị tổng retries/restarts.
+Never sum both. Never mix `StepExecution`s from a **previous `JobExecution`** into a new execution unless a dashboard intentionally displays total retries/restarts.
 
-Ví dụ SQL lấy từng worker partition theo quy ước step name của ứng dụng:
+SQL example fetching each worker partition using an application step-naming convention:
 
 ```sql
 SELECT STEP_EXECUTION_ID, STEP_NAME, STATUS,
@@ -655,40 +655,40 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_NAME;
 ```
 
-Mệnh đề `LIKE` là **ví dụ dựa trên convention của bài**. Nếu đặt tên partition khác hoặc có các flow khác, phải lọc theo topology thực và metadata, không suy rằng tên nào cũng kết thúc bằng `:partitionN`.
+The `LIKE` clause is an **example based on this lesson's convention**. If partitions are named differently or other flows exist, filter by actual topology and metadata instead of assuming every name ends with `:partitionN`.
 
-### Data skew
+### Data Skew
 
-Nếu partition0 có `rollbackCount=250` còn các partition khác đều 0, vấn đề có thể là:
+If `partition0` has `rollbackCount=250` while all other partitions have 0, possible causes include:
 
-- Dải khóa partition0 có nhiều event trùng/hotspot.
-- DB contention với một flow khác.
-- Một file shard có lỗi dữ liệu hoặc dữ liệu không đều.
-- Writer của partition0 dùng connection/transaction riêng sai cấu hình.
+- `partition0`'s key range contains many duplicate/hotspot events.
+- DB contention with another concurrent flow.
+- A data shard/file has bad records or uneven volume.
+- `partition0`'s writer uses a misconfigured connection/transaction.
 
-Dùng bảng per-partition để khoanh vùng; không chỉ nhìn manager aggregate làm mất ngữ cảnh.
+Use a per-partition table to isolate the issue; looking only at the manager aggregate loses that context.
 
-## 15. Parallel steps và remote chunking: Phải biết counter thuộc về ai
+## 15. Parallel Steps and Remote Chunking: Know Whose Counters You Are Reading
 
-### Parallel steps
+### Parallel Steps
 
-Hai flow độc lập có `StepExecution` riêng. Không có một step manager aggregate bắt buộc như `PartitionStep`, nhưng việc cộng mọi counters vẫn cần xác định:
+Two independent flows have separate `StepExecution`s. There is no mandatory aggregating manager step like `PartitionStep`, yet summing counters still requires checking:
 
-- Hai flow có thực hiện **cùng business event** không?
-- Step đầu đọc/ghi staging, step sau publish; mỗi step có transaction riêng.
-- “Tổng transaction của job” có nghĩa bao gồm staging và publish hay chỉ output đích?
+- Do both flows operate on the **same business events**?
+- Does the first step read/write staging while the second publishes, each with its own transactions?
+- Does "total job transactions" mean staging plus publish, or target output only?
 
-Nếu cùng record được ghi qua hai stages, `writeCount` tổng hai steps **không** phải số business records duy nhất. Tương tự commit totals mô tả transaction activity ở nhiều phases, không phải business units.
+If the same record is written across two stages, the combined `writeCount` of both steps is **not** unique business records. Likewise, commit totals describe transaction activity across phases, not business units.
 
-### Remote partitioning
+### Remote Partitioning
 
-Worker `StepExecution` có thể được thực thi trên JVM khác và báo trạng thái về manager. Nếu cùng repository hoặc giao thức partition handler phù hợp, manager có thể aggregate workers.
+A worker `StepExecution` can run on another JVM and report status back to the manager. With a shared repository or compatible partition handler protocol, the manager can aggregate workers.
 
-Nếu mất kết nối khi worker đã commit nhưng reply chưa đến, có thể có **unknown outcome**; JobRepository/status và business database cần reconciliation. Không kết luận “manager rollbackCount=0” là mọi worker không lỗi.
+If connectivity drops after the worker committed but before the reply arrives, an **unknown outcome** can occur; `JobRepository`/status and the business database need reconciliation. Never conclude from "manager `rollbackCount=0`" that no worker had errors.
 
-### Remote chunking
+### Remote Chunking
 
-Trong remote chunking, manager gửi `ChunkRequest` và nhận `ChunkResponse`. Worker có thể là Spring Integration listener xử lý `ChunkProcessor` chứ **không mặc định có một `TaskletStep` với `StepExecution` riêng cho từng request**.
+In remote chunking, the manager sends `ChunkRequest`s and receives `ChunkResponse`s. A worker may be a Spring Integration listener invoking `ChunkProcessor`, **not automatically a `TaskletStep` with its own `StepExecution` per request**.
 
 ```mermaid
 sequenceDiagram
@@ -698,235 +698,235 @@ sequenceDiagram
     participant DB as Business database
     M->>Q: ChunkRequest #42
     Q->>W: Deliver request
-    W->>DB: Business writes (worker TX nếu cấu hình)
+    W->>DB: Business writes (worker TX if configured)
     DB-->>W: COMMIT
-    Note over W: Reply/ACK có thể bị mất
-    Q->>W: Redelivery theo broker policy
+    Note over W: Reply/ACK may be lost
+    Q->>W: Redelivery per broker policy
     W->>DB: Idempotent replay
-    W-->>M: ChunkResponse tương quan
+    W-->>M: Correlated ChunkResponse
 ```
 
-**Không đồng nhất:**
+**Do not equate:**
 
-- `commitCount` của manager step;
-- số transactions vật lý worker đã commit;
-- số chunk messages broker giao/ACK;
-- số lần remote API đã thực hiện side effect.
+- the manager step's `commitCount`;
+- the number of physical transactions committed by workers;
+- the number of chunk messages delivered/ACKed by the broker;
+- the number of times a remote API executed side effects.
 
-Từng hệ có ranh giới transaction và retry riêng. Muốn “số business commits trên workers”, cần telemetry riêng tại worker hoặc DB đích, **không dựa duy nhất vào manager `StepExecution.commitCount`**.
+Each system has its own transaction and retry boundaries. To know "business commits on workers," add dedicated telemetry on workers or the target DB—**do not rely solely on manager `StepExecution.commitCount`**.
 
-## 16. Micrometer: Những metrics nào có sẵn, metrics nào phải tự bổ sung?
+## 16. Micrometer: Which Metrics Exist Out of the Box, Which Must You Add?
 
-Theo Spring Batch **5.2** reference, framework cung cấp các Micrometer metrics với tên prefix `spring.batch` như:
+According to the Spring Batch **5.2** reference, the framework provides Micrometer metrics under the `spring.batch` prefix such as:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `spring.batch.job` | Timer | Thời gian thực thi job |
-| `spring.batch.job.active` | Long-task timer | Các job đang hoạt động |
-| `spring.batch.step` | Timer | Thời gian thực thi step |
-| `spring.batch.step.active` | Long-task timer | Các steps đang hoạt động |
-| `spring.batch.item.read` | Timer | Thời gian đọc item |
-| `spring.batch.item.process` | Timer | Thời gian xử lý item |
-| `spring.batch.chunk.write` | Timer | Thời gian ghi chunk |
+| `spring.batch.job` | Timer | Job execution duration |
+| `spring.batch.job.active` | Long-task timer | Currently active jobs |
+| `spring.batch.step` | Timer | Step execution duration |
+| `spring.batch.step.active` | Long-task timer | Currently active steps |
+| `spring.batch.item.read` | Timer | Item read duration |
+| `spring.batch.item.process` | Timer | Item process duration |
+| `spring.batch.chunk.write` | Timer | Chunk write duration |
 
-**Quan trọng:** Spring Batch 5.2 **không liệt kê `commitCount` và `rollbackCount` như hai Micrometer counters built-in có sẵn** trong bảng metric mặc định. Chúng là **StepExecution metadata**, và muốn biểu đồ transaction outcomes phải lấy metadata hoặc instrument ứng dụng.
+**Important:** Spring Batch 5.2 **does not list `commitCount` and `rollbackCount` as two built-in Micrometer counters** in the default metrics table. They are **`StepExecution` metadata**, so charting transaction outcomes requires reading metadata or adding application instrumentation.
 
-### Không tự đếm đôi bằng Micrometer
+### Do Not Double-Count in Micrometer
 
 Anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ: mỗi lần poll lại cộng toàn bộ giá trị tích lũy.
+// ANTI-PATTERN: every poll adds the full cumulative value again.
 Counter counter = registry.counter(
         "app.batch.rollback.total", "step", stepName);
 counter.increment(stepExecution.getRollbackCount());
 ```
 
-Nếu `rollbackCount=5` và dashboard poll 10 lần, counter ứng dụng có thể tăng **50** dù thật sự chỉ có 5 rollbacks. Cũng vậy, một `afterStep` log lặp/được tái xử lý bên ngoài có thể làm metrics bị đếm lại nếu dùng cộng tổng không có dedup.
+If `rollbackCount=5` and a dashboard polls 10 times, the application counter can jump to **50** even though only 5 rollbacks actually happened. Similarly, re-processed `afterStep` logs can inflate totals if summed without deduplication.
 
-**Cách thiết kế đúng tùy mục tiêu:**
+**Proper design depends on your goal:**
 
-1. **Báo cáo bền vững:** Đọc `JobExplorer` hoặc SQL metadata theo execution ID, tổng hợp ở tầng query theo topology đúng.
-2. **Live telemetry:** Instrument transaction/chunk/retry event theo lifecycle với một quy ước rõ, không coi một callback luôn bằng một commit/rollback.
-3. **Exporter dạng snapshot:** Nếu cần Prometheus, xây exporter lấy snapshot và công bố gauge/derived metric với labels **cardinality thấp**, hoặc một pipeline dedup/delta đúng cách; không tăng Counter bằng toàn bộ giá trị trên mỗi poll.
-4. **Counter theo event:** Chỉ increment khi có **một event giao dịch đã được xác minh**, tránh double count khi listener/recovery/remote reply chạy lại.
-5. **Thống kê trong DB:** Ưu tiên metadata bền vững làm nguồn đối chiếu cho reporting thay vì giả định một process-local Micrometer registry còn nguyên qua restart.
+1. **Durable reporting:** Query `JobExplorer` or metadata SQL by execution ID, aggregating at the query layer according to topology.
+2. **Live telemetry:** Instrument transaction/chunk/retry lifecycle events with an explicit convention, without assuming one callback always equals one commit/rollback.
+3. **Snapshot exporter:** For Prometheus, build an exporter that snapshots and publishes gauges/derived metrics with **low-cardinality** labels, or a proper deduplicating/delta pipeline; never increment a `Counter` by the cumulative total on every poll.
+4. **Event-based counters:** Increment only upon a **verified transaction event**, avoiding double-counting when listeners, recovery, or remote replies re-run.
+5. **DB-backed statistics:** Prefer durable metadata as the reconciliation source for reporting rather than assuming a process-local Micrometer registry survives restarts.
 
-### Cẩn thận với metric labels
+### Be Careful with Metric Labels
 
-Không thêm `jobExecutionId`, `stepExecutionId`, `eventId`, `sourceRowId` hoặc `partitionId` có cardinality lớn vào mỗi nhãn Prometheus. Giữ các ID để tra cứu trong logs/traces hoặc dashboard có truy vấn on-demand; metric labels thường dùng `jobName`, `stepName`, `status`, `exceptionFamily` và role worker/manager.
+Never add high-cardinality `jobExecutionId`, `stepExecutionId`, `eventId`, `sourceRowId`, or `partitionId` to every Prometheus label set. Keep IDs in logs/traces or on-demand query dashboards; metric labels typically use `jobName`, `stepName`, `status`, `exceptionFamily`, and worker/manager role.
 
-Với partitioning rất lớn, tạo một series cho **từng partition** có thể tăng cardinality nhanh. Chỉ bật per-partition telemetry chi tiết khi đã có cách giới hạn hoặc sampling.
+With very large partitioning, creating a series for **every partition** can blow up cardinality fast. Enable detailed per-partition telemetry only when bounded or sampled.
 
-## 17. Bộ metrics nên quan sát cùng commit/rollback
+## 17. Companion Metrics to Observe Alongside Commit/Rollback
 
-Để kết luận bottleneck, nên đặt transaction counters cạnh những số liệu sau:
+To diagnose bottlenecks accurately, place transaction counters next to these signals:
 
-| Nhóm | Metric/counter | Tại sao cần? |
+| Group | Metric/counter | Why is it needed? |
 | --- | --- | --- |
-| Batch progress | `readCount`, `writeCount`, `filterCount` | Hiểu khối lượng work |
-| Data quality | `readSkipCount`, `processSkipCount`, `writeSkipCount` | Phân biệt lỗi dữ liệu và recovery |
-| Transaction | `commitCount`, `rollbackCount` | Áp lực kết thúc transaction |
-| Retry | Số attempts, exhausted, backoff duration | Biết nguyên nhân và chi phí retry |
-| Latency | Chunk p50/p95/p99, writer SQL p95 | Tìm bước bị chậm |
-| Database | Deadlock, lock wait, active/pending connections | Tìm contention |
-| Runtime | Executor active threads, queue depth | Kiểm tra saturation |
-| Messaging | Broker redeliveries, DLQ backlog, reply timeout | Tách middleware khỏi Step retry |
-| Correctness | Business applied events, duplicate/conflict, reconciliation mismatch | Xác nhận không mất/trùng dữ liệu |
-| Lifecycle | Job/step status, duration, restartCount | Biết thành công cuối và recovery |
+| Batch progress | `readCount`, `writeCount`, `filterCount` | Understand work volume |
+| Data quality | `readSkipCount`, `processSkipCount`, `writeSkipCount` | Distinguish data errors from recovery |
+| Transaction | `commitCount`, `rollbackCount` | Transaction termination pressure |
+| Retry | Attempts, exhausted, backoff duration | Understand retry causes and cost |
+| Latency | Chunk p50/p95/p99, writer SQL p95 | Find slow steps |
+| Database | Deadlocks, lock waits, active/pending connections | Spot contention |
+| Runtime | Executor active threads, queue depth | Check saturation |
+| Messaging | Broker redeliveries, DLQ backlog, reply timeouts | Separate middleware from Step retries |
+| Correctness | Business applied events, duplicates/conflicts, reconciliation mismatches | Verify no lost/duplicated data |
+| Lifecycle | Job/step status, duration, `restartCount` | Track final success and recovery |
 
-**Ví dụ cách nhìn phối hợp:**
+**Examples of combined diagnosis:**
 
-- `rollbackCount↑` + DB deadlocks↑ + worker threads↑: nghi lock contention, giảm concurrency/đổi lock order.
-- `rollbackCount↑` + `writeSkipCount↑` + error validation: nghi data quality/skip recovery.
-- `commitCount↑` + `writeCount giữ nguyên` + average items/commit↓: nghi chunk quá nhỏ, recovery scan, hoặc nhiều empty/low-work transactions.
-- `commitCount↓` + throughput↓ + DB pool pending↑: có thể thiếu connection, I/O hoặc transaction giữ lock lâu.
-- `rollbackCount=0` nhưng remote redelivery↑ và duplicate effects↑: vấn đề nằm ở middleware/idempotency ngoài phạm vi Step transaction counters.
+- `rollbackCount↑` + DB deadlocks↑ + worker threads↑: suspect lock contention; reduce concurrency or fix lock ordering.
+- `rollbackCount↑` + `writeSkipCount↑` + validation errors: suspect data quality / skip recovery.
+- `commitCount↑` + `writeCount` flat + average items/commit↓: suspect tiny chunks, recovery scans, or many empty/low-work transactions.
+- `commitCount↓` + throughput↓ + DB pool pending↑: possible connection starvation, slow I/O, or long-held locks.
+- `rollbackCount=0` yet remote redelivery↑ and duplicate effects↑: issue lies in middleware/idempotency outside Step transaction counters.
 
-Đây là **giả thuyết chẩn đoán**, không phải các quan hệ nhân quả được chứng minh chỉ bằng một biểu đồ.
+These are **diagnostic hypotheses**, not causal relationships proven by a single chart.
 
-## 18. Thiết kế alert có cơ sở, tránh cảnh báo nhiễu
+## 18. Designing Evidence-Based Alerts, Avoiding Noise
 
-**Không nên** alert `rollbackCount > 0` cho mọi StepExecution. Một lần rollback do deadlock thoáng qua có thể bình thường và phục hồi nhanh.
+**Do not** alert on `rollbackCount > 0` for every `StepExecution`. A single rollback from a transient deadlock can be normal and recover quickly.
 
-Có thể thiết kế chỉ báo:
+Consider designing indicators around:
 
 ```text
-A. rollback pressure theo step/job trong cửa sổ quan sát
-B. tăng đột ngột so với baseline cùng workload/chunkSize
-C. số retry exhausted hoặc nhiều rollback liên tiếp
-D. thời gian chunk/step vượt SLO
-E. Job status FAILED, STOPPING quá lâu hoặc quality gate mismatch
+A. rollback pressure per step/job over an observation window
+B. sudden spike compared to baseline for the same workload/chunkSize
+C. retry exhaustion count or consecutive rollbacks
+D. chunk/step duration exceeding SLO
+E. Job status FAILED, STOPPING for too long, or quality gate mismatch
 ```
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
-| Chỉ báo | Ngưỡng minh họa, cần hiệu chỉnh | Hành động |
+| Indicator | Illustrative threshold, needs tuning | Action |
 | --- | --- | --- |
-| Rollback pressure tăng > 3× baseline trong 5 phút | Chỉ khi đủ volume để tránh nhiễu | Xem deadlock/lock waits/concurrency |
-| Retry exhausted > 0 trên một step payment | Phụ thuộc contract dữ liệu | Cảnh báo on-call và reconcile |
-| Chuỗi rollback liên tục, không commit | Chặn worker theo deadline/circuit breaker | Giảm retry storm, bảo vệ DB |
-| Step FAILED | Cần điều tra | Kiểm tra side effects và restart |
-| Partition rollback lệch lớn so với phần còn lại | So sánh volume/size từng partition | Khoanh vùng hot key/data skew |
-| `COMPLETED` nhưng business reconciliation mismatch | Ngưỡng thường phải bằng 0 cho dữ liệu bắt buộc | Chặn publish, đối soát |
+| Rollback pressure > 3× baseline in 5 minutes | Only above sufficient volume to avoid noise | Check deadlocks/lock waits/concurrency |
+| Retry exhausted > 0 on a payment step | Depends on data contract | Page on-call and reconcile |
+| Continuous rollback streak, zero commits | Stop worker via deadline/circuit breaker | Curb retry storm, protect DB |
+| Step `FAILED` | Needs investigation | Inspect side effects and restart |
+| One partition's rollbacks heavily skewed vs. others | Compare per-partition volume/size | Isolate hot key / data skew |
+| `COMPLETED` with business reconciliation mismatch | Threshold usually 0 for mandatory data | Block publish, reconcile |
 
-**Ngưỡng chỉ là ví dụ**, không phải default của Spring Batch. Khi một step mới bắt đầu có `commitCount=0`, đừng chia rollbackCount cho 0 rồi cảnh báo 100%; cần điều kiện đủ transaction sample và thời gian quan sát.
+**Thresholds are examples only**, not Spring Batch defaults. When a step just started and `commitCount=0`, never divide `rollbackCount` by 0 and fire a 100% alert; require minimum transaction sample size and observation time.
 
-### Khi retry storm xuất hiện
+### When a Retry Storm Hits
 
-Đừng chỉ tăng `retryLimit`:
+Do not just raise `retryLimit`:
 
-1. Hạn chế worker concurrency và queue backlog.
-2. Điều chỉnh chunk size và transaction duration dựa trên DB metrics.
-3. Dùng backoff/jitter cho lỗi transient đã được phân loại đúng.
-4. Tìm hot business key, lock order và missing index.
-5. Xem lại connection pool/shared DB JobRepository load.
-6. Áp overall deadline/circuit breaker.
-7. Khôi phục từ checkpoint với writer idempotent khi cần.
+1. Cap worker concurrency and queue backlog.
+2. Adjust chunk size and transaction duration based on DB metrics.
+3. Apply backoff/jitter for properly classified transient errors.
+4. Identify hot business keys, lock ordering, and missing indexes.
+5. Review connection pool and shared DB `JobRepository` load.
+6. Apply an overall deadline/circuit breaker.
+7. Resume from checkpoint with an idempotent writer when needed.
 
-## 19. Tình huống lỗi và phương án khắc phục
+## 19. Failure Scenarios and Remedies
 
-| Triệu chứng | Sai lầm thường gặp | Cách xử lý |
+| Symptom | Common mistake | How to handle |
 | --- | --- | --- |
-| Dashboard commit cao hơn 2× so với workers | Cộng manager aggregate và workers | Chọn một cấp tổng hợp |
-| `rollbackCount` cao nhưng job COMPLETED | Retry/skip recovery đã xử lý được | Xem nguyên nhân, chất lượng và latency |
-| `rollbackCount=0` mà job FAILED | Lỗi trước TX hoặc ngoài chunk | Phân tích stack trace/lifecycle |
-| `commitCount` không bằng `readCount/chunkSize` | Giả định mỗi commit chứa đúng một chunk đầy | Kiểm tra final chunk, recovery, tasklet |
-| `writeCount` lớn hơn số rows mới | Writer idempotent no-op, upsert hoặc nhiều nguồn | Đo business `newlyApplied` riêng |
-| Step restart nhưng counts có vẻ bắt đầu lại | JobExecution/StepExecution mới | Báo cáo theo execution ID và instance |
-| Ngày có job chạy lại bị double count | Cộng executions mà không phân biệt replay | Xác định business instance và unique effects |
-| Rollback metrics khác event listener count | Callback semantics không 1:1 | Đọc StepExecution + instrument retry/chunk đúng chỗ |
-| Đã poll metadata nhưng counter không đổi ngay | Persistence theo commit/repository lifecycle | Dùng interval phù hợp, đừng giả định real-time tuyệt đối |
-| DB rollback thật nhưng Batch counter thấp | Có transaction ngoài Step/business DB riêng | Kiểm tra transaction boundaries và DB telemetry |
-| Tăng workers làm rollback tăng | Deadlocks/lock contention | Giảm concurrency, sửa thứ tự lock/index |
-| Remote worker commit nhưng manager không nhận reply | Lost reply/ACK, redelivery | Idempotency và reconciliation, không dựa rollbackCount |
-| Lỗi `OptimisticLockingFailureException` ở metadata | Cạnh tranh cập nhật `StepExecution` | Điều tra ownership/thread safety, không chỉnh `VERSION` |
-| Alarm sai vì sample count quá thấp | Tỷ lệ rollback bị chia cho số commit nhỏ | Có volume threshold và baseline |
-| Process kill -9 nên không có log `afterStep` | Listener không chạy sau JVM crash | Đọc JobRepository + orchestration logs |
-| Metric Counter nhân mỗi lần poll | Dùng increment(total) thay vì delta | Dùng snapshot/dedup/delta chính xác |
+| Dashboard commits 2× higher than workers | Summing manager aggregate and workers | Choose one aggregation level |
+| High `rollbackCount` yet job `COMPLETED` | Retry/skip recovery succeeded | Inspect cause, data quality, and latency |
+| `rollbackCount=0` yet job `FAILED` | Error occurred before TX or outside chunk | Analyze stack trace and lifecycle |
+| `commitCount` != `readCount/chunkSize` | Assuming every commit has one full chunk | Check final chunk, recovery, tasklets |
+| `writeCount` > newly inserted rows | Idempotent writer no-op, upsert, or multiple sources | Measure business `newlyApplied` separately |
+| Step restarts and counts seem reset | New `JobExecution`/`StepExecution` | Report by execution ID and instance |
+| Re-run day double-counts | Summing executions without separating replays | Identify business instance and unique effects |
+| Rollback metrics differ from event listener counts | Callback semantics are not 1:1 | Read `StepExecution` + instrument retry/chunk properly |
+| Polled metadata and counter didn't change immediately | Persistence follows commit/repository lifecycle | Use appropriate interval; don't assume strict real-time |
+| Real DB rollbacks high while Batch counter is low | Transactions outside Step or separate business DB | Inspect transaction boundaries and DB telemetry |
+| Adding workers increases rollbacks | Deadlocks/lock contention | Reduce concurrency, fix lock order/indexes |
+| Remote worker commits but manager misses reply | Lost reply/ACK, redelivery | Idempotency and reconciliation, don't rely on `rollbackCount` |
+| `OptimisticLockingFailureException` in metadata | Concurrent updates to `StepExecution` | Investigate ownership/thread safety; never edit `VERSION` |
+| False alarm from tiny sample count | Rollback ratio divided by small commit count | Add volume threshold and baseline |
+| Process `kill -9` leaves no `afterStep` log | Listener does not run after JVM crash | Query `JobRepository` + orchestration logs |
+| Metric `Counter` multiplies every poll | Calling `increment(total)` instead of delta | Use accurate snapshot/dedup/delta |
 
-## 20. Kiểm thử và fault injection
+## 20. Testing and Fault Injection
 
-### Bài A — Baseline theo chunk
+### Exercise A — Chunk Baseline
 
-Tạo một job đọc 1.000 record bất biến, `chunk(100)`, writer JDBC cùng transaction manager. Đọc `StepExecution` và SQL metadata. Ghi `commitCount` thực tế, đừng ép kết quả chính xác 10; kiểm tra `writeCount` và số row nghiệp vụ.
+Create a job reading 1,000 immutable records, `chunk(100)`, JDBC writer sharing the transaction manager. Read `StepExecution` and SQL metadata. Record actual `commitCount` without forcing it to be strictly 10; verify `writeCount` and business row counts.
 
-### Bài B — Tạo một rollback có thể phục hồi
+### Exercise B — Induce a Recoverable Rollback
 
-Dùng writer fake ném `CannotAcquireLockException` ở lần thử đầu rồi thành công. Cấu hình `faultTolerant().retry(...).retryLimit(3)`, quan sát `rollbackCount`, `commitCount` và `BatchStatus`. Kiểm chứng output không trùng.
+Use a fake writer throwing `CannotAcquireLockException` on the first attempt and then succeeding. Configure `faultTolerant().retry(...).retryLimit(3)`, and observe `rollbackCount`, `commitCount`, and `BatchStatus`. Verify zero duplicate output.
 
-### Bài C — Retry exhausted
+### Exercise C — Retry Exhausted
 
-Writer luôn ném lỗi transient. Không cấu hình skip tương ứng. Xác nhận StepExecution FAILED, các counters và failure exceptions được lưu/hiển thị phù hợp; không chạy vô hạn.
+Have the writer always throw a transient error without configuring skip for it. Verify `StepExecution` is `FAILED`, counters and failure exceptions are persisted/surfaced properly, and execution does not loop infinitely.
 
-### Bài D — Skip sau write failure
+### Exercise D — Skip After Write Failure
 
-Trong chunk có một item sai. Cấu hình `skip(InvalidRecordException.class)` và `skipLimit(1)`. Quan sát số rollback/commit khi framework cô lập item lỗi; xác nhận `writeSkipCount=1` và business data hợp lệ đã commit.
+Include one bad item in a chunk. Configure `skip(InvalidRecordException.class)` and `skipLimit(1)`. Observe rollback/commit counts while the framework isolates the bad item; verify `writeSkipCount=1` and valid business data committed.
 
-### Bài E — Lỗi ở processor
+### Exercise E — Processor Failure
 
-Processor ném `InvalidRecordException` với một item và được skip. So sánh `rollbackCount` với lỗi ở writer; quan sát khác biệt pha xử lý và callback thực tế.
+Have the processor throw `InvalidRecordException` for one item and skip it. Compare `rollbackCount` against the writer failure; observe differences in processing phase and actual callbacks.
 
-### Bài F — Tasklet không có item count
+### Exercise F — Tasklet Without Item Counts
 
-Tạo `TaskletStep` thực hiện 3 lần lặp tasklet có transaction, không đọc/ghi item qua `ItemReader/ItemWriter`. Quan sát `commitCount` có thể tăng trong khi `readCount/writeCount=0`.
+Create a `TaskletStep` executing 3 transactional tasklet iterations without reading/writing items via `ItemReader`/`ItemWriter`. Observe `commitCount` incrementing while `readCount/writeCount=0`.
 
-### Bài G — Chunk size 50/200/500
+### Exercise G — Chunk Sizes 50/200/500
 
-Giữ nguyên source snapshot/worker count, chỉ thay chunk size. Đo `commitCount`, `rollbackCount`, runtime, DB lock duration, JDBC batch IO. Không mặc định chunk lớn luôn tối ưu.
+Keep source snapshot and worker count fixed, varying only chunk size. Measure `commitCount`, `rollbackCount`, runtime, DB lock duration, and JDBC batch I/O. Do not assume larger chunks are always optimal.
 
-### Bài H — Multi-threaded step
+### Exercise H — Multi-threaded Step
 
-Dùng pool 1/4/8 và JDBC writer; cố tình tạo tranh chấp trên vài business keys. Đo DB deadlocks/lock waits và hai counters. Kiểm tra reader thread safety, commit order và restart.
+Use pools of 1/4/8 with a JDBC writer; intentionally induce contention on a few business keys. Measure DB deadlocks/lock waits and both counters. Verify reader thread safety, commit order, and restart behavior.
 
-### Bài I — Partitioning và double count
+### Exercise I — Partitioning and Double-Counting
 
-Tạo manager `loadManager` và 4 partitions. Đọc counters từng worker và manager; xác minh manager aggregate. Dựng hai query và chứng minh cộng cả manager + worker gây double count.
+Create manager `loadManager` and 4 partitions. Read per-worker and manager counters; verify manager aggregation. Write two queries and demonstrate that summing manager + workers causes double-counting.
 
-### Bài J — Parallel steps
+### Exercise J — Parallel Steps
 
-Tạo hai flow độc lập chạy đồng thời: flow A tạo staging rows, flow B tổng hợp. Đọc per-step commits/rollbacks; xác định khi nào cộng transaction counts có ý nghĩa vận hành và khi nào `writeCount` tổng không phải unique business records.
+Create two independent flows running concurrently: flow A writes staging rows, flow B aggregates. Read per-step commits/rollbacks; define when summing transaction counts makes operational sense and when total `writeCount` is not unique business records.
 
-### Bài K — Remote chunking
+### Exercise K — Remote Chunking
 
-Cho worker commit business writes rồi mất reply. Broker redeliver request; kiểm tra output idempotent, messages redelivered, manager counters và DB telemetry. Giải thích vì sao các số đếm khác nhau.
+Have a worker commit business writes and then drop the reply. The broker redelivers the request; verify idempotent output, redelivered messages, manager counters, and DB telemetry. Explain why the numbers differ.
 
-### Bài L — Crash và restart
+### Exercise L — Crash and Restart
 
-Kill worker sau khi một vài chunks đã commit trong môi trường test. Đọc JobRepository trước/sau restart, so sánh `JobExecution ID` và `StepExecution ID`; đối soát tổng output theo stable event key.
+Kill a worker after several chunks commit in a test environment. Read `JobRepository` before/after restart, comparing `JobExecution ID` and `StepExecution ID`; reconcile total output by stable event key.
 
-### Bài M — Micrometer không có built-in transaction counters
+### Exercise M — Micrometer Without Built-In Transaction Counters
 
-Bật Spring Batch Micrometer monitoring, xác nhận các timers `spring.batch.step` và `spring.batch.chunk.write`. Đọc `commitCount/rollbackCount` từ metadata; xây báo cáo typed không tăng `Counter` bằng giá trị tích lũy trên mỗi lần poll.
+Enable Spring Batch Micrometer monitoring and verify `spring.batch.step` and `spring.batch.chunk.write` timers. Read `commitCount/rollbackCount` from metadata; build a typed report that never increments a `Counter` by cumulative totals per poll.
 
-### Bài N — Dashboard per-partition
+### Exercise N — Per-Partition Dashboard
 
-Tạo dashboard có overall manager summary và drill-down workers. Mỗi số commit/rollback phải ghi rõ nguồn `StepExecution` nào, phạm vi JobExecution nào, đã aggregate hay chưa.
+Build a dashboard with an overall manager summary and worker drill-down. Every commit/rollback figure must explicitly state which `StepExecution`, which `JobExecution` scope, and whether it is aggregated.
 
-### Bài O — Throughput và rollback pressure
+### Exercise O — Throughput and Rollback Pressure
 
-Từ dataset giả định ở phần 11, tính `writeCount/elapsed`, `rollbackCount/(commitCount+rollbackCount)` và `writeCount/commitCount`. Viết chú thích cho từng chỉ số để không gọi chúng là “error rate của dữ liệu”.
+From the hypothetical dataset in section 11, compute `writeCount/elapsed`, `rollbackCount/(commitCount+rollbackCount)`, and `writeCount/commitCount`. Write annotations for each metric so none are mislabeled as "data error rate."
 
-### Bài P — Alert dựa trên nhiều tín hiệu
+### Exercise P — Multi-Signal Alerting
 
-Mô phỏng hai trường hợp: (1) rollback ít, throughput ổn và job COMPLETED; (2) rollback tăng liên tục, lock wait cao, throughput giảm, retry exhausted. Thiết kế alert phân biệt hai tình huống.
+Simulate two cases: (1) low rollbacks, steady throughput, job `COMPLETED`; (2) continuously rising rollbacks, high lock waits, dropping throughput, retry exhaustion. Design alerts that distinguish the two cases.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Phân biệt được `commitCount`/`rollbackCount` (transaction) với `readCount`/`writeCount` (item).
-- [ ] Biết counters gắn với **StepExecution**, không phải một quota hay tổng tự động toàn job.
-- [ ] Không suy `rollbackCount = retryCount` hoặc `commitCount = số chunks đầy`.
-- [ ] Có đối soát business rows, duplicate effects và input snapshot.
-- [ ] Đã đọc `StepExecution` bằng listener, `JobExplorer` hoặc SQL read-only.
-- [ ] Dashboard không cộng hai lần manager aggregate và worker partition.
-- [ ] Có metrics cho retry/backoff, latency, DB lock waits, concurrency và data quality.
-- [ ] Micrometer exporter không increment tổng counters mỗi lần poll.
-- [ ] Có định nghĩa rõ cách tính chỉ số dẫn xuất và xử lý mẫu số bằng 0.
-- [ ] Đã test rollback, retry exhausted, skip recovery, concurrency và restart.
-- [ ] Không sửa trực tiếp `BATCH_STEP_EXECUTION.VERSION/COMMIT_COUNT/ROLLBACK_COUNT`.
-- [ ] Phân biệt transaction của manager, worker, broker và side effects ngoài DB.
+- [ ] Can distinguish `commitCount`/`rollbackCount` (transactions) from `readCount`/`writeCount` (items).
+- [ ] Understands counters belong to a **`StepExecution`**, not a quota or automatic job-wide total.
+- [ ] Does not assume `rollbackCount = retryCount` or `commitCount = full chunk count`.
+- [ ] Reconciles business rows, duplicate effects, and input snapshots.
+- [ ] Reads `StepExecution` via listeners, `JobExplorer`, or read-only SQL.
+- [ ] Dashboard does not double-count manager aggregates and worker partitions.
+- [ ] Tracks metrics for retry/backoff, latency, DB lock waits, concurrency, and data quality.
+- [ ] Micrometer exporter does not increment cumulative totals on every poll.
+- [ ] Defines derived metrics explicitly and handles zero denominators safely.
+- [ ] Tested rollbacks, retry exhaustion, skip recovery, concurrency, and restarts.
+- [ ] Never directly modifies `BATCH_STEP_EXECUTION.VERSION/COMMIT_COUNT/ROLLBACK_COUNT`.
+- [ ] Distinguishes manager, worker, broker transactions, and non-DB side effects.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
 - [Spring Batch 5.2 — Domain Language: StepExecution counters](https://docs.spring.io/spring-batch/reference/5.2/domain.html)
 - [Spring Batch 5.2.5 — StepExecution Javadoc](https://docs.spring.io/spring-batch/docs/5.2.5/api/org/springframework/batch/core/StepExecution.html)
@@ -943,6 +943,6 @@ Mô phỏng hai trường hợp: (1) rollback ít, throughput ổn và job COMPL
 - [Spring Batch 5.2.6 — JobExplorer Javadoc](https://docs.spring.io/spring-batch/docs/5.2.6/api/org/springframework/batch/core/explore/JobExplorer.html)
 - [Micrometer — Concepts and Meter Types](https://docs.micrometer.io/micrometer/reference/concepts.html)
 
-> **Giới hạn phiên bản và phương pháp:** Ví dụ hướng **Spring Batch 5.2.x** với `org.springframework.batch.core.StepExecution` và `ChunkListener` của phiên bản 5.2. Spring Batch 6 có thể thay đổi package, builder, listener và metadata API. Các tình huống số học/benchmark trong bài chỉ là **số liệu giả định**; không coi một công thức suy diễn là hợp đồng chính xác về số transaction cho mọi implementation, database driver hay transaction manager. Khi có remote worker hoặc database khác resource với JobRepository, cần bổ sung telemetry và reconciliation end-to-end.
+> **Version and methodology scope:** Examples target **Spring Batch 5.2.x** with `org.springframework.batch.core.StepExecution` and `ChunkListener` from 5.2. Spring Batch 6 may change packages, builders, listeners, and metadata APIs. Numerical scenarios and benchmarks in this lesson are **hypothetical figures**; do not treat any derived formula as an exact transaction-count guarantee across all implementations, database drivers, or transaction managers. When using remote workers or a separate business database from `JobRepository`, add end-to-end telemetry and reconciliation.
 
-**Ghi nhớ:** `commitCount` cho biết **bao nhiêu transaction của một StepExecution được commit**, còn `rollbackCount` phản ánh **bao nhiêu lần transaction do step quản lý bị rollback**. Cả hai là chỉ báo vận hành hữu ích về retry, contention và chi phí xử lý, nhưng **không thay thế** các item counts, retries, skip counts, business effects và Job/Step statuses. Khi scale Spring Batch, luôn đọc metrics **đúng scope (step, execution, partition, manager/worker)**, đo nguyên nhân lỗi và xác minh output thực tế thay vì suy kết quả nghiệp vụ chỉ từ hai counters.
+**Key takeaway:** `commitCount` tells you **how many transactions of a `StepExecution` committed**, while `rollbackCount` reflects **how many times step-managed transactions rolled back**. Both are useful operational signals for retries, contention, and processing overhead, but they **do not replace** item counts, retry counts, skip counts, business effects, or Job/Step statuses. When scaling Spring Batch, always read metrics in the **right scope (step, execution, partition, manager/worker)**, measure failure causes, and verify actual outputs instead of inferring business results from those two counters alone.

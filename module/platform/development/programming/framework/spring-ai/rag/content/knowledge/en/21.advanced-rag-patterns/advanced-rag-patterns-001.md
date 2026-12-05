@@ -1,95 +1,95 @@
-# Truy xuất nhiều tầng theo tiêu đề, mục rồi đoạn
+# Multi-Tier Retrieval by Title, Section, and Passage
 
-Trong ứng dụng **SPRING_AI_RAG**, tài liệu dài thường có cấu trúc tự nhiên: một tài liệu có tiêu đề, bên trong có các mục, mỗi mục gồm nhiều đoạn văn, bảng hoặc khối code. Nếu lập chỉ mục mọi đoạn như những chunk độc lập, truy xuất có thể tìm đúng một câu nhưng không nhận ra câu đó thuộc mục nào, tài liệu nào hoặc điều kiện ở phần cha có làm thay đổi ý nghĩa hay không.
+In a **SPRING_AI_RAG** application, long documents often have a natural hierarchy: a document has a title, inside it are sections, and each section contains multiple paragraphs, tables, or code blocks. If every paragraph is indexed as an independent chunk, retrieval may find a matching sentence without knowing which section or document it belongs to, or whether conditions in a parent section change its meaning.
 
-Truy xuất nhiều tầng (hierarchical retrieval) tận dụng cấu trúc này để tìm kiếm từ phạm vi rộng đến chi tiết: trước tiên chọn tài liệu theo tiêu đề, tiếp theo chọn mục phù hợp, cuối cùng tìm các đoạn bằng chứng trong những mục đã chọn. Cách tiếp cận này giảm nhiễu từ những phần không liên quan và giúp giữ ngữ cảnh của đoạn được tìm thấy. Nó đặc biệt hữu ích với handbook, policy, tài liệu kỹ thuật, runbook, tiêu chuẩn và tài liệu có nhiều chương.
+Multi-tier retrieval (hierarchical retrieval) leverages this structure to search from broad scope to fine detail: first selecting documents by title, then selecting relevant sections, and finally finding evidence passages within those selected sections. This approach reduces noise from unrelated sections and helps preserve the context of retrieved passages. It is especially useful for handbooks, policies, technical documentation, runbooks, standards, and multi-chapter documents.
 
-## 1. Ý tưởng truy xuất theo tiêu đề, mục rồi đoạn
+## 1. The Idea Behind Retrieval by Title, Section, and Passage
 
-Hãy xem một tài liệu vận hành có cấu trúc:
+Consider a structured operations document:
 
 ```text
-Hướng dẫn vận hành nền tảng thanh toán
-├── 1. Tổng quan
-├── 2. Xác thực và phân quyền
-│   ├── 2.1. Vòng đời access token
-│   │   ├── Đoạn 1: thời hạn token
-│   │   └── Đoạn 2: refresh token
-│   └── 2.2. Thu hồi quyền
-├── 3. Xử lý lỗi API
+Payment Platform Operations Guide
+├── 1. Overview
+├── 2. Authentication and Authorization
+│   ├── 2.1. Access token lifecycle
+│   │   ├── Passage 1: token expiration
+│   │   └── Passage 2: refresh token
+│   └── 2.2. Permission revocation
+├── 3. API Error Handling
 │   ├── 3.1. HTTP 429
 │   └── 3.2. HTTP 5xx
-└── 4. Khôi phục dịch vụ
+└── 4. Service Recovery
 ```
 
-Người dùng hỏi: “Khi API trả HTTP 429, client cần chờ bao lâu trước khi thử lại?”. Nếu tìm trực tiếp trên toàn bộ chunk, hệ thống có thể lấy một đoạn nhắc đến retry trong mục refresh token hoặc khôi phục dịch vụ. Các đoạn này có thể cùng chứa từ “retry” nhưng không trả lời câu hỏi về HTTP 429.
+A user asks: "When the API returns HTTP 429, how long does the client need to wait before retrying?". Searching directly across all chunks might return a passage mentioning retry in the refresh token or service recovery section. Those passages may contain the word "retry" but do not answer the question about HTTP 429.
 
-Truy xuất phân cấp chia công việc thành ba bước:
+Hierarchical retrieval splits the work into three steps:
 
-1. **Tiêu đề tài liệu (document/title level)**: tìm những tài liệu có chủ đề phù hợp, ví dụ “Hướng dẫn vận hành nền tảng thanh toán”.
-2. **Mục (section level)**: trong các tài liệu đã chọn, tìm mục phù hợp như “Xử lý lỗi API > HTTP 429”.
-3. **Đoạn (passage level)**: chỉ tìm các chunk thuộc những mục đó để lấy điều kiện retry, thời gian chờ và ngoại lệ cụ thể.
+1. **Document/title level**: find documents whose topic matches, such as "Payment Platform Operations Guide".
+2. **Section level**: within the selected documents, find matching sections such as "API Error Handling > HTTP 429".
+3. **Passage level**: search only chunks belonging to those sections to retrieve specific retry conditions, wait times, and exceptions.
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi người dùng] --> T[Truy xuất node tiêu đề]
-    T --> D[Top tài liệu / revision phù hợp]
-    D --> S[Truy xuất node mục trong các tài liệu đã chọn]
-    S --> H[Top mục / section phù hợp]
-    H --> P[Truy xuất passage trong các mục đã chọn]
-    P --> C[Đoạn bằng chứng + heading path + nguồn]
-    C --> R[Rerank, loại trùng, chọn context]
-    R --> G[Generation có dẫn nguồn]
+    Q[User question] --> T[Retrieve title nodes]
+    T --> D[Top matching documents / revisions]
+    D --> S[Retrieve section nodes in selected documents]
+    S --> H[Top matching sections]
+    H --> P[Retrieve passages in selected sections]
+    P --> C[Evidence passages + heading path + source]
+    C --> R[Rerank, deduplicate, select context]
+    R --> G[Grounded generation with citations]
 ```
 
-Mỗi tầng làm hẹp phạm vi tìm kiếm cho tầng tiếp theo. Tiêu đề và mục đóng vai trò chỉ đường; đoạn văn cuối cùng mới thường là bằng chứng chi tiết đưa vào prompt. Có thể bổ sung summary của tài liệu hoặc mục ở các tầng trên, nhưng cần đánh dấu summary là nội dung tóm tắt nếu nó được sinh tự động, tránh trình bày nó như trích dẫn nguyên văn từ nguồn.
+Each tier narrows the search space for the next tier. Titles and sections act as signposts; the final passages usually serve as the detailed evidence passed into the prompt. Document or section summaries can be added at upper tiers, but if they are auto-generated they must be marked as summary content so they are not presented as verbatim quotes from the source.
 
-## 2. Vì sao không tìm trực tiếp trên toàn bộ passage?
+## 2. Why Not Search Directly Across All Passages?
 
-Truy xuất trực tiếp trên mọi chunk là lựa chọn đơn giản và có thể đủ tốt với kho tài liệu nhỏ, tài liệu ít cấu trúc hoặc câu hỏi rất cụ thể. Tuy nhiên, khi kho tri thức lớn và tài liệu dài, cách này có một số hạn chế:
+Direct retrieval across all chunks is simple and can work well for small document collections, unstructured documents, or very specific questions. However, when the knowledge base is large and documents are long, this approach has several limitations:
 
-- **Mất ngữ cảnh cha**: chunk chỉ chứa một đoạn, trong khi điều kiện áp dụng có thể nằm ở heading, mục cha hoặc phần định nghĩa phía trước.
-- **Nhiễu giữa các mục**: các đoạn ở nhiều chương có thể dùng cùng thuật ngữ nhưng nói về những quy trình khác nhau.
-- **Khó giữ phạm vi**: câu trả lời về một sản phẩm, môi trường hoặc loại người dùng có thể bị trộn với mục tương tự của tài liệu khác.
-- **Context thiếu cấu trúc**: prompt nhận nhiều đoạn rời rạc, khiến mô hình khó biết quan hệ giữa định nghĩa, điều kiện, ngoại lệ và quy trình.
-- **Chi phí rerank**: nếu phải rerank hàng trăm passage trên toàn kho, ứng dụng tốn thêm model call và latency.
+- **Loss of parent context**: a chunk contains only a single passage, while applicability conditions may reside in the heading, parent section, or preceding definitions.
+- **Cross-section noise**: passages across multiple chapters may share terminology while describing different workflows.
+- **Difficulty preserving scope**: an answer about one product, environment, or user type can get mixed with a similar section from another document.
+- **Unstructured context**: the prompt receives fragmented snippets, making it harder for the model to understand relationships between definitions, conditions, exceptions, and procedures.
+- **Reranking cost**: reranking hundreds of passages across the entire corpus increases model calls and latency.
 
-Tầng tiêu đề giúp xác định tài liệu phù hợp; tầng mục giúp xác định vùng nội dung; tầng passage tìm bằng chứng chính xác. Cấu trúc này cũng giúp ứng dụng trình bày citation theo đường dẫn như `Xử lý lỗi API > HTTP 429 > Chính sách retry` thay vì chỉ đưa tên file.
+The title tier identifies the right documents; the section tier narrows down the content region; and the passage tier finds exact evidence. This structure also enables the application to display citations as a path such as `API Error Handling > HTTP 429 > Retry Policy` instead of only a file name.
 
-Truy xuất nhiều tầng không phải lúc nào cũng tốt hơn. Nếu tài liệu ngắn hoặc metadata filter đã giới hạn đúng phạm vi, một lần passage search có thể đơn giản và có recall tốt hơn. Chỉ thêm các tầng khi benchmark chứng minh lợi ích.
+Multi-tier retrieval is not always better. If documents are short or metadata filters already narrow the scope properly, a single passage search can be simpler and yield better recall. Add tiers only when benchmarks demonstrate a clear benefit.
 
-## 3. Mô hình dữ liệu phân cấp
+## 3. Hierarchical Data Model
 
-Để truy xuất theo nhiều tầng, pipeline ingest cần tạo ra các node có quan hệ cha–con. Có thể lưu chúng trong một vector store với metadata phân biệt `node_level`, hoặc lưu từng tầng trong collection/index riêng.
+To support multi-tier retrieval, the ingestion pipeline needs to produce nodes with parent–child relationships. They can be stored in a single vector store using metadata to distinguish `node_level`, or each tier can be stored in a separate collection/index.
 
-### Metadata gợi ý
+### Recommended Metadata
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `node_level` | Tầng của node | `title`, `section`, `passage` |
-| `document_id` | ID logic của tài liệu | `OPS-HANDBOOK` |
-| `revision_id` | ID duy nhất của một revision | `OPS-HANDBOOK:v4` |
-| `section_id` | ID ổn định của mục trong revision | `OPS-HANDBOOK:v4:sec-3-1` |
-| `parent_id` | ID của node cha | revision ID hoặc section ID |
-| `heading_path` | Đường dẫn tiêu đề từ gốc đến node | `Xử lý lỗi API > HTTP 429` |
-| `source_ref` | Tham chiếu tài liệu nguồn | `repo://runbooks/payment-api` |
-| `document_version` | Phiên bản nghiệp vụ | `4` |
-| `tenant_id` | Phạm vi tenant do server gán | `tenant-42` |
-| `status` | Trạng thái phát hành | `PUBLISHED` |
-| `page_start`, `page_end` | Khoảng trang nguồn | `18`, `19` |
-| `chunk_index` | Thứ tự passage trong mục | `0`, `1`, `2` |
-| `content_kind` | Nội dung gốc hay summary | `SOURCE_TEXT`, `GENERATED_SUMMARY` |
+| `node_level` | Tier of the node | `title`, `section`, `passage` |
+| `document_id` | Logical ID of the document | `OPS-HANDBOOK` |
+| `revision_id` | Unique ID of a revision | `OPS-HANDBOOK:v4` |
+| `section_id` | Stable ID of the section within a revision | `OPS-HANDBOOK:v4:sec-3-1` |
+| `parent_id` | ID of the parent node | revision ID or section ID |
+| `heading_path` | Heading path from root to node | `API Error Handling > HTTP 429` |
+| `source_ref` | Reference to source document | `repo://runbooks/payment-api` |
+| `document_version` | Business version | `4` |
+| `tenant_id` | Server-assigned tenant scope | `tenant-42` |
+| `status` | Publication status | `PUBLISHED` |
+| `page_start`, `page_end` | Source page range | `18`, `19` |
+| `chunk_index` | Passage order within the section | `0`, `1`, `2` |
+| `content_kind` | Original content or summary | `SOURCE_TEXT`, `GENERATED_SUMMARY` |
 
-Các metadata nên dùng kiểu scalar đơn giản để tương thích với vector database. Nếu cần lưu danh sách heading, danh sách quyền hoặc nhiều nguồn cha, hãy lưu quan hệ đó trong catalog/relational store và giữ một ID tham chiếu trong metadata vector.
+Metadata should use simple scalar types for compatibility with vector databases. If you need to store lists of headings, permission lists, or multiple parent sources, store those relationships in a catalog/relational store and keep a reference ID in the vector metadata.
 
-### Quan hệ cha–con
+### Parent–Child Relationships
 
 ```mermaid
 flowchart TD
     D[Document revision: OPS-HANDBOOK:v4]
-    D --> S1[Section: Xác thực và phân quyền]
-    D --> S2[Section: Xử lý lỗi API]
-    S1 --> P1[Passage: thời hạn access token]
+    D --> S1[Section: Authentication and Authorization]
+    D --> S2[Section: API Error Handling]
+    S1 --> P1[Passage: access token expiration]
     S1 --> P2[Passage: refresh token]
     S2 --> S21[Subsection: HTTP 429]
     S2 --> S22[Subsection: HTTP 5xx]
@@ -97,9 +97,9 @@ flowchart TD
     S21 --> P4[Passage: exponential backoff]
 ```
 
-Trong mô hình ba tầng đơn giản, có thể xem document title là tầng đầu, section/subsection là tầng thứ hai và passage là tầng cuối. Nếu tài liệu có nhiều cấp heading, `heading_path` giữ toàn bộ đường dẫn; có thể gộp các heading con thành section node hoặc mở rộng thành nhiều tầng nếu dữ liệu đủ lớn.
+In a simple three-tier model, the document title can be the first tier, section/subsection the second tier, and passage the final tier. If a document has multiple heading levels, `heading_path` retains the full path; subheadings can be flattened into section nodes or expanded into more tiers if the dataset is large enough.
 
-ID cần ổn định và phân biệt revision. Ví dụ:
+IDs should be stable and revision-aware. For example:
 
 ```text
 title:   tenant-42:OPS-HANDBOOK:v4:title
@@ -107,72 +107,72 @@ section: tenant-42:OPS-HANDBOOK:v4:section-3-1
 passage: tenant-42:OPS-HANDBOOK:v4:section-3-1:chunk-0002
 ```
 
-Không dùng `chunk_index` làm ID duy nhất vì nhiều mục có thể cùng chunk số 0. Khi tài liệu đổi nội dung hoặc cấu trúc heading, tạo revision hoặc chunking version mới để quan hệ cha–con không trỏ nhầm sang node cũ.
+Do not use `chunk_index` as a unique ID because multiple sections can each have a chunk numbered 0. When a document's content or heading structure changes, create a new revision or chunking version so parent–child relationships never point to stale nodes.
 
-## 4. Tạo nội dung có thể tìm kiếm ở từng tầng
+## 4. Creating Searchable Content at Each Tier
 
-Mỗi tầng cần có nội dung embedding phù hợp với mức độ khái quát:
+Each tier needs embedding content tailored to its level of abstraction:
 
-| Tầng | Nội dung nên embed | Mục tiêu |
+| Tier | Content to Embed | Goal |
 | --- | --- | --- |
-| Tiêu đề | Tên tài liệu + mô tả/abstract + chủ đề chính | Tìm đúng tài liệu hoặc nhóm tài liệu |
-| Mục | Tên mục + heading path + summary ngắn hoặc các khái niệm chính | Tìm đúng vùng nội dung trong tài liệu |
-| Passage | Heading path + đoạn văn/bảng/code thực tế | Tìm bằng chứng cụ thể để trả lời |
+| Title | Document name + description/abstract + main topics | Find the right document or document group |
+| Section | Section name + heading path + short summary or key concepts | Find the right content region within the document |
+| Passage | Heading path + actual paragraph/table/code | Find specific evidence to answer the question |
 
-Không nên embed duy nhất một heading ngắn như “Cấu hình” hoặc “Xử lý lỗi”. Những tiêu đề chung này thiếu ngữ nghĩa để phân biệt tài liệu. Hãy bổ sung tên tài liệu và heading cha, ví dụ `Hướng dẫn triển khai > Cấu hình > Kết nối PostgreSQL`.
+Avoid embedding a bare short heading such as "Configuration" or "Error Handling". Generic headings lack enough semantic signal to distinguish documents. Include the document name and parent headings, for example `Deployment Guide > Configuration > PostgreSQL Connection`.
 
-Ví dụ nội dung embedding:
+Example embedding content:
 
 ```text
 TITLE NODE
-Document: Hướng dẫn vận hành nền tảng thanh toán
-Summary: Quy trình xác thực, xử lý lỗi API, giới hạn tốc độ và khôi phục dịch vụ.
+Document: Payment Platform Operations Guide
+Summary: Authentication procedures, API error handling, rate limiting, and service recovery.
 
 SECTION NODE
-Document: Hướng dẫn vận hành nền tảng thanh toán
-Heading: Xử lý lỗi API > HTTP 429
-Summary: Quy định xử lý rate limit, Retry-After, backoff và giới hạn số lần thử.
+Document: Payment Platform Operations Guide
+Heading: API Error Handling > HTTP 429
+Summary: Rules for handling rate limits, Retry-After, backoff, and retry attempt limits.
 
 PASSAGE NODE
-Document: Hướng dẫn vận hành nền tảng thanh toán
-Heading: Xử lý lỗi API > HTTP 429 > Retry-After
-Content: Khi response có header Retry-After, client phải chờ đủ thời gian
-được chỉ định trước khi gửi lại request...
+Document: Payment Platform Operations Guide
+Heading: API Error Handling > HTTP 429 > Retry-After
+Content: When the response includes a Retry-After header, the client must wait the full
+specified duration before resending the request...
 ```
 
-Ở tầng passage, giữ heading path trong nội dung embedding giúp vector mang theo ngữ cảnh của mục cha. Khi trả kết quả, vẫn lưu `heading_path` riêng để hiển thị citation và không phải phân tích lại text.
+At the passage tier, keeping the heading path inside the embedding text helps the vector carry parent-section context. When returning results, also store `heading_path` separately so citations can be displayed without re-parsing the text.
 
-## 5. Lập chỉ mục một vector store hay nhiều index?
+## 5. Indexing in One Vector Store or Multiple Indexes?
 
-Có hai cách tổ chức phổ biến:
+There are two common ways to organize the index:
 
-| Cách tổ chức | Cách hoạt động | Ưu điểm | Hạn chế |
+| Organization | How It Works | Pros | Cons |
 | --- | --- | --- | --- |
-| Một vector store chung | Lưu title, section và passage trong cùng index; lọc bằng `node_level` và metadata cha–con | Dễ vận hành, dùng chung embedding model và kết nối | Phải có metadata filter/index tốt; mỗi tầng dùng cùng schema và embedding space |
-| Index riêng theo tầng | `title_index`, `section_index`, `passage_index` hoặc collection riêng | Có thể chọn model, dimension, topK và cấu hình index riêng cho từng tầng | Thêm hạ tầng, đồng bộ revision và xử lý lỗi giữa các index phức tạp hơn |
+| Shared vector store | Store title, section, and passage nodes in the same index; filter by `node_level` and parent–child metadata | Easy to operate; shares embedding model and connection | Requires strong metadata filtering/indexing; all tiers share schema and embedding space |
+| Separate index per tier | `title_index`, `section_index`, `passage_index` or separate collections | Can choose distinct model, dimensions, topK, and index settings per tier | Additional infrastructure; cross-index revision synchronization and error handling are more complex |
 
-Một vector store chung phù hợp khi các tầng dùng cùng embedding model và backend hỗ trợ lọc metadata hiệu quả. Cần tạo index/filter cho `node_level`, `tenant_id`, `revision_id` và các field cha–con thường dùng.
+A shared vector store fits well when all tiers use the same embedding model and the backend supports efficient metadata filtering. Create indexes/filters on `node_level`, `tenant_id`, `revision_id`, and commonly queried parent–child fields.
 
-Index riêng hữu ích khi title/section dùng embedding model khác, passage có số lượng lớn hơn nhiều hoặc backend không xử lý tốt các điều kiện filter cần thiết. Dù dùng cách nào, ứng dụng vẫn phải bảo toàn cùng một hệ thống ID và revision để truy xuất cha–con chính xác.
+Separate indexes are useful when titles/sections use a different embedding model, passages vastly outnumber higher-level nodes, or the backend struggles with the required filter conditions. Whichever approach is used, the application must maintain consistent IDs and revisions across tiers for accurate parent–child retrieval.
 
-## 6. Chuẩn bị cấu trúc tài liệu trước khi embedding
+## 6. Preparing Document Structure Before Embedding
 
-Quá trình ingest nên nhận biết cấu trúc trước khi chia passage:
+The ingestion pipeline should recognize document structure before splitting passages:
 
-1. Đọc tài liệu bằng `DocumentReader` hoặc parser phù hợp với PDF, Markdown, HTML, DOCX hay nguồn dữ liệu khác.
-2. Trích xuất heading, thứ tự mục, trang, bảng, code block và các phần tử có ý nghĩa.
-3. Xây cây cấu trúc từ tiêu đề tài liệu đến section/subsection.
-4. Tạo title node từ tiêu đề và abstract/mô tả.
-5. Tạo section node từ heading path và summary hoặc các khái niệm chính.
-6. Chia nội dung mỗi section thành passage theo token và ranh giới ngữ nghĩa.
-7. Gắn `document_id`, `revision_id`, `section_id`, `parent_id`, `heading_path`, trang và tenant cho từng node.
-8. Tạo embedding và ghi các node vào vector store hoặc index tương ứng.
+1. Read the document using a `DocumentReader` or parser suited for PDF, Markdown, HTML, DOCX, or other data sources.
+2. Extract headings, section order, pages, tables, code blocks, and meaningful structural elements.
+3. Build a structural tree from the document title down to sections/subsections.
+4. Create the title node from the title and abstract/description.
+5. Create section nodes from the heading path and a summary or key concepts.
+6. Split each section's content into passages based on token limits and semantic boundaries.
+7. Attach `document_id`, `revision_id`, `section_id`, `parent_id`, `heading_path`, page range, and tenant to each node.
+8. Generate embeddings and write the nodes to the corresponding vector store or index.
 
-Với Markdown, parser có thể dùng heading `#`, `##`, `###` để xây cây. Với PDF, cần giữ page number và thứ tự đọc; tài liệu nhiều cột hoặc có bảng cần parser hiểu layout. Với code, ranh giới class/method quan trọng hơn việc cắt đều theo ký tự.
+For Markdown, a parser can use `#`, `##`, `###` headings to construct the tree. For PDFs, preserve page numbers and reading order; multi-column layouts or tables require a layout-aware parser. For code, class/method boundaries matter more than fixed character splitting.
 
-Không nên tạo section summary bằng cách chỉ lấy vài câu đầu nếu phần quan trọng nằm ở cuối. Có thể dùng metadata enricher hoặc LLM để tạo summary, nhưng phải gắn `content_kind = GENERATED_SUMMARY`, lưu revision của summary và kiểm tra nó được tạo từ đúng source revision.
+Do not generate a section summary by simply taking the first few sentences if key details appear at the end. You can use a metadata enricher or LLM to generate summaries, but you must set `content_kind = GENERATED_SUMMARY`, record the summary's revision, and verify it was generated from the right source revision.
 
-Ví dụ tạo ba loại node với metadata scalar:
+Example creating the three node types with scalar metadata:
 
 ```java
 import java.util.List;
@@ -186,8 +186,8 @@ String sectionId = revisionId + ":section-3-1";
 
 Document titleNode = new Document(
         revisionId + ":title",
-        "Hướng dẫn vận hành nền tảng thanh toán. "
-                + "Tài liệu bao gồm xác thực, xử lý lỗi API và khôi phục dịch vụ.",
+        "Payment Platform Operations Guide. "
+                + "This document covers authentication, API error handling, and service recovery.",
         Map.of(
                 "node_level", "title",
                 "document_id", "OPS-HANDBOOK",
@@ -200,16 +200,16 @@ Document titleNode = new Document(
 
 Document sectionNode = new Document(
         sectionId,
-        "Hướng dẫn vận hành nền tảng thanh toán. "
-                + "Xử lý lỗi API > HTTP 429. "
-                + "Mục này mô tả rate limit, Retry-After và backoff.",
+        "Payment Platform Operations Guide. "
+                + "API Error Handling > HTTP 429. "
+                + "This section describes rate limits, Retry-After, and backoff.",
         Map.of(
                 "node_level", "section",
                 "document_id", "OPS-HANDBOOK",
                 "revision_id", revisionId,
                 "section_id", sectionId,
                 "parent_id", revisionId,
-                "heading_path", "Xử lý lỗi API > HTTP 429",
+                "heading_path", "API Error Handling > HTTP 429",
                 "tenant_id", "tenant-42",
                 "status", "PUBLISHED",
                 "content_kind", "GENERATED_SUMMARY"
@@ -218,16 +218,16 @@ Document sectionNode = new Document(
 
 Document passageNode = new Document(
         sectionId + ":chunk-0001",
-        "Xử lý lỗi API > HTTP 429 > Retry-After\n"
-                + "Khi response có header Retry-After, client phải chờ đủ "
-                + "thời gian được chỉ định trước khi gửi lại request.",
+        "API Error Handling > HTTP 429 > Retry-After\n"
+                + "When the response includes a Retry-After header, the client must wait "
+                + "the specified duration before resending the request.",
         Map.of(
                 "node_level", "passage",
                 "document_id", "OPS-HANDBOOK",
                 "revision_id", revisionId,
                 "section_id", sectionId,
                 "parent_id", sectionId,
-                "heading_path", "Xử lý lỗi API > HTTP 429 > Retry-After",
+                "heading_path", "API Error Handling > HTTP 429 > Retry-After",
                 "source_ref", "repo://runbooks/payment-api",
                 "document_version", "4",
                 "page_start", 18,
@@ -242,13 +242,13 @@ Document passageNode = new Document(
 vectorStore.add(List.of(titleNode, sectionNode, passageNode));
 ```
 
-Ví dụ rút gọn minh họa quan hệ metadata; trong pipeline thật, `tenant_id`, `status`, version và `source_ref` phải lấy từ catalog hoặc hệ thống nghiệp vụ tin cậy. Summary cần được đánh dấu riêng để không bị nhầm với đoạn trích nguyên văn. `section_id` nên chứa hoặc ánh xạ đến revision để không trỏ passage của revision mới vào section của revision cũ.
+This simplified example illustrates the metadata relationships; in a production pipeline, `tenant_id`, `status`, version, and `source_ref` must come from a trusted catalog or business system. Summaries should be tagged separately so they are not confused with verbatim source excerpts. `section_id` should include or map to the revision so passages from a new revision never link to a section from an older revision.
 
-## 7. Truy xuất ba tầng bằng Spring AI VectorStore
+## 7. Three-Tier Retrieval with Spring AI VectorStore
 
-Spring AI cung cấp `VectorStore`, `SearchRequest`, `FilterExpressionBuilder` và `DocumentRetriever` để xây dựng các bước truy xuất. `VectorStoreDocumentRetriever` dựng sẵn thực hiện semantic search với topK, similarity threshold và metadata filter. Tuy nhiên, Spring AI không cung cấp sẵn một class chuyên dụng tự động thực hiện toàn bộ chuỗi title → section → passage. Có thể triển khai chiến lược đó bằng một `DocumentRetriever` tùy chỉnh.
+Spring AI provides `VectorStore`, `SearchRequest`, `FilterExpressionBuilder`, and `DocumentRetriever` to build retrieval steps. The built-in `VectorStoreDocumentRetriever` performs semantic search with topK, similarity threshold, and metadata filters. However, Spring AI does not provide a dedicated built-in class that automatically runs the entire title → section → passage chain. You can implement that strategy with a custom `DocumentRetriever`.
 
-Với một vector store chung, mỗi bước dùng `node_level` để chọn đúng loại node:
+With a shared vector store, each step uses `node_level` to target the right node type:
 
 ```java
 import java.util.List;
@@ -342,13 +342,13 @@ public class HierarchicalSearchSteps {
 }
 ```
 
-Ví dụ dùng `revision_id` từ title node để giới hạn section, sau đó dùng `section_id` từ section node để giới hạn passage. Mỗi tầng vẫn lọc theo `tenant_id` và `status`; không dựa vào filter của tầng trước để thay thế điều kiện bảo mật ở tầng sau.
+This example uses `revision_id` from title nodes to constrain sections, and then `section_id` from section nodes to constrain passages. Every tier still filters by `tenant_id` and `status`; never rely on an earlier tier's filter to replace security checks in subsequent tiers.
 
-`FilterExpressionBuilder.in(...)` nhận danh sách giá trị. Adapter vector store cần hỗ trợ phép `IN` và metadata field tương ứng; hãy kiểm thử với backend thật. Nếu backend không hỗ trợ hoặc giới hạn số phần tử trong `IN`, có thể dùng collection riêng, truy vấn theo batch hoặc một retriever dùng catalog để lấy tập ID phù hợp.
+`FilterExpressionBuilder.in(...)` accepts a list of values. Your vector store adapter must support the `IN` operator and the corresponding metadata fields; test this against your actual backend. If the backend does not support `IN` or caps the number of elements in `IN`, you can use separate collections, batched queries, or a retriever backed by a catalog to resolve the eligible ID set.
 
-## 8. Tích hợp thành DocumentRetriever tùy chỉnh
+## 8. Packaging as a Custom DocumentRetriever
 
-Để dùng chiến lược nhiều tầng trong Modular RAG, có thể triển khai interface `DocumentRetriever`. Interface này nhận một `Query` và trả về `List<Document>`, nên có thể đóng gói cả ba lần search trong một thành phần.
+To use the multi-tier strategy in Modular RAG, you can implement the `DocumentRetriever` interface. This interface takes a `Query` and returns `List<Document>`, allowing all three search steps to be encapsulated in a single component.
 
 ```java
 import java.util.List;
@@ -412,9 +412,9 @@ public final class HierarchicalDocumentRetriever implements DocumentRetriever {
 }
 ```
 
-`authenticatedTenantId` là `Supplier` do ứng dụng cung cấp để đọc tenant từ security context hoặc dịch vụ phân quyền phía server. Không lấy tenant từ câu hỏi, metadata do người dùng tải lên hoặc ID node do model tự tạo. Nếu retriever chạy trên executor bất đồng bộ, phải bảo đảm security context được truyền đúng hoặc truyền một ngữ cảnh truy cập đã xác thực một cách tường minh.
+`authenticatedTenantId` is an application-provided `Supplier` that reads the tenant from the server-side security context or authorization service. Never extract the tenant from the user question, user-uploaded metadata, or model-generated node IDs. If the retriever runs on an asynchronous executor, ensure the security context is propagated properly or pass an authenticated access context explicitly.
 
-Gắn custom retriever vào `RetrievalAugmentationAdvisor`:
+Attach the custom retriever to `RetrievalAugmentationAdvisor`:
 
 ```java
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
@@ -431,193 +431,193 @@ RetrievalAugmentationAdvisor hierarchicalRagAdvisor(
 }
 ```
 
-Advisor sẽ dùng retriever này trong giai đoạn retrieval rồi chuyển các passage trả về sang bước augmentation. Nếu ứng dụng cần giữ thêm title hoặc section summary trong context, hãy bổ sung một `DocumentPostProcessor` hoặc formatter riêng để thêm thông tin cha đã chọn; không mặc định đưa mọi node summary vào như bằng chứng gốc.
+The advisor invokes this retriever during the retrieval phase and passes the returned passages to the augmentation step. If your application also needs title or section summaries in the context, add a `DocumentPostProcessor` or custom formatter to include selected parent details; do not treat every summary node as raw source evidence by default.
 
-## 9. Chọn topK ở từng tầng
+## 9. Choosing topK at Each Tier
 
-Mỗi tầng có mục tiêu và mật độ dữ liệu khác nhau. `topK` cần được đặt riêng:
+Each tier has a different goal and data density. `topK` needs to be tuned separately:
 
-| Tầng | Ví dụ topK ban đầu | Câu hỏi thiết kế |
+| Tier | Initial topK Example | Design Question |
 | --- | ---: | --- |
-| Tiêu đề | 3–8 tài liệu | Cần bao nhiêu tài liệu để không bỏ sót nguồn có thẩm quyền? |
-| Mục | 8–20 mục | Mỗi tài liệu cần mở rộng bao nhiêu mục? |
-| Passage | 20–50 đoạn | Cần bao nhiêu đoạn trước rerank để đủ coverage? |
-| Context cuối | 4–12 đoạn | Bao nhiêu đoạn vừa đủ để trả lời trong ngân sách token? |
+| Title | 3–8 documents | How many documents are needed so authoritative sources are not missed? |
+| Section | 8–20 sections | How many sections should be expanded across the selected documents? |
+| Passage | 20–50 passages | How many passages are needed before reranking to achieve sufficient coverage? |
+| Final context | 4–12 passages | How many passages are enough to answer within the token budget? |
 
-Đây chỉ là điểm bắt đầu để benchmark, không phải giá trị chuẩn. Với kho nhỏ, topK thấp có thể đủ. Với tài liệu dài, câu hỏi nhiều phần hoặc các mục gần giống nhau, cần tăng candidate ở tầng tương ứng.
+These are starting points for benchmarking, not universal defaults. For a small corpus, lower `topK` values may suffice. For long documents, multi-part questions, or similar sections, increase candidates at the corresponding tier.
 
-Một quy tắc hữu ích là giữ recall cao ở các tầng trên, sau đó dùng reranker và context selection để tăng precision ở tầng cuối. Nếu title retrieval chỉ giữ một tài liệu nhưng tài liệu đúng đứng thứ hai, toàn bộ section và passage của tài liệu đúng sẽ không bao giờ được tìm. Sai lầm ở tầng đầu lan xuống mọi tầng sau.
+A useful rule of thumb is to favor high recall at the upper tiers, then use rerankers and context selection to improve precision at the final tier. If title retrieval keeps only one document while the correct document ranks second, none of the correct document's sections or passages will ever be retrieved. An error at the first tier cascades down to every subsequent tier.
 
-## 10. Ngưỡng similarity và score ở từng tầng
+## 10. Similarity Thresholds and Scores at Each Tier
 
-Không nên mặc định một similarity threshold dùng tốt cho cả title, section và passage:
+Do not assume a single similarity threshold works equally well for titles, sections, and passages:
 
-- Title node thường chứa summary ngắn, khái quát; score có thể phân bố khác passage.
-- Section node chứa heading và summary, có thể gần query về chủ đề nhưng không chứa câu trả lời cụ thể.
-- Passage node chứa văn bản chi tiết; score phụ thuộc độ dài, cách chia chunk và nội dung lân cận.
+- Title nodes typically contain short, broad summaries; score distributions differ from passages.
+- Section nodes contain headings and summaries, which may match the query topically without containing the exact answer.
+- Passage nodes contain detailed text; scores depend on length, chunking strategy, and surrounding content.
 
-Hãy hiệu chuẩn threshold riêng cho từng tầng bằng tập truy vấn có nhãn. Nếu threshold ở title quá cao, tài liệu đúng bị loại ngay từ đầu. Nếu threshold ở passage quá thấp, nhiều đoạn không liên quan đi vào reranker và làm tăng chi phí.
+Calibrate thresholds per tier using a labeled evaluation query set. If the title threshold is too high, the right document is dropped immediately. If the passage threshold is too low, many irrelevant chunks enter the reranker and drive up cost.
 
-Không so sánh trực tiếp score của title node với score passage node nếu chưa chứng minh chúng cùng phân phối và cùng ý nghĩa. Dùng score để xếp hạng trong từng tầng; sau khi lấy passage, có thể rerank tập cuối bằng một mô hình chung hoặc tiêu chí nghiệp vụ.
+Do not directly compare a title node score with a passage node score unless you have verified they share the same distribution and meaning. Use scores to rank within each tier; after retrieving passages, you can rerank the final candidate set using a unified model or business criteria.
 
-## 11. Bổ sung ngữ cảnh cha và đoạn lân cận
+## 11. Enriching with Parent Context and Neighboring Passages
 
-Kết quả passage thường cần một phần ngữ cảnh xung quanh để tránh cắt mất điều kiện. Sau khi tìm được passage, ứng dụng có thể mở rộng theo hai cách:
+Retrieved passages often need surrounding context to avoid cutting off important conditions. After finding a passage, the application can expand it in two ways:
 
-1. **Lấy metadata cha**: bổ sung `heading_path`, tiêu đề mục, tiêu đề tài liệu và source version để mô hình hiểu vị trí của đoạn.
-2. **Lấy passage lân cận**: lấy chunk trước/sau cùng `section_id` dựa trên `chunk_index`, nếu chúng cần thiết để hiểu định nghĩa hoặc ngoại lệ.
+1. **Fetch parent metadata**: include `heading_path`, section title, document title, and source version so the model knows where the snippet sits.
+2. **Fetch neighboring passages**: retrieve preceding/following chunks sharing the same `section_id` based on `chunk_index`, when needed to understand definitions or exceptions.
 
-Ví dụ, passage được tìm thấy nói “client phải chờ theo giá trị header”. Chunk liền trước có thể định nghĩa `Retry-After`, chunk liền sau nêu giới hạn retry. Gộp một vài đoạn lân cận có thể tạo bằng chứng đầy đủ hơn.
+For example, a retrieved passage says "the client must wait according to the header value." The preceding chunk might define `Retry-After`, and the next chunk might state the retry cap. Merging a few adjacent passages produces more complete evidence.
 
-Không nên tự động đưa toàn bộ section vào prompt. Hãy giới hạn số passage lân cận, loại nội dung trùng, giữ page/section citation và kiểm tra tổng token. Nếu cần mở rộng lân cận, có thể dùng một truy vấn metadata theo `section_id` và `chunk_index` hoặc lấy từ kho tài liệu gốc/catalog; vector similarity không phải công cụ tốt nhất để lấy đoạn liền kề theo thứ tự.
+Avoid automatically stuffing the entire section into the prompt. Cap the number of neighboring passages, deduplicate overlapping text, preserve page/section citations, and check the total token budget. To expand neighbors, use a metadata query by `section_id` and `chunk_index` or fetch from the original document store/catalog; vector similarity is not the best tool for retrieving adjacent sequential chunks.
 
-## 12. Fallback khi tầng cha không tìm thấy kết quả
+## 12. Fallbacks When Upper Tiers Find No Results
 
-Truy xuất nhiều tầng có một rủi ro lớn: nếu tầng tiêu đề chọn sai hoặc không trả kết quả, tầng mục và passage không có cơ hội tìm bằng chứng đúng. Cần thiết kế fallback có kiểm soát:
+Multi-tier retrieval carries one major risk: if the title tier picks the wrong document or returns nothing, the section and passage tiers never get a chance to find the right evidence. Design controlled fallbacks:
 
-| Tình huống | Fallback gợi ý |
+| Situation | Recommended Fallback |
 | --- | --- |
-| Không tìm được title node | Chạy direct passage retrieval với filter tenant/status bắt buộc |
-| Có title nhưng không tìm được section | Tìm passage trong revision đã chọn hoặc chạy direct passage search |
-| Có section nhưng không tìm được passage | Mở rộng sang section cha/con lân cận hoặc tìm trực tiếp trong revision |
-| Kết quả quá ít | Tăng topK ở đúng tầng hoặc giảm threshold sau khi đánh giá; không bỏ filter bảo mật |
-| Query có ID hoặc tên section chính xác | Có thể dùng metadata lookup trực tiếp thay vì chỉ dựa vào vector similarity |
+| No title node found | Run direct passage retrieval with mandatory tenant/status filters |
+| Title found, no section found | Search passages within the selected revisions or run direct passage search |
+| Section found, no passage found | Expand to sibling/parent sections or search directly within the revision |
+| Too few results | Increase topK at the appropriate tier or lower the threshold after evaluation; never drop security filters |
+| Query contains an exact ID or section name | Use direct metadata lookup instead of relying solely on vector similarity |
 
-Fallback direct passage search giúp khôi phục recall khi bước coarse retrieval bỏ lỡ node cha. Có thể chạy song song nhánh hierarchical và direct retrieval rồi hợp nhất, loại trùng theo ID và rerank. Tuy nhiên, phải giữ cùng tenant, ACL, trạng thái và revision policy trên mọi nhánh.
+A direct passage search fallback helps recover recall when coarse retrieval misses a parent node. You can run hierarchical and direct retrieval branches in parallel, then merge, deduplicate by ID, and rerank. However, every branch must enforce the exact same tenant, ACL, status, and revision policies.
 
-Không nên âm thầm bỏ qua điều kiện `tenant_id`, `status` hoặc thời gian hiệu lực để lấy đủ kết quả. Nếu không có bằng chứng trong phạm vi được phép, trả về context rỗng và xử lý theo chính sách abstention của hệ thống.
+Never silently drop `tenant_id`, `status`, or effective-date constraints just to get enough results. If no evidence exists within the authorized scope, return an empty context and follow the system's abstention policy.
 
-## 13. Bảo toàn quyền truy cập ở mọi tầng
+## 13. Preserving Access Control Across Every Tier
 
-Mọi node title, section và passage đều là một bản ghi riêng trong vector store. Việc lọc ở tầng title không tự động bảo vệ các truy vấn section và passage, đặc biệt khi các truy vấn đó dùng chung index.
+Every title, section, and passage node is a separate record in the vector store. Filtering at the title tier does not automatically protect section and passage queries, especially when they share an index.
 
-Ở mỗi tầng, luôn áp dụng:
+At every tier, always enforce:
 
-- `tenant_id` lấy từ security context phía server.
-- ACL hoặc access group phù hợp với người dùng hiện tại.
-- `status = PUBLISHED` hoặc trạng thái được policy cho phép.
-- Revision đang có hiệu lực tại thời điểm truy vấn.
-- Phạm vi sản phẩm, môi trường hoặc phân loại dữ liệu nếu nghiệp vụ yêu cầu.
-- Parent IDs chỉ được lấy từ kết quả retrieval đã được kiểm tra quyền.
+- `tenant_id` resolved from the server-side security context.
+- ACLs or access groups matching the current user.
+- `status = PUBLISHED` or policy-approved statuses.
+- Revision active at query time.
+- Product, environment, or data-classification scope if required by the business domain.
+- Parent IDs sourced exclusively from retrieval results that already passed authorization checks.
 
-Không nhận `revision_id`, `section_id` hoặc `tenant_id` từ prompt rồi dùng trực tiếp làm filter. ID cha–con được chọn bởi backend sau khi áp dụng điều kiện bảo mật. Khi mở citation hoặc tài liệu nguồn, API tài liệu vẫn phải kiểm tra quyền lần nữa.
+Never accept `revision_id`, `section_id`, or `tenant_id` from the prompt and apply them directly as filters. Parent–child IDs are selected by the backend after applying security filters. When opening a citation or source document, the document API must re-verify permissions as well.
 
-Nếu dùng nhiều index riêng, cần bảo đảm mọi index có cùng chính sách tenant/ACL và quá trình xóa hoặc thu hồi tài liệu cập nhật tất cả các tầng. Một title node còn tồn tại trong khi passage đã bị xóa có thể khiến pipeline tìm ra tài liệu không còn bằng chứng.
+If using multiple separate indexes, ensure every index enforces the same tenant/ACL policy and that document deletions or revocations update all tiers. A leftover title node whose passages were deleted can cause the pipeline to select a document that no longer has evidence.
 
-## 14. Quản lý version và đồng bộ cây tài liệu
+## 14. Version Management and Document Tree Synchronization
 
-Khi tài liệu thay đổi, có thể heading được đổi tên, mục được chuyển vị trí hoặc chunk được chia lại. Các quan hệ cha–con cũ sẽ không còn đúng nếu chỉ upsert nội dung mà không đồng bộ ID và metadata.
+When a document changes, headings may be renamed, sections moved, or chunks re-split. Stale parent–child links will break if you merely upsert content without synchronizing IDs and metadata.
 
-Một quy trình cập nhật nên:
+An update workflow should:
 
-1. Tạo `revision_id` mới từ document version hoặc checksum.
-2. Parse lại cây heading và tạo lại title/section/passage nodes.
-3. Tạo ID node có chứa revision để không ghi đè nhầm revision cũ.
-4. Ghi các node mới vào vùng staging hoặc index mới.
-5. Kiểm tra số lượng node, parent IDs, section IDs và khả năng truy xuất theo từng tầng.
-6. Chuyển revision active trong catalog sau khi kiểm tra thành công.
-7. Xóa hoặc retire toàn bộ node của revision cũ theo retention policy.
+1. Generate a new `revision_id` from the document version or checksum.
+2. Re-parse the heading tree and regenerate title/section/passage nodes.
+3. Build node IDs containing the revision so older revisions are not overwritten accidentally.
+4. Write the new nodes to a staging area or new index.
+5. Validate node counts, parent IDs, section IDs, and retrieval across every tier.
+6. Switch the active revision in the catalog once validation passes.
+7. Delete or retire all nodes of the old revision according to the retention policy.
 
-Nếu dùng một index chung, filter `revision_id` và `status` phải nhất quán. Nếu dùng index riêng theo tầng, chỉ chuyển active khi tất cả index đã sẵn sàng; nếu không, truy vấn có thể tìm title revision mới nhưng section index vẫn chỉ có dữ liệu cũ.
+When using a shared index, `revision_id` and `status` filters must remain consistent. When using separate per-tier indexes, switch the active revision only after all indexes are ready; otherwise, a query could match a new title revision while the section index still holds stale data.
 
-## 15. Tối ưu hiệu năng và chi phí
+## 15. Optimizing Performance and Cost
 
-Mỗi tầng bổ sung một lượt embedding query và vector search. Nếu truy xuất tuần tự ba tầng, latency tổng gần bằng tổng thời gian của từng lượt, cộng thời gian xử lý ID và filter. Đổi lại, tập ứng viên ở tầng passage nhỏ hơn so với tìm toàn kho.
+Each tier adds a query embedding step and a vector search. When three tiers run sequentially, total latency roughly equals the sum of each search plus ID handling and filtering overhead. In exchange, the candidate pool at the passage tier is smaller than searching the entire corpus.
 
-Các yếu tố cần cân bằng:
+Trade-offs to balance:
 
-- **Số node ở từng tầng**: title/section thường ít hơn passage; tạo quá nhiều summary node có thể làm index phình lên.
-- **TopK**: topK tầng đầu quyết định độ phủ; topK passage quyết định lượng candidate cần rerank.
-- **Số lần search**: ba lượt search tuần tự có thể tăng latency; dùng cache cho title/section summary nếu query hoặc revision lặp lại.
-- **Filter index**: backend cần index metadata field như `node_level`, `tenant_id`, `revision_id`, `section_id` để filter hiệu quả.
-- **Embedding**: title/section summary có thể được embed một lần khi ingest; chỉ query embedding và passage retrieval chạy theo request.
-- **Fallback**: chỉ chạy direct passage search khi cần, hoặc chạy song song nếu latency là yêu cầu quan trọng và tài nguyên cho phép.
-- **Reranking**: chỉ rerank candidate passage sau khi đã giới hạn theo mục; không gửi toàn bộ passage của các tài liệu được chọn vào model.
+- **Node counts per tier**: titles/sections are normally far fewer than passages; creating too many summary nodes can bloat the index.
+- **TopK**: upper-tier topK drives coverage; passage topK drives the candidate count sent to reranking.
+- **Number of searches**: three sequential searches increase latency; cache title/section lookups when queries or revisions repeat.
+- **Filter indexing**: the backend needs indexes on metadata fields like `node_level`, `tenant_id`, `revision_id`, and `section_id` to filter efficiently.
+- **Embeddings**: title/section summaries can be embedded once at ingest time; only query embedding and passage retrieval run per request.
+- **Fallback**: run direct passage search only when needed, or run in parallel if latency is critical and resources permit.
+- **Reranking**: rerank only candidate passages after section filtering; never send every passage from selected documents to the reranker.
 
-Một số hệ thống có thể lấy title candidates và section candidates bằng metadata lookup hoặc search engine, rồi chỉ dùng vector search ở tầng passage. Đây cũng là truy xuất phân cấp; không bắt buộc cả ba tầng đều dùng embedding.
+Some systems retrieve title and section candidates via metadata lookup or a search engine, using vector search only at the passage tier. This is still hierarchical retrieval; all three tiers do not have to use embeddings.
 
-## 16. Đánh giá chất lượng từng tầng
+## 16. Evaluating Quality at Each Tier
 
-Không chỉ đo Recall@K ở kết quả cuối. Cần biết tầng nào làm mất tài liệu đúng:
+Do not measure only Recall@K on final results. You need to know which tier dropped the right document:
 
-| Tầng | Chỉ số cần đo | Câu hỏi đánh giá |
+| Tier | Metrics to Measure | Evaluation Question |
 | --- | --- | --- |
-| Title retrieval | Document Recall@K, MRR | Tài liệu chứa bằng chứng có được chọn không? |
-| Section retrieval | Section Recall@K, parent coverage | Mục chứa bằng chứng có nằm trong các section được chọn không? |
-| Passage retrieval | Passage Recall@K, Precision@K, nDCG | Đoạn trả lời trực tiếp có được tìm thấy và xếp hạng tốt không? |
-| Context expansion | Context recall/precision, token count | Đoạn lân cận có bổ sung điều kiện cần thiết hay chỉ thêm nhiễu? |
-| Generation | Faithfulness, citation correctness, answer relevance | Câu trả lời có được các passage cuối hỗ trợ không? |
-| Operations | Latency p50/p95, số vector query, chi phí | Mức tăng chất lượng có xứng đáng với số tầng không? |
+| Title retrieval | Document Recall@K, MRR | Is the document containing the evidence selected? |
+| Section retrieval | Section Recall@K, parent coverage | Is the evidence section among the selected sections? |
+| Passage retrieval | Passage Recall@K, Precision@K, nDCG | Is the direct-answer passage found and ranked well? |
+| Context expansion | Context recall/precision, token count | Do neighboring passages add necessary conditions or just noise? |
+| Generation | Faithfulness, citation correctness, answer relevance | Is the answer supported by the final passages? |
+| Operations | Latency p50/p95, vector query count, cost | Is the quality gain worth the added tiers? |
 
-Tạo tập câu hỏi có nhãn gồm `document_id`, `revision_id`, `section_id` và `passage_id` chuẩn. Với mỗi câu hỏi, đo xem node đúng có xuất hiện ở từng tầng hay không. Nếu document recall cao nhưng section recall thấp, cần cải thiện nội dung embedding của section node hoặc tăng topK ở tầng section. Nếu section recall cao nhưng passage recall thấp, xem lại chunking, passage embedding và query.
+Build a labeled question set containing ground-truth `document_id`, `revision_id`, `section_id`, and `passage_id`. For each question, measure whether the right node appears at each tier. If document recall is high but section recall is low, improve section node embedding content or raise section topK. If section recall is high but passage recall is low, revisit chunking, passage embeddings, and query formulation.
 
-So sánh ít nhất ba cấu hình:
+Compare at least three configurations:
 
-1. Direct passage retrieval trên toàn index.
+1. Direct passage retrieval across the full index.
 2. Hierarchical title → section → passage.
-3. Hybrid: hierarchical retrieval cộng direct passage fallback.
+3. Hybrid: hierarchical retrieval plus direct passage fallback.
 
-Giữ cùng embedding model, filter, dữ liệu và bộ câu hỏi khi so sánh. Đo cả chất lượng và latency; một cấu hình có Recall@K tốt hơn nhưng latency tăng nhiều lần có thể không phù hợp với yêu cầu sản phẩm.
+Keep the embedding model, filters, dataset, and question set identical during comparison. Measure both quality and latency; a configuration with higher Recall@K but several times higher latency may not meet product requirements.
 
-## 17. Kiểm thử cấu trúc và retrieval
+## 17. Testing Structure and Retrieval
 
-Các test quan trọng gồm:
+Key tests include:
 
-| Ca kiểm thử | Dữ liệu | Kết quả mong đợi |
+| Test Case | Data | Expected Result |
 | --- | --- | --- |
-| Tài liệu có nhiều mục | Một title, nhiều section và passage | Mọi node có revision ID và parent ID đúng |
-| Heading lồng nhau | H1/H2/H3 hoặc section/subsection | `heading_path` phản ánh đúng thứ tự cha–con |
-| Passage trùng thuật ngữ | Hai mục có cùng từ khóa nhưng nội dung khác | Tầng section giới hạn đúng mục trước passage search |
-| Không có title match | Query không tìm được title node | Fallback direct passage theo policy |
-| Không có section match | Title có kết quả nhưng không có section | Fallback hoặc trả rỗng có kiểm soát |
-| Passage thiếu parent | Passage có `section_id` không tồn tại | Ingest validation phát hiện orphan node |
-| Revision mới | Cấu trúc mục thay đổi | Node mới trỏ đúng revision; node cũ không lọt vào retrieval |
-| Tenant isolation | Hai tenant có tài liệu tương tự | Mọi tầng chỉ trả node của tenant hiện tại |
-| ACL/status | Có draft, withdrawn và published | Chỉ node được phép xuất hiện ở cả ba tầng |
-| Metadata filter | Filter `IN` với nhiều revision/section IDs | Adapter trả đúng tập con; kiểm tra giới hạn backend |
-| Context expansion | Passage ở giữa một section | Chỉ lấy số chunk lân cận được cấu hình |
-| Citation | Passage được trả về từ cây tài liệu | Citation giữ document, version, page và heading path |
+| Multi-section document | One title, multiple sections and passages | Every node has accurate revision ID and parent ID |
+| Nested headings | H1/H2/H3 or section/subsection | `heading_path` reflects the exact parent–child order |
+| Passages sharing terms | Two sections with identical keywords but different meanings | Section tier narrows to the right section before passage search |
+| No title match | Query matches no title node | Direct passage fallback triggers per policy |
+| No section match | Title matches but no section matches | Controlled fallback or empty return |
+| Passage missing parent | Passage with a non-existent `section_id` | Ingestion validation detects the orphan node |
+| New revision | Section structure changes | New nodes point to the new revision; old nodes never leak into retrieval |
+| Tenant isolation | Two tenants with similar documents | Every tier returns only nodes of the current tenant |
+| ACL/status | Draft, withdrawn, and published items | Only authorized nodes appear across all three tiers |
+| Metadata filter | `IN` filter with multiple revision/section IDs | Adapter returns the correct subset; check backend limits |
+| Context expansion | Passage in the middle of a section | Only the configured number of neighbor chunks are fetched |
+| Citation | Passage returned from the document tree | Citation preserves document, version, page, and heading path |
 
-Nên có integration test với vector store adapter thực tế. Một `Filter.Expression` có thể portable ở API Spring AI nhưng cách index/filter và hiệu năng phụ thuộc backend. Kiểm tra cả trường hợp danh sách ID rỗng, nhiều ID, field thiếu và revision hết hiệu lực.
+Include integration tests against the real vector store adapter. A `Filter.Expression` is portable at the Spring AI API layer, but indexing/filtering semantics and performance depend on the backend. Test empty ID lists, large ID lists, missing fields, and expired revisions.
 
-## 18. Lỗi thường gặp
+## 18. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Tầng title không tìm thấy tài liệu đúng | Title node quá ngắn hoặc summary thiếu chủ đề | Embed title cùng abstract, domain keywords và mô tả |
-| Tìm đúng tài liệu nhưng sai mục | Section node chỉ chứa heading chung | Thêm heading path và summary nội dung mục |
-| Tầng passage trả rỗng | Section ID không đồng bộ hoặc filter sai kiểu | Kiểm tra metadata, parent ID và kiểu dữ liệu |
-| Chỉ có một số tài liệu được tìm | topK tầng đầu quá thấp | Đo document/section recall và tăng candidate ở tầng gây mất recall |
-| Kết quả passage mất điều kiện | Chunk cắt ngang heading, bảng hoặc đoạn giải thích | Chia theo cấu trúc và giữ heading path trong chunk |
-| Passage thuộc revision cũ | Filter chỉ dùng document ID, thiếu revision/status | Lọc theo revision active ở mọi tầng |
-| Rò rỉ dữ liệu giữa tenant | Chỉ lọc tenant ở tầng title | Áp dụng tenant/ACL ở mọi truy vấn tầng |
-| Index phình to | Lưu quá nhiều summary hoặc duplicate nodes | Chỉ tạo node cấp cao cần thiết, dùng ID ổn định và xóa revision cũ |
-| Latency tăng cao | Ba lượt search tuần tự và topK quá lớn | Cache tầng cha, giảm candidate, dùng fallback có điều kiện |
-| Citation chỉ có tên file | Không giữ page/section metadata | Bảo toàn provenance ở passage node và ánh xạ về nguồn gốc |
+| Title tier misses the right document | Title node is too short or summary lacks topic keywords | Embed title together with abstract, domain keywords, and description |
+| Right document found, wrong section | Section node contains only a generic heading | Include heading path and section content summary |
+| Passage tier returns empty | Section ID mismatch or filter type mismatch | Verify metadata, parent IDs, and data types |
+| Only a few documents are matched | Upper-tier topK is too low | Measure document/section recall and raise candidates at the bottleneck tier |
+| Passage results lose conditions | Chunk splits across headings, tables, or explanations | Split on structural boundaries and keep heading path in chunks |
+| Passages come from old revisions | Filter uses only document ID without revision/status | Filter by active revision at every tier |
+| Cross-tenant data leak | Tenant filtered only at the title tier | Enforce tenant/ACL on every tier query |
+| Index bloat | Storing too many summaries or duplicate nodes | Create only necessary upper-level nodes, use stable IDs, and purge old revisions |
+| High latency | Three sequential searches and oversized topK | Cache upper tiers, reduce candidates, apply conditional fallback |
+| Citation shows only file name | Page/section metadata not preserved | Preserve provenance on passage nodes and map back to the source |
 
-## 19. Quy trình triển khai đề xuất
+## 19. Recommended Implementation Workflow
 
-1. Xác định tài liệu có cấu trúc heading đủ rõ để phân cấp.
-2. Thiết kế metadata node level, document revision, section ID, parent ID và tenant.
-3. Parse heading tree từ nguồn; tạo title node và section node có nội dung embedding đủ ngữ nghĩa.
-4. Chia passage trong từng section, giữ heading path và vị trí nguồn.
-5. Lập chỉ mục theo một vector store chung hoặc các index riêng theo tầng.
-6. Xây title retrieval với filter tenant/status/revision policy.
-7. Dùng revision IDs đã chọn để tìm section nodes.
-8. Dùng section IDs đã chọn để tìm passage nodes.
-9. Mở rộng ngữ cảnh cha/lân cận có giới hạn, sau đó rerank và chọn context.
-10. Thiết kế direct passage fallback khi tầng cha không tìm thấy hoặc recall thấp.
-11. Kiểm thử tenant isolation, revision consistency, orphan node, filter semantics và citation.
-12. Đo recall từng tầng, chất lượng câu trả lời, latency và chi phí trên bộ câu hỏi chuẩn.
+1. Identify documents with clear enough heading structure to organize hierarchically.
+2. Design metadata for node level, document revision, section ID, parent ID, and tenant.
+3. Parse the heading tree from the source; build title and section nodes with rich semantic embedding content.
+4. Split passages within each section, preserving heading paths and source positions.
+5. Index into a shared vector store or separate per-tier indexes.
+6. Build title retrieval with tenant/status/revision policy filters.
+7. Use selected revision IDs to search section nodes.
+8. Use selected section IDs to search passage nodes.
+9. Perform bounded parent/neighbor context expansion, then rerank and select context.
+10. Design a direct passage fallback when upper tiers miss or yield low recall.
+11. Test tenant isolation, revision consistency, orphan nodes, filter semantics, and citations.
+12. Measure per-tier recall, answer quality, latency, and cost against a benchmark query set.
 
-Truy xuất nhiều tầng theo tiêu đề, mục rồi đoạn tận dụng cấu trúc sẵn có của tài liệu để thu hẹp không gian tìm kiếm. Khi mỗi node có ID và metadata cha–con rõ ràng, các tầng đều giữ filter bảo mật, và hệ thống đo recall ở từng bước, Spring AI RAG có thể tìm đúng vùng nội dung trước khi lấy passage làm bằng chứng cho câu trả lời.
+Multi-tier retrieval by title, section, and passage leverages existing document structure to narrow the search space. When every node carries clear IDs and parent–child metadata, all tiers enforce security filters, and the system tracks recall at each step, Spring AI RAG can pinpoint the right region before retrieving passages as evidence for the answer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): kiến trúc Modular RAG và extension point `DocumentRetriever`.
-- [Spring AI API — DocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/DocumentRetriever.html): hợp đồng nhận `Query` và trả `List<Document>` để triển khai retriever tùy chỉnh.
-- [Spring AI API — VectorStoreDocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html): truy xuất vector với topK, threshold và metadata filter.
-- [Spring AI API — SearchRequest.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html): cấu hình query, topK và `Filter.Expression`.
-- [Spring AI API — FilterExpressionBuilder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL cho điều kiện metadata, phép `IN` và kết hợp filter.
-- [Spring AI Reference — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter` và xử lý Document trước khi lập chỉ mục.
-- [Spring AI API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): ID, text và metadata của Document.
+- [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): Modular RAG architecture and the `DocumentRetriever` extension point.
+- [Spring AI API — DocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/DocumentRetriever.html): contract taking a `Query` and returning `List<Document>` for implementing custom retrievers.
+- [Spring AI API — VectorStoreDocumentRetriever](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/search/VectorStoreDocumentRetriever.html): vector retrieval with topK, threshold, and metadata filters.
+- [Spring AI API — SearchRequest.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.Builder.html): configuring query, topK, and `Filter.Expression`.
+- [Spring AI API — FilterExpressionBuilder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): DSL for metadata conditions, `IN` expressions, and filter composition.
+- [Spring AI Reference — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, and processing Documents before indexing.
+- [Spring AI API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): Document ID, text, and metadata.

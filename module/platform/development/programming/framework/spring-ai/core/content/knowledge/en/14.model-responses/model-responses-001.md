@@ -1,27 +1,27 @@
-# Cấu trúc ChatResponse, danh sách Generation và kết quả chính
+# ChatResponse Structure, Generation List, and Primary Result
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao kết quả từ `ChatModel` là một `ChatResponse` thay vì chỉ là chuỗi văn bản.
-- Nhận biết metadata ở cấp response và metadata ở cấp từng `Generation`.
-- Đọc danh sách `Generation`, nội dung `AssistantMessage` và kết quả chính bằng `getResult()`.
-- Phân biệt kết quả chính với toàn bộ các candidate được trả về.
-- Xử lý response rỗng, tool call, finish reason và usage theo khả năng của provider.
-- Viết service và kiểm thử dựa trên cấu trúc phản hồi thay vì giả định mọi lần gọi chỉ có một đoạn text.
+- Explain why the result from `ChatModel` is a `ChatResponse` rather than just a text string.
+- Recognize response-level metadata and per-`Generation` metadata.
+- Read the `Generation` list, `AssistantMessage` content, and the primary result using `getResult()`.
+- Distinguish the primary result from all returned candidates.
+- Handle empty responses, tool calls, finish reasons, and usage according to provider capabilities.
+- Write services and tests based on the response structure rather than assuming every call returns only a piece of text.
 
-## Vì sao cần hiểu cấu trúc `ChatResponse`?
+## Why Understand the `ChatResponse` Structure?
 
-Khi gọi một mô hình chat, ứng dụng thường quan tâm đến nội dung câu trả lời. Tuy nhiên, phản hồi còn có thể chứa nhiều candidate, thông tin model đã sử dụng, usage token, lý do kết thúc, metadata của từng generation hoặc dữ liệu phục vụ tool calling.
+When calling a chat model, an application usually cares about the answer content. However, the response can also contain multiple candidates, information about the model used, token usage, finish reason, per-generation metadata, or data for tool calling.
 
-Nếu chỉ lấy một chuỗi văn bản ngay sau lời gọi, ứng dụng sẽ bỏ qua những thông tin có ích cho việc kiểm soát chất lượng, chi phí và vận hành. Ví dụ, câu trả lời có thể bị dừng do chạm giới hạn token; một response có thể có nhiều candidate; hoặc assistant có thể yêu cầu gọi tool thay vì trả lời trực tiếp cho người dùng.
+If you only extract a text string immediately after the call, the application misses useful information for controlling quality, cost, and operations. For example, the answer might be cut off due to hitting a token limit; a response might contain multiple candidates; or the assistant might request a tool call instead of answering the user directly.
 
-Spring AI biểu diễn kết quả chat bằng `ChatResponse`. Đây là đối tượng phản hồi ở cấp cao, chứa danh sách các `Generation` và metadata chung của response. Mỗi `Generation` đại diện cho một kết quả được sinh ra, thường mang một `AssistantMessage` cùng metadata riêng.
+Spring AI represents the chat result using `ChatResponse`. This is the high-level response object containing a list of `Generation` objects and shared response metadata. Each `Generation` represents a generated result, typically carrying an `AssistantMessage` along with its own metadata.
 
-## Cấu trúc tổng quát của ChatResponse
+## Overall Structure of ChatResponse
 
-Có thể hình dung cấu trúc như sau:
+You can visualize the structure as follows:
 
 ```mermaid
 flowchart TD
@@ -34,21 +34,21 @@ flowchart TD
     D --> H[Generation metadata]
     E --> I[AssistantMessage output]
     E --> J[Generation metadata]
-    C --> K[Model, ID, usage và metadata chung]
+    C --> K[Model, ID, usage, and shared metadata]
 ```
 
-Các thành phần chính:
+Main components:
 
-| Thành phần | Vai trò | Nội dung thường gặp |
+| Component | Role | Common Contents |
 |---|---|---|
-| `ChatResponse` | Đại diện cho phản hồi của một lần gọi chat model. | Danh sách generation và metadata cấp response. |
-| `getResults()` | Trả về danh sách các generation. | Một hoặc nhiều `Generation`, tùy request và provider. |
-| `getResult()` | Truy cập generation đầu tiên như kết quả chính tiện dụng. | Một `Generation` hoặc không có kết quả nếu danh sách rỗng, tùy cách triển khai phiên bản. |
-| `Generation` | Đại diện cho một kết quả được sinh. | `AssistantMessage` và metadata riêng của generation. |
-| `getOutput()` | Lấy nội dung assistant của generation. | Text, tool call hoặc dữ liệu đầu ra khác mà API hỗ trợ. |
-| `getMetadata()` | Lấy metadata. | Ở cấp response có thông tin model/usage; ở cấp generation có thể có finish reason hoặc metadata provider. |
+| `ChatResponse` | Represents the response of a single chat model call. | List of generations and response-level metadata. |
+| `getResults()` | Returns the list of generations. | One or more `Generation` objects, depending on the request and provider. |
+| `getResult()` | Accesses the first generation as a convenient primary result. | A `Generation` or no result if the list is empty, depending on the version's implementation. |
+| `Generation` | Represents a single generated result. | `AssistantMessage` and generation-specific metadata. |
+| `getOutput()` | Gets the assistant content of the generation. | Text, tool calls, or other output data supported by the API. |
+| `getMetadata()` | Gets metadata. | At the response level, includes model/usage info; at the generation level, may include finish reason or provider metadata. |
 
-Tên lớp và package thường dùng trong Spring AI:
+Commonly used classes and packages in Spring AI:
 
 - `org.springframework.ai.chat.model.ChatResponse`
 - `org.springframework.ai.chat.model.Generation`
@@ -56,34 +56,34 @@ Tên lớp và package thường dùng trong Spring AI:
 - `org.springframework.ai.chat.metadata.ChatResponseMetadata`
 - `org.springframework.ai.chat.metadata.ChatGenerationMetadata`
 
-API có thể thay đổi giữa các release. Khi triển khai, hãy đối chiếu package và accessor với phiên bản Spring AI mà dự án đang dùng.
+The API may change across releases. When implementing, verify the packages and accessors against the Spring AI version your project uses.
 
-## `ChatResponse`: lớp bao ngoài phản hồi
+## `ChatResponse`: The Outer Response Wrapper
 
-`ChatResponse` là kết quả trả về từ lời gọi `ChatModel`. Nó chứa danh sách generation cùng metadata chung do adapter/provider cung cấp.
+`ChatResponse` is the result returned from a `ChatModel` call. It contains the list of generations along with shared metadata provided by the adapter/provider.
 
-Ví dụ gọi trực tiếp:
+Direct call example:
 
 ```java
 Prompt prompt = new Prompt(
-    new UserMessage("Giải thích ngắn gọn Spring Bean là gì.")
+    new UserMessage("Briefly explain what a Spring Bean is.")
 );
 
 ChatResponse response = chatModel.call(prompt);
 ```
 
-Đến đây, `response` chưa phải nội dung text. Muốn đọc câu trả lời, ứng dụng cần truy cập generation và output tương ứng. Muốn theo dõi model hoặc usage, ứng dụng đọc metadata ở cấp response.
+At this point, `response` is not yet text content. To read the answer, the application needs to access the generation and its corresponding output. To track the model or usage, the application reads metadata at the response level.
 
-Một response thành công cũng không bảo đảm có text để hiển thị. Model có thể trả tool call, response có thể không có generation, hoặc provider có thể trả nội dung không phù hợp với kỳ vọng của tác vụ. Vì vậy, cần kiểm tra cấu trúc trước khi sử dụng.
+Even a successful response does not guarantee there is text to display. The model might return a tool call, the response might have no generations, or the provider might return content that does not match the task's expectations. Therefore, check the structure before using it.
 
-## `Generation`: một kết quả được sinh
+## `Generation`: A Generated Result
 
-`Generation` là một phần tử trong danh sách `ChatResponse.getResults()`. Mỗi generation thường chứa:
+`Generation` is an element in the `ChatResponse.getResults()` list. Each generation typically contains:
 
-- **Output:** một `AssistantMessage` do model tạo ra.
-- **Metadata:** thông tin gắn với lần sinh đó, chẳng hạn finish reason hoặc dữ liệu provider cung cấp.
+- **Output:** an `AssistantMessage` created by the model.
+- **Metadata:** information attached to that generation, such as the finish reason or provider-supplied data.
 
-Ví dụ đọc generation đầu tiên:
+Example of reading the first generation:
 
 ```java
 Generation generation = response.getResult();
@@ -91,19 +91,19 @@ AssistantMessage output = generation.getOutput();
 String answer = output.getText();
 ```
 
-`getResult()` là accessor tiện dụng để lấy generation đầu tiên. Nếu ứng dụng cần duyệt tất cả candidate, hãy dùng `getResults()`.
+`getResult()` is a convenience accessor to retrieve the first generation. If the application needs to iterate through all candidates, use `getResults()`.
 
-Không nên coi `Generation` là một token hay một đoạn chunk của streaming. Một generation là một candidate/kết quả được sinh trong response đồng bộ. Chunk streaming là đơn vị dữ liệu đến theo thời gian trong một luồng, có vòng đời và API xử lý riêng.
+Do not confuse a `Generation` with a token or a streaming chunk. A generation is a generated candidate/result in a synchronous response. A streaming chunk is a unit of data arriving over time in a stream, with its own lifecycle and processing API.
 
-## Kết quả chính và `getResult()`
+## Primary Result and `getResult()`
 
-Trong trường hợp thông thường chỉ có một generation, `getResult()` giúp lấy kết quả mà không cần truy cập danh sách bằng index:
+In the common case where there is only one generation, `getResult()` retrieves the result without accessing the list by index:
 
 ```java
 ChatResponse response = chatModel.call(prompt);
 
 if (response.getResults().isEmpty()) {
-    throw new IllegalStateException("Model không trả về generation nào");
+    throw new IllegalStateException("Model did not return any generations");
 }
 
 Generation primaryGeneration = response.getResult();
@@ -111,13 +111,13 @@ AssistantMessage primaryOutput = primaryGeneration.getOutput();
 String answer = primaryOutput.getText();
 ```
 
-Ở đây, “kết quả chính” có nghĩa là generation đầu tiên theo thứ tự response và là kết quả mà API tiện dụng `getResult()` trả về. Không nên diễn giải nó thành “candidate tốt nhất” theo chất lượng hoặc độ đúng. Nếu provider trả nhiều candidate, thứ tự không tự chứng minh candidate đầu tiên là candidate phù hợp nhất với nghiệp vụ.
+Here, "primary result" means the first generation in response order and the result returned by the convenience API `getResult()`. Do not interpret it as the "best candidate" in terms of quality or correctness. If a provider returns multiple candidates, the ordering alone does not prove the first candidate is the most suitable for your business requirements.
 
-Khi ứng dụng chỉ cần nội dung văn bản, có thể lấy `getText()` sau khi đã kiểm tra output. Nếu response có tool call hoặc kiểu output khác, `getText()` có thể rỗng hoặc không chứa nội dung mà ứng dụng mong đợi. Hãy kiểm tra cả metadata/tool call khi use case có sử dụng công cụ.
+When the application only needs text content, you can call `getText()` after checking the output. If the response contains a tool call or another output type, `getText()` may be empty or not contain the content the application expects. Always check both metadata and tool calls when the use case involves tools.
 
-## Danh sách nhiều Generation
+## Multiple Generation List
 
-Một số API/provider cho phép yêu cầu nhiều candidate trong một lần gọi, thường qua tùy chọn tương tự `n`. Khi được hỗ trợ và cấu hình phù hợp, `ChatResponse.getResults()` có thể chứa nhiều `Generation`.
+Some APIs/providers allow requesting multiple candidates in a single call, often via an option similar to `n`. When supported and properly configured, `ChatResponse.getResults()` can contain multiple `Generation` objects.
 
 ```java
 List<Generation> generations = response.getResults();
@@ -130,37 +130,37 @@ for (int i = 0; i < generations.size(); i++) {
 }
 ```
 
-Danh sách có thể chứa một phần tử nếu provider/model không hỗ trợ nhiều candidate, hoặc request chỉ yêu cầu một kết quả. Không giả định tất cả adapter đều hỗ trợ `n` hay trả đúng số candidate được yêu cầu.
+The list may contain a single element if the provider/model does not support multiple candidates, or if the request only asked for one result. Do not assume all adapters support `n` or return the exact number of candidates requested.
 
-Nếu ứng dụng thực sự cần chọn một candidate trong nhiều kết quả, hãy xác định tiêu chí lựa chọn rõ ràng. Ví dụ, với output có cấu trúc, có thể parse từng candidate rồi kiểm tra schema, enum và các điều kiện nghiệp vụ. Nếu nhiều candidate đều hợp lệ, có thể chọn theo quy tắc do ứng dụng định nghĩa hoặc đưa cho người dùng lựa chọn.
+If your application actually needs to select one candidate among multiple results, define clear selection criteria. For example, with structured output, you can parse each candidate and validate its schema, enums, and business rules. If multiple candidates are valid, you can pick one based on application-defined rules or let the user choose.
 
-Không chọn candidate chỉ dựa trên độ dài hoặc một đánh giá tự sinh không được kiểm chứng. Với tác vụ quan trọng, việc chọn candidate vẫn cần validation bằng dữ liệu và quy tắc có thẩm quyền.
+Do not select a candidate solely based on length or an unverified self-evaluation. For critical tasks, candidate selection still requires validation against authoritative data and rules.
 
-## Output là `AssistantMessage`
+## Output as `AssistantMessage`
 
-`Generation.getOutput()` trả về message của assistant. Đối với câu trả lời văn bản, nội dung thường được đọc qua `getText()`:
+`Generation.getOutput()` returns the assistant's message. For text answers, the content is usually read via `getText()`:
 
 ```java
 AssistantMessage assistantMessage = response.getResult().getOutput();
 String text = assistantMessage.getText();
 ```
 
-Tuy nhiên, assistant message có thể mang thêm thông tin như tool call hoặc metadata tùy API và provider. Vì vậy, không nên giả định mọi assistant message đều là một đoạn text hoàn chỉnh để hiển thị trực tiếp.
+However, an assistant message can carry additional information such as tool calls or metadata depending on the API and provider. Therefore, do not assume every assistant message is a complete text block ready to be displayed directly.
 
-Với tool calling, model có thể trả về một yêu cầu gọi công cụ. Ứng dụng cần nhận diện tool call, kiểm tra quyền và tham số, thực thi callback hoặc service tương ứng, rồi gửi kết quả tool trở lại vòng hội thoại. Tool call là yêu cầu do assistant tạo, chưa phải kết quả thực thi.
+With tool calling, the model can return a request to invoke a tool. The application must detect the tool call, verify permissions and parameters, execute the corresponding callback or service, and send the tool result back into the conversation loop. A tool call is a request created by the assistant, not an execution result.
 
-Với structured output, nội dung assistant có thể chứa JSON hoặc cấu trúc mà converter chuyển sang kiểu Java. Sau khi chuyển đổi, ứng dụng vẫn phải kiểm tra dữ liệu. `AssistantMessage` chỉ là lớp biểu diễn output, không xác nhận rằng dữ liệu hợp lệ về mặt nghiệp vụ.
+With structured output, the assistant content may contain JSON or a structure that a converter transforms into a Java type. After conversion, the application must still validate the data. `AssistantMessage` only represents the output; it does not certify that the data is valid for business use.
 
-## Metadata ở cấp ChatResponse
+## ChatResponse-Level Metadata
 
-`ChatResponse.getMetadata()` trả về metadata chung của response. Tùy provider và phiên bản adapter, metadata có thể chứa:
+`ChatResponse.getMetadata()` returns shared response metadata. Depending on the provider and adapter version, metadata may contain:
 
-- ID của response hoặc request từ provider.
-- Model thực tế được sử dụng.
-- Thông tin usage như token đầu vào, token đầu ra và tổng token.
-- Thông tin rate limit hoặc metadata khác nếu provider cung cấp.
+- Response or request ID from the provider.
+- The actual model used.
+- Usage information such as input tokens, output tokens, and total tokens.
+- Rate limit info or other metadata if provided by the provider.
 
-Ví dụ đọc metadata:
+Example of reading metadata:
 
 ```java
 ChatResponseMetadata metadata = response.getMetadata();
@@ -170,15 +170,15 @@ String modelName = metadata.getModel();
 Usage usage = metadata.getUsage();
 ```
 
-Các trường có thể vắng mặt hoặc không được provider hỗ trợ. Không nên giả định `usage` luôn có giá trị, nhất là với streaming hoặc adapter chưa ánh xạ đầy đủ metadata. Tên accessor của `Usage` cũng có thể khác giữa các phiên bản; hãy kiểm tra API release đang dùng trước khi ghi metric token.
+Fields may be absent or unsupported by the provider. Do not assume `usage` is always present, especially with streaming or adapters that do not map all metadata. Accessor names on `Usage` may also vary across versions; verify the API for your release before recording token metrics.
 
-Metadata hữu ích cho quan sát vận hành. Ví dụ, response ID giúp liên kết log ứng dụng với thông tin hỗ trợ từ provider; model name giúp xác định model thực tế; usage hỗ trợ ước lượng chi phí. Tránh log toàn bộ prompt hoặc dữ liệu người dùng chỉ để ghi nhận metadata.
+Metadata is useful for operational observability. For example, the response ID helps correlate application logs with provider support records; the model name identifies the actual model used; and usage helps estimate costs. Avoid logging full prompts or user data just to record metadata.
 
-## Metadata ở cấp Generation
+## Generation-Level Metadata
 
-Mỗi generation có thể có metadata riêng. Một thông tin quan trọng là finish reason: lý do model dừng sinh nội dung.
+Each generation can have its own metadata. One important piece of information is the finish reason: why the model stopped generating content.
 
-Ví dụ truy cập theo API metadata của phiên bản đang dùng:
+Example of accessing it according to the metadata API of your version:
 
 ```java
 ChatGenerationMetadata generationMetadata =
@@ -187,111 +187,111 @@ ChatGenerationMetadata generationMetadata =
 String finishReason = generationMetadata.getFinishReason();
 ```
 
-Các giá trị finish reason phụ thuộc provider. Những trường hợp thường gặp gồm:
+Finish reason values depend on the provider. Common cases include:
 
-| Ý nghĩa | Diễn giải |
+| Meaning | Interpretation |
 |---|---|
-| Hoàn tất bình thường | Model kết thúc câu trả lời theo điều kiện thông thường. |
-| Chạm giới hạn | Đầu ra có thể bị cắt do giới hạn token hoặc giới hạn dịch vụ. |
-| Yêu cầu gọi tool | Model kết thúc lượt để ứng dụng thực thi công cụ. |
-| Bị lọc hoặc từ chối | Provider/model áp dụng chính sách an toàn hoặc bộ lọc nội dung. |
-| Khác hoặc không rõ | Adapter không cung cấp lý do hoặc provider có mã riêng. |
+| Normal completion | The model finished the answer under normal conditions. |
+| Limit reached | Output may be truncated due to token limits or service limits. |
+| Tool call requested | The model ended its turn so the application can execute a tool. |
+| Filtered or refused | The provider/model applied a safety policy or content filter. |
+| Other or unknown | The adapter did not provide a reason or the provider uses a custom code. |
 
-Không nên so sánh finish reason bằng một tập chuỗi cố định rồi giả định mọi provider dùng cùng giá trị. Hãy ánh xạ mã provider thành trạng thái nội bộ nếu ứng dụng cần logic nhất quán giữa nhiều model.
+Do not compare finish reasons against a fixed set of strings assuming every provider uses the same values. Map provider codes to internal statuses if the application needs consistent logic across multiple models.
 
-Nếu finish reason cho biết đầu ra bị giới hạn, ứng dụng có thể thông báo kết quả chưa đầy đủ hoặc đề nghị chia nhỏ tác vụ. Không nên âm thầm sử dụng một bản tóm tắt bị cắt như thể đã hoàn thành.
+If the finish reason indicates the output was limited, the application can notify the user of an incomplete result or suggest breaking the task down. Do not silently use a truncated summary as if it were complete.
 
-## Đọc nội dung và metadata một cách an toàn
+## Safely Reading Content and Metadata
 
-Một service có thể tách việc lấy text khỏi việc kiểm tra response:
+A service can separate text extraction from response validation:
 
 ```java
 public String extractPrimaryText(ChatResponse response) {
     if (response == null || response.getResults().isEmpty()) {
-        throw new AiEmptyResponseException("Model không trả về kết quả");
+        throw new AiEmptyResponseException("Model returned no results");
     }
 
     Generation generation = response.getResult();
     if (generation == null || generation.getOutput() == null) {
-        throw new AiEmptyResponseException("Generation không có assistant output");
+        throw new AiEmptyResponseException("Generation has no assistant output");
     }
 
     String text = generation.getOutput().getText();
     if (text == null || text.isBlank()) {
-        throw new AiEmptyResponseException("Model không trả về nội dung văn bản");
+        throw new AiEmptyResponseException("Model returned no text content");
     }
 
     return text;
 }
 ```
 
-`AiEmptyResponseException` là exception do ứng dụng định nghĩa. Đoạn code minh họa cách kiểm tra null/rỗng trước khi dùng text. Với tác vụ hỗ trợ tool calling hoặc multimodal, không nên coi output không có text là lỗi ngay lập tức; hãy phân loại output theo loại nội dung mà use case mong đợi.
+`AiEmptyResponseException` is an application-defined exception. The code snippet illustrates null/empty checks before using text. For tasks that support tool calling or multimodality, do not immediately treat output without text as an error; classify the output according to the content type expected by the use case.
 
-Lời gọi provider cũng có thể thất bại bằng exception do timeout, lỗi xác thực, rate limit hoặc lỗi mạng. Những lỗi này thường được xử lý ở tầng service/resilience; không phải tất cả đều được biểu diễn thành một `ChatResponse` có trạng thái lỗi.
+Provider calls can also fail by throwing exceptions due to timeouts, authentication errors, rate limits, or network errors. These failures are usually handled at the service/resilience layer; not all of them are represented as a `ChatResponse` with an error status.
 
-## Dùng ChatClient khi cần ChatResponse đầy đủ
+## Using ChatClient When You Need Full ChatResponse
 
-`ChatClient` có thể trả nội dung đơn giản bằng `.content()`. Khi cần metadata hoặc toàn bộ danh sách generation, dùng `.chatResponse()`:
+`ChatClient` can return simple content using `.content()`. When you need metadata or the entire generation list, use `.chatResponse()`:
 
 ```java
 ChatResponse response = chatClient.prompt()
-    .user("Nêu ba điểm cần chú ý khi dùng Spring Bean.")
+    .user("List three key points when using Spring Beans.")
     .call()
     .chatResponse();
 
 if (response.getResults().isEmpty()) {
-    throw new AiEmptyResponseException("Không có generation");
+    throw new AiEmptyResponseException("No generations available");
 }
 
 String answer = response.getResult().getOutput().getText();
 String model = response.getMetadata().getModel();
 ```
 
-`.content()` thuận tiện khi chỉ cần nội dung chính. `.chatResponse()` phù hợp khi service cần usage, model, response ID, finish reason hoặc nhiều candidate. Chọn API theo dữ liệu mà tầng nghiệp vụ thực sự cần.
+`.content()` is convenient when you only need the main content. `.chatResponse()` is suitable when the service needs usage, model, response ID, finish reason, or multiple candidates. Choose the API based on the data the business layer actually needs.
 
-## Sự khác nhau giữa response đồng bộ và streaming
+## Differences Between Synchronous Response and Streaming
 
-`ChatResponse` thường được xử lý sau khi lời gọi đồng bộ hoàn tất. Với streaming, ứng dụng nhận các phần kết quả theo thời gian qua luồng reactive, ví dụ `Flux` từ `ChatClient.stream()` hoặc `ChatModel.stream()`.
+`ChatResponse` is typically processed after a synchronous call completes. With streaming, the application receives partial results over time through a reactive stream, such as a `Flux` from `ChatClient.stream()` or `ChatModel.stream()`.
 
-Không nên nhầm danh sách `Generation` trong một response hoàn chỉnh với danh sách chunk của một stream. Một chunk có thể chỉ chứa một phần nội dung; metadata và usage có thể chỉ xuất hiện ở event cuối hoặc không được provider hỗ trợ. Nếu cần tổng hợp thành response cuối, phải dùng cơ chế streaming phù hợp với phiên bản Spring AI.
+Do not confuse the `Generation` list in a completed response with the chunks in a stream. A chunk may contain only part of the content; metadata and usage may only appear in the final event or not be supported by the provider. If you need to aggregate into a final response, you must use the streaming mechanism appropriate for your Spring AI version.
 
-## Kiểm thử ChatResponse
+## Testing ChatResponse
 
-Unit test có thể tạo hoặc mock `ChatResponse` với các generation mẫu để kiểm tra cách service xử lý:
+Unit tests can construct or mock a `ChatResponse` with sample generations to verify how the service handles:
 
-- Response có một generation với text hợp lệ.
-- Response có nhiều generation và service chọn đúng candidate theo chính sách.
-- Response không có generation.
-- Generation không có output hoặc text rỗng.
-- Output chứa tool call thay vì câu trả lời văn bản.
-- Metadata không có usage hoặc model ID.
-- Finish reason cho biết nội dung bị giới hạn hoặc model yêu cầu gọi tool.
-- Provider ném exception do timeout, rate limit hoặc lỗi xác thực.
+- A response with one generation containing valid text.
+- A response with multiple generations where the service selects the right candidate according to policy.
+- A response with no generations.
+- A generation with no output or empty text.
+- Output containing a tool call instead of a text answer.
+- Metadata missing usage or model ID.
+- A finish reason indicating truncated content or a tool call request.
+- The provider throwing an exception due to timeout, rate limit, or authentication error.
 
-Ví dụ kiểm thử không nên so sánh nguyên văn câu trả lời do model sinh trong integration test. Thay vào đó, kiểm tra cấu trúc response, trạng thái finish, trường bắt buộc và tiêu chí nghiệp vụ. Với unit test, dùng fixture response cố định để kiểm tra logic xử lý của ứng dụng.
+Test examples should not compare model-generated answers verbatim in integration tests. Instead, check response structure, finish status, required fields, and business criteria. For unit tests, use fixed response fixtures to test application processing logic.
 
-Khi cần xác minh metadata thực tế, chạy integration test riêng với provider/model đang triển khai. Metadata có thể khác nhau theo adapter, nên fixture của một provider không đại diện cho tất cả provider.
+When you need to verify real metadata, run separate integration tests against the deployed provider/model. Metadata can differ across adapters, so a fixture from one provider does not represent all providers.
 
-## Quan sát và xử lý lỗi trong môi trường thật
+## Observability and Error Handling in Production
 
-Các trường metadata có thể hỗ trợ ghi nhận:
+Metadata fields can support logging and monitoring:
 
-- Provider và model thực tế.
-- Response ID hoặc request ID.
-- Token usage và chi phí ước tính nếu có đủ dữ liệu.
-- Finish reason và số lượng generation.
-- Thời gian xử lý, loại lỗi và số lần retry.
+- Actual provider and model.
+- Response ID or request ID.
+- Token usage and estimated cost if sufficient data is available.
+- Finish reason and generation count.
+- Processing latency, error types, and retry counts.
 
-Kết hợp các trường này với request ID nội bộ để theo dõi một lời gọi qua controller, service và provider. Không ghi API key, header xác thực hoặc toàn bộ dữ liệu nhạy cảm vào log.
+Combine these fields with an internal request ID to trace a call across controller, service, and provider. Do not log API keys, authorization headers, or full sensitive user data.
 
-Nếu response không có generation, ứng dụng cần xử lý theo use case: thử lại có giới hạn khi lỗi có thể tạm thời, chuyển review khi dữ liệu không đủ hoặc trả lỗi phù hợp. Nếu provider trả lỗi kỹ thuật bằng exception, hãy phân loại lỗi trước khi quyết định retry. Không retry vô hạn và không chuyển lỗi nội bộ nguyên văn cho người dùng.
+If a response has no generations, the application should handle it according to the use case: retry with limits when the error may be transient, route to review when data is insufficient, or return an appropriate error. If the provider reports technical errors via exceptions, classify the error before deciding to retry. Never retry indefinitely and never forward raw internal errors directly to the user.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `ChatResponse` là đối tượng phản hồi gồm danh sách `Generation` và metadata chung.
-- `Generation` chứa `AssistantMessage` output cùng metadata riêng của kết quả được sinh.
-- `getResults()` trả danh sách candidate; `getResult()` là cách tiện dụng để lấy generation đầu tiên.
-- Kết quả chính không đồng nghĩa candidate tốt nhất; nếu có nhiều candidate, ứng dụng cần tiêu chí chọn rõ ràng.
-- `AssistantMessage.getText()` lấy nội dung văn bản khi output thực sự là text; tool call và output khác cần được xử lý theo loại.
-- Metadata cấp response có thể chứa model, ID và usage; metadata cấp generation có thể chứa finish reason.
-- Kiểm tra response rỗng, output rỗng, metadata vắng mặt và exception provider trước khi dùng kết quả trong nghiệp vụ.
+- `ChatResponse` is the response object containing a list of `Generation` objects and shared metadata.
+- `Generation` contains the `AssistantMessage` output along with generation-specific metadata.
+- `getResults()` returns the list of candidates; `getResult()` is a convenient way to get the first generation.
+- Primary result does not mean best candidate; if there are multiple candidates, the application needs clear selection criteria.
+- `AssistantMessage.getText()` retrieves text content when the output is actually text; tool calls and other outputs must be handled by type.
+- Response-level metadata may contain model, ID, and usage; generation-level metadata may contain finish reason.
+- Check for empty responses, empty outputs, missing metadata, and provider exceptions before using results in business logic.

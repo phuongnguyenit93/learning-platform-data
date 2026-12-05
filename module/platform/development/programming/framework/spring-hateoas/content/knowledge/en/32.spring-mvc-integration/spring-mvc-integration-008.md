@@ -1,29 +1,29 @@
-# MockMvc với HATEOAS
+# MockMvc with HATEOAS
 
-Khi controller Spring MVC trả về `EntityModel`, `CollectionModel` hoặc `PagedModel`, response HTTP không chỉ chứa dữ liệu mà còn có link và metadata hypermedia. Kiểm thử controller vì vậy cần xác nhận cả status code, header content negotiation, payload và các quan hệ link được serialize. `MockMvc` cho phép gửi request qua Spring MVC `DispatcherServlet` trong môi trường kiểm thử mà không cần khởi động HTTP server thật.
+When a Spring MVC controller returns `EntityModel`, `CollectionModel`, or `PagedModel`, the HTTP response contains not only data but also hypermedia links and metadata. Testing the controller therefore requires verifying status codes, content negotiation headers, payloads, and serialized link relations. `MockMvc` lets you dispatch requests through Spring MVC's `DispatcherServlet` in a test environment without starting a real HTTP server.
 
-Với Spring HATEOAS, test thường yêu cầu media type cụ thể như `application/hal+json` hoặc `application/prs.hal-forms+json`, sau đó kiểm tra cấu trúc `_links`, `_embedded`, `page` hoặc `_templates`. Kiểm tra đúng media type rất quan trọng: một object Java có thể chứa link trong bộ nhớ, nhưng nếu converter không serialize bằng hypermedia format phù hợp, client sẽ không nhận được representation như hợp đồng API mong đợi.
+With Spring HATEOAS, tests typically request a specific media type such as `application/hal+json` or `application/prs.hal-forms+json`, and then assert the structure of `_links`, `_embedded`, `page`, or `_templates`. Checking the exact media type is crucial: a Java object may hold links in memory, yet if the converter does not serialize using the right hypermedia format, clients will not receive the representation expected by the API contract.
 
-## 1. MockMvc kiểm thử điều gì?
+## 1. What does MockMvc test?
 
-`MockMvc` mô phỏng luồng xử lý request của Spring MVC: mapping controller, argument resolver, validation, exception handler, message converter và serialization. Nó phù hợp để kiểm thử:
+`MockMvc` simulates Spring MVC's request processing pipeline: controller mapping, argument resolvers, validation, exception handlers, message converters, and serialization. It is well suited for testing:
 
-- Endpoint được chọn theo path, HTTP method, `consumes` và `produces`.
-- Query parameter và path variable được bind đúng.
-- Controller trả status code và header phù hợp.
-- `EntityModel` được serialize thành representation có `_links`.
-- `CollectionModel` được serialize với `_embedded` và link collection.
-- `PagedModel` có metadata trang và link điều hướng.
-- Affordance được biểu diễn khi client yêu cầu media type hỗ trợ nó.
-- Lỗi như `404`, `400`, `406` hoặc `415` tuân theo hợp đồng API.
+- Endpoint selection by path, HTTP method, `consumes`, and `produces`.
+- Correct binding of query parameters and path variables.
+- Controller status codes and response headers.
+- `EntityModel` serialization into a representation with `_links`.
+- `CollectionModel` serialization with `_embedded` and collection links.
+- `PagedModel` serialization with page metadata and navigation links.
+- Affordances rendered when the client requests a media type that supports them.
+- Error responses such as `404`, `400`, `406`, or `415` adhering to the API contract.
 
-MockMvc chạy trong cùng JVM và không mở cổng mạng. Nó kiểm tra tích hợp Spring MVC, nhưng không thay thế kiểm thử end-to-end qua reverse proxy, TLS, load balancer hoặc môi trường triển khai thực tế.
+MockMvc runs inside the same JVM without opening a network port. It verifies Spring MVC integration, but does not replace end-to-end testing across reverse proxies, TLS, load balancers, or real deployment environments.
 
-## 2. Chuẩn bị controller trả về EntityModel
+## 2. Preparing a controller that returns EntityModel
 
-Giả sử API có endpoint đọc đơn hàng. Controller trả về `EntityModel<OrderRepresentation>` thay vì chỉ trả DTO để response có thể mang link điều hướng.
+Suppose an API has an endpoint to read an order. The controller returns `EntityModel<OrderRepresentation>` instead of a plain DTO so the response can carry navigation links.
 
-DTO biểu diễn:
+Representation DTO:
 
 ```java
 import java.util.UUID;
@@ -35,7 +35,7 @@ public record OrderRepresentation(UUID id, String status, UUID customerId) {
 }
 ```
 
-Kiểu domain được dùng trong ví dụ có thể là một record đơn giản:
+The domain type used in the example can be a simple record:
 
 ```java
 import java.util.UUID;
@@ -44,7 +44,7 @@ record Order(UUID id, String status, UUID customerId) {
 }
 ```
 
-Request DTO và service contract rút gọn:
+Abridged request DTO and service contract:
 
 ```java
 import java.util.List;
@@ -64,7 +64,7 @@ interface OrderService {
 }
 ```
 
-Assembler tạo representation và link:
+Assembler building the representation and links:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -137,13 +137,13 @@ class OrderController {
 }
 ```
 
-`OrderService`, `UpdateOrderRequest` và `CustomerController` là các thành phần domain/application giả định. Trong dự án thực tế, dùng kiểu dữ liệu và service đang có. Điểm quan trọng là assembler dùng `linkTo(methodOn(...))` để tạo URI từ mapping controller; test có thể kiểm tra link sau khi Spring serialize model.
+`OrderService`, `UpdateOrderRequest`, and `CustomerController` are illustrative domain/application components. In a real project, use your existing data types and services. The key point is that the assembler uses `linkTo(methodOn(...))` to build URIs from controller mappings; tests can then verify links after Spring serializes the model.
 
-Trong ví dụ, `CustomerController` cần có handler `one(UUID id)` được ánh xạ đến `/customers/{id}` để `methodOn(CustomerController.class).one(...)` tạo được link relation `customer`.
+In this example, `CustomerController` must have a `one(UUID id)` handler mapped to `/customers/{id}` so `methodOn(CustomerController.class).one(...)` can generate the `customer` link relation.
 
-## 3. Cấu hình test với SpringBootTest và MockMvc
+## 3. Configuring tests with SpringBootTest and MockMvc
 
-Khi cần kiểm tra cấu hình MVC, Jackson và Spring HATEOAS cùng hoạt động, có thể khởi tạo application context đầy đủ:
+When you need to verify that MVC, Jackson, and Spring HATEOAS work together, you can load the full application context:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -160,15 +160,15 @@ class OrderControllerHateoasTestSkeleton {
 }
 ```
 
-`@SpringBootTest` nạp cấu hình ứng dụng; `@AutoConfigureMockMvc` đăng ký `MockMvc` mà không khởi động server. Đây là lựa chọn phù hợp khi cần kiểm tra cả auto-configuration của Spring Boot và converter hypermedia.
+`@SpringBootTest` loads the application configuration; `@AutoConfigureMockMvc` registers `MockMvc` without starting a server. This is ideal when testing both Spring Boot auto-configuration and hypermedia converters.
 
-Nếu chỉ muốn kiểm tra một controller, có thể dùng `@WebMvcTest(OrderController.class)`. Khi đó, cung cấp các dependency bị loại khỏi slice bằng mock bean và import assembler/cấu hình HATEOAS cần thiết. Test slice chạy nhanh hơn nhưng cần chú ý rằng mọi cấu hình hypermedia tùy biến của ứng dụng phải được đưa vào context test.
+If you only want to test a single controller, you can use `@WebMvcTest(OrderController.class)`. In that case, provide mock beans for dependencies excluded from the slice and import the required assembler and HATEOAS configuration. Slice tests run faster, but ensure any custom hypermedia configuration in the application is included in the test context.
 
-Với Spring Framework 6.2 trở lên có thể dùng `@MockitoBean` để thay service bằng Mockito mock. Ở các phiên bản Spring Boot cũ hơn, dự án thường dùng `@MockBean`.
+With Spring Framework 6.2 and later, you can use `@MockitoBean` to replace a service with a Mockito mock. In older Spring Boot versions, projects commonly use `@MockBean`.
 
-## 4. Kiểm tra response HAL và self link
+## 4. Testing HAL responses and self links
 
-Ví dụ test dùng `@MockitoBean` để cung cấp đơn hàng cố định:
+Example test using `@MockitoBean` to provide a fixed order:
 
 ```java
 import java.util.UUID;
@@ -221,20 +221,20 @@ class OrderControllerHateoasTest {
 }
 ```
 
-`CUSTOMER_ID` là fixture UUID được khai báo trong test; `Order` là record domain minh họa ở phần trước. Nếu dùng Spring Framework trước 6.2, thay `@MockitoBean` bằng cơ chế mock bean mà phiên bản Spring Boot của dự án hỗ trợ.
+`CUSTOMER_ID` is a UUID fixture declared in the test; `Order` is the illustrative domain record from earlier. If using Spring Framework prior to 6.2, replace `@MockitoBean` with the mock bean mechanism supported by your project's Spring Boot version.
 
-Test kiểm tra cả payload và link. `contentTypeCompatibleWith(...)` xác nhận response dùng media type HAL tương thích; JSONPath xác nhận link được serialize dưới `_links`. Không nên chỉ kiểm tra object trả về từ assembler trong unit test, vì lỗi converter hoặc content negotiation chỉ xuất hiện ở tầng MVC.
+The test verifies both payload and links. `contentTypeCompatibleWith(...)` confirms the response uses a compatible HAL media type; JSONPath confirms the links are serialized under `_links`. Avoid checking only the object returned by the assembler in unit tests, because converter or content negotiation issues only surface at the MVC layer.
 
-## 5. Phân biệt Accept và Content-Type trong test
+## 5. Distinguishing Accept and Content-Type in tests
 
-Đối với GET, client thường gửi `Accept` để yêu cầu media type response:
+For GET requests, clients typically send `Accept` to request the response media type:
 
 ```java
 mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .accept(MediaTypes.HAL_JSON));
 ```
 
-Đối với POST hoặc PUT có request body, test cần chỉ rõ `Content-Type` của body và `Accept` của response:
+For POST or PUT requests with a request body, the test must specify both the body's `Content-Type` and the response's `Accept`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -245,23 +245,23 @@ mockMvc.perform(put("/orders/{id}", ORDER_ID)
         .contentType(MediaType.APPLICATION_JSON)
         .accept(MediaTypes.HAL_JSON)
         .content("""
-                {"note":"Giao hàng sau 17 giờ"}
+                {"note":"Deliver after 5 PM"}
                 """));
 ```
 
-`Content-Type` cho MVC biết converter nào đọc request body; `Accept` cho biết client muốn nhận response ở định dạng nào. Không nhầm hai header này khi kiểm tra endpoint ghi dữ liệu.
+`Content-Type` tells MVC which converter reads the request body; `Accept` tells the server which format the client wants for the response. Do not confuse these two headers when testing write endpoints.
 
-Nếu controller khai báo `consumes = application/json` và `produces` gồm HAL, test nên gửi đúng cả hai header để kiểm tra đường đi thành công. Các request thiếu hoặc gửi sai media type có thể được kiểm tra riêng ở phần lỗi content negotiation.
+If the controller declares `consumes = application/json` and `produces` includes HAL, tests should send both headers to verify the happy path. Requests missing or sending an incorrect media type can be tested separately in content negotiation error tests.
 
-## 6. Kiểm tra CollectionModel và embedded relation
+## 6. Testing CollectionModel and embedded relations
 
-Một endpoint collection có thể trả `CollectionModel<EntityModel<OrderRepresentation>>`. HAL serialize các phần tử trong `_embedded`; tên relation của collection nên được định nghĩa rõ để client không phụ thuộc tên class Java.
+A collection endpoint can return `CollectionModel<EntityModel<OrderRepresentation>>`. HAL serializes elements inside `_embedded`; the collection relation name should be explicitly defined so clients do not depend on Java class names.
 
-Relation collection được khai báo ngay trên DTO representation:
+The collection relation is declared directly on the representation DTO:
 
-`OrderRepresentation` đã khai báo `@Relation(itemRelation = "order", collectionRelation = "orders")` ở phần controller. Annotation này giúp tên `_embedded.orders` ổn định ngay cả khi tên class representation được đổi.
+`OrderRepresentation` already declared `@Relation(itemRelation = "order", collectionRelation = "orders")` in the controller section. This annotation keeps `_embedded.orders` stable even if the representation class name changes.
 
-Controller tạo collection model:
+Controller building the collection model:
 
 ```java
 import java.util.List;
@@ -284,9 +284,9 @@ CollectionModel<EntityModel<OrderRepresentation>> all() {
 }
 ```
 
-Trong method trên, controller cần inject `OrderService` và `OrderModelAssembler`; các import `EntityModel` và `linkTo`/`methodOn` được dùng như các phần trước.
+In the method above, the controller needs `OrderService` and `OrderModelAssembler` injected; imports for `EntityModel` and `linkTo`/`methodOn` follow the earlier sections.
 
-Test collection:
+Testing the collection:
 
 ```java
 mockMvc.perform(get("/orders/all").accept(MediaTypes.HAL_JSON))
@@ -296,13 +296,13 @@ mockMvc.perform(get("/orders/all").accept(MediaTypes.HAL_JSON))
         .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Nếu ứng dụng cấu hình `RelProvider` riêng, hãy kiểm tra relation thực tế do provider đó tạo.
+If the application configures a custom `RelProvider`, verify the actual relation produced by that provider.
 
-## 7. Kiểm tra PagedModel và pagination links
+## 7. Testing PagedModel and pagination links
 
-Với kết quả phân trang, `PagedResourcesAssembler` chuyển `Page<T>` thành `PagedModel`. MockMvc có thể kiểm tra metadata trang và các link điều hướng:
+For paginated results, `PagedResourcesAssembler` converts `Page<T>` into `PagedModel`. MockMvc can assert page metadata and navigation links:
 
-Endpoint phân trang dùng collection root `/orders`:
+Paginated endpoint using the collection root `/orders`:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -331,13 +331,13 @@ mockMvc.perform(get("/orders")
         .andExpect(jsonPath("$._links.next.href").exists());
 ```
 
-Để link `next` xuất hiện, test cần có nhiều hơn hai phần tử phù hợp. Khi chỉ có một trang, `next` không được mong đợi. Nên kiểm tra thêm rằng link `next` giữ lại filter và sort đang áp dụng, tránh client chuyển sang tập kết quả khác khi điều hướng.
+For the `next` link to appear, the test needs more than two matching elements. When there is only one page, `next` is not expected. You should also verify that the `next` link preserves the active filters and sorting so clients do not jump to a different result set while navigating.
 
-Không nên khẳng định link `prev` tồn tại ở trang đầu hoặc link `next` tồn tại ở trang cuối. Sự hiện diện của chúng phụ thuộc metadata trang và trạng thái collection.
+Do not assert that a `prev` link exists on the first page or that a `next` link exists on the last page. Their presence depends on page metadata and collection state.
 
-## 8. Kiểm tra affordance với HAL-FORMS
+## 8. Testing affordances with HAL-FORMS
 
-Nếu API công bố affordance và client yêu cầu HAL-FORMS, test cần yêu cầu đúng media type:
+If the API exposes affordances and clients request HAL-FORMS, tests must request the corresponding media type:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -350,13 +350,13 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .andExpect(jsonPath("$._templates").exists());
 ```
 
-Test giả định assembler đã gắn affordance vào link, ví dụ `PUT` để cập nhật đơn hàng. `_templates` là phần HAL-FORMS dùng để công bố thao tác và input metadata. Tên template, property và cấu trúc chi tiết cần được kiểm tra theo hợp đồng ứng dụng; không nên hard-code tên template mặc định nếu ứng dụng đã đặt tên riêng.
+The test assumes the assembler attached an affordance to the link, such as `PUT` to update the order. `_templates` is the HAL-FORMS section used to expose operations and input metadata. Template names, properties, and detailed structures must be asserted against the application's contract; avoid hardcoding default template names if the application defines custom ones.
 
-HAL cơ bản chủ yếu biểu diễn link và embedded resource. Nếu test cần xác nhận method, content type và các input property của affordance, hãy dùng media type hỗ trợ affordance như HAL-FORMS.
+Plain HAL primarily represents links and embedded resources. If a test needs to verify affordance methods, content types, and input properties, use an affordance-capable media type such as HAL-FORMS.
 
-## 9. Kiểm tra custom relation và CURIE
+## 9. Testing custom relations and CURIEs
 
-Nếu assembler gắn custom relation, test HAL có thể kiểm tra link xuất hiện dưới relation đã công bố. Khi dùng `CurieProvider`, custom relation có thể được rút gọn bằng namespace:
+If the assembler attaches custom relations, HAL tests can verify that links appear under the published relations. When using `CurieProvider`, custom relations can be shortened with a namespace:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -368,11 +368,11 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .andExpect(jsonPath("$._links['acme:payments'].href").exists());
 ```
 
-Đoạn test giả định đơn hàng fixture có payment và ứng dụng đăng ký CURIE prefix `acme`. Nếu không dùng CURIE, kiểm tra relation URI đầy đủ hoặc tên relation thực tế. Không nên phụ thuộc vào thứ tự phần tử trong mảng `curies`; hãy tìm phần tử theo `name` khi cần xác minh prefix.
+This test snippet assumes the fixture order has payments and the application registers the CURIE prefix `acme`. If not using CURIEs, verify the full relation URI or the actual relation name. Do not rely on element ordering inside the `curies` array; match elements by `name` when verifying prefixes.
 
-## 10. Kiểm tra content negotiation và lỗi
+## 10. Testing content negotiation and errors
 
-Khi controller giới hạn `produces`, request yêu cầu media type không được hỗ trợ có thể nhận `406 Not Acceptable`:
+When a controller restricts `produces`, requests asking for an unsupported media type can receive `406 Not Acceptable`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -382,7 +382,7 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .andExpect(status().isNotAcceptable());
 ```
 
-Khi handler giới hạn `consumes`, request gửi `Content-Type` không phù hợp có thể nhận `415 Unsupported Media Type`:
+When a handler restricts `consumes`, requests sending an incompatible `Content-Type` can receive `415 Unsupported Media Type`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -395,9 +395,9 @@ mockMvc.perform(put("/orders/{id}", ORDER_ID)
         .andExpect(status().isUnsupportedMediaType());
 ```
 
-Các kết quả này phụ thuộc mapping và message converter được cấu hình. Nếu endpoint cho phép wildcard hoặc có converter khác hỗ trợ media type, kết quả có thể khác. Hãy viết test theo hợp đồng `produces`/`consumes` thực tế.
+These results depend on configured mappings and message converters. If an endpoint allows wildcards or another converter supports the media type, results may differ. Write tests matching your actual `produces`/`consumes` contract.
 
-Có thể kiểm tra lỗi không tìm thấy resource:
+You can test resource-not-found errors:
 
 ```java
 given(orderService.getRequired(ORDER_ID))
@@ -408,11 +408,11 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
         .andExpect(status().isNotFound());
 ```
 
-Nếu API dùng `@ControllerAdvice` để trả error representation có hypermedia, hãy kiểm tra cả `Content-Type`, body lỗi và các link phù hợp. Không phải mọi error response đều cần link; chỉ công bố những liên kết có ý nghĩa trong ngữ cảnh lỗi.
+If the API uses `@ControllerAdvice` to return hypermedia error representations, assert `Content-Type`, error body, and appropriate links. Not every error response needs links; only expose links that are meaningful in the error context.
 
-## 11. Dùng @WebMvcTest cho controller slice
+## 11. Using @WebMvcTest for controller slices
 
-`@WebMvcTest` giới hạn application context vào thành phần web và phù hợp khi cần test controller nhanh. Ví dụ:
+`@WebMvcTest` restricts the application context to web components and works well when you need fast controller tests. For example:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -433,13 +433,13 @@ class OrderControllerSliceTest {
 }
 ```
 
-Nếu assembler phụ thuộc thêm bean hoặc ứng dụng có cấu hình HAL/CURIE tùy biến, import các thành phần cần thiết vào slice. Nếu slice test không có hypermedia message converter mà ứng dụng sử dụng, response có thể không serialize như khi chạy toàn bộ application context. Trong trường hợp đó, dùng `@SpringBootTest` để kiểm tra cấu hình đầy đủ hoặc cấu hình converter tường minh cho slice.
+If the assembler depends on additional beans or the application has custom HAL/CURIE configuration, import the necessary components into the slice. If the slice test lacks the hypermedia message converter used by the application, responses may not serialize the same way as in the full application context. In such cases, use `@SpringBootTest` to verify the complete configuration or explicitly configure converters for the slice.
 
-Không nên mock chính assembler khi mục tiêu của test là xác nhận link được tạo đúng. Mock service/repository để cô lập dữ liệu, nhưng để assembler và converter thật hoạt động trong request.
+Do not mock the assembler itself when the test's goal is to verify that links are generated correctly. Mock services/repositories to isolate data, but let the real assembler and converters execute during the request.
 
-## 12. Dùng standaloneSetup khi cần kiểm soát MVC tối thiểu
+## 12. Using standaloneSetup when minimal MVC control is needed
 
-`MockMvcBuilders.standaloneSetup(...)` tạo MockMvc trực tiếp từ controller mà không tải Spring application context:
+`MockMvcBuilders.standaloneSetup(...)` creates a MockMvc instance directly from a controller without loading a Spring application context:
 
 ```java
 import org.springframework.test.web.servlet.MockMvc;
@@ -450,30 +450,30 @@ MockMvc mockMvc = MockMvcBuilders
         .build();
 ```
 
-Cách này nhanh và phù hợp cho controller đơn giản, nhưng không tự động mang theo toàn bộ cấu hình Spring Boot, `WebMvcConfigurer`, exception handler, argument resolver hoặc HAL message converter của ứng dụng. Nếu test representation HATEOAS, cần đăng ký converter và cấu hình Jackson hypermedia tương ứng; nếu không, test có thể chỉ serialize DTO như JSON thông thường hoặc không xử lý được `EntityModel`.
+This approach is fast and suits simple controllers, but it does not automatically bring in Spring Boot configuration, `WebMvcConfigurer`, exception handlers, argument resolvers, or the application's HAL message converters. When testing HATEOAS representations, you must register the appropriate converters and Jackson hypermedia configuration; otherwise, tests may serialize DTOs as plain JSON or fail to handle `EntityModel`.
 
-Khi mục tiêu là kiểm tra hành vi tích hợp Spring HATEOAS, `@WebMvcTest` với cấu hình cần thiết hoặc `@SpringBootTest` thường phản ánh ứng dụng thật tốt hơn.
+When the goal is to verify Spring HATEOAS integration behavior, `@WebMvcTest` with the necessary configuration or `@SpringBootTest` usually reflects the real application much better.
 
-## 13. Kiểm tra link mà không khóa test vào hostname
+## 13. Testing links without locking tests to a hostname
 
-Link được tạo bởi `WebMvcLinkBuilder` có thể chứa scheme, host, port, context path và forwarded header. Một test chạy trên máy khác có thể tạo base URI khác nhau. Tránh so sánh toàn bộ URL nếu hostname không phải phần hợp đồng cần kiểm tra.
+Links generated by `WebMvcLinkBuilder` can include scheme, host, port, context path, and forwarded headers. A test running on another machine may produce a different base URI. Avoid asserting the entire URL if the hostname is not part of the contract under test.
 
-Ví dụ:
+For example:
 
 ```java
 .andExpect(jsonPath("$._links.self.href")
         .value(containsString("/orders/" + ORDER_ID)))
 ```
 
-Nếu cần kiểm tra chính xác base URI, cấu hình request host hoặc forwarded header trong test và kiểm tra riêng tình huống triển khai sau reverse proxy. Không thay đổi production URL chỉ để làm assertion test ổn định.
+If you need to verify exact base URIs, configure the request host or forwarded headers in the test and separately test deployment scenarios behind a reverse proxy. Do not modify production URLs merely to stabilize test assertions.
 
-Đối với custom relation, ưu tiên kiểm tra relation và sự hiện diện của `href`; đối với link pagination, kiểm tra query parameter quan trọng được giữ lại. Điều này giúp test tập trung vào hợp đồng hypermedia thay vì chi tiết triển khai không liên quan.
+For custom relations, prefer asserting the relation and presence of `href`; for pagination links, verify that essential query parameters are preserved. This keeps tests focused on the hypermedia contract rather than unrelated deployment details.
 
-## 14. Kiểm tra forwarded headers và context path
+## 14. Testing forwarded headers and context paths
 
-Ứng dụng có thể chạy dưới context path hoặc phía sau proxy. Khi đó, link tuyệt đối phải phản ánh địa chỉ công khai mà client dùng để gọi API. MockMvc có thể mô phỏng forwarded headers để kiểm tra cấu hình `ForwardedHeaderFilter` hoặc chiến lược xử lý forwarded header của ứng dụng.
+An application may run under a context path or behind a proxy. In that case, absolute links must reflect the public address clients use to call the API. MockMvc can simulate forwarded headers to verify `ForwardedHeaderFilter` configuration or the application's forwarded header handling strategy.
 
-Ví dụ request có header:
+Example request with headers:
 
 ```java
 mockMvc.perform(get("/orders/{id}", ORDER_ID)
@@ -485,58 +485,58 @@ mockMvc.perform(get("/orders/{id}", ORDER_ID)
                 .value(containsString("https://api.example.test/")));
 ```
 
-Header chỉ ảnh hưởng link nếu ứng dụng được cấu hình tin và xử lý forwarded header. Không nên tin header do client bất kỳ gửi trong production; proxy đáng tin cậy phải ghi đè hoặc loại bỏ các giá trị forwarded không đáng tin.
+Headers only affect links if the application is configured to trust and process forwarded headers. Do not trust headers sent by arbitrary clients in production; trusted proxies must overwrite or strip untrusted forwarded values.
 
-## 15. Chiến lược tổ chức bộ kiểm thử
+## 15. Strategy for organizing the test suite
 
-Một bộ test tốt nên chia trách nhiệm theo tầng:
+A well-structured test suite divides responsibilities across layers:
 
-| Loại test | Phạm vi | Điều cần xác nhận |
+| Test type | Scope | What to verify |
 | --- | --- | --- |
-| Unit test assembler | Java model trước serialization | Relation, `href`, điều kiện thêm link |
-| MVC slice test | Controller và web layer cần thiết | Mapping, validation, status, binding và HAL converter đã import |
-| MVC integration test | Application context đầy đủ với MockMvc | Content negotiation, converter, `_links`, `_embedded`, pagination và affordance |
-| End-to-end test | Ứng dụng chạy qua hạ tầng thật | Proxy, TLS, base URI, gateway và cache |
+| Assembler unit test | Java model before serialization | Relations, `href`, link-inclusion conditions |
+| MVC slice test | Controller and required web layer | Mappings, validation, status, binding, and imported HAL converters |
+| MVC integration test | Full application context with MockMvc | Content negotiation, converters, `_links`, `_embedded`, pagination, and affordances |
+| End-to-end test | Application running through real infrastructure | Proxy, TLS, base URI, gateway, and caching |
 
-Không cần lặp mọi assertion ở mọi tầng. Unit test tập trung logic assembler; MVC integration test xác nhận representation thực tế; end-to-end test kiểm tra các thành phần chỉ xuất hiện trong môi trường triển khai.
+There is no need to repeat every assertion at every layer. Unit tests focus on assembler logic; MVC integration tests verify actual representations; end-to-end tests verify components that only exist in deployed environments.
 
-## 16. Lỗi thường gặp
+## 16. Common pitfalls
 
-**Không đặt `Accept` trong request:** test có thể nhận JSON thông thường hoặc representation khác với định dạng hypermedia mong đợi. Hãy yêu cầu `MediaTypes.HAL_JSON` hoặc media type cần kiểm tra.
+**Omitting `Accept` in the request:** tests may receive plain JSON or a representation different from the expected hypermedia format. Explicitly request `MediaTypes.HAL_JSON` or the target media type.
 
-**Chỉ kiểm tra status 200:** endpoint có thể thành công nhưng link không được serialize. Kiểm tra `Content-Type`, `_links` và metadata liên quan.
+**Checking only status 200:** the endpoint may succeed without serializing links. Verify `Content-Type`, `_links`, and related metadata.
 
-**Dùng standaloneSetup mà quên converter:** cấu hình HATEOAS của ứng dụng không tự được tải. Đăng ký converter hoặc dùng Spring test context.
+**Using standaloneSetup without converters:** the application's HATEOAS configuration is not loaded automatically. Register converters or use a Spring test context.
 
-**Mock assembler trong test hypermedia:** test không còn kiểm tra logic tạo link. Hãy để assembler thật chạy và mock service/repository.
+**Mocking the assembler in hypermedia tests:** the test no longer verifies link-generation logic. Let the real assembler run and mock services/repositories instead.
 
-**Khẳng định `next` luôn tồn tại:** trang cuối không có link `next`. Chuẩn bị dữ liệu phù hợp với trang đang kiểm tra.
+**Asserting `next` always exists:** the last page has no `next` link. Prepare test data matching the page being verified.
 
-**Hard-code hostname trong assertion:** test dễ hỏng giữa môi trường. Kiểm tra path hoặc cấu hình base URI rõ ràng.
+**Hardcoding hostnames in assertions:** tests easily break across environments. Assert paths or configure the base URI explicitly.
 
-**Kiểm tra HAL-FORMS bằng HAL media type:** template affordance cần media type hỗ trợ như `MediaTypes.HAL_FORMS_JSON`.
+**Testing HAL-FORMS with the HAL media type:** affordance templates require a supporting media type such as `MediaTypes.HAL_FORMS_JSON`.
 
-**Bỏ qua lỗi content negotiation:** mapping `produces`/`consumes` có thể sai mà test happy path chưa phát hiện. Bổ sung test `406` và `415` theo hợp đồng.
+**Skipping content negotiation error cases:** `produces`/`consumes` mappings can be wrong without happy-path tests noticing. Add `406` and `415` tests per contract.
 
-## 17. Checklist kiểm thử MockMvc với HATEOAS
+## 17. MockMvc with HATEOAS testing checklist
 
-- Dùng `@SpringBootTest` hoặc `@WebMvcTest` theo phạm vi cần kiểm tra.
-- Đảm bảo HATEOAS message converter và Jackson hypermedia module được cấu hình trong test context.
-- Gửi `Accept` đúng media type.
-- Với request body, gửi đúng `Content-Type`.
-- Kiểm tra status code và `Content-Type` response.
-- Kiểm tra `self` link và các relation nghiệp vụ.
-- Kiểm tra `_embedded` và collection relation khi trả collection.
-- Kiểm tra `page` metadata và link điều hướng khi trả PagedModel.
-- Kiểm tra `_templates` khi test affordance bằng HAL-FORMS.
-- Kiểm tra lỗi `400`, `404`, `406` và `415` theo hợp đồng.
-- Tránh phụ thuộc hostname/port nếu chúng không phải một phần của hợp đồng.
-- Kiểm tra forwarded header ở test phù hợp và chỉ tin proxy đáng tin trong production.
-- Giữ assembler thật trong test integration; mock tầng service/repository.
+- Use `@SpringBootTest` or `@WebMvcTest` according to the required test scope.
+- Ensure HATEOAS message converters and Jackson hypermedia modules are configured in the test context.
+- Send the exact `Accept` media type.
+- For requests with bodies, send the proper `Content-Type`.
+- Assert both the status code and response `Content-Type`.
+- Verify the `self` link and business relations.
+- Verify `_embedded` and collection relations when returning collections.
+- Verify `page` metadata and navigation links when returning PagedModel.
+- Verify `_templates` when testing affordances with HAL-FORMS.
+- Verify `400`, `404`, `406`, and `415` error cases per the contract.
+- Avoid hostname/port dependencies unless they are part of the contract.
+- Verify forwarded headers in dedicated tests and trust only trusted proxies in production.
+- Keep the real assembler in integration tests; mock the service/repository layer.
 
-MockMvc giúp kiểm tra representation HATEOAS ở đúng ranh giới HTTP của Spring MVC. Khi test yêu cầu media type rõ ràng, để converter hypermedia thật serialize model và xác nhận link cùng metadata bằng JSONPath, nhóm phát triển có thể phát hiện sớm lỗi trong content negotiation và hợp đồng điều hướng trước khi client tích hợp.
+MockMvc enables testing HATEOAS representations right at Spring MVC's HTTP boundary. When tests request explicit media types, let real hypermedia converters serialize models, and assert links and metadata with JSONPath, development teams can catch content negotiation and navigation contract bugs early before clients integrate.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html)
 - [Spring Boot Reference – Testing Spring MVC applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)

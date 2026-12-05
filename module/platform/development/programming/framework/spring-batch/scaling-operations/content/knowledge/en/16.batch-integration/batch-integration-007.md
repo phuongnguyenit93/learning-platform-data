@@ -1,60 +1,60 @@
-# Channel adapter cho batch request
+# Channel adapters for batch requests
 
-## 1. Vì sao batch request cần channel adapter?
+## 1. Why do batch requests need channel adapters?
 
-Trong chương **Spring Batch Integration** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta học cách mở rộng Spring Batch cho dữ liệu lớn bằng nhiều thread, parallel steps, partitioning và xử lý phân tán. Một manager có thể cần yêu cầu ứng dụng khác khởi chạy job, chạy worker step hoặc xử lý một chunk. Nhưng đối tượng Java trong JVM của manager **không tự đi qua mạng** tới worker.
+In the **Spring Batch Integration** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we learn how to scale Spring Batch for large datasets using multiple threads, parallel steps, partitioning, and distributed processing. A manager may need to instruct another application to launch a job, execute a worker step, or process a chunk. Yet Java objects inside the manager's JVM **cannot travel across the network by themselves** to a worker.
 
-Spring Integration giải quyết ranh giới này bằng **message**, **channel** và **channel adapter**:
+Spring Integration bridges this boundary using **messages**, **channels**, and **channel adapters**:
 
-- `MessageChannel` là điểm giao nhận message **bên trong application context**.
-- **Outbound channel adapter** lấy message từ Spring Integration channel và chuyển nó sang hệ thống ngoài, như JMS broker hoặc AMQP exchange.
-- **Inbound channel adapter** nhận dữ liệu/message từ hệ thống ngoài rồi phát một Spring Integration message vào channel nội bộ.
-- **Gateway/service activator** xử lý yêu cầu nghiệp vụ, ví dụ khởi chạy job, xử lý `StepExecutionRequest` hoặc xử lý `ChunkRequest`.
+- `MessageChannel` is the message handoff point **inside an application context**.
+- An **outbound channel adapter** takes a message from a Spring Integration channel and sends it to an external system, such as a JMS broker or AMQP exchange.
+- An **inbound channel adapter** receives data/messages from an external system and emits a Spring Integration message onto an internal channel.
+- A **gateway/service activator** handles the business request, such as launching a job, handling a `StepExecutionRequest`, or processing a `ChunkRequest`.
 
-**Channel adapter không tự hiểu toàn bộ Spring Batch.** Nó vận chuyển message qua biên hệ thống; những thành phần Batch Integration mới quyết định message mang ý nghĩa *khởi chạy job*, *thực thi step* hay *xử lý chunk*. Thiết kế đúng cần phối hợp cả hai lớp.
+**A channel adapter does not understand all of Spring Batch by itself.** It transports messages across the system boundary; Batch Integration components decide whether a message means *launch a job*, *execute a step*, or *process a chunk*. Proper design requires coordinating both layers.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt inbound/outbound adapter, channel, gateway và message handler.
-2. Nhận diện `JobLaunchRequest`, `StepExecutionRequest` và `ChunkRequest`, không gửi nhầm payload giữa các flow.
-3. Ghép request/reply channel qua JMS/AMQP cho remote partitioning và remote chunking.
-4. Hiểu nơi dùng `JobLaunchingGateway`, `StepExecutionRequestHandler`, `RemoteChunkingManagerStepBuilder` và worker flow.
-5. Thiết kế correlation, serialization, transport durability, backpressure, timeout và dead-letter queue.
-6. Đo bottleneck, phục hồi sau lỗi, bảo vệ `JobRepository` và thực hiện retry/restart không gây tác dụng phụ trùng lặp.
+1. Distinguish inbound/outbound adapters, channels, gateways, and message handlers.
+2. Recognize `JobLaunchRequest`, `StepExecutionRequest`, and `ChunkRequest`, avoiding mixing payloads across flows.
+3. Wire request/reply channels over JMS/AMQP for remote partitioning and remote chunking.
+4. Understand where `JobLaunchingGateway`, `StepExecutionRequestHandler`, `RemoteChunkingManagerStepBuilder`, and worker flows fit.
+5. Design correlation, serialization, transport durability, backpressure, timeouts, and dead-letter queues.
+6. Measure bottlenecks, recover from failures, protect `JobRepository`, and implement retries/restarts without duplicate side effects.
 
-> **Ý cốt lõi:** Adapter chỉ đưa message **vào/ra một ứng dụng**. Một request gửi thành công tới broker **không đồng nghĩa** job, step hay chunk đã xử lý và commit. Muốn biết kết quả phải có giao thức reply/trạng thái phù hợp cùng dữ liệu được lưu bền vững.
+> **Core idea:** An adapter only moves messages **into or out of an application**. Sending a request successfully to a broker **does not mean** the job, step, or chunk has been processed and committed. Knowing the outcome requires an appropriate reply/status protocol together with durably persisted data.
 
-## 2. Bốn lớp trách nhiệm cần tách bạch
+## 2. Four layers of responsibility to keep separate
 
 ```mermaid
 flowchart LR
     subgraph Manager["Manager JVM"]
         B["Batch manager / gateway"] --> MC["MessageChannel"]
         MC --> OA["Outbound adapter"]
-        RI["Inbound adapter reply"] --> RC["Reply MessageChannel"]
+        RI["Reply inbound adapter"] --> RC["Reply MessageChannel"]
         RC --> B
     end
     OA --> BROKER[("JMS / AMQP broker")]
     BROKER --> IA["Worker inbound adapter"]
     IA --> WC["Worker MessageChannel"]
     WC --> H["Batch handler"]
-    H --> WO["Worker outbound adapter reply"]
+    H --> WO["Worker reply outbound adapter"]
     WO --> BROKER
     BROKER --> RI
 ```
 
-Sơ đồ mô tả mô hình **request/reply hai chiều**. Một số mô hình không cần reply message cho từng yêu cầu: ví dụ `RemoteStep` trong Spring Batch 6.x theo dõi trạng thái `StepExecution` qua repository. Vì vậy không nên sao chép y nguyên đường reply của remote chunking vào remote step.
+The diagram depicts a **two-way request/reply** model. Some models do not require a reply message per request: for example, `RemoteStep` in Spring Batch 6.x tracks `StepExecution` status via the repository. Therefore, do not copy remote chunking's reply path verbatim into remote step setups.
 
-| Lớp | Ví dụ | Việc phải làm | Việc không tự làm |
+| Layer | Examples | What it must do | What it does not do on its own |
 | --- | --- | --- | --- |
-| Batch request | `JobLaunchRequest`, `StepExecutionRequest`, `ChunkRequest` | Mô tả công việc và định danh | Vận chuyển qua mạng |
-| Channel nội bộ | `DirectChannel`, `QueueChannel` | Kết nối các endpoint Spring Integration | Xuyên JVM chỉ bằng tên channel |
-| Channel adapter | JMS/AMQP inbound/outbound adapters | Trao đổi message với broker/transport | Checkpoint batch và idempotency nghiệp vụ |
-| Batch handler/gateway | `JobLaunchingGateway`, `StepExecutionRequestHandler`, worker chunk processor | Thực thi yêu cầu theo API Batch | Tự tạo transport, quota, distributed transaction |
+| Batch request | `JobLaunchRequest`, `StepExecutionRequest`, `ChunkRequest` | Describe the work and identifiers | Transport across the network |
+| Internal channel | `DirectChannel`, `QueueChannel` | Connect Spring Integration endpoints | Cross JVMs by channel name alone |
+| Channel adapter | JMS/AMQP inbound/outbound adapters | Exchange messages with broker/transport | Batch checkpointing and business idempotency |
+| Batch handler/gateway | `JobLaunchingGateway`, `StepExecutionRequestHandler`, worker chunk processor | Execute requests per Batch API | Create transport, quotas, or distributed transactions |
 
-### 2.1. Chiều inbound/outbound luôn tính theo ứng dụng đang xét
+### 2.1. Inbound/outbound direction is always relative to the application under consideration
 
-Đối với manager, **gửi request** là outbound, **nhận response** là inbound. Đối với worker, **nhận request** là inbound, **gửi response** là outbound. Không định nghĩa inbound/outbound theo “request là inbound” một cách chung chung.
+From the manager's perspective, **sending a request** is outbound and **receiving a response** is inbound. From the worker's perspective, **receiving a request** is inbound and **sending a response** is outbound. Never define inbound/outbound generically as “requests are inbound.”
 
 ```text
                         REQUEST
@@ -62,7 +62,7 @@ Sơ đồ mô tả mô hình **request/reply hai chiều**. Một số mô hình
                                           |
                            Worker INBOUND adapter
                                           |
-                           Batch handler xử lý
+                           Batch handler processes
                                           |
                            Worker OUTBOUND adapter
                                           |
@@ -70,68 +70,68 @@ Sơ đồ mô tả mô hình **request/reply hai chiều**. Một số mô hình
                          RESPONSE
 ```
 
-Hai bean `DirectChannel` cùng tên `batchRequests` ở hai JVM **không thể tự liên lạc**. Chúng chỉ nối được khi có adapter/transport và cùng một hợp đồng destination, payload, header.
+Two `DirectChannel` beans with the same name `batchRequests` in two JVMs **cannot talk to each other automatically**. They only connect when wired through adapters/transport sharing the same destination, payload, and header contract.
 
-### 2.2. Channel adapter khác gateway
+### 2.2. Channel adapters vs. gateways
 
-Spring Integration có hai khái niệm dễ nhầm:
+Spring Integration has two easily confused concepts:
 
-- **Channel adapter** thường kết nối message flow với một tài nguyên ngoài theo một chiều, ví dụ nhận JMS message vào channel hoặc gửi channel message ra JMS.
-- **Messaging gateway** biểu diễn thao tác request/reply, có thể tương quan request với response và trả kết quả cho caller.
+- A **channel adapter** typically connects a message flow to an external resource in one direction, such as receiving JMS messages into a channel or sending channel messages out to JMS.
+- A **messaging gateway** represents a request/reply operation, capable of correlating a request with its response and returning the result to the caller.
 
-`JobLaunchingGateway` là thành phần Batch Integration nhận yêu cầu launch job và trả kết quả phù hợp với cách `JobLauncher` được cấu hình. Nó **không thay thế** JMS inbound/outbound adapter khi yêu cầu launch job phải đi qua broker từ hệ thống khác.
+`JobLaunchingGateway` is a Batch Integration component that accepts a job launch request and returns a result consistent with how `JobLauncher` is configured. It **does not replace** JMS inbound/outbound adapters when job launch requests must arrive over a broker from another system.
 
-Nếu hệ thống muốn nhận một message chỉ để **khởi chạy job**, có thể đủ dùng inbound adapter + handler/gateway. Nếu muốn trao đổi kết quả về caller, cần thiết kế return channel, reply adapter và chính sách chờ phù hợp.
+If a system only needs to receive a message to **start a job**, an inbound adapter + handler/gateway may suffice. If results must be returned to the caller, design the return channel, reply adapter, and waiting policy appropriately.
 
-## 3. Ba loại batch request không được đánh đồng
+## 3. Three batch request types that must not be conflated
 
-| Loại request | Dùng khi nào | Dữ liệu đặc trưng | Thành phần tiếp nhận |
+| Request type | When used | Characteristic payload | Receiving component |
 | --- | --- | --- | --- |
-| `JobLaunchRequest` | Một hệ thống yêu cầu khởi chạy **Job** | Job và `JobParameters` | `JobLaunchingGateway` / job-launching handler |
-| `StepExecutionRequest` | Manager yêu cầu worker chạy **StepExecution** | Tên worker step, ID `JobExecution` và `StepExecution` | `StepExecutionRequestHandler` |
-| `ChunkRequest<T>` | Manager remote chunking giao **chunk item** | Collection item, định danh/correlation cần thiết cho chunk | Worker flow/handler của remote chunking |
+| `JobLaunchRequest` | A system requests launching a **Job** | Job and `JobParameters` | `JobLaunchingGateway` / job-launching handler |
+| `StepExecutionRequest` | Manager instructs worker to run a **StepExecution** | Worker step name, `JobExecution` ID, and `StepExecution` ID | `StepExecutionRequestHandler` |
+| `ChunkRequest<T>` | Remote chunking manager sends a **chunk of items** | Item collection, identifiers/correlation needed for the chunk | Remote chunking worker flow/handler |
 
-### 3.1. Khởi chạy job từ message
+### 3.1. Launching a job from a message
 
-Đây là tình huống **job orchestration**: một hệ thống bên ngoài phát sự kiện “chạy đối soát ngày 2026-11-26”. Ứng dụng batch nhận sự kiện, tìm đúng bean `Job` và tạo `JobParameters`.
+This is a **job orchestration** scenario: an external system emits an event such as “run reconciliation for 2026-11-26.” The batch application receives the event, resolves the right `Job` bean, and builds `JobParameters`.
 
-Với Spring Batch Integration có:
+With Spring Batch Integration you have:
 
 ```java
 import org.springframework.batch.integration.launch.JobLaunchRequest;
 import org.springframework.batch.integration.launch.JobLaunchingGateway;
 ```
 
-Một `JobLaunchRequest` trong ứng dụng thường được tạo từ một đối tượng `Job` và `JobParameters`. **Không nên mặc định serialize nguyên bean Java `Job` sang broker để chạy ở JVM khác.** Đối với message bên ngoài, nên dùng một DTO/hợp đồng đơn giản mang `jobName`, tham số hợp lệ và `requestId`; ứng dụng nhận message **tự tra cứu Job tại địa phương**, rồi mới chuyển thành `JobLaunchRequest`.
+In-app, a `JobLaunchRequest` is typically constructed from a `Job` object and `JobParameters`. **Do not serialize an entire Spring `Job` Java bean onto a broker to run on another JVM.** For external messages, use a simple DTO/contract carrying `jobName`, validated parameters, and `requestId`; the receiving app **looks up the `Job` locally**, then converts it into a `JobLaunchRequest`.
 
-### 3.2. Remote partitioning và remote step execution
+### 3.2. Remote partitioning and remote step execution
 
-`StepExecutionRequest` yêu cầu worker thực thi một step đã được xác định ở `JobRepository`; worker tìm `Step` bằng `StepLocator` và sử dụng execution/context tương ứng.
+`StepExecutionRequest` instructs a worker to execute a step already recorded in `JobRepository`; the worker locates the `Step` using `StepLocator` and uses the corresponding execution/context.
 
-Với **remote partitioning**, mỗi worker execution đại diện một partition/dải dữ liệu. Manager có thể gửi nhiều request và nhận `StepExecution` kết quả qua message, tùy handler.
+With **remote partitioning**, each worker execution represents a partition/data slice. The manager may send many requests and receive resulting `StepExecution`s via messages, depending on the handler.
 
-Với **remote step execution** được giới thiệu qua `RemoteStep` từ **Spring Batch 6.0**, manager ủy quyền **cả một step** sang worker và theo dõi repository. Mô hình này không tự biến step thành nhiều partition.
+With **remote step execution**, introduced via `RemoteStep` starting in **Spring Batch 6.0**, the manager delegates **an entire step** to a worker and monitors the repository. This model does not automatically split a step into multiple partitions.
 
 ### 3.3. Remote chunking
 
-`ChunkRequest<T>` mang item thực tế của một chunk; manager đọc nguồn, gom chunk, dùng `ChunkMessageChannelItemWriter` gửi request. Worker processor/writer xử lý chunk và gửi `ChunkResponse` về manager để tổng hợp.
+`ChunkRequest<T>` carries the actual items of a chunk; the manager reads the source, groups chunks, and uses `ChunkMessageChannelItemWriter` to send requests. Worker processors/writers process each chunk and send `ChunkResponse` back to the manager for aggregation.
 
-**Mỗi chunk không mặc định là một `StepExecution` riêng**. Vì vậy không dùng `StepExecutionRequestHandler` để xử lý `ChunkRequest` và cũng không gửi `StepExecutionRequest` vào queue dành cho worker chunk processor.
+**Each chunk is not by default a separate `StepExecution`**. Therefore, do not use `StepExecutionRequestHandler` to handle `ChunkRequest`, and do not send `StepExecutionRequest` to a queue meant for remote chunking workers.
 
 ```mermaid
 flowchart TD
-    Q{"Batch request thuộc loại nào?"}
-    Q -->|"JobLaunchRequest / DTO launch"| JOB["Tra cứu Job + JobParameters<br/>JobLaunchingGateway"]
+    Q{"Which kind of batch request is it?"}
+    Q -->|"JobLaunchRequest / launch DTO"| JOB["Resolve Job + JobParameters<br/>JobLaunchingGateway"]
     Q -->|"StepExecutionRequest"| STEP["StepLocator + StepExecutionRequestHandler"]
     Q -->|"ChunkRequest"| CHUNK["Remote chunking worker<br/>ItemProcessor + ItemWriter"]
-    JOB --> RESULT["JobExecution hoặc thông tin trạng thái launch"]
-    STEP --> STEPRESULT["StepExecution / trạng thái repository"]
+    JOB --> RESULT["JobExecution or launch status info"]
+    STEP --> STEPRESULT["StepExecution / repository status"]
     CHUNK --> CHUNKRESULT["ChunkResponse"]
 ```
 
-## 4. Luồng job-launch request từ một ứng dụng khác
+## 4. Job-launch request flow from another application
 
-Giả sử một dịch vụ scheduler gửi JSON:
+Suppose a scheduler service sends JSON:
 
 ```json
 {
@@ -143,16 +143,16 @@ Giả sử một dịch vụ scheduler gửi JSON:
 }
 ```
 
-Đây là **hợp đồng đề xuất**, không phải hình dạng serialized chính thức của `JobLaunchRequest`. Điểm quan trọng là chỉ truyền những dữ liệu đơn giản, đủ định danh một lần chạy, và không trao quyền cho caller thực thi bean tùy ý.
+This is a **recommended contract**, not the official serialized form of `JobLaunchRequest`. The key principle is transmitting only simple data sufficient to identify a run, without granting callers power to execute arbitrary beans.
 
-Luồng:
+Flow:
 
-1. Inbound adapter nhận message từ queue `batch.jobs.launch`.
-2. Bộ chuyển đổi/validator kiểm tra `jobName` có trong allowlist, tham số có schema hợp lệ, `requestId` không vượt giới hạn và caller có quyền yêu cầu.
-3. Ứng dụng dùng `JobRegistry` (hoặc một registry job nội bộ đã cấu hình) để tìm `Job` tương ứng.
-4. Tạo `JobParameters` với identifying parameters ổn định cho `JobInstance`, rồi tạo `JobLaunchRequest`.
-5. `JobLaunchingGateway` gọi `JobLauncher`.
-6. Ghi nhận `JobExecutionId`/kết quả launch, quản lý response và theo dõi trạng thái hoàn tất theo yêu cầu nghiệp vụ.
+1. Inbound adapter receives the message from the `batch.jobs.launch` queue.
+2. Converter/validator checks that `jobName` is on the allowlist, parameters match the schema, `requestId` is within bounds, and the caller is authorized.
+3. Application uses `JobRegistry` (or a configured internal job registry) to resolve the corresponding `Job`.
+4. Constructs `JobParameters` with stable identifying parameters for `JobInstance`, then creates `JobLaunchRequest`.
+5. `JobLaunchingGateway` invokes `JobLauncher`.
+6. Records `JobExecutionId`/launch result, handles response, and monitors completion per business requirements.
 
 ```mermaid
 sequenceDiagram
@@ -163,19 +163,19 @@ sequenceDiagram
     participant G as JobLaunchingGateway
     participant JR as JobRepository
     C->>B: launch DTO (jobName, params, requestId)
-    B->>IA: giao message
+    B->>IA: deliver message
     IA->>V: validate + resolve Job
     V->>G: JobLaunchRequest
-    G->>JR: tạo/ghi JobExecution
-    G-->>IA: kết quả launch
-    Note over IA,C: Trả ACK/response theo contract riêng
+    G->>JR: create/persist JobExecution
+    G-->>IA: launch result
+    Note over IA,C: Return ACK/response per custom contract
 ```
 
-**Bắt đầu chạy thành công khác hoàn thành thành công.** Nếu `JobLauncher` được cấu hình bất đồng bộ, kết quả trả về cho caller có thể chỉ phản ánh job đã được nhận/khởi động; cần truy vấn `JobRepository` hoặc nhận event để biết job `COMPLETED`/`FAILED`. Với launcher đồng bộ, endpoint nhận message có thể bị giữ trong thời gian job chạy, điều này gây áp lực cho consumer và timeout — cần chọn mô hình phù hợp.
+**Successful launch differs from successful completion.** If `JobLauncher` is asynchronous, the response returned to the caller may only reflect that the job was accepted/started; you must query `JobRepository` or listen for events to know whether the job ended `COMPLETED` or `FAILED`. With a synchronous launcher, the message endpoint may stay blocked for the job's duration, putting pressure on consumers and timeouts—choose the model that fits.
 
-### 4.1. Ví dụ phần gateway nội bộ
+### 4.1. Internal gateway portion example
 
-Với API Spring Batch Integration tương ứng Spring Batch **5.2.x**:
+Using the Spring Batch Integration API matching Spring Batch **5.2.x**:
 
 ```java
 import org.springframework.batch.core.launch.JobLauncher;
@@ -194,19 +194,19 @@ IntegrationFlow launchJobsFlow(
         MessageChannel launchJobRequests,
         JobLaunchingGateway jobLaunchingGateway) {
     return IntegrationFlow.from(launchJobRequests)
-        // Channel này PHẢI nhận JobLaunchRequest đã validate/resolve.
+        // This channel MUST receive a validated/resolved JobLaunchRequest.
         .handle(jobLaunchingGateway)
         .get();
 }
 ```
 
-Đây là phần **nội bộ JVM**. Inbound adapter, transformer từ DTO sang `JobLaunchRequest`, error channel và reply destination phải được ghép bổ sung. Đối với ứng dụng có nhiều `MessageChannel` bean, dùng `@Qualifier` để tránh injection mơ hồ.
+This is the **in-JVM portion**. The inbound adapter, DTO-to-`JobLaunchRequest` transformer, error channel, and reply destination must be wired around it. In applications with multiple `MessageChannel` beans, use `@Qualifier` to avoid ambiguous injection.
 
-## 5. Channel adapter cho StepExecutionRequest qua JMS
+## 5. Channel adapters for StepExecutionRequest over JMS
 
-Phần này minh họa cách nối **remote partitioning** giữa manager và worker. Ví dụ hướng tới **Spring Batch 5.2.x + Spring Integration 6.x + Jakarta JMS**. Thư viện JMS client, broker và dependency phải tương thích; các overload của Java DSL cần kiểm tra theo phiên bản patch đang dùng.
+This section illustrates wiring **remote partitioning** between manager and workers. Examples target **Spring Batch 5.2.x + Spring Integration 6.x + Jakarta JMS**. JMS client libraries, brokers, and dependencies must be compatible; verify Java DSL overloads against your exact patch version.
 
-### 5.1. Định nghĩa destinations và contract
+### 5.1. Defining destinations and contract
 
 ```text
 Queue batch.partition.requests:
@@ -215,12 +215,12 @@ Queue batch.partition.requests:
 
 Queue batch.partition.replies:
     worker --> manager
-    Payload: kết quả StepExecution (theo giao thức handler)
+    Payload: StepExecution result (per handler protocol)
 ```
 
-Hai queue có mục đích khác nhau; không dùng một queue chung cho cả request/reply. Trong ứng dụng thật, tên destination còn phải được cấp quyền producer/consumer thích hợp và có chính sách retention, TTL, DLQ, monitoring.
+The two queues have distinct purposes; never share one queue for both requests and replies. In real deployments, destinations also need proper producer/consumer permissions along with retention, TTL, DLQ, and monitoring policies.
 
-### 5.2. Manager: channel nội bộ và adapter ra/vào broker
+### 5.2. Manager: internal channels and broker adapters
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -272,19 +272,19 @@ class PartitionManagerMessagingConfig {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `partitionRequests` là channel mà manager builder/handler dùng để phát request.
-- `Jms.outboundAdapter(...)` nhận message từ channel và gửi tới queue ở broker.
-- `Jms.messageDrivenChannelAdapter(...)` nhận reply từ broker rồi đẩy vào `partitionReplies`.
-- `QueueChannel` là kênh pollable trong application context manager, **không phải durable broker queue**; sức chứa 500 chỉ là ví dụ giới hạn buffer nội bộ.
-- Nếu manager gặp sự cố, message nằm trong `QueueChannel` nội bộ có thể mất; độ bền end-to-end còn phụ thuộc JMS acknowledgment, transaction và cơ chế request/reply recovery.
+- `partitionRequests` is the channel the manager builder/handler uses to send requests.
+- `Jms.outboundAdapter(...)` takes messages from the channel and sends them to the broker queue.
+- `Jms.messageDrivenChannelAdapter(...)` consumes replies from the broker and pushes them into `partitionReplies`.
+- `QueueChannel` is a pollable channel inside the manager's application context, **not a durable broker queue**; capacity 500 is only an example internal buffer limit.
+- If the manager crashes, messages sitting inside the in-memory `QueueChannel` may be lost; end-to-end durability also depends on JMS acknowledgements, transactions, and request/reply recovery mechanics.
 
-Mã trên chỉ là **phần transport**. Nó chưa có cấu hình `RemotePartitioningManagerStepBuilderFactory`, `Partitioner`, `JobRepository`, listener, reply correlation hoặc cách serialize message. Các phần đó phải được triển khai riêng.
+The code above is only **the transport layer**. It does not include `RemotePartitioningManagerStepBuilderFactory`, `Partitioner`, `JobRepository`, listeners, reply correlation, or message serialization. Those parts must be implemented separately.
 
-### 5.3. Worker: nhận request rồi xử lý
+### 5.3. Worker: receiving requests and processing
 
-Ở worker, một `StepExecutionRequestHandler` có nhiệm vụ tìm đúng step và execution. Ví dụ cấu hình cốt lõi:
+On the worker, a `StepExecutionRequestHandler` resolves the right step and execution. Core configuration example:
 
 ```java
 import org.springframework.batch.core.repository.JobRepository;
@@ -314,7 +314,7 @@ StepExecutionRequestHandler workerStepHandler(
 }
 ```
 
-Ghép inbound request và outbound reply:
+Wiring inbound requests and outbound replies:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -338,13 +338,13 @@ IntegrationFlow workerPartitionFlow(
 }
 ```
 
-**Hợp đồng bắt buộc:** Worker phải có bean `Step` nghiệp vụ mang tên mà manager đã gửi trong `StepExecutionRequest`. Nó cũng cần truy cập `JobRepository` chứa metadata của worker execution/context, cùng các dependency để chạy reader/processor/writer.
+**Mandatory contract:** The worker must define a business `Step` bean matching the name sent by the manager in `StepExecutionRequest`. It also needs access to the `JobRepository` holding worker execution/context metadata, along with dependencies to run its reader/processor/writer.
 
-Trong ứng dụng thực tế, cấu hình inbound endpoint về **consumer concurrency**, transaction, acknowledgement, error channel, retry/DLQ, serializer và header mapper là bắt buộc. Khi dùng default message-driven listener với lỗi, **cách xử lý/ack phụ thuộc transaction và container config**; đừng mặc định exception luôn dẫn tới redelivery.
+In real applications, configuring the inbound endpoint for **consumer concurrency**, transactions, acknowledgement, error channels, retries/DLQs, serializers, and header mappers is mandatory. With a default message-driven listener on failure, **how ACK/redelivery behaves depends on transaction and container configuration**; never assume exceptions automatically trigger redelivery.
 
-### 5.4. Kết nối transport với remote partitioning manager step
+### 5.4. Connecting transport to the remote partitioning manager step
 
-Với builder Spring Batch Integration 5.2, cấu trúc định hướng:
+With Spring Batch Integration 5.2 builders, the target wiring looks like:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -368,29 +368,29 @@ Step remotePartitionManager(
 }
 ```
 
-Ví dụ chưa khai báo bean `orderPartitioner` và worker `orderWorkerStep`. Builder/wiring thay đổi giữa các đời Spring Batch, nên không sao chép máy móc vào 6.x. Điểm cần hiểu là **builder quản lý phần Batch**, còn các adapter JMS ở trên nối kênh Batch vào middleware.
+This example omits declaring the `orderPartitioner` and worker `orderWorkerStep` beans. Builders and wiring change across Spring Batch generations, so do not copy blindly into 6.x. The key point is that **the builder manages the Batch side**, while the JMS adapters above connect Batch channels to middleware.
 
-## 6. Channel adapter cho remote chunking
+## 6. Channel adapters for remote chunking
 
-Remote chunking cũng có request/reply, nhưng payload và đơn vị xử lý **khác hoàn toàn**.
+Remote chunking also uses request/reply, yet payloads and units of work are **completely different**.
 
 ```text
 Remote chunking:
   Manager:
-    reader -> gom chunk -> ChunkMessageChannelItemWriter
-           -> outbound adapter -> queue chunk.requests
+    reader -> build chunks -> ChunkMessageChannelItemWriter
+           -> outbound adapter -> chunk.requests queue
 
   Worker:
     inbound adapter -> ChunkRequest
-    -> ItemProcessor -> ItemWriter nghiệp vụ
-    -> ChunkResponse -> outbound adapter -> queue chunk.replies
+    -> ItemProcessor -> business ItemWriter
+    -> ChunkResponse -> outbound adapter -> chunk.replies queue
 
   Manager:
     inbound adapter -> reply channel
-    -> tổng hợp kết quả chunk và hoàn thành step
+    -> aggregate chunk results and complete step
 ```
 
-### 6.1. Ví dụ manager step Spring Batch 5.2
+### 6.1. Spring Batch 5.2 manager step example
 
 ```java
 import org.springframework.batch.core.Step;
@@ -420,13 +420,13 @@ Step remoteChunkManager(
 }
 ```
 
-`RemoteChunkingManagerStepBuilder` tự dùng `ChunkMessageChannelItemWriter` ở manager; **không chèn thêm một writer JDBC nghiệp vụ vào manager**. Reader vẫn ở manager, còn worker thực thi processor/writer nghiệp vụ.
+`RemoteChunkingManagerStepBuilder` automatically uses `ChunkMessageChannelItemWriter` on the manager; **do not plug a business JDBC writer into the manager**. The reader stays on the manager, while workers execute the business processor/writer.
 
-`chunkRequests` phải nối outbound adapter; `chunkReplies` phải nhận inbound response từ broker. Với Spring Batch 5.2, reply channel ở manager dùng kiểu pollable theo API builder. Không nhầm `PollableChannel` nội bộ với JMS queue — adapter là thành phần nối hai khái niệm này.
+`chunkRequests` must connect to an outbound adapter; `chunkReplies` must receive inbound responses from the broker. In Spring Batch 5.2, the manager's reply channel uses a pollable type per the builder API. Do not confuse an internal `PollableChannel` with a JMS queue—adapters are what bridge those two concepts.
 
-### 6.2. Worker flow và adapter
+### 6.2. Worker flow and adapters
 
-Với `RemoteChunkingWorkerBuilder`:
+With `RemoteChunkingWorkerBuilder`:
 
 ```java
 import org.springframework.batch.integration.chunk.RemoteChunkingWorkerBuilder;
@@ -451,72 +451,72 @@ IntegrationFlow orderWorkerFlow(
 }
 ```
 
-Inbound JMS/AMQP adapter phải đẩy `ChunkRequest<Order>` vào `workerChunkRequests`; outbound adapter nhận `ChunkResponse` từ `workerChunkReplies` để gửi về manager. `Order` và `ProcessedOrder` trong mã là DTO nghiệp vụ do ứng dụng cung cấp.
+The inbound JMS/AMQP adapter must push `ChunkRequest<Order>` onto `workerChunkRequests`; the outbound adapter takes `ChunkResponse` from `workerChunkReplies` to send back to the manager. `Order` and `ProcessedOrder` in the code are business DTOs provided by the application.
 
-**Không chia sẻ request queue** của remote partitioning với remote chunking nếu không có router/contract rõ: handler partition mong `StepExecutionRequest`, còn worker chunking mong `ChunkRequest`.
+**Never share a request queue** between remote partitioning and remote chunking without a strict router/contract: partition handlers expect `StepExecutionRequest`, while chunking workers expect `ChunkRequest`.
 
-## 7. Correlation và reply: điều kiện để manager biết kết quả
+## 7. Correlation and replies: how the manager learns outcomes
 
-Trong hệ thống nhiều worker, các chunk hoặc partition có thể hoàn tất **không theo thứ tự gửi**:
+In a multi-worker system, chunks or partitions can finish **out of send order**:
 
 ```text
-Gửi request:     A  B  C  D
-Nhận reply:         C  A  D  B
+Sent requests:     A  B  C  D
+Received replies:     C  A  D  B
 ```
 
-Manager cần phân biệt:
+The manager must distinguish:
 
-1. Reply thuộc **JobExecution/StepExecution** nào?
-2. Reply phản hồi request hoặc chunk nào?
-3. Reply là kết quả hoàn tất, lỗi, bản sao do redelivery hay message của lần chạy trước?
-4. Khi đủ kết quả mới tổng hợp được không? Nếu thiếu, đến khi nào timeout/escalate?
+1. Which **JobExecution/StepExecution** does the reply belong to?
+2. Which request or chunk is the reply answering?
+3. Is the reply a completion, an error, a duplicate from redelivery, or a message from an earlier run?
+4. Can aggregation proceed only when all results arrive? If some are missing, when should it time out or escalate?
 
-### 7.1. Các định danh nên theo dõi
+### 7.1. Identifiers to track
 
-| Định danh | Dùng để làm gì? | Lưu ý |
+| Identifier | What is it for? | Note |
 | --- | --- | --- |
-| `jobExecutionId` | Gắn vào lần chạy job cụ thể | Không nhầm với `JobInstance` |
-| `stepExecutionId` | Gắn với step/partition execution | Có thể thay đổi khi restart |
-| Partition key | Nhận diện phạm vi nghiệp vụ được giao | Phải ổn định cho cùng JobInstance |
-| Request ID / chunk ID | Tương quan từng yêu cầu | Cần quy tắc đủ duy nhất và ổn định khi replay |
-| Correlation headers | Cho router/aggregator nối response với request | Phải được bảo toàn qua adapter và serializer |
-| Trace ID | Nối log manager, broker, worker | Không thay thế idempotency key |
+| `jobExecutionId` | Ties to a specific job run | Do not confuse with `JobInstance` |
+| `stepExecutionId` | Ties to a step/partition execution | Can change on restart |
+| Partition key | Identifies the assigned business slice | Must stay stable for the same `JobInstance` |
+| Request ID / chunk ID | Correlates individual requests | Needs rules that are sufficiently unique and stable across replays |
+| Correlation headers | Lets routers/aggregators match responses to requests | Must be preserved across adapters and serializers |
+| Trace ID | Links manager, broker, and worker logs | Does not replace an idempotency key |
 
-**Đừng lấy JMSMessageID và xem đó là khóa nghiệp vụ cố định xuyên mọi lần retry.** Một lần publish lại có thể nhận ID vận chuyển mới dù request logic vẫn như cũ. Khóa dedup/idempotency phải được thiết kế dựa trên đơn vị công việc có ý nghĩa.
+**Do not take `JMSMessageID` and treat it as a permanent business key across retries.** A republish can receive a new transport message ID even when the logical request is unchanged. Deduplication/idempotency keys must be designed around meaningful work units.
 
-### 7.2. Header mapping khi qua JMS
+### 7.2. Header mapping across JMS
 
-Spring Integration mapping giữa Spring Message headers và JMS headers/properties **không nhất thiết giữ lại mọi header**. Những header như `correlationId`, `sequenceNumber`, `sequenceSize` hoặc custom routing headers phải được kiểm chứng theo adapter và phiên bản.
+Spring Integration mapping between Spring Message headers and JMS headers/properties **does not automatically preserve every header**. Headers such as `correlationId`, `sequenceNumber`, `sequenceSize`, or custom routing headers must be verified against your adapter and version.
 
-Với các nhánh Spring Integration mới, mặc định header mapper có thể khác những ví dụ cũ. Khi dùng JMS cho remote chunking, tài liệu Batch Integration nhắc tới nhu cầu bảo đảm các header phục vụ correlation/sequence được ánh xạ thích hợp. **Không dựa vào default header mapping nếu flow cần một header cụ thể**: hãy cấu hình mapper tương thích và test request/reply thật qua broker.
+In newer Spring Integration branches, default header mapper behavior can differ from older examples. When using JMS for remote chunking, Batch Integration documentation highlights the need to ensure correlation/sequence headers are mapped properly. **Do not rely on default header mapping if a flow requires specific headers**: configure a compatible mapper and test real requests/replies through the broker.
 
-Ví dụ luồng kiểm thử:
+Example test flow:
 
 ```text
-1. Manager gửi ChunkRequest #47 (jobExecution=123).
-2. Worker 2 nhận và xử lý #47.
-3. Broker trả ChunkResponse #47 về manager.
-4. Manager correlation xác định đúng chunk #47 / jobExecution=123.
-5. Phát lại response #47 -> hệ thống không ghi đè kết quả của chunk khác.
-6. Gửi response của jobExecution=122 -> không bị gán nhầm vào job 123.
+1. Manager sends ChunkRequest #47 (jobExecution=123).
+2. Worker 2 receives and processes #47.
+3. Broker returns ChunkResponse #47 to manager.
+4. Manager correlation matches chunk #47 / jobExecution=123.
+5. Replay response #47 -> system does not overwrite another chunk's result.
+6. Send response for jobExecution=122 -> not misattributed to job 123.
 ```
 
-Đây là test tích hợp quan trọng hơn việc chỉ unit test `.send()` lên `DirectChannel`.
+This integration test matters far more than merely unit testing `.send()` on a `DirectChannel`.
 
-## 8. Serialization và bảo mật batch request
+## 8. Serialization and securing batch requests
 
-Message được đưa qua broker thường phải serialize payload. Những lỗi hay gặp:
+Messages sent through a broker usually need payload serialization. Common failures include:
 
-- Manager gửi Java object từ một phiên bản thư viện, worker dùng class khác phiên bản hoặc khác package.
-- DTO không có hợp đồng version/schema rõ, dẫn tới deserialize lỗi sau rolling deployment.
-- Header cần cho correlation bị bỏ qua hoặc chuyển sai kiểu.
-- Message chứa quá nhiều item, vượt giới hạn broker hoặc tạo áp lực heap/GC.
-- Gửi cả object graph của `Job`, datasource hoặc proxy Spring thay vì định danh đơn giản.
-- Cho phép deserialize kiểu Java tùy ý từ message không đáng tin, mở ra rủi ro bảo mật.
+- Manager sends a Java object from one library version while a worker uses a different class version or package.
+- DTOs lack an explicit version/schema contract, causing deserialization errors during rolling deployments.
+- Required correlation headers are dropped or converted to the wrong type.
+- Messages contain too many items, exceeding broker limits or causing heap/GC pressure.
+- Sending an entire object graph of `Job`, datasource, or Spring proxies instead of simple identifiers.
+- Allowing arbitrary Java type deserialization from untrusted messages, opening security vulnerabilities.
 
-### 8.1. Contract đề xuất
+### 8.1. Recommended contract
 
-Với job launch, ưu tiên DTO rõ ràng:
+For job launches, prefer a clean DTO:
 
 ```json
 {
@@ -531,138 +531,138 @@ Với job launch, ưu tiên DTO rõ ràng:
 }
 ```
 
-Với `StepExecutionRequest` và `ChunkRequest` do Spring Batch Integration định nghĩa, dùng serializer/hợp đồng mà **cả hai node thực sự hỗ trợ**. Không tự sửa payload framework mà không cập nhật handler tương ứng.
+For `StepExecutionRequest` and `ChunkRequest` defined by Spring Batch Integration, use a serializer/contract that **both nodes genuinely support**. Do not alter framework payloads manually without updating the matching handler.
 
-### 8.2. Quy tắc bảo mật
+### 8.2. Security rules
 
-- Giới hạn queue/destination theo quyền producer và consumer.
-- Sử dụng TLS/mTLS hoặc cơ chế xác thực transport được hạ tầng hỗ trợ.
-- Không đưa password, access token hay PII không cần thiết vào request/headers/log.
-- Validate job name, params, kích thước payload và business scope trước khi chạy.
-- Giới hạn type được deserialize; với message bên ngoài, ưu tiên schema JSON/Avro/Protobuf có kiểm soát hơn Java deserialization không giới hạn.
-- Dùng audit log riêng cho người/ứng dụng yêu cầu launch và kết quả thực thi.
+- Restrict queues/destinations by producer and consumer permissions.
+- Use TLS/mTLS or transport authentication supported by your infrastructure.
+- Never put passwords, access tokens, or unnecessary PII inside requests, headers, or logs.
+- Validate job names, parameters, payload sizes, and business scope before executing.
+- Restrict deserializable types; for external messages, prefer schema-governed JSON/Avro/Protobuf over unrestricted Java deserialization.
+- Keep separate audit logs for the user/application requesting launches and execution outcomes.
 
-## 9. Transaction, acknowledgement, retry và dead-letter queue
+## 9. Transactions, acknowledgements, retries, and dead-letter queues
 
-Channel adapter chỉ là một mắt xích giữa nhiều hệ thống:
+A channel adapter is just one link across multiple systems:
 
 ```mermaid
 sequenceDiagram
     participant M as Manager
     participant B as Broker
     participant W as Worker
-    participant D as Database đích
+    participant D as Target database
     participant R as Reply channel
     M->>B: publish batch request
-    B-->>M: xác nhận transport (theo config)
+    B-->>M: transport confirm (per config)
     B->>W: deliver request
-    W->>D: xử lý và commit dữ liệu
-    D-->>W: commit thành công
+    W->>D: process and commit data
+    D-->>W: commit succeeds
     W->>B: publish reply
-    B->>R: deliver reply về manager
-    R-->>M: cập nhật kết quả
+    B->>R: deliver reply to manager
+    R-->>M: update result
 ```
 
-**Không có transaction ACID tự động bao trùm toàn bộ chuỗi trên.** Tùy cấu hình:
+**There is no automatic ACID transaction spanning the entire chain above.** Depending on configuration:
 
-- Publish request sang broker có transaction/ack của broker.
-- Worker nhận/ack message theo listener container và chính sách redelivery.
-- Writer giao dịch với database đích qua transaction manager của worker.
-- Reply publish có thể nằm ngoài transaction ghi DB.
-- Manager cập nhật `JobRepository` theo transaction metadata riêng.
+- Publishing a request to the broker has broker-level transactions/acks.
+- Worker receives/acks messages according to listener container and redelivery policy.
+- Writer transacts with the target database via the worker's transaction manager.
+- Publishing the reply may sit outside the DB write transaction.
+- Manager updates `JobRepository` in its own metadata transaction.
 
-### 9.1. Các cửa sổ lỗi nguy hiểm
+### 9.1. Dangerous failure windows
 
-| Tình huống | Trạng thái có thể xảy ra | Yêu cầu thiết kế |
+| Scenario | Possible state | Design requirement |
 | --- | --- | --- |
-| Manager gửi request nhưng mất kết nối trước khi xác nhận | Broker có thể đã nhận dù manager không biết | Request ID ổn định, dedup và đối chiếu |
-| Worker nhận nhưng crash trước khi xử lý | Message có thể được giao lại theo ack config | Redelivery và giới hạn retry |
-| Worker commit DB rồi crash trước khi ack/reply | Dữ liệu đã ghi, manager chưa biết | Idempotent writer, reconciliation |
-| Worker trả reply nhưng manager tắt đột ngột | Reply có thể tồn ở broker hoặc mất theo config | Durable reply, correlation và recovery |
-| Poison message lỗi deserialize mãi | Consumer có thể retry vô tận | Retry budget, DLQ, alert và replay có kiểm soát |
-| Nhiều worker nhận cùng request do replay | Nguy cơ cùng ghi một miền dữ liệu | Lock/fencing theo partition hoặc idempotency |
+| Manager sends request then disconnects before confirm | Broker may have accepted it without manager knowing | Stable request ID, deduplication, and reconciliation |
+| Worker receives then crashes before processing | Message may be redelivered per ack config | Redelivery and bounded retries |
+| Worker commits DB then crashes before ack/reply | Data written while manager remains unaware | Idempotent writer, reconciliation |
+| Worker sends reply while manager shuts down abruptly | Reply may stay in broker or be lost per config | Durable replies, correlation, and recovery |
+| Poison message fails deserialization forever | Consumer may retry endlessly | Retry budget, DLQ, alerts, and controlled replay |
+| Multiple workers receive same request due to replay | Risk of concurrent writes to the same data slice | Partition locking/fencing or idempotency |
 
-`At-least-once delivery` không đồng nghĩa `exactly-once business effect`. Với job lớn, hãy coi redelivery/restart là tình huống bình thường cần kiểm thử.
+`At-least-once delivery` does not mean `exactly-once business effect`. For large jobs, treat redelivery and restarts as normal cases that must be tested.
 
-### 9.2. ACK không đồng nghĩa hoàn tất nghiệp vụ
+### 9.2. ACK does not mean business completion
 
-Một inbound adapter có thể ack message theo transaction listener; cách ack phụ thuộc cấu hình. ACK xác nhận **việc nhận/xử lý của transport theo chính sách đó**, không tự chứng minh toàn bộ job hoặc một chuỗi transaction sau đó đều hoàn tất.
+An inbound adapter can ack messages under a listener transaction; exact ack behavior depends on configuration. An ACK confirms **transport receipt/handling under that policy**, not that the entire job or downstream transaction chain finished completely.
 
-Với job launch, **ACK message khởi chạy** có thể hợp lý ngay sau khi job được đăng ký, nhưng cần cách riêng để quan sát job `COMPLETED` hoặc `FAILED`. Với remote chunking, manager còn cần `ChunkResponse` và tổng hợp các chunk chưa hoàn tất.
+For job launching, **ACKing the launch message** may make sense right after the job is registered, paired with a separate mechanism to track `COMPLETED` or `FAILED`. For remote chunking, the manager still needs `ChunkResponse` and must reconcile incomplete chunks.
 
-### 9.3. Không retry tất cả lỗi theo một quy tắc
+### 9.3. Do not retry every error under one rule
 
-Phân loại:
+Categorize errors:
 
-| Loại lỗi | Ví dụ | Hành động thường phù hợp |
+| Error category | Examples | Typically appropriate action |
 | --- | --- | --- |
-| Tạm thời | Timeout kết nối broker, database deadlock | Retry giới hạn với backoff |
-| Quá tải | API trả `429`, broker queue quá dài | Rate limit, backpressure, Retry-After |
-| Hợp đồng lỗi | DTO không parse được, sai schema version | DLQ/quarantine, sửa producer/consumer |
-| Không được phép | Job name ngoài allowlist, quyền không đủ | Reject/audit, không retry vô hạn |
-| Nghiệp vụ lỗi | Item sai dữ liệu, khóa không hợp lệ | Skip/fail theo policy đã định nghĩa |
-| Kết quả không rõ | Worker đã commit nhưng reply mất | Truy vấn metadata/đích, không replay mù |
+| Transient | Broker connection timeout, database deadlock | Bounded retry with backoff |
+| Overload | API returns `429`, broker queue backlog too deep | Rate limiting, backpressure, `Retry-After` |
+| Contract error | Unparseable DTO, wrong schema version | DLQ/quarantine; fix producer/consumer |
+| Unauthorized | Job name outside allowlist, insufficient permissions | Reject/audit; never retry infinitely |
+| Business error | Bad item data, invalid key | Skip/fail per defined policy |
+| Uncertain outcome | Worker committed but reply was lost | Query metadata/destination; do not replay blindly |
 
-## 10. Backpressure và giới hạn lượng request
+## 10. Backpressure and bounding request volume
 
-Khi manager có thể sinh yêu cầu nhanh hơn worker xử lý, backlog tăng:
+When a manager can generate requests faster than workers process them, backlog grows:
 
 ```text
-Manager tạo 600 chunk/phút
-Worker xử lý 450 chunk/phút
-=> backlog tăng ~150 chunk/phút (nếu tốc độ giữ nguyên)
+Manager produces 600 chunks/min
+Workers process 450 chunks/min
+=> backlog grows ~150 chunks/min (if rates stay constant)
 ```
 
-Sau 20 phút, có thể tồn 3.000 chunk đang chờ. Nếu message chứa 500 item/chunk, mỗi item gồm dữ liệu lớn, áp lực broker memory/disk và thời gian restart có thể rất đáng kể.
+After 20 minutes, 3,000 chunks may be waiting. If each message carries 500 large items, broker memory/disk pressure and restart recovery times can become severe.
 
-### 10.1. Các nút điều khiển khác nhau
+### 10.1. Different control knobs
 
-| Biến | Điều khiển | Lưu ý |
+| Knob | Controls | Note |
 | --- | --- | --- |
-| `gridSize` | Gợi ý số partition cho partitioner | Không giới hạn request/s |
-| `chunkSize` | Số item/chunk trong remote chunking | Ảnh hưởng payload size và replay cost |
-| Broker queue quota / TTL | Sức chứa và tuổi message | Queue đầy phải có chính sách lỗi/backpressure |
-| Listener concurrency | Số consumer xử lý message | Không vượt DB/API quota |
-| `QueueChannel` capacity | Buffer nội bộ JVM | Không thay thế persistent broker queue |
-| Polling / timeout | Thời gian chờ phản hồi | Không chứng minh worker đã dừng |
-| Producer rate limit | Tốc độ publish request | Kiểm tra tác động tới transaction/checkpoint |
+| `gridSize` | Partition count hint for the partitioner | Does not throttle requests/sec |
+| `chunkSize` | Items per chunk in remote chunking | Affects payload size and replay cost |
+| Broker queue quota / TTL | Storage capacity and message age | Full queues need explicit error/backpressure handling |
+| Listener concurrency | Consumers processing messages | Must not exceed DB/API quotas |
+| `QueueChannel` capacity | In-JVM internal buffer | Does not replace persistent broker queues |
+| Polling / timeouts | How long to wait for replies | Does not prove workers have stopped |
+| Producer rate limit | Request publish rate | Check impact on transactions/checkpoints |
 
-Không đặt `QueueChannel` vô hạn chỉ để tránh lỗi ngay lập tức. Buffer nội bộ lớn có thể làm cạn heap; còn queue broker tăng mãi chỉ chuyển nút thắt sang ổ đĩa và làm trễ SLA.
+Do not make `QueueChannel` unbounded just to avoid immediate errors. Huge in-memory buffers can exhaust heap; endlessly growing broker queues just shift the bottleneck to disk and blow past SLAs.
 
-### 10.2. Một cách ước lượng năng lực
+### 10.2. One way to estimate capacity
 
-Với remote chunking, thông lượng toàn pipeline (item/s) trong điều kiện ổn định bị giới hạn gần đúng bởi:
+With remote chunking, steady-state pipeline throughput (items/s) is bounded approximately by:
 
 \[
 R_{\text{job}} \lesssim \min(R_{\text{reader}},\ R_{\text{publish}},\
 R_{\text{broker}},\ R_{\text{workers}},\ R_{\text{destination}}).
 \]
 
-Giả sử manager đọc 8.000 item/s nhưng broker chỉ truyền ổn định 5.000 item/s và database đích ghi 3.000 item/s. Thêm worker chỉ hữu ích khi công suất tổng hiện tại của worker thấp hơn **3.000 item/s**; nếu database đã là nút thắt, queue chỉ dài thêm.
+Suppose the manager reads 8,000 items/s while the broker sustains 5,000 items/s and the target database writes 3,000 items/s. Adding workers only helps when aggregate worker capacity is currently below **3,000 items/s**; if the database is already the bottleneck, queues just grow longer.
 
-### 10.3. Khi nào remote partitioning đỡ tải broker hơn?
+### 10.3. When does remote partitioning lighten broker load?
 
-Remote partitioning thường gửi request ở cấp **partition**, worker tự đọc/ghi dữ liệu; remote chunking gửi **mỗi chunk item** qua broker. Với 10 triệu item và chunk 500, remote chunking có thể phát khoảng 20.000 request chunk chứa dữ liệu, trong khi remote partitioning có thể chỉ có vài chục request partition (không tính retry và các message bổ sung).
+Remote partitioning typically sends requests at the **partition** level while workers read/write data directly; remote chunking sends **every chunk of items** through the broker. With 10 million items and chunk size 500, remote chunking emits roughly 20,000 data-bearing chunk requests, whereas remote partitioning may emit only a few dozen partition requests (excluding retries and auxiliary messages).
 
-Đây là ví dụ **khác đơn vị giao việc**, không phải bảo đảm mô hình nào nhanh hơn. Remote partitioning yêu cầu worker đọc được dữ liệu nguồn và phân vùng độc lập; remote chunking hữu ích khi cần reader tập trung.
+This illustrates **different work-dispatch units**, not a guarantee that one model is always faster. Remote partitioning requires workers that can read the source and independent partitionability; remote chunking helps when a centralized reader is required.
 
-## 11. Quan sát end-to-end: request vào, worker xử lý, reply về
+## 11. End-to-end observability: request in, worker runs, reply back
 
-### 11.1. Metric tối thiểu
+### 11.1. Minimum metrics
 
-| Vị trí | Metric | Mục đích |
+| Location | Metrics | Purpose |
 | --- | --- | --- |
-| Manager producer | Request/s, publish latency, publish failures | Nút thắt ở phía phát yêu cầu? |
-| Broker | Queue depth, oldest message age, redelivery, DLQ | Worker có theo kịp, có poison message? |
-| Worker consumer | Active consumers, handler duration, failure rate | Đủ consumer và tài nguyên xử lý? |
-| Batch metadata | `JobExecution`/`StepExecution` status, counters | Kết quả batch thực tế là gì? |
-| Reply pipeline | Outstanding requests, response latency, correlation errors | Có reply mất/trễ/sai job không? |
-| Database | Connection pending, lock wait, IOPS, commit time | Đích có bị bão hòa? |
-| Độ đúng dữ liệu | Business key trùng/thiếu, checksum | Retry/restart có đúng không? |
+| Manager producer | Requests/s, publish latency, publish failures | Is request emission the bottleneck? |
+| Broker | Queue depth, oldest message age, redeliveries, DLQ | Are workers keeping up; are there poison messages? |
+| Worker consumer | Active consumers, handler duration, failure rate | Are consumers and compute resources sufficient? |
+| Batch metadata | `JobExecution`/`StepExecution` status, counters | What is the actual batch outcome? |
+| Reply pipeline | Outstanding requests, response latency, correlation errors | Are replies lost, delayed, or misrouted? |
+| Database | Pending connections, lock waits, IOPS, commit time | Is the destination saturated? |
+| Data correctness | Duplicate/missing business keys, checksums | Did retries/restarts stay accurate? |
 
-Nếu có dùng tracing, đưa `traceId` và các định danh execution/request vào log ở manager, adapter, worker. Nhưng **không nhầm trace ID với idempotency key**: trace phục vụ quan sát, còn idempotency phải bền vững và ổn định theo đơn vị nghiệp vụ.
+If using tracing, include `traceId` and execution/request IDs in logs across manager, adapters, and workers. However, **never confuse a trace ID with an idempotency key**: tracing is for observability, whereas idempotency must be durable and stable per business unit.
 
-### 11.2. Truy vấn JobRepository
+### 11.2. Querying JobRepository
 
 ```sql
 SELECT
@@ -682,63 +682,63 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Với partitioning, thường có manager step và nhiều `workerStep:partitionN`; không cộng `READ_COUNT` ở manager đã tổng hợp với mọi worker rồi coi đó là số item duy nhất. Với remote chunking, số chunk request không tương đương số worker `StepExecution`.
+With partitioning, there is usually a manager step plus multiple `workerStep:partitionN` rows; do not add the manager's aggregated `READ_COUNT` to all workers and treat that as unique items. With remote chunking, chunk request counts do not correspond 1:1 to worker `StepExecution` rows.
 
-**Metadata không cho biết trực tiếp mọi message đã phát lại bao nhiêu lần.** Muốn debug giao thức phải kết hợp broker metrics và correlation logs.
+**Metadata alone does not tell you how many times each message was redelivered.** Debugging the protocol requires combining broker metrics with correlation logs.
 
-## 12. Lỗi cấu hình thường gặp và cách chẩn đoán
+## 12. Common configuration issues and diagnostics
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to inspect |
 | --- | --- | --- |
-| Manager gửi message nhưng worker không nhận | Sai destination/binding, thiếu inbound adapter | Kiểm tra queue, consumer, quyền, logs |
-| Hai JVM cùng khai báo `DirectChannel` tên giống nhưng không trao đổi | Chưa có transport adapter | Bổ sung JMS/AMQP adapter thực |
-| Worker nhận payload nhưng handler báo sai kiểu | Trộn `ChunkRequest` với `StepExecutionRequest` | Tách queue hoặc dùng router có contract |
-| Không tìm được worker `Step` | `StepLocator` không thấy bean hoặc tên không khớp | Kiểm tra tên step, bean context |
-| Worker xử lý xong nhưng manager vẫn chờ | Reply bị mất, mapping/correlation lỗi | Theo dõi reply queue/headers |
-| Reply của job khác bị nhận nhầm | Thiếu correlation/jobExecutionId | Test nhiều job cùng lúc và routing |
-| `ClassNotFoundException` trên worker | DTO/framework khác version | Kiểm tra BOM, serialized contract |
-| JMS adapter lỗi deserialize | Payload không tương thích hoặc type không cho phép | Schema/version/allowlist |
-| DLQ tăng nhanh | Poison message hoặc lỗi worker lặp lại | Đọc root cause, phân loại và replay an toàn |
-| Queue tăng nhưng throughput không tăng | Database/API/worker quá tải | Đo DB lock, consumer duration, quota |
-| Job launch request gửi lại chạy job không mong muốn | Thiếu request dedup/identifying parameters | JobInstance semantics và idempotency |
-| Worker ghi DB xong nhưng request được phát lại | ACK/reply bị mất | Unique key, transaction, idempotency |
-| Spring Batch 6 code không compile trên 5.2 | API đổi theo major/minor | Đối chiếu version artifact/Javadoc |
+| Manager sends messages but workers never receive them | Wrong destination/binding, missing inbound adapter | Inspect queues, consumers, permissions, logs |
+| Two JVMs declare `DirectChannel` with the same name but do not talk | Missing transport adapters | Add real JMS/AMQP adapters |
+| Worker receives payload but handler reports wrong type | Mixing `ChunkRequest` and `StepExecutionRequest` | Separate queues or add contract-aware routers |
+| Worker `Step` not found | `StepLocator` misses bean or name mismatches | Check step names and bean contexts |
+| Worker finishes but manager keeps waiting | Lost reply, broken mapping/correlation | Trace reply queues and headers |
+| Reply from another job gets misattributed | Missing correlation/`jobExecutionId` | Test concurrent jobs and routing |
+| `ClassNotFoundException` on worker | DTO/framework version mismatch | Check BOM and serialized contract |
+| JMS adapter fails deserialization | Incompatible payload or disallowed type | Check schema/version/allowlist |
+| DLQ grows rapidly | Poison messages or repeated worker errors | Inspect root cause, classify, and replay safely |
+| Queue grows while throughput stays flat | Database/API/worker overload | Measure DB locks, consumer durations, quotas |
+| Redelivered job launch request starts unwanted job | Missing request deduplication/identifying parameters | Review `JobInstance` semantics and idempotency |
+| Worker commits DB yet request is redelivered | Lost ACK/reply | Unique keys, transactions, idempotency |
+| Spring Batch 6 code fails to compile on 5.2 | Major/minor API changes | Check artifact version and Javadoc |
 
-## 13. Kiểm thử tích hợp và fault injection
+## 13. Integration testing and fault injection
 
-**Tình huống:** Ứng dụng A quản lý batch job xử lý 2 triệu hóa đơn. A dùng remote partitioning chia dữ liệu thành tám partition; hai worker JVM nhận request qua broker JMS, đọc/ghi dữ liệu và trả reply. Một dịch vụ scheduler còn có thể gửi request khởi chạy job mới.
+**Scenario:** Application A manages a batch job processing 2 million invoices. A uses remote partitioning to split data into eight partitions; two worker JVMs consume requests via a JMS broker, read/write data, and send replies. A scheduler service can also send requests to launch new jobs.
 
-Thiết kế các phép thử:
+Design tests for:
 
-1. **Đúng đường:** Gửi một `JobLaunchRequest` (hoặc DTO launch chuyển thành request nội bộ), xác nhận tạo đúng `JobInstance`/`JobExecution`, không tự tạo thêm job không nằm trong allowlist.
-2. **Đúng routing:** Gửi tám `StepExecutionRequest` có partition contexts; xác nhận request đi tới worker hợp lệ, worker tìm đúng bean `Step`, response trả về manager.
-3. **Sai contract:** Gửi nhầm `ChunkRequest` tới queue partitioning; hệ thống phải reject/quarantine rõ ràng, không ép kiểu tùy tiện.
-4. **Thiếu reply:** Chặn đường reply sau khi worker đã commit; kiểm tra trạng thái repository, nguy cơ manager timeout và cách tránh chạy trùng.
-5. **Broker redelivery:** Làm worker crash sau ghi DB trước ACK/reply; xác nhận replay không tạo kết quả trùng business key.
-6. **Adapter restart:** Restart riêng manager khi broker còn message; xác nhận durable queue và correlation hoạt động đúng.
-7. **Nhiều job đồng thời:** Chạy hai `JobExecution` dùng chung queue; bảo đảm reply/status không bị quy nhầm.
-8. **Header mapping:** Dùng JMS thật để kiểm tra các header correlation/sequence cần thiết đi qua cả outbound và inbound adapter.
-9. **Quá tải:** Giảm số worker hoặc giảm DB pool để backlog tăng; đo queue age, thời gian hoàn tất và hành vi backpressure.
-10. **Poison message:** Gửi payload sai schema; xác nhận retry bị giới hạn, DLQ nhận message và không làm kẹt toàn bộ consumer.
-11. **Restart:** Sửa lỗi rồi restart cùng `JobInstance`; các partition hoàn thành thường được bỏ qua và phần lỗi được phục hồi theo checkpoint.
-12. **Đối soát:** So sánh business ID đầu vào và đầu ra; không coi tổng message ACK là số bản ghi đã xử lý đúng.
+1. **Happy path:** Send a `JobLaunchRequest` (or launch DTO converted into an internal request); verify creation of the right `JobInstance`/`JobExecution`, rejecting jobs not on the allowlist.
+2. **Proper routing:** Send eight `StepExecutionRequest`s with partition contexts; verify requests reach valid workers, workers resolve the right `Step` bean, and replies return to manager.
+3. **Wrong contract:** Intentionally send a `ChunkRequest` to the partitioning queue; the system must reject/quarantine cleanly instead of casting blindly.
+4. **Missing reply:** Block the reply path after a worker commits; inspect repository state, manager timeout behavior, and duplicate-prevention safeguards.
+5. **Broker redelivery:** Crash a worker after DB write before ACK/reply; verify replay produces no duplicate business-key rows.
+6. **Adapter restart:** Restart the manager alone while messages remain in the broker; verify durable queues and correlation keep working.
+7. **Concurrent jobs:** Run two `JobExecution`s sharing queues; ensure replies/statuses never cross-contaminate.
+8. **Header mapping:** Use real JMS to confirm required correlation/sequence headers survive both outbound and inbound adapters.
+9. **Overload:** Reduce workers or shrink the DB pool so backlog builds; measure queue age, completion time, and backpressure behavior.
+10. **Poison message:** Send a schema-invalid payload; verify bounded retries, DLQ routing, and that other consumers do not stall.
+11. **Restart:** Fix the fault and restart the same `JobInstance`; completed partitions are typically skipped while failed ones recover from checkpoints.
+12. **Reconciliation:** Compare input and output business IDs; never treat ACKed message counts as validly processed records.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao chỉ khai báo `DirectChannel` trên manager và worker không làm chúng giao tiếp qua mạng?
-2. Inbound adapter tại worker có chức năng gì, và outbound adapter tại manager có chức năng gì?
-3. `JobLaunchRequest` khác `StepExecutionRequest` và `ChunkRequest` ở đơn vị công việc nào?
-4. Vì sao không nên serialize nguyên bean `Job` sang JMS queue khi nhận yêu cầu từ hệ thống bên ngoài?
-5. Worker xử lý `ChunkRequest` có cần tạo một `StepExecution` mới cho từng chunk không?
-6. Một reply đến chậm hoặc bị phát lại có thể gây vấn đề gì nếu thiếu correlation?
-7. Khi nào nên dùng `PollableChannel` và vì sao nó không thay thế broker queue bền vững?
-8. Tại sao message ACK không phải là bằng chứng database đích đã commit?
-9. Nếu worker đã commit DB rồi crash trước reply, cần cơ chế gì để replay an toàn?
-10. Những metric nào giúp xác định bottleneck ở producer, broker, worker hay database?
-11. Một request `RemoteStep` (6.x) có tự tạo nhiều partition như remote partitioning không?
-12. Khi tăng số JMS consumer mà throughput không tăng, nên kiểm tra những giới hạn nào?
+1. Why does simply declaring `DirectChannel` on both manager and worker not make them communicate over the network?
+2. What is the role of the inbound adapter on the worker, and what is the role of the outbound adapter on the manager?
+3. How does `JobLaunchRequest` differ from `StepExecutionRequest` and `ChunkRequest` in terms of unit of work?
+4. Why should you avoid serializing an entire `Job` bean onto a JMS queue when receiving requests from external systems?
+5. Does a worker processing `ChunkRequest` create a new `StepExecution` for each chunk?
+6. What problems can a delayed or replayed reply cause if correlation is missing?
+7. When is `PollableChannel` used, and why does it not replace a durable broker queue?
+8. Why is a message ACK not proof that the target database committed?
+9. If a worker commits to the DB and crashes before replying, what mechanism makes replay safe?
+10. Which metrics help pinpoint whether the bottleneck is at the producer, broker, worker, or database?
+11. Does a `RemoteStep` (6.x) request automatically create multiple partitions like remote partitioning?
+12. When increasing JMS consumers fails to raise throughput, which limits should you inspect?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html).
 - [Spring Batch Reference — Launching Jobs Through Messages](https://docs.spring.io/spring-batch/reference/spring-batch-integration/launching-jobs-through-messages.html).
@@ -748,4 +748,4 @@ Thiết kế các phép thử:
 - [Spring Integration Reference — AMQP Support](https://docs.spring.io/spring-integration/reference/amqp.html).
 - [Spring Integration Reference — Channels](https://docs.spring.io/spring-integration/reference/channel.html).
 
-**Ghi nhớ:** Channel adapter là cầu nối giữa **Spring Integration MessageChannel nội bộ** và **middleware bên ngoài**. Khi vận hành batch phân tán, manager và worker phải nối đúng chiều inbound/outbound, gửi đúng loại `JobLaunchRequest`, `StepExecutionRequest` hoặc `ChunkRequest`, và xử lý reply/correlation theo giao thức phù hợp. Adapter không thay thế `JobRepository`, checkpoint, transaction, retry/restart hay idempotency. Hãy thiết kế message contract và quan sát end-to-end trước khi tăng số worker hoặc số request.
+**Takeaway:** A channel adapter is the bridge between **internal Spring Integration `MessageChannel`s** and **external middleware**. In distributed batch operations, manager and workers must wire inbound/outbound directions properly, send the right request type (`JobLaunchRequest`, `StepExecutionRequest`, or `ChunkRequest`), and handle replies/correlation according to the protocol. Adapters do not replace `JobRepository`, checkpoints, transactions, retries/restarts, or idempotency. Design the message contract and end-to-end observability before scaling up workers or request rates.

@@ -1,35 +1,35 @@
-# Độ bao phủ lỗi, retry và rollback trong kiểm thử module Spring Modulith
+# Failure, Retry, and Rollback Coverage in Spring Modulith Module Testing
 
-## 1. Đo **đường lỗi và hậu điều kiện**, không chỉ đếm dòng code
+## 1. Measure **Failure Paths and Postconditions**, Not Just Line Counts
 
-Một module có 90% *line coverage* vẫn có thể chưa chứng minh được điều quan trọng nhất: **khi dependency gặp lỗi, module có retry đúng loại lỗi, dừng đúng lúc và rollback phần dữ liệu đã ghi hay không?** Ví dụ, test chỉ đi qua nhánh thành công của `OrderService.place(...)` có thể chạy gần hết phương thức nhưng không phát hiện trường hợp gọi kho vô hạn, ghi đơn trước khi kho xác nhận hoặc publish event mặc dù transaction rollback.
+A module with 90% *line coverage* may still fail to prove the most critical requirement: **when a dependency fails, does the module retry the right error types, stop on time, and roll back any written data?** For example, a test walking only the happy path of `OrderService.place(...)` can execute nearly the entire method without catching infinite stock calls, writing orders before stock confirmation, or publishing events despite a transaction rollback.
 
-Bài **“Độ bao phủ lỗi, retry và rollback”** thuộc chương **Coverage theo module** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu của học phần là kiểm chứng ranh giới bằng `ApplicationModules`, luyện `@ApplicationModuleTest`, kiểm thử event/database/tích hợp và đưa quality gate vào CI để ngăn phụ thuộc sai và hồi quy. Ở đây tập trung **coverage ngữ nghĩa của các đường lỗi**, không nhắc lại nhập môn JUnit hay toàn bộ bootstrap mode.
+This lesson, **“Failure, Retry, and Rollback Coverage”**, belongs to the **Module Coverage** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The goal of the module is to verify boundaries with `ApplicationModules`, practice `@ApplicationModuleTest`, test events/databases/integrations, and add CI quality gates to prevent illegal dependencies and regressions. Here we focus on **semantic coverage of failure paths**, without repeating JUnit basics or all bootstrap modes.
 
-Một yêu cầu nghiệp vụ cụ thể: module `order` nhận đơn và gọi API công khai của module `inventory` để giữ hàng; khi giữ hàng thành công mới ghi đơn vào H2/JDBC và phát `OrderAccepted`. Stock API có thể lỗi tạm thời hoặc lỗi không thể phục hồi. Chúng ta cần chứng minh mọi đường đi ảnh hưởng tới dữ liệu và sự kiện.
+A concrete business requirement: the `order` module accepts an order and calls `inventory`'s public API to reserve stock; only upon reservation success does it write the order to H2/JDBC and emit `OrderAccepted`. The stock API can suffer transient or unrecoverable failures. We must prove every path affecting data and events.
 
-### Ma trận coverage trước khi viết test
+### Coverage Matrix Before Writing Tests
 
-| Kịch bản | Số lượt gọi stock mong đợi | Trả về / exception | DB `orders` | Event đã publish | Listener `AFTER_COMMIT` |
+| Scenario | Expected Stock Calls | Return / Exception | DB `orders` | Event Published | `AFTER_COMMIT` Listener |
 | --- | ---: | --- | --- | --- | --- |
-| Kho xác nhận ngay | **1** | Thành công | Đúng 1 đơn | 1 `OrderAccepted` | Chạy |
-| Lỗi transient hai lần, lần 3 thành công | **3** | Thành công | Đúng 1 đơn | Đúng 1 event | Chạy đúng 1 lần |
-| Lỗi transient cả ba lượt | **3** | `TransientStockFailure` | Không có đơn | Không có event | Không chạy |
-| Lỗi permanent từ lượt đầu | **1** | `PermanentStockFailure` | Không có đơn | Không có event | Không chạy |
-| Đã ghi/publish nhưng transaction ngoài rollback | **1** | Lỗi chủ động ở transaction ngoài | Không còn đơn | **Có thể đã publish tại bus** | **Không chạy** |
-| Checked exception sau khi ghi, có `rollbackFor` | Không liên quan | `CheckoutCheckedException` | Không còn đơn | Không cần publish | Không liên quan |
+| Stock confirms immediately | **1** | Success | Exactly 1 order | 1 `OrderAccepted` | Runs |
+| Transient failure twice, 3rd succeeds | **3** | Success | Exactly 1 order | Exactly 1 event | Runs exactly once |
+| Transient failure all three attempts | **3** | `TransientStockFailure` | No order | No event | Does not run |
+| Permanent failure on first attempt | **1** | `PermanentStockFailure` | No order | No event | Does not run |
+| Written/published then outer tx rolls back | **1** | Intentional error in outer tx | No order remains | **May have been published on bus** | **Does not run** |
+| Checked exception after write, with `rollbackFor` | N/A | `CheckoutCheckedException` | No order remains | No need to publish | N/A |
 
-**Quan trọng:** “Event đã publish” khác “event được consumer xử lý sau commit”. Spring `ApplicationEventPublisher` có thể phát event trong transaction; `PublishedEvents` có thể quan sát việc publish **ngay cả khi transaction cuối cùng rollback**. Chỉ `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc một hậu điều kiện consumer thực mới chứng minh phản ứng sau commit.
+**Crucial:** “Event published” differs from “event handled by consumer after commit.” Spring `ApplicationEventPublisher` can emit events mid-transaction; `PublishedEvents` can observe publication **even when the transaction ultimately rolls back**. Only `@TransactionalEventListener(phase = AFTER_COMMIT)` or an actual consumer postcondition proves post-commit reaction.
 
-Coverage được đánh giá theo **tổ hợp input → lỗi → số lần thử → thay đổi state → event → transaction outcome**, không chỉ một exception/assertion. Số lượng tình huống ở bảng là **hợp đồng của ví dụ học tập**, không phải tỷ lệ coverage tự động tính từ công cụ JaCoCo.
+Coverage is evaluated by the **combination input → error → attempt count → state change → event → transaction outcome**, not a single exception or assertion. The scenario count in the table is the **learning example's contract**, not a coverage ratio computed automatically by JaCoCo.
 
-## 2. Chọn đúng điểm tiêm lỗi và ranh giới module
+## 2. Choosing the Right Fault-Injection Points and Module Boundaries
 
-Sơ đồ tối giản:
+Minimal diagram:
 
 ```mermaid
 flowchart LR
-    API[OrderService.place] --> RETRY[RetryTemplate: tối đa 3 lượt]
+    API[OrderService.place] --> RETRY[RetryTemplate: max 3 attempts]
     RETRY --> PORT[Inventory.StockReservation]
     PORT --> ADAPTER[Inventory adapter / external service]
     API --> JDBC[JdbcOrderStore]
@@ -38,27 +38,27 @@ flowchart LR
     EVENT --> COMMIT[AFTER_COMMIT observer]
 ```
 
-- `order` **chỉ phụ thuộc interface và exception công khai** thuộc package gốc `inventory`; không import `inventory.internal`.
-- `@ApplicationModuleTest` nằm trong package `order` để bootstrap chính module này. `@MockitoBean StockReservation` thay dependency ngoài scope bằng mock, cho phép điều khiển lỗi transient/permanent **không nạp implementation inventory thật**.
-- `RetryTemplate` ở module `order` quyết định retry theo loại exception. Nó là **Spring Retry**, không phải một tính năng tự xuất hiện vì dùng `@ApplicationModuleTest`.
-- `JdbcOrderStore` là **bean thật của `order`** và thao tác với **H2 thật** trong test; không mock repository khi mục tiêu là kiểm tra rollback DB.
-- `@Transactional` trên service xác định ranh giới DB transaction. Một test dùng `TransactionTemplate` bên ngoài để ép rollback sau khi service đã publish event, nhờ đó kiểm chứng khác biệt giữa **publication** và **AFTER_COMMIT**.
+- `order` **only depends on public interfaces and exceptions** in `inventory`'s root package; never import `inventory.internal`.
+- `@ApplicationModuleTest` resides in package `order` to bootstrap this module specifically. `@MockitoBean StockReservation` replaces the out-of-scope dependency with a mock, allowing reproducible transient/permanent faults **without loading the real `inventory` implementation**.
+- `RetryTemplate` inside `order` decides retries by exception class. This is **Spring Retry**, not a feature appearing automatically from `@ApplicationModuleTest`.
+- `JdbcOrderStore` is a **real bean of `order`** operating against a **real H2** database in tests; do not mock the repository when the goal is verifying DB rollback.
+- `@Transactional` on the service defines the DB transaction boundary. One test uses an outer `TransactionTemplate` to force rollback after the service publishes an event, verifying the difference between **publication** and **AFTER_COMMIT**.
 
-### Chọn “đường lỗi” thay vì mock toàn bộ module
+### Choosing “Failure Paths” Instead of Mocking the Whole Module
 
-| Tiêm lỗi ở đâu? | Có thể chứng minh | Không chứng minh |
+| Where to Inject Faults? | What It Can Prove | What It Does Not Prove |
 | --- | --- | --- |
-| `@MockitoBean StockReservation` ném transient/permanent exception | Chính sách phân loại lỗi, số lần retry, DB/event sau lỗi | Inventory thật có retry network/side effect đúng |
-| Repository thật + H2 | SQL insert/query, transaction rollback trong DB test | Hành vi PostgreSQL-specific hoặc deadlock production |
-| `TransactionTemplate` bao service rồi ném lỗi | Rollback khi service tham gia transaction ngoài; `AFTER_COMMIT` không chạy | Chưa chứng minh mọi failure mode của broker ngoài |
-| Listener kiểm thử `@TransactionalEventListener` | Đúng phase AFTER_COMMIT/AFTER_ROLLBACK trong context | Email/Kafka đã giao thành công |
-| Module kiến trúc `ApplicationModules.verify()` | Dependency graph tuân thủ luật Modulith | Chính sách retry/rollback đúng |
+| `@MockitoBean StockReservation` throws transient/permanent exception | Error classification policy, retry count, DB/events after error | Whether real `inventory` handles network retries/side effects cleanly |
+| Real repository + H2 | SQL insert/query, transaction rollback in test DB | PostgreSQL-specific behavior or production deadlocks |
+| `TransactionTemplate` wraps service then throws | Rollback when service joins outer tx; `AFTER_COMMIT` skipped | All failure modes of an external broker |
+| Test listener `@TransactionalEventListener` | Correct `AFTER_COMMIT`/`AFTER_ROLLBACK` phase in context | Whether email/Kafka actually delivered |
+| Architecture `ApplicationModules.verify()` | Dependency graph obeys Modulith rules | Whether retry/rollback policy is right |
 
-**Nguyên tắc:** Mock **cổng ngoài** để tiêm lỗi có thể tái hiện; giữ **thành phần chịu trách nhiệm về hậu điều kiện** ở trạng thái thật. Nếu vừa mock stock vừa mock repository rồi chỉ `verify(repository).save(...)`, bạn chưa có bằng chứng rằng DB rollback.
+**Principle:** Mock **external ports** to inject reproducible faults; keep the **component responsible for postconditions** real. If you mock both stock and the repository and only `verify(repository).save(...)`, you have zero proof the DB rolls back.
 
-## 3. Môi trường minh họa: dependency, SQL và module layout
+## 3. Illustrative Environment: Dependencies, SQL, and Module Layout
 
-Ví dụ hướng tới **Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, Spring Retry 2.0.x, JUnit Jupiter 5**, sử dụng các BOM tương thích. Với Spring Boot 4/Modulith 2.x, kiểm tra lại package/import trước khi áp dụng.
+The example targets **Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, Spring Retry 2.0.x, JUnit Jupiter 5**, using compatible BOMs. For Spring Boot 4/Modulith 2.x, re-verify packages/imports before applying.
 
 ```text
 src/
@@ -84,7 +84,7 @@ src/
 
 ### Maven dependencies
 
-Đặt các dependency sau vào POM đã có Spring Boot và Spring Modulith dependency management (đây **không** phải một `pom.xml` đầy đủ):
+Add these dependencies to a POM that already includes Spring Boot and Spring Modulith dependency management (this is **not** a complete `pom.xml`):
 
 ```xml
 <dependency>
@@ -112,9 +112,9 @@ src/
 </dependency>
 ```
 
-Ví dụ dùng `RetryTemplate` **lập trình trực tiếp**, nên **không cần `@EnableRetry` hoặc Spring AOP starter**. Nếu dự án dùng `@Retryable` qua proxy thay thế, phải thêm hạ tầng tương thích và kiểm tra **thứ tự proxy retry so với transaction**, không tự giả định chúng tương đương.
+The example uses `RetryTemplate` **programmatically**, so **neither `@EnableRetry` nor Spring AOP starter is needed**. If a project uses `@Retryable` via proxies instead, add compatible infrastructure and verify **proxy ordering between retry and transaction**—never assume they are identical.
 
-### H2 schema để test rollback
+### H2 schema for rollback testing
 
 `src/test/resources/schema.sql`:
 
@@ -126,7 +126,7 @@ CREATE TABLE orders (
 );
 ```
 
-Với embedded H2, Spring Boot có thể tự thực thi `schema.sql` lúc khởi tạo datasource; không có Flyway/Liquibase hay một cơ chế schema generation khác trong ví dụ. Nếu dự án đã dùng migration, **chọn một cơ chế duy nhất** để khởi tạo schema nhằm tránh lỗi duplicate table. Với database không embedded, SQL init mặc định có thể không chạy trừ khi cấu hình `spring.sql.init.mode=always`.
+With embedded H2, Spring Boot can automatically execute `schema.sql` when initializing the datasource; there is no Flyway/Liquibase or other schema generation mechanism in this example. If the project already uses migrations, **pick one single mechanism** to initialize the schema to avoid duplicate table errors. For non-embedded databases, default SQL init may not run unless `spring.sql.init.mode=always` is configured.
 
 `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -144,11 +144,11 @@ public class ShopApplication {
 }
 ```
 
-Để giữ đúng ranh giới, phần tiếp theo khai báo `StockReservation` cùng exception thuộc **API công khai** của module `inventory`. Cách tổ chức package chính là thông tin được `ApplicationModules.verify()` dùng để phân tích luật phụ thuộc.
+To maintain clean boundaries, the next section declares `StockReservation` and its exceptions inside the **public API** of module `inventory`. Package structure is the exact input `ApplicationModules.verify()` uses to analyze dependency rules.
 
-## 4. Production code mẫu: phân loại lỗi, ba lượt retry, ghi và publish trong transaction
+## 4. Sample Production Code: Fault Classification, Three Retries, Write and Publish in Transaction
 
-### API module `inventory`: lỗi transient khác lỗi permanent
+### `inventory` module API: transient vs. permanent failures
 
 `src/main/java/com/example/shop/inventory/StockReservation.java`:
 
@@ -186,11 +186,11 @@ public class PermanentStockFailure extends RuntimeException {
 }
 ```
 
-Hai exception ở **package gốc của inventory**, để `order` có thể dựa trên contract công khai. Ví dụ coi lỗi mạng tạm thời là `TransientStockFailure` và SKU không hợp lệ là `PermanentStockFailure`; trong production, adapter thật phải **phân loại lỗi của provider** theo quy tắc nghiệp vụ rõ ràng.
+Both exceptions sit in **`inventory`'s root package** so `order` can rely on a public contract. The example treats temporary network failures as `TransientStockFailure` and invalid SKUs as `PermanentStockFailure`; in production, the real adapter must **classify provider errors** according to explicit business rules.
 
-> Trong ví dụ chỉ chạy module test của `order`, interface `StockReservation` sẽ được cấp bởi `@MockitoBean`. Nếu muốn khởi động **full application**, phải bổ sung một bean implementation `StockReservation` trong module `inventory` để wiring hoàn chỉnh. Bài này không tự nhận rằng đã kiểm chứng adapter mạng thật.
+> In this example running only the `order` module test, `StockReservation` is supplied via `@MockitoBean`. To boot the **full application**, add a `StockReservation` bean implementation inside `inventory` to complete wiring. This lesson does not claim to have verified a real network adapter.
 
-### Cấu hình retry chỉ cho loại lỗi transient
+### Retry configuration strictly for transient errors
 
 `src/main/java/com/example/shop/order/RetryConfiguration.java`:
 
@@ -216,14 +216,14 @@ public class RetryConfiguration {
 }
 ```
 
-Với Spring Retry 2.0.x:
+With Spring Retry 2.0.x:
 
-- `maxAttempts(3)` = **lần gọi đầu + tối đa hai lần thử lại**; **không phải ba retry sau lần đầu**.
-- `retryOn(TransientStockFailure.class)` chọn chỉ loại lỗi transient (và subclass phù hợp). `PermanentStockFailure` phải thoát ngay, không bị retry.
-- `fixedBackoff(1)` = thời gian nghỉ **1 ms giữa các attempts**, giúp test nhanh. **Không** dùng 1 ms làm chính sách mặc định cho API mạng production; production thường cần backoff có giới hạn, jitter, timeout và quan sát tải.
-- `RetryTemplate` không tự bảo đảm thao tác từ xa **idempotent**. Vì vậy `orderId` được truyền cho cổng stock để adapter có thể triển khai idempotency key khi tích hợp provider thật.
+- `maxAttempts(3)` = **initial call + up to two retries**; **not three retries after the initial call**.
+- `retryOn(TransientStockFailure.class)` selects only transient failures (and matching subclasses). `PermanentStockFailure` must exit immediately without retries.
+- `fixedBackoff(1)` = **1 ms wait between attempts**, keeping tests fast. **Never** use 1 ms as a default policy for production network APIs; production typically needs bounded backoff, jitter, timeouts, and load observation.
+- `RetryTemplate` does not make remote operations **idempotent** by itself. Therefore `orderId` is passed to the stock port so adapters can implement an idempotency key when integrating a real provider.
 
-### Event và row cho `order`
+### Event and row for `order`
 
 `src/main/java/com/example/shop/order/OrderAccepted.java`:
 
@@ -245,7 +245,7 @@ import java.util.UUID;
 public record OrderRow(UUID orderId, String sku, int quantity) {}
 ```
 
-### JDBC repository **thật**
+### **Real** JDBC repository
 
 `src/main/java/com/example/shop/order/JdbcOrderStore.java`:
 
@@ -291,9 +291,9 @@ public class JdbcOrderStore {
 }
 ```
 
-Trong test, truy vấn `findById(...)` sau khi `OrderService.place(...)` đã trả về và transaction method đã hoàn tất kiểm tra được **row thực sự có mặt trong H2**. Ở kịch bản rollback, cùng query chạy sau khi `TransactionTemplate` kết thúc sẽ kiểm tra **row không còn trong database**. Không thay repository bằng `@MockitoBean` ở các test này.
+In tests, querying `findById(...)` after `OrderService.place(...)` returns and the transaction finishes proves **the row actually exists in H2**. In the rollback scenario, running the same query after `TransactionTemplate` finishes confirms **no row remains in the database**. Never replace the repository with `@MockitoBean` in these tests.
 
-### Service đặt hàng: retry trước, ghi và publish sau
+### Order placement service: retry first, write and publish afterward
 
 `src/main/java/com/example/shop/order/OrderService.java`:
 
@@ -343,15 +343,15 @@ public class OrderService {
 }
 ```
 
-**Ranh giới được kiểm chứng:** Khi stock fail *trước insert*, transaction kết thúc với exception và không có row/event. Khi retry cuối cùng thành công, chỉ **một lần** insert và publish xảy ra vì chúng nằm **sau** khối retry. Khi transaction bên ngoài rollback sau khi service đã publish, dữ liệu phải bị hủy còn `AFTER_COMMIT` listener không được xử lý.
+**Verified boundaries:** When stock fails *before insert*, the transaction terminates with an exception and leaves zero rows/events. When the final retry succeeds, insert and publish run **once** because they sit **after** the retry block. When an outer transaction rolls back after the service publishes, data must be reverted and the `AFTER_COMMIT` listener must not run.
 
-**Giới hạn thiết kế production:** Trong ví dụ, `@Transactional` bao cả lời gọi stock có retry. Nếu provider bên ngoài chậm, DB transaction có thể giữ connection/lock lâu. Quan trọng hơn, rollback database **không tự hoàn tác một stock reservation đã thực hiện qua mạng**. Hệ thống thật có thể tách orchestration/retry khỏi giao dịch DB, dùng idempotency key, compensation/saga, outbox hoặc event publication registry. Những test ở đây chứng minh **DB rollback trong ranh giới đã chọn**, không chứng minh distributed atomicity.
+**Production design limitation:** In this example, `@Transactional` wraps the retried stock call. If an external provider is slow, the DB transaction may hold connections/locks too long. More importantly, rolling back the database **does not undo a stock reservation already completed over the network**. Production systems often decouple orchestration/retries from DB transactions, using idempotency keys, compensations/sagas, outboxes, or the event publication registry. The tests here prove **DB rollback within the chosen boundary**, not distributed atomicity.
 
-## 5. Test thật: retry thành công, lỗi vĩnh viễn và hết số lượt thử
+## 5. Real Tests: Successful Retry, Permanent Error, and Exhausted Attempts
 
-Một bài kiểm thử tốt không chỉ thấy method ném exception; nó phải chứng minh **phân loại lỗi**, **số lần thử chính xác** và **hậu điều kiện** sau khi tất cả attempts kết thúc.
+A good test does not merely see a method throw an exception; it proves **error classification**, **exact attempt counts**, and **postconditions** after all attempts finish.
 
-Test dưới đây được chia bởi comment để dễ đọc; đó là **một file Java đầy đủ**. Các assertions về database và transaction sử dụng `JdbcOrderStore` thật. Các exceptions của stock được tiêm qua `@MockitoBean`.
+The test below is split by comments for readability; it is **one complete Java file**. Database and transaction assertions use the real `JdbcOrderStore`. Stock exceptions are injected via `@MockitoBean`.
 
 `src/test/java/com/example/shop/order/OrderFailureCoverageTests.java`:
 
@@ -415,7 +415,7 @@ class OrderFailureCoverageTests {
         try {
             UUID result = service.place(id, SKU, 2);
 
-            assertAll("Hai retry, một kết quả nghiệp vụ",
+            assertAll("Two retries, one business outcome",
                 () -> assertThat(result).isEqualTo(id),
                 () -> verify(stock, times(3)).reserve(id, SKU, 2),
                 () -> assertThat(store.findById(id))
@@ -448,7 +448,7 @@ class OrderFailureCoverageTests {
                     .isInstanceOf(PermanentStockFailure.class)
                     .hasMessage("SKU rejected");
 
-            assertAll("Permanent = dừng ngay, không side effect",
+            assertAll("Permanent = stop immediately, no side effect",
                 () -> verify(stock, times(1)).reserve(id, SKU, 2),
                 () -> assertThat(store.findById(id)).isEmpty(),
                 () -> assertThat(events.ofType(OrderAccepted.class)
@@ -473,7 +473,7 @@ class OrderFailureCoverageTests {
                     .isInstanceOf(TransientStockFailure.class)
                     .hasMessage("stock unavailable");
 
-            assertAll("Exhausted = 3 attempts, 0 order",
+            assertAll("Exhausted = 3 attempts, 0 orders",
                 () -> verify(stock, times(3)).reserve(id, SKU, 2),
                 () -> assertThat(store.findById(id)).isEmpty(),
                 () -> assertThat(events.ofType(OrderAccepted.class)
@@ -497,18 +497,18 @@ class OrderFailureCoverageTests {
             assertThatThrownBy(() ->
                     template.executeWithoutResult(status -> {
                         service.place(id, SKU, 2);
-                        // Transaction ngoài bị hủy sau khi service publish.
+                        // Outer transaction is aborted after service publishes.
                         throw new IllegalStateException("abort outer tx");
                     }))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("abort outer tx");
 
-            assertAll("Rollback DB và chặn AFTER_COMMIT",
+            assertAll("Rollback DB and block AFTER_COMMIT",
                 () -> verify(stock, times(1)).reserve(id, SKU, 2),
                 () -> assertThat(store.findById(id)).isEmpty(),
                 () -> assertThat(phaseProbe.committed(id)).isFalse(),
                 () -> assertThat(phaseProbe.rolledBack(id)).isTrue(),
-                // Publication != commit: sự kiện nguồn đã được publish.
+                // Publication != commit: source event was already published.
                 () -> assertThat(events.ofType(OrderAccepted.class)
                         .matching(OrderAccepted::orderId, id))
                         .hasSize(1)
@@ -523,8 +523,8 @@ class OrderFailureCoverageTests {
         phaseProbe.forget(id);
     }
 
-    // Test-only bean: quan sát transaction outcome thay vì
-    // coi mọi event publish là event đã được xử lý sau commit.
+    // Test-only bean: observes transaction outcome instead of
+    // treating every published event as processed after commit.
     @TestConfiguration(proxyBeanMethods = false)
     static class ProbeConfig {
         @Bean
@@ -567,27 +567,27 @@ class OrderFailureCoverageTests {
 }
 ```
 
-### Những chi tiết làm testcase đáng tin
+### Details That Make These Testcases Trustworthy
 
-1. **Không gắn `@Transactional` lên test method**: chúng ta muốn transaction của service/outer template **hoàn tất trước khi assert database và listener**. Nếu test tự mở một transaction rollback bao trùm method, `AFTER_COMMIT` có thể chưa chạy khi assertion diễn ra.
-2. `doThrow(...).doThrow(...).doNothing()` đưa ba phản hồi vào **cùng một invocation pattern** của mock. `verify(times(3))` chứng minh đúng retry budget, không chỉ thành công sau một thời gian bất kỳ.
-3. `PermanentStockFailure` không thuộc danh sách retryable: phép kiểm tra `times(1)` phải fail nếu implementation retry nhầm loại.
-4. `@MockitoBean StockReservation` chỉ mô phỏng contract lỗi của inventory; không chứng minh adapter thật có request timeout hay side effect idempotent.
-5. Mỗi testcase tạo một `UUID` và dùng `try/finally` dọn **row DB cùng state của probe**. `@ApplicationModuleTest` có thể reuse Spring context/singleton giữa methods.
-6. `TransactionPhaseProbe` được import **chỉ trong test**; listener của nó không chứng minh xử lý email/broker thật. Nó đưa ra bằng chứng cụ thể về **phase** commit/rollback trong Spring transaction.
-7. `PublishedEvents` ghi nhận event đã phát. Trong test rollback, publication **có thể tồn tại** dù `AFTER_COMMIT` không chạy; hai assertions ở hai tầng này cố ý không đồng nhất.
+1. **Do not put `@Transactional` on test methods**: we want the service's or outer template's transaction to **finish before asserting database state and listeners**. If the test opens its own rolling-back transaction around the method, `AFTER_COMMIT` will not have fired when assertions execute.
+2. `doThrow(...).doThrow(...).doNothing()` chains three responses on the **same invocation pattern** of the mock. `verify(times(3))` proves exact retry budget usage, not merely eventual success.
+3. `PermanentStockFailure` is not retryable: `times(1)` must fail if the implementation retries the wrong exception type.
+4. `@MockitoBean StockReservation` only simulates `inventory`'s error contract; it does not prove a real adapter handles request timeouts or idempotent side effects.
+5. Each testcase creates a fresh `UUID` and cleans **DB rows plus probe state** in `try/finally`. `@ApplicationModuleTest` may reuse the Spring context/singletons across methods.
+6. `TransactionPhaseProbe` is imported **only in tests**; its listener does not prove real email/broker delivery. It provides concrete evidence of the **commit/rollback phase** inside the Spring transaction.
+7. `PublishedEvents` records emitted events. In the rollback test, publication **may exist** even though `AFTER_COMMIT` never ran; the two assertions across these two layers deliberately diverge.
 
-**Một giới hạn cần nhớ:** `verify(stock, times(3))` xác nhận số lần gọi **mock**, không chứng minh chỉ có một thao tác reserve thành công ở provider thật. Với adapter thật, hãy thêm test idempotency bằng cùng `orderId` và mô phỏng response bị mất sau khi provider đã thực hiện side effect.
+**One limitation to remember:** `verify(stock, times(3))` confirms invocation count on the **mock**, not that only one reservation succeeded at the real provider. With a real adapter, add idempotency tests using the same `orderId` and simulate lost responses after the provider performs its side effect.
 
-## 6. Bổ sung các nhánh lỗi dễ bị bỏ qua: chuyển loại lỗi và DB constraint
+## 6. Adding Easily Overlooked Failure Branches: Error Transition and DB Constraints
 
-Bốn test phần 5 là nền tảng; để có **error-path coverage** đáng tin, cần kiểm tra những **chuyển trạng thái** mà một testcase “luôn transient” chưa chạm tới.
+The four tests in section 5 are foundational; for reliable **error-path coverage**, verify **state transitions** that an “always transient” testcase never touches.
 
-### Từ transient sang permanent: phải dừng ở lượt thứ hai
+### Transient to permanent: must stop on the second attempt
 
-Một số hệ thống cho retry sau timeout, nhưng response tiếp theo cho biết SKU đã bị từ chối vĩnh viễn. Không được cố gọi tiếp lượt thứ ba chỉ vì retry policy cho phép tối đa ba lượt.
+Some systems allow retries after a timeout, yet the next response indicates the SKU was permanently rejected. It must not attempt a third call simply because the retry policy allows up to three attempts.
 
-Phương thức sau có thể được **thêm vào class `OrderFailureCoverageTests`** ở phần 5:
+The following method can be **added to `OrderFailureCoverageTests`** in section 5:
 
 ```java
 @Test
@@ -604,7 +604,7 @@ void transientThenPermanent_stopsOnPermanentFailure(
                 .isInstanceOf(PermanentStockFailure.class)
                 .hasMessage("invalid SKU");
 
-        assertAll("Dừng khi loại lỗi đổi sang permanent",
+        assertAll("Stop when error category switches to permanent",
             () -> verify(stock, times(2)).reserve(id, SKU, 2),
             () -> assertThat(store.findById(id)).isEmpty(),
             () -> assertThat(events.ofType(OrderAccepted.class)
@@ -616,27 +616,27 @@ void transientThenPermanent_stopsOnPermanentFailure(
 }
 ```
 
-**Kết quả kỳ vọng:** Hai lượt gọi (lượt 1 transient, lượt 2 permanent), không insert, không event. Nếu test chỉ dùng `verify(stock, atLeastOnce())`, nó không phân biệt được một chính sách retry sai gây quá nhiều call. Tính đúng của **số lượt** quan trọng vì retry quá mức có thể làm tăng tải hoặc gây side effect trùng ở hệ thống ngoài.
+**Expected outcome:** Two calls (1st transient, 2nd permanent), no insert, no event. If a test only uses `verify(stock, atLeastOnce())`, it cannot catch a broken retry policy making excessive calls. Correctness of **attempt count** matters because excessive retries amplify load or cause duplicate external side effects.
 
-### Lỗi duplicate key sau stock reservation thành công
+### Duplicate key error after successful stock reservation
 
-Lỗi DB cũng cần coverage riêng. Một testcase phải phân biệt **record đã tồn tại từ setup** và **record do stimulus cố ghi trùng**. Test sau dùng repository thật:
+DB errors also need dedicated coverage. A testcase must distinguish an **existing record from setup** vs. a **duplicate record attempted by the stimulus**. The following test uses the real repository:
 
 ```java
 @Test
 void duplicateOrderId_doesNotPublishANewEvent(
         PublishedEvents events) {
     UUID id = UUID.randomUUID();
-    // GIVEN: record có sẵn, đã commit qua JdbcTemplate.
+    // GIVEN: existing record, committed via JdbcTemplate.
     store.insert(id, "OLD-SKU", 1);
 
     try {
-        // WHEN: mock stock chấp nhận mặc định, sau đó DB từ chối PK trùng.
+        // WHEN: mock stock succeeds by default, then DB rejects duplicate PK.
         assertThatThrownBy(() -> service.place(id, SKU, 2))
                 .isInstanceOf(
                         org.springframework.dao.DataIntegrityViolationException.class);
 
-        assertAll("Không ghi đè record hoặc publish event sai",
+        assertAll("Do not overwrite record or publish bogus event",
             () -> verify(stock, times(1)).reserve(id, SKU, 2),
             () -> assertThat(store.findById(id))
                     .contains(new OrderRow(id, "OLD-SKU", 1)),
@@ -649,13 +649,13 @@ void duplicateOrderId_doesNotPublishANewEvent(
 }
 ```
 
-Lớp repository dùng `INSERT`, không phải `UPSERT`; H2 từ chối primary key trùng. Event nằm **sau insert**, vì vậy không được publish nếu insert thất bại. Test không nên cố gắng chứng minh “không có stock reservation ngoài hệ thống” — mock đã nhận một call thành công. Trong production, nếu provider thực sự giữ hàng trước khi DB bị lỗi, cần **idempotency/compensation**, không thể chỉ dựa vào rollback H2.
+The repository uses `INSERT`, not `UPSERT`; H2 rejects the duplicate primary key. Event publishing sits **after insert**, so no event is published if insert fails. The test must not claim “no external stock reservation occurred”—the mock already received one successful call. In production, if a provider actually reserved stock before the DB failed, **idempotency/compensation** is required rather than relying on H2 rollback alone.
 
-### Validation sớm cũng thuộc failure coverage
+### Early validation also belongs to failure coverage
 
-Phương thức `place(...)` phải từ chối ID null, SKU trống hoặc quantity không hợp lệ **trước khi gọi stock**. Một test `@ParameterizedTest` có thể cho các giá trị quantity `0` và `-1`, nhưng **không** nên chỉ assert exception rồi bỏ qua side effects.
+The `place(...)` method must reject null IDs, blank SKUs, or invalid quantities **before calling stock**. A `@ParameterizedTest` can supply quantities `0` and `-1`, yet must **not** assert only the exception while ignoring side effects.
 
-Ví dụ một method thêm vào `OrderFailureCoverageTests`:
+Example method to add to `OrderFailureCoverageTests`:
 
 ```java
 @ParameterizedTest
@@ -676,38 +676,38 @@ void invalidQuantity_doesNotCallStockOrWrite(int quantity) {
 }
 ```
 
-Đoạn này cần thêm imports `org.junit.jupiter.params.ParameterizedTest`, `org.junit.jupiter.params.provider.ValueSource` và static `org.mockito.Mockito.verifyNoInteractions`. Có thể inject `PublishedEvents` vào method theo chính sách JUnit parameter resolution của dự án để kiểm tra absence of event, hoặc giữ test invalid quantity riêng với các assertions tương đương. Nếu dùng `@ParameterizedTest`, mỗi invocation cần state/mock độc lập; trong Spring Modulith 1.4 `@ApplicationModuleTest` có test-instance lifecycle `PER_CLASS`, nên **không dùng UUID field static dùng chung**.
+This snippet requires adding imports `org.junit.jupiter.params.ParameterizedTest`, `org.junit.jupiter.params.provider.ValueSource`, and static `org.mockito.Mockito.verifyNoInteractions`. You can inject `PublishedEvents` into the method per the project's JUnit parameter resolution policy to check absence of events, or keep a dedicated invalid-quantity test with equivalent assertions. When using `@ParameterizedTest`, each invocation needs independent state/mocks; in Spring Modulith 1.4 `@ApplicationModuleTest` uses `PER_CLASS` test-instance lifecycle, so **never use a shared static UUID field**.
 
-### Coverage matrix mở rộng
+### Extended Coverage Matrix
 
-| Đường lỗi | Điều bắt buộc assert | Một lỗi test thường bỏ sót |
+| Failure Path | Mandatory Assertions | Common Omission in Weak Tests |
 | --- | --- | --- |
-| Validation không hợp lệ | Exception + **0 lần gọi stock** + **0 row/event** | Chỉ `assertThrows` mà không kiểm tra side effect |
-| Transient → success | `times(3)` + **1 row/event** + after-commit | Chỉ verify success, không kiểm đếm attempts |
-| Transient → transient → exhausted | `times(3)` + exception giữ nguyên + **0 row/event** | Catch exception rồi test xanh |
-| Transient → permanent | `times(2)`, dừng đúng loại lỗi | Tiếp tục retry mọi exception |
-| Duplicate key | Existing row không đổi, **0 event mới** | Mock repository nên không thấy SQL constraint |
-| Rollback sau publication | DB không có row + **0 AFTER_COMMIT** | Coi PublishedEvents có event là đã commit |
+| Invalid validation | Exception + **0 stock calls** + **0 rows/events** | Only `assertThrows` without checking side effects |
+| Transient → success | `times(3)` + **1 row/event** + after-commit | Verifying success without counting attempts |
+| Transient → transient → exhausted | `times(3)` + exception preserved + **0 rows/events** | Catching exception and letting test pass |
+| Transient → permanent | `times(2)`, stops on exact error type | Retrying every exception blindly |
+| Duplicate key | Existing row unchanged, **0 new events** | Mocking repository and missing SQL constraint |
+| Rollback after publication | No DB row + **0 AFTER_COMMIT** | Treating `PublishedEvents` presence as committed |
 
-Không nhất thiết tạo một phương thức test cho mọi tổ hợp đầu vào; lựa chọn **mỗi loại hậu quả khác biệt** và những chỗ dễ làm sai chính sách retry/rollback. Coverage hữu ích là **risk-weighted**: ưu tiên lỗi có thể làm mất dữ liệu, phát event sai hoặc thực hiện thao tác ngoài nhiều lần.
+It is not necessary to write a test method for every input combination; select **each distinct consequence** and places prone to retry/rollback policy bugs. Useful coverage is **risk-weighted**: prioritize faults capable of losing data, emitting bogus events, or repeating external operations.
 
-## 7. Rollback thật với unchecked và checked exception
+## 7. Real Rollback with Unchecked and Checked Exceptions
 
-Spring declarative transaction dựa trên **exception thoát khỏi phương thức qua transactional proxy**:
+Spring declarative transactions depend on **exceptions escaping a method through the transactional proxy**:
 
-| Exception thoát ra từ phương thức `@Transactional` | Quy tắc mặc định của Spring Framework 6.2 | Cách chứng minh |
+| Exception Escaping `@Transactional` Method | Spring Framework 6.2 Default Rule | How to Prove |
 | --- | --- | --- |
-| `RuntimeException` hoặc `Error` | Đánh dấu rollback | Query DB **sau khi method/proxy kết thúc** |
-| Checked `Exception` | **Không tự rollback** theo mặc định | Tạo lỗi sau INSERT, xem DB có row nếu không cấu hình |
-| Checked có `@Transactional(rollbackFor = X.class)` | Rollback khi lỗi thuộc X | Test phải thấy **không có row** |
-| Lỗi bị catch và nuốt trong method | Transaction proxy thấy method thành công, có thể commit | Không coi exception đã bị nuốt là tín hiệu rollback |
-| Ngoại lệ từ `REQUIRES_NEW` transaction khác | Transaction mới có commit/rollback riêng | Kiểm tra state từng transaction; outer rollback không tự hoàn tác inner commit |
+| `RuntimeException` or `Error` | Marks rollback | Query DB **after method/proxy finishes** |
+| Checked `Exception` | **Does not auto-rollback** by default | Throw after INSERT, check DB still has row if unconfigured |
+| Checked with `@Transactional(rollbackFor = X.class)` | Rolls back when exception matches X | Test must observe **no row** |
+| Exception caught and swallowed inside method | Transaction proxy sees normal return, may commit | Never treat a swallowed exception as a rollback signal |
+| Exception from another `REQUIRES_NEW` transaction | New transaction has its own commit/rollback | Check each transaction's state; outer rollback doesn't undo inner commit |
 
-**Không lẫn hai khái niệm:** Error từ stock xảy ra trước INSERT thì “không có row” **chưa chứng minh** transaction rollback đã hủy dữ liệu. Để kiểm chứng rollback thật, cần **ghi một row trong transaction rồi tạo failure sau đó**. Test `rollbackAfterPublish_doesNotTriggerAfterCommit` ở phần 5 làm điều này qua outer `TransactionTemplate`.
+**Do not confuse two concepts:** When a stock error occurs before INSERT, “no row” **does not prove** transaction rollback undid data. To verify real rollback, **write a row inside the transaction and trigger a failure afterward**. `rollbackAfterPublish_doesNotTriggerAfterCommit` in section 5 does this via an outer `TransactionTemplate`.
 
-### Checked exception sau INSERT: quy tắc rollback phải tường minh
+### Checked exception after INSERT: rollback rule must be explicit
 
-Ví dụ dưới đây là một **use case giáo dục độc lập**, có mục đích thử quy tắc transaction; trong production không nên cố tình thêm phương thức ném lỗi chỉ để chiều lòng test. Cơ chế cũng áp dụng cho lỗi checked thật do business/service hợp đồng khai báo.
+The example below is an **independent educational use case** designed to test transaction rules; in production, do not add methods purely to throw errors for tests. The same mechanism applies to genuine checked exceptions declared by business/service contracts.
 
 `src/main/java/com/example/shop/order/CheckoutCheckedException.java`:
 
@@ -767,8 +767,8 @@ class CheckedRollbackCoverageTests {
 
     @Autowired CheckedFailureWriter writer;
     @Autowired JdbcOrderStore store;
-    // OrderService cũng được bootstrap trong module này,
-    // nên vẫn cần bean cho dependency từ inventory.
+    // OrderService is also bootstrapped in this module,
+    // so a bean for the inventory dependency is still required.
     @MockitoBean StockReservation stock;
 
     @Test
@@ -781,7 +781,7 @@ class CheckedRollbackCoverageTests {
                     .hasMessage("CHECKOUT_REJECTED");
 
             assertThat(store.findById(id))
-                    .as("Row đã INSERT phải biến mất sau rollback")
+                    .as("INSERTed row must disappear after rollback")
                     .isEmpty();
         } finally {
             store.deleteById(id);
@@ -790,48 +790,48 @@ class CheckedRollbackCoverageTests {
 }
 ```
 
-**Phép thử red-control:** Tạm bỏ `rollbackFor = CheckoutCheckedException.class`, giữ `@Transactional`. Với **Spring Framework 6.2 và quy tắc mặc định**, checked exception không đánh dấu rollback: row có thể **được commit**, khiến assertion `isEmpty()` fail. Sau khi hoàn nguyên `rollbackFor`, test xanh trở lại. Điều này chứng minh rule thật sự được kiểm tra, không chỉ nhìn thấy exception.
+**Red-control check:** Temporarily remove `rollbackFor = CheckoutCheckedException.class` while keeping `@Transactional`. Under **Spring Framework 6.2 default rules**, checked exceptions do not trigger rollback: the row can **commit**, causing `isEmpty()` to fail. Restoring `rollbackFor` makes the test green again. This proves the rule itself is verified, not merely the exception.
 
-### Những lỗi transaction khiến coverage “xanh giả”
+### Transaction mistakes that create “false-green” coverage
 
-1. **Test method có `@Transactional` và rollback mặc định:** Nếu bạn gọi service và query DB **trước khi test-managed transaction kết thúc**, có thể thấy row tồn tại rồi tưởng đã commit. Trong các bài này, test methods **không** đánh dấu transactional, để assertion chạy sau transaction do service quản lý.
-2. **Self-invocation:** Lời gọi `this.insertThenReject(...)` từ một method cùng bean có thể **bỏ qua transactional proxy**. Kiểm tra service qua bean Spring được inject, không gọi trực tiếp object `new CheckedFailureWriter(...)` nếu mục tiêu là kiểm thử interceptor.
-3. **Catch exception rồi trả kết quả bình thường:** Proxy có thể commit khi exception không thoát ra. Nếu nghiệp vụ phải rollback dù bắt lỗi để trả response, cần thiết kế rollback rule/transaction boundary tường minh, không chỉ `log.error(...)`.
-4. **`REQUIRES_NEW` hoặc async worker:** Inner transaction hoặc thread khác có commit độc lập. Outer rollback **không hoàn tác** row đã commit ở transaction đó. Phải kiểm chứng và dọn riêng.
-5. **Preemptive JUnit timeout:** `assertTimeoutPreemptively(...)` đưa executable sang thread khác; Spring TestContext liên kết test-managed transaction với thread, nên JDBC write có thể nằm ngoài rollback test. Ưu tiên `@Timeout(threadMode = SAME_THREAD)` và DB driver timeout.
+1. **Test method has `@Transactional` with default rollback:** If you call the service and query the DB **before the test-managed transaction ends**, you may see the row exist and wrongly assume it committed. In these lessons, test methods are **not** marked transactional so assertions run after the service-managed transaction completes.
+2. **Self-invocation:** Calling `this.insertThenReject(...)` from another method on the same bean can **bypass the transactional proxy**. Test the service through the injected Spring bean, never via `new CheckedFailureWriter(...)` when testing interceptors.
+3. **Catching an exception and returning normally:** The proxy may commit when no exception escapes. If business logic must roll back even while catching an error to build a response, design explicit rollback rules or transaction boundaries—not just `log.error(...)`.
+4. **`REQUIRES_NEW` or async workers:** Inner transactions or separate threads commit independently. An outer rollback **does not undo** rows committed there. Verify and clean them separately.
+5. **Preemptive JUnit timeouts:** `assertTimeoutPreemptively(...)` runs the executable on another thread; Spring TestContext binds test-managed transactions to the thread, so JDBC writes may escape test rollback. Prefer `@Timeout(threadMode = SAME_THREAD)` and DB driver timeouts.
 
-### Vì sao `AFTER_COMMIT` đáng kiểm tra riêng?
+### Why is `AFTER_COMMIT` worth testing separately?
 
-Trong test rollback phần 5, `OrderAccepted` được publish **trước khi outer transaction ném exception**. `PublishedEvents` có thể ghi nhận publication, nhưng observer `AFTER_COMMIT` **không được gọi** và observer `AFTER_ROLLBACK` **được gọi**. Đây là một kiểu **rollback coverage** sâu hơn rất nhiều so với việc chỉ `assertThrows(...)`:
+In the rollback test in section 5, `OrderAccepted` is published **before the outer transaction throws**. `PublishedEvents` can observe the publication, yet the `AFTER_COMMIT` observer is **not invoked** and the `AFTER_ROLLBACK` observer **is invoked**. This is a far deeper form of **rollback coverage** than `assertThrows(...)` alone:
 
 ```text
-publish(OrderAccepted) → event tồn tại trong bus
+publish(OrderAccepted) → event exists on bus
                      → transaction ROLLBACK
-                     → JDBC row không tồn tại
-                     → AFTER_COMMIT listener không chạy
-                     → AFTER_ROLLBACK listener chạy
+                     → JDBC row does not exist
+                     → AFTER_COMMIT listener does not run
+                     → AFTER_ROLLBACK listener runs
 ```
 
-Khi chuyển sang module consumer thực, một listener `AFTER_COMMIT` có thể kích hoạt thêm transaction, broker hoặc outbox. Một test module riêng chỉ kiểm chứng phase trong Spring, không tự chứng minh mọi side effect ở tầng ngoài.
+When moving to a real consumer module, an `AFTER_COMMIT` listener may start another transaction, publish to a broker, or write to an outbox. A single module test only verifies the phase inside Spring; it does not automatically prove every outer-layer side effect.
 
-## 8. Retry sau lỗi mạng và replay event: kiểm chứng **idempotency** đúng tầng
+## 8. Retry After Network Failure and Event Replay: Verifying **Idempotency** at the Right Layer
 
-Một response timeout **không đồng nghĩa thao tác ngoài chưa thành công**. Tình huống nguy hiểm:
+A response timeout **does not mean the external operation failed**. Dangerous scenario:
 
 ```text
-order → reserve(orderId) → inventory đã giữ hàng
-                      ✕ response bị mất trên mạng
-order → retry reserve(cùng orderId) → inventory nhận lại lệnh
+order → reserve(orderId) → inventory reserved stock
+                      ✕ response lost on the network
+order → retry reserve(same orderId) → inventory receives command again
 ```
 
-Nếu inventory adapter không nhận ra cùng một `orderId`, hai lần gọi có thể giữ hàng **hai lần**. `@MockitoBean` trong các test phần 5 chỉ chứng minh số attempts, **không chứng minh** inventory thật đã xử lý duplicate idempotently. Vì vậy coverage retry đầy đủ cần **hai lớp test**:
+If the `inventory` adapter does not recognize the same `orderId`, two calls can reserve stock **twice**. `@MockitoBean` in section 5 tests only proves attempt count—it **does not prove** real `inventory` handles duplicates idempotently. Therefore, complete retry coverage requires **two test layers**:
 
-1. **Module `order`:** số attempts, phân loại lỗi, hậu điều kiện DB/event sau retry.
-2. **Adapter/provider của `inventory`:** cùng idempotency key được gửi lặp lại, provider chỉ có **một business side effect**.
+1. **`order` module:** attempt counts, error classification, DB/event postconditions after retry.
+2. **`inventory` adapter/provider:** when the same idempotency key is re-sent, the provider produces **only one business side effect**.
 
-### Ví dụ unit contract với fake idempotent
+### Unit contract example with an idempotent fake
 
-Ví dụ độc lập sau chứng minh **hợp đồng của một fake adapter**, không chứng minh provider mạng thật. Nó mô phỏng request đã áp dụng nhưng ACK lần đầu bị mất:
+The standalone example below proves **the contract of a fake adapter**, not a real network provider. It simulates an applied request whose first ACK was lost:
 
 ```java
 package com.example.shop.inventory;
@@ -874,12 +874,12 @@ class IdempotentReservationContractTests {
 
         @Override
         public void reserve(UUID id, String sku, int quantity) {
-            // Giả lập side effect provider: ghi đúng một lần cho mỗi ID.
+            // Simulate provider side effect: write exactly once per ID.
             if (applied.add(id)) {
                 businessWrites.incrementAndGet();
             }
 
-            // Phản hồi lượt đầu bị mất SAU KHI side effect đã xảy ra.
+            // First attempt response lost AFTER side effect already occurred.
             if (attempts.incrementAndGet() == 1) {
                 throw new TransientStockFailure("ACK lost");
             }
@@ -888,50 +888,50 @@ class IdempotentReservationContractTests {
 }
 ```
 
-Sau khi viết fake contract, tiếp tục kiểm thử **adapter thật** ở cấp integration: kiểm tra idempotency key trong request HTTP/message, mô phỏng timeout, retry cùng ID, rồi query hệ thống đích hoặc trạng thái stub/proxy để chắc chắn side effect chỉ một lần. Một fake có `Set<UUID>` không đủ để chứng minh database unique constraint hoặc provider endpoint production tuân thủ contract.
+After writing the fake contract, continue testing the **real adapter** at integration level: verify the idempotency key in HTTP/message payloads, simulate timeouts, retry the same ID, and query the target system or stub/proxy state to confirm the side effect happened once. A fake holding a `Set<UUID>` is insufficient to prove database unique constraints or production provider endpoints obey the contract.
 
-### Tránh retry trùng trên nhiều tầng
+### Avoiding layered retry amplification
 
-| Tầng retry | Rủi ro khi cùng bật | Kiểm thử cần thiết |
+| Retry Layer | Risk When Stacked | Required Testing |
 | --- | --- | --- |
-| `RetryTemplate` ở `order` | Gọi stock tối đa 3 lần | Verify attempts và class của exception |
-| HTTP client/service mesh retry | Có thể nhân số lần gọi thực tế | WireMock/network integration kiểm request thực |
-| Broker consumer retry | Một event có thể được xử lý nhiều lần | Idempotency của listener theo event/order ID |
-| Spring Modulith event publication registry resubmission | Publication **chưa hoàn tất** có thể được phát lại cho listener | Test lưu registry, fail listener, khôi phục và xác nhận hoàn tất |
+| `RetryTemplate` in `order` | Calls stock up to 3 times | Verify attempts and exception class |
+| HTTP client/service mesh retry | Can multiply actual call count | WireMock/network integration counting real requests |
+| Broker consumer retry | One event can be handled multiple times | Listener idempotency by event/order ID |
+| Spring Modulith event publication registry resubmission | **Incomplete** publications can be re-delivered to listeners | Test saving to registry, failing listener, recovering, and confirming completion |
 
-**Không nhầm `RetryTemplate` với Spring Modulith Event Publication Registry.** RetryTemplate trong ví dụ này chỉ gọi lại cổng stock **trong một use case**. Cơ chế lưu và gửi lại publication đến `@ApplicationModuleListener` là một quy trình **khác**, cần starter persistence/registry phù hợp và bài integration test riêng.
+**Do not confuse `RetryTemplate` with the Spring Modulith Event Publication Registry.** `RetryTemplate` in this example only retries the stock port **inside one use case**. Storing and resubmitting incomplete publications to `@ApplicationModuleListener` is a **different** mechanism requiring the appropriate persistence/registry starter and dedicated integration tests.
 
-Trong Spring Modulith **1.4**, registry có thể lưu những publication chưa hoàn tất, và `IncompleteEventPublications` có API resubmit phù hợp; cơ chế tự phát lại khi khởi động không phải lúc nào cũng được bật. Đừng sao chép trực tiếp API trạng thái `FAILED/RESUBMITTED/ABANDONED` của Modulith 2.x vào bài test dùng 1.4 mà không kiểm tra phiên bản.
+In Spring Modulith **1.4**, the registry can store incomplete publications, and `IncompleteEventPublications` exposes resubmission APIs; automatic resubmission on startup is not always enabled by default. Do not copy Modulith 2.x status APIs (`FAILED/RESUBMITTED/ABANDONED`) directly into tests targeting 1.4 without checking the version.
 
-### Ma trận retry khi có transaction và event consumer
+### Retry matrix with transactions and event consumers
 
 ```mermaid
 flowchart TD
     O[Order command] --> G{Stock result}
-    G -->|Transient| R{Còn attempts?}
-    R -->|Có| G
-    R -->|Hết| X[Exception; không ghi order]
+    G -->|Transient| R{Attempts remaining?}
+    R -->|Yes| G
+    R -->|Exhausted| X[Exception; no order written]
     G -->|Permanent| X
-    G -->|Success| DB[INSERT trong transaction]
+    G -->|Success| DB[INSERT in transaction]
     DB --> C{Commit?}
-    C -->|Có| E[AFTER_COMMIT listener/event delivery]
-    C -->|Rollback| B[Không chạy AFTER_COMMIT]
-    E --> ID[Consumer idempotency khi replay]
+    C -->|Yes| E[AFTER_COMMIT listener/event delivery]
+    C -->|Rollback| B[AFTER_COMMIT not invoked]
+    E --> ID[Consumer idempotency on replay]
 ```
 
-**Đích coverage:** Test các cạnh **Transient → Retry**, **Transient → Exhausted**, **Permanent → Stop**, **Success → Commit** và **Success → Rollback**, rồi kiểm tra riêng khả năng **replay cùng ID không tạo side effect trùng**. Nếu chỉ kiểm tra một đường `Success → Commit`, coverage theo module chưa bảo vệ các lỗi nghiêm trọng nhất.
+**Coverage targets:** Test the edges **Transient → Retry**, **Transient → Exhausted**, **Permanent → Stop**, **Success → Commit**, and **Success → Rollback**, and separately verify **replaying the same ID creates no duplicate side effects**. Testing only `Success → Commit` leaves module coverage unprotected against the gravest failures.
 
-## 9. Quality gate CI cho fault-path coverage: kiến trúc, trạng thái và mutation
+## 9. CI Quality Gate for Fault-Path Coverage: Architecture, State, and Mutation
 
-Để ngăn hồi quy, CI cần ít nhất ba loại bằng chứng **khác nhau**:
+To prevent regressions, CI needs at least three **distinct** types of evidence:
 
-| Gate | Câu hỏi | Kết quả bị coi là lỗi |
+| Gate | Question | Failing Condition |
 | --- | --- | --- |
-| **Architecture** | Các module còn tuân thủ luật phụ thuộc? | Cycle, import API nội bộ trái phép, vi phạm `allowedDependencies` |
-| **Fault-path module tests** | Lỗi và retry/rollback tạo đúng hậu điều kiện? | Sai attempts, ghi khi đã fail, publish/after-commit sai phase |
-| **Integration reliability** | Adapter thật và consumer có idempotency/replay an toàn? | Duplicated external effect, registry/outbox không hoàn tất |
+| **Architecture** | Do modules still obey dependency rules? | Cycles, unauthorized internal API imports, `allowedDependencies` violations |
+| **Fault-path module tests** | Do failures and retries/rollbacks produce the right postconditions? | Wrong attempt counts, writes on failure, wrong publish/after-commit phase |
+| **Integration reliability** | Are real adapters and consumers idempotent and replay-safe? | Duplicate external effects, incomplete registry/outbox |
 
-### Architecture gate là JUnit test riêng
+### Architecture gate as a dedicated JUnit test
 
 `src/test/java/com/example/shop/ModuleArchitectureTests.java`:
 
@@ -952,11 +952,11 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra quy tắc cấu trúc do Spring Modulith áp dụng. Ở **Spring Modulith 1.4**, `@ApplicationModuleTest` có `verifyAutomatically = true` mặc định, nhưng một **gate kiến trúc riêng** hữu ích khi CI dùng tags hoặc chỉ chạy một nhóm test theo thay đổi file. Một test có `@Tag("architecture")` mà **không gọi `verify()`** không bảo vệ kiến trúc.
+`ApplicationModules.verify()` enforces structural rules applied by Spring Modulith. In **Spring Modulith 1.4**, `@ApplicationModuleTest` defaults to `verifyAutomatically = true`, yet a **separate architecture gate** is valuable when CI uses tags or runs targeted test groups based on changed files. A test tagged `@Tag("architecture")` that **does not call `verify()`** protects nothing.
 
-### Gradle: một task cho failure-path tests
+### Gradle: a dedicated task for failure-path tests
 
-Với Gradle Java đã có JUnit Platform và test classpath:
+With Gradle Java already having JUnit Platform and test classpath configured:
 
 ```kotlin
 import org.gradle.api.tasks.testing.Test
@@ -988,105 +988,105 @@ tasks.named("check") {
 }
 ```
 
-Phải đảm bảo các test rollback/checked exception có tag `failure-path` hoặc được chạy bởi **một task khác**. Đây là đoạn cấu hình **bổ sung** vào `build.gradle.kts`, không phải build file đầy đủ và không thay thế test suite/JUnit dependencies của dự án.
+Ensure rollback/checked-exception tests carry the `failure-path` tag or run via **another task**. This configuration is an **addition** to `build.gradle.kts`, not a full build file, and does not replace the project's test suites or JUnit dependencies.
 
-Trong ví dụ, `OrderFailureCoverageTests` đã mang `@Tag("failure-path")`. Để task này còn chọn bài checked exception ở phần 7, gắn tương tự:
+In the example, `OrderFailureCoverageTests` already carries `@Tag("failure-path")`. For this task to pick up the checked-exception test in section 7 as well, tag it similarly:
 
 ```java
 @Tag("failure-path")
 @ApplicationModuleTest
 class CheckedRollbackCoverageTests {
-    // Phần thân như ở mục 7.
+    // Body as in section 7.
 }
 ```
 
-Khi áp dụng, thêm import `org.junit.jupiter.api.Tag`. Nếu bạn không muốn sửa tag, hãy bảo đảm `CheckedRollbackCoverageTests` nằm trong một **task test khác bắt buộc**. Đừng mặc định `includeTags("failure-path")` tự phát hiện tất cả test có tên chứa “rollback”.
+When applying, add `import org.junit.jupiter.api.Tag`. If you prefer not to edit tags, ensure `CheckedRollbackCoverageTests` belongs to **another mandatory test task**. Never assume `includeTags("failure-path")` automatically discovers every test whose name includes “rollback.”
 
-**Về zero-test gate:** Một CI job xanh khi bộ lọc chọn 0 testcase không thể coi là coverage đầy đủ. Với các stage bắt buộc, kiểm tra JUnit XML/report để bảo đảm **số test thực thi kỳ vọng lớn hơn 0**, đồng thời build phải thất bại khi assertion fail. Rule này quan trọng hơn việc trang trí báo cáo bằng một tỷ lệ coverage tròn.
+**On zero-test gates:** A CI job turning green when filters select 0 testcases cannot count as full coverage. For mandatory stages, inspect JUnit XML/reports to verify **executed test count is greater than 0**, while builds must fail on assertion failures. This rule matters far more than decorating reports with a round coverage percentage.
 
-### JaCoCo, branch coverage và mutation testing
+### JaCoCo, branch coverage, and mutation testing
 
-JaCoCo line/branch coverage giúp phát hiện một nhánh `catch`/`throw` chưa được chạy. Nhưng nó **không biết** một retry đã gọi stock đúng 3 lần hay rollback DB thực sự thành công. Vì vậy kết hợp số liệu code coverage với **ma trận hậu điều kiện** ở mục 1.
+JaCoCo line/branch coverage helps expose unexecuted `catch`/`throw` branches. However, it **does not know** whether a retry called stock exactly 3 times or whether a DB rollback actually succeeded. Combine code coverage numbers with the **postcondition matrix** in section 1.
 
-Mutation testing có thể chủ động thay:
+Mutation testing can deliberately flip:
 
-- `.maxAttempts(3)` thành `.maxAttempts(2)`: test transient hai lỗi rồi success phải fail.
-- Loại `.retryOn(TransientStockFailure.class)` hoặc retry nhầm `PermanentStockFailure`: test exhaustion/permanent phải fail.
-- Bỏ `orders.insert(...)`: test success mất row phải fail.
-- Đổi `events.publishEvent(...)` thành không publish: test event cardinality phải fail.
-- Bỏ `rollbackFor = CheckoutCheckedException.class`: test checked rollback phải fail.
-- Đổi listener sang `AFTER_ROLLBACK` thay vì `AFTER_COMMIT`: test phase phải fail.
+- `.maxAttempts(3)` to `.maxAttempts(2)`: the two-transient-errors-then-success test must fail.
+- Removing `.retryOn(TransientStockFailure.class)` or mistakenly retrying `PermanentStockFailure`: exhaustion/permanent tests must fail.
+- Deleting `orders.insert(...)`: the success test checking missing row must fail.
+- Changing `events.publishEvent(...)` to skip publishing: the event cardinality test must fail.
+- Removing `rollbackFor = CheckoutCheckedException.class`: the checked rollback test must fail.
+- Changing the listener to `AFTER_ROLLBACK` instead of `AFTER_COMMIT`: the phase test must fail.
 
-Đây là các **phép thử đỏ có chủ đích**; không để lại mutation trong code production. Nếu test chỉ thất bại vì Spring context không thể khởi động khi mutation được áp dụng, cần điều tra xem mutation thực sự chứng minh được hậu điều kiện nào.
+These are **deliberate red controls**; never leave mutations in production code. If a test only fails because the Spring context cannot start under a mutation, investigate which postcondition the mutation actually proved.
 
-### Báo cáo coverage theo module có thể đọc được
+### Readable Per-Module Coverage Report
 
-| Module / boundary | Nhánh đã có testcase | Bằng chứng trong assertion | Còn thiếu |
+| Module / Boundary | Covered Branches with Testcases | Evidence in Assertions | Still Missing |
 | --- | --- | --- | --- |
-| `order → inventory` | Transient retry + permanent stop + exhausted | `verify(times(N))`, exception type | Adapter thật, timeout/network retries |
-| `order → orders DB` | Success + duplicate PK + rollback ngoài | Query JDBC sau commit/rollback | Deadlock/constraint production DB |
-| `order → OrderAccepted` | Publish đúng một lần, no event on failure | `PublishedEvents` cardinality/payload | Durable outbox/registry |
-| Transaction phase | AFTER_COMMIT / AFTER_ROLLBACK | Test probe theo `orderId` | Async consumer commit riêng |
-| Inventory adapter | Lost ACK replay fake | Chỉ một side effect trong fake | Provider sandbox thật và idempotency key |
-| Architecture | `ApplicationModules.verify()` | JUnit assertion architecture | Luật custom ngoài model nếu có |
+| `order → inventory` | Transient retry + permanent stop + exhausted | `verify(times(N))`, exception type | Real adapter, timeout/network retries |
+| `order → orders DB` | Success + duplicate PK + outer rollback | JDBC query after commit/rollback | Production DB deadlocks/constraints |
+| `order → OrderAccepted` | Published once, no event on failure | `PublishedEvents` cardinality/payload | Durable outbox/registry |
+| Transaction phase | AFTER_COMMIT / AFTER_ROLLBACK | Test probe by `orderId` | Independent async consumer commit |
+| Inventory adapter | Lost ACK replay fake | Single side effect in fake | Real provider sandbox and idempotency key |
+| Architecture | `ApplicationModules.verify()` | JUnit architecture assertion | Custom rules outside the model if any |
 
-Chỉ đánh dấu **“covered”** nếu test có thể fail khi vi phạm điều được tuyên bố. Các ô “còn thiếu” là **công việc tích hợp tiếp theo**, không thể gạch bỏ chỉ vì JaCoCo đạt 100% line coverage.
+Only mark **“covered”** when a test can fail upon violating the claimed condition. Items under “Still Missing” represent **follow-up integration work** and cannot be crossed off merely because JaCoCo hits 100% line coverage.
 
-## 10. Bài tập xác minh, bẫy thường gặp và checklist bàn giao
+## 10. Verification Exercises, Common Traps, and Handover Checklist
 
-### Thực hành red–green có điều kiện quan sát
+### Observable Red–Green Practice
 
-1. **Sai số lượt retry:** Đổi max attempts từ 3 xuống 2. Xác nhận test “hai lỗi transient rồi thành công” fail; sau khi hoàn nguyên nó pass.
-2. **Retry nhầm permanent:** Thay policy bằng retry mọi `RuntimeException`. Xác nhận case permanent fail tại `times(1)`.
-3. **Không dừng khi lỗi chuyển loại:** Tiêm transient rồi permanent; chứng minh service dừng ở lần thứ hai và không có row/event.
-4. **Không ghi DB nhưng vẫn publish:** Bỏ `orders.insert(...)`. Test success phải fail khi đọc row thật, kể cả event vẫn tồn tại.
-5. **Sai payload event:** Publish cùng ID nhưng quantity+1; thay assertion ở phần 5 thành kiểm tra payload để test đỏ đúng chỗ.
-6. **Rollback sau publish:** Bỏ outer `IllegalStateException("abort outer tx")`. Test kỳ vọng row rỗng/AFTER_COMMIT false phải fail; hoàn nguyên để xác minh rollback.
-7. **Checked exception thiếu rollback rule:** Bỏ `rollbackFor`. H2 vẫn có row sau exception, test `CheckedRollbackCoverageTests` phải fail.
-8. **Lỗi trùng khóa:** Insert row có sẵn rồi đặt cùng UUID. Chứng minh DB không bị ghi đè, không có event mới, stock mock đã được gọi một lần.
-9. **Retry gây double reserve:** Dùng fake “mất ACK” rồi tạo phiên bản không kiểm tra idempotency key. Xem số business writes tăng lên 2; sửa adapter và kiểm tra lại.
-10. **Architecture gate:** Cho `order` import class thuộc `inventory.internal`, chạy `ApplicationModules.verify()`. Vì sao test retry với `@MockitoBean` có thể vẫn chạy xanh nếu gate kiến trúc bị bỏ qua?
-11. **CI zero-test:** Đổi tag filter của failure-path task thành tag không tồn tại. Kiểm tra report và cấu hình CI để **fail khi 0 testcase được thực thi**.
-12. **Mở rộng đáng tin:** Chuyển H2 sang PostgreSQL Testcontainers, thêm unique constraint/transaction tests của provider thực và chỉ khẳng định coverage ở phạm vi đã kiểm chứng.
+1. **Wrong retry count:** Lower max attempts from 3 to 2. Confirm “two transient errors then succeed” fails; after reverting, it passes.
+2. **Retrying permanent faults:** Change policy to retry every `RuntimeException`. Confirm the permanent case fails at `times(1)`.
+3. **Failing to stop on error transition:** Inject transient then permanent; prove the service stops on the second attempt with zero rows/events.
+4. **Publishing without DB write:** Remove `orders.insert(...)`. The success test must fail when reading the real row, even though the event exists.
+5. **Wrong event payload:** Publish same ID with `quantity + 1`; ensure section 5's payload assertion turns red in the right spot.
+6. **Rollback after publish:** Remove the outer `IllegalStateException("abort outer tx")`. The test expecting empty row and `AFTER_COMMIT == false` must fail; revert to confirm rollback.
+7. **Checked exception missing rollback rule:** Remove `rollbackFor`. H2 retains the row after the exception, so `CheckedRollbackCoverageTests` must fail.
+8. **Duplicate key error:** Pre-insert a row then place an order with the same UUID. Prove the DB is not overwritten, no new event emits, and the stock mock was called once.
+9. **Retry causing double reserve:** Use the “lost ACK” fake and build a version ignoring the idempotency key. Watch `businessWrites` jump to 2; fix the adapter and re-test.
+10. **Architecture gate:** Have `order` import a class from `inventory.internal`, run `ApplicationModules.verify()`. Why can the retry test with `@MockitoBean` still stay green if the architecture gate is skipped?
+11. **CI zero-test:** Change the `failure-path` task tag filter to a nonexistent tag. Check reports and CI config to **fail when 0 testcases execute**.
+12. **Credible expansion:** Swap H2 for PostgreSQL Testcontainers, add real provider unique constraint/transaction tests, and claim coverage strictly within the verified scope.
 
-### Bẫy kỹ thuật nên phát hiện ngay trong code review
+### Technical Traps to Catch Immediately in Code Review
 
-| Triệu chứng | Điều cần kiểm tra | Hướng sửa |
+| Symptom | What to Check | Fix |
 | --- | --- | --- |
-| `@Transactional` test xanh nhưng chưa có commit | Test đang đọc row **trong transaction sẽ rollback**? | Assert sau transaction đã kết thúc |
-| Retry test pass nhưng thực tế gọi 5 lần | Lớp HTTP client/service mesh cũng retry? | Integration test request count ngoài JVM |
-| Test exhausted chỉ assert exception | Đã verify attempts, DB rỗng, không event? | Bổ sung toàn bộ hậu điều kiện |
-| Permanent failure bị retry | Exception classifier quá rộng | `retryOn(...)` đúng class + test `times(1)` |
-| Lỗi checked vẫn commit | Không có `rollbackFor`/transaction rule phù hợp | Viết test INSERT rồi throw checked |
-| `PublishedEvents` thấy event sau rollback | Nhầm publication với delivery after commit | Quan sát `@TransactionalEventListener(AFTER_COMMIT)` |
-| `@DirtiesContext` được dùng để dọn DB | Context eviction không tự xóa DB ngoài | Cleanup/rollback đúng transaction |
-| Retry hoàn thành nhưng stock bị giữ hai lần | Lost ACK và adapter không idempotent | Idempotency key, compensation và integration test |
-| Listener không chạy vì module bị slice khỏi context | Consumer không nằm trong scope bootstrap | `extraIncludes` hoặc test consumer với `Scenario` |
-| Result xanh nhưng không chạy testcase nào | Tag/filter/naming/runner thiếu engine | Kiểm tra discovery và test count |
+| `@Transactional` test passes yet never committed | Is the test reading rows **inside a transaction about to roll back**? | Assert after the transaction ends |
+| Retry test passes yet hits external API 5 times | Are HTTP client/service mesh layers retrying too? | Integration test counting requests outside JVM |
+| Exhausted test only asserts exception | Were attempts, empty DB, and zero events verified? | Add all postconditions |
+| Permanent failure gets retried | Exception classifier too broad | `retryOn(...)` exact class + `times(1)` test |
+| Checked exception still commits | Missing `rollbackFor`/transaction rule | Write INSERT-then-throw-checked test |
+| `PublishedEvents` sees event after rollback | Confusing publication with after-commit delivery | Observe `@TransactionalEventListener(AFTER_COMMIT)` |
+| `@DirtiesContext` used to clean DB | Context eviction doesn't wipe external DBs | Proper transaction cleanup/rollback |
+| Retry finishes yet stock reserved twice | Lost ACK and non-idempotent adapter | Idempotency key, compensation, integration test |
+| Listener skipped because module was sliced out | Consumer outside bootstrap scope | `extraIncludes` or consumer test with `Scenario` |
+| Green result yet zero testcases executed | Tag/filter/naming/engine mismatch | Verify discovery and test count |
 
-### Checklist trước khi merge
+### Pre-Merge Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Các lỗi quan trọng đã được phân loại? | Transient/permanent, validation, DB constraint, exception sau write |
-| Retry có budget hữu hạn? | `maxAttempts` rõ ràng, có test kiểm đúng số attempts |
-| Lỗi permanent có dừng ngay? | Một lần call và không side effect |
-| Retry success có tạo đúng một business result? | Một row DB thật + một event đúng ID/payload |
-| Exhausted không làm thay đổi state? | DB query rỗng, event nguồn không phát |
-| Rollback kiểm sau transaction kết thúc? | Row không tồn tại, AFTER_COMMIT không chạy |
-| Checked exception có policy rõ? | `rollbackFor` và red-control chứng minh |
-| Retry có thể lặp tác vụ ngoài? | Có idempotency key và test adapter/provider thực |
-| Async listener/registry có cần test riêng? | Có integration test chờ completion và recovery khi áp dụng |
-| State test có độc lập? | UUID riêng, mock reset, `finally` cleanup |
-| Không nhầm các tầng event? | Publish ≠ AFTER_COMMIT ≠ provider delivery |
-| CI có architecture và failure-path gates? | `ApplicationModules.verify()` và test count bắt buộc |
+| Are critical faults classified? | Transient/permanent, validation, DB constraints, post-write exceptions |
+| Does retry have a finite budget? | Explicit `maxAttempts`, test asserting exact attempt count |
+| Do permanent faults stop immediately? | Single call and zero side effects |
+| Does retry success yield one business outcome? | One real DB row + one event with right ID/payload |
+| Does exhaustion leave state clean? | Empty DB query, no source event emitted |
+| Is rollback checked after transaction completion? | Row absent, `AFTER_COMMIT` not invoked |
+| Do checked exceptions have explicit policy? | `rollbackFor` and red-control proof |
+| Can retries repeat external side effects? | Idempotency key and real adapter/provider test |
+| Do async listeners/registries need dedicated tests? | Integration tests awaiting completion and recovery when applicable |
+| Is test state isolated? | Fresh UUIDs, mock resets, `finally` cleanup |
+| Are event layers kept distinct? | Publish ≠ `AFTER_COMMIT` ≠ provider delivery |
+| Does CI enforce architecture and failure-path gates? | `ApplicationModules.verify()` and mandatory test count |
 
-**Ghi nhớ:** *Coverage theo module* không chỉ là tỷ lệ dòng code được chạm tới. Một bộ test đáng tin phải chứng minh **lỗi nào được retry, thử bao nhiêu lần, khi nào dừng, dữ liệu nào rollback và event nào thật sự được xử lý sau commit**. `@ApplicationModuleTest` với mock ở boundary và DB thật giúp cô lập quy tắc của module; adapter idempotency và event registry cần test tích hợp riêng. Quality gate cuối cùng là tập hợp **behavior tests + transaction assertions + architecture verification**, không phải một con số coverage duy nhất.
+**Remember:** *Module coverage* is not merely the ratio of code lines touched. A trustworthy suite proves **which errors are retried, how many times, when retries stop, which data rolls back, and which events actually process after commit**. `@ApplicationModuleTest` with boundary mocks and a real DB isolates module rules; adapter idempotency and event registries need separate integration tests. The ultimate quality gate is the combination of **behavior tests + transaction assertions + architecture verification**, never a single coverage number.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
-- [Spring Modulith 1.4 — Working with Application Events và Publication Registry](https://docs.spring.io/spring-modulith/reference/1.4/events.html)
+- [Spring Modulith 1.4 — Working with Application Events and the Publication Registry](https://docs.spring.io/spring-modulith/reference/1.4/events.html)
 - [Spring Modulith — Verification of Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith 1.4 Javadoc — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/1.4.0/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Retry 2.0 — RetryTemplateBuilder](https://docs.spring.io/spring-retry/docs/2.0.x/apidocs/spring.retry/org/springframework/retry/support/RetryTemplateBuilder.html)

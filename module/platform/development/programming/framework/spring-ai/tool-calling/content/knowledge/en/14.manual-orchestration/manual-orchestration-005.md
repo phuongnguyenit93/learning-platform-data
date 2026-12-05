@@ -1,12 +1,12 @@
-# Tự điều phối
+# Manual Orchestration
 
-## Xây dựng lượt gọi tiếp theo từ lịch sử đã cập nhật
+## Building the Next Call Turn from Updated History
 
-Khi ứng dụng tự điều phối tool calling bằng `ChatModel`, sau mỗi lần thực thi công cụ, mô hình cần nhận lại toàn bộ ngữ cảnh cần thiết để tiếp tục suy luận. Spring AI cung cấp `ToolExecutionResult.conversationHistory()` để trả về danh sách message đã được cập nhật. Ứng dụng dùng danh sách này làm nội dung của `Prompt` tiếp theo.
+When an application manually orchestrates tool calling with `ChatModel`, after each tool execution the model must receive the complete context required to continue reasoning. Spring AI provides `ToolExecutionResult.conversationHistory()` to return the updated message list. The application uses this list as the contents of the next `Prompt`.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình chỉ tạo yêu cầu gọi công cụ; `ToolCallingManager` thực thi callback và trả kết quả. Ứng dụng chịu trách nhiệm xây dựng lượt gọi tiếp theo, giữ đúng thứ tự message, giữ lại cấu hình tool và `ToolContext`, rồi quyết định khi nào vòng lặp kết thúc.
+In the `SPRING_AI_TOOL_CALLING` module, the model only produces tool invocation requests; `ToolCallingManager` executes callbacks and returns results. The application is responsible for constructing the next turn, preserving message ordering, retaining tool configurations and `ToolContext`, and deciding when the loop terminates.
 
-Điểm cốt lõi của bài là dòng xử lý:
+The core pattern of this lesson is:
 
 ```java
 ToolExecutionResult result = toolCallingManager.executeToolCalls(prompt, response);
@@ -14,66 +14,66 @@ prompt = new Prompt(result.conversationHistory(), chatOptions);
 response = chatModel.call(prompt);
 ```
 
-`conversationHistory()` đã chứa prompt ban đầu, yêu cầu gọi tool của mô hình và các tool response vừa thực thi. Vì vậy, ứng dụng dùng trực tiếp lịch sử này để tạo prompt mới, không tự nối lại các message cũ thêm lần nữa.
+`conversationHistory()` already includes the initial prompt, the model's tool call request, and the newly executed tool responses. Therefore, the application uses this history directly to build the new prompt rather than appending old messages again.
 
-### 1. Vì sao cần xây dựng prompt tiếp theo?
+### 1. Why Build a Next Prompt?
 
-`ChatModel` là API request/response cấp thấp. Trong Spring AI 2.x, `chatModel.call(prompt)` gửi prompt đến provider và trả response của mô hình. Nếu response có tool call, `ChatModel` không tự thực thi callback và cũng không tự gọi lại provider sau khi tool chạy.
+`ChatModel` is a low-level request/response API. In Spring AI 2.x, `chatModel.call(prompt)` sends the prompt to the provider and returns the model's response. If the response contains tool calls, `ChatModel` neither executes callbacks automatically nor calls the provider again after tools run.
 
-Ứng dụng phải điều phối các bước:
+The application must orchestrate the steps:
 
-1. Gửi câu hỏi cùng danh sách tool definitions đến mô hình.
-2. Nhận response có một hoặc nhiều tool call.
-3. Gọi `ToolCallingManager.executeToolCalls(prompt, response)` để thực thi.
-4. Nhận `ToolExecutionResult` chứa lịch sử hội thoại đã cập nhật.
-5. Tạo `Prompt` mới từ lịch sử đó và gửi lại mô hình.
-6. Lặp lại cho đến khi response không còn tool call hoặc có điều kiện kết thúc khác.
+1. Send the question along with the list of tool definitions to the model.
+2. Receive a response containing one or more tool calls.
+3. Call `ToolCallingManager.executeToolCalls(prompt, response)` to execute them.
+4. Receive the `ToolExecutionResult` containing the updated conversation history.
+5. Build a new `Prompt` from that history and send it back to the model.
+6. Repeat until the response has no more tool calls or another termination condition is met.
 
-Với `ChatClient`, `ToolCallingAdvisor` thực hiện vòng lặp này tự động. Tự điều phối bằng `ChatModel` phù hợp khi ứng dụng có workflow engine riêng, cần kiểm soát từng lượt hoặc cần tạm dừng giữa các bước để chờ một quyết định bên ngoài.
+With `ChatClient`, `ToolCallingAdvisor` performs this loop automatically. Manual orchestration with `ChatModel` is appropriate when the application has its own workflow engine, needs turn-by-turn control, or needs to pause between steps to wait for an external decision.
 
-### 2. Lịch sử thay đổi như thế nào sau một lần gọi tool?
+### 2. How Does History Change After a Tool Call?
 
-Giả sử người dùng hỏi: “Đơn hàng ORD-2048 đang ở đâu?”. Prompt ban đầu có system message và user message. Mô hình trả về một assistant message chứa yêu cầu gọi `lookup_order`. Sau khi callback thực thi, Spring AI thêm tool response tương ứng vào lịch sử.
+Suppose the user asks: “Where is order ORD-2048?”. The initial prompt contains a system message and a user message. The model returns an assistant message requesting `lookup_order`. After the callback runs, Spring AI appends the corresponding tool response to the history.
 
 ```mermaid
 flowchart TD
-    A[Prompt ban đầu] --> B[SystemMessage]
-    A --> C[UserMessage: Tra cứu ORD-2048]
-    B --> D[ChatModel trả AssistantMessage có tool call]
+    A[Initial Prompt] --> B[SystemMessage]
+    A --> C[UserMessage: Look up ORD-2048]
+    B --> D[ChatModel returns AssistantMessage with tool call]
     C --> D
-    D --> E[ToolCallingManager thực thi lookup_order]
+    D --> E[ToolCallingManager executes lookup_order]
     E --> F[ToolExecutionResult.conversationHistory]
     F --> G[SystemMessage]
-    F --> H[UserMessage ban đầu]
-    F --> I[AssistantMessage: yêu cầu lookup_order]
-    F --> J[ToolResponseMessage: kết quả đơn hàng]
-    G --> K[Prompt tiếp theo]
+    F --> H[Original UserMessage]
+    F --> I[AssistantMessage: lookup_order request]
+    F --> J[ToolResponseMessage: order result]
+    G --> K[Next Prompt]
     H --> K
     I --> K
     J --> K
-    K --> L[ChatModel tiếp tục và tạo câu trả lời]
+    K --> L[ChatModel continues and generates answer]
 ```
 
-Lịch sử sau thực thi thường có thứ tự như sau:
+After execution, the history typically follows this order:
 
-| Thứ tự | Message | Nguồn | Vai trò |
+| Order | Message | Source | Role |
 | --- | --- | --- | --- |
-| 1 | `SystemMessage` | Prompt ban đầu | Hướng dẫn hành vi và phạm vi của mô hình |
-| 2 | `UserMessage` | Prompt ban đầu | Câu hỏi người dùng |
-| 3 | `AssistantMessage` có tool call | Response của mô hình | Ghi lại tên tool, arguments và tool call ID |
-| 4 | `ToolResponseMessage` | `ToolCallingManager` | Kết quả thực thi gắn với tool call tương ứng |
+| 1 | `SystemMessage` | Initial prompt | Guides model behavior and scope |
+| 2 | `UserMessage` | Initial prompt | User question |
+| 3 | `AssistantMessage` with tool call | Model response | Records tool name, arguments, and tool call ID |
+| 4 | `ToolResponseMessage` | `ToolCallingManager` | Execution result linked to the corresponding tool call |
 
-Nếu mô hình gọi nhiều tool trong cùng một lượt, lịch sử giữ yêu cầu gọi tool và kết quả của từng tool theo đúng call ID. Khi nhận lịch sử này, mô hình có đủ thông tin để biết nó đã yêu cầu thao tác nào và mỗi thao tác trả về kết quả gì.
+If the model invokes multiple tools in the same turn, the history preserves the tool call requests and each tool's result matched by call ID. Receiving this history gives the model full context on which operations it requested and what each operation returned.
 
-### 3. `ToolExecutionResult.conversationHistory()` chứa gì?
+### 3. What Does `ToolExecutionResult.conversationHistory()` Contain?
 
-`ToolExecutionResult` là kết quả mà `ToolCallingManager` trả về sau khi xử lý tool calls. Phương thức `conversationHistory()` trả về danh sách message của cuộc trao đổi, bao gồm:
+`ToolExecutionResult` is returned by `ToolCallingManager` after processing tool calls. `conversationHistory()` returns the message list for the exchange, including:
 
-- Các message đã có trong prompt đầu vào.
-- Assistant message của mô hình chứa yêu cầu gọi tool.
-- Tool response chứa kết quả thực thi.
+- Messages already present in the input prompt.
+- The model's assistant message containing tool call requests.
+- Tool responses containing execution results.
 
-Nó là lịch sử đã cập nhật để tiếp tục cùng một lượt hội thoại. Ứng dụng không cần tự dựng lại assistant tool-call message hoặc tự tạo `ToolResponseMessage` khi đã dùng `ToolCallingManager`.
+It is the updated history needed to continue the same conversation turn. The application does not need to manually rebuild assistant tool-call messages or construct `ToolResponseMessage` instances when using `ToolCallingManager`.
 
 ```java
 ToolExecutionResult result =
@@ -82,11 +82,11 @@ ToolExecutionResult result =
 List<Message> updatedHistory = result.conversationHistory();
 ```
 
-`updatedHistory` là danh sách message đã được nối đúng theo giao thức tool calling. Dùng nó trực tiếp làm message list của prompt tiếp theo.
+`updatedHistory` is properly assembled according to the tool-calling protocol. Use it directly as the message list for the next prompt.
 
-### 4. Tạo `Prompt` tiếp theo từ lịch sử đã cập nhật
+### 4. Creating the Next `Prompt` from Updated History
 
-Constructor `Prompt(List<Message>, ChatOptions)` cho phép kết hợp message history với cấu hình của lượt gọi. Trong Spring AI 2.1.0, ví dụ chuẩn là:
+The `Prompt(List<Message>, ChatOptions)` constructor combines the message history with the call configuration. In Spring AI 2.1.0, the standard pattern is:
 
 ```java
 Prompt nextPrompt = new Prompt(
@@ -96,18 +96,18 @@ Prompt nextPrompt = new Prompt(
 ChatResponse nextResponse = chatModel.call(nextPrompt);
 ```
 
-Hai phần của prompt có nhiệm vụ khác nhau:
+The two parts of the prompt serve distinct roles:
 
-- `result.conversationHistory()` mang nội dung hội thoại: system, user, assistant tool-call request và tool responses.
-- `chatOptions` mang cấu hình request: tool callbacks, model options và `ToolContext`.
+- `result.conversationHistory()` carries the conversation content: system, user, assistant tool-call requests, and tool responses.
+- `chatOptions` carries request configuration: tool callbacks, model options, and `ToolContext`.
 
-Không nên tạo prompt tiếp theo chỉ bằng `new Prompt(result.conversationHistory())` nếu request cần giữ tool callbacks hoặc context đã cấu hình. Với `ChatModel`, options ở cấp request thay thế default options của model; nếu bỏ options khi tạo prompt tiếp theo, ứng dụng có thể làm mất cấu hình cần cho các lượt sau.
+Do not create the next prompt using only `new Prompt(result.conversationHistory())` if the request must preserve configured tool callbacks or context. With `ChatModel`, request-level options replace the model's default options; omitting options when creating the next prompt can strip configuration needed by subsequent turns.
 
-### 5. Ví dụ đầy đủ: tra cứu đơn hàng và xây dựng lượt tiếp theo
+### 5. Complete Example: Order Lookup and Building the Next Turn
 
-Ví dụ dưới đây dùng `ChatModel` trực tiếp, `ToolCallingManager` và tool được tạo từ một object có method `@Tool`.
+The example below uses `ChatModel` directly, `ToolCallingManager`, and tools built from an object with `@Tool` methods.
 
-Ứng dụng có thể định nghĩa kiểu kết quả để biểu diễn rõ hai đường kết thúc: mô hình tạo câu trả lời cuối hoặc tool trả kết quả trực tiếp.
+The application can define a result type to clearly distinguish the two termination paths: the model generating a final answer vs. a tool returning a direct result.
 
 ```java
 record OrchestrationOutcome(
@@ -129,8 +129,8 @@ ToolCallingChatOptions chatOptions = ToolCallingChatOptions.builder()
 
 Prompt prompt = new Prompt(
     List.of(
-        new SystemMessage("Tra cứu đơn hàng bằng công cụ được cung cấp. Không tự đoán trạng thái."),
-        new UserMessage("Đơn hàng ORD-2048 đang ở đâu?")
+        new SystemMessage("Look up orders using the provided tool. Do not guess the status."),
+        new UserMessage("Where is order ORD-2048?")
     ),
     chatOptions);
 
@@ -140,14 +140,14 @@ int maxIterations = 8;
 int iteration = 0;
 while (response.hasToolCalls()) {
     if (iteration++ >= maxIterations) {
-        throw new IllegalStateException("Vượt giới hạn vòng gọi công cụ.");
+        throw new IllegalStateException("Exceeded tool call round limit.");
     }
 
     ToolExecutionResult result =
         toolCallingManager.executeToolCalls(prompt, response);
 
     if (result.returnDirect()) {
-        // Kết quả tool là đầu ra cuối; không gọi model thêm.
+        // Tool result is the final output; do not call the model again.
         return new OrchestrationOutcome(
             null, ToolExecutionResult.buildGenerations(result));
     }
@@ -160,13 +160,13 @@ return new OrchestrationOutcome(response, List.of());
 }
 ```
 
-Đoạn code minh họa phần cốt lõi của vòng lặp. Trong ứng dụng thực tế, nên bọc kết quả mô hình và kết quả `returnDirect` trong một kiểu kết quả của ứng dụng, đặt giới hạn số lượt, xử lý lỗi tool và ghi nhận request ID. Nếu chạy ngoài Spring Boot auto-configuration, cần tạo `ToolCallingManager` như ví dụ; khi dùng Spring Boot, có thể inject `DefaultToolCallingManager` đã được auto-configure.
+This code demonstrates the core of the loop. In a real application, wrap model outputs and `returnDirect` outputs in an application result type, enforce iteration limits, handle tool failures, and record request IDs. Outside Spring Boot auto-configuration, create `ToolCallingManager` as shown; with Spring Boot, inject the auto-configured `DefaultToolCallingManager`.
 
-### 6. Vì sao phải giữ nguyên `ChatOptions` giữa các lượt?
+### 6. Why Must `ChatOptions` Be Preserved Across Turns?
 
-Lịch sử message không chứa toàn bộ cấu hình request. Ví dụ `ToolContext` được truyền riêng tới tool, không phải message mà mô hình đọc. Tool callbacks cũng được khai báo trong options để provider gửi tool definitions cho mô hình.
+Message history does not hold the entire request configuration. For example, `ToolContext` is passed separately to tools, not as messages read by the model. Tool callbacks are also declared in options so the provider sends tool definitions to the model.
 
-Giả sử lượt đầu có:
+Suppose the first turn uses:
 
 ```java
 ToolCallingChatOptions chatOptions = ToolCallingChatOptions.builder()
@@ -177,44 +177,44 @@ ToolCallingChatOptions chatOptions = ToolCallingChatOptions.builder()
     .build();
 ```
 
-Sau khi tool trả kết quả, nếu tạo prompt mới với options khác hoặc không có options, các lượt tiếp theo có thể không còn cùng danh sách tool hoặc cùng context. Hệ quả có thể là:
+After a tool returns its result, creating the next prompt with different options or no options means subsequent turns may lose the same tool list or context. Consequences can include:
 
-- Mô hình không còn thấy tool cần thiết để xử lý câu hỏi tiếp theo.
-- Callback không nhận được `tenantId` hoặc `userId` cần thiết.
-- Request dùng model parameters khác với lượt ban đầu.
-- Quyền truy cập hoặc phạm vi dữ liệu không còn nhất quán trong cùng một lượt.
+- The model no longer sees tools required to handle the next step of the question.
+- Callbacks fail to receive the required `tenantId` or `userId`.
+- The request uses different model parameters than the initial turn.
+- Access permissions or data scoping become inconsistent within the same turn.
 
-Vì vậy, hãy giữ options của request xuyên suốt vòng lặp. Nếu ứng dụng cần thay đổi options giữa các lượt, hãy làm điều đó có chủ đích và bảo đảm vẫn giữ callback, context và các giới hạn bảo mật cần thiết.
+Therefore, preserve the request options throughout the loop. If the application needs to change options between turns, do so deliberately and ensure required callbacks, context, and security boundaries are maintained.
 
-`ToolContext` nên được tạo từ danh tính đã xác thực ở server. Không lấy tenant, user hoặc role từ nội dung mô hình sinh ra. Callback/service vẫn phải kiểm tra quyền tại thời điểm thực thi; giữ context qua các lượt không thay thế kiểm tra quyền.
+`ToolContext` should be populated from server-authenticated identity. Never take tenant, user, or role from model-generated content. Callbacks and services must still enforce authorization at execution time; preserving context across turns does not replace permission checks.
 
-### 7. Không thêm trùng message vào lịch sử
+### 7. Avoid Duplicating Messages in History
 
-Một lỗi thường gặp là lấy `result.conversationHistory()` rồi nối thêm prompt cũ hoặc assistant response vừa nhận lần nữa. Việc đó làm message xuất hiện lặp và phá vỡ thứ tự giao thức.
+A common mistake is taking `result.conversationHistory()` and appending the previous prompt or the latest assistant response again. This duplicates messages and breaks protocol ordering.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 List<Message> messages = new ArrayList<>(prompt.getInstructions());
-messages.addAll(result.conversationHistory()); // Lặp lại prompt ban đầu
-messages.add(response.getResult().getOutput()); // Tool call đã nằm trong history
+messages.addAll(result.conversationHistory()); // Duplicates the initial prompt
+messages.add(response.getResult().getOutput()); // Tool call is already in history
 
 prompt = new Prompt(messages, chatOptions);
 ```
 
-`conversationHistory()` đã chứa prompt gốc và assistant message có tool call. `ToolCallingManager` cũng đã thêm tool response. Vì vậy, chỉ cần:
+`conversationHistory()` already contains the original prompt and the assistant message with tool calls. `ToolCallingManager` has also appended the tool responses. Thus, you simply need:
 
 ```java
 prompt = new Prompt(result.conversationHistory(), chatOptions);
 ```
 
-Mỗi vòng mới thay prompt hiện tại bằng lịch sử đã cập nhật. Không nối lịch sử mới vào lịch sử cũ lần nữa.
+Each new round replaces the current prompt with the updated history. Do not append the new history onto the old history again.
 
-### 8. Xử lý nhiều tool call trong cùng một lượt
+### 8. Handling Multiple Tool Calls in the Same Turn
 
-Mô hình có thể yêu cầu nhiều công cụ trong một response. Ví dụ, câu hỏi về đơn hàng có thể cần `lookup_order` và `get_shipping_status`. `ToolCallingManager.executeToolCalls(...)` xử lý các yêu cầu đó và trả về lịch sử chứa assistant message với các tool calls cùng tool response tương ứng.
+The model may request multiple tools in a single response. For example, an order question might require `lookup_order` and `get_shipping_status`. `ToolCallingManager.executeToolCalls(...)` executes those requests and returns a history containing the assistant message with tool calls and the corresponding tool responses.
 
-Ứng dụng không nên tự ghép kết quả theo thứ tự hoàn tất của thread hoặc theo tên tool. Tool response cần giữ đúng tool call ID để provider biết kết quả nào trả lời yêu cầu nào. Hãy dùng `ToolExecutionResult.conversationHistory()` do manager tạo.
+The application should never match results by thread completion order or tool name alone. Tool responses must preserve the exact tool call ID so the provider knows which result answers which request. Use the `ToolExecutionResult.conversationHistory()` produced by the manager.
 
 ```java
 if (response.hasToolCalls()) {
@@ -226,13 +226,13 @@ if (response.hasToolCalls()) {
 }
 ```
 
-Sau lượt tiếp theo, mô hình có thể yêu cầu thêm tool. Vì vậy, vòng lặp không nên chỉ được viết cho đúng một lần gọi. Cần lặp đến khi response không còn tool call hoặc một điều kiện dừng khác được kích hoạt.
+After the next turn, the model may request additional tools. Hence, the loop must not be written for a single call only. Loop until the response no longer contains tool calls or another stopping condition triggers.
 
-### 9. Xử lý `returnDirect`
+### 9. Handling `returnDirect`
 
-Một số tool trả kết quả đã đủ để ứng dụng sử dụng trực tiếp, không cần gửi lại mô hình để diễn giải. Khi đó, tool có thể đặt `returnDirect = true`.
+Some tools return results that are already sufficient for direct application use without needing the model to interpret them again. In such cases, the tool can set `returnDirect = true`.
 
-Sau khi thực thi, kiểm tra:
+After execution, check:
 
 ```java
 if (result.returnDirect()) {
@@ -242,29 +242,29 @@ if (result.returnDirect()) {
 }
 ```
 
-`OrchestrationOutcome` là kiểu kết quả do ứng dụng định nghĩa trong ví dụ trước. Caller kiểm tra trường `directToolGenerations` để tạo đầu ra trực tiếp; nếu trường đó rỗng, caller đọc `modelResponse`.
+`OrchestrationOutcome` is the application-defined result type from the earlier example. The caller inspects `directToolGenerations` to build the direct output; if empty, it reads `modelResponse`.
 
-`returnDirect()` chỉ trả về `true` khi tất cả tool calls trong lượt đó đều được cấu hình trả kết quả trực tiếp. Nếu có ít nhất một tool không direct, kết quả của lượt sẽ được gửi lại mô hình và vòng lặp tiếp tục.
+`returnDirect()` returns `true` only when every tool call in that turn is configured for direct return. If at least one tool is not direct, the turn's results are sent back to the model and the loop continues.
 
-Khi `returnDirect` là `true`, không tạo `Prompt` tiếp theo và không gọi lại `chatModel.call(...)`. Caller chịu trách nhiệm chuyển kết quả tool thành HTTP response, UI output hoặc định dạng đầu ra phù hợp.
+When `returnDirect` is `true`, do not create a subsequent `Prompt` or call `chatModel.call(...)` again. The caller is responsible for transforming the tool result into an HTTP response, UI output, or suitable output format.
 
-### 10. Lịch sử của một lượt và lịch sử nhiều lượt người dùng
+### 10. Single-Turn History vs. Multi-Turn User Conversation History
 
-`ToolExecutionResult.conversationHistory()` quản lý lịch sử cần thiết để hoàn tất vòng tool calling hiện tại. Nếu ứng dụng cần nhớ nhiều câu hỏi liên tiếp, ứng dụng còn phải lưu kết quả cuối cùng sau khi vòng lặp kết thúc.
+`ToolExecutionResult.conversationHistory()` manages the history required to complete the current tool-calling loop. If the application needs to remember multiple consecutive user questions, it must also persist the final result after the loop completes.
 
-Ví dụ một lượt hoàn chỉnh:
+Example of a complete turn:
 
 ```text
 SystemMessage
-UserMessage: Đơn hàng ORD-2048 ở đâu?
+UserMessage: Where is order ORD-2048?
 AssistantMessage: tool call lookup_order
-ToolResponseMessage: trạng thái đơn hàng
-AssistantMessage: Đơn hàng đang vận chuyển, dự kiến giao ngày mai.
+ToolResponseMessage: order status
+AssistantMessage: The order is in transit and expected to be delivered tomorrow.
 ```
 
-Sau khi `chatModel.call(prompt)` trả về response cuối không còn tool call, assistant final message nằm trong `response`, chưa nằm trong `ToolExecutionResult` của vòng tool trước đó. Nếu ứng dụng giữ lịch sử qua các lượt người dùng, hãy thêm assistant final message vào kho hội thoại của ứng dụng sau khi đã xử lý response cuối.
+Once `chatModel.call(prompt)` returns a final response with no tool calls, the final assistant message resides in `response`, not in the previous tool round's `ToolExecutionResult`. If the application retains history across user turns, append the final assistant message to the application's conversation store after handling the final response.
 
-Ví dụ:
+Example:
 
 ```java
 List<Message> completedTurn = new ArrayList<>(prompt.getInstructions());
@@ -273,43 +273,43 @@ completedTurn.add(response.getResult().getOutput());
 conversationStore.save(conversationId, completedTurn);
 ```
 
-Ở lượt người dùng tiếp theo, ứng dụng nạp lịch sử đã lưu, thêm `UserMessage` mới và tạo prompt với options phù hợp:
+On the next user turn, the application loads the saved history, appends the new `UserMessage`, and builds a prompt with the appropriate options:
 
 ```java
 List<Message> nextTurnMessages =
     new ArrayList<>(conversationStore.load(conversationId));
-nextTurnMessages.add(new UserMessage("Còn đơn hàng ORD-2049 thì sao?"));
+nextTurnMessages.add(new UserMessage("What about order ORD-2049?"));
 
 Prompt nextTurnPrompt = new Prompt(nextTurnMessages, chatOptions);
 ```
 
-Đây là ví dụ quản lý lịch sử thủ công. Cần giới hạn độ dài lịch sử, loại bỏ hoặc tóm tắt các message cũ khi vượt context window, và bảo đảm không trộn lịch sử của hai người dùng hoặc hai tenant.
+This illustrates manual history management. Bound history length, prune or summarize old messages when approaching the context window limit, and ensure histories from two users or tenants are never mixed.
 
-### 11. Không nhầm message history với `ToolContext`
+### 11. Do Not Confuse Message History with `ToolContext`
 
-Message history được gửi cho mô hình. `ToolContext` chứa dữ liệu runtime không dành cho mô hình, chẳng hạn tenant ID, user ID, request ID hoặc thông tin xác thực đã được ứng dụng kiểm tra.
+Message history is sent to the model. `ToolContext` holds runtime data not meant for the model, such as tenant ID, user ID, request ID, or application-verified authentication details.
 
-Trong Spring AI 2.x, conversation history không còn được tự động thêm vào `ToolContext`. Đây là thay đổi có chủ đích: tool nên nhận đối số nghiệp vụ và context runtime cần thiết, còn việc quản lý hội thoại thuộc tầng orchestration/advisor.
+In Spring AI 2.x, conversation history is no longer automatically added to `ToolContext`. This is an intentional design choice: tools should receive business arguments and needed runtime context, while conversation management belongs to the orchestration/advisor layer.
 
-| Dữ liệu | Nơi lưu/truyền | Mô hình có nhìn thấy? |
+| Data | Where Stored / Passed | Visible to Model? |
 | --- | --- | --- |
-| Câu hỏi người dùng | `Prompt` messages | Có |
-| Assistant tool-call request | `Prompt` messages sau khi cập nhật | Có |
-| Tool response | `Prompt` messages sau khi cập nhật | Có |
-| `tenantId`, `userId` | `ToolContext` trong `ChatOptions` | Không |
-| Tool callbacks và schema | `ToolCallingChatOptions` | Mô hình nhìn thấy schema, không nhìn thấy implementation |
-| Token hoặc secret nội bộ | Secret store/configuration an toàn | Không gửi vào history hoặc tool result |
+| User question | `Prompt` messages | Yes |
+| Assistant tool-call request | Updated `Prompt` messages | Yes |
+| Tool response | Updated `Prompt` messages | Yes |
+| `tenantId`, `userId` | `ToolContext` in `ChatOptions` | No |
+| Tool callbacks and schemas | `ToolCallingChatOptions` | Model sees schemas, not implementations |
+| Internal tokens or secrets | Secure secret store/configuration | Never sent to history or tool results |
 
-Khi tạo lượt gọi tiếp theo, hãy truyền lại options/context một cách có kiểm soát. Không đưa thông tin bí mật vào message history chỉ để giữ chúng qua các vòng.
+When constructing the next turn, pass options/context forward deliberately. Never put secrets into message history just to persist them across rounds.
 
-### 12. Dùng `ChatClient` và `ToolCallingAdvisor` khi không cần tự điều phối
+### 12. Using `ChatClient` and `ToolCallingAdvisor` When Manual Orchestration Is Not Needed
 
-Nếu ứng dụng không cần kiểm soát từng bước, có thể để `ChatClient` quản lý vòng lặp:
+If the application does not need step-by-step control, let `ChatClient` manage the loop:
 
 ```java
 String answer = ChatClient.create(chatModel)
     .prompt()
-    .user("Tra cứu đơn hàng ORD-2048")
+    .user("Look up order ORD-2048")
     .tools(new OrderTools(orderService))
     .toolContext(Map.of(
         "tenantId", authenticatedUser.tenantId(),
@@ -318,15 +318,15 @@ String answer = ChatClient.create(chatModel)
     .content();
 ```
 
-`DefaultChatClient` tự đăng ký `ToolCallingAdvisor` để thực thi tool call, cập nhật conversation history và gọi mô hình lại. Advisor giữ đầy đủ history bên trong vòng lặp theo mặc định. Ứng dụng không phải tự tạo `Prompt` mới cho mỗi tool response.
+`DefaultChatClient` auto-registers `ToolCallingAdvisor` to execute tool calls, update conversation history, and call the model again. The advisor maintains full history inside the loop by default. The application does not have to manually build a new `Prompt` for each tool response.
 
-Nếu tự tạo `ToolCallingAdvisor` và đặt một memory advisor bên trong vòng lặp, có thể tắt history nội bộ bằng `disableInternalConversationHistory()` để memory advisor chịu trách nhiệm quản lý các message trung gian. Nếu memory advisor nằm bên ngoài vòng lặp, history nội bộ của `ToolCallingAdvisor` nên được giữ bật để mỗi lần gọi model đều nhận đủ tool calls và tool responses trước đó.
+If you manually configure `ToolCallingAdvisor` and place a memory advisor inside the loop, you can disable internal history via `disableInternalConversationHistory()` so the memory advisor owns intermediate messages. If the memory advisor sits outside the loop, keep `ToolCallingAdvisor`'s internal history enabled so each model call receives all prior tool calls and tool responses.
 
-### 13. Streaming: tổng hợp từng lượt trước khi tạo prompt tiếp theo
+### 13. Streaming: Aggregate Each Round Before Building the Next Prompt
 
-Khi dùng `ChatModel.stream(prompt)`, tool-call arguments có thể đến thành nhiều chunk. Không thực thi công cụ khi JSON arguments còn chưa hoàn chỉnh. Hãy aggregate các chunk của một lượt thành `ChatResponse`, rồi kiểm tra `hasToolCalls()`.
+With `ChatModel.stream(prompt)`, tool-call arguments may arrive across multiple chunks. Never execute a tool while JSON arguments are incomplete. Aggregate a round's chunks into a complete `ChatResponse` first, then check `hasToolCalls()`.
 
-Ví dụ theo cách dùng `MessageAggregator`:
+Example using `MessageAggregator`:
 
 ```java
 while (true) {
@@ -353,41 +353,41 @@ while (true) {
 }
 ```
 
-Ví dụ dùng `.blockLast()` để minh họa orchestration tuần tự. Trong ứng dụng reactive, không chặn event loop; hãy compose các thao tác aggregate, execute tool và gọi model tiếp theo bằng Reactor. Dù dùng blocking hay reactive, nguyên tắc vẫn là chỉ tạo prompt mới sau khi đã aggregate response và thực thi xong tool calls của lượt hiện tại.
+The example uses `.blockLast()` to illustrate sequential orchestration. In reactive applications, do not block the event loop; compose aggregation, tool execution, and subsequent model calls using Reactor. Whether blocking or reactive, the rule remains: construct a new prompt only after aggregating the response and completing the current round's tool calls.
 
-### 14. Lỗi thường gặp khi tạo lượt gọi tiếp theo
+### 14. Common Mistakes When Building the Next Turn
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Mô hình lặp lại cùng một tool call | Tool response không được thêm vào history hoặc history bị tạo sai | Dùng `result.conversationHistory()` làm prompt tiếp theo |
-| Provider báo thiếu tool response hoặc sai tool call ID | Tự tạo message hoặc ghép kết quả sai thứ tự | Để `ToolCallingManager` tạo tool response |
-| User/system message xuất hiện nhiều lần | Nối lịch sử mới vào prompt cũ dù history đã chứa message cũ | Thay prompt bằng history mới, không append lần nữa |
-| Lượt sau không gọi được tool | Prompt mới không giữ `ToolCallingChatOptions` | Truyền lại cùng options hoặc cấu hình tương ứng |
-| Tool không nhận được tenant/user | Context không được đưa vào options của prompt mới | Giữ `toolContext` theo request qua các lượt |
-| Vòng lặp không dừng | Không có giới hạn iteration hoặc model liên tục yêu cầu tool | Đặt giới hạn số lượt và giới hạn tool call |
-| Kết quả direct bị gửi lại mô hình | Không kiểm tra `result.returnDirect()` | Trả kết quả trực tiếp cho caller và dừng vòng lặp |
-| Câu hỏi ở lượt sau không nhớ câu trả lời trước | Chỉ lưu tool execution history, không lưu assistant final message | Lưu final assistant message vào conversation store |
+| Model repeats the same tool call | Tool response was not added to history or history was assembled incorrectly | Use `result.conversationHistory()` for the next prompt |
+| Provider reports missing tool response or mismatched tool call ID | Manually constructed messages or misordered results | Let `ToolCallingManager` produce tool responses |
+| User/system messages appear multiple times | Appended new history onto old prompt even though history already contained prior messages | Replace the prompt with the new history rather than appending again |
+| Subsequent turns cannot invoke tools | New prompt dropped `ToolCallingChatOptions` | Pass the same options or equivalent configuration |
+| Tool does not receive tenant/user | Context was omitted from the new prompt's options | Preserve per-request `toolContext` across rounds |
+| Infinite loop | Missing iteration limit or model keeps requesting tools | Enforce round limits and tool call limits |
+| Direct result sent back to the model | Failed to check `result.returnDirect()` | Return the result directly to the caller and break the loop |
+| Next user turn forgets the previous answer | Saved only tool execution history, omitting the final assistant message | Persist the final assistant message in the conversation store |
 
-### 15. Kiểm thử lịch sử và prompt tiếp theo
+### 15. Testing History and Subsequent Prompts
 
-Kiểm thử nên xác nhận cả nội dung message lẫn cấu hình request. Chỉ kiểm tra text cuối cùng không đủ để phát hiện việc lặp message hoặc mất `ToolContext`.
+Tests should verify both message contents and request configuration. Checking only the final text is insufficient to catch duplicated messages or lost `ToolContext`.
 
-Các trường hợp cần có:
+Cases to include:
 
-- Prompt ban đầu giữ đúng `SystemMessage` và `UserMessage`.
-- Response có tool call dẫn đến đúng callback được thực thi.
-- `conversationHistory()` chứa assistant tool-call request và tool response tương ứng.
-- Prompt tiếp theo dùng đúng history và cùng `ChatOptions`.
-- User/system message không bị nhân đôi qua nhiều vòng.
-- Nhiều tool call giữ đúng call ID và thứ tự tool response.
-- Mô hình có thể yêu cầu tool thêm ở lượt sau và vòng lặp tiếp tục.
-- `returnDirect` kết thúc vòng lặp mà không gọi model thêm.
-- Giới hạn số lượt dừng vòng lặp khi mô hình yêu cầu tool liên tục.
-- Context của hai request đồng thời không bị trộn tenant hoặc user.
-- Streaming chỉ thực thi sau khi response đã aggregate.
-- Assistant final message được lưu vào conversation store cho lượt người dùng kế tiếp.
+- Initial prompt preserves the proper `SystemMessage` and `UserMessage`.
+- A response with tool calls triggers execution of the expected callback.
+- `conversationHistory()` contains the assistant tool-call request and corresponding tool response.
+- The next prompt uses the exact updated history and the same `ChatOptions`.
+- User/system messages are not duplicated across multiple rounds.
+- Multiple tool calls preserve call IDs and tool response ordering.
+- The model can request additional tools on a later round and the loop continues.
+- `returnDirect` exits the loop without calling the model again.
+- Round limit stops the loop when the model keeps requesting tools.
+- Contexts from two concurrent requests do not mix tenant or user values.
+- Streaming executes only after the response has been aggregated.
+- The final assistant message is persisted to the conversation store for the next user turn.
 
-Ví dụ kiểm tra phần lịch sử được chuyển sang prompt mới:
+Example assertion verifying the history passed to the next prompt:
 
 ```java
 ToolExecutionResult result =
@@ -400,22 +400,22 @@ assertThat(nextPrompt.getInstructions())
 assertThat(nextPrompt.getOptions()).isSameAs(chatOptions);
 ```
 
-Đây là minh họa cho assertion trên lịch sử và options; trong test thực tế, có thể kiểm tra cụ thể role, tool call ID, tool name và nội dung `ToolResponseMessage` thay vì chỉ so sánh toàn bộ list.
+This illustrates asserting on history and options; in actual tests, inspect specific roles, tool call IDs, tool names, and `ToolResponseMessage` payloads rather than only comparing the whole list.
 
-### 16. Quy trình thực hiện cho mỗi vòng lặp
+### 16. Execution Procedure for Each Loop Round
 
-1. Giữ `Prompt` hiện tại, bao gồm history và `ChatOptions` của request.
-2. Gọi `chatModel.call(prompt)` để nhận response.
-3. Nếu `response.hasToolCalls()` là `false`, phân loại response cuối và kết thúc lượt.
-4. Nếu có tool calls, gọi `toolCallingManager.executeToolCalls(prompt, response)`.
-5. Nếu `result.returnDirect()` là `true`, chuyển tool result cho caller và dừng.
-6. Nếu cần tiếp tục, tạo prompt mới bằng `new Prompt(result.conversationHistory(), chatOptions)`.
-7. Gọi model với prompt mới và lặp lại, đồng thời áp dụng giới hạn số lượt và timeout.
-8. Khi đã có final assistant response, lưu nó cùng history đã hoàn tất nếu ứng dụng cần hỗ trợ nhiều lượt người dùng.
+1. Hold the current `Prompt`, including history and request `ChatOptions`.
+2. Call `chatModel.call(prompt)` to obtain the response.
+3. If `response.hasToolCalls()` is `false`, classify the final response and end the turn.
+4. If tool calls are present, call `toolCallingManager.executeToolCalls(prompt, response)`.
+5. If `result.returnDirect()` is `true`, deliver the tool result to the caller and stop.
+6. If continuing, create a new prompt via `new Prompt(result.conversationHistory(), chatOptions)`.
+7. Call the model with the new prompt and repeat, enforcing round limits and timeouts.
+8. Once the final assistant response is received, save it along with the completed history if the application supports multi-turn user conversations.
 
-`ToolExecutionResult.conversationHistory()` là cầu nối giữa lần thực thi tool và lần gọi mô hình tiếp theo. Dùng đúng danh sách message này giúp giữ nguyên quan hệ giữa yêu cầu của mô hình và kết quả của ứng dụng. Truyền lại `ChatOptions` giúp giữ tool callbacks và `ToolContext`. Ứng dụng nhờ đó điều phối được nhiều vòng gọi mà không làm mất ngữ cảnh hoặc vô tình thực thi một tool ngoài phạm vi request.
+`ToolExecutionResult.conversationHistory()` bridges tool execution and the next model invocation. Using this exact message list preserves the correlation between model requests and application results. Re-passing `ChatOptions` retains tool callbacks and `ToolContext`. Together, this enables the application to orchestrate multiple rounds without losing context or accidentally executing tools outside the request boundary.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 Reference — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
@@ -424,4 +424,4 @@ assertThat(nextPrompt.getOptions()).isSameAs(chatOptions);
 - [Spring AI 2.1.0 Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 
-Các ví dụ trong bài dựa trên Spring AI 2.1.0. Khi dùng phiên bản khác, hãy đối chiếu API của `ToolExecutionResult`, `ToolCallingChatOptions`, `Prompt` và cơ chế tool calling tương ứng; đặc biệt lưu ý Spring AI 1.x từng có vòng thực thi tool nội bộ trong từng `ChatModel`, còn Spring AI 2.x chuyển trách nhiệm điều phối lên caller hoặc `ToolCallingAdvisor`.
+Examples in this lesson are based on Spring AI 2.1.0. When using a different version, verify the APIs for `ToolExecutionResult`, `ToolCallingChatOptions`, `Prompt`, and the corresponding tool-calling mechanism; note in particular that Spring AI 1.x had an internal tool execution loop inside each `ChatModel`, whereas Spring AI 2.x moves orchestration responsibility to the caller or `ToolCallingAdvisor`.

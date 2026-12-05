@@ -1,37 +1,37 @@
-# Vai trò của service binding và điều kiện bindable
+# Role of service binding and bindable conditions
 
-Trong Open Service Broker API (OSB API), **service binding** là quan hệ cấp quyền sử dụng giữa một service instance đã được provision và một consumer như ứng dụng hoặc workload. Broker tạo binding để consumer nhận được thông tin kết nối, credential hoặc cấu hình cần thiết để sử dụng dịch vụ. Trường **bindable** trong catalog cho platform biết một service có hỗ trợ quy trình binding hay không.
+In the Open Service Broker API (OSB API), a **service binding** is an access-granting relationship between a provisioned service instance and a consumer such as an application or workload. The broker creates a binding so that the consumer receives the connection information, credentials, or configuration needed to use the service. The **bindable** field in the catalog tells the platform whether a service supports the binding workflow.
 
-Với module **SPRING_CLOUD_SERVICE_BROKER**, cần tách rõ vòng đời của service instance và vòng đời của binding. Provision tạo tài nguyên như database hoặc queue; bind tạo quyền truy cập cho một consumer; unbind thu hồi quyền của consumer đó; deprovision thu hồi tài nguyên. Một instance có thể có nhiều binding độc lập. Điều này cho phép broker cấp và thu hồi credential theo từng ứng dụng mà không phải tạo lại hoặc xóa tài nguyên dùng chung.
+With the **SPRING_CLOUD_SERVICE_BROKER** module, it is necessary to clearly separate the lifecycle of a service instance from the lifecycle of a binding. Provision creates a resource such as a database or queue; bind creates access permissions for a consumer; unbind revokes that consumer's permissions; deprovision reclaims the resource. An instance can have multiple independent bindings. This allows the broker to issue and revoke credentials per application without having to recreate or delete shared resources.
 
-## 1. Service binding giải quyết vấn đề gì?
+## 1. What problem does service binding solve?
 
-Sau khi platform provision một service instance, tài nguyên có thể đã tồn tại nhưng ứng dụng vẫn chưa biết cách truy cập. Ứng dụng cần một tập thông tin như hostname, port, database name, username, password, token hoặc cấu hình đặc thù của dịch vụ.
+After the platform provisions a service instance, the resource may already exist, but the application still does not know how to access it. The application needs a set of information such as hostname, port, database name, username, password, token, or service-specific configuration.
 
-Service binding tạo ra mối quan hệ giữa instance và consumer, đồng thời cung cấp dữ liệu cần thiết để consumer sử dụng tài nguyên. Ví dụ:
+Service binding creates a relationship between an instance and a consumer while providing the data needed for the consumer to use the resource. For example:
 
-- Một PostgreSQL instance có thể cấp một database user riêng cho mỗi ứng dụng.
-- Một Redis instance có thể tạo username/password hoặc ACL riêng cho từng consumer.
-- Một message broker có thể cấp quyền publish/consume trên một tập queue hoặc topic.
-- Một object storage service có thể cấp access key giới hạn vào bucket hoặc prefix.
-- Một dịch vụ route hoặc logging có thể trả URL hoặc cấu hình tích hợp thay vì credential database thông thường.
+- A PostgreSQL instance can issue a dedicated database user for each application.
+- A Redis instance can create a separate username/password or ACL for each consumer.
+- A message broker can grant publish/consume permissions on a set of queues or topics.
+- An object storage service can issue an access key scoped to a bucket or prefix.
+- A route or logging service can return a URL or integration configuration instead of typical database credentials.
 
-Nếu không có binding, platform có thể provision được tài nguyên nhưng không có quy trình tiêu chuẩn để nhận thông tin kết nối và quản lý quyền sử dụng cho ứng dụng.
+Without binding, the platform could provision resources, but it would have no standard workflow to receive connection information and manage usage permissions for applications.
 
-Binding cũng giúp tách quyền của các consumer. Giả sử database được dùng bởi cả `orders-api` và `billing-worker`. Broker có thể tạo hai binding với hai bộ credential khác nhau. Khi `orders-api` ngừng sử dụng database, broker chỉ thu hồi credential của binding đó; `billing-worker` vẫn hoạt động.
+Binding also helps isolate consumer permissions. Suppose a database is used by both `orders-api` and `billing-worker`. The broker can create two bindings with two different sets of credentials. When `orders-api` stops using the database, the broker only revokes the credentials of that binding; `billing-worker` continues running.
 
-## 2. Phân biệt service, plan, instance và binding
+## 2. Distinguishing service, plan, instance, and binding
 
-Bốn khái niệm liên kết với nhau nhưng có trách nhiệm riêng:
+These four concepts are interconnected, yet each has a distinct responsibility:
 
-| Đối tượng | Vai trò | Ví dụ |
+| Object | Role | Example |
 |---|---|---|
-| Service | Loại dịch vụ broker công bố trong catalog | PostgreSQL |
-| Service plan | Cấp cấu hình hoặc tính năng của service | Standard, Production |
-| Service instance | Tài nguyên cụ thể được tạo từ service và plan | Database `orders-db-prod` |
-| Service binding | Quyền truy cập của một consumer đối với instance | Credential riêng cho `orders-api` |
+| Service | Type of service the broker advertises in the catalog | PostgreSQL |
+| Service plan | Configuration tier or feature level of a service | Standard, Production |
+| Service instance | Concrete resource created from a service and plan | Database `orders-db-prod` |
+| Service binding | Access permission of a consumer for an instance | Dedicated credentials for `orders-api` |
 
-Quan hệ thường gặp:
+Common relationship:
 
 ~~~mermaid
 flowchart TD
@@ -39,19 +39,19 @@ flowchart TD
     P --> I["Instance: orders-db-prod"]
     I --> B1["Binding: orders-api"]
     I --> B2["Binding: billing-worker"]
-    B1 --> C1["Credential A / quyền A"]
-    B2 --> C2["Credential B / quyền B"]
+    B1 --> C1["Credential A / permission A"]
+    B2 --> C2["Credential B / permission B"]
 ~~~
 
-Một service có thể có nhiều plan. Mỗi lần provision tạo một instance cụ thể từ một service và một plan. Instance đó có thể chưa có binding, có một binding hoặc có nhiều binding tùy khả năng của service và policy của broker.
+A service can have multiple plans. Each provision operation creates a concrete instance from a service and a plan. That instance may have zero bindings, one binding, or multiple bindings depending on the service's capabilities and the broker's policy.
 
-Binding không tạo ra một service instance mới. Nó tạo một quan hệ tiêu thụ và thông tin truy cập cho instance đã tồn tại. Vì vậy, số lượng binding không nhất thiết bằng số lượng instance hoặc số lượng ứng dụng đã provision dịch vụ.
+Binding does not create a new service instance. It creates a consumption relationship and access information for an existing instance. Therefore, the number of bindings does not necessarily equal the number of instances or the number of applications that provisioned the service.
 
-## 3. Trường bindable trong catalog OSB API
+## 3. The bindable field in the OSB API catalog
 
-Trong catalog, service definition công bố thuộc tính **bindable** để mô tả khả năng binding. Đây là thuộc tính ở cấp service definition.
+In the catalog, a service definition advertises the **bindable** property to describe binding capability. This is a service-definition-level property.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -65,20 +65,20 @@ Ví dụ:
         {
           "id": "plan-postgresql-standard",
           "name": "standard",
-          "description": "Database cho ứng dụng thông thường"
+          "description": "Database for standard applications"
         }
       ]
     },
     {
       "id": "svc-static-export",
       "name": "static-export",
-      "description": "Dịch vụ tạo bản xuất tĩnh",
+      "description": "Static export generation service",
       "bindable": false,
       "plans": [
         {
           "id": "plan-static-export-basic",
           "name": "basic",
-          "description": "Tạo bản xuất theo yêu cầu"
+          "description": "Generate exports on demand"
         }
       ]
     }
@@ -86,50 +86,50 @@ Ví dụ:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **bindable = true:** service hỗ trợ service binding. Platform có thể cung cấp thao tác bind cho instance của service; broker phải triển khai luồng tạo và xóa binding theo OSB API.
-- **bindable = false:** service không hỗ trợ binding. Platform không nên hiển thị hoặc gửi yêu cầu bind cho instance của service đó. Nếu nhận yêu cầu binding không hợp lệ cho service không bindable, broker phải từ chối theo contract OSB API, thường là HTTP 422 Unprocessable Entity.
+- **bindable = true:** the service supports service binding. The platform can provide a bind operation for instances of the service; the broker must implement the binding creation and deletion flows according to the OSB API.
+- **bindable = false:** the service does not support binding. The platform should not display or send bind requests for instances of that service. If an invalid binding request is received for a non-bindable service, the broker must reject it per the OSB API contract, typically with HTTP 422 Unprocessable Entity.
 
-`bindable` là metadata công bố khả năng, không phải cơ chế bảo mật. Broker vẫn phải kiểm tra ở server khi nhận request. Không được chỉ dựa vào việc giao diện platform đã ẩn nút bind để cho phép mọi request đi vào backend.
+`bindable` is capability-advertising metadata, not a security mechanism. The broker must still perform server-side checks when receiving a request. Never rely solely on the platform UI hiding the bind button to allow arbitrary requests into the backend.
 
-### bindable là thuộc tính cấp service
+### bindable is a service-level property
 
-Trong catalog OSB API, `bindable` được khai báo trên service definition, không phải thuộc tính chuẩn để mỗi plan tự công bố một giá trị bindable độc lập. Do đó, nếu một số plan hỗ trợ binding còn plan khác hoàn toàn không hỗ trợ, thiết kế catalog cần được xem xét cẩn thận.
+In the OSB API catalog, `bindable` is declared on the service definition, not as a standard property for each plan to independently advertise a bindable value. Therefore, if some plans support binding while other plans do not support it at all, the catalog design needs careful consideration.
 
-Có thể lựa chọn:
+Available options:
 
-- Thiết kế các plan trong cùng service với khả năng binding nhất quán.
-- Nếu hai nhóm có khả năng và contract binding khác hẳn nhau, cân nhắc tách thành service definition riêng.
-- Nếu broker có policy giới hạn binding theo plan hoặc tenant, công bố rõ giới hạn đó trong tài liệu/schema phù hợp và kiểm tra ở server; không giả định platform hiểu được một cờ bindable riêng không có trong contract chuẩn.
+- Design the plans within the same service with consistent binding capability.
+- If two groups have completely different binding capabilities and contracts, consider splitting them into separate service definitions.
+- If the broker has a policy restricting binding by plan or tenant, clearly document that limitation in the appropriate documentation/schema and enforce it on the server; do not assume the platform understands a custom bindable flag outside the standard contract.
 
-Một service có `bindable=true` vẫn có thể từ chối một request cụ thể vì instance chưa sẵn sàng, consumer không có quyền, quota đã hết hoặc parameters không hợp lệ. Các điều kiện này khác với việc service không hỗ trợ binding về mặt capability.
+A service with `bindable=true` can still reject a specific request because the instance is not ready, the consumer lacks permission, quota is exhausted, or parameters are invalid. These conditions are different from the service lacking binding capability altogether.
 
-## 4. Điều kiện để một request bind hợp lệ
+## 4. Conditions for a valid bind request
 
-Khi platform gọi bind, broker nên kiểm tra theo nhiều lớp. Một request thường chỉ được chấp nhận khi đáp ứng các điều kiện sau:
+When the platform calls bind, the broker should validate across multiple layers. A request should typically be accepted only when the following conditions are met:
 
-1. **Platform đã được xác thực.** Broker nhận diện được platform caller qua cơ chế bảo mật đã cấu hình.
-2. **Service hỗ trợ binding.** Service definition được tham chiếu có `bindable=true`.
-3. **Instance tồn tại và thuộc đúng phạm vi.** Instance ID phải được tra cứu trong platform/tenant scope đã xác thực.
-4. **Instance đã provision thành công.** Instance ở trạng thái sẵn sàng, không đang provision, deprovision hoặc ở trạng thái lỗi không cho phép bind.
-5. **Service ID và plan ID khớp.** Các ID trong request phải tương ứng với service và plan đã lưu cùng instance.
-6. **Consumer hợp lệ.** App GUID, bind resource hoặc consumer context phải đáp ứng quy tắc của platform tích hợp.
-7. **Policy cho phép.** Tenant, plan, quota và loại consumer được phép sử dụng dịch vụ.
-8. **Parameters hợp lệ.** Các tham số binding phải tuân theo schema và allowlist của broker.
-9. **Binding ID chưa bị dùng cho một quan hệ mâu thuẫn.** Request lặp cùng nội dung có thể được xử lý idempotent; request khác nội dung cần bị từ chối.
+1. **The platform is authenticated.** The broker identifies the platform caller through the configured security mechanism.
+2. **The service supports binding.** The referenced service definition has `bindable=true`.
+3. **The instance exists and belongs to the correct scope.** The instance ID must be looked up within the authenticated platform/tenant scope.
+4. **The instance has been provisioned successfully.** The instance is in a ready state, not currently provisioning, deprovisioning, or in an error state that disallows binding.
+5. **The service ID and plan ID match.** The IDs in the request must correspond to the service and plan stored with the instance.
+6. **The consumer is valid.** The app GUID, bind resource, or consumer context must satisfy the integrated platform's rules.
+7. **Policy permits it.** The tenant, plan, quota, and consumer type are allowed to use the service.
+8. **Parameters are valid.** Binding parameters must conform to the broker's schema and allowlist.
+9. **The binding ID is not already used for a conflicting relationship.** Duplicate requests with the same content can be handled idempotently; requests with different content must be rejected.
 
-Điều kiện có thể khác theo loại dịch vụ. Ví dụ một PostgreSQL service cần tạo database user, trong khi route service có thể cần route hoặc URL đích. Tuy vậy, xác thực platform, ownership, trạng thái instance và kiểm tra capability vẫn là các bước nền tảng.
+Conditions may vary by service type. For example, a PostgreSQL service needs to create a database user, whereas a route service may require a target route or URL. Nevertheless, platform authentication, ownership, instance state, and capability checks remain the foundational steps.
 
-## 5. Endpoint bind trong OSB API
+## 5. The bind endpoint in the OSB API
 
-Một yêu cầu tạo binding thường được gửi bằng:
+A binding creation request is typically sent using:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v2/service_instances/orders-db-prod/service_bindings/orders-api-binding?service_id=svc-postgresql&plan_id=plan-postgresql-production
@@ -138,7 +138,7 @@ Authorization: Bearer <broker-platform-token>
 Content-Type: application/json
 ~~~
 
-Request body có thể chứa context, bind resource và parameters:
+The request body may contain context, bind resource, and parameters:
 
 ~~~json
 {
@@ -157,31 +157,31 @@ Request body có thể chứa context, bind resource và parameters:
 }
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `instance_id` | Xác định service instance được bind |
-| `binding_id` | Định danh lần binding do platform gửi |
-| `service_id` | Xác nhận service definition của instance |
-| `plan_id` | Xác nhận plan đã provision |
-| `context` | Metadata nền tảng hoặc tenant theo hợp đồng tích hợp |
-| `bind_resource` | Thông tin consumer/resource cần liên kết, nếu có |
-| `parameters` | Tùy chọn của binding trong giới hạn schema |
+| `instance_id` | Identifies the service instance being bound |
+| `binding_id` | Identifier for the binding sent by the platform |
+| `service_id` | Confirms the instance's service definition |
+| `plan_id` | Confirms the provisioned plan |
+| `context` | Platform or tenant metadata per the integration contract |
+| `bind_resource` | Consumer/resource information to associate, if applicable |
+| `parameters` | Binding options within schema limits |
 
-Trong một số phiên bản hoặc tích hợp cũ, request có thể sử dụng `app_guid` ở vị trí tương thích. Cần theo đúng phiên bản OSB API và platform client; nếu hỗ trợ field cũ, chuẩn hóa về mô hình consumer nội bộ tại adapter.
+In some older versions or legacy integrations, the request may use `app_guid` in a compatibility position. Follow the exact OSB API version and platform client; if legacy fields are supported, normalize them to an internal consumer model in the adapter.
 
-## 6. Response binding cung cấp gì?
+## 6. What does the binding response provide?
 
-Khi bind thành công, broker trả thông tin cần thiết để platform chuyển cho consumer. Tùy loại dịch vụ và kiểu binding, response có thể chứa:
+When binding succeeds, the broker returns the information needed for the platform to pass to the consumer. Depending on the service type and binding style, the response may contain:
 
-- **credentials:** thông tin xác thực hoặc cấu hình kết nối như URI, hostname, port, username, password, token.
-- **syslog_drain_url:** địa chỉ nhận log trong trường hợp service cung cấp syslog drain.
-- **route_service_url:** URL của route service.
-- **volume_mounts:** mô tả mount volume nếu service hỗ trợ kiểu binding này.
-- **endpoints:** metadata endpoint theo capability và phiên bản API có hỗ trợ.
+- **credentials:** authentication information or connection configuration such as URI, hostname, port, username, password, or token.
+- **syslog_drain_url:** log destination address when the service provides a syslog drain.
+- **route_service_url:** URL of a route service.
+- **volume_mounts:** volume mount descriptions if the service supports this binding type.
+- **endpoints:** endpoint metadata according to supported capabilities and API version.
 
-Ví dụ response credentials cho PostgreSQL:
+Example credentials response for PostgreSQL:
 
 ~~~json
 {
@@ -196,28 +196,28 @@ Ví dụ response credentials cho PostgreSQL:
 }
 ~~~
 
-Đây là ví dụ minh họa. Broker chỉ trả các field phù hợp với loại binding và contract đã công bố. Không phải mọi binding đều cần trả đủ mọi field; một số kiểu dịch vụ trả route URL hoặc cấu hình khác thay vì credential database.
+This is an illustrative example. The broker only returns fields appropriate for the binding type and published contract. Not every binding needs to return all fields; some service types return a route URL or other configuration instead of database credentials.
 
-Thông tin trong response thường được platform lưu hoặc chuyển vào môi trường của ứng dụng, chẳng hạn biến môi trường hoặc Kubernetes Secret do adapter/controller quản lý. Vì vậy, response binding cần được xem là dữ liệu nhạy cảm. Không log nguyên response, không đưa password vào exception và không trả credential của binding khác.
+The information in the response is usually stored or injected by the platform into the application's environment, such as environment variables or a Kubernetes Secret managed by an adapter/controller. Therefore, the binding response must be treated as sensitive data. Do not log the raw response, do not include passwords in exceptions, and do not return credentials belonging to another binding.
 
-## 7. Một instance có thể có nhiều binding
+## 7. An instance can have multiple bindings
 
-Khả năng có nhiều binding là một trong những lý do quan trọng để quản lý binding riêng với instance.
+The ability to have multiple bindings is one of the key reasons for managing bindings separately from instances.
 
-Ví dụ instance PostgreSQL `orders-db-prod` được dùng bởi hai consumer:
+For example, the PostgreSQL instance `orders-db-prod` is used by two consumers:
 
-| Binding | Consumer | Quyền | Credential |
+| Binding | Consumer | Permissions | Credentials |
 |---|---|---|---|
-| `orders-api-binding` | `orders-api` | Read/write trên schema orders | User `orders_api` |
-| `billing-worker-binding` | `billing-worker` | Read-only trên dữ liệu cần đối soát | User `billing_worker` |
+| `orders-api-binding` | `orders-api` | Read/write on orders schema | User `orders_api` |
+| `billing-worker-binding` | `billing-worker` | Read-only on reconciliation data | User `billing_worker` |
 
-Mỗi binding có ID, trạng thái, consumer và credential riêng. Nếu `orders-api` bị xóa, broker unbind binding của ứng dụng này, thu hồi user `orders_api`, trong khi `billing-worker` vẫn có thể tiếp tục sử dụng instance.
+Each binding has its own ID, state, consumer, and credentials. If `orders-api` is deleted, the broker unbinds that application's binding and revokes the `orders_api` user, while `billing-worker` can continue using the instance.
 
-Không nên mặc định mọi service đều cho phép số lượng binding không giới hạn. Broker có thể áp dụng quota hoặc policy về số consumer, số credential, loại consumer hoặc quyền được cấp. Các giới hạn đó phải được kiểm tra khi tạo binding và phải được lưu để xử lý unbind, audit và retry.
+Do not assume every service allows an unlimited number of bindings. The broker can apply quotas or policies on the number of consumers, number of credentials, consumer types, or granted permissions. Those limits must be checked when creating a binding and persisted for unbind, audit, and retry handling.
 
-## 8. Vòng đời binding: bind và unbind
+## 8. Binding lifecycle: bind and unbind
 
-Vòng đời thông thường:
+Typical lifecycle:
 
 ~~~mermaid
 sequenceDiagram
@@ -243,77 +243,77 @@ sequenceDiagram
 
 ### Bind
 
-Broker tạo quyền hoặc cấu hình cho consumer. Quy trình thường gồm:
+The broker creates permissions or configuration for the consumer. The flow typically includes:
 
-1. Xác minh service bindable và instance active.
-2. Xác minh ownership và consumer context.
-3. Kiểm tra binding ID, quota và parameters.
-4. Tạo credential hoặc policy giới hạn ở backend.
-5. Lưu binding record và secret reference.
-6. Trả response binding cho platform.
+1. Verify that the service is bindable and the instance is active.
+2. Verify ownership and consumer context.
+3. Validate the binding ID, quota, and parameters.
+4. Create scoped credentials or policies in the backend.
+5. Persist the binding record and secret reference.
+6. Return the binding response to the platform.
 
-Broker nên lưu binding record trước hoặc phối hợp transaction/outbox phù hợp để tránh backend đã tạo user nhưng broker mất dấu. Nếu backend và database không thể cùng transaction, cần có idempotency key hoặc quy trình đối soát/compensation.
+The broker should persist the binding record first or coordinate an appropriate transaction/outbox to avoid creating a backend user while losing track of it in the broker. If the backend and database cannot participate in the same transaction, an idempotency key or reconciliation/compensation process is required.
 
 ### Unbind
 
-Platform gửi:
+The platform sends:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id={service_id}&plan_id={plan_id}
 ~~~
 
-Broker tìm đúng binding, thu hồi credential hoặc quyền ở backend, cập nhật trạng thái và trả response theo contract OSB API. Unbind không deprovision instance và không được thu hồi credential của binding khác.
+The broker locates the exact binding, revokes the credentials or permissions in the backend, updates the state, and returns a response per the OSB API contract. Unbind does not deprovision the instance and must not revoke credentials of other bindings.
 
-Nếu backend trả timeout, broker cần đối soát trước khi tạo lại hoặc đánh dấu thất bại. Request unbind lặp phải được xử lý an toàn: nếu credential đã bị thu hồi, lần tiếp theo không được tạo lại quyền hoặc xóa nhầm tài nguyên.
+If the backend times out, the broker needs to reconcile before recreating or marking it as failed. Repeated unbind requests must be handled safely: if the credentials have already been revoked, subsequent attempts must not recreate permissions or delete the wrong resources.
 
-## 9. bindable không thay thế authorization
+## 9. bindable does not replace authorization
 
-Một service có `bindable=true` chỉ có nghĩa broker công bố hỗ trợ binding. Nó không có nghĩa mọi caller đều có quyền bind mọi instance.
+A service having `bindable=true` only means the broker advertises support for binding. It does not mean every caller is authorized to bind every instance.
 
-Ví dụ:
+For example:
 
-- Tenant A có instance PostgreSQL trong namespace production.
-- Một ứng dụng thuộc tenant B gửi request bind với instance ID đoán được.
-- Service definition có `bindable=true`.
+- Tenant A has a PostgreSQL instance in the production namespace.
+- An application belonging to tenant B sends a bind request with a guessable instance ID.
+- The service definition has `bindable=true`.
 
-Broker vẫn phải từ chối vì consumer không thuộc phạm vi được phép. Trường bindable không phải ACL, không phải credential và không phải bằng chứng ownership.
+The broker must still reject the request because the consumer is outside the permitted scope. The `bindable` field is not an ACL, not a credential, and not proof of ownership.
 
-Các kiểm tra bảo mật cần gồm:
+Security checks should include:
 
-- Xác thực platform và kiểm tra principal.
-- Ánh xạ instance đến tenant/platform scope đã lưu.
-- Xác minh consumer thuộc phạm vi được phép hoặc có quyền chia sẻ.
-- Cấp quyền tối thiểu trên backend.
-- Dùng credential riêng cho từng binding khi có thể.
-- Lưu secret trong secret manager hoặc kho mã hóa.
-- Thu hồi quyền đúng binding khi unbind.
-- Audit binding/unbinding mà không log secret.
+- Authenticating the platform and checking the principal.
+- Mapping the instance to the stored tenant/platform scope.
+- Verifying that the consumer belongs to an authorized scope or has sharing permissions.
+- Granting least-privilege permissions on the backend.
+- Using distinct credentials per binding whenever possible.
+- Storing secrets in a secret manager or encrypted store.
+- Revoking permissions for the exact binding on unbind.
+- Auditing binding/unbinding without logging secrets.
 
-Không dùng `app_guid`, namespace hoặc consumer ID do caller gửi làm bằng chứng xác thực độc lập. Những giá trị này phải được đối chiếu với platform identity và mapping đáng tin cậy.
+Do not use `app_guid`, namespace, or consumer ID sent by the caller as independent proof of authentication. These values must be cross-checked against the platform identity and a trusted mapping.
 
-## 10. Bindability theo loại dịch vụ
+## 10. Bindability by service type
 
-Không phải mọi dịch vụ đều cung cấp cùng kiểu binding.
+Not all services provide the same type of binding.
 
-| Loại dịch vụ | Binding có thể tạo | Dữ liệu response thường gặp |
+| Service type | What a binding can create | Typical response data |
 |---|---|---|
 | Relational database | Database user, role, schema grant | URI, host, port, database, username, password |
-| Cache | ACL user hoặc token | Host, port, username, password, TLS settings |
-| Message broker | User và quyền trên queue/topic | Broker URL, credentials, topic/queue metadata |
-| Object storage | Access key hoặc policy giới hạn bucket | Endpoint, bucket, access key, secret |
-| Syslog service | Đăng ký điểm nhận log | Syslog drain URL |
-| Route service | Đăng ký route và target | Route service URL |
-| Volume service | Cấp quyền mount hoặc volume attachment metadata | Volume mount metadata |
+| Cache | ACL user or token | Host, port, username, password, TLS settings |
+| Message broker | User and permissions on queues/topics | Broker URL, credentials, topic/queue metadata |
+| Object storage | Access key or bucket-scoped policy | Endpoint, bucket, access key, secret |
+| Syslog service | Log destination registration | Syslog drain URL |
+| Route service | Route and target registration | Route service URL |
+| Volume service | Mount permission or volume attachment metadata | Volume mount metadata |
 
-Một service có thể bindable dù response không phải bộ username/password truyền thống. Khái niệm binding là quan hệ và quy trình cấp quyền/configuration cho consumer; dữ liệu trả về tùy loại dịch vụ.
+A service can be bindable even if the response is not a traditional username/password pair. The concept of binding is the relationship and workflow for granting permissions/configuration to a consumer; the returned data depends on the service type.
 
-Một service không bindable có thể vẫn tạo instance hữu ích. Ví dụ broker tạo một bản xuất dữ liệu hoặc chạy một tác vụ xử lý theo yêu cầu, kết quả được lấy qua một quy trình khác đã định nghĩa. Nếu consumer cần thông tin truy cập sau provision, broker phải cung cấp cơ chế phù hợp và công bố rõ liệu nó có được biểu diễn bằng OSB binding hay không.
+A non-bindable service can still create useful instances. For example, a broker creates a data export or runs an on-demand processing job whose results are retrieved through another defined workflow. If the consumer needs access information after provisioning, the broker must provide an appropriate mechanism and clearly state whether it is represented as an OSB binding.
 
-## 11. Triển khai điều kiện bindable trong Spring Cloud Service Broker
+## 11. Implementing bindable conditions in Spring Cloud Service Broker
 
-Trong Spring Cloud Service Broker, catalog provider cần công bố đúng giá trị bindable cho service definition. Cách cấu hình cụ thể phụ thuộc phiên bản thư viện và cách ứng dụng xây dựng catalog.
+In Spring Cloud Service Broker, the catalog provider must advertise the correct `bindable` value for the service definition. The exact configuration depends on the library version and how the application builds the catalog.
 
-Ở tầng nghiệp vụ, nên có một policy service tập trung:
+At the business layer, there should be a centralized policy service:
 
 ~~~java
 public void assertBindingAllowed(
@@ -340,11 +340,11 @@ public void assertBindingAllowed(
 }
 ~~~
 
-Đây là pseudocode minh họa; tên getter và kiểu model cần điều chỉnh theo phiên bản Spring Cloud Service Broker. Ý nghĩa là không chỉ dựa vào catalog, mà kiểm tra lại capability và policy ngay trước khi tạo binding.
+This is illustrative pseudocode; getter names and model types must be adjusted to match your Spring Cloud Service Broker version. The idea is not to rely solely on the catalog, but to re-check capability and policy right before creating a binding.
 
-Một service xử lý binding có thể triển khai abstraction tương ứng của framework, thường là `ServiceInstanceBindingService`, với các phương thức tạo và xóa binding. Request adapter được chuyển thành command nội bộ, domain service thực hiện kiểm tra và gọi backend adapter, sau đó framework response được tạo từ kết quả.
+A service handling bindings can implement the framework's corresponding abstraction, typically `ServiceInstanceBindingService`, with methods for creating and deleting bindings. The request adapter converts the request into an internal command, the domain service performs validation and calls the backend adapter, and then the framework response is constructed from the result.
 
-Cấu trúc package tham khảo:
+Reference package structure:
 
 ~~~text
 broker/
@@ -367,136 +367,135 @@ broker/
     SecretStore
 ~~~
 
-Không nên đặt logic cấp user/role, kiểm tra tenant và lưu credential trực tiếp trong controller. Dùng domain service giúp các luồng đồng bộ, bất đồng bộ và retry áp dụng cùng một policy.
+Do not place user/role provisioning logic, tenant checks, and credential storage directly inside controllers. Using a domain service ensures synchronous, asynchronous, and retry flows enforce the same policy.
 
-## 12. Mô hình lưu trữ binding
+## 12. Binding storage model
 
-Một binding record có thể lưu:
+A binding record can store:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| internal_binding_id | Khóa nội bộ của broker |
-| platform_id | Nền tảng tạo binding |
-| binding_id | Định danh binding từ OSB request |
-| instance_id | Instance được liên kết |
-| tenant_id | Ownership đã xác minh |
-| consumer_id | Ứng dụng/workload sử dụng dịch vụ |
-| binding_state | Trạng thái tạo, active, unbinding hoặc revoked |
-| backend_principal_id | User/role/token reference ở backend |
-| secret_reference | Tham chiếu đến secret store |
-| request_fingerprint | Nhận diện request bind lặp |
-| created_at / updated_at | Audit và quản lý vòng đời |
+| internal_binding_id | Broker's internal key |
+| platform_id | Platform that created the binding |
+| binding_id | Binding identifier from the OSB request |
+| instance_id | Associated instance |
+| tenant_id | Verified ownership |
+| consumer_id | Application/workload using the service |
+| binding_state | Creating, active, unbinding, or revoked state |
+| backend_principal_id | User/role/token reference in the backend |
+| secret_reference | Reference to the secret store |
+| request_fingerprint | Detects duplicate bind requests |
+| created_at / updated_at | Auditing and lifecycle management |
 
-Không lưu password/token dạng plaintext trong binding table nếu có thể lưu secret trong secret manager. Binding record chỉ cần giữ secret reference và metadata không nhạy cảm cần cho việc thu hồi.
+Do not store plaintext passwords/tokens in the binding table if secrets can be stored in a secret manager. The binding record only needs to keep the secret reference and non-sensitive metadata required for revocation.
 
-Unique key cần phản ánh phạm vi ID của platform, ví dụ `(platform_id, instance_id, binding_id)` nếu hợp đồng cho phép binding ID trùng giữa các platform. Dùng foreign key hoặc invariant nghiệp vụ để bảo đảm binding luôn tham chiếu đến đúng instance.
+The unique key should reflect the platform's ID scope, for example `(platform_id, instance_id, binding_id)` if the contract allows duplicate binding IDs across platforms. Use foreign keys or business invariants to ensure a binding always references a valid instance.
 
-## 13. Idempotency khi bind
+## 13. Idempotency during bind
 
-Platform có thể retry bind khi response bị mất. Broker cần phân biệt request lặp cùng nội dung với request mâu thuẫn.
+The platform may retry bind when a response is lost. The broker needs to distinguish duplicate requests with the same content from conflicting requests.
 
-| Trạng thái binding | Request mới | Hành vi |
+| Binding state | New request | Behavior |
 |---|---|---|
-| Chưa tồn tại | Binding hợp lệ | Tạo binding và credential |
-| Đang tạo | Cùng ID và fingerprint | Trả operation/kết quả đang có |
-| Đã active | Cùng ID và fingerprint | Trả kết quả đã lưu theo contract |
-| ID tồn tại | Consumer hoặc parameters khác | Báo conflict, không ghi đè |
-| Đang unbind/revoked | Request bind lặp cũ | Áp dụng policy generation/lifecycle; không tự hồi sinh credential |
+| Does not exist | Valid binding | Create binding and credentials |
+| Creating | Same ID and fingerprint | Return in-progress operation/result |
+| Active | Same ID and fingerprint | Return stored result per contract |
+| ID exists | Different consumer or parameters | Report conflict, do not overwrite |
+| Unbinding/revoked | Stale duplicate bind request | Apply generation/lifecycle policy; do not auto-resurrect credentials |
 
-Nếu backend tạo credential thành công nhưng response bị mất, broker cần dùng idempotency key hoặc tìm principal theo binding ID/tag trước khi tạo credential mới. Nếu backend không hỗ trợ idempotency, cần lưu correlation ID và có quy trình đối soát để tránh tạo nhiều user cho một binding.
+If the backend creates credentials successfully but the response is lost, the broker should use an idempotency key or look up the principal by binding ID/tag before creating new credentials. If the backend does not support idempotency, store a correlation ID and run a reconciliation process to avoid creating multiple users for a single binding.
 
-Fingerprint cần được tính từ request đã chuẩn hóa, bao gồm platform scope, instance, binding ID, consumer identity và parameters có ảnh hưởng đến quyền. Không đưa secret thô vào log hoặc fingerprint có thể bị quan sát.
+The fingerprint should be computed from a normalized request, including platform scope, instance, binding ID, consumer identity, and parameters affecting permissions. Do not include raw secrets in logs or in observable fingerprints.
 
-## 14. Xử lý lỗi bindability và lỗi binding
+## 14. Handling bindability errors and binding errors
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling |
 |---|---|
-| Service có `bindable=false` | Từ chối bind theo OSB API, thường là 422 |
-| Instance chưa provision xong | Từ chối hoặc yêu cầu platform thử lại theo contract |
-| Service/plan ID không khớp | Từ chối, không cấp credential |
-| Caller không có ownership | Từ chối mà không tiết lộ instance của tenant khác |
-| Consumer context không hợp lệ | Từ chối request |
-| Binding parameters sai schema | Trả lỗi validation |
-| Quota binding đã hết | Từ chối theo policy/quota |
-| Backend tạo credential lỗi | Không trả binding thành công; lưu trạng thái và cleanup nếu tạo một phần |
-| Request bind bị gửi lặp | Replay kết quả hoặc operation hiện tại |
-| Backend timeout sau khi tạo credential | Reconcile trước khi tạo lại |
+| Service has `bindable=false` | Reject bind per OSB API, typically 422 |
+| Instance has not finished provisioning | Reject or ask the platform to retry per contract |
+| Service/plan ID mismatch | Reject, do not issue credentials |
+| Caller lacks ownership | Reject without exposing another tenant's instance |
+| Invalid consumer context | Reject request |
+| Binding parameters fail schema | Return validation error |
+| Binding quota exhausted | Reject per policy/quota |
+| Backend credential creation fails | Do not return binding success; persist state and clean up partial creation |
+| Duplicate bind request | Replay stored result or current operation |
+| Backend timeout after credential creation | Reconcile before recreating |
 
-Lỗi `bindable=false` là lỗi capability của service. Lỗi tenant không có quyền, instance chưa sẵn sàng hoặc parameters sai là các lỗi khác. Không gộp tất cả thành một thông báo chung khiến platform và người vận hành khó xác định nguyên nhân.
+A `bindable=false` error is a service capability error. Unauthorized tenant, unready instance, or invalid parameters are distinct errors. Do not collapse all of them into a generic message that makes it hard for the platform and operators to diagnose the cause.
 
-## 15. Khi nào không nên công bố bindable?
+## 15. When should bindable not be advertised?
 
-Một service nên có `bindable=false` khi quy trình sản phẩm không có thao tác liên kết consumer theo mô hình OSB binding. Ví dụ, service chỉ tạo một artifact hoặc chạy một tác vụ theo yêu cầu, kết quả được lấy qua một API hoặc workflow khác đã định nghĩa.
+A service should have `bindable=false` when the product workflow does not involve linking a consumer under the OSB binding model. For example, the service only produces an artifact or runs an on-demand job whose output is retrieved through another defined API or workflow.
 
-Không nên đặt `bindable=false` chỉ vì:
+Do not set `bindable=false` merely because:
 
-- Broker chưa hoàn thiện code binding nhưng sản phẩm thực sự cần binding.
-- Việc tạo credential khó triển khai.
-- Chỉ có một consumer hiện tại.
-- Muốn bỏ qua quản lý quyền truy cập.
-- Muốn tránh viết thao tác unbind.
+- The broker has not finished implementing binding code even though the product truly needs binding.
+- Credential generation is hard to implement.
+- There is currently only one consumer.
+- You want to skip access permission management.
+- You want to avoid writing the unbind operation.
 
-Nếu service cần ứng dụng truy cập tài nguyên qua credential hoặc cần đăng ký consumer, hãy triển khai binding và unbinding đúng contract. Nếu service thực sự không có khái niệm consumer binding, công bố false và cung cấp cơ chế sử dụng khác rõ ràng.
+If a service requires applications to access a resource via credentials or requires registering consumers, implement binding and unbinding according to the contract. If the service genuinely has no concept of consumer binding, advertise `false` and provide another clear usage mechanism.
 
-Với service có `bindable=true`, broker phải duy trì khả năng bind nhất quán trong suốt vòng đời các instance được tạo. Thay đổi metadata catalog cần được cân nhắc với instance hiện hữu và platform đã lưu lựa chọn trước đó.
+For services with `bindable=true`, the broker must maintain binding capability consistently throughout the lifecycle of created instances. Catalog metadata changes must be evaluated against existing instances and previously persisted platform selections.
 
-## 16. Kiểm thử bindable và service binding
+## 16. Testing bindable and service binding
 
-Kiểm thử cần xác nhận cả metadata catalog lẫn hành vi server:
+Tests should verify both catalog metadata and server behavior:
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected result |
 |---|---|---|
-| Catalog bindable | Service hỗ trợ binding | Catalog trả `bindable=true` |
-| Catalog không bindable | Service không hỗ trợ binding | Catalog trả `bindable=false` |
-| Bind service không bindable | Request PUT binding | Trả 422 theo contract, không gọi backend |
-| Bind instance active | Service bindable, consumer hợp lệ | Tạo binding và trả response |
-| Bind instance provisioning | Instance chưa sẵn sàng | Từ chối theo state policy |
-| Bind sai service/plan | ID không khớp instance | Từ chối, không tạo credential |
-| Bind sai tenant | Caller không có quyền | Từ chối, không lộ dữ liệu |
-| Bind parameters sai | Field lạ hoặc sai kiểu | Validation error, không gọi backend |
-| Nhiều consumer | Hai binding ID khác nhau | Hai binding độc lập, credential riêng |
-| Bind retry | Cùng ID và nội dung | Không tạo credential trùng |
-| Binding ID conflict | Cùng ID nhưng consumer khác | Conflict |
-| Unbind một consumer | Hai binding đang active | Chỉ thu hồi binding được chỉ định |
-| Unbind retry | Credential đã thu hồi | Hoàn tất idempotent, không ảnh hưởng binding khác |
-| Backend timeout | Credential có thể đã tạo | Reconcile trước khi tạo lại |
-| Secret handling | Response có password/token | Không log secret, lưu đúng secret reference |
+| Bindable catalog | Service supports binding | Catalog returns `bindable=true` |
+| Non-bindable catalog | Service does not support binding | Catalog returns `bindable=false` |
+| Bind non-bindable service | PUT binding request | Returns 422 per contract, no backend call |
+| Bind active instance | Bindable service, valid consumer | Creates binding and returns response |
+| Bind provisioning instance | Instance not ready | Rejected per state policy |
+| Bind wrong service/plan | ID does not match instance | Rejected, no credentials created |
+| Bind wrong tenant | Caller lacks permission | Rejected, no data leaked |
+| Invalid bind parameters | Unknown field or wrong type | Validation error, no backend call |
+| Multiple consumers | Two different binding IDs | Two independent bindings, separate credentials |
+| Bind retry | Same ID and content | No duplicate credentials created |
+| Binding ID conflict | Same ID but different consumer | Conflict |
+| Unbind one consumer | Two active bindings | Only revokes the specified binding |
+| Unbind retry | Credentials already revoked | Completes idempotently, does not affect other bindings |
+| Backend timeout | Credentials may have been created | Reconcile before recreating |
+| Secret handling | Response contains password/token | Secret not logged, secret reference stored properly |
 
-Nên có unit test cho `BindingPolicyService`, integration test cho endpoint OSB và repository, cùng test adapter backend để xác nhận credential được tạo/thu hồi đúng binding. Test catalog riêng để tránh tình trạng server hỗ trợ binding nhưng catalog công bố false hoặc catalog công bố true trong khi handler không hoạt động.
+Include unit tests for `BindingPolicyService`, integration tests for OSB endpoints and repositories, and backend adapter tests to confirm credentials are created/revoked for the exact binding. Test the catalog separately to prevent situations where the server supports binding while the catalog advertises `false`, or the catalog advertises `true` while the handler does not work.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi bindable là authorization | Caller không hợp lệ có thể truy cập instance | Xác thực và kiểm tra ownership ở server |
-| Gộp binding với instance | Unbind một app có thể làm hỏng app khác | Lưu binding riêng theo consumer |
-| Service khai báo bindable nhưng không có handler | Platform gửi request nhưng broker không xử lý được | Triển khai cả bind và unbind |
-| Chỉ ẩn nút bind ở UI | Request trực tiếp vẫn có thể đến broker | Kiểm tra bindable server-side |
-| Dùng chung credential cho mọi app | Không thể thu hồi quyền riêng lẻ | Credential riêng theo binding |
-| Chỉ xóa binding record | Backend user/token vẫn còn hiệu lực | Thu hồi quyền trước khi đánh dấu revoked |
-| Tin app_guid do caller gửi | Có thể liên kết nhầm consumer | Xác minh context với platform identity |
-| Không xử lý request lặp | Tạo nhiều user/credential | Fingerprint và idempotency |
-| Công bố bindable khác nhau tùy plan nhưng không có contract rõ | Platform hiểu sai khả năng của service | Giữ capability cấp service nhất quán hoặc tách service |
-| Log response binding | Lộ credential | Redaction và secret store |
+| Treating bindable as authorization | Invalid callers can access instances | Authenticate and check ownership on the server |
+| Merging binding with instance | Unbinding one app can break another app | Store bindings separately per consumer |
+| Service declares bindable without a handler | Platform sends requests that broker cannot handle | Implement both bind and unbind |
+| Only hiding bind button in UI | Direct requests can still reach the broker | Check bindable server-side |
+| Sharing credentials across all apps | Cannot revoke permissions individually | Per-binding credentials |
+| Deleting only the binding record | Backend user/token remains active | Revoke permissions before marking revoked |
+| Trusting caller-supplied app_guid | May bind to the wrong consumer | Verify context against platform identity |
+| Not handling duplicate requests | Creates multiple users/credentials | Fingerprinting and idempotency |
+| Advertising different bindable values per plan without a clear contract | Platform misunderstands service capability | Keep service-level capability consistent or split services |
+| Logging binding responses | Leaks credentials | Redaction and secret store |
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Key principles to remember
 
-Service binding là quan hệ giữa một service instance và consumer cần sử dụng instance đó. Trường `bindable` trong catalog cho platform biết service có hỗ trợ quy trình binding theo OSB API hay không. Khi giá trị là true, broker cần có khả năng tạo và thu hồi binding; khi false, broker phải từ chối yêu cầu bind theo contract.
+A service binding is a relationship between a service instance and a consumer that needs to use that instance. The `bindable` field in the catalog tells the platform whether the service supports the OSB API binding workflow. When true, the broker must be able to create and revoke bindings; when false, the broker must reject bind requests per the contract.
 
-Khi triển khai trong Spring Cloud Service Broker, hãy giữ các nguyên tắc:
+When implementing in Spring Cloud Service Broker, keep these principles in mind:
 
-- Service và plan mô tả lựa chọn dịch vụ; instance là tài nguyên đã provision; binding là quyền truy cập của consumer.
-- `bindable` được công bố ở cấp service definition.
-- `bindable=true` không thay thế xác thực, authorization, ownership hoặc kiểm tra trạng thái instance.
-- Bind chỉ thực hiện khi instance sẵn sàng, service/plan khớp và consumer được phép.
-- Mỗi binding có ID, consumer, state và credential/secret reference riêng.
-- Response binding chỉ trả thông tin kết nối phù hợp với loại dịch vụ.
-- Unbind thu hồi đúng quyền của binding; deprovision mới thu hồi instance.
-- Request lặp cần được xử lý idempotent; ID trùng nội dung khác phải bị từ chối.
-- Secret không được ghi vào log hoặc lưu plaintext không cần thiết.
-- Catalog, binding handler và unbind handler phải công bố và thực thi cùng một capability.
+- Service and plan describe the service offering; instance is the provisioned resource; binding is the consumer's access permission.
+- `bindable` is advertised at the service definition level.
+- `bindable=true` does not replace authentication, authorization, ownership, or instance state checks.
+- Bind is executed only when the instance is ready, service/plan match, and the consumer is permitted.
+- Each binding has its own ID, consumer, state, and credential/secret reference.
+- The binding response returns only connection information appropriate for the service type.
+- Unbind revokes only that binding's permissions; deprovision reclaims the instance.
+- Duplicate requests must be handled idempotently; duplicate IDs with different content must be rejected.
+- Secrets must not be written to logs or stored unnecessarily in plaintext.
+- Catalog, binding handler, and unbind handler must advertise and enforce the same capability.
 
-Khi tách rõ bindability, quyền truy cập và vòng đời tài nguyên, broker có thể phục vụ nhiều consumer trên cùng một instance, thu hồi từng quyền độc lập và tích hợp nhất quán với Cloud Foundry hoặc adapter Kubernetes.
-
+By clearly separating bindability, access permissions, and resource lifecycle, the broker can serve multiple consumers on the same instance, revoke each permission independently, and integrate consistently with Cloud Foundry or Kubernetes adapters.

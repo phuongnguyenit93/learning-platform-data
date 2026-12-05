@@ -1,27 +1,27 @@
-# Tắt có trật tự và hoàn tất việc lưu phiên trước khi dừng
+# Graceful Shutdown and Completing Session Saves Before Stopping
 
-Trong hệ thống Spring Session chạy nhiều instance, một node có thể được thay thế khi triển khai phiên bản mới, scale in hoặc bảo trì. Nếu tiến trình bị dừng ngay khi request đang xử lý, thay đổi `HttpSession` của request đó có thể chưa được ghi vào Redis hoặc JDBC. Node mới hoặc node còn lại khi nhận request tiếp theo sẽ đọc trạng thái cũ.
+In a multi-instance Spring Session system, a node can be replaced during new-version deployments, scale-in events, or maintenance. If the process is stopped immediately while a request is in flight, `HttpSession` changes from that request may not yet have been written to Redis or JDBC. When a new or remaining node receives the next request, it reads stale state.
 
-Tắt có trật tự (graceful shutdown) giúp node ngừng nhận request mới, chờ các request đang chạy hoàn tất trong một khoảng thời gian giới hạn, rồi mới đóng web server và các tài nguyên phụ thuộc. Với Spring Session, mục tiêu là để filter và repository có cơ hội hoàn tất việc lưu session trước khi ứng dụng đóng kết nối tới kho dữ liệu.
+Graceful shutdown instructs the node to stop accepting new requests, wait up to a bounded timeout for in-flight requests to finish, and only then close the web server and dependent resources. With Spring Session, the goal is giving the filter and repository a chance to finish saving sessions before the application closes connections to the data store.
 
-Graceful shutdown không phải lệnh “ghi tất cả session trong bộ nhớ ra kho dữ liệu”. Session được lưu theo vòng đời request và chính sách của repository. Vì vậy, cách triển khai đúng là drain traffic, để request đang hoạt động hoàn tất, giữ Redis/JDBC và connection pool sẵn sàng trong suốt quá trình đó, rồi mới kết thúc tiến trình.
+Graceful shutdown is not a command to "dump every in-memory session to the datastore." Sessions are persisted according to the request lifecycle and repository policy. Therefore, the proper approach is draining traffic, letting active requests finish, keeping Redis/JDBC and connection pools healthy throughout that drain, and only then terminating the process.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao request đang chạy có thể chưa lưu xong session khi node bị dừng.
-- Bật graceful shutdown cho ứng dụng Spring Boot.
-- Phối hợp readiness, load balancer, Kubernetes và thời gian chờ dừng.
-- Đặt ngân sách timeout đủ cho request đang hoạt động và thao tác lưu session.
-- Giữ repository, Redis/JDBC và connection pool hoạt động đến khi request drain hoàn tất.
-- Kiểm thử việc cập nhật session trước, trong và sau khi một node dừng.
+- Explain why an in-flight request may not have finished saving its session when a node stops.
+- Enable graceful shutdown in a Spring Boot application.
+- Coordinate readiness, load balancers, Kubernetes, and termination grace periods.
+- Set timeout budgets adequate for active requests and session save operations.
+- Keep repositories, Redis/JDBC, and connection pools active until request draining finishes.
+- Test session updates before, during, and after a node stops.
 
-## 1. Điều gì xảy ra với session khi một node dừng?
+## 1. What Happens to Sessions When a Node Stops?
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request và response để ánh xạ `HttpSession` sang Spring Session repository. Controller có thể gọi `setAttribute()` trong lúc xử lý request, nhưng việc ghi dữ liệu vào repository thường diễn ra khi response được commit hoặc hoàn tất theo cơ chế của filter và repository.
+In a Servlet application, `SessionRepositoryFilter` wraps the request and response to map `HttpSession` to the Spring Session repository. A controller can call `setAttribute()` while processing the request, yet persisting data to the repository typically occurs when the response is committed or completes according to the filter and repository mechanics.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/checkout/step")
@@ -34,15 +34,15 @@ public String updateStep(
 }
 ~~~
 
-Khi method gọi `setAttribute`, thay đổi được áp dụng vào session mà request đang sử dụng. Repository có thể chưa ghi xong vào Redis/JDBC ở chính thời điểm dòng code đó trả về. Filter cần hoàn tất quá trình lưu khi response được commit.
+When the method calls `setAttribute`, the change is applied to the session bound to that request. The repository may not have finished writing to Redis/JDBC at the exact moment that line returns. The filter must complete the save step when the response commits.
 
-Nếu tiến trình bị kết thúc cưỡng bức giữa lúc controller đang chạy hoặc trước khi thao tác lưu hoàn tất, request có thể không ghi được thay đổi cuối cùng. Khi request tiếp theo được định tuyến tới node khác, repository trả về phiên với dữ liệu đã lưu trước đó.
+If the process is forcefully killed while the controller is running or before the save finishes, the request may fail to persist the latest change. When the next request routes to another node, the repository returns the session with previously saved data.
 
-Một session đã được lưu thành công trước đó vẫn tồn tại trong kho dữ liệu dùng chung sau khi node dừng. Không cần node cũ “xuất” toàn bộ session của người dùng khi shutdown. Điều cần bảo vệ là các thay đổi của request còn đang xử lý và các tác vụ lưu đang diễn ra.
+Any session saved successfully beforehand remains in the shared data store after the node stops. There is no need for the old node to "export" all user sessions on shutdown. What needs protection are changes from active requests and in-progress save operations.
 
-## 2. Vòng đời request và thời điểm lưu session
+## 2. Request Lifecycle and When Sessions Are Saved
 
-Luồng Servlet điển hình:
+Typical Servlet flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -54,39 +54,39 @@ sequenceDiagram
     participant Store as Redis/JDBC
     Client->>Server: Request
     Server->>Filter: Dispatch request
-    Filter->>Repo: Tải session theo ID
-    Repo->>Store: Đọc session
-    Store-->>Repo: Dữ liệu đã lưu
+    Filter->>Repo: Load session by ID
+    Repo->>Store: Read session
+    Store-->>Repo: Saved data
     Repo-->>Filter: HttpSession
-    Filter->>App: Chạy filter chain/controller
-    App->>Filter: setAttribute và tạo response
-    Filter->>Repo: Lưu thay đổi khi response commit
-    Repo->>Store: Ghi session
-    Store-->>Repo: Hoàn tất
-    Repo-->>Filter: Lưu xong
+    Filter->>App: Run filter chain/controller
+    App->>Filter: setAttribute and build response
+    Filter->>Repo: Save changes on response commit
+    Repo->>Store: Write session
+    Store-->>Repo: Complete
+    Repo-->>Filter: Save finished
     Filter-->>Server: Commit response
     Server-->>Client: HTTP response
 ~~~
 
-Chi tiết thời điểm lưu phụ thuộc repository và `FlushMode`. Với chế độ lưu theo response/request, filter cần hoàn tất bước lưu trước khi response được gửi đi. Nếu repository dùng chế độ flush ngay, một số thay đổi có thể được gửi sớm hơn, nhưng điều đó không thay thế việc drain request và không bảo đảm mọi thao tác nghiệp vụ trở thành nguyên tử.
+Exact save timing depends on the repository and `FlushMode`. Under save-on-response/request modes, the filter must finish saving before the response is sent. If the repository uses immediate flush mode, some changes can be dispatched earlier, though that does not replace draining requests or make multi-step business operations atomic.
 
-Với WebFlux, `WebSession` được quản lý theo lifecycle reactive của request. Các thao tác repository phải được nối vào chuỗi reactive để framework theo dõi việc hoàn tất hoặc lỗi. Không gọi `subscribe()` tách rời rồi giả định công việc sẽ hoàn tất trước khi tiến trình dừng.
+With WebFlux, `WebSession` follows the reactive request lifecycle. Repository operations must be chained into the reactive pipeline so the framework tracks completion or errors. Never invoke detached `subscribe()` calls and assume work will finish before the process shuts down.
 
-## 3. Graceful shutdown khác gì dừng cưỡng bức?
+## 3. How Does Graceful Shutdown Differ from Forced Termination?
 
-| Cách dừng | Hành vi | Tác động tới request và session |
+| Shutdown Mode | Behavior | Impact on Requests and Sessions |
 |---|---|---|
-| Graceful shutdown | Ngừng nhận request mới và chờ request đang hoạt động hoàn tất trong thời gian giới hạn | Request có cơ hội hoàn tất filter chain và lưu session |
-| Dừng cưỡng bức | Tiến trình bị kết thúc ngay hoặc hết thời gian chờ rồi bị kill | Request đang chạy có thể bị cắt giữa chừng; thay đổi session chưa lưu có thể mất |
-| JVM shutdown hook không có drain | Chỉ chạy các hook/cleanup khi tiến trình kết thúc | Không tự bảo đảm web server đã ngừng nhận request hoặc session đã flush |
+| Graceful shutdown | Stops accepting new requests and waits up to a limit for active requests to finish | Requests have a chance to finish the filter chain and save sessions |
+| Forced termination | Process exits immediately or gets killed after timeout expires | In-flight requests can be cut mid-execution; unsaved session changes may be lost |
+| JVM shutdown hook without drain | Runs only hooks/cleanup as the process exits | Does not guarantee the web server stopped accepting requests or sessions flushed |
 
-Graceful shutdown chỉ có tác dụng nếu tín hiệu dừng được gửi theo cách tiến trình có thể xử lý, chẳng hạn `SIGTERM` hoặc lệnh stop của container. `SIGKILL`, kill cưỡng bức hoặc máy chủ mất điện không cho ứng dụng cơ hội chạy lifecycle shutdown.
+Graceful shutdown works only if the stop signal is delivered in a handleable way, such as `SIGTERM` or a container stop command. `SIGKILL`, forced kills, or power loss give the application no chance to run shutdown lifecycle hooks.
 
-Một request kéo dài hơn thời gian chờ graceful shutdown có thể bị kết thúc khi timeout hết. Vì thế cần có timeout request, timeout shutdown và thời gian dừng của nền tảng được phối hợp.
+A request running longer than the graceful shutdown timeout can still be terminated when the timeout expires. Hence request timeouts, shutdown timeouts, and platform termination grace periods must be coordinated.
 
-## 4. Bật graceful shutdown trong Spring Boot
+## 4. Enabling Graceful Shutdown in Spring Boot
 
-Với các dòng Spring Boot hỗ trợ graceful shutdown, có thể cấu hình trong `application.yml`:
+On Spring Boot versions supporting graceful shutdown, configure it in `application.yml`:
 
 ~~~yaml
 server:
@@ -97,45 +97,45 @@ spring:
     timeout-per-shutdown-phase: 45s
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `server.shutdown: graceful` yêu cầu web server ngừng nhận request mới và chờ các request đang hoạt động hoàn tất khi ứng dụng dừng.
-- `spring.lifecycle.timeout-per-shutdown-phase` đặt thời gian tối đa cho mỗi phase của quá trình dừng các bean `SmartLifecycle`.
+- `server.shutdown: graceful` instructs the web server to stop accepting new requests and wait for active requests to finish during shutdown.
+- `spring.lifecycle.timeout-per-shutdown-phase` sets the maximum wait per phase when shutting down `SmartLifecycle` beans.
 
-Chọn timeout dựa trên thời gian xử lý request thực tế, không sao chép con số mẫu vào production. Nếu request thông thường hoàn tất trong vài giây nhưng một số request có thể chạy lâu hơn, hãy xác định rõ request nào được phép tiếp tục và request nào phải có timeout riêng.
+Choose timeouts based on actual request processing durations rather than copying sample values into production. If typical requests finish within a few seconds while certain requests run longer, define explicitly which requests may drain and which need tighter timeouts.
 
-Graceful shutdown của web server có sẵn trong Spring Boot từ các phiên bản hỗ trợ tính năng này; cần xác minh cấu hình theo đúng phiên bản Boot và server đang dùng. Các server khác nhau có chi tiết triển khai khác nhau, nhưng ứng dụng vẫn cần kiểm thử với container thực tế.
+Web server graceful shutdown is built into Spring Boot versions that support it; verify exact properties against your Boot version and embedded server. Different servers differ in internal details, so still test with the real container.
 
-Không nên chỉ thêm `@PreDestroy` để “lưu session”. `@PreDestroy` phù hợp cho việc giải phóng tài nguyên của bean, nhưng không có danh sách đầy đủ các session đang được người dùng sử dụng và không thay thế cơ chế hoàn tất request của `SessionRepositoryFilter`.
+Do not rely solely on adding `@PreDestroy` to "save sessions." `@PreDestroy` is appropriate for releasing a bean's resources, but it does not hold a full list of active user sessions and does not replace `SessionRepositoryFilter`'s request-completion save flow.
 
-## 5. Drain traffic trước khi node biến mất
+## 5. Draining Traffic Before the Node Disappears
 
-Graceful shutdown ở ứng dụng xử lý phần request đã đi vào node. Hệ thống điều phối còn phải ngừng định tuyến request mới tới node sắp dừng.
+Application-level graceful shutdown handles requests already inside the node. The orchestration platform must also stop routing new requests to the terminating node.
 
-Một quy trình drain thường gồm:
+A typical drain sequence involves:
 
-1. Đánh dấu node không còn sẵn sàng nhận traffic mới.
-2. Chờ load balancer, service discovery hoặc service mesh cập nhật endpoint.
-3. Gửi tín hiệu dừng tới ứng dụng.
-4. Web server ngừng nhận request mới và chờ request đang hoạt động.
-5. Filter hoàn tất lưu session; repository dùng Redis/JDBC còn kết nối được.
-6. Spring context đóng các bean và connection pool sau khi lifecycle cần thiết đã dừng.
-7. Tiến trình kết thúc trong thời gian cho phép của nền tảng.
+1. Mark the node no longer ready to receive new traffic.
+2. Wait for the load balancer, service discovery, or service mesh to update endpoints.
+3. Send the shutdown signal to the application.
+4. The web server stops accepting new requests and waits for active requests.
+5. The filter finishes saving sessions; the repository still has active Redis/JDBC connectivity.
+6. The Spring context closes beans and connection pools after required lifecycle phases stop.
+7. The process exits within the platform's allotted grace period.
 
-Nếu bước 1 và 2 không được thực hiện, load balancer có thể tiếp tục gửi request tới node trong lúc node đang shutdown. Một số request có thể thất bại khi server đã ngừng nhận kết nối.
+If steps 1 and 2 are skipped, the load balancer may keep sending requests to the node while it shuts down. Some requests may fail once the server stops accepting connections.
 
-Readiness và liveness có mục đích khác nhau:
+Readiness and liveness serve distinct purposes:
 
-- Readiness cho biết instance có nên nhận traffic hay không.
-- Liveness giúp nền tảng quyết định tiến trình có cần khởi động lại hay không.
+- Readiness signals whether the instance should receive traffic.
+- Liveness helps the platform decide whether the process needs a restart.
 
-Không dùng liveness để đánh dấu node đang drain. Một node đang dừng có thể vẫn khỏe nhưng không còn sẵn sàng nhận request mới.
+Never use liveness to mark a draining node. A shutting-down node can still be healthy while no longer ready for new requests.
 
-## 6. Ví dụ triển khai với Kubernetes
+## 6. Deployment Example with Kubernetes
 
-Kubernetes thực hiện quy trình kết thúc Pod: Pod được đánh dấu đang terminating, hook `preStop` được chạy nếu có, sau đó container nhận tín hiệu dừng; hết `terminationGracePeriodSeconds` thì container có thể bị kill cưỡng bức. Thời gian chạy `preStop` cũng nằm trong ngân sách grace period.
+Kubernetes follows a Pod termination flow: the Pod is marked terminating, any `preStop` hook runs, and the container receives the termination signal; once `terminationGracePeriodSeconds` expires, the container can be forcefully killed. The `preStop` execution time counts inside the grace period budget.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~yaml
 spec:
@@ -156,33 +156,33 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Các con số chỉ là ví dụ. Lệnh `sleep 5` tạo khoảng đệm để thay đổi endpoint có thời gian lan truyền tới các thành phần định tuyến; nó không tự đánh dấu ứng dụng là unready và không bảo đảm mọi load balancer đã ngừng gửi request.
+Numbers are illustrative only. `sleep 5` provides a buffer so endpoint removals have time to propagate to routing components; it does not mark the application unready by itself and does not guarantee every load balancer has stopped sending requests.
 
-Ngân sách `terminationGracePeriodSeconds` phải lớn hơn tổng thời gian dự kiến cho hook `preStop`, thời gian drain request của Spring Boot và phần đệm cho việc đóng tài nguyên. Ví dụ trên có 70 giây tổng ngân sách; nếu hook dùng 5 giây và Spring lifecycle có thể chờ 45 giây, phần còn lại dành cho đóng tài nguyên và sai số vận hành.
+`terminationGracePeriodSeconds` must exceed the combined time expected for the `preStop` hook, Spring Boot's request drain timeout, and a buffer for closing resources. In the example above, the total budget is 70 seconds; if the hook takes 5 seconds and Spring lifecycle may wait up to 45 seconds, the remainder covers resource teardown and operational variance.
 
-Trong production:
+In production:
 
-- Bảo đảm readiness probe phản ánh trạng thái nhận traffic.
-- Kiểm tra cách cluster/service mesh loại endpoint khi Pod terminating.
-- Đặt `preStop` delay theo thời gian propagation đo được; không mặc định 5 giây phù hợp mọi cụm.
-- Đặt `terminationGracePeriodSeconds` đủ dài cho request dài nhất được phép drain.
-- Kiểm thử khi scale down và rolling update, không chỉ khi dừng Pod thủ công.
+- Ensure readiness probes accurately reflect traffic readiness.
+- Verify how your cluster/service mesh removes endpoints when a Pod enters terminating state.
+- Set `preStop` delay from measured propagation times; never assume 5 seconds fits every cluster.
+- Set `terminationGracePeriodSeconds` long enough for the longest request permitted to drain.
+- Test during scale-down and rolling updates, not only manual Pod deletion.
 
-## 7. Phối hợp timeout của request và timeout shutdown
+## 7. Coordinating Request Timeouts and Shutdown Timeouts
 
-Timeout shutdown phải đủ dài để request đang hoạt động hoàn tất, nhưng không nên vô hạn. Cần thống nhất:
+The shutdown timeout must be long enough for active requests to finish, yet not infinite. Align:
 
-| Timeout | Mục đích |
+| Timeout | Purpose |
 |---|---|
-| Client/request timeout | Giới hạn thời gian client hoặc gateway chờ một request |
-| Application request timeout | Giới hạn công việc một handler/service được phép chạy |
-| Graceful shutdown timeout | Thời gian web server chờ request đang hoạt động |
-| Platform termination grace period | Tổng thời gian nền tảng cho hook, drain và kết thúc tiến trình |
-| Redis/JDBC timeout | Giới hạn thời gian thao tác lưu session chờ kho dữ liệu |
+| Client/request timeout | Limits how long a client or gateway waits for a request |
+| Application request timeout | Limits how long a handler/service is allowed to execute |
+| Graceful shutdown timeout | How long the web server waits for active requests |
+| Platform termination grace period | Total platform budget for hooks, drain, and process exit |
+| Redis/JDBC timeout | Limits how long a session save waits on the data store |
 
-Nếu timeout database dài hơn toàn bộ thời gian shutdown còn lại, thao tác lưu session có thể bị cắt khi nền tảng kill tiến trình. Nếu timeout request quá dài và không có giới hạn, một request bị treo có thể giữ node trong trạng thái terminating cho tới khi hết grace period.
+If the database timeout exceeds the remaining shutdown budget, session saves can be severed when the platform kills the process. If request timeouts are unbounded or overly long, a hung request can keep the node terminating until the grace period expires.
 
-Hãy xác định ngân sách theo quan hệ:
+Budget timeouts using this relationship:
 
 ~~~text
 terminationGracePeriod
@@ -192,134 +192,134 @@ terminationGracePeriod
    + safety margin
 ~~~
 
-Các khoảng thời gian không nhất thiết cộng tuyến tính trong mọi nền tảng, nhưng đây là cách lập ngân sách an toàn để tránh cấu hình grace period ngắn hơn thời gian ứng dụng cần.
+Durations do not necessarily add strictly linearly on every platform, yet this provides a safe budgeting rule to avoid configuring a grace period shorter than the application requires.
 
-## 8. Giữ repository và kho dữ liệu hoạt động đến cuối quá trình drain
+## 8. Keeping Repositories and Data Stores Active Until Drain Completes
 
-Một request chỉ có thể lưu session nếu repository và kho dữ liệu còn hoạt động. Khi shutdown:
+A request can save its session only while the repository and data store remain usable. During shutdown:
 
-- Không đóng `DataSource`, connection pool hoặc Redis connection factory trước khi web server hoàn tất drain.
-- Không dừng dịch vụ Redis/database dùng chung chỉ vì một application node đang được thay thế.
-- Không xóa namespace Redis hoặc truncate bảng Spring Session trong hook shutdown.
-- Không đóng scheduler hoặc executor mà request đang cần trước khi request hoàn tất.
-- Nếu có bean tự quản lý background task, dừng nhận công việc mới rồi chờ công việc đang chạy theo lifecycle có timeout.
+- Do not close `DataSource`, connection pools, or Redis connection factories before the web server finishes draining.
+- Do not stop the shared Redis/database service simply because one application node is being replaced.
+- Do not wipe the Redis namespace or truncate Spring Session tables inside a shutdown hook.
+- Do not shut down schedulers or executors needed by active requests before those requests complete.
+- If a bean manages background tasks, stop accepting new tasks and wait for running tasks under a bounded lifecycle timeout.
 
-Trong Spring context, các bean có lifecycle được dừng theo thứ tự phase. Nếu ứng dụng tự viết `SmartLifecycle`, hãy xác định phase và callback `stop(Runnable)` để thông báo khi dừng hoàn tất. Không chặn vô hạn trong callback và không giả định thứ tự giữa các bean nếu chưa cấu hình hoặc kiểm thử.
+Inside the Spring context, lifecycle beans shut down by phase order. If implementing a custom `SmartLifecycle`, define its phase and implement `stop(Runnable)` to signal when shutdown finishes. Never block indefinitely inside the callback, and never assume ordering between beans without configuring or testing it.
 
-Với `@PreDestroy`, chỉ giải phóng tài nguyên thuộc bean khi các thành phần sử dụng nó đã dừng. Không dùng hook này để duyệt tất cả session và gọi save thủ công: repository quản lý session theo request, còn một session đang hoạt động có thể vẫn được một request khác cập nhật.
+With `@PreDestroy`, only release resources owned by the bean once components depending on it have stopped. Never use this hook to iterate over all sessions and call save manually: the repository manages sessions per request, and an active session might still be updated by another request.
 
-## 9. Session đã lưu và session đang được cập nhật
+## 9. Saved Sessions vs. In-Progress Session Updates
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-**Session đã được lưu xong:** Dữ liệu nằm trong Redis/JDBC. Khi node dừng, node khác tiếp tục đọc session theo ID. Việc node cũ kết thúc không làm mất session nếu kho dùng chung vẫn hoạt động và TTL chưa hết.
+**Already-saved sessions:** Data lives in Redis/JDBC. When a node stops, other nodes continue reading the session by ID. The old node shutting down does not lose the session as long as the shared store remains up and TTL has not expired.
 
-**Session đang được request cập nhật:** Request đã thay đổi object session nhưng thao tác lưu cuối request chưa hoàn tất. Node cần drain request để filter/repository ghi dữ liệu. Nếu request bị kill hoặc thao tác lưu thất bại, thay đổi mới nhất có thể không tồn tại trong kho.
+**Sessions currently being updated by a request:** The request has modified the session object, yet the end-of-request save has not completed. The node must drain the request so the filter/repository persists the data. If the request is killed or the save fails, the newest change may not reach the store.
 
-Vì vậy, không cần “flush tất cả session” khi tắt node. Cần hoàn tất những request đang sở hữu thay đổi chưa lưu và không đóng kho dữ liệu quá sớm.
+Therefore, there is no need to "flush all sessions" when shutting down a node. What is needed is completing active requests holding unsaved changes and not closing the data store prematurely.
 
-Nếu dùng `FlushMode.IMMEDIATE`, một số thay đổi có thể được ghi sớm hơn theo semantics repository. Điều này có thể giảm cửa sổ chưa lưu, nhưng không bảo đảm mọi quy trình nhiều bước đều nguyên tử và không loại bỏ nhu cầu graceful shutdown.
+If using `FlushMode.IMMEDIATE`, some changes can be dispatched earlier per repository semantics. This can narrow the unsaved window, yet does not make multi-step flows atomic and does not eliminate the need for graceful shutdown.
 
-## 10. Request dài, streaming và tác vụ nền
+## 10. Long Requests, Streaming, and Background Tasks
 
-Không phải mọi request đều kết thúc nhanh:
+Not every request finishes quickly:
 
-- Server-Sent Events hoặc streaming response có thể mở trong thời gian dài.
-- WebSocket có vòng đời kết nối riêng, không giống request/response ngắn.
-- Spring MVC async request có thể chờ `Callable`, `DeferredResult` hoặc tác vụ nền.
-- Một handler có thể chờ dịch vụ ngoài hoặc xử lý file lớn.
+- Server-Sent Events or streaming responses may stay open for extended periods.
+- WebSockets have their own connection lifecycle, unlike short request/response cycles.
+- Spring MVC async requests may wait on `Callable`, `DeferredResult`, or background tasks.
+- A handler may wait on an external service or process a large file.
 
-Nếu các kết nối này giữ node hoạt động, graceful shutdown có thể chờ đến timeout. Cần định nghĩa chính sách riêng: ngừng tạo stream mới, gửi tín hiệu đóng cho client, hoàn tất hoặc hủy tác vụ có kiểm soát, và để client reconnect tới node còn lại.
+If these connections keep the node busy, graceful shutdown can stall until the timeout expires. Define explicit policies: stop opening new streams, send close signals to clients, finish or cancel work cleanly, and let clients reconnect to a remaining node.
 
-Không đặt công việc nền dài hạn trong vòng đời của một HTTP request nếu công việc phải tiếp tục sau khi node bị thay thế. Đưa công việc vào queue bền vững hoặc workflow engine; request chỉ ghi nhận yêu cầu và trả mã theo dõi. Session có thể giữ mã tham chiếu để giao diện tra cứu tiến độ.
+Never tie long-running background work to an HTTP request's lifecycle if that work must continue after a node is replaced. Offload the work to a durable queue or workflow engine; let the request enqueue the job and return a tracking ID. The session can hold a reference ID so the UI can query progress.
 
-Đối với tác vụ nền cần dừng có trật tự, dùng cơ chế lifecycle phù hợp để ngừng nhận task mới, chờ task đang chạy hoặc chuyển giao quyền xử lý. Không giả định `server.shutdown=graceful` tự dừng mọi executor tùy chỉnh của ứng dụng.
+For background tasks that require orderly shutdown, use proper lifecycle hooks to stop accepting new tasks, wait for active tasks, or hand off work. Never assume `server.shutdown=graceful` automatically stops every custom application executor.
 
-## 11. Triển khai nhiều node mà không làm gián đoạn phiên
+## 11. Multi-Node Deployments Without Disrupting Sessions
 
-Trong rolling deployment, node mới và node cũ có thể cùng phục vụ traffic trong một khoảng thời gian. Để session tiếp tục hoạt động:
+During a rolling deployment, new and old nodes can serve traffic concurrently for a time. To keep sessions uninterrupted:
 
-- Các node cùng dùng Redis/JDBC repository chung.
-- Cookie name, path, domain, SameSite và cách phân giải session ID tương thích.
-- Namespace, serializer, schema và timeout tương thích giữa các phiên bản.
-- Node cũ được drain trước khi container bị kill.
-- Node mới sẵn sàng nhận traffic trước khi giảm số node cũ xuống dưới năng lực phục vụ.
+- Nodes share the same Redis/JDBC repository.
+- Cookie name, path, domain, SameSite, and session ID resolution are compatible.
+- Namespace, serializer, schema, and timeouts are compatible across versions.
+- Old nodes are drained before containers are killed.
+- New nodes pass readiness before old node capacity drops below serving demand.
 
-Không xóa session store trong quá trình deploy. Cũng không đổi serializer hoặc cấu trúc thuộc tính theo cách khiến node mới không đọc được session do node cũ tạo ra. Nếu có thay đổi định dạng, cần triển khai migration tương thích ngược hoặc chờ session cũ hết hạn theo kế hoạch.
+Do not clear the session store during deployments. Also do not change serializers or attribute structures in a way that prevents new nodes from reading sessions created by old nodes. If format changes are needed, roll out backward-compatible migrations or wait out existing session expirations according to plan.
 
-Sticky session không thay thế repository dùng chung. Dù load balancer có thể ưu tiên một client về cùng node, khi node bị dừng client vẫn cần được phục vụ bởi node khác và đọc được phiên từ kho chung.
+Sticky sessions do not replace a shared repository. Even if the load balancer prefers pinning a client to one node, once that node shuts down, the client must be served by another node that reads the session from the shared store.
 
-## 12. Kiểm thử graceful shutdown và việc lưu session
+## 12. Testing Graceful Shutdown and Session Persistence
 
-Kiểm thử cần chứng minh request đang chạy hoàn tất và thay đổi session có thể đọc được sau khi node dừng.
+Tests should prove that in-flight requests complete and session updates remain readable after the node stops.
 
-Một kịch bản tích hợp:
+An integration scenario:
 
-1. Khởi chạy hai instance ứng dụng cùng kết nối Redis hoặc JDBC repository.
-2. Gửi request tới instance A để tạo session và nhận cookie.
-3. Gửi request cập nhật một thuộc tính session; cố ý giữ request ở trạng thái đang chạy bằng test latch sau khi cập nhật nhưng trước khi response hoàn tất.
-4. Gửi tín hiệu graceful shutdown tới instance A.
-5. Xác minh instance A ngừng nhận request mới nhưng request đang chạy được phép hoàn tất trong timeout.
-6. Đợi request kết thúc và xác nhận response thành công.
-7. Gửi request tiếp theo với cùng cookie tới instance B.
-8. Xác minh instance B đọc được giá trị mới đã được lưu.
+1. Start two application instances sharing a Redis or JDBC repository.
+2. Send a request to instance A to create a session and obtain the cookie.
+3. Send a request updating a session attribute; deliberately hold the request in flight using a test latch after the update but before the response finishes.
+4. Send a graceful shutdown signal to instance A.
+5. Verify instance A rejects new requests while allowing the in-flight request to complete within timeout.
+6. Release the latch, let the request finish, and confirm a successful response.
+7. Send a subsequent request with the same cookie to instance B.
+8. Verify instance B reads the newly saved attribute value.
 
-Kiểm thử bổ sung:
+Additional test cases:
 
-| Tình huống | Kết quả mong đợi |
+| Situation | Expected Result |
 |---|---|
-| Request kết thúc trong thời gian drain | Session được lưu và node dừng bình thường |
-| Request vượt quá shutdown timeout | Nền tảng có thể kết thúc cưỡng bức; ứng dụng ghi nhận timeout và không tuyên bố request đã lưu |
-| Redis/JDBC vẫn hoạt động trong drain | Thao tác lưu session hoàn tất |
-| Kho session mất kết nối trong drain | Request lưu phiên báo lỗi; metric/log thể hiện rõ |
-| Load balancer đã loại node | Request mới đi tới node còn sẵn sàng |
-| Node còn lại đọc cookie cũ | Phiên đã lưu vẫn được tải thành công |
-| Rolling deploy đổi phiên bản | Node mới đọc được session do node cũ tạo |
+| Request finishes within drain window | Session is saved and the node stops cleanly |
+| Request exceeds shutdown timeout | Platform may force-kill; application logs timeout and does not claim the request saved |
+| Redis/JDBC stays healthy during drain | Session save operation completes |
+| Session store disconnects during drain | Session save fails; metrics/logs clearly show the failure |
+| Load balancer already removed the node | New requests route to remaining ready nodes |
+| Remaining node reads old cookie | Saved session still loads successfully |
+| Rolling deploy changes version | New node reads sessions created by old node |
 
-Không chỉ kiểm tra process đã exit. Hãy xác minh trạng thái session trong repository sau khi node cũ dừng, bằng request qua node còn lại hoặc API test phù hợp.
+Do not check only that the process exited cleanly. Verify the session state in the repository after the old node stops by querying through another node or a suitable API test.
 
-## 13. Quan sát quá trình shutdown
+## 13. Observing the Shutdown Process
 
-Nên theo dõi các mốc:
+Track key milestones:
 
-- Thời điểm nhận SIGTERM hoặc bắt đầu context close.
-- Thời điểm readiness chuyển sang không nhận traffic.
-- Thời điểm web server ngừng nhận request mới.
-- Số request còn hoạt động và thời gian drain.
-- Số request hoàn tất, timeout hoặc bị hủy.
-- Lỗi ghi session vào Redis/JDBC trong giai đoạn shutdown.
-- Thời gian đóng connection pool và kết thúc process.
+- Timestamp when `SIGTERM` arrives or context close starts.
+- Timestamp when readiness flips to stop receiving traffic.
+- Timestamp when the web server stops accepting new requests.
+- Active request count and drain duration.
+- Count of completed, timed-out, or aborted requests.
+- Redis/JDBC session write errors during shutdown.
+- Connection pool shutdown timing and process exit timing.
 
-Metric và log nên có instance ID, deployment version, correlation ID và tên phase. Không ghi session ID thô, cookie, token hoặc toàn bộ thuộc tính phiên.
+Metrics and logs should include instance ID, deployment version, correlation ID, and phase name. Never log raw session IDs, cookies, tokens, or full session attributes.
 
-Nếu shutdown thường xuyên chạm timeout, hãy điều tra request dài, streaming, pool cạn, repository chậm hoặc traffic chưa được drain. Chỉ tăng timeout có thể che giấu nguyên nhân và kéo dài thời gian rollout.
+If shutdowns frequently hit timeouts, investigate long requests, streams, exhausted pools, slow repositories, or undrained traffic. Simply raising timeouts can mask root causes and slow down rollouts.
 
-## 14. Các lỗi thường gặp
+## 14. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Request cuối cùng mất thay đổi session | Node bị kill trước khi response/filter hoàn tất lưu | Bật graceful shutdown và tăng ngân sách drain phù hợp |
-| Node dừng nhưng load balancer vẫn gửi request | Endpoint chưa được loại hoặc readiness không phản ánh drain | Phối hợp readiness, endpoint propagation và preStop |
-| Session write lỗi khi shutdown | DataSource/Redis client bị đóng quá sớm hoặc store không khả dụng | Giữ repository và connection pool đến sau khi request drain |
-| Pod bị SIGKILL trước khi app hoàn tất | `terminationGracePeriodSeconds` ngắn hơn tổng thời gian cần | Tính lại preStop + drain + cleanup + safety margin |
-| Shutdown không bao giờ hoàn tất | Streaming, WebSocket hoặc async request tồn tại quá lâu | Đặt chính sách đóng kết nối, timeout và reconnect |
-| `@PreDestroy` chạy nhưng session vẫn mất | Hook không thay thế lifecycle lưu session theo request | Để filter/repository hoàn tất; không dựa vào hook để flush mọi session |
-| Node mới không đọc session cũ | Serializer, cookie hoặc schema không tương thích | Dùng rolling-compatible change và kiểm thử phiên bản hỗn hợp |
-| Dừng node làm mất toàn bộ session | Dùng repository in-memory cục bộ thay vì store chia sẻ | Dùng Redis/JDBC hoặc repository bền vững phù hợp |
+| Final request loses session changes | Node was killed before response/filter finished saving | Enable graceful shutdown and allocate adequate drain budget |
+| Node is stopping, yet LB keeps sending requests | Endpoint not removed or readiness ignores drain state | Coordinate readiness, endpoint propagation, and `preStop` |
+| Session writes fail during shutdown | `DataSource`/Redis client closed too early or store unreachable | Keep repository and connection pools alive until after request drain |
+| Pod gets `SIGKILL` before app finishes | `terminationGracePeriodSeconds` shorter than total needed time | Recalculate `preStop` + drain + cleanup + safety margin |
+| Shutdown never completes | Long-lived streaming, WebSocket, or async requests | Set connection close policies, timeouts, and reconnect flows |
+| `@PreDestroy` runs, yet sessions are lost | Hook does not replace per-request session save lifecycle | Let filter/repository finish; do not rely on hooks to flush all sessions |
+| New node cannot read old sessions | Incompatible serializer, cookie, or schema | Use rolling-compatible changes and test mixed versions |
+| Stopping a node loses all sessions | Using local in-memory repository instead of shared store | Use Redis/JDBC or an appropriate durable repository |
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Bật `server.shutdown: graceful` trên phiên bản Spring Boot hỗ trợ.
-- [ ] Đặt `spring.lifecycle.timeout-per-shutdown-phase` theo thời gian request thực tế.
-- [ ] Readiness và load balancer ngừng gửi request mới tới node đang drain.
-- [ ] Ngân sách termination của nền tảng lớn hơn thời gian hook, drain và đóng tài nguyên.
-- [ ] Redis/JDBC repository và connection pool còn hoạt động đến khi request hoàn tất.
-- [ ] Không dùng `@PreDestroy` để thay thế việc lưu session theo request.
-- [ ] Có chính sách riêng cho streaming, WebSocket và async request dài.
-- [ ] Tất cả node dùng chung store và cấu hình cookie/serializer tương thích.
-- [ ] Có integration test gửi SIGTERM khi request đang cập nhật session.
-- [ ] Đã xác minh node khác đọc được thay đổi session sau khi node cũ dừng.
-- [ ] Có metric/log cho request drain, session write failure và shutdown timeout.
-- [ ] Đã thử nghiệm scale down, rolling update và tình huống kho dữ liệu lỗi.
+- [ ] Enable `server.shutdown: graceful` on a supported Spring Boot version.
+- [ ] Set `spring.lifecycle.timeout-per-shutdown-phase` based on realistic request times.
+- [ ] Readiness and load balancer stop sending new requests to draining nodes.
+- [ ] Platform termination budget exceeds hook, drain, and resource-teardown times.
+- [ ] Redis/JDBC repositories and connection pools stay active until requests complete.
+- [ ] Do not use `@PreDestroy` as a substitute for per-request session saving.
+- [ ] Define separate policies for streaming, WebSockets, and long async requests.
+- [ ] All nodes share the same store with compatible cookie and serializer settings.
+- [ ] Integration tests send `SIGTERM` while a request is updating a session.
+- [ ] Verified another node reads updated session values after the old node stops.
+- [ ] Metrics/logs cover request draining, session write failures, and shutdown timeouts.
+- [ ] Tested scale-down, rolling updates, and datastore failure scenarios.
 
-Tắt có trật tự giúp Spring Session hoàn tất các thao tác lưu gắn với request đang chạy trước khi node kết thúc. Hãy ngừng định tuyến request mới, bật graceful shutdown của Spring Boot, dành đủ thời gian drain và giữ repository cùng kết nối Redis/JDBC hoạt động tới cuối lifecycle. Session đã lưu trong kho dùng chung sẽ tiếp tục được node khác sử dụng; phần cần bảo vệ là thay đổi của request chưa hoàn tất. Kiểm thử bằng cách dừng một node giữa request cập nhật và xác minh node còn lại đọc được giá trị mới.
+Graceful shutdown gives Spring Session time to finish save operations tied to in-flight requests before a node exits. Stop routing new requests, enable Spring Boot graceful shutdown, allocate sufficient drain time, and keep the repository and Redis/JDBC connections open until the end of the lifecycle. Sessions already stored in the shared store continue serving on other nodes; what needs guarding are updates from unfinished requests. Verify by stopping a node mid-update and confirming another node reads the new value.

@@ -1,108 +1,108 @@
-# Giới hạn TTL theo từng thông điệp và hiện tượng chặn ở đầu queue
+# Per-message TTL limits and head-of-line blocking
 
-> **Chương:** Dead-letter và trì hoãn  
-> **Công nghệ:** Spring AMQP, RabbitMQ  
-> **Trọng tâm:** Vì sao thông điệp có TTL ngắn vẫn có thể được chuyển qua dead-letter exchange rất muộn khi xếp sau một thông điệp có TTL dài.
+> **Chapter:** Dead-letter and delayed messages  
+> **Technology:** Spring AMQP, RabbitMQ  
+> **Focus:** Why a message with a short TTL can still be routed through a dead-letter exchange very late when queued behind a message with a long TTL.
 
-## 1. Vấn đề thực tế
+## 1. Real-world problem
 
-Giả sử một hệ thống đặt hàng cần xử lý bất đồng bộ: nhắc thanh toán sau 5 giây, hủy đơn chưa thanh toán sau 60 giây, và thử lại một tác vụ sau các khoảng chờ khác nhau. Với **Spring AMQP**, ứng dụng có thể dùng `RabbitTemplate` gửi thông điệp đến RabbitMQ, gắn TTL riêng cho từng thông điệp và cấu hình **dead-letter exchange (DLX)** để chuyển thông điệp đã hết hạn sang queue xử lý. `@RabbitListener` sẽ nhận thông điệp từ queue xử lý đó.
+Suppose an ordering system needs asynchronous delayed actions: send a payment reminder after 5 seconds, cancel an unpaid order after 60 seconds, and retry tasks after varying delays. With **Spring AMQP**, the application can use `RabbitTemplate` to send messages to RabbitMQ, attach per-message TTLs, and configure a **dead-letter exchange (DLX)** to forward expired messages to a processing queue. `@RabbitListener` will receive messages from that processing queue.
 
-Cách làm này dễ triển khai nhưng có một giới hạn quan trọng: **TTL là thời hạn tồn tại trong queue, không phải cam kết rằng RabbitMQ sẽ phát thông điệp đúng thời điểm TTL kết thúc**. Khi các thông điệp có TTL khác nhau nằm trong cùng một queue FIFO, một thông điệp đã hết hạn có thể bị giữ phía sau thông điệp ở đầu queue chưa hết hạn. Đây là hiện tượng **head-of-line blocking** (chặn ở đầu queue).
+This pattern is simple to implement but has an important limitation: **TTL is the maximum lifetime in a queue, not a promise that RabbitMQ will dispatch the message the moment TTL ends**. When messages with different TTLs sit in the same FIFO queue, an already-expired message can be trapped behind an unexpired message at the head of the queue. This is **head-of-line blocking**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Gắn `expiration` theo từng thông điệp bằng `RabbitTemplate` và phân biệt với TTL ở mức queue.
-- Giải thích thời điểm thông điệp **hết hạn về mặt logic** và thời điểm RabbitMQ **loại bỏ/dead-letter** thông điệp.
-- Dựng exchange, queue, binding và DLX bằng Spring AMQP để quan sát hiện tượng chặn ở đầu queue.
-- Chọn cách thiết kế phù hợp khi có nhiều mức trì hoãn, đồng thời hiểu giới hạn độ chính xác và độ tin cậy.
+- Attach per-message `expiration` with `RabbitTemplate` and distinguish it from queue-level TTL.
+- Explain the difference between when a message **logically expires** and when RabbitMQ **removes/dead-letters** it.
+- Set up exchanges, queues, bindings, and a DLX in Spring AMQP to observe head-of-line blocking.
+- Choose an appropriate design when multiple delay levels are needed, while understanding accuracy and reliability boundaries.
 
-## 2. TTL theo thông điệp hoạt động thế nào?
+## 2. How does per-message TTL work?
 
-RabbitMQ hỗ trợ các cơ chế TTL có tên dễ nhầm lẫn:
+RabbitMQ supports TTL mechanisms whose names are easily confused:
 
-| Cơ chế | Cấu hình | Ý nghĩa |
+| Mechanism | Configuration | Meaning |
 | --- | --- | --- |
-| **Per-message TTL** | Thuộc tính AMQP `expiration`, kiểu **chuỗi chứa số mili giây**; Spring AMQP: `MessageProperties#setExpiration("5000")` | Thông điệp cụ thể được phép nằm trong một queue tối đa khoảng 5.000 ms nếu chưa được tiêu thụ. |
-| **Per-queue message TTL** | Chính sách `message-ttl` hoặc đối số queue `x-message-ttl` | Mọi thông điệp trong queue chịu cùng giới hạn TTL. |
-| **Queue TTL** | `expires` trong policy hoặc `x-expires` | Quy định khi nào **bản thân queue** không được sử dụng sẽ hết hạn; không phải cơ chế trì hoãn thông điệp. |
+| **Per-message TTL** | AMQP `expiration` property, a **string containing milliseconds**; Spring AMQP: `MessageProperties#setExpiration("5000")` | That specific message may remain in a queue up to roughly 5,000 ms if unconsumed. |
+| **Per-queue message TTL** | `message-ttl` policy or `x-message-ttl` queue argument | All messages in the queue share the same TTL limit. |
+| **Queue TTL** | `expires` in policy or `x-expires` | Specifies when an unused **queue itself** expires; not a message delay mechanism. |
 
-Khi một thông điệp chịu đồng thời TTL riêng và `x-message-ttl`, RabbitMQ áp dụng **giá trị nhỏ hơn**. TTL áp dụng cho thời gian thông điệp nằm trong từng queue: thông điệp được route vào hai queue có thể hết hạn ở hai thời điểm khác nhau. TTL cũng không bảo đảm thông điệp tồn tại đủ khoảng thời gian đó: nếu có consumer đang chờ, nó có thể được giao ngay trước khi hết hạn.
+When a message is subject to both per-message TTL and `x-message-ttl`, RabbitMQ applies the **lower value**. TTL applies per queue residency: a message routed into two queues can expire at two different times. TTL also does not guarantee the message stays for the full duration: if a consumer is waiting, it may be delivered immediately before expiring.
 
-Ví dụ gửi một thông điệp tồn tại tối đa 5 giây:
+Example sending a message that lives at most 5 seconds:
 
 ```java
 rabbitTemplate.convertAndSend("demo.delay.exchange", "delay", "order-42", message -> {
-    message.getMessageProperties().setExpiration("5000"); // mili giây, kiểu String
+    message.getMessageProperties().setExpiration("5000"); // milliseconds, String type
     return message;
 });
 ```
 
-`expiration` không phải `LocalDateTime` hoặc timestamp tuyệt đối. RabbitMQ diễn giải nó là **thời lượng TTL bằng mili giây**. Giá trị phải là chuỗi số không âm hợp lệ; truyền `"5s"`, `"PT5S"` hoặc số nguyên trực tiếp dưới dạng thuộc tính AMQP này là sai.
+`expiration` is not a `LocalDateTime` or absolute timestamp. RabbitMQ interprets it as a **TTL duration in milliseconds**. The value must be a valid non-negative numeric string; passing `"5s"`, `"PT5S"`, or a raw integer directly for this AMQP property is invalid.
 
-Nếu queue có cấu hình DLX và một thông điệp hết hạn được loại bỏ, RabbitMQ sẽ dead-letter thông điệp qua exchange đó. Nếu không có đích dead-letter hợp lệ, thông điệp có thể bị loại bỏ mà không đến được queue xử lý mong muốn. Dead-lettering là một hoạt động định tuyến, **không tương đương việc một bộ lập lịch đã thực thi tác vụ**.
+If the queue has a DLX configured and an expired message is evicted, RabbitMQ dead-letters it through that exchange. Without a valid dead-letter target, the message may be discarded without reaching the desired processing queue. Dead-lettering is a routing action, **not equivalent to a scheduler executing a task**.
 
-## 3. Head-of-line blocking: tại sao TTL 5 giây có thể chờ gần 60 giây?
+## 3. Head-of-line blocking: why can a 5-second TTL wait nearly 60 seconds?
 
-Xét một queue trì hoãn **không có consumer**, các thông điệp xếp vào cùng queue theo thứ tự:
+Consider a delay queue **with no consumer**, where messages enter the same queue in order:
 
-1. **A** vào trước, TTL = **60 giây**.
-2. **B** vào ngay sau, TTL = **5 giây**.
+1. **A** enters first, TTL = **60 seconds**.
+2. **B** enters right after, TTL = **5 seconds**.
 
 ```text
-Thời điểm vừa publish:
+Right after publishing:
 
-    Đầu queue                                      Cuối queue
+    Queue head                                     Queue tail
          |                                             |
          v                                             v
     +--------------------+     +--------------------+
-    | A: TTL 60 giây     | --> | B: TTL 5 giây      |
+    | A: TTL 60 seconds  | --> | B: TTL 5 seconds   |
     +--------------------+     +--------------------+
 
-Sau khoảng 5 giây:
+After about 5 seconds:
 
     +--------------------+     +--------------------+
-    | A: CHƯA hết hạn    | --> | B: ĐÃ hết hạn      |
+    | A: NOT expired     | --> | B: EXPIRED         |
     +--------------------+     +--------------------+
               ^                         |
-              |                         +-- Chưa đến đầu queue:
-              +-- đang chặn                 chưa được dead-letter
+              |                         +-- Not at queue head yet:
+              +-- blocking                  not dead-lettered yet
 
-Sau khoảng 60 giây:
+After about 60 seconds:
 
-    A hết hạn và rời đầu queue -> B trở thành đầu queue
-    -> B vốn đã hết hạn -> B mới có thể được dead-letter.
+    A expires and leaves queue head -> B becomes queue head
+    -> B was already expired -> B can now be dead-lettered.
 ```
 
-| Mốc gần đúng | Trạng thái A | Trạng thái B |
+| Approximate time | State of A | State of B |
 | --- | --- | --- |
-| `t = 0 s` | A vào queue, hạn `t ≈ 60 s`. | B vào sau, hạn `t ≈ 5 s`. |
-| `t ≈ 5 s` | A chưa hết hạn, vẫn ở đầu queue. | **B đã hết hạn về mặt logic**, nhưng chưa được dead-letter vì đứng sau A. |
-| `t ≈ 60 s` | A hết hạn, được loại bỏ và dead-letter nếu DLX hợp lệ. | B tiến đến đầu queue; khi được kiểm tra, B có thể được dead-letter ngay. |
-| Kết quả | A trễ xấp xỉ 60 giây theo thiết kế. | B có thể phải chờ xấp xỉ 60 giây thay vì 5 giây, tức muộn khoảng 55 giây. |
+| `t = 0 s` | A enters queue, expires around `t ≈ 60 s`. | B enters after, expires around `t ≈ 5 s`. |
+| `t ≈ 5 s` | A is not expired yet, still at queue head. | **B is logically expired**, but not dead-lettered yet because it sits behind A. |
+| `t ≈ 60 s` | A expires, gets evicted and dead-lettered if DLX is valid. | B reaches queue head; once checked, B can be dead-lettered immediately. |
+| Outcome | A is delayed ~60 seconds as designed. | B may wait ~60 seconds instead of 5 seconds—roughly 55 seconds late. |
 
-**Điểm mấu chốt:** RabbitMQ bảo đảm thông điệp hết hạn không được giao cho consumer như một thông điệp còn hợp lệ, nhưng không bảo đảm dọn hoặc dead-letter ngay khi đồng hồ TTL chạm ngưỡng. Với per-message TTL, thông điệp hết hạn có thể nằm sau thông điệp chưa hết hạn và tiếp tục chiếm tài nguyên, được tính trong số liệu queue. Với quorum queue, thông điệp per-message TTL được dead-letter khi tới đầu queue; với classic queue, việc dọn có thể còn được kích hoạt bởi một số sự kiện khác như thay đổi policy.
+**Key point:** RabbitMQ guarantees an expired message will not be delivered to a consumer as a valid message, but does not guarantee cleaning up or dead-lettering it the instant the TTL clock ticks out. With per-message TTL, expired messages sitting behind unexpired ones continue consuming resources and counting in queue stats. In quorum queues, per-message TTL messages are dead-lettered when reaching the head of the queue; in classic queues, cleanup may also be triggered by events such as policy changes.
 
-Hiện tượng này đặc biệt dễ thấy trong mô hình **TTL + DLX làm delay queue**, vì queue trì hoãn thường không có consumer: các thông điệp chỉ rời queue khi bị hết hạn và được dead-letter. Nếu một consumer đọc trực tiếp queue trì hoãn, thông điệp có thể được lấy đi ngay và cơ chế chờ TTL không còn đúng mục đích.
+This behavior is especially visible in the **TTL + DLX as a delay queue** pattern, because delay queues typically have no consumer: messages only leave when they expire and get dead-lettered. If a consumer reads directly from the delay queue, messages get consumed immediately and the TTL wait ceases to work.
 
-## 4. Thực hành với Spring AMQP
+## 4. Hands-on with Spring AMQP
 
-Mô hình minh họa dùng **một delay queue** để cố ý tái hiện vấn đề:
+The demo topology uses **one delay queue** to deliberately reproduce the issue:
 
 ```mermaid
 flowchart LR
     P["RabbitTemplate: A 60 s, B 5 s"] -->|"routing key: delay"| DE["demo.delay.exchange"]
-    DE --> DQ[("demo.delay.queue<br/>FIFO; không có consumer")]
-    DQ -->|"Hết hạn và được dead-letter"| WX["demo.work.exchange (DLX)"]
+    DE --> DQ[("demo.delay.queue<br/>FIFO; no consumer")]
+    DQ -->|"Expired and dead-lettered"| WX["demo.work.exchange (DLX)"]
     WX -->|"routing key: work"| WQ[("demo.work.queue")]
     WQ --> L["@RabbitListener"]
 ```
 
-Ở đây `demo.work.queue` là **queue xử lý sau trì hoãn**, không nhất thiết là queue lưu lỗi cuối cùng. Thuật ngữ DLX chỉ cách thông điệp rời queue gốc khi hết hạn; nghiệp vụ có thể tiếp tục xử lý bình thường ở đích mới.
+Here `demo.work.queue` is the **post-delay processing queue**, not necessarily a final error store. The term DLX refers to how messages leave the origin queue upon expiration; business logic can continue normally at the new destination.
 
-### 4.1. Khai báo exchange, queue và binding
+### 4.1. Declaring exchanges, queues, and bindings
 
-Trong ứng dụng Spring Boot đã kết nối RabbitMQ, thêm dependency `spring-boot-starter-amqp` nếu dự án chưa có. Cấu hình sau đặt DLX cho delay queue và **không** đặt `x-message-ttl`, vì từng thông điệp sẽ có TTL riêng:
+In a Spring Boot app connected to RabbitMQ, add `spring-boot-starter-amqp` if not already present. The config below sets a DLX on the delay queue and **omits** `x-message-ttl`, because each message carries its own TTL:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -159,13 +159,13 @@ public class TtlDemoTopology {
 }
 ```
 
-Khi cấu hình được khai báo, Spring AMQP sẽ sử dụng hạ tầng AMQP administration để khai báo các thành phần với broker. Hai binding có nhiệm vụ khác nhau: binding đầu nhận thông điệp mới vào delay queue; binding sau nhận thông điệp được dead-letter sang work queue. **Không đặt `@RabbitListener` trên `demo.delay.queue`** trong thí nghiệm này.
+Once configured, Spring AMQP uses AMQP administration infrastructure to declare these components on the broker. The two bindings serve distinct roles: the first routes new messages into the delay queue; the second routes dead-lettered messages into the work queue. **Do not place a `@RabbitListener` on `demo.delay.queue`** in this experiment.
 
-Trong môi trường vận hành, RabbitMQ khuyến nghị cấu hình DLX/TTL bằng **policy** để có thể điều chỉnh mà không cần khai báo lại queue; `QueueBuilder` ở đây giúp ví dụ độc lập và dễ đọc. Nếu queue cùng tên đã tồn tại với bộ arguments khác, broker có thể từ chối khai báo; hãy dùng queue tên mới hoặc quản lý lại cấu hình queue trong môi trường thử nghiệm.
+In operations, RabbitMQ recommends configuring DLX/TTL via **policies** so they can be tuned without redeclaring queues; `QueueBuilder` here keeps the example self-contained and easy to read. If a queue of the same name already exists with different arguments, the broker can reject declaration; use a fresh queue name or manage queue configuration cleanly in your test environment.
 
-### 4.2. Publish hai thông điệp với TTL khác nhau
+### 4.2. Publishing two messages with different TTLs
 
-Đoạn `CommandLineRunner` dưới đây tự gửi A rồi B khi ứng dụng thử nghiệm khởi động. Chỉ bật runner này trong môi trường demo để tránh gửi lại thông điệp mỗi lần restart.
+The `CommandLineRunner` below automatically sends A then B when the test app starts. Only enable this runner in a demo environment so messages aren't resent on every restart.
 
 ```java
 import java.time.Instant;
@@ -203,9 +203,9 @@ public class TtlDemoPublisher implements CommandLineRunner {
 }
 ```
 
-`RabbitTemplate.convertAndSend(...)` thực hiện chuyển đổi payload, chạy `MessagePostProcessor` để đặt TTL rồi publish đến exchange với routing key chỉ định. Mỗi thông điệp mang một giá trị `expiration` riêng. TTL ở đây không làm thread Java ngủ và không tạo bộ hẹn giờ trong ứng dụng.
+`RabbitTemplate.convertAndSend(...)` converts the payload, runs the `MessagePostProcessor` to set TTL, and publishes to the exchange with the specified routing key. Each message carries its own `expiration` value. TTL here does not sleep any Java thread or create an in-app timer.
 
-### 4.3. Nhận thông điệp sau khi dead-letter
+### 4.3. Receiving messages after dead-lettering
 
 ```java
 import java.time.Instant;
@@ -221,7 +221,7 @@ public class TtlDemoConsumer {
 }
 ```
 
-Với RabbitMQ local mặc định, cấu hình kết nối Spring Boot thường có dạng:
+For a default local RabbitMQ instance, Spring Boot connection settings typically look like:
 
 ```yaml
 spring:
@@ -232,24 +232,24 @@ spring:
     password: guest
 ```
 
-Tài khoản `guest` mặc định chỉ phù hợp thử nghiệm cục bộ; môi trường triển khai thực tế cần tài khoản và quyền truy cập riêng.
+The default `guest` account is only suitable for local testing; real deployments require dedicated accounts and permissions.
 
-### 4.4. Đọc kết quả đúng cách
+### 4.4. Reading the results properly
 
-Khởi động ứng dụng với broker đang chạy và các queue demo còn trống. Quan sát thời điểm publish/receive trong log và số lượng thông điệp ở `demo.delay.queue` bằng RabbitMQ Management UI:
+Start the application with the broker running and the demo queues empty. Watch publish/receive timestamps in the logs and message counts in `demo.delay.queue` via the RabbitMQ Management UI:
 
-1. Gần lúc khởi động, A và B cùng nằm trong delay queue, **A ở đầu**.
-2. Sau khoảng 5 giây, B đã hết TTL nhưng thường **chưa xuất hiện** ở work queue; A vẫn chưa hết TTL.
-3. Gần khoảng 60 giây, A tới hạn và được dead-letter; sau đó B mới có thể rời delay queue. Work listener nhận cả hai gần nhau, dù B chỉ có TTL 5 giây.
-4. Số liệu độ sâu queue có thể vẫn tính B trong thời gian nó đã hết hạn nhưng chưa được dọn. Hãy xem cả log, độ sâu queue và thời điểm nhận; đừng suy đoán chỉ từ một chỉ số.
+1. Shortly after startup, both A and B sit in the delay queue, **with A at the head**.
+2. After about 5 seconds, B's TTL has elapsed, yet B usually **has not appeared** in the work queue; A has not expired yet.
+3. Around 60 seconds, A expires and is dead-lettered; only then can B leave the delay queue. The work listener receives both close together, even though B only had a 5-second TTL.
+4. Queue depth metrics can still count B while it is expired but not yet evicted. Inspect logs, queue depth, and receive timestamps together rather than guessing from a single metric.
 
-Đây là **kết quả dự kiến**, không phải SLA chính xác tới mili giây. Kết quả quan sát có thể thay đổi theo tải, loại queue, thời điểm broker thực hiện expiration và cấu hình hệ thống. Nếu thông điệp vào sai queue, work exchange không có binding phù hợp hoặc có consumer trực tiếp ở delay queue, hiện tượng sẽ khác thí nghiệm.
+This is the **expected behavior**, not a millisecond-accurate SLA. Observed timings can vary with load, queue type, when the broker executes expiration, and system settings. If messages route to the wrong queue, the work exchange lacks a matching binding, or a consumer reads directly from the delay queue, behavior will differ from this experiment.
 
-## 5. Cách tránh chặn đầu queue khi cần trì hoãn đa mức
+## 5. How to avoid head-of-line blocking for multi-tier delays
 
-### Lựa chọn A: phân nhóm queue theo mức trì hoãn
+### Option A: group queues by delay tier
 
-Thay vì để TTL 5 giây và 60 giây chung một queue, tạo các queue riêng với TTL ở **mức queue**, ví dụ:
+Instead of mixing 5-second and 60-second TTLs in one queue, create separate queues with **queue-level** TTLs, for example:
 
 ```text
              +--> retry.5s.queue  (x-message-ttl: 5000)  --+
@@ -257,7 +257,7 @@ Producer ----|                                              +--> work.exchange -
              +--> retry.60s.queue (x-message-ttl: 60000) --+
 ```
 
-Mỗi queue chứa thông điệp có cùng khoảng trì hoãn, nên thông điệp cần chờ ngắn không bị một thông điệp chờ dài ở **queue khác** chặn lại. Một cấu hình queue minh họa:
+Each queue holds messages with the same delay duration, so short-wait messages are not blocked by long-wait messages in **another queue**. Example queue declaration:
 
 ```java
 @Bean
@@ -270,46 +270,46 @@ Queue retry5sQueue() {
 }
 ```
 
-Cần binding route thông điệp tới `retry.5s.queue` và tạo queue/binding tương ứng cho mức 60 giây. Tránh gắn thêm `expiration` biến thiên lớn lên các thông điệp trong cùng một bucket, vì như vậy có thể tái xuất hiện head-of-line blocking. Cách chia bucket phù hợp cho retry/backoff có vài mốc cố định, đổi lại phải quản lý nhiều queue và không hỗ trợ thời điểm chờ tùy ý với độ chính xác cao.
+You need a binding routing messages to `retry.5s.queue` and an equivalent queue/binding for the 60-second tier. Avoid adding widely varying per-message `expiration` values inside the same bucket, as that can reintroduce head-of-line blocking. Bucketed queues fit retry/backoff with a few fixed tiers, at the cost of managing more queues and lacking high-precision arbitrary delays.
 
-### Lựa chọn B: dùng cơ chế lập lịch thích hợp
+### Option B: use an appropriate scheduling mechanism
 
-- **Delayed-message exchange** (nếu plugin tương ứng được cài đặt và hỗ trợ trên phiên bản RabbitMQ đang vận hành): hỗ trợ delay theo từng lần publish và có cơ chế định tuyến riêng; cần kiểm tra giới hạn, vòng đời và khả năng hỗ trợ của plugin trước khi áp dụng.
-- **Bộ lập lịch dựa trên dữ liệu bền vững** (database, job scheduler): lưu `dueAt`, quét/đánh thức tác vụ tới hạn rồi publish vào work queue; phù hợp khi cần lịch dài, hủy hoặc đổi lịch, kiểm soát khôi phục và độ chính xác theo yêu cầu nghiệp vụ.
-- **Retry do broker hỗ trợ**: nếu đang sử dụng quorum queues với cơ chế delayed retry phù hợp, cân nhắc khả năng sẵn có của phiên bản RabbitMQ trước khi tự tạo vòng dead-letter.
+- **Delayed-message exchange** (if the corresponding plugin is installed and supported on your RabbitMQ version): supports per-publish delays with its own routing mechanism; check plugin limits, lifecycle, and supportability before adopting.
+- **Persistent-data scheduler** (database, job scheduler): store `dueAt`, poll/wake due tasks, and publish to the work queue; ideal when you need long schedules, cancellation or rescheduling, recovery control, and business-grade accuracy.
+- **Broker-assisted retry**: if using quorum queues with built-in delayed retry features, check RabbitMQ version support before building custom dead-letter loops.
 
-| Nhu cầu | Hướng ưu tiên | Giới hạn cần chấp nhận |
+| Requirement | Preferred direction | Trade-offs to accept |
 | --- | --- | --- |
-| Vài mức retry cố định, ví dụ 5 s / 60 s / 5 phút | Các delay queue có `x-message-ttl` cố định | Nhiều queue và TTL không phải bộ hẹn giờ chính xác. |
-| Trì hoãn riêng theo từng thông điệp với độ chính xác vừa phải | Cơ chế delayed-message phù hợp hạ tầng | Phụ thuộc hỗ trợ của broker/plugin và đặc tính lưu trữ. |
-| Lịch theo thời điểm tuyệt đối, cần sửa/hủy, thời gian dài | Persistent scheduler + RabbitTemplate | Phải thiết kế quản lý lịch, phát lại và chống xử lý trùng. |
+| A few fixed retry tiers, e.g., 5 s / 60 s / 5 min | Delay queues with fixed `x-message-ttl` | Multiple queues, and TTL is not a precision timer. |
+| Per-message custom delay with moderate accuracy | Infrastructure-appropriate delayed-message mechanism | Depends on broker/plugin support and storage behavior. |
+| Absolute wall-clock schedules, editable/cancellable, long horizons | Persistent scheduler + `RabbitTemplate` | Must design schedule management, replay, and deduplication. |
 
-## 6. Đảm bảo vận hành đúng và quan sát được
+## 6. Ensuring reliable operations and observability
 
-**Kiểm tra topology.** DLX phải tồn tại, routing key của dead-letter phải khớp binding của queue đích. Nếu không có DLX hoặc không route được sang queue nào, không thể giả định thông điệp sẽ xuất hiện ở work queue. Queue cần phù hợp với độ bền dữ liệu; publisher confirms giúp biết broker đã tiếp nhận bản publish đầu vào, nhưng **không tự chứng minh** rằng lần dead-letter về sau đã được xử lý thành công. Tùy loại queue và cấu hình, dead-lettering còn có các lựa chọn bảo đảm chuyển tiếp khác nhau.
+**Check topology.** The DLX must exist, and the dead-letter routing key must match a destination queue binding. Without a DLX or valid route to a queue, you cannot assume messages will reach the work queue. Queues should match data durability needs; publisher confirms tell you the broker accepted the initial publish, **not** that a future dead-letter transfer succeeded. Depending on queue type and settings, dead-lettering also has different forwarding guarantee options.
 
-**Kiểm tra quan sát.** Ghi một `messageId`, thời điểm publish và TTL dự kiến; đo thêm thời điểm message tới consumer để tính độ lệch. Đọc `messages_ready`, tốc độ dead-letter, số lượng xử lý và các chỉ số lưu trữ. Thông điệp per-message TTL hết hạn vẫn có thể nằm trong queue phía sau phần tử chưa hết hạn, nên số lượng `ready` cao không đồng nghĩa tất cả đều còn hợp lệ về TTL. RabbitMQ có các header lịch sử dead-letter như `x-death` với lý do `expired`, hỗ trợ lần theo vòng đời thông điệp.
+**Check observability.** Log a `messageId`, publish timestamp, and expected TTL; also record the consumer arrival timestamp to measure drift. Monitor `messages_ready`, dead-letter rate, processing throughput, and storage metrics. Expired per-message TTL messages can sit behind unexpired head items, so a high `ready` count does not mean every item still has remaining TTL. RabbitMQ provides dead-letter history headers like `x-death` with reason `expired` to trace message lifecycles.
 
-**Phân biệt lỗi và trì hoãn.** Khi `@RabbitListener` xử lý thất bại, cần quyết định retry, `ack`/`nack` hoặc dead-letter theo loại lỗi; không lẫn trường hợp `rejected` với `expired`. Nếu dùng lại TTL + DLX cho retry, phải giới hạn số lần thử và tránh vòng lặp vô hạn. Consumer nên xử lý idempotent khi nghiệp vụ không được phép thực hiện hai lần.
+**Separate errors from delays.** When `@RabbitListener` fails, choose retry, `ack`/`nack`, or dead-lettering by error type; do not confuse `rejected` with `expired`. When reusing TTL + DLX for retries, cap attempt counts and prevent infinite loops. Consumers should be idempotent whenever business logic must not run twice.
 
-**Không xem TTL là deadline thực thi.** TTL thể hiện giới hạn giữ thông điệp trong queue, còn thực thi còn phụ thuộc dead-letter, routing, hàng đợi đích và năng lực consumer. Hãy định nghĩa yêu cầu nghiệp vụ là **độ trễ chấp nhận được** và thiết kế cơ chế hẹn giờ tương ứng.
+**Do not treat TTL as an execution deadline.** TTL specifies queue retention limits; actual execution also depends on dead-lettering, routing, the target queue, and consumer capacity. Define business requirements in terms of **acceptable latency** and pick a scheduling mechanism accordingly.
 
-## 7. Các lỗi hiểu nhầm thường gặp
+## 7. Common misconceptions
 
-| Nhận định | Điều chỉnh |
+| Claim | Correction |
 | --- | --- |
-| “B có `expiration = 5000` thì listener chắc chắn nhận sau đúng 5 giây.” | Sai: B chỉ hết hạn về mặt TTL sau khoảng 5 giây; dead-letter còn phụ thuộc vị trí trong queue và hoạt động của broker. |
-| “Message hết TTL thì biến mất khỏi mọi metric ngay.” | Sai: với per-message TTL, message hết hạn phía sau head có thể vẫn chiếm chỗ và được tính vào số lượng queue. |
-| “`x-expires` là TTL áp dụng cho từng message.” | Sai: `x-expires` nói về vòng đời queue không được sử dụng; `x-message-ttl` mới giới hạn TTL message ở mức queue. |
-| “Có thể đặt listener trên delay queue để tự chờ TTL.” | Sai với mô hình này: listener có thể nhận message trước TTL, làm mất tác dụng trì hoãn bằng DLX. |
-| “Đổi A và B sang hai queue cùng TTL 5 giây sẽ giải quyết mọi vấn đề thời gian.” | Queue cố định giảm chặn giữa các mức TTL nhưng vẫn không cung cấp cam kết xử lý đúng từng mili giây. |
+| "B has `expiration = 5000`, so the listener will definitely receive it in exactly 5 seconds." | False: B only expires by TTL after ~5 seconds; dead-lettering also depends on queue position and broker activity. |
+| "Expired messages disappear from every metric immediately." | False: with per-message TTL, expired messages behind the head can keep taking space and appearing in queue counts. |
+| "`x-expires` is the TTL applied to each message." | False: `x-expires` governs the lifetime of an unused queue; `x-message-ttl` sets queue-level message TTL. |
+| "You can put a listener on the delay queue to wait for TTL." | False for this pattern: the listener can consume messages before TTL elapses, defeating DLX-based delay. |
+| "Moving A and B to two queues with 5-second TTL solves all timing issues." | Fixed queues remove cross-tier blocking, yet still do not guarantee millisecond-exact delivery. |
 
-## 8. Ghi nhớ
+## 8. Key takeaways
 
-Trong **Spring AMQP**, `RabbitTemplate` có thể đặt `MessageProperties.expiration` riêng cho từng thông điệp; RabbitMQ sẽ kiểm tra TTL của thông điệp trong queue và dùng DLX nếu thông điệp hết hạn cần được dead-letter. Tuy nhiên, **TTL hết hạn không đồng nghĩa message được dead-letter ngay**. Với các TTL khác nhau trong cùng một delay queue FIFO, phần tử chưa hết hạn ở đầu có thể giữ các phần tử đã hết hạn phía sau rất lâu. Vì vậy, dùng queue có TTL cố định cho các mốc retry, hoặc chọn cơ chế scheduling phù hợp nếu cần delay linh hoạt và chính xác hơn.
+In **Spring AMQP**, `RabbitTemplate` can set per-message `MessageProperties.expiration`; RabbitMQ evaluates queue TTL and uses a DLX if expired messages should be dead-lettered. However, **TTL expiration does not mean immediate dead-lettering**. Mixing different TTLs inside a single FIFO delay queue lets an unexpired item at the head trap already-expired items behind it for a long time. Therefore, use fixed-TTL queues for retry tiers, or choose an appropriate scheduling mechanism when flexible and accurate delays are required.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): per-message TTL, queue message TTL, trường hợp expired message ở sau head.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): nguyên nhân dead-letter, routing key và header `x-death`.
-- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `convertAndSend` và `MessagePostProcessor`.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): per-message TTL, queue message TTL, expired messages behind head.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter reasons, routing keys, and the `x-death` header.
+- [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `RabbitTemplate`, `convertAndSend`, and `MessagePostProcessor`.

@@ -1,225 +1,225 @@
-# Giữ module có lý do tồn tại và đường giao tiếp rõ ràng
+# Keeping Modules Purposeful with Clear Communication Paths
 
-Một ứng dụng có thể chia thành hàng chục package, nhưng vẫn khó thay đổi nếu không ai trả lời được câu hỏi: **“Module này tồn tại để chịu trách nhiệm về điều gì, và các module khác phải làm việc với nó như thế nào?”** Một module tên `common`, `services` hoặc `processing` có thể trở thành chỗ chứa code không rõ chủ sở hữu. Ngược lại, một module có nghiệp vụ riêng nhưng để caller truy cập thẳng repository của nó cũng chưa có ranh giới đáng tin cậy.
+An application can be split into dozens of packages yet remain hard to change if nobody can answer: **"What does this module exist to be accountable for, and how must other modules work with it?"** A module named `common`, `services`, or `processing` can become a dumping ground with no clear owner. Conversely, a module with its own business rules that lets callers hit its repositories directly still lacks reliable boundaries.
 
-Trong **Spring Modulith**, thiết kế module cần đồng thời hai loại rõ ràng: **mục đích tồn tại** (năng lực, dữ liệu, quyết định, invariant thuộc về ai) và **đường giao tiếp** (ai được gọi lệnh, ai được truy vấn, ai tiêu thụ sự kiện, qua kiểu công khai nào). Thiếu một trong hai, sơ đồ package khó bảo vệ kiến trúc về lâu dài.
+In **Spring Modulith**, module design requires two kinds of clarity simultaneously: **purpose for existing** (who owns which capability, data, decisions, and invariants) and **communication paths** (who may invoke commands, query data, or consume events, and through which public types). Without both, package diagrams cannot protect architecture over the long run.
 
-Bài thuộc chương **Thiết kế module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Ta sẽ xây dựng một *module charter* — bản mô tả trách nhiệm và hợp đồng — rồi chuyển nó thành API package, `@NamedInterface`, `allowedDependencies` và `ApplicationModules.verify()`. Cuối cùng là các bài kiểm thử `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Module Design** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. We will build a *module charter*—a concise statement of responsibilities and contracts—and translate it into API packages, `@NamedInterface`, `allowedDependencies`, and `ApplicationModules.verify()`. Finally, we will pair `@ApplicationModuleTest`, event, database, and integration tests with CI quality gates to prevent invalid dependencies and regressions.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **lý do tồn tại** của một application module bằng ngôn ngữ nghiệp vụ, không chỉ tên package hoặc framework.
-2. Xác định dữ liệu, luật bất biến (*invariant*), quyết định và những việc module **không** chịu trách nhiệm.
-3. Lập bản đồ **inbound/outbound communication**: consumer, provider, hợp đồng, kiểu tương tác và chính sách lỗi.
-4. Quyết định khi nào gọi đồng bộ, khi nào dùng sự kiện và khi nào chỉ cần một package nội bộ thay vì tạo module mới.
-5. Biểu diễn các hợp đồng trong Spring Modulith bằng closed module, named interface và giới hạn phụ thuộc.
-6. Xác minh cấu trúc với `ApplicationModules.verify()` và bảo vệ hành vi bằng module, database, event, integration tests.
-7. Review một module mới hoặc một thay đổi hợp đồng mà không vô tình mở rộng quyền truy cập vào nội bộ.
+1. Explain a module's **reason to exist** in business language, not merely package or framework terms.
+2. Specify owned data, *invariants*, decisions, and what the module is **not** responsible for.
+3. Map **inbound/outbound communication**: consumers, providers, contracts, interaction styles, and error policies.
+4. Decide when to call synchronously, when to use events, and when an internal package suffices instead of a new module.
+5. Express contracts in Spring Modulith using closed modules, named interfaces, and dependency constraints.
+6. Verify structure with `ApplicationModules.verify()` and protect behavior with module, database, event, and integration tests.
+7. Review a new module or contract change without accidentally widening access to internals.
 
-## 2. Module không chỉ là một thư mục có tên đẹp
+## 2. A Module Is More Than a Nicely Named Folder
 
-So sánh hai đề xuất sau:
+Compare these proposals:
 
-| Đề xuất | Mô tả duy nhất của nhóm | Vấn đề hoặc giá trị |
+| Proposal | Team's single description | Issue or value |
 | --- | --- | --- |
-| `helpers` | “Để chứa những class tiện dùng chung” | Không nêu quyết định, chủ sở hữu dữ liệu hoặc trách nhiệm; dễ thành nơi nhập nhằng |
-| `seatallocation` | “Giữ/nhả ghế, không cho hai khách cùng giữ một ghế còn hiệu lực” | Có năng lực, invariant và hành vi bên ngoài cần sử dụng |
-| `payment` | “Theo dõi yêu cầu thu/hoàn tiền, chống ghi nhận giao dịch lặp” | Có trách nhiệm độc lập và chính sách lỗi riêng |
-| `controllers` | “Để chứa mọi HTTP controller” | Chỉ mô tả kỹ thuật; mỗi controller có thể thuộc một nghiệp vụ khác nhau |
-| `notifications` | “Nhận sự kiện nghiệp vụ và quản lý mẫu, kênh, lịch sử gửi thông báo” | Có năng lực riêng, dù có thể không cần API đồng bộ |
+| `helpers` | "To hold convenient shared classes" | States no decisions, data owner, or responsibility; easily becomes ambiguous |
+| `seatallocation` | "Hold/release seats; prevent two guests from holding the same active seat" | Clear capability, invariant, and external behavior |
+| `payment` | "Track capture/refund requests; prevent duplicate transaction recording" | Independent responsibility and dedicated error policy |
+| `controllers` | "To hold all HTTP controllers" | Purely technical description; each controller may serve a different domain |
+| `notifications` | "Consume business events and manage templates, channels, and delivery history" | Distinct capability, even if no synchronous API is needed |
 
-Một tên như `service` không tự động sai khi nó là **package nội bộ** của `seatallocation`. Điểm cần tránh là biến nhóm kỹ thuật thành **application module cấp cao nhất** trong khi cùng một use case phải đi qua “module controller”, “module service” và “module repository”.
+A name like `service` is not automatically wrong when it is an **internal package** inside `seatallocation`. What to avoid is promoting technical groups into **top-level application modules** while a single use case traverses a "controller module", "service module", and "repository module".
 
-### 2.1. Phép thử “nếu xóa module này”
+### 2.1. The "Delete This Module" Test
 
-Hãy hỏi: **Nếu module biến mất, năng lực nghiệp vụ nào của hệ thống không còn được bảo đảm?**
+Ask: **If this module disappeared, which business capability of the system would no longer be guaranteed?**
 
-- Xóa `seatallocation`: ứng dụng không còn quản lý khả dụng và giữ ghế an toàn.
-- Xóa `payments`: hệ thống không còn xử lý và đối soát thu/hoàn tiền.
-- Xóa `file-helpers`: ứng dụng mất vài tiện ích kỹ thuật, nhưng chưa xác định được trách nhiệm nghiệp vụ riêng.
+- Delete `seatallocation`: the app no longer manages seat availability and safe seat holds.
+- Delete `payments`: the system no longer processes and reconciles captures/refunds.
+- Delete `file-helpers`: the app loses a few technical utilities, with no distinct business accountability identified.
 
-Đây là câu hỏi định hướng chứ **không phải luật tuyệt đối**. Một module hạ tầng có thể có lý do tồn tại chính đáng nếu nó cung cấp năng lực nền tảng được quản trị rõ, chẳng hạn quản lý cấu hình khóa hoặc audit trail. Khi đó vẫn phải nêu **cam kết, chủ sở hữu và hợp đồng**, thay vì coi “dùng chung” là lý do đủ.
+This is a guiding heuristic, **not an absolute rule**. An infrastructure module can have a valid reason to exist if it provides a clearly governed foundational capability, such as lock configuration management or an audit trail. Even then, state **commitments, owner, and contracts** rather than treating "shared" as justification enough.
 
-### 2.2. Sáu dấu hiệu một module có căn cứ vững
+### 2.2. Six Signs a Module Has Solid Grounding
 
-1. **Có mục tiêu cụ thể:** người làm nghiệp vụ có thể giải thích nó cung cấp khả năng gì.
-2. **Có quyền quyết định:** module có thể chấp thuận hoặc từ chối một hành vi theo luật mình sở hữu.
-3. **Có phạm vi dữ liệu hoặc chính sách:** biết dữ liệu nào được tạo/sửa, hoặc luật thuần tính toán nào do module duy trì.
-4. **Có hợp đồng cần thiết:** những consumer thực sự cần nó được xác định; không công bố mọi thứ “để dự phòng”.
-5. **Có thay đổi nội bộ được che giấu:** đổi thuật toán hoặc persistence không khiến caller buộc sửa nếu hợp đồng không đổi.
-6. **Có kiểm chứng được:** có thể viết test cho invariant, kết quả hoặc tác dụng phụ mà module cam kết.
+1. **Concrete goal:** business stakeholders can explain what capability it provides.
+2. **Decision authority:** the module can accept or reject an action under rules it owns.
+3. **Data or policy scope:** it is clear which data it creates/modifies, or which pure calculation policies it maintains.
+4. **Necessary contracts:** actual consumers needing it are identified; nothing is exposed "just in case".
+5. **Hidden internal changes:** swapping algorithms or persistence forces no caller edits when contracts stay intact.
+6. **Verifiable:** tests can be written for the invariants, outputs, or side effects the module promises.
 
-Không phải module nào cũng phải có database riêng. Một module định giá thuần tính toán vẫn có thể hợp lý nếu nó sở hữu chính sách và cung cấp kết quả rõ ràng. Không phải module nào cũng cần phương thức gọi đồng bộ: một module thông báo có thể chỉ nhận sự kiện.
+Not every module needs its own database. A pure-computation pricing module can still make sense if it owns policies and returns clear results. Not every module needs synchronous callable methods: a notifications module may solely consume events.
 
-## 3. Viết “module charter” trước khi thiết kế package
+## 3. Write a "Module Charter" Before Designing Packages
 
-*Module charter* ở đây là bản mô tả ngắn giúp nhóm thống nhất mục đích và ranh giới. Nó **không phải annotation hay file bắt buộc** của Spring Modulith; có thể được lưu trong tài liệu kiến trúc hoặc review thiết kế. Việc quan trọng là câu trả lời có thể kiểm tra được.
+A *module charter* here is a short specification helping the team align on purpose and boundaries. It is **not a Spring Modulith annotation or mandatory file**; it can live in architecture docs or design reviews. What matters is having verifiable answers.
 
-| Mục | Câu hỏi | Ví dụ: `seatallocation` |
+| Item | Question | Example: `seatallocation` |
 | --- | --- | --- |
-| **Purpose** | Module tồn tại để làm gì? | Quản lý khả dụng và giữ ghế cho từng suất diễn |
-| **Owns** | Quyết định/dữ liệu nào do nó sở hữu? | Ghế, phiếu giữ ghế, thời điểm hết hạn |
-| **Invariants** | Điều gì phải luôn đúng? | Một ghế không có hai phiếu giữ còn hiệu lực được chấp nhận |
-| **Exclusions** | Không chịu trách nhiệm về điều gì? | Không thu tiền, không quyết định hủy toàn bộ đặt vé |
-| **Inbound contracts** | Bên ngoài được yêu cầu hành vi nào? | `SeatHolds.hold(...)`, `SeatHolds.release(...)` |
-| **Outbound contracts** | Cần phụ thuộc module nào? | Có thể không cần module nghiệp vụ khác trong luồng giữ ghế |
-| **Events** | Công bố/tiêu thụ sự thật gì? | Có thể công bố `SeatHoldExpired` nếu consumer cần |
-| **Failure semantics** | Khi từ chối/lỗi thì caller phải hiểu gì? | Hết ghế là lỗi nghiệp vụ; lỗi database là lỗi hệ thống |
-| **Verification** | Bài test quan trọng là gì? | Hai yêu cầu giữ cùng ghế: tối đa một được chấp nhận |
-| **Change boundary** | Những thay đổi nào nên nằm bên trong? | Đổi khóa đồng thời, TTL hoặc schema lưu phiếu giữ |
+| **Purpose** | Why does the module exist? | Manage seat availability and holds per showtime |
+| **Owns** | Which decisions/data does it own? | Seats, seat holds, hold expiration timestamps |
+| **Invariants** | What must always hold true? | One seat cannot have two active accepted holds |
+| **Exclusions** | What is it not responsible for? | Does not collect payments; does not decide full booking cancellation |
+| **Inbound contracts** | Which behaviors may outsiders request? | `SeatHolds.hold(...)`, `SeatHolds.release(...)` |
+| **Outbound contracts** | Which modules must it depend on? | May need no other business modules in the hold flow |
+| **Events** | Which facts does it publish/consume? | Can publish `SeatHoldExpired` if consumers need it |
+| **Failure semantics** | What must callers understand on rejection/error? | Seat unavailable is a business error; database failure is a system error |
+| **Verification** | What is the critical test? | Two concurrent hold requests for the same seat: at most one accepted |
+| **Change boundary** | Which changes should stay inside? | Changing concurrency locks, TTL, or hold storage schema |
 
-Nếu nhóm không xác định được `Owns`, `Exclusions` và `Invariants`, nhiều khả năng ranh giới mới là ý tưởng sơ bộ. Viết charter trước sẽ tránh tình huống chuyển class qua lại chỉ vì một package đang có quá nhiều file.
+If the team cannot fill in `Owns`, `Exclusions`, and `Invariants`, the boundary is likely still a rough idea. Writing the charter first avoids shuffling classes around merely because one package grew crowded.
 
-### 3.1. Viết một câu có thể bị phản biện
+### 3.1. Write One Falsifiable Sentence
 
-Một mẫu hữu ích:
+A helpful template:
 
-> Module **X** chịu trách nhiệm **quyết định Y** và **bảo vệ điều kiện Z**; các phần khác chỉ có thể **yêu cầu A hoặc đọc B** qua hợp đồng công khai, không được **trực tiếp làm C**.
+> Module **X** is responsible for **deciding Y** and **protecting condition Z**; other parts may only **request A or read B** through public contracts, and must never **directly do C**.
 
-Ví dụ:
+Example:
 
-> `seatallocation` quyết định việc giữ/nhả ghế và bảo vệ tính độc quyền của phiếu giữ ghế đang hiệu lực; `booking` chỉ được gọi API yêu cầu giữ ghế, không được tự sửa `SeatRepository`.
+> `seatallocation` decides seat holds/releases and protects exclusivity of active holds; `booking` may only call the seat-hold API and must never modify `SeatRepository` itself.
 
-Câu này rõ hơn nhiều so với “`seatallocation` chứa `SeatService`, `SeatEntity` và `SeatRepository`”, vì mô tả thứ hai mới nói về **thành phần kỹ thuật**.
+This is far clearer than "`seatallocation` contains `SeatService`, `SeatEntity`, and `SeatRepository`", since the latter describes only **technical components**.
 
-### 3.2. Phân biệt “own” và “use”
+### 3.2. Distinguish "Own" from "Use"
 
-Hai module có thể cùng biết một định danh `seatId`, nhưng không cùng sở hữu trạng thái ghế. `booking` có thể lưu `seatId` để ghi nhận yêu cầu đặt vé; `seatallocation` sở hữu tính khả dụng và phiếu giữ ghế. Tương tự, `payment` có thể lưu `bookingId` để đối soát mà không được sửa `BookingEntity`.
+Two modules may both know an identifier `seatId`, without co-owning seat state. `booking` can store `seatId` to record a booking request; `seatallocation` owns availability and seat holds. Likewise, `payment` can store `bookingId` for reconciliation without mutating `BookingEntity`.
 
-Hãy tránh quy tắc sai “module nào đọc dữ liệu thì sở hữu dữ liệu đó”. **Sở hữu** liên quan đến quyền thay đổi ngữ nghĩa và bảo vệ bất biến; **sử dụng** có thể chỉ là nhận bản chụp hoặc tham chiếu theo hợp đồng.
+Avoid the false rule "whichever module reads data owns that data". **Ownership** concerns authority to change semantics and protect invariants; **using** can simply mean receiving a snapshot or referencing via a contract.
 
-## 4. Tình huống xuyên suốt: hệ thống bán vé sự kiện
+## 4. Running Scenario: An Event Ticketing System
 
-Giả sử ứng dụng có các yêu cầu:
+Suppose the application has these requirements:
 
-1. Khách chọn một ghế cho một suất diễn và đặt vé.
-2. Hệ thống phải ngăn hai khách giữ cùng ghế trong thời gian phiếu giữ còn hiệu lực.
-3. Giá vé có thể phụ thuộc hạng ghế và chiến dịch ưu đãi.
-4. Sau khi tạo yêu cầu đặt vé, hệ thống có thể bắt đầu quy trình thanh toán.
-5. Khách cần nhận thông báo theo trạng thái thích hợp.
+1. A customer picks a seat for a showtime and places a booking.
+2. The system must prevent two customers from holding the same seat while a hold is active.
+3. Ticket price may depend on seat tier and promotion campaigns.
+4. Once a booking request is created, the system can initiate payment processing.
+5. Customers must receive notifications matching appropriate states.
 
-Ứng viên module:
+Candidate modules:
 
-| Module | Lý do tồn tại | Quyết định chính | Không được tự làm |
+| Module | Reason to exist | Primary decision | Must not do itself |
 | --- | --- | --- | --- |
-| `booking` | Quản lý yêu cầu đặt vé và vòng đời của nó | Khi nào một yêu cầu được tạo, hủy, xác nhận theo chính sách | Tự sửa tồn ghế, tự ghi giao dịch ngân hàng |
-| `seatallocation` | Quản lý quyền sử dụng ghế trong thời gian giữ | Phiếu giữ có hợp lệ và độc quyền không? | Tự quyết định trạng thái toàn bộ booking |
-| `pricing` | Cung cấp báo giá theo chính sách giá hiện hành | Giá và điều kiện báo giá | Tự sửa booking đã chốt |
-| `payment` | Xử lý yêu cầu thu/hoàn tiền và đối soát | Một khoản đã thu hay đã xử lý lặp chưa? | Tự sửa `BookingRepository` |
-| `notifications` | Tạo và gửi thông báo theo sự kiện | Gửi thông tin nào, kênh nào, có cần retry không? | Xác nhận booking thay cho module sở hữu |
+| `booking` | Manage booking requests and their lifecycle | When a request is created, canceled, or confirmed per policy | Directly edit seat stock or record bank transactions |
+| `seatallocation` | Manage seat usage rights during hold windows | Is a hold valid and exclusive? | Decide the state of the overall booking |
+| `pricing` | Provide quotes under active pricing policies | Prices and quote conditions | Edit finalized bookings |
+| `payment` | Process collection/refund requests and reconciliation | Has a charge been collected or already processed? | Directly edit `BookingRepository` |
+| `notifications` | Render and send notices upon events | Which info, which channel, whether retries are needed? | Confirm bookings on behalf of the owning module |
 
-Không bắt buộc mỗi sản phẩm có đủ năm module. Với ứng dụng nhỏ, một số trách nhiệm có thể ở cùng module nếu thực sự cùng chủ sở hữu và nhịp thay đổi. **Đừng tách vì tên nghe hợp lý; hãy tách khi lời hứa và quyền quyết định đủ rõ để tạo hợp đồng.**
+Not every product needs all five modules. In a small app, some responsibilities can share a module when they genuinely share an owner and change cadence. **Do not split because names sound nice; split when promises and decision authority are clear enough to form contracts.**
 
-### 4.1. Đừng nhầm quy trình chung với chủ sở hữu chung
+### 4.1. Do Not Confuse a Shared Workflow with Shared Ownership
 
-Một use case “đặt vé” đi qua `pricing` và `seatallocation`, nhưng điều này không có nghĩa mọi quy tắc về giá và giữ ghế thuộc `booking`. `booking` là nơi điều phối yêu cầu đặt vé, còn `pricing` chịu trách nhiệm tính báo giá và `seatallocation` chịu trách nhiệm bảo đảm ghế không bị giữ trùng.
+A "book ticket" use case passes through `pricing` and `seatallocation`, yet that does not mean pricing and seat-hold rules belong to `booking`. `booking` orchestrates the booking request, while `pricing` is accountable for calculating quotes and `seatallocation` is accountable for ensuring seats are never double-held.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> B["Booking<br/>tạo yêu cầu"]
-    B -->|"quote(...)"| P["Pricing<br/>báo giá"]
-    B -->|"hold(...)"| S["SeatAllocation<br/>giữ ghế"]
-    M["Payment<br/>bắt đầu thanh toán"] -->|"tiêu thụ event"| E["Booking::events"]
-    N["Notifications<br/>gửi thông báo"] -->|"tiêu thụ event"| E
-    B -.->|"công bố"| E
+    U["User"] --> B["Booking<br/>create request"]
+    B -->|"quote(...)"| P["Pricing<br/>quote price"]
+    B -->|"hold(...)"| S["SeatAllocation<br/>hold seat"]
+    M["Payment<br/>start payment"] -->|"consumes event"| E["Booking::events"]
+    N["Notifications<br/>send notice"] -->|"consumes event"| E
+    B -.->|"publishes"| E
 ```
 
-Các mũi tên gọi `quote`/`hold` là hướng phụ thuộc của `booking` vào hợp đồng module khác. Mũi tên từ `payment`/`notifications` tới `Booking::events` diễn tả **tham chiếu kiểu sự kiện ở mã nguồn**, không phải chiều phát sự kiện lúc chạy. Chỉ khi yêu cầu được tạo theo semantics đã công bố mới nên có sự kiện thích hợp.
+Arrows calling `quote`/`hold` show `booking`'s dependency direction toward other modules' contracts. Arrows from `payment`/`notifications` to `Booking::events` depict **source-code event-type references**, not runtime event emission direction. Only after the request is created under published semantics should the corresponding event be emitted.
 
-### 4.2. Ghi rõ trạng thái và lời hứa
+### 4.2. Specify States and Promises Clearly
 
-Giả sử `booking` trả trạng thái `PENDING_PAYMENT` sau khi giữ được ghế và lưu yêu cầu. Điều này **không có nghĩa khách đã trả tiền**. Một sự kiện `BookingPlaced` chỉ nên mang nghĩa “yêu cầu đặt vé đã được tạo theo luật của Booking”, không mang nghĩa “đã thanh toán” hoặc “đã giao vé”.
+Suppose `booking` returns status `PENDING_PAYMENT` after holding a seat and saving the request. That **does not mean the customer has paid**. An event `BookingPlaced` should mean only "booking request was created under Booking's rules", not "paid" or "ticket issued".
 
-Việc chọn tên trạng thái/sự kiện quyết định cách consumer ứng xử. Nếu hệ thống cần xác nhận chỉ sau thanh toán, phải thiết kế thêm đường phản hồi/quy trình giữa các module mà không tạo chu trình mã nguồn hoặc báo thành công quá sớm.
+State and event names govern how consumers behave. If the system must confirm only after payment, design an explicit feedback path or workflow across modules without creating source-code cycles or reporting success prematurely.
 
-## 5. Vẽ cả hai phía của một module: inbound và outbound
+## 5. Map Both Sides of a Module: Inbound and Outbound
 
-Một module không hoạt động độc lập trong chân không. Với mỗi module, cần hai danh sách:
+A module does not operate in a vacuum. For every module, maintain two lists:
 
-- **Inbound:** Ai có quyền gọi hoặc nhận thông tin do module công bố? Module cho phép những hành vi hoặc truy vấn nào?
-- **Outbound:** Module này chủ động tham chiếu hợp đồng nào của module khác, vì lý do gì, và sẽ làm gì khi target không đáp ứng?
+- **Inbound:** Who may invoke or consume information exposed by the module? Which actions or queries does the module permit?
+- **Outbound:** Which external module contracts does this module reference, why, and what does it do when a target cannot satisfy the request?
 
-### 5.1. Ma trận đường giao tiếp
+### 5.1. Communication Paths Matrix
 
-| Module nguồn | Module đích | Hợp đồng | Kiểu tương tác | Lý do nghiệp vụ |
+| Source module | Target module | Contract | Interaction style | Business rationale |
 | --- | --- | --- | --- | --- |
-| `booking` | `pricing` | `pricing::quotes` | Đồng bộ: `quote(...)` | Cần báo giá trước khi chốt yêu cầu |
-| `booking` | `seatallocation` | `seatallocation::holds` | Đồng bộ: `hold(...)` | Chỉ tạo booking khi ghế được giữ thành công |
-| `payment` | `booking` | `booking::events` | Listener tham chiếu `BookingPlaced` | Bắt đầu quy trình thu tiền sau khi booking được tạo |
-| `notifications` | `booking` | `booking::events` | Listener tham chiếu `BookingPlaced` | Gửi thông tin về yêu cầu mới |
+| `booking` | `pricing` | `pricing::quotes` | Sync: `quote(...)` | Need price quote before locking request |
+| `booking` | `seatallocation` | `seatallocation::holds` | Sync: `hold(...)` | Create booking only when seat hold succeeds |
+| `payment` | `booking` | `booking::events` | Listener references `BookingPlaced` | Start payment collection after booking is created |
+| `notifications` | `booking` | `booking::events` | Listener references `BookingPlaced` | Send details about the new request |
 
-Ma trận này là **đồ thị phụ thuộc kiểu Java**, không phải toàn bộ sơ đồ trao đổi thông điệp. Khi `booking` phát `BookingPlaced`, dữ kiện được chuyển lúc chạy đến `payment` và `notifications`; nhưng listener **import kiểu** `BookingPlaced` nên phụ thuộc mã nguồn từ `payment`/`notifications` tới `booking`.
+This matrix is a **Java type dependency graph**, not the entire runtime message-exchange diagram. When `booking` emits `BookingPlaced`, facts travel at runtime to `payment` and `notifications`; yet listeners **import the type** `BookingPlaced`, creating source dependencies from `payment`/`notifications` to `booking`.
 
-### 5.2. Một đường giao tiếp phải có nhiều hơn tên method
+### 5.2. A Communication Path Needs More Than a Method Name
 
-Mỗi hợp đồng nên ghi:
+Each contract should specify:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
-| Producer/owner | `seatallocation` |
+| Producer / owner | `seatallocation` |
 | Consumer | `booking` |
-| Hành vi | `hold(HoldSeat)` |
-| Input | `showId`, `seatId`, `requestId`, thời hạn giữ nếu nghiệp vụ cho phép |
+| Behavior | `hold(HoldSeat)` |
+| Input | `showId`, `seatId`, `requestId`, hold duration if business permits |
 | Output | `SeatHoldReceipt(holdId, expiresAt)` |
-| Từ chối hợp lệ | Ghế không tồn tại, ghế đã được giữ, suất diễn đóng |
-| Hành vi gọi lại | `requestId` giúp phát hiện request lặp theo hợp đồng |
-| Thời điểm cam kết | Phiếu giữ đã được ghi nhận nhất quán |
-| Chủ sở hữu dữ liệu | `seatallocation`, không phải `booking` |
-| Kiểm thử bắt buộc | Đồng thời, rollback, TTL/idempotency và consumer contract |
+| Valid rejections | Seat missing, seat already held, showtime closed |
+| Retry behavior | `requestId` enables duplicate detection per contract |
+| Commitment point | Hold record is durably persisted |
+| Data owner | `seatallocation`, not `booking` |
+| Mandatory tests | Concurrency, rollback, TTL/idempotency, and consumer contracts |
 
-Chữ ký Java không tự nói hết ngữ nghĩa. Một API tên `hold(...)` nhưng chỉ ghi tạm vào bộ nhớ mà báo đã giữ thành công có thể phá quy trình booking khi ứng dụng khởi động lại. Cần định nghĩa **điều đã được cam kết sau khi phương thức trả về**.
+Java signatures do not state all semantics. An API named `hold(...)` that only writes to in-memory state while reporting success can break booking workflows on app restart. Define **what is committed once the method returns**.
 
-## 6. Khi nào giao tiếp đồng bộ, khi nào dùng sự kiện?
+## 6. When Synchronous Communication, When Events?
 
-Quyết định kênh giao tiếp dựa trên **nhu cầu có kết quả ngay** và **ý nghĩa của thông điệp**, không chỉ để giảm số import.
+Choose communication channels based on **need for an immediate outcome** and **message semantics**, not merely to reduce import counts.
 
-| Nhu cầu | Cách giao tiếp gợi ý | Vì sao |
+| Need | Suggested communication | Why |
 | --- | --- | --- |
-| Booking chỉ được tiếp tục khi giữ được ghế | Lệnh đồng bộ qua `SeatHolds` | Kết quả là điều kiện quyết định của use case |
-| Cần báo giá hiện tại cho yêu cầu | Truy vấn đồng bộ qua `PricingQuotes` | Caller cần dữ liệu tại thời điểm quyết định |
-| Booking đã được tạo; Payment bắt đầu tiến trình thu | Sự kiện `BookingPlaced` nếu quy trình cho phép bất đồng bộ | Producer không cần gọi trực tiếp implementation của payment |
-| Sau khi booking được tạo cần gửi email | Sự kiện công khai | Gửi email không nên làm chủ sở hữu trạng thái booking |
-| Booking cần biết ngay kết quả thanh toán để xác nhận vé | Thiết kế riêng hợp đồng/trạng thái điều phối phù hợp | Không thể chỉ đổi đồng bộ sang event rồi giả vờ đã có kết quả |
+| Booking may proceed only if seat is held | Synchronous command via `SeatHolds` | Outcome is a precondition for the use case |
+| Need current price quote for the request | Synchronous query via `PricingQuotes` | Caller needs data at decision time |
+| Booking created; Payment begins collection flow | Event `BookingPlaced` if workflow allows asynchrony | Producer does not need to call payment implementation directly |
+| Need to send email after booking is created | Public event | Email delivery should not own booking status |
+| Booking needs immediate payment result to confirm ticket | Design dedicated orchestration contract/states | Cannot simply swap sync to event and pretend result exists |
 
-### 6.1. Lệnh, truy vấn và sự kiện nói những điều khác nhau
+### 6.1. Commands, Queries, and Events Say Different Things
 
-**Command:** “Hãy giữ ghế này” — người nhận có thể chấp nhận hoặc từ chối.
+**Command:** "Please hold this seat"—the receiver may accept or reject.
 
-**Query:** “Báo giá cho hạng ghế này là bao nhiêu?” — yêu cầu thông tin, không mặc nhiên chuyển trạng thái.
+**Query:** "What is the quote for this seat tier?"—requests information without implicitly changing state.
 
-**Event:** “Yêu cầu đặt vé đã được tạo” — thông báo về một sự thật đã xảy ra, consumer tự quyết định phản ứng.
+**Event:** "A booking request was created"—announces a fact that happened; consumers decide how to react.
 
-Đặt tên đúng giúp biết ai sở hữu trách nhiệm. Event tên `DoPayment` hoặc `InvokeEmailService` thực chất là yêu cầu hành động đội lốt sự kiện; khi thiết kế cần phân biệt command bất đồng bộ với domain event.
+Accurate naming reveals ownership. Events named `DoPayment` or `InvokeEmailService` are really action requests disguised as events; distinguish asynchronous commands from domain events during design.
 
-### 6.2. Một module có thể chỉ nhận sự kiện
+### 6.2. A Module Can Solely Consume Events
 
-`notifications` có thể không cần một named interface đồng bộ cho các module khác gọi. Nó vẫn có lý do tồn tại nếu:
+`notifications` may need no synchronous named interface for other modules to call. It still has a strong reason to exist if it:
 
-- Sở hữu template, quy tắc chọn kênh và lịch sử gửi;
-- Có listener cho những event công khai có ý nghĩa;
-- Bảo vệ xử lý lặp và lỗi gửi;
-- Có test riêng cho nội dung, trạng thái và retry.
+- Owns templates, channel-selection rules, and delivery history;
+- Has listeners for meaningful public events;
+- Protects duplicate handling and delivery failures;
+- Has dedicated tests for content, states, and retries.
 
-Vì vậy “không có API đồng bộ” **không đồng nghĩa** “module không hữu ích”. Ngược lại, một module chỉ có một utility method được mọi module import chưa chắc xứng đáng thành application module riêng.
+Thus, "having no synchronous API" **does not mean** "a useless module". Conversely, a module containing only one utility method imported everywhere rarely deserves to be its own application module.
 
-### 6.3. Giao tiếp không làm mất trách nhiệm sở hữu
+### 6.3. Communication Never Transfers Ownership
 
-Nếu `booking` gọi `seatallocation.hold(...)`, module giữ ghế phải tự kiểm soát tính độc quyền và transaction ghi phiếu giữ. Caller không được gọi `findSeat()`, tự tính còn hay hết, rồi `saveSeat()` như một quy trình do mình điều khiển. Đó là **rò rỉ invariant** và thường tạo race condition.
+When `booking` calls `seatallocation.hold(...)`, the seat-allocation module must control exclusivity and hold-persistence transactions itself. Callers must never call `findSeat()`, compute availability themselves, and call `saveSeat()` as a caller-driven sequence. That is an **invariant leak** and usually causes race conditions.
 
-Sự kiện cũng không trao quyền sửa dữ liệu của producer cho listener. `payment` nhận `BookingPlaced` để bắt đầu xử lý thanh toán nhưng không được tự cập nhật bảng `booking` bằng SQL hoặc import `BookingRepository`.
+Events also do not grant listeners write access to producer data. `payment` receives `BookingPlaced` to begin payment processing, yet must never update the `booking` table with raw SQL or import `BookingRepository`.
 
-## 7. Chuyển module charter thành cấu trúc package
+## 7. Translating the Module Charter into Package Structure
 
-Theo cách phát hiện mặc định phổ biến của Spring Modulith, các package con **trực tiếp** của package chứa lớp ứng dụng Spring Boot là application module. Ví dụ:
+Under Spring Modulith's common default detection, **direct** sub-packages of the package containing the Spring Boot application class are application modules. Example:
 
 ```text
 src/main/java/com/example/tickets/
 ├── TicketsApplication.java                 # @SpringBootApplication
 ├── booking/                                # application module
 │   ├── package-info.java
-│   ├── BookingOperations.java              # API mặc định ở package gốc
+│   ├── BookingOperations.java              # default API in root package
 │   ├── PlaceBooking.java
 │   ├── BookingReceipt.java
 │   ├── events/
@@ -264,26 +264,26 @@ src/main/java/com/example/tickets/
         └── EmailTemplateRenderer.java
 ```
 
-Package `internal` giúp người đọc nhận ra triển khai không được công bố, nhưng Spring Modulith không dựa **duy nhất vào tên `internal`** để xác định phần bị đóng. Trong application module `CLOSED` mặc định, package gốc cung cấp API mặc định; package con không được công bố là phần nội bộ, trừ khi được khai báo thành **named interface** phù hợp.
+An `internal` package helps readers spot unpublished implementation, yet Spring Modulith does not rely **solely on the literal name `internal`** to identify closed parts. In a default `CLOSED` application module, the root package supplies the default API; unpublished sub-packages are internal unless declared as an appropriate **named interface**.
 
-### 7.1. Không xuất bản repository chỉ vì Java cho phép
+### 7.1. Do Not Expose Repositories Simply Because Java Allows It
 
-`seatallocation.internal.SeatHoldRepository` có thể cần là interface Java `public` để những package nội bộ khác truy cập, nhưng nó **không vì thế trở thành API của module**. `booking` chỉ phụ thuộc `seatallocation.holds.SeatHolds`. `payment` cũng không được dùng `booking.internal.BookingRepository`.
+`seatallocation.internal.SeatHoldRepository` may need to be a Java `public` interface so sibling internal packages can access it, yet that **does not make it a module API**. `booking` depends only on `seatallocation.holds.SeatHolds`. `payment` likewise must never use `booking.internal.BookingRepository`.
 
-**Phân biệt:** Java `public` là mức truy cập ngôn ngữ; Spring Modulith áp quy tắc đóng gói ở mức application module qua kiểm chứng kiến trúc. Điều này không giống việc đặt mỗi module trong một tiến trình riêng hoặc dùng JPMS `exports`.
+**Distinction:** Java `public` is language-level visibility; Spring Modulith applies encapsulation rules at the application-module level via architectural verification. This differs from placing each module in a separate process or using JPMS `exports`.
 
-## 8. Thiết kế hợp đồng giữ ghế
+## 8. Designing the Seat-Hold Contract
 
-Trước hết, module `seatallocation` công bố đúng phần `holds`.
+First, `seatallocation` exposes just the `holds` slice.
 
-Trong `seatallocation/holds/package-info.java`:
+In `seatallocation/holds/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("holds")
 package com.example.tickets.seatallocation.holds;
 ```
 
-Lệnh nghiệp vụ:
+Business command:
 
 ```java
 // seatallocation/holds/HoldSeat.java
@@ -299,13 +299,13 @@ public record HoldSeat(
     public HoldSeat {
         if (showId == null || requestId == null ||
             seatId == null || seatId.isBlank()) {
-            throw new IllegalArgumentException("Yêu cầu giữ ghế không hợp lệ");
+            throw new IllegalArgumentException("Invalid seat hold request");
         }
     }
 }
 ```
 
-Kết quả công khai:
+Public result:
 
 ```java
 // seatallocation/holds/SeatHoldReceipt.java
@@ -320,7 +320,7 @@ public record SeatHoldReceipt(
 ) {}
 ```
 
-Một lỗi nghiệp vụ có ý nghĩa:
+A meaningful business error:
 
 ```java
 // seatallocation/holds/SeatAlreadyHeld.java
@@ -328,12 +328,12 @@ package com.example.tickets.seatallocation.holds;
 
 public class SeatAlreadyHeld extends RuntimeException {
     public SeatAlreadyHeld(String seatId) {
-        super("Ghế hiện không thể được giữ: " + seatId);
+        super("Seat cannot currently be held: " + seatId);
     }
 }
 ```
 
-Và interface:
+And the interface:
 
 ```java
 // seatallocation/holds/SeatHolds.java
@@ -344,24 +344,24 @@ public interface SeatHolds {
 }
 ```
 
-Thiết kế này công bố **hành vi giữ ghế**, không công bố `SeatHoldEntity`, `SeatHoldRepository` hoặc thuật toán khóa. `requestId` gợi ý khóa idempotency, nhưng **chỉ có trường đó không tự bảo đảm idempotent**: module phải lưu và kiểm chứng mối quan hệ giữa `requestId`, nội dung yêu cầu và kết quả cũ.
+This design exposes **the hold behavior**, without exposing `SeatHoldEntity`, `SeatHoldRepository`, or locking algorithms. `requestId` suggests an idempotency key, yet **having that field alone does not guarantee idempotency**: the module must persist and verify the relationship between `requestId`, request payload, and previous receipt.
 
-### 8.1. Chính sách hợp đồng phải rõ
+### 8.1. Contract Policies Must Be Explicit
 
-Đặc tả của `SeatHolds.hold(...)` cần trả lời:
+The specification of `SeatHolds.hold(...)` should answer:
 
-1. Với một ghế đã được giữ hợp lệ, lỗi `SeatAlreadyHeld` được phát sinh khi nào?
-2. Khi `requestId` cũ được gọi lại với cùng payload, có trả cùng receipt không?
-3. Gọi lại cùng `requestId` nhưng ghế khác sẽ bị từ chối thế nào?
-4. Thời hạn `expiresAt` là thời điểm nào và có thể gia hạn không?
-5. Nếu database timeout trước lúc caller nhận kết quả, có thể truy vấn/lặp yêu cầu an toàn không?
-6. Ghế có thể bị giữ bởi booking chưa thanh toán trong bao lâu?
+1. For a seat already under an active hold, when is `SeatAlreadyHeld` thrown?
+2. When an earlier `requestId` is retried with the same payload, is the same receipt returned?
+3. How is reusing the same `requestId` with a different seat rejected?
+4. What exact timestamp is `expiresAt`, and can holds be extended?
+5. If the database times out before the caller receives the result, can the caller safely query or retry?
+6. How long can a seat remain held by an unpaid booking?
 
-Các câu này là **lời hứa của module**. Việc dùng optimistic locking, cập nhật SQL có điều kiện hoặc bảng phiếu giữ là **chi tiết triển khai** có thể thay đổi bên trong.
+These are **the module's promises**. Whether you use optimistic locking, conditional SQL updates, or a hold table is an **implementation detail** free to evolve inside.
 
-### 8.2. Bên trong module sở hữu invariant
+### 8.2. Inside the Invariant-Owning Module
 
-Đoạn code dưới mô tả cấu trúc trách nhiệm, **không phải implementation hoàn chỉnh của concurrency**:
+The snippet below depicts responsibility structure, **not a complete concurrency implementation**:
 
 ```java
 // seatallocation/internal/SeatHoldService.java
@@ -385,19 +385,19 @@ class SeatHoldService implements SeatHolds {
     @Override
     @Transactional
     public SeatHoldReceipt hold(HoldSeat command) {
-        // 1. Tra lại receipt theo requestId nếu yêu cầu đã được xử lý.
-        // 2. Kiểm tra/ghi phiếu giữ theo thao tác có bảo đảm đồng thời.
-        // 3. Chỉ khi ghi thành công mới trả receipt.
+        // 1. Look up existing receipt by requestId if request was already processed.
+        // 2. Check/save hold using concurrency-safe operation.
+        // 3. Return receipt only when persistence succeeds.
         return holds.holdAtomically(command);
     }
 }
 ```
 
-`SeatHoldRepository` và `holdAtomically(...)` ở đây là **port nội bộ giả định**, chưa có triển khai. Code không thể tự chạy nếu chưa tạo port/adapter và schema cần thiết. Cơ sở dữ liệu thực phải có cách chống hai request đồng thời đều chấp nhận cùng ghế, ví dụ constraint và thao tác có điều kiện/locking phù hợp với mô hình lưu trữ và thời hạn hiệu lực. Cần test cơ chế thật, không chỉ mock repository để khẳng định invariant.
+`SeatHoldRepository` and `holdAtomically(...)` here are **assumed internal ports**, not yet implemented. The code cannot run until ports, adapters, and schema are implemented. The real database must prevent two concurrent requests from accepting the same seat, e.g., via constraints and conditional operations/locking fitting the storage model and expiration rules. Test against real mechanisms—never mock the repository alone to claim the invariant holds.
 
-## 9. Thiết kế hợp đồng công khai từ module Booking
+## 9. Designing Public Contracts from the Booking Module
 
-`booking` có API mặc định ở package gốc:
+`booking` exposes its default API in the root package:
 
 ```java
 // booking/PlaceBooking.java
@@ -433,9 +433,9 @@ public interface BookingOperations {
 }
 ```
 
-Chọn `status = "PENDING_PAYMENT"` là một **cam kết nghiệp vụ cụ thể**: booking đã được lưu theo điều kiện đã định, nhưng payment chưa hoàn thành. Trong hệ thống thật, nên định nghĩa các trạng thái và chuyển trạng thái chặt chẽ, dùng enum/value object thích hợp nếu cần.
+Choosing `status = "PENDING_PAYMENT"` is a **specific business commitment**: the booking has been persisted under agreed conditions, while payment has not completed. In a real system, tightly define states and transitions using appropriate enums/value objects where needed.
 
-### 9.1. Ứng dụng nội bộ phối hợp qua hợp đồng
+### 9.1. Internal Application Coordinates Through Contracts
 
 ```java
 // booking/internal/PlaceBookingService.java
@@ -483,13 +483,13 @@ class PlaceBookingService implements BookingOperations {
 }
 ```
 
-Các kiểu `PricingQuotes`, `QuoteSeat` và `BookingRepository` là **hợp đồng/port giả định** cần được bổ sung theo cây package đã nêu; đoạn trên chỉ minh họa việc module Booking gọi những API đúng trách nhiệm. Nó chưa triển khai transaction, phát sự kiện hoặc xử lý lỗi, vì vậy không nên xem là một use case hoàn chỉnh đã chạy được.
+`PricingQuotes`, `QuoteSeat`, and `BookingRepository` are **assumed contracts/ports** to be filled in per the package tree above; the snippet only illustrates Booking calling the right responsible APIs. It does not yet implement transactions, event publishing, or error handling, so do not treat it as a complete runnable use case.
 
-`BookingRepository` thuộc `booking.internal`; module Payment không được import nó để “đánh dấu đã thu tiền”. Nếu cần kết quả thanh toán phản hồi về Booking, phải thiết kế một quan hệ và hợp đồng khác với đồ thị phụ thuộc phù hợp, không đảo chiều tùy ý để tránh vòng.
+`BookingRepository` belongs to `booking.internal`; Payment must never import it to "mark paid". If payment outcomes need to flow back to Booking, design another relationship and contract with a sound dependency graph, rather than reversing edges arbitrarily and creating cycles.
 
-### 9.2. Sự kiện là đường ra có chủ đích
+### 9.2. Events Are Intentional Outbound Paths
 
-Tạo `booking/events/package-info.java`:
+Create `booking/events/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
@@ -508,13 +508,13 @@ public record BookingPlaced(
 ) {}
 ```
 
-Sự kiện `BookingPlaced` chỉ nên được công bố **khi module Booking thực sự đạt trạng thái mà sự kiện mô tả**. Nếu xử lý trong transaction, cần hiểu thời điểm publication/listener và ảnh hưởng rollback. Nếu listener chạy bất đồng bộ, consumer phải xử lý thông điệp lặp, lỗi và retry.
+`BookingPlaced` should only be published **when Booking truly reaches the state the event describes**. If handled inside a transaction, understand publication/listener timing and rollback impact. If listeners run asynchronously, consumers must handle duplicate messages, errors, and retries.
 
-Không xuất bản toàn bộ `BookingEntity` trong payload chỉ để các module khác “lấy gì cũng được”. Nếu một consumer cần dữ liệu mới, thay đổi hợp đồng công khai cần được review về quyền sở hữu, tương thích schema và quyền truy cập.
+Never publish the entire `BookingEntity` in the payload just so other modules can "grab whatever they want". If a consumer needs new data, review public contract changes for ownership, schema compatibility, and access permissions.
 
-## 10. Quy định đường phụ thuộc bằng Spring Modulith
+## 10. Specifying Dependency Paths with Spring Modulith
 
-Trước tiên `pricing` công bố named interface `quotes`:
+First, `pricing` exposes named interface `quotes`:
 
 ```java
 // pricing/quotes/package-info.java
@@ -522,7 +522,7 @@ Trước tiên `pricing` công bố named interface `quotes`:
 package com.example.tickets.pricing.quotes;
 ```
 
-Với `seatallocation::holds` và `pricing::quotes` đã công bố, `booking/package-info.java` có thể khai báo:
+With `seatallocation::holds` and `pricing::quotes` published, `booking/package-info.java` can declare:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -534,7 +534,7 @@ Với `seatallocation::holds` và `pricing::quotes` đã công bố, `booking/pa
 package com.example.tickets.booking;
 ```
 
-`payment` và `notifications` chỉ cần tham chiếu kiểu event `BookingPlaced` ở thiết kế ví dụ:
+`payment` and `notifications` only need to reference `BookingPlaced` in this example design:
 
 ```java
 // payment/package-info.java
@@ -552,9 +552,9 @@ package com.example.tickets.payment;
 package com.example.tickets.notifications;
 ```
 
-**`module::namedInterface`** gồm định danh application module và tên giao diện đã công bố. Đây không phải FQCN của package Java. Nếu module Payment còn cần phụ thuộc module khác một cách hợp lệ, danh sách phải được review và mở rộng **theo use case cụ thể**, không giấu import hoặc cấp quyền mọi module mặc định.
+**`module::namedInterface`** consists of an application module identifier and a published interface name. It is not a Java package FQCN. If Payment legitimately needs to depend on another module, review and extend the list **per concrete use case**, never hiding imports or granting universal access by default.
 
-### 10.1. Đồ thị mã nguồn không có chu trình
+### 10.1. Acyclic Source-Code Graph
 
 ```mermaid
 flowchart LR
@@ -564,27 +564,27 @@ flowchart LR
     N["notifications"] -->|"events"| B
 ```
 
-Đây là **hướng tham chiếu kiểu**, vì `payment` import `booking.events.BookingPlaced`. Khi sự kiện được phát lúc chạy, nó đi từ Booking sang listener Payment, chiều đó **khác** với hướng dependency của mã nguồn.
+This shows **type reference directions**, since `payment` imports `booking.events.BookingPlaced`. When events fire at runtime, they flow from Booking to Payment's listener—a direction **opposite** to source-code dependency direction.
 
-Nếu sau này `booking` trực tiếp import `payment.internal.PaymentService`, thiết kế sẽ vừa xâm phạm nội bộ vừa có nguy cơ tạo `booking → payment → booking`. Hãy xác định ai sở hữu workflow thanh toán, cần phản hồi đồng bộ hay bất đồng bộ và hợp đồng nào có thể tổ chức mà không tạo vòng.
+If `booking` later imports `payment.internal.PaymentService` directly, the design both breaches internals and risks creating a `booking → payment → booking` cycle. Clarify who owns the payment workflow, whether sync or async feedback is required, and how contracts can be structured without cycles.
 
-### 10.2. Ma trận truy cập hợp lệ
+### 10.2. Valid Access Matrix
 
-| Caller | Kiểu đích | Đánh giá | Vì sao |
+| Caller | Target type | Assessment | Why |
 | --- | --- | --- | --- |
-| `booking` | `seatallocation.holds.SeatHolds` | Hợp lệ | Named interface đã công bố và được phép |
-| `booking` | `pricing.quotes.PricingQuotes` | Hợp lệ | API báo giá đúng trách nhiệm |
-| `booking` | `seatallocation.internal.SeatHoldRepository` | Sai | Xâm nhập triển khai/persistence của module khác |
-| `booking` | `pricing.internal.PricingPolicy` | Sai | Caller tự lấy luật định giá nội bộ |
-| `payment` | `booking.events.BookingPlaced` | Hợp lệ | Contract sự kiện đã công bố |
-| `payment` | `booking.internal.BookingRepository` | Sai | Vượt quyền sở hữu và API module |
-| `notifications` | `booking.events.BookingPlaced` | Hợp lệ | Dùng đúng hợp đồng đã khai báo |
+| `booking` | `seatallocation.holds.SeatHolds` | Valid | Published and permitted named interface |
+| `booking` | `pricing.quotes.PricingQuotes` | Valid | Quote API matching responsibility |
+| `booking` | `seatallocation.internal.SeatHoldRepository` | Invalid | Intrudes on another module's implementation/persistence |
+| `booking` | `pricing.internal.PricingPolicy` | Invalid | Caller grabs internal pricing rules directly |
+| `payment` | `booking.events.BookingPlaced` | Valid | Published event contract |
+| `payment` | `booking.internal.BookingRepository` | Invalid | Violates ownership and module API |
+| `notifications` | `booking.events.BookingPlaced` | Valid | Uses declared contract properly |
 
-Với Spring Modulith, package gốc của module `CLOSED` là bề mặt API mặc định; package con chỉ được công bố có chủ đích qua named interface phù hợp. `allowedDependencies` giới hạn **những module/giao diện mà caller được phép phụ thuộc**, không tự tạo bean, REST endpoint hay quyền bảo mật người dùng.
+In Spring Modulith, the root package of a `CLOSED` module forms the default API surface; sub-packages are exposed only intentionally through matching named interfaces. `allowedDependencies` restricts **which modules/interfaces a caller may depend on**; it does not create beans, REST endpoints, or user security permissions.
 
-## 11. Trách nhiệm được thử thách khi lỗi xảy ra
+## 11. Responsibilities Are Tested When Failures Occur
 
-Một sơ đồ đẹp có thể thất bại trong thực tế nếu không rõ ai xử lý lỗi giữa các module. Hãy xét các bước đặt vé: báo giá, giữ ghế, ghi booking, phát sự kiện.
+A neat diagram can fail in production if error ownership across modules is unclear. Consider the booking steps: quote, hold seat, save booking, publish event.
 
 ```mermaid
 sequenceDiagram
@@ -597,49 +597,49 @@ sequenceDiagram
     B->>P: quote(showId, seatId)
     P-->>B: quote
     B->>S: hold(showId, seatId, requestId)
-    alt Ghế đã bị giữ
+    alt Seat already held
         S-->>B: SeatAlreadyHeld
-        B-->>C: Từ chối có ý nghĩa
-    else Giữ ghế thành công
+        B-->>C: Meaningful rejection
+    else Seat held successfully
         S-->>B: holdReceipt
-        B->>DB: lưu booking PENDING_PAYMENT
+        B->>DB: save booking PENDING_PAYMENT
         DB-->>B: bookingId
         B-->>C: BookingReceipt
     end
 ```
 
-Sơ đồ chỉ diễn tả **luồng dự kiến**. Nó không tự bảo đảm rằng ghi phiếu giữ ghế và ghi booking nằm trong cùng một transaction hoặc event đã được phát sau commit. Bài toán này phải được giải bằng chính sách giao dịch và thiết kế dữ liệu cụ thể.
+The diagram shows only the **intended flow**. It does not automatically guarantee that saving the hold and saving the booking share one transaction or that events fire post-commit. Solve that explicitly via transaction policies and data design.
 
-### 11.1. Ma trận lỗi và chủ sở hữu xử lý
+### 11.1. Error and Owner Matrix
 
-| Vấn đề | Ai sở hữu quy tắc? | Booking cần làm gì? | Test trọng tâm |
+| Failure | Who owns the rule? | What must Booking do? | Focus test |
 | --- | --- | --- | --- |
-| Ghế đang được giữ | `seatallocation` | Không xác nhận booking, trả lỗi nghiệp vụ | Module test giữ ghế |
-| Giá đã hết hiệu lực | `pricing` | Yêu cầu báo giá lại hoặc từ chối theo hợp đồng | Contract test giá |
-| Giữ ghế thành công nhưng lưu booking lỗi | Workflow Booking cùng hợp đồng SeatAllocation | Rollback nếu cùng giao dịch hoặc bù trừ nhả ghế | Integration/transaction test |
-| Gọi `place(...)` lặp do timeout | Booking và SeatAllocation theo từng ID | Không tạo booking/phiếu giữ trùng ngoài cam kết | Idempotency test |
-| Listener thanh toán lỗi | `payment` | Không coi payment đã hoàn thành; quản lý retry/trạng thái | Event/integration test |
-| Email không gửi được | `notifications` | Thực hiện retry/đối soát thông báo; không sửa booking trái thẩm quyền | Listener test |
+| Seat is already held | `seatallocation` | Do not confirm booking; return business error | Seat-hold module test |
+| Price quote expired | `pricing` | Request fresh quote or reject per contract | Pricing contract test |
+| Seat held, yet saving booking fails | Booking workflow plus SeatAllocation contract | Roll back if same transaction, or compensate by releasing seat | Integration / transaction test |
+| Duplicate `place(...)` calls on timeout | Booking and SeatAllocation per respective IDs | Never create duplicate bookings/holds beyond contract | Idempotency test |
+| Payment listener fails | `payment` | Do not assume payment succeeded; manage retries/status | Event / integration test |
+| Email fails to send | `notifications` | Retry/reconcile notifications; never edit booking without authority | Listener test |
 
-Lỗi không làm “mất” quyền sở hữu: `booking` không được tự `UPDATE seat_holds`, và Payment không được cập nhật `booking` trực tiếp chỉ vì muốn khắc phục nhanh. Nếu cần hành động bù trừ, hãy công bố một **lệnh nhả ghế** được SeatAllocation sở hữu.
+Failures do not void ownership: `booking` must never run `UPDATE seat_holds` itself, and Payment must never edit `booking` directly for a quick fix. If compensation is needed, expose a **release-seat command** owned by SeatAllocation.
 
-### 11.2. Ranh giới transaction không tự đi theo ranh giới package
+### 11.2. Transaction Boundaries Do Not Follow Package Boundaries Automatically
 
-Trong modular monolith dùng chung datasource, một transaction Spring có thể bao trùm các thao tác ở nhiều module khi mọi lời gọi và resource thực sự tham gia cùng transaction. Nhưng nếu có broker, HTTP hoặc nhiều datasource, `@Transactional` không tự tạo atomicity xuyên hệ thống.
+In a modular monolith sharing a single datasource, one Spring transaction can span operations across multiple modules when all calls and resources genuinely join that transaction. Yet with brokers, HTTP, or multiple datasources, `@Transactional` does not provide cross-system atomicity automatically.
 
-Cần chọn rõ:
+Decide explicitly:
 
-- Điều kiện nào để `BookingReceipt` được coi là thành công?
-- Khi thành công, dữ liệu nào đã lưu bền vững?
-- Khi một bước thất bại, ai rollback hoặc bù trừ?
-- Sự kiện nào chỉ nên được xử lý sau commit?
-- Nếu mất kết nối sau khi commit nhưng trước khi trả response, caller có thể gọi lại an toàn không?
+- Under which conditions is `BookingReceipt` considered successful?
+- On success, which data is durably persisted?
+- When a step fails, who rolls back or compensates?
+- Which events must only be processed post-commit?
+- If connection drops after commit yet before returning the response, can the caller retry safely?
 
-**Giao tiếp rõ ràng là cả đường thành công lẫn đường thất bại**, không chỉ là interface Java.
+**Clear communication covers both the success path and failure paths**, not merely Java interfaces.
 
-## 12. Đưa quy tắc vào `ApplicationModules.verify()`
+## 12. Encoding Rules into `ApplicationModules.verify()`
 
-Tạo kiểm thử JUnit 5 ở package gốc ứng dụng:
+Create a JUnit 5 test in the application's root package:
 
 ```java
 // src/test/java/com/example/tickets/ModularityTests.java
@@ -657,15 +657,15 @@ class ModularityTests {
 }
 ```
 
-Khi các module được Spring Modulith phát hiện đúng và áp dụng quy tắc đóng gói như thiết kế, `verify()` kiểm tra những vi phạm kiến trúc điển hình:
+When Spring Modulith detects modules properly and applies encapsulation rules as designed, `verify()` checks typical architectural violations:
 
-1. **Phụ thuộc vòng** giữa các application module.
-2. **Tham chiếu tới phần nội bộ** của `CLOSED` module khác.
-3. **Phụ thuộc ngoài danh sách** `allowedDependencies` đã khai báo.
+1. **Cyclic dependencies** between application modules.
+2. **References into internals** of another `CLOSED` module.
+3. **Dependencies outside** the declared `allowedDependencies` list.
 
-### 12.1. Cố ý tạo một phụ thuộc sai
+### 12.1. Intentionally Introducing an Invalid Dependency
 
-Giả sử `SeatHoldRepository` được khai báo Java `public` và caller trong Booking sử dụng:
+Suppose `SeatHoldRepository` is declared Java `public` and a caller in Booking uses it:
 
 ```java
 // booking/internal/WrongBookingDependency.java
@@ -682,21 +682,21 @@ class WrongBookingDependency {
 }
 ```
 
-Đây là **mối quan hệ kiểu thực sự** (field/constructor), không phải import không sử dụng. Code có thể qua trình biên dịch nếu Java cho phép truy cập, nhưng vi phạm module `seatallocation` đóng và hạn chế `booking → seatallocation::holds`. `ApplicationModules.verify()` cần phát hiện thiết kế sai này.
+This is a **real type relationship** (field/constructor), not an unused import. The code compiles if Java visibility allows, yet violates `seatallocation`'s closed encapsulation and `booking → seatallocation::holds`. `ApplicationModules.verify()` must catch this flawed dependency.
 
-Sửa bằng cách phụ thuộc `SeatHolds`, để SeatAllocation tự quản lý `SeatHoldRepository`. Không đổi module thành `OPEN` hoặc công bố `internal` chỉ để bài test xanh.
+Fix it by depending on `SeatHolds` and letting SeatAllocation manage `SeatHoldRepository` itself. Never switch the module to `OPEN` or expose `internal` merely to turn tests green.
 
-### 12.2. Giới hạn quan trọng của phép kiểm chứng
+### 12.2. Critical Limitations of Verification
 
-`verify()` **không chứng minh một module có lý do tồn tại đúng đắn**. Ví dụ, một module `helpers` chỉ chứa utility và có đồ thị phụ thuộc không vòng vẫn có thể qua kiểm tra cấu trúc. Công cụ cũng không biết ghế có được giữ độc quyền dưới tải cao hay không, điều kiện hết hạn có đúng nghiệp vụ không hoặc listener gửi hai email khi nhận event lặp.
+`verify()` **does not prove a module has a sound reason to exist**. For example, a `helpers` module holding only utilities with an acyclic dependency graph can still pass structural checks. Nor does the tool know whether seats stay exclusive under heavy load, whether expiration rules match business policy, or whether a listener sends two emails on duplicate events.
 
-Vì vậy cần **module charter + review trách nhiệm + kiểm thử hành vi**. `ApplicationModules.verify()` bảo vệ **ranh giới mà nhóm đã xác định**, chứ không tự khám phá toàn bộ bounded context hay thay thế người thiết kế.
+Therefore, combine **module charter + responsibility review + behavioral tests**. `ApplicationModules.verify()` guards **boundaries the team defined**, rather than discovering bounded contexts itself or replacing the designer.
 
-## 13. Kiểm thử một module qua hợp đồng công khai
+## 13. Testing a Module Through Its Public Contracts
 
-`@ApplicationModuleTest` cho phép khởi động context kiểm thử theo phạm vi application module, giúp quan sát module như một đơn vị có hành vi riêng.
+`@ApplicationModuleTest` boots a test context scoped to an application module, letting you observe the module as a unit with its own behavior.
 
-### 13.1. Test `seatallocation` tại nơi sở hữu invariant
+### 13.1. Testing `seatallocation` Where the Invariant Lives
 
 ```java
 // src/test/java/com/example/tickets/seatallocation/SeatAllocationModuleTests.java
@@ -718,7 +718,7 @@ class SeatAllocationModuleTests {
 
     @Test
     void holdReturnsReceiptForAvailableSeat() {
-        // Fixture: tạo ghế A-01 còn khả dụng trong suất diễn đã chọn.
+        // Fixture: create available seat A-01 for the selected show.
         UUID showId = UUID.fromString(
             "00000000-0000-0000-0000-000000000001"
         );
@@ -732,9 +732,9 @@ class SeatAllocationModuleTests {
 }
 ```
 
-Đây là **khung bài test có assertion**, không tự chạy nếu dự án chưa có repository, database, dữ liệu ghế `A-01` và triển khai `SeatHolds`. Test quan trọng hơn cần thêm là **hai request song song cùng ghế** chỉ một được chấp nhận, idempotency, hết hạn và rollback. Đó mới là những cam kết phân biệt module SeatAllocation với một helper đơn thuần.
+This is a **test skeleton with assertions**; it will not run until the project supplies repositories, database, seat `A-01` data, and a `SeatHolds` implementation. Even more critical tests to add are **two parallel requests for the same seat** where at most one succeeds, idempotency, expiration, and rollbacks. Those commitments distinguish SeatAllocation from a simple helper.
 
-### 13.2. Test Booking với dependency trực tiếp
+### 13.2. Testing Booking with Direct Dependencies
 
 ```java
 // src/test/java/com/example/tickets/booking/BookingModuleTests.java
@@ -749,35 +749,35 @@ class BookingModuleTests {
 
     @Test
     void placeBookingUsesPublishedPricingAndSeatContracts() {
-        // Arrange: tạo show/seat, giá hợp lệ, dữ liệu booking.
-        // Act: gọi BookingOperations.place(...).
-        // Assert: booking PENDING_PAYMENT, giá/hold đúng,
-        //         không tạo booking khi SeatHolds từ chối.
+        // Arrange: create show/seat, valid price, and booking data.
+        // Act: invoke BookingOperations.place(...).
+        // Assert: booking is PENDING_PAYMENT, price/hold are right,
+        //         no booking is created when SeatHolds rejects.
     }
 }
 ```
 
-`DIRECT_DEPENDENCIES` phù hợp khi bài test cần module Booking cùng các module mà nó phụ thuộc trực tiếp. Có thể dùng `STANDALONE` với test double cho `SeatHolds`/`PricingQuotes` nếu mục tiêu là chỉ kiểm tra điều phối, hoặc `ALL_DEPENDENCIES` khi thật sự cần phụ thuộc bắc cầu. Test có phần thân chỉ là comment **chưa phải kiểm thử hành vi hoàn chỉnh**; cần fixture và assertion cụ thể.
+`DIRECT_DEPENDENCIES` fits when the test needs Booking along with its direct dependency modules. Use `STANDALONE` with test doubles for `SeatHolds`/`PricingQuotes` when isolating orchestration, or `ALL_DEPENDENCIES` when transitive dependencies are genuinely needed. A test body containing only comments **is not yet a completed behavioral test**; supply concrete fixtures and assertions.
 
-### 13.3. Test theo owner và theo đường giao tiếp
+### 13.3. Testing by Owner and by Communication Path
 
-| Bài kiểm thử | Nơi đặt hoặc phạm vi | Điều cần chứng minh |
+| Test | Location or scope | What must be proven |
 | --- | --- | --- |
-| Lệnh `hold` từ chối ghế đã giữ | SeatAllocation module | Invariant do SeatAllocation sở hữu |
-| Hai request giữ cùng ghế chạy đồng thời | SeatAllocation + database thật/phù hợp | Không chấp nhận hai phiếu giữ xung đột |
-| Booking xử lý `SeatAlreadyHeld` | Booking module, có thể dùng test double | Caller không tạo booking sai |
-| Booking cùng Pricing/SeatAllocation hoạt động đúng | Module/integration test | Đúng dữ liệu trao đổi, lỗi, transaction |
-| `BookingPlaced` được công bố với payload đúng | Booking module/event test | Sự kiện phản ánh trạng thái cam kết |
-| Payment nhận lại `BookingPlaced` | Payment + event/integration test | Không tạo yêu cầu thu tiền trùng |
-| Thay adapter persistence giữ nguyên API | Module + database test | Consumer không bị ràng buộc implementation |
+| `hold` rejects an already held seat | SeatAllocation module | Invariant owned by SeatAllocation |
+| Two concurrent requests hold the same seat | SeatAllocation + real/suitable database | Never accepts two conflicting holds |
+| Booking handles `SeatAlreadyHeld` | Booking module, test doubles allowed | Caller does not create invalid bookings |
+| Booking collaborates properly with Pricing/SeatAllocation | Module / integration test | Accurate exchanged data, errors, transactions |
+| `BookingPlaced` published with right payload | Booking module / event test | Event reflects committed state |
+| Payment receives duplicate `BookingPlaced` | Payment + event/integration test | Never creates duplicate collection requests |
+| Swapping persistence adapter while keeping API | Module + database test | Consumers stay decoupled from implementation |
 
-Một module có thể pass bài test riêng nhưng fail khi cộng tác; vì thế phải có **hai cấp**: hành vi trong module và hợp đồng giữa các module.
+A module can pass standalone tests yet fail when collaborating; hence **two levels** are needed: behavior inside modules and contracts between modules.
 
-## 14. Sự kiện và cơ sở dữ liệu cũng là đường giao tiếp
+## 14. Events and Databases Are Communication Paths Too
 
-### 14.1. Sự kiện công khai là một hợp đồng, không phải nhật ký entity
+### 14.1. Public Events Are Contracts, Not Entity Logs
 
-Một listener Payment có thể nhận:
+A Payment listener may consume:
 
 ```java
 // payment/internal/BookingPlacedListener.java
@@ -792,118 +792,118 @@ class BookingPlacedListener {
 
     @ApplicationModuleListener
     void on(BookingPlaced event) {
-        // Kiểm tra idempotency theo bookingId/eventId theo hợp đồng.
-        // Ghi yêu cầu thu tiền do Payment sở hữu.
+        // Check idempotency by bookingId/eventId per contract.
+        // Record payment collection request owned by Payment.
     }
 }
 ```
 
-Điểm thiết kế không nằm ở annotation listener mà ở **ý nghĩa sự kiện, payload, thời điểm phát, cách xử lý lại và quyền sở hữu tác dụng phụ**. `@ApplicationModuleListener` hỗ trợ mô hình listener module theo cơ chế của Spring Modulith, nhưng không tự tạo “exactly once” từ góc nhìn nghiệp vụ. Cần kiểm tra cấu hình transaction, publication registry/retry và database phù hợp phiên bản đang dùng.
+The design core is not the listener annotation, but **event meaning, payload, emission timing, duplicate handling, and side-effect ownership**. `@ApplicationModuleListener` supports Spring Modulith's module listener model, yet does not automatically deliver business "exactly-once" guarantees. Verify transaction configuration, publication registry/retry, and database behavior for your version.
 
-### 14.2. Phụ thuộc ẩn qua database
+### 14.2. Hidden Dependencies Through the Database
 
-Một class Booking có thể không import `SeatHoldRepository` nhưng lại chạy SQL:
+A Booking class might avoid importing `SeatHoldRepository` yet execute SQL:
 
 ```sql
--- Phản mẫu: Booking tự sửa dữ liệu phiếu giữ ghế của module khác.
+-- Anti-pattern: Booking directly modifies seat-hold data belonging to another module.
 UPDATE seat_hold
 SET expires_at = :new_expiry
 WHERE hold_id = :hold_id;
 ```
 
-Phụ thuộc vẫn tồn tại dù `ApplicationModules.verify()` có thể không nhìn thấy nó trong đồ thị kiểu Java. Điều đó phá ownership: mỗi lần SeatAllocation đổi schema hoặc TTL, Booking có thể phải sửa theo.
+The dependency still exists even though `ApplicationModules.verify()` cannot see it in the Java type graph. This breaks ownership: whenever SeatAllocation changes schema or TTL, Booking can break.
 
-Giải pháp là chuyển nhu cầu “gia hạn giữ ghế” thành lệnh nghiệp vụ công khai nếu thật sự cần, ví dụ `SeatHolds.extend(...)` với các điều kiện rõ. Có thể bổ sung **review SQL, phân quyền dữ liệu, kiểm thử tích hợp và quản lý schema** để bảo vệ ranh giới mà kiểm tra kiểu không bao phủ.
+The fix is turning "extend seat hold" into a public business command if genuinely needed, e.g., `SeatHolds.extend(...)` with clear rules. Add **SQL reviews, database permissions, integration tests, and schema governance** to guard boundaries that type checks cannot cover.
 
-### 14.3. Quan hệ hạ tầng không biến mất vì đặt đúng package
+### 14.3. Infrastructure Dependencies Do Not Vanish Inside the Right Package
 
-Nếu `pricing` gọi dịch vụ giá bên ngoài qua HTTP, trách nhiệm `pricing` vẫn phải định nghĩa khi kết nối timeout, khi dữ liệu cũ còn được phép dùng và cách retry. Đặt client dưới `pricing.internal` giúp không làm rò rỉ SDK vào consumer; nó không xóa dependency runtime với hệ thống ngoài.
+If `pricing` calls an external pricing service over HTTP, `pricing` remains responsible for timeouts, stale-data tolerance, and retry rules. Placing the client under `pricing.internal` stops SDKs from leaking to consumers; it does not eliminate runtime coupling to the external system.
 
-Hãy ghi các dependency quan trọng trong module charter hoặc sơ đồ tích hợp, kể cả khi chúng **không** xuất hiện dưới dạng import Java xuyên application module.
+Document critical external dependencies in the module charter or integration diagrams, even when they do **not** appear as cross-module Java imports.
 
-## 15. Quality gate trong CI: bảo vệ thiết kế qua mỗi thay đổi
+## 15. CI Quality Gates: Protecting Design Across Every Change
 
-Nếu phụ thuộc sai chỉ được phát hiện khi review thủ công, rất dễ tái xuất hiện sau vài tháng. Hãy đưa các ranh giới có thể kiểm chứng thành các gate bắt buộc:
+If invalid dependencies are caught only in manual code reviews, they easily return within months. Turn verifiable boundaries into mandatory gates:
 
 ```text
 Pull request
    |
-   +-- Compile và unit tests
+   +-- Compile and unit tests
    |       |
    |       +-- ModularityTests / ApplicationModules.verify()
-   |               -> không vòng, không import nội bộ,
-   |                  không vượt allowedDependencies
+   |               -> no cycles, no internal imports,
+   |                  no exceeding allowedDependencies
    |
    +-- @ApplicationModuleTest
-   |       -> hành vi qua hợp đồng từng module
+   |       -> behavior through each module's contracts
    |
    +-- Database / transaction / concurrency tests
-   |       -> bảo vệ invariant ở module sở hữu dữ liệu
+   |       -> protects invariants in data-owning modules
    |
    +-- Event / contract / integration tests
-   |       -> payload, retry, idempotency, lỗi liên module
+   |       -> payloads, retries, idempotency, cross-module errors
    |
-   +-- Review module charter khi có module/contract mới
+   +-- Review module charter when adding modules or contracts
    |
-   +-- Các gate bắt buộc đều đạt -> đủ điều kiện xem xét merge
+   +-- All mandatory gates pass -> eligible for review/merge
 ```
 
-Với dự án Maven, `./mvnw -B test` có thể chạy JUnit chứa `ModularityTests` nếu được cấu hình đúng; dự án Gradle dùng tác vụ test tương ứng. Bài test cần database/broker thật có thể nằm ở stage riêng. **Không chỉ tạo file test:** phải bảo đảm test runner phát hiện test, CI thực thi và kết quả thất bại chặn merge.
+For Maven projects, `./mvnw -B test` can run JUnit including `ModularityTests` when configured properly; Gradle projects use the matching test task. Suites needing live databases/brokers can run in separate stages. **Do not stop at creating test files:** ensure the test runner discovers them, CI executes them, and failures block merges.
 
-### 15.1. Khi pull request thay đổi module, review gì?
+### 15.1. What Should Be Reviewed When a Pull Request Changes Modules?
 
-| Thay đổi | Câu hỏi bắt buộc | Kiểm chứng |
+| Change | Mandatory question | Verification |
 | --- | --- | --- |
-| Tạo module mới | Năng lực nào bị mất nếu module không tồn tại? | Module charter và use case |
-| Công bố interface mới | Consumer nào cần, vì sao không dùng API sẵn có? | Review bề mặt công khai, contract test |
-| Thêm `allowedDependencies` | Cạnh mới có hợp lệ và tạo chu trình không? | `ApplicationModules.verify()` |
-| Thêm sự kiện | Sự kiện phản ánh sự thật gì, khi nào được phát? | Event/transaction tests |
-| Di chuyển repository | Ai sở hữu dữ liệu và invariant sau khi di chuyển? | Module/database tests |
-| Chuyển module thành `OPEN` | Đây có phải ngoại lệ migration có thời hạn không? | Danh sách nợ và tiêu chí đóng lại |
-| Đổi một DTO public | Có phá consumer hoặc schema đã lưu không? | Consumer contract và integration tests |
+| Create new module | Which capability would disappear if it didn't exist? | Module charter and use cases |
+| Expose new interface | Which consumer needs it, and why don't existing APIs fit? | Public surface review, contract tests |
+| Add `allowedDependencies` | Is the new edge valid and cycle-free? | `ApplicationModules.verify()` |
+| Add event | Which fact does the event reflect, and when is it emitted? | Event / transaction tests |
+| Move repository | Who owns the data and invariants afterward? | Module / database tests |
+| Switch module to `OPEN` | Is this a time-boxed migration exception? | Debt inventory and closing criteria |
+| Change public DTO | Does it break consumers or stored schemas? | Consumer contract and integration tests |
 
-### 15.2. Theo dõi dấu hiệu ranh giới không còn phù hợp
+### 15.2. Watching for Signs Boundaries No Longer Fit
 
-Trong các vòng phát triển tiếp theo, quan sát:
+Across subsequent development cycles, monitor:
 
-- Một thay đổi nội bộ của SeatAllocation có buộc Booking sửa hàng loạt không?
-- Các module có bắt đầu import helper/repository của nhau không?
-- Có module không còn năng lực rõ ràng, chỉ chuyển tiếp lời gọi không?
-- Có hai module cùng cập nhật một trạng thái do không ai nhận trách nhiệm?
-- Đồ thị phụ thuộc có thêm vòng hoặc một module trở thành “trung tâm” không có lý do nghiệp vụ?
-- Kiểm thử của một module có phải khởi tạo hầu hết ứng dụng vì phụ thuộc khó kiểm soát không?
+- Does an internal change in SeatAllocation force sweeping edits in Booking?
+- Are modules starting to import each other's helpers or repositories?
+- Has any module lost clear capability and turned into a mere call-forwarder?
+- Are two modules updating the same state because nobody owns it?
+- Is the dependency graph gaining cycles or turning one module into a hub without business reason?
+- Do tests for one module have to boot nearly the entire app due to unwieldy dependencies?
 
-Những tín hiệu này thúc đẩy review ranh giới. **Không tối ưu cho đồ thị ít cạnh bằng mọi giá**: một cạnh có use case rõ ràng và hợp đồng ổn định là điều bình thường trong modular monolith.
+These signs trigger boundary reviews. **Do not optimize for fewer graph edges at all costs**: an edge backed by a clear use case and stable contract is normal in a modular monolith.
 
-## 16. Khi nào nên gộp, tách hoặc xóa một module?
+## 16. When Should You Merge, Split, or Delete a Module?
 
-Không có quy tắc “mỗi entity một module” hoặc “mỗi module đúng một interface”. Hãy cân nhắc:
+There is no rule like "one module per entity" or "exactly one interface per module". Weigh:
 
-| Tình huống | Quyết định nên xem xét | Lý do |
+| Situation | Decision to consider | Reason |
 | --- | --- | --- |
-| Hai module luôn sửa cùng một invariant và truy cập lẫn nội bộ | **Gộp hoặc xác định lại ownership** | Có thể đang chia cắt một aggregate/quy tắc |
-| Một package lớn chứa giá, tồn, thanh toán và email | **Tách theo quyền quyết định** | Nhiều lý do thay đổi và dữ liệu độc lập |
-| Module `shared-utils` chỉ có vài helper | **Đưa về package nội bộ phù hợp** hoặc thư viện nền tảng có chủ đích | Chưa đủ lý do là module nghiệp vụ |
-| Module chỉ nhận event và gửi thông báo | **Có thể giữ riêng** | Có khả năng/ownership và lỗi riêng dù không có API đồng bộ |
-| Một module vừa phải có nhiều class nhưng cùng phục vụ một năng lực | **Có thể giữ chung** | Cohesion quan trọng hơn số lượng file |
-| Một module có hai API cho consumer khác nhau | **Có thể dùng nhiều named interface** | Nhóm hợp đồng theo nhu cầu, không nhất thiết phải tách module |
-| Module mới chỉ chứa wrapper gọi service của module khác | **Xem lại lý do tồn tại** | Nếu không có quyết định hoặc cam kết riêng, có thể là lớp thừa |
+| Two modules always mutate one invariant and reach into each other's internals | **Merge or redefine ownership** | Likely splitting one aggregate/rule set |
+| One big package mixes pricing, stock, payments, and email | **Split by decision authority** | Multiple reasons to change and independent data |
+| `shared-utils` holds only a few helpers | **Move into appropriate internal packages** or an intentional platform library | Insufficient reason to be a business module |
+| Module only consumes events and sends notices | **Can stay separate** | Distinct capability/ownership and error handling despite no sync API |
+| Medium module has many classes serving one capability | **Can stay together** | Cohesion matters more than file count |
+| One module serves two APIs to distinct consumers | **Can use multiple named interfaces** | Group contracts by need without necessarily splitting the module |
+| New module merely wraps calls to another module's service | **Re-examine its reason to exist** | Without its own decisions or promises, it may be redundant |
 
-### 16.1. Module chỉ chuyển tiếp có thể là dấu hiệu sai
+### 16.1. Pass-Through Modules Are Often a Warning Sign
 
-Ví dụ `seat-service-facade` chỉ làm `return seatallocation.hold(...)`, không sở hữu luật, không quản lý hợp đồng độc lập và không có consumer riêng. Nếu nó được tạo như một **application module ngang hàng**, có thể làm đồ thị phức tạp vô ích.
+For example, `seat-service-facade` merely executes `return seatallocation.hold(...)`, owning no rules, managing no independent contracts, and serving no separate consumers. Making it a **peer application module** adds needless graph complexity.
 
-Nhưng một **adapter** nội bộ hoặc Anti-Corruption Layer của Booking dịch mô hình từ provider sang mô hình Booking có thể hoàn toàn hợp lý. Giá trị của nó là bảo vệ **ngữ nghĩa và sự ổn định**, không phải chỉ chuyển tiếp phương thức.
+By contrast, an internal **adapter** or Anti-Corruption Layer inside Booking that translates a provider's model into Booking's model can be completely justified. Its value lies in protecting **semantics and stability**, not merely forwarding methods.
 
-### 16.2. Module nền tảng vẫn phải có charter
+### 16.2. Foundational Modules Still Need Charters
 
-Một module `audit` có thể tồn tại vì trách nhiệm ghi dấu vết bất biến phục vụ quy định và điều tra sự cố. Một module `identity` có thể quản lý tài khoản và quyền truy cập. Chúng có thể là năng lực hỗ trợ thay vì năng lực cốt lõi, nhưng vẫn cần API, ownership, failure semantics và test rõ.
+An `audit` module can exist for recording immutable audit trails for compliance and incident investigation. An `identity` module can manage accounts and permissions. These may be supporting rather than core capabilities, yet still need clear APIs, ownership, failure semantics, and tests.
 
-Đừng áp quy tắc cứng “chỉ module trực tiếp sinh doanh thu mới hợp lệ”. Hãy hỏi module có **cam kết độc lập có thể bảo vệ** và **giảm phụ thuộc lan truyền** hay không.
+Never apply a rigid rule like "only revenue-generating modules are valid". Ask whether the module holds **independent protectable commitments** and **reduces cascading coupling**.
 
-## 17. Lộ trình sửa ứng dụng đang có module mơ hồ
+## 17. Roadmap to Fix an Application with Ambiguous Modules
 
-Giả sử ứng dụng cũ có:
+Suppose a legacy app contains:
 
 ```text
 com.example.tickets/
@@ -921,23 +921,23 @@ com.example.tickets/
     └── EmailRequested.java
 ```
 
-Không nên chỉ đổi package `services` thành `business`. Một lộ trình có kiểm soát:
+Do not simply rename `services` to `business`. Follow a controlled roadmap:
 
-1. **Lập bản đồ use case:** tạo/hủy booking, giữ/nhả ghế, báo giá, thanh toán và gửi thông báo.
-2. **Viết charter ứng viên:** ai sở hữu luật, dữ liệu, điều không được phép làm?
-3. **Thống kê caller:** những class nào đang dùng repository hoặc kiểu persistence của nhóm khác?
-4. **Thiết kế đường giao tiếp:** command/query/event; quyết định thời điểm cam kết và xử lý lỗi.
-5. **Chuyển từng lát cắt dọc:** đưa service, domain và repository của năng lực vào một module; không di chuyển hàng loạt mà chưa test.
-6. **Công bố API nhỏ:** named interface hoặc package gốc; chuyển caller khỏi implementation detail.
-7. **Thêm luật phụ thuộc:** `allowedDependencies`, `ApplicationModules.verify()` và test hợp đồng.
-8. **Kiểm chứng hành vi:** database, transaction, event, concurrency và quy trình tích hợp.
-9. **Xóa đường cũ:** loại bỏ import chéo repository, cập nhật charter và quality gate.
+1. **Map use cases:** create/cancel booking, hold/release seat, quote price, collect payment, send notice.
+2. **Draft candidate charters:** who owns rules, data, and what is forbidden?
+3. **Inventory callers:** which classes currently use another group's repositories or persistence types?
+4. **Design communication paths:** commands/queries/events; decide commitment points and error handling.
+5. **Migrate vertical slices:** move a capability's services, domain, and repositories into one module; never bulk-move without tests.
+6. **Expose small APIs:** named interfaces or root packages; migrate callers off implementation details.
+7. **Add dependency rules:** `allowedDependencies`, `ApplicationModules.verify()`, and contract tests.
+8. **Verify behavior:** database, transactions, events, concurrency, and integration flows.
+9. **Delete legacy paths:** remove cross-repository imports; update charters and quality gates.
 
-Nếu cần một giai đoạn chuyển đổi với module `OPEN`, ghi rõ **ngoại lệ, consumer còn phụ thuộc, thời hạn và tiêu chí trở về `CLOSED`**. Bật `OPEN` cho mọi module để bỏ qua lỗi kiến trúc không phải là hoàn thành refactor.
+If a transition phase needs `OPEN` modules, document **exceptions, remaining dependent consumers, deadlines, and criteria to return to `CLOSED`**. Turning `OPEN` on every module to silence architectural errors is not finishing the refactor.
 
-## 18. Bài thực hành: loại bỏ một module “chứa mọi thứ”
+## 18. Practice Exercise: Eliminating an "Everything Module"
 
-Bạn tham gia dự án cho thuê thiết bị. Hiện tại có module `rentalmanagement` chứa:
+You join an equipment-rental project. Currently a `rentalmanagement` module holds:
 
 ```text
 rentalmanagement/
@@ -950,41 +950,41 @@ rentalmanagement/
 └── RentalLifecycleListener.java
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Không thể cho hai khách thuê cùng một thiết bị vật lý trong thời gian giao nhau.
-- Giá thuê phụ thuộc loại thiết bị và chính sách ưu đãi, có thể thay đổi độc lập.
-- Hợp đồng thuê có trạng thái `REQUESTED`, `ACTIVE`, `CANCELLED`, `RETURNED`.
-- Khi một hợp đồng thuê được tạo, bộ phận thanh toán có thể xử lý khoản đặt cọc.
-- Email chỉ là kênh thông báo; gửi email thất bại không tự động có nghĩa hợp đồng thuê không tồn tại.
+- Two customers cannot rent the same physical device during overlapping periods.
+- Rental rates depend on device category and discount policies, which evolve independently.
+- Rental agreements transition across `REQUESTED`, `ACTIVE`, `CANCELLED`, and `RETURNED`.
+- Once a rental agreement is created, billing can process the security deposit.
+- Email is solely a notification channel; email delivery failure does not mean the rental agreement ceases to exist.
 
-### 18.1. Nhiệm vụ
+### 18.1. Tasks
 
-1. Đề xuất ít nhất **ba application module** có lý do tồn tại, ownership và invariant riêng.
-2. Viết **module charter ngắn** cho module quản lý khả dụng thiết bị, gồm cả việc nó không sở hữu.
-3. Liệt kê inbound/outbound communication của module hợp đồng thuê.
-4. Xác định hai quan hệ đồng bộ và một quan hệ sự kiện; giải thích vì sao chọn như vậy.
-5. Tạo một named interface và khai báo `allowedDependencies` cho module gọi.
-6. Nêu hai phụ thuộc sai có thể bị `ApplicationModules.verify()` phát hiện và một phụ thuộc ẩn qua database mà nó có thể bỏ sót.
-7. Đề xuất test giữ thiết bị đồng thời, test trạng thái hợp đồng, test event đặt cọc và CI gate.
+1. Propose at least **three application modules**, each with a clear reason to exist, ownership, and invariants.
+2. Write a **short module charter** for the device-availability module, including what it does not own.
+3. List inbound/outbound communication for the rental-agreement module.
+4. Identify two synchronous relationships and one event relationship; explain why each fits.
+5. Create a named interface and declare `allowedDependencies` for the calling module.
+6. Name two invalid dependencies detectable by `ApplicationModules.verify()` and one hidden database dependency it might miss.
+7. Propose concurrent device-reservation tests, agreement-state tests, deposit-event tests, and CI gates.
 
-### 18.2. Gợi ý đối chiếu
+### 18.2. Reference Hints
 
-Một hướng phân chia:
+One way to split:
 
-| Module | Trách nhiệm | Hợp đồng |
+| Module | Responsibility | Contracts |
 | --- | --- | --- |
-| `rentals` | Vòng đời hợp đồng và cam kết thuê | `RentalOperations`, `rentals::events` |
-| `deviceavailability` | Phiếu giữ thiết bị theo khoảng thời gian, chống trùng | `deviceavailability::reservations` |
-| `rentalpricing` | Chính sách giá và báo giá thuê | `rentalpricing::quotes` |
-| `deposits` | Yêu cầu thu/hoàn đặt cọc, idempotency | Có thể tiêu thụ `rentals::events` |
-| `messaging` | Template, gửi và retry thông báo | Có thể tiêu thụ `rentals::events` |
+| `rentals` | Agreement lifecycle and rental commitments | `RentalOperations`, `rentals::events` |
+| `deviceavailability` | Time-interval device reservations, conflict prevention | `deviceavailability::reservations` |
+| `rentalpricing` | Pricing policies and rental quotes | `rentalpricing::quotes` |
+| `deposits` | Deposit capture/refund requests, idempotency | Can consume `rentals::events` |
+| `messaging` | Templates, sending, and notification retries | Can consume `rentals::events` |
 
-Charter của `deviceavailability`: sở hữu thiết bị khả dụng và các khoảng thời gian giữ, bảo vệ invariant “một thiết bị không có hai hợp đồng giữ được chấp thuận cho cùng khoảng thời gian”, công bố `reserve(deviceId, period, requestId)`. Nó **không** quyết định tổng tiền thuê hoặc hợp đồng đã được thanh toán chưa.
+Charter for `deviceavailability`: owns available devices and reservation intervals, protects the invariant "no device has two accepted reservation holds for overlapping intervals", and exposes `reserve(deviceId, period, requestId)`. It does **not** calculate total rental cost or track whether the agreement was paid.
 
-`rentals` gọi `rentalpricing::quotes` và `deviceavailability::reservations` để có kết quả cần thiết trước khi tạo hợp đồng theo chính sách. Sau khi hợp đồng được tạo, `deposits` có thể tiêu thụ sự kiện `RentalRequested` để xử lý đặt cọc, và `messaging` có thể gửi thông báo.
+`rentals` calls `rentalpricing::quotes` and `deviceavailability::reservations` to obtain required outcomes before creating an agreement per policy. Once created, `deposits` can consume `RentalRequested` to process the deposit, and `messaging` can send notifications.
 
-Ví dụ khai báo:
+Example declarations:
 
 ```java
 // deviceavailability/reservations/package-info.java
@@ -1003,33 +1003,33 @@ package com.example.rental.deviceavailability.reservations;
 package com.example.rental.rentals;
 ```
 
-Khi `deposits` chỉ nhận sự kiện, nó có thể dùng `allowedDependencies = "rentals::events"` với điều kiện `rentals.events` đã công bố named interface tương ứng. Không để `rentals` import `deposits.internal.PaymentGatewayClient`, vì dễ tạo vòng với listener phía Deposits và làm lộ chi tiết thanh toán.
+When `deposits` only consumes events, it can use `allowedDependencies = "rentals::events"` provided `rentals.events` publishes the corresponding named interface. Never let `rentals` import `deposits.internal.PaymentGatewayClient`, as that invites cycles with Deposits' listener and leaks payment details.
 
-Hai vi phạm cấu trúc: `rentals` import `deviceavailability.internal.DeviceStockRepository`, hoặc `messaging` import `rentals.internal.RentalAgreementRepository`. Một phụ thuộc ẩn là Rentals chạy SQL cập nhật trực tiếp bảng đặt chỗ thiết bị; kiểm tra kiểu Java có thể không phát hiện. Cần `ApplicationModules.verify()`, test cạnh tranh hai yêu cầu thuê cùng thiết bị, test transaction/bù trừ, kiểm thử sự kiện lặp và tích hợp dữ liệu.
+Two structural violations: `rentals` imports `deviceavailability.internal.DeviceStockRepository`, or `messaging` imports `rentals.internal.RentalAgreementRepository`. A hidden dependency would be Rentals running SQL directly updating the device-reservation table; Java type checks may miss that. Require `ApplicationModules.verify()`, concurrency tests with two competing requests for one device, transaction/compensation tests, duplicate event tests, and data integration tests.
 
-### 18.3. Câu hỏi phản biện
+### 18.3. Challenge Questions
 
-- Nếu `rentalpricing` có một hàm tính tiền rất nhỏ, ít thay đổi và chưa có consumer riêng, có bắt buộc là module độc lập? **Không**; có thể bắt đầu ở `rentals.internal.pricing` rồi tách khi có lý do.
-- Nếu `messaging` chỉ nghe sự kiện và không cung cấp command đồng bộ, nó có mất lý do tồn tại không? **Không**, miễn là sở hữu quy tắc gửi/thử lại và có test.
-- Nếu Rentals cần ghi nhận tiền đặt cọc đã thanh toán, có nên gọi thẳng `deposits.internal`? **Không**; cần thiết kế hợp đồng hoặc workflow phù hợp mà không làm vòng phụ thuộc.
-- Nếu `verify()` xanh, thiết bị có chắc không bị đặt trùng? **Không**; invariant phải được kiểm chứng bằng database/concurrency test.
+- If `rentalpricing` currently has one tiny calculation function that rarely changes and has no external consumers, must it be an independent module? **No**; it can start in `rentals.internal.pricing` and split out when justified.
+- If `messaging` only listens to events and offers no synchronous commands, does it lose its reason to exist? **No**, provided it owns delivery/retry rules and has tests.
+- If Rentals needs to record that a deposit was paid, should it call `deposits.internal` directly? **No**; design an appropriate contract or workflow without creating a dependency cycle.
+- If `verify()` passes, is a device guaranteed never to be double-booked? **No**; invariants must be verified with database/concurrency tests.
 
-## 19. Checklist trước khi nhận một module mới
+## 19. Checklist Before Accepting a New Module
 
-- [ ] Có thể mô tả **lý do tồn tại** của module bằng một năng lực, không chỉ một nhóm class/framework.
-- [ ] Có chủ sở hữu quyết định, dữ liệu hoặc chính sách và các invariant quan trọng.
-- [ ] Biết module **không** chịu trách nhiệm về hành vi/dữ liệu nào.
-- [ ] Có inbound contracts rõ: consumer nào được gọi lệnh, truy vấn hoặc tham chiếu sự kiện?
-- [ ] Có outbound contracts rõ: module cần phụ thuộc đâu và vì use case nào?
-- [ ] Đã xác định thời điểm cam kết, lỗi nghiệp vụ, timeout, retry và idempotency khi cần.
-- [ ] Đã chọn đồng bộ/sự kiện theo ngữ nghĩa, không chỉ để giảm import hoặc tạo bất đồng bộ giả.
-- [ ] API ở package gốc hoặc named interface được công bố có chủ đích.
-- [ ] Các repository, entity, adapter và thuật toán giữ trong package nội bộ.
-- [ ] `allowedDependencies` phản ánh đúng những cạnh hợp lệ và không tạo chu trình.
-- [ ] Module khác không import `internal` hoặc tự cập nhật bảng do module này sở hữu.
-- [ ] `ApplicationModules.verify()` chạy trong CI và thất bại khi xuất hiện phụ thuộc sai.
-- [ ] `@ApplicationModuleTest` kiểm tra hành vi qua contract; database/concurrency tests bảo vệ invariant.
-- [ ] Event/integration tests bảo vệ payload, trạng thái, lỗi và tác dụng phụ khi xử lý lặp.
-- [ ] Khi thay đổi thiết kế, module charter và sơ đồ giao tiếp được review/cập nhật.
+- [ ] The module's **reason to exist** can be described as a capability, not merely a group of classes or frameworks.
+- [ ] Decisions, data or policies, and critical invariants have clear ownership.
+- [ ] What the module is **not** responsible for is explicitly understood.
+- [ ] Inbound contracts are clear: which consumers may call commands, run queries, or reference events?
+- [ ] Outbound contracts are clear: what must this module depend on and for which use cases?
+- [ ] Commitment points, business errors, timeouts, retries, and idempotency are defined where needed.
+- [ ] Sync vs. event communication was chosen by semantics, not merely to reduce imports or fake asynchrony.
+- [ ] Root-package APIs or named interfaces are exposed intentionally.
+- [ ] Repositories, entities, adapters, and algorithms stay in internal packages.
+- [ ] `allowedDependencies` accurately reflects valid edges and introduces no cycles.
+- [ ] Other modules never import `internal` or mutate tables owned by this module.
+- [ ] `ApplicationModules.verify()` runs in CI and fails when invalid dependencies appear.
+- [ ] `@ApplicationModuleTest` tests behavior through contracts; database/concurrency tests guard invariants.
+- [ ] Event/integration tests protect payloads, states, failures, and side effects under duplicate delivery.
+- [ ] When design evolves, the module charter and communication diagrams are reviewed and updated.
 
-**Điểm cần nhớ:** Một application module đáng giữ phải có **lý do tồn tại kiểm chứng được** và **đường giao tiếp có chủ đích**. Module bảo vệ quyết định của mình; các module khác chỉ yêu cầu hành vi hoặc tiêu thụ dữ kiện đã công bố. Spring Modulith giúp biến chính sách đó thành kiểm chứng phụ thuộc có thể chạy trong CI, còn kiểm thử module, database và sự kiện giúp chứng minh những cam kết nghiệp vụ thật sự được thực hiện.
+**Key takeaway:** An application module worth keeping must have a **verifiable reason to exist** and **intentional communication paths**. Modules protect their own decisions; other modules merely request behaviors or consume published facts. Spring Modulith turns that policy into dependency verification runnable in CI, while module, database, and event tests prove business commitments actually hold.

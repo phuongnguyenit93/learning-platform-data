@@ -1,22 +1,22 @@
-# ReactiveRedisConnectionFactory, ReactiveRedisOperations và serializer
+# ReactiveRedisConnectionFactory, ReactiveRedisOperations, and Serializers
 
-Trong ứng dụng Spring WebFlux, truy cập Redis nên giữ nguyên mô hình reactive từ tầng kết nối đến tầng nghiệp vụ. `ReactiveRedisConnectionFactory` cung cấp kết nối Redis không chặn; `ReactiveRedisOperations` định nghĩa các thao tác dữ liệu trả về `Mono` hoặc `Flux`; `ReactiveRedisTemplate` là triển khai phổ biến của interface này và thực hiện tuần tự hóa/giải tuần tự hóa theo `RedisSerializationContext`.
+In a Spring WebFlux application, Redis access should preserve the reactive model from the connection layer through the business layer. `ReactiveRedisConnectionFactory` provides non-blocking Redis connections; `ReactiveRedisOperations` defines data operations returning `Mono` or `Flux`; `ReactiveRedisTemplate` is the standard implementation of this interface and performs serialization/deserialization according to a `RedisSerializationContext`.
 
-Ba thành phần có trách nhiệm khác nhau:
+The three components have distinct responsibilities:
 
-- `ReactiveRedisConnectionFactory` quản lý việc tạo kết nối reactive tới Redis, thường được triển khai bởi Lettuce.
-- `ReactiveRedisOperations` cung cấp API cấp cao cho value, hash, list, set, sorted set và các cấu trúc Redis khác.
-- Serializer xác định cách key, value và trường hash được chuyển thành byte để lưu trong Redis và khôi phục lại khi đọc.
+- `ReactiveRedisConnectionFactory` manages creating reactive connections to Redis, typically implemented by Lettuce.
+- `ReactiveRedisOperations` provides a high-level API for values, hashes, lists, sets, sorted sets, and other Redis data structures.
+- Serializers define how keys, values, and hash fields are converted to bytes for storage in Redis and restored when read.
 
-Spring Session có thể dùng chính hạ tầng reactive này để lưu `WebSession` thông qua `ReactiveRedisSessionRepository`. Khi đó, ứng dụng WebFlux tiếp tục làm việc với `WebSession`, còn repository sử dụng `ReactiveRedisOperations` để lưu dữ liệu phiên trong Redis dùng chung. Cấu hình serializer cho cache nghiệp vụ và serializer cho Spring Session cần được hiểu riêng để tránh thay đổi định dạng dữ liệu ngoài ý muốn.
+Spring Session can use this same reactive infrastructure to store `WebSession` via `ReactiveRedisSessionRepository`. When configured this way, the WebFlux application continues working with `WebSession`, while the repository uses `ReactiveRedisOperations` to persist session data in a shared Redis store. Serializer configuration for business caches and serializer configuration for Spring Session should be understood separately to avoid unintended data format changes.
 
-## 1. Kiến trúc truy cập Redis theo reactive
+## 1. Reactive Redis Access Architecture
 
-### 1.1. Luồng dữ liệu
+### 1.1. Data Flow
 
 ```mermaid
 flowchart TD
-    App[Service hoặc Controller WebFlux]
+    App[WebFlux Service or Controller]
     Ops[ReactiveRedisOperations]
     Template[ReactiveRedisTemplate]
     Context[RedisSerializationContext]
@@ -31,35 +31,35 @@ flowchart TD
     Lettuce --> Redis
 ```
 
-Ứng dụng gọi API cấp cao của `ReactiveRedisOperations`. `ReactiveRedisTemplate` chuyển key/value thành dạng dữ liệu Redis theo serialization context, lấy kết nối qua factory, thực hiện lệnh và chuyển kết quả về kiểu Java. Kết quả được biểu diễn bằng `Mono<T>` cho không hoặc một phần tử và `Flux<T>` cho một chuỗi phần tử.
+The application calls the high-level API on `ReactiveRedisOperations`. `ReactiveRedisTemplate` converts keys/values into Redis data representation according to the serialization context, acquires a connection from the factory, executes the command, and converts the result back into Java types. Results are represented as `Mono<T>` for zero or one element and `Flux<T>` for a sequence of elements.
 
-Không nên đưa `RedisConnection` đồng bộ vào luồng WebFlux rồi gọi lệnh blocking. Một lệnh blocking có thể giữ event-loop thread, làm chậm nhiều request khác cùng được xử lý trên thread đó. Hãy dùng reactive driver và API reactive xuyên suốt đường xử lý.
+Do not pass a synchronous `RedisConnection` into a WebFlux flow and invoke blocking commands. A single blocking command can hold an event-loop thread, slowing down many other requests handled on that thread. Use the reactive driver and reactive APIs throughout the processing path.
 
-### 1.2. Phân biệt reactive với chỉ trả về `Mono`
+### 1.2. Distinguishing Truly Reactive from Merely Returning `Mono`
 
-Một phương thức trả `Mono` không tự động bảo đảm toàn bộ công việc bên trong là non-blocking. Nếu service gọi JDBC blocking, `Thread.sleep`, `RedisTemplate` đồng bộ hoặc `.block()` trước khi trả `Mono`, luồng vẫn có thể chặn thread.
+A method returning `Mono` does not automatically guarantee that everything inside it is non-blocking. If a service calls blocking JDBC, `Thread.sleep`, synchronous `RedisTemplate`, or `.block()` before returning a `Mono`, the flow can still block a thread.
 
-Reactive cần được duy trì từ nguồn I/O đến response:
+Reactiveness must be maintained from the I/O source to the response:
 
-1. Dùng `ReactiveRedisConnectionFactory` và `ReactiveRedisOperations`.
-2. Kết hợp kết quả bằng các operator Reactor như `map`, `flatMap`, `then`, `zip`.
-3. Trả `Mono`/`Flux` cho controller WebFlux.
-4. Để framework subscribe vào pipeline trong quá trình xử lý request.
-5. Không tự `subscribe()` trong service nghiệp vụ và không gọi `.block()` trong request path.
+1. Use `ReactiveRedisConnectionFactory` and `ReactiveRedisOperations`.
+2. Compose results with Reactor operators such as `map`, `flatMap`, `then`, and `zip`.
+3. Return `Mono`/`Flux` to the WebFlux controller.
+4. Let the framework subscribe to the pipeline during request processing.
+5. Do not call `subscribe()` manually in business services and do not call `.block()` on the request path.
 
 ## 2. `ReactiveRedisConnectionFactory`
 
-### 2.1. Hợp đồng và vai trò
+### 2.1. Contract and Role
 
-`org.springframework.data.redis.connection.ReactiveRedisConnectionFactory` là interface factory cho kết nối Redis reactive. Nó cung cấp các phương thức như `getReactiveConnection()` và `getReactiveClusterConnection()` để lấy kết nối tương ứng. Interface này có từ Spring Data Redis 2.0 và là abstraction thread-safe.
+`org.springframework.data.redis.connection.ReactiveRedisConnectionFactory` is the factory interface for reactive Redis connections. It provides methods such as `getReactiveConnection()` and `getReactiveClusterConnection()` to obtain the corresponding connection. This interface has been available since Spring Data Redis 2.0 and is a thread-safe abstraction.
 
-Triển khai thường gặp là `LettuceConnectionFactory`. Lettuce dựa trên Netty và cung cấp API Redis reactive phù hợp với WebFlux. Factory được quản lý như một Spring bean để ứng dụng và các template có thể dùng chung.
+The common implementation is `LettuceConnectionFactory`. Lettuce is built on Netty and provides a reactive Redis API suitable for WebFlux. The factory is managed as a Spring bean so the application and templates can share it.
 
-Factory không phải repository session, không định nghĩa kiểu dữ liệu ứng dụng và không tự chọn serializer. Nó chỉ cung cấp kết nối tới Redis. Các trách nhiệm về key/value encoding thuộc `RedisSerializationContext` hoặc cấu hình repository.
+The factory is not a session repository, does not define application data types, and does not choose serializers by itself. It only provides connections to Redis. Key/value encoding responsibilities belong to `RedisSerializationContext` or repository configuration.
 
-### 2.2. Cấu hình bằng Spring Boot
+### 2.2. Configuring with Spring Boot
 
-Trong ứng dụng Spring Boot, cách đơn giản là thêm dependency Redis phù hợp và cấu hình kết nối:
+In a Spring Boot application, the simplest approach is to add the appropriate Redis dependency and configure the connection:
 
 ```yaml
 spring:
@@ -72,13 +72,13 @@ spring:
       # connect-timeout: 2s
 ```
 
-Spring Boot auto-configuration có thể tạo `RedisConnectionFactory` dùng Lettuce; factory này cũng cung cấp reactive connection cho WebFlux. Không cần tự khai báo một `LettuceConnectionFactory` thứ hai nếu auto-configuration đã cung cấp factory phù hợp.
+Spring Boot auto-configuration can create a `RedisConnectionFactory` backed by Lettuce; this factory also provides reactive connections for WebFlux. You do not need to declare a second `LettuceConnectionFactory` manually if auto-configuration already provides a suitable factory.
 
-Trong môi trường production, thông tin xác thực nên lấy từ secret manager hoặc biến môi trường. Cấu hình TLS, ACL, database index, cluster/sentinel và timeout theo hạ tầng thật. Không ghi password hoặc URI có credential vào log.
+In production environments, credentials should come from a secret manager or environment variables. Configure TLS, ACLs, database index, cluster/sentinel, and timeouts according to the actual infrastructure. Do not log passwords or URIs containing credentials.
 
-### 2.3. Khai báo factory thủ công
+### 2.3. Declaring the Factory Manually
 
-Nếu không dùng auto-configuration, có thể khai báo Lettuce factory:
+If not using auto-configuration, you can declare a Lettuce factory:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -96,23 +96,23 @@ public class ReactiveRedisConfiguration {
 }
 ```
 
-`LettuceConnectionFactory` triển khai `ReactiveRedisConnectionFactory`. Factory cần được Spring quản lý vòng đời; không tạo mới một factory cho mỗi request hoặc mỗi lần gọi service. Khi ứng dụng cần cả thao tác đồng bộ và reactive, cân nhắc dùng cùng factory được cấu hình đúng thay vì mở nhiều nhóm kết nối không cần thiết.
+`LettuceConnectionFactory` implements `ReactiveRedisConnectionFactory`. The factory lifecycle must be managed by Spring; do not create a new factory per request or per service call. When an application needs both synchronous and reactive operations, consider sharing the same properly configured factory instead of opening unnecessary extra connection groups.
 
-### 2.4. Kết nối đơn, cluster và topology
+### 2.4. Standalone, Cluster, and Topology Connections
 
-`getReactiveConnection()` cung cấp kết nối reactive tới Redis; `getReactiveClusterConnection()` dành cho Redis Cluster khi driver và topology được cấu hình hỗ trợ. Việc dùng cluster không chỉ là thay host: cần xác định seed nodes, routing theo hash slot, chính sách redirect, timeout và hành vi khi node/shard mất kết nối.
+`getReactiveConnection()` provides a reactive connection to Redis; `getReactiveClusterConnection()` is for Redis Cluster when the driver and topology are configured to support it. Using a cluster is not just changing a host: you must configure seed nodes, hash-slot routing, redirect policies, timeouts, and behavior when nodes or shards disconnect.
 
-Trong phần lớn ứng dụng, không cần gọi trực tiếp hai phương thức trên. `ReactiveRedisTemplate` sử dụng factory và quản lý thao tác kết nối. Chỉ dùng API connection mức thấp khi cần một lệnh hoặc nhóm lệnh chưa được abstraction cấp cao hỗ trợ. Khi dùng callback qua template, để template quản lý vòng đời connection; không tự đóng connection bên trong callback.
+In most applications, you do not need to call these two methods directly. `ReactiveRedisTemplate` uses the factory and manages connection operations. Use the low-level connection API only when you need a command or command group not yet supported by the high-level abstraction. When using a callback through a template, let the template manage the connection lifecycle; do not close the connection manually inside the callback.
 
-## 3. `ReactiveRedisOperations` và `ReactiveRedisTemplate`
+## 3. `ReactiveRedisOperations` and `ReactiveRedisTemplate`
 
-### 3.1. Interface và triển khai
+### 3.1. Interface and Implementation
 
-`ReactiveRedisOperations<K, V>` là interface truy cập Redis reactive. `ReactiveRedisTemplate<K, V>` triển khai interface này. Hai tham số generic biểu diễn kiểu key và kiểu value mà template mong đợi ở tầng Java; serializer chịu trách nhiệm chuyển chúng thành dạng byte tương ứng trong Redis.
+`ReactiveRedisOperations<K, V>` is the reactive Redis access interface. `ReactiveRedisTemplate<K, V>` implements this interface. The two generic parameters represent the key and value types the template expects at the Java layer; serializers are responsible for converting them to the corresponding byte representation in Redis.
 
-Template thực hiện serialization/deserialization tự động, đồng thời quản lý việc dùng kết nối. Nó thread-safe sau khi được cấu hình và có thể được inject, tái sử dụng bởi nhiều service.
+The template performs serialization/deserialization automatically while managing connection usage. It is thread-safe once configured and can be injected and reused by multiple services.
 
-Ví dụ tạo template chuỗi:
+Example creating a string template:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -131,26 +131,26 @@ public class ReactiveRedisTemplateConfiguration {
 }
 ```
 
-`ReactiveStringRedisTemplate` là template tiện ích dùng serialization chuỗi cho key và value. Nó phù hợp với cache đơn giản, counter dạng chuỗi hoặc dữ liệu đã được ứng dụng chuyển thành text.
+`ReactiveStringRedisTemplate` is a convenience template using string serialization for keys and values. It is well suited for simple caches, string counters, or data the application has already converted to text.
 
-### 3.2. Các nhóm thao tác
+### 3.2. Operation Groups
 
-`ReactiveRedisOperations` cung cấp các view theo kiểu dữ liệu Redis:
+`ReactiveRedisOperations` provides views by Redis data type:
 
-| API | Cấu trúc Redis | Trường hợp dùng |
+| API | Redis Structure | Use Case |
 |---|---|---|
-| `opsForValue()` | String/value | Cache một giá trị, counter, token tham chiếu |
-| `opsForHash()` | Hash | Một record có nhiều field |
-| `opsForList()` | List | Danh sách có thứ tự, hàng đợi đơn giản |
-| `opsForSet()` | Set | Tập phần tử duy nhất |
-| `opsForZSet()` | Sorted set | Xếp hạng hoặc dữ liệu có score |
-| `opsForStream()` | Stream | Dòng sự kiện và consumer group nếu cấu hình phù hợp |
+| `opsForValue()` | String/value | Caching a single value, counters, reference tokens |
+| `opsForHash()` | Hash | A record with multiple fields |
+| `opsForList()` | List | Ordered lists, simple queues |
+| `opsForSet()` | Set | Collection of unique elements |
+| `opsForZSet()` | Sorted set | Rankings or scored data |
+| `opsForStream()` | Stream | Event streams and consumer groups when configured appropriately |
 
-Ngoài ra còn có các thao tác key, expiration, transaction và callback ở mức thấp. Chọn cấu trúc theo truy vấn cần thực hiện; đừng dùng một Redis hash cho mọi loại dữ liệu nếu value hoặc TTL độc lập là yêu cầu quan trọng.
+There are also key operations, expiration, transactions, and low-level callbacks. Choose the structure based on the queries you need to perform; do not use a single Redis hash for every kind of data if independent value storage or TTLs are important requirements.
 
-### 3.3. Ví dụ service reactive
+### 3.3. Reactive Service Example
 
-Giả sử ứng dụng lưu snapshot nhỏ của giỏ hàng trong Redis trong 15 phút:
+Suppose the application stores a small shopping cart snapshot in Redis for 15 minutes:
 
 ```java
 import java.time.Duration;
@@ -186,9 +186,9 @@ public class CartCacheService {
 }
 ```
 
-`CartSnapshot` là DTO của ứng dụng; serializer ở phần sau sẽ quyết định cách ghi/đọc object. Các phương thức trả về `Mono` để caller có thể ghép tiếp với logic nghiệp vụ. Không gọi `subscribe()` trong `save`, `find` hoặc `delete`; nếu tự subscribe ở service, lỗi có thể không quay về caller và request có thể kết thúc trước khi công việc hoàn tất.
+`CartSnapshot` is an application DTO; the serializer in the next section determines how the object is written and read. The methods return `Mono` so callers can compose them with business logic. Do not call `subscribe()` inside `save`, `find`, or `delete`; if you subscribe manually in the service, errors may not propagate to the caller and the request may complete before the work finishes.
 
-Controller WebFlux có thể trả trực tiếp publisher:
+A WebFlux controller can return the publisher directly:
 
 ```java
 @RestController
@@ -208,11 +208,11 @@ public class CartController {
 }
 ```
 
-Nếu Redis không có key, `opsForValue().get` trả `Mono.empty()`, không phát ra `null`. Dùng `switchIfEmpty` nếu cần fallback tới database hoặc trả 404. Reactive Streams không cho phép phát một phần tử `null`.
+If Redis does not have the key, `opsForValue().get` returns `Mono.empty()`, not a `null` emission. Use `switchIfEmpty` if you need to fall back to a database or return 404. Reactive Streams do not allow emitting a `null` element.
 
-### 3.4. Ghép các thao tác
+### 3.4. Composing Operations
 
-Có thể ghép nhiều thao tác Redis trong cùng pipeline:
+Multiple Redis operations can be composed in the same pipeline:
 
 ```java
 public Mono<CartSnapshot> findOrCreate(String cartId) {
@@ -222,41 +222,41 @@ public Mono<CartSnapshot> findOrCreate(String cartId) {
 }
 ```
 
-`Mono.defer` giúp trì hoãn việc tạo pipeline fallback đến lúc có subscription. `flatMap` ghép thao tác bất đồng bộ tiếp theo; `thenReturn` bỏ kết quả boolean của lệnh ghi và phát snapshot đã tải. Nếu có nhiều thao tác độc lập, có thể dùng `Mono.zip` hoặc `Mono.when`, nhưng cần hiểu rằng ghép reactive không tự tạo transaction Redis.
+`Mono.defer` defers creating the fallback pipeline until subscription time. `flatMap` chains the next asynchronous operation; `thenReturn` discards the boolean result of the write command and emits the loaded snapshot. When there are multiple independent operations, you can use `Mono.zip` or `Mono.when`, keeping in mind that reactive composition does not automatically create a Redis transaction.
 
-### 3.5. `execute` và callback mức thấp
+### 3.5. `execute` and Low-Level Callbacks
 
-Khi API cấp cao chưa hỗ trợ lệnh cần thiết, `ReactiveRedisOperations.execute(...)` cho phép chạy `ReactiveRedisCallback` trên reactive connection và trả `Flux<T>`. Template vẫn quản lý serialization và connection theo callback contract.
+When the high-level API does not support a required command, `ReactiveRedisOperations.execute(...)` lets you run a `ReactiveRedisCallback` on a reactive connection and returns `Flux<T>`. The template still manages serialization and the connection according to the callback contract.
 
-Không tự quản lý transaction bên trong callback và không gọi các phương thức vòng đời connection như `close()`. Nếu cần transaction Redis, hãy dùng cơ chế transaction phù hợp của Spring Data Redis và kiểm tra giới hạn của Redis transaction; không nhầm nó với transaction database phân tán.
+Do not manage transactions manually inside the callback and do not call connection lifecycle methods such as `close()`. If Redis transactions are needed, use Spring Data Redis's appropriate transaction mechanism and understand the limits of Redis transactions; do not confuse them with distributed database transactions.
 
 ## 4. `RedisSerializationContext`
 
-### 4.1. Serializer cho từng loại dữ liệu
+### 4.1. Serializers for Each Data Part
 
-`RedisSerializationContext<K,V>` mô tả cách serialize và deserialize các thành phần:
+`RedisSerializationContext<K,V>` describes how to serialize and deserialize each part:
 
-- Key: tên key Redis.
-- Value: giá trị được lưu dưới key.
-- Hash key: tên field bên trong Redis hash.
-- Hash value: giá trị của field trong hash.
-- String: serialization cho chuỗi dùng trong một số thao tác.
+- Key: the Redis key name.
+- Value: the value stored under the key.
+- Hash key: field names inside a Redis hash.
+- Hash value: values of fields in a hash.
+- String: string serialization used in certain operations.
 
-Mỗi vị trí có một `SerializationPair<T>`, gồm bộ đọc và bộ ghi tương ứng. Điều này quan trọng vì key thường nên là chuỗi dễ quan sát, trong khi value có thể là DTO JSON hoặc byte array. Không nhất thiết dùng cùng một serializer cho mọi vị trí.
+Each position has a `SerializationPair<T>`, consisting of a corresponding reader and writer. This matters because keys should usually be easily inspectable strings, whereas values may be JSON DTOs or byte arrays. You do not have to use the same serializer for every position.
 
-### 4.2. Context chuỗi có sẵn
+### 4.2. Built-in String Context
 
-Nếu cả key và value đều là chuỗi, dùng:
+If both keys and values are strings, use:
 
 ```java
 RedisSerializationContext<String, String> context = RedisSerializationContext.string();
 ```
 
-Hoặc dùng `ReactiveStringRedisTemplate`, vốn áp dụng string serialization mặc định. Khi dữ liệu là JSON string do ứng dụng tự chuyển đổi, cần thống nhất ai chịu trách nhiệm parse JSON để tránh serialize JSON hai lần.
+Or use `ReactiveStringRedisTemplate`, which applies string serialization by default. When data is a JSON string converted by the application itself, agree on who is responsible for JSON parsing to avoid double-serializing JSON.
 
-### 4.3. Context cho DTO
+### 4.3. Context for DTOs
 
-Với DTO, có thể tạo `RedisSerializationContext` riêng. Ví dụ dưới đây dùng một `RedisSerializer<CartSnapshot>` tùy chỉnh:
+For DTOs, you can create a dedicated `RedisSerializationContext`. The example below uses a custom `RedisSerializer<CartSnapshot>`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -292,13 +292,13 @@ public class CartRedisTemplateConfiguration {
 }
 ```
 
-Template này chỉ định rõ kiểu value là `CartSnapshot`. Nếu cần hash có nhiều kiểu field value khác nhau, nên dùng một template/serialization context phù hợp với mô hình đó thay vì ép mọi giá trị vào một serializer sai kiểu.
+This template explicitly fixes the value type as `CartSnapshot`. If you need a hash with multiple different field value types, use a template/serialization context tailored to that model rather than forcing every value into a single mismatched serializer.
 
-## 5. Viết một serializer JSON có kiểu rõ ràng
+## 5. Writing a Strongly Typed JSON Serializer
 
-### 5.1. DTO ổn định
+### 5.1. Stable DTO
 
-Ví dụ DTO đơn giản:
+Simple DTO example:
 
 ```java
 public class CartSnapshot {
@@ -332,9 +332,9 @@ public class CartSnapshot {
 }
 ```
 
-DTO không chứa entity, service, repository hoặc object phụ thuộc vòng đời request. Nó có cấu trúc nhỏ và có thể được giữ tương thích giữa các phiên bản ứng dụng.
+The DTO contains no entities, services, repositories, or request-lifecycle-dependent objects. It has a small structure and can stay compatible across application versions.
 
-### 5.2. Cài đặt `RedisSerializer`
+### 5.2. Implementing `RedisSerializer`
 
 ```java
 import java.io.IOException;
@@ -382,44 +382,44 @@ public class CartSnapshotRedisSerializer implements RedisSerializer<CartSnapshot
 }
 ```
 
-Serializer này dùng kiểu đích cố định nên không cần lấy tên class từ payload. Nó cũng dùng bản sao `ObjectMapper` để cấu hình cho dữ liệu Redis mà không làm thay đổi mapper dùng cho HTTP JSON. Trong dự án thực tế, cần xác minh constructor, module Jackson và cách xử lý field thiếu theo phiên bản Jackson/Spring Data Redis đang dùng.
+This serializer uses a fixed target type, so it does not need to read a class name from the payload. It also uses a copy of `ObjectMapper` so it can be configured for Redis data without mutating the mapper used for HTTP JSON. In a real project, verify constructors, Jackson modules, and missing-field handling according to your Jackson and Spring Data Redis versions.
 
-### 5.3. Lựa chọn serializer
+### 5.3. Choosing a Serializer
 
-| Serializer | Đặc điểm | Khi nên dùng |
+| Serializer | Characteristics | When to Use |
 |---|---|---|
-| `StringRedisSerializer` | Chuyển chuỗi thành UTF-8 bytes | Key, text, JSON string do ứng dụng tự quản lý |
-| `JdkSerializationRedisSerializer` | Dùng Java native serialization | Chỉ khi cần tương thích với dữ liệu Java serialization hiện có và kiểm soát chặt classpath |
-| Jackson JSON serializer | Lưu JSON, dễ quan sát và có thể tiến hóa schema | DTO có hợp đồng rõ ràng, cần tương thích giữa phiên bản |
-| Serializer tự viết | Kiểm soát hoàn toàn format và kiểu đích | Giao thức dữ liệu chuyên biệt hoặc cần migration có kiểm soát |
-| Byte array/ByteBuffer | Không tự chuyển đổi thành object nghiệp vụ | Khi ứng dụng đã quản lý format nhị phân riêng |
+| `StringRedisSerializer` | Converts strings to UTF-8 bytes | Keys, text, application-managed JSON strings |
+| `JdkSerializationRedisSerializer` | Uses Java native serialization | Only when compatibility with existing Java-serialized data is needed and the classpath is tightly controlled |
+| Jackson JSON serializer | Stores JSON, easy to inspect and supports schema evolution | DTOs with clear contracts requiring cross-version compatibility |
+| Custom serializer | Full control over format and target types | Specialized data protocols or controlled migrations |
+| Byte array/ByteBuffer | Does not automatically convert to business objects | When the application already manages its own binary format |
 
-Spring Data Redis cung cấp nhiều serializer trong package `org.springframework.data.redis.serializer`. `RedisSerializer` thường làm việc với `byte[]`; reactive serialization context còn biểu diễn các cặp reader/writer cho dữ liệu reactive. <Link url="https://docs.spring.io/spring-data/redis/reference/redis/template.html" title="Spring Data Redis: serialization và template" />
+Spring Data Redis provides several serializers in the `org.springframework.data.redis.serializer` package. `RedisSerializer` typically operates on `byte[]`; the reactive serialization context also represents reader/writer pairs for reactive data. <Link url="https://docs.spring.io/spring-data/redis/reference/redis/template.html" title="Spring Data Redis: serialization and templates" />
 
-### 5.4. Key và value không nên dùng chung một định dạng tùy tiện
+### 5.4. Keys and Values Should Not Arbitrarily Share One Format
 
-Key thường nên là chuỗi dễ đọc như `portal:cart:cart-204`, giúp vận hành và chẩn đoán dễ hơn. Nếu dùng JDK Serialization cho key, `redis-cli` sẽ hiển thị byte không đọc được và công cụ quan sát khó sử dụng. Value có thể dùng JSON hoặc định dạng nhị phân tùy yêu cầu.
+Keys should usually be human-readable strings like `portal:cart:cart-204`, which makes operations and diagnostics easier. Using JDK serialization for keys causes `redis-cli` to display unreadable bytes and hinders observability tools. Values can use JSON or a binary format depending on requirements.
 
-Hash key cũng thường nên là chuỗi field ổn định như `cartId`, `itemCount`. Hash value cần serializer tương thích với từng kiểu giá trị. Việc chọn serializer riêng cho key, value, hash key và hash value giúp định dạng lưu trữ minh bạch hơn.
+Hash keys should also usually be stable field strings such as `cartId` and `itemCount`. Hash values need a serializer compatible with each value type. Choosing separate serializers for keys, values, hash keys, and hash values keeps the storage format transparent.
 
-## 6. Reactive Redis và Spring Session WebFlux
+## 6. Reactive Redis and Spring Session WebFlux
 
-### 6.1. Dùng `WebSession`, không dùng `HttpSession`
+### 6.1. Use `WebSession`, Not `HttpSession`
 
-Ứng dụng Spring WebFlux sử dụng `org.springframework.web.server.WebSession`. Đây là API session dành cho reactive web stack. Spring Session tích hợp bằng cách cung cấp `WebSessionManager` backed by `ReactiveSessionRepository`, giúp nhiều instance dùng chung trạng thái phiên mà không phụ thuộc vào bộ nhớ của một server.
+Spring WebFlux applications use `org.springframework.web.server.WebSession`. This is the session API for the reactive web stack. Spring Session integrates by providing a `WebSessionManager` backed by `ReactiveSessionRepository`, allowing multiple instances to share session state without relying on a single server's memory.
 
-Trong mô hình này:
+In this model:
 
-- WebFlux quản lý `WebSession` trong request reactive.
-- Spring Session cung cấp `ReactiveSessionRepository`.
-- `ReactiveRedisSessionRepository` lưu phiên qua `ReactiveRedisOperations`.
-- `ReactiveRedisConnectionFactory` cung cấp kết nối Redis reactive.
+- WebFlux manages `WebSession` within reactive requests.
+- Spring Session provides `ReactiveSessionRepository`.
+- `ReactiveRedisSessionRepository` stores sessions via `ReactiveRedisOperations`.
+- `ReactiveRedisConnectionFactory` provides reactive Redis connections.
 
-Đừng đưa `HttpSession` hoặc `SessionRepositoryFilter` của Servlet vào ứng dụng WebFlux thuần. Đó là hai tích hợp khác nhau: Servlet dùng `HttpSession`/`SessionRepositoryFilter`; WebFlux dùng `WebSession`/`WebSessionManager`.
+Do not bring Servlet's `HttpSession` or `SessionRepositoryFilter` into a pure WebFlux application. Those are two different integrations: Servlet uses `HttpSession`/`SessionRepositoryFilter`; WebFlux uses `WebSession`/`WebSessionManager`.
 
-### 6.2. Cấu hình bằng `@EnableRedisWebSession`
+### 6.2. Configuring with `@EnableRedisWebSession`
 
-Ví dụ cấu hình reactive Spring Session:
+Reactive Spring Session configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -442,17 +442,17 @@ public class ReactiveWebSessionConfiguration {
 }
 ```
 
-`@EnableRedisWebSession` tạo `WebSessionManager` backed by Redis và cần một `ReactiveRedisConnectionFactory`. `maxInactiveIntervalInSeconds` đặt timeout mặc định 30 phút; `redisNamespace` tách key của ứng dụng khỏi namespace của ứng dụng khác. <Link url="https://docs.spring.io/spring-session/reference/web-session.html" title="Spring Session WebSession Integration" />
+`@EnableRedisWebSession` creates a `WebSessionManager` backed by Redis and requires a `ReactiveRedisConnectionFactory`. `maxInactiveIntervalInSeconds` sets a default 30-minute timeout; `redisNamespace` separates this application's keys from other applications' namespaces. <Link url="https://docs.spring.io/spring-session/reference/web-session.html" title="Spring Session WebSession Integration" />
 
-Nếu dùng Spring Boot starter cho Spring Session Redis trong ứng dụng reactive, auto-configuration có thể thay thế nhu cầu khai báo annotation thủ công. Chọn một cơ chế cấu hình rõ ràng và kiểm tra auto-configuration đã back off khi khai báo `@EnableRedisWebSession`.
+If using the Spring Boot starter for Spring Session Redis in a reactive application, auto-configuration may replace the need for manual annotation configuration. Choose one explicit configuration mechanism and verify that auto-configuration backs off when declaring `@EnableRedisWebSession`.
 
-### 6.3. Cấu hình serializer cho Spring Session
+### 6.3. Configuring a Serializer for Spring Session
 
-Serializer của `ReactiveRedisTemplate<String, CartSnapshot>` ở phần trước chỉ áp dụng cho template cache nghiệp vụ đó. Nó không tự động có nghĩa repository session dùng cùng template hoặc cùng kiểu dữ liệu.
+The serializer on `ReactiveRedisTemplate<String, CartSnapshot>` earlier only applies to that business cache template. It does not automatically mean the session repository uses the same template or the same data types.
 
-Để tùy chỉnh serializer thuộc tính của Spring Session Redis, cung cấp bean `RedisSerializer<Object>` có tên chính xác `springSessionDefaultRedisSerializer`. Cấu hình reactive `RedisWebSessionConfiguration` sử dụng bean này làm serializer mặc định của repository session khi có mặt.
+To customize the Spring Session Redis attribute serializer, provide a `RedisSerializer<Object>` bean named exactly `springSessionDefaultRedisSerializer`. The reactive `RedisWebSessionConfiguration` uses this bean as the session repository's default serializer when present.
 
-Ví dụ với Jackson serializer:
+Example with a Jackson serializer:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -471,53 +471,53 @@ public class SpringSessionSerializationConfiguration {
 }
 ```
 
-Tên bean là một phần của hợp đồng cấu hình. Nếu dùng tên khác, Spring Session có thể tiếp tục dùng serializer mặc định. Với ứng dụng lưu `SecurityContext`, custom `UserDetails` hoặc các kiểu đặc biệt, cần đăng ký Jackson module/deserializer tương ứng của Spring Security theo phiên bản đang dùng. Tài liệu Spring Session mô tả bean serializer và yêu cầu tên này cho Redis session. <Link url="https://docs.spring.io/spring-session/reference/configuration/redis.html" title="Spring Session Redis: JSON serialization" />
+The bean name is part of the configuration contract. If a different name is used, Spring Session may continue using the default serializer. For applications storing `SecurityContext`, custom `UserDetails`, or specialized types, register the corresponding Spring Security Jackson modules/deserializers for your version. The Spring Session documentation describes this serializer bean and its required name for Redis sessions. <Link url="https://docs.spring.io/spring-session/reference/configuration/redis.html" title="Spring Session Redis: JSON serialization" />
 
-Lưu ý: tên class Jackson serializer có thể thay đổi theo thế hệ Spring Data Redis/Jackson. Hãy dùng serializer tương thích với BOM của dự án. Không bật polymorphic default typing không giới hạn chỉ để giải mã mọi kiểu object.
+Note: Jackson serializer class names can change across Spring Data Redis/Jackson generations. Use a serializer compatible with your project's BOM. Do not enable unrestricted polymorphic default typing just to deserialize arbitrary object types.
 
-### 6.4. Repository reactive không phải `ReactiveRedisOperations` của ứng dụng
+### 6.4. The Reactive Repository Is Not the Application's `ReactiveRedisOperations`
 
-`ReactiveRedisSessionRepository` là repository session chuyên dụng được xây dựng trên `ReactiveRedisOperations`. Nó quản lý schema key, session ID, timeout và thuộc tính session theo quy tắc của Spring Session.
+`ReactiveRedisSessionRepository` is a specialized session repository built on `ReactiveRedisOperations`. It manages key schemas, session IDs, timeouts, and session attributes according to Spring Session's rules.
 
-`ReactiveRedisTemplate` mà ứng dụng tự tạo thường phục vụ cache hoặc dữ liệu nghiệp vụ. Dùng chung Redis server là bình thường, nhưng nên tách namespace và serializer để tránh ghi đè dữ liệu session. Không tự ghi key vào namespace nội bộ của Spring Session nếu không tuân theo format và vòng đời mà repository mong đợi.
+A `ReactiveRedisTemplate` created by the application typically serves caches or business data. Sharing the same Redis server is normal, but separate namespaces and serializers to avoid overwriting session data. Do not manually write keys into Spring Session's internal namespace unless following the exact format and lifecycle the repository expects.
 
-## 7. Save mode và thời điểm ghi
+## 7. Save Mode and Write Timing
 
-### 7.1. Reactive pipeline không đồng nghĩa ghi ngay
+### 7.1. A Reactive Pipeline Does Not Mean Immediate Writing
 
-Một lệnh Redis chỉ thực thi khi reactive publisher được subscribe. Với Spring Session WebFlux, `WebSessionManager` phối hợp với `ReactiveSessionRepository` để lưu thay đổi của phiên trong vòng đời request. Vì vậy, cần phân biệt:
+A Redis command executes only when the reactive publisher is subscribed to. With Spring Session WebFlux, `WebSessionManager` coordinates with `ReactiveSessionRepository` to save session changes during the request lifecycle. Therefore, distinguish between:
 
-- Khi ứng dụng tạo pipeline reactive.
-- Khi pipeline được subscribe và lệnh thực sự chạy.
-- Khi session repository ghi thay đổi vào Redis ở bước lưu phiên.
+- When the application builds the reactive pipeline.
+- When the pipeline is subscribed to and commands actually run.
+- When the session repository writes changes to Redis during the session save step.
 
-`ReactiveRedisSessionRepository` tạo session có thể theo dõi thay đổi và tối ưu bằng cách chỉ ghi phần dữ liệu cần cập nhật. Điều này giảm lượng dữ liệu ghi khi thuộc tính được đọc nhiều lần nhưng chỉ thay đổi một lần.
+Sessions created by `ReactiveRedisSessionRepository` can track changes and optimize by writing only the data that needs updating. This reduces write volume when attributes are read many times but modified only once.
 
 ### 7.2. `SaveMode`
 
-Reactive Redis WebSession cung cấp `SaveMode` để xác định thuộc tính nào được ghi khi session được lưu:
+Reactive Redis WebSession provides `SaveMode` to determine which attributes are written when a session is saved:
 
-| Chế độ | Hành vi tổng quát | Đánh đổi |
+| Mode | General Behavior | Trade-off |
 |---|---|---|
-| `ON_SET_ATTRIBUTE` | Chỉ ghi các thuộc tính được đặt hoặc thay đổi | Mặc định phù hợp với phần lớn ứng dụng; giảm ghi dữ liệu không đổi |
-| `ON_GET_ATTRIBUTE` | Ghi cả thuộc tính được đọc và được thay đổi | Có thể cần khi ứng dụng mutate object mutable sau khi đọc mà không gọi lại `setAttribute` |
-| `ALWAYS` | Ghi tất cả thuộc tính session | Dễ hiểu nhưng có thể tăng lượng dữ liệu và chi phí ghi |
+| `ON_SET_ATTRIBUTE` | Writes only attributes that were set or modified | Default suitable for most applications; reduces writing unchanged data |
+| `ON_GET_ATTRIBUTE` | Writes both read and modified attributes | May be needed when the app mutates mutable objects after reading without calling `setAttribute` again |
+| `ALWAYS` | Writes all session attributes | Easy to reason about, but can increase payload size and write overhead |
 
-`@EnableRedisWebSession` có thuộc tính `saveMode`; mặc định là `ON_SET_ATTRIBUTE`. Có thể cấu hình qua annotation hoặc tùy chỉnh `ReactiveRedisSessionRepository` theo API của phiên bản đang dùng. <Link url="https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/data/redis/config/annotation/web/server/EnableRedisWebSession.html" title="EnableRedisWebSession và SaveMode" />
+`@EnableRedisWebSession` has a `saveMode` attribute; the default is `ON_SET_ATTRIBUTE`. It can be configured via the annotation or by customizing `ReactiveRedisSessionRepository` per your version's API. <Link url="https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/data/redis/config/annotation/web/server/EnableRedisWebSession.html" title="EnableRedisWebSession and SaveMode" />
 
-Với `ON_SET_ATTRIBUTE`, nếu lấy một object mutable từ session rồi thay đổi field bên trong mà không gọi lại `session.setAttribute(...)`, repository có thể không nhận biết thay đổi đó. Có thể dùng object bất biến, đặt lại thuộc tính sau khi sửa hoặc chọn save mode phù hợp. Không chọn `ALWAYS` chỉ để che giấu một mô hình cập nhật session không rõ ràng.
+With `ON_SET_ATTRIBUTE`, if you retrieve a mutable object from the session and mutate fields inside it without calling `session.setAttribute(...)` again, the repository may not detect that change. You can use immutable objects, re-set the attribute after editing, or choose an appropriate save mode. Do not choose `ALWAYS` merely to hide an unclear session-update pattern.
 
-`SaveMode` quyết định phạm vi thuộc tính được ghi lại; nó không phải chế độ flush tức thời. Reactive Redis WebSession không cung cấp cùng `FlushMode.ON_SAVE`/`IMMEDIATE` như một số cấu hình Servlet Redis. Đừng sao chép cấu hình flush của Servlet repository sang reactive repository nếu API reactive không có thuộc tính đó.
+`SaveMode` determines the scope of attributes written; it is not an immediate flush mode. Reactive Redis WebSession does not provide the same `FlushMode.ON_SAVE`/`IMMEDIATE` options found in some Servlet Redis configurations. Do not copy Servlet repository flush settings to a reactive repository if the reactive API lacks that attribute.
 
-Không coi save mode là transaction nghiệp vụ hoặc cơ chế optimistic locking. Nếu nhiều request cùng cập nhật giỏ hàng hoặc quy trình thanh toán, hãy thiết kế tính nhất quán ở tầng dữ liệu nghiệp vụ.
+Do not treat save mode as a business transaction or an optimistic locking mechanism. If multiple requests concurrently update a cart or checkout flow, design consistency at the business data layer.
 
-## 8. Xử lý lỗi reactive
+## 8. Reactive Error Handling
 
-### 8.1. Không nuốt lỗi Redis
+### 8.1. Do Not Swallow Redis Errors
 
-Các lỗi kết nối, timeout, authentication hoặc serialization sẽ được biểu diễn thành error signal trong `Mono`/`Flux`. Dùng `onErrorMap`, `onErrorResume` hoặc exception handler ở ranh giới phù hợp để chuyển thành lỗi ứng dụng có ý nghĩa.
+Connection, timeout, authentication, or serialization errors are represented as error signals in `Mono`/`Flux`. Use `onErrorMap`, `onErrorResume`, or an exception handler at an appropriate boundary to translate them into meaningful application errors.
 
-Ví dụ fallback cho cache không bắt buộc:
+Fallback example for an optional cache:
 
 ```java
 public Mono<CartSnapshot> findCart(String cartId) {
@@ -526,11 +526,11 @@ public Mono<CartSnapshot> findCart(String cartId) {
 }
 ```
 
-Ví dụ này chỉ phù hợp khi Redis là cache và database là nguồn dữ liệu chính. Nếu Redis là kho session xác thực, không được coi lỗi Redis như session không tồn tại rồi âm thầm cấp một trạng thái xác thực mặc định. Với session, lỗi kho dữ liệu phải được xử lý theo hướng fail-safe và được quan sát rõ ràng.
+This example is only appropriate when Redis is a cache and the database is the primary source of truth. If Redis is the authentication session store, never treat a Redis error like a missing session and silently grant a default authenticated state. For sessions, store errors must fail safely and be clearly observable.
 
-### 8.2. Retry có điều kiện
+### 8.2. Conditional Retries
 
-Có thể dùng retry có giới hạn cho lỗi kết nối tạm thời:
+Bounded retries can be used for transient connection errors:
 
 ```java
 return redis.opsForValue().get(key)
@@ -538,32 +538,32 @@ return redis.opsForValue().get(key)
         .filter(this::isTransientRedisFailure));
 ```
 
-Không retry vô hạn và không retry mọi lỗi. Lỗi authentication, sai serializer hoặc dữ liệu hỏng thường không tự biến mất khi thử lại. Với lệnh ghi, cần xem thao tác có idempotent không trước khi retry; một số lệnh tăng counter hoặc append list có thể tạo tác dụng lặp.
+Do not retry infinitely and do not retry every error. Authentication failures, wrong serializers, or corrupt data usually do not resolve on retry. For write commands, check whether the operation is idempotent before retrying; some commands such as incrementing counters or appending to lists can cause duplicate effects.
 
-### 8.3. Timeout và cancellation
+### 8.3. Timeouts and Cancellation
 
-Có thể đặt timeout cho pipeline:
+Timeouts can be applied to a pipeline:
 
 ```java
 return redis.opsForValue().get(key)
     .timeout(Duration.ofSeconds(2));
 ```
 
-Khi client hủy request hoặc timeout, publisher có thể bị cancel. Không nên dựa vào một lệnh reactive chưa hoàn tất để thực hiện side effect bắt buộc. Với công việc cần bảo đảm thực hiện, dùng cơ chế hàng đợi hoặc transaction/outbox bền vững phù hợp.
+When a client cancels a request or a timeout occurs, the publisher may be cancelled. Do not rely on an incomplete reactive command to execute mandatory side effects. For work that must be guaranteed to run, use a durable queue or transactional/outbox mechanism.
 
-### 8.4. Tránh `.block()` và `.subscribe()` trong service
+### 8.4. Avoid `.block()` and `.subscribe()` in Services
 
-Hai mẫu sau cần tránh trong request path:
+Avoid these two patterns on the request path:
 
 ```java
-// Sai: chặn thread đang xử lý reactive request.
+// Wrong: blocks the thread processing the reactive request.
 CartSnapshot snapshot = redis.opsForValue().get(key).block();
 
-// Sai: tách việc thực thi khỏi pipeline và mất khả năng truyền lỗi về caller.
+// Wrong: detaches execution from the pipeline and loses error propagation to the caller.
 redis.opsForValue().delete(key).subscribe();
 ```
 
-Thay bằng cách trả publisher:
+Instead, return the publisher:
 
 ```java
 public Mono<Boolean> deleteCart(String key) {
@@ -571,37 +571,37 @@ public Mono<Boolean> deleteCart(String key) {
 }
 ```
 
-Chỉ subscribe ở ranh giới ứng dụng được thiết kế để sở hữu vòng đời subscription, ví dụ một worker hoặc scheduler có quản lý. Controller WebFlux không cần tự subscribe publisher trả về.
+Subscribe only at an application boundary designed to own the subscription lifecycle, such as a managed worker or scheduler. WebFlux controllers should never manually subscribe to the publishers they return.
 
-## 9. Bảo mật và tương thích serializer
+## 9. Security and Serializer Compatibility
 
-### 9.1. Không tin dữ liệu Redis tuyệt đối
+### 9.1. Do Not Blindly Trust Redis Data
 
-Redis thường nằm trong mạng nội bộ nhưng vẫn cần được bảo vệ bằng ACL, authentication, TLS và network segmentation. Nếu kẻ tấn công có thể ghi payload vào Redis, serializer có thể nhận dữ liệu không đáng tin cậy.
+Redis typically resides on an internal network, yet it still requires protection via ACLs, authentication, TLS, and network segmentation. If an attacker can write payloads into Redis, serializers may receive untrusted data.
 
-Java native serialization có rủi ro khi giải mã payload không tin cậy, đặc biệt khi classpath có gadget classes. Spring Data Redis khuyến nghị cân nhắc định dạng khác như JSON thay vì native Java serialization cho môi trường không tin cậy. JSON cũng cần kiểm soát type metadata và không bật polymorphic typing quá rộng. <Link url="https://docs.spring.io/spring-data/redis/reference/redis/template.html" title="Spring Data Redis serialization security guidance" />
+Java native serialization carries risks when deserializing untrusted payloads, especially when gadget classes exist on the classpath. Spring Data Redis recommends considering other formats such as JSON instead of native Java serialization in untrusted environments. JSON also requires controlling type metadata and avoiding overly broad polymorphic typing. <Link url="https://docs.spring.io/spring-data/redis/reference/redis/template.html" title="Spring Data Redis serialization security guidance" />
 
-### 9.2. Tương thích giữa các instance
+### 9.2. Compatibility Across Instances
 
-Trong cụm nhiều node, mọi instance cần dùng định dạng tương thích:
+In a multi-node cluster, all instances must use compatible formats:
 
-- Cùng serializer hoặc reader có thể giải mã format đang tồn tại.
-- Cùng key prefix và namespace.
-- Cùng schema DTO và cách xử lý field thiếu.
-- Cùng quy tắc type metadata nếu JSON polymorphic được dùng.
-- Cùng cấu hình Spring Security modules nếu session chứa SecurityContext.
+- The same serializer or a reader capable of decoding existing formats.
+- The same key prefix and namespace.
+- The same DTO schema and missing-field handling.
+- The same type metadata rules if JSON polymorphism is used.
+- The same Spring Security module configuration if sessions store `SecurityContext`.
 
-Khi thay serializer, hãy triển khai reader tương thích trước writer mới. Có thể giữ serializer cũ trong giai đoạn chuyển tiếp, dùng version marker hoặc namespace mới, và chỉ bỏ hỗ trợ format cũ sau khi session cũ hết hạn.
+When changing serializers, deploy a compatible reader before the new writer. You can retain the old serializer during a transition period, use a version marker or new namespace, and drop support for the old format only after old sessions expire.
 
-### 9.3. Không dùng một serializer cho mọi dữ liệu nếu hợp đồng khác nhau
+### 9.3. Do Not Reuse One Serializer Across Different Data Contracts
 
-Cache giỏ hàng, dữ liệu session và message Pub/Sub có thể có schema và thời hạn khác nhau. Dùng serializer riêng theo template hoặc repository giúp thay đổi một loại dữ liệu không làm hỏng loại còn lại. Tách namespace theo ứng dụng và mục đích để giảm nguy cơ xung đột key.
+Cart caches, session data, and Pub/Sub messages may have different schemas and lifetimes. Using separate serializers per template or repository ensures changing one data type does not break the others. Separate namespaces by application and purpose to reduce key collision risks.
 
-## 10. Kiểm thử reactive Redis
+## 10. Testing Reactive Redis
 
-### 10.1. Kiểm thử serializer round-trip
+### 10.1. Testing Serializer Round-Trips
 
-Kiểm tra serializer độc lập trước:
+Test the serializer independently first:
 
 ```java
 @Test
@@ -616,11 +616,11 @@ void serializesAndDeserializesCartSnapshot() {
 }
 ```
 
-Ngoài round-trip, cần kiểm thử field thiếu, field không biết, payload hỏng và dữ liệu được ghi bởi phiên bản DTO cũ. Không chỉ kiểm tra serializer ghi và đọc cùng một phiên bản vì điều đó không phát hiện lỗi rolling deployment.
+Beyond round-trips, test missing fields, unknown fields, malformed payloads, and data written by older DTO versions. Do not only test serializing and deserializing the exact same version, as that misses rolling-deployment failures.
 
-### 10.2. Kiểm thử template bằng StepVerifier
+### 10.2. Testing Templates with StepVerifier
 
-Ví dụ:
+Example:
 
 ```java
 StepVerifier.create(cartCacheService.save("cart-204", new CartSnapshot("cart-204", 3)))
@@ -632,65 +632,65 @@ StepVerifier.create(cartCacheService.find("cart-204"))
     .verifyComplete();
 ```
 
-Test này cần Redis test instance thật hoặc container được khởi tạo cho test. Dùng namespace riêng và dọn dữ liệu sau khi chạy để tránh test ảnh hưởng lẫn nhau.
+This test requires a real Redis test instance or a container started for tests. Use an isolated namespace and clean up data after runs so tests do not interfere with one another.
 
-### 10.3. Kiểm thử Spring Session WebFlux
+### 10.3. Testing Spring Session WebFlux
 
-Với `@EnableRedisWebSession` hoặc Boot auto-configuration, kiểm thử:
+With `@EnableRedisWebSession` or Boot auto-configuration, test:
 
-1. Request đầu tiên tạo `WebSession` và response gửi cookie session ID.
-2. Request tiếp theo dùng cookie đọc được thuộc tính đã lưu.
-3. Request chuyển sang instance khác vẫn đọc được session từ Redis dùng chung.
-4. Session hết hạn theo inactivity timeout và request tiếp theo không còn được xác thực.
-5. Logout/invalidate xóa session trong repository.
-6. Lỗi Redis hoặc deserialize không làm ứng dụng cấp quyền dựa trên session không thể xác minh.
+1. The first request creates a `WebSession` and the response sends a session ID cookie.
+2. The next request using the cookie reads the stored attributes.
+3. A request routed to another instance still reads the session from shared Redis.
+4. The session expires after the inactivity timeout and subsequent requests are no longer authenticated.
+5. Logout/invalidation removes the session from the repository.
+6. Redis or deserialization errors never cause the app to grant access based on an unverifiable session.
 
-Kiểm tra response và repository sau khi request hoàn tất; không gọi `.block()` trong ứng dụng chỉ để chờ test. Trong test, dùng `WebTestClient`, `StepVerifier` hoặc công cụ reactive test phù hợp.
+Inspect the response and repository after the request completes; do not call `.block()` in application code just to wait in tests. In tests, use `WebTestClient`, `StepVerifier`, or appropriate reactive test tools.
 
-### 10.4. Kiểm thử tải và hủy request
+### 10.4. Load and Cancellation Testing
 
-Kiểm thử thêm các tình huống nhiều request đồng thời dùng cùng session, Redis chậm, mất kết nối, timeout, cancellation và pool cạn kết nối. Quan sát event-loop thread để phát hiện lệnh blocking. Đo p95/p99 latency, tỷ lệ lỗi, số connection và thời gian serialize/deserialize.
+Also test scenarios with concurrent requests sharing the same session, slow Redis, connection drops, timeouts, cancellations, and connection pool exhaustion. Monitor event-loop threads to catch blocking calls. Measure p95/p99 latency, error rates, connection counts, and serialization/deserialization time.
 
-## 11. Vận hành và chẩn đoán
+## 11. Operations and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Request WebFlux bị chậm dù Redis nhanh | Có `.block()`, lệnh blocking hoặc xử lý CPU nặng trên event loop | Kiểm tra thread dump, Reactor hooks và code request path |
-| Không kết nối được Redis | Sai host/port, credential, TLS, firewall hoặc topology | Kiểm tra factory, health indicator và log kết nối đã che secret |
-| Đọc value lỗi deserialize | Serializer khác nhau giữa node, class không có hoặc JSON không tương thích | Kiểm tra template context, payload version và classpath |
-| Key Redis không đọc được bằng redis-cli | Key dùng Java serialization thay vì String serializer | Kiểm tra key serializer; ưu tiên key dạng chuỗi dễ quan sát |
-| `Mono.empty()` bị hiểu là lỗi | Key không tồn tại và API không phát phần tử | Dùng `switchIfEmpty` hoặc xử lý cache miss rõ ràng |
-| Session không được lưu | Pipeline chưa được subscribe hoặc WebSession chưa commit | Kiểm tra response lifecycle và repository integration |
-| Session khác nhau giữa các node | Namespace, serializer hoặc timeout không đồng nhất | So sánh cấu hình runtime của các instance |
-| Redis connection tăng bất thường | Tạo nhiều factory/template hoặc quản lý connection sai | Dùng bean singleton, để template quản lý connection và kiểm tra pool |
-| Retry tạo dữ liệu trùng | Retry lệnh ghi không idempotent | Xem lại semantics của lệnh, idempotency key và retry filter |
-| Serialization tốn CPU | DTO lớn, object graph sâu hoặc JSON mapper cấu hình nặng | Giảm dữ liệu session, đo serializer và cache cấu hình phù hợp |
+| WebFlux requests slow despite fast Redis | `.block()`, blocking commands, or heavy CPU work on the event loop | Check thread dumps, Reactor hooks, and request-path code |
+| Cannot connect to Redis | Wrong host/port, credentials, TLS, firewall, or topology | Check factory, health indicators, and secret-redacted connection logs |
+| Deserialization errors on read | Mismatched serializers across nodes, missing classes, or incompatible JSON | Check template context, payload version, and classpath |
+| Redis keys unreadable in redis-cli | Keys use Java serialization instead of String serializer | Check key serializer; prefer human-readable string keys |
+| `Mono.empty()` treated as an error | Key does not exist and API emits no elements | Use `switchIfEmpty` or handle cache misses explicitly |
+| Session not saved | Pipeline never subscribed to or `WebSession` not committed | Check response lifecycle and repository integration |
+| Sessions differ across nodes | Inconsistent namespace, serializer, or timeout | Compare runtime configuration across instances |
+| Redis connections grow abnormally | Creating multiple factories/templates or mishandling connections | Use singleton beans, let templates manage connections, and check pooling |
+| Retries produce duplicate data | Retrying non-idempotent write commands | Review command semantics, idempotency keys, and retry filters |
+| High CPU usage during serialization | Large DTOs, deep object graphs, or heavy JSON mapper config | Trim session data, profile serializers, and cache appropriate configuration |
 
-Theo dõi latency Redis, connection pool, timeout, error rate, số session đang hoạt động, kích thước payload và lỗi deserialize. Không ghi session ID, access token hoặc toàn bộ session attribute vào log. Nếu dùng Redis Cluster, theo dõi topology và lỗi redirect; nếu dùng TLS, theo dõi chứng thư và thời gian handshake.
+Monitor Redis latency, connection pools, timeouts, error rates, active session counts, payload sizes, and deserialization errors. Do not log session IDs, access tokens, or full session attributes. If using Redis Cluster, monitor topology and redirect errors; if using TLS, monitor certificates and handshake times.
 
-## 12. Quy trình chọn cấu hình
+## 12. Configuration Selection Workflow
 
-Khi thiết kế truy cập Redis reactive cho Spring Session và WebFlux, hãy thực hiện theo thứ tự:
+When designing reactive Redis access for Spring Session and WebFlux, follow this order:
 
-1. Xác nhận ứng dụng chạy WebFlux reactive hay Servlet; WebFlux dùng `WebSession`, Servlet dùng `HttpSession`.
-2. Chọn Lettuce và cấu hình một `ReactiveRedisConnectionFactory` dùng chung.
-3. Dùng `ReactiveRedisTemplate` hoặc `ReactiveStringRedisTemplate` cho dữ liệu ứng dụng; inject qua `ReactiveRedisOperations` để code ít phụ thuộc implementation.
-4. Chọn serializer riêng cho key, value, hash key và hash value trong `RedisSerializationContext`.
-5. Dùng DTO nhỏ, ổn định; ưu tiên JSON có schema rõ ràng và kiểm soát type metadata.
-6. Nếu lưu WebSession, bật Spring Session reactive qua `@EnableRedisWebSession` hoặc Boot auto-configuration.
-7. Nếu tùy chỉnh session serializer, dùng bean `springSessionDefaultRedisSerializer` đúng tên và kiểm thử với SecurityContext nếu có.
-8. Giữ toàn bộ request path non-blocking; không `.block()` hoặc tự `subscribe()` trong service/controller.
-9. Kiểm thử serializer round-trip, cache miss, timeout, logout, lỗi Redis và request chuyển giữa nhiều instance.
-10. Khi thay schema hoặc serializer, triển khai reader tương thích trước writer mới và theo dõi lỗi deserialize trong thời gian chuyển tiếp.
+1. Confirm whether the application runs WebFlux reactive or Servlet; WebFlux uses `WebSession`, Servlet uses `HttpSession`.
+2. Choose Lettuce and configure a shared `ReactiveRedisConnectionFactory`.
+3. Use `ReactiveRedisTemplate` or `ReactiveStringRedisTemplate` for application data; inject via `ReactiveRedisOperations` to minimize implementation coupling.
+4. Choose separate serializers for keys, values, hash keys, and hash values in `RedisSerializationContext`.
+5. Keep DTOs small and stable; prefer JSON with explicit schemas and controlled type metadata.
+6. When storing `WebSession`, enable Spring Session reactive via `@EnableRedisWebSession` or Boot auto-configuration.
+7. If customizing the session serializer, use a bean named exactly `springSessionDefaultRedisSerializer` and test with `SecurityContext` if present.
+8. Keep the entire request path non-blocking; never `.block()` or manually `subscribe()` in services or controllers.
+9. Test serializer round-trips, cache misses, timeouts, logout, Redis errors, and requests switching across instances.
+10. When changing schemas or serializers, deploy compatible readers before new writers and monitor deserialization errors during rollout.
 
-`ReactiveRedisConnectionFactory` là nền tảng kết nối; `ReactiveRedisOperations` là hợp đồng thao tác; `ReactiveRedisTemplate` triển khai hợp đồng đó và dùng `RedisSerializationContext` để chuyển đổi dữ liệu. Spring Session reactive xây dựng `ReactiveRedisSessionRepository` trên cùng abstraction để lưu `WebSession` trong Redis. Khi giữ rõ ranh giới giữa kết nối, thao tác, serializer và repository session, ứng dụng có thể duy trì pipeline non-blocking, kiểm soát định dạng dữ liệu và chia sẻ session an toàn giữa nhiều instance.
+`ReactiveRedisConnectionFactory` is the connection foundation; `ReactiveRedisOperations` is the operations contract; `ReactiveRedisTemplate` implements that contract and uses `RedisSerializationContext` to transform data. Spring Session reactive builds `ReactiveRedisSessionRepository` on the same abstraction to store `WebSession` in Redis. Keeping clear boundaries between connections, operations, serializers, and the session repository enables an application to maintain a non-blocking pipeline, control data formats, and share sessions safely across multiple instances.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Redis — Reactive Redis access và ReactiveRedisTemplate](https://docs.spring.io/spring-data/redis/reference/redis/template.html)
+- [Spring Data Redis — Reactive Redis access and ReactiveRedisTemplate](https://docs.spring.io/spring-data/redis/reference/redis/template.html)
 - [Spring Data Redis API — ReactiveRedisConnectionFactory](https://docs.spring.io/spring-data/redis/reference/api/java/org/springframework/data/redis/connection/ReactiveRedisConnectionFactory.html)
 - [Spring Data Redis API — ReactiveRedisTemplate](https://docs.spring.io/spring-data/redis/reference/api/java/org/springframework/data/redis/core/ReactiveRedisTemplate.html)
 - [Spring Data Redis API — RedisSerializationContext](https://docs.spring.io/spring-data/redis/reference/api/java/org/springframework/data/redis/serializer/RedisSerializationContext.html)
 - [Spring Session — WebSession Integration](https://docs.spring.io/spring-session/reference/web-session.html)
 - [Spring Session API — ReactiveRedisSessionRepository](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/data/redis/ReactiveRedisSessionRepository.html)
-- [Spring Session — Redis Configuration và serializer](https://docs.spring.io/spring-session/reference/configuration/redis.html)
+- [Spring Session — Redis Configuration and serializers](https://docs.spring.io/spring-session/reference/configuration/redis.html)

@@ -1,16 +1,16 @@
-# Kiểm thử quyền truy cập, cấu hình sai và tính tương thích phiên bản trong Spring Data Couchbase
+# Testing Access Permissions, Misconfigurations, and Version Compatibility in Spring Data Couchbase
 
-Một ứng dụng **Spring Data Couchbase** có thể pass tất cả unit tests nhưng vẫn gặp lỗi production ngay trong phút đầu triển khai: `repository.findById(...)` chạy tốt còn `findByStatus(...)` bị từ chối quyền Query; credentials kết nối được bucket nhưng không có quyền vào collection; repository đang trỏ nhầm scope có cùng tên collection; một ứng dụng khác sử dụng bản Java SDK mới làm thay đổi class exception hoặc mapping; hoặc CI dùng tài khoản Administrator nên không phát hiện thiếu role ở production.
+A **Spring Data Couchbase** application can pass all unit tests and still fail in production within the first minute of deployment: `repository.findById(...)` succeeds while `findByStatus(...)` fails Query authorization; credentials can connect to the bucket yet lack collection permissions; the repository points to the wrong scope sharing the same collection name; a newer Java SDK alters exception classes or mapping behavior; or CI runs with Administrator credentials and misses missing production roles.
 
-Kiểm thử **bảo mật quyền truy cập**, **cấu hình sai** và **tính tương thích phiên bản** phải được thực hiện cùng nhau, nhưng **không** được gộp mọi lỗi thành một nhóm “Couchbase không kết nối được”. Một kết quả kiểm thử tốt giúp trả lời ba câu hỏi khác nhau:
+Testing **access security**, **misconfigurations**, and **version compatibility** must happen together, while **never** lumping every failure into a single “Couchbase failed to connect” bucket. A strong test suite answers three distinct questions:
 
-1. **Quyền**: identity này *được phép* đọc/ghi/truy vấn/chỉnh sửa tài nguyên nào? Những hành động ngoài quyền có **thực sự thất bại** không?
-2. **Cấu hình**: ứng dụng đang dùng đúng endpoint, chứng thư TLS, bucket, scope, collection, index, converter và runtime settings chưa?
-3. **Tương thích**: tổ hợp Java, Spring Boot, Spring Data Couchbase, Couchbase Java SDK và Couchbase Server đã được kiểm tra với đúng API và semantics chưa?
+1. **Permissions:** Which resources is this identity *allowed* to read/write/query/modify? Do unauthorized actions **genuinely fail**?
+2. **Configuration:** Is the app using the right endpoints, TLS certificates, bucket, scope, collection, indexes, converters, and runtime settings?
+3. **Compatibility:** Has the exact combination of Java, Spring Boot, Spring Data Couchbase, Couchbase Java SDK, and Couchbase Server been verified against actual APIs and semantics?
 
-Bài thuộc chương **Kiểm thử** của module `SPRING_DATA_COUCHBASE`. Trong một ứng dụng có document mapping, repository, `CouchbaseTemplate`, SQL++, CAS/`@Version`, TTL, giao dịch và reactive API, các ca này cần được kiểm tra từ **API/service → repository/Template → SDK/KV/Query Service → document thực**. Không thay thế các kiểm thử đó bằng mock `CouchbaseRepository` rồi mặc định mọi tài nguyên và role sẽ tồn tại khi deploy.
+This lesson belongs to the **Testing** chapter of the `SPRING_DATA_COUCHBASE` module. In an application spanning document mapping, repositories, `CouchbaseTemplate`, SQL++, CAS/`@Version`, TTL, transactions, and reactive APIs, these scenarios must be exercised end-to-end across **API/service → repository/Template → SDK/KV/Query Service → real documents**. Never substitute mocked `CouchbaseRepository` tests and assume every resource and role exists on deployment.
 
-## 1. Chiến lược kiểm thử: ba lớp, nhiều ranh giới
+## 1. Testing Strategy: Three Layers, Multiple Boundaries
 
 ```mermaid
 flowchart TD
@@ -21,84 +21,84 @@ flowchart TD
     E --> F["bucket.scope.collection + indexes"]
     G["JDK + Spring Boot + Spring Data + SDK BOM"] --> C
     H["TLS + credentials + connection string"] --> D
-    I["RBAC của Couchbase Server"] --> E
+    I["Couchbase Server RBAC"] --> E
     J["Testcontainer / staging representative server"] --> F
 ```
 
-Một chiến lược đúng kết hợp:
+A proper strategy combines:
 
-| Lớp test | Mục đích | Có thể kết luận? |
+| Test Layer | Purpose | What Can Be Concluded? |
 | --- | --- | --- |
-| Unit test authorization/domain | User A không có quyền với tenant B; DTO không được tự chọn actor hay collection | Domain policy hoạt động trên input mô phỏng; **chưa kiểm chứng RBAC server**. |
-| Context/configuration test | Bean, profiles, property binding, repository scan, credential provider được chọn | Spring context có cấu hình mong đợi; **chưa chứng minh server cấp quyền**. |
-| Couchbase integration test | Kết nối thật, KV/SQL++/CAS/TTL/transactions và role allow/deny | Có bằng chứng thực về hạ tầng và mapping. |
-| Multi-version compatibility test | Nhiều tổ hợp dependency/server image được support | Hành vi regression theo tổ hợp đã kiểm tra. |
-| Preproduction smoke test | TLS, network, role, index và keyspace của môi trường deploy | Phát hiện lệch môi trường, nhưng phải dùng dữ liệu test/credential ít quyền. |
+| Authorization/domain unit tests | User A has no access to tenant B; DTO cannot pick actor or collection | Domain policy works on simulated inputs; **does not verify Server RBAC**. |
+| Context/configuration tests | Beans, profiles, property binding, repository scans, credential providers selected | Spring context has expected wiring; **does not prove Server grants permissions**. |
+| Couchbase integration tests | Real connection, KV/SQL++/CAS/TTL/transactions, and role allow/deny | Real infrastructure and mapping proof. |
+| Multi-version compatibility tests | Multiple supported dependency/server image combinations | Regression behavior across tested combinations. |
+| Preproduction smoke tests | Deployment TLS, network, roles, indexes, and keyspaces | Catches environment drift, using test data and least-privilege credentials. |
 
-**Nguyên tắc:** một test chỉ thành công khi nhận **đúng loại kết quả**. “Có exception” không đủ để khẳng định authorization hoạt động; có thể exception do cluster không chạy, syntax SQL++ sai, index thiếu hoặc timeout.
+**Rule:** a test passes only when it observes the **exact expected outcome**. “An exception was thrown” is not proof that authorization worked; the exception could come from a stopped cluster, bad SQL++ syntax, missing index, or timeout.
 
-## 2. Các identity khác nhau cần được kiểm thử riêng
+## 2. Distinct Identities to Test Separately
 
-Trong một deployment có thể có:
+A deployment may involve:
 
-| Identity | Vai trò | Không nên được cấp |
+| Identity | Role | Should Never Be Granted |
 | --- | --- | --- |
-| Provisioning/migration operator | Tạo bucket/scope/collection/index và role trong bước bootstrap | Không dùng làm credential của service chạy hằng ngày. |
-| Application KV writer | Đọc/sửa entity trong collection được phép | Full Admin, index administration nếu không cần. |
-| Application Query reader | SQL++ SELECT với các collection được phép | Query UPDATE/DELETE nếu ứng dụng chỉ đọc. |
-| Background worker | Ghi theo quyền của job được ủy nhiệm | Mọi tenant/collection theo wildcard không cần thiết. |
-| Test admin/setup | Provision fixture trong test environment cô lập | Không được “leak” sang app-under-test. |
-| API user/tenant principal | Gọi service theo user permission | Không phải một Couchbase Server credential do client trực tiếp điều khiển. |
+| Provisioning/migration operator | Creates buckets/scopes/collections/indexes and roles during bootstrap | Never use as the daily runtime service credential. |
+| Application KV writer | Reads/writes entities in permitted collections | Full Admin, index administration if unneeded. |
+| Application Query reader | SQL++ `SELECT` on permitted collections | Query `UPDATE`/`DELETE` if the app is read-only. |
+| Background worker | Writes scoped to its delegated job | Wildcard access across all tenants/collections unnecessarily. |
+| Test admin/setup | Provisions fixtures in isolated test environments | Must never “leak” into the app-under-test. |
+| API user/tenant principal | Calls services per user permissions | Not a Couchbase Server credential directly controlled by clients. |
 
-Có **hai lớp authorization**:
+There are **two authorization layers**:
 
-1. **Spring Security/business authorization**: Alice có quyền xác nhận đơn ở tenant A nhưng không phải tenant B.
-2. **Couchbase RBAC**: tài khoản kỹ thuật mà service dùng có quyền KV/Query trên collections được quy định.
+1. **Spring Security / business authorization:** Alice can confirm orders in tenant A, not tenant B.
+2. **Couchbase RBAC:** the technical account used by the service holds KV/Query roles on designated collections.
 
-Ngay cả khi Couchbase account có quyền đọc tất cả order, application vẫn phải enforce ownership/tenant theo user. Ngược lại, authorization nghiệp vụ pass không cứu được lệnh KV nếu service credential bị thiếu role.
+Even if the Couchbase account can read all orders, the app must still enforce per-user ownership/tenancy. Conversely, passing business authorization will not save a KV call if the service credential lacks the right Server role.
 
-## 3. RBAC Couchbase phân biệt KV với SQL++
+## 3. Couchbase RBAC Separates KV from SQL++
 
-Couchbase Server RBAC có nhiều loại role, trong đó:
+Couchbase Server RBAC defines multiple roles, including:
 
-| Ý định | Role phù hợp để đánh giá | Điều không suy ra được |
+| Intent | Role to Evaluate | What Cannot Be Inferred |
 | --- | --- | --- |
-| KV GET document | `data_reader` trên keyspace tương ứng | Không tự cho phép SQL++ SELECT. |
-| KV insert/upsert/replace/remove | `data_writer`, thường cùng quyền đọc khi read-modify-write | Không tự cho phép SQL++ UPDATE. |
-| SQL++ SELECT | `query_select` trên collection | Không tự cho phép KV GET/replace. |
-| SQL++ INSERT | `query_insert` | Không mặc định cho UPDATE/DELETE. |
-| SQL++ UPDATE | `query_update` | Không mặc định cho SELECT/INSERT. |
-| SQL++ DELETE | `query_delete` | Không mặc định cho KV remove. |
-| Tạo/chỉnh index | `query_manage_index` | Không nên cấp cho runtime app nếu index provision bằng migration. |
-| Liệt kê index | `query_list_index` | Không đồng nghĩa tạo index. |
-| Quản lý scope/collection | `scope_admin` / Manage Scopes | Không được mặc định cấp quyền dữ liệu. |
+| KV GET document | `data_reader` on target keyspace | Does not automatically permit SQL++ `SELECT`. |
+| KV insert/upsert/replace/remove | `data_writer`, typically paired with read for read-modify-write | Does not automatically permit SQL++ `UPDATE`. |
+| SQL++ `SELECT` | `query_select` on collection | Does not automatically permit KV GET/replace. |
+| SQL++ `INSERT` | `query_insert` | Does not imply `UPDATE`/`DELETE`. |
+| SQL++ `UPDATE` | `query_update` | Does not imply `SELECT`/`INSERT`. |
+| SQL++ `DELETE` | `query_delete` | Does not imply KV remove. |
+| Create/modify indexes | `query_manage_index` | Should not be granted at runtime when migrations provision indexes. |
+| List indexes | `query_list_index` | Does not permit creating indexes. |
+| Manage scopes/collections | `scope_admin` / Manage Scopes | Should not grant data read/write automatically. |
 
-Tên role và phạm vi gán phải được xác minh bằng **Couchbase Server version đang vận hành**. Có những query shape có thể cần thêm quyền liên quan tới index/other referenced keyspaces. Bảng là điểm khởi đầu cho thiết kế **least privilege**, không phải permission policy hoàn chỉnh.
+Exact role names and assignment scopes must be verified against your **running Couchbase Server version**. Certain query shapes may also require privileges on indexes or additional referenced keyspaces. This table is a starting point for **least-privilege** design, not a complete permission policy.
 
-### Vì sao role đọc KV không đủ cho repository finder?
+### Why KV Read Roles Are Insufficient for Repository Finders
 
-`repository.findById(id)` thường dùng KV theo key; còn derived query `findByStatus("NEW")` thường dùng Query Service/SQL++. Nếu credential chỉ có `data_reader`, findById có thể thành công nhưng finder SQL++ không được phép dù document tồn tại.
+`repository.findById(id)` normally uses key-based KV, whereas derived query `findByStatus("NEW")` normally uses Query Service / SQL++. If the credential only holds `data_reader`, `findById` may succeed while the SQL++ finder is denied even though the document exists.
 
-Đây là **negative test bắt buộc** vì việc phát triển bằng tài khoản Full Admin dễ che lỗi role. Query privilege phải được cấp đúng collection mà query tham chiếu, kể cả khi entity annotation chọn đúng scope và collection.
+This is a **mandatory negative test** because developing with Full Admin accounts hides missing roles. Query privileges must be granted on the exact collection referenced by the query, even when entity annotations point to the right scope and collection.
 
-## 4. Quy tắc cấp role và quản lý credentials
+## 4. Role Assignment and Credential Management Rules
 
-Các role Couchbase có thể được scope theo bucket, scope hoặc collection. Nên:
+Couchbase roles can be scoped by bucket, scope, or collection. You should:
 
-- Dùng tài khoản ứng dụng riêng cho từng workload có chính sách độc lập.
-- Giới hạn quyền ở cấp collection khi có thể.
-- Tách provisioning role khỏi runtime role.
-- Dùng secret manager hoặc deployment environment; không commit password/connection secrets vào Git hoặc log.
-- Thử **allow path** và **deny path** bằng đúng credential được dùng ở production profile.
-- Xác định riêng quyền Query cho repository methods dùng SQL++.
-- Kiểm thử credential rotation và revoke, không chỉ kết nối lần đầu.
-- Có policy cho user/role thay đổi trong thời gian SDK connection pool đang sống.
+- Use dedicated application accounts per workload with independent policies.
+- Scope privileges down to the collection level wherever possible.
+- Separate provisioning roles from runtime roles.
+- Use a secret manager or deployment environment injection; never commit passwords/connection secrets to Git or logs.
+- Exercise both **allow paths** and **deny paths** using the exact credentials used in the production profile.
+- Explicitly verify Query roles for repository methods executing SQL++.
+- Test credential rotation and revocation, not only initial startup connectivity.
+- Define a policy for user/role changes while SDK connection pools are live.
 
-**Không biến một bài test quyền thành script tạo Full Admin rồi giao credential ấy cho service chạy mọi test.** Test admin chỉ dùng setup/cleanup; khi xác minh quyền, tạo client riêng bằng account bị giới hạn.
+**Never turn a permission test into a script that creates a Full Admin account and hands it to the service for all tests.** Use test admin solely for setup/cleanup; when verifying permissions, create a separate client with the restricted account.
 
-## 5. Ma trận quyền tối thiểu trên ba collection
+## 5. Least-Privilege Matrix Across Three Collections
 
-Giả sử:
+Suppose:
 
 ```text
 shop.commerce.orders
@@ -106,41 +106,41 @@ shop.operations.outbox_events
 shop.private.payments
 ```
 
-Một service xác nhận order cần đọc/ghi orders, một outbox dispatcher cần đọc/cập nhật outbox, nhưng cả hai **không** được đọc payments.
+An order-confirmation service reads/writes orders, an outbox dispatcher reads/updates outbox, and neither may read payments.
 
 | Actor | orders KV | orders SQL++ SELECT | outbox KV | outbox SQL++ SELECT | payments KV |
 | --- | --- | --- | --- | --- | --- |
-| `order-api` | Allow read/write | Allow SELECT khi có finder | Deny nếu app không trực tiếp ghi outbox | Deny | Deny |
-| `outbox-dispatcher` | Deny | Deny | Allow read/write | Allow SELECT nếu poll bằng SQL++ | Deny |
-| `payment-service` | Deny hoặc theo contract rất cụ thể | Deny | Deny | Deny | Allow theo nhiệm vụ |
-| `setup-admin` | Provisioning trong test-only environment | Có thể theo fixture | Provisioning | Provisioning | Provisioning |
+| `order-api` | Allow read/write | Allow `SELECT` if finder exists | Deny if app does not write outbox directly | Deny | Deny |
+| `outbox-dispatcher` | Deny | Deny | Allow read/write | Allow `SELECT` if polling with SQL++ | Deny |
+| `payment-service` | Deny or strictly scoped contract | Deny | Deny | Deny | Allow per responsibility |
+| `setup-admin` | Provisioning in test-only environment | Optional per fixture | Provisioning | Provisioning | Provisioning |
 
-Đây là **ví dụ security policy**, không phải khai báo RBAC đã được áp lên server. Với transactional outbox do order-api ghi, role của order-api phải được điều chỉnh đúng: không thể vừa “deny mọi ghi outbox” vừa kỳ vọng order+outbox commit. Mỗi quyền trong ma trận phải phản ánh architecture thực.
+This is an **illustrative security policy**, not a server RBAC declaration. For a transactional outbox written by `order-api`, `order-api`'s roles must align accordingly: you cannot both “deny all outbox writes” and expect order+outbox commits to succeed. Every cell in the matrix must reflect actual architecture.
 
-## 6. Test phải chứng minh cả allow và deny
+## 6. Tests Must Prove Both Allow and Deny
 
-Một bảng test có thể gồm:
+A test suite matrix might include:
 
-| ID | User/credential | Thao tác | Kỳ vọng |
+| ID | User/Credential | Operation | Expectation |
 | --- | --- | --- | --- |
-| RB01 | app reader | KV GET orders | Thành công. |
-| RB02 | app reader | KV UPSERT orders | Bị từ chối do thiếu ghi. |
-| RB03 | KV reader không có query_select | SQL++ SELECT orders | Bị từ chối do thiếu Query privilege. |
-| RB04 | Query-only reader không có data_reader | KV GET orders | Bị từ chối do thiếu KV privilege. |
-| RB05 | app writer | GET/replace CAS orders | Thành công nếu đã cấp đủ quyền cần thiết. |
-| RB06 | app writer chỉ có orders | GET payments | Bị từ chối. |
-| RB07 | account chỉ SELECT | SQL++ UPDATE orders | Bị từ chối. |
-| RB08 | runtime app | CREATE INDEX | Bị từ chối nếu index management tách riêng. |
-| RB09 | setup admin | CREATE INDEX test collection | Thành công. |
-| RB10 | service credential bị revoke | KV/Query sau khi thay đổi quyền | Bị từ chối theo thời điểm permission mới có hiệu lực. |
-| RB11 | app user tenant A | Service API update tenant B | HTTP 403/kiểu lỗi domain theo policy; DB không đổi. |
-| RB12 | same ID hai collections | SDK GET ngoài scope cho phép | Bị từ chối, không fallback sang collection mặc định. |
+| RB01 | app reader | KV GET orders | Succeeds. |
+| RB02 | app reader | KV UPSERT orders | Denied due to missing write role. |
+| RB03 | KV reader lacking `query_select` | SQL++ `SELECT` orders | Denied due to missing Query privilege. |
+| RB04 | Query-only reader lacking `data_reader` | KV GET orders | Denied due to missing KV privilege. |
+| RB05 | app writer | GET/replace CAS orders | Succeeds when required roles are granted. |
+| RB06 | app writer scoped only to orders | GET payments | Denied. |
+| RB07 | `SELECT`-only account | SQL++ `UPDATE` orders | Denied. |
+| RB08 | runtime app | `CREATE INDEX` | Denied when index management is separated. |
+| RB09 | setup admin | `CREATE INDEX` on test collection | Succeeds. |
+| RB10 | revoked service credential | KV/Query after permission change | Denied once new permissions take effect. |
+| RB11 | tenant A app user | Service API updates tenant B | HTTP 403/domain error per policy; DB unchanged. |
+| RB12 | same ID in two collections | SDK GET outside permitted scope | Denied; never falls back to default collection. |
 
-Trước negative test, làm **positive control**: cùng server/service phải sẵn sàng, key tồn tại, SQL++ hợp lệ và index đã provision. Nếu negative test có exception vì server down thì đó là **infrastructure failure**, không phải PASS về bảo mật.
+Before running negative tests, run a **positive control**: confirm the same server/service is ready, keys exist, SQL++ is valid, and indexes are provisioned. If a negative test fails because the server is down, that is an **infrastructure failure**, not a security PASS.
 
-## 7. Cấu hình Spring Boot: đường nối và bucket
+## 7. Spring Boot Configuration: Endpoints and Buckets
 
-Một cấu hình Spring Boot 3.x điển hình:
+A typical Spring Boot 3.x configuration:
 
 ```yaml
 spring:
@@ -153,54 +153,54 @@ spring:
       bucket-name: "shop"
 ```
 
-Đây là **mẫu học tập**: mật khẩu placeholder không phải mật khẩu thật; production phải lấy từ secret manager/secret mount và bảo vệ logs. Khi dùng TLS, cấu hình scheme/certificates theo phiên bản Boot/SDK và môi trường (Couchbase Capella thường dùng `couchbases://`).
+This is a **learning sample**: placeholder passwords are not real passwords; production must pull from a secret manager/secret mount and redact logs. When using TLS, configure schemes/certificates per Boot/SDK version and environment (Couchbase Capella typically uses `couchbases://`).
 
-**Đừng dùng chung class cấu hình của Boot 3.x để khẳng định mọi property vẫn y hệt ở Boot 4.x.** Khi nâng cấp, kiểm tra metadata configuration properties, migration guide và integration test. Các đường được ghi rõ trong reference của version được triển khai mới là nguồn đúng.
+**Do not reuse Boot 3.x configuration assumptions to claim every property stays identical in Boot 4.x.** When upgrading, inspect configuration property metadata, migration guides, and integration tests. Properties documented in the deployed release's reference are the source of truth.
 
-### Các lớp cấu hình cần được phân biệt
+### Configuration Layers to Keep Distinct
 
-- `spring.couchbase.*`: thông tin SDK connection, authentication, cluster environment.
-- `spring.data.couchbase.bucket-name`: bucket cho Spring Data auto-configuration khi có SDK Cluster.
-- `@Scope`/`@Collection` trên entity hoặc lựa chọn Template: định tuyến scope/collection.
-- Index/Query Service: cần index và quyền Query theo SQL++ workload.
-- Security policies: có thể do Couchbase user roles và service-level authorization quyết định độc lập.
+- `spring.couchbase.*`: SDK connection details, authentication, cluster environment.
+- `spring.data.couchbase.bucket-name`: bucket used by Spring Data auto-configuration when an SDK `Cluster` exists.
+- `@Scope`/`@Collection` on entities or Template overrides: scope/collection routing.
+- Index/Query Service: requires indexes and Query roles matching the SQL++ workload.
+- Security policies: governed independently by Couchbase user roles and service-level authorization.
 
-### Cấu hình sai nhưng vẫn “kết nối được”
+### Misconfigured Yet Still “Connectable”
 
-Nếu bucket A và bucket B đều tồn tại, một cấu hình sai bucket có thể vẫn bootstrap bình thường. Nếu hai scope cùng có collection `orders`, save/find qua cùng repository được route sai có thể tự pass. Test phải đọc độc lập **đúng keyspace được yêu cầu**, không chỉ assert repository lưu rồi đọc được.
+If Bucket A and Bucket B both exist, a wrong-bucket config can still bootstrap cleanly. If two scopes both contain an `orders` collection, save/find through the same misrouted repository can self-pass. Tests must independently inspect **the exact target keyspace**, rather than merely asserting save-then-find succeeds.
 
-## 8. Phân biệt lỗi cấu hình kết nối, xác thực và phân quyền
+## 8. Distinguishing Connection, Authentication, and Authorization Errors
 
-| Lỗi | Triệu chứng điển hình | Oracle chính |
+| Error | Typical Symptom | Primary Oracle |
 | --- | --- | --- |
-| DNS/connection string sai | Bootstrap timeout/unreachable | Kiểm tra endpoint, SDK diagnostics, network. |
-| TLS thiếu CA hoặc hostname mismatch | TLS handshake/certificate validation fail | Truststore, SAN, scheme `couchbases://`. |
-| Username/password sai | Authentication failure | Dùng test credential biết đúng; xác minh source secret. |
-| Bucket không tồn tại/không truy cập được | Bucket open/waitReady hoặc operation fail | Admin/setup metadata + credential quyền hạn hẹp. |
-| Scope/collection sai | CollectionNotFound/không thấy dữ liệu hoặc trỏ nhầm nơi | SDK raw GET đúng keyspace + collection manifest. |
-| KV role thiếu | KV get/upsert bị từ chối | Role allow/deny test. |
-| Query role thiếu | SQL++ finder lỗi quyền | Query-only vs KV-only test. |
-| Index thiếu | Query planner báo không có index phù hợp hoặc cần scan role | Provision index trước, EXPLAIN/query error. |
-| Converter/type alias thay | Mapping exception, entity tìm qua query sai | Raw JSON + versioned contract tests. |
-| Wrong SDK/Spring dependencies | Linkage/class/method error hoặc behavior drift | Resolved dependency graph + compatibility tests. |
+| Wrong DNS/connection string | Bootstrap timeout / unreachable | Check endpoints, SDK diagnostics, network. |
+| TLS missing CA or hostname mismatch | TLS handshake / certificate validation failure | Truststore, SANs, `couchbases://` scheme. |
+| Wrong username/password | Authentication failure | Test with a known-good test credential; verify secret source. |
+| Non-existent / inaccessible bucket | Bucket open/`waitReady` or operation failure | Admin/setup metadata + scoped credential. |
+| Wrong scope/collection | `CollectionNotFound` / missing data / wrong target | SDK raw GET at exact keyspace + collection manifest. |
+| Missing KV role | KV get/upsert denied | Role allow/deny tests. |
+| Missing Query role | SQL++ finder permission error | Query-only vs KV-only tests. |
+| Missing index | Query planner reports no usable index or needs scan role | Provision index first, inspect `EXPLAIN`/query error. |
+| Changed converter/type alias | Mapping exception, entity missed by query | Raw JSON + versioned contract tests. |
+| Wrong SDK/Spring dependencies | Linkage/class/method error or behavior drift | Resolved dependency graph + compatibility tests. |
 
-**Quan trọng:** SDK có thể cố tình không phân biệt một số trường hợp auth và bucket visibility vì lý do bảo mật. Không viết logic “chỉ cần `AuthenticationFailureException` là chắc password sai”. Phải xem service context, configuration và precondition của test.
+**Important:** the SDK may intentionally avoid distinguishing certain auth and bucket-visibility failures for security reasons. Never write logic assuming “`AuthenticationFailureException` always means wrong password”. Examine service context, configuration, and test preconditions.
 
-## 9. TLS và chứng thư: kiểm thử đúng đường kết nối an toàn
+## 9. TLS and Certificates: Testing the Secure Connection Path
 
-Dùng `couchbases://` cho kết nối TLS phù hợp và CA/truststore được cấu hình đúng. Couchbase Capella và Couchbase Server có cơ chế chứng thư khác nhau; SDK có những CA trusted mặc định tùy đích và phiên bản.
+Use `couchbases://` for TLS connections with properly configured CAs/truststores. Couchbase Capella and self-managed Couchbase Server handle certificates differently; default trusted CAs vary by target and SDK version.
 
-Nên có ít nhất:
+Maintain at least:
 
-1. **Positive test:** kết nối bằng certificate/truststore được cấp đúng; KV read và SQL++ query đều hoạt động khi role cho phép.
-2. **Negative test:** kết nối TLS với CA không hợp lệ hoặc hostname không khớp phải thất bại theo chính sách xác thực chứng thư.
-3. **No downgrade test:** môi trường yêu cầu TLS không được tự chuyển sang non-TLS connection.
-4. **Certificate rotation:** khi CA/cert thay đổi, client mới có thể kết nối; hệ thống có runbook rotation.
-5. **Secret safety:** không in certificate private key, password, access token trong CI logs hoặc exception serialization.
+1. **Positive test:** connect with the provisioned certificate/truststore; verify KV reads and SQL++ queries succeed when roles allow.
+2. **Negative test:** TLS connection with an invalid CA or mismatched hostname must fail per certificate verification policy.
+3. **No-downgrade test:** environments requiring TLS must never silently fall back to non-TLS connections.
+4. **Certificate rotation:** when CA/certs rotate, new clients connect cleanly and rotation runbooks exist.
+5. **Secret safety:** never print private keys, passwords, or access tokens in CI logs or serialized exceptions.
 
-Không dùng `trustAllCertificates(true)` hoặc vô hiệu hóa hostname verification làm “giải pháp” cho test TLS thất bại rồi để sót trong production. Nếu môi trường test dùng CA tự ký, hãy **cấp CA cho truststore test** một cách rõ ràng.
+Never use `trustAllCertificates(true)` or disable hostname verification as a “fix” for failing TLS tests and accidentally ship it to production. If a test environment uses a self-signed CA, **explicitly configure that CA in the test truststore**.
 
-## 10. Nhầm bucket/scope/collection phải được kiểm thử bằng oracle độc lập
+## 10. Wrong Bucket/Scope/Collection Must Be Caught by an Independent Oracle
 
 Entity:
 
@@ -241,7 +241,7 @@ public interface OrderRepository
 }
 ```
 
-Giả sử document ID là `it::route::<uuid>`. Sau `repository.save(entity)`, đọc raw KV bằng SDK:
+Suppose the document ID is `it::route::<uuid>`. After `repository.save(entity)`, read raw KV via the SDK:
 
 ```java
 String id =
@@ -263,28 +263,28 @@ assertEquals("NEW", body.getString("status"));
 assertEquals(saved.getVersion(), result.cas());
 ```
 
-Đây là **thân integration test**, cần test cluster, repository và JUnit imports. Nó kiểm tra keyspace của raw SDK **khác con đường repository**. Nếu kiểm tra bằng chính `repository.findById(id)`, hai lệnh cùng route sai scope có thể vẫn pass.
+This is an **integration test body**, requiring a test cluster, repository, and JUnit imports. It checks the raw SDK keyspace **independently of the repository path**. Checking with `repository.findById(id)` alone allows two calls misrouted to the wrong scope to pass together.
 
-### Một test định tuyến âm tính
+### A Negative Routing Test
 
-Gieo **cùng ID** vào `shop.commerce.orders` và `shop.archive.orders_history` nhưng `status` khác nhau; xác nhận repository/Template được chỉ định trả status của collection mong đợi. Không dùng CAS từ collection A làm version của B; CAS thuộc document ở keyspace cụ thể.
+Seed the **same ID** in `shop.commerce.orders` and `shop.archive.orders_history` with different `status` values; verify the target repository/Template returns the status from the expected collection. Never reuse CAS from collection A as the version for B; CAS belongs to a document in a specific keyspace.
 
-## 11. Cấu hình Template tùy chỉnh và multi-bucket
+## 11. Custom Template Configurations and Multi-Bucket Setups
 
-Nếu có nhiều `CouchbaseClientFactory` hoặc `CouchbaseTemplate`:
+When multiple `CouchbaseClientFactory` or `CouchbaseTemplate` beans exist:
 
-- Xác minh Template dùng bucket nào.
-- Kiểm tra `withScope/withCollection` hoặc API fluent tương ứng.
-- Không suy `inScope("commerce")` có thể đổi bucket đã gắn vào Template.
-- Cấu hình converter, custom conversions, callbacks, auditing trên Template khác nhau phải được test độc lập.
-- Kiểm tra repository scan có dùng đúng operations/templateRef khi custom nhiều repositories.
-- Không reuse context/test bean admin ở đường production với quyền rộng.
+- Verify which bucket each Template targets.
+- Test `withScope`/`withCollection` or the matching fluent API.
+- Never assume `inScope("commerce")` switches the bucket bound to a Template.
+- Test converters, custom conversions, callbacks, and auditing independently on each Template.
+- Verify repository scanning uses the right operations/`templateRef` when customizing multiple repositories.
+- Never reuse admin test contexts/beans on production paths with broad privileges.
 
-**Một Template được inject thành công chưa chứng minh Template đó dùng bucket, credentials và lifecycle callbacks đúng**.
+**Successfully injecting a Template does not prove it uses the right bucket, credentials, or lifecycle callbacks.**
 
-## 12. Query/index: phân biệt thiếu quyền với thiếu chỉ mục
+## 12. Query/Index: Separate Missing Permissions from Missing Indexes
 
-Cùng truy vấn:
+The same query:
 
 ```sql
 SELECT o.status
@@ -292,44 +292,44 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-có thể fail vì:
+can fail because:
 
-- User thiếu `query_select`.
-- Query Service không sẵn sàng.
-- Index cho collection chưa có hoặc chưa online.
-- Server không cho sequential scan không index.
-- Keyspace sai hoặc tên alias/SQL++ cú pháp sai.
-- Query có nhiều keyspace và một trong đó thiếu quyền.
+- The user lacks `query_select`.
+- Query Service is unavailable.
+- The collection index is missing or not online yet.
+- The server forbids unindexed sequential scans.
+- The keyspace, alias, or SQL++ syntax is wrong.
+- The query joins multiple keyspaces and one lacks privileges.
 
-Trình tự kiểm thử:
+Testing sequence:
 
-1. Provision keyspace và index bằng **setup identity**, không bằng runtime app.
-2. Đợi index online/Query Service readiness, không sleep cứng tùy ý.
-3. Chạy query bằng setup identity để kiểm tra SQL++ hợp lệ.
-4. Chạy bằng app identity có `query_select`: assert thành công.
-5. Chạy bằng KV-only identity: assert **authorization failure**.
-6. Chạy cùng entity/collection với intentionally missing index trong test cô lập: assert **query planner/index failure**, **không** gộp với RBAC failure.
+1. Provision keyspaces and indexes using the **setup identity**, not the runtime app.
+2. Wait for index online / Query Service readiness—never arbitrary fixed sleeps.
+3. Run the query with the setup identity to confirm SQL++ validity.
+4. Run with the app identity holding `query_select`: assert success.
+5. Run with a KV-only identity: assert **authorization failure**.
+6. Run against the same entity/collection with an intentionally missing index in an isolated test: assert **query planner/index failure**, **never** conflating it with an RBAC failure.
 
-Test Query Service phải nêu consistency kỳ vọng. Sau KV save, SQL++ index có thể chưa cập nhật; `REQUEST_PLUS` có thể giúp test đọc dữ liệu đã được index đầy đủ khi yêu cầu. Nhưng nó **không tạo index còn thiếu** hoặc sửa quyền.
+Query Service tests must state expected scan consistency. Right after KV saves, SQL++ indexes can lag; `REQUEST_PLUS` helps tests read newly indexed data when required. However, it **does not create missing indexes** or fix missing privileges.
 
-## 13. Các mức smoke test với credentials ít quyền
+## 13. Smoke Tests with Least-Privilege Credentials
 
-Một smoke test sau deploy nên:
+A post-deployment smoke test should:
 
-1. Xác nhận service mở bucket và đã chọn đúng scope/collection.
-2. KV `GET` một key fixture vô hại đã biết nếu app cần đọc.
-3. KV `INSERT/REPLACE` với key test unique và cleanup nếu app cần ghi.
-4. SQL++ `SELECT` giới hạn trên collection nếu app dùng finder.
-5. Xác nhận app không CREATE INDEX hoặc manage users trong runtime.
-6. Xác nhận deny vào collection bị cấm bằng test account riêng.
-7. Kiểm tra TLS/CA/hostname và timeout budget.
-8. Kiểm tra event/auditing/Version CAS nếu đó là contract release.
+1. Verify the service opens the bucket and targets the right scope/collection.
+2. KV `GET` a harmless known fixture key if the app needs reads.
+3. KV `INSERT/REPLACE` with a unique test key and clean up if the app needs writes.
+4. Scoped SQL++ `SELECT` on the collection if the app uses finders.
+5. Confirm the app does not run `CREATE INDEX` or manage users at runtime.
+6. Confirm denied access to forbidden collections using a dedicated test account.
+7. Verify TLS/CA/hostname and timeout budgets.
+8. Verify events/auditing/@Version CAS if part of the release contract.
 
-**Không dùng smoke test tạo dữ liệu thật trong collection production rồi `deleteAll()` để cleanup.** Chỉ dùng fixture/key prefix được cho phép và cleanup idempotent.
+**Never run smoke tests that write real-looking data into production collections and call `deleteAll()` to clean up.** Use only permitted fixture prefixes and idempotent cleanup.
 
-## 14. Testcontainers cho Couchbase: môi trường cách ly và tái lập
+## 14. Testcontainers for Couchbase: Isolated, Reproducible Environments
 
-Testcontainers có module Couchbase; hình thức cơ bản:
+Testcontainers provides a Couchbase module; basic form:
 
 ```java
 import org.testcontainers.couchbase.BucketDefinition;
@@ -344,19 +344,19 @@ CouchbaseContainer container =
     ).withBucket(new BucketDefinition("shop_test"));
 ```
 
-Ví dụ **dành cho Testcontainers 2.x** (package/coordinate có thể khác ở 1.x); cần cấp system property `test.couchbase.image` là một image tag đã được CI phê duyệt. Container phải được start bởi `@Container/@Testcontainers` hoặc lifecycle tương ứng.
+Example **targets Testcontainers 2.x** (packages/coordinates differ in 1.x); set system property `test.couchbase.image` to a CI-approved image tag. Start the container via `@Container`/`@Testcontainers` or a matching lifecycle.
 
-**Không trộn lẫn imports của Testcontainers 1.x và 2.x.** Testcontainers 2.x có module coordinate `org.testcontainers:testcontainers-couchbase`; dự án 1.x có thể dùng `org.testcontainers:couchbase` và package khác. Hãy dùng Testcontainers BOM hoặc phiên bản được build quản lý.
+**Never mix Testcontainers 1.x and 2.x imports.** Testcontainers 2.x uses `org.testcontainers:testcontainers-couchbase`; 1.x projects typically use `org.testcontainers:couchbase` and different packages. Manage versions via the Testcontainers BOM or aligned build constraints.
 
-### Vì sao Testcontainers chưa đủ cho test RBAC thực tế?
+### Why Testcontainers Alone Is Insufficient for Real RBAC Testing
 
-Container test được bootstrap bằng admin credential để provision bucket/index/roles. Nếu để Spring application dùng **cùng admin credential**, toàn bộ negative tests về permission đều vô nghĩa. Test RBAC phải **tạo account app giới hạn quyền**, khởi tạo một `Cluster` riêng với account đó và kiểm tra allow/deny.
+Test containers bootstrap with admin credentials to provision buckets/indexes/roles. If the Spring application uses **that same admin credential**, all negative permission tests become meaningless. RBAC tests must **create a restricted app account**, build a separate `Cluster` with that account, and test both allow and deny.
 
-Cần tạo scope/collection thật trong container nếu entity dùng `@Scope/@Collection`; `withBucket(...)` chỉ tạo bucket theo contract của module. Không tự coi mọi scope/collection đều đã tồn tại.
+Provision real scopes/collections inside the container whenever entities use `@Scope/@Collection`; `withBucket(...)` creates only the bucket per module contract. Never assume scopes/collections exist automatically.
 
-## 15. Spring Boot @ServiceConnection và @DynamicPropertySource
+## 15. Spring Boot @ServiceConnection and @DynamicPropertySource
 
-Với Spring Boot/Testcontainers version hỗ trợ, `@ServiceConnection` có thể cung cấp Couchbase connection details:
+On supported Spring Boot/Testcontainers versions, `@ServiceConnection` supplies Couchbase connection details:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -384,18 +384,18 @@ class CouchbaseConnectionIT {
 
     @Test
     void contextLoads() {
-        // Test riêng các KV/Query operations sau provisioning.
+        // Test KV/Query operations separately after provisioning.
     }
 }
 ```
 
-Đoạn class này là **khung kết nối**, không test role/collection/query cho tới khi bạn provision. Với Spring Boot 3.x, cần `spring-boot-testcontainers` dependency và Testcontainers Jupiter. Boot 4 có thể đổi cấu trúc test modules/imports; phải đối chiếu release/version.
+This class is a **connection skeleton** and does not test roles, collections, or queries until provisioned. Spring Boot 3.x requires `spring-boot-testcontainers` and Testcontainers Jupiter. Boot 4 may reorganize test modules/imports; check your exact release/version.
 
-Nếu dự án dùng `@DynamicPropertySource` thay vì `@ServiceConnection`, bind connection string, username, password và bucket-name của container vào context từ đúng phiên bản. **Không khai cả hai rồi mặc định property nào thắng**: `@ServiceConnection` có thể có độ ưu tiên cao hơn property thông thường, gây sai test expected credentials.
+If using `@DynamicPropertySource` instead of `@ServiceConnection`, bind the container's connection string, username, password, and bucket name for your version. **Never declare both and guess which wins**: `@ServiceConnection` can take precedence over standard properties, skewing expected test credentials.
 
-## 16. Thử client với credential bị giới hạn độc lập
+## 16. Testing a Client with Restricted Credentials Independently
 
-Sau khi setup tạo user với RBAC hạn hẹp, tạo một **SDK Cluster riêng**:
+After setup creates a narrowly scoped RBAC user, construct a **separate SDK `Cluster`**:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -415,8 +415,8 @@ try {
     var existing = orders.get(existingId);
     assertNotNull(existing.contentAsObject());
 
-    // Lệnh này phải bị từ chối vì credential chỉ đọc.
-    // Không chỉ assert "có lỗi": phân loại authorization error.
+    // This must be denied because the credential is read-only.
+    // Never assert just "any error": classify the authorization error.
     assertExpectedAuthorizationFailure(() ->
         orders.upsert(
             "it::deny::" + java.util.UUID.randomUUID(),
@@ -428,15 +428,15 @@ try {
 }
 ```
 
-`assertExpectedAuthorizationFailure` là **helper do test project định nghĩa**: phải kiểm tra exception/cause/error context được SDK version đó trả về là lỗi quyền, đồng thời chứng minh cluster/collection ready từ positive control. Nó **không phải API của JUnit hoặc Couchbase SDK**.
+`assertExpectedAuthorizationFailure` is a **test-project helper**: it must verify that the exception/cause/error context returned by that SDK version represents a permission error, while positive controls prove the cluster and collection are ready. It is **not a built-in JUnit or Couchbase SDK API**.
 
-Cần phân biệt permission error và authentication error. Một test đang chờ `AuthorizationFailureException` không được pass nếu thực tế cluster unreachable, username sai hoặc bucket chưa provision.
+Distinguish permission errors from authentication errors. A test expecting `AuthorizationFailureException` must never pass when the cluster is unreachable, the username is wrong, or the bucket hasn't been provisioned.
 
-## 17. Mô hình helper phân loại exception đúng bản SDK
+## 17. Helper Pattern to Classify Exceptions per SDK Version
 
-Trong Couchbase Java SDK 3.x, nhiều lỗi kế thừa `com.couchbase.client.core.error.CouchbaseException`. Các exception đặc thù như `AuthenticationFailureException`, `CasMismatchException`, `CollectionNotFoundException`, query planning/authorization errors có thể xuất hiện trực tiếp hoặc qua translation/wrapping của Spring.
+In Couchbase Java SDK 3.x, many errors extend `com.couchbase.client.core.error.CouchbaseException`. Specific exceptions such as `AuthenticationFailureException`, `CasMismatchException`, `CollectionNotFoundException`, and query planning/authorization errors may surface directly or through Spring exception translation/wrapping.
 
-Hãy xây helper kiểu:
+Build a helper along these lines:
 
 ```text
 expectAuthorizationDenied(operation):
@@ -452,59 +452,59 @@ expectAuthorizationDenied(operation):
     check no unexpected mutation in raw KV oracle
 ```
 
-Trong test repository, exception có thể đi qua Spring Data exception translation. Đừng assert chuỗi message đầy đủ chứa địa chỉ/role hoặc substring theo ngôn ngữ server; các thông điệp có thể thay đổi theo version. Khi nâng SDK, xác minh error-code/context và mapping exception trước khi sửa test expectation.
+In repository tests, exceptions may pass through Spring Data exception translation. Do not assert full message strings containing host addresses, roles, or server-language substrings; messages vary across versions. When upgrading the SDK, check error codes/contexts and exception mapping before updating test expectations.
 
-### Chống “false positive” bằng kiểm tra hậu điều kiện
+### Preventing “False Positives” with Postcondition Checks
 
-Với negative write, sau exception hãy dùng setup/admin test identity **đọc key đó** để chắc document không bị tạo/sửa. Nếu write timeout ambiguous, cần phân loại lại chứ không kết luận authorization denied. Nếu key bị write thành công dù test kỳ vọng deny, đây là **security regression**.
+After a negative write throws, use the setup/admin test identity to **read that key** and confirm no document was created or modified. If the write timed out ambiguously, reclassify it rather than claiming authorization denied. If the key was written despite expecting deny, that is a **security regression**.
 
-## 18. Test vòng đời credentials: rotation, revoke và least privilege
+## 18. Testing Credential Lifecycles: Rotation, Revocation, and Least Privilege
 
-Chỉ test “password đúng khi startup” là chưa đủ. Trong thực tế, secret có thể được rotate, role bị thay đổi hoặc client pool vẫn giữ các connection cũ.
+Testing “password works at startup” is insufficient. In production, secrets rotate, roles change, and client pools hold open connections.
 
-Kịch bản kiểm thử có kiểm soát:
+Controlled test scenario:
 
-1. Tạo account tạm có quyền read-only trên test collection.
-2. Xác nhận GET key fixture thành công và mutation bị deny.
-3. Quay vòng password qua provisioning API với identity setup, không sửa credential production.
-4. Tạo **SDK Cluster mới** bằng secret mới; xác nhận quyền vẫn đúng.
-5. Tạo Cluster mới bằng secret cũ; xác nhận authentication bị từ chối sau khi thay đổi có hiệu lực.
-6. Thu hồi role trên collection rồi chờ RBAC propagation nếu cần; xác minh operation không còn được phép.
-7. Kiểm tra ứng dụng có reconnect/refresh secret theo cơ chế triển khai hay cần restart có kế hoạch.
+1. Create a temporary account with read-only permissions on a test collection.
+2. Confirm KV GET on a fixture key succeeds and mutations are denied.
+3. Rotate the password via provisioning API with the setup identity—never touch production credentials.
+4. Connect a **new SDK `Cluster`** with the new secret; confirm permissions remain intact.
+5. Connect a new `Cluster` with the old secret; confirm authentication is rejected once the change takes effect.
+6. Revoke the collection role and wait for RBAC propagation if needed; confirm operations are denied.
+7. Verify whether the app reconnects/refreshes secrets per its deployment design or requires a planned restart.
 
-Không mặc định connection hiện có bị hủy tức thời sau role revoke; semantics authentication/authorization và thời điểm propagate tùy server/SDK. Đặt timeout test rõ ràng, ghi nhận propagation và **không dùng sleep cứng** để giả định kết quả.
+Do not assume existing connections drop instantaneously upon role revocation; auth/authz caching and propagation timing depend on Server/SDK. Use explicit test timeouts, observe propagation, and **never use fixed sleeps** to assume outcomes.
 
-### Test nguyên tắc least privilege
+### Testing the Least-Privilege Principle
 
-Cần một test chứng minh service không có role Admin/Manage Scopes/Query Manage Index trong runtime. Có thể kiểm kê role đã gán bằng management API ở bước setup có quyền, nhưng **không** thực hiện query quản trị bằng credential runtime chỉ để chứng minh nó không có quyền.
+Include a test proving the runtime service lacks Admin, Manage Scopes, or Query Manage Index roles. You can inspect assigned roles via the management API in a privileged setup step, while **never** running administrative queries with runtime credentials solely to prove lack of privilege.
 
-## 19. Fault injection: ma trận cấu hình sai
+## 19. Fault Injection: Misconfiguration Matrix
 
-| Mã | Thay đổi sai có chủ đích | Kết quả mong đợi | Không được nhầm với |
+| ID | Intentional Misconfiguration | Expected Result | Must Never Be Confused With |
 | --- | --- | --- | --- |
-| CFG01 | Connection string trỏ host không tồn tại | Bootstrap/network failure | Authorization denied. |
-| CFG02 | Sai password | Authentication failure | Index missing. |
-| CFG03 | Username đúng, không có role KV | KV permission failure | DocumentNotFound. |
-| CFG04 | Có role KV, thiếu query_select | Finder SQL++ permission failure | Query syntax error. |
-| CFG05 | Bucket name sai | Bootstrap/bucket access failure theo API | Timeout không rõ nguyên nhân. |
-| CFG06 | Scope không tồn tại | Keyspace/collection error | Empty result thật. |
-| CFG07 | Scope cùng tên khác bucket | Có thể đọc nhầm nếu sai routing | Đúng dữ liệu chỉ vì cùng ID. |
-| CFG08 | TLS CA sai | TLS validation failure | Mật khẩu sai. |
-| CFG09 | Non-TLS trong môi trường yêu cầu TLS | Connection bị chặn theo policy | Ứng dụng tự downgrade được chấp nhận. |
-| CFG10 | Query index chưa provision | Query planner/index error hoặc scan role tùy cấu hình | RBAC query_select thiếu. |
-| CFG11 | Prefix document key sai | KV NotFound đúng collection | Repository mapping lỗi. |
-| CFG12 | `@Scope/@Collection` không được scan đúng | Đọc/ghi collection không mong đợi | SDK server không hỗ trợ collections. |
-| CFG13 | Có hai `CouchbaseTemplate` nhưng inject nhầm | Ghi sai bucket/keyspace | Transaction conflict. |
-| CFG14 | Config callback/auditing thiếu | Metadata audit vắng mặt | Server không cấp CAS. |
-| CFG15 | Test bean profile lọt production | Actor/Clock/test keyspace sai | Spring Data schema lỗi. |
+| CFG01 | Connection string points to non-existent host | Bootstrap/network failure | Authorization denied. |
+| CFG02 | Wrong password | Authentication failure | Missing index. |
+| CFG03 | Valid username, no KV role | KV permission failure | `DocumentNotFound`. |
+| CFG04 | Has KV role, lacks `query_select` | SQL++ finder permission failure | Query syntax error. |
+| CFG05 | Wrong bucket name | Bootstrap/bucket access failure per API | Unexplained timeout. |
+| CFG06 | Non-existent scope | Keyspace/collection error | Real empty result. |
+| CFG07 | Same-named scope in different bucket | Can misread if routing is wrong | Valid data just because IDs match. |
+| CFG08 | Wrong TLS CA | TLS validation failure | Wrong password. |
+| CFG09 | Non-TLS in TLS-required environment | Connection blocked by policy | App silently downgrading. |
+| CFG10 | Query index not provisioned | Query planner/index error or scan role per config | Missing RBAC `query_select`. |
+| CFG11 | Wrong document key prefix | KV NotFound in right collection | Repository mapping bug. |
+| CFG12 | `@Scope/@Collection` not scanned properly | Reads/writes unintended collection | SDK/server lacking collection support. |
+| CFG13 | Two `CouchbaseTemplate`s, wrong one injected | Writes to wrong bucket/keyspace | Transaction conflict. |
+| CFG14 | Missing callback/auditing config | Audit metadata absent | Server failing to issue CAS. |
+| CFG15 | Test bean profile leaks into production | Wrong actor/Clock/test keyspace | Spring Data schema bug. |
 
-Không chạy những ca cố tình sai này trên dữ liệu production hoặc credentials dùng chung. Tạo profile/cluster test riêng, reset fixture, cô lập từng thay đổi và khôi phục cấu hình sau test.
+Never run intentional fault scenarios against production data or shared credentials. Use an isolated test profile/cluster, reset fixtures, change one variable at a time, and restore settings afterward.
 
-## 20. Ứng dụng khởi động được không đủ chứng minh operation đúng
+## 20. Application Startup Alone Does Not Prove Operations Work
 
-Một Spring `ApplicationContext` có thể khởi tạo `Cluster`, `Bucket` hoặc repository bean mà **chưa thực hiện** mọi loại KV/Query operation sẽ được sử dụng.
+A Spring `ApplicationContext` can construct `Cluster`, `Bucket`, or repository beans without **executing** every KV/Query operation the app uses.
 
-Vì vậy kiểm thử phải qua các tầng:
+Therefore tests must step through all layers:
 
 ```text
 Context starts
@@ -519,20 +519,20 @@ Context starts
     +--> SQL++ UPDATE only if app requires DML role
     |
     +--> Repository mapped document
-    +--> Converter, @Version and auditing
+    +--> Converter, @Version, and auditing
     |
     +--> Tenant isolation and negative access
 ```
 
-**Không dùng health indicator “UP” làm bằng chứng mọi collection và mọi query route đủ quyền.** Health check có thể chỉ test một nhánh kết nối, còn repository finder dùng Query Service có role khác.
+**Never treat an “UP” health indicator as proof that every collection and query route has permissions.** Health checks may test only one connection path while repository finders hit Query Service under separate roles.
 
-### Tránh kích hoạt write trong startup
+### Avoid Triggering Writes During Startup
 
-Smoke test write nên dùng test fixture/key prefix và quyền rõ. Không làm `deleteAll()` hoặc CREATE INDEX tự động trong production startup chỉ để bảo đảm “app sẵn sàng”. Index provisioning phải là một bước deploy/migration do operator được ủy quyền quản lý.
+Smoke-test writes should use explicit test fixture/key prefixes and clear permissions. Never run `deleteAll()` or automatic `CREATE INDEX` during production startup just to ensure “the app is ready”. Index provisioning belongs in deployment/migration steps managed by an authorized operator.
 
-## 21. Tính tương thích là ma trận nhiều chiều
+## 21. Compatibility Is a Multi-Dimensional Matrix
 
-Một tổ hợp ứng dụng cần kiểm tra:
+An application stack must verify:
 
 ```text
 JDK runtime / compiler target
@@ -545,38 +545,38 @@ JDK runtime / compiler target
                      + Testcontainers + image / Test framework
 ```
 
-Đừng chỉ kiểm tra `spring-data-couchbase` rồi coi mọi tầng còn lại đã tương thích. Một method có thể compile ở SDK 3.x nhưng cần feature/role của Couchbase Server mới; một test package của Spring Boot có thể đổi giữa major releases; hoặc một bản Spring Data mới cần Spring Framework thế hệ tương ứng.
+Do not check only `spring-data-couchbase` and assume every other layer is compatible. A method may compile on SDK 3.x while needing a newer Couchbase Server feature/role; a Spring Boot test package may relocate across major releases; or a newer Spring Data release may require the corresponding Spring Framework generation.
 
-**Quy tắc:** ưu tiên Spring Boot BOM/release train để chọn dependency; chỉ override SDK hoặc Spring Data khi có tài liệu tương thích, regression tests và rollback plan.
+**Rule:** prefer the Spring Boot BOM/release train for dependency selection; override the SDK or Spring Data only with documented compatibility, regression tests, and a rollback plan.
 
-## 22. Ma trận minh họa lịch sử Spring Boot / Spring Data / SDK
+## 22. Historical Spring Boot / Spring Data / SDK Matrix Illustration
 
-Tài liệu Spring Data Couchbase có các cặp version cho những dòng đã phát hành:
+Spring Data Couchbase documentation lists version pairings for released lines:
 
-| Spring Boot | Spring Data Couchbase | Couchbase Java SDK dependency tham khảo |
+| Spring Boot | Spring Data Couchbase | Reference Couchbase Java SDK Dependency |
 | --- | --- | --- |
-| **3.2.x** | **5.2.x** | **3.3.x** trong tài liệu Spring Data Couchbase 5.2. |
-| **3.3.x** | **5.3.x** | **3.6.x** trong tài liệu Spring Data Couchbase 5.3. |
-| **3.4.x** | **5.4.x** | **3.7.x** trong tài liệu Spring Data Couchbase 5.4. |
-| Dòng mới hơn | Xác định qua BOM của release thực tế | Không suy SDK version từ bảng lịch sử. |
+| **3.2.x** | **5.2.x** | **3.3.x** in Spring Data Couchbase 5.2 docs. |
+| **3.3.x** | **5.3.x** | **3.6.x** in Spring Data Couchbase 5.3 docs. |
+| **3.4.x** | **5.4.x** | **3.7.x** in Spring Data Couchbase 5.4 docs. |
+| Newer lines | Resolve via actual release BOM | Never infer SDK versions from historical tables. |
 
-Đây là **ví dụ từ tài liệu release trước**, không phải cam kết hỗ trợ vĩnh viễn cho mọi patch release. Một số trang reference có thể còn bảng chưa cập nhật theo release mới; khi migrate hãy kiểm tra **resolved dependencies**, release notes và matrix SDK–Server đang áp dụng.
+These are **examples from past release docs**, not permanent support guarantees for every patch release. Some reference pages can lag behind newer releases; when migrating, inspect **resolved dependencies**, release notes, and the active SDK–Server matrix.
 
-Không trộn Spring Data Commons 3.x/4.x, Spring Framework 6.x/7.x và Boot major release tùy ý bằng cách ép một dependency riêng.
+Do not mix Spring Data Commons 3.x/4.x, Spring Framework 6.x/7.x, and Boot major releases arbitrarily by pinning one transitive library alone.
 
-### Server support là chiều riêng
+### Server Support Is a Separate Dimension
 
-Couchbase Java SDK phân loại tổ hợp SDK–Server:
+Couchbase Java SDK classifies SDK–Server pairings:
 
-- **Supported**: được support/QA theo policy của nhà cung cấp.
-- **Compatible**: từng được kiểm thử/tương thích nhưng có thể không được khuyến nghị đầy đủ.
-- **Unsupported**: không nằm trong phạm vi support.
+- **Supported:** officially supported/QA'd under vendor policy.
+- **Compatible:** tested/compatible, though possibly not fully recommended.
+- **Unsupported:** outside official support scope.
 
-Ứng dụng *kết nối được* với server không tự chứng minh tổ hợp đang được support, nhất là với transactions, Query/Index features, collection-level RBAC hoặc TLS behavior. Dùng matrix chính thức tương ứng release và thời điểm triển khai.
+Merely *connecting* to a server does not prove the combination is supported—especially for transactions, Query/Index features, collection-level RBAC, or TLS behavior. Consult the official matrix for your release and deployment date.
 
-## 23. Đọc version được resolve thay vì đoán từ build file
+## 23. Inspect Resolved Versions Instead of Guessing from Build Files
 
-Các lệnh sau là **hướng dẫn cho người học/CI**, không phải lệnh đã chạy khi soạn bài:
+The following commands are **guidance for learners/CI**, not commands executed while authoring this lesson:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -595,30 +595,30 @@ Các lệnh sau là **hướng dẫn cho người học/CI**, không phải lệ
   --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree
 ./mvnw help:effective-pom
 ```
 
-Ghi lại **resolved graph** thay vì chỉ xem dòng dependency khai báo. BOM, constraints và transitives có thể làm actual version khác giá trị developer tưởng đang dùng.
+Record the **resolved dependency graph** rather than reading only declared lines. BOMs, constraints, and transitives can resolve a different actual version than expected.
 
-### Dấu hiệu dependency drift
+### Signs of Dependency Drift
 
-- Hai version SDK Couchbase xuất hiện trong cây dependency.
-- `spring-data-commons` bị ép khác release train.
-- Spring Framework/Boot major version không đồng bộ.
-- Reactor Core/Jackson bị override vượt ngoài tested BOM.
-- Testcontainers module và core thuộc hai major version khác nhau.
-- Dependency khác kéo vào SDK version không được dự kiến.
-- CVE fix đã override mà chưa chạy regression và integration tests.
+- Two Couchbase SDK versions appear in the dependency tree.
+- `spring-data-commons` is forced outside the release train.
+- Spring Framework/Boot major versions are misaligned.
+- Reactor Core/Jackson is overridden beyond the tested BOM.
+- Testcontainers modules and core belong to different major versions.
+- An unrelated dependency pulls in an unexpected SDK version.
+- A CVE patch override was applied without running regression and integration tests.
 
-Không sửa lỗi bằng cách bỏ toàn bộ SDK transitives rồi thêm bản ngẫu nhiên. Phải xác minh biên dịch, runtime và server features.
+Never fix errors by excluding all SDK transitives and adding an arbitrary version. Verify compilation, runtime linkage, and server features.
 
-## 24. Version fingerprint cho mỗi integration test run
+## 24. Version Fingerprint for Every Integration Test Run
 
-Nên ghi một phiếu môi trường vào test report:
+Record an environment fingerprint in test reports:
 
 ```text
 git commit / artifact digest
@@ -636,41 +636,41 @@ bucket.scope.collection
 test profile
 ```
 
-**Không ghi** password, access token, private key, URI có credential hoặc đầy đủ cấu hình chứa secret. Nếu test thất bại ở CI nhưng pass trên máy developer, fingerprint giúp phân biệt Java patch, server image, Query Index hay role.
+**Never log** passwords, access tokens, private keys, credentialed URIs, or full configs containing secrets. When a test fails in CI yet passes locally, the fingerprint isolates Java patches, server images, Query Indexes, or roles immediately.
 
-Dùng image tag đã được phê duyệt hoặc digest cụ thể trong CI; không dùng tên image trôi nổi. Với migration, test version server hiện tại **và** candidate để phân biệt lỗi mới với lỗi sẵn có.
+Use approved image tags or explicit digests in CI—never floating tags. During migrations, test both the current server version **and** the candidate to separate pre-existing issues from regressions.
 
-## 25. Compile pass chưa chứng minh runtime compatibility
+## 25. Passing Compilation Does Not Prove Runtime Compatibility
 
-Có ba nhóm lỗi khác nhau:
+Three distinct error groups:
 
-| Nhóm | Biểu hiện | Cách kiểm thử |
+| Group | Symptoms | How to Test |
 | --- | --- | --- |
-| Compile-time | Class/import không tồn tại, signature khác | Compile đúng BOM/JDK. |
-| Runtime/linkage | `NoSuchMethodError`, `NoClassDefFoundError`, `AbstractMethodError` | Khởi động Spring context và chạy SDK/Repository operations. |
-| Behavioral | JSON mapping, CAS, TTL, query semantics thay đổi | Contract test với raw KV oracle và domain results. |
+| Compile-time | Missing class/import, signature mismatch | Compile with exact BOM/JDK. |
+| Runtime/linkage | `NoSuchMethodError`, `NoClassDefFoundError`, `AbstractMethodError` | Boot Spring context and run SDK/Repository operations. |
+| Behavioral | Changed JSON mapping, CAS, TTL, query semantics | Contract tests with raw KV oracle and domain outcomes. |
 
-Code Java SDK 2.x có thể dùng package/exception khác SDK 3.x. Lấy **Javadoc của version được resolve** làm chuẩn, không copy API từ một hướng dẫn sử dụng version khác. Context startup chưa đủ: một số method chỉ được link khi callback, Query hoặc transaction chạy.
+Java SDK 2.x code uses different packages/exceptions from SDK 3.x. Treat the **Javadoc of the resolved version** as authoritative rather than copying snippets from guides for another version. Context startup alone is insufficient: some methods link only when callbacks, Queries, or transactions execute.
 
-## 26. Migration Spring Boot major release
+## 26. Spring Boot Major-Release Migrations
 
-Khi nâng Spring Boot/Spring Framework:
+When upgrading Spring Boot/Spring Framework:
 
-1. Đọc migration guide đúng major và release notes Spring Data.
-2. Kiểm tra JDK minimum, Gradle/Maven plugins và Java toolchain.
-3. Xác minh configuration properties đổi tên/bị loại bỏ.
-4. Kiểm tra auto-configured `Cluster`, `CouchbaseTemplate`, `CouchbaseClientFactory`.
-5. Kiểm tra repository/entity scanning, auditing callbacks và converters.
-6. Kiểm tra `@DataCouchbaseTest`, `@ServiceConnection` và package imports phù hợp.
-7. Kiểm tra Spring Security principal/ReactiveSecurityContext.
-8. Chạy regression trên Server hiện tại **và candidate**.
-9. Chuẩn bị rollback plan cho index và document schema.
+1. Read the major migration guide and Spring Data release notes.
+2. Check minimum JDK, Gradle/Maven plugins, and Java toolchains.
+3. Verify renamed or removed configuration properties.
+4. Check auto-configured `Cluster`, `CouchbaseTemplate`, and `CouchbaseClientFactory`.
+5. Check repository/entity scanning, auditing callbacks, and converters.
+6. Check `@DataCouchbaseTest`, `@ServiceConnection`, and relocated package imports.
+7. Check Spring Security principals/`ReactiveSecurityContext`.
+8. Run regressions against both the current **and candidate** Server versions.
+9. Prepare a rollback plan for indexes and document schemas.
 
-Đừng mặc định Boot 3.x và Boot 4.x có test configuration APIs giống nhau. Các kiểu callback trong Spring Data Couchbase cũng có thay đổi qua version, ví dụ đối tượng mapping có thể dùng `Document` ở Javadoc cũ và `CouchbaseDocument` ở release mới. Test phải biên dịch với đúng phiên bản thực.
+Never assume Boot 3.x and Boot 4.x share identical test configuration APIs. Callback types in Spring Data Couchbase also evolve across versions—for example, mapping objects may use `Document` in older Javadoc vs `CouchbaseDocument` in newer releases. Tests must compile against the exact target version.
 
-## 27. JSON schema và converter compatibility
+## 27. JSON Schema and Converter Compatibility
 
-Một integration test cần kiểm tra không chỉ save/find mà còn raw JSON/CAS:
+An integration test should check not only save/find, but also raw JSON and CAS:
 
 ```java
 OrderDocument saved = orderRepository.save(
@@ -688,58 +688,58 @@ assertEquals("NEW", body.getString("status"));
 assertEquals(saved.getVersion(), result.cas());
 ```
 
-Đây là **test fragment** dùng entity ở mục 10; cần fixture, repository, SDK Cluster và JUnit assertions. Thêm assertions cho `@Field`, custom converters, `@TypeAlias`, date/time format và audit metadata nếu schema có dùng.
+This **test fragment** uses the entity from Section 10, requiring fixtures, repository, SDK `Cluster`, and JUnit assertions. Add assertions for `@Field`, custom converters, `@TypeAlias`, date/time formats, and audit metadata where used.
 
-### Document legacy
+### Legacy Documents
 
-Test dữ liệu cũ gồm:
+Legacy data tests cover:
 
-- `_class`/type alias và schemaVersion cũ.
-- Timestamp có format/timezone khác.
-- Field mới thiếu và optional/null handling.
-- Nested documents, arrays, enum values.
-- SDK-created JSON thiếu discriminator.
-- Legacy documents thiếu created/modified metadata.
-- Expiry/TTL và custom conversions.
+- Old `_class`/type aliases and `schemaVersion` values.
+- Different timestamp formats/timezones.
+- Missing new fields and optional/null handling.
+- Nested documents, arrays, and enum values.
+- SDK-created JSON lacking type discriminators.
+- Legacy documents lacking created/modified metadata.
+- Expiry/TTL and custom conversions.
 
-Nếu mapping không còn backward-compatible, migration phải có test riêng, không chạy thử trên collection production. Có thể dùng golden JSON fixture versioned nhưng loại bỏ trường không ổn định như CAS/time thực.
+If mappings are no longer backward-compatible, write dedicated migration tests—never test migrations on production collections. Keep versioned golden JSON fixtures with volatile fields like CAS or live timestamps stripped.
 
-## 28. @Version/CAS khi nâng framework hoặc SDK
+## 28. @Version/CAS When Upgrading Framework or SDK
 
-Couchbase ánh xạ `@Version` vào **CAS**, không phải counter.
+Couchbase maps `@Version` to **CAS**, not a counter.
 
-- `@Version long` thường dùng `0L` làm new sentinel.
-- `@Version Long` thường dùng `null` làm new sentinel.
-- Entity mới có thể đã có ID.
-- SQL++ partial projection thiếu CAS có thể khiến save không an toàn.
-- SDK direct writer không tự áp dụng Spring Data optimistic locking.
-- CAS không được tăng bằng `version++`.
+- `@Version long` typically uses `0L` as the new-entity sentinel.
+- `@Version Long` typically uses `null` as the new-entity sentinel.
+- New entities may already carry an assigned ID.
+- Partial SQL++ projections lacking CAS can make subsequent saves unsafe.
+- Direct SDK writers do not automatically apply Spring Data optimistic locking.
+- Never increment CAS with `version++`.
 
-### Test tạo–sửa–xung đột
+### Create–Edit–Conflict Test Flow
 
-1. Tạo entity với ID sẵn và new version sentinel.
-2. Save → kiểm tra creation auditing.
-3. Reload từ repository và so sánh CAS với SDK.
-4. Hai writer độc lập đọc cùng CAS.
-5. Writer A save thành công, writer B save stale.
-6. Xác nhận lỗi optimistic locking được phân loại đúng, không phải timeout bất kỳ.
-7. Đọc raw document, đảm bảo không bị writer B overwrite.
-8. Dùng direct SDK writer sửa document; verify Spring Data stale save phát hiện CAS mismatch.
+1. Create an entity with a preset ID and new-version sentinel.
+2. Save → verify creation auditing.
+3. Reload from repository and compare CAS against the SDK.
+4. Load the same CAS into two independent writers.
+5. Writer A saves successfully; writer B saves stale.
+6. Confirm the optimistic locking error is properly classified, not treated as a generic timeout.
+7. Read the raw document to confirm writer B did not overwrite it.
+8. Modify the document via a direct SDK writer; verify a stale Spring Data save detects the CAS mismatch.
 
-Không assert exact wrapper exception giống nhau ở mọi release; Spring Data có thể translate từ SDK. Cần xem cause/error context đúng dependency version.
+Do not assert identical wrapper exception classes across every release; Spring Data translates from SDK errors. Inspect causes/error contexts matching your dependency versions.
 
-## 29. SQL++ query mapping, type discriminator và index
+## 29. SQL++ Query Mapping, Type Discriminators, and Indexes
 
-Derived query có thể dùng discriminator/metadata aliases khác raw SQL++ SELECT chỉ trả vài field. Vì vậy:
+Derived queries may rely on discriminators/metadata aliases differently from raw SQL++ `SELECT` queries returning a few fields. Therefore:
 
-- Với report-only query, dùng DTO/projection.
-- Khi materialize entity rồi save, query cần ID/CAS metadata phù hợp version.
-- Kiểm tra `@Query` custom có đúng keyspace, type filter, index, Query privileges.
-- Test field names sau custom conversions.
-- Có ít nhất một SQL++ finder nếu service dùng; chỉ `findById` là chưa đủ.
-- Kiểm tra Query Scan Consistency để phân biệt index lag với lỗi permission.
+- For report-only queries, use DTOs/projections.
+- When materializing entities to re-save, queries must select ID/CAS metadata matching your version.
+- Verify custom `@Query` definitions have accurate keyspaces, type filters, indexes, and Query privileges.
+- Test field names after custom conversions.
+- Include at least one SQL++ finder test whenever the service uses them; `findById` alone is insufficient.
+- Test Query Scan Consistency to separate index lag from permission errors.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -752,69 +752,69 @@ public interface OrderQueryRepository
 }
 ```
 
-Method này cần Query Service, role `query_select` và index phù hợp. Runtime app không nhất thiết có quyền tạo index.
+This method needs Query Service, `query_select` role, and a matching index. The runtime app does not necessarily need permission to create indexes.
 
-### Index migration
+### Index Migrations
 
-1. Index được provision bằng migration identity.
-2. Query cũ và mới trả đúng kết quả.
-3. Query plan không fallback scan ngoài policy.
-4. Runtime identity có SELECT nhưng không có `query_manage_index` khi thiết kế yêu cầu tách quyền.
-5. Readiness phát hiện index building, không báo sai authorization.
-6. Không tạo index bằng SQL DDL từ tenant input.
+1. Provision indexes using the migration identity.
+2. Confirm both old and new queries return expected results.
+3. Verify query plans do not fall back to unapproved scans.
+4. Confirm runtime identity has `SELECT` without `query_manage_index` when duties are separated.
+5. Readiness checks detect building indexes rather than misreporting authorization failures.
+6. Never execute SQL DDL to create indexes from tenant input.
 
-## 30. Reactive, auditing, TTL và transaction regression
+## 30. Reactive, Auditing, TTL, and Transaction Regressions
 
-| Chức năng | Test |
+| Feature | Test |
 | --- | --- |
-| `ReactiveCouchbaseRepository.save` | Publisher được subscribe, document ghi đúng collection. |
-| `@EnableReactiveCouchbaseAuditing` | Actor từ Reactor context, time persist đúng. |
-| `ReactiveAuditorAware` | Hai subscriber không trộn principal. |
-| Reactive Template | Custom Template có callbacks/auditing thực tế. |
-| CAS | Hai reactive writers cạnh tranh không gây lost update. |
-| TTL/expiry | Thời gian sống theo server policy; preserve expiry khi cần. |
-| SDK transaction | Order+outbox commit/rollback; retry/ambiguous outcome. |
-| Spring transaction | Transaction manager/operator được kích hoạt thật. |
-| SQL++ DML direct | Không tự gọi Spring Data auditing. |
-| Candidate SDK/Server | Feature cần dùng hoạt động với target server. |
+| `ReactiveCouchbaseRepository.save` | Publisher subscribed; document stored in right collection. |
+| `@EnableReactiveCouchbaseAuditing` | Actor pulled from Reactor context; timestamps persisted cleanly. |
+| `ReactiveAuditorAware` | Two concurrent subscribers never mix principals. |
+| Reactive Template | Custom Template fires expected callbacks/auditing. |
+| CAS | Two competing reactive writers suffer no lost updates. |
+| TTL/expiry | Lifetime follows server policy; `preserveExpiry` honored where needed. |
+| SDK transactions | Order + outbox commit/rollback; retry/ambiguous outcomes handled. |
+| Spring transactions | Transaction manager/operator genuinely enlisted. |
+| Direct SQL++ DML | Does not trigger Spring Data auditing automatically. |
+| Candidate SDK/Server | Required features operate properly on target server. |
 
-Dùng `StepVerifier` trong test; không gọi `block()` tùy tiện trên production event loop. Retry CAS phải read–validate–save lại nếu cần, không lặp mù một stale entity.
+Use `StepVerifier` in tests; never call `block()` casually on production event loops. CAS retries must re-read, re-validate, and re-save rather than blindly retrying a stale entity.
 
-## 31. Tenant authorization: test cả API lẫn DB
+## 31. Tenant Authorization: Test Both API and DB
 
-Giả sử Alice chỉ được ghi tenant Acme, còn Couchbase service credential được phép truy cập nhiều collections.
+Suppose Alice may write only to tenant Acme, while the Couchbase service credential can access multiple collections.
 
-| Request | Kỳ vọng |
+| Request | Expectation |
 | --- | --- |
-| Alice GET own order ở Acme | Thành công. |
-| Alice PATCH own order ở Acme | Thành công nếu domain precondition đúng. |
-| Alice PATCH order Globex | 403/404 theo policy; không mutation. |
-| Anonymous PATCH order | 401/403; không mutation. |
-| Alice yêu cầu route sang scope Globex | Service không route vào nơi không có quyền. |
-| Alice gửi `createdBy=admin` hay `tenantId=globex` trong body | Bỏ qua/từ chối các field không được tin cậy. |
+| Alice GETs own order in Acme | Succeeds. |
+| Alice PATCHes own order in Acme | Succeeds when domain preconditions pass. |
+| Alice PATCHes Globex order | 403/404 per policy; zero mutations. |
+| Anonymous PATCHes order | 401/403; zero mutations. |
+| Alice requests routing to Globex scope | Service refuses routing outside authorized scope. |
+| Alice sends `createdBy=admin` or `tenantId=globex` in body | Untrusted fields ignored or rejected. |
 
-Dùng Spring Security test hỗ trợ `@WithMockUser`, WebTestClient hoặc authenticated test principal. **Nó chỉ kiểm tra tầng ứng dụng**, không chứng minh Couchbase Server RBAC.
+Use Spring Security test utilities like `@WithMockUser`, `WebTestClient`, or authenticated test principals. **These test only the application layer** and do not prove Couchbase Server RBAC.
 
-Sau negative request, dùng SDK setup identity đọc đúng document tại đúng keyspace, assert **status, CAS và audit fields không đổi**. Nếu API trả 404 thay 403 để tránh lộ resource existence, test theo security contract; điều quan trọng là không lộ dữ liệu và không mutate.
+After a negative request, use the setup SDK identity to read the target document in the exact keyspace and assert **status, CAS, and audit fields remained unchanged**. If the API returns 404 instead of 403 to prevent resource enumeration, test per that security contract; what matters is zero data leaks and zero mutations.
 
-## 32. Quyền quản lý index: tách runtime khỏi provisioning
+## 32. Index Management Permissions: Separate Runtime from Provisioning
 
-Một deployment dễ lỗi: developer environment dùng Admin nên service có thể tạo index; production service ít quyền nên startup bị từ chối nếu vẫn chạy DDL.
+A common deployment trap: developer environments use Admin so the app creates indexes at startup; production uses least-privilege credentials and fails startup if DDL still runs.
 
-Thiết kế test:
+Test design:
 
-1. Tạo index bằng CI/migration identity có `query_manage_index`.
-2. Đợi index online/Query Service ready.
-3. Khởi chạy app với runtime identity không có quyền quản lý index.
-4. Chạy SQL++ finder sử dụng index.
-5. Assert runtime user **không** CREATE/DROP INDEX.
-6. Ghi index manifest version/query plan cho các query trọng yếu.
+1. Create indexes via CI/migration identity holding `query_manage_index`.
+2. Wait for index online / Query Service readiness.
+3. Boot the app using a runtime identity lacking index-management roles.
+4. Execute SQL++ finders using the index.
+5. Assert runtime user **cannot** `CREATE`/`DROP INDEX`.
+6. Record index manifest versions/query plans for critical queries.
 
-Nếu ứng dụng chủ động tạo index khi startup, phải quyết định role cần cấp hoặc tách provisioning. Trong hệ thống nhiều replicas, nên tránh để các app instances đồng thời chạy DDL không kiểm soát.
+If an app intentionally creates indexes at startup, either grant the required role deliberately or extract provisioning. In multi-replica deployments, avoid letting multiple app instances run uncoordinated DDL concurrently.
 
-## 33. Coverage matrix theo đường truy cập
+## 33. Coverage Matrix by Access Path
 
-| Loại test | KV get | Repository save | SQL++ finder | SDK direct | Reactive | Transaction |
+| Test Type | KV get | Repository save | SQL++ finder | SDK direct | Reactive | Transaction |
 | --- | --- | --- | --- | --- | --- | --- |
 | Wrong keyspace | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Authentication | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -828,9 +828,9 @@ Nếu ứng dụng chủ động tạo index khi startup, phải quyết định
 | TTL | Read metadata | ✓ | Query semantics | ✓ | ✓ | Transaction policy |
 | SDK/Server support | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-Dấu ✓ chỉ gợi ý phạm vi cần được kiểm thử, không có nghĩa một test kiểm đủ mọi trường hợp. Phân nhóm theo security risk và runtime feature để giữ suite tập trung.
+Checkmarks indicate coverage scope needed, not that one single test covers every case. Group suites by security risk and runtime feature to stay focused.
 
-## 34. Thiết kế pipeline CI tránh flaky
+## 34. Designing a Non-Flaky CI Pipeline
 
 ```mermaid
 flowchart TD
@@ -843,251 +843,244 @@ flowchart TD
     G --> H["Staging smoke/canary"]
 ```
 
-**Trên mỗi PR:** compile đúng BOM/JDK; unit auth/clock; context wiring; một Couchbase image chuẩn với KV+Query, RBAC fixture; vài test mapping/CAS/security quan trọng.
+**On every PR:** compile with exact BOM/JDK; auth/clock unit tests; context wiring; one standard Couchbase image with KV+Query and RBAC fixtures; core mapping/CAS/security tests.
 
-**Nightly/trước release:** thêm Server candidate, SDK version candidate, TLS/secret rotation, transaction failure injection, multi-tenant/multi-bucket, index/query plan, migration legacy JSON.
+**Nightly / pre-release:** candidate Server, candidate SDK versions, TLS/secret rotation, transaction fault injection, multi-tenant/multi-bucket, index/query plans, legacy JSON migrations.
 
-**Quản trị flakiness:** dùng readiness checks cho services/index, backoff cho eventual consistency khi đó là semantics thật, và timeout rõ ràng. Không retry đến khi một hành động bị deny tự chuyển thành allow; không catch mọi lỗi rồi pass. Nếu CI không có Docker, báo integration tests skipped theo policy rõ ràng, **không** báo là đã kiểm chứng Couchbase thực.
+**Flakiness governance:** use readiness checks for services/indexes, bounded backoff for eventual consistency where that is real semantics, and explicit timeouts. Never retry until a denied action turns into allow; never catch-all and pass. When CI lacks Docker, mark integration tests skipped per explicit policy—**never** claim real Couchbase was verified.
 
-## 35. Test plan tối thiểu: điều kiện trước, thao tác, oracle, cleanup
+## 35. Minimum Test Plan: Preconditions, Operation, Oracle, Cleanup
 
-Mỗi testcase integration nên có cấu trúc thống nhất:
+Each integration test case should follow a uniform structure:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| **Preconditions** | Bucket/scope/collection đã provision, key fixture tồn tại, role đã gán, Query Index ONLINE. |
-| **Actor/credentials** | User ứng dụng read-only hoặc writer theo collection cụ thể. |
-| **Operation** | KV GET, KV replace CAS, repository finder hoặc SQL++ UPDATE. |
-| **Expected outcome** | Thành công, deny, stale CAS hay missing index — chỉ một loại mong đợi. |
-| **Independent oracle** | SDK raw GET hoặc setup identity đọc Server metadata/JSON. |
-| **Cleanup** | Xóa key test với setup identity trong test cluster, không dùng deleteAll bừa bãi. |
-| **Diagnostics** | SDK error context đã lọc secrets, connection/SDK/Server version. |
+| **Preconditions** | Bucket/scope/collection provisioned, fixture key exists, roles assigned, Query Index ONLINE. |
+| **Actor/credentials** | Read-only or writer app user scoped to specific collection. |
+| **Operation** | KV GET, KV CAS replace, repository finder, or SQL++ `UPDATE`. |
+| **Expected outcome** | Success, deny, stale CAS, or missing index—exactly one expected outcome. |
+| **Independent oracle** | SDK raw GET or setup identity reading Server metadata/JSON. |
+| **Cleanup** | Delete test key via setup identity on test cluster; never blanket `deleteAll`. |
+| **Diagnostics** | Secret-scrubbed SDK error context, connection/SDK/Server versions. |
 
-Một negative test chỉ PASS khi:
+A negative test passes ONLY when:
 
-- Positive control xác nhận cluster/keyspace/index đang sẵn sàng.
-- Dùng đúng credential hạn chế.
-- Lệnh bị từ chối **đúng lý do**.
-- Không có mutation trái phép trong server.
-- Không có cleanup giấu lỗi trước khi oracle kiểm tra.
+- Positive controls confirm cluster/keyspace/indexes are ready.
+- The intended restricted credentials were used.
+- The operation failed for the **right reason**.
+- Zero unauthorized mutations occurred on the server.
+- No premature cleanup hid errors before the oracle inspected state.
 
-### Test isolation
+### Test Isolation
 
-Dùng document key unique theo test run và prefix không trùng nghiệp vụ thật. Với cùng collection được share bởi các tests chạy parallel, chuẩn bị dữ liệu và cleanup phải độc lập; một test delete all documents sẽ làm các test khác không đáng tin.
+Use unique document keys per test run with prefixes distinct from real business data. When parallel tests share a collection, keep data setup and cleanup independent; one test wiping all documents invalidates sibling tests.
 
-## 36. Ma trận release gate
+## 36. Release Gate Matrix
 
-| Mã | Kịch bản | Cần PASS trước release? |
+| ID | Scenario | Must PASS Before Release? |
 | --- | --- | --- |
-| G01 | Dependency graph đúng BOM/release train | Có. |
-| G02 | Java/toolchain đáp ứng version yêu cầu | Có. |
-| G03 | TLS/hostname/CA và valid credentials | Có. |
-| G04 | KV read/write bằng app account ít quyền | Có nếu workflow cần. |
-| G05 | Deny KV write bằng account read-only | Có. |
-| G06 | Query SELECT allow với query_select | Có nếu app dùng SQL++. |
-| G07 | Query SELECT deny với KV-only account | Có. |
-| G08 | Runtime account không tạo index | Có khi provisioning tách riêng. |
-| G09 | Sai bucket/scope/collection được phát hiện | Có. |
-| G10 | JSON mapping + legacy fixtures | Có. |
-| G11 | @Version CAS stale update | Có khi app dùng optimistic locking. |
-| G12 | Auditing create/update | Có khi audit metadata là contract. |
-| G13 | Tenant API deny không mutate DB | Có. |
-| G14 | Reactive principal isolation | Có nếu app dùng reactive. |
-| G15 | TTL/expiry policy regression | Có nếu business phụ thuộc TTL. |
-| G16 | Transaction rollback/ambiguous outcome | Có nếu workflow dùng transactions. |
-| G17 | Spring Data/SDK/Server candidate matrix | Có trước nâng version. |
-| G18 | Error translation được phân loại đúng | Có cho những failure paths quan trọng. |
-| G19 | Logging không lộ secret | Có. |
-| G20 | CI xác nhận integration thực chạy | Có. |
+| G01 | Dependency graph matches BOM/release train | Yes. |
+| G02 | Java/toolchain meets required version | Yes. |
+| G03 | TLS/hostname/CA and valid credentials | Yes. |
+| G04 | KV read/write with least-privilege app account | Yes if workflow needs it. |
+| G05 | Deny KV write with read-only account | Yes. |
+| G06 | Query `SELECT` allowed with `query_select` | Yes if app uses SQL++. |
+| G07 | Query `SELECT` denied with KV-only account | Yes. |
+| G08 | Runtime account cannot create indexes | Yes when provisioning is separated. |
+| G09 | Wrong bucket/scope/collection detected | Yes. |
+| G10 | JSON mapping + legacy fixtures | Yes. |
+| G11 | `@Version` CAS stale updates | Yes if app uses optimistic locking. |
+| G12 | Create/update auditing | Yes if audit metadata is part of contract. |
+| G13 | Tenant API deny causes zero DB mutations | Yes. |
+| G14 | Reactive principal isolation | Yes if app uses reactive. |
+| G15 | TTL/expiry policy regression | Yes if business relies on TTL. |
+| G16 | Transaction rollback/ambiguous outcomes | Yes if workflow uses transactions. |
+| G17 | Spring Data/SDK/Server candidate matrix | Yes before version upgrades. |
+| G18 | Error translation accurately classified | Yes for critical failure paths. |
+| G19 | Logging leaks zero secrets | Yes. |
+| G20 | CI confirms integration tests actually ran | Yes. |
 
-**Không để một test pass bằng cách bỏ qua exception hoặc thay kỳ vọng sau mỗi lần flaky.** Những test quyền hạn và tenant isolation là security gates: nếu không thể chạy, release policy cần nói rõ rủi ro thay vì mô tả là PASS.
+**Never make a test pass by ignoring exceptions or weakening expectations after flakiness.** Permission and tenant-isolation tests are security gates: if they cannot run, release policies must state the risk clearly rather than reporting PASS.
 
-## 37. Runbook chẩn đoán từ symptom
+## 37. Symptom-Driven Diagnostic Runbook
 
-### Trường hợp A: findById pass, findByStatus fail
+### Case A: findById Passes, findByStatus Fails
 
-1. Kiểm tra finder có dùng SQL++ không.
-2. Kiểm tra role `query_select` trên đúng collection.
-3. Kiểm tra Query Service và SQL++ syntax.
-4. Kiểm tra index, online status và query plan.
-5. Kiểm tra type filter/mapping metadata.
-6. Nếu query trả rỗng sau KV insert, kiểm tra scan consistency/index lag.
-7. Dùng SDK KV GET để xác minh raw document.
+1. Check whether the finder uses SQL++.
+2. Verify `query_select` role on the target collection.
+3. Verify Query Service and SQL++ syntax.
+4. Check index existence, online status, and query plan.
+5. Check type filters / mapping metadata.
+6. If empty right after KV insert, check scan consistency / index lag.
+7. Run SDK KV GET to inspect the raw document.
 
-**Không bổ sung Full Admin ngay**; test chính xác permission tối thiểu cần thiết.
+**Never slap on Full Admin immediately**; test the exact minimum required privilege.
 
-### Trường hợp B: dev pass, production fail
+### Case B: Dev Passes, Production Fails
 
-1. So sánh version fingerprint.
-2. So sánh credentials và roles **không lộ secret**.
-3. So sánh connection scheme, TLS CA/hostname.
-4. So sánh bucket/scope/collection và index manifest.
-5. So sánh query service/cluster edition/server features.
-6. So sánh config profiles, auto-configuration và custom Templates.
-7. Chạy smoke test bằng app identity đúng role trên môi trường staging tương đương.
+1. Diff version fingerprints.
+2. Compare credentials and roles **without exposing secrets**.
+3. Compare connection schemes, TLS CAs, and hostnames.
+4. Compare buckets/scopes/collections and index manifests.
+5. Compare Query Service, cluster edition, and Server features.
+6. Compare config profiles, auto-configuration, and custom Templates.
+7. Run smoke tests using the right-roled app identity in a representative staging environment.
 
-### Trường hợp C: version upgrade pass compile, fail runtime
+### Case C: Version Upgrade Compiles, Fails at Runtime
 
-1. In resolved dependency graph và BOM, không đoán từ declared versions.
-2. Kiểm tra JDK runtime vs compile target.
-3. Xem exception cause: linkage, classpath, mapping, query, TLS hay permission.
-4. Chạy startup + KV + Query minimal tests với server image cũ.
-5. Chạy cùng suite với server image candidate.
-6. Cô lập thay đổi dependency và thay đổi server.
-7. Nếu schema/index mutation đã apply, đánh giá migration rollback khả thi trước khi downgrade.
+1. Print the resolved dependency graph and BOM; never guess from declared versions.
+2. Check JDK runtime vs compile target.
+3. Inspect exception causes: linkage, classpath, mapping, query, TLS, or permissions.
+4. Run minimal startup + KV + Query tests against the old Server image.
+5. Run the same suite against the candidate Server image.
+6. Isolate dependency changes from Server changes.
+7. If schema/index mutations were applied, evaluate rollback feasibility before downgrading.
 
-### Trường hợp D: test bảo mật pass dù user có thể ghi trái phép
+### Case D: Security Test Passes Even Though Unauthorized Users Can Write
 
-1. Kiểm tra test có đang dùng admin Cluster hay Spring context credential admin không.
-2. Kiểm tra keyspace trong assertion có đúng target không.
-3. Xác nhận negative test kỳ vọng lỗi permission, không chỉ exception chung.
-4. Kiểm tra application user authorization và Couchbase RBAC riêng.
-5. Dùng setup oracle đọc document để phát hiện mutation thực.
-6. Nếu test dùng `@ServiceConnection`, lưu ý connection details có thể override property credentials mà test tưởng đã inject.
+1. Check whether the test uses an admin `Cluster` or admin Spring credentials.
+2. Verify the assertion checks the exact target keyspace.
+3. Confirm negative tests assert permission errors rather than generic exceptions.
+4. Check application-user authorization and Couchbase RBAC separately.
+5. Read the document with the setup oracle to catch actual writes.
+6. When `@ServiceConnection` is active, remember connection details may override properties the test thought it injected.
 
-## 38. Checklist triển khai và code review
+## 38. Implementation and Code Review Checklist
 
-- [ ] Có danh sách mọi ứng dụng/worker và keyspace họ thực sự truy cập.
-- [ ] Tách setup/admin credentials khỏi runtime credentials.
-- [ ] Mỗi runtime identity được giới hạn role theo bucket/scope/collection.
-- [ ] Phân biệt KV `data_reader/data_writer` với SQL++ `query_select/query_update/...`.
-- [ ] Runtime không có `query_manage_index` nếu index đã provision ngoài.
-- [ ] Kiểm thử đủ allow/deny, không chỉ một happy path.
-- [ ] Negative tests có positive controls và SDK oracle.
-- [ ] API tenant authorization được test độc lập với Couchbase RBAC.
-- [ ] Credential rotation/revoke có quy trình test, không log secret.
-- [ ] TLS truststore, hostname, `couchbases://` và no-downgrade theo security policy.
-- [ ] Không dùng `trustAllCertificates` trong production.
-- [ ] Config connection/bucket/profile được quản lý bằng secret/deployment config.
-- [ ] Repository/Template dùng đúng bucket.scope.collection.
-- [ ] Custom Template, converter, callbacks được test riêng.
-- [ ] Chạy cả KV và SQL++ finder khi workload sử dụng cả hai.
-- [ ] Query Index được provision/ready trước khi test, quyền tạo index tách riêng.
-- [ ] Query scan consistency được chọn đúng khi test read-after-write.
-- [ ] Dependency graph được resolve và lưu trong test report.
-- [ ] Có ma trận JDK–Boot–Framework–Data–SDK–Server.
-- [ ] Testcontainers module/core và Spring Boot test integrations đúng version.
-- [ ] Không dùng image tag trôi nổi trong CI quan trọng.
-- [ ] JSON/golden fixtures từ version cũ có regression test.
-- [ ] `@Version`/CAS, `@CreatedDate`/`@CreatedBy` vẫn đúng sau upgrade.
-- [ ] Reactive subscribe, Reactor context và transaction được kiểm tra nếu dùng.
-- [ ] TTL/preserveExpiry/transactions được test theo Server feature support.
-- [ ] SQL++/SDK direct bypass callbacks được xử lý rõ.
-- [ ] Có test sai credentials, wrong keyspace, missing index, TLS failure.
-- [ ] Có phân loại lỗi chính xác, không catch-all rồi pass.
-- [ ] Không gọi `deleteAll()` vào production để cleanup.
-- [ ] Test runs ghi fingerprint không chứa secret.
-- [ ] Test chưa chạy/skip được báo rõ thay vì coi là PASS.
-- [ ] Có rollback và compatibility gate trước nâng major release.
+- [ ] Maintain an inventory of every app/worker and the exact keyspaces it accesses.
+- [ ] Separate setup/admin credentials from runtime credentials.
+- [ ] Scope each runtime identity's roles to bucket/scope/collection.
+- [ ] Distinguish KV `data_reader`/`data_writer` from SQL++ `query_select`/`query_update`/...
+- [ ] Exclude `query_manage_index` at runtime when indexes are provisioned externally.
+- [ ] Test both allow and deny, not just the happy path.
+- [ ] Back negative tests with positive controls and SDK oracles.
+- [ ] Test API tenant authorization independently from Couchbase RBAC.
+- [ ] Test credential rotation/revocation without logging secrets.
+- [ ] Enforce TLS truststores, hostnames, `couchbases://`, and no-downgrade policies.
+- [ ] Never use `trustAllCertificates` in production.
+- [ ] Manage connection/bucket/profile configs via secret/deployment configuration.
+- [ ] Verify Repositories/Templates target the right `bucket.scope.collection`.
+- [ ] Test custom Templates, converters, and callbacks separately.
+- [ ] Exercise both KV and SQL++ finders whenever the workload uses both.
+- [ ] Provision and wait for Query Indexes before testing; separate index-creation roles.
+- [ ] Select appropriate query scan consistency for read-after-write tests.
+- [ ] Resolve and record the dependency graph in test reports.
+- [ ] Maintain a JDK–Boot–Framework–Data–SDK–Server matrix.
+- [ ] Align Testcontainers module/core and Spring Boot test integration versions.
+- [ ] Never use floating image tags in critical CI pipelines.
+- [ ] Maintain regression tests for golden/legacy JSON fixtures from older versions.
+- [ ] Verify `@Version`/CAS and `@CreatedDate`/`@CreatedBy` stay accurate post-upgrade.
+- [ ] Verify reactive subscriptions, Reactor context, and transactions where used.
+- [ ] Test TTL/`preserveExpiry`/transactions against Server feature support.
+- [ ] Account explicitly for direct SQL++/SDK calls bypassing callbacks.
+- [ ] Include tests for bad credentials, wrong keyspace, missing index, and TLS failures.
+- [ ] Classify errors accurately rather than catching all exceptions and passing.
+- [ ] Never call `deleteAll()` against production for cleanup.
+- [ ] Record secret-free environment fingerprints on test runs.
+- [ ] Report unrun/skipped tests transparently instead of reporting PASS.
+- [ ] Enforce rollback and compatibility gates before major upgrades.
 
-## 39. Câu hỏi vận dụng
+## 39. Applied Questions
 
-**Câu 1.** Một tài khoản có `data_reader` trên `shop.commerce.orders` có chắc chạy được SQL++ `SELECT` không?
+**Question 1.** Does an account with `data_reader` on `shop.commerce.orders` automatically run SQL++ `SELECT`?
 
-**Đáp án:** Không. `data_reader` là quyền KV; Query Service dùng các Query roles như `query_select`.
+**Answer:** No. `data_reader` is a KV privilege; Query Service requires Query roles such as `query_select`.
 
-**Câu 2.** Negative test `orders.upsert(...)` ném timeout. Có chứng minh RBAC chặn writer không?
+**Question 2.** A negative test for `orders.upsert(...)` throws a timeout. Does that prove RBAC blocked the writer?
 
-**Đáp án:** Không. Phải phân loại lỗi authorization và xác nhận server/keyspace sẵn sàng; timeout không chứng minh permission enforcement.
+**Answer:** No. You must classify the authorization error and confirm the server/keyspace is ready; timeouts prove nothing about permission enforcement.
 
-**Câu 3.** Vì sao test save/find qua một repository có thể bỏ sót lỗi routing?
+**Question 3.** Why can repository save/find tests miss routing bugs?
 
-**Đáp án:** Hai operation cùng trỏ nhầm một collection có thể tự pass. Dùng Java SDK đọc độc lập đúng keyspace.
+**Answer:** Two operations pointing to the same wrong collection can pass together. Read independently with the Java SDK at the exact target keyspace.
 
-**Câu 4.** Có nên dùng Full Admin cho application-under-test để setup index cho tiện không?
+**Question 4.** Should you grant Full Admin to the app-under-test for convenient index setup?
 
-**Đáp án:** Không cho test RBAC. Provision bằng setup identity, kiểm thử bằng runtime identity giới hạn quyền.
+**Answer:** Not when testing RBAC. Provision with a setup identity and test with a least-privilege runtime identity.
 
-**Câu 5.** Một Boot app khởi động thành công đã chứng minh SQL++ finder hoạt động chưa?
+**Question 5.** Does a Boot app starting cleanly prove SQL++ finders work?
 
-**Đáp án:** Chưa. Query Service, index và Query privilege có thể chỉ được dùng khi finder thực thi.
+**Answer:** No. Query Service, indexes, and Query privileges are often exercised only when the finder executes.
 
-**Câu 6.** Sau upgrade Spring Data, CAS value không còn tăng như số đếm. Đây có phải lỗi?
+**Question 6.** After upgrading Spring Data, CAS values no longer increment like a counter. Is that a bug?
 
-**Đáp án:** Không. CAS là opaque token từ Couchbase; không có cam kết tăng 1 mỗi mutation.
+**Answer:** No. CAS is an opaque token issued by Couchbase; there is no guarantee of +1 increments per mutation.
 
-**Câu 7.** `@WithMockUser` test pass có chứng minh collection-level Couchbase RBAC không?
+**Question 7.** Does a passing `@WithMockUser` test prove collection-level Couchbase RBAC?
 
-**Đáp án:** Không. Nó kiểm tra application security; RBAC server cần SDK/Repository integration với credential ít quyền.
+**Answer:** No. It tests application-layer security; server RBAC requires SDK/Repository integration with restricted credentials.
 
-**Câu 8.** Khi `@ServiceConnection` được dùng, vì sao property username/password trong test có thể không được sử dụng?
+**Question 8.** When `@ServiceConnection` is used, why might username/password properties in a test be ignored?
 
-**Đáp án:** ServiceConnection cung cấp ConnectionDetails ưu tiên hơn property theo Spring Boot; cần xác minh identity thực sự đang kết nối.
+**Answer:** `ServiceConnection` supplies `ConnectionDetails` with higher precedence than standard Boot properties; verify which identity actually connects.
 
-**Câu 9.** Có nên sửa TLS handshake error bằng cách bỏ kiểm tra chứng thư?
+**Question 9.** Should TLS handshake errors be fixed by disabling certificate verification?
 
-**Đáp án:** Không. Cần trust đúng CA/hostname, kiểm tra chain và TLS scheme; không tắt validation trong production.
+**Answer:** No. Trust the right CA/hostname, verify chains and TLS schemes, and never disable verification in production.
 
-**Câu 10.** Testcontainers dùng admin account thì test permission có ý nghĩa không?
+**Question 10.** If Testcontainers runs with an admin account, are permission tests meaningful?
 
-**Đáp án:** Không, nếu application-under-test cũng dùng admin. Phải tạo account limited và test allow/deny bằng account đó.
+**Answer:** Not if the app-under-test also uses admin. Provision a restricted account and test allow/deny with it.
 
-**Câu 11.** Vì sao cần kiểm thử JSON legacy sau nâng converter?
+**Question 11.** Why test legacy JSON after upgrading converters?
 
-**Đáp án:** Document cũ có thể dùng alias/date format khác, field thiếu hoặc nested conversion; thao tác đọc/sửa có thể làm mất dữ liệu hoặc lỗi mapping.
+**Answer:** Older documents may use different aliases/date formats, missing fields, or nested conversions; reading/saving them can lose data or fail mapping.
 
-**Câu 12.** Test tìm document vừa insert qua SQL++ trả rỗng có thể do đâu ngoài RBAC?
+**Question 12.** Aside from RBAC, why might a SQL++ query right after insert return empty?
 
-**Đáp án:** Index lag, scan consistency, type discriminator, index thiếu hoặc query filter/keyspace sai. Raw KV oracle giúp phân biệt.
+**Answer:** Index lag, scan consistency, type discriminators, missing index, or wrong query filters/keyspace. A raw KV oracle distinguishes them.
 
-**Câu 13.** Có thể dùng một index permission cho toàn bộ cluster nếu chỉ query một collection?
+**Question 13.** Should a cluster-wide index permission be granted when querying only one collection?
 
-**Đáp án:** Không nên. Cấp quyền tối thiểu theo keyspace, tách setup/migration khỏi runtime.
+**Answer:** No. Scope privileges tightly by keyspace and separate setup/migration from runtime.
 
-**Câu 14.** Khi nâng Couchbase SDK, nên kiểm thử những failure classes nào?
+**Question 14.** When upgrading the Couchbase SDK, which failure classes should be tested?
 
-**Đáp án:** Authentication/authorization, not-found, index/query failure, CAS conflict, timeout ambiguous, TLS và transaction outcomes theo SDK version.
+**Answer:** Authentication/authorization, not-found, index/query failures, CAS conflicts, ambiguous timeouts, TLS, and transaction outcomes per SDK version.
 
-## 40. Bài thực hành gợi ý
+## 40. Suggested Practice Exercises
 
-Xây một mini project với hai collection:
+Build a mini project with two collections:
 
 ```text
 shop_test.commerce.orders
 shop_test.private.payments
 ```
 
-**Bài A — RBAC.** Provision user `orders_reader` có KV read vào orders, không có write/query role. Test `GET orders` pass, `UPSERT orders` deny, `SELECT orders` deny, `GET payments` deny. Bổ sung `query_select` đúng orders rồi xác minh finder pass.
+**Exercise A — RBAC.** Provision user `orders_reader` with KV read on `orders` and zero write/query roles. Verify `GET orders` passes, `UPSERT orders` denies, `SELECT orders` denies, and `GET payments` denies. Then grant `query_select` strictly on `orders` and verify the finder passes.
 
-**Bài B — Cấu hình sai.** Chạy cùng suite với bucket-name sai, một scope không tồn tại, TLS CA sai và index thiếu. Viết helper phân biệt error class và context. Không cho test PASS khi chỉ xảy ra bất kỳ exception.
+**Exercise B — Misconfigurations.** Run the suite with a wrong bucket name, non-existent scope, bad TLS CA, and missing index. Write a helper classifying error classes and contexts. Never pass a test simply because some exception occurred.
 
-**Bài C — Keyspace.** Gieo cùng ID vào hai collections với status khác nhau. Repository.save → SDK raw GET xác nhận đúng collection. Viết negative test với Template route sai, kiểm tra oracle có phát hiện được không.
+**Exercise C — Keyspace.** Seed the same ID in both collections with different statuses. Repository `save` → SDK raw GET verifies the right collection. Write a negative test with a misrouted Template and confirm the oracle catches it.
 
-**Bài D — Version.** Chạy suite với version/dependency được quản lý bằng BOM và một candidate đã được nhà cung cấp hỗ trợ. Lưu version fingerprint, so sánh raw JSON, CAS, query results, TLS và role behavior.
+**Exercise D — Versions.** Run the suite under BOM-managed versions and a vendor-supported candidate. Save version fingerprints and compare raw JSON, CAS, query results, TLS, and role behavior.
 
-**Bài E — Reactive/CAS.** Hai principal khác nhau cùng save qua reactive repository, assert auditing không trộn actor. Hai writer đọc cùng CAS; một writer phải bị từ chối khi stale và raw server state không bị ghi đè.
+**Exercise E — Reactive/CAS.** Two distinct principals save concurrently via the reactive repository; assert auditing never mixes actors. Two writers read the same CAS; one stale writer must be rejected and raw server state preserved.
 
-**Tiêu chí hoàn thành:** test suite cho biết rõ mỗi failure thuộc **authn**, **authz**, **configuration/keyspace**, **query/index**, **version/linkage**, **concurrency** hay **infrastructure**. Một lỗi không được phân loại phải làm suite fail và để lại diagnostics đủ dùng, không giả mạo một security PASS.
+**Completion criteria:** the test suite clearly classifies every failure as **authn**, **authz**, **configuration/keyspace**, **query/index**, **version/linkage**, **concurrency**, or **infrastructure**. Any unclassified error must fail the suite with actionable diagnostics rather than faking a security PASS.
 
-## 41. Kết luận
+## 41. Conclusion
 
-Kiểm thử **quyền truy cập** trong Spring Data Couchbase cần tách **RBAC của Couchbase Server** khỏi **authorization của ứng dụng**, và phân biệt role KV với SQL++. Kiểm thử **cấu hình sai** phải có các ca giả lập wrong endpoint, credentials, TLS, bucket, scope, collection, Query Index và Template routing; dùng oracle raw SDK và lỗi được phân loại chính xác để không mắc false positive.
+Testing **access permissions** in Spring Data Couchbase requires separating **Couchbase Server RBAC** from **application authorization**, and distinguishing KV roles from SQL++ roles. Testing **misconfigurations** must simulate wrong endpoints, credentials, TLS, buckets, scopes, collections, Query Indexes, and Template routing—using raw SDK oracles and precise error classification to prevent false positives.
 
-Kiểm thử **tương thích phiên bản** phải xác minh cả dependency graph **Java–Spring Boot–Spring Data–Java SDK–Couchbase Server** lẫn behavior thật: document mapping, CAS, auditing, TTL, transaction và reactive pipelines. Ưu tiên BOM và supported compatibility matrix thay vì trộn versions theo suy đoán.
+Testing **version compatibility** must verify both the **Java–Spring Boot–Spring Data–Java SDK–Couchbase Server** dependency graph and real runtime behavior: document mapping, CAS, auditing, TTL, transactions, and reactive pipelines. Rely on BOMs and supported compatibility matrices rather than guessing version mixes.
 
-Một release chỉ đáng tin khi **cả positive và negative tests có preconditions rõ ràng**, các thử nghiệm bị skip được báo trung thực, và dữ liệu/thao tác được xác nhận tại **đúng bucket.scope.collection** bằng credentials ít quyền.
+A release is trustworthy only when **both positive and negative tests enforce clear preconditions**, skipped checks are reported honestly, and data/operations are verified in the **exact `bucket.scope.collection`** under least-privilege credentials.
 
-## Tài liệu tham khảo
+## References
 
-1. [Couchbase Server — Roles](https://docs.couchbase.com/server/current/learn/security/roles.html): phân biệt `data_reader`, `data_writer` và các SQL++ Query roles, phạm vi bucket/scope/collection.
-2. [Couchbase Server — Manage Users and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html): tạo users/groups và RBAC scopes.
-3. [Couchbase Server — RBAC REST API](https://docs.couchbase.com/server/current/rest-api/rbac.html): role assignment và account provisioning.
-4. [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): Couchbase connection configuration, bucket auto-configuration, repository scan.
-5. [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, CouchbaseConnectionDetails, service connection precedence.
-6. [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` và `BucketDefinition`, cần đối chiếu 1.x/2.x.
-7. [Spring Data Couchbase — Installation and Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): Spring Boot/Spring Data/Sdk compatibility examples và dependency setup.
-8. [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): matrix SDK–Server và Spring Data Couchbase.
+1. [Couchbase Server — Roles](https://docs.couchbase.com/server/current/learn/security/roles.html): distinguishing `data_reader`, `data_writer`, and SQL++ Query roles across bucket/scope/collection scopes.
+2. [Couchbase Server — Manage Users and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html): creating users/groups and RBAC scopes.
+3. [Couchbase Server — RBAC REST API](https://docs.couchbase.com/server/current/rest-api/rbac.html): role assignment and account provisioning.
+4. [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html): Couchbase connection config, bucket auto-configuration, repository scanning.
+5. [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `CouchbaseConnectionDetails`, service connection precedence.
+6. [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` and `BucketDefinition` (check 1.x/2.x alignment).
+7. [Spring Data Couchbase — Installation and Configuration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/configuration.html): Spring Boot/Spring Data/SDK compatibility examples and dependency setup.
+8. [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html): SDK–Server and Spring Data Couchbase matrix.
 9. [Spring Data Commons — Dependencies](https://docs.spring.io/spring-data/commons/reference/dependencies.html): release train/BOM.
-10. [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): TLS, `couchbases://`, certificates và network resolution.
-11. [Couchbase Java SDK — Error Codes](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): error categories, timeout, authentication/authorization và service errors.
+10. [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html): TLS, `couchbases://`, certificates, and network resolution.
+11. [Couchbase Java SDK — Error Codes](https://docs.couchbase.com/java-sdk/current/ref/error-codes.html): error categories, timeouts, authentication/authorization, and service errors.
 12. [Spring Data Couchbase — Mapping Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`, CAS, auditing, mapping.
-13. [Spring Data Couchbase — Scope/Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): keyspace routing với repository/Template.
-14. [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): transaction APIs và hạn chế cần kiểm thử.
-15. [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): runtime JDK/Framework/Gradle/Maven yêu cầu theo Boot release.
-
-
-
-
-
-
-
+13. [Spring Data Couchbase — Scope/Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): keyspace routing with repositories/Templates.
+14. [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): transaction APIs and constraints to test.
+15. [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html): runtime JDK/Framework/Gradle/Maven requirements per Boot release.

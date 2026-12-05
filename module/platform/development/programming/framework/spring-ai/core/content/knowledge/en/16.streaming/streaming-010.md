@@ -1,32 +1,32 @@
-# Giới hạn bộ đệm và tránh block trên luồng xử lý phản ứng
+# Bounding Buffers and Avoiding Blocking on Reactive Threads
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích backpressure và lý do cần giới hạn bộ đệm trong pipeline reactive.
-- Nhận biết những toán tử có thể tích lũy dữ liệu hoặc làm tăng mức sử dụng bộ nhớ.
-- Chọn chiến lược buffer, drop hoặc latest theo ý nghĩa của dữ liệu.
-- Tránh gọi API blocking trên event-loop hoặc luồng không blocking.
-- Chuyển tác vụ blocking sang scheduler phù hợp khi chưa thể thay bằng API reactive.
-- Thiết kế pipeline streaming Spring AI có giới hạn concurrency, timeout và xử lý cancellation.
-- Kiểm thử backpressure, cancellation và hành vi khi vượt giới hạn tài nguyên.
+- Explain backpressure and why buffers must be bounded in reactive pipelines.
+- Identify operators that can accumulate data or increase memory usage.
+- Choose buffer, drop, or latest strategies according to data semantics.
+- Avoid calling blocking APIs on the event loop or non-blocking threads.
+- Offload blocking tasks to an appropriate scheduler when reactive APIs are unavailable.
+- Design Spring AI streaming pipelines with concurrency limits, timeouts, and cancellation handling.
+- Test backpressure, cancellation, and behavior when resource limits are exceeded.
 
-## Vì sao phải giới hạn bộ đệm và tránh blocking?
+## Why Must Buffers Be Bounded and Blocking Avoided?
 
-Streaming với Spring AI thường trả về `Flux<String>` hoặc `Flux<ChatResponse>`. Dữ liệu được phát ra khi model đang sinh câu trả lời và có thể được chuyển tiếp qua service, controller, HTTP server rồi đến trình duyệt. Nếu một tầng nhận dữ liệu nhanh hơn tầng tiếp theo có thể xử lý, dữ liệu có thể tích lũy trong hàng đợi hoặc bộ đệm.
+Streaming with Spring AI typically returns `Flux<String>` or `Flux<ChatResponse>`. Data is emitted while the model generates the answer and can be forwarded through services, controllers, the HTTP server, and on to the browser. If one layer receives data faster than the next layer can process it, data can accumulate in queues or buffers.
 
-Nếu bộ đệm không có giới hạn, một client chậm hoặc một luồng sinh quá dài có thể giữ nhiều dữ liệu trong bộ nhớ. Khi có nhiều request đồng thời, tổng bộ nhớ tăng theo số luồng đang hoạt động. Trong trường hợp xấu, ứng dụng có thể gặp áp lực GC, độ trễ tăng hoặc hết heap.
+If buffers are unbounded, a slow client or an overly long generation stream can hold large amounts of data in memory. When many concurrent requests run, total memory grows with the number of active streams. In worst cases, the application can suffer GC pressure, increased latency, or heap exhaustion.
 
-Blocking trên luồng xử lý reactive cũng tạo ra vấn đề tương tự. Trong ứng dụng Spring WebFlux, event-loop thường phục vụ nhiều kết nối. Nếu một handler gọi JDBC đồng bộ, `Thread.sleep()` hoặc `.block()`, event-loop phải chờ và không thể xử lý các tín hiệu khác trong thời gian đó. Một thao tác blocking có thể làm chậm nhiều request không liên quan.
+Blocking on reactive processing threads causes a similar problem. In a Spring WebFlux application, the event loop typically serves many connections. If a handler invokes synchronous JDBC, `Thread.sleep()`, or `.block()`, the event loop must wait and cannot process other signals during that time. A single blocking operation can slow down many unrelated requests.
 
-Vì vậy, pipeline cần hai nguyên tắc: kiểm soát lượng dữ liệu có thể chờ trong bộ nhớ và bảo đảm tác vụ blocking không chiếm luồng dành cho xử lý non-blocking.
+Therefore, pipelines need two principles: control how much data can wait in memory, and ensure blocking work never occupies threads meant for non-blocking processing.
 
-## Backpressure là gì?
+## What Is Backpressure?
 
-Reactive Streams có cơ chế backpressure để subscriber báo cho publisher biết nó sẵn sàng nhận bao nhiêu phần tử. Subscriber gửi yêu cầu thông qua demand; publisher chỉ nên phát số phần tử tương ứng với nhu cầu đã được yêu cầu.
+Reactive Streams provides backpressure so a subscriber can tell a publisher how many elements it is ready to receive. The subscriber signals requests via demand; the publisher should only emit elements corresponding to the requested demand.
 
-Trong Reactor, `Flux` và `Mono` triển khai mô hình này. Một subscriber có thể yêu cầu từng phần tử, một nhóm phần tử hoặc số lượng không giới hạn. Toán tử trung gian có thể điều chỉnh demand và dùng queue nội bộ để tách tốc độ giữa upstream và downstream.
+In Reactor, `Flux` and `Mono` implement this model. A subscriber can request one element at a time, batches of elements, or an unbounded amount. Intermediate operators can adjust demand and use internal queues to decouple upstream and downstream speeds.
 
 ```mermaid
 flowchart LR
@@ -34,44 +34,44 @@ flowchart LR
     B --> C[Service operators]
     C --> D[HTTP response]
     D --> E[Client]
-    E -. demand / tốc độ tiêu thụ .-> D
-    D -. điều tiết demand .-> C
-    C -. điều tiết demand .-> B
+    E -. demand / consumption rate .-> D
+    D -. regulate demand .-> C
+    C -. regulate demand .-> B
 ```
 
-Backpressure không đồng nghĩa mọi tầng đều dừng sinh ngay khi client chậm. Provider có thể có buffer nội bộ; adapter có thể nhận event từ socket rồi đưa vào queue; HTTP server hoặc proxy cũng có thể buffer dữ liệu. Cần kiểm tra cách adapter và transport thực tế xử lý demand.
+Backpressure does not mean every layer immediately stops generating when a client is slow. The provider may have internal buffers; the adapter may read events from sockets into queues; the HTTP server or proxy may also buffer data. Verify how the actual adapter and transport handle demand.
 
-Backpressure giúp các thành phần reactive phối hợp về tốc độ, nhưng ứng dụng vẫn cần giới hạn bộ nhớ, concurrency và thời gian sống của mỗi stream.
+Backpressure helps reactive components coordinate rates, yet applications still need limits on memory, concurrency, and stream lifetime.
 
-## Những nơi dữ liệu có thể bị tích lũy
+## Where Data Can Accumulate
 
-Không phải mọi bộ đệm đều nằm trong một toán tử `onBackpressureBuffer`. Trong ứng dụng Spring AI, dữ liệu có thể được giữ ở nhiều lớp:
+Not all buffers live inside an `onBackpressureBuffer` operator. In a Spring AI application, data can be held across multiple layers:
 
-| Lớp | Ví dụ | Rủi ro |
+| Layer | Examples | Risks |
 |---|---|---|
-| Provider/model | Event hoặc chunk đang chờ truyền qua kết nối. | Provider có thể giữ dữ liệu trước khi adapter đọc được. |
-| Adapter và HTTP client | Queue nhận event, buffer byte hoặc response decoder. | Bộ đệm phụ thuộc thư viện và cấu hình. |
-| Reactor operator | `publishOn`, `onBackpressureBuffer`, `buffer`, `collectList`. | Queue hoặc collection tăng theo lượng phần tử. |
-| Ứng dụng | `StringBuilder`, cache, danh sách message, hàng đợi ghi log. | Tích lũy nội dung không giới hạn theo thời gian. |
-| Web server và proxy | Buffer ghi response, gateway hoặc reverse proxy. | Dữ liệu có thể bị gom trước khi đến trình duyệt. |
-| Client | JavaScript giữ toàn bộ nội dung đã nhận. | Tab có thể tiêu thụ nhiều bộ nhớ khi stream rất dài. |
+| Provider/model | Events or chunks waiting to cross the connection. | Provider may retain data before the adapter reads it. |
+| Adapter and HTTP client | Event receive queues, byte buffers, or response decoders. | Buffering depends on libraries and configuration. |
+| Reactor operators | `publishOn`, `onBackpressureBuffer`, `buffer`, `collectList`. | Queues or collections grow with element count. |
+| Application | `StringBuilder`, caches, message lists, log queues. | Unbounded content accumulation over time. |
+| Web server and proxy | Response write buffers, gateways, or reverse proxies. | Data may be batched before reaching the browser. |
+| Client | JavaScript holding all received content. | Tabs may consume heavy memory during very long streams. |
 
-Giới hạn một tầng không tự giới hạn tất cả tầng khác. Ví dụ, `spring.codec.max-in-memory-size` điều chỉnh giới hạn dữ liệu mà một số codec WebFlux có thể gom trong bộ nhớ; nó không phải giới hạn chung cho mọi queue Reactor, bộ đệm provider hay toàn bộ câu trả lời model.
+Limiting one layer does not automatically limit all other layers. For example, `spring.codec.max-in-memory-size` adjusts the data limit some WebFlux codecs can aggregate in memory; it is not a universal limit for all Reactor queues, provider buffers, or entire model answers.
 
-## Những toán tử dễ làm tăng bộ nhớ
+## Operators That Easily Increase Memory
 
-Một số toán tử hữu ích nhưng cần cân nhắc khi làm việc với stream dài:
+Some operators are useful yet require care on long streams:
 
-| Toán tử/cách làm | Hành vi | Điều cần lưu ý |
+| Operator/Pattern | Behavior | Things to Watch |
 |---|---|---|
-| `collectList()` | Gom tất cả phần tử thành một `List` rồi phát một lần. | Bộ nhớ tăng theo tổng số phần tử. |
-| `buffer()` | Gom phần tử thành các collection theo kích thước hoặc thời gian. | Mỗi collection chiếm bộ nhớ; phải xác định giới hạn. |
-| `onBackpressureBuffer()` | Giữ phần tử khi downstream không tiêu thụ kịp. | Không tham số giới hạn có thể tạo buffer không phù hợp cho stream dài. |
-| `publishOn(...)` | Tạo ranh giới scheduler và queue cho downstream. | Prefetch và tốc độ downstream ảnh hưởng queue nội bộ. |
-| `cache()` / `replay()` | Giữ dữ liệu đã phát để subscriber sau có thể nhận lại. | Có thể giữ toàn bộ stream trong thời gian dài. |
-| `StringBuilder` tích lũy chunk | Ghép toàn bộ câu trả lời thành một chuỗi. | Cần giới hạn độ dài và chỉ giữ khi nghiệp vụ thực sự cần. |
+| `collectList()` | Collects all elements into a `List` and emits once. | Memory grows with total element count. |
+| `buffer()` | Groups elements into collections by size or time. | Each collection uses memory; bounds must be set. |
+| `onBackpressureBuffer()` | Holds elements when downstream cannot keep up. | Without a size parameter, creates an unsuitable buffer for long streams. |
+| `publishOn(...)` | Introduces a scheduler boundary and queue for downstream. | Prefetch and downstream speed affect internal queue size. |
+| `cache()` / `replay()` | Retains emitted data for subsequent subscribers. | Can retain entire streams for a long time. |
+| `StringBuilder` accumulating chunks | Joins the entire answer into one string. | Must cap length and retain only when business logic truly requires it. |
 
-Ví dụ sau gom toàn bộ chunk trước khi trả kết quả:
+The following example collects all chunks before returning a result:
 
 ```java
 Mono<List<String>> allChunks = chatClient.prompt()
@@ -81,15 +81,15 @@ Mono<List<String>> allChunks = chatClient.prompt()
     .collectList();
 ```
 
-Cách này phù hợp khi số phần tử nhỏ và nghiệp vụ thực sự cần danh sách. Với câu trả lời dài, nó làm mất lợi ích chuyển tiếp tăng dần và giữ toàn bộ chunk trong bộ nhớ. Nếu chỉ cần chuyển nội dung đến client, hãy trả `Flux<String>` trực tiếp.
+This suits small element counts when business logic genuinely needs a list. For long answers, it forfeits progressive forwarding benefits and keeps all chunks in memory. If you only need to forward content to clients, return `Flux<String>` directly.
 
-## Chọn chiến lược backpressure
+## Choosing a Backpressure Strategy
 
-Reactor cung cấp một số chiến lược khi downstream không theo kịp. Lựa chọn phụ thuộc ý nghĩa của phần tử, không chỉ phụ thuộc hiệu năng.
+Reactor provides several strategies when downstream cannot keep up. The choice depends on element semantics, not performance alone.
 
-### Buffer có giới hạn
+### Bounded Buffer
 
-`onBackpressureBuffer(maxSize)` giữ phần tử trong một buffer tối đa đã định. Khi vượt giới hạn, luồng báo lỗi overflow thay vì tiếp tục giữ vô hạn.
+`onBackpressureBuffer(maxSize)` holds elements in a buffer up to a defined maximum. When exceeded, the stream signals an overflow error instead of growing indefinitely.
 
 ```java
 Flux<String> boundedChunks = chatClient.prompt()
@@ -99,9 +99,9 @@ Flux<String> boundedChunks = chatClient.prompt()
     .onBackpressureBuffer(128);
 ```
 
-Số `128` là ví dụ, cần chọn dựa trên kích thước chunk, tốc độ tiêu thụ và ngân sách bộ nhớ. Khi buffer đầy, ứng dụng cần xử lý lỗi và thông báo luồng chưa hoàn tất. Không nên âm thầm coi phần nội dung đã nhận là câu trả lời hoàn chỉnh.
+`128` is an example; choose based on chunk size, consumption speed, and memory budget. When the buffer overflows, the application must handle the error and report that the stream is incomplete. Never silently treat already-received content as a complete answer.
 
-Có thể dùng overload có callback overflow hoặc chiến lược overflow nếu phiên bản Reactor đang dùng hỗ trợ:
+You can use overloads with an overflow callback or overflow strategy if supported by your Reactor version:
 
 ```java
 Flux<String> boundedChunks = source.onBackpressureBuffer(
@@ -111,32 +111,32 @@ Flux<String> boundedChunks = source.onBackpressureBuffer(
 );
 ```
 
-Ví dụ này chỉ minh họa API của Reactor; cần xác minh overload và import `BufferOverflowStrategy` theo phiên bản. Với nội dung văn bản do model sinh, drop chunk thường làm câu trả lời bị mất đoạn. Chỉ dùng drop khi phần tử là dữ liệu có thể bỏ mà không làm hỏng ý nghĩa, hoặc giao thức có cơ chế phục hồi rõ ràng.
+This snippet illustrates Reactor's API; verify exact overloads and the `BufferOverflowStrategy` import for your version. For model-generated text content, dropping chunks typically leaves missing segments in the answer. Only drop elements when they can be discarded without corrupting meaning or when the protocol has an explicit recovery mechanism.
 
-### Drop phần tử mới
+### Dropping New Elements
 
-`onBackpressureDrop()` bỏ những phần tử đến khi downstream chưa sẵn sàng nhận:
+`onBackpressureDrop()` discards incoming elements when downstream is not ready to receive:
 
 ```java
 Flux<MetricEvent> metrics = metricSource
     .onBackpressureDrop(event -> recordDroppedMetric(event));
 ```
 
-Chiến lược này có thể phù hợp với metric hoặc sự kiện cập nhật mà phần tử mới hơn không nhất thiết phải chờ phần tử cũ. Không phù hợp để drop tùy tiện các chunk text của câu trả lời AI vì nội dung có thể trở nên thiếu hoặc sai nghĩa.
+This strategy can fit metrics or update events where newer elements do not strictly depend on older ones. It is unsuitable for arbitrarily dropping text chunks of an AI answer, which can leave content incomplete or misleading.
 
-### Giữ phần tử mới nhất
+### Keeping the Latest Element
 
-`onBackpressureLatest()` giữ phần tử gần nhất khi downstream chưa tiêu thụ kịp:
+`onBackpressureLatest()` retains only the most recent element when downstream cannot keep pace:
 
 ```java
 Flux<DashboardState> latestState = stateSource.onBackpressureLatest();
 ```
 
-Chiến lược này hữu ích cho trạng thái dashboard hoặc số đo mà giá trị mới nhất quan trọng hơn toàn bộ lịch sử. Không phù hợp với chuỗi token/chunk của model vì bỏ phần tử ở giữa sẽ làm hỏng câu trả lời.
+This strategy is useful for dashboard states or readings where the latest value matters more than full history. It does not fit model token/chunk sequences because dropping intermediate elements corrupts the answer.
 
-### Điều tiết demand bằng `limitRate`
+### Regulating Demand with `limitRate`
 
-`limitRate(n)` điều tiết cách subscriber yêu cầu dữ liệu từ upstream theo các nhóm nhỏ hơn:
+`limitRate(n)` throttles how subscribers request data from upstream in smaller batches:
 
 ```java
 Flux<String> chunks = chatClient.prompt()
@@ -146,11 +146,11 @@ Flux<String> chunks = chatClient.prompt()
     .limitRate(32);
 ```
 
-`limitRate` có thể giúp điều tiết demand và prefetch trong pipeline Reactor. Nó không phải giới hạn tổng kích thước câu trả lời, không phải giới hạn concurrency toàn hệ thống và không bảo đảm provider dừng sinh khi client chậm. Hãy kết hợp với giới hạn token, timeout và giới hạn số stream đang hoạt động.
+`limitRate` helps regulate demand and prefetch within the Reactor pipeline. It does not cap total answer size, enforce system-wide concurrency limits, or guarantee the provider stops generating when a client is slow. Combine it with token limits, timeouts, and limits on active streams.
 
-## Giới hạn bộ nhớ khi tích lũy câu trả lời
+## Bounding Memory When Accumulating Answers
 
-Đôi khi ứng dụng cần lưu câu trả lời hoàn chỉnh sau khi đã gửi các chunk đến client. Có thể dùng `StringBuilder`, nhưng phải đặt giới hạn độ dài.
+Sometimes an application needs to save the complete answer after streaming chunks to the client. You can use a `StringBuilder`, provided you enforce a length limit.
 
 ```java
 private static final int MAX_CHARS = 100_000;
@@ -180,28 +180,28 @@ public Flux<String> streamAndStore(String conversationId, String question) {
 }
 ```
 
-Ví dụ giả định repository trả về `Mono<Void>`. `Flux.defer(...)` tạo bộ đệm riêng cho mỗi subscription; giới hạn ký tự bảo vệ ứng dụng trước response quá dài. Khi vượt giới hạn, luồng kết thúc bằng lỗi và không lưu phần text như một kết quả hoàn chỉnh.
+This example assumes the repository returns `Mono<Void>`. `Flux.defer(...)` creates a separate buffer per subscription; the character cap protects the application against excessively long responses. When exceeded, the stream terminates with an error and does not save the partial text as a complete result.
 
-Giới hạn ký tự là một hàng rào ứng dụng, không tương đương token limit của model. Nên đồng thời cấu hình giới hạn token đầu ra ở provider nếu được hỗ trợ. Nếu phải giữ nội dung lớn, cân nhắc ghi theo từng phần vào kho lưu trữ có giới hạn thay vì giữ toàn bộ trong heap.
+A character limit is an application-side guardrail, not equivalent to the model's token limit. Also configure output token limits at the provider if supported. If large contents must be retained, consider streaming incrementally to bounded storage instead of holding everything on the heap.
 
-## Blocking là gì trong ứng dụng reactive?
+## What Is Blocking in a Reactive Application?
 
-Một thao tác blocking giữ thread hiện tại cho đến khi công việc hoàn tất. Ví dụ:
+A blocking operation holds the current thread until the work completes. Examples:
 
 - `Thread.sleep(...)`.
-- Gọi JDBC hoặc JPA đồng bộ.
-- Dùng `RestTemplate` hoặc HTTP client blocking.
-- Đọc file đồng bộ hoặc truy cập filesystem chậm.
-- Gọi `block()`, `blockFirst()` hoặc `blockLast()` trên một `Mono`/`Flux`.
-- Chờ `Future.get()` hoặc `CompletableFuture.join()`.
+- Synchronous JDBC or JPA calls.
+- Using `RestTemplate` or a blocking HTTP client.
+- Synchronous file reads or slow filesystem access.
+- Calling `block()`, `blockFirst()`, or `blockLast()` on a `Mono`/`Flux`.
+- Waiting on `Future.get()` or `CompletableFuture.join()`.
 
-Trong Spring WebFlux, Netty event-loop thường xử lý nhiều kết nối trên số lượng thread nhỏ. Nếu một handler blocking, event-loop không thể tiếp tục xử lý các kết nối khác được gán cho thread đó. Hậu quả có thể là latency tăng, throughput giảm và timeout dây chuyền.
+In Spring WebFlux, the Netty event loop typically handles many connections on a small number of threads. If a handler blocks, the event loop cannot process other connections assigned to that thread. Consequences include rising latency, falling throughput, and cascading timeouts.
 
-Không phải mọi đoạn code dùng `Flux` đều tự động chạy trên event-loop. Reactor không tạo thread mới cho từng toán tử; tín hiệu thường chạy trên thread phát tín hiệu cho đến khi có ranh giới scheduler. Khi làm việc với WebFlux, cần biết thread nào đang thực thi từng đoạn code.
+Not every snippet using `Flux` automatically runs on the event loop. Reactor does not spawn a new thread per operator; signals generally execute on the emitting thread until a scheduler boundary is reached. When working with WebFlux, know which thread executes each part of your code.
 
-## Không gọi `block()` để lấy kết quả streaming
+## Never Call `block()` to Fetch Streaming Results
 
-Ví dụ không nên dùng trong controller WebFlux:
+Avoid doing this in a WebFlux controller:
 
 ```java
 @GetMapping("/answer")
@@ -216,9 +216,9 @@ public String answer(String question) {
 }
 ```
 
-Đoạn code này chặn thread để chờ stream hoàn tất, đồng thời gom toàn bộ chunk. Nó làm mất lợi ích streaming và có thể gây lỗi khi gọi từ thread không cho phép blocking.
+This code blocks a thread waiting for the stream to finish while also gathering every chunk. It destroys streaming benefits and can throw exceptions when called from threads that forbid blocking.
 
-Hãy trả reactive type cho WebFlux:
+Return the reactive type to WebFlux instead:
 
 ```java
 @GetMapping(value = "/answer", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -230,19 +230,19 @@ public Flux<String> answer(@RequestParam String question) {
 }
 ```
 
-Framework sẽ subscribe và ghi dữ liệu theo cơ chế reactive. Service/controller không cần tự gọi `subscribe()` hoặc `block()`.
+The framework subscribes and writes data reactively. Services and controllers do not need to call `subscribe()` or `block()` themselves.
 
-## Ưu tiên API non-blocking từ đầu đến cuối
+## Prefer End-to-End Non-Blocking APIs
 
-Nếu toàn bộ đường đi có API reactive, hãy giữ pipeline reactive:
+If reactive APIs exist across the entire path, keep the pipeline reactive:
 
-- Dùng WebClient thay cho HTTP client blocking.
-- Dùng R2DBC hoặc repository reactive thay cho JDBC/JPA blocking khi kiến trúc yêu cầu non-blocking.
-- Dùng `Flux`/`Mono` xuyên suốt controller và service.
-- Trả publisher về framework thay vì gọi `subscribe()` thủ công.
-- Tránh chuyển reactive type sang `Future` rồi chờ đồng bộ.
+- Use `WebClient` instead of blocking HTTP clients.
+- Use R2DBC or reactive repositories instead of blocking JDBC/JPA when the architecture requires non-blocking I/O.
+- Use `Flux`/`Mono` consistently across controllers and services.
+- Return publishers to the framework instead of calling `subscribe()` manually.
+- Avoid converting reactive types to `Future` and waiting synchronously.
 
-Ví dụ kết hợp một lời gọi streaming AI với service reactive:
+Example combining a streaming AI call with a reactive service:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -255,13 +255,13 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Timeout giúp kết thúc luồng nếu không có tín hiệu trong khoảng thời gian được cấu hình theo semantics của operator. Với stream dài, cần phân biệt timeout giữa các tín hiệu với deadline tổng của toàn request; chọn operator và chính sách phù hợp với yêu cầu nghiệp vụ.
+A timeout terminates the stream if no signal arrives within the configured window per operator semantics. For long streams, distinguish inter-signal timeouts from overall request deadlines; pick operators and policies matching business requirements.
 
-## Khi phải gọi API blocking: dùng `boundedElastic`
+## When You Must Call a Blocking API: Use `boundedElastic`
 
-Không phải thư viện nào cũng có API reactive. Nếu phải gọi một API blocking, hãy cô lập lời gọi đó trên scheduler dành cho blocking I/O, thường là `Schedulers.boundedElastic()`.
+Not every library provides a reactive API. If you must call a blocking API, isolate that call on a scheduler meant for blocking I/O, typically `Schedulers.boundedElastic()`.
 
-Ví dụ bọc một lời gọi `ChatModel.call(...)` đồng bộ:
+Example wrapping a synchronous `ChatModel.call(...)`:
 
 ```java
 public Mono<String> askWithBlockingModel(String question) {
@@ -273,20 +273,20 @@ public Mono<String> askWithBlockingModel(String question) {
 }
 ```
 
-`fromCallable(...)` trì hoãn việc gọi cho đến khi có subscription. `subscribeOn(boundedElastic())` chuyển việc thực thi callable sang scheduler có giới hạn thread dành cho tác vụ blocking. Điều này tránh chiếm event-loop, nhưng lời gọi vẫn blocking trên một thread của bounded elastic và vẫn tiêu tốn tài nguyên.
+`fromCallable(...)` defers invocation until subscription. `subscribeOn(boundedElastic())` shifts execution of the callable onto a thread-bounded scheduler intended for blocking work. This avoids starving the event loop, though the call still blocks a thread in `boundedElastic` and still consumes resources.
 
-Không dùng `boundedElastic` như cách che giấu mọi thao tác chậm. Cần giới hạn số công việc, đặt timeout, xử lý lỗi và theo dõi queue/thread. Khi có API non-blocking chính thức, ưu tiên dùng API đó.
+Do not use `boundedElastic` to hide slow operations unconditionally. Bound concurrency, set timeouts, handle errors, and monitor queues/threads. Whenever an official non-blocking API exists, prefer it.
 
-## Phân biệt `subscribeOn` và `publishOn`
+## Distinguishing `subscribeOn` and `publishOn`
 
-Hai toán tử thường dùng để thay đổi scheduler có phạm vi khác nhau:
+These two operators used to switch schedulers have different scopes:
 
-| Toán tử | Tác động chính | Cách dùng thường gặp |
+| Operator | Primary Effect | Common Usage |
 |---|---|---|
-| `subscribeOn(scheduler)` | Ảnh hưởng nơi source được subscribe và bắt đầu thực thi. | Bọc nguồn blocking như `fromCallable(...)`. |
-| `publishOn(scheduler)` | Chuyển các toán tử downstream sau vị trí đặt nó sang scheduler khác. | Cô lập một đoạn xử lý blocking hoặc CPU nặng ở giữa pipeline. |
+| `subscribeOn(scheduler)` | Affects where the source is subscribed and starts executing. | Wrapping blocking sources like `fromCallable(...)`. |
+| `publishOn(scheduler)` | Switches downstream operators after its position to another scheduler. | Isolating a blocking or CPU-heavy step in the middle of a pipeline. |
 
-Ví dụ `publishOn` cho một đoạn xử lý blocking:
+Example using `publishOn` for a blocking processing step:
 
 ```java
 public Flux<String> streamWithLegacyLookup(String question) {
@@ -299,13 +299,13 @@ public Flux<String> streamWithLegacyLookup(String question) {
 }
 ```
 
-Trong ví dụ, các toán tử downstream sau `publishOn` chạy trên bounded elastic. Tuy nhiên, gọi hàm blocking cho từng chunk có thể tạo nhiều tác vụ và tăng tải. Trong thực tế, nên gom hoặc ghi bất đồng bộ theo batch khi phù hợp; không chuyển cả pipeline sang scheduler khác nếu chỉ một thao tác cần cô lập.
+In this example, operators downstream of `publishOn` run on `boundedElastic`. However, calling a blocking function per chunk can create many tasks and increase load. In practice, batch or write asynchronously when appropriate; do not shift the entire pipeline onto another scheduler if only one step needs isolation.
 
-Nếu cần giữ thứ tự trong khi xử lý từng chunk bất đồng bộ, cân nhắc `concatMap` hoặc một cơ chế tuần tự. `flatMap` có thể cho phép nhiều tác vụ chạy đồng thời và phát kết quả theo thứ tự hoàn tất, không nhất thiết theo thứ tự đầu vào.
+If ordering must be preserved while processing chunks asynchronously, consider `concatMap` or a sequential mechanism. `flatMap` may run multiple tasks concurrently and emit results in completion order rather than input order.
 
-## Không dùng `parallel()` cho blocking I/O
+## Do Not Use `parallel()` for Blocking I/O
 
-`Schedulers.parallel()` được thiết kế cho công việc CPU-bound, chẳng hạn phép tính thuần túy hoặc biến đổi dữ liệu tốn CPU. Không dùng nó để chạy JDBC, HTTP blocking hoặc đọc file chậm.
+`Schedulers.parallel()` is designed for CPU-bound work, such as pure computations or CPU-intensive data transformations. Never use it to run JDBC, blocking HTTP, or slow file reads.
 
 ```java
 Flux<Result> results = source
@@ -313,13 +313,13 @@ Flux<Result> results = source
     .map(this::cpuIntensiveTransform);
 ```
 
-Với blocking I/O, dùng bounded elastic hoặc API reactive. Với CPU-bound, có thể dùng parallel nhưng cần kiểm soát số worker và không tạo quá nhiều công việc nặng cùng lúc.
+For blocking I/O, use `boundedElastic` or reactive APIs. For CPU-bound work, `parallel` is appropriate, but control worker usage and avoid spawning too many heavy tasks simultaneously.
 
-## Giới hạn concurrency khi có nhiều stream
+## Limiting Concurrency Across Multiple Streams
 
-Một request streaming có thể nhẹ, nhưng hàng trăm request cùng lúc sẽ tạo nhiều kết nối provider, subscription và buffer. Cần giới hạn số luồng đồng thời.
+A single streaming request can be lightweight, yet hundreds of simultaneous requests create many provider connections, subscriptions, and buffers. Cap concurrent streams.
 
-Với nhiều câu hỏi được xử lý trong một pipeline, `flatMap` có tham số concurrency:
+When processing multiple questions in one pipeline, `flatMap` accepts a concurrency parameter:
 
 ```java
 Flux<AnswerChunk> answers = Flux.fromIterable(questions)
@@ -333,13 +333,13 @@ Flux<AnswerChunk> answers = Flux.fromIterable(questions)
     );
 ```
 
-Tham số `4` giới hạn số inner publisher được subscribe đồng thời trong pipeline này. Nó không phải giới hạn toàn cục cho mọi HTTP request của ứng dụng. Muốn có giới hạn toàn hệ thống hoặc theo tenant, cần thêm bulkhead, semaphore, rate limiter hoặc giới hạn ở gateway.
+The parameter `4` limits how many inner publishers are subscribed to concurrently within this pipeline. It is not a global limit across all HTTP requests in the application. For system-wide or per-tenant limits, add a bulkhead, semaphore, rate limiter, or gateway limit.
 
-Nếu phải giữ thứ tự câu hỏi, dùng `concatMap` hoặc thiết kế luồng theo conversation. `flatMap` cho phép xen kẽ chunk từ nhiều câu hỏi; vì vậy cần gắn ID để phân biệt luồng.
+If question order must be preserved, use `concatMap` or structure streams by conversation. `flatMap` interleaves chunks from multiple questions; attach IDs to distinguish streams.
 
-## Tránh tự subscribe trong service
+## Avoid Manual Subscribing Inside Services
 
-Một anti-pattern phổ biến là gọi `subscribe()` bên trong service rồi trả về `void`:
+A common anti-pattern is calling `subscribe()` inside a service and returning `void`:
 
 ```java
 public void startAnswer(String question) {
@@ -351,9 +351,9 @@ public void startAnswer(String question) {
 }
 ```
 
-Cách này khiến framework không còn quản lý trực tiếp subscription của request. Cancellation từ client có thể không truyền đến luồng model; lỗi cũng khó được chuyển về HTTP response và lifecycle khó kiểm thử.
+This prevents the framework from directly managing the request subscription. Client cancellations may not propagate to the model stream; errors are harder to translate into HTTP responses; and the lifecycle is difficult to test.
 
-Hãy trả `Flux` cho controller hoặc thành phần điều phối:
+Return `Flux` to the controller or orchestrator instead:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -364,11 +364,11 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Chỉ gọi `subscribe()` ở những nơi thực sự là điểm khởi tạo một tác vụ nền độc lập và đã có cơ chế quản lý lifecycle, lỗi, retry, shutdown và quan sát phù hợp.
+Only call `subscribe()` at true entry points launching independent background tasks that already have proper lifecycle, error, retry, shutdown, and observability management.
 
-## Hủy subscription và giải phóng tài nguyên
+## Subscription Cancellation and Resource Release
 
-Khi client đóng kết nối, subscription có thể bị cancel. Dùng `doFinally(...)` để ghi nhận tín hiệu kết thúc hoặc giải phóng tài nguyên:
+When a client closes the connection, the subscription can be cancelled. Use `doFinally(...)` to observe termination signals or release resources:
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -380,78 +380,78 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-`doFinally` có thể nhận các tín hiệu như hoàn tất, lỗi hoặc cancel. Không thực hiện công việc blocking nặng bên trong callback này. Nếu cần ghi trạng thái vào database blocking, hãy chuyển nó sang cơ chế phù hợp và bảo đảm không làm chậm việc giải phóng luồng.
+`doFinally` can receive signals such as complete, error, or cancel. Do not execute heavy blocking work inside this callback. If status must be written to a blocking database, offload it through an appropriate mechanism and ensure it does not delay stream cleanup.
 
-Cancellation của Reactor không bảo đảm provider dừng sinh hoặc ngừng tính phí tức thì. Hành vi phụ thuộc adapter và provider. Cần quan sát request bị hủy và xác minh khả năng hủy upstream trong môi trường thực tế.
+Reactor cancellation does not guarantee the provider immediately stops generating or billing. Behavior depends on the adapter and provider. Monitor cancelled requests and verify upstream cancellation behavior in real environments.
 
-## Timeout và giới hạn tổng tài nguyên
+## Timeouts and Total Resource Limits
 
-Một pipeline streaming nên có các giới hạn phù hợp:
+A streaming pipeline should enforce appropriate limits:
 
-- **Prompt size:** giới hạn dữ liệu đầu vào và lịch sử hội thoại.
-- **Output size:** giới hạn token đầu ra ở provider và giới hạn ký tự ở ứng dụng nếu cần.
-- **Idle timeout:** giới hạn thời gian không nhận được chunk.
-- **Total deadline:** giới hạn tổng thời gian của một lượt sinh.
-- **Concurrency:** giới hạn số stream đồng thời.
-- **Buffer size:** giới hạn queue và bộ đệm do ứng dụng tạo.
-- **Rate limit:** giới hạn tần suất request theo người dùng/tenant.
+- **Prompt size:** cap input data and conversation history.
+- **Output size:** cap output tokens at the provider and characters in the application if needed.
+- **Idle timeout:** cap time without receiving a chunk.
+- **Total deadline:** cap total duration of a generation turn.
+- **Concurrency:** cap simultaneous streams.
+- **Buffer size:** cap application-created queues and buffers.
+- **Rate limit:** cap request frequency per user/tenant.
 
-Không có một giá trị timeout hoặc buffer phù hợp cho mọi ứng dụng. Hãy dựa trên kích thước chunk, độ trễ provider, tốc độ client và ngân sách tài nguyên, sau đó quan sát để điều chỉnh.
+No single timeout or buffer value fits every application. Base settings on chunk size, provider latency, client speed, and resource budgets, then observe and tune.
 
-## Kiểm thử backpressure và blocking
+## Testing Backpressure and Blocking
 
-### Kiểm thử demand và cancellation
+### Testing Demand and Cancellation
 
-`StepVerifier` có thể điều khiển demand để kiểm tra publisher:
+`StepVerifier` can control demand to test a publisher:
 
 ```java
-StepVerifier.create(aiChatService.streamAnswer("Giải thích Spring AI."), 0)
+StepVerifier.create(aiChatService.streamAnswer("Explain Spring AI."), 0)
     .thenRequest(1)
     .expectNextCount(1)
     .thenCancel()
     .verify();
 ```
 
-Ví dụ này subscribe với demand ban đầu bằng 0, yêu cầu một phần tử rồi cancel. Dùng nguồn `Flux` giả có thể kiểm tra toán tử và lifecycle mà không gọi provider thật.
+This example subscribes with an initial demand of 0, requests one element, and then cancels. Using a fake `Flux` source lets you test operators and lifecycles without calling a real provider.
 
-### Kiểm thử overflow
+### Testing Overflow
 
-Với nguồn test được điều khiển, kiểm tra buffer có giới hạn báo overflow khi vượt sức chứa. Xác minh ứng dụng chuyển lỗi thành trạng thái phù hợp và không lưu nội dung dở dang như kết quả hoàn chỉnh.
+With a controlled test source, verify that bounded buffers signal overflow when capacity is exceeded. Confirm the application maps the error to an appropriate state and does not store unfinished content as a complete result.
 
-### Phát hiện blocking
+### Detecting Blocking
 
-Có thể dùng BlockHound trong test hoặc môi trường phát triển để phát hiện một số lời gọi blocking trên thread được đánh dấu non-blocking. Công cụ này hỗ trợ tìm lỗi nhưng không thay thế việc review scheduler và đo tải thực tế.
+You can use BlockHound in tests or development environments to catch certain blocking calls on threads marked non-blocking. This tool helps uncover bugs, though it does not replace reviewing schedulers and load testing.
 
-### Kiểm thử tích hợp
+### Integration Testing
 
-Với provider thật, kiểm tra:
+With a real provider, verify:
 
-- Stream phát dữ liệu tăng dần.
-- Client chậm hoặc cancel không làm queue tăng vô hạn.
-- Timeout và giới hạn concurrency có hiệu lực.
-- Lỗi provider không làm lộ thông tin nhạy cảm.
-- Tác vụ blocking được cô lập và không làm nghẽn event-loop.
-- Metric ghi nhận thời gian chunk đầu, thời gian hoàn tất, số stream đồng thời và lỗi overflow.
+- The stream emits data incrementally.
+- Slow or cancelling clients do not grow queues indefinitely.
+- Timeouts and concurrency limits take effect.
+- Provider errors do not leak sensitive information.
+- Blocking work is isolated and does not stall the event loop.
+- Metrics record time to first chunk, completion time, concurrent streams, and overflow errors.
 
-## Checklist trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Không gọi `.block()`, `blockFirst()`, `blockLast()` hoặc `Thread.sleep()` trên event-loop.
-- [ ] Controller/service reactive trả `Flux` hoặc `Mono` thay vì tự subscribe.
-- [ ] Không dùng `collectList()` hoặc buffer không giới hạn cho stream dài.
-- [ ] Mọi buffer do ứng dụng tạo đều có giới hạn và chính sách overflow.
-- [ ] Không drop chunk text nếu chưa có cách phát hiện/phục hồi dữ liệu bị thiếu.
-- [ ] Blocking I/O được thay bằng API reactive hoặc cô lập trên `boundedElastic`.
-- [ ] CPU-bound và blocking I/O dùng scheduler phù hợp.
-- [ ] Có giới hạn concurrency, timeout, prompt size và output size.
-- [ ] Cancellation được truyền và tài nguyên được giải phóng theo khả năng adapter.
-- [ ] Có test cho backpressure, overflow, lỗi, cancel và tải đồng thời.
+- [ ] No calls to `.block()`, `blockFirst()`, `blockLast()`, or `Thread.sleep()` on the event loop.
+- [ ] Reactive controllers/services return `Flux` or `Mono` instead of subscribing manually.
+- [ ] No `collectList()` or unbounded buffers on long streams.
+- [ ] Every application-created buffer has a bound and an overflow policy.
+- [ ] Text chunks are not dropped without a way to detect/recover missing data.
+- [ ] Blocking I/O is replaced by reactive APIs or isolated on `boundedElastic`.
+- [ ] CPU-bound work and blocking I/O use appropriate schedulers.
+- [ ] Concurrency, timeouts, prompt size, and output size are bounded.
+- [ ] Cancellation propagates and resources are released as supported by the adapter.
+- [ ] Tests cover backpressure, overflow, errors, cancellation, and concurrent load.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Backpressure cho phép subscriber điều tiết demand; nó không bảo đảm mọi buffer của provider, adapter, server và client đều được kiểm soát tự động.
-- Dùng buffer có giới hạn và chọn overflow policy theo ý nghĩa dữ liệu. Drop/latest phù hợp với một số trạng thái hoặc metric, thường không phù hợp với chunk văn bản cần giữ nguyên.
-- `collectList()`, `buffer()`, `cache()` và bộ tích lũy chuỗi có thể làm bộ nhớ tăng theo kích thước stream.
-- Tránh blocking trên event-loop; ưu tiên API non-blocking và trả publisher về framework.
-- Khi phải gọi API blocking, bọc bằng `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` hoặc cô lập đoạn downstream bằng scheduler phù hợp.
-- `subscribeOn` điều khiển nơi source bắt đầu thực thi; `publishOn` chuyển scheduler cho các toán tử downstream.
-- Giới hạn concurrency, timeout, kích thước đầu vào/đầu ra và bộ đệm; kiểm thử demand, overflow, cancellation và blocking.
+- Backpressure allows subscribers to regulate demand; it does not guarantee every provider, adapter, server, and client buffer is automatically controlled.
+- Use bounded buffers and choose overflow policies based on data semantics. Drop/latest suit certain states or metrics, and usually do not suit text chunks that must remain intact.
+- `collectList()`, `buffer()`, `cache()`, and string accumulators can grow memory with stream size.
+- Avoid blocking on the event loop; prefer non-blocking APIs and return publishers to the framework.
+- When a blocking API must be called, wrap it with `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` or isolate downstream segments on an appropriate scheduler.
+- `subscribeOn` controls where the source begins executing; `publishOn` switches the scheduler for downstream operators.
+- Limit concurrency, timeouts, input/output sizes, and buffers; test demand, overflow, cancellation, and blocking.

@@ -1,66 +1,66 @@
-# Giám khảo lỗi bị nhầm thành lỗi chất lượng
+# Judge Failures Mistaken for Quality Failures
 
-Trong pipeline đánh giá Spring AI, câu trả lời của candidate model thường được gửi tới evaluator hoặc LLM-as-a-judge để chấm relevance, groundedness, factual correctness, completeness hay tool-use correctness. Khi kết quả đánh giá thấp, nhóm phát triển có thể kết luận prompt/model vừa suy giảm chất lượng và rollback release. Nhưng nếu judge timeout, provider trả lỗi quota, response không đúng schema, rubric bị cấu hình sai hoặc chính judge chấm thiếu ổn định, điểm thấp đó không phản ánh chất lượng candidate.
+In a Spring AI evaluation pipeline, candidate model answers are often sent to an evaluator or LLM-as-a-judge to score relevance, groundedness, factual correctness, completeness, or tool-use correctness. When evaluation scores drop, the engineering team may conclude that the prompt/model just regressed and roll back a release. Yet if the judge timed out, the provider returned a quota error, the response violated the schema, the rubric was misconfigured, or the judge itself scored inconsistently, that low score does not reflect candidate quality.
 
-**Một lần đánh giá thất bại không đồng nghĩa candidate trả lời kém.** Hệ thống phải phân biệt kết quả đánh giá hợp lệ với lỗi thực thi evaluator, kết quả không đủ bằng chứng và trường hợp bị bỏ qua theo policy. Chỉ verdict hợp lệ mới được đưa vào quality score. Evaluator health cần có metrics, traces, retry policy, calibration set và quy trình human adjudication riêng.
+**A failed evaluation run does not mean the candidate answered poorly.** The system must distinguish valid evaluation verdicts from evaluator execution failures, cases with insufficient evidence, and cases skipped by policy. Only valid verdicts belong in quality scores. Evaluator health needs its own metrics, traces, retry policies, calibration sets, and human adjudication workflows.
 
-Bài này thuộc chương **Chẩn đoán sự cố** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline. Bài tập trung vào sự cố giám khảo lỗi bị nhầm thành lỗi chất lượng, giúp nhóm phân biệt lỗi của candidate, lỗi của evaluator và lỗi của hạ tầng đánh giá.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions. It focuses on judge failures being mistaken for quality failures, helping teams separate candidate errors, evaluator errors, and evaluation infrastructure errors.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt candidate-quality failure với evaluator-execution failure.
-2. Nhận diện lỗi provider, network, quota, timeout, schema, rubric và judge behavior.
-3. Thiết kế trạng thái evaluation rõ ràng thay vì ép mọi trường hợp thành pass/fail.
-4. Tách quality metrics khỏi evaluator health metrics.
-5. Dùng retry, timeout, circuit breaker và idempotency đúng chỗ.
-6. Kiểm tra judge bằng golden/calibration datasets và human labels.
-7. Điều tra score thấp bằng trace, rubric version, model version và metadata đã được bảo vệ.
-8. Xây dashboard/alert để phát hiện evaluator degradation.
-9. Triển khai result model và orchestration pattern bằng Java/Spring AI.
-10. Viết regression tests để bảo đảm judge errors không làm sai quality score hoặc release gate.
+1. Distinguish candidate-quality failures from evaluator-execution failures.
+2. Recognize provider, network, quota, timeout, schema, rubric, and judge behavior errors.
+3. Design explicit evaluation statuses instead of forcing every case into pass/fail.
+4. Separate quality metrics from evaluator health metrics.
+5. Apply retries, timeouts, circuit breakers, and idempotency appropriately.
+6. Validate judges using golden/calibration datasets and human labels.
+7. Investigate low scores using traces, rubric versions, model versions, and protected metadata.
+8. Build dashboards and alerts to detect evaluator degradation.
+9. Implement result models and orchestration patterns in Java/Spring AI.
+10. Write regression tests ensuring judge errors never distort quality scores or release gates.
 
-## 2. Hai hệ thống có thể thất bại: candidate và evaluator
+## 2. Two Systems That Can Fail: Candidate and Evaluator
 
-Một evaluation run có ít nhất hai thành phần logic độc lập:
+An evaluation run has at least two independent logical components:
 
-- **Candidate system:** pipeline đang được đánh giá, gồm prompt, model, retrieval, tools và application code.
-- **Evaluator system:** thành phần tạo verdict/score, gồm judge model, rubric, prompt chấm điểm, parser, provider adapter và infrastructure.
+- **Candidate system:** the pipeline under evaluation, including prompts, models, retrieval, tools, and application code.
+- **Evaluator system:** the component producing verdicts/scores, including the judge model, rubric, grading prompt, parser, provider adapter, and infrastructure.
 
-Candidate có thể trả lời sai trong khi evaluator hoạt động tốt. Ngược lại, candidate có thể trả lời đúng nhưng evaluator không gọi được provider hoặc hiểu sai rubric. Nếu chỉ nhìn một trường score, hai tình huống này rất dễ bị nhập làm một.
+The candidate may answer wrongly while the evaluator works fine. Conversely, the candidate may answer accurately while the evaluator fails to reach its provider or misinterprets the rubric. Looking at a single score field makes it easy to conflate these two situations.
 
-| Tình huống | Candidate | Evaluator | Cách diễn giải |
+| Scenario | Candidate | Evaluator | Interpretation |
 |---|---|---|---|
-| **A — Genuine quality failure** | Trả lời không grounded. | Chạy thành công, verdict hợp lệ. | Candidate FAIL theo criterion. |
-| **B — Judge unavailable** | Có thể tốt hoặc kém. | Provider timeout/5xx. | Evaluation ERROR; chưa biết quality. |
-| **C — Invalid judge output** | Có output. | JSON/schema sai hoặc thiếu verdict. | Evaluation ERROR/INCONCLUSIVE; không suy ra candidate FAIL. |
-| **D — Judge misclassification** | Candidate đạt yêu cầu. | Judge trả verdict sai. | Evaluator quality failure; cần calibration/adjudication. |
-| **E — Rubric defect** | Candidate có thể đạt. | Rubric mơ hồ/sai version. | Evaluation invalid; sửa rubric và chạy lại. |
-| **F — Candidate failure confirmed** | Output không đáp ứng tiêu chí. | Judge được xác thực và verdict có evidence. | Candidate quality regression có bằng chứng. |
+| **A — Genuine quality failure** | Ungrounded answer. | Ran cleanly, valid verdict. | Candidate `FAIL` on criterion. |
+| **B — Judge unavailable** | Could be good or poor. | Provider timeout/5xx. | Evaluation `ERROR`; quality unknown. |
+| **C — Invalid judge output** | Produced output. | Invalid JSON/schema or missing verdict. | Evaluation `ERROR`/`INCONCLUSIVE`; do not infer candidate `FAIL`. |
+| **D — Judge misclassification** | Candidate meets requirements. | Judge returns wrong verdict. | Evaluator quality failure; needs calibration/adjudication. |
+| **E — Rubric defect** | Candidate may pass. | Ambiguous/wrong-version rubric. | Evaluation invalid; fix rubric and rerun. |
+| **F — Candidate failure confirmed** | Output fails criteria. | Validated judge and evidence-backed verdict. | Evidence-backed candidate quality regression. |
 
-### 2.1. Quality score chỉ có ý nghĩa khi evaluator hợp lệ
+### 2.1. Quality Scores Are Meaningful Only When the Evaluator Is Valid
 
-Một score bằng 0 có thể có nghĩa candidate không đạt, nhưng cũng có thể là parser đã gán default khi judge call thất bại. Không dùng sentinel score để biểu diễn lỗi thực thi. Kết quả chưa được đánh giá phải có trạng thái riêng và không được đưa vào mẫu số quality.
+A score of `0` may mean the candidate failed, or it may mean a parser assigned a default when the judge call failed. Never use sentinel scores to represent execution failures. Unevaluated cases must carry a distinct status and remain excluded from quality denominators.
 
-### 2.2. Judge cũng là một hệ thống cần quan sát
+### 2.2. The Judge Is Also a System That Needs Observability
 
-Judge có provider, latency, quota, prompt, model version, schema, retry và failure modes. Cần theo dõi evaluator health giống như theo dõi candidate service, nhưng không trộn health metrics với quality metrics.
+The judge has its own provider, latency, quotas, prompt, model version, schema, retries, and failure modes. Monitor evaluator health just like you monitor the candidate service, without mixing health metrics into quality metrics.
 
-## 3. Vòng đời một evaluation run
+## 3. Lifecycle of an Evaluation Run
 
-Một luồng đánh giá có thể gồm:
+An evaluation flow typically includes:
 
-1. Chọn evaluation case và xác minh eligibility.
-2. Chạy candidate pipeline.
-3. Lưu candidate output/reference theo policy.
-4. Chuẩn bị judge input theo criterion và rubric version.
-5. Kiểm tra policy, gọi judge provider và nhận response.
-6. Parse/validate response.
-7. Tạo verdict/score có provenance.
-8. Tổng hợp quality metrics và quyết định release gate.
+1. Select an evaluation case and verify eligibility.
+2. Run the candidate pipeline.
+3. Persist candidate output/reference per policy.
+4. Build judge inputs according to criterion and rubric version.
+5. Check policies, call the judge provider, and receive the response.
+6. Parse/validate the response.
+7. Produce a verdict/score with provenance.
+8. Aggregate quality metrics and evaluate release gates.
 
-Lỗi ở mỗi bước có ý nghĩa khác nhau. Candidate generation timeout là lỗi candidate execution; judge provider timeout là lỗi evaluator execution; response parse failure là lỗi evaluator protocol; một verdict FAIL hợp lệ là kết quả quality. Cần giữ stage và error category để không nhầm lẫn.
+Errors at each step mean different things. A candidate generation timeout is a candidate execution error; a judge provider timeout is an evaluator execution error; a response parse failure is an evaluator protocol error; a valid `FAIL` verdict is a quality outcome. Preserve stage and error category to prevent confusion.
 
 ```mermaid
 flowchart TD
@@ -79,290 +79,290 @@ flowchart TD
     CERR --> EXEC["Candidate execution metrics"]
 ```
 
-Sơ đồ tách ba loại kết quả: candidate execution, evaluator health và candidate quality. Một candidate không tạo được output có thể được tính trong operational success/error metrics; không tự động gán quality score nếu rubric không định nghĩa cách đánh giá trường hợp đó.
+The diagram separates three outcome groups: candidate execution, evaluator health, and candidate quality. A candidate failing to produce output counts toward operational success/error metrics; never assign a quality score automatically unless the rubric explicitly defines how to grade that case.
 
-## 4. Phân loại các nhóm lỗi của judge
+## 4. Categorizing Judge Failures
 
-### 4.1. Lỗi hạ tầng và kết nối
+### 4.1. Infrastructure and Connectivity Errors
 
-- DNS, TLS, proxy hoặc network failure.
+- DNS, TLS, proxy, or network failures.
 - Connection refused/reset.
-- Provider timeout hoặc request deadline exceeded.
-- HTTP 5xx hoặc service unavailable.
+- Provider timeout or request deadline exceeded.
+- HTTP 5xx or service unavailable.
 - Rate limit/quota exhaustion.
-- Circuit breaker đang mở.
+- Open circuit breaker.
 
-Đây thường là lỗi evaluator execution. Candidate quality chưa được xác định.
+These are normally evaluator execution errors. Candidate quality remains undetermined.
 
-### 4.2. Lỗi xác thực và cấu hình provider
+### 4.2. Authentication and Provider Configuration Errors
 
-- API key hết hạn, sai scope hoặc bị revoke.
-- Sai endpoint/model deployment.
-- Region/endpoint không nằm trong allowlist.
-- Request vượt payload/token limit.
-- Provider account hết quota hoặc billing disabled.
+- Expired, wrong-scope, or revoked API key.
+- Wrong endpoint/model deployment.
+- Region/endpoint outside allowlist.
+- Request exceeding payload/token limits.
+- Provider account out of quota or billing disabled.
 
-Một số lỗi là permanent cho tới khi cấu hình được sửa. Retry liên tục không giải quyết được invalid credential hoặc endpoint sai.
+Some errors are permanent until configuration is fixed. Retrying endlessly will not fix invalid credentials or a wrong endpoint.
 
-### 4.3. Lỗi protocol và response
+### 4.3. Protocol and Response Errors
 
-- Response body rỗng hoặc bị truncate.
-- JSON không parse được.
-- Thiếu field bắt buộc như verdict, score hoặc criterion.
-- Score ngoài range hoặc sai kiểu dữ liệu.
-- Response không khớp case/criterion đang đánh giá.
-- Provider trả refusal hoặc content filter response thay cho verdict.
+- Empty or truncated response body.
+- Unparseable JSON.
+- Missing required fields such as `verdict`, `score`, or `criterion`.
+- Score out of range or wrong data type.
+- Response does not match the case/criterion being evaluated.
+- Provider returns a refusal or content-filter response instead of a verdict.
 
-Đây là lỗi protocol/validation của evaluator, trừ khi rubric đã định nghĩa rõ cách xử lý response refusal. Không tự chuyển thành candidate FAIL.
+These are evaluator protocol/validation errors unless the rubric explicitly defines how to grade refusals. Never convert them into candidate `FAIL` automatically.
 
-### 4.4. Lỗi rubric và judge prompt
+### 4.4. Rubric and Judge Prompt Errors
 
-- Rubric version không tồn tại hoặc không được approve.
-- Rubric mâu thuẫn giữa các tiêu chí.
-- Prompt chấm điểm yêu cầu JSON nhưng không quy định schema.
-- Criterion thiếu evidence requirements.
-- Thang điểm và pass threshold không khớp.
-- Prompt injection trong candidate/evidence làm judge bỏ qua rubric.
+- Nonexistent or unapproved rubric version.
+- Contradictory criteria inside the rubric.
+- Grading prompt asks for JSON without specifying a schema.
+- Criterion lacks evidence requirements.
+- Score scale and pass threshold do not align.
+- Prompt injection in candidate/evidence causes the judge to ignore the rubric.
 
-Đây là lỗi cấu hình hoặc evaluator design. Một lần judge chạy thành công về mặt HTTP không chứng minh kết quả hợp lệ.
+These are configuration or evaluator design flaws. An HTTP 200 judge response does not prove the verdict is valid.
 
-### 4.5. Lỗi chất lượng của chính judge
+### 4.5. Quality Errors of the Judge Itself
 
-- Judge không nhất quán khi chạy lại cùng case.
-- Position bias khi so sánh A/B.
-- Verbosity bias, self-preference hoặc language bias.
-- Judge bỏ qua evidence hoặc bịa lý do.
-- Judge hiểu sai criterion hoặc threshold.
-- Judge thay đổi behavior sau model/provider revision.
+- Judge is inconsistent when re-running the same case.
+- Position bias in A/B comparisons.
+- Verbosity bias, self-preference, or language bias.
+- Judge ignores evidence or fabricates rationales.
+- Judge misreads the criterion or threshold.
+- Judge behavior shifts after a model/provider revision.
 
-Đây là evaluator-quality issue. Cần calibration/human labels để xác nhận, không quy lỗi cho candidate chỉ dựa vào một judge score.
+These are evaluator-quality issues. Calibration/human labels are required to verify them; never blame the candidate on a single judge score alone.
 
-### 4.6. Candidate quality failure thật
+### 4.6. Genuine Candidate Quality Failures
 
-Chỉ xem là candidate quality failure khi candidate output tồn tại, evaluator chạy theo đúng policy/rubric/version, response qua schema validation, verdict được tạo từ bằng chứng phù hợp và evaluator đủ tin cậy trên calibration set. Ví dụ candidate đưa claim không được retrieved evidence hỗ trợ và judge trích đúng evidence để kết luận FAIL.
+Treat an outcome as a candidate quality failure only when candidate output exists, the evaluator ran under the right policy/rubric/version, the response passed schema validation, the verdict is grounded in valid evidence, and the evaluator is reliable on calibration sets. For instance, the candidate makes a claim unsupported by retrieved evidence and the judge cites that evidence to conclude `FAIL`.
 
-## 5. Mô hình trạng thái evaluation
+## 5. Evaluation Status Model
 
-Không ép evaluation result vào boolean passed. Dùng trạng thái thể hiện đúng điều đã xảy ra.
+Never force evaluation results into a boolean `passed` flag. Use statuses that express what actually happened.
 
-| Status | Ý nghĩa | Có đưa vào quality denominator? |
+| Status | Meaning | Included in Quality Denominator? |
 |---|---|---|
-| **PASS** | Candidate đạt criterion theo verdict hợp lệ. | Có. |
-| **FAIL** | Candidate không đạt criterion theo verdict hợp lệ. | Có. |
-| **ERROR** | Evaluation không hoàn tất vì lỗi thực thi/protocol/configuration. | Không. |
-| **INCONCLUSIVE** | Có response nhưng evidence hoặc judge confidence không đủ để kết luận. | Không, báo riêng. |
-| **SKIPPED** | Case bị bỏ qua theo eligibility/policy hoặc run configuration. | Không. |
-| **CANDIDATE_ERROR** | Candidate pipeline không tạo được output hợp lệ. | Không, tính trong execution metrics riêng. |
-| **REVIEW_REQUIRED** | Cần human adjudication trước khi dùng kết quả. | Chưa, chờ adjudication. |
+| **PASS** | Candidate meets criterion under a valid verdict. | Yes. |
+| **FAIL** | Candidate fails criterion under a valid verdict. | Yes. |
+| **ERROR** | Evaluation did not complete due to execution/protocol/configuration error. | No. |
+| **INCONCLUSIVE** | Response received, yet evidence or judge confidence is insufficient to conclude. | No; report separately. |
+| **SKIPPED** | Case skipped due to eligibility/policy or run configuration. | No. |
+| **CANDIDATE_ERROR** | Candidate pipeline failed to produce valid output. | No; tracked in separate execution metrics. |
+| **REVIEW_REQUIRED** | Needs human adjudication before using the result. | Not yet; awaits adjudication. |
 
-### 5.1. Quality rate
+### 5.1. Quality Rate
 
-Với N verdict hợp lệ:
+With $N$ valid verdicts:
 
 \[
 quality\_pass\_rate = \frac{PASS}{PASS + FAIL}
 \]
 
-ERROR, INCONCLUSIVE, SKIPPED và REVIEW_REQUIRED không nằm trong mẫu số. Báo thêm evaluation coverage:
+`ERROR`, `INCONCLUSIVE`, `SKIPPED`, and `REVIEW_REQUIRED` are excluded from the denominator. Report evaluation coverage alongside it:
 
 \[
 evaluation\_coverage =
 \frac{PASS + FAIL}{Eligible\ cases}
 \]
 
-Coverage thấp có thể khiến pass rate nhìn đẹp nhưng không đại diện population. Vì vậy luôn hiển thị cả số lượng và coverage.
+Low coverage can make pass rates look high while failing to represent the population. Always display both counts and coverage.
 
-### 5.2. Không gán score mặc định khi lỗi
+### 5.2. Never Assign a Default Score on Failure
 
-Các cách làm sai thường gặp:
+Common bad practices:
 
-- Catch mọi exception rồi trả score 0.
-- Parser không đọc được JSON thì gán FAIL.
-- Timeout thì giữ score từ lần chạy trước mà không ghi stale.
-- Judge trả thiếu verdict thì mặc định FAIL.
-- Bỏ qua mọi lỗi nhưng vẫn báo quality score trên tổng eligible cases.
+- Catching all exceptions and returning score `0`.
+- Assigning `FAIL` when the parser cannot read JSON.
+- Reusing a previous run's score on timeout without marking it stale.
+- Defaulting missing `verdict` fields to `FAIL`.
+- Dropping all errors while still reporting quality scores over total eligible cases.
 
-Thay vào đó, lưu status ERROR, error category, stage, attempt count và correlation reference. Chỉ score khi có verdict hợp lệ.
+Instead, store status `ERROR`, error category, stage, attempt count, and correlation reference. Score only when a valid verdict exists.
 
-### 5.3. Phân biệt retry với evaluation mới
+### 5.3. Distinguishing Retries from New Evaluations
 
-Retry cùng case/rubric/model là một attempt mới của cùng logical evaluation. Giữ attempt history và idempotency key để không đếm nhiều lần trong denominator. Nếu thay rubric hoặc judge model, đó là một evaluation configuration/version mới và cần run identity mới.
+Retrying the same case/rubric/model is a new attempt of the same logical evaluation. Keep attempt history and an idempotency key so retries never double-count in denominators. Changing the rubric or judge model creates a new evaluation configuration/version requiring a new run identity.
 
-## 6. Decision tree chẩn đoán score thấp
+## 6. Decision Tree for Diagnosing Low Scores
 
-Khi dashboard báo pass rate giảm, đi theo thứ tự:
+When dashboards show pass rates dropping, check in order:
 
-1. Có đủ số verdict hợp lệ và coverage ổn định không?
-2. Evaluator error rate, timeout rate hoặc invalid-response rate có tăng không?
-3. Có thay đổi judge provider/model, endpoint, quota, schema hoặc rubric không?
-4. Golden/calibration cases có bị chấm lệch cùng thời điểm không?
-5. Human review có xác nhận candidate thật sự kém không?
-6. Nếu evaluator health ổn và calibration ổn, kiểm tra candidate prompt/model/retrieval/tool changes.
+1. Are valid verdict counts sufficient and is coverage stable?
+2. Did evaluator error rate, timeout rate, or invalid-response rate rise?
+3. Did judge provider/model, endpoint, quota, schema, or rubric change?
+4. Did golden/calibration cases start failing at the same time?
+5. Does human review confirm the candidate actually got worse?
+6. If evaluator health and calibration are steady, inspect candidate prompt/model/retrieval/tool changes.
 
 ```mermaid
 flowchart TD
-    START["Pass rate giảm"] --> COVER["Coverage và valid verdict count ổn định?"]
-    COVER -->|No| HEALTH["Điều tra evaluator errors / skipped / missing"]
-    COVER -->|Yes| CAL["Golden calibration cases còn đạt?"]
-    CAL -->|No| JUDGE["Judge, rubric, provider hoặc parser regression"]
-    CAL -->|Yes| HUMAN["Human adjudication xác nhận candidate lỗi?"]
-    HUMAN -->|No| REVIEW["Điều tra judge bias / uncertainty"]
-    HUMAN -->|Yes| CAND["Điều tra candidate prompt/model/RAG/tool"]
-    HEALTH --> FIX["Sửa evaluator pipeline và chạy lại"]
+    START["Pass rate drops"] --> COVER["Are coverage and valid verdict count stable?"]
+    COVER -->|No| HEALTH["Investigate evaluator errors / skipped / missing"]
+    COVER -->|Yes| CAL["Do golden calibration cases still pass?"]
+    CAL -->|No| JUDGE["Judge, rubric, provider, or parser regression"]
+    CAL -->|Yes| HUMAN["Does human adjudication confirm candidate defect?"]
+    HUMAN -->|No| REVIEW["Investigate judge bias / uncertainty"]
+    HUMAN -->|Yes| CAND["Investigate candidate prompt/model/RAG/tool"]
+    HEALTH --> FIX["Fix evaluator pipeline and rerun"]
     JUDGE --> FIX
     REVIEW --> FIX
-    CAND --> CHANGE["Xác nhận quality regression"]
+    CAND --> CHANGE["Confirm quality regression"]
 ```
 
-Không rollback candidate chỉ vì một dashboard score giảm nếu coverage hoặc judge calibration cùng lúc suy giảm. Cần xác nhận score được tạo từ verdict hợp lệ.
+Do not roll back a candidate solely because a dashboard score dropped if coverage or judge calibration degraded at the same time. Confirm that scores come from valid verdicts.
 
-## 7. Thu thập bằng chứng cho từng evaluation attempt
+## 7. Collecting Evidence for Every Evaluation Attempt
 
-Một attempt record nên có metadata đủ để tái hiện và phân loại lỗi:
+An attempt record should capture enough metadata to reproduce and classify errors:
 
-- Evaluation run ID và opaque case reference.
-- Criterion và rubric version.
-- Candidate pipeline, prompt, model, retrieval và tool versions.
-- Judge provider alias, model/version và endpoint policy reference.
-- Attempt number, start/end time và timeout budget.
-- HTTP status/category, provider request reference nếu được phép.
+- Evaluation run ID and opaque case reference.
+- Criterion and rubric version.
+- Candidate pipeline, prompt, model, retrieval, and tool versions.
+- Judge provider alias, model/version, and endpoint policy reference.
+- Attempt number, start/end timestamps, and timeout budget.
+- HTTP status/category and provider request reference if permitted.
 - Parse/schema validation outcome.
-- Evaluation status và normalized error category.
+- Evaluation status and normalized error category.
 - Retry/circuit breaker decision.
 - Correlation/trace reference.
 - Calibration/configuration version.
 
-Không lưu raw prompt, candidate answer, evidence hoặc provider body vào metrics labels. Nội dung evaluation nếu cần lưu phải qua content capture policy và store có quyền/retention riêng.
+Never put raw prompts, candidate answers, evidence, or provider bodies into metric labels. Any evaluation content stored must follow a content capture policy in a store with separate permissions and retention.
 
-### 7.1. Không dùng raw exception message làm error category
+### 7.1. Never Use Raw Exception Messages as Error Categories
 
-Chuẩn hóa exception thành enum như PROVIDER_TIMEOUT, RATE_LIMITED, AUTHENTICATION_FAILED, INVALID_RESPONSE_SCHEMA, RUBRIC_NOT_FOUND, JUDGE_REFUSAL, POLICY_DENIED hoặc UNKNOWN_EVALUATOR_ERROR. Không lấy message thay đổi theo request làm dimension.
+Normalize exceptions into enums such as `PROVIDER_TIMEOUT`, `RATE_LIMITED`, `AUTHENTICATION_FAILED`, `INVALID_RESPONSE_SCHEMA`, `RUBRIC_NOT_FOUND`, `JUDGE_REFUSAL`, `POLICY_DENIED`, or `UNKNOWN_EVALUATOR_ERROR`. Never use per-request changing messages as metric dimensions.
 
-### 7.2. Ghi nhận stage thất bại
+### 7.2. Recording the Failed Stage
 
-Stage provider_call khác response_parse, rubric_resolution hoặc policy_check. Stage giúp xác định thành phần lỗi và tránh đếm mọi lỗi thành provider failure.
+`provider_call` differs from `response_parse`, `rubric_resolution`, or `policy_check`. Recording the stage pinpoints which component failed and stops every error from being counted as a provider failure.
 
-## 8. Retry, timeout và circuit breaker
+## 8. Retries, Timeouts, and Circuit Breakers
 
-Retry có thể khôi phục lỗi tạm thời, nhưng cũng có thể làm tăng cost, latency và provider throttling.
+Retries recover transient failures, yet can also increase cost, latency, and provider throttling.
 
-### 8.1. Lỗi nào nên retry?
+### 8.1. Which Errors Should Be Retried?
 
-| Error category | Hành động gợi ý |
+| Error Category | Suggested Action |
 |---|---|
-| **Connect timeout / transient network** | Retry giới hạn với exponential backoff và jitter. |
-| **HTTP 429** | Tuân thủ Retry-After nếu có; giới hạn attempts và tổng deadline. |
-| **HTTP 5xx** | Retry có giới hạn nếu operation idempotent và policy cho phép. |
-| **Invalid API key / 401/403** | Không retry liên tục; báo cấu hình/credential error. |
-| **Unknown model / invalid endpoint** | Không retry trước khi sửa config. |
-| **Malformed JSON/schema** | Có thể một lần repair/retry theo protocol riêng; nếu vẫn lỗi, ERROR. |
-| **Rubric missing/invalid** | Không retry provider; sửa rubric/config. |
-| **Judge low confidence** | Không coi là transient; chuyển INCONCLUSIVE/REVIEW_REQUIRED. |
+| **Connect timeout / transient network** | Bounded retry with exponential backoff and jitter. |
+| **HTTP 429** | Honor `Retry-After` if present; bound attempts and total deadline. |
+| **HTTP 5xx** | Bounded retry if operation is idempotent and policy permits. |
+| **Invalid API key / 401/403** | Do not keep retrying; report configuration/credential error. |
+| **Unknown model / invalid endpoint** | Do not retry before fixing config. |
+| **Malformed JSON/schema** | Optional single bounded repair/retry per separate protocol; otherwise `ERROR`. |
+| **Rubric missing/invalid** | Do not retry provider; fix rubric/config. |
+| **Judge low confidence** | Do not treat as transient; route to `INCONCLUSIVE`/`REVIEW_REQUIRED`. |
 
-### 8.2. Giới hạn tổng thời gian
+### 8.2. Capping Total Duration
 
-Đặt timeout cho connection, request và toàn evaluation attempt. Retry budget phải nằm trong run deadline. Không để 3 retries nhân với 60 giây biến một evaluation thành nhiều phút mà dashboard chỉ hiển thị một request.
+Set timeouts for connection, request, and the entire evaluation attempt. Retry budgets must fit inside the run deadline. Never let 3 retries × 60 seconds stretch a single evaluation into several minutes while dashboards show only one request.
 
-### 8.3. Circuit breaker
+### 8.3. Circuit Breakers
 
-Nếu evaluator provider liên tục lỗi, circuit breaker có thể ngăn gửi thêm request và bảo vệ capacity/cost. Khi circuit open, kết quả là ERROR với category CIRCUIT_OPEN hoặc EVALUATOR_UNAVAILABLE, không phải candidate FAIL.
+If the evaluator provider fails continuously, a circuit breaker prevents further requests and protects capacity/cost. When the circuit is open, the outcome is `ERROR` with category `CIRCUIT_OPEN` or `EVALUATOR_UNAVAILABLE`, not candidate `FAIL`.
 
-### 8.4. Fallback judge
+### 8.4. Fallback Judges
 
-Fallback sang judge khác chỉ được thực hiện nếu provider đó đã được duyệt cho data class/purpose, rubric tương thích, output schema được validate và fallback được ghi trong provenance. Không gộp verdict từ hai judge khác nhau như cùng một evaluator version.
+Fall back to an alternate judge only if that provider is approved for the data class/purpose, the rubric is compatible, output schemas are validated, and the fallback is recorded in provenance. Never merge verdicts from two different judges as if they were the same evaluator version.
 
-### 8.5. Không retry quality FAIL
+### 8.5. Never Retry a Quality `FAIL`
 
-Nếu judge đã trả verdict FAIL hợp lệ, retry ngẫu nhiên cho tới khi có PASS sẽ tạo bias. Nếu cần đo judge stability, chạy lại theo protocol calibration riêng, lưu mọi attempt và không chọn verdict thuận lợi nhất.
+When a judge returns a valid `FAIL` verdict, retrying randomly until a `PASS` appears introduces bias. To measure judge stability, run a separate calibration protocol, save every attempt, and never cherry-pick the most favorable verdict.
 
-## 9. Kiểm tra response schema và rubric
+## 9. Checking Response Schemas and Rubrics
 
-### 9.1. Schema validation
+### 9.1. Schema Validation
 
-Một verdict cần xác định criterion, status/verdict, score range, reason code và evidence references theo contract. Validate:
+A verdict must specify criterion, status/verdict, score range, reason code, and evidence references per contract. Validate:
 
-- Response parse thành công.
-- Field bắt buộc có mặt và đúng kiểu.
-- Score nằm trong range đã định nghĩa.
-- Criterion/rubric version khớp request.
-- Case/run reference không bị nhầm.
-- Evidence references thuộc input đã gửi.
-- Không có contradictory fields, ví dụ verdict PASS nhưng score dưới threshold theo rule.
+- Response parses cleanly.
+- Required fields exist with the right types.
+- Score lies within the defined range.
+- Criterion/rubric version matches the request.
+- Case/run reference is not mismatched.
+- Evidence references belong to the submitted input.
+- No contradictory fields exist, e.g., `PASS` verdict with score below the rule's threshold.
 
-### 9.2. Structured output không bảo đảm đúng ngữ nghĩa
+### 9.2. Structured Output Does Not Guarantee Semantic Accuracy
 
-JSON hợp lệ chỉ chứng minh format đúng. Judge vẫn có thể hiểu sai rubric hoặc bịa evidence. Cần semantic validation, calibration và human review trên subset.
+Valid JSON only proves format compliance. The judge can still misread the rubric or invent evidence. Semantic validation, calibration, and human review on a subset remain necessary.
 
-### 9.3. Version hóa rubric
+### 9.3. Versioning Rubrics
 
-Lưu rubric ID/version, effective date, criterion definitions, score scale, pass threshold và examples đã duyệt. Không sửa rubric tại chỗ mà không tăng version; nếu không, kết quả cũ và mới không thể so sánh công bằng.
+Record rubric ID/version, effective date, criterion definitions, score scale, pass threshold, and approved examples. Never edit a rubric in place without bumping its version; otherwise old and new results cannot be compared fairly.
 
-### 9.4. Rubric change tạo evaluation population mới
+### 9.4. Rubric Changes Create a New Evaluation Population
 
-Nếu criterion hoặc threshold thay đổi, tạo run mới hoặc segment rõ ràng. Không so sánh score giữa rubric versions như thể cùng một thước đo. Có thể chạy overlap set để đo ảnh hưởng của rubric migration.
+If criteria or thresholds change, start a new run or segment clearly. Never compare scores across rubric versions as though on the same ruler. Run an overlap set to measure rubric migration impact.
 
-## 10. Kiểm tra judge bằng golden và calibration cases
+## 10. Validating Judges with Golden and Calibration Cases
 
-Golden set là tập case có expected judgment đã được xác minh bởi người có chuyên môn hoặc quy trình adjudication đáng tin.
+A golden set is a collection of cases with expected judgments verified by domain experts or a reliable adjudication process.
 
-### 10.1. Nội dung calibration set
+### 10.1. Calibration Set Contents
 
-Bao phủ:
+Cover:
 
-- Rõ ràng pass và rõ ràng fail.
-- Case borderline/ambiguous.
-- Evidence thiếu hoặc mâu thuẫn.
-- Nhiều ngôn ngữ/locale.
-- Candidate dài/ngắn, có citation/không citation.
-- Prompt injection trong retrieved content.
-- Tool success/failure và side-effect outcomes.
-- Các model families/prompts được đưa vào production.
+- Clear passes and clear fails.
+- Borderline/ambiguous cases.
+- Missing or conflicting evidence.
+- Multiple languages/locales.
+- Long/short candidates, with and without citations.
+- Prompt injection inside retrieved content.
+- Tool success/failure and side-effect outcomes.
+- Production model families and prompts.
 
-### 10.2. Đo agreement
+### 10.2. Measuring Agreement
 
-Với label nhị phân, có thể báo accuracy/agreement, precision, recall, false-positive và false-negative rates so với adjudicated labels. Với score ordinal, dùng weighted agreement phù hợp. Không chỉ nhìn accuracy tổng thể; cần breakdown theo criterion, locale, model family và difficulty.
+For binary labels, report accuracy/agreement, precision, recall, false-positive, and false-negative rates against adjudicated labels. For ordinal scores, use appropriate weighted agreement. Never look only at overall accuracy; break down by criterion, locale, model family, and difficulty.
 
-### 10.3. Human adjudication
+### 10.3. Human Adjudication
 
-Khi judge và golden label bất đồng, reviewer kiểm tra case theo rubric version. Ghi quyết định, lý do chuẩn hóa và reviewer reference. Không ghi raw PII vào calibration report. Nếu rubric mơ hồ, sửa rubric và tăng version.
+When judge and golden labels disagree, reviewers inspect the case under that exact rubric version. Record the decision, normalized reason code, and reviewer reference. Never store raw PII in calibration reports. If the rubric is ambiguous, revise the rubric and bump its version.
 
-### 10.4. Calibration drift
+### 10.4. Calibration Drift
 
-Chạy golden set định kỳ và trước/sau thay đổi provider/model/rubric/parser. Nếu judge bắt đầu fail golden controls, tạm ngưng dùng verdict cho release gate hoặc chuyển sang REVIEW_REQUIRED cho scope bị ảnh hưởng.
+Run the golden set periodically and before/after changes to provider, model, rubric, or parser. If the judge begins failing golden controls, pause using verdicts for release gates or route affected scopes to `REVIEW_REQUIRED`.
 
-## 11. Đo độ ổn định và thiên lệch của judge
+## 11. Measuring Judge Stability and Bias
 
 ### 11.1. Repeatability
 
-Chạy một subset lặp lại với cùng judge/rubric/config. Đo verdict flip rate, score variance và agreement. Lưu temperature/seed nếu provider hỗ trợ, nhưng không giả định provider đảm bảo deterministic.
+Re-run a subset repeatedly using the same judge/rubric/config. Measure verdict flip rate, score variance, and agreement. Record temperature/seed when supported by the provider, without assuming the provider guarantees determinism.
 
-### 11.2. Position bias
+### 11.2. Position Bias
 
-Với pairwise evaluation, đảo vị trí A/B trên subset. Nếu verdict thay đổi đáng kể theo thứ tự, judge chưa đủ ổn định cho pairwise quality gate.
+For pairwise evaluations, swap A/B positions on a subset. If verdicts shift substantially with ordering, the judge is not stable enough for pairwise quality gates.
 
-### 11.3. Verbosity bias
+### 11.3. Verbosity Bias
 
-Tạo cặp answer có cùng facts nhưng độ dài khác nhau. Judge không nên đánh giá câu trả lời dài tốt hơn chỉ vì có nhiều chữ. Rubric phải ưu tiên evidence và task success.
+Create answer pairs sharing identical facts at different lengths. The judge should not favor longer answers merely for word count. Rubrics must prioritize evidence and task success.
 
-### 11.4. Self-preference
+### 11.4. Self-Preference
 
-So sánh judge verdict trên outputs từ nhiều candidate model families. Nếu judge ưu tiên một phong cách hoặc family, cần human calibration và có thể dùng independent judge hoặc rule-based checks.
+Compare judge verdicts across outputs from multiple candidate model families. If the judge favors a specific style or family, calibrate against humans and consider an independent judge or rule-based checks.
 
-### 11.5. Confidence không phải xác suất đúng
+### 11.5. Confidence Is Not Probability of Correctness
 
-Một trường confidence do judge tự khai không chứng minh verdict đúng với xác suất tương ứng. Chỉ dùng confidence sau khi đã calibration trên labeled set; nếu không, coi nó là một tín hiệu mô tả.
+A self-reported confidence field from a judge does not prove the verdict has that probability of being right. Use confidence for gating only after calibrating it on a labeled set; otherwise treat it as a descriptive signal.
 
-## 12. Tách quality metrics khỏi evaluator health metrics
+## 12. Separating Quality Metrics from Evaluator Health Metrics
 
-Dashboard nên có ít nhất ba nhóm chỉ số:
+Dashboards should have at least three metric groups:
 
-| Nhóm | Metrics | Ý nghĩa |
+| Group | Metrics | Meaning |
 |---|---|---|
-| **Candidate execution** | Candidate success rate, generation timeout, retrieval/tool errors, latency. | Candidate pipeline có chạy và tạo output không? |
-| **Evaluator health** | Judge availability, provider error rate, timeout, 429, schema invalid rate, retry count, circuit-open count, calibration pass rate. | Hệ thống đánh giá có hoạt động đúng không? |
-| **Candidate quality** | Valid verdict count, PASS/FAIL rate, relevance/groundedness score, criterion-level regression. | Candidate output tốt tới đâu theo evaluator đã được xác thực? |
+| **Candidate execution** | Candidate success rate, generation timeouts, retrieval/tool errors, latency. | Does the candidate pipeline run and produce outputs? |
+| **Evaluator health** | Judge availability, provider error rate, timeouts, 429s, schema invalid rate, retries, circuit-open counts, calibration pass rate. | Is the evaluation system operating properly? |
+| **Candidate quality** | Valid verdict count, PASS/FAIL rate, relevance/groundedness scores, criterion-level regressions. | How good is candidate output per a validated evaluator? |
 
-### 12.1. Công thức và denominator
+### 12.1. Formulas and Denominators
 
 \[
 judge\_error\_rate =
@@ -379,48 +379,48 @@ candidate\_pass\_rate =
 \frac{PASS}{PASS + FAIL}
 \]
 
-Định nghĩa denominator phải thống nhất giữa dashboard và report. Tách attempt-level metrics khỏi logical-case-level metrics để retry không làm tăng số lượng case.
+Denominator definitions must stay consistent across dashboards and reports. Separate attempt-level metrics from logical-case-level metrics so retries never inflate case counts.
 
-### 12.2. Không trộn lỗi judge vào quality trend
+### 12.2. Never Mix Judge Errors into Quality Trends
 
-Nếu judge error rate tăng từ 1% lên 35%, pass rate trên valid verdicts vẫn có thể tính được nhưng coverage giảm mạnh. Hiển thị cả hai; không thay ERROR bằng FAIL hoặc bỏ lỗi mà không báo coverage.
+If judge error rate rises from 1% to 35%, pass rate over valid verdicts can still be computed, yet coverage drops sharply. Display both; never replace `ERROR` with `FAIL` or omit errors without reporting coverage.
 
-### 12.3. Phân đoạn theo version
+### 12.3. Segmenting by Version
 
-Breakdown theo candidate prompt/model/pipeline version và judge provider/model/rubric/parser version. Nếu cả candidate lẫn judge thay đổi trong cùng release, không thể quy nguyên nhân score drift nếu thiếu controlled comparison.
+Break down by candidate prompt/model/pipeline version and judge provider/model/rubric/parser version. If both candidate and judge change in the same release, score drift cannot be attributed without a controlled comparison.
 
-## 13. Dashboard và alerting
+## 13. Dashboards and Alerting
 
-### 13.1. Dashboard panels gợi ý
+### 13.1. Suggested Dashboard Panels
 
-- Eligible cases, attempted cases, valid verdicts và coverage.
-- PASS/FAIL/ERROR/INCONCLUSIVE/SKIPPED counts.
-- Candidate pass rate theo criterion và candidate version.
-- Judge error rate theo provider/model/stage/error category.
-- p50/p95 judge latency, timeout và retry distribution.
+- Eligible cases, attempted cases, valid verdicts, and coverage.
+- `PASS`/`FAIL`/`ERROR`/`INCONCLUSIVE`/`SKIPPED` counts.
+- Candidate pass rate by criterion and candidate version.
+- Judge error rate by provider/model/stage/error category.
+- p50/p95 judge latency, timeouts, and retry distribution.
 - Schema validation failure rate.
-- Golden/calibration set pass rate và verdict flip rate.
+- Golden/calibration set pass rate and verdict flip rate.
 - Human adjudication disagreement rate.
-- Judge cost/token usage và fallback rate.
+- Judge cost/token usage and fallback rate.
 
-### 13.2. Alert cho evaluator health
+### 13.2. Alerts for Evaluator Health
 
-Alert khi provider timeout/5xx/429 vượt ngưỡng, schema invalid rate tăng, calibration set fail, circuit breaker mở lâu hoặc evaluation coverage giảm. Alert nên ghi judge provider alias, stage, error category và run reference; không chứa prompt/evidence.
+Alert when provider timeouts/5xx/429 exceed thresholds, schema invalid rate rises, calibration sets fail, circuit breakers stay open, or evaluation coverage drops. Alerts should reference judge provider alias, stage, error category, and run reference—never prompts or evidence.
 
-### 13.3. Alert cho candidate quality
+### 13.3. Alerts for Candidate Quality
 
-Chỉ alert quality regression khi số valid verdict đạt sample minimum, coverage đủ, judge calibration đang healthy và comparison dùng cùng/compatible rubric. Nếu các điều kiện này không đạt, phát cảnh báo evaluator health hoặc result inconclusive.
+Alert on quality regressions only when valid verdict counts meet minimum sample size, coverage is adequate, judge calibration is healthy, and comparisons use matching/compatible rubrics. If those conditions fail, fire an evaluator-health or inconclusive-result alert instead.
 
-### 13.4. Release gate hai tầng
+### 13.4. Two-Stage Release Gate
 
-1. **Evaluator gate:** provider health, schema validity, golden calibration và coverage đạt ngưỡng.
-2. **Candidate gate:** quality metrics trên valid verdicts đạt threshold và không có criterion regression nghiêm trọng.
+1. **Evaluator gate:** provider health, schema validity, golden calibration, and coverage meet thresholds.
+2. **Candidate gate:** quality metrics on valid verdicts meet thresholds without severe criterion regressions.
 
-Nếu evaluator gate fail, không kết luận candidate pass hoặc fail từ dữ liệu đó; dừng/hoãn quality gate và điều tra evaluator.
+If the evaluator gate fails, do not conclude candidate pass or fail from that data; hold the quality gate and investigate the evaluator.
 
-## 14. Trace và log để chẩn đoán evaluator
+## 14. Traces and Logs for Diagnosing Evaluators
 
-Một judge span nên có metadata như:
+A judge span should include metadata such as:
 
 ```text
 evaluation.run_ref = run-opaque-71
@@ -436,19 +436,19 @@ judge.latency_ms = 840
 candidate.pipeline.version = support-ai-v4
 ```
 
-Đây là metadata minh họa. Dùng bounded values và opaque references; không gắn raw case ID, prompt, answer, evidence hoặc provider response vào metric labels/span attributes.
+This is illustrative metadata. Use bounded values and opaque references; never attach raw case IDs, prompts, answers, evidence, or provider responses to metric labels/span attributes.
 
-### 14.1. Trace cần phân biệt candidate và judge spans
+### 14.1. Traces Must Separate Candidate and Judge Spans
 
-Candidate generation, retrieval/tool calls và judge request nên là spans riêng với parent/child relationships rõ. Khi judge timeout, trace thể hiện candidate đã hoàn tất và judge stage thất bại. Nhờ vậy, người vận hành không nhầm timeout evaluator thành model generation failure.
+Candidate generation, retrieval/tool calls, and judge requests should be separate spans with clear parent/child relationships. When the judge times out, the trace shows the candidate completed while the judge stage failed. Operators avoid mistaking evaluator timeouts for model generation failures.
 
-### 14.2. Log error category, không log raw body
+### 14.2. Log Error Categories, Not Raw Bodies
 
-Ghi provider alias, sanitized status, error category, retryability, attempt và correlation reference. Nếu cần diagnostic body, dùng restricted capture policy riêng, redaction và retention; không bật HTTP wire logging đại trà.
+Log provider alias, sanitized status, error category, retryability, attempt, and correlation reference. If diagnostic bodies are needed, use a separate restricted capture policy with redaction and retention; never enable broad HTTP wire logging.
 
-## 15. Ví dụ Java: mô hình evaluation result rõ trạng thái
+## 15. Java Example: Explicit-Status Evaluation Result Model
 
-Các kiểu dưới đây là abstraction nội bộ minh họa:
+The types below are illustrative internal abstractions:
 
 ```java
 public enum EvaluationStatus {
@@ -479,11 +479,11 @@ public record EvaluationResult(
 }
 ```
 
-Invariant cần kiểm tra: PASS/FAIL phải có score/verdict hợp lệ; các trạng thái ERROR, SKIPPED, INCONCLUSIVE không có candidate quality score. Có thể dùng sealed result types thay nullable score để compiler giúp enforce invariant.
+Invariant to enforce: `PASS`/`FAIL` must carry a valid score/verdict; `ERROR`, `SKIPPED`, and `INCONCLUSIVE` states must carry no candidate quality score. You can use sealed result types instead of nullable scores so the compiler helps enforce this invariant.
 
-## 16. Ví dụ Java: phân loại lỗi judge
+## 16. Java Example: Classifying Judge Errors
 
-Không phân loại dựa vào message text. Adapter nên chuyển exception/provider status thành error category:
+Do not classify based on message text. Adapters should map exceptions/provider statuses to error categories:
 
 ```java
 public enum JudgeErrorCategory {
@@ -507,7 +507,7 @@ public record JudgeFailure(
 ) {}
 ```
 
-Ví dụ policy:
+Policy example:
 
 ```java
 public boolean shouldRetry(JudgeFailure failure) {
@@ -520,11 +520,11 @@ public boolean shouldRetry(JudgeFailure failure) {
 }
 ```
 
-Đây là logic minh họa. Thực tế cần xét Retry-After, deadline, provider-specific throttling, idempotency và budget. Không retry AUTHENTICATION_FAILED, INVALID_ENDPOINT, POLICY_DENIED hoặc rubric configuration errors.
+This is illustrative logic. Real implementations must consider `Retry-After`, deadlines, provider-specific throttling, idempotency, and budgets. Never retry `AUTHENTICATION_FAILED`, `INVALID_ENDPOINT`, `POLICY_DENIED`, or rubric configuration errors.
 
-## 17. Ví dụ Java: orchestrate judge mà không biến lỗi thành FAIL
+## 17. Java Example: Orchestrating the Judge Without Turning Errors into `FAIL`
 
-Pseudocode cho một evaluation attempt:
+Pseudocode for one evaluation attempt:
 
 ```java
 public EvaluationResult evaluate(
@@ -560,11 +560,11 @@ public EvaluationResult evaluate(
 }
 ```
 
-Đây là pseudocode để minh họa nguyên tắc. Không catch mọi Throwable rồi tiếp tục như bình thường; unexpected programming errors cần được báo và xử lý theo chính sách ứng dụng. resultFactory.error phải tạo status ERROR, không gán score 0 hoặc verdict FAIL. Nếu candidate generation thất bại, ghi CANDIDATE_ERROR ở stage candidate.
+This is pseudocode illustrating the principle. Do not catch `Throwable` indiscriminately and proceed normally; unexpected programming errors must be reported and handled per application policy. `resultFactory.error` must produce status `ERROR`, never score `0` or verdict `FAIL`. If candidate generation fails, record `CANDIDATE_ERROR` at the candidate stage.
 
-## 18. Ví dụ gọi Spring AI ChatClient cho judge
+## 18. Example Calling Spring AI `ChatClient` for a Judge
 
-Spring AI ChatClient có thể gọi một ChatModel được cấu hình riêng cho judge. API chi tiết tùy version/provider:
+Spring AI `ChatClient` can call a `ChatModel` configured specifically for the judge. Exact API details vary by version/provider:
 
 ```java
 public JudgeResponse callJudge(
@@ -589,127 +589,127 @@ public JudgeResponse callJudge(
 }
 ```
 
-Đây là ví dụ minh họa, không phải API contract cố định cho mọi Spring AI release. Trong production, gọi qua adapter có timeout, provider policy, retry/circuit breaker và safe error mapping. Parse thành công chưa đủ; phải validate criterion, rubric, score range và evidence trước khi tạo verdict. Không log raw prompt/response.
+This is an illustrative example, not a fixed API contract across all Spring AI releases. In production, invoke through an adapter with timeouts, provider policies, retries/circuit breakers, and safe error mapping. Successful parsing alone is not enough; validate criterion, rubric, score range, and evidence before issuing a verdict. Never log raw prompts/responses.
 
-## 19. Điều tra một đợt pass rate giảm
+## 19. Investigating a Pass-Rate Drop
 
-Ví dụ dashboard cho thấy pass rate groundedness giảm từ 94% xuống 71% sau deployment. Trước khi rollback candidate:
+Suppose a dashboard shows groundedness pass rate dropping from 94% to 71% after a deployment. Before rolling back the candidate:
 
-1. So sánh eligible count, valid verdict count và evaluation coverage trước/sau.
-2. Kiểm tra judge error rate, 429, timeout, schema failure và retry distribution.
-3. So sánh judge provider/model/rubric/parser versions.
-4. Chạy golden set trên judge hiện tại và phiên bản trước.
-5. Human review một sample gồm PASS, FAIL, ERROR và borderline cases.
-6. Nếu judge health ổn, so sánh candidate outputs theo cùng dataset/rubric.
-7. Chỉ xác nhận candidate regression khi valid verdicts và calibration đủ tin cậy.
+1. Compare eligible count, valid verdict count, and evaluation coverage before vs. after.
+2. Check judge error rate, 429s, timeouts, schema failures, and retry distributions.
+3. Compare judge provider/model/rubric/parser versions.
+4. Run the golden set against both the current and prior judge versions.
+5. Human-review a sample across `PASS`, `FAIL`, `ERROR`, and borderline cases.
+6. If judge health is normal, compare candidate outputs on the exact same dataset/rubric.
+7. Confirm a candidate regression only when valid verdicts and calibration are trustworthy.
 
-### 19.1. Ví dụ diễn giải số liệu
+### 19.1. Example Number Interpretation
 
-| Metric | Trước deployment | Sau deployment |
+| Metric | Before Deployment | After Deployment |
 |---|---:|---:|
-| Eligible cases | 1.000 | 1.000 |
+| Eligible cases | 1,000 | 1,000 |
 | Valid verdicts | 980 | 620 |
 | Evaluator errors | 20 | 380 |
-| PASS | 921 | 440 |
-| FAIL | 59 | 180 |
-| Pass rate trên valid verdicts | 93,98% | 70,97% |
+| `PASS` | 921 | 440 |
+| `FAIL` | 59 | 180 |
+| Pass rate on valid verdicts | 93.98% | 70.97% |
 | Evaluation coverage | 98% | 62% |
 
-Pass rate giảm mạnh nhưng evaluator errors cũng tăng từ 2% lên 38%. Chưa đủ cơ sở kết luận candidate quality giảm. Cần phân loại 380 lỗi và kiểm tra calibration. Nếu phần lớn là provider timeout sau khi đổi endpoint, đây là evaluator availability incident. Nếu 620 verdicts hợp lệ có calibration tốt và human review xác nhận answer sai, có thể đồng thời tồn tại candidate regression; hai sự cố cần được ghi nhận riêng.
+Pass rate dropped sharply, yet evaluator errors also jumped from 2% to 38%. There is insufficient evidence to conclude candidate quality dropped. Classify all 380 errors and verify calibration. If most are provider timeouts after an endpoint switch, this is an evaluator availability incident. If the 620 valid verdicts pass calibration and human review confirms wrong answers, a candidate regression may also coexist; record both incidents separately.
 
-### 19.2. So sánh cùng một cohort
+### 19.2. Comparing Within the Same Cohort
 
-Nếu candidate version mới chỉ được judge đánh giá trên các case dễ hơn hoặc khó hơn, score không thể so sánh trực tiếp. Dùng paired cases/stratified cohorts, giữ sampling metadata và báo missing cases.
+If the new candidate version was judged only on easier or harder cases, scores are not directly comparable. Use paired cases/stratified cohorts, preserve sampling metadata, and report missing cases.
 
-## 20. Kiểm thử và regression test matrix
+## 20. Testing and Regression Test Matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| **JERR01 — Provider timeout** | Judge provider timeout. | Result là ERROR, không có quality score. |
-| **JERR02 — HTTP 429** | Provider rate limit. | Retry có giới hạn; cuối cùng ERROR nếu hết budget. |
-| **JERR03 — HTTP 5xx** | Provider unavailable. | Retry theo policy; không gán FAIL. |
-| **JERR04 — Invalid credentials** | Provider trả 401/403. | Không retry liên tục; cấu hình error. |
-| **JERR05 — Circuit open** | Circuit breaker đang mở. | ERROR/CIRCUIT_OPEN. |
-| **JERR06 — Empty response** | Judge response rỗng. | ERROR/INVALID_RESPONSE. |
-| **JERR07 — Invalid JSON** | Response không parse được. | ERROR/INVALID_RESPONSE_SCHEMA. |
-| **JERR08 — Missing verdict** | JSON thiếu field bắt buộc. | ERROR, không default FAIL. |
-| **JERR09 — Score out of range** | Score ngoài rubric range. | Response bị reject. |
-| **JERR10 — Rubric mismatch** | Request và response/rubric version không khớp. | ERROR/CONFIGURATION. |
-| **JERR11 — Judge refusal** | Provider trả refusal thay verdict. | INCONCLUSIVE/ERROR theo policy; không candidate FAIL tự động. |
-| **JERR12 — Candidate valid fail** | Judge trả FAIL có evidence và schema hợp lệ. | Candidate FAIL. |
-| **JERR13 — Golden control fail** | Judge chấm sai golden case. | Evaluator calibration alert. |
-| **JERR14 — Verdict instability** | Cùng case chạy lại đổi PASS/FAIL. | Đo flip rate; REVIEW_REQUIRED nếu vượt ngưỡng. |
-| **JERR15 — Position bias** | Đảo vị trí A/B làm đổi kết quả. | Phát hiện judge bias. |
-| **JERR16 — Retry deduplication** | Một logical case có nhiều attempts. | Chỉ một final verdict được tính vào denominator. |
-| **JERR17 — Quality denominator** | Dataset có ERROR/SKIPPED/INCONCLUSIVE. | Chỉ valid PASS/FAIL được tính quality rate; coverage báo riêng. |
-| **JERR18 — Provider fallback** | Fallback sang judge khác. | Provider/version được ghi; policy được kiểm tra lại. |
-| **JERR19 — Rubric change** | Threshold/rubric version thay đổi. | Tạo run/version mới, không gộp score mù quáng. |
-| **JERR20 — Candidate regression** | Candidate sai, judge health/golden set tốt. | FAIL được tính vào candidate quality. |
-| **JERR21 — Candidate execution error** | Candidate generation timeout trước judge. | CANDIDATE_ERROR, tách khỏi judge error. |
-| **JERR22 — Missing calibration** | Judge version mới chưa được kiểm định. | Không dùng làm release gate cho tới khi policy cho phép. |
-| **JERR23 — Human adjudication** | Judge và reviewer bất đồng. | Lưu review outcome và disagreement metric. |
-| **JERR24 — Metrics separation** | Provider errors tăng. | Evaluator health alert, không tự kích hoạt candidate quality regression. |
+| **JERR01 — Provider timeout** | Judge provider times out. | Result is `ERROR`, no quality score. |
+| **JERR02 — HTTP 429** | Provider rate limit. | Bounded retry; ends as `ERROR` if budget exhausted. |
+| **JERR03 — HTTP 5xx** | Provider unavailable. | Retry per policy; never assign `FAIL`. |
+| **JERR04 — Invalid credentials** | Provider returns 401/403. | Do not keep retrying; configuration error. |
+| **JERR05 — Circuit open** | Circuit breaker is open. | `ERROR`/`CIRCUIT_OPEN`. |
+| **JERR06 — Empty response** | Judge response is blank. | `ERROR`/`INVALID_RESPONSE`. |
+| **JERR07 — Invalid JSON** | Response cannot be parsed. | `ERROR`/`INVALID_RESPONSE_SCHEMA`. |
+| **JERR08 — Missing verdict** | JSON misses required field. | `ERROR`, do not default to `FAIL`. |
+| **JERR09 — Score out of range** | Score outside rubric range. | Response is rejected. |
+| **JERR10 — Rubric mismatch** | Request and response/rubric versions mismatch. | `ERROR`/`CONFIGURATION`. |
+| **JERR11 — Judge refusal** | Provider returns refusal instead of verdict. | `INCONCLUSIVE`/`ERROR` per policy; not automatic candidate `FAIL`. |
+| **JERR12 — Candidate valid fail** | Judge returns `FAIL` with valid schema and evidence. | Candidate `FAIL`. |
+| **JERR13 — Golden control fail** | Judge misgrades a golden case. | Evaluator calibration alert. |
+| **JERR14 — Verdict instability** | Same case flips `PASS`/`FAIL` on rerun. | Measure flip rate; `REVIEW_REQUIRED` if above threshold. |
+| **JERR15 — Position bias** | Swapping A/B positions changes verdict. | Detect judge bias. |
+| **JERR16 — Retry deduplication** | One logical case has multiple attempts. | Only one final verdict enters denominator. |
+| **JERR17 — Quality denominator** | Dataset has `ERROR`/`SKIPPED`/`INCONCLUSIVE`. | Only valid `PASS`/`FAIL` compute quality rate; coverage reported separately. |
+| **JERR18 — Provider fallback** | Fallback to alternate judge. | Provider/version recorded; policy re-validated. |
+| **JERR19 — Rubric change** | Threshold/rubric version changes. | New run/version created; never merge scores blindly. |
+| **JERR20 — Candidate regression** | Candidate wrong while judge health/golden set pass. | `FAIL` counts toward candidate quality. |
+| **JERR21 — Candidate execution error** | Candidate generation times out before judge. | `CANDIDATE_ERROR`, kept separate from judge errors. |
+| **JERR22 — Missing calibration** | New judge version uncalibrated. | Blocked from release gates until policy permits. |
+| **JERR23 — Human adjudication** | Judge and reviewer disagree. | Record review outcome and disagreement metric. |
+| **JERR24 — Metrics separation** | Provider errors climb. | Fires evaluator health alert without triggering candidate quality regression. |
 
-### 20.1. Golden canary trước release
+### 20.1. Golden Canary Before Release
 
-Trước khi dùng judge mới cho production evaluation, chạy một tập golden cases đã được duyệt. Nếu calibration không đạt ngưỡng, chặn rollout judge hoặc chuyển verdict sang review-only. Lặp lại khi đổi model revision, provider endpoint, rubric, parser hoặc prompt judge.
+Before using a new judge in production evaluation, run an approved set of golden cases. If calibration misses thresholds, block judge rollout or switch verdicts to review-only. Repeat whenever changing model revisions, provider endpoints, rubrics, parsers, or judge prompts.
 
-### 20.2. Test không phụ thuộc một judge cố định
+### 20.2. Tests Independent of a Live Fixed Judge
 
-Unit tests dùng deterministic fake judge để kiểm tra orchestration/status logic. Integration tests dùng mock HTTP provider để mô phỏng timeout, 429, 5xx, malformed response. Calibration tests mới gọi judge thật theo lịch và budget riêng; không để CI phụ thuộc network/provider availability.
+Unit tests use a deterministic fake judge to verify orchestration/status logic. Integration tests use a mock HTTP provider to simulate timeouts, 429s, 5xx, and malformed responses. Only calibration tests call real judges on a dedicated schedule and budget; never make CI depend on external network/provider availability.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercise
 
-Một regression run có 500 eligible cases. Dashboard báo candidate pass rate giảm từ 92% xuống 68%. Cùng lúc judge provider được đổi endpoint, response parser được nâng version và retry count tăng. Có 100 cases không có verdict, nhưng pipeline đang gán score 0 cho mọi case không parse được.
+A regression run has 500 eligible cases. The dashboard reports candidate pass rate dropped from 92% to 68%. At the same time, the judge provider endpoint was changed, the response parser was upgraded, and retry counts rose. 100 cases have no verdict, yet the pipeline is assigning score `0` to every unparseable case.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao pass rate hiện tại không đáng tin?
-2. Cần tách những trạng thái evaluation nào?
-3. Những metadata/version nào phải so sánh?
-4. Làm thế nào xác định lỗi do provider, parser hay candidate?
-5. Golden set nên được dùng ở thời điểm nào?
-6. Retry nào hợp lý và retry nào cần dừng?
-7. Thiết kế công thức pass rate và coverage sau khi sửa.
-8. Khi nào cần human adjudication?
-9. Nên có alert nào cho evaluator health?
-10. Release gate phải xử lý thế nào nếu judge calibration fail?
+1. Why is the current pass rate untrustworthy?
+2. Which evaluation statuses must be separated?
+3. Which metadata/versions must be compared?
+4. How do you determine whether the fault lies with the provider, parser, or candidate?
+5. When should the golden set be run?
+6. Which retries make sense and which retries must stop?
+7. Design the pass rate and coverage formulas after fixing.
+8. When is human adjudication needed?
+9. Which alerts should exist for evaluator health?
+10. How must the release gate behave if judge calibration fails?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** 100 parse failures bị gán score 0 làm denominator/numerator sai; chúng là evaluator errors, không phải candidate FAIL.
+**1.** 100 parse failures given score `0` distort both numerator and denominator; they are evaluator errors, not candidate `FAIL`s.
 
-**2.** PASS, FAIL, ERROR, INCONCLUSIVE, SKIPPED, CANDIDATE_ERROR và REVIEW_REQUIRED.
+**2.** `PASS`, `FAIL`, `ERROR`, `INCONCLUSIVE`, `SKIPPED`, `CANDIDATE_ERROR`, and `REVIEW_REQUIRED`.
 
-**3.** Provider endpoint/model, rubric version, judge prompt, parser version, timeout/retry config, candidate prompt/model/pipeline và dataset/sampling version.
+**3.** Provider endpoint/model, rubric version, judge prompt, parser version, timeout/retry config, candidate prompt/model/pipeline, and dataset/sampling version.
 
-**4.** Phân tích stage/error category, mock provider response, replay cùng candidate output qua parser cũ/mới và chạy golden set trên endpoint mới.
+**4.** Inspect stage/error categories, mock provider responses, replay identical candidate outputs through old vs. new parsers, and run the golden set against the new endpoint.
 
-**5.** Trước rollout judge/parser, sau thay đổi cấu hình và định kỳ trong production để phát hiện calibration drift.
+**5.** Before judge/parser rollout, after configuration changes, and periodically in production to detect calibration drift.
 
-**6.** Retry transient timeout/429/5xx trong deadline và budget. Dừng retry với invalid credentials, endpoint sai, rubric lỗi hoặc policy denied.
+**6.** Retry transient timeouts/429s/5xx within deadlines and budgets. Stop retrying invalid credentials, wrong endpoints, broken rubrics, or policy denials.
 
-**7.** Pass rate = PASS/(PASS+FAIL); coverage = (PASS+FAIL)/eligible cases. ERROR/INCONCLUSIVE/SKIPPED được báo riêng.
+**7.** `pass_rate = PASS / (PASS + FAIL)`; `coverage = (PASS + FAIL) / eligible_cases`. Report `ERROR`/`INCONCLUSIVE`/`SKIPPED` separately.
 
-**8.** Khi judge và golden labels bất đồng, case borderline, verdict không ổn định hoặc release decision có rủi ro cao.
+**8.** When judge and golden labels disagree, on borderline cases, unstable verdicts, or high-risk release decisions.
 
-**9.** Provider timeout/429/5xx, schema invalid rate, calibration fail, circuit open, retry rate và coverage drop.
+**9.** Provider timeouts/429/5xx, schema invalid rate, calibration failures, circuit open, retry rate, and coverage drops.
 
-**10.** Không dùng verdict judge chưa calibrated làm quality gate. Dừng/hoãn evaluation release decision, điều tra judge và chạy lại khi evaluator hợp lệ.
+**10.** Do not use uncalibrated judge verdicts as a quality gate. Hold the evaluation release decision, investigate the judge, and rerun once the evaluator is valid.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-Judge là một thành phần có thể lỗi và có thể đánh giá sai. Chỉ xem candidate FAIL khi có output, judge thực thi thành công, response hợp schema, rubric/version đúng và evaluator đủ tin cậy. Dùng các trạng thái PASS, FAIL, ERROR, INCONCLUSIVE, SKIPPED, CANDIDATE_ERROR và REVIEW_REQUIRED; không chuyển timeout, malformed JSON hoặc provider error thành score 0. Tách candidate execution, evaluator health và candidate quality metrics; báo cả pass rate lẫn coverage. Retry có giới hạn cho lỗi tạm thời, không retry lỗi cấu hình hoặc quality FAIL; fallback phải có policy và provenance riêng. Golden/calibration sets, repeatability tests và human adjudication giúp phát hiện judge drift/bias. Khi pass rate giảm, kiểm tra evaluator health và calibration trước khi kết luận candidate regression. Như vậy release decision dựa trên verdict hợp lệ, không bị một judge lỗi làm sai lệch chất lượng thực tế.
+The judge is a component that can fail and misgrade. Count a candidate as `FAIL` only when candidate output exists, the judge executed cleanly, the response matches the schema, the rubric/version match, and the evaluator is reliable. Use `PASS`, `FAIL`, `ERROR`, `INCONCLUSIVE`, `SKIPPED`, `CANDIDATE_ERROR`, and `REVIEW_REQUIRED`; never turn timeouts, malformed JSON, or provider errors into score `0`. Separate candidate execution, evaluator health, and candidate quality metrics; report both pass rate and coverage. Apply bounded retries to transient failures, never retry configuration errors or quality `FAIL`s; fallbacks require explicit policy and provenance. Golden/calibration sets, repeatability tests, and human adjudication catch judge drift and bias. When pass rates drop, verify evaluator health and calibration before concluding a candidate regression. That ensures release decisions rest on valid verdicts rather than being skewed by a broken judge.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): gọi ChatModel qua ChatClient abstraction.
-- [Spring AI — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output-converter.html): chuyển model output thành cấu trúc và các giới hạn cần validate.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát các thành phần Spring AI.
-- [OpenTelemetry — Exception Recording](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/): ghi nhận exception trong spans.
-- [Resilience4j — Retry](https://resilience4j.readme.io/docs/retry): retry policy và giới hạn attempts.
-- [Resilience4j — CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker): bảo vệ dependency khi lỗi tăng.
-- [NIST — AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework): validity, reliability, measurement và monitoring của hệ thống AI.
-- [NIST — AI RMF Playbook](https://airc.nist.gov/AI_RMF_Knowledge_Base/Playbook): gợi ý quản lý, đo lường và giám sát rủi ro AI.
-- [OWASP — Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/): prompt injection và rủi ro khi dùng LLM judge.
-- [Google — Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml): đo lường, baseline và quy trình đánh giá thay đổi model.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): calling `ChatModel` via the `ChatClient` abstraction.
+- [Spring AI — Structured Output](https://docs.spring.io/spring-ai/reference/api/structured-output-converter.html): converting model output to structured types and validation limits.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observing Spring AI components.
+- [OpenTelemetry — Exception Recording](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/): recording exceptions in spans.
+- [Resilience4j — Retry](https://resilience4j.readme.io/docs/retry): retry policies and attempt limits.
+- [Resilience4j — CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker): protecting dependencies when errors surge.
+- [NIST — AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework): validity, reliability, measurement, and monitoring for AI systems.
+- [NIST — AI RMF Playbook](https://airc.nist.gov/AI_RMF_Knowledge_Base/Playbook): guidance on managing, measuring, and monitoring AI risks.
+- [OWASP — Top 10 for LLM Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/): prompt injection and risks when using LLM judges.
+- [Google — Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml): measurement, baselines, and evaluating model changes.

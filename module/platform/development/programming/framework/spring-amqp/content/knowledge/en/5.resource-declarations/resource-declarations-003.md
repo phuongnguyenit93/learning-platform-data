@@ -1,76 +1,76 @@
-# Durable, exclusive và auto-delete: ba thuộc tính khác nhau
+# Durable, Exclusive, and Auto-Delete: Three Different Properties
 
-## 1. Bài toán: queue còn tồn tại đến khi nào?
+## 1. The Problem: How Long Does a Queue Live?
 
-Khi tích hợp **RabbitMQ với Spring AMQP**, ứng dụng thường khai báo exchange, queue và binding bằng các bean Spring; sau đó gửi thông điệp qua `RabbitTemplate` và xử lý bằng `@RabbitListener`. Một quyết định rất quan trọng ở thời điểm **khai báo tài nguyên** là: tài nguyên đó phải tồn tại qua lần khởi động lại broker, chỉ thuộc về một kết nối hay tự biến mất khi không còn được sử dụng?
+When integrating **RabbitMQ with Spring AMQP**, an application typically declares exchanges, queues, and bindings as Spring beans; it then sends messages via `RabbitTemplate` and processes them with `@RabbitListener`. A critical decision at **resource declaration** time is: should that resource survive a broker restart, belong strictly to a single connection, or disappear automatically when no longer in use?
 
-RabbitMQ có ba thuộc tính thường xuất hiện cạnh nhau:
+RabbitMQ has three properties that frequently appear together:
 
-- **`durable`**: tài nguyên có được lưu để tồn tại qua **lần khởi động lại RabbitMQ** hay không?
-- **`exclusive`**: queue có chỉ dành cho **connection đã khai báo nó**, đồng thời bị xóa khi connection này mất, hay không?
-- **`auto-delete`**: tài nguyên có tự xóa khi điều kiện **không còn được sử dụng** tương ứng đã xảy ra hay không?
+- **`durable`**: is the resource persisted to survive a **RabbitMQ restart**?
+- **`exclusive`**: is the queue restricted to **the connection that declared it**, and deleted when that connection closes?
+- **`auto-delete`**: does the resource delete itself when the corresponding **no longer in use** condition occurs?
 
-Ba thuộc tính trả lời **ba câu hỏi khác nhau**. Chúng không thay thế nhau: một queue có thể `durable=true` nhưng vẫn bị xóa vì `autoDelete=true`; một queue `exclusive=true` có thể bị xóa ngay sau khi connection đóng, ngay cả khi không bật `autoDelete`.
+These three properties answer **three different questions**. They do not substitute for one another: a queue can have `durable=true` and still be deleted because `autoDelete=true`; a queue with `exclusive=true` can be deleted immediately after the connection closes, even if `autoDelete` is disabled.
 
-Ví dụ thực tế:
+Practical examples:
 
-| Nhu cầu | Cấu hình phù hợp | Lý do |
+| Need | Suitable Configuration | Reason |
 | --- | --- | --- |
-| Queue xử lý đơn hàng, phải tiếp tục sau khi ứng dụng consumer khởi động lại | `durable=true, exclusive=false, autoDelete=false` | Queue độc lập với vòng đời consumer và không tự xóa khi consumer dừng. |
-| Queue tạm để nhận phản hồi chỉ cho một ứng dụng đang kết nối | `durable=false, exclusive=true, autoDelete=true` | Queue gắn với connection, được dọn khi connection kết thúc; cần tên riêng cho mỗi instance. |
-| Queue dùng chung ngắn hạn, chỉ cần trong thời gian có consumer | `durable=false, exclusive=false, autoDelete=true` | Sau khi đã có consumer, queue tự xóa khi consumer cuối cùng rời đi. |
+| Order-processing queue that must persist after the consumer app restarts | `durable=true, exclusive=false, autoDelete=false` | The queue is independent of consumer lifecycle and does not self-delete when consumers stop. |
+| Temporary queue to receive replies for a single connected application | `durable=false, exclusive=true, autoDelete=true` | The queue is tied to the connection and cleaned up when the connection ends; each instance needs its own name. |
+| Short-lived shared queue, only needed while consumers are present | `durable=false, exclusive=false, autoDelete=true` | Once it has had a consumer, the queue deletes itself when the last consumer leaves. |
 
-**Nguyên tắc:** cấu hình vòng đời của queue dựa trên nghiệp vụ, không dựa trên suy đoán rằng queue “lưu tin nhắn” thì mặc nhiên phải có cả ba cờ.
+**Principle:** configure a queue's lifecycle based on business requirements, not on the assumption that a queue "storing messages" should automatically have all three flags.
 
-## 2. Nhìn nhanh trên RabbitMQ và Spring AMQP
+## 2. Quick Overview on RabbitMQ and Spring AMQP
 
-### 2.1. Trên queue
+### 2.1. On queues
 
-| Thuộc tính | Đối tượng áp dụng | Sự kiện cần xét | Hệ quả trực tiếp |
+| Property | Applies To | Event to Consider | Direct Consequence |
 | --- | --- | --- | --- |
-| `durable` | Queue | Broker khởi động lại | Queue bền vững được broker lưu định nghĩa và có thể khôi phục; queue không durable thường biến mất. |
-| `exclusive` | **Queue** | Connection đã **khai báo** queue đóng hoặc bị broker nhận diện là mất | RabbitMQ xóa queue; connection khác không được sử dụng queue đó như queue chung. |
-| `autoDelete` | Queue | **Consumer cuối cùng** bị hủy/ngắt **sau khi queue từng có ít nhất một consumer** | RabbitMQ xóa queue ngay cả khi connection khai báo queue còn tồn tại. |
+| `durable` | Queue | Broker restart | A durable queue has its definition persisted by the broker and can be recovered; a non-durable queue typically disappears. |
+| `exclusive` | **Queue** | The connection that **declared** the queue closes or is detected by the broker as lost | RabbitMQ deletes the queue; other connections cannot use that queue as a shared queue. |
+| `autoDelete` | Queue | The **last consumer** cancels/disconnects **after the queue has had at least one consumer** | RabbitMQ deletes the queue even if the declaring connection is still alive. |
 
-### 2.2. Trên exchange
+### 2.2. On exchanges
 
-Exchange có `durable` và `autoDelete`, nhưng **không có thuộc tính `exclusive` như queue**:
+An exchange has `durable` and `autoDelete`, but **does not have an `exclusive` property like a queue**:
 
-| Thuộc tính | Ý nghĩa với exchange |
+| Property | Meaning for Exchanges |
 | --- | --- |
-| `durable=true` | Định nghĩa exchange còn tồn tại qua broker restart, trừ khi bị xóa bởi hành động/chính sách khác. |
-| `autoDelete=true` | Exchange có thể tự bị xóa khi không còn binding sử dụng nó; điển hình là khi **binding cuối cùng bị gỡ**. |
-| `exclusive` | **Không áp dụng** như một flag khai báo exchange. |
+| `durable=true` | The exchange definition survives broker restarts unless deleted by another action/policy. |
+| `autoDelete=true` | The exchange can delete itself when no bindings use it anymore; typically when the **last binding is removed**. |
+| `exclusive` | **Does not apply** as an exchange declaration flag. |
 
-Đối với **queue**, auto-delete phụ thuộc **consumer**; đối với **exchange**, auto-delete phụ thuộc **binding**. Không được dùng chung một mô tả “xóa khi không còn ai dùng” mà bỏ qua hai điều kiện khác nhau này.
+For a **queue**, auto-delete depends on **consumers**; for an **exchange**, auto-delete depends on **bindings**. Do not use a single vague description like "deleted when nobody uses it" while ignoring these two distinct conditions.
 
 ~~~mermaid
 flowchart TD
-    Q["Queue được khai báo"]
+    Q["Queue is declared"]
     D{"Broker restart?"}
     E{"durable = true?"}
-    X{"exclusive = true và declaring connection mất?"}
-    A{"autoDelete = true và consumer cuối rời đi sau khi đã có consumer?"}
-    KEEP["Queue còn tồn tại"]
-    DROP["Queue bị xóa"]
+    X{"exclusive = true and declaring connection lost?"}
+    A{"autoDelete = true and last consumer leaves after having had a consumer?"}
+    KEEP["Queue remains"]
+    DROP["Queue is deleted"]
     Q --> X
-    X -- Có --> DROP
-    X -- Không --> A
-    A -- Có --> DROP
-    A -- Không --> D
-    D -- Không --> KEEP
-    D -- Có --> E
-    E -- Có --> KEEP
-    E -- Không --> DROP
+    X -- Yes --> DROP
+    X -- No --> A
+    A -- Yes --> DROP
+    A -- No --> D
+    D -- No --> KEEP
+    D -- Yes --> E
+    E -- Yes --> KEEP
+    E -- No --> DROP
 ~~~
 
-Sơ đồ đơn giản hóa ba cờ để thấy điểm xóa **có thể xảy ra**. Để bảo đảm xử lý thông điệp qua sự cố còn phải tính đến message persistence, loại queue, cơ chế xác nhận publish, replication và chính sách broker.
+This simplified diagram of the three flags shows where deletion **can happen**. Ensuring message processing across failures also requires accounting for message persistence, queue type, publish confirmation mechanisms, replication, and broker policies.
 
-## 3. Durable: tồn tại qua lần khởi động lại broker
+## 3. Durable: Surviving Broker Restarts
 
-### 3.1. `durable=true` thực sự bảo vệ điều gì?
+### 3.1. What does `durable=true` actually protect?
 
-Một queue durable được RabbitMQ lưu định nghĩa để khôi phục sau khi broker khởi động lại. Ví dụ:
+A durable queue has its definition stored by RabbitMQ to be restored after a broker restart. Example:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -82,44 +82,44 @@ Queue orderQueue() {
 }
 ~~~
 
-Constructor hai tham số đặt tên queue và `durable=true`. Với `Queue` của Spring AMQP, các thuộc tính còn lại mặc định là **`exclusive=false`** và **`autoDelete=false`** trong trường hợp khai báo này.
+The two-argument constructor sets the queue name and `durable=true`. With Spring AMQP's `Queue`, the remaining properties default to **`exclusive=false`** and **`autoDelete=false`** in this declaration form.
 
-Một queue durable **không tự biến mất** chỉ vì consumer tạm dừng. Điều đó phù hợp với xử lý bất đồng bộ: ứng dụng nhận có thể triển khai lại mà queue vẫn tồn tại để chờ consumer.
+A durable queue **does not disappear** merely because consumers pause temporarily. This fits asynchronous processing: the receiving application can redeploy while the queue remains intact waiting for consumers.
 
-Tuy nhiên, **durable queue khác durable message**. Phải phân biệt:
+However, **a durable queue is different from a durable message**. You must distinguish:
 
-1. **Độ bền của định nghĩa queue:** `durable=true`.
-2. **Độ bền của thông điệp:** message được publish với delivery mode phù hợp, chẳng hạn `PERSISTENT` cho classic queue, và broker đã xử lý ghi nhận theo cơ chế của loại queue.
-3. **Mức độ tin cậy khi publish:** publisher confirms giúp producer biết broker có xác nhận việc publish hay chưa.
-4. **Mức độ tin cậy khi consume:** consumer ack chỉ được gửi sau khi đã hoàn thành những bước nghiệp vụ cần thiết; xử lý trùng lặp bằng idempotency.
+1. **Durability of the queue definition:** `durable=true`.
+2. **Durability of the message:** messages are published with an appropriate delivery mode, such as `PERSISTENT` for classic queues, and the broker has recorded them according to the queue type's mechanism.
+3. **Reliability when publishing:** publisher confirms let the producer know whether the broker has confirmed the publish.
+4. **Reliability when consuming:** consumer ack is sent only after completing necessary business steps; handle duplicates with idempotency.
 
-Nếu queue durable mà producer gửi transient messages, không được suy ra các thông điệp đó chắc chắn sống sót sau broker restart. Ngược lại, message mang delivery mode persistent **không cứu được** queue không durable khi chính queue biến mất.
+If a queue is durable while producers send transient messages, you cannot conclude those messages are guaranteed to survive a broker restart. Conversely, messages carrying persistent delivery mode **cannot save** a non-durable queue when the queue itself disappears.
 
-### 3.2. Durable không phải là miễn nhiễm với mọi kiểu xóa
+### 3.2. Durable is not immune to every kind of deletion
 
-`durable=true` **không ngăn** queue bị xóa bởi:
+`durable=true` **does not prevent** a queue from being deleted by:
 
-- Lệnh xóa queue từ API/UI hoặc bởi người vận hành.
-- Chính sách hết hạn queue như `x-expires` khi queue đủ điều kiện “unused”.
-- `autoDelete=true` khi consumer cuối cùng rời đi.
-- `exclusive=true` khi connection sở hữu queue mất.
-- Hỏng hóc dữ liệu hoặc mất hạ tầng vượt ngoài mức bảo đảm của cấu hình broker.
+- A queue deletion command from the API/UI or an operator.
+- A queue expiration policy like `x-expires` when the queue meets the "unused" condition.
+- `autoDelete=true` when the last consumer leaves.
+- `exclusive=true` when the owning connection is lost.
+- Data corruption or infrastructure loss beyond the broker configuration's guarantees.
 
-Với hệ thống quan trọng, hãy chọn loại queue và mô hình triển khai tương ứng. Chẳng hạn, **quorum queue** cung cấp replication và cơ chế xác nhận phù hợp nhưng có những giới hạn riêng: không dùng mô hình exclusive/auto-delete để tạo queue quorum tạm thời. Không suy ra “durable=true” tương đương “đã có replication”.
+For critical systems, choose the corresponding queue type and deployment model. For example, a **quorum queue** provides appropriate replication and confirmation mechanisms, though it has specific limitations: do not use the exclusive/auto-delete pattern to create temporary quorum queues. Do not equate `durable=true` with "already replicated".
 
-## 4. Exclusive: quyền sử dụng và vòng đời theo connection
+## 4. Exclusive: Usage Rights and Connection-Scoped Lifecycle
 
-### 4.1. Exclusive queue thuộc về connection khai báo
+### 4.1. An exclusive queue belongs to the declaring connection
 
-Khi một connection khai báo queue với `exclusive=true`, RabbitMQ gắn queue đó với chính **connection** ấy. Các connection khác không thể sử dụng queue như một queue chung; thao tác truy cập hoặc redeclare trái với tính độc quyền có thể nhận lỗi `RESOURCE_LOCKED`.
+When a connection declares a queue with `exclusive=true`, RabbitMQ binds that queue to that specific **connection**. Other connections cannot use the queue as a shared queue; attempting to access or redeclare it in violation of exclusivity may result in `RESOURCE_LOCKED`.
 
-Điểm quan trọng là **connection, không phải consumer**:
+The crucial point is **connection, not consumer**:
 
-- Một connection có thể có nhiều channel và nhiều consumer; queue vẫn thuộc cùng connection đã khai báo.
-- Nếu listener bị hủy nhưng connection khai báo vẫn còn sống, cờ `exclusive` **tự nó chưa gây xóa**.
-- Khi connection khai báo bị đóng, mất mạng rồi được broker xác định đã chết, hoặc broker restart làm connection mất, **exclusive queue bị xóa**.
+- One connection can have multiple channels and multiple consumers; the queue still belongs to the same declaring connection.
+- If a listener is cancelled while the declaring connection stays alive, the `exclusive` flag **by itself does not trigger deletion**.
+- When the declaring connection is closed, loses network connectivity and is detected dead by the broker, or a broker restart drops the connection, **the exclusive queue is deleted**.
 
-Ví dụ queue dành cho một kết nối:
+Example of a queue scoped to one connection:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -135,9 +135,9 @@ Queue connectionScopedQueue() {
 }
 ~~~
 
-Tên `reply.instance.a.q` chỉ để minh họa. Trong hệ thống chạy nhiều instance, **không nên dùng cùng một tên tĩnh** cho các exclusive queue của những connection khác nhau: instance thứ hai có thể va chạm tài nguyên của instance thứ nhất.
+The name `reply.instance.a.q` is purely illustrative. In a multi-instance deployment, **do not use the same static name** for exclusive queues across different connections: the second instance may collide with the first instance's resource.
 
-Để tạo queue riêng cho từng instance, Spring AMQP cung cấp `AnonymousQueue` với tên ngẫu nhiên và cấu hình tạm thời:
+To create a dedicated queue per instance, Spring AMQP provides `AnonymousQueue` with a generated name and temporary configuration:
 
 ~~~java
 import org.springframework.amqp.core.AnonymousQueue;
@@ -150,52 +150,52 @@ Queue temporaryReplyQueue() {
 }
 ~~~
 
-`AnonymousQueue` của Spring AMQP thường là **non-durable, exclusive, auto-delete** và sinh **tên riêng ở phía Spring**, thuận tiện cho queue phản hồi hoặc queue event riêng từng instance. Tên này không có nghĩa là queue hoàn toàn vô danh trên broker; nó có một tên cụ thể và sẽ được khai báo qua cơ chế Spring AMQP.
+Spring AMQP's `AnonymousQueue` is typically **non-durable, exclusive, and auto-delete**, generating a **unique name on the Spring side**, convenient for reply queues or per-instance event queues. This name does not mean the queue is completely nameless on the broker; it has a concrete name and is declared through Spring AMQP's mechanism.
 
-### 4.2. Exclusive queue không phải exclusive consumer
+### 4.2. An exclusive queue is not an exclusive consumer
 
-RabbitMQ cũng có khái niệm **exclusive consumer**: một consumer được cấp quyền tiêu thụ độc quyền từ một queue nhất định. Đây là cơ chế khác:
+RabbitMQ also has the concept of an **exclusive consumer**: a single consumer granted exclusive consumption rights on a given queue. This is a different mechanism:
 
-| Khái niệm | Phạm vi độc quyền | Khi kết nối mất |
+| Concept | Exclusivity Scope | When Connection Is Lost |
 | --- | --- | --- |
-| **Exclusive queue** | Queue dành cho connection khai báo | Queue bị xóa. |
-| **Exclusive consumer** | Giới hạn consumer đối với một queue | Consumer mất; queue có thể vẫn tồn tại nếu khai báo không gắn queue với connection. |
-| **Single active consumer** | Broker chỉ cho một consumer hoạt động tại một thời điểm, có thể chuyển consumer active khi failover | Queue thường vẫn tồn tại, consumer khác có thể được kích hoạt theo chính sách. |
+| **Exclusive queue** | Queue restricted to the declaring connection | The queue is deleted. |
+| **Exclusive consumer** | Restricts consumers on a queue | The consumer is lost; the queue can remain if its declaration does not tie it to the connection. |
+| **Single active consumer** | Broker allows only one consumer active at a time and can switch active consumer on failover | The queue generally remains, and another consumer can be activated per policy. |
 
-Đừng chọn exclusive queue chỉ vì muốn **một consumer xử lý tại một thời điểm**. Nếu muốn chia sẻ một queue bền vững giữa nhiều application instance nhưng chỉ có một consumer active, hãy đánh giá cơ chế **single active consumer** hoặc cấu hình số consumer phù hợp.
+Do not choose an exclusive queue merely because you want **one consumer processing at a time**. If you want to share a durable queue across multiple application instances while keeping only one active consumer, evaluate **single active consumer** or an appropriate consumer count configuration.
 
-Exclusive không thay thế cho **user permission, virtual host và TLS**. Nó là quy tắc ownership của queue theo connection.
+Exclusive does not replace **user permissions, virtual hosts, and TLS**. It is a connection-level queue ownership rule.
 
-## 5. Auto-delete: xóa khi điều kiện sử dụng kết thúc
+## 5. Auto-Delete: Deleting When Usage Conditions End
 
-### 5.1. Auto-delete trên queue
+### 5.1. Auto-delete on queues
 
-Với queue `autoDelete=true`, RabbitMQ tự xóa queue **khi consumer cuối cùng đã rời đi**, với điều kiện queue **đã từng có ít nhất một consumer**. Đây là chi tiết đặc biệt quan trọng:
+For a queue with `autoDelete=true`, RabbitMQ automatically deletes the queue **when the last consumer leaves**, provided the queue **has previously had at least one consumer**. This detail is especially important:
 
 ~~~text
-Tạo queue auto-delete, chưa có consumer
-    -> queue chưa bị xóa chỉ vì đang có 0 consumer.
+Create an auto-delete queue, no consumers yet
+    -> queue is not deleted just because it currently has 0 consumers.
 
-Consumer A bắt đầu nhận
-    -> queue có 1 consumer.
+Consumer A starts receiving
+    -> queue has 1 consumer.
 
-Consumer B cũng bắt đầu nhận
-    -> queue có 2 consumer.
+Consumer B also starts receiving
+    -> queue has 2 consumers.
 
-Consumer A rời đi
-    -> queue vẫn tồn tại vì còn B.
+Consumer A leaves
+    -> queue still exists because B remains.
 
-Consumer B rời đi
-    -> queue bị auto-delete.
+Consumer B leaves
+    -> queue is auto-deleted.
 ~~~
 
-Đăng ký consumer, sau đó dừng listener container có thể kích hoạt auto-delete ngay cả khi **publisher đang hoạt động** và queue **vẫn còn message ready**. Bởi vậy, không nên dùng auto-delete cho queue công việc quan trọng chỉ vì có thể tự khai báo lại lúc ứng dụng khởi động.
+Registering a consumer and later stopping the listener container can trigger auto-delete even while **the publisher is active** and the queue **still holds ready messages**. Therefore, do not use auto-delete for critical work queues simply because the application can redeclare them on startup.
 
-Nếu queue chưa từng có consumer thì cờ auto-delete chưa đủ để xóa nó; nếu muốn queue tự hết hạn khi không được dùng, hãy tìm hiểu **`x-expires`** (queue TTL) như một chính sách khác.
+If a queue has never had a consumer, the auto-delete flag alone is not enough to delete it; if you want a queue to expire automatically when unused, look into **`x-expires`** (queue TTL) as a separate policy.
 
-### 5.2. Auto-delete trên exchange
+### 5.2. Auto-delete on exchanges
 
-Exchange `autoDelete=true` được broker tự dọn khi **binding cuối cùng bị gỡ** sau khi exchange đã được sử dụng. Nó không quan tâm queue còn consumer hay không. Chẳng hạn:
+An `autoDelete=true` exchange is cleaned up by the broker when **the last binding is removed** after the exchange has been used. It does not care whether queues still have consumers. For example:
 
 ~~~text
 Exchange E (auto-delete=true)
@@ -204,51 +204,51 @@ Exchange E (auto-delete=true)
        |
        +-- binding --> Queue Q2
 
-Xóa binding Q1: E còn binding Q2 -> E còn.
-Xóa binding Q2: E không còn binding -> E có thể bị auto-delete.
+Remove binding Q1: E still has binding Q2 -> E remains.
+Remove binding Q2: E has no bindings left -> E may be auto-deleted.
 ~~~
 
-Vì thế có thể tạo exchange durable nhưng auto-delete; hai cờ này không mâu thuẫn về cú pháp, nhưng thường **không phù hợp** nếu exchange là thành phần hạ tầng lâu dài cho nhiều ứng dụng.
+Hence, you can create a durable yet auto-delete exchange; the two flags are not syntactically contradictory, though this is usually **unsuitable** if the exchange is long-lived infrastructure for multiple applications.
 
-### 5.3. Auto-delete khác queue TTL và message TTL
+### 5.3. Auto-delete vs. queue TTL and message TTL
 
-| Cơ chế | Điều kiện | Đối tượng bị tác động |
+| Mechanism | Condition | Affected Target |
 | --- | --- | --- |
-| Queue `autoDelete=true` | Consumer cuối cùng rời đi sau khi từng có consumer | **Cả queue**, kèm những message chưa được xử lý trong đó. |
-| Exchange `autoDelete=true` | Binding cuối cùng không còn | **Exchange**, không đồng nghĩa xóa các queue trước đó. |
-| Queue `x-expires` | Queue đạt thời gian **không được sử dụng** theo quy tắc broker | **Cả queue**. |
-| Message `x-message-ttl` hoặc TTL riêng của message | Message hết thời gian sống | **Message**, không mặc nhiên xóa queue. |
-| `x-max-length` / giới hạn độ dài | Queue vượt giới hạn cấu hình | Message có thể bị loại bỏ hoặc publish bị từ chối theo policy. |
+| Queue `autoDelete=true` | Last consumer leaves after having had a consumer | **Entire queue**, along with unprocessed messages inside it. |
+| Exchange `autoDelete=true` | Last binding is gone | **Exchange**, does not imply deleting previously bound queues. |
+| Queue `x-expires` | Queue reaches **unused** duration per broker rules | **Entire queue**. |
+| Message `x-message-ttl` or per-message TTL | Message lifetime expires | **Message**, does not inherently delete the queue. |
+| `x-max-length` / length limit | Queue exceeds configured limit | Messages may be dropped or publishes rejected per policy. |
 
-Khi kết hợp dead-letter exchange (DLX), message bị reject, hết TTL hoặc bị loại bỏ trong những điều kiện được hỗ trợ có thể được dead-letter theo cấu hình. **Xóa cả queue** do auto-delete không được hiểu là từng message trong queue sẽ tự động chuyển sang DLQ.
+When combined with a dead-letter exchange (DLX), messages that are rejected, expire due to TTL, or are dropped under supported conditions can be dead-lettered per configuration. **Deleting an entire queue** via auto-delete does not mean each message in the queue will automatically move to a DLQ.
 
-## 6. Chọn tổ hợp cờ theo mục đích
+## 6. Choosing Flag Combinations by Purpose
 
-Các cờ về mặt khái niệm độc lập, nhưng không phải tổ hợp nào cũng hợp lý trong vận hành hoặc được hỗ trợ bởi mọi loại queue.
+Conceptually the flags are independent, but not every combination makes operational sense or is supported by every queue type.
 
-| Durable | Exclusive | Auto-delete | Cách hiểu và tình huống |
+| Durable | Exclusive | Auto-delete | Interpretation and Scenario |
 | :---: | :---: | :---: | --- |
-| `true` | `false` | `false` | **Queue nghiệp vụ ổn định**, độc lập vòng đời connection/consumer. |
-| `false` | `true` | `true` | **Queue tạm từng instance**; xóa khi connection mất hoặc consumer cuối rời đi. |
-| `false` | `false` | `true` | **Queue chia sẻ nhưng ngắn hạn**; hết consumer thì xóa. |
-| `false` | `false` | `false` | Queue không tự xóa khi consumer dừng nhưng **không giữ qua broker restart**. |
-| `true` | `false` | `true` | Queue có định nghĩa bền vững nhưng **sẽ bị auto-delete sau vòng đời consumer**; dễ bất ngờ nếu xem durable như bảo đảm giữ queue mãi. |
-| `false` | `true` | `false` | Exclusive queue vẫn **bị xóa khi connection mất**, dù tắt auto-delete. |
-| `true` | `true` | `false/true` | Không phù hợp cho queue durable có vòng đời dài; exclusive queue vẫn gắn chặt với connection và bị xóa khi connection mất. Tránh thiết kế này. |
+| `true` | `false` | `false` | **Stable business queue**, independent of connection/consumer lifecycle. |
+| `false` | `true` | `true` | **Temporary per-instance queue**; deleted when connection drops or last consumer leaves. |
+| `false` | `false` | `true` | **Shared but short-lived queue**; deleted when consumers are gone. |
+| `false` | `false` | `false` | Queue does not self-delete when consumers stop, but **does not survive a broker restart**. |
+| `true` | `false` | `true` | Queue has a durable definition but **will be auto-deleted after the consumer lifecycle**; surprising if `durable` is mistaken as keeping the queue forever. |
+| `false` | `true` | `false` | An exclusive queue is still **deleted when the connection drops**, even with auto-delete disabled. |
+| `true` | `true` | `false/true` | Unsuitable for long-lived durable queues; an exclusive queue remains tied to the connection and is deleted when the connection drops. Avoid this design. |
 
-### Ba câu hỏi trước khi khai báo
+### Three questions before declaring
 
-1. **Nếu RabbitMQ restart, tôi có cần queue này còn tồn tại?** Nếu có, cân nhắc queue durable và chính sách lưu/replication tương ứng.
-2. **Nếu ứng dụng đang khai báo queue bị mất connection, ứng dụng khác có cần tiếp tục sử dụng queue không?** Nếu có, không dùng exclusive.
-3. **Nếu tất cả consumer tạm dừng vài phút để triển khai lại, message có phải được giữ chờ không?** Nếu có, **không dùng auto-delete**.
+1. **If RabbitMQ restarts, do I need this queue to still exist?** If yes, consider a durable queue and matching storage/replication policies.
+2. **If the application that declared the queue loses its connection, do other applications need to keep using the queue?** If yes, do not use exclusive.
+3. **If all consumers pause for a few minutes during a redeployment, must messages be retained while waiting?** If yes, **do not use auto-delete**.
 
-Đối với queue nhận đơn hàng, ba câu hỏi thường dẫn tới `true / false / false`. Đối với queue phản hồi ngắn hạn cho một connection, thường là `false / true / true`.
+For an order-receiving queue, the three questions usually lead to `true / false / false`. For a short-lived reply queue for a single connection, usually `false / true / true`.
 
-## 7. Khai báo thực tế bằng Spring AMQP
+## 7. Practical Declarations with Spring AMQP
 
-### 7.1. Queue nghiệp vụ ổn định: durable=true, exclusive=false, autoDelete=false
+### 7.1. Stable business queue: `durable=true, exclusive=false, autoDelete=false`
 
-Ví dụ Spring Boot dùng `spring-boot-starter-amqp` và RabbitMQ AMQP 0.9.1. Cấu hình exchange, queue và binding:
+Spring Boot example using `spring-boot-starter-amqp` and RabbitMQ AMQP 0.9.1. Configuring the exchange, queue, and binding:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -273,7 +273,7 @@ public class OrderRabbitTopology {
     @Bean
     Queue ordersQueue() {
         return QueueBuilder.durable(QUEUE).build();
-        // Tương đương new Queue(QUEUE, true, false, false).
+        // Equivalent to new Queue(QUEUE, true, false, false).
     }
 
     @Bean
@@ -285,11 +285,11 @@ public class OrderRabbitTopology {
 }
 ~~~
 
-`DirectExchange(EXCHANGE, true, false)` nghĩa là exchange **durable**, **không auto-delete**. `QueueBuilder.durable(QUEUE)` tạo queue **durable**, **không exclusive**, **không auto-delete**. Binding định tuyến message có routing key `order.created` đến queue.
+`DirectExchange(EXCHANGE, true, false)` means a **durable**, **non-auto-delete** exchange. `QueueBuilder.durable(QUEUE)` creates a **durable**, **non-exclusive**, **non-auto-delete** queue. The binding routes messages with routing key `order.created` to the queue.
 
-Khi `RabbitAdmin` hoạt động, Spring AMQP có thể tự khai báo các bean exchange, queue và binding lúc thiết lập kết nối. Nó **không bảo đảm sửa được cờ của queue đã tồn tại**: broker kiểm tra tính tương đương của các tham số khai báo.
+When `RabbitAdmin` is active, Spring AMQP can automatically declare exchange, queue, and binding beans upon connection establishment. It **does not guarantee modifying flags of an already existing queue**: the broker checks equivalence of the declared parameters.
 
-Producer và consumer:
+Producer and consumer:
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -323,17 +323,17 @@ class OrderPublisher {
 class OrderCreatedConsumer {
     @RabbitListener(queues = OrderRabbitTopology.QUEUE)
     void handle(String orderId) {
-        // Ví dụ: xử lý có kiểm soát lỗi và idempotency.
-        System.out.println("Xu ly don hang: " + orderId);
+        // Example: processing with error control and idempotency.
+        System.out.println("Processing order: " + orderId);
     }
 }
 ~~~
 
-Trong ví dụ, delivery mode `PERSISTENT` minh họa thiết lập lưu message cho classic queue. Để đạt độ tin cậy thực tế còn cần **publisher confirms**, consumer acknowledgment thích hợp, retry có giới hạn và xử lý trùng theo event ID. Queue durable **không đảm bảo** người nhận xử lý đúng một lần.
+In the example, `PERSISTENT` delivery mode illustrates setting message persistence for classic queues. Achieving production-grade reliability also requires **publisher confirms**, proper consumer acknowledgements, bounded retries, and deduplication by event ID. A durable queue **does not guarantee** the receiver processes a message exactly once.
 
-### 7.2. Queue tạm, riêng từng application instance
+### 7.2. Temporary queue, per application instance
 
-Giả sử một ứng dụng muốn tự nhận sự kiện `order.created` trong lúc nó còn sống, nhưng không muốn giữ queue sau khi instance dừng:
+Suppose an application wants to receive `order.created` events while it is alive, without keeping the queue after the instance stops:
 
 ~~~java
 import org.springframework.amqp.core.AnonymousQueue;
@@ -364,7 +364,7 @@ public class TemporaryEventsTopology {
 }
 ~~~
 
-Listener sử dụng tên queue đã được sinh:
+The listener uses the generated queue name:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -374,18 +374,18 @@ import org.springframework.stereotype.Component;
 class InstanceEventsListener {
     @RabbitListener(queues = "#{instanceEventsQueue.name}")
     void onEvent(String orderId) {
-        System.out.println("Su kien cua instance hien tai: " + orderId);
+        System.out.println("Event for current instance: " + orderId);
     }
 }
 ~~~
 
-Ví dụ này giả định bean `ordersExchange` từ mục 7.1 vẫn tồn tại. Tại runtime, queue tạm sẽ có tên riêng do Spring AMQP sinh và có binding tới exchange; khi connection khai báo queue mất hoặc sau khi listener cuối cùng ngừng, queue được xóa theo cờ tương ứng.
+This example assumes the `ordersExchange` bean from section 7.1 still exists. At runtime, the temporary queue gets a unique name generated by Spring AMQP and is bound to the exchange; when the declaring connection drops or after the last listener stops, the queue is deleted according to its flags.
 
-**Không dùng queue tạm này làm queue công việc** nếu sự kiện phải chờ xử lý trong thời gian không có consumer. Với nhiều instance, mỗi instance có queue riêng có thể nhận **một bản** của sự kiện qua binding chung, phù hợp broadcast/fan-out có điều kiện; khác với nhiều instance cùng tiêu thụ **một queue nghiệp vụ** để chia tải.
+**Do not use this temporary queue as a work queue** if events must wait to be processed while no consumers are running. With multiple instances, each instance having its own queue can receive **a copy** of the event via a shared binding, suitable for conditional broadcast/fan-out; this differs from multiple instances consuming **one business queue** to share load.
 
-### 7.3. Đọc trực tiếp tất cả cờ trong một constructor
+### 7.3. Reading all flags directly in one constructor
 
-Trong `org.springframework.amqp.core.Queue`:
+In `org.springframework.amqp.core.Queue`:
 
 ~~~java
 new Queue("demo.q", true, false, false);
@@ -393,9 +393,9 @@ new Queue("demo.q", true, false, false);
 //                  durable exclusive autoDelete
 ~~~
 
-Khi đọc code, hãy xác nhận thứ tự **`name, durable, exclusive, autoDelete`**. Đảo cờ thường gây lỗi tinh vi, chẳng hạn tưởng đã tạo queue durable nhưng thực tế lại tạo queue non-durable exclusive.
+When reading code, verify the order **`name, durable, exclusive, autoDelete`**. Swapping flags often causes subtle bugs, such as thinking you created a durable queue when in fact you created a non-durable exclusive queue.
 
-Thay vì bốn tham số boolean dễ đọc nhầm, `QueueBuilder` thường thể hiện ý đồ tốt hơn:
+Instead of four error-prone boolean arguments, `QueueBuilder` usually conveys intent better:
 
 ~~~java
 Queue stable = QueueBuilder.durable("stable.q").build();
@@ -405,22 +405,22 @@ Queue temporary = QueueBuilder.nonDurable("temporary.q")
         .build();
 ~~~
 
-## 8. Những điều xảy ra khi restart, reconnect và redeclare
+## 8. What Happens During Restart, Reconnect, and Redeclare
 
-### 8.1. Vòng đời của queue trong bốn tình huống
+### 8.1. Queue lifecycle across four scenarios
 
-| Tình huống | Durable, shared, không auto-delete | Non-durable exclusive auto-delete | Non-durable shared auto-delete |
+| Scenario | Durable, shared, non-auto-delete | Non-durable exclusive auto-delete | Non-durable shared auto-delete |
 | --- | --- | --- | --- |
-| Consumer cuối cùng dừng, declaring connection còn | Queue **còn** | Queue bị xóa vì auto-delete sau khi từng có consumer | Queue bị xóa vì auto-delete sau khi từng có consumer |
-| Declaring connection đóng, vẫn có broker | Queue **còn** | Queue bị xóa vì exclusive | Queue có thể còn **nếu chưa kích hoạt điều kiện auto-delete**; nếu consumer cuối đã rời đi thì bị xóa |
-| Broker restart | Định nghĩa queue được khôi phục | Queue bị xóa vì không durable/exclusive | Queue không durable không được khôi phục |
-| Spring reconnect, khai báo lại bean | Có thể sử dụng lại queue cũ nếu tham số khớp | Queue mới được khai báo lại; dữ liệu queue cũ đã mất | Queue có thể được tạo lại; dữ liệu queue cũ đã mất |
+| Last consumer stops, declaring connection alive | Queue **remains** | Queue is deleted by auto-delete after having had a consumer | Queue is deleted by auto-delete after having had a consumer |
+| Declaring connection closes, broker still up | Queue **remains** | Queue is deleted because of exclusive | Queue may remain **if auto-delete has not been triggered**; if the last consumer already left, it is deleted |
+| Broker restart | Queue definition is restored | Queue is deleted because it is non-durable/exclusive | Non-durable queue is not restored |
+| Spring reconnects, redeclares beans | Can reuse the existing queue if parameters match | A new queue is redeclared; old queue data is gone | Queue can be recreated; old queue data is gone |
 
-**Spring tự khai báo lại queue không phải là “khôi phục message”.** Một queue vừa bị xóa rồi tạo lại có thể có **cùng tên** nhưng không còn những thông điệp trước đó. Với các queue tạm, đây có thể là điều mong muốn. Với queue xử lý đơn hàng, đó có thể là mất dữ liệu nghiệp vụ.
+**Spring automatically redeclaring a queue is not "message recovery".** A queue that was deleted and recreated may have **the same name** yet none of the previous messages. For temporary queues, this may be desired. For order-processing queues, that means losing business data.
 
-### 8.2. Khi đổi cờ của queue đã tồn tại
+### 8.2. When changing flags of an existing queue
 
-Giả sử RabbitMQ đang có queue:
+Suppose RabbitMQ currently has the queue:
 
 ~~~text
 name: orders.created.q
@@ -429,93 +429,93 @@ exclusive: false
 auto-delete: false
 ~~~
 
-Sau đó code đổi thành:
+Then the code changes to:
 
 ~~~java
 new Queue("orders.created.q", false, false, true);
 ~~~
 
-Khi Spring AMQP khai báo lại queue với **cùng tên** nhưng thuộc tính khác, RabbitMQ có thể trả lỗi **`PRECONDITION_FAILED`** (các tham số khai báo không tương đương), và channel khai báo bị đóng. Việc chỉnh mã Java **không tự biến đổi** queue đang tồn tại trên broker.
+When Spring AMQP redeclares the queue with **the same name** but different properties, RabbitMQ may return **`PRECONDITION_FAILED`** (declaration parameters are inequivalent), and the declaring channel is closed. Editing Java code **does not automatically transform** an existing queue on the broker.
 
-Đối với production, cần lên kế hoạch thay đổi topology có kiểm soát, chẳng hạn:
+For production, plan controlled topology changes, for example:
 
-1. Xác định queue hiện tại, producer/consumer đang sử dụng và số message chưa xử lý.
-2. Nếu cần thay thuộc tính không tương thích, tạo queue **tên mới** với cấu hình mới và binding tương ứng.
-3. Chuyển traffic và theo dõi consumer của queue mới; đối soát message/ack và trạng thái nghiệp vụ.
-4. Chờ queue cũ được xử lý hết hoặc di chuyển dữ liệu có kiểm soát, rồi mới gỡ queue cũ.
+1. Identify the current queue, active producers/consumers, and unprocessed message count.
+2. If incompatible properties must change, create a **newly named** queue with the new configuration and corresponding bindings.
+3. Shift traffic and monitor the new queue's consumers; reconcile messages/acks and business state.
+4. Wait for the old queue to drain or migrate data in a controlled manner before removing the old queue.
 
-Không xóa queue production chỉ để vượt qua lỗi `PRECONDITION_FAILED` khi chưa kiểm tra dữ liệu đang tồn đọng.
+Do not delete a production queue just to get past a `PRECONDITION_FAILED` error without checking pending data.
 
-### 8.3. Exclusive queue và reconnect
+### 8.3. Exclusive queues and reconnects
 
-Một exclusive queue đang được sử dụng có thể gặp **race condition** khi connection cũ chưa được broker nhận diện là mất mà connection mới cố khai báo lại cùng tên. Broker có thể tạm trả `RESOURCE_LOCKED`; vì thế nên dùng tên queue riêng cho mỗi instance và cấu hình recovery/retry phù hợp. Không dùng exclusive queue cố định để phối hợp nhiều node.
+An exclusive queue in use can hit a **race condition** when the broker has not yet detected the old connection as dead while a new connection tries to redeclare the same name. The broker may temporarily return `RESOURCE_LOCKED`; therefore, use a unique queue name per instance and configure suitable recovery/retry. Do not use a fixed-name exclusive queue to coordinate multiple nodes.
 
-## 9. Những cờ này không thay thế cơ chế giao nhận đáng tin cậy
+## 9. These Flags Do Not Replace Reliable Delivery Mechanisms
 
-Chọn đúng vòng đời của queue chỉ giải quyết việc **queue có tồn tại hay không**. Một hệ thống Spring AMQP cần thêm các lớp bảo đảm:
+Choosing the right queue lifecycle only resolves **whether the queue exists or not**. A Spring AMQP system needs additional layers of assurance:
 
-| Yêu cầu | Thành phần/cơ chế cần kiểm tra |
+| Requirement | Component/Mechanism to Check |
 | --- | --- |
-| Message được định tuyến đúng | Exchange type, routing key, binding, mandatory returns khi cần. |
-| Message đã được broker tiếp nhận | Publisher confirms, correlation ID, xử lý timeout và trạng thái chưa rõ. |
-| Message chờ khi consumer tạm ngừng | Durable non-exclusive non-auto-delete queue, message persistence và chính sách broker phù hợp. |
-| Delivery được xử lý trước khi xóa khỏi trạng thái unacked | `@RabbitListener` và consumer acknowledgment; xử lý exception thích hợp. |
-| Thử lại khi lỗi tạm thời | Retry có backoff và giới hạn; không requeue nóng vô hạn. |
-| Lỗi không khắc phục được | Dead-letter exchange/queue (DLX/DLQ), quan sát nguyên nhân và quy trình xử lý. |
-| Có thể nhận lại cùng một message | Event ID, idempotent consumer, giao dịch database phù hợp. |
-| Ghi DB và phát event nhất quán | Xem xét **transactional outbox** nếu hai hành động cần cam kết cùng nghiệp vụ. |
+| Message is routed properly | Exchange type, routing key, binding, mandatory returns when needed. |
+| Message was accepted by the broker | Publisher confirms, correlation ID, timeout and ambiguous-state handling. |
+| Message waits when consumers pause temporarily | Durable non-exclusive non-auto-delete queue, message persistence, and appropriate broker policies. |
+| Delivery is processed before removal from unacked state | `@RabbitListener` and consumer acknowledgement; proper exception handling. |
+| Retrying on transient failures | Retry with backoff and limits; no infinite hot requeue. |
+| Unrecoverable failures | Dead-letter exchange/queue (DLX/DLQ), cause observability, and remediation workflow. |
+| Same message may be delivered again | Event ID, idempotent consumer, appropriate database transactions. |
+| Consistent DB write and event emission | Consider **transactional outbox** if both actions must commit together semantically. |
 
-Ví dụ, một queue `durable=true` vẫn có thể mất message nếu ứng dụng publish sai routing key, nếu message không có mức độ bền phù hợp, hoặc nếu consumer ack trước khi ghi dữ liệu nghiệp vụ rồi gặp lỗi. Ngược lại, dùng `exclusive=true` không khiến một lần giao message trở thành “exactly once”.
+For instance, a `durable=true` queue can still lose messages if the application publishes with the wrong routing key, if messages lack appropriate persistence, or if a consumer acks before persisting business data and then fails. Conversely, setting `exclusive=true` does not make message delivery "exactly once".
 
-## 10. Kiểm tra trong RabbitMQ Management và thực hành
+## 10. Inspecting in RabbitMQ Management and Hands-On Practice
 
-RabbitMQ Management UI cho phép xem chi tiết queue/exchange đang có: tên, trạng thái, các flags như durable/auto-delete, số consumer, messages ready và unacknowledged. Có thể kiểm tra các kết quả sau trong môi trường phát triển (không thử xóa trên queue production):
+The RabbitMQ Management UI lets you inspect details of existing queues/exchanges: names, states, flags like durable/auto-delete, consumer count, and ready/unacknowledged message counts. You can verify the following outcomes in a development environment (do not test deletions on production queues):
 
-| Thí nghiệm | Các bước | Kết quả dự kiến |
+| Experiment | Steps | Expected Result |
 | --- | --- | --- |
-| **A. Durable queue** | Khai báo `orders.created.q` như mục 7.1; tắt consumer, giữ broker chạy. | Queue vẫn tồn tại; message gửi đúng route có thể chờ ở `ready`. |
-| **B. Durable qua broker restart** | Dùng queue mục 7.1, gửi message persistent; bảo đảm broker xử lý publish rồi restart broker. | Định nghĩa queue được khôi phục; khả năng khôi phục message phụ thuộc queue type, persistence và trạng thái broker đã xác nhận. |
-| **C. Exclusive queue** | Tạo `instanceEventsQueue`, thử truy cập từ connection khác, sau đó đóng connection khai báo. | Connection khác có thể gặp `RESOURCE_LOCKED`; khi connection sở hữu bị đóng, queue bị xóa. |
-| **D. Auto-delete queue** | Khai báo queue auto-delete, đăng ký consumer rồi hủy consumer cuối. | Queue bị xóa, bất kể cờ durable. |
-| **E. Queue auto-delete chưa có consumer** | Tạo queue auto-delete nhưng chưa từng đăng ký consumer. | Queue chưa bị xóa chỉ vì hiện tại consumer count bằng 0. |
-| **F. Sai thuộc tính khi redeclare** | Khai báo `demo.q` durable rồi cố khai báo lại cùng tên với `durable=false`. | RabbitMQ trả lỗi khai báo không tương đương, thường là `PRECONDITION_FAILED`. |
+| **A. Durable queue** | Declare `orders.created.q` as in section 7.1; stop the consumer while keeping the broker running. | The queue remains; messages sent along the right route can wait in `ready`. |
+| **B. Durable across broker restart** | Use the queue from section 7.1, send a persistent message; ensure the broker processed the publish, then restart the broker. | Queue definition is restored; message recovery depends on queue type, persistence, and confirmed broker state. |
+| **C. Exclusive queue** | Create `instanceEventsQueue`, try accessing it from another connection, then close the declaring connection. | The other connection may hit `RESOURCE_LOCKED`; when the owning connection closes, the queue is deleted. |
+| **D. Auto-delete queue** | Declare an auto-delete queue, register a consumer, then cancel the last consumer. | The queue is deleted, regardless of the durable flag. |
+| **E. Auto-delete queue with no prior consumer** | Create an auto-delete queue without ever registering a consumer. | The queue is not deleted merely because consumer count is currently 0. |
+| **F. Wrong properties on redeclare** | Declare `demo.q` durable, then try redeclaring the same name with `durable=false`. | RabbitMQ returns an inequivalent declaration error, typically `PRECONDITION_FAILED`. |
 
-Gợi ý quan sát lỗi và kiểm tra:
+Troubleshooting and inspection tips:
 
-- Nếu không thấy queue sau một lần reconnect, kiểm tra queue có `exclusive=true` hay bị auto-delete sau khi listener cuối dừng không.
-- Nếu nhiều instance dùng chung queue bị `RESOURCE_LOCKED`, kiểm tra có khai báo exclusive queue tên tĩnh không.
-- Nếu consumer vừa khởi động lại mà queue có tên cũ nhưng dữ liệu biến mất, kiểm tra queue đã bị xóa rồi Spring khai báo lại chưa.
-- Nếu application log báo `PRECONDITION_FAILED`, so sánh chính xác flags/arguments của queue trên broker với bean Spring, thay vì chỉ nhìn tên queue.
-- Nếu queue còn tồn tại nhưng thông điệp bị mất/không được xử lý, kiểm tra publisher confirms, message persistence, routing, consumer ack, retry và DLQ.
+- If a queue is missing after a reconnect, check whether it has `exclusive=true` or was auto-deleted after the last listener stopped.
+- If multiple instances sharing a queue hit `RESOURCE_LOCKED`, check whether a static-named exclusive queue was declared.
+- If a consumer just restarted and the queue has the same name yet its data vanished, check whether the queue was deleted and then redeclared by Spring.
+- If application logs report `PRECONDITION_FAILED`, compare the exact flags/arguments of the queue on the broker against the Spring bean rather than looking only at the queue name.
+- If the queue still exists but messages are lost/unprocessed, check publisher confirms, message persistence, routing, consumer ack, retry, and DLQ.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Một queue khai báo `durable=true, exclusive=false, autoDelete=true`. Consumer cuối đã rời đi. Queue còn không?
+**Question 1.** A queue is declared with `durable=true, exclusive=false, autoDelete=true`. The last consumer has left. Does the queue still exist?
 
-**Trả lời:** Không, nếu queue đã từng có consumer. `autoDelete=true` có thể xóa queue dù `durable=true`.
+**Answer:** No, if the queue has previously had a consumer. `autoDelete=true` can delete the queue even when `durable=true`.
 
-**Câu 2.** Một queue khai báo `durable=false, exclusive=true, autoDelete=false`. Connection khai báo bị đóng. Queue còn không?
+**Question 2.** A queue is declared with `durable=false, exclusive=true, autoDelete=false`. The declaring connection closes. Does the queue still exist?
 
-**Trả lời:** Không. Exclusive queue bị xóa khi connection sở hữu mất, không phụ thuộc auto-delete.
+**Answer:** No. An exclusive queue is deleted when the owning connection is lost, regardless of auto-delete.
 
-**Câu 3.** Queue `autoDelete=true` chưa từng có consumer; hiện consumer count = 0. Nó tự xóa ngay không?
+**Question 3.** An `autoDelete=true` queue has never had a consumer; its current consumer count = 0. Does it delete itself immediately?
 
-**Trả lời:** Không chỉ vì consumer count bằng 0; điều kiện queue auto-delete phát sinh sau khi đã có ít nhất một consumer và consumer cuối bị hủy.
+**Answer:** Not simply because consumer count is 0; the queue auto-delete condition triggers after it has had at least one consumer and the last consumer cancels.
 
-**Câu 4.** Một exchange `durable=true, autoDelete=true` có bị xóa khi binding cuối cùng không còn?
+**Question 4.** Is an exchange with `durable=true, autoDelete=true` deleted when the last binding is gone?
 
-**Trả lời:** Có thể. Durable xử lý khả năng tồn tại qua restart; auto-delete xử lý điều kiện exchange không còn binding sử dụng.
+**Answer:** It can be. Durable handles survival across restarts; auto-delete handles the condition where the exchange no longer has any bindings using it.
 
-**Câu 5.** Vì sao cấu hình queue bền vững vẫn phải kết hợp publisher confirm, consumer ack và idempotency?
+**Question 5.** Why must a durable queue configuration still be paired with publisher confirms, consumer acks, and idempotency?
 
-**Trả lời:** Vì tồn tại queue không chứng minh message được publish thành công, listener đã hoàn thành nghiệp vụ hay side effect chỉ xảy ra một lần.
+**Answer:** Because the existence of a queue does not prove that a message was published successfully, that the listener completed the business logic, or that side effects occurred only once.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): định nghĩa queue, durability, exclusive ownership, auto-delete và queue TTL.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange durability, auto-delete, bindings và routing.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): tín hiệu xác nhận ở hai đầu publish/consume.
-- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): sự khác biệt giữa TTL của message và queue.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `Queue`, `QueueBuilder`, `AnonymousQueue`, `RabbitAdmin`, `RabbitTemplate` và `@RabbitListener`.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue definition, durability, exclusive ownership, auto-delete, and queue TTL.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange durability, auto-delete, bindings, and routing.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirmation signals at both ends of publish/consume.
+- [RabbitMQ — Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl): differences between message TTL and queue TTL.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `Queue`, `QueueBuilder`, `AnonymousQueue`, `RabbitAdmin`, `RabbitTemplate`, and `@RabbitListener`.
 
-Trong thiết kế hệ thống bất đồng bộ bằng **Spring AMQP**, hãy nhớ ba ý độc lập: **durable** liên quan đến *broker restart*; **exclusive** liên quan đến *connection khai báo queue*; **auto-delete** liên quan đến *consumer cuối rời queue* hoặc *binding cuối rời exchange*. Khi lựa chọn đúng cờ và kết hợp với routing, ack, retry, dead-letter, giao dịch cùng quan sát hệ thống, vòng đời tài nguyên sẽ khớp hơn với yêu cầu tin cậy của nghiệp vụ.
+When designing asynchronous systems with **Spring AMQP**, remember three independent ideas: **durable** relates to *broker restarts*; **exclusive** relates to *the connection that declared the queue*; **auto-delete** relates to *the last consumer leaving a queue* or *the last binding leaving an exchange*. When you choose the right flags and combine them with routing, acks, retries, dead-lettering, transactions, and system observability, resource lifecycles will better align with business reliability requirements.

@@ -1,56 +1,56 @@
-# Đóng context đúng cách và vòng đời tài nguyên trong JNDI và Spring LDAP
+# Closing Contexts Properly and Resource Lifecycle in JNDI and Spring LDAP
 
-Trong ứng dụng Java truy cập LDAP, một lời gọi tìm kiếm có thể đã trả về danh sách người dùng đúng nhưng vẫn gây rò rỉ tài nguyên nếu `DirContext` hoặc `NamingEnumeration` không được giải phóng. Lỗi này thường chỉ xuất hiện sau thời gian chạy dài: số kết nối tăng dần, pool hết context khả dụng, request chờ lâu hoặc máy chủ LDAP từ chối thêm kết nối. Ngược lại, **đóng context quá sớm** khiến một đối tượng kết quả còn đang sử dụng tài nguyên mạng không thể đọc tiếp.
+In a Java application accessing LDAP, a search call may return the expected user list yet still leak resources if `DirContext` or `NamingEnumeration` is not released. This bug often surfaces only after prolonged uptime: open connection counts climb steadily, pools run out of available contexts, requests stall, or the LDAP server rejects new connections. Conversely, **closing a context too early** prevents a result object still backed by network resources from reading further entries.
 
-Bài học thuộc chương **JNDI và Spring** của **Spring LDAP**. Bạn sẽ hiểu ai sở hữu tài nguyên trong từng API, khi nào phải gọi `close()`, cách xử lý cả kết quả tìm kiếm lẫn lỗi phát sinh giữa chừng, và cách `ContextSource`, `LdapTemplate`, `LdapClient`, pooling và TLS ảnh hưởng đến vòng đời kết nối.
+This lesson belongs to the **JNDI and Spring** chapter of **Spring LDAP**. You will learn who owns resources in each API, when to call `close()`, how to handle both search results and mid-iteration errors, and how `ContextSource`, `LdapTemplate`, `LdapClient`, pooling, and TLS affect connection lifecycles.
 
-## 1. Phân biệt context, kết nối và kết quả tìm kiếm
+## 1. Distinguishing Contexts, Connections, and Search Results
 
-**JNDI** (*Java Naming and Directory Interface*) cung cấp các interface Java truy cập dịch vụ tên/thư mục. Với LDAP, những đối tượng đáng quan tâm là:
+**JNDI** (*Java Naming and Directory Interface*) provides Java interfaces for accessing naming/directory services. For LDAP, the key objects to track are:
 
-| Đối tượng | Vai trò | Ai phải quản lý vòng đời? |
+| Object | Role | Who Must Manage the Lifecycle? |
 |---|---|---|
-| `Context` / `DirContext` | Điểm truy cập để lookup, search, bind, modify, unbind... | Đoạn mã tạo/mượn context, trừ khi một API cấp cao đã nhận trách nhiệm quản lý |
-| `LdapContext` | Mở rộng `DirContext` để hỗ trợ LDAP controls và extended operations | Chủ sở hữu context |
-| `NamingEnumeration<T>` | Duyệt dần tập kết quả của thao tác JNDI, ví dụ `search()` | Đoạn mã nhận enumeration, nếu framework không tự quản lý |
-| `SearchResult` / `Attributes` | Dữ liệu của một kết quả tìm kiếm | Thông thường là dữ liệu đọc từ enumeration, không có `close()` riêng |
-| Kết nối mạng LDAP | Socket hoặc phiên trao đổi với LDAP server | JNDI provider hoặc pool quản lý theo chính sách kết nối |
-| `ContextSource` trong Spring LDAP | Nhà cung cấp các context cho mỗi thao tác | Thường là bean sống theo ứng dụng; không đóng bean sau từng request |
-| `LdapTemplate` / `LdapClient` | API Spring LDAP thực thi thao tác, lấy và trả context trong phạm vi lời gọi | Framework quản lý context của thao tác; code ứng dụng quản lý dữ liệu trả về |
+| `Context` / `DirContext` | Entry point for `lookup`, `search`, `bind`, `modify`, `unbind`, etc. | Code that creates/borrows the context, unless a higher-level API takes over management |
+| `LdapContext` | Extends `DirContext` to support LDAP controls and extended operations | Context owner |
+| `NamingEnumeration<T>` | Lazily iterates over results of a JNDI operation such as `search()` | Code receiving the enumeration, if the framework does not manage it |
+| `SearchResult` / `Attributes` | Data for a single search result | Usually data read from the enumeration; has no separate `close()` |
+| LDAP network connection | Socket or session communicating with the LDAP server | JNDI provider or pool according to connection policy |
+| `ContextSource` in Spring LDAP | Provider of contexts per operation | Typically an application-scoped bean; do not close the bean after each request |
+| `LdapTemplate` / `LdapClient` | Spring LDAP APIs executing operations, acquiring and returning contexts per call | Framework manages operation context; application code manages returned data |
 
-**`DirContext` không hoàn toàn đồng nghĩa với một TCP socket.** Context là đối tượng JNDI đại diện cho môi trường làm việc và trạng thái truy cập LDAP. Tùy JNDI provider và pool, một context có thể sử dụng kết nối được chia sẻ/tái sử dụng. Gọi `close()` là cách **trả/giải phóng tài nguyên mà mình sở hữu**, nhưng với pooling nó có thể trả kết nối về pool thay vì đóng socket vật lý ngay lập tức.
+**`DirContext` is not strictly equivalent to a TCP socket.** A context is a JNDI object representing the working environment and LDAP access state. Depending on the JNDI provider and pooling, a context may use a shared/reused connection. Calling `close()` **returns/releases the resource you own**, though with pooling it may return the connection to the pool rather than closing the physical socket immediately.
 
-Cần phân biệt rõ hai kiểu sở hữu:
+Distinguish two ownership models clearly:
 
-1. **Tự lấy context** từ `ContextSource.getReadOnlyContext()`, `getReadWriteContext()` hoặc tạo `InitialDirContext`: code ứng dụng phải đảm bảo đóng.
-2. **Gọi `LdapTemplate` hoặc `LdapClient`** để tìm kiếm/ghi dữ liệu: framework thường lấy và giải phóng context trong phạm vi thao tác; code gọi không tự đóng context bên trong framework.
+1. **Manually acquiring a context** from `ContextSource.getReadOnlyContext()`, `getReadWriteContext()`, or constructing `InitialDirContext`: application code must ensure closing.
+2. **Calling `LdapTemplate` or `LdapClient`** to search or write data: the framework normally acquires and releases the context within the operation's scope; calling code does not manually close the framework's internal context.
 
-## 2. Vòng đời chuẩn của một thao tác JNDI
+## 2. Standard Lifecycle of a JNDI Operation
 
-Một thao tác tìm kiếm trực tiếp với JNDI thường diễn ra như sau:
+A direct JNDI search operation typically proceeds as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Lấy DirContext"] --> B["Tạo SearchControls/filter"]
-    B --> C["Gọi search()"]
-    C --> D["Nhận NamingEnumeration"]
-    D --> E["Duyệt và chuyển kết quả thành dữ liệu độc lập"]
-    E --> F["Đóng NamingEnumeration"]
-    F --> G["Đóng / trả DirContext"]
-    G --> H["Trả DTO/List cho tầng gọi"]
-    C --> X["Có exception"]
+    A["Acquire DirContext"] --> B["Build SearchControls/filter"]
+    B --> C["Call search()"]
+    C --> D["Receive NamingEnumeration"]
+    D --> E["Iterate and convert results into standalone data"]
+    E --> F["Close NamingEnumeration"]
+    F --> G["Close / return DirContext"]
+    G --> H["Return DTO/List to caller"]
+    C --> X["Exception thrown"]
     D --> X
     E --> X
     X --> F
 ~~~
 
-**Nguyên tắc:** sau khi lấy được context, mọi nhánh điều khiển đều phải đi qua đoạn giải phóng của context. Tương tự, khi `search()` đã trả về enumeration, mọi nhánh đều phải đóng enumeration, kể cả khi chỉ đọc một phần kết quả, người dùng hủy request hoặc phát sinh exception.
+**Rule:** once a context is acquired, every control path must reach the context cleanup block. Likewise, once `search()` returns an enumeration, every path must close the enumeration—even when only part of the results are read, a user cancels the request, or an exception occurs.
 
-### Vì sao phải đóng `NamingEnumeration`?
+### Why Must `NamingEnumeration` Be Closed?
 
-`DirContext.search(...)` thường trả về một `NamingEnumeration<SearchResult>`. Tùy provider, enumeration có thể giữ trạng thái duyệt kết quả hoặc tài nguyên truy vấn của máy chủ. Nó có thể truy cập mạng **trong lúc gọi `hasMore()` hoặc `next()`**, chứ không nhất thiết tải xong toàn bộ dữ liệu khi `search()` trả về.
+`DirContext.search(...)` typically returns a `NamingEnumeration<SearchResult>`. Depending on the provider, the enumeration may hold iteration state or server-side query resources. It may perform network I/O **during `hasMore()` or `next()` calls**, rather than buffering all data before `search()` returns.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 NamingEnumeration<SearchResult> results =
@@ -60,18 +60,18 @@ if (results.hasMore()) {
     return results.next().getName();
 }
 
-// Quên đóng results.
-// Nếu ctx được lấy từ ContextSource và cũng không đóng:
-// có thể giữ tài nguyên lâu hơn dự kiến.
+// Forgot to close results.
+// If ctx was acquired from ContextSource and is also left unclosed:
+// resources may be held far longer than intended.
 ~~~
 
-Đọc chỉ một dòng rồi `return` không đồng nghĩa provider đã hết công việc. Ngay cả khi duyệt hết kết quả, nên gọi `NamingEnumeration.close()` để chủ động giải phóng.
+Reading a single entry and returning does not mean the provider is finished. Even when iterating all results to completion, call `NamingEnumeration.close()` to release resources proactively.
 
-> `NamingEnumeration` và interface `Context` chuẩn của JNDI có phương thức `close()` nhưng **không khai báo kế thừa `AutoCloseable`**. Vì vậy không mặc định dùng trực tiếp `try (DirContext ctx = ...)` hay `try (NamingEnumeration<?> results = ...)` như với `InputStream`. Hãy dùng `try/finally` hoặc một adapter tự quản lý nếu thực sự cần try-with-resources.
+> Standard JNDI `NamingEnumeration` and `Context` interfaces define a `close()` method but **do not extend `AutoCloseable`**. Therefore, you cannot directly use `try (DirContext ctx = ...)` or `try (NamingEnumeration<?> results = ...)` as with `InputStream`. Use `try/finally` or a custom managing adapter if try-with-resources is genuinely desired.
 
-## 3. Mẫu đúng: đóng enumeration trước, rồi đóng context
+## 3. Proper Pattern: Close Enumeration First, Then Context
 
-Giả sử `ContextSource` được cấu hình với base DN `dc=example,dc=org`, yêu cầu tìm người dùng dưới `ou=people`. Mã Java sau minh họa khi **phải dùng JNDI trực tiếp**:
+Suppose `ContextSource` is configured with base DN `dc=example,dc=org`, and we need to search users under `ou=people`. The Java code below illustrates the case where **direct JNDI is required**:
 
 ~~~java
 import java.util.ArrayList;
@@ -111,8 +111,8 @@ public final class RawJndiPersonReader {
             controls.setCountLimit(100);
             controls.setReturningAttributes(new String[] {"cn"});
 
-            // DN tương đối với base đã cấu hình trong ContextSource.
-            // JNDI cung cấp filterArgs để xử lý giá trị filter.
+            // DN relative to the base configured on ContextSource.
+            // JNDI provides filterArgs to safely handle filter values.
             results = ctx.search(
                     "ou=people",
                     "(&(objectClass=inetOrgPerson)(uid={0}))",
@@ -131,7 +131,7 @@ public final class RawJndiPersonReader {
                 }
             }
 
-            return names; // finally vẫn được chạy
+            return names; // finally still executes
         } finally {
             if (results != null) {
                 try {
@@ -143,27 +143,27 @@ public final class RawJndiPersonReader {
                 }
             }
 
-            // Đóng context được code mượn từ ContextSource.
+            // Close the context borrowed from ContextSource.
             LdapUtils.closeContext(ctx);
         }
     }
 }
 ~~~
 
-Những điểm quan trọng trong mẫu:
+Key points in this pattern:
 
-- `ctx` và `results` được khởi tạo `null` để phần `finally` xử lý được cả khi lỗi xảy ra trước hoặc sau `search()`.
-- `results.close()` chạy trước `LdapUtils.closeContext(ctx)`. Lúc này enumeration được giải phóng khi context vẫn còn hợp lệ.
-- Lỗi khi đóng enumeration được ghi nhận riêng; nó không vô tình che khuất lỗi tìm kiếm chính. Không nên bỏ trống `catch` hoặc log dữ liệu nhạy cảm.
-- `LdapUtils.closeContext(ctx)` là helper Spring LDAP để đóng context theo cách an toàn, kể cả khi biến `ctx` là `null`. Nếu chỉ dùng JNDI thuần, bạn có thể gọi `ctx.close()` trong `finally` và tự xử lý `NamingException`.
-- Mã biến kết quả thành `List<String>` trước khi đóng context. Danh sách này không phụ thuộc vào enumeration hay kết nối.
-- `SearchControls` giới hạn nhánh, số kết quả trả về và các attribute cần lấy; đây là cách giảm lượng dữ liệu xử lý nhưng **không thay thế** việc đóng tài nguyên.
+- `ctx` and `results` are initialized to `null` so `finally` handles failures occurring either before or after `search()`.
+- `results.close()` runs before `LdapUtils.closeContext(ctx)`. This releases the enumeration while the context is still valid.
+- Errors while closing the enumeration are logged separately; they do not inadvertently mask the primary search error. Never leave `catch` empty or log sensitive data.
+- `LdapUtils.closeContext(ctx)` is a Spring LDAP helper that closes a context safely, even if `ctx` is `null`. With plain JNDI alone, call `ctx.close()` inside `finally` and handle `NamingException`.
+- The code materializes results into `List<String>` before closing the context. This list does not depend on the enumeration or connection.
+- `SearchControls` limits the branch, result count, and attributes returned; this reduces data processed, but **does not replace** closing resources.
 
-Phần code trên làm rõ vòng đời, không phải mẫu phải sử dụng cho mọi truy vấn Spring LDAP. Khi không có yêu cầu JNDI đặc biệt, `LdapTemplate.search(...)` ngắn hơn và quản lý tài nguyên giúp ứng dụng.
+This code clarifies the lifecycle rather than prescribing a pattern for every Spring LDAP query. When no special JNDI feature is needed, `LdapTemplate.search(...)` is shorter and manages resources on the application's behalf.
 
-### Đóng context mà vẫn giữ được nguyên nhân lỗi
+### Closing Contexts Without Losing the Original Error
 
-Một biến thể thủ công như dưới đây cần cẩn thận:
+Be careful with a naive manual variant like this:
 
 ~~~java
 finally {
@@ -172,9 +172,9 @@ finally {
 }
 ~~~
 
-Nếu `results` chưa được gán hoặc `results.close()` ném exception, `ctx.close()` có thể không chạy. Nếu thao tác chính đã thất bại và đoạn close ném lỗi mới, lỗi gốc có thể bị che khuất.
+If `results` was never assigned or `results.close()` throws an exception, `ctx.close()` may never run. If the primary operation already failed and the close block throws a new error, the original error can be masked.
 
-Khi viết mã JNDI thuần, hãy bảo đảm cleanup **độc lập** và có cách ghi nhận lỗi cleanup. Ví dụ:
+When writing plain JNDI code, ensure cleanup steps are **independent** and log cleanup failures. Example:
 
 ~~~java
 finally {
@@ -183,8 +183,8 @@ finally {
             results.close();
         }
     } catch (NamingException closeFailure) {
-        // Ghi log lỗi đóng enumeration;
-        // không bỏ qua việc đóng context.
+        // Log enumeration close failure;
+        // do not skip closing the context.
         logger.log(Level.WARNING, "Failed to close results", closeFailure);
     } finally {
         if (ctx != null) {
@@ -199,29 +199,29 @@ finally {
 }
 ~~~
 
-Đây là **mảnh mã minh họa đặt trong lớp đã định nghĩa `logger`, `ctx` và `results`**, không phải phương thức Java độc lập. Trong ứng dụng Spring LDAP, `LdapUtils.closeContext(ctx)` giúp tránh lặp phần xử lý close của context.
+This is an **illustrative snippet inside a class defining `logger`, `ctx`, and `results`**, not a standalone Java method. In Spring LDAP applications, `LdapUtils.closeContext(ctx)` avoids repeating context-closing boilerplate.
 
-## 4. Các nhánh thoát phải được dọn dẹp như nhau
+## 4. All Exit Paths Must Clean Up Equally
 
-Trong nghiệp vụ thực tế, không chỉ đường đi thành công mới cần cleanup.
+In real business logic, it is not only the happy path that needs cleanup.
 
-| Tình huống | Nguy cơ nếu bỏ quên cleanup | Cách xử lý |
+| Scenario | Risk If Cleanup Is Missed | How to Handle |
 |---|---|---|
-| `search()` trả về kết quả rỗng | Context vẫn sống đến khi provider tự thu hồi | `finally` đóng context |
-| Chỉ lấy kết quả đầu tiên rồi `return` | Enumeration chưa được duyệt hết | `finally` đóng enumeration và context |
-| `hasMore()` hoặc `next()` ném `NamingException` | Tài nguyên đã cấp trước khi lỗi | Giữ cleanup trong `finally` |
-| Mapping attribute ném exception | Vòng duyệt dừng đột ngột | Cleanup chạy độc lập với mapping |
-| Timeout, giới hạn máy chủ hoặc kết nối đứt | Không còn kết quả hoàn chỉnh | Không tin dữ liệu bán phần; release context |
-| Mã gọi hủy xử lý | Context giữ tới cuối vòng đời không xác định | Đưa quyền sở hữu về một phạm vi lời gọi rõ ràng |
-| Pool trả về context lỗi | Tài nguyên pool có thể không tái sử dụng được | Cơ chế pool/validation quyết định loại bỏ hoặc tạo lại |
+| `search()` returns empty results | Context stays alive until provider reclaims it | `finally` closes the context |
+| Reads only the first result and calls `return` | Enumeration is not exhausted | `finally` closes enumeration and context |
+| `hasMore()` or `next()` throws `NamingException` | Resources already allocated before error | Keep cleanup in `finally` |
+| Attribute mapping throws an exception | Iteration aborts mid-way | Cleanup runs independently of mapping |
+| Timeout, server limit, or dropped connection | Partial/incomplete results | Do not trust partial data; release context |
+| Caller cancels execution | Context held for an indeterminate lifetime | Bind ownership to an explicit call scope |
+| Pool returns a broken context | Pool resource may be unusable | Pool validation logic evicts or recreates it |
 
-Trong Java, `finally` chạy khi rời khỏi khối `try` bằng cách bình thường hoặc qua `return`, `break` hay exception. Nó không bảo đảm chạy trong mọi tình huống ngoài kiểm soát JVM, chẳng hạn tiến trình bị kết thúc cưỡng bức. Đó là lý do nên kết hợp cleanup tại client với **timeout**, giới hạn số kết nối và giám sát tại server.
+In Java, `finally` executes when exiting a `try` block normally or via `return`, `break`, or exception. It is not guaranteed to run under conditions outside JVM control, such as forceful process termination. That is why client-side cleanup should be paired with **timeouts**, connection limits, and server-side monitoring.
 
-### Những gì không nên trả về từ phương thức
+### What Should Not Be Returned from a Method
 
-Tránh trả trực tiếp `NamingEnumeration<SearchResult>`, `DirContext` hoặc `SearchResult` mà vẫn cần đọc thông qua context đã bị đóng. Với API callback của Spring LDAP cũng tránh giữ tham chiếu context hoặc lazy iterator ở trường của bean để dùng sau này.
+Avoid returning `NamingEnumeration<SearchResult>`, `DirContext`, or `SearchResult` directly if callers still need to read through a closed context. With Spring LDAP callback APIs, also avoid storing context references or lazy iterators in bean fields for later use.
 
-Một phương thức repository nên trả **DTO, record hoặc collection đã materialize**, ví dụ:
+A repository method should return **DTOs, records, or materialized collections**, for example:
 
 ~~~java
 record PersonSummary(String uid, String cn, String mail) {}
@@ -229,27 +229,27 @@ record PersonSummary(String uid, String cn, String mail) {}
 List<PersonSummary> findPeople(...);
 ~~~
 
-Nếu cần tải dữ liệu theo từng trang với khối lượng lớn, hãy thiết kế API phân trang rõ ràng và quản lý vòng đời mỗi truy vấn; không mở context xuyên suốt một request web kéo dài hoặc xuyên suốt cả luồng xử lý không xác định.
+If large datasets must be loaded page by page, design an explicit paginated API and manage each query's lifecycle; never keep a context open across a long-lived web request or an unbounded processing flow.
 
-## 5. `ContextSource` và `LdapTemplate`: ai đóng tài nguyên?
+## 5. `ContextSource` and `LdapTemplate`: Who Closes Resources?
 
-Trong Spring LDAP, `ContextSource` là thành phần cung cấp context, thường được cấu hình một lần và dùng lại. `LdapContextSource` là một triển khai phổ biến, nhận URL máy chủ, base DN, thông tin bind và cấu hình môi trường JNDI.
+In Spring LDAP, `ContextSource` is the component that provides contexts, typically configured once and reused. `LdapContextSource` is a common implementation accepting server URL, base DN, bind credentials, and JNDI environment settings.
 
 ~~~mermaid
 flowchart LR
-    A["Service / Repository"] --> B["LdapTemplate hoặc LdapClient"]
+    A["Service / Repository"] --> B["LdapTemplate or LdapClient"]
     B --> C["ContextSource"]
     C --> D["DirContext"]
     D --> E["LDAP Server"]
     E --> D
     D --> B
-    B --> F["DTO / List / kết quả đã đọc"]
+    B --> F["DTO / List / materialized results"]
     F --> A
 ~~~
 
-### 5.1. Dùng `LdapTemplate` cho thao tác thông thường
+### 5.1. Using `LdapTemplate` for Standard Operations
 
-Ví dụ dùng query builder để lấy tên người dùng:
+Example using the query builder to fetch user names:
 
 ~~~java
 import java.util.List;
@@ -282,13 +282,13 @@ public final class PersonRepository {
 }
 ~~~
 
-Với thao tác này, **`LdapTemplate` phụ trách lấy context, thực hiện search, duyệt/map kết quả và đóng tài nguyên liên quan theo hợp đồng API**. Ứng dụng chỉ nhận về `List<String>`. Không có `DirContext` nào để tầng repository tự đóng.
+With this operation, **`LdapTemplate` handles acquiring the context, running the search, iterating/mapping results, and closing associated resources per the API contract**. The application simply receives `List<String>`. There is no `DirContext` for the repository layer to close manually.
 
-Tương tự, các thao tác lookup, bind, modify và unbind qua `LdapTemplate` thường quản lý tài nguyên trong phạm vi lời gọi. Nếu dùng `LdapClient` (API fluent ở các phiên bản Spring LDAP hỗ trợ), nguyên tắc tương tự: thực thi và hoàn tất kết quả trong phạm vi API được cung cấp; không lưu giữ đối tượng JNDI nội bộ.
+Likewise, `lookup`, `bind`, `modify`, and `unbind` via `LdapTemplate` manage resources within the scope of each call. When using `LdapClient` (the fluent API in supported Spring LDAP versions), the same rule applies: execute and complete results within the provided API scope; do not retain internal JNDI objects.
 
-### 5.2. Callback được mượn context: đừng tự đóng
+### 5.2. Callbacks Borrow the Context: Do Not Close It Manually
 
-Khi cần dùng JNDI trong callback, `LdapTemplate` có API thực thi trên context, ví dụ `executeReadOnly(...)`. Callback sử dụng context **chỉ khi callback đang chạy**:
+When JNDI access is needed inside a callback, `LdapTemplate` provides context-execution APIs such as `executeReadOnly(...)`. The callback uses the context **only while the callback is executing**:
 
 ~~~java
 String unit = ldapTemplate.executeReadOnly(ctx ->
@@ -298,33 +298,33 @@ String unit = ldapTemplate.executeReadOnly(ctx ->
 );
 ~~~
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- Framework **sở hữu** context của `executeReadOnly(...)` và chịu trách nhiệm đóng/trả nó sau callback.
-- Callback chỉ **mượn** context, không gọi `ctx.close()`.
-- Callback không trả về context, enumeration hay một lambda sẽ dùng context về sau.
-- Nếu callback dùng một `NamingEnumeration` mới tạo, phải đảm bảo xử lý enumeration trong callback theo đúng hợp đồng của API đang dùng; không thoát callback khi enumeration vẫn cần đọc.
+- The framework **owns** the `executeReadOnly(...)` context and is responsible for closing/returning it after the callback.
+- The callback merely **borrows** the context and must not call `ctx.close()`.
+- The callback must not return the context, an enumeration, or a lambda that uses the context later.
+- If the callback creates a new `NamingEnumeration`, ensure the enumeration is processed and closed inside the callback per the API contract; never exit the callback while the enumeration still needs reading.
 
-Có thể coi callback là một “ranh giới sử dụng tài nguyên”: mọi thao tác cần context phải hoàn tất trước khi callback kết thúc.
+Think of the callback as a "resource usage boundary": all operations needing the context must finish before the callback returns.
 
-### 5.3. Khi lấy context từ `ContextSource` ngoài template
+### 5.3. Acquiring Contexts from `ContextSource` Outside the Template
 
-Các lời gọi như sau chuyển quyền cleanup về ứng dụng:
+Calls like the following transfer cleanup responsibility to the application:
 
 ~~~java
 DirContext context = contextSource.getReadOnlyContext();
 try {
-    // Thao tác JNDI tự quản lý.
+    // Self-managed JNDI operations.
 } finally {
     LdapUtils.closeContext(context);
 }
 ~~~
 
-Dùng `getReadWriteContext()` cho thao tác ghi khi cấu hình nguồn context cho phép. Đừng gọi các phương thức này trong mỗi luồng xử lý rồi giữ context vào singleton để “tiết kiệm mở kết nối”: quản lý kết nối phải giao cho `ContextSource`/pool.
+Use `getReadWriteContext()` for write operations when the context source configuration permits. Never call these methods once and store the context in a singleton field to "save opening connections": connection management belongs to `ContextSource`/pooling.
 
-## 6. Authentication: context bind bằng danh tính người dùng cũng phải đóng
+## 6. Authentication: Contexts Bound with User Identities Must Also Be Closed
 
-Một quy trình xác thực LDAP có thể cần bind bằng DN và mật khẩu người dùng. Khi lấy context qua `ContextSource.getContext(principal, credentials)`, tài nguyên này thường chỉ cần sống trong một lần xác thực.
+An LDAP authentication flow may need to bind with a user's DN and password. When acquiring a context via `ContextSource.getContext(principal, credentials)`, that resource typically only needs to live for a single authentication check.
 
 ~~~java
 import javax.naming.directory.DirContext;
@@ -337,12 +337,12 @@ public boolean bindCredentials(
         String password) {
 
     if (password == null || password.isEmpty()) {
-        return false; // Không để mật khẩu rỗng trở thành anonymous bind.
+        return false; // Prevent an empty password from becoming an anonymous bind.
     }
 
     DirContext userContext = null;
     try {
-        // Mở context với danh tính và credentials của người dùng.
+        // Open a context with the user's identity and credentials.
         userContext = source.getContext(userDn, password);
         return true;
     } finally {
@@ -351,9 +351,9 @@ public boolean bindCredentials(
 }
 ~~~
 
-**Đoạn mã trên chỉ cho thấy vòng đời tài nguyên**: lỗi xác thực sẽ phát sinh từ JNDI/Spring LDAP và cần được lớp gọi xử lý thành kết quả phù hợp. Không nên bao một `catch (Exception)` trả `false` cho mọi lỗi, bởi như vậy nhầm lỗi hạ tầng (timeout, chứng chỉ TLS, server down) với mật khẩu sai.
+**The code above illustrates only the resource lifecycle**: authentication failures will be thrown by JNDI/Spring LDAP and must be handled appropriately by the caller. Never wrap this in a `catch (Exception)` returning `false` for all errors, as that conflates infrastructure failures (timeouts, TLS certificate errors, server down) with wrong passwords.
 
-Với các ứng dụng thông thường, nên cân nhắc `LdapTemplate.authenticate(...)` để Spring LDAP thực hiện quy trình xác thực và cleanup theo API của nó, ví dụ:
+For standard applications, consider `LdapTemplate.authenticate(...)` so Spring LDAP handles the authentication flow and cleanup via its API, for example:
 
 ~~~java
 boolean authenticated = ldapTemplate.authenticate(
@@ -362,108 +362,108 @@ boolean authenticated = ldapTemplate.authenticate(
 );
 ~~~
 
-Nên xác thực kết nối TLS trước khi gửi mật khẩu, từ chối input mật khẩu trống nếu phương thức authentication của ứng dụng yêu cầu và không log password hoặc thông tin nhạy cảm. Đừng truyền context đã bind bằng tài khoản người dùng ra ngoài phạm vi xác thực để tái sử dụng cho các request khác.
+Verify TLS connections before sending passwords, reject empty password inputs if your application's authentication method requires it, and never log passwords or sensitive data. Never pass a context bound with a user's account outside the authentication scope to reuse across other requests.
 
-## 7. Khi dùng connection pooling, `close()` vẫn cần thiết
+## 7. With Connection Pooling, `close()` Is Still Essential
 
-Pool giúp tái sử dụng kết nối hoặc context phù hợp để giảm chi phí thiết lập kết nối liên tục. Vòng đời có thể là:
+Pooling reuses eligible connections or contexts to reduce the cost of repeatedly establishing connections. The lifecycle looks like:
 
 ~~~text
-Không dùng pool:
-  create context -> search -> close context -> provider giải phóng tài nguyên
+Without pool:
+  create context -> search -> close context -> provider releases resources
 
-Có pool:
+With pool:
   borrow context -> search -> close context -> return to pool
                                        |
                                        v
-                           context có thể được tái sử dụng
+                           context can be reused
 ~~~
 
-Trong Spring LDAP có các lựa chọn pooling tùy phiên bản/cấu hình, ví dụ cơ chế pool của JNDI provider hoặc thành phần pooling quanh `ContextSource`. Không phải cơ chế nào cũng có cùng hành vi, đặc biệt với authentication, LDAP controls và TLS.
+Spring LDAP offers pooling options depending on version and configuration, such as the JNDI provider's built-in pooling or a pooling wrapper around `ContextSource`. Not all mechanisms behave identically, particularly with authentication, LDAP controls, and TLS.
 
-**Vẫn phải gọi `close()` cho context do mình mượn**, kể cả khi biết có pool; lúc này `close()` thường biểu thị “trả lại cho pool”. Nếu bỏ quên, số context đang được mượn (*active/borrowed*) có thể tăng đến giới hạn và các request tiếp theo phải chờ hoặc bị lỗi.
+**You must still call `close()` on contexts you borrow**, even when pooling is active; here `close()` typically means "return to pool". If forgotten, the count of borrowed (*active/borrowed*) contexts climbs to the limit and subsequent requests block or fail.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **Không chia sẻ một `DirContext` giữa nhiều thread**. Context và trạng thái LDAP của nó không nên được xem là đối tượng dùng chung thread-safe.
-- **Không lưu context trong singleton** để giảm chi phí mở; giữ một `ContextSource` hoặc `LdapTemplate` dùng chung theo thiết kế Spring.
-- **Không trộn context bind người dùng với context dịch vụ** một cách thiếu kiểm soát; cần hiểu pool phân nhóm kết nối theo danh tính/xác thực và loại context ra sao.
-- **Giới hạn kích thước pool, thời gian chờ, idle và validation** phù hợp tải thực tế; những cơ chế và tên thuộc tính cấu hình phụ thuộc thư viện đang dùng.
-- **Mọi thao tác mượn phải có thao tác trả**, kể cả khi ném exception hoặc khi chỉ đọc một phần kết quả.
-- Khi ứng dụng dừng, để Spring quản lý vòng đời/destroy của các bean pool theo hợp đồng thư viện, thay vì tự đóng bean nguồn context sau từng request.
+- **Never share a single `DirContext` across multiple threads**. Contexts and their LDAP state should not be treated as thread-safe shared objects.
+- **Never store a context in a singleton** to reduce open overhead; keep a shared `ContextSource` or `LdapTemplate` per Spring design.
+- **Never mix user-bound contexts with service contexts** carelessly; understand how the pool partitions connections by identity/authentication and context type.
+- **Bound pool size, wait times, idle lifetime, and validation** to match real load; exact mechanisms and property names depend on the library in use.
+- **Every borrow must have a matching return**, even when exceptions occur or only part of the results are read.
+- When the application shuts down, let Spring manage the destroy lifecycle of pool beans per the library contract instead of closing the context source bean after each request.
 
-### Pool không thay thế timeout
+### Pooling Does Not Replace Timeouts
 
-Nếu LDAP server không phản hồi, một request có thể giữ context được mượn lâu. Tùy JNDI provider, cần cân nhắc các timeout kết nối/đọc; ví dụ thuộc tính `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout` của LDAP provider trong JDK. Đây là **cấu hình phụ thuộc provider**, không phải chuẩn LDAP hay luôn tương đương với `SearchControls.setTimeLimit(...)`.
+If the LDAP server stops responding, a request can hold onto a borrowed context indefinitely. Depending on the JNDI provider, configure connect/read timeouts; for example, `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` on the JDK LDAP provider. These are **provider-specific settings**, not LDAP standards or necessarily equivalent to `SearchControls.setTimeLimit(...)`.
 
-Với search, cũng nên cân nhắc `SearchControls.setCountLimit(...)` và giới hạn server hỗ trợ; những giới hạn này giảm công việc và bảo vệ tài nguyên nhưng không thay việc đóng enumeration/context.
+For searches, also consider `SearchControls.setCountLimit(...)` and server-supported limits; these limits reduce work and protect resources, but do not replace closing enumerations and contexts.
 
-### Những thao tác phụ thuộc một phiên làm việc
+### Operations Depending on a Single Session
 
-Một số nghiệp vụ như thao tác nhiều bước, server controls hoặc truy vấn phân trang có thể yêu cầu giữ đúng trạng thái LDAP/context giữa các lời gọi. Khi đó cần chọn API hỗ trợ phạm vi context phù hợp (ví dụ cơ chế thực thi với cùng context của Spring LDAP khi cần) và đảm bảo **giải phóng ở cuối phạm vi**, không đơn giản gọi template riêng lẻ rồi giả định luôn dùng cùng kết nối.
+Some workflows—such as multi-step operations, server controls, or paged queries—may require preserving the same LDAP/context state across calls. In those cases, choose an API supporting the proper context scope (such as Spring LDAP's same-context execution mechanisms when needed) and ensure **release at the end of the scope**, rather than calling standalone template methods and assuming the same connection is always reused.
 
-Không nên tự tạo “pool” bằng `static List<DirContext>`. Tái sử dụng an toàn còn liên quan trạng thái bind, lỗi mạng, kết nối idle, TLS và xác thực, chứ không chỉ cất giữ object.
+Never build a homemade "pool" using a `static List<DirContext>`. Safe reuse involves bind state, network errors, idle eviction, TLS, and authentication—not merely caching objects.
 
-## 8. LDAP qua TLS và tài nguyên bổ sung
+## 8. LDAP over TLS and Additional Resources
 
-LDAP vận chuyển dữ liệu có thể dùng **LDAPS** (thường port 636) hoặc **StartTLS** trên kết nối LDAP theo cấu hình máy chủ. Cơ chế nào cũng cần kiểm tra chứng chỉ, hostname và trust chain phù hợp để bảo vệ thông tin đăng nhập cũng như dữ liệu thư mục.
+LDAP transport can use **LDAPS** (typically port 636) or **StartTLS** over an LDAP connection depending on server configuration. Both require verifying certificates, hostnames, and trust chains properly to protect credentials and directory data.
 
-Với LDAPS, vòng đời `DirContext` vẫn theo các quy tắc đã trình bày. Với **StartTLS** dùng trực tiếp JNDI, ứng dụng có thể nhận thêm `StartTlsResponse` từ một extended operation; đối tượng này có phương thức `close()` riêng để kết thúc lớp TLS theo hợp đồng API.
+With LDAPS, the `DirContext` lifecycle follows the rules already covered. With **StartTLS** via direct JNDI, the application may additionally receive a `StartTlsResponse` from an extended operation; this object has its own `close()` method to terminate the TLS layer per the API contract.
 
-Các lưu ý vòng đời khi dùng StartTLS:
+Lifecycle notes when using StartTLS:
 
-1. Mở kết nối và đàm phán TLS trước khi gửi thông tin bind nhạy cảm.
-2. Quản lý `StartTlsResponse` và `LdapContext` trong phạm vi rõ ràng; đóng theo đúng trình tự do API/provider quy định và đảm bảo context cuối cùng được đóng.
-3. Không coi một kết nối đã hủy TLS là kênh an toàn để tiếp tục gửi credentials.
-4. Tránh ghép StartTLS tùy tiện với pool không hỗ trợ reset/validation trạng thái TLS. Xem tài liệu của provider và thư viện pooling thực tế.
+1. Open the connection and negotiate TLS before sending sensitive bind credentials.
+2. Manage `StartTlsResponse` and `LdapContext` within an explicit scope; close them in the order specified by the API/provider and ensure the context is closed last.
+3. Never treat a connection whose TLS session was torn down as a safe channel to continue sending credentials.
+4. Avoid combining StartTLS indiscriminately with pooling that does not support TLS state reset/validation. Consult documentation for your actual provider and pooling library.
 
-Ví dụ này chỉ nêu **nguyên tắc**; triển khai StartTLS đầy đủ còn cần trust manager, kiểm tra danh tính máy chủ, xử lý handshake và chính sách tái sử dụng kết nối. Không bỏ qua xác thực chứng chỉ chỉ để giảm lỗi kết nối khi kiểm thử.
+This section states **principles** only; full StartTLS support also requires a trust manager, hostname verification, handshake handling, and connection reuse policies. Never skip certificate verification just to avoid connection errors during testing.
 
-## 9. Những lỗi vòng đời thường gặp
+## 9. Common Lifecycle Mistakes
 
-| Sai lầm | Vì sao gây vấn đề | Cách sửa |
+| Mistake | Why It Causes Problems | Fix |
 |---|---|---|
-| Lấy `DirContext` rồi `return` trước đoạn close | Bỏ qua giải phóng nếu không có `finally` | Đặt close trong `finally` |
-| Duyệt một phần `NamingEnumeration` và thoát | Có thể giữ tài nguyên kết quả tìm kiếm | Đóng enumeration dù chưa duyệt hết |
-| Đóng context trước khi duyệt enumeration xong | Iterator phụ thuộc phiên LDAP bị mất | Materialize dữ liệu, đóng enumeration rồi context |
-| Dùng try-with-resources trực tiếp với `DirContext` JNDI chuẩn | Interface không triển khai `AutoCloseable` | Dùng `try/finally` hoặc wrapper có hợp đồng close |
-| Đóng context trong callback `LdapTemplate.executeReadOnly` | Framework vẫn cần hoàn tất quản lý context | Callback dùng context trong phạm vi được mượn |
-| Trả enumeration từ callback | Tài nguyên đã bị đóng khi callback kết thúc | Trả DTO/List đã đọc xong |
-| Giữ context trong field của singleton | Chia sẻ trạng thái không an toàn và làm cạn pool | Dùng bean `ContextSource`/`LdapTemplate` |
-| Nghĩ `close()` sẽ luôn đóng TCP socket | Với pool, close có thể trả tài nguyên về pool | Đánh giá pool bằng metric active/idle và kiểm tra server |
-| Dùng một lệnh `catch (Exception)` che mọi lỗi | Không phân biệt auth, schema, timeout, kết nối | Xử lý theo nhóm lỗi và ghi log an toàn |
-| Rò rỉ `StartTlsResponse` hay tái sử dụng phiên TLS sai | Kết nối/tầng mã hóa còn trạng thái không mong muốn | Quản lý rõ vòng đời TLS và chính sách pooling |
+| Acquiring `DirContext` and returning before closing | Skips release without `finally` | Put `close` in `finally` |
+| Reading part of `NamingEnumeration` and exiting | May hold open search result resources | Close enumeration even if not fully iterated |
+| Closing context before finishing enumeration | Iterator loses its underlying LDAP session | Materialize data, close enumeration, then context |
+| Using try-with-resources directly on standard JNDI `DirContext` | Interface does not implement `AutoCloseable` | Use `try/finally` or a closeable wrapper |
+| Closing context inside `LdapTemplate.executeReadOnly` callback | Framework still needs to finalize context management | Callback uses context only for its borrowed duration |
+| Returning enumeration from callback | Resources are closed once callback exits | Return materialized DTOs/Lists |
+| Storing context in a singleton field | Unsafe state sharing and pool exhaustion | Use `ContextSource`/`LdapTemplate` beans |
+| Assuming `close()` always closes the TCP socket | With pooling, `close()` may return the resource to the pool | Monitor pool active/idle metrics and server connections |
+| Using a single `catch (Exception)` hiding all errors | Fails to distinguish auth, schema, timeout, connection errors | Handle by error category and log safely |
+| Leaking `StartTlsResponse` or misusing TLS sessions | Connection/encryption layer retains unintended state | Explicitly manage TLS lifecycle and pooling policy |
 
-### Dấu hiệu vận hành đáng chú ý
+### Operational Warning Signs
 
-- Pool báo tất cả context đang được mượn, ít hoặc không có context khả dụng.
-- Sau mỗi đợt tìm kiếm thất bại, số kết nối đang mở trên LDAP server không trở về mức bình thường.
-- Request thao tác LDAP bị treo lâu dù log cho biết câu lệnh search đã bắt đầu.
-- Các vấn đề chỉ tái hiện khi có nhiều request đồng thời, không xuất hiện ở thử nghiệm đơn lẻ.
+- The pool reports all contexts are borrowed, with few or none available.
+- After spikes of failed searches, open connections on the LDAP server do not return to baseline.
+- LDAP operation requests hang for a long time even though logs show the search started.
+- Issues reproduce only under concurrent requests, not in single-request tests.
 
-Tuy vậy, số kết nối ổn định ở mức cao **chưa chứng minh bị rò rỉ**: pool có thể cố tình giữ các kết nối idle. Cần đối chiếu số context active/idle, tốc độ request, thời gian chờ, timeout và cấu hình pool.
+However, a high steady connection count **does not prove a leak**: the pool may intentionally retain idle connections. Correlate active/idle context counts, request rate, wait times, timeouts, and pool settings.
 
-## 10. Kiểm thử xử lý tài nguyên
+## 10. Testing Resource Handling
 
-Để kiểm tra mã sử dụng LDAP một cách thực tế, thiết kế một số kịch bản:
+To test LDAP-using code realistically, design scenarios covering:
 
-1. **Thành công:** tạo/đọc nhiều entry, kết quả mapping đầy đủ, số context đang mượn trở về mức ban đầu sau mỗi thao tác.
-2. **Kết quả rỗng:** filter không khớp nhưng context vẫn phải được trả.
-3. **Dừng sớm:** chỉ đọc một phần enumeration và `return`; cleanup vẫn được gọi.
-4. **Lỗi giữa vòng lặp:** giả lập `NamingException` khi `hasMore()`, `next()` hoặc mapping, xác nhận đóng enumeration và context.
-5. **Sai credentials:** các lần bind thất bại không tích lũy context.
-6. **Timeout/kết nối đứt:** request kết thúc theo chính sách timeout và pool không giữ context hỏng vô hạn.
-7. **Nhiều thread:** chạy đồng thời đủ lớn để thấy pool active tăng rồi giảm, không có lỗi do dùng chung context.
+1. **Success:** create/read multiple entries, map results completely, and confirm borrowed context count returns to baseline after each operation.
+2. **Empty result:** filter matches nothing, yet the context is still returned.
+3. **Early exit:** read only part of the enumeration and `return`; verify cleanup still runs.
+4. **Mid-loop error:** simulate `NamingException` during `hasMore()`, `next()`, or mapping, verifying both enumeration and context are closed.
+5. **Wrong credentials:** failed binds do not accumulate open contexts.
+6. **Timeout/dropped connection:** requests terminate within timeout policy and the pool does not retain broken contexts indefinitely.
+7. **Concurrency:** run sufficient concurrent load to observe active pool count rise and drop without errors from shared contexts.
 
-Khi có thể, dùng LDAP server thử nghiệm hoặc môi trường tích hợp cô lập, với cấu hình TLS và schema đại diện cho production. Unit test giả lập JNDI có ích để kiểm tra thứ tự/nhánh `close()`; bài test tích hợp mới cho biết hành vi pool, server control và socket thực tế.
+When possible, use a test LDAP server or isolated integration environment with TLS and schemas representative of production. Unit tests mocking JNDI help verify `close()` ordering and branches; integration tests reveal real pooling, server control, and socket behavior.
 
-Không khẳng định đã hết rò rỉ chỉ vì một test trả đúng dữ liệu. Điều cần kiểm tra là **kết quả nghiệp vụ đúng đồng thời tài nguyên được giải phóng trong cả đường thành công và đường lỗi**.
+Never claim leaks are gone solely because a test returned the right data. What you must verify is **correct business output along with proper resource release on both success and failure paths**.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-### Tình huống A: tìm kiếm sớm một người
+### Scenario A: Early Lookup for One Person
 
-Đoạn mã sau có lỗi vòng đời ở đâu?
+Where is the lifecycle bug in this snippet?
 
 ~~~java
 DirContext ctx = contextSource.getReadOnlyContext();
@@ -476,9 +476,9 @@ if (results.hasMore()) {
 return null;
 ~~~
 
-**Lời giải:** cả `results` lẫn `ctx` đều không được đóng, kể cả khi có kết quả. Sửa bằng `try/finally` với cleanup cho từng đối tượng; hoặc thay truy vấn thủ công bằng `LdapTemplate.search(...)` rồi trả dữ liệu độc lập. Khi mã có thêm user input, nên dùng filter argument API hoặc query builder thay cho phép nối chuỗi filter.
+**Solution:** neither `results` nor `ctx` is closed, even when a result is found. Fix with `try/finally` cleaning up each object, or replace manual querying with `LdapTemplate.search(...)` returning standalone data. When user input is involved, use filter argument APIs or query builders instead of filter string concatenation.
 
-### Tình huống B: callback trả kết quả lười
+### Scenario B: Callback Returning a Lazy Result
 
 ~~~java
 NamingEnumeration<SearchResult> found =
@@ -486,51 +486,51 @@ NamingEnumeration<SearchResult> found =
                 ctx.search("ou=people", "(objectClass=person)", controls)
         );
 
-// Đoạn mã khác đọc found.hasMore() sau callback.
+// Other code reads found.hasMore() after the callback.
 ~~~
 
-**Lời giải:** callback trả enumeration còn cần context, trong khi `executeReadOnly` đã kết thúc phạm vi sử dụng context. Sửa bằng cách duyệt toàn bộ kết quả bên trong callback, đóng enumeration ở đó và chỉ trả DTO/List; tốt hơn, dùng trực tiếp API search của `LdapTemplate`. Không gọi `ctx.close()` bên trong callback.
+**Solution:** the callback returns an enumeration that still requires the context, whereas `executeReadOnly` has already ended the context scope. Fix by iterating all results inside the callback, closing the enumeration there, and returning only a DTO/List; even better, use `LdapTemplate`'s `search` API directly. Never call `ctx.close()` inside the callback.
 
-### Tình huống C: bật pooling nhưng tải cao vẫn hết kết nối
+### Scenario C: Pooling Enabled, Yet Connections Exhaust Under Load
 
-Giả sử pool có giới hạn 20 context; mỗi lần chạy search, code lấy context và có một nhánh `return` sớm không đóng. Sau nhiều request, pool báo không còn context khả dụng.
+Suppose a pool has a limit of 20 contexts; on each search, code borrows a context and has an early `return` branch that forgets to close. After several requests, the pool reports no available contexts.
 
-**Lời giải:** việc bật pool không sửa được rò rỉ logic. Chuyển cleanup vào `finally` hoặc dùng `LdapTemplate`; sau đó kiểm thử lại nhánh `return`, exception, timeout và theo dõi số context đang mượn. Chỉ tăng kích thước pool sẽ hoãn thời điểm cạn tài nguyên mà không giải quyết nguyên nhân.
+**Solution:** enabling a pool does not fix a logic leak. Move cleanup into `finally` or use `LdapTemplate`; then retest early `return`, exception, and timeout paths while monitoring borrowed context counts. Increasing pool size only delays exhaustion without fixing the root cause.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Đã gọi `NamingEnumeration.hasMore()` đến khi trả `false`, còn cần `close()` không?**
+**1. After calling `NamingEnumeration.hasMore()` until it returns `false`, is `close()` still needed?**
 
-*Nên có.* Không nên dựa vào giả định provider đã giải phóng mọi tài nguyên ngay khi duyệt hết; hãy chủ động đóng enumeration.
+*Yes, it should still be called.* Do not rely on assuming the provider released every resource immediately at the end of iteration; close the enumeration explicitly.
 
-**2. Dùng `LdapTemplate.search(...)` thì ai đóng `DirContext`?**
+**2. When using `LdapTemplate.search(...)`, who closes `DirContext`?**
 
-*Spring LDAP* quản lý context trong phạm vi thao tác. Repository chỉ xử lý danh sách/DTO trả về và không đóng context nội bộ.
+*Spring LDAP* manages the context within the operation's scope. The repository only processes the returned list/DTO and does not close internal contexts.
 
-**3. Vì sao không để `DirContext` ở field của Spring singleton?**
+**3. Why shouldn't `DirContext` be stored in a Spring singleton field?**
 
-Context có trạng thái và không được coi là đối tượng dùng chung an toàn cho nhiều luồng. Việc giữ lâu còn làm sai mô hình mượn/trả khi sử dụng pool.
+Contexts are stateful and are not thread-safe shared objects. Holding one long-term also breaks the borrow/return model when pooling is used.
 
-**4. Pool có khiến `close()` trở nên thừa không?**
+**4. Does pooling make `close()` redundant?**
 
-*Không.* Với pool, `close()` có thể chính là tín hiệu trả context/kết nối, giải phóng suất sử dụng cho request khác.
+*No.* With pooling, `close()` is typically the signal returning the context/connection, freeing a slot for other requests.
 
-**5. Thứ tự cleanup hợp lý khi mã tự gọi `search()` là gì?**
+**5. What is the proper cleanup order when code calls `search()` directly?**
 
-Đóng `NamingEnumeration` trước, rồi đóng `DirContext` trong mọi nhánh. Xử lý lỗi close sao cho không bỏ qua thao tác cleanup tiếp theo.
+Close `NamingEnumeration` first, then close `DirContext` across all branches. Handle close errors so they do not skip subsequent cleanup steps.
 
-**6. Khi Spring callback được truyền một `DirContext`, có được đưa context ra ngoài callback để dùng sau không?**
+**6. When a Spring callback receives a `DirContext`, can it pass the context out of the callback for later use?**
 
-*Không nên.* Callback chỉ mượn context trong thời gian được cấp; dùng ngoài phạm vi có thể gặp context đã bị đóng hoặc trả về pool.
+*No.* The callback only borrows the context for the duration granted; using it outside that scope risks hitting a closed or pool-returned context.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle JNDI `Context`](https://docs.oracle.com/javase/8/docs/api/javax/naming/Context.html): hợp đồng `close()` của context.
-- [Oracle JNDI `NamingEnumeration`](https://docs.oracle.com/javase/8/docs/api/javax/naming/NamingEnumeration.html): cách duyệt và đóng enumeration.
-- [Oracle JNDI `DirContext`](https://docs.oracle.com/javase/8/docs/api/javax/naming/directory/DirContext.html): tìm kiếm và các thao tác thư mục.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, quản lý context và các API truy cập LDAP.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): hành vi giao thức liên quan đến thao tác LDAP và kết quả tìm kiếm.
+- [Oracle JNDI `Context`](https://docs.oracle.com/javase/8/docs/api/javax/naming/Context.html): contract of `close()` on contexts.
+- [Oracle JNDI `NamingEnumeration`](https://docs.oracle.com/javase/8/docs/api/javax/naming/NamingEnumeration.html): how to iterate and close enumerations.
+- [Oracle JNDI `DirContext`](https://docs.oracle.com/javase/8/docs/api/javax/naming/directory/DirContext.html): searching and directory operations.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, context management, and LDAP access APIs.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): protocol behavior for LDAP operations and search results.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong **JNDI**, đoạn mã trực tiếp mở hoặc mượn `DirContext` chịu trách nhiệm đóng context; đoạn mã nhận `NamingEnumeration` trực tiếp cũng phải đóng enumeration, kể cả khi có `return` hay exception. Trong **Spring LDAP**, hãy ưu tiên `LdapTemplate`/`LdapClient` cho thao tác thông thường để framework đảm nhiệm phạm vi tài nguyên; nếu nhận context qua callback, chỉ dùng trong callback. Pooling, TLS và timeout làm thay đổi cách kết nối được quản lý, nhưng **không thay đổi trách nhiệm trả tài nguyên đúng thời điểm**. Khi nắm chắc điều này, ứng dụng có thể truy cập LDAP qua DN, filter, thao tác entry và xác thực một cách ổn định ngay cả dưới tải và khi lỗi xảy ra.
+In **JNDI**, code that directly opens or borrows a `DirContext` is responsible for closing it; code that receives a `NamingEnumeration` directly must also close the enumeration, even on early `return` or exceptions. In **Spring LDAP**, prefer `LdapTemplate`/`LdapClient` for standard operations so the framework owns the resource scope; if receiving a context via a callback, use it strictly within the callback. Pooling, TLS, and timeouts change how connections are managed, yet **never eliminate the responsibility to return resources on time**. Mastering this lets applications access LDAP via DNs, filters, entry operations, and authentication reliably even under load and during failures.

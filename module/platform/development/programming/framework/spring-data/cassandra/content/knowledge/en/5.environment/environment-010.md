@@ -1,71 +1,71 @@
-# Tổ chức cấu hình phát triển, kiểm thử và triển khai
+# Organizing Development, Testing, and Deployment Configurations
 
-Khi phát triển ứng dụng truy cập **Apache Cassandra bằng Spring Data Cassandra**, cùng một codebase thường phải chạy trên máy lập trình viên, môi trường kiểm thử tự động, staging và production. Những môi trường này khác nhau về địa chỉ cluster, keyspace, replication, datacenter, tài khoản kết nối, độ an toàn của dữ liệu và yêu cầu vận hành.
+When developing applications accessing **Apache Cassandra with Spring Data Cassandra**, the same codebase typically has to run on developer machines, automated test environments, staging, and production. These environments differ in cluster addresses, keyspaces, replication, datacenters, connection accounts, data safety, and operational requirements.
 
-Mục tiêu không chỉ là thay `host` và `password`. Một hệ thống vận hành được cần tổ chức **Spring Boot profiles**, cấu hình **Apache Cassandra Java Driver**, vòng đời **CQL schema**, isolation cho integration test và quy trình triển khai tương thích. Các entity `@Table`, repository và `CassandraTemplate` nên có cùng ý nghĩa nghiệp vụ ở mọi môi trường; chỉ những thông số kết nối và chính sách thực thi hợp lý mới thay đổi theo môi trường.
+The goal is not merely swapping `host` and `password`. An operable system needs structured **Spring Boot profiles**, **Apache Cassandra Java Driver** settings, **CQL schema** lifecycle management, isolation for integration tests, and compatible deployment workflows. `@Table` entities, repositories, and `CassandraTemplate` should carry identical business semantics across all environments; only reasonable connection parameters and execution policies should vary per environment.
 
-Bài này tập trung vào các phiên bản Spring Boot hiện đại dùng nhóm thuộc tính `spring.cassandra.*`. Tên cấu hình và API có thể khác giữa các dòng phiên bản; khi áp dụng vào dự án thực, cần đối chiếu tài liệu đúng phiên bản Spring Boot, Spring Data Cassandra, Java Driver và Testcontainers.
+This lesson focuses on modern Spring Boot versions using the `spring.cassandra.*` property group. Property names and APIs can vary across release lines; when applying them in a real project, cross-check documentation for your exact Spring Boot, Spring Data Cassandra, Java Driver, and Testcontainers versions.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Thiết kế cấu trúc `application.yml` và profile local/test/prod rõ ràng, không hardcode bí mật.
-- Khởi tạo Cassandra local và test có khả năng tái lập, với keyspace và bảng đúng CQL.
-- Viết integration test cho entity mapping, repository và câu CQL trên Cassandra thật.
-- Quản lý schema qua migration thay vì phụ thuộc tạo bảng tự động khi startup.
-- Chuẩn bị kết nối production với datacenter, authentication, TLS, quyền truy cập và cấu hình consistency phù hợp.
-- Theo dõi paging, hiệu năng, timeout, retry và triển khai thay đổi mà không làm hỏng dữ liệu hiện có.
+- Design clean `application.yml` structures and local/test/prod profiles without hardcoding secrets.
+- Spin up reproducible local and test Cassandra instances with proper CQL keyspaces and tables.
+- Write integration tests covering entity mapping, repositories, and CQL queries against real Cassandra.
+- Manage schemas via migrations instead of relying on automatic table creation on startup.
+- Prepare production connectivity with matching datacenter, authentication, TLS, access privileges, and consistency settings.
+- Monitor paging, performance, timeouts, retries, and roll out changes without corrupting existing data.
 
-## 1. Các lớp cấu hình phải tách bạch
+## 1. Configuration Layers Must Stay Separate
 
-Trong ứng dụng Spring Boot, bốn lớp khác nhau phối hợp để thực hiện một truy vấn:
+In a Spring Boot application, four distinct layers collaborate to execute a query:
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Examples |
 | --- | --- | --- |
-| **Spring Boot** | Nạp profile, biến môi trường, tạo bean, quản lý lifecycle | `application-prod.yml`, dependency injection |
-| **Spring Data Cassandra** | Entity mapping, repository, template và tạo truy vấn | `@Table`, `@PrimaryKey`, `CassandraRepository`, `CassandraTemplate` |
-| **Apache Cassandra Java Driver** | Kết nối cluster, gửi CQL, paging, timeout, consistency theo statement | `CqlSession`, prepared statement, execution profile |
-| **Apache Cassandra cluster** | Phân vùng, replica, keyspace, schema và lưu trữ | partition key, clustering column, replication factor |
+| **Spring Boot** | Loading profiles, env vars, bean creation, lifecycle management | `application-prod.yml`, dependency injection |
+| **Spring Data Cassandra** | Entity mapping, repositories, templates, and query generation | `@Table`, `@PrimaryKey`, `CassandraRepository`, `CassandraTemplate` |
+| **Apache Cassandra Java Driver** | Cluster connectivity, CQL execution, paging, timeouts, per-statement consistency | `CqlSession`, prepared statements, execution profiles |
+| **Apache Cassandra cluster** | Partitioning, replicas, keyspaces, schemas, and storage | partition keys, clustering columns, replication factor |
 
 ```mermaid
 flowchart TD
     A["HTTP API / Service"] --> B["Repository / CassandraTemplate"]
     B --> C["Spring Data mapping + CQL"]
     C --> D["Java Driver: CqlSession"]
-    D --> E["Cluster Cassandra"]
-    P["Spring Boot: profiles và cấu hình"] -.-> B
+    D --> E["Cassandra Cluster"]
+    P["Spring Boot: profiles and configuration"] -.-> B
     P -. "host, DC, keyspace, auth, timeout" .-> D
-    M["CQL schema / migration"] -. "keyspace, bảng, khóa" .-> E
+    M["CQL schema / migration"] -. "keyspace, tables, keys" .-> E
 ```
 
-Spring Boot cấu hình hạ tầng chứ không phải một tầng mạng mà mỗi truy vấn phải đi qua. Spring Data Cassandra sử dụng Java Driver để giao tiếp với cluster. Không API nào có thể sửa sai một bảng thiếu partition key cho câu truy vấn đang cần.
+Spring Boot configures infrastructure rather than acting as a network hop that every query passes through. Spring Data Cassandra uses the Java Driver to talk to the cluster. No API can fix a table missing the partition key needed by the query at hand.
 
-Ví dụ, nếu bảng có khóa `PRIMARY KEY ((tenant_id, student_id), course_id)`, truy vấn tiến độ theo `tenant_id` và `student_id` là hướng truy cập được thiết kế; đổi từ repository sang template hoặc đổi profile **không** làm truy vấn theo `course_id` trên toàn bảng tự nhiên hiệu quả hơn.
+For example, if a table uses `PRIMARY KEY ((tenant_id, student_id), course_id)`, querying progress by `tenant_id` and `student_id` follows the intended access path; switching from a repository to a template or changing profiles will **not** magically make querying by `course_id` across the entire table efficient.
 
-## 2. Lập hợp đồng môi trường trước khi viết YAML
+## 2. Establish an Environment Contract Before Writing YAML
 
-Bảng sau giúp team thống nhất điều gì được cố định và điều gì phải thay đổi:
+The table below helps the team align on what stays fixed and what must change:
 
-| Yếu tố | Development (local) | Integration test / CI | Staging / Production |
+| Factor | Development (local) | Integration test / CI | Staging / Production |
 | --- | --- | --- | --- |
-| Cluster | Cassandra một node riêng, thường bằng Docker | Container tạm hoặc cluster test cô lập | Cluster thực, topology được quản lý |
-| Keyspace | `learning_dev` | `learning_test` hoặc tên riêng theo test run | `learning_stage` / `learning_prod` |
-| Replication | RF=1 cho một node local | RF phù hợp phạm vi test | `NetworkTopologyStrategy` theo DC và SLA |
-| Authentication / TLS | Có thể đơn giản hóa trong network local | Kiểm thử trường hợp cần hỗ trợ | Theo chính sách bảo mật; secret tách biệt |
-| Schema | Script CQL tái lập được | Fixture/migration áp dụng vào môi trường sạch | Migration có kiểm soát, tương thích rollout |
-| Dữ liệu | Giả lập, không nhạy cảm | Độc lập và có thể xóa | Dữ liệu thật, cần quyền truy cập và backup |
-| Consistency, timeout | Hợp lý cho local | Test cả nhánh lỗi và hành vi quan trọng | Chọn theo RF, SLA, độ trễ mạng và sản phẩm |
-| Logging / metrics | Chi tiết vừa đủ debug | Phục vụ điều tra test fail | Có theo dõi, cảnh báo, không lộ credentials |
+| Cluster | Dedicated single-node Cassandra, typically via Docker | Ephemeral container or isolated test cluster | Real cluster, managed topology |
+| Keyspace | `learning_dev` | `learning_test` or per-run isolated name | `learning_stage` / `learning_prod` |
+| Replication | RF=1 for a single local node | RF suited to test scope | `NetworkTopologyStrategy` per DC and SLA |
+| Authentication / TLS | Can be simplified on local network | Test cases requiring coverage | Per security policy; separated secrets |
+| Schema | Reproducible CQL scripts | Fixtures/migrations applied to a clean state | Controlled migrations, rollout-compatible |
+| Data | Synthetic, non-sensitive | Independent and disposable | Real data requiring access control and backups |
+| Consistency, timeouts | Reasonable for local | Test both failure paths and critical behaviors | Chosen per RF, SLA, network latency, and product |
+| Logging / metrics | Detailed enough for debugging | Supports investigating test failures | Monitored, alerted, no leaked credentials |
 
-Các tên keyspace và mức replication trong bảng là **ví dụ lựa chọn thiết kế**, không phải giá trị có sẵn từ Spring Boot.
+Keyspace names and replication values in the table are **design examples**, not defaults provided by Spring Boot.
 
-Hai nguyên tắc quan trọng:
+Two critical rules:
 
-1. **Test không được dùng dữ liệu production.** Một test gọi `deleteAll()` hoặc `DROP KEYSPACE` trên cluster chia sẻ có thể gây mất dữ liệu. Dùng instance hoặc keyspace test độc lập, với tài khoản và quyền được giới hạn.
-2. **Production không được fallback âm thầm về local.** Thiếu contact points, datacenter hoặc keyspace cần được phát hiện trước khi nhận traffic.
+1. **Tests must never touch production data.** A test calling `deleteAll()` or `DROP KEYSPACE` against a shared cluster can destroy data. Use an isolated test instance or keyspace with restricted accounts and privileges.
+2. **Production must never silently fall back to local.** Missing contact points, datacenter, or keyspace must be caught before serving traffic.
 
-## 3. Tổ chức cấu hình Spring Boot
+## 3. Organizing Spring Boot Configuration
 
-Một cấu trúc dễ quản lý:
+An easy-to-maintain layout:
 
 ```text
 src/
@@ -89,11 +89,11 @@ db/
     V002__create_progress_by_student.cql
 ```
 
-Các đường dẫn ở trên là ví dụ bố cục của một dự án Java. Schema migration không tự chạy chỉ vì tệp có tiền tố `V001`; cần có pipeline hoặc công cụ chuyên dụng thực thi và ghi nhận lịch sử của chúng.
+The paths above illustrate a Java project layout. Schema migrations do not execute automatically just because filenames start with `V001`; a pipeline or dedicated migration tool must execute and track their history.
 
-### 3.1. File chung: `application.yml`
+### 3.1. Shared Base File: `application.yml`
 
-Chỉ đặt cấu hình áp dụng chung ở file gốc:
+Place only cross-environment defaults in the root file:
 
 ```yaml
 spring:
@@ -103,9 +103,9 @@ spring:
     schema-action: none
 ```
 
-`schema-action: none` có nghĩa Spring Data Cassandra không tự tạo hoặc chỉnh schema khi khởi động. Đây là lựa chọn phù hợp nếu schema được quản lý độc lập bằng CQL migration. Nó làm rõ trách nhiệm của từng bước triển khai và tránh việc startup vô tình tạo bảng có định nghĩa khác giữa môi trường.
+`schema-action: none` tells Spring Data Cassandra not to automatically create or modify schemas on startup. This is appropriate when schemas are managed independently via CQL migrations. It clarifies deployment responsibilities and avoids startup accidentally creating tables with diverging definitions across environments.
 
-Không cố định `spring.profiles.active: prod` trong file chung. Chọn profile từ lệnh chạy hoặc cấu hình deployment.
+Do not hardcode `spring.profiles.active: prod` in the shared file. Select profiles via startup commands or deployment configuration.
 
 ### 3.2. Local: `application-local.yml`
 
@@ -122,14 +122,14 @@ spring:
     schema-action: none
 ```
 
-`${NAME:default}` là placeholder của Spring; ứng dụng dùng giá trị từ môi trường nếu có, ngược lại dùng fallback sau dấu `:`. Chỉ nên dùng fallback thuận tiện cho local. Trong cấu hình này:
+`${NAME:default}` is Spring's property placeholder; the app uses the environment value if present, or falls back to the value after `:`. Only use convenient defaults for local development. In this config:
 
-- `contact-points` là điểm kết nối ban đầu để driver khám phá cluster, không phải cơ chế định tuyến query thay cho partition key.
-- `port` là cổng CQL, thường là `9042`. Docker có thể ánh xạ sang host port khác.
-- `local-datacenter` phải khớp datacenter thực tế được Cassandra công bố, kể cả khi chỉ có một node.
-- `keyspace-name` xác định keyspace mặc định của session. Keyspace phải tồn tại trước khi Spring Data làm việc với bảng của nó.
+- `contact-points` are initial endpoints for the driver to discover the cluster, not a query-routing substitute for partition keys.
+- `port` is the CQL port, typically `9042`. Docker may map it to another host port.
+- `local-datacenter` must match the actual datacenter advertised by Cassandra, even with a single node.
+- `keyspace-name` specifies the session's default keyspace. The keyspace must exist before Spring Data interacts with its tables.
 
-Khi chạy Java **trên máy host**, `127.0.0.1` có thể truy cập port do Docker publish. Khi Java chạy **trong container khác**, `127.0.0.1` là chính container Java. Lúc đó cần dùng hostname service Cassandra trong network, ví dụ `cassandra`, cùng port nội bộ phù hợp.
+When running Java **on the host machine**, `127.0.0.1` reaches the Docker-published port. When Java runs **inside another container**, `127.0.0.1` is the Java container itself. Use the Cassandra service hostname on the Docker network, e.g., `cassandra`, along with the appropriate internal port.
 
 ### 3.3. Production: `application-prod.yml`
 
@@ -148,27 +148,27 @@ spring:
     schema-action: none
 ```
 
-Ví dụ trên giả định cluster dùng **xác thực username/password**. Nếu tổ chức dùng cơ chế xác thực khác, cần cấu hình driver theo cơ chế đó. Những giá trị quan trọng không có fallback local; nên kiểm tra chúng ở pipeline hoặc startup.
+The example above assumes the cluster uses **username/password authentication**. If your organization uses another authentication mechanism, configure the driver accordingly. Critical values carry no local fallback; validate them in CI/CD pipelines or at startup.
 
-Các biến `CASSANDRA_USERNAME` và `CASSANDRA_PASSWORD` phải do cơ chế quản lý secret của môi trường cung cấp. **Không commit** secret vào Git, Docker image hoặc manifest công khai; cũng tránh in toàn bộ environment ra log.
+`CASSANDRA_USERNAME` and `CASSANDRA_PASSWORD` must be supplied by the environment's secret manager. **Never commit** secrets into Git, Docker images, or public manifests; also avoid dumping the full environment into logs.
 
-### 3.4. Chọn profile và hiểu thứ tự ưu tiên
+### 3.4. Selecting Profiles and Understanding Precedence
 
 ```bash
-# Ví dụ chạy local:
+# Example local run:
 java -jar learning-api.jar --spring.profiles.active=local
 
-# Ví dụ chạy production sau khi đã cấp config và secrets:
+# Example production run after supplying config and secrets:
 java -jar learning-api.jar --spring.profiles.active=prod
 ```
 
-Có thể đặt `SPRING_PROFILES_ACTIVE` trong môi trường chạy. Spring Boot hợp nhất nhiều nguồn cấu hình như file, environment variables và command-line arguments theo thứ tự ưu tiên của framework. Khi debug, cần xem **giá trị cấu hình cuối cùng có hiệu lực**, không chỉ nội dung một file YAML.
+You can set `SPRING_PROFILES_ACTIVE` in the runtime environment. Spring Boot merges multiple configuration sources—files, environment variables, and command-line arguments—according to framework precedence rules. When debugging, inspect the **final effective configuration values**, not just the contents of a single YAML file.
 
-Với nhiều datacenter hoặc cơ chế TLS phức tạp, một phần cấu hình có thể cần native Java Driver configuration hoặc customizer của Spring Boot. Cần dựa trên phiên bản đang dùng thay vì đoán tên property.
+For multi-datacenter setups or complex TLS requirements, part of the configuration may require native Java Driver configuration or a Spring Boot customizer. Rely on documentation for your exact versions rather than guessing property names.
 
-## 4. Chạy Cassandra local có thể tái lập
+## 4. Running Reproducible Local Cassandra
 
-Ví dụ `compose.yml` cho **một node phát triển**:
+Example `compose.yml` for a **single development node**:
 
 ```yaml
 services:
@@ -186,9 +186,9 @@ volumes:
   cassandra_dev_data:
 ```
 
-Cấu hình gắn cổng CQL vào loopback của máy host; không dùng nguyên cấu hình này làm cluster production. Kiểm tra máy có đủ tài nguyên để chạy Cassandra.
+This configuration binds the CQL port to the host loopback interface; never use this verbatim as a production cluster. Ensure your machine has sufficient resources to run Cassandra.
 
-Khởi động và xác minh dịch vụ:
+Start and verify the service:
 
 ```bash
 docker compose up -d
@@ -196,11 +196,11 @@ docker compose ps
 docker compose exec cassandra cqlsh -e "DESCRIBE KEYSPACES"
 ```
 
-**Container đang chạy chưa chắc Cassandra đã sẵn sàng nhận CQL.** Trong script tự động, chờ readiness bằng truy vấn CQL/health phù hợp và có timeout, thay vì phụ thuộc một khoảng `sleep` cố định.
+**A running container does not guarantee Cassandra is ready for CQL yet.** In automated scripts, wait for readiness using an appropriate CQL/health check with a timeout rather than relying on a fixed `sleep`.
 
-### 4.1. Bootstrap keyspace và bảng local
+### 4.1. Bootstrapping Local Keyspace and Tables
 
-Ví dụ CQL chạy sau khi cluster sẵn sàng:
+Example CQL run after the cluster is ready:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning_dev
@@ -225,9 +225,9 @@ CREATE TABLE IF NOT EXISTS learning_dev.progress_by_student (
 );
 ```
 
-`SimpleStrategy` với RF=1 ở đây phục vụ môi trường **một node**. Production đa node/đa DC cần replication policy phù hợp, không sao chép cấu hình local.
+`SimpleStrategy` with RF=1 here serves a **single-node** environment. Multi-node/multi-DC production requires an appropriate replication policy; never copy local config directly.
 
-Tại sao bảng `progress_by_student` dùng `PRIMARY KEY ((tenant_id, student_id), course_id)`? Vì API học tập có thể cần “lấy tiến độ tất cả khóa học của một học viên trong một tenant”. Câu truy vấn tương ứng:
+Why does `progress_by_student` use `PRIMARY KEY ((tenant_id, student_id), course_id)`? Because the learning API needs to "fetch progress across all courses for a student within a tenant." The corresponding query is:
 
 ```sql
 SELECT course_id, completed_lessons, updated_at
@@ -235,19 +235,19 @@ FROM learning_dev.progress_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Các dấu `?` là tham số bind của prepared statement trong ứng dụng. Chúng không có ý nghĩa là biến tự khai báo trực tiếp trong `cqlsh`.
+The `?` markers are prepared-statement bind parameters in the application. They are not variables you declare directly inside `cqlsh`.
 
-Thiết kế partition key là quyết định nghiệp vụ và hiệu năng. Dùng repository, `CassandraTemplate` hoặc Java Driver vẫn phải tuân thủ đường truy cập của Cassandra.
+Partition key design is both a business and performance decision. Whether using repositories, `CassandraTemplate`, or the Java Driver, queries must still respect Cassandra's access paths.
 
-### 4.2. Dữ liệu và volume local
+### 4.2. Local Data and Volumes
 
-Volume `cassandra_dev_data` giữ dữ liệu qua các lần dừng/chạy lại thông thường. `docker compose down -v` sẽ xóa volume của Compose, vì vậy **chỉ sử dụng khi chủ động muốn hủy dữ liệu local và dựng lại**. Không đưa thao tác này vào script triển khai production.
+The `cassandra_dev_data` volume preserves data across normal stops and restarts. `docker compose down -v` deletes Compose volumes, so **only run it when intentionally wiping local data to rebuild from scratch**. Never put that command in production deployment scripts.
 
-Một môi trường phát triển tốt có thể tái lập bằng script schema/fixture nhưng không tự động xóa dữ liệu người đang lập trình khi chỉ khởi động lại ứng dụng.
+A good development environment is reproducible via schema/fixture scripts without wiping a developer's data whenever the application restarts.
 
-## 5. Entity mapping và CQL schema phải khớp nhau
+## 5. Entity Mapping and CQL Schema Must Match
 
-Spring Data Cassandra giúp viết Java entity:
+Spring Data Cassandra lets you write Java entities:
 
 ```java
 import java.util.UUID;
@@ -279,7 +279,7 @@ public class Course {
     public String getTitle() { return title; }
     public boolean isPublished() { return published; }
 
-    // Setter/equals/hashCode nếu mô hình ứng dụng cần.
+    // Setter/equals/hashCode if needed by the application model.
 }
 ```
 
@@ -294,46 +294,46 @@ public interface CourseRepository
 }
 ```
 
-`findById(courseId)` đọc dữ liệu theo primary key và dùng Java Driver để thực thi CQL bên dưới. Tuy nhiên, `@Table("courses_by_id")` **không thể làm bảng tự xuất hiện** khi `schema-action: none`. Nếu schema chưa được triển khai, ứng dụng sẽ gặp lỗi CQL/schema dù Java code biên dịch thành công.
+`findById(courseId)` reads data by primary key using the Java Driver to execute underlying CQL. However, `@Table("courses_by_id")` **cannot make the table appear on its own** when `schema-action: none`. If the schema has not been deployed yet, the application hits CQL/schema errors even though Java code compiles cleanly.
 
-Đối với `@PrimaryKeyClass` và composite partition/clustering keys, tên cột, thứ tự và kiểu dữ liệu Java cũng phải khớp với CQL. Cần test mapping thực tế thay vì chỉ kiểm tra phương thức repository compile.
+For `@PrimaryKeyClass` and composite partition/clustering keys, column names, ordering, and Java types must also match CQL. Test real mappings rather than only checking that repository methods compile.
 
-## 6. Quản lý schema qua migration
+## 6. Managing Schemas via Migrations
 
-Một thay đổi schema thường tác động cùng lúc tới code cũ, code mới, dữ liệu đang tồn tại và cluster nhiều node.
+A schema change often touches old code, new code, existing data, and a multi-node cluster simultaneously.
 
-Ví dụ bổ sung cột là thay đổi có thể triển khai theo giai đoạn:
+For example, adding a column can be rolled out in stages:
 
 ```sql
 ALTER TABLE learning_dev.courses_by_id
 ADD category text;
 ```
 
-Các hàng cũ có thể đọc `category = null`. Code mới phải chịu được dữ liệu thiếu cột; code cũ chưa đọc cột vẫn có thể chạy.
+Older rows will read `category = null`. New code must tolerate missing column values; older code that does not read the column keeps running.
 
-Ngược lại, đổi partition key để phục vụ truy vấn “các khóa học theo category” thường đòi hỏi **bảng mới** như `courses_by_category`, ghi song song/backfill và chuyển hướng đọc. Không thể xem đó chỉ là đổi một annotation Java.
+Conversely, changing a partition key to serve "courses by category" queries usually requires a **new table** such as `courses_by_category`, dual-writing/backfilling, and switching reads. You cannot treat it as merely editing a Java annotation.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Expand schema:** tạo bảng hoặc cột mới trước khi code bắt đầu phụ thuộc.
-2. **Deploy write path:** cho code mới ghi dữ liệu theo mô hình mới; xử lý lỗi ghi một phần và idempotency.
-3. **Backfill:** di chuyển dữ liệu lịch sử bằng job giới hạn tải; theo dõi tiến độ và đối soát.
-4. **Switch read path:** chỉ chuyển API đọc sang bảng mới khi dữ liệu đủ và đáp ứng tiêu chí.
-5. **Contract:** ở đợt sau, ngừng ghi/xóa mô hình cũ khi chắc chắn không còn phiên bản ứng dụng cần đến.
+1. **Expand schema:** create new tables or columns before code begins depending on them.
+2. **Deploy write path:** have new code write according to the new model; handle partial-write failures and idempotency.
+3. **Backfill:** migrate historical data via a rate-limited job; track progress and reconcile.
+4. **Switch read path:** switch read APIs to the new table only once data is complete and meets criteria.
+5. **Contract:** in a later phase, stop writing to / drop the old model once sure no running app version needs it.
 
-Nếu dùng migration tool, chọn công cụ thật sự hỗ trợ **Cassandra CQL** và kiểm tra cơ chế ghi nhận version, khóa chạy, retry và schema agreement. Đừng giả định hành vi của công cụ migration JDBC cũng áp dụng nguyên vẹn cho Cassandra.
+If using a migration tool, pick one that genuinely supports **Cassandra CQL** and verify how it handles version tracking, execution locks, retries, and schema agreement. Do not assume JDBC migration tool behavior translates directly to Cassandra.
 
-Trong production, nên tách **quyền schema migration** khỏi quyền truy cập dữ liệu của application principal. Service bình thường không cần quyền tạo/drop keyspace hoặc bảng khi startup.
+In production, separate **schema migration privileges** from the application principal's data-access privileges. Normal services do not need permission to create or drop keyspaces or tables at startup.
 
-## 7. Integration test với Cassandra thật
+## 7. Integration Testing with Real Cassandra
 
-Unit test có thể dùng mock repository để kiểm tra logic nghiệp vụ, nhưng không phát hiện đủ các lỗi về CQL, mapping, partition key, consistency hoặc paging.
+Unit tests can use mock repositories to test business logic, yet miss bugs in CQL, mapping, partition keys, consistency, or paging.
 
-Đối với truy cập Cassandra, một **integration test** nên chạy trên Cassandra riêng, có schema khởi tạo được và fixture độc lập. **Testcontainers** giúp khởi động Cassandra container tạm cho quá trình test.
+For Cassandra access, an **integration test** should run against a dedicated Cassandra instance with reproducible schema initialization and isolated fixtures. **Testcontainers** makes spinning up an ephemeral Cassandra container for tests straightforward.
 
-### 7.1. Test schema
+### 7.1. Test Schema
 
-Ví dụ file `src/test/resources/cql/test-schema.cql`:
+Example `src/test/resources/cql/test-schema.cql`:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning_test
@@ -349,11 +349,11 @@ CREATE TABLE IF NOT EXISTS learning_test.courses_by_id (
 );
 ```
 
-Nên xây dựng schema test từ cùng nguồn migration với ứng dụng nếu có thể, để giảm sai lệch với production. Fixture giả lập cần dựa trên dữ liệu nhỏ, không chứa thông tin thật nhạy cảm.
+Whenever possible, build the test schema from the same migration source as the application to minimize drift from production. Synthetic fixtures should use minimal data with no sensitive real information.
 
-### 7.2. JUnit 5 và Testcontainers
+### 7.2. JUnit 5 and Testcontainers
 
-Ví dụ minh họa cho **Testcontainers 1.x**, Spring Boot và JUnit 5; package của module Cassandra có thể khác ở các dòng Testcontainers mới. Phụ thuộc Maven/Gradle cần chọn theo BOM và phiên bản của dự án.
+Illustrative example for **Testcontainers 1.x**, Spring Boot, and JUnit 5; the Cassandra module package may differ in newer Testcontainers lines. Choose Maven/Gradle dependencies aligned with your project's BOM and versions.
 
 ```java
 import java.util.UUID;
@@ -410,37 +410,37 @@ class CourseRepositoryIntegrationTest {
 }
 ```
 
-Đoạn code gắn host và **cổng động** Testcontainers cung cấp lúc chạy, không mặc định kết nối `127.0.0.1:9042`. `datacenter1` trong ví dụ giả định image Cassandra 4.1 đang dùng có tên DC đó; hãy xác minh với container thực tế.
+The code binds the host and **dynamic port** supplied by Testcontainers at runtime rather than hardcoding `127.0.0.1:9042`. `datacenter1` in the example assumes the Cassandra 4.1 image uses that DC name; verify against the actual container.
 
-`withInitScript("cql/test-schema.cql")` chạy CQL khởi tạo cho container test; thông tin schema phải sẵn sàng trước khi Spring khởi tạo các repository. Ở các phiên bản Spring Boot hỗ trợ `@ServiceConnection`, có thể dùng service connection thay cho một phần `@DynamicPropertySource` nếu module phù hợp.
+`withInitScript("cql/test-schema.cql")` runs initialization CQL for the test container; schema setup must finish before Spring initializes repositories. In Spring Boot versions supporting `@ServiceConnection`, you can replace part of `@DynamicPropertySource` with service connections if the module supports it.
 
-Không dùng dữ liệu fixture có khóa cố định rồi chạy test song song không có isolation. Dùng UUID riêng, xóa đúng hàng mà test tạo ra; tránh `deleteAll()` trên một cluster dùng chung vì có thể quét/xóa dữ liệu lớn.
+Do not share hardcoded fixture keys across parallel tests without isolation. Generate unique UUIDs and clean up only rows created by that test; avoid calling `deleteAll()` on a shared cluster because it can scan/delete large datasets.
 
-### 7.3. Kiểm thử phải bao phủ hành vi Cassandra
+### 7.3. Tests Should Cover Cassandra Behaviors
 
-| Loại test | Điều cần xác minh |
+| Test Category | What to Verify |
 | --- | --- |
-| Entity mapping | `@Table`, composite key, UUID/timeuuid, timestamp, converter, null |
-| Repository/CQL | `WHERE` theo partition key, clustering constraints, không dựa bừa vào `ALLOW FILTERING` |
-| Paging | Đọc sang trang kế tiếp với cùng câu CQL/parameters và paging state tương thích |
-| Ghi dữ liệu | Upsert, retry, conditional update/LWT nếu sử dụng |
-| Schema migration | Code mới xử lý dữ liệu cũ; code cũ chịu được thay đổi expand |
-| Tải | Partition lớn, latency p95/p99, số hàng mỗi page, backfill |
-| Phân tán | Replica không sẵn sàng, consistency, timeout và failover trên topology tương ứng |
+| Entity mapping | `@Table`, composite keys, UUID/timeuuid, timestamps, converters, nulls |
+| Repository/CQL | `WHERE` with partition key, clustering constraints, no casual reliance on `ALLOW FILTERING` |
+| Paging | Reading subsequent pages with identical CQL/parameters and compatible paging state |
+| Writes | Upserts, retries, conditional updates/LWT if used |
+| Schema migration | New code handles old rows; old code tolerates expand changes |
+| Load | Large partitions, p95/p99 latency, rows per page, backfills |
+| Distributed | Unavailable replicas, consistency, timeouts, and failover on matching topology |
 
-Một container **một node, RF=1** đủ để xác minh nhiều truy vấn và mapping, nhưng không mô phỏng được đầy đủ lỗi replica hoặc consistency của cluster RF=3. Những tình huống này cần môi trường kiểm thử nhiều node hoặc diễn tập chuyên biệt.
+A **single-node, RF=1** container is enough to verify many queries and mappings, yet cannot fully simulate replica failures or consistency guarantees of an RF=3 cluster. Those scenarios need a multi-node test environment or dedicated fault drills.
 
-## 8. Production: kết nối, security và topology
+## 8. Production: Connectivity, Security, and Topology
 
-### 8.1. Contact points và datacenter
+### 8.1. Contact Points and Datacenter
 
-Driver dùng contact points để khám phá topology; các node được khám phá cũng phải có địa chỉ mạng mà runtime ứng dụng truy cập được. Trước deploy, kiểm tra DNS, firewall, routing và cổng CQL từ **đúng môi trường chạy ứng dụng**, không chỉ từ laptop quản trị.
+The driver uses contact points to discover topology; discovered nodes must also have network addresses reachable by the application runtime. Before deploying, check DNS, firewalls, routing, and the CQL port from the **exact environment where the application runs**, not just an operator laptop.
 
-`spring.cassandra.local-datacenter` phải khớp tên DC thực tế. Nếu cluster production sử dụng `dc-prod-east`, copy `datacenter1` từ local sang production có thể làm kết nối hoặc định tuyến gặp lỗi.
+`spring.cassandra.local-datacenter` must match the actual DC name. If the production cluster uses `dc-prod-east`, copying `datacenter1` from local into production can break connections or routing.
 
-### 8.2. Replication keyspace
+### 8.2. Keyspace Replication
 
-Ví dụ production **một datacenter tên `dc1`, có đủ node**:
+Production example with **one datacenter named `dc1` and enough nodes**:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning_prod
@@ -450,89 +450,89 @@ WITH replication = {
 };
 ```
 
-Đây chỉ là ví dụ. **Tên DC và RF phải dựa vào topology thật**, số node, mục tiêu chịu lỗi, năng lực cluster và chính sách vận hành. Thay đổi RF của keyspace đang có dữ liệu cần một quy trình vận hành riêng; không tự làm từ startup của ứng dụng.
+This is an example only. **DC names and RF must reflect real topology**, node counts, fault-tolerance targets, cluster capacity, and operational policy. Changing RF on a keyspace that already holds data requires a dedicated operational workflow; never perform it from application startup.
 
-### 8.3. Authentication, TLS và phân quyền
+### 8.3. Authentication, TLS, and Authorization
 
-Trong production, nên có:
+In production, put in place:
 
-- **Credentials** được cấp qua secret manager hoặc cơ chế deployment an toàn; không ghi vào repository, image hoặc log.
-- **TLS** với trust chain/hostname verification phù hợp; cấu hình native driver hoặc customizer theo phiên bản thực tế.
-- **Tài khoản ứng dụng** chỉ có quyền `SELECT`/`MODIFY` cần thiết; migration principal có quyền thay đổi schema riêng.
-- **Network policy** giới hạn thành phần nào được truy cập cổng CQL.
-- **Secret/certificate rotation** có kế hoạch và kiểm thử để giảm gián đoạn kết nối.
+- **Credentials** delivered via a secret manager or secure deployment mechanism; never committed to repositories, images, or logs.
+- **TLS** with appropriate trust chain/hostname verification; configure the native driver or customizers per your actual version.
+- **Application accounts** restricted to needed `SELECT`/`MODIFY` privileges; a separate migration principal holds schema-change privileges.
+- **Network policies** restricting which workloads can reach the CQL port.
+- **Secret/certificate rotation** planned and tested to minimize connection disruptions.
 
-Không giả định một property `ssl.enabled` không xác minh ở phiên bản dùng thực tế là đủ bảo vệ kết nối. Một số trường hợp yêu cầu custom truststore, cấu hình Java Driver hoặc tích hợp nền tảng quản lý chứng chỉ.
+Do not assume an unverified `ssl.enabled` property in your exact version is sufficient to protect the connection. Some cases require custom truststores, Java Driver config files, or certificate-management platform integration.
 
-## 9. Consistency, timeout, retry và paging
+## 9. Consistency, Timeouts, Retries, and Paging
 
-Các chính sách thực thi thường phụ thuộc mục tiêu nghiệp vụ và topology. Không nên dùng một giá trị mặc định chưa được giải thích cho tất cả API.
+Execution policies depend on business objectives and topology. Avoid leaving an unexplained default across all APIs.
 
-### 9.1. Consistency level
+### 9.1. Consistency Level
 
-Với RF=3 trong một datacenter, `LOCAL_QUORUM` thường cần phản hồi từ ít nhất hai replica phù hợp; `LOCAL_ONE` yêu cầu ít hơn nhưng có khác biệt về cân bằng latency/availability/độ nhất quán.
+With RF=3 in one datacenter, `LOCAL_QUORUM` normally requires responses from at least two eligible replicas; `LOCAL_ONE` requires fewer while trading off latency/availability/consistency differently.
 
-Điều này không biến nhiều bảng Cassandra thành **transaction quan hệ**. Nếu ghi một đăng ký vào hai bảng phi chuẩn hóa, một lệnh có thể thành công và lệnh khác thất bại. Cần luồng retry/đối soát và nguồn sự thật rõ ràng, dù cả hai thao tác dùng `LOCAL_QUORUM`.
+This does not turn multiple Cassandra tables into a **relational transaction**. Writing an enrollment across two denormalized tables can result in one write succeeding and the other failing. You need explicit retry/reconciliation flows and a clear source of truth, even when both operations use `LOCAL_QUORUM`.
 
-Spring Data và Java Driver có thể cấu hình consistency ở mức phù hợp như default, execution profile hoặc statement. Khi tùy chỉnh, nên xác định nơi cấu hình được áp dụng và kết hợp với replication của môi trường, thay vì rải rác giá trị ở nhiều lớp.
+Spring Data and the Java Driver let you configure consistency at appropriate levels such as default, execution profile, or statement. When customizing, clearly decide where configuration lives and align it with environment replication rather than scattering values across layers.
 
-### 9.2. Timeout và retry
+### 9.2. Timeouts and Retries
 
-Độ trễ yêu cầu phụ thuộc kích thước partition, tải coordinator, network, page size, consistency và nhiều yếu tố khác. Timeout nên được đo theo SLA thực tế.
+Request latency depends on partition size, coordinator load, networking, page size, consistency, and many other factors. Tune timeouts against real SLAs.
 
-Cần nhớ: khi Java Driver báo timeout, **lệnh ghi có thể đã được Cassandra áp dụng**. Vì vậy retry tùy tiện có thể tạo tác dụng phụ không mong muốn, đặc biệt với counter, thay đổi có điều kiện hoặc nghiệp vụ phát sinh nhiều mutation. Cần xác định thao tác nào idempotent, khóa nào ổn định và có cơ chế xử lý sự kiện lặp.
+Remember: when the Java Driver reports a timeout, **the write may already have been applied by Cassandra**. Arbitrary retries can cause unintended side effects, especially with counters, conditional updates, or multi-mutation workflows. Identify which operations are idempotent, keep keys deterministic, and handle duplicate events.
 
 ### 9.3. Paging
 
-Cassandra hỗ trợ **paging state** của cùng truy vấn, không cung cấp kiểu nhảy đến trang số 1.000 bằng `OFFSET` tùy ý như nhiều hệ SQL.
+Cassandra supports **paging state** for the same query rather than jumping arbitrarily to page 1,000 with SQL-style `OFFSET`.
 
-Một API danh sách nên:
+A list API should:
 
-1. Thiết kế câu `WHERE` có partition key và clustering order đúng nhu cầu.
-2. Đặt page size thích hợp; tránh nạp hàng trăm nghìn hàng thành `List` rồi mới cắt.
-3. Duy trì cùng CQL, bind parameters và ngữ cảnh paging cho lần đọc tiếp theo.
-4. Kiểm soát token tiếp diễn trước khi đưa ra bên ngoài API.
-5. Hiểu rằng dữ liệu có thể thay đổi giữa hai lần đọc; paging không tự tạo snapshot bất biến.
+1. Design `WHERE` clauses with the right partition key and clustering order.
+2. Pick an appropriate page size; avoid loading hundreds of thousands of rows into a `List` and slicing afterward.
+3. Preserve the exact same CQL, bind parameters, and paging context for subsequent reads.
+4. Validate/control continuation tokens before exposing them outside the API.
+5. Recognize that data can change between two reads; paging does not create an immutable snapshot.
 
-Test chỉ có vài bản ghi trên local khó phát hiện vấn đề này; cần thêm test vượt một trang và dữ liệu đại diện.
+Local tests with only a handful of rows rarely catch these issues; add multi-page tests with representative data.
 
-## 10. Pipeline triển khai và khả năng rollback
+## 10. Deployment Pipeline and Rollback Readiness
 
-Một trình tự tham khảo:
+A reference sequence:
 
 ```mermaid
 flowchart TD
-    A["Build và unit test"] --> B["Integration test với Cassandra độc lập"]
-    B --> C["Đóng gói artifact và kiểm tra dependencies"]
-    C --> D["Kiểm tra secrets, DC, network, keyspace"]
-    D --> E["Áp dụng CQL migration tương thích"]
-    E --> F["Xác nhận schema agreement và readiness"]
-    F --> G["Rollout ứng dụng theo đợt"]
-    G --> H["Smoke test theo primary key"]
-    H --> I["Quan sát lỗi, latency, timeout, metrics"]
-    I --> J{"Đạt tiêu chí rollout?"}
-    J -->|Đạt| K["Tăng traffic"]
-    J -->|Chưa| L["Dừng rollout và xử lý sự cố"]
+    A["Build and unit tests"] --> B["Integration tests with isolated Cassandra"]
+    B --> C["Package artifact and verify dependencies"]
+    C --> D["Verify secrets, DC, network, keyspace"]
+    D --> E["Apply backward-compatible CQL migrations"]
+    E --> F["Verify schema agreement and readiness"]
+    F --> G["Phased application rollout"]
+    G --> H["Smoke test by primary key"]
+    H --> I["Observe errors, latency, timeouts, metrics"]
+    I --> J{"Meets rollout criteria?"}
+    J -->|Yes| K["Increase traffic"]
+    J -->|No| L["Halt rollout and troubleshoot"]
 ```
 
-Với thay đổi mô hình đọc lớn, pipeline có thể cần nhiều vòng triển khai **expand → ghi song song → backfill → chuyển đọc → thu hẹp**. Không đặt toàn bộ migration dữ liệu nặng ở lúc start một instance Java: nhiều instance cùng khởi động có thể thực thi trùng hoặc gây tải cluster không kiểm soát.
+For major read-model changes, pipelines may span multiple deployment phases: **expand → dual-write → backfill → switch reads → contract**. Never execute heavy data migrations during a Java instance's startup: multiple instances booting concurrently can duplicate work or overload the cluster unpredictably.
 
-**Rollback code không đồng nghĩa rollback dữ liệu/schema.** Một migration đã ghi hàng triệu bản ghi hoặc thay đổi cách lưu không nhất thiết có phép đảo ngược an toàn. Ưu tiên thay đổi tương thích ngược và kế hoạch forward fix khi có lỗi.
+**Rolling back code does not roll back data or schemas.** A migration that wrote millions of rows or changed storage layout may not have a safe inverse. Prefer backward-compatible changes and forward-fix plans when issues occur.
 
-### 10.1. Pre-deploy checks
+### 10.1. Pre-Deploy Checks
 
-Trước khi chuyển traffic nên xác minh:
+Before shifting traffic, verify:
 
-- Profile/giá trị cấu hình có hiệu lực, không trỏ nhầm cluster.
-- DNS, cổng, TLS, secret và quyền truy cập.
-- Datacenter, keyspace, replication và tình trạng node phù hợp.
-- Schema các bảng/cột code mới sử dụng đã tồn tại, metadata cluster đã hội tụ.
-- Job migration/backfill không làm cluster quá tải.
-- Cơ chế quan sát và rollback/forward fix đã được chuẩn bị.
+- Effective profile/configuration values, ensuring no accidental pointer to the wrong cluster.
+- DNS, ports, TLS, secrets, and access privileges.
+- Datacenter, keyspace, replication, and node health.
+- Schemas for tables/columns used by new code exist and cluster metadata has converged.
+- Migration/backfill jobs will not overload the cluster.
+- Observability and rollback/forward-fix procedures are ready.
 
-### 10.2. Smoke test có giới hạn
+### 10.2. Bounded Smoke Test
 
-Ví dụ đọc bằng primary key trên một bản ghi canary được quản lý:
+Example primary-key read against a managed canary record:
 
 ```sql
 SELECT course_id, title
@@ -540,60 +540,60 @@ FROM learning_prod.courses_by_id
 WHERE course_id = ?;
 ```
 
-Không quét toàn bộ bảng production để smoke test. Nếu cần thử ghi, sử dụng bản ghi canary và quy trình dọn dẹp hợp lệ; không tạo/xóa ngẫu nhiên dữ liệu nghiệp vụ thật.
+Never scan an entire production table for a smoke test. If a write check is necessary, use a canary record with a valid cleanup process; never create or delete random real business records.
 
-Metrics hữu ích: lỗi kết nối, request latency p95/p99, timeout, unavailable, tải coordinator/node, page size, kích thước partition, tombstone/compaction và độ trễ đồng bộ giữa các bảng. Spring Boot Actuator có thể cung cấp health/metrics ứng dụng nếu được cấu hình; nó không thay thế metrics của Cassandra cluster.
+Useful metrics: connection errors, request p95/p99 latency, timeouts, unavailable errors, coordinator/node load, page size, partition size, tombstones/compaction, and cross-table sync lag. Spring Boot Actuator can expose application health/metrics when configured; it does not replace Cassandra cluster metrics.
 
-## 11. Chẩn đoán lỗi theo tầng
+## 11. Layer-by-Layer Fault Diagnosis
 
-| Triệu chứng | Điểm kiểm tra đầu tiên |
+| Symptom | First Place to Check |
 | --- | --- |
-| Không kết nối, `AllNodesFailedException` | Contact points, DNS/port, network policy, địa chỉ node sau discovery |
-| Driver không chấp nhận local DC | Tên `local-datacenter` có khớp metadata cluster không |
-| `Keyspace does not exist` | Keyspace đã tạo ở đúng môi trường chưa, cấu hình `keyspace-name` có sai không |
-| `Unconfigured table` | Migration đã chạy, table/keyspace đúng, schema agreement đã đạt |
-| Entity mapping lỗi | `@Table`, `@Column`, primary key, kiểu Cassandra/Java và converters |
-| Query cần `ALLOW FILTERING` | CQL thiếu partition key hoặc clustering conditions không hợp lệ; xem lại mô hình bảng |
-| Local nhanh, production timeout | Partition lớn/hot, tải node, network, consistency, pool, page size |
-| Trang tiếp theo sai | Paging state có dùng với cùng CQL, bind parameters và ngữ cảnh không |
-| Test chập chờn | Shared cluster, fixture đụng nhau, cổng cố định, schema chưa ready |
-| Hai API thấy dữ liệu khác nhau | Ghi hai bảng/projection một phần, consumer chậm hoặc retry chưa đủ |
-| App trong container không thấy Cassandra local | `localhost` đang trỏ về container app, cần dùng service DNS |
+| Cannot connect, `AllNodesFailedException` | Contact points, DNS/port, network policies, post-discovery node addresses |
+| Driver rejects local DC | Does `local-datacenter` match cluster metadata? |
+| `Keyspace does not exist` | Was the keyspace created in the right environment, or is `keyspace-name` wrong? |
+| `Unconfigured table` | Has migration run, are table/keyspace names right, was schema agreement reached? |
+| Entity mapping error | `@Table`, `@Column`, primary key, Cassandra/Java types, and converters |
+| Query requires `ALLOW FILTERING` | CQL missing partition key or invalid clustering conditions; review table design |
+| Fast locally, times out in production | Large/hot partition, node load, network, consistency, pool, page size |
+| Next page returns wrong results | Is paging state used with the exact same CQL, bind parameters, and context? |
+| Flaky tests | Shared cluster, colliding fixtures, fixed ports, schema not ready yet |
+| Two APIs observe different data | Partial writes across two tables/projections, slow consumer, or incomplete retries |
+| Containerized app cannot reach local Cassandra | `localhost` points to the app container; use service DNS instead |
 
-Quy trình debug nên đi từ **profile có hiệu lực → mạng và xác thực → DC/keyspace/schema → CQL/partition key → driver/cluster metrics**. Tránh tăng timeout hoặc bật `ALLOW FILTERING` theo phản xạ khi chưa xác định nguyên nhân.
+Debugging should follow: **effective profile → network and auth → DC/keyspace/schema → CQL/partition key → driver/cluster metrics**. Avoid reflexively raising timeouts or enabling `ALLOW FILTERING` before identifying the root cause.
 
-## 12. Tình huống thực hành và tự kiểm tra
+## 12. Practice Scenario and Self-Check
 
-Giả sử một team gặp ba vấn đề:
+Suppose a team runs into three issues:
 
-- Developer A có keyspace `learning_dev` nên chạy được; developer B kéo code về nhưng ứng dụng không khởi động vì keyspace chưa tồn tại.
-- Integration test đôi khi fail vì cùng xóa một hàng test có UUID cố định trên cluster chia sẻ.
-- Production dùng `LOCAL_QUORUM` nhưng API “đăng ký theo học viên” và API “học viên theo khóa học” thỉnh thoảng hiển thị trạng thái khác nhau.
+- Developer A has the `learning_dev` keyspace so the app runs; Developer B pulls the code and the app fails to start because the keyspace does not exist.
+- Integration tests intermittently fail because parallel runs delete the same fixed-UUID test row on a shared cluster.
+- Production uses `LOCAL_QUORUM`, yet the "enrollments by student" API and the "students by course" API occasionally show differing states.
 
-Hãy trả lời:
+Answer:
 
-1. Bố cục `application.yml` và `application-local.yml` nên giải quyết phần nào? Vì sao vẫn cần script CQL?
-2. Làm thế nào để test dùng Cassandra riêng với host/port động và không phụ thuộc thứ tự chạy?
-3. Cần test gì để phát hiện query thiếu partition key hoặc lỗi composite key mapping?
-4. Tại sao `LOCAL_QUORUM` không đồng bộ tự động hai bảng phi chuẩn hóa?
-5. Nếu thêm `progress_by_course`, nên triển khai schema, code ghi, backfill và code đọc theo thứ tự nào?
-6. Tại sao không copy `datacenter1` của Docker local sang một cluster production có datacenter tên khác?
-7. Khi một request timeout sau lệnh ghi, có thể kết luận dữ liệu chưa được ghi không? Điều kiện nào khiến retry an toàn?
+1. What should `application.yml` and `application-local.yml` solve? Why are CQL scripts still required?
+2. How can tests use an isolated Cassandra instance with dynamic host/port and no execution-order dependency?
+3. What tests catch queries missing a partition key or wrong composite-key mappings?
+4. Why doesn't `LOCAL_QUORUM` automatically synchronize two denormalized tables?
+5. If adding `progress_by_course`, in what order should schema, write code, backfill, and read code be rolled out?
+6. Why shouldn't `datacenter1` from local Docker be copied to a production cluster with a different datacenter name?
+7. When a request times out after a write, can you conclude the data was not written? What conditions make a retry safe?
 
-**Hướng giải:** cung cấp profile và biến môi trường giúp kết nối đúng instance; script CQL tạo keyspace/bảng độc lập với code startup; Testcontainers và UUID riêng giúp test cô lập. Query phải được kiểm chứng bằng CQL thực tế và schema primary key. Consistency level xử lý replica của từng thao tác, còn hai bảng đọc cần thiết kế cập nhật/retry/đối soát riêng. Thay đổi bảng theo hướng mở rộng rồi chuyển dần; chỉ retry khi hiểu đúng ngữ nghĩa ghi.
+**Solution guide:** profiles and environment variables wire the right instance; CQL scripts create keyspaces/tables independently of app startup; Testcontainers and unique UUIDs isolate tests. Queries must be verified against real CQL and primary-key schemas. Consistency levels govern replicas per operation, whereas two read tables need explicit update/retry/reconciliation design. Evolve tables by expanding first and cutting over gradually; retry only when write semantics are clear.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tổ chức cấu hình phát triển, kiểm thử và triển khai** trong Spring Data Cassandra gồm bốn quyết định luôn đi cùng nhau:
+**Organizing development, testing, and deployment configurations** in Spring Data Cassandra comes down to four decisions that always move together:
 
-1. **Kết nối đúng môi trường:** profile, contact points, local datacenter, keyspace, TLS và secret.
-2. **Dữ liệu đúng mô hình:** schema CQL, partition key, clustering, entity mapping và truy vấn phù hợp.
-3. **Hành vi phân tán đúng yêu cầu:** consistency, paging, timeout, retry và đồng bộ khi lưu lặp dữ liệu.
-4. **Vòng đời triển khai có kiểm soát:** migration, integration test độc lập, rollout tương thích, observability và kế hoạch khôi phục.
+1. **Right environment connectivity:** profiles, contact points, local datacenter, keyspace, TLS, and secrets.
+2. **Right data model:** CQL schema, partition keys, clustering, entity mapping, and aligned queries.
+3. **Right distributed behavior:** consistency, paging, timeouts, retries, and cross-table synchronization when duplicating data.
+4. **Controlled deployment lifecycle:** migrations, isolated integration tests, compatible rollouts, observability, and recovery plans.
 
-Khi phân biệt rõ trách nhiệm của Spring Boot, Spring Data Cassandra, Java Driver và cluster Cassandra, cùng một ứng dụng có thể đi từ local đến production với thay đổi cấu hình có chủ đích, đồng thời giảm rủi ro phát sinh từ mô hình dữ liệu phân tán.
+When the responsibilities of Spring Boot, Spring Data Cassandra, the Java Driver, and the Cassandra cluster are clearly separated, the exact same application can move from local to production through deliberate configuration changes while minimizing risks from distributed data modeling.
 
-### Tài liệu chính thức để đối chiếu phiên bản
+### Official Documentation for Version Cross-Checking
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html)

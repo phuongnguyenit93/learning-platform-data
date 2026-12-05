@@ -1,65 +1,65 @@
-# Giới hạn kích thước trang trong Spring HATEOAS
+# Page Size Limits in Spring HATEOAS
 
-Phân trang giúp API trả về một phần dữ liệu trong mỗi response thay vì tải toàn bộ collection. Tuy nhiên, nếu client được tự do yêu cầu kích thước trang quá lớn, một request có thể khiến database đọc nhiều bản ghi, ứng dụng tạo representation lớn và Jackson phải serialize một lượng JSON đáng kể. Vì vậy, API cần xác định kích thước trang mặc định và giới hạn tối đa mà server chấp nhận.
+Pagination lets an API return a subset of data in each response instead of loading an entire collection. However, if clients are free to request excessively large page sizes, a single request can force the database to scan many records, cause the application to build huge representations, and require Jackson to serialize massive JSON payloads. Therefore, an API should define both a default page size and a maximum page size accepted by the server.
 
-Trong Spring Data Web, tham số `Pageable` được phân giải từ query parameter như `page` và `size`. Spring Data cung cấp cấu hình `defaultPageSize` và `maxPageSize` để đặt giá trị mặc định và giới hạn kích thước được chấp nhận. Spring HATEOAS dùng kết quả `Page` đó để tạo `PagedModel`, page metadata và các link điều hướng. Khi giới hạn được áp dụng đúng từ đầu, metadata và link phản ánh kích thước trang thực tế mà server đã xử lý.
+In Spring Data Web, the `Pageable` parameter is resolved from query parameters such as `page` and `size`. Spring Data provides `defaultPageSize` and `maxPageSize` configuration options to set the default and cap the accepted size. Spring HATEOAS uses the resulting `Page` to build `PagedModel`, page metadata, and navigation links. When limits are enforced upfront, metadata and links reflect the effective page size processed by the server.
 
-## 1. Kích thước trang là gì?
+## 1. What Is Page Size?
 
-Kích thước trang (`size`) là số phần tử tối đa mà client yêu cầu trong một trang. Ví dụ:
+Page size (`size`) is the maximum number of elements a client requests in one page. For example:
 
 ```http
 GET /orders?page=0&size=20
 ```
 
-Request yêu cầu trang đầu tiên với tối đa 20 đơn hàng. `page` thường được đánh số từ `0`; `size` xác định số phần tử tối đa trong một trang.
+This request asks for the first page with up to 20 orders. `page` is typically zero-indexed; `size` defines the maximum number of elements in a page.
 
-Kích thước trang không phải tổng số bản ghi của collection và cũng không phải số item luôn xuất hiện trong response. Nếu trang cuối chỉ còn 3 đơn hàng, response có 3 item nhưng kích thước trang vẫn có thể là 20.
+Page size is neither the total number of records in the collection nor the exact number of items guaranteed to appear in every response. If the last page only has 3 orders remaining, the response contains 3 items while the page size can still be 20.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | ---: | --- |
-| `page` | `2` | Chỉ số trang thứ ba theo cách đánh số từ 0. |
-| `size` | `20` | Tối đa 20 item trong một trang. |
-| Số item thực tế | `7` | Số phần tử thực sự có trong trang hiện tại. |
-| `totalElements` | `47` | Tổng số phần tử phù hợp với truy vấn. |
-| `totalPages` | `3` | Tổng số trang theo kích thước trang và kết quả. |
+| `page` | `2` | Zero-based index of the third page. |
+| `size` | `20` | Up to 20 items in one page. |
+| Actual item count | `7` | Number of elements actually present in the current page. |
+| `totalElements` | `47` | Total number of elements matching the query. |
+| `totalPages` | `3` | Total number of pages given the page size and results. |
 
-## 2. Vì sao cần giới hạn kích thước trang?
+## 2. Why Limit Page Size?
 
-Nếu API cho phép `size=1000000`, một request có thể yêu cầu quá nhiều dữ liệu. Điều này làm tăng chi phí ở nhiều tầng:
+If an API permits `size=1000000`, a single request can ask for far too much data. This increases costs across multiple layers:
 
-- Database phải đọc, sắp xếp và trả về nhiều bản ghi hơn.
-- Ứng dụng phải giữ nhiều object trong bộ nhớ khi ánh xạ sang DTO và representation model.
-- Assembler tạo link cho từng item.
-- Jackson phải serialize payload lớn hơn.
-- Network truyền response lớn, làm tăng độ trễ và băng thông.
-- Một client lỗi hoặc cố ý gửi request lớn có thể gây quá tải tài nguyên.
+- The database must read, sort, and return more records.
+- The application must hold many objects in memory while mapping to DTOs and representation models.
+- The assembler builds links for every item.
+- Jackson must serialize a much larger payload.
+- The network transmits a large response, increasing latency and bandwidth usage.
+- A buggy or malicious client sending huge requests can exhaust resources.
 
-Giới hạn page size là một biện pháp kiểm soát tài nguyên. Nó không thay thế index database, giới hạn thời gian truy vấn, kiểm soát sort/filter hoặc rate limiting, nhưng giúp chặn một nguồn tải lớn ngay tại ranh giới HTTP.
+Capping page size is a resource-control measure. It does not replace database indexes, query timeouts, sort/filter controls, or rate limiting, but it blocks one major source of load right at the HTTP boundary.
 
-## 3. Phân biệt default page size và maximum page size
+## 3. Distinguishing Default Page Size and Maximum Page Size
 
-Hai cấu hình có mục đích khác nhau:
+These two settings serve different purposes:
 
-| Cấu hình | Vai trò | Ví dụ |
+| Setting | Role | Example |
 | --- | --- | --- |
-| Default page size | Kích thước dùng khi client không gửi tham số `size`. | `20` |
-| Maximum page size | Mức trần server cho phép khi client yêu cầu kích thước lớn hơn. | `100` |
+| Default page size | Size used when the client omits the `size` parameter. | `20` |
+| Maximum page size | Upper ceiling permitted by the server when the client requests a larger size. | `100` |
 
-Giả sử server cấu hình mặc định là 20 và tối đa là 100:
+Suppose the server configures a default of 20 and a maximum of 100:
 
-| Request | Kích thước được xử lý |
+| Request | Processed Size |
 | --- | ---: |
-| Không có `size` | 20 |
+| Missing `size` | 20 |
 | `size=10` | 10 |
 | `size=100` | 100 |
-| `size=5000` | Bị giới hạn ở 100 |
+| `size=5000` | Capped at 100 |
 
-Spring Data Web có thể chuẩn hóa hoặc giới hạn giá trị đầu vào khi tạo `Pageable`. Hãy kiểm thử hành vi thực tế của phiên bản và cấu hình ứng dụng, đặc biệt với `size=0`, số âm hoặc giá trị không hợp lệ.
+Spring Data Web may normalize or cap input values when constructing `Pageable`. Test the actual behavior of your application's version and configuration, especially for `size=0`, negative numbers, or invalid values.
 
-## 4. Cấu hình trong Spring Boot bằng application.yml
+## 4. Configuring in Spring Boot with application.yml
 
-Với ứng dụng Spring Boot có Spring Data Web, có thể cấu hình kích thước mặc định và tối đa trong `application.yml`:
+In a Spring Boot application with Spring Data Web, you can configure default and maximum sizes in `application.yml`:
 
 ```yaml
 spring:
@@ -70,19 +70,19 @@ spring:
         max-page-size: 100
 ```
 
-Trong ví dụ:
+In this example:
 
-- Request không truyền `size` sẽ dùng kích thước mặc định 20.
-- Request truyền `size` lớn hơn 100 sẽ bị giới hạn ở 100 bởi resolver.
-- Request truyền `size` nhỏ hơn giới hạn vẫn được xử lý theo giá trị client yêu cầu, nếu hợp lệ.
+- Requests omitting `size` use the default size of 20.
+- Requests passing `size` greater than 100 are capped at 100 by the resolver.
+- Requests passing `size` below the limit are processed with the client's requested value, if valid.
 
-Đặt giới hạn ở resolver giúp mọi controller dùng `Pageable` tuân theo chính sách chung. Điều này hữu ích khi API có nhiều endpoint phân trang và cần một mức trần thống nhất.
+Setting the limit on the resolver ensures every controller accepting `Pageable` follows a shared policy. This is useful when an API has multiple paginated endpoints that need a consistent ceiling.
 
-Tên property và hành vi có thể phụ thuộc phiên bản Spring Boot/Spring Data. Nếu ứng dụng không dùng auto-configuration của Boot, cần cấu hình resolver bằng Java theo cách phù hợp với Spring Data Web.
+Property names and behavior may vary by Spring Boot/Spring Data version. If the application does not use Boot auto-configuration, configure the resolver in Java according to Spring Data Web conventions.
 
-## 5. Cấu hình bằng PageableHandlerMethodArgumentResolverCustomizer
+## 5. Configuring with PageableHandlerMethodArgumentResolverCustomizer
 
-Khi cần cấu hình bằng Java, Spring Data Web cung cấp `PageableHandlerMethodArgumentResolverCustomizer` để tùy chỉnh resolver:
+When Java configuration is needed, Spring Data Web provides `PageableHandlerMethodArgumentResolverCustomizer` to customize the resolver:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -103,13 +103,13 @@ class PaginationConfiguration {
 }
 ```
 
-`setFallbackPageable(...)` xác định `Pageable` được dùng khi request không cung cấp thông tin phân trang phù hợp. `setMaxPageSize(100)` đặt mức trần cho kích thước trang được resolver chấp nhận.
+`setFallbackPageable(...)` defines the `Pageable` used when a request does not supply valid pagination details. `setMaxPageSize(100)` sets the upper ceiling for page sizes accepted by the resolver.
 
-Chọn cấu hình property hoặc customizer theo nhu cầu. Không cần cấu hình cùng một chính sách ở nhiều nơi nếu không có lý do; nếu có nhiều nguồn cấu hình, hãy xác nhận thứ tự ưu tiên và kết quả cuối cùng trong integration test.
+Choose either properties or a customizer based on your needs. Avoid configuring the same policy in multiple places unnecessarily; if multiple configuration sources exist, verify precedence and the final behavior in integration tests.
 
-## 6. @PageableDefault chỉ đặt giá trị mặc định
+## 6. @PageableDefault Only Sets Defaults
 
-Có thể dùng `@PageableDefault` trên tham số controller để đặt page size mặc định cho endpoint:
+You can place `@PageableDefault` on a controller parameter to set an endpoint's default page size:
 
 ```java
 @GetMapping
@@ -123,13 +123,13 @@ PagedModel<EntityModel<OrderView>> all(
 }
 ```
 
-Annotation này được dùng khi request không chỉ định giá trị tương ứng. Nó không phải giới hạn tối đa. Nếu client gửi `?size=5000`, giới hạn vẫn cần được đặt ở `PageableHandlerMethodArgumentResolver` hoặc được kiểm tra bổ sung trong tầng ứng dụng.
+This annotation applies when the request does not specify the corresponding values. It is not a maximum limit. If a client sends `?size=5000`, the cap must still be enforced by `PageableHandlerMethodArgumentResolver` or checked separately in the application layer.
 
-Đây là khác biệt quan trọng: `@PageableDefault(size = 20)` không bảo vệ endpoint khỏi request có page size rất lớn. Dùng `max-page-size` hoặc `setMaxPageSize(...)` để đặt mức trần.
+This is a critical distinction: `@PageableDefault(size = 20)` does not protect an endpoint from requests with huge page sizes. Use `max-page-size` or `setMaxPageSize(...)` to enforce the ceiling.
 
-## 7. Dùng Pageable với repository và PagedResourcesAssembler
+## 7. Using Pageable with Repositories and PagedResourcesAssembler
 
-Controller nên nhận `Pageable`, truyền nó xuống service/repository và chuyển kết quả `Page<T>` thành `PagedModel<T>` bằng `PagedResourcesAssembler`.
+Controllers should accept `Pageable`, pass it down to the service/repository, and convert the `Page<T>` result into `PagedModel<T>` via `PagedResourcesAssembler`.
 
 Repository:
 
@@ -174,15 +174,15 @@ PagedModel<EntityModel<OrderView>> all(
 }
 ```
 
-Resolver đã áp dụng default và maximum page size trước khi `Pageable` được truyền tới controller. Repository nhận page request đã chuẩn hóa, do đó database không bị yêu cầu trả về số item vượt quá giới hạn đã cấu hình.
+The resolver already applies the default and maximum page size before `Pageable` reaches the controller. The repository receives the normalized page request, so the database is never asked to return more items than the configured cap.
 
-Ví dụ trên giả định service có cả `findAll(Pageable)` và `findByStatus(...)`. Khi API hỗ trợ filter, các link phân trang cần giữ lại điều kiện lọc để client không vô tình chuyển sang một tập kết quả khác.
+This example assumes the service provides both `findAll(Pageable)` and `findByStatus(...)`. When an API supports filters, pagination links must preserve filter criteria so clients do not accidentally drift into a different result set.
 
-## 8. Page size được phản ánh trong PagedModel như thế nào?
+## 8. How Is Page Size Reflected in PagedModel?
 
-Khi `PagedResourcesAssembler` chuyển `Page<T>` thành `PagedModel<T>`, page metadata được tạo từ kết quả trang. Trường `page.size` phản ánh kích thước của trang đã được thực hiện; các link `self`, `next`, `prev`, `first` và `last` được tạo theo thông tin phân trang và request.
+When `PagedResourcesAssembler` converts `Page<T>` into `PagedModel<T>`, page metadata is derived from the page result. The `page.size` field reflects the size of the executed page; `self`, `next`, `prev`, `first`, and `last` links are generated from the pagination info and request.
 
-Ví dụ HAL JSON minh họa:
+Illustrative HAL JSON example:
 
 ```json
 {
@@ -202,13 +202,13 @@ Ví dụ HAL JSON minh họa:
 }
 ```
 
-Đây là ví dụ cấu trúc; collection thực tế có thể chứa item và các link phụ thuộc vào trang hiện tại. Nếu client gửi `size=5000` nhưng server giới hạn ở 100, response và link phân trang cần phản ánh page size hiệu lực. Client nên theo link `next` thay vì tự ghép URI.
+This is a structural example; an actual collection contains items and links depending on the current page. If a client sends `size=5000` while the server caps it at 100, the response and pagination links must reflect the effective page size. Clients should follow the `next` link instead of building URIs themselves.
 
-## 9. Giới hạn page size ở tầng service khi cần bảo vệ nhiều caller
+## 9. Capping Page Size in the Service Layer to Protect Multiple Callers
 
-Resolver bảo vệ các request đi qua Spring MVC argument resolution. Tuy nhiên, service có thể được gọi từ scheduler, message listener, batch job hoặc một thành phần khác không đi qua controller. Nếu mọi caller cần tuân thủ cùng giới hạn, có thể áp dụng chính sách ở tầng service hoặc một thành phần tạo `Pageable` dùng chung.
+The resolver protects requests passing through Spring MVC argument resolution. However, a service can be invoked from schedulers, message listeners, batch jobs, or other components outside controllers. If every caller must obey the same limit, enforce the policy in the service layer or in a shared `Pageable` factory.
 
-Ví dụ helper cho một `Pageable` đã được phân trang:
+Example helper for a paged `Pageable`:
 
 ```java
 Pageable limitPageSize(Pageable requested, int maximum) {
@@ -225,73 +225,73 @@ Pageable limitPageSize(Pageable requested, int maximum) {
 }
 ```
 
-Helper này là ví dụ chính sách ở tầng ứng dụng; cần quyết định rõ cách xử lý `Pageable.unpaged()` trong nghiệp vụ. Có hệ thống nên từ chối unpaged request thay vì tự đổi thành trang đầu. Không nên âm thầm thay đổi semantics nếu caller đang mong đợi toàn bộ kết quả.
+This helper illustrates an application-layer policy; decide clearly how `Pageable.unpaged()` should be handled in your domain. Some systems should reject unpaged requests rather than silently converting them to the first page. Never silently alter semantics if the caller expects the full result set.
 
-Nếu resolver đã giới hạn size cho request HTTP, service guard có thể là lớp bảo vệ bổ sung cho caller khác. Hãy tránh sao chép cùng một hằng số ở nhiều nơi; đặt giới hạn trong cấu hình hoặc policy dùng chung để không bị lệch.
+When the resolver already bounds sizes for HTTP requests, a service guard serves as an extra layer of protection for non-HTTP callers. Avoid duplicating the same constant in multiple places; store the limit in configuration or a shared policy so values do not drift.
 
-## 10. Giới hạn toàn cục và giới hạn theo endpoint
+## 10. Global Limits vs. Per-Endpoint Limits
 
-`max-page-size` ở resolver thường là giới hạn chung cho các tham số `Pageable` được xử lý bởi resolver đó. Một số endpoint có thể cần giới hạn thấp hơn do payload nặng hoặc truy vấn tốn kém.
+`max-page-size` on the resolver is normally a global limit for `Pageable` parameters handled by that resolver. Some endpoints may need lower limits due to heavy payloads or expensive queries.
 
-Ví dụ:
+Examples:
 
-| Endpoint | Default | Maximum phù hợp trong ví dụ |
+| Endpoint | Default | Appropriate Maximum in Example |
 | --- | ---: | ---: |
 | `GET /orders` | 20 | 100 |
 | `GET /orders/{id}/events` | 10 | 50 |
 | `GET /audit-logs` | 25 | 100 |
 | `GET /reports/rows` | 10 | 25 |
 
-`@PageableDefault` có thể đặt default khác nhau cho từng endpoint, nhưng không đặt được max riêng. Nếu cần max khác nhau, có thể:
+`@PageableDefault` can set different defaults per endpoint, but it cannot set separate maximums. If different maximums are required, you can:
 
-- Nhận `page` và `size` tường minh bằng `@RequestParam`, validate giới hạn theo endpoint rồi tạo `PageRequest`.
-- Tạo argument resolver hoặc policy riêng cho nhóm endpoint cần giới hạn đặc biệt.
-- Chuẩn hóa `Pageable` trong tầng service bằng một policy nhận max phù hợp.
+- Accept `page` and `size` explicitly via `@RequestParam`, validate per-endpoint limits, and construct `PageRequest`.
+- Create a custom argument resolver or policy for the group of endpoints needing special limits.
+- Normalize `Pageable` in the service layer using a policy that takes the appropriate maximum.
 
-Với tham số tường minh, cần kiểm tra `page >= 0`, `1 <= size <= endpointMax` và xử lý lỗi theo hợp đồng API. Nếu dùng Bean Validation trên method parameter, phải bật method validation tương ứng trong ứng dụng.
+With explicit parameters, validate `page >= 0` and `1 <= size <= endpointMax` and handle errors according to the API contract. If using Bean Validation on method parameters, ensure method validation is enabled in the application.
 
-## 11. Page size limit không giới hạn page number hoặc offset
+## 11. Page Size Limits Do Not Limit Page Number or Offset
 
-Giới hạn `size` chỉ kiểm soát số item trong một trang. Nó không tự giới hạn chỉ số trang hoặc offset. Một request như `?page=10000000&size=20` vẫn có thể khiến database phải xử lý offset lớn, tùy loại database, query và index.
+Limiting `size` only controls the number of items per page. It does not automatically limit the page index or offset. A request such as `?page=10000000&size=20` can still force the database to scan a huge offset, depending on database engine, query, and indexes.
 
-Với collection rất lớn, offset pagination có thể chậm khi page number tăng cao. Có thể cân nhắc:
+For very large collections, offset pagination can degrade as page numbers grow high. Consider:
 
-- Giới hạn page depth nếu nghiệp vụ cho phép.
-- Dùng keyset/seek pagination dựa trên khóa sắp xếp ổn định.
-- Dùng cursor hoặc token tiếp tục thay vì số trang.
-- Bảo đảm sort có index và có tiêu chí phụ ổn định để tránh item nhảy trang.
+- Limiting maximum page depth if business rules permit.
+- Using keyset/seek pagination based on stable sort keys.
+- Using cursors or continuation tokens instead of page numbers.
+- Ensuring sorts are backed by indexes and include a stable secondary criterion to avoid items shifting across pages.
 
-Đừng xem max page size là biện pháp đầy đủ để bảo vệ mọi truy vấn phân trang. Cần đánh giá cả query plan, sort, filter, offset và kích thước representation.
+Do not treat max page size as complete protection for every paginated query. Evaluate query plans, sorting, filters, offsets, and representation sizes as a whole.
 
-## 12. Giới hạn sort và filter đi cùng page size
+## 12. Constraining Sorting and Filters Alongside Page Size
 
-Một request nhỏ vẫn có thể tốn kém nếu client yêu cầu sort trên cột không có index hoặc filter phức tạp. Vì vậy, API nên kiểm soát các tiêu chí sort được phép và validate filter.
+A small request can still be expensive if the client requests sorting on an unindexed column or supplies complex filters. Therefore, APIs should restrict allowed sort criteria and validate filters.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /orders?page=0&size=20&sort=createdAt,desc
 ```
 
-Hãy xác định danh sách thuộc tính sort được phép như `createdAt`, `status` hoặc `id`. Không nên cho client tùy ý sort theo mọi field entity, đặc biệt khi một số field liên quan tới quan hệ hoặc biểu thức truy vấn đắt đỏ.
+Define an allow-list of permitted sort properties such as `createdAt`, `status`, or `id`. Do not let clients arbitrarily sort by any entity field, especially when some fields involve relations or costly query expressions.
 
-Khi xây dựng pagination links, phải giữ sort và filter hiện tại. `PagedResourcesAssembler` có thể dùng request context để tạo link, nhưng vẫn cần kiểm tra response khi controller có query parameter tùy chỉnh hoặc URI mapping phức tạp.
+When generating pagination links, preserve current sorting and filters. `PagedResourcesAssembler` can use the request context to build links, though you should still verify responses when controllers have custom query parameters or complex URI mappings.
 
-## 13. Xử lý page size không hợp lệ
+## 13. Handling Invalid Page Sizes
 
-API cần có hành vi rõ ràng với các giá trị như:
+An API should define explicit behavior for values such as:
 
-- Không truyền `size`: dùng default.
-- `size` nhỏ hơn hoặc bằng 0: chuẩn hóa hoặc từ chối theo chính sách.
-- `size` lớn hơn max: giới hạn về max hoặc trả lỗi nếu hợp đồng chọn cách từ chối.
-- `size` không phải số: trả lỗi binding theo cơ chế của Spring MVC hoặc ánh xạ thành lỗi API có cấu trúc.
-- `page` âm hoặc quá lớn: xử lý theo chính sách page resolver và ứng dụng.
+- Omitting `size`: use the default.
+- `size` less than or equal to 0: normalize or reject according to policy.
+- `size` greater than max: clamp to max or return an error if the contract chooses rejection.
+- Non-numeric `size`: return a binding error via Spring MVC or map to a structured API error.
+- Negative or excessively large `page`: handle per page resolver and application policy.
 
-Spring Data resolver thường chuẩn hóa một số đầu vào và giới hạn giá trị vượt max. Nếu muốn API trả `400 Bad Request` thay vì âm thầm clamp, hãy tự validate tham số hoặc xây resolver phù hợp. Điều quan trọng là hành vi phải nhất quán và được tài liệu hóa; client cần biết server đang giới hạn hay từ chối yêu cầu.
+Spring Data's resolver typically normalizes certain inputs and clamps values above max. If you want the API to return `400 Bad Request` instead of silently clamping, validate parameters yourself or build a custom resolver. What matters is that behavior is consistent and documented; clients need to know whether the server clamps or rejects requests.
 
-## 14. Kiểm thử default và maximum page size bằng MockMvc
+## 14. Testing Default and Maximum Page Size with MockMvc
 
-Kiểm thử HTTP giúp xác nhận resolver đã áp dụng cấu hình trước khi truy vấn và response có metadata đúng. Ví dụ giả sử default là 20, max là 100:
+HTTP tests confirm that the resolver applies configuration before querying and that the response contains accurate metadata. Example assuming default is 20 and max is 100:
 
 ```java
 @Test
@@ -312,26 +312,26 @@ void capsRequestedPageSizeAtConfiguredMaximum() throws Exception {
 }
 ```
 
-Test giả định controller trả `PagedModel` và HAL được cấu hình. Nếu API chọn trả lỗi cho size vượt mức thay vì clamp, assertion thứ hai cần kiểm tra status lỗi theo hợp đồng.
+These tests assume the controller returns `PagedModel` and HAL is configured. If the API chooses to return an error for oversized requests instead of clamping, the second assertion should check the error status defined by the contract.
 
-Nên kiểm tra thêm repository nhận `Pageable` với page size hiệu lực. Có thể dùng mock/argument captor để xác nhận service không truyền giá trị lớn hơn max xuống repository. Với integration test database, xác nhận số item trong content không vượt page size và link phân trang giữ `size=100`.
+Also verify that the repository receives `Pageable` with the effective page size. Use mocks or argument captors to confirm the service never passes values above max down to the repository. In database integration tests, assert that the number of items in content does not exceed the page size and that pagination links retain `size=100`.
 
-## 15. Kiểm thử biên và link điều hướng
+## 15. Testing Boundaries and Navigation Links
 
-Ngoài hai trường hợp default và max, hãy kiểm tra các trường hợp biên:
+Beyond the default and maximum cases, test boundary conditions:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| `size=1` | Trang chỉ chứa tối đa một item. |
-| `size=max` | Server chấp nhận đúng mức trần. |
-| `size=max+1` | Server clamp hoặc từ chối theo hợp đồng. |
-| `size=0` | Hành vi chuẩn hóa hoặc lỗi được xác định rõ. |
-| `size=-1` | Không tạo truy vấn unbounded ngoài ý muốn. |
-| Không có kết quả | Page metadata và link tuân theo hợp đồng collection rỗng. |
-| Trang cuối | Content có thể ít hơn `size`, metadata vẫn đúng. |
-| Có filter/sort | Các link `next` và `prev` giữ ngữ cảnh truy vấn. |
+| `size=1` | Page contains at most one item. |
+| `size=max` | Server accepts the exact ceiling. |
+| `size=max+1` | Server clamps or rejects per contract. |
+| `size=0` | Normalized behavior or error is clearly defined. |
+| `size=-1` | Does not trigger an unintended unbounded query. |
+| No results | Page metadata and links conform to empty-collection contract. |
+| Last page | Content may have fewer items than `size`; metadata stays accurate. |
+| With filters/sorting | `next` and `prev` links preserve query context. |
 
-Ví dụ kiểm tra link next có giữ kích thước trang:
+Example checking that the `next` link preserves page size:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -342,44 +342,44 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href", containsString("size=100")));
 ```
 
-Nếu link URI được mã hóa hoặc thứ tự query parameter thay đổi, kiểm tra bằng cách parse URI thay vì so sánh toàn bộ chuỗi. Mục tiêu là xác nhận `size` và filter/sort cần thiết vẫn được giữ.
+If link URIs are encoded or query parameter order varies, assert by parsing the URI instead of full-string comparison. The goal is to confirm `size` and required filters/sorting are preserved.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-**Chỉ dùng `@PageableDefault` rồi nghĩ đã có max.** Annotation đặt default, không giới hạn giá trị client yêu cầu. Cấu hình `max-page-size` ở resolver.
+**Using only `@PageableDefault` and thinking a max is set.** The annotation sets a default, not a cap on client-requested values. Configure `max-page-size` on the resolver.
 
-**Chỉ giới hạn ở giao diện client.** Client có thể gửi request trực tiếp. Server phải áp dụng giới hạn ở resolver hoặc tầng ứng dụng.
+**Enforcing limits only in the client UI.** Clients can call the API directly. The server must enforce limits in the resolver or application layer.
 
-**Trả `Page<T>` trực tiếp và bỏ qua representation hypermedia.** Dùng `PagedResourcesAssembler` để tạo `PagedModel`, metadata và link điều hướng.
+**Returning `Page<T>` directly and skipping hypermedia representations.** Use `PagedResourcesAssembler` to generate `PagedModel`, metadata, and navigation links.
 
-**Quên giữ page size trong link.** Client có thể chuyển sang trang tiếp theo với kích thước mặc định hoặc khác mong muốn. Kiểm thử link `next` và `prev`.
+**Forgetting to preserve page size in links.** Clients might move to the next page with the default size or an unintended size. Test `next` and `prev` links.
 
-**Cho rằng max page size giới hạn page number.** Nó chỉ giới hạn số item mỗi trang; offset lớn vẫn có thể tốn kém.
+**Assuming max page size bounds page numbers.** It only bounds items per page; large offsets can still be expensive.
 
-**Cho phép sort/filter không kiểm soát.** Page size nhỏ không đảm bảo query rẻ. Hãy giới hạn thuộc tính sort và validate filter.
+**Allowing unrestricted sorting/filtering.** A small page size does not guarantee a cheap query. Restrict sort properties and validate filters.
 
-**Chỉ bảo vệ controller nhưng bỏ qua service caller khác.** Nếu service có thể được gọi từ batch hoặc message listener, cân nhắc policy ở tầng service.
+**Protecting only the controller while ignoring other service callers.** If a service can be invoked from batch jobs or message listeners, consider enforcing limits in the service layer.
 
-**Không xác định hành vi size sai.** Hãy quyết định clamp hay trả lỗi và kiểm thử các giá trị 0, âm, quá lớn và không phải số.
+**Leaving invalid size behavior undefined.** Decide whether to clamp or reject, and test `0`, negative, oversized, and non-numeric values.
 
-## 17. Bài tập thực hành và tiêu chí hoàn thành
+## 17. Practice Exercise and Completion Criteria
 
-Hãy cấu hình API đơn hàng với page size mặc định 20 và tối đa 100:
+Configure an orders API with a default page size of 20 and a maximum of 100:
 
-1. Cấu hình `spring.data.web.pageable.default-page-size` thành `20`.
-2. Cấu hình `spring.data.web.pageable.max-page-size` thành `100`.
-3. Tạo endpoint nhận `Pageable` và trả `PagedModel` bằng `PagedResourcesAssembler`.
-4. Dùng `@PageableDefault(size = 20)` nếu endpoint cần default riêng.
-5. Gửi request không có `size`, `size=10`, `size=100` và `size=5000`.
-6. Xác nhận page size hiệu lực và `page.size` trong HAL response.
-7. Kiểm tra link `next`/`prev` giữ `size`, filter và sort.
-8. Kiểm thử size bằng 0, số âm và giá trị không phải số theo chính sách API.
-9. Đánh giá query với page number lớn và giới hạn sort/filter được phép.
-10. Nếu service được gọi từ ngoài HTTP, áp dụng policy giới hạn tương ứng hoặc từ chối unpaged request.
+1. Set `spring.data.web.pageable.default-page-size` to `20`.
+2. Set `spring.data.web.pageable.max-page-size` to `100`.
+3. Create an endpoint accepting `Pageable` and returning `PagedModel` via `PagedResourcesAssembler`.
+4. Add `@PageableDefault(size = 20)` if the endpoint needs an explicit default.
+5. Send requests with no `size`, `size=10`, `size=100`, and `size=5000`.
+6. Verify the effective page size and `page.size` in the HAL response.
+7. Verify `next`/`prev` links preserve `size`, filters, and sorting.
+8. Test size `0`, negative numbers, and non-numeric values according to API policy.
+9. Evaluate queries with large page numbers and restrict allowed sort/filter fields.
+10. If the service is called outside HTTP, apply the corresponding limit policy or reject unpaged requests.
 
-Bạn đã nắm được cách giới hạn kích thước trang khi có thể phân biệt default với maximum, cấu hình resolver, hiểu vai trò của `@PageableDefault`, truyền `Pageable` đã chuẩn hóa xuống repository, tạo `PagedModel` bằng `PagedResourcesAssembler` và kiểm thử page metadata cùng pagination links. Giới hạn rõ ràng giúp API giữ response ở kích thước dự đoán được và giảm nguy cơ một request làm tiêu tốn quá nhiều tài nguyên.
+You now know how to enforce page size limits by distinguishing defaults from maximums, configuring the resolver, understanding `@PageableDefault`, passing normalized `Pageable` instances down to the repository, building `PagedModel` with `PagedResourcesAssembler`, and testing page metadata and pagination links. Clear limits keep API responses predictable in size and reduce the risk of a single request exhausting system resources.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Web – PageableHandlerMethodArgumentResolver API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PageableHandlerMethodArgumentResolver.html)
 - [Spring Data Web – PageableHandlerMethodArgumentResolverCustomizer API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/config/PageableHandlerMethodArgumentResolverCustomizer.html)

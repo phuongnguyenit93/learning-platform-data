@@ -1,49 +1,49 @@
-# Phân biệt cách chọn runner ở 3.x và 4.x
+# Distinguishing Runner Selection in 3.x and 4.x
 
-Spring Shell sử dụng `ShellRunner` để quyết định cách ứng dụng nhận và thực thi đầu vào. Ở Spring Shell 3.x, ứng dụng có thể bật nhiều runner cùng lúc; runner mặc định của Boot xem các đối số khởi động và lần lượt chọn runner phù hợp. Từ Spring Shell 4.x, ứng dụng chọn một runner cho application context ngay khi khởi động. Đây là thay đổi quan trọng khi nâng cấp, vì cùng một câu lệnh khởi động có thể được xử lý theo cách khác giữa hai thế hệ.
+Spring Shell uses `ShellRunner` to determine how an application receives and executes input. In Spring Shell 3.x, an application can enable multiple runners simultaneously; Boot's default runner inspects the startup arguments and selects the appropriate runner in turn. Starting in Spring Shell 4.x, the application selects a single runner for the application context at startup. This is an important change when upgrading, because the same launch command may be handled differently between the two generations.
 
-Bài học này tập trung vào việc chọn runner cho ba nhu cầu: mở phiên terminal để nhập nhiều command, chạy một command rồi thoát, và thực thi một tệp script. Nắm rõ cơ chế lựa chọn giúp cấu hình CLI phù hợp khi chạy thủ công, trong CI/CD hoặc qua lịch tự động.
+This lesson focuses on selecting a runner for three needs: opening a terminal session to enter multiple commands, running a single command and exiting, and executing a script file. Understanding the selection mechanism helps configure your CLI appropriately when running manually, in CI/CD, or via scheduled jobs.
 
-## 1. Runner là thành phần nào?
+## 1. What is a Runner?
 
-`ShellRunner` là thành phần thực thi shell. Runner quyết định cách nhận đầu vào, giữ tiến trình mở để chờ lệnh hay thực thi đầu vào có sẵn rồi kết thúc. Spring Shell cung cấp các runner cho chế độ tương tác, chế độ không tương tác và script; tên lớp và cách đăng ký chúng thay đổi giữa 3.x và 4.x.
+`ShellRunner` is the shell execution component. The runner determines how input is received and whether the process stays open waiting for commands or executes the provided input and exits. Spring Shell provides runners for interactive mode, non-interactive mode, and scripts; their class names and registration mechanisms changed between 3.x and 4.x.
 
-| Nhu cầu | Hành vi mong muốn | Runner thường dùng |
+| Need | Desired behavior | Typical runner |
 | --- | --- | --- |
-| Người dùng làm việc trực tiếp trong terminal | Hiển thị prompt, chờ nhiều command và tiếp tục sau mỗi lần chạy | Interactive runner |
-| Script hoặc CI gọi một tác vụ | Nhận command từ đối số lúc khởi động, chạy rồi kết thúc | Non-interactive runner |
-| Tệp chứa nhiều command đã chuẩn bị | Đọc các dòng trong tệp, thực thi theo thứ tự rồi kết thúc | Script runner ở 3.x; script được xử lý bởi non-interactive runner ở 4.x |
+| User works directly in a terminal | Displays a prompt, waits for multiple commands, and continues after each execution | Interactive runner |
+| Script or CI invokes a task | Receives a command from startup arguments, runs it, and exits | Non-interactive runner |
+| File contains multiple prepared commands | Reads lines in the file, executes them sequentially, and exits | Script runner in 3.x; scripts are handled by the non-interactive runner in 4.x |
 
-Không nên nhầm `ShellRunner` với command handler. Command handler thực hiện nghiệp vụ như `user list`; runner quyết định đầu vào đó được lấy từ terminal, đối số tiến trình hay tệp script.
+Do not confuse `ShellRunner` with a command handler. A command handler performs business logic such as `user list`; the runner decides whether that input is taken from the terminal, process arguments, or a script file.
 
-## 2. Cách chọn runner trong Spring Shell 3.x
+## 2. Runner selection in Spring Shell 3.x
 
-Trong Spring Shell 3.x, `ShellApplicationRunner` nhận `ApplicationArguments` của Spring Boot và chọn `ShellRunner` phù hợp. Một application context chỉ có một `ShellApplicationRunner`, nhưng runner có thể được thay thế nếu ứng dụng cần tùy biến cách khởi động.
+In Spring Shell 3.x, `ShellApplicationRunner` receives Spring Boot's `ApplicationArguments` and selects the appropriate `ShellRunner`. An application context has only one `ShellApplicationRunner`, though the runner can be replaced if the application needs to customize startup behavior.
 
-Ba runner tiêu biểu của mô hình 3.x là:
+The three representative runners of the 3.x model are:
 
-- `InteractiveShellRunner`: mở vòng lặp tương tác, thường dùng JLine để đọc dòng lệnh và hiển thị prompt.
-- `NonInteractiveShellRunner`: xử lý command được truyền từ đối số tiến trình mà không mở vòng lặp chờ nhập.
-- `ScriptShellRunner`: nhận đối số chỉ tới tệp script và thực thi các command trong tệp.
+- `InteractiveShellRunner`: opens an interactive loop, typically using JLine to read command lines and display a prompt.
+- `NonInteractiveShellRunner`: processes a command passed via process arguments without opening an input loop.
+- `ScriptShellRunner`: accepts an argument pointing to a script file and executes the commands in the file.
 
-### Mặc định thay đổi từ 3.2 sang 3.3
+### Default changes from 3.2 to 3.3
 
-Mặc định của runner đã thay đổi trong dòng 3.x:
+The runner defaults changed within the 3.x line:
 
-| Phiên bản | Runner được bật mặc định | Ý nghĩa cấu hình |
+| Version | Runners enabled by default | Configuration implication |
 | --- | --- | --- |
-| 3.2.x trở về trước | Cả interactive, non-interactive và script | Nhiều runner cùng có thể tham gia chọn cách xử lý đầu vào |
-| 3.3.x và 3.4.x | Chỉ `NonInteractiveShellRunner` | Muốn mở prompt hoặc chạy script phải bật runner tương ứng |
+| 3.2.x and earlier | Interactive, non-interactive, and script | Multiple runners can participate in selecting how input is handled |
+| 3.3.x and 3.4.x | Only `NonInteractiveShellRunner` | You must explicitly enable the corresponding runner to open a prompt or run scripts |
 
-Trong 3.3.x trở đi, các thuộc tính bật/tắt runner là:
+From 3.3.x onward, the properties to enable/disable runners are:
 
-| Thuộc tính | Runner điều khiển | Mặc định từ 3.3.x |
+| Property | Controlled runner | Default from 3.3.x |
 | --- | --- | --- |
 | `spring.shell.interactive.enabled` | `InteractiveShellRunner` | `false` |
 | `spring.shell.noninteractive.enabled` | `NonInteractiveShellRunner` | `true` |
 | `spring.shell.script.enabled` | `ScriptShellRunner` | `false` |
 
-Ví dụ bật cả phiên tương tác và khả năng chạy script:
+Example enabling both interactive sessions and script execution:
 
 ```yaml
 spring:
@@ -56,9 +56,9 @@ spring:
       enabled: true
 ```
 
-Ở cấu hình trên, ứng dụng có thể phục vụ cả người dùng terminal và quy trình tự động. Runner được xét theo thứ tự ưu tiên và khả năng xử lý đầu vào; `InteractiveShellRunner` có độ ưu tiên thấp hơn các runner script và non-interactive. Vì vậy, không nên hiểu rằng chỉ cần bật interactive là mọi đối số khởi động sẽ bị bỏ qua để mở prompt.
+In the configuration above, the application can serve both terminal users and automated workflows. Runners are evaluated by priority order and ability to handle input; `InteractiveShellRunner` has lower priority than the script and non-interactive runners. Therefore, do not assume that merely enabling interactive mode will ignore all startup arguments and open a prompt.
 
-Nếu ứng dụng chỉ cần một command từ đối số, giữ non-interactive và tắt hai runner còn lại:
+If the application only needs a single command from arguments, keep non-interactive enabled and disable the other two runners:
 
 ```yaml
 spring:
@@ -71,7 +71,7 @@ spring:
       enabled: false
 ```
 
-Nếu ứng dụng chỉ dùng prompt tương tác:
+If the application only uses an interactive prompt:
 
 ```yaml
 spring:
@@ -84,37 +84,37 @@ spring:
       enabled: false
 ```
 
-Với 3.2.x, cần kiểm tra cấu hình mặc định và phiên bản thực tế trước khi áp dụng các giả định của 3.3.x. Khi muốn hành vi nhất quán giữa các môi trường, nên khai báo tường minh những runner cần bật thay vì dựa vào mặc định theo phiên bản.
+With 3.2.x, check the default configuration and actual version before applying 3.3.x assumptions. When you want consistent behavior across environments, explicitly declare which runners to enable rather than relying on version-specific defaults.
 
-## 3. Runner 3.x nhận đầu vào như thế nào?
+## 3. How do 3.x runners receive input?
 
-Khi ứng dụng được khởi động, Spring Boot chuyển các đối số tiến trình tới `ShellApplicationRunner`. Runner phù hợp sẽ nhận phần đầu vào của mình:
+When the application starts, Spring Boot passes the process arguments to `ShellApplicationRunner`. The matching runner receives its portion of the input:
 
 ```text
 java -jar app.jar
 ```
 
-Nếu `InteractiveShellRunner` được bật và không có runner ưu tiên cao hơn nhận đầu vào, ứng dụng mở prompt:
+If `InteractiveShellRunner` is enabled and no higher-priority runner claims the input, the application opens a prompt:
 
 ```text
 shell:> user list
-Danh sách người dùng
+User list
 shell:>
 ```
 
-Khi truyền một command cùng đối số:
+When passing a command with arguments:
 
 ```text
 java -jar app.jar user list
 ```
 
-`NonInteractiveShellRunner` xử lý command, in kết quả và kết thúc tiến trình. Nếu cần chạy tệp script, bật `spring.shell.script.enabled` và truyền đường dẫn script theo cú pháp `@`:
+`NonInteractiveShellRunner` processes the command, prints the result, and terminates the process. If you need to run a script file, enable `spring.shell.script.enabled` and pass the script path using the `@` syntax:
 
 ```text
 java -jar app.jar @commands.txt
 ```
 
-Ví dụ nội dung `commands.txt`:
+Example contents of `commands.txt`:
 
 ```text
 user list
@@ -122,29 +122,29 @@ project list
 system status
 ```
 
-Script runner nhận tệp và thực thi các command theo nội dung đã chuẩn bị. Hãy kiểm tra cú pháp script, cách xử lý lỗi và mã thoát theo đúng phiên bản Spring Shell đang dùng; việc bật script runner không tự biến một tệp bất kỳ thành script hợp lệ.
+The script runner reads the file and executes the commands according to the prepared content. Check the script syntax, error handling, and exit codes for your specific Spring Shell version; enabling the script runner does not automatically turn any arbitrary file into a valid script.
 
-### Thứ tự runner và cách tùy biến
+### Runner order and customization
 
-Trong 3.x, `ShellRunner` có thể được xét theo độ ưu tiên. Runner không xử lý đầu vào sẽ nhường cơ hội cho runner tiếp theo; runner đã thực thi sẽ báo rằng nó đã xử lý để không gọi thêm runner khác. `InteractiveShellRunner` có độ ưu tiên thấp hơn `ScriptShellRunner` và `NonInteractiveShellRunner`.
+In 3.x, `ShellRunner` instances can be evaluated by priority. A runner that does not handle the input yields to the next runner; a runner that executes signals that it has handled the input so no further runner is invoked. `InteractiveShellRunner` has lower priority than `ScriptShellRunner` and `NonInteractiveShellRunner`.
 
-Từ 3.3.x, phương thức `run(String[] args)` là API chính của `ShellRunner`. Các phương thức cũ nhận `ApplicationArguments` đã bị deprecated để chuyển dần sang API dùng mảng chuỗi. Nếu tự triển khai runner hoặc customizer, hãy dùng API phù hợp với phiên bản 3.x cụ thể và không viết mới dựa trên phương thức đã deprecated.
+Starting in 3.3.x, the `run(String[] args)` method is the primary `ShellRunner` API. Older methods taking `ApplicationArguments` were deprecated to transition gradually to the string-array API. If you implement custom runners or customizers, use the API appropriate for your specific 3.x version and avoid writing new code against deprecated methods.
 
-## 4. Cách chọn runner trong Spring Shell 4.x
+## 4. Runner selection in Spring Shell 4.x
 
-Spring Shell 4.x thay đổi mô hình: mỗi application context chỉ sử dụng một `ShellRunner`. Ứng dụng chọn chế độ khi khởi động; không còn cơ chế bật đồng thời ba runner để lần lượt cạnh tranh xử lý cùng đầu vào.
+Spring Shell 4.x changes the model: each application context uses only one `ShellRunner`. The application selects the mode at startup; there is no longer a mechanism to enable three runners simultaneously and have them compete in turn to process the same input.
 
-Ba implementation chính trong 4.x là:
+The three main implementations in 4.x are:
 
-- `SystemShellRunner`: phiên tương tác dựa trên `java.io.Console` của JDK, không cần JLine.
-- `JLineShellRunner`: phiên tương tác dựa trên JLine, có lịch sử, completion và các khả năng terminal do JLine cung cấp; cần dependency `spring-shell-jline` hoặc starter có JLine.
-- `NonInteractiveShellRunner`: thực thi command hoặc script đã truyền vào rồi kết thúc.
+- `SystemShellRunner`: an interactive session based on the JDK's `java.io.Console`, without requiring JLine.
+- `JLineShellRunner`: an interactive session based on JLine, offering history, completion, and terminal capabilities provided by JLine; requires the `spring-shell-jline` dependency or a starter that includes JLine.
+- `NonInteractiveShellRunner`: executes the passed command or script and then exits.
 
-Mặc định Spring Shell 4.x chạy ở chế độ tương tác, kể cả khi tiến trình có command-line arguments. Nếu ứng dụng dùng Spring Shell starter có JLine trên classpath, runner tương tác là `JLineShellRunner`; nếu không có JLine, framework dùng `SystemShellRunner`.
+By default, Spring Shell 4.x runs in interactive mode, even when the process has command-line arguments. If the application uses a Spring Shell starter with JLine on the classpath, the interactive runner is `JLineShellRunner`; if JLine is absent, the framework uses `SystemShellRunner`.
 
-### Chuyển sang chế độ không tương tác
+### Switching to non-interactive mode
 
-Đặt thuộc tính `spring.shell.interactive.enabled` thành `false` để chọn `NonInteractiveShellRunner`:
+Set the `spring.shell.interactive.enabled` property to `false` to select `NonInteractiveShellRunner`:
 
 ```yaml
 spring:
@@ -153,23 +153,23 @@ spring:
       enabled: false
 ```
 
-Sau đó, truyền command ở đối số tiến trình:
+Then, pass the command in the process arguments:
 
 ```bash
 java -jar app.jar user list
 ```
 
-Runner thực thi command rồi kết thúc. Để chạy script, dùng tiền tố `@` trước đường dẫn tệp:
+The runner executes the command and exits. To run a script, use the `@` prefix before the file path:
 
 ```bash
 java -jar app.jar @commands.txt
 ```
 
-Khác với 3.x, 4.x không có một `ScriptShellRunner` riêng trong danh sách runner. `NonInteractiveShellRunner` đảm nhiệm cả việc chạy một command lẫn đọc script. Không dùng thuộc tính `spring.shell.script.enabled` của 3.x như cách chọn một runner độc lập trong 4.x.
+Unlike 3.x, 4.x does not have a separate `ScriptShellRunner` in the runner list. `NonInteractiveShellRunner` handles both running a single command and reading a script. Do not use the 3.x property `spring.shell.script.enabled` as a way to select an independent runner in 4.x.
 
-### Chọn runner tương tác
+### Selecting the interactive runner
 
-Để mở shell tương tác, giữ mặc định hoặc đặt tường minh:
+To open an interactive shell, keep the default or set it explicitly:
 
 ```yaml
 spring:
@@ -178,34 +178,34 @@ spring:
       enabled: true
 ```
 
-Khi có JLine trên classpath, ứng dụng dùng `JLineShellRunner`; nếu không, ứng dụng dùng `SystemShellRunner`. Vì vậy, dependency có ảnh hưởng đến trải nghiệm terminal dù thuộc tính `interactive.enabled` giống nhau.
+When JLine is on the classpath, the application uses `JLineShellRunner`; otherwise, it uses `SystemShellRunner`. Thus, dependencies affect the terminal experience even when the `interactive.enabled` property is the same.
 
-Nếu cần thay đổi logic khởi động trong ứng dụng Spring Boot, Spring Shell đăng ký bean `ApplicationRunner` tên `springShellApplicationRunner` để gọi runner đã cấu hình. Có thể cung cấp `ApplicationRunner` riêng cùng tên để thay thế logic mặc định. Với ứng dụng không dùng Spring Boot, có thể lấy `ShellRunner` từ application context và gọi `run(args)` sau khi cấu hình command.
+If you need to customize startup logic in a Spring Boot application, Spring Shell registers an `ApplicationRunner` bean named `springShellApplicationRunner` to invoke the configured runner. You can provide your own `ApplicationRunner` with the same name to replace the default logic. In applications not using Spring Boot, you can retrieve `ShellRunner` from the application context and call `run(args)` after configuring commands.
 
-## 5. Bảng so sánh cách chọn runner 3.x và 4.x
+## 5. Comparison table of 3.x and 4.x runner selection
 
-| Tiêu chí | Spring Shell 3.x | Spring Shell 4.x |
+| Criterion | Spring Shell 3.x | Spring Shell 4.x |
 | --- | --- | --- |
-| Số runner trong một application context | Có thể bật nhiều runner | Chỉ một `ShellRunner` được dùng |
-| Thành phần chọn runner | `ShellApplicationRunner` nhận `ApplicationArguments` và chọn runner phù hợp | `ShellRunner` được cấu hình cho ứng dụng ngay từ đầu; Boot cung cấp `ApplicationRunner` để gọi runner |
-| Mặc định interactive | 3.3.x/3.4.x tắt nếu không bật thuộc tính | Bật mặc định |
-| Mặc định non-interactive | Bật từ 3.3.x | Được chọn khi `interactive.enabled=false` |
-| Script | `ScriptShellRunner` riêng, cần `spring.shell.script.enabled=true` từ 3.3.x | Script được `NonInteractiveShellRunner` xử lý bằng đối số `@file` |
-| Chọn tương tác hay một command | Dựa vào runner được bật và runner nào nhận đầu vào | Đặt `spring.shell.interactive.enabled` trước khi khởi động |
-| Command chỉ dùng trong một chế độ | Có `InteractionMode` và metadata command tương ứng | Không còn `InteractionMode`; command dùng được ở cả hai chế độ |
-| API runner | `run(String[])` là API chính từ 3.3.x; API nhận `ApplicationArguments` cũ bị deprecated | `ShellRunner.run(String[] args)` |
+| Number of runners in an application context | Multiple runners can be enabled | Only one `ShellRunner` is used |
+| Runner selection component | `ShellApplicationRunner` receives `ApplicationArguments` and picks a matching runner | `ShellRunner` is configured for the application up front; Boot provides an `ApplicationRunner` to invoke it |
+| Interactive default | Disabled in 3.3.x/3.4.x unless the property is enabled | Enabled by default |
+| Non-interactive default | Enabled from 3.3.x | Selected when `interactive.enabled=false` |
+| Scripts | Separate `ScriptShellRunner`, requires `spring.shell.script.enabled=true` from 3.3.x | Scripts are handled by `NonInteractiveShellRunner` via the `@file` argument |
+| Choosing interactive vs. single command | Based on enabled runners and which runner claims the input | Set `spring.shell.interactive.enabled` before startup |
+| Mode-specific commands | Has `InteractionMode` and corresponding command metadata | `InteractionMode` removed; commands work in both modes |
+| Runner API | `run(String[])` is the primary API from 3.3.x; legacy `ApplicationArguments` API deprecated | `ShellRunner.run(String[] args)` |
 
-Sự thay đổi quan trọng nhất khi nâng cấp là cách lựa chọn chế độ. Trong 3.x, ứng dụng có thể bật nhiều runner và dựa vào thứ tự xử lý; trong 4.x, cấu hình `interactive.enabled` xác định runner cho toàn ứng dụng.
+The most significant change when upgrading is how the mode is chosen. In 3.x, the application could enable multiple runners and rely on processing order; in 4.x, the `interactive.enabled` configuration determines the runner for the entire application.
 
-## 6. Thay đổi về InteractionMode của command
+## 6. Changes to command InteractionMode
 
-Spring Shell 3.x cho phép giới hạn một số command theo chế độ. Với legacy annotation, `@ShellMethod` có thuộc tính `interactionMode`; enum `InteractionMode` có các giá trị:
+Spring Shell 3.x allows restricting certain commands by mode. With legacy annotations, `@ShellMethod` has an `interactionMode` attribute; the `InteractionMode` enum has the following values:
 
-- `INTERACTIVE`: command chỉ phù hợp với phiên tương tác.
-- `NONINTERACTIVE`: command chỉ phù hợp khi chạy command trực tiếp hoặc qua script.
-- `ALL`: command có thể được dùng trong cả hai chế độ.
+- `INTERACTIVE`: the command is only suitable for interactive sessions.
+- `NONINTERACTIVE`: the command is only suitable when run directly or via a script.
+- `ALL`: the command can be used in both modes.
 
-Ví dụ legacy API 3.x:
+Example using the 3.x legacy API:
 
 ```java
 import org.springframework.shell.context.InteractionMode;
@@ -217,22 +217,22 @@ public class SessionCommands {
 
     @ShellMethod(
         key = "session close",
-        value = "Đóng phiên tương tác.",
+        value = "Close the interactive session.",
         interactionMode = InteractionMode.INTERACTIVE
     )
     public void closeSession() {
-        // Kết thúc phiên terminal tương tác.
+        // End the interactive terminal session.
     }
 }
 ```
 
-Khi nâng lên Spring Shell 4.x, `InteractionMode` đã bị loại bỏ và command không còn được đánh dấu riêng cho interactive hoặc non-interactive. Tất cả command được đăng ký trong ứng dụng đều có thể được gọi trong chế độ đã chọn. Vì vậy, hãy rà soát những command phụ thuộc vào prompt, xác nhận thủ công hoặc vòng lặp phiên; chúng cần tự xử lý ngữ cảnh phù hợp hoặc được thiết kế lại cho chế độ không tương tác.
+When upgrading to Spring Shell 4.x, `InteractionMode` was removed and commands can no longer be marked separately for interactive or non-interactive mode. All commands registered in the application can be invoked in the selected mode. Therefore, review commands that rely on prompts, manual confirmations, or session loops; they must handle the context appropriately themselves or be redesigned for non-interactive mode.
 
-Ví dụ, một command cần hỏi người dùng xác nhận trước khi xóa dữ liệu có thể phù hợp với phiên tương tác nhưng không phù hợp với CI. Khi chuyển sang 4.x, hãy cung cấp option rõ ràng như `--confirm` hoặc `--dry-run` và yêu cầu giá trị tường minh khi chạy tự động, thay vì dựa vào `InteractionMode` để ẩn command khỏi một runner.
+For example, a command that asks the user for confirmation before deleting data may suit an interactive session but not CI. When migrating to 4.x, provide explicit options such as `--confirm` or `--dry-run` and require explicit values in automated runs, instead of relying on `InteractionMode` to hide the command from a runner.
 
-## 7. Cấu hình mẫu theo từng mục tiêu
+## 7. Sample configurations by target use case
 
-### 3.x: CLI ưu tiên chạy một command
+### 3.x: CLI prioritizing single-command execution
 
 ```yaml
 spring:
@@ -245,13 +245,13 @@ spring:
       enabled: false
 ```
 
-Lệnh gọi:
+Invocation command:
 
 ```bash
 java -jar app.jar report daily --date 2026-11-26
 ```
 
-### 3.x: hỗ trợ terminal và script
+### 3.x: supporting terminal and scripts
 
 ```yaml
 spring:
@@ -264,14 +264,14 @@ spring:
       enabled: true
 ```
 
-Lệnh gọi:
+Invocation commands:
 
 ```bash
 java -jar app.jar
 java -jar app.jar @commands.txt
 ```
 
-### 4.x: mặc định tương tác
+### 4.x: default interactive
 
 ```yaml
 spring:
@@ -280,13 +280,13 @@ spring:
       enabled: true
 ```
 
-Lệnh gọi:
+Invocation command:
 
 ```bash
 java -jar app.jar
 ```
 
-### 4.x: chỉ chạy command hoặc script
+### 4.x: command or script execution only
 
 ```yaml
 spring:
@@ -295,42 +295,42 @@ spring:
       enabled: false
 ```
 
-Lệnh gọi:
+Invocation commands:
 
 ```bash
 java -jar app.jar user list
 java -jar app.jar @commands.txt
 ```
 
-Khi triển khai, nên tách cấu hình theo profile hoặc theo biến môi trường. Ví dụ, profile `terminal` bật interactive, còn profile `automation` đặt `spring.shell.interactive.enabled=false`. Điều này giúp cách chạy của CI/CD không phụ thuộc vào cấu hình máy phát triển.
+During deployment, separate configuration by profile or environment variables. For example, a `terminal` profile enables interactive mode, while an `automation` profile sets `spring.shell.interactive.enabled=false`. This keeps CI/CD behavior independent of developer machine settings.
 
-## 8. Những lỗi thường gặp khi chọn runner
+## 8. Common errors when selecting runners
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Ứng dụng 3.3.x/3.4.x khởi động nhưng không hiện prompt | `InteractiveShellRunner` chưa được bật | Đặt `spring.shell.interactive.enabled=true` |
-| 3.x chạy command một lần nhưng không nhận script | `ScriptShellRunner` chưa bật | Đặt `spring.shell.script.enabled=true` |
-| Script không được nhận diện | Thiếu tiền tố `@`, sai đường dẫn hoặc runner script chưa bật | Kiểm tra đối số, đường dẫn và cấu hình script |
-| 3.x mở prompt dù muốn chạy một command | Interactive runner đang bật và cấu hình/đầu vào không chọn runner như dự kiến | Kiểm tra runner được bật và thứ tự ưu tiên; tắt interactive nếu chỉ muốn chạy tự động |
-| 4.x mở prompt dù đã truyền command | Interactive mặc định vẫn bật | Đặt `spring.shell.interactive.enabled=false` |
-| 4.x không có lịch sử hoặc completion như mong đợi | Ứng dụng đang dùng `SystemShellRunner` vì không có JLine trên classpath | Thêm `spring-shell-jline` hoặc starter phù hợp nếu cần JLine |
-| Không biên dịch được `InteractionMode` sau nâng cấp | Enum đã bị loại bỏ trong 4.x | Xóa metadata mode và thiết kế command phù hợp với chế độ chạy |
-| Không tìm thấy `spring.shell.script.enabled` trong cấu hình 4.x | Script runner riêng của 3.x không còn | Dùng `NonInteractiveShellRunner` với đối số `@file` |
+| 3.3.x/3.4.x application starts but does not show a prompt | `InteractiveShellRunner` is not enabled | Set `spring.shell.interactive.enabled=true` |
+| 3.x runs a single command but does not recognize a script | `ScriptShellRunner` is not enabled | Set `spring.shell.script.enabled=true` |
+| Script is not recognized | Missing `@` prefix, wrong path, or script runner not enabled | Check the argument, path, and script configuration |
+| 3.x opens a prompt even though a single command was intended | Interactive runner is enabled and config/input did not pick the expected runner | Check enabled runners and priority order; disable interactive if only automated runs are needed |
+| 4.x opens a prompt even though a command was passed | Interactive is still enabled by default | Set `spring.shell.interactive.enabled=false` |
+| 4.x lacks expected history or completion | Application is using `SystemShellRunner` because JLine is not on the classpath | Add `spring-shell-jline` or an appropriate starter if JLine is needed |
+| `InteractionMode` fails to compile after upgrade | The enum was removed in 4.x | Remove mode metadata and design the command to fit execution modes |
+| `spring.shell.script.enabled` not found in 4.x configuration | The separate 3.x script runner no longer exists | Use `NonInteractiveShellRunner` with the `@file` argument |
 
-## 9. Checklist trước khi triển khai
+## 9. Pre-deployment checklist
 
-- Xác nhận chính xác ứng dụng đang dùng Spring Shell 3.x hay 4.x.
-- Với 3.x, kiểm tra khác biệt mặc định giữa 3.2.x và 3.3.x trở lên.
-- Liệt kê runner cần bật và đặt các thuộc tính tương ứng rõ ràng.
-- Với 3.x, kiểm tra thứ tự ưu tiên và khả năng xử lý đầu vào của từng runner.
-- Với 4.x, chọn interactive hoặc non-interactive trước khi khởi động application context.
-- Nếu cần JLine trong 4.x, bảo đảm dependency JLine/starter có trên classpath.
-- Chuyển script sang cú pháp `@file` phù hợp với phiên bản.
-- Rà soát command có `InteractionMode` trong mã 3.x trước khi nâng cấp.
-- Kiểm thử khởi động không có đối số, có command arguments và có script file.
-- Kiểm tra hành vi khi chạy từ terminal, CI/CD và môi trường triển khai thực tế.
+- Verify whether the application uses Spring Shell 3.x or 4.x.
+- For 3.x, check the default differences between 3.2.x and 3.3.x+.
+- List the runners to enable and set the corresponding properties explicitly.
+- For 3.x, check the priority order and input-handling capability of each runner.
+- For 4.x, choose interactive or non-interactive before starting the application context.
+- If JLine is required in 4.x, ensure the JLine/starter dependency is on the classpath.
+- Convert scripts to the `@file` syntax appropriate for the version.
+- Review commands using `InteractionMode` in 3.x code before upgrading.
+- Test launching with no arguments, with command arguments, and with a script file.
+- Verify behavior when running from a terminal, CI/CD, and the actual deployment environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.3 — Execution and Shell Runners](https://docs.spring.io/spring-shell/reference/3.3/execution.html)
 - [Spring Shell 3.4 — Execution](https://docs.spring.io/spring-shell/reference/3.4/execution.html)

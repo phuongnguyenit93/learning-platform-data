@@ -1,29 +1,29 @@
-# Giao diện cơ sở generic và @NoRepositoryBean
+# Generic Base Interfaces and @NoRepositoryBean
 
-## 1. Vì sao cần một repository cơ sở của ứng dụng?
+## 1. Why Does an Application Need a Base Repository?
 
-Một ứng dụng thường có nhiều repository với những nhu cầu giống nhau:
+An application often has many repositories with similar needs:
 
-- Lưu một aggregate.
-- Đọc theo định danh.
-- Kiểm tra sự tồn tại.
-- Chuyển trường hợp không tìm thấy thành một lỗi thống nhất.
-- Giới hạn những thao tác được công khai cho tầng nghiệp vụ.
+- Saving an aggregate.
+- Reading by identifier.
+- Checking existence.
+- Converting a not-found case into a consistent error.
+- Limiting the operations exposed to the business layer.
 
-Nếu từng repository tự khai báo lại những hợp đồng đó, chữ ký và quy ước rất dễ lệch nhau. Một interface cơ sở generic giúp diễn đạt phần chung ở một nơi, rồi để repository cụ thể gắn kiểu domain và kiểu ID.
+If each repository redeclares those contracts individually, signatures and conventions easily drift apart. A generic base interface lets you express the common part in one place, then let concrete repositories bind the domain type and ID type.
 
-Trong module **SPRING_DATA_COMMONS**, đây là bước nối từ các abstraction có sẵn như `Repository`, `CrudRepository` đến cách tổ chức repository của ứng dụng. Nó cũng tạo nền cho việc mở rộng truy vấn, phân trang, projection và auditing, nhưng không tự hiện thực mọi nhu cầu theo store.
+In the **SPRING_DATA_COMMONS** module, this is the bridge from built-in abstractions like `Repository` and `CrudRepository` to how an application organizes its repositories. It also lays the groundwork for extending queries, pagination, projections, and auditing, though it does not automatically implement every store-specific need.
 
-Hai câu hỏi phải được trả lời riêng:
+Two questions must be answered separately:
 
-1. Interface nào chỉ dùng làm hợp đồng trung gian?
-2. Interface nào đại diện cho repository cụ thể cần tạo bean?
+1. Which interface is used only as an intermediate contract?
+2. Which interface represents a concrete repository that needs a bean created?
 
-`@NoRepositoryBean` giải quyết việc phân loại ở câu hỏi thứ nhất. Annotation này không cung cấp phần triển khai cho những phương thức mới.
+`@NoRepositoryBean` addresses the classification in the first question. This annotation does not provide implementations for new methods.
 
-## 2. Đọc đúng hai tham số generic
+## 2. Reading the Two Generic Parameters Correctly
 
-Một hợp đồng cơ sở có thể bắt đầu như sau:
+A base contract might start as follows:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -33,14 +33,14 @@ public interface ApplicationRepository<T, ID>
 }
 ```
 
-Đây mới là hình dạng generic, chưa phải khai báo hoàn chỉnh nên dùng để quét repository. Phần tiếp theo sẽ bổ sung annotation cần thiết và các phương thức.
+This is only the generic shape, not yet a complete declaration suitable for repository scanning. The next section adds the necessary annotation and methods.
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `T` | Kiểu aggregate hoặc domain object mà repository quản lý | `Customer`, `Product` |
-| `ID` | Kiểu định danh của domain đó | `Long`, `UUID`, `String` |
+| `T` | The aggregate or domain object type managed by the repository | `Customer`, `Product` |
+| `ID` | The identifier type of that domain | `Long`, `UUID`, `String` |
 
-Repository cụ thể sẽ đóng các tham số:
+Concrete repositories close the type parameters:
 
 ```text
 ApplicationRepository<T, ID>
@@ -54,15 +54,15 @@ ApplicationRepository<T, ID>
                ID = UUID
 ```
 
-`ID` là kiểu dữ liệu, không phải tên trường và cũng không phải giá trị định danh. Việc một domain dùng `Long` không buộc mọi domain khác phải dùng `Long`.
+`ID` is a data type, not a field name and not an identifier value. One domain using `Long` does not force every other domain to use `Long`.
 
-Kiểu ID phải khớp mapping thực tế của domain trong store. Khai báo `ApplicationRepository<Customer, String>` không tự chuyển một định danh `Long` của Customer thành String.
+The ID type must match the domain's actual mapping in the store. Declaring `ApplicationRepository<Customer, String>` does not convert a `Long` Customer identifier into a String.
 
-Các ví dụ dưới đây giả định domain đã có mapping và hạ tầng repository phù hợp. Generic và annotation của Commons không tự cấu hình kết nối hoặc tạo mapping cho kho dữ liệu.
+The examples below assume the domain already has appropriate mapping and repository infrastructure. Commons generics and annotations do not configure connections or create mappings for a data store.
 
-## 3. @NoRepositoryBean đánh dấu một hợp đồng trung gian
+## 3. @NoRepositoryBean Marks an Intermediate Contract
 
-### 3.1. Khai báo hoàn chỉnh
+### 3.1. Complete Declaration
 
 ```java
 import java.util.Optional;
@@ -82,40 +82,40 @@ public interface ApplicationRepository<T, ID>
 }
 ```
 
-Annotation thuộc package:
+The annotation belongs to package:
 
 ```java
 org.springframework.data.repository.NoRepositoryBean
 ```
 
-Khi hạ tầng Spring Data quét repository, interface này được loại khỏi danh sách ứng viên tạo repository bean độc lập.
+When Spring Data infrastructure scans repositories, this interface is excluded from the list of candidates for creating standalone repository beans.
 
-Lý do là `ApplicationRepository<T, ID>` chưa gắn với một domain cụ thể. Nó tồn tại để các interface khác kế thừa hợp đồng.
+The reason is that `ApplicationRepository<T, ID>` is not yet bound to a specific domain. It exists for other interfaces to inherit its contract.
 
-### 3.2. Annotation không làm gì?
+### 3.2. What Does the Annotation Not Do?
 
 `@NoRepositoryBean`:
 
-- Không tạo implementation của `save`, `findById` hoặc phương thức tùy chỉnh.
-- Không tự bật repository scanning.
-- Không thay thế cấu hình JPA, MongoDB hoặc store khác.
-- Không làm các repository con ngừng hoạt động.
-- Không thiết lập transaction, quyền truy cập hoặc chính sách chỉ đọc.
-- Không ngăn mọi cách đăng ký bean thủ công trong Spring container.
+- Does not generate implementations of `save`, `findById`, or custom methods.
+- Does not enable repository scanning on its own.
+- Does not replace JPA, MongoDB, or other store configuration.
+- Does not stop child repositories from working.
+- Does not configure transactions, access permissions, or read-only policies.
+- Does not prevent all manual bean registration approaches in the Spring container.
 
-Ý nghĩa của nó nằm trong quy trình phát hiện repository của Spring Data. Không nên diễn giải annotation thành một lệnh cấm toàn cục rằng “không bao giờ được có đối tượng thực hiện interface này”.
+Its meaning lies within Spring Data's repository detection process. Do not interpret the annotation as a global ban saying "there must never be an object implementing this interface."
 
-### 3.3. Vì sao phương thức chuẩn vẫn hoạt động?
+### 3.3. Why Do Standard Methods Still Work?
 
-Interface trên mở rộng marker interface `Repository`, rồi công khai một tập con các chữ ký CRUD quen thuộc.
+The interface above extends the `Repository` marker interface and then exposes a subset of familiar CRUD signatures.
 
-Với store hỗ trợ repository tương ứng, hạ tầng có thể chuyển các phương thức khớp hợp đồng chuẩn đến implementation repository của store. Ví dụ, Spring Data JPA có implementation cơ sở riêng cho các thao tác đó.
+With a store that supports the corresponding repository, the infrastructure can route methods matching standard contracts to the store's repository implementation. For example, Spring Data JPA has its own base implementation for those operations.
 
-Điều làm các phương thức hoạt động là sự phối hợp giữa chữ ký được hỗ trợ và hạ tầng repository của store. `@NoRepositoryBean` chỉ loại interface trung gian khỏi việc tạo bean riêng.
+What makes those methods work is the coordination between supported signatures and the store's repository infrastructure. `@NoRepositoryBean` merely excludes the intermediate interface from creating its own bean.
 
-## 4. Repository cụ thể gắn domain và ID
+## 4. Concrete Repositories Bind Domain and ID
 
-### 4.1. Hai repository dùng chung hợp đồng
+### 4.1. Two Repositories Sharing a Contract
 
 ```java
 import java.util.Optional;
@@ -138,29 +138,29 @@ public interface ProductRepository
 }
 ```
 
-Giả định:
+Assumptions:
 
-- `Customer` có định danh Long và thuộc tính Java `email`.
-- `Product` có định danh UUID và thuộc tính Java `sku`.
-- Store được chọn hỗ trợ các phương thức truy vấn này.
-- Cấu hình quét bao phủ hai repository cụ thể.
+- `Customer` has a `Long` identifier and a Java property `email`.
+- `Product` has a `UUID` identifier and a Java property `sku`.
+- The chosen store supports these query methods.
+- Scanning configuration covers both concrete repositories.
 
-Không gắn `@NoRepositoryBean` lên hai interface cụ thể nếu bạn muốn hạ tầng tạo bean cho chúng.
+Do not place `@NoRepositoryBean` on the two concrete interfaces if you want the infrastructure to create beans for them.
 
-Annotation ở interface cơ sở không làm toàn bộ cây repository con bị loại. Hạ tầng vẫn xem xét repository cụ thể, giải quyết generic của nó và đăng ký bean theo cấu hình store.
+The annotation on the base interface does not exclude the entire child repository subtree. The infrastructure still examines each concrete repository, resolves its generics, and registers beans according to store configuration.
 
-### 4.2. Những gì người gọi nhìn thấy
+### 4.2. What Callers See
 
-| Repository | Phương thức kế thừa | Phương thức riêng |
+| Repository | Inherited methods | Own methods |
 | --- | --- | --- |
-| CustomerRepository | `save(Customer)` theo hợp đồng generic, `findById(Long)`, `existsById(Long)` | `findByEmail(String)` |
-| ProductRepository | `save(Product)` theo hợp đồng generic, `findById(UUID)`, `existsById(UUID)` | `findBySku(String)` |
+| CustomerRepository | `save(Customer)` per generic contract, `findById(Long)`, `existsById(Long)` | `findByEmail(String)` |
+| ProductRepository | `save(Product)` per generic contract, `findById(UUID)`, `existsById(UUID)` | `findBySku(String)` |
 
-Cột phương thức kế thừa diễn tả cách sử dụng theo domain cụ thể; chữ ký thực của `save` vẫn là `<S extends T> S save(S entity)`.
+The inherited methods column describes usage for the concrete domain; the actual signature of `save` remains `<S extends T> S save(S entity)`.
 
-Bản thân `ApplicationRepository` không có `deleteById`, nên người gọi qua hợp đồng này không được cung cấp thao tác xóa. Đây là cách thiết kế API hẹp hơn thay vì kế thừa toàn bộ CRUD rồi nhắc người dùng tránh gọi một số phương thức.
+`ApplicationRepository` itself has no `deleteById`, so callers using this contract are not provided a delete operation. This is a way to design a narrower API instead of inheriting full CRUD and reminding callers to avoid certain methods.
 
-### 4.3. Inject repository cụ thể
+### 4.3. Injecting a Concrete Repository
 
 ```java
 import org.springframework.stereotype.Service;
@@ -178,22 +178,22 @@ public class CustomerService {
         return customers.findById(id)
                 .orElseThrow(
                         () -> new IllegalArgumentException(
-                                "Không tìm thấy khách hàng"
+                                "Customer not found"
                         )
                 );
     }
 }
 ```
 
-Inject theo repository cụ thể giúp biểu đạt rõ service cần làm việc với domain nào. Nếu inject một kiểu cơ sở quá rộng hoặc raw type khi có nhiều repository, việc chọn bean có thể trở nên mơ hồ.
+Injecting the concrete repository clearly expresses which domain the service works with. Injecting an overly broad base type or raw type when multiple repositories exist can make bean selection ambiguous.
 
-Spring có thể dùng thông tin generic trong nhiều tình huống phân giải dependency, nhưng không nên bỏ kiểu rồi trông chờ framework tự suy ra domain từ tên biến.
+Spring can use generic information in many dependency-resolution scenarios, but you should not omit concrete types and expect the framework to infer the domain from a variable name.
 
-## 5. Chọn kế thừa toàn bộ CRUD hay công khai một tập con
+## 5. Choosing to Extend Full CRUD or Expose a Subset
 
-### 5.1. Kế thừa toàn bộ hợp đồng
+### 5.1. Extending the Full Contract
 
-Nếu ứng dụng thật sự muốn mọi repository cơ sở có toàn bộ CRUD:
+If the application genuinely wants every base repository to have full CRUD:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -205,13 +205,13 @@ public interface FullCrudRepository<T, ID>
 }
 ```
 
-Các repository con nhận cả lưu, đọc, đếm và các thao tác xóa được hợp đồng CRUD cung cấp.
+Child repositories receive saving, reading, counting, and the delete operations provided by the CRUD contract.
 
-Cách này ngắn gọn, nhưng mọi phương thức được kế thừa đều trở thành một phần API công khai. Không thể dùng một interface con để “bỏ kế thừa” một phương thức xóa đã công khai ở interface cha.
+This is concise, but every inherited method becomes part of the public API. You cannot use a child interface to "un-inherit" a delete method already exposed on the parent interface.
 
-### 5.2. Công khai hợp đồng hẹp
+### 5.2. Exposing a Narrow Contract
 
-`ApplicationRepository` ở phần trước chỉ công khai lưu, đọc theo ID và kiểm tra tồn tại. Một biến thể chỉ phục vụ đọc có thể là:
+`ApplicationRepository` in the previous section only exposed save, lookup by ID, and existence check. A read-only variant might be:
 
 ```java
 import java.util.Optional;
@@ -229,7 +229,7 @@ public interface LookupRepository<T, ID>
 }
 ```
 
-Repository cụ thể:
+Concrete repository:
 
 ```java
 public interface ProductLookupRepository
@@ -237,87 +237,87 @@ public interface ProductLookupRepository
 }
 ```
 
-Đây là giới hạn ở hợp đồng Java, không phải cơ chế bảo mật hay bằng chứng dữ liệu tuyệt đối không thể thay đổi. Quyền ghi của tài khoản cơ sở dữ liệu, các API khác và cơ chế quản lý entity vẫn cần được thiết kế riêng.
+This is a restriction on the Java contract, not a security mechanism or proof that data is strictly immutable. Database account write privileges, other APIs, and entity management mechanics still require separate design.
 
-Ví dụ, một entity JPA được quản lý có thể bị thay đổi và được dirty checking ghi lại trong transaction phù hợp. Không có phương thức `save` trên một interface chưa đủ để vô hiệu hóa cơ chế đó.
+For example, a managed JPA entity can be mutated and persisted by dirty checking inside a suitable transaction. The absence of a `save` method on one interface is not enough to disable that mechanism.
 
-### 5.3. Cẩn thận với chữ ký generic
+### 5.3. Be Careful with Generic Signatures
 
-Khi chọn sao chép phương thức chuẩn, giữ đúng chữ ký có chủ đích:
+When copying standard methods, keep the exact intended signature:
 
 ```java
 <S extends T> S save(S entity);
 ```
 
-`S` là kiểu con của `T`, cho phép kiểu trả về giữ quan hệ với kiểu đối tượng truyền vào theo hợp đồng.
+`S` is a subtype of `T`, allowing the return type to preserve its relationship with the passed-in object type per the contract.
 
-Không tùy ý thay đổi chữ ký khi đang mở rộng một interface đã có phương thức generic cùng tên. Do type erasure và quy tắc override của Java, một khai báo có vẻ gần giống có thể gây xung đột thay vì tạo overload hợp lệ.
+Do not arbitrarily alter signatures when extending an interface that already has a generic method with the same name. Due to Java's type erasure and overriding rules, a nearly identical declaration can cause conflicts instead of forming a valid overload.
 
-Cũng không tự đổi `Optional<T> findById(ID id)` thành một kiểu trả về khác rồi mặc định store sẽ hiểu cùng một cách. Hãy dựa vào hợp đồng mà phiên bản và store thực sự hỗ trợ.
+Nor should you arbitrarily change `Optional<T> findById(ID id)` to another return type and assume the store will understand it the same way. Rely on the contract actually supported by your version and store.
 
-## 6. Thêm hành vi chung bằng default method
+## 6. Adding Shared Behavior with Default Methods
 
-Một hành vi có thể được viết hoàn toàn bằng các phương thức mà hợp đồng đã công khai thì phù hợp để cân nhắc default method.
+Behavior that can be written entirely in terms of methods already exposed by the contract is a good candidate for a default method.
 
-Ví dụ, bổ sung vào `ApplicationRepository<T, ID>`:
+For example, adding to `ApplicationRepository<T, ID>`:
 
 ```java
 default T requireById(ID id) {
     if (id == null) {
         throw new IllegalArgumentException(
-                "Định danh không được null"
+                "Identifier must not be null"
         );
     }
 
     return findById(id)
             .orElseThrow(
                     () -> new java.util.NoSuchElementException(
-                            "Không tìm thấy đối tượng"
+                            "Entity not found"
                     )
             );
 }
 ```
 
-Sau đó service có thể gọi:
+The service can then call:
 
 ```java
 Customer customer = customers.requireById(customerId);
 ```
 
-### 6.1. Điều gì được tái sử dụng?
+### 6.1. What Is Reused?
 
-- Kiểm tra đầu vào.
-- Chuyển kết quả rỗng thành loại lỗi đã thống nhất.
-- Cách ghép hành vi dựa trên `findById`.
+- Input validation.
+- Converting an empty result into a standardized error type.
+- Behavior composition built on `findById`.
 
-Default method đã có thân phương thức Java. Hạ tầng repository có thể thực thi nó mà không cần suy ra một truy vấn mới chỉ từ tên `requireById`.
+A default method already has a Java method body. The repository infrastructure can execute it without needing to derive a new query solely from the name `requireById`.
 
-Bên trong default method, lời gọi `findById` vẫn đi qua cơ chế repository tương ứng để đọc dữ liệu. Phần xử lý không tìm thấy nằm ở hợp đồng ứng dụng; phần truy cập kho dữ liệu do store thực hiện.
+Inside the default method, the `findById` call still flows through the corresponding repository mechanism to read data. Handling the not-found case belongs to the application contract; accessing the data store is performed by the store.
 
-### 6.2. Không cần existsById trước findById
+### 6.2. No Need to Call existsById Before findById
 
-Một cách viết kém phù hợp là:
+A less suitable approach is:
 
 ```text
-nếu existsById(id) là false thì báo lỗi
-sau đó gọi findById(id) để lấy đối tượng
+if existsById(id) is false then throw an error
+then call findById(id) to retrieve the object
 ```
 
-Cách này có thể tạo hai thao tác truy cập dữ liệu và vẫn không loại bỏ tình huống dữ liệu thay đổi giữa chúng.
+This can trigger two data-access operations and still does not eliminate the possibility of data changing between them.
 
-Nếu nhu cầu là lấy đối tượng hoặc báo không tìm thấy, dùng trực tiếp `findById` và xử lý `Optional` rõ ràng hơn.
+If the need is to retrieve the object or report not found, calling `findById` directly and handling `Optional` is clearer.
 
-### 6.3. Giới hạn của default method
+### 6.3. Limits of Default Methods
 
-Default method không tự cấp `EntityManager`, `MongoTemplate` hoặc driver. Nó cũng không tự tạo ranh giới transaction bao phủ mọi lời gọi mà bạn ghép bên trong.
+A default method does not inject an `EntityManager`, `MongoTemplate`, or driver. Nor does it automatically create a transaction boundary covering all calls you combine inside it.
 
-Nếu hành vi cần phối hợp nhiều aggregate, kiểm soát tồn kho, gửi sự kiện hoặc kết hợp nhiều store, hãy cân nhắc service và ranh giới transaction thích hợp.
+If the behavior needs to coordinate multiple aggregates, check inventory, publish events, or span multiple stores, consider a service and an appropriate transaction boundary.
 
-Ví dụ, “tạo đơn hàng rồi trừ tồn kho” không nên trở thành phương thức mặc định của mọi `ApplicationRepository<T, ID>` chỉ vì có thể gọi nhiều phương thức Java trong thân hàm.
+For example, "create an order and deduct inventory" should not become a default method on every `ApplicationRepository<T, ID>` simply because Java lets you call multiple methods inside a method body.
 
-## 7. Khai báo phương thức abstract mới không tạo ra implementation
+## 7. Declaring a New Abstract Method Does Not Create an Implementation
 
-Xét một thay đổi:
+Consider a change:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -331,27 +331,27 @@ public interface ArchivingRepository<T, ID>
 }
 ```
 
-Interface có `@NoRepositoryBean`, nhưng chưa có logic lưu trữ cho `archiveById`.
+The interface has `@NoRepositoryBean`, yet there is no storage logic for `archiveById`.
 
-Khi một repository cụ thể kế thừa phương thức này, hạ tầng vẫn phải tìm cách thực hiện nó. Annotation ở interface cơ sở không yêu cầu Spring Data tự hiểu “archive” là sửa một cờ, chuyển bảng hay xóa mềm.
+When a concrete repository inherits this method, the infrastructure still has to find a way to implement it. The annotation on the base interface does not instruct Spring Data to guess that "archive" means flipping a flag, moving tables, or soft-deleting.
 
-Nếu phương thức không khớp phương thức cơ sở được hỗ trợ, không có default body, không có implementation mở rộng và không có truy vấn khai báo phù hợp, hạ tầng có thể cố phân tích nó như một phương thức truy vấn rồi thất bại.
+If the method does not match a supported base method, has no default body, has no extended implementation, and has no valid declared query, the infrastructure may try to parse it as a query method and fail.
 
-Lỗi cụ thể và thời điểm xuất hiện phụ thuộc cấu hình, store và cách khởi tạo repository.
+The exact error and when it surfaces depend on configuration, store, and repository initialization.
 
-### 7.1. Chọn cơ chế theo loại hành vi
+### 7.1. Choose the Mechanism by Behavior Type
 
-| Hành vi muốn bổ sung | Cơ chế nên cân nhắc |
+| Behavior to add | Mechanism to consider |
 | --- | --- |
-| Ghép logic từ những phương thức repository đã có | Default method |
-| Tìm theo thuộc tính mà store hỗ trợ | Derived query hoặc truy vấn khai báo theo store |
-| Một nhóm truy vấn tùy chỉnh cho một số domain | Repository fragment |
-| Thay đổi hành vi nền của nhiều repository trong một store | Custom base implementation và cấu hình factory tương ứng |
-| Quy trình nghiệp vụ phối hợp nhiều thao tác hoặc aggregate | Service/domain service |
+| Composing logic from existing repository methods | Default method |
+| Querying by properties supported by the store | Derived query or store-specific declared query |
+| A group of custom queries for specific domains | Repository fragment |
+| Changing base behavior across many repositories in a store | Custom base implementation and corresponding factory configuration |
+| Business workflow coordinating multiple operations or aggregates | Service/domain service |
 
-`@NoRepositoryBean` có thể xuất hiện trên interface cơ sở của những thiết kế này, nhưng nó không thay thế cơ chế triển khai trong cột bên phải.
+`@NoRepositoryBean` can appear on the base interface in these designs, but it does not replace the implementation mechanisms in the right column.
 
-### 7.2. Ví dụ hợp đồng fragment theo domain
+### 7.2. Example of a Domain-Specific Fragment Contract
 
 ```java
 public interface CustomerStatusOperations {
@@ -371,23 +371,23 @@ public interface CustomerRepository
 }
 ```
 
-Thiết kế này nêu rõ thao tác trạng thái thuộc Customer. Vẫn phải cung cấp implementation fragment và cấu hình phát hiện phù hợp; chỉ hai interface trên chưa hoàn tất phần tùy chỉnh.
+This design makes clear that the status operation belongs to `Customer`. You must still provide the fragment implementation and appropriate detection configuration; the two interfaces alone do not complete the customization.
 
-Theo quy ước mặc định, implementation fragment có thể mang tên `CustomerStatusOperationsImpl`. Nội dung implementation phụ thuộc store và mô hình Customer.
+By default convention, the fragment implementation can be named `CustomerStatusOperationsImpl`. The implementation contents depend on the store and the `Customer` model.
 
-Không đưa `deactivateCustomer` vào base generic cho Product và mọi domain khác chỉ để giảm một lần khai báo.
+Do not put `deactivateCustomer` into a generic base for `Product` and every other domain just to save one declaration.
 
-### 7.3. Custom base implementation là một bước khác
+### 7.3. Custom Base Implementation Is a Different Step
 
-Với JPA, một custom base implementation thường mở rộng lớp cơ sở JPA phù hợp, nhận metadata entity và `EntityManager`, rồi được đăng ký qua cấu hình repository tương ứng.
+With JPA, a custom base implementation typically extends the appropriate JPA base class, receives entity metadata and `EntityManager`, and is registered via the corresponding repository configuration.
 
-Đối với MongoDB, nền triển khai và thành phần truy cập dữ liệu sẽ khác. Việc interface cơ sở nằm trong Commons không khiến một implementation dùng `EntityManager` trở thành implementation dùng chung cho mọi store.
+For MongoDB, the implementation base and data-access components differ. Having the base interface in Commons does not turn an implementation using `EntityManager` into a shared implementation for every store.
 
-Chọn hướng này khi cần thay đổi thực sự mang tính nền tảng cho nhóm repository. Không cần tạo custom factory chỉ để thêm một default method chuyển `Optional` thành exception.
+Choose this path when you genuinely need a foundational change for a group of repositories. Do not build a custom factory just to add a default method that turns an `Optional` into an exception.
 
-## 8. Phương thức truy vấn kế thừa vẫn có ràng buộc domain
+## 8. Inherited Query Methods Still Have Domain Constraints
 
-### 8.1. Một base dành cho domain có trạng thái hoạt động
+### 8.1. A Base for Domains with an Active Status
 
 ```java
 import java.util.List;
@@ -402,7 +402,7 @@ public interface ActiveRepository<T, ID>
 }
 ```
 
-Các repository cụ thể có thể dùng:
+Concrete repositories can use:
 
 ```java
 public interface CustomerRepository
@@ -416,36 +416,36 @@ public interface ProductRepository
 }
 ```
 
-Giả định cả Customer và Product đều có thuộc tính Java `active` với ý nghĩa phù hợp.
+Assume both `Customer` and `Product` have a Java property `active` with matching meaning.
 
-Compiler chỉ thấy các tham số generic. Nó không tự kiểm tra tên thuộc tính trong derived query có tồn tại trên mọi kiểu `T` hay không.
+The compiler only sees the generic parameters. It does not check whether property names in a derived query exist on every type `T`.
 
-Hạ tầng truy vấn sẽ kiểm tra thuộc tính khi xử lý repository cụ thể. Nếu Product chỉ có `enabled` mà không có `active`, kế thừa `findByActiveTrue` có thể gây lỗi.
+The query infrastructure validates properties when processing each concrete repository. If `Product` only has `enabled` and not `active`, inheriting `findByActiveTrue` can cause an error.
 
-### 8.2. @NoRepositoryBean không bỏ qua kiểm tra phương thức kế thừa
+### 8.2. @NoRepositoryBean Does Not Skip Validation of Inherited Methods
 
-Base ActiveRepository không được tạo bean riêng, nhưng các phương thức của nó vẫn thuộc hợp đồng của CustomerRepository và ProductRepository.
+The `ActiveRepository` base does not get its own bean, yet its methods remain part of the contracts of `CustomerRepository` and `ProductRepository`.
 
-Vì vậy:
+Therefore:
 
-- Không tạo bean cho base không có nghĩa bỏ qua tất cả nội dung của base.
-- Phương thức truy vấn kế thừa vẫn phải hợp lệ với domain cụ thể.
-- Điều kiện lọc chung vẫn cần được store hỗ trợ.
-- Tên thuộc tính và ý nghĩa nghiệp vụ cần nhất quán trong nhóm domain áp dụng.
+- Not creating a bean for the base does not mean ignoring everything inside the base.
+- Inherited query methods must still be valid for each concrete domain.
+- Common filter conditions must still be supported by the store.
+- Property names and business semantics must stay consistent across the applicable domain group.
 
-Nếu chỉ một số domain có `active`, dùng một nhánh base riêng cho nhóm đó thay vì thêm phương thức vào base của toàn ứng dụng.
+If only some domains have `active`, use a dedicated base branch for that group instead of adding the method to the application-wide base.
 
-### 8.3. Không để annotation auditing tạo kỳ vọng sai
+### 8.3. Do Not Let Auditing Annotations Create False Expectations
 
-Một domain có `@CreatedDate` không tự có thuộc tính `active`. Một domain có các trường auditing cũng không tự đáp ứng mọi truy vấn thời gian mà bạn muốn đưa lên base.
+A domain with `@CreatedDate` does not automatically gain an `active` property. A domain with auditing fields also does not automatically satisfy every time-based query you might want to put on a base.
 
-Nếu tạo base có phương thức `findByCreatedAtBefore`, từng domain dùng base đó phải có thuộc tính `createdAt` phù hợp, mapping đúng và store hỗ trợ truy vấn tương ứng.
+If you create a base with `findByCreatedAtBefore`, every domain using that base must have a compatible `createdAt` property, valid mapping, and store support for the corresponding query.
 
-Cấu hình auditing điền giá trị và khả năng truy vấn một thuộc tính là hai vấn đề có liên quan nhưng khác nhau.
+Auditing configuration populating values and the ability to query a property are related but distinct concerns.
 
-## 9. Nhiều tầng interface trung gian
+## 9. Multiple Layers of Intermediate Interfaces
 
-Ứng dụng có thể tổ chức theo cây năng lực:
+An application can be organized into a capability tree:
 
 ```text
 Repository<T, ID>
@@ -462,16 +462,16 @@ ApplicationRepository<T, ID>        @NoRepositoryBean
     +-- InvoiceRepository (T=Invoice, ID=Long)
 ```
 
-Trong cây này:
+In this tree:
 
-- ApplicationRepository là hợp đồng chung.
-- ActiveRepository bổ sung một yêu cầu mà chỉ nhóm domain có trạng thái hoạt động đáp ứng.
-- InvoiceRepository không bắt buộc có `active`.
-- Các interface cụ thể đóng generic và là ứng viên tạo bean nếu cấu hình phù hợp.
+- `ApplicationRepository` is the shared contract.
+- `ActiveRepository` adds a requirement met only by domains that have an active status.
+- `InvoiceRepository` is not forced to have `active`.
+- Concrete interfaces close the generics and are bean-creation candidates when configured properly.
 
-Đánh dấu rõ mỗi interface trung gian do ứng dụng định nghĩa bằng `@NoRepositoryBean`. Không dựa vào suy luận rằng một annotation ở tầng trên sẽ tự giải quyết đúng mọi tầng bên dưới.
+Explicitly annotate every application-defined intermediate interface with `@NoRepositoryBean`. Do not rely on assuming an annotation at an upper level automatically handles every level below it.
 
-Ngay cả một interface trung gian đã đóng generic cũng có thể dùng annotation nếu bạn chủ ý không muốn nó trở thành bean độc lập:
+Even an intermediate interface that has already closed its generics can carry the annotation if you intentionally do not want it to become a standalone bean:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -482,13 +482,13 @@ public interface CustomerContract
 }
 ```
 
-Annotation thể hiện vai trò của interface trong thiết kế, không chỉ là cách “sửa lỗi generic”. CustomerRepository cụ thể có thể kế thừa CustomerContract mà vẫn được tạo bean khi cấu hình đúng.
+The annotation expresses the interface's role in the design, not merely a "generics error fix." A concrete `CustomerRepository` can extend `CustomerContract` and still have a bean created when configured properly.
 
-Không tạo nhiều tầng nếu chúng chỉ đổi tên mà không bổ sung năng lực hoặc ý nghĩa. Một base ngắn, có trách nhiệm rõ ràng thường dễ dùng hơn một cây kế thừa sâu.
+Do not create multiple layers if they merely rename things without adding capability or meaning. A short base with clear responsibilities is usually easier to use than a deep inheritance hierarchy.
 
-## 10. Ghép phân trang và sắp xếp có chủ đích
+## 10. Deliberately Composing Pagination and Sorting
 
-Một base có thể kết hợp các hợp đồng:
+A base can combine contracts:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -501,15 +501,15 @@ public interface PagedApplicationRepository<T, ID>
 }
 ```
 
-Ở các dòng API từ 3.0, không nên mặc định interface phân trang/sắp xếp tự kế thừa toàn bộ CRUD. Khai báo các năng lực cần dùng một cách tường minh giúp hợp đồng dễ đọc hơn.
+In API lines from 3.0 onward, do not assume the paging/sorting interface automatically extends full CRUD. Explicitly declaring the needed capabilities makes the contract easier to read.
 
-Trong ví dụ:
+In the example:
 
-- Lưu và đọc theo ID đến từ ApplicationRepository.
-- Các thao tác phân trang/sắp xếp chuẩn đến từ PagingAndSortingRepository.
-- Các truy vấn riêng theo domain vẫn được đặt ở repository cụ thể.
+- Save and lookup by ID come from `ApplicationRepository`.
+- Standard paging/sorting operations come from `PagingAndSortingRepository`.
+- Domain-specific queries remain on concrete repositories.
 
-Chẳng hạn, ProductRepository có thể khai báo thêm:
+For example, `ProductRepository` can additionally declare:
 
 ```java
 org.springframework.data.domain.Page<Product> findByActiveTrue(
@@ -517,30 +517,30 @@ org.springframework.data.domain.Page<Product> findByActiveTrue(
 );
 ```
 
-Kiểu `Pageable` là hợp đồng mô tả yêu cầu. Store module phải hỗ trợ truy vấn và kiểu trả về đang dùng.
+`Pageable` is the contract describing the request. The store module must support the query and return type in use.
 
-Kế thừa base phân trang không tự làm mọi phương thức tùy chỉnh nhận được tham số Pageable. Bạn vẫn phải khai báo chữ ký phù hợp cho phương thức đó.
+Extending a paging base does not automatically make every custom method accept a `Pageable` parameter. You must still declare the appropriate signature for that method.
 
-Nếu cần biến thể trả về `List` thay cho `Iterable`, xem các interface tương ứng trong đúng phiên bản. Không đổi kiểu kết quả bằng cách cast mà chưa có bảo đảm từ hợp đồng.
+If you need a variant returning `List` instead of `Iterable`, check the corresponding interfaces in your exact version. Do not alter result types by casting without guarantees from the contract.
 
-## 11. Base dùng Commons và base dành riêng cho store
+## 11. Commons-Based Bases and Store-Specific Bases
 
-### 11.1. Base dùng các hợp đồng chung
+### 11.1. Base Using Common Contracts
 
-ApplicationRepository mở rộng `Repository` của Commons. Nó tránh phụ thuộc trực tiếp vào JPA hoặc MongoDB ở chữ ký cơ sở.
+`ApplicationRepository` extends Commons's `Repository`. It avoids direct dependencies on JPA or MongoDB in the base signature.
 
-Điều đó có lợi cho việc tổ chức hợp đồng, nhưng không chứng minh mọi phương thức bổ sung đều di chuyển được giữa các store. Derived query, projection và các kiểu trả về vẫn phải được đối chiếu theo khả năng của module.
+This benefits contract organization, though it does not prove every added method is portable across stores. Derived queries, projections, and return types must still be checked against the module's capabilities.
 
-Một hợp đồng chung nên tránh đưa vào:
+A shared contract should avoid introducing:
 
-- `EntityManager` hoặc kiểu truy vấn chỉ có ở JPA.
-- Tên collection hoặc API MongoDB.
-- Giả định mọi store có dirty checking.
-- Giả định mọi thao tác lưu có cùng thời điểm ghi và cùng bảo đảm transaction.
+- `EntityManager` or JPA-only query types.
+- Collection names or MongoDB APIs.
+- Assumptions that every store has dirty checking.
+- Assumptions that every save operation has identical write timing and transaction guarantees.
 
-### 11.2. Base chủ ý phụ thuộc JPA
+### 11.2. Base Intentionally Depending on JPA
 
-Nếu ứng dụng xác định nhóm repository cần đầy đủ năng lực JPA, có thể khai báo:
+If the application determines that a group of repositories needs full JPA capabilities, it can declare:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -552,42 +552,42 @@ public interface JpaApplicationRepository<T, ID>
 }
 ```
 
-Tên và hợp đồng lúc này thể hiện rõ phạm vi JPA. Các phương thức gắn với JPA không nên được mô tả như khả năng phổ quát của mọi store.
+The name and contract here clearly state the JPA scope. JPA-tied methods should not be described as universal capabilities across all stores.
 
-Trong ứng dụng có nhiều store module, cần tổ chức repository, mapping domain và phạm vi quét rõ ràng. Một base chỉ mở rộng Commons có thể chưa cung cấp đủ dấu hiệu để hạ tầng phân biệt store trong mọi trường hợp.
+In an application with multiple store modules, organize repositories, domain mappings, and scanning scopes clearly. A base extending only Commons may not provide enough signals for the infrastructure to distinguish stores in every situation.
 
-`@NoRepositoryBean` không tự quyết định repository con thuộc JPA hay MongoDB. Đó là nhiệm vụ của cấu hình và cơ chế nhận diện store tương ứng.
+`@NoRepositoryBean` does not decide whether a child repository belongs to JPA or MongoDB. That is the job of configuration and the corresponding store-detection mechanism.
 
-### 11.3. Không trộn hợp đồng blocking và reactive
+### 11.3. Do Not Mix Blocking and Reactive Contracts
 
-Nếu chọn repository reactive, thiết kế base dựa trên hợp đồng reactive và store có đường truy cập tương ứng.
+If you choose reactive repositories, design the base on reactive contracts and a store with a corresponding access path.
 
-Không đưa `Optional<T>` và phương thức đọc đồng bộ vào một base reactive rồi dùng `block()` để làm chúng có vẻ thống nhất. Hai mô hình có hợp đồng thực thi khác nhau; generic chỉ giúp tổ chức kiểu dữ liệu, không xóa khác biệt đó.
+Do not place `Optional<T>` and synchronous read methods into a reactive base and use `block()` to make them look uniform. The two models have different execution contracts; generics only help organize data types, not erase that difference.
 
-## 12. Các lỗi thường gặp và cách đọc nguyên nhân
+## 12. Common Errors and How to Read Their Causes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Hạ tầng cố xử lý interface generic như repository độc lập | Base chưa có `@NoRepositoryBean` hoặc có interface trung gian chưa được phân loại rõ | Đánh dấu đúng interface trung gian |
-| JPA báo không nhận diện được domain hoặc không phải managed type | Generic chưa đóng, sai domain hoặc mapping chưa đúng | Kiểm tra generic và entity mapping; không chỉ thêm annotation một cách máy móc |
-| Không inject được CustomerRepository | Interface cụ thể bị loại hoặc nằm ngoài phạm vi quét | Kiểm tra annotation ở concrete repository và cấu hình store |
-| Không thực thi được `archiveById` | Khai báo abstract nhưng chưa có cơ chế implementation | Chọn default, fragment, query hoặc custom base phù hợp |
-| Lỗi thuộc tính `active` trên một repository con | Phương thức truy vấn chung không hợp với domain đó | Đưa phương thức về nhánh base hoặc repository cụ thể đúng |
-| Có nhiều bean phù hợp với base type | Nhiều concrete repository cùng thực hiện interface cơ sở | Inject theo repository cụ thể hoặc dùng cách phân giải bean tường minh |
-| Method CRUD có xung đột chữ ký | Khai báo generic/return type không tuân quy tắc override | Giữ hợp đồng chuẩn hoặc thiết kế lại API |
-| Tưởng repository chỉ đọc nhưng dữ liệu vẫn thay đổi | Giới hạn interface bị nhầm với chính sách ghi toàn hệ thống | Xem transaction, dirty checking, quyền truy cập và đường ghi khác |
+| Infrastructure tries to process a generic interface as a standalone repository | Base lacks `@NoRepositoryBean` or an intermediate interface is not clearly classified | Annotate the right intermediate interfaces |
+| JPA reports unrecognized domain or not a managed type | Unclosed generics, wrong domain, or invalid mapping | Check generics and entity mapping; do not blindly add annotations |
+| Cannot inject CustomerRepository | Concrete interface was excluded or sits outside scanning scope | Check annotations on the concrete repository and store configuration |
+| Cannot execute `archiveById` | Declared abstract without an implementation mechanism | Choose an appropriate default method, fragment, query, or custom base |
+| `active` property error on one child repository | Shared query method does not match that domain | Move the method to the right base branch or concrete repository |
+| Multiple beans match the base type | Multiple concrete repositories implement the base interface | Inject by concrete repository or use explicit bean resolution |
+| CRUD method signature conflict | Generic/return type declaration violates override rules | Keep the standard contract or redesign the API |
+| Assumed repository was read-only, yet data still changed | Interface restriction was confused with system-wide write policy | Inspect transactions, dirty checking, access permissions, and other write paths |
 
-Thiếu `@NoRepositoryBean` không nhất thiết gây cùng một thông báo ở mọi store. Thậm chí interface có thể không được quét trong một cấu hình cụ thể nên lỗi chưa lộ ra.
+Missing `@NoRepositoryBean` does not necessarily produce the exact same message across all stores. An interface might not even be scanned under a specific configuration, hiding the error.
 
-Ngược lại, thông báo domain không hợp lệ không luôn do thiếu annotation. Một repository cụ thể khai báo sai kiểu domain hoặc thiếu mapping cũng có thể tạo triệu chứng gần giống.
+Conversely, an invalid-domain error is not always caused by a missing annotation. A concrete repository declaring the wrong domain type or missing mapping can produce similar symptoms.
 
-Luôn xem interface mà hạ tầng đang xử lý và nguyên nhân gốc của lỗi.
+Always inspect the exact interface the infrastructure is processing and the root cause of the error.
 
-## 13. Kiểm tra bean đúng cách
+## 13. Checking Beans Properly
 
-### 13.1. Không có bean độc lập khác với không có bean cùng kiểu cha
+### 13.1. No Standalone Bean Differs from No Bean of the Parent Type
 
-Với:
+With:
 
 ```text
 ApplicationRepository<T, ID>       @NoRepositoryBean
@@ -595,50 +595,50 @@ ApplicationRepository<T, ID>       @NoRepositoryBean
     └─ ProductRepository
 ```
 
-Điều mong đợi là:
+What is expected:
 
-- Không tạo một repository độc lập chỉ dành cho ApplicationRepository.
-- Có bean cho CustomerRepository nếu cấu hình của nó hợp lệ.
-- Có bean cho ProductRepository nếu cấu hình của nó hợp lệ.
+- No standalone repository is created just for `ApplicationRepository`.
+- A bean exists for `CustomerRepository` if its configuration is valid.
+- A bean exists for `ProductRepository` if its configuration is valid.
 
-Nhưng cả hai bean cụ thể đều là đối tượng thực hiện ApplicationRepository.
+However, both concrete beans are objects implementing `ApplicationRepository`.
 
-Do đó, thao tác:
+Therefore, calling:
 
 ```java
 context.getBeansOfType(ApplicationRepository.class);
 ```
 
-có thể trả về các repository cụ thể. Kết quả không rỗng không chứng minh `@NoRepositoryBean` thất bại.
+can return the concrete repositories. A non-empty result does not prove `@NoRepositoryBean` failed.
 
-Annotation không yêu cầu xóa quan hệ kế thừa Java của proxy.
+The annotation does not ask to strip Java inheritance relationships from the proxy.
 
-### 13.2. Không dựa hoàn toàn vào một tên bean
+### 13.2. Do Not Rely Solely on a Bean Name
 
-Theo quy ước mặc định, tên bean thường liên quan đến tên interface repository. Tuy nhiên, ứng dụng có thể cấu hình cách đặt tên khác.
+By default convention, bean names are usually related to the repository interface name. However, applications can configure different naming rules.
 
-Khi cần xác minh, xem repository interface mà bean đại diện và metadata đăng ký tương ứng, thay vì chỉ tìm một tên chuỗi rồi kết luận.
+When verifying, inspect the repository interface the bean represents and the corresponding registration metadata, rather than simply checking a string name and jumping to a conclusion.
 
-Không sửa `@NoRepositoryBean` chỉ vì một concrete bean được trả về khi tìm theo base type.
+Do not remove or alter `@NoRepositoryBean` just because a concrete bean is returned when querying by the base type.
 
-## 14. Bài thực hành: một base, hai repository cụ thể
+## 14. Hands-on Exercise: One Base, Two Concrete Repositories
 
-Các đoạn khai báo ở những phần trước minh họa những lựa chọn khác nhau. Trong bài thực hành này, chọn một cấu trúc cuối cùng cho mỗi interface, không khai báo nhiều phiên bản cùng tên.
+The snippets in previous sections illustrated different options. In this exercise, choose one final structure per interface; do not declare multiple versions with the same name.
 
-### Bước 1: chuẩn bị domain và store
+### Step 1: Prepare Domains and Store
 
-Chọn một store đã cấu hình và hai domain:
+Choose a configured store and two domains:
 
-| Domain | ID | Thuộc tính phục vụ truy vấn |
+| Domain | ID | Property for querying |
 | --- | --- | --- |
 | Customer | Long | `email` |
 | Product | UUID | `sku` |
 
-Thiết lập mapping và chiến lược định danh theo store. Nếu dùng UUID tự cấp, kiểm tra cơ chế xác định đối tượng mới; không suy rằng mọi store luôn xử lý ID đã có giá trị giống nhau.
+Set up mapping and identifier strategies per the store. If using application-assigned UUIDs, check the new-entity detection mechanism; do not assume every store handles pre-populated IDs identically.
 
-### Bước 2: khai báo ApplicationRepository
+### Step 2: Declare ApplicationRepository
 
-Dùng base công khai ba phương thức:
+Use a base exposing three methods:
 
 ```java
 <S extends T> S save(S entity);
@@ -648,68 +648,67 @@ java.util.Optional<T> findById(ID id);
 boolean existsById(ID id);
 ```
 
-Base mở rộng `Repository<T, ID>`, có `@NoRepositoryBean` và bổ sung default method `requireById` đã trình bày.
+The base extends `Repository<T, ID>`, carries `@NoRepositoryBean`, and adds the `requireById` default method shown earlier.
 
-### Bước 3: đóng generic
+### Step 3: Close Generics
 
-CustomerRepository mở rộng `ApplicationRepository<Customer, Long>` và có `findByEmail`.
+`CustomerRepository` extends `ApplicationRepository<Customer, Long>` and declares `findByEmail`.
 
-ProductRepository mở rộng `ApplicationRepository<Product, UUID>` và có `findBySku`.
+`ProductRepository` extends `ApplicationRepository<Product, UUID>` and declares `findBySku`.
 
-Không đặt `@NoRepositoryBean` lên hai interface này.
+Do not place `@NoRepositoryBean` on these two interfaces.
 
-### Bước 4: đối chiếu kết quả kỹ thuật
+### Step 4: Verify Technical Outcomes
 
-Sau khi context khởi tạo:
+After the context initializes:
 
-1. Inject được CustomerRepository và ProductRepository theo kiểu cụ thể.
-2. Lưu rồi đọc lại được từng domain qua ID đúng kiểu.
-3. `findByEmail` và `findBySku` trả dữ liệu đúng theo fixture.
-4. `requireById` trả đối tượng khi có và ném loại lỗi đã quy định khi không có.
-5. Không tạo repository độc lập cho base generic.
-6. Tìm bean theo ApplicationRepository vẫn có thể nhìn thấy các concrete repository.
+1. Both `CustomerRepository` and `ProductRepository` can be injected by their concrete types.
+2. Each domain can be saved and read back via its properly typed ID.
+3. `findByEmail` and `findBySku` return expected data matching fixtures.
+4. `requireById` returns the object when present and throws the specified error type when absent.
+5. No standalone repository is created for the generic base.
+6. Looking up beans by `ApplicationRepository` can still see the concrete repositories.
 
-Chỉ dùng một ID khác null và chưa tồn tại cho tình huống “không tìm thấy”. Trường hợp truyền null được default method xử lý theo quy ước riêng và không phải bằng chứng về truy vấn dữ liệu rỗng.
+Use only a non-null, non-existent ID for the "not found" scenario. Passing `null` is handled by the default method's own rule and is not evidence of an empty data query.
 
-### Bước 5: kiểm tra ranh giới hợp đồng
+### Step 5: Check Contract Boundaries
 
-Quan sát rằng base không khai báo thao tác xóa. Service dùng hợp đồng này không được công khai sẵn `deleteById`.
+Observe that the base declares no delete operations. Services using this contract do not get `deleteById` exposed out of the box.
 
-Tiếp theo, giải thích bằng lời điều gì sẽ thay đổi nếu base mở rộng CrudRepository: toàn bộ nhóm phương thức CRUD được kế thừa, bao gồm các thao tác xóa.
+Next, explain verbally what would change if the base extended `CrudRepository`: the entire CRUD method group would be inherited, including delete operations.
 
-Không cần thêm phương thức xóa chỉ để hoàn thành bài. Mục tiêu là nhận ra lựa chọn interface cha đã quyết định bề mặt API như thế nào.
+You do not need to add a delete method just to finish the exercise. The goal is to recognize how choosing the parent interface shapes the API surface.
 
-## 15. Các câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Vì sao base generic thường cần @NoRepositoryBean?**
+**Why does a generic base usually need @NoRepositoryBean?**
 
-Vì nó là hợp đồng trung gian, thường chưa gắn với một domain cụ thể. Annotation loại nó khỏi danh sách ứng viên tạo repository bean độc lập.
+Because it is an intermediate contract, typically not yet bound to a concrete domain. The annotation excludes it from the list of candidates for creating standalone repository beans.
 
-**Một concrete repository kế thừa base có annotation thì có bị loại theo không?**
+**If a concrete repository extends an annotated base, is it excluded too?**
 
-Không tự động chỉ vì quan hệ kế thừa đó. Concrete repository được hạ tầng xem xét theo khai báo và cấu hình của nó. Không gắn annotation lên concrete repository nếu muốn nó được tạo bean.
+Not automatically from that inheritance relationship alone. Concrete repositories are evaluated by the infrastructure according to their own declarations and configuration. Do not put the annotation on a concrete repository if you want a bean created for it.
 
-**Có thể dùng annotation để làm một phương thức abstract mới tự hoạt động không?**
+**Can the annotation be used to make a new abstract method work automatically?**
 
-Không. Phương thức vẫn cần một cơ chế thực hiện: phương thức cơ sở được hỗ trợ, derived query hợp lệ, truy vấn khai báo, default method, fragment hoặc custom implementation.
+No. The method still needs an execution mechanism: a supported base method, valid derived query, declared query, default method, fragment, or custom implementation.
 
-**Một derived query đặt trên base có được kiểm tra với domain cụ thể không?**
+**Is a derived query placed on a base validated against concrete domains?**
 
-Có. Nó trở thành một phần hợp đồng của repository con và phải hợp lệ với thuộc tính domain cũng như khả năng store.
+Yes. It becomes part of each child repository's contract and must be valid for the domain properties as well as store capabilities.
 
-**Một lookup repository không có save có bảo đảm không thể ghi dữ liệu không?**
+**Does a lookup repository without save guarantee data cannot be modified?**
 
-Không. Nó giới hạn API được công khai, còn transaction, cơ chế quản lý entity, quyền của kho dữ liệu và các đường truy cập khác là những phần riêng.
+No. It restricts the exposed API, whereas transactions, entity management mechanics, data store privileges, and other access paths are separate concerns.
 
-**Nếu getBeansOfType trả về bean thực hiện base thì annotation có sai không?**
+**If getBeansOfType returns beans implementing the base, is the annotation wrong?**
 
-Không. Concrete repository vẫn thực hiện interface cha. Điều bị loại là repository bean độc lập cho interface được đánh dấu, không phải mọi bean có thể gán cho kiểu đó.
+No. Concrete repositories still implement the parent interface. What is excluded is a standalone repository bean for the annotated interface, not every bean assignable to that type.
 
-## 16. Nguyên tắc thiết kế cần giữ
+## 16. Design Principles to Keep
 
-Một repository cơ sở tốt có hợp đồng nhỏ, kiểu generic rõ ràng và những hành vi thực sự dùng chung.
+A good base repository has a small contract, clear generic types, and behaviors that are genuinely shared.
 
-Dùng `@NoRepositoryBean` để thể hiện interface trung gian; đóng `T` và `ID` ở repository cụ thể; dùng default method cho logic ghép đơn giản; chọn fragment hoặc implementation theo store khi cần thêm cơ chế truy cập dữ liệu.
+Use `@NoRepositoryBean` to denote intermediate interfaces; close `T` and `ID` on concrete repositories; use default methods for simple composed logic; choose fragments or store-specific implementations when additional data-access mechanics are needed.
 
-Khi bổ sung derived query, phân trang, projection, metadata hoặc auditing lên một nhánh base, hãy kiểm tra rằng mọi domain trong nhánh đều đáp ứng giả định đó. Phần dùng chung nên giúp hợp đồng dễ hiểu hơn, đồng thời giữ rõ giới hạn và trách nhiệm của từng store.
-
+When adding derived queries, pagination, projections, metadata, or auditing to a base branch, verify that every domain in that branch satisfies those assumptions. Shared parts should make contracts clearer while keeping each store's limits and responsibilities explicit.

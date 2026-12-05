@@ -1,20 +1,20 @@
-# Phân biệt CSRF token với session ID và access token
+# Distinguishing CSRF Tokens from Session IDs and Access Tokens
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Cơ chế CSRF**, người học có thể:
+After this lesson in the **CSRF Mechanism** chapter, learners can:
 
-- Giải thích chính xác ba khái niệm **CSRF token**, **session ID** và **access token** theo chức năng, bên phát hành, bên sử dụng và cách truyền trong HTTP.
-- Trả lời ba câu hỏi riêng biệt: **Phiên nào đang gửi yêu cầu?**, **Yêu cầu được phép truy cập tài nguyên nào?**, và **Yêu cầu thay đổi trạng thái này có đáp ứng cơ chế phòng vệ CSRF không?**
-- Phân biệt **credential mà trình duyệt tự gửi** với giá trị do một form hoặc JavaScript **chủ động gửi**; hiểu vì sao vị trí lưu/truyền token ảnh hưởng đến nguy cơ CSRF.
-- Phân tích các trường hợp access token dạng JWT nằm trong cookie, access token trong header `Authorization`, session cookie và CSRF token trong form/header.
-- Không nhầm CSRF token với **cookie xác thực**, token làm mới (`refresh token`), `OAuth state`, hoặc token chống gửi trùng.
-- Áp dụng đúng khái niệm khi cấu hình Spring Security **Servlet** và **Reactive/WebFlux** và khi giải thích kết quả kiểm thử `401`/`403`.
-- Nhận biết các lỗi thiết kế như dùng session ID làm CSRF token, dùng access token làm CSRF token, đưa secret vào URL hoặc vô hiệu hóa CSRF chỉ vì API được gọi là “JWT/stateless”.
+- Accurately explain the three concepts—**CSRF token**, **session ID**, and **access token**—by function, issuer, consumer, and HTTP transport.
+- Answer three distinct questions: **Which session is sending the request?**, **Which resources is the request authorized to access?**, and **Does this state-changing request satisfy CSRF protection?**
+- Distinguish **browser-automatically-sent credentials** from values **actively sent** by a form or JavaScript, and understand how token storage/transport impacts CSRF risk.
+- Analyze scenarios involving JWT access tokens in cookies, access tokens in the `Authorization` header, session cookies, and CSRF tokens in forms/headers.
+- Avoid confusing CSRF tokens with **authentication cookies**, `refresh token`s, `OAuth state`, or anti-duplicate-submission tokens.
+- Apply these concepts accurately when configuring Spring Security **Servlet** and **Reactive/WebFlux**, and when interpreting `401`/`403` test results.
+- Recognize design flaws such as using session IDs as CSRF tokens, using access tokens as CSRF tokens, placing secrets in URLs, or disabling CSRF merely because an API is called "JWT/stateless".
 
-## 1. Ba loại token, ba câu hỏi bảo mật
+## 1. Three Token Types, Three Security Questions
 
-Giả sử một ứng dụng có endpoint cập nhật địa chỉ giao hàng:
+Suppose an application exposes an endpoint to update a shipping address:
 
 ~~~http
 POST /account/shipping-address HTTP/1.1
@@ -25,9 +25,9 @@ Content-Type: application/x-www-form-urlencoded
 city=HaNoi
 ~~~
 
-**Session ID** như `SID_A` giúp server tra một phiên đã đăng nhập, chẳng hạn người dùng Alice. Từ phiên này, máy chủ có thể tìm được thông tin về tài khoản, quyền và dữ liệu của phiên.
+A **Session ID** like `SID_A` helps the server look up a logged-in session, such as Alice's. From this session, the server retrieves account details, permissions, and session data.
 
-Trong một kiến trúc khác, API có thể yêu cầu **access token**:
+In another architecture, an API may require an **access token**:
 
 ~~~http
 PATCH /api/account/shipping-address HTTP/1.1
@@ -38,58 +38,58 @@ Content-Type: application/json
 {"city":"HaNoi"}
 ~~~
 
-Access token là credential mà tài nguyên/API kiểm tra để quyết định có thể xử lý request dưới phạm vi quyền nào. Đối với OAuth 2.0, nó đại diện cho quyền truy cập đã được cấp cho một client theo các scope/claim và chính sách của resource server. Trong triển khai riêng, ứng dụng cũng có thể gọi token dùng cho API của mình là access token.
+An access token is a credential checked by a resource/API to decide under which scope of authority a request may be processed. In OAuth 2.0, it represents access delegated to a client according to scopes/claims and the resource server's policies. In custom implementations, applications may likewise refer to their API token as an access token.
 
-Cả hai trường hợp vẫn chưa trực tiếp giải đáp: **một request làm thay đổi trạng thái có được trang ứng dụng hợp lệ khởi tạo theo cơ chế chống CSRF hay không?** Nếu trình duyệt có thể tự gửi cookie xác thực trên request do website khác kích hoạt, máy chủ có thể nhận diện đúng người dùng mà vẫn xử lý thao tác giả mạo.
+Neither case directly answers: **was a state-changing request initiated by a legitimate application page in accordance with CSRF defense?** If the browser can automatically send authentication cookies on a request triggered by another website, the server can identify the right user while still processing a forged action.
 
-**CSRF token** là giá trị bổ sung để kiểm tra tính hợp lệ của những request như vậy. Nó được client hợp lệ gửi qua **trường form hoặc HTTP header** và được server kiểm chứng theo token dự kiến/ngữ cảnh phù hợp.
+A **CSRF token** is an additional value used to verify the legitimacy of such requests. It is sent by a legitimate client via a **form field or HTTP header** and verified by the server against the expected token/context.
 
-> **Ba vai trò không hoán đổi được:** Session ID nhận diện **phiên**; access token cấp/đại diện **quyền gọi API**; CSRF token hỗ trợ xác minh **nguồn hợp lệ của request thay đổi trạng thái** khi trình duyệt tự gửi credential.
+> **Three non-interchangeable roles:** A session ID identifies a **session**; an access token grants/represents **authority to call an API**; a CSRF token helps verify **the legitimate source of a state-changing request** when the browser automatically sends credentials.
 
-CSRF token không chứng minh tuyệt đối “người dùng đã bấm nút”. Nó ngăn một mô hình tấn công cụ thể: trang bên ngoài có thể khiến browser phát request nhưng thường không đọc được token mà ứng dụng phát hành trong origin tin cậy. Nếu có XSS chạy ngay tại origin đích, kẻ tấn công có thể đọc/sử dụng token.
+A CSRF token does not constitute absolute proof that "the user clicked the button". It mitigates a specific attack model: an external page can cause a browser to issue a request, yet ordinarily cannot read tokens issued by the application within a trusted origin. If XSS executes inside the target origin, an attacker can read and use the token.
 
 ~~~mermaid
 flowchart LR
-    B[Trình duyệt / HTTP client] -->|Cookie session ID| S[Tra phiên người dùng]
-    B -->|Authorization Bearer access token| A[Kiểm tra quyền truy cập API]
-    B -->|Form hoặc header CSRF token| C[Kiểm chứng CSRF token]
-    S --> D[Kiểm tra bảo mật và xử lý yêu cầu]
+    B[Browser / HTTP client] -->|Cookie session ID| S[Look up user session]
+    B -->|Authorization Bearer access token| A[Check API access permissions]
+    B -->|Form or header CSRF token| C[Verify CSRF token]
+    S --> D[Security checks and request processing]
     A --> D
     C --> D
 ~~~
 
-Sơ đồ biểu diễn **ba chức năng**, không có nghĩa mỗi request bắt buộc sử dụng đồng thời cả ba loại token. Một ứng dụng session-based thường dùng session ID và CSRF token; một API bearer-only có thể không sử dụng session cookie.
+The diagram illustrates **three functions**; it does not mean every request must simultaneously use all three token types. A session-based app typically uses session IDs and CSRF tokens; a bearer-only API may not use session cookies at all.
 
-## 2. Bảng so sánh tổng quát
+## 2. General Comparison Table
 
-| Tiêu chí | Session ID | Access token | CSRF token |
+| Criterion | Session ID | Access Token | CSRF Token |
 |---|---|---|---|
-| **Mục đích chính** | Tra cứu hoặc định danh phiên người dùng/ứng dụng | Chứng minh quyền truy cập API/tài nguyên theo mô hình xác thực/ủy quyền | Kiểm tra request thay đổi trạng thái có mang giá trị do luồng hợp lệ cung cấp |
-| **Bên phát hành** | Hệ thống quản lý phiên | Authorization server hoặc hệ thống phát credential cho API | Ứng dụng/cơ chế bảo vệ CSRF |
-| **Bên kiểm tra** | Session infrastructure, authentication/security context | Resource server hoặc tầng xác thực token | CSRF filter/repository/request handler |
-| **Quan hệ với người dùng** | Gắn với **một phiên**, thường chứa ngữ cảnh đã xác thực | Có thể đại diện người dùng, client, hoặc quyền ủy quyền; tùy luồng | Thường gắn với **phiên/ngữ cảnh** cần bảo vệ, hoặc được xác minh theo chính sách cookie/token |
-| **Hình thức điển hình** | Chuỗi khó đoán, ví dụ cookie `JSESSIONID`/`SESSION` | Chuỗi opaque hoặc JWT; không bắt buộc là JWT | Chuỗi ngẫu nhiên, có thể được mask hoặc ký tùy mô hình |
-| **Cách gửi thường gặp** | Cookie do browser tự đính kèm | Header `Authorization: Bearer ...`; cũng có ứng dụng đặt trong cookie | Hidden field `_csrf` hoặc header `X-CSRF-TOKEN`/`X-XSRF-TOKEN` |
-| **Bí mật cần bảo vệ?** | **Có, rất nhạy cảm** vì nắm được SID hợp lệ có thể chiếm phiên | **Có, rất nhạy cảm** vì ai cầm bearer token hợp lệ có thể dùng quyền của nó | **Có**, để không bị trang ngoài lấy/đoán; nhưng không phải credential đăng nhập độc lập |
-| **Hết hạn/vô hiệu hóa** | Theo vòng đời phiên; thay session ID, logout, timeout | Theo `exp`/thời hạn, thu hồi, chính sách phát hành và kiểm chứng | Theo vòng đời repository/phiên và các sự kiện như đăng nhập, đăng xuất, thay token |
-| **Có tự chống CSRF?** | **Không** | **Không theo bản chất token**; cách vận chuyển có thể khiến CSRF khó/khả thi | Là thành phần **trực tiếp của cơ chế chống CSRF** |
-| **Có thay thế xác thực/phân quyền?** | Có thể tham gia nhận diện ngữ cảnh xác thực; bản thân chuỗi không phải kiểm tra quyền nghiệp vụ | Là credential dùng khi kiểm tra xác thực/phạm vi quyền của API | **Không** |
+| **Primary purpose** | Look up or identify a user/application session | Prove permission to access an API/resource under an auth/authorization model | Verify a state-changing request carries a value supplied by a legitimate flow |
+| **Issuer** | Session management system | Authorization server or API credential issuer | Application/CSRF defense mechanism |
+| **Verifier** | Session infrastructure, authentication/security context | Resource server or token authentication layer | CSRF filter/repository/request handler |
+| **Relationship to user** | Tied to **a session**, usually holding authenticated context | Can represent a user, client, or delegated authority depending on flow | Usually tied to the protected **session/context**, or verified via cookie/token policy |
+| **Typical format** | Unpredictable string, e.g. `JSESSIONID`/`SESSION` cookie | Opaque string or JWT; not necessarily JWT | Random string, optionally masked or signed depending on model |
+| **Common transport** | Browser-auto-attached cookie | `Authorization: Bearer ...` header; some apps place it in a cookie | `_csrf` hidden field or `X-CSRF-TOKEN`/`X-XSRF-TOKEN` header |
+| **Secret needing protection?** | **Yes, highly sensitive** because holding a valid SID allows session hijacking | **Yes, highly sensitive** because anyone holding a valid bearer token wields its permissions | **Yes**, to keep off-origin sites from reading/guessing it; not an independent login credential |
+| **Expiration/invalidation** | Session lifecycle; session ID rotation, logout, timeout | `exp`/lifetime, revocation, issuance and verification policies | Repository/session lifecycle and events like login, logout, token rotation |
+| **Prevents CSRF on its own?** | **No** | **Not by token nature alone**; transport method affects CSRF feasibility | **Directly part of CSRF defense** |
+| **Replaces auth/authorization?** | Helps identify authentication context; the string itself is not a business permission check | Credential checked during API authentication/scope evaluation | **No** |
 
-Một chuỗi có thể đều được gọi là “token”, nhưng **tên gọi không quyết định công dụng**. Phải xác định rõ nó được phát ra từ đâu, được client gửi bằng cách nào, server kiểm chứng điều gì và quyền nào được cấp sau khi kiểm chứng.
+Strings may all be called "tokens", yet **naming does not determine function**. You must clearly identify where each is issued, how the client sends it, what the server validates, and what authority is granted upon validation.
 
-## 3. Session ID: khóa tra cứu phiên, không phải token CSRF
+## 3. Session ID: A Session Lookup Key, Not a CSRF Token
 
-### 3.1. Session ID hoạt động như thế nào?
+### 3.1. How Does a Session ID Work?
 
-Với một ứng dụng server-rendered sử dụng Spring MVC và servlet session, quá trình thường gồm:
+In a server-rendered application using Spring MVC and servlet sessions, the typical sequence is:
 
-1. Browser gửi thông tin đăng nhập đến ứng dụng.
-2. Sau khi xác thực, ứng dụng duy trì ngữ cảnh của người dùng trong cơ chế quản lý phiên.
-3. Browser được gắn session cookie, thường là `JSESSIONID` ở Servlet container, tùy cấu hình.
-4. Ở request sau, browser **tự chọn và gửi cookie** nếu hostname, đường dẫn, giao thức và chính sách cookie phù hợp.
-5. Server dùng session ID để tìm session, rồi tra thông tin xác thực/quyền theo cơ chế Spring Security đang dùng.
+1. The browser submits login credentials to the application.
+2. After authentication, the application maintains the user's context in session management.
+3. The browser receives a session cookie, typically `JSESSIONID` in a Servlet container depending on configuration.
+4. On subsequent requests, the browser **automatically selects and sends the cookie** if hostname, path, protocol, and cookie policies match.
+5. The server uses the session ID to locate the session and look up authentication/authority info per Spring Security configuration.
 
-Minh họa:
+Illustration:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -102,13 +102,13 @@ Host: app.example.com
 Cookie: JSESSIONID=sid-random-opaque
 ~~~
 
-`Secure` giới hạn truyền cookie trên kết nối an toàn phù hợp; `HttpOnly` ngăn JavaScript thông thường đọc cookie bằng `document.cookie`; `SameSite` hạn chế một số ngữ cảnh cross-site. **Các thuộc tính này không biến session cookie thành CSRF token.**
+`Secure` limits cookie transmission to appropriate secure connections; `HttpOnly` prevents ordinary JavaScript from reading the cookie via `document.cookie`; `SameSite` restricts certain cross-site contexts. **These attributes do not turn a session cookie into a CSRF token.**
 
-### 3.2. Vì sao session ID không chứng minh ý định gửi request?
+### 3.2. Why Doesn't a Session ID Prove Request Intent?
 
-Một website ngoài có thể gây ra request đến ứng dụng bằng HTML form, liên kết hoặc điều hướng. Browser vẫn có thể tự gửi session cookie đến ứng dụng đích **nếu chính sách cookie cho phép request đó**. Website ngoài không cần biết chuỗi session ID để tạo request mang session của nạn nhân.
+An external website can trigger a request to the application via an HTML form, link, or navigation. The browser can still automatically send the session cookie to the target application **if cookie policies allow that request**. The external website does not need to know the session ID string to trigger a request carrying the victim's session.
 
-Một ví dụ kịch bản phụ thuộc điều kiện cookie:
+An example scenario depending on cookie conditions:
 
 ~~~html
 <form method="post" action="https://app.example.com/profile/email">
@@ -119,44 +119,44 @@ Một ví dụ kịch bản phụ thuộc điều kiện cookie:
 </script>
 ~~~
 
-Nếu request mang session cookie và server không yêu cầu CSRF token, thao tác đổi email có thể bị thực hiện dưới danh tính nạn nhân.
+If the request carries the session cookie and the server requires no CSRF token, the email change can execute under the victim's identity.
 
-Lưu ý: cookie `SameSite=Lax` thường **không** được gửi trong cross-site form POST. Không thể khẳng định mọi form từ website khác đều khai thác được. Muốn xác nhận cần xem cookie thực sự có mặt trong request, endpoint có chấp nhận request đó và server có kiểm tra CSRF hay không. Các trường hợp `SameSite=None; Secure`, request same-site cross-origin hoặc các ngoại lệ/chính sách trình duyệt khác cần được đánh giá riêng.
+Note: `SameSite=Lax` cookies are usually **not** sent in cross-site form POSTs. You cannot claim every off-site form is exploitable. To confirm, inspect whether the cookie is actually present in the request, whether the endpoint accepts it, and whether the server checks CSRF. Cases with `SameSite=None; Secure`, same-site cross-origin requests, or browser exceptions/policies must be evaluated individually.
 
-### 3.3. Dùng session ID làm CSRF token có an toàn không?
+### 3.3. Is Using the Session ID as a CSRF Token Safe?
 
-**Không nên.** Có hai vấn đề độc lập:
+**It should not be done.** There are two independent issues:
 
-- **Chuyển một credential xác thực sang vị trí dễ lộ:** Nếu server render `JSESSIONID` vào hidden field, HTML/DOM và các cơ chế ghi nhận request có thể làm lộ session ID. Kẻ tấn công lấy được session ID có thể trực tiếp chiếm quyền phiên nếu không có bảo vệ bổ sung.
-- **Không tách biệt mục đích và vòng đời:** Session ID là credential để xác thực phiên; CSRF token cần một cơ chế phát hành/kiểm chứng chuyên dụng. Trộn chúng làm khó cô lập bí mật, luân phiên giá trị và chẩn đoán sự cố.
+- **Moving an authentication credential to an exposed location:** If the server renders `JSESSIONID` into a hidden field, HTML/DOM and request-recording mechanisms can leak the session ID. An attacker who obtains the session ID can directly hijack the session unless extra protections exist.
+- **Failing to separate purpose and lifecycle:** A session ID is an authentication credential for the session; a CSRF token needs a dedicated issuance/verification mechanism. Mixing them makes secret isolation, rotation, and incident diagnosis difficult.
 
-Ví dụ **không được áp dụng**:
+Example **never to apply**:
 
 ~~~html
-<!-- Thiết kế sai: làm lộ session ID như một CSRF token -->
+<!-- Flawed design: exposes session ID as a CSRF token -->
 <input type="hidden" name="_csrf" value="JSESSIONID_VALUE">
 ~~~
 
-Một CSRF token theo session nên được sinh **độc lập và khó đoán**, lưu gắn với session phía server, rồi đưa một biểu diễn của token vào form/header. Không được lấy session ID thô làm giá trị được public cho form.
+A session-bound CSRF token should be **generated independently and unpredictably**, stored bound to the server session, and exposed via a token representation in forms/headers. Never take the raw session ID as a public form value.
 
-### 3.4. Session fixation khác CSRF
+### 3.4. Session Fixation Differs from CSRF
 
-**Session fixation** là tình huống kẻ tấn công khiến nạn nhân sử dụng một định danh phiên mà attacker đã biết/kiểm soát; sau khi nạn nhân đăng nhập, kẻ tấn công có thể lợi dụng phiên đó trong một số cấu hình yếu. Phòng vệ thường liên quan đến **đổi session ID khi xác thực**, tránh nhận session ID không đáng tin cậy và quản lý cookie/session đúng cách.
+**Session fixation** occurs when an attacker causes a victim to use a session identifier already known/controlled by the attacker; once the victim logs in, the attacker can exploit that session in certain weak configurations. Defense generally involves **rotating the session ID upon authentication**, rejecting untrusted session IDs, and proper cookie/session management.
 
-**CSRF** lợi dụng việc browser tự gửi credential cho một request không được người dùng chủ động tạo từ ứng dụng. Đổi session ID khi đăng nhập là cần thiết cho một số mối đe dọa, nhưng **không thay thế CSRF token** trên các request thay đổi trạng thái.
+**CSRF** exploits the browser automatically sending credentials on a request not actively initiated by the user from the application. Rotating the session ID at login is essential for other threats, yet **does not replace CSRF tokens** on state-changing requests.
 
-## 4. Access token: credential cho API, không mặc nhiên là CSRF token
+## 4. Access Token: An API Credential, Not Inherently a CSRF Token
 
-### 4.1. Access token không bắt buộc là JWT
+### 4.1. Access Tokens Are Not Necessarily JWTs
 
-Một access token có thể có dạng:
+An access token can take the form of:
 
-- **Opaque token:** Chuỗi không cần mang dữ liệu có thể đọc/giải mã từ phía client; resource server xác minh theo cơ chế phù hợp (chẳng hạn introspection).
-- **JWT access token:** Token có cấu trúc JSON Web Token và được ký, chứa các claim như `iss`, `aud`, `exp`, `scope`/`scp` tùy hệ thống.
+- **Opaque token:** A string that need not carry client-readable/decodable data; the resource server verifies it via an appropriate mechanism (such as introspection).
+- **JWT access token:** A signed JSON Web Token structure containing claims like `iss`, `aud`, `exp`, `scope`/`scp` depending on the system.
 
-Cả hai đều là **credential cho API**. Chữ ký JWT (nếu có) chỉ cho phép bên kiểm chứng xác định tính toàn vẹn/nguồn phát hành và các điều kiện claim; nó **không tự đảm bảo request HTTP không bị CSRF**.
+Both are **API credentials**. A JWT signature (if present) only lets the verifier confirm integrity/issuer and claim constraints; it **does not inherently guarantee an HTTP request is immune to CSRF**.
 
-Ví dụ token được gửi qua header:
+Example token sent via header:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -164,11 +164,11 @@ Host: api.example.com
 Authorization: Bearer ACCESS_TOKEN_VALUE
 ~~~
 
-Resource server kiểm tra token theo cấu hình rồi xác định quyền truy cập. Token có thể đại diện cho một người dùng, một service/client hoặc một phiên ủy quyền; không nhất thiết mọi access token đều gắn với một browser session.
+The resource server validates the token per configuration and determines access rights. The token may represent a user, a service/client, or a delegated grant; not every access token is tied to a browser session.
 
-### 4.2. Điểm mấu chốt: ai đặt access token vào HTTP request?
+### 4.2. Key Point: Who Places the Access Token into the HTTP Request?
 
-**Trường hợp A — client chủ động gắn Bearer header:**
+**Case A — client explicitly attaches the Bearer header:**
 
 ~~~javascript
 const accessToken = getAccessTokenFromTrustedClientState();
@@ -183,18 +183,18 @@ await fetch("/api/orders", {
 });
 ~~~
 
-Trong mô hình này, browser **không tự gắn** access token của ứng dụng vào mọi form/điều hướng; chính mã client hợp lệ thêm header `Authorization`. Một website ngoài thường không có token để làm như vậy, và form HTML không tự tạo header bearer.
+In this model, the browser **does not automatically attach** the application's access token to every form/navigation; legitimate client code explicitly adds the `Authorization` header. An external website ordinarily lacks the token to do so, and HTML forms cannot auto-generate bearer headers.
 
-**Kết luận có điều kiện:** Nếu API **chỉ** chấp nhận credential này, không có cookie/session/Basic hoặc credential tự gửi nào khác được chấp nhận, nguy cơ **CSRF truyền thống dựa trên credential tự gửi** thường thấp hơn. Tuy nhiên vẫn phải bảo vệ khỏi XSS, đánh cắp bearer token, CORS cấu hình sai, cấp quyền quá rộng và các đường xác thực khác.
+**Conditional conclusion:** If the API **only** accepts this credential, with no cookie/session/Basic or other automatically sent credential accepted, the risk of **traditional CSRF based on automatic credentials** is typically lower. Nevertheless, you must still guard against XSS, bearer token theft, misconfigured CORS, overly broad permissions, and alternate authentication paths.
 
-**Trường hợp B — cùng access token nhưng được đặt trong cookie:**
+**Case B — the same access token placed inside a cookie:**
 
 ~~~http
 HTTP/1.1 200 OK
 Set-Cookie: ACCESS_TOKEN=jwt-or-opaque-value; Path=/; Secure; HttpOnly; SameSite=None
 ~~~
 
-Nếu API kiểm tra cookie `ACCESS_TOKEN` làm credential, trình duyệt có thể **tự gửi cookie** trên request đủ điều kiện. Khi đó một trang ngoài có thể kích hoạt request mang credential, ngay cả khi token bên trong cookie là JWT hợp lệ được ký.
+If the API inspects the `ACCESS_TOKEN` cookie as a credential, the browser can **automatically send the cookie** on qualifying requests. An external page can then trigger an authenticated request even though the token inside the cookie is a validly signed JWT.
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -205,65 +205,65 @@ Content-Type: application/x-www-form-urlencoded
 productId=P123&quantity=1
 ~~~
 
-Khi cookie được gửi và endpoint chấp nhận request đơn giản có tác động, **nguy cơ CSRF vẫn tồn tại nếu không có bảo vệ thích hợp**. `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn browser tự gửi nó.
+When the cookie is sent and the endpoint accepts impactful simple requests, **CSRF risk remains unless proper protection is in place**. `HttpOnly` prevents JavaScript from reading the cookie, not the browser from automatically sending it.
 
-> **Không kết luận “API dùng JWT là không cần CSRF”.** Hỏi chính xác: *Token được browser tự gửi bằng cookie hay được mã client chủ động thêm vào header? Backend chấp nhận những đường xác thực nào?*
+> **Do not conclude "An API using JWT needs no CSRF."** Ask specifically: *Is the token sent automatically by the browser in a cookie, or added explicitly by client code in a header? Which authentication paths does the backend accept?*
 
-### 4.3. “Stateless” không đồng nghĩa “CSRF-free”
+### 4.3. "Stateless" Does Not Mean "CSRF-Free"
 
-Một ứng dụng có thể không lưu `HttpSession`, chỉ kiểm chứng chữ ký JWT từ cookie và gọi kiến trúc đó là **stateless**. Điều này mô tả **cách server quản lý trạng thái xác thực**, không thay đổi việc browser tự đính kèm cookie.
+An application may avoid storing `HttpSession`, simply verify JWT signatures from a cookie, and call that architecture **stateless**. That describes **how the server manages authentication state**—it does not change the browser's automatic cookie attachment.
 
-| Kiến trúc | Credential thực tế | Cần đánh giá CSRF? |
+| Architecture | Actual Credential | Needs CSRF Assessment? |
 |---|---|---|
-| Spring MVC dùng session cookie | `JSESSIONID` gửi tự động | **Có**, nhất là request thay đổi trạng thái |
-| WebFlux dùng WebSession cookie | `SESSION` hoặc cookie theo cấu hình gửi tự động | **Có** |
-| REST API kiểm chứng JWT từ cookie | Cookie chứa access token gửi tự động | **Có** |
-| REST API chỉ nhận bearer token trong `Authorization` do client gắn | Không có credential browser tự gửi | **Thường không chịu CSRF kiểu cookie**, sau khi xác minh mọi đường xác thực |
-| API chấp nhận đồng thời `Authorization` và cookie | Ít nhất một đường xác thực tự gửi | **Có**, đối với đường dùng cookie |
-| API dùng HTTP Basic được browser lưu/tự gắn | Browser có thể tự mang credential | **Cần đánh giá** theo hành vi browser và server |
+| Spring MVC using session cookies | `JSESSIONID` sent automatically | **Yes**, especially for state-changing requests |
+| WebFlux using WebSession cookies | `SESSION` or configured cookie sent automatically | **Yes** |
+| REST API verifying JWT from a cookie | Cookie containing access token sent automatically | **Yes** |
+| REST API accepting only client-attached `Authorization` bearer tokens | No browser-auto-sent credential | **Typically not subject to cookie-style CSRF**, after verifying all auth paths |
+| API accepting both `Authorization` and cookies | At least one auto-sent auth path | **Yes**, for the cookie-based path |
+| API using browser-cached/auto-sent HTTP Basic | Browser may attach credentials automatically | **Needs assessment** based on browser and server behavior |
 
-Khả năng **không** bị CSRF truyền thống trong kiến trúc bearer-header **không có nghĩa nên dùng localStorage làm nơi lưu access token**. Token có thể bị lấy qua XSS nếu được lưu ở nơi script truy cập. Lựa chọn kiến trúc phải cân nhắc đồng thời CSRF, XSS, quản lý phiên, thời hạn và cách thu hồi token.
+Freedom from traditional cookie-style CSRF in a bearer-header architecture **does not imply you should store access tokens in `localStorage`**. Tokens can be stolen via XSS if stored where scripts can read them. Architectural decisions must weigh CSRF, XSS, session management, lifetimes, and revocation together.
 
-### 4.4. Resource server vẫn phải kiểm chứng access token
+### 4.4. The Resource Server Must Still Validate the Access Token
 
-Dù lựa chọn chống CSRF như thế nào, resource server vẫn cần kiểm tra access token: nguồn phát hành, chữ ký/khả năng xác minh, thời hạn, audience, scope/authority, chính sách quyền và trạng thái thu hồi nếu áp dụng.
+Regardless of CSRF choices, the resource server must still validate access tokens: issuer, signature/verifiability, expiration, audience, scopes/authorities, permission policies, and revocation state where applicable.
 
-CSRF token **không** thể thay các kiểm tra này. Một request có CSRF token hợp lệ nhưng không có access token được API yêu cầu vẫn không có quyền truy cập. Ngược lại, access token hợp lệ gửi trong cookie vẫn không thay CSRF token ở mô hình dựa trên cookie.
+CSRF tokens **cannot** substitute for these checks. A request with a valid CSRF token yet lacking a required API access token still lacks access rights. Conversely, a valid access token in a cookie still does not replace a CSRF token in cookie-based models.
 
-## 5. CSRF token: bằng chứng bổ sung cho request thay đổi trạng thái
+## 5. CSRF Token: Supplementary Proof for State-Changing Requests
 
-### 5.1. Cơ chế đồng bộ theo phiên
+### 5.1. Session-Synchronized Mechanism
 
-Một cơ chế phổ biến là **Synchronizer Token Pattern**:
+A common approach is the **Synchronizer Token Pattern**:
 
-1. Ứng dụng phát một token ngẫu nhiên độc lập với session ID.
-2. Server lưu token kỳ vọng trong `HttpSession` hoặc `WebSession`.
-3. Trang hợp lệ lấy biểu diễn token qua HTML hoặc một kênh phù hợp.
-4. Khi gửi `POST`, `PUT`, `PATCH`, `DELETE`, client chủ động đưa token vào form parameter hoặc header.
-5. Spring Security so token gửi lên với expected token của **đúng phiên request** và từ chối nếu thiếu/sai.
+1. The application issues a random token independent of the session ID.
+2. The server stores the expected token in `HttpSession` or `WebSession`.
+3. Legitimate pages receive a token representation via HTML or an appropriate channel.
+4. When sending `POST`, `PUT`, `PATCH`, or `DELETE`, the client actively puts the token into a form parameter or header.
+5. Spring Security compares the submitted token against the expected token of **the request's exact session** and rejects missing/wrong ones.
 
-Minh họa:
+Illustration:
 
 ~~~text
 Session A:
-    sessionId = SID_A      <-- credential xác thực/tra phiên (browser gửi cookie)
+    sessionId = SID_A      <-- auth/session lookup credential (browser sends cookie)
     principal = Alice
-    csrfToken = CSRF_A     <-- token kỳ vọng lưu phía server
+    csrfToken = CSRF_A     <-- expected token stored server-side
 
-GET /profile/edit (dùng SID_A)
-    Trả HTML form chứa CSRF_A hoặc dạng masked của CSRF_A
+GET /profile/edit (using SID_A)
+    Returns HTML form containing CSRF_A or a masked form of CSRF_A
 
-POST /profile/email (dùng SID_A)
+POST /profile/email (using SID_A)
     Cookie: JSESSIONID=SID_A
     Form: _csrf=CSRF_A
-    Server: submitted khớp expected của Session A --> qua bước CSRF
+    Server: submitted matches Session A's expected --> pass CSRF step
 ~~~
 
-Nếu request mang cookie `SID_A` nhưng CSRF token `CSRF_B` của phiên khác, server phải từ chối. Việc attacker mở một phiên riêng để lấy CSRF token của họ **không** được giúp họ gửi request hợp lệ cho phiên nạn nhân.
+If a request carries cookie `SID_A` yet another session's CSRF token `CSRF_B`, the server must reject it. An attacker opening their own session to fetch their own CSRF token **must not** be able to send valid requests for a victim's session.
 
-### 5.2. Token theo cookie (double-submit) có khác session ID không?
+### 5.2. Are Cookie Tokens (Double-Submit) Different from Session IDs?
 
-Một số ứng dụng SPA sử dụng một cookie **dành riêng cho CSRF**, thường tên `XSRF-TOKEN`. JavaScript cùng origin đọc giá trị này và gửi lại qua header `X-XSRF-TOKEN`.
+Some SPAs use a **dedicated CSRF cookie**, often named `XSRF-TOKEN`. Same-origin JavaScript reads this value and returns it via the `X-XSRF-TOKEN` header.
 
 ~~~http
 POST /api/preferences HTTP/1.1
@@ -274,18 +274,18 @@ Content-Type: application/json
 {"theme":"dark"}
 ~~~
 
-Có hai cookie ở đây với **hai mục đích**:
+Two cookies appear here with **two distinct purposes**:
 
-- `ACCESS_TOKEN` là credential xác thực, có thể được browser tự đính kèm.
-- `XSRF-TOKEN` là dữ liệu tham gia **kiểm chứng CSRF**; client còn phải gửi bản sao **chủ động** qua header.
+- `ACCESS_TOKEN` is the authentication credential, potentially auto-attached by the browser.
+- `XSRF-TOKEN` participates in **CSRF verification**; the client must still **actively** transmit a matching copy via header.
 
-Một repository kiểu double-submit đơn giản chỉ so bản sao cookie và header. Vì token cookie có thể chịu **cookie injection** trong một số cấu hình domain/subdomain, giải pháp mạnh có thể dùng **HMAC ký và ràng buộc token vào phiên**. Không nhầm một `CookieCsrfTokenRepository` tiêu chuẩn với việc server đã tự kiểm chứng HMAC gắn phiên.
+A simple double-submit repository merely compares cookie and header copies. Because token cookies can face **cookie injection** in certain domain/subdomain setups, stronger designs use **HMAC signatures binding tokens to sessions**. Do not mistake standard `CookieCsrfTokenRepository` for automatic server-side verification of a session-bound HMAC.
 
-**Cookie CSRF không phải session cookie** dù cả hai đều là cookie; chức năng và quy tắc kiểm chứng của chúng hoàn toàn khác.
+**A CSRF cookie is not a session cookie** even though both are cookies; their functions and verification rules are completely different.
 
-### 5.3. Vì sao CSRF token không phải credential đăng nhập?
+### 5.3. Why Isn't a CSRF Token a Login Credential?
 
-Một attacker biết một CSRF token **không tự động** có được session hoặc access token tương ứng. Nếu họ chỉ gửi:
+An attacker knowing a CSRF token **does not automatically** obtain the matching session or access token. If they send only:
 
 ~~~http
 POST /profile/email HTTP/1.1
@@ -295,67 +295,67 @@ Content-Type: application/json
 {"email":"attacker@example.test"}
 ~~~
 
-mà không có phiên hoặc credential xác thực phù hợp, CSRF token không cho họ đặc quyền đổi email cho Alice. **Token CSRF hợp lệ chỉ vượt qua một bước kiểm tra; xác thực và phân quyền vẫn là trách nhiệm riêng.**
+without a valid session or authentication credential, the CSRF token grants them no privilege to change Alice's email. **A valid CSRF token only passes one check; authentication and authorization remain separate responsibilities.**
 
-Tuy nhiên, để giảm nguy cơ kẻ tấn công phối hợp với một phiên đã được tự gửi, CSRF token vẫn cần bảo vệ khỏi bị lộ qua XSS, URL, log hoặc chia sẻ nhầm với bên thứ ba.
+Still, to limit the risk of an attacker combining it with an auto-sent session, CSRF tokens must be protected from exposure via XSS, URLs, logs, or accidental third-party sharing.
 
-### 5.4. Token không nhất thiết có cùng định dạng khi phát và khi kiểm chứng
+### 5.4. Tokens Need Not Have the Exact Same Format When Issued vs. Verified
 
-Trong các cấu hình Spring Security hiện đại, request handler có thể **mask token bằng XOR** khi đưa ra HTML nhằm giảm một số kênh rò rỉ khi nén phản hồi (BREACH). Client gửi lại giá trị đã mask; handler giải mã về token gốc rồi so với expected token.
+In modern Spring Security configurations, request handlers can **XOR-mask tokens** when outputting HTML to mitigate response-compression side channels (BREACH). The client returns the masked value; the handler decodes it back to the canonical token before comparing with the expected token.
 
 ~~~text
-Raw CSRF token lưu trong session: R
+Raw CSRF token stored in session: R
 
-Render form lần 1 --> masked(R, random1) = M1
-Render form lần 2 --> masked(R, random2) = M2
+Form render 1 --> masked(R, random1) = M1
+Form render 2 --> masked(R, random2) = M2
 
-M1 khác M2 nhưng vẫn có thể đại diện cho cùng R.
-Handler giải mã M1 hoặc M2 trước khi xác minh R.
+M1 differs from M2 yet can still represent the same R.
+Handler decodes M1 or M2 before verifying R.
 ~~~
 
-Điều đó **không** biến token CSRF thành session ID, không tạo access token, và không có nghĩa token gốc nhất thiết đổi sau mỗi GET.
+That **does not** turn a CSRF token into a session ID, create an access token, or mean the canonical token necessarily rotates on every GET.
 
-## 6. So sánh kênh truyền: khi nào CSRF thực sự khả thi?
+## 6. Comparing Transport Channels: When Is CSRF Actually Viable?
 
-### 6.1. Cookie tự động và header chủ động
+### 6.1. Automatic Cookies vs. Explicit Headers
 
-| Request | Browser tự đính kèm gì? | Client phải chủ động cung cấp gì? | Hệ quả |
+| Request | What Does the Browser Auto-Attach? | What Must the Client Actively Supply? | Consequence |
 |---|---|---|---|
-| Form POST cùng origin dùng session | Cookie phiên nếu đủ điều kiện | CSRF token ở hidden field | CSRF filter xác minh token cùng phiên |
-| Form POST từ website ngoài | Cookie phiên **nếu chính sách cho phép** | Attacker thường không có CSRF token hợp lệ | Phòng vệ CSRF từ chối nếu thiếu/sai |
-| `fetch` của SPA với bearer header | Cookie nếu có và `credentials` phù hợp | Access token trong `Authorization`; có thể thêm CSRF token nếu dùng credential tự gửi | Tùy cơ chế xác thực thực tế |
-| API dùng access token trong cookie | Cookie xác thực có thể tự gửi | CSRF token trong form/header nếu endpoint cần bảo vệ | JWT trong cookie không tự loại CSRF |
-| API chỉ nhận Bearer header do app gắn | Không tự gửi bearer cho form ngoài origin | Bearer token chỉ client hợp lệ biết | CSRF truyền thống khó thực hiện nếu không có credential tự gửi khác |
+| Same-origin form POST using session | Session cookie if eligible | CSRF token in hidden field | CSRF filter verifies token for the session |
+| External-site form POST | Session cookie **if policies allow** | Attacker usually lacks valid CSRF token | CSRF defense rejects if missing/invalid |
+| SPA `fetch` with bearer header | Cookies if present and `credentials` match | Access token in `Authorization`; possibly CSRF token if auto-sent credentials are used | Depends on actual authentication mechanism |
+| API using access token in cookie | Auth cookie may be auto-sent | CSRF token in form/header if endpoint needs protection | JWT in a cookie does not eliminate CSRF |
+| API accepting only app-set Bearer headers | No bearer auto-sent on off-origin forms | Bearer token known only to legitimate client | Traditional CSRF is hard if no other auto-sent credential exists |
 
-Với `fetch`, `credentials: "include"` không vượt qua `SameSite`, `Secure` hoặc chính sách cookie của browser. Với form HTML đơn giản, trang ngoài có thể tạo request cross-site mà không cần CORS cho phép đọc phản hồi.
+With `fetch`, `credentials: "include"` does not bypass `SameSite`, `Secure`, or browser cookie policies. With simple HTML forms, external pages can issue cross-site requests without needing CORS permission to read responses.
 
-### 6.2. SameSite hỗ trợ nhưng không thay thế token
+### 6.2. SameSite Helps but Does Not Replace Tokens
 
-- `SameSite=Strict` thường loại cookie khỏi request cross-site.
-- `SameSite=Lax` thường không gửi cookie với cross-site form POST, nhưng có thể gửi ở **top-level navigation GET** an toàn.
-- `SameSite=None; Secure` cho phép cookie trong nhiều ngữ cảnh cross-site nếu các chính sách browser khác cho phép.
-- Hai subdomain có thể **khác origin nhưng cùng site**. SameSite không phải phép kiểm tra origin.
+- `SameSite=Strict` typically omits cookies from cross-site requests.
+- `SameSite=Lax` typically omits cookies on cross-site form POSTs, yet can send them on safe **top-level GET navigations**.
+- `SameSite=None; Secure` permits cookies in many cross-site contexts if other browser policies allow.
+- Two subdomains can be **cross-origin yet same-site**. `SameSite` is not an origin check.
 
-Bởi vậy, endpoint `GET /delete-account` làm thay đổi trạng thái vẫn là thiết kế nguy hiểm; GET có thể được mở bởi một liên kết từ site khác trong những hoàn cảnh cookie `Lax` được gửi. Không trông chờ CSRF filter chặn `GET` vì Spring Security mặc định xem GET là phương thức an toàn.
+Hence, a state-changing `GET /delete-account` endpoint remains dangerous design; GET can be triggered by a link from another site when `Lax` cookies are sent. Never expect the CSRF filter to block `GET` because Spring Security treats GET as safe by default.
 
-### 6.3. CORS không cấp hoặc tạo CSRF token
+### 6.3. CORS Does Not Issue or Replace CSRF Tokens
 
-CORS quy định điều kiện JavaScript ở một origin có thể đọc phản hồi và thực hiện những yêu cầu cần preflight. Nó **không thay việc server xác minh CSRF token** khi nhận POST dựa trên cookie tự động.
+CORS defines when JavaScript on one origin can read responses and perform requests needing preflight. It **does not replace server-side CSRF token verification** for POSTs relying on automatically sent cookies.
 
-Ngay cả khi JavaScript của website tấn công không được đọc phản hồi, một form POST có thể đã được gửi và server có thể đã xử lý nó. Ngược lại, request `fetch` có header `Authorization` tự đặt hoặc header CSRF tùy chỉnh trong cross-origin JavaScript có thể phát sinh preflight; thiết kế CORS phải được đánh giá riêng.
+Even when an attack site's JavaScript cannot read the response, a form POST may already have been sent and processed by the server. Conversely, `fetch` requests carrying custom `Authorization` or CSRF headers in cross-origin JavaScript can trigger preflight; CORS design must be evaluated separately.
 
-## 7. Spring Security Servlet: vai trò của từng token trong cấu hình
+## 7. Spring Security Servlet: Role of Each Token in Configuration
 
-### 7.1. Ứng dụng form login với HttpSession
+### 7.1. Form Login Application with HttpSession
 
-Với Spring Security Servlet, các thành phần có vai trò khác nhau:
+In Spring Security Servlet, components play distinct roles:
 
-- `HttpSession` và session cookie cho phép tra ngữ cảnh phiên của người dùng.
-- `CsrfFilter` áp dụng kiểm tra CSRF cho request thuộc phạm vi bảo vệ.
-- `HttpSessionCsrfTokenRepository` quản lý token CSRF **riêng**, lưu theo session.
-- `CsrfTokenRequestHandler` đọc submitted token qua form/header và xử lý biểu diễn token.
+- `HttpSession` and the session cookie enable looking up the user's session context.
+- `CsrfFilter` enforces CSRF checks on protected requests.
+- `HttpSessionCsrfTokenRepository` manages a **separate** CSRF token stored per session.
+- `CsrfTokenRequestHandler` reads submitted tokens from forms/headers and handles token representations.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -382,9 +382,9 @@ class ServletSessionSecurity {
 }
 ~~~
 
-`HttpSessionCsrfTokenRepository` làm rõ nguồn expected token trong phiên; CSRF trong cấu hình web điển hình được bật mặc định, nên có thể không cần khai báo repository tường minh.
+`HttpSessionCsrfTokenRepository` makes the session-backed expected token explicit; in standard web setups CSRF is enabled by default, so explicitly declaring the repository may not be required.
 
-Tại thời điểm browser gửi POST:
+When the browser submits the POST:
 
 ~~~http
 POST /profile/email HTTP/1.1
@@ -394,33 +394,33 @@ Content-Type: application/x-www-form-urlencoded
 email=new@example.test&_csrf=CSRF_A_OR_MASKED_VALUE
 ~~~
 
-Spring Security dùng session cookie để xác định session A; dùng repository/handler để kiểm tra CSRF token. Controller chỉ xử lý sau khi request vượt bước bảo vệ, ngoài những kiểm tra khác.
+Spring Security uses the session cookie to identify session A and uses the repository/handler to verify the CSRF token. Controllers run only after the request clears this defense alongside other checks.
 
-### 7.2. Hiển thị CSRF token mà không làm lộ session ID
+### 7.2. Rendering the CSRF Token Without Exposing the Session ID
 
-Trong template Thymeleaf được Spring Security cấp request attribute `_csrf`:
+In a Thymeleaf template supplied with Spring Security's `_csrf` request attribute:
 
 ~~~html
 <!-- HTML template -->
 <form method="post" action="/profile/email">
-  <label for="email">Email mới</label>
+  <label for="email">New email</label>
   <input id="email" name="email" type="email" required>
 
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
 
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Template sử dụng **CSRF token** do framework cung cấp; **không** lấy `JSESSIONID` hoặc access token từ cookie để điền vào hidden field.
+The template uses the **CSRF token** provided by the framework; it **never** puts `JSESSIONID` or a cookie access token into the hidden field.
 
-Trong các tích hợp có `th:action` hoặc request data value processor, framework có thể tự thêm CSRF hidden field; kiểm tra HTML sau khi render để tránh nhân đôi trường. Ví dụ dùng `action` tĩnh nhằm minh họa việc chèn thủ công.
+In integrations using `th:action` or a request data value processor, the framework may automatically add the CSRF hidden field; inspect rendered HTML to avoid duplicating fields. The snippet uses a static `action` to illustrate explicit insertion.
 
-### 7.3. Resource server nhận Bearer token
+### 7.3. Resource Server Accepting Bearer Tokens
 
-Một API chỉ chấp nhận bearer token trong header có thể cấu hình resource server:
+An API accepting only bearer tokens in headers can configure a resource server:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -443,35 +443,35 @@ class BearerOnlySecurity {
 }
 ~~~
 
-Đây chỉ là **minh họa cấu hình resource server**; yêu cầu thêm cấu hình decoder/issuer/JWK phù hợp để chạy. Cấu hình trên **không tự vô hiệu hóa CSRF**. Spring Security vẫn có thể đòi CSRF token trên POST, tùy security chain đang áp dụng.
+This is only a **resource server configuration illustration**; running it requires proper decoder/issuer/JWK configuration. The snippet above **does not automatically disable CSRF**. Spring Security may still demand CSRF tokens on POSTs depending on the active security chain.
 
-Nếu API thực sự **chỉ** xác thực bằng bearer header do client chủ động đặt và không dùng credential browser tự gửi, nhóm triển khai có thể quyết định miễn CSRF **trong phạm vi API đó** sau khi đánh giá mô hình đe dọa. Không được suy luận rằng chỉ cần gọi `oauth2ResourceServer(...jwt())` là tự loại mọi nguy cơ CSRF.
+If the API genuinely authenticates **exclusively** via client-set bearer headers and uses no browser-auto-sent credentials, the team may decide to exempt CSRF **within that API scope** after evaluating the threat model. Never infer that merely calling `oauth2ResourceServer(...jwt())` eliminates all CSRF risk.
 
-Ví dụ với một API độc lập, nếu đã xác minh các điều kiện trên, có thể chủ động cấu hình:
+For an isolated API where these conditions are verified, you can explicitly configure:
 
 ~~~java
-// Chỉ áp dụng cho chain /api/** đã được đánh giá là Bearer-only.
+// Apply only to the /api/** chain already assessed as Bearer-only.
 http.csrf(csrf -> csrf.disable());
 ~~~
 
-Dòng này chỉ là **một lựa chọn có điều kiện**, không phải khuyến nghị tắt CSRF toàn ứng dụng. Nếu cùng chain nhận cookie đăng nhập hoặc HTTP Basic do browser tự gửi, phải xem lại thiết kế ngay.
+This line is a **conditional choice**, not a recommendation to disable CSRF application-wide. If the same chain accepts login cookies or browser-auto-sent HTTP Basic, revisit the design immediately.
 
-### 7.4. Nếu API nhận access token từ cookie
+### 7.4. If an API Reads Access Tokens from Cookies
 
-Nếu ứng dụng tự viết bộ lọc đọc JWT từ `Cookie: ACCESS_TOKEN=...` để xác thực API, nó đã biến access token thành **credential tự gửi**. Bộ lọc xác thực JWT không đủ làm CSRF token; vẫn cần cơ chế chống CSRF cho request thay đổi trạng thái.
+If an application writes a filter reading JWTs from `Cookie: ACCESS_TOKEN=...` to authenticate APIs, it has turned the access token into an **automatically sent credential**. A JWT authentication filter does not double as a CSRF token; CSRF protection is still needed for state-changing requests.
 
-Phải kiểm tra các trường hợp API nhận **cả** bearer header và cookie: trang ngoài có thể nhắm vào đường cookie dù frontend bình thường chủ yếu dùng header.
+Always check APIs accepting **both** bearer headers and cookies: an external page can target the cookie path even if the legitimate frontend primarily uses headers.
 
-## 8. Spring Security Reactive/WebFlux: cùng mục đích, API khác
+## 8. Spring Security Reactive/WebFlux: Same Purpose, Different API
 
-Trong WebFlux:
+In WebFlux:
 
-- `WebSession` có thể được nhận diện bằng cookie phiên phù hợp với cấu hình reactive.
-- `CsrfWebFilter` áp dụng kiểm tra CSRF.
-- `WebSessionServerCsrfTokenRepository` lưu expected CSRF token theo WebSession.
-- `ServerHttpSecurity` dùng để cấu hình security chain cho WebFlux.
+- `WebSession` can be identified by a session cookie matching reactive configuration.
+- `CsrfWebFilter` enforces CSRF verification.
+- `WebSessionServerCsrfTokenRepository` stores expected CSRF tokens per `WebSession`.
+- `ServerHttpSecurity` configures the security chain for WebFlux.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -500,11 +500,11 @@ class ReactiveSessionSecurity {
 }
 ~~~
 
-Nếu WebFlux làm resource server bearer JWT thay vì dùng WebSession, mô hình đe dọa cũng phụ thuộc vào **cách bearer token được đưa vào request**. Một access token được kiểm chứng qua header `Authorization` do client tự gắn khác với cùng token được browser gửi trong cookie.
+If WebFlux acts as a bearer JWT resource server rather than using `WebSession`, the threat model likewise depends on **how the bearer token is placed into requests**. An access token verified from a client-attached `Authorization` header differs from that same token sent by the browser inside a cookie.
 
-### 8.1. Cần lấy CSRF token trong reactive view
+### 8.1. Accessing the CSRF Token in Reactive Views
 
-Trong một luồng WebFlux có `CsrfWebFilter`, token có thể được cung cấp dưới dạng `Mono<CsrfToken>` ở exchange attribute. Controller/view có thể giải quyết Mono rồi đưa token vào template, tùy cách tích hợp với view engine:
+In a WebFlux flow with `CsrfWebFilter`, the token can be exposed as a `Mono<CsrfToken>` exchange attribute. Controllers/views can resolve the Mono and pass the token to templates depending on view-engine integration:
 
 ~~~java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -529,87 +529,87 @@ class ReactiveProfilePage {
 }
 ~~~
 
-Ví dụ giả định security web filter đã gắn `Mono<CsrfToken>` vào exchange. Trong ứng dụng thực tế có thể có tích hợp view tự động; điều cần giữ là **form nhận CSRF token**, không nhận WebSession ID hoặc bearer access token để thay thế.
+This example assumes the security web filter attached `Mono<CsrfToken>` to the exchange. Real apps may have automatic view integration; what must remain intact is that **forms receive a CSRF token**, never a `WebSession` ID or bearer access token as a substitute.
 
-## 9. Vòng đời và rủi ro rò rỉ: ba loại token cần bảo vệ khác nhau
+## 9. Lifecycles and Leakage Risks: Three Tokens Requiring Distinct Protections
 
-### 9.1. Vòng đời điển hình
+### 9.1. Typical Lifecycles
 
-| Sự kiện | Session ID | Access token | CSRF token |
+| Event | Session ID | Access Token | CSRF Token |
 |---|---|---|---|
-| **Đăng nhập** | Có thể tạo mới/đổi định danh phiên để tránh session fixation | Có thể được phát theo luồng xác thực/ủy quyền riêng | Có thể được sinh mới hoặc token trước xác thực bị xóa tùy cấu hình |
-| **Gọi API liên tục** | Thường giữ đến khi phiên đổi/hết hạn | Có hiệu lực đến hết hạn/thu hồi; có thể được phát token mới | Token theo phiên có thể được sử dụng lại; masked output có thể thay đổi mỗi lần render |
-| **Đăng xuất** | Session thường bị hủy hoặc mất ngữ cảnh xác thực | Cần xem chính sách thu hồi/hết hạn: logout phiên web không tự thu hồi mọi access token | Token gắn phiên có thể mất hiệu lực khi session hết hạn/xóa token |
-| **Mở hai tab cùng phiên** | Thường chung session cookie | Tùy lưu token của client | Có thể chung token gốc nếu theo session |
-| **Đổi mật khẩu/thu hồi quyền** | Phụ thuộc chính sách vô hiệu hóa phiên | Phụ thuộc `exp`/thu hồi/introspection và chính sách server | Không thay thế bất cứ chính sách vô hiệu hóa credential nào |
+| **Login** | May be newly created/rotated to prevent session fixation | May be issued via separate auth/authorization flow | May be newly generated or pre-auth token cleared depending on config |
+| **Repeated API calls** | Usually retained until session rotates/expires | Valid until expiration/revocation; new tokens may be issued | Session-bound token can be reused; masked output may change on each render |
+| **Logout** | Session is usually destroyed or stripped of auth context | Check revocation/expiration policies: logging out of a web session does not auto-revoke all access tokens | Session-bound token may become invalid when session expires/clears |
+| **Two tabs in same session** | Usually share session cookie | Depends on client token storage | Can share canonical token if per-session |
+| **Password change/privilege revocation** | Depends on session invalidation policy | Depends on `exp`/revocation/introspection and server policy | Does not replace any credential invalidation policy |
 
-Không suy ra rằng thao tác logout trong một giao diện luôn **thu hồi mọi access token** do hệ thống từng phát. Đây là hai cơ chế vòng đời tách biệt và có thể cần chính sách thu hồi riêng.
+Never assume logging out in one UI automatically **revokes every access token** ever issued by the system. These are separate lifecycle mechanisms and may need independent revocation policies.
 
-### 9.2. Đặt token ở đâu và nguy cơ nào xuất hiện?
+### 9.2. Where Are Tokens Placed and What Risks Arise?
 
-| Nơi/đường truyền | Session ID | Access token | CSRF token |
+| Location / Transport | Session ID | Access Token | CSRF Token |
 |---|---|---|---|
-| Cookie `HttpOnly; Secure` | Thường phù hợp với cookie phiên | Có thể dùng, nhưng browser tự gửi và phải đánh giá CSRF | Có thể dùng nếu trang có **kênh khác** lấy token cho form/header |
-| Cookie đọc được qua JavaScript | Không nên dùng cho session credential nhạy cảm | Dễ chịu rủi ro lộ token do XSS; cần cân nhắc kỹ | Có thể cần cho mẫu SPA đọc cookie `XSRF-TOKEN` |
-| Header `Authorization` | Không phải cách điển hình của session cookie | Rất phổ biến cho Bearer access token | Không phải nơi nên “nhét” access token vào để gọi là CSRF |
-| Header `X-CSRF-TOKEN` hoặc `X-XSRF-TOKEN` | **Không nên gửi SID tại đây để làm CSRF** | **Không nên gửi bearer access token ở đây làm CSRF** | Kênh truyền phổ biến cho CSRF token |
-| Hidden field trong HTML form | **Không đưa session ID vào đây** | **Không nhúng access token vào đây** | Kênh truyền phổ biến nếu được render đúng |
-| URL/query string | Tránh vì dễ lộ credential | Tránh vì dễ lộ token | Tránh vì token có thể lộ qua log, lịch sử, `Referer` |
+| `HttpOnly; Secure` cookie | Usually suitable for session cookies | Usable, yet browser auto-sends it so CSRF must be assessed | Usable if pages have **another channel** to fetch tokens for forms/headers |
+| Cookie readable by JavaScript | Never use for sensitive session credentials | Exposed to theft via XSS; weigh carefully | May be needed for SPAs reading `XSRF-TOKEN` cookie |
+| `Authorization` header | Not typical for session cookies | Very common for Bearer access tokens | Never "stuff" an access token here and call it CSRF |
+| `X-CSRF-TOKEN` or `X-XSRF-TOKEN` header | **Do not send SID here as CSRF** | **Do not send bearer access tokens here as CSRF** | Standard transport channel for CSRF tokens |
+| Hidden field in HTML form | **Never put session ID here** | **Never embed access tokens here** | Standard transport channel when rendered properly |
+| URL/query string | Avoid due to credential exposure | Avoid due to token exposure | Avoid because tokens leak via logs, history, `Referer` |
 
-Một access token là bearer credential cần được bảo vệ rất chặt. Một CSRF token không độc lập xác thực người dùng, nhưng nếu bị lộ có thể giúp attacker vượt một lớp bảo vệ trong khi browser tự gửi cookie phiên. Vì vậy **cả ba đều không nên được ghi thẳng vào log hay telemetry**.
+An access token is a bearer credential needing strict protection. A CSRF token does not independently authenticate users, yet if leaked can help an attacker bypass a defense while the browser auto-sends session cookies. Hence **none of the three should be written directly to logs or telemetry**.
 
-### 9.3. CSRF token không chống XSS
+### 9.3. CSRF Tokens Do Not Defend Against XSS
 
-Nếu attacker có khả năng chạy JavaScript trong origin của ứng dụng (XSS), họ có thể dùng session browser hiện tại để gửi request, đọc CSRF token từ form/DOM hoặc cookie được phép đọc, và thực hiện thao tác hợp lệ dưới góc nhìn CSRF filter.
+If an attacker can execute JavaScript inside the application's origin (XSS), they can use the active browser session to issue requests, read CSRF tokens from forms/DOM or readable cookies, and perform operations appearing legitimate to the CSRF filter.
 
-CSRF token là lớp bảo vệ chống yêu cầu giả mạo **từ origin khác không truy cập được token**; nó không làm mất nhu cầu CSP, mã hóa đầu ra, kiểm soát script và bảo vệ phiên. Đây là lý do module **SPRING_SECURITY_HTTP_PROTECTION** nghiên cứu nhiều lớp bảo vệ HTTP và trình duyệt cùng nhau.
+CSRF tokens guard against forged requests **from another origin lacking token access**; they do not eliminate the need for CSP, output encoding, script controls, and session protection. That is why the **SPRING_SECURITY_HTTP_PROTECTION** module examines multiple HTTP and browser defenses together.
 
-## 10. Các token khác không nên nhầm
+## 10. Other Tokens Not to Confuse
 
-### 10.1. Refresh token
+### 10.1. Refresh Tokens
 
-**Refresh token** dùng để yêu cầu authorization server cấp access token mới theo cơ chế cấp quyền tương ứng. Nó không phải access token dùng trực tiếp để gọi mọi resource API, cũng không phải CSRF token.
+A **refresh token** is used to request new access tokens from an authorization server under the corresponding grant flow. It is neither an access token used directly to call every resource API nor a CSRF token.
 
-Nếu refresh token được lưu trong cookie tự gửi và endpoint refresh có tác động hoặc cấp credential, cần đánh giá CSRF và ràng buộc nguồn request phù hợp. Tên gọi “refresh” không khiến cơ chế cookie tự động biến mất.
+If a refresh token is stored in an automatically sent cookie and the refresh endpoint has side effects or issues credentials, evaluate CSRF and enforce appropriate request origin constraints. Being named "refresh" does not stop automatic cookie transmission.
 
-### 10.2. OAuth `state` và PKCE
+### 10.2. OAuth `state` and PKCE
 
-Trong nhiều luồng OAuth 2.0/OpenID Connect dùng trình duyệt, tham số `state` liên kết **authorization request** với **authorization response** và giúp chống CSRF/tráo luồng đăng nhập tại callback. Nó có mục đích riêng và vòng đời theo **một lần ủy quyền**.
+In many browser-based OAuth 2.0/OpenID Connect flows, the `state` parameter binds the **authorization request** to the **authorization response**, mitigating CSRF/login-flow swapping at the callback. It has a specific purpose and lifecycle spanning **one authorization transaction**.
 
-- `state` không phải access token dùng gọi API.
-- `state` không phải session ID.
-- `state` cũng không phải CSRF token cho tất cả POST nghiệp vụ sau đăng nhập.
-- **PKCE** ràng buộc authorization code với client khởi tạo nhờ `code_verifier`/`code_challenge`, giải quyết một lớp rủi ro khác; không tự thay toàn bộ kiểm tra CSRF trên form nghiệp vụ.
+- `state` is not an access token for calling APIs.
+- `state` is not a session ID.
+- `state` is not a CSRF token for all subsequent post-login business POSTs.
+- **PKCE** binds an authorization code to the initiating client via `code_verifier`/`code_challenge`, addressing a different risk class; it does not replace CSRF checks on business forms.
 
-Một ứng dụng có thể cần **cả** kiểm tra `state`/PKCE cho OAuth callback lẫn CSRF token cho POST chỉnh sửa dữ liệu.
+An application may need **both** `state`/PKCE validation on OAuth callbacks and CSRF tokens on data-modifying POSTs.
 
-### 10.3. Idempotency key và nonce chống gửi trùng
+### 10.3. Idempotency Keys and Replay-Prevention Nonces
 
-Một API thanh toán có thể nhận `Idempotency-Key` để ngăn xử lý trùng khi client retry cùng một thao tác. Chìa khóa này không tự phân biệt request đến từ một website giả mạo; ngược lại CSRF token không bảo đảm request được xử lý đúng một lần.
+A payment API may accept an `Idempotency-Key` to prevent duplicate processing when a client retries an operation. That key does not distinguish requests coming from forged websites; conversely, a CSRF token does not guarantee exactly-once processing.
 
-Hai cơ chế phục vụ **rủi ro khác nhau**, có thể phối hợp trên một request có tác động tài chính.
+The two mechanisms address **different risks** and can work together on financially impactful requests.
 
-## 11. Kiểm thử để phân biệt đúng lớp bảo mật
+## 11. Testing to Distinguish Security Layers Properly
 
-### 11.1. Ma trận thực nghiệm
+### 11.1. Empirical Matrix
 
-Giả sử ứng dụng có phiên A đã xác thực và lưu CSRF token A:
+Assume the application has an authenticated session A holding CSRF token A:
 
-| Request | Session/Access credential | CSRF token | Kết quả lý giải |
+| Request | Session/Access Credential | CSRF Token | Expected Interpretation |
 |---|---|---|---|
-| POST hợp lệ của A | Session A | Token A | Qua bước CSRF; cần thêm phân quyền/validation |
-| POST giả mạo mang cookie A | Session A do browser tự gửi | Không có token | Bị từ chối bởi CSRF nếu chain bảo vệ đúng |
-| POST mang cookie A | Session A | Token B của phiên khác | Bị từ chối nếu token dự kiến gắn theo phiên |
-| POST chỉ có CSRF token A | Không có credential đăng nhập | Token A | Không tự cấp quyền để đổi dữ liệu A |
-| API Bearer-only có access token hợp lệ | `Authorization: Bearer ...` | Không có token CSRF | Tùy chính sách CSRF của API, **không** suy ra token bearer là CSRF token |
-| API JWT trong cookie | Cookie JWT tự gửi | Không có token CSRF | Có thể bị CSRF nếu browser gửi cookie và server bỏ kiểm tra |
-| POST có token đúng nhưng không đủ quyền | Session/access token hợp lệ | Token đúng | Có thể qua CSRF nhưng bị authorization từ chối |
+| Valid POST from A | Session A | Token A | Passes CSRF step; still needs authorization/validation |
+| Forged POST carrying cookie A | Session A auto-sent by browser | Missing token | Rejected by CSRF when chain is properly protected |
+| POST carrying cookie A | Session A | Token B from another session | Rejected if expected token is bound to session |
+| POST with CSRF token A only | No login credential | Token A | Does not grant permission to modify A's data |
+| Bearer-only API with valid access token | `Authorization: Bearer ...` | No CSRF token | Depends on API CSRF policy; **do not** treat bearer token as CSRF token |
+| JWT-in-cookie API | Auto-sent JWT cookie | No CSRF token | Vulnerable to CSRF if browser sends cookie and server skips checks |
+| POST with right token, insufficient privileges | Valid session/access token | Valid token | Can pass CSRF yet still be rejected by authorization |
 
-Status HTTP có thể bị ảnh hưởng bởi cơ chế login redirect, authentication entry point, access-denied handler và filter order. Một phản hồi `403` không tự chứng minh do CSRF; `401` cũng không thay cho kiểm tra CSRF.
+HTTP status codes can be affected by login redirects, authentication entry points, access-denied handlers, and filter order. A `403` response does not automatically prove CSRF rejection; nor does `401` substitute for CSRF validation.
 
-### 11.2. Kiểm thử Spring Security Servlet bằng MockMvc
+### 11.2. Testing Spring Security Servlet with MockMvc
 
-Với một endpoint `POST /profile/email` đã tồn tại, được bảo vệ bởi `SecurityFilterChain` và trả `204 No Content` khi cập nhật hợp lệ, có thể kiểm thử:
+With an existing `POST /profile/email` endpoint protected by `SecurityFilterChain` returning `204 No Content` on valid update, you can test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -657,11 +657,11 @@ class CsrfVsSessionTests {
 }
 ~~~
 
-Ở đây `with(user("alice"))` là **mock authentication** phục vụ test, không nhất thiết tạo phiên/cookie giống trình duyệt thật. `with(csrf())` tạo token phù hợp cho cơ chế test; nó không kiểm tra toàn bộ quá trình browser đọc form. Để chứng minh token gắn đúng session, cần thêm test tích hợp tạo **hai session độc lập** và thử hoán đổi token A/B.
+Here `with(user("alice"))` is **mock authentication** for testing and does not necessarily replicate real browser sessions/cookies. `with(csrf())` supplies a valid test token without testing browser form parsing. To prove proper session binding, add integration tests creating **two independent sessions** and swapping tokens A/B.
 
-### 11.3. Kiểm thử Reactive bằng WebTestClient
+### 11.3. Testing Reactive with WebTestClient
 
-Với `spring-security-test` và Spring Security được gắn vào `WebTestClient`:
+With `spring-security-test` and Spring Security attached to `WebTestClient`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -704,67 +704,67 @@ class ReactiveCsrfVsSessionTests {
 }
 ~~~
 
-Ví dụ giả định WebFlux có endpoint thích hợp, không cần body hoặc nhận body phù hợp, trả `204` và mock user được cấp quyền. Với ứng dụng thực, thêm request body/content type và điều chỉnh assertion theo kết quả nghiệp vụ. Các test minh họa rằng **mock user không thay thế CSRF token**; chúng không chứng minh luồng access token trong `Authorization` hoặc session thật.
+This example assumes WebFlux has a suitable endpoint requiring no body or accepting the body, returning `204`, and authorizing the mock user. In real apps, include request body/content type and adjust assertions to match business outcomes. These tests demonstrate that **mock users do not replace CSRF tokens**; they do not verify `Authorization` access-token flows or real sessions.
 
-### 11.4. Kiểm thử trình duyệt để phân biệt credential tự gửi
+### 11.4. Browser Testing to Distinguish Auto-Sent Credentials
 
-Với môi trường được phép, mở DevTools và thực hiện:
+In an authorized environment, open DevTools and perform:
 
-1. Đăng nhập để xem `Set-Cookie`, xác định cookie **session** hoặc **access token** có đang được server dùng để xác thực không.
-2. Mở form hợp lệ, xem có hidden `_csrf` hoặc metadata/header CSRF theo cách ứng dụng thiết kế không.
-3. Submit, đối chiếu request có cả **credential** lẫn **CSRF token** không; kiểm tra server xử lý đúng.
-4. Bỏ CSRF token, giữ nguyên credential; xác nhận request thay đổi trạng thái bị chặn.
-5. Dùng CSRF token từ phiên khác; xác nhận token không thể tái sử dụng cho phiên hiện tại khi thiết kế yêu cầu ràng buộc phiên.
-6. Dùng chỉ CSRF token mà bỏ credential; xác nhận token không tự biến thành quyền đăng nhập/ủy quyền.
-7. Nếu API dùng bearer header, kiểm tra chính xác **bên nào thêm `Authorization`**; nếu cùng token nằm trong cookie, kiểm tra cookie có tự được browser gửi cross-site không.
-8. Phân biệt lỗi CORS preflight, cookie bị loại vì SameSite, thiếu CSRF token và thiếu quyền API.
+1. Log in and inspect `Set-Cookie` to determine whether a **session** or **access token** cookie is used by the server to authenticate.
+2. Open a valid form and check for hidden `_csrf` or CSRF metadata/headers as designed.
+3. Submit and verify the request carries both the **credential** and **CSRF token**; confirm the server handles it properly.
+4. Remove the CSRF token while keeping the credential; confirm the state-changing request is blocked.
+5. Supply a CSRF token from another session; confirm the token cannot be reused for the current session when session binding is required.
+6. Supply only the CSRF token without credentials; confirm the token does not turn into login/authorization rights.
+7. If the API uses bearer headers, check exactly **who attaches `Authorization`**; if the same token sits in a cookie, check whether the browser sends it automatically cross-site.
+8. Distinguish CORS preflight errors, `SameSite`-dropped cookies, missing CSRF tokens, and missing API permissions.
 
-HTTP client như cURL/Postman có thể tự thêm bất kỳ `Cookie` hoặc header nào, rất hữu ích để kiểm tra server nhưng **không tự chứng minh** browser sẽ gửi cookie tương tự từ một website ngoài.
+HTTP clients like cURL/Postman can add any `Cookie` or header manually, which helps test server behavior yet **does not prove** a browser will send those cookies from an external website.
 
-## 12. Các nhầm lẫn phổ biến và cách sửa
+## 12. Common Misconceptions and Corrections
 
-| Phát biểu | Đánh giá và cách hiểu đúng |
+| Statement | Assessment and Correct Understanding |
 |---|---|
-| “`JSESSIONID` đã khó đoán nên dùng nó làm CSRF token được.” | **Sai thiết kế.** Session ID là credential xác thực rất nhạy cảm, nên không đưa nó vào form/DOM để kiểm chứng CSRF. |
-| “Access token là JWT có chữ ký nên tự chống CSRF.” | **Sai.** JWT có chữ ký xác minh tính toàn vẹn/issuer; nếu nằm trong cookie browser tự gửi vẫn có nguy cơ CSRF. |
-| “API không lưu session nên chắc chắn không có CSRF.” | **Sai.** JWT trong cookie hoặc Basic do browser tự gửi vẫn cần đánh giá CSRF. |
-| “CSRF token hợp lệ nghĩa là user đã được xác thực.” | **Sai.** Token CSRF không thay authentication/authorization. |
-| “Cứ có header `Authorization` là đã chống CSRF.” | **Không đủ.** Phải biết header được client chủ động gắn, API có nhận credential tự động khác không và chính sách CSRF đang áp dụng. |
-| “`HttpOnly` giúp token trong cookie không bị CSRF.” | **Sai.** HttpOnly ngăn JavaScript đọc cookie, không ngăn cookie tự được gửi. |
-| “`SameSite=Lax` chặn mọi CSRF.” | **Sai.** Còn điều hướng GET, same-site cross-origin và đặc tính cookie/browser khác. |
-| “CORS không cho đọc phản hồi thì không có CSRF.” | **Sai.** Form cross-site đơn giản vẫn có thể gửi request và gây tác động. |
-| “CSRF token thay thế được CSP/chống XSS.” | **Sai.** XSS trong origin ứng dụng có thể đọc hoặc dùng token hợp lệ. |
-| “OAuth `state` là access token.” | **Sai.** `state` liên kết authorization request/response; access token dùng để cấp quyền gọi API. |
-| “`Idempotency-Key` là CSRF token.” | **Sai.** Nó thường dùng để ngăn xử lý trùng, không xác minh nguồn request theo mô hình CSRF. |
+| "`JSESSIONID` is unpredictable, so we can use it as the CSRF token." | **Flawed design.** A session ID is a highly sensitive authentication credential and must not be placed in forms/DOM for CSRF verification. |
+| "Access tokens are signed JWTs, so they automatically prevent CSRF." | **False.** A JWT signature verifies integrity/issuer; if stored in an automatically sent browser cookie, CSRF risk remains. |
+| "The API stores no sessions, so CSRF is definitely impossible." | **False.** JWTs in cookies or browser-sent Basic credentials still require CSRF assessment. |
+| "A valid CSRF token means the user is authenticated." | **False.** CSRF tokens do not replace authentication/authorization. |
+| "Having an `Authorization` header prevents CSRF." | **Insufficient.** You must know whether the client explicitly sets it, whether the API accepts other automatic credentials, and what CSRF policy applies. |
+| "`HttpOnly` keeps cookie tokens safe from CSRF." | **False.** `HttpOnly` prevents JavaScript from reading cookies, not browsers from sending them automatically. |
+| "`SameSite=Lax` blocks all CSRF." | **False.** GET navigations, same-site cross-origin requests, and other cookie/browser behaviors still exist. |
+| "If CORS blocks reading responses, CSRF cannot happen." | **False.** Simple cross-site forms can still send requests and cause state changes. |
+| "CSRF tokens replace CSP/XSS defense." | **False.** XSS in the app's origin can read or use valid tokens. |
+| "OAuth `state` is an access token." | **False.** `state` binds authorization requests/responses; access tokens grant API access. |
+| "`Idempotency-Key` is a CSRF token." | **False.** It prevents duplicate processing, not forged cross-site submissions. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một form POST hợp lệ có cookie `JSESSIONID=SID_A` và trường `_csrf=T_A`. Giá trị nào xác định phiên và giá trị nào giúp kiểm chứng CSRF?
+**Question 1.** A valid form POST contains cookie `JSESSIONID=SID_A` and field `_csrf=T_A`. Which value identifies the session and which verifies CSRF?
 
-**Đáp án:** `SID_A` tra phiên; `T_A` là submitted CSRF token để server đối chiếu với expected token của phiên A. Hai giá trị có hai nhiệm vụ tách biệt.
+**Answer:** `SID_A` looks up the session; `T_A` is the submitted CSRF token compared against session A's expected token. Both serve separate roles.
 
-**Câu 2.** API kiểm chứng JWT trong `Authorization` do JavaScript hợp lệ gắn. Trang ngoài gửi form POST nhưng không có header bearer. Đây có phải CSRF truyền thống chỉ vì server dùng JWT không?
+**Question 2.** An API validates a JWT in `Authorization` attached by legitimate JavaScript. An external page submits a form POST without a bearer header. Is this traditional CSRF simply because the server uses JWTs?
 
-**Đáp án:** Không đủ điều kiện để kết luận có CSRF. Nếu API chỉ chấp nhận bearer header và trình duyệt không tự gắn credential đó cho form ngoài origin, đường CSRF dựa vào credential tự gửi khó thực hiện. Vẫn cần đánh giá mọi đường xác thực và chống XSS/đánh cắp token.
+**Answer:** Not sufficient to conclude CSRF exists. If the API accepts only bearer headers and the browser does not auto-attach that credential on off-origin forms, traditional auto-credential CSRF is unlikely. Still evaluate all auth paths and defend against XSS/token theft.
 
-**Câu 3.** Cùng JWT được đặt trong cookie `HttpOnly; Secure; SameSite=None` và API dùng cookie đó để xác thực POST. Nguy cơ thay đổi như thế nào?
+**Question 3.** The same JWT is placed in an `HttpOnly; Secure; SameSite=None` cookie, and the API uses that cookie to authenticate POSTs. How does the risk change?
 
-**Đáp án:** Browser có thể tự gửi cookie JWT trong những ngữ cảnh cross-site được phép. Nếu trang ngoài kích hoạt request hợp lệ về định dạng và API không có cơ chế chống CSRF, vẫn có nguy cơ CSRF. `HttpOnly` không thay vấn đề này.
+**Answer:** The browser can automatically send the JWT cookie in permitted cross-site contexts. If an external page triggers a validly formatted request and the API lacks CSRF defenses, CSRF risk persists. `HttpOnly` does not change this.
 
-**Câu 4.** API trả `403` khi gửi POST với cookie đăng nhập hợp lệ, nhưng thiếu trường `_csrf`. Điều đó có tự chứng minh user thiếu quyền không?
+**Question 4.** An API returns `403` on a POST with a valid login cookie yet missing `_csrf`. Does that automatically prove the user lacks permissions?
 
-**Đáp án:** Không. `403` có thể do filter CSRF chặn trước khi đến authorization/logic nghiệp vụ. Cần xem security chain, thông báo lỗi thích hợp và thử request có token hợp lệ.
+**Answer:** No. `403` may come from the CSRF filter blocking before authorization/business logic runs. Inspect the security chain, appropriate error details, and test with a valid token.
 
-**Câu 5.** Token CSRF trong hai lần render HTML có chuỗi khác nhau nhưng cả hai POST hợp lệ. Có chắc session ID hoặc access token đã được luân phiên không?
+**Question 5.** CSRF token strings differ across two HTML renders, yet both POSTs succeed. Does that prove the session ID or access token rotated?
 
-**Đáp án:** Không. CSRF token có thể được XOR/mask với ngẫu nhiên khác nhau trong từng response, trong khi token gốc, session ID và access token không thay đổi.
+**Answer:** No. CSRF tokens can be XOR/masked with different randomness per response while the canonical token, session ID, and access token stay unchanged.
 
-**Câu 6.** Ứng dụng dùng OAuth redirect với `state`, sau đó cho phép chỉnh sửa hồ sơ bằng form. Có thể bỏ CSRF token ở form vì đã kiểm tra `state` trong callback không?
+**Question 6.** An app uses OAuth redirect with `state`, then allows editing profile data via a form. Can CSRF tokens be omitted from the form since `state` was checked on the callback?
 
-**Đáp án:** Không. `state` bảo vệ một bước trong luồng ủy quyền. POST chỉnh sửa hồ sơ dùng cookie tự gửi vẫn cần cơ chế chống CSRF thích hợp.
+**Answer:** No. `state` protects a step in the authorization flow. Profile-editing POSTs relying on automatically sent cookies still need proper CSRF protection.
 
-## Kết luận
+## Conclusion
 
-**Session ID**, **access token** và **CSRF token** có những vai trò khác nhau dù đều được gọi là “token”. Session ID giúp tra một **phiên**; access token là **credential để resource server kiểm tra quyền truy cập**; CSRF token là **giá trị được client chủ động gửi để server kiểm chứng request thay đổi trạng thái**. Một token không tự thay thế nhiệm vụ của token còn lại.
+**Session IDs**, **access tokens**, and **CSRF tokens** serve distinct roles even though all are loosely called "tokens". A session ID looks up a **session**; an access token is a **credential checked by a resource server for access rights**; a CSRF token is a **value actively sent by the client so the server can verify state-changing requests**. One token cannot silently fulfill the responsibilities of the others.
 
-Trong Spring Security, điều kiện quan trọng nhất khi đánh giá CSRF là **credential có được browser tự đính kèm hay không**. Cookie phiên và cookie chứa JWT đều có thể tạo tiền đề CSRF khi request phù hợp chính sách cookie; bearer token được mã client tự gắn vào `Authorization` có mô hình đe dọa khác. Với **Servlet**, CSRF được kiểm tra qua `CsrfFilter` và token repository/request handler; với **Reactive/WebFlux**, các vai trò tương ứng ở `CsrfWebFilter` và `ServerCsrfTokenRepository`. Cần giữ đúng sự phân biệt này khi cấu hình, kiểm thử và chẩn đoán tương tác giữa CSRF, CORS, CSP, HSTS, security headers, HTTP firewall và bảo vệ session trong module **SPRING_SECURITY_HTTP_PROTECTION**.
+In Spring Security, the decisive criterion for CSRF risk is **whether credentials are automatically attached by the browser**. Session cookies and cookies holding JWTs can both enable CSRF when cookie policies permit; client-attached bearer tokens in `Authorization` follow a different threat model. On **Servlet**, CSRF is enforced via `CsrfFilter` and token repositories/request handlers; on **Reactive/WebFlux**, the corresponding roles belong to `CsrfWebFilter` and `ServerCsrfTokenRepository`. Maintain this clear distinction when configuring, testing, and diagnosing interactions among CSRF, CORS, CSP, HSTS, security headers, HTTP firewall, and session protection in the **SPRING_SECURITY_HTTP_PROTECTION** module.

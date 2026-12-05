@@ -1,21 +1,21 @@
-# LdapQueryBuilder với base, scope và attributes
+# LdapQueryBuilder with base, scope, and attributes
 
-Khi truy vấn LDAP qua Spring LDAP, viết đúng filter mới chỉ giải quyết một phần vấn đề. Một truy vấn còn phải biết **bắt đầu tìm từ entry nào (base)**, **đi sâu đến đâu trong Directory Information Tree (scope)** và **yêu cầu server trả lại các thuộc tính nào (attributes)**. Nếu nhầm ba tham số này, ứng dụng có thể không tìm thấy entry, tìm quá rộng, trả về dữ liệu không cần thiết hoặc làm chậm LDAP server.
+When querying LDAP via Spring LDAP, writing the right filter only solves part of the problem. A query must also know **which entry to start searching from (base)**, **how deep to traverse in the Directory Information Tree (scope)**, and **which attributes to ask the server to return (attributes)**. Getting these three parameters wrong can cause the application to miss entries, search too broadly, return unnecessary data, or slow down the LDAP server.
 
-Trong chương **Query builder** của mô-đun **SPRING_LDAP**, chúng ta sử dụng `LdapQueryBuilder` để tổ chức các tham số tìm kiếm, kết hợp `LdapTemplate` hoặc `LdapClient` và ánh xạ kết quả. Bài này đặt trọng tâm vào `base(...)`, `searchScope(...)`, `attributes(...)`; filter, giới hạn kết quả, DN escaping và bảo mật được minh họa ở những điểm cần thiết để truy vấn hoạt động đúng.
+In the **Query builder** chapter of the **SPRING_LDAP** module, we use `LdapQueryBuilder` to organize search parameters, combine them with `LdapTemplate` or `LdapClient`, and map results. This lesson focuses on `base(...)`, `searchScope(...)`, and `attributes(...)`; filters, result limits, DN escaping, and security are illustrated where needed so that the query works properly.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Xác định đúng DN nền và biểu diễn **DN tương đối** với `ContextSource.base`.
-- Chọn đúng ba `SearchScope` của Spring LDAP: `OBJECT`, `ONELEVEL` và `SUBTREE`.
-- Dùng `attributes(String...)` để yêu cầu các trường cần thiết, hiểu khác biệt giữa **lọc entry** và **chọn thuộc tính trả về**.
-- Viết một `LdapQuery` hoàn chỉnh bằng `LdapQueryBuilder.query()` rồi chuyển cho `LdapTemplate.search(...)` hoặc `LdapClient`.
-- Phân biệt tham số mặc định và tham số đặt tường minh; hiểu vì sao phải thiết lập cấu hình query **trước** filter.
-- Kiểm tra hành vi khi base không tồn tại, thuộc tính bị thiếu, schema/ACL hạn chế, giới hạn kết quả và dữ liệu phân cấp nhiều cấp.
+- Determine the right base DN and express a **relative DN** against `ContextSource.base`.
+- Choose the right Spring LDAP `SearchScope` among the three options: `OBJECT`, `ONELEVEL`, and `SUBTREE`.
+- Use `attributes(String...)` to request the needed fields, understanding the difference between **filtering entries** and **selecting returned attributes**.
+- Write a complete `LdapQuery` using `LdapQueryBuilder.query()` and pass it to `LdapTemplate.search(...)` or `LdapClient`.
+- Distinguish between default parameters and explicitly specified parameters; understand why query configuration must be set **before** the filter.
+- Verify behavior when the base does not exist, attributes are missing, schema/ACLs impose restrictions, result limits apply, and data spans multiple levels.
 
-## 1. Một truy vấn LDAP gồm những phần nào?
+## 1. What Parts Make Up an LDAP Query?
 
-Giả sử LDAP server có DIT:
+Suppose the LDAP server has the following DIT:
 
 ```text
 dc=example,dc=org
@@ -29,25 +29,25 @@ dc=example,dc=org
     └── cn=Engineering
 ```
 
-Mỗi dòng trong sơ đồ chỉ ghi **RDN**; DN đầy đủ của Chi là:
+Each line in the diagram shows only the **RDN**; Chi's full DN is:
 
 ```text
 uid=chi,ou=Engineering,ou=People,dc=example,dc=org
 ```
 
-Yêu cầu nghiệp vụ: “Tìm người dùng nằm dưới nhánh People, kể cả các OU con; chỉ lấy mã người dùng và tên hiển thị”.
+Business requirement: "Find users under the People branch, including child OUs; retrieve only user ID and display name."
 
-Truy vấn có thể được diễn giải thành:
+The query can be broken down into:
 
-| Thành phần | Giá trị | Tác dụng |
+| Component | Value | Effect |
 | --- | --- | --- |
-| Base DN | `ou=People,dc=example,dc=org` | Bắt đầu ở nhánh People |
-| Search scope | `SUBTREE` | Xét chính base và toàn bộ entry con cháu |
-| Filter | `(objectClass=inetOrgPerson)` | Chỉ lấy entry kiểu người dùng |
-| Attributes | `uid`, `cn` | Trả về đúng các trường ứng dụng cần |
-| Count/time limits | Tùy use case | Khống chế số entry và thời gian tìm kiếm |
+| Base DN | `ou=People,dc=example,dc=org` | Starts at the People branch |
+| Search scope | `SUBTREE` | Evaluates the base itself and all descendant entries |
+| Filter | `(objectClass=inetOrgPerson)` | Selects only user entries |
+| Attributes | `uid`, `cn` | Returns only the fields the application needs |
+| Count/time limits | Depends on use case | Caps entry count and search duration |
 
-Đối chiếu với mã Spring LDAP:
+Compare with Spring LDAP code:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -62,13 +62,13 @@ LdapQuery peopleQuery = query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Đoạn code giả định `ContextSource` có `base = dc=example,dc=org`, nên `.base("ou=People")` là phần DN **tương đối**. Lưu ý thứ tự: các tham số tìm kiếm (`base`, `scope`, `attributes`) được thiết lập **trước** `where(...)`.
+The snippet assumes `ContextSource` has `base = dc=example,dc=org`, so `.base("ou=People")` is the **relative** DN portion. Notice the order: search parameters (`base`, `scope`, `attributes`) are configured **before** `where(...)`.
 
-`LdapQuery` chứa thông tin về việc tìm ở đâu, đi sâu bao nhiêu, lấy thuộc tính nào và filter ra sao. Đối tượng đó được đưa vào một API thực thi, ví dụ `ldapTemplate.search(peopleQuery, mapper)`. **Tạo `LdapQuery` chưa gửi truy vấn đến server.**
+`LdapQuery` holds information about where to search, how deep to go, which attributes to fetch, and what filter to apply. That object is passed into an execution API, such as `ldapTemplate.search(peopleQuery, mapper)`. **Creating an `LdapQuery` does not send a query to the server yet.**
 
-## 2. Cấu trúc của `LdapQueryBuilder`
+## 2. Structure of `LdapQueryBuilder`
 
-Spring LDAP cung cấp:
+Spring LDAP provides:
 
 ```java
 org.springframework.ldap.query.LdapQueryBuilder
@@ -76,21 +76,21 @@ org.springframework.ldap.query.LdapQuery
 org.springframework.ldap.query.SearchScope
 ```
 
-Những phương thức cấu hình quan trọng:
+Key configuration methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `LdapQueryBuilder.query()` | Bắt đầu dựng truy vấn |
-| `base(String dn)` | Đặt search base từ DN dạng chuỗi |
-| `base(Name dn)` | Đặt search base từ đối tượng `javax.naming.Name` |
-| `searchScope(SearchScope scope)` | Đặt độ sâu tìm kiếm |
-| `attributes(String... names)` | Yêu cầu tên các thuộc tính cần trả về |
-| `countLimit(int count)` | Giới hạn số entry phía client yêu cầu |
-| `timeLimit(int time)` | Giới hạn thời gian theo API JNDI/Spring LDAP |
-| `where(String attribute)` | Bắt đầu điều kiện filter |
-| `filter(...)` | Cung cấp filter từ chuỗi, mẫu có tham số hoặc đối tượng `Filter` |
+| `LdapQueryBuilder.query()` | Starts building a query |
+| `base(String dn)` | Sets search base from a DN string |
+| `base(Name dn)` | Sets search base from a `javax.naming.Name` object |
+| `searchScope(SearchScope scope)` | Sets search depth |
+| `attributes(String... names)` | Requests names of attributes to return |
+| `countLimit(int count)` | Client-requested limit on entry count |
+| `timeLimit(int time)` | Time limit per JNDI/Spring LDAP API |
+| `where(String attribute)` | Starts a filter condition |
+| `filter(...)` | Supplies a filter from a string, parameterized pattern, or `Filter` object |
 
-Một truy vấn hoàn chỉnh:
+A complete query:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -102,11 +102,11 @@ LdapQuery query = LdapQueryBuilder.query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Ở đây `countLimit(100)` đặt ngưỡng 100 **entry**, `timeLimit(3000)` tương ứng 3.000 **mili giây** trong API JNDI; giới hạn cuối cùng còn chịu chính sách server. Đây không phải cơ chế phân trang.
+Here `countLimit(100)` sets a threshold of 100 **entries**, and `timeLimit(3000)` corresponds to 3,000 **milliseconds** in the JNDI API; final limits are still subject to server policy. This is not a pagination mechanism.
 
-### 2.1. Quy tắc thứ tự: cấu hình trước, filter sau
+### 2.1. Ordering Rule: Configuration First, Filter Afterward
 
-Theo contract của `LdapQueryBuilder`, việc dựng truy vấn theo thứ tự:
+Per the `LdapQueryBuilder` contract, query construction follows this order:
 
 ```text
 LdapQueryBuilder.query()
@@ -115,73 +115,73 @@ LdapQueryBuilder.query()
       |
       +--> where(...) / filter(...) 
       |
-      +--> toán tử hoặc điều kiện filter tiếp theo
+      +--> subsequent filter operators or conditions
       |
-      +--> LdapQuery dùng cho search
+      +--> LdapQuery used for search
 ```
 
-Sau khi đã gọi `where(...)` để bắt đầu filter, builder **không cho cấu hình lại các tham số nền** như `base`. Vì vậy hãy quyết định phạm vi và các thuộc tính cần đọc trước rồi mới thêm filter.
+Once `where(...)` has been called to start the filter, the builder **does not allow reconfiguring base parameters** such as `base`. Therefore, decide the scope and attributes to read first before adding the filter.
 
-Hai cách chỉ định filter chính:
+Two main ways to specify a filter:
 
 ```java
-// Cách 1: Criteria có escaping cho assertion value.
+// Approach 1: Criteria with escaping for assertion values.
 LdapQuery byUid = query()
     .base("ou=People")
     .attributes("uid", "cn")
     .where("uid").is(userInput);
 
-// Cách 2: Filter cố định, chỉ dùng khi nội dung được kiểm soát.
+// Approach 2: Fixed filter, use only when content is controlled.
 LdapQuery allPeople = query()
     .base("ou=People")
     .attributes("uid", "cn")
     .filter("(objectClass=inetOrgPerson)");
 ```
 
-Không trộn `.filter(...)` với `.where(...)` trên cùng một query; Spring LDAP coi chúng là hai cách khai báo filter thay thế nhau. Đặc biệt, overload `filter(String hardcodedFilter)` **không tự escape** dữ liệu đầu vào. Khi nhận dữ liệu từ người dùng, ưu tiên `where(...).is(...)` hoặc overload filter có binding tham số.
+Do not mix `.filter(...)` with `.where(...)` on the same query; Spring LDAP treats them as two alternative ways to declare a filter. In particular, the `filter(String hardcodedFilter)` overload **does not automatically escape** input data. When receiving user input, prefer `where(...).is(...)` or a filter overload with parameter binding.
 
-### 2.2. Mặc định cần hiểu rõ
+### 2.2. Defaults You Need to Understand
 
-Nếu không gọi `base(...)`, query builder mặc định dùng **DN tương đối rỗng**, tương ứng base đã được `ContextSource` cấu hình. Với `searchScope`, `attributes`, `timeLimit` và `countLimit` không được khai báo, giá trị của chúng có thể được để **chưa xác định** cho `LdapTemplate` áp dụng mặc định của nó.
+If `base(...)` is not called, the query builder defaults to an **empty relative DN**, corresponding to the base already configured on `ContextSource`. When `searchScope`, `attributes`, `timeLimit`, and `countLimit` are omitted, their values may be left **unspecified** so `LdapTemplate` applies its own defaults.
 
-Những lưu ý thực tế:
+Practical notes:
 
-- Không chỉ định `base` **không có nghĩa search bắt đầu từ Root DSE**. Nếu `ContextSource.base` là `dc=example,dc=org`, điểm bắt đầu thường là suffix đó.
-- Không chỉ định `attributes` thường làm truy vấn lấy danh sách user attributes mặc định; operational attributes thường **không tự xuất hiện**.
-- Không chỉ định `searchScope` có thể áp dụng mặc định của template (thường là subtree); code cần hành vi chắc chắn nên khai báo tường minh.
-- Query builder yêu cầu **một filter**. Nếu muốn xét mọi entry theo kiểu presence, có thể dùng `.where("objectClass").isPresent()` trong vùng dữ liệu phù hợp.
+- Omitting `base` **does not mean the search starts at the Root DSE**. If `ContextSource.base` is `dc=example,dc=org`, the starting point is usually that suffix.
+- Omitting `attributes` usually causes the query to fetch the default list of user attributes; operational attributes normally **do not appear automatically**.
+- Omitting `searchScope` may apply the template's default (usually subtree); code requiring deterministic behavior should declare it explicitly.
+- Query builder requires **a filter**. If you want to match all entries using presence, you can use `.where("objectClass").isPresent()` in an appropriate data region.
 
-## 3. `base(...)`: bắt đầu tìm ở đâu?
+## 3. `base(...)`: Where to Start Searching?
 
-LDAP có cấu trúc dạng cây. `base` chỉ rõ **entry bắt đầu** mà phép tìm kiếm dựa vào để xác định phạm vi.
+LDAP has a tree structure. `base` specifies the **starting entry** from which the search determines its scope.
 
-Giả sử:
+Suppose:
 
 ```java
 contextSource.setBase("dc=example,dc=org");
 ```
 
-Thì:
+Then:
 
-| `LdapQueryBuilder.base(...)` | Base DN đầy đủ được nhắm tới |
+| `LdapQueryBuilder.base(...)` | Targeted Full Base DN |
 | --- | --- |
 | `base("")` | `dc=example,dc=org` |
 | `base("ou=People")` | `ou=People,dc=example,dc=org` |
 | `base("ou=Engineering,ou=People")` | `ou=Engineering,ou=People,dc=example,dc=org` |
 | `base("ou=Groups")` | `ou=Groups,dc=example,dc=org` |
 
-### 3.1. DN tương đối và lỗi lặp suffix
+### 3.1. Relative DNs and Duplicate Suffix Errors
 
-Lỗi điển hình:
+Typical mistake:
 
 ```java
-// ContextSource.base đã là "dc=example,dc=org".
+// ContextSource.base is already "dc=example,dc=org".
 LdapQuery wrong = query()
     .base("ou=People,dc=example,dc=org")
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Trong cấu hình ContextSource có base, cách dùng trên **có thể khiến suffix bị nối lặp** (thành một đường dẫn không đúng) và gây lỗi không tìm thấy. Dùng:
+In a ContextSource configuration that already has a base, this usage **can cause the suffix to be appended twice** (forming an invalid path) and fail with a not-found error. Use:
 
 ```java
 LdapQuery correct = query()
@@ -189,11 +189,11 @@ LdapQuery correct = query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Nếu `ContextSource` không đặt base, search base sẽ phải bao gồm phần DN mà server yêu cầu, tùy kiến trúc kết nối. **Đừng dùng đồng thời DN tương đối và DN đầy đủ mà không biết quy tắc cấu hình.**
+If `ContextSource` does not set a base, the search base will need to include whatever DN portion the server expects, depending on the connection architecture. **Do not mix relative DNs and full DNs without knowing the configuration rules.**
 
-### 3.2. Dùng `base(Name)` khi giá trị đến từ input
+### 3.2. Use `base(Name)` When Values Come from Input
 
-`base(String)` phù hợp với DN cố định, đã hợp lệ. Nếu một phần DN được tạo từ dữ liệu đầu vào, dùng `LdapNameBuilder` để escape giá trị RDN đúng cách:
+`base(String)` is suitable for fixed, already valid DNs. If part of a DN is constructed from input data, use `LdapNameBuilder` to escape RDN values properly:
 
 ```java
 import javax.naming.Name;
@@ -211,43 +211,43 @@ LdapQuery departmentQuery = query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Với `departmentOu = "Engineering"`, base tương đối là `ou=Engineering,ou=People`. Nếu giá trị có dấu phẩy, dấu cộng hoặc ký tự đặc biệt khác, builder mã hóa chúng như **giá trị RDN**.
+With `departmentOu = "Engineering"`, the relative base is `ou=Engineering,ou=People`. If the value contains commas, plus signs, or other special characters, the builder encodes them as **RDN values**.
 
-Tuy nhiên, escaping **không thay cho kiểm tra nghiệp vụ**. Nếu người dùng chỉ được tìm trong một số OU, ứng dụng vẫn phải xác minh `departmentOu` có trong danh sách cho phép và tài khoản bind có quyền phù hợp. Không nhận DN tùy ý từ request để mở rộng tìm kiếm ngoài phạm vi dự kiến.
+However, escaping **does not replace business validation**. If users should only be searched within certain OUs, the application must still verify that `departmentOu` is in the allowlist and that the bind account has appropriate permissions. Do not accept an arbitrary DN from a request to broaden searches beyond the intended scope.
 
-### 3.3. Search base phải tồn tại?
+### 3.3. Must the Search Base Exist?
 
-Trong LDAP search thông thường, search base là **entry thực tế**. Nếu base không tồn tại, server có thể trả `noSuchObject`; Spring LDAP thường chuyển lỗi liên quan thành `NameNotFoundException`, trừ khi template được cấu hình bỏ qua lỗi đó trong một số thao tác.
+In a standard LDAP search, the search base is an **actual entry**. If the base does not exist, the server may return `noSuchObject`; Spring LDAP usually translates the related error into `NameNotFoundException`, unless the template is configured to ignore that error in certain operations.
 
-Đừng nhầm:
+Do not confuse:
 
-- **Base tồn tại, filter không khớp** → một search thành công có thể trả danh sách rỗng.
-- **Base không tồn tại** → search có thể thất bại với lỗi DN/search base.
-- **Base hoặc entry không hiển thị do ACL** → kết quả có thể phụ thuộc quyền người bind.
+- **Base exists, filter does not match** → a successful search may return an empty list.
+- **Base does not exist** → the search may fail with a DN/search base error.
+- **Base or entry hidden by ACLs** → results may depend on the bind identity's permissions.
 
-Không dùng danh sách rỗng để kết luận chắc chắn “user không tồn tại” khi còn lỗi search hoặc ACL chưa được kiểm tra.
+Do not use an empty list to conclude with certainty that "the user does not exist" when search errors or ACLs have not been checked.
 
-## 4. `searchScope(...)`: tìm sâu đến cấp nào?
+## 4. `searchScope(...)`: How Deep to Search?
 
-Spring LDAP định nghĩa enum:
+Spring LDAP defines the enum:
 
 ```java
 org.springframework.ldap.query.SearchScope
 ```
 
-Các giá trị được JavaDoc cung cấp là **`OBJECT`, `ONELEVEL` và `SUBTREE`**.
+The values documented in its JavaDoc are **`OBJECT`, `ONELEVEL`, and `SUBTREE`**.
 
-| Scope Spring LDAP | Scope LDAP tương ứng | Entry được xét từ base |
+| Spring LDAP Scope | Corresponding LDAP Scope | Entries Evaluated from Base |
 | --- | --- | --- |
-| `SearchScope.OBJECT` | baseObject | **Chỉ chính entry base** |
-| `SearchScope.ONELEVEL` | singleLevel | **Chỉ các con trực tiếp**, không bao gồm base |
-| `SearchScope.SUBTREE` | wholeSubtree | **Base và mọi cấp hậu duệ** |
+| `SearchScope.OBJECT` | baseObject | **Only the base entry itself** |
+| `SearchScope.ONELEVEL` | singleLevel | **Only direct children**, excluding the base |
+| `SearchScope.SUBTREE` | wholeSubtree | **Base and all descendant levels** |
 
-**Đừng sử dụng `SearchScope.BASE` trong ví dụ Java:** tên enum của Spring LDAP là **`OBJECT`**, dù ở mức LDAP protocol và một số công cụ thường gọi “base search”.
+**Do not use `SearchScope.BASE` in Java examples:** Spring LDAP's enum constant is **`OBJECT`**, even though at the LDAP protocol level and in some tools it is commonly referred to as "base search".
 
-### 4.1. So sánh bằng một DIT cụ thể
+### 4.1. Comparison on a Concrete DIT
 
-Xét lại:
+Consider again:
 
 ```text
 ou=People,dc=example,dc=org           <-- base
@@ -258,21 +258,21 @@ ou=People,dc=example,dc=org           <-- base
     └── uid=dung
 ```
 
-Giả sử tất cả `uid` là `inetOrgPerson`, còn `ou=People` và `ou=Engineering` là `organizationalUnit`.
+Assume all `uid` entries are `inetOrgPerson`, while `ou=People` and `ou=Engineering` are `organizationalUnit`.
 
-Với base `ou=People`:
+With base `ou=People`:
 
-| Scope | Những entry được **xét** | Nếu filter là `(objectClass=inetOrgPerson)` |
+| Scope | Entries **evaluated** | With filter `(objectClass=inetOrgPerson)` |
 | --- | --- | --- |
-| `OBJECT` | Chỉ `ou=People` | Không trả user vì base là OU |
-| `ONELEVEL` | `uid=an`, `uid=binh`, `ou=Engineering` | Trả **An, Bình** |
-| `SUBTREE` | `ou=People` và toàn bộ entry con/cháu | Trả **An, Bình, Chi, Dũng** |
+| `OBJECT` | Only `ou=People` | Returns no users because base is an OU |
+| `ONELEVEL` | `uid=an`, `uid=binh`, `ou=Engineering` | Returns **An, Binh** |
+| `SUBTREE` | `ou=People` and all child/descendant entries | Returns **An, Binh, Chi, Dung** |
 
-Điểm cần phân biệt: **scope quyết định tập entry được xét**, còn **filter quyết định entry nào trong phạm vi đó khớp**. Đừng coi tất cả entry trong scope đều sẽ được trả về.
+Key distinction: **scope determines the set of entries evaluated**, while **filter determines which entries within that scope match**. Do not assume every entry in scope will be returned.
 
-### 4.2. Ví dụ `OBJECT`
+### 4.2. `OBJECT` Example
 
-Khi chỉ muốn đọc thông tin của chính OU People (không lấy user dưới nhánh), có thể dùng:
+When you only want to read attributes of the People OU itself (without retrieving users beneath the branch), you can use:
 
 ```java
 LdapQuery peopleOu = query()
@@ -282,11 +282,11 @@ LdapQuery peopleOu = query()
     .where("objectClass").is("organizationalUnit");
 ```
 
-Khi đã biết DN chính xác của một entry cần đọc, `LdapTemplate.lookup(...)` thường là lựa chọn đơn giản hơn. `OBJECT` hữu ích nếu muốn vẫn sử dụng cú pháp search/filter trên đúng entry base.
+When you already know the exact DN of an entry to read, `LdapTemplate.lookup(...)` is usually the simpler option. `OBJECT` is useful if you still want to use search/filter syntax on the base entry itself.
 
-### 4.3. Ví dụ `ONELEVEL`
+### 4.3. `ONELEVEL` Example
 
-Liệt kê các user được đặt trực tiếp dưới People, không bao gồm user trong OU Engineering:
+List users placed directly under People, excluding users in the Engineering OU:
 
 ```java
 LdapQuery directPeople = query()
@@ -296,11 +296,11 @@ LdapQuery directPeople = query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Đây là lựa chọn phù hợp khi ứng dụng muốn danh sách **con trực tiếp của một container LDAP**, không phải tất cả descendants.
+This is the right choice when an application wants the list of **direct children of an LDAP container**, rather than all descendants.
 
-### 4.4. Ví dụ `SUBTREE`
+### 4.4. `SUBTREE` Example
 
-Tìm cả user dưới các OU con:
+Search including users under child OUs:
 
 ```java
 LdapQuery allPeople = query()
@@ -310,13 +310,13 @@ LdapQuery allPeople = query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-`SUBTREE` có thể phù hợp với cấu trúc OU lồng nhau, nhưng khi DIT rất lớn, cần cân nhắc chỉ mục, filter đủ chọn lọc, giới hạn số kết quả và khả năng phân trang. Đừng dùng toàn bộ suffix `dc=example,dc=org` cho mọi truy vấn nếu nghiệp vụ chỉ cần nhánh nhỏ hơn.
+`SUBTREE` fits nested OU structures well, but when the DIT is very large, you must consider indexes, sufficiently selective filters, result count limits, and pagination. Do not use the entire suffix `dc=example,dc=org` for every query if the business logic only needs a smaller branch.
 
-## 5. `attributes(...)`: chọn những thuộc tính nào được trả về?
+## 5. `attributes(...)`: Selecting Which Attributes Are Returned
 
-`LdapQueryBuilder.attributes(String... attributesToReturn)` khai báo **danh sách attribute selection** trong LDAP SearchRequest.
+`LdapQueryBuilder.attributes(String... attributesToReturn)` declares the **attribute selection list** in an LDAP SearchRequest.
 
-Ví dụ:
+Example:
 
 ```java
 LdapQuery q = query()
@@ -326,20 +326,20 @@ LdapQuery q = query()
     .where("departmentNumber").is("ENG");
 ```
 
-Server dùng filter `(departmentNumber=ENG)` để xác định entry khớp, nhưng client chỉ yêu cầu giá trị `uid`, `cn`, `mail` trong những entry được trả về.
+The server uses the filter `(departmentNumber=ENG)` to identify matching entries, while the client only requests `uid`, `cn`, and `mail` values in the returned entries.
 
-**Thuộc tính dùng để lọc không bắt buộc phải nằm trong danh sách thuộc tính được trả về.** Ở ví dụ trên, `departmentNumber` có thể được server dùng khi lọc nhưng không xuất hiện trong `Attributes` mà mapper nhận được.
+**An attribute used for filtering does not have to appear in the list of returned attributes.** In the example above, `departmentNumber` can be used by the server during filtering without appearing in the `Attributes` received by the mapper.
 
-### 5.1. Attribute selection không thay đổi filter
+### 5.1. Attribute Selection Does Not Alter the Filter
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question It Answers |
 | --- | --- |
-| `.where("departmentNumber").is("ENG")` | Entry nào phù hợp điều kiện? |
-| `.attributes("uid", "cn", "mail")` | Với entry phù hợp, client muốn đọc trường nào? |
-| `.base("ou=People")` | Bắt đầu tìm từ đâu? |
-| `.searchScope(SearchScope.SUBTREE)` | Xét đến độ sâu nào? |
+| `.where("departmentNumber").is("ENG")` | Which entries match the condition? |
+| `.attributes("uid", "cn", "mail")` | For matching entries, which fields does the client want to read? |
+| `.base("ou=People")` | Where to start searching? |
+| `.searchScope(SearchScope.SUBTREE)` | How deep to inspect? |
 
-Một hiểu nhầm phổ biến là `.attributes("mail")` sẽ lọc ra entry **có mail**. Không đúng: nó chỉ yêu cầu trả về `mail` nếu có và được phép đọc. Nếu muốn chọn entry có mail, hãy bổ sung điều kiện presence:
+A common misconception is that `.attributes("mail")` filters out entries **without mail**. That is false: it only requests returning `mail` if present and readable. If you want to select entries that have mail, add a presence condition:
 
 ```java
 LdapQuery withMail = query()
@@ -350,47 +350,47 @@ LdapQuery withMail = query()
     .and("mail").isPresent();
 ```
 
-Khi server không cho quyền đọc `mail`, entry có thể vẫn khớp filter theo chính sách server nhưng client không nhận được giá trị `mail`. Không giả định giá trị một attribute luôn xuất hiện trong kết quả chỉ vì tên đã được liệt kê.
+When the server denies read permission for `mail`, the entry may still match the filter per server policy, but the client will not receive the `mail` value. Do not assume an attribute value will always appear in results just because its name was listed.
 
-### 5.2. Giá trị mặc định và operational attributes
+### 5.2. Defaults and Operational Attributes
 
-LDAP phân biệt **user/application attributes** với **operational attributes** do hệ thống duy trì, ví dụ `modifyTimestamp` hoặc `creatorsName`.
+LDAP distinguishes **user/application attributes** from system-maintained **operational attributes**, such as `modifyTimestamp` or `creatorsName`.
 
-Theo giao thức LDAP và lựa chọn thuộc tính RFC 3673:
+According to the LDAP protocol and RFC 3673 attribute selection:
 
-| Lựa chọn | Ý nghĩa |
+| Selection | Meaning |
 | --- | --- |
-| Không đặt danh sách `attributes` | Thường yêu cầu các user attributes mặc định |
-| `attributes("uid", "cn")` | Chỉ yêu cầu các trường này |
-| `attributes("*")` | Yêu cầu tất cả user/application attributes |
-| `attributes("+")` | Yêu cầu các operational attributes nếu server hỗ trợ selector `+` và ACL cho phép |
-| `attributes("*", "+")` | Yêu cầu hai nhóm attribute, trong giới hạn server/ACL |
-| `attributes("cn", "modifyTimestamp")` | Yêu cầu cụ thể một user attribute và một operational attribute |
-| `attributes("1.1")` | Selector chuẩn mang nghĩa không yêu cầu attribute nào (khi dùng riêng) |
+| No `attributes` list set | Typically requests default user attributes |
+| `attributes("uid", "cn")` | Requests only these fields |
+| `attributes("*")` | Requests all user/application attributes |
+| `attributes("+")` | Requests operational attributes if the server supports the `+` selector and ACLs allow it |
+| `attributes("*", "+")` | Requests both attribute groups, subject to server/ACL limits |
+| `attributes("cn", "modifyTimestamp")` | Explicitly requests one user attribute and one operational attribute |
+| `attributes("1.1")` | Standard selector meaning request no attributes (when used alone) |
 
-Trong thực tế, **yêu cầu cụ thể tên các trường cần dùng** thường dễ kiểm soát hơn là xin toàn bộ `*` và `+`. Dữ liệu thư mục có thể nhạy cảm, kích thước lớn hoặc chứa các attribute đa trị.
+In practice, **explicitly requesting the exact field names needed** is usually easier to control than asking for all `*` and `+`. Directory data can be sensitive, large, or contain multi-valued attributes.
 
-### 5.3. DN không phải một attribute thông thường
+### 5.3. DN Is Not a Regular Attribute
 
-DN định danh entry được trả về trong `SearchResultEntry`; nó không nhất thiết nằm trong danh sách `Attributes` như `uid` hoặc `mail`. Vì vậy:
+The DN identifies the entry returned in a `SearchResultEntry`; it does not necessarily appear inside the `Attributes` list like `uid` or `mail`. Therefore:
 
-- Không kỳ vọng `attrs.get("dn")` tự trả DN của entry.
-- Nếu cần DN của kết quả, sử dụng API ánh xạ context/result phù hợp, chẳng hạn `ContextMapper` hoặc `DirContextAdapter` với contract của phiên bản Spring LDAP đang dùng.
-- Một số server có operational attribute như `entryDN`, nhưng đó **không phải** cách portable duy nhất để lấy tên của entry.
+- Do not expect `attrs.get("dn")` to automatically return the entry's DN.
+- If you need the result's DN, use an appropriate context/result mapping API, such as `ContextMapper` or `DirContextAdapter` per the contract of your Spring LDAP version.
+- Some servers expose an operational attribute such as `entryDN`, but that is **not** the only portable way to obtain an entry's name.
 
-`AttributesMapper` chủ yếu hữu ích khi chỉ cần các giá trị attribute; `ContextMapper` phù hợp khi cần thêm thông tin context/DN.
+`AttributesMapper` is mainly useful when you only need attribute values; `ContextMapper` is appropriate when you also need context/DN information.
 
-### 5.4. Attribute đa trị và mapper
+### 5.4. Multi-Valued Attributes and Mappers
 
-Một entry có thể có nhiều giá trị `mail` hoặc `member`. Dù `attributes("mail")` chỉ yêu cầu **một loại thuộc tính**, server có thể trả **nhiều giá trị** của loại đó. Đừng gọi `attrs.get("mail").get()` rồi cho rằng đã lấy mọi email. Phải duyệt tập giá trị bằng API `Attribute`.
+An entry can have multiple `mail` or `member` values. Even though `attributes("mail")` requests only **one attribute type**, the server may return **multiple values** for that type. Do not call `attrs.get("mail").get()` and assume you have retrieved every email. Iterate over the value set using the `Attribute` API.
 
-Thứ tự trả về của các giá trị đa trị cũng không nên được coi là thứ tự nghiệp vụ, trừ khi có cơ chế riêng đã được tài liệu hệ thống xác nhận.
+The returned order of multi-valued attributes should also not be treated as a business ordering unless a specific mechanism is confirmed by system documentation.
 
-## 6. Ví dụ hoàn chỉnh với `LdapTemplate`
+## 6. Complete Example with `LdapTemplate`
 
-Giả sử ứng dụng có `ContextSource.base = dc=example,dc=org` và dùng `LdapTemplate` đã được Spring cấu hình. Bài toán: lấy danh sách người dùng thuộc phòng `ENG` dưới toàn bộ nhánh People, trả `uid`, `cn` và các email có thể có; không cần tải các thuộc tính khác.
+Suppose the application has `ContextSource.base = dc=example,dc=org` and uses a Spring-configured `LdapTemplate`. Task: retrieve users in department `ENG` across the entire People branch, returning `uid`, `cn`, and any emails; no need to load other attributes.
 
-Ví dụ Java 17+ để dùng `record` làm DTO:
+Java 17+ example using a `record` as a DTO:
 
 ```java
 import java.util.ArrayList;
@@ -460,27 +460,27 @@ public final class PeopleRepository {
 }
 ```
 
-Giải thích theo từng phần:
+Line-by-line explanation:
 
-1. `base("ou=People")`: giới hạn nơi tìm so với `ContextSource.base`.
-2. `SearchScope.SUBTREE`: xét mọi OU con của People.
-3. `attributes("uid","cn","mail")`: mapper chỉ yêu cầu các trường cần để dựng `PersonRow`.
-4. `countLimit(100)` và `timeLimit(3000)`: hạn chế số entry và thời gian tìm kiếm (tương ứng mili giây ở tầng JNDI).
-5. Hai điều kiện filter chọn những entry có `objectClass=inetOrgPerson` và `departmentNumber` phù hợp.
-6. `first(...)` xử lý attribute đơn trị mong đợi nhưng **có thể vắng mặt** do dữ liệu/ACL; `values(...)` duyệt tất cả giá trị của `mail`.
-7. Khi có kết quả hợp lệ, `ldapTemplate.search(...)` trả một `List<PersonRow>`. Search không khớp entry nào thường trả danh sách rỗng; lỗi base, timeout hoặc limit có thể ném exception.
+1. `base("ou=People")`: restricts where to search relative to `ContextSource.base`.
+2. `SearchScope.SUBTREE`: searches all child OUs under People.
+3. `attributes("uid","cn","mail")`: the mapper requests only the fields needed to construct `PersonRow`.
+4. `countLimit(100)` and `timeLimit(3000)`: bounds the entry count and search duration (corresponding to milliseconds at the JNDI layer).
+5. The two filter conditions select entries with `objectClass=inetOrgPerson` and the matching `departmentNumber`.
+6. `first(...)` handles an expected single-valued attribute that **may be absent** due to data/ACL; `values(...)` iterates through all `mail` values.
+7. When valid results exist, `ldapTemplate.search(...)` returns a `List<PersonRow>`. A search matching no entries usually returns an empty list; base errors, timeouts, or limits may throw an exception.
 
-**Chú ý:** một số trường đáng lẽ bắt buộc theo schema vẫn có thể bị ACL che khi client đọc. Ở sản phẩm thực tế, hãy xác định chính sách với `uid` hoặc `cn` bị thiếu (ví dụ bỏ entry, báo lỗi dữ liệu, hoặc hiển thị trường thay thế). Đừng coi `null` tự động có nghĩa LDAP không có entry.
+**Note:** Some fields that should be required by the schema can still be hidden by ACLs when the client reads. In production code, define a policy for missing `uid` or `cn` (e.g., skip entry, raise data error, or display a fallback field). Do not assume `null` automatically means LDAP lacks the entry.
 
-### 6.1. Vì sao mã dùng `AttributesMapper`?
+### 6.1. Why Does the Code Use `AttributesMapper`?
 
-`AttributesMapper<T>` chuyển các `javax.naming.directory.Attributes` được trả về thành đối tượng Java. Nó phù hợp khi dữ liệu đích gồm giá trị attribute và không cần toàn bộ context/DN của entry.
+`AttributesMapper<T>` converts the returned `javax.naming.directory.Attributes` into a Java object. It fits well when target data consists of attribute values and does not need the entry's full context/DN.
 
-Nếu cần DN, kiểm soát mapping đặc biệt hoặc thao tác trên `DirContextAdapter`, dùng `ContextMapper` hoặc công cụ ODM phù hợp hơn. Dù dùng mapper nào, `base` và `scope` vẫn là tiêu chí **xác định nơi tìm kiếm**, còn `attributes` quyết định dữ liệu yêu cầu.
+If you need the DN, specialized mapping control, or operations on `DirContextAdapter`, `ContextMapper` or ODM tools are more suitable. Regardless of the mapper used, `base` and `scope` remain the criteria that **define where to search**, while `attributes` decides the requested data.
 
-## 7. Ví dụ tương tự với `LdapClient`
+## 7. Equivalent Example with `LdapClient`
 
-`LdapClient` cũng nhận `LdapQuery` để thực hiện tìm kiếm. Với một `ldapClient` đã được cấu hình, có thể viết:
+`LdapClient` also accepts `LdapQuery` to perform searches. With a configured `ldapClient`, you can write:
 
 ```java
 import java.util.List;
@@ -490,7 +490,7 @@ import org.springframework.ldap.query.SearchScope;
 
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
-// ldapClient được khởi tạo và tiêm qua cấu hình ứng dụng.
+// ldapClient is initialized and injected via application configuration.
 LdapQuery q = query()
     .base("ou=People")
     .searchScope(SearchScope.ONELEVEL)
@@ -506,46 +506,46 @@ List<String> directNames = ldapClient.search()
     .list();
 ```
 
-Ý tưởng vẫn là **cùng một `LdapQuery`**, nhưng API thực thi và mapper có thể khác theo phiên bản thư viện. Nếu đoạn mã có mapper nhận `Attributes` và có thể ném `NamingException`, hãy đảm bảo kiểu lambda phù hợp với overload `map(...)` đang dùng trong dự án. `LdapTemplate` ở mục 6 là ví dụ tự chứa đầy đủ để thực hành.
+The idea is still the **same `LdapQuery`**, though the execution API and mapper signatures may vary by library version. If the code snippet has a mapper taking `Attributes` that can throw `NamingException`, ensure the lambda type matches the `map(...)` overload used in your project. `LdapTemplate` in Section 6 is a complete, self-contained example for hands-on practice.
 
-Không cần đổi cách dựng `base`/`scope`/`attributes` chỉ vì chuyển từ `LdapTemplate` sang `LdapClient`.
+There is no need to change how `base`/`scope`/`attributes` are constructed just because you switch from `LdapTemplate` to `LdapClient`.
 
-## 8. Giới hạn số kết quả và thời gian tìm kiếm
+## 8. Limiting Result Count and Search Time
 
-Mặc dù chủ đề chính là ba tham số, `LdapQueryBuilder` còn có:
+Although the main focus is the three parameters, `LdapQueryBuilder` also provides:
 
 ```java
 .countLimit(100)
 .timeLimit(3000)
 ```
 
-| Tham số | Đơn vị | Ý nghĩa |
+| Parameter | Unit | Meaning |
 | --- | --- | --- |
-| `countLimit(100)` | Entry | Giới hạn số entry được yêu cầu trong một search |
-| `timeLimit(3000)` | Mili giây qua JNDI | Giới hạn thời gian tìm kiếm được yêu cầu |
-| `0` | Tùy tham số | Không áp giới hạn client cụ thể; server vẫn có quota của nó |
+| `countLimit(100)` | Entries | Maximum number of entries requested in one search |
+| `timeLimit(3000)` | Milliseconds via JNDI | Requested search time limit |
+| `0` | Parameter-dependent | Applies no specific client limit; the server still enforces its own quota |
 
-**Count limit không phải pagination.** Nếu filter khớp 10.000 entry nhưng limit là 100, không được tự coi 100 entry đã nhận là toàn bộ dữ liệu. Khi LDAP server trả `sizeLimitExceeded` hoặc `timeLimitExceeded`, Spring LDAP có thể phát sinh exception; một phần entry đã được gửi trước lỗi không làm cho search trở thành thành công toàn phần.
+**A count limit is not pagination.** If a filter matches 10,000 entries while the limit is 100, you must not assume the 100 received entries represent the entire dataset. When the LDAP server returns `sizeLimitExceeded` or `timeLimitExceeded`, Spring LDAP may throw an exception; partial entries sent before the error do not make the search a complete success.
 
-Muốn duyệt tập lớn qua nhiều trang, cần cơ chế như **Simple Paged Results Control** (RFC 2696) nếu server hỗ trợ, và phải quản lý cookie/trạng thái phân trang phù hợp. Không tăng `SUBTREE`, `countLimit` và `timeLimit` không kiểm soát để thay cho tối ưu filter hoặc index.
+To iterate through a large dataset across multiple pages, you need a mechanism such as the **Simple Paged Results Control** (RFC 2696) if supported by the server, and you must properly manage pagination cookies/state. Do not raise `SUBTREE`, `countLimit`, and `timeLimit` unchecked as a substitute for optimizing filters or indexes.
 
-## 9. Ba lỗi thường gặp khi dùng `base`, `scope` và `attributes`
+## 9. Three Common Mistakes When Using `base`, `scope`, and `attributes`
 
-### 9.1. Đã cấu hình `ContextSource.base` nhưng vẫn truyền suffix
+### 9.1. Passing the Suffix Even Though `ContextSource.base` Is Already Configured
 
 ```java
-// Sai trong bối cảnh ContextSource.base = dc=example,dc=org.
+// Wrong when ContextSource.base = dc=example,dc=org.
 query().base("ou=People,dc=example,dc=org")
        .where("objectClass").is("inetOrgPerson");
 
-// Đúng theo thiết kế base tương đối:
+// Correct with relative base design:
 query().base("ou=People")
        .where("objectClass").is("inetOrgPerson");
 ```
 
-Đối chiếu DN mà `ContextSource` đã định nghĩa trước khi sửa filter. Một filter hợp lệ không sửa được search base sai.
+Check the DN defined by `ContextSource` before debugging the filter. A valid filter cannot fix a wrong search base.
 
-### 9.2. Chọn `ONELEVEL` rồi mong thấy user nằm dưới OU lồng nhau
+### 9.2. Choosing `ONELEVEL` and Expecting Users Under Nested OUs
 
 ```java
 query().base("ou=People")
@@ -553,9 +553,9 @@ query().base("ou=People")
        .where("objectClass").is("inetOrgPerson");
 ```
 
-Truy vấn trên không xét `uid=chi,ou=Engineering,ou=People,...` vì Chi ở **cấp cháu** của People. Đổi thành `SearchScope.SUBTREE` nếu nghiệp vụ cần toàn bộ user dưới các OU con, hoặc dùng base `ou=Engineering,ou=People` để tìm hẹp hơn.
+The query above does not examine `uid=chi,ou=Engineering,ou=People,...` because Chi is at the **grandchild level** of People. Switch to `SearchScope.SUBTREE` if the business logic needs all users beneath child OUs, or use base `ou=Engineering,ou=People` for a narrower search.
 
-### 9.3. Chỉ yêu cầu `cn` nhưng mapper lại đọc `mail`
+### 9.3. Requesting Only `cn` While the Mapper Reads `mail`
 
 ```java
 LdapQuery q = query()
@@ -564,19 +564,19 @@ LdapQuery q = query()
     .where("objectClass").is("inetOrgPerson");
 ```
 
-Nếu mapper gọi `attrs.get("mail").get()`, `attrs.get("mail")` có thể trả `null` vì `mail` **không được yêu cầu**. Điều này thường gây `NullPointerException` trong code, khác với lỗi server không tìm thấy entry.
+If the mapper calls `attrs.get("mail").get()`, `attrs.get("mail")` can return `null` because `mail` **was not requested**. This commonly causes a `NullPointerException` in code, unlike a server error where no entry was found.
 
-Hãy đảm bảo **các trường mapper cần đọc nằm trong `attributes(...)`**, hoặc điều chỉnh mapper xử lý thiếu trường theo chính sách thiết kế. Nếu entry không có attribute đó hoặc ACL không cho đọc, bổ sung vào projection vẫn có thể không mang lại giá trị.
+Make sure **every field the mapper needs to read is included in `attributes(...)`**, or adjust the mapper to handle missing fields per design policy. If the entry lacks that attribute or ACLs deny reading it, adding it to the projection still might not yield a value.
 
-## 10. Filter và khả năng chống LDAP injection
+## 10. Filters and Protection Against LDAP Injection
 
-Một filter được xây từ input cần dùng API hỗ trợ escape assertion value, thay vì nối chuỗi:
+A filter built from input must use an API that supports assertion value escaping instead of string concatenation:
 
 ```java
-// Không an toàn khi uid đến từ request bên ngoài:
+// Unsafe when uid comes from an external request:
 String unsafe = "(uid=" + uid + ")";
 
-// An toàn hơn: builder escape giá trị cho LDAP filter.
+// Safer: builder escapes the value for an LDAP filter.
 LdapQuery safe = query()
     .base("ou=People")
     .searchScope(SearchScope.SUBTREE)
@@ -584,34 +584,34 @@ LdapQuery safe = query()
     .where("uid").is(uid);
 ```
 
-Theo RFC 4515, các ký tự như `*`, `(`, `)`, dấu gạch chéo ngược và NUL mang ý nghĩa đặc biệt trong filter. `.where("uid").is(uid)` biểu diễn equality với **giá trị dữ liệu** và escape theo ngữ cảnh filter. Nếu muốn **substring** có wildcard, đó là một ý đồ truy vấn khác (ví dụ `.where("cn").like("An*")` khi sử dụng mẫu có chủ đích).
+Per RFC 4515, characters such as `*`, `(`, `)`, backslash, and NUL carry special meaning in filters. `.where("uid").is(uid)` expresses equality with a **data value** and escapes in the filter context. If you want a wildcard **substring** match, that is a different query intent (e.g., `.where("cn").like("An*")` when using an intentional pattern).
 
-**DN escaping (RFC 4514) và filter escaping (RFC 4515) là hai thao tác khác nhau.** Dùng `LdapNameBuilder` để dựng base từ các giá trị RDN; dùng query builder để đưa dữ liệu vào filter.
+**DN escaping (RFC 4514) and filter escaping (RFC 4515) are two different operations.** Use `LdapNameBuilder` to construct a base from RDN values; use the query builder to pass data into filters.
 
-Không nhận tên attribute tùy ý từ người dùng rồi chuyển trực tiếp vào `where(attribute)` hoặc `attributes(attribute)` nếu nghiệp vụ chỉ cho phép một số trường. Hãy dùng danh sách tên thuộc tính được schema/ứng dụng chấp nhận để tránh truy vấn ngoài mục đích.
+Do not accept arbitrary attribute names from users and pass them directly into `where(attribute)` or `attributes(attribute)` if the business logic only permits certain fields. Use an allowlist of attribute names approved by the schema/application to prevent unintended queries.
 
-## 11. Quyền truy cập, TLS và hiệu năng
+## 11. Access Control, TLS, and Performance
 
-Khi tìm LDAP thật, cần xét cả phạm vi truy vấn và chính sách vận hành:
+When querying a real LDAP directory, consider both query scope and operational policies:
 
-- **TLS:** dùng LDAPS hoặc StartTLS có xác minh chứng chỉ cho bind và dữ liệu nhạy cảm.
-- **Least privilege:** tài khoản bind chỉ cần quyền đọc các nhánh/thuộc tính liên quan.
-- **Base hẹp:** ưu tiên `ou=Engineering,ou=People` nếu chỉ cần Engineering, thay vì tìm toàn bộ suffix.
-- **Scope vừa đủ:** `OBJECT` cho một entry, `ONELEVEL` cho con trực tiếp, `SUBTREE` cho cả cây con.
-- **Projection hẹp:** chỉ lấy `uid`, `cn` cho danh sách; tải `mail`/`member` khi use case cần.
-- **Filter chọn lọc:** cân nhắc index của server và matching rule của schema.
-- **Limit có kiểm soát:** đặt count/time phù hợp; phân trang nếu thực sự cần duyệt nhiều entry.
-- **Xử lý thiếu attribute:** không giả định có quyền đọc tất cả trường đã yêu cầu.
+- **TLS:** Use LDAPS or StartTLS with certificate verification for binds and sensitive data.
+- **Least privilege:** The bind account needs read access only to the relevant branches/attributes.
+- **Narrow base:** Prefer `ou=Engineering,ou=People` if only Engineering is needed, instead of searching the entire suffix.
+- **Right-sized scope:** `OBJECT` for a single entry, `ONELEVEL` for direct children, `SUBTREE` for an entire subtree.
+- **Narrow projection:** Fetch only `uid`, `cn` for lists; load `mail`/`member` only when the use case needs them.
+- **Selective filter:** Account for server indexes and schema matching rules.
+- **Controlled limits:** Set appropriate count/time limits; paginate if scanning many entries is genuinely required.
+- **Handle missing attributes:** Never assume permission to read every requested field.
 
-Đặc biệt, một nhóm LDAP có thể chứa hàng nghìn DN trong `member`. Yêu cầu toàn bộ attribute của nhóm có thể trả về payload lớn dù scope là `OBJECT` và chỉ có một entry. Vì vậy giới hạn số entry **không thay thế** việc chọn đúng projection.
+In particular, an LDAP group can hold thousands of DNs in `member`. Requesting all attributes of a group can return a huge payload even when the scope is `OBJECT` and there is only a single entry. Thus, limiting entry count **does not replace** choosing the right projection.
 
-## 12. Kiểm thử query builder đúng ý nghĩa
+## 12. Meaningful Testing for Query Builder
 
-Bạn có thể kiểm tra **cấu hình query** mà không cần LDAP server, sau đó dùng integration test để xác minh kết quả với DIT thực.
+You can test **query configuration** without an LDAP server, then use integration tests to verify results against a real DIT.
 
-### 12.1. Kiểm tra cấu hình `LdapQuery`
+### 12.1. Verifying `LdapQuery` Configuration
 
-Ví dụ Java (đặt trong test có JUnit hoặc một công cụ assertion tương ứng):
+Java example (placed in a test using JUnit or an equivalent assertion tool):
 
 ```java
 LdapQuery q = query()
@@ -625,29 +625,29 @@ assertEquals(SearchScope.ONELEVEL, q.searchScope());
 assertArrayEquals(new String[] {"uid", "cn"}, q.attributes());
 ```
 
-Các assertion này cho thấy builder đã giữ **base, scope và projection** như mong muốn. Chúng không kiểm tra dữ liệu LDAP thực tế hoặc quyền truy cập.
+These assertions show that the builder preserved **base, scope, and projection** as intended. They do not verify actual LDAP data or access permissions.
 
-### 12.2. Kiểm thử integration theo cây ví dụ
+### 12.2. Integration Testing Against the Example Tree
 
-Giả sử fixture chứa An, Bình dưới People và Chi, Dũng dưới Engineering.
+Suppose the fixture contains An and Binh under People, and Chi and Dung under Engineering.
 
-| Kịch bản | Query | Kỳ vọng |
+| Scenario | Query | Expectation |
 | --- | --- | --- |
-| Đọc OU People | `base("ou=People")`, `OBJECT`, filter OU | Chỉ entry OU People nếu match |
-| Liệt kê user trực tiếp | `base("ou=People")`, `ONELEVEL`, filter person | An và Bình |
-| Liệt kê user toàn nhánh | `base("ou=People")`, `SUBTREE`, filter person | An, Bình, Chi và Dũng |
-| Chỉ đọc tên | `attributes("cn")` | Mapper nhận `cn` được phép đọc, không mặc nhiên có `mail` |
-| Filter theo phòng ban | Filter `departmentNumber=ENG` nhưng projection chỉ `uid,cn` | Entry khớp mà không bắt buộc trả `departmentNumber` |
-| Base không tồn tại | `base("ou=Unknown")` | Xử lý lỗi noSuchObject/`NameNotFoundException` theo server |
-| Không có entry khớp | Base tồn tại, filter `(uid=not-exists)` | Search thành công và danh sách rỗng |
-| Chỉ yêu cầu operational attribute | `attributes("modifyTimestamp")` | Trả về nếu server có và ACL cho phép |
-| Limit bị vượt | `countLimit(1)` trên nhiều kết quả | Kiểm tra lỗi/đường xử lý kết quả không đầy đủ |
+| Read People OU | `base("ou=People")`, `OBJECT`, OU filter | Only the People OU entry if it matches |
+| List direct users | `base("ou=People")`, `ONELEVEL`, person filter | An and Binh |
+| List all branch users | `base("ou=People")`, `SUBTREE`, person filter | An, Binh, Chi, and Dung |
+| Read only name | `attributes("cn")` | Mapper receives readable `cn`, does not automatically receive `mail` |
+| Filter by department | Filter `departmentNumber=ENG` with projection `uid,cn` only | Entry matches without requiring `departmentNumber` to be returned |
+| Non-existent base | `base("ou=Unknown")` | Handle `noSuchObject`/`NameNotFoundException` error per server |
+| No matching entries | Base exists, filter `(uid=not-exists)` | Search succeeds with an empty list |
+| Request only operational attribute | `attributes("modifyTimestamp")` | Returned if server has it and ACL permits |
+| Limit exceeded | `countLimit(1)` on multiple matches | Verify error / incomplete-result handling path |
 
-Khi dùng LDAP server nhúng cho test, chú ý nó có thể không tái hiện chính xác ACL, limit, schema hoặc operational attributes của production. Để xác nhận phân trang, performance, TLS và quyền, cần test trên môi trường giống triển khai thực tế.
+When using an embedded LDAP server for tests, note that it may not accurately reproduce production ACLs, limits, schema, or operational attributes. To validate pagination, performance, TLS, and permissions, test in an environment closely matching real deployment.
 
-### 12.3. Đối chiếu với `ldapsearch`
+### 12.3. Cross-Checking with `ldapsearch`
 
-Với cùng cấu hình base và scope:
+With the same base and scope configuration:
 
 ```bash
 ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
@@ -657,19 +657,19 @@ ldapsearch -LLL -x -H "ldaps://ldap.example.org:636" \
   uid cn
 ```
 
-Trong lệnh này:
+In this command:
 
-- `-b` là **base DN đầy đủ** ở công cụ CLI.
-- `-s one` tương ứng `SearchScope.ONELEVEL`.
-- `uid cn` ở cuối là danh sách thuộc tính trả về tương ứng `.attributes("uid", "cn")`.
-- `(objectClass=inetOrgPerson)` là filter.
-- `-W` nhập mật khẩu qua prompt, tránh đặt mật khẩu trên command line.
+- `-b` is the **full base DN** in the CLI tool.
+- `-s one` corresponds to `SearchScope.ONELEVEL`.
+- `uid cn` at the end is the returned attribute list corresponding to `.attributes("uid", "cn")`.
+- `(objectClass=inetOrgPerson)` is the filter.
+- `-W` prompts for the password interactively, avoiding placing the password on the command line.
 
-Khi so sánh CLI với Spring LDAP, nhớ rằng CLI không tự áp `ContextSource.base` của ứng dụng; vì vậy base của CLI trong ví dụ cần **DN đầy đủ**.
+When comparing CLI with Spring LDAP, remember that the CLI does not automatically apply the application's `ContextSource.base`; therefore, the CLI base in the example needs the **full DN**.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-Giả sử `ContextSource.base = dc=example,dc=org` và cây dữ liệu:
+Assume `ContextSource.base = dc=example,dc=org` and the data tree:
 
 ```text
 dc=example,dc=org
@@ -682,25 +682,25 @@ dc=example,dc=org
     └── cn=Engineering
 ```
 
-Các entry user có `objectClass=inetOrgPerson`; OU có `objectClass=organizationalUnit`. Giả sử bind account có quyền đọc các thuộc tính được hỏi.
+User entries have `objectClass=inetOrgPerson`; OUs have `objectClass=organizationalUnit`. Assume the bind account has read permission for the requested attributes.
 
-**Bài 1.** Muốn tìm toàn bộ user trong People, kể cả Chi dưới Engineering, `base` và `scope` nào phù hợp?
+**Exercise 1.** To find all users in People, including Chi under Engineering, which `base` and `scope` are appropriate?
 
-**Bài 2.** Muốn liệt kê **chỉ những user được đặt trực tiếp** dưới People, nên dùng scope nào? Entry Chi có xuất hiện không?
+**Exercise 2.** To list **only users placed directly** under People, which scope should be used? Does Chi's entry appear?
 
-**Bài 3.** Muốn đọc đúng attribute `ou` của entry `ou=People` bằng search, nên dùng `OBJECT`, `ONELEVEL` hay `SUBTREE`?
+**Exercise 3.** To read just the `ou` attribute of the `ou=People` entry via search, should you use `OBJECT`, `ONELEVEL`, or `SUBTREE`?
 
-**Bài 4.** Trong query có filter `(departmentNumber=ENG)` và `.attributes("uid","cn")`, server có thể dùng `departmentNumber` để lọc không? Mapper có chắc nhận được giá trị `departmentNumber` không?
+**Exercise 4.** In a query with filter `(departmentNumber=ENG)` and `.attributes("uid","cn")`, can the server use `departmentNumber` for filtering? Is the mapper guaranteed to receive the `departmentNumber` value?
 
-**Bài 5.** `ContextSource.base` đã là `dc=example,dc=org`. Vì sao `.base("ou=People,dc=example,dc=org")` có thể sai?
+**Exercise 5.** `ContextSource.base` is already `dc=example,dc=org`. Why can `.base("ou=People,dc=example,dc=org")` be wrong?
 
-**Bài 6.** `.attributes("mail")` có nghĩa là chỉ trả user có email không? Làm sao yêu cầu server **lọc những entry có mail**?
+**Exercise 6.** Does `.attributes("mail")` mean only return users who have an email? How do you instruct the server to **filter for entries that have mail**?
 
-**Bài 7.** Với đầu vào `uid = "a*(b)"`, tại sao cần `.where("uid").is(uid)` thay vì nối chuỗi filter?
+**Exercise 7.** With input `uid = "a*(b)"`, why is `.where("uid").is(uid)` needed instead of concatenating the filter string?
 
-**Bài 8.** `SearchScope.BASE` có phải hằng enum Spring LDAP không? Nếu cần tìm chính base entry, tên đúng là gì?
+**Exercise 8.** Is `SearchScope.BASE` a Spring LDAP enum constant? If you need to search the base entry itself, what is the correct name?
 
-**Bài 9.** Đoạn code sau có gì cần sửa?
+**Exercise 9.** What needs to be fixed in the following code?
 
 ```java
 LdapQuery q = query()
@@ -713,39 +713,39 @@ LdapQuery q = query()
 String email = attrs.get("mail").get().toString();
 ```
 
-**Bài 10.** Một query trả 100 entry và ném `SizeLimitExceededException`. Có nên coi 100 entry đã thấy là toàn bộ dữ liệu và kết thúc quy trình đồng bộ không?
+**Exercise 10.** A query returns 100 entries and throws `SizeLimitExceededException`. Should those 100 observed entries be treated as the complete dataset and terminate the sync workflow?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. `base("ou=People")` và `SearchScope.SUBTREE`.
-2. `SearchScope.ONELEVEL`; Chi **không** xuất hiện vì thuộc cấp cháu.
-3. `SearchScope.OBJECT`, kết hợp filter phù hợp như `(objectClass=organizationalUnit)` và `attributes("ou")`.
-4. **Có**. Filter hoạt động độc lập với projection; mapper **không** được đảm bảo nhận `departmentNumber` vì chưa yêu cầu trường này.
-5. Có thể bị nối lặp suffix `dc=example,dc=org` trong thao tác dùng ContextSource base. Hãy truyền DN tương đối `ou=People`.
-6. **Không**. Nó chỉ chọn thuộc tính trả về; muốn lọc entry có `mail`, thêm `where("mail").isPresent()` hoặc điều kiện `and` tương đương.
-7. `(`, `)`, `*` có ý nghĩa cú pháp filter. `where(...).is(...)` xử lý escaping cho giá trị dữ liệu, giúp tránh LDAP injection.
-8. **Không**. Tên đúng trong enum Spring LDAP là `SearchScope.OBJECT`.
-9. Mapper đang đọc `mail` dù query chỉ yêu cầu `uid`. Cần thêm `mail` vào `attributes` nếu nghiệp vụ cần và vẫn xử lý trường hợp attribute vắng mặt.
-10. **Không**. Search đã không kết thúc đầy đủ; cần xử lý giới hạn hoặc dùng phân trang/chia nhỏ truy vấn và xác nhận trạng thái hoàn tất.
+1. `base("ou=People")` and `SearchScope.SUBTREE`.
+2. `SearchScope.ONELEVEL`; Chi does **not** appear because Chi is at the grandchild level.
+3. `SearchScope.OBJECT`, combined with an appropriate filter such as `(objectClass=organizationalUnit)` and `attributes("ou")`.
+4. **Yes**. Filtering operates independently of projection; the mapper is **not** guaranteed to receive `departmentNumber` because that field was not requested.
+5. The `dc=example,dc=org` suffix may get appended twice in operations using the ContextSource base. Pass the relative DN `ou=People`.
+6. **No**. It only selects the returned attribute; to filter for entries that have `mail`, add `where("mail").isPresent()` or an equivalent `and` condition.
+7. `(`, `)`, and `*` have filter syntax meaning. `where(...).is(...)` performs escaping for data values, helping prevent LDAP injection.
+8. **No**. The correct constant in the Spring LDAP enum is `SearchScope.OBJECT`.
+9. The mapper reads `mail` even though the query only requested `uid`. Add `mail` to `attributes` if required by business logic and still handle the case where the attribute is absent.
+10. **No**. The search did not finish completely; you need to handle limits or use pagination/query splitting and verify completion status.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `LdapQueryBuilder.query()` tạo truy vấn LDAP theo phong cách fluent. **Cấu hình `base`, `searchScope` và `attributes` trước khi bắt đầu filter**.
-- **`base`** là entry bắt đầu tìm; trong Spring LDAP thường dùng **DN tương đối với `ContextSource.base`**.
-- **`SearchScope.OBJECT`** xét chính base, **`ONELEVEL`** xét con trực tiếp, **`SUBTREE`** xét base và mọi hậu duệ.
-- **`attributes(...)`** chỉ xác định trường được yêu cầu trả về; nó **không phải filter**. Attribute dùng để lọc có thể không nằm trong projection.
-- Khi cần tên/giá trị từ input, dùng `LdapNameBuilder` cho DN và builder criteria cho filter, tránh nối chuỗi.
-- Chỉ yêu cầu attribute cần thiết, chọn base/scope đủ hẹp, kiểm soát count/time limit, phân trang phù hợp và xử lý ACL/thiếu trường rõ ràng.
-- `LdapTemplate` và `LdapClient` có thể thực thi `LdapQuery`; cách chọn base, scope và projection vẫn giữ nguyên.
+- `LdapQueryBuilder.query()` builds LDAP queries in a fluent style. **Configure `base`, `searchScope`, and `attributes` before starting the filter**.
+- **`base`** is the starting entry for the search; in Spring LDAP it is typically a **DN relative to `ContextSource.base`**.
+- **`SearchScope.OBJECT`** checks the base itself, **`ONELEVEL`** checks direct children, and **`SUBTREE`** checks the base and all descendants.
+- **`attributes(...)`** only specifies fields requested in the return payload; it is **not a filter**. Attributes used for filtering do not have to be in the projection.
+- When accepting names/values from input, use `LdapNameBuilder` for DNs and builder criteria for filters, avoiding string concatenation.
+- Request only needed attributes, keep base/scope narrow, enforce count/time limits, paginate when appropriate, and handle ACLs/missing fields explicitly.
+- Both `LdapTemplate` and `LdapClient` can execute `LdapQuery`; how `base`, `scope`, and projection are chosen remains the same.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): tham số, thứ tự builder, filter và ví dụ dùng API.
-- [Spring LDAP — LdapQueryBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): `base`, `searchScope`, `attributes`, `countLimit` và `timeLimit`.
-- [Spring LDAP — SearchScope API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/SearchScope.html): ba giá trị `OBJECT`, `ONELEVEL`, `SUBTREE`.
-- [Spring LDAP — LdapQuery API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQuery.html): đặc tính mặc định và kiểu dữ liệu của query.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, base DN và cấu hình kết nối.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): SearchRequest, phạm vi tìm kiếm và attribute selection.
-- [RFC 3673 — LDAP: All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673.html): selector `+`.
-- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html): cú pháp DN.
-- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): cú pháp filter và escaping.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): parameters, builder ordering, filters, and API usage examples.
+- [Spring LDAP — LdapQueryBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html): `base`, `searchScope`, `attributes`, `countLimit`, and `timeLimit`.
+- [Spring LDAP — SearchScope API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/SearchScope.html): the three values `OBJECT`, `ONELEVEL`, `SUBTREE`.
+- [Spring LDAP — LdapQuery API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQuery.html): default properties and query data types.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, base DN, and connection configuration.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html): SearchRequest, search scopes, and attribute selection.
+- [RFC 3673 — LDAP: All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673.html): the `+` selector.
+- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html): DN syntax.
+- [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html): filter syntax and escaping.

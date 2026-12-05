@@ -1,12 +1,12 @@
-# Biểu diễn danh sách và kiểu lồng nhau bằng kiểu Java phù hợp
+# Representing Lists and Nested Types with Appropriate Java Types
 
-Khi model cần trả về nhiều mục hoặc một cấu trúc có nhiều cấp, kiểu Java đích phải mô tả đúng hình dạng dữ liệu mà ứng dụng mong đợi. Một danh sách có thể được biểu diễn bằng `List<T>`, một phần tử có cấu trúc bằng record/DTO, còn dữ liệu lồng nhau được mô tả bằng cách kết hợp các kiểu đó. Với kiểu generic như `List<TicketItem>`, cần giữ thông tin kiểu đầy đủ khi ánh xạ response; chỉ truyền `List.class` sẽ làm mất kiểu phần tử do type erasure của Java.
+When a model needs to return multiple items or a multi-level structure, the target Java type must accurately describe the data shape the application expects. A list can be represented with `List<T>`, a structured item with a record/DTO, and nested data by combining those types. For generic types such as `List<TicketItem>`, full type information must be preserved during response mapping; passing only `List.class` loses element type details due to Java type erasure.
 
-Spring AI hỗ trợ ánh xạ structured output từ phản hồi model sang kiểu Java thông qua `ChatClient` và các converter. Việc ánh xạ thành công chỉ xác nhận dữ liệu có thể chuyển đổi theo cơ chế đã cấu hình. Ứng dụng vẫn phải kiểm tra số lượng phần tử, trường bắt buộc, kiểu lồng nhau, enum, giá trị số và quy tắc nghiệp vụ trước khi sử dụng.
+Spring AI supports mapping structured output from model responses to Java types through `ChatClient` and converters. A successful mapping only confirms that the data could be converted according to the configured mechanism. The application must still validate item counts, required fields, nested types, enums, numeric values, and business rules before using the result.
 
-## 1. Từ JSON mong muốn đến kiểu Java
+## 1. From Desired JSON to Java Types
 
-Trước khi chọn kiểu Java, hãy xác định hình dạng dữ liệu mà tác vụ cần. Ví dụ, một kết quả phân tích ticket có thể là một object chứa danh sách các mục:
+Before choosing Java types, define the data shape required by the task. For example, a ticket analysis result may be an object containing a list of items:
 
 ```json
 {
@@ -14,19 +14,19 @@ Trước khi chọn kiểu Java, hãy xác định hình dạng dữ liệu mà 
   "category": "technical",
   "items": [
     {
-      "title": "Không đăng nhập được",
+      "title": "Unable to sign in",
       "priority": "HIGH",
       "tags": ["login", "account"],
       "evidence": {
         "source": "ticket_text",
-        "quote": "Tôi không thể đăng nhập sau khi đặt lại mật khẩu"
+        "quote": "I cannot log in after resetting my password"
       }
     }
   ]
 }
 ```
 
-Một cấu trúc như vậy có object gốc, một danh sách object con, một enum, một danh sách chuỗi và một object lồng sâu hơn. Mô hình Java tương ứng có thể là:
+Such a structure has a root object, a list of child objects, an enum, a list of strings, and a deeper nested object. The corresponding Java model could be:
 
 ```java
 public record TicketAnalysis(
@@ -49,61 +49,61 @@ public enum Priority {
 }
 ```
 
-Mỗi thành phần trong JSON có kiểu Java tương ứng. Cấu trúc lồng nhau thể hiện quan hệ dữ liệu trực tiếp và giúp code gọi kết quả dễ đọc hơn so với việc truy cập `Map<String, Object>` ở nhiều tầng.
+Each JSON component has a matching Java type. Nested structures directly express data relationships and make calling code easier to read than accessing multi-level `Map<String, Object>` entries.
 
-## 2. Chọn kiểu Java cho từng dạng dữ liệu
+## 2. Choosing Java Types for Each Data Shape
 
-| Hình dạng dữ liệu | Kiểu Java thường phù hợp | Lưu ý |
+| Data Shape | Typical Suitable Java Type | Notes |
 |---|---|---|
-| Một object có trường cố định | `record` hoặc DTO class | Dùng khi schema đã biết và có hợp đồng rõ |
-| Danh sách phần tử cùng kiểu | `List<T>` | Kiểm tra số lượng và từng phần tử |
-| Tập giá trị duy nhất | `Set<T>` | JSON thường biểu diễn dưới dạng array; cần xử lý trùng lặp có chủ đích |
-| Danh sách lồng nhau | `List<List<T>>` | Chỉ dùng khi mỗi nhóm thực sự là một danh sách độc lập |
-| Object lồng nhau | Record/DTO chứa record/DTO khác | Kiểm tra từng cấp, kể cả object null |
-| Giá trị có tập lựa chọn hữu hạn | `enum` | Xác định quy tắc cho giá trị không nhận diện |
-| Khóa động, giá trị đồng dạng | `Map<String, T>` | Giới hạn số khóa và kiểm tra tên khóa |
-| Số thập phân cần độ chính xác | `BigDecimal` | Phù hợp với tiền hoặc đại lượng cần tránh sai số nhị phân |
-| Ngày không kèm giờ | `LocalDate` | Quy định định dạng, thường là ISO `yyyy-MM-dd` |
-| Thời điểm có múi giờ | `OffsetDateTime` hoặc `Instant` | Xác định rõ quy ước timezone |
+| Single object with fixed fields | `record` or DTO class | Use when the schema is known and has a clear contract |
+| List of same-type elements | `List<T>` | Validate count and each element |
+| Set of unique values | `Set<T>` | JSON usually represents this as an array; handle duplicates intentionally |
+| Nested lists | `List<List<T>>` | Use only when each group is genuinely an independent list |
+| Nested object | Record/DTO containing another record/DTO | Validate every level, including null objects |
+| Value with finite options | `enum` | Define rules for unrecognized values |
+| Dynamic keys, homogeneous values | `Map<String, T>` | Bound key count and validate key names |
+| Decimals requiring precision | `BigDecimal` | Suitable for currency or quantities avoiding binary rounding errors |
+| Date without time | `LocalDate` | Specify format, typically ISO `yyyy-MM-dd` |
+| Timestamp with timezone | `OffsetDateTime` or `Instant` | Define timezone conventions explicitly |
 
-Ưu tiên kiểu biểu diễn đúng ý nghĩa nghiệp vụ. Không chọn `Object` cho mọi trường chỉ để dễ ánh xạ; kiểu quá rộng khiến lỗi chỉ xuất hiện muộn khi code ép kiểu hoặc xử lý dữ liệu.
+Prefer types that accurately reflect business meaning. Do not pick `Object` for every field just for easy mapping; overly broad types delay errors until code casts or processes the data.
 
-## 3. Ánh xạ một danh sách phần tử bằng ParameterizedTypeReference
+## 3. Mapping a List of Elements with ParameterizedTypeReference
 
-Java dùng type erasure nên tại runtime, `List<TicketItem>` và `List<String>` đều có class runtime là `List`. Nếu chỉ truyền `List.class`, converter không có đủ thông tin để biết phần tử cần được ánh xạ thành `TicketItem` hay `String`.
+Because Java uses type erasure, at runtime both `List<TicketItem>` and `List<String>` have the runtime class `List`. If you only pass `List.class`, the converter lacks enough information to know whether elements should map to `TicketItem` or `String`.
 
-Với `ChatClient`, dùng `ParameterizedTypeReference<T>` để giữ thông tin kiểu generic:
+With `ChatClient`, use `ParameterizedTypeReference<T>` to retain generic type information:
 
 ```java
 List<TicketItem> items = chatClient.prompt()
         .system("""
-                Trích xuất các vấn đề được nêu trong ticket.
-                Trả về một JSON array; mỗi phần tử có title, priority, tags và evidence.
-                priority chỉ được là LOW, MEDIUM hoặc HIGH.
-                Chỉ dùng bằng chứng có trong nội dung ticket.
+                Extract the issues mentioned in the ticket.
+                Return a JSON array; each element has title, priority, tags, and evidence.
+                priority may only be LOW, MEDIUM, or HIGH.
+                Use only evidence found in the ticket content.
                 """)
-        .user("Ticket: Ứng dụng báo lỗi đăng nhập sau khi đổi mật khẩu.")
+        .user("Ticket: The app shows a login error after changing my password.")
         .call()
         .entity(new ParameterizedTypeReference<List<TicketItem>>() {});
 ```
 
-`ParameterizedTypeReference` giữ lại tham số kiểu thông qua một anonymous subclass. Nhờ đó, converter có thể biết phần tử của danh sách là `TicketItem`. API overload này cần có trong phiên bản Spring AI đang dùng; hãy kiểm tra chữ ký thực tế khi nâng cấp dependency.
+`ParameterizedTypeReference` retains the type argument via an anonymous subclass. This allows the converter to know the list elements are `TicketItem`. This API overload must exist in the Spring AI version you use; verify exact method signatures when upgrading dependencies.
 
-Không dùng cách sau nếu cần phần tử có kiểu cụ thể:
+Avoid the following approach when typed elements are needed:
 
 ```java
-// Không đủ thông tin kiểu phần tử cho generic collection
+// Insufficient element type information for a generic collection
 List<?> items = chatClient.prompt()
-        .user("Trích xuất các vấn đề trong ticket thành JSON array.")
+        .user("Extract the ticket issues as a JSON array.")
         .call()
         .entity(List.class);
 ```
 
-Kết quả `List.class` có thể trở thành danh sách các map hoặc kiểu tổng quát tùy converter. Khi đó code phải tự ép kiểu và dễ gặp lỗi runtime. Dùng type reference giúp ánh xạ rõ ràng hơn và giảm ép kiểu thủ công.
+A `List.class` result may become a list of maps or generic types depending on the converter. Calling code then has to cast manually and risks runtime errors. Using a type reference makes mapping explicit and reduces manual casting.
 
-## 4. Biểu diễn object chứa danh sách
+## 4. Representing an Object Containing a List
 
-Trong nhiều API, một object bao ngoài danh sách hữu ích hơn một JSON array ở root. Object bao ngoài có thể chứa định danh, trạng thái, nguồn và danh sách kết quả.
+In many APIs, an outer wrapper object containing a list is more useful than a root-level JSON array. An outer object can carry an identifier, status, source, and the list of results.
 
 ```java
 public record TicketAnalysis(
@@ -113,33 +113,33 @@ public record TicketAnalysis(
         List<String> missingInformation) {}
 ```
 
-Khi đó có thể ánh xạ trực tiếp bằng class:
+You can then map directly using the class:
 
 ```java
 TicketAnalysis analysis = chatClient.prompt()
         .system("""
-                Phân tích ticket và trả về object gồm ticketId, category,
-                items và missingInformation. Không tự tạo dữ kiện còn thiếu.
+                Analyze the ticket and return an object with ticketId, category,
+                items, and missingInformation. Do not invent missing facts.
                 """)
-        .user("Ticket T-1042: Không đăng nhập được sau khi đặt lại mật khẩu.")
+        .user("Ticket T-1042: Unable to log in after resetting password.")
         .call()
         .entity(TicketAnalysis.class);
 ```
 
-Vì kiểu gốc là một record cụ thể, `TicketAnalysis.class` đã mang đủ thông tin class. Các trường generic bên trong như `List<TicketItem>` có thể được mô tả từ khai báo record và metadata của Jackson/converter. Vẫn cần kiểm tra converter của phiên bản đang dùng đối với cấu trúc generic lồng nhau.
+Because the root type is a concrete record, `TicketAnalysis.class` already provides full class information. Internal generic fields such as `List<TicketItem>` can be resolved from the record declaration and Jackson/converter metadata. Still verify how your version's converter handles nested generic structures.
 
-### 4.1. Chọn array root hay object envelope
+### 4.1. Choosing Between a Root Array and an Object Envelope
 
-| Dạng | Khi phù hợp | Hạn chế |
+| Form | When Appropriate | Limitations |
 |---|---|---|
-| JSON array ở root | Chỉ cần một danh sách đồng nhất | Khó bổ sung metadata cấp kết quả mà không đổi schema |
-| Object chứa danh sách | Cần ID, trạng thái, summary hoặc thông tin tổng hợp | Có thêm lớp object và trường cần validate |
+| Root JSON array | Only a uniform list is needed | Hard to add result-level metadata without changing the schema |
+| Object containing a list | Need ID, status, summary, or aggregate metadata | Adds an extra object layer and fields to validate |
 
-Nếu kết quả sẽ được lưu, truy vết hoặc mở rộng về sau, object envelope thường giúp hợp đồng ổn định hơn. Nếu tác vụ thực sự chỉ trả một danh sách đơn giản, array root vẫn phù hợp.
+If the result will be persisted, traced, or extended later, an object envelope usually keeps the contract more stable. If the task truly only returns a simple list, a root array remains appropriate.
 
-## 5. Biểu diễn kiểu lồng nhau nhiều cấp
+## 5. Representing Multi-Level Nested Types
 
-Nested type nên phản ánh cấu trúc nghiệp vụ, không chỉ sao chép máy móc mọi cấp JSON. Ví dụ kết quả phân tích sản phẩm gồm thông tin chung, các nhóm đặc điểm và các nhận xét:
+Nested types should reflect business structure rather than mechanically mirroring every possible JSON depth. For example, a product analysis result containing general information, feature groups, and observations:
 
 ```java
 public record ProductAnalysis(
@@ -160,53 +160,53 @@ public record Evidence(
         String quote) {}
 ```
 
-JSON tương ứng có object `ProductAnalysis`, mảng `groups`, mỗi nhóm có mảng `features`, và mỗi feature chứa object `evidence`. Khi ánh xạ, converter cần tạo đúng kiểu ở từng cấp.
+The matching JSON has a `ProductAnalysis` object, a `groups` array, each group with a `features` array, and each feature containing an `evidence` object. When mapping, the converter must instantiate the right type at each level.
 
-Sau khi ánh xạ, kiểm tra null và collection ở mọi tầng:
+After mapping, check for nulls and validate collections at every layer:
 
 ```java
 void validate(ProductAnalysis result) {
     if (result == null || result.productName() == null || result.productName().isBlank()) {
-        throw new IllegalArgumentException("Thiếu tên sản phẩm");
+        throw new IllegalArgumentException("Missing product name");
     }
 
     if (result.groups() == null || result.groups().isEmpty()) {
-        throw new IllegalArgumentException("Phải có ít nhất một nhóm đặc điểm");
+        throw new IllegalArgumentException("Must have at least one feature group");
     }
 
     for (FeatureGroup group : result.groups()) {
         if (group == null || group.groupName() == null || group.groupName().isBlank()) {
-            throw new IllegalArgumentException("Nhóm đặc điểm không hợp lệ");
+            throw new IllegalArgumentException("Invalid feature group");
         }
         if (group.features() == null || group.features().isEmpty()) {
-            throw new IllegalArgumentException("Nhóm phải có ít nhất một đặc điểm");
+            throw new IllegalArgumentException("Group must have at least one feature");
         }
         for (ProductFeature feature : group.features()) {
             if (feature == null || feature.name() == null || feature.name().isBlank()) {
-                throw new IllegalArgumentException("Đặc điểm không có tên");
+                throw new IllegalArgumentException("Feature has no name");
             }
             if (feature.evidence() == null) {
-                throw new IllegalArgumentException("Thiếu bằng chứng cho đặc điểm");
+                throw new IllegalArgumentException("Missing evidence for feature");
             }
         }
     }
 }
 ```
 
-Ví dụ cố ý kiểm tra từng cấp để cho thấy một object ngoài cùng không null vẫn có thể chứa nhóm null, danh sách null hoặc phần tử thiếu trường. Quy tắc bắt buộc evidence là lựa chọn nghiệp vụ của ví dụ; tác vụ khác có thể cho phép evidence vắng mặt.
+This example intentionally validates every level to show that a non-null outer object can still contain a null group, a null list, or an item missing fields. Requiring evidence is a business choice in this example; other tasks may allow evidence to be absent.
 
-## 6. Danh sách lồng nhau và cấu trúc generic phức hợp
+## 6. Nested Lists and Compound Generic Structures
 
-Một số bài toán thực sự cần danh sách lồng nhau, ví dụ ma trận lịch học hoặc nhóm các đoạn trích theo tài liệu:
+Some problems genuinely require nested lists, such as a schedule matrix or excerpts grouped by topic:
 
 ```java
 List<List<String>> groupedQuotes = chatClient.prompt()
-        .user("Nhóm các câu trích dẫn theo chủ đề và trả về danh sách các nhóm.")
+        .user("Group the quotes by topic and return a list of groups.")
         .call()
         .entity(new ParameterizedTypeReference<List<List<String>>>() {});
 ```
 
-Kiểu này hợp lệ khi dữ liệu chỉ cần nhóm các chuỗi. Nếu mỗi nhóm có tên, thứ tự hoặc metadata, nên tạo record rõ nghĩa:
+This type is valid when the data only needs groups of strings. If each group has a name, order, or metadata, create an explicit record:
 
 ```java
 public record QuoteGroup(
@@ -214,16 +214,16 @@ public record QuoteGroup(
         List<String> quotes) {}
 
 List<QuoteGroup> groups = chatClient.prompt()
-        .user("Nhóm các câu trích dẫn theo chủ đề; mỗi nhóm có topic và quotes.")
+        .user("Group the quotes by topic; each group has topic and quotes.")
         .call()
         .entity(new ParameterizedTypeReference<List<QuoteGroup>>() {});
 ```
 
-`List<QuoteGroup>` dễ mở rộng hơn `List<List<String>>` khi nghiệp vụ cần thêm nguồn, điểm tin cậy hoặc thứ tự. Tuy nhiên, chỉ tạo cấp lồng nhau khi nó có ý nghĩa; cấu trúc quá sâu khiến prompt dài, schema phức tạp và validation khó bảo trì.
+`List<QuoteGroup>` is easier to extend than `List<List<String>>` when the domain later needs sources, confidence scores, or ordering. However, only add nesting levels when meaningful; overly deep structures lengthen prompts, complicate schemas, and make validation harder to maintain.
 
-## 7. Dùng enum cho trường có tập giá trị hữu hạn
+## 7. Using Enums for Fields with Finite Value Sets
 
-Nếu một trường chỉ có các giá trị cho phép, enum giúp giới hạn miền dữ liệu trong code:
+If a field only has allowed values, an enum constrains the data domain in code:
 
 ```java
 public enum TicketCategory {
@@ -239,13 +239,13 @@ public record TicketClassification(
         String summary) {}
 ```
 
-Nêu rõ các giá trị enum trong prompt và schema. Model có thể trả chữ thường, nhãn khác hoặc giá trị không tồn tại. Jackson/converter có thể ánh xạ enum theo cấu hình và quy tắc tên; nếu không khớp, conversion có thể thất bại.
+State enum values clearly in the prompt and schema. Models may return lowercase values, alternative labels, or nonexistent values. Jackson/converters map enums according to their configuration and naming rules; on mismatch, conversion can fail.
 
-Không nên dựa vào việc bật một cấu hình Jackson quá dễ dãi để tự động chuyển mọi chuỗi lạ thành một enum mặc định. Nếu muốn hỗ trợ alias, định nghĩa mapping tường minh và test từng alias. Giá trị không nhận diện nên được xử lý như lỗi dữ liệu hoặc chuyển thành `UNKNOWN` bằng một quy tắc rõ ràng ở tầng chuyển đổi.
+Do not rely on overly permissive Jackson settings to silently map arbitrary unknown strings to a default enum. If aliases need support, define an explicit mapping and test each alias. Unrecognized values should be treated as data errors or converted to `UNKNOWN` via an explicit rule in the conversion layer.
 
-## 8. Dùng Map khi khóa thực sự động
+## 8. Using Maps When Keys Are Truly Dynamic
 
-`Map<String, T>` phù hợp khi tên khóa không thể biết trước nhưng kiểu giá trị tương đối đồng nhất, ví dụ các chỉ số do model trích xuất:
+`Map<String, T>` fits when key names cannot be known in advance while value types are relatively uniform, such as metrics extracted by the model:
 
 ```java
 public record MetricValue(
@@ -256,78 +256,78 @@ public record MetricReport(
         Map<String, MetricValue> metrics) {}
 ```
 
-Nếu tên metric đã biết như `latency`, `throughput` và `errorRate`, một record có trường cụ thể thường an toàn hơn map vì compiler và validation có thể kiểm tra tên trường. Dùng map khi khóa thật sự mở rộng theo dữ liệu.
+If metric names are known—like `latency`, `throughput`, and `errorRate`—a record with concrete fields is safer than a map because the compiler and validation can check field names. Use a map when keys genuinely expand with the data.
 
-Với map, cần giới hạn số lượng entry, độ dài key, ký tự hợp lệ và tập key được phép nếu có. Không dùng key do model tạo trực tiếp làm tên cột database, đường dẫn file hoặc tên thuộc tính bảo mật mà không kiểm tra.
+With maps, bound the number of entries, key length, valid characters, and allowed key set if applicable. Never use model-generated keys directly as database column names, file paths, or security property names without validation.
 
-## 9. Chọn kiểu số, ngày và giá trị tùy chọn
+## 9. Choosing Numeric, Date, and Optional Types
 
-Kiểu Java nên phản ánh ý nghĩa và độ chính xác:
+Java types should reflect meaning and precision:
 
-- Dùng `Integer`/`Long` cho số đếm nguyên, chọn kích thước theo miền giá trị.
-- Dùng `BigDecimal` cho tiền, tỷ lệ hoặc số thập phân cần kiểm soát độ chính xác.
-- Dùng `Double` khi sai số dấu phẩy động được chấp nhận, ví dụ một số phép đo khoa học.
-- Dùng `LocalDate` cho ngày lịch không có giờ.
-- Dùng `OffsetDateTime` hoặc `Instant` cho thời điểm, xác định rõ timezone.
-- Dùng wrapper như `Integer` thay cho `int` khi cần phân biệt trường thiếu với giá trị 0.
+- Use `Integer`/`Long` for integer counts, choosing bit width according to the value domain.
+- Use `BigDecimal` for money, ratios, or decimals requiring precision control.
+- Use `Double` when floating-point rounding error is acceptable, such as certain scientific measurements.
+- Use `LocalDate` for calendar dates without time.
+- Use `OffsetDateTime` or `Instant` for instants in time, with clear timezone conventions.
+- Use wrapper types like `Integer` instead of `int` when distinguishing a missing field from `0`.
 
-Không dùng primitive nếu `0` là giá trị hợp lệ nhưng cũng cần phân biệt với “model không cung cấp trường”. Primitive không thể mang null; converter có thể gán giá trị mặc định hoặc báo lỗi tùy cơ chế. Wrapper giúp biểu diễn trạng thái thiếu để validation quyết định.
+Do not use primitives if `0` is a valid value and must be distinguished from "the model did not provide the field". Primitives cannot hold null; converters may assign default values or fail depending on configuration. Wrappers allow representing absence so validation can decide.
 
-Với ngày tháng, nêu định dạng cụ thể, ví dụ `yyyy-MM-dd` cho `LocalDate` hoặc ISO-8601 có offset cho timestamp. Kiểm tra ngày hợp lệ và miền nghiệp vụ; một chuỗi parse được chưa chắc là ngày có ý nghĩa.
+For dates, specify an exact format, such as `yyyy-MM-dd` for `LocalDate` or ISO-8601 with offset for timestamps. Validate calendar validity and business range; a string that parses is not necessarily a valid business date.
 
-`Optional<T>` có thể hữu ích ở tầng service, nhưng không phải lựa chọn mặc định cho mọi trường DTO được deserialize. Hãy xác minh hỗ trợ của Jackson/converter đang dùng. Trong DTO đầu vào từ model, wrapper nullable hoặc trường tường minh thường dễ kiểm soát hơn; chuyển sang `Optional` sau validation nếu phù hợp.
+`Optional<T>` can be useful in the service layer, but is not the default choice for every deserialized DTO field. Verify support in the Jackson/converter setup you use. In input DTOs from the model, nullable wrappers or explicit fields are usually easier to control; convert to `Optional` after validation if appropriate.
 
-## 10. Thiết kế DTO cho structured output
+## 10. Designing DTOs for Structured Output
 
-DTO/record dành cho model nên nhỏ, rõ và chỉ chứa trường mà model được phép đề xuất. Không dùng entity persistence làm kiểu đích trực tiếp vì entity có thể chứa ID, quyền, quan hệ lazy hoặc trường nội bộ.
+DTOs/records intended for the model should be small, clear, and include only fields the model is permitted to propose. Do not use persistence entities directly as target types because entities may hold IDs, permissions, lazy relationships, or internal fields.
 
-Một DTO tốt nên:
+A good DTO should:
 
-- Có tên trường dễ hiểu và thống nhất với prompt.
-- Dùng kiểu cụ thể, hạn chế `Object` và raw collection.
-- Tách nested record khi nhóm trường có ý nghĩa riêng.
-- Dùng enum cho tập giá trị hữu hạn.
-- Có quy ước rõ cho trường bắt buộc, tùy chọn và null.
-- Giới hạn độ sâu, số phần tử và độ dài chuỗi.
-- Không chứa trường mà model không được quyền quyết định.
+- Have clear field names consistent with the prompt.
+- Use concrete types, avoiding `Object` and raw collections.
+- Split out nested records when field groups have distinct meaning.
+- Use enums for finite value sets.
+- Establish clear conventions for required, optional, and null fields.
+- Bound nesting depth, element counts, and string lengths.
+- Exclude fields the model is not authorized to decide.
 
-Ví dụ, model có thể trả `category`, `summary` và `suggestedPriority`. Backend tự gán `ticketId`, `ownerId`, `createdAt` và trạng thái phê duyệt. Không cho model tự tạo những trường do hệ thống sở hữu.
+For example, the model can return `category`, `summary`, and `suggestedPriority`. The backend assigns `ticketId`, `ownerId`, `createdAt`, and approval status itself. Never let the model generate system-owned fields.
 
-## 11. Mô tả cấu trúc trong prompt và schema
+## 11. Describing Structure in Prompts and Schemas
 
-Khi yêu cầu danh sách hoặc kiểu lồng nhau, mô tả rõ:
+When requesting lists or nested types, specify clearly:
 
-1. Root là object hay array.
-2. Tên trường và kiểu dữ liệu mong muốn.
-3. Trường nào bắt buộc, trường nào có thể null hoặc vắng mặt.
-4. Kiểu phần tử của mỗi array.
-5. Tập giá trị hợp lệ của enum.
-6. Số phần tử tối thiểu/tối đa và giới hạn độ dài.
-7. Cách biểu diễn khi không có dữ liệu.
+1. Whether the root is an object or an array.
+2. Field names and expected data types.
+3. Which fields are required and which may be null or omitted.
+4. Element type of each array.
+5. Allowed enum value sets.
+6. Minimum/maximum element counts and length limits.
+7. How to represent missing data.
 
-Ví dụ chỉ dẫn:
+Example instruction:
 
 ```text
-Trả về một JSON object có các trường:
+Return a JSON object with the following fields:
 - ticketId: string
-- category: một trong BILLING, TECHNICAL, ACCOUNT, UNKNOWN
-- items: array tối đa 10 phần tử
-  - title: string không rỗng
-  - priority: LOW, MEDIUM hoặc HIGH
-  - tags: array các string, tối đa 5 phần tử
-  - evidence: object gồm source và quote
-- missingInformation: array string; dùng [] nếu không thiếu thông tin
+- category: one of BILLING, TECHNICAL, ACCOUNT, UNKNOWN
+- items: array of at most 10 items
+  - title: non-empty string
+  - priority: LOW, MEDIUM, or HIGH
+  - tags: array of strings, at most 5 items
+  - evidence: object with source and quote
+- missingInformation: array of strings; use [] if no information is missing
 
-Không thêm trường ngoài schema. Không tự tạo dữ kiện không có trong ticket.
+Do not add fields outside the schema. Do not invent facts not present in the ticket.
 ```
 
-Nếu provider/model hỗ trợ structured output dựa trên JSON Schema, hãy dùng schema tương ứng thông qua cơ chế Spring AI/provider cung cấp. Schema có thể giúp ràng buộc hình dạng dữ liệu, nhưng không chứng minh nội dung đúng. Nếu chỉ dùng hướng dẫn text, cần chuẩn bị cho trường hợp model trả sai cấu trúc.
+If the provider/model supports JSON Schema-based structured output, supply the corresponding schema through the mechanism provided by Spring AI/the provider. Schemas can constrain data shape, but do not prove content accuracy. If relying solely on text instructions, prepare for cases where the model returns malformed structure.
 
-## 12. Ánh xạ kiểu generic bằng converter
+## 12. Mapping Generic Types with a Converter
 
-Ngoài `.entity(...)`, Spring AI cung cấp structured output converter để chuyển nội dung phản hồi thành kiểu đích. `BeanOutputConverter<T>` là một lựa chọn phổ biến khi muốn chủ động tạo format instruction hoặc chuyển đổi text.
+Beyond `.entity(...)`, Spring AI provides structured output converters to transform response content into target types. `BeanOutputConverter<T>` is a common option when you want to explicitly generate format instructions or convert text yourself.
 
-Ví dụ minh họa với kiểu generic:
+Illustrative example with a generic type:
 
 ```java
 ParameterizedTypeReference<List<TicketItem>> targetType =
@@ -339,7 +339,7 @@ BeanOutputConverter<List<TicketItem>> converter =
 String format = converter.getFormat();
 
 String raw = chatClient.prompt()
-        .system("Trích xuất ticket thành danh sách item. " + format)
+        .system("Extract the ticket into a list of items. " + format)
         .user(ticketText)
         .call()
         .content();
@@ -347,26 +347,26 @@ String raw = chatClient.prompt()
 List<TicketItem> items = converter.convert(raw);
 ```
 
-Constructor nhận `ParameterizedTypeReference` và các method converter cần đối chiếu với phiên bản Spring AI đang dùng. Ví dụ cho thấy cách converter cung cấp hướng dẫn định dạng và chuyển text thành kiểu generic. Nếu dùng `.entity(...)`, Spring AI thực hiện phần chuyển đổi thông qua response specification; không cần tự gọi converter lần nữa.
+Check constructor signatures taking `ParameterizedTypeReference` and converter methods against your Spring AI version. The example illustrates how the converter provides format instructions and converts text into a generic type. When using `.entity(...)`, Spring AI handles conversion via the response specification; there is no need to invoke the converter again manually.
 
-Chuyển đổi có thể thất bại nếu output không parse được hoặc không khớp kiểu. Bắt lỗi conversion ở tầng phù hợp, ghi nhận loại lỗi và không sử dụng dữ liệu dở dang.
+Conversion can fail if the output cannot be parsed or does not match the type. Catch conversion errors at the appropriate layer, record the error category, and do not use partial data.
 
-## 13. Validation đệ quy sau khi ánh xạ
+## 13. Recursive Validation After Mapping
 
-Ánh xạ JSON thành object là bước chuyển đổi cú pháp. Validation phải kiểm tra cả cấu trúc lẫn ý nghĩa:
+Mapping JSON to objects is syntactic conversion. Validation must check both structure and semantics:
 
-- Object gốc có tồn tại không?
-- Danh sách có null, rỗng hoặc quá nhiều phần tử không?
-- Phần tử có null hoặc trùng lặp không?
-- Nested object có đủ trường bắt buộc không?
-- Enum có nằm trong tập cho phép không?
-- Số, ngày và chuỗi có nằm trong miền hợp lệ không?
-- Các trường có nhất quán với nhau không?
-- Dữ kiện có được hỗ trợ bởi input/nguồn được phép không?
+- Does the root object exist?
+- Is any list null, empty, or over capacity?
+- Are any elements null or duplicated?
+- Do nested objects contain all required fields?
+- Are enums within the allowed set?
+- Are numbers, dates, and strings within valid bounds?
+- Are fields mutually consistent?
+- Are facts supported by the input/authorized sources?
 
-Có thể dùng Jakarta Bean Validation với `@Valid`, `@NotNull`, `@NotBlank`, `@Size`, `@DecimalMin` và các constraint phù hợp. Với record, đặt annotation trên component tương ứng và xác minh validation được gọi sau khi ánh xạ. Nếu cần quy tắc liên trường hoặc kiểm tra nguồn bằng chứng, bổ sung validator nghiệp vụ riêng.
+You can use Jakarta Bean Validation with `@Valid`, `@NotNull`, `@NotBlank`, `@Size`, `@DecimalMin`, and appropriate constraints. For records, place annotations on the corresponding components and ensure validation is invoked after mapping. When cross-field rules or evidence verification are needed, add custom business validators.
 
-Ví dụ:
+Example:
 
 ```java
 public record TicketAnalysisDto(
@@ -385,67 +385,67 @@ public record EvidenceDto(
         @NotBlank @Size(max = 500) String quote) {}
 ```
 
-Đoạn code cần dependency Jakarta Validation và một validation provider trong ứng dụng. `@Valid` yêu cầu cascade validation xuống object con; nếu thiếu, constraint ở cấp nested có thể không được thực thi. Hãy gọi validator rõ ràng sau khi ánh xạ hoặc tích hợp với validation flow của Spring.
+This snippet requires the Jakarta Validation dependency and a validation provider in the application. `@Valid` cascades validation down to child objects; without it, nested constraints may not execute. Invoke the validator explicitly after mapping or integrate it with Spring's validation flow.
 
-## 14. Xử lý lỗi ánh xạ và dữ liệu thiếu
+## 14. Handling Mapping Errors and Missing Data
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Mitigation |
 |---|---|---|
-| Không parse được JSON | Model thêm markdown hoặc văn bản ngoài JSON | Dùng structured output/schema phù hợp; ghi nhận lỗi conversion |
-| Danh sách có phần tử sai kiểu | Schema hoặc hướng dẫn không rõ | Kiểm tra type reference và kiểu phần tử |
-| Enum không nhận diện | Model trả nhãn ngoài enum | Từ chối hoặc mapping alias rõ ràng |
-| Nested object null | Model bỏ trường hoặc dữ liệu không đủ | Xác định trường có bắt buộc không; validate theo nghiệp vụ |
-| Trường số sai định dạng | Model trả chuỗi hoặc giá trị không hợp lệ | Dùng kiểu phù hợp và converter được cấu hình rõ |
-| Danh sách quá dài | Prompt không giới hạn số phần tử | Kiểm tra `@Size`/giới hạn nghiệp vụ |
-| Trường không nhất quán | Các giá trị mâu thuẫn về ý nghĩa | Kiểm tra liên trường hoặc đối chiếu input |
+| Failed to parse JSON | Model added markdown or prose outside JSON | Use appropriate structured output/schema; record conversion error |
+| List contains wrong element type | Unclear schema or instructions | Check type reference and element type |
+| Unrecognized enum | Model returned a label outside the enum | Reject or define explicit alias mapping |
+| Null nested object | Model omitted field or data was insufficient | Determine whether field is required; validate per business rules |
+| Malformed numeric field | Model returned a string or invalid value | Use appropriate type and properly configured converter |
+| List too long | Prompt did not cap element count | Enforce `@Size`/business limits |
+| Inconsistent fields | Values contradict each other semantically | Run cross-field checks or compare against input |
 
-Không tự thay mọi lỗi thành danh sách rỗng hoặc object mặc định. Làm vậy có thể khiến ứng dụng hiểu nhầm rằng model đã xử lý thành công nhưng không tìm thấy dữ liệu. Dùng trạng thái lỗi riêng, retry có giới hạn khi phù hợp hoặc chuyển người xử lý.
+Do not silently replace every error with an empty list or default object. Doing so can mislead the application into thinking the model succeeded and found nothing. Use a dedicated error state, bounded retries when appropriate, or escalate to human handling.
 
-Nếu một trường có thể thiếu hợp lệ, biểu diễn rõ trong DTO và quy định cách xử lý. Ví dụ `missingInformation` có thể là danh sách rỗng; `evidence` có thể nullable chỉ khi nghiệp vụ cho phép. Tránh dùng cùng một giá trị cho cả “không có dữ liệu” và “model không tạo được dữ liệu”.
+If a field may legitimately be missing, represent that explicitly in the DTO and define how to handle it. For example, `missingInformation` can be an empty list; `evidence` may be nullable only if business rules allow. Avoid using the same value for both "no data exists" and "the model failed to produce data".
 
-## 15. Kiểm thử collection và nested types
+## 15. Testing Collections and Nested Types
 
-Nên tách test thành nhiều lớp:
+Split tests into multiple layers:
 
-1. **Mapping test:** dùng JSON fixture để kiểm tra converter ánh xạ danh sách và nested object đúng kiểu.
-2. **Generic type test:** xác minh `ParameterizedTypeReference<List<T>>` giữ đúng kiểu phần tử và cấu trúc lồng nhau.
-3. **Validation test:** kiểm tra list null/rỗng/quá dài, phần tử null, nested field thiếu, enum lạ và giá trị số sai.
-4. **Prompt/schema test:** kiểm tra chỉ dẫn nêu đúng root type, tên trường, kiểu phần tử và giới hạn.
-5. **Integration test:** gọi provider thật có kiểm soát để xác minh structured output hoạt động trên model/endpoint đích.
-6. **Evaluation test:** đánh giá độ chính xác và tính đầy đủ của từng item trên bộ input đại diện.
+1. **Mapping tests:** use JSON fixtures to verify the converter maps lists and nested objects to the right types.
+2. **Generic type tests:** verify `ParameterizedTypeReference<List<T>>` preserves element types and nested structures.
+3. **Validation tests:** test null/empty/oversized lists, null elements, missing nested fields, unknown enums, and invalid numeric values.
+4. **Prompt/schema tests:** verify instructions accurately state the root type, field names, element types, and limits.
+5. **Integration tests:** call a real provider in a controlled setup to confirm structured output works on the target model/endpoint.
+6. **Evaluation tests:** measure accuracy and completeness of each item across representative input sets.
 
-Ví dụ JSON fixture nên bao gồm trường hợp bình thường, danh sách rỗng, nhiều phần tử, nested object nhiều cấp, trường tùy chọn vắng mặt và dữ liệu không hợp lệ. Unit test mapping/validation không cần API key hoặc mạng.
+JSON fixtures should include normal cases, empty lists, multiple elements, multi-level nested objects, absent optional fields, and invalid data. Unit tests for mapping/validation require neither API keys nor network access.
 
-Với output không tất định, không so khớp toàn bộ JSON theo chuỗi nếu thứ tự key hoặc khoảng trắng không phải yêu cầu. Parse thành object rồi so sánh giá trị, số phần tử, enum, trường bắt buộc và quy tắc nghiệp vụ. Với nội dung tự do bên trong từng item, dùng rubric hoặc tiêu chí nội dung.
+Because outputs are non-deterministic, do not compare entire JSON strings if key order or whitespace is irrelevant. Parse into objects and assert values, element counts, enums, required fields, and business rules. For free-text fields inside items, use rubrics or content criteria.
 
-## 16. Bài thực hành: phân tích ticket thành danh sách nested items
+## 16. Practice Exercise: Analyzing Tickets into Nested Items
 
-Xây dựng chức năng phân tích ticket hỗ trợ thành `TicketAnalysis`:
+Build a support ticket analysis feature returning `TicketAnalysis`:
 
-1. Tạo record gốc gồm `ticketId`, `category`, `items` và `missingInformation`.
-2. Tạo `TicketItem` gồm `title`, enum `priority`, `tags` và nested `Evidence`.
-3. Viết prompt quy định root object, kiểu từng trường, giới hạn tối đa 10 items và 5 tags mỗi item.
-4. Dùng `.entity(TicketAnalysis.class)` để ánh xạ kết quả.
-5. Validate object gốc, từng item, enum, evidence và giới hạn collection.
-6. Tạo test với JSON hợp lệ, enum lạ, evidence null, item null và danh sách quá dài.
-7. Tạo một bài test riêng ánh xạ `List<TicketItem>` bằng `ParameterizedTypeReference`.
-8. Chạy integration test với model/provider được cấu hình và đánh giá độ chính xác của danh sách trên bộ ticket giả lập.
+1. Create a root record with `ticketId`, `category`, `items`, and `missingInformation`.
+2. Create `TicketItem` with `title`, enum `priority`, `tags`, and nested `Evidence`.
+3. Write a prompt specifying the root object, each field's type, a maximum of 10 items, and at most 5 tags per item.
+4. Use `.entity(TicketAnalysis.class)` to map the result.
+5. Validate the root object, each item, enum, evidence, and collection bounds.
+6. Add tests with valid JSON, unknown enums, null evidence, null items, and oversized lists.
+7. Add a separate test mapping `List<TicketItem>` with `ParameterizedTypeReference`.
+8. Run integration tests against a configured model/provider and evaluate list accuracy on a sample ticket suite.
 
-Bài thực hành hoàn thành khi ứng dụng nhận được kiểu Java đúng cấu trúc, phát hiện dữ liệu thiếu hoặc sai ở mọi cấp và chỉ dùng kết quả sau khi validation đạt.
+The exercise is complete when the application receives the properly structured Java type, detects missing or invalid data at every level, and only uses the result after validation passes.
 
-## 17. Checklist tự đánh giá
+## 17. Self-Assessment Checklist
 
-- [ ] Tôi chuyển được JSON object/array thành record, DTO, List và nested types phù hợp.
-- [ ] Tôi hiểu vì sao raw `List.class` không giữ kiểu phần tử generic.
-- [ ] Tôi dùng `ParameterizedTypeReference` khi ánh xạ collection generic nếu API hỗ trợ.
-- [ ] Tôi phân biệt array root với object envelope chứa danh sách.
-- [ ] Tôi chọn enum, Map, BigDecimal và kiểu ngày theo ý nghĩa dữ liệu.
-- [ ] Tôi thiết kế DTO riêng cho model thay vì dùng entity persistence.
-- [ ] Tôi mô tả rõ schema, kiểu phần tử, giới hạn và cách biểu diễn dữ liệu thiếu.
-- [ ] Tôi validate đệ quy từng collection và nested object.
-- [ ] Tôi phân biệt lỗi parse, lỗi mapping và lỗi nghiệp vụ.
-- [ ] Tôi có mapping, generic type, validation, integration và evaluation test.
+- [ ] I can convert JSON objects/arrays into appropriate records, DTOs, Lists, and nested types.
+- [ ] I understand why raw `List.class` does not preserve generic element types.
+- [ ] I use `ParameterizedTypeReference` when mapping generic collections if the API supports it.
+- [ ] I can distinguish a root array from an object envelope containing a list.
+- [ ] I choose enums, Maps, BigDecimal, and date types according to data semantics.
+- [ ] I design dedicated DTOs for the model instead of using persistence entities.
+- [ ] I clearly specify the schema, element types, limits, and representation of missing data.
+- [ ] I validate collections and nested objects recursively.
+- [ ] I distinguish parse errors, mapping errors, and business errors.
+- [ ] I have mapping, generic type, validation, integration, and evaluation tests.
 
-Khi hoàn thành checklist, người học có thể biểu diễn danh sách và cấu trúc lồng nhau bằng kiểu Java có ý nghĩa, ánh xạ generic chính xác và kiểm tra dữ liệu ở mọi cấp trước khi đưa structured output vào quy trình nghiệp vụ.
+Once this checklist is complete, learners can represent lists and nested structures using meaningful Java types, map generics accurately, and validate data at every level before bringing structured output into business workflows.

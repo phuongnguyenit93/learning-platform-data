@@ -1,29 +1,29 @@
-# Điều kiện trên listener trong Spring Modulith
+# Listener Conditions in Spring Modulith
 
-Khi ứng dụng phát một application event, **không phải listener nào nhận đúng kiểu event cũng nhất thiết cần xử lý mọi instance**. Ví dụ, module `notifications` chỉ gửi thông báo bản địa hóa cho đơn thuộc thị trường Việt Nam, còn `risk` chỉ quan tâm đơn có giá trị từ một ngưỡng nhất định. Spring cho phép đặt **điều kiện ngay trên listener** để quyết định có gọi handler cho một event hay không.
+When an application publishes an application event, **not every listener matching the event type necessarily needs to process every instance**. For example, the `notifications` module only sends localized notifications for orders in the Vietnam market, while `risk` only cares about orders above a certain threshold. Spring allows placing **conditions directly on listeners** to decide whether to invoke a handler for a given event.
 
-Bài học thuộc chương **Listener và subscriber**, trong module `SPRING_MODULITH_APPLICATION_EVENTS`. Trọng tâm là cách khai báo `condition` bằng Spring Expression Language (SpEL) trên `@EventListener`, `@TransactionalEventListener` và `@ApplicationModuleListener`; phân biệt lọc thông điệp với xác thực nghiệp vụ; kết hợp transaction, Event Publication Registry, retry, idempotency và kiểm thử để giữ ranh giới module rõ ràng.
+This lesson belongs to the **Listeners and subscribers** chapter of the `SPRING_MODULITH_APPLICATION_EVENTS` module. It focuses on declaring `condition` with Spring Expression Language (SpEL) on `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener`; distinguishing message filtering from business validation; and combining transactions, the Event Publication Registry, retries, idempotency, and testing to keep module boundaries clear.
 
-> **Mấu chốt:** Điều kiện trên listener là **bộ lọc cho việc tiếp nhận event**. Nó không thay thế quy tắc nghiệp vụ của module phát, không tự đảm bảo transaction đã commit và không phải cơ chế bảo mật truy cập dữ liệu.
+> **Core point:** A condition on a listener is **a filter for receiving events**. It does not replace business rules in the publishing module, does not guarantee the transaction has committed, and is not a data access security mechanism.
 
-## 1. Vì sao một listener cần điều kiện?
+## 1. Why does a listener need a condition?
 
-Giả sử module `orders` phát event `OrderPlaced` mỗi khi đặt hàng hợp lệ. Các module quan tâm đến những nhóm đơn khác nhau:
+Suppose the `orders` module publishes `OrderPlaced` whenever a valid order is placed. Different modules care about different subsets of orders:
 
-- `billing` tạo hóa đơn cho các đơn thuộc phạm vi mà nó xử lý.
-- `notifications` gửi nội dung email tiếng Việt cho đơn có `market = "VN"`.
-- `risk` gửi yêu cầu kiểm tra bổ sung cho những đơn có `riskReviewRequired = true`.
-- `analytics` thống kê mọi đơn, bất kể thị trường.
+- `billing` generates invoices for orders within its handling scope.
+- `notifications` sends Vietnamese email content for orders with `market = "VN"`.
+- `risk` submits extra inspection requests for orders with `riskReviewRequired = true`.
+- `analytics` gathers statistics on all orders regardless of market.
 
-Nếu mỗi module chỉ cần một nhóm sự kiện, có ba lựa chọn:
+When a module only wants a subset of events, there are three options:
 
-1. **Điều kiện trên listener:** chỉ gọi handler khi field của event phù hợp.
-2. **Điều kiện trong thân handler:** nhận lời gọi rồi chủ động bỏ qua nếu không liên quan.
-3. **Tách kiểu event chuyên biệt:** module phát một sự thật nghiệp vụ khác, ví dụ `OrderFlaggedForReview`, khi đó listener không cần suy diễn lại ý nghĩa của event gốc.
+1. **Condition on the listener:** only invoke the handler when event fields match.
+2. **Condition inside the handler body:** accept the call and return early if irrelevant.
+3. **Separate specialized event types:** the module publishes a distinct business fact, such as `OrderFlaggedForReview`, so listeners do not have to infer the meaning of the original event.
 
-Các cách này phục vụ mục tiêu khác nhau. Điều kiện trên annotation phù hợp với **bộ lọc nhẹ, ổn định, dựa vào dữ liệu bất biến có sẵn trên event**. Điều kiện trong thân handler phù hợp khi cần gọi domain service, đọc trạng thái hiện tại hoặc phản hồi một kết quả nghiệp vụ phức tạp. Tách event phù hợp khi bản thân điều kiện tạo ra **một sự thật nghiệp vụ riêng** mà nhiều module cần biết.
+These options serve different goals. An annotation condition fits **lightweight, stable filters based on immutable data already present on the event**. A condition inside the handler body fits when you must call domain services, read current state, or evaluate complex business rules. Separating events fits when the condition itself represents **a distinct business fact** that multiple modules need to know.
 
-### Minh họa luồng lọc
+### Filtering flow illustration
 
 ```mermaid
 flowchart LR
@@ -32,16 +32,16 @@ flowchart LR
     P --> B{riskReviewRequired?}
     P --> C[analytics listener]
     A -->|true| N[notifications VN listener]
-    A -->|false| S1[Bỏ qua]
+    A -->|false| S1[Skip]
     B -->|true| R[risk review listener]
-    B -->|false| S2[Bỏ qua]
+    B -->|false| S2[Skip]
 ```
 
-Một event có thể được hai listener nhận hoặc không có listener có điều kiện nào phù hợp. Publisher không cần biết logic lọc của từng module; mỗi module sở hữu quyết định xử lý tác vụ của mình.
+One event may be received by two listeners or by no conditional listeners at all. The publisher does not need to know each module's filtering logic; each module owns the decision to execute its own work.
 
-## 2. Chuẩn bị event có dữ liệu đủ để lọc
+## 2. Preparing an event with sufficient data for filtering
 
-Ví dụ public event của module `orders`:
+Example public event of the `orders` module:
 
 ```java
 // com.example.shop.orders.OrderPlaced.java
@@ -59,25 +59,25 @@ public record OrderPlaced(
 ) {}
 ```
 
-Các field có ý nghĩa:
+Meaningful fields:
 
-| Field | Vai trò | Ví dụ |
+| Field | Role | Example |
 | --- | --- | --- |
-| `eventId` | Định danh event để tracing/idempotency | UUID |
-| `orderId` | Định danh đơn hàng | UUID |
-| `market` | Thị trường của đơn tại thời điểm đặt | `"VN"`, `"SG"` |
-| `riskReviewRequired` | Kết quả phân loại rủi ro đã có tại thời điểm hình thành event | `true`/`false` |
-| `occurredAt` | Thời điểm nghiệp vụ ghi nhận event | UTC timestamp |
+| `eventId` | Event identifier for tracing/idempotency | UUID |
+| `orderId` | Order identifier | UUID |
+| `market` | Order market at placement time | `"VN"`, `"SG"` |
+| `riskReviewRequired` | Risk classification already determined when forming the event | `true`/`false` |
+| `occurredAt` | Timestamp when the business event was recorded | UTC timestamp |
 
-**Điều kiện phải được xây trên dữ liệu đúng nghĩa.** Ở đây giả định `market` đã được module `orders` xác định hợp lệ và không thay đổi trong event. Trường `riskReviewRequired` chỉ nên xuất hiện nếu `orders` thực sự có quyền và dữ liệu để xác định thông tin ấy. Nếu quyết định thuộc module `risk`, module đó nên tự đánh giá trong handler hoặc công bố sự kiện riêng; đừng gán quyền đánh giá rủi ro sai module chỉ để điều kiện SpEL ngắn hơn.
+**Conditions must be built on meaningful data.** Here we assume `market` was validly determined by `orders` and does not change within the event. `riskReviewRequired` should only appear if `orders` actually has the authority and data to determine it. If that decision belongs to `risk`, `risk` should evaluate it inside its handler or publish its own event; never assign risk-evaluation ownership to the wrong module just to shorten a SpEL condition.
 
-Event dạng record là immutable về việc gán lại các field, giúp listener không gặp một payload bị thay đổi giữa lúc publish và lúc chạy. Tránh đặt JPA entity hoặc các object mutable trong event chỉ để dùng làm điều kiện.
+A record event is shallowly immutable against field reassignment, ensuring listeners do not encounter a payload mutated between publish time and execution time. Avoid putting JPA entities or mutable objects into events just to evaluate conditions.
 
-## 3. Cú pháp cơ bản: `@EventListener(condition = "...")`
+## 3. Basic syntax: `@EventListener(condition = "...")`
 
-Spring Framework cho phép `@EventListener` khai báo một biểu thức **Spring Expression Language (SpEL)**. Nếu expression cho kết quả đúng, Spring gọi method listener; nếu sai, handler được bỏ qua cho lần phát đó.
+Spring Framework lets `@EventListener` declare a **Spring Expression Language (SpEL)** expression. If the expression evaluates to true, Spring invokes the listener method; if false, the handler is skipped for that dispatch.
 
-Ví dụ:
+Example:
 
 ```java
 // com.example.shop.notifications.internal.VietnamOrderListener.java
@@ -103,107 +103,107 @@ class VietnamOrderListener {
 }
 ```
 
-`NotificationService` và `recordVietnamOrder(...)` là ví dụ service nội bộ cần tự triển khai. `#p0` trỏ tới **tham số thứ nhất của method listener**, tức object `OrderPlaced`. Biểu thức gọi getter dạng record `market()` rồi so sánh với chuỗi `'VN'`.
+`NotificationService` and `recordVietnamOrder(...)` are illustrative internal services you implement. `#p0` points to **the first parameter of the listener method**, i.e., the `OrderPlaced` object. The expression calls the record accessor `market()` and compares it to `'VN'`.
 
-Những trường hợp:
+Cases:
 
-| Payload | Biểu thức | Handler được gọi? |
+| Payload | Expression | Handler invoked? |
 | --- | --- | --- |
-| `market = "VN"` | `#p0.market() == 'VN'` | Có |
-| `market = "SG"` | `#p0.market() == 'VN'` | Không |
-| `market = null` | `#p0.market() == 'VN'` | Không |
-| `market = "vn"` | `#p0.market() == 'VN'` | Không vì phân biệt chữ hoa/thường |
+| `market = "VN"` | `#p0.market() == 'VN'` | Yes |
+| `market = "SG"` | `#p0.market() == 'VN'` | No |
+| `market = null` | `#p0.market() == 'VN'` | No |
+| `market = "vn"` | `#p0.market() == 'VN'` | No, because it is case-sensitive |
 
-Có thể dùng so sánh không phân biệt hoa/thường nếu hợp đồng dữ liệu yêu cầu, nhưng **chuẩn hóa dữ liệu ngay tại boundary của module phát** thường tốt hơn là viết biểu thức ngày càng phức tạp ở nhiều listener.
+You can use case-insensitive comparison if the data contract requires it, though **normalizing data at the publishing module boundary** is usually better than writing increasingly complex expressions across many listeners.
 
-### Condition là giá trị chuỗi, SpEL quyết định kết quả
+### Condition is a string; SpEL evaluates the outcome
 
-Ví dụ expression `"#p0.riskReviewRequired()"` trả về boolean của event:
+For example, `"#p0.riskReviewRequired()"` returns the event's boolean directly:
 
 ```java
 @EventListener(condition = "#p0.riskReviewRequired()")
 void on(OrderPlaced event) {
-    // Chỉ nhận đơn đã được đánh dấu cần kiểm tra.
+    // Only receives orders flagged for review.
 }
 ```
 
-`condition = ""` (mặc định) nghĩa là **không có bộ lọc**, mọi event có kiểu phù hợp đều được xử lý theo cơ chế của listener.
+`condition = ""` (the default) means **no filter**, so every event of matching type is handled by the listener.
 
-Spring cho phép biểu thức cho kết quả boolean hoặc một số chuỗi biểu diễn true, nhưng nên viết expression có **kết quả boolean rõ ràng** để dễ đọc và dễ test. Tránh dùng expression gây side effect như gọi method thay đổi dữ liệu.
+Spring accepts expressions returning a boolean or certain truthy strings, yet you should write expressions with **an explicit boolean result** for readability and testability. Avoid expressions with side effects such as calling methods that mutate state.
 
-## 4. Các biến SpEL có thể dùng trong condition
+## 4. SpEL variables available in conditions
 
-Spring cung cấp context riêng cho điều kiện event listener.
+Spring provides a dedicated evaluation context for event listener conditions.
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 | --- | --- | --- |
-| `#p0` hoặc `#a0` | Tham số method vị trí 0 | `#p0.market() == 'VN'` |
-| `#root.args[0]` | Phần tử đầu của mảng tham số listener | `#root.args[0].riskReviewRequired()` |
-| `#root.event` | Event mà Spring event infrastructure dispatch | `#root.event` |
-| `#tenThamSo` | Tham số theo tên nếu tên có sẵn trong bytecode | `#event.market() == 'VN'` |
-| `T(java.lang.Math)` | Tham chiếu kiểu Java trong SpEL | `T(java.lang.Math).abs(-2) == 2` |
-| `and`, `or`, `!` | Toán tử logic | `#p0.market() == 'VN' and #p0.riskReviewRequired()` |
+| `#p0` or `#a0` | Method parameter at index 0 | `#p0.market() == 'VN'` |
+| `#root.args[0]` | First element of the listener argument array | `#root.args[0].riskReviewRequired()` |
+| `#root.event` | Event dispatched by Spring's event infrastructure | `#root.event` |
+| `#paramName` | Parameter by name if parameter names exist in bytecode | `#event.market() == 'VN'` |
+| `T(java.lang.Math)` | Java type reference in SpEL | `T(java.lang.Math).abs(-2) == 2` |
+| `and`, `or`, `!` | Logical operators | `#p0.market() == 'VN' and #p0.riskReviewRequired()` |
 
-Với code Java biên dịch mà không giữ tên parameter, expression `#event.market()` có thể không tìm được biến `event`. Cú pháp **`#p0` hoặc `#root.args[0]` ít phụ thuộc cấu hình compiler hơn**.
+For Java code compiled without preserving parameter names, `#event.market()` may fail to resolve `event`. Syntax using **`#p0` or `#root.args[0]` depends less on compiler settings**.
 
-Lưu ý về `#root.event`: khi publish một object thuần (ví dụ Java record không kế thừa `ApplicationEvent`), Spring có thể bọc object trong `PayloadApplicationEvent` ở tầng dispatch. Vì thế, nếu muốn truy cập dữ liệu record, cách ổn định là dùng **tham số handler** (`#p0`) thay vì giả định `#root.event` luôn chính là record.
+Note on `#root.event`: when publishing a plain object (such as a Java record not extending `ApplicationEvent`), Spring may wrap the object in `PayloadApplicationEvent` at the dispatch layer. Therefore, to access record data reliably, reference **the handler argument** (`#p0`) rather than assuming `#root.event` is always the record itself.
 
-### Kết hợp nhiều điều kiện
+### Combining multiple conditions
 
 ```java
 @EventListener(
     condition = "#p0.market() == 'VN' and #p0.riskReviewRequired()"
 )
 void on(OrderPlaced event) {
-    // Xử lý khi đơn ở VN VÀ đã được đánh dấu cần đánh giá rủi ro.
+    // Runs when the order is in VN AND flagged for risk review.
 }
 ```
 
-Điều kiện dùng `and` ngắn mạch: vế phải không cần tính nếu vế trái đã sai. Nhưng đừng dùng logic condition dài nhiều dòng với việc truy xuất database hoặc gọi HTTP; những kiểm tra đó thuộc application/domain service.
+Conditions using `and` short-circuit: the right side is skipped if the left side is already false. Still, avoid multi-line conditions that hit the database or make HTTP calls; those checks belong in application or domain services.
 
-### Xử lý nullable field
+### Handling nullable fields
 
-Nếu dữ liệu có thể null, phải tránh gọi method trên null. Ví dụ:
+If a field may be null, avoid calling methods on null. Example:
 
 ```java
 @EventListener(
     condition = "#p0.market() != null and #p0.market().startsWith('V')"
 )
 void on(OrderPlaced event) {
-    // Dùng khi hợp đồng thực sự chấp nhận market nullable.
+    // Use when the contract genuinely permits a nullable market.
 }
 ```
 
-Ở ví dụ này, `startsWith(...)` chỉ chạy khi market khác null. Cách bền vững hơn là **validate event khi tạo**, giúp mọi listener nhận dữ liệu nhất quán.
+Here, `startsWith(...)` runs only when `market` is non-null. A more durable approach is **validating the event at creation time**, giving all listeners consistent data.
 
-## 5. Condition khác việc lọc kiểu event
+## 5. Condition differs from event-type matching
 
-Spring tìm listener theo kiểu payload trước; condition chỉ là bước lọc bổ sung.
+Spring matches listeners by payload type first; `condition` is only a secondary filtering step.
 
 ```java
 @EventListener(condition = "#p0.market() == 'VN'")
 void handle(OrderPlaced event) {
-    // Chỉ nhận OrderPlaced của VN.
+    // Only receives OrderPlaced for VN.
 }
 ```
 
-Listener này **không** nhận `OrderCancelled` chỉ vì record đó cũng có field `market`. Khi business fact khác nhau, nên có **kiểu event khác nhau**, thay vì tạo một class `GenericEvent` và dùng hàng chục if/SpEL để phân loại.
+This listener does **not** receive `OrderCancelled` just because that record also has a `market` field. When business facts differ, define **distinct event types** rather than creating one `GenericEvent` class and using dozens of `if`/SpEL checks to classify them.
 
-Một handler có thể cấu hình nhiều event classes trong `@EventListener(classes = {...})`, nhưng nếu method nhận nhiều loại event không có tham số chung, việc dùng condition dựa vào field cụ thể sẽ khó an toàn. Với mô hình nghiệp vụ, nên ưu tiên **một handler nhận một event contract rõ nghĩa**.
+A handler can configure multiple event classes in `@EventListener(classes = {...})`, yet if a parameterless method handles multiple event types, field-based conditions are hard to write safely. For domain modeling, prefer **one handler accepting one well-defined event contract**.
 
-### Chọn type-specific hay condition?
+### Choosing type-specific vs. condition
 
-| Vấn đề | Type-specific listener | Condition listener |
+| Question | Type-specific listener | Condition listener |
 | --- | --- | --- |
-| Hai sự thật nghiệp vụ khác nhau | Ưu tiên hai event type riêng | Dễ làm mờ ngữ nghĩa nếu cố gộp |
-| Cùng sự thật, một nhóm dữ liệu cần xử lý | Một event type | Điều kiện ngắn phù hợp |
-| Filter cần truy vấn database bên nhận | Không giải quyết bằng kiểu | Nên kiểm tra trong service/handler |
-| Điều kiện phụ thuộc cấu hình có thể thay đổi | Có thể đặt policy trong service | Annotation expression tĩnh có thể khó quản lý |
-| Nhiều subscriber có cùng điều kiện nghiệp vụ | Cân nhắc event chuyên biệt từ nơi sở hữu sự thật | Sao chép SpEL ở nhiều nơi gây sai khác |
+| Two distinct business facts | Prefer two separate event types | Blurs semantics if forced together |
+| Same fact, only a subset of data needs handling | One event type | Short condition fits well |
+| Filter requires querying the consumer database | Not solved by type | Check inside the service/handler |
+| Condition depends on changeable configuration | Can place policy in service | Static annotation expression can be hard to manage |
+| Multiple subscribers share the same business condition | Consider a specialized event from the source owner | Duplicating SpEL across listeners causes drift |
 
-## 6. `@TransactionalEventListener(condition = "...")`: lọc kèm ràng buộc transaction
+## 6. `@TransactionalEventListener(condition = "...")`: filtering with transaction constraints
 
-Đối với tác vụ phải xử lý sau khi thay đổi nghiệp vụ nguồn được commit, Spring hỗ trợ `@TransactionalEventListener` với cả `phase` và `condition`.
+For tasks that must run after source business changes commit, Spring supports `@TransactionalEventListener` with both `phase` and `condition`.
 
 ```java
 // com.example.shop.notifications.internal.VietnamConfirmationListener.java
@@ -233,33 +233,33 @@ class VietnamConfirmationListener {
 }
 ```
 
-Có hai bộ lọc **độc lập**:
+There are two **independent** filters:
 
-1. **Điều kiện nội dung:** market của event phải là `"VN"`.
-2. **Điều kiện transaction:** sự kiện phải gắn với một transaction và phase `AFTER_COMMIT` phải xảy ra thành công.
+1. **Content condition:** the event's market must be `"VN"`.
+2. **Transaction condition:** the event must belong to a transaction whose `AFTER_COMMIT` phase succeeds.
 
-Nếu event có `market = "VN"` nhưng transaction nguồn rollback, handler `AFTER_COMMIT` **không chạy**. Nếu transaction commit nhưng `market = "SG"`, handler cũng **không chạy**. Nếu event phát ngoài transaction, listener transactional mặc định **bỏ qua**, trừ khi cấu hình `fallbackExecution = true`.
+If an event has `market = "VN"` yet the source transaction rolls back, the `AFTER_COMMIT` handler **does not run**. If the transaction commits yet `market = "SG"`, the handler also **does not run**. If published outside a transaction, transactional listeners **skip it by default** unless `fallbackExecution = true` is configured.
 
-| market | Transaction nguồn | Handler `AFTER_COMMIT`? |
+| market | Source transaction | `AFTER_COMMIT` handler? |
 | --- | --- | --- |
-| VN | Commit | Có |
-| SG | Commit | Không |
-| VN | Rollback | Không |
-| VN | Không có transaction | Mặc định không |
+| VN | Commit | Yes |
+| SG | Commit | No |
+| VN | Rollback | No |
+| VN | No transaction | No by default |
 
-**Condition không phải cách kiểm tra commit.** Đừng viết `condition = "true"` rồi kỳ vọng có ràng buộc giao dịch; phase của transactional listener mới xác định quy tắc đó.
+**A condition is not a commit check.** Never write `condition = "true"` expecting transaction guarantees; the transactional listener's phase defines that rule.
 
-### Ghi dữ liệu sau commit
+### Writing data after commit
 
-Một `@TransactionalEventListener(AFTER_COMMIT)` đơn thuần không tự khởi động transaction mới. Nếu handler ghi database, hãy sử dụng một service được gọi qua Spring proxy và mở transaction mới khi cần, chẳng hạn `@Transactional(propagation = REQUIRES_NEW)` ở method service.
+A plain `@TransactionalEventListener(AFTER_COMMIT)` does not automatically start a new transaction. If the handler writes to a database, invoke a service through a Spring proxy that opens a new transaction when needed, such as `@Transactional(propagation = REQUIRES_NEW)` on the service method.
 
-Tránh đặt side effect quan trọng vào listener đồng bộ nếu thất bại của listener có thể làm rollback nghiệp vụ chính ngoài ý muốn.
+Avoid placing critical side effects inside synchronous listeners if a listener failure could unintentionally roll back the main business operation.
 
-## 7. `@ApplicationModuleListener(condition = "...")` trong Spring Modulith
+## 7. `@ApplicationModuleListener(condition = "...")` in Spring Modulith
 
-Spring Modulith cung cấp `@ApplicationModuleListener` như cấu hình gọn cho listener **sau commit, bất đồng bộ và thực thi trong transaction riêng**. Thuộc tính `condition` được hỗ trợ **từ Spring Modulith 1.2**; với dự án dùng bản cũ hơn, cần kiểm tra API và nâng cấp có kiểm soát.
+Spring Modulith offers `@ApplicationModuleListener` as a concise setup for **post-commit, asynchronous listeners executing in a dedicated transaction**. The `condition` attribute is supported **starting in Spring Modulith 1.2**; projects on older versions must check the API and upgrade carefully.
 
-Ví dụ module `risk` chỉ xử lý event đánh dấu cần review:
+Example where the `risk` module handles only events flagged for review:
 
 ```java
 // com.example.shop.risk.internal.ReviewOrderListener.java
@@ -287,20 +287,20 @@ class ReviewOrderListener {
 }
 ```
 
-Ở ví dụ này `RiskReviewService` là service nội bộ của module `risk`, cần tự triển khai tính idempotent. Listener `risk` chỉ import public event `OrderPlaced` thuộc `orders`. Module `orders` không cần import `RiskReviewService`.
+In this example, `RiskReviewService` is an internal service of the `risk` module that must implement idempotency. The `risk` listener only imports the public event `OrderPlaced` from `orders`. The `orders` module does not need to import `RiskReviewService`.
 
-Ưu điểm của điều kiện annotation là **handler không phải chạy để bỏ qua những event không thuộc phạm vi**; trong tổ hợp với Event Publication Registry, việc lọc đúng ngay từ đầu còn có thể tránh công việc theo dõi publication không cần thiết. Hành vi cụ thể của registry, cách chọn target listener và thời điểm đánh giá condition phải được kiểm thử với **phiên bản Spring Modulith đang sử dụng**.
+The benefit of an annotation condition is that **the handler does not have to run just to discard out-of-scope events**; combined with the Event Publication Registry, filtering upfront can also avoid unnecessary publication tracking work. Specific registry behavior, target listener selection, and condition evaluation timing must be tested against **the Spring Modulith version in use**.
 
-### Khi nào không nên viết điều kiện ở annotation?
+### When should you NOT put a condition in the annotation?
 
-Ví dụ module `risk` cần đánh giá thời gian thực dựa trên lịch sử thanh toán, rule engine hoặc dữ liệu thay đổi hàng ngày. Không nên chèn toàn bộ logic này vào SpEL:
+Suppose `risk` needs real-time evaluation based on payment history, a rule engine, or daily-changing data. Never stuff all that logic into SpEL:
 
 ```java
-// Không nên: một condition dài, truy vấn hệ thống ngoài và có side effect.
+// Avoid: a long condition querying external systems with side effects.
 // @ApplicationModuleListener(condition = "@riskEngine.fetchAndUpdate(...)")
 ```
 
-Tốt hơn để listener nhận một event có **hợp đồng đúng** và gọi service:
+Instead, let the listener receive an event with a **clean contract** and call a service:
 
 ```java
 @ApplicationModuleListener
@@ -312,55 +312,55 @@ void on(OrderPlaced event) {
 }
 ```
 
-Cần nhận thức khác biệt: khi handler thực sự chạy rồi trả về bình thường sau nhánh bỏ qua, registry có thể ghi nhận invocation hoàn thành. Nếu muốn tránh tạo publication cho sự kiện không liên quan, điều kiện annotation có lợi trong các phiên bản hỗ trợ. Nhưng nếu logic là một quyết định nghiệp vụ, tính đúng đắn và khả năng audit quan trọng hơn việc giảm số bản ghi.
+Understand the difference: when the handler actually runs and returns normally after an early skip, the registry can record the invocation as completed. When avoiding publications for irrelevant events is desirable, annotation conditions help in supported versions. When the logic is a business decision, correctness and auditability matter more than reducing record counts.
 
-## 8. Event Publication Registry tương tác thế nào với condition?
+## 8. How does the Event Publication Registry interact with conditions?
 
-Event Publication Registry trong Spring Modulith theo dõi việc giao event cho **transactional listeners** khi cấu hình persistence phù hợp (JDBC, JPA, MongoDB hoặc backend được phiên bản hỗ trợ). Với mỗi publication cần theo dõi, registry có thể ghi trạng thái đang chờ, đang xử lý, thành công hoặc thất bại theo phiên bản.
+The Event Publication Registry in Spring Modulith tracks event delivery to **transactional listeners** when appropriate persistence is configured (JDBC, JPA, MongoDB, or a version-supported backend). For each tracked publication, the registry records pending, in-progress, completed, or failed status depending on version.
 
-Điều kiện trên listener góp phần quyết định một event có **thực sự thuộc phạm vi xử lý của listener** hay không. Với hệ thống cần tránh tồn đọng publication không liên quan, nên dùng `@ApplicationModuleListener(condition=...)` khi chỉ cần lọc payload đơn giản và framework version hỗ trợ.
+Listener conditions help determine whether an event **genuinely falls within a listener's scope**. For systems wanting to avoid backlogging irrelevant publications, prefer `@ApplicationModuleListener(condition=...)` when simple payload filtering suffices and the framework version supports it.
 
-**Không nên suy từ annotation rằng toàn bộ vòng đời registry đã được kiểm chứng.** Cần xác minh:
+**Do not infer from an annotation alone that the entire registry lifecycle is verified.** Confirm:
 
-- Event **khớp condition** dẫn tới một publication tương ứng với listener, và hoàn thành khi handler thành công.
-- Event **không khớp condition** không tạo công việc xử lý hoặc publication chưa hoàn thành ngoài mong muốn.
-- Nếu handler ném exception, event phù hợp vẫn được ghi nhận theo chính sách lỗi và có thể resubmit khi được cấu hình.
-- Nếu event được xử lý lại, điều kiện được đánh giá trên dữ liệu event còn nguyên nghĩa và handler vẫn idempotent.
-- Trong các phiên bản Spring Modulith khác nhau, tên/status bản ghi và API recovery có thể thay đổi; test phải dựa trên phiên bản thực tế.
+- Events **matching the condition** produce a publication for the listener and complete when the handler succeeds.
+- Events **not matching the condition** do not create processing work or unintended incomplete publications.
+- When the handler throws an exception, matching events remain recorded per failure policy and can be resubmitted if configured.
+- When an event is reprocessed, the condition evaluates on intact event data and the handler remains idempotent.
+- Across Spring Modulith versions, table/status names and recovery APIs may change; tests must validate against your actual version.
 
-### Condition không thay thế idempotency
+### Conditions do not replace idempotency
 
-Nếu hai event cùng `orderId` và đều khớp condition, Spring có thể gọi listener hai lần. Hoặc cùng một event có thể được giao lại sau crash/recovery. **Điều kiện true không có nghĩa chỉ chạy một lần.**
+If two events share the same `orderId` and both satisfy the condition, Spring may invoke the listener twice. Or the same event may be redelivered after a crash/recovery. **A true condition does not mean run-once.**
 
-Với thao tác “tạo phiếu review”, module `risk` nên có **khóa duy nhất theo business key phù hợp** (ví dụ một review mở cho mỗi đơn theo rule), xử lý race condition và lưu trạng thái hoàn thành trong transaction độc lập. Không chỉ kiểm tra bằng `if (exists(...))` rồi insert mà thiếu ràng buộc dữ liệu.
+For an operation like "create review ticket", the `risk` module should enforce a **unique constraint on an appropriate business key** (e.g., one open review per order per rule), handle race conditions, and persist completion state in an independent transaction. Never rely solely on `if (exists(...))` followed by insert without database constraints.
 
-## 9. Điều kiện biến đổi theo thời gian và retry
+## 9. Conditions that change over time and retries
 
-Một điều kiện tốt thường phụ thuộc vào **snapshot bất biến trong event**. Nếu expression đọc bean bên ngoài hoặc biến cấu hình, kết quả có thể đổi giữa lần publish đầu và khi retry.
+A good condition depends on an **immutable snapshot inside the event**. If the expression reads an external bean or configuration property, its outcome can change between the initial publish and a retry.
 
-Ví dụ:
+Example:
 
 ```java
 @ApplicationModuleListener(
     condition = "@notificationPolicy.enabledFor(#p0.market())"
 )
 void on(OrderPlaced event) {
-    // Chỉ xử lý nếu policy hiện tại cho phép.
+    // Only processes if current policy permits.
 }
 ```
 
-Ở đây `@notificationPolicy` là Spring bean do ứng dụng tự khai báo, method `enabledFor(String)` giả định phải **thuần đọc** và không tạo side effect. Tuy kỹ thuật SpEL có thể tham chiếu bean, cần cân nhắc:
+Here `@notificationPolicy` is an application-defined Spring bean whose `enabledFor(String)` method must be **purely read-only** with no side effects. Even though SpEL can reference beans, consider:
 
-- Chính sách bật/tắt hôm nay có thể khác khi event được phát ngày hôm qua.
-- Retry một publication cũ có thể nhìn thấy kết quả lọc khác và không chạy side effect đã được kỳ vọng.
-- Nếu bean cần database/network, việc evaluate condition trở nên chậm và tạo thêm đường lỗi.
-- Condition khó tái dựng lịch sử nếu không lưu phiên bản policy hoặc snapshot quyết định.
+- Today's toggle policy may differ from when the event was published yesterday.
+- Retrying an older publication may evaluate the filter differently and skip expected side effects.
+- If the bean touches a database or network, condition evaluation becomes slow and introduces new failure paths.
+- History is hard to reconstruct if policy versions or decision snapshots are not stored.
 
-Với sự thật có ý nghĩa bền vững, hãy đưa **quyết định nghiệp vụ đã được xác nhận** vào event do module có quyền sở hữu tạo ra, hoặc lưu trạng thái workflow rõ ràng. Với tính năng chỉ để tối ưu trải nghiệm có thể thay đổi theo thời gian, policy động có thể phù hợp nhưng cần nói rõ mục tiêu vận hành.
+For facts with lasting meaning, put the **confirmed business decision** into the event produced by the owning module, or persist explicit workflow state. For experience-tuning features that legitimately vary over time, dynamic policies can fit as long as operational intent is explicit.
 
-## 10. Condition với nhiều listener và quyền sở hữu nghiệp vụ
+## 10. Conditions across multiple listeners and business ownership
 
-Giả sử có hai listener trên cùng event:
+Suppose two listeners subscribe to the same event:
 
 ```java
 @Component
@@ -368,48 +368,48 @@ class OrderSubscriptions {
 
     @EventListener(condition = "#p0.market() == 'VN'")
     void onVietnam(OrderPlaced event) {
-        // Logic dành cho thị trường VN
+        // Logic for VN market
     }
 
     @EventListener(condition = "#p0.market() == 'SG'")
     void onSingapore(OrderPlaced event) {
-        // Logic dành cho thị trường SG
+        // Logic for SG market
     }
 }
 ```
 
-Mỗi listener được xét **độc lập**. Event `market = "VN"` phù hợp với listener thứ nhất, không phù hợp listener thứ hai. Nhưng vì cả hai nằm trong cùng class, cần hỏi liệu chúng có cùng trách nhiệm nghiệp vụ hay nên tách thành các module/service phù hợp.
+Each listener is evaluated **independently**. An event with `market = "VN"` matches the first listener and not the second. Because both live in the same class, ask whether they share the same business responsibility or should be separated into appropriate modules/services.
 
-Nếu module `analytics` cần thống kê **mọi đơn** thì không thêm condition vào listener của nó. Việc `notifications` chọn thị trường VN không nên khiến publisher ngừng phát `OrderPlaced` cho thị trường khác.
+If `analytics` needs statistics on **every order**, do not add a condition to its listener. `notifications` filtering for VN must never cause the publisher to stop emitting `OrderPlaced` for other markets.
 
-### Điều kiện không phải kiểm soát quyền truy cập
+### Conditions are not access control
 
-Không được xem SpEL condition là nơi duy nhất xác minh authorization. Ví dụ `condition = "#p0.market() == 'VN'"` không bảo đảm caller được phép tạo đơn VN. Module sở hữu phải validate quyền và trạng thái trước khi commit; listener nhận event thì cũng phải tuân thủ quyền truy cập dữ liệu của chính nó.
+Never treat a SpEL condition as the sole place enforcing authorization. For instance, `condition = "#p0.market() == 'VN'"` does not guarantee the caller was allowed to create a VN order. The owning module must validate permissions and state before committing; consuming listeners must also enforce their own data access rules.
 
-## 11. Những lỗi condition thường gặp
+## 11. Common condition mistakes
 
-| Sai lầm | Biểu hiện | Cách xử lý |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Dùng `#event.field` nhưng compiler không giữ tên tham số `event` | SpEL không resolve biến | Dùng `#p0` hoặc `#root.args[0]`, hoặc cấu hình compiler parameter names |
-| Dùng `#root.event.market` cho payload record thuần | Có thể tham chiếu wrapper `PayloadApplicationEvent` | Tham chiếu method argument `#p0` |
-| So sánh `"vn"` với `'VN'` | Handler bị bỏ qua | Chuẩn hóa dữ liệu và test case-sensitive |
-| Gọi method trên field null | Lỗi đánh giá SpEL | Validate payload hoặc dùng điều kiện null-safe |
-| Expression trả kết quả không rõ nghĩa | Khó debug và khó test | Viết boolean expression ngắn |
-| Condition gọi database/network | Tốn tài nguyên khi dispatch, đường lỗi phức tạp | Chuyển nghiệp vụ sang service hoặc snapshot đúng nghĩa |
-| Dùng condition cho business validation ở publisher | Event sai vẫn được phát | Xác thực/chuyển trạng thái tại module sở hữu trước publish |
-| Coi condition là xử lý `AFTER_COMMIT` | Side effect có thể xảy ra trước commit | Chọn `@TransactionalEventListener` hoặc `@ApplicationModuleListener` đúng |
-| Chỉ viết `if (...) return` trong handler nhưng mong không có publication | Registry vẫn có thể theo dõi handler đã được gọi | Dùng annotation condition khi phù hợp và kiểm thử registry |
-| Điều kiện phụ thuộc trạng thái hiện tại khi retry | Retry có thể cho kết quả khác | Dùng immutable event snapshot hoặc policy version được lưu |
-| Không có idempotency vì đã lọc | Lỗi trùng khi giao lại | Dùng khóa duy nhất, transaction và replay test |
-| Không test `condition=false` | Một refactor có thể làm handler nhận sai nhóm event | Có test âm/dương cho biểu thức |
+| Using `#event.field` when compiler drops parameter name `event` | SpEL fails to resolve variable | Use `#p0` or `#root.args[0]`, or enable compiler parameter names |
+| Using `#root.event.market` on a plain record payload | May reference `PayloadApplicationEvent` wrapper | Reference method argument `#p0` |
+| Comparing `"vn"` against `'VN'` | Handler is skipped | Normalize data and write case-sensitive tests |
+| Calling a method on a null field | SpEL evaluation error | Validate payload or write null-safe conditions |
+| Expression returns unclear value | Hard to debug and test | Write concise boolean expressions |
+| Condition hits database/network | Wastes resources during dispatch, complex error paths | Move logic to a service or proper event snapshot |
+| Using conditions for publisher-side business validation | Invalid events are still published | Validate/transition state in owning module before publishing |
+| Treating a condition as `AFTER_COMMIT` handling | Side effects may run before commit | Choose `@TransactionalEventListener` or `@ApplicationModuleListener` |
+| Writing `if (...) return` in handler while expecting no publication | Registry may still track the handler invocation | Use annotation conditions when appropriate and test the registry |
+| Condition depends on mutable current state during retries | Retries can yield different outcomes | Use immutable event snapshots or persisted policy versions |
+| Skipping idempotency because events are filtered | Duplicate errors on redelivery | Use unique constraints, transactions, and replay tests |
+| Never testing `condition=false` | Refactoring causes handler to pick up wrong events | Write both positive and negative expression tests |
 
-## 12. Kiểm thử điều kiện listener
+## 12. Testing listener conditions
 
-Đối với condition SpEL, nên thử **cả trường hợp thỏa và không thỏa**, thay vì chỉ xác minh producer đã phát event.
+For SpEL conditions, test **both matching and non-matching cases**, rather than only verifying the producer published an event.
 
-### 12.1. Unit test ý nghĩa biểu thức
+### 12.1. Unit testing expression semantics
 
-Nếu condition đủ đơn giản, tạo các event với payload khác nhau:
+When a condition is simple, construct events with different payloads:
 
 | Test case | market | riskReviewRequired | `condition = "#p0.market() == 'VN'"` | `condition = "#p0.riskReviewRequired()"` |
 | --- | --- | --- | --- | --- |
@@ -418,14 +418,14 @@ Nếu condition đủ đơn giản, tạo các event với payload khác nhau:
 | C | VN | true | true | true |
 | D | null | false | false | false |
 
-Nên để **Spring đánh giá expression thực** trong integration test; unit test gọi trực tiếp `listener.on(event)` sẽ **bỏ qua cơ chế annotation condition** và vì thế không chứng minh được SpEL hoạt động.
+Let **Spring evaluate the actual expression** in an integration test; a unit test calling `listener.on(event)` directly **bypasses the annotation condition mechanism** and therefore does not prove SpEL works.
 
-### 12.2. Integration test với `@EventListener` đồng bộ
+### 12.2. Integration testing with synchronous `@EventListener`
 
-Có thể tạo một test observer đơn giản và dùng `ApplicationEventPublisher` để kiểm tra số lần handler được gọi:
+Create a simple test observer and use `ApplicationEventPublisher` to verify handler invocation counts:
 
 ```java
-// Ví dụ test support: OrderEventCounter.java
+// Test support example: OrderEventCounter.java
 package com.example.shop.testing;
 
 import com.example.shop.orders.OrderPlaced;
@@ -454,7 +454,7 @@ class OrderEventCounter {
 ```
 
 ```java
-// Ví dụ test dùng Spring context có bean OrderEventCounter.
+// Test example using a Spring context with the OrderEventCounter bean.
 package com.example.shop.testing;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -491,37 +491,37 @@ class ListenerConditionTest {
 }
 ```
 
-Đoạn test trên giả định context chỉ có một test đang tác động counter tại một thời điểm và dùng dispatcher đồng bộ mặc định. Khi chạy test song song, hãy cô lập counter bằng context hoặc test fixture phù hợp để tránh nhiễu. Đối với listener bất đồng bộ, không kiểm tra count ngay sau khi publish; phải đợi theo điều kiện với timeout rõ ràng.
+This test assumes only one test touches the counter at a time and uses the default synchronous dispatcher. When running tests in parallel, isolate the counter with an appropriate context or test fixture to avoid interference. For asynchronous listeners, never assert count immediately after publishing; wait on a condition with a clear timeout.
 
-### 12.3. Kiểm thử `@TransactionalEventListener` và `@ApplicationModuleListener`
+### 12.3. Testing `@TransactionalEventListener` and `@ApplicationModuleListener`
 
-Với listener sau commit, cần chủ động tạo transaction **thực sự commit**. Một test được Spring tự rollback ở cuối có thể khiến handler `AFTER_COMMIT` không chạy. Có thể dùng `TransactionTemplate` trong integration test:
+For post-commit listeners, explicitly ensure a transaction **truly commits**. A test automatically rolled back by Spring at the end can prevent `AFTER_COMMIT` handlers from running. You can use `TransactionTemplate` in integration tests:
 
 ```java
-// Ý tưởng kiểm thử; runner cần cấu hình bean và persistence thực.
+// Test idea; runner needs real bean and persistence configuration.
 transactionTemplate.executeWithoutResult(status -> {
     publisher.publishEvent(vietnamOrderPlaced);
 });
 
-// Sau khi executeWithoutResult trả về và transaction commit,
-// đợi listener async hoàn thành bằng assertion có timeout.
-// Kiểm tra DB của notifications/risk chứ không chỉ kiểm tra publisher.
+// After executeWithoutResult returns and the transaction commits,
+// wait for the async listener to finish using an assertion with timeout.
+// Assert against notifications/risk DB rather than only the publisher.
 ```
 
-Kịch bản tối thiểu:
+Minimum scenarios:
 
-1. `market="VN"` và transaction commit → listener sau commit được xử lý.
-2. `market="SG"` và transaction commit → listener không thực hiện side effect.
-3. `market="VN"` nhưng transaction rollback → listener `AFTER_COMMIT` không thực thi.
-4. Event phát ngoài transaction → listener transactional mặc định không chạy.
-5. Handler ném exception cho event thỏa condition → publication được ghi nhận chưa hoàn thành/thất bại theo registry version nếu đã cấu hình.
-6. Event không thỏa condition → xác minh không còn publication pending không cần thiết.
-7. Retry/resubmit của event thỏa condition → listener vẫn xử lý idempotent.
-8. Thay đổi rule/policy động → kết quả phải phù hợp hợp đồng về thời điểm và snapshot.
+1. `market="VN"` and transaction commits → post-commit listener executes.
+2. `market="SG"` and transaction commits → listener produces no side effects.
+3. `market="VN"` yet transaction rolls back → `AFTER_COMMIT` listener does not run.
+4. Event published outside a transaction → transactional listener does not run by default.
+5. Handler throws exception for matching event → publication is recorded incomplete/failed per registry version if configured.
+6. Non-matching event → verify no unnecessary pending publication remains.
+7. Retry/resubmit of matching event → listener remains idempotent.
+8. Changing dynamic rule/policy → outcome matches timing and snapshot contracts.
 
-### 12.4. Kiểm tra tính đúng đắn của publisher
+### 12.4. Verifying publisher correctness
 
-Spring Modulith có `@ApplicationModuleTest` và `PublishedEvents` để kiểm tra event được phát từ use case của module `orders`:
+Spring Modulith provides `@ApplicationModuleTest` and `PublishedEvents` to verify events emitted from an `orders` module use case:
 
 ```java
 package com.example.shop.orders;
@@ -552,23 +552,23 @@ class OrdersEventContractTest {
 }
 ```
 
-`Orders` và `PlaceOrder` trong đoạn test là public API **minh họa**; cần tự triển khai và cấu hình persistence phù hợp. Test này xác nhận **event chứa dữ liệu lọc đúng**, nhưng `PublishedEvents` không tự chứng minh listener được gọi hay publication hoàn thành. Để kiểm thử condition, dùng test thật sự dispatch event vào Spring context như ở trên.
+`Orders` and `PlaceOrder` in this test are **illustrative** public APIs; you must implement them and configure matching persistence. This test verifies **the event carries the right filter data**, though `PublishedEvents` alone does not prove listeners were invoked or publications completed. To test conditions, run a test that actually dispatches events through the Spring context as shown above.
 
-## 13. Condition, retry và quan sát trong sản xuất
+## 13. Conditions, retries, and observability in production
 
-Khi người dùng báo “đơn ở VN không gửi email”, quy trình chẩn đoán cần đi theo các bước:
+When a user reports "VN orders are not sending emails", follow a structured diagnostic path:
 
-1. `orders` có thực sự tạo và commit đơn không?
-2. Event `OrderPlaced` có được publish cùng `market="VN"` không?
-3. Listener có tồn tại trong Spring context, và annotation condition có cú pháp hợp lệ không?
-4. Transaction nguồn có tồn tại và commit đúng phase không?
-5. Event bị condition bỏ qua hay handler đã chạy rồi lỗi?
-6. Registry có publication tương ứng không, và đang ở trạng thái nào?
-7. Side effect đã xảy ra nhưng trạng thái publication chưa hoàn thành, dẫn đến retry hay chưa?
+1. Did `orders` actually create and commit the order?
+2. Was `OrderPlaced` published with `market="VN"`?
+3. Does the listener exist in the Spring context, and is the annotation condition syntax valid?
+4. Did the source transaction exist and commit in the right phase?
+5. Was the event skipped by the condition, or did the handler run and fail?
+6. Does the registry have a corresponding publication, and what is its status?
+7. Did the side effect happen while the publication stayed incomplete, leading to retries?
 
-Nếu cần logging để giải thích vì sao condition loại event, đừng đặt log có side effect **bên trong SpEL**. Có thể ghi thông tin an toàn tại publisher, instrumentation/test adapter hoặc trong handler khi thực sự nhận event.
+If logging is needed to explain why a condition dropped an event, never put side-effecting logs **inside SpEL**. Safely log in the publisher, in instrumentation/test adapters, or inside the handler when an event is actually received.
 
-Ví dụ log có cấu trúc do ứng dụng tự định nghĩa:
+Example application-defined structured log:
 
 ```json
 {
@@ -582,13 +582,13 @@ Ví dụ log có cấu trúc do ứng dụng tự định nghĩa:
 }
 ```
 
-Không khẳng định Spring Modulith tự sinh JSON như trên. Nếu log trạng thái completion, phải phân biệt **handler đã thực thi thành công** với **event vừa được publish** hoặc **điều kiện phù hợp**. Tránh log payload nhạy cảm và giá trị cá nhân không cần thiết.
+Do not claim Spring Modulith generates this JSON automatically. When logging completion status, distinguish **handler succeeded** from **event just published** or **condition matched**. Avoid logging sensitive payloads and unnecessary personal values.
 
-## 14. Bài tập và câu hỏi tự đánh giá
+## 14. Exercises and self-assessment questions
 
-### Bài tập A — Viết condition
+### Exercise A — Writing a condition
 
-Với event:
+Given the event:
 
 ```java
 public record StockReserved(
@@ -599,58 +599,58 @@ public record StockReserved(
 ) {}
 ```
 
-Hãy viết listener chỉ xử lý khi kho là `"HN"` và event có `priority=true`.
+Write a listener that only processes events when the warehouse is `"HN"` and `priority=true`.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 @EventListener(
     condition = "#p0.warehouse() == 'HN' and #p0.priority()"
 )
 void on(StockReserved event) {
-    // Tác vụ phù hợp với kho ưu tiên.
+    // Task suited for priority warehouse.
 }
 ```
 
-### Bài tập B — Transaction và điều kiện
+### Exercise B — Transactions and conditions
 
-Một listener `@TransactionalEventListener(phase = AFTER_COMMIT, condition = "#p0.market() == 'VN'")` nhận:
+A `@TransactionalEventListener(phase = AFTER_COMMIT, condition = "#p0.market() == 'VN'")` listener receives:
 
-1. Event VN được publish trong transaction commit.
-2. Event VN được publish trong transaction rollback.
-3. Event SG được publish trong transaction commit.
-4. Event VN được publish ngoài transaction.
+1. A VN event published inside a committed transaction.
+2. A VN event published inside a rolled-back transaction.
+3. An SG event published inside a committed transaction.
+4. A VN event published outside a transaction.
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-- Trường hợp **1**: listener được gọi sau commit.
-- Trường hợp **2**: listener không chạy ở phase AFTER_COMMIT.
-- Trường hợp **3**: condition trả false, listener không chạy.
-- Trường hợp **4**: mặc định không chạy do không có transaction; chỉ thay đổi nếu cấu hình fallbackExecution theo chủ ý.
+- Case **1**: the listener is invoked after commit.
+- Case **2**: the listener does not run in the AFTER_COMMIT phase.
+- Case **3**: condition evaluates to false, so the listener does not run.
+- Case **4**: does not run by default due to no transaction; changes only if `fallbackExecution` is intentionally configured.
 
 </details>
 
-### Bài tập C — Condition hay business rule?
+### Exercise C — Condition or business rule?
 
-Module `billing` chỉ lập hóa đơn khi đơn đã thanh toán và khách đáp ứng điều kiện xuất hóa đơn theo luật địa phương. Có nên viết toàn bộ logic đó vào `@ApplicationModuleListener(condition = "...")`?
+The `billing` module issues an invoice only when an order is paid and the customer meets local tax invoicing rules. Should all of that logic be placed into `@ApplicationModuleListener(condition = "...")`?
 
-**Gợi ý:** Không nên. Phân biệt sự thật cần công bố (ví dụ `PaymentCaptured` hay `InvoiceRequested`), trạng thái do `billing` sở hữu, và quy tắc pháp lý cần được kiểm tra trong domain/application service. Condition nên lọc nhanh những thuộc tính rõ ràng, bất biến; business rule phải được kiểm tra trong module có quyền quyết định, có test và transaction phù hợp.
+**Hint:** No. Separate the business fact to publish (e.g., `PaymentCaptured` or `InvoiceRequested`), state owned by `billing`, and legal rules checked inside domain/application services. Conditions should quickly filter clear, immutable attributes; business rules must be evaluated in the owning module with proper tests and transactions.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- Cả `@EventListener` và `@TransactionalEventListener` đều hỗ trợ `condition` SpEL; `@ApplicationModuleListener(condition = ...)` có từ **Spring Modulith 1.2**.
-- Dùng `#p0` hoặc `#root.args[0]` để tham chiếu payload method listener ổn định; tránh phụ thuộc tên parameter không có trong bytecode.
-- **Condition lọc event theo nội dung; phase/transaction quyết định thời điểm xử lý**. Một condition đúng không chứng minh dữ liệu nguồn đã commit.
-- Ưu tiên expression ngắn, thuần, không side effect, đọc **immutable event snapshot**. Đặt nghiệp vụ phức tạp vào service của module sở hữu.
-- Với Event Publication Registry, kiểm chứng event phù hợp/không phù hợp có đúng target publication và trạng thái xử lý không; hỗ trợ retry/recovery cần cấu hình và kiểm thử.
-- Condition không ngăn giao lại event, không đảm bảo exactly-once và không thay thế idempotency hoặc kiểm soát quyền truy cập.
-- Test nên bao gồm case true/false, null, transaction commit/rollback, lỗi listener, resubmit và thay đổi rule theo thời gian.
+- Both `@EventListener` and `@TransactionalEventListener` support SpEL `condition`; `@ApplicationModuleListener(condition = ...)` is available starting in **Spring Modulith 1.2**.
+- Use `#p0` or `#root.args[0]` to reliably reference the listener method payload; avoid depending on parameter names missing from bytecode.
+- **Conditions filter events by content; phase/transaction controls execution timing.** A matching condition does not prove source data committed.
+- Prefer short, pure, side-effect-free expressions reading an **immutable event snapshot**. Put complex business logic in the owning module's services.
+- With the Event Publication Registry, verify that matching and non-matching events produce the expected target publications and statuses; retry/recovery support requires configuration and testing.
+- Conditions do not prevent redelivery, guarantee exactly-once execution, or replace idempotency and access control.
+- Tests should cover true/false cases, nulls, transaction commit/rollback, listener failures, resubmission, and policy changes over time.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
-- [Spring Framework — `EventListener` API và biểu thức `condition`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/EventListener.html)
+- [Spring Framework — `EventListener` API and `condition` expression](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/event/EventListener.html)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)
 - [Spring Framework — `TransactionalEventListener` API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html)
 - [Spring Modulith — `ApplicationModuleListener` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/ApplicationModuleListener.html)
-- [Spring Modulith — Working with Application Events và Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Working with Application Events and Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html)

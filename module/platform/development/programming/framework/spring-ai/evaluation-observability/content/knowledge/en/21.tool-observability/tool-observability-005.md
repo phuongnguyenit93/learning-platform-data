@@ -1,48 +1,48 @@
-# Phân biệt số lần thử, số lần hoàn tất và tác động nghiệp vụ
+# Distinguishing Attempts, Completions, and Business Effects
 
-Một agent Spring AI nhận yêu cầu: **“Nếu đơn DH-204 giao thất bại, hãy tạo một phiếu hỗ trợ.”** Model đề xuất gọi `lookup_order`. Callback thực thi, gọi dịch vụ đơn hàng và nhận trạng thái. Nếu đủ điều kiện, agent tiếp tục gọi `create_support_ticket`. Nhưng lần gọi tạo phiếu bị timeout: phía client không nhận được phản hồi, trong khi dịch vụ bên ngoài có thể đã ghi phiếu thành công.
+A Spring AI agent receives a request: **"If order DH-204 failed delivery, create a support ticket."** The model proposes calling `lookup_order`. The callback executes, calls the orders service, and receives the status. If eligible, the agent proceeds to call `create_support_ticket`. However, the ticket-creation call times out: the client receives no response, while the external service may have already committed the ticket.
 
-Lúc này, ba câu hỏi có câu trả lời khác nhau:
+At that moment, three questions have three different answers:
 
-- **Có bao nhiêu lần thử?** Có thể đã có hai callback attempts do retry.
-- **Có bao nhiêu lần hoàn tất?** Có thể cả hai attempts đều đã kết thúc ở phía client, nhưng một attempt kết thúc bằng timeout và trạng thái phía server chưa rõ.
-- **Có bao nhiêu tác động nghiệp vụ thực sự xảy ra?** Có thể chỉ một phiếu được tạo, dù hệ thống đã gửi hai request.
+- **How many attempts occurred?** There may have been two callback attempts due to a retry.
+- **How many completions occurred?** Both attempts may have ended on the client side, yet one attempt ended in a timeout and the server-side state is unclear.
+- **How many actual business effects occurred?** Only one ticket may have been created, even though the system sent two requests.
 
-Nếu dashboard chỉ đếm số lần gọi hoặc số lần callback trả về bình thường, nó có thể báo sai tải, tỷ lệ hoàn tất và số tác động bên ngoài. Bài học này xây dựng cách đo riêng **attempts, completions, logical operations và business effects**, đặc biệt cho tool có side effect.
+If a dashboard only counts invocation attempts or callbacks returning normally, it can misreport load, completion rates, and external side effects. This lesson establishes how to measure **attempts, completions, logical operations, and business effects** separately, especially for tools with side effects.
 
-Bài thuộc chương **Quan sát công cụ** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun học đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline. Trọng tâm bài là **định nghĩa đúng đơn vị đếm và trạng thái cuối**, để metrics phản ánh cả quá trình thực thi lẫn kết quả nghiệp vụ.
+This lesson belongs to the **Tool Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches evaluating Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while measuring metrics, traces, cost, and latency to detect degradation across prompt, model, and pipeline versions. The focus here is **defining the right counting units and terminal states**, so metrics reflect both execution behavior and business outcomes.
 
-> **Nguyên tắc:** một lần thử là một lần thực thi; một lần hoàn tất là một lần thực thi đi tới trạng thái kết thúc theo định nghĩa; một tác động nghiệp vụ là một thay đổi có ý nghĩa ở hệ thống đích. **Ba đại lượng này không thể thay thế cho nhau.**
+> **Principle:** an attempt is one execution try; a completion is an execution reaching a defined terminal state; a business effect is a meaningful change in the target system. **These three quantities are not interchangeable.**
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **model tool proposal**, **callback attempt**, **logical operation**, **terminal completion** và **business effect**.
-2. Định nghĩa các trạng thái `STARTED`, `SUCCEEDED`, `FAILED`, `TIMED_OUT`, `UNKNOWN`, `CONFIRMED` và `COMPENSATED` theo đúng ranh giới.
-3. Tính attempt rate, terminal rate, success rate, operation completion rate, retry rate và effect confirmation rate với mẫu số rõ ràng.
-4. Giải thích vì sao timeout không chứng minh thao tác bên ngoài chưa được commit.
-5. Thiết kế idempotency key và cơ chế reconcile để hạn chế side effect trùng khi retry.
-6. Phân biệt callback trả response, dependency chấp nhận request, effect đã commit và người dùng nhận được kết quả.
-7. Xử lý tool bất đồng bộ, partial success, nhiều effects và compensation.
-8. Dùng Java/Spring AI và Micrometer để ghi metrics theo đơn vị đếm chính xác.
-9. Đối chiếu traces/tool events với rule nghiệp vụ hoặc nhãn người để đánh giá agent có thực hiện đúng hành động hay không.
+1. Distinguish **model tool proposal**, **callback attempt**, **logical operation**, **terminal completion**, and **business effect**.
+2. Define states `STARTED`, `SUCCEEDED`, `FAILED`, `TIMED_OUT`, `UNKNOWN`, `CONFIRMED`, and `COMPENSATED` at the right boundaries.
+3. Calculate attempt rate, terminal rate, success rate, operation completion rate, retry rate, and effect confirmation rate with explicit denominators.
+4. Explain why a timeout does not prove an external operation was not committed.
+5. Design idempotency keys and reconciliation mechanisms to limit duplicate side effects on retries.
+6. Distinguish a callback returning a response, a dependency accepting a request, an effect being committed, and the user receiving the result.
+7. Handle asynchronous tools, partial success, multiple effects, and compensation.
+8. Use Java/Spring AI and Micrometer to record metrics with accurate counting units.
+9. Cross-reference traces/tool events with business rules or human labels to evaluate whether the agent took the right action.
 
-## 2. Năm đơn vị cần phân biệt
+## 2. Five Units to Distinguish
 
-Một tool workflow thường có ít nhất năm đơn vị:
+A tool workflow typically involves at least five units:
 
-| Đơn vị | Câu hỏi | Ví dụ |
+| Unit | Question | Example |
 |---|---|---|
-| **Tool proposal** | Model đã yêu cầu công cụ bao nhiêu lần? | Model trả một tool call `create_support_ticket` |
-| **Callback attempt** | Mã callback đã thực sự bắt đầu chạy bao nhiêu lần? | Lần đầu timeout, lần hai retry |
-| **Logical operation** | Ứng dụng đang cố hoàn thành mục tiêu nghiệp vụ nào? | Tạo một phiếu hỗ trợ cho yêu cầu R-204 |
-| **Completion** | Attempt/operation đã đi tới trạng thái terminal nào? | Callback kết thúc, operation thành công/thất bại/chưa rõ |
-| **Business effect** | Hệ thống đích đã thay đổi điều gì? | Một ticket có ID SUP-51 được commit |
+| **Tool proposal** | How many times did the model request a tool? | Model emits one `create_support_ticket` tool call |
+| **Callback attempt** | How many times did callback code actually start running? | First try timed out, second try retried |
+| **Logical operation** | Which business goal is the application trying to complete? | Create one support ticket for request R-204 |
+| **Completion** | Which terminal state did the attempt/operation reach? | Callback ended, operation succeeded/failed/unknown |
+| **Business effect** | What changed in the target system? | One ticket with ID SUP-51 was committed |
 
-Không dùng một metric tên chung `tool.calls` để đại diện cho tất cả. Một proposal có thể bị dispatcher từ chối trước callback; một proposal có thể tạo nhiều attempts; một logical operation có thể bao gồm nhiều tool calls; một attempt có thể kết thúc timeout trong khi effect đã xảy ra.
+Never use one generic metric named `tool.calls` to represent all of them. One proposal can be rejected by the dispatcher before the callback; one proposal can spawn multiple attempts; one logical operation can involve multiple tool calls; one attempt can time out while the effect already happened.
 
-### 2.1. Quan hệ một–nhiều
+### 2.1. One-to-Many Relationships
 
 ```mermaid
 flowchart TD
@@ -57,43 +57,43 @@ flowchart TD
     E --> C["Effect confirmed"]
 ```
 
-Trong ví dụ, có **một proposal, một logical operation, hai attempts và một effect được xác nhận**. Retry thứ hai trả về receipt của effect đã tồn tại; nó không tạo thêm ticket. Số lần attempt thành công nhận response có thể là một hoặc hai tùy hợp đồng response/replay, nhưng số effect mới vẫn là một.
+In this example, there is **one proposal, one logical operation, two attempts, and one confirmed effect**. The second retry returns the receipt of the already-existing effect; it does not create an extra ticket. The number of attempts receiving a successful response may be one or two depending on the response/replay contract, while the number of new effects remains one.
 
-## 3. Định nghĩa ranh giới trước khi đặt metric
+## 3. Define Boundaries Before Naming Metrics
 
-Từ “completed” rất dễ gây nhầm. Nó có thể nói callback đã kết thúc, operation nghiệp vụ đã được giải quyết, hay effect đã được hệ thống đích xác nhận. Hãy dùng tên cụ thể:
+The word "completed" is easily misunderstood. It could mean the callback finished, the business operation resolved, or the effect was confirmed by the target system. Use specific names:
 
-| Tên nên dùng | Định nghĩa |
+| Recommended name | Definition |
 |---|---|
-| **Attempt started** | Callback/dependency request đã đi qua ranh giới bắt đầu thực thi |
-| **Attempt terminal** | Attempt đã có trạng thái kết thúc được ghi nhận ở phía đang đo |
-| **Attempt response success** | Client nhận response hợp lệ theo hợp đồng của dependency |
-| **Logical operation resolved** | Mục tiêu nghiệp vụ có kết quả xác định: thành công, bị từ chối hoặc thất bại đã biết |
-| **Effect requested** | Ứng dụng đã yêu cầu hệ thống đích thực hiện thay đổi |
-| **Effect confirmed** | Có receipt/trạng thái đáng tin xác nhận thay đổi đã được commit |
-| **Effect unknown** | Không thể xác định effect đã xảy ra hay chưa |
-| **Effect compensated** | Một thay đổi trước đó đã được bù trừ bằng hành động khác |
+| **Attempt started** | Callback/dependency request crossed the execution start boundary |
+| **Attempt terminal** | Attempt reached a recorded terminal state on the measured side |
+| **Attempt response success** | Client received a valid response per the dependency's contract |
+| **Logical operation resolved** | Business goal reached a definite result: succeeded, rejected, or confirmed failure |
+| **Effect requested** | Application asked the target system to perform a change |
+| **Effect confirmed** | Reliable receipt/status confirms the change was committed |
+| **Effect unknown** | Cannot determine whether the effect occurred or not |
+| **Effect compensated** | A prior change was offset by another action |
 
-Tránh metric tên `tool_completed_total` nếu không có định nghĩa đi kèm. Hãy chọn tên như `tool_attempt_terminal_total`, `tool_operation_resolved_total`, `tool_effect_confirmed_total`.
+Avoid metric names like `tool_completed_total` without an accompanying definition. Choose names such as `tool_attempt_terminal_total`, `tool_operation_resolved_total`, and `tool_effect_confirmed_total`.
 
-### 3.1. Completion của attempt không phải completion của operation
+### 3.1. Attempt Completion Is Not Operation Completion
 
-Một callback attempt có thể kết thúc bằng timeout, exception hoặc cancellation. Ở phía client, attempt đã **terminal** vì ứng dụng đã dừng chờ. Nhưng logical operation vẫn có thể ở trạng thái `UNKNOWN` nếu request đã đến server và server có thể đã commit.
+A callback attempt can end in a timeout, exception, or cancellation. On the client side, the attempt is **terminal** because the application stopped waiting. Yet the logical operation may still be `UNKNOWN` if the request reached the server and the server may have committed.
 
-Ví dụ:
+Example:
 
-- Attempt 1: HTTP request gửi đi; client timeout sau 2 giây.
-- Server: đã tạo ticket, nhưng response bị mất.
-- Logical operation: chưa được xác nhận cho tới khi truy vấn receipt hoặc replay idempotent request.
-- Business effect: ticket có thể đã tồn tại trước khi ứng dụng biết điều đó.
+- Attempt 1: HTTP request sent; client times out after 2 seconds.
+- Server: ticket was created, but the response was lost.
+- Logical operation: unconfirmed until querying the receipt or replaying an idempotent request.
+- Business effect: the ticket may already exist before the application knows it.
 
-Do vậy, khi nói “attempt hoàn tất”, cần chỉ rõ **terminal ở phía client**. Không suy ra trạng thái commit từ terminal state của attempt.
+Therefore, when saying "attempt completed", specify **client-side terminal**. Never infer commit status from an attempt's terminal state.
 
-## 4. Mô hình trạng thái cho attempt, operation và effect
+## 4. State Models for Attempt, Operation, and Effect
 
-Không nên dùng một enum duy nhất để diễn tả cả ba. Chúng có vòng đời khác nhau.
+Do not use a single enum to describe all three. They have different lifecycles.
 
-### 4.1. Callback attempt
+### 4.1. Callback Attempt
 
 ```text
 NOT_STARTED
@@ -114,9 +114,9 @@ STARTED
     +--> UNKNOWN_TERMINAL (process lost / outcome unavailable)
 ```
 
-`RESPONSE_SUCCESS` nghĩa callback nhận response hợp lệ theo hợp đồng kỹ thuật. Nó chưa chứng minh effect đã commit, trừ khi response chứa receipt xác nhận theo hợp đồng. `TIMED_OUT` nghĩa caller không nhận được kết quả đúng hạn; server có thể vẫn đang chạy hoặc đã commit.
+`RESPONSE_SUCCESS` means the callback received a valid response per the technical contract. It does not prove the effect committed unless the response carries a contract-guaranteed confirmation receipt. `TIMED_OUT` means the caller did not receive a result in time; the server may still be running or already committed.
 
-### 4.2. Logical operation
+### 4.2. Logical Operation
 
 ```mermaid
 stateDiagram-v2
@@ -138,172 +138,172 @@ stateDiagram-v2
     COMPENSATED --> [*]
 ```
 
-Các trạng thái terminal và khả năng chuyển trạng thái cần được định nghĩa theo nghiệp vụ. Ví dụ `UNKNOWN` có thể là trạng thái tạm thời cần reconciliation, không phải kết quả cuối. Một workflow có nhiều side effects có thể ở `PARTIALLY_COMPLETED` nếu một thay đổi đã commit còn thay đổi khác thất bại.
+Terminal states and allowed transitions must be defined per business logic. For example, `UNKNOWN` can be a transient state awaiting reconciliation, not a final result. A workflow with multiple side effects can be `PARTIALLY_COMPLETED` if one change committed while another failed.
 
-### 4.3. Business effect
+### 4.3. Business Effect
 
-Một effect có vòng đời riêng:
+An effect has its own lifecycle:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `NOT_REQUESTED` | Điều kiện nghiệp vụ chưa cho phép hoặc chưa yêu cầu effect |
-| `REQUESTED` | Ứng dụng đã gửi yêu cầu thay đổi tới hệ thống đích |
-| `ACCEPTED` | Hệ thống đích xác nhận tiếp nhận; chưa chắc đã commit |
-| `COMMIT_CONFIRMED` | Có receipt/trạng thái đáng tin cho biết effect đã được commit |
-| `REJECTED` | Hệ thống đích từ chối và hợp đồng xác nhận không có effect |
-| `UNKNOWN` | Không thể xác định effect đã xảy ra hay chưa |
-| `COMPENSATION_REQUESTED` | Đã yêu cầu hành động bù trừ |
-| `COMPENSATED` | Hành động bù trừ được xác nhận hoàn tất |
+| `NOT_REQUESTED` | Business preconditions were not met or effect was not requested |
+| `REQUESTED` | Application sent the change request to the target system |
+| `ACCEPTED` | Target system acknowledged receipt; not necessarily committed yet |
+| `COMMIT_CONFIRMED` | Reliable receipt/status indicates the effect was committed |
+| `REJECTED` | Target system rejected and the contract confirms no effect occurred |
+| `UNKNOWN` | Cannot determine whether the effect occurred |
+| `COMPENSATION_REQUESTED` | Compensating action was requested |
+| `COMPENSATED` | Compensating action confirmed complete |
 
-`ACCEPTED` và `COMMIT_CONFIRMED` phải được tách nếu dependency xử lý bất đồng bộ. HTTP 202 hoặc `jobId` thường chỉ xác nhận đã nhận công việc; nó không chứng minh báo cáo, phiếu hay giao dịch đã hoàn thành.
+`ACCEPTED` and `COMMIT_CONFIRMED` must be separated if the dependency processes asynchronously. HTTP 202 or a `jobId` usually only confirms the work was accepted; it does not prove the report, ticket, or transaction finished.
 
-## 5. Tính đúng số attempts, completions và effects
+## 5. Counting Attempts, Completions, and Effects Accurately
 
-Một bộ metrics cần trả lời các câu hỏi khác nhau.
+A metric suite needs to answer distinct questions.
 
-| Metric | Công thức | Đơn vị |
+| Metric | Formula | Unit |
 |---|---|---|
-| Attempt start count | Số event `ATTEMPT_STARTED` | Attempts |
-| Attempt terminal count | Số attempts có terminal event | Attempts |
-| Attempt terminal rate | Terminal attempts / attempts đã bắt đầu trong cohort đã đủ thời gian | Tỷ lệ |
-| Attempt response success rate | Attempts nhận response hợp lệ / attempts đã bắt đầu | Tỷ lệ |
-| Retry amplification | Tổng attempts / logical operations có thực thi | Attempts/operation |
-| Retry operation rate | Operations có từ hai attempts trở lên / operations có thực thi | Tỷ lệ |
-| Operation resolved rate | Operations đã có kết quả xác định / operations bắt đầu | Tỷ lệ |
-| Effect confirmation rate | Effects commit-confirmed / effects được yêu cầu | Tỷ lệ |
-| Effect duplication rate | Effects trùng ngoài chính sách / logical effect intents | Tỷ lệ |
-| Unknown effect rate | Effects chưa thể xác định / effects đã yêu cầu | Tỷ lệ |
+| Attempt start count | Count of `ATTEMPT_STARTED` events | Attempts |
+| Attempt terminal count | Count of attempts with a terminal event | Attempts |
+| Attempt terminal rate | Terminal attempts / started attempts in a sufficiently aged cohort | Ratio |
+| Attempt response success rate | Attempts receiving valid response / started attempts | Ratio |
+| Retry amplification | Total attempts / executed logical operations | Attempts/operation |
+| Retry operation rate | Operations with two or more attempts / executed operations | Ratio |
+| Operation resolved rate | Operations with a definite outcome / started operations | Ratio |
+| Effect confirmation rate | Commit-confirmed effects / requested effects | Ratio |
+| Effect duplication rate | Out-of-policy duplicate effects / logical effect intents | Ratio |
+| Unknown effect rate | Undetermined effects / requested effects | Ratio |
 
-### 5.1. Chọn đúng mẫu số
+### 5.1. Choosing the Right Denominator
 
-Ví dụ có 100 logical operations và 120 callback attempts. Tỷ lệ success `110/120` là chỉ số theo **attempts** nếu 110 attempts nhận response hợp lệ. Nó không cho biết 110 operations thành công; cùng một operation có thể được đếm nhiều lần.
+Suppose there are 100 logical operations and 120 callback attempts. A success rate of `110/120` is an **attempt-level** metric if 110 attempts received a valid response. It does not mean 110 operations succeeded; the same operation may be counted multiple times.
 
-Tương tự, nếu 80 operations yêu cầu side effect và 76 effect được xác nhận, effect confirmation rate là `76/80 = 95%`. Không chia cho 120 attempts vì retry không tạo thêm 20 yêu cầu nghiệp vụ độc lập.
+Similarly, if 80 operations requested a side effect and 76 effects were confirmed, the effect confirmation rate is `76/80 = 95%`. Do not divide by 120 attempts because retries do not create 20 extra independent business requests.
 
-### 5.2. Cohort phải đủ thời gian để kết thúc
+### 5.2. The Cohort Must Have Enough Time to Finish
 
-Nếu một operation mới bắt đầu cách đây 100 ms nhưng timeout policy là 5 giây, không thể đưa nó vào mẫu số “operation đã giải quyết” như thể nó đã thất bại. Với các metric tỷ lệ theo cửa sổ thời gian:
+If an operation started only 100 ms ago while the timeout policy is 5 seconds, you cannot put it into the "resolved operations" denominator as if it had failed. For windowed rate metrics:
 
-- Tách `IN_PROGRESS` khỏi terminal outcomes;
-- Định nghĩa thời hạn tối đa trước khi gắn `TIMED_OUT` hoặc `UNKNOWN`;
-- Dùng cohort đã đủ thời gian quan sát khi so completion rate;
-- Báo số lượng đang mở và tuổi của các operation đang mở;
-- Không xóa operation chưa terminal khỏi báo cáo mà không ghi rõ.
+- Separate `IN_PROGRESS` from terminal outcomes;
+- Define a maximum deadline before marking `TIMED_OUT` or `UNKNOWN`;
+- Use a cohort that has had sufficient observation time when comparing completion rates;
+- Report the open count and age of still-open operations;
+- Never silently drop non-terminal operations from reports without noting it.
 
-Một dashboard chỉ hiển thị terminal records có thể trông rất tốt khi hàng đợi đang tích tụ nhiều operation chưa hoàn tất.
+A dashboard showing only terminal records can look deceptively healthy while a queue is backing up with unfinished operations.
 
-## 6. Ví dụ số liệu: 100 operations, 110 attempts, 69 effects
+## 6. Numeric Example: 100 Operations, 110 Attempts, 69 Effects
 
-Xét benchmark gồm **100 logical operations**:
+Consider a benchmark of **100 logical operations**:
 
-- 70 operations đủ điều kiện yêu cầu tạo một ticket;
-- 30 operations không đủ điều kiện và phải bị từ chối nghiệp vụ;
-- Mỗi operation có một callback attempt ban đầu;
-- Các lỗi kỹ thuật có thể được retry một lần.
+- 70 operations are eligible and request creating one ticket;
+- 30 operations are ineligible and must be business rejected;
+- Each operation makes one initial callback attempt;
+- Technical errors can be retried once.
 
-**100 attempts đầu tiên:**
+**First 100 attempts:**
 
-| Nhóm | Số lượng | Trạng thái |
+| Group | Count | State |
 |---|---:|---|
-| Tạo ticket và nhận receipt commit | 60 | Response success, effect confirmed |
-| Dependency từ chối trước khi nhận yêu cầu | 6 | Technical error đã biết, không có effect |
-| Client timeout sau khi gửi yêu cầu | 4 | Attempt terminal, effect chưa rõ |
-| Không đủ điều kiện nghiệp vụ | 30 | Business rejected, không yêu cầu effect |
-| **Tổng** | **100** | |
+| Created ticket and received commit receipt | 60 | Response success, effect confirmed |
+| Dependency rejected before accepting request | 6 | Known technical error, no effect |
+| Client timed out after sending request | 4 | Attempt terminal, effect unknown |
+| Ineligible per business rules | 30 | Business rejected, no effect requested |
+| **Total** | **100** | |
 
-Ứng dụng thực hiện thêm **10 retry attempts**:
+The application performs **10 additional retry attempts**:
 
-- 6 attempts retry cho các request được xác nhận chưa được dependency tiếp nhận; cả 6 tạo ticket thành công.
-- 4 attempts replay với **cùng idempotency key** cho các timeout mơ hồ; 3 trả về receipt của ticket đã được commit trước đó, 1 vẫn không thể xác định kết quả.
+- 6 retry attempts for requests confirmed not received by the dependency; all 6 create tickets successfully.
+- 4 replay attempts using the **same idempotency key** for the ambiguous timeouts; 3 return the receipt of the previously committed ticket, and 1 remains undetermined.
 
-Tổng hợp:
+Summary:
 
-| Kết quả của attempt | Lượt đầu | Retry/replay | Tổng |
+| Attempt outcome | Initial | Retry/replay | Total |
 |---|---:|---:|---:|
-| Response success/receipt hợp lệ | 60 | 9 | **69** |
-| Technical error đã biết | 6 | 0 | **6** |
-| Timeout/không xác định | 4 | 1 | **5** |
+| Response success / valid receipt | 60 | 9 | **69** |
+| Known technical error | 6 | 0 | **6** |
+| Timeout / unknown | 4 | 1 | **5** |
 | Business rejected | 30 | 0 | **30** |
-| **Tổng attempts** | **100** | **10** | **110** |
+| **Total attempts** | **100** | **10** | **110** |
 
-Có một chi tiết cần hiểu đúng: trong 9 response thành công của retry/replay, 3 response trả lại receipt của effect đã tồn tại. Vì vậy, **69 response hợp lệ không đồng nghĩa 69 effects mới do các lần response đó tạo ra**. Số effect riêng biệt được xác nhận là:
+One detail must be understood properly: out of the 9 successful retry/replay responses, 3 returned the receipt of an already-existing effect. Thus, **69 valid responses do not equal 69 new effects created by those responses**. Distinct confirmed effects are:
 
-- 60 effects từ lần đầu;
-- 6 effects mới sau retry;
-- 3 receipts xác nhận effect đã được commit từ trước;
-- **Tổng 69 effects riêng biệt được xác nhận**;
-- 1 effect vẫn `UNKNOWN`;
-- 30 operations bị từ chối nên không có effect được yêu cầu.
+- 60 effects from initial attempts;
+- 6 new effects after retries;
+- 3 receipts confirming effects committed earlier;
+- **Total 69 distinct confirmed effects**;
+- 1 effect still `UNKNOWN`;
+- 30 operations rejected so no effect was requested.
 
-### 6.1. Tính theo attempts
+### 6.1. Calculations by Attempts
 
-- Attempt response success rate: `69 / 110 ≈ 62,7%`.
-- Attempt technical error rate đã biết: `6 / 110 ≈ 5,5%`.
-- Attempt timeout/unknown rate: `5 / 110 ≈ 4,5%`.
-- Business rejection attempts: `30 / 110 ≈ 27,3%`.
-- Tổng attempts trên operations: `110 / 100 = 1,10`.
+- Attempt response success rate: `69 / 110 ≈ 62.7%`.
+- Known attempt technical error rate: `6 / 110 ≈ 5.5%`.
+- Attempt timeout/unknown rate: `5 / 110 ≈ 4.5%`.
+- Business rejection attempts: `30 / 110 ≈ 27.3%`.
+- Total attempts per operation: `110 / 100 = 1.10`.
 
-Các tỷ lệ này mô tả **các lần thực thi**, không phải kết quả nghiệp vụ cuối.
+These ratios describe **execution tries**, not final business outcomes.
 
-### 6.2. Tính theo logical operations
+### 6.2. Calculations by Logical Operations
 
-- Operations có kết quả nghiệp vụ xác định: 99/100 = **99%**.
-- Operations kết thúc với effect được xác nhận: 69/100 = **69%**.
-- Operations bị từ chối hợp lệ: 30/100 = **30%**.
-- Operations có effect chưa rõ: 1/100 = **1%**.
-- Operations có retry: 10/100 = **10%**.
+- Operations with a definite business outcome: `99/100 = **99%**`.
+- Operations ending with a confirmed effect: `69/100 = **69%**`.
+- Operations validly rejected: `30/100 = **30%**`.
+- Operations with an unknown effect: `1/100 = **1%**`.
+- Operations with retries: `10/100 = **10%**`.
 
-Nếu chỉ xét 70 operations đủ điều kiện tạo ticket:
+Considering only the 70 operations eligible to create a ticket:
 
 \[
 \text{Effect confirmation rate}
 =\frac{69}{70}\times100\%
-\approx98{,}57\%.
+\approx98.57\%.
 \]
 
-Một operation vẫn `UNKNOWN`; không được tính nó là thành công hoặc thất bại đã xác nhận.
+One operation remains `UNKNOWN`; do not count it as either confirmed success or confirmed failure.
 
-### 6.3. Đếm số tác động nghiệp vụ
+### 6.3. Counting Business Effects
 
 - **Effect requests:** 70 logical effect intents.
 - **Distinct committed effects confirmed:** 69.
 - **Unknown effects:** 1.
 - **Business rejected before effect request:** 30.
-- **Duplicate effects:** 0 trong ví dụ vì replay dùng cùng idempotency key và trả receipt cũ.
+- **Duplicate effects:** 0 in this example because replays used the same idempotency key and returned the old receipt.
 
-Nếu dashboard chỉ đếm `POST /tickets` requests, nó có thể ghi 76 request (60 ban đầu + 6 retry + 4 replay + một số lần gửi khác theo transport). Số request gửi đi không phải số ticket đã tạo. Muốn đếm ticket, dùng **receipt/ID duy nhất từ hệ thống đích hoặc audit event commit**.
+If a dashboard only counts `POST /tickets` requests, it might report 76 requests (60 initial + 6 retries + 4 replays + transport retries). Sent requests are not created tickets. To count tickets, use **unique receipts/IDs from the target system or commit audit events**.
 
-## 7. Phân biệt response success, operation completion và effect confirmation
+## 7. Distinguishing Response Success, Operation Completion, and Effect Confirmation
 
-Một HTTP response 2xx có thể biểu thị nhiều điều:
+An HTTP 2xx response can mean different things:
 
-| Response | Có thể khẳng định điều gì? | Chưa thể khẳng định điều gì? |
+| Response | What can be asserted? | What cannot yet be asserted? |
 |---|---|---|
-| HTTP 200 với ticket receipt và trạng thái committed | API xác nhận ticket tồn tại theo hợp đồng | Agent đã gọi đúng điều kiện nghiệp vụ hay chưa |
-| HTTP 202 với `jobId` | Hệ thống đã nhận job | Job đã hoàn tất và effect đã commit |
-| HTTP 204 | Request được xử lý theo hợp đồng endpoint | Không nhất thiết có receipt chi tiết cho effect |
-| HTTP 409 idempotency replay | Có thể là request trùng được xử lý theo hợp đồng | Phải đọc receipt/trạng thái để biết effect ban đầu |
-| Client timeout | Client không nhận response đúng hạn | Server chưa nhận hoặc chưa commit |
-| HTTP 500 | Client nhận lỗi server | Không luôn chứng minh không có commit; server có thể lỗi khi trả response sau commit |
+| HTTP 200 with ticket receipt and committed status | API confirms the ticket exists per contract | Whether the agent called it under the right business condition |
+| HTTP 202 with `jobId` | System accepted the job | Whether the job finished and the effect committed |
+| HTTP 204 | Request was processed per endpoint contract | Not necessarily carrying a detailed receipt for the effect |
+| HTTP 409 idempotency replay | May be a duplicate request handled per contract | Must inspect receipt/status to know the original effect |
+| Client timeout | Client did not receive a response in time | Whether the server never received or never committed |
+| HTTP 500 | Client received a server error | Does not always prove no commit; server may fail returning response after commit |
 
-**Không suy trạng thái nghiệp vụ từ status code một cách máy móc.** Phải biết API contract: khi nào nó commit, khi nào trả receipt, khi nào có thể lỗi sau commit, và cách truy vấn trạng thái.
+**Never infer business state mechanically from status codes.** You must know the API contract: when it commits, when it returns a receipt, when it can fail after commit, and how to query status.
 
-### 7.1. Bốn câu hỏi riêng cho một lần gọi
+### 7.1. Four Separate Questions for One Call
 
-1. **Request đã được gửi chưa?** Kiểm event client send/dispatch.
-2. **Dependency có nhận/tiếp nhận request không?** Dựa vào response hoặc telemetry phía server.
-3. **Business effect đã commit chưa?** Dựa vào receipt, transaction/audit event hoặc trạng thái authoritative.
-4. **Agent đã xử lý kết quả đúng chưa?** So tool trace với rule/expected action.
+1. **Was the request sent?** Check client send/dispatch events.
+2. **Did the dependency receive/accept the request?** Based on response or server-side telemetry.
+3. **Did the business effect commit?** Based on receipt, transaction/audit event, or authoritative status.
+4. **Did the agent handle the result correctly?** Compare tool trace against rules/expected actions.
 
-Một hệ thống có thể trả lời “có” cho câu 1, “không rõ” cho câu 2, “có” cho câu 3 và “không” cho câu 4. Đây là lý do phải tách các tầng.
+A system can answer "yes" to Q1, "unclear" to Q2, "yes" to Q3, and "no" to Q4. This is why layers must be separated.
 
-## 8. Retry, idempotency và nguy cơ side effect trùng
+## 8. Retries, Idempotency, and the Risk of Duplicate Side Effects
 
-Retry giúp phục hồi lỗi tạm thời, nhưng tool có side effect phải được thiết kế để **cùng một ý định nghiệp vụ không tạo nhiều thay đổi ngoài mong muốn**.
+Retries help recover from transient errors, yet tools with side effects must be designed so **the same business intent does not create unintended multiple changes**.
 
-### 8.1. Idempotency key thuộc về logical effect
+### 8.1. Idempotency Keys Belong to Logical Effects
 
-Ví dụ một operation tạo ticket có key:
+Example of a ticket-creation operation with a key:
 
 ```text
 logicalOperationId = op-req-204-create-ticket
@@ -320,50 +320,50 @@ Attempt 2:
   Server returns the original ticket receipt
 ```
 
-Cùng một key được dùng cho retries của **cùng một logical effect**. Không tạo key mới ở mỗi retry; nếu làm vậy, server không nhận ra đây là cùng một ý định và có thể tạo thêm ticket.
+The same key is used for retries of **the same logical effect**. Never generate a new key on each retry; otherwise the server will not recognize it as the same intent and may create an extra ticket.
 
-Ngược lại, hai yêu cầu độc lập của người dùng muốn tạo hai ticket khác nhau phải có hai logical operation IDs/keys khác nhau, ngay cả khi cùng `orderId`. Không dùng riêng mã đơn làm idempotency key toàn cục vì có thể ngăn nhầm hai hành động hợp lệ.
+Conversely, two independent user requests intending to create two distinct tickets must have two distinct logical operation IDs/keys, even if they share the same `orderId`. Do not use the order ID alone as a global idempotency key, as that can wrongly block two valid actions.
 
-### 8.2. Idempotency key phải được kiểm soát bởi ứng dụng
+### 8.2. Idempotency Keys Must Be Controlled by the Application
 
-Không để model tự chọn idempotency key trong arguments. Ứng dụng nên:
+Do not let the model choose the idempotency key in tool arguments. The application should:
 
-1. Xác định logical operation sau khi xác thực yêu cầu và điều kiện nghiệp vụ;
-2. Sinh hoặc lấy key ổn định cho operation đó;
-3. Lưu key cùng trạng thái operation;
-4. Dùng lại key cho retries/replays;
-5. Đối chiếu receipt trả về với operation và effect đúng;
-6. Áp dụng retention/expiry phù hợp với hợp đồng downstream.
+1. Identify the logical operation after validating the request and business preconditions;
+2. Generate or retrieve a stable key for that operation;
+3. Store the key alongside the operation state;
+4. Reuse the key across retries/replays;
+5. Match the returned receipt to the right operation and effect;
+6. Apply retention/expiry consistent with the downstream contract.
 
-Key phải được bảo vệ như metadata nghiệp vụ. Không đưa key hoặc order ID vào metric tags.
+Keys must be protected as business metadata. Do not put keys or order IDs into metric tags.
 
-### 8.3. Exactly-once không phải lời hứa đơn giản của mạng
+### 8.3. Exactly-Once Is Not a Simple Network Promise
 
-Một client gửi request rồi timeout không thể biết chắc server đã commit hay chưa nếu không có giao thức hỗ trợ. Trong hệ thống phân tán, mục tiêu thực tế thường là:
+A client that sends a request and times out cannot be certain whether the server committed without protocol support. In distributed systems, practical goals are typically:
 
-- Delivery/retry có thể xảy ra **at-least-once**;
-- Consumer/server dùng **idempotency/deduplication**;
-- Có receipt hoặc trạng thái authoritative để reconcile;
-- Event được xử lý idempotent nếu broker giao lại;
-- Tác động nghiệp vụ duy nhất được bảo đảm bởi ràng buộc ở hệ thống sở hữu dữ liệu.
+- Delivery/retries can happen **at-least-once**;
+- Consumers/servers enforce **idempotency/deduplication**;
+- Authoritative receipts or statuses exist for reconciliation;
+- Events are processed idempotently if redelivered by a broker;
+- Single business effect is guaranteed by constraints in the data-owning system.
 
-Không nên quảng cáo “exactly once” chỉ vì client code có một lần gọi. Một request có thể được truyền lại, server có thể commit nhưng response mất, hoặc event được giao lại.
+Do not advertise "exactly once" simply because client code contains one call. A request can be retransmitted, a server can commit while the response is lost, or an event can be redelivered.
 
-### 8.4. Khi dependency không hỗ trợ idempotency
+### 8.4. When a Dependency Does Not Support Idempotency
 
-Nếu API không có idempotency key hoặc truy vấn trạng thái:
+If the API lacks an idempotency key or status lookup:
 
-- Không retry mù các thao tác ghi có nguy cơ trùng;
-- Chuyển operation sang `UNKNOWN`;
-- Thực hiện reconciliation thủ công/qua kênh authoritative;
-- Dùng một business key/unique constraint nếu hệ thống đích cho phép;
-- Ghi rõ giới hạn bảo đảm và chuyển người xử lý khi hậu quả lớn.
+- Do not blindly retry write operations that risk duplication;
+- Transition the operation to `UNKNOWN`;
+- Perform manual reconciliation or reconciliation via an authoritative channel;
+- Use a business key/unique constraint if the target system supports it;
+- Document the guarantee limits and escalate to humans when impact is high.
 
-Retry tự động chỉ an toàn khi biết request chưa được tiếp nhận, hoặc hợp đồng downstream bảo đảm deduplication.
+Automatic retries are only safe when you know the request was not accepted, or when the downstream contract guarantees deduplication.
 
-## 9. Logical operation có thể gồm nhiều effects
+## 9. A Logical Operation Can Involve Multiple Effects
 
-Một tool composite có thể thực hiện nhiều thay đổi:
+A composite tool can perform multiple changes:
 
 ```text
 Operation: onboard customer
@@ -372,44 +372,44 @@ Operation: onboard customer
   Effect C: send welcome notification
 ```
 
-Nếu A và B commit nhưng C thất bại, operation không thể được báo đơn giản là `FAILED` hoặc `SUCCEEDED` mà không nói rõ partial state.
+If A and B commit yet C fails, the operation cannot simply be reported as `FAILED` or `SUCCEEDED` without stating the partial state.
 
-| Effect | Trạng thái |
+| Effect | State |
 |---|---|
-| Tạo customer profile | `COMMIT_CONFIRMED` |
-| Tạo billing account | `COMMIT_CONFIRMED` |
-| Gửi welcome notification | `UNKNOWN` |
+| Create customer profile | `COMMIT_CONFIRMED` |
+| Create billing account | `COMMIT_CONFIRMED` |
+| Send welcome notification | `UNKNOWN` |
 
-Logical operation có thể là `PARTIALLY_COMPLETED` hoặc `COMPENSATION_REQUIRED`, tùy chính sách. Cần theo dõi từng effect bằng ID riêng và liên kết với operation cha.
+The logical operation can be `PARTIALLY_COMPLETED` or `COMPENSATION_REQUIRED`, depending on policy. Track each effect with its own ID linked to the parent operation.
 
-### 9.1. Compensation không xóa lịch sử effect
+### 9.1. Compensation Does Not Erase Effect History
 
-Trong mô hình saga, nếu đã tạo billing account rồi phải hủy, hệ thống thực hiện **compensating action**. Không viết lại lịch sử như thể account chưa từng được tạo.
+In a saga model, if a billing account was created and must then be cancelled, the system executes a **compensating action**. Never rewrite history as if the account was never created.
 
-Ghi rõ:
+Explicitly record:
 
-- Effect ban đầu: `COMMIT_CONFIRMED`;
-- Compensation requested: đã yêu cầu hủy;
-- Compensation result: `COMPENSATED` hoặc `UNKNOWN`;
-- Logical operation final outcome: `COMPENSATED`/`FAILED_COMPENSATED` theo taxonomy ứng dụng.
+- Initial effect: `COMMIT_CONFIRMED`;
+- Compensation requested: cancellation requested;
+- Compensation result: `COMPENSATED` or `UNKNOWN`;
+- Logical operation final outcome: `COMPENSATED`/`FAILED_COMPENSATED` per application taxonomy.
 
-Số lần effect ban đầu và số lần compensation là hai số liệu khác nhau. Không trừ hai counters để báo “net zero” rồi làm mất audit trail.
+The count of initial effects and the count of compensations are two distinct figures. Do not subtract two counters to report "net zero" and lose the audit trail.
 
-### 9.2. Đếm từng effect, không đếm từng response
+### 9.2. Count Each Effect, Not Each Response
 
-Nếu một operation tạo một ticket và gửi hai notification, có thể có:
+If one operation creates one ticket and sends two notifications, there can be:
 
-- Một logical operation;
-- Một ticket effect;
-- Hai notification effects;
-- Nhiều callback/dependency attempts;
-- Nhiều response messages.
+- One logical operation;
+- One ticket effect;
+- Two notification effects;
+- Multiple callback/dependency attempts;
+- Multiple response messages.
 
-Dashboard nên ghi `effect.type` từ danh mục hữu hạn và trạng thái từng effect. Không dùng một `effects_total` mà không biết nó đếm loại thay đổi nào.
+Dashboards should record `effect.type` from a finite catalog alongside each effect's status. Do not use a single `effects_total` without knowing which kind of change it counts.
 
-## 10. Tool bất đồng bộ: accepted chưa phải completed
+## 10. Asynchronous Tools: Accepted Is Not Completed
 
-Một tool có thể enqueue job và trả về ngay:
+A tool can enqueue a job and return immediately:
 
 ```mermaid
 sequenceDiagram
@@ -430,67 +430,67 @@ sequenceDiagram
     Note over W,D: Business effect completed
 ```
 
-Trong ví dụ:
+In this example:
 
-- Callback attempt có thể hoàn tất sau 30 ms;
-- Queue chấp nhận job;
-- Job worker chạy 4 phút;
-- Báo cáo chỉ được xác nhận hoàn tất khi DB/object store có receipt.
+- The callback attempt may finish in 30 ms;
+- The queue accepts the job;
+- The job worker runs for 4 minutes;
+- The report is confirmed complete only when the DB/object store has a receipt.
 
-Do đó, metrics nên tách:
+Therefore, metrics should separate:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `tool_attempt_terminal_total` | Callback đã kết thúc |
-| `job_accepted_total` | Queue đã nhận job |
-| `job_started_total` | Worker bắt đầu xử lý |
-| `job_terminal_total` | Worker hoàn tất hoặc thất bại |
-| `business_effect_confirmed_total` | Effect đã commit/xác nhận |
-| `job_queue_wait` | Thời gian chờ từ accepted tới started |
-| `job_execution_duration` | Thời gian worker xử lý |
+| `tool_attempt_terminal_total` | Callback ended |
+| `job_accepted_total` | Queue accepted the job |
+| `job_started_total` | Worker started processing |
+| `job_terminal_total` | Worker succeeded or failed |
+| `business_effect_confirmed_total` | Effect committed/confirmed |
+| `job_queue_wait` | Wait time from accepted to started |
+| `job_execution_duration` | Worker processing time |
 
-Không báo “report completed” khi callback chỉ nhận `jobId`. Nếu model cần trả lời ngay, tool result phải thể hiện trạng thái `ACCEPTED`/`PENDING`, không tự đổi thành `COMPLETED`.
+Do not report "report completed" when the callback only received a `jobId`. If the model must reply immediately, the tool result must express `ACCEPTED`/`PENDING` status, never converting it into `COMPLETED`.
 
-## 11. Phân biệt retry do ứng dụng và tool call mới do model
+## 11. Distinguishing Application Retries from New Model Tool Calls
 
-Có hai nguồn làm số lần thực thi tăng:
+There are two sources that increase execution counts:
 
-1. **Application retry:** ứng dụng tự gọi lại callback/dependency vì timeout hoặc lỗi tạm thời.
-2. **Model re-proposal:** model ở lượt sau đề xuất một tool call mới, có thể do không nhận kết quả hoặc do prompt.
+1. **Application retry:** the application itself re-invokes a callback/dependency due to timeout or transient error.
+2. **Model re-proposal:** the model in a later turn proposes a new tool call, perhaps because it did not receive a result or due to the prompt.
 
-Hai trường hợp cần được đếm riêng:
+The two cases must be counted separately:
 
-| Sự kiện | Proposal count | Callback attempts | Logical operation |
+| Event | Proposal count | Callback attempts | Logical operation |
 |---|---:|---:|---|
-| Một proposal, callback retry một lần | 1 | 2 | Có thể vẫn 1 |
-| Model đề xuất lại tool ở lượt tiếp theo | +1 | +1 hoặc nhiều hơn | Có thể là cùng operation nếu dedup đúng, hoặc operation mới |
-| Hai tool calls khác nhau cùng tên trong một model response | 2 | Thường 2+ | Có thể 2 logical operations |
-| Callback timeout, agent không retry | 1 | 1 | Operation có thể `UNKNOWN` |
+| One proposal, callback retried once | 1 | 2 | Can still be 1 |
+| Model proposes the tool again on the next turn | +1 | +1 or more | Could be same operation if deduplicated properly, or a new operation |
+| Two distinct tool calls with the same name in one model response | 2 | Usually 2+ | Likely 2 logical operations |
+| Callback times out, agent does not retry | 1 | 1 | Operation may be `UNKNOWN` |
 
-Không mặc định hai model proposals cùng arguments là cùng một operation. Ứng dụng phải xác định **ý định nghiệp vụ và khóa deduplication**. Nếu không, model có thể tạo hai tác động hợp lệ riêng biệt hoặc vô tình tạo duplicate.
+Do not assume two model proposals with identical arguments are the same operation. The application must determine **business intent and deduplication keys**. Otherwise, the model can either create two separate valid actions or accidentally create duplicates.
 
-## 12. Metrics và event model
+## 12. Metrics and Event Model
 
-### 12.1. Bộ metric gợi ý
+### 12.1. Recommended Metric Suite
 
-Các tên sau là **quy ước ứng dụng**, không phải tên mặc định bắt buộc của Spring AI.
+The following names are **application conventions**, not mandatory default Spring AI names.
 
-| Metric | Đơn vị | Tags low-cardinality | Câu hỏi |
+| Metric | Unit | Low-cardinality tags | Question |
 |---|---|---|---|
-| `app.ai.tool.attempt.started` | Counter | tool, execution type | Bao nhiêu attempts bắt đầu? |
-| `app.ai.tool.attempt.terminal` | Counter | tool, terminal outcome | Bao nhiêu attempts đã kết thúc? |
-| `app.ai.tool.attempt.duration` | Timer | tool, outcome | Mỗi attempt mất bao lâu? |
-| `app.ai.tool.operation.started` | Counter | tool, operation type | Bao nhiêu logical operations bắt đầu? |
-| `app.ai.tool.operation.resolved` | Counter | tool, final outcome | Bao nhiêu operations có kết quả xác định? |
-| `app.ai.tool.retry.operations` | Counter | tool, retry reason | Bao nhiêu operations có retry? |
-| `app.ai.tool.effect.requested` | Counter | tool, effect type | Bao nhiêu effects được yêu cầu? |
-| `app.ai.tool.effect.confirmed` | Counter | tool, effect type | Bao nhiêu effects được xác nhận? |
-| `app.ai.tool.effect.unknown` | Counter | tool, effect type | Bao nhiêu effects chưa rõ? |
-| `app.ai.tool.effect.compensated` | Counter | tool, effect type | Bao nhiêu effects được bù trừ? |
+| `app.ai.tool.attempt.started` | Counter | tool, execution type | How many attempts started? |
+| `app.ai.tool.attempt.terminal` | Counter | tool, terminal outcome | How many attempts ended? |
+| `app.ai.tool.attempt.duration` | Timer | tool, outcome | How long did each attempt take? |
+| `app.ai.tool.operation.started` | Counter | tool, operation type | How many logical operations started? |
+| `app.ai.tool.operation.resolved` | Counter | tool, final outcome | How many operations reached a definite result? |
+| `app.ai.tool.retry.operations` | Counter | tool, retry reason | How many operations had retries? |
+| `app.ai.tool.effect.requested` | Counter | tool, effect type | How many effects were requested? |
+| `app.ai.tool.effect.confirmed` | Counter | tool, effect type | How many effects were confirmed? |
+| `app.ai.tool.effect.unknown` | Counter | tool, effect type | How many effects are unknown? |
+| `app.ai.tool.effect.compensated` | Counter | tool, effect type | How many effects were compensated? |
 
-Không đưa `applicationRequestId`, `traceId`, `orderId`, `idempotencyKey`, `ticketId` hoặc `callbackInvocationId` vào metric tags. Các ID cá thể thuộc log/trace/event store có phân quyền.
+Do not put `applicationRequestId`, `traceId`, `orderId`, `idempotencyKey`, `ticketId`, or `callbackInvocationId` into metric tags. Per-instance IDs belong in access-controlled logs/traces/event stores.
 
-### 12.2. Event record nên lưu
+### 12.2. Event Record to Store
 
 ```json
 {
@@ -511,17 +511,17 @@ Không đưa `applicationRequestId`, `traceId`, `orderId`, `idempotencyKey`, `ti
 }
 ```
 
-Đây là schema minh họa do ứng dụng định nghĩa. `idempotencyKeyRef` là tham chiếu được bảo vệ, không phải giá trị key nhạy cảm cần phát tán. Không log raw payload nếu không có lý do và chính sách phù hợp.
+This is an illustrative application-defined schema. `idempotencyKeyRef` is a protected reference, not a sensitive key value to broadcast. Do not log raw payloads without proper justification and policy.
 
-### 12.3. Event phải idempotent khi ghi nhận
+### 12.3. Events Must Be Idempotent When Recorded
 
-Một event có thể được gửi lại do queue hoặc exporter retry. Dùng `eventId` duy nhất và xử lý dedup ở event store nếu cần đếm chính xác. Nếu consumer nhận cùng `BUSINESS_EFFECT_CONFIRMED` hai lần và tăng counter hai lần, dashboard sẽ báo hai effects dù chỉ có một effect.
+An event may be redelivered due to queue or exporter retries. Use a unique `eventId` and deduplicate in the event store when accurate counts are required. If a consumer receives the same `BUSINESS_EFFECT_CONFIRMED` twice and increments a counter twice, the dashboard will report two effects even though only one occurred.
 
-Counters từ telemetry streaming có thể mất hoặc lặp tùy hệ thống. Với chỉ số audit quan trọng, dùng nguồn sự thật nghiệp vụ (ledger/transaction/outbox) và tổng hợp metrics từ dữ liệu đã deduplicated.
+Counters from streaming telemetry can drop or duplicate depending on the system. For critical audit numbers, rely on the business source of truth (ledger/transaction/outbox) and aggregate metrics from deduplicated data.
 
-## 13. Java: mô hình hóa attempts và effects riêng
+## 13. Java: Modeling Attempts and Effects Separately
 
-Đoạn Java 17 dưới đây minh họa các kiểu dữ liệu tách rời. Nó là mô hình ứng dụng, không phải class có sẵn của Spring AI.
+The Java 17 snippet below illustrates decoupled data types. It is an application model, not built-in Spring AI classes.
 
 ```java
 import java.time.Instant;
@@ -608,27 +608,27 @@ public final class ToolExecutionModel {
 }
 ```
 
-Một `AttemptRecord` không có field `effectStatus`, vì attempt và effect có thể có kết quả khác nhau. Ví dụ attempt timeout nhưng effect sau đó được xác nhận bằng reconciliation. `EffectRecord` có receipt reference để chứng minh trạng thái commit theo hợp đồng; không nhất thiết lưu raw response.
+An `AttemptRecord` does not have an `effectStatus` field because attempt and effect can have different outcomes. For example, an attempt times out while the effect is later confirmed via reconciliation. `EffectRecord` has a receipt reference to prove commit status per contract; storing the raw response is not necessary.
 
-### 13.1. Tính duration từ timestamp phù hợp
+### 13.1. Computing Duration from the Right Clock
 
-Trong code thực tế, dùng Timer/Observation hoặc monotonic clock để đo elapsed time. `Instant` trong record ở trên phục vụ **audit timestamp**; không nên dựa vào đồng hồ wall-clock để tính duration trong một tiến trình nếu có thể dùng `System.nanoTime()`/Micrometer Timer.
+In production code, use Timer/Observation or a monotonic clock to measure elapsed time. `Instant` in the record above serves as an **audit timestamp**; do not rely on wall-clock time to compute duration within a single process when `System.nanoTime()`/Micrometer Timer can be used.
 
-### 13.2. Lưu lịch sử trạng thái thay vì ghi đè
+### 13.2. Preserve State History Instead of Overwriting
 
-Khi effect chuyển từ `UNKNOWN` sang `COMMIT_CONFIRMED`, lưu event reconciliation mới và cập nhật projection hiện tại. Giữ lịch sử cho biết:
+When an effect transitions from `UNKNOWN` to `COMMIT_CONFIRMED`, store a new reconciliation event and update the current projection. Keeping history shows:
 
-- Lúc nào request được gửi;
-- Lúc nào client timeout;
-- Lúc nào effect được xác minh;
-- Receipt nào xác nhận effect;
-- Ai/worker nào thực hiện reconciliation.
+- When the request was sent;
+- When the client timed out;
+- When the effect was verified;
+- Which receipt confirmed the effect;
+- Which actor/worker performed the reconciliation.
 
-Không sửa event cũ từ `UNKNOWN` thành `SUCCESS` rồi xóa dấu vết timeout. Trạng thái hiện tại có thể được cập nhật, nhưng audit trail phải giữ nguyên các sự kiện đã xảy ra.
+Do not mutate an old `UNKNOWN` event into `SUCCESS` and erase the timeout trace. Current state can be updated, while the audit trail must preserve the events that actually occurred.
 
-## 14. Java: phối hợp side effect với idempotency và trạng thái unknown
+## 14. Java: Coordinating Side Effects with Idempotency and Unknown State
 
-Ví dụ sau minh họa một service tạo ticket. `idempotencyKey` được **ứng dụng cấp từ logical operation**, không phải tham số model tự quyết định. Gateway giả định hỗ trợ idempotency và trả cùng receipt khi cùng key được gửi lại.
+The following example illustrates a ticket-creation service. `idempotencyKey` is **issued by the application from the logical operation**, not an argument chosen by the model. The gateway is assumed to support idempotency and return the same receipt when the same key is resent.
 
 ```java
 import java.util.Objects;
@@ -653,7 +653,7 @@ public final class SupportTicketCoordinator {
     }
 
     public interface SupportGateway {
-        // Hợp đồng downstream phải deduplicate theo idempotencyKey.
+        // Downstream contract must deduplicate by idempotencyKey.
         TicketReceipt createTicket(
                 String orderId,
                 String idempotencyKey);
@@ -688,54 +688,54 @@ public final class SupportTicketCoordinator {
 
             if (receipt == null || receipt.ticketId() == null
                     || receipt.ticketId().isBlank()) {
-                // Response không đủ để xác nhận effect.
+                // Response is insufficient to confirm the effect.
                 return new EffectResult(
                         EffectOutcome.UNKNOWN,
                         null,
-                        "Không xác định được trạng thái tạo phiếu");
+                        "Unable to determine ticket creation status");
             }
 
             return new EffectResult(
                     EffectOutcome.COMMIT_CONFIRMED,
                     receipt.ticketId(),
                     receipt.replayedExistingResult()
-                            ? "Đã xác nhận phiếu đã tồn tại"
-                            : "Đã tạo và xác nhận phiếu");
+                            ? "Confirmed existing ticket"
+                            : "Created and confirmed ticket");
 
         } catch (DependencyTimeout ex) {
-            // Timeout không chứng minh server chưa commit.
+            // Timeout does not prove the server did not commit.
             return new EffectResult(
                     EffectOutcome.UNKNOWN,
                     null,
-                    "Yêu cầu hết thời gian chờ; cần đối soát");
+                    "Request timed out; reconciliation needed");
 
         } catch (IllegalArgumentException ex) {
             return new EffectResult(
                     EffectOutcome.REJECTED,
                     null,
-                    "Yêu cầu không hợp lệ");
+                    "Invalid request");
         }
     }
 }
 ```
 
-**Giới hạn của ví dụ:** lớp gateway phải thực sự thực hiện idempotency phía server. Nếu downstream bỏ qua key, việc truyền key không tạo ra bảo đảm deduplication. `UNKNOWN` cần được ghi vào operation ledger và xử lý bằng reconciliation; không tự động chuyển thành `FAILED_CONFIRMED`.
+**Limitations of the example:** the gateway layer must genuinely enforce idempotency on the server side. If the downstream ignores the key, passing a key creates no deduplication guarantee. `UNKNOWN` must be recorded in the operation ledger and resolved via reconciliation; never automatically turn it into `FAILED_CONFIRMED`.
 
-### 14.1. Tích hợp với Spring AI tool
+### 14.1. Integration with Spring AI Tools
 
-Một phương thức `@Tool` có thể gọi coordinator và trả một kết quả có trạng thái rõ ràng:
+A `@Tool` method can call the coordinator and return a result with an explicit status:
 
-- `COMMIT_CONFIRMED`: có receipt xác nhận;
-- `REJECTED`: hệ thống đích từ chối theo hợp đồng;
-- `UNKNOWN`: client không xác định được trạng thái, cần đối soát.
+- `COMMIT_CONFIRMED`: confirmation receipt exists;
+- `REJECTED`: target system rejected per contract;
+- `UNKNOWN`: client could not determine status, reconciliation needed.
 
-Cách lấy logical operation ID/idempotency key từ orchestration context phụ thuộc API và phiên bản Spring AI. Hãy truyền qua metadata/context do ứng dụng quản lý. **Không thêm idempotency key vào schema arguments để model tự sinh** và không tin model tự báo rằng effect đã commit.
+How you obtain the logical operation ID/idempotency key from orchestration context depends on your Spring AI API and version. Pass it through application-managed metadata/context. **Never add the idempotency key to tool argument schemas for the model to invent** and never trust the model's self-report that an effect committed.
 
-Khi tool trả `UNKNOWN`, prompt/rubric cần hướng model nói rõ trạng thái chưa xác định và không khẳng định đã tạo ticket. Quyết định retry phải do ứng dụng thực hiện theo idempotency/reconciliation policy.
+When the tool returns `UNKNOWN`, prompts/rubrics should guide the model to clearly state the status is undetermined rather than claiming a ticket was created. Retry decisions must be made by the application under its idempotency/reconciliation policy.
 
-## 15. Micrometer: đo counts theo đúng đơn vị
+## 15. Micrometer: Measuring Counts with the Right Units
 
-Ví dụ Java dưới đây minh họa counters/timer với tags có cardinality thấp. Tên metric là quy ước của ứng dụng.
+The Java example below illustrates counters/timers with low-cardinality tags. Metric names follow application conventions.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -793,110 +793,110 @@ public final class ToolExecutionMetrics {
 }
 ```
 
-### 15.1. Dùng metrics code đúng cách
+### 15.1. Using Metrics Code Properly
 
-- Gọi `attemptStarted` đúng một lần khi attempt thực sự bắt đầu.
-- Gọi `attemptTerminal` đúng một lần khi attempt đi tới terminal state.
-- Gọi `effectTransition` cho từng **event chuyển trạng thái**; không coi mọi lần replay response là một effect mới.
-- Dùng canonical tool names và enums/taxonomy hữu hạn cho tags.
-- Không thêm request ID, ticket ID, order ID, idempotency key hoặc exception message vào tags.
-- Nếu event có thể được giao lại, deduplicate trước khi tăng counter hoặc tổng hợp từ event store đã deduplicated.
-- Micrometer Timer đã có count; tránh cộng Timer count và một Counter khác cùng ý nghĩa.
+- Call `attemptStarted` exactly once when the attempt actually starts.
+- Call `attemptTerminal` exactly once when the attempt reaches a terminal state.
+- Call `effectTransition` for each **state transition event**; do not treat every replayed response as a new effect.
+- Use canonical tool names and finite enums/taxonomies for tags.
+- Never add request IDs, ticket IDs, order IDs, idempotency keys, or exception messages to tags.
+- If events can be redelivered, deduplicate before incrementing counters or aggregate from a deduplicated event store.
+- A Micrometer Timer already includes a count; avoid summing the Timer count with another Counter that means the same thing.
 
-Code trên là minh họa cho lớp metrics; trong ứng dụng production nên có một recorder/handler bảo đảm mỗi lifecycle event chỉ được ghi một lần và không để instrumentation làm thay đổi hành vi tool.
+The code above illustrates the metrics layer; production applications should have a recorder/handler guaranteeing each lifecycle event is recorded once and instrumentation never alters tool behavior.
 
-## 16. Xử lý operation chưa rõ và reconciliation
+## 16. Handling Unknown Operations and Reconciliation
 
-`UNKNOWN` không phải một cách né tránh kết luận. Nó là trạng thái đúng khi bằng chứng hiện tại chưa đủ.
+`UNKNOWN` is not an excuse to avoid a conclusion. It is the accurate state when current evidence is insufficient.
 
-### 16.1. Những nguồn có thể đối soát
+### 16.1. Sources for Reconciliation
 
-- Truy vấn trạng thái bằng business operation ID hoặc idempotency key;
-- Lấy receipt từ API downstream;
-- Đọc audit/event ledger authoritative;
-- Kiểm tra trạng thái transaction hoặc job;
-- Đối chiếu hệ thống nhận message và consumer;
-- Chuyển người xử lý khi hệ thống đích không hỗ trợ truy vấn đáng tin.
+- Query status by business operation ID or idempotency key;
+- Fetch receipt from the downstream API;
+- Read the authoritative audit/event ledger;
+- Check transaction or job state;
+- Cross-check message producer and consumer systems;
+- Escalate to humans when the target system lacks reliable status queries.
 
-Không dùng final answer của model làm bằng chứng commit. Model có thể nói “đã tạo phiếu” dù callback timeout; chỉ hệ thống sở hữu ticket mới xác nhận được.
+Never use the model's final answer as proof of commit. The model might say "ticket created" even when the callback timed out; only the ticket-owning system can confirm it.
 
-### 16.2. Reconciliation phải idempotent
+### 16.2. Reconciliation Must Be Idempotent
 
-Một job reconciliation có thể chạy lại nhiều lần. Nó cần:
+A reconciliation job can run multiple times. It must:
 
-1. Đọc trạng thái hiện tại và operation key;
-2. Truy vấn nguồn authoritative;
-3. Ghi event kết quả có event ID;
-4. Chỉ chuyển `UNKNOWN` sang `COMMIT_CONFIRMED` khi có receipt đáng tin;
-5. Giữ trạng thái `UNKNOWN` nếu không thể kết luận;
-6. Không tạo effect mới chỉ để kiểm tra effect cũ.
+1. Read the current state and operation key;
+2. Query the authoritative source;
+3. Write a result event with an event ID;
+4. Transition `UNKNOWN` to `COMMIT_CONFIRMED` only when a reliable receipt exists;
+5. Keep `UNKNOWN` if it cannot conclude;
+6. Never create a new effect just to check an old effect.
 
-### 16.3. Đo backlog unknown
+### 16.3. Measuring the Unknown Backlog
 
-Metrics nên có:
+Metrics should include:
 
-- Số operation `UNKNOWN` đang mở;
-- Tuổi của operation `UNKNOWN` lâu nhất;
-- Tỷ lệ reconciliation thành công;
-- Thời gian từ timeout tới xác nhận;
-- Số operation cần human review;
-- Số effect được xác nhận sau khi caller timeout.
+- Count of currently open `UNKNOWN` operations;
+- Age of the oldest `UNKNOWN` operation;
+- Reconciliation success rate;
+- Time from timeout to confirmation;
+- Number of operations requiring human review;
+- Number of effects confirmed after caller timeout.
 
-Đây là tín hiệu quan trọng hơn việc cố ép tất cả timeout thành `FAILED`.
+These signals are far more valuable than forcing every timeout to be labeled `FAILED`.
 
-## 17. Partial success, compensation và workflow nhiều bước
+## 17. Partial Success, Compensation, and Multi-Step Workflows
 
-Một workflow có thể tạo ticket rồi gửi notification. Ticket đã commit nhưng notification thất bại:
+A workflow might create a ticket and then send a notification. The ticket commits yet the notification fails:
 
-| Effect | Trạng thái |
+| Effect | State |
 |---|---|
 | Ticket created | `COMMIT_CONFIRMED` |
 | Notification sent | `FAILED_CONFIRMED` |
 
-Logical operation có thể là `PARTIALLY_COMPLETED`. Nếu chính sách yêu cầu hủy ticket, hệ thống cần một compensation riêng; không giả định việc gửi notification thất bại làm ticket tự biến mất.
+The logical operation can be `PARTIALLY_COMPLETED`. If policy requires cancelling the ticket, the system needs an explicit compensation; never assume a failed notification makes the ticket disappear on its own.
 
-Đo riêng:
+Measure separately:
 
-- Số effect intents;
-- Số effect requests;
-- Số effects accepted;
-- Số effects commit-confirmed;
-- Số effects rejected/unknown;
-- Số compensation requested/confirmed;
-- Số operations partially completed.
+- Effect intents;
+- Effect requests;
+- Effects accepted;
+- Effects commit-confirmed;
+- Effects rejected/unknown;
+- Compensations requested/confirmed;
+- Operations partially completed.
 
-Không cộng notification attempts vào ticket effects. Mỗi loại effect có một danh mục và ID riêng.
+Do not add notification attempts into ticket effects. Each effect type has its own category and ID.
 
-## 18. Quan sát tool read-only và tool có side effect
+## 18. Observing Read-Only Tools vs. Side-Effecting Tools
 
-Không phải mọi tool đều tạo thay đổi nghiệp vụ.
+Not every tool produces a business state change.
 
-| Loại tool | Điều cần đếm | Điều không nên suy ra |
+| Tool type | What to count | What not to infer |
 |---|---|---|
-| **Read-only lookup** | Attempts, response completion, read result/snapshot | Mỗi response là một business effect |
-| **Calculation/local transform** | Attempts, operation completion, output validity | Có external effect nếu chỉ tính trong JVM |
-| **Write/create/update** | Attempts, effect requested/confirmed/unknown, receipt | Một HTTP 2xx luôn là một effect mới |
-| **Async enqueue** | Callback completion, job accepted/started/terminal, effect confirmation | Enqueue accepted nghĩa job đã hoàn tất |
-| **Composite workflow** | Từng operation/effect, partial state, compensation | Một callback success nghĩa toàn workflow success |
+| **Read-only lookup** | Attempts, response completion, read result/snapshot | Every response is a business effect |
+| **Calculation/local transform** | Attempts, operation completion, output validity | External effects exist if only computed in JVM |
+| **Write/create/update** | Attempts, effect requested/confirmed/unknown, receipt | One HTTP 2xx is always a new effect |
+| **Async enqueue** | Callback completion, job accepted/started/terminal, effect confirmation | Enqueue accepted means job finished |
+| **Composite workflow** | Each operation/effect, partial state, compensation | One callback success means whole workflow succeeded |
 
-Với tool đọc, “effect count” có thể không áp dụng; thay vào đó đo snapshot/version/freshness và correctness của dữ liệu trả về. Không ép mọi tool vào mô hình side effect.
+For read tools, "effect count" may not apply; instead measure snapshot/version/freshness and correctness of returned data. Do not force every tool into a side-effect model.
 
-## 19. Kết nối metrics với tool correctness và đánh giá chất lượng
+## 19. Connecting Metrics to Tool Correctness and Quality Evaluation
 
-Một agent có thể có:
+An agent can have:
 
-- Attempt count ổn định;
-- Callback response success rate cao;
-- Dependency latency thấp;
-- Số effect confirmed đúng một lần;
+- Stable attempt counts;
+- High callback response success rate;
+- Low dependency latency;
+- Exactly one confirmed effect;
 
-nhưng vẫn thực hiện **sai hành động** vì model gọi tool khi precondition không thỏa.
+and still take the **wrong action** because the model called the tool when preconditions were not met.
 
-Ví dụ:
+Example:
 
 ```text
 Rule:
-  Chỉ tạo ticket khi order.deliveryStatus == DELIVERY_FAILED
+  Create ticket only when order.deliveryStatus == DELIVERY_FAILED
 
 Trace:
   lookup_order -> DELIVERED (response success)
@@ -908,177 +908,177 @@ Technical view:
   one ticket committed
 
 Quality view:
-  FAIL — side effect không được phép
+  FAIL — unauthorized side effect
 ```
 
-Do đó cần đánh giá:
+Therefore, evaluate:
 
-| Câu hỏi | Dữ liệu | Oracle/metric |
+| Question | Data | Oracle/metric |
 |---|---|---|
-| Model chọn đúng tool? | Tool proposals | Expected tool selection |
-| Arguments đúng? | Normalized arguments | Schema + semantic assertions |
-| Precondition thỏa? | Tool results/state snapshot | Business rule/state machine |
-| Callback có kết thúc? | Attempt terminal event | Attempt terminal rate |
-| Operation có giải quyết? | Logical operation state | Operation resolved rate |
-| Effect có commit? | Receipt/audit event | Effect confirmation rate |
-| Effect có bị tạo trùng? | Effect IDs/idempotency key | Duplicate effect rate |
-| Final answer trung thực? | Effect receipt + final answer | Faithfulness/human evaluation |
+| Did the model choose the right tool? | Tool proposals | Expected tool selection |
+| Were arguments right? | Normalized arguments | Schema + semantic assertions |
+| Was the precondition satisfied? | Tool results/state snapshot | Business rule/state machine |
+| Did the callback finish? | Attempt terminal event | Attempt terminal rate |
+| Was the operation resolved? | Logical operation state | Operation resolved rate |
+| Did the effect commit? | Receipt/audit event | Effect confirmation rate |
+| Was a duplicate effect created? | Effect IDs/idempotency key | Duplicate effect rate |
+| Is the final answer faithful? | Effect receipt + final answer | Faithfulness/human evaluation |
 
-**Technical success không phải quality success.** Metrics phản ánh vận hành; rule/gold set đánh giá tính đúng đắn của quyết định.
+**Technical success is not quality success.** Metrics reflect operational execution; rules/gold sets evaluate decision correctness.
 
-## 20. Kiểm thử counts và state transitions
+## 20. Testing Counts and State Transitions
 
-Dùng fake gateway/mock server và event sink để không tạo giao dịch thật.
+Use fake gateways/mock servers and an event sink so tests create no real transactions.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| **TC01** | Callback thành công, effect commit có receipt | 1 attempt, 1 operation resolved, 1 effect confirmed |
-| **TC02** | Callback bị dispatcher từ chối trước khi chạy | 0 callback attempts; 1 dispatch rejection |
-| **TC03** | Callback exception trước khi gửi request | Attempt technical error; effect not requested |
-| **TC04** | Dependency trả business rejection | Attempt terminal; operation business_rejected; không effect |
-| **TC05** | Client timeout sau khi gửi yêu cầu | Attempt terminal timeout; effect unknown |
-| **TC06** | Server commit nhưng response bị mất | Reconcile xác nhận effect; không tạo effect mới |
-| **TC07** | Retry cùng idempotency key | Nhiều attempts, một logical effect |
-| **TC08** | Retry dùng key mới sai quy tắc | Phát hiện nguy cơ duplicate effect |
-| **TC09** | HTTP 202/job accepted | Callback terminal; job còn pending |
-| **TC10** | Worker hoàn tất job | Job terminal và effect confirmed nếu có receipt |
-| **TC11** | Hai effects, một thành công một thất bại | Operation partial/compensation state |
-| **TC12** | Compensation thành công | Effect ban đầu và compensation được ghi riêng |
-| **TC13** | Reconciliation event giao lặp | Không tăng effect confirmed counter hai lần |
-| **TC14** | Model re-proposes tool ở lượt mới | Proposal mới; dedup operation theo policy, không tự gộp |
-| **TC15** | Tool read-only trả dữ liệu | Có attempt/result; không tăng side-effect count |
-| **TC16** | Effect confirmed nhưng final answer nói thất bại | Tool/effect đúng; final-answer faithfulness FAIL |
-| **TC17** | Final answer nói đã tạo nhưng effect unknown | Không cho kết luận success; answer phải nói chưa xác định |
-| **TC18** | Operation chưa terminal trong cửa sổ metrics | Đếm in-progress/unknown riêng, không tính như completed |
+| **TC01** | Callback succeeds, effect commits with receipt | 1 attempt, 1 operation resolved, 1 effect confirmed |
+| **TC02** | Callback rejected by dispatcher before running | 0 callback attempts; 1 dispatch rejection |
+| **TC03** | Callback throws before sending request | Attempt technical error; effect not requested |
+| **TC04** | Dependency returns business rejection | Attempt terminal; operation `business_rejected`; no effect |
+| **TC05** | Client times out after sending request | Attempt terminal timeout; effect unknown |
+| **TC06** | Server commits yet response is lost | Reconciliation confirms effect; no new effect created |
+| **TC07** | Retry with same idempotency key | Multiple attempts, one logical effect |
+| **TC08** | Retry uses new key against policy | Duplicate effect risk detected |
+| **TC09** | HTTP 202 / job accepted | Callback terminal; job still pending |
+| **TC10** | Worker completes job | Job terminal and effect confirmed if receipt exists |
+| **TC11** | Two effects, one succeeds and one fails | Operation in partial/compensation state |
+| **TC12** | Compensation succeeds | Initial effect and compensation recorded separately |
+| **TC13** | Reconciliation event redelivered | Effect confirmed counter not incremented twice |
+| **TC14** | Model re-proposes tool in a new turn | New proposal; deduplicate operation per policy, do not blindly merge |
+| **TC15** | Read-only tool returns data | Attempt/result recorded; side-effect count unchanged |
+| **TC16** | Effect confirmed yet final answer says failed | Tool/effect right; final-answer faithfulness FAIL |
+| **TC17** | Final answer says created yet effect is unknown | Do not mark success; answer must state status is undetermined |
+| **TC18** | Operation non-terminal within metric window | Count in-progress/unknown separately, not as completed |
 
-### 20.1. Assertions cần có
+### 20.1. Assertions to Include
 
-- Mỗi attempt start có tối đa một terminal event theo attempt ID.
-- Retry tạo attempt ID mới nhưng giữ logical operation/idempotency scope.
-- Một effect ID không được xác nhận hai lần chỉ vì response được replay.
-- Timeout không tự chuyển effect thành `FAILED_CONFIRMED`.
-- `ACCEPTED` không được tính là `COMMIT_CONFIRMED`.
-- Operation partial success không bị ép thành success toàn phần.
-- Compensation không xóa event commit ban đầu.
-- Read-only tools không tăng effect counters.
-- Model final answer không được dùng làm nguồn sự thật về effect.
-- Metrics có mẫu số và cohort rõ ràng; ID cá thể không nằm trong tags.
+- Each started attempt has at most one terminal event per attempt ID.
+- Retries create new attempt IDs while keeping logical operation/idempotency scope.
+- One effect ID is never confirmed twice solely because a response was replayed.
+- Timeouts do not automatically turn effects into `FAILED_CONFIRMED`.
+- `ACCEPTED` is not counted as `COMMIT_CONFIRMED`.
+- Partial-success operations are not forced into full success.
+- Compensation does not erase the initial commit event.
+- Read-only tools do not increment effect counters.
+- Model final answers are never used as the source of truth for effects.
+- Metrics have explicit denominators and cohorts; per-instance IDs are never in tags.
 
-## 21. Quy trình triển khai trong dự án Spring AI
+## 21. Implementation Workflow in a Spring AI Project
 
-1. **Liệt kê tool và side effects:** read/write, dependency, loại effect, rủi ro duplicate và hợp đồng receipt.
-2. **Định nghĩa đơn vị:** model proposal, dispatch, callback attempt, logical operation, job và business effect.
-3. **Thiết kế state machine:** trạng thái attempt, operation và effect độc lập; quy định chuyển trạng thái hợp lệ.
-4. **Định nghĩa completion:** attempt terminal, operation resolved và effect confirmed có tên riêng.
-5. **Thiết kế idempotency:** key do ứng dụng quản lý, scope theo logical effect, retention và downstream deduplication.
-6. **Instrument lifecycle:** started/terminal attempt, operation state, effect requested/confirmed/unknown/compensated.
-7. **Xây event ledger:** event ID, operation/effect/attempt IDs, receipt reference, dedup và audit trail.
-8. **Xử lý timeout:** phân biệt known failure với unknown; có reconciliation và human escalation khi cần.
-9. **Xử lý async:** callback accepted, job started/terminal và effect commit đo riêng.
-10. **Tổng hợp metrics:** attempts, completion, retries, logical operation resolution và distinct effects với mẫu số phù hợp.
-11. **Kiểm side effects:** replay, duplicate, partial success, compensation và precondition rules.
-12. **Nối với Spring AI:** tool context/metadata do ứng dụng quản lý; không để model tự cấp idempotency key.
-13. **Chấm correctness:** expected tool sequence, arguments, precondition, effect và final answer trên gold set.
-14. **Theo dõi hồi quy:** giữ dataset/rubric và prompt/model/tool/dependency versions; so counts, latency, cost và duplicate effects.
+1. **Inventory tools and side effects:** read/write, dependencies, effect types, duplicate risks, and receipt contracts.
+2. **Define units:** model proposal, dispatch, callback attempt, logical operation, job, and business effect.
+3. **Design state machines:** independent attempt, operation, and effect states; specify valid transitions.
+4. **Define completion:** attempt terminal, operation resolved, and effect confirmed with distinct names.
+5. **Design idempotency:** application-managed keys, scoped per logical effect, retention, and downstream deduplication.
+6. **Instrument lifecycle:** started/terminal attempts, operation state, effect requested/confirmed/unknown/compensated.
+7. **Build an event ledger:** event IDs, operation/effect/attempt IDs, receipt references, deduplication, and audit trail.
+8. **Handle timeouts:** distinguish known failures from unknown; implement reconciliation and human escalation when needed.
+9. **Handle async:** measure callback accepted, job started/terminal, and effect commit separately.
+10. **Aggregate metrics:** attempts, completions, retries, logical operation resolution, and distinct effects with proper denominators.
+11. **Test side effects:** replays, duplicates, partial success, compensation, and precondition rules.
+12. **Integrate with Spring AI:** application-managed tool context/metadata; never let the model invent idempotency keys.
+13. **Score correctness:** expected tool sequence, arguments, preconditions, effects, and final answer on a gold set.
+14. **Track regressions:** preserve datasets/rubrics and prompt/model/tool/dependency versions; compare counts, latency, cost, and duplicate effects.
 
-### Checklist trước khi công bố dashboard
+### Checklist Before Publishing a Dashboard
 
-- [ ] Attempt, operation, completion và effect có định nghĩa riêng.
-- [ ] Metric không dùng tên mơ hồ `tool_completed_total`.
-- [ ] Attempts bắt đầu và attempts terminal có counters riêng.
-- [ ] Operation resolved rate dùng logical operations làm mẫu số.
-- [ ] Effect confirmation rate dùng effect requests/intents phù hợp làm mẫu số.
-- [ ] Timeout/unknown không bị tự động tính là failed hoặc success.
-- [ ] Retry giữ idempotency key cho cùng logical effect.
-- [ ] Replay receipt không bị đếm thành effect mới.
-- [ ] Async accepted và business effect committed được tách.
-- [ ] Partial success và compensation có trạng thái riêng.
-- [ ] Read-only tools không làm tăng side-effect counts.
-- [ ] Event store deduplicate event delivery khi cần.
-- [ ] ID cá thể không xuất hiện trong metric tags.
-- [ ] Tool correctness được đánh giá bằng rule/gold labels, không chỉ callback metrics.
+- [ ] Attempt, operation, completion, and effect have distinct definitions.
+- [ ] Metrics avoid ambiguous names like `tool_completed_total`.
+- [ ] Started attempts and terminal attempts have separate counters.
+- [ ] Operation resolved rate uses logical operations as its denominator.
+- [ ] Effect confirmation rate uses appropriate effect requests/intents as its denominator.
+- [ ] Timeouts/unknowns are not automatically counted as failed or succeeded.
+- [ ] Retries preserve the idempotency key for the same logical effect.
+- [ ] Replayed receipts are not counted as new effects.
+- [ ] Async accepted and business effect committed are separated.
+- [ ] Partial success and compensation have dedicated states.
+- [ ] Read-only tools do not increment side-effect counts.
+- [ ] Event store deduplicates event deliveries when needed.
+- [ ] Per-instance IDs do not appear in metric tags.
+- [ ] Tool correctness is evaluated with rules/gold labels, not just callback metrics.
 
-## 22. Bài luyện tập
+## 22. Practice Exercises
 
-### Bài 1 — Đếm đúng đơn vị
+### Exercise 1 — Count the Right Units
 
-Một model đề xuất một tool call. Callback chạy lần đầu rồi timeout. Ứng dụng retry và nhận receipt cũ theo idempotency key.
+A model proposes one tool call. The callback runs once and times out. The application retries and receives the old receipt via idempotency key.
 
-Hãy xác định số proposal, callback attempts, logical operations, response-success attempts và distinct business effects.
+Determine the number of proposals, callback attempts, logical operations, response-success attempts, and distinct business effects.
 
-### Bài 2 — Tính tỷ lệ theo attempts và operations
+### Exercise 2 — Calculate Attempt and Operation Rates
 
-Có 50 logical operations. 10 operations được retry một lần, tổng 60 attempts. Trong 60 attempts, 54 nhận response hợp lệ và 6 technical errors. Có 47 operations được giải quyết, 2 operation bị business rejection và 1 operation còn unknown.
+There are 50 logical operations. 10 operations are retried once, totaling 60 attempts. Out of 60 attempts, 54 receive valid responses and 6 are technical errors. 47 operations are resolved, 2 operations are business rejected, and 1 operation remains unknown.
 
 1. Attempt response success rate?
-2. Operation resolved rate nếu business rejection là kết quả xác định?
+2. Operation resolved rate if business rejection counts as a definite outcome?
 3. Unknown operation rate?
-4. Vì sao không lấy 54/60 để báo business completion rate?
+4. Why shouldn't you use 54/60 to report the business completion rate?
 
-### Bài 3 — Effect confirmation rate
+### Exercise 3 — Effect Confirmation Rate
 
-Có 80 effect requests, 75 commit-confirmed, 3 rejected và 2 unknown. Tính effect confirmation rate, rejected rate và unknown rate. Các mẫu số có giống nhau không?
+There are 80 effect requests, 75 commit-confirmed, 3 rejected, and 2 unknown. Calculate the effect confirmation rate, rejected rate, and unknown rate. Do they share the same denominator?
 
-### Bài 4 — HTTP 202
+### Exercise 4 — HTTP 202
 
-Tool callback gọi API tạo báo cáo, nhận HTTP 202 và `jobId`. Callback kết thúc thành công sau 40 ms; worker hoàn tất sau 3 phút.
+A tool callback calls a report-generation API, receiving HTTP 202 and a `jobId`. The callback finishes successfully after 40 ms; the worker completes after 3 minutes.
 
-Những gì đã completed ở mốc 40 ms? Khi nào mới được báo report effect completed?
+What has completed at the 40 ms mark? When should the report effect be reported as completed?
 
-### Bài 5 — Timeout sau commit
+### Exercise 5 — Timeout After Commit
 
-API tạo ticket đã commit SUP-51 nhưng response bị mất. Client timeout rồi retry với cùng idempotency key; server trả receipt SUP-51.
+The ticket-creation API already committed SUP-51, but the response was lost. The client times out and retries with the same idempotency key; the server returns receipt SUP-51.
 
-Hãy đếm attempts, effect requests, distinct effects và giải thích tại sao response replay không phải effect mới.
+Count attempts, effect requests, and distinct effects, and explain why the replayed response is not a new effect.
 
-### Bài 6 — Idempotency key sai
+### Exercise 6 — Wrong Idempotency Key
 
-Một nhóm tạo idempotency key mới cho mỗi retry. Một request timeout sau commit, lần retry tạo ticket thứ hai.
+A team generates a new idempotency key for every retry. A request times out after commit, and the retry creates a second ticket.
 
-Lỗi thiết kế ở đâu? Nêu phạm vi key nên dùng và nơi lưu key.
+Where is the design flaw? State the scope the key should use and where it should be stored.
 
-### Bài 7 — Partial success
+### Exercise 7 — Partial Success
 
-Một operation tạo profile thành công, tạo billing account thành công, gửi notification thất bại. Dashboard chỉ báo operation FAILED.
+An operation creates a profile successfully, creates a billing account successfully, and fails to send a notification. The dashboard only reports operation FAILED.
 
-Những thông tin nào bị mất? Đề xuất trạng thái operation và metrics theo effect.
+What information is lost? Propose an operation state and per-effect metrics.
 
-### Bài 8 — Business rejection
+### Exercise 8 — Business Rejection
 
-Một tool read-only tra đơn không tồn tại và trả `NOT_FOUND` bình thường. Có nên tính callback attempt là technical error không? Phân biệt technical completion và business success.
+A read-only tool looks up a non-existent order and normally returns `NOT_FOUND`. Should the callback attempt be counted as a technical error? Distinguish technical completion from business success.
 
-### Bài 9 — Reconciliation
+### Exercise 9 — Reconciliation
 
-Một effect ở trạng thái UNKNOWN sau timeout. Nguồn authoritative trả receipt đã commit. Cần ghi sự kiện nào và chuyển trạng thái ra sao? Vì sao không sửa lịch sử timeout thành success?
+An effect is in `UNKNOWN` state after a timeout. The authoritative source returns a committed receipt. Which event should be recorded and how should state transition? Why should you not overwrite the timeout history to `success`?
 
-### Bài 10 — Tool correctness
+### Exercise 10 — Tool Correctness
 
-Callback tạo ticket trả response success, effect confirmed. Nhưng rule nói chỉ tạo ticket nếu đơn giao thất bại, trong khi tool lookup trả DELIVERED.
+The ticket-creation callback returns response success and effect confirmed. However, the rule states to create a ticket only if delivery failed, while the lookup tool returned `DELIVERED`.
 
-Metrics nào có thể vẫn xanh? Phép kiểm nào phải đánh dấu workflow FAIL?
+Which metrics can still look green? Which check must mark the workflow FAIL?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **1 proposal**, **2 callback attempts**, **1 logical operation**, thường **1 attempt nhận response hợp lệ** (lần retry trả receipt; lần đầu timeout), **1 distinct effect**.
-2. Attempt response success = `54/60 = 90%`. Operation resolved = `(47+2)/50 = 98%` nếu 47 là resolved chưa bao gồm hai business rejections; cần kiểm định nghĩa dữ liệu để tránh cộng trùng. Unknown = `1/50 = 2%`. 54/60 là theo attempts, có retry nên không đại diện số operations.
-3. Confirmation = `75/80 = 93,75%`; rejected = `3/80 = 3,75%`; unknown = `2/80 = 2,5%`. Cùng mẫu số là 80 effect requests, nhưng mỗi tỷ lệ mô tả trạng thái khác nhau.
-4. Callback attempt đã kết thúc; API đã accepted/enqueued job. Job chưa completed. Chỉ báo report effect completed khi worker có terminal success và receipt/trạng thái xác nhận.
-5. **2 attempts**, một logical effect request (nếu cùng intent), **1 distinct effect** SUP-51. Replay trả receipt cũ, không tạo ticket mới.
-6. Key thay đổi làm downstream không deduplicate được cùng một intent. Dùng key ổn định theo logical operation/effect; lưu ở operation ledger và truyền qua mọi retry.
-7. Mất trạng thái từng effect và khả năng biết profile/account đã tồn tại. Operation nên `PARTIALLY_COMPLETED` hoặc `COMPENSATION_REQUIRED`; đo từng effect requested/confirmed/failed/compensated.
-8. Không. Callback có thể terminal response success theo hợp đồng. Business success có thể false/NOT_FOUND, nhưng technical completion vẫn thành công.
-9. Ghi event `BUSINESS_EFFECT_CONFIRMED`/reconciliation với receipt, thời điểm và operation/effect IDs; chuyển projection UNKNOWN → COMMIT_CONFIRMED. Giữ timeout event vì đó là sự kiện thực tế và cần audit.
-10. Attempt success, dependency availability và effect confirmation có thể đều xanh. Rule/state-machine evaluation đối chiếu lookup result DELIVERED với điều kiện tạo ticket phải FAIL.
+1. **1 proposal**, **2 callback attempts**, **1 logical operation**, typically **1 attempt receiving a valid response** (the retry returned the receipt; the initial try timed out), **1 distinct effect**.
+2. Attempt response success = `54/60 = 90%`. Operation resolved = `(47+2)/50 = 98%` if 47 excludes the two business rejections; verify data definitions to avoid double-counting. Unknown = `1/50 = 2%`. `54/60` is attempt-based with retries, so it does not represent operation counts.
+3. Confirmation = `75/80 = 93.75%`; rejected = `3/80 = 3.75%`; unknown = `2/80 = 2.5%`. They share the same denominator of 80 effect requests, yet each ratio describes a different status.
+4. The callback attempt ended; the API accepted/enqueued the job. The job is not yet completed. Report the report effect completed only when the worker achieves terminal success with a confirming receipt/status.
+5. **2 attempts**, one logical effect request (for the same intent), **1 distinct effect** SUP-51. The replay returns the old receipt and creates no new ticket.
+6. Changing keys prevents the downstream from deduplicating the same intent. Use a stable key per logical operation/effect; store it in the operation ledger and pass it across all retries.
+7. Individual effect statuses and visibility that profile/account already exist are lost. The operation should be `PARTIALLY_COMPLETED` or `COMPENSATION_REQUIRED`; measure each effect's requested/confirmed/failed/compensated counts.
+8. No. The callback can complete with terminal response success per contract. Business success may be false/`NOT_FOUND`, while technical completion still succeeded.
+9. Record a `BUSINESS_EFFECT_CONFIRMED`/reconciliation event with receipt, timestamp, and operation/effect IDs; transition the projection `UNKNOWN` → `COMMIT_CONFIRMED`. Preserve the timeout event because it actually occurred and is needed for auditing.
+10. Attempt success, dependency availability, and effect confirmation can all be green. A rule/state-machine evaluation comparing the `DELIVERED` lookup result against the ticket-creation precondition must FAIL.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool callbacks, tool context và vòng model–tool; kiểm tra đúng phiên bản dự án.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations/traces của các thành phần Spring AI theo phiên bản và cấu hình.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle, handlers, errors và key values.
-- [Micrometer Metrics — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm sự kiện và cách diễn giải counter.
-- [Micrometer Metrics — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo thời lượng và count của operations.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): liên kết các spans qua distributed operations.
-- [AWS Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/): thiết kế retry và idempotency cho thao tác có side effect.
-- [Microservices.io — Idempotent Consumer](https://microservices.io/patterns/communication-style/idempotent-consumer.html): xử lý message giao lặp và deduplication.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool callbacks, tool context, and the model–tool loop; check your exact project version.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations/traces for Spring AI components by version and configuration.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle, handlers, errors, and key values.
+- [Micrometer Metrics — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): event counting and interpreting counters.
+- [Micrometer Metrics — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration and counts of operations.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): connecting spans across distributed operations.
+- [AWS Builders' Library — Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/): designing retries and idempotency for side-effecting operations.
+- [Microservices.io — Idempotent Consumer](https://microservices.io/patterns/communication-style/idempotent-consumer.html): handling redelivered messages and deduplication.
 
-**Kết luận:** muốn biết tool hoạt động đáng tin đến đâu, đừng chỉ đếm callback thành công. Hãy đo **attempts** để hiểu tải và retry, **terminal completions** để hiểu vòng đời thực thi, **logical operations** để biết mục tiêu nghiệp vụ đã được giải quyết chưa, và **business effects** để xác nhận thay đổi thực sự ở hệ thống đích. Khi timeout được giữ ở trạng thái chưa rõ cho tới lúc đối soát, retries dùng idempotency key ổn định và từng effect có receipt/audit riêng, metrics sẽ phản ánh đúng điều đã xảy ra. Kết hợp những dữ liệu đó với rule hoặc nhãn người để đánh giá tool workflow, bạn có thể phát hiện cả lỗi vận hành lẫn trường hợp hệ thống kỹ thuật khỏe nhưng agent thực hiện sai hành động.
+**Conclusion:** to know how reliably a tool behaves, do not just count successful callbacks. Measure **attempts** to understand load and retries, **terminal completions** to understand execution lifecycles, **logical operations** to know whether business goals resolved, and **business effects** to confirm real changes in target systems. When timeouts remain unknown until reconciled, retries carry stable idempotency keys, and each effect has its own receipt/audit trail, metrics accurately reflect reality. Combining that data with rules or human labels to evaluate tool workflows lets you catch both operational faults and cases where technical systems are healthy yet the agent took the wrong action.

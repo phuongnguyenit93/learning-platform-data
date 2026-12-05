@@ -1,214 +1,214 @@
-# Không giới hạn retry: anti-pattern gây retry storm và lỗi dữ liệu trong Spring Batch
+# Unbounded Retries: The Anti-pattern Causing Retry Storms and Data Corruption in Spring Batch
 
-Một job xử lý 10 triệu giao dịch dùng **Spring Batch remote chunking** với 12 worker Pods. Khi PostgreSQL hoặc API đối tác gặp sự cố trong 3 phút, mọi worker liên tục retry. Một số items bị thử lại ngay trong `ItemProcessor`, các chunks bị rollback và Spring Batch retry, RabbitMQ redeliver những messages chưa ACK, rồi operator tạo `JobInstance` mới khi manager không nhận được replies. Chỉ sau vài phút, hệ thống có hàng chục nghìn attempts cho cùng một tập dữ liệu, connection pool cạn, queue lag tăng, JobRepository ngập các executions khó phân biệt và một số business side effects có nguy cơ lặp lại.
+A job processing 10 million transactions uses **Spring Batch remote chunking** with 12 worker Pods. When PostgreSQL or a partner API experiences a 3-minute outage, all workers retry continuously. Some items are retried inside `ItemProcessor`, chunks roll back and Spring Batch retries them, RabbitMQ redelivers unacked messages, and an operator launches a new `JobInstance` when the manager receives no replies. Within minutes, the system generates tens of thousands of attempts for the exact same dataset, connection pools exhaust, queue lag climbs, `JobRepository` fills with indistinguishable executions, and business side effects risk duplication.
 
-Bài **“Không giới hạn retry”** thuộc chương **Anti-pattern** của module `SPRING_BATCH_SCALING_OPERATIONS`. Trọng tâm là nhận diện và loại bỏ retry vô hạn hoặc retry **hữu hạn theo từng tầng nhưng không có ngân sách toàn tuyến**, khi mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán.
+This lesson **"Unbounded Retries"** belongs to the **Anti-pattern** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The focus is identifying and eliminating infinite retries—or retries that are **bounded per layer without a pipeline-wide budget**—when scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed processing models.
 
-Ví dụ minh họa dựa trên **Java 17+, Spring Batch 5.2.x, Spring Retry 2.x, Spring AMQP/RabbitMQ và PostgreSQL**. Tên API/metric phụ thuộc phiên bản; những số liệu, SLO và thresholds trong bài là **giả định để học cách thiết kế và thử nghiệm**, không phải benchmark đã thực hiện. Mọi mã cần được tích hợp với `JobRepository`, transaction manager và broker configuration thật trước khi sử dụng.
+Examples are based on **Java 17+, Spring Batch 5.2.x, Spring Retry 2.x, Spring AMQP/RabbitMQ, and PostgreSQL**. API/metric names depend on library versions; numbers, SLOs, and thresholds in this lesson are **hypothetical for learning design and testing**, not measured benchmarks. Every snippet must be integrated with real `JobRepository`, transaction manager, and broker configurations before use.
 
-## 1. Nhận diện anti-pattern
+## 1. Identifying the Anti-pattern
 
-**Retry vô hạn** là việc tiếp tục thử một thao tác khi lỗi mà **không có điểm dừng hữu hạn, thời hạn tổng, phân loại lỗi hoặc lối xử lý cuối cùng rõ ràng**. Nó xuất hiện ngay cả khi vòng lặp không có chữ `while(true)`:
+**Unbounded retries** occur when an operation keeps retrying on failure **without a finite stop condition, overall deadline, error classification, or clear terminal outcome**. It happens even when no literal `while(true)` loop appears:
 
 ```java
-// ANTI-PATTERN: Không được sử dụng trong batch production.
+// ANTI-PATTERN: Never use in production batch jobs.
 while (true) {
     try {
         externalApi.send(invoice);
         break;
     } catch (Exception ex) {
-        // Không giới hạn attempts, không timeout tổng, không phân loại lỗi.
+        // No attempt limit, no overall timeout, no error classification.
     }
 }
 ```
 
-Một dạng ít hiển nhiên:
+A less obvious form:
 
 ```text
-HTTP client:         retry 4 attempts mỗi lời gọi
-Spring Retry:        retry 4 attempts mỗi operation
-RabbitMQ:            requeue không giới hạn
-Job restart script:  launch lại bằng parameters mới vô hạn
+HTTP client:         retries 4 attempts per call
+Spring Retry:        retries 4 attempts per operation
+RabbitMQ:            unlimited requeue
+Job restart script:  relaunches endlessly with new parameters
 
-=> Không có upper bound đáng tin cậy cho tổng effects/requests.
+=> No reliable upper bound on total effects/requests.
 ```
 
-**Điểm cốt lõi:** “Không giới hạn retry” không chỉ là **nhiều HTTP requests**. Nó có thể là **vòng lặp nghiệp vụ chưa bao giờ chuyển sang FAILED/quarantine**, làm mất SLA, tích lũy queue, giữ thread và thậm chí nhân đôi tiền/đơn hàng sau một timeout mơ hồ.
+**Core point:** "Unbounded retries" is not just **too many HTTP requests**. It can be **a business loop that never transitions to `FAILED`/quarantine**, breaking SLAs, building queues, pinning threads, and even double-charging or duplicating orders after an ambiguous timeout.
 
-## 2. Phân biệt retry, redelivery, replay và restart
+## 2. Distinguishing Retry, Redelivery, Replay, and Restart
 
-| Thuật ngữ | Diễn ra ở đâu? | Đơn vị thử lại | Lỗi thường gặp |
+| Term | Where It Happens | Unit Retried | Common Failure Mode |
 | --- | --- | --- | --- |
-| Local retry | `RetryTemplate`, HTTP/JDBC SDK | Một API/DB call | Bỏ quên attempts/deadline |
-| Chunk retry | `FaultTolerantStepBuilder` | Item/chunk theo retry state | Không hiểu rollback/buffering |
-| Broker redelivery | RabbitMQ/Spring AMQP | Message delivery | NACK/requeue lặp vô hạn |
-| Partition reassignment | Remote partitioning | Child `StepExecution`/partition | Hai owners cùng ghi |
-| Manager replay | Remote chunking | `ChunkRequest`/items | Commit-before-reply rồi gửi lại |
-| Job restart | `JobOperator`/JobRepository | Một `JobInstance` | Nhầm restart với JobInstance mới |
-| Manual rerun | Operator/job scheduler | Dataset/business snapshot | Dữ liệu đã xử lý lại không idempotent |
+| Local retry | `RetryTemplate`, HTTP/JDBC SDK | One API/DB call | Missing attempts cap or deadline |
+| Chunk retry | `FaultTolerantStepBuilder` | Item/chunk per retry state | Misunderstanding rollback/buffering |
+| Broker redelivery | RabbitMQ/Spring AMQP | Message delivery | Infinite NACK/requeue loop |
+| Partition reassignment | Remote partitioning | Child `StepExecution`/partition | Two owners writing concurrently |
+| Manager replay | Remote chunking | `ChunkRequest`/items | Commit-before-reply then resend |
+| Job restart | `JobOperator`/`JobRepository` | One `JobInstance` | Confusing restart with a new `JobInstance` |
+| Manual rerun | Operator/job scheduler | Dataset/business snapshot | Reprocessing non-idempotent work |
 
-Các lớp trên **không tự chia sẻ cùng một retry counter**. Một limit ở Spring Retry không đếm broker redelivery; broker delivery limit không đếm những lần HTTP SDK tự gọi; `JobRepository` không tự chứng minh external API đã commit hay chưa.
+These layers **do not automatically share a single retry counter**. A limit in Spring Retry does not count broker redeliveries; a broker delivery limit does not count internal HTTP SDK retries; `JobRepository` cannot by itself prove whether an external API committed.
 
-## 3. Hệ quả của retry không giới hạn
+## 3. Consequences of Unbounded Retries
 
-- **Retry storm:** requests lỗi được gửi lại nhanh hơn năng lực downstream phục hồi.
-- **Thundering herd:** hàng trăm workers cùng thức dậy sau fixed/exponential delay không jitter.
-- **Pool starvation:** worker threads ngủ trong backoff hoặc chờ DB connection, không còn slots cho work mới.
-- **Unbounded queue:** requests/replies/retry tasks tích lũy, dẫn đến GC pressure hoặc OOM.
-- **SLA vô thời hạn:** một step còn `STARTED` mà không có committed progress.
-- **Lock/transaction amplification:** deadlock hoặc timeout lại gây rollback và conflict nhiều lần.
-- **Poison message loop:** payload sai schema được requeue liên tục thay vì quarantine.
-- **Duplicate side effects:** timeout sau business commit rồi retry như thể chưa có gì xảy ra.
-- **Operational opacity:** không biết operation là attempt thứ mấy, ai đang owner, đã trả tiền hay chưa.
-- **Chi phí hạ tầng:** tăng pods/broker I/O/DB WAL và monitoring cardinality nhưng throughput thành công không tăng.
+- **Retry storm:** failed requests are re-sent faster than downstream can recover.
+- **Thundering herd:** hundreds of workers wake simultaneously after a fixed or un-jittered exponential delay.
+- **Pool starvation:** worker threads sleep in backoff or wait for DB connections, leaving no slots for new work.
+- **Unbounded queue:** requests/replies/retry tasks accumulate, leading to GC pressure or OOMs.
+- **Indefinite SLA:** a step remains `STARTED` with zero committed progress.
+- **Lock/transaction amplification:** deadlocks or timeouts cause repeated rollbacks and conflicts.
+- **Poison message loop:** schema-invalid payloads are continuously requeued instead of quarantined.
+- **Duplicate side effects:** timeout after business commit followed by retrying as if nothing happened.
+- **Operational opacity:** nobody knows which attempt an operation is on, who owns it, or whether money was already transferred.
+- **Infrastructure cost:** more pods, broker I/O, DB WAL, and monitoring cardinality with zero increase in successful throughput.
 
-**Không đánh giá retry chỉ bằng tỷ lệ success của từng attempt.** Phải quan sát **unique business outcomes đã commit, tổng retry amplification, age của work chưa xong và khả năng restart đúng**.
+**Never evaluate retries solely by per-attempt success rate.** Observe **unique committed business outcomes, total retry amplification, oldest pending work age, and clean restartability**.
 
-## 4. Sơ đồ vòng phản hồi gây quá tải
+## 4. Overload Feedback Loop Diagram
 
 ```mermaid
 flowchart TD
-    A["Upstream / DB bị chậm"] --> B["Chunk/API attempts timeout"]
-    B --> C["Retries ngay hoặc nhiều tầng"]
-    C --> D["Tải requests và lock waits tăng"]
+    A["Upstream / DB slows down"] --> B["Chunk/API attempts time out"]
+    B --> C["Immediate or multi-layer retries"]
+    C --> D["Request load and lock waits spike"]
     D --> A
-    C --> E["Worker threads + pool bị chiếm"]
-    E --> F["Queue lag và pending replies tăng"]
+    C --> E["Worker threads + pools occupied"]
+    E --> F["Queue lag and pending replies grow"]
     F --> G["Timeout / reassign / replay"]
     G --> C
 ```
 
-Một hệ thống đã bị bão hòa có thể **không còn sức để phục hồi** vì attempts cũ tiếp tục cạnh tranh với work mới. Tăng worker count trong vòng lặp này thường làm tình hình xấu hơn. Ngắt vòng phản hồi cần **giảm nguồn gửi, giới hạn attempts, áp backoff/jitter, giới hạn in-flight và có terminal outcome**.
+An already saturated system may **lack capacity to ever recover** because old attempts keep competing with new work. Adding more workers inside this loop usually worsens the outage. Breaking the feedback loop requires **throttling dispatch, bounding attempts, applying backoff/jitter, capping in-flight work, and enforcing terminal outcomes**.
 
-## 5. Phân loại lỗi trước khi bật retry
+## 5. Classify Errors Before Enabling Retries
 
-| Lỗi | Retry? | Điều kiện cần |
+| Error | Retry? | Prerequisites |
 | --- | --- | --- |
-| PostgreSQL deadlock / serialization failure | Có, hữu hạn | Transaction rollback đúng; backoff; đo lock contention |
-| DB connection reset khi primary failover | Có, hữu hạn | Reconnect, xác định transaction outcome nếu mơ hồ |
-| HTTP 429 | Có theo quota/`Retry-After` | Định nghĩa deadline và rate budget |
-| HTTP 502/503/504 | Có nếu API contract cho phép | Jitter, max attempts, server recovery |
-| HTTP network timeout với GET idempotent | Thường có | Per-attempt timeout và total deadline |
-| HTTP timeout sau POST đã có thể commit | **Không retry mù** | Stable idempotency key / outcome lookup |
-| HTTP 400/422 do dữ liệu sai | Không mặc định | Quarantine/sửa dữ liệu |
-| HTTP 401/403 vì sai quyền | Không retry mù | Fix identity/credentials; audit |
-| Missing config, schema incompatibility | Không | Fail fast, sửa deployment |
-| Permanent unique constraint violation | Không theo cách thông thường | Kiểm business duplicate và idempotency |
-| OOM, thread deadlock, filesystem permissions | Không coi transient item | Fix resource/code/permission và restart hợp lệ |
+| PostgreSQL deadlock / serialization failure | Yes, bounded | Proper transaction rollback; backoff; measure lock contention |
+| DB connection reset on primary failover | Yes, bounded | Reconnect, resolve transaction outcome if ambiguous |
+| HTTP 429 | Yes, respecting quota/`Retry-After` | Define deadline and rate budget |
+| HTTP 502/503/504 | Yes, if API contract permits | Jitter, max attempts, server recovery |
+| HTTP network timeout on idempotent GET | Usually yes | Per-attempt timeout and total deadline |
+| HTTP timeout after POST that may have committed | **No blind retry** | Stable idempotency key / outcome lookup |
+| HTTP 400/422 due to invalid data | Not by default | Quarantine/fix data |
+| HTTP 401/403 due to auth/permissions | No blind retry | Fix identity/credentials; audit |
+| Missing config, schema incompatibility | No | Fail fast, fix deployment |
+| Permanent unique constraint violation | Not via normal retry | Check business duplicate and idempotency |
+| OOM, thread deadlock, filesystem permissions | Do not treat as transient item error | Fix resource/code/permissions and restart properly |
 
-**Lỗi do cấu hình sai sẽ không tự biến mất khi đợi 100ms.** Đưa `Exception.class` vào danh sách retryable có thể làm một lỗi permanent trở thành một job không bao giờ kết thúc.
+**Misconfiguration errors will not vanish after sleeping 100ms.** Putting `Exception.class` into the retryable list can turn a permanent error into a job that never terminates.
 
-## 6. Ambiguous outcome: lỗi client không có nghĩa server chưa làm gì
+## 6. Ambiguous Outcomes: Client Failure Does Not Mean Server Did Nothing
 
-Ví dụ:
+Example:
 
 ```text
-T0: worker POST /charge với operationKey=X
-T1: provider commit charge thành công
-T2: response TCP bị mất
-T3: worker nhận SocketTimeoutException
-T4: worker retry với operationKey khác
-T5: provider charge lần nữa
+T0: worker POST /charge with operationKey=X
+T1: provider commits charge successfully
+T2: TCP response is lost
+T3: worker receives SocketTimeoutException
+T4: worker retries with a different operationKey
+T5: provider charges a second time
 ```
 
-Điểm nguy hiểm là nhầm **response thất bại** với **business operation thất bại**. Với external payment, email, inventory reservation hoặc event publish, cần phân biệt:
+The danger is mistaking a **failed response** for a **failed business operation**. For external payments, emails, inventory reservations, or event publishing, distinguish:
 
-1. **Known failure:** chắc chắn chưa thực hiện effect.
-2. **Known success:** đã có receipt/outcome bền vững.
-3. **Unknown outcome:** không thể kết luận từ timeout; cần query/reconcile theo stable key.
+1. **Known failure:** definitely no side effect applied.
+2. **Known success:** durable receipt/outcome obtained.
+3. **Unknown outcome:** cannot conclude from a timeout; must query/reconcile by stable key.
 
-**Retry an toàn cần cùng idempotency key xuyên attempts**, do downstream áp dedupe hoặc một business ledger riêng làm nguồn sự thật. Nếu downstream không hỗ trợ idempotency, phải thiết kế reconciliation/manual review hoặc compensation phù hợp, không hứa exactly-once chỉ bằng `retryLimit`.
+**Safe retries require the exact same idempotency key across attempts**, enforced by downstream deduplication or a dedicated business ledger as the source of truth. If downstream does not support idempotency, design reconciliation/manual review or appropriate compensation rather than promising exactly-once with `retryLimit` alone.
 
-## 7. Tốc độ retry có thể lớn đến mức nào?
+## 7. How Large Can Retry Amplification Get?
 
-Giả sử:
+Suppose:
 
 ```text
 100 original logical operations/s
-mọi operation fail ngay
-mỗi operation có 4 HTTP attempts
+every operation fails immediately
+each operation makes 4 HTTP attempts
 
-=> 400 outbound attempts/s khi không có backoff/queue effects
-=> thêm 300 retry attempts/s ngoài 100 originals/s
+=> 400 outbound attempts/s ignoring backoff/queue effects
+=> 300 extra retry attempts/s on top of 100 originals/s
 ```
 
-Với `N` operations/s và `A` attempts per operation:
+With `N` operations/s and `A` attempts per operation:
 
 ```text
 outbound_attempt_rate ≈ N × A
 retry_amplification = outbound_attempts / original_operations
 ```
 
-Đây là mô hình **định hướng**, giả định tốc độ ổn định và không cộng các layers khác. Nếu 4 attempts của HTTP client lồng dưới 3 attempts của `RetryTemplate`, con số **có thể tới 12 outbound attempts/operation** trước cả broker redelivery; không phải mọi case đều chạm maximum.
+This is a **directional model**, assuming steady rates and excluding other layers. If 4 HTTP client attempts nest under 3 `RetryTemplate` attempts, the count **can reach 12 outbound attempts/operation** even before broker redeliveries; not every case hits the maximum.
 
-Khi throughput đã commit chỉ 20 operations/s nhưng attempts vượt 1.000/s, tối ưu thêm concurrency là sai hướng; phải tìm nguyên nhân lỗi và chặn amplification.
+When committed throughput is only 20 operations/s while outbound attempts exceed 1,000/s, adding concurrency goes the wrong way; find the root cause of failures and stop amplification.
 
-## 8. Không có retry budget tổng thì các giới hạn cục bộ không đủ
+## 8. Without a Total Retry Budget, Local Limits Are Insufficient
 
-Một operation có thể đi qua:
+An operation may pass through:
 
 ```mermaid
 flowchart LR
     I["Logical operation"] --> H["HTTP SDK max 3"]
     H --> R["RetryTemplate max 3"]
-    R --> B["Broker deliveries không giới hạn"]
-    B --> J["Manual job relaunch nhiều lần"]
+    R --> B["Unlimited broker deliveries"]
+    B --> J["Repeated manual job relaunches"]
 ```
 
-`3 × 3 = 9` chỉ là upper bound của **hai tầng lồng trực tiếp**. Nếu broker requeue vô hạn thì **tổng attempts không có upper bound**. Kể cả khi broker giới hạn, operator có thể vô tình tạo nhiều JobInstances mới và replay cùng snapshot.
+`3 × 3 = 9` is only the upper bound of **two directly nested layers**. If the broker requeues endlessly, **total attempts have no upper bound**. Even if the broker caps deliveries, an operator might accidentally create new `JobInstance`s and replay the same snapshot.
 
-Giải pháp không phải đặt mọi layer cùng một con số. Cần chọn **layer sở hữu retry responsibility**, tắt hoặc biết rõ hidden retries, và duy trì một **logical retry budget** xuyên replay/restart khi business yêu cầu.
+The fix is not setting the same number on every layer. Pick **which layer owns retry responsibility**, disable or account for hidden retries, and maintain a **logical retry budget** across replays/restarts when business requires it.
 
-## 9. Sáu rào chắn của chính sách retry an toàn
+## 9. Six Guardrails of a Safe Retry Policy
 
-1. **Exception/status classification:** chỉ retry lỗi transient có khả năng phục hồi.
-2. **Max attempts:** upper bound cho từng retry context.
-3. **Total elapsed/deadline:** dừng hoặc defer khi vượt thời gian hợp lý.
-4. **Backoff + jitter + `Retry-After`:** tránh đồng bộ requests vào dịch vụ lỗi.
-5. **Concurrency/rate budget:** kiểm soát tổng tải trên tất cả worker replicas.
-6. **Terminal state:** success, recoverable failure, quarantine/DLQ hoặc fail step/job rõ ràng, có audit và kế hoạch retry ngoài tuyến nếu cần.
+1. **Exception/status classification:** retry only recoverable transient errors.
+2. **Max attempts:** upper bound per retry context.
+3. **Total elapsed/deadline:** stop or defer once a reasonable time window expires.
+4. **Backoff + jitter + `Retry-After`:** avoid synchronized waves hitting a failing service.
+5. **Concurrency/rate budget:** bound aggregate load across all worker replicas.
+6. **Terminal state:** success, recoverable failure, quarantine/DLQ, or explicit step/job failure with auditing and offline replay plans if needed.
 
-Hai điều kiện bất biến đi kèm: **work intent không mất** và **business effect không lặp** qua crash/retry. Một policy “dừng retry” nhưng âm thầm ACK rồi bỏ item là **thay một anti-pattern bằng data loss**.
+Two accompanying invariants: **work intent is never lost** and **business effects never duplicate** across crashes/retries. A policy that "stops retrying" by silently ACKing and dropping an item **replaces one anti-pattern with data loss**.
 
-## 10. State machine thay cho vòng lặp vô hạn
+## 10. A State Machine Instead of an Infinite Loop
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
     PENDING --> RUNNING: admit/claim
     RUNNING --> SUCCEEDED: outcome committed
-    RUNNING --> RETRY_WAIT: transient + budget còn
-    RETRY_WAIT --> RUNNING: deadline còn và capacity sẵn
-    RUNNING --> FAILED: permanent hoặc attempts hết
+    RUNNING --> RETRY_WAIT: transient + budget left
+    RETRY_WAIT --> RUNNING: deadline valid and capacity ready
+    RUNNING --> FAILED: permanent or attempts exhausted
     RUNNING --> UNKNOWN: ambiguous external outcome
-    UNKNOWN --> SUCCEEDED: reconciliation xác nhận success
-    UNKNOWN --> RETRY_WAIT: xác nhận chưa thực hiện + budget còn
-    UNKNOWN --> QUARANTINED: cần kiểm tra thủ công
+    UNKNOWN --> SUCCEEDED: reconciliation confirms success
+    UNKNOWN --> RETRY_WAIT: confirmed not applied + budget left
+    UNKNOWN --> QUARANTINED: needs manual inspection
     FAILED --> QUARANTINED: business repair/review
     SUCCEEDED --> [*]
     QUARANTINED --> [*]
 ```
 
-Không cho operation quay về `PENDING` **vô hạn** chỉ vì người vận hành bấm “retry”. Mỗi transition cần có **operation key, attempt count, first-seen timestamp, owner/fencing, last failure category, nextAttemptAt, deadline và audit reason** nếu lưu trong durable work ledger.
+Do not let an operation cycle back to `PENDING` **indefinitely** just because an operator clicks "retry." Every transition needs **operation key, attempt count, first-seen timestamp, owner/fencing, last failure category, `nextAttemptAt`, deadline, and audit reason** if stored in a durable work ledger.
 
-## 11. Chọn layer chịu trách nhiệm retry
+## 11. Choosing Which Layer Owns Retries
 
-Trong một thiết kế tốt, phải trả lời: **“Lớp nào sở hữu số lần thử lại và khi hết budget thì điều gì xảy ra?”**
+A sound design must answer: **"Which layer owns the retry count, and what happens when the budget runs out?"**
 
-| Hoạt động | Owner retry ưu tiên | Vì sao |
+| Activity | Preferred Retry Owner | Why |
 | --- | --- | --- |
-| SQL update trong chunk transaction | Spring Batch fault-tolerant step | Gắn rollback và skip/retry với chunk semantics |
-| HTTP read idempotent từ processor | Client-layer hoặc một wrapper đã thiết kế | Deadline/`Retry-After` theo API contract |
-| External side-effect khó đảo ngược | Business operation orchestrator | Cần idempotency/reconciliation; không retry mù |
-| Message chưa thể consume do broker outage | Messaging transport/reconnect policy | Đảm bảo message không mất, tránh redelivery loop |
-| Partition worker chết | Job/partition recovery controller | Cần ownership, JobRepository, checkpoint |
-| Poison payload lỗi schema | Quarantine/DLQ | Không nên retry lại payload hỏng |
+| SQL update inside chunk transaction | Spring Batch fault-tolerant step | Ties rollback and skip/retry to chunk semantics |
+| Idempotent HTTP read in processor | Client layer or a dedicated wrapper | Enforces deadlines/`Retry-After` per API contract |
+| Irreversible external side effect | Business operation orchestrator | Needs idempotency/reconciliation; no blind retries |
+| Message unconsumable during broker outage | Messaging transport/reconnect policy | Preserves messages without redelivery loops |
+| Partition worker crashes | Job/partition recovery controller | Needs ownership, `JobRepository`, checkpoints |
+| Schema-invalid poison payload | Quarantine/DLQ | Never retry malformed payloads repeatedly |
 
-Không nhất thiết chỉ có **một lần retry trên toàn hệ thống**, nhưng phải **biết chính xác** các layers đang lồng nhau. Nếu đặt retry 5 lần tại `ItemProcessor` và lại bật `faultTolerant().retry(Exception.class)`, hãy đo actual API calls và chọn một layer chính. Tắt retry mặc định của SDK khi muốn upper bound rõ.
+You do not strictly have to limit the entire system to **a single retry**, but you must **know exactly** how layers nest. If you configure 5 retries inside `ItemProcessor` and also turn on `faultTolerant().retry(Exception.class)`, measure actual API calls and pick one primary owner. Disable default SDK retries when you want an explicit upper bound.
 
-## 12. Spring Batch 5.2: fault-tolerant chunk với limit hữu hạn
+## 12. Spring Batch 5.2: Fault-Tolerant Chunk With Finite Limits
 
-Một `Step` minh họa retry lỗi kết nối DB transient:
+A `Step` illustrating bounded retries for transient DB connection errors:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -248,15 +248,15 @@ public Step boundedInvoiceStep(
 }
 ```
 
-`Invoice`/`NormalizedInvoice` là domain types của ứng dụng; reader/writer phải có transaction và restart semantics phù hợp. `TransientDataAccessException` là nhóm exception Spring JDBC; chỉ retry chúng khi database driver/dialect translate đúng lỗi mục tiêu. Trong job thật có thể cần `RetryListener`, `SkipListener` và step metrics để giải thích failures.
+`Invoice`/`NormalizedInvoice` are application domain types; readers/writers must have proper transaction and restart semantics. `TransientDataAccessException` is Spring JDBC's exception hierarchy; retry it only when your DB driver/dialect translates the target failures properly. Production jobs may also need `RetryListener`, `SkipListener`, and step metrics to explain failures.
 
-**Không coi `retryLimit(3)` là “mỗi HTTP call tối đa 3 lần trên toàn hệ thống”.** Nó thuộc **step fault-tolerance**, liên quan item/chunk retry state và có thể phối hợp rollback; số calls đến downstream còn chịu tác động bởi processor/writer implementation, HTTP client và broker deliveries. Kiểm số invocations ở lớp thấp nhất bằng integration test.
+**Do not interpret `retryLimit(3)` as "at most 3 HTTP calls across the whole system."** It belongs to **step fault-tolerance**, tied to item/chunk retry state and rollbacks; actual downstream calls also depend on processor/writer implementations, HTTP clients, and broker deliveries. Verify actual invocation counts at the lowest layer via integration tests.
 
-### 12.1. Chú ý `retryPolicy(...)` và `backOffPolicy(...)`
+### 12.1. Watch Out for `retryPolicy(...)` and `backOffPolicy(...)`
 
-Theo Javadoc `FaultTolerantStepBuilder` của Spring Batch 5.2, cấu hình `backOffPolicy` có điều kiện tương tác với `retryPolicy` tùy API; **không thêm custom `retryPolicy(...)` rồi mặc định policy backoff vẫn có hiệu lực**. Hãy viết test gây transient exception, ghi actual delays và kiểm builder configuration trên **đúng phiên bản**.
+Per Spring Batch 5.2 `FaultTolerantStepBuilder` Javadoc, configuring `backOffPolicy` interacts conditionally with `retryPolicy` depending on builder APIs; **never add a custom `retryPolicy(...)` and assume the backoff policy still applies automatically**. Write a test throwing transient exceptions, log actual delays, and verify the builder configuration on **your exact version**.
 
-## 13. Retry vô hạn trong processor còn nguy hiểm hơn lỗi step
+## 13. Infinite Retries Inside a Processor Are Even Worse Than Step Failure
 
 **Anti-pattern:**
 
@@ -266,25 +266,25 @@ public NormalizedInvoice process(Invoice invoice) {
         try {
             return partnerClient.normalize(invoice);
         } catch (RuntimeException ex) {
-            // Thậm chí không quay trở lại framework để rollback/fail step.
+            // Never even returns to the framework to roll back or fail the step.
         }
     }
 }
 ```
 
-Khi processor không bao giờ trả hoặc ném lỗi:
+When a processor never returns or throws:
 
-- Spring Batch không thể hoàn thành chunk hay ghi checkpoint.
-- `JobOperator.stop` có thể không được xử lý kịp nếu thread mắc kẹt trong loop.
-- Hàng loạt threads có thể giữ memory/connection lâu.
-- Metrics `StepExecution` có thể cho thấy `STARTED` nhưng không có progress.
-- Pod termination có thể giết process giữa side effect.
+- Spring Batch cannot finish the chunk or write a checkpoint.
+- `JobOperator.stop` may not take effect promptly if the thread is trapped in the loop.
+- Dozens of threads hold memory and connections indefinitely.
+- `StepExecution` metrics show `STARTED` with zero progress.
+- Pod termination can kill the process mid-side-effect.
 
-**Sửa:** để lỗi thoát khỏi processor sau **finite attempts/deadline**, hoặc chuyển sang durable deferred retry khi phù hợp; framework sau đó có thể đánh dấu `FAILED` hoặc thực hiện skip/quarantine theo policy nghiệp vụ.
+**Fix:** let errors propagate out of the processor after **finite attempts/deadline**, or hand off to durable deferred retries when appropriate; the framework can then mark `FAILED` or execute skip/quarantine per business policy.
 
-## 14. Spring Retry 2.x: `RetryTemplate` với attempts hữu hạn
+## 14. Spring Retry 2.x: `RetryTemplate` With Finite Attempts
 
-Ví dụ RetryTemplate cho **đúng loại HTTP upstream transient** đã được ứng dụng ánh xạ:
+Example `RetryTemplate` for **specific transient HTTP upstream errors** mapped by the application:
 
 ```java
 import java.util.Map;
@@ -303,7 +303,7 @@ public final class PartnerRetryPolicy {
                 Map.<Class<? extends Throwable>, Boolean>of(
                         TemporaryPartnerException.class, true),
                 true,  // traverse causes
-                false  // unlisted exceptions không mặc định retry
+                false  // unlisted exceptions are not retried by default
         ));
 
         ExponentialRandomBackOffPolicy backoff =
@@ -317,9 +317,9 @@ public final class PartnerRetryPolicy {
 }
 ```
 
-`TemporaryPartnerException` là exception ứng dụng tự định nghĩa; code mẫu chưa chứa client thật. `SimpleRetryPolicy` ở đây giới hạn **4 attempts bao gồm lần đầu**, tương ứng **tối đa 3 lần thử thêm** trong một `RetryTemplate.execute`. Không thay bản đồ exceptions bằng `Exception.class → true`.
+`TemporaryPartnerException` is an application-defined exception; the snippet omits the real client. Here `SimpleRetryPolicy` caps execution at **4 attempts including the initial call**, meaning **at most 3 retries** within one `RetryTemplate.execute`. Never replace the exception map with `Exception.class → true`.
 
-Sử dụng:
+Usage:
 
 ```java
 RetryTemplate template = PartnerRetryPolicy.build();
@@ -327,21 +327,21 @@ PartnerResult result = template.execute(context ->
         partnerClient.lookup(invoiceKey));
 ```
 
-**Quan trọng:** `RetryTemplate` bounded attempts **không tự đặt per-attempt network timeout, global rate limit, tổng thời gian retry của toàn JobInstance hoặc bảo đảm idempotency**. Client underlying phải có connect/read/request timeouts và policy rõ ràng cho replay.
+**Important:** bounded `RetryTemplate` attempts **do not automatically set per-attempt network timeouts, global rate limits, total `JobInstance` retry duration, or idempotency**. The underlying client must enforce connect/read/request timeouts and clear replay semantics.
 
-### 14.1. Mô hình backoff không giới hạn
+### 14.1. Unbounded Backoff Policies
 
 ```java
-// SAI: Một policy attempts vô hạn về mặt thiết kế.
-// Đừng dùng AlwaysRetryPolicy với production operation.
+// WRONG: An infinite-attempts policy by design.
+// Never use AlwaysRetryPolicy for production operations.
 // template.setRetryPolicy(new AlwaysRetryPolicy());
 ```
 
-Ngay cả `AlwaysRetryPolicy` kết hợp backoff 30 giây vẫn có thể không bao giờ chuyển operation sang trạng thái terminal. Backoff giảm tốc độ **nhưng không tạo điểm dừng**.
+Even `AlwaysRetryPolicy` paired with a 30-second backoff can keep an operation from ever reaching a terminal state. Backoff slows retries down—**it does not create a stopping point**.
 
-## 15. Attempts limit khác elapsed-time budget
+## 15. Attempt Limits Differ From Elapsed-Time Budgets
 
-Giả sử 4 attempts, mỗi HTTP call timeout 30 giây và delays lần lượt 1, 2, 4 giây:
+Suppose 4 attempts, each HTTP call timing out after 30 seconds, with delays of 1, 2, and 4 seconds:
 
 ```text
 Worst-case rough duration
@@ -349,57 +349,57 @@ Worst-case rough duration
   = 127 s
 ```
 
-`maxAttempts=4` không có nghĩa operation hoàn tất trong 4 giây. Phải thiết kế:
+`maxAttempts=4` does not mean the operation finishes in 4 seconds. You must design:
 
-| Rào chắn | Ví dụ thí nghiệm | Có tác dụng gì? |
+| Guardrail | Sample Experimental Value | What Does It Protect? |
 | --- | --- | --- |
-| Connect timeout | 1s | Không đợi kết nối mãi |
-| Per-call response timeout | 5s | Không treo khi server không trả |
-| Max attempts | 4 | Không thử vô hạn trong context |
-| Backoff max interval | 3s | Không sleep quá dài một khoảng |
-| Overall logical deadline | 30s | Không kéo dài quá SLA đã định |
-| Durable retry budget | Tổng 7 attempts qua các deliveries | Bound across crash/restart |
-| Retention/quarantine deadline | 24h theo business contract | Không giữ poison work vô thời hạn |
+| Connect timeout | 1s | Prevents waiting forever to connect |
+| Per-call response timeout | 5s | Prevents hanging when server stops replying |
+| Max attempts | 4 | Prevents infinite tries within context |
+| Backoff max interval | 3s | Prevents overly long single sleeps |
+| Overall logical deadline | 30s | Prevents exceeding defined SLA |
+| Durable retry budget | 7 total attempts across deliveries | Bounds retries across crashes/restarts |
+| Retention/quarantine deadline | 24h per business contract | Prevents retaining poison work indefinitely |
 
-Các giá trị chỉ là **mẫu giả định**. Deadline phải tương thích user-facing SLA, job completion window, broker message TTL, worker termination grace và khả năng downstream phục hồi. **Một timeout tính ở caller không bảo đảm operation nền đã dừng**: thread/HTTP call có thể vẫn chạy hoặc server đã commit sau khi client hết hạn.
+Values above are **hypothetical samples**. Deadlines must align with user-facing SLAs, job completion windows, broker message TTLs, worker termination grace periods, and downstream recovery capacity. **A caller-side timeout does not guarantee the background operation stopped**: the thread/HTTP call may still be running or the server may have committed after the client timed out.
 
-### 15.1. Tổng elapsed timeout nên kiểm ở đâu?
+### 15.1. Where Should Total Elapsed Timeout Be Checked?
 
-Với `Spring Retry TimeoutRetryPolicy`, có thể dùng composite retry policy để dừng theo **max attempts và timeout**; tuy nhiên cần integration test các semantics khi thời gian hết ngay giữa một attempt hoặc đang backoff. Một policy kiểm trước attempt kế tiếp **không tự ngắt** một socket read hoặc SQL statement đã chạy. Phải đặt **hard timeouts ở network/database client** và quyết định khi deadline hết thì fail/defer/quarantine ra sao.
+With Spring Retry's `TimeoutRetryPolicy`, you can use a composite retry policy to stop based on **max attempts and timeout**; however, integration-test what happens if time expires mid-attempt or during backoff. A policy checked before the next attempt **does not interrupt** an already running socket read or SQL statement. Enforce **hard timeouts at the network/database client** and define how to fail/defer/quarantine once the deadline expires.
 
-## 16. Exponential backoff và jitter không thay thế retry limit
+## 16. Exponential Backoff and Jitter Do Not Replace Retry Limits
 
-Với delay base `d₀`, multiplier `m` và cap `dmax`:
+With base delay `d₀`, multiplier `m`, and cap `dmax`:
 
 ```text
 deterministic delay(k) = min(dmax, d0 × m^k)
-k = 0,1,2,... cho các khoảng giữa attempts
+k = 0,1,2,... for intervals between attempts
 
 d0=250ms, m=2, cap=2000ms
 => 250ms, 500ms, 1000ms, 2000ms, 2000ms, ...
 ```
 
-Vì `dmax` hữu hạn, nếu retry tiếp tục vô hạn thì tổng thời gian vẫn vô hạn, và API vẫn bị gọi **mãi với chu kỳ khoảng `dmax`**. Nếu 1.000 workers cùng bắt đầu tại `t0`, deterministic schedule có thể tạo retry waves:
+Because `dmax` is finite, retrying forever still takes infinite total time and keeps hitting the API **forever roughly every `dmax`**. If 1,000 workers start together at `t0`, a deterministic schedule creates retry waves:
 
 ```text
-t0       1.000 failed calls
-t0+250ms ~1.000 retry calls
-t0+750ms ~1.000 retry calls
-t0+1.75s ~1.000 retry calls
+t0       1,000 failed calls
+t0+250ms ~1,000 retry calls
+t0+750ms ~1,000 retry calls
+t0+1.75s ~1,000 retry calls
 ```
 
-Jitter giúp phân tán thời điểm. Nhưng **`ExponentialRandomBackOffPolicy` của Spring Retry random hóa multiplier theo contract riêng**, không tự giống “full jitter” trong thuật toán khác. Test phân phối/bounds theo đúng policy, đừng hardcode một vector delays ngẫu nhiên vào unit test.
+Jitter spreads out retry timing. Note that **Spring Retry's `ExponentialRandomBackOffPolicy` randomizes the multiplier per its own contract**, which is not identical to "full jitter" in other algorithms. Test the distribution/bounds against the exact policy rather than hardcoding a random delay vector in unit tests.
 
-## 17. HTTP 429 và `Retry-After`: không retry trước khi server cho phép
+## 17. HTTP 429 and `Retry-After`: Do Not Retry Before the Server Allows
 
-HTTP `Retry-After` có thể là **delta-seconds** hoặc HTTP-date. Ví dụ:
+HTTP `Retry-After` can be **delta-seconds** or an HTTP-date. For example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 4
 ```
 
-Nếu client exponential backoff đề xuất 250ms nhưng upstream yêu cầu 4 giây, caller không nên gửi retry vào 250ms. Một policy có ý nghĩa:
+If client exponential backoff suggests 250ms while upstream asks for 4 seconds, the caller should not retry at 250ms. A sensible policy:
 
 ```text
 clientDelay = boundedBackoffWithJitter()
@@ -412,83 +412,83 @@ else:
     schedule next attempt with bounded concurrency
 ```
 
-Không thay `Retry-After: 3600` bằng delay 1 giây chỉ vì retry deadline ngắn hơn; nếu business không thể chờ, **dừng operation và giữ intent bền vững** để xử lý theo policy. Test invalid header, HTTP-date, clock skew, timeout và failover.
+Do not override `Retry-After: 3600` with a 1-second delay just because your retry deadline is shorter; if the business cannot wait, **stop the operation and persist intent durably** for policy-driven handling. Test invalid headers, HTTP-dates, clock skew, timeouts, and failovers.
 
-## 18. Tại sao ngủ trong worker thread có thể tạo nghẽn
+## 18. Why Sleeping Inside Worker Threads Causes Congestion
 
-Một `RetryTemplate` với blocking backoff thường chờ trên **thread thực hiện callback**. Nếu 32 chunk threads đều chờ 10 giây:
-
-```text
-32 active worker slots ngủ
-0 slot xử lý công việc mới trong thời điểm đó
-JDBC/HTTP resources có thể vẫn bị giữ tùy transaction scope
-Queue ready và oldest work age tăng
-CPU thấp nhưng throughput cũng thấp
-```
-
-Không kết luận “CPU còn rảnh, tăng worker gấp đôi”. Cần xem **thread state, transaction boundaries, JDBC pool pending, heap/chunk payload retention và committed throughput**. Nếu retry phải chờ phút/giờ, cân nhắc **durable delayed retry** tách khỏi active chunk threads, giữ owner/attempt/deadline/reconciliation.
-
-### 18.1. Coi `Thread.sleep` như giải pháp backpressure là sai
-
-`Thread.sleep(1000)` không thay thế rate limit, retry budget hoặc finite admission queue. Trong một `ItemProcessor` đang chạy trong transaction, nó có thể làm transaction kéo dài không cần thiết. Khi nhận interrupt, code phải tôn trọng shutdown/cancellation; không nuốt `InterruptedException` rồi tiếp tục loop vô hạn.
-
-## 19. Concurrency và retry phải dùng cùng resource budget
-
-Giả sử 10 worker Pods, mỗi Pod 8 active chunks và mỗi chunk retry 4 lần:
+A `RetryTemplate` with blocking backoff sleeps on **the thread executing the callback**. If 32 chunk threads all sleep for 10 seconds:
 
 ```text
-Concurrent logical operations danh nghĩa = 10 × 8 = 80
-Attempts tối đa nếu lỗi đồng loạt = 80 × 4 = 320
+32 active worker slots sleeping
+0 slots processing new work during that window
+JDBC/HTTP resources may remain held depending on transaction scope
+Ready queue and oldest work age climb
+CPU looks low while throughput is also low
 ```
 
-Đây là **số tổng attempts danh nghĩa qua các operations**, không phải 320 attempts chạy đồng thời nếu mỗi chunk dùng một thread. Nhưng nếu retries được enqueue dưới dạng async tasks độc lập, in-flight attempts có thể vượt worker concurrency nếu không có giới hạn rõ.
+Never conclude "CPU is idle, double the worker count." Inspect **thread states, transaction boundaries, Hikari/JDBC pool pending counts, heap/chunk payload retention, and committed throughput**. If retries must wait minutes or hours, consider **durable delayed retries** offloaded from active chunk threads, preserving owner, attempt count, deadline, and reconciliation.
 
-Nên có:
+### 18.1. Treating `Thread.sleep` as Backpressure Is Wrong
 
-- `maxPoolSize`/executor queue capacity hữu hạn.
-- JDBC/HTTP connection pools giới hạn và timeouts.
-- Broker consumer prefetch và manager pending request window hữu hạn.
-- Rate budget **toàn cụm**, không chỉ `Semaphore` trong từng JVM.
-- Retry amplification alert và per-logical-operation deadline.
-- Rejection/defer path giữ công việc bền vững, không âm thầm drop.
+`Thread.sleep(1000)` is not a substitute for rate limits, retry budgets, or finite admission queues. Inside a transactional `ItemProcessor`, it can needlessly stretch transaction lifetimes. On interrupt, code must respect shutdown/cancellation—never swallow `InterruptedException` and keep looping endlessly.
 
-Một `Semaphore(8)` trong mỗi JVM với 10 replicas cho phép tới 80 concurrent operations toàn cụm. Muốn shared quota, dùng distributed rate limiter hoặc phân bổ ngân sách per replica có thể kiểm chứng khi autoscale.
+## 19. Concurrency and Retries Must Share One Resource Budget
 
-## 20. Hết retry budget phải có outcome minh bạch
+Suppose 10 worker Pods, each running 8 active chunks, and each chunk retries 4 times:
 
-Khi transient attempts đã hết, có ít nhất bốn hành động hợp lệ tùy contract:
+```text
+Nominal concurrent logical operations = 10 × 8 = 80
+Max attempts if all fail simultaneously = 80 × 4 = 320
+```
 
-1. **Fail step/job** với lỗi rõ; `JobRepository` lưu trạng thái để operator điều tra/restart đúng.
-2. **Skip** item khi business đã cho phép mất/bỏ qua bản ghi đó, và lưu audit/`SkipListener` thích hợp.
-3. **Quarantine/DLQ** với payload/operation key, lý do và quyền replay có kiểm soát.
-4. **Defer** sang durable ledger/delayed message có deadline và attempts tiếp theo được quản lý.
+This is the **nominal total attempts across operations**, not 320 simultaneous attempts if each chunk uses one thread. However, if retries are enqueued as independent async tasks, in-flight attempts can exceed worker concurrency unless explicitly capped.
 
-Không phải lỗi nào cũng được skip. Một failed payment hoặc invoice phải có terminal business status/compensation/quarantine, **không** biến thành `COMPLETED` bằng cách bỏ qua exception. `RecoveryCallback` trong Spring Retry cũng không được trả một “success object” giả nếu upstream operation chưa thành công.
+Enforce:
 
-## 21. RabbitMQ: `NACK(requeue=true)` vô hạn là vòng lặp transport
+- Bounded `maxPoolSize` and executor queue capacity.
+- Bounded JDBC/HTTP connection pools and timeouts.
+- Bounded broker consumer prefetch and manager pending request windows.
+- **Cluster-wide** rate budgets, not just per-JVM `Semaphore`s.
+- Retry amplification alerts and per-logical-operation deadlines.
+- Rejection/deferral paths that preserve work durably instead of silently dropping it.
 
-Một consumer nhận message sai schema và ném exception; listener container có thể trả negative acknowledgement với requeue:
+A `Semaphore(8)` inside each JVM across 10 replicas allows up to 80 concurrent operations cluster-wide. To enforce a shared quota, use a distributed rate limiter or per-replica budgets recalculated safely on autoscale.
+
+## 20. Exhausting the Retry Budget Must Produce a Transparent Outcome
+
+Once transient attempts are exhausted, at least four valid actions exist depending on your contract:
+
+1. **Fail the step/job** with a clear error; `JobRepository` persists state for operator investigation and proper restart.
+2. **Skip** the item only when business rules permit dropping that record, with auditing and an appropriate `SkipListener`.
+3. **Quarantine/DLQ** with payload/operation key, reason, and controlled replay authorization.
+4. **Defer** to a durable ledger or delayed message with managed deadlines and future attempts.
+
+Not every error is skippable. A failed payment or invoice must receive a terminal business status, compensation, or quarantine—**never** turn into `COMPLETED` by ignoring exceptions. Nor may a Spring Retry `RecoveryCallback` return a fake "success object" when the upstream operation never succeeded.
+
+## 21. RabbitMQ: Infinite `NACK(requeue=true)` Is a Transport Loop
+
+A consumer receives a schema-invalid message and throws an exception; the listener container may return a negative acknowledgement with requeue:
 
 ```text
 Broker deliver #1 -> worker parse error -> NACK requeue
 Broker deliver #2 -> worker parse error -> NACK requeue
 Broker deliver #3 -> worker parse error -> NACK requeue
-... có thể lặp vô hạn
+... can loop infinitely
 ```
 
-Nếu message lỗi deterministic, lặp lại trên một hoặc nhiều consumers **không tạo ra thông tin mới**. Nó chiếm CPU/network/broker I/O và có thể đẩy work hợp lệ ra sau.
+If a message fails deterministically, repeating across one or more consumers **produces no new information**. It wastes CPU, network, and broker I/O, and can starve valid work behind it.
 
-**Chỉ đặt `defaultRequeueRejected=false` không có nghĩa work tự động được cứu.** Với RabbitMQ, reject/nack **không requeue** có thể chuyển sang **dead-letter exchange** khi đã cấu hình DLX/route đúng; nếu không có DLX phù hợp thì message có thể bị loại bỏ. Phải kiểm **bằng test** rằng payload đến DLQ và có owner xử lý.
+**Setting `defaultRequeueRejected=false` alone does not guarantee work is saved.** In RabbitMQ, rejecting/nacking **without requeue** routes to a **dead-letter exchange** only when DLX/routing is properly configured; without a valid DLX, messages may be dropped. Verify **by testing** that payloads land in the DLQ and have an assigned handler.
 
-### 21.1. Redelivery và retry count không tự đồng nhất
+### 21.1. Redelivery and Retry Count Are Not Automatically Equal
 
-RabbitMQ delivery tag thuộc **channel**, không phải một business operation counter. Message được redeliver sau consumer crash, manual requeue, queue policy hoặc connection close. `redelivered` flag cho biết broker đánh dấu delivery đó từng được giao trước, **không cho số attempts toàn tuyến**.
+RabbitMQ delivery tags are scoped to a **channel**, not a business operation counter. Messages are redelivered after consumer crashes, manual requeues, queue policies, or connection closures. The `redelivered` flag only tells you the broker believes the delivery was sent before—**not the total pipeline attempt count**.
 
-Header `x-death` thường ghi dấu các lần **dead-lettering** ở các broker policies/topologies phù hợp; **không phải counter tin cậy của mọi `basic.nack(requeue=true)`**. Muốn giới hạn logical operations xuyên deliveries và restarts, cần cơ chế attempt count bền vững hoặc broker delivery-limit policy có semantics đã kiểm.
+The `x-death` header records **dead-lettering** events under matching broker policies/topologies; it is **not a reliable counter for every `basic.nack(requeue=true)`**. To bound logical operations across deliveries and restarts, use a durable attempt counter or a broker delivery-limit policy with verified semantics.
 
-## 22. Spring AMQP: retry finite rồi reject có kiểm soát
+## 22. Spring AMQP: Finite Retries Followed by Controlled Rejection
 
-Một ý tưởng cấu hình container advice cho listener, **minh họa ở cấp transport**, không phải toàn bộ Spring Batch topology:
+An illustrative container advice setup for a listener—**shown at the transport level**, not a complete Spring Batch topology:
 
 ```java
 import org.aopalliance.aop.Advice;
@@ -506,60 +506,60 @@ Advice boundedAmqpRetryAdvice() {
 }
 ```
 
-**Cần gắn advice này vào đúng listener container factory** trong ứng dụng, với queue/DLX/ACK mode đã được thiết kế. Snippet đơn lẻ không khiến mọi Rabbit listener có retry hữu hạn. `RetryInterceptorBuilder` là client-side retry quanh listener invocation; **nó không giới hạn tổng broker deliveries sau crash/reconnect hoặc manual requeue ở tầng khác**.
+**Attach this advice to the right listener container factory** in your application, paired with a properly designed queue, DLX, and ACK mode. A standalone bean snippet does not give all Rabbit listeners bounded retries. `RetryInterceptorBuilder` performs client-side retries around the listener invocation; **it does not limit total broker deliveries across crashes/reconnects or manual requeues elsewhere**.
 
-Hành vi cuối:
+Resulting flow:
 
-1. Lỗi listener được phân loại, retry interceptor thử tối đa số lần cấu hình cho một delivery context.
-2. Khi attempts hết, recoverer làm listener trả kết quả lỗi mang semantics **reject, do not requeue**.
-3. Broker quyết định dead-letter/drop theo **queue DLX policy** đang áp dụng.
-4. Ops kiểm DLQ/operation ledger và đối soát work chưa hoàn thành.
+1. Listener errors are classified, and the retry interceptor tries up to the configured max attempts per delivery context.
+2. Once attempts exhaust, the recoverer fails the listener with **reject, do not requeue** semantics.
+3. The broker dead-letters or drops the message per the active **queue DLX policy**.
+4. Ops inspects the DLQ/operation ledger and reconciles unfinished work.
 
-**Không đưa mọi exception vào retry interceptor** rồi để HTTP 400/invalid schema ngủ hàng chục giây. Có thể cần `BinaryExceptionClassifier`, listener error handler, fatal exception strategy và policy riêng để phân loại deterministic failures; test với converter/deserialization failures phát sinh **trước khi** listener body chạy.
+**Do not feed every exception into the retry interceptor** and let HTTP 400 or invalid schemas sleep for tens of seconds. You may need `BinaryExceptionClassifier`, a listener error handler, a fatal exception strategy, and separate rules for deterministic failures; test converter/deserialization failures occurring **before** the listener body runs.
 
-## 23. Kiến trúc DLQ và delayed retry cần phân biệt
+## 23. Distinguish DLQ From Delayed Retry Architectures
 
 ```mermaid
 flowchart TD
     Q["Main queue"] --> W["Worker"]
     W -->|success + committed| ACK["ACK"]
-    W -->|transient, attempts & deadline còn| S["Durable delayed retry"]
-    S -->|schedule theo nextAttemptAt| Q
+    W -->|transient, attempts & deadline left| S["Durable delayed retry"]
+    S -->|schedule by nextAttemptAt| Q
     W -->|permanent / exhausted| DLQ["Quarantine / DLQ"]
     DLQ --> OPS["Review / repair / controlled replay"]
 ```
 
-**DLQ** giữ message chưa xử lý được; **delayed retry queue** dùng để đợi một khoảng thời gian trước lần thử hợp lệ. Trộn hai khái niệm có thể tạo vòng lặp TTL/DLX:
+A **DLQ** holds unprocessable messages; a **delayed retry queue** waits an interval before the next valid attempt. Mixing the two can create a TTL/DLX loop:
 
 ```text
 main -> retry queue (TTL) -> main -> retry queue (TTL) -> ...
 ```
 
-Nếu không có attempts/deadline được kiểm tra ở **nguồn sự thật bền vững**, sơ đồ trên vẫn retry vô hạn, chỉ chậm hơn. Retention, retry queue TTL, DLX routing và publisher confirms cần được kiểm cùng với `JobRepository`.
+Without attempts and deadlines checked against a **durable source of truth**, that loop still retries forever—only slower. Retention, retry queue TTLs, DLX routing, and publisher confirms must be verified alongside `JobRepository`.
 
-### 23.1. Không ACK original trước khi bảo đảm durable handoff
+### 23.1. Never ACK the Original Before Securing a Durable Handoff
 
-Worker nhận message thất bại tạm thời và muốn schedule delayed retry. Nếu nó **ACK original** rồi fail trước khi ghi retry intent bền vững, business work có thể mất. Các lựa chọn phụ thuộc topology:
+A worker encounters a transient error and wants to schedule a delayed retry. If it **ACKs the original** and crashes before durably persisting the retry intent, business work can be lost. Options depend on topology:
 
-- Broker dead-letter routing atomic theo broker semantics và queue policy đã xác minh.
-- Publish delayed retry với **publisher confirms**, sau đó ACK original theo protocol đã thiết kế.
-- Transactional outbox/ledger nếu business database là source of truth, kèm dispatcher/reconciler.
+- Atomic broker dead-letter routing per verified broker semantics and queue policies.
+- Publish the delayed retry with **publisher confirms**, then ACK the original per protocol design.
+- Transactional outbox/ledger when the business database is the source of truth, paired with a dispatcher/reconciler.
 
-Không có phép thuật atomic transaction mặc định giữa RabbitMQ, PostgreSQL, JobRepository và external API. **Đối soát và idempotency** là bắt buộc khi không có một transaction manager chung bảo vệ mọi side effect.
+There is no magic default distributed atomic transaction spanning RabbitMQ, PostgreSQL, `JobRepository`, and external APIs. **Reconciliation and idempotency** are mandatory whenever no single transaction manager covers every side effect.
 
-## 24. Broker delivery-limit có thể hỗ trợ, nhưng không thay business budget
+## 24. Broker Delivery Limits Help, But Do Not Replace Business Budgets
 
-Một số loại queues như **RabbitMQ quorum queues** hỗ trợ delivery limit/poison message handling theo phiên bản và policies. Cần kiểm:
+Some queue types such as **RabbitMQ quorum queues** support delivery limits and poison-message handling depending on version and policies. Check:
 
-- Queue type/classic hay quorum.
-- Broker version và delivery-limit semantics hiện hành.
-- Điều gì xảy ra khi limit đạt: dead-letter/drop tùy DLX.
-- Policy có được áp đúng queue và không vô tình đổi durability/topology không.
-- Sau broker restart/queue migration, counter/delivery count có semantics nào.
+- Queue type: classic vs. quorum.
+- Broker version and current delivery-limit semantics.
+- What happens at the limit: dead-letter vs. drop depending on DLX.
+- Whether the policy applies to the target queue without accidentally altering durability/topology.
+- Counter/delivery-count semantics across broker restarts or queue migrations.
 
-Ngay cả khi broker giới hạn 5 deliveries, mỗi delivery có thể chứa **4 Spring Retry attempts × 3 HTTP SDK attempts**. Một logical operation có thể tạo tới **60 network calls trong worst-case nested model**. Do đó broker limit chỉ chặn **một tầng**.
+Even if the broker caps deliveries at 5, each delivery could execute **4 Spring Retry attempts × 3 HTTP SDK attempts**. One logical operation could still generate **60 network calls in the worst-case nested model**. Thus a broker limit only caps **one layer**.
 
-## 25. Remote chunking: retry ba tầng mà manager không nhìn thấy
+## 25. Remote Chunking: Three-Layer Retries Invisible to the Manager
 
 ```mermaid
 sequenceDiagram
@@ -571,56 +571,56 @@ sequenceDiagram
     Q->>W: Delivery #1
     W->>DB: Write/commit
     DB-->>W: Commit success
-    Note over W: Crash trước ACK hoặc ChunkResponse
-    Q->>W: Delivery #2 tới worker khác
+    Note over W: Crashes before ACK or ChunkResponse
+    Q->>W: Delivery #2 to another worker
     W->>DB: Re-execution same business items
     W->>Q: ChunkResponse
     Q-->>M: Reply
 ```
 
-Nếu writer không idempotent, một chunk đã **commit nghiệp vụ** có thể bị thực thi lại vì mất ACK/reply. Retry vô hạn càng làm tần suất duplicate opportunities tăng.
+If the writer is not idempotent, a chunk that already **committed business work** can re-execute because an ACK or reply was lost. Unbounded retries multiply these duplication opportunities.
 
-Trong Spring Batch Integration remote chunking:
+In Spring Batch Integration remote chunking:
 
-- Manager đọc/gom items thành `ChunkRequest`; worker xử lý `ChunkRequest` và phản hồi `ChunkResponse`.
-- Manager có pending request/reply tracking và timeout behavior; **timeout không có nghĩa worker đã chết hoặc DB chưa commit**.
-- `RemoteChunkingManagerStepBuilder.throttleLimit` (ở phiên bản hỗ trợ) giới hạn **pending requests**, không phải global retries hay broker backlog.
-- Khi worker phát lỗi/manager restart, phải theo dõi **chunk identity, operation keys, reply correlation, late/duplicate responses** và JobRepository metadata.
+- The manager reads and batches items into `ChunkRequest`s; workers process `ChunkRequest`s and send back `ChunkResponse`s.
+- The manager tracks pending requests/replies and timeouts; **a timeout does not mean the worker died or the DB did not commit**.
+- `RemoteChunkingManagerStepBuilder.throttleLimit` (in versions supporting it) limits **pending requests**, not global retries or broker backlog.
+- Across worker errors or manager restarts, track **chunk identity, operation keys, reply correlation, late/duplicate responses**, and `JobRepository` metadata.
 
-**Đừng cài `while(true)` trong manager để republish pending chunks liên tục.** Manager có thể đang chờ reply của worker đã commit và broker/network mới bị chậm; republish mù làm duplicate business effects.
+**Never put a `while(true)` loop in the manager to endlessly republish pending chunks.** The manager may simply be waiting on a reply from a worker that already committed while the broker/network is slow; blind republishing duplicates business effects.
 
-## 26. Remote partitioning: reassign không phải retry item đơn giản
+## 26. Remote Partitioning: Reassignment Is Not Simple Item Retry
 
-Một `StepExecutionRequest` thường yêu cầu worker chạy **một partition**, có `ExecutionContext`/step name/ID gắn với shared `JobRepository`. Nếu worker mất kết nối:
+A `StepExecutionRequest` typically tells a worker to execute **one partition**, with its `ExecutionContext`/step name/ID tied to the shared `JobRepository`. If a worker loses connectivity:
 
-1. Manager thấy partition chưa hoàn tất.
-2. Worker cũ có thể **vẫn đang ghi DB**, chỉ mất reply channel.
-3. JobRepository có thể còn `STARTED` hoặc checkpoint chỉ phản ánh chunk gần nhất.
-4. Worker khác được giao lại partition quá sớm có thể **xử lý chồng**.
+1. The manager sees the partition has not finished.
+2. The old worker may **still be writing to the DB**, having only lost its reply channel.
+3. `JobRepository` may still show `STARTED` or checkpoints reflecting only the most recent chunk.
+4. Reassigning the partition to another worker too early can cause **overlapping processing**.
 
-Đây không phải vấn đề “thêm `retryLimit=10`” là giải quyết. Cần:
+This is not fixed by "adding `retryLimit=10`." You need:
 
-- Xác minh liveness và owner cũ đã ngừng hoặc bị **fenced**.
-- Kiểm child `StepExecution`, `ExecutionContext` và `BatchStatus`.
-- Dùng stable partition names/ranges và immutable input snapshot.
-- Đối soát committed outcomes và business idempotency.
-- Restart đúng `JobInstance` khi state hợp lệ, không tạo bản sao mới vì muốn “thử lại”.
+- Liveness verification ensuring the old owner stopped or has been **fenced**.
+- Inspection of child `StepExecution`, `ExecutionContext`, and `BatchStatus`.
+- Stable partition names/ranges and an immutable input snapshot.
+- Reconciliation of committed outcomes and business idempotency.
+- Restarting the proper `JobInstance` when state is valid, rather than creating a new instance to "try again."
 
-**Không tự cập nhật `BATCH_STEP_EXECUTION.STATUS` hay `BATCH_JOB_EXECUTION.STATUS` bằng SQL để ép `FAILED` rồi gọi restart** khi chưa biết worker cũ còn sống và transaction đang diễn ra.
+**Never update `BATCH_STEP_EXECUTION.STATUS` or `BATCH_JOB_EXECUTION.STATUS` via raw SQL to force `FAILED` and restart** without knowing whether the old worker is still alive with open transactions.
 
-## 27. Multi-threaded step và parallel steps: retries cộng dồn theo pool
+## 27. Multi-Threaded Steps and Parallel Steps: Retries Compound Per Pool
 
-Trong một Pod với `ThreadPoolTaskExecutor`:
+Inside a single Pod with `ThreadPoolTaskExecutor`:
 
 ```text
 maxPoolSize = 16
 queueCapacity = 200
 retry backoff = 10s
-16 active chunk threads đều sleep
-=> queued tasks tăng, throughput committed gần 0
+16 active chunk threads all sleeping
+=> queued tasks climb, committed throughput near 0
 ```
 
-Một bounded executor:
+A bounded executor:
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -638,13 +638,13 @@ public ThreadPoolTaskExecutor batchExecutor() {
 }
 ```
 
-Giới hạn queue không tự bảo đảm business items được lưu. Nếu submit bị `TaskRejectedException`, phải **để step fail/restart theo semantics đúng** hoặc giữ work intent trong durable source, không catch rồi bỏ task.
+Bounding a queue does not by itself save business items. If submission throws `TaskRejectedException`, **let the step fail/restart cleanly per semantics** or keep work intent in a durable source—never catch and discard tasks.
 
-**Spring Batch `StepExecution` có thể được chia sẻ bởi nhiều chunk threads** trong một multi-threaded step; `@StepScope` không tự tạo reader instance riêng per thread. Reader/writer stateful và mutable retry counters cần thread-safety test. Với parallel steps, mỗi step có retry policy riêng nhưng **cùng cạnh tranh DB/API quotas** — đừng chỉ xem số retries của một step.
+**A Spring Batch `StepExecution` can be shared across multiple chunk threads** in a multi-threaded step; `@StepScope` does not create per-thread reader instances. Stateful readers/writers and mutable retry counters require thread-safety tests. With parallel steps, each step has its own retry policy yet **competes for the same DB/API quotas**—never inspect one step's retry count in isolation.
 
-## 28. Đổi retry thành delayed work nhưng vẫn không được vô hạn
+## 28. Convert Long Retries Into Delayed Work—Still Bounded
 
-Một giải pháp cho retry dài là **hoàn trả worker slot**, lưu `nextAttemptAt` trong durable ledger:
+One solution for long retries is **releasing the worker slot** and persisting `nextAttemptAt` in a durable ledger:
 
 ```text
 logical operation X created at T0
@@ -654,20 +654,20 @@ attempt 3 fails: wait until T0+35s
 deadline expires: QUARANTINED/FAILED with evidence
 ```
 
-Ưu điểm: worker không phải ngủ nhiều phút, queue/pool có thể xử lý work khác. Nhưng cần một state machine **có upper bound** cho:
+Advantage: workers do not sleep for minutes, freeing queues and pools for healthy work. Still, you need a **bounded** state machine tracking:
 
-- `attemptCount` xuyên deliveries/restarts.
-- `firstSeenAt` và business deadline bất biến.
-- `nextAttemptAt`, retry reason và error classification.
-- Owner/lease/fencing để tránh hai workers claim đồng thời.
-- `SUCCEEDED`/`FAILED`/`QUARANTINED` outcome rõ ràng.
-- Replay tool yêu cầu operator/approval, không tự động reset attempts về 0.
+- `attemptCount` across deliveries and restarts.
+- `firstSeenAt` and an immutable business deadline.
+- `nextAttemptAt`, retry reason, and error classification.
+- Owner/lease/fencing to prevent two workers from claiming concurrently.
+- Clear `SUCCEEDED`/`FAILED`/`QUARANTINED` outcomes.
+- A replay tool requiring operator approval rather than silently resetting attempts to 0.
 
-Một delayed-retry queue **vô hạn** chỉ đổi hình thức anti-pattern: từ “thử liên tục trong RAM” sang “thử vĩnh viễn trong broker/storage”.
+An **unbounded** delayed-retry queue only changes the shape of the anti-pattern: from "retrying forever in RAM" to "retrying forever in a broker or database."
 
-## 29. Một work ledger PostgreSQL minh họa
+## 29. An Illustrative PostgreSQL Work Ledger
 
-Đây là **custom application-level ledger** cho những logical operations độc lập. Nó **không thay thế `JobRepository`** và không được tự gắn vào partition recovery của Spring Batch mà không thiết kế integration/chunk checkpoint đầy đủ.
+This is a **custom application-level ledger** for independent logical operations. It **does not replace `JobRepository`** and must not be wired directly into Spring Batch partition recovery without full integration/chunk checkpoint design.
 
 ```sql
 CREATE TABLE batch_operation_retry (
@@ -698,11 +698,11 @@ CREATE INDEX batch_retry_ready_idx
     ON batch_operation_retry(state, next_attempt_at);
 ```
 
-Khóa `operation_key` phải ổn định xuyên HTTP attempts, broker redelivery và job restart. `attempts` đếm **theo hợp đồng nghiệp vụ đã định** (ví dụ số lần bắt đầu xử lý logical operation), không tự bằng số low-level network calls; nếu SDK retry ẩn thì cần thêm metrics sâu hơn.
+The `operation_key` must remain stable across HTTP attempts, broker redeliveries, and job restarts. `attempts` counts **per the agreed business contract** (e.g., how many times processing a logical operation began), not automatically low-level network calls; if an SDK retries silently underneath, deeper metrics are required.
 
-### 29.1. Chỉ claim khi còn budget
+### 29.1. Claim Only While Budget Remains
 
-Mẫu claim PostgreSQL `FOR UPDATE SKIP LOCKED` cho manager/worker custom:
+PostgreSQL `FOR UPDATE SKIP LOCKED` claim pattern for a custom manager/worker:
 
 ```sql
 WITH candidates AS (
@@ -728,30 +728,30 @@ RETURNING op.operation_key, op.attempts, op.max_attempts,
           op.generation, op.deadline_at, op.lease_until;
 ```
 
-Đặt `claimLimit` theo **worker capacity thật**, ví dụ không quá free permits. Claim transaction phải ngắn; không giữ `FOR UPDATE` lock khi gọi HTTP nhiều phút. Query này **chưa gồm** lease renewal/expiry recovery, failed/unknown reconciliation, terminalization khi deadline qua, transactional outbox hay fencing tại điểm business write. **Không copy nguyên fragment và cho là có hệ thống exactly-once hoàn chỉnh**.
+Set `claimLimit` based on **real worker capacity**, e.g., no more than available permits. Keep the claim transaction short; never hold `FOR UPDATE` locks across multi-minute HTTP calls. This query **does not yet include** lease renewal/expiry recovery, failed/unknown reconciliation, deadline terminalization, transactional outbox, or fencing at the business write point. **Do not copy this fragment as-is and assume you have a complete exactly-once system.**
 
-## 30. Lease và fencing: giới hạn retry không đủ để tránh ghi trùng
+## 30. Leases and Fencing: Retry Limits Alone Do Not Prevent Duplicate Writes
 
-Giả sử worker A đã claim `operationKey=X, generation=7` nhưng bị network pause. Lease hết, worker B claim generation 8. A tỉnh lại và gửi external effect, B cũng gửi:
+Suppose worker A claims `operationKey=X, generation=7` and hits a network pause. Its lease expires, and worker B claims generation 8. A wakes up and sends the external side effect, and B sends it too:
 
 ```text
 T0  A claims X, generation 7
-T1  A mất kết nối broker/DB
-T2  lease A expired
+T1  A loses broker/DB connectivity
+T2  A's lease expires
 T3  B claims X, generation 8
-T4  A và B đều có thể cố commit X
+T4  Both A and B may try to commit X
 ```
 
-Với DB target cùng hệ thống, có thể dùng **fencing token/generation check** trong transaction và unique business operation key để chỉ owner hợp lệ commit. Nhưng một external API không hỗ trợ fencing/idempotency sẽ không được bảo vệ chỉ bằng local ledger. Phải thiết kế **downstream idempotency key** và outcome query/compensation.
+When targeting a DB in the same system, you can enforce a **fencing token/generation check** inside the transaction plus a unique business operation key so only the valid owner commits. However, an external API without fencing/idempotency support is not protected by a local ledger alone. You must design a **downstream idempotency key** and outcome query/compensation.
 
-Không retry tự động ngay khi lease hết nếu không biết external operation cũ đã hoàn tất; đưa state sang `UNKNOWN`, reconcile trước hoặc dùng idempotent replay. **Timeout là tín hiệu cần kiểm tra, không phải xác nhận chưa có side effect.**
+Never auto-retry immediately on lease expiry without knowing whether the previous external call finished; transition to `UNKNOWN`, reconcile first, or use idempotent replay. **A timeout is a signal to inspect, not proof that no side effect happened.**
 
-## 31. Terminalization: một operation hết budget phải được đánh dấu
+## 31. Terminalization: Exhausted Operations Must Be Explicitly Marked
 
-Nếu chỉ query `WHERE attempts < max_attempts`, operations hết attempts **không còn được claim** nhưng vẫn nằm ở `PENDING`. Đây là một loại **silent stuck work**: job có thể không tiến triển mà queue đã cạn. Cần một bước chuyển trạng thái có audit:
+If queries only check `WHERE attempts < max_attempts`, exhausted operations are **never claimed again** yet remain in `PENDING`. This is a form of **silent stuck work**: the job stops progressing even though the queue appears empty. You need an audited state transition:
 
 ```sql
--- Ví dụ dành cho work ledger custom, chạy định kỳ với ownership phù hợp.
+-- Example for a custom work ledger, run periodically with proper ownership.
 UPDATE batch_operation_retry
 SET state = 'QUARANTINED',
     last_error_code = COALESCE(
@@ -763,21 +763,21 @@ RETURNING operation_key, attempts, max_attempts,
           deadline_at, last_error_code;
 ```
 
-**Chú ý:** Query không xử lý `CLAIMED`/`UNKNOWN` vì chúng có owner hoặc ambiguous outcome, cần reconcile/lease process riêng. Khi deadline hết mà một external operation **đã commit nhưng reply mất**, tự gán `FAILED` rồi chạy compensation có thể sai. Thông tin đầu vào cho terminalization phải bao gồm **business outcome** và trạng thái ownership, không chỉ age.
+**Note:** This query excludes `CLAIMED`/`UNKNOWN` because they either have an owner or an ambiguous outcome, requiring dedicated lease/reconciliation handling. If a deadline expires after an external operation **committed while its reply was lost**, blindly marking `FAILED` and triggering compensation can be wrong. Inputs to terminalization must include **business outcome** and ownership state, not just age.
 
-Hãy lưu:
+Persist:
 
-- `lastErrorCategory` và lần nhận lỗi.
-- Số attempts cùng lý do terminal.
-- `operationKey` và input snapshot/schema version.
-- Ai/tác nhân nào cho phép replay sau quarantine.
-- Lần đối soát cuối cùng với downstream/broker.
+- `lastErrorCategory` and error timestamp.
+- Attempt count and terminalization reason.
+- `operationKey` and input snapshot/schema version.
+- Who/what authorized replay after quarantine.
+- Timestamp of the last reconciliation with downstream/broker.
 
-Không tự động reset `attempts=0` mỗi đêm để “cứu việc” khi chưa có quyết định vận hành; reset kiểu đó chỉ tạo **retry vô hạn theo chu kỳ ngày**.
+Never automatically reset `attempts=0` every night to "save stalled work" without an operational decision; resetting like that just creates **infinite retries on a daily cycle**.
 
-## 32. Idempotent output là điều kiện để retry và restart
+## 32. Idempotent Output Is a Prerequisite for Retries and Restarts
 
-Với biến đổi invoice deterministic trong **một database transaction**, ràng buộc unique key là lớp bảo vệ cơ bản:
+For deterministic invoice normalization inside **a single database transaction**, a unique key constraint is the foundational safeguard:
 
 ```sql
 CREATE TABLE normalized_invoice (
@@ -787,7 +787,7 @@ CREATE TABLE normalized_invoice (
     PRIMARY KEY (snapshot_id, invoice_id)
 );
 
--- Nếu cùng input/snapshot tạo cùng output, retry có thể upsert.
+-- If the same input/snapshot produces identical output, retries can upsert.
 INSERT INTO normalized_invoice (
     snapshot_id, invoice_id, normalized_amount)
 VALUES (:snapshotId, :invoiceId, :amount)
@@ -796,70 +796,70 @@ DO UPDATE SET normalized_amount =
     EXCLUDED.normalized_amount;
 ```
 
-Điều kiện:
+Prerequisites:
 
-1. `snapshotId`/`invoiceId` là identity ổn định xuyên attempts.
-2. Transformation deterministic đối với cùng snapshot.
-3. Cùng một dữ liệu không kích hoạt trigger/audit/external effects không idempotent.
-4. Transaction manager của writer thực sự bao quát SQL này.
-5. `JobRepository`/reader checkpoint và business DB dual-write window đã được đánh giá.
+1. `snapshotId`/`invoiceId` is a stable identity across attempts.
+2. Transformation is deterministic for a given snapshot.
+3. Re-writing identical data does not fire non-idempotent triggers, audits, or external effects.
+4. The writer's transaction manager actually wraps this SQL.
+5. The dual-write window between `JobRepository`/reader checkpoints and the business DB has been evaluated.
 
-**Upsert không phù hợp mọi nghiệp vụ**: với `balance = balance + amount`, cập nhật lần thứ hai sẽ cộng tiền lần nữa. Với payment API hoặc gửi email, phải dùng operation ledger, conditional transitions hoặc idempotency key ở downstream, có audit và reconciliation.
+**Upsert does not fit every domain**: for `balance = balance + amount`, a second update adds the money again. For payment APIs or sending emails, use an operation ledger, conditional state transitions, or downstream idempotency keys with auditing and reconciliation.
 
-### 32.1. Idempotency không làm retry vô hạn trở thành tốt
+### 32.1. Idempotency Does Not Make Infinite Retries Acceptable
 
-Ngay cả khi duplicate side effects được chặn, một retry loop mãi mãi vẫn giữ queue/threads/DB connections và không có terminal SLA. **Idempotency là lớp bảo vệ tính đúng, không phải lời cho phép retry không giới hạn**.
+Even when duplicate side effects are blocked, an endless retry loop still pins queues, threads, and DB connections and has no terminal SLA. **Idempotency protects correctness—it is not permission to retry forever.**
 
-## 33. Fail, skip và quarantine trong Spring Batch không tương đương
+## 33. Fail, Skip, and Quarantine Are Not Equivalent in Spring Batch
 
-Một Spring Batch `Step` có thể kết thúc:
+A Spring Batch `Step` can end as:
 
-| Kết quả | Khi nào hợp lý? | Điều không được giả định |
+| Outcome | When Is It Valid? | What Must Never Be Assumed |
 | --- | --- | --- |
-| `COMPLETED` | Tất cả work hợp lệ được xử lý theo contract; skips có audit nếu được chấp nhận | External effects tự exactly-once |
-| `FAILED` | Lỗi không thể xử lý theo budget, cần điều tra/restart | Input mất vĩnh viễn |
-| `STOPPED` | Operator dừng để giữ trạng thái có thể restart hợp lệ | Những external operations đang chạy đều dừng ngay |
-| Skipped item | Business cho phép bỏ item cụ thể, có report | Bất kỳ payment/transaction nào cũng được skip |
-| DLQ/quarantine | Work không xử lý được ngay, có owner/replay plan | Job được phép báo completed khi business vẫn thiếu |
+| `COMPLETED` | All valid work processed per contract; any skips are audited and approved | External effects are automatically exactly-once |
+| `FAILED` | Error unrecoverable within budget; needs investigation/restart | Input is permanently lost |
+| `STOPPED` | Operator halted job cleanly to preserve restartable state | In-flight external operations all stopped instantly |
+| Skipped item | Business permits dropping specific invalid records, with reporting | Any payment/transaction can safely be skipped |
+| DLQ/quarantine | Work cannot complete right now; has owner and replay plan | Job may report completed while business work is still missing |
 
-**Không dùng `skip(Exception.class).skipLimit(Integer.MAX_VALUE)` như cách giấu lỗi retry quá nhiều.** Nếu business không cho phép bỏ mất một invoice, phải fail hoặc quản lý item ở quarantine với SLA, không tăng skip limit cho đẹp biểu đồ.
+**Never use `skip(Exception.class).skipLimit(Integer.MAX_VALUE)` to hide excessive retry failures.** If the business cannot afford to drop an invoice, fail the job or manage the item in quarantine under an SLA—do not raise skip limits just to keep dashboards green.
 
-Một lựa chọn Spring Batch có skip được **phê duyệt cho dữ liệu validation**, không phải external side effects:
+A valid Spring Batch skip rule **approved for data validation**, not external side effects:
 
 ```java
-// Minh họa trong chuỗi faultTolerant() của StepBuilder:
+// Illustrative inside StepBuilder's faultTolerant() chain:
 .skip(InvalidInvoiceException.class)
 .skipLimit(20)
 ```
 
-`InvalidInvoiceException` do ứng dụng định nghĩa. Những exceptions khác vẫn phải fail hoặc đi theo retry policies riêng. Với giao dịch tiền, **đừng chuyển HTTP timeout vào danh sách skip** mà không đối soát downstream đã áp dụng effect hay chưa.
+`InvalidInvoiceException` is application-defined. Other exceptions must still fail or follow separate retry policies. For financial transactions, **never put HTTP timeouts in the skip list** without reconciling whether downstream already applied the effect.
 
-## 34. Job restart phải dùng đúng `JobInstance`
+## 34. Job Restarts Must Target the Exact `JobInstance`
 
-Một job launch bị lỗi tạo `JobExecution` status `FAILED`. Nếu operator muốn **restart** cùng logical input, phải kiểm:
+A failed launch creates a `JobExecution` with status `FAILED`. If an operator wants to **restart** the same logical input, verify:
 
-- Identifying `JobParameters` gốc, không sinh timestamp mới trong tập identifying parameters chỉ để tạo run khác.
-- `JobRepository`/`ExecutionContext` còn hợp lệ và job restartable.
-- Input snapshot, partition plan và step names không đổi ngoài migration đã test.
-- Worker cũ/manager cũ không còn quyền ghi hoặc đã được fencing.
-- Outputs trước crash được bảo vệ bằng idempotency/reconciliation.
+- Original identifying `JobParameters` are preserved—never inject a fresh timestamp into identifying parameters just to force another run.
+- `JobRepository`/`ExecutionContext` are intact and the job is restartable.
+- Input snapshot, partition plan, and step names have not changed outside tested migrations.
+- Old workers/managers can no longer write or have been fenced.
+- Pre-crash outputs are protected by idempotency and reconciliation.
 
-**Anti-pattern scheduler:**
+**Scheduler anti-pattern:**
 
 ```text
 every 1 minute:
     if no COMPLETED job:
         launch job with runId=now()
 
-=> tạo JobInstance mới liên tục cho cùng business snapshot
-=> không phải restart; có thể reprocess toàn bộ input từ đầu
+=> continuously creates new JobInstances for the same business snapshot
+=> not a restart; can reprocess the entire input from scratch
 ```
 
-**Cách sửa:** dùng `JobExplorer`/`JobOperator` để điều tra đúng instance/execution theo workflow được hỗ trợ; chỉ restart sau khi xác minh status, checkpoint, liveness và side effects. Dùng một scheduler controller có idempotent launch key/snapshot guard, không cho nhiều scheduler replicas cùng launch một input.
+**Fix:** use `JobExplorer`/`JobOperator` to inspect the exact instance/execution via supported workflows; restart only after checking status, checkpoints, liveness, and side effects. Use a single scheduler controller with idempotent launch keys/snapshot guards so multiple scheduler replicas never launch the same input simultaneously.
 
-## 35. Các yếu tố thời gian trong hệ phân tán
+## 35. Time Considerations in Distributed Systems
 
-Giới hạn theo `System.currentTimeMillis()` giữa producer và worker có thể bị ảnh hưởng bởi **clock skew**. Một timestamp `createdAt` từ producer nhanh 30 giây có thể khiến worker tính age âm:
+Limits based on `System.currentTimeMillis()` between producer and worker are vulnerable to **clock skew**. A `createdAt` timestamp from a producer running 30 seconds fast makes a worker compute a negative age:
 
 ```text
 producerTime = 12:00:30
@@ -867,57 +867,57 @@ workerTime   = 12:00:01
 calculated age = -29 seconds
 ```
 
-Đừng âm thầm clamp age về 0 rồi retry tiếp. Với deadline bền vững:
+Never silently clamp negative age to 0 and keep retrying. For durable deadlines:
 
-- Đồng bộ clocks (NTP/chrony), theo dõi offset/skew.
-- Dùng `clock_timestamp()` của database cho state transitions nếu ledger dựa trên DB clock.
-- Dùng `System.nanoTime()` cho elapsed duration **trong cùng process**.
-- Không lấy monotonic nanosecond clock từ hai JVM khác nhau để so trực tiếp.
-- Test clock jumps/NTP corrections trong policy unit tests.
+- Synchronize clocks (NTP/chrony) and monitor offset/skew.
+- Use the database's `clock_timestamp()` for state transitions when the ledger relies on DB time.
+- Use `System.nanoTime()` for elapsed durations **within the same process**.
+- Never compare monotonic nanosecond clocks across two separate JVMs.
+- Test clock jumps and NTP adjustments in policy unit tests.
 
-**Một job kéo dài qua nhiều restart cần một source-of-truth timestamp ổn định**; local retry budget của JVM sẽ bắt đầu lại nếu không ghi bền vững. Tuy vậy deadline không thay idempotency/outcome reconciliation.
+**A job spanning multiple restarts needs a stable source-of-truth timestamp**; a JVM-local retry budget resets on crash unless persisted durably. Even so, deadlines do not replace idempotency and outcome reconciliation.
 
-## 36. Metrics để phát hiện retry vô hạn
+## 36. Metrics to Detect Unbounded Retries
 
-| Metric đề xuất | Loại | Ý nghĩa |
+| Proposed Metric | Type | Meaning |
 | --- | --- | --- |
-| `batch.operation.started` | Counter | Logical operations bắt đầu |
-| `batch.operation.succeeded` | Counter | Logical operations xác nhận thành công |
-| `batch.operation.quarantined` | Counter | Work vào trạng thái quarantine |
-| `batch.retry.attempts` | Counter | Retry attempts thực tại tầng định nghĩa |
-| `batch.retry.exhausted` | Counter | Logical retries hết budget |
-| `batch.retry.wait` | Timer | Thời gian chờ backoff |
-| `batch.operation.elapsed` | Timer | Tổng elapsed time tới final outcome |
-| `batch.retry.inflight` | Gauge | Retry operations đang active |
-| `batch.work.oldest.pending.age` | Gauge | Độ tuổi operation chờ lâu nhất |
+| `batch.operation.started` | Counter | Logical operations started |
+| `batch.operation.succeeded` | Counter | Logical operations confirmed successful |
+| `batch.operation.quarantined` | Counter | Work moved to quarantine |
+| `batch.retry.attempts` | Counter | Actual retry attempts at the defined layer |
+| `batch.retry.exhausted` | Counter | Logical retries that exhausted budget |
+| `batch.retry.wait` | Timer | Backoff wait duration |
+| `batch.operation.elapsed` | Timer | Total elapsed time to final outcome |
+| `batch.retry.inflight` | Gauge | Active retry operations |
+| `batch.work.oldest.pending.age` | Gauge | Age of oldest waiting operation |
 | `batch.worker.active/queued/rejected` | Gauges/counters | Thread pool saturation |
-| RabbitMQ `ready/unacked/redelivered` | Gauges/counters | Broker backlog/re-delivery |
+| RabbitMQ `ready/unacked/redelivered` | Gauges/counters | Broker backlog/redelivery |
 | Hikari `pending/active` | Gauges | DB pool pressure |
 | `StepExecution.commitCount/rollbackCount` | Metadata | Batch transaction behavior |
-| `batch.business.duplicate.suppressed` | Counter | Idempotency tránh duplicate effect |
+| `batch.business.duplicate.suppressed` | Counter | Duplicates prevented by idempotency |
 
-**Tất cả metric `batch.*` là tên tùy chỉnh của ứng dụng**, không phải mặc định Spring Batch sinh đầy đủ. Spring Batch 5.2 có các timers `spring.batch.job/step/item.read/item.process/chunk.write`; RabbitMQ, Hikari, Micrometer/Actuator có tên exporters riêng tùy version.
+**All `batch.*` names are custom application metrics**, not automatically emitted by Spring Batch. Spring Batch 5.2 includes `spring.batch.job/step/item.read/item.process/chunk.write` timers; RabbitMQ, Hikari, and Micrometer/Actuator export their own metric names depending on version.
 
-Gắn **labels có cardinality thấp**: `flow=invoice`, `role=manager/worker`, `retry_stage=http/chunk/broker`, `error_class=timeout/rate_limited/permanent`. **Không gắn `operationKey`/`jobExecutionId`/`messageId`/`invoiceId` vào Prometheus labels**; giữ chúng trong structured logs/traces có sampling và bảo vệ dữ liệu.
+Attach **low-cardinality labels**: `flow=invoice`, `role=manager/worker`, `retry_stage=http/chunk/broker`, `error_class=timeout/rate_limited/permanent`. **Never attach `operationKey`/`jobExecutionId`/`messageId`/`invoiceId` to Prometheus labels**; keep those in sampled, data-protected structured logs and traces.
 
-## 37. Tách attempts gốc với attempts retry
+## 37. Separating Initial Attempts From Retry Attempts
 
-Một dashboard chỉ có `http_requests_total` có thể không phân biệt new business demand với retry amplification. Quy ước:
+A dashboard showing only `http_requests_total` cannot separate new business demand from retry amplification. Standard definitions:
 
 ```text
-original_operations = số logical operations mới (unique keys)
-actual_attempts     = số network/DB calls thật tới downstream
-retry_attempts      = actual_attempts - first_attempts (cùng phạm vi)
+original_operations = new logical operations (unique keys)
+actual_attempts     = actual network/DB calls sent downstream
+retry_attempts      = actual_attempts - first_attempts (same scope)
 
 retry_ratio =
     retry_attempts / (first_attempts + retry_attempts)
 ```
 
-Nếu HTTP SDK retry ngầm, metric `RetryListener.onError` có thể **không nhìn thấy** những lần gọi ấy. Cần instrumentation ở HTTP client/server boundary, và gắn operation identity trong logs/traces để đối soát.
+If an HTTP SDK retries under the hood, `RetryListener.onError` **will not see** those hidden calls. Instrument at the HTTP client/server boundary and attach operation identity in logs/traces for reconciliation.
 
-**Không trừ hai counters có scope không đồng nhất.** `first_attempts` có thể đếm mỗi delivery còn `actual_attempts` đếm mỗi HTTP attempt; metric định nghĩa thiếu rõ ràng sẽ báo retry rate giả.
+**Never subtract two counters with mismatched scopes.** `first_attempts` might count per delivery while `actual_attempts` counts per HTTP call; poorly scoped metrics report bogus retry rates.
 
-### 37.1. Ví dụ code đếm lỗi callback Spring Retry
+### 37.1. Code Example Counting Spring Retry Callback Errors
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -947,18 +947,18 @@ public final class PartnerRetryMeter implements RetryListener {
 }
 ```
 
-Đăng ký trên đúng `RetryTemplate`:
+Register it on the exact `RetryTemplate`:
 
 ```java
 RetryTemplate template = PartnerRetryPolicy.build();
 template.registerListener(new PartnerRetryMeter(meterRegistry));
 ```
 
-`onError` đếm **callback failures**, kể cả lỗi cuối, **không phải số retries được lên lịch**, không phải số outbound HTTP attempts nếu SDK retry ẩn, và không chứng minh side effect chưa commit. Tách thêm metrics per-attempt actual network calls và final outcome.
+`onError` counts **callback failures**, including the final failure—**not scheduled retries**, not hidden SDK outbound HTTP attempts, and it does not prove a side effect failed to commit. Pair it with separate metrics for per-attempt network calls and final outcomes.
 
-## 38. PromQL mẫu cho retry amplification và backlog
+## 38. Sample PromQL for Retry Amplification and Backlog
 
-Giả định ứng dụng tự xuất Prometheus counters `batch_retry_attempts_total` và `batch_operation_started_total`:
+Assuming the application exports Prometheus counters `batch_retry_attempts_total` and `batch_operation_started_total`:
 
 ```promql
 sum(rate(batch_retry_attempts_total{flow="invoice"}[5m]))
@@ -973,27 +973,27 @@ clamp_min(
 )
 ```
 
-Query thứ hai cho **retries trên một original operation trong cửa sổ**, không tự là “% retry”. Trong giai đoạn arrivals giảm nhưng work cũ đang retry, tỷ số có thể vượt 1, điều này hợp lệ theo cách định nghĩa. Muốn **retry share of all attempts** thì mẫu số phải là `original attempts + retry attempts` trong cùng scope/window.
+The second query gives **retries per original operation in the window**, not automatically "% retries." During periods when new arrivals drop while older work is retrying, the ratio can exceed 1, which is valid by definition. For **retry share of all attempts**, the denominator must be `original attempts + retry attempts` over the same scope and window.
 
-Các alerts cần phối hợp:
+Coordinated alerts:
 
 ```text
 WARNING:
   retry_attempt_rate > baseline × threshold
-  AND business_committed_rate không tăng tương ứng
+  AND business_committed_rate does not rise proportionally
 
 CRITICAL:
   oldest_pending_work_age > business SLA
-  OR retry_exhausted/quarantine tăng nhanh
-  OR broker ready/unacked cùng tăng với pool pending
-  OR retry storm trong lúc upstream trả 429/503 liên tục
+  OR retry_exhausted/quarantine rising rapidly
+  OR broker ready/unacked rising alongside pool pending
+  OR retry storm while upstream returns sustained 429/503
 ```
 
-**Không alert chỉ vì `retry rate=0`**: khi workers chết, không có attempts mới. Kết hợp `up`/liveness, oldest age và committed throughput. Bổ sung alert metadata `JobExecution=STARTED` nhưng không có progress quá ngưỡng hợp lý theo workload.
+**Never alert solely on `retry rate=0`**: when workers crash, zero new attempts occur. Combine `up`/liveness, oldest age, and committed throughput. Add metadata alerts for `JobExecution=STARTED` with zero progress beyond a workload-appropriate threshold.
 
-## 39. Đo backoff waits phải tách khỏi processing time
+## 39. Backoff Waits Must Be Measured Separately From Processing Time
 
-Timer đo toàn `RetryTemplate.execute` bao gồm **HTTP/SQL call duration + backoff waits + listeners**; không được đặt tên là pure backoff. Muốn biết thực tế chờ bao lâu, instrument `Sleeper` hoặc scheduler:
+A timer wrapping `RetryTemplate.execute` includes **HTTP/SQL call durations + backoff waits + listeners**; never label it pure backoff. To measure actual sleep wait, instrument the `Sleeper` or scheduler:
 
 ```text
 T_operation =
@@ -1003,30 +1003,30 @@ T_operation =
     + reconciliation/commit_time
 ```
 
-Khi có blocking backoff, đo actual wait bằng monotonic elapsed clock `System.nanoTime()` trong cùng JVM. Trường hợp sleep bị interrupt, metric phải nêu partial wait, đồng thời **trả interrupt/cancel theo contract**, không lặng lẽ retry tiếp.
+For blocking backoffs, measure actual wait with the monotonic clock `System.nanoTime()` inside the same JVM. If sleep is interrupted, metrics must record the partial wait while **propagating interrupt/cancellation per contract**, never silently continuing to retry.
 
-Một metrics histogram chỉ lấy samples khi operation hoàn tất sẽ **không thấy** item đang kẹt 3 giờ. Cần thêm **oldest pending age gauge** từ durable work state và no-data policy rõ ràng; “không có sample” không đồng nghĩa “delay bằng 0”.
+A histogram recording samples only on completion **cannot see** an item stuck for 3 hours. Add an **oldest pending age gauge** derived from durable work state and a clear no-data policy; "no samples" does not mean "zero delay."
 
-## 40. Đặt SLO để quyết định retry thành công hay thất bại
+## 40. Define SLOs to Judge Retry Success or Failure
 
-Một cấu hình retry tốt phải đạt **cùng lúc**:
+A sound retry configuration must satisfy **all of these simultaneously**:
 
-| SLO/guardrail | Ví dụ có thể đo | Lý do |
+| SLO / Guardrail | Measurable Example | Rationale |
 | --- | --- | --- |
-| Business correctness | Missing keys = 0, duplicate effects = 0 | Không mất/nhân đôi kết quả |
-| Retry upper bound | Attempts ≤ approved budget per logical operation | Không loop mãi |
-| Deadline | Completed/deferred/quarantined ≤ deadline | Không vô thời hạn |
-| Backpressure | Queue/in-flight bounded, không OOM | Không tích lũy vô hạn |
-| Downstream load | Peak attempt rate ≤ quota/approved envelope | Không tự DDoS API/DB |
-| Restartability | Valid JobInstance/ExecutionContext | Phục hồi đúng |
-| Recovery visibility | Quarantined work có owner, audit, alert | Không bỏ quên |
-| Latency | p95/p99 logical completion trong business SLA | Thời gian thực, không chỉ sleep |
+| Business correctness | Missing keys = 0, duplicate effects = 0 | No lost or duplicated results |
+| Retry upper bound | Attempts ≤ approved budget per logical operation | No infinite loops |
+| Deadline | Completed/deferred/quarantined ≤ deadline | No unbounded runtime |
+| Backpressure | Queue/in-flight bounded, zero OOMs | No unbounded accumulation |
+| Downstream load | Peak attempt rate ≤ quota/approved envelope | Do not DDoS APIs/DB |
+| Restartability | Valid `JobInstance`/`ExecutionContext` | Clean recovery |
+| Recovery visibility | Quarantined work has owner, audit, alert | Nothing left forgotten |
+| Latency | p95/p99 logical completion within business SLA | Real end-to-end time, not just sleep |
 
-**Ví dụ số ngưỡng chỉ được chốt sau load test và hợp đồng downstream.** Một API có quota 100 req/s cần budget khác database nội bộ có khả năng xử lý 10.000 records/s. Thước đo cuối là **committed unique business outcomes**, không phải “requests đã được ACK”.
+**Numeric thresholds are locked in only after load tests and downstream agreements.** An API capped at 100 req/s needs a very different budget from an internal database sustaining 10,000 records/s. The ultimate yardstick is **unique committed business outcomes**, not "requests ACKed."
 
-## 41. Unit test: retry hữu hạn và backoff vector
+## 41. Unit Test: Finite Retries and Backoff Vector
 
-Test policy không nên ngủ thật: inject fake `Sleeper` để ghi các khoảng chờ trong JUnit 5. Đây là **unit test Spring Retry**, không thay integration test Spring Batch transaction:
+Policy tests should never sleep for real: inject a fake `Sleeper` to capture wait intervals in JUnit 5. This is a **Spring Retry unit test**, not a replacement for Spring Batch transaction integration tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1093,128 +1093,128 @@ class BoundedRetryUnitTest {
 }
 ```
 
-`PartnerRetryPolicy.build()` được định nghĩa ở mục 14, và test class cần import/ghép package thực tế. Test dùng **ExponentialBackOffPolicy deterministic**, không phải `ExponentialRandomBackOffPolicy`; random policy phải test bounds/distribution chứ không assert một delay vector cứng.
+`PartnerRetryPolicy.build()` is defined in Section 14, and the test class must import/match your real package. The test uses **deterministic `ExponentialBackOffPolicy`**, not `ExponentialRandomBackOffPolicy`; randomized policies must assert bounds/distributions rather than a rigid delay vector.
 
-Nếu test bị treo hơn timeout harness, coi là **FAIL**: một retry loop vô hạn có thể làm CI treo mãi nếu không có watchdog. Dùng `assertTimeoutPreemptively` hoặc `Future.get(timeout)` **cẩn thận với interrupt/thread-local transactions**; tránh test Spring Batch transaction trong thread do framework kiểm soát mà một preemptive timeout bỏ lại work vẫn chạy.
+If a test hangs past the harness timeout, treat it as **FAIL**: an infinite retry loop can hang CI forever without a watchdog. Use `assertTimeoutPreemptively` or `Future.get(timeout)` **carefully around interrupts and thread-local transactions**; avoid testing Spring Batch transactions inside a thread where preemptive timeout leaves background work running.
 
-## 42. Integration test: timeout và rollback có làm retry nhiều lần không?
+## 42. Integration Test: Do Timeouts and Rollbacks Trigger Extra Retries?
 
-Một integration test Spring Batch cần:
+A Spring Batch integration test needs:
 
-1. `JobRepository` test instance và database transaction manager thật hoặc được container hóa.
-2. Immutable input snapshot có logical operation keys.
-3. Writer giả lập transient DB failure ở attempt đầu rồi success.
-4. `StepExecution` status/rollbackCount/commitCount và reader state đọc lại.
-5. Actual SQL/HTTP attempt counters **ở lớp thao tác thật**, không chỉ listener.
-6. Business target table có unique constraint/idempotency.
-7. Retry limit đạt → `FAILED`/quarantine theo policy đã duyệt.
-8. `JobOperator.restart` đúng `JobInstance` nếu failure case cho phép.
+1. A test `JobRepository` instance and a real or containerized database transaction manager.
+2. An immutable input snapshot with logical operation keys.
+3. A writer simulating a transient DB failure on the first attempt before succeeding.
+4. Verification of `StepExecution` status/`rollbackCount`/`commitCount` and re-read reader state.
+5. Actual SQL/HTTP attempt counters **at the real execution layer**, not only listeners.
+6. Business target tables with unique constraints/idempotency.
+7. Verification that exhausting retry limits leads to `FAILED`/quarantine per approved policy.
+8. `JobOperator.restart` on the exact `JobInstance` when the failure case allows recovery.
 
-**Đặc biệt:** Spring Batch retry stateful/transaction rollback có thể khiến processor/writer được gọi lại theo cách không giống vòng lặp local `RetryTemplate`. Không assert một số writer invocations áp đặt nếu framework điều chỉnh retry/skip/rollback của chunk; đo và đối chiếu với behavior của phiên bản đang chạy.
+**Crucially:** Spring Batch stateful retries and transaction rollbacks can re-invoke processors/writers differently from a local `RetryTemplate` loop. Never hardcode an arbitrary writer invocation count assumption when the framework manages chunk retries/skips/rollbacks; measure and verify against your running version's behavior.
 
-### 42.1. Nên mock gì, nên dùng thật gì?
+### 42.1. What to Mock vs. What to Run Real?
 
-| Cấp test | Có thể mock | Cần dùng thật để chứng minh |
+| Test Level | Can Be Mocked | Must Be Real to Prove |
 | --- | --- | --- |
-| Unit retry policy | Exception, `Sleeper`, clock, client | Classification, max attempts, delay vector |
-| Step integration | HTTP upstream, một số data fixtures | `JobRepository`, transaction manager, reader/writer semantics |
-| DB deadlock test | Không thay bằng mock nếu tuyên bố deadlock correctness | PostgreSQL/Testcontainers và transactions |
+| Unit retry policy | Exceptions, `Sleeper`, clock, client | Classification, max attempts, delay vector |
+| Step integration | HTTP upstream, selected data fixtures | `JobRepository`, transaction manager, reader/writer semantics |
+| DB deadlock test | Do not mock if claiming deadlock correctness | PostgreSQL/Testcontainers and real transactions |
 | Broker retry | Fake business API | RabbitMQ queue/DLX/ACK/consumer container |
-| Full distributed replay | Clock faults/failure proxy có kiểm soát | Manager/worker JVMs, broker, DB, shared repository |
+| Full distributed replay | Controlled clock faults/failure proxy | Manager/worker JVMs, broker, DB, shared repository |
 
-H2/in-memory DB có thể tốt cho unit test DAO, nhưng **không chứng minh đầy đủ** lock/MVCC/deadlock/serialization semantics của PostgreSQL. Một mocked `SocketTimeoutException` cũng không chứng minh server đã hoặc chưa commit external POST.
+H2/in-memory DBs can work for DAO unit tests, but **do not prove PostgreSQL's lock/MVCC/deadlock/serialization semantics**. Likewise, a mocked `SocketTimeoutException` does not prove whether a server committed an external POST.
 
-## 43. Concurrency test: hàng trăm operations cùng gặp lỗi
+## 43. Concurrency Test: Hundreds of Operations Failing Simultaneously
 
-Nếu chỉ một item thất bại, một policy fixed backoff trông rất đẹp. Khi 100 workers cùng gặp 503:
+When only one item fails, fixed backoff looks fine. When 100 workers hit 503 together:
 
 ```text
-T0: 100 original operations bắt đầu trong 50ms
-T1: tất cả nhận 503
-T2: fixed retry sau 250ms -> 100 attempts cùng lúc
-T3: upstream vẫn 503 -> thêm 100 attempts
+T0: 100 original operations start within 50ms
+T1: all receive 503
+T2: fixed retry after 250ms -> 100 simultaneous attempts
+T3: upstream still 503 -> another 100 attempts
 ```
 
-Thiết kế test:
+Test design:
 
-- Dùng `CountDownLatch` hoặc barrier để đồng loạt bắt đầu.
-- Cho fake upstream trả 503/429 trong cửa sổ ngắn, rồi 200.
-- Ghi **server-observed request timestamps** theo bucket 100ms.
-- So **fixed**, **exponential deterministic**, **randomized exponential** dưới cùng worker count, input và quota.
-- Kiểm `maxAttempts`/deadline per logical operation, không có worker/task leak.
-- Kiểm p95/p99 completion, peak concurrent calls và total outbound attempts.
-- Đối soát business effects nếu fake upstream có mô phỏng commit-before-timeout.
+- Use a `CountDownLatch` or barrier to start simultaneously.
+- Have a fake upstream return 503/429 for a short window, then 200.
+- Record **server-observed request timestamps** in 100ms buckets.
+- Compare **fixed**, **deterministic exponential**, and **randomized exponential** under identical worker counts, inputs, and quotas.
+- Verify `maxAttempts`/deadline per logical operation with zero worker/task leaks.
+- Measure p95/p99 completion, peak concurrent calls, and total outbound attempts.
+- Reconcile business effects if the fake upstream simulates commit-before-timeout.
 
-**Đừng khẳng định jitter luôn giảm tổng attempts**; jitter chủ yếu phân tán lịch, đôi khi làm một số operations gặp thời điểm phục hồi khác nhau. Quan trọng là **peak load, success có deadline và correctness**. Tăng pool size từ 8 lên 128 trong cùng bài test thay đổi thêm biến concurrency, không chỉ policy jitter.
+**Do not claim jitter always reduces total attempts**; jitter mainly spreads schedules, occasionally letting operations hit different recovery moments. What matters is **peak load, deadline success, and correctness**. Increasing pool size from 8 to 128 in the same test changes concurrency too, not just jitter policy.
 
-### 43.1. Mẫu bảng đo cần điền số thực
+### 43.1. Sample Measurement Table to Fill With Real Numbers
 
-| Biến thể | Workers | Max attempts | Backoff | Peak attempts/100ms | Retry total | P95 logical latency | Unique outcomes đúng |
+| Variant | Workers | Max Attempts | Backoff | Peak Attempts/100ms | Total Retries | P95 Logical Latency | Valid Unique Outcomes |
 | --- | ---: | ---: | --- | --- | --- | --- | --- |
-| A | 8 | 1 | No retry | Đo | Đo | Đo | PASS/FAIL |
-| B | 8 | 4 | Fixed 250ms | Đo | Đo | Đo | PASS/FAIL |
-| C | 8 | 4 | Exponential | Đo | Đo | Đo | PASS/FAIL |
-| D | 8 | 4 | Exponential + jitter | Đo | Đo | Đo | PASS/FAIL |
-| E | 32 | 4 | Exponential + jitter | Đo | Đo | Đo | PASS/FAIL |
-| F | 128 | 4 | Exponential + jitter + quota | Đo | Đo | Đo | PASS/FAIL |
+| A | 8 | 1 | No retry | Measure | Measure | Measure | PASS/FAIL |
+| B | 8 | 4 | Fixed 250ms | Measure | Measure | Measure | PASS/FAIL |
+| C | 8 | 4 | Exponential | Measure | Measure | Measure | PASS/FAIL |
+| D | 8 | 4 | Exponential + jitter | Measure | Measure | Measure | PASS/FAIL |
+| E | 32 | 4 | Exponential + jitter | Measure | Measure | Measure | PASS/FAIL |
+| F | 128 | 4 | Exponential + jitter + quota | Measure | Measure | Measure | PASS/FAIL |
 
-Bảng là **mẫu đánh giá**, chưa có số chạy thật. Không điền số giả rồi coi đó là benchmark. Ghi git SHA, Spring Batch/Spring Retry/broker version, Pod CPU/memory, input snapshot, DB schema, HTTP timeout và jitter seed (nếu custom) để tái lập.
+This table is an **evaluation template**, without real run data. Never fill in fabricated numbers and call it a benchmark. Record git SHA, Spring Batch/Spring Retry/broker versions, Pod CPU/memory, input snapshot, DB schema, HTTP timeouts, and jitter seed (if custom) for reproducibility.
 
-## 44. Failure injection: 24 tình huống bóc tách retry vô hạn
+## 44. Failure Injection: 24 Scenarios to Expose Unbounded Retries
 
-Chạy trong **staging/lab cách ly**, với broker/DB/test API có dữ liệu không phải production. Mỗi test có timeout harness, attempt counter và business reconciliation đã định trước.
+Run in an **isolated staging/lab environment** with non-production data in broker/DB/test APIs. Every test must have a predefined timeout harness, attempt counter, and business reconciliation.
 
-| # | Fault được tiêm | Điều phải kiểm | Tiêu chí đạt |
+| # | Fault Injected | What to Verify | Passing Criteria |
 | --- | --- | --- | --- |
-| 1 | Transient failure một lần rồi success | Actual attempts/waits | Success trong budget |
-| 2 | Transient failure luôn xảy ra | Final outcome/max attempts | Hết budget; không treo |
-| 3 | Permanent validation error | Classification | Không retry |
-| 4 | HTTP 401 do invalid credentials | Auth error path | Fail rõ, không retry storm |
-| 5 | HTTP 429 `Retry-After: 3` | Server-observed next attempt | Không retry sớm |
-| 6 | HTTP-date trong `Retry-After` | Timezone/clock skew | Scheduling/defer đúng |
-| 7 | HTTP 503 trong 10 giây | Retry waves/peak calls | Có jitter và quota |
-| 8 | TCP connect timeout | Per-attempt timeout | Finite tổng duration |
-| 9 | Socket read timeout sau POST commit | Business side effects | Không double effect |
-| 10 | SQL deadlock | Transaction rollback/Retry | Output đúng |
-| 11 | PostgreSQL failover | Reconnect/JobRepository | Không loss/replay sai |
-| 12 | JDBC pool exhausted | Worker active/pending | Không queue/sleep vô hạn |
-| 13 | 128 workers gặp lỗi đồng thời | Peak rate/concurrency | Không vượt quota |
-| 14 | Client HTTP SDK tự retry | Low-level call counter | Tổng attempts được biết |
-| 15 | RabbitMQ immediate `NACK/requeue` | Redelivery rate | Có terminal DLQ |
-| 16 | Schema-poison message | Fatal classification | Quarantine, không loop |
-| 17 | Retry queue TTL/DLX cycle | Header/ledger attempts | Bounded rồi terminal |
-| 18 | Worker crash trước commit | Transaction & redelivery | Không thiếu work |
-| 19 | Worker crash sau commit trước ACK | Duplicate suppression | Một business outcome |
-| 20 | Manager mất reply consumer | Pending replies/age | Không republish mù |
-| 21 | Remote partition worker timeout nhưng còn ghi | Ownership/lease/fencing | Không concurrent writer trùng |
-| 22 | Job restart sau failure | `JobInstance`/ExecutionContext | Resume đúng, không fresh relaunch |
-| 23 | Worker clock skew 30 giây | Deadline/age logic | Không reset budget hoặc age âm giả |
-| 24 | Long-run 6 giờ nhiều JobInstances | Memory/pending/queue/metrics | Không leaks hoặc retry tăng mãi |
+| 1 | Transient failure once then success | Actual attempts/waits | Succeeds within budget |
+| 2 | Persistent transient failure | Final outcome/max attempts | Exhausts budget; does not hang |
+| 3 | Permanent validation error | Classification | Zero retries |
+| 4 | HTTP 401 from invalid credentials | Auth error path | Fails clearly, no retry storm |
+| 5 | HTTP 429 `Retry-After: 3` | Server-observed next attempt | Never retries early |
+| 6 | HTTP-date in `Retry-After` | Timezone/clock skew | Accurate scheduling/deferral |
+| 7 | HTTP 503 for 10 seconds | Retry waves/peak calls | Jitter and quota enforced |
+| 8 | TCP connect timeout | Per-attempt timeout | Finite total duration |
+| 9 | Socket read timeout after POST commit | Business side effects | No double effect |
+| 10 | SQL deadlock | Transaction rollback/retry | Accurate output |
+| 11 | PostgreSQL failover | Reconnect/`JobRepository` | Zero loss or bad replay |
+| 12 | JDBC pool exhausted | Active/pending workers | No infinite queue or sleep |
+| 13 | 128 workers failing simultaneously | Peak rate/concurrency | Stays within quota |
+| 14 | Client HTTP SDK auto-retries | Low-level call counter | Total attempts known |
+| 15 | RabbitMQ immediate `NACK/requeue` | Redelivery rate | Terminal DLQ reached |
+| 16 | Schema-poison message | Fatal classification | Quarantined, no loop |
+| 17 | Retry queue TTL/DLX cycle | Header/ledger attempts | Bounded then terminal |
+| 18 | Worker crash before commit | Transaction & redelivery | No lost work |
+| 19 | Worker crash after commit before ACK | Duplicate suppression | Single business outcome |
+| 20 | Manager loses reply consumer | Pending replies/age | No blind republish |
+| 21 | Remote partition worker times out yet still writes | Ownership/lease/fencing | No duplicate concurrent writers |
+| 22 | Job restart after failure | `JobInstance`/`ExecutionContext` | Resumes cleanly, no fresh relaunch |
+| 23 | 30-second worker clock skew | Deadline/age logic | No budget reset or bogus negative age |
+| 24 | 6-hour soak across multiple `JobInstance`s | Memory/pending/queues/metrics | No leaks or runaway retries |
 
-### 44.1. Những trường hợp test phải thất bại rõ
+### 44.1. Cases Where Tests Must Explicitly Fail
 
-- Một logical operation vượt tổng approved attempts.
-- Retry vẫn được lên lịch sau business deadline mà không có deferred policy.
-- Permanent failure được thử lại liên tục.
-- Broker message hết retry mà **không nằm ở DLQ/ledger/quarantine** theo contract.
-- Retry after commit gây duplicate external side effect.
-- Worker crash rồi `JobRepository` và output không thể đối soát.
-- Queue depth/heap/DB pool pending tăng không có upper bound.
-- Không có committed progress nhưng job vẫn báo `COMPLETED` không có audit.
+- A logical operation exceeds total approved attempts.
+- Retries continue past the business deadline without an explicit deferral policy.
+- Permanent failures are retried repeatedly.
+- Exhausted broker messages fail to land in **DLQ/ledger/quarantine** per contract.
+- Retrying after commit causes duplicate external side effects.
+- After a worker crash, `JobRepository` and outputs cannot be reconciled.
+- Queue depth, heap, or DB pool pending grows without an upper bound.
+- Zero committed progress occurs while the job still reports `COMPLETED` without auditing.
 
-Không coi “ngủ đủ lâu là pass” khi operator không thể biết outcome cuối. **Time-bounded execution + business correctness** là hai nhóm assertion tách biệt.
+Never treat "slept long enough without crashing" as a pass when operators cannot determine the final outcome. **Time-bounded execution + business correctness** are two distinct assertion groups.
 
-## 45. Runbook: phát hiện retry storm khi job đang chạy
+## 45. Runbook: Detecting a Retry Storm in a Running Job
 
-**Tình huống:** committed items/s giảm từ 30.000 xuống 200, HTTP 503 tăng, RabbitMQ ready/unacked cùng tăng và 24 worker Pods đều CPU thấp nhưng nhiều threads đang `TIMED_WAITING`.
+**Scenario:** committed items/s drops from 30,000 to 200, HTTP 503s climb, RabbitMQ ready/unacked both rise, and all 24 worker Pods show low CPU with many threads in `TIMED_WAITING`.
 
-### Bước 1 — Định danh đúng workload và failure
+### Step 1 — Identify the Exact Workload and Failure
 
-Ghi `JobInstance/JobExecutionId`, step names, partition IDs trong logs, version deployment, worker replicas, broker queues/vhost, database/API endpoint và thời điểm lỗi đầu tiên. Xác định lỗi **transient, permanent hay unknown outcome**; không gom mọi `IOException` thành “network down”.
+Record `JobInstance`/`JobExecutionId`, step names, partition IDs from logs, deployment version, worker replicas, broker queues/vhost, database/API endpoints, and first failure timestamp. Classify errors as **transient, permanent, or unknown outcome**; never lump every `IOException` into "network down."
 
-### Bước 2 — Đo retry amplification và committed throughput
+### Step 2 — Measure Retry Amplification and Committed Throughput
 
-So timeline:
+Correlate timelines:
 
 ```text
 new logical operations/s
@@ -1226,245 +1226,245 @@ worker active/queued/pending pool
 oldest pending business age
 ```
 
-Nếu retries đang tăng mà success gần 0, việc scale thêm Pods có thể **khuếch đại outage**. Kiểm cả circuit breaker/rate-limiter health và policy `Retry-After` từ server.
+If retries climb while successes sit near zero, scaling up Pods can **amplify the outage**. Also check circuit breaker/rate-limiter health and server `Retry-After` headers.
 
-### Bước 3 — Chẩn đoán bottleneck thực
+### Step 3 — Diagnose the Real Bottleneck
 
-| Tín hiệu | Giả thuyết chính | Kiểm tiếp |
+| Signal | Primary Hypothesis | Check Next |
 | --- | --- | --- |
-| HTTP 429 nhiều, attempts cao | Vượt API quota | Rate limit/Retry-After/SDK hidden retry |
-| HTTP 503 lặp lại, CPU upstream cao | Service quá tải | Circuit breaker, quota, recovery window |
-| DB deadlocks và rollback tăng | Transaction contention | Query/index/lock ordering/chunk size |
-| JDBC pending cao, worker threads sleeping | Pool starvation | Connection hold/backoff scope |
-| RabbitMQ redeliver rate cao | Transport requeue loop | Listener exception/DLX/recoverer |
-| DLQ tăng, main queue giảm | Work được quarantine | Ledger/replay owner, không coi completed |
-| Manager pending replies lớn | Reply lag/correlation | Worker commit state, broker reply queue |
-| Worker không còn log/metrics | Pod chết hoặc scrape hỏng | Liveness, `up` và broker state |
+| High HTTP 429s, high attempts | Exceeding API quota | Rate limit/`Retry-After`/SDK hidden retries |
+| Repeated HTTP 503s, high upstream CPU | Downstream overloaded | Circuit breaker, quota, recovery window |
+| Rising DB deadlocks and rollbacks | Transaction contention | Queries/indexes/lock ordering/chunk size |
+| High JDBC pending, worker threads sleeping | Pool starvation | Connection hold/backoff scope |
+| High RabbitMQ redelivery rate | Transport requeue loop | Listener exceptions/DLX/recoverer |
+| DLQ growing, main queue shrinking | Work quarantined | Ledger/replay owner; do not mark completed |
+| High manager pending replies | Reply lag/correlation | Worker commit state, broker reply queue |
+| Worker stops emitting logs/metrics | Pod dead or scrape broken | Liveness, `up`, and broker state |
 
-### Bước 4 — Giảm nguồn retry ở ranh giới an toàn
+### Step 4 — Throttle Retry Sources at Safe Boundaries
 
-- Tạm dừng/giảm **new dispatch** tại nơi lưu work intent bền vững.
-- Giảm worker concurrency hoặc broker prefetch nếu downstream đã bão hòa.
-- Bật/điều chỉnh **finite retry budget, jitter, backoff, circuit breaker/rate quota** theo runbook.
-- Không đẩy toàn bộ DLQ về main queue khi server mới hồi phục.
-- Không ACK message trước khi original work đã commit hoặc durable retry handoff được xác nhận.
-- Không tăng `Integer.MAX_VALUE` cho skip/retry và không thêm `catch(Exception) {}` để “ổn định job”.
+- Pause/throttle **new dispatches** where work intent is durably stored.
+- Reduce worker concurrency or broker prefetch if downstream is saturated.
+- Enable/tune **finite retry budgets, jitter, backoff, circuit breakers/rate quotas** per runbook.
+- Never dump the entire DLQ back onto the main queue the moment a server recovers.
+- Never ACK messages before original work commits or a durable retry handoff is confirmed.
+- Never set skip/retry limits to `Integer.MAX_VALUE` or add `catch(Exception) {}` to "stabilize the job."
 
-### Bước 5 — Khôi phục năng lực downstream và quan sát
+### Step 5 — Restore Downstream Capacity and Observe
 
-Xác nhận DB/API đã hồi phục bằng **bounded canary attempts** và các queries/operations an toàn, không dùng một flood traffic để “test nhanh”. Khi mở dần dispatch, đo p95/p99 logical completion, committed throughput, pool wait, broker lag và retry ratio.
+Verify DB/API recovery with **bounded canary attempts** and safe operations rather than blasting full traffic to "test quickly." As you ramp dispatch back up, watch p95/p99 logical completion, committed throughput, pool waits, broker lag, and retry ratio.
 
-### Bước 6 — Recovery theo JobRepository và business outcome
+### Step 6 — Recover Using `JobRepository` and Business Outcomes
 
-Kiểm failed/started/stopped steps, `ExecutionContext` checkpoint, broker deliveries, reply correlation và **business outputs đã commit**. Nếu worker cũ có thể còn ghi, không reassign/republish cho đến khi ownership/fencing và idempotency rõ. Một manager timeout không chứng minh worker chưa commit.
+Inspect failed/started/stopped steps, `ExecutionContext` checkpoints, broker deliveries, reply correlation, and **committed business outputs**. If an old worker could still be writing, do not reassign or republish until ownership/fencing and idempotency are verified. A manager timeout does not prove a worker failed to commit.
 
-### Bước 7 — Đóng incident khi không còn work vô chủ
+### Step 7 — Close the Incident Only When No Orphaned Work Remains
 
-Đối soát expected vs actual unique business keys, số operations ở `PENDING/CLAIMED/UNKNOWN/QUARANTINED`, duplicate external effects và JobExecution final statuses. Ghi số operations cần manual intervention, owner và deadline. **Không đóng incident chỉ vì attempts/s bằng 0** nếu workers đã chết hoặc work còn kẹt.
+Reconcile expected vs. actual unique business keys, counts in `PENDING/CLAIMED/UNKNOWN/QUARANTINED`, duplicate external effects, and final `JobExecution` statuses. Record operations needing manual intervention, their owners, and deadlines. **Never close an incident just because attempts/s dropped to 0** if workers died or work remains stuck.
 
-## 46. Runbook: quay lại từ một hệ thống đã retry quá nhiều
+## 46. Runbook: Recovering From a System That Retried Too Many Times
 
-Nếu đã xảy ra thousands attempts cho cùng operations, không nên lập tức reset counter và chạy lại. Quy trình:
+If thousands of attempts have already occurred for the same operations, do not immediately reset counters and rerun. Follow this sequence:
 
-1. **Freeze new work** cho snapshot/range liên quan, vẫn bảo tồn durable messages/ledger.
-2. Snapshot **business outcomes** từ DB/provider theo stable operation keys.
-3. Xác minh **worker/manager owners** hiện còn chạy hoặc đã bị fenced.
-4. Phân loại các operations thành `SUCCEEDED`, `KNOWN_FAILED`, `UNKNOWN`, `QUARANTINED`.
-5. Với `UNKNOWN`, tra downstream receipts/idempotency status, tránh republish trước reconciliation.
-6. Với work chưa thực hiện và đủ điều kiện, tạo **một kế hoạch controlled replay** có attempts/deadline/quota mới được phê duyệt; giữ audit original history.
-7. Thử canary replay ít operations; so expected/actual outcomes và broker/DB/resource metrics.
-8. Nâng dần tốc độ, đo retry amplification và business completion.
+1. **Freeze new work** for the affected snapshot/range while preserving durable messages and ledger rows.
+2. Snapshot **business outcomes** from DB/providers keyed by stable operation keys.
+3. Verify whether **worker/manager owners** are still running or properly fenced.
+4. Classify operations into `SUCCEEDED`, `KNOWN_FAILED`, `UNKNOWN`, `QUARANTINED`.
+5. For `UNKNOWN`, query downstream receipts/idempotency status before republishing.
+6. For unexecuted eligible work, build **a controlled replay plan** with newly approved attempts/deadlines/quotas while preserving original audit history.
+7. Run a small canary replay; compare expected vs. actual outcomes and broker/DB/resource metrics.
+8. Ramp speed gradually while tracking retry amplification and business completions.
 
-Nếu operation là payment/finance, **không làm compensation tự động khi chưa biết external outcome**. Nợ kỹ thuật “retry không giới hạn” thường còn che một vấn đề dữ liệu đã phát sinh; remediation phải bao gồm reconciliation, không chỉ thay config.
+For payment/financial operations, **never run automated compensation while the external outcome is still unknown**. Technical debt from "unbounded retries" often hides an underlying data issue; remediation must include reconciliation, not just config tweaks.
 
-## 47. Bảng quyết định nhanh: retry, fail, defer hay quarantine?
+## 47. Quick Decision Table: Retry, Fail, Defer, or Quarantine?
 
-| Tình huống | Hành động phù hợp | Guardrail |
+| Scenario | Appropriate Action | Guardrail |
 | --- | --- | --- |
-| DB deadlock lần đầu, rollback rõ | Retry hữu hạn | Backoff + transaction scope |
-| PostgreSQL primary failover ngắn | Retry reconnect hữu hạn | Per-attempt timeout và JobRepository state |
-| API trả `429 Retry-After: 60`, job deadline còn 5s | Defer hoặc fail có chủ đích | Không gọi sớm hơn server yêu cầu |
-| API trả 422 payload sai | Quarantine/fail item | Không retry dữ liệu không đổi |
-| GET idempotent timeout | Retry nếu deadline còn | Max attempts và rate budget |
-| POST payment timeout, chưa có receipt | Reconcile/UNKNOWN | Stable idempotency key |
-| RabbitMQ message poisoned | Reject → DLQ theo policy | Kiểm DLX/route, không drop |
-| Worker crash trước transaction commit | Redeliver/restart hợp lệ | Checkpoint & source semantics |
-| Worker commit xong rồi mất ACK/reply | Idempotent replay sau reconciliation | Không duplicate side effect |
-| Partition còn `STARTED` nhưng hết heartbeat | Kiểm liveness/owner trước | Fencing, shared JobRepository |
-| Broker backlog vì 24 workers cùng retry | Giảm admission/concurrency | Durable source, backpressure |
-| Attempts hết budget nhưng chưa rõ outcome | Terminalize/QUARANTINED/UNKNOWN | Audit + manual owner |
+| First DB deadlock, clean rollback | Bounded retry | Backoff + transaction scope |
+| Brief PostgreSQL primary failover | Bounded reconnect retry | Per-attempt timeout and `JobRepository` state |
+| API returns `429 Retry-After: 60`, job SLA has 5s left | Defer or fail deliberately | Never call earlier than server requested |
+| API returns 422 invalid payload | Quarantine/fail item | Do not retry unchanged bad data |
+| Idempotent GET timeout | Retry if deadline permits | Max attempts and rate budget |
+| POST payment timeout, no receipt | Reconcile/`UNKNOWN` | Stable idempotency key |
+| Poison RabbitMQ message | Reject → DLQ per policy | Verify DLX/route, never drop |
+| Worker crash before transaction commit | Valid redelivery/restart | Checkpoints & source semantics |
+| Worker commits then loses ACK/reply | Idempotent replay after reconciliation | Zero duplicate side effects |
+| Partition stays `STARTED` after heartbeat lost | Check liveness/owner first | Fencing, shared `JobRepository` |
+| Broker backlog from 24 workers all retrying | Throttle admission/concurrency | Durable source, backpressure |
+| Attempts budget exhausted, outcome unclear | Terminalize/`QUARANTINED`/`UNKNOWN` | Audit + manual owner |
 
-**Fail fast** không có nghĩa bỏ dữ liệu. Nó có nghĩa **không tiếp tục tiêu hao tài nguyên cho lần thử không có ích**, và báo trạng thái thật để recovery sau.
+**Failing fast** does not mean discarding data. It means **stopping wasted resource burn on futile attempts** and reporting true state for clean recovery.
 
-## 48. Những ngộ nhận phổ biến
+## 48. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai? | Thay bằng |
+| Misconception | Why It Is Wrong | Replace With |
 | --- | --- | --- |
-| “Retry vô hạn sẽ thắng lỗi transient cuối cùng” | Deadline/quota có thể hết trước; permanent không khỏi | Finite attempts + deadline |
-| “`while(true)` catch-all làm job resilient” | Che lỗi và không cập nhật checkpoint | Exception classification & fail |
-| “`Thread.sleep` 30s là đã có bound” | Delay bounded nhưng số lần thử vẫn vô hạn | Retry budget + timeout tổng |
-| “Exponential backoff tự ngừng” | Cap hữu hạn vẫn gọi mãi | Max attempts/deadline |
-| “Jitter đảm bảo không có retry storm” | Chỉ phân tán, không giới hạn tổng load | Global rate/in-flight budget |
-| “Retry count của HTTP SDK bằng của Spring Batch” | Layers lồng nhau | Instrument actual calls |
-| “`retryLimit` của step chặn broker redelivery” | Transport lifecycle độc lập | Broker delivery-limit/DLQ/ledger |
-| “`x-death` là số `basic.nack(requeue=true)`” | Header gắn dead-letter semantics | Test thật; durable logical counter |
-| “`defaultRequeueRejected=false` bảo đảm vào DLQ” | Cần DLX/route/broker config | Verify DLQ delivery |
-| “DLQ nghĩa message đã được xử lý thành công” | Work còn thiếu outcome | Quarantine owner/replay |
-| “Retry queue TTL luân chuyển là đủ” | Có thể TTL-DLX loop vô hạn | Max attempts/deadline |
-| “Response timeout nghĩa POST chưa commit” | Server có thể đã áp effect | Idempotency & reconciliation |
-| “Idempotency nghĩa có thể retry vô hạn” | Vẫn lãng phí resources và SLA | Bound retry ngay cả khi idempotent |
-| “Bật retry tất cả exceptions cho chắc” | Permanent errors không tự hết | Chỉ retry transient |
-| “Skip hết exceptions là hoàn thành” | Silent data loss | Business-approved skip only |
-| “Đếm `RetryListener.onError` là đủ” | HTTP SDK retry ẩn | Low-level attempt metrics |
-| “Nhiều worker sẽ chữa outage” | Thêm cạnh tranh khi downstream bão hòa | Scale theo committed throughput |
-| “`Semaphore` trong mỗi Pod là global limit” | Nhân theo replicas | Shared quota/per-replica allocation |
-| “Threads ngủ không dùng CPU thì vô hại” | Giữ slots/memory/connections | Delayed retry + headroom |
-| “Queue vô hạn xử lý được mọi burst” | Storage/memory/SLA hữu hạn | Bounded admission |
-| “Reset attempts qua restart là retry an toàn” | Tổng attempts vô hạn | Durable attempt ledger |
-| “JobParameters mới là restart” | Tạo JobInstance khác | Restart đúng identity |
-| “Timeout manager = worker chắc đã chết” | Reply có thể mất sau commit | Ownership & business reconcile |
-| “`STARTED` mồ côi thì sửa bảng `BATCH_*` luôn” | Nguy cơ concurrent owners/metadata hỏng | Recovery runbook + fencing |
-| “Retry rate về 0 nghĩa outage đã hết” | Workers có thể đã chết | Oldest pending age + committed output |
-| “Một transaction DB bảo đảm cả API side effects” | External systems ngoài transaction | Outbox/idempotency/compensation |
-| “Không có exception nghĩa operation chắc chắn đúng” | Có thể swallow lỗi, silent drop | Reconciliation keys và status |
-| “Tăng timeout vô hạn giúp job hoàn tất” | Có thể treo mãi và chậm phục hồi | Budget theo business SLA |
+| "Infinite retries will eventually beat transient errors" | Deadlines/quotas expire first; permanent errors never heal | Finite attempts + deadline |
+| "`while(true)` catch-all makes jobs resilient" | Hides errors and skips checkpoints | Exception classification & fail |
+| "`Thread.sleep` 30s bounds retries" | Delay is bounded, attempt count is still infinite | Retry budget + overall timeout |
+| "Exponential backoff stops automatically" | A finite cap still loops forever | Max attempts/deadline |
+| "Jitter prevents retry storms" | Only spreads timing; does not cap aggregate load | Global rate/in-flight budget |
+| "HTTP SDK retry count equals Spring Batch's" | Layers multiply when nested | Instrument actual outbound calls |
+| "Step `retryLimit` stops broker redeliveries" | Transport lifecycle is independent | Broker delivery-limit/DLQ/ledger |
+| "`x-death` counts `basic.nack(requeue=true)`" | Header tracks dead-lettering semantics | Real testing; durable logical counter |
+| "`defaultRequeueRejected=false` guarantees DLQ delivery" | Requires proper DLX/route/broker config | Verify DLQ delivery |
+| "DLQ means the message was handled" | Work still lacks a business outcome | Quarantine owner/replay |
+| "Rotating retry queue TTLs are enough" | Can form an infinite TTL-DLX loop | Max attempts/deadline |
+| "Response timeout means POST did not commit" | Server may have applied the effect | Idempotency & reconciliation |
+| "Idempotency allows infinite retries" | Still wastes resources and blows SLAs | Bound retries even when idempotent |
+| "Enable retry on all exceptions to be safe" | Permanent errors never self-heal | Retry transient errors only |
+| "Skipping all exceptions means completion" | Causes silent data loss | Business-approved skips only |
+| "Counting `RetryListener.onError` is enough" | Misses hidden HTTP SDK retries | Low-level attempt metrics |
+| "More workers fix outages" | Adds contention to saturated downstream | Scale by committed throughput |
+| "A per-Pod `Semaphore` is a global limit" | Multiplies by replica count | Shared quota/per-replica budget |
+| "Sleeping threads use no CPU so they are harmless" | Still pin slots/memory/connections | Delayed retry + headroom |
+| "Unbounded queues absorb any burst" | Storage/memory/SLAs are finite | Bounded admission |
+| "Resetting attempts on restart is safe retrying" | Total lifetime attempts stay unbounded | Durable attempt ledger |
+| "New `JobParameters` is a restart" | Creates a separate `JobInstance` | Restart exact identity |
+| "Manager timeout = worker definitely died" | Reply may have been lost after commit | Ownership & business reconcile |
+| "Fix orphaned `STARTED` by editing `BATCH_*` tables directly" | Risks concurrent owners and corrupted metadata | Recovery runbook + fencing |
+| "Retry rate dropping to 0 means outage is over" | Workers may all be dead | Oldest pending age + committed output |
+| "One DB transaction covers external API side effects" | External systems sit outside the DB transaction | Outbox/idempotency/compensation |
+| "No exception means the operation succeeded" | Exceptions may be swallowed, silently dropping work | Reconciliation keys and statuses |
+| "Raising timeouts infinitely helps jobs finish" | Can hang forever and slow recovery | Budgets aligned to business SLAs |
 
-## 49. Câu hỏi tự kiểm tra
+## 49. Self-Check Questions
 
-**Câu 1.** Vì sao dùng `while(true)` gọi API với `Thread.sleep(10_000)` trong `catch` vẫn là retry vô hạn?
+**Q1.** Why is calling an API inside `while(true)` with `Thread.sleep(10_000)` in `catch` still an unbounded retry?
 
-**Đáp án:** Delay mỗi lần hữu hạn nhưng tổng attempts/thời gian **không có điểm dừng**; worker có thể giữ slot mãi và không cho Spring Batch kết thúc chunk.
+**Answer:** Each delay is finite, but total attempts and elapsed time **have no stopping point**; the worker can pin a slot forever and block Spring Batch from completing the chunk.
 
-**Câu 2.** Với `RetryTemplate` `maxAttempts=4`, có tối đa bao nhiêu lần thử thêm sau attempt đầu?
+**Q2.** With `RetryTemplate` set to `maxAttempts=4`, at most how many retries happen after the initial attempt?
 
-**Đáp án:** Tối đa 3 retries trong một `RetryTemplate.execute`, với giả định retryable exception và không có layer lồng khác.
+**Answer:** At most 3 retries within one `RetryTemplate.execute`, assuming a retryable exception and no nested retry layer.
 
-**Câu 3.** HTTP SDK retry 3 attempts, Spring Retry wrapper retry 4 attempts, broker redeliver không giới hạn. Tổng outbound attempts có upper bound không?
+**Q3.** An HTTP SDK retries 3 attempts, a Spring Retry wrapper retries 4 attempts, and the broker redelivers endlessly. Is there an upper bound on total outbound attempts?
 
-**Đáp án:** Không. Hai tầng đầu có thể tạo tới 12 attempts trong một broker delivery theo mô hình nested, nhưng broker delivery không giới hạn khiến tổng không có bound.
+**Answer:** No. The first two layers can produce up to 12 attempts per broker delivery under nesting, while unlimited broker deliveries leave total attempts unbounded.
 
-**Câu 4.** Lỗi HTTP 422 do payload sai schema có nên retry exponential cho tới khi server chấp nhận không?
+**Q4.** Should an HTTP 422 due to a schema-invalid payload be retried with exponential backoff until the server accepts it?
 
-**Đáp án:** Không mặc định. Payload không tự đổi khi chờ; fail/quarantine để sửa hoặc chuyển quy trình xử lý dữ liệu invalid.
+**Answer:** Not by default. The payload will not fix itself by waiting; fail or quarantine it to repair or route through invalid-data handling.
 
-**Câu 5.** Một HTTP POST timeout có chứng minh provider chưa thực hiện payment?
+**Q5.** Does an HTTP POST timeout prove the provider did not process the payment?
 
-**Đáp án:** Không. Server có thể đã commit, response mất. Phải dùng stable idempotency key và/hoặc truy vấn business outcome trước retry.
+**Answer:** No. The server may have committed while the response was lost. Use a stable idempotency key and/or query business outcome before retrying.
 
-**Câu 6.** Vì sao `NACK(requeue=true)` cho poison message có thể gây retry storm?
+**Q6.** Why can `NACK(requeue=true)` on a poison message trigger a retry storm?
 
-**Đáp án:** Broker có thể giao lại ngay message deterministic-invalid nhiều lần; mỗi delivery giữ consumer slot và tạo traffic mà không sửa payload.
+**Answer:** The broker can immediately redeliver the deterministically invalid message over and over; every delivery occupies a consumer slot and generates traffic without fixing the payload.
 
-**Câu 7.** Nếu listener đặt `defaultRequeueRejected=false` nhưng queue không cấu hình DLX, message có chắc vào DLQ?
+**Q7.** If a listener sets `defaultRequeueRejected=false` but the queue has no DLX configured, is the message guaranteed to go to a DLQ?
 
-**Đáp án:** Không. Broker có thể loại bỏ message. Phải thiết kế DLX/routing và test actual DLQ content.
+**Answer:** No. The broker may drop the message. Configure DLX/routing explicitly and test actual DLQ contents.
 
-**Câu 8.** Header `x-death` có phải bộ đếm tin cậy cho mọi lần RabbitMQ `basic.nack(requeue=true)` không?
+**Q8.** Is the `x-death` header a reliable counter for every RabbitMQ `basic.nack(requeue=true)`?
 
-**Đáp án:** Không. Nó liên quan dead-lettering; logical attempt budget xuyên mọi deliveries/restarts cần cơ chế riêng hoặc broker policy có contract rõ.
+**Answer:** No. It reflects dead-lettering events; bounding logical attempts across all deliveries and restarts requires a dedicated counter or a broker policy with explicit semantics.
 
-**Câu 9.** Một operation được replay sau worker restart và `RetryTemplate` tạo context mới. Có thể chỉ dựa vào maxAttempts cục bộ để giới hạn tổng toàn đời operation?
+**Q9.** An operation is replayed after a worker restart and `RetryTemplate` builds a fresh context. Can local `maxAttempts` alone bound lifetime total attempts?
 
-**Đáp án:** Không. Local context mất qua crash. Dùng durable operation ledger/deadline hoặc transport policy có scope thích hợp.
+**Answer:** No. Local context vanishes across crashes. Use a durable operation ledger/deadline or an appropriately scoped transport policy.
 
-**Câu 10.** Manager remote chunking không thấy reply sau 30 giây. Có nên phát lại chunk ngay?
+**Q10.** A remote chunking manager receives no reply after 30 seconds. Should it resend the chunk immediately?
 
-**Đáp án:** Không vô điều kiện. Worker có thể đã commit. Kiểm broker/worker/business outcome, correlation và idempotency rồi mới quyết định.
+**Answer:** Not unconditionally. The worker may have committed already. Inspect broker/worker/business outcomes, correlation, and idempotency before deciding.
 
-**Câu 11.** Remote partition worker mất heartbeat nhưng vẫn còn process chạy DB transaction. Reassign có nguy cơ gì?
+**Q11.** A remote partition worker stops sending heartbeats while its process is still running DB transactions. What is the risk of reassigning immediately?
 
-**Đáp án:** Hai owners xử lý cùng partition, cạnh tranh locks hoặc ghi trùng. Cần liveness/ownership/fencing và idempotent effects.
+**Answer:** Two owners processing the same partition, causing lock contention or duplicate writes. You need liveness/ownership/fencing and idempotent effects.
 
-**Câu 12.** HTTP 429 có `Retry-After: 60` nhưng job SLA chỉ còn 5 giây. Có nên retry sau 5 giây để “kịp deadline”?
+**Q12.** HTTP 429 returns `Retry-After: 60`, yet the job SLA only has 5 seconds left. Should you retry after 5 seconds to "make the deadline"?
 
-**Đáp án:** Không. Phải defer/fail có kiểm soát hoặc chọn hành động theo business contract, không vi phạm server hint bằng cách gọi sớm.
+**Answer:** No. Defer or fail cleanly or follow the business contract instead of violating server hints by calling early.
 
-**Câu 13.** 20 threads đang ngủ trong backoff, CPU rất thấp, Hikari pending tăng. Có kết luận máy còn rảnh để tăng concurrency?
+**Q13.** 20 threads are sleeping in backoff, CPU is very low, and Hikari pending is climbing. Can you conclude the machine is idle and increase concurrency?
 
-**Đáp án:** Không. Threads/pool slots có thể bị giữ; cần xem DB transaction scope, queue age, memory và committed throughput.
+**Answer:** No. Threads/pool slots may still be pinned; inspect DB transaction scopes, queue age, memory, and committed throughput.
 
-**Câu 14.** `RetryListener.onError` tăng 100 nhưng HTTP server nhận 400 requests. Vì sao có thể khác?
+**Q14.** `RetryListener.onError` increments by 100 while the HTTP server receives 400 requests. Why might they differ?
 
-**Đáp án:** HTTP SDK hoặc các tầng lồng bên trong callback có thể thực hiện nhiều actual calls; phải đo network boundary, không coi listener count là toàn bộ retries.
+**Answer:** An HTTP SDK or nested retry layers inside the callback may issue multiple real calls; measure at the network boundary rather than assuming listener counts equal total retries.
 
-**Câu 15.** Có nên trả `null` từ processor mỗi khi retries hết để job tiếp tục `COMPLETED`?
+**Q15.** Should a processor return `null` whenever retries exhaust so the job finishes `COMPLETED`?
 
-**Đáp án:** Chỉ khi **filter/skip theo business contract thật**. Nếu `null` làm mất invoice/payment chưa xử lý mà không báo, đó là silent data loss.
+**Answer:** Only when **filtering/skipping under a real business contract**. If `null` silently drops an unprocessed invoice or payment without reporting, that is silent data loss.
 
-**Câu 16.** Reset `attempts=0` mỗi lần job restart có giữ được retry upper bound không?
+**Q16.** Does resetting `attempts=0` on every job restart preserve a retry upper bound?
 
-**Đáp án:** Không. Nó có thể lặp vô hạn qua nhiều executions; attempts/deadline cần bền vững theo logical operation identity.
+**Answer:** No. It can loop infinitely across executions; attempts and deadlines must persist durably by logical operation identity.
 
-**Câu 17.** Queue ready=0, retry attempts/s=0 nhưng còn 5.000 operations `UNKNOWN`. Có thể đóng incident không?
+**Q17.** Queue ready=0 and retry attempts/s=0, yet 5,000 operations remain `UNKNOWN`. Can you close the incident?
 
-**Đáp án:** Không. Phải reconcile `UNKNOWN` với downstream và có terminal outcomes/quarantine owner; metrics không có activity có thể do workers chết.
+**Answer:** No. Reconcile `UNKNOWN` against downstream and establish terminal outcomes/quarantine ownership; zero activity in metrics may simply mean workers crashed.
 
-**Câu 18.** Vì sao cần kiểm đúng `JobInstance` khi khôi phục sau retry storm?
+**Q18.** Why must you verify the exact `JobInstance` when recovering from a retry storm?
 
-**Đáp án:** Launch với identifying parameters mới có thể xử lý lại toàn bộ input như một job khác, không phải restart từ checkpoint; có nguy cơ duplicate business effects.
+**Answer:** Launching with new identifying parameters reprocesses the entire input as a brand-new job instead of resuming from checkpoints, risking duplicate business effects.
 
-**Câu 19.** Jitter có tự giới hạn số attempts nếu API down một tuần không?
+**Q19.** Does jitter limit total attempts if an API stays down for a week?
 
-**Đáp án:** Không. Nó chỉ thay thời điểm; vẫn cần attempts, elapsed deadline, rate budget, quarantine hoặc deferred-retry policy hữu hạn.
+**Answer:** No. It only shifts timing; you still need finite attempts, elapsed deadlines, rate budgets, quarantine, or bounded deferred-retry policies.
 
-**Câu 20.** Tiêu chí nào chứng minh anti-pattern retry không giới hạn đã được loại bỏ?
+**Q20.** Which criteria prove the unbounded-retry anti-pattern has been eliminated?
 
-**Đáp án:** Mọi retry stage có bound và owner; broker redelivery/JobInstance recovery có terminal state; không còn queue/memory/pool growth vô hạn; business output đủ/đúng; timeout/crash không tạo duplicate committed effects.
+**Answer:** Every retry layer has a bound and owner; broker redelivery and `JobInstance` recovery have terminal states; no unbounded queue/memory/pool growth occurs; business output is complete/accurate; and timeouts/crashes create zero duplicate committed effects.
 
-## 50. Checklist thay thế retry vô hạn trước production
+## 50. Pre-Production Checklist to Eliminate Unbounded Retries
 
-- [ ] Liệt kê mọi tầng có thể retry: HTTP SDK, SQL client, RetryTemplate, Spring Batch chunk, RabbitMQ, manager, scheduler.
-- [ ] Gán một **logical operation key** ổn định xuyên retries, deliveries, restarts và manual replays.
-- [ ] Chỉ phân loại transient errors cụ thể; permanent/config/validation errors không tự retry.
-- [ ] `maxAttempts` hữu hạn ở mỗi retry context và actual low-level calls được kiểm.
-- [ ] Có **overall logical deadline**/elapsed budget, không chỉ interval cap.
-- [ ] Connect/read/request/DB statement timeouts hữu hạn và tương thích shutdown grace.
-- [ ] Backoff có cap/jitter, tránh synchronized retries.
-- [ ] Xử lý `Retry-After` đúng delta-seconds/HTTP-date và upstream quota.
-- [ ] Tổng concurrency/rate budget được áp trên **toàn worker replicas**, không chỉ per JVM.
-- [ ] Executor queues, broker prefetch và pending remote chunk requests có giới hạn.
-- [ ] Không giữ thread/DB lock/connection ngủ vô hạn trong processor hoặc writer.
-- [ ] Retry exhaustion chuyển tới `FAILED`/defer/quarantine theo business contract, không silent drop.
-- [ ] RabbitMQ `NACK/requeue`, DLX/TTL/retry queues, delivery-limit được test có terminal state.
-- [ ] `x-death`/redelivery flag không bị dùng sai làm global attempt count.
-- [ ] Durable attempt/deadline ledger được thiết kế nếu cần bound qua process crash.
-- [ ] `UNKNOWN` outcome phải được reconcile trước khi phát lại external effects.
-- [ ] Idempotency key / DB unique constraint / conditional update chặn duplicate side effects.
-- [ ] Restart đúng `JobInstance`/`ExecutionContext`; manager/worker ownership và fencing rõ ràng.
-- [ ] Reader/writer thread safety được kiểm khi multi-threaded/partitioned.
-- [ ] Test transient/permanent/ambiguous errors và retry exhausted.
-- [ ] Test 1/8/32/128 concurrent operations, fixed/exponential/jitter và retry waves.
-- [ ] Test PostgreSQL deadlocks, RabbitMQ redelivery và commit-before-ACK/reply.
-- [ ] Test worker/manager crash, broker outage, database failover, no-data metrics.
-- [ ] Monitoring có original vs actual attempts, retry errors, exhausted, backlog, oldest age và committed throughput.
-- [ ] Metric tags có cardinality thấp; operation IDs vào structured logs/traces.
-- [ ] Có runbook pause/admission, rollback policy, DLQ quarantine, controlled replay và audit.
-- [ ] Nghiệm thu bằng **unique committed business outcomes**, không chỉ `COMPLETED` hoặc số ACK.
+- [ ] Inventory every layer capable of retrying: HTTP SDK, SQL client, `RetryTemplate`, Spring Batch chunk, RabbitMQ, manager, scheduler.
+- [ ] Assign a stable **logical operation key** across retries, deliveries, restarts, and manual replays.
+- [ ] Classify only specific transient errors as retryable; never auto-retry permanent/config/validation errors.
+- [ ] Set finite `maxAttempts` per retry context and verify actual low-level call counts.
+- [ ] Enforce an **overall logical deadline**/elapsed budget, not just a delay interval cap.
+- [ ] Set finite connect/read/request/DB statement timeouts compatible with shutdown grace periods.
+- [ ] Use capped backoff with jitter to avoid synchronized retry waves.
+- [ ] Honor `Retry-After` (delta-seconds and HTTP-date) and upstream quotas.
+- [ ] Enforce aggregate concurrency/rate budgets across **all worker replicas**, not just per JVM.
+- [ ] Bound executor queues, broker prefetch, and pending remote chunk requests.
+- [ ] Never sleep indefinitely while holding threads, DB locks, or connections in processors or writers.
+- [ ] Route retry exhaustion to `FAILED`/defer/quarantine per business contract, never silently drop.
+- [ ] Test RabbitMQ `NACK/requeue`, DLX/TTL/retry queues, and delivery limits to confirm terminal states.
+- [ ] Do not misuse `x-death` or redelivery flags as a global attempt counter.
+- [ ] Design a durable attempt/deadline ledger if bounds must hold across process crashes.
+- [ ] Reconcile `UNKNOWN` outcomes before replaying external side effects.
+- [ ] Prevent duplicate side effects with idempotency keys, DB unique constraints, or conditional updates.
+- [ ] Restart the exact `JobInstance`/`ExecutionContext` with clear manager/worker ownership and fencing.
+- [ ] Verify reader/writer thread safety under multi-threaded or partitioned execution.
+- [ ] Test transient, permanent, and ambiguous errors as well as retry exhaustion.
+- [ ] Test 1/8/32/128 concurrent operations with fixed, exponential, and jittered backoff under retry waves.
+- [ ] Test PostgreSQL deadlocks, RabbitMQ redeliveries, and commit-before-ACK/reply races.
+- [ ] Test worker/manager crashes, broker outages, database failovers, and no-data metric conditions.
+- [ ] Monitor original vs. actual attempts, retry errors, exhaustions, backlog, oldest age, and committed throughput.
+- [ ] Keep metric tags low-cardinality; put operation IDs in structured logs and traces.
+- [ ] Maintain runbooks for pausing admission, rollback policies, DLQ quarantine, controlled replay, and auditing.
+- [ ] Accept releases based on **unique committed business outcomes**, not merely `COMPLETED` status or ACK counts.
 
-## 51. Tài liệu tham khảo
+## 51. References
 
-- [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html): retryable exceptions trong fault-tolerant chunk processing.
+- [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html): retryable exceptions in fault-tolerant chunk processing.
 - [Spring Batch 5.2 — FaultTolerantStepBuilder Javadoc](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html): `retry`, `noRetry`, `retryLimit`, `skipLimit`, `backOffPolicy`.
 - [Spring Batch 5.2 — Batch Processing and Transactions](https://docs.spring.io/spring-batch/reference/5.2/transaction-appendix.html): stateful retry, rollback, transaction/chunk recovery.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded step, local/remote partitioning và remote chunking.
-- [Spring Batch 5.2 — Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `JobInstance`/`ExecutionContext` và reader restart.
-- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator` và operational recovery.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, local/remote partitioning, and remote chunking.
+- [Spring Batch 5.2 — Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `JobInstance`/`ExecutionContext` and reader restarts.
+- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator`, and operational recovery.
 - [Spring Retry 2.x — RetryTemplate](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/support/RetryTemplate.html): retry context, callbacks, listeners.
-- [Spring Retry 2.x — SimpleRetryPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/SimpleRetryPolicy.html): bounded attempts và exception classification.
+- [Spring Retry 2.x — SimpleRetryPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/SimpleRetryPolicy.html): bounded attempts and exception classification.
 - [Spring Retry 2.x — ExponentialBackOffPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/backoff/ExponentialBackOffPolicy.html): exponential backoff, cap, `Sleeper`.
-- [Spring Retry 2.x — ExponentialRandomBackOffPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/backoff/ExponentialRandomBackOffPolicy.html): randomized multiplier và concurrency behavior.
+- [Spring Retry 2.x — ExponentialRandomBackOffPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/backoff/ExponentialRandomBackOffPolicy.html): randomized multiplier and concurrency behavior.
 - [Spring Retry 2.x — TimeoutRetryPolicy](https://docs.spring.io/spring-retry/docs/current/apidocs/spring.retry/org/springframework/retry/policy/TimeoutRetryPolicy.html): time-based retry policy semantics.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): consumer/listener retry advice, recoverer, requeue và error handling.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): consumer/listener retry advice, recoverers, requeue, and error handling.
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, at-least-once redelivery, publisher confirms.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX/DLQ routing và dead-letter behavior.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits và poison-message handling.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL và delayed retry caveats.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX/DLQ routing and dead-letter behavior.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): delivery limits and poison-message handling.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL and delayed retry caveats.
 - [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): bounded unacked window.
-- [PostgreSQL — SELECT](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` cho durable claims.
-- [PostgreSQL — INSERT](https://www.postgresql.org/docs/current/sql-insert.html): `ON CONFLICT` và idempotent DB writes.
+- [PostgreSQL — SELECT](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` for durable claims.
+- [PostgreSQL — INSERT](https://www.postgresql.org/docs/current/sql-insert.html): `ON CONFLICT` and idempotent DB writes.
 - [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): attempt/error counters.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): elapsed time và distribution metrics.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram aggregation và p95/p99.
-- [HTTP Semantics RFC 9110 — Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after): delta-seconds, HTTP-date và server retry hints.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): elapsed time and distribution metrics.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram aggregation and p95/p99.
+- [HTTP Semantics RFC 9110 — Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after): delta-seconds, HTTP-date, and server retry hints.
 
-**Ghi nhớ:** **Không giới hạn retry** làm một lỗi tạm thời có thể trở thành sự cố kéo dài, tốn tài nguyên và nguy cơ ghi trùng. Trong Spring Batch phân tán, phải tính **cả retry tại HTTP/DB client, chunk step, broker redelivery, manager/worker recovery và JobInstance restart**. Cách thay thế an toàn là **phân loại lỗi, finite attempts + deadline, backoff/jitter/Retry-After, global rate/concurrency budget, durable work intent, terminal failure/quarantine, idempotency và reconciliation**. Một policy đạt yêu cầu không chỉ khiến job ngừng retry đúng lúc mà còn đảm bảo **mọi logical business operation có trạng thái có thể kiểm tra, không mất dữ liệu, không nhân đôi side effects và có thể restart đúng checkpoint khi phục hồi**.
+**Key takeaway:** **Unbounded retries** turn a transient fault into a prolonged outage, wasted resources, and duplicate-write risk. In distributed Spring Batch, you must account for **retries across HTTP/DB clients, chunk steps, broker redeliveries, manager/worker recovery, and `JobInstance` restarts**. The safe alternative combines **error classification, finite attempts + deadlines, backoff/jitter/`Retry-After`, global rate/concurrency budgets, durable work intent, terminal failure/quarantine, idempotency, and reconciliation**. A compliant policy not only stops retrying on time, but ensures **every logical business operation has an inspectable state, loses no data, duplicates no side effects, and restarts cleanly from checkpoints on recovery**.

@@ -1,65 +1,65 @@
-# Phân biệt cấu hình tự động với cấu hình bean thủ công
+# Distinguishing Auto-Configuration from Manual Bean Configuration
 
-> **Chương:** Thiết lập  
+> **Chapter:** Setup  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Trọng tâm:** Phân biệt những thành phần Spring Boot/Spring AI có thể tạo từ starter và cấu hình với những thành phần ứng dụng chủ động khai báo bằng **@Bean**. Áp dụng trực tiếp vào **ChatClient**, **ChatMemory**, **ChatMemoryRepository** và các Memory Advisor, đồng thời cân nhắc quyền riêng tư, chi phí, giới hạn cửa sổ hội thoại và khả năng vận hành.
+> **Focus:** Distinguishing components Spring Boot/Spring AI can create from starters and properties from components the application explicitly declares with **@Bean**. Applied directly to **ChatClient**, **ChatMemory**, **ChatMemoryRepository**, and Memory Advisors, while weighing privacy, cost, conversation window limits, and operability.
 
-## 1. Mục tiêu của bài
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **auto-configuration** trong Spring Boot hoạt động khi nào và khác gì với khai báo **@Bean**.
-2. Xác định thành phần nào của ứng dụng Spring AI được tạo sẵn theo classpath/cấu hình, và thành phần nào cần chủ động nối vào **ChatClient**.
-3. Cấu hình một ChatClient đơn giản bằng **ChatClient.Builder** do Spring AI cung cấp.
-4. Tạo **ChatMemoryRepository**, **ChatMemory**, **MessageChatMemoryAdvisor** và **ChatClient** bằng Java Configuration để kiểm soát chính sách lưu lịch sử.
-5. Kết hợp tự động và thủ công mà không tạo bean trùng, tiêm nhầm bean hoặc vô tình để nhiều hội thoại dùng chung bộ nhớ.
-6. Chẩn đoán các lỗi thiết lập thường gặp bằng thông tin bean, điều kiện tự cấu hình và một phép thử hội thoại tối thiểu.
+1. Explain when Spring Boot **auto-configuration** runs and how it differs from **@Bean** declarations.
+2. Identify which Spring AI application components are created automatically from the classpath/configuration, and which ones must be explicitly wired into **ChatClient**.
+3. Configure a simple ChatClient using the **ChatClient.Builder** provided by Spring AI.
+4. Create **ChatMemoryRepository**, **ChatMemory**, **MessageChatMemoryAdvisor**, and **ChatClient** with Java Configuration to control the history retention policy.
+5. Combine automatic and manual configuration without creating duplicate beans, injecting the wrong bean, or accidentally sharing memory across multiple conversations.
+6. Diagnose common setup errors using bean inspection, auto-configuration condition reports, and a minimal conversation test.
 
-## 2. Hai cơ chế cấu hình là gì?
+## 2. What Are the Two Configuration Mechanisms?
 
-### 2.1. Cấu hình tự động (auto-configuration)
+### 2.1. Auto-Configuration
 
-**Spring Boot auto-configuration** là cơ chế Spring Boot xem các thư viện có trên classpath, cấu hình môi trường và những bean đã được khai báo, rồi **có điều kiện** tạo các bean hoặc áp dụng thiết lập mặc định phù hợp.
+**Spring Boot auto-configuration** is the mechanism by which Spring Boot inspects libraries on the classpath, environment configuration, and existing declared beans, and then **conditionally** creates beans or applies sensible defaults.
 
-Trong Spring AI, khi có starter cho nhà cung cấp mô hình và thông tin kết nối hợp lệ, hệ thống **có thể** tự tạo **ChatModel** tương ứng và cung cấp **ChatClient.Builder** để ứng dụng xây dựng client. Những bean thực sự có mặt phụ thuộc **phiên bản Spring AI**, starter đang sử dụng, thuộc tính được bật/tắt và các bean do ứng dụng đã khai báo.
+In Spring AI, when a model provider starter and valid connection settings are present, the system **can** automatically create the corresponding **ChatModel** and provide a **ChatClient.Builder** for the application to construct clients. Which beans actually exist depends on the **Spring AI version**, the starter in use, enabled/disabled properties, and beans already declared by the application.
 
-**Điểm cần ghi nhớ:** auto-configuration không có nghĩa mọi tính năng đều bật. Đặc biệt, có ChatClient.Builder hoặc ChatModel **không đồng nghĩa** đã có Memory Advisor gắn vào mọi lời gọi, cũng không bảo đảm lịch sử hội thoại đang được lưu bền vững.
+**Key takeaway:** auto-configuration does not mean every feature is enabled. In particular, having `ChatClient.Builder` or `ChatModel` **does not mean** a Memory Advisor is attached to every call, nor does it guarantee conversation history is persisted durably.
 
-### 2.2. Cấu hình bean thủ công
+### 2.2. Manual Bean Configuration
 
-**Cấu hình thủ công** là việc lập trình viên khai báo trực tiếp đối tượng và mối quan hệ phụ thuộc, thường bằng phương thức **@Bean** trong lớp **@Configuration**, hoặc bằng các stereotype như **@Component**, **@Service** khi phù hợp.
+**Manual configuration** is where the developer explicitly declares objects and their dependency relationships, typically via **@Bean** methods in a **@Configuration** class, or via stereotypes such as **@Component** and **@Service** where appropriate.
 
-Ví dụ, ứng dụng có thể tự quyết định:
+For example, the application can decide for itself:
 
-- Repository nào lưu thông điệp và lưu trong RAM hay lưu bền vững.
-- ChatMemory nào áp dụng chính sách cửa sổ và giới hạn bao nhiêu message.
-- Memory Advisor nào được gắn vào ChatClient và theo thứ tự nào.
-- Có bao nhiêu ChatClient phục vụ các nghiệp vụ khác nhau, mỗi client có advisor gì.
+- Which repository stores messages, and whether it stores them in RAM or persistently.
+- Which `ChatMemory` applies a windowing policy and how many messages it retains.
+- Which Memory Advisors are attached to `ChatClient` and in what order.
+- How many `ChatClient` instances serve different business flows, and which advisors each client has.
 
-Khi ứng dụng tự tạo **ChatMemory**, Spring không cần suy đoán chính sách “nhớ bao lâu” từ một lựa chọn mặc định. Chính sách được thể hiện rõ bằng mã.
+When the application creates **ChatMemory** explicitly, Spring does not have to guess a “how long to remember” policy from a default choice. The policy is stated clearly in code.
 
-### 2.3. Không phải lựa chọn “một trong hai”
+### 2.3. It Is Not an “Either/Or” Choice
 
-Một hệ thống thông dụng kết hợp cả hai:
+A typical system combines both:
 
-- **Tự động:** starter tạo kết nối đến nhà cung cấp và **ChatClient.Builder**.
-- **Thủ công:** ứng dụng tạo **ChatMemory**, chọn Memory Advisor, dựng **ChatClient** và bảo vệ conversation ID.
+- **Automatic:** the starter handles provider connectivity and creates **ChatClient.Builder**.
+- **Manual:** the application creates **ChatMemory**, selects the Memory Advisor, builds **ChatClient**, and protects conversation IDs.
 
-Vì vậy, câu hỏi đúng hơn là: **“Bean nào được tạo bởi cơ chế nào, ai chịu trách nhiệm cấu hình và có thể kiểm tra nó ở đâu?”**
+Therefore, the better question to ask is: **“Which bean is created by which mechanism, who is responsible for configuring it, and where can it be verified?”**
 
-## 3. Mô hình tạo bean và luồng gọi ChatClient
+## 3. Bean Creation Model and ChatClient Call Flow
 
 ~~~mermaid
 flowchart TD
-    D["Dependencies + cấu hình Spring Boot"]
-    AC["Auto-configuration theo điều kiện"]
-    B["Bean ChatModel / ChatClient.Builder<br/>(khi điều kiện phù hợp)"]
-    JC["Java @Configuration do ứng dụng viết"]
+    D["Dependencies + Spring Boot configuration"]
+    AC["Conditional auto-configuration"]
+    B["ChatModel / ChatClient.Builder beans<br/>(when conditions match)"]
+    JC["Application-authored Java @Configuration"]
     RM["ChatMemoryRepository + ChatMemory"]
     AD["Memory Advisor"]
-    CC["ChatClient đã chọn các Advisor"]
-    APP["Ứng dụng gọi ChatClient"]
-    MODEL["ChatModel gọi nhà cung cấp"]
+    CC["ChatClient with selected Advisors"]
+    APP["Application calls ChatClient"]
+    MODEL["ChatModel calls provider"]
     D --> AC --> B
     JC --> RM --> AD
     B --> CC
@@ -68,72 +68,72 @@ flowchart TD
     APP --> MODEL
 ~~~
 
-Sơ đồ minh họa kiểu cấu hình **kết hợp**. Dù ChatClient.Builder được tạo tự động, ứng dụng vẫn có thể tự cấu hình và tạo bean ChatClient. Sau khi ứng dụng khởi động, cơ chế dependency injection sẽ cung cấp các bean đã hoàn thiện cho service.
+The diagram illustrates a **hybrid** configuration style. Even when `ChatClient.Builder` is auto-configured, the application can still configure and build its own `ChatClient` bean. Once the application starts, dependency injection supplies the finished beans to services.
 
-Đừng nhầm **thời điểm tạo bean** với **vòng đời từng yêu cầu**:
+Do not confuse **bean creation time** with **per-request lifecycle**:
 
-| Giai đoạn | Điều gì xảy ra? |
+| Phase | What Happens? |
 | --- | --- |
-| Khởi động ứng dụng | Spring đọc cấu hình, đánh giá điều kiện, tạo bean và nối các dependency. |
-| Gọi ChatClient | Ứng dụng tạo yêu cầu, các Advisor được kích hoạt theo chuỗi rồi gọi ChatModel. |
-| Đọc/ghi bộ nhớ | Memory Advisor dùng ChatMemory theo conversation ID và chính sách của ứng dụng. |
-| Khởi động lại | Bean được tạo lại; dữ liệu có còn hay không phụ thuộc repository dùng bộ nhớ tạm hay lưu trữ bền vững. |
+| Application startup | Spring reads configuration, evaluates conditions, creates beans, and wires dependencies. |
+| Calling ChatClient | The application builds a request, Advisors execute in a chain, and then `ChatModel` is called. |
+| Reading/writing memory | The Memory Advisor uses `ChatMemory` according to the conversation ID and application policy. |
+| Restart | Beans are recreated; whether data survives depends on whether the repository uses ephemeral or persistent storage. |
 
-**@Bean** tạo một bean được quản lý trong Spring context; **Memory Advisor** là đối tượng sẽ được ChatClient sử dụng khi xử lý yêu cầu. Hai khái niệm này nằm ở hai lớp trách nhiệm khác nhau.
+**@Bean** creates a bean managed in the Spring context; the **Memory Advisor** is an object used by `ChatClient` while handling requests. These two concepts sit at different layers of responsibility.
 
-## 4. Các thành phần cần phân biệt trong Spring AI
+## 4. Spring AI Components to Distinguish
 
-| Thành phần | Vai trò | Cách thiết lập phổ biến | Điều phải kiểm tra |
+| Component | Role | Common Setup | What to Verify |
 | --- | --- | --- | --- |
-| **ChatModel** | Gửi prompt đến provider và nhận kết quả. | Starter/provider auto-configuration hoặc bean tự định nghĩa. | Model/provider được chọn, API key, endpoint và bean thực sự tồn tại. |
-| **ChatClient.Builder** | Builder tạo ChatClient. | Spring AI có thể tự cung cấp khi điều kiện phù hợp. | Không tiêm được builder nếu auto-configuration bị thiếu hoặc tắt. |
-| **ChatClient** | API ứng dụng để gọi mô hình và áp dụng Advisor. | Ứng dụng thường tự gọi **builder.build()** hoặc khai báo **@Bean**. | Có đúng advisor mong muốn và đúng bean cho từng service không? |
-| **ChatMemoryRepository** | Lưu các thông điệp theo conversation ID. | Tự khai báo hoặc dùng auto-configuration của loại repository có hỗ trợ. | Đang dùng RAM, JDBC hay backend nào? Có dữ liệu bền vững không? |
-| **ChatMemory** | Chọn, giữ hoặc quản lý thông điệp theo chính sách bộ nhớ. | Thường do ứng dụng khai báo để chọn chiến lược và tham số. | Cửa sổ tính theo message hay token? Thông điệp nào được giữ? |
-| **Memory Advisor** | Đưa bộ nhớ vào luồng yêu cầu/phản hồi ChatClient. | Ứng dụng tạo và gắn bằng **defaultAdvisors(...)** hoặc **advisors(...)**. | Đã gắn thật chưa, đã truyền đúng conversation ID chưa? |
-| **Vector Store** | Truy xuất thông tin tương đồng theo embedding. | Có thể auto-config với starter backend hoặc cấu hình thủ công. | Cấu hình embedding, quyền dữ liệu, bộ lọc theo tenant và chính sách truy xuất. |
+| **ChatModel** | Sends prompts to the provider and receives results. | Starter/provider auto-configuration or custom-defined bean. | Selected model/provider, API key, endpoint, and actual bean presence. |
+| **ChatClient.Builder** | Builder that constructs `ChatClient`. | Spring AI can supply this automatically when conditions match. | Builder cannot be injected if auto-configuration is missing or disabled. |
+| **ChatClient** | Application API for calling models and applying Advisors. | Application typically calls **builder.build()** or declares a **@Bean**. | Does each service receive the right bean with the expected advisors? |
+| **ChatMemoryRepository** | Saves messages by conversation ID. | Declared manually or via auto-configuration for supported repository backends. | Is it RAM, JDBC, or another backend? Is storage durable? |
+| **ChatMemory** | Selects, retains, or manages messages per a memory policy. | Typically declared by the application to choose strategy and parameters. | Is the window measured in messages or tokens? Which messages are retained? |
+| **Memory Advisor** | Brings memory into the `ChatClient` request/response flow. | Application creates and attaches via **defaultAdvisors(...)** or **advisors(...)**. | Is it actually attached, and is the conversation ID passed properly? |
+| **Vector Store** | Retrieves similar information using embeddings. | Can be auto-configured by a backend starter or configured manually. | Embedding config, data permissions, tenant filters, and retrieval policy. |
 
-Không nên suy từ tên interface rằng chắc chắn Spring AI đang cung cấp một bean mặc định của interface đó. Ví dụ, một bản cài có thể có **ChatMemoryRepository** được tự cấu hình nhưng vẫn chưa có **MessageChatMemoryAdvisor** trong ChatClient.
+Do not infer from an interface name that Spring AI necessarily provides a default bean for that interface. For instance, a setup might have an auto-configured **ChatMemoryRepository** yet still have no **MessageChatMemoryAdvisor** attached to `ChatClient`.
 
-## 5. Chuẩn bị dự án cho cả hai cách cấu hình
+## 5. Preparing a Project for Both Configuration Approaches
 
-Ví dụ sử dụng **Spring Boot** và **Spring AI** theo nhánh API có các lớp **ChatClient**, **MessageChatMemoryAdvisor**, **MessageWindowChatMemory** và **ChatMemoryRepository**.
+The examples use **Spring Boot** and **Spring AI** along the API branch featuring **ChatClient**, **MessageChatMemoryAdvisor**, **MessageWindowChatMemory**, and **ChatMemoryRepository**.
 
-### 5.1. Chọn dependency
+### 5.1. Choosing Dependencies
 
-Dự án cần tối thiểu:
+At minimum, the project needs:
 
-- Starter Spring AI phù hợp với ChatModel định dùng, ví dụ **spring-ai-starter-model-openai**, hoặc starter của provider khác.
-- Bộ phiên bản Spring AI phù hợp với Spring Boot thông qua BOM/dependency management của dự án.
-- Dependency Spring AI cung cấp ChatClient và các kiểu ChatMemory; nhiều starter model đã kéo theo thư viện lõi cần thiết.
-- Nếu muốn repository bền vững hoặc Vector Store: bổ sung starter/backend tương ứng và thông số kết nối.
+- The Spring AI starter matching the `ChatModel` you plan to use, such as **spring-ai-starter-model-openai**, or another provider's starter.
+- A Spring AI version set compatible with Spring Boot via the project's BOM/dependency management.
+- Spring AI dependencies providing `ChatClient` and `ChatMemory` types; many model starters already pull in the core libraries.
+- If you want a persistent repository or Vector Store: add the corresponding backend starter and connection settings.
 
-Ví dụ một đoạn **Gradle** trong dự án đã thiết lập Spring Boot plugin và Spring AI BOM:
+Example **Gradle** snippet in a project already configured with the Spring Boot plugin and Spring AI BOM:
 
 ~~~groovy
 dependencies {
     implementation "org.springframework.ai:spring-ai-starter-model-openai"
 
-    // Chỉ thêm khi cần repository hoặc Vector Store cụ thể.
-    // Các starter backend và phiên bản phải phù hợp với BOM dự án.
+    // Add only when a specific repository or Vector Store is needed.
+    // Backend starters and versions must align with the project BOM.
 }
 ~~~
 
-Đây là ví dụ chọn **starter model**, không phải một file build.gradle hoàn chỉnh. Tên artifact, điều kiện tạo bean và thuộc tính cấu hình có thể thay đổi giữa các phiên bản Spring AI; hãy đối chiếu tài liệu của **phiên bản thực tế** trước khi sao chép sang dự án khác.
+This is an example of choosing a **model starter**, not a complete `build.gradle` file. Artifact names, bean creation conditions, and configuration properties can change between Spring AI versions; check the documentation for your **exact version** before copying into another project.
 
-Với provider OpenAI, có thể đưa API key qua biến môi trường **SPRING_AI_OPENAI_API_KEY** để Spring Boot ánh xạ vào cấu hình **spring.ai.openai.api-key**. Không commit khóa thật vào Git và không ghi khóa trong tài liệu hoặc log.
+For the OpenAI provider, you can supply the API key via the **SPRING_AI_OPENAI_API_KEY** environment variable so Spring Boot maps it to **spring.ai.openai.api-key**. Never commit real keys to Git and never put keys in documentation or logs.
 
-### 5.2. Tách “cấu hình kết nối” khỏi “chính sách bộ nhớ”
+### 5.2. Separating “Connection Configuration” from “Memory Policy”
 
-- **Kết nối mô hình:** provider, endpoint, credential, model, retry và timeout.
-- **Chính sách bộ nhớ:** lưu ở đâu, giới hạn cửa sổ, ID nào dùng cho hội thoại, bao giờ xóa lịch sử.
-- **Kết nối vào yêu cầu:** Advisor nào đưa thông điệp vào prompt và ghi phản hồi.
+- **Model connectivity:** provider, endpoint, credentials, model, retries, and timeouts.
+- **Memory policy:** where data is stored, window limit, which ID identifies a conversation, and when history is deleted.
+- **Request wiring:** which Advisor injects messages into prompts and records responses.
 
-Ba nhóm quyết định này không nên được mặc định xem là cùng một cấu hình.
+These three decision groups should not be treated as one monolithic configuration by default.
 
-## 6. Cách A — Dùng tự động cấu hình để có ChatClient cơ bản
+## 6. Approach A — Using Auto-Configuration for a Basic ChatClient
 
-Giả sử dự án đã thêm starter cho ChatModel, cấu hình kết nối hợp lệ và auto-configuration tạo được **ChatClient.Builder**. Ứng dụng có thể tận dụng builder mà không phải tự viết lớp **@Configuration** cho provider.
+Suppose the project has added a `ChatModel` starter, configured valid connection properties, and auto-configuration creates **ChatClient.Builder**. The application can leverage the builder without writing a **@Configuration** class for the provider.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -157,37 +157,37 @@ public class BasicAssistant {
 }
 ~~~
 
-Khi Spring tạo **BasicAssistant**, nó tìm bean **ChatClient.Builder**, tiêm vào constructor rồi ứng dụng dùng builder tạo client.
+When Spring constructs **BasicAssistant**, it locates the **ChatClient.Builder** bean, injects it into the constructor, and the application uses the builder to create the client.
 
-**Điểm thuận lợi:** ít mã cấu hình, starter chịu trách nhiệm nhiều thiết lập phụ thuộc provider, thuận tiện làm ứng dụng thử nghiệm hoặc tính năng chat đơn giản.
+**Advantages:** minimal configuration code, the starter handles most provider-specific setup, convenient for prototypes or simple stateless chat features.
 
-**Điểm giới hạn:** client trong ví dụ **chưa gắn Memory Advisor**, vì vậy không có logic tự đọc và ghi lịch sử ChatMemory qua các lời gọi độc lập. Thêm một thuộc tính kết nối model không tự giải quyết yêu cầu ghi nhớ từng cuộc hội thoại.
+**Limitations:** the client in this example **does not have a Memory Advisor attached**, so nothing automatically reads or writes `ChatMemory` history across independent calls. Adding a model connection property does not solve per-conversation memory requirements.
 
-Một lỗi thường gặp là thử:
+A common mistake is testing:
 
 ~~~java
-assistant.answer("Tôi đang học Spring AI");
-assistant.answer("Tôi vừa nói đang học gì?");
+assistant.answer("I am learning Spring AI");
+assistant.answer("What did I just say I am learning?");
 ~~~
 
-rồi kết luận rằng auto-configuration “không hoạt động” vì câu thứ hai thiếu ngữ cảnh. Trong trường hợp này, ChatModel và ChatClient **vẫn có thể hoạt động bình thường**; ứng dụng chỉ chưa cấu hình cơ chế bộ nhớ.
+and concluding that auto-configuration is “broken” because the second question lacks context. In this situation, `ChatModel` and `ChatClient` **may be working completely normally**; the application simply has not configured a memory mechanism yet.
 
-### 6.1. Auto-configuration đã tạo ChatClient hay chưa?
+### 6.1. Did Auto-Configuration Create ChatClient or Not?
 
-Cần phân biệt hai việc:
+Distinguish two steps:
 
-1. **Spring tạo bean ChatClient.Builder** để bạn có thể xây dựng client.
-2. **Ứng dụng tạo và sử dụng ChatClient**, có thể đặt vào một bean hoặc giữ trong một service.
+1. **Spring creates the `ChatClient.Builder` bean** so you can construct clients.
+2. **The application creates and uses `ChatClient`**, either exposing it as a bean or keeping it inside a service.
 
-Không nên giả định Spring luôn tự tạo một bean **ChatClient** đã gắn advisor. Nếu bạn tiêm trực tiếp ChatClient mà context không có bean phù hợp, lỗi tiêm phụ thuộc vẫn có thể xuất hiện dù ChatClient.Builder đã tồn tại.
+Do not assume Spring always auto-creates a **ChatClient** bean pre-wired with advisors. If you try to inject `ChatClient` directly when no such bean exists in the context, dependency injection will still fail even though `ChatClient.Builder` is present.
 
-## 7. Cách B — Khai báo bean thủ công để quản lý bộ nhớ
+## 7. Approach B — Manual Bean Declarations to Manage Memory
 
-Bây giờ yêu cầu thay đổi: trợ lý phải nhớ các lượt hỏi, dùng **cửa sổ 20 message**, phân biệt conversation ID và chủ động quản lý cách lưu dữ liệu.
+Now requirements change: the assistant must remember turns, use a **20-message window**, isolate conversation IDs, and explicitly control how data is stored.
 
-Ví dụ khai báo ba bean trong **@Configuration**, đồng thời **tiếp tục tận dụng ChatClient.Builder** do Spring AI auto-config. Đây là một ví dụ đầy đủ về cấu hình **thủ công ở tầng bộ nhớ** và **kết hợp ở tầng model**.
+The example declares three beans in **@Configuration**, while **continuing to leverage `ChatClient.Builder`** auto-configured by Spring AI. This is a complete example of **manual configuration at the memory layer** and **hybrid configuration at the model layer**.
 
-### 7.1. Cấu hình ChatMemoryRepository và ChatMemory
+### 7.1. Configuring ChatMemoryRepository and ChatMemory
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -222,7 +222,7 @@ public class LearningMemoryConfiguration {
 
         return builder
                 .defaultSystem(
-                        "Bạn là gia sư Spring AI, giải thích bằng tiếng Việt.")
+                        "You are a Spring AI tutor; explain clearly in English.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(chatMemory).build())
                 .build();
@@ -230,7 +230,7 @@ public class LearningMemoryConfiguration {
 }
 ~~~
 
-Diễn giải đường phụ thuộc:
+Dependency path breakdown:
 
 ~~~text
 ChatMemoryRepository (in-memory)
@@ -239,24 +239,24 @@ MessageWindowChatMemory (maxMessages = 20)
       ↓
 MessageChatMemoryAdvisor
       ↓
-ChatClient.Builder (Spring AI cung cấp nếu đủ điều kiện)
+ChatClient.Builder (provided by Spring AI when conditions are met)
       ↓
 ChatClient (bean: learningChatClient)
       ↓
-Service nghiệp vụ
+Business service
 ~~~
 
-**Các điểm cần hiểu đúng:**
+**Points to get right:**
 
-- **InMemoryChatMemoryRepository** lưu dữ liệu trong tiến trình ứng dụng; phù hợp học tập, không dùng để bảo đảm lưu lịch sử qua restart.
-- **maxMessages(20)** giới hạn theo **số thông điệp** mà chính sách quản lý, không có nghĩa 20 lượt hỏi–đáp hoặc 20 token.
-- **MessageChatMemoryAdvisor** dùng ChatMemory được cung cấp. Spring không tự biết phải chọn Advisor này chỉ vì có bean ChatMemory.
-- Tên bean **learningChatClient** giúp định danh rõ client dành cho chức năng học tập.
-- Cấu hình này không tự xử lý phân quyền conversation ID; ứng dụng vẫn phải xác minh quyền trước khi gọi client.
+- **InMemoryChatMemoryRepository** stores data in the application process; suited for learning, not for guaranteeing history survives restarts.
+- **maxMessages(20)** limits by the **message count** managed by the policy, not 20 Q&A turns or 20 tokens.
+- **MessageChatMemoryAdvisor** uses the supplied `ChatMemory`. Spring does not automatically attach this Advisor merely because a `ChatMemory` bean exists.
+- The bean name **learningChatClient** clearly identifies the client dedicated to the learning feature.
+- This configuration does not handle conversation ID authorization by itself; the application must still verify permissions before calling the client.
 
-### 7.2. Truyền conversation ID theo từng yêu cầu
+### 7.2. Passing Conversation ID Per Request
 
-Không đưa conversation ID cố định vào bean singleton ChatClient: nhiều người có thể cùng dùng bean đó. Hãy truyền ID cho mỗi lời gọi:
+Do not hardcode a fixed conversation ID into a singleton `ChatClient` bean: multiple users can share that bean. Pass the ID on every call:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -277,15 +277,15 @@ public class LearningAssistant {
     public String ask(String conversationId, String question) {
         if (conversationId == null || conversationId.isBlank()) {
             throw new IllegalArgumentException(
-                    "conversationId không được rỗng");
+                    "conversationId must not be blank");
         }
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException(
-                    "question không được rỗng");
+                    "question must not be blank");
         }
 
-        // Ứng dụng thực tế phải kiểm tra người dùng hiện tại có
-        // quyền truy cập conversationId trước khi đến bước này.
+        // Production applications must verify the current user is
+        // authorized to access conversationId before reaching this step.
         return chatClient.prompt()
                 .user(question)
                 .advisors(a -> a.param(
@@ -296,41 +296,41 @@ public class LearningAssistant {
 }
 ~~~
 
-Một kiểm tra thủ công:
+A manual verification test:
 
 ~~~java
-assistant.ask("course-student-a", "Tôi đang học ChatMemory.");
-assistant.ask("course-student-a", "Tôi đang học chủ đề nào?");
+assistant.ask("course-student-a", "I am learning ChatMemory.");
+assistant.ask("course-student-a", "Which topic am I learning?");
 
-assistant.ask("course-student-b", "Tôi đang học Vector Store.");
-assistant.ask("course-student-b", "Tôi đang học chủ đề nào?");
+assistant.ask("course-student-b", "I am learning Vector Store.");
+assistant.ask("course-student-b", "Which topic am I learning?");
 ~~~
 
-Với repository hoạt động đúng và hai conversation ID riêng biệt, **student-a** chỉ được truy xuất lịch sử của **student-a**; **student-b** chỉ được truy xuất lịch sử của **student-b**. Phản hồi mô hình có thể khác về câu chữ; muốn kiểm chứng chắc chắn, nên quan sát dữ liệu ChatMemory trong môi trường kiểm thử bằng thông tin giả.
+With a working repository and two separate conversation IDs, **student-a** only retrieves **student-a**'s history; **student-b** only retrieves **student-b**'s history. Model phrasing may vary; to verify reliably, inspect `ChatMemory` data in a test environment using synthetic data.
 
-### 7.3. Có phải đang “cấu hình thủ công toàn bộ” không?
+### 7.3. Is This “Configuring Everything Manually”?
 
-Không. Ví dụ này **tự khai báo bean ở phần bộ nhớ và ChatClient**, đồng thời **tận dụng bean ChatClient.Builder tự cấu hình**. Đây là cách kết hợp phổ biến.
+No. This example **declares beans explicitly for memory and `ChatClient`**, while **reusing the auto-configured `ChatClient.Builder` bean**. This is a very common hybrid pattern.
 
-Nếu tự viết bean **ChatModel** của provider, lập trình viên còn phải xử lý các chi tiết như cấu hình client, xác thực, endpoint, model và các tùy chọn phiên bản API. Điều đó chỉ cần thiết khi starter mặc định không đáp ứng yêu cầu riêng. Vì chữ ký constructor và API của provider thay đổi theo phiên bản, không nên sao chép mẫu khởi tạo ChatModel thủ công từ một phiên bản khác.
+If you also write the provider's **ChatModel** bean manually, you must handle details such as HTTP client configuration, authentication, endpoints, model names, and API version options. That is only necessary when the default starter cannot satisfy specific requirements. Because provider constructor signatures and APIs change across versions, do not copy manual `ChatModel` instantiation snippets from a different version.
 
-## 8. Cách C — Dùng repository tự cấu hình, tự khai báo chính sách bộ nhớ
+## 8. Approach C — Using an Auto-Configured Repository with a Manually Declared Memory Policy
 
-Khi chuyển từ ứng dụng thử nghiệm sang dịch vụ thực tế, ta thường muốn lưu lịch sử trong một backend bền vững như cơ sở dữ liệu. Một số backend ChatMemoryRepository trong Spring AI có cơ chế **auto-configuration** nếu cài đúng starter và cung cấp cấu hình cần thiết.
+When moving from a prototype to a real service, you typically want to store history in a durable backend such as a database. Several `ChatMemoryRepository` backends in Spring AI provide **auto-configuration** when the right starter is installed and the required properties are supplied.
 
-Khi đó, kiến trúc có thể là:
+In that case, the architecture can look like:
 
 ~~~mermaid
 flowchart LR
-    S["Starter repository + properties"]
-    AR["ChatMemoryRepository<br/>(auto-config nếu có hỗ trợ)"]
-    CM["ChatMemory<br/>(@Bean của ứng dụng)"]
-    MA["Memory Advisor<br/>(tạo trong @Bean)"]
-    CLIENT["ChatClient<br/>(@Bean của ứng dụng)"]
+    S["Repository starter + properties"]
+    AR["ChatMemoryRepository<br/>(auto-configured if supported)"]
+    CM["ChatMemory<br/>(application @Bean)"]
+    MA["Memory Advisor<br/>(created inside @Bean)"]
+    CLIENT["ChatClient<br/>(application @Bean)"]
     S --> AR --> CM --> MA --> CLIENT
 ~~~
 
-Ví dụ giả sử Spring context **đã có sẵn đúng một bean ChatMemoryRepository** từ backend đã chọn:
+Example assuming the Spring context **already contains exactly one `ChatMemoryRepository` bean** from the chosen backend:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -365,63 +365,63 @@ public class PersistentMemoryConfiguration {
 }
 ~~~
 
-**Lưu ý điều kiện đầu vào:** ở cách C, ứng dụng **không khai báo @Bean ChatMemoryRepository**, vì mẫu giả định backend đã cung cấp bean đó. Nếu chưa có starter/cấu hình phù hợp, Spring sẽ báo thiếu bean khi tạo ChatMemory. Nếu đã có nhiều repository cùng kiểu, có thể phải sử dụng **@Qualifier** hoặc chọn một repository làm nguồn chính.
+**Precondition note:** in Approach C, the application **does not declare a `@Bean ChatMemoryRepository`**, because the template assumes the backend starter already supplies that bean. Without a suitable starter/configuration, Spring will report a missing bean when creating `ChatMemory`. If multiple repositories of the same type exist, you may need **@Qualifier** or to designate one repository as primary.
 
-Khi chuyển từ cách B sang C, không nên giữ nguyên **@Bean InMemoryChatMemoryRepository** rồi mong Spring tự động chọn database. Hãy chủ động xác định repository thực sự được tiêm vào ChatMemory.
+When migrating from Approach B to C, do not leave the **@Bean InMemoryChatMemoryRepository** in place expecting Spring to pick the database automatically. Explicitly verify which repository is actually injected into `ChatMemory`.
 
-### 8.1. Bộ nhớ bền vững không tự giải quyết mọi vấn đề
+### 8.1. Persistent Memory Does Not Solve Everything Automatically
 
-Ngay cả khi repository đã dùng database:
+Even when the repository uses a database:
 
-- Cần định nghĩa thời gian lưu và quy trình xóa dữ liệu.
-- Cần kiểm tra lịch sử có được phân vùng đúng user/tenant và conversation ID.
-- Cần xem xét nhiều yêu cầu đồng thời cùng ghi một hội thoại.
-- Cần xác định lưu những loại message nào và xử lý thế nào với thông điệp lỗi hoặc luồng bị hủy.
-- Cần hạn chế chi phí token khi thêm lịch sử dài vào prompt.
+- You must define retention periods and data deletion workflows.
+- You must verify history is partitioned accurately by user/tenant and conversation ID.
+- You must consider concurrent requests writing to the same conversation simultaneously.
+- You must decide which message types to persist and how to handle failed messages or canceled streams.
+- You must bound token costs when injecting long histories into prompts.
 
-Auto-configuration giúp tạo và nối bean; **chính sách nghiệp vụ** vẫn thuộc trách nhiệm ứng dụng.
+Auto-configuration handles creating and wiring beans; **business policies** remain the application's responsibility.
 
-## 9. So sánh theo tiêu chí thực tế
+## 9. Comparing Approaches Across Practical Criteria
 
-| Tiêu chí | Tự động cấu hình | Khai báo bean thủ công |
+| Criterion | Auto-Configuration | Manual Bean Declaration |
 | --- | --- | --- |
-| **Ai tạo bean?** | Lớp auto-configuration của thư viện khi các điều kiện đạt. | Mã cấu hình ứng dụng, thường bằng **@Bean**. |
-| **Thời gian triển khai** | Nhanh khi yêu cầu trùng cấu hình chuẩn. | Tốn công hơn nhưng diễn đạt rõ thiết kế. |
-| **Kiểm soát hành vi** | Phụ thuộc thuộc tính và extension point mà thư viện hỗ trợ. | Chọn trực tiếp implementation, constructor và quan hệ phụ thuộc. |
-| **Nâng cấp phiên bản** | Thường giảm mã phải bảo trì nhưng điều kiện/default có thể đổi. | Chủ động hơn, song có thể phải cập nhật API/chữ ký constructor. |
-| **Nhiều repository/model** | Có thể cần chọn bean hoặc tách cấu hình; dễ nhầm nếu không kiểm tra. | Có thể định danh bằng **@Bean**, **@Qualifier** và cấu hình riêng. |
-| **Môi trường test** | Dễ tái sử dụng cấu hình ứng dụng, nhưng phải kiểm soát starter/bean ngoài ý muốn. | Thuận tiện thay bằng fake/stub hoặc repository test chuyên dụng. |
-| **Memory Advisor** | Không được giả định sẽ tự gắn vào mọi ChatClient. | Chủ động gắn Advisor theo luồng nghiệp vụ. |
-| **Phù hợp** | Demo, cấu hình provider chuẩn, backend có starter hỗ trợ. | Chính sách bộ nhớ riêng, nhiều ChatClient, kiểm soát dữ liệu và hành vi chi tiết. |
+| **Who creates the bean?** | Library auto-configuration classes when conditions are met. | Application configuration code, typically via **@Bean**. |
+| **Setup speed** | Fast when requirements match standard defaults. | More code, but expresses design explicitly. |
+| **Behavior control** | Limited to properties and extension points supported by the library. | Direct choice of implementation, constructor, and dependencies. |
+| **Version upgrades** | Often less boilerplate to maintain, though conditions/defaults can change. | More explicit, though API/constructor signatures may require updates. |
+| **Multiple repositories/models** | May require selecting beans or splitting configs; easy to miswire if unchecked. | Easily named with **@Bean**, **@Qualifier**, and dedicated configs. |
+| **Test environments** | Easy to reuse app config, though unintended starters/beans must be controlled. | Convenient to swap in fakes/stubs or dedicated test repositories. |
+| **Memory Advisor** | Must never be assumed to attach automatically to every `ChatClient`. | Explicitly attached per business flow. |
+| **Best fit** | Demos, standard provider setup, backends with starter support. | Custom memory policies, multiple `ChatClient`s, fine-grained data and behavior control. |
 
-**Kết luận về lựa chọn:** dùng starter để xử lý phần hạ tầng đã được thư viện hỗ trợ tốt; viết @Bean khi cần xác định rõ cách phối hợp **ChatMemory**, **ChatMemoryRepository** và **Advisor** theo yêu cầu ứng dụng.
+**Choosing a strategy:** use starters for infrastructure well-supported by the library; write `@Bean` definitions when you need to specify clearly how **ChatMemory**, **ChatMemoryRepository**, and **Advisors** work together for your application's requirements.
 
-## 10. Điều kiện auto-configuration và thứ tự ưu tiên bean
+## 10. Auto-Configuration Conditions and Bean Precedence
 
-Spring Boot sử dụng nhiều điều kiện; thường gặp là:
+Spring Boot evaluates many conditions; the most common are:
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 | --- | --- |
-| **@ConditionalOnClass** | Chỉ kích hoạt cấu hình nếu có lớp liên quan trên classpath. |
-| **@ConditionalOnMissingBean** | Chỉ tạo bean mặc định khi chưa có bean phù hợp theo điều kiện. |
-| **@ConditionalOnBean** | Chỉ kích hoạt khi đã có bean phụ thuộc cần thiết. |
-| **@ConditionalOnProperty** | Bật/tắt hoặc thay đổi cấu hình dựa trên thuộc tính. |
+| **@ConditionalOnClass** | Activates configuration only if specified classes are on the classpath. |
+| **@ConditionalOnMissingBean** | Creates a default bean only when no matching bean already exists per the condition. |
+| **@ConditionalOnBean** | Activates only when required dependent beans are already present. |
+| **@ConditionalOnProperty** | Enables/disables or alters configuration based on a property value. |
 
-Không phải mỗi bean Spring AI đều dùng cùng bộ điều kiện. Các điều kiện ở trên là **cơ chế phổ biến của Spring Boot**, không phải cam kết rằng tất cả starter đều xử lý giống nhau.
+Not every Spring AI bean uses the exact same set of conditions. The annotations above are **common Spring Boot mechanisms**, not a guarantee that every starter behaves identically.
 
-### 10.1. Khi ứng dụng tự khai báo bean cùng loại
+### 10.1. When the Application Declares a Bean of the Same Type
 
-Giả sử starter có một auto-configuration tạo **ChatMemoryRepository** khi thiếu bean. Nếu ứng dụng tự khai báo repository trước khi điều kiện được xét, auto-configuration đó có thể **lùi lại (back off)**. Tuy nhiên, chỉ khi cấu hình thực tế **có @ConditionalOnMissingBean phù hợp** mới có thể tin vào hành vi này.
+Suppose a starter has an auto-configuration that creates **ChatMemoryRepository** when missing. If the application declares its own repository before that condition is evaluated, the auto-configuration can **back off**. However, you can rely on this behavior only when the actual configuration **has the appropriate `@ConditionalOnMissingBean`**.
 
-Nếu không có điều kiện hỗ trợ, có thể xảy ra:
+Without backing-off conditions, the following can happen:
 
-- Nhiều bean cùng kiểu làm constructor không biết chọn bean nào (**NoUniqueBeanDefinitionException**).
-- Trùng tên bean làm khởi động thất bại nếu ứng dụng không cho phép ghi đè định nghĩa bean.
-- Một bean được tiêm không như mong đợi do **@Primary**, **@Qualifier** hoặc loại tham số khác nhau.
+- Multiple beans of the same type cause ambiguous injection (**NoUniqueBeanDefinitionException**).
+- Duplicate bean names cause startup failure when bean definition overriding is disallowed.
+- An unexpected bean gets injected due to **@Primary**, **@Qualifier**, or differing parameter types.
 
-**@Primary** chỉ giúp ưu tiên lựa chọn khi tiêm bean theo kiểu; nó không xóa bean thừa và không bảo đảm hai repository có trạng thái nhất quán. **@Qualifier** giúp chọn đúng một bean bằng tên hoặc qualifier, phù hợp khi có chủ ý sử dụng nhiều implementation.
+**@Primary** only establishes priority when injecting by type; it does not remove extra beans and does not keep two repositories in sync. **@Qualifier** selects an exact bean by name or qualifier, which fits when intentionally using multiple implementations.
 
-### 10.2. Ví dụ chọn rõ nhiều ChatClient
+### 10.2. Example of Explicitly Selecting Multiple ChatClients
 
 ~~~java
 @Bean("publicChatClient")
@@ -440,7 +440,7 @@ ChatClient learningChatClient(
 }
 ~~~
 
-Ở service cần bộ nhớ:
+In a service that needs memory:
 
 ~~~java
 public LearningAssistant(
@@ -449,19 +449,19 @@ public LearningAssistant(
 }
 ~~~
 
-Nếu có nhiều client, cần chú ý rằng **ChatClient.Builder có trạng thái cấu hình trong quá trình xây dựng**. Hãy dùng builder được tiêm đúng cách theo phạm vi do phiên bản Spring AI cung cấp; tránh tái sử dụng cùng một builder đã thêm default advisor để vô tình đem cấu hình bộ nhớ sang client khác. Ví dụ trên là hai **@Bean method** độc lập để mô tả ý tưởng định danh; khi triển khai nên xác nhận cách Spring AI cung cấp builder và cách các method nhận instance trong phiên bản dự án.
+When configuring multiple clients, keep in mind that **`ChatClient.Builder` holds mutable builder state during construction**. Use the builder injected with the proper scope provided by your Spring AI version; avoid reusing a builder that already had default advisors added, or you might unintentionally carry memory settings onto another client. The snippet above shows two independent **@Bean methods** to illustrate bean naming; when implementing, verify how your Spring AI version provides builders and passes instances to bean methods.
 
-### 10.3. Cấu hình nào thực sự có hiệu lực?
+### 10.3. Which Configuration Is Actually Effective?
 
-Không thể trả lời chỉ bằng việc nhìn thấy một lớp **@Configuration**. Một cấu hình có thể bị vô hiệu hóa bằng property, không đạt điều kiện, không được component scan hoặc thất bại do dependency.
+You cannot answer that solely by looking at a **@Configuration** class. A configuration might be disabled by a property, fail a condition, sit outside component scanning, or fail due to a missing dependency.
 
-Muốn kết luận, cần kiểm tra **Spring ApplicationContext sau khi đã tạo bean**, thông tin điều kiện và đường gọi thực tế.
+To know for sure, inspect the **Spring ApplicationContext after bean creation**, the condition evaluation report, and the actual call path.
 
-## 11. Chẩn đoán: Spring đã tạo những bean nào?
+## 11. Diagnostics: Which Beans Did Spring Actually Create?
 
-### 11.1. In tên bean trong môi trường phát triển
+### 11.1. Printing Bean Names in Development
 
-Đoạn sau giúp liệt kê những bean tương ứng với các interface quan trọng, không cần gọi API mô hình:
+The snippet below lists beans matching key interfaces without calling any model API:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -504,151 +504,151 @@ public class BeanInspectionConfiguration {
 }
 ~~~
 
-Chạy đoạn này **chỉ ở môi trường phát triển** để kiểm tra nguồn bean; tránh đưa công cụ debug không cần thiết vào sản phẩm. Tên bean cho biết **bean có mặt**, còn muốn biết **ai tạo ra** cần xem bean definition hoặc báo cáo điều kiện tự cấu hình.
+Run this **only in development** to inspect bean sources; avoid shipping unnecessary debug tools to production. Bean names tell you **which beans exist**; to see **what created them**, check bean definitions or the auto-configuration conditions report.
 
-### 11.2. Xem điều kiện auto-configuration
+### 11.2. Inspecting Auto-Configuration Conditions
 
-Spring Boot cho phép xem **Condition Evaluation Report**, thường thông qua chế độ debug khi khởi động hoặc endpoint **/actuator/conditions** nếu ứng dụng dùng Actuator, đã bật endpoint phù hợp và giới hạn quyền truy cập.
+Spring Boot exposes the **Condition Evaluation Report**, typically via debug mode at startup or the **/actuator/conditions** endpoint if the application includes Actuator, has the endpoint enabled, and restricts access appropriately.
 
-Hãy tìm:
+Look for:
 
-- Cấu hình nào đã **matched** và tạo bean.
-- Cấu hình nào **did not match** vì thiếu class, property, dependency hay đã tồn tại bean do người dùng khai báo.
-- Có nhiều bean cùng kiểu khiến ứng dụng tiêm nhầm hoặc thất bại không.
+- Which configurations **matched** and created beans.
+- Which configurations **did not match** due to missing classes, properties, dependencies, or existing user-defined beans.
+- Whether multiple beans of the same type caused wrong injection or startup failure.
 
-Không đưa endpoint điều kiện ra Internet công khai; nó có thể tiết lộ chi tiết hạ tầng và cấu hình ứng dụng.
+Never expose the conditions endpoint to the public internet; it can reveal infrastructure and application configuration details.
 
-### 11.3. Kiểm tra hành vi thay vì chỉ kiểm tra tên bean
+### 11.3. Testing Behavior Instead of Only Checking Bean Names
 
-Một ứng dụng có bean ChatMemory và MessageChatMemoryAdvisor nhưng ChatClient đang gọi lại không gắn Advisor đó vẫn có thể **không nhớ hội thoại**.
+An application that has `ChatMemory` and `MessageChatMemoryAdvisor` beans can still **fail to remember conversations** if the `ChatClient` actually invoked does not have that Advisor attached.
 
-Kiểm thử tối thiểu nên xác nhận:
+Minimal verification should confirm:
 
-1. Có **một ChatClient đúng nhu cầu** được service sử dụng.
-2. Client đó có Memory Advisor đang hoạt động ở lời gọi cần nhớ.
-3. Hai lượt trong cùng conversation ID chia sẻ được lịch sử.
-4. Hai conversation ID khác nhau không lộ dữ liệu cho nhau.
-5. Chính sách cửa sổ và nơi lưu dữ liệu đúng với cấu hình.
-6. Khi khởi động lại, hành vi còn/mất lịch sử đúng loại repository.
+1. The **intended `ChatClient`** is used by the service.
+2. That client has the Memory Advisor active on calls requiring memory.
+3. Two turns sharing the same conversation ID share history.
+4. Two different conversation IDs do not leak data to each other.
+5. The windowing policy and storage backend match configuration.
+6. Upon restart, history preservation/loss matches the repository type.
 
-Các bước kiểm thử cần sử dụng dữ liệu giả, không log prompt hoặc thông tin cá nhân thật.
+Testing steps should use synthetic data and never log real prompts or personal information.
 
-## 12. Những lỗi thiết lập thường gặp
+## 12. Common Setup Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible Causes | How to Fix |
 | --- | --- | --- |
-| **No qualifying bean of type ChatClient.Builder** | Chưa có provider starter phù hợp, chưa tạo ChatModel, hoặc auto-configuration không thỏa điều kiện. | Kiểm tra dependency, cấu hình provider và Condition Evaluation Report. |
-| **No qualifying bean of type ChatMemoryRepository** | Mẫu cấu hình C giả định có bean repository nhưng chưa thêm starter/backend hoặc chưa khai báo thủ công. | Thêm backend phù hợp hoặc tạo bean repository rõ ràng. |
-| **NoUniqueBeanDefinitionException** | Có nhiều bean cùng interface; service tiêm mà không chỉ rõ. | Dùng **@Qualifier**, xem lại bean thừa và cơ chế back off. |
-| **BeanDefinitionOverrideException** | Hai cấu hình khai báo bean trùng tên, ghi đè bị chặn. | Đổi tên hoặc xóa cấu hình trùng không cần thiết; xác định một nguồn tạo bean. |
-| **ChatClient trả lời nhưng không nhớ câu trước** | Có ChatClient nhưng thiếu Memory Advisor, không truyền conversation ID nhất quán hoặc lưu trữ bị reset. | Kiểm tra danh sách Advisor, ID và repository thực tế. |
-| **Dữ liệu biến mất khi restart** | InMemoryChatMemoryRepository lưu dữ liệu trong RAM. | Dùng repository bền vững và kiểm tra cơ chế lưu thật. |
-| **Lịch sử bị lẫn giữa người dùng** | Dùng chung ID hoặc không kiểm tra quyền truy cập hội thoại. | Sinh/kiểm soát ID ở server, xác minh quyền, phân vùng theo tenant. |
-| **Ứng dụng chậm và token tăng** | Cửa sổ lịch sử rộng, chèn lịch sử trùng, kết hợp truy xuất ngữ nghĩa không có giới hạn. | Giới hạn message và token, tránh Advisor trùng, đo độ trễ từng khâu. |
-| **Chỉ call() hoạt động như mong đợi** | Một Advisor hoặc cấu hình tùy chỉnh không hỗ trợ stream tương ứng. | Xem hợp đồng **CallAdvisor/StreamAdvisor** và kiểm tra streaming riêng. |
+| **No qualifying bean of type ChatClient.Builder** | Missing provider starter, `ChatModel` not created, or auto-configuration conditions unmet. | Check dependencies, provider settings, and the Condition Evaluation Report. |
+| **No qualifying bean of type ChatMemoryRepository** | Setup template C assumes a repository bean exists, but no backend starter was added or manually declared. | Add a matching backend starter or declare a repository bean explicitly. |
+| **NoUniqueBeanDefinitionException** | Multiple beans implement the same interface; service injects without specifying one. | Use **@Qualifier**, review redundant beans, and check back-off behavior. |
+| **BeanDefinitionOverrideException** | Two configurations declare beans with the same name while overriding is disabled. | Rename or remove unnecessary duplicate config; establish a single bean source. |
+| **ChatClient replies but forgets the previous turn** | `ChatClient` lacks a Memory Advisor, inconsistent conversation ID passed, or storage was reset. | Check the Advisor list, IDs, and active repository. |
+| **Data disappears on restart** | `InMemoryChatMemoryRepository` stores data in RAM. | Switch to a persistent repository and verify real storage behavior. |
+| **History leaks across users** | Shared ID or missing conversation access checks. | Generate/control IDs server-side, verify ownership, and partition by tenant. |
+| **Slow responses and rising tokens** | Large history window, duplicate history injection, or unbounded semantic retrieval. | Bound messages and tokens, avoid duplicate Advisors, and measure per-stage latency. |
+| **Only `call()` works as expected** | An Advisor or custom setup does not implement the streaming path identically. | Review the **CallAdvisor/StreamAdvisor** contracts and test streaming separately. |
 
-Một lỗi thiết kế khó phát hiện là đặt conversation ID cố định trong cấu hình của bean ChatClient dùng chung. Vì bean này thường sống qua nhiều yêu cầu, mọi người có thể cùng truy xuất một kho lịch sử. Conversation ID phải gắn với **phiên hội thoại đã được xác thực**, không gắn với vòng đời bean singleton.
+A subtle design bug is hardcoding a fixed conversation ID inside a shared `ChatClient` bean's configuration. Because that bean lives across many requests, all users can end up reading and writing the same history store. Conversation IDs must be tied to **authenticated conversation sessions**, never to a singleton bean's lifecycle.
 
-## 13. Khi nào nên chọn cách nào?
+## 13. When Should You Choose Which Approach?
 
-### Tình huống 1: Ví dụ “Hello ChatClient”
+### Scenario 1: “Hello ChatClient” Example
 
-Mục tiêu chỉ là gửi prompt đến một mô hình và nhận kết quả. Chọn **starter + auto-configuration cho ChatModel/ChatClient.Builder**, tạo ChatClient đơn giản trong service. Chưa cần Memory Advisor.
+The goal is simply sending a prompt to a model and receiving output. Choose **starter + auto-configuration for `ChatModel`/`ChatClient.Builder`**, and construct a simple `ChatClient` inside your service. No Memory Advisor is needed yet.
 
-### Tình huống 2: Gia sư hội thoại nhớ 20 thông điệp gần đây
+### Scenario 2: Conversational Tutor Remembering the Last 20 Messages
 
-Giữ auto-configuration của model, **tự khai báo repository in-memory**, **MessageWindowChatMemory** và **MessageChatMemoryAdvisor**. Truyền conversation ID cho mỗi lượt. Đây là lựa chọn dễ quan sát để học cơ chế bộ nhớ.
+Keep model auto-configuration, and **manually declare an in-memory repository**, **MessageWindowChatMemory**, and **MessageChatMemoryAdvisor**. Pass the conversation ID on each turn. This is easy to observe when learning memory mechanics.
 
-### Tình huống 3: Ứng dụng nhiều người dùng chạy nhiều instance
+### Scenario 3: Multi-User Application Across Multiple Instances
 
-Chọn repository bền vững có hỗ trợ và **xác nhận bean repository thực tế**, đồng thời tự định nghĩa chính sách ChatMemory và các Advisor. Bổ sung xác thực, phân quyền, quy định xóa dữ liệu, xử lý truy cập đồng thời và đo token/độ trễ. Repository dùng chung giải quyết lưu trữ; nó không tự bảo đảm thứ tự hội thoại khi hai lời gọi cùng conversation ID chạy song song.
+Choose a supported persistent repository and **verify the actual repository bean**, while explicitly defining your `ChatMemory` policy and Advisors. Add authentication, authorization, deletion policies, concurrent access handling, and token/latency metrics. A shared repository solves persistence; it does not automatically guarantee conversation ordering when two calls with the same conversation ID run concurrently.
 
-### Tình huống 4: Một hệ thống có nhiều ChatClient
+### Scenario 4: System with Multiple ChatClients
 
-Chẳng hạn client xử lý FAQ không cần lịch sử, trong khi client gia sư cần Memory Advisor và client hỗ trợ tìm kiếm tài liệu cần Vector Store. Tạo **nhiều bean ChatClient có tên rõ ràng** và inject bằng **@Qualifier**. Cấu hình từng chuỗi Advisor theo chức năng, tránh bổ sung memory vào mọi client chỉ vì có sẵn một bean ChatMemory.
+For example, an FAQ client needs no history, a tutor client needs a Memory Advisor, and a document search client needs a Vector Store. Create **multiple clearly named `ChatClient` beans** and inject them with **@Qualifier**. Configure each Advisor chain per function rather than adding memory to every client just because a `ChatMemory` bean exists.
 
-### Tình huống 5: Kết hợp bộ nhớ theo cửa sổ và Vector Store
+### Scenario 5: Combining Windowed Memory and a Vector Store
 
-Cửa sổ hội thoại giúp giữ ngữ cảnh gần nhất; Vector Store giúp truy xuất thông tin liên quan theo ngữ nghĩa. Tùy phiên bản Spring AI, ứng dụng có thể dùng các Memory Advisor hoặc cơ chế truy xuất phù hợp. Cần cân nhắc:
+A conversation window keeps the most recent context; a Vector Store retrieves semantically relevant information. Depending on the Spring AI version, the application can use appropriate Memory Advisors or retrieval mechanisms. Keep in mind:
 
-- Không đưa lịch sử và kết quả truy xuất trùng nhiều lần vào prompt.
-- Không dùng kết quả tương đồng để quyết định quyền dữ liệu.
-- Có chiến lược ưu tiên thông tin mới khi ký ức cũ mâu thuẫn.
-- Không dùng Vector Store như hệ thống giao dịch chuẩn cho số dư, quyền truy cập hoặc trạng thái nghiệp vụ.
+- Do not inject duplicate history and retrieval results repeatedly into the prompt.
+- Do not use similarity search results to decide data authorization.
+- Define a strategy to prioritize newer facts when older memories conflict.
+- Do not use a Vector Store as a system of record for balances, permissions, or transactional business state.
 
-Lựa chọn auto-configuration hay @Bean chỉ là **cách nối thành phần**; độ tin cậy của bộ nhớ vẫn phụ thuộc chính sách truy xuất và kiểm soát dữ liệu.
+Choosing auto-configuration or `@Bean` is only **how components are wired**; memory reliability still depends on retrieval policies and data controls.
 
-## 14. Bài thực hành: tự chuyển đổi giữa hai cách
+## 14. Practice: Switching Between the Two Approaches Yourself
 
-**Yêu cầu:** viết một ứng dụng trợ lý học Spring AI có thể chạy theo ba cấu hình.
+**Assignment:** build a Spring AI learning assistant application runnable under three configurations.
 
-**Pha A — ChatClient không nhớ lịch sử**
+**Phase A — Stateless ChatClient (No History)**
 
-- Thêm starter ChatModel, cấu hình credential qua biến môi trường.
-- Inject **ChatClient.Builder**, build ChatClient và gọi hai lượt hỏi liên tiếp.
-- Ghi lại danh sách bean thực tế và lý giải vì sao yêu cầu thứ hai không nhất thiết biết lượt trước.
+- Add a `ChatModel` starter and configure credentials via environment variables.
+- Inject **ChatClient.Builder**, build `ChatClient`, and run two consecutive turns.
+- Record the actual bean list and explain why the second request does not inherently know about the first turn.
 
-**Pha B — ChatMemory dùng RAM**
+**Phase B — In-RAM ChatMemory**
 
-- Thêm **@Bean InMemoryChatMemoryRepository**.
-- Thêm **@Bean MessageWindowChatMemory** với **maxMessages(6)**.
-- Thêm **@Bean ChatClient** với **MessageChatMemoryAdvisor**.
-- Gọi hai hội thoại khác nhau, mỗi hội thoại từ hai lượt trở lên, và xác minh bộ nhớ được cách ly.
-- Gửi đủ số message để vượt cửa sổ; kiểm tra message nào còn được lấy.
+- Add **@Bean InMemoryChatMemoryRepository**.
+- Add **@Bean MessageWindowChatMemory** with **maxMessages(6)**.
+- Add **@Bean ChatClient** with **MessageChatMemoryAdvisor**.
+- Run two distinct conversations of at least two turns each and verify that memory is isolated.
+- Send enough messages to exceed the window and inspect which messages are still retained.
 
-**Pha C — Repository bền vững**
+**Phase C — Persistent Repository**
 
-- Chọn backend ChatMemoryRepository có cơ chế cấu hình rõ ràng cho phiên bản Spring AI đang dùng.
-- Bỏ bean repository in-memory, dùng repository từ backend đã cấu hình.
-- Giữ **ChatMemory** và **Memory Advisor** nhưng xác nhận bean tiêm vào thực sự là repository bền vững.
-- Thử khởi động lại ứng dụng và kiểm tra lịch sử; kiểm tra chính sách xóa dữ liệu.
+- Choose a `ChatMemoryRepository` backend with clear configuration support for your Spring AI version.
+- Remove the in-memory repository bean and use the repository provided by the configured backend.
+- Keep **ChatMemory** and the **Memory Advisor**, confirming the injected bean is actually the persistent repository.
+- Restart the application and verify history; test your data deletion policy.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Tiêu chí | Cách xác minh |
+| Criterion | How to Verify |
 | --- | --- |
-| Phân biệt nguồn tạo bean | Mô tả được bean nào auto-config, bean nào do @Bean tạo trong từng pha. |
-| Hiểu ranh giới auto-configuration | Không khẳng định mọi ChatClient mặc định đều tự nhớ lịch sử. |
-| Không trùng repository | Kiểm tra ApplicationContext có đúng repository được lựa chọn. |
-| Cách ly conversation ID | Hai cuộc hội thoại không nhận lịch sử của nhau. |
-| Hiểu chính sách cửa sổ | Giải thích **maxMessages** theo message, không theo token. |
-| Hiểu lưu trữ | Pha B mất dữ liệu qua restart; Pha C giữ dữ liệu khi backend đã lưu bền vững đúng cấu hình. |
-| An toàn dữ liệu | Không ghi API key vào mã nguồn; xác minh quyền truy cập trước khi dùng conversation ID. |
+| Distinguish bean sources | Describe which beans are auto-configured and which are created by `@Bean` in each phase. |
+| Understand auto-configuration boundaries | Do not claim every default `ChatClient` remembers history automatically. |
+| No duplicate repositories | Verify the `ApplicationContext` holds only the intended repository. |
+| Conversation ID isolation | Two conversations never receive each other's history. |
+| Understand windowing policy | Explain **maxMessages** in terms of messages, not tokens. |
+| Understand persistence | Phase B loses data across restarts; Phase C retains data when the backend is properly configured. |
+| Data safety | No API keys in source code; authorization verified before using a conversation ID. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Có starter Spring AI nghĩa là đã có Memory Advisor tự chạy chưa?**
+**1. Does having a Spring AI starter mean a Memory Advisor is already running automatically?**
 
-Không thể kết luận như vậy. Starter có thể tự cấu hình ChatModel hoặc bean khác, nhưng bạn phải **xác nhận cụ thể** Memory Advisor đã được gắn vào ChatClient đang sử dụng.
+No. A starter may auto-configure `ChatModel` or other beans, but you must **explicitly verify** that a Memory Advisor is attached to the `ChatClient` you are invoking.
 
-**2. Khi tự tạo @Bean ChatMemory, có cần tự tạo cả ChatModel không?**
+**2. When manually creating a `@Bean ChatMemory`, do you also have to create `ChatModel` manually?**
 
-Không nhất thiết. Ứng dụng có thể dùng ChatModel/ChatClient.Builder được auto-config, chỉ tự định nghĩa phần bộ nhớ và ChatClient dùng Advisor.
+Not necessarily. The application can rely on the auto-configured `ChatModel` and `ChatClient.Builder`, and manually define only the memory components and the Advisor-equipped `ChatClient`.
 
-**3. Cần làm gì nếu có hai ChatMemoryRepository bean?**
+**3. What should you do if two `ChatMemoryRepository` beans exist?**
 
-Xác định vì sao có hai bean; loại bỏ cấu hình không cần thiết hoặc chọn rõ backend bằng **@Qualifier**. Đừng dùng **@Primary** để che đi sự tồn tại của một repository thừa.
+Determine why two beans exist; remove the unnecessary configuration or select the intended backend explicitly with **@Qualifier**. Do not use **@Primary** merely to hide a leftover redundant repository.
 
-**4. @ConditionalOnMissingBean có bảo đảm mọi bean thủ công ghi đè bean tự động không?**
+**4. Does `@ConditionalOnMissingBean` guarantee that every manual bean overrides an auto-configured bean?**
 
-Không. Hành vi phụ thuộc điều kiện thật của từng auto-configuration và thời điểm Spring đánh giá chúng. Cần xem báo cáo điều kiện và bean definition trong context.
+No. Behavior depends on the exact conditions of each auto-configuration and when Spring evaluates them. Inspect the condition evaluation report and bean definitions in the context.
 
-**5. Vì sao dùng in-memory repository đúng lúc chạy nhưng mất lịch sử khi restart?**
+**5. Why does an in-memory repository work while running yet lose history on restart?**
 
-Vì dữ liệu được giữ trong RAM của tiến trình. Để lưu bền vững phải sử dụng repository có backend lưu trữ phù hợp và cấu hình kết nối chính xác.
+Because data is stored in the process's RAM. Durable persistence requires a repository backed by a persistent store with proper connection configuration.
 
-**6. Tại sao đã tạo ChatMemory nhưng người dùng vẫn bị quên?**
+**6. Why might users still be forgotten even after creating a `ChatMemory` bean?**
 
-Có thể ChatClient chưa gắn Memory Advisor, conversation ID không nhất quán, cửa sổ quá ngắn hoặc lịch sử không được ghi/đọc như kỳ vọng. Cần kiểm tra cả **cấu hình bean** lẫn **đường gọi thực tế**.
+The `ChatClient` may lack the Memory Advisor, the conversation ID may be inconsistent, the window may be too small, or history may not be written/read as expected. Check both **bean configuration** and the **actual invocation path**.
 
-**7. Cấu hình repository bền vững có tự bảo vệ quyền riêng tư không?**
+**7. Does configuring a persistent repository automatically protect privacy?**
 
-Không. Ứng dụng vẫn cần xác thực, phân quyền theo conversation ID, cách ly tenant, thời hạn lưu và chính sách truy xuất dữ liệu.
+No. The application still requires authentication, authorization per conversation ID, tenant isolation, retention limits, and data access policies.
 
-## 16. Ghi nhớ cốt lõi
+## 16. Core Takeaways
 
-**Cấu hình tự động** để Spring Boot/Spring AI quyết định tạo bean khi các điều kiện được đáp ứng. **Cấu hình thủ công bằng @Bean** để ứng dụng chủ động định nghĩa implementation, tham số và quan hệ phụ thuộc. Hai phương pháp **có thể bổ sung cho nhau**.
+**Auto-configuration** lets Spring Boot/Spring AI create beans when conditions are met. **Manual configuration with `@Bean`** lets the application explicitly define implementations, parameters, and dependency relationships. The two approaches **complement each other**.
 
-Với **SPRING_AI_MEMORY_ADVISORS**, một lựa chọn dễ kiểm soát là tận dụng auto-configuration của ChatModel và ChatClient.Builder, rồi khai báo rõ **ChatMemoryRepository**, **ChatMemory** và **Memory Advisor** theo mục đích hội thoại. Khi đã dùng backend bền vững hoặc nhiều client, cần kiểm tra chính xác bean được tạo, bean được tiêm và chính sách dữ liệu áp dụng.
+For **SPRING_AI_MEMORY_ADVISORS**, a clean, controllable setup is to rely on auto-configuration for `ChatModel` and `ChatClient.Builder`, while explicitly declaring **ChatMemoryRepository**, **ChatMemory**, and the **Memory Advisor** according to your conversation goals. Once using a persistent backend or multiple clients, verify the exact beans created, where they are injected, and which data policies apply.
 
-Hãy luôn trả lời được bốn câu hỏi khi đánh giá thiết lập: **Bean này do ai tạo? Nó được tiêm vào đâu? Advisor nào thực sự được áp dụng khi gọi ChatClient? Lịch sử hội thoại đang được đọc và lưu ở đâu?**
+Always be able to answer four questions when reviewing a setup: **Who created this bean? Where is it injected? Which Advisors are actually applied when calling `ChatClient`? Where is conversation history being read and saved?**

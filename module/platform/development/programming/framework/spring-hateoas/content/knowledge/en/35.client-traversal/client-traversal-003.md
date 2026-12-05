@@ -1,14 +1,14 @@
-# Bắt đầu từ API root
+# Starting from the API Root
 
-Trong một API theo HATEOAS, client cần một điểm vào ban đầu để bắt đầu khám phá tài nguyên. Điểm vào đó thường được gọi là **API root** hoặc **API entry point**. Client biết URI của root từ cấu hình, tài liệu tích hợp hoặc service discovery; sau request đầu tiên, client đọc các link relation trong representation để tìm collection, search resource, profile và các tài nguyên liên quan.
+In a HATEOAS-driven API, a client needs an initial entry point to begin discovering resources. That entry point is commonly called the **API root** or **API entry point**. The client obtains the root URI from configuration, integration documentation, or service discovery; after the first request, the client reads the link relations in the representation to find collections, search resources, profiles, and related resources.
 
-Với Spring HATEOAS, `Traverson` hỗ trợ quy trình này ở phía client. Client khởi tạo `Traverson` bằng URI của API root và media type mà API sử dụng, sau đó gọi `follow(...)` theo các relation được server công bố. Client không cần tự ghép các đường dẫn như `/orders`, `/orders/search` hoặc `/orders/{id}`. Server có thể thay đổi cấu trúc URI mà client vẫn tiếp tục hoạt động nếu các relation và ngữ nghĩa của chúng được giữ ổn định.
+With Spring HATEOAS, `Traverson` supports this process on the client side. The client initializes `Traverson` with the API root URI and the media type used by the API, then calls `follow(...)` along the relations published by the server. The client does not need to manually assemble paths such as `/orders`, `/orders/search`, or `/orders/{id}`. The server can change its URI structure while the client continues working as long as relations and their semantics remain stable.
 
-## API root là điểm bắt đầu của traversal
+## The API Root as the Starting Point of Traversal
 
-API root là tài nguyên đầu tiên mà client truy cập trong một API. Nó thường không chứa toàn bộ dữ liệu nghiệp vụ; thay vào đó, nó công bố các link để client khám phá phần còn lại của API.
+The API root is the first resource a client accesses in an API. It usually does not contain full business data; instead, it publishes links so the client can discover the rest of the API.
 
-Ví dụ API bán hàng có thể trả root representation dạng HAL:
+For example, a sales API can return a HAL root representation:
 
 ```json
 {
@@ -32,24 +32,24 @@ Ví dụ API bán hàng có thể trả root representation dạng HAL:
 }
 ```
 
-Trong response này:
+In this response:
 
-- `self` trỏ tới chính API root.
-- `orders`, `customers` và `products` là các relation dẫn tới collection resource.
-- `profile` dẫn tới tài liệu mô tả cấu trúc hoặc ngữ nghĩa của API.
-- `href` cung cấp URI đích thực tế; client không cần tự suy ra đường dẫn từ tên relation.
+- `self` points to the API root itself.
+- `orders`, `customers`, and `products` are relations leading to collection resources.
+- `profile` leads to documentation describing the structure or semantics of the API.
+- `href` provides the actual target URI; the client does not need to infer the path from the relation name.
 
-Root representation có thể chứa thêm `search`, `documentation`, `health` hoặc các relation tùy theo API. Không có một bộ relation root bắt buộc cho mọi ứng dụng. Điều quan trọng là server công bố những khả năng thực sự hỗ trợ và client hiểu các relation mà workflow của nó cần.
+The root representation may also contain `search`, `documentation`, `health`, or other relations depending on the API. There is no fixed set of root relations required for every application. What matters is that the server publishes the capabilities it actually supports and the client understands the relations its workflow requires.
 
-### API root khác base URL như thế nào?
+### How Does the API Root Differ from the Base URL?
 
-Base URL là địa chỉ gốc được client cấu hình, còn API root là tài nguyên được phục vụ tại điểm vào đó. Trong nhiều ứng dụng, hai khái niệm trùng nhau, ví dụ `https://api.example.com/api`. Nhưng chúng không nhất thiết phải giống nhau: reverse proxy, gateway hoặc phiên bản API có thể làm URI public khác với địa chỉ nội bộ của service.
+The base URL is the root address configured by the client, while the API root is the resource served at that entry point. In many applications, the two concepts coincide, such as `https://api.example.com/api`. However, they do not have to be identical: a reverse proxy, gateway, or API versioning can cause the public URI to differ from the service's internal address.
 
-Client vẫn cần biết ít nhất một URI ban đầu. HATEOAS không loại bỏ hoàn toàn cấu hình; nó giảm số URI nghiệp vụ mà client phải biết trước. Sau khi nhận API root, client nên theo các link relation thay vì tự ghép URL từ convention nội bộ.
+The client still needs to know at least one initial URI. HATEOAS does not eliminate configuration altogether; it reduces the number of domain URIs the client must know in advance. After receiving the API root, the client should follow link relations instead of building URLs from internal conventions.
 
-## Root resource trong Spring HATEOAS
+## Root Resource in Spring HATEOAS
 
-Với Spring MVC, có thể tạo root endpoint trả `RepresentationModel` và thêm link tới các collection controller. `WebMvcLinkBuilder` lấy URI từ mapping controller, giúp tránh hard-code path.
+With Spring MVC, you can create a root endpoint returning `RepresentationModel` and add links to collection controllers. `WebMvcLinkBuilder` derives URIs from controller mappings, helping avoid hardcoded paths.
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -79,9 +79,9 @@ public class ApiRootController {
 }
 ```
 
-Giả sử các controller tương ứng được ánh xạ dưới `/api/orders`, `/api/customers` và `/api/products`. `linkTo(OrderController.class)` tạo link tới mapping của controller; relation `orders` đặt tên ý nghĩa mà client sẽ tìm. Khi đổi mapping controller, link root được tạo lại từ mapping mới mà không cần sửa client.
+Assume the corresponding controllers are mapped under `/api/orders`, `/api/customers`, and `/api/products`. `linkTo(OrderController.class)` builds a link to the controller's mapping; the `orders` relation gives a meaningful name for the client to look up. When a controller mapping changes, the root link is regenerated from the new mapping without modifying the client.
 
-Nếu dùng Spring Data REST, root resource thường được framework tạo từ các repository đã export. Có thể tùy chỉnh collection relation và path bằng `@RepositoryRestResource`:
+If using Spring Data REST, the root resource is usually generated by the framework from exported repositories. You can customize the collection relation and path with `@RepositoryRestResource`:
 
 ```java
 import java.util.UUID;
@@ -97,26 +97,26 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 }
 ```
 
-Khi repository được export, root resource có thể công bố link `orders` tới collection. Nếu cần endpoint root tổng hợp riêng hoặc bổ sung link tới dịch vụ khác, có thể dùng cấu hình Spring Data REST hoặc một root controller phù hợp với kiến trúc ứng dụng.
+When the repository is exported, the root resource can publish the `orders` link to the collection. If you need a separate aggregated root endpoint or want to add links to other services, you can use Spring Data REST configuration or a root controller that fits the application architecture.
 
-Không tạo link tới endpoint chưa được đăng ký hoặc không có quyền truy cập. Một relation xuất hiện trong root là lời công bố rằng client có thể điều hướng tới khả năng đó; endpoint đích vẫn cần xác thực và phân quyền cho từng request.
+Do not create links to endpoints that are not registered or not accessible. A relation appearing in the root is an announcement that the client can navigate to that capability; the target endpoint still requires authentication and authorization for each request.
 
-## Hợp đồng root nên ổn định
+## The Root Contract Should Be Stable
 
-Root là nơi client bắt đầu, nên các relation quan trọng cần được xem là một phần của hợp đồng API. Một số nguyên tắc thiết kế:
+The root is where the client starts, so key relations should be treated as part of the API contract. Some design principles:
 
-1. **Giữ relation có ý nghĩa ổn định.** `orders` nên luôn chỉ collection đơn hàng, kể cả khi đường dẫn đích thay đổi.
-2. **Dùng relation IANA khi phù hợp.** Các relation chuẩn như `self`, `profile` hoặc `search` có ngữ nghĩa đã được định nghĩa. Relation riêng của domain nên dùng extension relation phù hợp.
-3. **Công bố đúng khả năng.** Nếu một tính năng không được bật hoặc người dùng hiện tại không thể sử dụng, hãy quyết định rõ có nên lược link khỏi representation hay không.
-4. **Giữ URI root có thể cấu hình.** Client nên nhận root URI từ cấu hình môi trường hoặc service discovery, không gắn cứng trong nhiều class.
-5. **Không buộc client phụ thuộc thứ tự link.** Client tìm theo relation, không dựa vào vị trí property trong JSON.
-6. **Cung cấp media type và tài liệu rõ ràng.** Client phải biết định dạng representation để chọn parser và hiểu profile nếu API sử dụng.
+1. **Keep meaningful relations stable.** `orders` should always point to the orders collection, even if the target path changes.
+2. **Use IANA relations when appropriate.** Standard relations such as `self`, `profile`, or `search` have well-defined semantics. Domain-specific relations should use appropriate extension relations.
+3. **Advertise accurate capabilities.** If a feature is disabled or unavailable to the current user, decide clearly whether to omit the link from the representation.
+4. **Keep the root URI configurable.** Clients should obtain the root URI from environment configuration or service discovery, not hardcode it across many classes.
+5. **Do not force clients to rely on link ordering.** Clients look up by relation, not by property position in JSON.
+6. **Provide clear media types and documentation.** Clients must know the representation format to pick a parser and understand profiles if the API uses them.
 
-Tên relation là định danh, không phải nhãn giao diện. Client có thể hiển thị chữ “Đơn hàng” cho người dùng nhưng vẫn tìm link theo relation `orders`.
+A relation name is an identifier, not a UI label. The client can display the text “Orders” to the user while still looking up the link by the `orders` relation.
 
-## Khởi tạo Traverson từ API root
+## Initializing Traverson from the API Root
 
-`Traverson` nằm trong package `org.springframework.hateoas.client`. Constructor nhận URI ban đầu và danh sách media type mà client muốn nhận. Với HAL JSON:
+`Traverson` resides in the `org.springframework.hateoas.client` package. Its constructor takes an initial URI and a list of media types that the client wants to accept. For HAL JSON:
 
 ```java
 import java.net.URI;
@@ -132,9 +132,9 @@ Traverson traverson = new Traverson(
 );
 ```
 
-`MediaTypes.HAL_JSON` cho biết client mong nhận `application/hal+json`. `Traverson` dùng media type này làm `Accept` khi tải các representation trong quá trình traversal và dùng HAL link discoverer mặc định để tìm relation trong `_links`.
+`MediaTypes.HAL_JSON` indicates that the client expects `application/hal+json`. `Traverson` uses this media type as the `Accept` header when loading representations during traversal and uses the default HAL link discoverer to locate relations inside `_links`.
 
-Địa chỉ `apiRoot` là cấu hình môi trường, ví dụ có thể lấy từ `application.yml`:
+The `apiRoot` address is environment configuration; for example, it can come from `application.yml`:
 
 ```yaml
 client:
@@ -142,7 +142,7 @@ client:
     root: https://api.example.com/api
 ```
 
-Inject cấu hình vào client service:
+Inject the configuration into the client service:
 
 ```java
 import java.net.URI;
@@ -153,11 +153,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record OrderApiProperties(URI root) {}
 ```
 
-Đăng ký record bằng `@ConfigurationPropertiesScan` trên class ứng dụng hoặc `@EnableConfigurationProperties(OrderApiProperties.class)`. Sau đó tạo `Traverson` từ `properties.root()`. Cách này giúp mỗi môi trường có thể trỏ tới API root khác nhau mà không thay đổi code traversal.
+Register the record via `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(OrderApiProperties.class)`. Then construct `Traverson` from `properties.root()`. This allows each environment to point to a different API root without changing traversal code.
 
-## Theo link relation đầu tiên từ root
+## Following the First Link Relation from the Root
 
-Khi đã có `Traverson`, client có thể theo relation `orders` được root công bố:
+Once you have `Traverson`, the client can follow the `orders` relation published by the root:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -172,13 +172,13 @@ PagedModel<EntityModel<OrderSummary>> orders = traverson
         .toObject(orderPageType);
 ```
 
-`follow("orders")` yêu cầu `Traverson` tải root, tìm link có relation `orders`, rồi gửi request tới `href` đó. `toObject(...)` đọc representation cuối thành kiểu Java được chỉ định. Dùng `ParameterizedTypeReference` khi kiểu đích có generic lồng nhau như `PagedModel<EntityModel<OrderSummary>>`.
+`follow("orders")` instructs `Traverson` to load the root, find the link with the `orders` relation, and then send a request to that `href`. `toObject(...)` reads the final representation into the specified Java type. Use `ParameterizedTypeReference` when the target type has nested generics such as `PagedModel<EntityModel<OrderSummary>>`.
 
-Nếu API trả collection không phân trang, kiểu đích có thể là `CollectionModel<EntityModel<OrderSummary>>`. Hãy dùng đúng kiểu response thực tế của endpoint; không giả định mọi collection đều là `PagedModel`.
+If the API returns an unpaginated collection, the target type can be `CollectionModel<EntityModel<OrderSummary>>`. Use the actual response type of the endpoint; do not assume every collection is a `PagedModel`.
 
-### Theo nhiều relation liên tiếp
+### Following Multiple Consecutive Relations
 
-Root thường chỉ dẫn tới collection. Collection có thể cung cấp link `search`, và search resource tiếp tục cung cấp các query link. Client có thể theo chuỗi relation:
+The root usually points to collections. A collection can provide a `search` link, and the search resource in turn provides query links. The client can follow a chain of relations:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -199,13 +199,13 @@ PagedModel<EntityModel<OrderSummary>> openOrders = traverson
         .toObject(orderPageType);
 ```
 
-Ví dụ giả định root công bố `orders`, collection có link `search`, và search resource công bố `findByStatus` dưới dạng URI template có các biến `status`, `page` và `size`. Tên query relation phụ thuộc repository và cấu hình Spring Data REST; hãy kiểm tra representation thực tế hoặc profile API.
+This example assumes the root publishes `orders`, the collection has a `search` link, and the search resource publishes `findByStatus` as a URI template with variables `status`, `page`, and `size`. Query relation names depend on the repository and Spring Data REST configuration; inspect the actual representation or API profile.
 
-Mỗi hop trong `follow(...)` là một bước điều hướng riêng: `Traverson` tải tài nguyên hiện tại, tìm relation kế tiếp, rồi gửi request tới link tìm được. Chuỗi relation vì thế mô tả một hành trình qua API, không phải một đường dẫn URL được ghép sẵn.
+Each hop in `follow(...)` is a separate navigation step: `Traverson` loads the current resource, locates the next relation, and sends a request to the discovered link. A relation chain thus describes a journey through the API rather than a pre-assembled URL path.
 
-## Đọc link root mà chưa theo tới tài nguyên
+## Reading a Root Link Without Following to the Resource
 
-Đôi khi client chỉ cần biết URI của một khả năng để quyết định lúc nào mới gọi. `asLink()` trả link được tìm thấy ở hop cuối, thay vì tải representation cuối cùng:
+Sometimes the client only needs to know the URI of a capability so it can decide when to invoke it. `asLink()` returns the link found at the final hop instead of loading the final representation:
 
 ```java
 import java.net.URI;
@@ -219,7 +219,7 @@ Link ordersLink = traverson
 URI ordersUri = URI.create(ordersLink.getHref());
 ```
 
-Nếu link là URI template, dùng `asTemplatedLink()` để giữ thông tin templated và chỉ mở rộng khi đã có tham số:
+If the link is a URI template, use `asTemplatedLink()` to keep the template information and expand it only when parameters are available:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -229,11 +229,11 @@ Link searchLink = traverson
         .asTemplatedLink();
 ```
 
-`asLink()` và `asTemplatedLink()` hữu ích khi ứng dụng muốn tách discovery khỏi thời điểm thực hiện request, ví dụ hiển thị danh sách chức năng hoặc lưu link để gọi sau. Client vẫn cần xử lý link có thể vắng mặt nếu server không công bố relation.
+`asLink()` and `asTemplatedLink()` are useful when the application wants to separate discovery from request execution—for example, displaying a list of capabilities or storing links to call later. The client still needs to handle missing links if the server does not publish a relation.
 
-## Root link có thể là URI template
+## Root Links Can Be URI Templates
 
-Một số API công bố link template ngay ở root, chẳng hạn link tìm kiếm toàn cục:
+Some APIs publish templated links directly at the root, such as a global search link:
 
 ```json
 {
@@ -247,7 +247,7 @@ Một số API công bố link template ngay ở root, chẳng hạn link tìm k
 }
 ```
 
-Client cần mở rộng template bằng tham số phù hợp thay vì tự ghép query string:
+The client needs to expand the template with appropriate parameters instead of manually building a query string:
 
 ```java
 import java.util.Map;
@@ -269,9 +269,9 @@ PagedModel<EntityModel<ProductSummary>> result = traverson
         .toObject(new ParameterizedTypeReference<>() {});
 ```
 
-Tên biến phải khớp template server công bố. Không gửi tham số không được template hỗ trợ với kỳ vọng server sẽ tự hiểu. Nếu một hop cần bộ tham số khác, Spring HATEOAS cung cấp `Hop` để cấu hình từng bước riêng.
+Variable names must match the template published by the server. Do not send parameters not supported by the template expecting the server to understand them. If one hop requires a different set of parameters, Spring HATEOAS provides `Hop` to configure each step individually.
 
-Ví dụ cấu hình một hop:
+Example of configuring a single hop:
 
 ```java
 import java.util.Map;
@@ -291,26 +291,26 @@ PagedModel<EntityModel<OrderSummary>> result = traverson
         .toObject(orderPageType);
 ```
 
-`Hop` cho phép gắn URI template parameter vào đúng relation. Khi có nhiều tham số, có thể dùng `.withParameters(Map)` trên hop. Đây là cách rõ ràng hơn khi mỗi bước traversal cần giá trị khác nhau.
+`Hop` lets you bind URI template parameters to the exact relation. When there are multiple parameters, you can use `.withParameters(Map)` on the hop. This is clearer when each traversal step needs different values.
 
-## Xử lý root và link không tồn tại
+## Handling Missing Roots and Missing Links
 
-Client không nên giả định mọi relation luôn có mặt. Server có thể lược một link khi tính năng không được bật, tài nguyên không tồn tại hoặc quyền truy cập hiện tại không cho phép công bố khả năng đó.
+Clients should not assume every relation is always present. The server may omit a link when a feature is disabled, a resource does not exist, or current permissions do not allow exposing that capability.
 
-Trước khi thực hiện workflow, client nên xác định link cần dùng có tồn tại hay không. Nếu relation không có, ứng dụng có thể:
+Before running a workflow, the client should determine whether the needed link exists. If the relation is absent, the application can:
 
-- Ẩn chức năng tương ứng trong giao diện.
-- Hiển thị thông báo rằng thao tác hiện không khả dụng.
-- Chọn một workflow thay thế nếu hợp đồng cho phép.
-- Ghi nhận lỗi tích hợp nếu relation bắt buộc theo hợp đồng nhưng server không công bố.
+- Hide the corresponding feature in the UI.
+- Display a message indicating that the operation is currently unavailable.
+- Choose an alternative workflow if the contract allows.
+- Record an integration error if the relation is required by contract yet omitted by the server.
 
-Không tự dựng URI dự phòng bằng cách nối chuỗi path. Cách đó tạo ra một hợp đồng ngầm ngoài hypermedia và có thể thất bại khi server thay đổi mapping.
+Do not build a fallback URI manually by concatenating path segments. That creates an implicit contract outside hypermedia and can fail when the server changes mappings.
 
-Khi `Traverson.follow(...)` không tìm thấy relation, traversal sẽ thất bại thay vì tự đoán URI. Nếu muốn xử lý mềm, client có thể tải root bằng HTTP client thông thường, kiểm tra `_links` trước rồi mới khởi tạo traversal. Cũng có thể dùng `LinkDiscoverer` để tìm link trong representation đã tải.
+When `Traverson.follow(...)` cannot find a relation, the traversal fails rather than guessing a URI. If you want graceful handling, the client can fetch the root with a regular HTTP client, inspect `_links` first, and then start the traversal. You can also use `LinkDiscoverer` to look up links in an already-fetched representation.
 
-## Dùng LinkDiscoverer khi cần kiểm soát root response
+## Using LinkDiscoverer When You Need Control Over the Root Response
 
-`Traverson` phù hợp với chuỗi điều hướng. Nếu client cần tự quyết định bước tiếp theo, `LinkDiscoverer` có thể tìm link relation trong raw HAL JSON:
+`Traverson` is suited for navigation chains. If the client needs to decide the next step itself, `LinkDiscoverer` can locate link relations in raw HAL JSON:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -329,14 +329,14 @@ String rootJson = """
 LinkDiscoverer discoverer = new HalLinkDiscoverer();
 Link orders = discoverer.findLinkWithRel("orders", rootJson)
         .orElseThrow(() -> new IllegalStateException(
-                "API root không công bố relation orders"));
+                "API root does not publish the orders relation"));
 ```
 
-`LinkDiscoverer` chỉ phân tích representation đã có; nó không tự gửi request tới `href`. Sau đó client có thể quyết định tải link bằng `RestClient`, `WebClient` hoặc `Traverson`. Cách này hữu ích khi cần kiểm tra link tùy chọn, xử lý nhiều link cùng relation hoặc ghi log quá trình discovery.
+`LinkDiscoverer` only parses an existing representation; it does not send requests to `href` on its own. Afterward, the client can decide to fetch the link using `RestClient`, `WebClient`, or `Traverson`. This approach is useful when checking optional links, handling multiple links with the same relation, or logging the discovery process.
 
-## Truyền authentication và header cho traversal
+## Passing Authentication and Headers for Traversal
 
-Các request do `Traverson` thực hiện thường cần cùng authentication và một số header như `Accept-Language`, correlation ID hoặc tenant context. Có thể truyền header cho traversal:
+Requests made by `Traverson` often require the same authentication and headers such as `Accept-Language`, correlation ID, or tenant context. You can pass headers to the traversal:
 
 ```java
 import java.util.List;
@@ -354,9 +354,9 @@ PagedModel<EntityModel<OrderSummary>> orders = traverson
         .toObject(orderPageType);
 ```
 
-Header được áp dụng cho các request trong traversal đó. Token cần được cấp bởi cơ chế xác thực của ứng dụng; không ghi token vào URI hoặc log. Nếu các hop dẫn tới host khác, cần áp dụng chính sách bảo mật phù hợp trước khi gửi credential tới host đích.
+The headers are applied to the requests within that traversal. Tokens must be issued by the application's authentication mechanism; do not write tokens into URIs or logs. If hops lead to a different host, apply an appropriate security policy before forwarding credentials to the target host.
 
-Mặc định `Traverson` dùng `RestTemplate` cùng message converter phù hợp với media type đã cấu hình. Có thể thay `RestOperations` bằng client đã được cấu hình timeout, proxy, TLS hoặc authentication interceptor:
+By default, `Traverson` uses `RestTemplate` with message converters matching the configured media type. You can replace `RestOperations` with a client configured with timeouts, proxy, TLS, or authentication interceptors:
 
 ```java
 import org.springframework.hateoas.MediaTypes;
@@ -367,15 +367,15 @@ Traverson traverson = new Traverson(apiRoot, MediaTypes.HAL_JSON)
         .setRestOperations(restTemplate);
 ```
 
-`RestTemplate` trong ví dụ cần được cấu hình bởi ứng dụng. Không dùng một client mặc định không timeout trong các workflow có yêu cầu giới hạn thời gian rõ ràng.
+The `RestTemplate` in the example must be configured by the application. Do not use an unconfigured default client without timeouts in workflows with strict time limits.
 
-`Traverson` là API client đồng bộ dựa trên `RestOperations`; mỗi hop thực hiện request HTTP trong luồng gọi hiện tại. Với ứng dụng reactive cần tránh blocking, dùng `WebClient` và `LinkDiscoverer`/model HAL để thực hiện từng bước theo cách reactive thay vì gọi `Traverson` trực tiếp trong pipeline.
+`Traverson` is a synchronous client API built on `RestOperations`; each hop performs an HTTP request on the calling thread. For reactive applications where blocking must be avoided, use `WebClient` and `LinkDiscoverer`/HAL models to execute each step reactively instead of calling `Traverson` directly inside a reactive pipeline.
 
-## API root trong Spring Data REST
+## API Root in Spring Data REST
 
-Spring Data REST tự tạo root resource từ repository được export. Ví dụ, nếu ứng dụng có `OrderRepository` và `CustomerRepository`, root có thể chứa relation collection tương ứng. Client bắt đầu bằng URI base path đã cấu hình, ví dụ `/api`, sau đó khám phá link `orders` hoặc `customers`.
+Spring Data REST automatically generates a root resource from exported repositories. For instance, if the application has `OrderRepository` and `CustomerRepository`, the root can contain the corresponding collection relations. The client starts with the configured base path URI, such as `/api`, and then discovers the `orders` or `customers` link.
 
-Collection resource thường công bố link `search` nếu repository có query method được export. Search resource công bố link tới từng query method. Một query link có thể là URI template để nhận tham số:
+Collection resources typically publish a `search` link if the repository has exported query methods. The search resource publishes links to each query method. A query link can be a URI template to accept parameters:
 
 ```json
 {
@@ -388,11 +388,11 @@ Collection resource thường công bố link `search` nếu repository có quer
 }
 ```
 
-Client đi từ root tới collection, từ collection tới search resource, rồi từ search resource tới query relation. Mỗi bước đều dựa vào relation mà server công bố. Nếu query method bị đổi tên nội bộ nhưng relation công khai được giữ qua cấu hình phù hợp, client vẫn có thể tiếp tục theo relation đó.
+The client navigates from the root to the collection, from the collection to the search resource, and from the search resource to the query relation. Every step relies on the relations published by the server. If a query method is renamed internally while its public relation is preserved through proper configuration, the client can still follow that relation.
 
-## Kiểm thử API root và client traversal
+## Testing the API Root and Client Traversal
 
-Root endpoint là hợp đồng đầu tiên mà client gặp. Kiểm thử cần xác nhận root trả đúng media type, có `self` link và công bố những relation cốt lõi:
+The root endpoint is the first contract a client encounters. Tests should verify that the root returns the expected media type, includes a `self` link, and publishes core relations:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -426,56 +426,56 @@ class ApiRootControllerTest {
 }
 ```
 
-Ngoài test root, nên kiểm tra traversal từ root tới một tài nguyên đích bằng mock HTTP server hoặc môi trường integration test. Kiểm tra này giúp phát hiện lỗi ở `href`, relation, media type, template expansion và authentication mà test controller đơn lẻ không bao quát.
+Beyond testing the root, you should test traversal from the root to a target resource using a mock HTTP server or integration test environment. This catches errors in `href`, relations, media types, template expansion, and authentication that isolated controller tests do not cover.
 
-Các tình huống cần cân nhắc:
+Scenarios to consider:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Root trả HAL JSON | `Content-Type` tương thích `application/hal+json` |
-| Root có relation `orders` | Client tìm thấy link và tải được collection |
-| Relation tùy chọn bị lược | Client xử lý gracefully, không tự ghép URL |
-| Link là URI template | Tham số được mở rộng đúng và được encode |
-| Root đổi path nội bộ | Client vẫn hoạt động qua relation và `href` mới |
-| API yêu cầu bearer token | Header xác thực được gửi theo traversal |
-| API trả media type không hỗ trợ | Client báo lỗi rõ ràng thay vì parse sai representation |
+| Root returns HAL JSON | `Content-Type` is compatible with `application/hal+json` |
+| Root has `orders` relation | Client finds the link and fetches the collection |
+| Optional relation is omitted | Client handles it gracefully without constructing URLs manually |
+| Link is a URI template | Parameters are expanded accurately and properly encoded |
+| Root changes internal path | Client keeps working via the relation and new `href` |
+| API requires a bearer token | Authentication header is sent across the traversal |
+| API returns an unsupported media type | Client reports a clear error instead of misparsing the representation |
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Bắt đầu từ URL collection đã hard-code | Client bỏ qua API entry point và phụ thuộc path | Cấu hình root URI rồi theo relation |
-| Nghĩ API root luôn là `/` | Gateway hoặc base path có thể khác | Cấu hình URI root thực tế |
-| Root chỉ trả dữ liệu, không có link | Client không có đường khám phá | Công bố relation dẫn tới resource cần thiết |
-| Dùng tên controller để suy ra relation | Refactor code có thể làm client hỏng | Dùng relation như hợp đồng công khai, độc lập tên class |
-| Gọi `.follow("orders")` nhưng root không có relation đó | Traversal thất bại | Kiểm tra root contract và relation đã export |
-| Tự nối `"/api/orders"` khi thiếu link | Tạo phụ thuộc URI ngầm | Xử lý link vắng mặt theo workflow |
-| Không khai báo media type cho Traverson | Client có thể gửi Accept không đúng hoặc không parse được HAL | Khởi tạo với `MediaTypes.HAL_JSON` |
-| Dùng `toObject(Class)` cho generic collection | Mất thông tin kiểu phần tử | Dùng `ParameterizedTypeReference<T>` |
-| Không mở rộng URI template | Request thiếu query parameter hoặc còn dấu ngoặc template | Dùng `withTemplateParameters(...)` hoặc `Hop` |
-| Giả định mọi link đều có sẵn cho mọi người dùng | Workflow thất bại khi capability bị lược | Kiểm tra relation trước khi sử dụng |
-| Gửi credential tới host bất kỳ từ link | Có thể rò rỉ token | Kiểm tra origin và chính sách chuyển tiếp header |
+| Starting from a hardcoded collection URL | Client bypasses the API entry point and couples to paths | Configure the root URI and follow relations |
+| Assuming the API root is always `/` | Gateway or base path may differ | Configure the actual root URI |
+| Root returns only data with no links | Client has no discovery path | Publish relations pointing to required resources |
+| Deriving relations from controller names | Code refactoring can break clients | Treat relations as public contracts, independent of class names |
+| Calling `.follow("orders")` when root lacks that relation | Traversal fails | Check the root contract and exported relations |
+| Appending `"/api/orders"` when a link is missing | Creates an implicit URI dependency | Handle missing links according to the workflow |
+| Not specifying a media type for Traverson | Client may send the wrong Accept header or fail to parse HAL | Initialize with `MediaTypes.HAL_JSON` |
+| Using `toObject(Class)` for generic collections | Loses element type information | Use `ParameterizedTypeReference<T>` |
+| Not expanding URI templates | Request lacks query parameters or retains template braces | Use `withTemplateParameters(...)` or `Hop` |
+| Assuming all links are available to all users | Workflow fails when a capability is omitted | Check for relations before using them |
+| Sending credentials to arbitrary hosts from links | Can leak tokens | Validate origins and header forwarding policies |
 
-## Quy trình bắt đầu traversal
+## Workflow for Starting Traversal
 
-1. Lấy API root URI từ cấu hình, tài liệu tích hợp hoặc service discovery.
-2. Xác định media type mà API root trả về, ví dụ `MediaTypes.HAL_JSON`.
-3. Tạo `Traverson` với root URI và media type đó.
-4. Gửi request root và đọc các relation trong `_links`.
-5. Chọn relation theo workflow, ví dụ `orders` hoặc `customers`.
-6. Dùng `follow(...)` để đi qua các relation tiếp theo như `search` và query relation.
-7. Mở rộng URI template bằng tham số được công bố.
-8. Chuyển representation cuối thành kiểu Java phù hợp hoặc lấy `Link` nếu chỉ cần URI đích.
-9. Xử lý link vắng mặt, lỗi HTTP, authentication và media type không tương thích.
-10. Kiểm thử root contract và toàn bộ traversal quan trọng.
+1. Obtain the API root URI from configuration, integration docs, or service discovery.
+2. Identify the media type returned by the API root, such as `MediaTypes.HAL_JSON`.
+3. Create `Traverson` with that root URI and media type.
+4. Send the root request and inspect relations in `_links`.
+5. Choose the relation based on the workflow, such as `orders` or `customers`.
+6. Use `follow(...)` to step through subsequent relations such as `search` and query relations.
+7. Expand URI templates with published parameters.
+8. Convert the final representation into an appropriate Java type or retrieve the `Link` if only the target URI is needed.
+9. Handle missing links, HTTP errors, authentication, and incompatible media types.
+10. Test the root contract and all critical traversals.
 
-## Kết luận
+## Conclusion
 
-API root là điểm vào duy nhất mà client cần biết trước để bắt đầu khám phá một API hypermedia. Root công bố các relation dẫn tới collection, search resource, profile và các khả năng khác; client theo `href` thay vì tự ghép URI. Spring HATEOAS `Traverson` hỗ trợ bắt đầu từ root, theo nhiều relation, mở rộng URI template, truyền header và đọc representation cuối. Khi root contract ổn định, relation có ngữ nghĩa rõ ràng và client xử lý link tùy chọn một cách chủ động, API có thể thay đổi cấu trúc URI mà không buộc mọi client phải sửa theo.
+The API root is the only entry point a client needs to know beforehand to begin discovering a hypermedia API. The root publishes relations leading to collections, search resources, profiles, and other capabilities; the client follows `href` values instead of building URIs manually. Spring HATEOAS `Traverson` supports starting from the root, following multiple relations, expanding URI templates, passing headers, and reading the final representation. When the root contract is stable, relations have clear semantics, and clients handle optional links proactively, an API can evolve its URI structure without forcing every client to change.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Client-side Support / Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client): khởi tạo Traverson, theo relation, truyền template parameters và đọc representation.
-- [Traverson API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html): constructor, `follow`, `setRestOperations` và `setLinkDiscoverers`.
-- [Traverson.TraversalBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.TraversalBuilder.html): `withHeaders`, `withTemplateParameters`, `toObject`, `toEntity`, `asLink` và `asTemplatedLink`.
-- [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links): relation và target trong hypermedia link.
+- [Spring HATEOAS Reference – Client-side Support / Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client): initializing Traverson, following relations, passing template parameters, and reading representations.
+- [Traverson API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html): constructors, `follow`, `setRestOperations`, and `setLinkDiscoverers`.
+- [Traverson.TraversalBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.TraversalBuilder.html): `withHeaders`, `withTemplateParameters`, `toObject`, `toEntity`, `asLink`, and `asTemplatedLink`.
+- [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links): relations and targets in hypermedia links.

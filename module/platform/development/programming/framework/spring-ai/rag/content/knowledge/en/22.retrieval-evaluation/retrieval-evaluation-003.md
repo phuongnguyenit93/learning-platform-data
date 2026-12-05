@@ -1,175 +1,175 @@
-# Precision@K, Recall@K và ý nghĩa trên tập đã gán nhãn
+# Precision@K, Recall@K, and Their Meaning on Labeled Datasets
 
-Trong Retrieval-Augmented Generation (RAG), retriever nhận câu hỏi và trả về một danh sách tài liệu hoặc chunk được xếp hạng. Muốn biết danh sách đó có thực sự chứa bằng chứng cần thiết, cần đánh giá trên một tập câu hỏi đã được con người gán nhãn mức độ liên quan. Hai chỉ số cơ bản là **Precision@K** và **Recall@K**: một chỉ số cho biết trong K kết quả đầu có bao nhiêu kết quả liên quan; chỉ số còn lại cho biết đã tìm được bao nhiêu phần trong tổng số tài liệu liên quan đã biết.
+In Retrieval-Augmented Generation (RAG), a retriever takes a question and returns a ranked list of documents or chunks. To know whether that list truly contains the required evidence, you must evaluate it against a set of questions labeled by humans for relevance. Two foundational metrics are **Precision@K** and **Recall@K**: one tells you how many of the top K results are relevant; the other tells you what fraction of all known relevant documents was found.
 
-Hai chỉ số này giúp trả lời những câu hỏi vận hành cụ thể: top 5 có quá nhiều chunk nhiễu không, retriever có bỏ sót điều khoản quan trọng không, tăng `topK` có giúp tìm đủ bằng chứng không, hoặc một thay đổi embedding model có cải thiện retrieval trên các nhóm truy vấn thực tế không. Chúng đo chất lượng danh sách được truy xuất, không đo trực tiếp chất lượng câu trả lời cuối cùng của LLM.
+These two metrics help answer concrete operational questions: do the top 5 contain too many noisy chunks, is the retriever missing critical clauses, does increasing `topK` help gather enough evidence, or does an embedding model change improve retrieval across real query groups? They measure the quality of the retrieved list, not the final LLM-generated answer quality directly.
 
-## 1. Đánh giá truy xuất cần tập dữ liệu đã gán nhãn
+## 1. Retrieval Evaluation Requires a Labeled Dataset
 
-Một phép đo P@K/R@K cần ba thành phần:
+A P@K/R@K measurement requires three components:
 
-1. **Query set:** tập câu hỏi đại diện cho nhu cầu tìm kiếm thực tế.
-2. **Relevance judgments (qrels):** nhãn cho biết tài liệu hoặc chunk nào liên quan tới từng câu hỏi và mức độ liên quan ra sao.
-3. **Run:** danh sách kết quả mà retriever trả về cho từng query, có thứ hạng rõ ràng.
+1. **Query set:** a collection of questions representative of real search needs.
+2. **Relevance judgments (qrels):** labels indicating which documents or chunks are relevant to each question and to what degree.
+3. **Run:** the result list returned by a retriever for each query, with explicit ranking.
 
-Ví dụ, với câu hỏi “Thời hạn khóa tài khoản sau khi nhân viên nghỉ việc là bao lâu?”, một chunk nói về chính sách offboarding và nêu rõ thời hạn có thể là bằng chứng trực tiếp. Một chunk chỉ giải thích khái niệm IAM có liên quan chủ đề nhưng không trả lời câu hỏi. Một chunk nói về cấp quyền cho nhân viên mới không liên quan tới ý hỏi.
+For example, for the question “What is the account lock deadline after an employee leaves?”, a chunk discussing the offboarding policy and explicitly stating the deadline can serve as direct evidence. A chunk merely explaining IAM concepts is topically related but does not answer the question. A chunk about provisioning access for new hires is irrelevant to the query's intent.
 
-Không thể tính Precision@K hoặc Recall@K có ý nghĩa nếu chỉ nhìn kết quả tìm kiếm rồi tự đánh giá bằng cảm giác. Cần có nhãn tham chiếu độc lập, quy tắc gán nhãn nhất quán và lưu phiên bản của bộ dữ liệu đánh giá.
+You cannot compute meaningful Precision@K or Recall@K simply by glancing at search results and judging by feel. You need independent reference labels, consistent labeling rules, and versioning of the evaluation dataset.
 
-## 2. Định nghĩa Precision@K
+## 2. Definition of Precision@K
 
-**Precision@K (P@K)** là tỷ lệ kết quả liên quan trong K vị trí đầu của danh sách xếp hạng.
+**Precision@K (P@K)** is the proportion of relevant results within the top K positions of the ranked list.
 
 \[
 P@K(q)=\frac{|TopK(q)\cap Rel(q)|}{K}
 \]
 
-Trong đó:
+Where:
 
-- `q` là một query.
-- `TopK(q)` là tối đa K kết quả đầu tiên do retriever trả về, sau khi áp dụng quy tắc loại trùng đã chọn.
-- `Rel(q)` là tập item được gán nhãn liên quan cho query đó.
-- Tử số là số kết quả liên quan xuất hiện trong top K.
-- Mẫu số là K theo quy ước P@K cố định được dùng trong bài này.
+- `q` is a query.
+- `TopK(q)` is up to the first K results returned by the retriever, after applying the chosen deduplication rule.
+- `Rel(q)` is the set of items labeled relevant for that query.
+- The numerator is the count of relevant results appearing in the top K.
+- The denominator is K under the fixed P@K convention used in this lesson.
 
-P@K nằm trong khoảng từ 0 đến 1. Giá trị cao nghĩa là danh sách đầu thường chứa ít kết quả không liên quan hơn.
+P@K ranges from 0 to 1. Higher values mean the top list generally contains fewer irrelevant results.
 
-Ví dụ: top 5 có 4 chunk được gán nhãn liên quan thì:
+Example: if 4 out of the top 5 chunks are labeled relevant:
 
 \[
 P@5=\frac{4}{5}=0.8
 \]
 
-Điều đó có nghĩa 80% vị trí trong top 5 là kết quả liên quan theo bộ nhãn đang dùng. Nó không có nghĩa hệ thống đã tìm thấy 80% tổng số bằng chứng liên quan.
+This means 80% of the slots in the top 5 are relevant results according to the active label set. It does not mean the system has found 80% of all relevant evidence.
 
-### Trường hợp retriever trả ít hơn K kết quả
+### When the retriever returns fewer than K results
 
-Trong quy ước cố định ở đây, mẫu số vẫn là K. Nếu yêu cầu top 5 nhưng backend chỉ trả 3 kết quả, hai kết quả liên quan sẽ cho `P@5 = 2/5 = 0.4`. Hai vị trí không được trả về được tính như vị trí không có kết quả liên quan. Một số thư viện hoặc báo cáo dùng số kết quả thực tế làm mẫu số (`min(K, số kết quả trả về)`). Cả hai quy ước đều có thể gặp; phải ghi rõ và dùng nhất quán khi so sánh hệ thống.
+Under the fixed convention here, the denominator remains K. If you request top 5 but the backend returns only 3 results, two relevant results yield `P@5 = 2/5 = 0.4`. The two unreturned slots count as slots without relevant results. Some libraries or reports use the actual number of returned results as the denominator (`min(K, returned result count)`). Both conventions occur in practice; state yours explicitly and apply it consistently when comparing systems.
 
-## 3. Định nghĩa Recall@K
+## 3. Definition of Recall@K
 
-**Recall@K (R@K)** là tỷ lệ tài liệu liên quan đã được tìm thấy trong top K so với tổng số tài liệu liên quan đã được gán nhãn cho query.
+**Recall@K (R@K)** is the proportion of relevant documents found in the top K relative to the total number of relevant documents labeled for the query.
 
 \[
 R@K(q)=\frac{|TopK(q)\cap Rel(q)|}{|Rel(q)|}
 \]
 
-Mẫu số là số item liên quan trong qrels của query, không phải K. Recall@K cũng nằm trong khoảng từ 0 đến 1 khi query có ít nhất một item liên quan đã được gán nhãn.
+The denominator is the number of relevant items in the query's qrels, not K. Recall@K also ranges from 0 to 1 whenever the query has at least one labeled relevant item.
 
-Ví dụ: qrels xác định có 8 chunk liên quan trong corpus. Retriever tìm được 6 chunk trong top 10:
+Example: qrels identify 8 relevant chunks in the corpus. The retriever finds 6 chunks in the top 10:
 
 \[
 R@10=\frac{6}{8}=0.75
 \]
 
-Retriever đã tìm thấy 75% số chunk liên quan được ghi nhận trong tập nhãn. Hai chunk còn lại chưa xuất hiện trong top 10.
+The retriever found 75% of the relevant chunks recorded in the label set. The remaining two chunks have not appeared in the top 10.
 
-Nếu `Rel(q)` rỗng, Recall@K không xác định vì mẫu số bằng 0. Không tự động gán giá trị 0 mà không ghi quy ước. Hãy báo số query không có item liên quan và xác định rõ có đưa chúng vào macro Recall hay không. Nếu qrels chưa đầy đủ, `Rel(q)` rỗng có thể chỉ có nghĩa là chưa có bằng chứng được gán nhãn.
+If `Rel(q)` is empty, Recall@K is undefined because the denominator is 0. Do not silently assign 0 without stating a convention. Report the count of queries without relevant items and explicitly decide whether to include them in macro Recall. If qrels are incomplete, an empty `Rel(q)` may simply mean no evidence has been labeled yet.
 
-## 4. Ví dụ tính P@K và R@K
+## 4. Example Calculation of P@K and R@K
 
-Giả sử bộ đánh giá có một query `Q-01`. Nhóm chuyên gia đã xác định 5 chunk liên quan:
+Suppose an evaluation set has query `Q-01`. Domain experts identified 5 relevant chunks:
 
 ```text
 Rel(Q-01) = {D1, D3, D5, D8, D9}
 ```
 
-Retriever trả về thứ tự:
+The retriever returns this ranking:
 
-| Rank | Chunk ID | Nhãn liên quan? |
+| Rank | Chunk ID | Labeled Relevant? |
 |---:|---|---|
-| 1 | D3 | Có |
-| 2 | D2 | Không |
-| 3 | D1 | Có |
-| 4 | D7 | Không |
-| 5 | D4 | Không |
-| 6 | D5 | Có |
-| 7 | D8 | Có |
-| 8 | D6 | Không |
-| 9 | D9 | Có |
-| 10 | D10 | Không |
+| 1 | D3 | Yes |
+| 2 | D2 | No |
+| 3 | D1 | Yes |
+| 4 | D7 | No |
+| 5 | D4 | No |
+| 6 | D5 | Yes |
+| 7 | D8 | Yes |
+| 8 | D6 | No |
+| 9 | D9 | Yes |
+| 10 | D10 | No |
 
-| Cutoff | Số kết quả liên quan | Precision@K | Recall@K |
+| Cutoff | Relevant Count | Precision@K | Recall@K |
 |---:|---:|---:|---:|
 | 1 | 1 | 1/1 = **1.00** | 1/5 = **0.20** |
 | 3 | 2 | 2/3 = **0.67** | 2/5 = **0.40** |
 | 5 | 2 | 2/5 = **0.40** | 2/5 = **0.40** |
 | 10 | 5 | 5/10 = **0.50** | 5/5 = **1.00** |
 
-Ở `K=1`, kết quả đầu tiên rất chính xác nhưng chỉ tìm được một phần nhỏ bằng chứng. Ở `K=10`, retriever đã tìm đủ cả 5 chunk liên quan nhưng phải đưa thêm kết quả nhiễu vào danh sách. Vì vậy, P@K và R@K mô tả hai khía cạnh khác nhau.
+At `K=1`, the first result is highly accurate but captures only a small fraction of the evidence. At `K=10`, the retriever finds all 5 relevant chunks at the cost of bringing noisy results into the list. Thus, P@K and R@K describe two different dimensions.
 
-## 5. Ý nghĩa khi chọn K
+## 5. Implications When Choosing K
 
-K xác định kích thước phần đầu của danh sách mà hệ thống quan tâm. Trong RAG, K thường liên quan trực tiếp đến số chunk ứng viên được đưa sang post-processing hoặc context augmentation.
+K defines the size of the top slice of the list that the system cares about. In RAG, K often corresponds directly to the number of candidate chunks passed to post-processing or context augmentation.
 
-| Mục tiêu | Chỉ số nên quan sát | Ý nghĩa |
+| Goal | Metric to Watch | Meaning |
 |---|---|---|
-| Giữ context gọn, giảm chunk nhiễu | P@K | Trong số chunk sắp đưa vào prompt có bao nhiêu chunk liên quan? |
-| Hạn chế bỏ sót bằng chứng | R@K | Có tìm thấy phần lớn chunk cần thiết trong top K không? |
-| Cần cả độ chính xác và độ bao phủ | P@K và R@K cùng nhau | Xem trade-off khi thay K, threshold hoặc retriever |
+| Keep context compact, reduce noisy chunks | P@K | Out of the chunks going into the prompt, how many are relevant? |
+| Minimize missed evidence | R@K | Are most required chunks found within the top K? |
+| Need both precision and coverage | P@K and R@K together | Inspect trade-offs when changing K, thresholds, or retrievers |
 
-P@K thường quan trọng khi context window hoặc ngân sách token hạn chế. R@K quan trọng khi câu trả lời cần tổng hợp nhiều bằng chứng, ví dụ câu hỏi yêu cầu nhiều điều kiện, nhiều điều khoản hoặc nhiều bước của quy trình.
+P@K is typically important when the context window or token budget is tight. R@K is critical when the answer requires synthesizing multiple pieces of evidence, such as questions involving multiple conditions, multiple clauses, or multiple workflow steps.
 
-### P@K và R@K thay đổi theo K
+### How P@K and R@K change with K
 
-- Khi K tăng, Recall@K không giảm nếu danh sách là một ranking không trùng lặp và tập nhãn không đổi: các kết quả ở top K nhỏ vẫn nằm trong top K lớn.
-- Precision@K có thể tăng hoặc giảm khi K tăng, vì các vị trí mới có thể là liên quan hoặc không liên quan.
-- P@1 cao không bảo đảm R@10 cao; kết quả đầu có thể đúng nhưng nhiều bằng chứng khác bị bỏ sót.
-- R@10 cao không bảo đảm P@5 cao; muốn lấy đủ bằng chứng có thể phải chấp nhận nhiều chunk nhiễu.
+- As K increases, Recall@K does not decrease if the list is a deduplicated ranking and the label set is fixed: results in a smaller top K remain inside a larger top K.
+- Precision@K may increase or decrease as K grows, because newly included positions may be relevant or irrelevant.
+- High P@1 does not guarantee high R@10; the top result may be right while much other evidence is missed.
+- High R@10 does not guarantee high P@5; gathering enough evidence may require tolerating many noisy chunks.
 
-Không chọn K chỉ dựa trên một query mẫu. Hãy đo trên tập truy vấn đa dạng và tính đến context budget, latency cùng chi phí downstream.
+Do not pick K based on a single sample query. Measure across a diverse query set while accounting for context budget, latency, and downstream cost.
 
-## 6. Relevance judgments: gán nhãn điều gì là liên quan?
+## 6. Relevance Judgments: What Counts as Relevant?
 
-Trong RAG, “liên quan” nên được định nghĩa theo mục tiêu truy xuất. Một đoạn cùng chủ đề chưa chắc chứa bằng chứng có thể dùng để trả lời. Nếu đánh giá chỉ dựa trên chủ đề, retriever có thể đạt P@K cao nhưng LLM vẫn không tìm thấy câu trả lời.
+In RAG, “relevant” should be defined by retrieval goals. A passage on the same topic does not necessarily contain usable evidence to answer. If evaluation relies solely on topic matching, a retriever can achieve high P@K while the LLM still fails to find the answer.
 
-Một thang nhãn graded relevance có thể dùng:
+A graded relevance scale can be used:
 
-| Grade | Nhãn | Diễn giải trong RAG |
+| Grade | Label | Interpretation in RAG |
 |---:|---|---|
-| 0 | Không liên quan | Không hỗ trợ câu hỏi và không đóng góp bằng chứng cần thiết |
-| 1 | Liên quan chủ đề | Cùng chủ đề hoặc cung cấp nền tảng, nhưng không có bằng chứng trực tiếp cho ý hỏi |
-| 2 | Có bằng chứng một phần | Hỗ trợ một phần câu trả lời hoặc một khía cạnh của câu hỏi nhiều ý |
-| 3 | Bằng chứng trực tiếp | Trực tiếp trả lời hoặc hỗ trợ rõ ràng một claim cần thiết |
+| 0 | Not relevant | Does not support the question and contributes no needed evidence |
+| 1 | Topically related | Same topic or background, but lacks direct evidence for the query's intent |
+| 2 | Partial evidence | Supports part of the answer or one facet of a multi-part question |
+| 3 | Direct evidence | Directly answers or clearly supports a required claim |
 
-P@K và R@K cơ bản là metric nhị phân. Với thang nhãn trên, cần công bố ngưỡng chuyển grade thành relevant. Ví dụ `grade >= 2` được tính là relevant; grade 0 và 1 được tính là non-relevant cho metric đó. Nếu một sản phẩm xem tài liệu nền grade 1 cũng hữu ích, có thể chọn ngưỡng `grade >= 1`, nhưng kết quả không thể so sánh trực tiếp với bộ dùng ngưỡng 2.
+P@K and R@K are fundamentally binary metrics. With the scale above, publish the threshold converting grades into relevant. For example, `grade >= 2` counts as relevant; grades 0 and 1 count as non-relevant for that metric. If a product considers grade 1 background docs useful, you can choose `grade >= 1`, but the results cannot be compared directly against a set using threshold 2.
 
-Không có ngưỡng phù hợp cho mọi miền. Nhóm đánh giá phải mô tả bằng ví dụ điều gì được coi là bằng chứng đủ dùng, đặc biệt với câu hỏi pháp lý, bảo mật, kỹ thuật và câu hỏi cần nhiều nguồn.
+No single threshold fits every domain. The evaluation team must illustrate with examples what qualifies as sufficient evidence, especially for legal, security, technical, and multi-source questions.
 
-## 7. Qrels và cấu trúc tập dữ liệu
+## 7. Qrels and Dataset Structure
 
-Qrels (query relevance judgments) lưu quan hệ giữa query và item được đánh giá. Có thể biểu diễn dưới dạng bảng:
+Qrels (query relevance judgments) store relationships between queries and evaluated items. They can be represented in a table:
 
 | query_id | item_id | grade | note |
 |---|---|---:|---|
-| Q-01 | D1 | 3 | Nêu trực tiếp thời hạn 4 giờ |
-| Q-01 | D3 | 2 | Nêu điều kiện bắt đầu tính thời hạn |
-| Q-01 | D5 | 3 | Mô tả trách nhiệm của quản trị viên |
-| Q-01 | D8 | 2 | Nêu ngoại lệ cho tài khoản legal hold |
-| Q-01 | D9 | 2 | Xác nhận yêu cầu lưu audit log |
-| Q-01 | D2 | 0 | Cùng chủ đề IAM nhưng nói về cấp quyền mới |
+| Q-01 | D1 | 3 | Directly states the 4-hour deadline |
+| Q-01 | D3 | 2 | States the condition starting the timer |
+| Q-01 | D5 | 3 | Describes administrator responsibilities |
+| Q-01 | D8 | 2 | States exceptions for legal hold accounts |
+| Q-01 | D9 | 2 | Confirms audit log retention requirements |
+| Q-01 | D2 | 0 | Same IAM topic but covers provisioning new access |
 
-Một cấu trúc dữ liệu đơn giản có thể gồm ba file:
+A simple data layout can consist of three files:
 
-**`queries.csv`** — câu hỏi đánh giá:
+**`queries.csv`** — evaluation questions:
 
 ```csv
 query_id,query_text,query_type,language,expected_scope
-Q-01,"Thời hạn khóa tài khoản sau khi nhân viên nghỉ việc?",policy_lookup,vi,offboarding
-Q-02,"Mã lỗi AUTH-401 có nguyên nhân và cách xử lý nào?",exact_identifier,vi,authentication
+Q-01,"What is the account lock deadline after an employee leaves?",policy_lookup,en,offboarding
+Q-02,"What are the causes and fixes for error code AUTH-401?",exact_identifier,en,authentication
 ```
 
-**`qrels.csv`** — nhãn liên quan:
+**`qrels.csv`** — relevance labels:
 
 ```csv
 query_id,item_id,grade,judge_id,note
-Q-01,D1,3,J01,"Nêu trực tiếp thời hạn"
-Q-01,D3,2,J02,"Nêu điều kiện bắt đầu"
-Q-01,D5,3,J01,"Nêu vai trò thực hiện"
-Q-02,D18,3,J02,"Có đúng mã AUTH-401"
+Q-01,D1,3,J01,"Directly states the deadline"
+Q-01,D3,2,J02,"States start condition"
+Q-01,D5,3,J01,"States responsible role"
+Q-02,D18,3,J02,"Contains exact AUTH-401 code"
 ```
 
-**`run.csv`** — kết quả của một phiên bản retriever:
+**`run.csv`** — results from a retriever version:
 
 ```csv
 run_id,query_id,rank,item_id,score,retriever_version
@@ -178,82 +178,82 @@ embedding-v4,Q-01,2,D2,0.88,embedding-v4
 embedding-v4,Q-01,3,D1,0.86,embedding-v4
 ```
 
-Trong một benchmark thực tế, qrels cần lưu cả các item được gán grade 0, không chỉ những item liên quan. Điều này giúp phân biệt “đã được đánh giá và không liên quan” với “chưa được đánh giá”.
+In a real benchmark, qrels must store grade 0 items as well, not just relevant ones. This distinguishes “evaluated and irrelevant” from “not yet evaluated”.
 
-## 8. Thiết kế query set đại diện
+## 8. Designing a Representative Query Set
 
-Một tập query chỉ gồm câu hỏi dễ hoặc lấy nguyên văn từ tiêu đề tài liệu sẽ làm kết quả đánh giá lạc quan. Query set cần phản ánh cách người dùng thực sự hỏi và các trường hợp retrieval thường thất bại.
+A query set containing only easy questions or phrasing copied verbatim from document headings produces optimistic evaluation results. The query set must reflect how users actually ask questions and where retrieval typically fails.
 
-Nên bao gồm:
+It should include:
 
-- Câu hỏi diễn đạt tự nhiên và câu hỏi dùng đúng thuật ngữ trong tài liệu.
-- Câu hỏi chứa mã lỗi, tên class, phiên bản, số hiệu chính sách hoặc từ khóa hiếm.
-- Câu hỏi dùng từ đồng nghĩa, viết tắt, lỗi gõ hoặc cách diễn đạt khác nguồn.
-- Câu hỏi tiếng Việt có dấu, không dấu và trộn thuật ngữ tiếng Anh.
-- Câu hỏi nhiều ý cần bằng chứng từ nhiều chunk hoặc nhiều tài liệu.
-- Câu hỏi cần điều kiện, ngoại lệ, thời hạn, con số hoặc phạm vi cụ thể.
-- Câu hỏi không có câu trả lời trong kho tri thức.
-- Câu hỏi có filter theo tenant, trạng thái, phiên bản hoặc quyền truy cập.
+- Naturally phrased questions and questions using exact document terminology.
+- Questions containing error codes, class names, versions, policy numbers, or rare keywords.
+- Questions using synonyms, abbreviations, typos, or phrasing differing from sources.
+- Vietnamese queries with diacritics, without diacritics, and mixing English terms.
+- Multi-part questions requiring evidence from multiple chunks or multiple documents.
+- Questions requiring specific conditions, exceptions, deadlines, numbers, or scopes.
+- Questions without an answer in the knowledge base.
+- Questions with filters by tenant, status, version, or access permissions.
 
-Mỗi query nên có `query_id` ổn định, câu hỏi gốc, ngôn ngữ, nhóm ý định, filter mong đợi và phiên bản query nếu có thay đổi. Không tạo lại query set sau mỗi lần thử retriever theo cách loại bỏ những query khó.
+Each query should have a stable `query_id`, original question, language, intent group, expected filters, and query version if modified. Do not regenerate the query set after each retriever trial in a way that drops hard queries.
 
-## 9. Quy tắc gán nhãn nhất quán
+## 9. Consistent Labeling Rules
 
-Chất lượng metric bị giới hạn bởi chất lượng qrels. Trước khi gán nhãn, cần viết guideline để hai người đánh giá hiểu “liên quan” theo cùng cách.
+Metric quality is capped by qrels quality. Before labeling, write guidelines so two evaluators interpret “relevant” in the same way.
 
-Một quy trình gán nhãn có thể gồm:
+A labeling process can include:
 
-1. Xác định đơn vị đánh giá là chunk hay tài liệu nguồn.
-2. Đọc câu hỏi và tiêu chí bằng chứng cần có.
-3. Đọc toàn bộ item được đưa ra để gán nhãn, không chỉ tiêu đề hoặc điểm similarity.
-4. Chọn grade theo rubric đã thống nhất.
-5. Ghi lý do ngắn cho grade 0, 1 và các trường hợp mơ hồ.
-6. Gán nhãn độc lập bởi ít nhất hai người cho một phần tập dữ liệu quan trọng.
-7. Đo mức đồng thuận, phân tích các bất đồng và adjudicate bằng người có chuyên môn.
-8. Lưu phiên bản qrels cùng người đánh giá, ngày gán nhãn và guideline version.
+1. Define the evaluation unit as either chunk or source document.
+2. Read the question and required evidence criteria.
+3. Read the entire candidate item before labeling, not just the title or similarity score.
+4. Choose the grade per the agreed rubric.
+5. Write a brief rationale for grades 0, 1, and ambiguous cases.
+6. Have at least two people label independently for an important subset of the dataset.
+7. Measure agreement, analyze disagreements, and adjudicate via a domain expert.
+8. Save the qrels version along with annotators, labeling date, and guideline version.
 
-Nếu hai người không đồng ý, không nên âm thầm lấy grade cao hơn hoặc thấp hơn. Cần biết bất đồng do guideline chưa rõ, tài liệu mâu thuẫn hay kiến thức miền chuyên môn khác nhau. Có thể dùng Cohen's kappa hoặc weighted kappa cho nhãn phân loại khi điều kiện áp dụng phù hợp; với nhãn nhiều mức, weighted kappa phản ánh mức độ khác biệt giữa grade tốt hơn so với chỉ đếm tỷ lệ đồng ý.
+When two people disagree, do not silently pick the higher or lower grade. Determine whether the disagreement stems from unclear guidelines, conflicting documents, or differing domain knowledge. You can use Cohen's kappa or weighted kappa for categorical labels when conditions apply; for multi-level labels, weighted kappa captures the magnitude of grade differences better than raw agreement percentage.
 
-## 10. Chunk-level và document-level evaluation
+## 10. Chunk-Level vs. Document-Level Evaluation
 
-Trong RAG, retriever thường trả về chunk, nhưng người dùng cuối thường quan tâm tới tài liệu nguồn. Cần chọn đơn vị đánh giá đúng với mục tiêu:
+In RAG, retrievers usually return chunks, while end users care about source documents. Choose the evaluation unit aligned with your goal:
 
-| Đơn vị | Cách gán nhãn | Câu hỏi được trả lời |
+| Unit | Labeling Approach | Question Answered |
 |---|---|---|
-| Chunk-level | `item_id` là `chunkId` | Các đoạn cụ thể có chứa bằng chứng cần thiết không? |
-| Document-level | `item_id` là `sourceId` hoặc `documentId` | Các tài liệu nguồn phù hợp có được tìm thấy không? |
+| Chunk-level | `item_id` is `chunkId` | Do the specific passages contain the needed evidence? |
+| Document-level | `item_id` is `sourceId` or `documentId` | Were the appropriate source documents found? |
 
-Một tài liệu có thể có 20 chunk. Nếu 5 chunk cùng thuộc một tài liệu xuất hiện trong top 10, chunk-level metric có thể tính cả 5 nếu chúng thực sự là những đơn vị bằng chứng riêng. Document-level metric thường collapse các chunk về một `sourceId` và giữ rank tốt nhất của nguồn đó trước khi tính P@K/R@K.
+A document may have 20 chunks. If 5 chunks from the same document appear in the top 10, a chunk-level metric may count all 5 if they genuinely represent distinct evidence units. Document-level metrics typically collapse chunks into a single `sourceId` and keep that source's best rank before computing P@K/R@K.
 
-Không trộn qrels ở cấp tài liệu với run ở cấp chunk. ID phải cùng namespace và cùng định nghĩa. Nếu mục tiêu của RAG là tìm đúng đoạn để đưa vào context, chunk-level thường phù hợp. Nếu mục tiêu là khám phá nguồn tài liệu hoặc xây giao diện kết quả theo tài liệu, document-level có thể phù hợp hơn.
+Do not mix document-level qrels with chunk-level runs. IDs must share the same namespace and definition. If the RAG goal is finding exact passages to inject into context, chunk-level is usually appropriate. If the goal is discovering source documents or building a document-grouped results UI, document-level may be better suited.
 
-## 11. Unjudged documents và qrels chưa đầy đủ
+## 11. Unjudged Documents and Incomplete Qrels
 
-Một item không xuất hiện trong qrels không nhất thiết là không liên quan. Có thể chưa ai đánh giá item đó. Đây là vấn đề quan trọng khi corpus lớn hơn nhiều so với số tài liệu được con người gán nhãn.
+An item missing from qrels is not necessarily irrelevant. It may simply not have been evaluated yet. This matters when the corpus is far larger than the number of human-labeled documents.
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-- **Relevant:** đã đánh giá và có grade trên ngưỡng relevant.
-- **Non-relevant:** đã đánh giá và grade dưới ngưỡng.
-- **Unjudged:** chưa có nhãn.
+- **Relevant:** evaluated and scored above the relevance threshold.
+- **Non-relevant:** evaluated and scored below the threshold.
+- **Unjudged:** not yet labeled.
 
-Nếu coi mọi item unjudged là non-relevant, P@K có thể bị đánh giá thấp khi top K chứa bằng chứng tốt nhưng chưa được gán nhãn. Recall@K cũng có thể bị đánh giá cao nếu qrels bỏ sót nhiều tài liệu liên quan khỏi mẫu số.
+If you treat every unjudged item as non-relevant, P@K may be underestimated when top K contains good unlabeled evidence. Recall@K may also be overestimated if qrels omit many relevant documents from the denominator.
 
-Trong benchmark có qrels đầy đủ cho tập corpus cố định, có thể coi các item không relevant đã được xác nhận là non-relevant. Với qrels tạo từ pooling hoặc tập nhãn chưa đầy đủ, cần báo số unjudged trong top K và diễn giải metric như một ước lượng theo nhãn hiện có.
+In benchmarks with complete qrels for a fixed corpus, unreturned or confirmed non-relevant items can be treated as non-relevant. With qrels built from pooling or incomplete label sets, report the count of unjudged items in top K and interpret metrics as estimates relative to current labels.
 
-### Pooling để mở rộng qrels
+### Pooling to expand qrels
 
-Một cách thực tế là lấy hợp các kết quả top N từ nhiều hệ thống khác nhau (BM25, vector search, hybrid, reranker), sau đó đưa các item duy nhất vào danh sách để chuyên gia đánh giá. Cách này gọi là pooling. Nó giúp qrels bao phủ nhiều loại kết quả hơn so với chỉ lấy output của một retriever.
+A practical approach is taking the union of top N results from multiple systems (BM25, vector search, hybrid, reranker), then presenting the deduplicated list to experts for evaluation. This is called pooling. It helps qrels cover a wider variety of results than taking output from a single retriever.
 
-Pooling vẫn có thể thiên lệch về các hệ thống đã tham gia tạo pool. Một hệ thống mới có thể tìm ra item liên quan nằm ngoài pool và bị coi là unjudged. Hãy định kỳ mở rộng pool, lấy mẫu thêm từ corpus và đánh giá các kết quả mới.
+Pooling can still bias toward systems that participated in creating the pool. A new system may discover relevant items outside the pool that end up treated as unjudged. Periodically expand the pool, sample additional items from the corpus, and label new findings.
 
-## 12. Macro average và micro average
+## 12. Macro Average and Micro Average
 
-Metric trước tiên được tính riêng cho từng query. Khi cần một con số tổng hợp cho cả tập, phải chọn cách average.
+Metrics are first computed per query. When you need a single summary number for the entire set, choose an averaging method.
 
 ### Macro average
 
-Macro average lấy trung bình các điểm theo query:
+Macro average takes the arithmetic mean of per-query scores:
 
 \[
 Macro\ P@K=\frac{1}{|Q|}\sum_{q\in Q}P@K(q)
@@ -263,13 +263,13 @@ Macro\ P@K=\frac{1}{|Q|}\sum_{q\in Q}P@K(q)
 Macro\ R@K=\frac{1}{|Q'|}\sum_{q\in Q'}R@K(q)
 \]
 
-`Q` là tập query được đưa vào phép tính P@K. `Q'` là tập query có ít nhất một item relevant đã được gán nhãn, vì Recall không xác định với query có mẫu số bằng 0.
+`Q` is the set of queries included in the P@K calculation. `Q'` is the set of queries with at least one labeled relevant item, since Recall is undefined when the denominator is 0.
 
-Macro average cho mỗi query trọng số như nhau. Một query hiếm và một query phổ biến đóng góp ngang nhau vào điểm tổng.
+Macro average gives every query equal weight. A rare query and a common query contribute equally to the overall score.
 
 ### Micro average
 
-Micro average cộng các hit trước rồi mới chia:
+Micro average sums hits first before dividing:
 
 \[
 Micro\ P@K=\frac{\sum_q hits_q}{K\cdot |Q|}
@@ -279,13 +279,13 @@ Micro\ P@K=\frac{\sum_q hits_q}{K\cdot |Q|}
 Micro\ R@K=\frac{\sum_q hits_q}{\sum_q |Rel(q)|}
 \]
 
-Micro average khiến query có nhiều tài liệu liên quan hoặc nhiều kết quả đóng góp nhiều hơn. Nó hữu ích khi muốn đo tổng thể theo lượng item, nhưng có thể che giấu nhóm query có chất lượng kém.
+Micro average causes queries with more relevant documents or more results to contribute more heavily. It is useful when measuring overall item-volume performance, but it can mask poorly performing query groups.
 
-Trong báo cáo retrieval, nên công bố macro P@K/R@K làm kết quả chính và bổ sung phân bố theo query type hoặc micro average khi có lý do. Không so sánh một con số macro với một con số micro mà không ghi nhãn.
+In retrieval reports, publish macro P@K/R@K as primary results and supplement with per-query-type breakdowns or micro averages when justified. Never compare a macro figure against a micro figure without labeling them.
 
-## 13. Tính metric bằng Java
+## 13. Computing Metrics in Java
 
-Ví dụ dưới đây triển khai metric nhị phân từ ranked item IDs và qrels dạng `itemId -> grade`. Hàm giữ thứ tự xuất hiện đầu tiên khi loại trùng, lấy top K duy nhất và dùng mẫu số P@K cố định là K.
+The example below implements binary metrics from ranked item IDs and qrels shaped as `itemId -> grade`. The function preserves first-occurrence order when deduplicating, takes the unique top K, and uses a fixed P@K denominator of K.
 
 ```java
 import java.util.LinkedHashSet;
@@ -363,13 +363,13 @@ public final class RetrievalMetrics {
 }
 ```
 
-Hàm trên dùng qrels có thể chứa grade 0 và grade dương. `relevanceThreshold` xác định grade tối thiểu để coi là relevant. `unjudgedInTopK` giúp phát hiện kết quả chưa có nhãn; giá trị P@K trong ví dụ đang tính unjudged như không phải hit, nên cần công bố giả định này. Nếu benchmark yêu cầu qrels đầy đủ, nên fail validation khi top K có item chưa được gán nhãn thay vì chấp nhận metric có thể thiên lệch.
+The function uses qrels that may contain grade 0 and positive grades. `relevanceThreshold` sets the minimum grade treated as relevant. `unjudgedInTopK` helps detect unlabeled results; P@K in this example treats unjudged items as non-hits, so state this assumption explicitly. If a benchmark requires complete qrels, fail validation when top K contains unlabeled items rather than accepting potentially biased metrics.
 
-Đoạn code loại ID trùng trước khi cắt top K. Nếu backend trả cùng chunk nhiều lần, duplicate rate nên được ghi thành metric riêng; không nên để một ID lặp chiếm nhiều vị trí rồi làm sai số hit. Nếu mục tiêu đánh giá ở cấp tài liệu, hãy chuyển `chunkId` thành `sourceId` và collapse ranking trước khi gọi hàm.
+The snippet deduplicates IDs before slicing top K. If the backend returns the same chunk multiple times, track duplicate rate as a separate metric; never let a repeated ID occupy multiple slots and skew hit counts. If the evaluation target is document-level, map `chunkId` to `sourceId` and collapse the ranking before calling this function.
 
-## 14. Chạy đánh giá trên DocumentRetriever của Spring AI
+## 14. Running Evaluation on Spring AI's DocumentRetriever
 
-`DocumentRetriever` cung cấp danh sách `Document` đã xếp hạng cho một `Query`. Có thể gọi retriever trực tiếp để đánh giá retrieval mà không cần gọi chat model tạo câu trả lời.
+`DocumentRetriever` returns a ranked list of `Document` objects for a `Query`. You can call the retriever directly to evaluate retrieval without invoking a chat model to generate answers.
 
 ```java
 import java.util.List;
@@ -405,38 +405,38 @@ for (EvaluationQuery testCase : evaluationQueries) {
 }
 ```
 
-`EvaluationQuery`, `qrelsByQuery` và `report` là model/helper do ứng dụng định nghĩa. Ví dụ cấu hình retriever lấy tối đa 10 kết quả để có thể tính nhiều cutoff như 1, 3, 5 và 10 từ cùng một ranking. Ngưỡng similarity và `topK` cần được giữ cố định trong một run để phép so sánh có ý nghĩa.
+`EvaluationQuery`, `qrelsByQuery`, and `report` are application-defined models/helpers. The example configures the retriever to fetch up to 10 results so multiple cutoffs such as 1, 3, 5, and 10 can be calculated from a single ranking. Keep the similarity threshold and `topK` constant within a run so comparisons remain valid.
 
-Nếu đánh giá thêm `DocumentPostProcessor` hoặc reranker, lưu ranking trước và sau bước đó rồi tính metric riêng. Khi đó có thể biết retriever ban đầu tìm được bằng chứng hay chưa và reranker có đưa bằng chứng lên top K tốt hơn không. Không gộp mọi thay đổi thành một con số cuối nếu muốn chẩn đoán nguyên nhân.
+If you also evaluate a `DocumentPostProcessor` or reranker, save the rankings before and after that step and compute metrics separately. That reveals whether the initial retriever found the evidence and whether the reranker promoted it higher into the top K. Do not collapse every change into a single final number if you want to diagnose root causes.
 
-## 15. Phân biệt retrieval metrics với evaluator của câu trả lời
+## 15. Distinguishing Retrieval Metrics from Answer Evaluators
 
-P@K và R@K đánh giá danh sách tài liệu so với qrels. Chúng không cần câu trả lời do LLM sinh. Spring AI cũng cung cấp `Evaluator` và các implementation như `RelevancyEvaluator` hoặc `FactCheckingEvaluator` để đánh giá response dựa trên câu hỏi và context.
+P@K and R@K evaluate document lists against qrels. They do not require LLM-generated answers. Spring AI also provides `Evaluator` and implementations such as `RelevancyEvaluator` or `FactCheckingEvaluator` to assess responses based on the question and context.
 
-| Công cụ/chỉ số | Đầu vào chính | Đo điều gì? |
+| Tool / Metric | Primary Inputs | What Does It Measure? |
 |---|---|---|
-| Precision@K | Ranked IDs + qrels | Mức chính xác của top K |
-| Recall@K | Ranked IDs + qrels | Độ bao phủ các item liên quan đã gán nhãn |
-| RelevancyEvaluator | User query, retrieved context, generated response | Response có phù hợp với query trong bối cảnh context không? |
-| FactCheckingEvaluator | Claim/response và document context | Claim có được context hỗ trợ không? |
-| Groundedness evaluation | Response claims và evidence | Các phát biểu có được bằng chứng hỗ trợ không? |
+| Precision@K | Ranked IDs + qrels | Accuracy of the top K |
+| Recall@K | Ranked IDs + qrels | Coverage of labeled relevant items |
+| RelevancyEvaluator | User query, retrieved context, generated response | Is the response relevant to the query given the context? |
+| FactCheckingEvaluator | Claim/response and document context | Is the claim supported by the context? |
+| Groundedness evaluation | Response claims and evidence | Are statements backed by evidence? |
 
-Một hệ thống có thể có Recall@10 cao nhưng câu trả lời vẫn sai vì prompt quá dài, model bỏ qua bằng chứng hoặc tổng hợp sai. Ngược lại, câu trả lời có thể đúng trên một query đơn lẻ dù retriever có Recall thấp vì chỉ cần một đoạn đã đủ trả lời. Do đó, đánh giá RAG cần cả retrieval metrics và answer metrics.
+A system can achieve high Recall@10 yet still produce wrong answers because the prompt is too long, the model ignores evidence, or synthesis fails. Conversely, an answer may be right on a single query despite low retriever Recall because just one passage happened to suffice. Thus, RAG evaluation needs both retrieval metrics and answer metrics.
 
-Trong Spring AI 2.1.0, `RelevancyEvaluator` kiểm tra response có phù hợp với user input và context hay không; `FactCheckingEvaluator` kiểm tra claim với tài liệu. Các evaluator này bổ sung cho P@K/R@K, không tự tính P@K/R@K trên tập qrels. <https://docs.spring.io/spring-ai/reference/2.1.0/evaluation/evaluators.html>
+In Spring AI 2.1.0, `RelevancyEvaluator` checks whether the response aligns with the user input and context; `FactCheckingEvaluator` verifies claims against documents. These evaluators complement P@K/R@K; they do not compute P@K/R@K on a qrels set themselves. <https://docs.spring.io/spring-ai/reference/2.1.0/evaluation/evaluators.html>
 
-## 16. Thiết kế thí nghiệm so sánh retriever
+## 16. Designing Retriever Comparison Experiments
 
-Để so sánh BM25, vector search, hybrid retrieval hoặc các embedding model, cần giữ các điều kiện khác giống nhau:
+To compare BM25, vector search, hybrid retrieval, or embedding models, hold all other conditions constant:
 
-- Dùng cùng query set và qrels version.
-- Dùng cùng corpus snapshot, chunking và ID mapping.
-- Dùng cùng filter quyền và điều kiện thời gian.
-- Dùng cùng cutoff K và quy ước tính metric.
-- Lưu model/index/configuration version của mỗi run.
-- Không thay qrels giữa các run trong cùng một bảng so sánh.
+- Use the same query set and qrels version.
+- Use the same corpus snapshot, chunking, and ID mappings.
+- Use the same permission filters and temporal conditions.
+- Use the same cutoff K and metric computation conventions.
+- Record the model/index/configuration version of each run.
+- Never alter qrels between runs in the same comparison table.
 
-Ví dụ bảng báo cáo:
+Example report table:
 
 | Run | P@5 | R@5 | P@10 | R@10 | p95 latency |
 |---|---:|---:|---:|---:|---:|
@@ -444,95 +444,95 @@ Ví dụ bảng báo cáo:
 | Vector v1 | 0.68 | 0.61 | 0.54 | 0.84 | 65 ms |
 | Hybrid v1 | 0.79 | 0.73 | 0.63 | 0.91 | 88 ms |
 
-Các con số trên chỉ minh họa cách trình bày, không phải benchmark của Spring AI hay một vector store cụ thể. Hybrid trong ví dụ đạt cả P@5 và R@5 cao hơn, nhưng độ trễ cũng tăng. Cần kiểm tra phân bố theo query type và chi phí để quyết định có phù hợp với sản phẩm không.
+The numbers above illustrate presentation format only and are not benchmarks of Spring AI or any specific vector store. In the example, Hybrid achieves higher P@5 and R@5, while latency also increases. Inspect breakdowns by query type and cost to decide whether it fits the product.
 
 ### Ablation study
 
-Thử tắt/bật từng thành phần để hiểu đóng góp:
+Toggle individual components on/off to understand each contribution:
 
-1. Retriever gốc.
+1. Base retriever.
 2. Retriever + query rewrite.
 3. Retriever + multi-query expansion.
 4. Hybrid retriever.
 5. Hybrid + reranker.
 6. Hybrid + reranker + filter/dedup.
 
-Giữ các thành phần còn lại cố định khi đo một thay đổi. Nếu thay đồng thời chunk size, embedding model, topK và reranker, không thể xác định thành phần nào tạo ra cải thiện.
+Keep remaining components fixed while measuring one change. Changing chunk size, embedding model, `topK`, and reranker simultaneously makes it impossible to attribute which component drove the improvement.
 
-## 17. Phân tích kết quả theo nhóm query
+## 17. Analyzing Results by Query Group
 
-Một điểm trung bình có thể che giấu các nhóm query có chất lượng rất khác nhau. Hãy phân đoạn theo:
+An average score can mask query groups with vastly different quality. Segment by:
 
-- Loại query: exact identifier, semantic question, multi-hop, comparison, multi-intent.
-- Ngôn ngữ: tiếng Việt, tiếng Anh, truy vấn trộn ngôn ngữ.
-- Độ dài query: ngắn, trung bình, dài.
-- Kiểu dữ liệu: prose, bảng, code, log, PDF scan.
-- Độ khó: câu hỏi trực tiếp, nhiều điều kiện, ngoại lệ hoặc phủ định.
-- Quyền truy cập: public, tenant-specific, restricted.
+- Query type: exact identifier, semantic question, multi-hop, comparison, multi-intent.
+- Language: Vietnamese, English, mixed-language queries.
+- Query length: short, medium, long.
+- Data type: prose, tables, code, logs, scanned PDFs.
+- Difficulty: direct questions, multiple conditions, exceptions, or negations.
+- Access permissions: public, tenant-specific, restricted.
 
-Nếu P@5 cao ở câu hỏi mã lỗi nhưng Recall@10 thấp ở câu hỏi nhiều ý, có thể cần decomposition hoặc multi-query. Nếu Recall cao nhưng P@5 thấp, có thể cần reranking hoặc lọc nhiễu trước context augmentation. Nếu chỉ nhóm tiếng Việt không dấu có metric thấp, cần kiểm tra analyzer, tokenizer và chuẩn hóa query.
+If P@5 is high on error-code queries but Recall@10 is low on multi-part queries, you may need decomposition or multi-query. If Recall is high yet P@5 is low, you may need reranking or noise filtering before context augmentation. If only the unaccented Vietnamese group has low metrics, inspect the analyzer, tokenizer, and query normalization.
 
-Đừng dùng aggregate metric để che giấu lỗi bảo mật. Query trả về tài liệu ngoài tenant là lỗi nghiêm trọng ngay cả khi P@K tổng thể cao. Hãy có kiểm thử authorization riêng và coi mọi kết quả vượt quyền là lỗi chặn phát hành.
+Never use aggregate metrics to conceal security flaws. A query returning documents outside the tenant is a severe failure even when overall P@K is high. Run dedicated authorization tests and treat any unauthorized result as a release-blocking bug.
 
-## 18. Những bẫy khi diễn giải Precision@K và Recall@K
+## 18. Pitfalls When Interpreting Precision@K and Recall@K
 
-### P@K không xét thứ tự bên trong top K
+### P@K ignores order within top K
 
-Hai ranking có cùng tập 5 kết quả nhưng đảo thứ tự vẫn có P@5 giống nhau. P@K không phản ánh kết quả liên quan xuất hiện ở rank 1 hay rank 5. Nếu thứ tự trong top K quan trọng, bổ sung MRR, MAP hoặc nDCG.
+Two rankings with the same set of 5 results in reversed order still yield identical P@5. P@K does not reflect whether a relevant result sits at rank 1 or rank 5. When ordering within top K matters, supplement with MRR, MAP, or nDCG.
 
-### Recall phụ thuộc độ đầy đủ của qrels
+### Recall depends on qrels completeness
 
-Nếu chuyên gia mới gán nhãn 3 chunk liên quan trong khi corpus còn 5 chunk liên quan khác chưa được phát hiện, Recall@K có thể trông cao hơn thực tế. Mở rộng qrels bằng pooling và sampling để giảm vấn đề này.
+If experts have only labeled 3 relevant chunks while the corpus holds 5 more undiscovered relevant chunks, Recall@K can appear higher than reality. Expand qrels via pooling and sampling to mitigate this.
 
-### Chunking ảnh hưởng trực tiếp tới đơn vị đo
+### Chunking directly affects the measurement unit
 
-Thay đổi chunk size có thể biến một chunk cũ thành nhiều chunk mới. Nếu dùng qrels cũ theo chunk ID, kết quả không còn cùng đơn vị so sánh. Khi thay chunking, cần xây lại mapping và gán nhãn hoặc đánh giá ở cấp document/source ổn định.
+Changing chunk size can turn one old chunk into multiple new chunks. If you reuse old chunk-ID qrels, results no longer share the same unit of comparison. When chunking changes, rebuild mappings and relabel or evaluate at a stable document/source level.
 
-### Duplicate làm méo metric
+### Duplicates distort metrics
 
-Nếu cùng một ID xuất hiện nhiều lần, phải có chính sách dedup trước khi tính top K. Đồng thời theo dõi tỷ lệ duplicate để không che giấu lỗi join/retriever.
+If the same ID appears multiple times, enforce a deduplication policy before slicing top K. Simultaneously monitor duplicate rates so join/retriever bugs are not hidden.
 
-### Similarity score không phải relevance label
+### Similarity scores are not relevance labels
 
-Cosine similarity hoặc distance là điểm do mô hình/backend tính. Nó không tự xác nhận tài liệu có trả lời query. Qrels cần được gán độc lập; không dùng ngưỡng similarity để tạo nhãn ground truth rồi lại dùng chính retriever đó để đánh giá.
+Cosine similarity or distance is a score computed by a model or backend. It does not by itself confirm the document answers the query. Qrels must be labeled independently; never use similarity thresholds to generate ground-truth labels and then evaluate that same retriever with them.
 
-### Threshold và K tương tác với nhau
+### Threshold and K interact
 
-Similarity threshold cao có thể làm backend trả ít hơn K kết quả. Với P@K dùng mẫu số cố định, các slot thiếu làm điểm giảm. Hãy báo cả số lượng kết quả thực tế và cấu hình threshold để hiểu vì sao.
+A high similarity threshold can cause the backend to return fewer than K results. With P@K using a fixed denominator, empty slots lower the score. Report both the actual returned count and threshold configuration to understand why.
 
-## 19. Quy trình xây dựng benchmark retrieval
+## 19. Workflow for Building a Retrieval Benchmark
 
-1. Chọn một corpus snapshot và xác định item ID ở cấp chunk hoặc document.
-2. Thu thập query thực tế, loại dữ liệu nhạy cảm và tạo query ID ổn định.
-3. Viết rubric relevance có ví dụ cho grade 0–3.
-4. Tạo pool item từ nhiều retriever/phiên bản để chuyên gia đánh giá.
-5. Gán nhãn độc lập, adjudicate bất đồng và lưu qrels version.
-6. Chạy từng retriever với cấu hình được ghi lại, lưu ranking và score.
-7. Tính P@K/R@K tại nhiều cutoff, đồng thời báo số unjudged và query không có relevant item.
-8. Tính macro average và phân tích theo query type; thêm micro average nếu cần.
-9. So sánh baseline và candidate trên cùng query set, qrels và corpus snapshot.
-10. Kiểm tra riêng các lỗi nghiêm trọng như rò rỉ tenant, stale source và missing evidence.
-11. Lưu report cùng code/configuration version để có thể tái lập.
+1. Select a corpus snapshot and define item IDs at the chunk or document level.
+2. Collect real queries, strip sensitive data, and assign stable query IDs.
+3. Write a relevance rubric with examples for grades 0–3.
+4. Pool items from multiple retrievers/versions for expert evaluation.
+5. Label independently, adjudicate disagreements, and save the qrels version.
+6. Run each retriever with recorded configurations, saving rankings and scores.
+7. Compute P@K/R@K at multiple cutoffs while reporting unjudged counts and queries without relevant items.
+8. Compute macro averages and break down by query type; add micro averages if needed.
+9. Compare baseline and candidate on the exact same query set, qrels, and corpus snapshot.
+10. Separately check critical failures such as tenant leaks, stale sources, and missing evidence.
+11. Save reports alongside code/configuration versions for reproducibility.
 
-## 20. Checklist trước khi công bố kết quả
+## 20. Checklist Before Publishing Results
 
-- [ ] Query set đại diện cho cách người dùng thực sự hỏi.
-- [ ] Qrels có rubric rõ ràng và đã xác định relevance threshold.
-- [ ] Đã chọn nhất quán chunk-level hoặc document-level evaluation.
-- [ ] Đã ghi số item relevant cho từng query.
-- [ ] Đã phân biệt non-relevant với unjudged.
-- [ ] Đã xác định quy ước P@K khi số kết quả trả về nhỏ hơn K.
-- [ ] Đã xử lý duplicate IDs trước khi tính metric.
-- [ ] Đã xử lý query không có relevant item cho Recall.
-- [ ] Đã ghi macro/micro averaging và cutoff K.
-- [ ] Đã lưu retriever, embedding, chunking, filter và corpus version.
-- [ ] Đã phân tích theo query type thay vì chỉ nhìn điểm trung bình.
-- [ ] Đã đánh giá answer quality riêng với retrieval quality.
-- [ ] Đã kiểm thử tenant isolation và access filter độc lập.
+- [ ] Query set represents how real users ask questions.
+- [ ] Qrels have a clear rubric and defined relevance threshold.
+- [ ] Chunk-level or document-level evaluation is chosen consistently.
+- [ ] Relevant item counts are recorded for every query.
+- [ ] Non-relevant items are distinguished from unjudged items.
+- [ ] P@K convention when fewer than K results return is explicitly stated.
+- [ ] Duplicate IDs are handled before computing metrics.
+- [ ] Queries without relevant items are handled properly for Recall.
+- [ ] Macro/micro averaging and cutoff K are documented.
+- [ ] Retriever, embedding, chunking, filter, and corpus versions are saved.
+- [ ] Results are broken down by query type instead of looking only at averages.
+- [ ] Answer quality is evaluated separately from retrieval quality.
+- [ ] Tenant isolation and access filters are tested independently.
 
-Precision@K và Recall@K cung cấp hai góc nhìn bổ sung về chất lượng retrieval trên một tập query đã gán nhãn. P@K cho biết top K có sạch và hữu ích không; R@K cho biết danh sách đó đã bao phủ được bao nhiêu bằng chứng liên quan đã biết. Khi qrels được xây dựng cẩn thận, đơn vị đánh giá nhất quán và unjudged được xử lý minh bạch, hai chỉ số này giúp so sánh retriever, tuning `topK`, threshold, hybrid search và reranker một cách có thể tái lập. Chúng cần được kết hợp với đánh giá câu trả lời, citations, latency, chi phí và kiểm thử quyền truy cập để phản ánh đầy đủ chất lượng một hệ thống RAG.
+Precision@K and Recall@K offer two complementary perspectives on retrieval quality across a labeled query set. P@K tells you whether the top K is clean and useful; R@K tells you how much known relevant evidence the list covers. When qrels are carefully built, evaluation units are consistent, and unjudged items are handled transparently, these two metrics let you compare retrievers, tune `topK`, thresholds, hybrid search, and rerankers reproducibly. They should be combined with answer evaluation, citations, latency, cost, and access-control testing to reflect the full quality of a RAG system.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI 2.1.0 — Evaluators](https://docs.spring.io/spring-ai/reference/2.1.0/evaluation/evaluators.html)

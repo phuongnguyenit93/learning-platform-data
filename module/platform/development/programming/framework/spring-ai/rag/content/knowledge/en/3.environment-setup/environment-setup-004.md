@@ -1,45 +1,45 @@
-# Phụ thuộc cho QuestionAnswerAdvisor và RetrievalAugmentationAdvisor
+# Dependencies for QuestionAnswerAdvisor and RetrievalAugmentationAdvisor
 
-Spring AI cung cấp hai cách tích hợp phổ biến để đưa kết quả truy xuất vào yêu cầu gửi tới mô hình chat: `QuestionAnswerAdvisor` và `RetrievalAugmentationAdvisor`. Để sử dụng chúng, ứng dụng cần khai báo đúng thư viện advisor, mô hình chat, mô hình embedding và adapter của vector store. Hai advisor có mục tiêu gần nhau nhưng thuộc các module khác nhau, vì vậy cần hiểu vai trò từng dependency để tránh thiếu class, xung đột phiên bản hoặc cấu hình một pipeline không có đủ bean khi chạy.
+Spring AI provides two common integration approaches for injecting retrieval results into requests sent to a chat model: `QuestionAnswerAdvisor` and `RetrievalAugmentationAdvisor`. To use them, the application must declare the right advisor library, chat model, embedding model, and vector store adapter. The two advisors share similar goals yet belong to different modules, so understanding each dependency's role helps avoid missing classes, version conflicts, or configuring a pipeline lacking required beans at runtime.
 
-Bài học này tập trung vào việc chuẩn bị dependency cho ứng dụng Retrieval-Augmented Generation bằng Spring AI. Các ví dụ Maven và Gradle dùng cách đặt artifact của dòng Spring AI 1.x. Hãy chọn một phiên bản Spring AI tương thích với phiên bản Spring Boot của dự án và đối chiếu tài liệu của đúng phiên bản đó trước khi nâng cấp, vì tên starter, package và API có thể thay đổi giữa các dòng phát hành.
+This lesson focuses on preparing dependencies for a Retrieval-Augmented Generation application using Spring AI. The Maven and Gradle examples follow the artifact naming conventions of the Spring AI 1.x line. Choose a Spring AI version compatible with your project's Spring Boot version and consult the documentation for that exact version before upgrading, as starter names, packages, and APIs can change across release lines.
 
-## 1. Phân biệt hai advisor trước khi thêm dependency
+## 1. Distinguishing the Two Advisors Before Adding Dependencies
 
-`QuestionAnswerAdvisor` là cách tích hợp RAG trực tiếp với `VectorStore`. Advisor thực hiện tìm kiếm theo câu hỏi, lấy các tài liệu liên quan và bổ sung chúng vào ngữ cảnh của yêu cầu chat. Đây là lựa chọn gọn cho luồng hỏi đáp có một bước truy xuất tương đối cố định.
+`QuestionAnswerAdvisor` is the direct RAG integration with `VectorStore`. The advisor searches using the question, fetches relevant documents, and augments the chat request context with them. It is a concise choice for Q&A flows with a relatively fixed single retrieval step.
 
-`RetrievalAugmentationAdvisor` thuộc cách tiếp cận Modular RAG. Nó điều phối các thành phần truy xuất và bổ sung ngữ cảnh thông qua những abstraction như document retriever, query augmenter, document joiner và document post-processor. Nhờ đó, ứng dụng có thể thay đổi hoặc kết hợp các bước trong pipeline theo nhu cầu.
+`RetrievalAugmentationAdvisor` follows the Modular RAG approach. It orchestrates retrieval and context augmentation components through abstractions such as document retrievers, query augmenters, document joiners, and document post-processors. This enables the application to swap or compose pipeline steps as needed.
 
-| Nội dung | `QuestionAnswerAdvisor` | `RetrievalAugmentationAdvisor` |
+| Aspect | `QuestionAnswerAdvisor` | `RetrievalAugmentationAdvisor` |
 |---|---|---|
-| Thư viện chính | `spring-ai-advisors-vector-store` | `spring-ai-rag` |
-| Cách tổ chức | Advisor truy vấn trực tiếp `VectorStore` | Advisor điều phối các thành phần RAG |
-| Điểm bắt đầu | Có sẵn một vector store và cần hỏi đáp theo ngữ cảnh | Cần tùy biến cách hiểu truy vấn, truy xuất, hợp nhất hoặc xử lý tài liệu |
-| Mức độ điều phối | Đơn giản, ít thành phần | Linh hoạt hơn, có thể ghép nhiều thành phần |
-| Thành phần truy xuất ví dụ | `VectorStore` | `VectorStoreDocumentRetriever` |
+| Primary library | `spring-ai-advisors-vector-store` | `spring-ai-rag` |
+| Organization | Advisor queries `VectorStore` directly | Advisor orchestrates RAG components |
+| Starting point | You already have a vector store and need context-augmented Q&A | You need to customize query understanding, retrieval, joining, or document processing |
+| Orchestration level | Simple, fewer components | More flexible, composable across multiple components |
+| Example retrieval component | `VectorStore` | `VectorStoreDocumentRetriever` |
 
-Hai advisor không phải hai model AI và cũng không thay thế vector store. Chúng là thành phần điều phối ở tầng chat. Ứng dụng vẫn phải có chat model để sinh câu trả lời, embedding model để biểu diễn truy vấn và tài liệu, cùng một vector store hoặc nguồn truy xuất tương ứng.
+The two advisors are neither AI models nor replacements for a vector store. They are orchestration components at the chat layer. The application still needs a chat model to generate answers, an embedding model to represent queries and documents, and a vector store or corresponding retrieval source.
 
-## 2. Nhóm dependency cần có
+## 2. Required Dependency Groups
 
-Một ứng dụng dùng RAG với Spring AI thường cần các nhóm sau:
+A RAG application using Spring AI typically requires the following groups:
 
-| Nhóm | Ví dụ dependency | Mục đích |
+| Group | Example Dependency | Purpose |
 |---|---|---|
-| Quản lý phiên bản | `spring-ai-bom` | Đồng bộ phiên bản các module Spring AI |
-| Chat model và embedding model | `spring-ai-starter-model-openai` hoặc starter của provider được chọn | Cung cấp `ChatModel`, `EmbeddingModel` và cấu hình kết nối provider |
-| Vector store | `spring-ai-starter-vector-store-pgvector` hoặc starter của vector store khác | Cung cấp adapter tạo bean `VectorStore` |
-| Advisor truy xuất vector | `spring-ai-advisors-vector-store` | Cung cấp `QuestionAnswerAdvisor` |
-| Bộ khung RAG mô đun | `spring-ai-rag` | Cung cấp `RetrievalAugmentationAdvisor` và các abstraction RAG liên quan |
-| Hạ tầng lưu trữ | JDBC driver, starter JDBC hoặc client tương ứng | Kết nối tới hệ lưu trữ được chọn khi adapter cần chúng |
+| Version management | `spring-ai-bom` | Aligns versions across Spring AI modules |
+| Chat model and embedding model | `spring-ai-starter-model-openai` or starter for the chosen provider | Provides `ChatModel`, `EmbeddingModel`, and provider connection configuration |
+| Vector store | `spring-ai-starter-vector-store-pgvector` or starter for another vector store | Provides the adapter creating the `VectorStore` bean |
+| Vector retrieval advisor | `spring-ai-advisors-vector-store` | Provides `QuestionAnswerAdvisor` |
+| Modular RAG framework | `spring-ai-rag` | Provides `RetrievalAugmentationAdvisor` and related RAG abstractions |
+| Storage infrastructure | JDBC driver, JDBC starter, or corresponding client | Connects to the selected storage system when required by the adapter |
 
-Không phải dự án nào cũng cần tất cả các dependency trong bảng. Nếu chỉ dùng `QuestionAnswerAdvisor`, thư viện `spring-ai-rag` có thể không cần thiết. Nếu chỉ dùng `RetrievalAugmentationAdvisor`, không cần thêm `spring-ai-advisors-vector-store` trừ khi ứng dụng còn sử dụng `QuestionAnswerAdvisor` hoặc một thành phần khác của module đó. Dependency của provider và vector store vẫn phải có trong cả hai trường hợp.
+Not every project needs all dependencies in the table. If you only use `QuestionAnswerAdvisor`, the `spring-ai-rag` library may not be needed. If you only use `RetrievalAugmentationAdvisor`, there is no need to add `spring-ai-advisors-vector-store` unless the application also uses `QuestionAnswerAdvisor` or another component from that module. Provider and vector store dependencies are still required in both cases.
 
-### 2.1. BOM để quản lý phiên bản
+### 2.1. BOM for Version Management
 
-Các module Spring AI có quan hệ phụ thuộc lẫn nhau. Nên dùng Spring AI BOM (Bill of Materials) để các artifact được giải quyết về cùng một phiên bản tương thích. Tránh tự đặt những version khác nhau cho `spring-ai-rag`, advisor, model và vector store.
+Spring AI modules depend on one another. Use the Spring AI BOM (Bill of Materials) so artifacts resolve to the same compatible version. Avoid manually setting different versions for `spring-ai-rag`, advisors, models, and vector stores.
 
-Ví dụ phần `dependencyManagement` trong Maven:
+Example `dependencyManagement` section in Maven:
 
 ```xml
 <properties>
@@ -59,21 +59,21 @@ Ví dụ phần `dependencyManagement` trong Maven:
 </dependencyManagement>
 ```
 
-`1.x.y` là ký hiệu giữ chỗ, cần thay bằng phiên bản cụ thể có trong dự án. Đồng thời kiểm tra ma trận tương thích giữa Spring Boot và Spring AI của bản phát hành đang dùng. BOM quản lý phiên bản dependency Spring AI; nó không tự chọn provider, tạo database hay cấu hình thông tin xác thực.
+`1.x.y` is a placeholder and should be replaced with the concrete version used in your project. Also check the compatibility matrix between Spring Boot and Spring AI for the release you are using. The BOM manages Spring AI dependency versions; it does not choose providers, create databases, or configure credentials.
 
-## 3. Khai báo dependency với Maven
+## 3. Declaring Dependencies with Maven
 
-Ví dụ sau dùng OpenAI làm provider cho chat và embedding, PostgreSQL với pgvector làm vector store, đồng thời chuẩn bị cả hai advisor để ứng dụng có thể chọn một trong hai luồng:
+The following example uses OpenAI as the provider for chat and embeddings, PostgreSQL with pgvector as the vector store, and prepares both advisors so the application can pick either flow:
 
 ```xml
 <dependencies>
-    <!-- ChatModel và EmbeddingModel -->
+    <!-- ChatModel and EmbeddingModel -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-starter-model-openai</artifactId>
     </dependency>
 
-    <!-- VectorStore sử dụng PostgreSQL và pgvector -->
+    <!-- VectorStore using PostgreSQL and pgvector -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-starter-vector-store-pgvector</artifactId>
@@ -85,13 +85,13 @@ Ví dụ sau dùng OpenAI làm provider cho chat và embedding, PostgreSQL với
         <artifactId>spring-ai-advisors-vector-store</artifactId>
     </dependency>
 
-    <!-- RetrievalAugmentationAdvisor và các abstraction RAG -->
+    <!-- RetrievalAugmentationAdvisor and RAG abstractions -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-rag</artifactId>
     </dependency>
 
-    <!-- JDBC driver cho PostgreSQL -->
+    <!-- JDBC driver for PostgreSQL -->
     <dependency>
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
@@ -100,13 +100,13 @@ Ví dụ sau dùng OpenAI làm provider cho chat và embedding, PostgreSQL với
 </dependencies>
 ```
 
-Đoạn cấu hình giả định BOM đã được import ở phần `dependencyManagement`. Nếu dùng MySQL, Redis, Milvus, Chroma, Elasticsearch hoặc vector store khác, thay dependency pgvector bằng starter/adapter tương ứng và khai báo client hoặc driver mà adapter đó yêu cầu. Nếu provider chat và provider embedding khác nhau, thêm starter cho từng model cần sử dụng.
+This configuration snippet assumes the BOM has already been imported in `dependencyManagement`. If using MySQL, Redis, Milvus, Chroma, Elasticsearch, or another vector store, replace the pgvector dependency with the corresponding starter/adapter and declare the client or driver required by that adapter. If the chat provider and embedding provider differ, add the starter for each model you use.
 
-Trong dự án Spring Boot, cấu hình DataSource có thể được cung cấp bởi `spring-boot-starter-jdbc` hoặc starter dữ liệu phù hợp. Hãy kiểm tra dependency tree của adapter đang dùng để biết phần nào đã được kéo vào bắc cầu và khai báo trực tiếp các thư viện hạ tầng mà ứng dụng chủ động sử dụng.
+In a Spring Boot project, DataSource configuration may be supplied by `spring-boot-starter-jdbc` or an appropriate data starter. Inspect the dependency tree of the adapter in use to see what is pulled in transitively, and declare directly the infrastructure libraries your application explicitly uses.
 
-## 4. Khai báo dependency với Gradle
+## 4. Declaring Dependencies with Gradle
 
-Với Gradle, có thể import BOM bằng `platform` rồi khai báo các module tương tự:
+With Gradle, you can import the BOM via `platform` and declare the modules similarly:
 
 ```groovy
 dependencies {
@@ -121,15 +121,15 @@ dependencies {
 }
 ```
 
-Khai báo `springAiVersion` trong file cấu hình Gradle của dự án hoặc trong version catalog, và đặt nó bằng phiên bản tương thích đã chọn. Với Gradle Kotlin DSL (`build.gradle.kts`), cú pháp chuỗi và cách khai báo property khác đôi chút, nhưng vẫn dùng `platform(...)` để nhập BOM và `implementation(...)` cho dependency.
+Declare `springAiVersion` in your project's Gradle configuration file or in a version catalog, and set it to the chosen compatible version. With Gradle Kotlin DSL (`build.gradle.kts`), string syntax and property declarations differ slightly, though you still use `platform(...)` to import the BOM and `implementation(...)` for dependencies.
 
-Nếu ứng dụng chỉ cần một advisor, hãy giữ dependency tương ứng với advisor đó. Việc thêm cả hai module chỉ hợp lý khi mã nguồn thực sự sử dụng cả hai hoặc cần so sánh hai cách triển khai trong cùng ứng dụng.
+If the application only needs one advisor, keep only the dependency corresponding to that advisor. Adding both modules only makes sense when source code actually uses both or needs to compare both implementations within the same application.
 
-## 5. Dependency của từng advisor
+## 5. Dependencies for Each Advisor
 
 ### 5.1. QuestionAnswerAdvisor
 
-Dependency trực tiếp cho `QuestionAnswerAdvisor` trong dòng Spring AI 1.x là:
+The direct dependency for `QuestionAnswerAdvisor` in the Spring AI 1.x line is:
 
 ```xml
 <dependency>
@@ -138,14 +138,14 @@ Dependency trực tiếp cho `QuestionAnswerAdvisor` trong dòng Spring AI 1.x l
 </dependency>
 ```
 
-Ngoài thư viện này, ứng dụng cần:
+In addition to this library, the application needs:
 
-- Một bean `ChatModel` để `ChatClient` gọi LLM.
-- Một bean `VectorStore` được cấu hình bằng adapter của nhà cung cấp lưu trữ.
-- Một embedding model tương thích với vector đã được lập chỉ mục. Adapter vector store có thể dùng `EmbeddingModel` để tạo vector cho truy vấn hoặc khi thêm tài liệu.
-- Dữ liệu đã được nạp vào vector store trước khi hỏi đáp.
+- A `ChatModel` bean so `ChatClient` can call the LLM.
+- A `VectorStore` bean configured using the storage provider's adapter.
+- An embedding model compatible with the indexed vectors. The vector store adapter may use `EmbeddingModel` to vectorize queries or documents on insertion.
+- Data already ingested into the vector store before Q&A begins.
 
-Ví dụ cấu hình advisor:
+Example advisor configuration:
 
 ```java
 QuestionAnswerAdvisor questionAnswerAdvisor =
@@ -161,13 +161,13 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Trong ví dụ, `vectorStore` và `chatModel` là các bean đã được Spring cấu hình. `topK` giới hạn số kết quả tối đa; `similarityThreshold` đặt ngưỡng tương đồng theo cách diễn giải của vector store. Ngưỡng phù hợp phải được hiệu chỉnh trên dữ liệu thực tế, vì điểm tương đồng không phải xác suất câu trả lời đúng.
+In this example, `vectorStore` and `chatModel` are beans already configured by Spring. `topK` limits the maximum number of results; `similarityThreshold` sets the similarity threshold according to the vector store's interpretation. An appropriate threshold must be calibrated on real data, because similarity score is not the probability of an answer being correct.
 
-Khi gọi `chatClient.prompt().user(question).call().content()`, advisor thực hiện truy xuất và bổ sung nội dung liên quan theo cấu hình. Nếu cần thay đổi `SearchRequest` theo từng yêu cầu, có thể cấu hình advisor ở phạm vi lời gọi theo API của phiên bản đang sử dụng.
+When calling `chatClient.prompt().user(question).call().content()`, the advisor performs retrieval and augments the context with relevant content as configured. If you need to vary `SearchRequest` per request, you can configure the advisor at call scope according to the API of the version in use.
 
 ### 5.2. RetrievalAugmentationAdvisor
 
-Dependency trực tiếp cho bộ khung RAG mô đun là:
+The direct dependency for the modular RAG framework is:
 
 ```xml
 <dependency>
@@ -176,9 +176,9 @@ Dependency trực tiếp cho bộ khung RAG mô đun là:
 </dependency>
 ```
 
-Nếu dùng `VectorStoreDocumentRetriever`, ứng dụng vẫn cần một `VectorStore` và các dependency của vector store adapter. Advisor RAG không tự cung cấp database, embedding provider hoặc dữ liệu đã lập chỉ mục.
+If using `VectorStoreDocumentRetriever`, the application still needs a `VectorStore` and the vector store adapter dependencies. The RAG advisor does not supply a database, embedding provider, or indexed data on its own.
 
-Ví dụ tạo retriever từ vector store rồi đưa vào advisor:
+Example of creating a retriever from a vector store and passing it into the advisor:
 
 ```java
 VectorStoreDocumentRetriever documentRetriever =
@@ -198,9 +198,9 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-`RetrievalAugmentationAdvisor` tạo một điểm mở để cấu hình các bước của Modular RAG. Tùy bài toán, ứng dụng có thể bổ sung query augmenter để viết lại hoặc mở rộng truy vấn, document joiner để hợp nhất kết quả, document post-processor để lọc/xử lý tài liệu và các thành phần retriever khác. Không phải pipeline nào cũng cần tất cả các bước; hãy bắt đầu với retriever phù hợp và chỉ thêm thành phần khi có yêu cầu cụ thể.
+`RetrievalAugmentationAdvisor` provides an extension point for configuring Modular RAG steps. Depending on the problem, the application can add query augmenters to rewrite or expand queries, document joiners to merge results, document post-processors to filter/transform documents, and other retriever components. Not every pipeline needs all steps; start with an appropriate retriever and only add components when a specific requirement calls for them.
 
-Tên package, builder method và khả năng cấu hình chi tiết phụ thuộc phiên bản Spring AI. Các import thường gặp trong dòng API này gồm:
+Package names, builder methods, and detailed configuration capabilities depend on the Spring AI version. Common imports in this API line include:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -209,18 +209,18 @@ import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.VectorStore;
 ```
 
-Với `QuestionAnswerAdvisor`, import thường dùng là:
+For `QuestionAnswerAdvisor`, common imports are:
 
 ```java
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
 import org.springframework.ai.vectorstore.SearchRequest;
 ```
 
-Hãy dùng IDE hoặc Javadoc của đúng phiên bản dependency để xác nhận import và chữ ký API khi nâng cấp. Nếu class không được tìm thấy, trước tiên kiểm tra artifact đã được thêm vào classpath và BOM có cùng phiên bản hay chưa.
+Use your IDE or Javadoc for the exact dependency version to confirm imports and API signatures when upgrading. If a class cannot be found, first check whether the artifact has been added to the classpath and whether the BOM shares the same version.
 
-## 6. Cấu hình model và vector store lúc chạy
+## 6. Runtime Configuration for Models and Vector Store
 
-Khai báo dependency mới chỉ thêm thư viện vào classpath. Ứng dụng vẫn cần cấu hình kết nối model provider và vector store. Ví dụ dưới đây minh họa OpenAI cùng PostgreSQL/pgvector; tên thuộc tính cụ thể cần đối chiếu với starter và phiên bản đang dùng.
+Declaring dependencies only adds libraries to the classpath. The application still needs connection settings for the model provider and vector store. The example below illustrates OpenAI with PostgreSQL/pgvector; check exact property names against the starter and version in use.
 
 ```yaml
 spring:
@@ -242,80 +242,80 @@ spring:
     password: ${RAG_DB_PASSWORD}
 ```
 
-Các biến môi trường chứa thông tin xác thực và địa chỉ kết nối được cung cấp khi chạy ứng dụng. Không commit API key hoặc mật khẩu vào repository. Trong production, quản lý secret bằng hệ thống phù hợp của môi trường triển khai.
+Environment variables holding credentials and connection addresses are supplied when running the application. Do not commit API keys or passwords to the repository. In production, manage secrets using the appropriate mechanism for your deployment environment.
 
-Với pgvector, database phải có extension `vector` và user kết nối phải có quyền cần thiết. Cờ `initialize-schema` hữu ích khi thử nghiệm hoặc khởi tạo môi trường mới; với production, nên kiểm soát thay đổi schema bằng quy trình migration và quyền database thích hợp. Kích thước vector của cột lưu trữ phải tương thích với embedding model đang dùng. Khi đổi embedding model hoặc số chiều, cần có kế hoạch tái lập chỉ mục.
+With pgvector, the database must have the `vector` extension and the connecting user must have the required privileges. The `initialize-schema` flag is useful during experimentation or initializing a new environment; for production, manage schema changes with a migration workflow and proper database permissions. The storage column's vector dimensions must match the embedding model in use. When changing embedding models or dimensions, plan for re-indexing.
 
-## 7. Chọn dependency theo tình huống
+## 7. Choosing Dependencies by Scenario
 
-| Tình huống | Dependency cần tập trung |
+| Scenario | Dependencies to Focus On |
 |---|---|
-| Dùng `QuestionAnswerAdvisor` với pgvector và OpenAI | `spring-ai-advisors-vector-store`, model starter, pgvector starter và JDBC driver |
-| Dùng `RetrievalAugmentationAdvisor` với retriever dựa trên pgvector | `spring-ai-rag`, model starter, pgvector starter và JDBC driver |
-| Dùng cả hai advisor để so sánh hoặc phục vụ các luồng riêng | Cả `spring-ai-advisors-vector-store` và `spring-ai-rag`, cùng dependency model và vector store |
-| Dùng RAG mô đun với nguồn truy xuất tùy chỉnh | `spring-ai-rag`, các module Spring AI mà retriever tùy chỉnh cần, và thư viện kết nối nguồn dữ liệu |
-| Đổi provider model | Thay hoặc bổ sung model starter phù hợp, giữ các abstraction và kiểm tra tương thích embedding |
-| Đổi vector store | Thay adapter/starter và driver tương ứng; kiểm tra lại filter, metric, xóa và khả năng truy vấn |
+| Using `QuestionAnswerAdvisor` with pgvector and OpenAI | `spring-ai-advisors-vector-store`, model starter, pgvector starter, and JDBC driver |
+| Using `RetrievalAugmentationAdvisor` with a pgvector-based retriever | `spring-ai-rag`, model starter, pgvector starter, and JDBC driver |
+| Using both advisors to compare or serve separate flows | Both `spring-ai-advisors-vector-store` and `spring-ai-rag`, plus model and vector store dependencies |
+| Using Modular RAG with a custom retrieval source | `spring-ai-rag`, any Spring AI modules needed by the custom retriever, and the data source connection library |
+| Changing the model provider | Replace or add the appropriate model starter, keep abstractions, and verify embedding compatibility |
+| Changing the vector store | Replace the adapter/starter and corresponding driver; re-verify filters, metrics, deletion, and query behavior |
 
-Nếu chỉ muốn dùng `QuestionAnswerAdvisor`, không cần thêm `RetrievalAugmentationAdvisor` chỉ vì cả hai đều có chữ “RAG”. Tương tự, dùng `RetrievalAugmentationAdvisor` không bắt buộc phải kéo `spring-ai-advisors-vector-store` nếu không sử dụng module đó.
+If you only want `QuestionAnswerAdvisor`, do not add `RetrievalAugmentationAdvisor` just because both mention "RAG". Likewise, using `RetrievalAugmentationAdvisor` does not require pulling in `spring-ai-advisors-vector-store` if you do not use that module.
 
-Không nên đăng ký cả hai advisor làm default cho cùng một `ChatClient` mà không có chủ đích. Cả hai có thể thực hiện truy xuất và bổ sung ngữ cảnh, dẫn tới tìm kiếm lặp, prompt chứa bằng chứng trùng hoặc tăng chi phí. Nếu cần so sánh, hãy tạo hai cấu hình/client riêng hoặc chọn advisor theo từng luồng nghiệp vụ.
+Do not register both advisors as defaults on the same `ChatClient` without an explicit reason. Both may perform retrieval and context augmentation, leading to duplicate searches, duplicated evidence in prompts, or higher costs. If you need to compare them, create two separate configurations/clients or choose the advisor per business flow.
 
-## 8. Kiểm tra dependency sau khi khai báo
+## 8. Verifying Dependencies After Declaration
 
-Sau khi thêm dependency, hãy xác nhận Maven hoặc Gradle đã giải quyết được đúng artifact và không có nhiều phiên bản Spring AI cùng tồn tại.
+After adding dependencies, confirm that Maven or Gradle resolved the right artifacts and that multiple Spring AI versions do not coexist.
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.ai
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Có thể kiểm tra nhanh theo các dấu hiệu sau:
+You can quickly check for the following signs:
 
-- `QuestionAnswerAdvisor` được resolve từ `spring-ai-advisors-vector-store`.
-- `RetrievalAugmentationAdvisor` và các abstraction RAG được resolve từ `spring-ai-rag`.
-- Model starter tạo được bean `ChatModel` và `EmbeddingModel` theo provider đã cấu hình.
-- Vector store starter tạo được bean `VectorStore` và kết nối được tới hệ lưu trữ.
-- JDBC driver hoặc client tương ứng có mặt trong runtime classpath.
-- Các module Spring AI được quản lý bởi cùng một BOM/version train.
+- `QuestionAnswerAdvisor` resolves from `spring-ai-advisors-vector-store`.
+- `RetrievalAugmentationAdvisor` and RAG abstractions resolve from `spring-ai-rag`.
+- The model starter creates `ChatModel` and `EmbeddingModel` beans for the configured provider.
+- The vector store starter creates a `VectorStore` bean and connects to the storage backend.
+- The JDBC driver or corresponding client is present on the runtime classpath.
+- Spring AI modules are managed by the same BOM/version train.
 
-Việc dependency tree hiển thị đúng artifact chưa chứng minh hệ thống hoạt động đầy đủ. Cần khởi động ứng dụng trong môi trường cấu hình hợp lệ, xác nhận bean được tạo, nạp một số tài liệu thử nghiệm và gửi câu hỏi để kiểm tra luồng truy xuất thực tế.
+Having the dependency tree display the right artifacts does not prove the system works end-to-end. Start the application with valid runtime configuration, confirm beans are created, ingest some test documents, and send a query to verify the actual retrieval flow.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không import được `QuestionAnswerAdvisor` | Thiếu `spring-ai-advisors-vector-store` hoặc dùng package của phiên bản khác | Kiểm tra dependency tree, artifact và import theo Javadoc |
-| Không import được `RetrievalAugmentationAdvisor` | Thiếu `spring-ai-rag` hoặc version không đồng bộ | Kiểm tra BOM và runtime/compile classpath |
-| Lỗi `NoSuchMethodError` khi chạy | Các module Spring AI bị lệch phiên bản hoặc dependency bắc cầu ghi đè | Dùng BOM, xem dependency tree và loại bỏ version override không cần thiết |
-| Không có bean `ChatModel` | Chưa thêm model starter hoặc thiếu cấu hình provider | Kiểm tra starter, API key và cấu hình model |
-| Không có bean `VectorStore` | Chưa thêm adapter/starter hoặc cấu hình store chưa hợp lệ | Kiểm tra vector store dependency, DataSource/client và auto-configuration |
-| Không có kết quả truy xuất | Chưa nạp tài liệu, embedding không tương thích, filter quá chặt hoặc ngưỡng quá cao | Kiểm tra số lượng vector, metadata, model và SearchRequest |
-| Lỗi kết nối database | Thiếu driver, sai URL/credential, database chưa bật extension hoặc chưa sẵn sàng | Kiểm tra DataSource, quyền, extension và trạng thái database |
-| Advisor truy xuất hai lần | Cả hai advisor cùng được gắn vào một luồng chat | Kiểm tra `defaultAdvisors` và advisor theo từng request |
+| Cannot import `QuestionAnswerAdvisor` | Missing `spring-ai-advisors-vector-store` or using a package from a different version | Check dependency tree, artifact, and imports against Javadoc |
+| Cannot import `RetrievalAugmentationAdvisor` | Missing `spring-ai-rag` or mismatched versions | Check BOM and runtime/compile classpath |
+| `NoSuchMethodError` at runtime | Spring AI modules have mismatched versions or a transitive dependency overrode a version | Use BOM, inspect dependency tree, and remove unnecessary version overrides |
+| Missing `ChatModel` bean | Model starter not added or provider configuration missing | Check starter, API key, and model configuration |
+| Missing `VectorStore` bean | Adapter/starter not added or store configuration invalid | Check vector store dependency, DataSource/client, and auto-configuration |
+| No retrieval results | No documents ingested, incompatible embeddings, overly strict filter, or threshold too high | Check vector count, metadata, model, and SearchRequest |
+| Database connection error | Missing driver, wrong URL/credentials, extension not enabled, or database not ready | Check DataSource, permissions, extension, and database status |
+| Advisor retrieves twice | Both advisors attached to the same chat flow | Check `defaultAdvisors` and per-request advisors |
 
-Khi nâng cấp Spring AI, hãy nâng các module theo cùng release train rồi biên dịch lại và kiểm thử luồng RAG. Không giải quyết lỗi classpath bằng cách thêm tùy tiện một version riêng vào một artifact, vì điều đó có thể tạo lỗi tương thích ở runtime.
+When upgrading Spring AI, upgrade all modules along the same release train, then recompile and test the RAG flow. Do not fix classpath errors by arbitrarily pinning a separate version on a single artifact, as that can create runtime compatibility issues.
 
-## 10. Checklist chuẩn bị môi trường
+## 10. Environment Preparation Checklist
 
-Trước khi bắt đầu triển khai advisor, xác nhận các mục sau:
+Before implementing advisors, verify the following items:
 
-1. Đã chọn phiên bản Spring Boot và Spring AI tương thích.
-2. Đã import Spring AI BOM và không tự ghim version lệch cho từng module.
-3. Đã chọn provider chat model và embedding model; cấu hình secret qua môi trường.
-4. Đã chọn vector store và thêm đúng starter/adapter cùng driver hoặc client cần thiết.
-5. Đã thêm `spring-ai-advisors-vector-store` nếu dùng `QuestionAnswerAdvisor`.
-6. Đã thêm `spring-ai-rag` nếu dùng `RetrievalAugmentationAdvisor`.
-7. Đã kiểm tra `ChatModel`, `EmbeddingModel` và `VectorStore` được cấu hình thành bean.
-8. Đã xác nhận embedding dimension, metric tìm kiếm, metadata filter và dữ liệu chỉ mục tương thích.
-9. Đã chạy dependency tree và kiểm tra không có nhiều phiên bản Spring AI xung đột.
-10. Đã thử nạp tài liệu và gửi một câu hỏi để xác minh advisor lấy được bằng chứng.
+1. Selected compatible Spring Boot and Spring AI versions.
+2. Imported the Spring AI BOM and did not pin mismatched versions for individual modules.
+3. Selected chat model and embedding model providers; configured secrets via environment variables.
+4. Selected a vector store and added the proper starter/adapter along with the required driver or client.
+5. Added `spring-ai-advisors-vector-store` if using `QuestionAnswerAdvisor`.
+6. Added `spring-ai-rag` if using `RetrievalAugmentationAdvisor`.
+7. Verified `ChatModel`, `EmbeddingModel`, and `VectorStore` are configured as beans.
+8. Confirmed embedding dimensions, search metrics, metadata filters, and indexed data compatibility.
+9. Ran the dependency tree check and confirmed no conflicting Spring AI versions exist.
+10. Tested ingesting documents and sending a question to verify the advisor retrieves evidence.
 
-Khi dependency và cấu hình runtime được chuẩn bị đúng, `QuestionAnswerAdvisor` giúp khởi đầu nhanh với luồng hỏi đáp dựa trên vector store, còn `RetrievalAugmentationAdvisor` cung cấp nền tảng để xây dựng pipeline RAG mô đun. Việc lựa chọn module nên dựa trên mức độ điều phối mà ứng dụng cần, đồng thời giữ các dependency model, vector store và hạ tầng ở cùng một cấu hình tương thích.
+When dependencies and runtime configuration are properly prepared, `QuestionAnswerAdvisor` enables a quick start for vector-store-backed Q&A flows, while `RetrievalAugmentationAdvisor` provides the foundation for building modular RAG pipelines. Module selection should be based on the level of orchestration the application requires, while keeping model, vector store, and infrastructure dependencies in a consistent, compatible configuration.

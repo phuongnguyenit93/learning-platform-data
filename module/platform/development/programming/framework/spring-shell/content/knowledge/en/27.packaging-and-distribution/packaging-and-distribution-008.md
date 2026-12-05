@@ -1,34 +1,34 @@
-# Tự động hóa trong CI và môi trường không có TTY
+# Automating in CI and Non-TTY Environments
 
-Một ứng dụng Spring Shell có thể chạy trong terminal của người vận hành, trong pipeline CI/CD, trong container hoặc dưới một scheduler. Các môi trường tự động thường không có terminal tương tác (TTY), không thể trả lời prompt và cần biết chính xác command thành công hay thất bại để quyết định bước tiếp theo.
+A Spring Shell application can run in an operator's terminal, inside a CI/CD pipeline, in a container, or under a scheduler. Automated environments typically lack an interactive terminal (TTY), cannot answer prompts, and need to know accurately whether a command succeeded or failed to decide the next step.
 
-Để chạy ổn định trong các môi trường này, hãy chọn non-interactive mode ngay khi khởi động, truyền đầy đủ input qua argument hoặc cấu hình, chuẩn hóa output và kiểm tra exit code ở cấp process. Không nên dựa vào việc Spring Shell tự đoán môi trường có TTY hay không.
+To run reliably in these environments, select non-interactive mode right at startup, pass all required inputs via arguments or configuration, standardize output, and check exit codes at the process level. Do not rely on Spring Shell guessing whether the environment has a TTY.
 
-Bài này dùng Spring Shell 4.0.4 làm ví dụ chính, đồng thời nêu khác biệt quan trọng khi vận hành Spring Shell 3.3.x.
+This article uses Spring Shell 4.0.4 as the primary example, while highlighting important differences when operating Spring Shell 3.3.x.
 
-## 1. TTY và non-interactive có ý nghĩa gì?
+## 1. What Do TTY and Non-Interactive Mean?
 
-TTY (teletypewriter) là giao diện terminal mà chương trình có thể dùng để đọc phím, điều khiển con trỏ, hiển thị prompt hoặc cập nhật màn hình. CI runner, pipe, cron job và container chạy nền thường không cấp một terminal tương tác cho tiến trình.
+A TTY (teletypewriter) is a terminal interface that a program can use to read keystrokes, control the cursor, display prompts, or update the screen. CI runners, pipes, cron jobs, and background containers usually do not allocate an interactive terminal to the process.
 
-Một số dấu hiệu của môi trường không có TTY:
+Signs of a non-TTY environment include:
 
-- `System.console()` có thể trả về `null`.
-- `stdin` có thể là pipe hoặc đã kết thúc (EOF), không có người dùng chờ nhập.
-- `stdout` có thể được chuyển vào file, artifact collector hoặc một command khác.
-- Các chuỗi ANSI, spinner và cursor movement có thể làm log khó đọc.
-- Prompt xác nhận hoặc nhập password có thể treo job vô thời hạn.
+- `System.console()` may return `null`.
+- `stdin` may be a pipe or at end-of-file (EOF), with no user waiting to type.
+- `stdout` may be redirected to a file, artifact collector, or another command.
+- ANSI sequences, spinners, and cursor movements can make logs hard to read.
+- Confirmation or password prompts can hang the job indefinitely.
 
-Không có TTY không đồng nghĩa tiến trình không thể đọc dữ liệu. Một command vẫn có thể đọc file, biến môi trường hoặc stdin nếu ứng dụng thiết kế rõ ràng cho việc đó. Điều cần tránh là yêu cầu một người dùng tương tác khi pipeline không có người dùng.
+Having no TTY does not mean the process cannot read data. A command can still read files, environment variables, or stdin if the application is explicitly designed for it. What must be avoided is requiring an interactive user when the pipeline has no user.
 
-## 2. Chọn non-interactive mode trong Spring Shell 4
+## 2. Selecting Non-Interactive Mode in Spring Shell 4
 
-Spring Shell 4 bật interactive mode theo mặc định, kể cả khi process được khởi chạy cùng command-line arguments. Vì vậy, lệnh sau có thể vẫn mở prompt thay vì chạy command rồi thoát:
+Spring Shell 4 enables interactive mode by default, even when the process is launched with command-line arguments. Therefore, the following command may still open a prompt instead of running the command and exiting:
 
 ```bash
 java -jar app.jar customer validate --file customers.csv
 ```
 
-Để chọn `NonInteractiveShellRunner`, đặt property:
+To select `NonInteractiveShellRunner`, set the property:
 
 ```yaml
 spring:
@@ -37,27 +37,27 @@ spring:
       enabled: false
 ```
 
-Trong CI, có thể đặt bằng biến môi trường:
+In CI, this can be set via an environment variable:
 
 ```bash
 export SPRING_SHELL_INTERACTIVE_ENABLED=false
 java -jar app.jar customer validate --file customers.csv
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
 java -jar app.jar customer validate --file .\customers.csv
 ```
 
-`NonInteractiveShellRunner` thực thi command được truyền qua process arguments rồi kết thúc. Đây là runner phù hợp cho script và automation. Property phải được áp dụng trước khi Spring Shell chọn runner lúc khởi động.
+`NonInteractiveShellRunner` executes the command passed via process arguments and exits. It is the appropriate runner for scripts and automation. The property must be applied before Spring Shell selects a runner at startup.
 
-Không dùng riêng `TERM=dumb`, `CI=true` hoặc kiểm tra `System.console()` như một cách thay thế cho property này. Các biến đó không tự chuyển Spring Shell 4 sang `NonInteractiveShellRunner`.
+Do not use `TERM=dumb`, `CI=true`, or `System.console()` checks alone as a substitute for this property. Those variables do not automatically switch Spring Shell 4 to `NonInteractiveShellRunner`.
 
-## 3. Cấu hình profile riêng cho CI
+## 3. Configuring a Dedicated Profile for CI
 
-Để không phải thêm property ở mọi lệnh gọi, tạo profile `ci`:
+To avoid passing the property on every invocation, create a `ci` profile:
 
 `application-ci.yml`:
 
@@ -68,13 +68,13 @@ spring:
       enabled: false
 ```
 
-Khởi chạy:
+Launch:
 
 ```bash
 SPRING_PROFILES_ACTIVE=ci java -jar app.jar customer validate --file customers.csv
 ```
 
-Hoặc kết hợp profile và property trong pipeline:
+Or combine the profile and property in the pipeline:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=ci
@@ -82,23 +82,23 @@ export SPRING_SHELL_INTERACTIVE_ENABLED=false
 java -jar app.jar customer validate --file customers.csv
 ```
 
-Profile có thể chứa các cấu hình khác dành cho môi trường CI như endpoint test, logging, database tạm hoặc giới hạn timeout. Không đưa credential thật vào file profile được commit vào repository.
+The profile can hold other CI-specific settings such as test endpoints, logging, temporary databases, or timeout limits. Never commit real credentials into profile files stored in the repository.
 
-## 4. Khác biệt giữa Spring Shell 3.3 và 4.0
+## 4. Differences Between Spring Shell 3.3 and 4.0
 
-Hai thế hệ có quy tắc chọn runner khác nhau:
+The two generations have different runner selection rules:
 
-| Nội dung | Spring Shell 3.3.x | Spring Shell 4.0.4 |
+| Aspect | Spring Shell 3.3.x | Spring Shell 4.0.4 |
 |---|---|---|
-| Runner mặc định | `NonInteractiveShellRunner` được bật mặc định | Interactive mode được bật mặc định |
-| Chọn non-interactive | `spring.shell.interactive.enabled=false` và bật `spring.shell.noninteractive.enabled` theo cấu hình runner | `spring.shell.interactive.enabled=false` |
-| Script runner | Có `ScriptShellRunner`, bật bằng `spring.shell.script.enabled=true` | `NonInteractiveShellRunner` hỗ trợ script qua `@file`; built-in `script` command cũng có thể chạy file |
-| Mô hình command | API 3.x như `@ShellComponent`, `@ShellMethod` | API 4.x như `@Command`, `@Option` |
-| Exception/exit status | `CommandExceptionResolver` và `CommandHandlingResult` | `ExitStatusExceptionMapper` và `ExitStatus` |
+| Default runner | `NonInteractiveShellRunner` is enabled by default | Interactive mode is enabled by default |
+| Selecting non-interactive | `spring.shell.interactive.enabled=false` and enable `spring.shell.noninteractive.enabled` per runner configuration | `spring.shell.interactive.enabled=false` |
+| Script runner | Has `ScriptShellRunner`, enabled via `spring.shell.script.enabled=true` | `NonInteractiveShellRunner` supports scripts via `@file`; built-in `script` command can also run files |
+| Command model | 3.x APIs such as `@ShellComponent`, `@ShellMethod` | 4.x APIs such as `@Command`, `@Option` |
+| Exception/exit status | `CommandExceptionResolver` and `CommandHandlingResult` | `ExitStatusExceptionMapper` and `ExitStatus` |
 
-Từ Spring Shell 3.3, chỉ `NonInteractiveShellRunner` được bật mặc định; interactive và script runner có property riêng. Trong Spring Shell 4, ứng dụng chọn một mode ngay từ đầu. Không bê nguyên cấu hình runner 3.3 sang 4.0 mà không kiểm tra property và dependency.
+Starting with Spring Shell 3.3, only `NonInteractiveShellRunner` is enabled by default; interactive and script runners have separate properties. In Spring Shell 4, the application chooses one mode from the start. Do not copy 3.3 runner configuration directly into 4.0 without checking properties and dependencies.
 
-Ví dụ cấu hình 3.3 khi muốn chạy script runner:
+Example 3.3 configuration when enabling the script runner:
 
 ```yaml
 spring:
@@ -111,7 +111,7 @@ spring:
       enabled: true
 ```
 
-Trong Spring Shell 4, cấu hình non-interactive tối thiểu là:
+In Spring Shell 4, the minimal non-interactive configuration is:
 
 ```yaml
 spring:
@@ -120,11 +120,11 @@ spring:
       enabled: false
 ```
 
-## 5. Thiết kế command để có thể chạy tự động
+## 5. Designing Commands for Automation
 
-Một command phù hợp với CI cần nhận đủ input qua argument hoặc cấu hình. Không yêu cầu người dùng xác nhận bằng phím `y`, nhập password ở prompt hoặc chọn mục trong menu.
+A CI-friendly command needs to receive all required inputs through arguments or configuration. Never require the user to press `y` to confirm, type a password at a prompt, or pick an item from a menu.
 
-Ví dụ command kiểm tra file CSV trong Spring Shell 4:
+Example CSV validation command in Spring Shell 4:
 
 ```java
 import java.nio.file.Path;
@@ -144,60 +144,60 @@ class CustomerCommands {
 
     @Command(
             name = "customer validate",
-            description = "Kiểm tra file khách hàng")
+            description = "Validate a customer file")
     public String validate(
             @Option(longName = "file", required = true) Path file) {
 
         ValidationSummary summary = validator.validate(file);
-        return "Đã kiểm tra " + summary.totalRows()
-                + " dòng; lỗi: " + summary.errorCount();
+        return "Validated " + summary.totalRows()
+                + " rows; errors: " + summary.errorCount();
     }
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```bash
 java -jar app.jar customer validate --file /workspace/input/customers.csv
 ```
 
-Command handler nhận file path tường minh, gọi service và trả kết quả. Service không cần biết nó được gọi từ CI, cron hay terminal.
+The command handler accepts an explicit file path, delegates to the service, and returns the result. The service does not need to know whether it was called from CI, cron, or a terminal.
 
-Nếu một thao tác có tính phá hủy, cung cấp option xác nhận rõ ràng như `--confirm` hoặc `--dry-run`. Ví dụ pipeline có thể chạy kiểm tra trước:
+If an operation is destructive, provide explicit confirmation options such as `--confirm` or `--dry-run`. For example, a pipeline can run a dry check first:
 
 ```bash
 java -jar app.jar customer delete --inactive-days 365 --dry-run
 java -jar app.jar customer delete --inactive-days 365 --confirm
 ```
 
-Không tự động coi EOF hoặc input rỗng là đồng ý thực hiện thao tác phá hủy.
+Never treat EOF or empty input as consent to execute a destructive operation.
 
-## 6. Không để command chờ prompt trong CI
+## 6. Preventing Commands from Waiting on Prompts in CI
 
-Các component tương tác như `StringInput`, `ConfirmationInput`, selector hoặc wizard cần có input provider và vòng tương tác phù hợp. Một pipeline không có người dùng sẽ không thể trả lời các prompt đó.
+Interactive components such as `StringInput`, `ConfirmationInput`, selectors, or wizards require an input provider and interactive loop. An unattended pipeline cannot answer those prompts.
 
-Hãy thiết kế hai cách gọi cho cùng use case nếu cần:
+Design two invocation paths for the same use case when needed:
 
-- Interactive: command hỏi thêm dữ liệu, cho phép người vận hành xem lại và xác nhận.
-- Non-interactive: tất cả dữ liệu cần thiết được truyền qua options, file cấu hình hoặc biến môi trường.
+- Interactive: the command prompts for missing data and lets the operator review and confirm.
+- Non-interactive: all required data is passed via options, configuration files, or environment variables.
 
-Nếu thiếu input bắt buộc, command nên kết thúc với thông báo lỗi và trạng thái khác `0`. Không chờ stdin vô thời hạn.
+If required input is missing, the command should terminate with an error message and a non-zero status. Never wait indefinitely on stdin.
 
-Ví dụ kiểm tra biến môi trường trước khi chạy:
+Example checking an environment variable before executing:
 
 ```java
 String apiToken = environment.getProperty("CUSTOMER_API_TOKEN");
 if (apiToken == null || apiToken.isBlank()) {
     throw new IllegalStateException(
-            "Thiếu cấu hình CUSTOMER_API_TOKEN cho môi trường hiện tại");
+            "Missing CUSTOMER_API_TOKEN configuration for the current environment");
 }
 ```
 
-Không in token vào thông báo lỗi hoặc log. Nếu ứng dụng cần nhập password, dùng secret manager hoặc input provider có cơ chế bảo vệ; tránh prompt tương tác trong CI.
+Never print tokens into error messages or logs. If the application needs a password, use a secret manager or protected input provider; avoid interactive prompts in CI.
 
-## 7. Chạy một command trong process riêng
+## 7. Running One Command per Separate Process
 
-Với CI, cách dễ kiểm soát nhất là chạy mỗi bước quan trọng thành một process riêng. Ví dụ:
+In CI, the easiest approach to control is running each major step as a separate process. Example:
 
 ```bash
 export SPRING_SHELL_INTERACTIVE_ENABLED=false
@@ -207,7 +207,7 @@ java -jar app.jar customer import --file customers.csv
 java -jar app.jar customer report --format json
 ```
 
-Mỗi process có một command, một log và một exit code riêng. Pipeline có thể dừng ngay khi một bước thất bại. Nếu dùng shell script, bật chế độ dừng khi lệnh lỗi:
+Each process has its own command, its own log, and its own exit code. The pipeline can halt immediately when any step fails. When using a shell script, enable fail-fast options:
 
 ```bash
 #!/usr/bin/env bash
@@ -220,53 +220,53 @@ java -jar app.jar customer import --file "$INPUT_FILE"
 java -jar app.jar customer report --format json
 ```
 
-`set -e` làm script dừng khi một command đơn giản trả mã khác `0`; `-u` báo lỗi khi dùng biến chưa được khai báo; `pipefail` làm pipeline phản ánh lỗi của command trong pipe. Khi đặt lệnh trong `if`, `||` hoặc các cấu trúc điều khiển khác, hãy hiểu quy tắc của Bash vì `set -e` có một số ngoại lệ.
+`set -e` causes the script to exit when a simple command returns a non-zero code; `-u` errors on unset variables; `pipefail` makes pipelines reflect errors from commands inside a pipe. When placing commands inside `if`, `||`, or other control structures, be aware of Bash's rules since `set -e` has exceptions.
 
-## 8. Chạy nhiều command từ file script
+## 8. Running Multiple Commands from a Script File
 
-Spring Shell 4 cung cấp hai cách phổ biến để chạy chuỗi command.
+Spring Shell 4 offers two common ways to execute a sequence of commands.
 
-**Cách 1: `@file` với NonInteractiveShellRunner**
+**Option 1: `@file` with NonInteractiveShellRunner**
 
 ```bash
 export SPRING_SHELL_INTERACTIVE_ENABLED=false
 java -jar app.jar @/workspace/scripts/customer-release.txt
 ```
 
-`NonInteractiveShellRunner` nhận ký tự `@` trước tên file để hiểu đó là script. Script chứa các command được thực thi theo thứ tự.
+`NonInteractiveShellRunner` recognizes a leading `@` before the filename to treat it as a script. The script contains commands executed sequentially.
 
-**Cách 2: built-in `script` command**
+**Option 2: built-in `script` command**
 
 ```bash
 java -jar app.jar script --file /workspace/scripts/customer-release.txt
 ```
 
-Từ Spring Shell 4.0.4, option `--file` nhận đường dẫn tuyệt đối hoặc Spring resource reference như `file:` và `classpath:`:
+As of Spring Shell 4.0.4, the `--file` option accepts absolute paths or Spring resource references such as `file:` and `classpath:`:
 
 ```bash
 java -jar app.jar script --file file:/workspace/scripts/customer-release.txt
 java -jar app.jar script --file classpath:scripts/customer-release.txt
 ```
 
-Một file script có một command trên mỗi dòng; command được chạy theo thứ tự xuất hiện. Dòng comment bắt đầu bằng `//`:
+A script file contains one command per line; commands execute in order of appearance. Comment lines start with `//`:
 
 ```text
-// Chuẩn bị và kiểm tra dữ liệu
+// Prepare and validate data
 customer validate --file /workspace/input/customers.csv
 customer import --file /workspace/input/customers.csv
 customer report --format json
 ```
 
-Tài liệu mô tả thứ tự thực thi, nhưng không nên giả định script tự dừng ở mọi loại lỗi theo đúng semantics của Bash `set -e`. Nếu mỗi bước phải là một cổng kiểm soát độc lập, gọi từng command từ CI runner hoặc kiểm thử rõ hành vi dừng/lỗi của script trên đúng phiên bản Spring Shell đang triển khai.
+The documentation describes execution ordering, but do not assume a script automatically halts on every type of error with exact Bash `set -e` semantics. If each step must act as an independent gate, invoke each command individually from the CI runner or thoroughly test script failure/stop behavior on the exact Spring Shell version deployed.
 
-## 9. Exit status của command và exit code của process
+## 9. Command Exit Status vs. Process Exit Code
 
-CI thường quyết định thành công dựa trên mã thoát của process. Cần phân biệt:
+CI typically determines success from the process exit code. Distinguish between:
 
-- **Command exit status:** kết quả thực thi command bên trong Spring Shell.
-- **JVM process exit code:** mã mà tiến trình Java trả về cho hệ điều hành hoặc CI runner.
+- **Command exit status:** the execution outcome of a command inside Spring Shell.
+- **JVM process exit code:** the code the Java process returns to the operating system or CI runner.
 
-Trong Spring Shell 4, `ExitStatusExceptionMapper` chuyển exception thành `ExitStatus` gồm mã và mô tả. Ví dụ:
+In Spring Shell 4, `ExitStatusExceptionMapper` maps exceptions to an `ExitStatus` containing a code and description. Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -281,99 +281,99 @@ class ShellErrorConfiguration {
     ExitStatusExceptionMapper validationExitStatusMapper() {
         return exception -> {
             if (exception instanceof CustomerValidationException) {
-                return new ExitStatus(2, "Dữ liệu khách hàng không hợp lệ");
+                return new ExitStatus(2, "Invalid customer data");
             }
-            return new ExitStatus(1, "Command không thể hoàn tất");
+            return new ExitStatus(1, "Command could not complete");
         };
     }
 }
 ```
 
-Gắn mapper vào command bằng tên bean:
+Attach the mapper to a command by bean name:
 
 ```java
 @Command(
         name = "customer import",
-        description = "Nhập dữ liệu khách hàng",
+        description = "Import customer data",
         exitStatusExceptionMapper = "validationExitStatusMapper")
 public String importCustomers(
         @Option(longName = "file", required = true) Path file) {
     importer.importFile(file);
-    return "Nhập dữ liệu thành công";
+    return "Data imported successfully";
 }
 ```
 
-`ExitStatusExceptionMapper` giúp Spring Shell xử lý exception ở cấp command. Tài liệu Spring Shell 4 lưu ý rằng command status khác với JVM process exit code; chỉ cấu hình mapper này không đồng nghĩa đã cấu hình mã thoát của process.
+`ExitStatusExceptionMapper` helps Spring Shell handle exceptions at the command level. Spring Shell 4 documentation notes that command status differs from the JVM process exit code; configuring this mapper alone does not automatically configure the process exit code.
 
-Nếu cần process exit code theo quy tắc của ứng dụng, hãy nối kết quả nghiệp vụ với cơ chế exit code của Spring Boot như `ExitCodeGenerator` hoặc `ExitCodeExceptionMapper` tại application boundary. Đảm bảo command failure không bị xử lý thành thông báo bình thường rồi mất thông tin trước khi tới lớp điều phối process. Kiểm tra kết quả bằng cách chạy JAR thật và đọc `Process.exitValue()`.
+If the process exit code must follow application rules, bridge business outcomes to Spring Boot's exit code mechanism such as `ExitCodeGenerator` or `ExitCodeExceptionMapper` at the application boundary. Ensure command failures are not turned into normal messages that discard error status before reaching the process orchestration layer. Verify the behavior by running the real JAR and inspecting `Process.exitValue()`.
 
-Spring Boot cung cấp `ExitCodeGenerator` để sinh mã thoát khi gọi `SpringApplication.exit(...)`; exception cũng có thể triển khai interface này. Cơ chế đó cần được nối đúng với cách ứng dụng khởi động và đóng context. Đừng chỉ kiểm tra chuỗi lỗi in ra console rồi kết luận pipeline sẽ nhận mã lỗi phù hợp.
+Spring Boot provides `ExitCodeGenerator` to produce an exit code when `SpringApplication.exit(...)` is called; exceptions can also implement this interface. That mechanism must be wired properly into how the application boots and closes its context. Never inspect only console error text and conclude the pipeline will receive the right exit code.
 
-## 10. Quy ước mã thoát cho pipeline
+## 10. Exit Code Conventions for Pipelines
 
-Mã thoát là contract giữa ứng dụng và hệ thống gọi nó. Chọn một bảng mã nhỏ, có tài liệu và giữ ổn định:
+Exit codes form a contract between the application and the calling system. Choose a small, documented table of codes and keep it stable:
 
-| Mã ví dụ | Ý nghĩa | Hành động pipeline gợi ý |
+| Example Code | Meaning | Suggested Pipeline Action |
 |---:|---|---|
-| `0` | Thành công | Chạy bước tiếp theo |
-| `2` | Sai cú pháp hoặc thiếu input | Dừng, sửa command/options |
-| `3` | Dữ liệu nghiệp vụ không hợp lệ | Dừng, sửa dữ liệu nguồn |
-| `4` | Dependency tạm thời không khả dụng | Retry có giới hạn nếu thao tác an toàn |
-| `10` | Lỗi nội bộ không mong đợi | Dừng và điều tra log |
+| `0` | Success | Proceed to the next step |
+| `2` | Syntax error or missing input | Stop; fix command/options |
+| `3` | Invalid business data | Stop; fix source data |
+| `4` | Temporary dependency unavailable | Retry with limit if operation is safe |
+| `10` | Unexpected internal error | Stop and investigate logs |
 
-Đây là quy ước ví dụ của ứng dụng, không phải bảng mã bắt buộc của Spring Shell hoặc hệ điều hành. Tránh dùng mã `0` cho mọi trường hợp chỉ để pipeline tiếp tục.
+This is an illustrative application convention, not a mandatory table from Spring Shell or the operating system. Avoid returning `0` in all cases just to keep the pipeline moving.
 
-Với Spring Shell 4, `ExitStatus` có các trạng thái chuẩn như `OK`, `USAGE_ERROR`, `AVAILABILITY_ERROR` và `EXECUTION_ERROR`. Có thể dùng các giá trị này làm cơ sở cho quy ước command-level; process-level mapping vẫn cần được xác minh riêng.
+In Spring Shell 4, `ExitStatus` provides standard statuses such as `OK`, `USAGE_ERROR`, `AVAILABILITY_ERROR`, and `EXECUTION_ERROR`. You can use these values as the foundation for a command-level convention; process-level mapping must still be verified separately.
 
-## 11. Giữ stdout sạch cho dữ liệu máy đọc
+## 11. Keeping stdout Clean for Machine-Readable Data
 
-Một command có thể trả dữ liệu cho người dùng hoặc cho một command khác. Nếu output được pipe vào `jq`, lưu thành JSON artifact hoặc được đọc bởi một chương trình khác, không để banner, prompt, spinner hoặc log chen vào payload.
+A command may return data for human users or for another command. If output is piped to `jq`, saved as a JSON artifact, or consumed by another program, never let banners, prompts, spinners, or logs contaminate the payload.
 
-Quy ước nên áp dụng:
+Conventions to follow:
 
-- stdout chứa kết quả command theo contract đã công bố.
-- stderr hoặc log file chứa diagnostics, warning và thông tin debug.
-- Output máy đọc không có ANSI color hoặc cursor movement.
-- JSON/CSV có schema ổn định, tên field rõ ràng và encoding UTF-8.
-- Không thay đổi thứ tự record giữa các lần chạy nếu thứ tự không có ý nghĩa.
-- Ngày giờ, locale, timezone và số thập phân được cấu hình tường minh.
+- `stdout` contains command results according to the published contract.
+- `stderr` or log files contain diagnostics, warnings, and debug details.
+- Machine-readable output contains no ANSI colors or cursor movements.
+- JSON/CSV has a stable schema, clear field names, and UTF-8 encoding.
+- Do not vary record ordering across runs if ordering is insignificant.
+- Date/time, locale, timezone, and decimal formatting are configured explicitly.
 
-Nếu dùng logger console mặc định, hãy kiểm tra logger đang ghi vào stream nào trong bản JAR được đóng gói. Khi stdout là payload JSON, cấu hình logging sang stderr hoặc file để tránh làm hỏng JSON.
+If using the default console logger, check which stream the logger writes to in the packaged JAR. When `stdout` carries a JSON payload, configure logging to write to `stderr` or a file to avoid corrupting the JSON.
 
-Ví dụ pipeline xử lý JSON:
+Example JSON processing pipeline:
 
 ```bash
 java -jar app.jar customer report --format json > report.json
 jq '.customers | length' report.json
 ```
 
-Nếu command in log hoặc banner vào `report.json`, bước `jq` có thể thất bại dù nghiệp vụ đã chạy thành công. Hãy kiểm thử stdout và stderr riêng.
+If the command prints logs or a banner into `report.json`, the `jq` step may fail even though the business logic succeeded. Test `stdout` and `stderr` separately.
 
-## 12. Tránh ANSI và hiệu ứng terminal trong CI
+## 12. Avoiding ANSI and Terminal Effects in CI
 
-Các tính năng sau hữu ích khi có người quan sát trực tiếp nhưng không cần thiết trong log tự động:
+The following features are helpful when a human is watching directly but unnecessary in automated logs:
 
-- Màu ANSI và chuỗi điều khiển terminal.
-- Spinner, progress animation và cập nhật cùng một dòng bằng carriage return.
-- Xóa màn hình hoặc di chuyển con trỏ.
-- Prompt nhập liệu, menu chọn và confirmation dialog.
+- ANSI colors and terminal control sequences.
+- Spinners, progress animations, and overwriting a single line with carriage returns.
+- Clearing the screen or moving the cursor.
+- Input prompts, selection menus, and confirmation dialogs.
 
-Trong CI, ưu tiên thông báo một dòng cho mỗi giai đoạn, ví dụ `Đã xử lý 100/100 file`. Nếu cần tiến độ, ghi snapshot theo batch hoặc theo mốc phần trăm thay vì redraw terminal liên tục.
+In CI, prefer one-line messages per milestone, such as `Processed 100/100 files`. If progress updates are needed, log snapshots by batch or percentage milestones rather than continuously redrawing the terminal.
 
-Đừng dùng `TERM=dumb` như bảo đảm duy nhất rằng output sẽ sạch. Kiểm thử output của command ở chế độ non-interactive và cấu hình renderer/logging phù hợp với contract.
+Do not rely on `TERM=dumb` as the sole guarantee of clean output. Test command output in non-interactive mode and configure renderers/logging according to the contract.
 
-## 13. Truyền cấu hình và secret an toàn
+## 13. Passing Configuration and Secrets Safely
 
-Không ghi API token, mật khẩu hoặc private key trực tiếp vào command line hoặc script file được lưu trong repository. Argument có thể xuất hiện trong process listing, shell history hoặc log pipeline.
+Never hardcode API tokens, passwords, or private keys directly on the command line or in script files stored in a repository. Arguments can appear in process listings, shell history, or pipeline logs.
 
-Ưu tiên:
+Prefer:
 
-- CI secret store hoặc secret manager của nền tảng triển khai.
-- Biến môi trường được inject vào process.
-- File secret được mount với quyền đọc tối thiểu và vòng đời ngắn.
-- Spring configuration binding để chuyển secret vào service cần dùng.
+- The CI secret store or the deployment platform's secret manager.
+- Environment variables injected into the process.
+- Secret files mounted with minimal read permissions and short lifetimes.
+- Spring configuration binding to pass secrets into the required services.
 
-Ví dụ GitHub Actions:
+GitHub Actions example:
 
 ```yaml
 env:
@@ -381,51 +381,51 @@ env:
   CUSTOMER_API_TOKEN: ${{ secrets.CUSTOMER_API_TOKEN }}
 ```
 
-Trong command, chỉ truyền tham chiếu file hoặc tên môi trường nếu cần. Không log giá trị secret; tránh bật shell tracing (`set -x`) trong đoạn xử lý credential.
+In commands, pass only a file reference or environment variable name if needed. Never log secret values; avoid enabling shell tracing (`set -x`) around credential handling.
 
-Không đưa secret vào artifact, image layer, Docker build argument hoặc file script được lưu lâu dài. Xóa file tạm sau khi chạy nếu pipeline buộc phải tạo chúng.
+Never bake secrets into artifacts, image layers, Docker build arguments, or long-lived script files. Delete temporary files after execution if the pipeline must create them.
 
-## 14. Retry, timeout và idempotency
+## 14. Retries, Timeouts, and Idempotency
 
-CI có thể chạy lại job khi worker mất kết nối hoặc pipeline bị khởi động lại. Một command có side effect phải xác định cách xử lý khi được gọi nhiều lần.
+CI may rerun a job when a worker disconnects or a pipeline restarts. Any command with side effects must define how it behaves when invoked multiple times.
 
-- Đặt timeout cho HTTP client, database operation và toàn bộ job.
-- Chỉ retry lỗi có khả năng tạm thời, ví dụ timeout hoặc HTTP 503.
-- Không retry lỗi input hoặc validation.
-- Dùng idempotency key, unique constraint hoặc checkpoint để tránh tạo dữ liệu trùng.
-- Ghi request ID hoặc task ID để tra cứu lần chạy.
-- Phân biệt trạng thái đã hoàn tất với trạng thái không rõ vì process bị kill giữa chừng.
+- Set timeouts for HTTP clients, database operations, and the overall job.
+- Only retry likely transient errors, such as timeouts or HTTP 503.
+- Do not retry input or validation errors.
+- Use idempotency keys, unique constraints, or checkpoints to avoid duplicate records.
+- Log a request ID or task ID to trace each run.
+- Distinguish completed states from unknown states caused by a mid-execution process kill.
 
-Ví dụ một pipeline có thể chạy lại `customer import` sau timeout. Nếu command đã ghi dữ liệu nhưng chưa kịp trả kết quả, lần chạy tiếp theo cần nhận biết record đã được import hoặc dùng khóa idempotency. Không giả định exit code khác `0` luôn có nghĩa không có side effect.
+For example, a pipeline may retry `customer import` after a timeout. If the command already persisted data before returning, the next run must recognize that the record was already imported or rely on an idempotency key. Never assume a non-zero exit code guarantees no side effects occurred.
 
-## 15. Build executable JAR trong CI
+## 15. Building the Executable JAR in CI
 
-Với Maven, dùng wrapper và chế độ batch để build trong môi trường không tương tác:
+With Maven, use the wrapper and batch mode to build in non-interactive environments:
 
 ```bash
 ./mvnw -B clean verify
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew --no-daemon clean check bootJar
 ```
 
-Sau khi build, chạy smoke test bằng chính artifact được tạo:
+After building, run a smoke test against the generated artifact itself:
 
 ```bash
 export SPRING_SHELL_INTERACTIVE_ENABLED=false
 java -jar target/customer-cli.jar customer validate --file src/test/resources/customers.csv
 ```
 
-Không chỉ chạy test class trong IDE rồi coi đó là bằng chứng JAR hoạt động. Smoke test sau packaging giúp phát hiện thiếu dependency, sai profile, cấu hình runner hoặc khác biệt classpath.
+Do not just run test classes inside an IDE and treat that as proof the JAR works. Post-packaging smoke tests catch missing dependencies, wrong profiles, runner misconfigurations, or classpath discrepancies.
 
-Để build tái lập hơn, pin Java distribution/version, dùng Maven/Gradle wrapper, quản lý dependency bằng BOM hoặc lockfile phù hợp, lưu checksum của artifact và giữ lại log build cùng test report.
+For more reproducible builds, pin the Java distribution/version, use the Maven/Gradle wrapper, manage dependencies with a BOM or lockfile where appropriate, record artifact checksums, and retain build logs alongside test reports.
 
-## 16. Ví dụ pipeline CI hoàn chỉnh
+## 16. Complete CI Pipeline Example
 
-Ví dụ GitHub Actions dùng Java 21 và Maven wrapper:
+GitHub Actions example using Java 21 and the Maven wrapper:
 
 ```yaml
 name: customer-cli-ci
@@ -472,13 +472,13 @@ jobs:
           path: customer-report.json
 ```
 
-Pipeline này chọn non-interactive mode qua environment variable, build/test trước rồi mới chạy command trên JAR. `run` của GitHub Actions sẽ đánh dấu step thất bại khi process trả mã khác `0`; do đó command cần có process exit code đáng tin cậy.
+This pipeline selects non-interactive mode via an environment variable, builds and tests first, and then runs commands on the JAR. GitHub Actions `run` steps fail whenever a process returns a non-zero exit code; therefore, commands must produce reliable process exit codes.
 
-Nếu report là dữ liệu máy đọc, kiểm tra JSON trước khi upload. Có thể thêm bước `jq` hoặc JSON schema validation để bảo đảm artifact không chứa log/banner.
+If the report is machine-readable data, validate the JSON before uploading. You can add a `jq` or JSON schema validation step to ensure the artifact contains no stray logs or banners.
 
-## 17. Chạy trong Docker hoặc container job
+## 17. Running in Docker or Container Jobs
 
-Container chạy nền thường không cần cấp pseudo-TTY. Đặt non-interactive mode trong image:
+Background containers typically do not need a pseudo-TTY. Set non-interactive mode in the image:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -492,7 +492,7 @@ ENTRYPOINT ["java", "-jar", "/app/customer-cli.jar"]
 CMD ["customer", "validate", "--file", "/data/customers.csv"]
 ```
 
-Chạy container:
+Run the container:
 
 ```bash
 docker run --rm \
@@ -500,7 +500,7 @@ docker run --rm \
   customer-cli:latest
 ```
 
-Không cần `-it` khi container chạy command tự động. Nếu cần override command mặc định:
+`-it` is unnecessary when a container runs automated commands. To override the default command:
 
 ```bash
 docker run --rm \
@@ -509,11 +509,11 @@ docker run --rm \
   customer report --format json
 ```
 
-Khi chạy trên Kubernetes Job hoặc scheduler tương tự, cấu hình command/args, environment và resource limit tường minh. Chỉ bật TTY khi thực sự có người vận hành kết nối vào container.
+When running on a Kubernetes Job or similar scheduler, configure commands/args, environment variables, and resource limits explicitly. Only enable a TTY when an operator is genuinely attaching to the container.
 
-## 18. Ví dụ PowerShell cho Windows runner
+## 18. PowerShell Example for Windows Runners
 
-Trong Windows CI, `$ErrorActionPreference = "Stop"` không thay thế việc kiểm tra exit code của chương trình native. Dùng `$LASTEXITCODE`:
+In Windows CI, `$ErrorActionPreference = "Stop"` does not replace checking the exit code of native programs. Use `$LASTEXITCODE`:
 
 ```powershell
 $ErrorActionPreference = "Stop"
@@ -531,13 +531,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-Nếu cần lưu exit code để xử lý riêng, gán `$LASTEXITCODE` ngay sau lệnh Java; command native tiếp theo có thể thay đổi giá trị này.
+If you need to save the exit code for separate handling, assign `$LASTEXITCODE` immediately after the Java command; the next native command may overwrite this value.
 
-## 19. Kiểm thử process thật, không chỉ kiểm thử method
+## 19. Testing Real Processes, Not Just Methods
 
-Unit test cho command handler không xác nhận được runner đã chọn đúng mode hoặc JAR có trả mã thoát đúng. Tạo integration test chạy artifact trong process con.
+Unit tests for command handlers do not verify that the runner selected the right mode or that the JAR returns the proper exit code. Create integration tests that launch the artifact in a child process.
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -569,89 +569,89 @@ class CustomerCliProcessTests {
         if (!process.waitFor(30, TimeUnit.SECONDS)) {
             process.destroyForcibly();
             process.waitFor();
-            throw new AssertionError("CLI không kết thúc trong thời gian cho phép");
+            throw new AssertionError("CLI did not finish within the allowed time");
         }
         assertEquals(0, process.exitValue());
-        assertTrue(Files.readString(stdout).contains("Đã kiểm tra"));
+        assertTrue(Files.readString(stdout).contains("Validated"));
     }
 }
 ```
 
-Ví dụ dùng file để tách stdout và stderr, tránh trộn payload với diagnostics. Trong test suite thực tế, dùng thư mục tạm và xóa file sau test. Nếu process không kết thúc trong timeout, hủy process trong cleanup để không để lại tiến trình treo.
+The example uses files to separate `stdout` and `stderr`, preventing payload and diagnostics from mixing. In a real test suite, use a temporary directory and clean up files afterward. If the process does not finish within the timeout, destroy it during cleanup so no hung processes remain.
 
-Các ca process-level nên có:
+Recommended process-level test cases:
 
-| Ca kiểm thử | Điều cần xác nhận |
+| Test Case | What to Verify |
 |---|---|
-| Command hợp lệ | Output đúng và process trả `0` |
-| Thiếu option bắt buộc | Có thông báo usage và mã lỗi theo contract |
-| File không tồn tại | Báo lỗi rõ, không treo chờ input |
-| Validation thất bại | Mã lỗi khác `0`, không tiếp tục bước import |
-| Command không tồn tại | Parse/lookup error có mã thoát được kiểm tra |
-| Script có nhiều dòng | Thứ tự thực thi và cách xử lý lỗi đúng với phiên bản đã pin |
-| Chạy khi không có TTY | Process tự kết thúc, không chờ prompt |
-| Output JSON | stdout parse được, stderr không lẫn vào payload |
-| Secret bị thiếu | Job thất bại sớm, không in giá trị secret |
+| Valid command | Expected output and process returns `0` |
+| Missing required option | Usage message and exit code per contract |
+| Nonexistent file | Clear error reported without hanging for input |
+| Validation failure | Non-zero error code; import step does not proceed |
+| Unknown command | Parse/lookup error produces a verified exit code |
+| Multi-line script | Execution order and error handling match the pinned version |
+| Running without TTY | Process exits on its own without waiting at a prompt |
+| JSON output | `stdout` parses cleanly; `stderr` does not leak into payload |
+| Missing secret | Job fails fast without printing secret values |
 
-Kiểm tra riêng command parse error và option validation error. Release Spring Shell 4.0.2 đã sửa lỗi non-interactive runner luôn trả `0` trong một trường hợp; issue #1391 sau đó ghi nhận sai exit value khi command không parse được. Với phiên bản đang triển khai, hãy giữ test regression ở cấp process thay vì suy ra từ unit test.
+Test command parse errors and option validation errors separately. Spring Shell release 4.0.2 fixed an issue where the non-interactive runner always returned `0` in one case; issue #1391 later noted an incorrect exit value when a command failed to parse. For your deployed version, maintain process-level regression tests rather than extrapolating from unit tests.
 
-## 20. Logging và chẩn đoán lỗi trong pipeline
+## 20. Logging and Error Diagnostics in Pipelines
 
-Một pipeline cần đủ thông tin để chẩn đoán nhưng không nên làm lộ dữ liệu nhạy cảm.
+A pipeline needs enough detail for diagnostics without exposing sensitive data.
 
-- Ghi task ID, command name, thời gian chạy và mã lỗi.
-- Ghi stack trace vào log khi có exception không mong đợi; thông báo stdout/stderr dành cho người vận hành nên ngắn gọn.
-- Không ghi token, password, dữ liệu cá nhân hoặc toàn bộ payload nếu không cần thiết.
-- Lưu log và report thành artifact theo retention policy.
-- Khi retry, ghi nhận attempt number để phân biệt lần chạy đầu và lần chạy lại.
-- Dùng correlation ID để nối log của CLI với API hoặc service bên ngoài.
+- Log task ID, command name, execution duration, and error code.
+- Write stack traces to logs on unexpected exceptions; keep `stdout`/`stderr` operator messages concise.
+- Do not log tokens, passwords, personal data, or full payloads unnecessarily.
+- Archive logs and reports as artifacts according to retention policies.
+- When retrying, record the attempt number to distinguish initial runs from retries.
+- Use correlation IDs to link CLI logs with external APIs or services.
 
-Spring Shell có `spring.shell.debug.enabled`; tài liệu 4.0.4 mô tả phần stack trace bổ sung của chế độ này cho interactive mode. Trong CI non-interactive, hãy cấu hình logging và error handling của ứng dụng để lưu diagnostics, thay vì phụ thuộc vào debug mode của shell. Tránh ghi payload nhạy cảm hoặc stack trace không cần thiết vào output công khai của job.
+Spring Shell provides `spring.shell.debug.enabled`; the 4.0.4 documentation describes this mode's extra stack trace support for interactive mode. In non-interactive CI, configure your application's logging and error handling to capture diagnostics rather than relying on the shell's debug mode. Avoid printing sensitive payloads or unnecessary stack traces to public job output.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercise
 
-Xây dựng pipeline cho ứng dụng `customer-cli` với ba command:
+Build a pipeline for the `customer-cli` application with three commands:
 
-1. `customer validate --file ...` kiểm tra cấu trúc và nội dung file.
-2. `customer import --file ...` ghi dữ liệu hợp lệ vào hệ thống.
-3. `customer report --format json` tạo báo cáo sau khi import.
+1. `customer validate --file ...` checks file structure and contents.
+2. `customer import --file ...` writes valid records into the system.
+3. `customer report --format json` generates a report after importing.
 
-Yêu cầu:
+Requirements:
 
-- Chọn non-interactive mode bằng profile hoặc environment variable.
-- Không có prompt hoặc xác nhận thủ công trong pipeline.
-- Định nghĩa exit-code contract cho thành công, input lỗi, validation lỗi và lỗi dependency.
-- Tách stdout payload khỏi stderr/logging.
-- Viết Bash và PowerShell script dừng khi một command thất bại.
-- Đóng gói executable JAR và chạy smoke test sau packaging.
-- Tạo Docker image không cần `-it` để chạy job.
-- Kiểm thử process exit code cho success, invalid options, unknown command và lỗi file.
-- Dùng secret store để truyền API token, không ghi token vào script.
-- Lưu report và test log thành CI artifacts.
+- Select non-interactive mode via a profile or environment variable.
+- Include no interactive prompts or manual confirmations in the pipeline.
+- Define an exit-code contract for success, input errors, validation errors, and dependency errors.
+- Separate `stdout` payload from `stderr`/logging.
+- Write Bash and PowerShell scripts that stop when a command fails.
+- Package the executable JAR and run a post-packaging smoke test.
+- Build a Docker image that runs jobs without `-it`.
+- Test process exit codes for success, invalid options, unknown commands, and file errors.
+- Use a secret store to pass the API token without writing it into scripts.
+- Save reports and test logs as CI artifacts.
 
-**Kết quả cần nộp:** cấu hình profile CI, command code, pipeline YAML, Bash/PowerShell script, Dockerfile, process integration tests và bảng mã thoát.
+**Deliverables:** CI profile configuration, command code, pipeline YAML, Bash/PowerShell scripts, Dockerfile, process integration tests, and an exit-code table.
 
-## 22. Checklist trước khi đưa CLI vào CI/CD
+## 22. Checklist Before Deploying a CLI to CI/CD
 
-- [ ] Đã pin phiên bản Spring Shell và Spring Boot.
-- [ ] Spring Shell 4 đã đặt `spring.shell.interactive.enabled=false` trong CI.
-- [ ] Cấu hình 3.3 đã bật đúng runner cần dùng theo property của thế hệ đó.
-- [ ] Mọi input bắt buộc được truyền qua options, file hoặc environment.
-- [ ] Không có prompt hoặc confirmation chờ người dùng.
-- [ ] Script command có cú pháp và đường dẫn đã được kiểm thử.
-- [ ] Đã xác định behavior khi một dòng script thất bại.
-- [ ] Command status và JVM process exit code được phân biệt.
-- [ ] Process-level tests xác nhận `exitValue()` cho cả success và failure.
-- [ ] Parse error và option validation error có test riêng.
-- [ ] stdout có contract ổn định; stderr/logging không làm hỏng payload.
-- [ ] Output không phụ thuộc màu ANSI, terminal width hoặc cursor state.
-- [ ] Secret lấy từ secret store và không xuất hiện trong log/argument/script.
-- [ ] Retry có giới hạn và thao tác có side effect được thiết kế idempotent.
-- [ ] Build dùng wrapper, version cố định và tạo artifact có thể lưu trữ.
-- [ ] JAR hoặc container được smoke test trong môi trường không có TTY.
-- [ ] Timeout và cleanup process được cấu hình.
+- [ ] Spring Shell and Spring Boot versions are pinned.
+- [ ] Spring Shell 4 has `spring.shell.interactive.enabled=false` set in CI.
+- [ ] 3.3 configurations enable the required runners using that generation's properties.
+- [ ] All required inputs are supplied via options, files, or environment variables.
+- [ ] No prompts or confirmations wait for user input.
+- [ ] Script command syntax and paths have been tested.
+- [ ] Behavior when a script line fails is explicitly defined.
+- [ ] Command status and JVM process exit codes are clearly distinguished.
+- [ ] Process-level tests verify `exitValue()` for both success and failure.
+- [ ] Parse errors and option validation errors have dedicated tests.
+- [ ] `stdout` has a stable contract; `stderr`/logging do not corrupt payloads.
+- [ ] Output does not depend on ANSI colors, terminal width, or cursor state.
+- [ ] Secrets come from a secret store and never appear in logs, arguments, or scripts.
+- [ ] Retries are bounded and operations with side effects are idempotent.
+- [ ] Builds use wrappers, pinned versions, and produce archivable artifacts.
+- [ ] The JAR or container is smoke-tested in a non-TTY environment.
+- [ ] Timeouts and process cleanup are configured.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 — Execution](https://docs.spring.io/spring-shell/reference/execution.html)
 - [Spring Shell 4.0.4 — Script Command](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)

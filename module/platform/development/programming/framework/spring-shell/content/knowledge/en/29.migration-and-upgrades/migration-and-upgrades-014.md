@@ -1,33 +1,33 @@
-# Chạy bộ kiểm thử hợp đồng CLI trên các script sử dụng thực tế
+# Running a CLI Contract Test Suite Against Real-World Scripts
 
-Một command có thể hoạt động đúng khi được gọi trực tiếp trong test của Spring Shell nhưng vẫn thất bại khi người dùng chạy ứng dụng từ launcher hoặc script triển khai. Nguyên nhân thường nằm ở ranh giới process: script truyền sai arguments, biến môi trường không được chuyển tiếp, working directory khác dự kiến, output bị trộn với log, exit code bị mất hoặc file kết quả được tạo sai vị trí.
+A command can work properly when invoked directly in a Spring Shell test yet still fail when users run the application through a launcher or deployment script. The cause usually lies at the process boundary: scripts pass wrong arguments, environment variables are not forwarded, the working directory differs from expectations, output gets mixed with logs, exit codes are lost, or output files are created in the wrong place.
 
-Kiểm thử hợp đồng CLI xác minh hành vi mà người dùng, scheduler và script bên ngoài thực sự quan sát được. Thay vì chỉ gọi method Java hoặc mock parser, test khởi chạy artifact qua launcher thật, truyền arguments giống cách vận hành và kiểm tra exit code, stdout, stderr cùng các side effect được cam kết.
+CLI contract testing verifies the behavior that external users, schedulers, and scripts actually observe. Instead of only calling Java methods or mocking the parser, tests launch the artifact through the real launcher, pass arguments the same way operations do, and assert exit codes, stdout, stderr, and committed side effects.
 
-Trong module Spring Shell, cách kiểm thử này bổ sung cho các test command ở cấp ứng dụng. Nó đặc biệt hữu ích khi nâng cấp Spring Shell, đổi runner, thay đổi cách parse option, cập nhật launcher hoặc thay đổi quy trình đóng gói.
+In the Spring Shell module, this testing style complements application-level command tests. It is especially valuable when upgrading Spring Shell, changing runners, updating option parsing, modifying launchers, or changing packaging workflows.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích hợp đồng công khai của một CLI và vì sao cần kiểm thử qua process thật.
-- Phân biệt unit test, Spring Shell command test và end-to-end contract test.
-- Chọn các kịch bản đại diện từ script và thao tác vận hành thực tế.
-- Khởi chạy launcher bằng ProcessBuilder với từng argument riêng biệt.
-- Kiểm tra exit code, stdout, stderr và timeout một cách độc lập.
-- Xác minh file đầu ra, nội dung, encoding và đường dẫn được tạo.
-- Kiểm thử biến môi trường, profile, working directory và đường dẫn có dấu cách.
-- Viết fixture script an toàn, xác định và có thể chạy lặp lại.
-- Tránh test phụ thuộc terminal tương tác hoặc dữ liệu production.
-- Chạy cùng một contract suite trên Windows, Linux và macOS.
-- Phát hiện thay đổi phá vỡ tương thích sau khi nâng cấp Spring Shell.
-- Tạo báo cáo lỗi đủ thông tin để xác định hợp đồng nào bị vi phạm.
+- Explain the public contract of a CLI and why it must be tested through real processes.
+- Distinguish unit tests, Spring Shell command tests, and end-to-end contract tests.
+- Select representative scenarios from real operational scripts and workflows.
+- Launch the real launcher using ProcessBuilder with individual arguments.
+- Independently verify exit codes, stdout, stderr, and timeouts.
+- Verify output files, contents, encodings, and created paths.
+- Test environment variables, profiles, working directories, and paths containing spaces.
+- Write deterministic, safe, and repeatable fixture scripts.
+- Avoid tests depending on interactive terminals or production data.
+- Run the same contract suite across Windows, Linux, and macOS.
+- Detect compatibility-breaking changes after upgrading Spring Shell.
+- Produce actionable failure reports pinpointing which contract was violated.
 
-## 1. Hợp đồng CLI là gì?
+## 1. What Is a CLI Contract?
 
-Hợp đồng CLI là tập hợp những hành vi bên ngoài mà script, người dùng hoặc hệ thống tự động có thể dựa vào. Hợp đồng này thường ổn định lâu hơn phần triển khai bên trong.
+A CLI contract is the set of external behaviors that scripts, users, or automated systems can rely on. This contract generally stays stable much longer than the internal implementation.
 
-Ví dụ, một công cụ Spring Shell cung cấp command:
+For example, a Spring Shell tool provides commands:
 
 ~~~text
 report export --format csv --output <file>
@@ -35,95 +35,95 @@ customer show --id <id>
 backend status
 ~~~
 
-Các script sử dụng thực tế có thể dựa vào những điều sau:
+Real-world scripts may rely on:
 
-- Tên command và cách viết option.
-- Option bắt buộc, option tùy chọn và giá trị mặc định.
-- Cách xử lý argument không hợp lệ.
-- Exit code cho thành công và thất bại.
-- Nội dung output có thể được script phân tích.
-- Diagnostic được ghi ra stderr.
-- File được tạo, vị trí lưu và định dạng nội dung.
-- Cách chọn môi trường qua profile hoặc biến môi trường.
-- Hành vi khi chạy từ một working directory khác.
-- Thời gian tối đa mà script chờ command hoàn tất.
+- Command names and option spelling.
+- Required options, optional options, and default values.
+- How invalid arguments are handled.
+- Exit codes for success and failure.
+- Output content that scripts may parse.
+- Diagnostics written to stderr.
+- Files created, save locations, and content formats.
+- How environments are selected via profiles or environment variables.
+- Behavior when executed from a different working directory.
+- Maximum duration scripts wait for a command to complete.
 
-Một thay đổi nội bộ không làm thay đổi các hành vi này thường không phá hợp đồng. Ngược lại, đổi --output thành --destination, đổi exit code hoặc thêm một dòng banner vào stdout có thể làm hỏng script dù command vẫn chạy thành công.
+An internal change that does not alter these behaviors usually does not break the contract. Conversely, renaming `--output` to `--destination`, changing an exit code, or printing an extra banner line to stdout can break scripts even if the command itself succeeds.
 
-### 1.1. Ví dụ một hợp đồng có thể kiểm tra
+### 1.1. Example of a Testable Contract
 
-Giả sử script gọi:
+Suppose a script invokes:
 
 ~~~bash
 ./bin/support-cli report export --format csv --output "$TEMP_DIR/customers.csv"
 ~~~
 
-Hợp đồng có thể quy định:
+The contract may specify:
 
-| Thành phần | Cam kết |
+| Component | Commitment |
 |---|---|
 | Command | report export |
-| Option | --format csv, --output <path> |
-| Thành công | Exit code 0 |
-| Output thành công | Một thông báo ngắn có đường dẫn file |
-| Error stream | Không có diagnostic khi thành công |
-| Side effect | Tạo file CSV tại đúng đường dẫn |
-| Nội dung | Có header và dữ liệu theo schema đã công bố |
-| Lỗi validation | Exit code khác 0, thông báo lỗi có thể hiểu được |
+| Options | --format csv, --output <path> |
+| Success | Exit code 0 |
+| Success output | A short message containing the file path |
+| Error stream | No diagnostics on success |
+| Side effect | Creates a CSV file at the exact path |
+| Content | Contains headers and data per the published schema |
+| Validation error | Non-zero exit code, understandable error message |
 
-Hợp đồng không nhất thiết phải cố định toàn bộ câu chữ output. Nếu script chỉ cần kiểm tra file được tạo và exit code, test nên tập trung vào hai điều đó. Chỉ cam kết định dạng stdout khi người dùng thực sự được phép phụ thuộc vào nó.
+A contract does not necessarily have to lock down every word of output. If scripts only inspect the created file and exit code, tests should focus on those two things. Only commit to exact stdout formatting when callers are explicitly allowed to rely on it.
 
-## 2. Ba tầng kiểm thử bổ sung cho nhau
+## 2. Three Complementary Testing Layers
 
-Không có một loại test duy nhất phù hợp cho mọi lỗi.
+No single test type catches every bug.
 
-| Tầng | Cách thực thi | Điều cần xác minh |
+| Layer | Execution style | What to verify |
 |---|---|---|
-| Unit test | Gọi method Java và mock dependency | Quy tắc nghiệp vụ, validation, mapping |
-| Spring Shell test | Dùng ShellTestClient hoặc test context | Đăng ký command, parse input, output của shell |
-| CLI contract test | Khởi chạy launcher/artifact như process ngoài | Script, arguments, environment, exit code, stdout/stderr, filesystem |
+| Unit tests | Call Java methods and mock dependencies | Business rules, validation, mapping |
+| Spring Shell tests | Use ShellTestClient or test context | Command registration, input parsing, shell output |
+| CLI contract tests | Launch launcher/artifact as external process | Scripts, arguments, environment, exit codes, stdout/stderr, filesystem |
 
-Unit test nhanh và giúp tìm lỗi logic gần nơi phát sinh. Spring Shell test xác nhận command được đăng ký và thực thi theo framework. Contract test đi qua ranh giới process nên có thể phát hiện lỗi mà hai tầng trước không nhìn thấy.
+Unit tests are fast and locate logic bugs close to where they occur. Spring Shell tests verify commands are registered and executed through the framework. Contract tests cross the process boundary and catch issues invisible to the first two layers.
 
-Ví dụ:
+Example:
 
-- Unit test xác nhận ReportService tạo đúng dữ liệu CSV.
-- Spring Shell test xác nhận report export --format csv gọi service và trả output mong đợi.
-- Contract test chạy bin/support-cli hoặc support-cli.cmd và xác nhận file CSV thật sự xuất hiện tại đường dẫn script đã truyền.
+- Unit tests verify ReportService produces valid CSV data.
+- Spring Shell tests verify `report export --format csv` calls the service and returns expected output.
+- Contract tests run `bin/support-cli` or `support-cli.cmd` and verify the real CSV file appears at the path passed by the script.
 
-Không thay tất cả unit test bằng process test. Khởi động JVM và Spring context nhiều lần tốn thời gian hơn. Dùng contract suite cho các đường chạy có giá trị cao, còn chi tiết logic vẫn nên được kiểm tra ở tầng thấp hơn.
+Do not replace all unit tests with process tests. Starting the JVM and Spring context repeatedly is slower. Use the contract suite for high-value execution paths while keeping detailed logic tests at lower layers.
 
-## 3. Thu thập các script sử dụng thực tế
+## 3. Collect Real-World Usage Scripts
 
-Hãy bắt đầu từ các script mà người dùng hoặc hệ thống vận hành đang gọi, chẳng hạn:
+Start from scripts that users or operations systems actually invoke, such as:
 
-- Script xuất báo cáo hằng ngày.
-- Script đồng bộ dữ liệu trước giờ làm việc.
-- Script kiểm tra trạng thái backend.
-- Script tạo hoặc cập nhật tài nguyên.
-- Script chạy migration trong pipeline.
-- Script gọi CLI trong scheduler hoặc container entrypoint.
+- Daily report export scripts.
+- Pre-workday data sync scripts.
+- Backend health check scripts.
+- Resource creation or update scripts.
+- Pipeline migration scripts.
+- Scheduler or container entrypoint CLI invocations.
 
-Với mỗi script, ghi lại command line sau khi biến đã được mở rộng, working directory, environment variables, profile, timeout, exit code mong đợi và file đầu ra.
+For each script, record the expanded command line, working directory, environment variables, profile, timeout, expected exit code, and output files.
 
-Không lấy toàn bộ script nội bộ làm hợp đồng nếu chúng chỉ là chi tiết triển khai có thể thay đổi. Hãy chọn những cách gọi mà người dùng bên ngoài module có thể dựa vào.
+Do not treat every internal script as a contract if it only reflects changeable implementation details. Choose invocations that callers outside the module rely on.
 
-### 3.1. Lập bảng inventory
+### 3.1. Build an Inventory Table
 
-Ví dụ inventory:
+Example inventory:
 
-| Script | Command | Điều quan trọng nhất | Mức ưu tiên |
+| Script | Command | Key commitment | Priority |
 |---|---|---|---|
-| daily-export.sh | report export | File CSV, schema, exit code | Cao |
-| health-check.ps1 | backend status | Exit code và output ngắn | Cao |
-| sync-customers.cmd | customer sync | Profile, biến môi trường, lỗi kết nối | Cao |
-| cleanup-local.sh | cache clear | Side effect trong thư mục test | Trung bình |
+| daily-export.sh | report export | CSV file, schema, exit code | High |
+| health-check.ps1 | backend status | Exit code and concise output | High |
+| sync-customers.cmd | customer sync | Profile, environment variables, connection errors | High |
+| cleanup-local.sh | cache clear | Side effects within test directory | Medium |
 
-Từ inventory, chọn các ca test đại diện cho từng dạng input và side effect. Không cần chạy mọi tổ hợp option nếu chúng đã được kiểm tra ở tầng parser hoặc unit test.
+From the inventory, pick test cases representing each input pattern and side effect. You do not need to test every option combination if already covered at the parser or unit test layer.
 
-### 3.2. Giữ lại script làm fixture có kiểm soát
+### 3.2. Keep Scripts as Controlled Fixtures
 
-Script có thể được đặt trong thư mục test resources:
+Scripts can be stored in the test resources directory:
 
 ~~~text
 src/test/resources/cli-contract/
@@ -138,15 +138,15 @@ src/test/resources/cli-contract/
     customers-header.txt
 ~~~
 
-Fixture nên nhỏ, không chứa dữ liệu cá nhân hoặc secret thật. Đặt tên thể hiện mục đích và giữ nội dung đủ nhỏ để reviewer có thể hiểu test đang xác minh điều gì.
+Fixtures should be small and free of personal data or real secrets. Name them clearly to show intent and keep content concise enough for reviewers to understand what the test verifies.
 
-Nếu script hiện có chứa token, URL production hoặc đường dẫn cá nhân, hãy thay bằng placeholder và inject giá trị test từ environment hoặc cấu hình test.
+If an existing script contains tokens, production URLs, or personal paths, replace them with placeholders and inject test values from the environment or test configuration.
 
-## 4. Khởi chạy launcher thật bằng ProcessBuilder
+## 4. Launch the Real Launcher Using ProcessBuilder
 
-ProcessBuilder cho phép test Java tạo process con với executable và danh sách arguments riêng. Đây là cách phù hợp để kiểm tra JAR hoặc launcher mà người dùng thực sự gọi.
+ProcessBuilder lets Java tests spawn child processes with an explicit executable and separate argument list. This is the right way to test the JAR or launcher users actually invoke.
 
-Ví dụ helper chạy JAR, đồng thời redirect output vào hai file để tránh deadlock do pipe buffer:
+Example helper running a JAR while redirecting output to two files to avoid pipe-buffer deadlocks:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -200,20 +200,20 @@ final class CliProcess {
 }
 ~~~
 
-Đoạn code dùng ProcessHandle, có từ Java 9. Nếu project cần hỗ trợ runtime cũ hơn, thay phần dừng process con bằng cơ chế tương thích phù hợp. Khi timeout, helper phải kết thúc process và thu thập output đã ghi được.
+This snippet uses ProcessHandle, available since Java 9. If a project must support an older runtime, replace child process termination with a compatible mechanism. On timeout, the helper must terminate the process and collect any output already written.
 
-Redirect stdout và stderr ra file riêng giúp process tiếp tục ghi mà không bị chặn bởi buffer pipe chưa được đọc. Nếu dùng InputStream thay cho redirect file, phải đọc stdout và stderr đồng thời trong khi process chạy.
+Redirecting stdout and stderr to separate files lets the process keep writing without blocking on unread pipe buffers. If using InputStream instead of file redirection, read stdout and stderr concurrently while the process runs.
 
-### 4.1. Truyền arguments riêng biệt
+### 4.1. Pass Arguments Separately
 
-Không ghép một command line thành chuỗi:
+Do not concatenate a command line into a single string:
 
 ~~~java
-// Không nên: tự xử lý quoting cho từng hệ điều hành là dễ sai.
+// Avoid: manual OS-specific quoting is error-prone.
 new ProcessBuilder("java -jar support-cli.jar --output C:\\Reports\\daily.csv");
 ~~~
 
-Hãy truyền mỗi argument thành một phần tử:
+Pass each argument as a separate element:
 
 ~~~java
 new ProcessBuilder(
@@ -226,11 +226,11 @@ new ProcessBuilder(
         output.toString());
 ~~~
 
-Đường dẫn có dấu cách vẫn là một argument. ProcessBuilder không cần bạn tự thêm dấu nháy vào chuỗi đường dẫn. Việc thêm dấu nháy vào phần tử có thể khiến dấu nháy trở thành ký tự thực trong giá trị nhận được.
+A path containing spaces is still a single argument. ProcessBuilder does not require you to manually add quotes around path strings. Adding quotes into an argument element can cause the quote characters themselves to become part of the received value.
 
-### 4.2. Không phụ thuộc PATH ngoài ý muốn
+### 4.2. Avoid Unintended PATH Dependencies
 
-Test nên xác định executable Java đang dùng và artifact cần kiểm thử. Có thể lấy Java home từ system property:
+Tests should explicitly resolve the Java executable and artifact under test. You can obtain Java home from the system property:
 
 ~~~java
 Path javaExecutable = Path.of(
@@ -239,20 +239,20 @@ Path javaExecutable = Path.of(
         isWindows() ? "java.exe" : "java");
 ~~~
 
-Helper isWindows() phải dựa trên os.name hoặc một abstraction của test harness. Nếu đang kiểm tra chính launcher .cmd hoặc shell script, test phải gọi launcher đó thay vì bỏ qua wrapper và chạy JAR trực tiếp.
+The isWindows() helper should inspect os.name or use a test harness abstraction. When testing the actual .cmd launcher or shell script, invoke that launcher directly instead of bypassing the wrapper to run the JAR.
 
-## 5. Chạy script thực tế thay vì chỉ gọi JAR
+## 5. Run Real Scripts Instead of Calling Only the JAR
 
-Nếu người dùng vận hành qua bin/support-cli, support-cli.cmd hoặc support-cli.ps1, contract test nên gọi đúng file đó. Nếu chỉ gọi java -jar, test không xác minh được:
+If operators run the tool via `bin/support-cli`, `support-cli.cmd`, or `support-cli.ps1`, contract tests should invoke that exact file. Calling only `java -jar` fails to verify:
 
-- Script tìm JAR tương đối với vị trí nào.
-- Arguments có được chuyển tiếp đầy đủ không.
-- Working directory có bị thay đổi không.
-- Environment variables có được giữ không.
-- Exit code của Java có được truyền lại không.
-- Script có hoạt động khi đường dẫn chứa khoảng trắng không.
+- How the script locates the JAR relative to itself.
+- Whether arguments are forwarded intact.
+- Whether the working directory is altered.
+- Whether environment variables are preserved.
+- Whether Java's exit code is propagated.
+- Whether the script works when paths contain spaces.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder(
@@ -265,9 +265,9 @@ ProcessBuilder builder = new ProcessBuilder(
         output.toString());
 ~~~
 
-Script cần executable bit trong checkout hoặc artifact. Nếu test thất bại vì permission, kiểm tra mode 100755 trong Git và cách đóng gói launcher.
+Scripts need the executable bit set in checkout or packaged artifacts. If tests fail due to permissions, check Git mode 100755 and how the launcher is packaged.
 
-Ví dụ trên Windows CMD:
+Example on Windows CMD:
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder(
@@ -278,7 +278,7 @@ ProcessBuilder builder = new ProcessBuilder(
         "status");
 ~~~
 
-Với PowerShell script:
+For a PowerShell script:
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder(
@@ -291,13 +291,13 @@ ProcessBuilder builder = new ProcessBuilder(
         "status");
 ~~~
 
-Ví dụ PowerShell trên chỉ minh họa cách gọi trong môi trường CI đã được cấu hình policy phù hợp. Không yêu cầu người dùng production tắt Execution Policy. Trong pipeline thực tế, ưu tiên ký script hoặc dùng chính sách được tổ chức cho phép.
+The PowerShell example above only illustrates invocation in a CI environment already configured with an appropriate policy. Do not tell production users to disable Execution Policy. In real pipelines, prefer signed scripts or policies approved by the organization.
 
-Không gọi một shell wrapper bằng sh -c hoặc cmd /c nếu không cần shell expansion. Gọi executable trực tiếp giúp giảm lớp quoting và tránh một số lỗi injection.
+Do not invoke a shell wrapper via `sh -c` or `cmd /c` unless shell expansion is actually needed. Invoking executables directly reduces quoting layers and avoids injection pitfalls.
 
-## 6. Kiểm tra exit code
+## 6. Verify Exit Codes
 
-Exit code là tín hiệu quan trọng nhất cho scheduler và pipeline. Script thường dựa vào exit code để quyết định bước tiếp theo:
+Exit codes are the primary signal for schedulers and pipelines. Scripts routinely branch on exit codes to decide the next step:
 
 ~~~bash
 if ./bin/support-cli backend status; then
@@ -308,9 +308,9 @@ else
 fi
 ~~~
 
-Test phải xác minh exit code đúng với hợp đồng. Không chỉ kiểm tra output có chữ success.
+Tests must verify exit codes match the contract. Do not merely check whether output contains the word success.
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 @Test
@@ -322,7 +322,7 @@ void successfulHealthCheckReturnsZero() throws Exception {
 }
 ~~~
 
-Với lỗi:
+On errors:
 
 ~~~java
 @Test
@@ -335,50 +335,50 @@ void invalidOptionReturnsNonZero() throws Exception {
 }
 ~~~
 
-Chỉ cố định mã exit cụ thể khi đó là một phần hợp đồng được công bố. Nếu hợp đồng chỉ nói thành công là 0 và thất bại là khác 0, test không nên ràng buộc mọi lỗi phải dùng cùng một số.
+Only pin specific non-zero exit codes when they are part of the published contract. If the contract only promises 0 for success and non-zero for failure, tests should not over-constrain all errors to one exact integer.
 
-### 6.1. Đảm bảo launcher truyền lại exit code
+### 6.1. Ensure the Launcher Propagates the Exit Code
 
-Một wrapper có thể vô tình che exit code:
+A wrapper can accidentally mask the exit code:
 
 ~~~bash
-# Không nên: lệnh echo trở thành lệnh cuối và làm thay đổi trạng thái trả về.
+# Avoid: echo becomes the last command and alters the exit status.
 java -jar "$APP_JAR" "$@"
 echo "Finished"
 ~~~
 
-Có thể dùng exec:
+You can use exec:
 
 ~~~bash
 exec java -jar "$APP_JAR" "$@"
 ~~~
 
-Với CMD:
+With CMD:
 
 ~~~bat
 java -jar "%APP_JAR%" %*
 exit /b %ERRORLEVEL%
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 & java -jar $jarPath @args
 exit $LASTEXITCODE
 ~~~
 
-Contract test qua launcher sẽ phát hiện wrapper trả mã thành công dù Java process đã thất bại.
+Contract tests running through the launcher will catch wrappers returning success even when the Java process failed.
 
-## 7. Kiểm tra stdout và stderr độc lập
+## 7. Verify stdout and stderr Independently
 
-stdout thường dành cho kết quả mà script có thể sử dụng. stderr dành cho diagnostic, cảnh báo hoặc thông báo lỗi. Khi test gộp hai stream, khó xác định ứng dụng có làm bẩn dữ liệu đầu ra hay không.
+stdout is typically reserved for results that scripts can consume. stderr is for diagnostics, warnings, or error messages. Merging both streams in tests makes it hard to detect whether the application is polluting its output stream.
 
-Ví dụ command xuất CSV có thể cam kết:
+For example, a CSV export command might commit to:
 
-- File CSV được ghi vào đường dẫn đã chỉ định.
-- stdout chỉ chứa thông báo hoàn tất.
-- stderr rỗng khi thành công.
-- Lỗi validation được ghi ra stderr.
+- Writing the CSV file to the specified path.
+- stdout containing only the completion message.
+- stderr being empty on success.
+- Writing validation errors to stderr.
 
 Test:
 
@@ -396,19 +396,19 @@ void successfulExportKeepsStreamsSeparate() throws Exception {
 }
 ~~~
 
-Không nên assert toàn bộ banner hoặc màu ANSI nếu chúng không thuộc hợp đồng. Nếu ứng dụng hỗ trợ terminal màu, test có thể tắt màu bằng cấu hình test hoặc biến môi trường được tài liệu hóa.
+Avoid asserting entire banners or ANSI colors unless they are part of the contract. If the application supports color terminals, tests can disable color using documented test configs or environment variables.
 
-Nếu script dùng stdout làm dữ liệu máy đọc được, ví dụ JSON hoặc CSV, không ghi banner, progress bar hoặc log vào cùng stream. Test cần kiểm tra output có parse được bằng parser tương ứng.
+If scripts treat stdout as machine-readable data such as JSON or CSV, never write banners, progress bars, or logs to the same stream. Tests should verify the output parses cleanly with the corresponding parser.
 
-## 8. Kiểm tra arguments, quoting và đường dẫn
+## 8. Test Arguments, Quoting, and Paths
 
-Các script thực tế thường có đường dẫn chứa khoảng trắng, ký tự Unicode hoặc được tạo từ biến môi trường. Contract suite cần có ít nhất một ca dùng thư mục tạm có tên không đơn giản.
+Real-world scripts frequently involve paths containing spaces, Unicode characters, or values expanded from environment variables. The contract suite should include at least one case using a non-trivial temporary directory name.
 
-Ví dụ:
+Example:
 
 ~~~java
 Path testRoot = Files.createTempDirectory("cli contract ");
-Path outputFile = testRoot.resolve("Báo cáo tháng 11.csv");
+Path outputFile = testRoot.resolve("November report — résumé.csv");
 
 CliResult result = runCli(
         "report", "export",
@@ -419,24 +419,24 @@ assertThat(result.exitCode()).isZero();
 assertThat(outputFile).exists();
 ~~~
 
-Test xác nhận launcher giữ nguyên một argument đường dẫn. Nếu wrapper tự ghép command line hoặc không quote đúng, output có thể bị tạo ở vị trí sai hoặc command báo thiếu option.
+The test verifies that the launcher preserves a single path argument intact. If a wrapper concatenates command lines manually or quotes improperly, output can end up in the wrong place or commands may report missing options.
 
-Các ca nên có:
+Cases to include:
 
-- Đường dẫn tuyệt đối.
-- Đường dẫn tương đối theo working directory.
-- Đường dẫn có dấu cách.
-- Đường dẫn có ký tự Unicode.
-- Đường dẫn không tồn tại hoặc thư mục cha không có quyền ghi.
-- Giá trị option bắt đầu bằng dấu gạch ngang nếu cú pháp cho phép.
+- Absolute paths.
+- Relative paths resolved against working directory.
+- Paths with spaces.
+- Paths with Unicode characters.
+- Non-existent paths or unwritable parent directories.
+- Option values starting with a dash if syntax permits.
 
-Không giả định mọi filesystem phân biệt chữ hoa/chữ thường như nhau. Tên file cần kiểm thử theo nền tảng hỗ trợ và hợp đồng sản phẩm.
+Do not assume every filesystem handles case sensitivity identically. Test filenames according to supported platforms and the product contract.
 
-## 9. Kiểm tra side effect trên filesystem
+## 9. Verify Filesystem Side Effects
 
-Exit code 0 không chứng minh command tạo đúng file. Khi command tạo hoặc cập nhật tài nguyên, test cần xác minh side effect có thể quan sát được.
+Exit code 0 does not prove a command created the right file. When a command creates or updates resources, tests must verify observable side effects.
 
-Ví dụ kiểm tra CSV:
+Example checking CSV:
 
 ~~~java
 assertThat(outputFile).exists();
@@ -449,20 +449,20 @@ List<String> lines = Files.readAllLines(
 assertThat(lines.get(0)).isEqualTo("id,name,status");
 ~~~
 
-Kiểm tra thêm:
+Additional checks:
 
-- Encoding đúng như hợp đồng.
-- Header và cột đúng thứ tự.
-- Số lượng record đúng.
-- Không tạo file phụ ngoài thư mục được phép.
-- File tạm được dọn khi command thất bại.
-- Lần chạy thứ hai có hành vi được định nghĩa: ghi đè, từ chối hoặc tạo file mới.
+- Encoding matches the contract.
+- Headers and columns are in the right order.
+- Record count is accurate.
+- No stray auxiliary files are created outside permitted directories.
+- Temporary files are cleaned up when commands fail.
+- Second invocation follows defined behavior: overwrite, reject, or create a new file.
 
-Nếu command thay đổi trạng thái backend, dùng test database hoặc stub server trong môi trường cô lập và kiểm tra trạng thái sau process. Không gọi endpoint production trong contract suite.
+If a command mutates backend state, use a test database or stub server in an isolated environment and assert post-process state. Never hit production endpoints from a contract suite.
 
-## 10. Kiểm tra environment, profile và working directory
+## 10. Test Environment, Profiles, and Working Directory
 
-Một script có thể dựa vào environment variable để chọn profile hoặc endpoint. Test nên tạo environment map riêng cho process con:
+A script may rely on environment variables to choose a profile or endpoint. Tests should build a dedicated environment map for the child process:
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder(command);
@@ -471,57 +471,57 @@ builder.environment().put("SUPPORT_BACKEND_BASEURL", "http://127.0.0.1:18081");
 builder.directory(testWorkingDirectory.toFile());
 ~~~
 
-Không thay đổi environment toàn cục của test JVM nếu chỉ một process cần giá trị riêng. Mỗi test nên tự thiết lập environment và working directory để không ảnh hưởng test khác.
+Do not mutate the global environment of the test JVM when only one process needs custom values. Each test should configure its own environment and working directory to stay isolated from other tests.
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-- Không đặt profile và dùng default profile đã công bố.
-- Đặt profile test.
-- Đặt biến môi trường ghi đè cấu hình file.
-- Biến môi trường bị thiếu.
-- Working directory khác thư mục chứa launcher.
-- Config file ngoài tồn tại hoặc bị thiếu theo chính sách.
+- No profile set, falling back to the documented default profile.
+- Test profile explicitly set.
+- Environment variables overriding file configuration.
+- Missing environment variable.
+- Working directory differing from the launcher's directory.
+- External config file present or missing per policy.
 
-Không đưa secret thật vào environment của CI. Dùng token giả hoặc secret tạm do test tạo và hủy sau khi chạy.
+Never put real secrets in CI environments. Use dummy tokens or temporary secrets generated by the test and destroyed afterward.
 
-## 11. Timeout và dọn process
+## 11. Timeouts and Process Cleanup
 
-Process test phải có timeout hữu hạn. Nếu command treo do chờ input, deadlock hoặc dependency không phản hồi, test suite không được chờ vô hạn.
+Process tests must enforce finite timeouts. If a command hangs waiting for input, hitting a deadlock, or waiting on an unresponsive dependency, the test suite must not hang indefinitely.
 
-Khi timeout:
+On timeout:
 
-1. Ghi nhận test đã timeout.
-2. Gửi terminate signal hoặc destroy process.
-3. Chờ một khoảng ngắn để process thoát.
-4. Nếu vẫn chạy, buộc kết thúc process.
-5. Thu thập stdout/stderr đã ghi được.
-6. Báo command line và working directory đã dùng.
+1. Record that the test timed out.
+2. Send a terminate signal or destroy the process.
+3. Wait briefly for the process to exit.
+4. If still running, forcibly terminate the process.
+5. Collect any stdout/stderr written so far.
+6. Report the exact command line and working directory used.
 
-Nếu ứng dụng tạo process con, chỉ dừng process cha có thể để lại process mồ côi. Trên Java có thể duyệt ProcessHandle.descendants() và dừng các process con trong fixture test nếu kiến trúc runner yêu cầu.
+If the application spawns child processes, killing only the parent process can leave orphan processes behind. In Java, iterate `ProcessHandle.descendants()` and terminate child processes in the test fixture if the runner architecture requires it.
 
-Không dùng timeout quá dài để che lỗi treo. Chọn timeout phù hợp với tác vụ trong môi trường CI và đặt timeout ở cả tầng test framework lẫn process.
+Do not use overly long timeouts that mask hangs. Choose timeouts suited to the task in CI and enforce timeouts at both the test framework and process layers.
 
-## 12. Xử lý output lớn và deadlock pipe
+## 12. Handling Large Output and Pipe Deadlocks
 
-Mỗi process có buffer hữu hạn cho stdout và stderr. Nếu test không đọc stream trong khi process ghi nhiều dữ liệu, buffer có thể đầy. Process bị chặn khi ghi và test lại đang chờ process kết thúc: đây là deadlock.
+Every process has bounded buffers for stdout and stderr. If a test does not drain streams while a process writes large output, buffers can fill up. The process blocks on write while the test blocks waiting for exit: a deadlock.
 
-Không dùng cách:
+Avoid this pattern:
 
 ~~~java
 process.waitFor();
 String stdout = new String(process.getInputStream().readAllBytes());
 ~~~
 
-cho một command có thể ghi nhiều output.
+for any command that may produce substantial output.
 
-Các lựa chọn:
+Options:
 
-- Đọc stdout và stderr đồng thời bằng hai task riêng.
-- Redirect từng stream vào file tạm riêng rồi đọc sau.
-- Dùng redirectErrorStream(true) nếu hợp đồng không cần phân biệt hai stream.
-- Giới hạn output trong test fixture nếu chỉ kiểm tra command nhỏ.
+- Drain stdout and stderr concurrently on two separate tasks.
+- Redirect each stream to its own temp file and read afterward.
+- Use `redirectErrorStream(true)` if the contract does not distinguish the two streams.
+- Keep output small in test fixtures when testing simple commands.
 
-Ví dụ redirect:
+Redirection example:
 
 ~~~java
 Path stdoutFile = tempDirectory.resolve("stdout.log");
@@ -534,31 +534,31 @@ builder.redirectError(stderrFile.toFile());
 Process process = builder.start();
 ~~~
 
-Sau khi process kết thúc, đọc hai file bằng UTF-8 theo hợp đồng output. Với test cần xác minh stdout/stderr không bị trộn, luôn redirect riêng.
+After the process exits, read both files using UTF-8 per the output contract. For tests verifying stdout and stderr do not mix, always redirect them separately.
 
-## 13. Kiểm thử interactive script
+## 13. Testing Interactive Scripts
 
-Một số script mở shell tương tác, gửi nhiều command hoặc trả lời prompt. Đây là dạng test phức tạp hơn process test một lần gọi.
+Some scripts open an interactive shell, send multiple commands, or answer prompts. This is more complex than single-invocation process tests.
 
-Trước khi viết test, xác định liệu hợp đồng có thật sự yêu cầu interactive session hay không. Nếu script chỉ gọi command một lần, ưu tiên non-interactive invocation để giảm tính không xác định.
+Before writing such a test, verify whether the contract genuinely requires an interactive session. If scripts only invoke one command per execution, prefer non-interactive invocation to reduce nondeterminism.
 
-Với interactive script:
+For interactive scripts:
 
-- Cấp input qua stdin hoặc test harness phù hợp.
-- Không dùng sleep cố định để đoán prompt đã xuất hiện.
-- Đợi prompt hoặc marker output bằng điều kiện có timeout.
-- Gửi input theo đúng thứ tự.
-- Kiểm tra trạng thái cuối cùng và exit code.
-- Đóng stdin để ứng dụng biết không còn input.
-- Đảm bảo terminal mode không bị kẹt sau test.
+- Feed input via stdin or an appropriate test harness.
+- Do not use fixed sleeps to guess when a prompt appeared.
+- Wait for prompts or output markers with timeout-bounded conditions.
+- Send inputs in the exact expected order.
+- Verify final state and exit code.
+- Close stdin so the application knows no more input will arrive.
+- Ensure terminal modes are not left corrupted after the test.
 
-Không giả định ProcessBuilder tự cung cấp pseudo-terminal. Một số hành vi như password echo suppression, line editing hoặc JLine terminal detection có thể khác khi stdin/stdout là pipe thay vì TTY. Nếu cần xác minh trải nghiệm terminal thật, dùng môi trường pseudo-terminal phù hợp cho nền tảng CI hoặc kiểm tra thủ công trong release qualification.
+Do not assume ProcessBuilder provides a pseudo-terminal automatically. Behaviors such as password echo suppression, line editing, or JLine terminal detection can differ when stdin/stdout are pipes instead of a TTY. If you must verify real terminal UX, use a pseudo-terminal environment suited to your CI platform or perform manual checks during release qualification.
 
-Spring Shell có test API ở cấp ứng dụng để kiểm tra interactive session và input. Dùng các test này để xác minh prompt, completion và xử lý input bên trong shell; vẫn cần ít nhất một process contract test để xác minh launcher mà script thực tế gọi.
+Spring Shell includes application-level test APIs for testing interactive sessions and inputs. Use those tests to verify prompts, completion, and input handling inside the shell; still keep at least one process contract test verifying the real launcher scripts invoke.
 
-## 14. Tạo contract suite với JUnit
+## 14. Building a Contract Suite with JUnit
 
-Một cách tổ chức đơn giản là tạo lớp test chuyên biệt:
+A straightforward organization is creating a dedicated test class:
 
 ~~~java
 @Tag("cli-contract")
@@ -599,21 +599,21 @@ class SupportCliContractTests {
 }
 ~~~
 
-Các method runCli() và tempDirectory là fixture của test suite, không phải API của Spring Shell. Có thể dùng JUnit @TempDir để tạo thư mục riêng cho từng test và xóa tự động sau khi test kết thúc.
+Methods like `runCli()` and `tempDirectory` are test suite fixtures, not Spring Shell APIs. You can use JUnit `@TempDir` to create isolated directories per test that are automatically cleaned up afterward.
 
-Tách tag giúp chạy riêng:
+Tagging lets you run the suite separately:
 
 ~~~bash
 ./mvnw -Dgroups=cli-contract verify
 ~~~
 
-hoặc cấu hình task/tag tương ứng với build tool của dự án. Không giả định tên profile Maven/Gradle có sẵn; hãy khai báo test task/tag trong build configuration của repository.
+or configure the corresponding task/tag in your project's build tool. Do not assume Maven/Gradle profile names exist by default; declare the test task/tag explicitly in your repository's build configuration.
 
-## 15. Dùng Spring Shell test API ở tầng command
+## 15. Using Spring Shell Test APIs at the Command Layer
 
-Spring Shell 4.x có @ShellTest, ShellTestClient và ShellAssertions để kiểm tra command mà không phải khởi chạy executable ngoài cho mọi test.
+Spring Shell 4.x provides `@ShellTest`, `ShellTestClient`, and `ShellAssertions` to test commands without launching an external executable for every case.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellTest
@@ -632,44 +632,44 @@ class ReportCommandTests {
 }
 ~~~
 
-Test này kiểm tra command ở trong Spring Shell context. Nó không xác minh wrapper .sh, .cmd hoặc .ps1, không kiểm tra cách wrapper truyền exit code và không chứng minh artifact đã được đóng gói đúng.
+This test verifies commands inside the Spring Shell context. It does not verify `.sh`, `.cmd`, or `.ps1` wrappers, does not verify exit-code propagation in wrappers, and does not prove the artifact was packaged properly.
 
-Kết hợp hai tầng:
+Combine both layers:
 
-1. Shell test cho command registration, parsing và output nội bộ.
-2. Contract test cho launcher, process arguments, environment, exit status và side effect.
+1. Shell tests for command registration, parsing, and internal output.
+2. Contract tests for launchers, process arguments, environment, exit status, and side effects.
 
-Không dùng process test để thay thế toàn bộ test của ShellTestClient, vì mỗi process test cần khởi động JVM và Spring context mới.
+Do not use process tests to replace all `ShellTestClient` tests, since each process test launches a new JVM and Spring context.
 
-## 16. Kiểm tra tương thích khi nâng cấp Spring Shell
+## 16. Verifying Compatibility When Upgrading Spring Shell
 
-Khi nâng cấp Spring Shell, các thay đổi có thể ảnh hưởng đến hợp đồng script:
+When upgrading Spring Shell, changes that can impact script contracts include:
 
-- Tên command hoặc alias.
-- Cách parse option và argument.
-- Giá trị mặc định.
-- Cách báo lỗi khi thiếu option.
-- Runner interactive/non-interactive.
-- Cách hiển thị help.
-- Exit code khi command thất bại.
-- Output hoặc diagnostic.
-- Cách ứng dụng nhận environment/profile.
+- Command names or aliases.
+- Option and argument parsing.
+- Default values.
+- Error reporting when options are missing.
+- Interactive/non-interactive runners.
+- Help display formatting.
+- Exit codes on command failure.
+- Output or diagnostic formatting.
+- How the application reads environment/profiles.
 
-Trước khi nâng cấp, chạy contract suite trên phiên bản hiện tại và lưu kết quả baseline. Sau khi nâng cấp, chạy lại cùng các script và fixture.
+Before upgrading, run the contract suite on the current version and save baseline results. After upgrading, run the exact same scripts and fixtures.
 
-Không cập nhật snapshot chỉ để làm test xanh. Khi có khác biệt:
+Do not update snapshots just to turn tests green. When a difference appears:
 
-1. Xác định khác biệt có chủ đích hay ngoài ý muốn.
-2. Kiểm tra script thực tế có phụ thuộc vào hành vi cũ không.
-3. Nếu thay đổi hợp đồng, cập nhật tài liệu và migration note.
-4. Nếu thay đổi không được mong đợi, sửa implementation hoặc launcher.
-5. Giữ lại test để ngăn regression.
+1. Determine whether the difference is intentional or unintended.
+2. Check whether real-world scripts depend on the old behavior.
+3. If changing the contract, update documentation and migration notes.
+4. If the change is unintended, fix the implementation or launcher.
+5. Keep the test to prevent regressions.
 
-### 16.1. So sánh output có chọn lọc
+### 16.1. Selective Output Comparison
 
-Output có thể chứa timestamp, thời gian thực thi hoặc đường dẫn tạm. Không snapshot toàn bộ output nếu những phần đó không ổn định.
+Output may include timestamps, execution durations, or temporary paths. Do not snapshot entire outputs if those parts are unstable.
 
-Có thể kiểm tra marker và cấu trúc:
+Assert stable markers and structures instead:
 
 ~~~java
 assertThat(result.stdout())
@@ -677,67 +677,67 @@ assertThat(result.stdout())
         .contains("records:");
 ~~~
 
-Với JSON, parse và so sánh field thay vì so sánh chuỗi thô. Với CSV, parse header và record thay vì chỉ kiểm tra file có tồn tại.
+For JSON, parse and compare fields rather than comparing raw strings. For CSV, parse headers and records rather than only checking file existence.
 
-Nếu output chính là giao diện máy đọc được, ví dụ JSON/CSV trên stdout, khi đó có thể so sánh cấu trúc hoặc canonicalized representation theo schema đã công bố.
+If the main output is a machine-readable interface such as JSON/CSV on stdout, compare parsed structures or canonicalized representations against the published schema.
 
-## 17. Ma trận kiểm thử đa nền tảng
+## 17. Cross-Platform Test Matrix
 
-Nếu Spring Shell CLI tuyên bố hỗ trợ Windows, Linux và macOS, cần chạy launcher tương ứng trên từng hệ điều hành.
+If a Spring Shell CLI claims support for Windows, Linux, and macOS, run the corresponding launcher on each operating system.
 
-| Hạng mục | Windows | Linux | macOS |
+| Item | Windows | Linux | macOS |
 |---|---|---|---|
-| Launcher | .cmd hoặc .ps1 | .sh | .sh |
-| Shell invocation | cmd.exe/PowerShell | Bash/POSIX shell | Bash/zsh |
-| Argument có dấu cách | Kiểm tra quoting Windows | Kiểm tra "$@" | Kiểm tra "$@" |
-| Exit code | %ERRORLEVEL%/$LASTEXITCODE | $? | $? |
-| Working directory | Drive/path Windows | Path POSIX | Path POSIX |
-| Line ending | CRLF cho batch | LF cho shell | LF cho shell |
-| Permission | Execution policy/file type | Git mode/chmod | Git mode/chmod |
-| Encoding | Console và file output | UTF-8 | UTF-8 |
-| Unicode path | Tên thư mục có dấu | Tên thư mục có dấu | Tên thư mục có dấu |
+| Launcher | `.cmd` or `.ps1` | `.sh` | `.sh` |
+| Shell invocation | `cmd.exe`/PowerShell | Bash/POSIX shell | Bash/zsh |
+| Arguments with spaces | Test Windows quoting | Test `"$@"` | Test `"$@"` |
+| Exit code | `%ERRORLEVEL%`/`$LASTEXITCODE` | `$?` | `$?` |
+| Working directory | Windows drive/path | POSIX path | POSIX path |
+| Line endings | CRLF for batch | LF for shell | LF for shell |
+| Permissions | Execution policy/file type | Git mode/chmod | Git mode/chmod |
+| Encoding | Console and file output | UTF-8 | UTF-8 |
+| Unicode paths | Accented directory names | Accented directory names | Accented directory names |
 
-CI nên dùng runner native cho mỗi OS. Test Windows chạy trên Bash giả lập không thay thế được test launcher CMD/PowerShell; tương tự, test Linux không chứng minh shell script tương thích macOS.
+CI should use native runners for each OS. Windows tests run in emulated Bash do not replace CMD/PowerShell launcher tests; likewise, Linux tests do not prove shell scripts are macOS-compatible.
 
-Nếu một nền tảng không nằm trong phạm vi hỗ trợ, ghi rõ trong tài liệu phát hành thay vì để người dùng tự suy đoán.
+If a platform is outside the support scope, state that explicitly in release docs instead of letting users guess.
 
-## 18. Tránh các test không xác định
+## 18. Avoiding Nondeterministic Tests
 
-Contract test thường thất bại ngẫu nhiên nếu phụ thuộc môi trường ngoài hoặc dữ liệu thay đổi.
+Contract tests often fail intermittently when they depend on external environments or mutable data.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng fixture dữ liệu cố định.
-- Dùng thư mục tạm riêng cho mỗi test.
-- Không gọi API production.
-- Không phụ thuộc thứ tự test.
-- Không dùng port cố định nếu có thể cấp port động.
-- Không dựa vào đồng hồ hệ thống hoặc timestamp chính xác.
-- Đặt timeout hữu hạn.
-- Thu thập output và diagnostic khi lỗi.
-- Dọn process con, file tạm và server giả sau test.
-- Kiểm soát locale, timezone và profile.
+- Use fixed data fixtures.
+- Use a separate temp directory per test.
+- Never call production APIs.
+- Do not depend on test execution order.
+- Avoid fixed ports when dynamic ports can be allocated.
+- Do not depend on system clocks or exact timestamps.
+- Enforce finite timeouts.
+- Capture output and diagnostics on failure.
+- Clean up child processes, temp files, and mock servers after tests.
+- Control locale, timezone, and profile explicitly.
 
-Nếu command gọi backend, dùng test server hoặc container được quản lý trong CI. Chỉ dùng mock HTTP ở tầng phù hợp; contract test process nên vẫn đi qua HTTP thật trong môi trường cô lập nếu HTTP là một phần hành vi mà script phụ thuộc.
+If a command calls a backend, use a test server or managed container in CI. Only mock HTTP at the right layer; process contract tests should still go through real HTTP in an isolated environment when HTTP is part of script-observed behavior.
 
-Không retry test thất bại một cách mặc định để che flaky behavior. Retry có thể hữu ích cho một số dependency bên ngoài, nhưng cần ghi nhận lần thất bại đầu tiên và nguyên nhân.
+Do not enable blanket retries on failing tests to mask flaky behavior. Retries may help for certain external dependencies, yet the initial failure and root cause must still be recorded.
 
-## 19. Báo lỗi contract test có thể hành động
+## 19. Actionable Contract Test Failure Reports
 
-Khi test thất bại, cần cung cấp đủ thông tin để tái hiện:
+When a test fails, provide enough information to reproduce it:
 
-- Command executable và arguments.
+- Command executable and arguments.
 - Working directory.
-- Environment variables đã đặt, ngoại trừ secret.
-- Exit code hoặc trạng thái timeout.
-- stdout và stderr.
-- Đường dẫn file dự kiến.
-- Trạng thái file thực tế.
-- OS, JDK và phiên bản Spring Shell đang được kiểm thử.
+- Configured environment variables, excluding secrets.
+- Exit code or timeout state.
+- stdout and stderr.
+- Expected file path.
+- Actual file state.
+- OS, JDK, and Spring Shell version under test.
 
-Không in toàn bộ environment vì có thể chứa credential. Dùng allowlist tên biến được phép hiển thị và thay secret bằng <redacted>.
+Never dump the entire environment because it may contain credentials. Use an allowlist of safe variable names and replace secrets with `<redacted>`.
 
-Ví dụ thông báo lỗi:
+Example failure report:
 
 ~~~text
 CLI contract failed: report export
@@ -756,93 +756,93 @@ Expected file:
 /tmp/cli-contract-381/report output.csv
 ~~~
 
-Thông tin này giúp phân biệt lỗi parser, lỗi permission, lỗi launcher và lỗi service.
+This detail distinguishes parser errors, permission errors, launcher bugs, and service failures.
 
-## 20. Một quy trình contract test hoàn chỉnh
+## 20. A Complete Contract Test Flow
 
-Một test cho script xuất báo cáo có thể đi theo trình tự:
+A test for a report export script can follow this sequence:
 
 ~~~mermaid
 flowchart TD
-    A[Chuẩn bị artifact và script] --> B[Tạo temp directory]
-    B --> C[Thiết lập environment và working directory]
-    C --> D[Khởi chạy launcher thật]
-    D --> E{Process kết thúc trước timeout?}
-    E -- Không --> F[Terminate process và thu diagnostics]
-    E -- Có --> G[Đọc exit code, stdout, stderr]
-    G --> H{Exit code đúng?}
-    H -- Không --> I[Test thất bại với process details]
-    H -- Có --> J[Kiểm tra file và nội dung]
-    J --> K{Side effect đúng?}
-    K -- Không --> I
-    K -- Có --> L[Contract test PASS]
+    A[Prepare artifact and script] --> B[Create temp directory]
+    B --> C[Set environment and working directory]
+    C --> D[Launch real launcher]
+    D --> E{Process exits before timeout?}
+    E -- No --> F[Terminate process and collect diagnostics]
+    E -- Yes --> G[Read exit code, stdout, stderr]
+    G --> H{Exit code valid?}
+    H -- No --> I[Fail test with process details]
+    H -- Yes --> J[Verify file and content]
+    J --> K{Side effects valid?}
+    K -- No --> I
+    K -- Yes --> L[Contract test PASS]
 ~~~
 
-Thứ tự này giúp test kiểm tra cả kết quả process lẫn side effect. Không dừng ở exit code 0 nếu hợp đồng còn cam kết file hoặc trạng thái dữ liệu.
+This sequence ensures tests verify both process results and side effects. Do not stop at exit code 0 when the contract also commits to files or data state.
 
-## 21. Checklist trước khi merge hoặc phát hành
+## 21. Pre-Merge or Pre-Release Checklist
 
-- [ ] Đã liệt kê script và command line được sử dụng thực tế.
-- [ ] Đã xác định phần nào là hợp đồng công khai.
-- [ ] Có unit test cho logic nghiệp vụ.
-- [ ] Có Spring Shell test cho command registration và parsing.
-- [ ] Contract test chạy launcher hoặc script thật.
-- [ ] Arguments được truyền thành từng phần tử riêng.
-- [ ] Exit code thành công và thất bại được xác minh.
-- [ ] stdout và stderr được kiểm tra riêng.
-- [ ] Có timeout hữu hạn và cleanup process.
-- [ ] Output file được kiểm tra cả vị trí, encoding và schema.
-- [ ] Có test path chứa dấu cách và Unicode.
-- [ ] Có test working directory và environment/profile.
-- [ ] Không sử dụng secret hoặc dữ liệu production.
-- [ ] Có kiểm thử cho script interactive nếu đó là hợp đồng được hỗ trợ.
-- [ ] Artifact được chạy sau khi đóng gói/giải nén.
-- [ ] CI chạy trên mọi hệ điều hành được công bố hỗ trợ.
-- [ ] Output động được so sánh có chọn lọc.
-- [ ] Diagnostics không làm lộ environment secret.
-- [ ] Khác biệt sau nâng cấp được đánh giá trước khi cập nhật baseline.
+- [ ] Listed real-world scripts and command lines in use.
+- [ ] Identified what constitutes the public contract.
+- [ ] Have unit tests for business logic.
+- [ ] Have Spring Shell tests for command registration and parsing.
+- [ ] Contract tests run the real launcher or script.
+- [ ] Arguments are passed as separate elements.
+- [ ] Success and failure exit codes are verified.
+- [ ] stdout and stderr are verified independently.
+- [ ] Finite timeouts and process cleanup are enforced.
+- [ ] Output files are verified for location, encoding, and schema.
+- [ ] Paths containing spaces and Unicode are tested.
+- [ ] Working directory and environment/profile handling are tested.
+- [ ] No secrets or production data are used.
+- [ ] Interactive scripts are tested if included in the supported contract.
+- [ ] Packaged/extracted artifacts are executed directly.
+- [ ] CI runs on all officially supported operating systems.
+- [ ] Dynamic outputs are compared selectively.
+- [ ] Diagnostics do not expose environment secrets.
+- [ ] Post-upgrade differences are evaluated before updating baselines.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-**Câu 1.** Vì sao gọi trực tiếp method command không đủ để kiểm tra hợp đồng của script?
+**Question 1.** Why is calling a command method directly insufficient for testing a script's contract?
 
-**Gợi ý trả lời:** Nó bỏ qua launcher, process arguments, working directory, environment, exit code và filesystem mà script thực sự tương tác.
+**Answer hint:** It bypasses the launcher, process arguments, working directory, environment, exit codes, and filesystem that scripts actually interact with.
 
-**Câu 2.** Khi nào nên gọi launcher thật thay vì gọi JAR bằng ProcessBuilder?
+**Question 2.** When should you invoke the real launcher instead of calling the JAR with ProcessBuilder?
 
-**Gợi ý trả lời:** Khi launcher là entrypoint được người dùng hoặc scheduler sử dụng và việc chuyển tiếp arguments, environment, working directory hoặc exit status là một phần hợp đồng.
+**Answer hint:** When the launcher is the entrypoint used by users or schedulers and forwarding arguments, environment, working directory, or exit status is part of the contract.
 
-**Câu 3.** Vì sao nên giữ stdout và stderr riêng?
+**Question 3.** Why should stdout and stderr be kept separate?
 
-**Gợi ý trả lời:** stdout có thể là dữ liệu cho script tiêu thụ; stderr dành cho diagnostic. Gộp chúng có thể làm bẩn output máy đọc được và che lỗi phân luồng.
+**Answer hint:** stdout may carry data consumed by scripts; stderr is for diagnostics. Merging them can corrupt machine-readable output and hide stream-routing bugs.
 
-**Câu 4.** Vì sao ProcessBuilder nên nhận một list arguments?
+**Question 4.** Why should ProcessBuilder accept a list of arguments?
 
-**Gợi ý trả lời:** Mỗi phần tử giữ nguyên ranh giới argument, tránh lỗi quoting và giảm nguy cơ injection khi đường dẫn hoặc giá trị chứa khoảng trắng.
+**Answer hint:** Each element preserves argument boundaries, avoiding quoting bugs and reducing injection risks when paths or values contain spaces.
 
-**Câu 5.** Exit code 0 có đủ chứng minh lệnh export thành công không?
+**Question 5.** Is exit code 0 enough to prove an export command succeeded?
 
-**Gợi ý trả lời:** Không nếu hợp đồng còn yêu cầu file phải được tạo, đúng vị trí, encoding và schema. Phải kiểm tra side effect.
+**Answer hint:** No, if the contract also requires creating a file at the right path with the right encoding and schema. Side effects must be verified.
 
-**Câu 6.** Vì sao test cần timeout và cleanup process?
+**Question 6.** Why do tests need timeouts and process cleanup?
 
-**Gợi ý trả lời:** Command có thể treo vì prompt, deadlock hoặc dependency. Timeout và cleanup ngăn test suite bị kẹt và để lại process mồ côi.
+**Answer hint:** Commands can hang due to prompts, deadlocks, or dependencies. Timeouts and cleanup prevent the test suite from hanging and leaving orphan processes.
 
-**Câu 7.** Contract test và Spring Shell test API khác nhau ở đâu?
+**Question 7.** How do contract tests differ from Spring Shell test APIs?
 
-**Gợi ý trả lời:** Spring Shell test API kiểm tra command trong context; contract test khởi chạy executable/launcher thật để kiểm tra ranh giới process và script.
+**Answer hint:** Spring Shell test APIs test commands inside the context; contract tests launch the real executable/launcher to test process and script boundaries.
 
-**Câu 8.** Vì sao phải chạy test trên từng OS được hỗ trợ?
+**Question 8.** Why must tests run on every supported OS?
 
-**Gợi ý trả lời:** Launcher, shell quoting, line ending, permission, path và console khác nhau giữa Windows, Linux và macOS.
+**Answer hint:** Launchers, shell quoting, line endings, permissions, paths, and consoles differ across Windows, Linux, and macOS.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử hợp đồng CLI xác nhận công cụ Spring Shell hoạt động đúng theo cách script và người dùng thực sự gọi nó. Hãy bắt đầu từ script sử dụng thực tế, xác định command line và các cam kết về exit code, output, environment, working directory cùng side effect. Dùng Spring Shell test cho command ở trong context và dùng process contract test để chạy launcher hoặc artifact thật.
+CLI contract testing confirms that a Spring Shell tool behaves properly when invoked the way scripts and users actually call it. Start from real-world scripts, identify command lines and commitments around exit codes, output, environment, working directory, and side effects. Use Spring Shell tests for commands in context and process contract tests to run the real launcher or artifact.
 
-Một contract suite đáng tin cậy phải truyền arguments đúng ranh giới, kiểm tra stdout/stderr riêng, có timeout, dọn process và xác minh file hoặc trạng thái được tạo. Chạy suite trên mọi hệ điều hành đã công bố hỗ trợ và so sánh hành vi trước/sau khi nâng cấp. Khi hợp đồng được kiểm tra tự động, thay đổi framework hoặc launcher sẽ dễ phát hiện regression trước khi script vận hành thật bị ảnh hưởng.
+A reliable contract suite preserves argument boundaries, verifies stdout/stderr separately, enforces timeouts, cleans up processes, and verifies created files or state. Run the suite on every declared supported OS and compare before/after behavior across upgrades. When contracts are verified automatically, framework or launcher changes catch regressions before real operational scripts are impacted.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html)
 - [Spring Shell 4.0.3 — ShellTestClient API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html)

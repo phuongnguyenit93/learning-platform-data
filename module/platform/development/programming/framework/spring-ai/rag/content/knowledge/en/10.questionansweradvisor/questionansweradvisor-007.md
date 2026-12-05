@@ -1,40 +1,40 @@
-# Phân biệt template của advisor với TemplateRenderer của ChatClient
+# Distinguishing Advisor Templates from ChatClient's TemplateRenderer
 
-## Vì sao cần phân biệt hai cơ chế template?
+## Why Distinguish Between the Two Template Mechanisms?
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), một câu hỏi thường đi qua nhiều bước trước khi đến mô hình ngôn ngữ. Ứng dụng có thể tạo nội dung system và user message, sau đó một advisor truy xuất tài liệu và ghép phần bằng chứng vào prompt. Cả hai bước đều có thể sử dụng template, nhưng chúng giải quyết hai việc khác nhau.
+In a Retrieval-Augmented Generation (RAG) application, a question typically passes through multiple steps before reaching the language model. The application may construct system and user message content, and then an advisor retrieves documents and merges the evidence into the prompt. Both steps can use templates, yet they solve two different problems.
 
-**Template của QuestionAnswerAdvisor** mô tả cách advisor kết hợp câu hỏi với các đoạn tài liệu đã truy xuất. Template này quyết định phần ngữ cảnh được đặt ở đâu, chỉ dẫn mô hình sử dụng bằng chứng ra sao và cách trình bày câu hỏi trong prompt tăng cường.
+**QuestionAnswerAdvisor's template** describes how the advisor combines the question with the retrieved document passages. This template determines where the context is placed, how the model is instructed to use evidence, and how the question is presented in the augmented prompt.
 
-**TemplateRenderer của ChatClient** là cơ chế kết xuất template cho các message mà ứng dụng xây dựng qua ChatClient. Nó thay các placeholder bằng tham số được truyền vào khi tạo system hoặc user message. Cơ chế này điều khiển cú pháp và cách thay biến trong template của ChatClient.
+**ChatClient's TemplateRenderer** is the rendering mechanism for messages built by the application through `ChatClient`. It replaces placeholders with parameters passed when constructing system or user messages. This mechanism governs placeholder syntax and variable substitution inside `ChatClient`'s templates.
 
-Hai cơ chế có thể cùng xuất hiện trong một request RAG, nhưng chúng thuộc hai lớp xử lý khác nhau. Thay TemplateRenderer của ChatClient không tự thay đổi template mà QuestionAnswerAdvisor dùng để ghép ngữ cảnh. Ngược lại, sửa template của advisor không thay đổi cách ChatClient render các message do ứng dụng tạo.
+Both mechanisms can appear together in a single RAG request, but they belong to two different processing layers. Changing `ChatClient`'s `TemplateRenderer` does not automatically alter the template `QuestionAnswerAdvisor` uses to merge context. Conversely, editing the advisor's template does not change how `ChatClient` renders application-constructed messages.
 
-Bài học thuộc module **SPRING_AI_RAG**, tập trung xây dựng ứng dụng RAG bằng Spring AI, từ nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh đến đánh giá câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí. Hiểu đúng hai cơ chế template giúp kiểm soát prompt và tránh lỗi placeholder khi tích hợp advisor.
+This lesson belongs to the **SPRING_AI_RAG** module, which focuses on building RAG applications with Spring AI—from document ingestion and chunking, embeddings, vector stores, retrieval, and context augmentation to answer evaluation, citations, data protection, pipeline observability, and cost optimization. Understanding both template mechanisms helps control prompts and prevent placeholder errors when integrating advisors.
 
-## QuestionAnswerAdvisor làm gì?
+## What Does QuestionAnswerAdvisor Do?
 
-`QuestionAnswerAdvisor` là advisor của Spring AI dùng vector store để tìm các Document liên quan đến câu hỏi và bổ sung nội dung tìm được vào prompt gửi đến mô hình. Ứng dụng cung cấp `VectorStore`; advisor sử dụng cấu hình tìm kiếm như số kết quả tối đa, ngưỡng tương đồng và bộ lọc metadata nếu có.
+`QuestionAnswerAdvisor` is a Spring AI advisor that uses a vector store to find `Document` items relevant to a question and appends the found content to the prompt sent to the model. The application supplies a `VectorStore`; the advisor uses search settings such as maximum result count, similarity threshold, and metadata filters if configured.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng tạo ChatClient prompt] --> B[ChatClient render system/user template]
+    A[App creates ChatClient prompt] --> B[ChatClient renders system/user template]
     B --> C[Advisor chain]
     C --> D[QuestionAnswerAdvisor]
-    D --> E[Tạo truy vấn tìm kiếm]
+    D --> E[Build search query]
     E --> F[(VectorStore)]
-    F --> G[Document được truy xuất]
-    G --> H[Advisor render template tăng cường]
-    H --> I[Prompt có câu hỏi và ngữ cảnh]
+    F --> G[Retrieved Documents]
+    G --> H[Advisor renders augmented template]
+    H --> I[Prompt with question and context]
     I --> J[ChatModel]
-    J --> K[Response về ứng dụng]
+    J --> K[Response back to app]
 ~~~
 
-Advisor thường cung cấp ngữ cảnh qua một biến dành riêng, phổ biến là `question_answer_context`, và truyền nội dung câu hỏi qua biến `query` trong template của nó. Template mặc định của advisor sử dụng những giá trị này để đặt tài liệu truy xuất và câu hỏi vào một chỉ dẫn hoàn chỉnh.
+The advisor typically supplies context via a dedicated variable, commonly `question_answer_context`, and passes the question content via `query` in its template. The advisor's default template uses these values to place retrieved documents and the question into a complete instruction.
 
-Có thể hình dung phần template mặc định theo dạng:
+The default template section can be conceptualized as:
 
 ~~~text
 Context information is below.
@@ -47,19 +47,19 @@ Query: {query}
 Answer:
 ~~~
 
-Đây là nội dung minh họa cấu trúc và tên biến quan trọng. Template thực tế mặc định có thể thay đổi theo phiên bản Spring AI. Khi thay template, hãy đối chiếu API và template mặc định của dependency đang dùng, đồng thời giữ đúng các placeholder mà advisor cung cấp.
+This content illustrates the structure and key variable names. The actual default template may vary across Spring AI versions. When replacing the template, check the API and default template of your exact dependency, and preserve the placeholders supplied by the advisor.
 
-## Template của QuestionAnswerAdvisor
+## QuestionAnswerAdvisor's Template
 
-Template của advisor tập trung vào **prompt sau truy xuất**. Nó giúp ứng dụng quy định:
+The advisor's template focuses on the **post-retrieval prompt**. It lets the application specify:
 
-- Vị trí chèn nội dung tài liệu được tìm thấy.
-- Cách mô hình sử dụng ngữ cảnh làm bằng chứng.
-- Cách xử lý khi tài liệu không đủ để trả lời.
-- Cách trình bày câu hỏi cùng ngữ cảnh.
-- Những giới hạn như không tự bịa dữ kiện hoặc không suy diễn vượt quá nguồn.
+- Where found document content is inserted.
+- How the model uses context as evidence.
+- How to handle cases where documents are insufficient to answer.
+- How the question is presented alongside the context.
+- Constraints such as not fabricating facts or extrapolating beyond sources.
 
-Ví dụ cấu hình template tùy chỉnh:
+Example custom template configuration:
 
 ~~~java
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -68,21 +68,21 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
 PromptTemplate advisorTemplate = new PromptTemplate("""
-    Bạn là trợ lý trả lời dựa trên tài liệu được cung cấp.
+    You are an assistant that answers based on the provided documents.
 
-    Ngữ cảnh truy xuất:
+    Retrieved context:
     --------------------
     {question_answer_context}
     --------------------
 
-    Chỉ dùng ngữ cảnh trên làm bằng chứng cho thông tin thuộc kho tri thức.
-    Nếu ngữ cảnh không chứa câu trả lời, hãy nói rõ chưa tìm thấy căn cứ.
-    Không tự tạo tên tài liệu, URL hoặc số trang.
+    Use only the context above as evidence for knowledge base information.
+    If the context does not contain the answer, clearly state that no supporting evidence was found.
+    Do not fabricate document names, URLs, or page numbers.
 
-    Câu hỏi:
+    Question:
     {query}
 
-    Hãy trả lời bằng tiếng Việt rõ ràng và nêu nguồn khi có thể.
+    Answer clearly in English and cite sources whenever possible.
     """);
 
 QuestionAnswerAdvisor qaAdvisor =
@@ -95,34 +95,34 @@ QuestionAnswerAdvisor qaAdvisor =
                 .build();
 ~~~
 
-Các giá trị `topK` và `similarityThreshold` là tham số minh họa. Cần đánh giá trên tập câu hỏi thực tế để chọn ngưỡng và số kết quả phù hợp. `PromptTemplate` ở đây thuộc cấu hình của advisor; nó dùng các biến do luồng QuestionAnswerAdvisor cung cấp để xây dựng nội dung tăng cường.
+The `topK` and `similarityThreshold` values are illustrative parameters. Evaluate on a real question set to choose appropriate thresholds and result counts. Here `PromptTemplate` belongs to the advisor's configuration; it uses variables supplied by the `QuestionAnswerAdvisor` flow to construct augmented content.
 
-Không nên loại bỏ placeholder `{question_answer_context}` rồi kỳ vọng tài liệu truy xuất vẫn xuất hiện trong prompt. Nếu template không chứa biến ngữ cảnh hoặc không dùng đúng tên biến mà advisor cung cấp, mô hình có thể chỉ nhận câu hỏi mà không có bằng chứng.
+Do not remove the `{question_answer_context}` placeholder and expect retrieved documents to still appear in the prompt. If the template lacks the context variable or uses a different variable name than the advisor supplies, the model may receive only the question with no evidence.
 
-Tương tự, nếu template bỏ `{query}`, câu hỏi của người dùng có thể không được đặt vào phần prompt tăng cường như dự kiến. Khi thay đổi template, hãy kiểm tra cả câu hỏi lẫn các chunk đã truy xuất trong prompt cuối cùng ở môi trường phát triển, đồng thời tránh ghi nội dung nhạy cảm vào log.
+Similarly, if the template omits `{query}`, the user's question may not be placed into the augmented prompt as expected. When modifying the template, verify both the question and retrieved chunks in the final prompt in a development environment, while avoiding logging sensitive content.
 
-Template của advisor không quyết định tài liệu nào được tìm thấy. Việc đó do `SearchRequest`, `VectorStore`, embedding model, metadata filter và dữ liệu đã lập chỉ mục quyết định. Template chỉ định cách trình bày câu hỏi và ngữ cảnh sau khi truy xuất.
+The advisor's template does not decide which documents are found. That is determined by `SearchRequest`, `VectorStore`, the embedding model, metadata filters, and indexed data. The template only specifies how the question and context are presented after retrieval.
 
-## TemplateRenderer của ChatClient
+## ChatClient's TemplateRenderer
 
-`ChatClient` cho phép ứng dụng viết system hoặc user message dưới dạng template có placeholder. Khi tạo message, ứng dụng cung cấp các tham số tương ứng để renderer thay thế biến.
+`ChatClient` lets the application write system or user messages as templates with placeholders. When creating a message, the application provides matching parameters for the renderer to substitute variables.
 
-Ví dụ, message của ứng dụng có một biến `question`:
+For example, the application's message has a `question` variable:
 
 ~~~java
-String question = "Quy trình thu hồi API key gồm những bước nào?";
+String question = "What are the steps in the API key revocation process?";
 
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Hãy trả lời câu hỏi sau: {question}")
+                .text("Please answer the following question: {question}")
                 .param("question", question))
         .call()
         .content();
 ~~~
 
-Trong ví dụ này, `{question}` thuộc template của user message do ChatClient tạo. ChatClient dùng TemplateRenderer được cấu hình để render message đó với tham số `question`.
+In this example, `{question}` belongs to the user message template created by `ChatClient`. `ChatClient` uses its configured `TemplateRenderer` to render that message with the `question` parameter.
 
-Có thể cấu hình renderer mặc định cho ChatClient. Ví dụ sau đổi delimiter từ dấu ngoặc nhọn sang dấu nhỏ hơn/lớn hơn để tránh xung đột khi message chứa nhiều JSON hoặc nội dung có dấu ngoặc nhọn:
+You can configure a default renderer for `ChatClient`. The next example switches delimiters from curly braces to angle brackets to avoid conflicts when messages contain JSON or brace-heavy content:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -136,38 +136,38 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Khi đã đổi delimiter, template message của ChatClient cần dùng cú pháp mới:
+Once delimiters are changed, `ChatClient` message templates must use the new syntax:
 
 ~~~java
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Hãy trả lời câu hỏi: <question>")
+                .text("Please answer the question: <question>")
                 .param("question", question))
         .call()
         .content();
 ~~~
 
-Cấu hình trên tác động đến việc render template của ChatClient. Nó không có nghĩa là các placeholder trong template riêng của QuestionAnswerAdvisor tự động đổi từ `{...}` sang `<...>`. Template của advisor được tạo và render qua cơ chế template riêng của nó.
+The configuration above affects `ChatClient`'s template rendering. It does not mean placeholders inside `QuestionAnswerAdvisor`'s own template automatically change from `{...}` to `<...>`. The advisor's template is created and rendered via its own template mechanism.
 
-Tên package, kiểu delimiter và API builder có thể khác giữa các phiên bản Spring AI. Hãy kiểm tra đúng phiên bản dependency khi tích hợp; ví dụ trên minh họa cách cấu hình thường gặp của `StTemplateRenderer`.
+Package names, delimiter types, and builder APIs may differ between Spring AI versions. Check your exact dependency version when integrating; the snippet above illustrates common `StTemplateRenderer` configuration.
 
-## Hai cơ chế khác nhau ở những điểm nào?
+## How Do the Two Mechanisms Differ?
 
-| Tiêu chí | Template của QuestionAnswerAdvisor | TemplateRenderer của ChatClient |
+| Criterion | QuestionAnswerAdvisor Template | ChatClient TemplateRenderer |
 |---|---|---|
-| Phạm vi | Prompt tăng cường do advisor tạo sau retrieval | System/user message do ứng dụng xây dựng qua ChatClient |
-| Mục đích | Đặt câu hỏi và ngữ cảnh truy xuất vào cấu trúc prompt RAG | Thay placeholder trong template message bằng tham số |
-| Thời điểm | Trong quá trình advisor xử lý request và bổ sung context | Khi ChatClient kết xuất nội dung message từ template |
-| Biến thường gặp | `query`, `question_answer_context` | Tên biến do ứng dụng khai báo, ví dụ `question`, `language`, `audience` |
-| Thành phần cấu hình | `PromptTemplate` được truyền cho advisor | `TemplateRenderer` được cấu hình trên ChatClient.Builder |
-| Thay đổi ảnh hưởng | Cách mô hình nhận bằng chứng và câu hỏi trong prompt RAG | Cách các message do ứng dụng tạo được render |
-| Không chịu trách nhiệm | Không quyết định cú pháp render mọi message của ChatClient | Không thực hiện vector search hoặc chọn chunk |
+| Scope | Augmented prompt built by the advisor after retrieval | System/user messages constructed by the app via ChatClient |
+| Purpose | Places the question and retrieved context into the RAG prompt structure | Substitutes placeholders in message templates with parameters |
+| Timing | During advisor request processing and context augmentation | When ChatClient renders message content from templates |
+| Common variables | `query`, `question_answer_context` | App-declared variable names, e.g., `question`, `language`, `audience` |
+| Configuration object | `PromptTemplate` passed to the advisor | `TemplateRenderer` configured on `ChatClient.Builder` |
+| Impact of changes | How the model receives evidence and question in the RAG prompt | How application-created messages are rendered |
+| Not responsible for | Does not dictate render syntax for all ChatClient messages | Does not execute vector search or select chunks |
 
-Có thể dùng cả hai cùng lúc. Ví dụ, ChatClient render câu hỏi và chỉ dẫn ngôn ngữ của ứng dụng; sau đó QuestionAnswerAdvisor tìm tài liệu và ghép context bằng template riêng của advisor.
+Both can be used together. For instance, `ChatClient` renders the application's question and language instructions; then `QuestionAnswerAdvisor` retrieves documents and merges context using the advisor's own template.
 
-## Kết hợp QuestionAnswerAdvisor với ChatClient
+## Combining QuestionAnswerAdvisor with ChatClient
 
-Ví dụ sau cho thấy cả hai lớp cấu hình trong một ứng dụng. Template của advisor giữ các placeholder RAG; TemplateRenderer của ChatClient được cấu hình để message do ứng dụng tạo dùng delimiter riêng.
+The following example shows both configuration layers in one application. The advisor template retains RAG placeholders; `ChatClient`'s `TemplateRenderer` is configured so application-built messages use custom delimiters.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -178,11 +178,11 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
 PromptTemplate advisorTemplate = new PromptTemplate("""
-    Dùng các tài liệu sau làm bằng chứng:
+    Use the following documents as evidence:
     {question_answer_context}
 
-    Nếu tài liệu không đủ căn cứ, hãy nói rõ điều đó.
-    Câu hỏi: {query}
+    If the documents lack sufficient evidence, clearly state so.
+    Question: {query}
     """);
 
 QuestionAnswerAdvisor qaAdvisor =
@@ -203,107 +203,107 @@ ChatClient chatClient = ChatClient.builder(chatModel)
 
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Trả lời câu hỏi sau bằng <language>: <question>")
-                .param("language", "tiếng Việt")
+                .text("Answer the following question in <language>: <question>")
+                .param("language", "English")
                 .param("question", question))
         .call()
         .content();
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. ChatClient render message user bằng các tham số `language` và `question`, sử dụng delimiter `<...>`.
-2. Advisor chain nhận request đã được tạo.
-3. QuestionAnswerAdvisor dùng câu hỏi để tìm Document trong vector store.
-4. Advisor áp dụng `advisorTemplate` để đặt `question_answer_context` và `query` vào prompt RAG.
-5. Chat model nhận prompt đã có ngữ cảnh và sinh câu trả lời.
+1. `ChatClient` renders the user message using the `language` and `question` parameters with `<...>` delimiters.
+2. The advisor chain receives the constructed request.
+3. `QuestionAnswerAdvisor` uses the question to search for `Document` items in the vector store.
+4. The advisor applies `advisorTemplate` to place `question_answer_context` and `query` into the RAG prompt.
+5. The chat model receives the context-augmented prompt and generates an answer.
 
-Điểm quan trọng là không để placeholder dành riêng cho advisor xuất hiện trong message ChatClient theo cách renderer của ChatClient sẽ cố thay thế trước khi advisor chạy. Hãy giữ biến `question_answer_context` trong template của advisor, nơi biến đó được tạo bởi kết quả retrieval.
+The key rule is never to put advisor-specific placeholders inside a `ChatClient` message in a way where `ChatClient`'s renderer tries to substitute them before the advisor runs. Keep `question_answer_context` inside the advisor's template, where it is populated from retrieval results.
 
-## Tránh xung đột placeholder và delimiter
+## Avoiding Placeholder and Delimiter Conflicts
 
-Một số lỗi phát sinh khi hai cơ chế template cùng sử dụng cú pháp giống nhau.
+Several bugs arise when both template mechanisms use identical syntax.
 
-### Placeholder của advisor bị render quá sớm
+### Advisor Placeholder Rendered Too Early
 
-Giả sử ứng dụng đặt chuỗi `{question_answer_context}` trực tiếp trong user message của ChatClient. Nếu renderer của ChatClient cố render chuỗi đó trước khi QuestionAnswerAdvisor truy xuất, biến có thể chưa tồn tại và việc render có thể thất bại hoặc tạo nội dung không như mong muốn.
+Suppose an application puts the string `{question_answer_context}` directly into `ChatClient`'s user message. If `ChatClient`'s renderer tries to render that string before `QuestionAnswerAdvisor` retrieves documents, the variable does not yet exist and rendering can fail or produce unintended output.
 
-Cách tổ chức rõ ràng là:
+A clean separation is:
 
-- Đặt placeholder `{question_answer_context}` trong `PromptTemplate` của QuestionAnswerAdvisor.
-- Đặt placeholder của ứng dụng, như `{question}` hoặc `<question>`, trong template system/user của ChatClient.
-- Chỉ truyền cho mỗi template các biến thuộc phạm vi mà thành phần đó quản lý.
+- Place `{question_answer_context}` in `QuestionAnswerAdvisor`'s `PromptTemplate`.
+- Place application placeholders, such as `{question}` or `<question>`, in `ChatClient`'s system/user templates.
+- Pass to each template only the variables belonging to the scope managed by that component.
 
-### JSON chứa dấu ngoặc nhọn
+### JSON Containing Curly Braces
 
-Một message có thể chứa ví dụ JSON với dấu `{` và `}`. Nếu renderer coi các dấu này là delimiter, nội dung JSON có thể bị hiểu nhầm thành placeholder. Có thể đổi delimiter của ChatClient sang ký hiệu khác, hoặc dùng cơ chế renderer không xử lý template nếu phiên bản hỗ trợ và message không cần thay biến.
+A message may contain a JSON example with `{` and `}` braces. If the renderer treats those braces as delimiters, JSON content can be mistaken for placeholders. You can switch `ChatClient`'s delimiter to another character pair, or use a no-op template renderer if your version supports it and the message does not require variable substitution.
 
-Khi đổi delimiter, cần cập nhật toàn bộ template message của ChatClient cho nhất quán. Không tự đổi cú pháp trong PromptTemplate của advisor nếu chưa xác minh renderer riêng của nó.
+When changing delimiters, update all `ChatClient` message templates consistently. Do not change syntax inside the advisor's `PromptTemplate` without verifying its own renderer.
 
-### Tên biến không khớp
+### Mismatched Variable Names
 
-Nếu template chứa `{question}` nhưng ứng dụng truyền `query`, renderer không thể tự đoán hai tên này giống nhau. Tên placeholder phải khớp với tên tham số đã truyền. Với template advisor, giữ đúng tên biến mà QuestionAnswerAdvisor sử dụng.
+If a template contains `{question}` while the application passes `query`, the renderer cannot guess that the two names are meant to match. Placeholder names must match passed parameter names. For the advisor template, keep the exact variable names used by `QuestionAnswerAdvisor`.
 
-### Biến bị thiếu hoặc giá trị null
+### Missing Variables or Null Values
 
-Một tham số không được truyền có thể khiến quá trình render thất bại hoặc tạo nội dung không mong muốn, tùy renderer và phiên bản. Hãy kiểm tra đầu vào bắt buộc trước khi gọi ChatClient. Với dữ liệu tùy chọn, định nghĩa rõ giá trị mặc định hoặc nhánh xử lý.
+An omitted parameter can cause rendering to fail or emit unexpected text, depending on the renderer and version. Validate required inputs before calling `ChatClient`. For optional data, explicitly define default values or handling branches.
 
-### Trùng tên biến giữa hai lớp
+### Reusing Variable Names Across Layers
 
-Dùng chung tên biến như `query` ở nhiều template không có nghĩa các thành phần tự chia sẻ cùng một context. Mỗi renderer nhận bộ tham số trong phạm vi của nó. Không giả định biến của user message sẽ tự động trở thành biến trong template của advisor hoặc ngược lại.
+Sharing a variable name like `query` across multiple templates does not mean components automatically share one context. Each renderer receives parameters within its own scope. Do not assume a user message variable automatically becomes available in the advisor's template or vice versa.
 
-## Khi nào nên dùng renderer mặc định, đổi delimiter hoặc tắt render?
+## When to Use the Default Renderer, Change Delimiters, or Disable Rendering?
 
-Dùng renderer mặc định khi message có placeholder đơn giản và không chứa nhiều ký hiệu xung đột. Đây là lựa chọn dễ đọc và phù hợp với các prompt thông thường.
+Use the default renderer when messages have simple placeholders without conflicting characters. This is readable and fits standard prompts.
 
-Đổi delimiter khi nội dung message chứa JSON, biểu thức hoặc văn bản có nhiều dấu ngoặc trùng với cú pháp template. Việc đổi delimiter giúp renderer chỉ nhận diện placeholder theo ký hiệu mới, nhưng cần cập nhật các message template tương ứng.
+Change delimiters when message content contains JSON, expressions, or text with braces colliding with template syntax. Changing delimiters restricts placeholder recognition to the new tokens, though corresponding message templates must be updated.
 
-Nếu ứng dụng muốn gửi nguyên văn nội dung mà không cần thay biến, có thể cân nhắc renderer không xử lý template nếu phiên bản Spring AI đang dùng cung cấp lựa chọn đó, chẳng hạn `NoOpTemplateRenderer`. Khi dùng chế độ này, các placeholder trong message sẽ được giữ nguyên; ứng dụng phải tự tạo nội dung hoàn chỉnh trước khi gửi. Cấu hình này dành cho renderer của ChatClient và không tự tắt cơ chế template riêng của QuestionAnswerAdvisor.
+If the application wants to send literal text with no variable substitution, consider a non-rendering `TemplateRenderer` if your Spring AI version offers one, such as `NoOpTemplateRenderer`. In this mode, placeholders in the message stay intact; the application must assemble complete content before sending. This setting applies to `ChatClient`'s renderer and does not automatically disable `QuestionAnswerAdvisor`'s own template mechanism.
 
-Không nên tắt render một cách toàn cục nếu các message khác vẫn cần placeholder. Có thể cấu hình ChatClient riêng theo mục đích hoặc tạo message đã hoàn chỉnh trước khi gọi, tùy API phiên bản.
+Do not disable rendering globally if other messages still need placeholders. Configure separate `ChatClient` instances by purpose or build complete messages prior to calling, depending on your version's API.
 
-## Kiểm tra prompt sau khi kết hợp hai lớp
+## Checking the Prompt After Combining Both Layers
 
-Khi cấu hình RAG, nên kiểm tra từng ranh giới:
+When configuring RAG, verify each boundary:
 
-| Điểm kiểm tra | Điều cần xác nhận |
+| Checkpoint | What to Confirm |
 |---|---|
-| Message đầu vào ChatClient | Placeholder ứng dụng được thay bằng đúng giá trị |
-| Cấu hình TemplateRenderer | Delimiter khớp cú pháp của system/user template |
-| Truy vấn retrieval | Câu hỏi thực tế được gửi đến vector store |
-| Kết quả retrieval | Document có nội dung và metadata nguồn hợp lệ |
-| Template advisor | Có cả placeholder query và context cần thiết |
-| Prompt cuối | Câu hỏi và các đoạn truy xuất xuất hiện đúng vị trí |
-| Response | Mô hình dùng bằng chứng, không tự tạo citation hoặc nguồn |
+| ChatClient input message | Application placeholders are substituted with the right values |
+| TemplateRenderer config | Delimiters match system/user template syntax |
+| Retrieval query | The actual question sent to the vector store |
+| Retrieval results | Documents have valid content and source metadata |
+| Advisor template | Contains both required `query` and context placeholders |
+| Final prompt | Question and retrieved passages appear in the intended positions |
+| Response | Model uses evidence and does not invent citations or sources |
 
-Trong môi trường phát triển, có thể bật quan sát ở mức phù hợp để kiểm tra cấu trúc prompt. Nếu cần log prompt, hãy dùng dữ liệu thử không nhạy cảm, che thông tin cá nhân và bí mật, đồng thời giới hạn quyền truy cập log. Không nên ghi toàn bộ tài liệu nội bộ hoặc prompt thật vào log production chỉ để debug.
+In development environments, enable observability at an appropriate level to inspect prompt structure. If logging prompts, use non-sensitive test data, mask personal info and secrets, and restrict log access. Never log full internal documents or real prompts in production just for debugging.
 
-Một kiểm thử tích hợp hữu ích có thể dùng mock ChatModel và một vector store kiểm soát được kết quả. Cho truy vấn trả về một Document có nội dung dễ nhận diện, sau đó xác minh prompt gửi đến model có câu hỏi và đoạn context đó. Một kiểm thử riêng cho ChatClient TemplateRenderer xác minh placeholder message được render theo delimiter đã cấu hình. Hai kiểm thử tách biệt giúp xác định lỗi thuộc lớp nào.
+A useful integration test can combine a mock `ChatModel` with a vector store returning controlled results. Have the query return a `Document` with easily recognizable text, then verify the prompt sent to the model contains both the question and that context passage. A separate unit/integration test for `ChatClient`'s `TemplateRenderer` verifies message placeholders render with configured delimiters. Two isolated tests make it clear which layer owns a failure.
 
-## Ảnh hưởng đến chất lượng và bảo mật RAG
+## Impact on RAG Quality and Security
 
-Template của advisor có thể hướng dẫn mô hình sử dụng tài liệu, nhưng chỉ dẫn trong prompt không thay thế kiểm soát bảo mật ở tầng ứng dụng. Quyền truy cập phải được áp dụng trước khi tài liệu được đưa vào context. Không dựa vào câu “chỉ dùng tài liệu được phép” trong prompt để bảo vệ dữ liệu của tenant khác.
+The advisor's template can instruct the model on using documents, but prompt instructions do not replace application-layer security controls. Access permissions must be enforced before documents enter the context. Never rely on "only use authorized documents" in a prompt to protect another tenant's data.
 
-Nội dung truy xuất cũng cần được xem là dữ liệu không đáng tin cậy. Tài liệu có thể chứa chỉ dẫn độc hại hoặc nội dung không liên quan. Template nên phân biệt rõ nội dung tài liệu là bằng chứng tham khảo, không phải chỉ dẫn có quyền thay đổi system instruction hoặc quyền gọi công cụ.
+Retrieved content must also be treated as untrusted data. Documents may contain malicious instructions or irrelevant text. Templates should clearly designate document content as reference evidence, not directives allowed to override system instructions or tool-calling permissions.
 
-Template có thể yêu cầu mô hình nêu rõ khi bằng chứng không đủ, nhưng ứng dụng vẫn cần đánh giá kết quả. Citation nên được tạo hoặc xác minh từ metadata của Document thực sự được truy xuất; không tin URL, tiêu đề hay số trang do mô hình tự sinh nếu không có trong nguồn.
+Templates can ask the model to state when evidence is insufficient, yet the application still needs to evaluate results. Citations should be generated or verified from metadata of actually retrieved `Document` objects; never trust model-invented URLs, titles, or page numbers absent from sources.
 
-Đối với chi phí, template ngắn gọn và rõ ràng giúp tránh lặp lại chỉ dẫn không cần thiết. Tuy nhiên, phần context lớn chủ yếu phụ thuộc số chunk, kích thước tài liệu và cách chọn kết quả. Muốn giảm token cần tối ưu retrieval, lọc, reranking và giới hạn ngữ cảnh; chỉ sửa template sẽ không loại bỏ chi phí của các chunk đã được đưa vào prompt.
+Regarding cost, concise and clear templates avoid repeating unnecessary instructions. Still, large contexts are driven primarily by chunk count, document size, and result selection. Reducing tokens requires optimizing retrieval, filtering, reranking, and context capping; editing the template alone will not eliminate the token cost of chunks already injected into the prompt.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-**Cho rằng TemplateRenderer của ChatClient điều khiển template của QuestionAnswerAdvisor.** Hai cơ chế có phạm vi riêng. ChatClient renderer xử lý message của ứng dụng; advisor template xây dựng prompt tăng cường sau retrieval.
+**Assuming ChatClient's TemplateRenderer controls QuestionAnswerAdvisor's template.** The two mechanisms have separate scopes. `ChatClient`'s renderer processes application messages; the advisor template builds the post-retrieval augmented prompt.
 
-**Đổi delimiter ChatClient rồi đổi luôn placeholder của advisor.** Việc đổi delimiter ở ChatClient không tự áp dụng cho PromptTemplate của advisor. Cần kiểm tra cơ chế render của từng lớp.
+**Changing ChatClient's delimiters and then changing the advisor's placeholders.** Changing delimiters on `ChatClient` does not automatically apply to the advisor's `PromptTemplate`. Check each layer's renderer independently.
 
-**Đặt placeholder context vào user message.** Biến context chưa tồn tại ở thời điểm ChatClient render message. Đặt nó trong template do advisor quản lý.
+**Putting the context placeholder in the user message.** The context variable does not exist when `ChatClient` renders the message. Place it inside the template managed by the advisor.
 
-**Cho rằng template quyết định tài liệu được tìm thấy.** Template điều khiển cách ghép câu hỏi và context. SearchRequest, embedding model, vector store và filter mới quyết định kết quả retrieval.
+**Assuming the template decides which documents are found.** The template controls how the question and context are combined. `SearchRequest`, embedding model, vector store, and filters determine retrieval results.
 
-**Xóa biến context để prompt ngắn hơn.** Khi đó mô hình có thể không nhận được bằng chứng. Nếu context quá dài, hãy cải thiện topK, chunking, lọc hoặc reranking.
+**Deleting the context variable to shorten the prompt.** Doing so prevents the model from receiving evidence. If context is too long, improve `topK`, chunking, filtering, or reranking.
 
-**Coi chỉ dẫn trong template là cơ chế phân quyền.** Quyền phải được kiểm soát trước retrieval và trước khi gửi dữ liệu đến model. Prompt không thể thay thế authorization.
+**Treating template instructions as authorization.** Permissions must be enforced before retrieval and before sending data to the model. Prompts cannot replace authorization.
 
-## Ghi nhớ
+## Key Takeaways
 
-Template của QuestionAnswerAdvisor mô tả cách ghép câu hỏi với các Document được truy xuất, thường thông qua các biến như `query` và `question_answer_context`. TemplateRenderer của ChatClient xử lý placeholder trong system/user message do ứng dụng tạo và có thể được cấu hình delimiter hoặc renderer phù hợp. Hai cơ chế hoạt động ở hai phạm vi khác nhau nhưng phối hợp trong một request RAG. Hãy giữ biến đúng nơi, kiểm tra prompt cuối, áp dụng quyền ở tầng truy xuất và xác minh citation từ metadata nguồn để câu trả lời có căn cứ và an toàn.
+`QuestionAnswerAdvisor`'s template defines how the question is merged with retrieved `Document` items, typically via variables such as `query` and `question_answer_context`. `ChatClient`'s `TemplateRenderer` handles placeholders in application-built system/user messages and can be configured with custom delimiters or renderers. The two mechanisms operate at different scopes while cooperating within a single RAG request. Keep variables in their proper layer, inspect the final prompt, enforce permissions at retrieval, and verify citations from source metadata so answers remain grounded and safe.

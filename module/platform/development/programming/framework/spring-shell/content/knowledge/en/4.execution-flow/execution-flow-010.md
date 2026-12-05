@@ -1,65 +1,65 @@
-# Điểm mở rộng cần phân biệt với logic riêng của một lệnh
+# Extension Points vs. Command-Specific Business Logic
 
-Spring Shell cung cấp các điểm mở rộng để ứng dụng điều chỉnh cách command được nhận diện, kiểm tra điều kiện sử dụng, gợi ý đầu vào, phân tích cú pháp và báo lỗi. Những điểm mở rộng này thuộc về hạ tầng CLI. Logic nghiệp vụ của một lệnh vẫn nên nằm trong method command và các service mà method đó gọi.
+Spring Shell provides extension points that allow an application to customize how commands are recognized, checked for usability, suggested as input, parsed, and reported on errors. These extension points belong to the CLI infrastructure. A command's business logic should still reside in the command method and the services it invokes.
 
-Phân biệt đúng hai phần giúp ứng dụng dễ kiểm thử và thay đổi. Một **CompletionProvider** có thể đề xuất môi trường triển khai, nhưng không nên triển khai ứng dụng. Một **AvailabilityProvider** có thể kiểm tra cấu hình đã sẵn sàng, nhưng không nên thực hiện kết nối tốn thời gian. Một **ExitStatusExceptionMapper** có thể đổi exception thành mã thoát, nhưng không nên quyết định nghiệp vụ thay cho service.
+Separating these two concerns makes the application easier to test and evolve. A **CompletionProvider** can suggest deployment environments, yet it should not deploy the application. An **AvailabilityProvider** can check whether configuration is ready, yet it should not establish a slow network connection. An **ExitStatusExceptionMapper** can convert an exception into an exit status, yet it should not make business decisions on behalf of a service.
 
-Bài này sử dụng API của Spring Shell 4.x, với các tên kiểu thuộc package **org.springframework.shell.core**. Một số API ở dòng 3.x có tên hoặc package khác; không trộn ví dụ của hai dòng phiên bản trong cùng một lớp mã nguồn.
+This lesson uses the Spring Shell 4.x API, with type names under the **org.springframework.shell.core** package. Several APIs in the 3.x line have different names or packages; do not mix examples from the two version lines within the same source class.
 
-## 1. Hai loại trách nhiệm trong một ứng dụng CLI
+## 1. Two Kinds of Responsibilities in a CLI Application
 
-Một command thường có ba phần:
+A command typically has three parts:
 
-1. **Khai báo giao diện lệnh:** tên, mô tả, help, option, argument, giá trị mặc định và ràng buộc đầu vào.
-2. **Điểm mở rộng của shell:** những callback hoặc thành phần mà framework gọi để quyết định command có sẵn không, gợi ý gì khi nhấn Tab, phân tích chuỗi theo quy tắc nào hoặc chuyển exception thành mã thoát nào.
-3. **Logic ứng dụng:** công việc người dùng thực sự yêu cầu, chẳng hạn tạo bản sao lưu, triển khai phiên bản, nhập dữ liệu hoặc kiểm tra trạng thái nghiệp vụ.
+1. **Command interface declaration:** name, description, help, options, arguments, default values, and input constraints.
+2. **Shell extension points:** callbacks or components invoked by the framework to determine whether a command is available, what to suggest on Tab, which rules govern string parsing, or how exceptions map to exit statuses.
+3. **Application logic:** the work the user actually requested, such as creating a backup, deploying a release, importing data, or checking business state.
 
-Ví dụ, lệnh **deploy** có thể nhận **--environment** và **--version**. Spring Shell phân tích hai giá trị này, kiểm tra ràng buộc đầu vào rồi gọi method command. Method command chuyển yêu cầu cho **DeploymentService**. Service kiểm tra quyền, trạng thái triển khai, chính sách phát hành và thực hiện công việc. Provider của shell chỉ bổ sung thông tin để CLI hoạt động thuận tiện và nhất quán.
+For example, a **deploy** command might accept **--environment** and **--version**. Spring Shell parses these two values, checks input constraints, and invokes the command method. The command method forwards the request to **DeploymentService**. The service checks permissions, deployment state, release policy, and performs the work. Shell providers merely supply auxiliary information so the CLI operates smoothly and consistently.
 
-| Trách nhiệm | Câu hỏi cần trả lời | Nơi nên đặt |
+| Responsibility | Question to answer | Where it belongs |
 |---|---|---|
-| Khai báo command | Lệnh tên gì, có option nào, help ra sao? | **@Command**, **@Option**, **@Argument** |
-| Availability | Lúc này người dùng có thể gọi lệnh không? | **AvailabilityProvider** |
-| Completion | Khi người dùng nhấn Tab, nên gợi ý giá trị nào? | **CompletionProvider** |
-| Validation đầu vào | Giá trị có đúng định dạng và giới hạn khai báo không? | Bean Validation trên tham số |
-| Exception mapping | Exception này tương ứng với thông báo và mã thoát nào? | **ExitStatusExceptionMapper** |
-| Cấu trúc toàn bộ command | Ứng dụng cần thêm hoặc gỡ command nào? | **CommandRegistryCustomizer**, **CommandRegistry** |
-| Cú pháp đầu vào | Chuỗi người dùng nhập được phân tích theo quy tắc nào? | **CommandParser** |
-| Nghiệp vụ | Có được phép triển khai không, triển khai ra sao? | Command adapter và application/domain service |
+| Command declaration | What is the command named, what options does it take, and what does help show? | **@Command**, **@Option**, **@Argument** |
+| Availability | Can the user invoke this command right now? | **AvailabilityProvider** |
+| Completion | When the user presses Tab, what values should be suggested? | **CompletionProvider** |
+| Input validation | Do values match the declared format and bounds? | Bean Validation on parameters |
+| Exception mapping | Which message and exit status correspond to this exception? | **ExitStatusExceptionMapper** |
+| Overall command set | Which commands should the application add or remove? | **CommandRegistryCustomizer**, **CommandRegistry** |
+| Input syntax | Which rules parse the user-entered string? | **CommandParser** |
+| Business logic | Is deployment permitted, and how is it executed? | Command adapter and application/domain service |
 
-Không phải mọi thành phần trong bảng đều là extension point cùng cấp. **@Command** và các annotation tham số mô tả một command; provider là callback mà command có thể gắn vào; **CommandParser** và **CommandRegistryCustomizer** tác động đến cấu hình của ứng dụng shell rộng hơn.
+Not every entry in this table is an extension point at the same level. **@Command** and parameter annotations describe a single command; providers are callbacks a command can attach; **CommandParser** and **CommandRegistryCustomizer** affect the broader shell application configuration.
 
-## 2. Luồng thực thi và vị trí của các điểm mở rộng
+## 2. Execution Flow and Where Extension Points Sit
 
-Trong Spring Shell 4, runner nhận đầu vào, parser tạo cấu trúc **ParsedInput**, registry tìm command tương ứng và executor điều phối việc thực thi. Khi command được gọi, **CommandContext** cung cấp dữ liệu đã phân tích, registry, bộ đọc đầu vào và bộ ghi đầu ra.
+In Spring Shell 4, the runner receives input, the parser constructs a **ParsedInput**, the registry locates the matching command, and the executor orchestrates execution. When the command runs, **CommandContext** provides the parsed data, registry, input reader, and output writer.
 
 ~~~mermaid
 flowchart TD
-    A["ShellRunner nhận một dòng lệnh"] --> B["CommandParser"]
+    A["ShellRunner receives a command line"] --> B["CommandParser"]
     B --> C["ParsedInput"]
-    C --> D["CommandRegistry tìm command"]
+    C --> D["CommandRegistry looks up command"]
     D --> E{"AvailabilityProvider"}
-    E -->|Chưa sẵn sàng| F["Thông báo lý do không khả dụng"]
-    E -->|Sẵn sàng| G["Ánh xạ tham số và Bean Validation"]
-    G --> H["Command method hoặc Command.execute"]
+    E -->|Not ready| F["Report unavailable reason"]
+    E -->|Ready| G["Map parameters and Bean Validation"]
+    G --> H["Command method or Command.execute"]
     H --> I["Application service"]
-    I --> J{"Kết quả"}
-    J -->|Thành công| K["Hiển thị output và ExitStatus"]
-    J -->|Ném exception| L["ExitStatusExceptionMapper"]
-    L --> M["Thông báo lỗi và mã thoát"]
-    N["Người dùng nhấn Tab"] --> O["CompletionProvider"]
+    I --> J{"Outcome"}
+    J -->|Success| K["Display output and ExitStatus"]
+    J -->|Throws exception| L["ExitStatusExceptionMapper"]
+    L --> M["Error message and exit status"]
+    N["User presses Tab"] --> O["CompletionProvider"]
     O --> P["CompletionProposal"]
 ~~~
 
-Completion là nhánh hỗ trợ lúc người dùng đang soạn lệnh. Nó thường được gọi khi nhấn Tab trong JLine-based shell, trước khi command được thực thi. Availability được kiểm tra khi shell cần xác định command có thể chạy trong trạng thái hiện tại hay không. Bean Validation kiểm tra tham số trước khi method command được gọi. Exception mapper chỉ tham gia khi quá trình thực thi ném exception.
+Completion is an assistive branch while the user is composing a command. It is typically invoked on Tab press in a JLine-based shell before the command executes. Availability is checked when the shell needs to determine whether a command can run in the current state. Bean Validation checks parameters before the command method runs. The exception mapper participates only when execution throws an exception.
 
-Sơ đồ mô tả trách nhiệm logic, không cam kết mọi thao tác nội bộ đều diễn ra theo đúng một thứ tự triển khai bất biến ở mọi phiên bản. Khi cần dựa vào chi tiết vòng đời, hãy đối chiếu tài liệu API của phiên bản Spring Shell mà ứng dụng đang sử dụng.
+The diagram illustrates logical responsibilities rather than guaranteeing an immutable internal order across every release. When relying on exact lifecycle details, consult the API documentation for the Spring Shell version your application uses.
 
-## 3. Các điểm mở rộng gắn với một command
+## 3. Extension Points Attached to a Single Command
 
-### 3.1. AvailabilityProvider: kiểm tra điều kiện sẵn sàng
+### 3.1. AvailabilityProvider: Checking Readiness Preconditions
 
-Một command có thể đã được đăng ký nhưng chưa phù hợp để chạy. Ví dụ, **download** chỉ có ý nghĩa sau khi người dùng kết nối đến máy chủ. **AvailabilityProvider** trả về **Availability.available()** hoặc **Availability.unavailable(reason)**.
+A command may be registered yet not suitable to run. For instance, **download** only makes sense after the user connects to a server. **AvailabilityProvider** returns **Availability.available()** or **Availability.unavailable(reason)**.
 
 ~~~java
 import org.springframework.shell.core.command.availability.Availability;
@@ -73,12 +73,12 @@ AvailabilityProvider downloadAvailability(ConnectionService connectionService) {
 }
 ~~~
 
-Gắn provider vào command bằng tên bean:
+Attach the provider to the command by bean name:
 
 ~~~java
 @Command(
         name = "download",
-        description = "Tải dữ liệu từ máy chủ.",
+        description = "Download data from the server.",
         availabilityProvider = "downloadAvailability"
 )
 public String download() {
@@ -86,17 +86,17 @@ public String download() {
 }
 ~~~
 
-Nếu command chưa sẵn sàng, Spring Shell có thể giải thích lý do, chẳng hạn **Command 'download' exists but is not currently available because you are not connected.** Phần lý do nên là một cụm từ nối tự nhiên sau chữ “because”, viết thường và không có dấu chấm kết thúc.
+If the command is not ready, Spring Shell can explain why, such as **Command 'download' exists but is not currently available because you are not connected.** The reason should be a phrase that reads naturally after "because", lowercase and without a trailing period.
 
-Availability phù hợp để phản ánh điều kiện vận hành có thể kiểm tra nhanh: đã cấu hình endpoint chưa, đã có phiên kết nối chưa, phiên đăng nhập còn hiệu lực không. Provider nên có tính đọc, thực thi nhanh và không gây thay đổi trạng thái. Không thực hiện kết nối mạng, tạo tài nguyên hoặc chạy quy trình nghiệp vụ trong provider.
+Availability fits operational preconditions that can be evaluated quickly: whether an endpoint is configured, whether a connection session exists, or whether a login session is still valid. A provider should be read-only, execute quickly, and avoid mutating state. Do not open network connections, create resources, or execute business workflows inside a provider.
 
-Điều kiện availability cũng không thay thế kiểm tra quyền hay kiểm tra nghiệp vụ trong service. Trạng thái có thể thay đổi ngay sau khi provider trả lời. Ví dụ, một người dùng có thể mất quyền triển khai giữa lúc shell hiển thị command là khả dụng và lúc command thực sự chạy. **DeploymentService** vẫn phải kiểm tra quyền và trạng thái một lần nữa trước khi ghi thay đổi.
+Availability conditions also do not replace permission checks or business checks in the service. State can change immediately after the provider answers. For example, a user could lose deployment permission between when the shell displays the command as available and when the command actually runs. **DeploymentService** must still verify permissions and state again before writing changes.
 
-### 3.2. CompletionProvider: gợi ý đầu vào
+### 3.2. CompletionProvider: Suggesting Input Values
 
-**CompletionProvider** trả về danh sách **CompletionProposal** dựa trên phần văn bản người dùng đang nhập. Spring Shell có sẵn một số provider như **EnumCompletionProvider**, **FileNameCompletionProvider** và **CompositeCompletionProvider**.
+**CompletionProvider** returns a list of **CompletionProposal** items based on the text the user is currently typing. Spring Shell includes built-in providers such as **EnumCompletionProvider**, **FileNameCompletionProvider**, and **CompositeCompletionProvider**.
 
-Ví dụ, command triển khai có thể gợi ý các môi trường đã được cấu hình:
+For example, a deployment command can suggest configured environments:
 
 ~~~java
 import java.util.List;
@@ -113,7 +113,7 @@ CompletionProvider environmentCompletion() {
 }
 ~~~
 
-Gắn provider với command:
+Attach the provider to the command:
 
 ~~~java
 @Command(
@@ -126,13 +126,13 @@ public String deploy(
 }
 ~~~
 
-Gợi ý là trợ giúp giao diện, không phải danh sách giá trị được đảm bảo hợp lệ tại thời điểm thực thi. Môi trường có thể bị vô hiệu hóa hoặc quyền của người dùng có thể thay đổi sau khi gợi ý được tạo. Service vẫn phải xác minh lại giá trị thực nhận.
+Suggestions are UI assistance, not a guarantee that values are valid at execution time. An environment could be disabled or user permissions could change after suggestions are generated. The service must still validate the actual value received.
 
-Completion provider nên trả về nhanh và tránh gọi API từ xa cho từng lần nhấn Tab. Nếu danh sách đến từ dữ liệu động, hãy cân nhắc dùng cache hoặc một nguồn dữ liệu cục bộ phù hợp. Chỉ dùng completion khi nó giúp người dùng khám phá lựa chọn; không cần viết provider riêng nếu giá trị enum hoặc tên file đã được provider có sẵn xử lý.
+A completion provider should return quickly and avoid making remote API calls on every Tab press. If the list comes from dynamic data, consider caching or a suitable local data source. Only use completion where it helps users discover choices; there is no need to write a custom provider when enum values or filenames are already handled by built-in providers.
 
-### 3.3. Bean Validation: kiểm tra cấu trúc và giới hạn đầu vào
+### 3.3. Bean Validation: Checking Input Structure and Bounds
 
-Spring Shell tích hợp Bean Validation để kiểm tra các ràng buộc đặt trên tham số command trước khi gọi method. Ví dụ, **@NotBlank** yêu cầu chuỗi có nội dung, **@Size** giới hạn độ dài và **@Min** đặt giá trị số tối thiểu.
+Spring Shell integrates Bean Validation to check constraints declared on command parameters before calling the method. For example, **@NotBlank** requires non-blank text, **@Size** bounds length, and **@Min** sets a minimum numeric value.
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -141,7 +141,7 @@ import jakarta.validation.constraints.Size;
 import org.springframework.shell.core.command.annotation.Command;
 import org.springframework.shell.core.command.annotation.Option;
 
-@Command(name = "create-user", description = "Tạo người dùng mới.")
+@Command(name = "create-user", description = "Create a new user.")
 public String createUser(
         @Option(longName = "username", required = true)
         @NotBlank
@@ -154,18 +154,18 @@ public String createUser(
 }
 ~~~
 
-Các annotation giúp mô tả quy tắc đầu vào ngay tại giao diện command. Nếu tham số không thỏa mãn constraint, framework báo lỗi validation và không gọi method command.
+These annotations describe input rules right at the command interface. If a parameter fails a constraint, the framework reports a validation error and does not invoke the command method.
 
-Hãy phân biệt hai nhóm quy tắc:
+Distinguish two rule groups:
 
-- **Ràng buộc đầu vào:** chuỗi không được rỗng, số phải lớn hơn một giới hạn, danh sách không vượt quá số phần tử cho phép. Có thể mô tả bằng Bean Validation.
-- **Quy tắc nghiệp vụ:** username đã tồn tại chưa, người gọi có quyền tạo tài khoản không, hạn mức của tổ chức còn đủ không. Những điều kiện này phụ thuộc dữ liệu và trạng thái nghiệp vụ, nên được kiểm tra trong application/domain service.
+- **Input constraints:** strings must not be blank, numbers must exceed a bound, lists must not exceed an element limit. These can be expressed with Bean Validation.
+- **Business rules:** whether the username already exists, whether the caller has permission to create accounts, whether the organization's quota suffices. These conditions depend on business data and state, so they belong in the application/domain service.
 
-Ví dụ, **@Min(18)** có thể xác định tuổi nhỏ nhất theo hợp đồng đầu vào. Nhưng nếu độ tuổi tối thiểu thay đổi theo quốc gia hoặc loại tài khoản, quy tắc đó có thể cần được kiểm tra trong service với dữ liệu chính sách tương ứng. Không cố biến mọi quy tắc nghiệp vụ thành annotation trên tham số.
+For instance, **@Min(18)** can enforce a minimum age in the input contract. But if minimum age varies by country or account type, that rule likely needs checking in the service against the corresponding policy data. Do not force every business rule into parameter annotations.
 
-### 3.4. ExitStatusExceptionMapper: chuyển exception thành kết quả CLI
+### 3.4. ExitStatusExceptionMapper: Translating Exceptions to CLI Results
 
-**ExitStatusExceptionMapper** nhận exception phát sinh trong lúc thực thi và trả về một **ExitStatus**, gồm mã và mô tả. Mapper giúp ứng dụng thống nhất cách biểu diễn lỗi cho người dùng và script tự động.
+**ExitStatusExceptionMapper** receives an exception thrown during execution and returns an **ExitStatus** containing a code and description. Mappers help the application present errors uniformly to users and automated scripts.
 
 ~~~java
 import org.springframework.shell.core.command.ExitStatus;
@@ -182,7 +182,7 @@ ExitStatusExceptionMapper deployExitMapper() {
 }
 ~~~
 
-Command có thể tham chiếu mapper theo tên bean:
+A command can reference the mapper by bean name:
 
 ~~~java
 @Command(
@@ -195,19 +195,19 @@ public String deploy(
 }
 ~~~
 
-Mapper chịu trách nhiệm chuyển đổi lỗi sang hợp đồng của CLI. Nó không nên nuốt exception rồi giả vờ thành công, tự thực hiện rollback hoặc chứa logic quyết định có được triển khai hay không. Giao dịch và tính nhất quán dữ liệu thuộc service hoặc tầng persistence. Mapper chỉ định nghĩa cách lỗi đã xảy ra được thể hiện ra ngoài.
+The mapper is responsible for translating errors to the CLI contract. It should not swallow exceptions and pretend success, perform rollbacks itself, or contain logic deciding whether deployment is allowed. Transactions and data consistency belong in the service or persistence layer. The mapper merely defines how an already-occurred error is represented externally.
 
-Nếu nhiều command có cách ánh xạ lỗi khác nhau, có thể gắn mapper riêng cho từng command. Nếu muốn mọi command dùng một quy tắc chung, hãy thiết kế một chính sách dùng chung và kiểm tra rõ cách Spring Shell cấu hình mapper trong phiên bản đang dùng; không tạo nhiều bean trùng tên hoặc dựa vào thứ tự không được bảo đảm.
+If different commands require distinct error mappings, attach separate mappers per command. If you want all commands to share one rule, design a shared policy and verify how Spring Shell configures mappers in your version; do not create multiple beans with conflicting names or rely on unguaranteed ordering.
 
-### 3.5. CommandContext: tài nguyên của lần gọi hiện tại
+### 3.5. CommandContext: Resources of the Current Invocation
 
-**CommandContext** chứa thông tin của lần gọi command hiện tại:
+**CommandContext** carries information for the current command invocation:
 
-- **parsedInput()** trả về dữ liệu đã phân tích.
-- **commandRegistry()** cho phép truy cập registry.
-- **inputReader()** đọc dữ liệu người dùng.
-- **outputWriter()** ghi nội dung ra shell.
-- Các phương thức **getOptionByName**, **getOptionByLongName**, **getOptionByShortName** và **getArgumentByIndex** truy xuất option hoặc argument đã phân tích.
+- **parsedInput()** returns the parsed input data.
+- **commandRegistry()** provides access to the registry.
+- **inputReader()** reads user input.
+- **outputWriter()** writes content to the shell.
+- **getOptionByName**, **getOptionByLongName**, **getOptionByShortName**, and **getArgumentByIndex** retrieve parsed options or arguments.
 
 ~~~java
 @Command(name = "confirm-delete")
@@ -216,29 +216,29 @@ public void confirmDelete(
         CommandContext context) throws Exception {
 
     String answer = context.inputReader()
-            .readInput("Xóa bản ghi " + id + "? (yes/no): ");
+            .readInput("Delete record " + id + "? (yes/no): ");
 
     if ("yes".equalsIgnoreCase(answer)) {
         recordService.delete(id);
-        context.outputWriter().println("Đã xóa bản ghi " + id);
+        context.outputWriter().println("Deleted record " + id);
     }
     else {
-        context.outputWriter().println("Đã hủy thao tác");
+        context.outputWriter().println("Operation cancelled");
     }
 }
 ~~~
 
-Context là cầu nối giữa command và môi trường shell. Nó không phải nơi lưu trạng thái nghiệp vụ dài hạn. Nếu nhiều command cần cùng một trạng thái kết nối hoặc cấu hình, hãy đưa trạng thái đó vào service hoặc component quản lý phù hợp.
+The context is the bridge between the command and the shell environment. It is not a place to store long-lived business state. If multiple commands share a connection state or configuration, place that state in a dedicated service or management component.
 
-**InputReader** hữu ích khi cần hỏi thêm dữ liệu hoặc đọc mật khẩu trong phiên tương tác. Tuy nhiên, một command được gọi từ script hoặc chế độ non-interactive không nên phụ thuộc vào prompt mà người chạy không thể trả lời. Với tác vụ tự động, ưu tiên truyền đầy đủ option và argument trên dòng lệnh; chỉ dùng câu hỏi tương tác khi command thực sự yêu cầu phiên làm việc với người dùng.
+**InputReader** is helpful when prompting for additional input or reading passwords in an interactive session. However, a command invoked from a script or non-interactive mode should not depend on interactive prompts that an automated caller cannot answer. For automated tasks, prefer passing all options and arguments on the command line; use interactive prompts only when the command genuinely requires an interactive user session.
 
-## 4. Các điểm mở rộng ở phạm vi ứng dụng
+## 4. Application-Wide Extension Points
 
-### 4.1. CommandRegistryCustomizer: tùy chỉnh tập command
+### 4.1. CommandRegistryCustomizer: Customizing the Command Set
 
-**CommandRegistry** lưu các command mà ứng dụng shell có thể gọi. Spring Shell tự đưa các command đã định nghĩa trong application context vào registry. Ứng dụng có thể đăng ký hoặc gỡ command động thông qua registry.
+**CommandRegistry** stores the commands that the shell application can invoke. Spring Shell automatically populates the registry with commands defined in the application context. The application can dynamically register or unregister commands via the registry.
 
-**CommandRegistryCustomizer** là callback để tùy chỉnh registry. Ví dụ sau bổ sung một command chẩn đoán ở cấp ứng dụng:
+**CommandRegistryCustomizer** is a callback for customizing the registry. The following example adds an application-level diagnostics command:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -250,50 +250,50 @@ CommandRegistryCustomizer registerDiagnosticsCommand() {
     return registry -> registry.registerCommand(
             Command.builder()
                     .name("diagnostics")
-                    .description("Hiển thị thông tin chẩn đoán.")
-                    .execute(context -> "CLI đang hoạt động")
+                    .description("Display diagnostic information.")
+                    .execute(context -> "CLI is running")
                     .build()
     );
 }
 ~~~
 
-Đây là nơi phù hợp để điều chỉnh tập command chung khi khởi tạo ứng dụng, chẳng hạn bổ sung command đến từ module tùy chọn hoặc gỡ command không được đóng gói trong một cấu hình triển khai. Khi registry đã hoạt động, API **CommandRegistry** cũng cung cấp thao tác đăng ký và gỡ command.
+This is the right place to adjust the global command set at application startup, such as adding commands from optional modules or removing commands not packaged in a particular deployment profile. Once the registry is active, the **CommandRegistry** API also supports registering and removing commands.
 
-Không dùng việc ẩn hoặc gỡ command làm cơ chế bảo mật duy nhất. Một command không xuất hiện trong help vẫn có thể bị gọi qua một đường khác nếu còn được đăng ký ở nơi khác; và quyền truy cập tài nguyên vẫn phải được xác minh trong service. Registry quyết định command nào được shell công bố, còn service quyết định người gọi có được phép thực hiện hành động hay không.
+Do not rely on hiding or removing commands as the sole security mechanism. A command missing from help could still be invoked via another path if registered elsewhere; resource access permissions must still be verified in the service. The registry controls which commands the shell exposes, whereas the service decides whether the caller is authorized to perform the action.
 
-### 4.2. CommandParser: thay đổi quy tắc phân tích đầu vào
+### 4.2. CommandParser: Changing Input Parsing Rules
 
-**CommandParser** nhận chuỗi đầu vào và trả về **ParsedInput**. Parser mặc định hỗ trợ tên command, subcommand, option và argument theo cú pháp của Spring Shell. Spring Shell 4 cho phép ứng dụng cung cấp parser riêng dưới dạng bean nếu cú pháp mặc định không đáp ứng yêu cầu.
+**CommandParser** takes an input string and returns **ParsedInput**. The default parser supports command names, subcommands, options, and arguments using Spring Shell's syntax. Spring Shell 4 allows an application to supply a custom parser as a bean if the default syntax does not meet requirements.
 
-Một parser tùy chỉnh có ảnh hưởng đến mọi command dùng parser đó. Vì vậy, chỉ nên thay parser khi ứng dụng có yêu cầu cú pháp thực sự ở phạm vi toàn CLI, ví dụ cần tương thích với một định dạng lệnh có sẵn. Nếu chỉ một command có cách xử lý giá trị đặc biệt, hãy dùng option/argument có kiểu phù hợp và xử lý trong command hoặc service.
+A custom parser affects every command that uses it. Therefore, replace the parser only when the application genuinely has a CLI-wide syntactic requirement, such as compatibility with an existing command format. If only one command has special value formatting, use an appropriately typed option/argument and handle it in the command or service.
 
-Parser có nhiệm vụ phân tích cú pháp, không thực hiện truy vấn cơ sở dữ liệu, không kiểm tra quyền nghiệp vụ và không chạy lệnh. Nó nên là thành phần có hành vi xác định: cùng một chuỗi đầu vào và cùng cấu hình sẽ tạo ra cùng một kết quả phân tích. Thay đổi parser cũng cần được kiểm thử với quoting, escaping, option có dấu gạch ngang và argument có khoảng trắng để tránh làm hỏng các command đang dùng.
+The parser's job is syntax parsing—not querying databases, checking business permissions, or running commands. It should be deterministic: the same input string and configuration must yield the same parsed result. Customizing the parser must also be tested with quoting, escaping, hyphenated options, and arguments with spaces to avoid breaking existing commands.
 
-### 4.3. Runner, input và giao diện tương tác
+### 4.3. Runner, Input, and Interactive UI
 
-Runner quyết định shell nhận đầu vào theo cách nào. Spring Shell 4 có runner tương tác và runner non-interactive; JLine bổ sung khả năng chỉnh sửa dòng lệnh, lịch sử và completion cho terminal tương thích. Đây là lựa chọn ở phạm vi vận hành ứng dụng, không phải logic riêng của một command.
+The runner controls how the shell receives input. Spring Shell 4 provides interactive and non-interactive runners; JLine adds line editing, history, and completion for compatible terminals. These are application-level operational choices, not logic belonging to a single command.
 
-Nếu command cần thu thập nhiều bước đầu vào có hướng dẫn, có thể dùng **ComponentFlow** và các component tương tác của Spring Shell. Chẳng hạn, wizard có thể hỏi endpoint, chọn môi trường, xác nhận thao tác rồi chuyển kết quả đã chọn cho service. Các thành phần này tổ chức trải nghiệm nhập liệu; chúng không nên thay thế kiểm tra quyền, validation nghiệp vụ hoặc logic giao dịch.
+If a command needs to gather multi-step guided input, you can use **ComponentFlow** and Spring Shell's interactive components. For example, a wizard can prompt for an endpoint, pick an environment, confirm the action, and pass the selected values to a service. These components organize the input experience; they must not replace authorization checks, business validation, or transaction logic.
 
-Giữ ranh giới rõ ràng giữa ba phần: runner tiếp nhận đầu vào, command điều phối tương tác và service thực hiện công việc. Nhờ đó, service có thể được gọi từ command khác, job nền hoặc bài kiểm thử mà không cần khởi chạy terminal.
+Keep a crisp boundary among the three layers: the runner receives input, the command coordinates interaction, and the service performs the work. Consequently, the service can be invoked from another command, a background job, or a test without launching a terminal.
 
-## 5. Đặt logic nghiệp vụ ở đâu?
+## 5. Where Should Business Logic Live?
 
-Hãy xem một lệnh triển khai ứng dụng. Mỗi trách nhiệm có một nơi phù hợp:
+Consider an application deployment command. Each responsibility has its rightful place:
 
-| Công việc | Thành phần chịu trách nhiệm |
+| Task | Responsible component |
 |---|---|
-| Định nghĩa **deploy --environment --version** và help | Method **@Command**, **@Option** |
-| Gợi ý **dev**, **staging**, **prod** khi nhấn Tab | **CompletionProvider** |
-| Báo chưa cấu hình thông tin truy cập | **AvailabilityProvider** |
-| Kiểm tra option có rỗng hoặc sai độ dài không | Bean Validation |
-| Xác minh người dùng có quyền triển khai môi trường production không | **DeploymentService** hoặc authorization service |
-| Kiểm tra version đã được phát hành và môi trường còn cho phép triển khai không | **DeploymentService** |
-| Thực hiện triển khai và ghi nhận kết quả | **DeploymentService** cùng các thành phần nghiệp vụ |
-| Chuyển **DeploymentConflictException** thành mã thoát dễ nhận diện | **ExitStatusExceptionMapper** |
-| Thêm hoặc gỡ command quản trị theo cấu hình ứng dụng | **CommandRegistryCustomizer** |
+| Define **deploy --environment --version** and help | **@Command** method, **@Option** |
+| Suggest **dev**, **staging**, **prod** on Tab | **CompletionProvider** |
+| Report that credentials are not configured | **AvailabilityProvider** |
+| Check whether an option is blank or has invalid length | Bean Validation |
+| Verify the user has permission to deploy to production | **DeploymentService** or authorization service |
+| Verify the version is released and the environment allows deployment | **DeploymentService** |
+| Execute the deployment and record the result | **DeploymentService** and domain components |
+| Translate **DeploymentConflictException** into a recognizable exit code | **ExitStatusExceptionMapper** |
+| Add or remove admin commands by application profile | **CommandRegistryCustomizer** |
 
-Một method command nên đóng vai trò adapter mỏng:
+A command method should act as a thin adapter:
 
 ~~~java
 @Component
@@ -305,7 +305,7 @@ class DeploymentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @Command(name = "deploy", description = "Triển khai một phiên bản.")
+    @Command(name = "deploy", description = "Deploy a version.")
     public String deploy(
             @Option(longName = "environment", required = true) String environment,
             @Option(longName = "version", required = true) String version) {
@@ -313,76 +313,76 @@ class DeploymentCommands {
         DeploymentResult result =
                 deploymentService.deploy(environment, version);
 
-        return "Đã triển khai " + result.version()
-                + " lên " + result.environment();
+        return "Deployed " + result.version()
+                + " to " + result.environment();
     }
 }
 ~~~
 
-Method nhận dữ liệu đã được shell phân tích, gọi service và trình bày kết quả. Service không cần biết lệnh được gọi từ JLine, script hay một thành phần khác. Nếu mai sau ứng dụng bổ sung REST API để triển khai, cùng service vẫn có thể được tái sử dụng.
+The method receives data parsed by the shell, invokes the service, and formats the result. The service does not need to know whether the command came from JLine, a script, or another component. If the application later adds a REST API for deployment, the exact same service can be reused.
 
-Không đưa toàn bộ nghiệp vụ vào provider chỉ vì provider có thể truy cập Spring bean. Một provider được gọi trong thời điểm UI cần thông tin, có thể được gọi nhiều lần và có thể chạy khi người dùng chưa thực sự thực thi command. Nếu đặt side effect vào provider, người dùng có thể vô tình kích hoạt hành động khi chỉ đang xem gợi ý.
+Do not stuff business logic into a provider simply because the provider can access Spring beans. Providers are invoked when the UI needs information, may run multiple times, and can execute before the user actually invokes a command. Putting side effects inside a provider risks triggering actions when the user is merely browsing suggestions.
 
-## 6. Dấu hiệu cho thấy đang dùng sai điểm mở rộng
+## 6. Signs of Misusing an Extension Point
 
-- **Provider thực hiện hành động:** nhấn Tab hoặc kiểm tra availability lại tạo kết nối, ghi dữ liệu hay chạy deployment. Chuyển side effect sang command/service.
-- **Availability thay thế authorization:** command hiển thị là unavailable nên service bỏ qua kiểm tra quyền. Giữ kiểm tra quyền trong service vì trạng thái có thể đổi sau lần kiểm tra availability.
-- **Completion là nguồn xác thực:** service chấp nhận mọi giá trị chỉ vì nó từng xuất hiện trong danh sách gợi ý. Xác thực lại giá trị tại thời điểm thực thi.
-- **Parser chứa nghiệp vụ:** parser truy vấn database để quyết định option nào hợp lệ. Parser chỉ nên xử lý cú pháp; việc kiểm tra dữ liệu thuộc service.
-- **Exception mapper sửa dữ liệu:** mapper bắt exception rồi tự rollback hoặc chạy lại thao tác. Xử lý giao dịch và retry ở tầng nghiệp vụ phù hợp; mapper chỉ chuyển exception thành kết quả CLI.
-- **Command method chứa toàn bộ hệ thống:** method vừa parse, kiểm tra quyền, gọi nhiều repository, xử lý giao dịch và định dạng output. Tách phần nghiệp vụ vào service để tái sử dụng và kiểm thử độc lập.
-- **Registry được dùng làm tường bảo mật:** command bị ẩn nhưng service không kiểm tra quyền. Ẩn command chỉ cải thiện trải nghiệm và cách công bố giao diện.
-- **Tùy biến parser quá sớm:** một command có quy tắc riêng khiến toàn bộ cú pháp CLI bị thay đổi. Trước hết hãy thử biểu diễn bằng named option, positional argument hoặc subcommand.
+- **Provider performs actions:** pressing Tab or checking availability opens connections, writes data, or triggers a deployment. Move side effects into the command/service.
+- **Availability replaces authorization:** the command displays as unavailable, so the service skips permission checks. Keep permission checks in the service because state can change after availability was evaluated.
+- **Completion treated as validation:** the service accepts any value merely because it appeared in suggestions. Re-validate values at execution time.
+- **Parser contains business logic:** the parser queries the database to decide which options are valid. The parser should handle syntax only; data validation belongs in the service.
+- **Exception mapper mutates data:** the mapper catches an exception and manually rolls back or retries the operation. Handle transactions and retries in the appropriate business layer; the mapper only turns exceptions into CLI outcomes.
+- **Command method contains the entire system:** the method parses, checks permissions, calls multiple repositories, manages transactions, and formats output. Extract business logic into services for reuse and independent testing.
+- **Registry used as a security wall:** commands are hidden while services skip authorization. Hiding commands only improves UX and interface exposure.
+- **Premature parser customization:** one command's special rule forces changes to the entire CLI syntax. First try expressing it with named options, positional arguments, or subcommands.
 
-## 7. Kiểm thử từng ranh giới
+## 7. Testing Each Boundary
 
-Kiểm thử nên xác minh mỗi điểm mở rộng chỉ làm đúng nhiệm vụ của nó:
+Tests should verify that each extension point performs only its assigned role:
 
-1. **Command logic:** gọi application service với dữ liệu đã phân tích và trả về thông báo hoặc kết quả phù hợp. Có thể kiểm thử service mà không cần khởi chạy shell.
-2. **AvailabilityProvider:** khi chưa kết nối, provider trả về unavailable cùng lý do dễ hiểu; sau khi kết nối, provider trả về available. Xác minh provider không tạo kết nối hoặc thay đổi trạng thái.
-3. **CompletionProvider:** đầu vào đang gõ tạo ra các gợi ý phù hợp; provider không thực thi command hoặc ghi dữ liệu.
-4. **Bean Validation:** tham số rỗng, quá dài hoặc nhỏ hơn giới hạn bị từ chối trước khi command method được gọi.
-5. **ExitStatusExceptionMapper:** từng loại exception quan trọng được ánh xạ sang mã và mô tả mong đợi; lỗi không được nhận diện có fallback rõ ràng.
-6. **CommandRegistryCustomizer:** command được bổ sung hoặc gỡ đúng theo cấu hình; tên command không bị đăng ký trùng.
-7. **CommandParser:** cú pháp thông thường vẫn hoạt động sau khi tùy chỉnh; kiểm tra cả dấu nháy, escape, option và argument.
-8. **Chế độ chạy:** command hoạt động với terminal tương tác và với script/non-interactive. Những command yêu cầu **InputReader** cần được kiểm tra riêng vì script không thể tự trả lời prompt tùy ý.
+1. **Command logic:** invokes the application service with parsed data and returns an appropriate message or result. The service can be tested without starting the shell.
+2. **AvailabilityProvider:** when disconnected, returns unavailable with a clear reason; once connected, returns available. Verify the provider does not open connections or mutate state.
+3. **CompletionProvider:** partial typed input produces appropriate proposals; the provider does not execute commands or write data.
+4. **Bean Validation:** blank, oversized, or out-of-bounds parameters are rejected before the command method is called.
+5. **ExitStatusExceptionMapper:** each important exception type maps to the expected code and description; unrecognized errors have a clear fallback.
+6. **CommandRegistryCustomizer:** commands are added or removed according to configuration; no duplicate command names are registered.
+7. **CommandParser:** standard syntax continues working after customization; test quotes, escapes, options, and arguments.
+8. **Execution modes:** commands work in both interactive terminals and scripts/non-interactive mode. Commands requiring **InputReader** must be tested separately because scripts cannot interactively answer arbitrary prompts.
 
-Trong kiểm thử tích hợp, có thể dùng hỗ trợ kiểm thử của Spring Shell để gửi command và xác nhận output. Đồng thời kiểm thử trực tiếp provider như các function/service thông thường để xác định lỗi nằm ở hook hay ở nghiệp vụ. Khi một command thất bại, cần xác định đó là lỗi cú pháp, validation, availability, nghiệp vụ hay ánh xạ exit status; các loại lỗi này có ý nghĩa khác nhau với người dùng và script gọi CLI.
+In integration tests, use Spring Shell's testing utilities to send commands and assert output. Also unit-test providers directly as ordinary functions/services to isolate whether a bug sits in the hook or in business logic. When a command fails, determine whether it is a syntax, validation, availability, business, or exit-status mapping error; these categories carry different meanings for users and scripts calling the CLI.
 
-## 8. Khác biệt tên API giữa 3.x và 4.x
+## 8. API Name Differences Between 3.x and 4.x
 
-Nếu duy trì ứng dụng qua nhiều phiên bản, cần chú ý một số tên thay đổi:
+When maintaining an application across versions, watch for several renamed APIs:
 
-| Khái niệm | Spring Shell 3.x | Spring Shell 4.x |
+| Concept | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|
-| Đăng ký command lập trình | **CommandRegistration** | **Command** / **Command.Builder** |
-| Tập command | **CommandCatalog** | **CommandRegistry** |
-| Tùy chỉnh catalog | **CommandCatalogCustomizer** | **CommandRegistryCustomizer** |
-| Gợi ý đầu vào | **ValueProvider**, **CompletionResolver** tùy mô hình | **CompletionProvider** |
-| Availability của annotation mới | **@CommandAvailability** và **AvailabilityProvider** | Thuộc tính **availabilityProvider** trên **@Command** |
-| Ánh xạ lỗi | **CommandExceptionResolver** | **ExitStatusExceptionMapper** |
-| Parser | Cơ chế phân tích theo mô hình registration của 3.x | **CommandParser** |
+| Programmatic command registration | **CommandRegistration** | **Command** / **Command.Builder** |
+| Command collection | **CommandCatalog** | **CommandRegistry** |
+| Catalog customization | **CommandCatalogCustomizer** | **CommandRegistryCustomizer** |
+| Input suggestions | **ValueProvider**, **CompletionResolver** depending on model | **CompletionProvider** |
+| Availability in new annotations | **@CommandAvailability** and **AvailabilityProvider** | **availabilityProvider** attribute on **@Command** |
+| Error mapping | **CommandExceptionResolver** | **ExitStatusExceptionMapper** |
+| Parser | Parsing mechanism per 3.x registration model | **CommandParser** |
 
-Các dòng phiên bản có thể tiếp tục bổ sung API, vì vậy hãy dùng tài liệu đúng minor/patch version trước khi chuyển mã. Đặc biệt, không lấy ví dụ **CommandCatalogCustomizer** của 3.x rồi đổi tên class một cách máy móc; hợp đồng và kiểu command mà registry quản lý trong 4.x đã thay đổi.
+Releases may continue adding APIs, so consult documentation for your exact minor/patch version before migrating code. In particular, do not copy a 3.x **CommandCatalogCustomizer** example and mechanically rename classes; the contracts and command types managed by the registry changed in 4.x.
 
-## 9. Cách quyết định có cần mở rộng hay không
+## 9. Deciding Whether an Extension Is Needed
 
-Trước khi tạo một extension bean, hãy trả lời ba câu hỏi:
+Before introducing an extension bean, answer three questions:
 
-- Hành vi có thuộc riêng một command không? Nếu có, ưu tiên metadata hoặc provider được gắn trực tiếp vào command.
-- Hành vi có cần áp dụng cho mọi command hoặc thay đổi cách toàn CLI hoạt động không? Nếu có, xem xét parser hoặc registry customizer ở cấp ứng dụng.
-- Hành vi có làm thay đổi dữ liệu, kiểm tra quyền hoặc thực hiện quy trình nghiệp vụ không? Nếu có, đặt nó trong application/domain service và gọi service từ command.
+- Does the behavior belong solely to one command? If yes, prefer metadata or a provider attached directly to that command.
+- Does the behavior apply to all commands or alter how the entire CLI works? If yes, consider an application-level parser or registry customizer.
+- Does the behavior mutate data, check permissions, or execute a business workflow? If yes, place it in an application/domain service and invoke that service from the command.
 
-Nếu chức năng mặc định của Spring Shell đã đáp ứng nhu cầu, không cần thêm extension point. Một command có thể chỉ cần **@Command**, các tham số **@Option**/**@Argument** và một lời gọi service. Chỉ mở rộng khi có yêu cầu cụ thể mà metadata và hành vi mặc định chưa giải quyết được.
+If Spring Shell's default behavior already meets your needs, no extra extension point is necessary. A command may only need **@Command**, **@Option**/**@Argument** parameters, and a service call. Extend only when a concrete requirement cannot be solved with default metadata and behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation model, programmatic model và **CommandRegistry**.
-- [Spring Shell — Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html) — **AvailabilityProvider** và điều kiện command khả dụng.
-- [Spring Shell — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — **CompletionProvider** và **CompletionProposal**.
-- [Spring Shell — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) — Bean Validation trước khi thực thi command.
-- [Spring Shell — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html) — **ExitStatusExceptionMapper** và mã thoát.
-- [Spring Shell — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html) — **CommandContext**, input reader và output writer.
-- [Spring Shell — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html) — đọc dữ liệu trong command.
-- [Spring Shell — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — quy tắc phân tích option/argument và tùy biến **CommandParser**.
-- [Spring Shell API — CommandRegistryCustomizer](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/CommandRegistryCustomizer.html) — hook tùy chỉnh registry.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation model, programmatic model, and **CommandRegistry**.
+- [Spring Shell — Command Availability](https://docs.spring.io/spring-shell/reference/commands/availability.html) — **AvailabilityProvider** and command availability preconditions.
+- [Spring Shell — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — **CompletionProvider** and **CompletionProposal**.
+- [Spring Shell — Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html) — Bean Validation prior to command execution.
+- [Spring Shell — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html) — **ExitStatusExceptionMapper** and exit codes.
+- [Spring Shell — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html) — **CommandContext**, input reader, and output writer.
+- [Spring Shell — Reading Input](https://docs.spring.io/spring-shell/reference/commands/reading.html) — reading input inside commands.
+- [Spring Shell — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — option/argument parsing rules and customizing **CommandParser**.
+- [Spring Shell API — CommandRegistryCustomizer](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/CommandRegistryCustomizer.html) — registry customization hook.

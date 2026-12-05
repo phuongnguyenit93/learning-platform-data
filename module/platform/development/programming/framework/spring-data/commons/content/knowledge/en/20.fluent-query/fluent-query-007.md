@@ -1,34 +1,34 @@
-# ReactiveFluentQuery và các phép kết thúc tương ứng
+# ReactiveFluentQuery and Its Terminal Operations
 
-`ReactiveFluentQuery` là biến thể fluent query dành cho truy vấn reactive trong Spring Data Commons. Thay vì trả ngay một đối tượng, danh sách hoặc số đếm, các phép kết thúc trả về publisher như `Mono<T>` và `Flux<T>`.
+`ReactiveFluentQuery` is the fluent query variant for reactive queries in Spring Data Commons. Instead of immediately returning an object, list, or count, its terminal operations return publishers such as `Mono<T>` and `Flux<T>`.
 
-Điểm thay đổi không chỉ nằm ở kiểu trả về. Ứng dụng cần hiểu thời điểm subscription, cách biểu diễn không có dữ liệu, cách truyền lỗi và cách kết hợp truy vấn vào một luồng reactive hoàn chỉnh.
+The change goes beyond the return type. Applications must understand subscription timing, how absence of data is represented, how errors propagate, and how queries compose into a complete reactive pipeline.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Dùng fluent query trong callback của `ReactiveQueryByExampleExecutor.findBy`.
-- Chọn đúng giữa `first`, `one`, `all`, `count`, `exists` và phân trang khi được hỗ trợ.
-- Phân biệt `Mono.empty()`, `Mono.just(false)` và `Mono.just(0L)`.
-- Xử lý trường hợp không có dữ liệu và trường hợp có nhiều kết quả.
-- Trả publisher cho tầng gọi mà không tự tạo subscription hoặc chặn luồng xử lý.
-- Nhận biết giới hạn phụ thuộc module, driver và phiên bản Spring Data.
+- Use fluent queries inside the `ReactiveQueryByExampleExecutor.findBy` callback.
+- Choose appropriately among `first`, `one`, `all`, `count`, `exists`, and pagination when supported.
+- Distinguish `Mono.empty()`, `Mono.just(false)`, and `Mono.just(0L)`.
+- Handle missing data and multiple-results cases.
+- Return publishers to the caller without manually creating subscriptions or blocking execution threads.
+- Recognize limits imposed by modules, drivers, and Spring Data versions.
 
-Bài sử dụng Query by Example (QBE) làm nguồn điều kiện. `ReactiveFluentQuery<T>` là interface lồng trong `org.springframework.data.repository.query.FluentQuery`. Repository cần một module thực sự hỗ trợ reactive QBE và các thao tác được sử dụng.
+This lesson uses Query by Example (QBE) as the criteria source. `ReactiveFluentQuery<T>` is a nested interface inside `org.springframework.data.repository.query.FluentQuery`. The repository requires a module that genuinely supports reactive QBE and the operations used.
 
-Một interface reactive trong Commons không biến một driver đồng bộ thành driver reactive. Kiểu projection, đường dẫn sắp xếp, phân trang và cách thực thi truy vấn vẫn phải phù hợp với module lưu trữ cụ thể.
+A reactive interface in Commons does not turn a synchronous driver into a reactive driver. Projection types, sort paths, pagination, and query execution must still fit the specific storage module.
 
-## 2. Mono và Flux thay đổi hợp đồng trả về như thế nào?
+## 2. How Mono and Flux Change the Return Contract
 
-Trong Reactor:
+In Reactor:
 
-- `Mono<T>` phát tối đa một phần tử, sau đó hoàn tất; nó cũng có thể hoàn tất mà không phát phần tử.
-- `Flux<T>` có thể phát nhiều phần tử, không có phần tử, hoặc kết thúc bằng lỗi.
-- Lỗi trong quá trình thực thi được truyền qua tín hiệu lỗi thay vì biến thành một phần tử dữ liệu thông thường.
-- Publisher không phát giá trị null. Không có phần tử và có một phần tử mang giá trị `false` hoặc `0L` là những trạng thái khác nhau.
+- `Mono<T>` emits at most one element and then completes; it can also complete without emitting any element.
+- `Flux<T>` can emit multiple elements, zero elements, or terminate with an error.
+- Errors during execution propagate via the error signal rather than becoming a regular data item.
+- Publishers never emit null values. Having no element and having an element carrying `false` or `0L` are distinct states.
 
-Ví dụ:
+Examples:
 
 ```java
 Mono<Customer> customer;
@@ -37,31 +37,31 @@ Mono<Boolean> found;
 Flux<Customer> customers;
 ```
 
-Đoạn mã cần các import:
+This snippet requires imports:
 
 ```java
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 ```
 
-Tên `Mono<Customer>` không có nghĩa đã có sẵn một khách hàng trong bộ nhớ. Nó biểu diễn một nguồn có thể phát một khách hàng, hoàn tất rỗng hoặc báo lỗi khi được thực thi.
+The type `Mono<Customer>` does not mean a customer is already present in memory. It represents a source that can emit a customer, complete empty, or signal an error when executed.
 
-## 3. Repository và dữ liệu mẫu
+## 3. Repository and Sample Data
 
-### 3.1. Domain tối giản
+### 3.1. Minimal Domain
 
-Các ví dụ giả định domain `Customer` có getter, setter và mapping đúng với module đang dùng:
+The examples assume the `Customer` domain class has getters, setters, and mappings matching the module in use:
 
-| Thuộc tính | Kiểu Java | Vai trò |
+| Property | Java Type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `displayName` | `String` | Tên hiển thị |
-| `email` | `String` | Email tra cứu |
-| `country` | `String` | Mã quốc gia |
+| `id` | `Long` | Unique identifier |
+| `displayName` | `String` | Display name |
+| `email` | `String` | Lookup email |
+| `country` | `String` | Country code |
 
-Các field tham chiếu không được gán sẵn giá trị trên probe mới. Nếu domain thật có field nguyên thủy hoặc initializer, cần kiểm soát chúng để không tạo thêm điều kiện ngoài ý muốn.
+Reference fields are left unset on a new probe. If a real domain class has primitive fields or field initializers, control them carefully so they do not add unintended filter criteria.
 
-Repository chỉ khai báo khả năng cần cho bài:
+The repository declares only the capability needed for this lesson:
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -73,9 +73,9 @@ public interface CustomerRepository
 }
 ```
 
-`Repository` là marker interface. Module reactive cần tạo được implementation tương ứng; khai báo trên không tự cung cấp toàn bộ phương thức CRUD.
+`Repository` is a marker interface. The reactive module must be able to generate the corresponding implementation; the declaration above does not automatically supply all CRUD methods.
 
-### 3.2. Tạo Example
+### 3.2. Creating an Example
 
 ```java
 import org.springframework.data.domain.Example;
@@ -90,11 +90,11 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Trong các đoạn mã tiếp theo, `customerRepository` là repository đã được ứng dụng cung cấp, còn `example` là điều kiện quốc gia VN. Các snippet là những lựa chọn sử dụng riêng, không yêu cầu gọi tất cả liên tiếp.
+In the following snippets, `customerRepository` is the application-provided repository, and `example` is the `VN` country filter. The snippets are independent usage options and do not need to be invoked sequentially together.
 
-Giả định việc so khớp mã quốc gia phù hợp với matcher và module lưu trữ.
+It is assumed that matching on country code aligns with the matcher and storage module.
 
-### 3.3. Dữ liệu để đối chiếu kết quả
+### 3.3. Data for Comparing Results
 
 | id | displayName | email | country |
 | --- | --- | --- | --- |
@@ -103,31 +103,31 @@ Giả định việc so khớp mã quốc gia phù hợp với matcher và modul
 | 103 | Binh | binh@example.test | TH |
 | 104 | Chi | chi@example.test | VN |
 
-Quốc gia VN có ba kết quả, TH có một kết quả và JP không có kết quả. Email trùng được giữ có chủ đích để minh họa trường hợp không duy nhất.
+Country `VN` has three matches, `TH` has one match, and `JP` has no matches. The duplicate email is kept intentionally to illustrate non-unique cases.
 
-## 4. Bảng đối chiếu các phép kết thúc
+## 4. Comparison Table of Terminal Operations
 
-Đối với `ReactiveFluentQuery<T>` đang xét, khi không đặt giới hạn riêng cho truy vấn:
+For the `ReactiveFluentQuery<T>` under consideration, without a separate limit on the query:
 
-| Phép kết thúc | Kiểu trả về | Không có kết quả | Một kết quả | Nhiều kết quả |
+| Terminal Operation | Return Type | No Results | One Result | Multiple Results |
 | --- | --- | --- | --- | --- |
-| `first()` | `Mono<T>` | Hoàn tất rỗng | Phát phần tử đó | Phát phần tử đầu theo thứ tự |
-| `one()` | `Mono<T>` | Hoàn tất rỗng | Phát phần tử đó | Báo lỗi `IncorrectResultSizeDataAccessException` |
-| `all()` | `Flux<T>` | Hoàn tất rỗng | Phát một phần tử | Phát các phần tử phù hợp |
-| `count()` | `Mono<Long>` | Phát `0L` | Phát `1L` | Phát số lượng phù hợp |
-| `exists()` | `Mono<Boolean>` | Phát `false` | Phát `true` | Phát `true` |
+| `first()` | `Mono<T>` | Completes empty | Emits that element | Emits first element by sort order |
+| `one()` | `Mono<T>` | Completes empty | Emits that element | Signals `IncorrectResultSizeDataAccessException` |
+| `all()` | `Flux<T>` | Completes empty | Emits one element | Emits matching elements |
+| `count()` | `Mono<Long>` | Emits `0L` | Emits `1L` | Emits matching count |
+| `exists()` | `Mono<Boolean>` | Emits `false` | Emits `true` | Emits `true` |
 
-Nếu phiên bản và module hỗ trợ `page(Pageable)`, phép này trả `Mono<Page<T>>`: một phần tử Page chứa nội dung cùng metadata phân trang. Trang không có nội dung vẫn là một đối tượng Page, không đồng nghĩa publisher rỗng.
+If your version and module support `page(Pageable)`, it returns `Mono<Page<T>>`: a single `Page` element holding content and pagination metadata. A page with no content is still a `Page` object, not an empty publisher.
 
-So với fluent query đồng bộ:
+Compared with synchronous fluent queries:
 
-- `Optional<T>` ở `first` và `one` được thay bằng `Mono<T>` có thể rỗng.
-- `List<T>` ở `all` được thay bằng `Flux<T>`.
-- `long` và `boolean` được đưa vào `Mono<Long>` và `Mono<Boolean>`.
+- `Optional<T>` in `first` and `one` becomes `Mono<T>`, which may complete empty.
+- `List<T>` in `all` becomes `Flux<T>`.
+- `long` and `boolean` are wrapped in `Mono<Long>` and `Mono<Boolean>`.
 
-Không tự bọc kết quả thành `Mono<Optional<T>>` hoặc `Mono<Flux<T>>` nếu tầng gọi không có một hợp đồng đặc biệt yêu cầu các lớp lồng nhau đó.
+Do not wrap results into `Mono<Optional<T>>` or `Mono<Flux<T>>` unless a caller has a specific contract requiring those nested types.
 
-## 5. first(): nhận phần tử đầu theo thứ tự
+## 5. first(): Receiving the First Element in Order
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -145,15 +145,15 @@ Mono<Customer> firstCustomer = customerRepository.findBy(
 );
 ```
 
-Khi được subscribe và thực thi thành công trên bộ dữ liệu minh họa, publisher phát khách hàng 101 rồi hoàn tất.
+When subscribed to and executed successfully against the sample dataset, the publisher emits customer `101` and completes.
 
-Tên An đứng trước Chi theo giả định thứ tự của ví dụ. Hai bản ghi cùng tên An được phân định bằng ID tăng dần.
+`An` precedes `Chi` under the example's assumed ordering. The two records named `An` are ordered by ascending `id`.
 
-Nếu không có `Sort`, không nên hiểu “đầu tiên” là ID nhỏ nhất, bản ghi mới nhất hoặc thứ tự chèn. Tên thuộc tính trong Sort là tên domain như `displayName`, không phải tên cột hay tên getter.
+Without a `Sort`, “first” should not be assumed to mean smallest ID, newest record, or insertion order. Property names in `Sort` are domain property names like `displayName`, not column names or getter names.
 
-`first()` cho phép có nhiều bản ghi phù hợp. Nó chọn một phần tử và không dùng để xác nhận kết quả duy nhất. Nếu nghiệp vụ yêu cầu phát hiện trùng dữ liệu, cần hợp đồng của `one()`.
+`first()` permits multiple matching records. It picks one element and is not used to verify uniqueness. If business logic requires detecting duplicate data, use the contract of `one()`.
 
-## 6. one(): tối đa một kết quả, lỗi nếu có nhiều
+## 6. one(): At Most One Result, Error on Multiple
 
 ```java
 Mono<Customer> uniqueCustomer = customerRepository.findBy(
@@ -162,11 +162,11 @@ Mono<Customer> uniqueCustomer = customerRepository.findBy(
 );
 ```
 
-Vì `example` quốc gia VN phù hợp với ba khách hàng, việc thực thi báo lỗi `org.springframework.dao.IncorrectResultSizeDataAccessException`.
+Because `example` for country `VN` matches three customers, execution signals `org.springframework.dao.IncorrectResultSizeDataAccessException`.
 
-Nếu dùng một Example tìm quốc gia TH, publisher phát khách hàng 103. Nếu tìm JP, publisher hoàn tất rỗng.
+If using an `Example` searching for `TH`, the publisher emits customer `103`. If searching for `JP`, the publisher completes empty.
 
-`one()` không có nghĩa bắt buộc phải tìm thấy một phần tử. Nó yêu cầu kết quả không có nhiều hơn một phần tử. Muốn yêu cầu đúng một phần tử, ứng dụng phải xử lý thêm trường hợp rỗng:
+`one()` does not mean an element is guaranteed to be found. It requires that no more than one element matches. To require exactly one element, the application must additionally handle the empty case:
 
 ```java
 Mono<Customer> requiredCustomer = customerRepository.findBy(
@@ -174,21 +174,21 @@ Mono<Customer> requiredCustomer = customerRepository.findBy(
     query -> query.one()
 ).switchIfEmpty(
     Mono.error(new IllegalStateException(
-        "Không tìm thấy khách hàng"
+        "Customer not found"
     ))
 );
 ```
 
-Hai tình huống vẫn được phân biệt:
+Both situations remain distinct:
 
-- Không có dữ liệu: fallback của `switchIfEmpty` phát lỗi ứng dụng.
-- Có nhiều dữ liệu: lỗi cardinality của `one()` được truyền xuống.
+- No data: the `switchIfEmpty` fallback emits an application error.
+- Multiple records: the cardinality error from `one()` propagates downstream.
 
-Thêm `sortBy` trước `one()` không làm ba kết quả biến thành một. Nếu chỉ muốn chọn phần tử đứng đầu, hãy dùng `first()`.
+Adding `sortBy` before `one()` does not turn three results into one. If you only want to pick the leading element, use `first()`.
 
-Cũng không nên dùng `all().take(1).singleOrEmpty()` để kiểm tra duy nhất: `take(1)` đã giới hạn luồng còn một phần tử và che mất việc nguồn có thể có nhiều kết quả.
+Also do not use `all().take(1).singleOrEmpty()` to check uniqueness: `take(1)` already truncates the stream to one element and hides the fact that the source may have multiple results.
 
-## 7. all(): nhiều phần tử dưới dạng Flux
+## 7. all(): Multiple Elements as a Flux
 
 ```java
 Flux<Customer> customers = customerRepository.findBy(
@@ -199,9 +199,9 @@ Flux<Customer> customers = customerRepository.findBy(
 );
 ```
 
-Với dữ liệu minh họa, luồng phát lần lượt các khách hàng 101, 102 và 104 theo thứ tự đã chọn, rồi hoàn tất.
+With the sample data, the stream emits customers `101`, `102`, and `104` in order, then completes.
 
-Điểm khác với biến thể đồng bộ là `all()` trả `Flux<Customer>`, không trả `List<Customer>`. Ứng dụng có thể biến đổi từng phần tử khi chúng đi qua pipeline:
+The difference from the synchronous variant is that `all()` returns `Flux<Customer>`, not `List<Customer>`. The application can transform each element as it flows through the pipeline:
 
 ```java
 public record CustomerSummary(
@@ -219,9 +219,9 @@ Flux<CustomerSummary> summaries = customers.map(
 );
 ```
 
-Ví dụ record dùng Java 17 trở lên; DTO class thông thường cũng có thể thay thế.
+The record example uses Java 17+; a regular DTO class can also be used instead.
 
-Nếu tầng gọi thực sự cần danh sách:
+If the caller genuinely needs a list:
 
 ```java
 import java.util.List;
@@ -229,27 +229,27 @@ import java.util.List;
 Mono<List<Customer>> customerList = customers.collectList();
 ```
 
-`collectList()` đợi nguồn hoàn tất và gom các phần tử vào bộ nhớ. Khi nguồn rỗng, nó phát một danh sách rỗng thay vì hoàn tất không có phần tử.
+`collectList()` waits for the source to complete and gathers elements into memory. When the source is empty, it emits an empty list rather than completing without an element.
 
-Do đó:
+Therefore:
 
 ```text
-Flux rỗng
+Empty Flux
     -> collectList()
-    -> Mono phát List rỗng
+    -> Mono emitting an empty List
 ```
 
-Không dùng `collectList()` cho tập dữ liệu có thể rất lớn nếu nghiệp vụ không cần toàn bộ danh sách.
+Do not use `collectList()` on a potentially huge dataset if business logic does not require the entire list.
 
-### 7.1. Backpressure không thay thế phân trang nghiệp vụ
+### 7.1. Backpressure Does Not Replace Business Pagination
 
-Flux tham gia giao thức backpressure: subscriber có thể yêu cầu số phần tử mà nó sẵn sàng nhận. Tuy nhiên, điều đó không có nghĩa một request HTTP tự có số trang, tổng số trang hoặc một truy vấn giới hạn đúng bằng số phần tử đang được yêu cầu.
+`Flux` participates in the backpressure protocol: a subscriber can request how many items it is ready to receive. However, that does not mean an HTTP request automatically gets a page number, total page count, or a query bounded to the exact requested element count.
 
-Cách lấy dữ liệu theo lô, buffer và truyền demand xuống driver phụ thuộc implementation. Backpressure không bảo đảm bộ nhớ luôn bị chặn ở một hằng số nhỏ và không thay thế việc thiết kế truy vấn phù hợp.
+How data is batched, buffered, and how demand propagates down to the driver depends on the implementation. Backpressure does not guarantee memory stays bounded to a small constant, nor does it replace proper query design.
 
-Nếu màn hình cần trang 0, kích thước 20 và tổng số kết quả, cần một API phân trang được hỗ trợ; không chỉ thêm `take(20)` vào một Flux rồi xem đó là một Page đầy đủ.
+If a screen needs page 0, size 20, and the total count, you need a supported pagination API; do not simply tack `take(20)` onto a `Flux` and treat it as a complete `Page`.
 
-## 8. count(): Mono phát số lượng, kể cả số không
+## 8. count(): A Mono Emitting the Count, Including Zero
 
 ```java
 Mono<Long> total = customerRepository.findBy(
@@ -258,26 +258,26 @@ Mono<Long> total = customerRepository.findBy(
 );
 ```
 
-Với quốc gia VN, publisher phát `3L`. Với JP, nó phát `0L`.
+For country `VN`, the publisher emits `3L`. For `JP`, it emits `0L`.
 
-Đây là điểm quan trọng:
+This is an important distinction:
 
 ```text
-Không có bản ghi phù hợp
+No matching records
     -> count()
     -> onNext(0L)
     -> onComplete()
 ```
 
-Nó khác với:
+It differs from:
 
 ```text
-Không có bản ghi phù hợp
+No matching records
     -> first()
-    -> onComplete() mà không có onNext
+    -> onComplete() without onNext
 ```
 
-Vì count phát một giá trị kể cả khi số lượng bằng không, `switchIfEmpty` không phải cách xử lý `0L`. Hãy dùng toán tử trên giá trị:
+Because `count` emits a value even when the count is zero, `switchIfEmpty` is not the way to handle `0L`. Use operators on the emitted value instead:
 
 ```java
 Mono<Boolean> hasCustomers = total.map(
@@ -285,9 +285,9 @@ Mono<Boolean> hasCustomers = total.map(
 );
 ```
 
-Nếu nhu cầu ban đầu chỉ là tồn tại, hãy dùng `exists()` trực tiếp. Ví dụ trên chỉ minh họa cách xử lý số đếm.
+If the original need is only existence, use `exists()` directly. The snippet above only illustrates handling the count value.
 
-Cũng cần phân biệt:
+Also distinguish:
 
 ```java
 Mono<Long> countAtQuery = customerRepository.findBy(
@@ -301,11 +301,11 @@ Mono<Long> countFromStream = customerRepository.findBy(
 ).count();
 ```
 
-Ở trường hợp thứ hai, Reactor đếm các phần tử đi qua Flux; luồng phải đọc các phần tử từ nguồn để hoàn thành phép đếm. Trường hợp thứ nhất yêu cầu phép đếm ở cấp truy vấn, cho implementation cơ hội dùng cơ chế đếm phù hợp với kho.
+In the second case, Reactor counts the elements passing through the `Flux`; the stream must read elements from the source to complete the count. The first case requests counting at the query level, giving the implementation a chance to use the store's counting mechanism.
 
-Không khẳng định mọi module đều sinh SQL COUNT hoặc phép đếm luôn rẻ. Chi phí phụ thuộc điều kiện, index, đặc tính kho và chiến lược thực thi.
+Do not assume every module generates SQL `COUNT` or that counting is always cheap. Cost depends on predicates, indexes, store characteristics, and execution strategy.
 
-## 9. exists(): Mono phát true hoặc false
+## 9. exists(): A Mono Emitting true or false
 
 ```java
 Mono<Boolean> found = customerRepository.findBy(
@@ -314,9 +314,9 @@ Mono<Boolean> found = customerRepository.findBy(
 );
 ```
 
-Với điều kiện VN, publisher phát `true`; với JP, nó phát `false`.
+For `VN`, the publisher emits `true`; for `JP`, it emits `false`.
 
-`false` là một phần tử hợp lệ nên đoạn mã sau không chuyển false thành true:
+`false` is a valid element, so the snippet below does not turn `false` into `true`:
 
 ```java
 Mono<Boolean> result = found.switchIfEmpty(
@@ -324,27 +324,27 @@ Mono<Boolean> result = found.switchIfEmpty(
 );
 ```
 
-Fallback chỉ dùng khi nguồn hoàn tất không phát phần tử. Nó không được chọn vì phần tử Boolean có giá trị false.
+A fallback only runs when the source completes without emitting an element. It is not triggered just because a Boolean element has the value `false`.
 
-Để xử lý hai nhánh:
+To handle both branches:
 
 ```java
 Mono<String> message = found.map(
     exists -> exists
-        ? "Có khách hàng phù hợp"
-        : "Không có khách hàng phù hợp"
+        ? "Matching customer found"
+        : "No matching customer found"
 );
 ```
 
-Nếu mỗi nhánh cần một thao tác bất đồng bộ khác, dùng `flatMap` và trả về publisher phù hợp từ từng nhánh.
+If each branch needs a different asynchronous operation, use `flatMap` and return the appropriate publisher from each branch.
 
-Một số cách như `all().hasElements()` cũng có thể trả lời có phần tử hay không ở cấp luồng. Tuy nhiên, khi đang xây truy vấn fluent và chỉ cần sự tồn tại, `query.exists()` diễn đạt trực tiếp nhu cầu để module lựa chọn cách thực thi. Không mặc định mọi cách viết có cùng truy vấn xuống kho.
+Approaches like `all().hasElements()` can also check whether elements exist at the stream level. However, when building a fluent query and only needing existence, `query.exists()` expresses the intent directly so the module can choose how to execute it. Do not assume every phrasing produces the exact same store query.
 
-Kiểm tra tồn tại không bảo đảm dữ liệu sẽ không đổi trước bước ghi tiếp theo. Nếu email phải duy nhất, vẫn cần cơ chế duy nhất và xử lý xung đột phù hợp với kho; `exists()` không tự khóa khoảng thời gian giữa kiểm tra và ghi.
+Checking existence does not guarantee data will not change before a subsequent write step. If email must be unique, you still need a uniqueness mechanism and conflict handling appropriate for the store; `exists()` does not lock the window between checking and writing.
 
-## 10. page(Pageable): một Page được phát qua Mono
+## 10. page(Pageable): A Page Emitted via Mono
 
-Khi phiên bản và module hỗ trợ thao tác phân trang reactive:
+When the version and module support reactive pagination:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -360,17 +360,17 @@ Mono<Page<Customer>> customerPage =
     );
 ```
 
-`page` trong ví dụ là một phép kết thúc fluent. Kết quả là publisher phát một Page, không phải Flux chỉ phát nội dung của trang.
+`page` in this example is a fluent terminal operation. The result is a publisher emitting a `Page`, not a `Flux` emitting only the page content.
 
-Với điều kiện VN và kích thước 20:
+With condition `VN` and size 20:
 
-- Nội dung trang có ba khách hàng.
-- Tổng số phần tử phù hợp là ba theo kết quả truy vấn phân trang.
-- Page chứa thông tin chỉ số trang, kích thước và các metadata liên quan.
+- Page content has three customers.
+- Total matching elements is three according to the paginated query result.
+- `Page` holds page index, size, and related metadata.
 
-Nếu trang không có nội dung, kiểm tra `page.isEmpty()` hoặc `page.getContent().isEmpty()` bên trong toán tử reactive. Không dùng `switchIfEmpty` với kỳ vọng nó nhận diện một Page có nội dung rỗng.
+If the page has no content, check `page.isEmpty()` or `page.getContent().isEmpty()` inside a reactive operator. Do not use `switchIfEmpty` expecting it to detect a `Page` with empty content.
 
-Ví dụ chuyển nội dung sang DTO và giữ metadata:
+Example mapping content to a DTO while preserving metadata:
 
 ```java
 Mono<Page<CustomerSummary>> summaryPage =
@@ -382,18 +382,18 @@ Mono<Page<CustomerSummary>> summaryPage =
     ));
 ```
 
-Có hai phép map khác nhau:
+There are two different `map` calls:
 
-- `Mono.map` biến đổi đối tượng Page được phát.
-- `Page.map` biến đổi từng phần tử bên trong Page.
+- `Mono.map` transforms the emitted `Page` object.
+- `Page.map` transforms each element inside the `Page`.
 
-Cách chuyển đổi này diễn ra sau khi đọc Customer; nó không tự tạo projection tại kho dữ liệu.
+This conversion happens after reading `Customer`; it does not create a projection at the data store.
 
-Metadata tổng có thể yêu cầu thêm công việc đếm. Không khẳng định mọi lần gọi luôn phát ra đúng hai truy vấn. Nếu chỉ cần tiếp tục lấy dữ liệu mà không cần tổng, hãy đối chiếu các API Slice, giới hạn hoặc cuộn mà module và phiên bản thực sự hỗ trợ.
+Total metadata may require extra counting work. Do not assume every call always executes exactly two queries. If you only need to keep reading without a total count, check which `Slice`, limiting, or scrolling APIs your module and version actually support.
 
-## 11. Projection trước phép kết thúc
+## 11. Projections Before the Terminal Operation
 
-Nếu module hỗ trợ projection interface:
+If the module supports interface projections:
 
 ```java
 public interface CustomerView {
@@ -412,47 +412,47 @@ Flux<CustomerView> views = customerRepository.findBy(
 );
 ```
 
-Có thể chọn `first()` thay `all()` để nhận `Mono<CustomerView>` trong trường hợp được hỗ trợ.
+You can choose `first()` instead of `all()` to receive `Mono<CustomerView>` where supported.
 
-`as(...)` cấu hình kiểu kết quả, còn `all()` hoặc `first()` kết thúc yêu cầu fluent. Không mặc định một phép đổi kiểu kết quả làm truy vấn chỉ đọc đúng các cột hoặc field xuất hiện trong projection; cần xác minh implementation.
+`as(...)` configures the result type, while `all()` or `first()` terminates the fluent request. Do not assume changing the result type causes the query to read only the columns or fields declared on the projection; verify the implementation.
 
-Projection không tự loại bỏ bản ghi trùng và không đổi `one()` thành phép kiểm tra số giá trị tên khác nhau. Các loại projection interface, DTO theo constructor và projection lồng nhau cũng không có mức hỗ trợ đồng nhất ở mọi module.
+Projections do not deduplicate records and do not turn `one()` into a distinct-name count check. Interface projections, constructor DTOs, and nested projections also do not have uniform support across every module.
 
-## 12. Subscription: phép kết thúc fluent chưa phải subscribe
+## 12. Subscription: A Fluent Terminal Operation Is Not Yet Subscribing
 
-Tên gọi “phép kết thúc” có nghĩa kết thúc phần xây dựng fluent query và trả về publisher. Nó không có nghĩa mã ứng dụng đã nhận dữ liệu ngay tại dòng gọi.
+The term “terminal operation” means ending the fluent query construction and returning a publisher. It does not mean the application code has already received data on that line.
 
-Với publisher truy vấn reactive thông thường, công việc đọc diễn ra khi có subscription. Tuy nhiên, mã Java tạo probe, xác thực đối số hoặc gọi callback có thể chạy ngay lúc xây pipeline, tùy cách API được gọi và implementation.
+With typical reactive query publishers, reading work happens upon subscription. However, Java code constructing probes, validating arguments, or invoking callbacks may execute immediately while building the pipeline, depending on how the API is called and implemented.
 
-Vì vậy, cần tách hai thời điểm:
+Therefore, separate two moments in time:
 
-| Thời điểm | Công việc có thể xảy ra |
+| Moment | Work That Can Occur |
 | --- | --- |
-| Xây pipeline | Tạo probe, tạo Example, cấu hình fluent, xác thực đầu vào |
-| Subscription và thực thi | Đọc dữ liệu, phát phần tử, hoàn tất hoặc truyền lỗi |
+| Building the pipeline | Creating the probe, creating `Example`, fluent configuration, validating inputs |
+| Subscription and execution | Reading data, emitting elements, completing or propagating errors |
 
-Một service nên trả publisher đã kết hợp đầy đủ cho tầng gọi. Trong luồng request được framework reactive quản lý, framework đảm nhiệm subscription.
+A service should return the fully composed publisher to its caller. In a request flow managed by a reactive framework, the framework handles subscribing.
 
-Không gọi `subscribe()` bên trong service chỉ để lấy dữ liệu rồi trả một biến bên ngoài:
+Do not call `subscribe()` inside a service just to fetch data and return an external variable:
 
-- Callback xử lý dữ liệu có thể chạy sau khi phương thức đã trả về.
-- Subscription riêng làm tách lỗi và cancellation khỏi luồng request.
-- Tầng gọi không còn kiểm soát được đầy đủ vòng đời truy vấn.
+- Data-handling callbacks might run after the method has already returned.
+- A detached subscription separates errors and cancellation from the request flow.
+- The caller loses full control over the query lifecycle.
 
-Cũng không gọi `block()` trên luồng cần giữ tính non-blocking chỉ để đổi `Mono<Customer>` thành Customer. Hãy kết hợp bằng `map`, `flatMap`, `switchIfEmpty` rồi trả publisher.
+Also do not call `block()` on a thread that must remain non-blocking just to turn `Mono<Customer>` into `Customer`. Compose with `map`, `flatMap`, `switchIfEmpty` and return the publisher.
 
-Một publisher truy vấn không mặc nhiên là cache kết quả. Subscribe lại có thể thực thi lại truy vấn và nhìn thấy dữ liệu mới; không suy ra hai subscription sẽ dùng cùng dữ liệu hoặc cùng transaction.
+A query publisher does not automatically cache results. Subscribing twice can execute the query twice and observe newer data; do not infer that two subscriptions share the same data or transaction.
 
-## 13. Ví dụ service trả một Mono hoàn chỉnh
+## 13. Complete Service Example Returning a Mono
 
-Phương thức dưới đây được đặt trong service đã có `customerRepository`:
+The method below sits inside a service that already holds `customerRepository`:
 
 ```java
 public Mono<Customer> findRequiredByEmail(String email) {
     return Mono.defer(() -> {
         if (email == null || email.isBlank()) {
             return Mono.error(new IllegalArgumentException(
-                "Email tìm kiếm không được để trống"
+                "Search email must not be blank"
             ));
         }
 
@@ -474,34 +474,34 @@ public Mono<Customer> findRequiredByEmail(String email) {
             query -> query.one()
         ).switchIfEmpty(
             Mono.error(new IllegalStateException(
-                "Không tìm thấy khách hàng"
+                "Customer not found"
             ))
         );
     });
 }
 ```
 
-Đoạn mã dùng `String.isBlank()` của Java 11 trở lên, cùng các import Reactor và Spring Data đã giới thiệu.
+This snippet uses Java 11+ `String.isBlank()`, along with the Reactor and Spring Data imports introduced earlier.
 
-Hành vi:
+Behavior:
 
-1. Kiểm tra đầu vào khi publisher được subscribe.
-2. Tạo probe riêng trong mỗi lần thực thi supplier của `Mono.defer`.
-3. Tra cứu với hợp đồng tối đa một kết quả.
-4. Đổi trường hợp không có dữ liệu thành lỗi ứng dụng.
-5. Truyền lỗi nhiều kết quả hoặc lỗi truy vấn về tầng gọi.
+1. Validates the input when the publisher is subscribed to.
+2. Creates a dedicated probe on each execution of `Mono.defer`'s supplier.
+3. Looks up with an at-most-one-result contract.
+4. Turns missing data into an application error.
+5. Propagates multiple-result errors or query errors to the caller.
 
-`Mono.defer` trì hoãn cả phần tạo truy vấn bên trong supplier. Nó không biến một lời gọi chặn thành I/O non-blocking và không tự thay thế transaction.
+`Mono.defer` defers query construction inside the supplier as well. It does not turn a blocking call into non-blocking I/O and does not replace transactions.
 
-Việc tạo probe riêng giúp tránh chia sẻ một đối tượng mẫu có thể bị sửa giữa các subscription. Không sửa probe sau khi đã xây pipeline với kỳ vọng đó là cách thay đổi điều kiện an toàn.
+Creating a fresh probe prevents sharing a mutable sample object across subscriptions. Do not mutate a probe after building a pipeline expecting that to be a safe way to change criteria.
 
-Quy tắc so khớp email phải nhất quán với nghiệp vụ và kho dữ liệu, bao gồm chuẩn hóa, hoa thường và collation. So khớp exact trong matcher không tự tạo unique constraint hoặc unique index.
+Email matching rules must align with business logic and the data store, including normalization, case sensitivity, and collation. Exact matching in the matcher does not automatically create a unique constraint or unique index.
 
-## 14. Xử lý lỗi đúng vị trí
+## 14. Handling Errors in the Right Place
 
-Các lỗi đọc dữ liệu trong quá trình reactive execution được truyền qua tín hiệu lỗi. Một khối try/catch bao quanh việc tạo Mono không bắt được các lỗi phát sinh về sau khi publisher được subscribe.
+Data-reading errors during reactive execution propagate via the error signal. A `try/catch` block around creating the `Mono` will not catch errors thrown later when the publisher is subscribed to.
 
-Có thể ánh xạ riêng lỗi nhiều kết quả:
+You can map the multiple-results error specifically:
 
 ```java
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
@@ -513,13 +513,13 @@ Mono<Customer> customer = findRequiredByEmail(
 ).onErrorMap(
     IncorrectResultSizeDataAccessException.class,
     error -> new IllegalStateException(
-        "Dữ liệu khách hàng không đáp ứng yêu cầu duy nhất",
+        "Customer data does not satisfy the uniqueness requirement",
         error
     )
 );
 ```
 
-Không nên chuyển mọi lỗi thành nguồn rỗng:
+Do not convert all errors into an empty source:
 
 ```java
 Mono<Customer> hiddenFailure = customerRepository.findBy(
@@ -528,13 +528,13 @@ Mono<Customer> hiddenFailure = customerRepository.findBy(
 ).onErrorResume(error -> Mono.empty());
 ```
 
-Cách xử lý đó có thể làm lỗi dữ liệu trùng, lỗi kết nối và lỗi truy vấn đều bị hiểu thành không tìm thấy khách hàng.
+That handling can make duplicate-data errors, connection failures, and query failures all look like customer not found.
 
-Cũng cần phân biệt lỗi xảy ra trước khi publisher được trả về, chẳng hạn xác thực đối số hoặc lỗi trong phần xây truy vấn được thực thi ngay. Nếu hợp đồng ứng dụng cần đưa cả việc xây truy vấn vào luồng lỗi reactive, có thể đặt phần đó trong `Mono.defer` hoặc `Flux.defer` phù hợp. Không mặc định mọi exception của một phương thức trả Mono đều tự xuất hiện dưới dạng tín hiệu lỗi.
+Also distinguish errors occurring before the publisher is returned, such as argument validation or errors in eager query construction. If an application contract requires routing query construction into the reactive error stream too, place that logic inside `Mono.defer` or `Flux.defer` as appropriate. Do not assume every exception inside a method returning `Mono` automatically surfaces as an error signal.
 
-## 15. Kết hợp kết quả bằng map và flatMap
+## 15. Composing Results with map and flatMap
 
-Dùng `map` khi hàm chuyển đổi trả một giá trị thông thường:
+Use `map` when the transformation function returns a plain value:
 
 ```java
 Mono<CustomerSummary> summary = findRequiredByEmail(
@@ -545,13 +545,13 @@ Mono<CustomerSummary> summary = findRequiredByEmail(
 ));
 ```
 
-Nếu bước tiếp theo đã trả một Mono, cần `flatMap` để kết hợp vào luồng. Ví dụ giả định có service cung cấp phương thức:
+If the next step itself returns a `Mono`, use `flatMap` to compose it into the stream. For example, assuming a service provides:
 
 ```java
 Mono<CustomerSummary> enrich(Customer customer);
 ```
 
-Cách kết hợp:
+How to compose:
 
 ```java
 Mono<CustomerSummary> summary = findRequiredByEmail(
@@ -559,55 +559,55 @@ Mono<CustomerSummary> summary = findRequiredByEmail(
 ).flatMap(customer -> summaryService.enrich(customer));
 ```
 
-Dùng `map` cho hàm trả Mono sẽ tạo một lớp publisher lồng nhau thay vì trực tiếp nhận luồng kết quả mong muốn.
+Using `map` with a function returning a `Mono` produces a nested publisher layer instead of directly yielding the desired result stream.
 
-Với Flux có các bước bất đồng bộ, `flatMap` có thể làm thứ tự phát kết quả khác thứ tự truy vấn vì các bước hoàn tất ở thời điểm khác nhau. Nếu phải giữ thứ tự bằng cách xử lý lần lượt, cân nhắc `concatMap`; đồng thời đánh giá độ song song và hiệu năng theo yêu cầu.
+With a `Flux` involving asynchronous steps, `flatMap` can cause emission order to differ from query order because steps finish at different times. If order must be preserved through sequential processing, consider `concatMap` while evaluating concurrency and performance against requirements.
 
-Một điểm tương tự là cùng tên phương thức nhưng khác tầng API:
+A related detail is identical method names at different API layers:
 
-| Lời gọi | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `query.all()` | Kết thúc fluent query để nhận Flux các kết quả |
-| `flux.all(predicate)` | Kiểm tra mọi phần tử của Flux có thỏa predicate hay không |
-| `query.count()` | Yêu cầu phép đếm qua API truy vấn |
-| `flux.count()` | Đếm các phần tử đi qua một Flux |
+| `query.all()` | Terminates fluent query to obtain a `Flux` of results |
+| `flux.all(predicate)` | Checks whether every element of the `Flux` satisfies the predicate |
+| `query.count()` | Requests a count through the query API |
+| `flux.count()` | Counts elements passing through a `Flux` |
 
-Hãy xác định biến đang là fluent query hay publisher trước khi diễn giải ý nghĩa của toán tử.
+Identify whether a variable is a fluent query or a publisher before interpreting what an operator means.
 
-## 16. Các tình huống cần tự đối chiếu
+## 16. Scenarios to Verify Yourself
 
-| Tình huống | Hành vi cần hiểu |
+| Scenario | Behavior to Understand |
 | --- | --- |
-| Tìm JP bằng first | Mono hoàn tất rỗng |
-| Tìm JP bằng one | Mono hoàn tất rỗng, không lỗi vì thiếu dữ liệu |
-| Tìm JP bằng count | Mono phát 0L |
-| Tìm JP bằng exists | Mono phát false |
-| Tìm JP bằng all rồi collectList | Mono phát một danh sách rỗng |
-| Tìm VN bằng one | Tín hiệu lỗi nhiều kết quả |
-| Tìm VN bằng first với thứ tự tên rồi ID | Phát khách hàng 101 |
-| Subscribe hai lần vào nguồn truy vấn | Có thể thực thi hai lần, không mặc định dùng cache |
-| exists trả false rồi có request khác ghi dữ liệu | Kết quả kiểm tra trước không ngăn xung đột khi ghi |
+| Search `JP` with `first` | `Mono` completes empty |
+| Search `JP` with `one` | `Mono` completes empty, no error for missing data |
+| Search `JP` with `count` | `Mono` emits `0L` |
+| Search `JP` with `exists` | `Mono` emits `false` |
+| Search `JP` with `all` then `collectList` | `Mono` emits an empty list |
+| Search `VN` with `one` | Signals multiple-results error |
+| Search `VN` with `first` ordered by name then ID | Emits customer `101` |
+| Subscribe twice to the query source | May execute twice; does not cache by default |
+| `exists` returns `false`, then another request writes data | Prior check does not prevent write conflicts |
 
-Các bảng trong bài mô tả hợp đồng và kết quả logic trên dữ liệu minh họa. Khi triển khai, cần đối chiếu đúng module, mapping và phiên bản của dự án.
+The tables in this lesson describe contracts and logical outcomes on the sample data. When implementing, verify the exact module, mapping, and version in your project.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Vì sao không dùng `Optional.empty()` làm giá trị trả trực tiếp của reactive `one()`?
-2. Nếu `exists()` phát false, `switchIfEmpty` có được chọn không?
-3. Nếu `count()` phát 0L, đó có phải Mono rỗng không?
-4. Vì sao `all().collectList()` có thể gây áp lực bộ nhớ?
-5. `first()` không có Sort có bảo đảm trả khách hàng mới nhất không?
-6. Vì sao `subscribe()` trong service không phải cách phù hợp để biến kết quả truy vấn thành một biến trả về đồng bộ?
-7. Khi module không hỗ trợ projection mong muốn, chuyển từng Customer sang DTO bằng `map` có đồng nghĩa kho chỉ đọc các field DTO không?
+1. Why is `Optional.empty()` not used as the direct return value of reactive `one()`?
+2. If `exists()` emits `false`, is `switchIfEmpty` triggered?
+3. If `count()` emits `0L`, is that an empty `Mono`?
+4. Why can `all().collectList()` create memory pressure?
+5. Does `first()` without a `Sort` guarantee returning the newest customer?
+6. Why is calling `subscribe()` inside a service not an appropriate way to turn a query result into a synchronous return variable?
+7. When a module does not support the desired projection, does transforming each `Customer` to a DTO with `map` mean the store only reads the DTO fields?
 
-Gợi ý đáp án:
+Suggested answers:
 
-1. Reactive one trả `Mono<T>`; không có dữ liệu được biểu diễn bằng hoàn tất không phát phần tử.
-2. Không. False là một phần tử đã được phát.
-3. Không. 0L là giá trị số đếm.
-4. Vì các phần tử được gom lại cho đến khi nguồn hoàn tất.
-5. Không. Cần thứ tự theo thuộc tính nghiệp vụ phù hợp.
-6. Vì subscription có vòng đời bất đồng bộ riêng, làm tách kết quả và lỗi khỏi luồng trả về.
-7. Không. Map biến đổi dữ liệu đã đọc, không tự giới hạn dữ liệu truy vấn tại kho.
+1. Reactive `one` returns `Mono<T>`; absence of data is represented by completing without emitting an element.
+2. No. `false` is an emitted element.
+3. No. `0L` is a numeric count value.
+4. Because elements are accumulated in memory until the source completes.
+5. No. An order using the appropriate business property is required.
+6. Because a subscription has its own asynchronous lifecycle, detaching results and errors from the returned stream.
+7. No. `map` transforms data already read; it does not restrict what data is queried at the store.
 
-Nguyên tắc áp dụng là chọn phép kết thúc theo nhu cầu dữ liệu, giữ nguyên ý nghĩa rỗng và lỗi, rồi kết hợp publisher đến đúng tầng chịu trách nhiệm subscription. Khả năng reactive thực tế phải được hỗ trợ xuyên suốt bởi module và driver lưu trữ.
+The guiding principle is to choose the terminal operation according to the data requirement, preserve the meaning of emptiness and errors, and compose publishers all the way up to the layer responsible for subscription. True reactive capability must be supported end-to-end by both the module and storage driver.

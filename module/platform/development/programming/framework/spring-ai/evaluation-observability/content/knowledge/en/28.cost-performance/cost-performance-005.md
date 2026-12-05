@@ -1,89 +1,89 @@
-# Đặt ngân sách đánh giá và giới hạn số công việc đồng thời
+# Setting Evaluation Budgets and Concurrency Limits
 
-## 1. Vì sao evaluation cần budget và concurrency control?
+## 1. Why Does Evaluation Need Budget and Concurrency Control?
 
-Một evaluation run có thể gọi ứng dụng candidate hàng nghìn lần, tạo embedding, truy vấn VectorStore, gọi tool và chạy LLM-as-a-judge. Nếu chạy toàn bộ dataset với nhiều candidate cùng lúc, chi phí có thể tăng nhanh, provider có thể trả 429, queue có thể phình to và các request quan trọng của người dùng có thể bị chậm.
+An evaluation run can invoke the candidate application thousands of times, generate embeddings, query a `VectorStore`, call tools, and run LLM-as-a-judge. Running an entire dataset across multiple candidates simultaneously can cause costs to spike rapidly, trigger 429 responses from providers, bloat queues, and slow down critical user-facing requests.
 
-Ngân sách và giới hạn đồng thời giúp nhóm kiểm soát hai câu hỏi:
+Budgets and concurrency limits help teams control two questions:
 
-- **Có thể tiêu bao nhiêu để đánh giá?** Giới hạn tiền, tokens, số model calls, số judge calls, thời gian worker và tổng thời gian run.
-- **Có thể chạy bao nhiêu việc cùng lúc?** Giới hạn số evaluation jobs, case attempts, model calls và tool calls đang hoạt động theo năng lực ứng dụng/provider.
+- **How much can we spend on evaluation?** Limits on dollars, tokens, model calls, judge calls, worker time, and total run duration.
+- **How much work can run concurrently?** Limits on active evaluation jobs, case attempts, model calls, and tool calls matching application/provider capacity.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, budget phải tính đến candidate execution cost và evaluation cost. Một case RAG có thể tạo nhiều model calls; một case tool calling có thể tạo tool loop; evaluator có thể gọi judge nhiều lần. Chỉ nhân số case với giá trung bình của một model call sẽ đánh giá thấp ngân sách.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, budgets must account for both candidate execution cost and evaluation cost. A RAG case can generate multiple model calls; a tool-calling case can trigger tool loops; evaluators can invoke judges multiple times. Simply multiplying case count by the average price of one model call underestimates the required budget.
 
-Concurrency cũng không chỉ là số thread. Một evaluation job có thể fan out thành nhiều requests; mỗi request lại gọi embedding, ChatModel, VectorStore và tools. Cần giới hạn ở đúng tầng tạo tải và phối hợp các giới hạn để không vượt provider quota hoặc capacity của hệ thống.
+Concurrency is also not just thread count. One evaluation job can fan out into multiple requests; each request calls embeddings, `ChatModel`, `VectorStore`, and tools. Limits must be enforced at the exact layer generating load and coordinated so they do not exceed provider quotas or system capacity.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Ước tính budget cho dataset, candidate, repetitions, judge và retries.
-2. Phân biệt hard budget, soft budget, reservation và actual spend.
-3. Đặt giới hạn theo tiền, token, model calls, tool calls và wall-clock time.
-4. Thiết kế concurrency limit ở cấp run, tenant, provider, model và operation.
-5. Tổ chức queue, backpressure, fairness và cancellation.
-6. Xử lý rate limit, timeout, retry và partial results.
-7. Dùng distributed coordination khi evaluation workers chạy trên nhiều instance.
-8. Theo dõi budget utilization, queue wait, throughput, latency và quality.
-9. Thiết kế bài kiểm thử để xác nhận hệ thống không vượt budget hoặc provider quota.
+1. Estimate budgets across datasets, candidates, repetitions, judges, and retries.
+2. Distinguish hard budgets, soft budgets, reservations, and actual spend.
+3. Set limits by dollars, tokens, model calls, tool calls, and wall-clock time.
+4. Design concurrency limits at run, tenant, provider, model, and operation levels.
+5. Structure queues, backpressure, fairness, and cancellation.
+6. Handle rate limits, timeouts, retries, and partial results.
+7. Use distributed coordination when evaluation workers run across multiple instances.
+8. Monitor budget utilization, queue wait, throughput, latency, and quality.
+9. Design tests verifying that the system does not exceed budgets or provider quotas.
 
-## 2. Phân biệt job, case, attempt và operation
+## 2. Distinguishing Jobs, Cases, Attempts, and Operations
 
-Muốn đặt giới hạn đúng, trước hết phải phân biệt các cấp công việc:
+To place limits accurately, first distinguish the levels of work:
 
-| Cấp | Định nghĩa | Ví dụ |
+| Level | Definition | Example |
 |---|---|---|
-| Evaluation run | Một lần chạy một tập dataset với một cấu hình benchmark | So sánh prompt A và B trên dataset RAG v4 |
-| Candidate | Cấu hình prompt/model/retriever/tool được đánh giá | candidate-a, candidate-b |
-| Evaluation case | Một tình huống dữ liệu và expected outcome | hỏi trạng thái đơn hàng |
-| Attempt | Một lần thử chạy case cho candidate | lần đầu, retry sau timeout |
-| Application request | Request được gửi đến candidate application | POST /api/answers |
-| Model call | Một lần gọi ChatModel hoặc EmbeddingModel | planning, answer, judge |
-| Tool operation | Một lần thực thi tool/API | order lookup |
-| Infrastructure task | Công việc worker/queue/storage | load fixture, persist result |
+| Evaluation run | One execution of a dataset under a benchmark configuration | Comparing prompts A and B on RAG dataset v4 |
+| Candidate | The prompt/model/retriever/tool configuration under evaluation | `candidate-a`, `candidate-b` |
+| Evaluation case | One data scenario and expected outcome | order status inquiry |
+| Attempt | One try at running a case for a candidate | initial run, retry after timeout |
+| Application request | Request sent to the candidate application | `POST /api/answers` |
+| Model call | One call to `ChatModel` or `EmbeddingModel` | planning, answer, judge |
+| Tool operation | One execution of a tool/API | order lookup |
+| Infrastructure task | Worker/queue/storage work | load fixtures, persist results |
 
-Một run có 1.000 cases và 3 candidates không có nghĩa chỉ có 3.000 model calls. Mỗi attempt có thể có nhiều model calls, retrieval calls, tool calls và evaluator calls. Retry có thể làm số operation tăng thêm.
+A run with 1,000 cases and 3 candidates does not mean only 3,000 model calls. Each attempt can involve multiple model calls, retrieval calls, tool calls, and evaluator calls. Retries drive operation counts even higher.
 
-### Đặt concurrency ở đúng cấp
+### Enforce Concurrency at the Right Level
 
-Ví dụ có 10 evaluation jobs, mỗi job chạy 20 cases song song, mỗi case có thể tạo 2 model calls và 1 judge call. Nếu chỉ đặt thread pool của runner là 10, hệ thống vẫn có thể tạo hàng trăm requests downstream.
+Suppose there are 10 evaluation jobs, each running 20 cases in parallel, and each case makes 2 model calls and 1 judge call. Capping only the runner's thread pool at 10 can still generate hundreds of downstream requests.
 
-Do đó, cần ít nhất:
+Therefore, you need at least:
 
-- Run-level limit: số evaluation runs cùng hoạt động.
-- Case-level limit: số case attempts đang chạy trong một run.
-- Provider/model limit: số model requests đồng thời tới một provider/model.
-- Tool-level limit: số tool operations đồng thời tới một dịch vụ.
-- Global application limit: tổng tải mà candidate application chịu được.
+- Run-level limit: maximum active evaluation runs.
+- Case-level limit: maximum active case attempts within a run.
+- Provider/model limit: maximum concurrent model requests to a provider/model.
+- Tool-level limit: maximum concurrent tool operations to a service.
+- Global application limit: total load the candidate application can sustain.
 
-Các giới hạn này cần phối hợp. Một case permit không đồng nghĩa có quyền gửi vô hạn model/tool calls.
+These limits must coordinate. Holding a case permit does not grant unlimited model/tool calls.
 
-## 3. Phân rã ngân sách evaluation
+## 3. Breaking Down the Evaluation Budget
 
-Một evaluation run có thể phát sinh các khoản:
+An evaluation run can incur the following items:
 
-| Nhóm | Hoạt động |
+| Group | Activities |
 |---|---|
-| Candidate generation | ChatModel calls của candidate, gồm tool loop và retries |
-| Query embedding | Embedding câu hỏi hoặc sub-questions |
-| Retrieval | Vector DB query/read, metadata fetch, search |
-| Reranking | Reranker model hoặc compute |
-| Tool execution | API, database, compute và dịch vụ ngoài |
-| Evaluation | Judge, fact checker, semantic evaluator, adjudication |
+| Candidate generation | Candidate `ChatModel` calls, including tool loops and retries |
+| Query embedding | Embedding questions or sub-questions |
+| Retrieval | Vector DB queries/reads, metadata fetches, search |
+| Reranking | Reranker model or compute |
+| Tool execution | External APIs, databases, compute, and services |
+| Evaluation | Judges, fact checkers, semantic evaluators, adjudication |
 | Data processing | Dataset loading, parsing, transformation |
-| Infrastructure | Worker CPU/RAM/GPU, queue, storage, network |
-| Observability | Trace/log/metric ingest, retention và query |
+| Infrastructure | Worker CPU/RAM/GPU, queues, storage, network |
+| Observability | Trace/log/metric ingest, retention, and queries |
 
-Phải công bố budget scope:
+The budget scope must be declared:
 
-- Candidate budget: chỉ chi phí chạy candidate.
-- Evaluator budget: chi phí đo chất lượng.
-- Run budget: candidate + evaluator + overhead được chọn.
-- Fully allocated budget: run cost + shared infrastructure/observability allocation.
+- Candidate budget: only candidate execution costs.
+- Evaluator budget: quality measurement costs.
+- Run budget: candidate + evaluator + selected overhead.
+- Fully allocated budget: run cost + allocated shared infrastructure/observability.
 
-Không cộng evaluator cost vào candidate A nhưng bỏ khỏi candidate B. Nếu evaluator chạy sau mỗi candidate, hãy tính riêng và cộng vào run total theo cùng quy tắc.
+Do not add evaluator cost to candidate A while omitting it from candidate B. If the evaluator runs after each candidate, track it separately and add it to the run total using consistent rules.
 
-### Công thức tổng quan
+### Overall Formula
 
 \[
 B_{\mathrm{run}} =
@@ -92,7 +92,7 @@ B_{\mathrm{evaluation}} +
 B_{\mathrm{shared}}
 \]
 
-Trong đó:
+Where:
 
 \[
 B_{\mathrm{candidate}} =
@@ -109,20 +109,20 @@ B_{\mathrm{factcheck}} +
 B_{\mathrm{evaluation\ compute}}
 \]
 
-Đây là mô hình ngân sách. Khi tính tiền thực tế, dùng usage events và price catalog có version; không thay cost ledger bằng công thức ước lượng.
+This is a budget model. For actual accounting, use usage events and a versioned price catalog; do not replace the cost ledger with an estimation formula.
 
-## 4. Ước tính số operation trước khi chạy
+## 4. Estimating Operation Counts Before Execution
 
-Giả sử:
+Assume:
 
-- N là số evaluation cases.
-- K là số candidates.
-- R là số repetitions mỗi case/candidate.
-- A là số attempts tối đa cho mỗi attempt logic (bao gồm retry theo policy).
-- M là số model calls trung bình trên một attempt.
-- J là số judge calls trung bình trên một case/candidate.
+- `N` is the number of evaluation cases.
+- `K` is the number of candidates.
+- `R` is the number of repetitions per case/candidate.
+- `A` is the maximum attempts per logical attempt (including policy retries).
+- `M` is the average model calls per attempt.
+- `J` is the average judge calls per case/candidate.
 
-Ước tính upper bound:
+Upper-bound estimates:
 
 \[
 N_{\mathrm{candidate\ attempts}} = N \times K \times R \times A
@@ -137,49 +137,49 @@ N \times K \times R \times A \times M
 N_{\mathrm{judge\ calls}} \approx N \times K \times R \times J
 \]
 
-Đây chỉ là planning estimate. Một số judge có thể chạy lại theo attempt; nếu vậy, nhân judge calls với A. Tool loops và retrieval fan-out cũng cần ước tính riêng.
+This is only a planning estimate. Some judges may rerun per attempt; if so, multiply judge calls by `A`. Tool loops and retrieval fan-out also need separate estimates.
 
-### Ví dụ
+### Example
 
-Một benchmark có:
+A benchmark has:
 
 - 500 cases.
 - 2 candidates.
 - 1 repetition.
-- Trung bình 2 model calls cho mỗi candidate attempt.
-- 1 judge call cho mỗi case/candidate.
-- Tối đa 2 attempts nếu retry.
+- Average of 2 model calls per candidate attempt.
+- 1 judge call per case/candidate.
+- Maximum 2 attempts if retried.
 
-Upper bound đơn giản:
+Simple upper bounds:
 
-- Candidate attempts: 500 × 2 × 2 = 2.000.
-- Candidate model calls: 2.000 × 2 = 4.000.
-- Judge calls: 500 × 2 = 1.000 nếu judge chỉ chạy sau kết quả cuối.
+- Candidate attempts: 500 × 2 × 2 = 2,000.
+- Candidate model calls: 2,000 × 2 = 4,000.
+- Judge calls: 500 × 2 = 1,000 if the judge runs only on the final result.
 
-Nếu judge được chạy lại cho mỗi attempt, upper bound judge calls thành 2.000. Ghi rõ giả định này trong experiment manifest.
+If the judge reruns for every attempt, the judge call upper bound becomes 2,000. Document this assumption in the experiment manifest.
 
-## 5. Ước tính chi phí từ pilot run
+## 5. Estimating Costs from a Pilot Run
 
-Không nên dùng một average duy nhất cho mọi loại case. Hãy chọn pilot đại diện:
+Do not apply a single average across every case type. Select a representative pilot:
 
-- Simple answer không RAG/tool.
-- RAG có ít và nhiều chunks.
-- Tool workflow một vòng và nhiều vòng.
-- Long-context.
-- Case có retry/failure.
-- High-risk cần nhiều evaluator checks.
+- Simple answers without RAG/tools.
+- RAG with few and many chunks.
+- Single-round and multi-round tool workflows.
+- Long-context cases.
+- Cases with retries/failures.
+- High-risk cases requiring multiple evaluator checks.
 
-Với mỗi cohort, đo:
+For each cohort, measure:
 
 - Cost per candidate attempt.
 - Input/output/cached tokens.
 - Model calls per attempt.
 - Embedding/retrieval/tool usage.
-- Judge calls và judge tokens.
-- p50/p90/p95 cost và latency.
+- Judge calls and judge tokens.
+- p50/p90/p95 cost and latency.
 - Failure/retry rate.
 
-### Ước tính theo cohort
+### Cohort-Based Estimation
 
 \[
 B_{\mathrm{pilot}} =
@@ -187,52 +187,52 @@ B_{\mathrm{pilot}} =
 N_c \times \widehat{C}_c
 \]
 
-Trong đó N_c là số case dự kiến của cohort c, còn Ĉ_c là cost ước tính mỗi case từ pilot. Có thể dùng p90/p95 cost thay average cho hard budget để dự phòng case đắt bất thường.
+Where `N_c` is the expected case count in cohort `c`, and `Ĉ_c` is the estimated per-case cost from the pilot. You can use p90/p95 cost instead of the average for hard budgets to reserve headroom for unusually expensive cases.
 
-### Buffer không thay thế hard cap
+### Buffers Do Not Replace Hard Caps
 
-Thêm buffer cho usage variance, retries và provider pricing uncertainty. Ví dụ dự trù 20% không có nghĩa hệ thống được phép chi vượt budget đã được phê duyệt. Hard cap vẫn phải được enforce trước khi phát sinh thêm operation.
+Add a buffer for usage variance, retries, and provider pricing uncertainty. For example, provisioning a 20% buffer does not mean the system is allowed to exceed the approved budget. Hard caps must still be enforced before dispatching additional operations.
 
-## 6. Đặt nhiều loại budget
+## 6. Setting Multiple Budget Types
 
-Một run nên có các giới hạn độc lập:
+A run should have independent limits:
 
-| Budget | Giới hạn | Mục đích |
+| Budget | Limit | Purpose |
 |---|---|---|
-| Monetary budget | USD hoặc currency khác | Không vượt khoản chi được duyệt |
-| Input token budget | Tổng input tokens | Kiểm soát context và prompt |
-| Output token budget | Tổng output tokens | Tránh generation dài |
-| Model call budget | Số model calls | Giới hạn planner/tool loop/retry |
-| Tool call budget | Số tool operations | Tránh tool loop và API cost |
-| Embedding budget | Token/items/requests | Kiểm soát query và document embedding |
-| Case budget | Số cases/attempts | Giới hạn quy mô run |
-| Time budget | Deadline/wall-clock | Tránh run kéo dài vô hạn |
-| Concurrency budget | Số operation đang chạy | Bảo vệ capacity |
+| Monetary budget | USD or other currency | Stay within approved spend |
+| Input token budget | Total input tokens | Control context and prompts |
+| Output token budget | Total output tokens | Prevent runaway generation |
+| Model call budget | Number of model calls | Bound planner/tool loops/retries |
+| Tool call budget | Number of tool operations | Prevent tool loops and API costs |
+| Embedding budget | Tokens/items/requests | Control query and document embeddings |
+| Case budget | Number of cases/attempts | Bound run scale |
+| Time budget | Deadline/wall-clock | Prevent runs from hanging indefinitely |
+| Concurrency budget | Number of active operations | Protect capacity |
 
-Không dùng monetary budget thay thế các limit khác. Một tool call có thể rẻ nhưng gây side effect; một model call có thể rẻ nhưng chiếm provider quota; một task có thể dùng ít tiền nhưng chạy quá lâu.
+Do not rely on a monetary budget in place of other limits. A tool call may be cheap yet trigger side effects; a model call may be cheap yet consume provider quota; a task may cost little yet run far too long.
 
-### Hard limit và soft threshold
+### Hard Limits and Soft Thresholds
 
-- Soft threshold: cảnh báo, giảm tốc độ hoặc yêu cầu xác nhận theo policy.
-- Hard limit: từ chối cấp reservation mới khi budget không còn.
-- Emergency stop: dừng run khi phát hiện cost spike, runaway loop hoặc provider incident.
+- Soft threshold: alert, throttle down, or require confirmation per policy.
+- Hard limit: deny new reservations once budget is exhausted.
+- Emergency stop: halt the run on cost spikes, runaway loops, or provider incidents.
 
-Soft threshold không tự động cho phép vượt hard limit. Mỗi loại budget cần định nghĩa hành động cụ thể khi chạm ngưỡng.
+Soft thresholds do not automatically grant permission to cross hard limits. Each budget type must define concrete actions when thresholds are hit.
 
-## 7. Reservation trước khi chạy và actual cost sau khi chạy
+## 7. Reserving Before Execution and Settling Actual Cost Afterward
 
-Nếu chỉ kiểm tra actual cost sau mỗi request, nhiều worker đồng thời có thể cùng nhìn thấy budget còn đủ và cùng gửi operation vượt quá số dư.
+If you only check actual cost after each request, multiple concurrent workers can simultaneously see sufficient remaining budget and dispatch operations that overshoot the balance.
 
-Dùng cơ chế reservation:
+Use a reservation mechanism:
 
-1. Ước tính cost/usage tối đa cho batch hoặc case.
-2. Atomically reserve phần budget đó trước khi dispatch.
-3. Worker thực hiện operation trong reservation.
-4. Ghi actual usage/cost khi có kết quả.
-5. Release phần reservation không dùng.
-6. Nếu actual lớn hơn reservation, ghi variance và kiểm tra hard cap trước operation tiếp theo.
+1. Estimate maximum cost/usage for the batch or case.
+2. Atomically reserve that budget slice before dispatching.
+3. Worker executes the operation within the reservation.
+4. Record actual usage/cost when results return.
+5. Release the unused portion of the reservation.
+6. If actual exceeds reservation, record the variance and check hard caps before the next operation.
 
-### Công thức ngân sách khả dụng
+### Available Budget Formula
 
 \[
 B_{\mathrm{available}} =
@@ -241,37 +241,37 @@ B_{\mathrm{actual}} -
 B_{\mathrm{reserved}}
 \]
 
-Chỉ cấp thêm reservation nếu available budget đủ theo policy.
+Grant new reservations only when available budget satisfies policy.
 
-### Không double count reservation
+### Do Not Double-Count Reservations
 
-Reservation là khoản giữ chỗ, không phải actual cost. Khi settle:
+A reservation is a hold, not an actual cost. When settling:
 
-- Trừ reservation tương ứng.
-- Cộng actual cost vào ledger.
-- Release phần chênh chưa dùng.
-- Nếu thiếu usage, giữ trạng thái pending/estimated và reconcile sau.
+- Deduct the corresponding reservation.
+- Add actual cost to the ledger.
+- Release the unused difference.
+- If usage is missing, keep `pending`/`estimated` status and reconcile later.
 
-Không cộng reservation vào invoice total.
+Never include reservations in invoice totals.
 
-## 8. Budget ở cấp run, tenant và toàn hệ thống
+## 8. Budgets at Run, Tenant, and System-Wide Scopes
 
-Budget thường có nhiều scope lồng nhau:
+Budgets often have nested scopes:
 
-| Scope | Ví dụ giới hạn |
+| Scope | Example limit |
 |---|---|
-| Organization/global | Tổng chi evaluation mỗi ngày/tháng |
-| Tenant/project | Ngân sách cho một khách hàng hoặc team |
+| Organization/global | Total daily/monthly evaluation spend |
+| Tenant/project | Budget for one customer or team |
 | Evaluation run | Max cost/tokens/cases/time |
-| Candidate | Max model calls hoặc cost cho một candidate |
-| Case | Max cost/calls/tool rounds cho một case |
-| Operation | Max tokens cho một model call hoặc max units cho một tool |
+| Candidate | Max model calls or cost for one candidate |
+| Case | Max cost/calls/tool rounds for one case |
+| Operation | Max tokens per model call or max units per tool |
 
-Một operation chỉ được chạy nếu mọi scope liên quan còn budget. Ví dụ run còn 10 USD nhưng tenant đã hết monthly quota thì không được dispatch.
+An operation can run only if every applicable scope has remaining budget. For example, if a run still has 10 USD left while the tenant has exhausted its monthly quota, the operation must not dispatch.
 
-### Quy tắc trừ budget
+### Budget Deduction Rules
 
-Với một operation, kiểm tra và reserve theo thứ tự xác định trong một transaction/atomic coordinator:
+For a single operation, check and reserve in a deterministic order inside one atomic transaction/coordinator:
 
 1. Global.
 2. Tenant/project.
@@ -280,11 +280,11 @@ Với một operation, kiểm tra và reserve theo thứ tự xác định trong
 5. Case.
 6. Operation-specific.
 
-Thứ tự cụ thể có thể khác, nhưng việc kiểm tra và reserve các scope phải atomic hoặc có rollback rõ ràng. Không reserve global thành công rồi để tenant reservation thất bại mà không release global reservation.
+The exact order may vary, but checking and reserving across scopes must be atomic or have explicit rollback. Never reserve global budget successfully and then leave it un-released when tenant reservation fails.
 
-## 9. Đặt giới hạn model calls và tool rounds
+## 9. Capping Model Calls and Tool Rounds
 
-Model có thể yêu cầu tool liên tiếp hoặc lặp lại một tool. Cần giới hạn:
+Models can request sequential tools or repeat the same tool. Cap:
 
 - Max model calls per case attempt.
 - Max tool rounds per request.
@@ -293,7 +293,7 @@ Model có thể yêu cầu tool liên tiếp hoặc lặp lại một tool. Cầ
 - Max total tokens per case.
 - Max elapsed time per case.
 
-Ví dụ policy:
+Example policy:
 
 ~~~yaml
 evaluationLimits:
@@ -311,101 +311,101 @@ evaluationLimits:
     maxDurationMinutes: 90
 ~~~
 
-Đây là cấu hình ứng dụng minh họa, không phải property chuẩn Spring AI. Giá trị phải dựa trên task risk, provider limits và budget thực tế.
+This is an illustrative application configuration, not standard Spring AI properties. Values should reflect task risk, provider limits, and real budgets.
 
-### Khi chạm giới hạn
+### When a Limit Is Reached
 
-- Dừng tạo model/tool operations mới.
-- Persist trạng thái budget_exceeded hoặc limit_reached.
-- Giữ partial result nếu đã có dữ liệu hữu ích.
-- Không tự retry để vượt qua hard limit.
-- Ghi operation cuối cùng và lý do dừng.
+- Stop issuing new model/tool operations.
+- Persist `budget_exceeded` or `limit_reached` status.
+- Retain partial results if useful data was already produced.
+- Do not automatically retry to bypass a hard limit.
+- Record the last operation and stop reason.
 
-Nếu giới hạn được chạm trong một tool loop, không gửi model call follow-up chỉ để hỏi model có muốn dừng hay không. Runner phải áp dụng policy ngay tại application boundary.
+If a limit is hit inside a tool loop, do not send a follow-up model call just to ask the model whether it wants to stop. The runner must enforce the policy directly at the application boundary.
 
-## 10. Concurrency là nhiều giới hạn phối hợp
+## 10. Concurrency Is Multiple Coordinated Limits
 
-Concurrency là số operation đang hoạt động tại cùng thời điểm. Không đồng nhất:
+Concurrency is the number of operations active at the same moment. Do not conflate:
 
-- Số worker threads.
-- Số evaluation cases đang chạy.
-- Số HTTP requests đang in-flight.
-- Số model calls đang in-flight.
-- Số requests provider chấp nhận đồng thời.
+- Number of worker threads.
+- Number of running evaluation cases.
+- Number of in-flight HTTP requests.
+- Number of in-flight model calls.
+- Number of concurrent requests accepted by the provider.
 
-Một thread có thể tạo nhiều asynchronous requests. Một case có thể chạy parallel retrieval và tool calls. Vì vậy, thread pool size không đủ để bảo vệ downstream.
+One thread can launch multiple asynchronous requests. One case can run parallel retrieval and tool calls. Therefore, thread pool size alone is insufficient to protect downstream services.
 
-### Các lớp giới hạn
+### Limit Layers
 
-| Lớp | Ví dụ |
+| Layer | Example |
 |---|---|
-| Global run scheduler | Tối đa 3 evaluation runs |
-| Worker pool | Tối đa 12 case workers |
-| Candidate application | Tối đa 8 requests đồng thời |
-| Provider account | Tối đa 6 model calls in-flight |
-| Model deployment | Tối đa 4 calls tới model X |
-| Embedding provider | Tối đa 2 embedding batches |
-| Tool service | Tối đa 3 inventory lookups |
-| Database | Connection pool và query concurrency |
+| Global run scheduler | Max 3 active evaluation runs |
+| Worker pool | Max 12 case workers |
+| Candidate application | Max 8 concurrent requests |
+| Provider account | Max 6 in-flight model calls |
+| Model deployment | Max 4 calls to model X |
+| Embedding provider | Max 2 embedding batches |
+| Tool service | Max 3 inventory lookups |
+| Database | Connection pool and query concurrency |
 
-Giới hạn nên phản ánh capacity thật và quota hợp đồng. Nếu provider không công bố concurrency quota, bắt đầu conservative, quan sát 429/latency và tăng dần qua load test.
+Limits should reflect real capacity and contractual quotas. If a provider does not publish a concurrency quota, start conservatively, watch 429s/latency, and step up through load testing.
 
-## 11. Phân biệt concurrency limit với rate limit
+## 11. Distinguishing Concurrency Limits from Rate Limits
 
-Hai cơ chế giải quyết hai loại quá tải khác nhau:
+Two mechanisms solve two different kinds of overload:
 
-- **Concurrency limit** giới hạn số requests đang xử lý cùng lúc.
-- **Rate limit** giới hạn số requests/tokens được gửi trong một khoảng thời gian.
+- **Concurrency limit** caps the number of requests executing simultaneously.
+- **Rate limit** caps the number of requests/tokens sent within a time window.
 
-Một provider có thể cho phép 10 requests đồng thời nhưng chỉ 60 requests mỗi phút và 100.000 tokens mỗi phút. Chỉ đặt concurrency 10 vẫn có thể vượt RPM/TPM nếu response nhanh.
+A provider might allow 10 concurrent requests yet only 60 requests per minute and 100,000 tokens per minute. Setting concurrency to 10 alone can still breach RPM/TPM if responses return quickly.
 
-### Các quota phổ biến
+### Common Quotas
 
-| Quota | Đơn vị |
+| Quota | Unit |
 |---|---|
 | RPM | Requests per minute |
 | RPS | Requests per second |
 | TPM | Tokens per minute |
 | Input TPM | Input tokens per minute |
 | Output TPM | Output tokens per minute |
-| Concurrent requests | Requests in-flight |
-| Daily/monthly quota | Requests, tokens hoặc spend theo kỳ |
+| Concurrent requests | In-flight requests |
+| Daily/monthly quota | Periodic requests, tokens, or spend |
 
-Nếu provider tính token quota theo estimated maximum output tokens ở thời điểm request, rate limiter phải reserve theo mức tối đa được phép hoặc theo policy an toàn. Sau response, reconcile reservation với usage thực tế.
+If a provider deducts token quota using estimated maximum output tokens at request time, the rate limiter must reserve according to the configured maximum or a safe policy. After receiving the response, reconcile the reservation against actual usage.
 
-## 12. Token-aware rate limiting
+## 12. Token-Aware Rate Limiting
 
-Rate limiter chỉ đếm request có thể không bảo vệ được TPM. Một request prompt 15.000 tokens khác request 200 tokens.
+A rate limiter that only counts requests may fail to protect TPM. A request with a 15,000-token prompt differs vastly from a 200-token request.
 
-Một cách tiếp cận:
+One approach:
 
-1. Ước tính input tokens trước khi gửi.
-2. Reserve input tokens và output token allowance theo quota policy.
-3. Kiểm tra cả RPM và TPM.
-4. Dispatch khi cả hai quota đủ.
-5. Sau response, settle bằng usage thực tế.
-6. Release phần output allowance không dùng.
+1. Estimate input tokens before sending.
+2. Reserve input tokens plus an output token allowance per quota policy.
+3. Check both RPM and TPM.
+4. Dispatch only when both quotas suffice.
+5. After the response, settle with actual usage.
+6. Release the unused output allowance.
 
-Nếu không có tokenizer chính xác cho provider/model, dùng estimate bảo thủ và ghi rõ. Không coi character count là token count chính xác.
+If no exact tokenizer is available for the provider/model, use a conservative estimate and document it. Never treat character count as exact token count.
 
-### Token bucket
+### Token Bucket
 
-Token bucket cho phép tích lũy capacity đến một burst limit:
+Token buckets accumulate capacity up to a burst limit:
 
-- Bucket có capacity tối đa.
-- Token được refill theo thời gian.
-- Mỗi request tiêu thụ một số token tương ứng.
-- Nếu không đủ token, request chờ hoặc bị reject.
+- The bucket has a maximum capacity.
+- Tokens refill over time.
+- Each request consumes a corresponding number of tokens.
+- If insufficient tokens remain, the request waits or is rejected.
 
-Có thể dùng một bucket cho RPM và một bucket cho TPM. Hai bucket phải cùng được kiểm tra trước khi dispatch.
+You can maintain one bucket for RPM and one bucket for TPM. Both buckets must be checked before dispatching.
 
-### Leaky bucket và fixed window
+### Leaky Bucket and Fixed Window
 
-Leaky bucket phát request với tốc độ đều hơn, phù hợp làm phẳng burst. Fixed window dễ triển khai nhưng có thể tạo burst ở ranh giới hai cửa sổ. Sliding window hoặc token bucket thường kiểm soát tốt hơn khi quota provider nghiêm ngặt.
+A leaky bucket dispatches requests at a steadier pace, ideal for smoothing bursts. Fixed windows are easy to implement but can create boundary bursts across adjacent windows. Sliding windows or token buckets usually enforce strict provider quotas more reliably.
 
-## 13. Queue, backpressure và admission control
+## 13. Queues, Backpressure, and Admission Control
 
-Không dispatch tất cả cases ngay lập tức. Dùng queue có giới hạn và chỉ nhận thêm việc khi có capacity.
+Do not dispatch all cases at once. Use a bounded queue and accept more work only when capacity permits.
 
 ~~~mermaid
 flowchart TD
@@ -423,165 +423,165 @@ flowchart TD
     D --> Q
 ~~~
 
-### Bounded queue
+### Bounded Queues
 
-Queue cần có:
+A queue should have:
 
 - Max pending jobs/cases.
 - Max queue wait time.
-- Admission policy khi queue đầy.
-- Priority hoặc fairness giữa tenants/runs.
-- Cancellation và expiry.
-- Dead-letter/review path cho job lỗi không thể retry.
+- Admission policy when full.
+- Priority or fairness across tenants/runs.
+- Cancellation and expiry.
+- Dead-letter/review path for unretryable failed jobs.
 
-Queue không giới hạn có thể biến overload ngắn thành backlog kéo dài, chiếm storage và làm người dùng chờ không xác định.
+Unbounded queues turn brief overloads into prolonged backlogs, consuming storage and leaving users waiting indefinitely.
 
 ### Backpressure
 
-Khi downstream chậm hoặc provider trả 429:
+When downstream slows down or a provider returns 429:
 
-- Giảm dispatch rate.
-- Tạm dừng nhận batch mới.
-- Giữ pending jobs trong queue có giới hạn.
-- Trả trạng thái queued/paused cho caller.
-- Không tạo thêm retry song song cho cùng operation.
+- Lower dispatch rates.
+- Pause accepting new batches.
+- Hold pending jobs in the bounded queue.
+- Return `queued`/`paused` status to callers.
+- Avoid spawning extra parallel retries for the same operation.
 
-Backpressure nên truyền từ provider gate về scheduler để toàn hệ thống giảm tốc, thay vì từng worker tự retry và tạo thêm tải.
+Backpressure should propagate from the provider gate back to the scheduler so the entire system slows down, rather than individual workers independently retrying and amplifying load.
 
-## 14. Chọn concurrency từ capacity và latency
+## 14. Choosing Concurrency from Capacity and Latency
 
-Một ước lượng đơn giản dùng Little's Law:
+A simple estimate uses Little's Law:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- L là số requests trung bình đang in-flight.
-- λ là throughput (requests/second).
-- W là thời gian xử lý trung bình (seconds).
+- `L` is the average number of in-flight requests.
+- `λ` is throughput (requests/second).
+- `W` is average processing time (seconds).
 
-Ví dụ, nếu mục tiêu 2 requests/second và thời gian xử lý trung bình 3 seconds:
+For example, targeting 2 requests/second with an average processing time of 3 seconds:
 
 \[
 L = 2 \times 3 = 6
 \]
 
-Trung bình cần khoảng 6 requests in-flight để đạt throughput đó, chưa tính burst, tail latency, retries và giới hạn provider.
+On average, roughly 6 in-flight requests are needed to sustain that throughput, excluding bursts, tail latency, retries, and provider limits.
 
-Đây là quan hệ trung bình, không phải giá trị concurrency an toàn tối đa. Hãy load test và theo dõi queueing, p95/p99, error rate, memory và provider throttling.
+This is an average relationship, not a maximum safe concurrency. Load test and monitor queueing, p95/p99, error rates, memory, and provider throttling.
 
-### Tăng dần concurrency
+### Ramping Concurrency Gradually
 
-1. Bắt đầu với concurrency thấp.
-2. Chạy workload đại diện.
-3. Tăng từng bước nhỏ.
-4. Theo dõi throughput, p95/p99, 429/5xx, queue wait và resource saturation.
-5. Dừng tăng khi throughput không cải thiện hoặc latency/error tăng nhanh.
-6. Chọn operating point có headroom cho production traffic.
+1. Start at low concurrency.
+2. Run a representative workload.
+3. Increase in small steps.
+4. Monitor throughput, p95/p99, 429/5xx, queue wait, and resource saturation.
+5. Stop increasing once throughput stops improving or latency/errors rise sharply.
+6. Choose an operating point that leaves headroom for production traffic.
 
-Không chọn concurrency chỉ vì benchmark đạt throughput cao nhất. Một mức gần saturation có thể rất nhạy với burst và provider incidents.
+Do not pick a concurrency setting solely because it achieved peak benchmark throughput. Operating near saturation leaves little resilience against bursts or provider incidents.
 
-## 15. Phân bổ concurrency công bằng giữa runs và tenants
+## 15. Fair Concurrency Allocation Across Runs and Tenants
 
-Một evaluation run lớn có thể chiếm hết worker pool và provider quota, khiến run nhỏ hoặc tenant khác phải chờ.
+One large evaluation run can monopolize the worker pool and provider quota, starving smaller runs or other tenants.
 
-Các policy thường dùng:
+Common policies:
 
-- FIFO: đơn giản, nhưng job dài có thể chặn job ngắn.
-- Weighted fair queue: phân chia capacity theo trọng số tenant/team.
-- Per-tenant cap: một tenant không chiếm toàn bộ concurrency.
-- Priority queue: production regression hoặc release gate được ưu tiên.
-- Deficit round robin: phân bổ lượt chạy công bằng theo cost/work units.
+- FIFO: simple, though long jobs can block short jobs.
+- Weighted fair queue: splits capacity according to tenant/team weights.
+- Per-tenant cap: prevents one tenant from consuming all concurrency.
+- Priority queue: prioritizes production regressions or release gates.
+- Deficit round robin: allocates execution turns fairly by cost/work units.
 
-### Tránh starvation
+### Preventing Starvation
 
-Nếu job priority thấp luôn bị đẩy xuống, nó có thể không bao giờ chạy. Có thể dùng aging: tăng priority theo thời gian chờ, hoặc dành một phần capacity cho background jobs.
+If low-priority jobs are continually pushed back, they may never run. Use aging—increasing priority as wait time grows—or reserve a slice of capacity for background jobs.
 
-Priority không được bỏ qua hard budget, authorization hoặc provider quota. Một run release-critical có thể được ưu tiên queue, nhưng vẫn phải reserve budget và lấy permit hợp lệ.
+Priority must never bypass hard budgets, authorization, or provider quotas. A release-critical run can receive queue priority, yet it still must reserve budget and acquire valid permits.
 
-## 16. Giới hạn riêng cho model, embedding, tool và judge
+## 16. Separate Limits for Models, Embeddings, Tools, and Judges
 
-Không phải downstream nào cũng có cùng capacity:
+Different downstreams have different capacities:
 
-| Operation | Vì sao cần gate riêng |
+| Operation | Why a dedicated gate is needed |
 |---|---|
-| ChatModel | RPM/TPM, concurrent requests, context/output limit |
-| EmbeddingModel | Batch size, input TPM, request quota |
-| VectorStore | Query concurrency, connection pool, read/write capacity |
-| Reranker | Pair count, token limit, model-specific quota |
-| Tool/API | Service-specific rate limit, side effects, timeout |
-| Judge model | Quota riêng, cost budget riêng, có thể dùng model khác |
-| Dataset store | Read throughput và connection pool |
+| `ChatModel` | RPM/TPM, concurrent requests, context/output limits |
+| `EmbeddingModel` | Batch size, input TPM, request quotas |
+| `VectorStore` | Query concurrency, connection pools, read/write capacity |
+| Reranker | Pair counts, token limits, model-specific quotas |
+| Tool/API | Service-specific rate limits, side effects, timeouts |
+| Judge model | Separate quota, separate cost budget, potentially a different model |
+| Dataset store | Read throughput and connection pool |
 | Result store | Write throughput, transaction contention |
 
-Nếu candidate và judge dùng cùng provider account, chúng có thể tranh quota. Có thể dành quota riêng cho judge hoặc ưu tiên candidate execution, tùy mục tiêu benchmark. Ghi rõ policy vì nó ảnh hưởng latency và throughput đo được.
+If the candidate and judge share the same provider account, they compete for quota. You can dedicate separate quota to the judge or prioritize candidate execution depending on benchmark goals. Document the policy, as it affects measured latency and throughput.
 
-### Không tạo deadlock giữa các semaphore
+### Avoid Deadlocks Across Semaphores
 
-Nếu một request giữ permit provider A rồi chờ provider B, trong khi request khác giữ B rồi chờ A, hệ thống có thể deadlock. Tránh giữ nhiều permit trong thời gian dài; acquire theo thứ tự toàn cục cố định hoặc chỉ giữ permit ngay quanh operation tương ứng.
-## 17. Xử lý 429, retry và Retry-After
+If one request holds a permit for provider A while waiting for provider B, while another request holds B and waits for A, the system can deadlock. Avoid holding multiple permits over long spans; acquire in a fixed global order or hold permits strictly around the immediate operation.
+## 17. Handling 429s, Retries, and Retry-After
 
-HTTP 429 thường báo rate limit hoặc quota đã chạm. Một số provider trả Retry-After hoặc reset headers. Scheduler cần dùng thông tin đó để trì hoãn dispatch, không để mọi worker retry cùng lúc.
+HTTP 429 typically signals an exceeded rate limit or quota. Some providers return `Retry-After` or reset headers. The scheduler should use those signals to delay dispatch rather than letting every worker retry simultaneously.
 
-Quy trình:
+Workflow:
 
-1. Phân loại lỗi: 429/rate limit, 5xx/transient, timeout, validation hay authorization.
-2. Nếu có Retry-After, tôn trọng khoảng chờ provider yêu cầu.
-3. Nếu không có, dùng exponential backoff với jitter.
-4. Áp dụng max attempts và deadline tổng.
-5. Giữ reservation budget trong thời gian retry theo policy; không reserve mới trùng operation.
-6. Ghi mỗi attempt và provider request ID riêng.
-7. Nếu hết retry budget, đánh dấu case failed/retry_exhausted.
+1. Classify the error: 429/rate limit, 5xx/transient, timeout, validation, or authorization.
+2. If `Retry-After` is present, respect the provider's requested wait window.
+3. Otherwise, apply exponential backoff with jitter.
+4. Enforce maximum attempts and an overall deadline.
+5. Hold the budget reservation during retries per policy; do not create duplicate reservations for the same operation.
+6. Record each attempt and provider request ID separately.
+7. Once retry budget is exhausted, mark the case `failed`/`retry_exhausted`.
 
-### Exponential backoff và jitter
+### Exponential Backoff and Jitter
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^n) + J_n
 \]
 
-Trong đó d0 là delay ban đầu, dmax là giới hạn, Jn là jitter ngẫu nhiên trong phạm vi policy. Jitter giúp nhiều worker không đồng loạt retry tại cùng một thời điểm.
+Where `d_0` is initial delay, `d_max` is the cap, and `J_n` is random jitter within policy bounds. Jitter prevents workers from retrying in synchronized waves.
 
-Không retry:
+Do not retry:
 
-- Lỗi validation/schema không thay đổi.
-- 401/403 hoặc authorization failure.
+- Unchanged validation/schema errors.
+- 401/403 or authorization failures.
 - Hard budget exceeded.
-- Tool write operation không có idempotency protection.
-- Lỗi permanent được provider xác định rõ.
+- Tool write operations lacking idempotency protection.
+- Explicit permanent errors reported by the provider.
 
-### Retry có thể làm vượt budget
+### Retries Can Exceed Budgets
 
-Một request timeout có thể đã được provider tính phí. Trước khi retry, tính cả khả năng attempt trước đã phát sinh usage. Nếu usage chưa rõ, đánh dấu pending/unknown và áp retry policy bảo thủ. Không coi timeout là cost bằng 0.
+A timed-out request may already have been billed by the provider. Before retrying, account for the possibility that the prior attempt incurred usage. When usage is unclear, mark it `pending`/`unknown` and apply conservative retry rules. Never assume timeouts cost zero.
 
-## 18. Cancellation và dừng run an toàn
+## 18. Safe Run Cancellation and Stopping
 
-Evaluation run có thể bị hủy bởi người dùng, budget guard, provider incident hoặc deadline. Cancellation cần được truyền qua scheduler, queue, worker và operation.
+An evaluation run may be cancelled by a user, budget guard, provider incident, or deadline. Cancellation must propagate through the scheduler, queue, workers, and active operations.
 
-Khi cancel:
+When cancelling:
 
-1. Đánh dấu run là cancel_requested.
-2. Không dispatch case mới.
-3. Hủy job còn pending.
-4. Yêu cầu worker đang chạy dừng ở safe boundary.
-5. Cancel HTTP/model/tool request nếu client hỗ trợ.
-6. Không bắt đầu model follow-up hoặc tool call mới.
-7. Persist partial results và usage đã biết.
-8. Settle/release reservation theo actual usage.
-9. Đóng run với trạng thái cancelled hoặc partially_completed.
+1. Mark the run `cancel_requested`.
+2. Stop dispatching new cases.
+3. Cancel pending jobs.
+4. Signal active workers to stop at a safe boundary.
+5. Cancel in-flight HTTP/model/tool requests if the client supports it.
+6. Do not start new model follow-ups or tool calls.
+7. Persist partial results and known usage.
+8. Settle/release reservations based on actual usage.
+9. Close the run as `cancelled` or `partially_completed`.
 
-### Không giả định cancel đồng nghĩa provider ngừng tính phí
+### Do Not Assume Cancellation Stops Provider Billing
 
-Client cancel có thể chỉ đóng kết nối; provider có thể tiếp tục xử lý. Ghi cancellation timestamp và provider request ID, sau đó reconcile usage/billing nếu cần.
+Client-side cancellation may only close the socket; the provider may continue processing. Record the cancellation timestamp and provider request ID, then reconcile usage/billing if needed.
 
-### Safe boundary
+### Safe Boundaries
 
-Với operation read-only, có thể dừng ngay khi cancellation được nhận. Với operation có side effect, phải kiểm tra trạng thái thực thi và idempotency trước khi retry hoặc báo thất bại. Không gửi lệnh ghi trùng chỉ vì worker không nhận được response.
+Read-only operations can stop as soon as cancellation is received. Operations with side effects must verify execution state and idempotency before retrying or reporting failure. Never issue duplicate write commands simply because a worker missed the response.
 
-## 19. Job state machine và idempotency
+## 19. Job State Machine and Idempotency
 
-Một job có thể bị worker restart, lease timeout hoặc message delivery lặp. State machine giúp đảm bảo một case không bị tính kết quả/cost hai lần.
+Jobs can experience worker restarts, lease timeouts, or duplicate message deliveries. A state machine helps ensure a case never has its result or cost recorded twice.
 
 ~~~mermaid
 stateDiagram-v2
@@ -601,54 +601,54 @@ stateDiagram-v2
     Cancelled --> Settled
 ~~~
 
-Các transition cần có điều kiện:
+Transitions require guards:
 
-- Queued → Reserved chỉ khi budget và concurrency permits đã được cấp.
-- Reserved → Running chỉ khi worker nhận lease hợp lệ.
-- Running → RetryWaiting chỉ với lỗi transient và còn retry budget.
-- Running → CancelRequested khi run bị dừng.
-- Terminal state → Settled sau khi usage/cost đã ghi hoặc được đánh dấu pending.
+- `Queued` → `Reserved` only when budget and concurrency permits are granted.
+- `Reserved` → `Running` only when a worker acquires a valid lease.
+- `Running` → `RetryWaiting` only for transient errors with remaining retry budget.
+- `Running` → `CancelRequested` when the run is stopped.
+- Terminal state → `Settled` after usage/cost are recorded or marked pending.
 
-### Idempotency keys
+### Idempotency Keys
 
-Tạo key ổn định cho logical case attempt, ví dụ gồm run ID, candidate ID, case ID và attempt number. Mỗi external provider call có call ID riêng. Persist result theo unique key để redelivery không tạo duplicate evaluation result.
+Generate a deterministic key for each logical case attempt—for example, combining run ID, candidate ID, case ID, and attempt number. Each external provider call gets its own call ID. Persist results under a unique key so redelivery cannot create duplicate evaluation results.
 
-Nếu provider call đã được gửi nhưng worker crash trước khi ghi response, trạng thái operation cần là unknown/pending reconciliation. Không tự gửi lại ngay nếu tool có side effect hoặc provider có thể đã tính phí.
+If a provider call was sent before a worker crashed prior to writing the response, the operation status should be `unknown`/`pending reconciliation`. Never blindly re-send if a tool has side effects or the provider may already have billed.
 
-## 20. Nhiều worker instance cần distributed coordination
+## 20. Multiple Worker Instances Require Distributed Coordination
 
-Một Semaphore trong JVM chỉ giới hạn concurrency của một process. Nếu có bốn worker instances và mỗi instance cho phép 5 model calls, tổng cộng có thể có 20 calls.
+An in-JVM `Semaphore` limits concurrency for only one process. With four worker instances each permitting 5 model calls, total calls can reach 20.
 
-Để áp quota toàn cụm, cần coordinator dùng chung:
+To enforce cluster-wide quotas, you need a shared coordinator:
 
-- Database row/transaction với atomic counter.
-- Redis semaphore/token bucket có atomic script.
+- Database row/transaction with atomic counters.
+- Redis semaphore/token bucket with atomic scripts.
 - Distributed rate limiter.
-- Queue consumer concurrency được quản lý tập trung.
-- Provider gateway quản lý quota tập trung.
+- Centrally managed queue consumer concurrency.
+- Provider gateway enforcing centralized quotas.
 
-### Distributed permit cần lease
+### Distributed Permits Need Leases
 
-Một worker có thể crash khi đang giữ permit. Nếu permit không tự hết hạn, capacity sẽ bị khóa vĩnh viễn.
+A worker can crash while holding a permit. If permits never expire, capacity locks up permanently.
 
-Lease nên có:
+A lease should include:
 
-- Permit ID và owner worker ID.
-- AcquiredAt và expiresAt.
+- Permit ID and owner worker ID.
+- `acquiredAt` and `expiresAt`.
 - TTL/heartbeat policy.
-- Release idempotent.
-- Recovery khi worker chết.
-- Fencing token hoặc generation để worker cũ không tiếp tục thao tác sau khi lease đã được cấp lại.
+- Idempotent release.
+- Recovery when a worker dies.
+- Fencing token or generation so a stale worker cannot keep operating after the lease is reassigned.
 
-Không chỉ dựa vào timeout để thu hồi permit nếu operation có side effect. Cần fencing/idempotency để tránh hai worker cùng thực hiện một logical job.
+Do not rely solely on timeouts to reclaim permits if operations have side effects. Fencing/idempotency is required to prevent two workers from executing the same logical job concurrently.
 
-### Phân biệt local và global cap
+### Distinguish Local and Global Caps
 
-Có thể giữ local semaphore để giảm contention và global distributed permit để bảo vệ provider account. Local cap không thay thế global cap.
+You can keep a local semaphore to reduce contention alongside a global distributed permit to protect the provider account. A local cap never replaces a global cap.
 
-## 21. Ví dụ Java: giới hạn operation bằng Semaphore
+## 21. Java Example: Capping Operations with a Semaphore
 
-Ví dụ dưới đây minh họa local concurrency gate quanh một operation. Trong production nhiều instance, cần distributed limiter nếu quota là quota toàn provider account.
+The example below illustrates a local concurrency gate around an operation. In multi-instance production deployments, a distributed limiter is needed if the quota spans the entire provider account.
 
 ~~~java
 import java.time.Duration;
@@ -688,11 +688,11 @@ public final class ProviderGate {
 }
 ~~~
 
-Gate chỉ giữ permit trong lúc operation thực sự chạy. Không giữ permit khi worker đang sleep để backoff hoặc chờ người dùng. Nếu client async, permit phải được release khi future hoàn tất, thất bại hoặc bị cancel; không release ngay khi method trả về một future chưa hoàn tất.
+The gate holds the permit only while the operation is actively running. Do not hold a permit while a worker sleeps during backoff or waits on a user. For async clients, the permit must be released when the future completes, fails, or is cancelled—not immediately when the method returns an incomplete future.
 
-## 22. Ví dụ cấu hình scheduler và worker pool
+## 22. Example Scheduler and Worker Pool Configuration
 
-Một runner có thể dùng bounded executor để giới hạn số case workers trong một instance:
+A runner can use a bounded executor to limit case workers per instance:
 
 ~~~java
 import java.util.concurrent.Executor;
@@ -719,28 +719,28 @@ class EvaluationWorkerConfiguration {
 }
 ~~~
 
-Ví dụ minh họa local worker pool, không phải cấu hình quota provider hoàn chỉnh. Queue capacity hữu hạn và rejection policy giúp scheduler biết hệ thống đang đầy. Caller cần xử lý rejection thành queued/rejected theo admission policy; không bỏ job hoặc tạo queue không giới hạn.
+This example illustrates a local worker pool, not a complete provider quota configuration. A finite queue capacity and rejection policy inform the scheduler when the system is full. Callers must handle rejections as `queued`/`rejected` according to admission policy; never silently drop jobs or use an unbounded queue.
 
-Spring Boot/Spring Framework version có thể ảnh hưởng API và lifecycle. Trong ứng dụng thực tế, cân nhắc cấu hình executor qua properties và graceful shutdown. Không tạo một thread pool mới cho mỗi evaluation run.
-## 23. Reservation nguyên tử cho nhiều scope
+Spring Boot/Spring Framework versions may affect the API and lifecycle. In real applications, consider configuring executors via properties and graceful shutdown. Do not spin up a new thread pool per evaluation run.
+## 23. Atomic Multi-Scope Reservations
 
-Một request có thể cần đồng thời reservation ở global, tenant, run và provider. Nếu từng worker đọc số dư rồi cập nhật riêng, race condition có thể làm tổng reservation vượt limit.
+A request may require simultaneous reservations across global, tenant, run, and provider scopes. If each worker reads the balance and updates it separately, race conditions can push total reservations above the limit.
 
-Ví dụ sai:
+Incorrect example:
 
-1. Worker A đọc available budget = 1 USD.
-2. Worker B cũng đọc available budget = 1 USD.
-3. A reserve 0,80 USD.
-4. B reserve 0,80 USD dựa trên số dư cũ.
-5. Tổng reservation thành 1,60 USD dù limit chỉ 1 USD.
+1. Worker A reads available budget = 1 USD.
+2. Worker B also reads available budget = 1 USD.
+3. A reserves 0.80 USD.
+4. B reserves 0.80 USD based on the stale balance.
+5. Total reserved becomes 1.60 USD even though the limit is 1 USD.
 
-### Cách thực hiện an toàn
+### How to Implement Safely
 
-- Dùng transaction với row lock hoặc atomic conditional update.
-- Hoặc dùng distributed atomic script/transaction trong coordinator.
-- Reserve tất cả scopes theo một thao tác logic.
-- Nếu một scope thất bại, rollback/release các scope đã reserve.
-- Ghi reservation ID duy nhất để release/settle idempotent.
+- Use transactions with row locks or atomic conditional updates.
+- Or use a distributed atomic script/transaction in the coordinator.
+- Reserve all scopes in one logical operation.
+- If any scope fails, roll back/release the scopes already reserved.
+- Record a unique reservation ID for idempotent release/settlement.
 
 Pseudocode:
 
@@ -771,11 +771,11 @@ settle(reservationId, actualUsage):
   commit
 ~~~
 
-Đây là pseudocode, không phải implementation database cụ thể. Chọn isolation/locking phù hợp với database và throughput. Cần xử lý transaction retry, deadlock và coordinator outage.
+This is pseudocode, not a concrete database implementation. Choose isolation/locking suited to your database and throughput. Handle transaction retries, deadlocks, and coordinator outages.
 
-## 24. Budget policy và manifest của evaluation run
+## 24. Budget Policy and Evaluation Run Manifest
 
-Budget policy nên được version hóa để có thể giải thích vì sao một run bị từ chối, dừng hoặc chạy với concurrency cụ thể.
+Budget policies should be versioned so you can explain why a run was rejected, halted, or run at a specific concurrency.
 
 ~~~yaml
 evaluationBudget:
@@ -805,240 +805,240 @@ evaluationBudget:
     stopAtPercent: 100
 ~~~
 
-Đây là ví dụ cấu hình nội bộ, không phải property chuẩn Spring AI. Max estimated cost là admission estimate; max actual cost là hard spend ceiling. Khi reservation không còn đủ, scheduler phải pause/stop trước khi gửi operation mới.
+This is an illustrative internal configuration, not standard Spring AI properties. `maxEstimatedCost` is an admission estimate; `maxActualCost` is a hard spend ceiling. When reservations run dry, the scheduler must pause/stop before issuing new operations.
 
-### Ghi policy vào run manifest
+### Snapshot the Policy in the Run Manifest
 
-Khi run được tạo, snapshot:
+When a run is created, snapshot:
 
 - Budget policy version.
 - Price catalog version.
 - Dataset/rubric/evaluator versions.
 - Candidate configuration versions.
 - Concurrency/rate limit settings.
-- Retry, timeout và cancellation policy.
-- Estimated budget và reservation ID.
+- Retry, timeout, and cancellation policies.
+- Estimated budget and reservation ID.
 
-Không chỉ lưu giá trị hiện tại trong config server; run lịch sử cần biết chính sách nào đã áp dụng.
+Do not store only current values in a config server; historical runs need to know which policies applied at execution time.
 
-## 25. Theo dõi budget utilization và concurrency
+## 25. Monitoring Budget Utilization and Concurrency
 
-Một dashboard vận hành cần thể hiện cả tiền, usage, queue và năng lực:
+An operational dashboard should display dollars, usage, queues, and capacity:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
 | Budget | Limit, reserved, actual, available |
 | Usage | Model calls, input/output tokens, tool calls, embedding units |
 | Concurrency | In-flight case attempts, model calls, tool calls |
 | Queue | Pending jobs, oldest job age, queue wait p50/p95 |
 | Throughput | Cases/minute, model calls/second, tokens/second |
-| Reliability | 429, 5xx, timeout, retry, cancellation |
-| Cost | Estimate, actual/settled, cost per case, cost per success |
-| Quality | Cases completed, hard-gate failures, score distribution |
+| Reliability | 429s, 5xx, timeouts, retries, cancellations |
+| Cost | Estimated, actual/settled, cost per case, cost per success |
+| Quality | Cases completed, hard-gate failures, score distributions |
 
-### Metric names gợi ý
+### Suggested Metric Names
 
-Đây là tên metric do ứng dụng tự thiết kế:
+These are application-designed metric names:
 
-- ai_evaluation_budget_limit_usd
-- ai_evaluation_budget_reserved_usd
-- ai_evaluation_budget_actual_usd
-- ai_evaluation_budget_available_usd
-- ai_evaluation_jobs_queued
-- ai_evaluation_jobs_running
-- ai_evaluation_case_attempts_in_flight
-- ai_provider_requests_in_flight
-- ai_provider_rate_limit_events_total
-- ai_evaluation_queue_wait_seconds
-- ai_evaluation_cases_completed_total
-- ai_evaluation_budget_stop_total
+- `ai_evaluation_budget_limit_usd`
+- `ai_evaluation_budget_reserved_usd`
+- `ai_evaluation_budget_actual_usd`
+- `ai_evaluation_budget_available_usd`
+- `ai_evaluation_jobs_queued`
+- `ai_evaluation_jobs_running`
+- `ai_evaluation_case_attempts_in_flight`
+- `ai_provider_requests_in_flight`
+- `ai_provider_rate_limit_events_total`
+- `ai_evaluation_queue_wait_seconds`
+- `ai_evaluation_cases_completed_total`
+- `ai_evaluation_budget_stop_total`
 
-Gauge phù hợp với current in-flight/available values; counter phù hợp với event counts; histogram phù hợp với queue wait/duration. Không đặt requestId, caseId, runId hoặc userId vào labels có cardinality cao.
+Gauges suit current in-flight/available values; counters suit event counts; histograms suit queue wait/duration. Never put `requestId`, `caseId`, `runId`, or `userId` into high-cardinality labels.
 
-### Cảnh báo
+### Alerts
 
-- Budget utilization vượt soft threshold.
-- Available budget thấp nhưng queue còn nhiều jobs.
-- Provider 429 tăng liên tục.
-- Queue wait p95 vượt ngưỡng.
-- In-flight count cao nhưng throughput không tăng.
-- Reservation hết hạn chưa được release.
-- Run không tiến triển trong thời gian dài.
-- Actual cost tăng nhanh hơn estimate.
+- Budget utilization exceeds soft threshold.
+- Available budget is low while many jobs remain queued.
+- Provider 429s rise continuously.
+- Queue wait p95 crosses threshold.
+- High in-flight count without throughput gains.
+- Expired reservations never released.
+- Run makes no progress for an extended period.
+- Actual cost grows faster than estimated.
 
-## 26. Fairness và bảo vệ traffic production
+## 26. Fairness and Protecting Production Traffic
 
-Evaluation workload thường là background traffic. Không để nó chiếm hết quota hoặc thread pool mà production requests cần.
+Evaluation workloads are usually background traffic. Never let them starve quotas or thread pools needed by production requests.
 
-Các biện pháp:
+Measures:
 
-- Dùng executor/queue riêng cho evaluation.
-- Dành quota provider riêng hoặc giới hạn evaluation share.
-- Đặt per-tenant/per-run cap.
-- Giới hạn tổng outbound calls từ evaluation workers.
-- Ưu tiên production traffic tại shared gateway nếu dùng chung provider account.
-- Pause evaluation khi production latency/error vượt ngưỡng.
-- Chạy batch evaluation ngoài peak hours nếu phù hợp.
+- Use dedicated executors/queues for evaluation.
+- Dedicate separate provider quotas or cap the evaluation share.
+- Enforce per-tenant/per-run caps.
+- Cap total outbound calls from evaluation workers.
+- Prioritize production traffic at shared gateways when sharing a provider account.
+- Pause evaluations when production latency/errors cross thresholds.
+- Schedule large batch evaluations off-peak when appropriate.
 
-### Isolation ở cấp hạ tầng
+### Infrastructure-Level Isolation
 
-Nếu candidate application dùng chung database, vector store hoặc tool services với production, concurrency cap ở runner chưa đủ. Cân nhắc:
+If the candidate application shares databases, vector stores, or tool services with production, runner-level concurrency caps are not enough. Consider:
 
-- Dedicated test tenant/index.
-- Read-only fixtures hoặc mock tools.
-- Separate connection pool.
-- Dedicated worker deployment.
-- Quota và namespace riêng.
-- Synthetic data thay dữ liệu thật khi không cần production data.
+- Dedicated test tenants/indexes.
+- Read-only fixtures or mock tools.
+- Separate connection pools.
+- Dedicated worker deployments.
+- Separate quotas and namespaces.
+- Synthetic data instead of real data when production data is unnecessary.
 
-Không để test tool có side effect ghi đơn hàng, gửi email hoặc thay đổi trạng thái khách hàng. Dùng mock/sandbox có kiểm soát cho evaluation.
+Never let test tools with side effects place orders, send emails, or mutate customer state. Use controlled mocks/sandboxes for evaluation.
 
-## 27. Runbook khi budget hoặc concurrency chạm ngưỡng
+## 27. Runbook When Budgets or Concurrency Hit Limits
 
-### Khi budget đạt soft threshold
+### When Budget Reaches the Soft Threshold
 
-1. Hiển thị budget remaining và forecast.
-2. Kiểm tra cost/case theo cohort.
-3. Giảm tốc độ dispatch nếu forecast cho thấy có thể vượt hard cap.
-4. Giữ ưu tiên cho cases cần thiết để hoàn thành release gate.
-5. Ghi cảnh báo và owner.
+1. Display remaining budget and forecast.
+2. Check cost/case by cohort.
+3. Slow dispatch rates if the forecast projects breaching the hard cap.
+4. Prioritize cases needed to satisfy release gates.
+5. Log the alert and owner.
 
-### Khi budget đạt hard limit
+### When Budget Reaches the Hard Limit
 
-1. Ngừng reservation mới.
-2. Không dispatch model/tool calls mới.
-3. Cho operation đang chạy hoàn tất hoặc cancel theo policy.
-4. Persist partial results và usage.
-5. Release reservation chưa dùng.
-6. Đánh dấu run budget_exceeded.
-7. Chỉ tiếp tục khi có budget mới được phê duyệt hoặc scope được điều chỉnh.
+1. Stop issuing new reservations.
+2. Stop dispatching new model/tool calls.
+3. Let in-flight operations finish or cancel per policy.
+4. Persist partial results and usage.
+5. Release unused reservations.
+6. Mark the run `budget_exceeded`.
+7. Resume only after new budget approval or scope adjustment.
 
-### Khi provider trả 429 liên tục
+### When the Provider Repeatedly Returns 429
 
-1. Đọc Retry-After/reset headers.
-2. Giảm concurrency/rate ở provider gate.
-3. Tạm dừng batch mới.
-4. Backoff có jitter cho operation retryable.
-5. Kiểm tra RPM/TPM và usage reservations.
-6. Xác nhận traffic production không bị ảnh hưởng.
-7. Resume theo ramp-up chậm sau khi quota phục hồi.
+1. Inspect `Retry-After`/reset headers.
+2. Lower concurrency/rates at the provider gate.
+3. Pause new batches.
+4. Apply jittered backoff for retryable operations.
+5. Check RPM/TPM and usage reservations.
+6. Verify production traffic is unaffected.
+7. Ramp back up slowly once quota recovers.
 
-### Khi queue tăng nhưng throughput không tăng
+### When Queue Grows Without Throughput Gains
 
-- Kiểm tra provider throttling/latency.
-- Kiểm tra worker saturation và database connection pool.
-- Kiểm tra semaphore permit bị leak.
-- Kiểm tra job stuck/lease expired.
-- Kiểm tra retry storm hoặc dependency outage.
-- Giảm admission rate và xử lý backlog theo priority/fairness.
+- Check provider throttling/latency.
+- Check worker saturation and database connection pools.
+- Check for leaked semaphore permits.
+- Check for stuck jobs/expired leases.
+- Check for retry storms or dependency outages.
+- Lower admission rate and drain backlog by priority/fairness.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Chỉ giới hạn thread pool | Async fan-out vẫn tạo nhiều downstream calls | Gate từng provider/tool operation |
-| Chỉ giới hạn concurrency | RPM/TPM vẫn có thể bị vượt | Dùng rate limiter song song |
-| Chỉ kiểm tra actual cost sau run | Nhiều worker có thể cùng vượt budget | Reservation nguyên tử |
-| Reservation bị tính là actual | Double count cost | Tách reserved và settled |
-| Mỗi JVM tự giữ semaphore | Tổng cluster concurrency vượt quota | Distributed coordinator |
-| Retry mọi lỗi | Tăng cost và gây retry storm | Phân loại lỗi, max attempts, backoff/jitter |
-| Timeout được xem là miễn phí | Underestimate provider spend | Pending usage và reconciliation |
-| Queue không giới hạn | Backlog kéo dài, memory/storage tăng | Bounded queue và admission control |
-| Một run chiếm toàn bộ worker | Tenant khác bị starvation | Fair scheduling/per-tenant cap |
-| Hủy client rồi nghĩ provider dừng | Provider vẫn có thể tính phí | Reconcile request ID và usage |
-| Release permit ngay khi async method trả future | Permit không phản ánh operation in-flight | Release khi future complete/cancel |
-| Đếm case thay vì operation | Không thấy model/tool fan-out | Theo dõi cả cấp case và operation |
+| Capping only the thread pool | Async fan-out still floods downstream | Gate every provider/tool operation |
+| Capping only concurrency | RPM/TPM can still be breached | Pair with rate limiters |
+| Checking actual cost only after the run | Multiple workers can overshoot budget together | Atomic reservations |
+| Counting reservations as actuals | Double-counts cost | Separate reserved from settled |
+| Keeping semaphores local per JVM | Cluster-wide concurrency exceeds quota | Distributed coordinator |
+| Retrying every error | Inflates costs and triggers retry storms | Classify errors, max attempts, backoff/jitter |
+| Treating timeouts as free | Underestimates provider spend | Pending usage and reconciliation |
+| Unbounded queues | Prolonged backlogs, rising memory/storage | Bounded queues and admission control |
+| One run monopolizing all workers | Other tenants starve | Fair scheduling/per-tenant caps |
+| Cancelling client and assuming provider stopped | Provider may still bill | Reconcile request IDs and usage |
+| Releasing permit when async method returns future | Permit fails to reflect in-flight operations | Release on future completion/cancellation |
+| Counting cases instead of operations | Hides model/tool fan-out | Track both case and operation levels |
 
-## 29. Bài thực hành: chạy evaluation dưới budget và quota
+## 29. Practice Exercise: Running an Evaluation Under Budget and Quota
 
-Chuẩn bị:
+Preparation:
 
-- Dataset 200 cases gồm simple, RAG, tool và long-context.
-- Hai candidates dùng cùng evaluation rubric.
-- Candidate có ChatModel, EmbeddingModel, VectorStore và một tool read-only fixture.
-- Cost ledger ghi từng model/tool/embedding operation.
-- Provider test double có thể trả 429, timeout và delay.
-- Evaluation runner có bounded queue và configurable concurrency.
+- A 200-case dataset covering simple, RAG, tool, and long-context scenarios.
+- Two candidates sharing the same evaluation rubric.
+- Candidates with `ChatModel`, `EmbeddingModel`, `VectorStore`, and a read-only tool fixture.
+- A cost ledger recording every model/tool/embedding operation.
+- A provider test double capable of returning 429s, timeouts, and delays.
+- An evaluation runner with a bounded queue and configurable concurrency.
 
-Thực hiện:
+Steps:
 
-1. Pilot 20 cases và đo cost/usage theo cohort.
-2. Ước tính upper bound model calls, judge calls, tokens và tool calls.
-3. Đặt run monetary budget, token budget, call budget và deadline.
-4. Đặt run-level và case-level concurrency.
-5. Đặt provider/model RPM, TPM và in-flight limits.
-6. Chạy benchmark ở concurrency thấp, sau đó tăng từng bước.
-7. Ghi throughput, queue wait, p95 latency và 429 rate.
-8. Inject 429 với Retry-After và xác nhận scheduler backoff.
-9. Inject timeout rồi xác nhận usage pending được reconcile.
-10. Chạm soft budget threshold và xác nhận cảnh báo/slowdown.
-11. Chạm hard budget cap và xác nhận không dispatch operation mới.
-12. Cancel run và xác nhận pending jobs bị hủy, partial results được lưu.
-13. Chạy hai worker instances và xác nhận global concurrency không vượt cap.
-14. Import cùng job/event lần hai và xác nhận idempotency.
-15. Kiểm tra reservation được settle/release đúng, không double count.
+1. Pilot 20 cases and measure cost/usage per cohort.
+2. Estimate upper bounds for model calls, judge calls, tokens, and tool calls.
+3. Configure run monetary budget, token budget, call budget, and deadline.
+4. Configure run-level and case-level concurrency.
+5. Configure provider/model RPM, TPM, and in-flight limits.
+6. Run the benchmark at low concurrency, then step up gradually.
+7. Record throughput, queue wait, p95 latency, and 429 rate.
+8. Inject 429s with `Retry-After` and verify scheduler backoff.
+9. Inject timeouts and verify pending usage reconciliation.
+10. Trigger the soft budget threshold and verify alerts/slowdowns.
+11. Hit the hard budget cap and verify no new operations dispatch.
+12. Cancel a run and verify pending jobs are cancelled while partial results persist.
+13. Run two worker instances and verify global concurrency never exceeds the cap.
+14. Re-import the same job/event a second time and verify idempotency.
+15. Verify reservations settle/release properly without double counting.
 
-### Kết quả cần ghi
+### Results to Record
 
-| Chỉ số | Trước giới hạn | Sau giới hạn |
+| Metric | Before limits | After limits |
 |---|---:|---:|
-| Max provider calls in-flight | Đo thực tế | Không vượt cap |
-| Requests/minute | Đo thực tế | Không vượt quota |
-| Tokens/minute | Đo thực tế | Không vượt quota |
-| Budget overshoot | Đo thực tế | 0 operation mới sau hard stop |
-| Queue wait p95 | Đo thực tế | Trong ngưỡng đã chọn |
-| 429/retry rate | Đo thực tế | Có backoff, không retry storm |
-| Result duplicates | Đo thực tế | 0 duplicate logical results |
+| Max in-flight provider calls | Actual measured | Never exceeds cap |
+| Requests/minute | Actual measured | Never exceeds quota |
+| Tokens/minute | Actual measured | Never exceeds quota |
+| Budget overshoot | Actual measured | 0 new operations after hard stop |
+| Queue wait p95 | Actual measured | Within chosen threshold |
+| 429/retry rate | Actual measured | Backoff works, no retry storms |
+| Result duplicates | Actual measured | 0 duplicate logical results |
 
-Không điền số giả định vào kết quả thực hành. Ghi cấu hình test, số đo và giới hạn của test double.
+Do not enter hypothetical numbers into practice results. Record the test configuration, measurements, and limitations of the test double.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Có 8 worker threads. Có thể kết luận chỉ tối đa 8 model calls đang in-flight không?
+**Question 1:** There are 8 worker threads. Can we conclude at most 8 model calls are in-flight?
 
-Không. Mỗi worker có thể fan-out async thành nhiều model calls. Cần provider operation gate.
+No. Each worker can fan out asynchronously into multiple model calls. A provider operation gate is required.
 
-**Câu 2:** Concurrency là 4 nhưng provider vẫn trả 429. Vì sao?
+**Question 2:** Concurrency is 4, yet the provider still returns 429s. Why?
 
-Có thể RPM/TPM vượt quota, burst ở fixed window, hoặc quota account bị traffic khác sử dụng. Cần rate limiter và shared quota coordination.
+RPM/TPM may exceed quota, fixed-window bursts may occur, or other traffic may share the account quota. Rate limiters and shared quota coordination are needed.
 
-**Câu 3:** Hai workers cùng đọc available budget rồi reserve. Làm sao tránh overspend?
+**Question 3:** Two workers simultaneously read available budget and reserve. How do we prevent overspending?
 
-Dùng atomic transaction/conditional update hoặc distributed coordinator; reservation phải có ID và settle idempotent.
+Use atomic transactions/conditional updates or a distributed coordinator; reservations must carry IDs and settle idempotently.
 
-**Câu 4:** Client timeout trước khi nhận usage metadata. Có được release toàn bộ cost reservation như actual bằng 0 không?
+**Question 4:** The client times out before receiving usage metadata. Should we release the entire cost reservation as if actual cost were 0?
 
-Không. Ghi usage pending/unknown và reconcile provider request ID trước khi kết luận.
+No. Record usage as `pending`/`unknown` and reconcile the provider request ID before concluding.
 
-**Câu 5:** Semaphore local có bảo vệ provider account khi chạy 5 replicas không?
+**Question 5:** Does a local semaphore protect the provider account when running 5 replicas?
 
-Không. Nó chỉ giới hạn từng JVM; cần global distributed limiter/gateway.
+No. It limits only each individual JVM; a global distributed limiter/gateway is needed.
 
-## 30. Checklist trước khi chạy evaluation lớn
+## 30. Pre-Run Checklist for Large Evaluations
 
-- [ ] Đã khóa dataset, candidate, rubric và evaluator versions.
-- [ ] Đã xác định budget scope: candidate, evaluator, run hay fully allocated.
-- [ ] Đã ước tính cases, candidates, repetitions, attempts và model/tool/judge calls.
-- [ ] Đã pilot theo cohort và có p90/p95 cost forecast.
-- [ ] Có monetary, token, model-call, tool-call, case và time hard limits.
-- [ ] Có soft threshold, hard stop và emergency stop.
-- [ ] Reservation được cấp atomically ở mọi scope liên quan.
-- [ ] Reservation, actual và released amount được lưu riêng.
-- [ ] Có run/case/provider/model/tool concurrency gates.
-- [ ] Có RPM/TPM/token-aware rate limiter.
-- [ ] Có bounded queue, admission control và backpressure.
-- [ ] Có fairness/per-tenant cap và production traffic protection.
-- [ ] Retry phân loại lỗi, tôn trọng Retry-After và có jitter/max attempts.
-- [ ] Cancellation dừng dispatch mới và lưu partial results.
-- [ ] Job state machine và idempotency ngăn duplicate execution/result.
-- [ ] Global concurrency được quản lý giữa nhiều worker instances.
-- [ ] Async permit chỉ release khi operation hoàn tất hoặc cancel.
-- [ ] Dashboard hiển thị budget, reservation, queue, in-flight, throughput và 429.
-- [ ] Có runbook cho budget cap, provider throttling và stuck jobs.
-- [ ] Có test overspend race, quota, retry storm, cancellation và worker crash.
-- [ ] Cost/usage pending được reconcile sau timeout hoặc disconnect.
+- [ ] Dataset, candidate, rubric, and evaluator versions are locked.
+- [ ] Budget scope is defined: candidate, evaluator, run, or fully allocated.
+- [ ] Cases, candidates, repetitions, attempts, and model/tool/judge calls are estimated.
+- [ ] Cohorts were piloted and a p90/p95 cost forecast exists.
+- [ ] Monetary, token, model-call, tool-call, case, and time hard limits are configured.
+- [ ] Soft thresholds, hard stops, and emergency stops are configured.
+- [ ] Reservations are granted atomically across all relevant scopes.
+- [ ] Reserved, actual, and released amounts are stored separately.
+- [ ] Run/case/provider/model/tool concurrency gates are in place.
+- [ ] RPM/TPM/token-aware rate limiters are active.
+- [ ] Bounded queues, admission control, and backpressure are implemented.
+- [ ] Fairness/per-tenant caps and production traffic protections are active.
+- [ ] Retries classify errors, honor `Retry-After`, and apply jitter/max attempts.
+- [ ] Cancellation halts new dispatches and persists partial results.
+- [ ] Job state machine and idempotency prevent duplicate execution/results.
+- [ ] Global concurrency is coordinated across multiple worker instances.
+- [ ] Async permits release only when operations complete or are cancelled.
+- [ ] Dashboards show budget, reservations, queues, in-flight calls, throughput, and 429s.
+- [ ] Runbooks exist for budget caps, provider throttling, and stuck jobs.
+- [ ] Tests cover overspend races, quotas, retry storms, cancellation, and worker crashes.
+- [ ] Pending cost/usage is reconciled after timeouts or disconnects.
 
-### Tài liệu chính thức để triển khai
+### Official Documentation for Implementation
 
 - Spring Framework Task Execution and Scheduling: https://docs.spring.io/spring-framework/reference/integration/scheduling.html
 - Spring Boot Task Execution and Scheduling: https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html
@@ -1047,4 +1047,4 @@ Không. Nó chỉ giới hạn từng JVM; cần global distributed limiter/gate
 - Micrometer Observation: https://docs.micrometer.io/micrometer/reference/observation.html
 - OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
 
-**Kết luận:** chạy evaluation an toàn cần dự báo usage trước, reserve budget nguyên tử, giới hạn concurrency và rate ở từng operation, rồi settle theo actual usage. Bounded queue, backpressure, fairness, retry có kiểm soát và distributed permits giúp bảo vệ provider quota lẫn production capacity. Theo dõi budget, queue, in-flight calls, quality và latency cùng nhau để run hoàn tất trong giới hạn đã duyệt mà vẫn tạo ra kết quả đánh giá đáng tin cậy.
+**Conclusion:** running evaluations safely requires forecasting usage upfront, atomically reserving budgets, enforcing concurrency and rate limits per operation, and settling against actual usage. Bounded queues, backpressure, fairness, controlled retries, and distributed permits protect both provider quotas and production capacity. Monitor budgets, queues, in-flight calls, quality, and latency together so runs finish within approved limits while still producing trustworthy evaluation results.

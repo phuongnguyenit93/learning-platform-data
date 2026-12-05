@@ -1,40 +1,40 @@
-# Kiểm thử giới hạn cửa sổ và bảo toàn thông điệp hệ thống
+# Testing Window Limits and System Message Preservation
 
-> **Chương:** Kiểm thử  
+> **Chapter:** Testing  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Ngữ cảnh:** Xây dựng bộ nhớ ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor của `ChatClient` trong Spring AI; kiểm soát độ dài lịch sử, thứ tự/role, quyền riêng tư, chi phí và tính nhất quán.  
-> **Phiên bản ví dụ:** Spring AI **2.0.x**, Java **17+**, JUnit Jupiter 5. Các ví dụ ở tầng `ChatMemory` không cần tài khoản LLM, API key hoặc gọi model thật. Lưu ý API memory truyền thống thay đổi trên Spring AI 2.1.x ở mục 18.
+> **Context:** Building conversational context memory with `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors in Spring AI; controlling history length, ordering/roles, privacy, cost, and consistency.  
+> **Example version:** Spring AI **2.0.x**, Java **17+**, JUnit Jupiter 5. Examples at the `ChatMemory` layer require no LLM account, API key, or live model calls. Note changes to legacy memory APIs in Spring AI 2.1.x in section 18.
 
-## 1. Tình huống: trợ giảng quên sai, giữ nhầm hoặc đánh mất chỉ dẫn
+## 1. Scenario: the tutor forgets the wrong things, keeps orphans, or loses instructions
 
-Một trợ giảng Java có các lượt:
+A Java tutor has these turns:
 
 ```text
-SYSTEM    "Trả lời bằng tiếng Việt và không lộ thông tin riêng tư."
-USER      "Giải thích lớp Java."
-ASSISTANT "Lớp là khuôn mẫu tạo đối tượng..."
-USER      "Giải thích interface."
-ASSISTANT "Interface định nghĩa hợp đồng..."
-USER      "Còn ChatMemory thì sao?"
-ASSISTANT "ChatMemory giữ ngữ cảnh hội thoại..."
+SYSTEM    "Reply in English and do not disclose private information."
+USER      "Explain Java classes."
+ASSISTANT "A class is a blueprint for creating objects..."
+USER      "Explain interfaces."
+ASSISTANT "An interface defines a contract..."
+USER      "What about ChatMemory?"
+ASSISTANT "ChatMemory maintains conversational context..."
 ```
 
-Ứng dụng dùng `MessageWindowChatMemory.builder().maxMessages(5)`. Nếu repository cứ **append** dữ liệu thay vì thay snapshot, lịch sử không bao giờ bị giới hạn đúng. Nếu thuật toán chỉ lấy **5 phần tử cuối** không xét ranh giới lượt, prompt có thể bắt đầu bằng một `ASSISTANT` mà thiếu câu hỏi tương ứng. Nếu vô tình loại `SystemMessage`, trợ lý có thể mất những chỉ dẫn định dạng được lưu trong memory.
+The application uses `MessageWindowChatMemory.builder().maxMessages(5)`. If the repository keeps **appending** data instead of replacing the snapshot, history is never properly bounded. If the algorithm naively takes the **last 5 elements** without checking turn boundaries, the prompt might start with an `ASSISTANT` message missing its corresponding question. If it accidentally evicts `SystemMessage`, the assistant can lose formatting instructions stored in memory.
 
-Vì vậy không nên kiểm thử bằng câu hỏi “model có trả lời bằng tiếng Việt không?”; câu trả lời của model có thể ngẫu nhiên hoặc đúng vì nguồn prompt khác. Phải kiểm tra **danh sách `Message` thực tế** mà memory trả về và snapshot repository lưu.
+Therefore, you should not test by asking “did the model reply in English?”; the model's answer can be coincidental or come from another prompt source. You must inspect the **actual `Message` list** returned by memory and the snapshot saved in the repository.
 
-**Mục tiêu của bài:** viết bộ kiểm thử có thể lặp lại nhằm xác nhận:
+**Goal of this lesson:** write a repeatable test suite to confirm:
 
-1. Cửa sổ giới hạn số **message**, không phải số lượt hay số token.
-2. Khi vượt ngưỡng, memory loại **lượt cũ đầy đủ**; không giữ một `AssistantMessage` lẻ bị mất `UserMessage` mở đầu.
-3. `SystemMessage` được ưu tiên giữ qua eviction, nhưng **system mới thay thế system cũ**.
-4. Thứ tự message và role không bị đảo qua `ChatMemoryRepository`.
-5. Các conversation độc lập, `clear` có đúng phạm vi và dữ liệu không xuất hiện lại do concurrency/retry.
-6. Biết khi nào dùng unit test thuần Java, khi nào phải dùng integration test có `ChatClient`/database/streaming.
+1. The window limits the number of **messages**, not the number of turns or tokens.
+2. When exceeding the threshold, memory evicts **complete older turns**; it does not keep an orphaned `AssistantMessage` whose opening `UserMessage` was dropped.
+3. `SystemMessage` is prioritized for retention across evictions, yet **a new system message replaces an older system message**.
+4. Message order and roles are not scrambled across `ChatMemoryRepository`.
+5. Conversations are isolated, `clear` is properly scoped, and data does not reappear due to concurrency or retries.
+6. You know when to use pure Java unit tests and when to use integration tests with `ChatClient`, a database, or streaming.
 
-## 2. Các API liên quan và hợp đồng cần nắm
+## 2. Relevant APIs and contracts to understand
 
-Spring AI 2.0.x dùng:
+Spring AI 2.0.x uses:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -47,7 +47,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 ```
 
-Tạo memory phục vụ test:
+Create a memory instance for testing:
 
 ```java
 ChatMemoryRepository repository = new InMemoryChatMemoryRepository();
@@ -58,80 +58,80 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 
 String conversationId = "test-conversation-001";
 memory.add(conversationId, List.of(
-        new SystemMessage("Trả lời bằng tiếng Việt."),
+        new SystemMessage("Reply in English."),
         new UserMessage("U1"),
         new AssistantMessage("A1")));
 
 List<Message> current = memory.get(conversationId);
 ```
 
-### 2.1. Ba lớp trách nhiệm không được đánh đồng
+### 2.1. Three responsibility layers not to conflate
 
-| Lớp | Hợp đồng | Điều cần kiểm thử |
+| Layer | Contract | What to test |
 | --- | --- | --- |
-| `MessageWindowChatMemory` | Nối message, giữ system, giới hạn cửa sổ và eviction theo lượt | Số lượng, role, thứ tự, tính nguyên vẹn của lượt |
-| `ChatMemoryRepository` | Đọc/ghi snapshot theo conversation ID | `saveAll` **thay toàn bộ**, không append; đọc cũ → mới |
-| `MessageChatMemoryAdvisor` | Lấy memory vào prompt, thêm USER và final ASSISTANT trong `ChatClient` | Đúng ID, không mất system, không ghi trùng/chia chunk |
+| `MessageWindowChatMemory` | Appends messages, preserves system, limits window, and performs turn-based eviction | Count, roles, order, turn integrity |
+| `ChatMemoryRepository` | Reads/writes snapshots by conversation ID | `saveAll` **replaces entirely**, does not append; reads oldest → newest |
+| `MessageChatMemoryAdvisor` | Loads memory into prompt, appends USER and final ASSISTANT in `ChatClient` | Right ID, no lost system, no duplicate writes or per-chunk writes |
 
-`ChatMemory` không phải toàn bộ **chat history**. Khi `MessageWindowChatMemory` loại một lượt khỏi ngữ cảnh, điều đó **không có nghĩa** sự kiện đã biến mất khỏi history DB hoặc ký ức semantic ở `VectorStore`.
+`ChatMemory` is not the complete **chat history**. When `MessageWindowChatMemory` evicts a turn from context, that **does not mean** the event vanished from a history DB or semantic memory in a `VectorStore`.
 
-### 2.2. Những quy tắc chính của MessageWindowChatMemory
+### 2.2. Core rules of MessageWindowChatMemory
 
-Theo tài liệu/Javadoc Spring AI:
+According to the Spring AI docs/Javadoc:
 
-- `maxMessages` mặc định là **20** và phải lớn hơn **0**; thông điệp dùng trong các ví dụ có thể tự đặt bằng `maxMessages(N)`.
-- `SystemMessage` được ưu tiên giữ khi cần eviction các message thông thường.
-- Khi thêm một `SystemMessage` **mới**, những `SystemMessage` cũ bị loại; lời chỉ dẫn hệ thống mới thay thế cũ trong memory.
-- Một *turn* bắt đầu ở `UserMessage` và gồm các phản hồi ASSISTANT/tool liên quan tới trước `UserMessage` kế tiếp.
-- Nếu điểm cắt để đạt giới hạn rơi vào giữa lượt, memory **dịch điểm cắt về `USER` kế tiếp**, bỏ trọn phần lượt cũ. Vì vậy kết quả có thể chứa **ít hơn N message**.
-- `get(id)` trả những message hiện có của đúng ID; `clear(id)` xóa memory của ID đó qua repository.
+- `maxMessages` defaults to **20** and must be greater than **0**; examples can set a custom limit via `maxMessages(N)`.
+- `SystemMessage` is prioritized for retention when regular messages must be evicted.
+- When a **new** `SystemMessage` is added, older `SystemMessage` entries are removed; the new system instruction replaces the old one in memory.
+- A *turn* starts at a `UserMessage` and includes associated ASSISTANT/tool responses up to the next `UserMessage`.
+- If the cut point to fit the limit falls inside a turn, memory **shifts the cut point to the next `USER`**, dropping the entire older turn. Hence the result may hold **fewer than N messages**.
+- `get(id)` returns the messages currently stored for that exact ID; `clear(id)` deletes that ID's memory through the repository.
 
 ```mermaid
 flowchart TD
     ADD["ChatMemory.add(id, newMessages)"] --> READ["Repository.findByConversationId(id)"]
-    READ --> SYS["Xử lý SystemMessage mới/cũ"]
-    SYS --> MERGE["Gộp memory cũ + newMessages"]
-    MERGE --> LIMIT{"Vượt maxMessages?"}
-    LIMIT -->|Không| SAVE["Repository.saveAll(id, snapshot)"]
-    LIMIT -->|Có| CUT["Giữ SYSTEM, cắt các non-system<br/>tới ranh giới USER hợp lệ"]
+    READ --> SYS["Handle new/old SystemMessage"]
+    SYS --> MERGE["Merge old memory + newMessages"]
+    MERGE --> LIMIT{"Exceeds maxMessages?"}
+    LIMIT -->|No| SAVE["Repository.saveAll(id, snapshot)"]
+    LIMIT -->|Yes| CUT["Keep SYSTEM, trim non-system<br/>to a valid USER boundary"]
     CUT --> SAVE
-    SAVE --> GET["get(id) trả snapshot theo thứ tự"]
+    SAVE --> GET["get(id) returns snapshot in order"]
 ```
 
-**Quan trọng:** hệ thống không nhất thiết cắt đúng \(N\) phần tử cuối. Quy tắc ranh giới lượt và bảo toàn SYSTEM là điều phải xác nhận bằng test, thay vì chỉ assert `size() == maxMessages`.
+**Important:** the system does not necessarily take the exact last \(N\) items. Turn-boundary rules and SYSTEM preservation must be verified with tests rather than simply asserting `size() == maxMessages`.
 
-## 3. Ma trận ví dụ trước khi viết test
+## 3. Example matrix before writing tests
 
-Ký hiệu `S` là `SystemMessage`, `U1`/`A1` là một cặp USER/ASSISTANT, `U2`/`A2` là cặp tiếp theo. Những danh sách bên dưới viết từ **cũ nhất đến mới nhất**:
+Let `S` denote `SystemMessage`, `U1`/`A1` denote a USER/ASSISTANT pair, and `U2`/`A2` denote the next pair. Lists below are ordered **oldest to newest**:
 
-| Giới hạn | Dữ liệu nạp vào | Snapshot đúng theo quy tắc | Lý do |
+| Limit | Input data | Expected snapshot by rules | Reason |
 | ---: | --- | --- | --- |
-| 4 | `[U1,A1,U2,A2]` | `[U1,A1,U2,A2]` | Đúng giới hạn, không eviction |
-| 4 | `[U1,A1,U2,A2,U3]` | `[U2,A2,U3]` | Điểm cắt rơi ở A1; bỏ cả U1/A1 |
-| 4 | `[U1,A1,U2,A2,U3,A3]` | `[U2,A2,U3,A3]` | Giữ hai lượt hoàn chỉnh |
-| 4 | `[S,U1,A1,U2,A2]` | `[S,U2,A2]` | Giữ SYSTEM; bỏ cả U1/A1, còn 3 message |
-| 5 | `[S,U1,A1,U2,A2]` | `[S,U1,A1,U2,A2]` | Vừa bằng giới hạn |
-| 5 | `[S,U1,A1,U2,A2,U3,A3]` | `[S,U2,A2,U3,A3]` | Giữ hai lượt cuối cùng và SYSTEM |
-| 2 | `[S,U1,A1]` | `[S]` | Không đủ chỗ cho một lượt hai message và SYSTEM |
-| 3 | `[S,U1,A1]` | `[S,U1,A1]` | Có đủ chỗ cho một lượt và SYSTEM |
+| 4 | `[U1,A1,U2,A2]` | `[U1,A1,U2,A2]` | Exact limit, no eviction |
+| 4 | `[U1,A1,U2,A2,U3]` | `[U2,A2,U3]` | Cut point lands on A1; drop all of U1/A1 |
+| 4 | `[U1,A1,U2,A2,U3,A3]` | `[U2,A2,U3,A3]` | Keep two complete turns |
+| 4 | `[S,U1,A1,U2,A2]` | `[S,U2,A2]` | Keep SYSTEM; drop all of U1/A1, leaving 3 messages |
+| 5 | `[S,U1,A1,U2,A2]` | `[S,U1,A1,U2,A2]` | Exactly matches limit |
+| 5 | `[S,U1,A1,U2,A2,U3,A3]` | `[S,U2,A2,U3,A3]` | Keep last two turns and SYSTEM |
+| 2 | `[S,U1,A1]` | `[S]` | Not enough room for a 2-message turn plus SYSTEM |
+| 3 | `[S,U1,A1]` | `[S,U1,A1]` | Enough room for one turn plus SYSTEM |
 
-**Không phải mọi row là “lấy N message gần nhất”.** Chẳng hạn `maxMessages=4` với `[S,U1,A1,U2,A2]` chỉ trả **3** message, không phải 4, để không để lại `A1` mồ côi.
+**Not every row is “take the last N messages.”** For example, `maxMessages=4` with `[S,U1,A1,U2,A2]` returns only **3** messages, not 4, so `A1` is not left orphaned.
 
-### 3.1. Nhầm lẫn phổ biến: số lượt, số message và số token
+### 3.1. Common confusion: turn count, message count, and token count
 
 ```text
-1 lượt đơn giản:  USER + ASSISTANT = 2 messages.
-1 lượt có tool: USER + ASSISTANT(tool call) + TOOL + ASSISTANT = 4 messages.
-1 SYSTEM:      1 message; được ưu tiên giữ.
+1 simple turn:    USER + ASSISTANT = 2 messages.
+1 tool turn:      USER + ASSISTANT(tool call) + TOOL + ASSISTANT = 4 messages.
+1 SYSTEM:         1 message; prioritized for retention.
 ```
 
-`maxMessages(6)` không có nghĩa “6 lượt hỏi đáp”. Cũng không có nghĩa “6.000 token”: một `SystemMessage` rất dài có thể vượt ngân sách token dù số lượng message vẫn nhỏ. Nếu sản phẩm đòi giới hạn token thực tế, bổ sung token counting/compaction/budget ở tầng prompt, không suy từ số `Message`.
+`maxMessages(6)` does not mean “6 Q&A turns.” Nor does it mean “6,000 tokens”: a single very long `SystemMessage` can exceed the token budget even when the message count is small. If your product requires real token limits, add token counting/compaction/budgeting at the prompt layer rather than inferring from `Message` count.
 
-## 4. Chuẩn bị project test và test fixture
+## 4. Preparing the test project and test fixtures
 
-Với một dự án Spring Boot đã quản lý dependency bằng Spring AI BOM phù hợp bản 2.0.x, có thể dùng thư viện model chứa `MessageWindowChatMemory` và bộ test JUnit từ Spring Boot.
+In a Spring Boot project whose dependencies are managed by a Spring AI BOM matching 2.0.x, you can use the model artifact containing `MessageWindowChatMemory` and the JUnit test starter from Spring Boot.
 
-**Maven — các dependency chính (ví dụ):**
+**Maven — core dependencies (example):**
 
 ```xml
 <dependencies>
@@ -147,7 +147,7 @@ Với một dự án Spring Boot đã quản lý dependency bằng Spring AI BOM
 </dependencies>
 ```
 
-**Gradle — nếu dùng Gradle thay Maven:**
+**Gradle — if using Gradle instead of Maven:**
 
 ```groovy
 dependencies {
@@ -156,9 +156,9 @@ dependencies {
 }
 ```
 
-Phải import Spring AI BOM **tương thích** với Spring Boot version thực tế của dự án (không trộn nhiều phiên bản thư viện để chữa lỗi import). Các test `ChatMemory` sau đây chỉ dùng repository RAM, nên **không cần** OpenAI starter/API key.
+You must import a Spring AI BOM **compatible** with your project's actual Spring Boot version (do not mix library versions to silence import errors). The following `ChatMemory` tests use only the RAM repository, so you **do not need** the OpenAI starter or an API key.
 
-Tạo helper để mỗi test có **memory và repository mới** (tránh nhiễu từ các test chạy trước):
+Create a helper so every test receives a **fresh memory and repository** (avoiding interference from earlier tests):
 
 ```java
 package com.example.learning.memory;
@@ -191,11 +191,11 @@ final class MemoryFixtures {
 }
 ```
 
-Không sử dụng `@TestInstance(PER_CLASS)` hoặc singleton repository chia sẻ giữa các testcase nếu chúng có thể chạy song song. Nếu phải tái sử dụng backend persistent, mỗi test nên dùng namespace/conversation ID riêng và cleanup trong `finally`.
+Do not use `@TestInstance(PER_CLASS)` or a shared singleton repository across test cases if they can run in parallel. If a persistent backend must be reused, each test should use a separate namespace/conversation ID and clean up in `finally`.
 
-## 5. JUnit: kiểm tra đúng ngưỡng và ranh giới lượt
+## 5. JUnit: testing exact limits and turn boundaries
 
-Test đầu tiên không cần mô hình thật. Tất cả assertions dựa vào danh sách `Message` của `memory.get`.
+The first tests need no live model. All assertions operate on the `Message` list returned by `memory.get`.
 
 ```java
 package com.example.learning.memory;
@@ -236,7 +236,7 @@ class MessageWindowBoundaryTest {
                 new UserMessage("U2"), new AssistantMessage("A2")));
         f.memory().add(id, List.of(new UserMessage("U3")));
 
-        // Không giữ [A1,U2,A2,U3], vì A1 mất USER mở đầu.
+        // Does not keep [A1,U2,A2,U3], because A1 lost its opening USER.
         assertEquals(List.of("U2", "A2", "U3"),
                 texts(f.memory().get(id)));
         assertEquals(MessageType.USER,
@@ -264,11 +264,11 @@ class MessageWindowBoundaryTest {
 }
 ```
 
-**Vì sao test đầu tiên chưa đủ?** Nó chỉ xác nhận `size == N` tại một thời điểm. Một implementation sai kiểu “lấy N message cuối” vẫn có thể vượt qua test đó. Hai test sau kiểm chứng **nội dung nào còn**, role nào mở đầu và thứ tự đúng.
+**Why is the first test alone insufficient?** It only checks `size == N` at one moment. A broken implementation that simply “takes the last N messages” would still pass it. The next two tests verify **which content remains**, which role starts the list, and exact ordering.
 
-### 5.1. Nên assert bằng cả text và MessageType
+### 5.1. Assert both text and MessageType
 
-Chỉ so nội dung text có thể không bắt được serializer biến một `AssistantMessage` thành `UserMessage`. Chỉ so size cũng không phát hiện việc đảo lịch sử. Vì vậy những phép kiểm quan trọng cần assert:
+Comparing text alone may fail to catch a serializer that turns an `AssistantMessage` into a `UserMessage`. Checking size alone will not catch reversed history. Key checks should therefore assert:
 
 ```java
 List<Message> actual = f.memory().get(id);
@@ -279,11 +279,11 @@ assertEquals(expectedRoles,
         actual.stream().map(Message::getMessageType).toList());
 ```
 
-`expectedTexts` và `expectedRoles` là dữ liệu fixture đã chuẩn bị trong test, **không phải biến Spring AI tự cấp**. Nếu hệ thống dùng tool/media, test thêm các field có cấu trúc; chỉ `getText()` sẽ không bao phủ toàn bộ payload.
+`expectedTexts` and `expectedRoles` are fixture data prepared inside your test, **not variables provided automatically by Spring AI**. If your system uses tools or media, also test structured fields; `getText()` alone will not cover the full payload.
 
-## 6. JUnit: bảo toàn SYSTEM khi eviction
+## 6. JUnit: preserving SYSTEM during eviction
 
-Kiểm thử riêng `SystemMessage` vì đây là nội dung cần được giữ ưu tiên theo contract `MessageWindowChatMemory`.
+Test `SystemMessage` specifically because it must be retained with priority under the `MessageWindowChatMemory` contract.
 
 ```java
 package com.example.learning.memory;
@@ -306,7 +306,7 @@ class SystemMessageRetentionTest {
         var f = MemoryFixtures.create(4);
         String id = "system-window";
         f.memory().add(id, List.of(
-                new SystemMessage("Chỉ trả lời tiếng Việt"),
+                new SystemMessage("Reply only in English"),
                 new UserMessage("U1"), new AssistantMessage("A1")));
 
         f.memory().add(id, List.of(
@@ -314,7 +314,7 @@ class SystemMessageRetentionTest {
 
         List<Message> result = f.memory().get(id);
         assertEquals(List.of(
-                "Chỉ trả lời tiếng Việt", "U2", "A2"), texts(result));
+                "Reply only in English", "U2", "A2"), texts(result));
         assertEquals(MessageType.SYSTEM,
                 result.get(0).getMessageType());
         assertEquals(MessageType.USER,
@@ -322,7 +322,7 @@ class SystemMessageRetentionTest {
         assertEquals(MessageType.ASSISTANT,
                 result.get(2).getMessageType());
 
-        // Cửa sổ còn 3 message, không bắt buộc vừa đủ 4.
+        // Window keeps 3 messages, not forced to fill all 4 slots.
         assertEquals(3, result.size());
     }
 
@@ -332,17 +332,17 @@ class SystemMessageRetentionTest {
         String id = "system-revision";
 
         f.memory().add(id, List.of(
-                new SystemMessage("Chính sách cũ"),
+                new SystemMessage("Old policy"),
                 new UserMessage("U1"), new AssistantMessage("A1")));
         f.memory().add(id, List.of(
-                new SystemMessage("Chính sách mới")));
+                new SystemMessage("New policy")));
 
         List<Message> actual = f.memory().get(id);
         assertEquals(1, actual.stream()
                 .filter(SystemMessage.class::isInstance).count());
-        assertFalse(texts(actual).contains("Chính sách cũ"));
-        assertTrue(texts(actual).contains("Chính sách mới"));
-        assertEquals(List.of("U1", "A1", "Chính sách mới"),
+        assertFalse(texts(actual).contains("Old policy"));
+        assertTrue(texts(actual).contains("New policy"));
+        assertEquals(List.of("U1", "A1", "New policy"),
                 texts(actual));
     }
 
@@ -375,21 +375,21 @@ class SystemMessageRetentionTest {
 }
 ```
 
-### 6.1. Hai điều tinh tế cần test bằng version đã khóa
+### 6.1. Two subtle details to test against a pinned version
 
-**Thứ tự của SYSTEM:** nếu thêm system **sau** một số lượt, Spring AI không bảo đảm tự chuyển system mới lên **đầu** danh sách memory. Trong ví dụ `newSystemMessageReplacesOlderSystemMessage`, các message USER/ASSISTANT cũ không bị tự xóa, và SYSTEM mới được thêm vào vị trí phát sinh sau cùng. Vì vậy đừng viết test “SYSTEM phải ở index 0” cho **mọi** kịch bản. Thay vào đó assert **đúng system còn tồn tại**, **system cũ biến mất** và **thứ tự các message còn lại không bị phá**.
+**Position of SYSTEM:** if you add a system message **after** some turns, Spring AI does not guarantee moving the new system message to the **front** of the memory list. In `newSystemMessageReplacesOlderSystemMessage`, older USER/ASSISTANT messages are not automatically removed, and the new SYSTEM is added at the later position where it arrived. Therefore do not assert “SYSTEM must be at index 0” across **every** scenario. Instead assert **that the right system exists**, **the old system is gone**, and **the order of remaining messages is unbroken**.
 
-**Nhiều SYSTEM trong một batch:** hành vi giữ ưu tiên cho `SystemMessage` có thể khiến số system bất thường chiếm hết cửa sổ, thậm chí làm một số giả định `size <= N` thiếu chính xác nếu ứng dụng cố đưa nhiều system độc lập cùng lúc. Trong ứng dụng trợ giảng thông thường, nên duy trì **một policy system hiện hành** và test riêng những kịch bản dữ liệu legacy/migration có nhiều system. Không áp dụng bừa invariant giới hạn cho dữ liệu malformed.
+**Multiple SYSTEMs in one batch:** prioritizing `SystemMessage` retention can allow an abnormal number of system messages to fill the window, or even make certain `size <= N` assumptions inaccurate if the app submits multiple independent system messages at once. In a typical tutor app, maintain **one active system policy** and test legacy/migration data with multiple systems separately. Do not blindly apply window-bound invariants to malformed input.
 
-### 6.2. “Giữ SYSTEM” không có nghĩa là lưu SYSTEM vĩnh viễn
+### 6.2. “Retaining SYSTEM” does not mean keeping SYSTEM forever
 
-Một `SystemMessage` **mới** có thể thay thế system cũ — đó là chính sách hợp lệ của `MessageWindowChatMemory`. Việc bảo toàn system được hiểu là **không tùy tiện eviction system hiện hành chỉ vì số lượng message tăng**, chứ không phải mọi chỉ dẫn system từng xuất hiện đều tồn tại mãi.
+A **new** `SystemMessage` can replace an old one—that is the valid policy of `MessageWindowChatMemory`. System preservation means **not arbitrarily evicting the active system message just because message count grows**, not that every system instruction ever seen remains forever.
 
-Đặc biệt, `SystemMessage` trong prompt `ChatClient.defaultSystem(...)` và `SystemMessage` đã được lưu trong `ChatMemory` là hai đường dữ liệu khác nhau. Khi kiểm thử tính bảo toàn ở **repository**, cần thực sự thêm `SystemMessage` vào `memory.add` hoặc xác nhận một Advisor đã lưu nó; không chỉ dựa trên việc ChatClient có default system template.
+In particular, a `SystemMessage` in a `ChatClient.defaultSystem(...)` prompt and a `SystemMessage` stored in `ChatMemory` are two separate data paths. When testing preservation at the **repository** level, explicitly add the `SystemMessage` via `memory.add` or verify that an Advisor saved it; do not rely solely on `ChatClient` having a default system template.
 
-## 7. Parameterized test: nhiều giá trị giới hạn
+## 7. Parameterized tests: multiple boundary values
 
-Thử một hoặc hai cấu hình cố định dễ bỏ sót lỗi *off-by-one*. Với JUnit 5, có thể chạy cùng một test trên các capacity nhỏ, lẻ và chẵn.
+Testing only one or two hardcoded capacities easily misses *off-by-one* bugs. With JUnit 5, you can run the same test across small, odd, and even capacities.
 
 ```java
 package com.example.learning.memory;
@@ -440,48 +440,48 @@ class MessageWindowParameterizedTest {
 }
 ```
 
-Khi capacity = **1**, một lượt USER+ASSISTANT có hai message nên có thể bị loại hoàn toàn để không giữ ASSISTANT mồ côi. Vì vậy không bắt buộc `get(id)` khác rỗng. Khi capacity lớn hơn, số message có thể **ít hơn** capacity lẻ do không cắt giữa lượt.
+When capacity = **1**, a two-message USER+ASSISTANT turn must be evicted completely so no orphaned ASSISTANT remains. Thus `get(id)` is not required to be non-empty. For larger capacities, the message count can be **less than** an odd capacity to avoid splitting inside a turn.
 
-### 7.1. Property-based test hữu ích hơn test vài giá trị
+### 7.1. Property-based tests go further than a few fixed values
 
-Nếu dự án dùng jqwik/QuickTheories, sinh những chuỗi lượt hợp lệ:
+If your project uses jqwik or QuickTheories, generate valid turn sequences:
 
 ```text
 SYSTEM?
 (USER ASSISTANT)+
-và đôi khi USER cuối đang chờ ASSISTANT
+and occasionally a trailing USER awaiting ASSISTANT
 ```
 
-Kiểm tra property:
+Check these properties:
 
-- Từng non-system message còn lại duy trì thứ tự tương đối của input.
-- Khi đã cắt, phần non-system được giữ bắt đầu tại `USER`, không phải `ASSISTANT` hoặc `TOOL`.
-- Không có hai conversation bị trộn.
-- System hiện hành không bị mất chỉ vì eviction; system mới loại system cũ theo hợp đồng.
-- Với test chỉ có các lượt USER+ASSISTANT, `result.size() <= N` và không có ASSISTANT lẻ đầu danh sách.
-- Sau `clear(id)`, `get(id)` không còn những message của ID đó.
+- Remaining non-system messages preserve their relative input order.
+- When trimmed, the retained non-system slice starts at `USER`, never `ASSISTANT` or `TOOL`.
+- No two conversations ever bleed into each other.
+- The active system message is never dropped solely due to eviction; a new system message replaces the old one per contract.
+- For tests containing only USER+ASSISTANT turns, `result.size() <= N` and there is no leading orphaned ASSISTANT.
+- After `clear(id)`, `get(id)` contains none of that ID's messages.
 
-Khi có tool call, cần **generator tạo lượt có cấu trúc**, không sinh role ngẫu nhiên rồi bắt thuật toán khôi phục những lượt vốn đã sai ngay từ input.
+When tool calls are involved, use a **structured turn generator** rather than generating random roles and expecting the algorithm to repair turns that were malformed in the input.
 
-## 8. Kiểm thử repository: snapshot phải bị thay thế
+## 8. Testing the repository: snapshots must be replaced
 
-`MessageWindowChatMemory` chỉ tính toán danh sách cần giữ rồi gọi `ChatMemoryRepository.saveAll(id, processedMessages)`. Nếu repository hiểu `saveAll` là **append**, cửa sổ có thể phình vô hạn dù thuật toán eviction đúng.
+`MessageWindowChatMemory` computes the retained list and then calls `ChatMemoryRepository.saveAll(id, processedMessages)`. If the repository interprets `saveAll` as **append**, the window can grow without bound even if the eviction algorithm itself is right.
 
-Ví dụ:
+Example:
 
 ```text
 Before:  [U1, A1, U2, A2]
 Add:     [U3, A3]
 Desired: [U2, A2, U3, A3]
 
-saveAll đúng (replace):
+Correct saveAll (replace):
   repository = [U2, A2, U3, A3]
 
-saveAll sai (append):
+Buggy saveAll (append):
   repository = [U1, A1, U2, A2, U2, A2, U3, A3]
 ```
 
-### 8.1. Test kết quả trong repository, không chỉ qua wrapper memory
+### 8.1. Test the state inside the repository, not only via the memory wrapper
 
 ```java
 package com.example.learning.memory;
@@ -531,28 +531,28 @@ class RepositorySnapshotTest {
 }
 ```
 
-**Test `saveAllDirectlyReplacesInsteadOfAppending` là kiểm thử contract repository**, không phải test eviction; nó bắt được một adapter lưu trữ sai ngay cả khi test cửa sổ ngắn chưa bộc lộ.
+**`saveAllDirectlyReplacesInsteadOfAppending` is a repository contract test**, not an eviction test; it catches a broken storage adapter even when short-window tests have not exposed it yet.
 
-### 8.2. Test lỗi đảo thứ tự từ SQL/NoSQL
+### 8.2. Testing order scrambling in SQL/NoSQL
 
-Với repository persistent, gọi `saveAll` với:
+With a persistent repository, call `saveAll` with:
 
 ```text
 S, U1, A1, U2, A2
 ```
 
-Sau đó tạo **repository instance mới** trỏ tới cùng database và đọc lại. Assert:
+Then instantiate a **new repository instance** pointing to the same database and read it back. Assert:
 
 ```java
 assertEquals(List.of("S", "U1", "A1", "U2", "A2"),
         texts(reloadedRepository.findByConversationId(id)));
 ```
 
-`reloadedRepository` được tạo bằng factory test cho backend thật. Với JDBC, cần bảo đảm `ORDER BY sequence_id ASC` theo schema Spring AI phiên bản đã dùng; chỉ `ORDER BY timestamp` có thể không phân biệt các message ghi cùng mốc. Với Mongo/Redis, kiểm tra thứ tự oldest-to-newest và serializer khi reload.
+`reloadedRepository` is created via a test factory for the real backend. For JDBC, ensure `ORDER BY sequence_id ASC` according to your Spring AI schema version; `ORDER BY timestamp` alone may not disambiguate messages written at the same instant. For Mongo/Redis, verify oldest-to-newest ordering and serializer behavior on reload.
 
-## 9. Kiểm thử cách ly conversation và clear đúng phạm vi
+## 9. Testing conversation isolation and properly scoped clear
 
-`ChatMemory` sử dụng `conversationId` để tìm dữ liệu, không tự có cơ chế xác thực owner. Hai conversation có ID khác nhau phải giữ memory riêng trong cùng repository.
+`ChatMemory` uses `conversationId` to look up data and does not perform owner authentication itself. Two conversations with different IDs must keep separate memory inside the same repository.
 
 ```java
 package com.example.learning.memory;
@@ -605,13 +605,13 @@ class ConversationIsolationTest {
 }
 ```
 
-**Giới hạn của test:** dùng hai chuỗi ID khác nhau đã được chọn sẵn, nên test chứng minh **phân vùng theo khóa** của repository, không chứng minh hệ thống đã **xác thực người dùng**. Production phải tạo canonical ID riêng theo tenant/user/thread và kiểm tra quyền tại API/service trước `ChatClient`. Nếu hai user dùng chung literal ID `"default"`, bộ nhớ có nguy cơ bị trộn dù tất cả test ở đây đều pass.
+**Limitation of this test:** it uses two pre-selected distinct string IDs, so it proves **key-based partitioning** in the repository, not that the system **authenticates users**. Production must derive a canonical ID scoped by tenant/user/thread and verify permissions at the API/service layer before `ChatClient`. If two users share the literal ID `"default"`, memory can still leak across them even though all tests here pass.
 
-`clear(id)` xóa memory tại repository tương ứng, **không tự xóa full chat history hay vector documents** do `VectorStoreChatMemoryAdvisor` tạo. Khi yêu cầu xóa dữ liệu cá nhân, cần test workflow nhiều kho riêng, không lấy `memory.get(id).isEmpty()` làm bằng chứng toàn hệ thống đã sạch.
+`clear(id)` deletes memory from the corresponding repository, **not full chat history or vector documents** created by `VectorStoreChatMemoryAdvisor`. When personal data deletion is required, test a multi-store deletion workflow rather than using `memory.get(id).isEmpty()` as proof the whole system is clean.
 
-## 10. Kiểm thử validation và đầu vào bất thường
+## 10. Testing validation and malformed inputs
 
-Những test này giúp ngăn việc tạo cửa sổ không hợp lệ, dùng ID rỗng hoặc chèn phần tử null:
+These tests prevent invalid window configurations, blank IDs, or null entries:
 
 ```java
 package com.example.learning.memory;
@@ -666,21 +666,21 @@ class MessageWindowValidationTest {
 }
 ```
 
-Đây là test cho hành vi input validation của `MessageWindowChatMemory` trên nhánh 2.0.x, không phải một schema validation hay security filter ở phía HTTP. Một ID hợp lệ theo Java vẫn có thể là ID **không thuộc user đang đăng nhập**; cần kiểm tra authorization riêng.
+These tests verify `MessageWindowChatMemory` input validation in the 2.0.x branch, not HTTP-level schema validation or security filtering. A Java-valid ID can still be an ID **not owned by the signed-in user**; authorization must be tested separately.
 
-### 10.1. Dữ liệu malformed được nạp từ repository
+### 10.1. Malformed data loaded back from a repository
 
-Với `ChatMemoryRepository` tự viết, các kết quả như `null`, message không hợp lệ hoặc thứ tự bị đảo có thể khiến memory hoạt động sai dù `MessageWindowChatMemory` được cấu hình đúng. Nên có test adapter:
+With a custom `ChatMemoryRepository`, returning `null`, invalid messages, or reversed ordering can break memory even when `MessageWindowChatMemory` is configured properly. Include adapter tests ensuring:
 
-- `findByConversationId(id)` với ID chưa tồn tại trả `List.of()`, không `null`.
-- `saveAll(id, list)` phải **replace**, không append.
-- Danh sách trả về theo thứ tự **oldest-to-newest**; nếu query SQL không có `ORDER BY`, điều này không được đảm bảo.
-- Các role và metadata cần dùng được bảo toàn sau serialize–deserialize.
-- Nếu backend không hỗ trợ tool messages/media, test phải xác nhận giới hạn hoặc fail rõ ràng, không khẳng định round-trip đầy đủ.
+- `findByConversationId(id)` for a non-existent ID returns `List.of()`, never `null`.
+- `saveAll(id, list)` must **replace**, not append.
+- Returned lists are ordered **oldest-to-newest**; without an `ORDER BY` in SQL, this is not guaranteed.
+- Required roles and metadata survive serialization–deserialization.
+- If a backend does not support tool messages or media, tests must document the limitation or fail clearly rather than claiming full round-trip support.
 
-## 11. Kiểm thử SYSTEM qua nhiều vòng eviction
+## 11. Testing SYSTEM across many eviction rounds
 
-Một test mạnh hơn chỉ thêm đúng một `SystemMessage` rồi tạo hàng chục lượt, bảo đảm chỉ dẫn system hiện hành không biến mất khi cửa sổ trượt liên tục.
+A stronger test adds a single `SystemMessage` and then runs dozens of turns, ensuring the active system instruction never disappears as the window slides repeatedly.
 
 ```java
 package com.example.learning.memory;
@@ -704,7 +704,7 @@ class LongRunningSystemRetentionTest {
         String id = "repeated-window";
 
         f.memory().add(id, List.of(
-                new SystemMessage("Luôn trả lời bằng tiếng Việt.")));
+                new SystemMessage("Always reply in English.")));
 
         for (int turn = 1; turn <= 20; turn++) {
             f.memory().add(id, List.of(
@@ -714,7 +714,7 @@ class LongRunningSystemRetentionTest {
 
         List<Message> result = f.memory().get(id);
         assertEquals(List.of(
-                "Luôn trả lời bằng tiếng Việt.",
+                "Always reply in English.",
                 "U19", "A19", "U20", "A20"), texts(result));
         assertEquals(MessageType.SYSTEM,
                 result.get(0).getMessageType());
@@ -749,11 +749,11 @@ class LongRunningSystemRetentionTest {
 }
 ```
 
-Test này cũng phát hiện khi repository tự ý cắt SYSTEM hoặc cố append những snapshot cũ. Tuy nhiên, **một SystemMessage giữ được trong ChatMemory không bảo đảm policy đã được áp dụng ở mọi lần gọi model** nếu `ChatClient` được lắp sai Advisor, conversation ID bị thay đổi hoặc một prompt builder bỏ qua memory.
+This test also catches a repository that arbitrarily drops SYSTEM or appends stale snapshots. However, **a `SystemMessage` preserved inside `ChatMemory` does not guarantee the policy is enforced on every model call** if `ChatClient` has a misconfigured Advisor, the conversation ID changes, or a prompt builder bypasses memory.
 
-## 12. Tích hợp ChatClient và MessageChatMemoryAdvisor
+## 12. Integrating ChatClient and MessageChatMemoryAdvisor
 
-Sau khi unit test memory pass, cần thêm integration test ở mức `ChatClient` để xác nhận **cùng conversation ID** được đưa vào Advisor khi gọi model:
+Once memory unit tests pass, add `ChatClient`-level integration tests to verify that **the same conversation ID** is passed into the Advisor during model calls:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -768,7 +768,7 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 String conversationId = "tenant-1:learner-8:thread-3";
 
 memory.add(conversationId, List.of(
-        new SystemMessage("Trả lời bằng tiếng Việt.")));
+        new SystemMessage("Reply in English.")));
 
 ChatClient client = ChatClient.builder(chatModel)
         .defaultAdvisors(
@@ -776,42 +776,42 @@ ChatClient client = ChatClient.builder(chatModel)
         .build();
 
 String answer = client.prompt()
-        .user("Lớp Java có vai trò gì?")
+        .user("What is the role of a Java class?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-`chatModel` là model bean/mock/fake đã được cấu hình. Ví dụ này cho thấy việc lắp `MessageChatMemoryAdvisor`, **không phải một unit test độc lập** vì chưa dựng fake model và assertions.
+`chatModel` is a configured model bean/mock/fake. This example shows wiring `MessageChatMemoryAdvisor` and is **not a standalone unit test**, since no fake model or assertions are shown yet.
 
-### 12.1. Integration test nên bắt chính xác điều gì?
+### 12.1. What exactly should the integration test capture?
 
-Sử dụng một fake `ChatModel` hoặc stub provider **trả lời tất định** (không cần model mạng) rồi ghi nhận `Prompt` nhận được:
+Use a fake `ChatModel` or stub provider with **deterministic responses** (no network model needed) and record the `Prompt` it receives:
 
-1. Prompt của model chứa message SYSTEM hiện hành đúng role.
-2. Các lượt gần nhất xuất hiện theo đúng thứ tự USER/ASSISTANT.
-3. Khi số lượt vượt `maxMessages`, prompt tiếp theo không còn lượt đã eviction.
-4. `ChatMemoryRepository.findByConversationId(id)` phản ánh snapshot đã được window xử lý.
-5. Request thiếu `ChatMemory.CONVERSATION_ID` có xử lý/lỗi như contract nhánh 2.0.x.
-6. Gọi với ID của conversation B không nhận message thuộc conversation A.
+1. The prompt sent to the model contains the active SYSTEM message with the right role.
+2. Recent turns appear in the right USER/ASSISTANT order.
+3. Once turns exceed `maxMessages`, subsequent prompts no longer contain evicted turns.
+4. `ChatMemoryRepository.findByConversationId(id)` reflects the windowed snapshot.
+5. Requests missing `ChatMemory.CONVERSATION_ID` behave or fail per the 2.0.x contract.
+6. Calls with conversation B's ID do not receive messages from conversation A.
 
-Khi đã có fake model, assertions nên tập trung vào **`Prompt.getInstructions()` và state repository**, không kiểm tra câu trả lời của một LLM thật có “nhớ” đúng một cụm từ hay không.
+Once you have a fake model, assertions should target **`Prompt.getInstructions()` and repository state**, not whether a live LLM “remembers” a phrase in its text output.
 
-### 12.2. System trong prompt khác với system được lưu ở ChatMemory
+### 12.2. System in the prompt vs. system stored in ChatMemory
 
-`ChatClient.defaultSystem(...)` tạo system instruction cho prompt, nhưng không phải lời hứa tự đưa instruction đó vào `ChatMemoryRepository`. Ngược lại, `memory.add(id, SystemMessage)` có thể lưu một system message trong memory, nhưng kết quả gửi model còn phụ thuộc cấu hình Advisor và chuỗi prompt.
+`ChatClient.defaultSystem(...)` sets a system instruction on the prompt, not a guarantee that the instruction is persisted into `ChatMemoryRepository`. Conversely, `memory.add(id, SystemMessage)` stores a system message in memory, but what actually reaches the model still depends on Advisor configuration and prompt assembly.
 
-Do đó nên có **hai nhóm test**:
+You should therefore have **two test groups**:
 
-- **Memory-level:** system đã được lưu vẫn còn sau eviction/đổi policy.
-- **ChatClient-level:** model nhận system instruction mong đợi qua `Prompt` trong điều kiện cấu hình cụ thể.
+- **Memory-level:** stored system messages survive eviction and policy updates.
+- **ChatClient-level:** the model receives the expected system instruction in `Prompt` under the specific wiring.
 
-Không coi unit test memory là bằng chứng hệ thống phân quyền hay chính sách an toàn của model đã được thực thi trên mọi endpoint.
+Do not treat memory unit tests as proof that authorization or model safety policies are enforced on every endpoint.
 
-## 13. Streaming và lỗi: tránh assert rằng luôn có một cặp USER/ASSISTANT
+## 13. Streaming and errors: avoid asserting that a USER/ASSISTANT pair always exists
 
-`MessageChatMemoryAdvisor` trên nhánh Spring AI 2.0.x có lifecycle:
+`MessageChatMemoryAdvisor` in Spring AI 2.0.x has this lifecycle:
 
 ```mermaid
 sequenceDiagram
@@ -820,57 +820,57 @@ sequenceDiagram
     participant Mem as ChatMemory
     participant Model as ChatModel
     API->>Advisor: stream() + conversationId
-    Advisor->>Mem: before: nạp context và thêm USER
-    Advisor->>Model: chuyển prompt tới model
+    Advisor->>Mem: before: load context and add USER
+    Advisor->>Model: forward prompt to model
     Model-->>API: chunk 1
     Model-->>API: chunk 2
-    alt Luồng hoàn tất
+    alt Stream completes
         Model-->>Advisor: onComplete / aggregate
-        Advisor->>Mem: after: ghi ASSISTANT hoàn chỉnh
-    else Lỗi hoặc hủy giữa chừng
-        Model-->>API: onError hoặc cancel
-        Note over Mem: USER có thể đã được lưu, ASSISTANT chưa có
+        Advisor->>Mem: after: write complete ASSISTANT
+    else Error or mid-stream cancel
+        Model-->>API: onError or cancel
+        Note over Mem: USER may already be saved, ASSISTANT not yet present
     end
 ```
 
-Với một stream hoàn tất, tránh ghi mỗi chunk thành một `AssistantMessage` riêng. Memory Advisor dùng aggregation ở đường streaming để có câu trả lời cuối (theo version). Khi model lỗi hoặc client hủy luồng, có thể không có ASSISTANT hoàn chỉnh; USER đã được thêm trước đó vẫn tồn tại.
+For a completed stream, avoid writing every chunk as its own `AssistantMessage`. The Memory Advisor uses streaming aggregation to produce the final answer (depending on version). When the model errors or the client cancels the stream, there may be no completed ASSISTANT message while the previously added USER remains.
 
-### 13.1. Ma trận test reactive
+### 13.1. Reactive test matrix
 
-| Luồng | Kịch bản | Assert chính |
+| Stream outcome | Scenario | Core assertion |
 | --- | --- | --- |
-| `COMPLETE` | Nhiều chunks text, trả final answer | Chỉ một assistant **logic** cho lượt được hoàn tất, không một message/chunk |
-| `EMPTY` | Stream kết thúc không có text hữu ích | Không tự kết luận success; kiểm tra contract phiên bản |
-| `ERROR` | Provider lỗi sau một hoặc nhiều chunks | Không coi output tạm là response đã commit |
-| `CANCEL` | Client hủy SSE | Không mặc định có final ASSISTANT |
-| Retry sau lỗi | Cùng logical request ID | Không gọi model/ghi USER hai lần nếu có cơ chế idempotency nghiệp vụ |
-| Hai stream cùng conversation | Start gần như đồng thời | Bảo vệ thứ tự và tránh lost update |
+| `COMPLETE` | Multiple text chunks, returns final answer | Only one **logical** assistant message for the completed turn, not one message per chunk |
+| `EMPTY` | Stream finishes without useful text | Do not assume success; verify version contract |
+| `ERROR` | Provider errors after one or more chunks | Do not treat partial output as a committed response |
+| `CANCEL` | Client cancels SSE | Do not assume a final ASSISTANT exists |
+| Retry after error | Same logical request ID | Do not call model or write USER twice if business idempotency is implemented |
+| Two streams in same conversation | Started nearly simultaneously | Preserve order and prevent lost updates |
 
-**Không** có invariant “mọi snapshot luôn có số message chẵn” khi API có thể thêm USER trước ASSISTANT hoặc có SYSTEM trong list. Chỉ dùng invariant các cặp U/A hoàn chỉnh trong test **cố ý nạp các cặp hoàn chỉnh**, như ví dụ parameterized ở mục 7.
+**There is no invariant** that “every snapshot always has an even number of messages” when the API can insert USER before ASSISTANT or hold SYSTEM in the list. Only assert even U/A pair counts in tests that **deliberately feed complete pairs**, such as the parameterized example in section 7.
 
-### 13.2. Đừng subscribe hai lần để kiểm tra stream
+### 13.2. Do not subscribe twice to inspect a stream
 
-Một lỗi test thường gặp:
+A common test bug:
 
 ```java
 Flux<String> stream = client.prompt()
-        .user("Giải thích bộ nhớ.")
+        .user("Explain memory.")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .stream()
         .content();
 
 stream.subscribe(chunk -> System.out.println(chunk));
-stream.blockLast();  // Có thể SUBSCRIBE LẦN HAI -> gọi model lại.
+stream.blockLast();  // May SUBSCRIBE A SECOND TIME -> calls the model again.
 ```
 
-Với cold publisher, mỗi subscription có thể tạo một lần gọi model mới, làm lệch kết quả kiểm thử và ghi memory trùng. Nếu cần kiểm thử, dùng **một** `StepVerifier` hoặc `collectList()` theo một subscription duy nhất. Khi kiểm tra response đã tổng hợp, sử dụng `MessageAggregator`/`ChatClientMessageAggregator` phù hợp tầng thay vì tự lưu từng chunk.
+With a cold publisher, each subscription can trigger a new model call, skewing test results and duplicating memory writes. When testing, use **one** `StepVerifier` or `collectList()` on a single subscription. To test aggregated responses, use `MessageAggregator`/`ChatClientMessageAggregator` at the appropriate layer rather than saving each chunk manually.
 
-## 14. Test tính nhất quán: retry, ghi đồng thời và dữ liệu sau khi xóa
+## 14. Consistency tests: retries, concurrent writes, and post-delete data
 
-Cửa sổ đúng ở một thread test tuần tự vẫn có thể sai trong sản phẩm nhiều request cùng `conversationId`.
+A window that works in a single-threaded sequential test can still break in production with concurrent requests for the same `conversationId`.
 
-`MessageWindowChatMemory.add(id, messages)` có dạng logic:
+`MessageWindowChatMemory.add(id, messages)` logically runs:
 
 ```text
 1. snapshot = repository.findByConversationId(id)
@@ -878,7 +878,7 @@ Cửa sổ đúng ở một thread test tuần tự vẫn có thể sai trong s�
 3. repository.saveAll(id, merged)
 ```
 
-`ChatMemoryRepository.saveAll` có ngữ nghĩa **replace snapshot**. Điều này là cần thiết để eviction hoạt động đúng, nhưng hai request đồng thời vẫn có thể đọc cùng snapshot cũ rồi ghi đè lượt của nhau.
+`ChatMemoryRepository.saveAll` has **snapshot replacement** semantics. This is necessary for eviction to work, yet two concurrent requests can still read the same stale snapshot and overwrite each other's turn.
 
 ```mermaid
 sequenceDiagram
@@ -889,86 +889,86 @@ sequenceDiagram
     B->>R: get(C) = [S,U1,A1]
     A->>R: saveAll([S,U1,A1,U2,A2])
     B->>R: saveAll([S,U1,A1,U3,A3])
-    Note over R: Cặp U2/A2 đã mất dù từng saveAll atomic
+    Note over R: Turn U2/A2 was lost even though each saveAll was atomic
 ```
 
-### 14.1. Phân biệt những test cần làm
+### 14.1. Distinguishing the tests you need
 
-| Kiểm thử | Đảm bảo điều gì? | Cách làm |
+| Test | What does it guarantee? | How to implement |
 | --- | --- | --- |
-| Unit test `MessageWindowChatMemory` | Eviction, SYSTEM, thứ tự khi gọi tuần tự | Test JUnit với `InMemoryChatMemoryRepository` |
-| Repository contract test | `saveAll` là replace, đọc oldest-to-newest, xóa đúng ID | Dùng cùng bộ test với từng adapter |
-| Persistence integration test | Commit snapshot nguyên tử, restart không mất dữ liệu | Database thật/Testcontainers |
-| Concurrency test | Không lost update khi nhiều request cùng ID | Barrier + nhiều writer + queue/version/cơ chế điều phối |
-| Idempotency test | Retry cùng `requestId` không tạo lượt trùng | Unique claim và xác minh số model calls |
-| Delete/resurrection test | Request cũ không ghi lại dữ liệu đã xóa | `DELETING/DELETED` + fencing/version + kiểm tra sau race |
-| Cross-tenant test | A không đọc/ghi/xóa memory của B | Kiểm tra ownership tại service và repository scope |
+| `MessageWindowChatMemory` unit test | Eviction, SYSTEM, order under sequential calls | JUnit test with `InMemoryChatMemoryRepository` |
+| Repository contract test | `saveAll` replaces, reads oldest-to-newest, deletes exact ID | Run the same test suite against each adapter |
+| Persistence integration test | Atomic snapshot commit, survives restart | Real database / Testcontainers |
+| Concurrency test | No lost updates across concurrent requests on same ID | Barrier + multiple writers + queue/version/coordination mechanism |
+| Idempotency test | Retrying same `requestId` creates no duplicate turn | Unique claim and assert model call count |
+| Delete/resurrection test | In-flight old request does not rewrite deleted data | `DELETING/DELETED` + fencing/version + post-race check |
+| Cross-tenant test | A cannot read/write/delete B's memory | Ownership check in service and repository scoping |
 
-Nếu concurrency test liên tục thấy hai lượt cùng conversation bị mất một lượt, **không sửa test bằng cách nới expected results**. Cần điều phối toàn bộ read–modify–write theo conversation hoặc dùng kho event/version phù hợp.
+If a concurrency test repeatedly shows two turns on the same conversation losing one turn, **do not fix the test by relaxing expected results**. You need to coordinate the full read–modify–write per conversation or use an appropriate event/versioned store.
 
-### 14.2. Đặt failure vào đúng vị trí
+### 14.2. Placing failures at the right point
 
-Một cách test có giá trị là tạo **barrier trong repository giả** sau khi cả hai request đã đọc snapshot, rồi mới cho từng request ghi. Test sẽ tái tạo lost update một cách tất định thay vì hy vọng thread scheduler tạo race. Cũng cần test hai request **khác ID** song song; test chỉ retry một request ID không phát hiện mất cập nhật của các lượt khác nhau.
+A high-value test places a **barrier inside a fake repository** after both requests have read the snapshot, and only then lets each request write. The test reproduces lost updates deterministically rather than hoping the thread scheduler hits a race. Also test two parallel requests with **different IDs**; testing only retries of one request ID misses lost updates across distinct turns.
 
-Với dữ liệu production cần trình tự chặt, có thể dùng hàng đợi phân vùng theo `conversationId`, distributed lock có fencing, optimistic concurrency hoặc canonical event log. Lưu ý **`synchronized` của một instance** không bảo vệ các instance khác, và chỉ khóa `saveAll` không bao trùm thời gian đọc/merge ở `MessageWindowChatMemory.add`.
+For production data requiring strict sequencing, you can use per-`conversationId` partitioned queues, distributed locks with fencing, optimistic concurrency, or a canonical event log. Note that **single-instance `synchronized`** does not protect other instances, and locking only `saveAll` does not cover the read/merge phase inside `MessageWindowChatMemory.add`.
 
-### 14.3. SystemMessage không thể thay cho gate xóa
+### 14.3. SystemMessage cannot substitute for a deletion gate
 
-Giả sử người dùng xóa thread trong khi một `ChatClient` đang stream. `ChatMemory.clear(id)` xóa repository, nhưng response đến muộn vẫn có thể được Advisor ghi lại. Test:
+Suppose a user deletes a thread while a `ChatClient` stream is still running. `ChatMemory.clear(id)` clears the repository, yet a late-arriving response could still be written back by the Advisor. Test:
 
 ```text
 T1: Start ChatClient request C.
-T2: Chuyển C sang DELETING.
+T2: Transition C to DELETING.
 T3: Clear memory C.
-T4: Response cũ hoàn thành.
-T5: Verify get(C) vẫn rỗng và không có vector index mới.
+T4: Old response completes.
+T5: Verify get(C) remains empty and no new vector index entry exists.
 ```
 
-Nếu test fail, vấn đề ở cơ chế chặn writer/commit theo epoch, **không phải** ở test `SystemMessage` hoặc giới hạn `maxMessages`. Khi có `VectorStoreChatMemoryAdvisor`, một memory clear không tự xóa vector docs.
+If this test fails, the bug is in writer/epoch commit gating, **not** in `SystemMessage` or `maxMessages` tests. When `VectorStoreChatMemoryAdvisor` is present, a memory clear does not automatically delete vector documents.
 
-## 15. Kiểm thử backend persistent: role, timestamp và policy
+## 15. Testing persistent backends: roles, timestamps, and policy
 
-`InMemoryChatMemoryRepository` rất hữu ích vì nhanh và không có I/O. Nhưng sản phẩm có thể dùng `JdbcChatMemoryRepository`, `MongoChatMemoryRepository`, `RedisChatMemoryRepository` hoặc `CassandraChatMemoryRepository`. Bộ test nên chạy theo hai tầng:
+`InMemoryChatMemoryRepository` is valuable because it is fast and has no I/O. Production, however, may use `JdbcChatMemoryRepository`, `MongoChatMemoryRepository`, `RedisChatMemoryRepository`, or `CassandraChatMemoryRepository`. Tests should run in two tiers:
 
-1. **Contract chung:** dùng factory tạo repository và lặp các test `saveAll`, read order, `deleteByConversationId`, isolation, Unicode và system message.
-2. **Backend-specific:** kiểm thử schema, transaction, TTL, connection failure, restart, serializer, replica lag và hành vi query theo backend.
+1. **Shared contract:** use a repository factory to run tests for `saveAll`, read order, `deleteByConversationId`, isolation, Unicode, and system messages.
+2. **Backend-specific:** test schema, transactions, TTL, connection failures, restarts, serialization, replica lag, and backend query behavior.
 
-### 15.1. Cảnh báo round-trip với loại message có tool
+### 15.1. Round-trip warning for tool-containing messages
 
-Một lượt có tool calling có thể gồm:
+A turn with tool calling may consist of:
 
 ```text
-USER("Lấy thời tiết?")
+USER("Get weather?")
 ASSISTANT(tool-call)
 TOOL(response)
 ASSISTANT(final text)
 ```
 
-`MessageWindowChatMemory` được thiết kế để không cắt giữa lượt khi eviction. **Nhưng** không phải mọi `ChatMemoryRepository` truyền thống đều lưu được toàn bộ tool calls/media. Trên một số backend/phiên bản, assistant có tool calls hoặc `ToolResponseMessage` có thể bị lọc khi lưu.
+`MessageWindowChatMemory` is designed not to split turns during eviction. **However**, not every legacy `ChatMemoryRepository` persists all tool calls or media. On some backends/versions, assistant messages with tool calls or `ToolResponseMessage` may be filtered out when saving.
 
-Vì vậy:
+Therefore:
 
-- Test eviction với USER/ASSISTANT text-only trước để xác minh logic cửa sổ.
-- Test serializer/tool payload **riêng** với backend thật và version đang dùng.
-- Đừng báo “đã bảo toàn lượt tool” chỉ vì cửa sổ không cắt giữa lượt nếu repository đã loại tool messages.
-- Nếu yêu cầu lưu full tool event và replay, cân nhắc Session Memory hoặc event log có cấu trúc theo Spring AI mới.
+- Test eviction with text-only USER/ASSISTANT turns first to verify window logic.
+- Test serializer/tool payloads **separately** with your real backend and exact version.
+- Do not report “tool turns preserved” solely because the window avoided splitting a turn if the repository dropped tool messages.
+- If full tool event persistence and replay are required, consider Session Memory or a structured event log in newer Spring AI releases.
 
-### 15.2. Test dữ liệu Unicode và metadata
+### 15.2. Testing Unicode data and metadata
 
-Trong ứng dụng học tiếng Việt, thêm fixture:
+In an application with rich Unicode text, add a fixture:
 
 ```java
 f.memory().add(id, List.of(
-        new SystemMessage("Trả lời tiếng Việt, không tiết lộ khóa API."),
-        new UserMessage("Giải thích lớp đối tượng: Định nghĩa, kế thừa, 🧠"),
-        new AssistantMessage("Lớp mô tả thuộc tính và hành vi.")));
+        new SystemMessage("Reply clearly, never disclose API keys."),
+        new UserMessage("Explain object-oriented classes: Định nghĩa, kế thừa, 🧠"),
+        new AssistantMessage("A class describes properties and behaviors.")));
 ```
 
-Sau khi reload repository, assert đúng các dấu tiếng Việt, emoji và `MessageType`; nếu có metadata dùng ở nghiệp vụ, kiểm tra serializer giữ đủ field. Một backend rút ngắn text ở kích thước cột hoặc đổi encoding có thể làm test eviction qua RAM pass nhưng hệ thống thật vẫn hỏng.
+After reloading the repository, assert all diacritics, emojis, and `MessageType` values are intact; if business logic relies on metadata, check that the serializer preserves all fields. A backend that truncates text at a column limit or alters encoding can pass RAM eviction tests while still failing in production.
 
-### 15.3. DEFAULT_MAX_MESSAGES = 20: test định nghĩa mặc định
+### 15.3. DEFAULT_MAX_MESSAGES = 20: testing the default setting
 
-Trên Spring AI 2.0.x, builder không cấu hình `maxMessages` có mặc định 20:
+In Spring AI 2.0.x, a builder without `maxMessages` defaults to 20:
 
 ```java
 @Test
@@ -989,65 +989,65 @@ void defaultWindowKeepsLatestTenSimpleTurns() {
 }
 ```
 
-Đặt ví dụ trong một class JUnit đã import `@Test`, `List`, `ChatMemory`, `MessageWindowChatMemory`, `UserMessage`, `AssistantMessage`, `Message` và `assertEquals`. Với 11 lượt hai message, 22 message vượt giới hạn 20; memory chỉ giữ 10 lượt gần nhất khi không có SYSTEM.
+Place this example in a JUnit class importing `@Test`, `List`, `ChatMemory`, `MessageWindowChatMemory`, `UserMessage`, `AssistantMessage`, `Message`, and `assertEquals`. With 11 two-message turns, 22 messages exceed the 20-message limit; memory keeps only the latest 10 turns when no SYSTEM message is present.
 
-Đừng kiểm tra default 20 bằng cách chỉ gọi `get(id).size()` ngay sau khi tạo memory: chưa có message thì giá trị là 0, không nói được constructor đã lấy default nào.
+Do not check the default of 20 by calling `get(id).size()` right after constructing memory: before adding messages the size is 0, which tells you nothing about the default limit.
 
-## 16. Quyền riêng tư, chi phí và giới hạn test
+## 16. Privacy, cost, and test boundaries
 
-`SystemMessage` được bảo toàn trong memory chủ yếu là một **đảm bảo quản lý ngữ cảnh**, không phải một cơ chế bảo mật độc lập. Nếu hệ thống đưa nhầm memory của tenant khác vào prompt, SYSTEM “không tiết lộ thông tin” không thay thế được authorization.
+A `SystemMessage` preserved in memory is primarily a **context management guarantee**, not a standalone security boundary. If the system accidentally injects another tenant's memory into the prompt, a SYSTEM instruction saying “do not leak data” cannot replace authorization.
 
-**Nguyên tắc an toàn:**
+**Safety principles:**
 
-- Conversation ID phải được cấp/kiểm tra ownership tại server; không dùng chung literal `"default"` cho mọi user.
-- Test không chứa API key thật, hồ sơ người dùng thật hoặc raw production chats. Sử dụng dữ liệu giả.
-- Không in toàn bộ `ChatMemory.get(id)` hoặc `ChatClientResponse.context()` vào log CI vì chúng có thể chứa nội dung nhạy cảm.
-- Kiểm thử policy system bằng message giả, không dùng chỉ dẫn bí mật như fixture và không assert việc mô hình “tuân thủ tuyệt đối”.
-- Khi người dùng yêu cầu xóa, test cả history DB và vector index nếu các kho này tồn tại; `clear` chỉ xóa một nguồn memory.
-- Test retry/streaming riêng để bảo đảm một câu hỏi không ghi trùng USER và ASSISTANT hoặc phát sinh model calls không cần thiết.
+- Conversation IDs must be issued and ownership-checked server-side; never share the literal `"default"` across users.
+- Tests must never contain real API keys, real user profiles, or raw production chats. Use synthetic data.
+- Do not dump full `ChatMemory.get(id)` or `ChatClientResponse.context()` contents to CI logs, as they may hold sensitive text.
+- Test system policy retention using dummy messages, not secret instructions as fixtures, and do not assert that a model “obeys unconditionally.”
+- When a user requests deletion, test both the history DB and vector index if those stores exist; `clear` clears only one memory source.
+- Test retries and streaming separately to ensure a single question does not duplicate USER/ASSISTANT records or trigger unnecessary model calls.
 
-**Chi phí:**
+**Cost:**
 
-| Thiết kế test | Model calls | Tốc độ/giá trị |
+| Test design | Model calls | Speed/value |
 | --- | ---: | --- |
-| Unit test `ChatMemory`/RAM | 0 | Nhanh, ổn định, phù hợp CI mỗi commit |
-| Test repository với DB container | 0 | Phát hiện lỗi persistence/serializer/order |
-| `ChatClient` với fake model | 0 lời gọi provider ngoài | Kiểm tra prompt/Advisor lifecycle |
-| Smoke test provider thật | Ít, có budget và opt-in | Đo tích hợp model thực nhưng kết quả có thể không tất định |
-| Load test nhiều lượt và nhiều tenant | Tùy fixture | Kiểm tra concurrency và tải backend, không cần LLM thật nếu chỉ test memory |
+| `ChatMemory`/RAM unit tests | 0 | Fast, deterministic, ideal for every CI commit |
+| Repository tests with DB container | 0 | Catches persistence/serializer/ordering bugs |
+| `ChatClient` with fake model | 0 external provider calls | Tests prompt/Advisor lifecycle |
+| Live provider smoke tests | Few, budgeted, opt-in | Checks real model integration, though output can be non-deterministic |
+| Multi-turn, multi-tenant load tests | Fixture-dependent | Tests concurrency and backend load; no live LLM needed if testing memory only |
 
-Giảm `maxMessages` có thể giảm số message trong prompt nhưng **không đảm bảo** giảm token đủ mức: một SYSTEM dài hoặc một ASSISTANT dài vẫn có thể gây vượt budget. Khi dùng `VectorStoreChatMemoryAdvisor`, kết quả semantic retrieval là **nguồn ngữ cảnh khác** và không chịu cùng giới hạn `maxMessages` của `MessageWindowChatMemory`.
+Lowering `maxMessages` can reduce the number of messages in the prompt, yet it **does not guarantee** sufficient token reduction: one long SYSTEM or one long ASSISTANT message can still blow the budget. When using `VectorStoreChatMemoryAdvisor`, semantic retrieval results are a **separate context source** and are not governed by `MessageWindowChatMemory`'s `maxMessages` limit.
 
-## 17. Những lỗi thường gặp và cách chẩn đoán
+## 17. Common failures and diagnostics
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm thử/khắc phục |
+| Symptom | Likely cause | How to test/fix |
 | --- | --- | --- |
-| `memory.get(id).size()` vượt giới hạn với lượt USER/ASSISTANT đơn giản | Repository append, adapter đọc sai hoặc memory không được cấu hình đúng | Test `saveAllReplaces` và window trên repository thật |
-| Kết quả chỉ có 3 message dù `maxMessages=4` | Eviction làm tròn đến ranh giới lượt | Assert danh sách mong đợi, không ép size=4 |
-| SYSTEM biến mất sau nhiều lượt | Repository mất role, filter sai, policy bị thay thế | Test `systemMessageSurvivesEvictionOfWholeOldTurn` và serializer |
-| Có hai SYSTEM khác nhau từ các lần cập nhật | Serializer/equality hoặc pipeline cập nhật không theo policy | Test new system replaces old; kiểm version/source |
-| SYSTEM nằm cuối snapshot | System được thêm sau user/assistant | Không giả định luôn ở index 0; test đúng nội dung và role |
-| Có ASSISTANT mà thiếu USER mở đầu | Naive `takeLast(N)` hoặc repo đảo thứ tự | Test `crossingLimitWithUserMessage...` và role sequence |
-| Khi capacity=1, memory rỗng sau lượt USER/ASSISTANT | Không đủ chỗ cho một lượt hoàn chỉnh | Chọn capacity đủ chứa lượt đại diện |
-| Data của A xuất hiện trong B | Dùng chung conversation ID hoặc thiếu quyền | Test isolation và authorization trước `ChatClient` |
-| `clear(A)` làm mất B | Xóa quá rộng ở repository | Test A/B giữ nguyên B sau clear |
-| Memory vẫn có data sau restart | Dùng repository persistent, test cleanup thiếu | Reset namespace/test fixture riêng; phân biệt persistence |
-| Memory mất hết sau restart | Repository RAM mặc định | Dùng JDBC/NoSQL nếu cần persistence |
-| Test pass nhưng UI thấy thông tin cũ | History/vector index/cache chưa được xóa | Test workflow xóa nhiều kho |
-| Stream hủy khiến USER không có ASSISTANT | USER ghi trong `before`, stream chưa hoàn tất | Test error/cancel, thiết kế trạng thái lượt |
-| Test đôi lúc pass đôi lúc fail với concurrency | Lost update giữa hai request | Barrier/queue/version và test backend đa instance |
-| CI gọi model tốn phí hoặc không ổn định | Test nội dung thay vì message memory | Thay bằng unit test JUnit và fake ChatModel |
-| Tool events biến mất sau reload | Repository chưa hỗ trợ đầy đủ tool messages | Test round-trip tool; xem Session Memory |
+| `memory.get(id).size()` exceeds limit with simple USER/ASSISTANT turns | Repository appends, adapter reads incorrectly, or memory misconfigured | Test `saveAllReplaces` and windowing on real repository |
+| Only 3 messages returned despite `maxMessages=4` | Eviction aligns to turn boundary | Assert expected list, do not force size=4 |
+| SYSTEM disappears after several turns | Repository drops role, bad filter, policy replaced | Test `systemMessageSurvivesEvictionOfWholeOldTurn` and serializer |
+| Two different SYSTEM messages from updates | Serializer/equality bug or update pipeline skips policy | Test new system replaces old; check version/source |
+| SYSTEM appears at end of snapshot | System added after user/assistant turns | Do not assume index 0; verify content and role |
+| ASSISTANT present without opening USER | Naive `takeLast(N)` or repository reverses order | Test `crossingLimitWithUserMessage...` and role sequence |
+| With capacity=1, memory is empty after USER/ASSISTANT turn | Not enough room for a complete turn | Pick capacity large enough for a representative turn |
+| Data from A appears in B | Shared conversation ID or missing authorization | Test isolation and authorization before `ChatClient` |
+| `clear(A)` wipes B too | Overly broad repository delete | Test A/B keeping B intact after clear |
+| Memory still holds data after restart | Using persistent repository, missing test cleanup | Isolate namespaces/fixtures; distinguish persistence |
+| Memory vanishes after restart | Default RAM repository | Use JDBC/NoSQL if persistence is required |
+| Tests pass but UI shows old info | History/vector index/cache not deleted | Test multi-store deletion workflow |
+| Cancelled stream leaves USER without ASSISTANT | USER written in `before`, stream unfinished | Test error/cancel, design turn states |
+| Intermittent pass/fail under concurrency | Lost update between two requests | Barrier/queue/version and multi-instance backend tests |
+| CI makes costly or flaky model calls | Testing model prose instead of stored messages | Replace with JUnit unit tests and fake ChatModel |
+| Tool events vanish after reload | Repository lacks full tool-message support | Test tool round-trips; review Session Memory |
 
-## 18. Bài tập thực hành, tiêu chí đạt và tài liệu tham khảo
+## 18. Hands-on exercise, acceptance criteria, and references
 
-### 18.1. Bài tập chính
+### 18.1. Main exercise
 
-Tạo một `ChatMemory` với `maxMessages(5)`, dùng `InMemoryChatMemoryRepository`. Gọi:
+Create a `ChatMemory` with `maxMessages(5)` using `InMemoryChatMemoryRepository`. Call:
 
 ```java
 String c = "training-thread-A";
-memory.add(c, List.of(new SystemMessage("Trả lời tiếng Việt.")));
+memory.add(c, List.of(new SystemMessage("Reply in English.")));
 memory.add(c, List.of(
         new UserMessage("U1"), new AssistantMessage("A1")));
 memory.add(c, List.of(
@@ -1056,55 +1056,54 @@ memory.add(c, List.of(
         new UserMessage("U3"), new AssistantMessage("A3")));
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết JUnit assert toàn bộ `texts(memory.get(c))`, `MessageType` và `size()` sau lượt thứ ba.
-2. Đổi capacity thành 4. Giải thích vì sao snapshot sau thêm U2/A2 chỉ có 3 message, không phải 4.
-3. Gọi `memory.add(c, List.of(new SystemMessage("Policy v2")))`. Xác minh policy cũ biến mất, policy mới tồn tại, và giải thích vì sao không nên assume system luôn nằm ở index 0.
-4. Viết parameterized test cho N=1..7, thêm nhiều cặp USER/ASSISTANT, khẳng định không có ASSISTANT mồ côi.
-5. Viết test phân biệt `saveAll` replace với append ở repository.
-6. Tạo conversation B có SYSTEM và hai lượt khác nhau. Sau `clear(A)`, kiểm tra B không thay đổi.
-7. Thiết kế test với `MessageChatMemoryAdvisor` và fake ChatModel để kiểm tra prompt cuối sau eviction, không kiểm tra bằng text do model thật sinh.
-8. Thử giả lập stream bị cancel sau một chunk. Nêu vì sao không thể bắt buộc repository luôn có số USER bằng số ASSISTANT.
-9. Tạo tình huống hai writer cùng conversation đọc snapshot cũ rồi ghi. Giải thích tại sao `saveAll` atomic không đủ tránh lost update.
-10. Nêu điều gì xảy ra nếu `ChatMemory.clear(A)` thành công nhưng các vector documents vẫn có trong `VectorStore`.
+1. Write JUnit assertions for all of `texts(memory.get(c))`, `MessageType`, and `size()` after the third turn.
+2. Change capacity to 4. Explain why the snapshot after adding U2/A2 has only 3 messages, not 4.
+3. Call `memory.add(c, List.of(new SystemMessage("Policy v2")))`. Verify the old policy disappeared, the new policy is present, and explain why you should not assume system is always at index 0.
+4. Write a parameterized test for N=1..7, adding multiple USER/ASSISTANT pairs, confirming there is never an orphaned ASSISTANT.
+5. Write a test distinguishing `saveAll` replace from append in the repository.
+6. Create conversation B with a distinct SYSTEM and two turns. After `clear(A)`, verify B is unchanged.
+7. Design a test with `MessageChatMemoryAdvisor` and a fake ChatModel to inspect the final prompt after eviction without relying on live LLM-generated text.
+8. Simulate a stream cancelled after one chunk. Explain why you cannot enforce that the repository always has equal USER and ASSISTANT counts.
+9. Set up a scenario where two writers on the same conversation read a stale snapshot and write. Explain why an atomic `saveAll` alone does not prevent lost updates.
+10. Describe what happens if `ChatMemory.clear(A)` succeeds while vector documents still remain in `VectorStore`.
 
-**Đáp án đối chiếu câu 1:** sau 3 lượt và capacity 5, snapshot là **`[SYSTEM "Trả lời tiếng Việt.", U2, A2, U3, A3]`**. Đúng **5** message, hai lượt U2/A2 và U3/A3 còn nguyên.
+**Reference answer for task 1:** after 3 turns with capacity 5, the snapshot is **`[SYSTEM "Reply in English.", U2, A2, U3, A3]`**. Exactly **5** messages, keeping turns U2/A2 and U3/A3 intact.
 
-**Đáp án đối chiếu câu 2:** với capacity 4, `[SYSTEM,U1,A1,U2,A2]` vượt giới hạn; nếu chỉ bỏ U1 thì còn A1 mồ côi, vì vậy memory bỏ cả U1/A1, giữ **`[SYSTEM,U2,A2]`**.
+**Reference answer for task 2:** with capacity 4, `[SYSTEM,U1,A1,U2,A2]` exceeds the limit; dropping only U1 would leave A1 orphaned, so memory drops all of U1/A1, keeping **`[SYSTEM,U2,A2]`**.
 
-### 18.2. Tiêu chí chấp nhận bài
+### 18.2. Lesson acceptance criteria
 
-- [ ] Có ít nhất một test đúng ngưỡng và một test vượt ngưỡng.
-- [ ] Có test cắt nguyên lượt khi điểm cắt rơi vào ASSISTANT.
-- [ ] Có test SYSTEM tồn tại sau nhiều vòng eviction.
-- [ ] Có test system mới thay system cũ.
-- [ ] Test kiểm tra role, text và thứ tự, không chỉ số phần tử.
-- [ ] Có parameterized test cho capacity chẵn/lẻ/cực nhỏ.
-- [ ] Có test repository thay snapshot và thứ tự đọc sau persistence.
-- [ ] Có test cách ly A/B và xóa đúng conversation.
-- [ ] Có test validation input không hợp lệ.
-- [ ] Có kế hoạch test Advisor, streaming, concurrency, retry và quyền riêng tư ở tầng phù hợp.
-- [ ] Không cần gọi LLM trả phí cho bộ unit test cửa sổ.
-- [ ] Không log dữ liệu cá nhân hoặc secrets trong test fixture.
+- [ ] At least one exact-limit test and one over-limit test.
+- [ ] Test that whole turns are dropped when the cut point lands on ASSISTANT.
+- [ ] Test that SYSTEM survives multiple eviction rounds.
+- [ ] Test that a new system replaces the old system.
+- [ ] Tests verify roles, text, and order, not just item count.
+- [ ] Parameterized test covering even, odd, and tiny capacities.
+- [ ] Repository test verifying snapshot replacement and persisted read order.
+- [ ] Test verifying A/B isolation and scoped conversation clearing.
+- [ ] Input validation tests for invalid inputs.
+- [ ] Test plan covering Advisor, streaming, concurrency, retries, and privacy at the proper layers.
+- [ ] No paid LLM calls needed for window unit tests.
+- [ ] No personal data or secrets logged in test fixtures.
 
-### 18.3. Nguồn chính thức
+### 18.3. Official sources
 
-- [Spring AI 2.0 — Chat Memory, MessageWindowChatMemory và turn-boundary eviction](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
-- [Spring AI 2.0.1 — Javadoc MessageWindowChatMemory](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.html)
-- [Spring AI 2.0.1 — Javadoc Builder và maxMessages](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.Builder.html)
-- [Spring AI 2.0.1 — Javadoc ChatMemoryRepository / saveAll](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html)
-- [Spring AI 2.0 — ChatClient API và MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
-- [Spring AI — Mã nguồn MessageWindowChatMemory (đối chiếu thêm theo tag thực tế)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java)
-- [JUnit 5 — Writing tests và parameterized tests](https://junit.org/junit5/docs/current/user-guide/)
-- [Spring AI — Chat Memory hiện hành và Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI 2.0 — Chat Memory, MessageWindowChatMemory, and turn-boundary eviction](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
+- [Spring AI 2.0.1 — MessageWindowChatMemory Javadoc](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.html)
+- [Spring AI 2.0.1 — Builder and maxMessages Javadoc](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/MessageWindowChatMemory.Builder.html)
+- [Spring AI 2.0.1 — ChatMemoryRepository / saveAll Javadoc](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html)
+- [Spring AI 2.0 — ChatClient API and MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
+- [Spring AI — MessageWindowChatMemory source (check against actual release tag)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java)
+- [JUnit 5 — Writing tests and parameterized tests](https://junit.org/junit5/docs/current/user-guide/)
+- [Spring AI — Current Chat Memory and Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
 
-### 18.4. Lưu ý thay đổi ở Spring AI 2.1.x
+### 18.4. Note on changes in Spring AI 2.1.x
 
-Từ Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` truyền thống được đánh dấu **deprecated**, dự kiến loại bỏ ở **3.0.0**; hướng thay thế là **Session Memory**. Cách xây window, lưu events và compaction ở Session Memory có hợp đồng khác. Khi nâng cấp, chuyển test theo **semantics mới**, không thay tên class rồi giữ nguyên mọi assertion ở bài này. Các test về quyền truy cập, thứ tự, chính sách SYSTEM và không lưu dữ liệu trùng vẫn có giá trị, nhưng fixture/API cần được thiết kế lại.
+Starting in Spring AI **2.1.0**, legacy `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` are marked **deprecated**, scheduled for removal in **3.0.0**; the replacement direction is **Session Memory**. Window construction, event storage, and compaction in Session Memory have different contracts. When upgrading, migrate tests to the **new semantics** rather than just renaming classes and keeping every assertion from this lesson. Tests for access control, ordering, SYSTEM policy, and avoiding duplicate writes remain valuable, though fixtures and APIs must be redesigned.
 
-**Kết luận:** Test đúng `MessageWindowChatMemory` phải xác minh **thông điệp nào được giữ**, **lượt nào bị loại**, **SYSTEM hiện hành có còn và có được thay đúng không**, **role/thứ tự có nguyên vẹn không**. Chỉ assert độ dài list hoặc câu trả lời từ LLM không đủ. Kết hợp unit test nhanh, contract test repository, integration test Advisor và test tình huống concurrency/xóa dữ liệu để bộ nhớ ngữ cảnh vừa hữu ích vừa an toàn.
-
+**Conclusion:** Proper testing of `MessageWindowChatMemory` must verify **which messages are kept**, **which turns are evicted**, **whether the active SYSTEM remains and updates correctly**, and **whether roles and ordering stay intact**. Asserting only list length or LLM output is insufficient. Combine fast unit tests, repository contract tests, Advisor integration tests, and concurrency/deletion tests so conversational memory is both useful and safe.
 
 

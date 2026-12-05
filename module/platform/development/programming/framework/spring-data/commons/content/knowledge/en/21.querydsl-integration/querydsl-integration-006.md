@@ -1,112 +1,112 @@
-# Quản lý dependency, annotation processor và Q-type sinh tự động
+# Managing Dependencies, Annotation Processors, and Auto-Generated Q-types
 
-Tích hợp Querydsl với Spring Data không chỉ là thêm `QuerydslPredicateExecutor` vào repository. Một cấu hình hoạt động cần nối được thư viện chạy ứng dụng, công cụ xử lý annotation trong lúc biên dịch và các Q-type được sinh từ mô hình miền.
+Integrating Querydsl with Spring Data goes beyond adding `QuerydslPredicateExecutor` to a repository. A working setup must connect the runtime application libraries, the compile-time annotation processor, and the Q-types generated from the domain model.
 
-Nếu ba phần này bị trộn lẫn, dự án có thể chạy trong IDE nhưng thất bại trên CI, nhìn thấy entity nhưng không sinh `QProduct`, hoặc biên dịch được predicate rồi thiếu Q-type khi đóng gói. Bài học giải thích trách nhiệm của từng phần, minh họa cấu hình cho JPA và cách quản lý mã sinh trong dự án một hoặc nhiều mô-đun.
+If these three parts are mixed up, a project might work in the IDE yet fail in CI, see the entity without generating `QProduct`, or compile predicates only to miss Q-types during packaging. This lesson explains the responsibility of each piece, illustrates configuration for JPA, and covers managing generated code in single- and multi-module projects.
 
-## 1. Phân biệt ba nhóm dependency
+## 1. Distinguishing Three Dependency Groups
 
-| Nhóm | Dùng khi nào? | Vai trò |
+| Group | When Used? | Role |
 | --- | --- | --- |
-| Dependency của ứng dụng | Biên dịch và chạy code nghiệp vụ | Cung cấp Querydsl API, tích hợp backend và các lớp ứng dụng trực tiếp sử dụng |
-| Dependency của annotation processor | Trong quá trình biên dịch | Đọc metadata của mô hình và sinh Q-type |
-| Dependency của store | Khi cấu hình repository và truy cập dữ liệu | Cung cấp mapping, repository factory và implementation thực thi predicate |
+| Application dependencies | Compiling and running business code | Provides the Querydsl API, backend integration, and classes used directly by application code |
+| Annotation processor dependencies | During compilation | Reads model metadata and generates Q-types |
+| Store dependencies | Configuring repositories and accessing data | Provides mapping, repository factory, and predicate execution implementation |
 
-Ví dụ với JPA:
+For example, with JPA:
 
-- `QuerydslPredicateExecutor` thuộc Spring Data Commons.
-- Thư viện Querydsl JPA cung cấp các API phù hợp với backend JPA.
-- Querydsl APT cung cấp annotation processor để sinh Q-type.
-- Spring Data JPA cung cấp implementation tích hợp executor với metadata JPA và `EntityManager`.
+- `QuerydslPredicateExecutor` belongs to Spring Data Commons.
+- The Querydsl JPA library provides APIs suitable for the JPA backend.
+- Querydsl APT provides the annotation processor to generate Q-types.
+- Spring Data JPA provides the implementation integrating the executor with JPA metadata and `EntityManager`.
 
-Thêm Commons không tự sinh Q-type. Thêm Querydsl APT không tự cung cấp một repository implementation. Thêm thư viện runtime cũng không đủ để kết luận annotation processing đã được kích hoạt.
+Adding Commons does not generate Q-types on its own. Adding Querydsl APT does not provide a repository implementation on its own. Adding runtime libraries alone is also not enough to conclude that annotation processing is enabled.
 
-### Ba classpath có thể khác nhau
+### Three Classpaths Can Differ
 
-Cần phân biệt classpath biên dịch của mã ứng dụng, processor path và runtime classpath. Một thư viện xuất hiện ở classpath của ứng dụng không nhất thiết xuất hiện ở processor path đã được khai báo tách biệt.
+Distinguish between the application's compile classpath, the processor path, and the runtime classpath. A library present on the application classpath is not necessarily present on a separately declared processor path.
 
-Ngược lại, một dependency chỉ đặt trên processor path không tự trở thành thư viện runtime. Nếu code ứng dụng dùng `Predicate`, `StringPath` hoặc Q-type kế thừa các lớp Querydsl, runtime và compile classpath vẫn phải có các API tương ứng theo thiết kế dependency của dự án.
+Conversely, a dependency placed only on the processor path does not automatically become a runtime library. If application code uses `Predicate`, `StringPath`, or Q-types extending Querydsl classes, the runtime and compile classpaths still need the corresponding APIs according to the project's dependency design.
 
-Không đưa toàn bộ annotation processor vào dependency runtime chỉ để sửa lỗi thiếu lớp lúc xử lý annotation. Cần bổ sung lớp còn thiếu vào đúng nơi đang dùng nó.
+Do not dump the entire annotation processor into runtime dependencies just to fix a missing class during annotation processing. Add the missing class to the specific path where it is actually used.
 
-## 2. Q-type là gì và được sinh lúc nào?
+## 2. What Is a Q-type and When Is It Generated?
 
-Q-type là mô hình đường dẫn có kiểu dữ liệu để tạo biểu thức Querydsl. Với một entity `Product`, Q-type mặc định thường có tên `QProduct`.
+A Q-type is a typed path model for building Querydsl expressions. For an entity `Product`, the default Q-type is typically named `QProduct`.
 
 ```text
-Mã nguồn mô hình miền
+Domain model source code
         |
         v
-javac và annotation processor phù hợp
+javac and suitable annotation processor
         |
-        +--> Q-type dạng mã Java được sinh
-        |
-        v
-Biên dịch mã nguồn và mã sinh
+        +--> Generated Java Q-type source
         |
         v
-Product.class, QProduct.class và các lớp sử dụng chúng
+Compile source and generated source
         |
         v
-Đóng gói artifact và chạy ứng dụng
+Product.class, QProduct.class, and consumer classes
+        |
+        v
+Package artifact and run application
 ```
 
-Annotation processing diễn ra trong các vòng xử lý của quá trình biên dịch; sơ đồ thể hiện trách nhiệm, không yêu cầu luôn có một chương trình sinh mã độc lập chạy trước compiler.
+Annotation processing runs in processing rounds during compilation; the diagram shows responsibilities and does not always require a standalone code generator running before the compiler.
 
-Q-type không phải bảng database, không phải migration và không tự thực thi truy vấn. Nó giúp code Java tham chiếu đường dẫn thuộc tính một cách có kiểu.
+A Q-type is not a database table, not a migration, and does not execute queries on its own. It enables Java code to reference property paths in a typed manner.
 
-Ví dụ:
+Example:
 
 ```java
 QProduct product = QProduct.product;
 
-Predicate predicate = product.name.containsIgnoreCase("bàn phím")
+Predicate predicate = product.name.containsIgnoreCase("keyboard")
     .and(product.price.goe(new BigDecimal("500000")));
 ```
 
-`Predicate` ở đây là `com.querydsl.core.types.Predicate`, không phải `java.util.function.Predicate`. Code tạo một cây điều kiện; repository implementation và backend phù hợp mới thực thi cây điều kiện đó.
+`Predicate` here is `com.querydsl.core.types.Predicate`, not `java.util.function.Predicate`. The code builds a condition tree; the repository implementation and compatible backend are what execute it.
 
-Nếu đổi tên hoặc đổi kiểu thuộc tính trong entity, Q-type phải được tái sinh. Mã sinh cũ có thể khiến IDE hiển thị một mô hình đã lệch với mã nguồn hiện tại.
+If a property is renamed or changes type in the entity, the Q-type must be regenerated. Stale generated code can make the IDE show a model that has drifted from current source code.
 
-## 3. Chọn một bộ dependency tương thích
+## 3. Choosing a Compatible Dependency Set
 
-Trước khi cấu hình processor, cần xác định:
+Before configuring the processor, determine:
 
-1. Store và module Spring Data đang sử dụng.
-2. Hệ phiên bản Java, Spring Data và persistence API của dự án.
-3. Các artifact Querydsl runtime và processor tương thích với hệ đó.
-4. Processor nào nhận diện được metadata của domain model.
-5. Mô-đun nào sở hữu source entity và chịu trách nhiệm sinh Q-type.
+1. Which store and Spring Data module are in use.
+2. The project's Java, Spring Data, and persistence API version line.
+3. The Querydsl runtime and processor artifacts compatible with that stack.
+4. Which processor recognizes the domain model's metadata.
+5. Which module owns the entity sources and is responsible for generating Q-types.
 
-### Không trộn namespace JPA tùy ý
+### Do Not Mix JPA Namespaces Arbitrarily
 
-Một mô hình dùng:
+A model using:
 
 ```java
 import jakarta.persistence.Entity;
 ```
 
-khác với mô hình dùng:
+differs from a model using:
 
 ```java
 import javax.persistence.Entity;
 ```
 
-Processor phải nhận diện đúng namespace và có các API cần thiết trên processor path. Runtime Querydsl, bộ sinh mã và persistence stack cũng phải tương thích.
+The processor must recognize the right namespace and have the required APIs on the processor path. The Querydsl runtime, code generator, and persistence stack must also be compatible.
 
-Việc thêm cả hai bộ API để “cho đủ lớp” có thể che sự không nhất quán thay vì sửa nó. Hãy xác định hệ mà dự án thực sự dùng rồi chọn cả bộ dependency phù hợp.
+Adding both API sets "just to have all classes" can mask inconsistencies instead of fixing them. Identify which stack the project actually uses and align the entire dependency set accordingly.
 
-### Giữ runtime và processor cùng hệ
+### Keep Runtime and Processor on the Same Line
 
-Trong một bộ artifact Querydsl, nên quản lý phiên bản runtime và APT nhất quán theo tổ hợp được hỗ trợ. Không nâng riêng processor rồi giữ runtime ở một hệ khác chỉ vì cả hai vẫn có package `com.querydsl`.
+Within a Querydsl artifact set, keep runtime and APT versions consistent with a supported combination. Do not upgrade the processor alone while leaving runtime on another line merely because both still share the `com.querydsl` package.
 
-Tên package Java không tự xác định đầy đủ tọa độ dependency, classifier hay dòng phân phối mà dự án lựa chọn. Nếu dùng một bộ tọa độ khác với ví dụ trong bài, phải đối chiếu cả runtime, code generation và processor của bộ đó.
+A Java package name does not fully identify the dependency coordinates, classifier, or distribution line chosen by a project. If using a different coordinate set than the examples here, cross-check the runtime, code generation, and processor of that set together.
 
-Dependency management có thể quản lý một phần phiên bản, nhưng không mặc định rằng mọi processor hoặc API trên processor path đều đã được quản lý. Cần hiểu chính công cụ build đang giải quyết các dependency đó như thế nào.
+Dependency management may govern some versions, but do not assume every processor or API on a processor path is already managed. Understand how your build tool resolves those dependencies.
 
-## 4. Mô hình JPA minh họa
+## 4. Sample JPA Model
 
-Các ví dụ cấu hình tiếp theo giả định một module JPA dùng Jakarta, có entity sau:
+The configuration examples below assume a JPA module using Jakarta with the following entity:
 
 ```java
 package example.catalog;
@@ -136,35 +136,35 @@ public class Product {
 }
 ```
 
-Đoạn mã minh họa mapping phục vụ đọc dữ liệu, không mô tả toàn bộ quy tắc tạo mới hay sinh ID. `@Id` đặt trên field nên mô hình dùng truy cập trường trong JPA.
+This snippet illustrates mapping for reading data; it does not describe full creation rules or ID generation. `@Id` is on the field, so the model uses JPA field access.
 
-Với cách sinh Q-type mặc định tương ứng, có thể nhận được các đường dẫn:
+With corresponding default Q-type generation, you get paths such as:
 
-| Thuộc tính entity | Đường dẫn trên Q-type | Kiểu path điển hình |
+| Entity Property | Path on Q-type | Typical Path Type |
 | --- | --- | --- |
 | `id` | `QProduct.product.id` | `NumberPath<Long>` |
 | `code` | `QProduct.product.code` | `StringPath` |
 | `name` | `QProduct.product.name` | `StringPath` |
 | `price` | `QProduct.product.price` | `NumberPath<BigDecimal>` |
 
-Vị trí package, tiền tố và tên biến mặc định có thể chịu cấu hình sinh mã. Khi tùy chỉnh, phải bảo đảm cơ chế phân giải entity path của module repository tương thích với kết quả sinh ra.
+Package location, prefix, and default variable name may be affected by code generation settings. When customizing them, ensure the repository module's entity path resolution mechanism is compatible with the generated output.
 
-Không viết tay `QProduct` để chữa lỗi cấu hình processor. File viết tay dễ trở nên lệch metadata hoặc xung đột với file được sinh khi build đã được sửa.
+Do not hand-write `QProduct` to work around a processor configuration error. Hand-written files easily drift from metadata or conflict with generated files once the build is fixed.
 
-## 5. Minh họa cấu hình Maven
+## 5. Maven Configuration Illustration
 
-Các đoạn XML dưới đây là những phần cần ghép vào cấu hình Maven phù hợp của một module JPA đã có dependency Spring Data JPA và persistence stack cần thiết. Đây không phải một `pom.xml` độc lập.
+The XML snippets below are fragments to merge into a suitable Maven configuration for a JPA module that already has Spring Data JPA and persistence stack dependencies. This is not a standalone `pom.xml`.
 
-Ví dụ chọn bộ tọa độ `com.querydsl` có biến thể Jakarta. Các thuộc tính sau phải được dự án định nghĩa với giá trị cụ thể và tương thích:
+The example chooses the `com.querydsl` coordinate set with the Jakarta variant. The following properties must be defined by the project with concrete, compatible values:
 
 - `${querydsl.version}`
 - `${jakarta.persistence.version}`
 - `${jakarta.annotation.version}`
 - `${maven.compiler.plugin.version}`
 
-Không dùng tên biến như một phiên bản artifact thực tế và không coi chúng là các property luôn có sẵn trong mọi parent POM.
+Do not use variable names as literal artifact versions or assume they are always present in every parent POM.
 
-### 5.1. Runtime Querydsl JPA
+### 5.1. Querydsl JPA Runtime
 
 ```xml
 <dependencies>
@@ -177,9 +177,9 @@ Không dùng tên biến như một phiên bản artifact thực tế và không
 </dependencies>
 ```
 
-Classifier là một phần của lựa chọn artifact. Nó không thay cho version và không bảo đảm rằng mọi phiên bản hoặc mọi dòng phân phối đều có cùng biến thể. Ví dụ chỉ phù hợp khi bộ artifact được chọn thực sự cung cấp các biến thể này.
+A classifier is part of artifact selection. It does not replace a version and does not guarantee every version or distribution line ships the same variants. The example only applies when the chosen artifact set actually provides these variants.
 
-### 5.2. Processor path tách biệt
+### 5.2. Separate Processor Path
 
 ```xml
 <build>
@@ -218,17 +218,17 @@ Classifier là một phần của lựa chọn artifact. Nó không thay cho ver
 </build>
 ```
 
-Processor JPA được chọn tường minh. Các API xuất hiện trên processor path để quá trình xử lý annotation có thể thấy những lớp mà nó cần, thay vì chỉ trông vào classpath của ứng dụng.
+The JPA processor is selected explicitly. APIs appear on the processor path so annotation processing can see the classes it needs rather than relying solely on the application classpath.
 
-`jakarta.annotation-api` được minh họa như một dependency hỗ trợ cho tổ hợp processor đã chọn; không phải mọi tổ hợp code generation đều dùng chính xác cùng tập API. Điều quan trọng là processor path phải đủ cho bộ công cụ thực tế.
+`jakarta.annotation-api` is shown as a supporting dependency for the selected processor combination; not every code generation combination uses the exact same API set. What matters is that the processor path is complete for the actual toolchain.
 
-Nếu module còn dùng các processor khác, chẳng hạn cho mapping hoặc sinh mã từ annotation khác, phải tích hợp chúng vào cấu hình. Danh sách `annotationProcessors` tường minh không nên chỉ còn Querydsl rồi vô tình bỏ các processor mà dự án đang cần.
+If the module uses other processors—such as for mapping or code generation from other annotations—integrate them into the configuration. An explicit `annotationProcessors` list should not leave only Querydsl and inadvertently omit processors the project needs.
 
-Không thêm một plugin APT cũ và cấu hình compiler mới cùng sinh một bộ Q-type nếu không có chủ đích rõ ràng. Hai cơ chế xử lý cùng domain model có thể gây sinh trùng hoặc làm khó xác định cấu hình nào đang có hiệu lực.
+Do not add a legacy APT plugin alongside a new compiler configuration to generate the same Q-type set without an explicit reason. Two mechanisms processing the same domain model can cause duplicate generation or make it unclear which configuration is active.
 
-## 6. Minh họa cấu hình Gradle
+## 6. Gradle Configuration Illustration
 
-Ví dụ Groovy DSL dưới đây cũng giả định module đã có Java plugin và dependency JPA phù hợp. Những property phiên bản phải được định nghĩa bởi dự án; đoạn mã không tự chọn phiên bản thay dự án.
+The Groovy DSL example below also assumes the module already has the Java plugin and suitable JPA dependencies. Version properties must be defined by the project; the snippet does not choose versions on the project's behalf.
 
 ```groovy
 def querydslVersion = providers.gradleProperty("querydslVersion").get()
@@ -254,9 +254,9 @@ dependencies {
 }
 ```
 
-`implementation` phục vụ mã ứng dụng và runtime theo mô hình dependency của Gradle. `annotationProcessor` phục vụ quá trình sinh mã của source set chính.
+`implementation` serves application code and runtime under Gradle's dependency model. `annotationProcessor` serves code generation for the main source set.
 
-Khi cần chọn processor tường minh cho module tối giản chỉ có processor này, có thể cấu hình task biên dịch chính:
+When you need to specify the processor explicitly for a minimal module that only uses this processor, you can configure the main compile task:
 
 ```groovy
 tasks.named("compileJava", JavaCompile) {
@@ -267,21 +267,21 @@ tasks.named("compileJava", JavaCompile) {
 }
 ```
 
-Nếu có nhiều processor, danh sách tường minh phải thể hiện đầy đủ những processor cần hoạt động. Không sao chép đoạn trên để thay thế cấu hình chung mà chưa tính tới các công cụ sinh mã khác.
+If multiple processors exist, the explicit list must include every processor that needs to run. Do not copy the snippet above to replace shared configuration without accounting for other code generation tools.
 
-Không phụ thuộc vào giả định rằng mọi JDK và mọi công cụ build luôn tự dò processor chỉ vì JAR của nó xuất hiện ở classpath. Cấu hình processor path và cách kích hoạt phải được quản lý bởi build.
+Do not rely on the assumption that every JDK and every build tool will always auto-discover processors just because their JARs are on the classpath. Processor path configuration and activation must be managed by the build.
 
-### Main và test là hai phạm vi khác nhau
+### Main and Test Are Two Different Scopes
 
-Processor cho source set chính không tự có nghĩa mọi entity khai báo trong test cũng được sinh Q-type. Nếu test thực sự sở hữu thêm domain type cần xử lý, cấu hình processor cho test theo nhu cầu đó.
+Having a processor for the main source set does not automatically mean entities declared in tests get Q-types generated. If tests genuinely own additional domain types that need processing, configure the processor for tests accordingly.
 
-Ngược lại, test chỉ sử dụng `QProduct` của mã chính thì thường cần thấy các class đã biên dịch của main, không cần sinh lại cùng một Q-type cho cùng entity trong test.
+Conversely, tests that merely use `QProduct` from main code typically need access to main's compiled classes and do not need to regenerate the same Q-type for the same entity in test sources.
 
-Đây cũng là lý do ví dụ chọn `compileJava` thay vì áp một danh sách processor duy nhất lên mọi task biên dịch mà không xem source set và processor path của từng task.
+This is also why the example targets `compileJava` instead of applying a single processor list across every compile task without examining each task's source set and processor path.
 
-## 7. Quản lý thư mục generated sources
+## 7. Managing the Generated Sources Directory
 
-Với cấu hình thông thường, công cụ build có thể đặt mã sinh ở các vị trí như:
+With standard configuration, build tools may place generated code in locations such as:
 
 ```text
 Maven:
@@ -291,34 +291,34 @@ Gradle Java plugin:
   build/generated/sources/annotationProcessor/java/main/example/catalog/QProduct.java
 ```
 
-Đây là đường dẫn minh họa theo quy ước của công cụ, không phải yêu cầu cố định. Build có thể tùy chỉnh output directory.
+These are illustrative paths following tool conventions, not fixed requirements. Builds may customize the output directory.
 
-Cần phân biệt hai loại output:
+Distinguish two kinds of output:
 
-| Output | Vai trò |
+| Output | Role |
 | --- | --- |
-| `QProduct.java` | Mã nguồn được processor sinh để compiler biên dịch |
-| `QProduct.class` | Lớp đã biên dịch dùng khi xây dựng biểu thức hoặc được hạ tầng phân giải Q-type |
+| `QProduct.java` | Source code generated by the processor for the compiler to compile |
+| `QProduct.class` | Compiled class used when constructing expressions or resolved by Q-type infrastructure |
 
-Không chỉnh sửa trực tiếp file Java trong thư mục generated sources. Thay đổi phải bắt đầu từ domain model, annotation hoặc cấu hình sinh mã rồi được tái sinh.
+Do not directly edit Java files in the generated sources directory. Changes must start from the domain model, annotations, or generation settings, and then be regenerated.
 
-### Tránh đăng ký mã sinh nhiều lần
+### Avoid Registering Generated Code Multiple Times
 
-Các tích hợp compiler hiện đại có cơ chế biên dịch nguồn do annotation processor sinh ra. Trước khi thêm thủ công thư mục generated vào source set hoặc cài thêm plugin, cần hiểu công cụ hiện có đã xử lý việc đó chưa.
+Modern compiler integrations already compile sources generated by annotation processors. Before manually adding the generated directory to a source set or installing an extra plugin, verify whether your current toolchain already handles it.
 
-Đăng ký cùng một nguồn qua nhiều cơ chế, hoặc giữ thêm một bản Q-type trong `src/main/java`, có thể gây lỗi trùng lớp và làm quá trình xử lý annotation khó dự đoán.
+Registering the same sources through multiple mechanisms, or keeping an extra copy of a Q-type in `src/main/java`, can cause duplicate-class errors and make annotation processing unpredictable.
 
-### Có nên commit Q-type không?
+### Should Q-types Be Committed?
 
-Với quy trình sinh mã tái lập trong build, lựa chọn thường phù hợp là quản lý domain source và cấu hình build, còn generated sources được tạo lại. Thư mục output do build quản lý nên được loại khỏi version control theo chính sách repository.
+With a reproducible generation workflow in the build, the generally appropriate choice is to manage domain sources and build configuration while generated sources are recreated. Build-managed output directories should be excluded from version control per repository policy.
 
-Nếu một repository có chính sách chủ động lưu mã sinh, phải có một nguồn sinh và quy tắc đồng bộ rõ ràng. Không vừa xem file đã commit là source chính vừa để processor tạo thêm một bản trùng trong cùng quá trình biên dịch.
+If a repository deliberately commits generated code, there must be a single generation source and clear synchronization rules. Never treat a committed file as the primary source while letting the processor generate a duplicate copy during the same compilation.
 
-Dù không commit `QProduct.java`, artifact chạy ứng dụng vẫn có thể cần chứa `QProduct.class`. Không nhầm “không lưu mã sinh trong Git” với “không đóng gói lớp sinh”.
+Even if `QProduct.java` is not committed, the application's packaged artifact may still need to include `QProduct.class`. Do not confuse "not storing generated source in Git" with "not packaging generated classes."
 
-## 8. Từ Q-type đến repository thực thi
+## 8. From Q-type to Executable Repository
 
-Khi sinh mã và dependency đã đầy đủ, repository JPA có thể khai báo:
+Once code generation and dependencies are complete, the JPA repository can declare:
 
 ```java
 package example.catalog;
@@ -332,7 +332,7 @@ public interface ProductRepository
 }
 ```
 
-Service sử dụng Q-type trong cùng mô hình:
+A service using the Q-type in the same model:
 
 ```java
 import java.math.BigDecimal;
@@ -344,7 +344,7 @@ import org.springframework.data.domain.Sort;
 
 QProduct product = QProduct.product;
 
-Predicate predicate = product.name.containsIgnoreCase("bàn phím")
+Predicate predicate = product.name.containsIgnoreCase("keyboard")
     .and(product.price.goe(new BigDecimal("500000")));
 
 Page<Product> page = repository.findAll(
@@ -357,109 +357,109 @@ Page<Product> page = repository.findAll(
 );
 ```
 
-Đoạn sử dụng giả định đã có `ProductRepository repository` và có thể tham chiếu các lớp trong package `example.catalog`. Q-type hỗ trợ tạo điều kiện theo kiểu; module Spring Data JPA vẫn chịu trách nhiệm tích hợp executor với backend.
+This snippet assumes a `ProductRepository repository` is available and classes in package `example.catalog` are accessible. Q-types support building typed conditions; the Spring Data JPA module remains responsible for integrating the executor with the backend.
 
-Q-type có mặt không bảo đảm entity mapping đúng, connection hoạt động hoặc mọi biểu thức được database hỗ trợ. Compile thành công là một lớp xác nhận, còn thực thi đúng trên store là lớp khác.
+The presence of a Q-type does not guarantee correct entity mapping, working connections, or database support for every expression. Successful compilation is one verification layer; correct store execution is another.
 
-Khi chuyển sang MongoDB hoặc một store khác, phải xem lại cơ chế sinh Q-type phù hợp với metadata của store đó và implementation executor tương ứng. Không dùng processor JPA cho một lớp chỉ có annotation document rồi mặc định rằng nó sẽ tự được nhận diện như JPA entity.
+When moving to MongoDB or another store, re-evaluate the Q-type generation mechanism appropriate for that store's metadata and the corresponding executor implementation. Do not run a JPA processor on a class that only has document annotations and expect it to be recognized as a JPA entity.
 
-## 9. Tổ chức dự án nhiều mô-đun
+## 9. Multi-Module Project Organization
 
-Một cấu trúc có thể là:
+A possible layout is:
 
 ```text
 catalog-model
-  - sở hữu Product.java
-  - sinh và biên dịch QProduct
-  - xuất artifact chứa các class cần dùng
+  - owns Product.java
+  - generates and compiles QProduct
+  - exports artifact containing the required classes
 
 catalog-data
-  - phụ thuộc catalog-model
-  - cấu hình repository và backend JPA
-  - sử dụng QProduct để tạo predicate
+  - depends on catalog-model
+  - configures repository and JPA backend
+  - uses QProduct to build predicates
 
 catalog-app
-  - cấu hình ứng dụng
-  - gọi các service và repository phù hợp
+  - configures the application
+  - invokes appropriate services and repositories
 ```
 
-Cần xác định rõ mô-đun nào chịu trách nhiệm sinh Q-type. Annotation processor thông thường xử lý các phần tử trong quá trình biên dịch phù hợp; chỉ thêm dependency chứa entity đã biên dịch vào module khác không đồng nghĩa processor ở module sau tự sinh lại toàn bộ Q-type cho các class đó.
+Clearly designate which module is responsible for generating Q-types. Annotation processors normally process elements during the compilation of the module containing those sources; merely adding a dependency containing already-compiled entities to another module does not mean the downstream module's processor will regenerate all Q-types for those classes.
 
-Nếu `catalog-model` sở hữu việc sinh mã, artifact mà module sử dụng phải nhận được `QProduct.class`. Chỉ để file `.java` trong output tạm của máy người phát triển mà không biên dịch hoặc đóng gói đúng sẽ khiến module khác không dùng được.
+If `catalog-model` owns code generation, the artifact consumed by downstream modules must contain `QProduct.class`. Leaving `.java` files only in temporary output on a developer's machine without compiling or packaging them properly makes them unusable to other modules.
 
-### Dependency API hay implementation?
+### API or Implementation Dependency?
 
-Nếu module công khai Q-type hoặc các kiểu Querydsl trong API của nó, module tiêu thụ cần thấy những kiểu liên quan trên compile classpath. Với mô hình `java-library` của Gradle, cần cân nhắc đúng ranh giới `api` và `implementation`, hoặc khai báo dependency trực tiếp ở module tiêu thụ theo thiết kế.
+If a module exposes Q-types or Querydsl types in its public API, consuming modules need the relevant types on their compile classpath. With Gradle's `java-library` model, carefully weigh the `api` vs. `implementation` boundary, or declare dependencies directly in consuming modules per your design.
 
-Không mặc định processor dependency được truyền sang các module khác. Processor là công cụ build của module chịu trách nhiệm sinh mã, không phải khả năng được tự động kế thừa chỉ vì một module phụ thuộc module đó.
+Do not assume processor dependencies are transitively passed to other modules. A processor is a build tool for the module owning code generation, not a capability automatically inherited just by depending on that module.
 
-Cũng không sinh Q-type của cùng entity độc lập trong nhiều module rồi đưa các bản trùng vào một ứng dụng. Việc đóng gói cần có một chủ sở hữu rõ ràng cho mỗi lớp sinh.
+Nor should you generate Q-types for the same entity independently across multiple modules and bundle duplicate copies into one application. Packaging requires a single clear owner for each generated class.
 
-## 10. IDE, build sạch và CI phải cùng một quy trình
+## 10. IDE, Clean Build, and CI Must Follow the Same Process
 
-IDE có thể giữ Q-type cũ, tự bật annotation processing hoặc đánh dấu generated source root theo cấu hình riêng. Vì vậy, việc IDE không báo đỏ chưa đủ chứng minh build tái lập.
+An IDE may retain stale Q-types, auto-enable annotation processing, or mark generated source roots using its own settings. Therefore, the IDE showing no red errors is not enough to prove a reproducible build.
 
-Một quy trình đáng tin cần đạt các điều kiện:
+A reliable pipeline must meet these criteria:
 
-- Từ một checkout không chứa output cũ, build có thể sinh và biên dịch đủ Q-type cần dùng.
-- Cấu hình processor nằm trong build, không chỉ trong thiết lập cá nhân của IDE.
-- Phiên bản JDK và công cụ build trên CI phù hợp với cấu hình của dự án.
-- Artifact đầu ra chứa các class mà module sau hoặc runtime cần.
-- Khi sửa entity, mã sinh được cập nhật từ nguồn chính thay vì chỉnh tay.
+- From a clean checkout with no prior build output, the build generates and compiles all required Q-types.
+- Processor configuration lives in the build definition, not solely in personal IDE settings.
+- JDK and build tool versions in CI align with project configuration.
+- Output artifacts contain the classes needed by downstream modules or runtime.
+- When an entity changes, generated code is updated from the primary source rather than edited manually.
 
-Không dùng cache cũ làm một phần bắt buộc của quy trình. Cache có thể tăng tốc, nhưng build đúng không nên phụ thuộc vào Q-type chỉ tồn tại từ một lần chạy trước trên một máy cụ thể.
+Do not rely on stale caches as a required part of the workflow. Caching can speed things up, but a valid build must never depend on Q-types that only exist from an earlier run on a specific machine.
 
-Nếu IDE dùng JDK khác với build hoặc CI, cần xác định compiler nào thực sự chạy processor. Việc các môi trường đều hiển thị cùng một phiên bản ngôn ngữ trong editor không tự bảo đảm annotation processing diễn ra giống nhau.
+If the IDE uses a different JDK from the build or CI, verify which compiler actually runs the processor. Having environments display the same language level in the editor does not guarantee annotation processing behaves identically.
 
-## 11. Chẩn đoán lỗi theo giai đoạn
+## 11. Stage-by-Stage Troubleshooting
 
-| Biểu hiện | Lớp cần xem | Nguyên nhân có thể gặp |
+| Symptom | Layer to Inspect | Possible Causes |
 | --- | --- | --- |
-| `cannot find symbol QProduct` | Sinh mã và biên dịch | Processor chưa chạy, entity chưa được nhận diện hoặc nguồn sinh chưa được biên dịch |
-| Không tìm thấy `JPAAnnotationProcessor` | Processor path | APT artifact thiếu hoặc tọa độ, classifier, cấu hình processor không phù hợp |
-| Processor thiếu lớp persistence API | Processor path và namespace | Thiếu API trên processor path hoặc dùng nhầm hệ Jakarta/Javax |
-| File Q không được cập nhật sau khi sửa entity | Sinh mã và output | Đang nhìn mã sinh cũ, task không xử lý source mong đợi hoặc cấu hình chỉ tồn tại trong IDE |
-| `Attempt to recreate a file for type` | Annotation processing | Có cơ chế sinh trùng, processor trùng trách nhiệm hoặc mã sinh bị đưa vào xử lý lại |
-| `duplicate class` với Q-type | Source roots và đóng gói | Có nhiều bản nguồn hoặc class cùng tên, gồm cả bản sinh và bản được quản lý thủ công |
-| Module khác không nhận diện Q-type | Ranh giới module | Artifact chưa chứa lớp Q hoặc dependency compile chưa làm lộ các kiểu cần thiết |
-| Runtime thiếu Q-type | Đóng gói và runtime classpath | Có mã nguồn sinh nhưng class không được đóng gói hoặc dependency chứa nó không có ở runtime |
-| IDE chạy được, CI thất bại | Tính tái lập của build | IDE cấu hình processor riêng, khác JDK hoặc phụ thuộc output cũ |
-| Có Q-type nhưng repository khởi tạo lỗi | Tích hợp store | Thiếu implementation executor, thư viện backend hoặc mapping hợp lệ |
+| `cannot find symbol QProduct` | Generation and compilation | Processor did not run, entity not recognized, or generated sources not compiled |
+| `JPAAnnotationProcessor` not found | Processor path | APT artifact missing or coordinates, classifier, or processor config incompatible |
+| Processor missing persistence API classes | Processor path and namespace | API missing from processor path or wrong Jakarta/Javax line used |
+| Q-file not updated after editing entity | Generation and output | Looking at stale generated code, task not processing expected sources, or config only in IDE |
+| `Attempt to recreate a file for type` | Annotation processing | Duplicate generation mechanism, overlapping processors, or generated code re-processed |
+| `duplicate class` for Q-type | Source roots and packaging | Multiple sources or classes with same name, including generated and manually managed copies |
+| Another module cannot resolve Q-type | Module boundaries | Artifact lacks Q-class or compile dependencies do not expose required types |
+| Q-type missing at runtime | Packaging and runtime classpath | Generated source existed but class was not packaged or its dependency is missing at runtime |
+| Works in IDE, fails in CI | Build reproducibility | IDE has separate processor config, different JDK, or relies on stale output |
+| Q-type exists but repository fails to initialize | Store integration | Missing executor implementation, backend library, or valid mapping |
 
-Thông báo cụ thể phụ thuộc công cụ và phiên bản. Bảng phân loại nguyên nhân để tìm đúng lớp cấu hình, không khẳng định một thông báo luôn chỉ có duy nhất một nguyên nhân.
+Exact error messages depend on tools and versions. The table categorizes causes to locate the right configuration layer; it does not claim a message always has only one cause.
 
-### Tránh sửa sai lớp
+### Avoid Fixing the Wrong Layer
 
-Nếu processor thiếu `jakarta.persistence.Entity`, thêm một dependency runtime có thể không giải quyết được processor path tách biệt. Nếu repository không có implementation Querydsl cho store, chạy sinh Q-type nhiều lần cũng không bổ sung implementation đó.
+If the processor is missing `jakarta.persistence.Entity`, adding a runtime dependency may not fix a separate processor path. If a repository lacks a Querydsl implementation for the store, running Q-type generation repeatedly will not supply that implementation either.
 
-Tương tự, lỗi nhiều kết quả khi gọi `findOne` là vấn đề ngữ nghĩa truy vấn hoặc dữ liệu, không phải bằng chứng annotation processor hoạt động sai.
+Similarly, a multiple-results error on `findOne` is a query-semantics or data issue, not evidence that the annotation processor malfunctioned.
 
-## 12. Đối chiếu khi nâng dependency hoặc đổi mô hình
+## 12. Checklist When Upgrading Dependencies or Changing Models
 
-Một thay đổi về Querydsl, persistence API, JDK hoặc công cụ build có thể tác động đồng thời runtime và quá trình sinh mã. Khi thực hiện một thay đổi như vậy, cần xác định:
+A change to Querydsl, the persistence API, JDK, or build tools can impact both runtime and code generation at once. When making such a change, verify:
 
-1. Tọa độ, version và classifier của runtime cùng APT còn thuộc tổ hợp phù hợp không?
-2. Processor path còn đủ API cần thiết không?
-3. Việc kích hoạt processor còn được build khai báo rõ không?
-4. Q-type có được tái sinh từ source mới không?
-5. Các module tiêu thụ và artifact đóng gói có dùng đúng class mới không?
-6. Module Spring Data của store còn hỗ trợ cách executor đang được sử dụng không?
+1. Do the coordinates, versions, and classifiers of runtime and APT still form a compatible combination?
+2. Does the processor path still have all required APIs?
+3. Is processor activation still declared clearly by the build?
+4. Are Q-types regenerated from the new sources?
+5. Do consuming modules and packaged artifacts use the new classes?
+6. Does the store's Spring Data module still support the way the executor is used?
 
-Không chỉ cập nhật một con số phiên bản rồi giữ nguyên mã sinh cũ để làm cho compilation tạm thời đi qua. Mục tiêu là một chuỗi build có thể lặp lại từ domain source đến artifact chạy được.
+Do not bump a single version number while keeping stale generated code just to let compilation pass temporarily. The goal is a repeatable build chain from domain source to runnable artifact.
 
-## 13. Tình huống tự thực hành
+## 13. Self-Practice Scenarios
 
-Có thể dùng module minh họa để lần lượt đối chiếu:
+Use a sample module to verify each scenario in turn:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Sinh từ entity Product ban đầu | Q-type xuất hiện đúng package và có các path theo kiểu dữ liệu |
-| Đổi `name` thành một tên thuộc tính khác | Mã sinh mới phản ánh thay đổi; tham chiếu cũ được phát hiện khi biên dịch |
-| Không còn output của lần build trước | Quy trình vẫn tự sinh và biên dịch Q-type |
-| Tách entity sang một module riêng | Module dùng repository nhận được class Q từ artifact đúng |
-| Test chỉ sử dụng entity của main | Không sinh trùng cùng một Q-type trong test |
-| Đưa thêm một annotation processor khác | Cấu hình tường minh không vô tình loại processor đó |
-| Kiểm tra artifact thay vì chỉ thư mục nguồn | Có các class cần thiết, không chỉ có file Java sinh tạm |
-| Chuyển sang một mô hình document | Processor và implementation executor được đánh giá lại theo store |
+| Generate from initial Product entity | Q-type appears in the right package with properly typed paths |
+| Rename `name` to another property name | Newly generated code reflects the change; stale references fail at compile time |
+| No output from previous build remains | Build still generates and compiles Q-types automatically |
+| Move entity into a separate module | Repository module receives the Q-class from the right artifact |
+| Tests only use main entities | No duplicate generation of the same Q-type in test sources |
+| Add another annotation processor | Explicit configuration does not accidentally exclude that processor |
+| Inspect packaged artifact instead of only source folders | Required classes are present, not just temporary generated Java files |
+| Switch to a document model | Processor and executor implementation are re-evaluated for the store |
 
-Quản lý Querydsl hiệu quả cần một chủ sở hữu rõ ràng cho domain source và Q-type, một bộ dependency tương thích và một build tự thực hiện annotation processing. Commons cung cấp abstraction repository; Q-type và công cụ sinh mã hỗ trợ biểu thức có kiểu; module của store hoàn tất phần thực thi. Giữ đúng ranh giới này giúp giải quyết lỗi ở đúng giai đoạn thay vì phụ thuộc vào mã sinh cũ hoặc cấu hình riêng của IDE.
+Managing Querydsl effectively requires a clear owner for domain sources and Q-types, a compatible dependency set, and a build that runs annotation processing automatically. Commons provides the repository abstraction; Q-types and code generation tools support typed expressions; the store module completes execution. Keeping these boundaries clear lets you fix errors at the right stage instead of depending on stale generated code or IDE-specific settings.

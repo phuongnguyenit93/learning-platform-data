@@ -1,23 +1,23 @@
-# Xóa entry theo định danh hoặc thực thể
+# Deleting Entries by Identifier or Entity
 
-> **Chương:** LDAP Repository  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository và Spring LDAP `LdapTemplate`, ánh xạ entry phân cấp sang đối tượng Java, hiểu DN, `objectClass`, schema, truy vấn, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** LDAP Repository  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory service via Spring Data LDAP repositories and Spring LDAP `LdapTemplate`, mapping hierarchical entries to Java objects, understanding DNs, `objectClass`, schema, queries, CRUD, safe filters, connection security, and testing against a directory.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **`repository.deleteById(Name dn)`** và **`repository.delete(entity)`**, biết khi nào nên xóa bằng DN và khi nào cần đọc/kiểm tra entity trước.
-2. Hiểu **identifier của entity Spring Data LDAP là DN**, được biểu diễn bằng `javax.naming.Name`; sử dụng `LdapNameBuilder` để tạo DN tương đối với `ContextSource.base`.
-3. Biết Spring Data LDAP kế thừa các API `deleteAllById(...)`, `deleteAll(Iterable)`, `deleteAll()` nhưng **không mặc định** xem chúng là một LDAP transaction nguyên tử.
-4. Hiểu hạn chế quan trọng của LDAP Delete theo RFC 4511: **một DeleteRequest thông thường chỉ xóa entry lá**, không tự xóa cả OU/subtree.
-5. Phân biệt **xóa entry**, **xóa giá trị attribute**, **xóa liên kết group**, **rename/move** và **vô hiệu hóa tài khoản**.
-6. Xử lý lỗi không tìm thấy, thiếu quyền, entry còn con, timeout/mất response; không retry hay ghi nhận thành công một cách thiếu kiểm chứng.
-7. Thiết kế authorization, audit, idempotency, retention và integration tests cho thao tác xóa — đặc biệt khi directory có replication và nhiều ứng dụng cùng cập nhật.
+1. Distinguish **`repository.deleteById(Name dn)`** from **`repository.delete(entity)`**, knowing when to delete by DN and when to read/verify the entity first.
+2. Understand that **the identifier of a Spring Data LDAP entity is its DN**, represented as `javax.naming.Name`; use `LdapNameBuilder` to construct DNs relative to `ContextSource.base`.
+3. Know that Spring Data LDAP inherits `deleteAllById(...)`, `deleteAll(Iterable)`, and `deleteAll()`, but **never** assume they execute as an atomic LDAP transaction.
+4. Understand a crucial constraint of LDAP Delete per RFC 4511: **a standard DeleteRequest deletes only a leaf entry**, not an entire OU/subtree automatically.
+5. Distinguish **deleting an entry**, **removing an attribute value**, **removing a group link**, **renaming/moving**, and **disabling an account**.
+6. Handle not-found errors, insufficient permissions, non-leaf entries, and timeouts/lost responses; never blindly retry or record success without verification.
+7. Design authorization, auditing, idempotency, retention, and integration tests for delete operations — especially when the directory uses replication and multiple applications share writes.
 
-## 1. Xóa trong LDAP có nghĩa là xóa *entry* ở một DN
+## 1. Deleting in LDAP Means Deleting an *Entry* at a DN
 
-Giả sử directory test của doanh nghiệp có cây:
+Suppose the enterprise test directory has the tree:
 
 ```text
 dc=example,dc=org
@@ -29,7 +29,7 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Entry người dùng `uid=linh`:
+User entry `uid=linh`:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -43,71 +43,71 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Một LDAP **DeleteRequest** (RFC 4511, mục 4.8) yêu cầu xóa **entry tại DN đích**. Nó khác với:
+An LDAP **DeleteRequest** (RFC 4511, Section 4.8) requests deletion of **the entry at the target DN**. It differs from:
 
-- `ModifyRequest` xóa một attribute như `description` hoặc một giá trị `member`;
-- `ModifyDN` đổi tên hay chuyển entry đến OU khác;
-- Truy vấn `Search` với filter để *tìm* entry;
-- Thay đổi trạng thái ứng dụng để tài khoản không còn hoạt động;
-- Xóa các bản sao/cache của hồ sơ trong hệ thống khác.
+- A `ModifyRequest` removing an attribute like `description` or a `member` value;
+- A `ModifyDN` renaming or moving an entry to another OU;
+- A `Search` query with a filter to *find* entries;
+- Changing application status so an account is no longer active;
+- Deleting profile copies/caches in other systems.
 
-Ví dụ, xóa entry `uid=linh,ou=people,dc=example,dc=org` **không có nghĩa** LDAP tự xóa mọi dòng đơn hàng SQL, mọi tham chiếu trong nhóm LDAP và mọi dữ liệu lưu trong Identity Provider hoặc search index.
+For example, deleting `uid=linh,ou=people,dc=example,dc=org` **does not mean** LDAP automatically deletes SQL order rows, references inside LDAP groups, or data stored in an Identity Provider or search index.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu xóa nhân viên uid=linh"] --> B{"Ý định thực?"}
-    B -->|"Xóa entry LDAP"| C["LDAP DeleteRequest theo DN"]
-    B -->|"Gỡ khỏi nhóm"| D["Modify member của group entry"]
-    B -->|"Đổi OU / RDN"| E["LDAP ModifyDN"]
-    B -->|"Tạm khóa account"| F["Trạng thái/policy tùy directory"]
-    B -->|"Xóa lịch sử nghiệp vụ"| G["Xử lý trong owner system riêng"]
+    A["Request to delete employee uid=linh"] --> B{"Actual intent?"}
+    B -->|"Delete LDAP entry"| C["LDAP DeleteRequest by DN"]
+    B -->|"Remove from group"| D["Modify member of group entry"]
+    B -->|"Change OU / RDN"| E["LDAP ModifyDN"]
+    B -->|"Suspend account"| F["Directory-specific status/policy"]
+    B -->|"Delete business history"| G["Handle in separate owner systems"]
 ```
 
-**Tách đúng ý định trước khi viết code.** Xóa entry là một operation có tính phá hủy; nhiều nhu cầu “cho nhân viên nghỉ việc”, “ngừng cho đăng nhập” hoặc “gỡ một quyền” nên được giải quyết bằng **disable/deprovision có kiểm soát**, không phải xóa account lập tức.
+**Separate the intent before writing code.** Deleting an entry is a destructive operation; many requirements such as "employee offboarding", "revoke login", or "remove a role" should be solved with **controlled disabling/deprovisioning**, not immediate account deletion.
 
-Nguồn chuẩn: [RFC 4511 — Delete Operation](https://www.rfc-editor.org/rfc/rfc4511.html).
+Reference: [RFC 4511 — Delete Operation](https://www.rfc-editor.org/rfc/rfc4511.html).
 
-## 2. Hai API chính: `deleteById(Name)` và `delete(entity)`
+## 2. Two Core APIs: `deleteById(Name)` and `delete(entity)`
 
-Spring Data LDAP có `LdapRepository<T>`, kế thừa `ListCrudRepository<T, Name>` và qua đó có các phương thức xóa của Spring Data Commons `CrudRepository`.
+Spring Data LDAP provides `LdapRepository<T>`, which extends `ListCrudRepository<T, Name>` and thus inherits deletion methods from Spring Data Commons `CrudRepository`.
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
 
 public interface DirectoryPersonRepository
         extends LdapRepository<DirectoryPerson> {
-    // deleteById(Name) và delete(DirectoryPerson) được kế thừa.
+    // deleteById(Name) and delete(DirectoryPerson) are inherited.
 }
 ```
 
-**Kiểu `Name` là quan trọng:** repository LDAP nhận **Distinguished Name (DN)** làm ID, không phải `Long`, `UUID` hay chuỗi `uid` độc lập.
+**The `Name` type matters:** an LDAP repository takes a **Distinguished Name (DN)** as its ID, not a `Long`, `UUID`, or standalone `uid` string.
 
-| API | Đầu vào | Ý định chính | Cần chú ý |
+| API | Input | Primary Intent | Watch Out For |
 | --- | --- | --- | --- |
-| `deleteById(Name dn)` | DN đã biết | Yêu cầu xóa entry tại DN đó | DN phải đúng phạm vi; lỗi/quyền có thể phát sinh |
-| `delete(DirectoryPerson entity)` | Entity ODM | Xóa entry được định danh bởi entity | `@Id`/DN phải xác định đúng entry; field cũ không tạo precondition |
-| `deleteAllById(Iterable<Name>)` | Nhiều DN | Xóa theo danh sách ID | Không giả định atomic hoặc một LDAP request |
-| `deleteAll(Iterable<DirectoryPerson>)` | Nhiều entity | Xóa các entry được liệt kê | Có thể thành công một phần nếu gặp lỗi |
-| `deleteAll()` | Không có | Xóa toàn bộ entity thuộc phạm vi repository | **Rủi ro rất cao**, không dùng tùy tiện trên production |
+| `deleteById(Name dn)` | Known DN | Requests deletion of the entry at that DN | DN must be in scope; errors/permission issues can occur |
+| `delete(DirectoryPerson entity)` | ODM entity | Deletes the entry identified by the entity | `@Id`/DN must identify the target entry; stale fields do not enforce preconditions |
+| `deleteAllById(Iterable<Name>)` | Multiple DNs | Deletes by list of IDs | Do not assume atomicity or a single LDAP request |
+| `deleteAll(Iterable<DirectoryPerson>)` | Multiple entities | Deletes listed entries | Can partially succeed if an error occurs |
+| `deleteAll()` | None | Deletes all entities in repository scope | **Very high risk**; never use casually in production |
 
-Javadoc Spring Data LDAP ghi nhận những method này trên `SimpleLdapRepository`. Contract tổng quát của `CrudRepository.deleteById` nêu entity không tồn tại có thể được bỏ qua một cách im lặng. Tuy nhiên **đừng suy luận từ contract rằng mọi đường code Spring LDAP, mọi phiên bản, mọi server đều trả kết quả giống hệt**: các lỗi LDAP về DN, ACL, transport, và kiểu entity vẫn cần được xử lý và kiểm thử.
+Spring Data LDAP Javadoc documents these methods on `SimpleLdapRepository`. The general `CrudRepository.deleteById` contract states that non-existent entities may be silently ignored. However, **do not infer from that contract that every Spring LDAP code path, version, and server produces identical results**: LDAP errors around DNs, ACLs, transport, and entity types must still be handled and tested.
 
-Nguồn:
+Sources:
 - [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html)
 - [Spring Data LDAP — SimpleLdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html)
 - [Spring Data Commons — CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
 
-### Chọn API nhanh
+### Quick API Selection
 
-**Có DN chính xác và được phép xóa entry đó?** Dùng `deleteById(Name)`.
+**Have the exact DN and authorization to delete that entry?** Use `deleteById(Name)`.
 
-**Đã đọc/kiểm tra entity qua repository và cần xóa chính entry đó?** Dùng `delete(entity)`, nhưng hiểu rằng việc đọc trước không ngăn người khác sửa entry sau khi đọc.
+**Already read/verified the entity via the repository and need to delete that entry?** Use `delete(entity)`, while understanding that reading beforehand does not stop someone else from modifying the entry after the read.
 
-**Cần xóa cả một nhánh OU hoặc nhiều entry?** Không nhảy thẳng sang `deleteAll()` hay `unbind(dn, true)`. Phải có kế hoạch thao tác hàng loạt, kiểm soát phạm vi, rollback/bù trừ, phân quyền và kiểm thử trên directory test.
+**Need to delete an entire OU branch or many entries?** Do not jump straight to `deleteAll()` or `unbind(dn, true)`. Build a bulk operation plan with scope controls, rollback/compensation, authorization, and testing against a test directory.
 
-## 3. Entity LDAP được định danh bằng `@Id Name`
+## 3. LDAP Entity Identified by `@Id Name`
 
-Spring Data LDAP sử dụng **Spring LDAP Object-Directory Mapping (ODM)**. Entity minh họa:
+Spring Data LDAP uses **Spring LDAP Object-Directory Mapping (ODM)**. Illustrative entity:
 
 ```java
 package com.example.directory.ldap;
@@ -164,19 +164,19 @@ public class DirectoryPerson {
 }
 ```
 
-Các annotation **`@Entry`, `@Id`, `@Attribute`** ở đây thuộc package `org.springframework.ldap.odm.annotations`. **Không dùng `jakarta.persistence.Id`** của JPA: trong LDAP, identity là DN kiểu `javax.naming.Name`.
+Here **`@Entry`, `@Id`, and `@Attribute`** belong to package `org.springframework.ldap.odm.annotations`. **Do not use JPA's `jakarta.persistence.Id`**: in LDAP, identity is a DN of type `javax.naming.Name`.
 
-`@Entry.objectClasses` mô tả entry kiểu `inetOrgPerson` và chuỗi lớp cha. Theo schema chuẩn, `person` yêu cầu `cn` và `sn`; điều này quan trọng lúc **tạo/sửa** entry. Khi **xóa**, DeleteRequest không cần gửi lại các thuộc tính; server quyết định có được phép xóa theo DN, ACL, trạng thái cây và chính sách hiện hành.
+`@Entry.objectClasses` describes an `inetOrgPerson` entry and its superclass chain. Per standard schema, `person` requires `cn` and `sn`; this matters when **creating/modifying** an entry. When **deleting**, a DeleteRequest does not resend attributes; the server decides whether deletion is permitted based on DN, ACLs, tree state, and current policy.
 
-### `@DnAttribute` có bắt buộc cho delete không?
+### Is `@DnAttribute` Required for Delete?
 
-Không nhất thiết. Với entity được **đọc từ repository** và trường `@Id` đã có DN, đó là thông tin để xác định đích xóa. `@DnAttribute` giúp tạo/tính DN từ các field khi làm ODM create/update; không nên thêm annotation chỉ vì cần xóa entity đã đọc.
+Not necessarily. For an entity **loaded from the repository** whose `@Id` field already holds the DN, that provides the target for deletion. `@DnAttribute` helps compute/build DNs from fields during ODM create/update; do not add the annotation merely because you need to delete a loaded entity.
 
-Nếu entity được tự tạo bằng `new DirectoryPerson()` mà `dn == null`, đừng coi `delete(entity)` là cách “xóa người dùng có uid giống field hiện tại”. Một số ODM API có thể tìm cách tính DN qua `@DnAttribute`; nhưng ứng dụng cần **xác định DN một cách tường minh và đáng tin cậy** trước khi cho phép xóa, không phụ thuộc vào một đối tượng chưa có identity.
+If an entity is instantiated manually with `new DirectoryPerson()` and `dn == null`, do not treat `delete(entity)` as "delete the user whose uid matches this field". Some ODM APIs may attempt to compute a DN from `@DnAttribute`, but the application must **resolve the DN explicitly and reliably** before permitting deletion rather than relying on an identity-less object.
 
-## 4. Cấu hình LDAP và DN tương đối
+## 4. LDAP Configuration and Relative DNs
 
-Ví dụ Spring Boot khi dùng directory **test**:
+Spring Boot example for a **test** directory:
 
 ```xml
 <dependency>
@@ -194,23 +194,23 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-**Đây là kết nối chỉ dùng để phát triển cục bộ.** Trong production, dùng LDAPS hoặc StartTLS phù hợp, xác thực CA và hostname server, không truyền simple-bind password trên kênh plaintext. Tài khoản bind phải có quyền xóa **đúng OU cần thiết**, không dùng quyền quản trị toàn directory chỉ vì một service có tính năng xóa nhân viên.
+**This connection is for local development only.** In production, use proper LDAPS or StartTLS, verify server CA and hostname, and never send simple-bind passwords over plaintext channels. The bind account should have delete permissions **only on the required OU**, rather than full directory admin rights merely because one service deletes employees.
 
-Với `spring.ldap.base=dc=example,dc=org`:
+With `spring.ldap.base=dc=example,dc=org`:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
-| DN đầy đủ trong directory | `uid=linh,ou=people,dc=example,dc=org` |
-| Base do `ContextSource` quản lý | `dc=example,dc=org` |
-| `@Entry.base` của `DirectoryPerson` | `ou=people` |
-| DN tương đối truyền cho repository/template | `uid=linh,ou=people` |
-| RDN của entry | `uid=linh` |
+| Full DN in directory | `uid=linh,ou=people,dc=example,dc=org` |
+| Base managed by `ContextSource` | `dc=example,dc=org` |
+| `@Entry.base` of `DirectoryPerson` | `ou=people` |
+| Relative DN passed to repository/template | `uid=linh,ou=people` |
+| Entry RDN | `uid=linh` |
 
-**Lỗi phổ biến:** truyền DN chứa cả `dc=example,dc=org` cho template vốn đã có `ContextSource.base`, khiến hậu tố bị cộng hai lần. Một lỗi khác là chỉ truyền `uid=linh`, giả định `@Entry.base="ou=people"` được tự thêm ở mọi method/version.
+**Common mistake:** passing a DN that already includes `dc=example,dc=org` to a template configured with `ContextSource.base`, causing the suffix to be appended twice. Another mistake is passing only `uid=linh`, assuming `@Entry.base="ou=people"` is automatically prepended across every method/version.
 
-Hãy xây **DN tương đối đầy đủ tới entry**, theo quy ước của chính `ContextSource` đang được injection.
+Build the **complete relative DN to the entry** following the convention of the injected `ContextSource`.
 
-### Tạo DN bằng builder, không nối chuỗi
+### Building DNs with a Builder, Not String Concatenation
 
 ```java
 import javax.naming.Name;
@@ -224,18 +224,18 @@ Name dn = LdapNameBuilder
 System.out.println(dn);  // uid=linh,ou=people
 ```
 
-`LdapNameBuilder` xử lý cấu trúc tên và escape các ký tự đặc biệt theo quy tắc DN. Nếu `uid` có dấu phẩy hoặc dấu cộng, **không** dùng:
+`LdapNameBuilder` handles name structure and escapes special characters according to DN rules. If `uid` contains commas or plus signs, **never** use:
 
 ```java
-// Không an toàn: phần dữ liệu có thể làm thay đổi cấu trúc DN.
+// Unsafe: data can alter the DN structure.
 String dn = "uid=" + userInput + ",ou=people";
 ```
 
-Hãy phân biệt **DN escaping** (RFC 4514) với **LDAP filter escaping** (RFC 4515). Trong một thao tác delete theo DN, bạn cần xử lý **DN**, không tự xây một `(uid=...)` filter rồi “xóa tất cả những gì tìm được”.
+Distinguish **DN escaping** (RFC 4514) from **LDAP filter escaping** (RFC 4515). In a delete-by-DN operation, you handle a **DN**, rather than building a `(uid=...)` filter and "deleting everything found".
 
-Nguồn: [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html), [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html).
+Sources: [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html), [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html).
 
-## 5. Xóa bằng định danh: `repository.deleteById(Name)`
+## 5. Deleting by Identifier: `repository.deleteById(Name)`
 
 Repository:
 
@@ -249,7 +249,7 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Service triển khai một operation rõ ràng:
+Service implementing an explicit operation:
 
 ```java
 package com.example.directory.service;
@@ -276,10 +276,10 @@ public final class PersonDeletionService {
 
     public void deleteByUidRdn(String uid, String actorId) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("UID không hợp lệ");
+            throw new IllegalArgumentException("Invalid UID");
         }
 
-        // Authorize theo actor, target và quy tắc nghiệp vụ.
+        // Authorize by actor, target, and business rules.
         deletionPolicy.requirePermission(actorId, uid);
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -295,21 +295,21 @@ public final class PersonDeletionService {
 }
 ```
 
-Đoạn code minh họa quy tắc **một dịch vụ chỉ xóa entry người dùng trong `ou=people`**. `PersonDeletionPolicy` là interface nghiệp vụ do **ứng dụng phải tự triển khai**, không phải lớp có sẵn trong Spring Data LDAP. Khi thực tế có nhiều OU hoặc tenant, cần chính sách chặt hơn chỉ kiểm tra UID.
+This snippet illustrates the rule that **a service deletes only user entries in `ou=people`**. `PersonDeletionPolicy` is a business interface **the application must implement**, not a built-in class in Spring Data LDAP. When there are multiple OUs or tenants in practice, stricter policy checks beyond UID format are required.
 
-Những điểm quan trọng:
+Key points:
 
-1. Service **không** nhận raw DN hay tên OU tùy ý từ HTTP caller.
-2. `uid` được validate theo policy của ứng dụng; `LdapNameBuilder` tránh lỗi escaping RDN.
-3. Kiểm tra quyền gọi API/actor **trước khi** truy cập/xóa directory; quyền của service bind account **không** thay thế authorization của người dùng cuối.
-4. `deleteById` trả `void`. Nó không trả “số entry đã bị xóa” hoặc “entry trước đó tồn tại”.
-5. Không gọi `deleteAll()` để cố “xóa user có uid=linh”; đó không phải ý nghĩa của API này.
+1. The service **does not** accept raw DNs or arbitrary OU names from HTTP callers.
+2. `uid` is validated against application policy; `LdapNameBuilder` prevents RDN escaping bugs.
+3. Verify API/actor permissions **before** accessing/deleting from the directory; service bind account permissions **never** substitute for end-user authorization.
+4. `deleteById` returns `void`. It does not return "number of entries deleted" or "whether the entry previously existed".
+5. Never call `deleteAll()` to try to "delete user with uid=linh"; that is not what that API does.
 
-**Giới hạn mẫu:** method trên chưa triển khai audit, xác nhận xóa, idempotency key, chính sách bảo toàn hồ sơ hoặc precondition tránh delete một entry vừa bị thay thế tại cùng DN. Những yêu cầu đó cần được thiết kế riêng cho môi trường quản lý danh tính.
+**Sample limitations:** the method above does not yet implement auditing, deletion confirmation, idempotency keys, record retention policies, or preconditions preventing deletion of a newly replaced entry at the same DN. Such requirements must be engineered for identity management environments.
 
-## 6. Xóa bằng thực thể: `repository.delete(entity)`
+## 6. Deleting by Entity: `repository.delete(entity)`
 
-Nếu nghiệp vụ trước đó đã **tìm và đọc entity**, bạn có thể truyền chính object được ánh xạ vào method xóa.
+If business logic has already **found and read the entity**, you can pass the mapped object directly to the delete method.
 
 ```java
 import java.util.Optional;
@@ -327,41 +327,41 @@ public void removeExistingPerson(
     Optional<DirectoryPerson> existing = repository.findById(dn);
 
     if (existing.isEmpty()) {
-        // Không tìm thấy theo repository và connection/ACL hiện tại.
+        // Not found per repository and current connection/ACLs.
         return;
     }
 
     DirectoryPerson person = existing.orElseThrow();
 
-    // Khi có quyền xóa và đã xác minh business identity:
+    // Once authorized and business identity is verified:
     repository.delete(person);
 }
 ```
 
-**Tại sao phải đọc entity trước?** Không phải vì LDAP DeleteRequest cần toàn bộ các attributes. Trong ví dụ, đọc trước chỉ cho phép **kiểm tra dữ liệu** (tên, ID nghiệp vụ, trạng thái quản lý) hoặc thực thi quy tắc quản trị trước khi xóa.
+**Why read the entity first?** Not because LDAP DeleteRequest needs all the attributes. In the example, reading first simply allows **inspecting data** (name, business ID, management state) or enforcing administrative rules before deletion.
 
-Ví dụ một màn hình quản trị yêu cầu xác nhận “bạn sắp xóa tài khoản Linh Nguyen” có thể dùng `findById` lấy bản tóm tắt, hiển thị/đòi xác thực lại rồi thực hiện lệnh xóa. Tuy nhiên:
+For instance, an admin screen requesting confirmation ("you are about to delete account Linh Nguyen") might use `findById` to fetch a summary, display it / require re-authentication, and then issue the delete command. However:
 
-> **Đọc rồi xóa là hai operations riêng.** LDAP entry có thể đổi hoặc bị thay thế tại cùng DN sau khi bạn đọc.
+> **Read then delete are two separate operations.** The LDAP entry can change or be replaced at the same DN after your read.
 
-`repository.delete(entity)` **không mặc định** là “xóa chỉ khi mọi field hiện tại của server vẫn giống entity lúc đọc”. Spring Data LDAP ODM dùng DN để xác định đối tượng; không tự cung cấp optimistic locking tương đương SQL `DELETE ... WHERE id=? AND version=?` cho mọi entity.
+`repository.delete(entity)` **does not default** to "delete only if every field currently on the server still matches the entity when read". Spring Data LDAP ODM uses the DN to identify the target; it does not automatically provide optimistic locking equivalent to SQL `DELETE ... WHERE id=? AND version=?` for every entity.
 
-Nếu cần bảo đảm trạng thái vẫn thỏa điều kiện khi xóa, nghiên cứu **LDAP Assertion Control (RFC 4528)** trên directory có hỗ trợ, hoặc quy trình lock/coordination được thiết kế riêng. **Repository delete tiêu chuẩn không nên được mô tả là đã tự thêm assertion này.**
+If you must ensure state still satisfies a condition at deletion time, look into **LDAP Assertion Control (RFC 4528)** on directories that support it, or a dedicated lock/coordination workflow. **Standard repository delete must not be assumed to add this assertion automatically.**
 
-### Khi nên chọn API nào?
+### When to Choose Which API?
 
-| Nhu cầu | API nên bắt đầu | Điểm cần kiểm soát |
+| Need | Recommended Starting API | What to Control |
 | --- | --- | --- |
-| Một job có DN chính xác, đã được authorize | `deleteById(dn)` | DN đúng, không xóa nhầm subtree/root |
-| Admin đã tải entity và kiểm tra identity | `delete(entity)` | Entity `@Id` phải còn đúng DN, race condition |
-| Muốn delete LDAP không cần ODM | `ldapTemplate.unbind(dn)` | Không xóa entry có con |
-| Có entity ODM nhưng không qua repository | `ldapTemplate.delete(entity)` | Metadata và DN; không tự kiểm tra mọi field |
-| Cần xóa đúng khi một attribute/phiên bản còn hợp lệ | API LDAP cấp thấp với **conditional control được server hỗ trợ** | Không giả định repository có compare-and-delete |
-| Xóa theo filter `uid` trong nhiều OU | **Đầu tiên tìm và duyệt từng DN theo quy tắc nghiệp vụ** | Tránh xóa nhầm nhiều người trùng UID |
+| A job has an exact, authorized DN | `deleteById(dn)` | Valid DN; never delete subtree/root by mistake |
+| Admin loaded entity and verified identity | `delete(entity)` | Entity `@Id` still holds exact DN; race window |
+| Want LDAP delete without ODM | `ldapTemplate.unbind(dn)` | Does not delete entries with children |
+| Have ODM entity without going through repository | `ldapTemplate.delete(entity)` | Metadata and DN; does not auto-check all fields |
+| Need conditional delete if an attribute/version still matches | Low-level LDAP API with **server-supported conditional control** | Do not assume repository has compare-and-delete |
+| Delete by `uid` filter across multiple OUs | **First search and inspect each DN per business rules** | Avoid deleting multiple people sharing a UID |
 
-## 7. Thao tác xóa ở mức `LdapTemplate`
+## 7. Deletion Operations at the `LdapTemplate` Level
 
-Spring LDAP cung cấp cả API **ODM** và API **DN/JNDI**:
+Spring LDAP offers both **ODM** APIs and **DN/JNDI** APIs:
 
 ```java
 import javax.naming.Name;
@@ -373,66 +373,66 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
         .add("uid", "linh")
         .build();
 
-// Xóa entry lá theo DN.
+// Delete a leaf entry by DN.
 ldapTemplate.unbind(dn);
 
-// Hoặc với entity ODM đã được nhận diện đúng:
+// Or with a properly identified ODM entity:
 ldapTemplate.delete(directoryPerson);
 ```
 
-`LdapTemplate` còn có overload:
+`LdapTemplate` also has an overload:
 
 ```java
-ldapTemplate.unbind(dn, false);  // Chỉ entry lá; có con thì thất bại.
-ldapTemplate.unbind(dn, true);   // Có thể xóa đệ quy cả descendants.
+ldapTemplate.unbind(dn, false);  // Leaf entry only; fails if children exist.
+ldapTemplate.unbind(dn, true);   // Can recursively delete descendants.
 ```
 
-**Cực kỳ quan trọng:** tham số `recursive=true` không nên được dùng chỉ vì muốn “xóa chắc chắn thành công”. Đó là hành vi **xóa một subtree** và có thể ảnh hưởng nhiều account, group, thiết bị hoặc OU. Spring LDAP có cơ chế xóa các subcontexts đệ quy phía client; không đồng nghĩa một LDAP DeleteRequest nguyên tử cho toàn bộ cây.
+**Extremely important:** `recursive=true` should never be used just to "make sure deletion succeeds". That behavior **deletes an entire subtree** and can wipe out accounts, groups, devices, or OUs. Spring LDAP deletes subcontexts recursively on the client side; it is not an atomic LDAP DeleteRequest for the whole tree.
 
-Trong môi trường quản trị identity, không nên expose `recursive=true` từ HTTP input. Nếu cần xóa một nhánh, phải có **kế hoạch, xác nhận, giới hạn scope, backup/restore, audit và kiểm soát nhân sự phê duyệt**. Dù có dùng server-specific tree-delete control, hiệu lực giao dịch và quyền phải được xác minh trên server đó.
+In identity management environments, never expose `recursive=true` from HTTP input. If deleting a branch is genuinely required, enforce a **plan, confirmation, scope limits, backup/restore, audit, and approval controls**. Even if using a server-specific tree-delete control, transaction boundaries and permissions must be verified on that server.
 
-Tài liệu: [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html), [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html).
+Documentation: [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html), [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html).
 
-## 8. Vì sao không thể xóa OU có entry con bằng DeleteRequest thường?
+## 8. Why Can an OU with Child Entries Not Be Deleted with a Regular DeleteRequest?
 
-LDAP directory lưu **cây phân cấp**; một entry như `ou=people,dc=example,dc=org` có thể có hàng nghìn entry con.
+An LDAP directory stores a **hierarchical tree**; an entry like `ou=people,dc=example,dc=org` can have thousands of child entries.
 
-Theo **RFC 4511**, DeleteRequest thông thường chỉ được dùng cho **leaf entry** — entry **không có subordinate entries**. Nếu xóa một OU vẫn có con, server thường trả:
+Per **RFC 4511**, a standard DeleteRequest applies only to a **leaf entry** — an entry **without subordinate entries**. Attempting to delete an OU that still has children typically makes the server return:
 
 ```text
 resultCode = 66
 notAllowedOnNonLeaf
 ```
 
-Spring LDAP có thể dịch tình huống này thành `ContextNotEmptyException` hoặc một exception liên quan, tùy JNDI/provider. Không coi lỗi 66 là vấn đề thiếu `sn`/`cn`; đây là ràng buộc cấu trúc **entry chưa phải lá**.
+Spring LDAP may translate this into `ContextNotEmptyException` or a related exception, depending on JNDI/provider. Do not mistake error 66 for a missing `sn`/`cn`; it is a structural constraint indicating **the entry is not a leaf**.
 
 ```mermaid
 flowchart TD
-    A["Delete target DN"] --> B{"DN là entry lá?"}
-    B -->|"Có"| C{"ACL và policy cho phép xóa?"}
-    B -->|"Không"| D["notAllowedOnNonLeaf (66)"]
-    C -->|"Có"| E["LDAP Delete thành công"]
-    C -->|"Không"| F["insufficientAccessRights (50) hoặc mã khác"]
-    D --> G["Không tự chuyển thành recursive delete"]
+    A["Delete target DN"] --> B{"Is DN a leaf entry?"}
+    B -->|"Yes"| C{"Do ACLs and policy allow delete?"}
+    B -->|"No"| D["notAllowedOnNonLeaf (66)"]
+    C -->|"Yes"| E["LDAP Delete succeeds"]
+    C -->|"No"| F["insufficientAccessRights (50) or other code"]
+    D --> G["Do not auto-switch to recursive delete"]
 ```
 
-Ví dụ:
+Examples:
 
-- `uid=linh,ou=people,...` thông thường là leaf; có thể bị xóa nếu có quyền.
-- `ou=people,dc=example,dc=org` có các account con; không thể xóa bằng DeleteRequest chuẩn.
-- Một entry người dùng **cũng có thể có con** trong mô hình DIT tùy server/schema; đừng giả định mọi `inetOrgPerson` luôn là leaf.
+- `uid=linh,ou=people,...` is normally a leaf; it can be deleted if permissions allow.
+- `ou=people,dc=example,dc=org` has child accounts; it cannot be deleted with a standard DeleteRequest.
+- A user entry **can also have child entries** in some DIT designs depending on server/schema; do not assume every `inetOrgPerson` is always a leaf.
 
-Xóa OU cả nhánh là **một thao tác quản trị riêng**, không phải tiện ích CRUD thông thường của `DirectoryPersonRepository`.
+Deleting an entire OU branch is **a separate administrative operation**, not a routine CRUD utility on `DirectoryPersonRepository`.
 
-Nguồn: [RFC 4511 `4.8 — Delete Operation](https://www.rfc-editor.org/rfc/rfc4511.html), [RFC 4511 result code 66](https://www.rfc-editor.org/rfc/rfc4511.html).
+Sources: [RFC 4511 §4.8 — Delete Operation](https://www.rfc-editor.org/rfc/rfc4511.html), [RFC 4511 result code 66](https://www.rfc-editor.org/rfc/rfc4511.html).
 
-## 9. Xóa entry không phải xóa thuộc tính, nhóm hoặc đổi tên
+## 9. Deleting an Entry Is Not Removing an Attribute, Group Membership, or Renaming
 
-Đây là những thao tác thường bị nhầm lẫn khi triển khai tính năng “xóa người dùng”.
+These operations are frequently confused when implementing a "delete user" feature.
 
-### 9.1. Chỉ cần xóa một thuộc tính?
+### 9.1. Only Need to Remove One Attribute?
 
-Muốn xóa `telephoneNumber` hoặc `description` khỏi entry người dùng, dùng LDAP **ModifyRequest**, không dùng repository delete:
+To remove `telephoneNumber` or `description` from a user entry, use an LDAP **ModifyRequest**, not repository delete:
 
 ```java
 import javax.naming.Name;
@@ -452,11 +452,11 @@ ldapTemplate.modifyAttributes(dn, new ModificationItem[] {
 });
 ```
 
-Đối với một attribute **`MUST`** như `cn` hoặc `sn` của `person`, việc xóa giá trị cuối cùng có thể bị từ chối với **`objectClassViolation (65)`**. Đây là lỗi **schema** của ModifyRequest, không liên quan đến quyền xóa entry bằng DeleteRequest.
+For a **`MUST`** attribute like `cn` or `sn` on `person`, removing the last value may be rejected with **`objectClassViolation (65)`**. That is a **schema** error on ModifyRequest, unrelated to DeleteRequest entry-deletion permissions.
 
-### 9.2. Chỉ muốn gỡ người dùng khỏi group?
+### 9.2. Only Want to Remove a User from a Group?
 
-Ví dụ:
+Example:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -467,9 +467,9 @@ member: uid=linh,ou=people,dc=example,dc=org
 member: uid=mai,ou=people,dc=example,dc=org
 ```
 
-Muốn Linh **không còn thuộc nhóm developers**, hãy sửa attribute `member` của **group entry**. Xóa `uid=linh` có thể **không tự gỡ** DN đó khỏi `member`. LDAP chuẩn không cung cấp cascade foreign-key như SQL; một số server có module/reference integrity hoặc thuộc tính liên kết đặc thù, nhưng đây là hành vi cần xác minh trên server thật.
+To ensure Linh **no longer belongs to the developers group**, modify the `member` attribute of **the group entry**. Deleting `uid=linh` may **not automatically remove** that DN from `member`. Standard LDAP does not provide SQL-style foreign-key cascades; some servers have referential integrity modules or special linked attributes, which must be verified on the actual server.
 
-Ví dụ thao tác ở LDIF:
+Example operation in LDIF:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -478,55 +478,55 @@ delete: member
 member: uid=linh,ou=people,dc=example,dc=org
 ```
 
-**Cẩn trọng với `groupOfNames`:** attribute `member` là `MUST`. Nếu xóa giá trị thành viên **cuối cùng**, directory áp dụng schema chuẩn có thể từ chối; ứng dụng phải chọn giải pháp phù hợp như mô hình nhóm cho phép rỗng hoặc policy chuyển nhóm, không xóa giá trị bắt buộc một cách máy móc.
+**Watch out with `groupOfNames`:** the `member` attribute is `MUST`. Removing the **last** member value may be rejected by directories enforcing standard schema; the application must adopt an appropriate approach such as a group model permitting empty groups or a group migration policy, rather than mechanically deleting a required attribute.
 
-**Thứ tự thao tác:** gỡ link khỏi nhóm, vô hiệu hóa tài khoản, xóa entry và cập nhật audit có thể là **nhiều operations trên các entry và hệ thống khác nhau**. Không tự có transaction chung. Cần workflow có checkpoint/idempotency, xử lý khi bước trước thành công nhưng bước sau thất bại.
+**Operation ordering:** removing group links, disabling the account, deleting the entry, and updating audits may involve **multiple operations across different entries and systems**. There is no automatic shared transaction. You need a workflow with checkpoints/idempotency that handles cases where an earlier step succeeded and a later step failed.
 
-### 9.3. Chỉ muốn chuyển OU hoặc đổi tên?
+### 9.3. Only Want to Move OUs or Rename?
 
-Dùng **ModifyDN** qua `LdapTemplate.rename(oldDn, newDn)` để chuyển hoặc đổi tên entry. Đây không phải DeleteRequest và có thể làm DN thay đổi, khiến các tham chiếu theo DN cũ trở nên không chính xác nếu directory không cập nhật chúng.
+Use **ModifyDN** via `LdapTemplate.rename(oldDn, newDn)` to move or rename an entry. This is not a DeleteRequest and changes the DN, which can leave references holding the old DN inaccurate if the directory does not update them.
 
-### 9.4. Chỉ muốn ngừng đăng nhập?
+### 9.4. Only Want to Block Sign-In?
 
-Cân nhắc **disable account** theo chính sách của directory/Identity Provider. Không có một attribute `active=false` phổ quát cho mọi sản phẩm LDAP. Active Directory có các cơ chế riêng; OpenLDAP và hệ thống IdP có cách quản lý khác nhau.
+Consider **disabling the account** according to your directory/Identity Provider policy. There is no universal `active=false` attribute across all LDAP products. Active Directory has its own mechanisms; OpenLDAP and IdPs manage status differently.
 
-Nếu nội quy yêu cầu giữ account trong thời gian nghỉ việc để audit hoặc rollback, một thao tác vô hiệu hóa có kiểm soát phù hợp hơn xóa vật lý ngay lập tức. **Đừng tự thêm attribute `disabled` vào entity `inetOrgPerson` nếu schema server không định nghĩa/cho phép.**
+If organizational policy requires retaining accounts during an offboarding window for auditing or rollback, controlled disabling is more appropriate than immediate physical deletion. **Do not invent an `@Attribute(name="disabled")` on `inetOrgPerson` if the server schema neither defines nor permits it.**
 
-## 10. Dữ liệu còn lại sau khi xóa: tính toàn vẹn tham chiếu
+## 10. Remaining Data After Deletion: Referential Integrity
 
-Xét một workflow:
+Consider a workflow:
 
 ```mermaid
 flowchart TD
-    A["Người dùng rời tổ chức"] --> B["Khóa / ngừng cấp quyền"]
-    B --> C["Gỡ membership liên quan"]
-    C --> D["Xử lý dữ liệu ứng dụng và retention"]
-    D --> E{"Chính sách cho phép xóa entry chưa?"}
-    E -->|"Có"| F["Delete entry lá theo DN"]
-    E -->|"Chưa"| G["Giữ entry ở trạng thái có kiểm soát"]
-    F --> H["Kiểm tra lại directory và hệ thống phụ trợ"]
+    A["User leaves organization"] --> B["Lock / revoke access"]
+    B --> C["Remove related memberships"]
+    C --> D["Handle application data and retention"]
+    D --> E{"Does policy allow entry deletion yet?"}
+    E -->|"Yes"| F["Delete leaf entry by DN"]
+    E -->|"No"| G["Keep entry in controlled state"]
+    F --> H["Re-verify directory and downstream systems"]
 ```
 
-Các dữ liệu có thể vẫn tồn tại sau một LDAP Delete:
+Data that may still remain after an LDAP Delete:
 
-| Dữ liệu | Được LDAP Delete tự xóa luôn? | Điều cần làm |
+| Data | Automatically Deleted by LDAP Delete? | What Must Be Done |
 | --- | --- | --- |
-| Entry người dùng tại DN đích | **Có, nếu DeleteRequest thành công** | Xác minh trên endpoint có thẩm quyền nếu cần |
-| Giá trị `member` trong các group khác | **Không mặc định** | Kiểm tra reference integrity của server và cleanup policy |
-| Ứng dụng SQL: đơn hàng, giao dịch, audit | **Không** | Xử lý theo ownership, retention, pháp lý |
-| Cache ID/profile trong API | **Không** | Invalidate/TTL, che dữ liệu nhạy cảm |
-| Search index, dữ liệu analytics | **Không** | Cập nhật/xóa dữ liệu phái sinh theo policy |
-| Phiên đăng nhập và token đã phát | **Không** | IdP/session revocation; đánh giá expiry |
-| Backup/snapshot của directory | **Không ngay lập tức** | Chính sách retention và khôi phục dữ liệu |
-| Replica LDAP khác | **Phụ thuộc replication** | Đo độ trễ, tránh kết luận xóa hoàn tất ở mọi node |
+| User entry at target DN | **Yes, if DeleteRequest succeeds** | Verify on authoritative endpoint if needed |
+| `member` values in other groups | **Not by default** | Check server referential integrity and cleanup policies |
+| SQL application data: orders, transactions, audits | **No** | Handle per ownership, retention, and legal rules |
+| ID/profile caches in APIs | **No** | Invalidate/TTL; redact sensitive data |
+| Search indexes, analytics data | **No** | Update/purge derived data per policy |
+| Active sessions and issued tokens | **No** | IdP/session revocation; evaluate token expiry |
+| Directory backups/snapshots | **Not immediately** | Retention and data recovery policies |
+| Other LDAP replicas | **Depends on replication** | Measure lag; avoid assuming deletion completed on all nodes |
 
-**Xóa LDAP entry không phải “quyền được lãng quên” tự động cho toàn hệ thống**. Quản trị dữ liệu cá nhân cần phối hợp với nơi sở hữu mỗi bản sao, yêu cầu pháp lý, retention, audit và cơ chế phục hồi.
+**Deleting an LDAP entry is not an automatic system-wide "right to be forgotten".** Managing personal data requires coordinating with owners of every copy, legal requirements, retention, auditing, and recovery mechanisms.
 
-Tài khoản bị xóa rồi tái sử dụng cùng `uid`/DN còn có một nguy cơ khác: hệ thống thứ ba vẫn giữ tham chiếu cũ có thể hiểu nhầm đó là **cùng một chủ thể**. Nên có ID chủ thể ổn định, không tái sử dụng theo policy, và thiết kế rõ vòng đời identity.
+Deleting an account and later reusing the same `uid`/DN carries another risk: third-party systems still holding the old reference might mistake the new user for **the same subject**. Use stable subject IDs, disallow reuse per policy, and design clear identity lifecycles.
 
-## 11. Kiểm tra tồn tại trước khi xóa có cần không?
+## 11. Is Checking Existence Before Deleting Necessary?
 
-Một cách triển khai dễ thấy:
+A common pattern:
 
 ```java
 if (repository.existsById(dn)) {
@@ -534,7 +534,7 @@ if (repository.existsById(dn)) {
 }
 ```
 
-Nhưng đây là **hai thao tác LDAP độc lập**. Giữa lúc kiểm tra và lúc delete, client khác có thể xóa, rename hoặc thay thế entry.
+However, these are **two independent LDAP operations**. Between the check and the delete, another client could delete, rename, or replace the entry.
 
 ```mermaid
 sequenceDiagram
@@ -546,61 +546,61 @@ sequenceDiagram
     B->>L: Delete DN
     L-->>B: success
     A->>L: Delete DN
-    L-->>A: Có thể noSuchObject / xử lý missing theo repository
+    L-->>A: Possible noSuchObject / missing handling per repository
 ```
 
-Vậy nên:
+Therefore:
 
-- Nếu **chỉ muốn entry không còn tồn tại**, không nhất thiết cần `existsById` trước.
-- Nếu **cần kiểm tra identity, trạng thái pháp lý hoặc quyền** dựa trên entity, có thể `findById` rồi kiểm tra, nhưng vẫn tồn tại cửa sổ race.
-- Nếu **cần đảm bảo chỉ xóa khi thuộc tính còn bằng giá trị mong muốn**, phải dùng một precondition được server hỗ trợ hoặc cơ chế coordination riêng.
-- Nếu DN đang được dùng lại sau xóa, một đối tượng mới có thể xuất hiện ở cùng DN sau khi bạn đọc; chỉ kiểm tra `uid` chưa đủ để bảo đảm đó là cùng chủ thể.
+- If **you only want the entry gone**, calling `existsById` beforehand is not strictly necessary.
+- If **you need to inspect identity, legal hold status, or permissions** based on the entity, you can `findById` and check, though a race window still exists.
+- If **you must guarantee deletion only while an attribute still equals an expected value**, use a server-supported precondition or dedicated coordination mechanism.
+- If DNs are reused after deletion, a new subject could appear at the same DN after your read; checking only `uid` is not enough to prove it is the same person.
 
-**Không nên trả HTTP `404` từ một kiểm tra `existsById(false)` mà bỏ qua khả năng ACL, replica trễ hoặc directory không sẵn sàng.** Với operation phá hủy, phải phân biệt kết quả không thấy với lỗi không thể kiểm chứng.
+**Do not return HTTP `404` from an `existsById(false)` check while ignoring ACLs, lagging replicas, or directory unavailability.** For destructive operations, distinguish not-found results from unverifiable errors.
 
-## 12. Xóa theo ID có nghĩa “idempotent” không?
+## 12. Does Delete-by-ID Mean "Idempotent"?
 
-Về **trạng thái mong muốn**, mục tiêu “entry DN này không còn” có thể được xem như thao tác idempotent: thực hiện lại sau khi xóa thành công không làm entry “bị xóa thêm”. Nhưng điều đó **không đồng nghĩa mọi lần retry an toàn**.
+Regarding **desired end state**, the goal "the entry at this DN no longer exists" can be viewed as idempotent: repeating it after a successful deletion does not make the entry "more deleted". However, that **does not mean every retry is safe**.
 
-Các vấn đề:
+Issues:
 
-1. Một operation Delete có thể đã thành công nhưng client **mất response**.
-2. Repository có thể xử lý DN không tồn tại theo contract; đường API thấp hơn có thể nhận `NameNotFoundException`/LDAP code 32.
-3. Entry có thể được **tạo lại ở cùng DN** bởi một workflow khác; retry lúc đó có thể xóa nhầm một đối tượng mới.
-4. Replica có thể chậm nên `existsById(false)` trên reader không chứng minh writer đã xóa.
-5. Audit, downstream hooks, deprovisioning events hoặc quyền người dùng có thể cần xử lý chính xác một lần dù trạng thái entry cuối cùng giống nhau.
+1. A Delete operation may have succeeded while the client **lost the response**.
+2. Repositories may handle non-existent DNs per contract; lower-level APIs may receive `NameNotFoundException`/LDAP code 32.
+3. The entry could be **recreated at the same DN** by another workflow; retrying then could accidentally delete the new subject.
+4. Replicas may lag, so `existsById(false)` on a reader does not prove the writer deleted it.
+5. Audits, downstream hooks, deprovisioning events, or user permissions may require exactly-once processing even if the entry's final state is the same.
 
-Vì vậy, **idempotency của workflow** cần dựa vào một **operation ID**, **stable business identity**, trạng thái cuối và chính sách concurrency/retry; không chỉ vào DN.
+Thus, **workflow idempotency** must rely on an **operation ID**, **stable business identity**, final state, and concurrency/retry policies — not solely on the DN.
 
-Ví dụ xử lý trạng thái:
+Example status handling:
 
-| Outcome | Ý nghĩa | Bước tiếp |
+| Outcome | Meaning | Next Step |
 | --- | --- | --- |
-| LDAPResult `success (0)` | Server xác nhận xóa entry được yêu cầu | Ghi audit; cập nhật hệ thống khác theo policy |
-| LDAPResult `noSuchObject (32)` | Target không tìm được theo server trả lời | Phân biệt request lặp lại, DN sai, replica/ACL |
-| LDAPResult `notAllowedOnNonLeaf (66)` | Entry còn con | Không tự bật recursive delete |
-| LDAPResult `insufficientAccessRights (50)` | Bind principal không đủ quyền | Sửa ACL/role; không retry bằng account admin vô hạn |
-| Mất kết nối/timeout **trước response** | Kết quả Delete **UNKNOWN** | Đối soát trên nguồn có thẩm quyền, không retry mù |
-| Read replica vẫn thấy entry | Có thể replica chưa đồng bộ | Xác minh với writer/replication health |
+| LDAPResult `success (0)` | Server confirms requested entry deletion | Log audit; update downstream systems per policy |
+| LDAPResult `noSuchObject (32)` | Target not found per server reply | Distinguish duplicate request, wrong DN, replica/ACL |
+| LDAPResult `notAllowedOnNonLeaf (66)` | Entry has children | Do not auto-enable recursive delete |
+| LDAPResult `insufficientAccessRights (50)` | Bind principal lacks permission | Fix ACL/role; do not retry endlessly with admin account |
+| Connection drop/timeout **before response** | Delete outcome **UNKNOWN** | Reconcile against authoritative source; no blind retries |
+| Read replica still shows entry | Replica may not have synced | Verify against writer/replication health |
 
-Một lệnh retry chỉ nên được gửi sau khi xác định **đúng chủ thể**, **đúng vai trò endpoint** và **được phép thực hiện** theo policy. Nếu không, ghi nhận trạng thái “cần đối soát”.
+A retry should only be issued after confirming **the exact subject**, **the right endpoint role**, and **policy authorization**. Otherwise, mark the state as "needs reconciliation".
 
-## 13. Xử lý lỗi LDAP khi xóa
+## 13. Handling LDAP Errors During Deletion
 
-Spring LDAP dịch các `javax.naming.NamingException` của JNDI sang **runtime exceptions** tương ứng trong `org.springframework.ldap`. Mã LDAP là nguồn chẩn đoán quan trọng, nhưng không cam kết mọi server sẽ map 1–1 vào cùng Java exception.
+Spring LDAP translates JNDI `javax.naming.NamingException` errors into corresponding **runtime exceptions** in `org.springframework.ldap`. LDAP result codes are vital diagnostic signals, though there is no guarantee every server maps 1-to-1 to the exact same Java exception.
 
-| LDAP result code | Tên/mô tả | Exception thường gặp ở Spring LDAP | Hành động |
+| LDAP Result Code | Name/Description | Common Spring LDAP Exception | Action |
 | --- | --- | --- | --- |
-| **32** | `noSuchObject` | `NameNotFoundException` | Kiểm tra DN, base, rename/move, ACL/replica |
-| **50** | `insufficientAccessRights` | `NoPermissionException` | Kiểm tra identity bind và quyền xóa |
-| **66** | `notAllowedOnNonLeaf` | `ContextNotEmptyException` hoặc lỗi LDAP liên quan | Entry có con; không xóa đệ quy ngoài ý muốn |
-| **49** | `invalidCredentials` | `AuthenticationException` | Sửa mật khẩu, DN bind, policy; không log secret |
-| **51/52** | `busy` / `unavailable` | `ServiceUnavailableException`/transport khác | Retry hạn chế theo load và vai trò |
-| **53** | `unwillingToPerform` | `OperationNotSupportedException` hoặc exception khác tùy server | Kiểm tra directory policy, role, controls |
-| **10** | `referral` | `ReferralException`/`PartialResultException` tùy provider | Đánh giá naming context và trust boundary |
-| Không nhận response | TCP reset, TLS, timeout | `CommunicationException` hoặc lỗi liên quan | Outcome unknown; đối soát trước retry |
+| **32** | `noSuchObject` | `NameNotFoundException` | Check DN, base, rename/move, ACLs/replicas |
+| **50** | `insufficientAccessRights` | `NoPermissionException` | Check bind identity and delete permissions |
+| **66** | `notAllowedOnNonLeaf` | `ContextNotEmptyException` or related LDAP error | Entry has children; avoid unintended recursive delete |
+| **49** | `invalidCredentials` | `AuthenticationException` | Fix password, bind DN, policy; never log secrets |
+| **51/52** | `busy` / `unavailable` | `ServiceUnavailableException`/other transport error | Bounded retries based on load and role |
+| **53** | `unwillingToPerform` | `OperationNotSupportedException` or server-specific exception | Check directory policy, role, controls |
+| **10** | `referral` | `ReferralException`/`PartialResultException` per provider | Evaluate naming context and trust boundaries |
+| No response received | TCP reset, TLS, timeout | `CommunicationException` or related error | Outcome unknown; reconcile before retry |
 
-Tên exception đáng chú ý:
+Key exception classes:
 
 ```java
 import org.springframework.ldap.NameNotFoundException;
@@ -609,7 +609,7 @@ import org.springframework.ldap.ContextNotEmptyException;
 import org.springframework.ldap.CommunicationException;
 ```
 
-Một ví dụ thao tác xóa **trực tiếp theo DN** khi muốn phân biệt lỗi gốc:
+Example deleting **directly by DN** when distinguishing root errors:
 
 ```java
 public void deleteOneLeaf(
@@ -619,31 +619,31 @@ public void deleteOneLeaf(
     try {
         ldapTemplate.unbind(dn, false);
     } catch (org.springframework.ldap.NameNotFoundException ex) {
-        // Nếu hợp đồng API yêu cầu "đã vắng mặt" thì có thể
-        // coi đây là kết quả phù hợp, sau khi kiểm chứng scope.
+        // If the API contract requires "already absent", this may be
+        // treated as an acceptable outcome after verifying scope.
         throw ex;
     } catch (org.springframework.ldap.ContextNotEmptyException ex) {
-        // Không retry bằng unbind(dn, true).
+        // Never retry with unbind(dn, true).
         throw ex;
     } catch (org.springframework.ldap.NoPermissionException ex) {
-        // Không chuyển thành 404 khi đây là lỗi ACL rõ ràng.
+        // Do not convert into 404 when this is clearly an ACL error.
         throw ex;
     } catch (org.springframework.ldap.CommunicationException ex) {
-        // Server có thể đã xóa trước khi response bị mất.
+        // The server may have deleted the entry before the response was lost.
         throw ex;
     }
 }
 ```
 
-Code này minh họa **các nhánh cần phân loại**, chưa phải REST exception handler. Trong hệ thống thật, phân loại lỗi LDAP ở tầng adapter, map sang lỗi nghiệp vụ an toàn ở service/API, ghi correlation ID và không trả nguyên `Caused by` chứa DN hoặc server internals ra client.
+This snippet illustrates **the branches to classify**, not a full REST exception handler. In a real system, classify LDAP errors at the adapter layer, map them to safe business errors at the service/API layer, log a correlation ID, and never return raw `Caused by` traces containing DNs or server internals to clients.
 
-**Lưu ý tương thích:** các phương thức repository có thể xử lý trường hợp entity không còn tồn tại khác với `LdapTemplate.unbind`. Hãy thử với đúng **version Spring Data LDAP/JNDI và directory** mà dự án sử dụng.
+**Compatibility note:** repository methods may handle already-deleted entities differently from `LdapTemplate.unbind`. Test against the exact **Spring Data LDAP/JNDI version and directory** used by your project.
 
-Nguồn: [Spring LDAP — Exception hierarchy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html), [RFC 4511 — LDAPResult](https://www.rfc-editor.org/rfc/rfc4511.html).
+Sources: [Spring LDAP — Exception hierarchy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html), [RFC 4511 — LDAPResult](https://www.rfc-editor.org/rfc/rfc4511.html).
 
-## 14. Bulk delete: `deleteAllById`, `deleteAll` và ranh giới nguyên tử
+## 14. Bulk Delete: `deleteAllById`, `deleteAll`, and Atomicity Boundaries
 
-Khi có nhiều account cần xóa, Spring Data LDAP cung cấp các method kế thừa:
+When multiple accounts need deletion, Spring Data LDAP provides inherited methods:
 
 ```java
 import java.util.List;
@@ -659,67 +659,67 @@ List<Name> targets = List.of(
 repository.deleteAllById(targets);
 ```
 
-Cú pháp này thuận tiện, nhưng **không mặc định** biến hai entry khác nhau thành một LDAP DeleteRequest. LDAPv3 chuẩn xóa entry theo DN từng lần và không có atomicity xuyên chuỗi DeleteRequest.
+This syntax is convenient, but **does not automatically** combine two different entries into one LDAP DeleteRequest. Standard LDAPv3 deletes entries one DN at a time with no atomicity across a sequence of DeleteRequests.
 
-Một kịch bản nguy hiểm:
+A dangerous scenario:
 
 ```text
 1. Delete uid=test-01 → success
 2. Delete uid=test-02 → insufficientAccessRights (50)
-3. Job báo lỗi
-Kết quả: test-01 đã bị xóa, test-02 vẫn tồn tại
+3. Job fails
+Result: test-01 is deleted, test-02 still exists
 ```
 
-Vì vậy, khi xóa nhiều entry:
+Therefore, when deleting multiple entries:
 
-1. **Tạo bản kế hoạch** gồm danh sách DN/ID nghiệp vụ, OU, owner và lý do xóa.
-2. **Dry run**: truy vấn và báo **những entry nào dự kiến bị ảnh hưởng**; không coi dry run là lock.
-3. Yêu cầu **phê duyệt** nếu đây là dữ liệu identity nhạy cảm hoặc xóa OU.
-4. Đặt hạn mức mỗi batch, concurrency, timeout và tổng số entry.
-5. Xóa theo từng đơn vị có **checkpoint/audit**; lưu thành công/thất bại riêng.
-6. Đối soát trạng thái sau job trên authoritative endpoint.
-7. Nếu cần khôi phục, phải có **backup/restore và policy**; không kỳ vọng một `@Transactional` tự rollback tất cả.
+1. **Generate an execution plan** listing DNs/business IDs, OUs, owners, and deletion reasons.
+2. **Dry run**: query and report **which entries are expected to be affected**; never treat a dry run as a lock.
+3. Require **approval** for sensitive identity data or OU deletions.
+4. Set quotas per batch, concurrency, timeouts, and total entry caps.
+5. Delete item by item with **checkpoints/auditing**; record successes and failures separately.
+6. Reconcile post-job state on an authoritative endpoint.
+7. If recovery is needed, maintain **backups/restore procedures and policies**; do not expect `@Transactional` to roll everything back automatically.
 
-### `deleteAll()` nguy hiểm thế nào?
+### How Dangerous Is `deleteAll()`?
 
-`repository.deleteAll()` không nhận filter “chỉ một user”. Hành vi quét/lấy và xóa các entity thuộc phạm vi repository có thể ảnh hưởng **hàng loạt tài khoản** nếu cấu hình base rộng.
+`repository.deleteAll()` does not take a "single user only" filter. Scanning/fetching and deleting entities in the repository's scope can affect **vast numbers of accounts** if the configured base is broad.
 
-Trong application service bình thường, **không expose thao tác này qua endpoint**. Nếu admin workflow cần xóa hàng loạt, dùng một command riêng với phạm vi DN được allowlist, idempotency/audit/approval, job chạy có giới hạn và được kiểm thử. Chọn một filter LDAP **không tự làm operation xóa an toàn** vì kết quả tìm được và thao tác xóa tiếp theo vẫn là các bước riêng.
+In normal application services, **never expose this operation via an endpoint**. If an admin workflow requires bulk deletion, use a dedicated command with allowlisted DN scopes, idempotency/audit/approval, bounded job execution, and thorough testing. Selecting an LDAP filter **does not automatically make deletion safe**, because search results and subsequent delete commands remain separate steps.
 
-### Recursive delete không tự nguyên tử
+### Recursive Delete Is Not Automatically Atomic
 
-`ldapTemplate.unbind(dn, true)` có thể xóa một subtree qua nhiều bước. Nếu bước thứ `k` lỗi, một số entry đã bị xóa và entry khác còn nguyên. Đừng dùng nó để mô phỏng “ON DELETE CASCADE” kiểu RDBMS. Nếu server có extension tree-delete riêng, phải xem transaction, ACL và độ sâu riêng của extension đó.
+`ldapTemplate.unbind(dn, true)` can delete a subtree across multiple steps. If step `k` fails, some entries are already deleted while others remain intact. Never use it to simulate RDBMS `ON DELETE CASCADE`. If a server offers a custom tree-delete extension, examine that extension's own transaction, ACL, and depth guarantees.
 
-## 15. Khi nào vô hiệu hóa thay vì xóa vật lý?
+## 15. When to Disable Instead of Physically Deleting?
 
-Trong nhiều tổ chức, quy trình nghỉ việc thường gồm **ngăn truy cập ngay**, sau đó giữ dữ liệu trong thời gian retention trước khi xóa.
+In many organizations, offboarding involves **revoking access immediately**, then retaining data during a retention period before deletion.
 
-| Hành động | Mục tiêu | Lưu ý |
+| Action | Objective | Notes |
 | --- | --- | --- |
-| Khóa/disable account | Không cho đăng nhập hay dùng credential | Cách làm **phụ thuộc directory/IdP** |
-| Thu hồi phiên/token | Dừng quyền truy cập đã cấp | LDAP Delete không tự thu hồi OIDC token/session |
-| Gỡ nhóm/role | Thu hồi quyền theo nhóm | Có thể stale ở replica/cache |
-| Chuyển OU quản trị | Phân loại trạng thái nhân viên | DN thay đổi, phải cập nhật tham chiếu |
-| Xóa entry vật lý | Không còn entry tại DN | Cần policy về data retention, orphan references, backup |
-| Xóa/anonymize dữ liệu ứng dụng | Thực thi yêu cầu quản trị dữ liệu | Không được giải quyết chỉ với LDAP |
+| Lock/disable account | Prevent login or credential use | Implementation **depends on directory/IdP** |
+| Revoke sessions/tokens | Stop already-issued access | LDAP Delete does not automatically revoke OIDC tokens/sessions |
+| Remove groups/roles | Revoke group-based permissions | May be stale in replicas/caches |
+| Move administrative OU | Categorize employee status | DN changes; references must be updated |
+| Physical entry deletion | Entry no longer exists at DN | Requires policies on data retention, orphan references, backups |
+| Delete/anonymize app data | Fulfill data governance requirements | Not solved by LDAP alone |
 
-**Không phát minh `@Attribute(name="disabled")` nếu schema không có.** Active Directory, OpenLDAP và các IdP có cơ chế disable/lock khác nhau. Cần tra tài liệu của hệ thống được triển khai và xác định **nguồn authoritative của trạng thái tài khoản**.
+**Do not invent `@Attribute(name="disabled")` if the schema lacks it.** Active Directory, OpenLDAP, and IdPs have different disable/lock mechanisms. Consult documentation for your deployed system and identify the **authoritative source of account status**.
 
-Ngay cả sau khi delete LDAP thành công, **OIDC access token** đã phát có thể còn hiệu lực theo thời hạn/kiến trúc xác thực, và **group cache** có thể chưa invalidated. Nếu mục tiêu là thu hồi truy cập khẩn cấp, phải thiết kế đường thu hồi token/session/authorization phù hợp.
+Even after a successful LDAP delete, issued **OIDC access tokens** may remain valid per token TTL/auth architecture, and **group caches** may not yet be invalidated. If the goal is emergency access revocation, design proper token/session/authorization revocation paths.
 
-## 16. Replication, failover và tình huống xóa bị mất response
+## 16. Replication, Failover, and Lost-Response Deletes
 
-Giả sử directory có writer A và replica B.
+Suppose a directory has writer A and replica B.
 
 ```text
-T0: A và B có uid=linh.
-T1: App gửi Delete uid=linh tới A.
-T2: A xóa thành công.
-T3: TCP đứt trước khi client nhận DeleteResponse.
-T4: App hỏi B: uid=linh vẫn hiện diện vì B chưa replicate.
+T0: A and B both contain uid=linh.
+T1: App sends Delete uid=linh to A.
+T2: A deletes successfully.
+T3: TCP drops before client receives DeleteResponse.
+T4: App queries B: uid=linh still appears because B has not replicated yet.
 ```
 
-**Tại T4, app chưa thể kết luận “Delete chưa chạy”.** Đây là kết quả **UNKNOWN** cần đối soát, không phải bằng chứng để gửi Delete lặp lại một cách mù quáng.
+**At T4, the app cannot conclude "Delete did not run."** This is an **UNKNOWN** outcome requiring reconciliation, not evidence to blindly resend Delete.
 
 ```mermaid
 sequenceDiagram
@@ -727,63 +727,63 @@ sequenceDiagram
     participant W as LDAP writer A
     participant R as LDAP replica B
     App->>W: DeleteRequest uid=linh
-    W->>W: Có thể đã xóa entry
-    W--xApp: Mất kết nối trước DeleteResponse
+    W->>W: May have deleted entry
+    W--xApp: Connection lost before DeleteResponse
     App->>R: existsById(uid=linh)?
-    R-->>App: true (replica chưa bắt kịp)
-    Note over App: Outcome=UNKNOWN; đối soát trên nguồn có thẩm quyền
+    R-->>App: true (replica lagging)
+    Note over App: Outcome=UNKNOWN; reconcile on authoritative source
 ```
 
-Khi cần xử lý:
+When handling this:
 
-- Ghi nhận operation ID, DN/identity, thời điểm, trạng thái cần đối soát; **không lưu password**.
-- Biết endpoint nào **thực sự writable/authoritative** sau failover.
-- Kiểm tra trạng thái replication và ACL trước khi diễn giải kết quả read.
-- Tránh xóa lần nữa nếu có khả năng **DN đã được tái sử dụng** cho identity khác.
-- Dùng retry/backoff có giới hạn, precondition hoặc điều phối thủ công cho operation quan trọng.
-- Nếu có audit/retention/legal hold, không tự coi “DeleteRequest success” là toàn bộ workflow đã hoàn tất.
+- Record the operation ID, DN/identity, timestamp, and reconciliation-needed status; **never store passwords**.
+- Know which endpoint is **genuinely writable/authoritative** after failover.
+- Check replication status and ACLs before interpreting read results.
+- Avoid deleting again if **the DN may have been reused** for another identity.
+- Use bounded retries/backoff, preconditions, or manual coordination for critical operations.
+- When audits/retention/legal holds apply, do not treat "DeleteRequest success" as completing the entire workflow.
 
-**Không tự kết nối đến read-only replica để retry một lệnh xóa**. Một danh sách `spring.ldap.urls` có thể thử URL khác khi tạo context, nhưng không tự biến replica thành writable leader hoặc tự phát lại an toàn các write operations giữa chừng.
+**Do not connect to a read-only replica to retry a delete command.** A list in `spring.ldap.urls` may try another URL when creating a context, but it does not turn a replica into a writable leader or safely replay mid-flight write operations.
 
-## 17. HTTP REST: 204, 404, 403 hay 409?
+## 17. HTTP REST: 204, 404, 403, or 409?
 
-Ánh xạ LDAP Delete sang API là quyết định **authorization và hợp đồng nghiệp vụ**, không có quy tắc “mã LDAP X phải bằng HTTP Y” cho mọi ứng dụng.
+Mapping LDAP Delete to an API is an **authorization and business contract** decision; there is no universal "LDAP code X must equal HTTP Y" rule for every application.
 
-| Tình huống | HTTP có thể phù hợp | Điều cần cân nhắc |
+| Scenario | Potentially Suitable HTTP Code | Considerations |
 | --- | --- | --- |
-| Xóa thành công một entry được phép | **204 No Content** | Không tiết lộ dữ liệu thừa |
-| Xóa idempotent khi entry đã không còn | **204 No Content** | Chỉ nếu contract cho phép và không che lỗi LDAP |
-| Người gọi có quyền biết entry không tồn tại | **404 Not Found** | Không tiết lộ identity ngoài phạm vi được phép |
-| Người gọi không được phép xóa | **403 Forbidden**, hoặc 404 có chủ ý | Authorization trước khi kiểm tra/xóa |
-| Entry còn con (`66`) | **409 Conflict** | Không tự recursive delete |
-| Policy giữ hồ sơ/retention chưa cho xóa | **409 Conflict** hoặc **423 Locked** nếu phù hợp | Lý do nghiệp vụ, không phải lỗi kết nối |
-| LDAP server/bind không khả dụng | **503 Service Unavailable** hoặc lỗi hệ thống | Không coi thành 404/204 |
-| Delete mất response, outcome unknown | **202 Accepted** cho workflow đối soát hoặc lỗi tạm phù hợp | Không khẳng định chắc chắn đã xóa |
+| Authorized entry deleted successfully | **204 No Content** | Do not leak excess data |
+| Idempotent delete when entry is already gone | **204 No Content** | Only if contract permits and LDAP errors are not masked |
+| Caller authorized to know entry does not exist | **404 Not Found** | Do not disclose identities outside permitted scope |
+| Caller not permitted to delete | **403 Forbidden**, or intentional `404` | Authorize before checking/deleting |
+| Entry has children (`66`) | **409 Conflict** | Do not auto-enable recursive delete |
+| Retention/legal hold blocks deletion | **409 Conflict** or **423 Locked** if appropriate | Business reason, not a connection error |
+| LDAP server/bind unavailable | **503 Service Unavailable** or system error | Never map to 404/204 |
+| Delete response lost, outcome unknown | **202 Accepted** for reconciliation workflow or appropriate transient error | Do not falsely confirm deletion |
 
-### Một endpoint xóa cần tối thiểu các bước gì?
+### Minimum Steps for a Delete Endpoint
 
 ```mermaid
 flowchart TD
     A["HTTP DELETE /people/{uid}"] --> B["Authenticate + authorize caller"]
-    B --> C["Validate UID, tenant và OU policy"]
-    C --> D["Xác định DN qua server-side rule"]
+    B --> C["Validate UID, tenant, and OU policy"]
+    C --> D["Resolve DN via server-side rule"]
     D --> E["Legal hold / deprovision policy"]
-    E --> F["LDAP Delete hoặc workflow"]
-    F --> G{"Đã có response?"}
-    G -->|"LDAP success"| H["Audit + cleanup downstream"]
-    G -->|"LDAP error"| I["Map đúng lỗi, không che ACL"]
-    G -->|"Không / timeout"| J["UNKNOWN + reconciliation"]
+    E --> F["LDAP Delete or workflow"]
+    F --> G{"Response received?"}
+    G -->|"LDAP success"| H["Audit + downstream cleanup"]
+    G -->|"LDAP error"| I["Map error properly; do not mask ACLs"]
+    G -->|"No / timeout"| J["UNKNOWN + reconciliation"]
 ```
 
-Nếu không được phép công khai rằng một tài khoản tồn tại, không tạo endpoint `GET /users/{uid}/exists` hay thông báo xóa khác biệt dễ dò. Đặt rate limit, xác thực/ủy quyền, audit, xác nhận hành động nhạy cảm và nguyên tắc least privilege cho **service bind account**.
+If you are not allowed to disclose whether an account exists, do not expose a `GET /users/{uid}/exists` endpoint or distinguishable deletion responses that enable enumeration. Enforce rate limits, authentication/authorization, auditing, confirmation for sensitive actions, and least privilege for the **service bind account**.
 
-Với tác vụ bất đồng bộ `202`, ứng dụng cần có **workflow thật** lưu trạng thái để người gọi tra cứu; không dùng mã 202 như câu trả lời tiện lợi khi không có cơ chế xử lý tiếp.
+For asynchronous `202` operations, the application must have a **real workflow** persisting status for the caller to poll; do not use 202 as a convenient placeholder without follow-up processing.
 
-## 18. Kiểm thử tích hợp với directory test
+## 18. Integration Testing Against a Test Directory
 
-**Tuyệt đối không chạy ca xóa cố ý gây lỗi trên directory sản xuất.** Dùng test LDAP có schema `inetOrgPerson`, một OU fixture dành riêng và tài khoản bind chỉ có quyền phù hợp với test.
+**Never run failure-inducing deletion test cases against a production directory.** Use a test LDAP server with the `inetOrgPerson` schema, a dedicated fixture OU, and a bind account scoped only to test permissions.
 
-### 18.1. Dữ liệu LDIF tối thiểu
+### 18.1. Minimal LDIF Data
 
 ```ldif
 dn: dc=example,dc=org
@@ -815,11 +815,11 @@ cn: Test Keep One
 sn: One
 ```
 
-Nếu test directory đã có base `dc=example,dc=org` và OU, **không import trùng**; chỉ tạo test entries. Với một test suite chạy song song, dùng UID riêng theo test, đừng tái sử dụng DN cố định mà không dọn fixture.
+If the test directory already contains base `dc=example,dc=org` and the OU, **do not import duplicates**; create only the test entries. For parallel test suites, use per-test unique UIDs rather than reusing fixed DNs without fixture cleanup.
 
-### 18.2. Kiểm tra trực tiếp bằng OpenLDAP tools
+### 18.2. Direct Verification Using OpenLDAP Tools
 
-Xem entry trước:
+Inspect the entry beforehand:
 
 ```bash
 ldapsearch -x \
@@ -829,7 +829,7 @@ ldapsearch -x \
   -s base "(objectClass=*)" dn uid cn sn
 ```
 
-Xóa một **entry lá**:
+Delete a **leaf entry**:
 
 ```bash
 ldapdelete -x \
@@ -838,22 +838,22 @@ ldapdelete -x \
   "uid=test-delete-01,ou=people,dc=example,dc=org"
 ```
 
-Hoặc dùng LDIF thay vì `ldapdelete`:
+Or use LDIF instead of `ldapdelete`:
 
 ```ldif
 dn: uid=test-delete-01,ou=people,dc=example,dc=org
 changetype: delete
 ```
 
-Gửi file LDIF thay đổi bằng `ldapmodify -f delete-test.ldif` trên directory test. `changetype: delete` trong LDIF mô tả **xóa entry**, khác với `changetype: modify` và `delete: mail` dùng để xóa attribute.
+Apply the LDIF change file with `ldapmodify -f delete-test.ldif` on the test directory. `changetype: delete` in LDIF describes **deleting an entry**, unlike `changetype: modify` with `delete: mail` which removes an attribute.
 
-**Kiểm tra sau:** search theo DN đã xóa có thể trả `noSuchObject`/không có entry tùy client và ACL; entry `uid=test-keep-01` phải còn. Bài test tốt cần chứng minh **chỉ entry mục tiêu thay đổi**, không chỉ xác nhận method Java không ném exception.
+**Verify afterward:** searching the deleted DN may return `noSuchObject`/no entries depending on client and ACLs; entry `uid=test-keep-01` must still remain. A good test proves **only the target entry changed**, rather than merely asserting the Java method threw no exception.
 
-`-W` nhập mật khẩu tương tác; không đặt password trong command line hoặc file commit. Cấu hình trust certificate cho `ldaps://` trên công cụ test; nếu dùng StartTLS cần option/cấu hình riêng.
+`-W` prompts for the password interactively; never put passwords on the command line or in committed files. Configure certificate trust for `ldaps://` on test tools; if using StartTLS, apply the appropriate options/configuration.
 
-### 18.3. Integration test với Spring Boot và JUnit 5
+### 18.3. Integration Testing with Spring Boot and JUnit 5
 
-Ví dụ kiểm thử tạo entry test duy nhất rồi xóa bằng repository. Đoạn code giả định đã có bean `DirectoryPersonRepository` và `LdapTemplate` nối tới **directory test** với quyền ghi.
+Example test creating a unique test entry and deleting it via the repository. The snippet assumes `DirectoryPersonRepository` and `LdapTemplate` beans are wired to a **test directory** with write permissions.
 
 ```java
 package com.example.directory.ldap;
@@ -907,7 +907,7 @@ class PersonRepositoryDeleteIT {
             repository.deleteById(dn);
             assertFalse(repository.existsById(dn));
         } finally {
-            // Dọn fixture nếu assertion thất bại trước khi delete.
+            // Clean up fixture if an assertion fails before deletion.
             if (repository.existsById(dn)) {
                 ldapTemplate.unbind(dn, false);
             }
@@ -946,109 +946,109 @@ class PersonRepositoryDeleteIT {
 }
 ```
 
-**Giới hạn của ví dụ:** không có server/test profile tự động đi kèm; cần cấu hình embedded LDAP, Testcontainers hoặc directory test riêng, đồng thời bảo đảm base/OU đã tồn tại và fixture không trùng. Với lỗi mạng ở chính bước cleanup, `finally` vẫn có thể ném exception; test suite production nên có cách cô lập/khôi phục directory fixture tin cậy.
+**Example limitations:** no server or test profile is included automatically; you must configure embedded LDAP, Testcontainers, or an external test directory, while ensuring the base/OU exist and fixtures do not collide. If a network error happens during cleanup itself, `finally` can still throw an exception; production test suites should have reliable directory fixture isolation/recovery.
 
-Nếu dùng embedded LDAP, kiểm tra implementation có thực thi chính xác schema, ACL và result codes như directory mục tiêu không. Test trên OpenLDAP không tự chứng minh mọi behavior của Active Directory.
+If using embedded LDAP, verify whether its implementation enforces schema, ACLs, and result codes accurately like your target directory. Tests on OpenLDAP do not automatically prove all Active Directory behaviors.
 
-### 18.4. Những ca cần kiểm thử thêm
+### 18.4. Additional Test Cases to Cover
 
-| Ca | Thao tác | Điều cần xác minh |
+| Case | Operation | What to Verify |
 | --- | --- | --- |
-| **T1 — Delete by DN** | Xóa một `inetOrgPerson` leaf | Entry không còn, entry khác không đổi |
-| **T2 — Delete entity** | `findById` rồi `delete(entity)` | Đúng `@Id Name`; không xóa nhầm |
-| **T3 — Missing DN** | Xóa DN đã không còn | Contract/behavior của repository version; không che lỗi mạng |
-| **T4 — Base DN** | Truyền DN tương đối đúng và full DN trùng base | Phát hiện lookup/xóa sai do cấu hình base |
-| **T5 — Special RDN** | UID test có dấu phẩy/dấu cộng theo schema | Builder escape đúng và xóa đúng entry |
-| **T6 — Non-leaf** | Thử `unbind(ou=people, false)` trên OU test có con | Lỗi 66; mọi entry con còn nguyên |
-| **T7 — ACL** | Account chỉ đọc gọi Delete | Lỗi thiếu quyền, không tự đổi credential admin |
-| **T8 — Stale entity** | Đọc entity, client khác rename/delete rồi mới xóa | Cửa sổ race được nhận diện, không khẳng định optimistic lock |
-| **T9 — Group references** | Xóa user có DN trong `member` | Kiểm tra server có cleanup tham chiếu hay không |
-| **T10 — Multi-delete** | Xóa hai test DN, tác động lỗi ở entry sau | Không giả định rollback entry trước |
-| **T11 — Network** | Ngắt response sau Delete | Trạng thái UNKNOWN được đối soát, không retry vô điều kiện |
-| **T12 — Replica** | Xóa trên writer, đọc ngay ở reader | Lag không bị diễn giải là Delete chắc chắn thất bại |
-| **T13 — Retention** | Người dùng còn legal hold/khóa chờ xử lý | Service policy chặn delete vật lý |
-| **T14 — Authorization** | Caller khác tenant yêu cầu xóa | Xóa bị từ chối trước khi truy cập DN |
-| **T15 — Retry after recreation** | Tạo identity mới cùng DN sau Delete | Workflow không xóa nhầm identity mới khi retry |
+| **T1 — Delete by DN** | Delete a leaf `inetOrgPerson` | Entry is gone, other entries remain untouched |
+| **T2 — Delete entity** | `findById` then `delete(entity)` | Accurate `@Id Name`; no unintended deletion |
+| **T3 — Missing DN** | Delete a non-existent DN | Contract/behavior of repository version; do not mask network errors |
+| **T4 — Base DN** | Pass proper relative DN vs. full DN duplicating base | Catch wrong lookup/delete caused by base configuration |
+| **T5 — Special RDN** | Test UID containing comma/plus per schema | Builder escapes properly and deletes the exact entry |
+| **T6 — Non-leaf** | Try `unbind(ou=people, false)` on test OU with children | Error 66; all child entries remain intact |
+| **T7 — ACL** | Read-only account invokes Delete | Insufficient-permission error; do not swap to admin credentials |
+| **T8 — Stale entity** | Read entity, another client renames/deletes before delete | Race window is recognized; no assumption of optimistic locking |
+| **T9 — Group references** | Delete user whose DN is in `member` | Check whether server cleans up references or not |
+| **T10 — Multi-delete** | Delete two test DNs, induce error on second entry | Do not assume first entry rolls back |
+| **T11 — Network** | Drop response after Delete | UNKNOWN status reconciled; no unconditional retry |
+| **T12 — Replica** | Delete on writer, read immediately from reader | Lag is not misinterpreted as Delete definitely failing |
+| **T13 — Retention** | User under legal hold/pending lock | Service policy blocks physical delete |
+| **T14 — Authorization** | Cross-tenant caller requests delete | Rejected before touching the DN |
+| **T15 — Retry after recreation** | New identity created at same DN after Delete | Workflow does not accidentally delete the new identity on retry |
 
-### Vì sao chỉ mock repository là chưa đủ?
+### Why Mocking the Repository Alone Is Not Enough
 
-Unit test có thể xác minh service gọi `deleteById` đúng DN và gọi `PersonDeletionPolicy`. Nhưng mock không chứng minh:
+Unit tests can verify that the service calls `deleteById` with the right DN and invokes `PersonDeletionPolicy`. However, mocks do not prove:
 
-- RFC 4511 Delete chỉ cho leaf;
-- LDAP ACL/quyền bind;
-- DN tương đối/`ContextSource.base` ghép đúng;
-- Server trả code 32, 50, 66 như dự kiến;
-- Entry đã bị xóa trên writer hay chưa được replicate;
-- Group membership/reference integrity;
-- Request timeout có làm kết quả unknown hay không.
+- RFC 4511 Delete applies only to leaves;
+- LDAP ACLs/bind permissions;
+- Relative DN/`ContextSource.base` composition;
+- Server returns codes 32, 50, 66 as expected;
+- Entry was deleted on writer or replicated yet;
+- Group membership/referential integrity;
+- Whether request timeouts leave an unknown outcome.
 
-Các điểm đó đòi integration test và fault-injection test với directory thật ở môi trường thử nghiệm.
+Those aspects require integration tests and fault-injection tests against a real directory in a test environment.
 
-## 19. Những lỗi thường gặp khi xóa LDAP
+## 19. Common Errors When Deleting in LDAP
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `deleteById("linh")` không biên dịch | ID LDAP là `Name`, không phải `String` | Dùng `LdapNameBuilder` tạo DN |
-| `LdapRepository<Person, Name>` sai generic | `LdapRepository` chỉ nhận entity type | `LdapRepository<DirectoryPerson>` |
-| `delete(entity)` không biết DN | `@Id` null/sai import hoặc mapping sai | Kiểm tra `org.springframework.ldap.odm.annotations.Id` |
-| Xóa “không thấy” dù entry có thật | Thiếu `ou=people` hoặc base DN bị lặp | Soát `ContextSource.base` và DN tương đối |
-| Delete OU lỗi 66 | Entry còn subordinate entries | Không tự chuyển sang recursive; kế hoạch quản trị riêng |
-| Delete trả code 50 | Service bind không có quyền xóa | Cấu hình ACL/role phù hợp, không nâng quyền vô lý |
-| Delete trả code 32 | DN không tồn tại, đã rename/move hoặc ACL/replication ảnh hưởng | Kiểm tra target, quyền, endpoint và policy idempotency |
-| Xóa user nhưng `member` nhóm còn | Server không tự cleanup references | Kế hoạch group membership riêng |
-| Xóa user nhưng token còn dùng được | Session/IdP token lifecycle độc lập | Thu hồi session/claims/token theo policy |
-| Xóa nhiều entry bị thành công một phần | Chuỗi LDAP operations không là transaction chung | Checkpoint/audit/reconciliation |
-| Search từ replica còn thấy user đã xóa | Replication lag | Đối soát từ authoritative writer, theo dõi lag |
-| `CommunicationException` sau Delete | Response có thể đã mất | Không kết luận rollback; workflow UNKNOWN |
-| `deleteAll()` khiến nhiều account biến mất | Gọi API xóa toàn bộ không có scope/approval | Hạn chế quyền API, code review, backups và guard rails |
-| Tạo mới cùng UID rồi retry Delete | DN bị tái sử dụng cho chủ thể khác | Stable identity, conditional delete/idempotency |
+| `deleteById("linh")` does not compile | LDAP ID is `Name`, not `String` | Use `LdapNameBuilder` to construct DN |
+| `LdapRepository<Person, Name>` wrong generic | `LdapRepository` takes only entity type | `LdapRepository<DirectoryPerson>` |
+| `delete(entity)` does not know DN | `@Id` is null/wrongly imported or mapping broken | Check `org.springframework.ldap.odm.annotations.Id` |
+| Delete "not found" even though entry exists | Missing `ou=people` or duplicated base DN | Review `ContextSource.base` and relative DN |
+| Delete OU gives error 66 | Entry still has subordinate entries | Do not auto-switch to recursive; plan admin cleanup separately |
+| Delete returns code 50 | Bind account lacks delete permission | Configure appropriate ACL/role; avoid excessive privileges |
+| Delete returns code 32 | DN missing, renamed/moved, or ACL/replication effect | Check target, permissions, endpoint, and idempotency policy |
+| Deleted user yet group `member` remains | Server does not auto-clean references | Build separate group membership cleanup |
+| Deleted user yet token still works | Session/IdP token lifecycle is independent | Revoke sessions/claims/tokens per policy |
+| Bulk delete partially succeeds | Sequence of LDAP operations is not one transaction | Checkpoints/auditing/reconciliation |
+| Search from replica still shows deleted user | Replication lag | Reconcile from authoritative writer; monitor lag |
+| `CommunicationException` after Delete | Response may have been lost | Do not assume rollback; workflow UNKNOWN |
+| `deleteAll()` wipes out many accounts | Unscoped/unapproved bulk delete call | Restrict API access, code review, backups, and guardrails |
+| Recreated same UID then retried Delete | DN was reused for another subject | Stable identities, conditional delete/idempotency |
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-**Câu 1.** Spring Data LDAP `deleteById` nhận `String uid` hay `javax.naming.Name`?  
-**Đáp án:** `Name` đại diện cho DN tương đối/phù hợp với `ContextSource`. `uid` chỉ là giá trị của một attribute/RDN trong ví dụ, không phải toàn bộ DN.
+**Question 1.** Does Spring Data LDAP `deleteById` take `String uid` or `javax.naming.Name`?  
+**Answer:** `Name` representing a DN relative to/compatible with `ContextSource`. `uid` is merely the value of an attribute/RDN in the example, not the entire DN.
 
-**Câu 2.** Khi đã có entity `DirectoryPerson` đọc từ repository, dùng method gì để xóa?  
-**Đáp án:** `repository.delete(person)`, sau khi đã authorize và xác định đúng identity. DN thường lấy từ `@Id Name`; đọc trước không tự tạo optimistic lock.
+**Question 2.** Once you have a `DirectoryPerson` entity read from the repository, which method deletes it?  
+**Answer:** `repository.delete(person)`, after authorizing and confirming identity. The DN is typically taken from `@Id Name`; reading beforehand does not create automatic optimistic locking.
 
-**Câu 3.** Có thể xóa `ou=people` đang chứa 500 tài khoản bằng `ldapTemplate.unbind(dn, false)` không?  
-**Đáp án:** Không. LDAP Delete thông thường chỉ xóa leaf entry; server có thể trả `notAllowedOnNonLeaf (66)`.
+**Question 3.** Can you delete `ou=people` containing 500 accounts using `ldapTemplate.unbind(dn, false)`?  
+**Answer:** No. Standard LDAP Delete deletes only leaf entries; the server can return `notAllowedOnNonLeaf (66)`.
 
-**Câu 4.** `ldapTemplate.unbind(dn, true)` có đồng nghĩa “server xóa cả subtree trong một transaction nguyên tử” không?  
-**Đáp án:** Không. Spring LDAP có thể xóa đệ quy bằng nhiều operations; xảy ra lỗi giữa chừng có thể để lại trạng thái đã xóa một phần. Không dùng như cách tránh lỗi 66 một cách tùy tiện.
+**Question 4.** Does `ldapTemplate.unbind(dn, true)` mean "the server deletes the entire subtree in an atomic transaction"?  
+**Answer:** No. Spring LDAP may delete recursively across multiple operations; a failure partway leaves a partially deleted state. Never use it casually to bypass error 66.
 
-**Câu 5.** Xóa `uid=linh` có bảo đảm xóa giá trị `member: uid=linh,...` khỏi mọi nhóm không?  
-**Đáp án:** Không theo bảo đảm chung của LDAPv3. Cần kiểm tra reference integrity/module/server và thực hiện cleanup theo chính sách nếu cần.
+**Question 5.** Does deleting `uid=linh` guarantee `member: uid=linh,...` is removed from every group?  
+**Answer:** Not by any general LDAPv3 guarantee. Check server referential integrity/modules and perform policy-driven cleanup if needed.
 
-**Câu 6.** Vì sao `if (existsById) deleteById` không an toàn hơn một lệnh xóa đối với race condition?  
-**Đáp án:** Đây là hai LDAP operations; entry có thể bị xóa/rename/thay thế giữa thời điểm kiểm tra và delete.
+**Question 6.** Why is `if (existsById) deleteById` no safer against race conditions than a single delete call?  
+**Answer:** Those are two separate LDAP operations; the entry may be deleted/renamed/replaced between the existence check and the delete.
 
-**Câu 7.** App gửi Delete, server có thể đã xử lý, nhưng TCP bị reset trước response. Trạng thái nên là gì?  
-**Đáp án:** **UNKNOWN**, cần xác minh trên authoritative directory/identity và xử lý retry có điều kiện thay vì khẳng định chưa xóa.
+**Question 7.** The app sent Delete, the server may have processed it, but TCP reset before the response arrived. What should the status be?  
+**Answer:** **UNKNOWN**, requiring verification against the authoritative directory/identity and conditional retry handling rather than assuming deletion did not happen.
 
-**Câu 8.** Tại sao một REST API xóa nhân viên có thể cần disable và revoke token trước khi Delete entry?  
-**Đáp án:** Thu hồi quyền truy cập, giải quyết consistency/cache/session và retention khác với việc loại bỏ LDAP entry; delete không tự vô hiệu hóa mọi token/copy ngay lập tức.
+**Question 8.** Why might a REST API for deleting an employee need to disable the account and revoke tokens before deleting the entry?  
+**Answer:** Access revocation, cache/session consistency, and retention differ from removing the LDAP entry; deleting does not immediately invalidate all tokens or downstream copies.
 
-## 21. Checklist trước khi triển khai xóa entry
+## 21. Pre-Deployment Checklist for Entry Deletion
 
-- [ ] Xác định thao tác nghiệp vụ cần **Delete entry**, **Modify attribute**, **gỡ group membership**, **ModifyDN** hay **disable account**.
-- [ ] Entity có `@Entry`/`@Id Name` đúng package Spring LDAP ODM; repo là `LdapRepository<DirectoryPerson>`.
-- [ ] Biết `deleteById(Name)` và `delete(entity)` khác nhau ở **đầu vào**, không xem field entity như optimistic locking tự động.
-- [ ] Dùng `LdapNameBuilder` để tạo DN tương đối đúng `ContextSource.base` và allowlist OU/tenant.
-- [ ] HTTP caller được xác thực, phân quyền cụ thể; service bind account có quyền tối thiểu.
-- [ ] Không nhận raw DN hoặc cờ recursive từ input chưa được kiểm soát.
-- [ ] Xác nhận target là **entry lá**; không dùng recursive delete để né lỗi `notAllowedOnNonLeaf (66)`.
-- [ ] Không gọi `deleteAll()` cho endpoint nghiệp vụ; bulk delete cần scope, approval, quota, checkpoint.
-- [ ] Đã xử lý group references, IdP/session/token, bản sao SQL/cache/search index và retention.
-- [ ] Với delete theo entity đã đọc, hiểu **race** giữa đọc và xóa; có precondition/coordination nếu cần.
-- [ ] Phân biệt DN không còn, lỗi ACL, lỗi server, lỗi network/timeout và outcome UNKNOWN.
-- [ ] Không retry Delete sau timeout nếu DN có thể được tái sử dụng cho chủ thể khác.
-- [ ] Chọn endpoint writer có thẩm quyền; đo replication lag trước khi xác minh trên reader.
-- [ ] Không giả định `@Transactional` JDBC/JPA rollback LDAP operations trên nhiều entry.
-- [ ] Có audit/correlation ID/PII redaction, backup/restore và kế hoạch đối soát khi xóa.
-- [ ] Đã chạy tests xóa theo DN/entity, missing DN, OU non-leaf, ACL, group references, concurrency và failover trên **directory test**.
+- [ ] Determine whether business logic needs **Delete entry**, **Modify attribute**, **remove group membership**, **ModifyDN**, or **disable account**.
+- [ ] Entity has `@Entry`/`@Id Name` from the Spring LDAP ODM package; repo is `LdapRepository<DirectoryPerson>`.
+- [ ] Understand that `deleteById(Name)` and `delete(entity)` differ in **input**, and do not treat entity fields as automatic optimistic locking.
+- [ ] Use `LdapNameBuilder` to construct relative DNs matching `ContextSource.base` and OU/tenant allowlists.
+- [ ] HTTP caller is authenticated and specifically authorized; service bind account has least privilege.
+- [ ] Never accept raw DNs or a recursive flag from uncontrolled input.
+- [ ] Confirm the target is a **leaf entry**; never use recursive delete to dodge `notAllowedOnNonLeaf (66)`.
+- [ ] Never call `deleteAll()` on a business endpoint; bulk deletes require scope, approval, quotas, and checkpoints.
+- [ ] Handle group references, IdP/sessions/tokens, SQL/cache/search-index copies, and retention.
+- [ ] When deleting by read entity, account for the **race** between read and delete; add preconditions/coordination if needed.
+- [ ] Distinguish missing DN, ACL errors, server errors, network/timeout errors, and UNKNOWN outcomes.
+- [ ] Never retry Delete after a timeout if the DN could be reused for another subject.
+- [ ] Target an authoritative writer endpoint; measure replication lag before verifying on readers.
+- [ ] Never assume JDBC/JPA `@Transactional` rolls back LDAP operations across multiple entries.
+- [ ] Include audit logs, correlation IDs, PII redaction, backups/restore, and reconciliation plans for deletions.
+- [ ] Run tests for delete-by-DN/entity, missing DN, non-leaf OU, ACLs, group references, concurrency, and failover against a **test directory**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html)
 - [Spring Data LDAP — SimpleLdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/support/SimpleLdapRepository.html)
@@ -1059,11 +1059,10 @@ Các điểm đó đòi integration test và fault-injection test với director
 - [Spring LDAP — LdapOperations Javadoc (unbind recursive)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)
 - [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html)
 - [Spring LDAP — Exception hierarchy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/package-summary.html)
-- [RFC 4511 — LDAPv3, mục 4.8 Delete Operation và result code 66](https://www.rfc-editor.org/rfc/rfc4511.html)
+- [RFC 4511 — LDAPv3, Section 4.8 Delete Operation and result code 66](https://www.rfc-editor.org/rfc/rfc4511.html)
 - [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html)
 - [RFC 4514 — Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html)
 - [RFC 4519 — Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html)
 - [RFC 2798 — inetOrgPerson](https://www.rfc-editor.org/rfc/rfc2798.html)
 - [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528.html)
 - [OpenLDAP — LDAP Result Codes](https://openldap.org/doc/admin25/appendix-ldap-result-codes.html)
-

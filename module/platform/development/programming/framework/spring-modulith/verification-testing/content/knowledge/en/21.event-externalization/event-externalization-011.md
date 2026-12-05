@@ -1,12 +1,12 @@
-# Test producer với external event
+# Testing producers with external events
 
-Một bài test producer thành công không chỉ xác nhận `ApplicationEventPublisher.publishEvent(...)` đã được gọi. Với Spring Modulith, cần chứng minh **module phát đúng sự kiện nghiệp vụ**, **externalization adapter chọn và gửi đúng event sau giao dịch hợp lệ**, và **broker thực sự nhận đúng hợp đồng công khai**. Ba kết luận này khác nhau và cần những bài test quan sát khác nhau.
+A successful producer test does more than verify `ApplicationEventPublisher.publishEvent(...)` was called. With Spring Modulith, you must prove **the module emits the right business event**, **the externalization adapter selects and sends the right event after a valid transaction**, and **the broker actually receives the right public contract**. These three conclusions are distinct and require different observation tests.
 
-Bài thuộc chương **Externalization**, học phần `SPRING_MODULITH_VERIFICATION_TESTING`: rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và dependency rules; thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, database, tích hợp và quality gate CI. Trọng tâm ở đây là **thiết kế bộ test cho producer phát external event**; các vấn đề recovery, consumer idempotency và schema migration chỉ được đề cập khi ảnh hưởng trực tiếp đến kết quả producer test.
+This lesson belongs to the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module: building skills in verifying architectural boundaries with `ApplicationModules` and dependency rules; practicing `@ApplicationModuleTest`, event, database, integration testing, and CI quality gates. The focus here is **designing test suites for producers emitting external events**; recovery, consumer idempotency, and schema migration are mentioned only where they directly affect producer test outcomes.
 
-## 1. Xác định đúng đối tượng cần test
+## 1. Identifying the exact targets under test
 
-Giả sử ứng dụng shop có module `orders`. Khi đơn chuyển từ `DRAFT` sang `ACCEPTED`, service phát `OrderAcceptedV1`; Spring Modulith chọn event này để externalize tới Kafka.
+Suppose the shop application has an `orders` module. When an order transitions from `DRAFT` to `ACCEPTED`, the service publishes `OrderAcceptedV1`; Spring Modulith selects this event to externalize to Kafka.
 
 ```mermaid
 flowchart LR
@@ -17,17 +17,17 @@ flowchart LR
     K --> C["Downstream consumer"]
 ```
 
-Ba nhóm assertion cốt lõi:
+Three core assertion groups:
 
-| Lớp test | Bằng chứng phải có | Chưa thể kết luận |
+| Test layer | Required evidence | What cannot yet be concluded |
 | --- | --- | --- |
-| **Producer module** | Đơn chuyển trạng thái đúng; phát đúng `OrderAcceptedV1`; không phát khi nghiệp vụ từ chối | Broker đã nhận message |
-| **Transaction boundary** | Commit mới tạo external publication theo hợp đồng; rollback không phát business fact sai | Consumer đã xử lý |
-| **Broker integration** | Đúng topic/route, wire payload, key/headers; event thực sự được nhận | End-to-end exactly-once |
+| **Producer module** | Order transitions state properly; emits `OrderAcceptedV1`; emits nothing when rejected | Broker received the message |
+| **Transaction boundary** | Only commits create external publications per contract; rollbacks emit no false business facts | Consumer processed it |
+| **Broker integration** | Right topic/route, wire payload, key/headers; event actually received | End-to-end exactly-once |
 
-Thêm **architecture test** để bảo vệ `orders` không phụ thuộc implementation Kafka hoặc module khác sai ranh giới. Nó không thay thế bất kỳ assertion về delivery nào trong bảng.
+Add **architecture tests** to guard `orders` against depending on Kafka implementations or crossing module boundaries improperly. They do not replace any delivery assertion in the table.
 
-## 2. Project mẫu đủ nhỏ để theo dõi một luồng
+## 2. A sample project small enough to trace one flow
 
 ```text
 com.example.shop
@@ -44,7 +44,7 @@ src/test/java/com/example/shop
     └── OrderExternalizationKafkaIT.java
 ```
 
-Ví dụ sử dụng **Spring Boot + Spring JDBC**, một database có bảng `orders`, Spring Modulith và Kafka adapter được cấu hình trong dự án. Phần code dưới đây chỉ minh họa các đơn vị liên quan trực tiếp tới producer; để chạy integration test cần dependency/connection/serializer/topic của stack thực tế.
+Examples use **Spring Boot + Spring JDBC**, a database with an `orders` table, Spring Modulith, and a configured Kafka adapter in the project. Code snippets below illustrate only the units directly tied to the producer; running integration tests requires the actual stack's dependencies/connections/serializers/topics.
 
 Schema fixture:
 
@@ -55,9 +55,9 @@ CREATE TABLE orders (
 );
 ```
 
-Sử dụng schema này trong test database qua migration hoặc `schema.sql` phù hợp. `UUID` được PostgreSQL/H2 hỗ trợ; với RDBMS khác cần điều chỉnh kiểu dữ liệu. Không dùng một JPA entity với toàn bộ thông tin khách hàng làm external message.
+Apply this schema in the test database via migrations or an appropriate `schema.sql`. `UUID` is supported by PostgreSQL/H2; adjust column types for other RDBMSs. Never use a JPA entity carrying all customer info as an external message.
 
-## 3. Integration contract và dấu hiệu chọn externalization
+## 3. Integration contract and externalization marker
 
 ```java
 // orders/OrderAcceptedV1.java
@@ -75,18 +75,18 @@ public record OrderAcceptedV1(
 ) {}
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `eventId` nhận diện **một sự kiện cụ thể**, phục vụ correlation và retry/replay.
-- `orderId` nhận diện đơn hàng.
-- `occurredAt` biểu thị lúc business fact xảy ra, không tự cập nhật khi producer gửi lại.
-- `@Externalized` đánh dấu event cho cơ chế externalization khi được cấu hình đúng.
+- `eventId` identifies **one specific event**, supporting correlation and retries/replays.
+- `orderId` identifies the order.
+- `occurredAt` denotes when the business fact occurred, never overwritten when the producer resends.
+- `@Externalized` marks the event for externalization when properly configured.
 
-Chuỗi `orders.accepted.v1` là đích dự kiến trong ví dụ. **Không suy rằng annotation tự tạo Kafka topic, serializer, message key hoặc broker connection**; cần module adapter và cấu hình phù hợp với phiên bản Spring Modulith.
+The string `orders.accepted.v1` is the example's intended target. **Do not assume the annotation creates Kafka topics, serializers, message keys, or broker connections automatically**; matching adapter modules and configuration for your Spring Modulith version are required.
 
-Chúng ta sẽ kiểm **contract Java** trước rồi kiểm **message thực tế**. Một thay đổi serializer có thể tạo wire representation khác Java record nên hai test không trùng trách nhiệm.
+We test the **Java contract** first and the **real wire message** afterwards. A serializer change can alter the wire representation relative to the Java record, so the two tests do not duplicate responsibility.
 
-## 4. Service producer: chỉ publish khi chuyển trạng thái hợp lệ
+## 4. Producer service: publish only on valid state transitions
 
 ```java
 // orders/internal/OrderAcceptanceService.java
@@ -133,18 +133,18 @@ class OrderAcceptanceService {
 }
 ```
 
-Điều cần chú ý khi thiết kế test:
+Key design points for testing:
 
-1. **Điều kiện nghiệp vụ**: `UPDATE ... WHERE status='DRAFT'` chỉ thành công khi đơn ở trạng thái hợp lệ.
-2. **Không có event khi update thất bại**: nhánh throw xảy ra **trước `publishEvent`**.
-3. **Giao dịch**: `@Transactional` bao gồm cập nhật database và việc phát Spring event; cách registry/externalizer xử lý sau commit phải được test riêng.
-4. **Không gọi Kafka trực tiếp**: service không import `KafkaTemplate` hoặc biết topic/serializer.
+1. **Business precondition**: `UPDATE ... WHERE status='DRAFT'` succeeds only when the order is in a valid state.
+2. **No event on update failure**: the throw branch happens **before `publishEvent`**.
+3. **Transaction**: `@Transactional` covers the database update and Spring event emission; how registry/externalizer behaves after commit must be tested separately.
+4. **No direct Kafka calls**: the service neither imports `KafkaTemplate` nor knows topics/serializers.
 
-Code cố tình ngắn để tập trung vào producer. Production cần command idempotency, authentication, business state machine và policy cho trường hợp đồng thời. `UUID.randomUUID()` chỉ tạo một event mới cho **lần chuyển trạng thái thành công**, không phải phương pháp tạo lại event ID khi resubmit một publication đã tồn tại.
+This code is deliberately concise to focus on the producer. Production needs command idempotency, authentication, a business state machine, and concurrency policies. `UUID.randomUUID()` creates a new event only for **a successful state transition**, not as a way to regenerate event IDs when resubmitting an existing publication.
 
-## 5. Test module: phát đúng một application event
+## 5. Module test: emitting exactly one application event
 
-Spring Modulith Test cung cấp `@ApplicationModuleTest` và `PublishedEvents`. Đặt test cùng package `orders.internal` để inject service package-private:
+Spring Modulith Test offers `@ApplicationModuleTest` and `PublishedEvents`. Place the test in `orders.internal` to inject the package-private service:
 
 ```java
 // orders/internal/OrderProducerModuleTests.java
@@ -199,13 +199,13 @@ class OrderProducerModuleTests {
 }
 ```
 
-Test cần database test được khởi tạo schema và `JdbcTemplate`/transaction manager trong phạm vi module. Dùng UUID mới cho mỗi case giảm tranh chấp fixture; dự án thật vẫn cần lifecycle/cleanup có kiểm soát.
+The test needs an initialized test database schema and `JdbcTemplate`/transaction manager within module scope. Generating a fresh UUID per case reduces fixture contention; real projects still need controlled lifecycle/cleanup.
 
-**Kết luận của test này**: service phát đúng một **Spring application event** trên nhánh chấp nhận đơn; nhánh chuyển trạng thái không hợp lệ không phát event. `PublishedEvents` **không chứng minh** Kafka nhận được message hay adapter đã hoàn tất publication. Đó là lý do phải có các test phía sau.
+**What this test concludes**: the service publishes exactly one **Spring application event** on the accept branch; invalid state transitions emit no event. `PublishedEvents` **does not prove** Kafka received the message or the adapter completed publication. That is why subsequent tests are necessary.
 
-## 6. Test về nội dung: không chỉ đếm số event
+## 6. Content tests: do more than count events
 
-Chỉ assert `hasSize(1)` có thể bỏ qua lỗi phát sai `orderId` hoặc tạo event không khớp business state. Hãy thêm assertion lọc theo dữ liệu:
+Asserting only `hasSize(1)` can miss emitting the wrong `orderId` or creating an event mismatched with business state. Add data-filtering assertions:
 
 ```java
 assertThat(
@@ -214,45 +214,45 @@ assertThat(
 ).hasSize(1);
 ```
 
-Kết hợp với `produced.eventId()`, `occurredAt()` và trạng thái database đã đọc lại, test buộc nguồn event phải tương ứng với đơn đã chấp nhận. Trong một workflow phức tạp, cũng nên kiểm không phát event khi:
+Combined with `produced.eventId()`, `occurredAt()`, and re-read database state, the test binds the event source to the accepted order. In complex workflows, also test that no event is emitted when:
 
-- Đơn đã ở `ACCEPTED` và gọi lại cùng command không tạo chuyển trạng thái mới.
-- Đơn ở `CANCELLED` hoặc không tồn tại.
-- Transaction nghiệp vụ thất bại do constraint hoặc exception.
+- The order is already `ACCEPTED` and repeating the same command causes no new transition.
+- The order is `CANCELLED` or missing.
+- The business transaction fails due to constraints or exceptions.
 
-Ở những nhánh mà service phải idempotent, quyết định trả về event cũ, không phát lại hay phát một event khác là **quy tắc sản phẩm**, cần viết rõ trước khi đặt assertion.
+On branches where the service must be idempotent, deciding whether to return the prior event, skip republishing, or emit another event is a **product rule** to specify clearly before writing assertions.
 
-## 7. Đừng dùng `PublishedEvents` để kết luận “sau commit”
+## 7. Do not use `PublishedEvents` to conclude "after commit"
 
-Một event có thể đã được Spring publish **trước khi transaction kết thúc**. Ví dụ:
+An event may already be Spring-published **before the transaction ends**. For example:
 
 ```text
 BEGIN transaction
   UPDATE order -> ACCEPTED
   publishEvent(OrderAcceptedV1)
-  PublishedEvents đã có thể quan sát event
+  PublishedEvents can already observe the event
   ROLLBACK
 ```
 
-Do đó, `PublishedEvents` thấy một event không chứng minh đã có commit hoặc externalization thành công. Một listener Spring thông thường có thể xử lý event ngay, trong khi listener transaction-bound có thể chờ tới phase phù hợp.
+Therefore, `PublishedEvents` seeing an event proves neither a commit nor successful externalization. A plain Spring listener may handle the event immediately, while a transaction-bound listener waits for the right phase.
 
-Đặc biệt, **`@Transactional` trên test** thường tạo test-managed transaction và **rollback mặc định**. Khi service với propagation mặc định tham gia transaction test này, lời gọi `service.accept(...)` trả về **không phải** thời điểm transaction ngoài đã commit. Đây là nguyên nhân thường gặp của test “không thấy message Kafka” dù code ứng dụng chạy đúng.
+Specifically, **`@Transactional` on a test** normally creates a test-managed transaction that **rolls back by default**. When a service with default propagation joins that test transaction, `service.accept(...)` returning is **not** when the outer transaction commits. This is a common reason tests complain "no Kafka message arrived" even though production code works fine.
 
-Quy tắc chọn thiết kế:
+Design rule:
 
-- Test `PublishedEvents` để kiểm **producer logic**.
-- Test kết thúc transaction thật để kiểm **commit/rollback**.
-- Test broker thật để kiểm **externalization outcome**.
+- Test `PublishedEvents` to verify **producer logic**.
+- Test real transaction completion to verify **commit/rollback**.
+- Test a real broker to verify **externalization outcomes**.
 
-Không gộp ba loại bằng chứng vào một assertion.
+Never collapse all three types of evidence into one assertion.
 
-## 8. Test transaction: phân biệt commit và rollback
+## 8. Transaction tests: separating commit and rollback
 
-Nếu muốn quan sát chính xác hai thời điểm, Spring Test có `TestTransaction`:
+To observe both points accurately, Spring Test provides `TestTransaction`:
 
 ```java
-// Trong @SpringBootTest + @Transactional test với
-// database, broker và externalization adapter thật:
+// Inside a @SpringBootTest + @Transactional test with
+// a real database, broker, and externalization adapter:
 UUID orderId = UUID.randomUUID();
 jdbc.update(
         "INSERT INTO orders(id, status) VALUES (?, 'DRAFT')",
@@ -260,19 +260,19 @@ jdbc.update(
 
 OrderAcceptedV1 event = service.accept(orderId);
 
-// Transaction test vẫn đang mở:
-// theo hợp đồng after-commit, chưa được có message thành công.
+// Test transaction is still open:
+// under the after-commit contract, no success message may exist yet.
 assertBrokerDoesNotContainYet(event.eventId());
 
 TestTransaction.flagForCommit();
-TestTransaction.end(); // COMMIT transaction test thật
+TestTransaction.end(); // Truly COMMITs the test transaction
 
 assertBrokerEventuallyContains(event.eventId());
 ```
 
-Hai method `assertBrokerDoesNotContainYet` và `assertBrokerEventuallyContains` ở đây là **test helpers mô tả cách quan sát broker**, không phải API Spring Modulith. Cần triển khai chúng bằng Kafka/AMQP consumer test cô lập, có deadline hữu hạn như phần 10. Đoạn này là **mẫu thân test**, không phải Java class độc lập.
+`assertBrokerDoesNotContainYet` and `assertBrokerEventuallyContains` here are **test helpers describing broker observation**, not Spring Modulith APIs. Implement them using an isolated Kafka/AMQP test consumer with finite deadlines as in section 10. This snippet is a **test body template**, not a standalone Java class.
 
-Nhánh rollback tương ứng:
+Corresponding rollback branch:
 
 ```java
 UUID otherOrderId = UUID.randomUUID();
@@ -288,22 +288,22 @@ assertBrokerDoesNotContainAfterObservationWindow(
         rolledBack.eventId());
 ```
 
-Với rollback, cần đọc lại database **bằng transaction/connection mới** để chắc chắn trạng thái `ACCEPTED` không được commit. Khi không dùng test-managed transaction, có thể tạo một orchestration service mở transaction rồi cố tình ném exception sau `accept(...)`.
+For rollbacks, re-read the database **via a new transaction/connection** to ensure `ACCEPTED` did not commit. Without test-managed transactions, create an orchestration service that opens a transaction and intentionally throws an exception after `accept(...)`.
 
-**Giới hạn của negative test:** không thấy message trong khoảng thời gian hữu hạn chưa chứng minh tuyệt đối không bao giờ có message trong tương lai. Kết hợp quan sát broker, transaction phase/configuration và publication persistence theo kiến trúc thực tế.
+**Limitation of negative tests:** seeing no message within a finite window does not prove with absolute certainty that a message will never arrive later. Combine broker observation with transaction phase/configuration and publication persistence verification per your actual architecture.
 
-## 9. Bộ kiểm thử broker cần điều kiện đầu vào rõ ràng
+## 9. Broker tests require explicit preconditions
 
-Để test **producer externalization** thay vì mock một method gửi, hãy chạy:
+To test **producer externalization** instead of mocking a send method, run:
 
-1. Spring Boot context với **Spring Modulith externalization adapter thật** cho transport đã chọn.
-2. Test database và transaction manager phù hợp, schema `orders` đã được tạo.
-3. Kafka/RabbitMQ broker test, destination được provision.
-4. Serializer/message converter thực tế (ví dụ JSON nếu hợp đồng yêu cầu JSON).
-5. Consumer test đọc từ offset/queue riêng, với timeout và lọc theo `eventId`.
-6. External event selection/route được cấu hình giống chính sách production.
+1. A Spring Boot context with the **real Spring Modulith externalization adapter** for your chosen transport.
+2. A test database and matching transaction manager with the `orders` schema created.
+3. A Kafka/RabbitMQ test broker with provisioned destinations.
+4. Real serializers/message converters (e.g., JSON if the contract requires JSON).
+5. A test consumer reading from an isolated offset/queue with timeouts and `eventId` filtering.
+6. External event selection/routing configured like production policy.
 
-Nếu dùng Testcontainers Kafka, điều kiện đầu vào có thể được nối qua:
+With Testcontainers Kafka, preconditions can be wired via:
 
 ```java
 @Testcontainers
@@ -325,17 +325,17 @@ class OrderExternalizationKafkaIT {
 }
 ```
 
-Imports tương ứng thuộc **JUnit 5/Testcontainers**, `org.testcontainers.kafka.ConfluentKafkaContainer`, `org.testcontainers.utility.DockerImageName`, Spring Boot Test và Spring Test. Container/version ở đây là **ví dụ kỹ thuật**, không phải yêu cầu cố định; xác nhận tương thích dependency hiện tại.
+The corresponding imports belong to **JUnit 5/Testcontainers**, `org.testcontainers.kafka.ConfluentKafkaContainer`, `org.testcontainers.utility.DockerImageName`, Spring Boot Test, and Spring Test. The container/version here is a **technical example**, not a rigid requirement; confirm compatibility with current dependencies.
 
-Snippet chỉ tạo broker và cấu hình bootstrap servers. Nó **chưa chạy được như một test hoàn chỉnh** nếu chưa có adapter Spring Modulith, JSON serializer, topic `orders.accepted.v1`, database/schema và assertion. Phần tiếp theo minh họa assertion chính.
+This snippet only starts the broker and configures bootstrap servers. It **cannot run as a complete test yet** without the Spring Modulith adapter, JSON serializer, `orders.accepted.v1` topic, database/schema, and assertions. The next section illustrates the main assertions.
 
-## 10. Test message thật trên Kafka: lọc bằng `eventId`
+## 10. Testing real messages on Kafka: filtering by `eventId`
 
-Ví dụ test tiêu thụ **raw JSON string** từ topic đã provision:
+Example test consuming a **raw JSON string** from the provisioned topic:
 
 ```java
-// Thân method @Test trong OrderExternalizationKafkaIT.
-// Giả sử @Autowired:
+// @Test method body inside OrderExternalizationKafkaIT.
+// Assumes @Autowired:
 //   OrderAcceptanceService service;
 //   JdbcTemplate jdbc;
 //   ObjectMapper objectMapper;
@@ -391,21 +391,21 @@ try (var consumer =
 assertThat(found).isTrue();
 ```
 
-Các imports bổ sung: `java.util.Map`, `java.util.List`, `java.util.UUID`, `java.time.Duration`, `org.apache.kafka.clients.consumer.ConsumerConfig`, `KafkaConsumer`, `ConsumerRecord`, `org.apache.kafka.common.serialization.StringDeserializer`, `com.fasterxml.jackson.databind.JsonNode` và AssertJ. Trong project thực, có thể tách vòng poll thành helper dùng chung và trả về `ConsumerRecord` để assert thêm key/headers.
+Additional imports: `java.util.Map`, `java.util.List`, `java.util.UUID`, `java.time.Duration`, `org.apache.kafka.clients.consumer.ConsumerConfig`, `KafkaConsumer`, `ConsumerRecord`, `org.apache.kafka.common.serialization.StringDeserializer`, `com.fasterxml.jackson.databind.JsonNode`, and AssertJ. In real projects, extract the polling loop into a shared helper returning `ConsumerRecord` to assert keys/headers as well.
 
-**Giả định quan trọng của code:** adapter Kafka đang serialize payload ra **JSON text UTF-8**. Nếu dùng Avro/Protobuf/CloudEvents wrapper hoặc converter khác, phải đọc đúng wire representation thay vì ép `StringDeserializer`/`readTree(record.value())`.
+**Important code assumption:** the Kafka adapter serializes payloads as **UTF-8 JSON text**. If using Avro/Protobuf/CloudEvents wrappers or other converters, parse the actual wire representation instead of forcing `StringDeserializer`/`readTree(record.value())`.
 
-**Vì sao dùng `eventId` để lọc?** Test topic có thể có message cũ hoặc message từ test khác. Chỉ đọc “record đầu tiên” dễ gây false positive. Với consumer group mới và `auto.offset.reset=earliest`, có thể đọc lịch sử; event ID duy nhất giúp xác định đúng message của case hiện tại.
+**Why filter by `eventId`?** Test topics can hold stale messages or messages from other tests. Reading only "the first record" easily causes false positives. With a fresh consumer group and `auto.offset.reset=earliest`, historical records may be read; a unique event ID pinpoints the exact message for the current case.
 
-### Đừng bỏ qua provisioning và ACK semantics
+### Do not overlook provisioning and ACK semantics
 
-Kafka topic cần được tạo rõ (ví dụ bằng `NewTopic` bean/Spring Kafka Admin hoặc test setup). Bài test này xác nhận message **đã tới broker và consumer test đọc được**, không xác nhận consumer nghiệp vụ đã xử lý, và **không tự chứng minh exactly-once**.
+The Kafka topic must be explicitly created (e.g., via a `NewTopic` bean/Spring Kafka Admin or test setup). This test confirms the message **reached the broker and the test consumer read it**; it does not confirm business consumer processing and **does not prove exactly-once**.
 
-Nếu adapter phát message bất đồng bộ, producer method trả về trước khi consumer đọc là bình thường; dùng poll có timeout, không dùng `Thread.sleep(10)` rồi assert topic rỗng.
+If the adapter emits asynchronously, it is normal for the producer method to return before the consumer reads; use bounded polling rather than `Thread.sleep(10)` followed by asserting an empty topic.
 
-## 11. Kiểm tra payload *được phép*, không chỉ `eventId`
+## 11. Verifying *allowed* payloads, not just `eventId`
 
-Một producer test tốt cần đóng băng **hợp đồng wire**:
+A strong producer test freezes the **wire contract**:
 
 ```json
 {
@@ -415,7 +415,7 @@ Một producer test tốt cần đóng băng **hợp đồng wire**:
 }
 ```
 
-Với JSON contract không có envelope, trong nhánh `found` của phần 10 có thể thêm:
+For an envelope-free JSON contract, inside the `found` branch of section 10 add:
 
 ```java
 Set<String> fields = new HashSet<>();
@@ -430,39 +430,39 @@ assertThat(json.toString())
                         "paymentToken");
 ```
 
-`HashSet`/`Set` cần import `java.util`. **Exact field allowlist** mạnh hơn chỉ blacklist một tên trường: khi developer thêm trường mới ngoài ý muốn, test fail và buộc review contract.
+`HashSet`/`Set` require importing `java.util`. An **exact field allowlist** is stronger than blacklisting one field name: when a developer accidentally adds a new field, the test fails and forces a contract review.
 
-Để tránh false confidence, kiểm thêm **message key và headers** ở broker, không chỉ JSON body. Ví dụ Kafka serializer có thể thêm type metadata/header; các trường đó cũng nằm trong dữ liệu consumer/broker nhìn thấy.
+To avoid false confidence, also inspect **message keys and headers** on the broker, not just the JSON body. For example, Kafka serializers may attach type metadata/headers; those also belong to the data visible to consumers and brokers.
 
-### Tách schema compatibility và data exposure
+### Separate schema compatibility from data exposure
 
-Một field mới có thể backward-compatible về JSON nhưng vẫn không được phép công bố vì nhạy cảm. Chạy **schema/contract test** và **data-minimization review** như hai loại kiểm tra, không dùng “schema valid” làm bằng chứng bảo mật.
+A new field may be JSON backward-compatible yet forbidden from publication due to sensitivity. Run **schema/contract tests** and **data-minimization reviews** as distinct checks rather than treating "schema valid" as security proof.
 
-## 12. Topic, routing key và message key phải được assert theo policy
+## 12. Topics, routing keys, and message keys must be asserted per policy
 
-Với external event, cần biết:
+For external events, know:
 
-| Thuộc tính | Ví dụ cần kiểm | Không được mặc định |
+| Attribute | Example to assert | Must NOT assume |
 | --- | --- | --- |
-| Destination | Kafka topic `orders.accepted.v1` | `@Externalized` tự provision topic |
-| Key | `orderId` nếu dùng ordering theo aggregate | `@Externalized("...")` tự dùng orderId làm key |
-| Value | JSON `OrderAcceptedV1` đúng contract | Java record bằng wire payload |
-| Headers | `eventType`/`schemaVersion` theo cấu hình | Không có type metadata hoặc PII |
-| Số bản ghi | Một publication bình thường trong happy path | Không bao giờ có duplicate khi recovery |
+| Destination | Kafka topic `orders.accepted.v1` | `@Externalized` provisions the topic |
+| Key | `orderId` if using per-aggregate ordering | `@Externalized("...")` uses `orderId` as key automatically |
+| Value | Contract-compliant JSON `OrderAcceptedV1` | Java record equals wire payload |
+| Headers | `eventType`/`schemaVersion` per configuration | No type metadata or PII |
+| Record count | One publication normally on happy path | Zero duplicates during recovery |
 
-Nếu cấu hình yêu cầu Kafka key bằng `orderId`, assert trên `ConsumerRecord`:
+If configuration requires the Kafka key to equal `orderId`, assert on `ConsumerRecord`:
 
 ```java
 assertThat(record.key()).isEqualTo(orderId.toString());
 ```
 
-**Chỉ đặt assertion này khi đã thật sự cấu hình mapping Kafka key** trong adapter/version đang dùng. Mặc định có thể là `null` hoặc một key khác. Test có nhiệm vụ kiểm một **chính sách đã thiết kế**, không bịa chính sách từ tên annotation.
+**Add this assertion only when Kafka key mapping is actually configured** in the adapter/version in use. By default it may be `null` or a different key. Tests verify a **designed policy**, rather than inventing a policy from annotation names.
 
-Với AMQP, thay bằng assertion về exchange/routing key/queue, message properties và body thực; không dùng thuật ngữ Kafka key như thể mọi broker đều giống Kafka.
+With AMQP, substitute assertions on exchanges/routing keys/queues, message properties, and actual bodies; do not use Kafka key terminology as if every broker worked like Kafka.
 
-## 13. Negative test: event nội bộ không được externalize
+## 13. Negative tests: internal events must never be externalized
 
-Một producer có thể phát nhiều Spring events, nhưng chỉ một số loại được phép ra khỏi JVM. Ví dụ:
+A producer may emit many Spring events, yet only a subset may leave the JVM. For example:
 
 ```java
 // orders/internal/OrderRiskReviewed.java
@@ -476,38 +476,38 @@ record OrderRiskReviewed(
 ) {}
 ```
 
-Sự kiện nội bộ này **không mang `@Externalized`**. Nếu chính sách trong dự án chỉ chọn những type có marker, nó không được gửi ra Kafka. Tuy nhiên, một **programmatic selector** chọn mọi event trong package có thể làm thay đổi hành vi; vì thế test chỉ kiểm annotation chưa đủ.
+This internal event **carries no `@Externalized`**. If project policy selects only annotated types, it must not go to Kafka. However, a **programmatic selector** picking every event in a package can alter behavior; therefore checking annotations alone is insufficient.
 
-Một negative integration test có thể tạo event nội bộ **trong một transaction thật**:
+A negative integration test can emit the internal event **inside a real transaction**:
 
 ```java
-// Mẫu thân integration test.
+// Integration test body template.
 UUID orderId = UUID.randomUUID();
 transactionTemplate.executeWithoutResult(tx ->
         applicationEventPublisher.publishEvent(
                 new OrderRiskReviewed(
                         orderId, "INTERNAL-RISK-SENTINEL")));
 
-// Quan sát các outbound destinations được cấu hình.
-// Không được có message chứa type hoặc sentinel nội bộ.
+// Observe configured outbound destinations.
+// No message may carry internal types or sentinels.
 assertNoExternalMessageForInternalRiskEvent(
         orderId, "INTERNAL-RISK-SENTINEL");
 ```
 
-`transactionTemplate` và `applicationEventPublisher` là bean Spring được inject vào test; `assertNoExternalMessageForInternalRiskEvent` là **helper do test tự viết**. Nó phải quan sát **đích outbound thực tế**, không chỉ một topic tình cờ đang rỗng.
+`transactionTemplate` and `applicationEventPublisher` are Spring beans injected into the test; `assertNoExternalMessageForInternalRiskEvent` is a **test-written helper**. It must observe **actual outbound destinations**, not merely an unrelated empty topic.
 
-Để tránh false negative:
+To avoid false negatives:
 
-- Đảm bảo adapter externalization đang bật, có **positive control**: `OrderAcceptedV1` thực sự tới broker.
-- Quan sát tất cả destination mà selector có thể định tuyến nội dung nội bộ, không chỉ `orders.accepted.v1`.
-- Dùng broker/test consumer cô lập, deadline hữu hạn và cùng transaction semantics như production.
-- Cần kiểm payload **và headers**, vì sentinel có thể bị leak ở metadata dù body sạch.
+- Ensure the externalization adapter is enabled with a **positive control**: `OrderAcceptedV1` genuinely reaches the broker.
+- Observe all destinations where the selector could route internal content, not just `orders.accepted.v1`.
+- Use an isolated test broker/consumer, finite deadline, and production-matching transaction semantics.
+- Inspect payloads **and headers**, since sentinels can leak in metadata despite a clean body.
 
-**Mục tiêu:** chứng minh producer công bố **đúng tập loại event**, không chỉ công bố đúng một event happy path.
+**Goal:** prove the producer publishes **the exact set of event types**, not just one happy-path event.
 
-## 14. Rollback test phải kiểm cả database và broker
+## 14. Rollback tests must check both database and broker
 
-Một test rollback có ý nghĩa phải đặt publisher trong transaction cuối cùng bị rollback:
+A meaningful rollback test runs the publisher inside a transaction that ultimately rolls back:
 
 ```text
 BEGIN test-managed transaction
@@ -519,65 +519,65 @@ BEGIN test-managed transaction
     TestTransaction.end()
 ROLLBACK
 
-Assert từ transaction/connection mới:
-    Order không có trạng thái ACCEPTED đã commit.
-    Broker không nhận OrderAcceptedV1(E) thành công.
+Assert from a fresh transaction/connection:
+    Order does NOT have committed ACCEPTED status.
+    Broker did NOT receive successful OrderAcceptedV1(E).
 ```
 
-Nếu chỉ assert `events.ofType(OrderAcceptedV1.class).isNotEmpty()`, kết quả có thể đúng **dù transaction cuối cùng rollback**. Ngược lại, nếu test quên commit và mong Kafka nhận message từ listener after-commit, test có thể thất bại **vì chính transaction test không commit**.
+If you assert only `events.ofType(OrderAcceptedV1.class).isNotEmpty()`, it can pass **even when the transaction ultimately rolls back**. Conversely, if a test forgets to commit while expecting Kafka to receive messages from an after-commit listener, the test fails **because the test transaction itself never committed**.
 
-Chọn một trong hai cách rõ ràng:
+Pick one of two clear approaches:
 
-1. **Happy-path integration test không annotate `@Transactional` trên test**: service mở và kết thúc transaction của chính nó. Sau khi method trả về, có thể chờ broker.
-2. **Boundary test annotate `@Transactional`, dùng `TestTransaction`**: kiểm trước commit, chủ động commit hoặc rollback, rồi kiểm hậu quả.
+1. **Happy-path integration tests without `@Transactional` on the test**: the service opens and closes its own transaction. Once the method returns, await the broker.
+2. **Boundary tests annotated `@Transactional`, using `TestTransaction`**: assert before commit, explicitly commit or roll back, then verify consequences.
 
-Nếu sự kiện thuộc một orchestration transaction lớn hơn, hãy test thêm tình huống service `accept(...)` đã trả về nhưng transaction ngoài bị đánh dấu rollback-only. **Method con return thành công không có nghĩa business state cuối cùng đã commit.**
+If the event belongs to a larger orchestration transaction, also test the case where `accept(...)` returns yet the outer transaction is marked rollback-only. **An inner method returning normally does not mean final business state committed.**
 
-## 15. Failure test: database đã commit nhưng broker tạm lỗi
+## 15. Failure tests: database commits yet broker temporarily fails
 
-Đây là một ca quan trọng nếu producer cam kết **không mất publication khi broker ngừng hoạt động**:
+This is critical if the producer promises **zero lost publications during broker outages**:
 
-| Bước | Hành động | Assertion phía producer |
+| Step | Action | Producer-side assertion |
 | --- | --- | --- |
-| 1 | Chạy database và persistent publication storage như production | Store/migration hoạt động |
-| 2 | Ngắt broker test trước khi gọi service | Adapter không thể hoàn tất send |
-| 3 | Gọi `service.accept(orderId)` và commit transaction | Order `ACCEPTED` đã commit |
-| 4 | Đọc publication qua API/storage đúng phiên bản | Publication tới external target **chưa hoàn tất**, có thể phục hồi theo cam kết |
-| 5 | Khôi phục broker và kích hoạt recovery được cấu hình | Broker cuối cùng nhận **cùng `eventId`** |
-| 6 | Kiểm trạng thái publication | Hoàn tất theo semantics adapter, không tạo business event mới |
+| 1 | Run database and persistent publication storage like production | Store/migrations working |
+| 2 | Stop test broker before calling service | Adapter cannot complete send |
+| 3 | Call `service.accept(orderId)` and commit transaction | Order `ACCEPTED` committed |
+| 4 | Read publication via version-appropriate API/storage | Publication to external target **incomplete**, recoverable per promise |
+| 5 | Restore broker and trigger configured recovery | Broker eventually receives **the same `eventId`** |
+| 6 | Check publication status | Complete per adapter semantics, no new business event created |
 
-**Không được mặc định** một ứng dụng có `@Externalized` sẽ tự có **persistent registry, startup resubmission hoặc scheduled retry**. Cần xác minh module lưu trữ và cơ chế recovery trong phiên bản thực tế. Test chỉ “broker down rồi vài giây sau broker up” nhưng không kích hoạt resubmission **không đủ** để đánh giá durability.
+**Never assume** an app with `@Externalized` automatically has a **persistent registry, startup resubmission, or scheduled retries**. Verify the persistence module and recovery mechanism in the real version. A test that simply takes the broker down and back up a few seconds later without triggering resubmission is **insufficient** to assess durability.
 
-Đặt assertion đúng: publication **incomplete** không chắc broker chưa từng nhận message; broker có thể nhận rồi nhưng producer mất acknowledgement trước khi cập nhật completion. Khi resubmit, **duplicate delivery là khả năng hợp lệ**. Producer test chỉ cần đảm bảo identity và semantics theo chính sách; bài kiểm thử consumer idempotency thuộc ứng dụng nhận.
+Set assertions accurately: an **incomplete** publication does not guarantee the broker never received the message; the broker may have received it while the producer lost the acknowledgement before updating completion. On resubmission, **duplicate delivery is a valid possibility**. Producer tests only need to guarantee identity and policy semantics; consumer idempotency tests belong to the receiving app.
 
-## 16. Hai anti-pattern trong producer test
+## 16. Two anti-patterns in producer tests
 
-### Mock adapter rồi kết luận broker đã nhận
+### Mocking the adapter and concluding the broker received it
 
 ```java
 verify(kafkaTemplate).send(any());
 ```
 
-Assertion này chỉ chứng minh code đã gọi một phương thức trên mock. Nó không kiểm Kafka connection, destination, serialization, publisher acknowledgements hoặc transaction phase. Nó có thể phù hợp cho **unit test adapter tự viết**, nhưng không nên được đặt tên `KafkaExternalizationIT` hay dùng thay broker integration test.
+This assertion proves only that code invoked a method on a mock. It tests neither Kafka connectivity, destinations, serialization, publisher acknowledgements, nor transaction phases. It may suit a **custom-written adapter unit test**, yet must never be named `KafkaExternalizationIT` or replace broker integration tests.
 
-### Chỉ kiểm happy path mà không có negative control
+### Testing only the happy path with no negative controls
 
-Một test đọc được `OrderAcceptedV1` đúng topic nhưng không kiểm:
+A test reading `OrderAcceptedV1` from the right topic without checking:
 
-- `OrderRiskReviewed` có bị externalize nhầm?
-- Rollback có gửi “order accepted” sai?
-- Header có thêm dữ liệu riêng tư?
-- Event có sai `orderId` nhưng đúng type?
+- Was `OrderRiskReviewed` accidentally externalized?
+- Does rollback emit a false "order accepted"?
+- Do headers add private data?
+- Does the event carry the wrong `orderId` despite the right type?
 
-thì chỉ chứng minh **một phần** pipeline. Các test âm giúp phát hiện hồi quy của selection policy, transaction và contract.
+proves only **part** of the pipeline. Negative tests catch regressions in selection policies, transactions, and contracts.
 
-### Một lỗi cấu hình kiểm thử tinh vi
+### A subtle test configuration bug
 
-Nếu integration test chạy với profile khác production làm **externalization adapter bị disable**, test module `PublishedEvents` vẫn có thể PASS. Cần chắc chắn test nhận được message thật bằng **positive control trên broker**; không lấy “không có message nhạy cảm” làm bằng chứng nếu toàn bộ adapter đã ngừng hoạt động.
+If integration tests run under a profile differing from production that **disables the externalization adapter**, `PublishedEvents` module tests can still pass. Ensure tests receive real messages via a **broker positive control**; never cite "no sensitive messages seen" as evidence when the entire adapter was disabled.
 
-## 17. Kiểm chứng module boundary độc lập với delivery
+## 17. Verifying module boundaries independently of delivery
 
-Trong thiết kế này, `orders` chỉ phụ thuộc `ApplicationEventPublisher` và JDBC. Nó **không import** `KafkaTemplate`, `integration.internal.KafkaOrderProducer` hoặc handler của module downstream. Để bảo vệ điều đó, thêm test:
+In this design, `orders` depends solely on `ApplicationEventPublisher` and JDBC. It **does not import** `KafkaTemplate`, `integration.internal.KafkaOrderProducer`, or downstream module handlers. To protect that, add:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -595,34 +595,34 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm các quy tắc kiến trúc Spring Modulith được áp dụng, như không có dependency cycle, không truy cập nội bộ module khác sai quy tắc và tuân thủ `allowedDependencies` nếu đã khai báo.
+`verify()` enforces applicable Spring Modulith architectural rules, such as no dependency cycles, no illegal access to other modules' internals, and compliance with `allowedDependencies` if declared.
 
-**Nó không kiểm** Kafka route, wire payload, transaction commit hoặc retry. Tương tự, broker test PASS không chứng minh không có import trái ranh giới trong một module khác. Vì vậy hãy giữ **architecture test và externalization integration test** thành hai quality gates riêng.
+**It does not check** Kafka routes, wire payloads, transaction commits, or retries. Likewise, passing broker tests do not prove another module isn't illegally importing internals. Therefore keep **architecture tests and externalization integration tests** as two separate quality gates.
 
-## 18. Ma trận test tối thiểu nên có cho producer
+## 18. Minimum test matrix a producer should have
 
-| Test | Lớp | Bằng chứng mong muốn |
+| Test | Layer | Expected evidence |
 | --- | --- | --- |
-| Accept `DRAFT` | `@ApplicationModuleTest` | Đúng một `OrderAcceptedV1`, ID và order state đúng |
-| Reject invalid transition | `@ApplicationModuleTest` | Không phát event |
-| Commit transaction | Broker integration | Event xuất hiện đúng topic với payload hợp đồng |
-| Rollback transaction | DB + broker integration | Không có event “ACCEPTED” cho trạng thái chưa commit |
-| Internal event | Broker negative test | Không externalize `OrderRiskReviewed` |
-| Wire allowlist | Serializer/broker contract | Chỉ field được duyệt; headers/key đúng policy |
-| Broker outage | Registry + broker integration, nếu cam kết durability | Publication còn phục hồi được, resubmit đúng `eventId` |
-| Module dependency | `ApplicationModules.verify()` | Không cycle/sai internal API/allowed dependencies |
+| Accept `DRAFT` | `@ApplicationModuleTest` | Exactly one `OrderAcceptedV1`, right IDs and order state |
+| Reject invalid transition | `@ApplicationModuleTest` | No event emitted |
+| Commit transaction | Broker integration | Event appears on right topic with contract payload |
+| Rollback transaction | DB + broker integration | No "ACCEPTED" event for uncommitted state |
+| Internal event | Broker negative test | `OrderRiskReviewed` is not externalized |
+| Wire allowlist | Serializer/broker contract | Only approved fields; headers/key match policy |
+| Broker outage | Registry + broker integration, if durability promised | Publication recoverable, resubmits same `eventId` |
+| Module dependencies | `ApplicationModules.verify()` | No cycles/invalid internal API/allowed dependency violations |
 
-Các case trên tập trung vào **producer**: nguồn business fact, event selection, transaction boundary, transport outcome và publication intent. Các phép kiểm consumer business effect nên ở suite riêng để tránh biến một producer test thành một test end-to-end khổng lồ, khó chẩn đoán và thường xuyên flaky.
+These cases focus on the **producer**: business fact origin, event selection, transaction boundaries, transport outcomes, and publication intent. Checks for consumer business effects belong in a separate suite so producer tests do not balloon into brittle, hard-to-diagnose end-to-end monoliths.
 
-## 19. Quality gate CI và cách đặt tên test
+## 19. CI quality gates and test naming conventions
 
-Một pipeline gọn và có phân lớp:
+A clean, layered pipeline:
 
 ```text
 Pull request
   |
   v
-Unit tests: event payload/mapper và state transition
+Unit tests: event payload/mapper and state transitions
   |
   v
 ApplicationModules.verify()
@@ -631,88 +631,88 @@ ApplicationModules.verify()
 @ApplicationModuleTest + PublishedEvents
   |
   v
-Contract tests: schema và allowlist
+Contract tests: schema and allowlist
   |
   v
 Broker integration: commit / rollback / route / headers
   |
   v
-Registry outage/recovery (nếu producer có cam kết này)
+Registry outage/recovery (if producer promises this)
   |
   v
-Merge nếu tất cả required gates PASS
+Merge when all required gates PASS
 ```
 
-Với Maven, có thể tổ chức unit/module tests bằng Surefire và `*IT` integration tests bằng Failsafe; lệnh pipeline thường là:
+With Maven, you can run unit/module tests via Surefire and `*IT` integration tests via Failsafe; typical pipeline command:
 
 ```bash
 ./mvnw -B verify
 ```
 
-**Đây là một gợi ý về tổ chức test**, không khẳng định mọi project đã bật Failsafe. Phải kiểm `pom.xml`/Gradle task thực tế để chắc chắn `OrderExternalizationKafkaIT` được chạy, không bị filter hay `skipTests` bỏ qua. Nếu sử dụng Gradle, cấu hình test suite/task integration tương ứng và bắt buộc chạy trước merge/release.
+**This is a test-organization suggestion**, not a claim that every project already has Failsafe enabled. Inspect actual `pom.xml`/Gradle tasks to confirm `OrderExternalizationKafkaIT` executes rather than being filtered out or skipped by `skipTests`. With Gradle, configure the corresponding integration test suite/task and enforce it before merge/release.
 
-CI container cần broker image, database, topic provisioning, timeouts hợp lý và isolation giữa các test. Với một lỗi, log nên phân biệt **module logic**, **contract**, **transaction boundary** và **broker connectivity**, thay vì một thông báo “event test failed” chung.
+CI containers need broker images, databases, topic provisioning, reasonable timeouts, and isolation between tests. On failures, logs should distinguish **module logic**, **contracts**, **transaction boundaries**, and **broker connectivity** rather than one generic "event test failed."
 
-## 20. Checklist review một producer external event test
+## 20. Checklist for reviewing a producer external event test
 
-| Câu hỏi | Nếu chưa có bằng chứng |
+| Question | If evidence is missing |
 | --- | --- |
-| Producer chỉ phát event khi business transition thành công? | Bổ sung negative module test |
-| Event ID/order ID/timestamp giữ đúng identity? | Bổ sung content assertion |
-| `PublishedEvents` được dùng đúng phạm vi? | Không tuyên bố broker đã nhận |
-| Test có **commit thật**? | Tránh `@Transactional` rollback mặc định |
-| Có test rollback bằng transaction thực? | Kiểm DB và broker cùng lúc |
-| Adapter thật có chạy trong integration context? | Bổ sung broker positive control |
-| Đúng destination và wire payload? | Đọc raw record từ broker |
-| Headers/key đúng chính sách và không leak dữ liệu? | Test metadata thực |
-| Event nội bộ có bị externalize nhầm không? | Negative selector test |
-| Nếu broker lỗi, publication còn phục hồi được không? | Test persistent registry/recovery |
-| Kiến trúc module có vi phạm dependency rules? | Chạy `ApplicationModules.verify()` |
-| CI có chạy cả test `*IT`? | Kiểm build/test report và pipeline |
+| Does the producer emit events only when business transitions succeed? | Add negative module tests |
+| Do event ID/order ID/timestamp preserve identity? | Add content assertions |
+| Is `PublishedEvents` used within its true scope? | Do not claim broker receipt |
+| Does the test **truly commit**? | Avoid default `@Transactional` rollback |
+| Are rollbacks tested with real transactions? | Check DB and broker together |
+| Does the real adapter run in the integration context? | Add a broker positive control |
+| Are destination and wire payload accurate? | Read raw records from the broker |
+| Do headers/keys follow policy without leaking data? | Test actual metadata |
+| Could internal events be externalized by mistake? | Add negative selector tests |
+| If the broker fails, can publications recover? | Test persistent registry/recovery |
+| Do module boundaries violate dependency rules? | Run `ApplicationModules.verify()` |
+| Does CI run `*IT` tests too? | Inspect build/test reports and pipeline |
 
-**Thứ tự ưu tiên:** nếu chỉ có một giờ để thêm test cho luồng mới, hãy đảm bảo **business event đúng, one real broker happy path, rollback negative path** trước khi mở rộng test hiếm gặp. Nếu luồng có yêu cầu durability khi broker outage, recovery test là một phần của tiêu chí hoàn thành bắt buộc.
+**Priority order:** if you only have one hour to add tests for a new flow, secure **the right business event, one real broker happy path, and a rollback negative path** before adding rarer edge tests. If the flow requires durability across broker outages, recovery tests are a mandatory completion criterion.
 
-## 21. Bài tập áp dụng
+## 21. Practice exercises
 
-**Bài 1.** `@ApplicationModuleTest` có `PublishedEvents.ofType(OrderAcceptedV1.class)` chứa một phần tử, nhưng broker integration test không thấy message. Nêu hai nguyên nhân có thể.
+**Exercise 1.** An `@ApplicationModuleTest` shows `PublishedEvents.ofType(OrderAcceptedV1.class)` has one element, yet the broker integration test sees no message. Name two possible causes.
 
-**Đáp án:** Service có thể đang nằm trong một **test-managed transaction chưa commit** nên externalizer after-commit chưa chạy; hoặc **adapter/selector/connection/destination** chưa được bật/cấu hình đúng. `PublishedEvents` chỉ xác nhận in-JVM publication.
+**Answer:** The service may be running inside an **uncommitted test-managed transaction** so the after-commit externalizer never ran; or the **adapter/selector/connection/destination** is not properly enabled/configured. `PublishedEvents` confirms only in-JVM publication.
 
-**Bài 2.** Một test mock `KafkaTemplate.send(...)` được gọi đúng một lần và gắn nhãn “externalization passed”. Test này thiếu bằng chứng gì?
+**Exercise 2.** A test mocks `KafkaTemplate.send(...)` called once and labels it "externalization passed." What evidence is missing?
 
-**Đáp án:** Thiếu broker thật, serializer, route/key/headers, acknowledgement và transaction phase. Nó chỉ chứng minh interaction với mock.
+**Answer:** Missing real broker, serializer, route/key/headers, acknowledgements, and transaction phase. It proves only an interaction with a mock.
 
-**Bài 3.** Service chuyển đơn từ `DRAFT` sang `ACCEPTED`, sau đó transaction ngoài rollback. `PublishedEvents` vẫn thấy `OrderAcceptedV1`. Có mâu thuẫn không?
+**Exercise 3.** A service transitions an order from `DRAFT` to `ACCEPTED`, then the outer transaction rolls back. `PublishedEvents` still sees `OrderAcceptedV1`. Is there a contradiction?
 
-**Đáp án:** **Không.** Spring event có thể được publish trước khi transaction hoàn tất. Muốn kiểm externalization đúng, phải xác minh broker **không nhận thông báo thành công giả** và DB rollback.
+**Answer:** **No.** Spring events can be published before transaction completion. To test externalization properly, verify the broker **receives no false success notification** and the DB rolled back.
 
-**Bài 4.** Kafka consumer test đọc được một record với đúng `orderId` nhưng `eventId` khác event producer trả về. Có thể coi test PASS không?
+**Exercise 4.** A Kafka test consumer reads a record with the right `orderId`, yet a different `eventId` than the producer returned. Can the test pass?
 
-**Đáp án:** **Không.** Có thể đang đọc message từ test khác hoặc producer tạo identity mới sai; hãy lọc và đối chiếu `eventId` của chính lần phát này.
+**Answer:** **No.** It may be reading a message from another test or the producer wrongly generated a new identity; filter and assert against the exact `eventId` from this invocation.
 
-**Bài 5.** `OrderAcceptedV1` được gửi đúng topic nhưng có Kafka header `customerEmail`. Assertion JSON chỉ có ba field vẫn PASS. Chất lượng test đã đủ chưa?
+**Exercise 5.** `OrderAcceptedV1` goes to the right topic yet includes a Kafka header `customerEmail`. The JSON assertion checking three fields still passes. Is test quality sufficient?
 
-**Đáp án:** **Chưa.** Wire contract bao gồm payload **và metadata**. Cần kiểm headers/key theo allowlist và kiểm dữ liệu nhạy cảm trong broker message.
+**Answer:** **Not yet.** Wire contracts include payloads **and metadata**. Assert headers/keys against an allowlist and check broker messages for sensitive data.
 
-**Bài 6.** Broker tạm ngừng, order đã commit, nhưng sau restart event không được gửi lại. Nên kiểm gì ở producer?
+**Exercise 6.** The broker goes down temporarily, the order commits, yet after restart the event is never resent. What should be checked on the producer?
 
-**Đáp án:** Kiểm persistent Event Publication Registry có được cấu hình, publication intent có được ghi bền vững, và cơ chế **resubmission/recovery thật sự được kích hoạt** chưa. `@Externalized` riêng lẻ không chứng minh khả năng recovery.
+**Answer:** Check whether a persistent Event Publication Registry is configured, whether publication intent was durably saved, and whether **resubmission/recovery is actually triggered**. `@Externalized` alone does not prove recovery capability.
 
-**Bài 7.** Test `ApplicationModules.verify()` PASS nhưng producer gửi `OrderRiskReviewed` chứa ghi chú nội bộ. Tại sao?
+**Exercise 7.** `ApplicationModules.verify()` passes, yet the producer emits `OrderRiskReviewed` containing internal notes. Why?
 
-**Đáp án:** `verify()` bảo vệ **Java module dependency rules**, không đánh giá selection policy hoặc nội dung thông điệp broker. Phải có negative event-selection test và contract/data-exposure tests.
+**Answer:** `verify()` enforces **Java module dependency rules**, not selection policies or broker message contents. Negative event-selection tests and contract/data-exposure tests are required.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Test producer với external event** cần ba bằng chứng liên tiếp: **service phát đúng Spring event khi nghiệp vụ hợp lệ**, **event chỉ được externalize theo kết quả transaction phù hợp**, và **transport thật nhận đúng route/payload/headers**. `@ApplicationModuleTest` với `PublishedEvents` kiểm lớp đầu tiên; `TestTransaction` và database/broker tests kiểm ranh giới commit; Testcontainers hoặc broker test tương đương kiểm lớp cuối cùng.
+**Testing producers with external events** requires three consecutive pieces of evidence: **the service publishes the right Spring event when business logic is valid**, **the event is externalized only per the matching transaction outcome**, and **the real transport receives the right route/payload/headers**. `@ApplicationModuleTest` with `PublishedEvents` verifies the first layer; `TestTransaction` and database/broker tests verify commit boundaries; Testcontainers or an equivalent test broker verifies the final layer.
 
-Thêm **negative cases**—không phát khi trạng thái sai, không externalize event nội bộ và không gửi business fact đã rollback—để ngăn regression mà một happy path không thể thấy. Nếu producer có cam kết durable delivery, test cả **broker outage và publication recovery**, nhưng không biến producer test thành bài kiểm thử xử lý nghiệp vụ của consumer.
+Add **negative cases**—no event on invalid state, no externalization of internal events, and no emission of rolled-back business facts—to catch regressions a happy path never exposes. If the producer promises durable delivery, test **broker outages and publication recovery** too, without turning producer tests into consumer business-logic tests.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, chạy đồng thời `ApplicationModules.verify()` cho dependency rules và các test producer/module/broker/transaction trong **quality gate CI**. Chỉ gọi luồng externalization “đã được kiểm chứng” khi các assertion phản ánh **đúng mức bảo đảm mà hệ thống thực sự cung cấp**.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, run both `ApplicationModules.verify()` for dependency rules and producer/module/broker/transaction tests in **CI quality gates**. Call an externalization flow "verified" only when assertions reflect **the exact guarantees the system actually delivers**.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Application Events và Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Application Events and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)

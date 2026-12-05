@@ -1,24 +1,24 @@
-# Slice và CassandraPageRequest
+# Slice and CassandraPageRequest
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong **Spring Data Cassandra**, các truy vấn trả nhiều hàng thường cần chia thành những phần nhỏ để giảm áp lực lên Cassandra, bộ nhớ ứng dụng và kết nối mạng. Cặp khái niệm quan trọng ở tầng repository là **`Slice<T>`** và **`CassandraPageRequest`**. Chúng giúp biểu diễn “lấy một nhóm kết quả, rồi tiếp tục từ vị trí hiện tại” phù hợp hơn với Apache Cassandra so với kiểu phân trang truy cập ngẫu nhiên bằng `OFFSET` thường gặp trong cơ sở dữ liệu quan hệ.
+In **Spring Data Cassandra**, queries returning many rows often need to be split into smaller chunks to reduce pressure on Cassandra, application memory, and network connections. The key pair of abstractions at the repository layer is **`Slice<T>`** and **`CassandraPageRequest`**. They express "fetch one group of results, then continue from the current position", which aligns far better with Apache Cassandra than the random-access `OFFSET` pagination common in relational databases.
 
-Bài học thuộc chương **Chiếu và phân trang** của module `SPRING_DATA_CASSANDRA`. Ngoài việc đọc API, chúng ta sẽ nối kết các lớp repository, `CassandraTemplate`, truy vấn CQL, **partition key**, **clustering order**, **paging state**, consistency và kiểm soát hiệu năng trong mô hình dữ liệu phân tán.
+This lesson belongs to the **Projections and Pagination** chapter of the `SPRING_DATA_CASSANDRA` module. Beyond reading the API, we will connect repositories, `CassandraTemplate`, CQL queries, **partition keys**, **clustering order**, **paging state**, consistency, and performance control in a distributed data model.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `Slice<T>` chứa những thông tin nào và vì sao nó không cần biết tổng số hàng.
-- Phân biệt `Slice` với `Page`, `Pageable` chung và `CassandraPageRequest`.
-- Lấy trang đầu, kiểm tra `hasNext()` và truy vấn trang tiếp theo với `nextPageable()`.
-- Hiểu **paging state/cursor** đại diện vị trí tiếp tục của một truy vấn CQL, không phải số thứ tự hàng có thể nhảy tới tùy ý.
-- Viết repository query có đủ partition key và thứ tự clustering ổn định, đồng thời cân nhắc projection để giảm payload.
-- Thiết kế API cuộn vô hạn/“Xem thêm”, hạn chế việc lạm dụng `count(*)`, `OFFSET` hoặc page number.
-- Nhận diện lỗi khi dùng cursor sai truy vấn, thay đổi kích thước trang, truy vấn xuyên bucket, dữ liệu biến động hoặc có partition quá lớn.
+- Explain what `Slice<T>` holds and why it does not need to know the total row count.
+- Distinguish `Slice` from `Page`, generic `Pageable`, and `CassandraPageRequest`.
+- Fetch the first page, check `hasNext()`, and query the next page using `nextPageable()`.
+- Understand that **paging state/cursor** represents the continuation position of a CQL query, not a row index you can jump to arbitrarily.
+- Write repository queries with a complete partition key and deterministic clustering order while considering projections to shrink payloads.
+- Design infinite-scroll/"Load more" APIs while avoiding misuse of `count(*)`, `OFFSET`, or page numbers.
+- Identify bugs caused by reusing a cursor across queries, changing page sizes, querying across buckets, volatile data, or oversized partitions.
 
-## 1. Vì sao phân trang của Cassandra khác phân trang SQL thường thấy?
+## 1. Why does Cassandra pagination differ from typical SQL pagination?
 
-Một giao diện web thường biểu diễn phân trang như sau:
+A web UI often models pagination like this:
 
 ```text
 GET /items?page=1&size=20
@@ -26,85 +26,85 @@ GET /items?page=2&size=20
 GET /items?page=1000&size=20
 ```
 
-Với một hệ quản trị quan hệ, lập trình viên có thể nghĩ ngay đến `LIMIT 20 OFFSET 19980`. Cách này dựa trên ý tưởng có thể bỏ qua số lượng lớn hàng đứng trước trang cần xem. **Cassandra không cung cấp cách phân trang `OFFSET` tương đương cho các truy vấn CQL thông thường.**
+With a relational DBMS, a developer might immediately think of `LIMIT 20 OFFSET 19980`. That approach assumes you can cheaply skip a huge number of rows preceding the desired page. **Cassandra does not provide an equivalent `OFFSET` pagination mechanism for ordinary CQL queries.**
 
-Cassandra dùng một cơ chế khác: khi đọc một phần kết quả, driver có thể nhận **paging state** để tiếp tục từ vị trí đã đọc, với cùng truy vấn và các điều kiện tương ứng.
+Cassandra uses a different model: when reading a portion of results, the driver can receive a **paging state** to resume from where it stopped, using the exact same query and predicates.
 
 ```text
-Truy vấn Q + tham số P
+Query Q + params P
           |
           v
       [Slice 1]  --- paging state S1 --->
           |
       [Slice 2]  --- paging state S2 --->
           |
-      [Slice 3]  --- không còn trang tiếp
+      [Slice 3]  --- no more pages
 ```
 
-Mỗi lần đọc tiếp, client cung cấp trạng thái tiếp tục được tạo từ lần đọc trước. Đây là **forward pagination** theo dòng kết quả, không phải phép tính chỉ từ số trang.
+On each subsequent read, the client passes the continuation state produced by the previous read. This is **forward pagination** along the result stream, not arithmetic computed from a page number.
 
-### Vì sao Cassandra không khuyến khích nhảy đến trang sâu?
+### Why does Cassandra discourage jumping to deep pages?
 
-Cassandra phân phối dữ liệu theo partition key. Trong mỗi partition, các hàng được sắp theo clustering columns. Một truy vấn muốn đọc hàng ở “vị trí thứ 50.000” không thể đơn giản suy ra địa chỉ vật lý từ con số 50.000.
+Cassandra distributes data by partition key. Within each partition, rows are sorted by clustering columns. A query wanting to read the "50,000th row" cannot simply derive a physical address from the number 50,000.
 
-Ngay cả khi truy vấn nằm trong một partition, các yếu tố như tombstone, TTL, dữ liệu được ghi mới và cách Cassandra thực thi đọc khiến việc bỏ qua một số lượng lớn hàng không phải thao tác miễn phí. Vì vậy, thiết kế API nên ưu tiên **lần lượt lấy trang tiếp**, hoặc dùng một khóa bắt đầu (*seek*) được thiết kế riêng.
+Even inside a single partition, tombstones, TTLs, newly written data, and Cassandra's read path mean skipping large numbers of rows is not free. Therefore, API designs should favor **sequentially fetching the next page**, or using a purposefully designed starting key (*seek*).
 
-## 2. Slice, Page, Pageable và CassandraPageRequest
+## 2. Slice, Page, Pageable, and CassandraPageRequest
 
-Spring Data có nhiều abstraction cho kết quả có phân trang:
+Spring Data offers several abstractions for paginated results:
 
-| Thành phần | Trách nhiệm | Điểm cần nhớ với Cassandra |
+| Component | Responsibility | What to remember with Cassandra |
 | --- | --- | --- |
-| **`Pageable`** | Mô tả yêu cầu về phân trang, kích thước trang và có thể có sắp xếp. | Không phải mọi `Pageable` đều chứa trạng thái tiếp tục CQL. |
-| **`Page<T>`** | Kết quả trang **có metadata tổng số phần tử/trang**. | Việc tính tổng có thể đòi hỏi truy vấn đếm tốn kém; không mặc định sẵn có và rẻ. |
-| **`Slice<T>`** | Một nhóm phần tử và thông tin còn trang tiếp hay không. | Thường phù hợp với kiểu “Xem thêm”, không cần tổng số hàng. |
-| **`CassandraPageRequest`** | Biến thể `Pageable` dành cho cơ chế phân trang Cassandra. | Có thể mang **paging state** cần thiết để tiếp tục truy vấn. |
-| **Driver paging state** | Dấu tiếp tục do cơ chế CQL/driver tạo. | Gắn với câu truy vấn, các tham số và ngữ cảnh thực thi. |
+| **`Pageable`** | Describes a pagination request, page size, and optional sort. | Not every `Pageable` carries CQL continuation state. |
+| **`Page<T>`** | Page result **with total element/page count metadata**. | Computing totals may require expensive count queries; not free or always available. |
+| **`Slice<T>`** | A chunk of elements plus whether another slice follows. | Usually fits "Load more" flows without needing total row counts. |
+| **`CassandraPageRequest`** | `Pageable` variant tailored for Cassandra pagination. | Can carry the **paging state** needed to continue the query. |
+| **Driver paging state** | Continuation marker generated by CQL/driver mechanics. | Bound to the query, parameters, and execution context. |
 
-`Slice<T>` là giao diện ở `org.springframework.data.domain`, không phải một collection đặc biệt của Java Driver. `CassandraPageRequest` thuộc phần hỗ trợ phân trang của Spring Data Cassandra, thường ở package `org.springframework.data.cassandra.core.query`.
+`Slice<T>` is an interface in `org.springframework.data.domain`, not a special Java Driver collection. `CassandraPageRequest` belongs to Spring Data Cassandra's paging support, typically in package `org.springframework.data.cassandra.core.query`.
 
-### Slice cung cấp thông tin gì?
+### What information does Slice provide?
 
-Các phương thức phổ biến của `Slice<T>`:
+Common `Slice<T>` methods:
 
 ```java
-slice.getContent();     // Các phần tử thuộc slice hiện tại
-slice.getNumber();      // Chỉ số logic của slice hiện tại
-slice.getSize();        // Kích thước trang yêu cầu
-slice.hasNext();        // Có thể yêu cầu slice tiếp hay không?
-slice.isFirst();        // Slice đầu tiên?
-slice.nextPageable();   // Thông tin cần thiết để lấy slice tiếp
+slice.getContent();     // Elements belonging to the current slice
+slice.getNumber();      // Logical index of the current slice
+slice.getSize();        // Requested page size
+slice.hasNext();        // Can a next slice be requested?
+slice.isFirst();        // Is this the first slice?
+slice.nextPageable();   // Information needed to fetch the next slice
 ```
 
-Các API này **không** cung cấp cam kết rằng bạn có thể lấy slice số 200 chỉ từ `getNumber() == 200`. Chỉ số trang là metadata giúp giao diện quản lý chuỗi trang; **paging state** mới là phần quan trọng để tiếp tục chính xác ở Cassandra.
+These APIs **do not** promise that you can fetch slice 200 simply by setting `getNumber() == 200`. The page number is UI-friendly metadata for tracking a sequence of pages; **paging state** is what actually resumes the read in Cassandra.
 
-### Slice cố ý không trả tổng số
+### Slice intentionally omits total counts
 
-`Page<T>` thường có:
+`Page<T>` typically provides:
 
 ```java
 page.getTotalElements();
 page.getTotalPages();
 ```
 
-Trong khi đó `Slice<T>` tập trung vào:
+Meanwhile, `Slice<T>` focuses on:
 
 ```java
 slice.getContent();
 slice.hasNext();
 ```
 
-Đối với một bảng có hàng triệu sự kiện, một truy vấn `count(*)` chỉ để vẽ “Trang 1/20.000” có thể làm tăng chi phí đáng kể. Nếu sản phẩm chỉ cần cuộn tiếp, **không nên trả giá cho phép đếm tổng** khi nó không mang lại giá trị cho người dùng.
+On a table with millions of events, running `count(*)` just to render "Page 1 of 20,000" can add substantial cost. If the product only needs infinite scrolling, **do not pay for a total count** when it delivers no real user value.
 
-### Slice khác “lấy List rồi cắt ở Java”
+### Slice differs from "fetching a List and slicing in Java"
 
-Nếu ứng dụng tải một triệu hàng vào `List` rồi dùng `subList(0, 20)`, Cassandra vẫn đã phải đọc/truyền lượng dữ liệu rất lớn. Với pagination đúng ở driver/repository, yêu cầu đọc được chia nhỏ ngay tại lớp truy cập dữ liệu.
+If the application loads a million rows into a `List` and calls `subList(0, 20)`, Cassandra still had to read and transfer an enormous amount of data. With proper pagination at the driver/repository layer, reads are chunked right at the data-access layer.
 
-## 3. Ví dụ xuyên suốt: đọc sự kiện thiết bị theo ngày
+## 3. End-to-end example: reading device events by day
 
-Giả sử một ứng dụng IoT cần xem lịch sử sự kiện của một thiết bị trong ngày. API chủ yếu đọc từ mới đến cũ, mỗi lần 20–50 sự kiện.
+Suppose an IoT application needs to view an event history for a device on a given day. The API primarily reads newest-to-oldest, 20-50 events at a time.
 
-Ta thiết kế bảng:
+We design the table:
 
 ```sql
 CREATE TABLE events_by_device_day (
@@ -120,16 +120,16 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Ý nghĩa schema:
+Schema breakdown:
 
-- **Partition key:** `(tenant_id, device_id, event_day)` định vị đúng thiết bị/ngày của một tenant.
-- **Clustering column 1:** `occurred_at DESC`, các sự kiện mới hơn đứng trước.
-- **Clustering column 2:** `event_id ASC`, phân biệt sự kiện trùng timestamp.
+- **Partition key:** `(tenant_id, device_id, event_day)` locates the exact device/day for a tenant.
+- **Clustering column 1:** `occurred_at DESC`, placing newer events first.
+- **Clustering column 2:** `event_id ASC`, breaking ties for events with identical timestamps.
 - **Regular columns:** `event_type`, `message`, `payload`.
 
-Thứ tự clustering không tạo một danh sách sự kiện toàn cụm; nó chỉ có ý nghĩa **trong mỗi partition**.
+Clustering order does not create a cluster-wide event list; it applies **only within each partition**.
 
-### Truy vấn CQL nền tảng
+### Foundational CQL query
 
 ```sql
 SELECT tenant_id, device_id, event_day,
@@ -140,11 +140,11 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Câu truy vấn **đủ toàn bộ partition key**, có thứ tự mặc định theo clustering columns và cố ý **không chọn `payload`** để màn hình danh sách không phải tải nhị phân lớn.
+This query includes **the complete partition key**, follows the default clustering column order, and intentionally **omits `payload`** so the list screen avoids transferring large binary blobs.
 
-Không thêm `ORDER BY event_type` chỉ để thay cách hiển thị; `event_type` không phải clustering column. Nếu cần một thứ tự truy vấn khác, thường phải thiết kế bảng/cách nhìn dữ liệu khác.
+Do not add `ORDER BY event_type` just to alter display order; `event_type` is not a clustering column. If a different sort order is needed, you typically need another table/read view.
 
-### Dữ liệu minh họa
+### Sample data
 
 ```sql
 INSERT INTO events_by_device_day (
@@ -157,7 +157,7 @@ INSERT INTO events_by_device_day (
     '2026-11-25T10:15:00Z',
     33333333-3333-4333-8333-333333333333,
     'TEMPERATURE',
-    'Nhiệt độ ổn định'
+    'Stable temperature'
 );
 
 INSERT INTO events_by_device_day (
@@ -170,15 +170,15 @@ INSERT INTO events_by_device_day (
     '2026-11-25T09:30:00Z',
     44444444-4444-4444-8444-444444444444,
     'HEARTBEAT',
-    'Thiết bị đang hoạt động'
+    'Device is active'
 );
 ```
 
-Hai hàng nằm trong cùng partition nhưng khác clustering key. Khi có dữ liệu nhiều hơn, ứng dụng nên đọc thành từng slice thay vì trả toàn bộ lịch sử trong một response.
+Both rows sit in the same partition with distinct clustering keys. As data grows, the application should read slice by slice instead of returning the whole history in one response.
 
-## 4. Định nghĩa entity với khóa tổng hợp
+## 4. Defining the entity with a composite key
 
-Ở Spring Data Cassandra, các annotation mapping mô tả mối liên hệ giữa property Java và cột CQL. Với schema trên, dùng một lớp khóa riêng:
+In Spring Data Cassandra, mapping annotations describe the relationship between Java properties and CQL columns. For the schema above, define a dedicated primary key class:
 
 ```java
 import java.io.Serializable;
@@ -216,7 +216,7 @@ public class DeviceEventKey implements Serializable {
             ordering = Ordering.ASCENDING)
     private UUID eventId;
 
-    // Bổ sung constructor, getter/setter, equals/hashCode phù hợp.
+    // Add constructors, getters/setters, and equals/hashCode as appropriate.
 }
 ```
 
@@ -256,15 +256,15 @@ public class DeviceEvent {
         return message;
     }
 
-    // Bổ sung constructor và các accessor còn lại.
+    // Add constructors and remaining accessors.
 }
 ```
 
-Đây là **khung entity học tập**, không phải hai file Java có thể copy nguyên vào một file rồi biên dịch. Cần bổ sung constructor và accessor theo quy ước dự án. Quan trọng nhất là thứ tự và loại các thành phần khóa phải khớp schema.
+This is a **learning entity skeleton**, not two Java files to paste into one source file and compile directly. Add constructors and accessors per project conventions. Most importantly, the order and types of key components must match the schema.
 
-## 5. Repository trả Slice<DeviceEvent>
+## 5. Repository returning Slice<DeviceEvent>
 
-Để tạo một API đọc theo partition và trả từng nhóm kết quả, một mẫu repository có thể dùng `@Query`:
+To build an API that reads by partition and returns chunks of results, a repository pattern can use `@Query`:
 
 ```java
 import java.time.LocalDate;
@@ -292,19 +292,19 @@ public interface DeviceEventRepository
 }
 ```
 
-Các tham số đầu là thành phần **partition key**; tham số cuối là **`Pageable`**, không phải một thành phần CQL của khóa. Spring Data Cassandra có thể áp dụng phân trang qua cơ chế riêng khi thực thi câu query này, tùy phiên bản API.
+The first parameters supply the **partition key** components; the last parameter is **`Pageable`**, not a CQL key bind marker. Spring Data Cassandra applies pagination via its internal mechanism when executing this query, depending on the API version.
 
-**Vì sao ví dụ dùng `SELECT *`?** Nó giúp materialize đầy đủ entity ở bước đầu. Nếu màn hình chỉ cần `event_type`, `message`, `occurred_at` và `event_id`, nên cân nhắc projection hoặc query chọn cột cụ thể; phần sau sẽ giải thích giới hạn của việc nạp entity một phần.
+**Why does the example use `SELECT *`?** It allows materializing the full entity initially. If the screen needs only `event_type`, `message`, `occurred_at`, and `event_id`, consider a projection or an explicit-column query; a later section explains the limits of partially loading entities.
 
-### Không viết LIMIT cố định khi muốn tiếp tục nhiều slice
+### Do not hardcode LIMIT when you want to continue across multiple slices
 
-Nếu bạn gắn `LIMIT 20` cứng trong CQL và sau đó muốn lấy “trang 2, 3, 4, ...”, phải hiểu rằng **CQL LIMIT** là giới hạn của câu truy vấn, không đơn giản là “mỗi trang 20”. Điều đó có thể chặn việc tiếp tục sau 20 hàng.
+If you hardcode `LIMIT 20` in CQL and later try to fetch "pages 2, 3, 4, ...", remember that **CQL `LIMIT`** caps the entire query, not merely "20 per page". That can block continuation after 20 rows.
 
-Với repository paging, hãy để API phân trang điều phối kích thước trang; nếu cần cả giới hạn tổng số hàng, thiết kế và kiểm thử riêng thay vì trộn hai cơ chế một cách tình cờ.
+With repository paging, let the pagination API coordinate page sizes; if you also need a total row cap, design and test it separately instead of mixing the two mechanisms casually.
 
-## 6. CassandraPageRequest: lấy trang đầu tiên
+## 6. CassandraPageRequest: fetching the first page
 
-Ví dụ dùng API thường gặp của Spring Data Cassandra:
+Example using the standard Spring Data Cassandra API:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -317,24 +317,24 @@ Slice<DeviceEvent> firstSlice = repository.findDailyEvents(
         tenantId, deviceId, eventDay, firstPage);
 ```
 
-Trong đoạn mã này:
+In this snippet:
 
-- `repository` là bean `DeviceEventRepository` được inject.
-- `tenantId`, `deviceId`, `eventDay` là giá trị đã kiểm tra ở tầng nghiệp vụ.
-- `CassandraPageRequest.first(20)` thể hiện yêu cầu trang đầu với kích thước 20, **chưa cần paging state từ lần đọc trước**.
-- `firstSlice.getContent()` chứa các phần tử được trả về.
+- `repository` is an injected `DeviceEventRepository` bean.
+- `tenantId`, `deviceId`, and `eventDay` are values validated at the business layer.
+- `CassandraPageRequest.first(20)` requests the first page of size 20, **requiring no paging state from an earlier read**.
+- `firstSlice.getContent()` contains the returned elements.
 
-Lưu ý về API: Spring Data Cassandra có các thế hệ phiên bản khác nhau. Hãy đối chiếu package, factory method và cách truyền `Pageable` với phiên bản đang dùng. Ví dụ tập trung vào **mô hình tiếp tục bằng CassandraPageRequest**, không phải cam kết rằng mọi phiên bản lịch sử đều dùng cùng một chữ ký.
+API note: Spring Data Cassandra has evolved across releases. Verify exact packages, factory methods, and how `Pageable` is passed against your version. This example focuses on the **continuation model with `CassandraPageRequest`**, not claiming every historical version shares the exact same signature.
 
-### Phân biệt kích thước trang và số hàng của cả partition
+### Distinguish page size from total rows in the partition
 
-Một partition có thể có 150.000 event. `CassandraPageRequest.first(20)` yêu cầu **một phần nhỏ của tập kết quả**, không tạo một giới hạn lưu trữ 20 hàng cho partition.
+A partition may hold 150,000 events. `CassandraPageRequest.first(20)` requests **a small chunk of the result set**; it does not impose a 20-row storage limit on the partition.
 
-Không nên nghĩ vì request đầu chỉ đọc 20 event nên thiết kế partition đã an toàn. Partition vẫn có thể rất lớn hoặc nóng khi có nhiều thiết bị tạo dữ liệu ở cùng một bucket.
+Never assume that because the initial request reads only 20 events, the partition design is safe. A partition can still grow massive or hot when many devices write to the same bucket.
 
-## 7. Lấy slice tiếp theo: hasNext và nextPageable
+## 7. Fetching the next slice: hasNext and nextPageable
 
-Sau lần đọc đầu:
+After the first read:
 
 ```java
 Slice<DeviceEvent> slice = repository.findDailyEvents(
@@ -348,28 +348,28 @@ if (slice.hasNext()) {
     Slice<DeviceEvent> nextSlice = repository.findDailyEvents(
             tenantId, deviceId, eventDay, nextRequest);
 
-    // Dùng nextSlice.getContent() cho lượt đọc tiếp.
+    // Use nextSlice.getContent() for the subsequent read.
 }
 ```
 
-Ví dụ cần import `java.util.List`, `Pageable`, `Slice` và `CassandraPageRequest`. Giá trị `nextPageable()` của một slice Cassandra được thiết kế để giữ **thông tin tiếp tục** phù hợp, thay vì chỉ tăng số trang và tính offset.
+This snippet requires importing `java.util.List`, `Pageable`, `Slice`, and `CassandraPageRequest`. A Cassandra slice's `nextPageable()` is designed to carry **continuation information**, rather than just incrementing a page index and computing an offset.
 
-### Luồng nhiều trang
+### Multi-page flow
 
 ```mermaid
 flowchart TD
     A["CassandraPageRequest.first(20)"] --> B["repository.findDailyEvents(...)"]
-    B --> C["Slice hiện tại"]
+    B --> C["Current Slice"]
     C --> D{"hasNext()?"}
-    D -- "Có" --> E["nextPageable()"]
-    E --> F["Gọi lại cùng query / tham số"]
+    D -- "Yes" --> E["nextPageable()"]
+    E --> F["Call same query / params again"]
     F --> C
-    D -- "Không" --> G["Dừng, không có slice tiếp"]
+    D -- "No" --> G["Stop, no more slices"]
 ```
 
-Nếu `hasNext()` là `false`, **đừng gọi lại query với một page number tùy ý** để “xin thêm”. Cơ chế phân trang đang báo không có bước tiếp trong chuỗi kết quả đó.
+If `hasNext()` is `false`, **do not call the query again with an arbitrary page number** to "ask for more". The pagination mechanism is signaling that the result sequence has ended.
 
-### Một vòng đọc minh họa
+### Illustrative read loop
 
 ```java
 Pageable request = CassandraPageRequest.first(20);
@@ -378,7 +378,7 @@ while (true) {
     Slice<DeviceEvent> current = repository.findDailyEvents(
             tenantId, deviceId, eventDay, request);
 
-    process(current.getContent()); // Xử lý tối đa một nhóm kết quả.
+    process(current.getContent()); // Process at most one batch of results.
 
     if (!current.hasNext()) {
         break;
@@ -388,54 +388,54 @@ while (true) {
 }
 ```
 
-Hàm `process(...)` là hàm nghiệp vụ do dự án tự định nghĩa, không thuộc Spring Data. Ví dụ này thích hợp để **hiểu cơ chế**, nhưng không nên chạy không giới hạn trong một HTTP request: nếu partition chứa hàng triệu event, vòng lặp có thể kéo dài và làm cạn tài nguyên.
+`process(...)` is a project-defined business method, not part of Spring Data. This loop is useful for **understanding the mechanics**, but it should not run unbounded inside an HTTP request: if the partition contains millions of events, the loop could run too long and exhaust resources.
 
-Với API web, thường **trả một slice mỗi request**. Chỉ thực hiện nhiều slice trong một job nền có giới hạn số lần đọc, kiểm soát tốc độ và checkpoint phù hợp.
+For web APIs, usually **return one slice per request**. Run multi-slice loops only in background jobs with bounded read budgets, rate control, and proper checkpoints.
 
-## 8. Paging state hoạt động như một cursor, không phải số trang
+## 8. Paging state behaves like a cursor, not a page number
 
-Nên xem `CassandraPageRequest` của các trang sau như một yêu cầu chứa hai nhóm thông tin:
+Think of `CassandraPageRequest` for subsequent pages as carrying two groups of data:
 
 ```text
-Thông tin điều hướng:
+Navigation metadata:
   - page size
-  - metadata trang ở tầng Spring
+  - Spring-layer page index metadata
 
-Thông tin tiếp tục:
-  - paging state do cơ chế driver/Cassandra cung cấp
-  - phải áp dụng với cùng ngữ cảnh truy vấn
+Continuation state:
+  - paging state supplied by driver/Cassandra mechanics
+  - must be applied within the exact same query context
 ```
 
-Vì paging state có thể chứa thông tin liên quan vị trí xử lý một query, nó cần được xem là **opaque**: không đọc/sửa nó như một số nguyên, không tự tạo bằng công thức `pageIndex * size`.
+Because paging state encodes internal progress within a query, treat it as **opaque**: do not parse or modify it as an integer, and never synthesize it with a formula like `pageIndex * size`.
 
-### Điều gì phải giữ nguyên khi đọc trang tiếp?
+### What must remain unchanged when reading the next page?
 
-Trong tình huống ví dụ, nên giữ:
+In our example scenario, keep consistent:
 
-1. **Câu CQL tương đương:** cùng bảng, cùng danh sách điều kiện, cùng kiểu sắp xếp.
-2. **Các giá trị khóa:** cùng `tenantId`, `deviceId` và `eventDay`.
-3. **Kích thước trang/quy tắc giới hạn:** không tùy tiện thay đổi giữa hai lần gọi.
-4. **Ngữ cảnh quyền truy cập:** cùng tenant và phạm vi dữ liệu người dùng được phép đọc.
-5. **Phiên bản cursor/schema:** nếu query đã thay đổi, nên coi token cũ có thể không còn dùng được.
+1. **Equivalent CQL:** same table, same predicates, same sort order.
+2. **Key values:** same `tenantId`, `deviceId`, and `eventDay`.
+3. **Page size / limit rules:** do not change them arbitrarily between calls.
+4. **Access-control context:** same tenant and data scope the user is permitted to read.
+5. **Cursor/schema version:** if the query changed, treat old tokens as potentially unusable.
 
-Nếu bạn gửi paging state của thiết bị A vào query thiết bị B, kết quả có thể lỗi, không đúng hoặc không được bảo đảm bởi hợp đồng driver. **Không dùng paging state như một “vé” có thể tái sử dụng cho mọi SELECT.**
+If you pass device A's paging state into a query for device B, the result may fail, be wrong, or violate driver guarantees. **Never use paging state as a reusable "ticket" across arbitrary SELECT statements.**
 
-### Không nhảy thẳng đến trang 100
+### No jumping straight to page 100
 
-Ví dụ yêu cầu:
+Example demand:
 
 ```text
-Tôi chỉ biết page=100 và size=20.
-Tôi chưa bao giờ lấy page=1..99.
+I only know page=100 and size=20.
+I have never fetched pages 1..99.
 ```
 
-Với cơ chế Cassandra paging state, thông tin đó **không đủ** để tiếp tục đúng “trang 100”. Một số API có khái niệm chỉ số trang để phục vụ giao diện, nhưng không nên suy ra Cassandra có offset ngẫu nhiên tương ứng.
+With Cassandra paging state, that information is **insufficient** to jump directly to "page 100". Some APIs keep a logical page index for UI bookkeeping, but you must not assume Cassandra provides an equivalent random-access offset.
 
-Nếu sản phẩm thực sự cần truy cập trực tiếp một khoảng dữ liệu theo thời gian, hãy cân nhắc thiết kế **seek pagination bằng clustering key** hoặc tổ chức bucket theo thời gian, thay vì giả lập offset rất sâu.
+If the product genuinely requires direct access to a specific time range, consider **seek pagination using clustering keys** or time-bucketed tables instead of simulating deep offsets.
 
-## 9. Thiết kế API “Xem thêm” bằng cursor
+## 9. Designing a "Load more" API with cursors
 
-Một API phù hợp với UI cuộn vô hạn:
+An API well suited for infinite-scroll UIs:
 
 ```text
 GET /tenants/{tenantId}/devices/{deviceId}/events
@@ -450,7 +450,7 @@ Response:
 }
 ```
 
-Lần tiếp:
+Next call:
 
 ```text
 GET /tenants/{tenantId}/devices/{deviceId}/events
@@ -459,40 +459,40 @@ GET /tenants/{tenantId}/devices/{deviceId}/events
     &cursor=<opaque-token>
 ```
 
-`nextCursor` là **hợp đồng API do ứng dụng thiết kế**, không phải trường có sẵn bắt buộc của `Slice`. Cần có lớp chuyển đổi giữa continuation state của Spring Data/driver và cursor ở HTTP.
+`nextCursor` is an **application-designed API contract**, not a mandatory built-in field on `Slice`. You need an adapter layer translating between Spring Data/driver continuation state and the HTTP cursor.
 
-### Cursor nên chứa hoặc gắn với thông tin nào?
+### What should the cursor contain or bind to?
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Định danh query/phiên bản query | Tránh dùng token của câu SELECT khác. |
-| Tenant/device/day hoặc fingerprint của tham số | Không chuyển cursor giữa các scope dữ liệu. |
-| Kích thước trang | Tránh thay semantics giữa các lần đọc. |
-| Trạng thái tiếp tục | Cho phép driver/Spring tiếp tục từ đúng điểm. |
-| Hạn sử dụng | Tránh token cũ tồn tại vô thời hạn sau khi schema/logic đổi. |
-| Chữ ký/toàn vẹn và bảo vệ dữ liệu | Ngăn token bị sửa, đọc trộm hoặc lạm dụng. |
+| Query identifier / query version | Prevents reusing a token from a different `SELECT`. |
+| Tenant/device/day or parameter fingerprint | Prevents moving a cursor across data scopes. |
+| Page size | Prevents changing semantics between reads. |
+| Continuation state | Allows the driver/Spring to resume at the exact spot. |
+| Expiration timestamp | Prevents stale tokens from living indefinitely after schema/logic changes. |
+| Integrity signature and data protection | Prevents tampering, inspection, or misuse. |
 
-**Không đưa raw paging state trực tiếp ra client không đáng tin cậy** rồi coi nó là an toàn. Nó là dữ liệu opaque của cơ chế truy vấn, không phải token xác thực/ủy quyền. Một thiết kế API có thể ký hoặc mã hóa cursor, kết hợp với kiểm tra quyền và ràng buộc ngữ cảnh truy vấn.
+**Never send raw paging state directly to untrusted clients** and assume it is safe. It is opaque query state, not an authentication/authorization token. An API design can sign or encrypt the cursor while pairing it with authorization checks and query-context binding.
 
-Nếu Spring Data Cassandra phiên bản bạn dùng không cung cấp API xuất/khôi phục paging state ở dạng phù hợp cho REST stateless, có các lựa chọn:
+If your Spring Data Cassandra version does not expose paging-state export/import cleanly for stateless REST APIs, options include:
 
-- Giữ trạng thái cursor ở server kèm một ID ngắn có TTL.
-- Tạo adapter riêng ở tầng driver để quản lý token và xác thực.
-- Chuyển sang **seek pagination** theo clustering key khi phù hợp hơn với yêu cầu sản phẩm.
+- Storing cursor state server-side behind a short-lived TTL ID.
+- Building a dedicated adapter at the driver layer to manage and validate tokens.
+- Switching to **seek pagination** on clustering keys when it fits product requirements better.
 
-**Không tự suy đoán cách serialize `CassandraPageRequest` hoặc lấy state từ những field nội bộ không phải public API.** Cách trích xuất/khởi tạo lại paging state khác nhau theo thế hệ driver/Spring Data; phải dùng API công khai và kiểm thử với phiên bản thực tế.
+**Do not guess how to serialize `CassandraPageRequest` or extract internal non-public fields.** Public APIs for extracting/restoring paging state vary across driver/Spring Data generations; use documented public APIs and test on your actual version.
 
-## 10. Projection và phân trang: giảm dữ liệu ở đúng tầng
+## 10. Projection and pagination: shrinking data at the right layer
 
-Giả sử mỗi event có `payload blob` tương đối lớn nhưng màn hình chỉ cần thời điểm, loại và thông báo. Repository đang dùng:
+Suppose each event has a relatively large `payload blob`, yet the screen only needs timestamp, type, and message. If the repository executes:
 
 ```sql
 SELECT * FROM events_by_device_day WHERE ...
 ```
 
-Mỗi slice có thể tải cả blob, dù UI không hiển thị. Nếu 20 hàng × 50 KiB payload thì khoảng **1.000 KiB** dữ liệu nhị phân đã được yêu cầu, chưa kể overhead. Đây là **tính toán minh họa**, không phải kích thước đo trên mạng hay SSTable.
+Every slice can load the blob even though the UI hides it. With 20 rows * 50 KiB payload, roughly **1,000 KiB** of binary data is requested before overhead. This is an **illustrative calculation**, not a measured network or SSTable size.
 
-Có thể tối ưu bằng truy vấn chọn đúng các cột:
+You can optimize by selecting only the needed columns:
 
 ```sql
 SELECT tenant_id, device_id, event_day,
@@ -503,25 +503,25 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Lợi ích là giảm dữ liệu trả về. Nhưng **chọn ít cột** và **chia trang** giải quyết hai vấn đề khác nhau:
+The benefit is reduced returned data. Still, **selecting fewer columns** and **paging** solve two distinct problems:
 
-- Projection/column selection giảm **độ rộng mỗi hàng**.
-- Paging giảm **số hàng trong một lượt xử lý**.
+- Projection/column selection reduces **the width of each row**.
+- Paging reduces **the number of rows processed per round trip**.
 
-Kết hợp đúng cả hai thường giúp giảm heap, network và chi phí materialization trên hot path.
+Combining both cleanly usually lowers heap allocation, network traffic, and materialization cost on hot paths.
 
-### Entity nạp một phần và nguy cơ save()
+### Partially loaded entities and the risk of save()
 
-Nếu truy vấn chỉ chọn các cột danh sách nhưng trả kiểu `DeviceEvent` đầy đủ, thuộc tính `payload` có thể không được nạp. **Không nên gọi `save()` ngay trên entity partial** với kỳ vọng trường chưa đọc sẽ luôn được giữ nguyên. Hành vi ghi các giá trị null/vắng mặt phải được hiểu theo Spring Data Cassandra và câu CQL thực tế.
+If a query selects only list columns while returning the full `DeviceEvent` type, `payload` may remain unloaded. **Never call `save()` directly on a partial entity** expecting unloaded fields to stay untouched. How nulls/absent values are written depends on Spring Data Cassandra and the actual CQL generated.
 
-Các lựa chọn an toàn hơn:
+Safer choices:
 
-1. Dùng projection/interface đúng property và đã được kiểm thử ở phiên bản hiện tại.
-2. Dùng DTO riêng cho danh sách và ánh xạ tường minh.
-3. Dùng `CqlTemplate`/`CqlSession` + RowMapper khi cần kiểm soát cột và kiểu trả về.
-4. Khi cần cập nhật một trường, dùng thao tác UPDATE mục tiêu với **khóa đầy đủ**, thay vì save lại entity nạp thiếu.
+1. Use an interface projection with matching properties verified on your current version.
+2. Use a dedicated list DTO with explicit mapping.
+3. Use `CqlTemplate`/`CqlSession` + `RowMapper` when strict control over columns and return types is needed.
+4. When updating a single field, execute a targeted `UPDATE` with **the full primary key** instead of saving a partially loaded entity.
 
-### Ví dụ DTO cho giao diện
+### Example DTO for the UI
 
 ```java
 import java.time.Instant;
@@ -535,20 +535,20 @@ public record EventCard(
 }
 ```
 
-`EventCard` không phải tự động là persistent entity chỉ vì nó chứa field tương ứng với schema. Để dùng nó làm kết quả repository/projection, cần xác minh Spring Data Cassandra phiên bản hiện tại hỗ trợ cách ánh xạ mong muốn; nếu không, map từ kết quả `Row` hoặc entity theo cách rõ ràng.
+`EventCard` does not automatically become a persistent entity just because its fields match schema columns. To use it as a repository/projection return type, verify that your Spring Data Cassandra version supports the desired mapping; otherwise, map explicitly from `Row` or the entity.
 
-Một `Slice<EventCard>` là kết quả mong muốn về mặt API, nhưng cần bảo đảm **query thật** không vẫn âm thầm SELECT toàn bộ blob rồi mới chuyển thành DTO ở service.
+Returning `Slice<EventCard>` is desirable at the API level, but verify that the **real query** is not silently running `SELECT *` on the full blob before converting to the DTO in the service.
 
-## 11. Slice có cần câu lệnh COUNT(*) không?
+## 11. Does Slice require a COUNT(*) query?
 
-`Slice` thường là lựa chọn tốt khi giao diện chỉ cần:
+`Slice` is usually ideal when the UI only needs:
 
 ```text
 items: [event1, event2, ...]
 hasNext: true/false
 ```
 
-Trên Cassandra, việc tính tổng:
+In Cassandra, computing a total:
 
 ```sql
 SELECT count(*)
@@ -558,239 +558,239 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-có thể phải xem xét lượng dữ liệu lớn và tombstone trong partition. Không nên gắn một query đếm đầy đủ vào mọi request chỉ để hiển thị tổng số trang nếu không thực sự cần.
+can scan large amounts of data and tombstones in the partition. Avoid attaching a full count query to every request just to render total page counts if not truly needed.
 
-### Khi sản phẩm yêu cầu “Tổng cộng 23.416 sự kiện”?
+### What if the product requires "Total 23,416 events"?
 
-Có thể dùng các giải pháp có đánh đổi:
+Use approaches with explicit trade-offs:
 
-- Duy trì số đếm tổng hợp riêng bằng logic cập nhật phù hợp và chấp nhận/kiểm soát độ trễ.
-- Tính toán thống kê theo lịch rồi hiển thị dữ liệu có timestamp.
-- Trả tổng gần đúng nếu sản phẩm cho phép.
-- Chỉ thực hiện count cho trường hợp hiếm, có giới hạn và đánh giá tải.
+- Maintain a separate aggregated count via suitable update logic while accepting and managing lag.
+- Compute scheduled statistics and display them with an "as-of" timestamp.
+- Return an approximate count if the product allows it.
+- Run counts only for rare, bounded cases after load evaluation.
 
-Các phương án này cần kiểm thử đúng đắn và chi phí. **Counter của Cassandra** có ngữ nghĩa retry/nhất quán riêng; nó không phải cách thay thế tự động cho mọi phép đếm chính xác trong nghiệp vụ.
+These options require correctness testing and cost analysis. **Cassandra counters** carry specific retry and consistency semantics; they are not an automatic drop-in replacement for every exact business count.
 
-## 12. Giới hạn của Slice.hasNext()
+## 12. Limits of Slice.hasNext()
 
-`hasNext()` có ý nghĩa “kết quả hiện tại cho phép yêu cầu phần tiếp theo” theo cơ chế mà repository sử dụng. Nó **không** là:
+`hasNext()` means "the current result permits requesting the next portion" according to the repository's paging mechanism. It is **not**:
 
-- Bằng chứng số lượng còn lại chính xác.
-- Bảo đảm rằng dữ liệu sẽ không thay đổi giữa hai request.
-- Bảo đảm các hàng đã đọc sẽ không bị xóa/TTL trước khi người dùng kéo tiếp.
-- Quy tắc tự khôi phục khi query/schema đã đổi.
+- Proof of the exact remaining element count.
+- A guarantee that data will not change between requests.
+- A guarantee that already-read rows will not be deleted or expire via TTL before the user scrolls again.
+- An auto-recovery mechanism when the query or schema changes.
 
-Ở các phiên bản/đường thực thi khác nhau, cách xác định có slice tiếp có thể dựa trên driver paging state hoặc cách lấy phần tử bổ sung. Không nên viết code phụ thuộc vào chi tiết nội bộ ấy; hãy dùng **hợp đồng public của `Slice.hasNext()` và `nextPageable()`**.
+Across versions and execution paths, determining whether a next slice exists may rely on driver paging state or fetching an extra element. Do not write code coupled to those internals; rely on the **public contract of `Slice.hasNext()` and `nextPageable()`**.
 
-### Slice cuối cùng
+### The final slice
 
-Một slice cuối có thể chứa ít hơn `size` phần tử. Nhưng **không được chỉ so sánh `getContent().size() < pageSize` rồi tự kết luận mọi tình huống pagination**, nhất là khi framework có cơ chế xác định `hasNext()` riêng.
+A final slice can contain fewer than `size` elements. However, **never rely solely on `getContent().size() < pageSize`** to conclude pagination logic, especially when the framework manages `hasNext()` itself.
 
-Tương tự, slice đúng `size` phần tử không chứng minh còn trang tiếp. Hãy dùng `hasNext()`.
+Likewise, a slice containing exactly `size` elements does not prove another page exists. Use `hasNext()`.
 
-## 13. Dữ liệu thay đổi giữa hai trang: không có snapshot cố định
+## 13. Data changing between pages: no fixed snapshot
 
-Giả sử client lấy 20 event mới nhất lúc 10:00, sau đó đến 10:01 có sự kiện mới và một sự kiện cũ bị xóa.
+Suppose a client fetches the 20 latest events at 10:00, and by 10:01 a new event arrives while an older event is deleted.
 
 ```text
-10:00  Đọc slice đầu: E100 ... E81
-10:01  Ghi thêm E101; xóa E75
-10:02  Đọc slice tiếp theo bằng cursor trước đó
+10:00  Read first slice: E100 ... E81
+10:01  Insert E101; delete E75
+10:02  Read next slice using previous cursor
 ```
 
-Kết quả không nhất thiết là một snapshot bất biến của dữ liệu lúc 10:00. Tùy thời điểm, consistency level, TTL, tombstone và cách tiếp tục, danh sách có thể có biến động.
+The result is not guaranteed to be an immutable snapshot as of 10:00. Depending on timing, consistency level, TTLs, tombstones, and continuation mechanics, the list can shift.
 
-### Ứng dụng nên làm gì?
+### What should the application do?
 
-- Dùng khóa sự kiện ổn định để loại trùng ở tầng UI nếu nghiệp vụ yêu cầu.
-- Xác định chính sách hiển thị dữ liệu mới: tải lại từ đầu hoặc thông báo có event mới.
-- Tránh giả định `hasNext()` đảm bảo tổng số hàng không đổi.
-- Nếu báo cáo đòi hỏi snapshot cố định, phải thiết kế quy trình dữ liệu/điểm chốt riêng; chỉ dùng paging state không tạo transaction snapshot.
-- Với dữ liệu TTL, xem xét trường hợp một hàng hết hạn giữa các lần fetch.
+- Use stable event keys to deduplicate at the UI layer if business rules require it.
+- Define a policy for fresh data: reload from the top or notify the user of new events.
+- Avoid assuming `hasNext()` guarantees the total row count stayed constant.
+- If a report requires a fixed snapshot, design a dedicated data pipeline or cutoff; paging state alone does not provide a snapshot transaction.
+- For TTL-enabled data, account for rows expiring between fetches.
 
-**Consistency level** kiểm soát số replica cần phản hồi theo thiết kế replication/topology. Nó không biến các lần gọi `findDailyEvents(...)` cách nhau một phút thành một giao dịch snapshot nhiều request.
+**Consistency level** controls how many replicas must respond per replication and topology design. It does not turn separate `findDailyEvents(...)` calls one minute apart into a multi-request snapshot transaction.
 
-## 14. Query xuyên ngày: một paging state không nối các partition
+## 14. Querying across days: one paging state cannot bridge partitions
 
-Bảng ví dụ chia theo `event_day`. Nếu UI muốn xem lịch sử từ ngày 25 sang ngày 24:
+The sample table partitions by `event_day`. If the UI scrolls from the 25th back into the 24th:
 
 ```text
 Query 1:
   (tenant=T1, device=D7, day=2026-11-25)
-  -> Slice 1 -> Slice 2 -> hết
+  -> Slice 1 -> Slice 2 -> end
 
 Query 2:
   (tenant=T1, device=D7, day=2026-11-24)
-  -> Slice 1 -> Slice 2 -> hết
+  -> Slice 1 -> Slice 2 -> end
 ```
 
-Paging state của ngày 25 **không thể đơn giản truyền sang query ngày 24**. Mỗi partition/ngày là ngữ cảnh truy vấn riêng.
+Day 25's paging state **cannot simply be passed into day 24's query**. Each day/partition is an independent query context.
 
-Một cursor ứng dụng phục vụ lịch sử nhiều ngày có thể gồm:
+An application cursor spanning multiple days may include:
 
-- Bucket ngày hiện tại.
-- Paging state của query trong bucket đó (nếu có).
-- Trạng thái đã chuyển sang bucket trước hay chưa.
-- Ranh giới thời gian và phiên bản hợp đồng query.
+- The current day bucket.
+- The query's paging state within that bucket (if any).
+- Whether traversal has moved into a prior bucket.
+- Time boundaries and query contract version.
 
-Đó là **cursor do ứng dụng định nghĩa**, không phải tính năng tự động của `CassandraPageRequest`. Nếu cần lấy sự kiện từ nhiều partition cùng lúc, còn phải giải quyết việc hợp nhất thứ tự toàn cục và giới hạn số truy vấn fan-out.
+That is an **application-defined cursor**, not an automatic feature of `CassandraPageRequest`. If you must pull events from multiple partitions simultaneously, you also need to merge global sort order and cap fan-out queries.
 
-### Khi một ngày vẫn có partition quá lớn
+### When a single day's partition is still too large
 
-Ví dụ một thiết bị gửi 5.000 event/giây:
+Suppose a device emits 5,000 events/second:
 
 ```text
-5.000 event/giây × 86.400 giây/ngày
-  = 432.000.000 event trong một ngày
+5,000 events/sec * 86,400 sec/day
+  = 432,000,000 events in one day
 ```
 
-Đây là **minh họa cực đoan**, đủ để thấy bucket ngày không phải lúc nào cũng phù hợp. Dù mỗi request chỉ lấy 20 event, partition của thiết bị/ngày có thể rất lớn và nóng.
+This is an **extreme illustration**, enough to show why a daily bucket is not always appropriate. Even if each request reads only 20 events, that device/day partition becomes huge and hot.
 
-Cần cân nhắc bucket nhỏ hơn (giờ/phút theo workload), shard ổn định hoặc mô hình dữ liệu khác. Khi đổi partition key, ứng dụng phải đọc nhiều bucket/shard và quản lý cursor riêng; không thể trông chờ một `CassandraPageRequest` tự giải quyết.
+Consider smaller buckets (hourly/minute buckets per workload), deterministic sharding, or a different data model. Once you split the partition key, the application must query multiple buckets/shards and manage its own composite cursor; do not expect a single `CassandraPageRequest` to bridge them automatically.
 
-## 15. ORDER BY và độ ổn định của phân trang
+## 15. ORDER BY and pagination stability
 
-Thứ tự mặc định trong bảng:
+Default ordering in the table:
 
 ```sql
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC)
 ```
 
-Nếu nhiều event cùng `occurred_at`, `event_id` đóng vai trò **tie-breaker** trong định danh/thứ tự hàng. Điều này giúp có một trật tự xác định **trong partition**.
+If multiple events share the same `occurred_at`, `event_id` acts as a **tie-breaker** for row identity and ordering. This gives a deterministic order **within the partition**.
 
-Không thể tùy tiện truyền:
+You cannot arbitrarily pass:
 
 ```java
 Sort.by("eventType").descending()
 ```
 
-vào `Pageable` rồi kỳ vọng Cassandra sắp xếp theo regular column `event_type` trên toàn bảng. Cassandra chỉ cho phép các dạng `ORDER BY` gắn với clustering columns và quy tắc thứ tự được schema hỗ trợ.
+into `Pageable` and expect Cassandra to sort globally by the regular column `event_type`. Cassandra only permits `ORDER BY` clauses aligned with clustering columns and schema-supported sort directions.
 
-### Khi cần “sort theo mức độ ưu tiên”
+### When you need "sort by priority level"
 
-Nếu API muốn lấy sự kiện theo `severity` rồi mới đến thời gian, bảng `events_by_device_day` chưa phục vụ trực tiếp được mẫu đó. Có thể cần một bảng `events_by_device_severity_day` với thứ tự khóa phù hợp, kèm chiến lược ghi denormalized và đọc theo partition được thiết kế.
+If the API wants events sorted by `severity` first and time second, `events_by_device_day` does not serve that pattern directly. You may need an `events_by_device_severity_day` table with matching key ordering, paired with a denormalized write strategy and partition-scoped reads.
 
-**Sort là một phần của thiết kế bảng, không phải tính năng mở rộng tùy ý từ `Pageable`.**
+**Sorting is part of table design, not an arbitrary runtime feature added via `Pageable`.**
 
-## 16. CassandraPageRequest và PageRequest của Spring Data Commons
+## 16. CassandraPageRequest vs. Spring Data Commons PageRequest
 
-Trong các dự án dùng Spring Data JPA, lập trình viên thường quen với:
+In Spring Data JPA projects, developers are used to:
 
 ```java
 PageRequest.of(5, 20);
 ```
 
-Tuy nhiên, không nên đem trực giác `OFFSET 100 LIMIT 20` của JPA áp dụng sang Spring Data Cassandra.
+However, never carry JPA's `OFFSET 100 LIMIT 20` intuition over to Spring Data Cassandra.
 
-| Yêu cầu | Trong Cassandra nên hiểu |
+| Requirement | How to think about it in Cassandra |
 | --- | --- |
-| Trang đầu, 20 hàng | Có thể khởi tạo với `CassandraPageRequest.first(20)`. |
-| Trang tiếp theo | Lấy `nextPageable()` từ `Slice` trước để giữ continuation state. |
-| Nhảy trực tiếp đến trang 50 | Không suy ra được từ page number khi thiếu trạng thái tiếp tục. |
-| Đếm tổng số trang | Không tự có từ `Slice`; có thể đắt nếu truy vấn count. |
-| Đổi thứ tự theo một cột bất kỳ | Bị giới hạn bởi schema và quy tắc clustering. |
+| First page, 20 rows | Initialize with `CassandraPageRequest.first(20)`. |
+| Next page | Call `nextPageable()` on the previous `Slice` to retain continuation state. |
+| Jump directly to page 50 | Cannot be derived from a page number without continuation state. |
+| Count total pages | Not provided automatically by `Slice`; counting can be expensive. |
+| Re-sort by any arbitrary column | Constrained by schema and clustering rules. |
 
-Ở một số phiên bản, `CassandraPageRequest` có các factory/constructor nhận page number và thông tin state. Điều đó **không tạo ra khả năng random access bằng số trang**; page number chỉ là metadata tổ chức chuỗi request, còn continuation state phải đúng.
+In some versions, `CassandraPageRequest` exposes factories/constructors accepting a page number and state. That **does not create random access by page number**; the page number is just metadata tracking the request sequence, while the continuation state must still be valid.
 
-### Tại sao không chuyển sang Page chỉ để có tổng số?
+### Why not switch to Page just to get a total count?
 
-Nếu giao diện không sử dụng `getTotalPages()` hay `getTotalElements()`, dùng `Page` có thể tạo áp lực phải tính tổng không cần thiết. Nên đặt câu hỏi trước: **người dùng cần xem phần tiếp hay cần biết chính xác tổng số?**
+If the UI does not use `getTotalPages()` or `getTotalElements()`, using `Page` can force unnecessary counting overhead. Ask first: **do users need to view the next items, or know the exact total count?**
 
-Với timeline, log, chat và feed, nhiều sản phẩm chỉ cần “Có thêm dữ liệu không?” — đúng với `Slice`.
+For timelines, logs, chats, and feeds, products usually only need "Is there more data?"—which maps directly to `Slice`.
 
-## 17. CqlTemplate/CassandraTemplate và paging ở tầng thấp hơn
+## 17. Lower-level paging with CqlTemplate/CassandraTemplate
 
-Repository giúp API ngắn gọn, nhưng đôi khi cần điều khiển CQL và mapping rõ hơn.
+Repositories keep code concise, yet sometimes you need tighter control over CQL and mapping.
 
-### 17.1. Truy vấn bằng CassandraTemplate
+### 17.1. Querying with CassandraTemplate
 
-`CassandraTemplate` có thể xây query theo entity metadata hoặc thực thi CQL phù hợp. Khi cần paging, hãy sử dụng các tùy chọn truy vấn/statement do phiên bản Spring Data Cassandra hỗ trợ và quản lý trạng thái tiếp tục tương ứng. Không giả định mọi overload `select(...)` đều trả `Slice` hoặc tự sinh cursor REST.
+`CassandraTemplate` can build queries from entity metadata or execute CQL directly. When paging is needed, use query/statement options supported by your Spring Data Cassandra version and manage continuation state accordingly. Do not assume every `select(...)` overload returns a `Slice` or automatically generates a REST cursor.
 
-### 17.2. CqlTemplate và CqlSession
+### 17.2. CqlTemplate and CqlSession
 
-`CqlTemplate` làm việc gần CQL/RowMapper, còn `CqlSession` là driver API. Ở tầng driver, cơ chế paging thể hiện qua request/page size và paging state của kết quả:
+`CqlTemplate` works close to CQL/`RowMapper`, while `CqlSession` is the driver API. At the driver level, paging works through request/page size and result paging state:
 
 ```text
-CqlSession.execute(query với fetch size)
+CqlSession.execute(query with fetch size)
               |
               v
 ResultSet / AsyncResultSet
               |
-              +--> Hàng của lượt đọc hiện tại
+              +--> Rows from the current fetch
               |
-              +--> Trạng thái/khả năng fetch tiếp
+              +--> Continuation state / ability to fetch more
               |
               v
-Fetch tiếp qua API của driver khi cần
+Fetch next page via driver API when needed
 ```
 
-Chữ ký cụ thể khác giữa đồng bộ và bất đồng bộ. Với driver 4.x, `AsyncResultSet` có các API kiểm tra trang hiện tại và fetch trang tiếp; `ResultSet` đồng bộ có thể fetch tự động khi duyệt. Nếu cần triển khai REST cursor, phải hiểu sự khác nhau này và không vô tình duyệt **toàn bộ ResultSet** trong một request chỉ vì đặt fetch size.
+Exact signatures differ between synchronous and asynchronous execution. In driver 4.x, `AsyncResultSet` offers methods to inspect the current page and fetch the next; synchronous `ResultSet` can fetch automatically while iterating. If you implement a REST cursor, understand this difference and avoid accidentally consuming the **entire `ResultSet`** in one request simply because you set a fetch size.
 
-**Fetch size của driver không phải giới hạn tổng số hàng cần đọc.** Một vòng lặp `for (Row row : resultSet)` có thể khiến driver lấy hết các trang cho đến khi kết quả cạn.
+**The driver's fetch size does not cap total rows read.** A `for (Row row : resultSet)` loop can cause the driver to keep fetching pages until results are exhausted.
 
-### 17.3. Chọn tầng API theo yêu cầu
+### 17.3. Choosing the API layer for your requirement
 
-| Yêu cầu | Hướng tiếp cận |
+| Requirement | Recommended approach |
 | --- | --- |
-| Danh sách theo partition, nút “Xem thêm” | Repository `Slice<T>` + `CassandraPageRequest`. |
-| Truy vấn entity với điều kiện được xây dựng động nhưng vẫn đúng khóa | `CassandraTemplate` với API paging được phiên bản hỗ trợ. |
-| Chọn vài cột/alias, ánh xạ DTO cụ thể | `CqlTemplate`/RowMapper hoặc `CqlSession` và mapper rõ ràng. |
-| Kiểm soát async fetch, token hoặc driver options sâu hơn | `CqlSession` và driver paging API trực tiếp. |
-| Kết quả xuyên nhiều bucket | Service điều phối nhiều truy vấn/cursor riêng. |
+| Partition-scoped list, "Load more" button | Repository `Slice<T>` + `CassandraPageRequest`. |
+| Entity query with dynamic yet key-valid predicates | `CassandraTemplate` with version-supported paging API. |
+| Specific columns/aliases mapped to a custom DTO | `CqlTemplate`/`RowMapper` or `CqlSession` with an explicit mapper. |
+| Fine-grained async fetch, token, or driver option control | `CqlSession` and driver paging APIs directly. |
+| Results spanning multiple buckets | Service coordinating multiple queries and composite cursors. |
 
-Đổi API Java **không làm biến mất** các quy tắc partition, consistency, clustering hoặc chi phí tombstone.
+Changing the Java API **does not make** partition rules, consistency, clustering, or tombstone costs disappear.
 
-## 18. Quy trình xử lý lỗi khi phân trang
+## 18. Troubleshooting workflow for pagination issues
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | What to check | How to fix |
 | --- | --- | --- |
-| Trang đầu đúng nhưng trang sau lặp lại trang đầu | Không truyền `slice.nextPageable()`, hoặc bỏ quên state trong API. | Kiểm tra state qua các lần gọi, không khởi tạo `first(...)` lại cho mọi request. |
-| Request trang 5 không có cursor | API đang dùng số trang như offset. | Yêu cầu lấy tuần tự hoặc thiết kế seek pagination. |
-| Token bị từ chối khi đổi `eventDay` | Paging state của query trước không tương thích. | Gắn cursor với tham số, tạo cursor mới cho query khác. |
-| Đổi page size giữa hai lần gọi làm kết quả bất thường | Hợp đồng phân trang/driver state thay đổi. | Giữ kích thước và ngữ cảnh ổn định; version token. |
-| Trả danh sách nhưng mất nội dung `payload` | Query chỉ chọn một phần cột hoặc dùng projection. | Xác định đây là ý đồ UI; tránh tái sử dụng partial entity để ghi. |
-| Query chậm khi page size nhỏ | Partition nóng, tombstone, nhiều request hoặc latency round-trip. | Đo end-to-end, cân bằng page size với tài nguyên. |
-| Response dùng rất nhiều RAM | Có thể service duyệt tất cả pages hoặc tải blob lớn. | Giới hạn kết quả/lượt xử lý và chọn đúng cột. |
-| `hasNext()` sai với kỳ vọng tổng số | Dữ liệu thay đổi giữa các request hoặc hiểu nhầm Slice là Page. | Dùng contract của Slice, không suy diễn total count. |
-| Cursor cũ hỏng sau khi deploy | CQL/schema/driver version/format state đổi. | Version cursor, TTL, trả lỗi hợp lệ và hướng client tải lại từ đầu. |
-| Cùng query nhưng dữ liệu tenant khác xuất hiện | Lỗi xác thực, gắn cursor sai scope hoặc thiếu tenant key. | Kiểm tra quyền mỗi request và dùng đầy đủ partition key. |
+| Page 1 works, page 2 repeats page 1 | Forgot to pass `slice.nextPageable()`, or dropped state in API | Preserve state across calls; do not re-create `first(...)` on every request |
+| Page 5 requested without a cursor | API treats page number as an offset | Require sequential paging or design seek pagination |
+| Token rejected when changing `eventDay` | Prior query's paging state is incompatible | Bind cursor to parameters; start fresh for a different query |
+| Changing page size mid-pagination behaves oddly | Driver state/paging contract changed | Keep page size and context stable; version tokens |
+| List returned missing `payload` contents | Query selects partial columns or uses a projection | Confirm this is intentional for UI; never save partial entities back |
+| Slow queries despite small page size | Hot partition, tombstones, many requests, or round-trip latency | Measure end-to-end; balance page size against resources |
+| Response consumes huge RAM | Service may be iterating all pages or loading large blobs | Bound rows/pages processed per request and select only needed columns |
+| `hasNext()` disagrees with expected total | Data changed between requests or `Slice` confused with `Page` | Follow `Slice` contract; do not infer total counts |
+| Old cursors break after deploy | CQL, schema, driver version, or token format changed | Version cursors, set TTLs, return clean errors prompting restart |
+| Query shows another tenant's data | Missing auth check, mis-scoped cursor, or missing tenant key | Enforce authorization on every request and use full partition key |
 
-### Trình tự debug nên theo
+### Recommended debugging order
 
-1. **Viết CQL thực:** xác nhận bảng, partition key, clustering order và `WHERE`.
-2. **Xác nhận trang đầu:** `CassandraPageRequest.first(size)`, kích thước trong giới hạn cho phép.
-3. **Xác nhận trang tiếp:** dùng đúng `hasNext()` và `nextPageable()`.
-4. **Giữ query context:** tham số tenant/device/day, page size và sort không đổi trái quy tắc.
-5. **Kiểm tra mapping:** entity/projection và tập cột được SELECT có phù hợp không.
-6. **Kiểm tra biến động dữ liệu:** có insert, delete, TTL trong lúc paging không.
-7. **Quan sát hệ thống:** page fetch count, latency, timeout, tombstone, heap và tải node.
+1. **Inspect actual CQL:** confirm table, partition key, clustering order, and `WHERE`.
+2. **Verify page 1:** `CassandraPageRequest.first(size)`, with size bounded within allowed limits.
+3. **Verify subsequent pages:** use `hasNext()` and `nextPageable()` properly.
+4. **Preserve query context:** keep tenant/device/day, page size, and sort unchanged.
+5. **Check mapping:** confirm entity/projection matches the `SELECT`ed column set.
+6. **Check data volatility:** check for inserts, deletes, or TTL expirations during paging.
+7. **Observe system metrics:** page fetch count, latency, timeouts, tombstones, heap, and node load.
 
-Không mặc định tăng page size hoặc dùng `ALLOW FILTERING` để “sửa” lỗi phân trang. Hai thay đổi này có thể làm truy vấn đắt hơn và không giải quyết nguyên nhân.
+Do not blindly raise page size or add `ALLOW FILTERING` to "fix" pagination errors. Both changes can make queries far more expensive without solving the root cause.
 
-## 19. Kiểm thử Slice và CassandraPageRequest
+## 19. Testing Slice and CassandraPageRequest
 
-Nên dùng **integration test với Cassandra test environment** phù hợp, vì unit test chỉ mock repository không thể xác minh cơ chế paging state hay CQL do framework thực thi.
+Use **integration tests with a real Cassandra test environment**, because unit tests mocking the repository cannot verify paging state mechanics or framework-executed CQL.
 
-### Bộ ca thử gợi ý
+### Suggested test matrix
 
-| Ca thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| 0 hàng trong partition | `getContent()` rỗng và không có slice tiếp. |
-| Ít hơn kích thước trang | Trả đúng số hàng và `hasNext()` phù hợp. |
-| Đúng bằng kích thước trang | Không tự suy diễn có trang tiếp chỉ từ `content.size()`. |
-| Nhiều hơn kích thước trang | Truy vấn slice tiếp bằng `nextPageable()`; kiểm tra không lặp/bỏ hàng khi dữ liệu ổn định. |
-| Hai event trùng timestamp | Tie-breaker `event_id` bảo đảm thứ tự trong partition. |
-| Tenant A và tenant B | Cursor không được dùng chéo tenant; yêu cầu quyền truy cập được kiểm tra. |
-| Device/day khác nhau | State của một partition không được tái sử dụng cho partition khác. |
-| Blob lớn | Projection/column selection không tải blob trong API danh sách. |
-| Dữ liệu thay đổi giữa hai slice | Ứng dụng xử lý được thay đổi theo hợp đồng, không kỳ vọng snapshot cố định. |
-| Chuyển sang ngày trước | Bắt đầu query/cursor mới; không tiếp tục state của ngày sau. |
-| Cursor hết hạn hoặc lỗi version | Trả lỗi API xác định, không chạy query với token bất kỳ. |
+| 0 rows in partition | `getContent()` is empty and no next slice exists. |
+| Fewer rows than page size | Returns exact row count and appropriate `hasNext()`. |
+| Exact match to page size | Do not infer another page exists from `content.size()` alone. |
+| More rows than page size | Query next slice via `nextPageable()`; verify no duplicates or gaps on static data. |
+| Two events sharing the same timestamp | Tie-breaker `event_id` preserves deterministic order within the partition. |
+| Tenant A and Tenant B | Cursors cannot cross tenants; authorization is enforced. |
+| Different device/day | State from one partition cannot be reused for another partition. |
+| Large blob | Projection/column selection avoids loading the blob in the list API. |
+| Data changes between two slices | Application handles shifts per contract without expecting a frozen snapshot. |
+| Stepping into the previous day | Starts a new query/cursor; does not reuse the later day's state. |
+| Expired cursor or version mismatch | Returns deterministic API error without executing with an arbitrary token. |
 
-### Pseudocode test đọc hai slice
+### Pseudocode test reading two slices
 
 ```java
-// Chuẩn bị ít nhất 5 event trong cùng partition theo thứ tự clustering.
+// Prepare at least 5 events in the same partition in clustering order.
 
 Slice<DeviceEvent> first = repository.findDailyEvents(
         tenantId, deviceId, eventDay,
@@ -809,71 +809,71 @@ assertNotEquals(
         second.getContent().get(0).getKey());
 ```
 
-Đoạn test cần imports JUnit, các biến dữ liệu thử, và một implementation entity/key hoàn chỉnh; đây là **phác thảo ca kiểm thử**, không phải test tự chạy khi copy độc lập.
+This snippet requires JUnit imports, test fixtures, and complete entity/key implementations; it is a **test case outline**, not standalone runnable code.
 
-Kiểm thử cần xác nhận thứ tự tất cả sự kiện đã đọc trên **dữ liệu cố định**, chứ không chỉ kiểm tra hai phần tử đầu khác nhau. Với tải thực, kiểm tra cả request đến Cassandra và giới hạn bộ nhớ/độ trễ theo từng slice.
+Tests should verify the ordering of all read events against **static data**, rather than checking only that the first elements differ. Under realistic load, also verify request counts to Cassandra and per-slice memory/latency bounds.
 
-## 20. Checklist thiết kế API phân trang thực tế
+## 20. Practical paginated API design checklist
 
-Trước khi phát hành một endpoint dùng `Slice`, hãy tự trả lời:
+Before releasing an endpoint powered by `Slice`, answer:
 
-1. **Mẫu truy vấn đã được xác định?** API có đủ partition key để định vị partition không?
-2. **Thứ tự xác định?** Clustering columns có phản ánh đúng thứ tự UI và có tie-breaker khi timestamp trùng không?
-3. **Giới hạn kích thước trang?** Có chặn `size` quá lớn ở biên API không?
-4. **Chỉ lấy các cột cần thiết?** Có đang tải blob hoặc text lớn không dùng tới không?
-5. **Kết quả là entity hay DTO/projection?** Có nguy cơ nạp một phần rồi lưu lại object không?
-6. **Cursor gắn ngữ cảnh?** Có version, TTL, kiểm tra quyền và chống sửa token không?
-7. **Không cần COUNT?** UI có thật sự cần tổng số hàng/trang hay chỉ nút “Xem thêm”?
-8. **Có xử lý dữ liệu thay đổi?** Có chính sách cho insert/delete/TTL giữa các lần đọc không?
-9. **Có xuyên partition?** Nếu qua nhiều ngày/shard, logic điều phối cursor đã được thiết kế chưa?
-10. **Có đo hiệu năng?** Theo dõi p95/p99 latency, số request/page, tombstone và kích thước partition chưa?
+1. **Is the access pattern defined?** Does the API supply the full partition key to locate a partition?
+2. **Is ordering deterministic?** Do clustering columns match UI order with a tie-breaker for equal timestamps?
+3. **Is page size bounded?** Do you reject overly large `size` values at the API boundary?
+4. **Are only needed columns selected?** Are you avoiding unused large blobs or text fields?
+5. **Entity or DTO/projection?** Have you eliminated the risk of saving a partially loaded entity?
+6. **Is the cursor context-bound?** Does it enforce versioning, TTL, authorization, and tamper protection?
+7. **No unnecessary COUNT?** Does the UI truly need total rows/pages, or just a "Load more" button?
+8. **Mutable data handled?** Is there a policy for inserts, deletes, and TTLs between reads?
+9. **Cross-partition traversal?** If spanning multiple days/shards, is composite cursor coordination designed?
+10. **Performance measured?** Are p95/p99 latency, requests/page, tombstones, and partition sizes monitored?
 
-Nếu câu trả lời cho câu 1 hoặc 2 là “chưa”, **đừng bắt đầu bằng việc chọn `Pageable`**. Hãy điều chỉnh thiết kế bảng theo truy vấn trước.
+If the answer to question 1 or 2 is "no", **do not start by picking `Pageable`**. Fix the table design around the query first.
 
-## 21. Bài tập vận dụng
+## 21. Practice exercises
 
-**Câu 1 — Slice hay Page?** Giao diện chỉ hiển thị 20 sự kiện và một nút “Xem thêm”. Có cần trả chính xác tổng số hàng không?
+**Question 1 — Slice or Page?** The UI shows only 20 events and a "Load more" button. Do you need to return the exact total row count?
 
-**Gợi ý:** Không. `Slice<T>` phù hợp vì cung cấp nội dung hiện tại và `hasNext()`, không yêu cầu đếm toàn bộ.
+**Hint:** No. `Slice<T>` fits because it provides current page content and `hasNext()` without requiring a full count.
 
-**Câu 2 — Trang tiếp.** Bạn đã nhận `firstSlice` và `hasNext() == true`. Có nên tạo lại `CassandraPageRequest.first(20)` để lấy trang 2?
+**Question 2 — Next page.** You received `firstSlice` with `hasNext() == true`. Should you construct `CassandraPageRequest.first(20)` again to fetch page 2?
 
-**Gợi ý:** Không. Cần dùng `firstSlice.nextPageable()` để giữ continuation state, đồng thời gọi lại cùng truy vấn với cùng tham số.
+**Hint:** No. Pass `firstSlice.nextPageable()` to carry the continuation state, and invoke the exact same query with the exact same parameters.
 
-**Câu 3 — Nhảy trang.** Client yêu cầu `page=500` nhưng không có cursor. Vì sao không thể tính trực tiếp một offset CQL tương đương?
+**Question 3 — Jumping pages.** A client requests `page=500` with no cursor. Why can't you compute an equivalent CQL offset directly?
 
-**Gợi ý:** Cassandra không hỗ trợ random-offset pagination phổ biến như RDBMS. Paging state đi theo chuỗi truy vấn; cần cursor từ các lần trước hoặc thiết kế seek pagination khác.
+**Hint:** Cassandra does not support general random-offset pagination like an RDBMS. Paging state advances sequentially through a query; you need prior cursors or a different seek-pagination design.
 
-**Câu 4 — Đổi tenant.** Người dùng lấy paging state của tenant A rồi gửi trong request của tenant B. Điều gì phải xảy ra?
+**Question 4 — Switching tenants.** A user takes Tenant A's paging state and sends it in a request for Tenant B. What must happen?
 
-**Gợi ý:** API phải xác thực/ủy quyền và từ chối cursor không đúng scope; không để paging state được tái sử dụng như quyền truy cập dữ liệu.
+**Hint:** The API must authenticate/authorize the caller and reject any out-of-scope cursor; never allow paging state to act as cross-tenant data access.
 
-**Câu 5 — Payload lớn.** Bảng chứa `payload blob` 100 KiB mỗi event nhưng màn hình chỉ cần `message`. Giải pháp nào đúng hơn: giảm page size hay chọn ít cột?
+**Question 5 — Large payload.** A table stores a 100 KiB `payload blob` per event, while the screen displays only `message`. Which fix is more targeted: shrinking page size or selecting fewer columns?
 
-**Gợi ý:** Nên **chọn đúng cột cần dùng** để tránh tải blob; đồng thời chọn page size phù hợp để kiểm soát số hàng mỗi lượt. Hai tối ưu bổ sung cho nhau.
+**Hint:** **Select only the needed columns** to avoid transferring the blob, while also choosing an appropriate page size to bound rows per fetch. The two optimizations complement each other.
 
-**Câu 6 — Đọc xuyên ngày.** Một cursor cho ngày 25 có thể tiếp tục sang ngày 24 khi đã hết dữ liệu không?
+**Question 6 — Cross-day reading.** Can a cursor for the 25th continue seamlessly into the 24th once data runs out?
 
-**Gợi ý:** Không tự động. Cần query mới theo partition key ngày 24 và một cursor ứng dụng điều phối nhiều bucket.
+**Hint:** Not automatically. You need a new query targeting the 24th's partition key and an application cursor coordinating multiple buckets.
 
-**Câu 7 — Tổng số.** `Slice.hasNext() == true` có nói còn đúng 1.000 event không?
+**Question 7 — Total count.** Does `Slice.hasNext() == true` tell you that exactly 1,000 events remain?
 
-**Gợi ý:** Không. Nó chỉ nói còn khả năng tiếp tục theo hợp đồng Slice, không cung cấp tổng số hàng còn lại.
+**Hint:** No. It only indicates that continuation is possible per the `Slice` contract, without providing a remaining row count.
 
-**Câu 8 — Ghi trong lúc đọc.** Một event mới được thêm sau khi client tải slice đầu. Các slice tiếp có phải snapshot của đúng thời điểm tải slice đầu không?
+**Question 8 — Writes during reads.** A new event is added right after a client loads the first slice. Are subsequent slices a snapshot as of when the first slice was loaded?
 
-**Gợi ý:** Không. Cassandra paging state không tự tạo snapshot bất biến xuyên nhiều request. API cần có chính sách cho dữ liệu thay đổi.
+**Hint:** No. Cassandra paging state does not create an immutable multi-request snapshot. The API needs a clear policy for concurrent changes.
 
-**Câu 9 — PageRequest thông thường.** Có thể dùng `PageRequest.of(10, 20)` rồi kỳ vọng Spring Data Cassandra tự bỏ qua đúng 200 hàng như OFFSET không?
+**Question 9 — Generic PageRequest.** Can you use `PageRequest.of(10, 20)` and expect Spring Data Cassandra to skip 200 rows like `OFFSET`?
 
-**Gợi ý:** Không nên. `CassandraPageRequest` kết hợp continuation state mới phù hợp với cơ chế đọc tiếp; chỉ số trang không đủ để nhảy tới dữ liệu.
+**Hint:** Do not rely on that. `CassandraPageRequest` paired with continuation state is what fits Cassandra's forward-reading mechanics; a page number alone cannot jump to arbitrary offsets.
 
-**Câu 10 — Hot partition.** Một thiết bị có hàng trăm triệu sự kiện/ngày. Dùng mỗi slice 20 hàng có giải quyết nguyên nhân partition nóng không?
+**Question 10 — Hot partition.** A device generates hundreds of millions of events per day. Does fetching 20-row slices eliminate the hot-partition root cause?
 
-**Gợi ý:** Không. Paging kiểm soát lượng đọc mỗi lượt nhưng không thay cấu trúc partition. Cần đánh giá bucket nhỏ hơn, phân tán tải, TTL và mô hình dữ liệu theo workload.
+**Hint:** No. Paging bounds how much is read per trip, yet it does not change partition structure. Evaluate smaller buckets, load distribution, TTLs, and workload-driven data modeling.
 
-## Tổng kết
+## Summary
 
-**`Slice<T>`** thể hiện một phần kết quả cùng khả năng đọc tiếp, còn **`CassandraPageRequest`** giúp Spring Data Cassandra điều hướng bằng **paging state** phù hợp với cơ chế CQL/driver. Hai abstraction này lý tưởng cho timeline, log và giao diện “Xem thêm” vì không yêu cầu truy vấn đếm tổng số hàng ở mỗi lần đọc. **`nextPageable()` từ slice trước**, không phải công thức offset từ số trang, là ý tưởng cốt lõi để tiếp tục.
+**`Slice<T>`** represents a portion of results alongside the ability to fetch more, while **`CassandraPageRequest`** lets Spring Data Cassandra navigate using **paging state** aligned with CQL and driver mechanics. Together, they are ideal for timelines, logs, and "Load more" interfaces because they avoid counting total rows on every read. **`nextPageable()` from the previous slice**—not offset math from a page number—is the core idea for advancing forward.
 
-Muốn phân trang đúng và hiệu quả, trước hết phải **thiết kế bảng theo truy vấn**, có đầy đủ partition key và thứ tự clustering phù hợp. Sau đó kết hợp `Slice` với lựa chọn cột/projection để giới hạn cả **số hàng** lẫn **độ rộng mỗi hàng**, bảo vệ cursor theo ngữ cảnh query/tenant và đo hiệu năng. Repository, `CassandraTemplate` hay `CqlSession` chỉ là các lớp API khác nhau; các giới hạn về **consistency, paging, tombstone, hot partition và tính phân tán** của Apache Cassandra vẫn cần được xử lý ở mức thiết kế hệ thống.
+To paginate accurately and efficiently, first **design tables around queries**, ensuring full partition keys and appropriate clustering order. Then pair `Slice` with column selection/projections to limit both **row count** and **row width**, bind cursors to query/tenant context, and benchmark performance. Repositories, `CassandraTemplate`, and `CqlSession` are merely different API layers; Apache Cassandra's **consistency, paging, tombstone, hot-partition, and distributed characteristics** still must be addressed at the system design level.

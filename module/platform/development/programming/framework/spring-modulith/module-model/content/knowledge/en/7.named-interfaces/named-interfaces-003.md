@@ -1,30 +1,30 @@
-# `@PackageInfo` khi cần biểu diễn metadata
+# `@PackageInfo` When Representing Metadata
 
-Trong Spring Modulith, metadata của một package có thể được khai báo bằng `package-info.java`. Cách này phù hợp với Java, nhưng Kotlin không có cơ chế tương đương. Khi cần mô tả một package bằng Kotlin, ta có thể tạo một class nằm ngay trong package đó và đánh dấu class bằng `@PackageInfo`.
+In Spring Modulith, a package's metadata can be declared using `package-info.java`. This works well in Java, but Kotlin has no equivalent mechanism. When you need to describe a package in Kotlin, you can create a class directly inside that package and mark the class with `@PackageInfo`.
 
-`@PackageInfo` cho Spring Modulith biết rằng class được đánh dấu là nơi đại diện cho metadata của package chứa nó. Các annotation trên class này cũng được xem xét khi Spring Modulith tra cứu annotation của package. Nhờ vậy, ta có thể khai báo `@NamedInterface`, `@ApplicationModule` và các metadata liên quan trên một class thông thường.
+`@PackageInfo` tells Spring Modulith that the marked class represents the metadata of the package containing it. Annotations on this class are also considered when Spring Modulith looks up package annotations. As a result, you can declare `@NamedInterface`, `@ApplicationModule`, and related metadata on a regular class.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `@PackageInfo` và mối quan hệ giữa class metadata với package chứa class.
-- Dùng `@PackageInfo` cùng `@NamedInterface` để khai báo một named interface bằng Kotlin.
-- Dùng class metadata để khai báo cấu hình module khi không thể hoặc không muốn dùng `package-info.java`.
-- Nhận biết những trường hợp `@PackageInfo` không cần thiết và các lỗi cấu hình thường gặp.
+- Explain the role of `@PackageInfo` and the relationship between a metadata class and its containing package.
+- Use `@PackageInfo` together with `@NamedInterface` to declare a named interface in Kotlin.
+- Use a metadata class to declare module configuration when `package-info.java` cannot or should not be used.
+- Recognize cases where `@PackageInfo` is unnecessary as well as common configuration mistakes.
 
-## 1. Vì sao cần `@PackageInfo`?
+## 1. Why is `@PackageInfo` needed?
 
-Spring Modulith cần biết package nào là API được phép sử dụng từ module khác, package nào là phần triển khai nội bộ và module được phép phụ thuộc vào những named interface nào. Các thông tin này thường được khai báo bằng annotation ở cấp package.
+Spring Modulith needs to know which packages are APIs permitted for use by other modules, which packages are internal implementation details, and which named interfaces a module is allowed to depend on. This information is typically declared using package-level annotations.
 
-Trong Java, file `package-info.java` là nơi tự nhiên để đặt annotation cho package:
+In Java, `package-info.java` is the natural place for package annotations:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Annotation ở đầu file áp dụng cho package `com.acme.shop.order.spi`. Spring Modulith có thể đọc metadata đó khi xây dựng mô hình module.
+The annotation at the top of the file applies to the `com.acme.shop.order.spi` package. Spring Modulith can read that metadata when building the module model.
 
-Kotlin không hỗ trợ `package-info.java`. Nếu chỉ đặt `@NamedInterface` lên một class Kotlin thông thường, class đó đơn thuần là một type được đánh dấu. Spring Modulith cần một dấu hiệu cho biết class này đang đại diện cho metadata của cả package. `@PackageInfo` cung cấp dấu hiệu đó.
+Kotlin does not support `package-info.java`. If you simply place `@NamedInterface` on a regular Kotlin class, that class is merely a marked type. Spring Modulith needs a signal indicating that this class represents metadata for the entire package. `@PackageInfo` provides that signal.
 
 ```kotlin
 package com.acme.shop.order.spi
@@ -37,28 +37,28 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Class `ModuleMetadata` nằm trong package `com.acme.shop.order.spi`. `@PackageInfo` đánh dấu class là đại diện metadata của package; `@NamedInterface("spi")` cung cấp nội dung metadata, tức tên của named interface. Các type khác trong cùng package, chẳng hạn `OrderPricingPort`, thuộc named interface `spi` theo quy tắc package của Spring Modulith.
+The `ModuleMetadata` class resides in the `com.acme.shop.order.spi` package. `@PackageInfo` marks the class as the metadata representative of the package; `@NamedInterface("spi")` supplies the metadata content, namely the name of the named interface. Other types in the same package, such as `OrderPricingPort`, belong to the `spi` named interface according to Spring Modulith's package rules.
 
-Điểm cần nhớ: **`@PackageInfo` không tự tạo named interface và cũng không tự mở quyền truy cập package.** Nó xác định class nào được dùng làm nơi khai báo metadata. Annotation như `@NamedInterface` mới xác định package được công bố dưới tên nào.
+Key point to remember: **`@PackageInfo` does not create a named interface on its own, nor does it automatically open package access.** It identifies which class is used as the metadata declaration site. Annotations such as `@NamedInterface` determine under what name the package is exposed.
 
-## 2. `@PackageInfo` hoạt động như thế nào?
+## 2. How does `@PackageInfo` work?
 
-`org.springframework.modulith.PackageInfo` là annotation có các đặc điểm sau:
+`org.springframework.modulith.PackageInfo` is an annotation with the following characteristics:
 
-| Đặc điểm | Ý nghĩa |
+| Characteristic | Meaning |
 |---|---|
-| `@Target(TYPE)` | Được đặt trên một type, thường là class metadata. |
-| `@Retention(RUNTIME)` | Annotation còn tồn tại lúc chạy để Spring Modulith có thể tra cứu. |
-| Có từ Spring Modulith 1.2 | Dự án cần dùng phiên bản Spring Modulith có hỗ trợ annotation này. |
-| Vai trò | Đánh dấu type là phương án thay thế `package-info.java`; annotation trên type cũng được xem xét khi tra metadata của package. |
+| `@Target(TYPE)` | Placed on a type, usually a metadata class. |
+| `@Retention(RUNTIME)` | The annotation remains available at runtime so Spring Modulith can inspect it. |
+| Available since Spring Modulith 1.2 | The project needs a Spring Modulith version that supports this annotation. |
+| Role | Marks a type as an alternative to `package-info.java`; annotations on the type are also considered when resolving package metadata. |
 
-Class metadata phải thuộc đúng package cần mô tả. Ví dụ, class ở `com.acme.shop.order.spi` đại diện cho metadata của package `com.acme.shop.order.spi`; đặt class đó ở `com.acme.shop.order` sẽ làm metadata gắn với package khác.
+The metadata class must belong to the exact package being described. For example, a class in `com.acme.shop.order.spi` represents the metadata of the `com.acme.shop.order.spi` package; placing it in `com.acme.shop.order` attaches the metadata to a different package.
 
-Một class metadata thường không chứa nghiệp vụ. Nó chỉ gom các khai báo kiến trúc liên quan đến package. Đặt tên rõ nghĩa như `ModuleMetadata` hoặc `PackageMetadata` giúp người đọc nhận ra mục đích của class.
+A metadata class typically contains no business logic. It simply gathers architectural declarations related to the package. Giving it a clear name such as `ModuleMetadata` or `PackageMetadata` helps readers recognize the purpose of the class.
 
-## 3. Khai báo named interface bằng Kotlin
+## 3. Declaring a named interface in Kotlin
 
-Giả sử module `order` có một hợp đồng SPI để module khác có thể cung cấp hoặc sử dụng chức năng định giá đơn hàng. Ta muốn công bố hợp đồng đó nhưng vẫn giữ phần triển khai nội bộ ở bên trong module.
+Suppose the `order` module has an SPI contract so other modules can provide or use order pricing functionality. We want to expose that contract while keeping the internal implementation inside the module.
 
 ```text
 com.acme.shop
@@ -74,7 +74,7 @@ com.acme.shop
     └── InventoryService.kt
 ```
 
-`OrderPricingPort.kt` khai báo hợp đồng cần công bố:
+`OrderPricingPort.kt` declares the contract to expose:
 
 ```kotlin
 package com.acme.shop.order.spi
@@ -84,7 +84,7 @@ interface OrderPricingPort {
 }
 ```
 
-`ModuleMetadata.kt` khai báo named interface cho package đó:
+`ModuleMetadata.kt` declares the named interface for that package:
 
 ```kotlin
 package com.acme.shop.order.spi
@@ -97,22 +97,22 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Khi phân tích cấu trúc ứng dụng, Spring Modulith nhận diện `com.acme.shop.order.spi` là named interface có tên `spi`. Vì vậy, module khác có thể tham chiếu các type thuộc package này theo quy tắc phụ thuộc của Spring Modulith.
+When analyzing the application structure, Spring Modulith recognizes `com.acme.shop.order.spi` as a named interface named `spi`. Therefore, other modules can reference types in this package according to Spring Modulith's dependency rules.
 
-Trong khi đó, `com.acme.shop.order.internal` vẫn là package nội bộ theo cấu trúc module thông thường. Việc đặt một type là `public` trong ngôn ngữ không đồng nghĩa type đó được công bố như API của module. Quy tắc kiến trúc của Spring Modulith mới xác định module khác có được phép phụ thuộc vào package đó hay không.
+Meanwhile, `com.acme.shop.order.internal` remains an internal package under the standard module structure. Making a type `public` in the language does not mean that type is exposed as a module API. Spring Modulith's architectural rules determine whether other modules are allowed to depend on that package.
 
-### So sánh hai cách khai báo
+### Comparing the two declaration styles
 
-| Ngôn ngữ/cách tổ chức | Nơi đặt metadata | Cách đánh dấu |
+| Language/organization style | Metadata location | How to mark |
 |---|---|---|
-| Java | `package-info.java` trong package cần mô tả | Đặt `@NamedInterface("spi")` trực tiếp lên package. |
-| Kotlin | Một class như `ModuleMetadata` trong package cần mô tả | Đặt cả `@PackageInfo` và `@NamedInterface("spi")` lên class. |
+| Java | `package-info.java` in the target package | Place `@NamedInterface("spi")` directly on the package. |
+| Kotlin | A class such as `ModuleMetadata` in the target package | Place both `@PackageInfo` and `@NamedInterface("spi")` on the class. |
 
-Hai cách biểu diễn cùng một ý nghĩa kiến trúc. Nếu package đã có `package-info.java` phù hợp trong Java, không cần tạo thêm class metadata chỉ để dùng `@PackageInfo`.
+Both styles express the same architectural intent. If a Java package already has an appropriate `package-info.java`, there is no need to create an extra metadata class just to use `@PackageInfo`.
 
-## 4. Dùng class metadata cho cấu hình module
+## 4. Using a metadata class for module configuration
 
-`@PackageInfo` cũng có thể kết hợp với `@ApplicationModule` khi cần khai báo metadata ở package gốc của một module. Ví dụ, module `inventory` chỉ được phép phụ thuộc vào named interface `spi` của module `order`:
+`@PackageInfo` can also be combined with `@ApplicationModule` when metadata needs to be declared at a module's root package. For example, the `inventory` module is only allowed to depend on the `spi` named interface of the `order` module:
 
 ```kotlin
 package com.acme.shop.inventory
@@ -125,9 +125,9 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Chuỗi `order :: spi` gồm tên module `order`, dấu phân cách `::` và tên named interface `spi`. Khai báo này giới hạn phụ thuộc được phép của `inventory` vào phần giao diện đã công bố của `order`.
+The string `order :: spi` consists of the module name `order`, the `::` separator, and the named interface name `spi`. This declaration restricts `inventory`'s allowed dependencies to the exposed interface surface of `order`.
 
-Nếu module `inventory` dùng Java, metadata tương đương có thể đặt trong `package-info.java`:
+If the `inventory` module uses Java, the equivalent metadata can be placed in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -136,35 +136,35 @@ Nếu module `inventory` dùng Java, metadata tương đương có thể đặt 
 package com.acme.shop.inventory;
 ```
 
-Không nên hiểu `@PackageInfo` là annotation thay thế `@ApplicationModule` hoặc `@NamedInterface`. Mỗi annotation có trách nhiệm riêng: `@PackageInfo` xác định class đại diện metadata; `@ApplicationModule` cấu hình module; `@NamedInterface` công bố một package dưới tên giao diện được chỉ định.
+Do not think of `@PackageInfo` as an annotation that replaces `@ApplicationModule` or `@NamedInterface`. Each annotation has its own responsibility: `@PackageInfo` identifies the metadata-representing class; `@ApplicationModule` configures the module; `@NamedInterface` exposes a package under the specified interface name.
 
-## 5. Khi nào nên dùng?
+## 5. When should you use it?
 
-Dùng `@PackageInfo` khi cần khai báo metadata gắn với package nhưng dự án không sử dụng được `package-info.java`, đặc biệt trong mã Kotlin. Nó cũng hữu ích khi nhóm muốn giữ metadata kiến trúc ngay cạnh các type của package dưới dạng một class dễ tìm.
+Use `@PackageInfo` when you need to declare package-associated metadata and the project cannot use `package-info.java`, especially in Kotlin codebases. It is also useful when a team wants to keep architectural metadata right alongside the package's types in an easy-to-find class.
 
-Không cần thêm `@PackageInfo` nếu Java package đã được mô tả trực tiếp bằng `package-info.java`. Cũng không cần tạo class metadata cho mọi package. Chỉ tạo nó ở package có metadata cần khai báo, chẳng hạn package của named interface hoặc package gốc có cấu hình `@ApplicationModule`.
+There is no need to add `@PackageInfo` if a Java package is already described directly via `package-info.java`. Nor do you need to create a metadata class for every package. Only create one in packages that need metadata declared, such as a named interface package or a root package with `@ApplicationModule` configuration.
 
-Khi thiết kế class metadata, nên tuân theo các nguyên tắc sau:
+When designing a metadata class, follow these principles:
 
-- Đặt class trong chính package cần mô tả.
-- Dùng một class chuyên biệt, tên rõ nghĩa và không chứa logic nghiệp vụ.
-- Đặt `@PackageInfo` cùng các annotation mô tả package trên class đó.
-- Giữ tên named interface nhất quán với giá trị dùng trong `allowedDependencies`.
-- Kiểm tra phiên bản `spring-modulith-core` mà dự án đang sử dụng có cung cấp `PackageInfo`.
+- Place the class inside the exact package it describes.
+- Use a dedicated class with a clear name and no business logic.
+- Place `@PackageInfo` together with the package-describing annotations on that class.
+- Keep the named interface name consistent with the value used in `allowedDependencies`.
+- Verify that the version of `spring-modulith-core` used by your project provides `PackageInfo`.
 
-## 6. Lỗi thường gặp và cách xử lý
+## 6. Common mistakes and how to fix them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Named interface không xuất hiện như mong đợi | Class metadata thiếu `@PackageInfo` hoặc đặt sai package. | Thêm `@PackageInfo` và chuyển class vào đúng package cần mô tả. |
-| Module khác không được phép tham chiếu type trong SPI | Package chưa được đánh dấu bằng `@NamedInterface`, hoặc module sử dụng chưa khai báo dependency phù hợp. | Kiểm tra `@NamedInterface("spi")` và `allowedDependencies = ["order :: spi"]`. |
-| Nghĩ rằng thêm `@PackageInfo` là đủ để công bố API | `@PackageInfo` chỉ đánh dấu nơi chứa metadata, không định nghĩa named interface. | Bổ sung annotation có ý nghĩa kiến trúc, ví dụ `@NamedInterface("spi")`. |
-| Metadata không tác động đến package dự kiến | Class metadata nằm trong package khác với package cần cấu hình. | Kiểm tra dòng `package` ở đầu file và cấu trúc thư mục nguồn. |
-| Không tìm thấy `PackageInfo` khi biên dịch | Phiên bản Spring Modulith đang dùng chưa có annotation này hoặc thiếu dependency phù hợp. | Dùng Spring Modulith từ phiên bản 1.2 trở lên và kiểm tra dependency `spring-modulith-core`. |
+| Named interface does not appear as expected | Metadata class is missing `@PackageInfo` or placed in the wrong package. | Add `@PackageInfo` and move the class into the exact package being described. |
+| Other modules are not allowed to reference types in SPI | Package is not marked with `@NamedInterface`, or the consuming module has not declared the matching dependency. | Check `@NamedInterface("spi")` and `allowedDependencies = ["order :: spi"]`. |
+| Assuming adding `@PackageInfo` is enough to expose an API | `@PackageInfo` only marks where metadata lives; it does not define a named interface. | Add the architecturally meaningful annotation, such as `@NamedInterface("spi")`. |
+| Metadata does not affect the expected package | The metadata class is in a different package than the one being configured. | Check the `package` line at the top of the file and the source directory structure. |
+| `PackageInfo` not found at compile time | The Spring Modulith version in use does not include this annotation, or the required dependency is missing. | Use Spring Modulith 1.2 or later and check the `spring-modulith-core` dependency. |
 
-## 7. Kiểm chứng cấu trúc module
+## 7. Verifying the module structure
 
-Sau khi khai báo metadata, hãy kiểm chứng mô hình module bằng `ApplicationModules`. Bài kiểm tra kiến trúc dưới đây yêu cầu Spring Modulith phân tích ứng dụng và xác nhận các quy tắc phụ thuộc:
+After declaring metadata, verify the module model with `ApplicationModules`. The architecture test below asks Spring Modulith to analyze the application and validate the dependency rules:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -179,7 +179,7 @@ class ModularityTests {
 }
 ```
 
-Nếu dùng Kotlin, có thể viết lời gọi tương đương:
+If using Kotlin, you can write the equivalent call:
 
 ```kotlin
 import org.junit.jupiter.api.Test
@@ -194,13 +194,13 @@ class ModularityTests {
 }
 ```
 
-Khi bài kiểm tra thất bại, hãy đọc thông báo để xác định package hoặc dependency vi phạm. Nếu `inventory` cần dùng `OrderPricingPort`, hãy kiểm tra type đó thực sự nằm trong `com.acme.shop.order.spi`, package có `@PackageInfo` và `@NamedInterface("spi")`, đồng thời cấu hình dependency của `inventory` tham chiếu đúng `order :: spi`.
+When the test fails, read the message to identify the violating package or dependency. If `inventory` needs to use `OrderPricingPort`, check that the type actually resides in `com.acme.shop.order.spi`, that the package has `@PackageInfo` and `@NamedInterface("spi")`, and that `inventory`'s dependency configuration references `order :: spi` properly.
 
-## 8. Ghi nhớ
+## 8. Key takeaways
 
-`@PackageInfo` là cầu nối để Spring Modulith đọc metadata package từ một class. Nó đặc biệt hữu ích trong Kotlin, nơi không có `package-info.java`. Hãy đặt class metadata trong package cần mô tả và kết hợp `@PackageInfo` với annotation mang ý nghĩa cụ thể như `@NamedInterface` hoặc `@ApplicationModule`. Sau đó dùng `ApplicationModules.verify()` để kiểm tra các ranh giới và quy tắc phụ thuộc có đúng với thiết kế hay không.
+`@PackageInfo` serves as a bridge so Spring Modulith can read package metadata from a class. It is especially useful in Kotlin, where `package-info.java` does not exist. Place the metadata class inside the package being described and combine `@PackageInfo` with an annotation carrying specific semantics such as `@NamedInterface` or `@ApplicationModule`. Then use `ApplicationModules.verify()` to check whether the boundaries and dependency rules match the design.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API – `PackageInfo`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/PackageInfo.html)

@@ -1,67 +1,67 @@
-# Tự đánh giá bằng package tree và verification evidence
+# Self-Assessment Using Package Trees and Verification Evidence
 
-Trước khi gửi một thiết kế modular monolith đi review, nhóm phát triển có thể tự kiểm tra phần lớn rủi ro cấu trúc bằng hai nguồn bằng chứng: **package tree** và **kết quả verification**. Package tree cho thấy code được tổ chức thành những vùng nào, package nào có vẻ là API và package nào chứa implementation nội bộ. Verification của Spring Modulith phân tích các application module đã phát hiện và báo các dependency vi phạm quy tắc kiến trúc.
+Before sending a modular monolith design for review, the development team can self-check most structural risks using two sources of evidence: the **package tree** and **verification results**. The package tree shows what areas the code is organized into, which packages appear to be APIs, and which contain internal implementation. Spring Modulith's verification analyzes detected application modules and reports dependencies that violate architectural rules.
 
-Hai nguồn này bổ sung cho nhau. Package tree giúp người review hiểu cấu trúc và đặt câu hỏi về ranh giới. Verification giúp xác nhận một số quy tắc dependency, cycle và encapsulation trên các class được phân tích. Tuy nhiên, một package tree trông gọn hoặc một test verification pass chưa đủ chứng minh thiết kế tốt. Nhóm vẫn phải kiểm tra ownership nghiệp vụ, contract, transaction, event và dữ liệu.
+These two sources complement each other. The package tree helps reviewers understand structure and ask questions about boundaries. Verification confirms dependency, cycle, and encapsulation rules across analyzed classes. However, a tidy-looking package tree or a passing verification test is not enough to prove a good design. The team must still inspect business ownership, contracts, transactions, events, and data.
 
-Trong SPRING_MODULITH_MODULE_MODEL, bài học này cung cấp quy trình tự đánh giá có thể lặp lại: thu thập package tree, xác định module và API, đối chiếu dependency metadata, chạy architecture verification, phân loại bằng chứng, ghi findings và chuẩn bị một báo cáo ngắn có thể chuyển cho reviewer.
+In `SPRING_MODULITH_MODULE_MODEL`, this lesson provides a repeatable self-assessment process: collecting the package tree, identifying modules and APIs, cross-checking dependency metadata, running architecture verification, classifying evidence, recording findings, and preparing a concise report to hand off to reviewers.
 
-## 1. Mục tiêu của tự đánh giá
+## 1. Self-Assessment Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Đọc package tree để nhận diện application module và package nội bộ.
-- Đối chiếu cấu trúc package với package metadata.
-- Xác định public API package, Named Interface và internal package.
-- Tìm dependency đáng chú ý từ imports và package references.
-- Hiểu kết quả ApplicationModules.verify().
-- Phân biệt bằng chứng cấu trúc với bằng chứng hành vi.
-- Ghi lại violation, vị trí, consumer, provider và mức ảnh hưởng.
-- Tạo checklist và báo cáo self-review trước khi gửi design review.
+- Read a package tree to identify application modules and internal packages.
+- Cross-check package structure against package metadata.
+- Identify public API packages, Named Interfaces, and internal packages.
+- Spot noteworthy dependencies from imports and package references.
+- Understand `ApplicationModules.verify()` output.
+- Distinguish structural evidence from behavioral evidence.
+- Document violations, locations, consumers, providers, and impact severity.
+- Produce a checklist and self-review report before submitting a design review.
 
-Mục tiêu không phải chấm điểm code bằng số lượng package hoặc số lượng violation. Mục tiêu là chứng minh các quyết định về module boundary bằng bằng chứng có thể kiểm tra lại.
+The goal is not to score code by package count or violation count. The goal is to substantiate module boundary decisions with verifiable evidence.
 
-## 2. Hai nguồn bằng chứng chính
+## 2. Two Primary Sources of Evidence
 
-### Package tree
+### Package Tree
 
-Package tree là ảnh chụp cấu trúc source package tại một thời điểm. Nó giúp trả lời:
+A package tree is a snapshot of source package structure at a point in time. It helps answer:
 
-- Có những package gốc nào dưới application package?
-- Package nào có vẻ là một capability nghiệp vụ?
-- Module có package internal riêng không?
-- Có package shared, common hoặc util quá rộng không?
-- API và implementation có được đặt ở vị trí dễ phân biệt không?
-- Có package con nào được công bố như Named Interface không?
+- Which root-level packages sit beneath the application package?
+- Which packages appear to be a business capability?
+- Do modules have their own `internal` packages?
+- Are there overly broad `shared`, `common`, or `util` packages?
+- Are APIs and implementations placed in easily distinguishable locations?
+- Are any subpackages exposed as Named Interfaces?
 
-Package tree là bằng chứng về cách code được tổ chức. Nó không tự chứng minh dependency nào đang được dùng, vì một package có thể import type từ package khác mà cây thư mục không thể hiện.
+The package tree is evidence of how code is organized. It does not prove which dependencies are actually used, because a package can import types from another package in ways a directory tree does not show.
 
-### Verification evidence
+### Verification Evidence
 
-Verification evidence là kết quả kiểm tra cấu trúc application module bằng Spring Modulith, thường thông qua:
+Verification evidence is the result of checking the application module structure with Spring Modulith, typically via:
 
 ~~~java
 ApplicationModules.of(ShopApplication.class).verify();
 ~~~
 
-Kết quả giúp xác nhận những quy tắc mà Spring Modulith đang kiểm tra trên các module được phát hiện, chẳng hạn:
+The output helps confirm the rules Spring Modulith checks on detected modules, such as:
 
-- Không có dependency cycle giữa application module.
-- Module không truy cập package nội bộ chưa được expose của module khác.
-- Các dependency được khai báo qua allowedDependencies được tuân thủ.
-- Các additional verification đang được cấu hình cũng có thể được thực thi.
+- No dependency cycles between application modules.
+- Modules do not access unexposed internal packages of other modules.
+- Dependencies declared via `allowedDependencies` are respected.
+- Configured additional verifications can also execute.
 
-Verification là bằng chứng về những quy tắc cụ thể đã chạy. Nó không tự đánh giá business cohesion, chất lượng tên module, semantics của API hoặc tính tương thích dữ liệu.
+Verification is evidence about the specific rules that ran. It does not automatically evaluate business cohesion, module naming quality, API semantics, or data compatibility.
 
-## 3. Thu thập package tree đúng phạm vi
+## 3. Collect the Package Tree with the Right Scope
 
-Trước khi tự review, xác định package gốc của ứng dụng. Ví dụ:
+Before self-reviewing, identify the application's root package. For example:
 
 ~~~text
 com.acme.shop
 ~~~
 
-Một package tree minh họa:
+An illustrative package tree:
 
 ~~~text
 com.acme.shop
@@ -89,30 +89,30 @@ com.acme.shop
         └── ProductRepository.java
 ~~~
 
-Đây là ví dụ về cấu trúc source. Khi tự đánh giá dự án thật:
+This is an example of source structure. When self-assessing a real project:
 
-1. Chọn đúng source root của ứng dụng.
-2. Ghi nhận package gốc chứa lớp Spring Boot application.
-3. Liệt kê package con trực tiếp.
-4. Mở rộng các package module để nhìn thấy API, Named Interface và internal.
-5. Đối chiếu khai báo package trong source nếu tên folder và package declaration không trùng nhau.
-6. Ghi lại thời điểm hoặc commit mà package tree đại diện.
+1. Select the application's exact source root.
+2. Record the root package containing the Spring Boot application class.
+3. List direct subpackages.
+4. Expand module packages to reveal APIs, Named Interfaces, and `internal` packages.
+5. Cross-check `package` declarations in source files in case folder names and package declarations diverge.
+6. Record the point in time or commit that the package tree represents.
 
-Không gộp package của test source vào package tree production mà không ghi rõ. Test fixture có thể mô phỏng module hoặc package mà production code không có.
+Do not mix test source packages into the production package tree without explicitly noting it. Test fixtures can simulate modules or packages that do not exist in production code.
 
-## 4. Xác định module từ package tree
+## 4. Identify Modules from the Package Tree
 
-Với cấu hình mặc định, Spring Modulith phát hiện application module từ các package con trực tiếp của package gốc ứng dụng. Trong ví dụ trên, inventory, order và catalog là các module ứng viên.
+With the default configuration, Spring Modulith detects application modules from direct subpackages of the application's root package. In the example above, `inventory`, `order`, and `catalog` are module candidates.
 
-Tự hỏi:
+Ask yourself:
 
-- Mỗi package cấp một có đại diện cho một capability nghiệp vụ không?
-- Có package cấp một chỉ chứa lớp dùng chung mà không có ownership rõ không?
-- Một capability có bị chia thành nhiều module chỉ vì framework hoặc loại class không?
-- Có nhiều trách nhiệm không liên quan bị gom vào cùng một module không?
-- Có package nằm ngoài package gốc khiến nhóm nghĩ nó được Spring Modulith phát hiện nhưng thực tế không phải vậy không?
+- Does each top-level package represent a business capability?
+- Is there a top-level package holding only shared classes without clear ownership?
+- Is a single capability split across multiple modules merely by framework or class kind?
+- Are multiple unrelated responsibilities grouped into the same module?
+- Are there packages outside the root package that the team assumes Spring Modulith detects when in reality it does not?
 
-Ví dụ, cấu trúc sau thường là dấu hiệu cần điều tra:
+For example, the following structure is usually a sign requiring investigation:
 
 ~~~text
 com.acme.shop
@@ -123,9 +123,9 @@ com.acme.shop
 └── util
 ~~~
 
-Đây là cách chia theo technical layer. Nó không cho thấy rõ module nghiệp vụ nào sở hữu use case, dữ liệu và API. Có thể các class của order, inventory và catalog bị trộn trong cùng package service hoặc repository.
+This is partitioning by technical layer. It obscures which business module owns use cases, data, and APIs. Classes for `order`, `inventory`, and `catalog` may be mixed together in the same `service` or `repository` package.
 
-Một cách tổ chức theo capability thường dễ review hơn:
+Organizing by capability is usually much easier to review:
 
 ~~~text
 com.acme.shop
@@ -140,13 +140,13 @@ com.acme.shop
     └── internal
 ~~~
 
-Tên package cụ thể có thể khác, nhưng mỗi module cần có trách nhiệm và ownership đủ rõ để giải thích.
+Specific package names may differ, but each module should have responsibilities and ownership clear enough to explain.
 
-## 5. Phân biệt package gốc, Named Interface và internal package
+## 5. Distinguish Root Packages, Named Interfaces, and Internal Packages
 
-Trong module đóng, package gốc thường là API package mặc định. Package con không tự động trở thành API chỉ vì class bên trong được khai báo public. Một package con có thể được công bố có chủ đích bằng Named Interface.
+In a closed module, the root package is normally the default API package. Subpackages do not automatically become APIs just because classes inside them are declared `public`. A subpackage can be exposed intentionally via a Named Interface.
 
-Ví dụ:
+For example:
 
 ~~~text
 inventory
@@ -159,23 +159,23 @@ inventory
     └── InventoryRepository.java
 ~~~
 
-Tự đánh dấu:
+Annotate each element for yourself:
 
-| Package/type | Vai trò dự kiến | Câu hỏi review |
+| Package/Type | Intended Role | Review Question |
 |---|---|---|
-| inventory | API package mặc định | Có chỉ chứa contract cần cho consumer không? |
-| inventory.events | Named Interface nếu được đánh dấu | Consumer nào cần event contract? |
-| inventory.internal | Implementation nội bộ | Có module ngoài nào import package này không? |
-| InventoryAvailability | Public API | Contract có ổn định và đúng capability không? |
-| InventoryRepository | Persistence implementation | Có bị lộ ra ngoài module không? |
+| `inventory` | Default API package | Does it contain only contracts needed by consumers? |
+| `inventory.events` | Named Interface if annotated | Which consumers need the event contracts? |
+| `inventory.internal` | Internal implementation | Do any external modules import this package? |
+| `InventoryAvailability` | Public API | Is the contract stable and aligned with the capability? |
+| `InventoryRepository` | Persistence implementation | Is it leaked outside the module? |
 
-Mở package-info.java để xác nhận metadata. Đừng chỉ suy luận từ tên folder events hoặc internal. Folder tên internal không tự đảm bảo Spring Modulith nhận diện mọi thứ đúng nếu package declaration hoặc module configuration khác với giả định.
+Open `package-info.java` to confirm metadata. Do not infer solely from folder names like `events` or `internal`. A folder named `internal` does not guarantee Spring Modulith treats everything as expected if package declarations or module configuration differ from assumptions.
 
-## 6. Đọc package-info.java như bằng chứng kiến trúc
+## 6. Read `package-info.java` as Architectural Evidence
 
-Package metadata giúp xác định module identity, display name, allowed dependencies và Named Interfaces.
+Package metadata establishes module identity, display name, allowed dependencies, and Named Interfaces.
 
-Ví dụ module inventory:
+Example `inventory` module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -185,14 +185,14 @@ Ví dụ module inventory:
 package com.acme.shop.inventory;
 ~~~
 
-Named Interface events:
+`events` Named Interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.inventory.events;
 ~~~
 
-Module order giới hạn dependency:
+`order` module restricting dependencies:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -203,21 +203,21 @@ Module order giới hạn dependency:
 package com.acme.shop.order;
 ~~~
 
-Khi review, ghi lại:
+During review, record:
 
-- Module identifier của provider.
-- Display name để người đọc nhận biết capability.
-- Các dependency được cho phép.
-- Named Interface nào được expose.
-- Metadata có nhất quán với package tree và imports thực tế không.
+- The provider's module identifier.
+- The display name so readers recognize the capability.
+- The permitted dependencies.
+- Which Named Interfaces are exposed.
+- Whether metadata is consistent with the package tree and actual imports.
 
-Nếu không khai báo allowedDependencies, không nên tự kết luận rằng mọi dependency đã được giới hạn bằng whitelist. Hãy phân biệt quy tắc cốt lõi về cycle/encapsulation với dependency policy được khai báo tường minh.
+If `allowedDependencies` is not declared, do not conclude that all dependencies are restricted by an allowlist. Distinguish core rules on cycles and encapsulation from an explicitly declared dependency policy.
 
-## 7. Tìm dependency từ package tree và source references
+## 7. Find Dependencies from Package Trees and Source References
 
-Package tree cho biết vị trí package, còn source references cho biết module nào đang phụ thuộc vào module nào.
+The package tree shows where packages live, while source references show which modules depend on which modules.
 
-Ví dụ:
+For example:
 
 ~~~text
 order.internal.PlaceOrderService
@@ -231,23 +231,23 @@ reporting.StockReport
   imports inventory.internal.InventoryRepository
 ~~~
 
-Hai dependency đầu có thể phù hợp với API công bố. Dependency từ reporting tới inventory.internal.InventoryRepository là dấu hiệu vi phạm encapsulation cần điều tra.
+The first two dependencies may align with exposed APIs. The dependency from `reporting` to `inventory.internal.InventoryRepository` is a sign of an encapsulation violation needing investigation.
 
-Trong quá trình self-review:
+During self-review:
 
-1. Chọn một consumer class trong mỗi module.
-2. Ghi lại các import thuộc module khác.
-3. Xác định import trỏ tới package gốc, Named Interface hay package con internal.
-4. So sánh dependency thực tế với allowedDependencies.
-5. Xác định dependency có cần thiết về nghiệp vụ hay chỉ là tiện lợi kỹ thuật.
+1. Pick consumer classes in each module.
+2. Record imports belonging to other modules.
+3. Determine whether each import points to a root package, Named Interface, or `internal` subpackage.
+4. Compare actual dependencies against `allowedDependencies`.
+5. Determine whether the dependency is business-necessary or merely technical convenience.
 
-Không coi mọi import đều là dependency giữa module. Import JDK, Spring Framework hoặc thư viện bên ngoài không phải module dependency trong application module graph.
+Do not treat every import as an inter-module dependency. Imports from the JDK, Spring Framework, or third-party libraries are not module dependencies in the application module graph.
 
-## 8. Đánh giá chiều dependency và chu kỳ
+## 8. Evaluate Dependency Direction and Cycles
 
-Một modular monolith có thể có dependency giữa các module, nhưng dependency cycle làm ranh giới khó hiểu và khó thay đổi.
+A modular monolith can have dependencies between modules, but dependency cycles make boundaries hard to understand and change.
 
-Ví dụ đồ thị mong muốn:
+Desired graph example:
 
 ~~~mermaid
 flowchart LR
@@ -256,7 +256,7 @@ flowchart LR
     I --> C
 ~~~
 
-Đồ thị có chu kỳ:
+Cyclic graph:
 
 ~~~mermaid
 flowchart LR
@@ -265,19 +265,19 @@ flowchart LR
     C --> O
 ~~~
 
-Khi đọc dependency:
+When reading dependencies:
 
-- Xác định consumer và provider cho từng cạnh.
-- Kiểm tra chiều dependency có phù hợp ownership nghiệp vụ không.
-- Tìm module chỉ được tạo ra để né cycle bằng cách chuyển class qua lại.
-- Xem dependency có thể thay bằng API ổn định hoặc event hay không.
-- Không thay synchronous command bằng event nếu consumer cần kết quả ngay.
+- Identify the consumer and provider for each edge.
+- Check whether dependency direction aligns with business ownership.
+- Look for modules created solely to dodge cycles by shuffling classes back and forth.
+- Check whether a dependency can be replaced by a stable API or event.
+- Do not replace a synchronous command with an event if the consumer needs an immediate result.
 
-Một đồ thị không có cycle vẫn có thể thiết kế kém nếu một module phụ thuộc vào quá nhiều module hoặc module provider trở thành nơi chứa mọi thứ. Hãy xem cả độ rộng và ý nghĩa của dependency.
+An acyclic graph can still be poorly designed if one module depends on too many others or a provider module becomes a dumping ground for everything. Examine both the breadth and meaning of dependencies.
 
-## 9. Chạy module verification trong test
+## 9. Run Module Verification in Tests
 
-Đặt architecture test trong test source của ứng dụng:
+Place an architecture test in the application's test sources:
 
 ~~~java
 package com.acme.shop;
@@ -294,23 +294,23 @@ class ModularityTests {
 }
 ~~~
 
-Test gọi verify() để xác nhận cấu trúc module theo các verification đang áp dụng. Khi có violation, test thất bại và diagnostic cho biết dependency hoặc package access cần xem xét.
+The test calls `verify()` to validate the module structure against active verification rules. When violations exist, the test fails and diagnostics indicate which dependencies or package accesses need attention.
 
-Kết quả test pass là bằng chứng có giá trị khi:
+A passing test result is valuable evidence when:
 
-- Test đã thực sự được chạy trong pipeline hoặc môi trường được ghi nhận.
-- Test dùng đúng application class và classpath của ứng dụng.
-- Các module cần review đã được phát hiện.
-- Không có filter hoặc custom options vô tình bỏ qua violation quan trọng.
-- Dependency và phiên bản thư viện khớp với build đang được đánh giá.
+- The test actually executed in the recorded pipeline or environment.
+- The test targets the right application class and application classpath.
+- The modules under review were actually detected.
+- No filters or custom options accidentally suppressed important violations.
+- Dependencies and library versions match the build under evaluation.
 
-Một file test tồn tại trong repository chưa phải verification evidence. Cần có kết quả chạy test tương ứng với commit được review.
+A test file existing in the repository is not verification evidence by itself. You need a test execution result corresponding to the commit under review.
 
-## 10. Phân biệt verification pass và thiết kế tốt
+## 10. Distinguish a Passing Verification from a Good Design
 
-Verification pass có nghĩa là các rule được thực thi không phát hiện violation. Nó không có nghĩa toàn bộ thiết kế đã được chứng minh đúng.
+Passing verification means the enforced rules detected no violations. It does not mean the entire design has been proven sound.
 
-Ví dụ, cấu trúc sau có thể không tạo dependency cycle:
+For example, the following structure may create zero dependency cycles:
 
 ~~~text
 com.acme.shop
@@ -323,82 +323,82 @@ com.acme.shop
 └── catalog
 ~~~
 
-Nhưng module common có thể đang sở hữu quá nhiều trách nhiệm không rõ ràng. Verification không thể tự quyết định các capability đó có nên nằm cùng nhau hay không.
+Yet the `common` module might own too many unclear responsibilities. Verification cannot decide on its own whether those capabilities belong together.
 
-Tương tự:
+Similarly:
 
-- Module có thể tuân thủ allowedDependencies nhưng API quá rộng.
-- Package internal có thể không bị truy cập nhưng module vẫn thiếu cohesion.
-- Dependency graph có thể acyclic nhưng chiều dependency không hợp lý.
-- Event có thể được expose đúng package nhưng payload không có contract ổn định.
-- Test verification có thể pass trong khi transaction semantics bị thay đổi.
+- A module can satisfy `allowedDependencies` while its API is overly broad.
+- `internal` packages may remain unaccessed while the module still lacks cohesion.
+- A dependency graph can be acyclic yet have illogical dependency directions.
+- Events may be exposed in the right package without a stable payload contract.
+- Verification tests can pass even though transaction semantics changed.
 
-Vì vậy, package tree và verification phải được kết hợp với review nghiệp vụ và contract.
+Therefore, package trees and verification must be paired with business and contract reviews.
 
-## 11. Đọc verification evidence theo từng loại violation
+## 11. Interpret Verification Evidence by Violation Type
 
-Khi test thất bại, phân loại lỗi trước khi đề xuất sửa:
+When tests fail, classify errors before proposing fixes:
 
-| Loại bằng chứng/violation | Điều cần kiểm tra |
+| Evidence / Violation Type | What to Inspect |
 |---|---|
-| Dependency cycle | Các module trong chu kỳ và chiều dependency |
-| Access to internal package | Consumer, provider và package bị truy cập |
-| Dependency not allowed | allowedDependencies của consumer và identifier provider |
-| Named Interface reference không hợp lệ | Tên interface, package-info và module identifier |
-| Additional verification failure | jMolecules/ArchUnit rule hoặc custom rule đang chạy |
-| Không có violation | Xác nhận test chạy đúng app class và options |
+| Dependency cycle | Modules in the cycle and dependency directions |
+| Access to internal package | Consumer, provider, and accessed package |
+| Dependency not allowed | Consumer's `allowedDependencies` and provider identifier |
+| Invalid Named Interface reference | Interface name, `package-info`, and module identifier |
+| Additional verification failure | Active jMolecules/ArchUnit rule or custom rule |
+| No violations | Confirm the test ran with the right app class and options |
 
-Không sửa mọi violation bằng cách mở module hoặc thêm dependency vào whitelist. Trước hết phải xác định thiết kế có thực sự cần dependency đó không và consumer có thể dùng API phù hợp hay không.
+Do not fix every violation by opening the module or adding dependencies to the allowlist. First determine whether the design genuinely needs that dependency and whether the consumer can use an appropriate API.
 
-## 12. Bằng chứng cần lưu trong self-review
+## 12. Evidence to Record in a Self-Review
 
-Một self-review có thể được reviewer khác tái kiểm tra nếu ghi rõ nguồn và phạm vi:
+A self-review can be re-verified by another reviewer if it clearly records sources and scope:
 
-| Bằng chứng | Thông tin cần lưu |
+| Evidence | Information to Record |
 |---|---|
-| Package tree | Source root, package gốc, commit hoặc thời điểm |
-| Package metadata | package-info.java và annotation liên quan |
-| Dependency references | Consumer, provider, import hoặc event subscription |
-| Verification test | Test class và application class được phân tích |
-| Test result | PASS/FAIL, số test, diagnostic liên quan |
-| Dependency configuration | Phiên bản Spring Modulith và classpath liên quan |
-| Additional rules | VerificationOptions, ArchUnit/jMolecules hoặc custom rules |
-| Findings | Vị trí, tác động, mức độ, owner và hành động |
+| Package tree | Source root, root package, commit, or timestamp |
+| Package metadata | `package-info.java` and relevant annotations |
+| Dependency references | Consumer, provider, imports, or event subscriptions |
+| Verification test | Test class and analyzed application class |
+| Test result | `PASS`/`FAIL`, test count, relevant diagnostics |
+| Dependency configuration | Spring Modulith version and relevant classpath |
+| Additional rules | `VerificationOptions`, ArchUnit/jMolecules, or custom rules |
+| Findings | Location, impact, severity, owner, and action |
 
-Không ghi “verification pass” mà thiếu test name hoặc commit. Không ghi “package tree sạch” mà không chỉ rõ package root được kiểm tra.
+Do not write "verification passed" without a test name or commit. Do not write "clean package tree" without specifying which root package was inspected.
 
-## 13. Xác nhận phạm vi của verification
+## 13. Confirm the Scope of Verification
 
-Trước khi dùng kết quả làm bằng chứng, trả lời:
+Before using results as evidence, answer:
 
-1. Application class nào được truyền vào ApplicationModules.of()?
-2. Package root nào được dùng để phát hiện module?
-3. Những module nào được phát hiện?
-4. Test chạy trên classpath nào?
-5. Có additional verification nào được bật qua classpath hoặc VerificationOptions không?
-6. Có filter, ignore hoặc custom predicate nào loại violation không?
-7. Kết quả có thuộc cùng commit với package tree không?
+1. Which application class was passed into `ApplicationModules.of()`?
+2. Which root package was used to detect modules?
+3. Which modules were detected?
+4. On which classpath did the test run?
+5. Were any additional verifications enabled via classpath or `VerificationOptions`?
+6. Did any filters, ignores, or custom predicates exclude violations?
+7. Does the result belong to the exact same commit as the package tree?
 
-Nếu không biết phạm vi, kết quả pass có thể tạo cảm giác an toàn giả. Ví dụ, test dùng nhầm application class ở một package root khác có thể không kiểm tra module mà nhóm đang review.
+Without knowing the scope, a passing result can create a false sense of security. For example, a test accidentally pointing to an application class in a different root package might fail to check the modules the team is reviewing.
 
-## 14. So sánh package tree với verification result
+## 14. Compare the Package Tree with Verification Results
 
-Hai nguồn bằng chứng nên được đối chiếu:
+Both sources of evidence should be cross-checked:
 
-| Package tree cho thấy | Verification evidence cho thấy | Nhận định |
+| Package Tree Shows | Verification Evidence Shows | Assessment |
 |---|---|---|
-| Có inventory/internal | order truy cập inventory.internal | Encapsulation bị vi phạm |
-| Có inventory/events | order phụ thuộc inventory::events | Cần xác nhận Named Interface được khai báo và dependency được cho phép |
-| Có order và inventory | Dependency cycle order ↔ inventory | Cần xem lại chiều dependency |
-| Có common package rất rộng | Không có violation | Vẫn cần review ownership và cohesion |
-| Có package con không rõ vai trò | Không có violation | Cần xác định API, internal hay module riêng |
-| Không thấy module trong tree dự kiến | Test không báo lỗi | Kiểm tra module detection và application root |
+| `inventory/internal` exists | `order` accesses `inventory.internal` | Encapsulation is violated |
+| `inventory/events` exists | `order` depends on `inventory::events` | Confirm Named Interface is declared and dependency is permitted |
+| `order` and `inventory` exist | Dependency cycle `order ↔ inventory` | Re-examine dependency direction |
+| Very broad `common` package | No violations | Still need to review ownership and cohesion |
+| Subpackage with unclear role | No violations | Clarify whether it is API, internal, or a separate module |
+| Expected module missing from tree | Test reports no errors | Check module detection and application root |
 
-Nếu package tree gợi ý một vấn đề nhưng verification không báo, đừng vội kết luận verification sai. Có thể vấn đề thuộc chất lượng thiết kế mà rule hiện tại không kiểm tra, hoặc class chưa nằm trong phạm vi phân tích.
+If the package tree suggests an issue that verification does not report, do not rush to conclude verification is broken. The issue may concern design quality outside current rules, or the classes may lie outside the analyzed scope.
 
-## 15. Ví dụ self-review một package tree
+## 15. Example Self-Review of a Package Tree
 
-Giả sử nhóm chuẩn bị review thay đổi module inventory:
+Suppose the team prepares to review a change to the `inventory` module:
 
 ~~~text
 com.acme.shop
@@ -421,17 +421,17 @@ com.acme.shop
     └── StockReport.java
 ~~~
 
-### Nhận xét từ package tree
+### Observations from the Package Tree
 
-- inventory có API ở package gốc.
-- inventory.events có vẻ là Named Interface nhưng cần mở package-info.java để xác nhận.
-- inventory.internal chứa implementation và repository.
-- order và reporting là các module khác.
-- Chưa thể biết reporting có truy cập internal hay không chỉ bằng cây package.
+- `inventory` has its API in the root package.
+- `inventory.events` looks like a Named Interface, though `package-info.java` must be opened to confirm.
+- `inventory.internal` holds implementations and repositories.
+- `order` and `reporting` are separate modules.
+- You cannot tell whether `reporting` accesses `internal` from the package tree alone.
 
-### Bằng chứng dependency
+### Dependency Evidence
 
-Giả sử source reference cho thấy:
+Suppose source references show:
 
 ~~~text
 order.internal.PlaceOrderService
@@ -441,9 +441,9 @@ reporting.StockReport
   -> inventory.internal.InventoryRepository
 ~~~
 
-Dependency thứ nhất đi qua API package. Dependency thứ hai truy cập package internal và cần được sửa hoặc có quyết định kiến trúc rõ ràng.
+The first dependency goes through the API package. The second accesses an `internal` package and must be fixed or backed by an explicit architectural decision.
 
-### Verification result giả định
+### Hypothetical Verification Result
 
 ~~~text
 Violation:
@@ -451,179 +451,179 @@ Module 'reporting' depends on non-exposed type
 'inventory.internal.InventoryRepository'
 ~~~
 
-Kết quả này phù hợp với package tree và import evidence. Nhóm có thể chuyển reporting sang một read API hoặc projection được inventory công bố thay vì dùng repository nội bộ.
+This result matches the package tree and import evidence. The team can migrate `reporting` to a read API or projection exposed by `inventory` instead of using the internal repository.
 
-Không nên thêm toàn bộ inventory.internal thành Named Interface chỉ để test pass. Làm vậy biến implementation detail thành contract và làm tăng phạm vi phụ thuộc của consumer.
+Do not make all of `inventory.internal` a Named Interface just to make the test pass. Doing so turns implementation details into a contract and widens consumer coupling.
 
-## 16. Đánh giá package tree theo từng module
+## 16. Evaluate the Package Tree Module by Module
 
-Với mỗi module, tự trả lời:
+For each module, ask yourself:
 
-### Identity và ownership
+### Identity and Ownership
 
-- Tên module có diễn đạt capability nghiệp vụ không?
-- Có owner rõ ràng cho logic và dữ liệu không?
-- Module có đang chứa nhiều capability không liên quan không?
-- Có class nào chỉ tồn tại vì cấu trúc technical layer cũ không?
+- Does the module name express a business capability?
+- Is there a clear owner for logic and data?
+- Does the module hold multiple unrelated capabilities?
+- Do any classes exist solely because of an old technical-layer structure?
 
-### API và encapsulation
+### API and Encapsulation
 
-- Package gốc chứa những contract nào?
-- Named Interface có cần thiết và được khai báo đúng không?
-- Package internal có thực sự được giữ nội bộ không?
-- API có lộ repository, entity persistence hoặc framework type không cần thiết không?
+- Which contracts reside in the root package?
+- Are Named Interfaces necessary and properly declared?
+- Are `internal` packages genuinely kept internal?
+- Does the API unnecessarily leak repositories, persistence entities, or framework types?
 
-### Dependency
+### Dependencies
 
-- Consumer nào phụ thuộc vào module?
-- Dependency có được khai báo rõ khi cần whitelist không?
-- Có cycle hoặc dependency ngược chiều không?
-- Có module nào trở thành dependency trung tâm cho mọi capability không?
+- Which consumers depend on the module?
+- Are dependencies declared explicitly when using allowlists?
+- Are there cycles or reverse dependencies?
+- Has any module become a central dependency for every capability?
 
-### Khả năng thay đổi
+### Changeability
 
-- Có thể thay implementation mà không đổi consumer không?
-- Có thể kiểm thử module độc lập ở mức phù hợp không?
-- Có event hoặc API contract rõ khi consumer cần tương tác không?
-- Có migration path nếu cần thay đổi public API không?
+- Can implementation change without changing consumers?
+- Can the module be tested independently at an appropriate level?
+- Are there clear event or API contracts when consumers need to interact?
+- Is there a migration path if a public API needs to change?
 
-## 17. Dùng trạng thái PASS, NEEDS EVIDENCE và ACTION REQUIRED
+## 17. Use `PASS`, `NEEDS EVIDENCE`, and `ACTION REQUIRED` Statuses
 
-Không nên chỉ dùng một điểm số tổng hợp. Hãy ghi trạng thái theo từng finding:
+Do not rely solely on a single summary score. Record status per finding:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to Handle |
 |---|---|---|
-| PASS | Có bằng chứng cho thấy tiêu chí được đáp ứng | Lưu evidence và tiếp tục |
-| NEEDS EVIDENCE | Chưa đủ dữ liệu để kết luận | Thu thập package metadata, references hoặc test result |
-| ACTION REQUIRED | Có vấn đề cụ thể đã được xác nhận | Tạo finding, owner và hành động |
-| ACCEPTED RISK | Rủi ro được chấp nhận có lý do và người chịu trách nhiệm | Ghi phạm vi, thời hạn review và điều kiện kết thúc |
+| `PASS` | Evidence shows the criterion is satisfied | Save evidence and proceed |
+| `NEEDS EVIDENCE` | Insufficient data to conclude | Gather package metadata, references, or test results |
+| `ACTION REQUIRED` | A concrete issue has been confirmed | Create a finding with owner and action |
+| `ACCEPTED RISK` | Risk accepted with rationale and accountable owner | Record scope, review deadline, and exit criteria |
 
-Ví dụ:
+Example:
 
-| Tiêu chí | Trạng thái | Bằng chứng/ghi chú |
+| Criterion | Status | Evidence / Notes |
 |---|---|---|
-| Module inventory có identity rõ | PASS | package-info.java có id inventory |
-| API package được xác định | PASS | InventoryAvailability ở package gốc |
-| reporting không truy cập internal | ACTION REQUIRED | Import InventoryRepository trong StockReport |
-| Không có dependency cycle | PASS | ApplicationModules.verify() pass phần cycle |
-| Event contract ổn định | NEEDS EVIDENCE | Chưa có consumer contract test |
+| `inventory` module has clear identity | `PASS` | `package-info.java` has id `inventory` |
+| API package is defined | `PASS` | `InventoryAvailability` in root package |
+| `reporting` does not access `internal` | `ACTION REQUIRED` | Imports `InventoryRepository` in `StockReport` |
+| No dependency cycles | `PASS` | `ApplicationModules.verify()` passes cycle check |
+| Event contract is stable | `NEEDS EVIDENCE` | Consumer contract test missing |
 
-Trạng thái NEEDS EVIDENCE không phải PASS. Nếu thiếu bằng chứng quan trọng, reviewer cần biết điều đó trước khi approve.
+`NEEDS EVIDENCE` is not `PASS`. If key evidence is missing, reviewers need to know before approving.
 
-## 18. Ghi finding có thể hành động
+## 18. Write Actionable Findings
 
-Một finding tốt gồm:
+A good finding includes:
 
-- **Vị trí:** package, class hoặc metadata.
-- **Bằng chứng:** package tree, import, diagnostic hoặc test.
-- **Tác động:** dependency, encapsulation hoặc contract nào bị ảnh hưởng.
-- **Hành động:** thay đổi cụ thể cần thực hiện.
-- **Owner:** người hoặc nhóm chịu trách nhiệm.
-- **Điều kiện đóng:** bằng chứng nào xác nhận đã sửa.
+- **Location:** package, class, or metadata.
+- **Evidence:** package tree, imports, diagnostics, or tests.
+- **Impact:** which dependency, encapsulation, or contract is affected.
+- **Action:** concrete change required.
+- **Owner:** responsible person or team.
+- **Closure criteria:** what evidence confirms the fix.
 
-Ví dụ:
+Example:
 
 ~~~text
-Finding: reporting truy cập repository nội bộ của inventory
+Finding: reporting accesses inventory's internal repository
 
-Vị trí:
+Location:
 reporting.StockReport
 inventory.internal.InventoryRepository
 
-Bằng chứng:
-Source reference cho thấy reporting import InventoryRepository.
-ApplicationModules.verify() báo dependency tới non-exposed type.
+Evidence:
+Source reference shows reporting imports InventoryRepository.
+ApplicationModules.verify() reports dependency on non-exposed type.
 
-Tác động:
-reporting phụ thuộc trực tiếp persistence implementation của inventory.
-Inventory không thể thay repository mà không ảnh hưởng consumer.
+Impact:
+reporting depends directly on inventory's persistence implementation.
+inventory cannot change its repository without breaking consumers.
 
-Hành động:
-Cung cấp read API hoặc projection phù hợp cho reporting.
-Chuyển StockReport sang contract được công bố.
+Action:
+Provide an appropriate read API or projection for reporting.
+Migrate StockReport to the exposed contract.
 
-Điều kiện đóng:
-Không còn import inventory.internal từ reporting.
-Architecture verification pass trên cùng commit.
+Closure criteria:
+No remaining imports of inventory.internal from reporting.
+Architecture verification passes on the same commit.
 ~~~
 
-Tránh finding chung như “cần cải thiện module boundary”. Hãy chỉ ra chính xác consumer, provider và reference gây vấn đề.
+Avoid vague findings like "improve module boundaries." Pinpoint the exact consumer, provider, and problematic reference.
 
-## 19. Những giới hạn của package tree và verification evidence
+## 19. Limitations of Package Trees and Verification Evidence
 
-Hai nguồn bằng chứng này không bao phủ toàn bộ hệ thống.
+These two sources of evidence do not cover the entire system.
 
-| Điều chưa được chứng minh | Bằng chứng bổ sung nên có |
+| What Remains Unproven | Additional Evidence Needed |
 |---|---|
-| Business cohesion của module | Use case map, domain model, review với owner |
-| API có giữ semantics không | Characterization và contract tests |
-| Event consumer hiểu payload không | Serialization/schema compatibility test |
-| Transaction có đúng không | Integration test và transaction scenario |
-| Data ownership có được tuân thủ không | Repository/query inventory, database access review |
-| HTTP client có tương thích không | OpenAPI diff và consumer contract test |
-| Configuration có được bind không | Configuration metadata và context test |
-| Runtime behavior có ổn định không | Log, metric, trace và deployment observation |
-| Consumer ngoài source tree còn tồn tại không | Integration inventory và owner confirmation |
+| Business cohesion of modules | Use case maps, domain models, owner reviews |
+| Whether APIs preserve semantics | Characterization and contract tests |
+| Whether event consumers understand payloads | Serialization/schema compatibility tests |
+| Whether transactions are correct | Integration tests and transaction scenarios |
+| Whether data ownership is respected | Repository/query inventory, database access review |
+| Whether HTTP clients remain compatible | OpenAPI diffs and consumer contract tests |
+| Whether configuration binds properly | Configuration metadata and context tests |
+| Whether runtime behavior is stable | Logs, metrics, traces, and deployment observation |
+| Whether consumers exist outside the source tree | Integration inventory and owner confirmation |
 
-Package tree có thể bỏ sót dependency phát sinh qua reflection, configuration hoặc external integration. Verification cũng chỉ kiểm tra những gì nằm trong phạm vi module model và rule đang chạy.
+Package trees can miss dependencies introduced via reflection, configuration, or external integrations. Verification only checks what falls within the active module model and rules.
 
-## 20. Quy trình tự đánh giá trước design review
+## 20. Pre-Review Self-Assessment Process
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Chốt phạm vi:** ghi commit, application class và source root.
-2. **Thu thập package tree:** lấy package tree của production source.
-3. **Đánh dấu module:** xác định module gốc, identifier và display name.
-4. **Đọc metadata:** kiểm tra @ApplicationModule, allowedDependencies và Named Interface.
-5. **Đánh dấu API/internal:** xác định contract và implementation.
-6. **Lập dependency list:** ghi consumer, provider và package/type được tham chiếu.
-7. **Chạy architecture verification:** lưu test name và kết quả thuộc đúng commit.
-8. **Phân loại violation:** cycle, internal access, dependency policy hoặc additional rule.
-9. **Đối chiếu evidence:** xác nhận package tree, source reference và diagnostic có nhất quán.
-10. **Đánh giá giới hạn:** ghi rõ contract hoặc runtime behavior chưa được kiểm chứng.
-11. **Tạo findings:** mỗi finding có bằng chứng, tác động, owner và điều kiện đóng.
-12. **Chuẩn bị báo cáo:** chuyển trạng thái PASS, NEEDS EVIDENCE, ACTION REQUIRED hoặc ACCEPTED RISK.
+1. **Lock scope:** record commit, application class, and source root.
+2. **Collect package tree:** capture the production source package tree.
+3. **Mark modules:** identify root modules, identifiers, and display names.
+4. **Read metadata:** inspect `@ApplicationModule`, `allowedDependencies`, and Named Interfaces.
+5. **Mark API/internal:** separate contracts from implementations.
+6. **Build dependency list:** record consumers, providers, and referenced packages/types.
+7. **Run architecture verification:** save the test name and result tied to the commit.
+8. **Classify violations:** cycles, internal accesses, dependency policies, or additional rules.
+9. **Cross-check evidence:** confirm package tree, source references, and diagnostics align.
+10. **Assess limitations:** note contracts or runtime behaviors not yet verified.
+11. **Create findings:** each finding has evidence, impact, owner, and closure criteria.
+12. **Prepare report:** assign `PASS`, `NEEDS EVIDENCE`, `ACTION REQUIRED`, or `ACCEPTED RISK`.
 
-Không sửa package tree chỉ để làm sơ đồ đẹp. Nếu cấu trúc hiện tại không phù hợp, hãy ghi lại lý do và thay đổi đề xuất trước khi thực hiện refactor.
+Do not alter the package tree just to make the diagram look pretty. If the current structure is unsuitable, document the rationale and proposed changes before refactoring.
 
-## 21. Checklist tự đánh giá
+## 21. Self-Assessment Checklist
 
-### Phạm vi và cấu trúc
+### Scope and Structure
 
-- [ ] Đã xác định đúng application package và application class.
-- [ ] Package tree thuộc đúng source root và commit.
-- [ ] Các package con trực tiếp đã được phân loại thành module hoặc package phụ trợ.
-- [ ] Tên module phản ánh capability nghiệp vụ.
-- [ ] Không có package shared/common/util quá rộng chưa được giải thích.
+- [ ] Correct application package and application class identified.
+- [ ] Package tree belongs to the exact source root and commit.
+- [ ] Direct subpackages classified as modules or supporting packages.
+- [ ] Module names reflect business capabilities.
+- [ ] No unexplained overly broad `shared`/`common`/`util` packages.
 
-### API và encapsulation
+### API and Encapsulation
 
-- [ ] Đã đọc package-info.java của module.
-- [ ] Đã xác định module identifier và display name.
-- [ ] Đã đánh dấu API package và Named Interface.
-- [ ] Đã xác định internal package.
-- [ ] Consumer không truy cập implementation nội bộ ngoài ý muốn.
+- [ ] Module `package-info.java` files reviewed.
+- [ ] Module identifiers and display names identified.
+- [ ] API packages and Named Interfaces marked.
+- [ ] `internal` packages identified.
+- [ ] Consumers do not access internal implementations unintentionally.
 
-### Dependency và verification
+### Dependencies and Verification
 
-- [ ] Đã liệt kê consumer/provider và import liên module.
-- [ ] Đã kiểm tra allowedDependencies nếu module dùng whitelist.
-- [ ] Đã kiểm tra Named Interface reference.
-- [ ] Architecture test gọi đúng application class.
-- [ ] Test đã chạy và kết quả thuộc đúng commit.
-- [ ] Không có filter hoặc ignore che violation ngoài ý muốn.
-- [ ] Các violation đã được phân loại theo nguồn.
+- [ ] Consumers/providers and cross-module imports listed.
+- [ ] `allowedDependencies` checked if modules use allowlists.
+- [ ] Named Interface references checked.
+- [ ] Architecture test invokes the right application class.
+- [ ] Tests executed and results belong to the right commit.
+- [ ] No filters or ignores accidentally hide violations.
+- [ ] Violations classified by source.
 
-### Chất lượng bằng chứng
+### Quality of Evidence
 
-- [ ] Package tree và verification result nhất quán.
-- [ ] Finding có vị trí và diagnostic/source reference.
-- [ ] Test bổ sung được chọn cho contract, data và behavior khi cần.
-- [ ] Các phần NEEDS EVIDENCE được ghi rõ.
-- [ ] Mỗi ACTION REQUIRED có owner và điều kiện đóng.
-- [ ] ACCEPTED RISK có lý do và thời hạn review.
+- [ ] Package tree and verification results are consistent.
+- [ ] Findings include locations and diagnostic/source references.
+- [ ] Additional tests chosen for contracts, data, and behavior where needed.
+- [ ] `NEEDS EVIDENCE` items clearly noted.
+- [ ] Every `ACTION REQUIRED` has an owner and closure criteria.
+- [ ] `ACCEPTED RISK` has rationale and review deadline.
 
-## 22. Mẫu báo cáo self-review
+## 22. Self-Review Report Template
 
 ~~~markdown
 # Modular Design Self-Review
@@ -635,7 +635,7 @@ Không sửa package tree chỉ để làm sơ đồ đẹp. Nếu cấu trúc h
 - Source root:
 
 ## Package tree
-<Dán package tree hoặc đường dẫn tới artifact>
+<Paste package tree or path to artifact>
 
 ## Module inventory
 | Module package | Identifier | Display name | Public API | Named Interfaces |
@@ -663,13 +663,13 @@ Không sửa package tree chỉ để làm sơ đồ đẹp. Nếu cấu trúc h
 <Ready for review / Ready with accepted risks / Needs changes>
 ~~~
 
-## 23. Kết luận
+## 23. Conclusion
 
-Package tree giúp nhìn thấy cấu trúc module, vị trí API và implementation nội bộ. Verification evidence giúp xác nhận các quy tắc dependency, cycle và encapsulation mà Spring Modulith đang kiểm tra. Khi đối chiếu hai nguồn này, nhóm có thể phát hiện package được tổ chức chưa hợp lý, consumer truy cập internal package, dependency policy chưa đúng hoặc phạm vi verification chưa đầy đủ.
+The package tree reveals module structure, API locations, and internal implementations. Verification evidence confirms the dependency, cycle, and encapsulation rules checked by Spring Modulith. Cross-checking these two sources helps the team spot poorly organized packages, consumers accessing internal packages, misconfigured dependency policies, or incomplete verification coverage.
 
-Một kết quả verify pass chỉ chứng minh các rule đã chạy không tìm thấy violation trong phạm vi được kiểm tra. Nó không chứng minh business cohesion, API semantics, event compatibility, transaction, data ownership hoặc runtime behavior. Hãy bổ sung contract và integration evidence theo rủi ro, ghi findings có thể hành động và nêu rõ phần chưa có bằng chứng. Một self-review tốt giúp design reviewer tái kiểm tra được package tree, test result, phạm vi phân tích và quyết định kiến trúc trên cùng một commit.
+A passing `verify()` result only proves the executed rules found no violations within the checked scope. It does not prove business cohesion, API semantics, event compatibility, transactions, data ownership, or runtime behavior. Supplement with contract and integration evidence according to risk, write actionable findings, and clearly state where evidence is missing. A solid self-review enables design reviewers to re-verify the package tree, test results, analysis scope, and architectural decisions on the exact same commit.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

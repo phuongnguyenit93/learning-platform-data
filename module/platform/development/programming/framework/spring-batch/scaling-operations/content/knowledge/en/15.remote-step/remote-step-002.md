@@ -1,26 +1,26 @@
-# MessagingTemplate gửi StepExecution request trong Remote Step
+# MessagingTemplate Sending StepExecution Requests in Remote Step
 
-Khi một job Spring Batch chạy trên node điều phối nhưng một step cần sử dụng CPU, bộ nhớ hoặc kết nối dữ liệu của máy khác, **Remote Step** cho phép điều phối step đó qua thông điệp. Trong Spring Batch **6.0 trở lên**, lớp `RemoteStep` nhận một `MessagingTemplate` để gửi **yêu cầu thực thi step** (`StepExecutionRequest`) đến worker. Worker nhận yêu cầu, thực thi `Step` thực tế và cập nhật trạng thái trong `JobRepository` dùng chung; phía điều phối theo dõi kết quả qua repository.
+When a Spring Batch job runs on a coordinator node but a step needs the CPU, memory, or data connections of another machine, **Remote Step** allows coordinating that step via messaging. In Spring Batch **6.0 and later**, the `RemoteStep` class takes a `MessagingTemplate` to send a **step execution request** (`StepExecutionRequest`) to a worker. The worker receives the request, executes the actual `Step`, and updates the status in a shared `JobRepository`; the coordinator observes the result through the repository.
 
-Đây là một cách mở rộng Spring Batch trong module `SPRING_BATCH_SCALING_OPERATIONS`. Muốn vận hành đúng cần hiểu đường đi của request, phân biệt việc **gửi thông điệp thành công** với **step xử lý thành công**, rồi phối hợp timeout, retry/restart, thread safety, metrics và giới hạn tài nguyên.
+This is a scaling approach in the `SPRING_BATCH_SCALING_OPERATIONS` module. Operating it properly requires understanding the request path, distinguishing **successfully sending a message** from **successfully executing the step**, and coordinating timeouts, retry/restart, thread safety, metrics, and resource limits.
 
-> **Phạm vi phiên bản:** API `org.springframework.batch.integration.remote.RemoteStep` được giới thiệu từ **Spring Batch 6.0**. Với Spring Batch 5.x, muốn chuyển phần việc ra worker thường dùng *remote partitioning* (`MessageChannelPartitionHandler`, `RemotePartitioningManagerStepBuilder`) hoặc remote chunking. Hai cơ chế này có nét giống về messaging nhưng **không phải** cùng một API với `RemoteStep` 6.x.
+> **Version Scope:** The `org.springframework.batch.integration.remote.RemoteStep` API was introduced in **Spring Batch 6.0**. In Spring Batch 5.x, offloading work to workers typically used *remote partitioning* (`MessageChannelPartitionHandler`, `RemotePartitioningManagerStepBuilder`) or remote chunking. Those two mechanisms share similarities in messaging, but they are **not** the same API as `RemoteStep` 6.x.
 
-## 1. Những thành phần tham gia
+## 1. Participating Components
 
-| Thành phần | Trách nhiệm | Chạy ở đâu? |
+| Component | Responsibility | Where Does It Run? |
 | --- | --- | --- |
-| `Job` và `RemoteStep` | Định nghĩa luồng job, yêu cầu chạy worker step và theo dõi kết quả | Node điều phối (manager) |
-| `MessagingTemplate` | Gửi message tới `MessageChannel`; cung cấp cấu hình channel và send timeout | Manager |
-| `MessageChannel`, `IntegrationFlow` | Đưa message từ ứng dụng tới hệ thống messaging và từ hệ thống messaging vào ứng dụng | Cả hai phía |
-| Broker/transport, ví dụ JMS | Chuyển request giữa các tiến trình/máy | Hạ tầng messaging |
-| `StepExecutionRequest` | DTO mang tên worker step và ID của `StepExecution` | Được gửi qua message |
-| `StepExecutionRequestHandler` | Xử lý request; tìm step theo tên và phối hợp thực thi theo ID được yêu cầu | Worker |
-| `StepLocator` | Tra cứu bean `Step` thực tế mà worker cần chạy | Worker |
-| `JobRepository` | Lưu `JobExecution`, `StepExecution`, `ExecutionContext`, status và checkpoint | **Dùng chung** giữa manager và worker |
-| `Tasklet` hoặc chunk-oriented worker step | Thực hiện nghiệp vụ thực tế | Worker |
+| `Job` and `RemoteStep` | Defines the job flow, requests worker step execution, and tracks results | Coordinator node (manager) |
+| `MessagingTemplate` | Sends messages to a `MessageChannel`; provides channel and send timeout configuration | Manager |
+| `MessageChannel`, `IntegrationFlow` | Moves messages from the application to the messaging system and from the messaging system into the application | Both sides |
+| Broker/transport, e.g., JMS | Transports requests between processes/machines | Messaging infrastructure |
+| `StepExecutionRequest` | DTO carrying the worker step name and the `StepExecution` ID | Sent over messaging |
+| `StepExecutionRequestHandler` | Handles the request; locates the step by name and coordinates execution for the requested ID | Worker |
+| `StepLocator` | Looks up the actual `Step` bean the worker needs to run | Worker |
+| `JobRepository` | Stores `JobExecution`, `StepExecution`, `ExecutionContext`, status, and checkpoints | **Shared** between manager and worker |
+| `Tasklet` or chunk-oriented worker step | Performs the actual business work | Worker |
 
-Sơ đồ luồng một remote step:
+Flow diagram of a remote step:
 
 ```mermaid
 sequenceDiagram
@@ -29,49 +29,49 @@ sequenceDiagram
     participant M as MessagingTemplate
     participant Q as MessageChannel + Broker
     participant H as StepExecutionRequestHandler
-    participant R as JobRepository chung
+    participant R as Shared JobRepository
     participant W as workerImportStep
 
-    J->>R: Tạo/ghi StepExecution của lần chạy
-    J->>M: Gửi yêu cầu thực thi remote step
+    J->>R: Create/save StepExecution for the run
+    J->>M: Send remote step execution request
     M->>Q: Message(StepExecutionRequest)
-    Q-->>H: Chuyển request sang worker
-    H->>R: Tra cứu StepExecution theo ID
-    H->>W: Tìm step qua StepLocator và thực thi
-    W->>R: Ghi status, context, counters, checkpoint
-    loop Poll định kỳ
-        J->>R: Kiểm tra trạng thái StepExecution
-        R-->>J: Trạng thái hiện tại
+    Q-->>H: Deliver request to worker
+    H->>R: Look up StepExecution by ID
+    H->>W: Locate step via StepLocator and execute
+    W->>R: Write status, context, counters, checkpoint
+    loop Periodic polling
+        J->>R: Check StepExecution status
+        R-->>J: Current status
     end
-    J-->>J: Tiếp tục job hoặc báo lỗi theo kết quả
+    J-->>J: Continue job or report error based on result
 ```
 
-**Điểm cốt lõi:** thông điệp ra khỏi manager không mang toàn bộ dữ liệu cần xử lý. Manager gửi **lệnh tham chiếu đến một `StepExecution`**, còn worker dùng metadata đã được lưu và các nguồn dữ liệu được cấu hình để xử lý. Điều này giảm kích thước request và hỗ trợ khôi phục, nhưng cũng tạo điều kiện bắt buộc: worker phải truy cập đúng **repository chung** và tìm được step theo tên.
+**Core point:** The message leaving the manager does not carry all the data to process. The manager sends a **command referencing a `StepExecution`**, while the worker uses stored metadata and configured data sources to process the work. This reduces request size and supports recovery, but introduces a strict requirement: the worker must access the exact **shared repository** and locate the step by name.
 
-## 2. `StepExecutionRequest` chứa gì?
+## 2. What Does `StepExecutionRequest` Contain?
 
-DTO `org.springframework.batch.integration.partition.StepExecutionRequest` cung cấp hai thông tin chính:
+The DTO `org.springframework.batch.integration.partition.StepExecutionRequest` provides two main pieces of information:
 
 ```java
-// Mô phỏng payload để hiểu ý nghĩa; RemoteStep tạo/gửi request trong nội bộ.
+// Simulated payload to illustrate meaning; RemoteStep creates/sends the request internally.
 StepExecutionRequest request =
         new StepExecutionRequest("workerImportStep", 42017L);
 ```
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `stepName` | `workerImportStep` | Tên step để `StepLocator` tìm đúng bean ở worker |
-| `stepExecutionId` | `42017` | Khóa của `StepExecution` đã được tạo và lưu trong `JobRepository` |
+| `stepName` | `workerImportStep` | Step name so `StepLocator` finds the right bean on the worker |
+| `stepExecutionId` | `42017` | Key of the `StepExecution` already created and saved in `JobRepository` |
 
-Đừng nhầm `stepName` trong request với tên step phía manager. Ví dụ `RemoteStep("remoteImportStep", "workerImportStep", ...)`: `remoteImportStep` là step được job gọi ở manager, còn `workerImportStep` là tên step cần chạy ở worker. Cả hai tên phải được cấu hình đúng vai trò; đổi tên worker bean nhưng không đổi cấu hình manager sẽ khiến yêu cầu không tìm được step.
+Do not confuse `stepName` in the request with the step name on the manager side. For example, in `RemoteStep("remoteImportStep", "workerImportStep", ...)`: `remoteImportStep` is the step invoked by the job on the manager, whereas `workerImportStep` is the step name to run on the worker. Both names must be configured for their exact roles; renaming the worker bean without updating the manager config will prevent requests from finding the step.
 
-Cần phân biệt **request được nhận** và **business logic đã chạy xong**: `MessagingTemplate.send(...)` báo về kết quả gửi vào channel theo hợp đồng messaging; nó không xác nhận worker đã commit tất cả chunk hay hoàn thành step. Với `RemoteStep`, kết quả thực thi được xác nhận thông qua cập nhật `StepExecution` trong `JobRepository`.
+Distinguish **request accepted** from **business logic finished**: `MessagingTemplate.send(...)` reports the result of sending to the channel per the messaging contract; it does not confirm that the worker has committed all chunks or completed the step. With `RemoteStep`, execution completion is confirmed by updates to `StepExecution` in `JobRepository`.
 
-## 3. Cấu hình phía manager để gửi request
+## 3. Manager-Side Configuration to Send Requests
 
-Ví dụ sau dành cho Spring Batch 6.x với Spring Integration JMS. Có hai ứng dụng/tiến trình riêng: manager định nghĩa `RemoteStep`, còn worker định nghĩa `workerImportStep`. Giả sử ứng dụng đã có `JobRepository`, `ConnectionFactory` của JMS và kết nối đến cùng broker.
+The following example is for Spring Batch 6.x with Spring Integration JMS. There are two separate applications/processes: the manager defines `RemoteStep`, while the worker defines `workerImportStep`. Assume the application already has a `JobRepository`, a JMS `ConnectionFactory`, and connectivity to the same broker.
 
-### 3.1. Tạo channel và `MessagingTemplate`
+### 3.1. Creating the Channel and `MessagingTemplate`
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -133,7 +133,7 @@ public class RemoteStepManagerConfiguration {
 }
 ```
 
-Đây là **mẫu cấu hình cho manager**, chưa phải một ứng dụng hoàn chỉnh: cần cấu hình JMS provider, database dùng làm `JobRepository`, dependency tương thích và `Job` có `remoteImportStep` trong flow. Ví dụ job gọi step này:
+This is a **manager configuration sample**, not a complete runnable application: you still need a JMS provider configuration, a database for `JobRepository`, compatible dependencies, and a `Job` referencing `remoteImportStep` in its flow. Example job calling this step:
 
 ```java
 @Bean
@@ -144,34 +144,34 @@ public Job importJob(JobRepository jobRepository, Step remoteImportStep) {
 }
 ```
 
-Tại sao cần từng phần?
+Why is each part needed?
 
-1. `DirectChannel` là điểm gửi nội bộ của Spring Integration. Nó **không phải** hàng đợi liên máy; `remoteStepOutboundFlow` mới chuyển message ra JMS.
-2. `MessagingTemplate.setDefaultChannel(requests)` cho phép `RemoteStep` gửi request vào đúng channel. Có thể cấu hình channel qua `RemoteStep.setMessageChannel(...)` theo API; không cấu hình hai đường gửi khác nhau ngoài ý muốn.
-3. `sendTimeout` giới hạn thời gian thao tác gửi/chờ channel theo tính chất transport. Nó **không** phải timeout cho toàn bộ thời gian worker chạy.
-4. `remoteStepOutboundFlow` kết nối channel với queue `batch.remote-step.requests`. Cùng tên destination phải được dùng trong worker.
-5. `setPollInterval(...)` điều chỉnh nhịp kiểm tra `JobRepository`; `setTimeout(...)` là giới hạn chờ của cơ chế remote step. Cả hai tính bằng **mili giây**. Các giá trị 2 giây và 30 phút chỉ minh họa: phải chọn theo workload và SLA.
-6. `remoteStepName` là `workerImportStep`, đúng với tên step sẽ được worker đăng ký.
+1. `DirectChannel` is an in-process Spring Integration dispatch point. It is **not** a cross-machine queue; `remoteStepOutboundFlow` is what forwards the message to JMS.
+2. `MessagingTemplate.setDefaultChannel(requests)` allows `RemoteStep` to send requests to the right channel. You can also configure the channel via `RemoteStep.setMessageChannel(...)` per the API; avoid unintentionally configuring two different send paths.
+3. `sendTimeout` limits the channel send/wait operation depending on transport characteristics. It is **not** a timeout for the entire worker runtime.
+4. `remoteStepOutboundFlow` connects the channel to the `batch.remote-step.requests` queue. The same destination name must be used on the worker.
+5. `setPollInterval(...)` controls the `JobRepository` polling cadence; `setTimeout(...)` is the wait limit for the remote step mechanism. Both are in **milliseconds**. The values 2 seconds and 30 minutes are purely illustrative: choose them based on workload and SLA.
+6. `remoteStepName` is `workerImportStep`, matching the step name registered on the worker.
 
-**Không tự viết một vòng `for` gửi lại request** sau mỗi lần `send` thành công. `RemoteStep` đã chịu trách nhiệm giao tiếp ở mức step; gửi lặp mù quáng có thể khiến cùng một `StepExecution` được thực thi nhiều lần hoặc chồng lấn. Nếu cần retry do mất kết nối/broker, phải phối hợp chính sách retry tại transport với kiểm soát giao lại yêu cầu và khả năng idempotent của nghiệp vụ.
+**Do not write your own `for` loop to resend requests** after a successful `send`. `RemoteStep` already manages communication at the step level; blindly resending can cause the same `StepExecution` to run multiple times or overlap. If retries are needed for connection/broker failures, coordinate transport-level retry policies with duplicate request protection and business idempotency.
 
-### 3.2. Dependency và môi trường
+### 3.2. Dependencies and Environment
 
-Một ứng dụng sử dụng `RemoteStep` cần module Spring Batch Integration và cơ chế truyền thông Spring Integration tương ứng. Ví dụ Gradle, phiên bản nên được quản lý nhất quán bằng Spring Boot dependency management hoặc BOM của hệ thống:
+An application using `RemoteStep` requires the Spring Batch Integration module and the corresponding Spring Integration transport module. For Gradle, versions should be managed consistently via Spring Boot dependency management or the system BOM:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.batch:spring-batch-integration'
     implementation 'org.springframework.integration:spring-integration-jms'
-    // Bổ sung JMS provider và JDBC driver phù hợp với hạ tầng triển khai.
+    // Add the JMS provider and JDBC driver matching your deployment infrastructure.
 }
 ```
 
-Đừng đặt producer/consumer dùng các phiên bản message serialization không tương thích; khi nâng version, kiểm tra format payload và cấu hình convert/deserialization của JMS provider. Bảo vệ đường kết nối broker bằng xác thực, TLS và quyền đọc/ghi queue riêng.
+Do not let producers and consumers use incompatible message serialization versions; when upgrading versions, check payload formats and the JMS provider's converter/deserialization configuration. Secure broker connections with authentication, TLS, and dedicated queue read/write permissions.
 
-## 4. Worker nhận request và chạy `Step` như thế nào?
+## 4. How Does the Worker Receive Requests and Run the `Step`?
 
-Ở ứng dụng worker, `StepExecutionRequestHandler` nhận request từ Spring Integration, tra cứu `StepExecution` qua `JobRepository`, rồi định vị `Step` theo `stepName` bằng `StepLocator`. `Step` thực thi business logic và cập nhật metadata.
+In the worker application, `StepExecutionRequestHandler` receives the request from Spring Integration, looks up the `StepExecution` via `JobRepository`, and locates the `Step` by `stepName` using `StepLocator`. The `Step` executes the business logic and updates metadata.
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -199,8 +199,8 @@ public class RemoteStepWorkerConfiguration {
             PlatformTransactionManager transactionManager) {
         return new StepBuilder("workerImportStep", jobRepository)
                 .tasklet((contribution, chunkContext) -> {
-                    // Thay bằng xử lý nhập dữ liệu thực tế.
-                    System.out.println("Worker đang xử lý import");
+                    // Replace with actual data import processing.
+                    System.out.println("Worker is processing import");
                     return RepeatStatus.FINISHED;
                 })
                 .transactionManager(transactionManager)
@@ -233,109 +233,109 @@ public class RemoteStepWorkerConfiguration {
 }
 ```
 
-**Giải thích các ranh giới:**
+**Explaining the boundaries:**
 
-- `remoteStepInboundFlow` lắng nghe cùng JMS destination mà manager gửi vào. `StepExecutionRequestHandler.handle(...)` được Spring Integration gọi với payload là `StepExecutionRequest`.
-- `BeanFactoryStepLocator` tìm `workerImportStep` trong container của worker. Nếu step chưa được đăng ký hoặc tên lệch, request không thể thực thi thành công.
-- `JobRepository` ở worker phải trỏ tới **cùng kho metadata logic** với manager. Cùng tên bảng nhưng hai database tách biệt **không** tạo thành repository dùng chung.
-- `Tasklet` trong ví dụ kết thúc ngay để làm rõ đường giao tiếp; ở production thay bằng thao tác nghiệp vụ hoặc chunk step thực tế với reader/processor/writer, transaction và checkpoint.
-- Worker không cần trả toàn bộ kết quả nghiệp vụ vào response message cho `RemoteStep`. Việc hoàn thành step được manager quan sát bằng trạng thái đã ghi trong `JobRepository`.
+- `remoteStepInboundFlow` listens on the same JMS destination that the manager sends to. `StepExecutionRequestHandler.handle(...)` is invoked by Spring Integration with a `StepExecutionRequest` payload.
+- `BeanFactoryStepLocator` looks up `workerImportStep` in the worker's container. If the step is not registered or the name differs, the request cannot execute successfully.
+- `JobRepository` on the worker must point to the **same logical metadata store** as the manager. Identical table names in two separate databases do **not** constitute a shared repository.
+- The `Tasklet` in the example finishes immediately to keep the communication path clear; in production, replace it with actual business operations or a chunk step with reader/processor/writer, transactions, and checkpoints.
+- The worker does not need to return the entire business result in a response message to `RemoteStep`. Step completion is observed by the manager via the status written to `JobRepository`.
 
-Với JMS, cần cấu hình adapter/converter phù hợp cho kiểu `StepExecutionRequest`, bao gồm danh sách class được phép deserialize nếu provider áp dụng hạn chế. Nếu dùng headers cho correlation hoặc tự xây reply flow, phải bảo đảm header mapper không làm rơi các header cần thiết; **ví dụ Remote Step này dùng repository polling**, không cần tự viết reply aggregator như luồng remote partitioning nhận phản hồi.
+With JMS, configure an appropriate adapter/converter for `StepExecutionRequest`, including an allowlist of deserializable classes if the provider enforces restrictions. If using headers for correlation or building a custom reply flow, ensure the header mapper does not drop required headers; **this Remote Step example uses repository polling**, so you do not need to write a custom reply aggregator like in reply-based remote partitioning flows.
 
-## 5. Tình huống thực thi: từ yêu cầu đến kết quả
+## 5. Execution Scenario: From Request to Result
 
-Giả sử job xử lý báo cáo ban đêm có step `remoteImportStep`. Tình huống diễn ra như sau:
+Suppose a nightly report job has a `remoteImportStep` step. The execution unfolds as follows:
 
-1. Scheduler khởi chạy `importJob` tại manager. `RemoteStep` được gọi trong thứ tự step của job.
-2. Spring Batch tạo và lưu `StepExecution` tương ứng, ví dụ có ID `42017`.
-3. `RemoteStep` sử dụng `MessagingTemplate` gửi một yêu cầu tương đương `{stepName: "workerImportStep", stepExecutionId: 42017}` đến channel.
-4. Outbound flow đưa request lên JMS queue; một worker tiêu thụ message.
-5. Handler ở worker tìm `workerImportStep`, nạp `StepExecution` đã lưu, chạy nghiệp vụ và cập nhật status/counters/context vào `JobRepository`.
-6. Manager định kỳ kiểm tra `StepExecution`. Khi việc thực thi kết thúc, job có thể chuyển step tiếp theo nếu trạng thái/exit status cho phép.
-7. Nếu worker thất bại, timeout hoặc metadata không trở về trạng thái kết thúc như kỳ vọng, hệ thống phải xử lý failure/restart thay vì tự coi request đã xử lý xong.
+1. A scheduler launches `importJob` on the manager. `RemoteStep` is invoked in the job's step sequence.
+2. Spring Batch creates and persists the corresponding `StepExecution`, for example with ID `42017`.
+3. `RemoteStep` uses `MessagingTemplate` to send a request equivalent to `{stepName: "workerImportStep", stepExecutionId: 42017}` to the channel.
+4. The outbound flow puts the request onto the JMS queue; a worker consumes the message.
+5. The handler on the worker locates `workerImportStep`, loads the saved `StepExecution`, runs the business logic, and updates status/counters/context in `JobRepository`.
+6. The manager periodically checks `StepExecution`. Once execution ends, the job can advance to the next step if status/exit status permits.
+7. If the worker fails, times out, or metadata does not transition to a terminal state as expected, the system must handle failure/restart instead of assuming the request finished.
 
-Các state có thể quan sát:
+Observable states:
 
-| Thời điểm | Message/broker | Trạng thái cần theo dõi |
+| Point in Time | Message/Broker | State to Monitor |
 | --- | --- | --- |
-| Chưa gửi được | Lỗi kết nối hoặc send timeout | Bắt exception và ghi lỗi manager; không giả định worker đã nhận |
-| Đã nhận vào broker | Message có thể vẫn chờ consumer | Chưa chứng minh worker đã bắt đầu |
-| Worker đang chạy | Message đã được tiêu thụ | `StepExecution` đang ở trạng thái thực thi |
-| Worker hoàn thành | Có thể không có message phản hồi riêng | Repository báo hoàn thành và ghi checkpoint |
-| Worker lỗi hoặc mất kết nối | Có thể redelivery/timeout | Repository, broker và log cần được đối chiếu |
+| Not yet sent | Connection error or send timeout | Catch exception and log manager failure; do not assume worker received it |
+| Accepted by broker | Message may still wait for a consumer | Does not prove the worker has started |
+| Worker running | Message has been consumed | `StepExecution` is in an active execution state |
+| Worker completed | There may be no separate reply message | Repository reports completion and records checkpoints |
+| Worker failed or disconnected | Possible redelivery/timeout | Repository, broker, and logs must be cross-checked |
 
-**Mốc quan trọng:** `MessagingTemplate.send(...)` hoàn thành chỉ xác nhận thao tác **gửi** theo hợp đồng channel/adapter. Để xác định step **hoàn thành**, cần quan sát execution status qua `JobRepository`.
+**Key milestone:** `MessagingTemplate.send(...)` completing only confirms the **send** operation according to the channel/adapter contract. To determine whether the step **completed**, inspect the execution status via `JobRepository`.
 
-## 6. Retry, restart và khả năng bị giao request lại
+## 6. Retry, Restart, and Redelivered Requests
 
-Remote execution có ít nhất ba nguồn lỗi khác nhau:
+Remote execution has at least three distinct sources of failure:
 
-| Nguồn lỗi | Ví dụ | Biện pháp xử lý |
+| Failure Source | Examples | Mitigation |
 | --- | --- | --- |
-| **Gửi message** | Broker ngắt kết nối, gửi không thành công, send timeout | Retry có giới hạn theo transport, log và cảnh báo; không tạo vòng gửi vô hạn |
-| **Vận chuyển/nhận message** | Queue tắc, consumer crash, message redelivery | Đo độ trễ queue, cấu hình acknowledgment, redelivery và dead-letter queue |
-| **Thực thi step** | Database deadlock, writer timeout, dữ liệu sai | Retry/skip trong chunk worker theo loại lỗi; rollback và restart theo metadata |
+| **Sending message** | Broker disconnect, send failure, send timeout | Bounded transport retries, logging, and alerting; never create infinite send loops |
+| **Transport/delivery** | Queue backlog, consumer crash, message redelivery | Measure queue latency, configure acknowledgements, redelivery, and dead-letter queue |
+| **Step execution** | Database deadlock, writer timeout, invalid data | Retry/skip in worker chunks by exception type; roll back and restart using metadata |
 
-Không được suy luận rằng việc dùng `JobRepository` tự động tạo **exactly-once side effects** trong mọi hệ thống. Một worker có thể đã gọi API bên ngoài rồi mất kết nối trước khi tiến trình xác nhận thành công. Khi message được giao lại hoặc job được restart, tác dụng phụ như trừ tiền, gửi email, tạo đơn hàng có thể xảy ra thêm lần nữa nếu không có cơ chế bảo vệ.
+Do not infer that using `JobRepository` automatically provides **exactly-once side effects** across all systems. A worker may call an external API and then lose connectivity before confirming success. When a message is redelivered or a job is restarted, side effects such as charging payments, sending emails, or creating orders can happen again unless guarded.
 
-Các nguyên tắc bắt buộc khi triển khai:
+Mandatory implementation principles:
 
-- **Idempotency:** dùng unique key, upsert phù hợp, idempotency key hoặc cơ chế đối soát kết quả ở hệ thống đích. Key phải ổn định theo thao tác nghiệp vụ giữa các lần chạy lại.
-- **Checkpoint/restart:** reader/writer phải lưu và khôi phục đúng tiến độ; dùng chung `JobRepository` và thiết kế dữ liệu đầu vào có phạm vi xác định. Đừng dựa vào biến RAM của worker để tiếp tục một lần chạy.
-- **Không cho cùng execution chạy song song:** khi broker có redelivery hoặc nhiều consumer, cân nhắc cơ chế chống trùng request/concurrent execution ở tầng hạ tầng và ứng dụng; thử nghiệm crash ở điểm giữa gửi, nhận và commit.
-- **Phân loại lỗi:** lỗi hạ tầng tạm thời có thể retry; lỗi schema/config cố định nên fail nhanh. Không để việc retry quá nhiều tầng (JMS, API, Spring Batch) nhân số lần thử lên ngoài kiểm soát.
-- **Timeout hợp lý:** thời gian manager đợi phải lớn hơn thời gian xử lý hợp lý của worker khi tải thực tế, có dự trù queue delay, retry/backoff và thời gian commit. Timeout chỉ báo kết quả không đến đúng hạn; **không chứng minh** worker đã dừng.
+- **Idempotency:** use unique keys, appropriate upserts, idempotency keys, or reconciliation checks on the target system. Keys must remain deterministic per business operation across retries.
+- **Checkpointing/restart:** readers/writers must save and restore progress accurately; share `JobRepository` and design bounded input data scopes. Never rely on worker in-memory variables to resume a run.
+- **Prevent concurrent execution of the same execution:** when the broker has redelivery or multiple consumers, consider duplicate-request/concurrent-execution guards at both infrastructure and application layers; test crashes between send, receive, and commit.
+- **Failure classification:** transient infrastructure failures can be retried; fixed schema/config errors should fail fast. Do not let retries across too many layers (JMS, API, Spring Batch) multiply attempts uncontrollably.
+- **Sensible timeouts:** the manager wait duration must exceed realistic worker processing time under real load, accounting for queue delay, retry/backoff, and commit time. A timeout only reports that the result did not arrive on time; it **does not prove** the worker has stopped.
 
-Nếu một `JobExecution` thất bại rồi restart cùng `JobInstance`, trạng thái các `StepExecution` đã lưu giúp Spring Batch xác định cách chạy lại theo cấu hình restart. Hãy kiểm tra thực tế tình huống worker đã commit thành công nhưng manager bị gián đoạn trước khi nhìn thấy trạng thái cuối.
+If a `JobExecution` fails and is restarted for the same `JobInstance`, the stored `StepExecution` statuses help Spring Batch decide how to rerun according to restart configuration. Explicitly test the case where the worker commits successfully but the manager is interrupted before seeing the final status.
 
-## 7. Điều phối tài nguyên thực tế
+## 7. Practical Resource Orchestration
 
-Chuyển `workerImportStep` qua mạng giúp tận dụng tài nguyên của máy khác, nhưng **một `RemoteStep` không tự chia hàng triệu bản ghi thành nhiều partition**. Muốn cùng một bước nghiệp vụ chạy trên nhiều phạm vi dữ liệu, cân nhắc remote partitioning; muốn gửi nhiều chunk từ manager sang worker, cân nhắc remote chunking.
+Sending `workerImportStep` over the network leverages another machine's resources, but **a single `RemoteStep` does not automatically split millions of records into multiple partitions**. To run the same business step across multiple data ranges, consider remote partitioning; to send multiple chunks from manager to workers, consider remote chunking.
 
-| Mô hình | Thứ được gửi | Đơn vị song song điển hình |
+| Pattern | What Is Sent | Typical Parallel Unit |
 | --- | --- | --- |
-| **Remote Step (6.x)** | Yêu cầu chạy một step cụ thể, tham chiếu đến `StepExecution` | Một step logic được đặt tại máy khác |
-| **Remote partitioning** | Một request cho từng partition và `ExecutionContext` tương ứng trong repository | Nhiều worker step xử lý các vùng dữ liệu độc lập |
-| **Remote chunking** | Các chunk item do manager chuẩn bị | Nhiều worker cùng xử lý item/chunk |
-| **Parallel steps** | Không nhất thiết cần messaging | Nhiều step độc lập trong job chạy đồng thời |
+| **Remote Step (6.x)** | Request to run a specific step, referencing a `StepExecution` | One logical step placed on another machine |
+| **Remote partitioning** | One request per partition and its corresponding `ExecutionContext` in the repository | Multiple worker steps processing independent data ranges |
+| **Remote chunking** | Item chunks prepared by the manager | Multiple workers concurrently processing items/chunks |
+| **Parallel steps** | Messaging not strictly required | Multiple independent steps in a job running concurrently |
 
-Không lấy **số consumer của queue** làm thước đo duy nhất cho hiệu năng. Một remote step có thể chỉ tạo một yêu cầu thực thi cho lần gọi đó; tăng consumer lên tám không chia nhỏ nội dung của step. Cần xem bản chất công việc, khả năng song song hóa, giới hạn connection pool, database lock, I/O, network, CPU và memory.
+Do not use **the number of queue consumers** as the sole measure of performance. One remote step may produce only a single execution request for that invocation; scaling consumers to eight does not split the internals of the step. Look at the nature of the work, parallelizability, connection pool limits, database locks, I/O, network, CPU, and memory.
 
-Với một bước dựng báo cáo cần 16 GB RAM mà manager chỉ cấp 4 GB, Remote Step hữu ích để chuyển sang node chuyên dụng. Với 100 triệu đơn hàng chia được theo khoảng khóa và cần chạy đồng thời, remote partitioning có thể hợp lý hơn. Chọn kiến trúc sau khi **đo nút thắt** chứ không chỉ dựa vào tổng số bản ghi.
+For a report-building step that needs 16 GB of RAM when the manager only allocates 4 GB, Remote Step is useful for offloading to a dedicated node. For 100 million orders divisible by key ranges that need concurrent processing, remote partitioning may fit better. Choose the architecture after **measuring bottlenecks**, not based solely on total record counts.
 
-## 8. Quan sát và vận hành
+## 8. Observability and Operations
 
-Mỗi remote step nên có đủ thông tin để truy vết từ manager qua broker đến worker:
+Every remote step should carry enough information to trace from manager through broker to worker:
 
-| Metric/log | Trả lời câu hỏi |
+| Metric/Log | Question Answered |
 | --- | --- |
-| `jobExecutionId`, `stepExecutionId`, tên step | Yêu cầu nào tương ứng execution nào? |
-| Thời điểm gửi, thời điểm worker nhận | Message mất bao lâu trong queue? |
-| Send timeout, số lỗi publish, độ dài queue | Broker hoặc đường truyền có nghẽn không? |
-| Thời điểm bắt đầu/kết thúc worker step | Xử lý thực sự mất bao lâu? |
-| `BatchStatus`, `ExitStatus`, lỗi cuối | Step hoàn thành, thất bại hay bị dừng? |
-| Read/write/commit/rollback count | Lỗi nằm trong xử lý nghiệp vụ hay giao dịch? |
-| Retry/redelivery/DLQ count | Request có bị giao lại, chờ quá lâu hoặc bỏ vào dead-letter queue? |
-| Poll interval, số lần timeout | Manager đang đợi quá lâu hay thăm dò quá dày? |
+| `jobExecutionId`, `stepExecutionId`, step name | Which request corresponds to which execution? |
+| Send timestamp, worker receive timestamp | How long did the message sit in the queue? |
+| Send timeouts, publish failures, queue depth | Is the broker or transport congested? |
+| Worker step start/end time | How long did actual processing take? |
+| `BatchStatus`, `ExitStatus`, final error | Did the step complete, fail, or stop? |
+| Read/write/commit/rollback counts | Was the error in business processing or transactions? |
+| Retry/redelivery/DLQ count | Was the request redelivered, delayed too long, or routed to a dead-letter queue? |
+| Poll interval, timeout count | Is the manager waiting too long or polling too aggressively? |
 
-**Phân biệt các khoảng thời gian:** `request latency` (từ phát message tới worker nhận), `worker step duration` (thời gian xử lý) và `manager remote step duration` (bao gồm gửi, chờ queue, worker và polling) không phải lúc nào cũng bằng nhau. Trong môi trường phân tán, dùng timestamp đã chuẩn hóa múi giờ và đồng bộ đồng hồ giữa các node; không sử dụng `stepExecutionId` làm label/tags của metric tổng hợp vì tạo cardinality cao. Có thể dùng ID đó trong structured log và tracing.
+**Distinguish time intervals:** `request latency` (from message publish to worker receipt), `worker step duration` (processing time), and `manager remote step duration` (including sending, queue wait, worker execution, and polling) are not always equal. In distributed environments, use timezone-normalized timestamps and synchronize clocks across nodes; do not use `stepExecutionId` as a high-cardinality metric label/tag. Put that ID in structured logs and traces instead.
 
-Khi thiết lập cảnh báo, kết hợp độ sâu queue, timeout và thời gian xử lý thực. Nếu worker thực thi 25 phút nhưng manager có timeout 10 phút, bạn có thể tạo cảnh báo và restart sai dù worker vẫn đang chạy; cần chọn timeout theo số liệu production và hành vi cancellation thực tế.
+When setting up alerts, combine queue depth, timeouts, and actual processing time. If a worker takes 25 minutes but the manager timeout is 10 minutes, you can trigger false alerts and improper restarts while the worker is still running; choose timeouts based on production measurements and actual cancellation behavior.
 
-## 9. Kiểm thử luồng gửi `StepExecutionRequest`
+## 9. Testing the `StepExecutionRequest` Flow
 
-Một kiểm thử tích hợp có ích cần khởi động **manager + worker + broker + một `JobRepository` chung** và chứng minh các trạng thái bằng dữ liệu. Các kịch bản nên có:
+A useful integration test should start **manager + worker + broker + one shared `JobRepository`** and prove state transitions with data. Scenarios to include:
 
-1. **Thành công:** manager gửi một request, worker tìm đúng `workerImportStep`, thực thi và cập nhật `COMPLETED`; manager quan sát trạng thái cuối rồi chạy step tiếp theo.
-2. **Sai tên step:** gửi request tham chiếu tên không tồn tại; xác nhận có lỗi rõ ràng ở worker và có phương án phát hiện job không hoàn thành.
-3. **Worker tắt trước khi nhận:** message chờ hoặc thất lạc tùy cấu hình broker; theo dõi timeout và khả năng khởi phục, không coi send thành công là job thành công.
-4. **Worker chết giữa giao dịch:** kiểm tra rollback/checkpoint, trạng thái `StepExecution`, hành vi redelivery và restart cùng `JobInstance`.
-5. **Message bị giao lặp:** kiểm tra không tạo ra tác dụng phụ nghiệp vụ trùng; các cơ chế kiểm soát cùng `StepExecution` không chạy đè nhau.
-6. **Timeout manager:** xác nhận timeout làm job phản ánh lỗi theo cấu hình và kiểm tra worker có tiếp tục chạy hay không; không suy đoán nó tự bị hủy.
-7. **Tăng tải:** đo job/step duration, queue wait, database connection pool, throughput và số consumer thực sự đang xử lý.
+1. **Happy path:** manager sends a request, worker locates `workerImportStep`, executes, and updates `COMPLETED`; manager observes the final status and advances to the next step.
+2. **Wrong step name:** send a request referencing a nonexistent name; verify a clear error on the worker and a way to detect that the job did not complete.
+3. **Worker stopped before receiving:** message waits or is lost depending on broker config; verify timeouts and recovery without treating a successful send as job success.
+4. **Worker crashes mid-transaction:** check rollback/checkpoint, `StepExecution` status, redelivery behavior, and restart on the same `JobInstance`.
+5. **Duplicate message delivery:** verify no duplicate business side effects occur; controls on the same `StepExecution` prevent overlapping runs.
+6. **Manager timeout:** verify timeout makes the job reflect failure per configuration and check whether the worker continues running; do not assume it is automatically cancelled.
+7. **Load scaling:** measure job/step duration, queue wait, database connection pool, throughput, and active consumers actually processing work.
 
-Một log minh họa (các ID và mốc thời gian chỉ là ví dụ):
+An illustrative log (IDs and timestamps are examples only):
 
 ```text
 manager: jobExecutionId=920 step=remoteImportStep
@@ -345,25 +345,24 @@ worker : stepExecutionId=421 status=COMPLETED read=50000 write=50000
 manager: stepExecutionId=421 observed status=COMPLETED via JobRepository
 ```
 
-Khi cấu hình hệ thống, đừng lẫn tên broker queue (`batch.remote-step.requests`) với tên bean channel (`remoteStepRequests`) hoặc tên worker step (`workerImportStep`). Đây là **ba lớp đặt tên khác nhau** và đều phải khớp đúng tại điểm nối của chúng.
+When configuring the system, do not confuse the broker queue name (`batch.remote-step.requests`) with the channel bean name (`remoteStepRequests`) or the worker step name (`workerImportStep`). These are **three separate naming layers** and each must match at its respective boundary.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- Dự án dùng **Spring Batch 6.x** cho `RemoteStep`; nếu dùng 5.x, chọn API remote partitioning/chunking tương ứng.
-- `MessagingTemplate` có default request channel; outbound flow nối channel đó với JMS destination đúng.
-- `StepExecutionRequest` truyền đúng tên worker step và ID execution; việc tạo/gửi request do `RemoteStep` thực hiện.
-- Worker có `StepExecutionRequestHandler`, `StepLocator` và bean `Step` mang đúng tên.
-- Manager và mọi worker truy cập **cùng `JobRepository`**; các node có quyền truy cập dữ liệu nghiệp vụ cần thiết.
-- Timeout gửi, polling timeout, JMS redelivery và worker transaction được cấu hình theo SLA, thử cả trường hợp worker tắt và broker mất kết nối.
-- Writer có chiến lược idempotency, checkpoint được kiểm tra qua restart và redelivery.
-- Có log/metric nối được manager, broker, worker và `StepExecution`; đo thêm queue wait và worker duration trước khi tăng số node.
+- The project uses **Spring Batch 6.x** for `RemoteStep`; if using 5.x, select the corresponding remote partitioning/chunking API.
+- `MessagingTemplate` has a default request channel; the outbound flow connects that channel to the right JMS destination.
+- `StepExecutionRequest` carries the right worker step name and execution ID; request creation/sending is handled by `RemoteStep`.
+- The worker has `StepExecutionRequestHandler`, `StepLocator`, and a `Step` bean with the matching name.
+- Manager and all workers access **the same `JobRepository`**; nodes have permissions to required business data.
+- Send timeouts, polling timeouts, JMS redelivery, and worker transactions are configured per SLA, tested for worker shutdown and broker disconnect cases.
+- Writers have an idempotency strategy, and checkpoints are verified across restarts and redeliveries.
+- Logs/metrics correlate manager, broker, worker, and `StepExecution`; measure queue wait and worker duration before adding nodes.
 
-> **Ghi nhớ:** `MessagingTemplate` là phương tiện gửi **lệnh thực thi** đến worker; `StepExecutionRequest` là địa chỉ tham chiếu tới step cần chạy; **`JobRepository` mới là nơi manager theo dõi kết quả thực thi** của `RemoteStep`. Gửi thành công không đồng nghĩa xử lý thành công. Để mở rộng Spring Batch an toàn, phải ghép giao tiếp từ xa với restart, transaction, idempotency và quan sát tài nguyên.
+> **Remember:** `MessagingTemplate` is the vehicle for sending an **execution command** to the worker; `StepExecutionRequest` is the reference address to the step to run; **`JobRepository` is where the manager tracks the execution outcome** of `RemoteStep`. A successful send does not mean successful processing. To scale Spring Batch safely, combine remote communication with restarts, transactions, idempotency, and resource observability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Batch 6.x — Scaling and Parallel Processing, Remote Step execution](https://docs.spring.io/spring-batch/reference/scalability.html).
-- [API `RemoteStep`](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/remote/RemoteStep.html).
-- [API `StepExecutionRequest`](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/partition/StepExecutionRequest.html).
-- [API `StepExecutionRequestHandler`](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/partition/StepExecutionRequestHandler.html).
-
+- [`RemoteStep` API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/remote/RemoteStep.html).
+- [`StepExecutionRequest` API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/partition/StepExecutionRequest.html).
+- [`StepExecutionRequestHandler` API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/integration/partition/StepExecutionRequestHandler.html).

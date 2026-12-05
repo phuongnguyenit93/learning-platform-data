@@ -1,14 +1,14 @@
-# Tool call ID và liên kết giữa yêu cầu gọi với kết quả
+# Tool Call ID and Linking Call Requests with Results
 
-Khi mô hình yêu cầu ứng dụng gọi một công cụ, nó tạo ra một **tool call** gồm tên công cụ và các đối số. Ứng dụng nhận yêu cầu đó, kiểm tra quyền, thực thi mã nghiệp vụ rồi gửi kết quả trở lại mô hình. Trong chu trình này, `tool_call_id` là khóa tương quan giúp ứng dụng và Spring AI biết chính xác kết quả nào trả lời cho yêu cầu gọi nào.
+When the model asks the application to invoke a tool, it creates a **tool call** containing the tool name and arguments. The application receives that request, checks permissions, executes business code, and sends the result back to the model. In this cycle, `tool_call_id` is the correlation key that lets the application and Spring AI know exactly which result answers which call request.
 
-Điều này đặc biệt quan trọng khi một lượt phản hồi chứa nhiều tool call, khi công cụ chạy bất đồng bộ, hoặc khi một công cụ gặp lỗi. Nếu ghép nhầm kết quả, mô hình có thể dùng dữ liệu của đơn hàng này để trả lời về đơn hàng khác dù từng công cụ đều chạy đúng.
+This is especially important when a single response turn contains multiple tool calls, when tools run asynchronously, or when a tool encounters an error. If results are mismatched, the model could use data from one order to answer about another order even though every tool ran properly.
 
-## 1. Tool call ID là gì?
+## 1. What is a tool call ID?
 
-Mỗi yêu cầu gọi công cụ do mô hình phát ra có một định danh. Trong giao thức tương thích OpenAI, định danh thường xuất hiện ở trường `id` trong phần tử `tool_calls`. Khi ứng dụng gửi kết quả về, trường `tool_call_id` của thông điệp kết quả phải mang đúng giá trị đó.
+Every tool call request emitted by the model has an identifier. In OpenAI-compatible protocols, the identifier typically appears in the `id` field inside a `tool_calls` element. When the application sends back the result, the `tool_call_id` field of the result message must carry that exact value.
 
-Ví dụ dưới đây minh họa một yêu cầu tra cứu trạng thái đơn hàng:
+The example below illustrates an order status lookup request:
 
 ```json
 {
@@ -26,7 +26,7 @@ Ví dụ dưới đây minh họa một yêu cầu tra cứu trạng thái đơn
 }
 ```
 
-Ứng dụng thực thi `getOrderStatus` với `orderId` là `ORD-42`, sau đó gửi kết quả gắn với chính ID `call_7f2a`:
+The application executes `getOrderStatus` with `orderId` set to `ORD-42`, then sends back the result attached to the same `call_7f2a` ID:
 
 ```json
 {
@@ -36,28 +36,28 @@ Ví dụ dưới đây minh họa một yêu cầu tra cứu trạng thái đơn
 }
 ```
 
-Giá trị `call_7f2a` là mối liên kết giữa hai thông điệp. Tên công cụ cho biết cần chạy hành động nào; ID cho biết kết quả thuộc về lần yêu cầu cụ thể nào. Một công cụ có thể được gọi nhiều lần trong cùng cuộc hội thoại, vì vậy chỉ dùng tên công cụ để ghép cặp là không đủ.
+The value `call_7f2a` is the link between the two messages. The tool name indicates which action to run; the ID indicates which specific request instance the result belongs to. A single tool can be called multiple times within the same conversation, so matching by tool name alone is not enough.
 
-## 2. Spring AI biểu diễn ID trong message như thế nào?
+## 2. How does Spring AI represent IDs in messages?
 
-Spring AI chuẩn hóa dữ liệu của mô hình thành các kiểu message ở tầng `spring-ai-core`. Hai cấu trúc cần nhận biết là:
+Spring AI normalizes model data into message types in the `spring-ai-core` layer. Two structures to recognize are:
 
-- `AssistantMessage.ToolCall` biểu diễn yêu cầu gọi công cụ của mô hình. Các trường quan trọng gồm `id`, `type`, `name` và `arguments`.
-- `ToolResponseMessage.ToolResponse` biểu diễn kết quả thực thi. Nó mang `id`, `name` và `responseData`.
+- `AssistantMessage.ToolCall` represents a tool call request from the model. Key fields include `id`, `type`, `name`, and `arguments`.
+- `ToolResponseMessage.ToolResponse` represents an execution result. It carries `id`, `name`, and `responseData`.
 
-Trong module `SPRING_AI_TOOL_CALLING`, ứng dụng có thể khai báo phương thức công cụ bằng `@Tool`. Spring AI dùng mô tả công cụ và schema tham số để cho mô hình biết tên, mục đích và cấu trúc đối số được phép gửi. Ví dụ:
+In the `SPRING_AI_TOOL_CALLING` module, an application can declare tool methods using `@Tool`. Spring AI uses the tool description and parameter schema to tell the model the name, purpose, and allowed argument structure. For example:
 
 ```java
-@Tool(description = "Tra cứu trạng thái đơn hàng")
+@Tool(description = "Look up order status")
 public OrderStatus getOrderStatus(
-        @ToolParam(description = "Mã đơn hàng") String orderId) {
+        @ToolParam(description = "Order ID") String orderId) {
     return orderService.getStatus(orderId);
 }
 ```
 
-`@Tool` mô tả khả năng mà mô hình có thể yêu cầu; `ToolCallback` là điểm thực thi mà ứng dụng đăng ký với Spring AI. Mô hình sinh `arguments` theo schema, nhưng ứng dụng vẫn phải kiểm tra dữ liệu và quyền trước khi gọi phương thức. Tool call ID được tạo ở bước mô hình yêu cầu thực thi, nên nó không phải một phần của schema nghiệp vụ như `orderId`.
+`@Tool` describes a capability the model may request; `ToolCallback` is the execution point the application registers with Spring AI. The model generates `arguments` according to the schema, but the application must still validate data and permissions before invoking the method. The tool call ID is generated when the model requests execution, so it is not part of the business schema like `orderId`.
 
-Ứng dụng cần giữ nguyên ID khi chuyển từ đối tượng yêu cầu sang đối tượng kết quả:
+The application must preserve the ID when converting from the request object to the result object:
 
 ```java
 AssistantMessage.ToolCall call = assistantMessage.getToolCalls().get(0);
@@ -66,54 +66,54 @@ String callId = call.id();
 String toolName = call.name();
 String argumentsJson = call.arguments();
 
-// Sau khi callback đã được xác thực và thực thi:
+// After the callback has been validated and executed:
 String resultJson = "{\"orderId\":\"ORD-42\",\"status\":\"SHIPPED\"}";
 
 ToolResponseMessage.ToolResponse response =
         new ToolResponseMessage.ToolResponse(call.id(), call.name(), resultJson);
 ```
 
-Đoạn mã tập trung vào quan hệ dữ liệu giữa hai cấu trúc; phần tìm callback, phân tích JSON, xác thực và xử lý lỗi thuộc trách nhiệm của lớp điều phối ứng dụng hoặc `ToolCallingManager`. Tên constructor và cách tạo message hoàn chỉnh có thể thay đổi theo phiên bản Spring AI, nhưng nguyên tắc tương quan vẫn là giữ nguyên `call.id()` trong response tương ứng.
+This snippet focuses on the data relationship between the two structures; looking up the callback, parsing JSON, validation, and error handling belong to the application orchestration layer or `ToolCallingManager`. Constructor names and full message construction details may vary across Spring AI versions, but the correlation rule remains preserving `call.id()` in the corresponding response.
 
-Khi sử dụng `ChatClient` cùng các `ToolCallback` theo luồng thực thi tự động, Spring AI và `ToolCallingManager` đảm nhiệm phần lớn việc điều phối tool call và tool response. Ứng dụng thường không cần tự tạo message kết quả. Việc hiểu ID vẫn cần thiết để ghi log, theo dõi, xử lý lỗi, kiểm thử hoặc xây dựng một bộ điều phối tùy chỉnh.
+When using `ChatClient` with `ToolCallback` instances under automatic execution, Spring AI and `ToolCallingManager` handle most of the tool call and tool response coordination. The application usually does not need to build result messages manually. Understanding IDs is still necessary for logging, tracing, error handling, testing, or building a custom orchestrator.
 
-## 3. Vòng đời của một tool call
+## 3. Lifecycle of a tool call
 
-Luồng cơ bản gồm các bước sau:
+The basic flow consists of the following steps:
 
-1. Ứng dụng gửi prompt và lịch sử hội thoại đến `ChatModel`.
-2. Mô hình trả về một `AssistantMessage` có một hoặc nhiều `ToolCall`.
-3. `ToolCallingManager` hoặc bộ điều phối ứng dụng tra cứu callback theo tên công cụ, kiểm tra đối số và quyền thực thi.
-4. `ToolCallback` thực thi logic nghiệp vụ. Ứng dụng thu được kết quả hoặc một lỗi có thể xử lý.
-5. Bộ điều phối tạo `ToolResponse` cho từng yêu cầu, giữ nguyên ID của yêu cầu tương ứng.
-6. Các tool response được thêm vào lịch sử hội thoại và gửi lại cho mô hình.
-7. Mô hình có thể trả lời người dùng hoặc yêu cầu thêm công cụ. Chu trình tiếp tục cho đến khi có câu trả lời cuối cùng hoặc ứng dụng chạm giới hạn điều phối.
+1. The application sends the prompt and conversation history to `ChatModel`.
+2. The model returns an `AssistantMessage` containing one or more `ToolCall` entries.
+3. `ToolCallingManager` or the application orchestrator looks up the callback by tool name and validates arguments and execution permissions.
+4. `ToolCallback` executes business logic. The application obtains a result or a handleable error.
+5. The orchestrator creates a `ToolResponse` for each request, preserving the ID of the corresponding request.
+6. The tool responses are appended to the conversation history and sent back to the model.
+7. The model may answer the user or request additional tools. The cycle continues until a final answer is returned or the application hits an orchestration limit.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng / ChatClient
+    participant U as User
+    participant A as Application / ChatClient
     participant M as ChatModel
     participant T as ToolCallingManager
     participant C as ToolCallback
-    U->>A: Yêu cầu tra cứu đơn hàng
-    A->>M: Prompt + lịch sử hội thoại
-    M-->>A: AssistantMessage chứa ToolCall(id, name, arguments)
-    A->>T: Điều phối các tool call
-    T->>T: Kiểm tra schema và quyền
-    T->>C: Gọi callback với đối số hợp lệ
-    C-->>T: Kết quả nghiệp vụ
-    T-->>A: ToolResponse giữ nguyên call ID
-    A->>M: Lịch sử + tool response
-    M-->>A: Câu trả lời cuối hoặc tool call tiếp theo
-    A-->>U: Kết quả hội thoại
+    U->>A: Request order lookup
+    A->>M: Prompt + conversation history
+    M-->>A: AssistantMessage containing ToolCall(id, name, arguments)
+    A->>T: Orchestrate tool calls
+    T->>T: Validate schema and permissions
+    T->>C: Invoke callback with valid arguments
+    C-->>T: Business result
+    T-->>A: ToolResponse preserving call ID
+    A->>M: History + tool response
+    M-->>A: Final answer or next tool call
+    A-->>U: Conversation result
 ```
 
-`ToolCallback` tập trung vào việc thực thi công cụ. ID là dữ liệu điều phối của từng lần gọi và được bộ điều phối giữ để tạo kết quả tương ứng. Không nên buộc logic nghiệp vụ phải tự tạo một ID khác rồi mong Spring AI tự hiểu đó là ID của tool call.
+`ToolCallback` focuses on executing the tool. The ID is per-call orchestration metadata retained by the orchestrator to create the matching result. You should not force business logic to generate a different ID and expect Spring AI to infer it as the tool call ID.
 
-## 4. Một phản hồi có nhiều tool call
+## 4. A response with multiple tool calls
 
-Mô hình có thể yêu cầu nhiều công cụ trong cùng một `AssistantMessage`. Ví dụ, để trả lời câu hỏi về một đơn hàng, mô hình có thể yêu cầu tra cứu thông tin đơn hàng và trạng thái thanh toán:
+The model can request multiple tools within the same `AssistantMessage`. For example, to answer a question about an order, the model might request looking up order details and payment status:
 
 ```json
 {
@@ -139,16 +139,16 @@ Mô hình có thể yêu cầu nhiều công cụ trong cùng một `AssistantMe
 }
 ```
 
-Ứng dụng có thể chạy hai callback tuần tự hoặc song song nếu chúng độc lập và hạ tầng cho phép. Dù chọn cách nào, mỗi kết quả phải mang ID của yêu cầu đã tạo ra nó:
+The application can run the two callbacks sequentially or in parallel if they are independent and the infrastructure permits. Either way, each result must carry the ID of the request that produced it:
 
-| Tool call | Callback | ID của kết quả |
+| Tool call | Callback | Result ID |
 | --- | --- | --- |
-| Tra cứu đơn hàng | `getOrder` | `call_order_01` |
-| Tra cứu thanh toán | `getPayment` | `call_payment_02` |
+| Order lookup | `getOrder` | `call_order_01` |
+| Payment lookup | `getPayment` | `call_payment_02` |
 
-Không ghép kết quả chỉ bằng vị trí phần tử trong hai danh sách. Khi thực thi song song, callback hoàn tất theo thứ tự khác với thứ tự yêu cầu là điều bình thường. Hãy giữ ID cùng tác vụ trong suốt quá trình xử lý, rồi tạo response bằng ID đã lưu. Khi đóng gói các kết quả vào lịch sử, tuân theo thứ tự và quy tắc message mà provider yêu cầu.
+Do not match results merely by element position in two lists. When executing in parallel, it is normal for callbacks to finish in a different order than requested. Keep the ID paired with each task throughout processing, then construct the response using the saved ID. When packaging results into history, follow the message ordering and rules required by the provider.
 
-Ví dụ mã giả cho một bộ điều phối tùy chỉnh:
+Pseudocode example for a custom orchestrator:
 
 ```java
 List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
@@ -167,100 +167,100 @@ for (AssistantMessage.ToolCall call : assistantMessage.getToolCalls()) {
 }
 ```
 
-Đây là mã giả để làm rõ điểm ghép ID; một triển khai thực tế cần xử lý ngoại lệ riêng cho từng callback, xác thực JSON theo schema, giới hạn thời gian, giới hạn kích thước kết quả và bảo đảm việc tạo `ToolResponseMessage` đúng với API của phiên bản Spring AI đang dùng.
+This is pseudocode to clarify the ID-matching point; a production implementation must handle exceptions per callback, validate JSON against the schema, enforce timeouts, bound result size, and ensure `ToolResponseMessage` construction matches the API of the Spring AI version in use.
 
-## 5. Phân biệt tool call ID với các loại định danh khác
+## 5. Distinguishing tool call IDs from other identifiers
 
-Trong hệ thống thực tế, nhiều ID cùng xuất hiện trong một yêu cầu. Chúng có phạm vi và mục đích khác nhau:
+In real systems, multiple IDs appear in a single request. They have different scopes and purposes:
 
-| Định danh | Phạm vi | Mục đích |
+| Identifier | Scope | Purpose |
 | --- | --- | --- |
-| `tool_call_id` | Một lần gọi công cụ do mô hình yêu cầu | Ghép yêu cầu gọi với kết quả trả về |
-| `conversationId` | Một cuộc hội thoại | Tìm lịch sử hội thoại và ngữ cảnh nhiều lượt |
-| `traceId` | Một trace phân tán | Theo dõi request qua các service và span |
-| `orderId` hoặc `customerId` | Một thực thể nghiệp vụ | Xác định dữ liệu cần đọc hoặc thay đổi |
-| Idempotency key | Một thao tác nghiệp vụ cần chống thực thi lặp | Ngăn side effect bị áp dụng nhiều lần khi retry |
+| `tool_call_id` | A single tool call requested by the model | Pairs a call request with its returned result |
+| `conversationId` | A conversation | Retrieves conversation history and multi-turn context |
+| `traceId` | A distributed trace | Tracks a request across services and spans |
+| `orderId` or `customerId` | A business entity | Identifies the data to read or modify |
+| Idempotency key | A business operation requiring duplicate protection | Prevents side effects from being applied multiple times on retries |
 
-Các giá trị này không thay thế cho nhau. `tool_call_id` không chứng minh người dùng có quyền truy cập đơn hàng, không phải mã đơn hàng và cũng không nhất thiết ổn định qua một lần mô hình tạo lại yêu cầu. Ứng dụng có thể ghi `tool_call_id` vào log hoặc span để truy vết, nhưng vẫn phải duy trì `traceId` và định danh nghiệp vụ theo mục đích riêng.
+These values are not interchangeable. `tool_call_id` does not prove the user is authorized to access an order, is not an order ID, and is not necessarily stable if the model regenerates a request. The application may log `tool_call_id` in logs or spans for traceability, while still maintaining `traceId` and business identifiers for their own purposes.
 
-Với công cụ có side effect như tạo thanh toán hoặc gửi yêu cầu hoàn tiền, không nên dựa duy nhất vào tool call ID để chống thực thi lặp. Một lần retry ở tầng hội thoại có thể tạo ID mới cho cùng ý định nghiệp vụ. Hãy dùng idempotency key do ứng dụng hoặc nghiệp vụ xác định, lưu trạng thái xử lý bền vững và kiểm tra trước khi áp dụng side effect.
+For tools with side effects such as creating a payment or submitting a refund request, you should not rely solely on the tool call ID to prevent duplicate execution. A retry at the conversation layer can generate a new ID for the same business intent. Use an idempotency key determined by the application or business domain, persist processing state durably, and check it before applying side effects.
 
-## 6. Xử lý lỗi mà vẫn giữ liên kết
+## 6. Handling errors while preserving the link
 
-Callback có thể thất bại vì dữ liệu không tồn tại, người dùng không đủ quyền, dịch vụ phụ thuộc bị lỗi hoặc hết thời gian chờ. Khi bộ điều phối có thể trả lỗi về cho mô hình, response vẫn phải gắn với ID của tool call đã thất bại. Nội dung lỗi nên có cấu trúc ổn định để mô hình hiểu được tình huống và chọn bước tiếp theo.
+A callback may fail because data does not exist, the user lacks permissions, a downstream service fails, or a timeout occurs. When the orchestrator can return an error to the model, the response must still be attached to the ID of the failed tool call. The error content should have a stable structure so the model can understand the situation and choose the next step.
 
-Ví dụ một lỗi nghiệp vụ có thể được chuyển thành kết quả an toàn:
+Example of a business error converted into a safe result:
 
 ```json
 {
   "ok": false,
   "code": "ORDER_NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng được yêu cầu."
+  "message": "The requested order was not found."
 }
 ```
 
-Bộ điều phối đưa nội dung này vào `responseData` của `ToolResponse` có cùng ID với yêu cầu ban đầu. Mô hình có thể thông báo không tìm thấy đơn hàng hoặc hỏi lại mã đơn. Với lỗi tạm thời, ứng dụng có thể thử lại theo chính sách retry; với lỗi quyền truy cập, ứng dụng phải từ chối thao tác theo quy tắc bảo mật.
+The orchestrator puts this content into the `responseData` of a `ToolResponse` with the same ID as the original request. The model can inform the user that the order was not found or ask again for the order ID. For transient errors, the application can retry according to a retry policy; for access permission errors, the application must deny the operation according to security rules.
 
-Không gửi stack trace, câu truy vấn SQL, token, thông tin xác thực hoặc dữ liệu nội bộ vào tool response. Ghi chi tiết kỹ thuật trong log bảo vệ của ứng dụng và trả về mã lỗi cùng thông điệp đã được kiểm soát. Cũng cần phân biệt lỗi callback với lỗi giao tiếp giữa ứng dụng và provider: nếu không biết chắc provider đã nhận kết quả hay chưa, hãy thiết kế retry và side effect theo hướng idempotent.
+Do not send stack traces, SQL queries, tokens, authentication credentials, or internal data in tool responses. Record technical details in protected application logs and return controlled error codes and messages. Also distinguish callback failures from communication failures between the application and the provider: if it is uncertain whether the provider received the result, design retries and side effects to be idempotent.
 
-## 7. Lịch sử hội thoại và điều phối nhiều lượt
+## 7. Conversation history and multi-turn orchestration
 
-Tool response chỉ có ý nghĩa khi được gửi trong đúng lịch sử có chứa assistant message đã yêu cầu tool call đó. Khi lưu hoặc khôi phục hội thoại, ứng dụng cần giữ quan hệ giữa:
+A tool response is only meaningful when sent inside the exact history containing the assistant message that requested that tool call. When persisting or restoring conversations, the application needs to preserve the relationship among:
 
-- Assistant message chứa danh sách tool call và ID tương ứng.
-- Các tool response có ID khớp với từng tool call.
-- Những message tiếp theo của người dùng và mô hình trong cùng cuộc hội thoại.
+- The assistant message containing the list of tool calls and their corresponding IDs.
+- The tool responses with IDs matching each tool call.
+- Subsequent user and model messages in the same conversation.
 
-Nếu chỉ lưu câu trả lời cuối cùng mà bỏ mất tool call và tool response, ứng dụng sẽ mất dấu vết vì sao mô hình đưa ra kết luận. Nếu lưu response nhưng làm mất assistant message gốc, provider có thể từ chối lịch sử hoặc mô hình không còn hiểu response đang trả lời yêu cầu nào.
+If only the final answer is saved and tool calls plus tool responses are dropped, the application loses the audit trail of why the model reached its conclusion. If responses are saved while the original assistant message is lost, the provider may reject the history or the model may no longer understand which request each response answers.
 
-Với `ChatMemory` hoặc cơ chế lưu hội thoại riêng, hãy xác định rõ message nào được lưu và thời điểm lưu. Khi dùng luồng tool calling tự động của Spring AI, kiểm tra cấu hình memory/advisor và hành vi của phiên bản đang triển khai để bảo đảm các message cần thiết được giữ nhất quán. Khi tự điều phối, chỉ gửi lại lịch sử đã được kiểm tra, đúng thứ tự và đúng định dạng provider hỗ trợ.
+With `ChatMemory` or a custom conversation store, clearly define which messages are saved and when. When using Spring AI's automatic tool-calling flow, verify memory/advisor configuration and the behavior of your deployed version to ensure required messages are retained consistently. When orchestrating manually, send back only validated history in the right order and format supported by the provider.
 
-Nếu một lượt có nhiều tool call, ứng dụng chỉ nên tiếp tục gọi mô hình sau khi đã xử lý đầy đủ tập kết quả cần thiết theo giao thức. Đặt giới hạn số vòng tool call, thời gian tổng và số lần retry để tránh vòng lặp gọi công cụ vô hạn hoặc chi phí tăng ngoài dự kiến.
+If a turn has multiple tool calls, the application should only proceed to call the model again after processing the full set of required results according to the protocol. Set limits on tool-call rounds, total duration, and retries to avoid infinite tool-calling loops or unexpected cost spikes.
 
-## 8. Bảo mật: ID không phải quyền truy cập
+## 8. Security: an ID is not access permission
 
-Tool call do mô hình tạo ra là dữ liệu đầu vào không đáng tin cậy. ID chỉ phục vụ tương quan. Nó không xác thực danh tính, không cấp quyền và không chứng minh rằng đối số là hợp lệ.
+A model-generated tool call is untrusted input. The ID serves only for correlation. It does not authenticate identity, grant permissions, or prove that arguments are valid.
 
-Trước khi gọi `ToolCallback`, ứng dụng cần:
+Before calling `ToolCallback`, the application must:
 
-1. Phân tích và kiểm tra đối số theo schema của tool; từ chối trường thiếu, sai kiểu hoặc vượt giới hạn.
-2. Lấy danh tính người dùng, tenant và quyền từ phiên đăng nhập hoặc ngữ cảnh tin cậy của ứng dụng.
-3. Kiểm tra quyền trên tài nguyên cụ thể, chẳng hạn người dùng có được xem `orderId` được yêu cầu hay không.
-4. Chỉ truyền dữ liệu ngữ cảnh đã được ứng dụng xác thực qua `ToolContext` hoặc cơ chế tương đương.
-5. Ghi log có kiểm soát với `conversationId`, `tool_call_id`, tên tool và kết quả xử lý; tránh ghi dữ liệu nhạy cảm.
+1. Parse and validate arguments against the tool's schema; reject missing, mistyped, or out-of-bounds fields.
+2. Obtain user identity, tenant, and permissions from the login session or the application's trusted context.
+3. Check permissions on the specific resource, such as whether the user is allowed to view the requested `orderId`.
+4. Pass only application-verified contextual data through `ToolContext` or an equivalent mechanism.
+5. Emit controlled logs with `conversationId`, `tool_call_id`, tool name, and processing outcome; avoid logging sensitive data.
 
-Không lấy `userId`, `tenantId`, vai trò hoặc quyền hạn từ arguments do mô hình sinh ra rồi xem đó là dữ liệu xác thực. Nếu tool nhận các trường này vì lý do nghiệp vụ, phải đối chiếu chúng với danh tính và quyền đã được ứng dụng xác minh. `ToolContext` là nơi truyền ngữ cảnh do ứng dụng kiểm soát; nó không tự thay thế bước kiểm tra quyền trong callback hoặc service nghiệp vụ.
+Never take `userId`, `tenantId`, roles, or permissions from model-generated arguments and treat them as authenticated data. If a tool accepts these fields for business reasons, cross-check them against the identity and permissions already verified by the application. `ToolContext` is where application-controlled context is passed; it does not replace permission checks inside the callback or business service.
 
-## 9. Các lỗi ghép cặp thường gặp
+## 9. Common pairing mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng tên tool thay cho ID | Nhiều lần gọi cùng tool không phân biệt được | Giữ ID riêng cho từng lần gọi |
-| Tự sinh ID mới khi tạo response | Mô hình không ghép được kết quả với yêu cầu | Sao chép nguyên ID từ `ToolCall` |
-| Ghép theo vị trí mảng | Kết quả có thể gắn nhầm khi chạy song song hoặc retry | Mang ID theo từng tác vụ và đối chiếu theo ID |
-| Bỏ một response trong nhóm nhiều tool call | Lịch sử hội thoại không hoàn chỉnh | Theo dõi trạng thái hoàn tất cho từng ID |
-| Lưu tool response mà thiếu assistant message gốc | Mất ngữ cảnh hoặc lịch sử không hợp lệ | Lưu các message theo đúng chu trình |
-| Xem ID là bằng chứng được phép thực thi | Có thể mở ra truy cập trái phép | Xác thực người dùng và kiểm tra quyền độc lập |
-| Retry side effect mà không có idempotency | Có thể tạo giao dịch hoặc thao tác trùng | Dùng idempotency key ở tầng nghiệp vụ |
+| Using tool name instead of ID | Multiple calls to the same tool cannot be distinguished | Keep a separate ID for each call |
+| Generating a new ID when creating a response | The model cannot match the result to the request | Copy the exact ID from `ToolCall` |
+| Matching by array index | Results can be mispaired during parallel execution or retries | Carry the ID with each task and match by ID |
+| Dropping one response in a multi-tool-call batch | Conversation history becomes incomplete | Track completion status for every ID |
+| Saving a tool response without its original assistant message | Lost context or invalid history | Save messages following the exact cycle |
+| Treating the ID as proof of execution permission | Can open up unauthorized access | Authenticate users and check permissions independently |
+| Retrying side effects without idempotency | Can create duplicate transactions or operations | Use an idempotency key at the business layer |
 
-## 10. Kiểm thử liên kết giữa yêu cầu và kết quả
+## 10. Testing the link between requests and results
 
-Kiểm thử nên tập trung vào hành vi của bộ điều phối và quan hệ ID. Có thể dùng `ToolCallback` giả để kiểm tra mà không cần gọi dịch vụ bên ngoài.
+Testing should focus on orchestrator behavior and ID relationships. Mock `ToolCallback` instances can be used to test without calling external services.
 
-Các trường hợp quan trọng gồm:
+Important test cases include:
 
-- **Một tool call thành công:** response có cùng ID và tên tool với yêu cầu; nội dung kết quả phản ánh output của callback.
-- **Nhiều tool call:** mỗi response ghép với đúng ID dù callback hoàn tất khác thứ tự yêu cầu.
-- **Hai lần gọi cùng tên tool:** hai ID khác nhau vẫn tạo hai response độc lập.
-- **Callback phát sinh lỗi:** lỗi được chuyển thành nội dung an toàn và giữ nguyên ID của call thất bại.
-- **Tool không tồn tại:** ứng dụng xử lý có kiểm soát, không gọi nhầm callback và không làm mất ID.
-- **ID trùng hoặc thiếu:** bộ điều phối phát hiện dữ liệu không hợp lệ trước khi ghép kết quả.
-- **Người dùng không có quyền:** callback không thực hiện side effect; kết quả lỗi vẫn được liên kết đúng.
-- **Retry hoặc timeout:** thao tác có side effect không bị thực thi lặp ngoài ý muốn.
-- **Khôi phục hội thoại:** lịch sử sau khi tải lại vẫn có assistant tool call và tool response khớp ID.
-- **Streaming:** chỉ thực thi khi đã nhận đủ thông tin của tool call; không gọi lặp do xử lý nhiều chunk.
+- **Single successful tool call:** the response has the same ID and tool name as the request; result content reflects callback output.
+- **Multiple tool calls:** each response matches the right ID even if callbacks finish in a different order than requested.
+- **Two calls with the same tool name:** two distinct IDs still produce two independent responses.
+- **Callback throws an error:** the error is converted into safe content while preserving the failed call's ID.
+- **Nonexistent tool:** the application handles it safely, does not invoke the wrong callback, and does not drop the ID.
+- **Duplicate or missing ID:** the orchestrator detects invalid data before pairing results.
+- **Unauthorized user:** the callback performs no side effects; the error result remains properly linked.
+- **Retries or timeouts:** operations with side effects are not unintentionally executed multiple times.
+- **Conversation restoration:** reloaded history still contains assistant tool calls and tool responses with matching IDs.
+- **Streaming:** execute only after receiving complete tool call information; do not invoke repeatedly across multiple chunks.
 
-Ví dụ kiểm tra đơn giản cho hàm tạo response:
+Simple test example for a response builder helper:
 
 ```java
 ToolResponseMessage.ToolResponse response = toToolResponse(call, resultJson);
@@ -270,21 +270,21 @@ assertThat(response.name()).isEqualTo(call.name());
 assertThat(response.responseData()).isEqualTo(resultJson);
 ```
 
-Ngoài unit test, nên có integration test cho luồng `ChatClient` hoặc `ToolCallingManager` đang dùng để xác nhận provider adapter chấp nhận lịch sử có tool call và tool response. Kiểm tra cả log/trace để chắc chắn có thể tìm từ một `tool_call_id` đến callback, kết quả và lượt hội thoại tương ứng.
+In addition to unit tests, write integration tests for the `ChatClient` or `ToolCallingManager` flow in use to confirm the provider adapter accepts history containing tool calls and tool responses. Also verify logs and traces to ensure you can trace from a `tool_call_id` to its callback, result, and corresponding conversation turn.
 
-## 11. Checklist khi triển khai
+## 11. Implementation checklist
 
-- [ ] Giữ nguyên ID do mô hình trả về trong toàn bộ vòng đời của tool call.
-- [ ] Tạo đúng một kết quả tương ứng cho mỗi tool call cần xử lý.
-- [ ] Theo dõi ID theo từng tác vụ khi chạy song song hoặc bất đồng bộ.
-- [ ] Xác thực schema, danh tính và quyền trước khi thực thi callback.
-- [ ] Dùng `ToolContext` cho ngữ cảnh tin cậy do ứng dụng cung cấp.
-- [ ] Chuyển lỗi thành kết quả an toàn nhưng vẫn giữ ID ban đầu.
-- [ ] Lưu lịch sử hội thoại đủ để mô hình liên kết tool response với assistant message.
-- [ ] Dùng idempotency key riêng cho nghiệp vụ có side effect.
-- [ ] Giới hạn số vòng gọi, thời gian chờ, retry và kích thước kết quả.
-- [ ] Kiểm thử trường hợp nhiều tool call, lỗi, retry, khôi phục hội thoại và streaming.
+- [ ] Preserve the model-returned ID throughout the entire lifecycle of the tool call.
+- [ ] Create exactly one corresponding result for every tool call that needs handling.
+- [ ] Track the ID per task when running in parallel or asynchronously.
+- [ ] Validate schema, identity, and permissions before executing the callback.
+- [ ] Use `ToolContext` for trusted context provided by the application.
+- [ ] Convert errors into safe results while preserving the original ID.
+- [ ] Save enough conversation history for the model to link tool responses to the assistant message.
+- [ ] Use a dedicated idempotency key for business operations with side effects.
+- [ ] Bound iteration count, timeouts, retries, and result size.
+- [ ] Test multi-tool-call scenarios, errors, retries, conversation restoration, and streaming.
 
-## Kết luận
+## Conclusion
 
-`tool_call_id` là khóa tương quan của một lần yêu cầu gọi công cụ. Trong Spring AI, `AssistantMessage.ToolCall` mang ID từ mô hình và `ToolResponseMessage.ToolResponse` mang ID đó trở lại cùng kết quả. Khi dùng luồng tự động, `ToolCallingManager` hỗ trợ điều phối; khi tự xây dựng luồng riêng, ứng dụng phải giữ đúng liên kết này qua xác thực, thực thi, xử lý lỗi và lưu lịch sử. Tách bạch tool call ID với conversation ID, trace ID, định danh nghiệp vụ và idempotency key giúp hệ thống dễ truy vết và an toàn hơn.
+`tool_call_id` is the correlation key of a tool call request. In Spring AI, `AssistantMessage.ToolCall` carries the ID from the model and `ToolResponseMessage.ToolResponse` carries that ID back along with the result. When using the automatic flow, `ToolCallingManager` assists with orchestration; when building a custom flow, the application must maintain this exact link through validation, execution, error handling, and history persistence. Separating the tool call ID from the conversation ID, trace ID, business identifiers, and idempotency keys makes the system easier to trace and more secure.

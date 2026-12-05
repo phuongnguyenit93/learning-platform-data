@@ -1,25 +1,25 @@
-# SimpleMessageConverter cho byte[], String và đối tượng được hỗ trợ
+# SimpleMessageConverter for byte[], String, and Supported Objects
 
-## 1. Vì sao chuyển đổi message quan trọng?
+## 1. Why Does Message Conversion Matter?
 
-Trong hệ thống **Spring AMQP** kết nối RabbitMQ, message truyền qua AMQP 0-9-1 có phần **body là dãy byte**, kèm các **properties/headers** mô tả nội dung và phục vụ giao thức. Tuy nhiên, code ứng dụng thường muốn gửi một chuỗi, một mảng byte hoặc một Java object thay vì phải tự mã hóa từng message.
+In a **Spring AMQP** system connected to RabbitMQ, messages transmitted over AMQP 0-9-1 carry a **body as a byte array**, along with **properties/headers** describing the content and serving the protocol. However, application code typically wants to send a string, a byte array, or a Java object rather than manually encoding every message.
 
-Lớp `org.springframework.amqp.support.converter.SimpleMessageConverter` cung cấp quy tắc chuyển đổi đơn giản giữa Java payload và AMQP `Message`. Đây là message converter phổ biến theo cấu hình mặc định của `RabbitTemplate`; khi làm việc với `@RabbitListener`, cần hiểu cả converter ở phía AMQP và bước ánh xạ payload thành tham số phương thức.
+The `org.springframework.amqp.support.converter.SimpleMessageConverter` class provides simple conversion rules between a Java payload and an AMQP `Message`. It is the common default message converter on `RabbitTemplate`; when working with `@RabbitListener`, you need to understand both the AMQP-level converter and the step that maps the payload to method parameters.
 
-Bài thuộc chương **Chuyển đổi dữ liệu** của module **SPRING_AMQP**, sử dụng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding. Hiểu conversion là tiền đề quan trọng khi chẩn đoán message không đọc được, thiết kế retry/dead-letter, xác nhận giao nhận và theo dõi hệ thống bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Data Conversion** chapter of the **SPRING_AMQP** module, using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings. Understanding conversion is essential when diagnosing unreadable messages, designing retries/dead-lettering, confirming deliveries, and observing reliable asynchronous systems.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Xác định cách `SimpleMessageConverter` xử lý `byte[]`, `String` và Java object triển khai `Serializable`.
-2. Phân biệt `toMessage()` và `fromMessage()`, vai trò của `contentType`, `contentEncoding` và body.
-3. Giải thích vì sao không phải mọi POJO đều được converter mặc định chấp nhận.
-4. Sử dụng `RabbitTemplate.convertAndSend()`, `receiveAndConvert()` và listener để nhận message phù hợp.
-5. Phát hiện lỗi type mismatch, sai charset, thiếu class, deserialize nguy hiểm và không tương thích đa ngôn ngữ.
-6. Biết khi nào nên chuyển sang định dạng dữ liệu tương tác tốt hơn như JSON.
+1. Identify how `SimpleMessageConverter` handles `byte[]`, `String`, and Java objects implementing `Serializable`.
+2. Distinguish `toMessage()` from `fromMessage()`, and the roles of `contentType`, `contentEncoding`, and body.
+3. Explain why not every POJO is accepted by the default converter.
+4. Use `RabbitTemplate.convertAndSend()`, `receiveAndConvert()`, and listeners to receive compatible messages.
+5. Detect type mismatches, wrong charsets, missing classes, unsafe deserialization, and cross-language incompatibilities.
+6. Recognize when to switch to a more interoperable data format such as JSON.
 
-## 2. Message conversion nằm ở vị trí nào?
+## 2. Where Does Message Conversion Sit?
 
-Ở phía publisher, Spring dùng `MessageConverter.toMessage` để tạo một `Message` chứa body byte và metadata trước khi gửi tới RabbitMQ. Ở phía consumer, `MessageConverter.fromMessage` đọc message nhận được và quyết định trả về Java object nào.
+On the publisher side, Spring uses `MessageConverter.toMessage` to construct a `Message` containing body bytes and metadata before sending to RabbitMQ. On the consumer side, `MessageConverter.fromMessage` reads the incoming message and decides which Java object to return.
 
 ```mermaid
 flowchart LR
@@ -31,86 +31,86 @@ flowchart LR
     V --> L["@RabbitListener method"]
 ```
 
-Đây là hai bước **độc lập với định tuyến**:
+These are two steps **independent of routing**:
 
-- Exchange, queue và binding chỉ quyết định message được chuyển tới đâu.
-- Converter quyết định body và metadata được biểu diễn bằng Java type nào.
-- Consumer ACK/NACK quyết định delivery đã được xác nhận hay cần xử lý lại.
-- Publisher confirm xác nhận hoạt động publish ở broker theo AMQP; nó không chứng minh consumer giải mã hoặc xử lý business payload thành công.
+- Exchanges, queues, and bindings only determine where a message is routed.
+- The converter determines how the body and metadata are represented as Java types.
+- Consumer ACK/NACK determines whether a delivery is confirmed or needs reprocessing.
+- Publisher confirms acknowledge the broker publish operation per AMQP; they do not prove the consumer decoded or processed the business payload successfully.
 
-**Điểm mấu chốt:** RabbitMQ không tự biết một body byte có nghĩa là `String`, JSON hay Java object. Client cần một quy ước về định dạng dữ liệu và headers để mã hóa/giải mã thống nhất.
+**Key takeaway:** RabbitMQ does not inherently know whether a body byte array represents a `String`, JSON, or a Java object. Clients need a shared convention for data format and headers to encode and decode consistently.
 
-## 3. SimpleMessageConverter hỗ trợ những kiểu gì?
+## 3. Which Types Does SimpleMessageConverter Support?
 
-### 3.1. Chiều gửi: Java object → AMQP Message
+### 3.1. Outbound Path: Java Object → AMQP Message
 
-`SimpleMessageConverter` nhận một giá trị Java và tạo body byte theo loại giá trị đó:
+`SimpleMessageConverter` accepts a Java value and builds the body bytes according to its type:
 
-| Payload khi gửi | Cách tạo body | `contentType` thường được đặt | Ghi chú |
+| Outbound payload | How the body is created | `contentType` typically set | Notes |
 | --- | --- | --- | --- |
-| `byte[]` | Giữ nguyên các byte | `application/octet-stream` | Không diễn giải các byte thành văn bản |
-| `String` | Mã hóa chuỗi thành byte theo charset cấu hình | `text/plain` | Có thể đặt `contentEncoding` mô tả charset |
-| `Serializable` khác hai loại trên | Java native serialization thành byte | `application/x-java-serialized-object` | Chỉ phù hợp với phía nhận có class/runtime và quy tắc bảo mật tương thích |
-| Object không thuộc các loại trên | Không có cách mã hóa mặc định | Không có message hợp lệ | Converter báo lỗi; cần chọn converter khác hoặc tự chuyển thành kiểu được hỗ trợ |
+| `byte[]` | Preserves the bytes as-is | `application/octet-stream` | Does not interpret bytes as text |
+| `String` | Encodes string into bytes using configured charset | `text/plain` | May set `contentEncoding` describing the charset |
+| `Serializable` other than the two above | Java native serialization to bytes | `application/x-java-serialized-object` | Only works when receiver has compatible classes/runtime and security rules |
+| Objects outside the types above | No default encoding path | No valid message | Converter throws an error; choose another converter or convert manually to a supported type |
 
-Một số loại đơn giản như `Integer`, `Long`, `ArrayList` hoặc object domain **có thể là `Serializable`**. Khi gửi bằng `SimpleMessageConverter`, chúng sẽ đi vào **nhánh Java serialization**, chứ không mặc nhiên được biến thành chuỗi số hay JSON.
+Some simple types such as `Integer`, `Long`, `ArrayList`, or domain objects **may implement `Serializable`**. When sent via `SimpleMessageConverter`, they take the **Java serialization branch**, rather than automatically becoming numeric strings or JSON.
 
-Ví dụ cần phân biệt:
+Distinguish these examples:
 
 ```java
 rabbitTemplate.convertAndSend(EXCHANGE, KEY, 123);
 // Integer implements Serializable -> Java serialized object
 
 rabbitTemplate.convertAndSend(EXCHANGE, KEY, "123");
-// String -> body là byte của văn bản "123"
+// String -> body is the bytes of text "123"
 
 rabbitTemplate.convertAndSend(EXCHANGE, KEY, "123".getBytes(StandardCharsets.UTF_8));
-// byte[] -> body là ba byte, metadata dạng binary
+// byte[] -> body is three bytes, binary metadata
 ```
 
-Ba đoạn trên có thể có cùng ý nghĩa đối với con người nhưng **không cùng wire representation**. Consumer phụ thuộc metadata có thể nhận `Integer`, `String` hoặc `byte[]`.
+These three snippets may carry the same meaning to a human, yet they **do not share the same wire representation**. Depending on metadata, a consumer may receive `Integer`, `String`, or `byte[]`.
 
-### 3.2. Chiều nhận: AMQP Message → Java value
+### 3.2. Inbound Path: AMQP Message → Java Value
 
-Thông tin quyết định chủ yếu là `contentType` của message:
+The primary deciding metadata is the message's `contentType`:
 
-| Metadata message nhận được | Hành vi điển hình của `SimpleMessageConverter.fromMessage` | Kiểu kết quả |
+| Incoming message metadata | Typical `SimpleMessageConverter.fromMessage` behavior | Result type |
 | --- | --- | --- |
-| `text/plain` và các content type văn bản được converter nhận biết | Giải mã body thành chuỗi bằng charset phù hợp | `String` |
-| `application/x-java-serialized-object` | Java deserialization, chịu các giới hạn/bảo vệ deserialize của phiên bản | Java object được khôi phục |
-| `application/octet-stream` | Trả body byte nguyên vẹn | `byte[]` |
-| `application/json` nhưng vẫn dùng SimpleMessageConverter | Không tự parse JSON thành POJO | Thường là `byte[]` |
-| Metadata thiếu, không được nhận biết hoặc không khớp nhánh | Giữ body dạng byte | Thường là `byte[]` |
+| `text/plain` and text content types recognized by converter | Decodes body into string using appropriate charset | `String` |
+| `application/x-java-serialized-object` | Java deserialization, subject to version deserialization restrictions/protections | Restored Java object |
+| `application/octet-stream` | Returns body bytes untouched | `byte[]` |
+| `application/json` while still using SimpleMessageConverter | Does not automatically parse JSON into a POJO | Typically `byte[]` |
+| Missing, unrecognized, or unmatched metadata | Keeps body as bytes | Typically `byte[]` |
 
-**Không có việc RabbitMQ tự chuyển `application/json` thành Java object chỉ vì nội dung trông giống JSON.** Nếu producer dùng JSON, cần converter/decoder tương ứng ở consumer; ví dụ Jackson-based converter nếu hệ thống dùng JSON với Spring AMQP.
+**RabbitMQ never automatically turns `application/json` into a Java object just because the content looks like JSON.** If the producer sends JSON, the consumer needs a matching converter/decoder, such as a Jackson-based converter when using JSON with Spring AMQP.
 
-Cũng không được chỉ dựa vào tên queue hoặc routing key để suy kiểu Java nhận được. Một queue có thể chứa message đến từ nhiều producer với cách mã hóa khác nhau.
+Also never infer the received Java type solely from queue names or routing keys. A single queue may receive messages from multiple producers with different encodings.
 
-### 3.3. Message body khác gì các properties?
+### 3.3. How Does Message Body Differ from Properties?
 
-Một `org.springframework.amqp.core.Message` có:
+An `org.springframework.amqp.core.Message` contains:
 
-- `byte[] body`: dữ liệu thực sự vận chuyển.
-- `MessageProperties`: content type, content encoding, headers, correlation/message ID, delivery mode và các property AMQP khác.
+- `byte[] body`: the actual payload bytes transported.
+- `MessageProperties`: content type, content encoding, headers, correlation/message ID, delivery mode, and other AMQP properties.
 
-Ví dụ:
+Example:
 
 ```text
 Message
   body           = [79, 114, 100, 101, 114, 45, 49, 50, 51]  # Order-123
   contentType    = text/plain
   contentEncoding= UTF-8
-  messageId      = 2a2e...  # nếu producer đặt
-  headers        = {eventType: "orders.created"}  # nếu producer đặt
+  messageId      = 2a2e...  # if set by producer
+  headers        = {eventType: "orders.created"}  # if set by producer
 ```
 
-`MessageProperties` giúp bên nhận biết cách hiểu body, nhưng converter mặc định **không tự tạo messageId/correlationId hay một business schema**. Những thông tin đó phải được ứng dụng đặt khi cần.
+`MessageProperties` tells the receiver how to interpret the body, but the default converter **does not automatically generate `messageId`/`correlationId` or a business schema**. Those must be populated by the application when needed.
 
-## 4. Trường hợp 1: `byte[]` giữ nguyên dữ liệu nhị phân
+## 4. Case 1: `byte[]` Preserves Binary Data
 
-`byte[]` phù hợp khi ứng dụng đã có dữ liệu binary từ nguồn khác: ảnh thu nhỏ, tài liệu, payload protobuf, dữ liệu nén hoặc bytes của một định dạng mà component downstream tự giải mã.
+`byte[]` fits when the application already has binary data from another source: thumbnails, documents, Protobuf payloads, compressed blobs, or bytes in a format decoded by downstream components.
 
-### 4.1. Tạo và chuyển đổi trực tiếp không cần broker
+### 4.1. Direct Conversion Without a Broker
 
 ```java
 import java.util.Arrays;
@@ -137,9 +137,9 @@ public class BytesConverterExample {
 }
 ```
 
-Không nên áp đặt `new String(bytes, UTF_8)` lên một payload nhị phân ngẫu nhiên: những byte không biểu diễn văn bản hợp lệ có thể thành ký tự thay thế và làm mất dữ liệu.
+Never blindly apply `new String(bytes, UTF_8)` to arbitrary binary payloads: bytes that do not represent valid text can become replacement characters and lose data.
 
-### 4.2. Dùng RabbitTemplate để gửi raw bytes
+### 4.2. Using RabbitTemplate to Send Raw Bytes
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -168,9 +168,9 @@ public class RawPayloadPublisher {
 }
 ```
 
-Ở method thứ hai, dù `value` ban đầu là `String`, converter **nhận `byte[]`** và ghi metadata kiểu binary. Consumer dùng SimpleMessageConverter sẽ không tự hiểu đây là text. Nếu muốn gửi văn bản, hãy truyền trực tiếp `String` hoặc quy định rõ định dạng payload và metadata.
+In the second method, even though `value` started as a `String`, the converter **receives `byte[]`** and records binary metadata. A consumer using `SimpleMessageConverter` will not automatically treat it as text. If you intend to send text, pass the `String` directly or explicitly standardize the payload format and metadata.
 
-### 4.3. Kiểm tra bytes tại listener
+### 4.3. Inspecting Bytes in a Listener
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -182,19 +182,19 @@ public class BinaryMessageListener {
     @RabbitListener(queues = "files.thumbnail.q")
     public void onBinary(Message message) {
         byte[] bytes = message.getBody();
-        // Gọi bộ giải mã của ứng dụng và kiểm tra kích thước/định dạng.
+        // Call the application's decoder and validate size/format.
         System.out.println("Received bytes: " + bytes.length);
     }
 }
 ```
 
-Nhận `Message` trực tiếp có ích khi cần lấy bytes **không phụ thuộc quyết định convert** hoặc cần kiểm tra headers. Listener cần giới hạn kích thước payload và kiểm tra định dạng để không gây áp lực bộ nhớ hay xử lý dữ liệu độc hại.
+Receiving `Message` directly is useful when you need the bytes **independently of converter decisions** or need to inspect headers. The listener should enforce payload size limits and validate formats to avoid memory pressure or processing malicious data.
 
-## 5. Trường hợp 2: `String` và charset
+## 5. Case 2: `String` and Charsets
 
-### 5.1. Chuỗi được mã hóa ra sao?
+### 5.1. How Are Strings Encoded?
 
-`SimpleMessageConverter` biến `String` thành dãy byte theo charset mặc định cấu hình của converter (thường là **UTF-8**) và đặt metadata chỉ ra nội dung văn bản, thường `text/plain` cùng `contentEncoding` thích hợp.
+`SimpleMessageConverter` turns a `String` into a byte array using the converter's configured default charset (typically **UTF-8**) and sets metadata indicating text content, usually `text/plain` along with an appropriate `contentEncoding`.
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -205,7 +205,7 @@ public class StringConverterExample {
     public static void main(String[] args) {
         SimpleMessageConverter converter = new SimpleMessageConverter();
 
-        String text = "Đơn hàng đã tạo: 123";
+        String text = "Order created: 123";
         Message message =
                 converter.toMessage(text, new MessageProperties());
 
@@ -218,25 +218,25 @@ public class StringConverterExample {
 }
 ```
 
-**Vấn đề charset:** chuỗi Unicode như `"Đơn hàng đã tạo"` có thể bị lỗi nếu producer ghi bytes bằng UTF-8 nhưng consumer giải mã theo charset khác. Đối với message bên ngoài Spring AMQP, xác nhận content type và content encoding **khớp với bytes thực tế**, nhất là khi giao tiếp giữa Java, Node.js, Python và Go.
+**Charset issue:** Unicode strings such as `"Đơn hàng đã tạo"` can become corrupted if the producer writes bytes in UTF-8 while the consumer decodes with another charset. For messages originating outside Spring AMQP, confirm that `contentType` and `contentEncoding` **match the actual bytes**, especially when communicating across Java, Node.js, Python, and Go.
 
-### 5.2. Dùng SimpleMessageConverter với message text từ producer khác
+### 5.2. Using SimpleMessageConverter with Text Messages from Other Producers
 
-Giả sử một producer ngoài Java gửi message:
+Suppose a non-Java producer sends a message:
 
 ```text
-body (UTF-8 bytes): "Xin chào"
+body (UTF-8 bytes): "Hello"
 contentType: text/plain
 contentEncoding: UTF-8
 ```
 
-SimpleMessageConverter có cơ sở để trả về `String`.
+`SimpleMessageConverter` has the metadata it needs to return a `String`.
 
-Nếu cùng bytes nhưng metadata là `application/octet-stream` hoặc một content type không được nhánh text nhận biết, converter trả về `byte[]`. **Body nhìn giống văn bản không làm converter tự suy đoán charset.**
+If the same bytes arrive with `application/octet-stream` or a content type not recognized by the text branch, the converter returns `byte[]`. **A body that looks like text does not make the converter guess the charset.**
 
-Tùy phiên bản Spring AMQP, cách đọc thông tin charset từ tham số `charset` trong `contentType` hoặc `contentEncoding` có thể khác; để tương tác ổn định, quy định encoding rõ và kiểm tra trên client version thực tế.
+Depending on the Spring AMQP version, how charset is read from the `charset` parameter in `contentType` versus `contentEncoding` may vary; for reliable interoperability, standardize encoding explicitly and test on the actual client version.
 
-### 5.3. Listener nhận String
+### 5.3. Listener Receiving String
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -251,13 +251,13 @@ public class PlainTextListener {
 }
 ```
 
-Nếu incoming message được producer Spring gửi đúng kiểu `String` với `SimpleMessageConverter` phù hợp, listener sẽ nhận văn bản. Nếu producer gửi body JSON nhưng content type binary, listener và tầng chuyển đổi tham số có thể không nhận giá trị đúng như mong đợi; không nên dựa vào suy đoán rằng listener luôn chấp nhận mọi `byte[]` như String.
+If the incoming message was sent by a Spring producer as a proper `String` with a compatible `SimpleMessageConverter`, the listener receives text. If the producer sends a JSON body with a binary content type, the listener and argument conversion layer may not receive the expected value; do not assume a listener automatically accepts any `byte[]` as a `String`.
 
-## 6. Trường hợp 3: đối tượng `Serializable` và Java serialization
+## 6. Case 3: `Serializable` Objects and Java Serialization
 
-Đối với payload không phải `byte[]` hay `String`, `SimpleMessageConverter` chỉ có thể gửi mặc định khi object triển khai `java.io.Serializable`. Converter sử dụng **Java native serialization** và đánh dấu content type `application/x-java-serialized-object`.
+For payloads other than `byte[]` or `String`, `SimpleMessageConverter` can only send by default when the object implements `java.io.Serializable`. The converter uses **Java native serialization** and sets content type `application/x-java-serialized-object`.
 
-### 6.1. Ví dụ đối tượng đơn hàng
+### 6.1. Order Object Example
 
 ```java
 package example.events;
@@ -287,7 +287,7 @@ public class OrderCreatedEvent implements Serializable {
 }
 ```
 
-Chuyển đổi trực tiếp:
+Direct conversion:
 
 ```java
 import example.events.OrderCreatedEvent;
@@ -315,34 +315,34 @@ public class SerializableConverterExample {
 }
 ```
 
-Đoạn code này minh họa **cơ chế kỹ thuật** trong môi trường Java kiểm soát được dữ liệu. Nó **không phải khuyến nghị** dùng Java native serialization để trao đổi giữa các microservice hoặc với hệ thống không tin cậy.
+This snippet illustrates **the technical mechanism** in a controlled Java environment. It is **not a recommendation** to use Java native serialization for microservice communication or with untrusted systems.
 
-### 6.2. Điểm cần hiểu về Java serialization
+### 6.2. Key Facts About Java Serialization
 
-- Toàn bộ object graph cần có khả năng serialization; một field chứa object không serializable có thể khiến quá trình thất bại (trừ khi được đánh dấu hoặc xử lý phù hợp).
-- Consumer phải có class tương thích và cách nạp class phù hợp; thiếu class hoặc khác cấu trúc object có thể gây lỗi `ClassNotFoundException`, `InvalidClassException` hoặc lỗi deserialize khác.
-- `serialVersionUID` hỗ trợ kiểm soát tương thích class serialization, **không phải phiên bản schema nghiệp vụ hoàn chỉnh**.
-- Payload Java-serialized **không phải JSON**, không đọc được tự nhiên bởi ứng dụng Python/Node.js, và định dạng phụ thuộc hệ sinh thái Java.
-- Java deserialization dữ liệu không tin cậy có nguy cơ bảo mật, bao gồm thực thi gadget chain từ các class có trên classpath. Nên tránh sử dụng với message từ nguồn không tin cậy; áp dụng các biện pháp hạn chế deserialize và cập nhật thư viện khi buộc phải dùng.
+- The entire object graph must be serializable; a single non-serializable field can cause serialization to fail (unless marked transient or handled appropriately).
+- The consumer must have a compatible class and class-loading setup; missing classes or structural mismatches can cause `ClassNotFoundException`, `InvalidClassException`, or other deserialization errors.
+- `serialVersionUID` helps verify class serialization compatibility; **it is not a complete business schema versioning mechanism**.
+- Java-serialized payloads **are not JSON**, cannot be read natively by Python/Node.js applications, and tie the wire format to the Java ecosystem.
+- Java deserialization of untrusted data carries security risks, including gadget chain execution from classes on the classpath. Avoid using it with messages from untrusted sources; apply deserialization restrictions and keep libraries updated when forced to use it.
 
-### 6.3. Allowed-list và kiểm soát nguồn dữ liệu
+### 6.3. Allowed-List and Data Source Controls
 
-Các phiên bản Spring AMQP cung cấp cơ chế hạn chế class được phép deserialize cho các converter Java serialization, chẳng hạn cấu hình **allowed-list patterns** tùy API/version. Ví dụ về ý tưởng:
+Spring AMQP versions provide mechanisms to restrict classes allowed for deserialization in Java-serialization converters, such as configuring **allowed-list patterns** depending on the API/version. Conceptual example:
 
 ```text
-Chỉ deserialize class phù hợp với miền dữ liệu đã kiểm soát
+Only deserialize classes belonging to the controlled domain
   example.events.*
-Không cho phép nguồn công khai gửi Java-serialized payload không xác thực
-Kiểm tra giới hạn kích thước message, quyền publish và dependency classpath
+Do not allow public sources to send unauthenticated Java-serialized payloads
+Enforce message size limits, publish permissions, and audit classpath dependencies
 ```
 
-Không dựa vào việc có allowed-list để khẳng định deserialization an toàn hoàn toàn: tính an toàn còn phụ thuộc danh sách class được phép, lớp thư viện phụ thuộc, quyền producer, xác thực và độ mới của runtime.
+Do not assume an allowed-list alone guarantees complete deserialization safety: safety also depends on the allowed class list, library dependencies on the classpath, producer permissions, authentication, and runtime patch levels.
 
-**Khuyến nghị khi triển khai mới:** dùng JSON với converter có hỗ trợ schema/type mapping an toàn, hoặc định dạng dữ liệu có contract như Avro/Protobuf nếu yêu cầu phù hợp; không sử dụng Java serialization chỉ để khỏi phải cấu hình converter.
+**Recommendation for new deployments:** use JSON with a converter supporting safe schema/type mapping, or a contract-based format like Avro/Protobuf when requirements fit; never use Java serialization merely to avoid configuring a converter.
 
-### 6.4. POJO không implements Serializable
+### 6.4. POJO Not Implementing Serializable
 
-Một class Java thông thường:
+An ordinary Java class:
 
 ```java
 public final class OrderDraft {
@@ -358,30 +358,30 @@ public final class OrderDraft {
 }
 ```
 
-Nếu class này không triển khai `Serializable` và không thuộc `String`/`byte[]`, lời gọi sau không có nhánh chuyển đổi mặc định:
+If this class neither implements `Serializable` nor is `String`/`byte[]`, the following call has no default conversion branch:
 
 ```java
 rabbitTemplate.convertAndSend(
         "orders.events", "orders.created", new OrderDraft("order-123"));
 ```
 
-Converter sẽ báo lỗi chuyển đổi kiểu payload (loại exception/thông điệp cụ thể phụ thuộc phiên bản). **Không thêm `implements Serializable` một cách máy móc** nếu mục tiêu là liên thông microservice: nên chọn định dạng message được thiết kế rõ ràng, ví dụ JSON.
+The converter will throw a payload conversion error (the exact exception type/message depends on the version). **Do not mechanically add `implements Serializable`** when the goal is microservice interoperability: choose an explicitly designed message format such as JSON.
 
-## 7. Sử dụng trong Spring Boot với RabbitTemplate và @RabbitListener
+## 7. Usage in Spring Boot with RabbitTemplate and @RabbitListener
 
-### 7.1. Dependency và kết nối
+### 7.1. Dependency and Connection
 
-Ví dụ Maven dùng Spring Boot:
+Maven example with Spring Boot:
 
 ```xml
-<!-- Spring Boot BOM quản lý các phiên bản tương thích -->
+<!-- Spring Boot BOM manages compatible versions -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
 </dependency>
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -397,11 +397,11 @@ spring:
         prefetch: 20
 ```
 
-Trong cấu hình thông dụng, `RabbitTemplate` dùng `SimpleMessageConverter` mặc định. Nếu ứng dụng đã đăng ký một bean `MessageConverter` khác hoặc cấu hình factory/template riêng, converter thực tế có thể khác. **Đừng dựa vào giả định mặc định khi debug message production; xác minh bean và listener container đang dùng.**
+In standard configurations, `RabbitTemplate` defaults to `SimpleMessageConverter`. If the application registers another `MessageConverter` bean or defines a custom factory/template, the active converter may differ. **Do not rely on default assumptions when debugging production messages; verify the actual beans and listener containers in use.**
 
-Tài khoản `guest` RabbitMQ mặc định thường hạn chế kết nối từ localhost. Trong môi trường triển khai, tạo user/vhost và cấp quyền phù hợp.
+RabbitMQ's default `guest` account typically restricts connections to localhost. In deployed environments, create dedicated users/vhosts and grant appropriate permissions.
 
-### 7.2. Khai báo một topology đơn giản
+### 7.2. Declaring a Simple Topology
 
 ```java
 package example.messaging;
@@ -441,21 +441,21 @@ public class OrdersTopology {
 }
 ```
 
-Khi `RabbitAdmin` được cấu hình phù hợp và broker cho phép khai báo, Spring có thể tạo exchange, queue, binding từ các bean đó. Các khai báo giúp định tuyến nhưng **không thay đổi cách SimpleMessageConverter mã hóa body**.
+When `RabbitAdmin` is properly configured and the broker permits declarations, Spring can create the exchange, queue, and binding from those beans. Declarations enable routing, but **they do not alter how `SimpleMessageConverter` encodes the body**.
 
-### 7.3. RabbitTemplate: `send` khác `convertAndSend`
+### 7.3. RabbitTemplate: `send` vs. `convertAndSend`
 
-Hai nhóm API có mục đích khác nhau:
+The two API groups serve different purposes:
 
-| API | Dữ liệu đầu vào | Converter có tham gia? |
+| API | Input | Does the converter participate? |
 | --- | --- | --- |
-| `send(exchange, routingKey, Message)` | Đã có AMQP `Message` (body bytes + properties) | Không cần chuyển Object thành Message thêm lần nữa |
-| `convertAndSend(exchange, routingKey, Object)` | Java object (String, byte[], Serializable...) | Có, template gọi `MessageConverter.toMessage()` |
-| `receive(queue)` | Lấy AMQP Message từ queue | Trả raw `Message` |
-| `receiveAndConvert(queue)` | Lấy message rồi convert | Có, gọi `MessageConverter.fromMessage()` |
-| `@RabbitListener` | Container nhận AMQP message | Có tầng chuyển đổi AMQP và tầng ánh xạ tham số tùy listener setup |
+| `send(exchange, routingKey, Message)` | Pre-built AMQP `Message` (body bytes + properties) | No need to convert an Object into a Message again |
+| `convertAndSend(exchange, routingKey, Object)` | Java object (`String`, `byte[]`, `Serializable`...) | Yes, template calls `MessageConverter.toMessage()` |
+| `receive(queue)` | Fetches AMQP Message from queue | Returns raw `Message` |
+| `receiveAndConvert(queue)` | Fetches message then converts | Yes, calls `MessageConverter.fromMessage()` |
+| `@RabbitListener` | Container receives AMQP message | Has an AMQP conversion layer and a parameter-mapping layer depending on listener setup |
 
-Một ví dụ gửi hai loại payload:
+An example sending different payload forms:
 
 ```java
 package example.messaging;
@@ -496,9 +496,9 @@ public class OrdersPublisher {
 }
 ```
 
-`sendPreparedText()` tự tạo body và properties rồi gọi `send`, nên **SimpleMessageConverter không tham gia chiều gửi** trong đoạn này. Nhưng consumer dùng `SimpleMessageConverter` vẫn có thể chuyển `Message` về `String` vì metadata được đặt phù hợp.
+`sendPreparedText()` constructs the body and properties directly and calls `send`, so **`SimpleMessageConverter` does not participate on the outbound side** here. Yet a consumer using `SimpleMessageConverter` can still convert the `Message` back to `String` because the metadata was set appropriately.
 
-### 7.4. Listener nhận payload theo kiểu
+### 7.4. Typed Listener Consumption
 
 ```java
 package example.messaging;
@@ -509,13 +509,13 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class BillingListeners {
-    // Ví dụ: queue có hợp đồng nhận riêng message text.
+    // Example: queue with a contract to receive only text messages.
     @RabbitListener(queues = "billing.text.orders")
     public void onText(String eventId) {
         System.out.println("Received text event: " + eventId);
     }
 
-    // Ví dụ: queue có hợp đồng nhận dữ liệu binary.
+    // Example: queue with a contract to receive binary data.
     @RabbitListener(queues = "billing.binary.orders")
     public void onBinary(Message message) {
         byte[] bytes = message.getBody();
@@ -524,33 +524,33 @@ public class BillingListeners {
 }
 ```
 
-Đây là **hai queue ví dụ khác** để làm rõ contract theo kiểu payload; chúng cần được khai báo/bind riêng trước khi chạy. Không tự động dùng đoạn listener này với `billing.orders` ở mục 7.2 nếu chưa khớp tên queue.
+These are **two separate example queues** illustrating contracts per payload type; they must be declared and bound separately before running. Do not blindly point these listeners at `billing.orders` from section 7.2 without matching queue names.
 
-Nếu bạn cần dùng duy nhất queue `billing.orders` với nhiều format, listener nên nhận `Message` hoặc một event envelope có định dạng thống nhất, đọc metadata để phân loại và chuyển đổi có kiểm soát. Tránh dùng một handler `String` cho một queue đang chứa xen kẽ Java serialized object và raw binary.
+If you must use the single `billing.orders` queue with multiple formats, the listener should accept `Message` or a uniformly structured event envelope, read metadata to classify, and convert in a controlled manner. Avoid placing a `String` handler on a queue carrying a mix of Java-serialized objects and raw binary data.
 
-## 8. Conversion ở @RabbitListener có thể có hai tầng
+## 8. Conversion in @RabbitListener Can Have Two Layers
 
-Cần phân biệt:
+Distinguish between:
 
-1. **AMQP message conversion**: chuyển `org.springframework.amqp.core.Message` (body + properties) thành Java payload. `SimpleMessageConverter` tham gia tại đây nếu được cấu hình.
-2. **Method-argument conversion**: listener infrastructure ánh xạ payload sang kiểu tham số `@RabbitListener`, có thể sử dụng converter/handler khác. Đây là cơ chế của Spring Messaging và listener adapter.
+1. **AMQP message conversion**: converts `org.springframework.amqp.core.Message` (body + properties) into a Java payload. `SimpleMessageConverter` participates here if configured.
+2. **Method-argument conversion**: the listener infrastructure maps the payload to the `@RabbitListener` parameter type, potentially using another converter/handler. This belongs to Spring Messaging and the listener adapter.
 
 ```mermaid
 flowchart TD
     Q["RabbitMQ Queue"] --> RAW["AMQP Message<br/>body + properties"]
     RAW --> CONV["AMQP MessageConverter<br/>SimpleMessageConverter"]
-    CONV --> PAY["Payload Java<br/>byte[] / String / Serializable"]
+    CONV --> PAY["Java Payload<br/>byte[] / String / Serializable"]
     PAY --> ARG["Listener argument conversion<br/>method signature"]
     ARG --> LIST["@RabbitListener handler"]
 ```
 
-Ví dụ, converter cấp AMQP có thể trả `byte[]` khi `contentType=application/json`. Việc listener nhận một DTO đã được chuyển đổi hay báo lỗi **phụ thuộc cấu hình listener converter thực tế**, không thể quy mọi hành vi cho `SimpleMessageConverter`.
+For instance, the AMQP-level converter may return `byte[]` when `contentType=application/json`. Whether the listener receives a converted DTO or throws an error **depends on the actual listener converter configuration**; not all behavior can be attributed solely to `SimpleMessageConverter`.
 
-Nếu cần nhận POJO JSON, hãy cấu hình JSON converter phù hợp và kiểm thử end-to-end với producer thật. Tên class/converter có thể khác giữa các phiên bản Spring AMQP, ví dụ những biến thể Jackson-based converter; không trộn ví dụ API từ hai major version khi chưa kiểm tra release đang chạy.
+If you need to receive JSON POJOs, configure an appropriate JSON converter and test end-to-end with a real producer. Class/converter names may vary across Spring AMQP versions, such as variants of Jackson-based converters; do not mix API examples from two major versions without checking your running release.
 
-## 9. Nội dung JSON sẽ ra sao với SimpleMessageConverter?
+## 9. What Happens to JSON Content Under SimpleMessageConverter?
 
-Một producer khác gửi:
+Suppose another producer sends:
 
 ```text
 contentType: application/json
@@ -558,11 +558,11 @@ body (UTF-8):
 {"eventId":"evt-12","orderId":"ord-45","type":"orders.created"}
 ```
 
-Nếu `SimpleMessageConverter.fromMessage` nhận message này, nhánh JSON-to-POJO **không có sẵn**. Trong trường hợp điển hình, nó trả về **`byte[]`**. Chỉ thay `contentType` thành `text/plain` có thể giúp đọc thành chuỗi, nhưng **vẫn chưa chuyển JSON thành Java DTO**.
+When `SimpleMessageConverter.fromMessage` receives this message, there is **no built-in JSON-to-POJO branch**. Typically, it returns **`byte[]`**. Merely changing `contentType` to `text/plain` allows reading it as a string, yet **still does not convert the JSON into a Java DTO**.
 
-### 9.1. Chuyển đổi chủ động bằng Jackson ở ứng dụng
+### 9.1. Explicit Application-Side Conversion with Jackson
 
-Một cách minh họa khi đã quyết định nhận raw bytes là dùng bộ đọc JSON sau khi xác minh `contentType`:
+An illustrative approach when intentionally receiving raw bytes is using a JSON reader after verifying `contentType`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -592,85 +592,85 @@ public class JsonBodyDecoder {
 }
 ```
 
-Đoạn ví dụ này cần dependency Jackson thích hợp và được thiết kế làm **bộ giải mã riêng**; việc có Jackson trong classpath không làm `SimpleMessageConverter` tự parse JSON.
+This snippet requires the appropriate Jackson dependency and is structured as a **standalone decoder**; simply having Jackson on the classpath does not make `SimpleMessageConverter` parse JSON automatically.
 
-Trong ứng dụng Spring thường nên đăng ký **JSON message converter** tương ứng cho `RabbitTemplate` và listener container, thay vì viết decoder thủ công cho mỗi method. Khi hai phía thống nhất JSON contract, code trở nên dễ bảo trì và tương tác với producer khác ngôn ngữ hơn.
+In Spring applications, it is usually better to register a **JSON message converter** on `RabbitTemplate` and the listener container rather than writing manual decoders per method. When both sides agree on a JSON contract, the code becomes easier to maintain and interoperate with non-Java producers.
 
-### 9.2. Khi nào chọn converter nào?
+### 9.2. Which Converter Should You Choose?
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Chuyển văn bản thuần, ID hoặc command nhỏ dạng String | `SimpleMessageConverter` với `String` |
-| Chuyển payload opaque đã mã hóa sẵn | `SimpleMessageConverter` với `byte[]`, cộng với contract binary rõ ràng |
-| Debug Java serialized object trong môi trường nội bộ kiểm soát | `Serializable` + SimpleMessageConverter, nhưng cân nhắc rủi ro bảo mật và tương thích |
-| Trao đổi POJO giữa các Java service hoặc nhiều ngôn ngữ | JSON converter hoặc một codec schema-based |
-| Message có schema tiến hóa và replay lâu dài | Contract có version và tương thích tiến hóa rõ ràng; không dựa vào Java native serialization |
+| Sending plain text, IDs, or small String commands | `SimpleMessageConverter` with `String` |
+| Sending pre-encoded opaque payloads | `SimpleMessageConverter` with `byte[]`, plus an explicit binary contract |
+| Debugging Java serialized objects in a controlled internal env | `Serializable` + `SimpleMessageConverter`, weighing security and compatibility risks |
+| Exchanging POJOs across Java services or multiple languages | A JSON converter or a schema-based codec |
+| Messages with evolving schemas and long-term replay | Versioned contract with clear schema evolution compatibility; avoid Java native serialization |
 
-## 10. Lỗi thường gặp và chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `convertAndSend` ném lỗi với POJO | Object không phải String/byte[]/Serializable; converter không biết mã hóa | Dùng JSON converter hoặc mã hóa rõ ràng; kiểm tra converter của template |
-| Listener mong String nhưng thấy `byte[]` | Content type không được nhận là text; producer gửi raw bytes | Kiểm tra `contentType`/`contentEncoding`, contract producer và listener |
-| Chuỗi tiếng Việt bị lỗi ký tự | Producer/consumer dùng charset khác nhau | Chuẩn hóa UTF-8, kiểm tra encoding headers và bytes thực |
-| Java object không deserialize được | Thiếu class, `serialVersionUID`/class version không tương thích, policy chặn class | Tránh native serialization liên service; xem exception và contract version |
-| `application/json` nhưng nhận byte[] | SimpleMessageConverter không parse JSON | Dùng JSON converter hoặc decoder tương ứng |
-| Một queue lúc nhận String lúc nhận Serializable | Producer trộn định dạng | Chuẩn hóa event format, contentType và schema; tránh handler typed đơn nhất |
-| Lỗi converter xuất hiện trước method listener | Thất bại ở AMQP conversion/argument resolution | Xem listener error handler, converter config, reject/requeue/DLQ; log metadata |
-| Retry cùng message mãi không qua được converter | Payload/type/headers bị lỗi cố định | Sửa producer/schema, đưa lỗi không thể phục hồi vào quy trình xử lý phù hợp |
-| Consumer nhận object Java từ nguồn không tin cậy | Deserialize dữ liệu không kiểm soát | Chặn hoặc giới hạn Java deserialization; ưu tiên định dạng dữ liệu an toàn hơn |
-| Publish confirm ACK nhưng consumer không xử lý | Confirm chỉ xác nhận publish, không bảo đảm conversion/handler | Theo dõi consumer, conversion errors, ack/nack và DLQ |
+| `convertAndSend` fails on a POJO | Object is not `String`/`byte[]`/`Serializable`; converter cannot encode it | Use a JSON converter or explicit encoding; check template's converter |
+| Listener expects `String` but sees `byte[]` | Content type not recognized as text; producer sent raw bytes | Check `contentType`/`contentEncoding`, producer and listener contracts |
+| Vietnamese text/diacritics corrupted | Producer and consumer use different charsets | Standardize on UTF-8, inspect encoding headers and raw bytes |
+| Java object fails to deserialize | Missing class, incompatible `serialVersionUID`/class version, class policy block | Avoid cross-service native serialization; check exception and contract version |
+| `application/json` yet returns `byte[]` | `SimpleMessageConverter` does not parse JSON | Use a JSON converter or corresponding decoder |
+| Same queue sometimes gets `String` and sometimes `Serializable` | Producer mixes formats | Standardize event format, `contentType`, and schema; avoid single-type handler |
+| Converter error occurs before listener method | Failure in AMQP conversion or argument resolution | Check listener error handler, converter config, reject/requeue/DLQ; log metadata |
+| Retrying the same message fails conversion every time | Permanently broken payload/type/headers | Fix producer/schema, route unrecoverable errors to appropriate handling |
+| Consumer receives Java object from untrusted source | Uncontrolled deserialization | Block or restrict Java deserialization; prefer safer data formats |
+| Publisher confirm ACKs yet consumer fails to process | Confirm only verifies publish, not conversion or handler success | Monitor consumer, conversion errors, ack/nack, and DLQ |
 
-### 10.1. Phân biệt conversion failure với routing failure
+### 10.1. Distinguishing Conversion Failure from Routing Failure
 
 ```mermaid
 flowchart TD
-    P["RabbitTemplate convertAndSend"] --> PRE{"toMessage thành công?"}
-    PRE -->|Không| ERR["Lỗi tại publisher<br/>chưa publish được"]
-    PRE -->|Có| EX["Exchange / binding route message"]
-    EX --> ROUTE{"Có queue đích?"}
-    ROUTE -->|Không| RET["Unroutable:<br/>returns / alternate exchange"]
-    ROUTE -->|Có| Q["Queue nhận body + properties"]
-    Q --> CV{"Listener convert thành công?"}
-    CV -->|Không| FAIL["Conversion/argument error<br/>error handler, requeue/DLQ"]
-    CV -->|Có| BIZ["Chạy business handler"]
-    BIZ --> ACK["Ack theo listener policy"]
+    P["RabbitTemplate convertAndSend"] --> PRE{"toMessage succeeds?"}
+    PRE -->|No| ERR["Publisher-side error<br/>not published yet"]
+    PRE -->|Yes| EX["Exchange / binding routes message"]
+    EX --> ROUTE{"Destination queue exists?"}
+    ROUTE -->|No| RET["Unroutable:<br/>returns / alternate exchange"]
+    ROUTE -->|Yes| Q["Queue receives body + properties"]
+    Q --> CV{"Listener converts successfully?"}
+    CV -->|No| FAIL["Conversion/argument error<br/>error handler, requeue/DLQ"]
+    CV -->|Yes| BIZ["Run business handler"]
+    BIZ --> ACK["Ack per listener policy"]
 ```
 
-Lỗi ở `toMessage()` xảy ra **trước khi publish**. Lỗi ở `fromMessage()` hoặc listener argument conversion xảy ra **sau khi broker đã route và giao message cho consumer**. Hai tình huống cần cơ chế xử lý khác nhau.
+Errors in `toMessage()` occur **before publishing**. Errors in `fromMessage()` or listener argument conversion occur **after the broker has routed and delivered the message to the consumer**. The two scenarios require different handling.
 
-Không nên suy luận rằng message không đến listener vì binding sai nếu broker ghi nhận delivery nhưng converter ném exception trước khi gọi method listener.
+Never conclude a message failed to reach a listener due to a wrong binding if the broker recorded delivery while the converter threw an exception before invoking the listener method.
 
-### 10.2. Conversion failure liên quan đến ack, retry và dead-letter
+### 10.2. How Conversion Failures Relate to Ack, Retry, and Dead-Lettering
 
-Trong Spring AMQP, lỗi conversion hoặc argument binding có thể được phát hiện trước khi phương thức `@RabbitListener` được gọi. Listener error handler/container quyết định reject/requeue theo cấu hình và loại exception. Một số exception conversion được các error handler mặc định coi là lỗi không thể khôi phục, nhưng **chi tiết khác theo phiên bản và cấu hình**; đừng dựa vào một cơ chế tự động duy nhất mà bỏ qua kiểm thử.
+In Spring AMQP, conversion or argument-binding errors can be raised before the `@RabbitListener` method runs. The listener error handler/container decides reject/requeue behavior based on configuration and exception type. Some conversion exceptions are treated as fatal/non-recoverable by default error handlers, though **exact details vary across versions and setups**; never rely on an assumed automatic behavior without testing.
 
-Khi muốn xử lý lỗi nhất quán:
+For consistent error handling:
 
-1. Phân biệt lỗi tạm thời (database, network) với lỗi định dạng cố định.
-2. Không retry vô hạn message sai content type hoặc thiếu class.
-3. Quy định reject không requeue/DLX hoặc lưu quarantine message khi lỗi không sửa được ngay.
-4. Nếu dùng DLQ, kiểm tra DLX, routing key, queue đích và giới hạn retention.
-5. Log `messageId`, `contentType`, `contentEncoding`, routing key và error code; tránh log toàn payload nhạy cảm.
-6. Giữ event ID ổn định để chống tác dụng phụ trùng khi message được gửi/nhận lại.
+1. Distinguish transient errors (database, network) from permanent format errors.
+2. Do not infinitely retry messages with wrong content types or missing classes.
+3. Configure reject without requeue/DLX or quarantine unfixable messages.
+4. When using a DLQ, verify the DLX, routing key, target queue, and retention limits.
+5. Log `messageId`, `contentType`, `contentEncoding`, routing key, and error code; avoid logging full sensitive payloads.
+6. Keep event IDs stable to prevent duplicate side effects upon redelivery/replay.
 
-## 11. Bảo mật và khả năng liên thông
+## 11. Security and Interoperability
 
-### 11.1. Vì sao Java deserialization có rủi ro?
+### 11.1. Why Is Java Deserialization Risky?
 
-Java native serialization có thể xây lại một object graph dựa trên bytes. Quá trình đó có thể kích hoạt logic từ class có trong classpath và dẫn đến rủi ro nếu dữ liệu do attacker kiểm soát. Vì vậy, **không deserialize object Java tùy ý từ queue có producer không tin cậy**, kể cả khi application chỉ nghĩ rằng nó “nhận một DTO”.
+Java native serialization can reconstruct an arbitrary object graph from bytes. That process may trigger logic on classes present on the classpath, creating security risks if bytes are attacker-controlled. Therefore, **never deserialize arbitrary Java objects from queues with untrusted producers**, even when the application thinks it is merely "receiving a DTO."
 
-Nên áp dụng:
+Apply these practices:
 
-- Producer được xác thực, phân quyền write theo exchange/routing phù hợp.
-- Từ chối định dạng Java serialization trong hệ thống tương tác với nguồn không tin cậy.
-- Nếu có trường hợp legacy buộc phải nhận, giới hạn class được phép và kiểm tra cấu hình allowed-list của phiên bản Spring AMQP đang dùng.
-- Giới hạn body size, giám sát converter exceptions và cập nhật runtime/dependency.
-- Với dữ liệu nghiệp vụ mới, ưu tiên JSON/Avro/Protobuf cùng schema validation và chính sách version rõ ràng.
+- Authenticate producers and enforce fine-grained write permissions per exchange/routing key.
+- Reject Java serialization formats when interacting with untrusted sources.
+- For legacy cases where receiving them is unavoidable, restrict allowed classes and verify the allowed-list configuration for your Spring AMQP version.
+- Enforce body size limits, monitor converter exceptions, and keep runtime/dependencies patched.
+- For new business events, prefer JSON/Avro/Protobuf with schema validation and explicit versioning policies.
 
-### 11.2. Định dạng message nên là một contract
+### 11.2. Treat Message Format as a Formal Contract
 
-Thay vì chỉ thống nhất rằng “producer gửi Object”, nên ghi rõ:
+Instead of merely agreeing that "the producer sends an Object," document explicitly:
 
 ```yaml
 eventType: orders.created
@@ -683,13 +683,13 @@ bodySchema:
   occurredAt: ISO-8601 string
 ```
 
-Đây là **minh họa hợp đồng dữ liệu**, không phải cấu hình tự động của SimpleMessageConverter. Nếu chọn JSON, dùng converter/codec JSON thực sự và kiểm thử compatibility khi thêm/bỏ field.
+This is an **example data contract**, not automatic `SimpleMessageConverter` configuration. If choosing JSON, use an actual JSON converter/codec and test compatibility whenever adding or removing fields.
 
-Hệ thống nhiều consumer cũng cần xử lý version khác nhau của event contract; chuyển sang Java serialization để “tiết kiệm mapping” có thể khiến nâng cấp producer/consumer khó hơn nhiều.
+Systems with multiple consumers also need to handle multiple versions of an event contract; falling back to Java serialization to "save mapping effort" makes upgrading producers and consumers much harder.
 
-## 12. Kiểm thử conversion mà không cần RabbitMQ
+## 12. Testing Conversion Without RabbitMQ
 
-Có thể viết bài kiểm tra đơn giản chỉ gọi converter. Mục tiêu là chứng minh **giá trị payload sau convert** và metadata, không kiểm thử route hay broker.
+You can write simple unit tests that invoke the converter directly. The goal is to verify the **converted payload value** and metadata, not routing or broker behavior.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -706,7 +706,7 @@ class SimpleMessageConverterTest {
 
     @Test
     void stringRoundTrip() {
-        String original = "Đơn hàng 42";
+        String original = "Order 42";
         Message message =
                 converter.toMessage(original, new MessageProperties());
 
@@ -739,28 +739,28 @@ class SimpleMessageConverterTest {
 }
 ```
 
-Lưu ý khi tạo code thực tế: ví dụ `jsonContentTypeIsNotParsedAutomatically` dùng chuỗi JSON Java đúng cách sau khi viết escape ký tự double-quote (xem đoạn code). Test này không cần broker và thích hợp để chứng minh SimpleMessageConverter **không parse JSON**.
+Note when implementing real code: the `jsonContentTypeIsNotParsedAutomatically` example uses a properly escaped Java JSON string (see snippet). This test requires no broker and cleanly demonstrates that `SimpleMessageConverter` **does not parse JSON**.
 
-### 12.1. Integration test với RabbitMQ local/test
+### 12.1. Integration Testing with Local/Test RabbitMQ
 
-Sau khi unit test xác minh converter, dùng broker thử nghiệm để kiểm tra đầy đủ đường đi:
+After unit tests verify converter behavior, use a test broker to exercise the full path:
 
-1. Khai báo exchange `orders.events`, queue `billing.orders` và binding `orders.created`.
-2. Gửi `String` từ `RabbitTemplate.convertAndSend`; kiểm tra metadata và payload nhận tại listener.
-3. Gửi `byte[]` với dữ liệu không phải UTF-8; listener nhận raw `Message` và xác minh body không biến đổi.
-4. Gửi Java `Serializable` trong môi trường an toàn, với đúng class ở consumer; kiểm tra giới hạn tương thích và xử lý deserialization.
-5. Gửi JSON bytes với `application/json` nhưng giữ SimpleMessageConverter; xác minh receiver cấp AMQP nhận `byte[]` thay vì DTO.
-6. Thay converter phù hợp rồi kiểm thử lại JSON; không chỉ đổi `contentType`.
-7. Tạo một message có content type sai ở môi trường lab; theo dõi listener error handler, nack/requeue, DLQ và log.
-8. Quan sát publisher confirm riêng biệt với kết quả xử lý của listener.
+1. Declare exchange `orders.events`, queue `billing.orders`, and binding `orders.created`.
+2. Send a `String` via `RabbitTemplate.convertAndSend`; verify metadata and received payload in the listener.
+3. Send non-UTF-8 `byte[]` data; have the listener accept raw `Message` and verify bytes arrive unmodified.
+4. Send a Java `Serializable` object in a safe environment with matching consumer classes; observe compatibility constraints and deserialization handling.
+5. Send JSON bytes with `application/json` while keeping `SimpleMessageConverter`; verify the AMQP receiver gets `byte[]` rather than a DTO.
+6. Switch to an appropriate JSON converter and retest; do not merely change `contentType`.
+7. Publish a message with a mismatched content type in the lab; observe the listener error handler, nack/requeue, DLQ, and logs.
+8. Observe publisher confirms separately from listener processing results.
 
-Không thử Java deserialization với payload không tin cậy hoặc cố tình phát message lỗi vào queue production.
+Never test Java deserialization with untrusted payloads or intentionally send malformed messages to production queues.
 
-## 13. Những lưu ý thực tế khi dùng RabbitTemplate
+## 13. Practical Notes When Using RabbitTemplate
 
-### 13.1. `MessagePostProcessor` không thay converter
+### 13.1. `MessagePostProcessor` Does Not Replace a Converter
 
-`RabbitTemplate` có overload cho phép can thiệp `Message` sau khi convert, ví dụ để đặt message ID hoặc headers:
+`RabbitTemplate` provides overloads to adjust a `Message` after conversion, for example setting message IDs or headers:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -775,11 +775,11 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-`MessagePostProcessor` có thể điều chỉnh metadata hoặc body trước publish, nhưng không tự thay thế trách nhiệm của một converter chuyên dụng. Đặt header JSON cho body Java-serialized là **sai contract** dù broker vẫn nhận bytes.
+`MessagePostProcessor` can adjust metadata or the body before publishing, but it does not replace the role of a dedicated converter. Setting a JSON header on a Java-serialized body **breaks the contract** even if the broker accepts the bytes.
 
-### 13.2. Converter nào được sử dụng thực sự?
+### 13.2. Which Converter Is Actually Used?
 
-Có thể cấu hình converter cho template được xây dựng thủ công:
+You can configure the converter on a manually constructed template:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -793,44 +793,44 @@ public RabbitTemplate createTemplate(ConnectionFactory connectionFactory) {
 }
 ```
 
-Đoạn này minh họa API, không bắt buộc tạo thêm `RabbitTemplate` bean nếu Spring Boot đã auto-configure. Với `@RabbitListener`, cần kiểm tra converter được cài vào listener container/factory và converter của tầng xử lý tham số; **đặt converter cho một template không tự chứng minh mọi listener đều dùng converter đó**.
+This snippet illustrates the API; there is no need to create an extra `RabbitTemplate` bean if Spring Boot already auto-configures one. For `@RabbitListener`, inspect the converter configured on the listener container/factory and the argument resolution layer; **setting a converter on one template does not automatically ensure every listener uses it**.
 
-### 13.3. Định dạng message không phải bảo đảm giao nhận
+### 13.3. Message Format Does Not Guarantee Delivery
 
-Ngay cả khi String/binary/Serializable được chuyển đổi thành công:
+Even when String/binary/Serializable conversion succeeds:
 
-- Broker có thể không route message đến queue đích; cần binding đúng và publisher returns/alternate exchange khi cần.
-- Publish có thể có kết quả không xác định khi connection mất; publisher confirms, outbox và retry có kiểm soát giúp giải quyết.
-- Listener có thể nhận message lại sau khi chưa ack kịp; xử lý idempotent.
-- Message có thể không được đọc vì converter không tương thích, dù broker và queue vẫn hoạt động.
-- Retry và DLX phải phân biệt lỗi dữ liệu không thể sửa với lỗi hạ tầng tạm thời; nếu không sẽ xuất hiện poison message loop.
+- The broker might fail to route the message to a queue; configure proper bindings and publisher returns/alternate exchanges as needed.
+- Publishing can yield an uncertain outcome if the connection drops; publisher confirms, outbox patterns, and controlled retries address this.
+- A listener may receive a message again if it crashes before acking; handle idempotently.
+- A message can remain unreadable due to incompatible converters even while the broker and queue are healthy.
+- Retry and DLX configurations must separate unfixable data errors from transient infrastructure errors; otherwise a poison message loop emerges.
 
-## 14. Checklist và câu hỏi tự đánh giá
+## 14. Checklist and Self-Assessment Questions
 
-### Checklist khi triển khai
+### Implementation Checklist
 
-- [ ] Mọi queue có hợp đồng rõ về `contentType`, charset, kiểu payload và version schema.
-- [ ] Publisher biết đang gọi `send` hay `convertAndSend` và converter nào thực tế được dùng.
-- [ ] Dùng `String` cho văn bản; dùng `byte[]` khi thực sự là bytes opaque; không dùng Java serialization cho message giữa dịch vụ nếu không có lý do được kiểm soát.
-- [ ] Không kỳ vọng `SimpleMessageConverter` tự parse JSON hoặc xử lý POJO không `Serializable`.
-- [ ] Listener có chiến lược xử lý payload sai định dạng trước khi method nghiệp vụ được gọi.
-- [ ] Log đúng metadata và không log payload nhạy cảm.
-- [ ] Có publisher confirm/return, ACK/NACK và DLQ phù hợp với yêu cầu tin cậy.
-- [ ] Kiểm tra consumer idempotent với message được gửi/nhận lại.
-- [ ] Tương tác nhiều ngôn ngữ dùng định dạng chuẩn có schema/version.
-- [ ] Đã chạy unit test converter và integration test với broker, producer và consumer thực tế.
+- [ ] Every queue has an explicit contract for `contentType`, charset, payload type, and schema version.
+- [ ] Publishers know whether they call `send` or `convertAndSend` and which converter is actually active.
+- [ ] Use `String` for text; `byte[]` for truly opaque binary bytes; avoid Java serialization across services unless strictly controlled.
+- [ ] Do not expect `SimpleMessageConverter` to parse JSON automatically or handle non-`Serializable` POJOs.
+- [ ] Listeners have a strategy to handle malformed payloads before the business method is invoked.
+- [ ] Log relevant metadata without logging sensitive payloads.
+- [ ] Configure publisher confirms/returns, ACK/NACK, and DLQ matching reliability requirements.
+- [ ] Verify consumer idempotency against redelivered messages.
+- [ ] Cross-language communication uses standard formats with schemas/versions.
+- [ ] Both converter unit tests and end-to-end integration tests with broker, producer, and consumer have been executed.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `convertAndSend(..., "123")`, `convertAndSend(..., 123)` và `convertAndSend(..., new byte[] {49,50,51})` có thể tạo ba định dạng khác nhau?
-2. `SimpleMessageConverter` sẽ làm gì với `application/json` chứa JSON hợp lệ? Vì sao?
-3. Điều gì xảy ra khi một POJO không triển khai `Serializable` được gửi qua converter mặc định?
-4. `serialVersionUID` giải quyết vấn đề nào và **không** giải quyết vấn đề nào khi nhiều service cùng đọc Java-serialized event?
-5. Tại sao không thể dùng `new String(bytes)` tùy tiện để giải mã một message `application/octet-stream`?
-6. Nếu listener nhận `Message` raw, ứng dụng còn phải dựa vào thành phần nào để xác minh format của body?
-7. Một producer gửi UTF-8 nhưng consumer đọc theo charset khác. Triệu chứng và cách chẩn đoán là gì?
-8. Converter thất bại trước khi listener method được gọi: có nên retry vô hạn message đó không? Thiết kế DLQ/error handler thế nào?
-9. Vì sao publisher confirm ACK không có nghĩa consumer đã deserialize thành công?
-10. Khi nào nên chọn JSON converter thay vì Java native serialization mặc dù cả producer và consumer đều dùng Java?
+1. Why can `convertAndSend(..., "123")`, `convertAndSend(..., 123)`, and `convertAndSend(..., new byte[] {49,50,51})` produce three different wire formats?
+2. What will `SimpleMessageConverter` do with `application/json` containing valid JSON? Why?
+3. What happens when a POJO that does not implement `Serializable` is sent through the default converter?
+4. Which problem does `serialVersionUID` solve, and which problems does it **not** solve when multiple services read Java-serialized events?
+5. Why shouldn't you arbitrarily apply `new String(bytes)` to decode an `application/octet-stream` message?
+6. If a listener receives a raw `Message`, what else must the application rely on to verify the body's format?
+7. A producer sends UTF-8 while the consumer reads with a different charset. What are the symptoms and diagnostic steps?
+8. The converter fails before the listener method is invoked: should that message be retried infinitely? How should the DLQ/error handler be designed?
+9. Why does a publisher confirm ACK not mean the consumer deserialized the message successfully?
+10. When should you prefer a JSON converter over Java native serialization even when both producer and consumer are written in Java?
 
-**Ghi nhớ:** `SimpleMessageConverter` có ba nhánh gửi chính: **`byte[]` giữ nguyên bytes, `String` được mã hóa thành văn bản, `Serializable` dùng Java native serialization**. Phía nhận, `contentType` và charset quyết định cách giải mã; JSON không tự trở thành DTO. Với hệ thống Spring AMQP đáng tin cậy, hãy thống nhất contract dữ liệu, chọn converter phù hợp, bảo vệ quá trình deserialization và kết hợp định tuyến, publisher confirms, ACK/NACK, retry/dead-letter cùng quan sát hệ thống.
+**Remember:** `SimpleMessageConverter` has three main outbound branches: **`byte[]` keeps raw bytes, `String` encodes to text, and `Serializable` uses Java native serialization**. On the inbound side, `contentType` and charset dictate decoding; JSON does not magically become a DTO. For a reliable Spring AMQP system, establish a shared data contract, choose the right converter, safeguard deserialization, and pair conversion with proper routing, publisher confirms, ACK/NACK, retry/dead-lettering, and observability.

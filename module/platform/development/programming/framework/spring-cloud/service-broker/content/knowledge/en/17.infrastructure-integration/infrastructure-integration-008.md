@@ -1,39 +1,39 @@
-# Đặt tên, gắn nhãn và truy vết tài nguyên do broker tạo
+# Naming, Tagging, and Tracing Broker-Created Resources
 
-Một service broker không chỉ tạo service instance trong cơ sở dữ liệu của chính nó. Khi provision PostgreSQL, Redis, object storage hoặc message queue, broker còn tạo một hay nhiều tài nguyên ở hệ thống hạ tầng bên ngoài. Những tài nguyên này cần tên có quy tắc, metadata nhận diện chủ sở hữu và mối liên hệ rõ ràng với service instance, binding và operation trong Open Service Broker API (OSB API).
+A service broker does not merely create service instances in its own database. When provisioning PostgreSQL, Redis, object storage, or message queues, the broker also creates one or more resources in external infrastructure systems. Those resources need systematic names, ownership metadata, and clear links back to service instances, bindings, and operations in the Open Service Broker API (OSB API).
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, đặt tên và gắn nhãn đúng giúp broker tìm lại tài nguyên sau timeout, tránh tạo trùng khi retry, chỉ thu hồi tài nguyên thuộc quyền quản lý của mình và điều tra sự cố xuyên suốt từ request platform tới provider. Tên tài nguyên hỗ trợ con người và công cụ hạ tầng nhận diện; tags/labels hỗ trợ lọc và phân loại; external resource ID là định danh do provider cấp; còn operation/correlation ID giúp nối các sự kiện trong toàn bộ vòng đời.
+With `SPRING_CLOUD_SERVICE_BROKER`, proper naming and tagging help the broker locate resources after timeouts, avoid duplicates on retries, reclaim only resources it owns, and investigate incidents end-to-end from platform request to provider. Resource names help humans and infrastructure tools identify resources; tags/labels enable filtering and categorization; external resource IDs serve as provider-issued identifiers; and operation/correlation IDs tie events together across the entire lifecycle.
 
-## 1. Vì sao broker cần naming convention và ownership metadata?
+## 1. Why Does a Broker Need Naming Conventions and Ownership Metadata?
 
-Giả sử platform yêu cầu provision service instance `instance-123`. Broker có thể tạo database, database user quản trị, network endpoint, backup policy và monitoring rule. Nếu mỗi lần gọi provider đều dùng tên ngẫu nhiên hoặc tên không có quy tắc, broker khó tìm lại những tài nguyên đó khi:
+Suppose the platform requests provisioning service instance `instance-123`. The broker might create a database, an admin database user, a network endpoint, a backup policy, and a monitoring rule. If every provider call used random or unpatterned names, the broker would struggle to relocate those resources when:
 
-- Provider đã tạo tài nguyên nhưng response bị timeout.
-- Worker restart trước khi lưu external resource ID.
-- Platform retry cùng request provision.
-- Broker cần update hoặc deprovision instance sau nhiều tháng.
-- Operator cần điều tra tài nguyên mồ côi hoặc chi phí bất thường.
-- Một provider account được dùng chung bởi nhiều broker, môi trường hoặc tenant.
+- The provider created the resource, but the response timed out.
+- A worker restarted before persisting the external resource ID.
+- The platform retried the same provision request.
+- The broker needs to update or deprovision the instance months later.
+- Operators need to investigate orphaned resources or unexpected costs.
+- A provider account is shared across multiple brokers, environments, or tenants.
 
-Một naming convention ổn định và ownership metadata cho phép broker truy vấn lại tài nguyên theo dấu vết đã lưu. Tuy nhiên, tên hoặc tag không thay thế database state và cũng không phải cơ chế authorization duy nhất. Broker vẫn phải lưu external ID, kiểm tra ownership và xác minh phạm vi trước khi update/delete.
+A stable naming convention and ownership metadata allow the broker to query resources using persisted trails. However, names or tags neither replace database state nor serve as the sole authorization mechanism. The broker must still store external IDs, verify ownership, and check scope before updating or deleting.
 
-## 2. Phân biệt các loại định danh
+## 2. Distinguishing Identifier Types
 
-Trong một workflow OSB, nhiều định danh cùng xuất hiện nhưng không thể thay thế nhau:
+Within an OSB workflow, multiple identifiers appear together and are not interchangeable:
 
-| Định danh | Nguồn tạo | Vai trò |
+| Identifier | Created By | Role |
 |---|---|---|
-| `service_instance_id` | Platform | Nhận diện service instance trong hợp đồng OSB API. |
-| `binding_id` | Platform | Nhận diện một liên kết giữa instance và consumer. |
-| `operation_id` | Broker | Theo dõi một lần provision, update, bind, unbind hoặc deprovision. |
-| `external_resource_id` | Provider | Khóa định danh tài nguyên thực tế trong hệ thống hạ tầng. |
-| `resource_name` | Broker hoặc provider | Tên dễ nhận biết để operator và công cụ hạ tầng sử dụng. |
-| `correlation_id` | Gateway, platform hoặc broker | Liên kết log/trace của một lần trao đổi hoặc một workflow. |
-| `provider_request_id` | Provider | Mã request do provider trả về để hỗ trợ tra cứu sự cố. |
+| `service_instance_id` | Platform | Identifies the service instance in the OSB API contract. |
+| `binding_id` | Platform | Identifies a binding between an instance and a consumer. |
+| `operation_id` | Broker | Tracks a single provision, update, bind, unbind, or deprovision operation. |
+| `external_resource_id` | Provider | Key identifying the actual resource in the infrastructure system. |
+| `resource_name` | Broker or provider | Human-readable name for operators and infrastructure tools. |
+| `correlation_id` | Gateway, platform, or broker | Links logs/traces across a single exchange or workflow. |
+| `provider_request_id` | Provider | Request ID returned by the provider to aid incident lookup. |
 
-`service_instance_id` là định danh của platform; nó không nhất thiết là tên hợp lệ trong provider. `external_resource_id` là định danh provider; nó có thể là UUID hoặc chuỗi opaque và không nên được tự dựng từ tên. `resource_name` chỉ là tên hiển thị hoặc tên dùng trong API provider. Broker cần lưu mapping giữa các giá trị này.
+`service_instance_id` is a platform identifier; it is not necessarily a valid provider name. `external_resource_id` is a provider identifier; it may be a UUID or opaque string and should not be derived from a name. `resource_name` is merely a display or API-level name at the provider. The broker must store mappings among these values.
 
-Ví dụ một bản ghi mapping:
+Example mapping record:
 
 ```json
 {
@@ -50,17 +50,17 @@ Ví dụ một bản ghi mapping:
 }
 ```
 
-Thông tin account trong ví dụ là reference nội bộ. Không đưa credential hoặc access token của provider vào mapping record.
+The account information in this example is an internal reference. Never store provider credentials or access tokens in mapping records.
 
-## 3. Thiết kế naming convention
+## 3. Designing a Naming Convention
 
-Tên tài nguyên nên ngắn, ổn định, có thể đọc và tuân thủ giới hạn của provider. Một cấu trúc tham khảo:
+Resource names should be concise, stable, readable, and compliant with provider limits. A reference pattern:
 
 ```text
 sb-{environment}-{region}-{service-code}-{instance-key}-{resource-kind}
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 sb-prod-ap1-pg-a1b2c3d4-database
@@ -69,39 +69,39 @@ sb-prod-ap1-pg-a1b2c3d4-backup
 sb-dev-ap1-redis-71c93a20-cache
 ```
 
-Ý nghĩa các thành phần:
+Meaning of components:
 
-- `sb`: prefix nhận diện tài nguyên do service broker quản lý.
-- `environment`: môi trường như `dev`, `staging`, `prod`.
-- `region`: mã vùng ngắn theo quy ước nội bộ, ví dụ `ap1`.
-- `service-code`: mã service ổn định như `pg`, `redis`, `mq`.
-- `instance-key`: phần rút gọn hoặc hash ổn định từ service instance ID.
-- `resource-kind`: loại tài nguyên con, ví dụ `database`, `network`, `backup`.
+- `sb`: prefix identifying resources managed by the service broker.
+- `environment`: environment such as `dev`, `staging`, `prod`.
+- `region`: short region code per internal convention, e.g., `ap1`.
+- `service-code`: stable service code such as `pg`, `redis`, `mq`.
+- `instance-key`: shortened token or stable hash derived from the service instance ID.
+- `resource-kind`: child resource kind, e.g., `database`, `network`, `backup`.
 
-Không nhất thiết phải đưa mọi thành phần vào tên. Nếu provider giới hạn độ dài, ký tự hoặc uniqueness scope, hãy ưu tiên prefix quản lý, instance key và resource kind; các thông tin còn lại có thể lưu trong tags/labels và database. Không thêm tên người dùng, email, tên ứng dụng nội bộ hoặc dữ liệu tenant nhạy cảm vào resource name.
+Not every component must fit into the name. If a provider restricts length, characters, or uniqueness scope, prioritize the management prefix, instance key, and resource kind; store the rest in tags/labels and the database. Never embed usernames, emails, internal application names, or sensitive tenant data in resource names.
 
-### Quy tắc tên nên có
+### Recommended Naming Rules
 
-1. **Deterministic:** cùng một instance và resource kind tạo ra cùng tên trong các lần retry.
-2. **Unique trong phạm vi provider:** tránh trùng giữa tenant, môi trường hoặc account dùng chung.
-3. **Stable:** không thay đổi khi plan đổi tên hoặc description được sửa.
-4. **Provider-compatible:** chỉ dùng ký tự, độ dài và pattern được provider chấp nhận.
-5. **Không chứa secret/PII:** tên có thể xuất hiện trong console, audit và log.
-6. **Có version khi cần:** thay đổi quy tắc naming có thể được quản lý bằng `naming_version` trong metadata.
+1. **Deterministic:** the same instance and resource kind yield the same name across retries.
+2. **Unique within provider scope:** prevent collisions across tenants, environments, or shared accounts.
+3. **Stable:** does not change when a plan is renamed or its description is edited.
+4. **Provider-compatible:** uses only characters, lengths, and patterns accepted by the provider.
+5. **Free of secrets/PII:** names may appear in consoles, audits, and logs.
+6. **Versioned when needed:** naming rule changes can be tracked via `naming_version` in metadata.
 
-Không dùng `plan.name` làm thành phần định danh bắt buộc vì tên plan có thể thay đổi. Nên dùng service code được quản lý ổn định hoặc ID rút gọn có kiểm soát.
+Never use `plan.name` as a required identifier component because plan names can change. Use a stably managed service code or controlled short ID instead.
 
-## 4. Chuẩn hóa và tạo instance key ổn định
+## 4. Normalizing and Generating a Stable Instance Key
 
-Platform có thể cấp `instance_id` với ký tự hoặc độ dài không phù hợp cho provider. Broker nên chuẩn hóa đầu vào trước khi tạo tên. Không nên chỉ cắt chuỗi tùy tiện vì hai ID khác nhau có thể bị rút gọn thành cùng một tên.
+Platforms may issue `instance_id` values with characters or lengths unsuitable for providers. The broker should normalize inputs before constructing names. Do not arbitrarily truncate strings because two different IDs could collapse into the same name.
 
-Một cách thường dùng là kết hợp phần dễ đọc với hash ổn định:
+A common approach combines a readable prefix with a stable hash:
 
 ```text
 {sanitized-prefix}-{short-hash(instance-id)}
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -141,28 +141,28 @@ public final class ResourceNameFactory {
 }
 ```
 
-Đây là ví dụ minh họa. Trong triển khai thực tế, cần giới hạn độ dài sau khi ghép, kiểm tra ký tự theo provider, xử lý tên đã tồn tại và chọn độ dài hash phù hợp với số lượng tài nguyên dự kiến. Hash rút gọn có xác suất collision khác không; database vẫn phải lưu mapping và provider uniqueness constraint vẫn phải được xử lý. Không dùng hash của secret hoặc dữ liệu nhạy cảm để tạo tên.
+This is an illustrative example. In production implementations, bound the final concatenated length, validate provider character rules, handle existing name collisions, and size the hash length appropriately for the expected resource volume. Shortened hashes have non-zero collision probability; the database must still store mappings and provider uniqueness constraints must still be handled. Never hash secrets or sensitive data to build names.
 
-Nếu tên provider phải unique toàn account, có thể cần thêm mã region/account alias hoặc một suffix khác. Không đưa credential/account number nhạy cảm vào tên; dùng alias nội bộ không chứa bí mật.
+If provider names must be globally unique across an account, you may need a region/account alias or another suffix. Never embed sensitive credentials or account numbers in names; use secret-free internal aliases.
 
-## 5. Tags và labels để nhận diện quyền sở hữu
+## 5. Tags and Labels for Identifying Ownership
 
-Tags/labels là metadata gắn với tài nguyên provider. Chúng giúp broker hoặc operator lọc tài nguyên, phân nhóm chi phí, tìm resource theo instance và xác định tài nguyên do broker quản lý.
+Tags/labels are metadata attached to provider resources. They help brokers or operators filter resources, group costs, look up resources by instance, and identify broker-managed resources.
 
-Một bộ tag gợi ý:
+A recommended tag set:
 
-| Key | Ví dụ value | Mục đích |
+| Key | Example Value | Purpose |
 |---|---|---|
-| `managed-by` | `spring-cloud-service-broker` | Nhận diện hệ thống quản lý. |
-| `broker-instance-id` | `instance-123` | Liên kết với service instance. |
-| `broker-operation-id` | `op-provision-456` | Truy vết lần tạo hoặc thay đổi. |
-| `broker-service-id` | `postgres-service-id` | Liên kết service trong catalog. |
-| `broker-plan-id` | `postgres-standard-plan` | Liên kết plan đã chọn. |
-| `broker-environment` | `prod` | Phân biệt môi trường. |
-| `broker-resource-kind` | `database` | Phân loại tài nguyên con. |
-| `broker-schema-version` | `1` | Phiên bản quy ước metadata. |
+| `managed-by` | `spring-cloud-service-broker` | Identifies the managing system. |
+| `broker-instance-id` | `instance-123` | Links to the service instance. |
+| `broker-operation-id` | `op-provision-456` | Traces the creating or modifying operation. |
+| `broker-service-id` | `postgres-service-id` | Links to the catalog service. |
+| `broker-plan-id` | `postgres-standard-plan` | Links to the selected plan. |
+| `broker-environment` | `prod` | Distinguishes environments. |
+| `broker-resource-kind` | `database` | Categorizes child resources. |
+| `broker-schema-version` | `1` | Versions the metadata convention. |
 
-Ví dụ provider API payload:
+Example provider API payload:
 
 ```json
 {
@@ -181,22 +181,22 @@ Ví dụ provider API payload:
 }
 ```
 
-Tên field thực tế có thể là `tags`, `labels`, `metadata` hoặc một cấu trúc riêng theo provider. Broker adapter phải chuyển đổi mô hình metadata nội bộ sang API cụ thể. Không giả định mọi provider hỗ trợ cùng bộ key, cùng kiểu dữ liệu hoặc cùng giới hạn số lượng tag.
+Actual field names may be `tags`, `labels`, `metadata`, or a provider-specific structure. The broker adapter must translate the internal metadata model to the specific API. Never assume all providers support the same key set, data types, or tag count limits.
 
-## 6. Labels, annotations và tags không hoàn toàn giống nhau
+## 6. Labels, Annotations, and Tags Are Not Identical
 
-Các nền tảng có mô hình metadata khác nhau:
+Platforms have different metadata models:
 
-| Nền tảng | Cơ chế thường gặp | Lưu ý |
+| Platform | Common Mechanism | Notes |
 |---|---|---|
-| Cloud provider | Tags hoặc resource labels | Có giới hạn key/value, số lượng, ký tự và scope; một số tài nguyên không hỗ trợ tag giống nhau. |
-| Kubernetes | `metadata.labels` và `metadata.annotations` | Labels dùng cho selector/filter; annotations chứa metadata không dùng làm selector. |
-| Cloud Foundry | Context, service instance metadata và thông tin do broker lưu | Không phải mọi provider resource được Cloud Foundry tự động gắn tag; broker cần chuyển context vào adapter nếu phù hợp. |
-| Hệ thống tự quản lý | Metadata field hoặc ownership table | Cần định nghĩa schema và quyền cập nhật rõ ràng. |
+| Cloud providers | Tags or resource labels | Have key/value, count, character, and scope limits; not all resources support tags identically. |
+| Kubernetes | `metadata.labels` and `metadata.annotations` | Labels are for selectors/filters; annotations hold non-selector metadata. |
+| Cloud Foundry | Context, service instance metadata, and broker-stored info | Not every provider resource is auto-tagged by Cloud Foundry; the broker must pass context into adapters when appropriate. |
+| Self-managed systems | Metadata fields or ownership tables | Require clear schemas and update permissions. |
 
-Với Kubernetes, label value có quy tắc ký tự và độ dài chặt hơn annotation. Một ID dài hoặc chứa ký tự đặc biệt có thể phù hợp trong annotation nhưng không hợp lệ trong label. Có thể dùng label ngắn để chọn tài nguyên theo `managed-by` hoặc loại resource, và annotation để lưu instance ID đầy đủ, operation ID hoặc thông tin truy vết dài hơn.
+In Kubernetes, label values have stricter character and length rules than annotations. A long ID or one with special characters may fit in an annotation while being invalid in a label. Use short labels to select resources by `managed-by` or resource kind, and annotations to store full instance IDs, operation IDs, or longer tracing data.
 
-Ví dụ Kubernetes metadata:
+Example Kubernetes metadata:
 
 ```yaml
 metadata:
@@ -212,26 +212,26 @@ metadata:
     broker.example.com/plan-id: postgres-standard-plan
 ```
 
-Prefix domain trong ví dụ là placeholder của tổ chức. Trong cluster dùng chung, hãy chọn prefix thuộc quyền kiểm soát của tổ chức và tránh dùng key thuộc Kubernetes hoặc controller khác.
+The domain prefix in the example is an organizational placeholder. In shared clusters, choose a prefix controlled by your organization and avoid keys belonging to Kubernetes or other controllers.
 
-## 7. Tags không phải ranh giới bảo mật
+## 7. Tags Are Not a Security Boundary
 
-Ownership tag hỗ trợ truy vấn và đối soát, nhưng không tự chứng minh rằng broker có quyền xóa tài nguyên. Một người có quyền sửa tag có thể gắn `managed-by=spring-cloud-service-broker` lên tài nguyên không thuộc broker. Vì vậy, trước khi update/delete, broker cần xác minh nhiều yếu tố:
+Ownership tags aid lookup and reconciliation, but they do not by themselves prove the broker is allowed to delete a resource. Anyone with tag-editing permissions could attach `managed-by=spring-cloud-service-broker` to a resource the broker does not own. Therefore, before updating or deleting, the broker must verify multiple factors:
 
-- External resource ID khớp với mapping record đã lưu.
-- Provider account/project/region đúng với phạm vi của instance.
-- Ownership tag hoặc label khớp `broker-instance-id` và resource kind.
-- Tenant context và service instance được xác thực.
-- Tài nguyên không bị chuyển quyền sở hữu hoặc thay đổi ngoài quy trình được phép.
-- Provider API caller chỉ có quyền cần thiết trong account/project tương ứng.
+- The external resource ID matches the persisted mapping record.
+- The provider account/project/region matches the instance's scope.
+- Ownership tags or labels match `broker-instance-id` and resource kind.
+- Tenant context and service instance are verified.
+- The resource has not had ownership transferred or been altered out-of-band.
+- The provider API caller holds only necessary permissions in the corresponding account/project.
 
-Nếu external ID không tồn tại trong database nhưng provider tìm thấy resource có tag của broker, không nên tự động xóa ngay. Hãy kiểm tra owner, instance identity, trạng thái operation và quy tắc phục hồi trước. Một tài nguyên có tag đúng vẫn có thể thuộc một lần tạo khác hoặc đã được operator tiếp nhận.
+If an external ID does not exist in the database yet the provider finds a resource carrying the broker's tag, do not delete it automatically. Inspect owner, instance identity, operation state, and recovery rules first. A properly tagged resource might belong to another creation attempt or have been adopted by an operator.
 
-## 8. Lưu mapping external resource trong broker database
+## 8. Persisting External Resource Mappings in the Broker Database
 
-Broker nên có bảng riêng để liên kết service instance với các tài nguyên provider. Một instance có thể tạo nhiều resource nên không nên chỉ lưu một external ID duy nhất nếu nghiệp vụ có nhiều thành phần.
+The broker should maintain a dedicated table linking service instances to provider resources. One instance may create multiple resources, so do not store only a single external ID if the workload involves multiple components.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```sql
 CREATE TABLE broker_external_resource (
@@ -259,23 +259,23 @@ CREATE UNIQUE INDEX uq_provider_external_resource
     );
 ```
 
-Schema thực tế cần xử lý `external_resource_id` có thể chưa biết trước khi provider trả response, ràng buộc uniqueness theo provider, account và resource type nếu provider định nghĩa scope khác. Có thể dùng `resource_key` nội bộ làm khóa chính và cập nhật external ID sau khi tạo thành công.
+A production schema must account for `external_resource_id` possibly being unknown before the provider responds, and scope uniqueness by provider, account, and resource type if the provider defines narrower scopes. You can use an internal `resource_key` as the primary key and update the external ID once creation succeeds.
 
-Mapping nên lưu tối thiểu:
+Mappings should store at minimum:
 
-- Instance ID và service/plan ID đã dùng.
-- Provider name và account/project reference.
-- Region hoặc scope cần thiết.
-- Resource type, resource name và external resource ID.
-- Ownership metadata đã gắn.
-- Operation ID tạo hoặc cập nhật resource.
-- Lifecycle state và thời điểm cập nhật.
+- Instance ID and service/plan IDs used.
+- Provider name and account/project reference.
+- Required region or scope.
+- Resource type, resource name, and external resource ID.
+- Applied ownership metadata.
+- Operation ID that created or updated the resource.
+- Lifecycle state and update timestamp.
 
-Không lưu access key, secret token, password hoặc private key trong bảng mapping. Thông tin xác thực provider nên nằm trong secret manager hoặc cơ chế credential injection của nền tảng.
+Never store access keys, secret tokens, passwords, or private keys in mapping tables. Provider authentication data belongs in a secret manager or the platform's credential injection mechanism.
 
-## 9. Truy vết xuyên suốt từ OSB request đến provider
+## 9. End-to-End Tracing from OSB Request to Provider
 
-Để điều tra một thao tác, operator cần nối được các sự kiện:
+To investigate an operation, operators need to link events across:
 
 ```text
 OSB request
@@ -287,9 +287,9 @@ OSB request
   -> resource tags/labels
 ```
 
-Mỗi log event nên chứa những định danh an toàn cần thiết, ví dụ `operation_id`, `instance_id`, `resource_type` và provider request ID. Nếu platform gửi correlation ID, broker có thể tiếp tục truyền nó qua các lớp nội bộ và gửi tới provider nếu provider hỗ trợ metadata tương ứng.
+Each log event should contain the necessary safe identifiers, such as `operation_id`, `instance_id`, `resource_type`, and provider request ID. If the platform sends a correlation ID, the broker can propagate it through internal layers and pass it to the provider if the provider supports corresponding metadata.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ```json
 {
@@ -306,11 +306,11 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Không log raw request body, Authorization header, provider credentials, connection string hoặc secret. Correlation ID giúp tìm log nhưng không nên được dùng làm quyền truy cập hay idempotency key nếu semantics của nó không ổn định qua retry.
+Never log raw request bodies, `Authorization` headers, provider credentials, connection strings, or secrets. Correlation IDs aid log lookup, but should not serve as access tokens or idempotency keys if their semantics are unstable across retries.
 
-## 10. Truyền correlation metadata qua Spring
+## 10. Propagating Correlation Metadata in Spring
 
-Ứng dụng có thể chuẩn hóa các ID trong một context nội bộ để adapter/provider client dùng nhất quán:
+The application can normalize IDs into an internal context for consistent use by adapters and provider clients:
 
 ```java
 public record ResourceOperationContext(
@@ -323,9 +323,9 @@ public record ResourceOperationContext(
 ) {}
 ```
 
-Context này được tạo sau khi request đã được xác thực và validate. Không lấy mọi header tùy ý từ client rồi chuyển thẳng sang provider. Chỉ truyền correlation header đã được allowlist, chẳng hạn `X-Correlation-ID`, và tạo giá trị mới nếu đầu vào thiếu hoặc không hợp lệ.
+This context is constructed after the request has been authenticated and validated. Do not blindly forward every arbitrary client header to providers. Propagate only allowlisted correlation headers such as `X-Correlation-ID`, generating a new value if input is missing or invalid.
 
-Ví dụ WebClient filter cho provider:
+Example WebClient filter for a provider:
 
 ```java
 ExchangeFilterFunction correlationFilter() {
@@ -342,11 +342,11 @@ ExchangeFilterFunction correlationFilter() {
 }
 ```
 
-Đây là ví dụ minh họa cho Reactor Context; ứng dụng cần đảm bảo correlation ID được đặt vào context ở đúng ranh giới request/worker. Với worker chạy qua message queue, phải serialize correlation ID an toàn trong job metadata vì Reactor Context không tự đi qua process hoặc queue boundary.
+This illustrates Reactor Context propagation; ensure the correlation ID is placed into context at the proper request/worker boundary. For workers driven by message queues, serialize the correlation ID safely in job metadata because Reactor Context does not automatically cross process or queue boundaries.
 
-## 11. Gắn tag trong provider adapter
+## 11. Applying Tags in Provider Adapters
 
-Không nên để nghiệp vụ service tự biết cấu trúc tag riêng của từng cloud provider. Tạo một mô hình metadata chung và để adapter chuyển đổi sang API cụ thể.
+Business services should not know each cloud provider's proprietary tag format. Create a common metadata model and let each adapter convert it to its specific API.
 
 ```java
 public record ResourceOwnershipMetadata(
@@ -361,7 +361,7 @@ public record ResourceOwnershipMetadata(
 ) {}
 ```
 
-Một factory có thể tạo metadata từ operation context:
+A factory can build metadata from the operation context:
 
 ```java
 public final class OwnershipMetadataFactory {
@@ -383,40 +383,40 @@ public final class OwnershipMetadataFactory {
 }
 ```
 
-Adapter chuyển record này thành `Map<String,String>` cho provider hỗ trợ tags, hoặc thành Kubernetes labels/annotations. Nếu provider giới hạn số tag hoặc độ dài value, adapter cần kiểm tra và chọn tập trường ưu tiên; không âm thầm bỏ `instance_id` hoặc ownership marker quan trọng.
+The adapter converts this record into `Map<String,String>` for tag-capable providers, or into Kubernetes labels/annotations. If a provider caps tag counts or value lengths, the adapter must check and select the priority field set; never silently drop `instance_id` or critical ownership markers.
 
-## 12. Sử dụng metadata khi retry và reconciliation
+## 12. Using Metadata During Retries and Reconciliation
 
-Nếu broker timeout sau khi provider tạo resource nhưng trước khi external ID được lưu, broker có thể tìm resource bằng:
+If the broker times out after the provider creates a resource but before the external ID is saved, the broker can locate the resource using:
 
-1. Provider idempotency key hoặc request ID đã gửi.
-2. Ownership tag `broker-instance-id` và `broker-operation-id`.
-3. Resource name deterministic theo naming convention.
-4. Provider account/project, region và resource type.
+1. The provider idempotency key or submitted request ID.
+2. Ownership tags `broker-instance-id` and `broker-operation-id`.
+3. The deterministic resource name from the naming convention.
+4. Provider account/project, region, and resource type.
 
-Kết quả truy vấn cần được xác minh. Nếu tìm thấy đúng một resource và tags/owner khớp, broker có thể nhận lại external ID rồi tiếp tục operation. Nếu không tìm thấy resource, có thể retry theo idempotency policy. Nếu tìm thấy nhiều resource cùng tag, không chọn ngẫu nhiên; chuyển sang trạng thái cần reconcile hoặc can thiệp để tránh xóa nhầm.
+Query results must be verified. If exactly one matching resource is found with matching tags/owner, the broker can adopt the external ID and continue the operation. If no resource is found, it can retry per idempotency policy. If multiple resources share the tag, never pick one randomly; move to a reconciliation or manual intervention state to prevent deleting the wrong resource.
 
-Một reconcile job có thể so sánh:
+A reconciliation job can compare:
 
-- Desired state trong broker database.
-- External resource mapping và lifecycle state đã lưu.
-- Trạng thái thực tế provider trả về.
-- Ownership metadata của tài nguyên.
+- Desired state in the broker database.
+- Stored external resource mappings and lifecycle state.
+- Actual state returned by the provider.
+- The resource's ownership metadata.
 
-Nếu instance đang `AVAILABLE` nhưng provider resource không còn tồn tại, broker cần áp dụng policy phục hồi hoặc đánh dấu lỗi. Nếu instance đang `DEPROVISIONING` nhưng provider resource vẫn tồn tại, worker tiếp tục cleanup. Không xóa tài nguyên chỉ vì không thấy mapping trong database; cần xác minh ownership và quy trình orphan cleanup riêng.
+If an instance is `AVAILABLE` yet the provider resource no longer exists, the broker must apply recovery policy or mark an error. If an instance is `DEPROVISIONING` yet the provider resource still exists, the worker continues cleanup. Never delete a resource solely because its mapping is missing from the database; verify ownership and follow a dedicated orphan cleanup workflow.
 
-## 13. Xử lý thay đổi tên và phiên bản naming convention
+## 13. Handling Name Changes and Naming Convention Versions
 
-Resource name có thể tồn tại lâu hơn phiên bản code đã tạo ra nó. Nếu broker thay đổi quy tắc từ `sb-prod-pg-{hash}` sang `broker-prod-postgres-{hash}`, các instance cũ vẫn mang tên cũ. Vì vậy:
+Resource names can outlive the code version that created them. If the broker changes its convention from `sb-prod-pg-{hash}` to `broker-prod-postgres-{hash}`, older instances retain their old names. Therefore:
 
-- Lưu resource name thực tế trong mapping record; không tính lại tên cũ từ code mới để update/delete.
-- Lưu `naming_version` hoặc `broker-schema-version` trong metadata.
-- Khi tạo resource mới, dùng convention hiện hành.
-- Khi xử lý resource cũ, dùng external ID và metadata đã lưu; không ép rename chỉ vì convention đổi.
-- Nếu provider hỗ trợ rename, thực hiện qua migration có kiểm soát và cập nhật mapping sau khi xác nhận.
-- Không tái sử dụng tên cũ cho một instance khác nếu provider giữ resource cũ hoặc tombstone.
+- Store the actual resource name in the mapping record; never recompute old names from new code for updates or deletes.
+- Store `naming_version` or `broker-schema-version` in metadata.
+- Use the current convention when creating new resources.
+- Use persisted external IDs and metadata when handling existing resources; do not force renames just because conventions changed.
+- If a provider supports renaming, perform it via controlled migration and update mappings after confirmation.
+- Never reuse an old name for a different instance if the provider retains old resources or tombstones.
 
-Ví dụ record:
+Example record:
 
 ```json
 {
@@ -426,52 +426,52 @@ Ví dụ record:
 }
 ```
 
-Thay đổi plan name hoặc description không nên làm đổi resource name. Nếu plan mới tạo ra loại tài nguyên khác, dùng resource kind hoặc naming version phù hợp nhưng vẫn giữ mapping với cùng instance/operation theo nghiệp vụ.
+Changing a plan's display name or description should not alter resource names. If a new plan creates a different resource type, use an appropriate resource kind or naming version while maintaining the mapping to the same business instance/operation.
 
-## 14. Xóa tài nguyên an toàn dựa trên ownership
+## 14. Safely Deleting Resources Based on Ownership
 
-Deprovision có tác động phá hủy. Broker chỉ được xóa tài nguyên khi xác định chắc chắn nó thuộc instance đang thu hồi.
+Deprovisioning is destructive. The broker must only delete a resource when certain it belongs to the instance being reclaimed.
 
-Quy trình đề xuất:
+Recommended procedure:
 
-1. Đọc mapping theo `instance_id` từ database broker.
-2. Xác minh provider/account/region và external resource ID.
-3. Truy vấn provider để xác nhận resource tồn tại và đọc ownership metadata hiện tại.
-4. So sánh `managed-by`, instance ID, resource kind và các trường owner đã lưu.
-5. Kiểm tra tài nguyên không phải tài nguyên dùng chung hoặc đã được chuyển quyền sở hữu.
-6. Gọi delete bằng external resource ID, không chỉ bằng tên.
-7. Nếu provider trả not found, xác minh đúng resource identity rồi ghi nhận bước xóa đã đạt mục tiêu.
-8. Lưu kết quả operation, tombstone và audit event.
+1. Read mappings by `instance_id` from the broker database.
+2. Verify provider/account/region and external resource ID.
+3. Query the provider to confirm the resource exists and inspect current ownership metadata.
+4. Compare `managed-by`, instance ID, resource kind, and persisted owner fields.
+5. Verify the resource is not shared or transferred to another owner.
+6. Issue delete using the external resource ID, not just the name.
+7. If the provider returns not found, verify the exact resource identity and mark the deletion goal achieved.
+8. Persist operation results, tombstones, and audit events.
 
-Nếu tag đã bị thay đổi hoặc không khớp, không tự động xóa. Đưa resource vào trạng thái `OWNERSHIP_MISMATCH`/`RECONCILIATION_REQUIRED` và yêu cầu quy trình xử lý phù hợp. Không được dùng quyền quản trị rộng để xóa mọi tài nguyên có tên bắt đầu bằng `sb-`.
+If tags were altered or mismatch, do not delete automatically. Move the resource to `OWNERSHIP_MISMATCH`/`RECONCILIATION_REQUIRED` and require appropriate handling. Never use broad admin privileges to delete every resource whose name starts with `sb-`.
 
-## 15. Giới hạn provider và chiến lược fallback
+## 15. Provider Limitations and Fallback Strategies
 
-Không phải provider nào cũng hỗ trợ tags trên mọi loại tài nguyên. Có tài nguyên chỉ cho phép một số tag lúc tạo, một số không hỗ trợ cập nhật metadata, một số giới hạn key/value hoặc không cho phép truy vấn theo tag.
+Not every provider supports tags on every resource type. Some resources only accept a few tags at creation, some prohibit metadata updates, some restrict keys/values, and some cannot be queried by tag.
 
-| Hạn chế | Hướng xử lý |
+| Limitation | Handling Strategy |
 |---|---|
-| Không hỗ trợ tags | Dựa vào external ID và mapping DB; dùng deterministic name nếu provider cho phép. |
-| Chỉ gắn tags lúc create | Tạo ownership metadata ngay từ request đầu tiên. |
-| Giới hạn số tag | Ưu tiên managed-by, instance ID, operation ID, resource kind và schema version. |
-| Tag value quá ngắn | Lưu ID đầy đủ trong DB; dùng key/hash ngắn có mapping rõ ràng. |
-| Không query theo tags | Tra cứu theo external ID/name hoặc provider operation ID. |
-| Resource name không unique toàn account | Thêm scope alias hoặc suffix hash; xử lý collision bằng unique constraint. |
-| Metadata bị operator sửa | Phát hiện mismatch, không tự xóa; yêu cầu reconcile có kiểm soát. |
+| No tag support | Rely on external ID and DB mapping; use deterministic names if provider permits. |
+| Tags settable only at create | Include ownership metadata on the very first request. |
+| Tag count limits | Prioritize `managed-by`, instance ID, operation ID, resource kind, and schema version. |
+| Tag values too short | Store full IDs in DB; use short keys/hashes with explicit mappings. |
+| Cannot query by tags | Look up by external ID/name or provider operation ID. |
+| Resource names not unique per account | Add scope aliases or hash suffixes; handle collisions with unique constraints. |
+| Metadata edited by operators | Detect mismatches without auto-deleting; require controlled reconciliation. |
 
-Nếu provider không hỗ trợ tag, không được giả vờ rằng ownership đã được xác minh bằng metadata. Cần dựa vào mapping bền vững, external ID, account scope và audit. Nếu không thể khôi phục external ID sau timeout và provider cũng không hỗ trợ lookup bằng name/correlation, cần đánh giá giới hạn đó trước khi triển khai provisioning tự động.
+If a provider lacks tag support, never pretend ownership was verified via metadata. Rely on durable mappings, external IDs, account scopes, and audits. If external IDs cannot be recovered after timeouts and the provider also lacks lookup by name/correlation, evaluate that risk before enabling automated provisioning.
 
-## 16. Tích hợp Cloud Foundry và Kubernetes
+## 16. Cloud Foundry and Kubernetes Integration
 
 ### Cloud Foundry
 
-Cloud Foundry gửi context như organization và space trong các request OSB theo platform/version. Broker có thể dùng context đã xác thực để chọn provider account/project hoặc gắn metadata tương ứng vào tài nguyên. Không nên đưa nguyên tên organization/space hoặc thông tin người dùng vào resource name nếu chúng có thể chứa dữ liệu riêng tư; dùng mã định danh hoặc alias nội bộ đã chuẩn hóa.
+Cloud Foundry sends context such as organization and space in OSB requests depending on platform/version. The broker can use verified context to select provider accounts/projects or attach corresponding metadata to resources. Avoid putting raw organization/space names or user info directly into resource names if they may contain private data; use normalized identifiers or internal aliases.
 
-Tên service instance hiển thị trong Cloud Foundry và tên resource thực tế ở provider là hai khái niệm khác nhau. Broker nên giữ mapping từ instance ID, context, resource name và external ID. Khi người dùng đổi tên hiển thị service instance, broker không nên đổi tên tài nguyên provider một cách tự động nếu không có yêu cầu và quy trình migration riêng.
+The service instance display name in Cloud Foundry and the actual provider resource name are distinct concepts. The broker should preserve mappings across instance ID, context, resource name, and external ID. When users rename a service instance's display name, the broker should not automatically rename provider resources without an explicit requirement and dedicated migration flow.
 
 ### Kubernetes
 
-Nếu broker tạo resource trong Kubernetes, có thể dùng labels để selector và quản lý tập tài nguyên, annotations để lưu ID đầy đủ và thông tin truy vết. Ví dụ:
+When the broker creates resources in Kubernetes, use labels for selectors and managing resource sets, and annotations for storing full IDs and tracing details. Example:
 
 ```yaml
 metadata:
@@ -483,46 +483,46 @@ metadata:
     broker.example.com/operation-id: op-provision-456
 ```
 
-RBAC cần giới hạn broker chỉ tạo, đọc, cập nhật và xóa loại resource/namespace cần thiết. Labels không thay thế Kubernetes authorization. Trước khi xóa, broker cần kiểm tra namespace, resource kind, owner reference và metadata theo chính sách. Không xóa object chỉ vì label `managed-by` có giá trị phù hợp nếu không xác minh instance mapping.
+RBAC must restrict the broker to creating, reading, updating, and deleting only required resource types and namespaces. Labels do not replace Kubernetes authorization. Before deleting, the broker must verify namespace, resource kind, owner references, and metadata per policy. Never delete an object merely because its `managed-by` label matches without verifying the instance mapping.
 
-## 17. Observability và báo cáo chi phí
+## 17. Observability and Cost Reporting
 
-Ownership metadata còn giúp theo dõi tài nguyên và chi phí:
+Ownership metadata also aids resource tracking and cost attribution:
 
-- Nhóm chi phí theo service, plan, môi trường hoặc broker instance nếu provider hỗ trợ cost allocation tags.
-- Phát hiện resource không có mapping hoặc resource đã deprovision nhưng vẫn tồn tại.
-- Theo dõi thời gian từ operation bắt đầu tới khi provider tạo/xóa xong.
-- Liên kết cảnh báo provider với operation ID và instance ID.
-- Đếm resource theo loại và lifecycle state.
+- Group costs by service, plan, environment, or broker instance if the provider supports cost allocation tags.
+- Detect unmapped resources or deprovisioned resources that still exist.
+- Track duration from operation start to provider creation/deletion completion.
+- Correlate provider alerts with operation IDs and instance IDs.
+- Count resources by type and lifecycle state.
 
-Không dùng instance ID, binding ID hoặc tenant ID làm metric label không giới hạn vì cardinality có thể tăng rất nhanh. Dùng log có cấu trúc hoặc trace cho định danh chi tiết; metric chỉ nên dùng các chiều có tập giá trị hữu hạn như provider, resource type, operation type, environment và result.
+Do not use instance IDs, binding IDs, or tenant IDs as unbounded metric labels because cardinality can explode. Use structured logs or traces for granular IDs; metrics should use bounded dimensions such as provider, resource type, operation type, environment, and result.
 
-Một số metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `broker_provider_operation_duration` | Thời gian gọi provider theo operation/resource type. |
-| `broker_external_resource_count` | Số tài nguyên theo provider, resource type và lifecycle state. |
-| `broker_orphan_resource_detected_total` | Số resource có dấu hiệu mồ côi được phát hiện. |
-| `broker_ownership_mismatch_total` | Số trường hợp ownership metadata không khớp. |
-| `broker_reconciliation_attempt_total` | Số lần reconcile theo kết quả. |
+| `broker_provider_operation_duration` | Provider call duration by operation/resource type. |
+| `broker_external_resource_count` | Resource count by provider, resource type, and lifecycle state. |
+| `broker_orphan_resource_detected_total` | Count of detected potentially orphaned resources. |
+| `broker_ownership_mismatch_total` | Count of ownership metadata mismatches. |
+| `broker_reconciliation_attempt_total` | Reconciliation attempt count by outcome. |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- Naming convention deterministic, stable và phù hợp giới hạn provider.
-- Resource name không chứa secret hoặc PII.
-- Không dùng plan display name làm định danh tài nguyên dài hạn.
-- Tags/labels có ownership marker, instance ID, resource kind và schema version.
-- Phân biệt tags của cloud provider với Kubernetes labels/annotations.
-- Lưu external resource ID và resource name thực tế trong mapping database.
-- Correlation ID, operation ID và provider request ID được liên kết xuyên suốt workflow.
-- Provider adapter kiểm tra giới hạn tags và chuẩn hóa metadata.
-- Không coi ownership tag là cơ chế authorization duy nhất.
-- Trước update/delete, xác minh external ID, account scope và ownership.
-- Retry sau timeout dùng lookup/idempotency trước khi tạo resource mới.
-- Naming convention có version và không ép rename tài nguyên cũ ngoài kế hoạch.
-- Có reconciliation và quy trình orphan cleanup an toàn.
-- Log/trace không chứa credential; metric không dùng ID có cardinality cao.
-- Có test cho collision, tag limit, metadata mismatch, retry và deprovision.
+- Naming conventions are deterministic, stable, and within provider limits.
+- Resource names contain no secrets or PII.
+- Plan display names are never used as long-term resource identifiers.
+- Tags/labels include ownership markers, instance ID, resource kind, and schema version.
+- Cloud provider tags are distinguished from Kubernetes labels/annotations.
+- External resource IDs and actual resource names are stored in the mapping database.
+- Correlation IDs, operation IDs, and provider request IDs are linked end-to-end.
+- Provider adapters enforce tag limits and normalize metadata.
+- Ownership tags are never treated as the sole authorization mechanism.
+- Before update/delete, verify external ID, account scope, and ownership.
+- Retries after timeouts use lookup/idempotency before creating new resources.
+- Naming conventions are versioned and do not force unscheduled renames of existing resources.
+- Safe reconciliation and orphan cleanup procedures exist.
+- Logs/traces contain no credentials; metrics avoid high-cardinality IDs.
+- Tests cover collisions, tag limits, metadata mismatches, retries, and deprovisioning.
 
-Đặt tên, gắn nhãn và truy vết là một phần của thiết kế vòng đời tài nguyên, không chỉ là quy ước đặt chuỗi. Khi broker dùng tên deterministic, gắn ownership metadata phù hợp với provider, lưu external resource ID và nối các ID OSB với operation/correlation ID, nó có thể phục hồi sau timeout, đối soát tài nguyên, thu hồi đúng phạm vi và giúp operator điều tra sự cố mà không phụ thuộc vào suy đoán từ tên hoặc tag.
+Naming, tagging, and tracing are part of resource lifecycle design, not mere string formatting conventions. When a broker uses deterministic names, attaches provider-appropriate ownership metadata, persists external resource IDs, and connects OSB IDs with operation/correlation IDs, it can recover from timeouts, reconcile resources, reclaim within strict scope, and help operators investigate incidents without guessing from names or tags alone.

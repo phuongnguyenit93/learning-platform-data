@@ -1,14 +1,14 @@
-# Chạy ví dụ lưu, đọc, cập nhật và xóa đầu tiên
+# Running Your First Save, Read, Update, and Delete Example
 
-Spring Data KeyValue cung cấp mô hình làm việc chung cho dữ liệu dạng khóa–giá trị. Để bắt đầu, ta có thể dùng adapter dựa trên `Map`: mỗi entity được lưu trong một keyspace và được nhận diện bằng ID. Ví dụ dưới đây xây dựng một ứng dụng Spring Boot nhỏ để lưu sản phẩm, đọc lại sản phẩm theo ID, cập nhật thông tin và xóa dữ liệu.
+Spring Data KeyValue provides a common working model for key–value data. To get started, you can use the `Map`-based adapter: each entity is stored in a keyspace and identified by an ID. The example below builds a small Spring Boot application to save a product, read the product back by ID, update its information, and delete the data.
 
-Ví dụ tập trung vào vòng đời CRUD đầu tiên. `Map` phù hợp để học API và chạy thử nhanh vì không cần cài đặt máy chủ lưu trữ. Dữ liệu nằm trong bộ nhớ của tiến trình; khi ứng dụng dừng, dữ liệu có thể mất.
+The example focuses on the first CRUD lifecycle. `Map` is suitable for learning the API and running quick experiments because no storage server installation is needed. Data resides in process memory; when the application stops, data may be lost.
 
-## 1. Tạo dự án và thêm dependency
+## 1. Creating the Project and Adding Dependencies
 
-Tạo một dự án Spring Boot với Java tương thích phiên bản Spring Boot đang dùng. Ví dụ cần Spring Boot cơ bản và Spring Data KeyValue. Nếu dự án dùng Spring Boot dependency management, để BOM quản lý phiên bản Spring Data nhằm giữ các thư viện tương thích với nhau.
+Create a Spring Boot project with a Java version compatible with the Spring Boot version you are using. The example requires core Spring Boot and Spring Data KeyValue. If the project uses Spring Boot dependency management, let the BOM manage the Spring Data version to keep libraries compatible with one another.
 
-Với Maven, thêm các dependency sau vào `pom.xml`:
+With Maven, add the following dependencies to `pom.xml`:
 
 ```xml
 <dependencies>
@@ -24,13 +24,13 @@ Với Maven, thêm các dependency sau vào `pom.xml`:
 </dependencies>
 ```
 
-Đoạn dependency giả định dự án đã khai báo Spring Boot parent hoặc cơ chế dependency management tương ứng. Nếu dự án không dùng BOM, cần khai báo phiên bản tương thích cho các thư viện Spring Boot và Spring Data theo cùng một bộ phát hành.
+This dependency snippet assumes the project already declares the Spring Boot parent or equivalent dependency management mechanism. If the project does not use a BOM, declare compatible versions for Spring Boot and Spring Data libraries from the same release set.
 
-Không cần cấu hình URL kết nối, tài khoản hay cổng máy chủ cho ví dụ Map trong bộ nhớ. Phần cấu hình cần thiết là kích hoạt Map repositories để Spring Data tạo hạ tầng repository cho ứng dụng.
+No connection URL, account, or server port configuration is needed for an in-memory Map example. The required configuration is enabling Map repositories so Spring Data creates the repository infrastructure for the application.
 
-## 2. Tạo entity Product
+## 2. Creating the Product Entity
 
-Entity mô tả dữ liệu cần lưu. Dùng `@Id` để đánh dấu property làm khóa. Ví dụ có ba trường: `id`, `name` và `price`.
+An entity describes the data to be stored. Use `@Id` to mark the property acting as the key. The example has three fields: `id`, `name`, and `price`.
 
 ```java
 package com.example.keyvalue.product;
@@ -83,13 +83,13 @@ public class Product {
 }
 ```
 
-`@Id` đến từ Spring Data Commons. `id` xác định vị trí của entity trong keyspace; `name` và `price` là dữ liệu mô tả. Trong ví dụ này, ID được cung cấp khi tạo sản phẩm để các lần đọc, cập nhật và xóa đều dùng cùng một giá trị.
+`@Id` comes from Spring Data Commons. `id` identifies the entity's location within the keyspace; `name` and `price` are descriptive data. In this example, the ID is supplied when creating the product so that subsequent read, update, and delete calls all use the same value.
 
-Constructor không tham số giúp framework tạo entity khi ánh xạ dữ liệu. Các getter và setter cho phép ứng dụng đọc và thay đổi thuộc tính. Có thể dùng constructor mapping hoặc Java record trong những thiết kế phù hợp, nhưng class đơn giản này giúp nhìn rõ từng bước CRUD.
+The no-argument constructor lets the framework instantiate the entity when mapping data. Getters and setters let the application read and modify properties. Constructor mapping or Java records can be used in appropriate designs, but this simple class makes each CRUD step easy to follow.
 
-## 3. Khai báo repository và bật Map repositories
+## 3. Declaring the Repository and Enabling Map Repositories
 
-Repository cung cấp các thao tác CRUD theo kiểu dữ liệu. Tạo `ProductRepository` trong cùng package với entity:
+A repository provides typed CRUD operations. Create `ProductRepository` in the same package as the entity:
 
 ```java
 package com.example.keyvalue.product;
@@ -101,9 +101,9 @@ public interface ProductRepository
 }
 ```
 
-Hai tham số generic của `CrudRepository` lần lượt là kiểu entity và kiểu ID. Với khai báo trên, ứng dụng có các thao tác như `save`, `findById`, `existsById`, `findAll`, `deleteById` và `delete`.
+The two generic parameters of `CrudRepository` are the entity type and the ID type, respectively. With the declaration above, the application gains operations such as `save`, `findById`, `existsById`, `findAll`, `deleteById`, and `delete`.
 
-Kích hoạt repository Map trong cấu hình Spring:
+Enable Map repositories in Spring configuration:
 
 ```java
 package com.example.keyvalue;
@@ -122,15 +122,15 @@ public class KeyValueApplication {
 }
 ```
 
-`@SpringBootApplication` khởi động ứng dụng Spring Boot. `@EnableMapRepositories` yêu cầu Spring Data phát hiện repository trong package được chỉ định và cấu hình hạ tầng Map-backed repository. Đảm bảo package trong `basePackages` khớp với vị trí thực tế của `ProductRepository`.
+`@SpringBootApplication` boots the Spring Boot application. `@EnableMapRepositories` instructs Spring Data to discover repositories in the specified package and configure the Map-backed repository infrastructure. Make sure the package in `basePackages` matches the actual location of `ProductRepository`.
 
-Theo cấu hình mặc định, Map repositories dùng `KeyValueTemplate` với adapter dựa trên `ConcurrentHashMap`. Có thể thay đổi loại `Map` qua thuộc tính `mapType` của `@EnableMapRepositories`, hoặc cung cấp `KeyValueOperations`/`KeyValueTemplate` riêng khi cần tùy biến. Ví dụ này giữ cấu hình mặc định để tập trung vào các thao tác CRUD.
+Under the default configuration, Map repositories use `KeyValueTemplate` with an adapter backed by `ConcurrentHashMap`. You can change the `Map` type via the `mapType` attribute of `@EnableMapRepositories`, or provide a custom `KeyValueOperations`/`KeyValueTemplate` when customization is needed. This example keeps the default configuration to focus on CRUD operations.
 
-Nếu dùng adapter hoặc kho dữ liệu khác, cần kích hoạt cấu hình repository tương ứng với adapter đó. Không nên giả định rằng cấu hình Map có thể tự động kết nối đến một hệ thống lưu trữ bên ngoài.
+If you use another adapter or data store, you must enable the repository configuration corresponding to that adapter. Do not assume that the Map configuration can automatically connect to an external storage system.
 
-## 4. Lưu sản phẩm mới
+## 4. Saving a New Product
 
-Inject `ProductRepository` vào service hoặc component cần thao tác dữ liệu. Gọi `save` với entity có ID:
+Inject `ProductRepository` into the service or component that performs data operations. Call `save` with an entity that has an ID:
 
 ```java
 package com.example.keyvalue.product;
@@ -153,9 +153,9 @@ public class ProductService {
 }
 ```
 
-`save` trả về entity đã được lưu. Hãy dùng đối tượng trả về, nhất là khi một store có thể bổ sung hoặc thay đổi thông tin trong quá trình lưu. ID cần có giá trị và duy nhất trong phạm vi keyspace của entity để tránh ghi đè nhầm một sản phẩm khác.
+`save` returns the saved entity. Use the returned instance, especially when a store may populate or modify fields during saving. The ID should be non-null and unique within the entity's keyspace to avoid accidentally overwriting another product.
 
-Ví dụ gọi từ một `CommandLineRunner` khi ứng dụng khởi động:
+Example call from a `CommandLineRunner` at application startup:
 
 ```java
 @Bean
@@ -167,41 +167,41 @@ CommandLineRunner createProduct(ProductService service) {
 }
 ```
 
-Đặt bean này trong một lớp cấu hình hoặc lớp ứng dụng. Nếu runner được chạy nhiều lần trên cùng một kho dữ liệu còn tồn tại, `save` với cùng ID có thể thay thế dữ liệu đã lưu. Với Map trong bộ nhớ, việc chạy lại tiến trình thường bắt đầu với vùng dữ liệu mới.
+Place this bean in a configuration class or the application class. If the runner runs multiple times against a persistent store that still holds data, `save` with the same ID may replace the previously stored data. With an in-memory Map, restarting the process normally begins with a fresh data space.
 
-## 5. Đọc sản phẩm theo ID
+## 5. Reading a Product by ID
 
-`findById` trả về `Optional<Product>` vì sản phẩm có thể không tồn tại:
+`findById` returns `Optional<Product>` because the product might not exist:
 
 ```java
 public Product getById(String id) {
     return repository.findById(id)
             .orElseThrow(() -> new IllegalArgumentException(
-                    "Không tìm thấy sản phẩm: " + id
+                    "Product not found: " + id
             ));
 }
 ```
 
-Ở tầng API, có thể chuyển trường hợp không tìm thấy thành HTTP `404`. Ở tầng nghiệp vụ, ứng dụng có thể dùng exception riêng để phân biệt lỗi không tìm thấy với lỗi hệ thống.
+At the API layer, a not-found case can be translated into HTTP `404`. At the business layer, the application can use a dedicated exception to distinguish not-found errors from system errors.
 
-Để đọc toàn bộ dữ liệu trong ví dụ nhỏ:
+To read all records in a small example:
 
 ```java
 Iterable<Product> products = repository.findAll();
 products.forEach(System.out::println);
 ```
 
-`findAll` hữu ích khi dữ liệu thử nghiệm ít. Với tập dữ liệu lớn, cần xem xét khả năng phân trang và giới hạn của adapter đang sử dụng; không nên mặc định mọi KeyValue adapter đều cung cấp cùng cách phân trang hoặc hiệu năng.
+`findAll` is handy when test data is small. For large datasets, consider pagination capabilities and the limits of the active adapter; do not assume every KeyValue adapter provides the same pagination support or performance.
 
-## 6. Cập nhật sản phẩm
+## 6. Updating a Product
 
-Với repository, `save` vừa dùng để lưu entity mới vừa dùng để lưu trạng thái mới của entity đã tồn tại. Để cập nhật an toàn, đọc entity trước, thay đổi các property cần thiết rồi gọi `save`:
+With a repository, `save` is used both to store a new entity and to store the updated state of an existing entity. To update safely, read the entity first, modify the required properties, and then call `save`:
 
 ```java
 public Product updatePrice(String id, long newPrice) {
     Product product = repository.findById(id)
             .orElseThrow(() -> new IllegalArgumentException(
-                    "Không tìm thấy sản phẩm: " + id
+                    "Product not found: " + id
             ));
 
     product.setPrice(newPrice);
@@ -209,26 +209,26 @@ public Product updatePrice(String id, long newPrice) {
 }
 ```
 
-Ví dụ gọi:
+Example call:
 
 ```java
 Product updated = productService.updatePrice("p-100", 950000);
 System.out.println("Updated: " + updated);
 ```
 
-ID được giữ nguyên nên entity vẫn được nhận diện là cùng một sản phẩm. Chỉ thay đổi `price` giúp các thuộc tính khác như `name` được giữ lại. Nếu tạo một entity mới chỉ chứa ID và một trường rồi gọi `save`, những property không được gán có thể trở thành giá trị mặc định hoặc `null`, tùy cách ánh xạ; vì vậy cần hiểu rõ ý nghĩa của thao tác cập nhật trong ứng dụng.
+Because the ID stays the same, the entity is still recognized as the same product. Changing only `price` preserves other properties such as `name`. If you construct a new entity containing only the ID and one field and call `save`, unassigned properties may become default values or `null` depending on mapping behavior; therefore, understand the semantics of update operations in your application.
 
-`save` không tự tạo ra quy tắc kiểm soát đồng thời cho nhiều luồng cùng sửa một entity. Nếu ứng dụng có nhiều writer, cần xác định chính sách ghi đè, khóa hoặc kiểm soát phiên bản phù hợp với adapter và yêu cầu nghiệp vụ.
+`save` does not automatically establish concurrency control rules when multiple threads modify the same entity simultaneously. If the application has multiple writers, define an overwrite policy, locking, or version control suited to the adapter and business requirements.
 
-## 7. Xóa sản phẩm
+## 7. Deleting a Product
 
-Khi biết ID, gọi `deleteById`:
+When you know the ID, call `deleteById`:
 
 ```java
 public void delete(String id) {
     if (!repository.existsById(id)) {
         throw new IllegalArgumentException(
-                "Không tìm thấy sản phẩm: " + id
+                "Product not found: " + id
         );
     }
 
@@ -236,13 +236,13 @@ public void delete(String id) {
 }
 ```
 
-Kiểm tra tồn tại trước khi xóa giúp ví dụ thể hiện rõ trường hợp không có dữ liệu. Trong ứng dụng thực tế, việc kiểm tra rồi xóa là hai thao tác riêng; nếu có thay đổi đồng thời, entity có thể bị xóa giữa hai bước. Hãy chọn hành vi phù hợp với hợp đồng API và khả năng của adapter.
+Checking existence before deletion helps this example clearly demonstrate the missing-data case. In real applications, checking and then deleting are two separate operations; under concurrent modifications, the entity could be deleted between the two steps. Choose behavior matching your API contract and adapter capabilities.
 
-Có thể xóa trực tiếp entity đã đọc bằng `repository.delete(product)`. Dùng `deleteById` khi luồng xử lý chỉ có ID và không cần tải toàn bộ entity trước.
+You can also delete an already-loaded entity directly with `repository.delete(product)`. Use `deleteById` when the flow only has the ID and does not need to load the full entity first.
 
-## 8. Chạy trọn vòng đời CRUD
+## 8. Running the Full CRUD Lifecycle
 
-Đoạn runner dưới đây thực hiện lần lượt lưu, đọc, cập nhật, đọc lại và xóa cùng một sản phẩm:
+The runner below sequentially performs save, read, update, re-read, and delete on the same product:
 
 ```java
 @Bean
@@ -276,7 +276,7 @@ CommandLineRunner crudDemo(ProductRepository repository) {
 }
 ```
 
-Kết quả minh họa có dạng:
+Sample output looks like:
 
 ```text
 CREATE: Product{id='p-100', name='Keyboard', price=890000}
@@ -286,31 +286,31 @@ AFTER UPDATE: Product{id='p-100', name='Keyboard', price=950000}
 EXISTS AFTER DELETE: false
 ```
 
-Kết quả thực tế có thể khác về định dạng log hoặc cách hiển thị entity, nhưng các giá trị chính cần quan sát là: sản phẩm được tạo với giá ban đầu, lần đọc trả về giá đó, lần cập nhật trả về giá mới và sau khi xóa thì ID không còn tồn tại.
+Actual output may vary in log formatting or entity rendering, but the key values to observe are: the product is created with the initial price, the read returns that price, the update returns the new price, and after deletion the ID no longer exists.
 
-Không khai báo nhiều `CommandLineRunner` cùng tạo một ID nếu chúng có thể chạy trong cùng một lần khởi động; thứ tự thực thi giữa các runner không nên được dùng làm cơ chế điều phối dữ liệu demo. Có thể gộp toàn bộ luồng vào một runner như ví dụ trên.
+Do not declare multiple `CommandLineRunner` beans creating the same ID if they can run in the same startup; execution order between runners should not be relied upon to coordinate demo data. You can combine the entire flow into one runner as shown above.
 
-## 9. Những điều cần nhớ khi dùng Map trong bộ nhớ
+## 9. Things to Remember When Using In-Memory Map
 
-Map-backed repository giúp chạy thử nhanh nhưng có giới hạn rõ ràng:
+A Map-backed repository makes quick testing easy but has clear limitations:
 
-- **Dữ liệu sống cùng tiến trình:** khi ứng dụng dừng hoặc khởi động lại, dữ liệu trong Map không được bảo đảm giữ lại.
-- **Không thay thế kho bền vững:** không dùng ví dụ này làm nơi lưu dữ liệu nghiệp vụ cần tồn tại qua lần triển khai hoặc sự cố.
-- **Phạm vi dữ liệu theo ứng dụng:** các instance ứng dụng riêng biệt có vùng Map riêng, trừ khi có cơ chế chia sẻ được bổ sung.
-- **Khả năng truy vấn phụ thuộc adapter:** các query, sắp xếp, phân trang và đặc tính hiệu năng cần được xác minh với adapter thực tế.
-- **ID phải được quản lý rõ ràng:** ID trùng trong cùng keyspace có thể khiến lần lưu sau thay thế giá trị trước.
+- **Data lives with the process:** when the application stops or restarts, data in the Map is not guaranteed to be retained.
+- **Not a replacement for a durable store:** do not use this setup to store business data that must survive deployments or crashes.
+- **Application-scoped data:** separate application instances have separate Map regions unless a sharing mechanism is added.
+- **Query capabilities depend on the adapter:** queries, sorting, pagination, and performance characteristics must be verified against the actual adapter.
+- **IDs must be managed explicitly:** duplicate IDs in the same keyspace can cause a later save to replace an earlier value.
 
-Khi chuyển sang một adapter khác, phần lớn mô hình entity và hợp đồng repository có thể được giữ lại, nhưng cấu hình, kiểu truy vấn, giới hạn giao dịch, độ bền và cách vận hành phải được đánh giá theo store đích.
+When switching to another adapter, most of the entity model and repository contract can be preserved, but configuration, query types, transaction limits, durability, and operations must be evaluated against the target store.
 
-## 10. Tự kiểm tra sau khi chạy
+## 10. Self-Check After Running
 
-Sau khi chạy ứng dụng, kiểm tra lần lượt các điểm sau:
+After running the application, verify each of the following points in order:
 
-1. Spring khởi động thành công và nhận diện `ProductRepository`.
-2. Lệnh `save` tạo sản phẩm có ID `p-100`.
-3. `findById("p-100")` trả về sản phẩm với tên `Keyboard` và giá `890000`.
-4. Sau khi đổi giá và gọi `save`, lần đọc tiếp theo trả về giá `950000`.
-5. Sau `deleteById("p-100")`, `existsById("p-100")` trả về `false`.
-6. Khởi động lại ứng dụng và quan sát dữ liệu Map đã được tạo trong lần chạy trước không còn được bảo đảm tồn tại.
+1. Spring starts successfully and recognizes `ProductRepository`.
+2. Calling `save` creates a product with ID `p-100`.
+3. `findById("p-100")` returns the product with name `Keyboard` and price `890000`.
+4. After changing the price and calling `save`, the next read returns price `950000`.
+5. After `deleteById("p-100")`, `existsById("p-100")` returns `false`.
+6. Restart the application and observe that the Map data created in the previous run is no longer guaranteed to exist.
 
-Khi các bước trên hoạt động, ta đã có vòng đời CRUD đầu tiên với Spring Data KeyValue. Đây là nền tảng để tiếp tục tìm hiểu `KeyValueTemplate`, truy vấn theo thuộc tính, keyspace, adapter và cách chọn kho lưu trữ phù hợp cho ứng dụng.
+Once these steps work, you have completed your first CRUD lifecycle with Spring Data KeyValue. This is the foundation for further exploring `KeyValueTemplate`, property-based queries, keyspaces, adapters, and choosing the right data store for your application.

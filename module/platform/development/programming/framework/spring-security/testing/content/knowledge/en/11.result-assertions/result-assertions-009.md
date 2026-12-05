@@ -1,37 +1,37 @@
-# Kiểm tra phản hồi không lộ dữ liệu tài nguyên bị bảo vệ
+# Verifying Responses Do Not Leak Protected Resource Data
 
-## 1. Mục tiêu: xác nhận dữ liệu bí mật không xuất hiện trong response
+## 1. Goal: Confirming Confidential Data Does Not Appear in the Response
 
-Một endpoint bị bảo vệ có thể trả đúng HTTP 401 hoặc 403 nhưng vẫn để lộ dữ liệu trong response body, header, URL chuyển hướng hoặc thông báo lỗi. Ví dụ, API từ chối người dùng không có quyền nhưng lại trả kèm tên khách hàng, số tài khoản, nội dung báo cáo hoặc thông tin nội bộ trong trường `message`. Một response lỗi cũng có thể vô tình chứa stack trace, câu SQL, đường dẫn file, claim JWT hoặc dữ liệu principal.
+A protected endpoint can return the right HTTP 401 or 403 and still leak data in the response body, headers, redirect URL, or error message. For example, an API rejects an unauthorized user yet includes a customer name, account number, report content, or internal details in the `message` field. An error response can also accidentally contain a stack trace, SQL query, file path, JWT claim, or principal data.
 
-Trong module **SPRING_SECURITY_TESTING**, người học sử dụng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên ứng dụng Servlet và Reactive, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài thuộc chương **Khẳng định kết quả** này tập trung vào một yêu cầu bảo mật quan trọng: **request không được phép phải không làm lộ dữ liệu của tài nguyên được bảo vệ**.
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test` to verify authentication, authorization, and HTTP protection on Servlet and Reactive applications, with `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC. This lesson in the **Result Assertions** chapter focuses on a critical security requirement: **an unauthorized request must not expose protected resource data**.
 
-Một test tốt cần chứng minh cả hai mặt:
+A thorough test must prove both sides:
 
-1. Request bị từ chối đúng theo chính sách: status và trạng thái xác thực phù hợp.
-2. Response không chứa dữ liệu mà caller không được phép xem: body, header và redirect không tiết lộ thông tin nhạy cảm.
+1. The request is rejected per policy: matching status and authentication state.
+2. The response contains no data the caller is not allowed to see: body, headers, and redirects do not reveal sensitive information.
 
-Đồng thời, cần có test đối chứng cho người dùng được phép truy cập. Nếu endpoint luôn trả body rỗng thì test “không lộ dữ liệu” sẽ xanh nhưng không chứng minh được cơ chế bảo vệ đang hoạt động đúng.
+At the same time, you need a control test for an authorized user. If an endpoint always returns an empty body, a "no data leak" test will stay green without proving the protection mechanism is working properly.
 
-## 2. Những vị trí có thể vô tình làm lộ dữ liệu
+## 2. Places Where Data Can Be Leaked Accidentally
 
-Dữ liệu bảo vệ không chỉ xuất hiện trong JSON thành công. Khi kiểm thử, hãy xem xét toàn bộ response mà client nhận được:
+Protected data does not only appear in successful JSON payloads. When testing, inspect the entire response the client receives:
 
-| Vị trí | Ví dụ rủi ro | Điều cần khẳng định |
+| Location | Risk Example | What to Assert |
 | --- | --- | --- |
-| JSON response body | `data`, `accountNumber`, `internalNotes`, `ownerEmail` xuất hiện trong response 403 | Các trường dữ liệu bảo vệ không tồn tại hoặc không chứa giá trị bí mật |
-| Error message | Exception message có tên bảng, SQL, đường dẫn hoặc nội dung tài nguyên | Chỉ trả mã lỗi và thông báo công khai, ổn định |
-| Stack trace/debug details | Tên class, file, line number, dependency hoặc cấu hình nội bộ | Không trả stack trace và exception detail cho client |
-| Response headers | Header tùy chỉnh chứa tenant, token, principal hoặc dữ liệu nội bộ | Chỉ phát hành header thuộc hợp đồng công khai |
-| `Location` | URL redirect có access token, mã bí mật hoặc dữ liệu cá nhân trong query | URL chỉ chứa đích điều hướng và tham số cần thiết |
-| Cache metadata | Response nhạy cảm có thể được cache và phục vụ nhầm cho user khác | Chính sách cache phù hợp, thường `Cache-Control: no-store` |
-| Error cho tài nguyên không tồn tại | Thông báo tiết lộ tài nguyên có tồn tại nhưng caller không có quyền | Tuân thủ chính sách che giấu sự tồn tại nếu hệ thống yêu cầu |
+| JSON response body | `data`, `accountNumber`, `internalNotes`, `ownerEmail` appear in a 403 response | Protected data fields do not exist or contain no secret values |
+| Error message | Exception message includes table names, SQL, paths, or resource contents | Return only a public, stable error code and message |
+| Stack trace/debug details | Class names, files, line numbers, dependencies, or internal config | Do not return stack traces or exception details to clients |
+| Response headers | Custom headers containing tenant, token, principal, or internal data | Emit only headers belonging to the public contract |
+| `Location` | Redirect URL contains an access token, secret code, or personal data in query params | URL contains only the navigation target and necessary parameters |
+| Cache metadata | Sensitive responses cached and served to another user by mistake | Appropriate cache policy, typically `Cache-Control: no-store` |
+| Error for non-existent resources | Message reveals a resource exists even though caller lacks permission | Follow existence-concealment policy if required by the system |
 
-Không phải mọi metadata đều là bí mật. Ví dụ, `WWW-Authenticate: Bearer` là challenge giao thức hợp lệ; status 403 cũng là thông tin client cần. Điều cần tránh là đưa dữ liệu tài nguyên hoặc thông tin nội bộ vào nơi client không được phép nhận.
+Not all metadata is secret. For example, `WWW-Authenticate: Bearer` is a valid protocol challenge; status 403 is also information the client needs. What must be avoided is placing resource data or internal details where an unauthorized client can receive them.
 
-## 3. Ví dụ ứng dụng: tài liệu chỉ ADMIN được xem
+## 3. Sample Application: Document Only `ADMIN` May View
 
-Giả sử một hệ thống quản lý tài liệu có tài nguyên báo cáo chứa dữ liệu nhạy cảm:
+Suppose a document management system has a report resource containing sensitive data:
 
 ```java
 public record Report(
@@ -43,7 +43,7 @@ public record Report(
 }
 ```
 
-Service lấy báo cáo từ repository:
+Service loading the report from a repository:
 
 ```java
 @Service
@@ -80,7 +80,7 @@ class ReportController {
 }
 ```
 
-Security policy chỉ cho ADMIN đọc báo cáo:
+Security policy allowing only `ADMIN` to read reports:
 
 ```java
 @Bean
@@ -94,17 +94,17 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Với policy này, Spring Security URL authorization từ chối user thường trước khi request được chuyển tới controller. Nếu filter chain được tích hợp đúng vào MockMvc, test có thể xác nhận service không bị gọi và response không chứa fixture bí mật.
+With this policy, Spring Security URL authorization rejects a regular user before the request reaches the controller. When the filter chain is properly integrated into MockMvc, tests can verify that the service is not invoked and the response does not contain the secret fixture.
 
-Dữ liệu trong ví dụ chỉ là fixture giả lập. Không dùng dữ liệu khách hàng hoặc credential thật trong test snapshot, log hoặc nội dung bài học.
+The data in this example is purely a test fixture. Never use real customer data or real credentials in test snapshots, logs, or lesson content.
 
-Các ví dụ lược bớt import thông thường. Tùy đoạn mã, cần thêm `Authentication`, `GrantedAuthority`, `SimpleGrantedAuthority`, `HttpHeaders`, `MediaType`, `HttpStatus`, `HttpServletResponse`, `MvcResult`, `@MockitoBean`, các matcher Hamcrest `not`/`containsString`, assertion AssertJ và `Mockito.verifyNoInteractions`.
+The examples omit routine imports. Depending on the snippet, you will need `Authentication`, `GrantedAuthority`, `SimpleGrantedAuthority`, `HttpHeaders`, `MediaType`, `HttpStatus`, `HttpServletResponse`, `MvcResult`, `@MockitoBean`, Hamcrest `not`/`containsString` matchers, AssertJ assertions, and `Mockito.verifyNoInteractions`.
 
-## 4. Kiểm tra body không chứa dữ liệu khi request bị từ chối
+## 4. Checking That the Body Contains No Data When Rejected
 
-### 4.1. Kiểm tra status và danh tính
+### 4.1. Checking Status and Identity
 
-Dùng `user()` để tạo danh tính thử nghiệm có role USER:
+Use `user()` to create a test identity with the `USER` role:
 
 ```java
 @Test
@@ -118,11 +118,11 @@ void ordinaryUserCannotReadReport() throws Exception {
 }
 ```
 
-Đoạn test xác nhận request bị từ chối trong khi user vẫn được xác thực. Nhưng nó chưa kiểm tra nội dung response. Hãy thêm các assertion bảo đảm fixture không xuất hiện.
+This test confirms the request is denied while the user remains authenticated. However, it has not yet checked the response content. Add assertions ensuring the fixture never appears.
 
-### 4.2. Không để lộ giá trị bí mật trong response body
+### 4.2. Preventing Secret Values from Appearing in the Response Body
 
-Nếu handler trả JSON error theo hợp đồng API, có thể kiểm tra trường dữ liệu không tồn tại và các giá trị bí mật không xuất hiện:
+If the handler returns a JSON error per the API contract, you can assert that data fields are absent and secret values do not appear:
 
 ```java
 @Test
@@ -142,21 +142,21 @@ void forbiddenResponseDoesNotContainProtectedReportData() throws Exception {
 }
 ```
 
-Các matcher `jsonPath(...).doesNotExist()` phù hợp khi response là JSON. Nếu ứng dụng trả body rỗng hoặc một định dạng khác, không gọi JSONPath; thay vào đó kiểm tra body theo đúng hợp đồng response.
+`jsonPath(...).doesNotExist()` matchers apply when the response is JSON. If the application returns an empty body or another format, do not invoke JSONPath; assert the body according to the actual response contract instead.
 
-`content().string(not(containsString(...)))` là kiểm tra phủ định trên toàn bộ response body. Nó hữu ích để bắt trường hợp dữ liệu bị lồng ở một vị trí không dự kiến, kể cả khi schema JSON đã thay đổi.
+`content().string(not(containsString(...)))` is a negative check across the entire response body. It is useful for catching data nested in an unexpected field, even when the JSON schema changes.
 
-### 4.3. Không phản chiếu exception message cho client
+### 4.3. Do Not Echo Exception Messages to the Client
 
-Một lỗi phổ biến là đưa trực tiếp `exception.getMessage()` vào JSON:
+A common mistake is putting `exception.getMessage()` directly into JSON:
 
 ```java
-// Không nên trả nguyên exception message cho client
+// Do not return the raw exception message to the client
 return ResponseEntity.status(HttpStatus.FORBIDDEN)
         .body(Map.of("message", exception.getMessage()));
 ```
 
-Exception có thể chứa tên tài nguyên, truy vấn, ID nội bộ hoặc chi tiết implementation. Thay vào đó, handler nên trả một mã lỗi và thông báo công khai:
+An exception can contain resource names, queries, internal IDs, or implementation details. Instead, the handler should return a public error code and message:
 
 ```java
 public record ApiError(String code, String message) {
@@ -164,27 +164,27 @@ public record ApiError(String code, String message) {
 
 ApiError error = new ApiError(
         "ACCESS_DENIED",
-        "Bạn không có quyền truy cập tài nguyên này");
+        "You do not have permission to access this resource");
 ```
 
-Test cần xác nhận thông báo công khai có mặt và thông tin nội bộ vắng mặt:
+The test should confirm that the public message is present and internal details are absent:
 
 ```java
 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
 .andExpect(jsonPath("$.message")
-        .value("Bạn không có quyền truy cập tài nguyên này"))
+        .value("You do not have permission to access this resource"))
 .andExpect(content().string(not(containsString("SQLSyntaxErrorException"))))
 .andExpect(content().string(not(containsString("jdbc:"))))
 .andExpect(content().string(not(containsString("internalNotes"))));
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình `AccessDeniedHandler` hoặc exception handler phù hợp để trả `ApiError`. `AccessDeniedHandler` mặc định không bắt buộc trả JSON theo cấu trúc này. Cần cấu hình response contract trước khi thêm các assertion body.
+This example assumes the application configured an `AccessDeniedHandler` or appropriate exception handler to return `ApiError`. The default `AccessDeniedHandler` does not automatically return JSON with this structure. Configure the response contract before adding these body assertions.
 
-## 5. Chứng minh controller/service không chạy khi URL authorization từ chối
+## 5. Proving the Controller/Service Does Not Run When URL Authorization Denies
 
-Khi policy được áp dụng ở filter chain, request không đủ quyền thường bị chặn trước khi tới controller. Có thể xác nhận điều đó bằng Mockito.
+When the policy is enforced in the filter chain, an unauthorized request is normally blocked before reaching the controller. You can confirm this with Mockito.
 
-Với Spring Framework 6.2+/Spring Boot 3.4+, có thể dùng `@MockitoBean` để thay service bằng mock trong test:
+With Spring Framework 6.2+/Spring Boot 3.4+, you can use `@MockitoBean` to replace the service with a mock in tests:
 
 ```java
 @SpringBootTest
@@ -209,15 +209,15 @@ class ReportAuthorizationTest {
 }
 ```
 
-Test này xác nhận request bị chặn ở URL authorization trước khi controller gọi service. Nếu dùng phiên bản Spring Boot cũ chưa có `@MockitoBean`, sử dụng cơ chế mock bean mà phiên bản đó hỗ trợ, ví dụ `@MockBean` trong các bản tương ứng.
+This test confirms the request is stopped at URL authorization before the controller calls the service. If using an older Spring Boot version without `@MockitoBean`, use the mock-bean mechanism supported by that version, such as `@MockBean` in earlier releases.
 
-Đây là bằng chứng bổ sung, không thay thế việc kiểm tra response body. Một handler vẫn có thể vô tình tiết lộ dữ liệu lấy từ nơi khác, dù service báo cáo không được gọi.
+This is supplementary evidence and does not replace checking the response body. A handler could still accidentally leak data obtained elsewhere even when the report service is never called.
 
-**Lưu ý về method security:** nếu controller đã chạy rồi mới gọi service có `@PreAuthorize`, controller/service invocation có thể diễn ra trước khi method security ném access-denied exception. Khi đó, kiểm tra `verifyNoInteractions(reportService)` là sai mục tiêu. Hãy kiểm tra repository hoặc component nằm sau method guard, và khẳng định không có thao tác lấy dữ liệu nhạy cảm nào xảy ra trước khi quyền được xác minh.
+**Note on method security:** if the controller runs first and calls a `@PreAuthorize`-annotated service, the controller/service invocation happens before method security throws an access-denied exception. In that case, asserting `verifyNoInteractions(reportService)` targets the wrong boundary. Instead, verify the repository or downstream component behind the method guard, and assert that no sensitive data-loading operation occurs before permissions are verified.
 
-## 6. Kiểm tra người được phép vẫn nhận đúng dữ liệu
+## 6. Verifying Authorized Users Still Receive the Right Data
 
-Một bộ test bảo mật cần có ca đối chứng cho ADMIN:
+A security test suite needs an `ADMIN` control case:
 
 ```java
 @Test
@@ -231,22 +231,22 @@ void adminCanReadReportData() throws Exception {
 }
 ```
 
-Test này giả định `ReportService` trả fixture như mục 3. Nó chứng minh endpoint có thể cung cấp dữ liệu khi policy cho phép. Kết hợp với test USER bị từ chối, bộ test thể hiện rõ cả **tính bí mật** và **khả năng truy cập hợp lệ**.
+This test assumes `ReportService` returns the fixture from section 3. It proves the endpoint supplies data when the policy allows it. Together with the denied `USER` test, the suite clearly demonstrates both **confidentiality** and **legitimate accessibility**.
 
-Nếu API chủ ý chỉ trả một DTO rút gọn, test ADMIN cũng cần xác nhận đúng những trường được phép xuất hiện. Không nên kỳ vọng entity nội bộ được serialize toàn bộ nếu hợp đồng công khai chỉ cho phép một phần dữ liệu.
+If the API intentionally returns a trimmed DTO, the `ADMIN` test should also verify the exact permitted fields. Do not expect an entire internal entity to be serialized if the public contract exposes only a subset of fields.
 
-## 7. Không tiết lộ sự tồn tại của tài nguyên nếu policy yêu cầu che giấu
+## 7. Concealing Resource Existence When Policy Requires It
 
-Một số hệ thống không muốn caller biết tài nguyên có tồn tại hay không. Ví dụ, người dùng không thuộc tenant có thể nhận cùng một response cho cả hai trường hợp:
+Some systems do not want callers to know whether a resource exists. For example, a user outside a tenant may receive the exact same response for both cases:
 
-- ID báo cáo không tồn tại.
-- ID báo cáo có tồn tại nhưng thuộc tenant khác.
+- The report ID does not exist.
+- The report ID exists, but belongs to another tenant.
 
-Đây là chính sách che giấu sự tồn tại (resource concealment), thường được triển khai bằng cách trả 404 trong cả hai trường hợp. Không phải ứng dụng nào cũng cần làm vậy; nhiều API công khai 403 khi user đã xác thực nhưng thiếu quyền.
+This is a resource concealment policy, commonly implemented by returning 404 in both cases. Not every application needs this; many APIs openly return 403 when an authenticated user lacks access.
 
-Nếu policy yêu cầu hai tình huống không thể phân biệt, hãy kiểm tra response của cả hai:
+If the policy requires the two scenarios to be indistinguishable, compare both responses:
 
-Với biến thể này, cấu hình URL phải cho phép user đã xác thực tới lớp xử lý tenant (ví dụ `authenticated()`), còn service/repository kiểm tra quyền sở hữu và chuẩn hóa cả tài nguyên không tồn tại lẫn tài nguyên thuộc tenant khác thành 404. Không áp dụng nguyên rule `hasRole("ADMIN")` ở mục 3 cho hai request này, vì rule đó sẽ chặn cả hai trước khi logic che giấu sự tồn tại được thực thi.
+In this variant, URL configuration must allow authenticated users to reach the tenant-handling layer (for example `authenticated()`), while the service/repository checks ownership and normalizes both missing resources and cross-tenant resources to 404. Do not reuse the `hasRole("ADMIN")` rule from section 3 for these two requests, because that rule would block both before the concealment logic executes.
 
 ```java
 @Test
@@ -271,13 +271,13 @@ void inaccessibleAndMissingReportsHaveSamePublicResponse() throws Exception {
 }
 ```
 
-Ví dụ này giả định ứng dụng cố ý chuẩn hóa cả hai kết quả thành 404 và cùng error body. Nếu policy dùng 403 cho tài nguyên tồn tại nhưng bị cấm, không áp dụng assertion này. Việc chuẩn hóa response body cũng chưa loại bỏ mọi side channel như thời gian xử lý; MockMvc không phải công cụ đo timing attack.
+This example assumes the application deliberately normalizes both outcomes to 404 and the same error body. If the policy uses 403 for existing-but-forbidden resources, do not apply this assertion. Normalizing the response body also does not eliminate all side channels such as response timing; MockMvc is not a timing-attack measurement tool.
 
-## 8. Kiểm tra headers và redirect không chứa dữ liệu nhạy cảm
+## 8. Checking That Headers and Redirects Contain No Sensitive Data
 
-### 8.1. Header chỉ nên chứa thông tin giao thức cần thiết
+### 8.1. Headers Should Contain Only Necessary Protocol Information
 
-Một response 401 có thể cần `WWW-Authenticate: Basic` hoặc `Bearer`. Header không nên chứa password, access token, raw claim hay dữ liệu tài nguyên.
+A 401 response may need `WWW-Authenticate: Basic` or `Bearer`. Headers must not include passwords, access tokens, raw claims, or resource data.
 
 ```java
 @Test
@@ -293,13 +293,13 @@ void unauthorizedChallengeDoesNotExposeCredentials() throws Exception {
 }
 ```
 
-Hai header `X-Internal-Account` và `X-Debug-Token` là ví dụ về header nội bộ không thuộc hợp đồng công khai. Thay chúng bằng tên header thực tế mà ứng dụng cần bảo vệ. Không nên khẳng định mọi custom header đều phải bị loại bỏ; chỉ kiểm tra các giá trị không được phép phát hành.
+`X-Internal-Account` and `X-Debug-Token` are examples of internal headers outside the public contract. Replace them with the actual header names your application must guard against emitting. Do not assert that all custom headers must be absent; check only values that must not be exposed.
 
-### 8.2. Location không được mang token hoặc dữ liệu cá nhân
+### 8.2. `Location` Must Not Carry Tokens or Personal Data
 
-Form login thường redirect tới một URL nội bộ. OAuth2 authorization redirect có thể chứa `state`, `nonce`, `client_id` và các tham số giao thức cần thiết. Tuy nhiên, không nên đưa access token, refresh token, password, account number hoặc thông tin nhạy cảm vào query string.
+Form login usually redirects to an internal URL. An OAuth2 authorization redirect may include `state`, `nonce`, `client_id`, and required protocol parameters. However, access tokens, refresh tokens, passwords, account numbers, or sensitive data must not appear in query strings.
 
-Ví dụ kiểm tra URL redirect:
+Example checking a redirect URL:
 
 ```java
 @Test
@@ -318,13 +318,13 @@ void loginRedirectDoesNotContainSensitiveValues() throws Exception {
 }
 ```
 
-Đây là test cho form login redirect, không phải OAuth2 authorization request. Với OAuth2, `state` và PKCE code challenge là tham số giao thức hợp lệ; không nên cấm chúng bằng assertion tổng quát. Thay vào đó, khẳng định URL không chứa credential hoặc dữ liệu tài nguyên, đồng thời xác minh các tham số OAuth2 bắt buộc theo cấu hình.
+This is a test for a form login redirect, not an OAuth2 authorization request. With OAuth2, `state` and PKCE code challenges are legitimate protocol parameters; do not forbid them with broad assertions. Instead, assert that the URL does not contain credentials or resource data, while verifying required OAuth2 parameters per configuration.
 
-## 9. Chính sách cache cho response nhạy cảm
+## 9. Cache Policy for Sensitive Responses
 
-Nếu response chứa dữ liệu tài khoản, báo cáo hoặc hồ sơ riêng tư, cache sai có thể làm dữ liệu của user này xuất hiện với user khác. Với dữ liệu nhạy cảm, ứng dụng thường chọn `Cache-Control: no-store` để yêu cầu không lưu response vào cache.
+If a response contains account data, reports, or private profiles, improper caching can expose one user's data to another user. For sensitive data, applications commonly choose `Cache-Control: no-store` to instruct caches never to store the response.
 
-Spring Security có thể thêm cache-control headers mặc định thông qua security headers. Nếu ứng dụng tùy chỉnh cấu hình cache, hãy kiểm tra chính sách thực tế:
+Spring Security can add default cache-control headers via security headers. If the application customizes caching configuration, verify the active policy:
 
 ```java
 @Test
@@ -338,7 +338,7 @@ void sensitiveReportResponseIsNotStoredByCaches() throws Exception {
 }
 ```
 
-Với response bị từ chối cũng có thể cần chính sách cache tương ứng:
+Denied responses may also require a matching cache policy:
 
 ```java
 @Test
@@ -352,20 +352,20 @@ void forbiddenResponseIsNotCached() throws Exception {
 }
 ```
 
-Các assertion này giả định response thực sự được cấu hình `Cache-Control: no-store`. Không phải mọi endpoint đều cần cùng chính sách cache; hãy xác định theo loại dữ liệu, session, shared cache và cách xác thực. Với response có thể thay đổi theo `Authorization` hoặc cookie, cần thiết kế cache key và `Vary` phù hợp; `Vary` không thay thế `no-store` khi dữ liệu tuyệt đối không được lưu.
+These assertions assume the response is actually configured with `Cache-Control: no-store`. Not every endpoint requires the same cache policy; decide based on data sensitivity, sessions, shared caches, and authentication method. For responses that vary by `Authorization` or cookies, design appropriate cache keys and `Vary` headers; `Vary` does not replace `no-store` when data must never be stored.
 
-## 10. Error response an toàn: ví dụ hợp đồng API
+## 10. Safe Error Responses: Sample API Contract
 
-Một error response tốt thường có mã ổn định và thông báo công khai, không phản chiếu đối tượng tài nguyên:
+A good error response has a stable code and public message without reflecting resource objects:
 
 ```json
 {
   "code": "ACCESS_DENIED",
-  "message": "Bạn không có quyền truy cập tài nguyên này"
+  "message": "You do not have permission to access this resource"
 }
 ```
 
-Không nên trả:
+Do not return:
 
 ```json
 {
@@ -376,7 +376,7 @@ Không nên trả:
 }
 ```
 
-Response thứ hai làm lộ username, số tài khoản, tên bảng và chi tiết implementation. Test nên kiểm tra cả trường được phép và trường không được phép:
+The second response exposes the username, account number, table name, and implementation details. Tests should check both allowed fields and disallowed fields:
 
 ```java
 .andExpect(jsonPath("$.code").value("ACCESS_DENIED"))
@@ -387,13 +387,13 @@ Response thứ hai làm lộ username, số tài khoản, tên bảng và chi ti
 .andExpect(content().string(not(containsString("customer_private"))));
 ```
 
-Nếu ứng dụng dùng RFC 9457 Problem Details, hãy kiểm tra `application/problem+json`, `status`, `title`, `detail` và extension fields. `detail` phải là nội dung công khai; không đưa nguyên exception message hoặc stack trace vào trường này.
+If the application uses RFC 9457 Problem Details, verify `application/problem+json`, `status`, `title`, `detail`, and extension fields. `detail` must be a public message; do not put raw exception messages or stack traces into that field.
 
-## 11. Reactive: kiểm tra body và header với WebTestClient
+## 11. Reactive: Checking Body and Headers with `WebTestClient`
 
-`SecurityMockMvcResultMatchers` chỉ dành cho Servlet/MockMvc. Với WebFlux, dùng `WebTestClient` và các security configurer Reactive như `mockUser()` hoặc `mockJwt()`.
+`SecurityMockMvcResultMatchers` is only for Servlet/MockMvc. With WebFlux, use `WebTestClient` and Reactive security configurers such as `mockUser()` or `mockJwt()`.
 
-Ví dụ request user thường bị từ chối:
+Example of a rejected regular-user request:
 
 ```java
 webTestClient.mutateWith(mockUser("mai").roles("USER"))
@@ -407,9 +407,9 @@ webTestClient.mutateWith(mockUser("mai").roles("USER"))
         .jsonPath("$.internalNotes").doesNotExist();
 ```
 
-Ví dụ giả định ứng dụng Reactive có custom access-denied response JSON với mã `ACCESS_DENIED`. Nếu handler trả body rỗng, hãy dùng `expectBody().isEmpty()` hoặc kiểm tra body theo hợp đồng thực tế.
+This example assumes the Reactive application has a custom JSON access-denied response with code `ACCESS_DENIED`. If the handler returns an empty body, use `expectBody().isEmpty()` or assert the body per the actual contract.
 
-Kiểm tra header cache:
+Checking the cache header:
 
 ```java
 webTestClient.mutateWith(mockUser("quantri").roles("ADMIN"))
@@ -421,52 +421,52 @@ webTestClient.mutateWith(mockUser("quantri").roles("ADMIN"))
                 HttpHeaders.CACHE_CONTROL, ".*no-store.*");
 ```
 
-WebTestClient cho phép kiểm tra status, headers và body theo cách tương tự MockMvc. Tuy nhiên, không dùng result matcher Servlet cho WebFlux. Nếu cần xác minh service/repository không bị gọi, sử dụng mock bean và verify ở test phù hợp với reactive execution; lưu ý subscription có thể trì hoãn việc thực thi cho tới khi body được consume.
+`WebTestClient` lets you verify status, headers, and body in a manner similar to MockMvc. However, do not use Servlet result matchers for WebFlux. If you need to verify that a service/repository is not invoked, use mock beans and verify in a way suited to reactive execution; note that subscription can defer execution until the body is consumed.
 
-## 12. Ma trận kiểm tra chống rò rỉ dữ liệu
+## 12. Anti-Leak Verification Matrix
 
-| Trường hợp | Status/authentication | Body assertion | Header/side effect |
+| Scenario | Status / Authentication | Body Assertion | Header / Side Effect |
 | --- | --- | --- | --- |
-| Anonymous gọi API bảo vệ | `401` + `unauthenticated()` (với Basic/Bearer) | Không có dữ liệu tài nguyên | Challenge đúng scheme, không có custom header bí mật |
-| User thường gọi endpoint ADMIN | `403` + `authenticated()` | Không có account number, notes hoặc secret | Cache policy phù hợp |
-| JWT thiếu scope | `403` + `JwtAuthenticationToken` | Chỉ error contract công khai | Không đưa token/claim nhạy cảm vào header/body |
-| Request bị URL authorization chặn | `403` + danh tính hợp lệ | Error body không có dữ liệu | Service/repository không được gọi |
-| Method security từ chối | `403` + danh tính hợp lệ | Không phản chiếu exception detail | Repository không thực hiện thao tác nhạy cảm |
-| Tài nguyên không tồn tại và bị che giấu | Cùng status theo policy, thường 404 | Body công khai giống nhau nếu yêu cầu | Không tiết lộ ID/tên tài nguyên qua Location |
-| User có quyền | `200` + authenticated | Có đúng trường được phép | Cache theo policy dữ liệu |
+| Anonymous calls protected API | `401` + `unauthenticated()` (Basic/Bearer) | No resource data | Correct challenge scheme, no secret custom headers |
+| Regular user calls `ADMIN` endpoint | `403` + `authenticated()` | No account number, notes, or secrets | Appropriate cache policy |
+| JWT missing scope | `403` + `JwtAuthenticationToken` | Public error contract only | No sensitive tokens/claims in headers/body |
+| Request blocked by URL authorization | `403` + valid identity | Error body contains no data | Service/repository not invoked |
+| Method security denies | `403` + valid identity | Does not reflect exception details | Repository performs no sensitive operations |
+| Concealed non-existent resource | Same status per policy, usually 404 | Same public body if required | No resource ID/name leaked via `Location` |
+| Authorized user | `200` + authenticated | Exact permitted fields present | Cached per data policy |
 
-Không phải mọi hàng đều bắt buộc cho mọi API. Chọn những kiểm tra tương ứng với chính sách và loại dữ liệu của endpoint.
+Not every row is mandatory for every API. Choose the checks corresponding to the endpoint's policy and data sensitivity.
 
-## 13. Lỗi thường gặp khi viết test
+## 13. Common Mistakes When Writing Tests
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Test 403 pass nhưng vẫn lộ dữ liệu | Chỉ assert status, không kiểm tra body | Thêm JSONPath và kiểm tra phủ định trên toàn body |
-| JSONPath fail vì body rỗng | Handler không trả JSON | Dùng assertion body rỗng hoặc kiểm tra đúng content type/contract |
-| Test service never invoked fail | Authorization nằm ở method security sau khi controller đã gọi service | Verify repository hoặc thao tác dữ liệu nằm sau method guard |
-| Test không phát hiện leak ở field mới | Chỉ kiểm tra vài JSONPath | Kết hợp kiểm tra chuỗi nhạy cảm trên toàn body và schema allowlist khi phù hợp |
-| Response lỗi chứa exception message | Handler serialize exception trực tiếp | Trả mã lỗi/thông báo công khai, ghi chi tiết vào log nội bộ có kiểm soát |
-| Redirect query chứa dữ liệu nhạy cảm | Đưa credential hoặc dữ liệu cá nhân vào URL | Chỉ truyền state/nonce và tham số điều hướng cần thiết |
-| Cache trả dữ liệu user khác | Response nhạy cảm có cache policy không phù hợp | Xem xét `no-store`, cache key và `Vary` |
-| 404 concealment test khác body | Hai luồng lỗi có handler hoặc message khác nhau | Chuẩn hóa response nếu chính sách yêu cầu không tiết lộ tồn tại |
+| 403 test passes yet data still leaks | Only asserted status, did not inspect body | Add JSONPath checks and negative checks across the full body |
+| JSONPath fails because body is empty | Handler does not return JSON | Assert empty body or check the actual content type/contract |
+| Service-never-invoked test fails | Authorization lives in method security after the controller calls the service | Verify the repository or data operation behind the method guard |
+| Test misses a leak in a new field | Checked only a few JSONPaths | Combine sensitive-string checks across the body with schema allowlists where suitable |
+| Error response contains exception message | Handler serializes the exception directly | Return a public code/message, and log details internally under access control |
+| Redirect query contains sensitive data | Credentials or personal data placed in URL | Pass only `state`/`nonce` and required navigation parameters |
+| Cache serves another user's data | Sensitive response has an unsafe cache policy | Review `no-store`, cache keys, and `Vary` |
+| 404 concealment test has different bodies | Two error paths use different handlers or messages | Standardize responses if the policy requires concealing existence |
 
-Một phép kiểm tra phủ định chỉ có ý nghĩa khi giá trị cần bảo vệ được chọn đúng. Hãy dùng fixture giả lập có dấu hiệu nhận diện rõ, chẳng hạn `ACC-9988-SECRET`, để test có thể phát hiện nếu dữ liệu vô tình xuất hiện.
+A negative check is only meaningful when the protected value is well chosen. Use mock fixtures with unmistakable markers, such as `ACC-9988-SECRET`, so tests reliably catch accidental exposure.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Dùng API báo cáo trong bài để thực hiện:
+Using the report API in this lesson, complete the following:
 
-1. Viết test anonymous và user thường gọi `/api/reports/report-42`. Khẳng định status/authentication tương ứng và response không chứa account number, customer name hoặc internal notes.
-2. Tạo custom `AccessDeniedHandler` trả JSON có `code` và `message`. Khẳng định response không chứa exception class, stack trace, SQL hoặc ID tài nguyên bí mật.
-3. Dùng mock service/repository để xác minh URL authorization chặn request trước khi dữ liệu được tải.
-4. Thêm test ADMIN được phép đọc báo cáo và xác nhận các trường công khai được trả đúng.
-5. Nếu hệ thống che giấu sự tồn tại tài nguyên, so sánh status và body giữa ID không tồn tại và ID thuộc tenant khác.
-6. Kiểm tra `Cache-Control: no-store` cho response có dữ liệu riêng tư theo chính sách ứng dụng.
-7. Viết test WebTestClient tương đương cho API Reactive, kiểm tra status, body và header mà không dùng matcher Servlet.
+1. Write tests for anonymous and regular users calling `/api/reports/report-42`. Assert the corresponding status/authentication and verify the response contains no account number, customer name, or internal notes.
+2. Create a custom `AccessDeniedHandler` returning JSON with `code` and `message`. Assert the response does not contain exception class names, stack traces, SQL, or secret resource IDs.
+3. Use a mock service/repository to verify URL authorization blocks the request before data is loaded.
+4. Add a test where `ADMIN` is permitted to read the report and verify that public fields are returned accurately.
+5. If the system conceals resource existence, compare status and body between a non-existent ID and an ID belonging to another tenant.
+6. Check `Cache-Control: no-store` on responses carrying private data according to application policy.
+7. Write an equivalent `WebTestClient` test for a Reactive API, verifying status, body, and headers without Servlet matchers.
 
-**Tiêu chí hoàn thành:** Người học chứng minh được request bị từ chối không làm lộ dữ liệu tài nguyên; phân biệt assertion status với assertion bảo mật và nội dung; kiểm tra cả body/header/redirect/cache khi cần; đồng thời giữ test thành công để xác nhận người có quyền vẫn truy cập được đúng dữ liệu.
+**Completion criteria:** The learner proves that denied requests do not leak resource data; distinguishes status assertions from security and content assertions; checks body/headers/redirects/caching when required; and retains passing tests confirming authorized users can still access the proper data.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — Testing Spring MVC Applications](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html)
 - [Spring Security — MockMvc Result Matchers](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/result-matchers.html)

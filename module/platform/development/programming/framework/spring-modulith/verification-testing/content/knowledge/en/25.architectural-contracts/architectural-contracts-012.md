@@ -1,18 +1,18 @@
-# Phân biệt contract test với implementation test
+# Distinguishing Contract Tests from Implementation Tests
 
-## 1. Cùng một chức năng, hai câu hỏi kiểm thử khác nhau
+## 1. Same Feature, Two Different Testing Questions
 
-Giả sử application module `catalog` cung cấp báo giá cho module `orders`. Hiện tại `catalog` đọc giá từ một `Map` trong bộ nhớ. Sau refactor, nhóm phát triển chuyển sang database và thêm cache. Bài test cũ có assertion:
+Suppose the `catalog` application module provides quotes to the `orders` module. Currently `catalog` reads prices from an in-memory `Map`. After a refactor, the team switches to a database and adds caching. An older test contains this assertion:
 
 ```java
 verify(priceStore).findBySku("SKU-1");
 ```
 
-Nó đỏ vì cache khiến lời gọi tới store không còn diễn ra ở lần truy vấn thứ hai. Nhưng module `orders` vẫn nhận đúng báo giá và đúng loại lỗi; không có hợp đồng công khai nào bị phá.
+It turns red because caching prevents the store from being queried on the second lookup. Yet the `orders` module still receives the right quote and error types; no public contract broke.
 
-Trong trường hợp đó, test đang **bám vào cách implementation làm việc**, không trực tiếp chứng minh lời hứa mà `catalog` đưa ra cho consumer.
+In that situation, the test is **coupled to how the implementation works**, rather than directly proving the promise `catalog` makes to consumers.
 
-So sánh với assertion:
+Contrast that with this assertion:
 
 ```java
 assertThat(catalog.quote("SKU-1", 2))
@@ -20,41 +20,41 @@ assertThat(catalog.quote("SKU-1", 2))
         "SKU-1", 2, "VND", 120000L, 240000L));
 ```
 
-Nếu đổi `Map` thành JPA mà kết quả vẫn đúng, assertion này vẫn xanh. Nếu tính sai tổng tiền, nó đỏ, bất kể dùng repository, cache hay thuật toán mới. Đó là đặc trưng của **contract test**.
+If switching from `Map` to JPA produces the right result, this assertion stays green. If the total is wrong, it turns red—regardless of repositories, caches, or new algorithms. That is the hallmark of a **contract test**.
 
-Bài thuộc chương **Architectural contracts** trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu là phân biệt rõ điều nào nên giữ cố định khi refactor, dùng `ApplicationModules.verify()` kiểm chứng ranh giới, `@ApplicationModuleTest` kiểm thử lời hứa giữa module, và đặt các phép kiểm có ý nghĩa vào quality gate CI.
+This lesson belongs to the **Architectural contracts** chapter in `SPRING_MODULITH_VERIFICATION_TESTING`. The goal is clearly separating what must remain stable across refactors, using `ApplicationModules.verify()` to verify boundaries, `@ApplicationModuleTest` to test inter-module promises, and placing meaningful checks in the CI quality gate.
 
-**Định nghĩa thực hành:**
+**Working definitions:**
 
-- **Contract test** kiểm tra hành vi hoặc cấu trúc mà **consumer được phép phụ thuộc**: API, input/output, lỗi, sự kiện, thứ tự/transaction nếu được cam kết, ranh giới module.
-- **Implementation test** kiểm tra cách một implementation cụ thể đạt kết quả: lời gọi repository, cache, lựa chọn thuật toán, nhánh xử lý nội bộ, tương tác với dependency private.
+- **Contract test** verifies behavior or structure that **consumers are permitted to depend on**: APIs, inputs/outputs, errors, events, committed ordering/transactions, and module boundaries.
+- **Implementation test** verifies how a specific implementation achieves results: repository calls, caching, algorithm choices, internal branches, and interactions with private dependencies.
 
-Không phải implementation test “xấu”. Nó có ích để phát hiện lỗi thuật toán và tối ưu hóa. Rủi ro là **nhầm một chi tiết nội bộ thành public contract**, khiến refactor hợp lệ phải sửa hàng loạt test, hoặc tưởng rằng test mock đã chứng minh provider production đúng.
+Implementation tests are not "bad." They help catch algorithmic bugs and verify optimizations. The risk is **mistaking an internal detail for a public contract**, forcing valid refactors to rewrite piles of tests, or imagining mocked tests proved the production provider works.
 
-## 2. Nhận diện bằng câu hỏi: điều gì phải được giữ khi thay implementation?
+## 2. Identify by Asking: What Must Hold When Swapping Implementations?
 
-| Tiêu chí | Contract test | Implementation test |
+| Criterion | Contract Test | Implementation Test |
 | --- | --- | --- |
-| Người hưởng lợi | Caller/consumer, owner của API/sự kiện | Nhóm duy trì thuật toán hoặc adapter |
-| Đối tượng quan sát | Kết quả công khai, lỗi, event, ranh giới | Private/internal collaborator, số lần gọi, cache, query |
-| Khi thay Map bằng DB | Lý tưởng vẫn giữ nguyên | Có thể cần viết lại |
-| Khi đổi giá 240000 thành 240 | **Phải đỏ** nếu đơn vị là một phần contract | Có thể không đỏ nếu chỉ `verify(findBySku)` |
-| Khi đổi exception công khai | **Phải đỏ** | Có thể không kiểm tra |
-| Khi thêm cache đúng semantics | Thường vẫn xanh | Có thể đỏ vì số lần gọi repo thay đổi |
-| Chi phí bảo trì | Gắn với thay đổi hợp đồng | Gắn với thay đổi cấu trúc implementation |
-| Điểm dễ sai | Test chỉ happy path, mock cả provider | Test quá nhiều interactions/số lần gọi |
+| Primary beneficiary | Caller/consumer, API/event owner | Team maintaining the algorithm or adapter |
+| Observed subject | Public outputs, errors, events, boundaries | Private/internal collaborators, call counts, caches, queries |
+| Replacing `Map` with DB | Ideally unchanged | Likely needs rewriting |
+| Changing price 240000 to 240 | **Must turn red** if units are part of the contract | May stay green if only asserting `verify(findBySku)` |
+| Changing public exception | **Must turn red** | May not even check |
+| Adding cache with valid semantics | Usually stays green | May turn red because repo call count changed |
+| Maintenance cost | Tied to contract changes | Tied to internal structural changes |
+| Common pitfall | Testing only happy paths, mocking the provider itself | Over-testing interactions/call counts |
 
-**Phân loại không phụ thuộc annotation.** Một JUnit unit test thuần có thể là contract test nếu nó gọi API công khai và kiểm tra kết quả. Một `@SpringBootTest` hoặc `@ApplicationModuleTest` vẫn có thể là implementation test nếu nó chỉ assert `verify(repository).save(...)`. Mockito cũng không tự làm bài test thuộc loại nào; điều quan trọng là **đối tượng thật đang chạy và phần được assert**.
+**Classification does not depend on annotations.** A plain JUnit unit test can be a contract test if it invokes a public API and verifies outcomes. Conversely, an `@SpringBootTest` or `@ApplicationModuleTest` can still be an implementation test if it merely asserts `verify(repository).save(...)`. Mockito does not automatically decide the category either; what matters is **which real subject executes and what is asserted**.
 
-### Hai nghĩa của “contract test” cần phân biệt
+### Two Meanings of "Contract Test" to Distinguish
 
-Trong một modulith, thuật ngữ thường chỉ **module/API contract test**: provider và consumer cùng bảo vệ các lời hứa ở ranh giới module.
+Within a modulith, the term usually refers to **module/API contract tests**: provider and consumer jointly guard promises at module boundaries.
 
-Trong hệ thống deploy độc lập, **consumer-driven contract test** còn có nghĩa cụ thể: consumer công bố kỳ vọng về giao tiếp HTTP/message; provider xác minh mình đáp ứng kỳ vọng đó. Bài này tập trung vào **contract nội bộ giữa application modules**, có nêu những điểm cần mở rộng khi giao tiếp qua Kafka hoặc HTTP, không tự nhận đã triển khai một công cụ consumer-driven contract như Pact.
+In independently deployed systems, **consumer-driven contract tests** also carry a specific meaning: consumers publish HTTP/message communication expectations, and providers verify they satisfy those expectations. This lesson focuses on **internal contracts between application modules**, noting extension points when communicating over Kafka or HTTP without claiming to implement a consumer-driven contract tool like Pact.
 
-## 3. Ví dụ xuyên suốt: contract công khai và implementation riêng của catalog
+## 3. Running Example: Public Contracts and Private Implementations of `catalog`
 
-Ta dùng một ứng dụng Spring Boot có hai application modules `catalog` và `orders`. Theo convention nhận diện module mặc định phổ biến, package con trực tiếp của root application là một module.
+We use a Spring Boot application with two application modules: `catalog` and `orders`. Under common default module detection conventions, direct subpackages of the root application package are modules.
 
 ```text
 src/main/java/com/example/shop/
@@ -84,7 +84,7 @@ src/test/java/com/example/shop/
     └── OrdersCatalogIntegrationTest.java
 ```
 
-### API công khai do `catalog` sở hữu
+### Public API Owned by `catalog`
 
 ```java
 // src/main/java/com/example/shop/catalog/CatalogQuotes.java
@@ -120,19 +120,19 @@ public class UnknownSkuException extends RuntimeException {
 }
 ```
 
-**Hợp đồng V1** được `orders` quyền sử dụng:
+**V1 Contract** `orders` is permitted to rely on:
 
-| Contract ID | Input | Kết quả công khai |
+| Contract ID | Input | Public Outcome |
 | --- | --- | --- |
-| `CAT-01` | `quote("SKU-1", 2)`; mỗi đơn vị giá 120000 VND | `PriceQuote("SKU-1", 2, "VND", 120000, 240000)` |
-| `CAT-02` | Quantity bằng 0 hoặc âm, hoặc SKU blank | `IllegalArgumentException` |
-| `CAT-03` | SKU không tồn tại | `UnknownSkuException`, không trả `null` |
-| `CAT-04` | Cùng dữ liệu giá và cùng input hợp lệ | Kết quả có cùng semantics, không phụ thuộc loại storage |
-| `ARCH-01` | `orders` dùng `catalog` | Chỉ import API public, không import `catalog.internal` |
+| `CAT-01` | `quote("SKU-1", 2)`; unit price 120000 VND | `PriceQuote("SKU-1", 2, "VND", 120000, 240000)` |
+| `CAT-02` | Quantity `0` or negative, or blank SKU | `IllegalArgumentException` |
+| `CAT-03` | Nonexistent SKU | `UnknownSkuException`, never returns `null` |
+| `CAT-04` | Same price data and same valid input | Results share identical semantics regardless of storage type |
+| `ARCH-01` | `orders` uses `catalog` | Imports public API only, never `catalog.internal` |
 
-`CAT-04` không hứa *bao nhiêu lần đọc DB* hoặc *có cache hay không*. Nếu một latency SLA thực sự được cam kết, cần một **performance contract test** riêng với ngưỡng/phương pháp đo phù hợp, không mặc nhiên khóa mọi `verify(store)` thành API contract.
+`CAT-04` does not promise *how many DB reads happen* or *whether caching is used*. If a latency SLA is genuinely committed, add a dedicated **performance contract test** with appropriate thresholds/measurements rather than freezing `verify(store)` into an API contract.
 
-### Implementation nội bộ
+### Internal Implementation
 
 ```java
 // src/main/java/com/example/shop/catalog/internal/PriceStore.java
@@ -213,9 +213,9 @@ class CatalogPricingService implements CatalogQuotes {
 }
 ```
 
-`CatalogPricingService` chỉ là implementation. `PriceStore` và `UnitPrice` là các kiểu package-private thuộc `catalog.internal`; module `orders` không được dùng chúng.
+`CatalogPricingService` is purely an implementation. `PriceStore` and `UnitPrice` are package-private types in `catalog.internal`; the `orders` module cannot use them.
 
-Lớp ứng dụng gốc:
+Root application class:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -232,11 +232,11 @@ public class ShopApplication {
 }
 ```
 
-Code ví dụ chọn `Map` để không lẫn thêm database. Khi production dùng JPA, cần integration test cho SQL, transaction và migration, nhưng **các điều khoản `CAT-01/02/03` vẫn giữ nguyên**.
+The example uses `Map` to avoid mixing in database setup here. When production uses JPA, integration tests are needed for SQL, transactions, and migrations, yet **clauses `CAT-01/02/03` remain unchanged**.
 
-## 4. Provider contract test: chạy implementation thật qua public interface
+## 4. Provider Contract Test: Running the Real Implementation via Public Interface
 
-Test đặt tại package `catalog` nên `@ApplicationModuleTest` bootstrap module provider. Không mock `CatalogQuotes` hoặc `CatalogPricingService`: nếu làm vậy, ta chỉ kiểm thử stub do chính test viết.
+The test sits in the `catalog` package so `@ApplicationModuleTest` bootstraps the provider module. Do not mock `CatalogQuotes` or `CatalogPricingService`: doing so only tests stubs written by the test itself.
 
 ```java
 // src/test/java/com/example/shop/catalog/CatalogProviderContractTest.java
@@ -253,7 +253,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CatalogProviderContractTest {
 
     @Autowired
-    CatalogQuotes catalog;  // Bean production thật.
+    CatalogQuotes catalog;  // Real production bean.
 
     @Test
     void cat01_returnsPublicQuoteContract() {
@@ -287,32 +287,32 @@ class CatalogProviderContractTest {
 }
 ```
 
-**Vì sao đây là contract test?**
+**Why is this a contract test?**
 
-- Test gọi **interface công khai `CatalogQuotes`**, không gọi `PriceStore`.
-- Assertion kiểm tra output và exception mà caller được phép phụ thuộc.
-- Không phụ thuộc implementation đọc `Map`, JPA hay cache.
-- Khi thay internal adapter nhưng giữ ngữ nghĩa, test có thể giữ nguyên.
-- Khi provider đổi đơn vị tiền hoặc trả `null` cho SKU lạ, test phải đỏ.
+- The test calls the **public interface `CatalogQuotes`**, never `PriceStore`.
+- Assertions check outputs and exceptions that callers are allowed to rely on.
+- It does not depend on whether the implementation reads a `Map`, JPA, or a cache.
+- When swapping internal adapters while preserving semantics, the test stays untouched.
+- When the provider changes currency units or returns `null` for unknown SKUs, the test turns red.
 
-**Điều không được suy từ test:** JPA commit, SQL constraint, Kafka delivery hoặc provider ngoài JVM đã hoạt động. `@ApplicationModuleTest` tạo context ở phạm vi module; test này chỉ có bean pricing và in-memory store. Nó kiểm chứng **hành vi provider trong điều kiện fixture được chọn**, không khẳng định mọi dữ liệu sản xuất đều hợp lệ.
+**What must not be inferred from this test:** that JPA commits, SQL constraints, Kafka delivery, or out-of-JVM providers work. `@ApplicationModuleTest` creates a module-scoped context; this test contains only the pricing bean and in-memory store. It verifies **provider behavior under chosen fixtures**, not that all production data is valid.
 
-### Cải tiến quan trọng: test data phải thể hiện hợp đồng
+### Important Improvement: Test Data Must Express the Contract
 
-Một assertion như:
+An assertion like:
 
 ```java
 assertThat(catalog.quote("SKU-1", 2))
     .isNotNull();
 ```
 
-quá yếu: nó vẫn xanh nếu `totalMinor=240` thay vì `240000`. Một test hợp đồng phải khóa **giá trị và nghĩa dữ liệu mà consumer dựa vào**.
+is too weak: it stays green if `totalMinor=240` instead of `240000`. A contract test must lock **the values and data semantics consumers depend on**.
 
-Với sự kiện hoặc DTO công khai, tiếp tục kiểm tra field, type, currency/units và negative paths, không chỉ một object tồn tại.
+For public events or DTOs, verify fields, types, currency/units, and negative paths—not merely that an object exists.
 
-## 5. Implementation test: kiểm tra `PriceStore`, cache và cách phối hợp
+## 5. Implementation Test: Checking `PriceStore`, Caching, and Collaboration
 
-Implementation test có thể chạy **không cần Spring context**, vì nó tập trung một class nội bộ và dependency private.
+An implementation test can run **without a Spring context**, since it focuses on an internal class and private dependencies.
 
 ```java
 // src/test/java/com/example/shop/catalog/internal/
@@ -362,16 +362,16 @@ class CatalogPricingServiceInternalTest {
 }
 ```
 
-**Nó có ích ở đâu?**
+**Where is it useful?**
 
-- Kiểm tra nhánh phối hợp cụ thể giữa service và store.
-- Bắt lỗi vô tình truy vấn datastore khi input đã sai.
-- Khi triển khai cache, xác minh chính sách hit/miss nếu performance là requirement.
-- Khi viết adapter JPA, kiểm tra mapping query hoặc update bằng integration test riêng.
+- Verifying specific collaboration branches between service and store.
+- Catching bugs that accidentally query the datastore on invalid input.
+- When implementing caching, verifying hit/miss policies if performance is a requirement.
+- When writing a JPA adapter, verifying query mappings or updates via separate integration tests.
 
-**Nó giòn ở đâu?** `verify(store).find("SKU-1")` giả định service luôn gọi trực tiếp store. Nếu refactor sang cache và trả quote đúng từ cache, test có thể đỏ **không vì contract công khai sai**, mà vì chi tiết nội bộ thay đổi. Khi đó review implementation test và điều chỉnh theo thiết kế mới; không sửa public contract để làm vừa assertion cũ.
+**Where is it brittle?** `verify(store).find("SKU-1")` assumes the service always calls the store directly. Refactoring to a cache that still returns accurate quotes turns this test red **not because the public contract broke**, but because internal details changed. When that happens, review the implementation test and adjust it to the new design—never distort public contracts to satisfy old internal assertions.
 
-### Một anti-pattern cần nhận diện
+### An Anti-Pattern to Recognize
 
 ```java
 @Test
@@ -388,13 +388,13 @@ void shouldQuote() {
 }
 ```
 
-Đây **không phải provider contract test**: test chỉ khẳng định Mockito trả đúng dữ liệu nó vừa được bảo trả. Không có một dòng code provider production nào được thực thi. Mockito là công cụ tốt để **cô lập caller**, không phải bằng chứng thay thế implementation provider.
+This is **not a provider contract test**: the test merely confirms Mockito returns the exact data it was just told to return. Not a single line of production provider code executes. Mockito is great for **isolating callers**, not as evidence substituting for the provider implementation.
 
-**Phân loại không cứng nhắc:** một implementation test cũng có thể kiểm tra outcome, và một provider contract test có thể dùng fake cho *adapter ngoài module* nếu nó vẫn chạy logic provider thật. Điều quyết định là **lời hứa nào được kiểm và lớp nào thực sự được chạy**.
+**Flexible classification:** an implementation test can also check outcomes, and a provider contract test can fake *out-of-module adapters* as long as it still runs real provider logic. What decides is **which promise is tested and which layer actually executes**.
 
-## 6. Consumer contract test: caller dùng API như đã hứa
+## 6. Consumer Contract Test: Caller Uses the API as Promised
 
-Để thấy chiều còn lại, module `orders` gọi public API `CatalogQuotes`:
+To see the other direction, the `orders` module calls the public `CatalogQuotes` API:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderQuoteResult.java
@@ -467,9 +467,9 @@ public class OrderQuoteService {
 }
 ```
 
-Lưu ý `OrderQuoted` là một **domain event về việc đã lập báo giá**, không phải bằng chứng đơn hàng đã thanh toán/commit hoặc message đã gửi ra broker. Service ví dụ không có transaction hay repository.
+Note that `OrderQuoted` is a **domain event indicating a quote was produced**, not proof an order was paid/committed or a message reached a broker. The example service has no transaction or repository.
 
-### Test module `orders` với collaborator giả
+### Testing the `orders` Module with a Mock Collaborator
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersConsumerContractTest.java
@@ -493,10 +493,10 @@ import static org.mockito.Mockito.verify;
 class OrdersConsumerContractTest {
 
     @Autowired
-    OrderQuoteService orders; // Caller thật.
+    OrderQuoteService orders; // Real caller.
 
     @MockitoBean
-    CatalogQuotes catalog; // API module ngoài.
+    CatalogQuotes catalog; // External module API.
 
     @Test
     void consumesKnownQuoteAndPublishesMatchingEvent(
@@ -546,20 +546,20 @@ class OrdersConsumerContractTest {
 }
 ```
 
-`@MockitoBean` được cung cấp từ Spring Framework 6.2+ trên stack Boot/Modulith tương thích; nếu dự án dùng stack cũ, cần annotation thay thế tương thích như `@MockBean`.
+`@MockitoBean` comes from Spring Framework 6.2+ on compatible Boot/Modulith stacks; on older stacks, use a compatible alternative like `@MockBean`.
 
-### Tại sao test này được gọi là consumer contract test?
+### Why Is This Called a Consumer Contract Test?
 
-- **`OrderQuoteService` thật được chạy**, không mock caller.
-- `CatalogQuotes` ở module khác được mô phỏng theo những kết quả/lỗi mà provider đã hứa.
-- Test kiểm tra caller dùng đúng `currency`/`totalMinor` và không phát `OrderQuoted` nếu nhận lỗi.
-- `PublishedEvents` kiểm tra **event được công bố trong Spring context**, không chứng minh event đã externalized.
+- **Real `OrderQuoteService` executes**; the caller is not mocked.
+- `CatalogQuotes` from the external module is simulated with outcomes/errors promised by the provider.
+- The test verifies the caller uses `currency`/`totalMinor` accurately and suppresses `OrderQuoted` on error.
+- `PublishedEvents` verifies **events published inside the Spring context**, not externalization.
 
-**Giới hạn then chốt:** test vẫn có thể xanh nếu provider production đã đổi `UnknownSkuException` thành `null`—vì Mockito tiếp tục ném exception theo giả định của caller. Bởi vậy phải có **provider contract test** độc lập; nếu rủi ro đủ lớn, thêm integration test chạy cả hai module thật.
+**Key limitation:** this test can stay green even if the production provider switched `UnknownSkuException` to `null`—because Mockito keeps throwing the exception per caller assumptions. Therefore, an independent **provider contract test** is mandatory; when risk warrants it, add an integration test running both real modules.
 
-## 7. Cross-module integration test: kiểm tra hai phía có còn đồng ý không
+## 7. Cross-Module Integration Test: Checking Whether Both Sides Still Agree
 
-Đặt ranh giới module trong `orders/package-info.java`:
+Set module boundaries in `orders/package-info.java`:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -569,7 +569,7 @@ class OrdersConsumerContractTest {
 package com.example.shop.orders;
 ```
 
-Trong `@ApplicationModuleTest` của `orders`, chọn mode nạp các dependency trực tiếp:
+In `orders`'s `@ApplicationModuleTest`, choose the mode loading direct dependencies:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersCatalogIntegrationTest.java
@@ -610,25 +610,25 @@ class OrdersCatalogIntegrationTest {
 }
 ```
 
-Trong ví dụ, `orders` import `CatalogQuotes`, tạo một dependency trực tiếp tới `catalog` theo mô hình module; mode `DIRECT_DEPENDENCIES` nạp provider thật và `StaticPriceStore` thật, không sử dụng `@MockitoBean CatalogQuotes`.
+In this example, `orders` imports `CatalogQuotes`, creating a direct dependency on `catalog` in the module model; `DIRECT_DEPENDENCIES` loads the real provider and real `StaticPriceStore` without `@MockitoBean CatalogQuotes`.
 
-**Ba tầng bằng chứng không thay thế nhau:**
+**Three evidence layers do not replace each other:**
 
-| Bài kiểm | Caller thật | Provider thật | Đích xác minh |
+| Test | Real Caller | Real Provider | Verification Target |
 | --- | --- | --- | --- |
-| Provider contract | Không | Có | `catalog` giữ hành vi API V1 |
-| Consumer contract | Có | Không (mock API) | `orders` dùng đúng lời hứa |
-| Cross-module integration | Có | Có | Wiring và kết quả thực giữa hai module |
+| Provider contract | No | Yes | `catalog` upholds V1 API behavior |
+| Consumer contract | Yes | No (API mocked) | `orders` relies accurately on promises |
+| Cross-module integration | Yes | Yes | Real wiring and outcomes across both modules |
 
-Không cần một giant `@SpringBootTest` chỉ để xác minh báo giá. Nhưng nếu integration thực có DataSource/JPA/HTTP hay messaging, cần test infrastructure tương ứng; `DIRECT_DEPENDENCIES` **không tự tạo** broker hoặc database.
+You do not need a giant `@SpringBootTest` just to verify quoting. However, if real integration uses DataSources/JPA/HTTP or messaging, provide the matching test infrastructure; `DIRECT_DEPENDENCIES` **does not auto-create** brokers or databases.
 
-### Mở rộng negative integration
+### Extending Negative Integration
 
-Khi thay provider implementation, nên bổ sung case gọi `MISSING` với provider thật và assert `OrderQuoted` rỗng. Khi đó nếu provider vô tình trả `null` hoặc thay exception, bài test tích hợp sẽ phát hiện ở boundary thật, không chỉ trong stub.
+When changing provider implementations, add a case calling `MISSING` against the real provider and asserting `OrderQuoted` is empty. Then, if the provider accidentally returns `null` or changes exceptions, the integration test catches it at the real boundary rather than only in stubs.
 
-## 8. Architectural contract khác mọi test hành vi bên trên
+## 8. Architectural Contracts Differ from All Behavioral Tests Above
 
-Provider và consumer có thể trả đúng dữ liệu dù caller vô tình import `catalog.internal` ở một class khác. Để chặn điều đó, chạy kiểm chứng cấu trúc độc lập:
+Provider and consumer can return accurate data even while the caller accidentally imports `catalog.internal` in some other class. To block that, run independent structural verification:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTest.java
@@ -646,116 +646,116 @@ class ModuleArchitectureTest {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra những ràng buộc kiến trúc mà mô hình Spring Modulith hỗ trợ: dependency giữa modules, access tới API/internal và cycle/allowed dependencies theo cấu hình. Đây là **architectural contract test**: nó bảo vệ lời hứa về cấu trúc, không inspect runtime flow.
+`ApplicationModules.verify()` enforces architectural constraints supported by Spring Modulith's model: inter-module dependencies, API/internal access, and configured cycles/allowed dependencies. This is an **architectural contract test**: it protects structural promises without inspecting runtime flow.
 
-Một module `orders` **không được** phụ thuộc vào `catalog.internal.PriceStore`. Trong ví dụ này các type internal được khai báo package-private, nên Java compiler đã chặn một số truy cập. Nếu ai đó đổi visibility thành `public`, điều đó vẫn không tự biến chúng thành API module; architecture verification là lớp phòng vệ tiếp theo.
+The `orders` module **must not** depend on `catalog.internal.PriceStore`. In this example internal types are package-private, so the Java compiler already blocks some access. If someone widens visibility to `public`, that still does not turn them into module APIs; architecture verification is the next line of defense.
 
-**Không gán quá nhiều năng lực cho một gate:**
+**Do not attribute too much power to a single gate:**
 
-- `ApplicationModules.verify()` **không** kiểm tra `quote("SKU-1", 2)` trả 240000.
-- `@ApplicationModuleTest` **không tự** chặn mọi dependency sai chỉ vì context khởi động.
-- `PublishedEvents` **không** xác nhận database commit hoặc Kafka broker ack.
-- Mockito `verify(store).find(...)` **không** chứng minh consumer còn dùng API đúng.
-- Testcontainers JPA **không** thay thế schema/version compatibility của event externalized.
+- `ApplicationModules.verify()` does **not** check that `quote("SKU-1", 2)` returns 240000.
+- `@ApplicationModuleTest` does **not automatically** block bad dependencies merely because the context starts.
+- `PublishedEvents` does **not** confirm database commits or Kafka broker acks.
+- Mockito `verify(store).find(...)` does **not** prove consumers still use the API properly.
+- Testcontainers JPA does **not** replace schema/version compatibility of externalized events.
 
-Cùng một thay đổi có thể đòi **nhiều hợp đồng khác nhau**, mỗi hợp đồng có một loại bằng chứng phù hợp.
+A single change can involve **several different contracts**, each backed by its proper kind of evidence.
 
-## 9. Refactor thử nghiệm: test nào nên giữ, test nào được đổi?
+## 9. Trial Refactor: Which Tests Stay, and Which May Change?
 
-Giả sử nhóm `catalog` chuyển từ `StaticPriceStore` sang `JdbcPriceStore` có cache. Public API `CatalogQuotes` và ngữ nghĩa `PriceQuote` không đổi.
+Suppose the `catalog` team migrates from `StaticPriceStore` to a cached `JdbcPriceStore`. The public `CatalogQuotes` API and `PriceQuote` semantics do not change.
 
-### Kỳ vọng sau refactor
+### Expectations After Refactoring
 
-| Test | Kỳ vọng | Lý do |
+| Test | Expectation | Rationale |
 | --- | --- | --- |
-| `CatalogProviderContractTest` | **Giữ nguyên** assertion, xanh khi giá đúng | Bảo vệ contract công khai |
-| `OrdersConsumerContractTest` | **Giữ nguyên** | Caller vẫn dùng interface cũ |
-| `OrdersCatalogIntegrationTest` | Giữ hành vi, thêm DB fixture nếu cần | Kết quả thực giữa hai module |
-| `CatalogPricingServiceInternalTest` | **Có thể cần đổi** | `verify(store)` gắn với internal orchestration/cache |
-| `ModuleArchitectureTest` | Giữ nguyên | Ranh giới `orders → catalog` vẫn như cũ |
-| JDBC/repository integration mới | Bổ sung | Chỉ tầng này chứng minh SQL/mapping/commit |
+| `CatalogProviderContractTest` | **Unchanged** assertions, passes when prices are right | Protects public contract |
+| `OrdersConsumerContractTest` | **Unchanged** | Caller still uses old interface |
+| `OrdersCatalogIntegrationTest` | Keep behavior, add DB fixtures if needed | Real outcomes across both modules |
+| `CatalogPricingServiceInternalTest` | **May need updating** | `verify(store)` tied to internal orchestration/caching |
+| `ModuleArchitectureTest` | Unchanged | `orders → catalog` boundary remains intact |
+| New JDBC/repository integration | Add | Only this layer proves SQL/mapping/commits |
 
-**Thử phá từng hợp đồng để đánh giá sức mạnh test:**
+**Try breaking each contract to evaluate test strength:**
 
-| Mutation có chủ đích | Test phải đỏ |
+| Intentional Mutation | Test That Must Fail |
 | --- | --- |
-| Đổi `unitPriceMinor` 120000 thành 120 | Provider contract và integration |
-| Đổi unknown SKU từ exception thành `null` | Provider contract; negative integration nếu có |
-| `orders` vẫn trả đúng receipt nhưng phát hai `OrderQuoted` | Consumer `singleElement()` |
-| `orders` import một public class nằm trong `catalog.internal` | Architecture verification |
-| Giữ quote đúng nhưng chuyển từ store sang cache | Contract có thể xanh; internal interaction test có thể cần cập nhật |
-| JDBC query đọc sai cột hoặc bỏ unique constraint | JDBC/DB integration nếu được thêm |
+| Change `unitPriceMinor` 120000 to 120 | Provider contract and integration |
+| Change unknown SKU from exception to `null` | Provider contract; negative integration if present |
+| `orders` returns right receipt yet publishes two `OrderQuoted` events | Consumer `singleElement()` |
+| `orders` imports a public class inside `catalog.internal` | Architecture verification |
+| Keep right quote yet serve from cache instead of store | Contract stays green; internal interaction test may need update |
+| JDBC query reads wrong column or drops unique constraint | JDBC/DB integration if added |
 
-### Khi nào implementation test đáng giữ?
+### When Is an Implementation Test Worth Keeping?
 
-Giữ nó khi có rủi ro **nội bộ thực sự cần được quan sát**: cache invalidation, concurrency, transaction isolation, batching, số truy vấn đã được định nghĩa như performance budget, hoặc recovery algorithm. Khi đó hãy ghi rõ **đó là invariant của implementation hiện tại**, và test có thể thay đổi khi giải pháp nội bộ thay đổi mà không tạo breaking public API.
+Keep it when there is a **genuine internal risk that needs observation**: cache invalidation, concurrency, transaction isolation, batching, query counts defined as a performance budget, or recovery algorithms. Document clearly that **it guards an invariant of the current implementation**, and update the test when internal solutions evolve without breaking public APIs.
 
-Đừng sửa provider contract test theo một output mới chỉ để cho pipeline xanh nếu consumer vẫn phụ thuộc giá trị cũ. Ngược lại, đừng buộc team giữ một repository call chỉ vì một `verify(...)` mà không còn ý nghĩa sau refactor.
+Never alter a provider contract test to match a wrong new output just to turn a pipeline green while consumers rely on the old value. Conversely, never force a team to preserve an obsolete repository call solely because a `verify(...)` assertion lost meaning after a refactor.
 
-### Đừng nhầm mức độ cô lập với mục tiêu test
+### Do Not Confuse Isolation Level with Test Goal
 
-Một số hiểu nhầm thường gặp:
+Common misconceptions:
 
-- “Unit test luôn là implementation test.” — Sai: unit test gọi API và kiểm tra contract cũng được.
-- “Integration test luôn là contract test.” — Sai: integration test có thể chỉ assert số lần gọi internal bean.
-- “Có `@ApplicationModuleTest` thì đương nhiên là contract test.” — Sai: annotation chỉ quy định cách bootstrap context.
-- “Không mock thì mới là contract test.” — Không hẳn: consumer contract test dùng mock provider để kiểm tra **caller assumptions**; provider contract cần chạy implementation provider thật hoặc một adapter đủ phù hợp.
-- “Contract test luôn chống mọi loại breaking change.” — Sai: Java method/exception, wire JSON, config, DB và side-effect delivery là những contract khác nhau cần test khác nhau.
+- "Unit tests are always implementation tests." — False: a unit test calling an API and verifying contract outcomes is a contract test.
+- "Integration tests are always contract tests." — False: an integration test might merely assert internal bean call counts.
+- "Using `@ApplicationModuleTest` automatically makes it a contract test." — False: the annotation only controls context bootstrapping.
+- "Only mock-free tests are contract tests." — Not necessarily: consumer contract tests mock providers to verify **caller assumptions**; provider contract tests must run real provider logic or suitable adapters.
+- "Contract tests catch every breaking change." — False: Java methods/exceptions, wire JSON, configs, DBs, and side-effect delivery are distinct contracts needing distinct tests.
 
-## 10. Checklist chọn test và quality gate CI
+## 10. Checklist for Choosing Tests and CI Quality Gates
 
-Khi nhận một yêu cầu mới, có thể quyết định theo ba câu hỏi:
+When receiving a new requirement, decide using three questions:
 
-1. **Lời hứa này hướng ra ngoài implementation không?** Nếu có, viết test trên public result/error/event hoặc ranh giới kiến trúc.
-2. **Assertion có phải quan sát cách làm nội bộ không?** Nếu có, xác định nó bảo vệ rủi ro gì và có nên thay khi refactor.
-3. **Có hệ thống khác tham gia không?** Nếu có, chỉ thêm database/broker/HTTP integration khi nó là một phần của hợp đồng thực.
+1. **Does this promise face outward beyond the implementation?** If yes, test public results/errors/events or architectural boundaries.
+2. **Does the assertion observe internal mechanics?** If yes, identify which risk it guards and whether it should change on refactor.
+3. **Are external systems involved?** If yes, add database/broker/HTTP integration only when it is part of the real contract.
 
-### Ma trận CI đề xuất
+### Recommended CI Matrix
 
-| Gate | Test | Loại bằng chứng |
+| Gate | Test | Evidence Type |
 | --- | --- | --- |
-| Compile/Java source API | Compile toàn module phụ thuộc | Signature còn dùng được |
-| Module architecture | `ModuleArchitectureTest` | Public/internal boundary, allowed dependencies |
-| Provider behavior | `CatalogProviderContractTest` | Quote/error contract |
-| Consumer behavior/event | `OrdersConsumerContractTest` | Assumptions và `OrderQuoted` |
-| Small cross-module integration | `OrdersCatalogIntegrationTest` | Hai bên thật tương thích |
-| Internal unit | `CatalogPricingServiceInternalTest` | Cách phối hợp với store, chỉ giữ khi có giá trị |
-| DB integration (nếu thêm JDBC/JPA) | Testcontainers + migration/transaction assertions | SQL, constraint, commit/rollback |
-| External messaging (nếu thêm) | Producer/consumer schema + broker integration | Payload, route, ack, replay/idempotency |
+| Compile/Java source API | Compile all dependent modules | Signatures remain usable |
+| Module architecture | `ModuleArchitectureTest` | Public/internal boundaries, allowed dependencies |
+| Provider behavior | `CatalogProviderContractTest` | Quote/error contracts |
+| Consumer behavior/events | `OrdersConsumerContractTest` | Assumptions and `OrderQuoted` |
+| Small cross-module integration | `OrdersCatalogIntegrationTest` | Real compatibility between both sides |
+| Internal unit | `CatalogPricingServiceInternalTest` | Store collaboration; keep only while valuable |
+| DB integration (if JDBC/JPA added) | Testcontainers + migration/transaction assertions | SQL, constraints, commits/rollbacks |
+| External messaging (if added) | Producer/consumer schemas + broker integration | Payloads, routes, acks, replay/idempotency |
 
-Với Gradle/JUnit 5, một workflow có thể chạy test suite bằng:
+With Gradle/JUnit 5, a workflow can run the test suite via:
 
 ```bash
 ./gradlew test
 ```
 
-Dự án cần cấu hình JUnit Platform, dependencies Spring Boot Test/Spring Modulith Test và version tương thích. Đây là lệnh minh họa cho CI; **không có Gradle/Python nào được chạy trong bước soạn bài**.
+Projects need JUnit Platform, Spring Boot Test/Spring Modulith Test dependencies, and compatible versions configured. This command illustrates CI usage; **no Gradle/Python commands were executed while authoring this lesson**.
 
-### Checklist review nhanh
+### Quick Review Checklist
 
-- [ ] Public API có positive/negative tests kiểm tra giá trị và exception cụ thể.
-- [ ] Provider contract test thực sự chạy implementation provider.
-- [ ] Consumer test kiểm tra caller thật; mock chỉ thay API ngoài module khi cần.
-- [ ] Nếu event là một phần contract, kiểm tra **payload và số lượng**, không chỉ `isNotEmpty()`.
-- [ ] Có selected integration test với provider/caller thật cho rủi ro quan trọng.
-- [ ] `ApplicationModules.verify()` là required CI gate độc lập.
-- [ ] Internal interaction tests có lý do rõ, không biến optimization thành API contract.
-- [ ] Thay storage không buộc đổi public contract assertions nếu behavior không đổi.
-- [ ] Khi có database, kiểm tra SQL/commit bằng DB thật; khi có broker, kiểm tra transport và consumer thật ở mức phù hợp.
-- [ ] Khi một contract được sửa có chủ đích, cập nhật owner/consumer, test và migration plan cùng lúc.
+- [ ] Public APIs have positive/negative tests asserting concrete values and exceptions.
+- [ ] Provider contract tests actually execute the provider implementation.
+- [ ] Consumer tests execute the real caller; mocks replace only external module APIs where needed.
+- [ ] When events belong to the contract, assertions verify **payloads and counts**, not just `isNotEmpty()`.
+- [ ] Selected integration tests run real provider/caller for key risks.
+- [ ] `ApplicationModules.verify()` is a mandatory independent CI gate.
+- [ ] Internal interaction tests have clear rationale and do not turn optimizations into API contracts.
+- [ ] Changing storage does not force rewriting public contract assertions when behavior is unchanged.
+- [ ] When databases exist, SQL/commits are verified with a real DB; when brokers exist, transport and real consumers are tested appropriately.
+- [ ] When a contract changes intentionally, owners/consumers, tests, and migration plans update together.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**A.** Developer thêm cache. `catalog.quote(...)` vẫn trả đúng giá nhưng `verify(store).find("SKU-1")` không còn đúng ở lần hai. Bạn sửa test nào?  
-**Đáp:** implementation test liên quan cách truy cập store/cache, nếu cache behavior được phê duyệt; không nới lỏng `CAT-01`.
+**A.** A developer adds caching. `catalog.quote(...)` still returns accurate prices, yet `verify(store).find("SKU-1")` fails on the second call. Which test do you update?  
+**Answer:** the implementation test covering store/cache access, provided caching behavior is approved; never weaken `CAT-01`.
 
-**B.** Developer đổi `UnknownSkuException` thành `null`. Consumer module test dùng Mockito vẫn xanh. Test nào phải phát hiện?  
-**Đáp:** `CatalogProviderContractTest`; thêm negative cross-module integration nếu đây là rủi ro cần bảo vệ xuyên module.
+**B.** A developer changes `UnknownSkuException` to `null`. The consumer module test using Mockito stays green. Which test must catch it?  
+**Answer:** `CatalogProviderContractTest`; add negative cross-module integration if this risk needs cross-module protection.
 
-**C.** Developer đổi tên `PriceQuote.totalMinor` nhưng service nhận logic vẫn compile sau migration. Có thể coi là tương thích không?  
-**Đáp:** chưa chắc. Đây là thay đổi public API/contract; kiểm tra consumer source/binary compatibility và semantics, cùng event wire nếu DTO đã được serialize ra ngoài.
+**C.** A developer renames `PriceQuote.totalMinor`, and the receiving service still compiles after migration. Can it be treated as compatible?  
+**Answer:** not necessarily. This is a public API/contract change; check consumer source/binary compatibility and semantics, plus wire events if the DTO is serialized externally.
 
-**D.** Developer thêm `@SpringBootTest` rồi chỉ assert context loads. Đã có contract test chưa?  
-**Đáp:** chưa có bằng chứng cụ thể. Phải xác định lời hứa nào và assertion nào sẽ fail khi lời hứa bị phá.
+**D.** A developer adds `@SpringBootTest` and asserts only that the context loads. Is that a contract test?  
+**Answer:** no concrete evidence exists yet. Identify which promise is guarded and which assertion fails when that promise breaks.
 
-**Ghi nhớ:** **contract test bảo vệ *điều module hứa*; implementation test bảo vệ *cách module hiện thực lời hứa*.** Trong Spring Modulith, hãy dùng `ApplicationModules.verify()` cho ranh giới code, `@ApplicationModuleTest` cho hành vi provider/consumer, `PublishedEvents` cho domain publication và selected integration cho hợp tác thật. Khi kiểm thử đúng mục tiêu, refactor nội bộ có thể diễn ra tự do hơn mà CI vẫn bắt được những thay đổi làm hỏng consumer.
+**Remember:** **contract tests protect *what a module promises*; implementation tests protect *how a module fulfills its promise*.** In Spring Modulith, use `ApplicationModules.verify()` for code boundaries, `@ApplicationModuleTest` for provider/consumer behavior, `PublishedEvents` for domain publication, and selected integration for real collaboration. When tests target the right layer, internal refactoring proceeds freely while CI still catches changes that break consumers.

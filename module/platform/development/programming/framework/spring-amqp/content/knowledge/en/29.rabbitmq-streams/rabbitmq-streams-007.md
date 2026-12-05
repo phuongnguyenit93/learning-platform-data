@@ -1,73 +1,73 @@
-# Đọc Spring Message hoặc thông điệp stream nguyên bản
+# Reading Spring Messages or Native Stream Messages
 
-Khi tích hợp **RabbitMQ Streams** vào **Spring AMQP**, cùng một bản ghi trên stream có thể đến ứng dụng dưới hai dạng khác nhau: **Spring AMQP `Message`** đã được chuyển đổi hoặc **`com.rabbitmq.stream.Message` nguyên bản** của RabbitMQ Stream Java Client. Chọn kiểu dữ liệu nhận phù hợp giúp mã xử lý nghiệp vụ gọn hơn, hoặc giữ được quyền truy cập trực tiếp tới các thuộc tính native và **offset** của stream.
+When integrating **RabbitMQ Streams** into **Spring AMQP**, the same record in a stream can arrive in your application in two different forms: a converted **Spring AMQP `Message`** or a **native `com.rabbitmq.stream.Message`** from the RabbitMQ Stream Java Client. Choosing the right message type makes business handling cleaner, or preserves direct access to native properties and the stream **offset**.
 
-Bài học thuộc chương **RabbitMQ Streams** của module **SPRING_AMQP**. Từ kiến thức về `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, ACK/NACK, retry và dead-letter, ta chuyển sang mô hình append-only log, làm rõ điểm giống và khác với queue AMQP 0-9-1. Nội dung tập trung vào **đọc Spring Message hoặc thông điệp stream nguyên bản**, cách khai báo `StreamRabbitListenerContainerFactory`, chuyển đổi payload, xử lý `MessageHandler.Context` và lưu vị trí đã xử lý an toàn.
+This lesson belongs to the **RabbitMQ Streams** chapter of the **SPRING_AMQP** module. Building on `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, ACK/NACK, retries, and dead-lettering, we move to the append-only log model and clarify similarities and differences with AMQP 0-9-1 queues. The focus is on **reading Spring Messages or native stream messages**, declaring `StreamRabbitListenerContainerFactory`, converting payloads, handling `MessageHandler.Context`, and safely saving processed positions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `org.springframework.amqp.core.Message`, `org.springframework.messaging.Message<?>` và `com.rabbitmq.stream.Message`.
-2. Giải thích vì sao `StreamListenerContainer` và `StreamRabbitListenerContainerFactory` khác `SimpleMessageListenerContainer` / `DirectMessageListenerContainer`.
-3. Cấu hình listener nhận **Spring AMQP Message** hoặc payload `String` bằng cơ chế chuyển đổi mặc định.
-4. Cấu hình `setNativeListener(true)` để method nhận **native stream Message** cùng `MessageHandler.Context`.
-5. Đọc body, application properties, offset, stream name và chọn vị trí bắt đầu với `OffsetSpecification`.
-6. Hiểu `context.storeOffset()` là **lưu vị trí đã xử lý**, không phải `basicAck()` xóa message khỏi queue.
-7. Xử lý lỗi, replay, duplicate và retention khi ứng dụng cần lưu dữ liệu bền vững.
-8. Thử nghiệm hai listener với cùng stream và phân biệt các lỗi cấu hình thường gặp.
+1. Distinguish `org.springframework.amqp.core.Message`, `org.springframework.messaging.Message<?>`, and `com.rabbitmq.stream.Message`.
+2. Explain why `StreamListenerContainer` and `StreamRabbitListenerContainerFactory` differ from `SimpleMessageListenerContainer` / `DirectMessageListenerContainer`.
+3. Configure a listener to receive a **Spring AMQP `Message`** or `String` payload using default conversion.
+4. Configure `setNativeListener(true)` so a method receives a **native stream `Message`** alongside `MessageHandler.Context`.
+5. Read bodies, application properties, offsets, and stream names, and choose starting positions with `OffsetSpecification`.
+6. Understand that `context.storeOffset()` **saves the processed position** rather than acting like `basicAck()` deleting a message from a queue.
+7. Handle errors, replay, duplicates, and retention when applications persist durable state.
+8. Experiment with both listener modes on the same stream and diagnose common configuration mistakes.
 
-## 2. Trước hết: stream khác queue công việc truyền thống
+## 2. First: Streams Differ from Traditional Work Queues
 
-RabbitMQ Streams sử dụng một **append-only log** lưu message theo offset. Consumer có thể đọc lại dữ liệu còn trong thời hạn retention bằng cách chọn vị trí bắt đầu. Message thường **không bị xóa chỉ vì một consumer đã đọc hoặc lưu offset**.
+RabbitMQ Streams use an **append-only log** storing messages by offset. Consumers can re-read data still within retention by choosing a starting position. Messages are normally **not deleted just because a consumer read them or stored an offset**.
 
-Ngược lại, luồng xử lý queue truyền thống qua AMQP 0-9-1 thường nhận delivery rồi dùng consumer ACK/NACK để broker biết message đã được xử lý và có thể loại khỏi queue.
+By contrast, traditional queue flows over AMQP 0-9-1 receive deliveries and use consumer ACK/NACK so the broker knows when a message is handled and can remove it from the queue.
 
-| Tiêu chí | Queue công việc (classic/quorum, AMQP 0-9-1) | RabbitMQ Streams qua Stream Java Client |
+| Criterion | Work queue (classic/quorum, AMQP 0-9-1) | RabbitMQ Streams via Stream Java Client |
 | --- | --- | --- |
-| Mô hình chính | Phân phối công việc tới consumer; message được xử lý/ACK theo delivery. | Log tuần tự, có thể có nhiều consumer đọc độc lập. |
-| Vị trí đọc | Broker phân phối message sẵn sàng; delivery tag theo channel. | Consumer chọn **offset**: first, next, last, offset cụ thể hoặc vị trí thời gian theo client. |
-| Sau khi xử lý | ACK liên quan việc broker xử lý delivery trong queue. | **Store offset** ghi vị trí consumer; message vẫn ở stream cho đến khi retention loại bỏ. |
-| Đọc lại lịch sử | Không thể tự replay các delivery đã ACK và bị xóa khỏi queue thường. | Có thể replay từ offset vẫn còn dữ liệu trong log. |
-| Xử lý trùng | Có thể xảy ra khi ACK mất, producer gửi lại. | Có thể xảy ra khi replay/restart, vị trí lưu chậm hoặc producer gửi trùng. |
-| Bảo đảm dữ liệu | Queue durability, message persistence, ACK và replication. | Retention, stream replication, producer confirms và consumer offset tracking. |
-| Bộ nhận Spring tiêu biểu | SMLC/DMLC và `@RabbitListener`. | `StreamListenerContainer`, `StreamRabbitListenerContainerFactory` và `@RabbitListener`. |
+| Primary model | Distributes tasks to consumers; messages are processed/ACKed per delivery. | Sequential log; multiple consumers can read independently. |
+| Read position | Broker dispatches ready messages; per-channel delivery tags. | Consumer picks **offset**: first, next, last, numeric offset, or timestamp per client. |
+| After processing | ACK relates to broker delivery tracking in the queue. | **Store offset** records consumer progress; message stays in the stream until retention removes it. |
+| Re-reading history | Cannot automatically replay deliveries already ACKed and removed from a normal queue. | Can replay from any offset still retained in the log. |
+| Duplicate handling | Can happen when ACKs drop or producers resend. | Can happen on replay/restart, lagging checkpoints, or duplicate producer sends. |
+| Data guarantees | Queue durability, message persistence, ACKs, and replication. | Retention, stream replication, producer confirms, and consumer offset tracking. |
+| Typical Spring consumer | SMLC/DMLC and `@RabbitListener`. | `StreamListenerContainer`, `StreamRabbitListenerContainerFactory`, and `@RabbitListener`. |
 
-**Phân biệt giao thức:** RabbitMQ Stream Java Client sử dụng **RabbitMQ Stream protocol** trên cổng thường là **5552**, không phải cùng một channel AMQP 0-9-1 trên cổng **5672**. Stream sử dụng định dạng message tương thích mô hình AMQP 1.0 bên trong, nhưng cách consume và quản lý offset tuân theo stream protocol.
+**Protocol distinction:** RabbitMQ Stream Java Client uses the **RabbitMQ Stream protocol** typically on port **5552**, not the AMQP 0-9-1 channel on port **5672**. Streams use an AMQP 1.0–compatible message format internally, while consumption and offset management follow the stream protocol.
 
-RabbitMQ cũng cho phép truy cập *stream queue* qua AMQP 0-9-1 trong một số tình huống. Bài này chọn **Spring Rabbit Stream integration**, vì đó là nơi tồn tại hai chế độ Spring Message / native Message của `StreamRabbitListenerContainerFactory`.
+RabbitMQ also allows accessing a *stream queue* over AMQP 0-9-1 in some scenarios. This lesson chooses the **Spring Rabbit Stream integration**, as that is where `StreamRabbitListenerContainerFactory`'s Spring Message vs. native Message modes live.
 
 ```mermaid
 flowchart LR
-    P["RabbitStreamTemplate<br/>hoặc Stream producer"] --> S[("RabbitMQ Stream<br/>append-only log")]
+    P["RabbitStreamTemplate<br/>or Stream producer"] --> S[("RabbitMQ Stream<br/>append-only log")]
     S --> CON["StreamListenerContainer"]
     CON --> SW{"nativeListener?"}
-    SW -- "false (mặc định)" --> CV["StreamMessageConverter"]
-    CV --> SM["Spring AMQP Message<br/>hoặc payload String"]
+    SW -- "false (default)" --> CV["StreamMessageConverter"]
+    CV --> SM["Spring AMQP Message<br/>or String payload"]
     SW -- "true" --> RM["com.rabbitmq.stream.Message<br/>+ Context"]
-    RM --> O["Xử lý & lưu offset"]
-    SM --> B["Xử lý nghiệp vụ"]
+    RM --> O["Process & store offset"]
+    SM --> B["Business processing"]
 ```
 
-Cả hai nhánh đều đọc cùng *kiểu hạ tầng stream*. Công tắc `nativeListener` quyết định **dạng message mà ứng dụng nhận**, không tự biến stream thành queue hay tự bật exactly-once.
+Both branches read the same *stream infrastructure type*. The `nativeListener` toggle controls **which message representation your app receives**—it does not turn a stream into a queue or automatically enable exactly-once semantics.
 
-## 3. Ba lớp cùng có tên `Message`: đừng import nhầm
+## 3. Three Classes Named `Message`: Do Not Import the Wrong One
 
-Chữ "Spring Message" có thể chỉ hai lớp trong hệ Spring. Khi làm việc với RabbitMQ Streams phải xác định **fully qualified name**:
+“Spring Message” can refer to two classes in the Spring ecosystem. When working with RabbitMQ Streams, always verify the **fully qualified name**:
 
-| Kiểu | Package / interface | Nội dung và cách dùng |
+| Type | Package / interface | Contents and usage |
 | --- | --- | --- |
-| **Spring AMQP Message** | `org.springframework.amqp.core.Message` | Có `byte[] body` và `MessageProperties`; do `StreamMessageConverter` chuyển từ native stream message. |
-| **Spring Messaging Message** | `org.springframework.messaging.Message<T>` | Có payload kiểu `T` và map headers; thường xuất hiện trong phương thức annotation sau tầng adapter/conversion. |
-| **RabbitMQ native Stream Message** | `com.rabbitmq.stream.Message` | Kiểu message của Stream Java Client; đọc `getBodyAsBinary()`, `getProperties()`, `getApplicationProperties()` và các thuộc tính AMQP 1.0-style. |
+| **Spring AMQP Message** | `org.springframework.amqp.core.Message` | Holds `byte[] body` and `MessageProperties`; converted from a native stream message by `StreamMessageConverter`. |
+| **Spring Messaging Message** | `org.springframework.messaging.Message<T>` | Holds a typed `T` payload and headers map; appears in annotated methods after adapter/conversion layers. |
+| **RabbitMQ native Stream Message** | `com.rabbitmq.stream.Message` | Stream Java Client message type; exposes `getBodyAsBinary()`, `getProperties()`, `getApplicationProperties()`, and AMQP 1.0–style properties. |
 
-**Quan trọng:** dùng `import org.springframework.amqp.core.Message;` trong listener Spring, nhưng `import com.rabbitmq.stream.Message;` trong listener native. Nếu để IDE tự import nhầm rồi ép kiểu thủ công, listener có thể thất bại trong chuyển đổi tham số hoặc mất quyền truy cập native context.
+**Important:** use `import org.springframework.amqp.core.Message;` in Spring message listeners, and `import com.rabbitmq.stream.Message;` in native listeners. Letting an IDE auto-import the wrong one and casting manually can break argument conversion or lose access to the native context.
 
-Thông tin offset thuộc **`com.rabbitmq.stream.MessageHandler.Context`**, không nằm trong `getPublishingId()`. Publishing ID được dùng trong cơ chế publisher deduplication của stream; nó **không phải consumer offset** và không phải định danh nghiệp vụ mặc nhiên.
+Offset information lives on **`com.rabbitmq.stream.MessageHandler.Context`**, not in `getPublishingId()`. Publishing ID is used for stream publisher deduplication; it is **not the consumer offset** and not an implicit business identifier.
 
-### Spring AMQP Message giữ metadata thế nào?
+### How Does a Spring AMQP Message Retain Stream Metadata?
 
-Đối với stream integration, Spring có lớp `org.springframework.rabbit.stream.support.StreamMessageProperties` mở rộng `MessageProperties`. Nó giữ các thuộc tính message phù hợp và có thể cung cấp `getContext()` của stream khi message được chuyển đổi từ một delivery.
+For stream integration, Spring provides `org.springframework.rabbit.stream.support.StreamMessageProperties`, extending `MessageProperties`. It preserves relevant message properties and can provide the stream `getContext()` when the message was converted from a delivery.
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -88,32 +88,32 @@ void inspect(Message springMessage) {
 }
 ```
 
-`getContext()` có thể trả `null`, ví dụ khi một `StreamMessageProperties` được tạo ngoài callback consumer. Vì vậy, **kiểm tra null** trước khi đọc offset hoặc lưu offset. Đây là API của **Spring AMQP 2.4+ stream support**, không phải thuộc tính chung của mọi AMQP message bình thường.
+`getContext()` can return `null`—for instance, when a `StreamMessageProperties` is constructed outside a consumer callback. Therefore, **check for null** before reading or storing the offset. This API comes from **Spring AMQP 2.4+ stream support**, not standard AMQP messages in general.
 
-## 4. Chuẩn bị RabbitMQ Streams và dependency
+## 4. Preparing RabbitMQ Streams and Dependencies
 
-Để dùng stream integration cần:
+Using the stream integration requires:
 
-- Broker RabbitMQ có **stream plugin** được bật và cổng stream protocol có thể truy cập; thường **5552**. Cần stream exchange/queue topology hoặc stream được provision.
-- Thư viện **`org.springframework.amqp:spring-rabbit-stream`** cùng phiên bản tương thích với các module Spring AMQP khác (thường do BOM hoặc Spring Boot quản lý).
-- Bean `com.rabbitmq.stream.Environment` để tạo producer/consumer native, hoặc dùng auto-configuration của Spring Boot nếu phiên bản và starter đang dùng hỗ trợ.
-- Có stream thực với quyền truy cập phù hợp; nếu chỉ dùng stream protocol, nên provision qua `StreamAdmin` thay vì mặc định dựa vào `RabbitAdmin` trên connection AMQP 0-9-1.
+- A RabbitMQ broker with the **stream plugin** enabled and stream protocol port reachable, typically **5552**, plus the provisioned stream or topology.
+- The **`org.springframework.amqp:spring-rabbit-stream`** library matching your other Spring AMQP modules (usually managed by a BOM or Spring Boot).
+- A `com.rabbitmq.stream.Environment` bean for creating native producers/consumers, or Spring Boot auto-configuration if supported by your Boot version and starter.
+- An actual stream with matching permissions; in stream-protocol-only apps, provision via `StreamAdmin` rather than assuming `RabbitAdmin` will run over an AMQP 0-9-1 connection.
 
-Ví dụ Gradle **không ép phiên bản khi đã dùng BOM phù hợp**:
+Gradle example **omitting explicit versions when using an appropriate BOM**:
 
 ```gradle
 dependencies {
     implementation "org.springframework.amqp:spring-rabbit-stream"
-    // Có thể cần thêm Spring Boot starter / AMQP modules phù hợp
-    // với version line của ứng dụng.
+    // May also require Spring Boot starter / AMQP modules aligned
+    // with your application's version line.
 }
 ```
 
-**Tương thích phiên bản:** Spring AMQP bắt đầu tích hợp RabbitMQ Stream Java Client từ **2.4**. Tài liệu và ví dụ API trong bài dựa chủ yếu vào **Spring AMQP 3.2.x** và những API stream tương ứng còn có ở nhánh mới. Từ Spring AMQP **3.0**, các phương thức publish bất đồng bộ của `RabbitStreamTemplate` trả `CompletableFuture<Boolean>` thay vì `ListenableFuture` của 2.4.x; không áp dụng nguyên ví dụ future cho nhánh cũ.
+**Version compatibility:** Spring AMQP introduced RabbitMQ Stream Java Client integration in **2.4**. Examples and API references here primarily target **Spring AMQP 3.2.x** and stream APIs retained in newer releases. Starting with Spring AMQP **3.0**, `RabbitStreamTemplate`'s async publish methods return `CompletableFuture<Boolean>` instead of 2.4.x's `ListenableFuture`; do not copy future snippets verbatim onto older versions.
 
-### 4.1 Tạo stream bằng StreamAdmin
+### 4.1 Creating a Stream with StreamAdmin
 
-Nếu ứng dụng chỉ dùng stream protocol, `StreamAdmin` là lựa chọn phù hợp để tạo stream khi khởi động. Ví dụ mã cấu hình:
+If the app uses only the stream protocol, `StreamAdmin` is the natural choice to create the stream on startup. Configuration example:
 
 ```java
 import java.time.Duration;
@@ -137,17 +137,17 @@ public class AuditStreamTopology {
 }
 ```
 
-Điều kiện: đã có `Environment` bean. `StreamAdmin` dùng stream client để provision stream; `RabbitAdmin` dùng kết nối AMQP truyền thống để declare queue/exchange/binding.
+Prerequisite: an `Environment` bean exists. `StreamAdmin` uses the stream client to provision streams; `RabbitAdmin` uses a traditional AMQP connection to declare queues, exchanges, and bindings.
 
-Một cách khác là khai báo `QueueBuilder.durable("audit.events.stream").stream().build()` cùng `RabbitAdmin`, nhưng Spring docs lưu ý **admin declaration qua AMQP connection thường được kích hoạt khi mở connection AMQP**. Nếu ứng dụng chỉ có stream components, không có SMLC/DMLC hoặc kết nối AMQP 0-9-1, queue bean chưa chắc được khai báo đúng thời điểm. `StreamAdmin` tránh phụ thuộc này.
+Alternatively, you can declare `QueueBuilder.durable("audit.events.stream").stream().build()` with `RabbitAdmin`, though Spring docs note **AMQP-connection admin declaration typically triggers when an AMQP connection opens**. If an app contains only stream components with no SMLC/DMLC or AMQP 0-9-1 connection, a `Queue` bean may not declare on time. `StreamAdmin` avoids that dependency.
 
-**Retention:** ví dụ `maxAge(6 giờ)` chỉ là thời hạn dữ liệu thử nghiệm. Khi retention xóa segment cũ, consumer không thể replay phần đã mất. Trong production, chọn retention theo backlog và thời gian ngừng tối đa được chấp nhận, kết hợp giới hạn dung lượng.
+**Retention:** `maxAge(6 hours)` above is purely an experimental limit. Once retention purges older segments, consumers cannot replay deleted records. In production, size retention to cover acceptable backlogs and maximum downtime, combined with storage size caps.
 
-### 4.2 Chú ý cấu hình địa chỉ
+### 4.2 Notes on Address Configuration
 
-`Environment` thường do Spring Boot cấu hình nếu đang dùng tích hợp tương thích. Nếu tự tạo từ Stream Java Client, phải cung cấp đúng host, port, credential và đóng lifecycle đúng cách; tránh tạo `Environment` mới cho mỗi message.
+`Environment` is typically auto-configured by Spring Boot when using a compatible integration. If creating it directly with the Stream Java Client, supply valid host, port, and credentials and manage its lifecycle cleanly; never create a new `Environment` per message.
 
-Ví dụ **minh họa ý tưởng**, chỉ dùng khi muốn tự quản lý bean:
+**Conceptual illustration** (use only when managing the bean manually):
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -168,11 +168,11 @@ class StreamEnvironmentConfig {
 }
 ```
 
-Đừng khai báo bean này nếu Spring Boot đã có `Environment` phù hợp, tránh hai bean cùng type khiến Spring injection mơ hồ. Tài khoản `guest` thường chỉ được RabbitMQ cho phép kết nối local mặc định; trong môi trường thật dùng tài khoản/secret và TLS đúng chính sách. Nếu các node stream advertise địa chỉ nội bộ không truy cập được từ client, cần cấu hình broker/cluster address thích hợp.
+Do not declare this bean if Spring Boot already provides an `Environment`, or two beans of the same type will create ambiguous injection. RabbitMQ restricts `guest` to local connections by default; in real environments use proper accounts/secrets and TLS per policy. If stream nodes advertise internal addresses unreachable from clients, configure appropriate broker/cluster advertised addresses.
 
-## 5. Cấu hình Spring Message listener (chế độ mặc định)
+## 5. Configuring a Spring Message Listener (Default Mode)
 
-Đây là lựa chọn phù hợp nếu nghiệp vụ chỉ cần body và metadata Spring quen thuộc. Mặc định, `StreamRabbitListenerContainerFactory` **không bật native listener**; container chuyển native message sang Spring AMQP `Message` trước khi đưa cho adapter của `@RabbitListener`.
+This is the right fit when business logic only needs familiar Spring message bodies and metadata. By default, `StreamRabbitListenerContainerFactory` **does not enable native listener mode**; the container converts native messages into Spring AMQP `Message` instances before passing them to the `@RabbitListener` adapter.
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -193,7 +193,7 @@ public class SpringStreamListenerConfig {
 }
 ```
 
-**Đọc raw Spring AMQP Message**:
+**Reading a raw Spring AMQP `Message`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -219,14 +219,14 @@ public class SpringAuditListener {
             "Spring AMQP Message: id=%s type=%s body=%s%n",
             messageId, contentType, payload);
 
-        // Gọi service xử lý dữ liệu nghiệp vụ.
+        // Call service to process business data.
     }
 }
 ```
 
-Đây là lớp **`org.springframework.amqp.core.Message`**. Nó cung cấp `getBody()` và `getMessageProperties()` như bạn thường thấy trong Spring AMQP queue integration, nhưng **đường tạo delivery là stream protocol**.
+This parameter is **`org.springframework.amqp.core.Message`**. It exposes `getBody()` and `getMessageProperties()` just as in Spring AMQP queue integrations, even though **deliveries arrive over the stream protocol**.
 
-Có thể chọn dạng payload đơn giản:
+You can also choose a simpler payload signature:
 
 ```java
 @RabbitListener(
@@ -238,11 +238,11 @@ public void handleText(String payload) {
 }
 ```
 
-**Không kích hoạt cùng lúc hai ví dụ `SpringAuditListener` và `handleText` nếu đang muốn đo một consumer duy nhất.** Nếu cả hai cùng hoạt động với thiết lập offset/consumer riêng, chúng có thể đọc các vị trí trong stream khác nhau hoặc cùng replay lịch sử; chúng không hoạt động giống hai competing consumers tự phân chia công việc trên một work queue.
+**Do not enable both `SpringAuditListener` and `handleText` simultaneously when testing a single consumer.** If both run with separate offset/consumer configs, they may read different positions in the stream or both replay history; they do not act like two competing consumers splitting work on a work queue.
 
-### 5.1 Vậy `org.springframework.messaging.Message<T>` thì sao?
+### 5.1 What About `org.springframework.messaging.Message<T>`?
 
-Trong cơ chế annotation-driven của Spring, adapter có thể cung cấp `org.springframework.messaging.Message<T>` để lấy cả payload và headers đã ánh xạ:
+In Spring's annotation-driven model, the adapter can also inject `org.springframework.messaging.Message<T>` for both the converted payload and mapped headers:
 
 ```java
 @RabbitListener(
@@ -258,25 +258,25 @@ public void handleMessaging(
 }
 ```
 
-Đây là **một kiểu khác** với `org.springframework.amqp.core.Message`. Các header cụ thể sau ánh xạ còn phụ thuộc converter và adapter; tên `"amqp_messageId"` chỉ là ví dụ thường gặp, không nên dựa vào nó mà bỏ qua hợp đồng converter trong dự án. Nếu muốn đọc metadata AMQP nguyên bản với ít giả định nhất, dùng `org.springframework.amqp.core.Message` ở đoạn trước.
+This is a **different type** from `org.springframework.amqp.core.Message`. Exact mapped header names depend on converters and adapters; `"amqp_messageId"` is just a common example—never rely on it without checking your project's converter contract. To read raw AMQP metadata with minimal assumptions, use `org.springframework.amqp.core.Message` as shown earlier.
 
-### 5.2 Chuỗi chuyển đổi dữ liệu
+### 5.2 Data Conversion Chain
 
 ```text
 RabbitMQ Stream native Message
-    -> StreamMessageConverter (ví dụ DefaultStreamMessageConverter)
+    -> StreamMessageConverter (e.g., DefaultStreamMessageConverter)
     -> Spring AMQP Message + StreamMessageProperties
     -> @RabbitListener adapter / argument conversion
-    -> String, DTO, Spring AMQP Message hoặc Spring Messaging Message
+    -> String, DTO, Spring AMQP Message, or Spring Messaging Message
 ```
 
-Hai tầng converter không đồng nghĩa: `StreamMessageConverter` ánh xạ **native stream ↔ Spring AMQP Message**; bộ `MessageConverter`/argument converter của Spring có thể tiếp tục diễn giải body thành `String`, JSON DTO hoặc kiểu khác.
+The two converter layers are distinct: `StreamMessageConverter` maps **native stream ↔ Spring AMQP Message**, while Spring's `MessageConverter`/argument converters can further turn the body into a `String`, JSON DTO, or another type.
 
-Với bài này, dùng `byte[]` hoặc UTF-8 `String` giúp tránh vấn đề mặc định JSON converter. Nếu payload là JSON và listener nhận `OrderEvent`, cần thiết lập converter đồng nhất giữa publisher/consumer và xử lý schema/version, không mặc định mọi byte JSON sẽ tự thành DTO.
+In this lesson, using `byte[]` or UTF-8 `String` avoids default JSON converter quirks. If payloads are JSON and the listener expects `OrderEvent`, configure consistent converters across publisher/consumer and handle schema/versioning rather than assuming arbitrary JSON bytes automatically bind to DTOs.
 
-## 6. Cấu hình native listener với `setNativeListener(true)`
+## 6. Configuring a Native Listener with `setNativeListener(true)`
 
-Khi cần đọc message annotations, application properties, body native, **stream offset** hoặc tự điều khiển thời điểm store offset, bật chế độ native:
+When you need message annotations, application properties, native bodies, **stream offsets**, or explicit control over when offsets are stored, enable native mode:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -308,16 +308,16 @@ public class NativeStreamListenerConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `setNativeListener(true)` tạo adapter có khả năng gọi method với **`com.rabbitmq.stream.Message`** và **`MessageHandler.Context`**.
-- `name(...)` là tên consumer dùng cho theo dõi vị trí; phải ổn định nếu muốn ứng dụng tiếp tục từ offset lưu trước đó.
-- `offset(OffsetSpecification.first())` chọn vị trí ban đầu trong tình huống chưa có offset được lưu; không đồng nghĩa mỗi lần restart đều replay từ đầu khi consumer đã có tracking state.
-- `manualTrackingStrategy()` yêu cầu ứng dụng tự quyết định khi gọi `context.storeOffset()`; hữu ích khi phải bảo đảm nghiệp vụ commit trước khi đánh dấu vị trí.
+- `setNativeListener(true)` creates an adapter capable of invoking methods with **`com.rabbitmq.stream.Message`** and **`MessageHandler.Context`**.
+- `name(...)` assigns the consumer name used for offset tracking; keep it stable if the application should resume from previously stored offsets.
+- `offset(OffsetSpecification.first())` sets the initial position when no stored offset exists; it does not mean every restart replays from the beginning once tracking state exists.
+- `manualTrackingStrategy()` requires the app to explicitly call `context.storeOffset()`, useful when guaranteeing business commits succeed before marking progress.
 
-Với nhiều consumer/replica đọc cùng stream, phải xác định riêng chính sách consumer name và phân chia công việc; hai consumer chạy song song nhưng dùng một tên tracking không tự biến chúng thành một **consumer group** an toàn. Khi cần single-active và partition/super stream, phải cấu hình theo cơ chế Stream Java Client và Spring dành cho trường hợp đó.
+With multiple consumers/replicas reading the same stream, define an explicit consumer-naming and work-partitioning policy; running two parallel consumers under one tracking name does not automatically form a safe **consumer group**. When single-active or partitioned/super-stream behavior is needed, configure the dedicated Stream Java Client and Spring mechanisms for it.
 
-### 6.1 Listener đọc message nguyên bản
+### 6.1 Listener Reading Native Messages
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -354,8 +354,8 @@ public class NativeAuditListener {
             properties,
             applicationProperties);
 
-        // Business effect phải hoàn tất bền vững hoặc idempotent
-        // trước khi lưu offset.
+        // Business effect must complete durably or idempotently
+        // before storing the offset.
         auditService.processIdempotently(context.stream(),
                                          context.offset(), text);
 
@@ -364,18 +364,18 @@ public class NativeAuditListener {
 }
 ```
 
-`AuditService` là service nghiệp vụ minh họa. `processIdempotently(...)` cần xác nhận transaction đã commit trước khi trả về. Nếu nó ném exception, code chưa gọi `storeOffset()`; việc retry/replay sau đó phụ thuộc stream client tracking và chiến lược xử lý lỗi của ứng dụng.
+`AuditService` is an illustrative business service. `processIdempotently(...)` should ensure its transaction commits before returning. If it throws an exception, `storeOffset()` is skipped; subsequent retry/replay depends on stream client tracking and your error-handling strategy.
 
-Hai API quan trọng:
+Two crucial APIs:
 
-- `message.getBodyAsBinary()` là dữ liệu payload bytes; `getBody()` có thể trả đối tượng theo codec native, **không bảo đảm là `byte[]`**.
-- `context.offset()` và `context.stream()` định danh **vị trí** của delivery trong stream. Chúng thuộc context, không phải `MessageProperties.getDeliveryTag()` theo AMQP 0-9-1.
+- `message.getBodyAsBinary()` returns the raw payload bytes; `getBody()` may return a codec-dependent object and **is not guaranteed to be `byte[]`**.
+- `context.offset()` and `context.stream()` identify the delivery's **position** in the stream. They live on the context, not on AMQP 0-9-1's `MessageProperties.getDeliveryTag()`.
 
-**Đừng gọi `channel.basicAck(...)`** trong native listener: stream client không cung cấp AMQP 0-9-1 channel/delivery tag cho đường consume này. Lưu offset qua context là cơ chế khác với ACK queue.
+**Never call `channel.basicAck(...)`** inside a native listener: the stream client exposes no AMQP 0-9-1 channel or delivery tag on this path. Storing offsets via context is a distinct mechanism from queue ACKs.
 
-### 6.2 Nếu muốn giữ Spring AMQP Message nhưng vẫn chủ động store offset?
+### 6.2 What If You Want Spring AMQP Message While Still Calling storeOffset()?
 
-Bạn có thể dùng `StreamMessageProperties.getContext()` trong Spring message mode, nếu factory sử dụng cấu hình tracking phù hợp:
+You can access `StreamMessageProperties.getContext()` in Spring message mode, provided the factory uses a matching tracking configuration:
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -392,130 +392,130 @@ void onSpringMessageWithOffset(Message message) {
         throw new IllegalStateException("Missing stream context");
     }
 
-    // Chỉ lưu khi business transaction đã commit.
+    // Store only after the business transaction commits.
     processIdempotently(message.getBody());
     context.storeOffset();
 }
 ```
 
-Trong trường hợp này phải cấu hình **consumer builder** theo manual tracking tương tự nhánh native. Điều đó cho thấy chọn Spring Message không hề ngăn truy cập mọi tính năng stream; **native mode tiện hơn** nếu muốn trực tiếp làm việc với `MessageHandler.Context` và native message.
+In this case, you still configure the **consumer builder** for manual tracking just like in the native branch. Choosing Spring `Message` does not lock you out of stream features, though **native mode is cleaner** when working directly with `MessageHandler.Context` and native messages.
 
-## 7. So sánh Spring Message và native Message khi làm dự án
+## 7. Comparing Spring Message and Native Message in Projects
 
-| Tiêu chí | Spring Message (converted) | Native `com.rabbitmq.stream.Message` |
+| Criterion | Spring Message (converted) | Native `com.rabbitmq.stream.Message` |
 | --- | --- | --- |
-| Factory | `StreamRabbitListenerContainerFactory` với native=false (mặc định). | Factory với `setNativeListener(true)`. |
-| Chữ ký listener | `Message` của Spring, `String` hoặc payload được converter hỗ trợ. | `Message` của Stream Java Client và `MessageHandler.Context`. |
-| Lấy body | `getBody()` trả `byte[]`; hoặc listener nhận payload đã chuyển. | `getBodyAsBinary()`; `getBody()` phụ thuộc codec. |
-| Lấy metadata | `MessageProperties`/`StreamMessageProperties`. | `getProperties()`, `getApplicationProperties()`, `getMessageAnnotations()`. |
-| Đọc offset | Qua `StreamMessageProperties.getContext()` nếu có. | Trực tiếp `context.offset()`. |
-| Lưu offset | Qua context nếu có và tracking được cấu hình. | `context.storeOffset()` rõ ràng trong method. |
-| Tích hợp business DTO | Thuận tiện với Spring message conversion. | Tự deserialize hoặc dùng codec phù hợp; linh hoạt hơn. |
-| Mức phụ thuộc thư viện | Mã nghiệp vụ gắn với Spring AMQP abstraction. | Mã nghiệp vụ/callback phụ thuộc Stream Java Client API. |
-| Phù hợp | Consumer dùng nhiều tầng Spring, ưu tiên payload/headers thống nhất. | Consumer cần kiểm soát offset, native properties hoặc tối ưu pipeline stream. |
+| Factory | `StreamRabbitListenerContainerFactory` with `native=false` (default). | Factory with `setNativeListener(true)`. |
+| Listener signature | Spring `Message`, `String`, or converter-supported payload. | Stream Java Client `Message` and `MessageHandler.Context`. |
+| Reading body | `getBody()` returns `byte[]`; or listener receives converted payload. | `getBodyAsBinary()`; `getBody()` depends on codec. |
+| Reading metadata | `MessageProperties`/`StreamMessageProperties`. | `getProperties()`, `getApplicationProperties()`, `getMessageAnnotations()`. |
+| Reading offset | Via `StreamMessageProperties.getContext()` if present. | Directly via `context.offset()`. |
+| Storing offset | Via context if present and tracking configured. | Explicit `context.storeOffset()` in the method. |
+| Business DTO integration | Convenient with Spring message conversion. | Deserialize manually or with chosen codec; more flexible. |
+| Library coupling | Business code stays on Spring AMQP abstractions. | Callback/business code touches Stream Java Client API. |
+| Best fit | Consumers using Spring layers wanting uniform payloads/headers. | Consumers needing offset control, native properties, or tuned stream pipelines. |
 
-### Trường hợp lựa chọn thực tế
+### Practical Selection Guidance
 
-Với dịch vụ ghi audit log chỉ cần lưu một event JSON vào database, **Spring AMQP Message** thường gọn hơn. Nếu cần replay theo offset, lưu vị trí thủ công sau DB commit, đọc annotation và application properties theo codec, hoặc xử lý stream partition, **native Message + Context** cho phép làm việc trực tiếp với Stream Java Client.
+For an audit-log service that simply persists a JSON event to a database, **Spring AMQP `Message`** is usually more concise. When you need offset-driven replay, manual checkpointing after DB commits, codec annotations/application properties, or partition handling, **native `Message` + `Context`** gives direct access to the Stream Java Client.
 
-Không có lựa chọn nào tự đảm bảo exactly-once business effect. Phải xem **idempotency**, **offset tracking**, **retention** và cơ chế publish/DB transaction.
+Neither choice automatically guarantees an exactly-once business effect. You must still design **idempotency**, **offset tracking**, **retention**, and publish/DB transaction coordination.
 
-## 8. Offset tracking: đọc từ đâu, lưu đến đâu?
+## 8. Offset Tracking: Where to Start Reading, Where to Save?
 
-Stream có offset tăng theo log. Khi đăng ký consumer, có thể chọn vị trí:
+A stream's offset grows along the log. When registering a consumer, you choose its starting position:
 
-| Offset specification | Ý nghĩa |
+| Offset specification | Meaning |
 | --- | --- |
-| `OffsetSpecification.first()` | Đọc từ phần đầu **còn tồn tại** của stream. |
-| `OffsetSpecification.next()` | Chờ dữ liệu mới sau thời điểm attach, không đọc lịch sử còn lưu. |
-| `OffsetSpecification.last()` | Bắt đầu từ **chunk cuối cùng** đã ghi, không nhất thiết đúng một message cuối. |
-| `OffsetSpecification.offset(123L)` | Yêu cầu đọc từ offset cụ thể nếu còn trong retention. |
-| Offset dựa theo thời gian | Bắt đầu gần thời điểm xác định, tùy API/client và cách chunk được lưu. |
+| `OffsetSpecification.first()` | Reads from the earliest record **still retained** in the stream. |
+| `OffsetSpecification.next()` | Waits for new data arriving after attach; skips retained history. |
+| `OffsetSpecification.last()` | Starts from the **last written chunk**, not necessarily a single final message. |
+| `OffsetSpecification.offset(123L)` | Requests reading from a specific offset if still within retention. |
+| Timestamp-based offset | Starts near a given timestamp, subject to API/client support and chunk layout. |
 
-**Đừng nhầm `last()` với "chỉ lấy đúng một message mới nhất"**; RabbitMQ Stream tổ chức message thành chunks, nên có thể trả những message ở chunk cuối.
+**Do not confuse `last()` with “read only the single newest message”**; RabbitMQ Streams group messages into chunks, so it can deliver multiple messages from the final chunk.
 
-### 8.1 Consumer name và offset được lưu
+### 8.1 Consumer Name and Stored Offsets
 
-Với cơ chế server-side offset tracking, vị trí đã lưu được gắn với **consumer name** và stream. Tên đó cần **ổn định qua restart** để consumer có thể tiếp tục gần nơi đã dừng. Nếu đổi tên consumer mỗi lần deploy, bạn có thể mất khả năng resume từ tracking state cũ và trở về hành vi start offset ban đầu.
+With server-side offset tracking, saved positions are keyed by **consumer name** and stream. Keep that name **stable across restarts** so the consumer resumes near where it stopped. Changing the consumer name on every deployment loses tracking state and falls back to initial offset behavior.
 
 ```text
 Consumer name = audit-native-consumer-v1
 
-Lần đầu, chưa có stored offset:
-  attach ở first
-  xử lý offset 100, 101, 102
-  lưu offset 102
+First run, no stored offset yet:
+  attach at first
+  process offsets 100, 101, 102
+  store offset 102
 
-Sau khi restart, stored offset = 102:
-  ứng dụng tiếp tục từ khoảng offset 103
-  (theo chính sách tracking/khởi tạo của client)
+After restart, stored offset = 102:
+  application resumes around offset 103
+  (per client tracking/initialization rules)
 ```
 
-Việc tự động resume từ stored offset khi đã đặt `OffsetSpecification.first()` là hành vi được mô tả trong tài liệu offset tracking của RabbitMQ Stream Java Client. Nếu muốn replay lại từ đầu để xây projection mới, nên dùng **consumer name khác hoặc quy trình reset offset có chủ đích**; chỉ đổi tham số first trong cấu hình chưa chắc có tác dụng khi còn stored offset.
+Automatically resuming from the stored offset even when `OffsetSpecification.first()` is configured is documented behavior in the RabbitMQ Stream Java Client offset-tracking guide. To replay from the start for a new projection, use a **different consumer name or an explicit offset reset process**; changing `first()` alone may have no effect while a stored offset exists.
 
-### 8.2 Ghi offset sau business commit
+### 8.2 Saving Offsets After Business Commits
 
-Sai thứ tự:
+Wrong order:
 
 ```text
 storeOffset(102)
-    -> DB transaction lỗi / tiến trình chết
-    -> restart đọc từ 103
-    -> có nguy cơ bỏ qua nghiệp vụ của 102
+    -> DB transaction fails / process dies
+    -> restart reads from 103
+    -> risks skipping business logic for 102
 ```
 
-Thứ tự đúng cho phương án at-least-once + idempotency:
+Correct order for at-least-once + idempotency:
 
 ```text
-Nhận offset 102
-    -> bắt đầu DB transaction
-    -> ghi business effect + marker chống trùng
-    -> COMMIT DB thành công
+Receive offset 102
+    -> begin DB transaction
+    -> write business effect + dedup marker
+    -> DB COMMIT succeeds
     -> context.storeOffset()
-    -> nếu mất kết nối trước/lúc lưu offset:
-         102 có thể replay
-         marker làm business effect trở thành no-op
+    -> if connection drops before/during storeOffset:
+         102 may replay
+         dedup marker makes business effect a no-op
 ```
 
-**Lưu offset và COMMIT DB vẫn không phải một transaction phân tán**. Khi DB đã commit nhưng offset chưa được lưu, bản ghi có thể được đọc lại. Giải pháp là dùng unique key như `(consumerName, streamName, eventId)` hoặc một định danh nghiệp vụ ổn định, cùng DB transaction để đảm bảo cập nhật idempotent.
+**Storing an offset and committing the DB still do not form one distributed transaction.** When the DB commits but the offset is not saved yet, the record can be re-read. Solve this with a unique key such as `(consumerName, streamName, eventId)` or a stable business identifier inside the DB transaction to keep updates idempotent.
 
-Nếu xử lý song song nhiều offset, không được lưu offset 105 chỉ vì phần tử 105 xong trong khi 103 và 104 còn chạy dở. Một lần resume ở 106 có thể bỏ sót 103/104. Khi cần parallelism, phải quản lý **highest contiguous processed offset** theo stream/partition hoặc chọn xử lý tuần tự ở đoạn cam kết offset.
+When processing multiple offsets concurrently, never store offset 105 just because item 105 finished while 103 and 104 are still in flight. Resuming at 106 could skip 103/104. If parallelism is needed, track the **highest contiguous processed offset** per stream/partition or serialize offset commits.
 
-### 8.3 Lưu offset theo mỗi message hay theo lô?
+### 8.3 Store Offsets Per Message or in Batches?
 
-Gọi `storeOffset()` sau mỗi message dễ hiểu nhưng tạo thêm traffic/metadata. Gọi theo lô (ví dụ mỗi 100 hoặc 1.000 message) thường hiệu quả hơn nhưng tăng phạm vi replay khi consumer chết. Lựa chọn cần theo throughput, thời gian khôi phục, idempotency và số message tối đa có thể xử lý lặp.
+Calling `storeOffset()` on every message is easy to reason about but generates more metadata traffic. Storing in batches (e.g., every 100 or 1,000 messages) is usually more efficient, at the cost of a larger replay window if the consumer crashes. Balance throughput, recovery time, idempotency, and acceptable duplicate reprocessing.
 
-| Chiến lược | Ưu điểm | Rủi ro/đánh đổi |
+| Strategy | Pros | Risks / trade-offs |
 | --- | --- | --- |
-| Store sau mỗi message | Ít replay sau restart, dễ hiểu. | Nhiều thao tác lưu offset. |
-| Store mỗi 100 message | Ít thao tác tracking hơn. | Có thể replay tới khoảng 100 message đã xử lý nếu crash. |
-| Auto tracking của client | Ít code thủ công, phù hợp luồng xử lý đơn giản. | Phải hiểu thời điểm library quyết định lưu; không thay thế bảo đảm DB commit. |
-| Tự lưu offset trong DB cùng business transaction | Có thể nguyên tử hóa business effect với vị trí xử lý trong **cùng database**. | Phải tự quản lý vị trí attach/restart, retention và concurrency; complexity cao hơn. |
+| Store after every message | Minimal replay on restart; easy to follow. | Higher offset-tracking overhead. |
+| Store every 100 messages | Fewer tracking writes. | May replay up to ~100 processed messages on crash. |
+| Client auto-tracking | Minimal boilerplate; fits simple flows. | Must understand flush timing; does not replace DB commit safety. |
+| Store offset in DB with business transaction | Atomically ties business effect and position in the **same database**. | Must manage attach/restart offsets, retention, and concurrency manually; higher complexity. |
 
-## 9. Retry, lỗi xử lý và retention
+## 9. Retries, Processing Errors, and Retention
 
-Stream không giống queue thông thường. Khi listener xử lý lỗi, đừng mặc định `basicNack(requeue=false)` sẽ chuyển message sang DLX như với SMLC/DMLC. Trong stream protocol, message nằm trong log theo retention; việc thử lại có thể là retry tại listener, replay từ offset, chuyển event lỗi sang một stream/queue riêng, hoặc ghi failure state trong DB.
+Streams are not standard queues. When a listener fails, never assume `basicNack(requeue=false)` routes to a DLX as in SMLC/DMLC. Under the stream protocol, messages remain in the log per retention; recovery may involve listener-side retries, offset replay, forwarding failed events to a separate stream/queue, or recording failure state in a DB.
 
-Trong Spring AMQP, `StreamListenerContainer` có hỗ trợ advice chain (từ **2.4.5**) và stateless retry interceptor cho native stream message cùng `StreamMessageRecoverer` tùy phiên bản. **Stateful retry theo cách container queue thông thường không được hỗ trợ** trong tài liệu stream integration. Chính sách retry vẫn phải có giới hạn và quan sát được.
+In Spring AMQP, `StreamListenerContainer` supports an advice chain (since **2.4.5**) and stateless retry interceptors for native stream messages with a compatible `StreamMessageRecoverer`, depending on version. **Stateful retry as in standard queue containers is not supported** in stream integration docs. Retry policies must still be bounded and observable.
 
-| Tình huống | Cách xử lý phù hợp |
+| Scenario | Appropriate handling |
 | --- | --- |
-| JSON không hợp lệ | Ghi nhận lỗi và cách ly/quarantine theo hợp đồng; quyết định có lưu offset để không kẹt stream hay không. |
-| DB tạm thời down | Retry có backoff; không lưu offset khi business commit chưa thành công. |
-| Lỗi cố định ở một event | Quy định retry limit, parking/error stream hoặc bảng lỗi, rồi mới quyết định đánh dấu đã xử lý/bỏ qua. |
-| Consumer restart | Có thể replay phần sau vị trí cuối cùng đã lưu; handler phải idempotent. |
-| Bản ghi đã bị retention xóa | Không thể replay lại phần bị xóa chỉ bằng thay `OffsetSpecification.first()`. |
-| Đọc đồng thời một stream | Cần tính toán per-stream offset/partition, ordering và tránh consumer tracking state tranh nhau. |
+| Invalid JSON | Record the error and quarantine per contract; decide whether to store the offset so the stream doesn't stall. |
+| DB temporarily down | Retry with backoff; never store the offset before business commit succeeds. |
+| Permanent error on one event | Enforce retry limits, parking/error stream, or error table before deciding to mark processed/skip. |
+| Consumer restart | May replay after the last stored offset; handlers must be idempotent. |
+| Record purged by retention | Cannot replay deleted records merely by setting `OffsetSpecification.first()`. |
+| Concurrent readers on one stream | Account for per-stream offsets/partitions, ordering, and avoiding tracking-state races. |
 
-**Không dùng `context.storeOffset()` như nút "ACK thành công và xóa message".** Nó lưu vị trí để khôi phục tiêu thụ; dữ liệu vẫn có thể được một consumer khác đọc lại nếu còn trong stream.
+**Never treat `context.storeOffset()` as an “ACK and delete message” button.** It saves consumption progress; another consumer can still read the data while it remains in the stream.
 
-### Định danh chống trùng
+### Deduplication Identifier
 
-Giả sử payload audit chứa `eventId=evt-1001`. Dù RabbitMQ Stream có offset cụ thể, event ID từ publisher vẫn là khóa nghiệp vụ phù hợp khi cùng logical event có thể được publish lại với **offset mới**. Khóa `(stream, offset)` giúp nhận diện cùng log record được replay, nhưng **không phát hiện** publisher gửi cùng event logic vào stream lần hai ở offset khác. Khi cần effectively-once business effect, dùng event ID ổn định và unique constraint/inbox trong database.
+Suppose an audit payload carries `eventId=evt-1001`. Even though RabbitMQ Streams assign specific offsets, the publisher's event ID remains the proper business key when the same logical event might be republished at a **new offset**. A `(stream, offset)` key identifies a replayed log record, **not** a second logical publish of the same event at a different offset. For effectively-once business effects, use a stable event ID with a database unique constraint or inbox table.
 
-## 10. Cách publish để thực hành hai chế độ nhận
+## 10. Publishing to Practice Both Consumption Modes
 
-Dùng `RabbitStreamTemplate` thay cho `RabbitTemplate` khi publish trực tiếp bằng stream protocol. Trong Spring AMQP **3.0+**, API trả `CompletableFuture<Boolean>`:
+Use `RabbitStreamTemplate` instead of `RabbitTemplate` when publishing directly over the stream protocol. In Spring AMQP **3.0+**, the API returns `CompletableFuture<Boolean>`:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -534,7 +534,7 @@ public class AuditStreamPublisherConfig {
 }
 ```
 
-Gửi một payload đơn giản:
+Sending a simple payload:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -555,147 +555,147 @@ public class AuditStreamPublisher {
 }
 ```
 
-Ở tầng gọi, **kiểm tra kết quả bất đồng bộ**: future exception hoặc `Boolean.FALSE` cần được xem xét theo chính sách publisher. Trong hệ thống thật, khi publish confirm không chắc chắn, có thể cần retry; nếu retry có thể tạo message trùng, dùng event ID ổn định và publisher deduplication khi phù hợp.
+On the caller side, **inspect the asynchronous result**: handle future exceptions or `Boolean.FALSE` according to publisher policy. In production, uncertain confirm outcomes may require retries; since retries can create duplicate records, pair them with stable event IDs and publisher deduplication where appropriate.
 
-`RabbitStreamTemplate` còn có các API `send(org.springframework.amqp.core.Message)`, `send(com.rabbitmq.stream.Message)` và `messageBuilder()` cho native producer message. Hai hướng gửi phù hợp hai dạng nhận nhưng **không bắt buộc phải ghép đúng kiểu**: message được lưu dưới stream wire format, consumer quyết định converter/native adapter.
+`RabbitStreamTemplate` also provides `send(org.springframework.amqp.core.Message)`, `send(com.rabbitmq.stream.Message)`, and `messageBuilder()` for native producer messages. Both send paths work with either consumption mode and **do not have to match one-for-one**: messages are stored in stream wire format, and consumers choose converters or native adapters.
 
-**Khác biệt phiên bản:** Spring AMQP 2.4.x dùng `ListenableFuture<Boolean>` trong API publish. Nếu thấy lỗi kiểu dữ liệu khi copy ví dụ trên vào ứng dụng cũ, kiểm tra phiên bản Spring AMQP trước khi sửa logic của stream.
+**Version difference:** Spring AMQP 2.4.x used `ListenableFuture<Boolean>` in its publish API. If copying the snippet above into an older app produces type errors, check your Spring AMQP version before altering stream logic.
 
-## 11. Các giới hạn của `@RabbitListener` trên StreamListenerContainer
+## 11. Limits of `@RabbitListener` on StreamListenerContainer
 
-Khi cấu hình `containerFactory = "springStreamFactory"` hoặc `"nativeStreamFactory"`, bean thực tế tạo là `StreamListenerContainer`. Nó có contract khác với SMLC/DMLC. Tài liệu Spring AMQP nêu rằng **phần lớn thuộc tính `@RabbitListener` khác bị bỏ qua**, và chủ yếu hỗ trợ:
+When configuring `containerFactory = "springStreamFactory"` or `"nativeStreamFactory"`, the created container is a `StreamListenerContainer`. It has a different contract from SMLC/DMLC. Spring AMQP documentation notes that **most other `@RabbitListener` attributes are ignored**, primarily supporting:
 
 - `id`;
-- `queues` — **chỉ một stream name** cho mỗi listener container;
+- `queues` — **only one stream name** per listener container;
 - `autoStartup`;
 - `containerFactory`.
 
-Vì vậy, không nên copy các tham số sau mà kỳ vọng hoạt động giống queue consumer:
+Do not copy attributes like the following expecting queue-consumer behavior:
 
 ```java
-// Cách hiểu sai với stream container:
+// Misconception with a stream container:
 @RabbitListener(
     queues = "audit.events.stream",
     containerFactory = "springStreamFactory",
-    concurrency = "2-8" // KHÔNG điều khiển stream như SMLC.
+    concurrency = "2-8" // Does NOT scale a stream like SMLC.
 )
 void listen(String payload) {}
 ```
 
-Khả năng scale stream cần xem **Stream Java Client**, consumer customizer, super stream/partition, consumer group hoặc Single Active Consumer tùy yêu cầu. Những cấu hình đó khác với `concurrentConsumers`, `maxConcurrentConsumers` hay `consumersPerQueue`.
+To scale streams, look at the **Stream Java Client**, consumer customizers, super streams/partitions, consumer groups, or Single Active Consumer depending on requirements. Those mechanisms differ from `concurrentConsumers`, `maxConcurrentConsumers`, or `consumersPerQueue`.
 
 ### StreamAdmin vs RabbitAdmin
 
-Tương tự, stream-only ứng dụng không nên dựa vào side effect "mở connection AMQP để RabbitAdmin khai báo queue" khi chỉ tạo `Environment`. Nếu stream không tồn tại, lỗi từ native consumer sẽ không được chữa bằng cách bật `autoStartup=true`. Cần provision stream đúng type/retention/permissions.
+Likewise, a stream-only app should not rely on the side effect of “opening an AMQP connection so `RabbitAdmin` declares the queue” when only creating an `Environment`. If the stream does not exist, errors from the native consumer will not be cured by `autoStartup=true`. Provision the stream with the right type, retention, and permissions.
 
-### Không nhầm loại container với loại message
+### Do Not Confuse Container Type with Message Type
 
-- `StreamListenerContainer` + factory mặc định → **Spring AMQP Message / converted payload**.
-- `StreamListenerContainer` + `nativeListener=true` → **native Message + Context**.
-- `SimpleMessageListenerContainer` / `DirectMessageListenerContainer` trên queue thông thường → AMQP 0-9-1 delivery, ACK/NACK và DLX theo cơ chế queue.
+- `StreamListenerContainer` + default factory → **Spring AMQP `Message` / converted payload**.
+- `StreamListenerContainer` + `nativeListener=true` → **native `Message` + `Context`**.
+- `SimpleMessageListenerContainer` / `DirectMessageListenerContainer` on standard queues → AMQP 0-9-1 deliveries, ACK/NACK, and queue DLX.
 
-Tên annotation vẫn là `@RabbitListener`, nhưng cấu trúc container quyết định semantics thực tế.
+The annotation is still `@RabbitListener`, but the container determines actual runtime semantics.
 
-## 12. Quan sát và chẩn đoán
+## 12. Observability and Diagnostics
 
-Để biết đã đọc đúng dạng message và offset, log những trường sau (tránh log toàn bộ payload nếu chứa dữ liệu nhạy cảm):
+To verify you are reading the right message representation and offset, log these fields (avoid logging full payloads if they contain sensitive data):
 
-| Nhóm | Trường gợi ý | Vì sao cần |
+| Group | Suggested fields | Why needed |
 | --- | --- | --- |
-| Source | `streamName`, partition nếu super stream, `offset` | Xác định vị trí có thể replay và đối chiếu lag. |
-| Logical event | `eventId`, schema version, correlation ID | Phát hiện duplicate ngay cả khi publisher dùng offset mới. |
-| Conversion | runtime class, content type, payload bytes | Chẩn đoán import nhầm `Message` hoặc codec không tương thích. |
-| Consumer | consumer name, instance ID, offset tracking strategy | Kiểm tra resume position sau restart. |
-| Processing | start/end time, duration, business commit status | Phân biệt message đã đọc với nghiệp vụ hoàn tất. |
-| Failure | exception, retry count, quarantine outcome | Tránh kẹt vĩnh viễn ở một record lỗi. |
-| Stream retention | age/size policy, earliest available offset | Phát hiện việc consumer chậm vượt ngoài cửa sổ replay. |
+| Source | `streamName`, partition if super stream, `offset` | Identifies replayable position and lag correlation. |
+| Logical event | `eventId`, schema version, correlation ID | Detects duplicates even if publisher uses a new offset. |
+| Conversion | runtime class, content type, payload bytes | Diagnoses wrong `Message` import or codec mismatch. |
+| Consumer | consumer name, instance ID, offset tracking strategy | Verifies resume position across restarts. |
+| Processing | start/end time, duration, business commit status | Separates message read from completed business work. |
+| Failure | exception, retry count, quarantine outcome | Prevents permanent stalling on one bad record. |
+| Stream retention | age/size policy, earliest available offset | Detects slow consumers falling behind the replay window. |
 
-Các lỗi thường gặp:
+Common mistakes:
 
-1. **Nhận `com.rabbitmq.stream.Message` nhưng quên `setNativeListener(true)`:** method không nhận đúng native type như kỳ vọng.
-2. **Bật native rồi import `org.springframework.amqp.core.Message`:** code dùng API sai lớp.
-3. **Dùng `getPublishingId()` để lấy vị trí đọc:** publishing ID không phải consumer offset; dùng `context.offset()`.
-4. **Lưu offset trước DB COMMIT:** khi crash có nguy cơ bỏ qua message chưa xử lý bền vững.
-5. **Không lưu offset bao giờ trong manual mode:** restart có thể replay lượng lớn dữ liệu; phải có chiến lược tracking.
-6. **Coi `storeOffset()` như broker ACK/xóa message:** stream retention hoạt động độc lập.
-7. **Đổi consumer name trên mỗi deployment:** có thể khiến consumer bắt đầu lại từ cấu hình initial offset.
-8. **Dùng một consumer name tùy tiện cho các replica xử lý cùng stream:** dễ tranh tracking state; phải chọn mô hình consumer/partition rõ ràng.
-9. **Không provision stream nhưng chỉ có RabbitAdmin và không mở AMQP connection:** stream chưa tồn tại, listener không thể consume.
-10. **Đặt `@RabbitListener(concurrency="5")` kỳ vọng có năm stream consumer:** nhiều thuộc tính annotation không áp dụng cho stream container.
-11. **Giữ retention ngắn hơn thời gian backlog:** các record cũ có thể bị xóa trước khi consumer đọc.
-12. **Cho rằng retry native tự chuyển message sang DLQ:** stream không dùng cơ chế NACK/DLX truyền thống của queue consumer.
+1. **Expecting `com.rabbitmq.stream.Message` without `setNativeListener(true)`:** the method will not receive the native type as expected.
+2. **Enabling native mode while importing `org.springframework.amqp.core.Message`:** code targets the wrong class API.
+3. **Using `getPublishingId()` as the read position:** publishing ID is not the consumer offset; use `context.offset()`.
+4. **Storing the offset before DB COMMIT:** crashing risks skipping uncommitted messages.
+5. **Never storing offsets in manual mode:** restarts may replay massive backlogs; define a tracking strategy.
+6. **Treating `storeOffset()` as broker ACK/message deletion:** stream retention operates independently.
+7. **Changing the consumer name on every deployment:** causes the consumer to fall back to initial offset behavior.
+8. **Sharing one consumer name arbitrarily across replicas on the same stream:** causes tracking-state races; choose an explicit consumer/partition model.
+9. **Using only `RabbitAdmin` without opening an AMQP connection and without provisioning the stream:** stream never gets created, so listeners fail.
+10. **Setting `@RabbitListener(concurrency="5")` expecting five stream consumers:** most annotation attributes do not apply to stream containers.
+11. **Setting retention shorter than backlog duration:** older records may be purged before consumers read them.
+12. **Assuming native retries automatically move messages to a DLQ:** streams do not use queue-style NACK/DLX routing.
 
-## 13. Bài thực hành
+## 13. Hands-On Lab
 
-Chuẩn bị một RabbitMQ broker có bật stream plugin, cổng stream 5552, quyền tạo/đọc/ghi stream và ứng dụng Spring Boot có `spring-rabbit-stream`. Các ví dụ giả định đã tạo `audit.events.stream` với retention đủ dài.
+Prepare a RabbitMQ broker with the stream plugin enabled, stream port 5552 accessible, permissions to create/read/write streams, and a Spring Boot app with `spring-rabbit-stream`. Examples assume `audit.events.stream` is provisioned with ample retention.
 
-### Thí nghiệm A — đọc dạng Spring Message
+### Experiment A — Reading as Spring Message
 
-1. Đăng ký `springStreamFactory` và `SpringAuditListener`, **chưa kích hoạt native listener**.
-2. Publish chuỗi `audit:event-001` qua `RabbitStreamTemplate.convertAndSend(...)`.
-3. Quan sát kiểu `org.springframework.amqp.core.Message`, body UTF-8, `getContentType()` và các message properties.
-4. Thêm đoạn đọc `StreamMessageProperties.getContext()` để log stream/offset khi có context.
-5. Tắt consumer, bật lại; quan sát có replay hay chỉ đọc message mới tùy offset/tracking strategy.
+1. Register `springStreamFactory` and `SpringAuditListener` **without enabling native listener mode**.
+2. Publish the string `audit:event-001` via `RabbitStreamTemplate.convertAndSend(...)`.
+3. Observe `org.springframework.amqp.core.Message`, its UTF-8 body, `getContentType()`, and message properties.
+4. Add `StreamMessageProperties.getContext()` inspection to log stream/offset when context is present.
+5. Stop and restart the consumer; observe whether it replays or reads only new messages depending on offset/tracking strategy.
 
-**Câu hỏi:** Vì sao log `message.getBody()` cho byte array không giống `message.getBodyAsBinary()` của native dù nội dung payload tương đương?
+**Question:** Why might logging `message.getBody()` show bytes that differ from native `message.getBodyAsBinary()` even when payload content appears equivalent?
 
-### Thí nghiệm B — đọc native Message + Context
+### Experiment B — Reading Native Message + Context
 
-1. Tắt listener của thí nghiệm A; bật `nativeStreamFactory` và `NativeAuditListener`.
+1. Disable Experiment A's listener; enable `nativeStreamFactory` and `NativeAuditListener`.
 2. Publish `audit:event-002`.
-3. Quan sát `message.getBodyAsBinary()`, `message.getApplicationProperties()`, `context.stream()` và `context.offset()`.
-4. Xác nhận mã chỉ gọi `context.storeOffset()` sau khi service hoàn tất.
-5. Dừng/restart consumer, đối chiếu offset đầu tiên sau restart với offset lưu trước đó.
+3. Inspect `message.getBodyAsBinary()`, `message.getApplicationProperties()`, `context.stream()`, and `context.offset()`.
+4. Verify the code calls `context.storeOffset()` only after the service finishes.
+5. Stop/restart the consumer and compare the first offset after restart against the previously stored offset.
 
-**Câu hỏi:** Tại sao lưu offset ở native listener không làm message biến mất khỏi stream?
+**Question:** Why does storing an offset in a native listener not make the message disappear from the stream?
 
-### Thí nghiệm C — đổi vị trí bắt đầu
+### Experiment C — Changing Starting Position
 
-Trong môi trường thử nghiệm, dùng consumer name mới để không bị offset đã lưu trước đó can thiệp. So sánh:
+In a test environment, use a fresh consumer name so prior stored offsets do not interfere. Compare:
 
-- `OffsetSpecification.first()`: đọc từ phần lịch sử còn retention.
-- `OffsetSpecification.next()`: chỉ đọc những message đến sau lúc attach.
-- `OffsetSpecification.last()`: đọc từ chunk cuối; có thể nhận hơn một message lịch sử.
+- `OffsetSpecification.first()`: reads from retained history.
+- `OffsetSpecification.next()`: reads only messages arriving after attach.
+- `OffsetSpecification.last()`: reads from the last chunk; may deliver more than one historical message.
 
-Ghi lại offset đầu/cuối quan sát được, giải thích khác biệt giữa `last` và `next`.
+Record the first/last observed offsets and explain the difference between `last` and `next`.
 
-### Thí nghiệm D — mô phỏng crash giữa DB và offset
+### Experiment D — Simulating a Crash Between DB and Offset
 
-Cho service ghi một bản ghi có unique key `eventId` rồi COMMIT. Cố tình dừng consumer **trước khi gọi `storeOffset()`** trong môi trường test; sau restart, có thể nhận lại message. Xác minh unique constraint khiến nghiệp vụ không ghi hai lần.
+Have the service write a record with unique key `eventId` and COMMIT. Intentionally stop the consumer **before calling `storeOffset()`** in test; on restart, the message may be redelivered. Verify that the unique constraint prevents writing business effects twice.
 
-Làm thử chiều ngược lại trong môi trường cách ly (store offset trước business commit rồi làm DB lỗi) để giải thích nguy cơ **bỏ qua** một event chưa xử lý.
+Test the reverse in an isolated environment (store offset before business commit, then fail the DB) to illustrate the risk of **skipping** an unprocessed event.
 
-### Thí nghiệm E — thay đổi retention
+### Experiment E — Changing Retention
 
-Trong broker test, giảm thời gian retention và tạo backlog vượt hạn cho consumer chậm. Quan sát earliest available offset dịch chuyển; thử replay từ first và đối chiếu record cũ đã bị loại. Giải thích vì sao offset tracking tốt không thể khôi phục dữ liệu đã bị retention xóa.
+In a test broker, shorten retention and build up a backlog exceeding the limit for a slow consumer. Observe the earliest available offset shifting forward; try replaying from `first` and notice missing older records. Explain why even good offset tracking cannot recover data purged by retention.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Ba lớp Java chứa tên `Message` khác nhau ở đâu và dùng khi nào?
-2. `setNativeListener(true)` tác động tới payload nhận hay retention của stream?
-3. API nào lấy offset chính xác trong native listener?
-4. Vì sao `message.getPublishingId()` không thể thay cho `context.offset()`?
-5. Vì sao `storeOffset()` cần thực hiện sau commit, dù vẫn có duplicate?
-6. Lúc nào cần dùng `StreamAdmin` thay vì khai báo `QueueBuilder.stream()` qua `RabbitAdmin`?
-7. Vì sao `@RabbitListener(concurrency="2-8")` không cấu hình scaling cho `StreamListenerContainer`?
-8. Tại sao một consumer mới `last()` vẫn có thể thấy nhiều message trước thời điểm attach?
+1. How do the three Java classes containing `Message` differ, and when is each used?
+2. Does `setNativeListener(true)` affect the received payload representation or stream retention?
+3. Which API retrieves the exact offset in a native listener?
+4. Why cannot `message.getPublishingId()` replace `context.offset()`?
+5. Why must `storeOffset()` run after commit even though duplicates can still happen?
+6. When should you use `StreamAdmin` instead of declaring `QueueBuilder.stream()` via `RabbitAdmin`?
+7. Why doesn't `@RabbitListener(concurrency="2-8")` configure scaling for `StreamListenerContainer`?
+8. Why can a brand-new `last()` consumer still see multiple messages from before attach time?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Đọc stream trong Spring AMQP có **hai dạng**: **Spring AMQP `Message`** và **native `com.rabbitmq.stream.Message`**; annotation có thể giống nhau nhưng adapter khác nhau.
-- **`StreamRabbitListenerContainerFactory.setNativeListener(true)`** chuyển listener sang native mode và cho phép nhận **`MessageHandler.Context`** trực tiếp.
-- **Spring AMQP Message** giữ body và `MessageProperties`; `StreamMessageProperties.getContext()` giúp truy cập offset trong trường hợp phù hợp.
-- **`context.storeOffset()` lưu vị trí tiêu thụ**, không phải `basicAck()` và không xóa message. Hãy lưu sau khi business commit để tránh skip, và thiết kế idempotency để chịu replay.
-- **StreamListenerContainer không có cùng contract concurrency/ACK/DLX** như SMLC/DMLC; những thuộc tính của `@RabbitListener` ngoài nhóm được hỗ trợ có thể bị bỏ qua.
-- **Retention quyết định cửa sổ replay**; offset tracking và consumer restart không phục hồi dữ liệu đã bị loại khỏi stream.
+- Reading streams in Spring AMQP takes **two forms**: **Spring AMQP `Message`** and **native `com.rabbitmq.stream.Message`**; the annotation looks similar, while the adapter differs.
+- **`StreamRabbitListenerContainerFactory.setNativeListener(true)`** switches listeners to native mode and injects **`MessageHandler.Context`** directly.
+- **Spring AMQP `Message`** exposes body and `MessageProperties`; `StreamMessageProperties.getContext()` provides offset access where available.
+- **`context.storeOffset()` saves consumption position**—it is not `basicAck()` and does not delete messages. Store after business commits to avoid skipping, and build idempotency to survive replays.
+- **`StreamListenerContainer` does not share the concurrency/ACK/DLX contract** of SMLC/DMLC; unsupported `@RabbitListener` attributes may be ignored.
+- **Retention bounds the replay window**; offset tracking and consumer restarts cannot restore records already purged from the stream.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/3.2/stream.html): factory, native listener, callback Context, StreamAdmin và API producer.
-- [Spring AMQP — StreamRabbitListenerContainerFactory API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/config/StreamRabbitListenerContainerFactory.html): `setNativeListener` và `setConsumerCustomizer`.
-- [Spring AMQP — StreamMessageProperties API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/support/StreamMessageProperties.html): metadata Spring và `getContext()`.
-- [Spring AMQP — DefaultStreamMessageConverter API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/support/converter/DefaultStreamMessageConverter.html): chuyển giữa Spring AMQP Message và native Stream Message.
-- [RabbitMQ Streams and Super Streams](https://www.rabbitmq.com/docs/streams): append-only log, retention, offset và loại stream.
-- [RabbitMQ Stream Java Client](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment`, consumer builder, offset tracking và native APIs.
-- [RabbitMQ Stream Java Client — Message API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/Message.html): body, properties, application properties và publishing ID.
-- [RabbitMQ — Offset Tracking with Streams](https://www.rabbitmq.com/blog/2021/09/13/rabbitmq-streams-offset-tracking): resume, manual tracking và consumer name.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/3.2/stream.html): factory, native listeners, `Context` callback, `StreamAdmin`, and producer API.
+- [Spring AMQP — StreamRabbitListenerContainerFactory API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/config/StreamRabbitListenerContainerFactory.html): `setNativeListener` and `setConsumerCustomizer`.
+- [Spring AMQP — StreamMessageProperties API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/support/StreamMessageProperties.html): Spring metadata and `getContext()`.
+- [Spring AMQP — DefaultStreamMessageConverter API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/rabbit/stream/support/converter/DefaultStreamMessageConverter.html): conversion between Spring AMQP Message and native Stream Message.
+- [RabbitMQ Streams and Super Streams](https://www.rabbitmq.com/docs/streams): append-only log, retention, offsets, and stream types.
+- [RabbitMQ Stream Java Client](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): `Environment`, consumer builder, offset tracking, and native APIs.
+- [RabbitMQ Stream Java Client — Message API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/Message.html): body, properties, application properties, and publishing ID.
+- [RabbitMQ — Offset Tracking with Streams](https://www.rabbitmq.com/blog/2021/09/13/rabbitmq-streams-offset-tracking): resuming, manual tracking, and consumer names.

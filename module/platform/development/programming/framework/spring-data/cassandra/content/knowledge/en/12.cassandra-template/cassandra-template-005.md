@@ -1,25 +1,25 @@
-# Update và các phép gán, tăng, giảm hoặc sửa collection
+# Update and Assignment, Increment, Decrement, or Collection Modifications
 
-## 1. Vì sao cần hiểu `UPDATE` khi làm việc với `CassandraTemplate`?
+## 1. Why Understanding `UPDATE` Matters When Working with `CassandraTemplate`
 
-Trong **Spring Data Cassandra**, các thao tác ghi không chỉ là lưu nguyên một entity bằng repository. Nhiều use case cần thay đổi **một vài cột**: đổi trạng thái đơn hàng, thêm một nhãn, cập nhật một phần của map, hoặc tăng bộ đếm lượt xem. `CassandraTemplate` cung cấp API truy cập dữ liệu gắn với metadata entity và câu truy vấn CQL; khi thao tác cần cú pháp CQL chuyên biệt, ứng dụng có thể sử dụng `CqlSession` hoặc `CqlTemplate` với câu lệnh được bind tham số.
+In **Spring Data Cassandra**, write operations are not limited to saving an entire entity via a repository. Many use cases need to modify **only a few columns**: changing an order's status, adding a tag, updating one entry in a map, or incrementing a view counter. `CassandraTemplate` provides a data access API tied to entity metadata and query builders; when an operation requires specialized CQL syntax, the application can use `CqlSession` or `CqlTemplate` with parameterized statements.
 
-Khác với cơ sở dữ liệu quan hệ, Cassandra có những đặc điểm cần nắm trước khi cập nhật:
+Unlike relational databases, Cassandra has characteristics you must grasp before updating data:
 
-- `UPDATE` thông thường là **upsert**: nếu hàng chưa tồn tại, thao tác có thể tạo hàng với những cột được ghi; nó không tự bảo đảm "chỉ sửa hàng đã tồn tại".
-- **Partition key và clustering columns không được sửa như cột thường.** Muốn chuyển một hàng sang khóa khác, phải ghi hàng với khóa mới và xử lý hàng cũ.
-- Các giá trị thường được giải quyết xung đột theo **timestamp của lần ghi** và quy tắc hòa giải dữ liệu Cassandra, không phải theo một transaction ACID xuyên bảng.
-- Cú pháp và tính chất của **gán**, **counter**, **set**, **map** và **list** không giống nhau. Đặc biệt, tăng/giảm counter không phải phép gán tuyệt đối và không an toàn khi retry vô điều kiện.
-- Consistency level, paging và thiết kế **partition key theo truy vấn** vẫn ảnh hưởng đến hiệu năng. `CassandraTemplate` không làm cho một truy vấn thiếu khóa trở nên hiệu quả.
+- A normal `UPDATE` is an **upsert**: if the row does not exist yet, the operation can create a row with the written columns; it does not automatically guarantee "modify only an existing row."
+- **Partition keys and clustering columns cannot be modified like regular columns.** To move a row to another key, you must write a row under the new key and handle the old row.
+- Conflicting values are typically resolved by **write timestamp** and Cassandra reconciliation rules, not by a cross-table ACID transaction.
+- Syntax and semantics differ across **assignments**, **counters**, **sets**, **maps**, and **lists**. In particular, incrementing/decrementing a counter is not an absolute assignment and is not safe under unconditional retries.
+- Consistency level, paging, and **query-driven partition key** design still govern performance. `CassandraTemplate` does not make a key-less query efficient.
 
-Mục tiêu bài học là biết **chọn thao tác cập nhật đúng theo kiểu cột**, quyết định khi nào dùng `CassandraTemplate` và khi nào dùng CQL trực tiếp, rồi thiết kế retry, điều kiện và kiểm thử phù hợp với một hệ phân tán.
+The goal of this lesson is to know how to **choose the right update operation for each column type**, decide when to use `CassandraTemplate` versus direct CQL, and design retries, conditions, and tests suited for a distributed system.
 
-## 2. Ví dụ dữ liệu và bảng CQL
+## 2. Data Example and CQL Tables
 
-Giả sử API quản lý đơn hàng cần cập nhật trạng thái, số tiền, nhãn và metadata:
+Suppose an order management API needs to update status, amount, tags, and metadata:
 
 ```sql
--- Keyspace này chỉ minh họa cho một Cassandra node khi thực hành.
+-- This keyspace is only for illustrating a single Cassandra node in practice.
 CREATE KEYSPACE IF NOT EXISTS shop_demo
 WITH replication = {
   'class': 'SimpleStrategy',
@@ -38,9 +38,9 @@ CREATE TABLE IF NOT EXISTS shop_demo.orders_by_id (
 );
 ```
 
-Bảng `orders_by_id` phục vụ truy vấn tra cứu bằng `order_id`: một giá trị `order_id` xác định một partition. Các cột `status`, `total_amount`, `note`, `tags`, `attributes`, `audit_messages` là **cột thường**, có thể được cập nhật mà không đổi khóa.
+The `orders_by_id` table serves lookups by `order_id`: one `order_id` identifies one partition. The columns `status`, `total_amount`, `note`, `tags`, `attributes`, and `audit_messages` are **regular columns** that can be updated without changing the key.
 
-Để minh họa counter, cần **một bảng khác**:
+To illustrate counters, we need **a separate table**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_demo.order_counters_by_id (
@@ -50,40 +50,40 @@ CREATE TABLE IF NOT EXISTS shop_demo.order_counters_by_id (
 );
 ```
 
-Counter column **không được trộn tùy ý với cột thường không thuộc primary key** trong cùng một bảng. Do đó, không thêm `view_count counter` trực tiếp vào bảng `orders_by_id` đang có `status text`, `tags set<text>` và `total_amount decimal`.
+Counter columns **cannot be freely mixed with regular non-primary-key columns** in the same table. Therefore, do not add `view_count counter` directly to `orders_by_id`, which already has `status text`, `tags set<text>`, and `total_amount decimal`.
 
-Từ đây, phân biệt hai nhánh cập nhật:
+From here, distinguish the update branches:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu cập nhật"] --> B{"Cột thuộc loại nào?"}
-    B -->|Giá trị thường| C["SET column = value"]
-    B -->|Counter| D["SET counter = counter + hoặc - N"]
-    B -->|Set/Map/List| E["Phép toán collection tương ứng"]
-    C --> F["CassandraTemplate Update DSL hoặc CQL"]
-    D --> G["CQL counter theo đúng bảng counter"]
-    E --> H["CQL collection / API phiên bản hỗ trợ"]
-    F --> I["Kiểm tra key, điều kiện, retry, readback"]
+    A["Update request"] --> B{"Which column type?"}
+    B -->|Regular value| C["SET column = value"]
+    B -->|Counter| D["SET counter = counter + or - N"]
+    B -->|Set/Map/List| E["Corresponding collection operation"]
+    C --> F["CassandraTemplate Update DSL or CQL"]
+    D --> G["Counter CQL on dedicated counter table"]
+    E --> H["Collection CQL / version-supported API"]
+    F --> I["Verify keys, conditions, retries, readback"]
     G --> I
     H --> I
 ```
 
-**Lưu ý:** `SimpleStrategy` và replication factor 1 ở ví dụ chỉ dùng cho local; trong production phải chọn replication phù hợp topology, thường là `NetworkTopologyStrategy` với các datacenter thật.
+**Note:** `SimpleStrategy` and replication factor 1 in this example are only for local practice; in production, select replication matching your topology, typically `NetworkTopologyStrategy` across real datacenters.
 
-## 3. Cập nhật giá trị thường bằng phép gán `SET`
+## 3. Updating Regular Values with `SET` Assignments
 
-### 3.1. CQL cập nhật một hoặc nhiều cột
+### 3.1. CQL to Update One or More Columns
 
 ```sql
 UPDATE shop_demo.orders_by_id
 SET status = 'PAID',
-    note = 'Đã nhận thanh toán'
+    note = 'Payment received'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Câu `WHERE` chứa toàn bộ khóa chính của bảng, ở đây là `order_id`. Với bảng có khóa ghép, một thao tác thay đổi cột của **một hàng cụ thể** phải chỉ rõ các thành phần khóa cần thiết. Không nên dùng một thao tác update theo customer ID nếu bảng thực tế được phân vùng theo order ID.
+The `WHERE` clause contains the table's full primary key—here `order_id`. For tables with composite keys, modifying columns of **one specific row** must specify all required key components. Do not attempt an update by customer ID if the table is partitioned by order ID.
 
-Ví dụ gán tiền:
+Example assigning a monetary amount:
 
 ```sql
 UPDATE shop_demo.orders_by_id
@@ -91,9 +91,9 @@ SET total_amount = 199000.00
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-`total_amount` là `decimal`, vì vậy Java thường dùng `BigDecimal` để tránh sai số biểu diễn số thực. Việc gán một cột **không yêu cầu đọc lại toàn bộ entity** chỉ để lưu một field khác đi.
+`total_amount` is `decimal`, so Java typically uses `BigDecimal` to avoid floating-point representation errors. Assigning a single column **does not require reading the entire entity** just to persist one changed field.
 
-### 3.2. Entity dùng trong ví dụ
+### 3.2. Entity Used in Examples
 
 ```java
 import java.math.BigDecimal;
@@ -133,16 +133,16 @@ public class OrderById {
     @Column("audit_messages")
     private List<String> auditMessages;
 
-    // Thêm constructor, getters/setters hoặc constructor mapping
-    // phù hợp với phiên bản Spring Data Cassandra của dự án.
+    // Add constructor, getters/setters, or constructor mapping
+    // compatible with your project's Spring Data Cassandra version.
 }
 ```
 
-Thao tác cập nhật dưới đây không phụ thuộc `OrderById` có đủ giá trị tất cả cột hay không: chỉ sửa `status` của hàng có khóa đã biết.
+The update below does not depend on `OrderById` having every column populated: it only modifies `status` for the row with the known key.
 
-### 3.3. `CassandraTemplate` với `Query` và `Update`
+### 3.3. `CassandraTemplate` with `Query` and `Update`
 
-Spring Data Cassandra cung cấp `org.springframework.data.cassandra.core.query.Query`, `Criteria` và `Update` để diễn đạt một số cập nhật qua mapping của entity.
+Spring Data Cassandra provides `org.springframework.data.cassandra.core.query.Query`, `Criteria`, and `Update` to express certain updates using entity mapping.
 
 ```java
 import java.util.UUID;
@@ -175,15 +175,15 @@ public class OrderStatusWriter {
 }
 ```
 
-Với mapping `@PrimaryKey("order_id")`, điều kiện trên **tên property Java** `orderId` được hệ thống mapping dịch sang cột CQL tương ứng. Điều kiện chỉ mang định danh nên có đường truy cập hẹp. Tùy phiên bản Spring Data Cassandra, API cụ thể cho phương thức `Update` và kiểu kết quả của `template.update(...)` cần được đối chiếu với tài liệu API của phiên bản đã chọn. Đoạn trên thể hiện **ý tưởng cập nhật một phần bằng mapping**, không thay thế integration test trên Cassandra thật.
+With `@PrimaryKey("order_id")`, the condition on the **Java property name** `orderId` is translated by the mapping layer into the corresponding CQL column. The predicate targets only the identifier and therefore has a narrow access path. Depending on the Spring Data Cassandra version, verify exact `Update` method signatures and the return type of `template.update(...)` against your version's API reference. This snippet demonstrates the **concept of mapped partial updates** and does not replace integration tests against real Cassandra.
 
-Khi chỉ muốn sửa vài cột, một thao tác `Update` có chủ đích thường rõ hơn việc đọc entity không đầy đủ rồi gọi `save(entity)`. Nếu entity bị thiếu các cột khác, thao tác `save` có thể phát sinh nhiều thay đổi hơn người viết mong muốn, tùy chiến lược ghi của mapping.
+When you only want to change a couple of columns, an explicit `Update` operation is usually clearer than loading a partial entity and calling `save(entity)`. If an entity has missing fields, `save` may produce more changes than intended depending on mapping write strategies.
 
-### 3.4. `SET` khác `IF`
+### 3.4. `SET` vs. `IF`
 
-Một lệnh `UPDATE ... SET status = 'PAID'` **không tự kiểm tra** trạng thái trước đó. Nếu hai tiến trình cùng cập nhật trạng thái, thứ tự nhận request tại API không nhất thiết đồng nhất với thứ tự timestamp được Cassandra dùng để quyết định giá trị cuối cùng.
+An `UPDATE ... SET status = 'PAID'` statement **does not check** the prior status. If two processes update the status concurrently, the order in which requests arrive at the API does not necessarily match the timestamp order Cassandra uses to determine the final value.
 
-Khi nghiệp vụ yêu cầu chuyển **chỉ từ `PENDING` sang `PAID`**, có thể cân nhắc **lightweight transaction (LWT)**:
+When business rules require transitioning **only from `PENDING` to `PAID`**, consider a **lightweight transaction (LWT)**:
 
 ```sql
 UPDATE shop_demo.orders_by_id
@@ -192,27 +192,27 @@ WHERE order_id = 11111111-1111-4111-8111-111111111111
 IF status = 'PENDING';
 ```
 
-Kết quả conditional update có thông tin `[applied]` để phân biệt thao tác có được áp dụng hay không. LWT có chi phí nhất quán/độ trễ cao hơn ghi thông thường; không áp dụng vô điều kiện cho mọi cột. Nếu cần chắc chắn hàng đã tồn tại trước đó, phải định nghĩa điều kiện phù hợp thay vì nghĩ mọi `UPDATE` đều tự kiểm tra tồn tại.
+The conditional update result includes `[applied]` indicating whether the operation took effect. LWT carries higher consensus/latency overhead than normal writes; do not apply it unconditionally to every column. If you must verify the row existed beforehand, define an explicit condition instead of assuming every `UPDATE` checks existence automatically.
 
-## 4. Counter: tăng và giảm không phải phép gán
+## 4. Counters: Increment and Decrement Are Not Assignments
 
-### 4.1. Đặc điểm của cột `counter`
+### 4.1. Characteristics of the `counter` Column
 
-Một counter trong Cassandra dùng cho **giá trị đếm được cộng/trừ**, khác cột `int` hoặc `bigint` thông thường. Lệnh CQL không gán một giá trị tuyệt đối cho counter đang sử dụng:
+A counter in Cassandra is designed for **counts incremented or decremented by deltas**, unlike regular `int` or `bigint` columns. CQL statements do not assign an absolute value to an active counter:
 
 ```sql
--- Tăng 1 lượt xem.
+-- Increment view count by 1.
 UPDATE shop_demo.order_counters_by_id
 SET view_count = view_count + 1
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Giảm 2.
+-- Decrement by 2.
 UPDATE shop_demo.order_counters_by_id
 SET view_count = view_count - 2
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Với bảng counter, khi cần giá trị hiện tại:
+With a counter table, when you need the current value:
 
 ```sql
 SELECT view_count, retry_count
@@ -220,45 +220,45 @@ FROM shop_demo.order_counters_by_id
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-So sánh:
+Comparison:
 
-| Thao tác | Cột thường `bigint` | Cột `counter` |
+| Operation | Regular `bigint` Column | `counter` Column |
 | --- | --- | --- |
-| Gán trực tiếp `= 100` | Có thể gán nếu kiểu hợp lệ | **Không dùng** `SET counter = 100` |
-| `counter = counter + 1` | Không phải update số học tổng quát cho cột thường | Hợp lệ với counter |
-| `counter = counter - 1` | Không phải update số học tổng quát cho cột thường | Hợp lệ với counter |
-| `INSERT` giá trị | Có thể INSERT cột thường | Counter cập nhật bằng `UPDATE` riêng |
-| `TTL` trên giá trị | Có thể tùy cột và câu lệnh | **Không áp TTL cho counter** |
-| LWT `IF ...` | Có thể áp dụng trong những trường hợp được hỗ trợ | Không dùng thao tác counter trong conditional update |
+| Direct assignment `= 100` | Allowed if type matches | **Do not use** `SET counter = 100` |
+| `counter = counter + 1` | Not a general arithmetic update for regular columns | Valid for counters |
+| `counter = counter - 1` | Not a general arithmetic update for regular columns | Valid for counters |
+| `INSERT` value | Can `INSERT` regular columns | Counters are updated via dedicated `UPDATE` |
+| `TTL` on values | Supported depending on column/statement | **Cannot apply TTL to counters** |
+| LWT `IF ...` | Applicable where supported | Do not use counter operations in conditional updates |
 
-Lưu ý phân biệt **tăng bộ đếm** với **tính một giá trị nghiệp vụ mới**. Cassandra không hỗ trợ phép `SET total_amount = total_amount + 10` cho một cột `decimal` thường theo cùng cơ chế counter. Khi cần thay đổi tiền theo quy tắc chặt chẽ, hãy chọn thiết kế ghi phù hợp (event, phép gán dựa trên nguồn sự thật, LWT ở phạm vi cho phép, hoặc hệ lưu trữ có giao dịch phù hợp), không tùy tiện đổi sang counter.
+Distinguish **incrementing a counter** from **computing a new business value**. Cassandra does not support `SET total_amount = total_amount + 10` on a regular `decimal` column using counter mechanics. When updating monetary amounts under strict rules, choose an appropriate write design (events, assignments from a source of truth, LWT where applicable, or a transactional datastore)—do not casually switch to counters.
 
-### 4.2. Retry và tính idempotent của counter
+### 4.2. Retries and Non-Idempotency of Counters
 
-Counter increment **không idempotent**. Nếu request tăng 1 đã được server áp dụng nhưng response bị mất, client retry lệnh có thể làm bộ đếm tăng thành 2. Tình huống này rất quan trọng trong hệ thống phân tán:
+Counter increments are **not idempotent**. If an increment-by-1 request is applied by the server but the response is lost, a client retry can increment the counter to 2. This scenario is critical in distributed systems:
 
 ```text
 Client       Cassandra
   |   UPDATE views = views + 1  |
   |---------------------------->|
-  |        Đã cộng 1            |
-  |        response bị mất      X
+  |        Added 1              |
+  |        response lost        X
   |   retry + 1                 |
   |---------------------------->|
-  |        Có thể cộng tiếp 1   |
+  |        May add another 1    |
 ```
 
-Do đó:
+Therefore:
 
-- Không đánh đồng câu `UPDATE` counter với ghi idempotent chỉ vì cùng khóa.
-- Không retry vô hạn hoặc mặc nhiên retry sau timeout mà không đánh giá rủi ro ghi trùng.
-- Với số liệu dùng cho báo cáo/analytics có thể chấp nhận sai số nhỏ, counter có thể phù hợp; với số dư tiền, giới hạn tồn kho hay nghiệp vụ đòi hỏi đúng tuyệt đối, cần xem xét cơ chế khác.
-- Một counter không tự cung cấp giao dịch ACID xuyên nhiều bảng hoặc cơ chế chống double-count của một sự kiện.
-- Không dùng counter làm cách thay thế mọi phép cập nhật cộng/trừ của domain.
+- Do not equate a counter `UPDATE` with an idempotent write merely because it targets the same key.
+- Do not retry infinitely or blindly after a timeout without assessing double-counting risk.
+- For metrics/analytics where small margins of error are acceptable, counters can fit well; for account balances, inventory limits, or strict accounting, evaluate other mechanisms.
+- A counter does not automatically provide multi-table ACID transactions or deduplication of a single event.
+- Do not use counters as a blanket substitute for every domain addition/subtraction.
 
-### 4.3. Dùng `CassandraTemplate` hay driver khi cập nhật counter?
+### 4.3. Using `CassandraTemplate` or the Driver for Counter Updates?
 
-Với cú pháp chuyên biệt như cộng/trừ counter, **CQL tường minh** có thể giúp người đọc dễ kiểm tra hành vi. Có thể đưa phần này vào một adapter được Spring quản lý, dùng `CqlSession` **đã được auto-configure**, thay vì tạo session mới cho từng lần gọi:
+For specialized syntax like counter increments/decrements, **explicit CQL** helps readers verify exact behavior. You can place this inside a Spring-managed adapter using the **auto-configured `CqlSession`** instead of creating a new session per call:
 
 ```java
 import java.util.UUID;
@@ -284,93 +284,93 @@ public class OrderCounterWriter {
 
     public void addViews(UUID orderId, long delta) {
         if (delta <= 0) {
-            throw new IllegalArgumentException("delta phải dương");
+            throw new IllegalArgumentException("delta must be positive");
         }
         session.execute(addView.bind(delta, orderId));
     }
 }
 ```
 
-Đoạn này minh họa **CQL counter và prepared statement**, không nói rằng `CassandraTemplate` không dùng được cho counter. Khi phiên bản Spring Data Cassandra có thao tác `Update.increment(...)` hoặc `decrement(...)` phù hợp, có thể dùng thông qua API mapping và kiểm tra CQL thực sự được tạo trên đúng phiên bản. Quan trọng nhất là không nhầm `counter` với phép cộng trên cột thường và **kiểm soát retry**.
+This snippet demonstrates **counter CQL and prepared statements**, not that `CassandraTemplate` cannot be used for counters. When your Spring Data Cassandra version provides `Update.increment(...)` or `decrement(...)`, you can use it via the mapping API and verify the actual CQL generated in that version. Most importantly, do not confuse `counter` with arithmetic on regular columns, and **control retries**.
 
-## 5. Collection trong Cassandra: Set, Map và List
+## 5. Collections in Cassandra: Set, Map, and List
 
-Các collection CQL thường được ánh xạ sang `Set`, `Map`, `List` của Java. Cassandra có phép toán cập nhật từng phần, nhưng ngữ nghĩa và chi phí khác nhau.
+CQL collections typically map to Java `Set`, `Map`, and `List`. Cassandra supports partial collection updates, though their semantics and costs differ.
 
-| Kiểu CQL | Ví dụ | Phép toán thường dùng | Nguy cơ chính |
+| CQL Type | Example | Common Operations | Primary Risk |
 | --- | --- | --- | --- |
-| `set<text>` | Nhãn đơn hàng | Thêm/bớt phần tử | Tombstone khi xóa, set phình lớn |
-| `map<text,text>` | Thuộc tính đơn hàng | Gán key, thêm map nhỏ, xóa key | Key không giới hạn, thay thế toàn map |
-| `list<text>` | Danh sách thông điệp ngắn | Append/prepend, xóa giá trị | Thứ tự, index update, concurrency và chi phí |
+| `set<text>` | Order tags | Add/remove elements | Tombstones on removal, unbounded set growth |
+| `map<text,text>` | Order attributes | Set key, merge small map, delete key | Unbounded keys, full map replacement |
+| `list<text>` | Short message list | Append/prepend, remove values | Ordering, index updates, concurrency, and cost |
 
-**Collection không nên dùng để lưu lịch sử không giới hạn.** Nếu một đơn có hàng chục nghìn sự kiện/audit messages, nên dùng một bảng riêng như `order_events_by_order` có clustering column theo thời gian. Từng phần tử collection vẫn phải được lưu, cập nhật và đọc qua partition; kích thước lớn làm tăng memory, network và tombstones.
+**Collections should not store unbounded history.** If an order accumulates tens of thousands of events/audit messages, use a separate table such as `order_events_by_order` with a time clustering column. Every collection element must still be stored, updated, and read within the partition; large collections inflate memory, network traffic, and tombstones.
 
-### 5.1. Set: thêm và bớt phần tử
+### 5.1. Set: Adding and Removing Elements
 
 ```sql
--- Thêm một nhãn (phép hợp tập hợp).
+-- Add a tag (set union).
 UPDATE shop_demo.orders_by_id
 SET tags = tags + {'vip'}
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Bỏ một nhãn (phép trừ tập hợp).
+-- Remove a tag (set difference).
 UPDATE shop_demo.orders_by_id
 SET tags = tags - {'obsolete'}
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Thay thế toàn bộ set bằng giá trị được đưa ra.
+-- Replace the entire set with the provided values.
 UPDATE shop_demo.orders_by_id
 SET tags = {'vip', 'paid'}
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-`tags + {'vip'}` có ngữ nghĩa **thêm phần tử** theo tính chất set, không phải nối chuỗi hay thay mọi nhãn. Thêm một phần tử đã tồn tại thường không làm tăng số phần tử của set. Nhưng thao tác vẫn tạo thay đổi ở tầng lưu trữ và không thay thế cơ chế điều kiện nghiệp vụ. Phép **thay toàn bộ set** có thể xóa những thay đổi do request khác vừa thêm nếu không có điều phối.
+`tags + {'vip'}` has **element-addition** semantics per set properties, not string concatenation or full replacement. Adding an element that already exists usually leaves the set size unchanged, though the operation still writes at the storage layer and does not replace business conditional checks. **Replacing the entire set** can wipe out changes just added by a concurrent request if uncoordinated.
 
-### 5.2. Map: gán một key, thêm cặp và xóa key
+### 5.2. Map: Setting a Key, Merging Entries, and Deleting a Key
 
 ```sql
--- Gán một entry, không cần tự viết lại toàn map.
+-- Set a single entry without rewriting the whole map.
 UPDATE shop_demo.orders_by_id
 SET attributes['channel'] = 'mobile'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Thêm/cập nhật một số cặp key-value.
+-- Add/update multiple key-value pairs.
 UPDATE shop_demo.orders_by_id
 SET attributes = attributes + {'source': 'campaign-a'}
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Xóa riêng entry theo key.
+-- Delete an individual entry by key.
 DELETE attributes['source']
 FROM shop_demo.orders_by_id
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Đây là các thao tác trên map **không frozen**. Với `frozen<map<...>>`, Cassandra xem collection như một giá trị nguyên khối: không thể dùng cùng kiểu cập nhật từng phần tử như map không frozen; phải thay toàn bộ giá trị theo quy tắc của kiểu frozen.
+These are operations on a **non-frozen** map. With `frozen<map<...>>`, Cassandra treats the collection as a monolithic value: you cannot perform element-level updates like on a non-frozen map and must replace the entire value per frozen type rules.
 
-Với map rất lớn hoặc key thay đổi liên tục, cân nhắc mô hình **mỗi thuộc tính là một hàng** trong bảng chuyên dụng. Điều này giúp truy vấn và cập nhật có giới hạn tốt hơn thay vì để một collection phình to.
+For very large maps or continuously changing keys, consider modeling **each attribute as a row** in a dedicated table. That yields better bounded queries and updates instead of letting one collection grow endlessly.
 
-### 5.3. List: append, prepend, loại phần tử và truy cập index
+### 5.3. List: Append, Prepend, Remove Elements, and Index Access
 
 ```sql
--- Nối một phần tử vào cuối list.
+-- Append an element to the end of the list.
 UPDATE shop_demo.orders_by_id
-SET audit_messages = audit_messages + ['Đã xác nhận đơn']
+SET audit_messages = audit_messages + ['Order confirmed']
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Thêm vào đầu list.
+-- Prepend to the beginning of the list.
 UPDATE shop_demo.orders_by_id
-SET audit_messages = ['Ưu tiên kiểm tra'] + audit_messages
+SET audit_messages = ['Priority inspection'] + audit_messages
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Loại các phần tử có giá trị khớp.
+-- Remove elements matching a value.
 UPDATE shop_demo.orders_by_id
-SET audit_messages = audit_messages - ['Thông báo cũ']
+SET audit_messages = audit_messages - ['Old notice']
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Một số phiên bản Cassandra cho phép cập nhật hoặc xóa phần tử theo **index**, nhưng đó không phải thao tác “truy cập mảng ngẫu nhiên rẻ và ổn định” như trong bộ nhớ Java. Hệ thống có thể phải đọc trạng thái list để xác định vị trí phần tử, và cạnh tranh ghi có thể làm cách hiểu index thay đổi. **Không dùng list trong một cột để thay cho bảng audit log tăng liên tục**, nhất là khi yêu cầu thứ tự chính xác, paging hoặc xử lý hàng triệu sự kiện.
+Some Cassandra versions support updating or deleting list elements by **index**, but that is not a "cheap, stable random-access array operation" like in Java memory. The engine may need to read list state to resolve element positions, and concurrent writes can shift index interpretations. **Do not use a list column as a substitute for a continuously growing audit log table**, especially when strict ordering, paging, or millions of events are involved.
 
-So sánh lựa chọn cho lịch sử đơn hàng:
+Comparing the alternative for order history:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop_demo.order_events_by_order (
@@ -382,25 +382,25 @@ CREATE TABLE IF NOT EXISTS shop_demo.order_events_by_order (
 ) WITH CLUSTERING ORDER BY (created_at DESC, event_id ASC);
 ```
 
-Khi đó, mỗi sự kiện là **một hàng**, có clustering key theo thời gian. API có thể lấy `LIMIT 20` sự kiện mới nhất và tiếp tục bằng paging state. Tuy nhiên, vẫn phải theo dõi kích thước partition `order_id`, dùng time bucketing nếu một đơn có lịch sử tăng quá lớn.
+Here, each event is **one row**, clustered by time. The API can fetch `LIMIT 20` newest events and continue with paging state. You must still monitor the size of the `order_id` partition and introduce time bucketing if an order's history grows excessively large.
 
-## 6. Cập nhật qua `CassandraTemplate`: nhận biết phạm vi API
+## 6. Updating via `CassandraTemplate`: Recognizing API Scope
 
-Với các cập nhật **gán cột thường**, `Query` + `Update` là cách gần với Spring Data mapping:
+For **regular column assignment** updates, `Query` + `Update` stays close to Spring Data mapping:
 
 ```java
 Query query = Query.query(Criteria.where("orderId").is(orderId));
 
 Update update = Update.empty()
     .set("status", "SHIPPED")
-    .set("note", "Bàn giao vận chuyển");
+    .set("note", "Handed over to carrier");
 
 template.update(query, update, OrderById.class);
 ```
 
-Với các phép collection chuyên biệt, cách khai báo chính xác trong `Update` DSL có thể phụ thuộc phiên bản Spring Data Cassandra. Nên **tra API của phiên bản đang chạy** thay vì đoán rằng DSL của Spring Data MongoDB hoặc Spring Data JPA sẽ được Cassandra chấp nhận nguyên xi. Nếu cần thao tác `tags + ...`, `attributes['key'] = ...` hoặc counter mà DSL hiện tại không hỗ trợ rõ ràng, sử dụng prepared CQL bằng `CqlSession`/`CqlTemplate` trong một persistence adapter.
+For specialized collection operations, the exact `Update` DSL syntax may vary by Spring Data Cassandra version. **Check the API for your running version** rather than assuming Spring Data MongoDB or Spring Data JPA DSL conventions carry over verbatim to Cassandra. If you need `tags + ...`, `attributes['key'] = ...`, or counters not cleanly expressed in your current DSL, use prepared CQL via `CqlSession`/`CqlTemplate` inside a persistence adapter.
 
-Ví dụ cập nhật set qua Java Driver mà không nối trực tiếp input thành chuỗi CQL:
+Example updating a set via the Java Driver without concatenating input into a CQL string:
 
 ```java
 import java.util.Set;
@@ -424,63 +424,63 @@ public final class OrderTagUpdater {
 
     public void add(UUID orderId, String tag) {
         if (tag == null || tag.isBlank()) {
-            throw new IllegalArgumentException("tag không hợp lệ");
+            throw new IllegalArgumentException("invalid tag");
         }
         session.execute(addTag.bind(Set.of(tag), orderId));
     }
 }
 ```
 
-Prepared statement bind giá trị động vào CQL để tránh ghép dữ liệu người dùng vào tên cột, literal hoặc cú pháp. Trong môi trường production, nên có quy tắc **cấp phép thao tác**, kiểm soát kích thước collection và giám sát tỷ lệ lỗi, không chỉ dựa vào việc query chạy thành công.
+Prepared statements bind dynamic values safely into CQL, avoiding concatenating user input into column names, literals, or syntax. In production, enforce **operation authorization**, bound collection sizes, and monitor error rates rather than relying solely on query execution succeeding.
 
-### Update entity toàn phần khác update cột riêng lẻ
+### Full-Entity Update vs. Individual Column Update
 
-| Cách ghi | Ưu điểm | Cần thận trọng |
+| Write Approach | Advantage | Caution Needed |
 | --- | --- | --- |
-| `repository.save(entity)` hoặc `template.update(entity)` theo API phiên bản | Tự nhiên khi entity đã có trạng thái hoàn chỉnh | Có thể ảnh hưởng nhiều cột hơn mong muốn; phải kiểm tra null và mapping |
-| `template.update(Query, Update, EntityClass)` | Chỉ định những cột cần gán theo điều kiện khóa | Đường query vẫn phải hợp lệ với primary key Cassandra |
-| Prepared CQL qua `CqlSession`/`CqlTemplate` | Trực tiếp thể hiện counter, collection, TTL, LWT và tùy chọn CQL | Tự chịu trách nhiệm tên cột, bind type, mapping kết quả và chính sách truy cập |
+| `repository.save(entity)` or `template.update(entity)` per version API | Natural when the entity already holds complete state | May affect more columns than intended; check null handling and mapping |
+| `template.update(Query, Update, EntityClass)` | Specifies exact columns to assign under key conditions | Query path must still be valid for the Cassandra primary key |
+| Prepared CQL via `CqlSession`/`CqlTemplate` | Directly expresses counters, collections, TTL, LWT, and CQL options | You own column names, bound types, result mapping, and access policies |
 
-**Không tạo `CqlSession` mới cho mỗi lần ghi.** Sử dụng bean session do Spring Boot cấu hình hoặc một session được quản lý vòng đời chung. Không nên để controller HTTP tự viết CQL; service/adapter persistence là nơi phù hợp để bảo đảm boundary.
+**Do not create a new `CqlSession` for every write.** Use the Spring Boot-configured session bean or a shared lifecycle-managed session. HTTP controllers should not write CQL directly; a persistence service/adapter is the right place to enforce boundaries.
 
-## 7. TTL, gán `null` và tombstone
+## 7. TTL, Assigning `null`, and Tombstones
 
-### 7.1. TTL có phạm vi theo giá trị được ghi
+### 7.1. TTL Scoped to the Written Values
 
-Với cột thường, Cassandra có thể đặt time-to-live cho những giá trị được cập nhật:
+For regular columns, Cassandra can set a time-to-live on updated values:
 
 ```sql
 UPDATE shop_demo.orders_by_id
 USING TTL 3600
-SET note = 'Ghi chú tạm thời'
+SET note = 'Temporary note'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Trong ví dụ, giá trị `note` hết TTL sau khoảng một giờ theo cơ chế server. Nó không làm cho **tất cả cột** trong hàng đều tự hết hạn. Không sử dụng cùng cú pháp TTL cho counter. Thiết kế retention cần xét tombstone, compaction, thời gian hết hạn và các bảng đọc khác của cùng đối tượng nghiệp vụ.
+In this example, `note` expires after roughly one hour on the server. It does not cause **all columns** in the row to expire. Never apply this TTL syntax to counters. Retention design must account for tombstones, compaction, expiration times, and other read tables for the same business entity.
 
-### 7.2. `SET column = null` không giống bỏ qua cột
+### 7.2. `SET column = null` Is Not the Same as Omitting the Column
 
 ```sql
--- Xóa logic giá trị cột note.
+-- Logically clear the note column value.
 UPDATE shop_demo.orders_by_id
 SET note = null
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Hoặc xóa riêng cột note.
+-- Or delete the note column specifically.
 DELETE note
 FROM shop_demo.orders_by_id
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Thao tác xóa/đặt null có thể tạo **tombstone**. Việc **không đề cập `note` trong một lệnh `UPDATE SET status = ...`** khác với chủ động gán `note = null`. Vì vậy, nếu API PATCH chỉ muốn sửa `status`, nên dùng partial update để tránh vô tình thay đổi các cột khác khi mapping một object thiếu dữ liệu.
+Deleting or setting `null` can generate **tombstones**. **Omitting `note` in an `UPDATE SET status = ...` statement** is different from explicitly setting `note = null`. Therefore, if a PATCH API intends to edit only `status`, use a partial update to avoid unintentionally altering other columns by mapping a sparsely populated object.
 
-Với collection, xóa phần tử hoặc thay toàn collection cũng có tác động đến tombstone và chi phí đọc; một collection tăng/xóa liên tục có thể là tín hiệu cần tạo bảng theo hàng thay vì nhét dữ liệu vào một cột.
+With collections, removing elements or replacing an entire collection also impacts tombstones and read cost; a collection undergoing continuous growth and deletions is often a sign to model rows in a dedicated table instead of stuffing data into one column.
 
-## 8. Điều kiện ghi và tính nhất quán khi cập nhật nhiều bảng
+## 8. Conditional Writes and Consistency Across Multi-Table Updates
 
-### 8.1. Upsert và kiểm tra tồn tại
+### 8.1. Upserts and Existence Checks
 
-Một `UPDATE` thông thường có thể tạo hàng mới nếu primary key chưa tồn tại:
+A normal `UPDATE` can create a new row if the primary key does not yet exist:
 
 ```sql
 UPDATE shop_demo.orders_by_id
@@ -488,62 +488,62 @@ SET status = 'PAID'
 WHERE order_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Đây có thể là hành vi mong muốn của một hệ thống event-driven **idempotent theo khóa**, nhưng không phù hợp nếu nghiệp vụ muốn chắc chắn đơn đã được tạo trước khi cập nhật. Khi đó cần thiết kế điều kiện, nguồn dữ liệu chuẩn hoặc bước xác nhận tồn tại. Đọc trước rồi ghi sau **không tự bảo đảm an toàn trước cạnh tranh**.
+This may be desirable in a **key-idempotent** event-driven system, but inappropriate if business logic requires verifying that the order was already created before updating. In that case, design explicit conditions, a canonical source of truth, or an existence confirmation step. Reading first and writing second **does not guarantee concurrency safety**.
 
-### 8.2. Phi chuẩn hóa buộc service điều phối
+### 8.2. Denormalization Requires Service-Level Coordination
 
-Nếu cùng một đơn tồn tại trong `orders_by_id` và `orders_by_customer_day`, đổi trạng thái từ `PENDING` sang `PAID` đòi hỏi cập nhật **cả hai read model** hoặc một luồng đồng bộ có thể chịu độ trễ:
+If the same order lives in both `orders_by_id` and `orders_by_customer_day`, changing status from `PENDING` to `PAID` requires updating **both read models** or running an asynchronous sync flow tolerant of lag:
 
 ```text
 OrderStatusService
-  -> kiểm tra yêu cầu và idempotency
-  -> cập nhật orders_by_id
-  -> cập nhật orders_by_customer_day
-  -> retry/đối soát khi ghi thiếu
-  -> công bố trạng thái/độ mới phù hợp cho API
+  -> validate request and idempotency
+  -> update orders_by_id
+  -> update orders_by_customer_day
+  -> retry/reconcile on partial write failures
+  -> expose appropriate status/freshness to the API
 ```
 
-`CassandraTemplate.update(...)` trên bảng A **không tự tìm và cập nhật** bảng B. LWT có thể bảo vệ điều kiện cụ thể trên một đường ghi, nhưng không biến các read model thành một giao dịch ACID xuyên bảng. Một Cassandra batch cũng không phải giải pháp tổng quát cho giao dịch nghiệp vụ nhiều bảng, và batch lớn xuyên nhiều partition có thể gây thêm tải.
+Calling `CassandraTemplate.update(...)` on table A **does not automatically find and update** table B. LWT can guard specific conditions on one write path, but does not turn separate read models into a cross-table ACID transaction. Nor is a Cassandra batch a general solution for multi-table business transactions, and large cross-partition batches add coordination overhead.
 
-### 8.3. Consistency level không thay thế điều kiện nghiệp vụ
+### 8.3. Consistency Level Does Not Replace Business Preconditions
 
-Với replication phù hợp, `LOCAL_QUORUM` thường giúp đạt mức nhất quán giữa các replica trong DC local cao hơn `LOCAL_ONE`, nhưng nó **không ngăn một request ghi trạng thái cũ đè trạng thái mới** nếu ứng dụng không kiểm soát thứ tự/điều kiện. Tương tự, nâng mức nhất quán trên bảng A không bảo đảm bảng B đã đồng bộ.
+With proper replication, `LOCAL_QUORUM` typically provides stronger consistency across local DC replicas than `LOCAL_ONE`, yet it **does not prevent a stale write from overwriting a newer state** if the application lacks ordering or conditional checks. Likewise, raising consistency on table A does not guarantee table B is already synchronized.
 
-Với nghiệp vụ quan trọng, hãy xác định:
+For critical workflows, determine:
 
-1. Ai là nguồn sự thật cho trạng thái?
-2. Có cần LWT và điều kiện chuyển trạng thái không?
-3. Nếu timeout sau ghi, retry như thế nào để idempotent?
-4. Nếu chỉ một read model được cập nhật, phát hiện và sửa lệch ra sao?
-5. API chấp nhận thời gian đồng bộ hóa dữ liệu bao lâu?
+1. Which component is the source of truth for state?
+2. Are LWT and state-transition preconditions required?
+3. If a write times out, how are retries kept idempotent?
+4. If only one read model was updated, how is drift detected and repaired?
+5. How much synchronization lag can the API tolerate?
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Mistakes and Fixes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cập nhật một hàng nhưng thiếu phần khóa | Cassandra từ chối hoặc đường truy cập không hợp lệ | Dùng đầy đủ primary key theo schema |
-| Cố `SET` lại partition key | Không đổi được khóa hàng bằng UPDATE | Ghi hàng ở khóa mới và xử lý hàng cũ |
-| Nghĩ `UPDATE` luôn yêu cầu hàng tồn tại | Có thể tạo hàng chưa đầy đủ | Xác định rõ upsert hay conditional update |
-| Dùng `SET amount = amount + 1` với `decimal` thường | Không phải phép cộng counter hợp lệ | Thiết kế lại cách tính hoặc dùng counter đúng use case |
-| Trộn `counter` với cột thường không thuộc khóa | Schema không hợp lệ | Tách bảng counter |
-| Retry phép tăng counter khi timeout | Có thể đếm hai lần | Chính sách retry theo nghiệp vụ, cân nhắc nguồn sự kiện idempotent |
-| Dùng map/list/set phình to như bảng lịch sử | Memory/network/tombstone cao | Mô hình mỗi sự kiện là hàng có clustering key |
-| Thay toàn bộ set khi chỉ muốn thêm tag | Có thể mất tag từ request đồng thời | Dùng phép thêm phần tử nếu phù hợp |
-| Cập nhật list theo index trong luồng nhiều writer | Kết quả không ổn định theo thứ tự | Chuyển thành bảng event theo timestamp/ID |
-| Coi TTL trên một cột là TTL của cả hàng | Dữ liệu khác vẫn tồn tại | Thiết kế retention cho từng cột/bảng |
-| Đưa null khi ý định là không cập nhật | Tombstone, mất giá trị cũ | Partial update chỉ cột được phép sửa |
-| Dùng LWT cho mọi UPDATE | Tăng chi phí và độ trễ không cần thiết | Chỉ dùng khi thực sự cần điều kiện cạnh tranh |
-| Gọi repository/template rồi cho rằng các bảng đã đồng bộ | Read model trả trạng thái không thống nhất | Service điều phối retry, idempotency và đối soát |
-| Tăng timeout thay vì sửa CQL | Che điểm nghẽn, tăng tải cụm | Đo partition, tombstone, request rate và p95/p99 |
+| Updating a row with an incomplete key | Cassandra rejects the query or invalid access path | Supply the full primary key per schema |
+| Trying to `SET` a partition key column | Cannot modify row keys via `UPDATE` | Write a row with the new key and handle the old row |
+| Assuming `UPDATE` always requires an existing row | Can create incomplete/orphan rows | Explicitly choose upsert vs. conditional update |
+| Using `SET amount = amount + 1` on regular `decimal` | Not a valid counter increment | Redesign computation or use counters where appropriate |
+| Mixing `counter` with regular non-key columns | Invalid schema | Separate into a dedicated counter table |
+| Retrying counter increments on timeout | Can double-count | Define business-appropriate retry policy or idempotent event source |
+| Using an ever-growing map/list/set as a history table | High memory, network, and tombstone overhead | Model each event as a row with a clustering key |
+| Replacing an entire set when only adding one tag | Can lose tags from concurrent requests | Use element-addition operations when appropriate |
+| Updating lists by index with multiple writers | Non-deterministic ordering outcomes | Move to a timestamp/ID-clustered event table |
+| Treating a column TTL as a whole-row TTL | Other columns remain alive | Design retention per column and per table |
+| Passing `null` when intending to leave a column untouched | Tombstones and lost prior values | Perform partial updates targeting only intended columns |
+| Using LWT on every `UPDATE` | Unnecessary latency and coordination cost | Reserve LWT for genuine race/conditional invariants |
+| Assuming repository/template keeps multiple tables synced | Read models return inconsistent state | Coordinate retries, idempotency, and reconciliation in the service |
+| Increasing timeouts instead of fixing CQL | Masks bottlenecks and overloads the cluster | Measure partitions, tombstones, request rates, and p95/p99 |
 
-## 10. Kế hoạch kiểm thử một chức năng cập nhật
+## 10. Testing Plan for an Update Feature
 
-### 10.1. Test CQL và schema
+### 10.1. Testing CQL and Schema
 
-Trên một Cassandra instance dùng cho integration test, chuẩn bị bảng, sau đó kiểm tra:
+On a Cassandra instance dedicated to integration tests, prepare the tables, then verify:
 
 ```sql
--- Seed hàng trước khi test thao tác cập nhật.
+-- Seed a row before testing update operations.
 INSERT INTO shop_demo.orders_by_id
   (order_id, customer_id, status, tags, attributes)
 VALUES (
@@ -554,12 +554,12 @@ VALUES (
   {'channel': 'web'}
 );
 
--- Gán cột thường.
+-- Assign a regular column.
 UPDATE shop_demo.orders_by_id
 SET status = 'PAID'
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 
--- Thêm nhãn và sửa một entry map.
+-- Add a tag and update a map entry.
 UPDATE shop_demo.orders_by_id
 SET tags = tags + {'vip'},
     attributes['channel'] = 'mobile'
@@ -570,60 +570,60 @@ FROM shop_demo.orders_by_id
 WHERE order_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-Kỳ vọng: `status` là `PAID`; set chứa `new`, `vip`; map có `channel = mobile`. Kiểm tra tiếp thao tác bỏ nhãn, xóa entry và thay collection toàn bộ trong môi trường thử để hiểu chính xác ngữ nghĩa.
+Expected: `status` is `PAID`; the set contains `new` and `vip`; the map has `channel = mobile`. Also test tag removal, map entry deletion, and full collection replacement in the test environment to observe exact behavior.
 
-### 10.2. Test Spring Data mapping
+### 10.2. Testing Spring Data Mapping
 
-Nếu dùng `CassandraTemplate.update(Query, Update, OrderById.class)`:
+When using `CassandraTemplate.update(Query, Update, OrderById.class)`:
 
-1. Inject cùng `CassandraTemplate` mà ứng dụng production dùng.
-2. Xác nhận query ánh xạ `orderId` sang CQL `order_id`.
-3. Gọi partial update và đọc lại qua repository hoặc `CassandraTemplate`, bảo đảm **chỉ những cột được chỉ định** thay đổi.
-4. Chạy test với khóa không tồn tại để quan sát **upsert** và đối chiếu quy tắc nghiệp vụ.
-5. Test thay đổi trạng thái có điều kiện qua CQL `IF`, kiểm tra `[applied] = false` khi trạng thái đã khác.
+1. Inject the same `CassandraTemplate` setup used by the production application.
+2. Confirm the query maps `orderId` to CQL `order_id`.
+3. Execute the partial update and read back via repository or `CassandraTemplate`, ensuring **only the specified columns** changed.
+4. Run a test with a non-existent key to observe **upsert** behavior and cross-check against business rules.
+5. Test conditional status transitions using CQL `IF`, verifying `[applied] = false` when the status has already changed.
 
-Nếu dùng Java Driver cho collection/counter, integration test **phải chạy qua chính `CqlSession` được cấu hình codec, auth, consistency giống ứng dụng**, thay vì chỉ mock câu CQL.
+If using the Java Driver for collections/counters, integration tests **must run through the actual `CqlSession` configured with the same codecs, auth, and consistency as the application**, rather than mocking CQL calls alone.
 
-### 10.3. Test concurrency và failure mode
+### 10.3. Testing Concurrency and Failure Modes
 
-| Kịch bản | Cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Hai request cùng gán `status` khác nhau | Giá trị cuối, timestamp, điều kiện nghiệp vụ |
-| Một request thêm tag, một request thay toàn set | Có mất cập nhật không? |
-| Gửi lại lệnh cộng counter sau timeout | Có double-count không? |
-| Ghi bảng A thành công, bảng B lỗi | Retry/đối soát có phục hồi không? |
-| Collection lớn và nhiều xóa | Tombstones, kích thước partition, p95/p99 |
-| Một phần replica mất kết nối | Consistency level và timeout đáp ứng yêu cầu không? |
+| Two requests assign different `status` values concurrently | Final value, timestamps, business preconditions |
+| One request adds a tag while another replaces the full set | Are updates lost? |
+| Retrying a counter increment after timeout | Does double-counting occur? |
+| Table A write succeeds while Table B fails | Do retries/reconciliation recover consistency? |
+| Large collections with frequent deletions | Tombstones, partition size, p95/p99 latency |
+| Partial replica disconnect | Do consistency level and timeouts meet requirements? |
 
-Với Cassandra, kết quả unit test thuần mock không thay thế được phép thử hành vi CQL thực tế, nhất là counter, collections, LWT và conflict resolution.
+With Cassandra, pure mock-based unit tests cannot replace verifying real CQL behavior—especially for counters, collections, LWT, and conflict resolution.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 – Gán một phần:** Bảng `customers_by_id` có `customer_id uuid PRIMARY KEY`, `name text`, `phone text`. Viết `CassandraTemplate` query chỉ sửa `phone` theo `customerId`. Vì sao không nên nạp một entity thiếu `name` rồi gọi `save` nếu ý định chỉ sửa điện thoại?
+**Exercise 1 – Partial assignment:** Table `customers_by_id` has `customer_id uuid PRIMARY KEY`, `name text`, `phone text`. Write a `CassandraTemplate` query updating only `phone` by `customerId`. Why should you avoid loading an entity missing `name` and calling `save` when you only mean to update the phone number?
 
-**Bài 2 – Counter:** Xây bảng đếm lượt mở bài viết theo `article_id`, thêm phép tăng 1 và giảm 1. Giải thích vì sao không dùng `INSERT count = 0`, không trộn `counter` với `title text`, và vì sao retry khi timeout có thể làm tăng hai lần.
+**Exercise 2 – Counters:** Build a table counting article opens by `article_id`, adding increment-by-1 and decrement-by-1 operations. Explain why you do not use `INSERT count = 0`, do not mix `counter` with `title text`, and why retrying on timeout can increment twice.
 
-**Bài 3 – Set và map:** Một đơn có `tags set<text>` và `attributes map<text,text>`. Viết CQL thêm `priority` vào tags, gỡ `old`, đặt `attributes['channel']='app'` và xóa `attributes['campaign']`. So sánh với việc thay thế toàn bộ set/map trong một lượt ghi.
+**Exercise 3 – Set and map:** An order has `tags set<text>` and `attributes map<text,text>`. Write CQL to add `priority` to `tags`, remove `old`, set `attributes['channel']='app'`, and delete `attributes['campaign']`. Compare this with replacing the entire set/map in one write.
 
-**Bài 4 – Audit log:** Một hệ thống muốn nối thêm sự kiện vào `list<text>` của một cột cho đến khi có vài triệu phần tử. Phân tích vấn đề về kích thước collection, đọc, concurrency và tombstone; thiết kế bảng sự kiện theo `((order_id), created_at, event_id)` thay thế.
+**Exercise 4 – Audit log:** A system wants to keep appending events to a `list<text>` column until it reaches several million elements. Analyze the problems with collection size, reads, concurrency, and tombstones; design an alternative event table keyed by `((order_id), created_at, event_id)`.
 
-**Bài 5 – Trạng thái có điều kiện:** Chỉ cho phép `PENDING -> PAID` nếu trạng thái hiện tại đang `PENDING`. Viết CQL với `IF`, kiểm tra kết quả `[applied]`, xác định các tình huống retry và cách cập nhật bảng read model thứ hai nếu thao tác thành công.
+**Exercise 5 – Conditional status:** Allow `PENDING -> PAID` only if the current status is `PENDING`. Write CQL with `IF`, check the `[applied]` result, identify retry scenarios, and describe how to update a second read-model table when the operation succeeds.
 
-**Bài 6 – TTL:** Đặt TTL một giờ cho `note` nhưng giữ `status` lâu dài. Giải thích vì sao TTL áp lên giá trị được ghi, lúc xóa/TTL có thể phát sinh tombstone, và điều gì xảy ra nếu client liên tục ghi lại `note` với TTL mới.
+**Exercise 6 – TTL:** Set a one-hour TTL on `note` while keeping `status` long-lived. Explain why TTL applies to the written values, why deletions/TTL can produce tombstones, and what happens if a client repeatedly rewrites `note` with a fresh TTL.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao `UPDATE` Cassandra có thể tạo hàng khi key chưa tồn tại?
-2. `CassandraTemplate.update(Query, Update, EntityClass)` hữu ích hơn `save(entity)` khi nào?
-3. Counter khác cột `bigint` thông thường ở những phép toán, retry và TTL nào?
-4. Khi nào `SET tags = tags + {'x'}` khác `SET tags = {'x'}`?
-5. Dùng `DELETE attributes['k']` khác gì với xóa toàn map?
-6. Vì sao list theo index không phù hợp cho lịch sử lớn, nhiều writer?
-7. Khi nào cần LWT `IF`, và nó có bảo đảm giao dịch nhiều bảng không?
-8. Consistency level có đảm bảo hai bảng phi chuẩn hóa cùng trạng thái không?
-9. Vì sao gán `null` khác với không đưa cột vào câu lệnh UPDATE?
-10. Cần đo những chỉ số nào khi cập nhật collection lớn gây tăng p99 latency?
+1. Why can a Cassandra `UPDATE` create a row when the key does not exist yet?
+2. When is `CassandraTemplate.update(Query, Update, EntityClass)` more helpful than `save(entity)`?
+3. How do counters differ from regular `bigint` columns in operations, retries, and TTL?
+4. When does `SET tags = tags + {'x'}` differ from `SET tags = {'x'}`?
+5. How does `DELETE attributes['k']` differ from clearing the entire map?
+6. Why are index-based list updates unsuitable for large histories with multiple writers?
+7. When is LWT `IF` needed, and does it guarantee multi-table transactions?
+8. Does consistency level keep two denormalized tables in the exact same state?
+9. Why is setting `null` different from omitting a column in an `UPDATE` statement?
+10. Which metrics should be monitored when updating large collections causes p99 latency spikes?
 
-## Kết luận
+## Conclusion
 
-**`CassandraTemplate`** cung cấp cách cập nhật có nhận biết entity và truy vấn trong Spring Data Cassandra; **CQL** cung cấp những phép thay đổi cụ thể theo kiểu dữ liệu: gán cột thường, cộng/trừ counter, thêm/bớt phần tử set, sửa entry map và thao tác list. Chọn đúng phép toán không chỉ để tránh lỗi cú pháp, mà còn để kiểm soát **upsert, idempotency, tombstone, concurrency, TTL và khả năng retry** trong hệ thống phân tán. Với mọi cập nhật, xác định rõ primary key, giới hạn dữ liệu và điều kiện nghiệp vụ; ưu tiên partial update khi chỉ cần sửa vài cột, tách bảng counter và tránh collection không giới hạn. Khi cập nhật nhiều read model, service phải chịu trách nhiệm đồng bộ, đối soát và thông báo độ mới dữ liệu; không một lệnh `template.update(...)` nào tự cung cấp giao dịch ACID xuyên các bảng Cassandra.
+**`CassandraTemplate`** provides entity- and query-aware updates in Spring Data Cassandra; **CQL** provides type-specific mutation operations: regular column assignments, counter increments/decrements, set additions/removals, map entry edits, and list operations. Choosing the right operation is not only about avoiding syntax errors, but about controlling **upserts, idempotency, tombstones, concurrency, TTL, and retry safety** in a distributed system. For every update, define the exact primary key, data bounds, and business preconditions; prefer partial updates when modifying only a few columns, isolate counters in dedicated tables, and avoid unbounded collections. When updating multiple read models, the service remains responsible for synchronization, reconciliation, and communicating data freshness; no single `template.update(...)` call provides ACID transactions across Cassandra tables.

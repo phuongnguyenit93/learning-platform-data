@@ -1,36 +1,36 @@
-# Bật các dịch vụ cần cho Key-Value và SQL++
+# Enabling the Services Required for Key-Value and SQL++
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring Data Couchbase**, các thao tác như `findById`, `save`, `CouchbaseTemplate`, repository query và `@Query` có thể đi qua **những đường xử lý khác nhau trên Couchbase Server**. Ứng dụng đã khai báo đúng Java SDK và kết nối được tới cluster vẫn có thể thất bại khi truy vấn, nếu cluster chưa bật dịch vụ phù hợp hoặc chưa có chỉ mục.
+In **Spring Data Couchbase**, operations such as `findById`, `save`, `CouchbaseTemplate`, repository queries, and `@Query` can take **different execution paths on Couchbase Server**. An application that declares the right Java SDK and connects to the cluster can still fail when querying if the cluster has not enabled the proper services or lacks indexes.
 
-Bài thuộc chương **Môi trường** này hướng dẫn cách bật, kiểm tra và sử dụng các service tối thiểu để học **Key-Value (KV)** và **SQL++**. Nội dung phục vụ mục tiêu xây dựng tầng truy cập dữ liệu bằng document mapping, repository, `CouchbaseTemplate`, đồng thời đặt nền tảng để học bucket/scope/collection, TTL, CAS, giao dịch, durability và API reactive.
+This lesson in the **Environment** chapter shows how to enable, verify, and use the minimum services needed to learn **Key-Value (KV)** and **SQL++**. It supports building a data access layer with document mapping, repositories, and `CouchbaseTemplate`, while laying the groundwork for buckets/scopes/collections, TTL, CAS, transactions, durability, and reactive APIs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò **Data Service**, **Query Service** và **Index Service**; biết thao tác Spring Data nào cần service nào.
-- Chọn ba service này khi tạo cluster một node trên Docker hoặc môi trường học tập.
-- Kiểm tra service thực sự đang chạy bằng Web Console và REST API, thay vì chỉ nhìn cổng Docker.
-- Xác nhận đường đi **KV theo document key** và **SQL++ theo thuộc tính** bằng các phép thử tách biệt.
-- Tạo index, kiểm tra trạng thái `online` và dùng `EXPLAIN` để phân tích truy vấn.
-- Xử lý trường hợp cluster đã khởi tạo nhưng còn thiếu Query/Index Service; hiểu yêu cầu phiên bản và rebalance.
-- Nhận diện lỗi từ mạng, RBAC, index, quota và Server trước khi thay dependency Spring Boot.
+- Distinguish the roles of the **Data Service**, **Query Service**, and **Index Service**, and know which Spring Data operations need which service.
+- Select all three services when creating a single-node cluster on Docker or a learning environment.
+- Verify which services are actually running via the Web Console and REST API rather than only checking Docker ports.
+- Validate both the **KV by document key** path and the **SQL++ by attribute** path with separate tests.
+- Create an index, confirm its `online` state, and use `EXPLAIN` to analyze queries.
+- Handle a cluster that is already initialized without Query/Index Services; understand version requirements and rebalancing.
+- Recognize errors from networking, RBAC, indexes, quotas, and the Server before altering Spring Boot dependencies.
 
-> **Điều kiện trước khi thực hành:** Couchbase Server đã cài/khởi chạy và bạn có quyền quản trị cluster lab. Ví dụ dùng bucket `training`, scope `commerce`, collection `orders` trên Server hỗ trợ scope/collection (7.0+). Khi thực hành Docker, dùng loopback `127.0.0.1`; ví dụ chưa áp dụng cho production.
+> **Prerequisites before practicing:** Couchbase Server is installed/running and you have lab cluster admin permissions. Examples use bucket `training`, scope `commerce`, and collection `orders` on a Server supporting scopes/collections (7.0+). When practicing with Docker, use loopback `127.0.0.1`; the examples are not yet configured for production.
 
-## 1. Ba service đóng vai trò gì?
+## 1. What Roles Do the Three Services Play?
 
-| Dịch vụ | Tên trong REST/CLI | Vai trò | Ví dụ thao tác |
+| Service | Name in REST/CLI | Role | Example Operations |
 | --- | --- | --- | --- |
-| **Data Service** | `kv` | Lưu document và xử lý truy cập theo key qua giao thức Key-Value. | SDK `collection.get("order::1001")`, `upsert`, `replace` theo CAS, expiry từng document. |
-| **Query Service** | `n1ql` | Nhận, parse, lập kế hoạch và thực thi câu lệnh **SQL++**. | `SELECT` theo `status`, `UPDATE` qua SQL++, repository derived query hoặc `@Query`. |
-| **Index Service** | `index` | Tạo, duy trì và phục vụ truy vấn trên **global secondary indexes (GSI)** và primary indexes. | `CREATE INDEX idx_orders_status ...`, index scan cho `WHERE status = "NEW"`. |
+| **Data Service** | `kv` | Stores documents and handles key-based access over the Key-Value protocol. | SDK `collection.get("order::1001")`, `upsert`, `replace` with CAS, per-document expiry. |
+| **Query Service** | `n1ql` | Receives, parses, plans, and executes **SQL++** statements. | `SELECT` by `status`, `UPDATE` via SQL++, repository derived queries, or `@Query`. |
+| **Index Service** | `index` | Builds, maintains, and serves queries over **global secondary indexes (GSI)** and primary indexes. | `CREATE INDEX idx_orders_status ...`, index scan for `WHERE status = "NEW"`. |
 
-Đường đi khái quát:
+Overview of execution paths:
 
 ```mermaid
 flowchart LR
-  APP["Ứng dụng Spring Boot"]
+  APP["Spring Boot Application"]
   SDK["Spring Data Couchbase / Java SDK"]
   DATA["Data Service (kv)"]
   QUERY["Query Service (n1ql)"]
@@ -38,107 +38,107 @@ flowchart LR
   BUCKET["Bucket / scope / collection"]
   APP --> SDK
   SDK -->|"get(id), upsert, CAS, TTL"| DATA
-  SDK -->|"query SQL++"| QUERY
+  SDK -->|"SQL++ query"| QUERY
   QUERY -->|"index scan"| INDEX
   QUERY -->|"fetch document"| DATA
   DATA --> BUCKET
   INDEX --> BUCKET
 ```
 
-**KV và SQL++ không đồng nghĩa.** Nếu đã biết key của document, `get(id)` có thể đi thẳng tới Data Service. Nếu muốn tìm nhiều document theo thuộc tính, tổng hợp, lọc hoặc JOIN bằng SQL++, Query Service phải thực hiện câu lệnh và thường sử dụng index. Vì vậy một phép thử KV thành công **không chứng minh** các câu query của repository đã sẵn sàng.
+**KV and SQL++ are not synonymous.** If you already know the document key, `get(id)` can go directly to the Data Service. If you want to find multiple documents by attribute, aggregate, filter, or JOIN using SQL++, the Query Service must execute the statement and typically uses an index. Therefore, a passing KV test **does not prove** that repository queries are ready.
 
-### 1.1. Có bắt buộc mọi câu SQL++ phải có index?
+### 1.1. Does Every SQL++ Statement Require an Index?
 
-Đối với khóa học này, hãy bật **Data + Query + Index**, sau đó tạo secondary index phù hợp và xác minh kế hoạch thực thi. Cách làm này tạo môi trường ổn định để học truy vấn và tối ưu hiệu năng.
+For this course, enable **Data + Query + Index**, then create appropriate secondary indexes and inspect the execution plan. This creates a stable environment for learning queries and performance optimization.
 
-Có một ngoại lệ theo phiên bản: từ **Couchbase Server 7.6**, SQL++ có khả năng **sequential scan** dựa trên KV range scan cho một số truy vấn **không có index**. Tính năng này không thay thế thiết kế index cho bộ dữ liệu lớn; phạm vi, hiệu năng và hạn chế phải kiểm tra theo phiên bản Server. Không nên kết luận rằng **Index Service không cần thiết** chỉ vì một câu `SELECT` nhỏ chạy được mà chưa tạo index. Các bài về quản trị chỉ mục, scan bằng GSI và giải thích kế hoạch vẫn cần Index Service.
+There is one version-dependent exception: starting with **Couchbase Server 7.6**, SQL++ supports **sequential scans** based on KV range scans for certain queries **without an index**. This feature does not replace index design for large datasets; its scope, performance, and limitations must be checked for your Server version. Do not conclude that the **Index Service is unnecessary** just because a small `SELECT` succeeds without an index. Lessons on index administration, GSI scans, and plan analysis still require the Index Service.
 
-Nguồn: [Couchbase Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html), [Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html), [SQL++ Query Concepts](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html) và [SDK Query without Index (Server 7.6+)](https://docs.couchbase.com/cxx-sdk/current/concept-docs/querying-your-data.html).
+Sources: [Couchbase Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html), [Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html), [SQL++ Query Concepts](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html), and [SDK Query without Index (Server 7.6+)](https://docs.couchbase.com/cxx-sdk/current/concept-docs/querying-your-data.html).
 
-## 2. Quyết định cấu hình dịch vụ cho từng bài thực hành
+## 2. Deciding Service Configuration for Each Lab
 
-| Nhu cầu | Data | Query | Index | Giải thích |
+| Requirement | Data | Query | Index | Explanation |
 | --- | :---: | :---: | :---: | --- |
-| Lưu và đọc document theo ID bằng `CouchbaseRepository` | Có | Không bắt buộc | Không bắt buộc | Với thao tác KV thuần như `findById`/`save` theo key. |
-| `CouchbaseTemplate` với các thao tác KV theo ID | Có | Không bắt buộc | Không bắt buộc | Xem **đúng phương thức** template đang gọi. |
-| Repository `findByStatus("NEW")` | Có | Có | **Nên có** | Derived query dùng SQL++; index giúp lọc có kế hoạch và hiệu năng. |
-| `@Query` với `SELECT`/`JOIN`/tổng hợp | Có | Có | **Nên có** | Query service lập kế hoạch; cần xem index và tính năng tương ứng. |
-| `CREATE INDEX`, xem GSI, bài tối ưu SQL++ | Có | Có | Có | Quản trị và truy vấn index thực tế. |
-| TTL của document, CAS khi replace | Có | Không bắt buộc | Không bắt buộc | Đây là các tính năng KV; không phải lý do tự bật Query Service. |
-| Reactive repository/template | Tùy thao tác | Tùy thao tác | Tùy truy vấn | Reactive là cách lập trình phía client; yêu cầu Server phụ thuộc vào **KV hay SQL++** mà luồng reactive thực hiện. |
-| Giao dịch nhiều document | Có | Khi giao dịch dùng SQL++ | Khi query cần index | Còn phụ thuộc vào Server/SDK version, quota, replica, durability, quyền truy cập và cấu hình transaction. |
+| Save and read documents by ID via `CouchbaseRepository` | Yes | Optional | Optional | For pure KV operations such as key-based `findById`/`save`. |
+| `CouchbaseTemplate` with ID-based KV operations | Yes | Optional | Optional | Check the **exact template method** being called. |
+| Repository `findByStatus("NEW")` | Yes | Yes | **Recommended** | Derived queries use SQL++; indexes provide planned and efficient filtering. |
+| `@Query` with `SELECT`/`JOIN`/aggregation | Yes | Yes | **Recommended** | Query Service plans execution; inspect indexes and matching features. |
+| `CREATE INDEX`, inspecting GSI, SQL++ optimization lessons | Yes | Yes | Yes | Practical index administration and querying. |
+| Document TTL, CAS on replace | Yes | Optional | Optional | These are KV features; not a reason by themselves to enable Query Service. |
+| Reactive repository/template | Depends on op | Depends on op | Depends on query | Reactive is a client-side programming model; Server requirements depend on whether the reactive flow executes **KV or SQL++**. |
+| Multi-document transactions | Yes | When transaction uses SQL++ | When query needs an index | Also depends on Server/SDK versions, quotas, replicas, durability, permissions, and transaction configuration. |
 
-Các ô **"Nên có"** thể hiện mục tiêu thực hành với secondary index. Không phải phát biểu rằng mọi Server/version đều từ chối SQL++ nếu không có index.
+**"Recommended"** cells reflect the goal of practicing with secondary indexes. They do not state that every Server/version rejects SQL++ without an index.
 
-**Các dịch vụ khác chưa cần cho bài này:** Search (full-text/vector search), Analytics (OLAP), Eventing (hàm phản ứng với thay đổi document) và Backup Service. Không bật thêm chỉ để thử KV/SQL++ cơ bản, vì mỗi dịch vụ bổ sung tiêu thụ tài nguyên và có điều kiện triển khai riêng.
+**Other services not needed for this lesson:** Search (full-text/vector search), Analytics (OLAP), Eventing (functions reacting to document changes), and Backup Service. Do not enable extra services just to test basic KV/SQL++, because each additional service consumes resources and has its own deployment prerequisites.
 
-## 3. Chuẩn bị tài nguyên và các cổng mạng
+## 3. Preparing Resources and Network Ports
 
-### 3.1. RAM quota cho Data, Query, Index
+### 3.1. RAM Quotas for Data, Query, and Index
 
-Trong Couchbase, quota của Data và Index không giống nhau:
+In Couchbase, Data and Index quotas work differently:
 
-- **Data Service:** dùng RAM quota cho dữ liệu KV; tổng bucket quota trên node phải phù hợp với Data quota.
-- **Index Service:** có buffer cache/index quota riêng để xây dựng và phục vụ GSI. Cần dung lượng đĩa, CPU và bộ nhớ cho index.
-- **Query Service:** không yêu cầu một quota RAM cố định như Data/Index. Các phiên bản mới có thể có `queryMemoryQuota` làm **mục tiêu mềm** cho bộ gom rác; giá trị 0 thường nghĩa là không đặt mục tiêu mềm. Không nhầm `0` với việc Query Service không dùng RAM.
+- **Data Service:** uses RAM quota for KV data; the sum of bucket quotas on a node must fit within the Data quota.
+- **Index Service:** has its own buffer cache/index quota to build and serve GSI. Requires disk space, CPU, and memory for indexes.
+- **Query Service:** does not require a fixed RAM quota like Data/Index. Newer versions may expose `queryMemoryQuota` as a **soft target** for garbage collection; a value of `0` usually means no soft target is set. Do not mistake `0` for the Query Service using no RAM.
 
-Theo tài liệu sizing, **Data Service** có mức quota tối thiểu 256 MB, **Index Service dùng Standard Global Secondary** có mức tối thiểu 256 MB; khi khởi tạo bằng API, quota mặc định của Index có thể là 512 MB. Ví dụ một lab nhỏ có thể phân bổ Data **512 MiB** và Index **512 MiB** khi phần cứng/UI cho phép. Đây là **gợi ý học tập**, không phải khuyến nghị sizing production.
+Per sizing docs, the **Data Service** has a minimum quota of 256 MB, and the **Index Service using Standard Global Secondary** has a minimum of 256 MB; when initialized via API, the Index default quota may be 512 MB. For example, a small lab can allocate **512 MiB** for Data and **512 MiB** for Index if hardware/UI permit. This is a **learning suggestion**, not a production sizing recommendation.
 
-Trên Docker Desktop, bộ nhớ cấp cho **toàn bộ Docker VM** phải đủ để chứa Couchbase, hai quota này, Query Service, hệ thống, logs và các tiến trình phụ. Nếu UI từ chối quota, xem tổng tài nguyên còn lại thay vì giảm tùy tiện dưới yêu cầu tối thiểu.
+On Docker Desktop, memory allocated to the **entire Docker VM** must be enough for Couchbase, both quotas, the Query Service, the OS, logs, and helper processes. If the UI rejects a quota, check remaining total resources rather than arbitrarily lowering values below minimum requirements.
 
-Nguồn: [Couchbase Sizing Guidelines](https://docs.couchbase.com/server/current/install/sizing-general.html), [General Settings](https://docs.couchbase.com/server/current/manage/manage-settings/general-settings.html) và [REST Getting Memory Information](https://docs.couchbase.com/server/current/rest-api/rest-get-memory-information.html).
+Sources: [Couchbase Sizing Guidelines](https://docs.couchbase.com/server/current/install/sizing-general.html), [General Settings](https://docs.couchbase.com/server/current/manage/manage-settings/general-settings.html), and [REST Getting Memory Information](https://docs.couchbase.com/server/current/rest-api/rest-get-memory-information.html).
 
-### 3.2. Cổng cần mở từ máy học
+### 3.2. Ports to Open from the Learning Machine
 
-| Cổng TCP | Dịch vụ/đường kết nối | Vai trò trong lab |
+| TCP Port | Service / Connection Path | Role in Lab |
 | --- | --- | --- |
-| `8091` | Quản trị/Web Console, REST và bootstrap | Cần để mở UI và đọc cấu hình cluster. |
-| `11210` | KV không mã hóa | Cần cho Java SDK khi thao tác Data Service từ host. |
-| `8093` | SQL++ Query không mã hóa | Cần cho SDK/REST query từ host. |
-| `18091`, `11207`, `18093` | Các cổng TLS tương ứng | Dùng khi kết nối TLS được cấu hình; không thay thế tùy tiện bằng kết nối HTTP lab. |
-| `9100–9105` | Giao tiếp/indexer nội bộ giữa các node và một số công cụ quản trị | **Không cần publish ra host** cho bài SDK KV + SQL++ trên Docker một node. |
+| `8091` | Admin / Web Console, REST, and bootstrap | Required to open the UI and read cluster configuration. |
+| `11210` | Unencrypted KV | Required for the Java SDK to talk to Data Service from the host. |
+| `8093` | Unencrypted SQL++ Query | Required for SDK/REST queries from the host. |
+| `18091`, `11207`, `18093` | Corresponding TLS ports | Used when TLS connections are configured; do not substitute casually with HTTP lab connections. |
+| `9100–9105` | Internal node/indexer communication and some admin tools | **No need to publish to host** for single-node Docker SDK KV + SQL++ lessons. |
 
-**Mở cổng không phải là bật service.** Lệnh Docker `-p 8093:8093` có thể tồn tại dù Query Service chưa được chọn lúc khởi tạo; khả năng kết nối thực tế vẫn thất bại. Tương tự, bật Query trong UI nhưng chặn port 8093 từ phía ứng dụng thì SDK có thể bootstrap qua 8091 nhưng query vẫn timeout.
+**Opening a port is not the same as enabling a service.** A Docker `-p 8093:8093` flag can exist even if the Query Service was not selected during setup; actual connections will still fail. Likewise, enabling Query in the UI while blocking port 8093 from the application lets the SDK bootstrap on 8091 while queries still time out.
 
-Nguồn: [Couchbase Server Ports](https://docs.couchbase.com/server/current/install/install-ports.html).
+Source: [Couchbase Server Ports](https://docs.couchbase.com/server/current/install/install-ports.html).
 
-## 4. Bật Data, Query và Index khi tạo cluster mới
+## 4. Enabling Data, Query, and Index When Creating a New Cluster
 
-### 4.1. Nếu dùng Docker local
+### 4.1. If Using Local Docker
 
-Trên máy đã có Docker Engine/Desktop, có thể tạo một container Couchbase lab với **named volume**. Nếu đã có Couchbase Server chạy ở 8091, không chạy lại lệnh này:
+On a machine with Docker Engine/Desktop, you can create a lab Couchbase container with a **named volume**. If another Couchbase Server is already running on 8091, do not run this command again:
 
 ```bash
 docker run -d --name couchbase-services-lab -p 127.0.0.1:8091:8091 -p 127.0.0.1:11210:11210 -p 127.0.0.1:8093:8093 -v couchbase-services-data:/opt/couchbase/var couchbase/server:community-8.0.1
 ```
 
-Image `community-8.0.1` chỉ là một tag minh họa có phiên bản cố định; hãy kiểm tra phiên bản đang còn được hỗ trợ, SDK compatibility và image thực tế trước khi áp dụng. Dùng `127.0.0.1` để tránh công khai Web Console ra mạng ngoài máy. Dữ liệu còn trong `couchbase-services-data` khi dừng container; xóa volume sẽ làm mất dữ liệu lab.
+The `community-8.0.1` image is just an illustrative tag with a fixed version; verify currently supported versions, SDK compatibility, and the actual image before applying. Use `127.0.0.1` to avoid exposing the Web Console outside the local machine. Data stays in `couchbase-services-data` when stopping the container; deleting the volume deletes lab data.
 
-Xác minh container chạy:
+Verify the container is running:
 
 ```bash
 docker ps --filter name=couchbase-services-lab
 docker logs --tail 100 couchbase-services-lab
 ```
 
-**Đây mới là bước chạy process Server.** Bạn vẫn cần khởi tạo cluster và chọn service ở bước tiếp theo.
+**This only starts the Server process.** You still need to initialize the cluster and select services in the next step.
 
-### 4.2. Chọn ba dịch vụ trong Web Console
+### 4.2. Selecting the Three Services in the Web Console
 
-1. Mở **http://127.0.0.1:8091** (hoặc địa chỉ quản trị của môi trường lab) và chọn **Setup New Cluster**.
-2. Đặt tên cluster và tài khoản quản trị/mật khẩu riêng. Không chép password vào source hoặc ví dụ console. Chỉ dùng `Administrator` cho bước provisioning.
-3. Trong wizard cấu hình service, chọn **Data**, **Query** và **Index**. Bỏ Search/Analytics/Eventing nếu chưa cần.
-4. Phân bổ quota **Data** và **Index** tương ứng RAM thật; Query có thể dùng mặc định. Nếu UI yêu cầu chọn backend/index storage, chọn phương án mà phiên bản/edition hiện tại hỗ trợ.
-5. Hoàn tất wizard, chờ các service báo hoạt động. Vào **Servers** để xem dịch vụ trên từng node và trạng thái cluster.
-6. Tạo bucket `training`, scope `commerce`, collection `orders` nếu chưa có. Với một node học tập, bucket có thể chọn **0 replica**; đừng dùng cấu hình này để kiểm chứng high availability/durable writes.
+1. Open **http://127.0.0.1:8091** (or your lab environment's admin address) and select **Setup New Cluster**.
+2. Set a cluster name and a dedicated admin account/password. Never copy passwords into source code or console examples. Only use `Administrator` for provisioning steps.
+3. In the service configuration wizard, select **Data**, **Query**, and **Index**. Leave Search/Analytics/Eventing unchecked unless needed.
+4. Allocate **Data** and **Index** quotas fitting available RAM; Query can use the default. If the UI prompts for a storage/index storage backend, select an option supported by your current version/edition.
+5. Finish the wizard and wait for the services to report healthy. Open **Servers** to view per-node services and cluster status.
+6. Create bucket `training`, scope `commerce`, and collection `orders` if they do not exist yet. For a single-node learning setup, the bucket can use **0 replicas**; do not use this configuration to validate high availability/durable writes.
 
-**Quan trọng:** sau khi chọn Data/Query/Index trên màn hình, hãy kiểm tra node thật sự có `kv`, `n1ql`, `index` và thực thi hai phép thử KV/SQL++ ở các mục sau. Tên dịch vụ ở UI có thể thay đổi, nhưng tên trong REST/CLI giúp đối chiếu.
+**Important:** after choosing Data/Query/Index on screen, verify the node actually has `kv`, `n1ql`, and `index`, and run the two KV/SQL++ checks in the sections below. UI service labels may vary, while REST/CLI names provide an exact cross-check.
 
-Tài liệu: [Couchbase Create a Cluster](https://docs.couchbase.com/server/current/manage/manage-nodes/create-cluster.html).
+Documentation: [Couchbase Create a Cluster](https://docs.couchbase.com/server/current/manage/manage-nodes/create-cluster.html).
 
-### 4.3. Cách khởi tạo service qua REST khi tự động hóa lab
+### 4.3. How to Initialize Services via REST When Automating a Lab
 
-Nếu automation tạo một **node mới chưa khởi tạo**, tài liệu Couchbase cho phép gọi `POST /node/controller/setupServices` với chuỗi `kv,n1ql,index`. Ví dụ sau minh họa **duy nhất bước chọn service**:
+If automation sets up a **brand-new uninitialized node**, Couchbase documentation allows calling `POST /node/controller/setupServices` with `kv,n1ql,index`. The example below illustrates **only the service-selection step**:
 
 ```bash
 curl --fail --show-error \
@@ -146,56 +146,56 @@ curl --fail --show-error \
   --data-urlencode 'services=kv,n1ql,index'
 ```
 
-REST provisioning đầy đủ **còn cần** cấu hình quota (`/pools/default`), storage path nếu cần và thiết lập tài khoản quản trị (`/settings/web`); hãy làm theo tài liệu tạo cluster cho đúng phiên bản. **Không gửi POST này vào một cluster đã được cấu hình**, cũng không dùng nó như cách thêm service lên node production. Nếu đã hoàn tất Setup New Cluster bằng UI, bỏ qua hoàn toàn mục REST tạo mới này.
+Full REST provisioning **also requires** configuring quotas (`/pools/default`), storage paths if needed, and setting up the admin account (`/settings/web`); follow the cluster creation documentation for your exact version. **Do not send this POST to an already configured cluster**, nor use it as a way to add services to a production node. If you already completed Setup New Cluster via the UI, skip this REST initialization section completely.
 
-Lý do nêu tên REST endpoint: giúp hiểu chính xác ánh xạ `kv` = Data, `n1ql` = Query, `index` = Index khi đọc cấu hình hoặc viết script provisioning sau này.
+The reason for mentioning the REST endpoint is to understand the exact mapping `kv` = Data, `n1ql` = Query, `index` = Index when reading configurations or writing provisioning scripts later.
 
-## 5. Cluster đã khởi tạo nhưng thiếu Query hoặc Index thì sao?
+## 5. What If the Cluster Is Already Initialized Without Query or Index?
 
-Đừng xóa bucket hay tạo cluster mới vội. Trước hết mở **Servers** hoặc đọc trạng thái qua REST như mục 6.
+Do not rush to delete the bucket or recreate the cluster. First open **Servers** or read status via REST as shown in Section 6.
 
-### Với Couchbase Server 8.0 trở lên
+### For Couchbase Server 8.0 and Later
 
-Tài liệu chính thức mô tả chức năng **Modify Services and Rebalance** trên các node hiện có:
+Official documentation describes **Modify Services and Rebalance** on existing nodes:
 
-1. Đăng nhập bằng tài khoản **Full Administrator**, xem các node và service đang chạy.
-2. Mở **Servers → Modify Services**.
-3. Chọn thêm **Query (`n1ql`)** và/hoặc **Index (`index`)** trên node phù hợp. Không bỏ Data (`kv`).
-4. Kiểm tra quota Index nếu đang bổ sung lần đầu, đồng thời kiểm tra disk path và resource.
-5. Xác nhận **Rebalance and Change Services**. Chờ rebalance hoàn tất, kiểm tra lại node services và index.
+1. Log in as **Full Administrator** and inspect existing nodes and running services.
+2. Open **Servers → Modify Services**.
+3. Add **Query (`n1ql`)** and/or **Index (`index`)** on the target node. Do not remove Data (`kv`).
+4. Check the Index quota if adding it for the first time, along with disk paths and resources.
+5. Confirm **Rebalance and Change Services**. Wait for the rebalance to complete, then re-check node services and indexes.
 
-**Điều kiện phiên bản:** tính năng thêm/bớt **non-Data Service trên node hiện có theo cách này yêu cầu Server 8.0+**. Không giả định menu/câu lệnh có thể dùng y hệt cho Server 7.x. Với phiên bản cũ hơn, xem hướng dẫn thay đổi topology bằng thêm/bớt node theo đúng release và lập kế hoạch riêng; nếu đây là lab mới chưa có dữ liệu, có thể khởi tạo lại **có chủ đích** sau khi đã xác nhận không cần giữ dữ liệu.
+**Version requirement:** adding/removing **non-Data Services on an existing node this way requires Server 8.0+**. Do not assume the same menu/commands apply identically to Server 7.x. For older versions, consult the release-specific guide for changing topology by adding/removing nodes and plan separately; if this is a fresh lab without important data, you can **intentionally** re-initialize after confirming no data needs to be kept.
 
-**Rủi ro thực tế:** thay đổi service có thể gây rebalance và ảnh hưởng tải hệ thống. **Xóa instance Index Service cuối cùng có thể làm mất toàn bộ index/metadata liên quan**; không thực hành thao tác loại bỏ service trên cluster đang dùng chung. Chỉ thêm những service còn thiếu, đúng quyền và trong môi trường được phép.
+**Real-world risk:** changing services can trigger a rebalance and impact system load. **Removing the last Index Service instance can lose all associated indexes/metadata**; never practice removing services on a shared cluster. Only add missing services with proper authorization in an approved environment.
 
-Nguồn: [Modify Services and Rebalance](https://docs.couchbase.com/server/current/manage/manage-nodes/modify-services-and-rebalance.html).
+Source: [Modify Services and Rebalance](https://docs.couchbase.com/server/current/manage/manage-nodes/modify-services-and-rebalance.html).
 
-### Nếu dùng Capella
+### If Using Capella
 
-Capella quản lý hạ tầng và một số service/tier có cách cấu hình riêng. Xem service/deployment settings trong **Capella Console**, tài liệu tính năng của tier và trạng thái cluster. Đừng áp các REST endpoint quản trị `/node/controller/setupServices` hoặc `Modify Services` của Server self-managed lên Capella nếu dịch vụ không hỗ trợ.
+Capella manages infrastructure and certain services/tiers differently. Check service/deployment settings in the **Capella Console**, tier feature docs, and cluster status. Do not apply self-managed Server admin REST endpoints like `/node/controller/setupServices` or `Modify Services` to Capella if unsupported by the service.
 
-## 6. Kiểm tra service thực sự được bật
+## 6. Verifying Services Are Actually Enabled
 
 ### 6.1. Web Console
 
-Mở **Servers**, xác nhận service hiển thị trên node và trạng thái khỏe mạnh. Với môi trường một node, kỳ vọng có đủ **Data, Query, Index**. Kiểm tra thêm:
+Open **Servers** and confirm the services appear on the node in a healthy state. For a single-node environment, expect **Data, Query, Index**. Also verify:
 
-- Quota Data/Index không bị vượt quá mức khả dụng, không có lỗi indexer initialization.
-- Cluster không đang rebalance hoặc nâng cấp dang dở.
-- Bucket `training` đã ready và scope `commerce`/collection `orders` có thật.
-- Tài khoản ứng dụng có quyền KV và SQL++ đúng nhu cầu/edition; kiểm tra bằng chính danh tính ứng dụng ở các bước chấp nhận.
+- Data/Index quotas do not exceed available capacity, and there are no indexer initialization errors.
+- The cluster is not mid-rebalance or mid-upgrade.
+- Bucket `training` is ready and `commerce`/`orders` exist.
+- The application account has KV and SQL++ permissions matching requirements/edition; verify using the application identity itself during acceptance steps.
 
-### 6.2. REST API chỉ đọc
+### 6.2. Read-Only REST API
 
-Trên **Server tự quản lý**, địa chỉ quản trị lab `127.0.0.1:8091`, dùng:
+On a **self-managed Server** with lab admin address `127.0.0.1:8091`, run:
 
 ```bash
-# curl sẽ hỏi password vì chỉ truyền username.
+# curl prompts for the password because only username is passed.
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/pools/default
 ```
 
-Phản hồi JSON chứa mảng `nodes` và các trường `services` trên từng node. Nếu đã có `jq`, lọc ngắn:
+The JSON response contains a `nodes` array with `services` fields on each node. If `jq` is installed, filter concisely:
 
 ```bash
 curl --fail --silent --show-error --user Administrator \
@@ -203,21 +203,21 @@ curl --fail --silent --show-error --user Administrator \
   | jq -r '.nodes[] | [.hostname, .status, (.services | join(","))] | @tsv'
 ```
 
-**Ví dụ minh họa** (không phải dữ liệu lấy từ cluster thật):
+**Illustrative example** (not data taken from a real cluster):
 
 ```text
 cb-lab.local:8091   healthy   kv,n1ql,index
 ```
 
-Nếu Node/Service list khác, **đừng đánh dấu PASS**. `healthy` cho biết node đang báo khỏe, nhưng các phép thử đường dữ liệu ở mục 7 vẫn cần thiết. Với cluster nhiều node, liệt kê **toàn bộ node**; Data, Query và Index có thể được phân phối trên các node khác nhau nhờ Multi-Dimensional Scaling.
+If the Node/Service list differs, **do not mark PASS**. `healthy` means the node reports healthy, yet the data-path checks in Section 7 are still required. In a multi-node cluster, list **all nodes**; Data, Query, and Index may be distributed across different nodes via Multi-Dimensional Scaling.
 
-Trên PowerShell 5.1, dùng `curl.exe` thay cho `curl` để tránh alias `Invoke-WebRequest`. `jq` là công cụ tùy chọn; có thể xem JSON trong UI/API tool nếu không cài. Không chèn mật khẩu thẳng vào URL/lịch sử shell. Nếu nhận 401/403, kiểm tra quyền xem cluster và credentials, không suy ra dịch vụ bị tắt.
+On PowerShell 5.1, use `curl.exe` instead of `curl` to avoid the `Invoke-WebRequest` alias. `jq` is optional; you can inspect JSON in the UI or an API client if not installed. Never put passwords directly in URLs or shell history. If you get 401/403, check cluster read permissions and credentials rather than assuming services are disabled.
 
-Nguồn: [Getting Information on Nodes](https://docs.couchbase.com/server/current/rest-api/rest-node-get-info.html) và [Getting Memory Information](https://docs.couchbase.com/server/current/rest-api/rest-get-memory-information.html).
+Sources: [Getting Information on Nodes](https://docs.couchbase.com/server/current/rest-api/rest-node-get-info.html) and [Getting Memory Information](https://docs.couchbase.com/server/current/rest-api/rest-get-memory-information.html).
 
-### 6.3. Kiểm tra cổng Query Service
+### 6.3. Testing the Query Service Port
 
-`8093` là cổng truy vấn HTTP/SQL++ khi không bật TLS trong lab. Kiểm tra riêng bằng câu SQL++ chỉ tính hằng số, không cần bucket hay index:
+`8093` is the HTTP/SQL++ query port when TLS is disabled in the lab. Test it independently with a constant-only SQL++ statement requiring no bucket or index:
 
 ```bash
 curl --fail --show-error --user Administrator \
@@ -225,13 +225,13 @@ curl --fail --show-error --user Administrator \
   http://127.0.0.1:8093/query/service
 ```
 
-Kết quả kỳ vọng có hàng `{"service_check":1}`, trạng thái query thành công. Đây chỉ chứng minh đường **Query Service** hoạt động và thông tin đăng nhập hợp lệ, **không** chứng minh index đã online hoặc KV được đọc.
+Expected result includes row `{"service_check":1}` and a successful query status. This proves only that the **Query Service** path works and credentials are valid; it does **not** prove indexes are online or KV is readable.
 
-Nếu chỉ lỗi kết nối 8093, kiểm tra service `n1ql`, Docker port mapping, firewall và advertised node addresses. Nếu HTTP 401/403, kiểm tra RBAC. Nếu query hằng số chạy nhưng query dữ liệu thất bại, tiếp tục ở mục 7.
+If only port 8093 fails to connect, check the `n1ql` service, Docker port mapping, firewall, and advertised node addresses. If HTTP 401/403 occurs, check RBAC. If the constant query works while data queries fail, continue to Section 7.
 
-## 7. Hai phép thử thực tế: KV theo key và SQL++ theo thuộc tính
+## 7. Two Practical Tests: Key-Based KV and Attribute-Based SQL++
 
-Giả sử bạn đã tạo:
+Assume you have already created:
 
 ```text
 Bucket:     training
@@ -239,11 +239,11 @@ Scope:      commerce
 Collection: orders
 ```
 
-Với **Enterprise/Capella** hỗ trợ RBAC chi tiết, ứng dụng có thể cần `Data Reader`/`Data Writer` cho KV và `Query Select` cho SQL++ trên collection tương ứng. **Community Edition** có các giới hạn role khác; kiểm tra danh sách role thực sự có trong phiên bản/edition rồi dùng tài khoản quản trị lab cho Query Workbench nếu cần. Không dùng tài khoản `Administrator` làm secret chạy trong ứng dụng sản xuất.
+With **Enterprise/Capella** supporting fine-grained RBAC, the application may need `Data Reader`/`Data Writer` for KV and `Query Select` for SQL++ on the corresponding collection. **Community Edition** has different role limits; check the roles actually available in your version/edition and use the lab admin account for Query Workbench if needed. Never use `Administrator` as a runtime secret in production applications.
 
-### 7.1. Thử KV qua Couchbase Java SDK
+### 7.1. Testing KV via the Couchbase Java SDK
 
-Đoạn Java SDK 3.x dưới đây là mã **đặt trong một ứng dụng đã khởi tạo `Cluster`**, không phải class tự chạy độc lập. Thực hiện trên collection thử; key được sinh ngẫu nhiên để không đụng dữ liệu người khác:
+The Java SDK 3.x snippet below is code **placed inside an application that has already initialized `Cluster`**, not a standalone runnable class. Execute it on a test collection; keys are randomly generated to avoid colliding with other data:
 
 ```java
 var bucket = cluster.bucket("training");
@@ -269,21 +269,21 @@ try {
 }
 ```
 
-**Kỳ vọng:** ghi, đọc và xóa document thành công; nếu cleanup thất bại thì TTL 5 phút giới hạn thời gian tồn tại. Phép thử dùng **Data Service**, không tạo SQL++ query và không cần index cho document này. Để thử CAS và TTL sâu hơn, xem kết quả CAS từ `get`/`replace` và expiration theo SDK; bản thân việc Data Service chạy không đảm bảo feature đa document.
+**Expected outcome:** inserting, reading, and removing the document succeed; if cleanup fails, the 5-minute TTL bounds its lifetime. This test uses the **Data Service**, issues no SQL++ queries, and needs no index for this document. To test CAS and TTL further, inspect CAS values from `get`/`replace` and expiration via the SDK; the Data Service running alone does not guarantee multi-document features.
 
-Nếu ứng dụng dùng Spring Data, `CrudRepository.findById` thường có tính chất KV; `CouchbaseTemplate` cũng có API KV, nhưng những phương thức query qua SQL++ vẫn đi qua Query Service. Hãy xác định đúng API được gọi, không suy "mọi hàm repository đều dùng KV".
+If your app uses Spring Data, `CrudRepository.findById` is typically KV-oriented; `CouchbaseTemplate` also offers KV APIs, whereas query methods using SQL++ still route through the Query Service. Identify the exact API being called rather than assuming "every repository method uses KV."
 
-### 7.2. Tạo chỉ mục và đọc SQL++ trong Query Workbench
+### 7.2. Creating an Index and Reading SQL++ in Query Workbench
 
-Trong **Query Workbench**, dùng tài khoản provisioning có quyền tương ứng (không phải tài khoản KV-only):
+In **Query Workbench**, using a provisioning account with proper permissions (not a KV-only account):
 
 ```sql
--- Chỉ tạo một lần trong collection học tập.
+-- Create only once in the learning collection.
 CREATE INDEX idx_orders_status
 ON `training`.`commerce`.`orders`(status);
 ```
 
-Chờ chỉ mục ở trạng thái **online**. Có thể đọc metadata bằng:
+Wait for the index state to become **online**. You can inspect metadata via:
 
 ```sql
 SELECT name, state, keyspace_id
@@ -291,7 +291,7 @@ FROM system:indexes
 WHERE name = "idx_orders_status";
 ```
 
-Lưu ý tên index có thể trùng ở các keyspace khác nhau; luôn xác minh nó thuộc `training.commerce.orders`. Để kiểm tra bằng dữ liệu thử, chèn một document mẫu:
+Note that index names can repeat across different keyspaces; always verify it belongs to `training.commerce.orders`. To test with sample data, insert a sample document:
 
 ```sql
 UPSERT INTO `training`.`commerce`.`orders` (KEY, VALUE)
@@ -310,20 +310,20 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-**Kỳ vọng:** `SELECT` trả document `service-check::sqlpp-1001`; `EXPLAIN` thể hiện kế hoạch truy vấn phù hợp, ưu tiên sử dụng secondary index. Vì `UPSERT` ở đây chạy **qua SQL++**, nó cần quyền SQL++ mutation tương ứng; tài khoản chỉ có Data Writer cho KV **không mặc nhiên** có quyền chạy SQL++ `UPSERT`. Dùng tài khoản provisioning/admin trong Query Workbench khi tạo mẫu lab.
+**Expected outcome:** `SELECT` returns `service-check::sqlpp-1001`; `EXPLAIN` shows a proper query plan preferring the secondary index. Because `UPSERT` runs **via SQL++** here, it requires corresponding SQL++ mutation permissions; an account with only KV Data Writer does **not automatically** have permission to run SQL++ `UPSERT`. Use the provisioning/admin account in Query Workbench when creating lab fixtures.
 
-Sau khi thực hành xong, có thể xóa **đúng key mẫu**:
+After practicing, you can remove **only the sample key**:
 
 ```sql
 DELETE FROM `training`.`commerce`.`orders`
 USE KEYS "service-check::sqlpp-1001";
 ```
 
-Không chạy `DROP INDEX` hoặc xóa hàng loạt dữ liệu trên cluster dùng chung chỉ để làm sạch bài tập.
+Never run `DROP INDEX` or bulk deletes on a shared cluster just to clean up an exercise.
 
-### 7.3. Khi dùng Spring Data repository
+### 7.3. When Using a Spring Data Repository
 
-Một repository Spring Data Couchbase đơn giản:
+A simple Spring Data Couchbase repository:
 
 ```java
 public interface OrderRepository
@@ -332,88 +332,88 @@ public interface OrderRepository
 }
 ```
 
-Trong đó entity `Order` cần ánh xạ tới bucket đã cấu hình và đúng `commerce.orders` (chẳng hạn dùng `@Document`, `@Scope("commerce")` và `@Collection("orders")` trong Spring Data phiên bản tương ứng).
+Here, the `Order` entity must map to the configured bucket and `commerce.orders` (for example using `@Document`, `@Scope("commerce")`, and `@Collection("orders")` in the corresponding Spring Data version).
 
-- `findById(id)` và `save(order)` dùng đường truy cập phù hợp với KV và cần Data Service.
-- `findByStatus(status)` thường sinh SQL++, cần Query Service, quyền Query Select và index phù hợp.
-- Spring Data có thể thêm predicate metadata type như `_class`. Document được chèn thủ công qua SQL++ có thể thiếu metadata, nên query thủ công thấy row nhưng derived repository query trả rỗng. Hãy tạo một document bằng chính repository rồi kiểm tra câu query sinh ra.
-- Index cập nhật có tính bất đồng bộ; một query thực hiện ngay sau KV mutation có thể chưa thấy dữ liệu nếu không chọn consistency phù hợp. Đừng gán mọi kết quả rỗng cho việc thiếu Query Service.
+- `findById(id)` and `save(order)` use KV-oriented paths and require the Data Service.
+- `findByStatus(status)` typically generates SQL++, requiring the Query Service, Query Select permission, and an appropriate index.
+- Spring Data may add type discriminator metadata such as `_class`. Documents inserted manually via SQL++ may lack that metadata, so manual queries return rows while derived repository queries return empty. Create a document using the repository itself and inspect the generated query.
+- Index updates are asynchronous; a query issued immediately after a KV mutation may not see the data unless an appropriate scan consistency is chosen. Do not blame every empty result on a missing Query Service.
 
-Đối với API reactive (`ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate`), phân biệt y hệt KV và SQL++ theo thao tác, đồng thời kiểm thử timeout, cancellation và tải thực tế. Thư viện reactive không tự bật dịch vụ trên Server.
+For reactive APIs (`ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate`), distinguish KV from SQL++ by operation in the exact same way, while also testing timeouts, cancellation, and realistic load. The reactive library does not turn on services on the Server.
 
-Nguồn: [Spring Data Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html), [Spring Data Couchbase Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
+Sources: [Spring Data Couchbase Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html), [Spring Data Couchbase Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
 
-## 8. Đọc lỗi theo lớp thay vì đổi SDK ngay
+## 8. Diagnosing Errors by Layer Instead of Immediately Changing the SDK
 
-| Triệu chứng | Khả năng cần kiểm tra | Cách xác minh |
+| Symptom | What to Check First | How to Verify |
 | --- | --- | --- |
-| `docker ps` báo container Up nhưng `127.0.0.1:8093` không phản hồi | Chưa bật `n1ql`, Query Service chưa ready hoặc chưa publish port 8093. | Xem Web Console/REST `nodes[].services`, logs, Docker port mapping. |
-| `get(id)` thành công nhưng `findByStatus` timeout | Query Service/network/permission/index hoặc tải Query; đường KV vẫn khỏe. | `SELECT 1` trên 8093, query thực và `EXPLAIN`. |
-| Query Service hoạt động nhưng `CREATE INDEX` thất bại | Index Service thiếu/chưa ready, quota/index storage không hợp lệ hoặc user thiếu quyền tạo index. | Kiểm tra `index` trên node, Quota, Indexes và RBAC. |
-| `SELECT` báo không có index phù hợp | Index chưa tạo/chưa online; predicate không khớp; Server/version có thể không hỗ trợ scan không index cho kiểu query này. | Xem `system:indexes`, `EXPLAIN`, version và cú pháp SQL++. |
-| `SELECT` chạy nhưng kết quả rỗng ngay sau KV `upsert` | Index chưa bắt kịp mutation, scope/collection sai hoặc filter khác. | Xác minh key bằng KV, consistency và metadata type. |
-| KV báo `CollectionNotFoundException` | Sai bucket/scope/collection hoặc manifest chưa đồng bộ. | Kiểm tra cây tài nguyên, Server 7.0+ và quyền. |
-| HTTP 401/403, unauthorized | Credentials sai hoặc user thiếu role cho loại thao tác. | Kiểm tra user, quyền KV vs SQL++, edition và phạm vi collection. |
-| `UnsupportedClassVersionError`/`NoSuchMethodError` | JDK/runtime, dependency Spring Data/SDK không nhất quán. | `java -version` và dependency tree; lỗi này thuộc phía ứng dụng hơn là service Server. |
-| Index Service khởi động lỗi vì thiếu RAM/disk | Quota Index, Docker VM memory, disk/index storage path không đủ. | General Settings, node logs, Docker resource usage. |
-| Sửa service xong vẫn có lỗi | Rebalance chưa xong, index chưa online hoặc node topology không khỏe. | Servers/rebalance state, `system:indexes` và smoke test. |
+| `docker ps` shows container Up, but `127.0.0.1:8093` does not respond | `n1ql` not enabled, Query Service not ready, or port 8093 not published. | Check Web Console/REST `nodes[].services`, logs, Docker port mappings. |
+| `get(id)` succeeds, but `findByStatus` times out | Query Service/network/permission/index or Query load; KV path is healthy. | `SELECT 1` on 8093, actual query, and `EXPLAIN`. |
+| Query Service works, but `CREATE INDEX` fails | Index Service missing/not ready, invalid quota/index storage, or user lacks index-creation permission. | Check `index` on nodes, quotas, Indexes tab, and RBAC. |
+| `SELECT` reports no suitable index | Index not created/not online; predicate mismatch; Server/version may not support indexless scan for this query shape. | Inspect `system:indexes`, `EXPLAIN`, Server version, and SQL++ syntax. |
+| `SELECT` runs but returns empty right after KV `upsert` | Index has not caught up with mutation, wrong scope/collection, or different filter. | Verify key via KV, scan consistency, and type metadata. |
+| KV throws `CollectionNotFoundException` | Wrong bucket/scope/collection or manifest not synced yet. | Inspect resource tree, Server 7.0+, and permissions. |
+| HTTP 401/403, unauthorized | Wrong credentials or user lacks role for the operation type. | Check user, KV vs. SQL++ permissions, edition, and collection scope. |
+| `UnsupportedClassVersionError`/`NoSuchMethodError` | Inconsistent JDK/runtime or Spring Data/SDK dependencies. | `java -version` and dependency tree; this is an application-side issue rather than a Server service issue. |
+| Index Service fails to start due to low RAM/disk | Insufficient Index quota, Docker VM memory, or disk/index storage path. | General Settings, node logs, Docker resource usage. |
+| Errors persist after fixing services | Rebalance incomplete, index not online, or unhealthy node topology. | Servers/rebalance state, `system:indexes`, and smoke tests. |
 
-### Quy trình điều tra thực tế
+### Practical Investigation Workflow
 
-1. Xác định lệnh đang lỗi thuộc **KV, SQL++ hay quản trị index**.
-2. Xem service trên **mọi node** và trạng thái rebalance; không chỉ kiểm tra container hay một port.
-3. Kiểm tra bucket, scope, collection và RBAC bằng đúng tài khoản thực thi.
-4. Với SQL++, chạy `SELECT 1` để tách vấn đề Query endpoint, sau đó kiểm tra `system:indexes`, `EXPLAIN` và câu query thực tế.
-5. Với Docker/cluster nhiều node, kiểm tra network ports, địa chỉ node SDK được quảng bá và tài nguyên.
-6. Chỉ xem xét nâng Spring Boot/Spring Data/Couchbase Java SDK khi có bằng chứng version/API tương thích hoặc lỗi dependency cụ thể.
+1. Identify whether the failing command is **KV, SQL++, or index management**.
+2. Inspect services on **every node** and rebalance status; do not check only the container or a single port.
+3. Verify bucket, scope, collection, and RBAC using the exact executing account.
+4. For SQL++, run `SELECT 1` to isolate Query endpoint connectivity, then inspect `system:indexes`, `EXPLAIN`, and the actual query.
+5. With Docker/multi-node clusters, verify network ports, SDK-advertised node addresses, and resources.
+6. Only consider upgrading Spring Boot/Spring Data/Couchbase Java SDK when there is concrete version/API compatibility evidence or a specific dependency bug.
 
-## 9. Bài tập áp dụng
+## 9. Practice Exercises
 
-### Bài A — Một cluster chỉ có Data Service
+### Exercise A — A Cluster with Only the Data Service
 
-Ứng dụng đang `get("order::1001")` thành công nhưng `findByStatus("NEW")` thất bại. Điều nào cần làm trước?
+An application succeeds on `get("order::1001")` but fails on `findByStatus("NEW")`. What should be checked first?
 
-**Đáp án gợi ý:** Kiểm tra có Query Service `n1ql` hay chưa, khả năng truy cập 8093 và quyền Query Select. Để học truy vấn theo thuộc tính với GSI, bổ sung Index Service và chỉ mục thích hợp. Không cần đổi `findById` sang SQL++.
+**Suggested answer:** Check whether the `n1ql` Query Service exists, whether port 8093 is reachable, and whether Query Select permission is granted. To practice attribute queries with GSI, add the Index Service and a suitable index. There is no need to rewrite `findById` as SQL++.
 
-### Bài B — Có Query Service nhưng không có secondary index
+### Exercise B — Query Service Present, No Secondary Index
 
-`SELECT 1 AS service_check` hoạt động; query `WHERE status = "NEW"` cho dữ liệu `orders` không có kế hoạch index tốt hoặc báo thiếu index. Có thể kết luận Query Service bị tắt không?
+`SELECT 1 AS service_check` works; querying `WHERE status = "NEW"` on `orders` lacks a good index plan or reports missing index. Can you conclude the Query Service is disabled?
 
-**Đáp án gợi ý:** Không. Query endpoint đã hoạt động. Kiểm tra Index Service, secondary index đã tạo/online chưa, predicate và version Server. Một số truy vấn Server 7.6+ có thể dùng sequential scan, nhưng đó không phải lựa chọn hiệu năng mặc định cho ứng dụng nhiều dữ liệu.
+**Suggested answer:** No. The Query endpoint is already working. Check the Index Service, whether a secondary index is created/online, the predicate, and the Server version. Some queries on Server 7.6+ can use sequential scan, though that is not a default performance choice for larger datasets.
 
-### Bài C — Có đủ Data + Query + Index nhưng không chạy được SQL++
+### Exercise C — Data + Query + Index Present, Yet SQL++ Fails
 
-Quản trị viên vào Query Workbench và chạy `SELECT` thành công, nhưng tài khoản `order-app` chỉ có quyền KV gặp 403 với cùng câu SQL++. Thiếu service nào?
+An admin opens Query Workbench and runs `SELECT` successfully, while the KV-only `order-app` account hits 403 on the same SQL++. Which service is missing?
 
-**Đáp án gợi ý:** Chưa có bằng chứng thiếu service. Hãy xem role **Query Select** theo bucket/scope/collection ở edition hỗ trợ. Quyền Data Reader/Writer của KV không thay thế quyền SQL++ Query Select.
+**Suggested answer:** There is no evidence of a missing service. Check the **Query Select** role scoped to bucket/scope/collection on a supporting edition. KV Data Reader/Writer permissions do not substitute for SQL++ Query Select.
 
-### Bài D — Bổ sung Index Service trên cluster đang chạy
+### Exercise D — Adding the Index Service to a Running Cluster
 
-Cluster Couchbase Server **8.0+** có Data và Query, cần thêm Index. Nên dùng `Servers → Modify Services` hay xóa bucket để tạo lại?
+A Couchbase Server **8.0+** cluster has Data and Query and needs Index added. Should you use `Servers → Modify Services` or delete and recreate the bucket?
 
-**Đáp án gợi ý:** Có thể dùng **Modify Services and Rebalance** theo tài liệu 8.0+, sau khi kiểm tra quyền, quota và kế hoạch tác động tới cluster. Không xóa bucket. Đối với 7.x không giả định cùng tính năng UI; đọc hướng dẫn thay đổi topology theo phiên bản đó.
+**Suggested answer:** You can use **Modify Services and Rebalance** per the 8.0+ docs after checking permissions, quotas, and cluster impact plans. Do not delete the bucket. For 7.x, do not assume the same UI feature; consult that version's topology-change guide.
 
-### Bài E — Môi trường chỉ có một node và bài durability
+### Exercise E — Single-Node Environment and Durability Exercises
 
-Ba service đều đang chạy, nhưng thao tác yêu cầu replica-level durability không đạt. Đây có phải lỗi Query/Index Service?
+All three services are running, yet an operation requesting replica-level durability fails. Is this a Query/Index Service bug?
 
-**Đáp án gợi ý:** Không nhất thiết. Data+Query+Index đủ cho bài KV/SQL++ cơ bản, nhưng durability/transactions có thể yêu cầu số node, replica và mức durability tương ứng. Cần một cluster thử nghiệm nhiều node khi muốn kiểm chứng độ bền và khả năng chịu lỗi thật.
+**Suggested answer:** Not necessarily. Data+Query+Index suffice for basic KV/SQL++ exercises, whereas durability/transactions can require matching node counts, replicas, and durability levels. A multi-node test cluster is required when validating real durability and fault tolerance.
 
-## 10. Checklist trước khi học Spring Data Couchbase
+## 10. Checklist Before Learning Spring Data Couchbase
 
-- [ ] Cluster đã khởi tạo, Server/edition được xác nhận và không có rebalance/upgrade dang dở.
-- [ ] Có **Data Service (`kv`)** trên node lưu dữ liệu.
-- [ ] Có **Query Service (`n1ql`)** và cổng query truy cập được nếu ứng dụng dùng SQL++.
-- [ ] Có **Index Service (`index`)** để tạo và kiểm thử GSI theo mục tiêu khóa học.
-- [ ] RAM quota Data/Index phù hợp với phần cứng và bucket; indexer không lỗi khởi động.
-- [ ] Đã xác minh `nodes[].services` và trạng thái node bằng Web Console/REST.
-- [ ] Bucket/scope/collection đúng tên, các tài khoản có quyền riêng cho KV và SQL++.
-- [ ] Có secondary index đã `online` và `EXPLAIN` sử dụng đường truy vấn phù hợp.
-- [ ] Smoke test KV theo key và SQL++ theo thuộc tính đều thành công.
-- [ ] Đã phân biệt yêu cầu của repository/query reactive với thao tác KV thuần.
-- [ ] Biết giới hạn cluster một node đối với replica, durability, giao dịch và HA.
+- [ ] Cluster is initialized, Server/edition confirmed, and no rebalance/upgrade is in progress.
+- [ ] **Data Service (`kv`)** is running on data-holding nodes.
+- [ ] **Query Service (`n1ql`)** is running and the query port is reachable if the app uses SQL++.
+- [ ] **Index Service (`index`)** is running to create and test GSI for the course exercises.
+- [ ] Data/Index RAM quotas fit hardware and buckets; the indexer starts cleanly without errors.
+- [ ] Verified `nodes[].services` and node status via Web Console/REST.
+- [ ] Bucket/scope/collection names match, and accounts have distinct permissions for KV and SQL++.
+- [ ] Secondary index is `online` and `EXPLAIN` uses the expected access path.
+- [ ] Both key-based KV smoke test and attribute-based SQL++ test succeed.
+- [ ] Distinguished requirements of reactive repositories/queries from pure KV operations.
+- [ ] Understood single-node cluster limitations for replicas, durability, transactions, and HA.
 
-### Tài liệu chính thức để tham khảo
+### Official Documentation for Reference
 
 1. [Couchbase Server — Services](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/services.html).
 2. [Couchbase Server — Query Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/query-service.html).
@@ -426,4 +426,4 @@ Ba service đều đang chạy, nhưng thao tác yêu cầu replica-level durabi
 9. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 10. [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
 
-**Kết quả cần đạt:** bạn không chỉ có một Couchbase container đang chạy, mà đã kiểm tra được **Data/Query/Index hoạt động**, đọc/ghi document bằng KV, thực thi SQL++ có index và hiểu rõ khi nào một repository Spring Data cần Query Service. Từ đó có thể tiếp tục thiết kế document mapping, `CouchbaseTemplate`, chỉ mục, TTL/CAS, transaction và reactive với yêu cầu hạ tầng phù hợp.
+**Target outcome:** you not only have a running Couchbase container, but have also verified **Data/Query/Index working**, read/written documents via KV, executed indexed SQL++, and clearly understood when a Spring Data repository requires the Query Service. From there, you can move on to designing document mapping, `CouchbaseTemplate`, indexes, TTL/CAS, transactions, and reactive flows with matching infrastructure requirements.

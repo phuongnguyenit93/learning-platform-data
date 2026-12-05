@@ -1,60 +1,60 @@
-# Đồng bộ timestamp và timezone
+# Synchronizing Timestamps and Timezones
 
-## 1. Vì sao log của các module phải thống nhất thời gian?
+## 1. Why Must Module Logs Agree on Time?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, các application module có thể phối hợp bằng lời gọi API hoặc domain event. Ví dụ, module `ordering` lưu đơn hàng và phát `OrderPlaced`; module `notification` nhận event bất đồng bộ để gửi email; module `payment` gọi cổng thanh toán. Khi sự cố xảy ra, đội vận hành cần ghép log từ nhiều module để biết bước nào diễn ra trước, thời gian chờ ở đâu và lỗi bắt đầu từ thời điểm nào.
+In a Spring Boot application using **Spring Modulith**, application modules collaborate via API calls or domain events. For example, the `ordering` module saves an order and emits `OrderPlaced`; the `notification` module receives the event asynchronously to send an email; the `payment` module calls a payment gateway. When an incident happens, operations teams need to combine logs from multiple modules to see which step ran first, where waiting occurred, and when the error started.
 
-Nếu mỗi service, container hoặc log appender ghi timestamp theo timezone riêng, cùng một sự kiện có thể xuất hiện dưới những giờ khác nhau. Một log ghi `09:00` theo UTC+7 và log khác ghi `02:00Z` thực ra có thể là cùng một thời điểm, nhưng người đọc khó nhận ra nếu timestamp không có offset. Nếu đồng hồ máy chủ lệch nhau, ngay cả log đã chuẩn hóa UTC cũng có thể bị sắp xếp sai theo thời gian.
+If each service, container, or log appender writes timestamps in its own timezone, the same event can appear under different clock times. One log showing `09:00` in UTC+7 and another showing `02:00Z` may actually be the exact same instant, yet readers struggle to recognize that if timestamps lack offsets. If host clocks drift apart, even UTC-normalized logs can sort in the wrong chronological order.
 
-Đồng bộ thời gian vì vậy gồm **hai việc khác nhau**:
+Time synchronization therefore consists of **two distinct tasks**:
 
-1. **Chuẩn hóa biểu diễn:** thống nhất cách ghi timestamp, thường dùng UTC và định dạng ISO 8601/RFC 3339 có offset rõ ràng.
-2. **Đồng bộ đồng hồ thực:** bảo đảm các node/container lấy thời gian hệ thống từ nguồn thời gian đáng tin cậy và có độ lệch nằm trong giới hạn chấp nhận được.
+1. **Standardizing representation:** unifying how timestamps are formatted, typically using UTC and ISO 8601/RFC 3339 with an explicit offset.
+2. **Synchronizing real clocks:** ensuring nodes/containers obtain system time from a reliable time source with drift kept within acceptable bounds.
 
-Chỉ đổi timezone sang UTC không sửa được clock drift. Ngược lại, đồng bộ NTP tốt nhưng log không ghi offset vẫn khiến việc đối chiếu giữa các vùng khó hiểu.
+Switching the timezone to UTC alone does not fix clock drift. Conversely, good NTP synchronization without recording offsets in logs still makes cross-region correlation confusing.
 
-Bài học thuộc chương **Logging** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác khi ứng dụng Spring Boot vận hành, thông qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Logging** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module teaches how to use Spring Modulith to document application module boundaries and observe interactions while a Spring Boot application runs, using the module graph, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn `Instant`, `OffsetDateTime`, `ZonedDateTime` và `LocalDateTime` đúng ngữ nghĩa.
-- Chuẩn hóa timestamp log và telemetry về UTC mà vẫn giữ được thời điểm thực.
-- Cấu hình Logback/Spring Boot ghi timestamp có offset, đồng thời giữ trace ID và span ID.
-- Phân biệt thời điểm event xảy ra, event được publish, listener xử lý và log được ghi.
-- Đồng bộ đồng hồ ở máy chủ/container bằng NTP/chrony và nhận biết clock skew.
-- Cấu hình database/JDBC dùng timezone nhất quán.
-- Dùng monotonic clock để đo duration thay vì trừ hai wall-clock timestamps.
-- Kiểm thử thời gian xác định bằng `Clock.fixed` và xử lý timezone/DST đúng cách.
+- Choose `Instant`, `OffsetDateTime`, `ZonedDateTime`, and `LocalDateTime` with accurate semantics.
+- Normalize log and telemetry timestamps to UTC while preserving the true instant.
+- Configure Logback/Spring Boot to log timestamps with offsets while keeping trace IDs and span IDs.
+- Distinguish when an event occurred, when it was published, when a listener processed it, and when logs were written.
+- Synchronize host/container clocks with NTP/chrony and recognize clock skew.
+- Configure databases/JDBC to use consistent timezones.
+- Use a monotonic clock to measure durations instead of subtracting two wall-clock timestamps.
+- Write deterministic time tests with `Clock.fixed` and handle timezones/DST properly.
 
-## 2. Timestamp, timezone và clock là ba khái niệm khác nhau
+## 2. Timestamp, Timezone, and Clock Are Three Different Concepts
 
-### 2.1. Instant biểu diễn một thời điểm tuyệt đối
+### 2.1. Instant Represents an Absolute Point in Time
 
-`Instant` trong Java biểu diễn một điểm trên timeline theo UTC, không gắn với timezone địa phương. Ví dụ:
+In Java, `Instant` represents a point on the UTC timeline, unattached to any local timezone. Example:
 
 ~~~java
 Instant occurredAt = Instant.parse("2026-11-27T02:00:00Z");
 ~~~
 
-Đây là một thời điểm duy nhất. Khi hiển thị tại Việt Nam, nó có thể được chuyển thành `2026-11-27T09:00:00+07:00`; hai biểu diễn cùng một instant.
+This is a single point in time. When displayed in Vietnam, it can be converted to `2026-11-27T09:00:00+07:00`; both represent the same instant.
 
-### 2.2. Offset và ZoneId mang thông tin khác nhau
+### 2.2. Offset and ZoneId Carry Different Information
 
-| Kiểu Java | Chứa thông tin | Dùng khi nào? |
+| Java Type | Information Held | When to Use? |
 | --- | --- | --- |
-| `Instant` | Thời điểm tuyệt đối theo UTC. | Log timestamp, event occurrence time, thời điểm tạo/cập nhật dữ liệu. |
-| `OffsetDateTime` | Ngày giờ kèm UTC offset như `+07:00`. | API cần biểu diễn timestamp kèm offset rõ ràng. |
-| `ZonedDateTime` | Ngày giờ, offset và vùng timezone như `Asia/Ho_Chi_Minh`. | Quy tắc lịch theo giờ địa phương, có DST hoặc quy tắc vùng. |
-| `LocalDateTime` | Ngày giờ trên đồng hồ địa phương, không có offset/zone. | Giờ mở cửa hoặc thời gian địa phương khi zone được lưu riêng. Không đủ để biểu diễn một thời điểm toàn cầu. |
-| `LocalDate` / `LocalTime` | Ngày hoặc giờ địa phương, không có zone. | Ngày sinh, giờ mở cửa, giờ làm việc theo ngữ cảnh. |
+| `Instant` | Absolute point in time in UTC. | Log timestamps, event occurrence times, record creation/update timestamps. |
+| `OffsetDateTime` | Date-time paired with a UTC offset such as `+07:00`. | APIs needing timestamps serialized with an explicit offset. |
+| `ZonedDateTime` | Date-time, offset, and timezone region such as `Asia/Ho_Chi_Minh`. | Local calendar scheduling rules, DST, or regional rules. |
+| `LocalDateTime` | Date-time on a local wall clock, without offset/zone. | Opening hours or local times when the zone is stored separately. Insufficient to represent a global instant. |
+| `LocalDate` / `LocalTime` | Local date or time, without zone. | Birthdays, opening hours, or business hours in context. |
 
-Không dùng `LocalDateTime` đơn lẻ làm timestamp xuyên service. Chuỗi `2026-11-27T09:00:00` không cho biết nó thuộc UTC, UTC+7 hay một vùng có daylight saving time.
+Do not use `LocalDateTime` alone as a cross-service timestamp. The string `2026-11-27T09:00:00` does not say whether it belongs to UTC, UTC+7, or a daylight saving time zone.
 
-### 2.3. UTC không phải timezone của người dùng
+### 2.3. UTC Is Not the User's Timezone
 
-UTC là chuẩn thuận tiện để lưu và truyền thời điểm. Khi hiển thị cho người dùng, chuyển `Instant` sang timezone phù hợp:
+UTC is a convenient standard for storing and transmitting points in time. When displaying to users, convert `Instant` to the appropriate timezone:
 
 ~~~java
 Instant instant = Instant.parse("2026-11-27T02:00:00Z");
@@ -67,49 +67,49 @@ System.out.println(vietnamTime);
 // 2026-11-27T09:00+07:00[Asia/Ho_Chi_Minh]
 ~~~
 
-Không cần thay đổi instant khi đổi timezone; chỉ thay đổi cách biểu diễn. Dùng IANA Zone ID như `Asia/Ho_Chi_Minh`, `Europe/Paris` hoặc `America/New_York` khi cần quy tắc vùng. Một offset cố định như `+07:00` không mô tả quy tắc DST của một vùng khác.
+You do not alter the instant when changing timezones; only its representation changes. Use an IANA Zone ID such as `Asia/Ho_Chi_Minh`, `Europe/Paris`, or `America/New_York` when regional rules apply. A fixed offset like `+07:00` does not describe another region's DST rules.
 
-## 3. Chuẩn timestamp cho log và event
+## 3. Timestamp Standards for Logs and Events
 
-### 3.1. Chọn UTC và định dạng có offset
+### 3.1. Choose UTC and an Offset-Explicit Format
 
-Một format dễ trao đổi giữa log aggregator, tracing backend và service là ISO 8601/RFC 3339 với UTC:
+An easily interoperable format across log aggregators, tracing backends, and services is ISO 8601/RFC 3339 with UTC:
 
 ~~~text
 2026-11-27T02:00:00.123Z
 ~~~
 
-Hoặc biểu diễn cùng thời điểm bằng offset:
+Or representing the same instant with an offset:
 
 ~~~text
 2026-11-27T09:00:00.123+07:00
 ~~~
 
-Hai giá trị trên tương đương về thời điểm. Chữ `Z` có nghĩa offset UTC. Không ghi timestamp không có offset nếu nó được dùng để đối chiếu giữa nhiều service.
+These two values denote the exact same point in time. The letter `Z` means UTC offset. Never write timestamps without an offset if they will be compared across multiple services.
 
-Nên thống nhất:
+Standardize on:
 
-- Dùng UTC trong log, event contract và dữ liệu lưu trữ cần so sánh xuyên hệ thống.
-- Dùng ISO 8601/RFC 3339 có `Z` hoặc offset tường minh.
-- Thống nhất độ chính xác khi hiển thị, ví dụ milliseconds; không cắt độ chính xác trong dữ liệu nếu nghiệp vụ cần microseconds/nanoseconds.
-- Giữ timezone gốc riêng nếu nghiệp vụ cần biết vùng lịch của người dùng, chẳng hạn lịch hẹn theo `Asia/Ho_Chi_Minh`.
-- Parse timestamp theo định dạng đã công bố; từ chối hoặc xử lý rõ chuỗi thiếu offset.
+- Using UTC in logs, event contracts, and persisted data compared across systems.
+- Using ISO 8601/RFC 3339 with `Z` or an explicit offset.
+- Standardizing display precision, e.g., milliseconds; avoid truncating stored precision if business logic needs microseconds/nanoseconds.
+- Storing the original timezone separately if business logic needs the user's calendar zone, such as appointments in `Asia/Ho_Chi_Minh`.
+- Parsing timestamps per a published format; reject or explicitly handle strings missing an offset.
 
-### 3.2. Phân biệt các loại timestamp trong event flow
+### 3.2. Distinguishing Timestamp Types in an Event Flow
 
-Một domain event có thể đi qua nhiều mốc thời gian. Đừng dùng một trường tên `timestamp` cho mọi ý nghĩa:
+A domain event can pass through multiple time milestones. Do not overload a single `timestamp` field for every meaning:
 
-| Trường đề xuất | Ý nghĩa |
+| Recommended Field | Meaning |
 | --- | --- |
-| `occurredAt` | Thời điểm sự kiện nghiệp vụ thực sự xảy ra. |
-| `publishedAt` | Thời điểm publisher công bố/gửi event, nếu ứng dụng ghi nhận riêng. |
-| `processedAt` | Thời điểm listener bắt đầu hoặc hoàn tất xử lý; nên tách `processingStartedAt` và `processedAt` nếu cần đo duration. |
-| Log `timestamp` | Thời điểm bản ghi log được tạo/ghi nhận bởi logging pipeline. |
-| Collector observed time | Thời điểm collector quan sát/nhận bản ghi telemetry. |
+| `occurredAt` | Moment the business event actually occurred. |
+| `publishedAt` | Moment the publisher emitted/sent the event, if tracked separately. |
+| `processedAt` | Moment the listener started or finished processing; split `processingStartedAt` and `processedAt` if measuring duration. |
+| Log `timestamp` | Moment the log record was created/recorded by the logging pipeline. |
+| Collector observed time | Moment the collector observed/received the telemetry record. |
 
-Ví dụ, một đơn hàng được tạo lúc 09:00 nhưng listener gửi email lúc 09:00:03. Log listener xuất hiện sau log publisher là bình thường. Chênh lệch ba giây có thể là thời gian commit, queueing hoặc scheduling, không nhất thiết là clock skew.
+For instance, an order is created at 09:00 while a listener sends an email at 09:00:03. Seeing listener logs appear after publisher logs is normal. A three-second gap may reflect commit time, queueing, or scheduling, not necessarily clock skew.
 
-### 3.3. Ví dụ domain event dùng Instant
+### 3.3. Example Domain Event Using Instant
 
 ~~~java
 package com.example.shop.ordering;
@@ -123,7 +123,7 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Service nên nhận `Clock` qua dependency injection:
+Services should receive `Clock` via dependency injection:
 
 ~~~java
 package com.example.shop.ordering;
@@ -152,11 +152,11 @@ public class OrderService {
 }
 ~~~
 
-`occurredAt` ở đây là thời điểm code nghiệp vụ tạo event. Nếu event được lưu trong outbox hoặc publication registry, thời điểm persist/publish có thể khác và cần trường hoặc metadata riêng nếu bài toán cần đo. Không thay `occurredAt` bằng thời điểm listener nhận event.
+`occurredAt` here is the moment business code created the event. If the event is stored in an outbox or publication registry, the persist/publish time may differ and warrant a separate field or metadata if measurement is needed. Never replace `occurredAt` with the time the listener received the event.
 
-### 3.4. Dùng Clock thay cho gọi thời gian rải rác
+### 3.4. Use Clock Instead of Scattered Time Calls
 
-Khai báo một bean:
+Declare a bean:
 
 ~~~java
 package com.example.shop.config;
@@ -175,22 +175,22 @@ class TimeConfiguration {
 }
 ~~~
 
-Inject cùng `Clock` vào service, listener và các thành phần cần thời gian. Lợi ích:
+Inject the same `Clock` into services, listeners, and components needing time. Benefits:
 
-- Logic dễ kiểm thử với clock cố định.
-- Không gọi `Instant.now()` rải rác trong domain code.
-- Có một điểm cấu hình rõ ràng cho nguồn wall clock của ứng dụng.
-- Có thể thay clock trong test mà không phải sửa logic nghiệp vụ.
+- Logic is easy to test with a fixed clock.
+- No scattered `Instant.now()` calls across domain code.
+- A single clear configuration point for the application's wall-clock source.
+- You can swap the clock in tests without altering business logic.
 
-`Clock.systemUTC()` vẫn đọc system clock của máy chạy ứng dụng; nó **không đồng bộ NTP** và không sửa clock drift ở node.
+`Clock.systemUTC()` still reads the host machine's system clock; it **does not synchronize NTP** and does not fix clock drift on the node.
 
-## 4. Cấu hình Logback và Spring Boot ghi UTC
+## 4. Configuring Logback and Spring Boot to Log UTC
 
-Spring Boot mặc định thường dùng Logback nếu không thay logging implementation. Với Logback, pattern date converter cho phép chỉ định timezone sau dấu phẩy.
+Spring Boot defaults to Logback unless the logging implementation is replaced. With Logback, the date converter pattern allows specifying a timezone after a comma.
 
-### 4.1. Cấu hình nhanh qua application.yml
+### 4.1. Quick Configuration via application.yml
 
-Ví dụ:
+Example:
 
 ~~~yaml
 logging:
@@ -199,19 +199,19 @@ logging:
     file: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX,UTC} %-5level [%thread] %logger{36} traceId=%X{traceId} spanId=%X{spanId} - %msg%n"
 ~~~
 
-Giải thích:
+Explanation:
 
-- `%d{...,UTC}` định dạng timestamp theo UTC.
-- `XXX` in offset theo dạng `Z` hoặc `+hh:mm`.
-- `%thread` giúp nhận biết log đến từ thread nào, hữu ích khi listener chạy bất đồng bộ.
-- `%X{traceId}` và `%X{spanId}` đọc correlation fields trong MDC khi Micrometer Tracing logging integration đã thiết lập chúng.
-- `%msg%n` ghi message và xuống dòng.
+- `%d{...,UTC}` formats timestamps in UTC.
+- `XXX` prints the offset as `Z` or `+hh:mm`.
+- `%thread` identifies which thread emitted the log, helpful when listeners run asynchronously.
+- `%X{traceId}` and `%X{spanId}` read correlation fields from MDC when Micrometer Tracing's logging integration sets them.
+- `%msg%n` writes the message and newline.
 
-Nếu dùng Log4j2 hoặc logging encoder khác, pattern và cách đặt timezone có thể khác. Hãy kiểm tra logging implementation thực tế thay vì copy cú pháp Logback.
+If using Log4j2 or another logging encoder, pattern syntax and timezone settings may differ. Check your actual logging implementation rather than copying Logback syntax verbatim.
 
-### 4.2. Cấu hình bằng logback-spring.xml
+### 4.2. Configuring via logback-spring.xml
 
-Khi cần kiểm soát appender rõ hơn:
+When finer appender control is needed:
 
 ~~~xml
 <configuration>
@@ -227,9 +227,9 @@ Khi cần kiểm soát appender rõ hơn:
 </configuration>
 ~~~
 
-Đặt file tại `src/main/resources/logback-spring.xml` nếu dùng Spring Boot extensions. Nếu thay file cấu hình logging mặc định, hãy giữ lại các appender, rolling policy, file output và cấu hình level mà ứng dụng đang cần; ví dụ trên chỉ minh họa format console tối thiểu.
+Place the file at `src/main/resources/logback-spring.xml` when using Spring Boot extensions. If overriding default logging config, preserve any appenders, rolling policies, file outputs, and log levels the application needs; the example above shows only a minimal console format.
 
-### 4.3. Ví dụ log sau khi chuẩn hóa
+### 4.3. Example Logs After Normalization
 
 ~~~text
 2026-11-27T02:00:00.123Z INFO  [http-nio-8080-exec-1] c.e.shop.ordering.OrderService traceId=4bf92f... spanId=00f067... - event=OrderPlaced orderId=...
@@ -237,13 +237,13 @@ Khi cần kiểm soát appender rõ hơn:
 2026-11-27T02:00:00.188Z INFO  [module-event-1] c.e.shop.notification.OrderListener traceId=4bf92f... spanId=9c12ab... - notification sent
 ~~~
 
-Các dòng trên là dữ liệu giả lập. Cùng trace ID cho thấy các log có thể được liên kết với một trace; span ID khác nhau cho biết chúng thuộc những span khác nhau. Nếu context không được truyền qua executor, listener có thể không có trace ID hoặc có trace ID khác.
+These lines are synthetic data. Matching trace IDs show the logs can be linked to one trace; different span IDs indicate different spans. If context is not propagated across the executor, listener logs may lack a trace ID or carry a different trace ID.
 
-**Không ghi toàn bộ payload, email, token hoặc thông tin thanh toán vào log để bù cho việc thiếu trace.** Hãy dùng correlation ID được phép và các field nghiệp vụ tối thiểu.
+**Do not log full payloads, emails, tokens, or payment details to compensate for missing traces.** Use approved correlation IDs and minimal business fields.
 
-## 5. Structured logging và timestamp trong pipeline
+## 5. Structured Logging and Pipeline Timestamps
 
-Log dạng text phù hợp đọc nhanh, nhưng hệ thống tập trung thường dùng JSON để parser không phải tách chuỗi tự do. Một bản ghi có cấu trúc có thể như sau:
+Plain-text logs are convenient for quick reading, whereas centralized systems typically use JSON so parsers avoid free-text splitting. A structured record might look like:
 
 ~~~json
 {
@@ -258,51 +258,51 @@ Log dạng text phù hợp đọc nhanh, nhưng hệ thống tập trung thườ
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `@timestamp` là thời điểm log record được ghi nhận.
-- `occurredAt` là thời điểm nghiệp vụ trong event.
-- `traceId`/`spanId` nối log với trace.
-- `service.name` nhận diện service/ứng dụng.
+- `@timestamp` is when the log record was captured.
+- `occurredAt` is the business occurrence time inside the event.
+- `traceId`/`spanId` link the log to the trace.
+- `service.name` identifies the service/application.
 
-Không ghi `@timestamp` bằng giờ địa phương thiếu offset. Nếu dùng Spring Boot structured logging hoặc JSON encoder, cấu hình cụ thể phụ thuộc phiên bản Boot và encoder; cần xác nhận output thực tế có UTC/offset đúng như mong đợi.
+Never record `@timestamp` in local time without an offset. When using Spring Boot structured logging or JSON encoders, exact settings depend on Boot version and encoder; verify actual output produces the expected UTC/offset format.
 
-### 5.1. Timestamp của log và observed timestamp của collector
+### 5.1. Log Timestamp vs. Collector Observed Timestamp
 
-Trong pipeline tập trung, có thể tồn tại hai thời điểm:
+In a centralized pipeline, two timestamps can exist:
 
-1. **Timestamp nguồn:** thời điểm ứng dụng tạo log record.
-2. **Observed timestamp:** thời điểm collector nhận hoặc quan sát record.
+1. **Source timestamp:** when the application created the log record.
+2. **Observed timestamp:** when the collector received or observed the record.
 
-Hai thời điểm khác nhau giúp nhận ra log bị trễ do buffering, mạng hoặc queue. Nếu collector ghi đè timestamp nguồn bằng thời điểm nhận, đội vận hành mất khả năng đo độ trễ vận chuyển và có thể hiểu nhầm thứ tự sự kiện.
+Having both timestamps exposes delivery delays caused by buffering, networking, or queueing. If the collector overwrites the source timestamp with the ingestion time, operators lose visibility into transport latency and may misread event ordering.
 
-Với OpenTelemetry Logs data model, `Timestamp` và `ObservedTimestamp` có ý nghĩa riêng. Hãy giữ cả hai khi pipeline có thể cung cấp chúng; không thay timestamp nguồn bằng thời điểm ingest nếu cần điều tra event chronology.
+In the OpenTelemetry Logs data model, `Timestamp` and `ObservedTimestamp` have distinct meanings. Preserve both when the pipeline supplies them; never replace the source timestamp with ingestion time when investigating event chronology.
 
-## 6. Đồng bộ đồng hồ ở máy chủ và container
+## 6. Synchronizing Clocks on Hosts and Containers
 
-### 6.1. UTC format không sửa clock skew
+### 6.1. UTC Formatting Does Not Fix Clock Skew
 
-Giả sử node A nhanh hơn giờ chuẩn 800 ms, node B chậm hơn 500 ms. Cả hai đều ghi UTC:
+Suppose node A runs 800 ms fast and node B runs 500 ms slow. Both log in UTC:
 
 ~~~text
 Node A: 2026-11-27T02:00:00.800Z
 Node B: 2026-11-27T01:59:59.500Z
 ~~~
 
-Nếu cùng một hoạt động đi qua hai node, timestamp có thể tạo cảm giác node B chạy trước node A dù thực tế nó nhận request sau. Đổi timezone không thay đổi độ lệch này.
+If a single operation traverses both nodes, timestamps can make it look like node B ran before node A even though it received the request later. Changing the timezone does not eliminate this skew.
 
-**Clock skew** là độ lệch giữa đồng hồ của một node và nguồn tham chiếu hoặc giữa các node. Độ lệch nhỏ có thể chấp nhận được trong nhiều ứng dụng; hệ thống tài chính, audit, giao dịch phân tán hoặc đo SLA có thể cần ngưỡng chặt hơn và giám sát riêng.
+**Clock skew** is the difference between a node's clock and a reference source, or between nodes. Small skew is tolerable in many applications; financial systems, auditing, distributed transactions, or SLA measurement may require tighter thresholds and dedicated monitoring.
 
-### 6.2. Dùng NTP hoặc chrony ở tầng hạ tầng
+### 6.2. Using NTP or chrony at the Infrastructure Layer
 
-Đồng bộ thời gian hệ điều hành thường do hạ tầng quản lý:
+Operating system time synchronization is normally managed by infrastructure:
 
-- Linux có thể dùng `chronyd`/`chronyc` hoặc dịch vụ NTP tương đương.
-- Máy ảo, Kubernetes node và host container cần được đồng bộ với nguồn thời gian đáng tin cậy.
-- Môi trường có yêu cầu chính xác cao có thể dùng nguồn PTP hoặc hạ tầng time service chuyên dụng.
-- Theo dõi trạng thái đồng bộ, offset, jitter và mất kết nối tới time source.
+- Linux hosts can run `chronyd`/`chronyc` or an equivalent NTP service.
+- Virtual machines, Kubernetes nodes, and container hosts must sync against reliable time sources.
+- High-precision environments may use PTP sources or dedicated time-service infrastructure.
+- Monitor sync status, offset, jitter, and loss of connectivity to time sources.
 
-Ví dụ lệnh kiểm tra trên Linux khi hệ thống có chrony:
+Example diagnostic commands on Linux when chrony is available:
 
 ~~~bash
 chronyc tracking
@@ -310,38 +310,38 @@ chronyc sources -v
 timedatectl status
 ~~~
 
-Các lệnh chỉ đọc trạng thái. Cách cài đặt, bật dịch vụ và cấu hình nguồn thời gian phụ thuộc bản phân phối Linux, quyền quản trị và hạ tầng. Ứng dụng Spring Boot không nên tự chạy lệnh NTP để sửa đồng hồ của node.
+These commands are read-only status checks. How to install, enable services, and configure time sources depends on the Linux distribution, administrative permissions, and infrastructure. A Spring Boot application should not run NTP commands itself to adjust node clocks.
 
-### 6.3. Container dùng clock của host
+### 6.3. Containers Share the Host Clock
 
-Container thông thường chia sẻ system clock của kernel host. Nếu nhiều container trên cùng node ghi timestamp lệch, nguyên nhân thường nằm ở host clock, cấu hình timezone/formatter hoặc pipeline log, không phải mỗi container có một đồng hồ độc lập.
+Standard containers share the host kernel's system clock. If multiple containers on the same node emit skewed timestamps, the cause is usually the host clock, timezone/formatter configuration, or log pipeline—not independent clocks per container.
 
-Trong Kubernetes, cần giám sát node time synchronization và xử lý node bị drift. Restart pod không phải cách sửa clock skew của host. Khi pod chuyển node, log có thể xuất hiện timestamp khác nếu node mới chưa đồng bộ.
+In Kubernetes, monitor node time synchronization and remediate drifted nodes. Restarting a pod does not fix host clock skew. When a pod reschedules to another node, log timestamps may jump if the new node is out of sync.
 
-### 6.4. Giám sát clock offset
+### 6.4. Monitoring Clock Offset
 
-Không chỉ kiểm tra timezone một lần khi triển khai. Nên theo dõi:
+Do not check timezone only once at deployment. Continuously track:
 
-- Offset so với time source.
-- Trạng thái NTP/chrony synchronization.
-- Jitter hoặc thay đổi đột ngột của clock.
-- Số node không đồng bộ.
-- Tương quan giữa source timestamp và collector observed timestamp.
+- Offset relative to the time source.
+- NTP/chrony synchronization state.
+- Jitter or sudden clock jumps.
+- Count of unsynchronized nodes.
+- Discrepancy between source timestamps and collector observed timestamps.
 
-Nếu hạ tầng có metric clock offset, tạo alert theo ngưỡng vận hành đã thống nhất. Đừng tự đặt một ngưỡng millisecond cho mọi hệ thống; yêu cầu phụ thuộc độ chính xác nghiệp vụ và độ ổn định của time source.
+If your infrastructure exposes a clock offset metric, alert on an agreed operational threshold. Do not hardcode a single millisecond threshold for every system; requirements depend on business precision needs and time-source stability.
 
-## 7. Database và JDBC cũng cần timezone nhất quán
+## 7. Databases and JDBC Also Need Consistent Timezones
 
-Ngay cả khi log ghi UTC, dữ liệu database có thể bị diễn giải sai nếu schema hoặc session timezone không rõ.
+Even when logs record UTC, database values can be misinterpreted if schemas or session timezones are ambiguous.
 
-### 7.1. PostgreSQL: timestamp with time zone và without time zone
+### 7.1. PostgreSQL: timestamp with time zone vs. without time zone
 
-Trong PostgreSQL:
+In PostgreSQL:
 
-- `timestamp with time zone` (thường viết `timestamptz`) biểu diễn một instant. PostgreSQL chuẩn hóa thời điểm nội bộ và hiển thị theo timezone của session.
-- `timestamp without time zone` chỉ là ngày giờ địa phương, không mang offset/zone.
+- `timestamp with time zone` (commonly written `timestamptz`) represents an instant. PostgreSQL normalizes the instant internally and formats it according to the session timezone.
+- `timestamp without time zone` is merely a local date-time carrying no offset/zone.
 
-Ví dụ schema cho thời điểm event:
+Example schema for event occurrence time:
 
 ~~~sql
 CREATE TABLE order_event (
@@ -350,17 +350,17 @@ CREATE TABLE order_event (
 );
 ~~~
 
-Có thể đặt timezone session là UTC:
+You can set the session timezone to UTC:
 
 ~~~sql
 SET TIME ZONE 'UTC';
 ~~~
 
-`timestamptz` không lưu lại tên zone gốc như `Asia/Ho_Chi_Minh`; nó lưu thời điểm. Nếu nghiệp vụ cần giữ vùng lịch đã chọn, lưu thêm `zone_id` riêng.
+`timestamptz` does not store the original zone name such as `Asia/Ho_Chi_Minh`; it stores the instant. If business logic must remember the chosen calendar zone, store a separate `zone_id` column.
 
-### 7.2. Cấu hình Hibernate/JDBC
+### 7.2. Configuring Hibernate/JDBC
 
-Với Hibernate, có thể cấu hình JDBC timezone:
+With Hibernate, you can configure the JDBC timezone:
 
 ~~~yaml
 spring:
@@ -371,26 +371,26 @@ spring:
           time_zone: UTC
 ~~~
 
-Đây là cấu hình Hibernate; hiệu quả còn phụ thuộc mapping Java type, JDBC driver và kiểu cột database. Hãy xác minh round-trip bằng một giá trị `Instant` đã biết, không chỉ dựa vào cấu hình.
+This is a Hibernate setting; actual behavior also depends on Java type mappings, the JDBC driver, and database column types. Verify round-trip behavior using a known `Instant` value rather than relying solely on configuration.
 
-### 7.3. Lưu thời điểm và lưu timezone nghiệp vụ
+### 7.3. Storing an Instant vs. Storing a Business Timezone
 
-Ví dụ lịch hẹn lúc 09:00 tại Việt Nam:
+Example appointment at 09:00 in Vietnam:
 
-- Thời điểm tuyệt đối: `Instant` tương ứng.
-- Vùng lịch: `Asia/Ho_Chi_Minh`.
-- Giờ địa phương ban đầu: 09:00.
+- Absolute point in time: the corresponding `Instant`.
+- Calendar zone: `Asia/Ho_Chi_Minh`.
+- Original local wall time: 09:00.
 
-Nếu chỉ lưu instant, ứng dụng vẫn hiển thị được giờ tương đương ở các vùng khác. Nếu cần bảo toàn ý nghĩa “09:00 giờ địa phương” cho lịch định kỳ hoặc audit, lưu cả `ZoneId` và quy tắc nghiệp vụ.
+If you store only the instant, the application can still display the equivalent time in other zones. If you must preserve the meaning "09:00 local time" for recurring schedules or audits, store both `ZoneId` and the business rule.
 
-## 8. DST và giờ địa phương
+## 8. DST and Local Time
 
-Một số vùng có daylight saving time (DST), khiến đồng hồ địa phương nhảy tới hoặc lùi lại theo mùa. Có hai trường hợp khó:
+Some regions observe daylight saving time (DST), shifting local clocks forward or backward seasonally. Two tricky edge cases occur:
 
-- **Gap:** một số giờ địa phương không tồn tại khi đồng hồ nhảy tới.
-- **Overlap:** một số giờ địa phương xuất hiện hai lần khi đồng hồ lùi lại.
+- **Gap:** certain local wall-clock times never exist when clocks spring forward.
+- **Overlap:** certain local wall-clock times occur twice when clocks fall back.
 
-Ví dụ, một lịch định kỳ “09:00 mỗi ngày tại Europe/Paris” phải dùng `ZoneId` để áp dụng quy tắc vùng theo từng ngày. Không cộng cố định 24 giờ vào một instant rồi giả định giờ địa phương vẫn là 09:00.
+For example, a recurring schedule "09:00 daily in Europe/Paris" must apply `ZoneId` per calendar date. Never add a fixed 24 hours to an instant and assume the local time remains 09:00.
 
 ~~~java
 ZoneId zone = ZoneId.of("Europe/Paris");
@@ -401,13 +401,13 @@ ZonedDateTime appointment = ZonedDateTime.of(date, localTime, zone);
 Instant scheduledAt = appointment.toInstant();
 ~~~
 
-Nếu thời gian rơi vào gap/overlap, cần xác định chính sách nghiệp vụ: đẩy tới thời điểm hợp lệ tiếp theo, chọn offset sớm/muộn hay yêu cầu người dùng chọn lại. Không để mặc định thư viện quyết định thay cho quy tắc nghiệp vụ quan trọng.
+If a time falls into a gap or overlap, define an explicit business policy: shift forward to the next valid time, pick the earlier/later offset, or ask the user to choose again. Do not let library defaults silently decide critical business rules.
 
-Đối với log vận hành, tránh ghi giờ địa phương không offset. Nếu muốn người trực ở Việt Nam đọc dễ hơn, có thể hiển thị thêm giờ địa phương trong giao diện, nhưng giữ UTC/offset chuẩn trong log gốc.
+For operational logs, avoid logging local times without offsets. If on-call engineers in Vietnam prefer reading local time, display local time in the UI while keeping standard UTC/offset timestamps in raw logs.
 
-## 9. Đo duration bằng monotonic clock, không trừ wall-clock timestamps
+## 9. Measure Durations with a Monotonic Clock, Not by Subtracting Wall-Clock Timestamps
 
-`Instant.now()` và `Clock.systemUTC()` đọc **wall clock** của hệ điều hành. Đồng hồ này có thể được điều chỉnh bởi NTP, người quản trị hoặc virtualization. Nếu lấy hai instant để đo duration, đồng hồ có thể nhảy lùi hoặc tiến:
+`Instant.now()` and `Clock.systemUTC()` read the OS **wall clock**. That clock can be stepped by NTP, administrators, or virtualization. Subtracting two instants to measure duration can yield skewed results if the clock steps backward or forward:
 
 ~~~java
 Instant start = Instant.now();
@@ -416,9 +416,9 @@ Instant end = Instant.now();
 Duration elapsed = Duration.between(start, end);
 ~~~
 
-Đoạn code trên hữu ích khi cần thời điểm bắt đầu/kết thúc để audit, nhưng không phải lựa chọn tốt nhất để đo thời gian thực thi chính xác.
+That pattern is useful when recording start/end instants for auditing, but it is not the best choice for accurate execution timing.
 
-Với duration, dùng monotonic clock như `System.nanoTime()`:
+For durations, use a monotonic clock such as `System.nanoTime()`:
 
 ~~~java
 long start = System.nanoTime();
@@ -427,29 +427,29 @@ long elapsedNanos = System.nanoTime() - start;
 Duration elapsed = Duration.ofNanos(elapsedNanos);
 ~~~
 
-`nanoTime()` không biểu diễn ngày giờ, không dùng để ghi timestamp hoặc so sánh giữa process/máy. Nó chỉ phù hợp đo khoảng thời gian trong cùng một tiến trình. Với ứng dụng Spring Boot, Micrometer `Timer` thường là lựa chọn tốt hơn vì có thể xuất count, total time và phân phối độ trễ.
+`nanoTime()` does not represent wall-clock date/time and must never be logged as a timestamp or compared across processes/machines. It is strictly for measuring elapsed intervals within the same process. In Spring Boot applications, Micrometer `Timer` is usually a better choice because it records counts, total time, and latency distributions:
 
 ~~~java
 Timer timer = registry.timer("payment.authorization");
 timer.record(() -> paymentGateway.authorize(orderId));
 ~~~
 
-Timer dùng clock/registry phù hợp để đo duration và xuất metrics; không cần tự trừ hai wall-clock timestamps.
+Timer uses an appropriate clock/registry to measure durations and export metrics; there is no need to subtract wall-clock timestamps manually.
 
-## 10. Đồng bộ timestamp với trace và log correlation
+## 10. Synchronizing Timestamps with Trace and Log Correlation
 
-### 10.1. Timestamp giúp đặt sự kiện trên timeline; trace ID giúp liên kết nhân quả
+### 10.1. Timestamps Place Events on a Timeline; Trace IDs Link Causality
 
-Timestamp trả lời “log được ghi lúc nào?”. Trace ID trả lời “log/span này thuộc luồng xử lý nào?”. Hai thông tin bổ sung nhau.
+Timestamps answer "when was this log written?". Trace IDs answer "which processing flow does this log/span belong to?". Both pieces of information complement each other.
 
-Trong Micrometer Tracing/Spring Boot, trace context thường được đưa vào MDC để logging pattern có thể in:
+In Micrometer Tracing/Spring Boot, trace context is typically placed into MDC so logging patterns can print:
 
-- `traceId`: định danh trace.
-- `spanId`: định danh span hiện hành.
+- `traceId`: trace identifier.
+- `spanId`: current span identifier.
 
-Khi ứng dụng xử lý async, context propagation giúp MDC/tracing context đi cùng task nếu executor được cấu hình đúng. Nhưng timestamp đồng bộ không tự nối trace; trace ID giống nhau cũng không đảm bảo các node có đồng hồ chính xác.
+When the application runs async tasks, context propagation carries MDC/tracing context along with the task if the executor is properly configured. However, synchronized timestamps do not stitch traces together automatically, and matching trace IDs do not guarantee node clocks are accurate.
 
-### 10.2. Ví dụ log event trong Spring Modulith listener
+### 10.2. Example Event Logging in a Spring Modulith Listener
 
 ~~~java
 package com.example.shop.notification;
@@ -484,32 +484,32 @@ class OrderNotificationListener {
             processingStartedAt
         );
 
-        // Thực hiện gửi thông báo.
+        // Perform notification delivery.
     }
 }
 ~~~
 
-Trong log pattern, timestamp đầu dòng là thời điểm log được ghi; `occurredAt` là thời điểm nghiệp vụ; `processingStartedAt` là thời điểm listener bắt đầu. Từ ba giá trị này, ta có thể ước lượng độ trễ event tới listener nếu clocks được đồng bộ và semantics đã rõ.
+In the log line, the leading timestamp is when the log was recorded; `occurredAt` is the business occurrence time; `processingStartedAt` is when the listener began running. From these three values, you can estimate event delivery lag to the listener if clocks are synchronized and semantics are clear.
 
-`@ApplicationModuleListener` xử lý event theo semantics transactional/asynchronous của Spring Modulith. Nếu listener chạy trên thread khác, hãy kiểm tra context propagation để log có trace ID/span ID phù hợp; không giả định chỉ vì event là nội bộ tiến trình mà MDC tự được sao chép.
+`@ApplicationModuleListener` processes events under Spring Modulith's transactional/asynchronous semantics. If the listener runs on another thread, check context propagation so logs carry the right trace ID/span ID; do not assume MDC is copied automatically just because the event is in-process.
 
-### 10.3. Đừng dùng timestamp làm khóa sắp xếp duy nhất
+### 10.3. Never Use Timestamps as the Sole Ordering Key
 
-Hai log có thể có cùng millisecond; hai node có thể lệch clock; event có thể được xử lý không theo thứ tự publish. Khi cần xác định thứ tự, kết hợp:
+Two logs may share the exact same millisecond; two nodes may have clock skew; events may be processed out of publish order. When determining ordering, combine:
 
-- Trace parent/child và span links để hiểu quan hệ thực thi.
-- Message ID, partition/offset hoặc sequence number để xác định thứ tự message theo broker.
-- Aggregate version hoặc event sequence để xác định thứ tự nghiệp vụ.
-- Correlation ID để liên kết các bước cùng giao dịch.
-- Timestamp để biết thời điểm gần đúng và đo latency khi clock đủ chính xác.
+- Trace parent/child links and span links to understand execution relationships.
+- Message IDs, partitions/offsets, or sequence numbers to establish broker message order.
+- Aggregate versions or event sequence numbers to establish business order.
+- Correlation IDs to connect steps of the same transaction.
+- Timestamps for approximate timing and latency measurement when clocks are accurate enough.
 
-Không kết luận quan hệ nhân quả chỉ từ việc một timestamp nhỏ hơn timestamp khác.
+Never infer causality solely because one timestamp is smaller than another.
 
-## 11. Kiểm thử timestamp và timezone
+## 11. Testing Timestamps and Timezones
 
-### 11.1. Dùng Clock.fixed để kiểm thử ổn định
+### 11.1. Use Clock.fixed for Deterministic Tests
 
-Thay vì chờ thời gian thực:
+Instead of waiting on real wall time:
 
 ~~~java
 Instant fixedInstant = Instant.parse("2026-11-27T02:00:00Z");
@@ -518,9 +518,9 @@ Clock fixedClock = Clock.fixed(fixedInstant, ZoneOffset.UTC);
 OrderService service = new OrderService(fixedClock, eventPublisher);
 ~~~
 
-Khi gọi `placeOrder()`, event luôn có `occurredAt` bằng instant đã cố định. Test không phụ thuộc timezone của máy developer hoặc CI.
+When `placeOrder()` runs, the event always gets `occurredAt` equal to the fixed instant. Tests do not depend on the developer's or CI runner's local timezone.
 
-### 11.2. Kiểm tra chuyển đổi timezone
+### 11.2. Testing Timezone Conversions
 
 ~~~java
 Instant instant = Instant.parse("2026-11-27T02:00:00Z");
@@ -533,115 +533,115 @@ assertEquals(
 );
 ~~~
 
-Test này xác nhận cách biểu diễn của cùng một instant tại timezone được chỉ định. Không đổi instant để “khớp giờ máy”.
+This test verifies the representation of the exact same instant in the specified timezone. Never shift the instant itself to "match machine time".
 
-### 11.3. Test logging pattern và MDC
+### 11.3. Testing Logging Patterns and MDC
 
-Một test logging integration có thể:
+A logging integration test can:
 
-1. Đặt timezone JVM khác UTC để chứng minh pattern vẫn in UTC.
-2. Đưa trace ID/span ID giả lập vào MDC.
-3. Ghi một log có `occurredAt` khác log timestamp.
-4. Xác nhận output có offset `Z` và correlation fields.
-5. Kiểm tra MDC được dọn sau scope nếu test tự đặt thủ công.
+1. Set the JVM timezone to something other than UTC to prove the pattern still prints UTC.
+2. Put synthetic trace ID/span ID values into MDC.
+3. Write a log carrying an `occurredAt` different from the log timestamp.
+4. Assert the output includes the `Z` offset and correlation fields.
+5. Verify MDC is cleared after the scope if the test set it manually.
 
-Đừng chỉ kiểm tra cấu hình YAML; hãy kiểm tra **log output thực tế** sau khi logging backend khởi động.
+Do not inspect only YAML configuration; verify **actual log output** after the logging backend initializes.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Hai service hiển thị giờ khác nhau | Log theo timezone hệ điều hành khác nhau hoặc thiếu offset. | Chuẩn hóa output UTC và in `Z`/offset tường minh. |
-| Log UTC vẫn bị sắp xếp sai | Clock drift giữa các node hoặc collector ghi đè timestamp nguồn. | Kiểm tra NTP/chrony offset và giữ source timestamp riêng. |
-| Event time khác log timestamp | Event được xử lý async, commit/queue delay hoặc log được ghi muộn. | Ghi rõ `occurredAt`, `processedAt` và log timestamp; đo event age. |
-| Listener log không có trace ID | MDC/tracing context không được truyền qua executor. | Kiểm tra task decorator và executor thực tế. |
-| API trả giờ lệch 7 tiếng | Mapping `LocalDateTime`/`Instant`, JDBC session timezone hoặc serialization không nhất quán. | Xác minh Java type, database type, JDBC và JSON offset. |
-| Timestamp không có `Z` hoặc offset | Dùng `LocalDateTime` hoặc formatter thiếu zone. | Dùng `Instant`/`OffsetDateTime` và format có offset. |
-| Lịch định kỳ chạy sai khi DST đổi | Cộng thời lượng cố định thay vì áp dụng ZoneId. | Dùng IANA ZoneId và định nghĩa chính sách gap/overlap. |
-| Duration âm hoặc quá lớn | Đo bằng wall clock bị điều chỉnh. | Dùng `System.nanoTime()` hoặc Micrometer Timer. |
-| Log aggregator hiển thị thời gian ingest | Pipeline ghi đè timestamp nguồn. | Giữ source timestamp và observed timestamp thành hai field. |
-| Timestamp event không ổn định trong test | Code gọi `Instant.now()` trực tiếp. | Inject `Clock`, dùng `Clock.fixed` trong test. |
-| Database hiển thị giờ khác khi query | Session timezone khác nhau; `timestamptz` được hiển thị theo timezone session. | Chuẩn hóa session timezone và giữ instant trong ứng dụng. |
-| Trace và log không khớp timeline | Clock skew, sampling hoặc trace context mất ở async boundary. | Kiểm tra clock, propagation và timestamp semantics riêng biệt. |
+| Two services show different clock times | Logging in different OS timezones or missing offsets. | Standardize on UTC output and print explicit `Z`/offsets. |
+| UTC logs still sort out of order | Clock drift between nodes or collector overwriting source timestamp. | Check NTP/chrony offset and keep source timestamp separate. |
+| Event time differs from log timestamp | Event processed asynchronously, commit/queue delay, or delayed log. | Log `occurredAt`, `processedAt`, and log timestamp explicitly; measure event age. |
+| Listener logs lack trace ID | MDC/tracing context not propagated across executor. | Check task decorator and actual executor. |
+| API returns time shifted by 7 hours | Inconsistent `LocalDateTime`/`Instant` mapping, JDBC session timezone, or serialization. | Verify Java type, database type, JDBC settings, and JSON offset. |
+| Timestamp lacks `Z` or offset | Using `LocalDateTime` or formatter missing zone. | Use `Instant`/`OffsetDateTime` and offset-inclusive formats. |
+| Recurring schedule misfires around DST switch | Adding fixed duration instead of applying ZoneId. | Use IANA ZoneId and define gap/overlap policy. |
+| Negative or huge duration | Measured using an adjusted wall clock. | Use `System.nanoTime()` or Micrometer Timer. |
+| Log aggregator displays ingestion time | Pipeline overwrites source timestamp. | Keep source timestamp and observed timestamp as separate fields. |
+| Unstable event timestamps in tests | Code calls `Instant.now()` directly. | Inject `Clock` and use `Clock.fixed` in tests. |
+| Database shows different times when queried | Different session timezones; `timestamptz` formats per session timezone. | Standardize session timezone and keep instants in the application. |
+| Trace and log timelines do not align | Clock skew, sampling, or trace context lost at async boundary. | Check clocks, propagation, and timestamp semantics separately. |
 
-## 13. Checklist triển khai cho modular monolith
+## 13. Implementation Checklist for a Modular Monolith
 
-1. **Domain model:** dùng `Instant` cho thời điểm tuyệt đối; chỉ dùng local date/time khi nghiệp vụ thực sự là giờ địa phương.
-2. **Event contract:** đặt tên rõ `occurredAt`, `publishedAt`, `processedAt`; không dùng một trường timestamp cho nhiều nghĩa.
-3. **Application clock:** inject `Clock` thay cho gọi wall clock rải rác trong domain service.
-4. **Logging:** chuẩn hóa UTC, ghi offset, giữ thread name và correlation fields.
-5. **Structured logs:** tách source timestamp và observed timestamp; parser không ghi đè thời điểm gốc.
-6. **Tracing:** giữ `traceId`/`spanId` trong MDC; kiểm tra context propagation cho listener async.
-7. **Infrastructure:** đồng bộ host/node bằng NTP/chrony hoặc time service được quản lý.
-8. **Database:** chọn kiểu cột có semantics thời điểm rõ ràng; cấu hình JDBC/Hibernate timezone và kiểm tra round-trip.
-9. **Duration:** dùng monotonic timer, không trừ hai wall-clock timestamps để đo latency.
-10. **Timezone nghiệp vụ:** lưu IANA ZoneId nếu lịch phải tuân theo quy tắc vùng/DST.
-11. **Ordering:** không dựa vào timestamp làm thứ tự nhân quả duy nhất; dùng sequence/offset/trace relationships.
-12. **Test:** dùng `Clock.fixed`, kiểm tra formatter, timezone và log output trong CI.
+1. **Domain model:** use `Instant` for absolute points in time; use local date/time types only when business rules genuinely mean local wall time.
+2. **Event contract:** clearly name `occurredAt`, `publishedAt`, `processedAt`; avoid overloading one timestamp field.
+3. **Application clock:** inject `Clock` instead of scattering wall-clock calls in domain services.
+4. **Logging:** normalize to UTC, include explicit offsets, and preserve thread names and correlation fields.
+5. **Structured logs:** separate source timestamp from observed timestamp; ensure parsers never overwrite the original timestamp.
+6. **Tracing:** keep `traceId`/`spanId` in MDC; verify context propagation for async listeners.
+7. **Infrastructure:** synchronize hosts/nodes via NTP/chrony or a managed time service.
+8. **Database:** choose column types with clear instant semantics; configure JDBC/Hibernate timezone and verify round-trips.
+9. **Durations:** use a monotonic timer rather than subtracting two wall-clock timestamps to measure latency.
+10. **Business timezones:** store IANA ZoneId if schedules must follow regional/DST rules.
+11. **Ordering:** do not rely on timestamps as the sole causal ordering key; use sequence numbers/offsets/trace relationships.
+12. **Tests:** use `Clock.fixed` and verify formatters, timezones, and log output in CI.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài 1 — Chuẩn hóa log UTC
+### Exercise 1 — Normalize Logs to UTC
 
-Thay logging pattern của Spring Boot để timestamp có định dạng `yyyy-MM-dd'T'HH:mm:ss.SSSXXX` và timezone UTC. Chạy ứng dụng trên máy có timezone khác UTC, kiểm tra output có `Z` hay không.
+Update Spring Boot's logging pattern so timestamps use `yyyy-MM-dd'T'HH:mm:ss.SSSXXX` in UTC. Run the application on a machine whose OS timezone is not UTC and verify the output ends with `Z`.
 
-### Bài 2 — So sánh event time với processing time
+### Exercise 2 — Compare Event Time vs. Processing Time
 
-Tạo `OrderPlaced` chứa `occurredAt: Instant`, xử lý bằng `@ApplicationModuleListener` và ghi `processingStartedAt`. Đo khoảng cách giữa hai thời điểm. Giải thích vì sao khoảng cách bao gồm commit/queue/scheduling delay chứ không chỉ thời gian thực thi listener.
+Create an `OrderPlaced` event containing `occurredAt: Instant`, process it with `@ApplicationModuleListener`, and log `processingStartedAt`. Measure the difference between the two timestamps. Explain why the gap includes commit/queue/scheduling delays rather than only listener execution time.
 
-### Bài 3 — Kiểm tra clock skew
+### Exercise 3 — Inspect Clock Skew
 
-Trong môi trường lab có nhiều node, kiểm tra trạng thái chrony/NTP. Đối chiếu source timestamp và observed timestamp ở collector. Ghi lại offset và xác định mức sai lệch nào ảnh hưởng tới SLO của bài tập.
+In a multi-node lab environment, check chrony/NTP status. Compare source timestamps with observed timestamps at the collector. Record the offset and identify what degree of skew would impact your exercise's SLOs.
 
-### Bài 4 — Database round-trip
+### Exercise 4 — Database Round-Trip
 
-Lưu một `Instant` cố định vào cột `TIMESTAMPTZ`, đọc lại qua JDBC/JPA và so sánh instant. Thay session timezone để quan sát cách hiển thị thay đổi nhưng thời điểm vẫn giữ nguyên.
+Persist a fixed `Instant` into a `TIMESTAMPTZ` column, read it back via JDBC/JPA, and compare the instant. Change the session timezone to observe how display formatting changes while the underlying instant remains unchanged.
 
-### Bài 5 — DST và lịch địa phương
+### Exercise 5 — DST and Local Schedules
 
-Tạo lịch định kỳ 09:00 tại một vùng có DST. Thử ngày trước và sau khi đồng hồ chuyển mùa. Xác định cách ứng dụng xử lý gap/overlap và so sánh với cách cộng 24 giờ vào instant.
+Create a recurring 09:00 schedule in a DST-observing region. Test dates before and after the seasonal clock transition. Determine how the application handles gaps/overlaps and compare against adding 24 hours to an instant.
 
-### Bài 6 — Trace correlation
+### Exercise 6 — Trace Correlation
 
-Ghi log trong publisher và listener. Bật Micrometer Tracing và context propagation cho executor. Xác nhận trace ID được liên kết, span ID có thể khác nhau và timestamp vẫn theo UTC.
+Log inside both publisher and listener. Enable Micrometer Tracing and executor context propagation. Verify trace IDs are linked, span IDs can differ, and timestamps remain in UTC.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Vì sao log nên dùng UTC với offset rõ ràng?
+**Question 1.** Why should logs use UTC with an explicit offset?
 
-**Đáp án:** Để các service ở timezone khác nhau biểu diễn cùng một thời điểm nhất quán và parser có thể chuyển đổi chính xác.
+**Answer:** So services running in different timezones represent the same point in time consistently and parsers can convert them accurately.
 
-**Câu 2.** `Instant` khác `LocalDateTime` ở điểm nào?
+**Question 2.** How does `Instant` differ from `LocalDateTime`?
 
-**Đáp án:** `Instant` là một thời điểm tuyệt đối trên timeline; `LocalDateTime` chỉ là ngày giờ địa phương, không có offset hoặc timezone để xác định thời điểm toàn cầu.
+**Answer:** `Instant` is an absolute point on the timeline; `LocalDateTime` is just a local date and time without an offset or timezone to pinpoint a global instant.
 
-**Câu 3.** Đổi Logback sang UTC có sửa được clock skew không?
+**Question 3.** Does switching Logback to UTC fix clock skew?
 
-**Đáp án:** Không. Formatter chỉ đổi cách hiển thị; đồng hồ hệ điều hành phải được đồng bộ qua NTP/chrony hoặc time service.
+**Answer:** No. The formatter only changes presentation; OS clocks must be synchronized via NTP/chrony or a time service.
 
-**Câu 4.** Vì sao nên dùng `System.nanoTime()` hoặc Micrometer Timer để đo duration?
+**Question 4.** Why should you use `System.nanoTime()` or Micrometer Timer to measure durations?
 
-**Đáp án:** Đây là phép đo monotonic phù hợp với khoảng thời gian; wall clock có thể bị điều chỉnh và nhảy tiến/lùi.
+**Answer:** They provide monotonic measurements suited for elapsed intervals; wall clocks can be adjusted and jump forward or backward.
 
-**Câu 5.** `occurredAt` có giống timestamp của log listener không?
+**Question 5.** Is `occurredAt` the same as the listener log's timestamp?
 
-**Đáp án:** Không. `occurredAt` là thời điểm nghiệp vụ xảy ra; log listener được ghi khi listener thực thi, có thể muộn hơn do commit, queue hoặc scheduling.
+**Answer:** No. `occurredAt` is when the business event happened; the listener log is written when the listener runs, which may be later due to commit, queueing, or scheduling.
 
-**Câu 6.** Khi nào cần lưu ZoneId bên cạnh Instant?
+**Question 6.** When must you store ZoneId alongside Instant?
 
-**Đáp án:** Khi nghiệp vụ cần giữ quy tắc giờ địa phương, chẳng hạn lịch định kỳ theo vùng có DST; Instant một mình chỉ giữ thời điểm tuyệt đối.
+**Answer:** When business rules require preserving local wall-clock behavior, such as recurring schedules in DST regions; Instant alone only stores an absolute point in time.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Java — Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html): biểu diễn thời điểm tuyệt đối.
-- [Java — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): nguồn thời gian có thể thay thế và kiểm thử bằng fixed clock.
-- [Java — ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html): chuyển đổi theo timezone và quy tắc vùng.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): cấu hình logging pattern và logging system.
-- [Logback — Layouts](https://logback.qos.ch/manual/layouts.html): date conversion word, timezone và pattern.
-- [PostgreSQL — Date/Time Types](https://www.postgresql.org/docs/current/datatype-datetime.html): semantics timestamp with time zone và timestamp without time zone.
-- [Hibernate ORM — JDBC time zone](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): cấu hình timezone khi bind/extract temporal values.
-- [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/): phân biệt Timestamp và ObservedTimestamp.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration và xuất timer metrics.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional event listeners và xử lý event trong application modules.
+- [Java — Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html): representing absolute points in time.
+- [Java — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): replaceable time source and testing with a fixed clock.
+- [Java — ZonedDateTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZonedDateTime.html): timezone conversions and regional rules.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): configuring logging patterns and the logging system.
+- [Logback — Layouts](https://logback.qos.ch/manual/layouts.html): date conversion words, timezones, and patterns.
+- [PostgreSQL — Date/Time Types](https://www.postgresql.org/docs/current/datatype-datetime.html): semantics of timestamp with time zone and timestamp without time zone.
+- [Hibernate ORM — JDBC time zone](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): timezone configuration when binding/extracting temporal values.
+- [OpenTelemetry — Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/): distinguishing Timestamp and ObservedTimestamp.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring durations and exporting timer metrics.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional event listeners and event handling across application modules.
 
-**Ghi nhớ:** hãy lưu và truyền thời điểm tuyệt đối bằng UTC (`Instant`), ghi log có offset rõ ràng, giữ riêng `occurredAt` và thời điểm xử lý, đồng bộ system clock ở hạ tầng, dùng ZoneId cho lịch địa phương và dùng monotonic timer cho duration. Khi đối chiếu log giữa các module, hãy kết hợp timestamp với trace ID, message/sequence ID và ngữ nghĩa event; không suy luận quan hệ nhân quả chỉ từ thứ tự đồng hồ.
+**Key Takeaway:** store and transmit absolute points in time in UTC (`Instant`), write logs with explicit offsets, keep `occurredAt` separate from processing time, synchronize system clocks at the infrastructure layer, use ZoneId for local schedules, and use monotonic timers for durations. When correlating logs across modules, combine timestamps with trace IDs, message/sequence IDs, and event semantics; never infer causality solely from clock order.

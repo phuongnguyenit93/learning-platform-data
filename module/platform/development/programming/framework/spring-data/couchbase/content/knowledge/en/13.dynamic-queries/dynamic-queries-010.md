@@ -1,75 +1,75 @@
-# Kiểm thử bộ lọc động với dữ liệu null, thiếu trường và đầu vào rỗng
+# Testing Dynamic Filters with Null Data, Missing Fields, and Empty Inputs
 
-## 1. Bài toán: truy vấn chạy được nhưng bộ lọc cho kết quả sai
+## 1. The Problem: Queries Run Successfully Yet Filters Return Wrong Results
 
-Giả sử một API tìm đơn hàng hỗ trợ nhiều điều kiện tùy chọn: trạng thái, mã khách hàng, thẻ đơn hàng và dòng hàng chứa SKU. Sau khi triển khai, API gặp những lỗi khó phát hiện:
+Suppose an order search API supports multiple optional conditions: status, customer ID, order tags, and line items containing a SKU. Once deployed, the API exhibits subtle bugs:
 
-- Người dùng không gửi trạng thái nhưng hệ thống lại chỉ tìm đơn có `status = NULL`.
-- Một document **không có** khóa `customer_id` bị đánh đồng với document có `"customer_id": null`.
-- Danh sách trạng thái `[]` bị hiểu thành “bỏ lọc”, làm trả nhiều đơn hơn dự kiến.
-- `minTotal = 0` bị loại khỏi câu query vì code kiểm tra giá trị như boolean.
-- Hai điều kiện SKU và số lượng khớp trên **hai phần tử khác nhau** của mảng `line_items`.
-- Kiểm thử tạo document qua KV thành công, nhưng truy vấn SQL++ ngay sau đó chưa thấy bản ghi vì chỉ mục chưa cập nhật.
+- The caller omits status, yet the system searches only for orders with `status = NULL`.
+- A document **lacking** the `customer_id` key is treated identically to one containing `"customer_id": null`.
+- A status list `[]` is interpreted as "skip filter," returning far more orders than expected.
+- `minTotal = 0` is dropped from the query because the code checks the value like a boolean.
+- The SKU and quantity predicates match **two different elements** of the `line_items` array.
+- An integration test creates a document via KV successfully, yet an immediate SQL++ query fails to see it because the index has not caught up.
 
-Đây là bài học thuộc chương **Truy vấn động** của **SPRING_DATA_COUCHBASE**. Mục tiêu không chỉ là viết `WHERE`, mà là **thiết kế bộ ca kiểm thử bảo đảm ngữ nghĩa dữ liệu và ngữ nghĩa tham số đầu vào** khi dùng document mapping, repository, `CouchbaseTemplate` hoặc SQL++ của Couchbase Java SDK. Những vấn đề về bucket/scope/collection, index, TTL, CAS, giao dịch và reactive API được xét trong giới hạn ảnh hưởng đến tính đúng đắn của kiểm thử.
+This lesson belongs to the **Dynamic Queries** chapter of **SPRING_DATA_COUCHBASE**. The goal is not merely writing `WHERE`, but **designing a test suite that verifies data semantics and input parameter semantics** across document mapping, repositories, `CouchbaseTemplate`, and Couchbase Java SDK SQL++. Topics such as bucket/scope/collection, indexes, TTL, CAS, transactions, and reactive APIs are examined insofar as they affect test correctness.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt `NULL`, `MISSING`, chuỗi rỗng, mảng rỗng, giá trị `0` và `false` trong Couchbase.
-2. Thiết kế hợp đồng rõ ràng cho tham số `null`, tham số vắng mặt, `[]`, `""` và chuỗi chỉ có khoảng trắng.
-3. Dùng `IS NULL`, `IS MISSING`, `IS VALUED`, `IS NOT VALUED` và phép so sánh `=` đúng mục đích.
-4. Viết fixture và test theo bảng đối chiếu kết quả, bao gồm dữ liệu từ tenant khác.
-5. Kiểm tra truy vấn mảng, phân trang, `COUNT`, mapping `@Field`, chỉ mục và scan consistency.
-6. Phân tách lỗi của **logic dựng query** với lỗi của **dữ liệu hoặc môi trường thực thi**.
+1. Distinguish `NULL`, `MISSING`, empty strings, empty arrays, `0`, and `false` in Couchbase.
+2. Design clear contracts for `null` parameters, omitted parameters, `[]`, `""`, and whitespace-only strings.
+3. Use `IS NULL`, `IS MISSING`, `IS VALUED`, `IS NOT VALUED`, and `=` accurately.
+4. Build fixtures and tests using predicted result tables, including data from other tenants.
+5. Verify array queries, pagination, `COUNT`, `@Field` mapping, indexes, and scan consistency.
+6. Separate **query-builder logic bugs** from **data or execution-environment issues**.
 
-> Ví dụ dùng Java 17+, Couchbase Server có SQL++, Couchbase Java SDK 3.x và ngữ cảnh Spring Data Couchbase 5.x/6.x. Các phép kiểm tra về `NULL`/`MISSING` dựa trên SQL++ của **Couchbase Server**, không phải những quy tắc của Couchbase Lite hoặc SQL quan hệ.
+> Examples target Java 17+, Couchbase Server with SQL++, Couchbase Java SDK 3.x, and Spring Data Couchbase 5.x/6.x. Checks regarding `NULL`/`MISSING` follow **Couchbase Server** SQL++ rules rather than Couchbase Lite or relational SQL rules.
 
-## 2. Hai trục cần kiểm thử độc lập
+## 2. Two Axes That Must Be Tested Independently
 
-Phải tách bạch hai khái niệm:
+Keep two concepts strictly separate:
 
-1. **Trạng thái đầu vào của API:** client *không gửi* bộ lọc, gửi `null`, gửi `[]`, gửi `""`, hay gửi một giá trị cụ thể?
-2. **Trạng thái dữ liệu trong document:** khóa JSON *không tồn tại* (`MISSING`), có khóa với giá trị `null` (`NULL`), có chuỗi rỗng, mảng rỗng hay giá trị khác?
+1. **API input state:** did the client *omit* the filter, send `null`, send `[]`, send `""`, or send a concrete value?
+2. **Document data state:** is the JSON key *absent* (`MISSING`), present with `null` (`NULL`), an empty string, an empty array, or another value?
 
-Chúng nằm ở hai tầng khác nhau. DTO Java nhận `customerId == null` **không đồng nghĩa** document trong Couchbase có `customer_id IS NULL`.
+They live at two different layers. Receiving `customerId == null` in a Java DTO **does not mean** the Couchbase document has `customer_id IS NULL`.
 
-| Ngữ cảnh | Biểu diễn | Ý nghĩa | Ví dụ kiểm thử |
+| Context | Representation | Meaning | Test Example |
 | --- | --- | --- | --- |
-| HTTP không gửi `customerId` | Thuộc tính DTO `null` | Theo hợp đồng ví dụ: **bỏ qua** filter customer | Trả cả đơn có và không có customer |
-| HTTP gửi JSON `"customerId": null` | Có thể cũng thành DTO `null` | Không phân biệt được với vắng mặt nếu chỉ dùng một trường Java nullable | Kiểm tra parser/hợp đồng API |
-| JSON document **thiếu** `customer_id` | `MISSING` | Không có khóa trong document | `customer_id IS MISSING` |
-| JSON có `"customer_id": null` | `NULL` | Khóa tồn tại, giá trị null | `customer_id IS NULL` |
-| JSON có `"customer_id": ""` | Chuỗi dài 0 | Có giá trị string, không phải `NULL` | `customer_id = ""` |
-| JSON có `"tags": []` | Mảng không phần tử | Mảng hiện diện nhưng rỗng | `ARRAY_LENGTH(tags) = 0` khi có mảng |
-| DTO `statuses = []` | Tập filter không phần tử | Phải quy định: từ chối, trả rỗng, hoặc cố ý bỏ lọc | Test lựa chọn hợp đồng |
-| DTO `minTotal = 0` | Số bằng 0 | **Đã gửi** điều kiện, không phải vắng mặt | Kiểm tra `>= 0` vẫn được thêm |
-| DTO `giftWrapped = false` | Boolean false | **Đã gửi** điều kiện, không phải vắng mặt | Kiểm tra `= false` vẫn được thêm |
+| HTTP omits `customerId` | DTO property `null` | Under example contract: **skip** customer filter | Returns orders both with and without a customer |
+| HTTP sends JSON `"customerId": null` | May also map to DTO `null` | Indistinguishable from omitted if using a single nullable Java field | Test parser/API contract |
+| JSON document **lacks** `customer_id` | `MISSING` | Key absent from document | `customer_id IS MISSING` |
+| JSON contains `"customer_id": null` | `NULL` | Key present with null value | `customer_id IS NULL` |
+| JSON contains `"customer_id": ""` | Zero-length string | Has a string value, not `NULL` | `customer_id = ""` |
+| JSON contains `"tags": []` | Zero-element array | Array present yet empty | `ARRAY_LENGTH(tags) = 0` when array exists |
+| DTO `statuses = []` | Empty filter set | Must define: reject, return empty, or intentionally skip | Test contract choice |
+| DTO `minTotal = 0` | Numeric zero | Condition **was supplied**, not omitted | Verify `>= 0` is still added |
+| DTO `giftWrapped = false` | Boolean false | Condition **was supplied**, not omitted | Verify `= false` is still added |
 
-Trong Java, `Optional.empty()`, `null` và “không có trường trong JSON request” cũng không tự động biểu diễn đủ ba trạng thái khác nhau. Khi API cần tìm **cụ thể** các document `NULL` hoặc `MISSING`, nên bổ sung một tham số ý định rõ ràng thay vì dùng một `String? customerId` duy nhất.
+In Java, `Optional.empty()`, `null`, and "absent field in JSON request" likewise do not automatically express all three states cleanly. When an API needs to search **specifically** for `NULL` or `MISSING` documents, introduce an explicit intent parameter instead of overloading a single nullable `String customerId`.
 
-### 2.1. Đầu vào rỗng không có một cách xử lý “chuẩn” duy nhất
+### 2.1. Empty Inputs Have No Single "Standard" Handling
 
-Một API có thể chọn những quy tắc sau, miễn là thực hiện nhất quán:
+An API may choose among these rules as long as it enforces them consistently:
 
-| Input | Hợp đồng được chọn trong bài này | Vì sao |
+| Input | Contract Chosen in This Lesson | Rationale |
 | --- | --- | --- |
-| `statuses == null` | Không lọc `status` | Client chưa yêu cầu bộ lọc |
-| `statuses.isEmpty()` | **400 Bad Request** | Tránh lầm `[]` với “mọi trạng thái” |
-| `statuses` có giá trị không cho phép | **400 Bad Request** | Ngăn trạng thái ngoài domain |
-| `customerMode == ANY` | Không lọc trường customer | Ý định rõ ràng |
-| `customerMode == NULL_VALUE` | Chỉ tìm JSON `NULL` | `IS NULL` |
-| `customerMode == MISSING` | Chỉ tìm document thiếu khóa | `IS MISSING` |
-| `customerMode == VALUED` | Trường có giá trị khác `NULL` và `MISSING` | `IS VALUED` |
-| `customerMode == EXACT`, `customerValue = ""` | Tìm **chuỗi rỗng thực sự** | Có ý nghĩa kiểm toán dữ liệu |
-| `customerMode == EXACT`, `customerValue == null` | **400 Bad Request** | Không có giá trị để so sánh |
-| `tag == null` | Không lọc tag | Bộ lọc tùy chọn |
-| `tag == ""` hoặc toàn khoảng trắng | **400 Bad Request** | Tránh filter mơ hồ |
+| `statuses == null` | Do not filter `status` | Client did not request this filter |
+| `statuses.isEmpty()` | **400 Bad Request** | Prevents confusing `[]` with "all statuses" |
+| `statuses` contains disallowed value | **400 Bad Request** | Blocks out-of-domain statuses |
+| `customerMode == ANY` | Do not filter customer field | Explicit intent |
+| `customerMode == NULL_VALUE` | Match only JSON `NULL` | `IS NULL` |
+| `customerMode == MISSING` | Match only documents missing the key | `IS MISSING` |
+| `customerMode == VALUED` | Field has a value other than `NULL` and `MISSING` | `IS VALUED` |
+| `customerMode == EXACT`, `customerValue = ""` | Match **literal empty string** | Useful for data auditing |
+| `customerMode == EXACT`, `customerValue == null` | **400 Bad Request** | No value provided to compare against |
+| `tag == null` | Do not filter tags | Optional filter |
+| `tag == ""` or whitespace-only | **400 Bad Request** | Avoids ambiguous filters |
 
-Nếu sản phẩm muốn `statuses=[]` trả trang rỗng thì cũng hợp lệ như một quyết định thiết kế, nhưng **cần test rõ**. Trong bài này ta chọn từ chối; không được âm thầm đổi sang “không lọc”.
+If a product intentionally wants `statuses=[]` to return an empty page, that is also a valid design decision, provided it is **explicitly tested**. In this lesson we choose to reject it; never silently fall back to "unfiltered."
 
-## 3. Semantics SQL++ của `NULL` và `MISSING`
+## 3. SQL++ Semantics of `NULL` and `MISSING`
 
-Xét ba document minh họa có cấu trúc:
+Consider three illustrative documents:
 
 ```json
 {"tenant_id": "store-01", "status": "PAID"}
@@ -83,117 +83,117 @@ Xét ba document minh họa có cấu trúc:
 {"tenant_id": "store-01", "status": "PAID", "customer_id": ""}
 ```
 
-Document thứ nhất (thiếu khóa) và thứ hai (JSON null) đều có thể được ánh xạ thành `String customerId == null` trong một object Java thông thường; document thứ ba có giá trị chuỗi rỗng `""`. Vì vậy chỉ nhìn vào Java field là không đủ để phân biệt hai trường hợp đầu.
+Both the first document (missing key) and second document (JSON null) may deserialize to `String customerId == null` in a plain Java object; the third has empty string `""`. Inspecting the Java field alone cannot distinguish the first two cases.
 
-### 3.1. Toán tử kiểm tra sự hiện diện
+### 3.1. Presence-Checking Operators
 
 ```sql
--- Khóa customer_id không tồn tại:
+-- customer_id key does not exist:
 WHERE o.customer_id IS MISSING
 
--- Khóa có mặt với giá trị JSON null:
+-- Key is present with JSON null value:
 WHERE o.customer_id IS NULL
 
--- Có giá trị không phải NULL và không phải MISSING:
+-- Has a value that is neither NULL nor MISSING:
 WHERE o.customer_id IS VALUED
 
--- Bao gồm cả NULL lẫn MISSING:
+-- Includes both NULL and MISSING:
 WHERE o.customer_id IS NOT VALUED
 
--- Có mặt nhưng có thể là null:
+-- Key is present, though it may be null:
 WHERE o.customer_id IS NOT MISSING
 
--- Có mặt và bằng chuỗi rỗng:
+-- Key is present and equals the empty string:
 WHERE o.customer_id = ""
 ```
 
-Theo tài liệu so sánh SQL++ của Couchbase Server, hai cách kiểm tra `IS VALUED` và `IS NOT VALUED` thể hiện rõ nhu cầu “có giá trị” và “thiếu giá trị hoặc null”.
+Per Couchbase Server's SQL++ comparison reference, `IS VALUED` and `IS NOT VALUED` cleanly express "has a value" versus "missing or null."
 
-| Trạng thái `customer_id` | `IS MISSING` | `IS NULL` | `IS VALUED` | `IS NOT VALUED` | `= ""` được chọn bởi `WHERE`? |
+| `customer_id` State | `IS MISSING` | `IS NULL` | `IS VALUED` | `IS NOT VALUED` | Selected by `WHERE ... = ""`? |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Không có khóa | T | MISSING | F | T | Không |
-| Khóa có giá trị JSON `null` | F | T | F | T | Không |
-| Chuỗi rỗng `""` | F | F | T | F | **Có** |
-| `"C-42"` | F | F | T | F | Không |
+| Missing key | T | MISSING | F | T | No |
+| Key has JSON `null` | F | T | F | T | No |
+| Empty string `""` | F | F | T | F | **Yes** |
+| `"C-42"` | F | F | T | F | No |
 
-`T/F` lần lượt là `TRUE`/`FALSE`. Với field `MISSING`, biểu thức `IS NULL` trả `MISSING` theo bảng *Boolean Logic* của Couchbase Server, chứ không phải `FALSE` thuần túy. Phép so sánh thông thường như `o.customer_id = ""` cũng có thể đánh giá thành `NULL` hoặc `MISSING` khi toán hạng không có giá trị. Trong `WHERE`, chỉ kết quả được coi là `TRUE` mới làm dòng được chọn. **Không nên đơn giản hóa** mọi biểu thức thành boolean hai giá trị.
+`T/F` stand for `TRUE`/`FALSE`. On a `MISSING` field, `IS NULL` evaluates to `MISSING` according to Couchbase Server's *Boolean Logic* table rather than pure `FALSE`. Regular comparisons like `o.customer_id = ""` can also evaluate to `NULL` or `MISSING` when an operand lacks a value. In `WHERE`, only outcomes evaluating to `TRUE` select the row. **Never oversimplify** expressions into two-valued Booleans.
 
-### 3.2. Vì sao `field = NULL` không diễn đạt `IS NULL`?
+### 3.2. Why `field = NULL` Does Not Express `IS NULL`
 
 ```sql
--- SAI cho nhu cầu tìm khóa JSON chứa null:
+-- WRONG for finding JSON keys holding null:
 WHERE o.customer_id = NULL
 
--- ĐÚNG:
+-- RIGHT:
 WHERE o.customer_id IS NULL
 ```
 
-SQL++ có các giá trị logic `TRUE`, `FALSE`, `NULL`, `MISSING`. So sánh với `NULL` không tương đương toán tử kiểm tra `IS NULL`. Tương tự, không dùng `field != NULL` để chọn bản ghi có giá trị.
+SQL++ has logical values `TRUE`, `FALSE`, `NULL`, and `MISSING`. Comparing with `= NULL` is not equivalent to `IS NULL`. Likewise, do not write `field != NULL` to select valued records.
 
-Một ví dụ dễ mắc lỗi với tham số tùy chọn:
+A common pitfall with optional parameters:
 
 ```sql
 WHERE o.tenant_id = $tenantId
   AND o.customer_id = $customerId
 ```
 
-Nếu `$customerId` được bind thành `null` để diễn đạt “không lọc”, truy vấn **không tự bỏ qua** điều kiện `o.customer_id = $customerId`. Cần chủ động **không thêm** điều kiện hoặc dùng một thiết kế có nhánh vô hiệu hóa được kiểm thử kỹ.
+If `$customerId` is bound to `null` to mean "skip filter," the query **does not automatically ignore** `o.customer_id = $customerId`. You must either **omit** the clause dynamically or use a carefully tested toggle pattern.
 
-### 3.3. Cách kiểm tra object lồng
+### 3.3. Checking Nested Objects
 
 ```sql
--- Có thể đúng vì thiếu hẳn object shipping hoặc thiếu mã bưu chính.
+-- True either because the shipping object is missing or postal_code is missing.
 WHERE o.shipping.postal_code IS MISSING
 
--- Chỉ nhắm trường hợp object shipping không tồn tại.
+-- Targets only documents lacking the shipping object altogether.
 WHERE o.shipping IS MISSING
 
--- Object shipping có mặt nhưng postal_code thiếu.
+-- shipping object exists, yet postal_code is missing.
 WHERE o.shipping IS VALUED
   AND o.shipping.postal_code IS MISSING
 ```
 
-Khi nghiệp vụ phân biệt “thiếu object cha” với “thiếu field con”, hai trường hợp phải có fixture riêng. Không dựa vào getter Java trả `null` rồi suy ngược toàn bộ cấu trúc JSON lưu trữ.
+When business rules distinguish a "missing parent object" from a "missing child field," create separate fixtures for both. Do not inspect a Java getter returning `null` and extrapolate the entire stored JSON shape.
 
-## 4. Mảng, `IN` và các giá trị rỗng
+## 4. Arrays, `IN`, and Empty Values
 
-### 4.1. Scalar thuộc một tập khác với kiểm tra phần tử mảng
+### 4.1. Scalar Membership vs. Array Element Matching
 
 ```sql
--- Trường scalar status thuộc danh sách do client chọn:
+-- Scalar status belongs to client-selected list:
 WHERE o.status IN $statuses
 
--- Trường lưu trữ tags là mảng; tìm một thẻ bên trong:
+-- Stored tags field is an array; find a matching tag inside it:
 WHERE ANY t IN o.tags SATISFIES t = $tag END
 
--- Mảng line_items chứa một object đồng thời đúng SKU và số lượng:
+-- line_items array contains one object matching both SKU and quantity:
 WHERE ANY li IN o.line_items
       SATISFIES li.sku = $sku AND li.quantity >= $minQuantity
       END
 ```
 
-`IN` với `$statuses` nhận **mảng đầu vào**; `ANY` duyệt **mảng trong document**. Với `statuses=[]`, biểu thức membership không thể tạo kết quả khớp thông thường, nhưng hợp đồng bài này từ chối input đó **trước khi query**. Không dùng `if (statuses.isEmpty()) { /* bỏ điều kiện */ }` nếu client thực sự gửi một tập chọn rỗng.
+`IN` with `$statuses` takes an **input array**; `ANY` iterates over a **document array**. With `statuses=[]`, membership matches nothing normally, yet this lesson's contract rejects that input **before querying**. Never write `if (statuses.isEmpty()) { /* drop filter */ }` when the client explicitly sent an empty selection set.
 
-### 4.2. `tags` vắng mặt, null, rỗng và chứa phần tử
+### 4.2. `tags` Missing, Null, Empty, and Populated
 
-| JSON `tags` | Có chứa `"priority"`? | Ca nên kiểm tra |
+| JSON `tags` | Contains `"priority"`? | Case to Test |
 | --- | --- | --- |
-| Không có trường | Không được chọn bởi `ANY` | Dữ liệu cũ thiếu field |
-| `"tags": null` | Không được chọn | Key có mặt nhưng null |
-| `"tags": []` | **Không** | Mảng rỗng |
-| `"tags": ["priority"]` | **Có** | Khớp chính xác |
-| `"tags": ["other"]` | Không | Phần tử không khớp |
-| `"tags": ["Priority"]` | Không với phép `=` phân biệt chữ hoa/chữ thường | Chuẩn hóa nếu nghiệp vụ cần |
+| Field omitted | Not matched by `ANY` | Legacy data lacking the field |
+| `"tags": null` | Not matched | Key present as null |
+| `"tags": []` | **No** | Empty array |
+| `"tags": ["priority"]` | **Yes** | Exact match |
+| `"tags": ["other"]` | No | Non-matching element |
+| `"tags": ["Priority"]` | No under case-sensitive `=` | Normalize if business rules require |
 
-Không coi `tags IS MISSING`, `tags IS NULL` và `tags = []` là một. Với nhu cầu “mảng có mặt và có độ dài bằng 0”, dùng biểu thức kiểm tra kiểu/phù hợp với `ARRAY_LENGTH`, ví dụ:
+Do not conflate `tags IS MISSING`, `tags IS NULL`, and `tags = []`. To match "array present with length 0," check type alongside `ARRAY_LENGTH`, for example:
 
 ```sql
 WHERE IS_ARRAY(o.tags) AND ARRAY_LENGTH(o.tags) = 0
 ```
 
-### 4.3. Kiểm tra “cùng một item”
+### 4.3. Verifying "Same Item" Semantics
 
-Giả sử:
+Suppose:
 
 ```json
 {
@@ -204,7 +204,7 @@ Giả sử:
 }
 ```
 
-Với yêu cầu `SKU-42` và `quantity >= 2`, truy vấn **đúng** là:
+For `SKU-42` and `quantity >= 2`, the **correct** query is:
 
 ```sql
 WHERE ANY li IN o.line_items
@@ -212,106 +212,106 @@ WHERE ANY li IN o.line_items
       END
 ```
 
-Hai `ANY` độc lập (`ANY li ... sku` **AND** `ANY li ... quantity`) có thể khớp **hai phần tử khác nhau**, dẫn tới dương tính giả. Test phải chứa một document như mẫu trên để bắt lỗi.
+Two independent `ANY` clauses (`ANY li ... sku` **AND** `ANY li ... quantity`) can match **two separate elements**, causing a false positive. Tests must include a document like the one above to catch that bug.
 
-### 4.4. `0`, `false`, `""` là giá trị chứ không phải vắng mặt
+### 4.4. `0`, `false`, and `""` Are Values, Not Absences
 
-Khi lọc theo tổng tiền tối thiểu, `0` là một ranh giới hợp lệ:
+When filtering by minimum total, `0` is a valid boundary:
 
 ```java
 if (minTotal != null) {
-    // Đúng: minTotal = BigDecimal.ZERO vẫn được sử dụng.
+    // Correct: minTotal = BigDecimal.ZERO is still applied.
     query.addCriteria(QueryCriteria.where("total").gte(minTotal));
 }
 ```
 
-Với boolean bao gói:
+For boxed booleans:
 
 ```java
 if (giftWrapped != null) {
-    // Đúng: Boolean.FALSE không bị bỏ qua.
-    // Chọn toán tử phù hợp ở query builder của dự án.
+    // Correct: Boolean.FALSE is not ignored.
+    // Choose the appropriate operator in your project's query builder.
 }
 ```
 
-Tránh các check bằng giá trị như `if (minTotal.signum() > 0)` khi hợp đồng cho phép `0`, hoặc `if (Boolean.TRUE.equals(giftWrapped))` khi cần lọc cả `false`.
+Avoid truthiness/value checks such as `if (minTotal.signum() > 0)` when `0` is permitted, or `if (Boolean.TRUE.equals(giftWrapped))` when `false` must also be queryable.
 
-## 5. Thiết kế dữ liệu kiểm thử có thể tiên đoán kết quả
+## 5. Designing Predictable Test Datasets
 
-Giả sử tập dữ liệu dưới đây nằm trong collection `shop.sales.orders`. Toàn bộ document có `created_at_ms` là số, thứ tự sắp xếp được cố định theo `created_at_ms` và document ID.
+Suppose the dataset below resides in the `shop.sales.orders` collection. Every document has a numeric `created_at_ms`, with deterministic sorting by `created_at_ms` and document ID.
 
-| ID test | Tenant | Status | `customer_id` | `tags` | `line_items` | Mục đích |
+| Test ID | Tenant | Status | `customer_id` | `tags` | `line_items` | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | store-IT | PAID | **MISSING** | `[]` | `[]` | Thiếu field + mảng rỗng |
-| B | store-IT | PAID | `null` | `null` | `null` | JSON null |
-| C | store-IT | PAID | `""` | **MISSING** | **MISSING** | Chuỗi rỗng |
-| D | store-IT | SHIPPED | `"C-42"` | `["priority"]` | SKU-42 × 1; SKU-99 × 5 | Phát hiện hai `ANY` sai |
-| E | store-IT | PAID | `"C-42"` | `["priority"]` | SKU-42 × 2 | Khớp cùng item |
-| F | **other-IT** | PAID | **MISSING** | `["priority"]` | SKU-42 × 4 | Bắt lỗi lộ tenant |
-| G | store-IT | **MISSING** | `"C-99"` | `[]` | `[]` | Thiếu `status` |
+| A | store-IT | PAID | **MISSING** | `[]` | `[]` | Missing field + empty arrays |
+| B | store-IT | PAID | `null` | `null` | `null` | JSON nulls |
+| C | store-IT | PAID | `""` | **MISSING** | **MISSING** | Empty string |
+| D | store-IT | SHIPPED | `"C-42"` | `["priority"]` | SKU-42 × 1; SKU-99 × 5 | Catches split-`ANY` bug |
+| E | store-IT | PAID | `"C-42"` | `["priority"]` | SKU-42 × 2 | Same-item match |
+| F | **other-IT** | PAID | **MISSING** | `["priority"]` | SKU-42 × 4 | Catches tenant leak bug |
+| G | store-IT | **MISSING** | `"C-99"` | `[]` | `[]` | Missing `status` |
 | H | store-IT | `null` | `"C-99"` | `[]` | `[]` | `status = NULL` |
 
-Document **A** không có key `customer_id`; document **B** có key chứa JSON `null`. Phải seed dữ liệu bằng thao tác phù hợp với cấu trúc JSON cần kiểm tra, vì một số converter/serializer có thể bỏ qua các trường Java `null` khi ghi.
+Document **A** omits the `customer_id` key; document **B** includes the key with JSON `null`. Seed the fixtures using an API that preserves the exact JSON structure under test, because some converters/serializers omit Java `null` fields on write.
 
-### 5.1. Dự đoán kết quả trước khi viết assertion
+### 5.1. Predicting Results Before Writing Assertions
 
-Với filter tenant bằng `store-IT`:
+With tenant filter equal to `store-IT`:
 
-| Truy vấn | ID kỳ vọng | Giải thích |
+| Query | Expected IDs | Explanation |
 | --- | --- | --- |
-| Chỉ tenant | A, B, C, D, E, G, H | F bị loại |
-| `customer_id IS MISSING` | A | F sai tenant |
-| `customer_id IS NULL` | B | Không lấy A |
-| `customer_id IS VALUED` | C, D, E, G, H | Chuỗi rỗng vẫn là một giá trị |
-| `customer_id IS NOT VALUED` | A, B | Gộp NULL/MISSING |
-| `customer_id = ""` | C | Khác NULL/MISSING |
-| `status IN ["PAID"]` | A, B, C, E | G/H không khớp |
-| `status IN ["PAID", "SHIPPED"]` | A, B, C, D, E | G/H không khớp |
-| `ANY t IN tags SATISFIES t = "priority" END` | D, E | F sai tenant |
-| `ANY li IN line_items SATISFIES li.sku = "SKU-42" AND li.quantity >= 2 END` | E | D không khớp cùng item |
+| Tenant only | A, B, C, D, E, G, H | F excluded |
+| `customer_id IS MISSING` | A | F has wrong tenant |
+| `customer_id IS NULL` | B | Does not include A |
+| `customer_id IS VALUED` | C, D, E, G, H | Empty string is still valued |
+| `customer_id IS NOT VALUED` | A, B | Combines NULL/MISSING |
+| `customer_id = ""` | C | Distinct from NULL/MISSING |
+| `status IN ["PAID"]` | A, B, C, E | G/H do not match |
+| `status IN ["PAID", "SHIPPED"]` | A, B, C, D, E | G/H do not match |
+| `ANY t IN tags SATISFIES t = "priority" END` | D, E | F has wrong tenant |
+| `ANY li IN line_items SATISFIES li.sku = "SKU-42" AND li.quantity >= 2 END` | E | D fails same-item check |
 
-Nếu một assertion thất bại, bảng giúp truy vết **semantics** thay vì vội thay code cho đến khi test xanh. Khi dùng nhiều query cùng filter, nên đối chiếu cả **tập ID** lẫn số lượng, vì `COUNT` đúng vẫn có thể che lỗi hoán đổi kết quả.
+When an assertion fails, this table lets you trace **semantics** rather than blindly tweaking code until tests turn green. When testing multiple queries sharing filters, assert on **the set of IDs** as well as counts, since a matching `COUNT` can hide swapped items.
 
-## 6. Hai lớp kiểm thử: bộ lọc đầu vào và truy vấn thực
+## 6. Two Test Layers: Input Validation and Real Query Execution
 
 ```mermaid
 flowchart TD
-    REQ["Input HTTP / DTO bộ lọc"]
-    VALID["Validate + chuẩn hóa giá trị"]
-    BUILD["Dựng điều kiện với tên field cố định"]
+    REQ["HTTP input / filter DTO"]
+    VALID["Validate + normalize values"]
+    BUILD["Build conditions with fixed field names"]
     SQL["SQL++ + named parameters"]
     DB["Couchbase Query Service"]
     INDEX["Secondary indexes"]
-    RESULT["Danh sách document ID"]
+    RESULT["List of document IDs"]
     REQ --> VALID --> BUILD --> SQL --> DB
     INDEX --> DB --> RESULT
     VALID -. "unit test: null / [] / blank / 0" .-> BUILD
     RESULT -. "integration test: MISSING / NULL / [] / tenant" .-> REQ
 ```
 
-**Unit test** kiểm tra validation, các nhánh builder, danh sách tham số, thứ tự/mẫu câu query và không chia sẻ trạng thái mutable. Không cần Couchbase thật cho những điều đó.
+**Unit tests** verify validation, builder branches, parameter maps, query structure/order, and absence of shared mutable state. They need no real Couchbase cluster.
 
-**Integration test** kiểm tra điều kiện trên document JSON thực, hành vi của Query Service, index, mapping Spring Data và consistency. Hãy ưu tiên dùng fixture riêng với ID có tiền tố test; tránh phụ thuộc collection dùng chung đang thay đổi liên tục.
+**Integration tests** verify predicates against real JSON documents, Query Service behavior, indexes, Spring Data mapping, and consistency. Prefer isolated fixtures with test-prefixed IDs rather than relying on a shared mutating collection.
 
-Không dùng mock `Cluster.query` rồi tuyên bố đã kiểm chứng semantics `NULL`/`MISSING`: mock chỉ chứng minh code **gọi** API như dự kiến, không chứng minh Couchbase **thực thi** predicate đúng.
+Never mock `Cluster.query` and claim you verified `NULL`/`MISSING` semantics: a mock only proves your code **called** the API as expected, not that Couchbase **evaluates** the predicate properly.
 
-## 7. Một builder có hợp đồng rõ để kiểm thử được
+## 7. A Testable Builder with an Explicit Contract
 
-Để tách biệt lỗi đầu vào với hành vi SQL++, ta xây một ví dụ dùng Couchbase Java SDK. Với các điều kiện đơn giản, Spring Data `QueryCriteria` hoặc derived repository vẫn là lựa chọn tốt; ví dụ dưới cố ý dùng **SQL++ tường minh** vì cần phân biệt `IS NULL` và `IS MISSING` bằng đúng cú pháp server.
+To cleanly separate input errors from SQL++ behavior, we build an example using the Couchbase Java SDK. For straightforward conditions, Spring Data `QueryCriteria` or derived repositories remain great choices; the example below intentionally uses **explicit SQL++** because we must distinguish `IS NULL` and `IS MISSING` with exact server syntax.
 
-### 7.1. Không nén bốn ý nghĩa vào một chuỗi `null`
+### 7.1. Do Not Overload Four Meanings onto One `null` String
 
-Thay vì chỉ có `String customerId`, định nghĩa chế độ tìm:
+Instead of a lone `String customerId`, define a search mode:
 
 ```java
 import java.util.Set;
 
 public enum CustomerMode {
-    ANY,        // Không lọc customer_id.
-    MISSING,    // Chỉ document thiếu key.
-    NULL_VALUE, // Chỉ document chứa JSON null.
-    VALUED,     // Field có giá trị, kể cả chuỗi rỗng.
-    EXACT       // So sánh chính xác với một chuỗi, kể cả "".
+    ANY,        // Do not filter customer_id.
+    MISSING,    // Only documents lacking the key.
+    NULL_VALUE, // Only documents containing JSON null.
+    VALUED,     // Field has a value, including empty string.
+    EXACT       // Exact string match, including "".
 }
 
 public record SearchFilter(
@@ -330,9 +330,9 @@ public record SearchFilter(
 }
 ```
 
-Những khai báo trên đặt trong các file Java riêng tương ứng. `Set.copyOf` tránh việc caller sửa collection sau khi tạo DTO; nó không cho phép phần tử `null`. Khi HTTP parser phân biệt được “field vắng mặt” và “field được gửi là null”, controller cần chuẩn hóa rõ vào `CustomerMode`, không dựa vào một `null` mơ hồ.
+Place these declarations in their respective Java files. `Set.copyOf` prevents callers from mutating the set after creating the DTO and disallows `null` elements. When an HTTP parser can distinguish "omitted field" from "explicitly sent null," the controller should map explicitly into `CustomerMode` rather than relying on an ambiguous `null`.
 
-### 7.2. Builder chỉ ghép mảnh SQL++ cố định
+### 7.2. Builder Concatenating Only Fixed SQL++ Fragments
 
 ```java
 import java.util.List;
@@ -354,20 +354,20 @@ public final class OrderFilterSearch {
         this.cluster = cluster;
     }
 
-    // JsonObject vẫn mutable, nhưng mỗi lần compile cấp phát một instance mới.
+    // JsonObject is mutable, but each compile call allocates a fresh instance.
     public record QuerySpec(String statement, JsonObject parameters) {}
 
     public QuerySpec compile(
             String trustedTenantId, SearchFilter filter, int limit) {
 
         if (trustedTenantId == null || trustedTenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenant đã xác thực");
+            throw new IllegalArgumentException("Missing authenticated tenant");
         }
         if (filter == null) {
-            throw new IllegalArgumentException("Thiếu bộ lọc");
+            throw new IllegalArgumentException("Missing filter");
         }
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải từ 1 đến 100");
+            throw new IllegalArgumentException("limit must be between 1 and 100");
         }
 
         StringBuilder sql = new StringBuilder("""
@@ -382,7 +382,7 @@ public final class OrderFilterSearch {
         if (filter.statuses() != null) {
             if (filter.statuses().isEmpty()
                     || !ALLOWED_STATUSES.containsAll(filter.statuses())) {
-                throw new IllegalArgumentException("statuses không hợp lệ");
+                throw new IllegalArgumentException("Invalid statuses");
             }
             JsonArray statuses = JsonArray.create();
             filter.statuses().forEach(statuses::add);
@@ -394,7 +394,7 @@ public final class OrderFilterSearch {
             case ANY -> {
                 if (filter.customerValue() != null) {
                     throw new IllegalArgumentException(
-                            "ANY không nhận customerValue");
+                            "ANY does not accept customerValue");
                 }
             }
             case MISSING -> {
@@ -412,7 +412,7 @@ public final class OrderFilterSearch {
             case EXACT -> {
                 if (filter.customerValue() == null) {
                     throw new IllegalArgumentException(
-                            "EXACT cần customerValue, có thể là chuỗi rỗng");
+                            "EXACT requires customerValue, which may be an empty string");
                 }
                 sql.append(" AND o.customer_id = $customerValue");
                 parameters.put("customerValue", filter.customerValue());
@@ -421,20 +421,20 @@ public final class OrderFilterSearch {
 
         if (filter.tag() != null) {
             if (filter.tag().isBlank()) {
-                throw new IllegalArgumentException("tag không được rỗng");
+                throw new IllegalArgumentException("tag must not be blank");
             }
             sql.append(
                     " AND ANY t IN o.tags SATISFIES t = $tag END");
             parameters.put("tag", filter.tag().trim());
         }
 
-        // Chỉ một ANY để SKU và quantity áp dụng trên cùng line_item.
+        // Single ANY so SKU and quantity apply to the same line_item.
         if (filter.sku() != null || filter.minQuantity() != null) {
             StringBuilder itemCondition = new StringBuilder();
 
             if (filter.sku() != null) {
                 if (filter.sku().isBlank()) {
-                    throw new IllegalArgumentException("sku không được rỗng");
+                    throw new IllegalArgumentException("sku must not be blank");
                 }
                 itemCondition.append("li.sku = $sku");
                 parameters.put("sku", filter.sku().trim());
@@ -443,7 +443,7 @@ public final class OrderFilterSearch {
             if (filter.minQuantity() != null) {
                 if (filter.minQuantity() < 1) {
                     throw new IllegalArgumentException(
-                            "minQuantity phải >= 1");
+                            "minQuantity must be >= 1");
                 }
                 if (itemCondition.length() > 0) {
                     itemCondition.append(" AND ");
@@ -457,7 +457,7 @@ public final class OrderFilterSearch {
                     .append(" END");
         }
 
-        // Luôn có khoảng trắng trước ORDER BY/LIMIT.
+        // Always keep a leading space before ORDER BY/LIMIT.
         sql.append(
                 " ORDER BY o.created_at_ms DESC, META(o).id DESC");
         sql.append(" LIMIT $limit");
@@ -468,11 +468,11 @@ public final class OrderFilterSearch {
     private static void requireNoCustomerValue(SearchFilter filter) {
         if (filter.customerValue() != null) {
             throw new IllegalArgumentException(
-                    "Chế độ presence không nhận customerValue");
+                    "Presence mode does not accept customerValue");
         }
     }
 
-    // Để thuận tiện khi kiểm thử, SELECT RAW trả ID kiểu String.
+    // For convenient testing, SELECT RAW returns String IDs.
     public List<String> searchIds(
             String tenantId, SearchFilter filter, int limit) {
         QuerySpec query = compile(tenantId, filter, limit);
@@ -486,19 +486,19 @@ public final class OrderFilterSearch {
 }
 ```
 
-**Giải thích các giới hạn của ví dụ:**
+**Explanation of boundaries in this example:**
 
-1. `trustedTenantId` là tham số do tầng xác thực cung cấp, không phải bất kỳ chuỗi tenant nào được client chọn.
-2. Mọi đoạn SQL++ nối vào `StringBuilder` đều là **chuỗi cố định** do lập trình viên viết. Các giá trị từ request đi qua named parameter.
-3. `customerMode` là enum hữu hạn; không cho client gửi một đoạn SQL++ như `IS MISSING OR true`.
-4. `QuerySpec.parameters` chứa `JsonObject` có thể thay đổi nhưng **không được tái sử dụng giữa các request**. Nếu cần truyền qua các tầng, chỉ truyền snapshot bất biến hoặc giới hạn phạm vi của `QuerySpec`.
-5. `customerMode=EXACT` giữ nguyên `customerValue`; do đó chuỗi rỗng **có thể được tìm một cách chủ ý**. Ngược lại, tag và SKU có chính sách từ chối chuỗi trắng và trim giá trị hợp lệ.
-6. `REQUEST_PLUS` giúp test tránh đọc chỉ mục chưa bắt kịp fixture mới ghi. Trong production, phải cân nhắc latency và mức nhất quán yêu cầu thay vì áp dụng tùy ý cho mọi query.
-7. Ví dụ SQL++ cần secondary index trên collection; thao tác lưu fixture qua KV không tự tạo index.
+1. `trustedTenantId` comes from the authentication layer, never an arbitrary tenant string picked by the client.
+2. Every SQL++ fragment appended to `StringBuilder` is a **fixed developer-authored string**. Request values pass solely through named parameters.
+3. `customerMode` is a finite enum; clients cannot inject SQL++ like `IS MISSING OR true`.
+4. `QuerySpec.parameters` holds a mutable `JsonObject`, yet it is **never reused across requests**. If passing across layers, use an immutable snapshot or restrict `QuerySpec`'s scope.
+5. `customerMode=EXACT` preserves `customerValue` verbatim, enabling intentional queries for empty strings. By contrast, `tag` and `sku` reject blank strings and trim valid values.
+6. `REQUEST_PLUS` prevents tests from reading an index lagging behind freshly seeded fixtures. In production, weigh latency and consistency requirements instead of applying it indiscriminately to every query.
+7. The SQL++ example requires a secondary index on the collection; writing fixtures via KV does not create indexes automatically.
 
-### 7.3. Kiểm thử đầu vào bằng đơn vị nhỏ
+### 7.3. Unit Testing Input Handling
 
-Những test dưới đây có thể chạy ở tầng unit vì gọi `compile` **không truy cập Couchbase**. Giả sử `OrderFilterSearch search` đã được tạo với một `Cluster` test double hoặc instance do cấu hình kiểm thử cung cấp; riêng hàm `compile` không sử dụng `cluster`.
+These tests run at the unit level because `compile` **does not contact Couchbase**. Assume `OrderFilterSearch search` was constructed with a test-double `Cluster` or test instance; `compile` itself does not touch `cluster`.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -564,15 +564,15 @@ void oneAnyMustContainBothItemConditions() {
 }
 ```
 
-Các test này **không thay thế** integration test. Một chuỗi SQL++ có đúng phần `IS MISSING` vẫn có thể sai phạm vi tenant, sai keyspace hoặc thiếu index khi thực thi; unit test chỉ khoanh vùng lỗi builder.
+These tests **do not replace** integration tests. A SQL++ string with the right `IS MISSING` clause can still fail due to wrong tenant scope, wrong keyspace, or missing indexes at runtime; unit tests only isolate builder logic.
 
-## 8. Kiểm thử tích hợp: seed đúng JSON và đối chiếu ID
+## 8. Integration Testing: Seeding Exact JSON and Asserting IDs
 
-### 8.1. Không dùng converter để tạo fixture nếu đang test chính converter
+### 8.1. Do Not Use the Converter to Seed Fixtures When Testing the Converter
 
-Nếu lớp Java dùng `@Field("customer_id")` và trường `customerId` là `null`, converter của dự án có thể lưu JSON `null` hoặc bỏ qua khóa tùy cấu hình. Vì mục tiêu bài này là **phân biệt hai trường hợp**, hãy tạo fixture bằng SDK `JsonObject`/KV hoặc file JSON được kiểm soát. Sau đó đọc lại body qua KV để xác nhận key **có hoặc không** thật sự.
+If a Java class uses `@Field("customer_id")` and `customerId` is `null`, your project's converter may write JSON `null` or omit the key depending on settings. Because this lesson aims to **distinguish both cases**, seed fixtures via SDK `JsonObject`/KV or controlled JSON files. Then read the body back over KV to verify whether the key **actually exists or not**.
 
-Ví dụ tạo ba biến thể A/B/C trong một test có `Collection collection` và tenant được tạo riêng:
+Example seeding variants A/B/C in a test with `Collection collection` and an isolated tenant:
 
 ```java
 import java.util.UUID;
@@ -584,7 +584,7 @@ String idA = "order::" + tenant + "::A";
 String idB = "order::" + tenant + "::B";
 String idC = "order::" + tenant + "::C";
 
-// A: cố ý KHÔNG put("customer_id", ...).
+// A: intentionally DO NOT put("customer_id", ...).
 JsonObject a = JsonObject.create()
         .put("tenant_id", tenant)
         .put("status", "PAID")
@@ -592,7 +592,7 @@ JsonObject a = JsonObject.create()
         .put("tags", JsonArray.create())
         .put("line_items", JsonArray.create());
 
-// B: parse JSON literal để khẳng định các khóa có giá trị null.
+// B: parse literal JSON to guarantee keys exist with null values.
 JsonObject b = JsonObject.fromJson("""
         {"status":"PAID","customer_id":null,
          "tags":null,"line_items":null}
@@ -600,7 +600,7 @@ JsonObject b = JsonObject.fromJson("""
         .put("tenant_id", tenant)
         .put("created_at_ms", 200L);
 
-// C: customer_id là string rỗng, tags và line_items cố ý thiếu.
+// C: customer_id is an empty string; tags and line_items intentionally omitted.
 JsonObject c = JsonObject.create()
         .put("tenant_id", tenant)
         .put("status", "PAID")
@@ -611,14 +611,14 @@ collection.upsert(idA, a);
 collection.upsert(idB, b);
 collection.upsert(idC, c);
 
-// Sau test phải xóa idA/idB/idC trong finally hoặc @AfterEach.
+// Delete idA/idB/idC after the test in finally or @AfterEach.
 ```
 
-Khi triển khai đủ fixture A–H, tạo document thuộc **tenant khác** và các dòng hàng D/E để kiểm tra quyền truy cập và điều kiện cùng phần tử.
+When seeding the full A–H fixture set, include **another tenant's** document and line items D/E to test access control and same-element predicates.
 
-### 8.2. Đọc lại fixture để chứng minh `MISSING` khác `NULL`
+### 8.2. Reading Fixtures Back to Prove `MISSING` Differs from `NULL`
 
-Có thể dùng Query Service:
+You can query via Query Service:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -633,13 +633,13 @@ WHERE o.tenant_id = $tenantId
 ORDER BY META(o).id;
 ```
 
-Khi chạy với tenant của A/B/C, cột `customerState` cần lần lượt là `MISSING`, `NULL_VALUE`, `EMPTY_STRING`. Dùng `CASE` để chuyển trạng thái thành chuỗi rõ ràng: nếu chỉ `SELECT o.customer_id`, một trường `MISSING` có thể không xuất hiện trong kết quả JSON và gây nhầm trong khâu quan sát.
+For the A/B/C tenant, `customerState` should evaluate to `MISSING`, `NULL_VALUE`, and `EMPTY_STRING` respectively. Use `CASE` to project explicit state strings: simply writing `SELECT o.customer_id` can omit `MISSING` fields from the returned JSON and confuse inspection.
 
-Hoặc đọc lại qua KV bằng `collection.get(id).contentAsObject()` và kiểm tra các phương thức phù hợp của SDK để phân biệt key tồn tại với giá trị null. Đừng chỉ kiểm tra `getString("customer_id") == null` vì kết quả đó không bảo đảm phân biệt hai trường hợp.
+Alternatively, read via KV using `collection.get(id).contentAsObject()` and use the appropriate SDK methods to distinguish key presence from a null value. Do not rely solely on `getString("customer_id") == null`, since that alone does not distinguish the two cases.
 
-### 8.3. Assertion theo tập ID, không chỉ theo số lượng
+### 8.3. Asserting on ID Sets, Not Just Counts
 
-Trong class kiểm thử đã seed A–H và khởi tạo `OrderFilterSearch search`, dùng tenant riêng của fixture:
+In a test class with A–H seeded and `OrderFilterSearch search` initialized, run against the fixture's dedicated tenant:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -670,8 +670,8 @@ void tagAndSameItemQuantityMustNotLeakOtherTenant() {
     var sameItem = new SearchFilter(
             null, CustomerMode.ANY, null, null, "SKU-42", 2);
 
-    // Fixture D, E khớp tag; D không khớp SKU + quantity trên cùng item.
-    // Fixture F ở tenant khác phải luôn bị loại.
+    // Fixtures D and E match tag; D fails SKU + quantity on the same item.
+    // Fixture F in another tenant must always be excluded.
     assertThat(search.searchIds(tenant, tagged, 20))
             .containsExactlyInAnyOrder(idD, idE);
     assertThat(search.searchIds(tenant, sameItem, 20))
@@ -687,25 +687,25 @@ void statusesMustNotMatchNullOrMissingStatus() {
 }
 ```
 
-Các đoạn trên minh họa **phương thức kiểm thử**, không phải một test class copy-paste hoàn chỉnh: `tenant`, `idA`–`idH`, `collection`, `search` phải được tạo trong fixture setup và chỉ có phạm vi test. Khi seed dữ liệu bằng UUID tenant, nhớ tạo ID của F thuộc tenant khác nhưng vẫn truy vấn trong cùng collection để bắt lỗi thiếu điều kiện tenant.
+These snippets illustrate **test methods**, not a complete copy-paste test class: `tenant`, `idA`–`idH`, `collection`, and `search` must be initialized in fixture setup and scoped to the test. When seeding with a UUID tenant, make sure fixture F uses a different tenant ID inside the exact same collection so missing-tenant bugs are caught.
 
-**Dọn dữ liệu trong `finally` hoặc `@AfterEach`:** xóa đúng ID do test tạo, không dùng `DELETE FROM collection` không có điều kiện hoặc xóa toàn bộ collection dùng chung. Có thể dùng một bucket/scope/collection dành riêng cho integration test để tránh ảnh hưởng dữ liệu thật.
+**Clean up in `finally` or `@AfterEach`:** delete only the exact IDs created by the test—never run an unconditional `DELETE FROM collection` or wipe a shared collection. You can also dedicate a separate bucket/scope/collection for integration tests to avoid touching real data.
 
-## 9. Kiểm thử Spring Data Couchbase khác gì kiểm thử SDK?
+## 9. How Does Testing Spring Data Couchbase Differ from Testing the SDK?
 
-SQL++ trực tiếp cho phép nhìn thấy rõ `IS NULL`, `IS MISSING` và tên field JSON. Spring Data thêm một tầng **entity mapping** có thể làm thay đổi cách giá trị được lưu/đọc. Vì vậy, với cùng bộ fixture cần ít nhất hai nhóm test:
+Direct SQL++ exposes `IS NULL`, `IS MISSING`, and JSON field names transparently. Spring Data adds an **entity mapping** layer that can alter how values are written and read. Therefore, against the same fixtures, run at least two test layers:
 
-| Lớp test | Cần kiểm chứng |
+| Test Layer | What to Verify |
 | --- | --- |
-| SQL++ / SDK trực tiếp | Semantics `NULL`, `MISSING`, `IN`, `ANY` của server; bind tham số |
-| Spring Data `@Field` + repository/template | Đường dẫn Java đúng tên JSON thực, converter xử lý null và object lồng đúng |
-| Query động `QueryCriteria` | Trường filter vắng mặt không tạo criteria; `0`, `false` không bị bỏ |
-| `@Query` repository | Macro entity/type filter, tên trường JSON và các placeholder đúng |
-| Reactive template/SDK | Cùng kết quả khi subscription chạy, không rò query mutable qua các subscription |
+| Direct SQL++ / SDK | Server `NULL`, `MISSING`, `IN`, `ANY` semantics; parameter binding |
+| Spring Data `@Field` + repository/template | Java paths map to real JSON names; converter handles nulls and nested objects accurately |
+| Dynamic `QueryCriteria` | Omitted filter fields emit no criteria; `0` and `false` are not dropped |
+| Repository `@Query` | Entity/type filter macros, JSON field names, and placeholders work properly |
+| Reactive template/SDK | Identical results on subscription; no mutable query leaks across subscriptions |
 
-### 9.1. Một factory `QueryCriteria` chỉ nhận các giá trị đã được chuẩn hóa
+### 9.1. A `QueryCriteria` Factory Accepting Only Normalized Values
 
-Với các điều kiện **so sánh scalar thông thường**, có thể tách khâu validation và dựng criteria:
+For **standard scalar comparisons**, you can separate validation from criteria assembly:
 
 ```java
 import org.springframework.data.couchbase.core.query.Query;
@@ -720,15 +720,15 @@ Query buildScalarQuery(
     Query query = Query.query(
             QueryCriteria.where("tenantId").is(trustedTenantId));
 
-    // status == null là không lọc theo hợp đồng API.
+    // status == null means unfiltered per API contract.
     if (status != null) {
         if (status.isBlank()) {
-            throw new IllegalArgumentException("status không được rỗng");
+            throw new IllegalArgumentException("status must not be blank");
         }
         query.addCriteria(QueryCriteria.where("status").is(status));
     }
 
-    // BigDecimal.ZERO là filter hợp lệ, không bị bỏ qua.
+    // BigDecimal.ZERO is a valid filter and is not skipped.
     if (minTotal != null) {
         query.addCriteria(
                 QueryCriteria.where("total").gte(minTotal));
@@ -737,21 +737,21 @@ Query buildScalarQuery(
 }
 ```
 
-Nếu document dùng `@Field("tenant_id")` nhưng tên property là `tenantId`, phải xác minh **SQL++ thực tế** được Spring Data sinh ra đúng alias JSON trong phiên bản đang chạy. Với điều kiện `IS MISSING` trên một JSON field hoặc cấu trúc mảng phức tạp không biểu diễn rõ bằng DSL đã được kiểm chứng, đừng cố giả định một phương thức `QueryCriteria` bất kỳ sẽ có ngữ nghĩa giống SQL++; dùng `@Query` SQL++ tham số hóa hoặc SDK.
+If documents store `@Field("tenant_id")` while the Java property is `tenantId`, verify that the **actual SQL++** generated by Spring Data in your running version resolves to the JSON alias. For `IS MISSING` on a JSON field or complex array structures not clearly covered by verified DSL support, never guess that an arbitrary `QueryCriteria` method matches SQL++ semantics—use parameterized SQL++ via `@Query` or the SDK.
 
-### 9.2. Kiểm thử converter ghi `null` hay bỏ field
+### 9.2. Testing Whether the Converter Writes `null` or Drops the Field
 
-Trình tự test nên là:
+Follow this test sequence:
 
-1. Tạo entity `OrderDocument` với `customerId == null`.
-2. Ghi qua repository hoặc `CouchbaseTemplate` vào **document key riêng**.
-3. Đọc body thực qua SDK KV, xác định JSON có `customer_id: null` hay không có key.
-4. Dùng SQL++ `IS NULL` và `IS MISSING` để xác minh trạng thái mà converter thực sự lưu.
-5. Đối chiếu với hành vi đọc lại thành entity; một Java field `null` không đủ chứng minh trạng thái JSON gốc.
+1. Construct an `OrderDocument` entity with `customerId == null`.
+2. Save it via repository or `CouchbaseTemplate` under a **dedicated document key**.
+3. Fetch the raw body via SDK KV and check whether the JSON has `customer_id: null` or omits the key.
+4. Run SQL++ `IS NULL` and `IS MISSING` to confirm the exact state persisted by the converter.
+5. Cross-check reading it back as an entity; a `null` Java field alone does not reveal the underlying JSON state.
 
-Đừng dùng giả định “Spring Data luôn ghi `null`” hoặc “Spring Data luôn loại `null`” nếu chưa kiểm tra converter và annotation liên quan.
+Never assume "Spring Data always writes `null`" or "Spring Data always drops `null`" without verifying your converter and annotations.
 
-### 9.3. Trường hợp `@Query` trên repository
+### 9.3. Repository `@Query` Case
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -760,62 +760,62 @@ List<OrderDocument> findOrdersWithMissingCustomer(
         @Param("tenantId") String trustedTenantId);
 ```
 
-Đây là truy vấn cố định kiểm tra JSON field thiếu, đồng thời giữ điều kiện tenant. `#{#n1ql.filter}` là type discriminator/filter do Spring Data cung cấp khi cần dựng entity; **không** thay thế điều kiện phân quyền. Nếu fixture được tạo trực tiếp bằng SDK mà thiếu type metadata cần thiết cho mapping, kết quả repository có thể khác SDK. Vì thế test repository phải seed document theo đúng hợp đồng type alias hoặc tạo fixture Spring Data tương ứng rồi kiểm tra body.
+This is a fixed query checking for a missing JSON field while preserving the tenant condition. `#{#n1ql.filter}` is Spring Data's type discriminator/filter for entity hydration; it **never** replaces authorization checks. If fixtures were seeded directly via the SDK without the type metadata required by mapping, repository results can differ from SDK results. Therefore, repository tests must seed documents conforming to your type alias contract or create fixtures via Spring Data and inspect the stored body.
 
-## 10. Bộ kiểm thử âm: ngăn việc biến “đầu vào rỗng” thành truy vấn quá rộng
+## 10. Negative Test Suite: Preventing "Empty Inputs" from Widening Queries
 
-Một bộ lọc có thể vượt kiểm thử ở nhánh hợp lệ nhưng sai ở các nhánh lỗi. Với builder phần 7, cần tạo các ca âm sau:
+A filter can pass all happy-path tests yet fail on error paths. For Section 7's builder, add these negative tests:
 
-| Đầu vào | Kết quả theo hợp đồng | Lỗi thiết kế sẽ phát hiện |
+| Input | Contract Result | Design Bug Caught |
 | --- | --- | --- |
-| `tenantId == null` | Throw trước khi truy vấn | Bỏ qua điều kiện tenant |
-| `tenantId == "   "` | Throw trước khi truy vấn | Chấp nhận tenant trắng |
-| `statuses == null` | Không có `o.status IN` | Biến null thành `status IS NULL` |
-| `statuses == []` | Throw | Lén bỏ `IN` và trả toàn bộ |
-| `statuses == {"HACKED"}` | Throw | Không kiểm soát giá trị domain |
-| `statuses` chứa phần tử `null` | Bị chặn ở snapshot/validation | Đưa giá trị không hợp lệ vào `IN` |
-| `customerMode == EXACT`, `customerValue == null` | Throw | Không phân biệt exact với null |
-| `customerMode == EXACT`, `customerValue == ""` | Bind `""` và có `=` | Tự loại chuỗi rỗng dù ý định exact |
-| `customerMode == MISSING`, `customerValue="C-42"` | Throw | Nhận hai yêu cầu mâu thuẫn |
-| `tag == ""` hoặc `"  "` | Throw | Tạo điều kiện tag mơ hồ |
-| `sku == ""` hoặc `"  "` | Throw | Biến điều kiện SKU thành luôn sai/khác ý định |
-| `minQuantity == 0` hoặc âm | Throw | Chấp nhận điều kiện trái domain |
-| `limit == 0` hoặc `limit > 100` | Throw | Tải dữ liệu quá mức hoặc trang vô nghĩa |
-| `limit == 1` và nhiều document phù hợp | Trả tối đa một ID | Giới hạn thực tế không được áp dụng |
+| `tenantId == null` | Throws before querying | Missing tenant check |
+| `tenantId == "   "` | Throws before querying | Accepting blank tenant |
+| `statuses == null` | No `o.status IN` clause | Turning null into `status IS NULL` |
+| `statuses == []` | Throws | Silently dropping `IN` and returning everything |
+| `statuses == {"HACKED"}` | Throws | Failing to validate domain values |
+| `statuses` containing `null` | Blocked at snapshot/validation | Passing invalid value into `IN` |
+| `customerMode == EXACT`, `customerValue == null` | Throws | Confusing exact match with null |
+| `customerMode == EXACT`, `customerValue == ""` | Binds `""` with `=` | Dropping empty string despite exact intent |
+| `customerMode == MISSING`, `customerValue="C-42"` | Throws | Accepting contradictory inputs |
+| `tag == ""` or `"  "` | Throws | Generating ambiguous tag filter |
+| `sku == ""` or `"  "` | Throws | Turning SKU filter into always-false or unintended check |
+| `minQuantity == 0` or negative | Throws | Accepting out-of-domain constraint |
+| `limit == 0` or `limit > 100` | Throws | Over-fetching data or invalid page size |
+| `limit == 1` with multiple matches | Returns at most one ID | Limit not actually enforced |
 
-**Không đủ** nếu chỉ kiểm tra chuỗi exception. Với mỗi trường hợp bị từ chối, hãy xác minh SDK/repository **không được gọi**. Như vậy lỗi validation không thể vẫn gửi một query quá rộng rồi mới thông báo thất bại.
+Asserting on exception messages is **not enough**. For every rejected case, verify that the SDK/repository **was never invoked**. That ensures validation failures never send an overly broad query before throwing.
 
-### 10.1. Tránh phân biệt “không gửi field” bằng cách đoán trên DTO nullable
+### 10.1. Avoid Guessing "Field Omitted" on a Nullable DTO
 
-Khi endpoint nhận JSON:
+When an endpoint receives JSON:
 
 ```json
 {}
 ```
 
-và:
+versus:
 
 ```json
 {"customerId": null}
 ```
 
-một `record Request(String customerId)` thông thường có thể nhận cùng `null` ở cả hai trường hợp. Nếu nghiệp vụ phân biệt “không gửi” với “yêu cầu tìm JSON null”, phải thiết kế hợp đồng rõ, ví dụ:
+a plain `record Request(String customerId)` receives the exact same `null` in both cases. If business rules distinguish "omitted" from "search for JSON null," design an explicit contract, such as:
 
 ```json
 {"customerMode": "NULL_VALUE"}
 ```
 
-hoặc:
+or:
 
 ```json
 {"customerMode": "EXACT", "customerValue": ""}
 ```
 
-Đừng suy diễn rằng `"customerId": null` từ request nhất thiết phải được biến thành `IS NULL` trong database. Hợp đồng HTTP, validation, builder và test đều cần thống nhất trên cùng một ý nghĩa.
+Never guess that `"customerId": null` in a request must translate to `IS NULL` in the database. HTTP contract, validation, builder, and tests must agree on a single meaning.
 
-### 10.2. Kiểm thử tham số được bind, không nội suy SQL++
+### 10.2. Testing Parameter Binding vs. SQL++ Interpolation
 
-Đặt một giá trị cố tình chứa ký tự trông giống SQL++:
+Supply a value intentionally containing SQL++-like characters:
 
 ```java
 String input = "C-42' OR true OR 'a'='a";
@@ -831,16 +831,16 @@ assertThat(query.parameters().getString("customerValue"))
         .isEqualTo(input);
 ```
 
-Builder trong bài chỉ tạo đoạn cố định `o.customer_id = $customerValue`, trong khi `input` nằm **nguyên vẹn trong tham số**. Các phép thử này kiểm tra **nguyên tắc bind giá trị**. Nếu API cho phép sort/field name do client chọn, cần một whitelist riêng cho **identifier**, vì named parameters không thay thế tên field hoặc từ khóa SQL++.
+This builder only emits the fixed fragment `o.customer_id = $customerValue`, keeping `input` **intact inside the parameter**. Such tests verify the **value-binding principle**. If an API lets clients choose sort or field names, maintain a separate **identifier** allowlist because named parameters cannot substitute field names or SQL++ keywords.
 
-## 11. Chỉ mục, scan consistency, TTL và tính lặp lại của test
+## 11. Indexes, Scan Consistency, TTL, and Test Repeatability
 
-### 11.1. Index phải cho phép nhìn thấy fixture đang thử
+### 11.1. Indexes Must Make Test Fixtures Visible
 
-Fixture được ghi qua KV trước khi query. Truy vấn SQL++ thường cần secondary index phù hợp. Với mọi document thử có `tenant_id`, có thể tạo một index phục vụ truy vấn theo tenant và thời gian:
+Fixtures are written via KV before querying. SQL++ queries typically need suitable secondary indexes. Since every test document contains `tenant_id`, you can create an index serving tenant-and-time queries:
 
 ```sql
--- Dành cho keyspace thử nghiệm hoặc đã được phê duyệt trong dự án.
+-- Intended for test keyspaces or project-approved schemas.
 CREATE INDEX ix_orders_it_tenant_time
 ON `shop`.`sales`.`orders`(
     tenant_id,
@@ -848,7 +848,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Đối với truy vấn `customer_id IS MISSING`, cần chú ý **chỉ mục có thể không chứa các document thiếu khóa index dẫn đầu**. Ví dụ một index chỉ bắt đầu bằng `customer_id` có thể không phục vụ tốt việc tìm những document thiếu trường đó. Index lấy `tenant_id` — trường luôn có trong fixture — làm khóa đầu tiên giúp query có điểm truy cập theo tenant; phần kiểm tra missing vẫn cần xác nhận bằng `EXPLAIN` và kết quả thực tế.
+For `customer_id IS MISSING`, keep in mind that **an index may omit documents missing its leading index key**. For instance, an index starting with `customer_id` alone may not serve queries looking for documents missing that field. Putting `tenant_id`—a key always present in fixtures—as the leading index key gives the query a tenant-scoped access path; still verify missing checks using `EXPLAIN` and real results.
 
 ```sql
 EXPLAIN SELECT RAW META(o).id
@@ -859,9 +859,9 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT 20;
 ```
 
-Không tạo `PRIMARY INDEX` trong môi trường production chỉ để “cho test chạy xanh”. Mục tiêu là học cách thiết kế secondary index phù hợp, không làm che đi một truy vấn sẽ thất bại hoặc quá chậm trong production.
+Never create a `PRIMARY INDEX` in production merely to "turn tests green." The goal is designing proper secondary indexes rather than masking queries that would fail or crawl in production.
 
-### 11.2. Vì sao cần scan consistency trong integration test?
+### 11.2. Why Is Scan Consistency Needed in Integration Tests?
 
 ```java
 cluster.query(
@@ -872,48 +872,48 @@ cluster.query(
 );
 ```
 
-Theo SDK 3.x, mức mặc định `NOT_BOUNDED` dùng trạng thái index hiện có; mutation vừa ghi có thể chưa xuất hiện ngay. `REQUEST_PLUS` yêu cầu index bắt kịp các mutation được xác nhận tới thời điểm query bắt đầu trước khi hoàn thành truy vấn, nhưng có thể tăng độ trễ.
+In SDK 3.x, the default `NOT_BOUNDED` uses the current index state, so just-written mutations might not appear immediately. `REQUEST_PLUS` waits for the index to catch up with mutations acknowledged up to query start before completing, at the cost of higher latency.
 
-Vì vậy, nếu integration test “vừa upsert A, lập tức query A” thất bại không ổn định, cần kiểm tra:
+Therefore, if an integration test that "upserts A and immediately queries A" flakes, check:
 
-1. Secondary index đã **online và sẵn sàng** chưa?
-2. Query có dùng đúng bucket/scope/collection không?
-3. Đã chọn `REQUEST_PLUS` hoặc `MutationState` phù hợp chưa?
-4. Fixture có `tenant_id` và các field đúng kiểu không?
-5. Document có bị một test khác xóa hay hết TTL không?
+1. Is the secondary index **online and ready**?
+2. Is the query targeting the right bucket/scope/collection?
+3. Was `REQUEST_PLUS` or an appropriate `MutationState` configured?
+4. Do fixtures include `tenant_id` and fields with the right types?
+5. Did another test delete the document, or did its TTL expire?
 
-`REQUEST_PLUS` không biến nhiều truy vấn tách rời thành một snapshot chung. Đừng lẫn **index lag** với sai semantics `MISSING`.
+`REQUEST_PLUS` does not turn separate queries into a single shared snapshot. Never confuse **index lag** with broken `MISSING` semantics.
 
-### 11.3. TTL, CAS và giao dịch trong quá trình kiểm thử
+### 11.3. TTL, CAS, and Transactions During Testing
 
-| Cơ chế | Vì sao có thể gây sai kết luận | Cách kiểm soát |
+| Mechanism | How It Can Mislead Tests | Control Strategy |
 | --- | --- | --- |
-| **TTL** | Fixture tự hết hạn giữa lúc seed và assertion | Dùng thời hạn đủ dài hoặc không đặt expiry trong test |
-| **CAS / `@Version`** | Một luồng/test khác cập nhật document khiến giá trị thay đổi | Không chia sẻ ID fixture; tách test ghi đồng thời |
-| **Giao dịch** | Test tưởng thấy dữ liệu đã ghi nhưng transaction chưa commit | Chỉ query sau khi commit hoặc dùng transaction-aware API đúng thiết kế |
-| **Index lag** | Query không thấy mutation mới | Dùng scan consistency thích hợp, xác nhận index ready |
-| **Phân trang** | Insert/delete giữa hai trang làm thay đổi vị trí | Seed ổn định, sort đủ khóa phụ, đánh giá riêng bài toán dữ liệu động |
-| **Dùng chung tenant test** | Hai test song song vô tình lọc lẫn fixture | Mỗi test run dùng tenant/ID riêng, có cleanup |
+| **TTL** | Fixture expires between seeding and assertion | Use long enough expiry or omit expiry in tests |
+| **CAS / `@Version`** | Another thread/test updates the document and changes values | Do not share fixture IDs; isolate concurrent write tests |
+| **Transactions** | Test expects to read data written in an uncommitted transaction | Query only after commit or use transaction-aware APIs as designed |
+| **Index lag** | Query misses fresh mutations | Use appropriate scan consistency; ensure index is ready |
+| **Pagination** | Inserts/deletes between pages shift positions | Keep fixtures stable, use tie-breaker sort keys, test dynamic data separately |
+| **Shared test tenant** | Two parallel tests accidentally cross-read fixtures | Use unique tenant/ID per test run and clean up |
 
-### 11.4. Count và sort phải dùng đúng cùng bộ lọc
+### 11.4. Counts and Sorting Must Use the Exact Same Filters
 
-Ví dụ một test tìm đơn có `customer_id IS NOT VALUED` rồi phân trang. Nếu query dữ liệu dùng `IS NOT VALUED` nhưng query đếm vô tình dùng `IS NULL`, test có thể trả trang gồm A/B nhưng `totalElements` chỉ đếm B. Vì vậy test `Page` cần kiểm tra:
+Suppose a test searches for orders with `customer_id IS NOT VALUED` and paginates them. If the data query uses `IS NOT VALUED` while the count query mistakenly uses `IS NULL`, the page may contain A and B while `totalElements` counts only B. Therefore, `Page` tests should verify:
 
-- Query list và query count dùng **cùng điều kiện tenant** và cùng chế độ customer.
-- Query count **không bị `LIMIT`/`OFFSET`** của trang dữ liệu.
-- `ORDER BY` có khóa phụ duy nhất để kiểm thử thứ tự không mơ hồ.
-- `totalElements` đúng trên fixture không biến động; không đòi snapshot xuyên nhiều request nếu ứng dụng không thiết kế cơ chế đó.
+- List and count queries enforce the **exact same tenant condition** and customer mode.
+- The count query **is unaffected by `LIMIT`/`OFFSET`** from the data page.
+- `ORDER BY` includes a unique tie-breaker so sort assertions are unambiguous.
+- `totalElements` matches on static fixtures; do not demand cross-request snapshots unless the application explicitly implements one.
 
-Đối với `Query`/`QueryCriteria` của Spring Data, cách an toàn là tạo **hai Query mới từ cùng factory**, sau đó chỉ thêm `Pageable` vào query đọc dữ liệu. Không giữ một `Query` mutable dùng chung trong singleton.
+With Spring Data `Query`/`QueryCriteria`, the safe pattern is creating **two fresh `Query` instances from the same factory**, then adding `Pageable` only to the data query. Never keep a shared mutable `Query` in a singleton.
 
-## 12. Kiểm thử reactive và các tổ hợp dữ liệu lớn
+## 12. Testing Reactive Flows and Large Input Combinations
 
-### 12.1. Reactive vẫn phải tuân thủ cùng hợp đồng
+### 12.1. Reactive Must Obey the Exact Same Contract
 
-Nếu hệ thống dùng `ReactiveCouchbaseTemplate` hoặc SDK reactive, định nghĩa `null`, `MISSING`, `[]` và `limit` **không thay đổi**. Khác biệt là thời điểm subscribe và xử lý bất đồng bộ.
+When using `ReactiveCouchbaseTemplate` or the reactive SDK, the definitions of `null`, `MISSING`, `[]`, and `limit` **do not change**. Only subscription timing and asynchronous execution differ.
 
 ```java
-// Trong một service có ReactiveCouchbaseTemplate reactiveTemplate:
+// Inside a service with ReactiveCouchbaseTemplate reactiveTemplate:
 Mono<List<OrderDocument>> findReactive(
         String trustedTenantId, String status) {
     return Mono.defer(() -> {
@@ -926,75 +926,75 @@ Mono<List<OrderDocument>> findReactive(
 }
 ```
 
-`Mono.defer` giúp mỗi lần subscribe tạo query mới; nó **không bảo vệ** một DTO có collection mutable bị sửa từ ngoài. Snapshot đầu vào trước khi tạo publisher. Với SQL++ SDK reactive, cũng cần giữ named parameter và cùng case matrix. Không dùng `.block()` trong request path reactive chỉ để tái sử dụng API blocking.
+`Mono.defer` builds a fresh query per subscription; it **does not protect** a DTO containing a mutable collection mutated externally. Snapshot inputs before creating the publisher. With the reactive SQL++ SDK, likewise retain named parameters and the same test matrix. Never call `.block()` on a reactive request path solely to reuse a blocking API.
 
-### 12.2. Property-based và combinatorial testing
+### 12.2. Property-Based and Combinatorial Testing
 
-Sau khi các test ví dụ cố định A–H đã đạt, có thể tăng độ bao phủ bằng cách sinh có kiểm soát:
+Once fixed fixture tests A–H pass, expand coverage via controlled generation:
 
-- `statuses` từ tập `null`, `[]`, `[PAID]`, `[PAID, SHIPPED]`, trạng thái không hợp lệ.
-- `customerMode` từ `ANY`, `MISSING`, `NULL_VALUE`, `VALUED`, `EXACT`; với `EXACT`, sinh `""` và chuỗi thông thường.
-- `tags` trong document từ `MISSING`, `NULL`, `[]`, `["priority"]`, `["other"]`.
-- `line_items` từ `MISSING`, `NULL`, `[]`, một item đúng, hai item tách điều kiện, hai item đều đúng.
-- Tenant đúng/sai, limit tại biên `1`, `100`, ngoài biên `0`, `101`.
+- `statuses` drawn from `null`, `[]`, `[PAID]`, `[PAID, SHIPPED]`, and invalid statuses.
+- `customerMode` drawn from `ANY`, `MISSING`, `NULL_VALUE`, `VALUED`, `EXACT`; for `EXACT`, generate `""` and normal strings.
+- Document `tags` drawn from `MISSING`, `NULL`, `[]`, `["priority"]`, `["other"]`.
+- Document `line_items` drawn from `MISSING`, `NULL`, `[]`, one matching item, two split-condition items, two matching items.
+- Valid/invalid tenants, limits at boundaries `1` and `100`, and out-of-bounds `0` and `101`.
 
-Viết một **reference evaluator** thuần Java cho dữ liệu test có biểu diễn riêng trạng thái `MISSING`, rồi so sánh tập ID kỳ vọng với kết quả SQL++. Đặt random seed cố định để ca thất bại có thể tái hiện. Khi refactor query builder, chạy lại bộ kiểm thử này để phát hiện thay đổi semantics ngoài ý muốn.
+Write a pure-Java **reference evaluator** over test records that explicitly models `MISSING`, then compare its expected ID set against SQL++ results. Pin a fixed random seed so failures are reproducible. Re-run this suite whenever refactoring query builders to catch accidental semantic regressions.
 
-Đặc biệt với `AND`/`OR`: sinh các tổ hợp có ít nhất một tenant khác nhưng thỏa mọi điều kiện tùy chọn; nếu nhánh `OR` nằm ngoài nhóm tenant, test sẽ phát hiện rò rỉ.
+Specifically for `AND`/`OR`: generate cases where another tenant satisfies every optional condition; if an `OR` branch sits outside the tenant group, the test will catch the leak.
 
-## 13. Checklist lỗi thường gặp
+## 13. Common Mistakes Checklist
 
-| Sai lầm | Hậu quả | Test cần có |
+| Mistake | Consequence | Required Test |
 | --- | --- | --- |
-| Dùng `field = NULL` để tìm JSON null | Không tìm đúng bản ghi | Fixture có `null` và `MISSING` riêng |
-| Đồng nhất DTO `null` và JSON `NULL` | Bỏ lọc hoặc lọc sai | Input vắng mặt so với `customerMode=NULL_VALUE` |
-| Dùng `isEmpty()` rồi bỏ điều kiện tập rỗng | Query quá rộng | `statuses=[]` phải lỗi theo hợp đồng |
-| `if (minTotal > 0)` | Bỏ `0` hợp lệ | Test `minTotal=0` |
-| Chỉ test mảng có phần tử khớp | Không bắt lỗi `NULL`, `MISSING`, `[]` | Bộ fixture ba trạng thái |
-| Viết hai `ANY` riêng | Khớp hai item khác nhau | Fixture D với SKU-42 × 1, SKU-99 × 5 |
-| Thiếu ngoặc `OR` quanh filter tùy chọn | Lộ tenant khác | Fixture F có dữ liệu khớp |
-| Truy vấn ngay sau KV upsert với index chưa cập nhật | Test chập chờn | `REQUEST_PLUS`, index online |
-| Test dựa vào thứ tự ngẫu nhiên | Flaky assertions | So tập ID hoặc sort đủ khóa |
-| Chỉ test repository qua converter | Không biết JSON thực là null hay thiếu key | SDK KV/SQL++ kiểm tra fixture |
-| Test dùng ID cố định, chạy song song | Ghi đè fixture nhau | UUID tenant + cleanup theo ID |
-| Log cả SQL++ và tham số nhạy cảm | Lộ dữ liệu/tenant | Log an toàn, redaction tham số |
+| Using `field = NULL` to find JSON nulls | Fails to match target records | Separate fixtures for `null` and `MISSING` |
+| Conflating DTO `null` with JSON `NULL` | Skips filter or filters wrongly | Omitted input vs. `customerMode=NULL_VALUE` |
+| Calling `isEmpty()` and dropping the empty-set filter | Overly broad query | `statuses=[]` must error per contract |
+| `if (minTotal > 0)` | Drops valid `0` | Test `minTotal=0` |
+| Testing arrays only with matching elements | Misses `NULL`, `MISSING`, `[]` bugs | Three-state array fixtures |
+| Writing two separate `ANY` clauses | Matches two different items | Fixture D with SKU-42 × 1, SKU-99 × 5 |
+| Missing `OR` parentheses around optional filters | Leaks other tenants | Fixture F with matching non-tenant data |
+| Querying immediately after KV upsert against lagging index | Flaky tests | `REQUEST_PLUS`, online index |
+| Tests relying on arbitrary ordering | Flaky assertions | Compare ID sets or add tie-breaker sort keys |
+| Testing repositories only through converters | Cannot tell if JSON actually wrote null or omitted key | Inspect fixture via SDK KV / SQL++ |
+| Parallel tests sharing fixed IDs | Overwrite each other's fixtures | UUID tenants + ID-based cleanup |
+| Logging full SQL++ and sensitive parameters | Leaks tenant/customer data | Safe logging with parameter redaction |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — Dự đoán kết quả.** Với fixture A–H, tenant `store-IT`, hãy xác định ID trả về của:
+**Exercise 1 — Predict the output.** Using fixtures A–H and tenant `store-IT`, determine the returned IDs for:
 
 ```sql
 WHERE o.tenant_id = $tenantId
   AND o.customer_id IS NOT VALUED
 ```
 
-**Đáp án:** A và B. A thiếu key; B có JSON null. F cũng thiếu key nhưng sai tenant.
+**Answer:** A and B. A lacks the key; B holds JSON null. F also lacks the key, yet belongs to another tenant.
 
-**Bài 2 — Phân biệt chuỗi rỗng với null.** Vì sao `customerMode=EXACT`, `customerValue=""` phải trả C chứ không trả A/B? Đề xuất một unit test và một integration test.
+**Exercise 2 — Distinguish empty string from null.** Why must `customerMode=EXACT`, `customerValue=""` return C rather than A or B? Propose one unit test and one integration test.
 
-**Gợi ý:** Unit test xác minh câu query chứa `= $customerValue` và parameter là chuỗi rỗng; integration test xác minh ID C trên dữ liệu JSON thật.
+**Hint:** The unit test verifies the query contains `= $customerValue` with an empty-string parameter; the integration test verifies ID C against real JSON documents.
 
-**Bài 3 — Bảo vệ tenant.** Sửa câu:
+**Exercise 3 — Tenant protection.** Fix this statement:
 
 ```sql
 WHERE o.tenant_id = $tenantId AND o.status = "PAID"
    OR o.customer_id IS MISSING
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 WHERE o.tenant_id = $tenantId
   AND (o.status = "PAID" OR o.customer_id IS MISSING)
 ```
 
-Sau đó thêm fixture của tenant khác có `customer_id` thiếu để kiểm tra không lọt vào kết quả.
+Then add a fixture for another tenant with missing `customer_id` to verify it is excluded.
 
-**Bài 4 — Tập trạng thái rỗng.** Phân tích ba cách xử lý `statuses=[]`: (a) từ chối, (b) trả mảng rỗng, (c) bỏ điều kiện. Cách nào đang được chọn trong bài? Tại sao không nên tự đổi từ (a) sang (c)?
+**Exercise 4 — Empty status set.** Analyze three ways to handle `statuses=[]`: (a) reject, (b) return empty array, (c) drop condition. Which one is chosen in this lesson? Why shouldn't you silently switch from (a) to (c)?
 
-**Đáp án:** Bài chọn (a). Bỏ điều kiện có thể làm truy vấn trả tất cả trạng thái, trái ý định client khi gửi tập không có phần tử và có nguy cơ tăng độ rộng truy cập.
+**Answer:** This lesson chooses (a). Dropping the condition can return all statuses, violating the caller's intent when sending an empty selection set and widening query scope.
 
-**Bài 5 — Phát hiện lỗi ANY.** Với:
+**Exercise 5 — Catching an `ANY` bug.** Given:
 
 ```json
 {"line_items":[
@@ -1003,23 +1003,23 @@ Sau đó thêm fixture của tenant khác có `customer_id` thiếu để kiểm
 ]}
 ```
 
-Hãy viết SQL++ đúng để lọc SKU-42 với số lượng từ 2, đồng thời giải thích vì sao hai `ANY` độc lập cho kết quả sai.
+Write the correct SQL++ to match SKU-42 with quantity >= 2, and explain why two separate `ANY` clauses produce wrong results.
 
-**Đáp án:** Dùng **một** `ANY li ... SATISFIES li.sku = $sku AND li.quantity >= $minQuantity END`. Khi tách hai `ANY`, SKU có thể khớp item thứ nhất và số lượng khớp item thứ hai.
+**Answer:** Use **one** `ANY li ... SATISFIES li.sku = $sku AND li.quantity >= $minQuantity END`. Splitting into two `ANY` clauses lets SKU match the first item and quantity match the second.
 
-**Bài 6 — Kiểm thử mapper.** Một entity có `@Field("customer_id")` nhưng `customerId == null`. Hãy đề xuất quy trình xác minh converter đã ghi JSON `null` hay bỏ key và cách kiểm tra cả hai qua SDK.
+**Exercise 6 — Testing the mapper.** An entity defines `@Field("customer_id")` with `customerId == null`. Outline how to verify whether the converter wrote JSON `null` or omitted the key, and how to check both via the SDK.
 
-**Bài 7 — Test chập chờn.** Integration test vừa `upsert` rồi truy vấn SQL++, đôi khi không tìm thấy ID. Hãy liệt kê các nguyên nhân cần kiểm tra trước khi đổi predicate.
+**Exercise 7 — Flaky tests.** An integration test runs `upsert` followed by a SQL++ query and intermittently misses the ID. List the causes to check before changing the predicate.
 
-**Gợi ý:** Index online, keyspace đúng, consistency của query, TTL, test song song ghi/xóa fixture, JSON body và filter tenant.
+**Hint:** Index online state, right keyspace, query scan consistency, TTL, parallel tests mutating/deleting fixtures, JSON body, and tenant filter.
 
-## 15. Tổng kết và tài liệu tham khảo
+## 15. Summary and References
 
-**Kiểm thử bộ lọc động phải đồng thời kiểm tra hợp đồng đầu vào và trạng thái JSON đã lưu.** `null` của DTO có thể chỉ có nghĩa “không lọc”, trong khi SQL++ phân biệt `NULL` với `MISSING`, chuỗi rỗng và mảng rỗng. Hãy viết fixture đủ các biến thể, dự đoán tập ID, bind mọi giá trị qua parameters và luôn giữ điều kiện tenant bắt buộc. Sau đó kiểm chứng cả SQL++ trực tiếp lẫn mapping Spring Data, kiểm soát index lag và chạy những ca âm trước khi tối ưu hiệu năng.
+**Testing dynamic filters must simultaneously verify the input contract and stored JSON state.** A DTO `null` may simply mean "do not filter," whereas SQL++ distinguishes `NULL` from `MISSING`, empty strings, and empty arrays. Seed fixtures covering every variant, predict expected ID sets, bind all values as parameters, and always keep mandatory tenant scoping. Then verify both direct SQL++ and Spring Data mapping, account for index lag, and run negative tests before tuning performance.
 
-Nguồn chính thức:
+Official references:
 
-- [Couchbase Server SQL++ — Boolean Logic](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/booleanlogic.html): `TRUE`/`FALSE`/`NULL`/`MISSING` và điều kiện `WHERE`.
+- [Couchbase Server SQL++ — Boolean Logic](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/booleanlogic.html): `TRUE`/`FALSE`/`NULL`/`MISSING` and `WHERE` evaluation.
 - [Couchbase Server SQL++ — Comparison Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html): `IS NULL`, `IS MISSING`, `IS VALUED`.
 - [Couchbase Server SQL++ — Array Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/arrayfun.html).
 - [Couchbase Server SQL++ — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): `IN`, `ANY`, `EVERY`.

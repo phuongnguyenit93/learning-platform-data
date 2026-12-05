@@ -1,110 +1,110 @@
-# Timeout, lỗi server và ảnh hưởng đến bên gọi
+# Timeouts, Server Errors, and Impact on Callers
 
-## Mục tiêu trong chương Discovery Server
+## Goal in the Discovery Server Chapter
 
-Trong module **SPRING_CLOUD_KUBERNETES**, HTTP DiscoveryClient lấy thông tin dịch vụ thông qua Spring Cloud Kubernetes Discovery Server. Thành phần này trở thành một phụ thuộc trên đường tra cứu địa chỉ: nếu server chậm hoặc lỗi, ứng dụng gọi có thể chậm theo, không chọn được instance hoặc tiếp tục dùng một danh sách đã lưu trước đó tùy cấu hình.
+In the **SPRING_CLOUD_KUBERNETES** module, HTTP DiscoveryClient retrieves service information through Spring Cloud Kubernetes Discovery Server. This component becomes a dependency on the address lookup path: if the server is slow or fails, calling applications may slow down as well, fail to pick an instance, or continue using a previously stored list depending on configuration.
 
-Bài học tập trung vào tác động đó, cách đặt giới hạn thời gian, phân biệt nguyên nhân và thiết kế cách phản ứng phù hợp. Sau bài này, bạn có thể:
+This lesson focuses on that impact, how to set time limits, how to distinguish root causes, and how to design appropriate responses. After this lesson, you can:
 
-- Xác định request đang chờ Discovery Server hay đang chờ dịch vụ nghiệp vụ.
-- Phân biệt timeout kết nối, timeout phản hồi, deadline tổng và thời gian chờ ở pool.
-- Đọc đúng ý nghĩa của lỗi HTTP, danh sách instance rỗng và lỗi lấy danh sách instance.
-- Chọn chính sách retry, cache, circuit breaker và giới hạn đồng thời phù hợp.
-- Xác minh hành vi khi lỗi xảy ra mà không làm mất khả năng phục vụ của toàn bộ ứng dụng.
+- Identify whether a request is waiting on Discovery Server or on the business service.
+- Distinguish connection timeout, response timeout, total deadline, and pool wait time.
+- Interpret HTTP errors, empty instance lists, and instance-retrieval errors accurately.
+- Choose appropriate retry, caching, circuit breaker, and concurrency-limit policies.
+- Verify behavior when errors occur without knocking out the entire application's availability.
 
-Ví dụ dùng ứng dụng `checkout`, dịch vụ đích `catalog` và một Discovery Server trong cluster. Các giá trị thời gian là số liệu thiết kế minh họa; chúng không phải giá trị mặc định hoặc khuyến nghị áp dụng cho mọi hệ thống. Cấu hình và cơ chế thực tế phải đối chiếu với đúng phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes đang dùng.
+The examples use the `checkout` application, the `catalog` target service, and a Discovery Server in the cluster. The timing values are illustrative design numbers; they are not defaults or recommendations applicable to every system. Actual configurations and mechanisms must be verified against the exact versions of Spring Boot, Spring Cloud, and Spring Cloud Kubernetes in use.
 
-## 1. Nhìn riêng đường discovery và đường nghiệp vụ
+## 1. Viewing the Discovery Path and Business Path Separately
 
 ```mermaid
 sequenceDiagram
-    participant U as Người gọi checkout
+    participant U as Caller of checkout
     participant C as checkout
     participant D as Discovery Server
     participant K as Kubernetes API
     participant B as catalog
-    U->>C: Request nghiệp vụ
-    C->>D: Lấy instance của catalog khi cần
-    Note over D,K: Server theo dõi/cập nhật dữ liệu discovery
-    D-->>C: Danh sách địa chỉ hoặc lỗi
-    C->>B: Gọi instance được chọn nếu có
-    B-->>C: Kết quả nghiệp vụ
-    C-->>U: Kết quả hoặc lỗi đã ánh xạ
+    U->>C: Business request
+    C->>D: Fetch catalog instances when needed
+    Note over D,K: Server watches/updates discovery data
+    D-->>C: Address list or error
+    C->>B: Call selected instance if available
+    B-->>C: Business result
+    C-->>U: Mapped result or error
 ```
 
-Hình biểu diễn các vai trò, không khẳng định mọi request nghiệp vụ đều tạo một request discovery hoặc server luôn gọi Kubernetes API đồng bộ cho từng lần tra cứu. Cache và cơ chế theo dõi tài nguyên có thể làm đường đi thực tế khác nhau.
+The diagram shows roles; it does not assert that every business request triggers a discovery request or that the server calls the Kubernetes API synchronously on every lookup. Caching and resource-watching mechanisms can make the actual path vary.
 
-Có ba chặng cần quan sát:
+There are three hops to observe:
 
-| Chặng | Câu hỏi cần trả lời |
+| Hop | Question to answer |
 |---|---|
-| `checkout → Discovery Server` | Có lấy được thông tin dịch vụ trong thời gian cho phép không? |
-| `Discovery Server → Kubernetes API` | Dữ liệu discovery có được đọc và cập nhật đúng không? |
-| `checkout → catalog` | Sau khi chọn địa chỉ, request nghiệp vụ có thực hiện được không? |
+| `checkout → Discovery Server` | Can service info be retrieved within the allowed time? |
+| `Discovery Server → Kubernetes API` | Is discovery data read and updated properly? |
+| `checkout → catalog` | After selecting an address, can the business request execute? |
 
-Discovery Server cung cấp API danh mục như `/apps` và `/apps/{name}`; nó không tự là proxy cho request nghiệp vụ của `checkout`. Xem [vai trò và API của Spring Cloud Kubernetes Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
+Discovery Server exposes catalog APIs such as `/apps` and `/apps/{name}`; it is not itself a proxy for `checkout`'s business requests. See [role and API of Spring Cloud Kubernetes Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
 
-Nếu `catalog` vẫn chạy nhưng Discovery Server không truy cập được, một client cần tra cứu mới vẫn có thể thất bại. Ngược lại, tra cứu thành công cũng không chứng minh `catalog` còn nhận kết nối ở địa chỉ vừa trả về.
+If `catalog` is still running while Discovery Server is unreachable, a client needing a fresh lookup can still fail. Conversely, a successful lookup does not prove `catalog` is still accepting connections at the returned address.
 
-## 2. Timeout có nhiều phạm vi khác nhau
+## 2. Timeouts Have Multiple Different Scopes
 
-### 2.1. Những khoảng chờ trong một lần lấy danh sách instance
+### 2.1. Wait Intervals in a Single Instance-List Fetch
 
-Một lần HTTP discovery có thể đi qua các khoảng sau:
+A single HTTP discovery call can pass through the following intervals:
 
 ```text
-Chờ được thực thi
-  → chờ connection pool
-  → phân giải DNS
-  → thiết lập TCP
-  → bắt tay TLS nếu có
-  → gửi request
-  → chờ/đọc response
-  → giải mã dữ liệu
+Wait to be scheduled
+  → wait for connection pool
+  → DNS resolution
+  → TCP connect
+  → TLS handshake if applicable
+  → send request
+  → wait for/read response
+  → decode data
 ```
 
-Không phải HTTP transport nào cũng dùng cùng tên hoặc cùng phạm vi cho các timeout:
+Not every HTTP transport uses the same names or scopes for these timeouts:
 
-| Giới hạn | Phần công việc thường cần kiểm soát | Điều dễ hiểu nhầm |
+| Limit | Work segment typically controlled | Common misconception |
 |---|---|---|
-| Pool acquisition timeout | Chờ lấy một kết nối từ pool | Connect timeout chưa chắc giới hạn phần chờ này |
-| Connect timeout | Thiết lập kết nối tới peer | Không tương đương thời gian tối đa của toàn bộ thao tác |
-| TLS handshake timeout | Bắt tay TLS nếu transport tách riêng | Đổi sang HTTPS có thể thêm độ trễ kết nối mới |
-| Read/response timeout | Chờ hoặc đọc phản hồi theo semantics của thư viện | Có thể là giới hạn khoảng im lặng, không phải deadline toàn bộ body |
-| Operation timeout | Toàn bộ thao tác discovery theo lớp bao ngoài | Không tự bảo đảm lời gọi mạng bên dưới đã dừng |
-| Deadline request nghiệp vụ | Tổng thời gian còn lại mà caller chấp nhận | Phải bao gồm cả tra cứu và gọi backend khi chúng nằm trên đường request |
+| Pool acquisition timeout | Waiting to obtain a connection from the pool | Connect timeout may not bound this wait |
+| Connect timeout | Establishing connection to the peer | Not equivalent to maximum time for the entire operation |
+| TLS handshake timeout | Performing TLS handshake if separated by transport | Switching to HTTPS can add new connection latency |
+| Read/response timeout | Waiting for or reading response per library semantics | May bound silence gaps, not total body deadline |
+| Operation timeout | Overall discovery operation at an outer wrapper | Does not automatically guarantee the underlying network call stopped |
+| Business request deadline | Total remaining time the caller accepts | Must cover both lookup and backend call when both lie on the request path |
 
-Đặc biệt cần kiểm chứng DNS và TLS có nằm trong giới hạn mà bạn đang cấu hình hay không. Không suy từ tên `readTimeout` rằng toàn bộ đường mạng đã bị chặn bởi một deadline duy nhất.
+In particular, verify whether DNS and TLS fall inside the limits you are configuring. Do not infer from the name `readTimeout` that the entire network path is bounded by one single deadline.
 
-### 2.2. Hết thời gian chờ không đồng nghĩa đã hủy xong công việc
+### 2.2. Timing Out Does Not Mean Work Has Stopped
 
-Một lớp bao ngoài có thể ngừng chờ kết quả, trong khi tác vụ blocking hoặc socket bên dưới vẫn còn hoạt động. Ví dụ, `Future.get(timeout)` giới hạn thời gian thread gọi chờ kết quả, nhưng bản thân nó không thiết lập connect/read timeout cho HTTP transport.
+An outer wrapper can stop waiting for a result while the underlying blocking task or socket continues running. For instance, `Future.get(timeout)` bounds how long the calling thread waits for a result, but does not by itself set connect/read timeouts on the HTTP transport.
 
-Tương tự, đặt timeout lên một chuỗi reactive không biến một lời gọi blocking tùy ý thành thao tác có khả năng hủy hoàn toàn. Cần kiểm tra hành vi của scheduler, transport và tài nguyên sau khi hủy.
+Similarly, applying a timeout to a reactive chain does not turn an arbitrary blocking call into a cleanly cancellable operation. Inspect scheduler, transport, and resource behavior after cancellation.
 
-Vì vậy, thiết kế thường cần đồng thời:
+Therefore, designs typically need all three together:
 
-- Timeout tại HTTP transport thực sự thực hiện discovery.
-- Giới hạn thời gian thao tác và deadline ở lớp gọi.
-- Giới hạn số tác vụ, kết nối và hàng đợi để công việc chậm không tích lũy vô hạn.
+- Timeouts at the HTTP transport actually performing discovery.
+- Operation time limits and deadlines at the calling layer.
+- Concurrency, connection, and queue limits so slow work does not accumulate unboundedly.
 
-## 3. Đặt timeout đúng thành phần trong Spring
+## 3. Placing Timeouts on the Right Component in Spring
 
-### 3.1. Phân biệt ba nhóm cấu hình
+### 3.1. Distinguishing Three Configuration Groups
 
-| Nhóm | Ví dụ hoặc nơi kiểm tra | Phạm vi |
+| Group | Example or place to check | Scope |
 |---|---|---|
-| HTTP DiscoveryClient tới Discovery Server | HTTP client/request factory mà starter thực tế sử dụng | Request HTTP lấy dữ liệu discovery |
-| Spring Cloud LoadBalancer lấy danh sách instance | `spring.cloud.loadbalancer.service-discovery.timeout` khi dùng supplier tương ứng | Bước lấy instance phục vụ chọn backend |
-| HTTP client gọi dịch vụ nghiệp vụ | Cấu hình của RestClient, RestTemplate, WebClient, Feign hoặc thư viện được chọn | Request tới `catalog` |
+| HTTP DiscoveryClient to Discovery Server | HTTP client/request factory actually used by the starter | HTTP requests fetching discovery data |
+| Spring Cloud LoadBalancer fetching instance list | `spring.cloud.loadbalancer.service-discovery.timeout` when using the matching supplier | Instance-fetch step for backend selection |
+| HTTP client calling business service | Configuration of RestClient, RestTemplate, WebClient, Feign, or chosen library | Requests to `catalog` |
 
-Không lấy thuộc tính `spring.cloud.kubernetes.client.request-timeout` rồi mặc định nó điều khiển HTTP DiscoveryClient. Nhóm `kubernetes.client` phục vụ Kubernetes API client tương ứng; việc nó áp dụng cho chặng nào phụ thuộc thành phần sử dụng. Các thuộc tính `cache-loading-timeout-seconds` và `wait-cache-ready` liên quan khởi tạo cache discovery, không phải giới hạn cho mọi request nghiệp vụ. Đối chiếu [phụ lục cấu hình Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Do not take `spring.cloud.kubernetes.client.request-timeout` and assume it controls HTTP DiscoveryClient. The `kubernetes.client` group serves the corresponding Kubernetes API client; which hop it applies to depends on the component using it. Properties like `cache-loading-timeout-seconds` and `wait-cache-ready` relate to discovery cache initialization, not per-request business limits. Check [Spring Cloud Kubernetes configuration appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Cách xác định điểm cấu hình đúng là đọc dependency và auto-configuration của phiên bản đang chạy, biết transport nào được tạo, rồi kiểm tra timeout hiệu lực bằng một lần gọi bị trì hoãn có kiểm soát. Không tự thêm một key `discovery.read-timeout` nếu phiên bản đó không cung cấp thuộc tính này.
+The right way to locate configuration points is to inspect dependencies and auto-configuration for the running version, see which transport is created, and verify the effective timeout with a controlled delayed call. Do not invent a `discovery.read-timeout` key if your version does not provide that property.
 
-### 3.2. Ví dụ giới hạn tại supplier của LoadBalancer
+### 3.2. Example Limit at LoadBalancer's Supplier
 
-Nếu đường gọi dùng `DiscoveryClientServiceInstanceListSupplier` hỗ trợ thuộc tính này, có thể cấu hình:
+If the call path uses `DiscoveryClientServiceInstanceListSupplier` supporting this property, you can configure:
 
 ```yaml
 spring:
@@ -114,122 +114,122 @@ spring:
         timeout: 500ms
 ```
 
-Đây là giới hạn của bước lấy instance qua supplier; nó không phải cấu hình chung cho mọi lần gọi trực tiếp `discoveryClient.getInstances(...)`. Thuộc tính được liệt kê trong [Configuration Properties của Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/configprops.html).
+This bounds the step of fetching instances via the supplier; it is not a global setting for all direct calls to `discoveryClient.getInstances(...)`. The property is listed in [Spring Cloud Commons Configuration Properties](https://docs.spring.io/spring-cloud-commons/reference/configprops.html).
 
-Trong implementation được tham chiếu, supplier có thể xử lý timeout hoặc lỗi discovery bằng cách trả danh sách rỗng cho lớp lựa chọn instance. Vì vậy, một thông báo kiểu “không có instance” ở phía LoadBalancer có thể là biểu hiện sau xử lý lỗi, chưa đủ để kết luận Kubernetes không có backend. Xem [mã nguồn DiscoveryClientServiceInstanceListSupplier](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-loadbalancer/src/main/java/org/springframework/cloud/loadbalancer/core/DiscoveryClientServiceInstanceListSupplier.java) và đối chiếu tag đúng phiên bản triển khai.
+In the referenced implementation, the supplier may handle discovery timeouts or errors by returning an empty list to the instance-selection layer. Hence, a "no instances" message on the LoadBalancer side may be a symptom after error handling, insufficient to conclude Kubernetes has no backends. See [DiscoveryClientServiceInstanceListSupplier source](https://github.com/spring-cloud/spring-cloud-commons/blob/main/spring-cloud-loadbalancer/src/main/java/org/springframework/cloud/loadbalancer/core/DiscoveryClientServiceInstanceListSupplier.java) and cross-check the exact tag for your deployed version.
 
-Không suy rằng cấu hình `500ms` đã giải phóng ngay mọi socket hoặc tác vụ bên dưới. Sau khi giới hạn chờ hoạt động, vẫn cần kiểm tra số tác vụ và kết nối còn đang sử dụng.
+Do not assume a `500ms` setting immediately frees every underlying socket or task. After the wait limit fires, still check the count of active tasks and in-use connections.
 
-## 4. Phân bổ ngân sách thời gian cho bên gọi
+## 4. Allocating a Time Budget on the Caller Side
 
-Giả sử một request `checkout` cần hoàn thành trong **1.500 ms**. Với đường đi tuần tự và một lần tra cứu không có cache hit, có thể thiết kế ngân sách ban đầu như sau:
+Suppose a `checkout` request must complete within **1,500 ms**. With a sequential path and a cache-miss lookup, an initial budget might look like:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative budget |
 |---|---:|
-| Xử lý cục bộ trước/sau gọi phụ thuộc | 100 ms |
-| Toàn bộ bước discovery | 500 ms |
-| Toàn bộ request tới `catalog` | 700 ms |
-| Dự phòng cho lập lịch, truyền phản hồi và biến động | 200 ms |
-| Tổng | 1.500 ms |
+| Local processing before/after dependency calls | 100 ms |
+| Entire discovery step | 500 ms |
+| Entire request to `catalog` | 700 ms |
+| Buffer for scheduling, response transfer, and jitter | 200 ms |
+| Total | 1,500 ms |
 
-Với giả định trên:
-
-```text
-Tổng ≈ xử lý cục bộ + discovery + gọi catalog + dự phòng
-```
-
-Nếu discovery chờ đến 2 giây, toàn bộ request đã vượt mục tiêu trước khi kịp gọi backend. Tăng timeout discovery có thể làm giảm số timeout tại lớp đó nhưng làm tăng thời gian chờ của người dùng và lượng tài nguyên bị giữ.
-
-Khi có retry, tổng ngân sách phải tính mọi lần thử và khoảng nghỉ:
+Under the assumptions above:
 
 ```text
-Ngân sách discovery 500 ms
-Lần thử 1: tối đa 180 ms
-Nghỉ trước retry: tối đa 60 ms
-Lần thử 2: tối đa 180 ms
-Còn lại: 80 ms cho chi phí khác
+Total ≈ local processing + discovery + catalog call + buffer
 ```
 
-Đây là phép phân bổ, không phải bằng chứng thời gian thực tế đã được chặn đúng. Phải đo với cả kết nối mới, kết nối tái sử dụng và lúc pool bận. Nếu connect, DNS hoặc thời gian chờ pool nằm ngoài giới hạn mỗi lần thử, tổng vẫn có thể vượt ngân sách.
+If discovery waits 2 seconds, the whole request misses its target before even calling the backend. Raising discovery timeout may reduce timeouts at that layer while increasing user wait time and held resources.
 
-Ở mọi bước, dùng thời gian còn lại của deadline. Không bắt đầu một retry có thể chờ 180 ms khi caller chỉ còn 40 ms. Nếu gateway đã trả lỗi cho người dùng mà ứng dụng vẫn tiếp tục tra cứu và retry, tài nguyên vẫn bị tiêu tốn dù kết quả không còn hữu ích.
+When retries exist, total budget must cover every attempt and backoff interval:
 
-## 5. Phân loại lỗi trước khi chọn cách phản ứng
+```text
+Discovery budget 500 ms
+Attempt 1: max 180 ms
+Delay before retry: max 60 ms
+Attempt 2: max 180 ms
+Remaining: 80 ms for other overhead
+```
 
-| Quan sát | Ý nghĩa có thể có | Hướng xử lý ban đầu |
+This is an allocation plan, not proof that actual runtime is properly bounded. Measure with fresh connections, reused connections, and busy pools. If connect, DNS, or pool wait sits outside the per-attempt limit, the total can still exceed budget.
+
+At every step, pass along remaining deadline time. Do not start a retry that could wait 180 ms when the caller has only 40 ms left. If a gateway already returned an error to the user while the application keeps looking up and retrying, resources are wasted even though the result is no longer useful.
+
+## 5. Classifying Errors Before Choosing How to React
+
+| Observation | Possible meaning | Initial action |
 |---|---|---|
-| DNS resolution lỗi | Sai tên Service/namespace/domain hoặc DNS có vấn đề | Kiểm tra URL và DNS từ môi trường caller |
-| Connection refused | Cổng không có listener hoặc đường Service không có đích dùng được | Kiểm tra cổng, endpoint và trạng thái Pod server |
-| Connect timeout | Không thiết lập kết nối kịp; có thể liên quan đường mạng hoặc quá tải | Kiểm tra mạng, policy, server và pool theo bằng chứng |
-| Read/response timeout | Đã kết nối nhưng không nhận phản hồi theo giới hạn của transport | Kiểm tra độ trễ server, proxy, tải và giới hạn client |
-| TLS/certificate lỗi | Không xác minh được peer hoặc bắt tay không tương thích | Sửa trust material, hostname, chứng thư hoặc cấu hình TLS |
-| HTTP `401`/`403` từ endpoint discovery | Lớp bảo vệ API từ chối client | Kiểm tra xác thực và quyền HTTP |
-| Server log có `403 Forbidden` từ Kubernetes API | ServiceAccount thiếu quyền cho tài nguyên/phạm vi cần đọc | Sửa RBAC phía server |
-| HTTP `404` | Có thể sai URL/path hoặc không đúng API server dự kiến | Kiểm tra hợp đồng endpoint của đúng phiên bản |
-| HTTP `429`, `502`, `503`, `504` | Có thể do quá tải, proxy hoặc backend lỗi | Xác định nơi phát sinh và chính sách retry được phép |
-| HTTP `200` với dữ liệu không giải mã được | Response không đúng hợp đồng hoặc client/server không tương thích | Kiểm tra nội dung, proxy và bộ phiên bản |
-| Danh sách instance rỗng hợp lệ | Chưa có backend phù hợp hoặc đã bị lọc | Kiểm tra Service, namespace, selector, readiness và bộ lọc |
+| DNS resolution error | Wrong Service/namespace/domain name or DNS issue | Check URL and DNS from caller's environment |
+| Connection refused | Port has no listener or Service path has no usable target | Check port, endpoints, and server Pod state |
+| Connect timeout | Could not establish connection in time; may involve network or overload | Check network, policies, server, and pool using evidence |
+| Read/response timeout | Connected but did not receive response within transport limit | Check server latency, proxy, load, and client limits |
+| TLS/certificate error | Cannot verify peer or incompatible handshake | Fix trust material, hostname, certificates, or TLS config |
+| HTTP `401`/`403` from discovery endpoint | API protection layer rejected the client | Check HTTP authentication and authorization |
+| Server logs show `403 Forbidden` from Kubernetes API | ServiceAccount lacks permission for required resource/scope | Fix server-side RBAC |
+| HTTP `404` | Possibly wrong URL/path or wrong target API server | Verify endpoint contract of the exact version |
+| HTTP `429`, `502`, `503`, `504` | Possibly overload, proxy, or backend error | Identify origin and allowed retry policy |
+| HTTP `200` with undecodable data | Response violates contract or client/server mismatch | Inspect payload, proxy, and version alignment |
+| Valid empty instance list | No matching backend yet or filtered out | Check Service, namespace, selector, readiness, and filters |
 
-Không retry liên tục lỗi cấu hình cố định như sai URL, sai CA hoặc thiếu RBAC. Retry phù hợp hơn với lỗi tạm thời đã được nhận diện và còn ngân sách.
+Do not repeatedly retry deterministic configuration errors like a wrong URL, wrong CA, or missing RBAC. Retries fit identified transient errors when budget remains.
 
-### Ba trạng thái phải quan sát được
+### Three Observable States
 
-Về mặt ứng dụng, cần phân biệt:
+On the application side, distinguish:
 
-1. **Đọc thành công, có instance:** có thể bước sang chọn và gọi backend.
-2. **Đọc thành công, danh sách rỗng:** tra cứu hoạt động nhưng không có địa chỉ phù hợp tại thời điểm đó.
-3. **Không đọc được kết quả:** timeout, transport lỗi, HTTP lỗi hoặc giải mã thất bại.
+1. **Read succeeded, instances present:** can proceed to select and call a backend.
+2. **Read succeeded, empty list:** lookup works, but no matching addresses exist at that moment.
+3. **Failed to read result:** timeout, transport failure, HTTP error, or decoding failure.
 
-Không bắt mọi exception rồi trả `List.of()` mà không giữ dấu vết lỗi. Cách đó khiến dashboard và người vận hành không phân biệt được “không có backend” với “mất khả năng tra cứu”. Nếu thư viện trung gian đã chuyển lỗi thành danh sách rỗng, bổ sung quan sát ở phía trước điểm chuyển đổi hoặc tại HTTP transport.
+Do not catch every exception and return `List.of()` without preserving error traces. Doing so prevents dashboards and operators from telling "no backends" apart from "lost lookup capability." If an intermediate library already turns errors into an empty list, add observation before that conversion point or at the HTTP transport.
 
-## 6. Lỗi discovery lan tới bên gọi ra sao?
+## 6. How Discovery Errors Propagate to Callers
 
-### 6.1. Độ trễ và cạn tài nguyên
+### 6.1. Latency and Resource Exhaustion
 
-Khi request nghiệp vụ phải chờ discovery, thời gian chờ đó giữ các tài nguyên liên quan. Với lời gọi blocking, thường có thread bị giữ; với luồng reactive, vẫn có connection, bộ nhớ, trạng thái subscription và hàng đợi cần giới hạn.
+When business requests wait on discovery, that wait holds associated resources. With blocking calls, threads are commonly held; with reactive flows, connections, memory, subscription state, and queues still need bounds.
 
-Ở mức 200 request/giây, một cửa sổ chờ 2 giây có thể tích lũy khoảng 400 lời gọi nếu chưa có cơ chế giảm tải hoặc trả lỗi. Đây là minh họa theo tốc độ đến và thời gian giữ tài nguyên, không phải dự đoán chính xác cho mọi tải. Khi hàng đợi dài thêm, những endpoint không cần `catalog` cũng có thể chậm nếu chúng dùng chung tài nguyên.
+At 200 requests/second, a 2-second wait window can accumulate roughly 400 in-flight calls if no load shedding or error return triggers. This illustrates arrival rate versus resource hold time, not an exact prediction for every workload. As queues grow, endpoints that do not even need `catalog` can slow down if they share resources.
 
-Chỉ chuyển sang reactive không làm phụ thuộc biến mất. Cần đo và giới hạn số thao tác đang chờ ở cả hai mô hình.
+Switching to reactive alone does not eliminate the dependency. Measure and bound pending operations in both models.
 
-### 6.2. Kết quả lỗi tới API bên ngoài
+### 6.2. Error Outcomes to External APIs
 
-Ứng dụng nên có chính sách ánh xạ lỗi phụ thuộc rõ ràng. Ví dụ, API `checkout` có thể trả `503 Service Unavailable` cho trường hợp không thể xác định backend cần thiết:
+Applications should have a clear dependency error-mapping policy. For example, the `checkout` API might return `503 Service Unavailable` when the required backend cannot be resolved:
 
 ```json
 {
   "code": "DEPENDENCY_DISCOVERY_UNAVAILABLE",
-  "message": "Dich vu phu thuoc tam thoi khong san sang",
+  "message": "Dependent service temporarily unavailable",
   "traceId": "example-trace-id"
 }
 ```
 
-Đó là lựa chọn hợp đồng API của ví dụ, không phải mã phản hồi được mọi integration tự tạo. Một gateway hoặc HTTP client khác có thể biểu diễn lỗi bằng exception hay status khác. Cần kiểm tra đường ánh xạ thực tế và giữ nguyên cause trong log nội bộ.
+That is the example's API contract choice, not a status code every integration automatically generates. Another gateway or HTTP client may represent errors via exceptions or different status codes. Inspect the actual mapping path and preserve the root cause in internal logs.
 
-Nếu trả một kết quả dự phòng, phải giữ đúng ý nghĩa nghiệp vụ. Không biến việc không lấy được `catalog` thành thông tin “sản phẩm không tồn tại”, giá bằng 0 hoặc đặt hàng thành công.
+If returning a fallback result, preserve business semantics accurately. Never turn inability to reach `catalog` into "product does not exist", price 0, or a successful order.
 
-### 6.3. Request đang chạy và kết nối đã có
+### 6.3. In-Flight Requests and Existing Connections
 
-Một kết nối nghiệp vụ đã được thiết lập không nhất thiết cần tra cứu lại ngay khi Discovery Server lỗi. Những request tiếp theo có thể dùng danh sách đã cache hoặc yêu cầu tra cứu mới tùy đường gọi. Vì vậy, sự cố có thể xuất hiện thành lỗi ngắt quãng hoặc tăng dần sau khi cache hết hạn.
+An already-established business connection does not necessarily require an immediate new lookup the instant Discovery Server fails. Subsequent requests may use a cached list or require a fresh lookup depending on the call path. Consequently, an incident may appear as intermittent errors or escalate gradually after caches expire.
 
-Theo dõi cả thời điểm bắt đầu lỗi, tuổi dữ liệu và lần làm mới gần nhất. Không kết luận “server hỏng nhưng ứng dụng không bị ảnh hưởng” chỉ vì một vài request trên kết nối hoặc dữ liệu cũ vẫn thành công.
+Track both failure start time, data age, and last refresh timestamp. Do not conclude "the server is down yet the app is unaffected" simply because a few requests on existing connections or stale data still succeed.
 
-## 7. Retry, circuit breaker và giới hạn đồng thời
+## 7. Retries, Circuit Breakers, and Concurrency Limits
 
-### 7.1. Retry có giới hạn và có lý do
+### 7.1. Bounded Retries with a Clear Rationale
 
-Một lần retry có thể vượt qua lỗi tạm thời, nhưng mỗi lần thử lại cũng tạo thêm tải lên server đang khó khăn. Nên xác định:
+One retry can overcome a transient glitch, yet each retry also adds load to a struggling server. Define:
 
-- Nhóm lỗi nào được thử lại.
-- Tổng số lần thử, gồm cả lần đầu tiên.
-- Backoff có giới hạn và jitter để nhiều client không thử lại cùng lúc.
-- Deadline tổng và lượng request retry tối đa.
+- Which error categories are retried.
+- Total attempt count, including the initial attempt.
+- Bounded backoff with jitter so multiple clients do not retry in lockstep.
+- Overall deadline and maximum retry volume.
 
-Ví dụ ba lớp đều cho phép tối đa hai lần thử thì một thao tác ban đầu có thể kéo theo tới `2 × 2 × 2 = 8` lần thử ở lớp sâu nhất, tùy đường thực thi. Cần kiểm tra retry ở gateway, client nghiệp vụ, LoadBalancer và HTTP discovery để tránh nhân tải ngoài dự kiến.
+For example, if three layers each allow up to two attempts, a single initial operation can trigger up to `2 × 2 × 2 = 8` attempts at the deepest layer, depending on the execution path. Check retries across gateway, business client, LoadBalancer, and HTTP discovery to avoid unexpected load amplification.
 
-Tra cứu danh mục là thao tác đọc, nhưng retry toàn bộ nghiệp vụ có thể thực hiện lại một hành động ghi đã thành công ở backend mà caller chưa nhận được response. Yêu cầu idempotency của nghiệp vụ vẫn tồn tại. Xem [phân tích timeout, retry và backoff của AWS Builders Library](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+Catalog lookup is a read operation, yet retrying the entire business operation can repeat a write that already succeeded on the backend when the caller missed the response. Business idempotency requirements still apply. See [AWS Builders Library analysis of timeouts, retries, and backoff](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-Trong một phép thử muốn cô lập retry do Spring Cloud LoadBalancer cung cấp, có thể dùng cấu hình sau nếu integration và phiên bản hỗ trợ:
+In a test where you want to isolate retries provided by Spring Cloud LoadBalancer, you can use the following configuration if your integration and version support it:
 
 ```yaml
 spring:
@@ -239,34 +239,34 @@ spring:
         enabled: false
 ```
 
-Key này chỉ điều khiển retry của LoadBalancer tương ứng. Nó không tắt retry ở reverse proxy, thư viện HTTP discovery hoặc mã ứng dụng tự viết. Tài liệu [Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html) mô tả các cơ chế cache và retry của thành phần này.
+This key only controls LoadBalancer's corresponding retry. It does not disable retries in a reverse proxy, HTTP discovery library, or custom application code. The [Spring Cloud LoadBalancer documentation](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html) describes this component's caching and retry mechanisms.
 
-### 7.2. Circuit breaker
+### 7.2. Circuit Breaker
 
-Circuit breaker có thể tạm ngừng gửi thêm yêu cầu khi phụ thuộc liên tục lỗi và chỉ cho số lượng thử giới hạn khi kiểm tra phục hồi. Cần quyết định nó bảo vệ riêng bước discovery hay cả một thao tác nghiệp vụ; hai lựa chọn có thống kê lỗi và ý nghĩa fallback khác nhau.
+A circuit breaker can temporarily stop sending further requests when a dependency fails consistently, allowing only limited probes to check recovery. Decide whether it protects the discovery step alone or an entire business operation; the two options have different failure metrics and fallback semantics.
 
-Starter HTTP discovery không tự bảo đảm có một circuit breaker với chính sách phù hợp. Nếu bổ sung, xác định rõ điều kiện tính lỗi, cửa sổ đo, thời gian mở, số lần thử lúc phục hồi và cách quan sát trạng thái.
+The HTTP discovery starter does not by itself guarantee a circuit breaker with an appropriate policy. If adding one, explicitly define failure conditions, measurement window, open duration, half-open probe count, and state observability.
 
-Không gộp việc dịch vụ không có instance theo thiết kế, lỗi quyền HTTP và timeout vào cùng một số đếm mà không cân nhắc ý nghĩa. Circuit breaker giúp giới hạn tác động; nó không sửa cấu hình hoặc tạo ra instance mới.
+Do not lump a service legitimately having zero instances, HTTP permission errors, and timeouts into the same failure counter without weighing their meaning. A circuit breaker limits blast radius; it does not fix configuration or create new instances.
 
-### 7.3. Giới hạn đồng thời và hàng đợi
+### 7.3. Concurrency Limits and Queues
 
-Bulkhead giới hạn số thao tác một phụ thuộc được phép chiếm cùng lúc. Ví dụ, bước discovery có thể có giới hạn riêng để không chiếm hết tài nguyên phục vụ các API độc lập. Số giới hạn cần dựa vào tải và khả năng xử lý đã đo.
+A bulkhead limits how many concurrent operations a dependency may occupy. For example, the discovery step can have its own limit so it does not exhaust resources serving independent APIs. Base limits on measured load and throughput.
 
-Nếu hàng đợi đã đầy, trả lỗi có kiểm soát thường tốt hơn việc tiếp nhận vô hạn rồi timeout hàng loạt. Không tạo một thread pool mới cho mỗi request hoặc dùng executor không giới hạn để “đẩy việc chờ sang nền”.
+Once a queue is full, failing fast in a controlled way is usually better than accepting unboundedly and timing out en masse. Do not spawn a new thread pool per request or use an unbounded executor to "offload waiting to the background."
 
-## 8. Cache giảm phụ thuộc tức thời nhưng có giới hạn
+## 8. Caching Reduces Immediate Dependency but Has Limits
 
-Cần biết cache nằm ở đâu: phía Discovery Server, trong DiscoveryClient, ở supplier của LoadBalancer hay trong mã ứng dụng. Chúng có vòng đời và quy tắc hết hạn khác nhau.
+Know where caching lives: on Discovery Server, inside DiscoveryClient, in LoadBalancer's supplier, or in application code. Each has different lifecycles and expiration rules.
 
-| Trạng thái dữ liệu phía caller | Điều có thể làm theo chính sách đã thiết kế | Rủi ro cần kiểm soát |
+| Caller-side data state | Action possible under designed policy | Risk to control |
 |---|---|---|
-| Có dữ liệu còn hiệu lực | Chọn instance từ dữ liệu đã lưu | Backend có thể đã thay đổi sau lần làm mới |
-| Dữ liệu hết hạn, server hoạt động | Làm mới rồi chọn instance | Tăng độ trễ ở lần làm mới |
-| Dữ liệu hết hạn, server lỗi | Trả lỗi hoặc dùng dữ liệu cũ trong giới hạn riêng nếu đã triển khai | TTL thông thường không tự cho phép tiếp tục dùng dữ liệu cũ |
-| Chưa có dữ liệu lần nào | Tra cứu hoặc trả lỗi khi tra cứu không được | Không có danh sách cũ để dự phòng |
+| Valid data present | Pick instance from stored data | Backend may have changed since last refresh |
+| Data expired, server healthy | Refresh then pick instance | Added latency on refresh |
+| Data expired, server failing | Return error or use stale data within dedicated bounds if implemented | Regular TTL does not automatically permit serving stale data |
+| No data ever retrieved | Look up or return error when lookup fails | No stale list available as fallback |
 
-Ví dụ cấu hình cache LoadBalancer trong một môi trường thực hành:
+Example LoadBalancer cache configuration in a practice environment:
 
 ```yaml
 spring:
@@ -277,37 +277,37 @@ spring:
         ttl: 5s
 ```
 
-Ví dụ chỉ có tác dụng khi đường supplier thực tế có lớp caching tương ứng và không bị cấu hình cache khác ghi đè. Nó không cam kết phục vụ dữ liệu hết hạn khi server lỗi. Cách cấu hình cache và trường hợp Caffeine specification ghi đè các thiết lập chung được nêu trong [tài liệu cache của Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
+The example only applies when the actual supplier path includes the corresponding caching layer and is not overridden by other cache configuration. It does not promise serving expired data when the server fails. How cache configuration works and cases where Caffeine specs override general settings are noted in [Spring Cloud LoadBalancer caching documentation](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html#loadbalancer-caching).
 
-Nếu chủ động thiết kế việc dùng dữ liệu cũ khi lỗi, cần lưu thời điểm tra cứu thành công cuối cùng, giới hạn tuổi tối đa, cơ chế thử làm mới và dấu hiệu đang phục vụ ở chế độ suy giảm. Với dữ liệu quá cũ, Pod đã bị thay thế hoặc IP được tái sử dụng, tiếp tục gọi địa chỉ đó có thể gây lỗi hoặc đi sai đích.
+If intentionally designing stale-data usage during failures, record the last successful lookup timestamp, a maximum age limit, a refresh-probe mechanism, and a degraded-mode indicator. With overly stale data, Pods may have been replaced or IPs reused, so continuing to call those addresses can cause errors or hit the wrong target.
 
-Không tự chuyển sang một namespace khác hoặc backend được viết cứng chỉ vì discovery hiện tại lỗi. Một đường dự phòng phải có cùng yêu cầu về định danh, quyền truy cập và ý nghĩa nghiệp vụ.
+Do not fall back automatically to a different namespace or hardcoded backend merely because current discovery failed. Any fallback path must satisfy the same identity, access permission, and business semantics requirements.
 
-## 9. Khởi động, readiness và liveness khi server lỗi
+## 9. Startup, Readiness, and Liveness When the Server Fails
 
-### 9.1. Ứng dụng mới khởi động
+### 9.1. Newly Starting Applications
 
-Ứng dụng chưa từng lấy được danh sách instance khác với ứng dụng đang phục vụ và còn cache hợp lệ. Quyết định xử lý khi khởi động cần trả lời:
+An application that has never fetched an instance list differs from a running application that still holds a valid cache. Startup handling decisions must answer:
 
-- Mọi chức năng có bắt buộc cần discovery ngay không?
-- Có được khởi động rồi chỉ trả lỗi ở chức năng phụ thuộc không?
-- Khi chưa sẵn sàng, chờ bao lâu và ai quan sát được nguyên nhân?
+- Does every feature strictly require discovery immediately?
+- Can the app start and return errors only on dependent features?
+- While not yet ready, how long to wait and who can observe the cause?
 
-Không dùng chính sách chờ vô hạn để giữ Pod ở trạng thái khởi động không rõ kết quả. Cũng không mặc định rằng ứng dụng phải thoát chỉ vì một lần đọc discovery tạm thời lỗi; hành vi phải phù hợp với cách tích hợp và yêu cầu thực tế.
+Do not use an infinite wait policy that leaves the Pod stuck starting with unclear outcomes. Nor assume the application must exit on a single transient discovery read failure; behavior must fit the integration and actual requirements.
 
-### 9.2. Readiness theo khả năng phục vụ
+### 9.2. Readiness Based on Serving Ability
 
-Readiness trả lời ứng dụng có nên nhận traffic hay không. Nếu mất discovery khiến mọi request thiết yếu đều không phục vụ được, có thể cân nhắc đưa trạng thái đó vào quyết định readiness. Nếu chỉ một nhóm chức năng phụ thuộc và phần còn lại vẫn hoạt động, loại toàn bộ Pod khỏi Service có thể làm ảnh hưởng rộng hơn cần thiết.
+Readiness answers whether the application should receive traffic. If losing discovery renders all essential requests unserviceable, consider factoring that state into readiness. If only a subset of features depends on it while the rest work normally, pulling the entire Pod from the Service may widen the outage unnecessarily.
 
-Liveness trả lời liệu tiến trình có cần được khởi động lại. Không buộc liveness thất bại chỉ vì một Discovery Server dùng chung đang mất kết nối: restart mọi caller không sửa được phụ thuộc dùng chung và có thể tạo một đợt tải khởi động mới. Đây cũng là nguyên tắc trong [hướng dẫn Kubernetes probes của Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Liveness answers whether the process needs to be restarted. Do not force liveness to fail merely because a shared Discovery Server lost connectivity: restarting every caller cannot fix a shared dependency and can trigger a thundering herd of startup load. This is also the principle in [Spring Boot Kubernetes probes guide](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Kubernetes phản ứng khác nhau với readiness và liveness: readiness không đạt làm Pod không được chọn nhận traffic Service theo cơ chế sẵn sàng; liveness thất bại đủ ngưỡng có thể dẫn đến restart container. Xem [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+Kubernetes reacts differently to readiness and liveness: failing readiness keeps the Pod from receiving Service traffic under readiness rules; failing liveness past its threshold can trigger a container restart. See [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-Nếu toàn bộ caller đều bị đánh dấu không sẵn sàng do cùng một phụ thuộc, một Service có thể không còn backend nhận traffic. Cách thể hiện lỗi tới người dùng còn phụ thuộc Ingress, gateway và đường mạng; không giả định mọi trường hợp đều tự trả HTTP `503`.
+If all callers are marked unready due to the same dependency, a Service may end up with zero backends receiving traffic. How errors appear to users also depends on Ingress, gateways, and networking; do not assume every case automatically returns HTTP `503`.
 
-## 10. Ghi nhận thời gian và lỗi ngay tại lớp tra cứu
+## 10. Recording Duration and Errors Directly at the Lookup Layer
 
-Ví dụ sau đo một lời gọi trực tiếp tới `DiscoveryClient`. Nó giữ nguyên exception thay vì biến lỗi thành danh sách rỗng. Đoạn mã không cài đặt timeout, retry hoặc cache; các giới hạn đó phải được cấu hình ở đúng thành phần như các phần trên.
+The following example measures a direct call to `DiscoveryClient`. It preserves exceptions instead of converting errors into an empty list. The code does not implement timeouts, retries, or caching; those limits must be configured on the right components as described above.
 
 ```java
 package example.checkout;
@@ -358,27 +358,27 @@ public class CatalogDiscoveryObserver {
 }
 ```
 
-Trong ví dụ, `empty` chỉ nghĩa là lời gọi trả một danh sách rỗng tại ranh giới đang đo. Nếu một delegate phía dưới đã che lỗi, cần quan sát thêm tại delegate/transport. Không thể khôi phục nguyên nhân chỉ từ kích thước danh sách.
+In the example, `empty` only means the call returned an empty list at the measured boundary. If a lower-level delegate already swallowed errors, observe closer to the delegate/transport. Root causes cannot be reconstructed from list size alone.
 
-Đối với tải production, dùng timer, counter và tracing phù hợp thay vì ghi một log INFO cho mọi lần tra cứu. Các nhãn metric nên có số lượng giá trị hữu hạn, ví dụ nhóm kết quả và tên dịch vụ đã kiểm soát; tránh đưa trace ID, Pod IP thay đổi liên tục hoặc nội dung exception vào nhãn.
+For production traffic, use timers, counters, and tracing appropriately rather than logging at INFO on every lookup. Metric labels should have bounded cardinality, such as outcome categories and controlled service names; avoid putting trace IDs, ephemeral Pod IPs, or exception payloads into labels.
 
-Những số liệu hữu ích gồm:
+Useful metrics include:
 
-- Latency và tỷ lệ timeout/lỗi của bước discovery, tách với latency backend.
-- Số lần thử cho một thao tác, lượng retry và số request bị từ chối vì giới hạn đồng thời.
-- Cache hit/miss, thời điểm làm mới thành công cuối cùng và tuổi dữ liệu đang dùng.
-- Kết nối/tác vụ đang chờ, queue depth và mức sử dụng pool.
-- Latency HTTP server, restart, readiness và lỗi đọc Kubernetes API phía Discovery Server.
+- Latency and timeout/error rates of the discovery step, separate from backend latency.
+- Attempts per operation, retry volume, and requests rejected due to concurrency limits.
+- Cache hits/misses, timestamp of last successful refresh, and age of data in use.
+- Pending connections/tasks, queue depth, and pool utilization.
+- HTTP server latency, restarts, readiness, and Kubernetes API read errors on Discovery Server.
 
-Giữ liên kết trace giữa request vào `checkout`, bước lấy instance và request tới `catalog` khi hạ tầng quan sát hỗ trợ. Nhờ vậy có thể biết request đã thất bại trước hay sau khi chọn backend.
+Maintain trace correlation across incoming `checkout` requests, instance lookup, and requests to `catalog` when observability infrastructure supports it. That shows whether a request failed before or after selecting a backend.
 
-## 11. Thực hành lỗi có kiểm soát
+## 11. Controlled Failure Practice
 
-Chỉ thực hiện trong môi trường thử nghiệm đã được chuẩn bị, với endpoint hoặc proxy thử riêng cho đường discovery. Những ví dụ dưới đây là hướng dẫn học; không yêu cầu gây lỗi trên hệ thống đang phục vụ người dùng.
+Run only in a prepared test environment, with dedicated test endpoints or proxies on the discovery path. The examples below are learning instructions; do not induce faults on user-facing production systems.
 
-### 11.1. Đo riêng API discovery
+### 11.1. Measure the Discovery API Separately
 
-Từ một môi trường Linux có cùng đường mạng với caller, có thể dùng:
+From a Linux environment sharing the caller's network path, you can run:
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -388,34 +388,34 @@ curl --silent --show-error --fail-with-body \
   http://discovery-server.platform.svc.cluster.local:80/apps/catalog
 ```
 
-Các mốc thời gian `curl` là số đo của lệnh thử; nhiều mốc là thời gian tích lũy tính từ đầu thao tác, không được cộng trực tiếp với nhau. `http_code=000` là dấu hiệu chưa nhận được HTTP status trong phép thử, không phải mã HTTP server trả về. Timeout của `curl` cũng không cấu hình timeout cho JVM.
+`curl` timing milestones are measurements of the test command; many are cumulative times from the start of the operation and must not be added together directly. `http_code=000` indicates no HTTP status was received in the test, not an HTTP code returned by the server. `curl` timeouts also do not configure JVM timeouts.
 
-Điều chỉnh URL, TLS và thông tin xác thực theo môi trường. Ghi thêm exit code và thời điểm thử để đối chiếu với log server.
+Adjust URL, TLS, and credentials per environment. Record exit codes and timestamps to cross-check against server logs.
 
-### 11.2. Các tình huống cần thử và điều cần quan sát
+### 11.2. Scenarios to Test and What to Observe
 
-| Kịch bản trong môi trường thử | Quan sát quan trọng |
+| Scenario in test environment | Key observations |
 |---|---|
-| Server trả danh sách hợp lệ ngay | Latency nền và khả năng gọi backend |
-| Proxy thử trì hoãn phản hồi lâu hơn deadline discovery | Caller kết thúc đúng giới hạn và tài nguyên được thu hồi |
-| Endpoint thử trả `503` | Retry có giới hạn, không tạo tải thử lại vô hạn |
-| Endpoint thử trả `401` hoặc response sai định dạng | Phân loại đúng lỗi, không che thành “không có sản phẩm” |
-| Server trả danh sách rỗng hợp lệ | Kết quả rỗng được phân biệt với lỗi transport |
-| Chưa có cache rồi mất kết nối server | Hành vi khởi động hoặc lần gọi đầu tiên đúng hợp đồng |
-| Đã có cache rồi server lỗi, sau đó cache hết hạn | Hành vi trước/sau hết hạn và tuổi dữ liệu được quan sát |
-| Một endpoint nghiệp vụ không cần discovery được gọi đồng thời | Chức năng độc lập không bị nghẽn bởi tài nguyên dùng chung |
-| Server phục hồi | Giảm lỗi, làm mới danh sách và không bùng tải đồng loạt |
+| Server returns valid list immediately | Baseline latency and ability to call backend |
+| Test proxy delays response longer than discovery deadline | Caller finishes within bound and resources are reclaimed |
+| Test endpoint returns `503` | Bounded retries without triggering infinite retry load |
+| Test endpoint returns `401` or malformed response | Classified accurately, not masked as "no products" |
+| Server returns valid empty list | Empty outcome distinguished from transport error |
+| No cache yet and server connection drops | Startup or first-call behavior matches contract |
+| Cache populated, then server fails, then cache expires | Behavior before/after expiration and data age observed |
+| Business endpoint not needing discovery called concurrently | Independent features are not starved by shared resources |
+| Server recovers | Errors drop, list refreshes, no synchronized load spike |
 
-Với mỗi kịch bản, ghi deadline mong muốn, thời gian thực tế, số lần thử, kết quả API, số tác vụ/kết nối còn treo và tình trạng health của caller. Chỉ nhìn một response lỗi nhanh chưa đủ để kết luận cơ chế timeout đã giải phóng tài nguyên đúng.
+For each scenario, record target deadline, actual duration, attempt count, API outcome, dangling tasks/connections, and caller health status. Seeing one fast error response alone does not prove timeout mechanisms released resources properly.
 
-Nếu thử nhiều replica Discovery Server, kiểm tra cả từng replica và lỗi dùng chung như DNS hoặc Kubernetes API. Thêm replica có thể giảm tác động của một Pod server lỗi, nhưng không tự loại bỏ mọi điểm phụ thuộc chung hoặc bảo đảm các replica có dữ liệu mới như nhau.
+When testing multiple Discovery Server replicas, inspect both individual replicas and shared failure points like DNS or the Kubernetes API. Adding replicas can reduce the impact of one failing server Pod, but does not eliminate every shared point of failure or guarantee replicas hold equally fresh data.
 
-## 12. Khi cấu hình và chứng thư thay đổi
+## 12. When Configuration and Certificates Change
 
-Trong phạm vi module, ConfigMap, Secret và Configuration Watcher có thể tham gia cung cấp hoặc thông báo cập nhật cấu hình. Chúng không mặc nhiên sửa một client đã giữ URL cũ, thay trust material của mọi connection pool hoặc giảm tải khi server quá chậm.
+Within the module's scope, ConfigMap, Secret, and Configuration Watcher may participate in supplying or notifying about configuration updates. They do not automatically fix a client holding an old URL, swap trust material on every connection pool, or shed load when the server is slow.
 
-Nếu URL hoặc timeout được đưa vào container bằng biến môi trường từ ConfigMap, thay ConfigMap không đổi biến của tiến trình đang chạy. Cần rollout hoặc cơ chế tái tạo ứng dụng/client đã được thiết kế. Với Secret chứa chứng thư, xác định cách nạp lại vật liệu TLS và thời điểm kết nối mới thực sự dùng dữ liệu đó.
+If the URL or timeout is injected into the container as environment variables from a ConfigMap, editing the ConfigMap does not update variables of running processes. Trigger a rollout or a designed application/client recreation mechanism. For Secrets holding certificates, specify how TLS material is reloaded and when new connections actually begin using it.
 
-Sau thay đổi, đối chiếu cấu hình hiệu lực, phiên bản client/server và kết quả phép thử lỗi. Không công bố đã khắc phục chỉ vì giá trị mới xuất hiện trong tài nguyên Kubernetes.
+After changes, verify effective configuration, client/server versions, and fault-test outcomes. Do not declare the issue resolved merely because the updated value appears in a Kubernetes resource.
 
-Một thiết kế có thể chấp nhận sự cố Discovery Server cần trả lời được bốn điều: caller chờ tối đa bao lâu, tải phát sinh khi thử lại bị giới hạn thế nào, dữ liệu cũ được dùng trong điều kiện nào và người dùng nhận kết quả gì khi không thể xác định backend. Các câu trả lời phải được kiểm chứng trên đúng đường gọi mà ứng dụng sử dụng.
+A design able to tolerate Discovery Server outages must answer four things: how long callers wait at most, how retry load is bounded, under what conditions stale data is used, and what response users receive when no backend can be determined. All answers must be verified on the exact call path used by the application.

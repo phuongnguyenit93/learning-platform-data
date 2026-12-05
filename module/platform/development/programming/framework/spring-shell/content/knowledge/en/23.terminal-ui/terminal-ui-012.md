@@ -1,54 +1,54 @@
-# Đối chiếu khả năng hỗ trợ trước khi chuyển giao diện sang thế hệ mới
+# Compatibility Matrix Before Migrating UI to the Next Generation
 
-Spring Shell 3.x cung cấp bộ Terminal UI dựa trên JLine để xây dựng màn hình console có layout, view lồng nhau, sự kiện bàn phím/chuột, hộp thoại, danh sách và thanh trạng thái. Spring Shell 4.x tiếp tục cung cấp các khái niệm này, nhưng chuyển chúng sang module và package mới, thay đổi cách phụ thuộc JLine, đồng thời đánh dấu Terminal UI là tính năng experimental.
+Spring Shell 3.x provides a JLine-based Terminal UI toolkit for building console screens with layouts, nested views, keyboard/mouse events, dialogs, lists, and status bars. Spring Shell 4.x retains these concepts, but moves them to new modules and packages, changes how JLine dependencies are pulled in, and marks Terminal UI as an experimental feature.
 
-Vì vậy, chuyển từ 3.x sang 4.x không chỉ là đổi import. Trước khi chuyển, cần kiểm tra ứng dụng đang dùng loại giao diện nào, API nào, terminal provider nào, dependency nào và cách kiểm thử nào. Kết quả đối chiếu sẽ cho biết phần nào có thể giữ nguyên về hành vi, phần nào phải sửa mã và phần nào cần kiểm thử lại trên terminal thật.
+Therefore, migrating from 3.x to 4.x is more than changing imports. Before migrating, inspect which UI layers, APIs, terminal providers, dependencies, and testing approaches your application currently uses. A compatibility audit reveals what can stay behaviorally intact, what requires code changes, and what must be re-verified on real terminals.
 
-## Phân biệt các lớp giao diện trong Spring Shell
+## Distinguishing UI Layers in Spring Shell
 
-Spring Shell có nhiều API cùng phục vụ tương tác nhưng giải quyết những bài toán khác nhau:
+Spring Shell offers several interactive APIs that solve different problems:
 
-| API | Mục đích | Ví dụ |
+| API | Purpose | Example |
 |---|---|---|
-| Command line và output writer | Nhận command/option, in kết quả theo dòng | `customer-list`, `CommandContext.outputWriter()` |
-| Component đơn | Hỏi một giá trị hoặc chọn một mục | `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector` |
-| `ComponentFlow` | Ghép nhiều component thành wizard tuần tự hoặc có nhánh | Form triển khai gồm môi trường, phiên bản và xác nhận |
-| `TerminalUI` và `View` | Xây dựng màn hình TUI có layout, focus, event loop, modal và redraw | Dashboard, menu điều hướng, màn hình quản lý tài nguyên |
-| Table API | Render dữ liệu theo hàng/cột | Danh sách khách hàng hoặc trạng thái dịch vụ |
+| Command line and output writer | Accept commands/options, print line-oriented output | `customer-list`, `CommandContext.outputWriter()` |
+| Single component | Prompt for one value or pick one item | `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector` |
+| `ComponentFlow` | Combine components into a sequential or branching wizard | Deployment form with environment, version, and confirmation |
+| `TerminalUI` and `View` | Build TUI screens with layouts, focus, event loop, modals, and redraws | Dashboards, navigation menus, resource management screens |
+| Table API | Render data in rows and columns | Customer lists or service statuses |
 
-`ComponentFlow` là wizard hỏi dữ liệu theo từng bước. `TerminalUI` điều phối một giao diện view có event loop và vùng vẽ màn hình. Một ứng dụng có thể dùng cả hai, nhưng không nên coi chúng là cùng một API. Khi kiểm kê trước migration, hãy tìm riêng `ComponentFlow`, `TerminalUI`, `ViewComponent`, `View`, `EventLoop`, `Screen` và table classes.
+`ComponentFlow` is a step-by-step data prompt wizard. `TerminalUI` coordinates a view-based UI with an event loop and screen drawing region. An application may use both, but do not treat them as the same API. When inventorying before migration, search separately for `ComponentFlow`, `TerminalUI`, `ViewComponent`, `View`, `EventLoop`, `Screen`, and table classes.
 
-## Mức hỗ trợ theo thế hệ
+## Support Matrix by Generation
 
-| Hạng mục | Spring Shell 3.3.x/3.4.x | Spring Shell 4.0.x |
+| Item | Spring Shell 3.3.x/3.4.x | Spring Shell 4.0.x |
 |---|---|---|
-| Terminal UI framework | Có `TerminalUI`, `TerminalUIBuilder`, `View`, `EventLoop`, `Screen` và các view dựng sẵn | Vẫn có các khái niệm tương ứng; package chuyển sang `org.springframework.shell.jline.tui.*` |
-| View dựng sẵn | `AppView`, `BoxView`, `ButtonView`, `DialogView`, `GridView`, `InputView`, `ListView`, `MenuBarView`, `MenuView`, `ProgressView`, `StatusBarView`, `WindowView` | API 4.0.x vẫn liệt kê các view này |
-| Event | Key, mouse, signal, system, task, user và view events | Vẫn có `EventLoop`, `keyEvents()`, `mouseEvents()`, `signalEvents()` và `viewEvents()` |
-| ComponentFlow | String, path, confirmation, single selector và multi selector | Các component tiếp tục có; API 4.0.x bổ sung `NumberInput`/`NumberInputSpec` |
-| Table | Module `spring-shell-table`, package `org.springframework.shell.table` | Table API được gộp vào `spring-shell-jline`, package `org.springframework.shell.jline.tui.table` |
-| JLine dependency | Có trong mô hình dependency 3.x của shell | Không còn là dependency của `spring-shell-core`; thêm `spring-shell-jline` nếu cần JLine/TUI |
-| Mức ổn định được tài liệu công bố | Tài liệu 3.4.3 mô tả UI framework và API | Tài liệu 4.0.4 đánh dấu Terminal UI là experimental, có thể có breaking change |
+| Terminal UI framework | Provides `TerminalUI`, `TerminalUIBuilder`, `View`, `EventLoop`, `Screen`, and built-in views | Corresponding concepts remain; packages moved to `org.springframework.shell.jline.tui.*` |
+| Built-in views | `AppView`, `BoxView`, `ButtonView`, `DialogView`, `GridView`, `InputView`, `ListView`, `MenuBarView`, `MenuView`, `ProgressView`, `StatusBarView`, `WindowView` | 4.0.x API still lists these views |
+| Events | Key, mouse, signal, system, task, user, and view events | Still provides `EventLoop`, `keyEvents()`, `mouseEvents()`, `signalEvents()`, and `viewEvents()` |
+| ComponentFlow | String, path, confirmation, single selector, and multi selector | Components remain; 4.0.x adds `NumberInput`/`NumberInputSpec` |
+| Table | `spring-shell-table` module, package `org.springframework.shell.table` | Table API merged into `spring-shell-jline`, package `org.springframework.shell.jline.tui.table` |
+| JLine dependency | Included in 3.x shell dependency model | No longer a dependency of `spring-shell-core`; add `spring-shell-jline` if JLine/TUI is needed |
+| Documented stability | 3.4.3 docs describe the UI framework and APIs | 4.0.4 docs mark Terminal UI as experimental, subject to breaking changes |
 
-Ma trận này mô tả khả năng có mặt ở cấp API. Nó không bảo đảm mọi hành vi render, key binding, resize hoặc terminal provider sẽ giống hệt giữa hai phiên bản. Cần kiểm tra lại trên terminal và dependency thực tế của ứng dụng.
+This matrix describes API-level availability. It does not guarantee that every rendering detail, key binding, resize behavior, or terminal provider behaves identically across both versions. Re-verify against your application's actual terminals and dependencies.
 
-## Kiểm tra điều kiện nền trước khi chuyển
+## Checking Baseline Prerequisites Before Migrating
 
-Spring Shell 4.x dựa trên Spring Framework 7 và yêu cầu Spring Boot 4 trở lên khi tích hợp với Spring Boot. Hãy nâng ứng dụng lên phiên bản Spring Shell 3.4.x mới nhất trước khi bắt đầu migration, sau đó mới nâng nền Spring Boot/Framework và Spring Shell.
+Spring Shell 4.x builds on Spring Framework 7 and requires Spring Boot 4 or newer when integrated with Spring Boot. Upgrade your application to the latest Spring Shell 3.4.x release before starting the migration, then upgrade the underlying Spring Boot/Framework and Spring Shell versions.
 
-Một số thay đổi dependency quan trọng:
+Key dependency changes:
 
-| Thành phần | 3.x | 4.x |
+| Component | 3.x | 4.x |
 |---|---|---|
-| Spring Boot integration | `spring-shell-autoconfigure` và starter theo phiên bản | `spring-shell-core-autoconfigure` hoặc Spring Shell starter |
-| JLine | Được kéo vào theo cấu hình/module của 3.x | `spring-shell-core` không phụ thuộc JLine; thêm `spring-shell-jline` để dùng JLine shell và TUI |
-| Table | Module `spring-shell-table` | Được gộp vào `spring-shell-jline` |
-| Standard commands | Có module `spring-shell-standard`/`spring-shell-standard-commands` | Được gộp vào `spring-shell-core` |
-| Framework baseline | Spring Framework 6 trong dòng Boot 3 tương ứng | Spring Framework 7, Spring Boot 4+ |
+| Spring Boot integration | `spring-shell-autoconfigure` and versioned starters | `spring-shell-core-autoconfigure` or Spring Shell starters |
+| JLine | Pulled in by 3.x configuration/modules | `spring-shell-core` does not depend on JLine; add `spring-shell-jline` for JLine shell and TUI |
+| Table | `spring-shell-table` module | Merged into `spring-shell-jline` |
+| Standard commands | `spring-shell-standard`/`spring-shell-standard-commands` modules | Merged into `spring-shell-core` |
+| Framework baseline | Spring Framework 6 in the corresponding Boot 3 line | Spring Framework 7, Spring Boot 4+ |
 
-Nếu ứng dụng dùng Spring Boot starter, hãy kiểm tra dependency tree để biết starter đang kéo vào runner và JLine nào. Nếu ứng dụng tự cấu hình context hoặc dùng core module trực tiếp, cần khai báo rõ module hỗ trợ Boot và JLine. `TerminalUI` nhận `org.jline.terminal.Terminal`; nếu thiếu JLine module, việc chỉ nâng `spring-shell-core` sẽ không đủ để biên dịch hoặc chạy giao diện dựa trên JLine.
+If the application uses a Spring Boot starter, inspect the dependency tree to see which runner and JLine provider the starter pulls in. If the application configures the context manually or uses core modules directly, declare the Boot and JLine support modules explicitly. `TerminalUI` takes `org.jline.terminal.Terminal`; without the JLine module, upgrading `spring-shell-core` alone will not suffice to compile or run JLine-based UIs.
 
-Ví dụ dependency cho ứng dụng Spring Boot 4 chọn starter có JLine provider Jansi:
+Example dependency for a Spring Boot 4 application choosing the Jansi JLine provider starter:
 
 ```xml
 <dependencies>
@@ -59,28 +59,28 @@ Ví dụ dependency cho ứng dụng Spring Boot 4 chọn starter có JLine prov
 </dependencies>
 ```
 
-Nếu tự ghép module, dùng `spring-shell-core-autoconfigure` cùng `spring-shell-jline` và các dependency Boot cần thiết. Các starter `spring-shell-starter-jansi`, `spring-shell-starter-jni`, `spring-shell-starter-jna` và `spring-shell-starter-ffm` chọn JLine terminal provider tương ứng; `ffm` yêu cầu JDK 22+. Đây là ví dụ về cách chọn starter, không phải một BOM hoàn chỉnh. Dùng Spring Shell BOM hoặc dependency management tương ứng để giữ cùng phiên bản cho các module. Xác nhận dependency thực tế bằng `mvn dependency:tree` hoặc `gradle dependencies`.
+If assembling modules manually, use `spring-shell-core-autoconfigure` together with `spring-shell-jline` and the required Boot dependencies. The `spring-shell-starter-jansi`, `spring-shell-starter-jni`, `spring-shell-starter-jna`, and `spring-shell-starter-ffm` starters select the respective JLine terminal provider; `ffm` requires JDK 22+. This is an example of starter selection, not a complete BOM. Use the Spring Shell BOM or matching dependency management to keep module versions aligned. Verify actual dependencies with `mvn dependency:tree` or `gradle dependencies`.
 
-## Đối chiếu package API
+## API Package Mapping
 
-Các lớp giao diện quen thuộc vẫn tồn tại trong API 4.x, nhưng package được chuyển sang nhánh `org.springframework.shell.jline.tui`. Bảng sau giúp tìm import cần sửa:
+Familiar UI classes still exist in the 4.x API, but their packages moved under `org.springframework.shell.jline.tui`. The table below maps imports to update:
 
-| Thành phần | Package 3.x | Package 4.x |
+| Component | 3.x Package | 4.x Package |
 |---|---|---|
 | `TerminalUI`, `TerminalUIBuilder`, `TerminalUICustomizer` | `org.springframework.shell.component.view` | `org.springframework.shell.jline.tui.component.view` |
 | `View`, `AbstractView`, `BoxView`, `DialogView`, `GridView`, `ListView`, `AppView` | `org.springframework.shell.component.view.control` | `org.springframework.shell.jline.tui.component.view.control` |
 | `EventLoop`, `KeyEvent`, `MouseEvent`, `ViewEvent` | `org.springframework.shell.component.view.event` | `org.springframework.shell.jline.tui.component.view.event` |
 | `Screen`, `DefaultScreen`, `ScreenItem` | `org.springframework.shell.component.view.screen` | `org.springframework.shell.jline.tui.component.view.screen` |
 | `ViewComponent`, `ViewComponentBuilder`, `ViewComponentExecutor` | `org.springframework.shell.component` | `org.springframework.shell.jline.tui.component` |
-| `ComponentFlow`, `ComponentFlow.Builder`, các input specs | `org.springframework.shell.component.flow` | `org.springframework.shell.jline.tui.component.flow` |
+| `ComponentFlow`, `ComponentFlow.Builder`, input specs | `org.springframework.shell.component.flow` | `org.springframework.shell.jline.tui.component.flow` |
 | `ComponentContext` | `org.springframework.shell.component.context` | `org.springframework.shell.jline.tui.component.context` |
 | `Table`, `TableModel`, `TableBuilder` | `org.springframework.shell.table` | `org.springframework.shell.jline.tui.table` |
 
-Không thay mọi chuỗi `org.springframework.shell.component` bằng `org.springframework.shell.jline.tui.component` một cách máy móc. Trước tiên hãy xác nhận class đó thuộc API TUI/JLine trong Javadoc 4.x. Những API command/core có package chuyển đổi riêng, ví dụ `org.springframework.shell.core.*`.
+Do not blindly replace every `org.springframework.shell.component` string with `org.springframework.shell.jline.tui.component`. First verify in the 4.x Javadoc that the class belongs to the TUI/JLine API. Command/core APIs follow separate package moves, such as `org.springframework.shell.core.*`.
 
-### Ví dụ đổi import cho TerminalUI
+### Example Import Update for TerminalUI
 
-Trong 3.x:
+In 3.x:
 
 ```java
 import org.springframework.shell.component.view.TerminalUI;
@@ -88,7 +88,7 @@ import org.springframework.shell.component.view.TerminalUIBuilder;
 import org.springframework.shell.component.view.control.BoxView;
 ```
 
-Trong 4.x:
+In 4.x:
 
 ```java
 import org.springframework.shell.jline.tui.component.view.TerminalUI;
@@ -96,7 +96,7 @@ import org.springframework.shell.jline.tui.component.view.TerminalUIBuilder;
 import org.springframework.shell.jline.tui.component.view.control.BoxView;
 ```
 
-Mô hình khởi tạo vẫn tương tự: lấy `TerminalUIBuilder`, tạo `TerminalUI`, cấu hình view, đặt root view rồi chạy event loop. Ví dụ dùng builder được auto-configure:
+The initialization pattern remains similar: obtain `TerminalUIBuilder`, create `TerminalUI`, configure views, set the root view, and run the event loop. Example using an auto-configured builder:
 
 ```java
 @Autowired
@@ -111,50 +111,50 @@ void showDashboard() {
 }
 ```
 
-Đổi package import theo phiên bản đang build. `ui.run()` là thao tác blocking; cần thiết kế một đường thoát rõ ràng, chẳng hạn xử lý phím tắt và dispatch interrupt event. Không khởi chạy event loop trên thread mà ứng dụng còn cần dùng để xử lý tác vụ nền hoặc phục vụ command khác.
+Adjust package imports to the version you are building against. `ui.run()` is blocking; design a clear exit path such as handling a shortcut key and dispatching an interrupt event. Do not start the event loop on a thread the application still needs for background tasks or serving other commands.
 
-### Ví dụ đổi import cho ComponentFlow
+### Example Import Update for ComponentFlow
 
-Trong 3.x:
+In 3.x:
 
 ```java
 import org.springframework.shell.component.context.ComponentContext;
 import org.springframework.shell.component.flow.ComponentFlow;
 ```
 
-Trong 4.x:
+In 4.x:
 
 ```java
 import org.springframework.shell.jline.tui.component.context.ComponentContext;
 import org.springframework.shell.jline.tui.component.flow.ComponentFlow;
 ```
 
-Các bước builder như `clone()`, `reset()`, `withStringInput()`, `withPathInput()`, `withConfirmationInput()` và `withSingleItemSelector()` vẫn có trong API 4.x. API 4.0.x còn có `withNumberInput()`. Hãy kiểm tra type kết quả, nullability và validator của từng component sau khi đổi import; không chỉ dựa vào việc tên method vẫn tồn tại.
+Builder steps such as `clone()`, `reset()`, `withStringInput()`, `withPathInput()`, `withConfirmationInput()`, and `withSingleItemSelector()` remain in the 4.x API. The 4.0.x API also adds `withNumberInput()`. Verify result types, nullability, and validators for each component after updating imports; do not rely solely on method names still existing.
 
-## Đối chiếu chức năng view và event
+## Comparing View and Event Capabilities
 
-Trước migration, lập danh sách tính năng UI đang dùng và xác nhận API tương ứng trong Javadoc 4.x:
+Before migrating, inventory the UI features currently in use and verify their counterparts in the 4.x Javadoc:
 
-| Chức năng đang dùng | API 3.x | Đối chiếu ở 4.x |
+| Feature in Use | 3.x API | 4.x Counterpart |
 |---|---|---|
-| Màn hình gốc và vùng hiển thị | `TerminalUI.setRoot(view, fullScreen)` | `TerminalUI.setRoot(...)` vẫn có |
-| Cấu hình tích hợp view | `TerminalUI.configure(view)` | Vẫn có `configure(View)` |
-| Event loop | `TerminalUI.getEventLoop()` | Vẫn có `getEventLoop()` |
-| Sự kiện bàn phím | `EventLoop.keyEvents()` | Vẫn có `keyEvents()` |
-| Sự kiện chuột | `EventLoop.mouseEvents()` | Vẫn có `mouseEvents()` |
-| Modal | `setModal(view)`/`setModal(null)` | Vẫn có modal view và `ViewService` |
-| Focus | `setFocus(view)` | Vẫn có `setFocus(View)` |
-| Vẽ lại màn hình | `TerminalUI.redraw()` | Vẫn có `redraw()` |
-| Render nội dung | `Screen`, `Screen.Writer`, `writerBuilder()` | Các khái niệm vẫn có trong package screen mới |
-| Chạy view không fullscreen | `ViewComponent.runBlocking()`/`runAsync()` trong các API 3.x tương ứng | `ViewComponent` và builder được chuyển package; kiểm tra lại lifecycle và executor |
+| Root screen and display bounds | `TerminalUI.setRoot(view, fullScreen)` | `TerminalUI.setRoot(...)` still exists |
+| Configuring view integrations | `TerminalUI.configure(view)` | `configure(View)` still exists |
+| Event loop | `TerminalUI.getEventLoop()` | `getEventLoop()` still exists |
+| Keyboard events | `EventLoop.keyEvents()` | `keyEvents()` still exists |
+| Mouse events | `EventLoop.mouseEvents()` | `mouseEvents()` still exists |
+| Modals | `setModal(view)`/`setModal(null)` | Modal views and `ViewService` remain |
+| Focus | `setFocus(view)` | `setFocus(View)` remains |
+| Screen redraw | `TerminalUI.redraw()` | `redraw()` remains |
+| Content rendering | `Screen`, `Screen.Writer`, `writerBuilder()` | Concepts remain in the new screen package |
+| Non-fullscreen view execution | `ViewComponent.runBlocking()`/`runAsync()` in the corresponding 3.x APIs | `ViewComponent` and builder moved packages; recheck lifecycle and executor |
 
-Các view dựng sẵn như `AppView`, `BoxView`, `ButtonView`, `DialogView`, `GridView`, `InputView`, `ListView`, `MenuBarView`, `MenuView`, `ProgressView`, `StatusBarView` và `WindowView` vẫn xuất hiện trong API 4.x. Nếu ứng dụng dùng view tự viết kế thừa `AbstractView`, hãy kiểm tra cả phương thức vẽ, xử lý key/mouse, focus, event registration và các phương thức protected được override.
+Built-in views such as `AppView`, `BoxView`, `ButtonView`, `DialogView`, `GridView`, `InputView`, `ListView`, `MenuBarView`, `MenuView`, `ProgressView`, `StatusBarView`, and `WindowView` still appear in the 4.x API. If your application uses custom views extending `AbstractView`, inspect drawing methods, key/mouse handling, focus, event registration, and any overridden protected methods.
 
-## Khác biệt cần xử lý ngoài package
+## Differences Beyond Package Moves
 
-### Nullability và JSpecify
+### Nullability and JSpecify
 
-Spring Shell 4 bổ sung null-safety annotations. Một số API 4.x khai báo giá trị nullable rõ ràng hơn. Ví dụ `Screen.clip(x, y, width, height)` trong API 3.x khai báo trả về `Screen`, còn API 4.x khai báo `@Nullable Screen`. Code migration cần xử lý trường hợp không có vùng clip hợp lệ:
+Spring Shell 4 introduces null-safety annotations. Several 4.x APIs declare nullable return values more explicitly. For example, `Screen.clip(x, y, width, height)` in 3.x is declared as returning `Screen`, whereas 4.x declares `@Nullable Screen`. Migrated code must handle cases where no valid clip region exists:
 
 ```java
 Screen clipped = screen.clip(x, y, width, height);
@@ -163,41 +163,41 @@ if (clipped != null) {
 }
 ```
 
-Không dùng `@SuppressWarnings` để bỏ qua toàn bộ cảnh báo nullability. Kiểm tra từng API mà custom view gọi, nhất là `Screen`, modal, focus, theme resolver, view service và các giá trị lấy từ component context.
+Do not apply `@SuppressWarnings` to silence all nullability warnings. Check each API invoked by custom views, especially `Screen`, modals, focus, theme resolvers, view services, and values retrieved from component contexts.
 
-### ComponentFlow có thêm NumberInput
+### ComponentFlow Adds NumberInput
 
-Trong Javadoc `ComponentFlow.Builder` của Spring Shell 3.4.3, các builder được liệt kê gồm string, path, confirmation, single selector và multi selector. API 4.0.x có thêm `NumberInputSpec` và `withNumberInput()`. Nếu form hiện tại dùng `StringInput` để nhập số, có thể đánh giá chuyển sang number input sau khi migration; cần kiểm tra `numberClass`, default value, required state, parsing và validation để bảo đảm không thay đổi hợp đồng dữ liệu.
+In the Spring Shell 3.4.3 `ComponentFlow.Builder` Javadoc, listed builders include string, path, confirmation, single selector, and multi selector. The 4.0.x API adds `NumberInputSpec` and `withNumberInput()`. If existing forms use `StringInput` for numeric entry, consider migrating to number input afterward; check `numberClass`, default value, required state, parsing, and validation to avoid altering the data contract.
 
-### Maturity của Terminal UI
+### Terminal UI Maturity
 
-Tài liệu Spring Shell 4.0.4 đánh dấu Terminal UI là experimental và nêu rõ có thể có breaking changes khi nền tảng tiếp tục hoàn thiện. Do đó:
+Spring Shell 4.0.4 documentation marks Terminal UI as experimental and explicitly notes that breaking changes may occur as the platform evolves. Accordingly:
 
-- Không xem việc package đã có trong Javadoc là cam kết API ổn định dài hạn.
-- Khóa phiên bản Spring Shell và JLine trong dependency management.
-- Theo dõi release notes khi nâng patch/minor.
-- Giữ test cho custom view và event handling để phát hiện thay đổi hành vi.
-- Nếu UI là đường đi quan trọng của sản phẩm, cân nhắc một lớp adapter nội bộ để giảm số nơi phụ thuộc trực tiếp vào API TUI.
+- Do not treat a package's presence in Javadoc as a long-term API stability guarantee.
+- Pin Spring Shell and JLine versions in dependency management.
+- Review release notes before upgrading patch/minor versions.
+- Maintain tests for custom views and event handling to catch behavioral changes.
+- If the UI is a critical product path, consider an internal adapter layer to minimize direct coupling to TUI APIs.
 
-## Chọn shell runner phù hợp với TUI
+## Choosing the Right Shell Runner for TUI
 
-Trong Spring Shell 4, `spring-shell-core` mặc định dùng Java `Console` và không kéo JLine. `SystemShellRunner` cung cấp chức năng shell cơ bản, nhưng không có các tính năng nâng cao như history, Tab completion và rich text formatting. `JLineShellRunner` cần `spring-shell-jline` và phù hợp khi ứng dụng dùng Terminal UI dựa trên JLine.
+In Spring Shell 4, `spring-shell-core` defaults to Java `Console` and does not pull in JLine. `SystemShellRunner` provides basic shell capabilities, but lacks advanced features like history, Tab completion, and rich text formatting. `JLineShellRunner` requires `spring-shell-jline` and fits applications using the JLine-based Terminal UI.
 
-| Runner | Dependency | Khả năng |
+| Runner | Dependency | Capabilities |
 |---|---|---|
-| `SystemShellRunner` | Java Console, không cần JLine | Shell cơ bản; không có history, completion và rich text nâng cao |
-| `JLineShellRunner` | `spring-shell-jline` | JLine input, history, completion, rich terminal features và TUI |
-| `NonInteractiveShellRunner` | Không cần REPL tương tác | Chạy command từ process arguments rồi kết thúc |
+| `SystemShellRunner` | Java Console, no JLine required | Basic shell; lacks history, completion, and rich text enhancements |
+| `JLineShellRunner` | `spring-shell-jline` | JLine input, history, completion, rich terminal features, and TUI |
+| `NonInteractiveShellRunner` | No interactive REPL required | Executes commands from process arguments and exits |
 
-Spring Shell 4 yêu cầu chọn shell mode từ lúc khởi động; mặc định là interactive và có thể tắt bằng `spring.shell.interactive.enabled=false`. Các command không còn gắn `InteractionMode`; enum `InteractionMode` của 3.x đã bị loại bỏ. Nếu ứng dụng đang dựa vào `@ShellMethod(interactionMode=...)` hoặc kiểm tra `InteractionMode` để quyết định có mở TUI, phải thiết kế lại theo mode của shell và khả năng terminal ở entry point phù hợp.
+Spring Shell 4 requires selecting the shell mode at startup; interactive is enabled by default and can be disabled with `spring.shell.interactive.enabled=false`. Commands no longer carry `InteractionMode`; the 3.x `InteractionMode` enum has been removed. If your application relies on `@ShellMethod(interactionMode=...)` or checks `InteractionMode` to decide whether to launch a TUI, redesign around the shell mode and terminal capability at the appropriate entry point.
 
-Nếu command mở TUI đang dùng annotation legacy `@ShellComponent`, `@ShellMethod` hoặc `@ShellOption`, cần chuyển sang command annotations mới `@Command`, `@Option` và `@Argument` trong `org.springframework.shell.core.command.annotation`; các annotation legacy đã bị loại bỏ trong 4.x.
+If TUI-launching commands use legacy `@ShellComponent`, `@ShellMethod`, or `@ShellOption` annotations, migrate to the new command annotations `@Command`, `@Option`, and `@Argument` in `org.springframework.shell.core.command.annotation`; legacy annotations were removed in 4.x.
 
-Không khởi chạy full-screen TUI khi ứng dụng đang ở non-interactive mode hoặc output bị pipe. Với đường chạy tự động, cung cấp command options, file cấu hình hoặc output dạng máy đọc thay vì gọi `TerminalUI.run()`.
+Do not launch a full-screen TUI when the application is running in non-interactive mode or when output is piped. For automated paths, provide command options, configuration files, or machine-readable output instead of calling `TerminalUI.run()`.
 
-## Kiểm tra table và output cùng TUI
+## Verifying Tables and Output Alongside TUI
 
-Nếu màn hình sử dụng table renderer, đổi module và package cùng lúc:
+If screens use the table renderer, update both module and package together:
 
 ```java
 // 3.x
@@ -211,86 +211,86 @@ import org.springframework.shell.jline.tui.table.Table;
 import org.springframework.shell.jline.tui.table.TableModel;
 ```
 
-Trong 4.x, table module được gộp vào `spring-shell-jline`. Xác nhận formatter, sizing, wrapping, Unicode display width và màu trong terminal thật. Một bảng render đúng trong `Screen` giả lập chưa bảo đảm giống nhau trên Windows Terminal, macOS Terminal, SSH hoặc Docker PTY.
+In 4.x, the table module is merged into `spring-shell-jline`. Verify formatters, sizing, wrapping, Unicode display width, and colors on real terminals. A table that renders cleanly on a mocked `Screen` is not guaranteed to look identical on Windows Terminal, macOS Terminal, SSH, or a Docker PTY.
 
-## Kiểm thử sau migration
+## Post-Migration Testing
 
-Migration guide 4.x liệt kê một số test APIs cũ đã bị loại bỏ, gồm `ShellWriteSequence`, `ShellTypeExcludeFilter`, `SpringShellTestProperties`, `@AutoConfigureShell` và `@AutoConfigureShellTestClient`. Hãy kiểm tra test support hiện tại của 4.x và thay thế test harness đã bị remove; không giữ các import 3.x chỉ vì production code đã biên dịch.
+The 4.x migration guide lists several legacy test APIs that were removed, including `ShellWriteSequence`, `ShellTypeExcludeFilter`, `SpringShellTestProperties`, `@AutoConfigureShell`, and `@AutoConfigureShellTestClient`. Review current 4.x test support and replace removed test harnesses; do not retain 3.x imports merely because production code compiles.
 
-Ma trận kiểm thử tối thiểu:
+Minimum test matrix:
 
-| Nhóm | Kiểm thử | Tiêu chí đạt |
+| Area | Test Coverage | Pass Criterion |
 |---|---|---|
-| Dependency | Build với Spring Boot 4/Framework 7 và dependency tree | Không thiếu hoặc trộn phiên bản core/JLine |
-| Khởi tạo | `TerminalUIBuilder.build()` và `configure(view)` | View được gắn event loop, theme và view service |
-| Layout | Root view fullscreen và non-fullscreen | Không vỡ bố cục ở terminal hẹp/rộng |
-| Navigation | Key bindings, focus, menu, list selection | Phím điều hướng và focus đúng |
-| Modal | Mở/đóng `DialogView` hoặc modal view | Modal nhận input, đóng xong trả focus về view đúng |
-| Event loop | Key, mouse, signal, redraw và interrupt | Không mất event, không treo khi thoát |
-| Rendering | Screen writer, border, text, theme và color | Không lộ escape sequence, không lệch Unicode |
-| Resize | Thu nhỏ/phóng to terminal trong lúc chạy | View được bố trí lại đúng |
-| ComponentFlow | Mỗi input type, default, required, validation, result context | Giá trị trả về giữ đúng kiểu và semantics |
-| Table | Sort, sizing, wrapping, empty/null values | Bảng đúng trên các kích thước terminal mục tiêu |
-| Non-interactive | Chạy command với stdin/stdout không phải TTY | Không mở event loop hoặc chờ phím |
-| Exit/lifecycle | Thoát qua phím tắt, signal và exception | Terminal được khôi phục; thread/event loop kết thúc |
+| Dependencies | Build with Spring Boot 4/Framework 7 and dependency tree | No missing or mismatched core/JLine versions |
+| Initialization | `TerminalUIBuilder.build()` and `configure(view)` | Views receive event loop, theme, and view service |
+| Layout | Fullscreen and non-fullscreen root views | No layout breakage on narrow/wide terminals |
+| Navigation | Key bindings, focus, menus, list selection | Navigation keys and focus move accurately |
+| Modals | Opening/closing `DialogView` or modal views | Modal receives input and restores focus to the right view on close |
+| Event loop | Key, mouse, signal, redraw, and interrupt | No dropped events and no hang on exit |
+| Rendering | Screen writer, borders, text, theme, and colors | No leaked escape sequences and no misaligned Unicode |
+| Resize | Shrinking/expanding terminal while running | Views lay out cleanly again |
+| ComponentFlow | Every input type, defaults, required flags, validation, result context | Returned values preserve expected types and semantics |
+| Table | Sorting, sizing, wrapping, empty/null values | Table renders accurately at target terminal widths |
+| Non-interactive | Running commands with non-TTY stdin/stdout | Does not start event loop or wait for keystrokes |
+| Exit/lifecycle | Exiting via shortcut, signal, and exception | Terminal is restored; threads/event loop terminate |
 
-Ngoài test tự động, chạy acceptance test trên terminal thật. Kiểm tra ít nhất một môi trường Windows và một môi trường POSIX nếu sản phẩm hỗ trợ cả hai; thử SSH/Docker khi người dùng chạy CLI trong container hoặc remote session.
+Beyond automated tests, run acceptance tests on real terminals. Test at least one Windows environment and one POSIX environment if your product supports both; test SSH/Docker when users run the CLI inside containers or remote sessions.
 
-## Quy trình quyết định chuyển đổi
+## Migration Decision Workflow
 
-1. Xác định ứng dụng đang dùng `ComponentFlow`, `TerminalUI`/`ViewComponent`, table hay chỉ command output.
-2. Lập danh sách package/import và các class custom kế thừa `AbstractView` hoặc dùng `EventLoop`.
-3. Xác nhận target Spring Boot 4+, Spring Framework 7 và Java baseline của ứng dụng.
-4. Nâng ứng dụng lên Spring Shell 3.4.x mới nhất và chạy lại test hiện có để có baseline.
-5. Chọn dependency 4.x: core/autoconfigure hoặc starter, thêm `spring-shell-jline` nếu cần JLine/TUI.
-6. Đổi package theo mapping; kiểm tra riêng ComponentFlow, ComponentContext, ViewComponent và Table.
-7. Sửa nullability, lifecycle, shell runner và mọi phụ thuộc `InteractionMode`.
-8. Cập nhật test harness đã bị loại bỏ và thêm test cho event loop, resize, modal, key/mouse và non-interactive mode.
-9. Chạy acceptance test trên terminal thật, kiểm tra output và process exit.
-10. Chỉ phát hành khi dependency, TUI behavior và fallback non-interactive đều đạt yêu cầu.
+1. Identify whether the application uses `ComponentFlow`, `TerminalUI`/`ViewComponent`, tables, or plain command output.
+2. Inventory packages/imports and custom classes extending `AbstractView` or using `EventLoop`.
+3. Confirm the target Spring Boot 4+, Spring Framework 7, and Java baseline.
+4. Upgrade to the latest Spring Shell 3.4.x release and re-run existing tests for a baseline.
+5. Choose 4.x dependencies: core/autoconfigure or starter, adding `spring-shell-jline` if JLine/TUI is needed.
+6. Update packages per the mapping table; inspect ComponentFlow, ComponentContext, ViewComponent, and Table separately.
+7. Fix nullability, lifecycle handling, shell runners, and any `InteractionMode` dependencies.
+8. Replace removed test harnesses and add tests for event loop, resize, modals, key/mouse input, and non-interactive mode.
+9. Run acceptance tests on real terminals, verifying output and process exit behavior.
+10. Release only once dependencies, TUI behavior, and non-interactive fallbacks all pass.
 
-## Tiêu chí go/no-go
+## Go / No-Go Criteria
 
-| Điều kiện | Quyết định |
+| Condition | Decision |
 |---|---|
-| Ứng dụng cần full-screen views, event loop hoặc JLine rich terminal | Có cơ sở để dùng `spring-shell-jline` và đánh giá TUI 4.x |
-| Chỉ dùng command, output writer và bảng đơn giản | Có thể chuyển core/command trước; chưa cần xây full-screen TUI |
-| Chưa thể nâng Spring Boot lên 4/Framework 7 | Chưa thể chuyển Spring Shell 4; giữ phiên bản 3.x tương thích |
-| Dùng custom view nhiều và không có test terminal | Chưa nên phát hành migration cho tới khi bổ sung test |
-| Cần API TUI ổn định tuyệt đối và không chấp nhận breaking changes | Đánh giá rủi ro experimental của TUI 4.x trước khi cam kết |
-| Dependency tree không có `spring-shell-jline` nhưng code dùng `TerminalUI`/JLine | Chưa đạt; bổ sung module phù hợp hoặc chọn runner khác |
+| Application needs full-screen views, an event loop, or JLine rich terminal features | Justifies adopting `spring-shell-jline` and evaluating 4.x TUI |
+| Uses only commands, output writers, and simple tables | Can migrate core/commands first; full-screen TUI is unnecessary |
+| Cannot yet upgrade Spring Boot to 4/Framework 7 | Cannot migrate to Spring Shell 4 yet; stay on a compatible 3.x release |
+| Heavy use of custom views with no terminal tests | Hold migration release until terminal tests are added |
+| Requires strictly stable TUI APIs with zero tolerance for breaking changes | Assess experimental risk of 4.x TUI before committing |
+| Dependency tree lacks `spring-shell-jline` while code uses `TerminalUI`/JLine | Not ready; add the appropriate module or switch runners |
 
-Không cần chuyển toàn bộ command sang giao diện full-screen chỉ vì đã nâng framework. Hãy giữ đúng mức UI mà người dùng cần và chỉ chuyển các capability có giá trị rõ ràng. Nếu chọn Terminal UI 4.x, hãy xem nó là một phần cần quản lý rủi ro phiên bản, dependency và kiểm thử riêng.
+There is no need to convert every command into a full-screen interface simply because you upgraded the framework. Keep the level of UI users actually need and migrate only capabilities that deliver clear value. If adopting Terminal UI 4.x, treat it as an area requiring explicit version, dependency, and testing risk management.
 
-## Lỗi thường gặp
+## Common Issues
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy `TerminalUI` sau nâng cấp | Import vẫn dùng package 3.x | Chuyển sang `org.springframework.shell.jline.tui.component.view` |
-| Không tìm thấy `ComponentFlow` hoặc `ComponentContext` | Package flow/context đã chuyển | Dùng package `org.springframework.shell.jline.tui.component.flow` và `.context` |
-| Không tìm thấy `Table` | Module/package table đã đổi | Thêm `spring-shell-jline`, đổi import sang `.jline.tui.table` |
-| Không có bean `TerminalUIBuilder` hoặc thiếu JLine Terminal | Core không còn kéo JLine | Kiểm tra dependency tree và thêm `spring-shell-jline` |
-| History/completion biến mất | Ứng dụng chạy `SystemShellRunner` | Chọn `JLineShellRunner` và cung cấp JLine module |
-| Lỗi biên dịch khi dùng `InteractionMode` | Enum đã bị loại bỏ trong 4.x | Chọn shell mode khi khởi động và thiết kế lại command theo mode đó |
-| Cảnh báo hoặc lỗi nullability ở `Screen.clip()` | API 4.x trả nullable | Kiểm tra `null` trước khi dùng screen đã clip |
-| ComponentFlow nhập số không biên dịch trên 3.4.3 | `withNumberInput()` chưa có trong builder 3.4.3 | Dùng input hiện có hoặc chỉ dùng `NumberInput` sau khi nâng lên 4.x |
-| TUI hiển thị khác trên terminal người dùng | Capability, font, Unicode, terminal width hoặc JLine version khác | Kiểm thử terminal thật và điều chỉnh fallback/layout |
-| Test không biên dịch sau nâng cấp | Test API 3.x đã bị remove | Dùng test support 4.x và viết lại test sequence/session |
-| TUI không thoát hoặc giữ terminal ở trạng thái lạ | Event loop không được interrupt/cleanup | Xử lý đường thoát, signal và lifecycle của view/event loop |
+| `TerminalUI` not found after upgrade | Imports still use 3.x packages | Switch to `org.springframework.shell.jline.tui.component.view` |
+| `ComponentFlow` or `ComponentContext` not found | Flow/context packages moved | Use `org.springframework.shell.jline.tui.component.flow` and `.context` |
+| `Table` not found | Table module/package changed | Add `spring-shell-jline` and update imports to `.jline.tui.table` |
+| Missing `TerminalUIBuilder` bean or JLine Terminal | Core no longer pulls JLine | Inspect dependency tree and add `spring-shell-jline` |
+| History/completion disappeared | Application is running `SystemShellRunner` | Select `JLineShellRunner` and include the JLine module |
+| Compile error referencing `InteractionMode` | Enum was removed in 4.x | Configure shell mode at startup and redesign commands around it |
+| Nullability warning or error on `Screen.clip()` | 4.x API returns nullable | Check for `null` before using the clipped screen |
+| ComponentFlow number input fails to compile on 3.4.3 | `withNumberInput()` does not exist in 3.4.3 builder | Use existing inputs or adopt `NumberInput` only after upgrading to 4.x |
+| TUI renders differently on user terminals | Differences in capabilities, fonts, Unicode, width, or JLine version | Test on real terminals and adjust fallbacks/layouts |
+| Tests fail to compile after upgrade | 3.x test APIs were removed | Use 4.x test support and rewrite sequence/session tests |
+| TUI fails to exit or leaves terminal in a broken state | Event loop was not interrupted/cleaned up | Handle exit paths, signals, and view/event-loop lifecycles |
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.4.3 — Terminal UI Appendix](https://docs.spring.io/spring-shell/reference/3.4/appendices/tui/index.html): giới thiệu UI framework và view development trong dòng 3.4.x.
-- [Spring Shell 3.3.0 API — TerminalUI](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html): event loop, root view, modal, focus, redraw và chạy UI.
-- [Spring Shell 3.3.0 API — View](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/View.html): hợp đồng view và các handler.
-- [Spring Shell 3.3.0 API — EventLoop](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html): key, mouse, signal, system và view events.
-- [Spring Shell 3.4.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.Builder.html): các input builder trong 3.4.3.
-- [Spring Shell 4.0.4 — Terminal UI](https://docs.spring.io/spring-shell/reference/tui/index.html): TUI framework và trạng thái experimental.
-- [Spring Shell 4.0.3 API — TerminalUI](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/TerminalUI.html): API điều phối terminal, event loop và views trong 4.x.
-- [Spring Shell 4.0.3 API — TerminalUIBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/TerminalUIBuilder.html): build/configure TerminalUI và áp dụng customizers/theme.
-- [Spring Shell 4.0.3 API — EventLoop](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/event/EventLoop.html): API sự kiện trong package mới.
-- [Spring Shell 4.0.3 API — Screen](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/screen/Screen.html): screen, cursor, resize, clip và writer.
-- [Spring Shell 4.0.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/flow/ComponentFlow.BaseBuilder.html): các builder input và `NumberInput` trong 4.x.
-- [Spring Shell 4.0.3 API — View package](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/control/package-summary.html): danh sách view dựng sẵn trong 4.x.
-- [Spring Shell 4.0.3 — Building](https://docs.spring.io/spring-shell/reference/building.html): danh sách starter và JLine terminal providers (`jansi`, `jni`, `jna`, `ffm`).
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): baseline Boot/Framework, module split, JLine dependency, runner, command interactivity, test API và package migration.
+- [Spring Shell 3.4.3 — Terminal UI Appendix](https://docs.spring.io/spring-shell/reference/3.4/appendices/tui/index.html): introduction to the UI framework and view development in the 3.4.x line.
+- [Spring Shell 3.3.0 API — TerminalUI](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUI.html): event loop, root view, modals, focus, redraw, and running the UI.
+- [Spring Shell 3.3.0 API — View](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/control/View.html): view contract and handlers.
+- [Spring Shell 3.3.0 API — EventLoop](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/event/EventLoop.html): key, mouse, signal, system, and view events.
+- [Spring Shell 3.4.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.Builder.html): input builders in 3.4.3.
+- [Spring Shell 4.0.4 — Terminal UI](https://docs.spring.io/spring-shell/reference/tui/index.html): TUI framework and experimental status.
+- [Spring Shell 4.0.3 API — TerminalUI](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/TerminalUI.html): API coordinating terminal, event loop, and views in 4.x.
+- [Spring Shell 4.0.3 API — TerminalUIBuilder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/TerminalUIBuilder.html): building/configuring TerminalUI and applying customizers/themes.
+- [Spring Shell 4.0.3 API — EventLoop](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/event/EventLoop.html): event API in the new package.
+- [Spring Shell 4.0.3 API — Screen](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/screen/Screen.html): screen, cursor, resize, clip, and writer.
+- [Spring Shell 4.0.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/flow/ComponentFlow.BaseBuilder.html): input builders and `NumberInput` in 4.x.
+- [Spring Shell 4.0.3 API — View package](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/component/view/control/package-summary.html): list of built-in views in 4.x.
+- [Spring Shell 4.0.3 — Building](https://docs.spring.io/spring-shell/reference/building.html): list of starters and JLine terminal providers (`jansi`, `jni`, `jna`, `ffm`).
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): Boot/Framework baseline, module split, JLine dependency, runners, command interactivity, test API, and package migration.

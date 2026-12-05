@@ -1,78 +1,78 @@
-# Chạy lại flaky test có giới hạn và có cảnh báo
+# Bounded Flaky Test Retries with Alerts
 
-## 1. Mục tiêu của retry trong CI: thu thập bằng chứng, không che lỗi
+## 1. The Goal of CI Retries: Gathering Evidence, Not Hiding Failures
 
-Một bài `@ApplicationModuleTest` của Spring Modulith có thể thất bại không ổn định vì listener chạy bất đồng bộ, `ApplicationContext` được dùng chung, Testcontainers khởi động chậm, dữ liệu test chưa được dọn hoặc một assertion dựa vào `Thread.sleep(...)`. Khi nhấn **Re-run failed jobs**, bài test đôi khi xanh. Tuy nhiên, “xanh sau chạy lại” không chứng minh hợp đồng kiến trúc hoặc hành vi vẫn đúng: có thể chỉ là một race condition chưa được sửa.
+A Spring Modulith `@ApplicationModuleTest` can fail intermittently due to async listeners, shared `ApplicationContext` instances, slow Testcontainers startup, uncleaned test data, or an assertion relying on `Thread.sleep(...)`. When someone clicks **Re-run failed jobs**, the test sometimes passes. Yet "green after a rerun" does not prove the architectural or behavioral contract holds: it may just be an unfixed race condition.
 
-Chủ đề của bài thuộc chương **CI và quality gate** trong `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu xuyên suốt học phần là kiểm chứng ranh giới ứng dụng Spring Modulith bằng `ApplicationModules`, kiểm thử `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và tích hợp; ở đây ta tập trung riêng vào **cách tổ chức retry có giới hạn và cảnh báo trong CI** để các gate đó không bị làm yếu.
+This topic belongs to the **CI and quality gates** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The overarching goal of the module is verifying Spring Modulith boundaries via `ApplicationModules`, testing `@ApplicationModuleTest`, events, databases, and integrations; here we focus specifically on **organizing bounded retries and alerts in CI** so those gates are never weakened.
 
-Một chiến lược chạy lại đúng có hai chức năng:
+A sound retry strategy serves two functions:
 
-1. **Chẩn đoán:** xác định bài test có thể đổi kết quả khi chạy lại trong môi trường gần như giống nhau.
-2. **Bảo vệ gate:** không biến một lỗi lúc chạy gốc thành “pass sạch” chỉ vì một lần chạy lại thành công.
+1. **Diagnosis:** identifying tests whose outcomes can flip when re-run in a nearly identical environment.
+2. **Gate protection:** preventing an initial failure from turning into a "clean pass" solely because a rerun succeeded.
 
-Phải tách bốn trạng thái:
+Four states must be separated:
 
-| Kết quả | Cách gọi trong bài | Ý nghĩa | Quyết định CI |
+| Outcome | Term in This Lesson | Meaning | CI Decision |
 | --- | --- | --- | --- |
-| PASS ngay lượt đầu | `CLEAN` | Không có lỗi được quan sát trong lượt này | PASS |
-| FAIL trước, PASS sau retry | `PASSED_AFTER_RETRY` | **Có dấu hiệu bất ổn**; chưa xác định nguyên nhân là test hay hạ tầng | FAIL gate + cảnh báo |
-| FAIL ở mọi attempt | `FAILED_AFTER_LIMIT` | Lỗi chưa phục hồi trong ngân sách; có thể deterministic hoặc flaky dai dẳng | FAIL gate + cảnh báo |
-| Hỏng trước khi thực thi test | `INFRA_FAILURE` | Ví dụ checkout, compile, resolve dependency, runner/storage lỗi | FAIL gate; điều tra hạ tầng, không tự gắn nhãn test flaky |
+| PASS on first attempt | `CLEAN` | No error observed in this run | PASS |
+| FAIL first, PASS after retry | `PASSED_AFTER_RETRY` | **Instability signal**; root cause (test or infra) not yet determined | FAIL gate + alert |
+| FAIL on every attempt | `FAILED_AFTER_LIMIT` | Unrecovered within budget; may be deterministic or persistently flaky | FAIL gate + alert |
+| Failed before tests executed | `INFRA_FAILURE` | E.g., checkout, compile, dependency resolution, runner/storage failure | FAIL gate; investigate infra, don't auto-label test flaky |
 
-**Không suy luận quá mức:** một test xanh ngay lượt đầu vẫn có thể flaky hiếm gặp; FAIL cả ba lần cũng không chứng minh lỗi deterministic. Chỉ có chuỗi FAIL→PASS là bằng chứng quan sát được về **kết quả không ổn định trong cùng đợt kiểm thử**, chưa đủ xác định nguồn gốc.
+**Do not over-interpret:** a test passing on the first try can still be rarely flaky; failing all three times does not prove a failure is deterministic. Only a FAIL→PASS sequence is direct observational evidence of **unstable outcomes within the same test run**, and it still doesn't identify the root cause by itself.
 
-## 2. Quy ước retry budget và điều kiện được phép chạy lại
+## 2. Retry Budget Conventions and Permitted Retry Conditions
 
-Cho pipeline minh họa một ngân sách tường minh:
+Define an explicit budget for the illustrative pipeline:
 
-| Tham số | Chính sách ví dụ |
+| Parameter | Example Policy |
 | --- | --- |
-| Lượt chạy gốc | 1 |
-| Retry tối đa | 2 |
-| Tổng attempts tối đa | **3** |
-| Phạm vi | Test suite đã được chọn làm gate; không tự retry deployment/production side effects |
-| Giới hạn thời gian job | 30 phút, bao gồm cả attempts |
-| Khi PASS sau retry | Ghi `PASSED_AFTER_RETRY`, **gate vẫn FAIL**, cảnh báo owner |
-| Khi cả 3 attempts FAIL | Ghi `FAILED_AFTER_LIMIT`, **gate FAIL**, yêu cầu điều tra |
-| Bằng chứng | Log, exit code và JUnit XML **riêng cho từng attempt** |
-| Cách khắc phục | Fix race/isolation/timing; gỡ retry hoặc giảm phạm vi khi đủ dữ liệu |
+| Initial run | 1 |
+| Max retries | 2 |
+| Max total attempts | **3** |
+| Scope | Test suite selected as gate; never auto-retry deployments/production side effects |
+| Job time limit | 30 minutes, inclusive of all attempts |
+| When PASS after retry | Record `PASSED_AFTER_RETRY`, **gate still FAILS**, alert owner |
+| When all 3 attempts FAIL | Record `FAILED_AFTER_LIMIT`, **gate FAILS**, require investigation |
+| Evidence | Logs, exit code, and JUnit XML **separate per attempt** |
+| Remediation | Fix race/isolation/timing; remove retries or narrow scope once data suffices |
 
-Số **2 retry** là một lựa chọn ví dụ để giới hạn chi phí; không phải một default bắt buộc của Spring Modulith, Gradle hay GitHub Actions. Cần điều chỉnh dựa vào thời gian suite và mức độ nghiêm trọng.
+The number **2 retries** is an illustrative budget choice to cap cost; it is not a mandatory default of Spring Modulith, Gradle, or GitHub Actions. Adjust based on suite duration and severity.
 
-### Những điều không được retry mù
+### What Must Never Be Blindly Retried
 
-- **Compile error**, architectural violation từ `ApplicationModules.verify()`, schema không tương thích: chạy lại không làm code tự sửa.
-- **Input hoặc fixture sai chắc chắn**: dữ liệu test sẽ vẫn sai; phải sửa test/fixture.
-- **Lệnh sinh side effect trên môi trường shared/production**: retry có thể gửi email, tạo payment hoặc sửa dữ liệu nhiều lần.
-- **Integration test không có cơ chế reset/cleanup**: lượt sau không còn cùng precondition, nên kết quả không so sánh được.
-- **Job dùng nhiều tầng retry**: GitHub Actions retry job, Gradle Test Retry plugin và HTTP client cùng lặp có thể nhân attempts.
+- **Compile errors**, architectural violations from `ApplicationModules.verify()`, or incompatible schemas: rerunning won't fix the code.
+- **Definitely broken inputs or fixtures**: test data will stay wrong; fix the test/fixture.
+- **Commands causing side effects on shared/production environments**: retries can resend emails, duplicate payments, or mutate data repeatedly.
+- **Integration tests lacking reset/cleanup**: subsequent attempts lack the same preconditions, making results incomparable.
+- **Multi-layer retries in one job**: GitHub Actions job retries, Gradle Test Retry plugins, and HTTP client retries stacked together multiply attempts.
 
-**Chọn một owner cho retry ở CI.** Workflow ở phần 6 tự chạy lại toàn bộ task `test` tối đa 2 lần. Nếu đã dùng plugin Gradle retry từng failed test, phải tính tổng ngân sách thực, tránh cấu hình cả hai vô tình. Khi suite rất lớn, plugin retry **chỉ failed tests** là hướng tối ưu hơn; dù dùng công cụ nào, nguyên tắc `fail on passed after retry` và lưu bằng chứng vẫn giữ nguyên.
+**Pick a single owner for CI retries.** The workflow in section 6 reruns the entire `test` task up to 2 times. If you already use a Gradle plugin retrying individual failed tests, calculate the real total budget and avoid enabling both accidentally. For very large suites, a plugin retrying **only failed tests** is more optimal; regardless of tooling, the `fail on passed after retry` rule and evidence preservation remain unchanged.
 
-## 3. Định vị lỗi flaky theo Spring Modulith, không trộn với lỗi hợp đồng
+## 3. Locating Flaky Failures in Spring Modulith Without Mixing Them with Contract Violations
 
-Mỗi nhóm test có một mức độ quyết định khác nhau:
+Each test group has a different degree of determinism:
 
-| Nhóm | Ví dụ kiểm chứng | Dấu hiệu flaky thường gặp | Cách xử lý trước khi retry |
+| Group | Verification Example | Common Flaky Symptom | Handling Before Retrying |
 | --- | --- | --- | --- |
-| Architecture | `ApplicationModules.of(...).verify()` | Hiếm khi là race; lỗi thường ổn định | Không cần policy retry riêng; sửa dependency |
-| Module behavior | `@ApplicationModuleTest` + `PublishedEvents` | Bean override/test state hoặc context cache nhiễm | Cô lập state, xác nhận mock reset/context |
-| Async event | `@ApplicationModuleListener`, `@TransactionalEventListener` | Assertion chạy trước listener hoặc trước commit | Chờ điều kiện có giới hạn, commit thật |
-| JPA | Repository, `@Transactional`, flush/commit | Dữ liệu rò giữa test, rollback giả định sai | Fixture per test, transaction boundary rõ |
-| Testcontainers | PostgreSQL/Kafka | Port/lifecycle, container chưa sẵn sàng, startup timeout | Đợi readiness đúng, lifecycle nhất quán |
-| External adapter | Kafka/HTTP | Broker ack hoặc response đến trễ | Kiểm tra kết quả/ack, timeout và isolation |
-| Parallel tests | Shared key/clock/port | Hai test đụng vào cùng state | Namespace test data, tách fixture hoặc giới hạn song song |
+| Architecture | `ApplicationModules.of(...).verify()` | Rarely a race; errors are usually deterministic | No separate retry policy needed; fix dependencies |
+| Module behavior | `@ApplicationModuleTest` + `PublishedEvents` | Bean overrides/test state or polluted context cache | Isolate state, verify mock resets/context |
+| Async events | `@ApplicationModuleListener`, `@TransactionalEventListener` | Assertion runs before listener or before commit | Bounded condition wait, real commit |
+| JPA | Repositories, `@Transactional`, flush/commit | Data leaks across tests, wrong rollback assumptions | Per-test fixtures, clear transaction boundaries |
+| Testcontainers | PostgreSQL/Kafka | Ports/lifecycle, container not ready, startup timeout | Wait for proper readiness, consistent lifecycle |
+| External adapters | Kafka/HTTP | Broker ack or response arrives late | Check result/ack, timeouts, and isolation |
+| Parallel tests | Shared keys/clocks/ports | Two tests collide on shared state | Namespace test data, separate fixtures, or limit parallelism |
 
-### Phân biệt lỗi thực với race của test
+### Distinguishing Real Bugs from Test Races
 
-Nếu `OrderPlaced` phải được **publish đồng bộ trong module**, nên assert `PublishedEvents` ngay trong module test. Nếu contract là **listener bên ngoài sẽ xử lý hậu commit**, phải kiểm tra ở một integration test có transaction, listener và storage thích hợp. Việc đưa tất cả vào một test rồi dùng `sleep(100)` rất dễ tạo flaky giả.
+If `OrderPlaced` must be **published synchronously inside the module**, assert `PublishedEvents` directly in the module test. If the contract says an **external listener handles it post-commit**, test it in an integration test with appropriate transactions, listeners, and storage. Cramming everything into one test with `sleep(100)` easily creates artificial flakiness.
 
-Trước khi dán nhãn một lỗi “flaky”, lưu: test class/method, stack trace, JUnit XML, attempt index, runner image, Java/Gradle version, profile, test seed nếu có, container logs và thời điểm commit/ack. Thiếu bằng chứng thì retry chỉ tạo thêm nhiễu.
+Before labeling a failure "flaky", capture: test class/method, stack trace, JUnit XML, attempt index, runner image, Java/Gradle version, profile, test seed if any, container logs, and commit/ack timestamps. Without evidence, retries only add noise.
 
-## 4. Ví dụ Java/JUnit: kiểm chứng publication ổn định, không sleep
+## 4. Java/JUnit Example: Verifying Deterministic Publication Without Sleep
 
-Đây là ví dụ module `orders` chỉ chịu trách nhiệm công bố một domain event. Nó **không** cam kết listener async hoặc Kafka đã nhận message.
+This example models an `orders` module responsible only for publishing a domain event. It **does not** promise that an async listener or Kafka received the message.
 
 ```java
 // src/main/java/com/example/shop/orders/OrderPlaced.java
@@ -109,7 +109,7 @@ public class PlaceOrderService {
 }
 ```
 
-Một test **không phụ thuộc timing**:
+A **timing-independent** test:
 
 ```java
 // src/test/java/com/example/shop/orders/PlaceOrderModuleTest.java
@@ -151,32 +151,32 @@ class PlaceOrderModuleTest {
 }
 ```
 
-**Tại sao không cần retry test này để “đợi event”?** `PublishedEvents` quan sát các sự kiện được công bố trong Spring context. Vì `PlaceOrderService.place` gọi `publishEvent` đồng bộ trong test này, assertion xác minh ngay sự kiện đã phát, đúng với hợp đồng đang kiểm. Nếu test bỗng flaky, hãy điều tra context/test state; không thêm `Thread.sleep(...)` để che lỗi.
+**Why does this test need no retries to "wait for the event"?** `PublishedEvents` observes events published within the Spring context. Since `PlaceOrderService.place` calls `publishEvent` synchronously here, the assertion immediately verifies the emitted event, matching the contract under test. If this test suddenly flakes, investigate context/test state; never add `Thread.sleep(...)` to paper over bugs.
 
-### Phản ví dụ: assertion sai tầng
+### Counter-Example: Wrong-Layer Assertion
 
 ```java
-// Anti-pattern trong test có listener xử lý async.
+// Anti-pattern in a test with an async listener.
 orders.place("ORD-101");
 Thread.sleep(100);
 assertThat(notificationRepository.count()).isEqualTo(1);
 ```
 
-Đoạn minh họa này sai ở ba điểm:
+This snippet is flawed in three ways:
 
-1. **100 ms không phải cam kết** listener sẽ xử lý xong trên runner CI.
-2. `notificationRepository.count()` có thể bị ảnh hưởng bởi record của test trước.
-3. `orders.place(...)` trong ví dụ trên không có transaction; nếu listener dùng `AFTER_COMMIT`, nó có thể không chạy như mong đợi.
+1. **100 ms is no guarantee** the listener will finish on a CI runner.
+2. `notificationRepository.count()` can be polluted by records from previous tests.
+3. `orders.place(...)` above has no transaction; if the listener uses `AFTER_COMMIT`, it may never run as expected.
 
-Đừng tăng sleep lên 1 hoặc 5 giây rồi xem như đã sửa flake; vừa chậm vừa không chứng minh điều kiện đúng.
+Do not bump the sleep to 1 or 5 seconds and consider the flake fixed; it is both slow and fails to prove the right condition.
 
-## 5. Với listener hậu commit: chờ trạng thái đúng và cô lập transaction
+## 5. For Post-Commit Listeners: Awaiting the Right State and Isolating Transactions
 
-Nếu hợp đồng thực sự yêu cầu module `notifications` xử lý `OrderPlaced` **sau commit**, hãy tạo một integration test khác:
+If the contract genuinely requires `notifications` to handle `OrderPlaced` **after commit**, write a separate integration test:
 
 ```java
-// Khung tích hợp: cần @SpringBootTest, TransactionTemplate,
-// publisher, notificationRepository và Awaitility được cấu hình.
+// Integration skeleton: requires configured @SpringBootTest, TransactionTemplate,
+// publisher, notificationRepository, and Awaitility.
 @Test
 void storesNotificationAfterCommittedEvent() {
     transactions.executeWithoutResult(status ->
@@ -191,30 +191,30 @@ void storesNotificationAfterCommittedEvent() {
 }
 ```
 
-**Đây là fragment, không phải test chạy độc lập:** `transactions` là `TransactionTemplate` với transaction manager phù hợp; `publisher` là `ApplicationEventPublisher`; `notificationRepository` thuộc một implementation thật; `await()` từ Awaitility. Context cần listener production, persistence và các dependencies tương thích. Test method/class **không được có Spring Test-managed `@Transactional` bao ngoài** khi ta muốn `TransactionTemplate` thực sự commit, trừ khi đã chủ động dùng transaction propagation/phương pháp khác.
+**This is a fragment, not a standalone test:** `transactions` is a `TransactionTemplate` with the right transaction manager; `publisher` is `ApplicationEventPublisher`; `notificationRepository` is backed by a real implementation; `await()` comes from Awaitility. The context needs the production listener, persistence, and compatible dependencies. The test method/class **must not carry an outer Spring Test-managed `@Transactional`** when expecting `TransactionTemplate` to actually commit, unless transaction propagation/alternative techniques are explicitly used.
 
-Một test khác phải kiểm tra rollback không tạo side effect. Với transactional listener, việc có event ở `PublishedEvents` trước rollback **không chứng minh listener đã chạy**; hãy quan sát DB/outbound fake sau rollback theo một khoảng thời gian hoặc tín hiệu có giới hạn, và kiểm soát isolation để tránh false positive.
+Another test must verify rollback produces no side effects. With transactional listeners, seeing an event in `PublishedEvents` before rollback **does not prove the listener ran**; observe the DB/outbound fake after rollback for a bounded window or signal, and enforce isolation to avoid false positives.
 
-### Quy tắc làm ổn định async test
+### Rules for Stabilizing Async Tests
 
-- Chờ **điều kiện nghiệp vụ** (row, trạng thái completed, message acknowledgement) thay vì ngủ một khoảng cố định.
-- Có timeout hữu hạn và thông điệp assertion rõ; `await()` không được chờ vô hạn.
-- Dùng ID/namespace riêng cho mỗi test (ví dụ `ORD-IT-101` chỉ khi fixture được dọn/isolated).
-- Tránh chạy test có shared database state song song nếu chưa có cách khóa/isolating.
-- Bảo đảm transaction nguồn commit/rollback đúng như hợp đồng.
-- Nếu có Testcontainers, để readiness check và lifecycle nhất quán; không tự tạo race bằng việc tái sử dụng endpoint của container đã dừng.
-- Khi `@ApplicationModuleTest` chỉ nạp module mục tiêu, listener thuộc module khác có thể **không nằm trong context**; dùng integration scope đúng thay vì chờ một listener không tồn tại.
+- Wait on a **business condition** (DB row, completed status, message acknowledgement) instead of sleeping a fixed interval.
+- Enforce a finite timeout and clear assertion messages; `await()` must never wait indefinitely.
+- Use distinct IDs/namespaces per test (e.g., `ORD-IT-101` only when fixtures are cleaned/isolated).
+- Avoid running tests sharing database state in parallel without locking/isolation.
+- Ensure the source transaction commits/rolls back per contract.
+- With Testcontainers, keep readiness checks and lifecycles consistent; never introduce races by reusing endpoints of stopped containers.
+- When `@ApplicationModuleTest` loads only the target module, a listener in another module may **not be in the context**; use the right integration scope instead of waiting on an absent listener.
 
-**Kết quả mong muốn:** sửa cách quan sát và fixture để test ổn định. Retry CI vẫn hữu ích để phát hiện hồi quy ngẫu nhiên còn sót, nhưng không thay cho các sửa chữa này.
+**Desired outcome:** fix observability and fixtures so tests are deterministic. CI retries remain useful to spot remaining intermittent regressions, never as a substitute for these fixes.
 
-## 6. GitHub Actions: tối đa hai retry, vẫn fail khi chỉ pass sau retry
+## 6. GitHub Actions: Up to Two Retries, Still Failing When Only Passing on Retry
 
-Workflow dưới đây cố tình **không dùng plugin retry bổ sung**. Nó chạy `./gradlew test` một lần, nếu thất bại thì thử lại **tối đa hai lần** với cùng mã nguồn và runner; mỗi attempt có log và JUnit XML được lưu riêng. Nó phân loại kết quả, **FAIL gate** cả khi chỉ thành công ở attempt 2/3, rồi phát cảnh báo.
+The workflow below intentionally **uses no extra retry plugin**. It runs `./gradlew test` once, and on failure retries **at most twice** with the exact same source and runner; each attempt stores separate logs and JUnit XML. It classifies the outcome, **FAILS the gate** even when succeeding on attempt 2 or 3, and emits alerts.
 
-Lưu ý: đây là chiến lược **retry toàn bộ test task**, minh bạch nhưng tốn tài nguyên hơn retry chỉ failed tests. Phù hợp để hiểu policy và cho suite nhỏ; với suite lớn có thể thay bằng Gradle Test Retry plugin được pin version và cấu hình tương đương. Không bật cả hai tầng retry cùng lúc.
+Note: this is a **whole-task retry** strategy—transparent, though costlier than retrying only failed tests. Suitable for understanding the policy and small suites; for large suites, substitute a version-pinned Gradle Test Retry plugin with equivalent configuration. Never enable both retry layers simultaneously.
 
 ```yaml
-# Ví dụ nội dung .github/workflows/modulith-test-gate.yml
+# Example .github/workflows/modulith-test-gate.yml
 name: Modulith test quality gate
 
 on:
@@ -237,10 +237,10 @@ jobs:
           java-version: '21'
           cache: gradle
 
-      - name: Compile tests (không retry lỗi compile)
+      - name: Compile tests (do not retry compile errors)
         run: ./gradlew --no-daemon testClasses
 
-      - name: Test with bounded rerun (1 + tối đa 2)
+      - name: Test with bounded rerun (1 + max 2)
         id: tests
         shell: bash
         run: |
@@ -262,7 +262,7 @@ jobs:
             tail -n 60 "$dir/console.log"
             echo "::endgroup::"
 
-            # Lưu XML trước khi attempt sau ghi đè.
+            # Save XML before the next attempt overwrites it.
             find . -type f \
               -path '*/build/test-results/test/*.xml' \
               -exec cp --parents {} "$dir/" \;
@@ -288,7 +288,7 @@ jobs:
           echo "classification=$classification" >> "$GITHUB_OUTPUT"
           echo "pass_at=$pass_at" >> "$GITHUB_OUTPUT"
 
-          # Chính sách: pass sau retry vẫn không đủ để merge.
+          # Policy: passing only after retry is still insufficient to merge.
           [ "$classification" = CLEAN ]
 
       - name: Annotate unstable or failed gate
@@ -316,69 +316,69 @@ jobs:
           retention-days: 7
 ```
 
-### Giải thích chính xác hành vi
+### Exact Behavior Explained
 
-- Lệnh `testClasses` là một gate **không retry**: thiếu class/import/dependency không được khoác nhãn flaky test.
-- `--rerun-tasks` ép Gradle thực thi lại test thay vì lấy kết quả task từ cache/up-to-date; lưu ý nó có thể rerun cả các task phụ thuộc và tăng chi phí.
-- `pass_at=1` → `CLEAN`, trả exit code 0.
-- `pass_at=2` hoặc `3` → `PASSED_AFTER_RETRY`, **step trả exit code 1** mặc dù lượt cuối xanh. Đây là cảnh báo được bảo vệ bằng gate.
-- Không lượt nào xanh → `FAILED_AFTER_LIMIT`, exit code 1.
-- `if: always()` giúp alert và upload artifacts vẫn chạy sau khi test step thất bại. Điều kiện cảnh báo yêu cầu output `classification` có giá trị để không nhầm checkout/compile failure thành flaky.
-- Mỗi attempt có `console.log`, `outcome.txt` và file XML được copy **trước lần rerun tiếp theo**, vì Gradle report path thường bị ghi đè.
-- `::warning` là **annotation trên GitHub Actions**, không đồng nghĩa một Slack/PagerDuty alert đã được gửi. Failed required check mới là cơ chế thực tế chặn merge khi repository bật branch protection.
+- `testClasses` is a **non-retried** gate: missing classes/imports/dependencies are never dressed up as flaky tests.
+- `--rerun-tasks` forces Gradle to re-execute tests rather than reusing cached/up-to-date results; note it may rerun dependent tasks and increase cost.
+- `pass_at=1` → `CLEAN`, exits 0.
+- `pass_at=2` or `3` → `PASSED_AFTER_RETRY`, **step exits 1** despite the final green attempt. This is a gate-enforced alert.
+- No attempt green → `FAILED_AFTER_LIMIT`, exits 1.
+- `if: always()` ensures alerts and artifact uploads still execute after the test step fails. The alert condition requires `classification` to be non-empty so checkout/compile failures aren't mislabeled as flaky.
+- Each attempt's `console.log`, `outcome.txt`, and XML files are copied **before the next rerun**, since Gradle's report paths get overwritten.
+- `::warning` is a **GitHub Actions annotation**, not a Slack/PagerDuty alert. A failing required check is what actually blocks merges when branch protection is enabled.
 
-### Các giới hạn triển khai
+### Implementation Limitations
 
-1. Workflow dành cho runner **Ubuntu/Bash** có `find` và GNU `cp --parents`; không copy nguyên sang PowerShell/Windows.
-2. Đường dẫn `build/test-results/test` là mặc định của Gradle task tên `test`; custom task như `integrationTest` phải bổ sung artifact path/command riêng.
-3. Nhiều lần chạy lại **không reset môi trường một cách thần kỳ**: nếu tests ghi DB/broker, cần fixtures per attempt hoặc cleanup.
-4. Job timeout 30 phút bao gồm compile, 3 lượt test và upload; chọn lại theo thời gian thực tế.
-5. Versions của GitHub Actions/Java/Gradle nên được tổ chức pin và cập nhật theo chính sách supply-chain; ví dụ không cam kết đúng mọi repository.
-6. Nếu Gradle command thất bại vì compile/task cấu hình trong attempt, `FAILED_AFTER_LIMIT` chỉ nghĩa **test task chưa pass**, không xác định nguyên nhân. Điều tra log/JUnit XML trước khi gắn nhãn flaky.
+1. Workflow targets **Ubuntu/Bash** runners with `find` and GNU `cp --parents`; do not copy verbatim to PowerShell/Windows.
+2. `build/test-results/test` is the default for Gradle's `test` task; custom tasks like `integrationTest` require separate artifact paths/commands.
+3. Reruns **do not magically reset environments**: if tests write to DBs/brokers, per-attempt fixtures or cleanups are needed.
+4. The 30-minute job timeout covers compile, 3 test passes, and upload; tune to actual runtime.
+5. GitHub Actions/Java/Gradle versions should be pinned and updated per organizational supply-chain policy; examples do not guarantee fit for every repo.
+6. If Gradle fails due to compile/task configuration within an attempt, `FAILED_AFTER_LIMIT` only means **the test task didn't pass**, not the cause. Inspect logs/JUnit XML before labeling anything flaky.
 
-## 7. Cảnh báo phải phân loại được và có người chịu trách nhiệm
+## 7. Alerts Must Be Classifiable and Have Clear Ownership
 
-Một retry policy chỉ ghi “Retry 2 times” nhưng không có người nhận tín hiệu sẽ dễ biến thành nợ kỹ thuật. Tối thiểu CI phải thể hiện:
+A retry policy saying "Retry 2 times" with nobody receiving the signal quickly turns into technical debt. At minimum, CI must expose:
 
-| Trường | Ví dụ | Vì sao cần |
+| Field | Example | Why It Is Needed |
 | --- | --- | --- |
-| Run/commit | GitHub run URL, SHA | Biết lỗi xuất hiện ở thay đổi nào |
-| Test identity | `OrderEventIntegrationTest.afterCommit` | Tìm owner phù hợp |
-| Attempt history | FAIL → PASS hoặc FAIL → FAIL → FAIL | Không mất dấu intermittent |
-| Classification | `PASSED_AFTER_RETRY` / `FAILED_AFTER_LIMIT` | Phân luồng triage |
-| Failure signature | Exception type/message đầu tiên | Phân biệt timing và business regression |
-| Environment | JDK/Gradle, profile, DB/broker versions | Tái hiện sự cố |
-| Evidence | Console, XML, container logs | Điều tra thay vì đoán |
-| Owner/action | Team sở hữu module, issue và hạn sửa | Tránh flake tồn tại mãi |
+| Run/commit | GitHub run URL, SHA | Shows which change triggered the failure |
+| Test identity | `OrderEventIntegrationTest.afterCommit` | Identifies the right owner |
+| Attempt history | FAIL → PASS or FAIL → FAIL → FAIL | Prevents losing intermittent traces |
+| Classification | `PASSED_AFTER_RETRY` / `FAILED_AFTER_LIMIT` | Routes triage properly |
+| Failure signature | First exception type/message | Separates timing issues from business regressions |
+| Environment | JDK/Gradle, profile, DB/broker versions | Reproduces the incident |
+| Evidence | Console, XML, container logs | Enables investigation over guessing |
+| Owner/action | Owning module team, issue, and due date | Prevents flakes from living forever |
 
-Workflow phần 6 cung cấp **failed check, annotation, summary và artifacts**. Nếu tổ chức cần gửi đến Slack/Teams/PagerDuty, hãy nối cảnh báo từ workflow đáng tin hoặc CI notification integration theo chính sách bảo mật. Không gửi webhook secret vào pull request từ fork không đáng tin và không log token.
+The section 6 workflow delivers **a failed check, annotation, summary, and artifacts**. If your organization routes alerts to Slack/Teams/PagerDuty, connect notifications from trusted workflows or CI integrations per security policy. Never pass webhook secrets into untrusted fork PRs and never log tokens.
 
-### Cách xử lý từng trạng thái
+### How to Handle Each State
 
-- **`CLEAN`:** cho gate qua; tiếp tục theo dõi trend vì một lượt xanh không chứng minh không flaky.
-- **`PASSED_AFTER_RETRY`:** fail gate, tạo issue hoặc thông báo owner; so sánh log attempt 1 với attempt pass để tìm race/fixture leak.
-- **`FAILED_AFTER_LIMIT`:** fail gate, không tự retry lần thứ tư; đọc failure đầu tiên, xác định đây là regression thật, hạ tầng hay flake liên tục.
-- **`INFRA_FAILURE`:** nếu checkout/compile/test runner chưa bắt đầu thì dùng cảnh báo kiểu infrastructure; không tự thêm “flaky test” vào thống kê.
+- **`CLEAN`:** let the gate pass; keep tracking trends since one clean run doesn't prove zero flakiness.
+- **`PASSED_AFTER_RETRY`:** fail the gate, file an issue or notify the owner; compare attempt 1 logs with the passing attempt to spot races/fixture leaks.
+- **`FAILED_AFTER_LIMIT`:** fail the gate, never auto-retry a fourth time; read the first failure and determine whether it's a real regression, infra failure, or persistent flake.
+- **`INFRA_FAILURE`:** if checkout/compile/test runner never started, emit an infrastructure alert; never inflate "flaky test" stats.
 
-**Cảnh báo không chỉ là màu vàng trong log.** Với required CI checks, người review nhìn thấy job không đạt, artifact đầy đủ và chủ thể chịu trách nhiệm xử lý. Không nên để một job cảnh báo nhưng `continue-on-error: true` ở gate chính khiến PR vẫn merge như bình thường.
+**Alerts are more than yellow lines in logs.** With required CI checks, reviewers see a failing job, complete artifacts, and an accountable owner. Never attach `continue-on-error: true` to the main gate so PRs quietly merge as usual.
 
-## 8. Kiểm chứng cơ chế retry và cảnh báo bằng probe có kiểm soát
+## 8. Verifying Retry and Alert Mechanics with Controlled Probes
 
-Đừng chỉ tin workflow vì đã viết YAML. Ta cần kiểm tra **ba nhánh của thuật toán** mà không chờ một test flaky thực xuất hiện ngẫu nhiên.
+Don't trust a workflow just because the YAML looks right. Test **all three branches of the algorithm** without waiting for a real flaky test to strike randomly.
 
-### 8.1. Nhánh CLEAN
+### 8.1. CLEAN Branch
 
-Không bật probe, chạy workflow trên một nhánh sạch:
+With probes disabled, run the workflow on a clean branch:
 
-- `testClasses` PASS;
-- Gradle `test` attempt 1 PASS;
-- Output `classification=CLEAN` và `pass_at=1`;
-- Job PASS, không có annotation instability;
-- Artifact attempt 1 chứa `console.log`/`outcome.txt` và JUnit XML nếu có test.
+- `testClasses` PASSES;
+- Gradle `test` attempt 1 PASSES;
+- Outputs `classification=CLEAN` and `pass_at=1`;
+- Job PASSES with no instability annotations;
+- Attempt 1 artifact contains `console.log`/`outcome.txt` and JUnit XML if tests exist.
 
-### 8.2. Nhánh PASSED_AFTER_RETRY bằng JUnit probe
+### 8.2. PASSED_AFTER_RETRY Branch Using a JUnit Probe
 
-Một JUnit 5 test **chỉ chạy khi chủ động bật biến môi trường** có thể cố tình fail một lần rồi pass ở lần sau. Đây là một **test kiểm tra chính sách CI**, tuyệt đối không đưa vào suite thường trực với probe bật.
+A JUnit 5 test that **only runs when an environment variable is explicitly enabled** can intentionally fail once and pass next time. This is a **CI policy test**, never to be left enabled in the regular suite.
 
 ```java
 // src/test/java/com/example/shop/ci/RetryGateProbeTest.java
@@ -418,100 +418,100 @@ class RetryGateProbeTest {
 }
 ```
 
-Đây là một probe test **tùy chọn để học và kiểm chứng workflow**, không phải file được tạo trong nhiệm vụ. Test sử dụng `RUNNER_TEMP` nằm ngoài source tree và `GITHUB_RUN_ID` để tránh trộn giữa workflow runs; cùng một job lưu marker qua các Gradle invocations.
+This is an **optional probe test for learning and validating the workflow**, not a required task file. The test uses `RUNNER_TEMP` outside the source tree and `GITHUB_RUN_ID` to avoid collisions across workflow runs; within one job, the marker persists across Gradle invocations.
 
-Cách thử có kiểm soát trên **nhánh tạm**:
+Controlled test steps on a **temporary branch**:
 
-1. Thêm probe test vào test source đúng cấu trúc package.
-2. Chỉ tại step `Test with bounded rerun`, đặt environment variable `CI_RETRY_PROBE=true`; đừng bật globally cho mọi pipeline.
-3. Đảm bảo marker chưa tồn tại lúc bắt đầu run.
-4. Lượt 1 probe fail và tạo marker; lượt 2 pass.
-5. Kiểm tra `classification=PASSED_AFTER_RETRY`, `pass_at=2`, job **FAIL**, warning annotation và artifact của cả hai attempts.
-6. Xóa probe/flag sau thử nghiệm; không dùng nó để “tạo thống kê flaky” trong CI thật.
+1. Add the probe test in the proper test source package structure.
+2. Only on the `Test with bounded rerun` step, set `CI_RETRY_PROBE=true`; never enable globally across pipelines.
+3. Ensure no marker exists when the run starts.
+4. Attempt 1 fails and writes the marker; attempt 2 passes.
+5. Verify `classification=PASSED_AFTER_RETRY`, `pass_at=2`, job **FAILS**, warning annotation appears, and artifacts exist for both attempts.
+6. Remove the probe/flag after testing; never use it to "generate flaky stats" in real CI.
 
-**Giới hạn:** probe phản ánh việc rerun Gradle trong **cùng GitHub job** với filesystem tạm còn nguyên. Nó không giả lập race trong listener, broker timeout hoặc flaky do container. Nó chỉ kiểm tra policy/observability.
+**Limitation:** the probe simulates Gradle reruns inside **the same GitHub job** with a persistent temp filesystem. It does not simulate listener races, broker timeouts, or container flakiness. It strictly tests policy/observability.
 
-### 8.3. Nhánh FAILED_AFTER_LIMIT
+### 8.3. FAILED_AFTER_LIMIT Branch
 
-Trong một nhánh thử nghiệm **không dùng cho merge production**, đổi probe thành `fail("intentional permanent failure")` tại mọi attempt (vẫn opt-in). Kỳ vọng:
+On an experimental branch **not meant for production merge**, change the probe to `fail("intentional permanent failure")` on every attempt (still opt-in). Expected:
 
-- Có đúng ba attempt;
+- Exactly three attempts run;
 - `classification=FAILED_AFTER_LIMIT`, `pass_at=0`;
-- Không có lượt thứ tư;
-- CI gate FAIL, annotation/summary xuất hiện;
-- Artifact chứa logs/XML tương ứng cả ba lần.
+- No fourth attempt;
+- CI gate FAILS, annotation/summary appear;
+- Artifacts contain logs/XML for all three attempts.
 
-**Tiêu chí pass của chính policy:** branch test cố ý fail được coi là thành công nếu hệ thống cảnh báo và giữ gate đỏ như thiết kế. Không phải “test suite xanh”.
+**Policy test pass criterion:** an intentionally failing test branch is considered successful if the system alerts and keeps the gate red as designed—not "green test suite".
 
-## 9. Giữ bằng chứng, đo xu hướng và sửa nguồn gốc
+## 9. Preserving Evidence, Measuring Trends, and Fixing Root Causes
 
-Khi một test chỉ pass sau retry, điều quan trọng nhất là **failure đầu tiên không bị ghi đè hoặc mất khỏi UI**.
+When a test passes only after retry, the top priority is that **the initial failure is never overwritten or hidden from the UI**.
 
-### Hồ sơ cho mỗi lần phát hiện instability
+### Record for Each Detected Instability
 
 ```text
 Flaky investigation record
 - Test: notifications.OrderEventIntegrationTest#afterCommit
-- Commit/run: <SHA và CI run URL>
+- Commit/run: <SHA and CI run URL>
 - Attempts: 1 FAIL, 2 PASS
 - First exception: AssertionError: expected notification row
 - Event ID / order ID: test-specific identifier
-- Transaction: committed? yes/no (dựa trên log)
-- Context: module test hay full integration?
+- Transaction: committed? yes/no (from logs)
+- Context: module test or full integration?
 - Infra: Testcontainers readiness, broker ack, DB version
-- Owner: team notifications
-- Hypothesis: listener async xử lý sau assertion
+- Owner: notifications team
+- Hypothesis: async listener processed after assertion
 - Fix: await persisted state; isolate fixture
-- Verification: N lần chạy độc lập + required CI gate PASS
+- Verification: N independent runs + required CI gate PASS
 ```
 
-Log và JUnit XML của attempt 1/2 là dữ liệu điều tra; không đưa password, access token hay payload có PII vào artifact. Chính sách retention 7 ngày trong workflow chỉ là ví dụ; chọn theo quy định tổ chức.
+Logs and JUnit XML from attempts 1 and 2 are investigative data; never put passwords, access tokens, or PII-bearing payloads into artifacts. The 7-day retention in the workflow is only illustrative; follow organizational policy.
 
-### Đo theo test identity, không chỉ theo job
+### Measure by Test Identity, Not Just by Job
 
-Một dashboard có thể theo dõi:
+A dashboard can track:
 
-- `flaky_candidate_count`: số lần xuất hiện FAIL→PASS theo test identity.
-- `flaky_rate`: số runs có dấu hiệu bất ổn trên tổng runs test đó được chạy.
-- `time_to_fix` và số issue chưa đóng.
-- `timeout_count` theo test class/module.
-- `test_duration_p95` để nhận diện chờ đợi quá gắt.
-- `retry_cpu_minutes` để đo chi phí.
-- `quarantined_test_count` và tuổi của từng quarantine.
+- `flaky_candidate_count`: occurrences of FAIL→PASS by test identity.
+- `flaky_rate`: runs showing instability divided by total runs of that test.
+- `time_to_fix` and open issue count.
+- `timeout_count` by test class/module.
+- `test_duration_p95` to detect overly tight waits.
+- `retry_cpu_minutes` to track cost.
+- `quarantined_test_count` and age of each quarantine.
 
-**Tránh diễn giải sai:** `PASSED_AFTER_RETRY` tính theo toàn test task trong workflow ví dụ, không tự chỉ ra test method nào đã flaky. Để đo theo từng method, cần phân tích JUnit XML/log theo attempt hoặc dùng công cụ test retry có kết quả từng test; đừng tuyên bố có metric per-test khi chưa trích xuất dữ liệu.
+**Avoid misinterpretation:** `PASSED_AFTER_RETRY` in the example workflow applies to the whole test task, not automatically identifying which test method flaked. To measure per-method, parse per-attempt JUnit XML/logs or use a test-retry tool reporting per-test outcomes; never claim per-test metrics without extracting the data.
 
-### Chính sách quarantine có thời hạn
+### Time-Bounded Quarantine Policy
 
-Nếu một test integration rất nhiễu gây gián đoạn nhiều nhóm, có thể chuyển nó sang lane riêng **với owner, issue và hạn chót**. Nhưng:
+If a noisy integration test disrupts multiple teams, it can move to a separate lane **with an owner, issue, and deadline**. However:
 
-- Không xóa test mà không có bằng chứng thay thế cho contract.
-- Không `@Disabled` vô thời hạn trên architecture/transaction/idempotency gate quan trọng.
-- Nếu một contract có nguy cơ cao bị bỏ khỏi PR lane, vẫn cần một gate bắt buộc trước phát hành.
-- Không để `failOnPassedAfterRetry=false` hoặc `continue-on-error` trở thành workaround vĩnh viễn.
-- Sau fix, chạy lặp đủ nhiều để quan sát tính ổn định, rồi bỏ quarantine/retry ngoại lệ.
+- Never delete a test without replacement evidence for its contract.
+- Never `@Disabled` indefinitely on critical architecture/transaction/idempotency gates.
+- If a high-risk contract leaves the PR lane, a mandatory pre-release gate is still required.
+- Never let `failOnPassedAfterRetry=false` or `continue-on-error` become a permanent workaround.
+- After fixing, run enough repetitions to confirm stability, then remove the quarantine/retry exception.
 
-**Mục tiêu dài hạn là giảm flaky tests, không tăng ngân sách retry theo thời gian.**
+**The long-term goal is reducing flaky tests, not raising the retry budget over time.**
 
-## 10. Bài tập thực hành và Definition of Done
+## 10. Hands-on Exercises and Definition of Done
 
-### Bài tập A — Phân loại kết quả
+### Exercise A — Classifying Outcomes
 
-Một pipeline chạy `./gradlew test` với tổng tối đa ba attempts:
+A pipeline runs `./gradlew test` with up to three total attempts:
 
 | Attempt 1 | Attempt 2 | Attempt 3 | Classification | Gate |
 | --- | --- | --- | --- | --- |
-| PASS | Không chạy | Không chạy | `CLEAN` | PASS |
-| FAIL | PASS | Không chạy | `PASSED_AFTER_RETRY` | **FAIL** + cảnh báo |
-| FAIL | FAIL | PASS | `PASSED_AFTER_RETRY` | **FAIL** + cảnh báo |
-| FAIL | FAIL | FAIL | `FAILED_AFTER_LIMIT` | **FAIL** + cảnh báo |
+| PASS | Not run | Not run | `CLEAN` | PASS |
+| FAIL | PASS | Not run | `PASSED_AFTER_RETRY` | **FAIL** + alert |
+| FAIL | FAIL | PASS | `PASSED_AFTER_RETRY` | **FAIL** + alert |
+| FAIL | FAIL | FAIL | `FAILED_AFTER_LIMIT` | **FAIL** + alert |
 
-**Câu hỏi:** nếu attempt 1 FAIL do `ApplicationModules.verify()` phát hiện import trái module, có nên coi attempt 2 PASS là “đã sửa kiến trúc”?  
-**Đáp:** Không. Cần kiểm tra task/test nào thực sự chạy và lý do bất nhất; dependency graph không tự thay đổi trong cùng commit. Nếu kết quả đổi, investigate test selection, build cache, classpath, parallel execution hoặc hạ tầng. Cảnh báo không được bỏ qua.
+**Question:** if attempt 1 FAILS because `ApplicationModules.verify()` detected an illegal cross-module import, should attempt 2 PASSING count as "architecture fixed"?  
+**Answer:** No. Check which tasks/tests actually ran and why outcomes differed; the dependency graph cannot change within the same commit. If results flip, investigate test selection, build caching, classpath, parallel execution, or infrastructure. Alerts must never be ignored.
 
-### Bài tập B — Chuyển một async flaky test thành deterministic test
+### Exercise B — Converting an Async Flaky Test into a Deterministic Test
 
-Ban đầu:
+Initially:
 
 ```java
 placeOrder("ORD-17");
@@ -520,19 +520,19 @@ assertThat(notifications.findAllByOrderId("ORD-17"))
     .hasSize(1);
 ```
 
-Hãy sửa theo hướng:
+Fix along these steps:
 
-1. Xác định listener `AFTER_COMMIT` có thật sự nằm trong context không.
-2. Bảo đảm transaction nguồn đã commit.
-3. Dùng order/event ID riêng và cleanup state.
-4. Đợi **row hoặc trạng thái hoàn thành**, không đợi cố định 200 ms.
-5. Đặt timeout hợp lý, thu thập lỗi rõ khi quá hạn.
-6. Kiểm tra rollback không tạo notification.
-7. Chạy test riêng và chạy cùng suite nhiều lần để phát hiện state leak.
+1. Verify the `AFTER_COMMIT` listener is actually in the context.
+2. Ensure the source transaction commits.
+3. Use a unique order/event ID and clean up state.
+4. Await **the DB row or completed state**, rather than a fixed 200 ms sleep.
+5. Set a reasonable timeout and collect clear errors on expiration.
+6. Verify rollback creates zero notifications.
+7. Run the test standalone and inside the suite repeatedly to catch state leaks.
 
-### Bài tập C — Thẩm định quality gate
+### Exercise C — Auditing a Quality Gate
 
-Giả sử workflow khác thêm:
+Suppose another workflow adds:
 
 ```yaml
 - name: Test
@@ -540,22 +540,22 @@ Giả sử workflow khác thêm:
   run: ./gradlew test
 ```
 
-**Vì sao không đạt?** Lỗi test có thể bị cho phép bỏ qua, khiến downstream job/branch protection không chặn merge như mong muốn. Nếu thật sự cần “soft failure” ở bước thu thập dữ liệu, phải có **final hard gate** dựa trên classification và kết quả test. Bài workflow ở phần 6 chọn cách đơn giản: step `Test with bounded rerun` trả nonzero cho mọi tình trạng bất ổn hoặc fail.
+**Why does this fail the audit?** Test failures can be ignored, preventing downstream jobs/branch protection from blocking merges as intended. If a data-collection step genuinely needs "soft failure", there must be a **final hard gate** driven by classification and test outcomes. The section 6 workflow picks the simpler route: `Test with bounded rerun` returns non-zero for any instability or failure.
 
-### Checklist Definition of Done
+### Definition of Done Checklist
 
-- [ ] Có giới hạn attempts rõ: một lần gốc + tối đa hai retry.
-- [ ] Không có vòng retry vô hạn hoặc nhiều owner retry chồng nhau.
-- [ ] PASS sau retry **không** bị xem là PASS sạch.
-- [ ] CI fail gate với `PASSED_AFTER_RETRY` và `FAILED_AFTER_LIMIT`.
-- [ ] Có annotation/summary cùng owner thực sự được thông báo theo quy trình tổ chức.
-- [ ] Log/JUnit XML được giữ riêng theo attempt, kể cả attempt đầu tiên fail.
-- [ ] Test async dùng condition wait có timeout, không cố định `Thread.sleep`.
-- [ ] `PublishedEvents` chỉ được dùng để chứng minh publication, không suy broker ack.
-- [ ] Test transaction có commit/rollback thật khi contract yêu cầu.
-- [ ] Testcontainers và fixture có lifecycle/isolation phù hợp khi rerun.
-- [ ] Compile/architecture/schema failures không bị âm thầm “chữa” bằng retry.
-- [ ] Có run thử `CLEAN`, `PASSED_AFTER_RETRY`, `FAILED_AFTER_LIMIT` và kiểm tra artifact.
-- [ ] Retry budget, classification và quarantine policy được review định kỳ; có hướng giảm nợ flaky.
+- [ ] Explicit attempt cap: one initial run + at most two retries.
+- [ ] No infinite retry loops or overlapping retry owners.
+- [ ] PASS after retry is **never** treated as a clean PASS.
+- [ ] CI fails the gate on both `PASSED_AFTER_RETRY` and `FAILED_AFTER_LIMIT`.
+- [ ] Annotations/summaries exist and accountable owners are notified per organizational process.
+- [ ] Logs/JUnit XML are preserved per attempt, including failing first attempts.
+- [ ] Async tests use bounded condition waits, never fixed `Thread.sleep`.
+- [ ] `PublishedEvents` is used only to prove publication, never to infer broker acks.
+- [ ] Transaction tests perform real commits/rollbacks when required by contract.
+- [ ] Testcontainers and fixtures have proper lifecycles/isolation across reruns.
+- [ ] Compile/architecture/schema failures are never silently "cured" by retries.
+- [ ] `CLEAN`, `PASSED_AFTER_RETRY`, and `FAILED_AFTER_LIMIT` paths have been tested and artifacts inspected.
+- [ ] Retry budgets, classifications, and quarantine policies are reviewed periodically to pay down flake debt.
 
-**Ghi nhớ:** retry CI là **cơ chế phát hiện và thu thập bằng chứng về bất ổn**, không phải sửa lỗi. Với Spring Modulith, hãy giữ `ApplicationModules.verify()` và module/event/database contracts như các quality gates thực sự; retry có **giới hạn**, outcome **phân loại rõ** và **cảnh báo không thể bị bỏ qua**. Mục tiêu cuối cùng là test ổn định theo nguyên nhân gốc, để pipeline xanh vì **hợp đồng đúng**, không vì đã thử đủ nhiều lần.
+**Remember:** CI retries are a **mechanism for detecting and gathering evidence of instability**, not fixing bugs. With Spring Modulith, keep `ApplicationModules.verify()` and module/event/database contracts as real quality gates; retries must be **bounded**, outcomes **clearly classified**, and **alerts unbypassable**. The ultimate goal is tests stabilized at their root cause, so pipelines turn green because **contracts hold**, not because they retried enough times.

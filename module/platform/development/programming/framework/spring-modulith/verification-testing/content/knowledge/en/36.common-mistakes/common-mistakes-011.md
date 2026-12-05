@@ -1,12 +1,12 @@
-# Đo coverage mà không xem chất lượng assertion
+# Measuring Coverage Without Inspecting Assertion Quality
 
-**Lỗi cốt lõi:** line coverage và branch coverage chỉ cho biết mã đã được chạy qua, không cho biết kiểm thử có phát hiện kết quả sai hay không. Trong ứng dụng Spring Modulith, một bộ test có coverage cao vẫn có thể bỏ lọt lỗi nghiệp vụ, sự kiện sai payload, dữ liệu chưa được lưu hoặc phụ thuộc xuyên ranh giới module.
+**Core mistake:** line coverage and branch coverage only tell you which code executed, not whether tests detect wrong outcomes. In a Spring Modulith application, a test suite with high coverage can still miss business bugs, wrong event payloads, unpersisted data, or dependencies crossing module boundaries.
 
-Các ví dụ dưới đây dùng JUnit 5, AssertJ và Spring Modulith. Giả định ứng dụng mẫu có `ShopApplication`, module `orders` với `OrderService.complete(UUID)`, `OrderRepository`, `OrderStatus` (`NEW`, `COMPLETED`), ngoại lệ `OrderNotFoundException` và sự kiện record `OrderCompleted(UUID orderId)`. Hàm fixture `givenPendingOrder()` tạo và trả về ID đơn hàng ở trạng thái `NEW`. Đây là tên miền minh họa; thay bằng API thật của dự án khi áp dụng.
+The examples below use JUnit 5, AssertJ, and Spring Modulith. Assume the sample application has `ShopApplication`, an `orders` module with `OrderService.complete(UUID)`, `OrderRepository`, `OrderStatus` (`NEW`, `COMPLETED`), exception `OrderNotFoundException`, and event record `OrderCompleted(UUID orderId)`. The fixture helper `givenPendingOrder()` creates and returns the ID of an order in `NEW` status. These are illustrative domain names; replace them with your project's real APIs when applying.
 
-## 1. Gọi phương thức rồi coi test xanh là đúng
+## 1. Calling a Method and Assuming a Green Test Means It Works
 
-Test chỉ gọi `orders.complete(id)` sẽ tăng coverage dù phương thức không cập nhật trạng thái. Cần khẳng định **kết quả nghiệp vụ quan sát được**, không chỉ khẳng định không có exception.
+A test that only calls `orders.complete(id)` increases coverage even if the method never updates status. Assert **observable business outcomes**, not merely the absence of exceptions.
 
 ```java
 @Test
@@ -20,25 +20,25 @@ void completingOrderChangesItsStatus() {
 }
 ```
 
-Nếu sửa `complete` thành hàm không làm gì, assertion phải thất bại; đó là tín hiệu test có giá trị hơn số dòng được chạy.
+If `complete` were replaced with a no-op, the assertion must fail; that signal matters far more than the number of lines executed.
 
-## 2. Assertion quá yếu: `notNull`, `isPresent` hoặc `isNotEmpty`
+## 2. Overly Weak Assertions: `notNull`, `isPresent`, or `isNotEmpty`
 
-`assertThat(order).isNotNull()` vẫn qua khi trạng thái đơn hàng sai. `isPresent()` chỉ xác nhận bản ghi tồn tại. Assertion nên kiểm tra giá trị chính xác theo hợp đồng nghiệp vụ.
+`assertThat(order).isNotNull()` still passes when the order status is wrong. `isPresent()` only confirms a record exists. Assertions should verify exact values against the business contract.
 
 ```java
 Order actual = repository.findById(id).orElseThrow();
 
 assertThat(actual.getStatus())
-        .as("Đơn hàng phải hoàn tất sau complete")
+        .as("Order must be completed after complete")
         .isEqualTo(OrderStatus.COMPLETED);
 ```
 
-Nếu có nhiều đầu ra quan trọng, kiểm tra từng đầu ra: trạng thái, tổng tiền và ID chủ thể. Tránh assertion phụ thuộc vào chi tiết nội bộ không phải hợp đồng.
+When multiple outputs matter, verify each one: status, total amount, and subject ID. Avoid assertions tied to non-contract internal details.
 
-## 3. Kiểm tra entity còn trong bộ nhớ rồi tưởng đã kiểm tra database
+## 3. Checking an In-Memory Entity and Thinking You Tested the Database
 
-Trong bài kiểm thử JPA, đọc lại cùng entity từ persistence context có thể che lỗi chưa lưu. Với `@ApplicationModuleTest` có JPA, dùng `flush()` và `clear()` trước khi truy vấn lại; test phải chạy trong transaction.
+In JPA tests, re-reading the same entity from the persistence context can hide persistence failures. In an `@ApplicationModuleTest` with JPA, call `flush()` and `clear()` before querying again; the test must run inside a transaction.
 
 ```java
 @ApplicationModuleTest
@@ -63,11 +63,11 @@ class OrderPersistenceTests {
 }
 ```
 
-`flush()` kiểm tra lệnh ghi đã được gửi đến database trong transaction; `clear()` buộc lần đọc sau không lấy lại đối tượng đang được quản lý. Test này **chưa** chứng minh commit đã thành công: nếu cần kiểm tra hành vi sau commit, thiết kế riêng một integration test có ranh giới transaction phù hợp.
+`flush()` checks that SQL writes were sent to the database within the transaction; `clear()` forces the subsequent read not to return the already-managed entity. This test **does not** prove commit succeeded: if you need to check post-commit behavior, write a separate integration test with an appropriate transaction boundary.
 
-## 4. Chỉ assert đường đi thành công, bỏ qua trường hợp thất bại
+## 4. Asserting Only the Happy Path and Skipping Failure Cases
 
-Coverage cao của nhánh thành công không đảm bảo lời gọi với ID không tồn tại xử lý đúng. Hãy kiểm tra cả exception và việc **không phát ra sự kiện thành công**.
+High coverage on the success branch does not guarantee calls with a non-existent ID behave properly. Verify both the exception and **that no success event is emitted**.
 
 ```java
 @Test
@@ -80,11 +80,11 @@ void missingOrderDoesNotPublishCompletion(PublishedEvents events) {
 }
 ```
 
-Với test module, `PublishedEvents` ghi nhận các sự kiện Spring được phát trong phạm vi test. Điều kiện này bảo vệ cả nhánh lỗi lẫn tác dụng phụ.
+In a module test, `PublishedEvents` captures Spring events emitted within the test's scope. This condition guards both the error branch and side effects.
 
-## 5. Có branch coverage nhưng thiếu dữ liệu ở ranh giới
+## 5. Having Branch Coverage Without Boundary Data
 
-Hai nhánh `true/false` có thể đã được chạy nhưng vẫn lọt lỗi đổi `>=` thành `>`. Với chính sách đơn hàng tối thiểu hai sản phẩm, cần kiểm tra ngay trước, đúng tại và ngay sau ngưỡng.
+Both `true/false` branches may execute while still missing a bug changing `>=` to `>`. For a policy requiring at least two items, test immediately before, exactly at, and immediately above the threshold.
 
 ```java
 @ParameterizedTest
@@ -98,22 +98,22 @@ void minimumItemCountIsInclusive(int count, boolean expected) {
 }
 ```
 
-Nếu đổi điều kiện từ `count >= 2` thành `count > 2`, trường hợp `count = 2` phải đỏ. Một assertion sát biên có thể bắt lỗi mà cùng tỷ lệ branch coverage không phát hiện.
+If someone changes `count >= 2` to `count > 2`, the `count = 2` case must go red. Boundary assertions catch off-by-one defects that identical branch coverage percentages miss.
 
-## 6. Lấy `verify(mock)` thay cho kiểm tra kết quả thực tế
+## 6. Treating `verify(mock)` as a Substitute for Checking Real Outcomes
 
-Trong unit test, `verify(repository).save(any())` chỉ nói rằng `save` được gọi, dù entity được truyền vào có trạng thái sai. Ít nhất cần xác minh đối số mang ý nghĩa nghiệp vụ:
+In unit tests, `verify(repository).save(any())` only says `save` was called, even if the passed entity had the wrong state. At minimum, verify arguments carrying business meaning:
 
 ```java
 verify(repository).save(argThat(order ->
         order.getStatus() == OrderStatus.COMPLETED));
 ```
 
-Mockito verification vẫn có ích để kiểm tra tương tác, nhưng không chứng minh bản ghi đã lưu hoặc các module đã tích hợp đúng. Bổ sung test `@ApplicationModuleTest` với repository thật và assertion đọc lại database như mục 3 cho đường đi quan trọng.
+Mockito verification remains helpful for checking interactions, yet does not prove records persisted or modules integrated properly. Complement it with `@ApplicationModuleTest` using a real repository and database readback assertions as in Section 3 for critical paths.
 
-## 7. Chỉ đếm sự kiện mà không kiểm tra nội dung
+## 7. Counting Events Without Verifying Payload Contents
 
-`assertThat(events.ofType(OrderCompleted.class)).isNotEmpty()` có thể qua khi sự kiện mang ID của đơn hàng khác, hoặc phát lặp. Kiểm tra **đúng một** sự kiện và **đúng ID**:
+`assertThat(events.ofType(OrderCompleted.class)).isNotEmpty()` can pass when the event carries another order's ID, or fires multiple times. Assert **exactly one** event with **the matching ID**:
 
 ```java
 @Test
@@ -129,11 +129,11 @@ void publishesExactlyOneMatchingCompletion(PublishedEvents events) {
 }
 ```
 
-Đây là assertion trên hợp đồng sự kiện giữa các module, không chỉ trên việc một nhánh có `publishEvent(...)` đã chạy.
+This asserts the cross-module event contract, not merely that a branch containing `publishEvent(...)` ran.
 
-## 8. Assert sự kiện bất đồng bộ ngay lập tức
+## 8. Asserting Asynchronous Events Immediately
 
-Với xử lý bất đồng bộ, assert ngay sau lệnh gọi hoặc `Thread.sleep(100)` dễ gây test lúc xanh lúc đỏ. Spring Modulith cung cấp `Scenario` để kích hoạt hành vi và chờ sự kiện thỏa điều kiện:
+With asynchronous processing, asserting right after the call or using `Thread.sleep(100)` leads to flaky tests. Spring Modulith provides `Scenario` to trigger behavior and await events matching a condition:
 
 ```java
 @Test
@@ -147,11 +147,11 @@ void eventuallyPublishesCompletion(Scenario scenario) {
 }
 ```
 
-Nếu listener dùng `@TransactionalEventListener` tại `AFTER_COMMIT`, phải cấu hình stimulus chạy qua transaction được commit; test transaction bị rollback sẽ không kích hoạt phase này. Chờ đúng sự kiện và điều kiện mới kiểm chứng được hành vi.
+If the listener uses `@TransactionalEventListener` at `AFTER_COMMIT`, configure the stimulus to run inside a committing transaction; a test transaction that rolls back will never trigger this phase. Only awaiting the right event and condition verifies behavior reliably.
 
-## 9. Chạy `@ApplicationModuleTest` rồi mặc định kiến trúc hợp lệ
+## 9. Running `@ApplicationModuleTest` and Assuming the Architecture Is Valid
 
-`@ApplicationModuleTest` kiểm tra hành vi trong phạm vi module được bootstrap; việc context khởi động thành công **không thay thế** xác minh quy tắc phụ thuộc module. Thêm test kiến trúc vào bộ JUnit:
+`@ApplicationModuleTest` tests behavior inside the bootstrapped module scope; a context starting successfully **does not replace** verifying module dependency rules. Add an architecture test to the JUnit suite:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -166,12 +166,12 @@ class ModulithArchitectureTests {
 }
 ```
 
-`verify()` ném lỗi khi vi phạm ranh giới hoặc các quy tắc phụ thuộc áp dụng; vì vậy JUnit sẽ đánh dấu test thất bại dù không có `assertThat`. Coverage của service không đo được loại lỗi kiến trúc này.
+`verify()` throws an error on boundary or applicable dependency-rule violations; thus JUnit marks the test failed even without `assertThat`. Service coverage cannot measure this class of architectural defects.
 
-## 10. Quality gate chỉ nhìn phần trăm coverage
+## 10. Quality Gates Looking Only at Coverage Percentages
 
-Quy định “coverage >= 80%” có thể đạt được bằng những test yếu ở các mục trên. Trong CI, cần chạy cả bộ JUnit chứa assertion nghiệp vụ, test sự kiện, test database và `ApplicationModules.verify()`; ngưỡng coverage chỉ là một tín hiệu bổ sung. Ví dụ job Maven chạy `./mvnw -B verify` khi project đã cấu hình test và plugin đo coverage trong lifecycle.
+A “coverage >= 80%” rule can be satisfied by weak tests like those above. In CI, run the full JUnit suite covering business assertions, event tests, database tests, and `ApplicationModules.verify()`; coverage thresholds are only a supplementary signal. For example, a Maven job running `./mvnw -B verify` when the project configures tests and coverage plugins in the lifecycle.
 
-Đánh giá chất lượng assertion bằng phép thử có chủ đích: đổi tạm `>=` thành `>` ở mục 5, đổi trạng thái `COMPLETED` thành `NEW` hoặc phát sự kiện sai ID; test liên quan **phải đỏ**. Mutation testing có thể tự động hóa phép kiểm này. Nếu thay đổi sai vẫn khiến CI xanh, hãy cải thiện assertion và dữ liệu kiểm thử trước khi nâng ngưỡng coverage.
+Assess assertion quality with intentional probes: temporarily change `>=` to `>` in Section 5, swap `COMPLETED` for `NEW`, or emit an event with the wrong ID; the corresponding tests **must turn red**. Mutation testing can automate this check. If breaking changes still leave CI green, improve assertions and test data before raising coverage thresholds.
 
-**Dấu hiệu đạt:** mỗi test quan trọng nêu rõ điều kiện đầu vào, kết quả mong đợi và assertion cụ thể; nhánh lỗi không gây tác dụng phụ; sự kiện được đối chiếu bằng payload; dữ liệu được xác nhận ở lớp lưu trữ; ranh giới module được kiểm tra độc lập. Khi đó coverage cho biết mức độ bao phủ của một bộ kiểm thử thực sự có khả năng phát hiện hồi quy.
+**Signs of success:** every key test clearly states input conditions, expected outcomes, and specific assertions; failure branches produce no side effects; events are verified by payload; data is verified at the storage layer; and module boundaries are checked independently. Only then does coverage reflect how thoroughly a regression-capable suite covers the code.

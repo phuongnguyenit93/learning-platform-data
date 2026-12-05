@@ -1,32 +1,32 @@
-# ACL token, kết nối an toàn và hành vi khi Consul lỗi
+# ACL Tokens, Secure Connections, and Behavior When Consul Fails
 
-## 1. Ba lớp cần bảo vệ khi ứng dụng đọc cấu hình từ Consul
+## 1. Three Layers to Protect When Reading Configuration from Consul
 
-Spring Cloud Consul Config đọc dữ liệu từ Consul Key/Value Store và đưa các giá trị phù hợp vào Spring `Environment`. Trong môi trường production, ứng dụng cần chứng minh mình được phép đọc đúng vùng cấu hình, kết nối đến đúng Consul agent/server và có chính sách xử lý rõ ràng khi Consul không sẵn sàng.
+Spring Cloud Consul Config reads data from the Consul Key/Value Store and loads matching values into the Spring `Environment`. In production environments, the application must prove it is authorized to read the right configuration scope, connect to the right Consul agent/server, and have an explicit policy for handling Consul unavailability.
 
-Có ba lớp cần thiết kế cùng nhau:
+Three layers must be designed together:
 
-1. **ACL token và policy** xác định ứng dụng được đọc những key nào trong Consul KV.
-2. **TLS/mTLS** bảo vệ dữ liệu trên đường truyền và xác thực đầu bên kia; mTLS còn xác thực ứng dụng nếu Consul yêu cầu client certificate.
-3. **Failure policy** xác định ứng dụng có được khởi động khi Consul lỗi hay phải dừng, retry bao lâu và xử lý thế nào nếu Consul mất kết nối sau khi ứng dụng đã chạy.
+1. **ACL tokens and policies** determine which keys an application can read in Consul KV.
+2. **TLS/mTLS** protects data in transit and authenticates the peer; mTLS also authenticates the application if Consul requires client certificates.
+3. **Failure policy** defines whether the application is allowed to start when Consul fails or must halt, how long it retries, and how it behaves if Consul disconnects after startup.
 
-Một token hợp lệ không thay thế TLS. TLS thành công cũng không cấp quyền đọc KV. Và việc cho ứng dụng khởi động khi Consul lỗi không tự tạo ra cấu hình an toàn thay thế.
+A valid token does not replace TLS. Successful TLS does not grant KV read permission. And allowing an application to start when Consul fails does not automatically produce a safe replacement configuration.
 
-## 2. ACL của Consul hoạt động như thế nào?
+## 2. How Do Consul ACLs Work?
 
-Consul Access Control Lists (ACLs) kiểm soát quyền truy cập vào API, CLI, UI và các tài nguyên của Consul. Một ACL token gắn với một hoặc nhiều policy, role hoặc service identity. Khi ứng dụng gửi request đến Consul, token xác định những thao tác mà request được phép thực hiện.
+Consul Access Control Lists (ACLs) control access to Consul's API, CLI, UI, and resources. An ACL token is attached to one or more policies, roles, or service identities. When an application sends a request to Consul, the token determines which operations the request is permitted to perform.
 
-Các khái niệm chính:
+Key concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| ACL token | Credential mà client gửi khi gọi Consul API. SecretID là giá trị nhạy cảm cần giữ bí mật. |
-| AccessorID | Định danh để quản trị, tra cứu hoặc thu hồi token; không dùng thay SecretID để xác thực request. |
-| Policy | Tập các rule cấp hoặc từ chối quyền trên KV, service, node và tài nguyên khác. |
-| Role | Nhóm nhiều policy để gán cho token theo vai trò. |
-| Default policy | Quyết định hành vi khi không có rule nào khớp. Production nên dùng `deny`. |
+| ACL token | Credential sent by the client when calling the Consul API. SecretID is the sensitive value to keep secret. |
+| AccessorID | Identifier for managing, looking up, or revoking a token; do not use instead of SecretID to authenticate requests. |
+| Policy | Set of rules granting or denying permissions on KV, services, nodes, and other resources. |
+| Role | Group of multiple policies assigned to tokens by role. |
+| Default policy | Determines behavior when no rule matches. Production should use `deny`. |
 
-ACL có thể được bật trên Consul bằng cấu hình agent. Ví dụ:
+ACLs can be enabled on Consul via agent configuration. Example:
 
 ```hcl
 acl {
@@ -35,11 +35,11 @@ acl {
 }
 ```
 
-`default_policy = "deny"` tạo mô hình allowlist: chỉ thao tác được cấp rõ ràng mới được phép. Khi bật ACL trên một datacenter hiện có, phải lập kế hoạch bootstrap token, gán token cho agent, cấp policy cho ứng dụng và triển khai theo rolling sequence; không đổi default policy giữa lúc chưa chuẩn bị token cần thiết cho các agent.
+`default_policy = "deny"` establishes an allowlist model: only explicitly granted operations are permitted. When enabling ACLs on an existing datacenter, plan the bootstrap token, assign tokens to agents, issue policies to applications, and roll out in sequence; do not switch the default policy while agents still lack required tokens.
 
-## 3. Xác định đường dẫn KV mà ứng dụng cần đọc
+## 3. Identifying the KV Paths the Application Needs to Read
 
-Spring Cloud Consul Config mặc định dùng prefix `config` và context chung `application`. Tên ứng dụng thường lấy từ `spring.application.name`, còn profile lấy từ các profile đang active. Ví dụ với ứng dụng `order-service` chạy profile `prod`, các context phổ biến gồm:
+Spring Cloud Consul Config defaults to prefix `config` and shared context `application`. The application name typically comes from `spring.application.name`, and profiles come from active profiles. For example, for `order-service` running with the `prod` profile, common contexts include:
 
 ```text
 config/order-service,prod/
@@ -48,13 +48,13 @@ config/application,prod/
 config/application/
 ```
 
-Context cụ thể phụ thuộc `spring.cloud.consul.config.prefix`, `default-context`, `name`, `profile-separator`, profile và format lưu trữ. Nếu dùng format `YAML` hoặc `PROPERTIES`, nội dung file được đặt trong một key con, mặc định tên key là `data`. Nếu dùng `FILES`, tên file có thể trở thành key riêng.
+The exact contexts depend on `spring.cloud.consul.config.prefix`, `default-context`, `name`, `profile-separator`, profiles, and storage format. If using `YAML` or `PROPERTIES` format, file content is placed in a child key whose default name is `data`. If using `FILES`, filenames can become individual keys.
 
-Trước khi tạo ACL policy, hãy xem các key thật trong Consul UI/API và ghi lại chính xác prefix ứng dụng cần đọc. Đừng sao chép policy mẫu khi hệ thống đã đổi prefix, separator hoặc format.
+Before creating an ACL policy, inspect the actual keys in the Consul UI/API and record the exact prefixes the application must read. Do not copy sample policies blindly if your system changed the prefix, separator, or format.
 
-## 4. Tạo policy chỉ đọc cấu hình
+## 4. Creating a Read-Only Configuration Policy
 
-Ví dụ ứng dụng `order-service` cần đọc cấu hình chung `application` và cấu hình riêng của chính nó. Policy có thể giới hạn quyền vào hai vùng context đó:
+For example, `order-service` needs to read the shared `application` configuration and its own configuration. The policy can restrict access to those two context regions:
 
 ```hcl
 # Shared configuration for all applications in this environment.
@@ -68,9 +68,9 @@ key_prefix "config/order-service" {
 }
 ```
 
-`read` cho phép đọc KV trong prefix nhưng không sửa hoặc xóa dữ liệu. Ứng dụng chỉ đọc cấu hình không cần quyền `write`, `acl = "write"`, `operator`, `agent` hoặc quyền quản trị cluster.
+`read` allows reading KV under the prefix without modifying or deleting data. An application that only reads configuration does not need `write`, `acl = "write"`, `operator`, `agent`, or cluster management permissions.
 
-Tạo policy bằng Consul CLI:
+Create the policy with the Consul CLI:
 
 ```bash
 consul acl policy create \
@@ -79,23 +79,23 @@ consul acl policy create \
   -rules @order-service-config-read.hcl
 ```
 
-Nếu hệ thống bật `acl.enable_key_list_policy`, thao tác đọc đệ quy prefix có thể cần quyền `list` trên prefix. Kiểm tra cấu hình ACL của Consul và API mà phiên bản Spring Cloud Consul sử dụng; đừng cấp quyền rộng hơn chỉ để bỏ qua lỗi `permission denied`.
+If the system enables `acl.enable_key_list_policy`, recursive prefix reads may require `list` permission on the prefix. Check Consul's ACL configuration and the API used by your Spring Cloud Consul version; do not grant broader permissions simply to bypass `permission denied` errors.
 
-### Phạm vi quyền cần kiểm tra
+### Permission Scope to Check
 
-| Tình huống | Policy cần cân nhắc |
+| Scenario | Policy to consider |
 |---|---|
-| Chỉ đọc cấu hình riêng của một service | Prefix riêng của service và những context profile cần thiết. |
-| Đọc thêm giá trị chung | Prefix context `application` tương ứng. |
-| Dùng nhiều profile | Đảm bảo policy khớp các context có profile separator thực tế. |
-| Dùng format `FILES` | Cấp quyền trên prefix chứa các file key tương ứng. |
-| Cùng ứng dụng có cả Config và Discovery | Tách quyền đọc KV và quyền tra cứu service nếu có thể. |
+| Reading only a single service's configuration | Service-specific prefix and required profile contexts. |
+| Also reading shared values | Corresponding `application` context prefix. |
+| Using multiple profiles | Ensure policy matches contexts with the actual profile separator. |
+| Using `FILES` format | Grant permissions on prefixes containing the corresponding file keys. |
+| Same application uses both Config and Discovery | Separate KV read permissions and service lookup permissions where possible. |
 
-Một policy đọc toàn bộ `config/` có thể giúp thử nghiệm nhanh nhưng thường quá rộng cho production: token của một dịch vụ có thể đọc cấu hình của các dịch vụ khác nếu tất cả cùng nằm dưới prefix đó.
+A policy that reads all of `config/` may work for quick testing, but is usually too broad for production: one service's token could read other services' configurations if all reside under that prefix.
 
-## 5. Tạo token riêng cho workload
+## 5. Creating a Dedicated Token per Workload
 
-Sau khi tạo policy, cấp token cho workload:
+After creating the policy, issue a token for the workload:
 
 ```bash
 consul acl token create \
@@ -103,13 +103,13 @@ consul acl token create \
   -policy-name "order-service-config-read"
 ```
 
-Lưu `SecretID` do Consul trả về trong secret manager hoặc hệ thống cấp secret của nền tảng. Không commit SecretID vào Git, không ghi vào log và không đưa token vào URL. `AccessorID` có thể dùng để quản trị token, nhưng request cần SecretID.
+Store the `SecretID` returned by Consul in a secret manager or the platform's secret injection system. Do not commit SecretID to Git, log it, or place tokens in URLs. `AccessorID` can be used for token administration, while requests require SecretID.
 
-Ưu tiên một token riêng cho từng service, môi trường hoặc workload. Nếu tất cả ứng dụng dùng chung một token, khi một ứng dụng bị xâm nhập sẽ khó giới hạn phạm vi ảnh hưởng và khó thu hồi quyền cho riêng ứng dụng đó.
+Prefer a separate token per service, environment, or workload. If all applications share one token, compromising one application makes it difficult to contain blast radius and revoke access for that application alone.
 
-### Cấu hình ACL token trong Spring Cloud Consul Config
+### Configuring the ACL Token in Spring Cloud Consul Config
 
-Spring Cloud Consul có thuộc tính riêng cho token đọc cấu hình:
+Spring Cloud Consul has a dedicated property for the configuration read token:
 
 ```yaml
 spring:
@@ -119,9 +119,9 @@ spring:
         acl-token: ${CONSUL_CONFIG_ACL_TOKEN}
 ```
 
-`spring.cloud.consul.config.acl-token` được dùng cho các thao tác lấy KV và Config Watch. Cấp giá trị qua biến môi trường, Kubernetes Secret, Vault hoặc secret manager phù hợp. Không đặt token literal trong file `application.yml` được commit.
+`spring.cloud.consul.config.acl-token` is used for KV fetches and Config Watch. Supply the value via environment variables, Kubernetes Secrets, Vault, or an appropriate secret manager. Do not place literal tokens in committed `application.yml` files.
 
-Nếu ứng dụng còn sử dụng Consul Service Discovery, cấu hình đó có thuộc tính token riêng:
+If the application also uses Consul Service Discovery, that feature has its own token property:
 
 ```yaml
 spring:
@@ -133,27 +133,27 @@ spring:
         acl-token: ${CONSUL_DISCOVERY_ACL_TOKEN}
 ```
 
-Token đọc KV không tự động có quyền đọc service catalog. Tương tự, token discovery không tự động được quyền đọc cấu hình. Có thể dùng chung token nếu policy được thiết kế có chủ ý, nhưng tách token giúp giảm quyền và giới hạn tác động khi một credential bị lộ.
+A KV read token does not automatically grant permission to read the service catalog. Likewise, a discovery token does not automatically grant permission to read configuration. Tokens can be shared if the policy is intentionally designed that way, but separating tokens enforces least privilege and limits impact if one credential is exposed.
 
-## 6. Kiểm tra token trước khi chạy ứng dụng
+## 6. Verifying Tokens Before Running the Application
 
-Khi gặp lỗi ACL, kiểm tra lần lượt:
+When encountering ACL errors, check in order:
 
-1. Token có được cấp và chưa bị thu hồi/hết hạn không?
-2. Ứng dụng có đang dùng đúng thuộc tính `spring.cloud.consul.config.acl-token` không?
-3. Token có gắn policy đúng không?
-4. Policy có cho `read` trên tất cả context mà ứng dụng yêu cầu không?
-5. Prefix, profile separator, default context và format có trùng với đường dẫn KV thật không?
-6. Consul agent có bật ACL và default policy phù hợp không?
-7. Nếu dùng Config Watch, token có quyền đọc các prefix được watch không?
+1. Has the token been issued and not revoked or expired?
+2. Is the application using the right property `spring.cloud.consul.config.acl-token`?
+3. Does the token have the right policy attached?
+4. Does the policy allow `read` on all contexts the application requests?
+5. Do the prefix, profile separator, default context, and format match the actual KV paths?
+6. Does the Consul agent have ACLs enabled with the appropriate default policy?
+7. If using Config Watch, does the token have permission to read the watched prefixes?
 
-Có thể kiểm tra quyền bằng một request KV với token trong môi trường quản trị. Không dùng lệnh hiển thị token trên terminal dùng chung hoặc đưa token vào command history. Nếu cần xác minh token bằng CLI, dùng cơ chế nhập secret an toàn của môi trường và che output.
+You can verify permissions with a KV request using the token in an administrative environment. Do not run commands that display tokens on shared terminals or leave tokens in command history. If CLI token verification is needed, use your environment's secure secret input mechanism and mask output.
 
-## 7. Kết nối HTTPS đến Consul Agent
+## 7. HTTPS Connections to the Consul Agent
 
-Spring Cloud Consul mặc định kết nối Consul agent ở `localhost:8500` qua HTTP. Trong production, cấu hình endpoint HTTPS của agent và trust chain hợp lệ.
+Spring Cloud Consul defaults to connecting to the Consul agent at `localhost:8500` over HTTP. In production, configure the agent's HTTPS endpoint and a valid trust chain.
 
-Ví dụ cấu hình kết nối:
+Connection configuration example:
 
 ```yaml
 spring:
@@ -166,23 +166,23 @@ spring:
         acl-token: ${CONSUL_CONFIG_ACL_TOKEN}
 ```
 
-`scheme: https` chọn HTTP API qua TLS; cổng HTTPS thường được cấu hình là `8501`, nhưng phải dùng đúng cổng listener của Consul agent trong môi trường triển khai. Nếu không đặt scheme, client có thể sử dụng HTTP.
+`scheme: https` selects the HTTP API over TLS; the HTTPS port is typically configured as `8501`, though you must use the exact listener port of the Consul agent in your deployment environment. If scheme is omitted, the client may use HTTP.
 
-TLS bảo vệ dữ liệu trên đường truyền và giúp client xác thực server qua certificate chain/hostname. Không tắt xác minh certificate hoặc hostname để làm cho kết nối thử nghiệm thành công; hãy cài CA nội bộ đúng cách và dùng hostname khớp Subject Alternative Name của certificate.
+TLS protects data in transit and helps the client authenticate the server via certificate chain/hostname verification. Do not disable certificate or hostname verification to make a test connection succeed; install the internal CA properly and use a hostname matching the certificate's Subject Alternative Name.
 
-## 8. Cấu hình certificate và keystore phía Spring Cloud Consul
+## 8. Configuring Certificates and Keystores in Spring Cloud Consul
 
-Spring Cloud Consul cung cấp nhóm thuộc tính `spring.cloud.consul.tls.*` cho certificate và keystore. Các thuộc tính thường gặp gồm:
+Spring Cloud Consul provides the `spring.cloud.consul.tls.*` property group for certificates and keystores. Common properties include:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.cloud.consul.tls.certificate-path` | Đường dẫn đến certificate file được cấu hình cho TLS. |
-| `spring.cloud.consul.tls.certificate-password` | Mật khẩu mở certificate nếu định dạng cần mật khẩu. |
-| `spring.cloud.consul.tls.key-store-instance-type` | Loại keystore, ví dụ `PKCS12`. |
-| `spring.cloud.consul.tls.key-store-path` | Đường dẫn keystore chứa key/certificate material. |
-| `spring.cloud.consul.tls.key-store-password` | Mật khẩu mở keystore. |
+| `spring.cloud.consul.tls.certificate-path` | Path to the certificate file configured for TLS. |
+| `spring.cloud.consul.tls.certificate-password` | Password to open the certificate if the format requires one. |
+| `spring.cloud.consul.tls.key-store-instance-type` | Keystore type, for example `PKCS12`. |
+| `spring.cloud.consul.tls.key-store-path` | Path to the keystore containing key/certificate material. |
+| `spring.cloud.consul.tls.key-store-password` | Password to open the keystore. |
 
-Ví dụ khung cấu hình với keystore PKCS12:
+Example configuration skeleton with a PKCS12 keystore:
 
 ```yaml
 spring:
@@ -199,22 +199,22 @@ spring:
         key-store-password: ${CONSUL_KEYSTORE_PASSWORD}
 ```
 
-Đây là khung minh họa tên thuộc tính. Ý nghĩa certificate file, keystore và định dạng được hỗ trợ phụ thuộc phiên bản Spring Cloud Consul và HTTP client mà release train sử dụng. Hãy đối chiếu property appendix của đúng phiên bản, sau đó thử handshake với CA/certificate của Consul trước khi triển khai rộng. Không đưa keystore password hoặc private key vào repository.
+This is an illustrative skeleton of property names. Exact certificate file, keystore semantics, and supported formats depend on the Spring Cloud Consul version and the HTTP client used by the release train. Consult the property appendix for your exact version, then test the handshake with Consul's CA/certificate before broad rollout. Do not put keystore passwords or private keys into repositories.
 
-Nếu Consul chỉ yêu cầu HTTPS server authentication, client cần trust CA đã ký server certificate. Nếu Consul yêu cầu client certificate, client còn phải cung cấp certificate/private key được CA mà agent tin cậy cấp. Hai trường hợp này khác nhau; có HTTPS không đồng nghĩa đã bật mTLS.
+If Consul only requires HTTPS server authentication, the client needs to trust the CA that signed the server certificate. If Consul requires a client certificate, the client must also present a certificate/private key issued by a CA trusted by the agent. These two cases are distinct; having HTTPS does not mean mTLS is enabled.
 
-## 9. Phân biệt TLS cho HTTP API, agent RPC và service mesh
+## 9. Distinguishing TLS for HTTP API, Agent RPC, and Service Mesh
 
-Consul có nhiều mặt phẳng giao tiếp. Cấu hình TLS của một mặt phẳng không tự động bảo vệ tất cả mặt phẳng khác.
+Consul has multiple communication planes. Configuring TLS on one plane does not automatically protect all other planes.
 
-| Kênh | Mục tiêu | Cơ chế cần kiểm tra |
+| Channel | Goal | Mechanisms to verify |
 |---|---|---|
-| Spring Boot client → Consul HTTP API | Bảo vệ request KV/Discovery qua agent HTTP(S). | `spring.cloud.consul.scheme`, port, trust CA và client certificate nếu agent yêu cầu. |
-| Consul agent ↔ agent RPC | Bảo vệ giao tiếp nội bộ giữa các node Consul. | `tls.internal_rpc`, CA, certificate, `verify_incoming`, `verify_outgoing`, hostname verification. |
-| Service mesh traffic | Bảo vệ kết nối giữa workload/service qua proxy. | Mesh CA, service identity, mTLS và service intentions. |
-| Gossip giữa agent | Bảo vệ thông tin membership/gossip. | Gossip encryption key, quản lý và luân chuyển key. |
+| Spring Boot client → Consul HTTP API | Protect KV/Discovery requests through agent HTTP(S). | `spring.cloud.consul.scheme`, port, CA trust, and client certificate if required by the agent. |
+| Consul agent ↔ agent RPC | Protect internal communication among Consul nodes. | `tls.internal_rpc`, CA, certificates, `verify_incoming`, `verify_outgoing`, hostname verification. |
+| Service mesh traffic | Protect workload/service-to-service traffic via proxy. | Mesh CA, service identity, mTLS, and service intentions. |
+| Gossip between agents | Protect membership/gossip information. | Gossip encryption key, key management, and rotation. |
 
-Ví dụ agent Consul dùng TLS cho HTTPS listener và yêu cầu client certificate:
+Example Consul agent using TLS for the HTTPS listener and requiring client certificates:
 
 ```hcl
 addresses {
@@ -237,36 +237,36 @@ tls {
 }
 ```
 
-`verify_incoming = true` trên HTTPS listener yêu cầu client gửi certificate hợp lệ được CA tin cậy ký. Nếu chỉ cần mã hóa và xác thực server, mô hình có thể khác; quyết định phải thống nhất với cấu hình client. `verify_server_hostname` giúp xác minh certificate thuộc đúng hostname, giảm nguy cơ kết nối nhầm hoặc bị giả mạo.
+`verify_incoming = true` on the HTTPS listener requires the client to present a valid certificate signed by a trusted CA. If only encryption and server authentication are needed, the configuration may differ; the decision must align with the client configuration. `verify_server_hostname` verifies that the certificate belongs to the expected hostname, reducing the risk of misconnection or spoofing.
 
-TLS giữa Consul agents và TLS của service mesh là hai cơ chế riêng. Không coi việc client Spring Boot gọi được cổng `8501` là bằng chứng internal RPC hoặc traffic giữa các service đã được bảo vệ.
+TLS between Consul agents and service mesh TLS are two separate mechanisms. Do not treat a Spring Boot client reaching port `8501` as proof that internal RPC or service-to-service traffic is protected.
 
-## 10. Luân chuyển ACL token và certificate
+## 10. Rotating ACL Tokens and Certificates
 
-Không nên dùng một token lâu dài cho mọi ứng dụng. Khi token bị lộ, thay đổi quyền hoặc cần luân chuyển định kỳ, thực hiện theo quy trình có thể rollback:
+Do not use a single long-lived token for all applications. When a token is compromised, permissions change, or periodic rotation is required, follow a rollback-capable procedure:
 
-1. Tạo policy đúng phạm vi và token mới.
-2. Cấp SecretID mới qua secret manager/workload platform.
-3. Triển khai token mới đến ứng dụng đích; nếu token được nạp ở giai đoạn Config Data/bootstrap, xác định có cần restart instance để token mới có hiệu lực.
-4. Kiểm tra ứng dụng đọc được đúng context và Config Watch hoạt động.
-5. Thu hồi token cũ sau khi xác nhận không còn workload hợp lệ sử dụng.
-6. Kiểm tra audit log và xác nhận request cũ không còn được chấp nhận.
+1. Create a properly scoped policy and a new token.
+2. Deliver the new SecretID via the secret manager/workload platform.
+3. Roll out the new token to target applications; if the token is loaded during Config Data/bootstrap, determine whether instances must restart for the new token to take effect.
+4. Verify applications read the right contexts and Config Watch works.
+5. Revoke the old token after confirming no valid workload still uses it.
+6. Check audit logs and confirm old requests are no longer accepted.
 
-Khi luân chuyển certificate/CA:
+When rotating certificates/CAs:
 
-1. Cấp certificate mới và chuẩn bị trust chain cho client/agent.
-2. Triển khai CA mới vào trust store trong giai đoạn chuyển tiếp nếu có kế hoạch đổi CA.
-3. Cài certificate mới lên server/agent và client tương ứng.
-4. Kiểm tra TLS handshake, hostname và mTLS trước khi thu hồi certificate cũ.
-5. Thu hồi certificate cũ, xóa private key không còn dùng và kiểm tra mọi instance đã nhận cấu hình mới.
+1. Issue new certificates and prepare the trust chain for clients/agents.
+2. Deploy the new CA into trust stores during the transition window if changing CAs.
+3. Install the new certificates on the corresponding servers/agents and clients.
+4. Verify TLS handshake, hostname, and mTLS before revoking old certificates.
+5. Revoke old certificates, delete unused private keys, and verify every instance picked up the new configuration.
 
-Không thu hồi CA hoặc token cũ trước khi các instance cần thiết đã chuyển sang credential mới. Với key bị lộ, ưu tiên incident response và thu hồi khẩn cấp theo chính sách bảo mật.
+Do not revoke an old CA or token before required instances have switched to the new credentials. For compromised keys, prioritize incident response and emergency revocation per security policy.
 
-## 11. Consul lỗi khi ứng dụng khởi động: fail-fast hay fallback?
+## 11. When Consul Fails at Startup: Fail-Fast or Fallback?
 
-Spring Cloud Consul Config có thể được dùng qua Spring Boot Config Data import hoặc bootstrap legacy. Cách khai báo nguồn cấu hình ảnh hưởng trực tiếp đến hành vi startup.
+Spring Cloud Consul Config can be used via Spring Boot Config Data import or legacy bootstrap. How the configuration source is declared directly affects startup behavior.
 
-### Config Data import bắt buộc
+### Required Config Data Import
 
 ```yaml
 spring:
@@ -274,9 +274,9 @@ spring:
     import: "consul:"
 ```
 
-Khi import không có `optional:`, Consul Config là nguồn bắt buộc. Nếu không thể tải cấu hình cần thiết, ứng dụng có thể thất bại khi khởi động. Cách này phù hợp khi thiếu cấu hình trung tâm khiến dịch vụ không thể chạy an toàn.
+When the import omits `optional:`, Consul Config is a required source. If required configuration cannot be loaded, the application can fail startup. This is appropriate when missing centralized configuration prevents the service from running safely.
 
-### Config Data import tùy chọn
+### Optional Config Data Import
 
 ```yaml
 spring:
@@ -284,13 +284,13 @@ spring:
     import: "optional:consul:"
 ```
 
-`optional:consul:` cho phép ứng dụng tiếp tục khởi động khi nguồn Consul không có sẵn theo quy tắc Config Data. Ứng dụng khi đó phải có cấu hình local/default hoặc nguồn khác đủ để hoạt động an toàn.
+`optional:consul:` allows the application to continue starting when the Consul source is unavailable according to Config Data rules. The application must then have local/default configuration or another source sufficient to operate safely.
 
-Không dùng optional như cách che giấu lỗi ACL hoặc TLS. Token sai, certificate không hợp lệ, hostname không khớp hoặc lỗi dữ liệu cấu hình cần được xử lý và kiểm tra theo hành vi của phiên bản đang dùng. Hãy thử riêng trường hợp Consul không chạy, key chưa tồn tại, token bị từ chối và TLS handshake thất bại.
+Do not use optional as a way to mask ACL or TLS errors. Invalid tokens, invalid certificates, hostname mismatches, or configuration data errors should be surfaced and tested according to your version's behavior. Test separately for Consul down, missing keys, rejected tokens, and TLS handshake failures.
 
-### Bootstrap legacy và fail-fast
+### Legacy Bootstrap and Fail-Fast
 
-Với cấu hình legacy, có thuộc tính:
+In legacy configuration, there is the property:
 
 ```yaml
 spring:
@@ -300,13 +300,13 @@ spring:
         fail-fast: true
 ```
 
-`spring.cloud.consul.config.fail-fast` mặc định là `true` trong property reference hiện hành. Nếu đặt `false`, module có thể ghi warning và cho phép ứng dụng tiếp tục khi không đọc được Consul trong quá trình lấy cấu hình. Với `spring-cloud-starter-bootstrap` hoặc legacy bootstrap processing, thuộc tính cần được đặt ở `bootstrap.yml` để có hiệu lực đủ sớm.
+`spring.cloud.consul.config.fail-fast` defaults to `true` in the current property reference. If set to `false`, the module can log a warning and allow the application to continue when Consul cannot be read during configuration loading. With `spring-cloud-starter-bootstrap` or legacy bootstrap processing, the property must be placed in `bootstrap.yml` to take effect early enough.
 
-Không nhầm `spring.cloud.consul.config.fail-fast` với `spring.cloud.consul.discovery.fail-fast`: một thuộc tính điều khiển việc lấy cấu hình, thuộc tính còn lại điều khiển đăng ký/Discovery.
+Do not confuse `spring.cloud.consul.config.fail-fast` with `spring.cloud.consul.discovery.fail-fast`: one controls configuration loading, while the other controls service registration/Discovery.
 
-## 12. Retry khi Consul tạm thời không sẵn sàng
+## 12. Retry When Consul Is Temporarily Unavailable
 
-Spring Cloud Consul có nhóm thuộc tính retry:
+Spring Cloud Consul has a retry property group:
 
 ```yaml
 spring:
@@ -320,23 +320,23 @@ spring:
         multiplier: 1.1
 ```
 
-Các giá trị trên minh họa cấu hình backoff phổ biến trong property reference hiện hành:
+The values above illustrate the common backoff configuration in the current property reference:
 
-- `enabled`: bật/tắt retry.
-- `initial-interval`: khoảng chờ ban đầu, tính bằng millisecond.
-- `max-attempts`: số lần thử tối đa.
-- `max-interval`: giới hạn thời gian chờ giữa các lần thử.
-- `multiplier`: hệ số tăng thời gian chờ theo cấp số nhân.
+- `enabled`: enables/disables retry.
+- `initial-interval`: initial wait interval, in milliseconds.
+- `max-attempts`: maximum number of attempts.
+- `max-interval`: cap on wait time between attempts.
+- `multiplier`: exponential backoff multiplier.
 
-Retry phù hợp với lỗi tạm thời như Consul agent khởi động chậm hoặc mạng gián đoạn ngắn. Retry không sửa được token sai, policy thiếu quyền, certificate hết hạn hoặc hostname không khớp. Những lỗi cấu hình cố định sẽ tiếp tục thất bại cho đến khi được sửa.
+Retry fits transient errors such as a slow-starting Consul agent or a brief network interruption. Retry cannot fix a wrong token, a policy lacking permissions, an expired certificate, or a hostname mismatch. Persistent configuration errors will keep failing until fixed.
 
-Các release train cũ có thể yêu cầu thêm `spring-retry` và `spring-boot-starter-aop` để dùng retry; release mới có thể có cơ chế khác. Quản lý phiên bản theo Spring Cloud BOM và kiểm tra tài liệu đúng release train trước khi thêm dependency.
+Older release trains may require adding `spring-retry` and `spring-boot-starter-aop` to use retry; newer releases may have different mechanics. Manage versions with the Spring Cloud BOM and check the documentation for your exact release train before adding dependencies.
 
-## 13. Config Watch khi ứng dụng đang chạy
+## 13. Config Watch While the Application Is Running
 
-Config Watch theo dõi các KV context đã nạp. Khi Consul báo index thay đổi, Spring Cloud Consul phát `RefreshEvent` để ứng dụng làm mới Environment và các bean hỗ trợ refresh.
+Config Watch monitors the loaded KV contexts. When Consul reports an index change, Spring Cloud Consul publishes a `RefreshEvent` so the application refreshes the Environment and refresh-capable beans.
 
-Cấu hình ví dụ:
+Example configuration:
 
 ```yaml
 spring:
@@ -349,34 +349,34 @@ spring:
           wait-time: 55
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `watch.enabled`: bật/tắt Config Watch; mặc định `true` trong property reference hiện hành.
-- `watch.delay`: thời gian chờ giữa các lần gọi watch, tính bằng millisecond; mặc định thường là `1000`.
-- `watch.wait-time`: thời gian long-poll một truy vấn Consul, tính bằng giây; mặc định thường là `55` và cần nhỏ hơn timeout HTTP client tương ứng.
+- `watch.enabled`: enables/disables Config Watch; defaults to `true` in the current property reference.
+- `watch.delay`: wait time between watch calls, in milliseconds; typically defaults to `1000`.
+- `watch.wait-time`: long-poll wait duration for a Consul query, in seconds; typically defaults to `55` and must be smaller than the corresponding HTTP client timeout.
 
-Watch sử dụng blocking query để giảm số request polling liên tục. Khi KV index thay đổi, client nhận biết context có thay đổi và phát refresh event. Những bean cần nhận giá trị mới vẫn phải được rebind hoặc dùng `@RefreshScope` theo đúng vòng đời.
+Watch uses blocking queries to reduce continuous polling requests. When the KV index changes, the client recognizes that the context changed and publishes a refresh event. Beans that need new values must still be rebound or use `@RefreshScope` according to their lifecycle.
 
-## 14. Điều gì xảy ra nếu Consul mất kết nối sau khi ứng dụng đã chạy?
+## 14. What Happens If Consul Disconnects After Startup?
 
-Khác với giai đoạn startup, lỗi Consul trong lúc watch thường không khiến toàn bộ JVM tự dừng. Config Watch tiếp tục thử ở chu kỳ sau và ghi log warning khi truy vấn thất bại. Các giá trị đã nạp vào Spring `Environment` vẫn nằm trong bộ nhớ; chúng không tự biến mất chỉ vì Consul tạm thời không truy cập được.
+Unlike startup, a Consul error during watch normally does not stop the entire JVM. Config Watch continues retrying on subsequent cycles and logs warnings when queries fail. Values already loaded into the Spring `Environment` remain in memory; they do not vanish simply because Consul becomes temporarily unreachable.
 
-Hệ quả thường gặp:
+Common consequences:
 
-- Ứng dụng vẫn xử lý request bằng cấu hình đã nạp trước đó nếu các dependency nghiệp vụ khác còn hoạt động.
-- Thay đổi mới trong Consul chưa được phát hiện và chưa được refresh.
-- Khi Consul hoạt động trở lại, watch có thể phát hiện index mới và gửi refresh event.
-- Nếu ứng dụng restart trong lúc Consul vẫn lỗi, hành vi phụ thuộc import bắt buộc/tùy chọn và fail-fast policy.
+- The application continues processing requests using previously loaded configuration as long as other business dependencies remain healthy.
+- New changes in Consul are not detected or refreshed yet.
+- When Consul recovers, watch can detect the new index and emit a refresh event.
+- If the application restarts while Consul is still failing, behavior depends on required/optional import and fail-fast policy.
 
-Đây là lý do phải phân biệt khả năng tiếp tục chạy bằng cấu hình đang có với khả năng khởi động instance mới. Một cụm có thể còn instance cũ đang phục vụ trong khi autoscaler hoặc deployment không thể tạo instance mới vì Consul unavailable.
+This is why you must distinguish the ability to keep running with cached configuration from the ability to start new instances. A cluster may still have old instances serving traffic while an autoscaler or deployment cannot launch new instances because Consul is unavailable.
 
-Không nên để ứng dụng tiếp tục vô thời hạn với cấu hình cũ nếu thay đổi mới liên quan đến thu hồi credential, giới hạn truy cập hoặc biện pháp bảo mật khẩn cấp. Cần có quy trình xử lý sự cố và quyết định rõ có cho phép tiếp tục phục vụ hay không.
+Do not let applications run indefinitely on stale configuration if a new change involves credential revocation, access restrictions, or emergency security controls. Establish an incident-response procedure and an explicit decision on whether continued serving is permitted.
 
-## 15. Thiết kế fallback an toàn
+## 15. Designing Safe Fallbacks
 
-Nếu môi trường cho phép khởi động khi Consul không có sẵn, cấu hình fallback phải đủ để ứng dụng hoạt động đúng và không làm giảm an toàn.
+If the environment allows startup when Consul is unavailable, fallback configuration must be sufficient for correct operation without weakening security.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -388,9 +388,9 @@ orders:
   max-items-per-request: 20
 ```
 
-Các giá trị local này chỉ nên là default an toàn cho môi trường và nghiệp vụ được thiết kế trước. Không hardcode password production, API key, private key hoặc credential dự phòng vào file cấu hình đóng gói.
+These local values should only be safe defaults for pre-designed environments and business rules. Never hardcode production passwords, API keys, private keys, or backup credentials into packaged configuration files.
 
-Với property bắt buộc, dùng validation để ứng dụng báo lỗi rõ ràng nếu không có giá trị hợp lệ:
+For mandatory properties, use validation so the application fails clearly when valid values are missing:
 
 ```java
 @Validated
@@ -401,130 +401,130 @@ public record OrdersProperties(
 }
 ```
 
-Fallback cần được đánh giá theo từng loại cấu hình:
+Fallbacks should be evaluated by configuration category:
 
-| Loại cấu hình | Fallback có thể chấp nhận? | Ghi chú |
+| Configuration category | Is fallback acceptable? | Notes |
 |---|---|---|
-| Timeout mặc định | Có thể | Chọn giá trị giới hạn an toàn, tránh request treo lâu. |
-| Logging level | Thường có | Dùng mức mặc định đã được kiểm soát. |
-| Feature flag ảnh hưởng dữ liệu | Cần đánh giá | Chọn trạng thái an toàn theo nghiệp vụ. |
-| Database password/API key | Không dùng giá trị giả | Cần secret hợp lệ; nếu thiếu nên fail startup hoặc không nhận traffic. |
-| Authorization policy/secret rotation | Không nên dùng bản cũ vô thời hạn | Cần xử lý theo incident response và chính sách bảo mật. |
+| Default timeout | Possibly | Choose a safe bounded value to avoid hanging requests. |
+| Logging level | Usually yes | Use a controlled default level. |
+| Data-affecting feature flags | Needs evaluation | Choose a business-safe default state. |
+| Database password/API key | Never use dummy values | Valid secret required; if missing, fail startup or refuse traffic. |
+| Authorization policy/secret rotation | Should not use stale values indefinitely | Handle per incident response and security policy. |
 
-## 16. Phân biệt Config lỗi và Service Discovery lỗi
+## 16. Distinguishing Config Failures from Service Discovery Failures
 
-Spring Cloud Consul cung cấp nhiều chức năng độc lập. Một ứng dụng có thể đọc được KV nhưng không tra cứu được service, hoặc đăng ký service thành công nhưng không lấy được cấu hình.
+Spring Cloud Consul provides multiple independent features. An application may be able to read KV while failing to look up services, or register as a service successfully while failing to fetch configuration.
 
-| Chức năng | Thuộc tính liên quan | Quyền ACL điển hình |
+| Feature | Related properties | Typical ACL permissions |
 |---|---|---|
-| Đọc cấu hình KV | `spring.cloud.consul.config.*` | `key_prefix` read trên các context cần thiết. |
-| Config Watch | `spring.cloud.consul.config.watch.*` | Quyền đọc KV/watch trên context tương ứng. |
-| Service Discovery | `spring.cloud.consul.discovery.*` | Quyền đọc service/node/catalog theo truy vấn. |
-| Service Registration | `spring.cloud.consul.discovery.register` và các thuộc tính liên quan | Quyền ghi service/node cần thiết. |
+| Reading KV config | `spring.cloud.consul.config.*` | `key_prefix` read on required contexts. |
+| Config Watch | `spring.cloud.consul.config.watch.*` | KV read/watch permissions on corresponding contexts. |
+| Service Discovery | `spring.cloud.consul.discovery.*` | Service/node/catalog read permissions per queries. |
+| Service Registration | `spring.cloud.consul.discovery.register` and related properties | Required service/node write permissions. |
 
-Không cấp `service_prefix "" { policy = "write" }` chỉ để ứng dụng đọc cấu hình. Nếu ứng dụng không đăng ký service, có thể tắt auto-registration theo nhu cầu và chỉ giữ quyền KV cần thiết.
+Do not grant `service_prefix "" { policy = "write" }` just so an application can read configuration. If an application does not register as a service, auto-registration can be disabled as needed while retaining only required KV permissions.
 
-## 17. Troubleshooting thường gặp
+## 17. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 |---|---|---|
-| HTTP 403 hoặc `permission denied` khi đọc KV | Token thiếu `read` trên context hoặc token không được gửi. | Kiểm tra `config.acl-token`, policy prefix và đường dẫn KV thật. |
-| Không có property nhưng request không báo lỗi | Context/key không tồn tại, sai prefix/profile/name hoặc policy lọc key. | Kiểm tra Consul KV path, `default-context`, `name`, separator và format. |
-| 401/403 sau khi rotate token | Workload vẫn dùng SecretID cũ hoặc token mới chưa gắn policy. | Cấp token mới, rollout client và xác minh trước khi revoke token cũ. |
-| TLS handshake failure | CA không được trust, certificate hết hạn, client cert thiếu hoặc certificate chain không đúng. | Kiểm tra trust chain, key store, certificate validity và cấu hình mTLS phía agent. |
-| Hostname verification failure | Host kết nối không khớp SAN của certificate. | Dùng DNS name hợp lệ trong certificate hoặc cấp lại certificate đúng SAN. |
-| 404 hoặc Config Data resource not found | Key/context chưa tồn tại, path sai hoặc import là bắt buộc. | Kiểm tra KV context và quyết định có dùng `optional:consul:` hay không. |
-| Ứng dụng không khởi động khi Consul down | Import bắt buộc hoặc `fail-fast=true`. | Quyết định fail-fast hay fallback theo môi trường; không tắt fail-fast một cách đại trà. |
-| Ứng dụng khởi động nhưng thiếu property | Optional/fail-fast false cho phép tiếp tục với cấu hình local chưa đầy đủ. | Bổ sung fallback an toàn và validation cho property bắt buộc. |
-| Config Watch không refresh | Watch bị tắt, token không có quyền đọc, wait-time/timeout không phù hợp hoặc bean không hỗ trợ refresh. | Kiểm tra watch, ACL, log, Environment và `@RefreshScope`/rebind. |
-| Config đọc được nhưng Discovery trả về rỗng | Discovery token thiếu quyền hoặc service chưa đăng ký/health check critical. | Kiểm tra `discovery.acl-token`, service policy và trạng thái health. |
+| HTTP 403 or `permission denied` reading KV | Token lacks `read` on the context or token is not sent. | Check `config.acl-token`, policy prefixes, and actual KV paths. |
+| Missing properties with no error | Context/key does not exist, wrong prefix/profile/name, or policy filters keys. | Check Consul KV path, `default-context`, `name`, separator, and format. |
+| 401/403 after token rotation | Workload still uses old SecretID or new token lacks attached policy. | Issue new token, roll out to clients, and verify before revoking old token. |
+| TLS handshake failure | Untrusted CA, expired certificate, missing client cert, or invalid certificate chain. | Check trust chain, keystore, certificate validity, and agent mTLS config. |
+| Hostname verification failure | Target host does not match certificate SAN. | Use a valid DNS name in the certificate or reissue certificate with proper SAN. |
+| 404 or Config Data resource not found | Key/context does not exist, wrong path, or required import. | Check KV contexts and decide whether to use `optional:consul:`. |
+| Application fails to start when Consul is down | Required import or `fail-fast=true`. | Choose fail-fast or fallback per environment; do not disable fail-fast indiscriminately. |
+| Application starts but lacks properties | Optional/fail-fast false allows continuing with incomplete local config. | Add safe fallbacks and validation for mandatory properties. |
+| Config Watch does not refresh | Watch disabled, token lacks read access, mismatched wait-time/timeout, or bean does not support refresh. | Check watch, ACLs, logs, Environment, and `@RefreshScope`/rebinding. |
+| Config works but Discovery returns empty | Discovery token lacks permissions or service unregistered/critical health check. | Check `discovery.acl-token`, service policy, and health status. |
 
-Khi điều tra, không ghi token hoặc nội dung secret vào log. Ghi nhận mã lỗi, endpoint, context, profile, trạng thái TLS và tên policy liên quan để truy vết.
+During investigation, never log tokens or secret contents. Record error codes, endpoints, contexts, profiles, TLS status, and relevant policy names for tracing.
 
-## 18. Checklist vận hành an toàn
+## 18. Secure Operations Checklist
 
-- [ ] ACL được bật trên Consul và `default_policy` đặt thành `deny` theo chính sách production.
-- [ ] Mỗi workload dùng token riêng hoặc token theo nhóm quyền được phê duyệt.
-- [ ] Token Config chỉ có quyền đọc các KV prefix cần thiết.
-- [ ] Token Discovery tách biệt nếu ứng dụng cần service catalog/registration.
-- [ ] SecretID được cấp qua secret manager và không nằm trong Git, image hoặc log.
-- [ ] Consul HTTP API dùng HTTPS với CA và hostname verification hợp lệ.
-- [ ] mTLS được bật nếu yêu cầu client certificate; agent RPC và service mesh được đánh giá riêng.
-- [ ] Certificate, ACL token và key có lịch luân chuyển, thu hồi và audit.
-- [ ] Startup policy được chọn rõ: mandatory/fail-fast hay optional/fallback.
-- [ ] Retry và Config Watch được cấu hình phù hợp với timeout và tải Consul.
-- [ ] Property bắt buộc có validation; fallback không chứa credential giả hoặc secret cũ.
-- [ ] Có dashboard/log cảnh báo cho lỗi ACL, TLS, watch và Consul availability.
-- [ ] Có diễn tập Consul unavailable và token/certificate rotation.
+- [ ] ACLs enabled on Consul and `default_policy` set to `deny` per production policy.
+- [ ] Each workload uses a dedicated token or an approved role-scoped token.
+- [ ] Config token only has read permission on required KV prefixes.
+- [ ] Discovery token is separated if the application needs service catalog/registration.
+- [ ] SecretID delivered via secret manager and absent from Git, images, and logs.
+- [ ] Consul HTTP API uses HTTPS with valid CA and hostname verification.
+- [ ] mTLS enabled if client certificates are required; agent RPC and service mesh evaluated separately.
+- [ ] Certificates, ACL tokens, and keys have rotation, revocation, and audit schedules.
+- [ ] Startup policy explicitly chosen: mandatory/fail-fast or optional/fallback.
+- [ ] Retry and Config Watch configured appropriately for timeouts and Consul load.
+- [ ] Mandatory properties have validation; fallbacks contain no dummy credentials or stale secrets.
+- [ ] Dashboards/log alerts exist for ACL, TLS, watch, and Consul availability errors.
+- [ ] Consul unavailability and token/certificate rotation drills conducted.
 
-## 19. Bài thực hành
+## 19. Lab Exercises
 
-### Bước 1: Bật ACL với default deny
+### Step 1: Enable ACL with Default Deny
 
-Trong Consul dev cluster, bật ACL, tạo policy đọc KV cho prefix cấu hình thử nghiệm và tạo token riêng cho `order-service`.
+In a Consul dev cluster, enable ACLs, create a KV read policy for the test configuration prefix, and create a dedicated token for `order-service`.
 
-**Kết quả cần đạt:** request không token bị từ chối và token hợp lệ chỉ đọc được prefix đã cấp.
+**Expected outcome:** unauthenticated requests are rejected and the valid token can only read the granted prefixes.
 
-### Bước 2: Kết nối Spring Cloud Consul Config bằng token
+### Step 2: Connect Spring Cloud Consul Config with Token
 
-Thêm `spring-cloud-starter-consul-config`, cấu hình `spring.config.import=consul:` và truyền token qua biến môi trường `CONSUL_CONFIG_ACL_TOKEN`.
+Add `spring-cloud-starter-consul-config`, configure `spring.config.import=consul:`, and pass the token via the `CONSUL_CONFIG_ACL_TOKEN` environment variable.
 
-**Kết quả cần đạt:** ứng dụng đọc được context của nó và context chung; không có token literal trong repository.
+**Expected outcome:** the application reads its own context and the shared context; no literal token exists in the repository.
 
-### Bước 3: Thử token thiếu quyền
+### Step 3: Test an Under-Privileged Token
 
-Tạo token chỉ có quyền đọc prefix khác, chạy ứng dụng và quan sát lỗi. Sau đó cập nhật policy đúng phạm vi.
+Create a token with read permission on only a different prefix, run the application, and observe the error. Then update the policy to the proper scope.
 
-**Kết quả cần đạt:** phân biệt lỗi token không hợp lệ với token hợp lệ nhưng thiếu quyền.
+**Expected outcome:** distinguish invalid-token errors from valid-token-insufficient-permission errors.
 
-### Bước 4: Bật HTTPS
+### Step 4: Enable HTTPS
 
-Cấu hình Consul HTTPS listener với certificate thử nghiệm, cấu hình client dùng `scheme: https`, đúng port và trust material. Thử certificate không đúng CA hoặc hostname sai trong môi trường lab.
+Configure Consul's HTTPS listener with a test certificate, configure the client with `scheme: https`, the right port, and trust material. Test a mismatched CA or wrong hostname in the lab environment.
 
-**Kết quả cần đạt:** xác minh client chỉ kết nối khi certificate chain và hostname hợp lệ.
+**Expected outcome:** verify the client connects only when the certificate chain and hostname are valid.
 
-### Bước 5: So sánh fail-fast và optional import
+### Step 5: Compare Fail-Fast and Optional Import
 
-Dừng Consul rồi chạy với `consul:`; ghi nhận ứng dụng có dừng hay không. Chạy lại với `optional:consul:` và fallback local đã chuẩn bị.
+Stop Consul and run with `consul:`; record whether the application stops. Run again with `optional:consul:` and prepared local fallbacks.
 
-**Kết quả cần đạt:** hiểu quyết định startup ảnh hưởng thế nào khi nguồn cấu hình không sẵn sàng.
+**Expected outcome:** understand how startup decisions affect behavior when the configuration source is unavailable.
 
-### Bước 6: Diễn tập outage sau startup
+### Step 6: Simulate a Post-Startup Outage
 
-Khởi động ứng dụng khi Consul hoạt động, sau đó dừng Consul và thay đổi một KV key. Theo dõi log Config Watch, giá trị hiện hành trong ứng dụng và hành vi khi Consul hoạt động lại.
+Start the application while Consul is healthy, then stop Consul and update a KV key. Monitor Config Watch logs, current values in the application, and behavior when Consul comes back online.
 
-**Kết quả cần đạt:** hiểu runtime watch outage khác với lỗi bootstrap khi khởi động.
+**Expected outcome:** understand how runtime watch outages differ from bootstrap errors at startup.
 
-### Bước 7: Luân chuyển token
+### Step 7: Rotate the Token
 
-Tạo token mới gắn cùng policy, triển khai vào workload, xác minh Config Watch/Config Data hoạt động rồi thu hồi token cũ.
+Create a new token attached to the same policy, deploy it to the workload, verify Config Watch/Config Data works, and then revoke the old token.
 
-**Kết quả cần đạt:** thay credential mà không làm ứng dụng mất quyền truy cập ngoài kế hoạch.
+**Expected outcome:** swap credentials without causing unplanned access loss for the application.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. ACL token, policy và role khác nhau như thế nào?
-2. Vì sao production nên đặt Consul `default_policy` thành `deny`?
-3. Token chỉ đọc cấu hình cần những quyền KV nào?
-4. Vì sao nên tách `config.acl-token` và `discovery.acl-token`?
-5. SecretID khác AccessorID ở điểm nào?
-6. HTTPS và mTLS bảo vệ các thuộc tính nào của kết nối?
-7. TLS giữa Spring Boot client với HTTP API khác gì TLS giữa Consul agents và service mesh?
-8. `spring.config.import=consul:` khác `optional:consul:` như thế nào?
-9. `spring.cloud.consul.config.fail-fast=false` ảnh hưởng giai đoạn nào?
-10. Retry giải quyết được lỗi nào và không giải quyết được lỗi nào?
-11. Config Watch phản ứng ra sao khi Consul mất kết nối sau khi ứng dụng đã khởi động?
-12. Vì sao một ứng dụng đang chạy có thể tiếp tục dùng cấu hình cũ nhưng instance mới không khởi động được?
-13. Cần xác minh những gì khi Consul trả 403, TLS handshake failure hoặc không tìm thấy KV context?
-14. Quy trình luân chuyển token an toàn gồm những bước nào?
+1. How do an ACL token, a policy, and a role differ?
+2. Why should production set Consul's `default_policy` to `deny`?
+3. What KV permissions does a read-only configuration token need?
+4. Why should `config.acl-token` and `discovery.acl-token` be separated?
+5. How does SecretID differ from AccessorID?
+6. Which connection properties do HTTPS and mTLS protect?
+7. How does TLS between a Spring Boot client and the HTTP API differ from TLS between Consul agents and service mesh?
+8. How does `spring.config.import=consul:` differ from `optional:consul:`?
+9. Which phase does `spring.cloud.consul.config.fail-fast=false` affect?
+10. Which errors can retry solve and which errors can it not solve?
+11. How does Config Watch react when Consul loses connectivity after the application has started?
+12. Why can an already-running application continue using cached configuration while a new instance fails to start?
+13. What must be verified when Consul returns 403, TLS handshake fails, or a KV context is not found?
+14. What steps make up a safe token rotation procedure?
 
-Khi hoàn thành bài thực hành, người học có thể cấp ACL token theo nguyên tắc quyền tối thiểu, thiết lập kết nối HTTPS/mTLS phù hợp, chọn chính sách fail-fast hoặc fallback có kiểm soát và vận hành ứng dụng an toàn khi Consul tạm thời không sẵn sàng.
+Upon completing the exercises, learners can issue ACL tokens following least privilege, establish appropriate HTTPS/mTLS connections, choose controlled fail-fast or fallback policies, and operate applications safely when Consul is temporarily unavailable.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Consul – Common Application Properties](https://docs.spring.io/spring-cloud-consul/reference/appendix.html): ACL token, TLS, retry, Config Watch và các thuộc tính cấu hình.
-- [Spring Cloud Consul – Distributed Configuration with Consul](https://docs.spring.io/spring-cloud-consul/reference/): Config Data import, fail-fast, Config Watch và retry.
-- [HashiCorp Consul – ACL Policies](https://developer.hashicorp.com/consul/docs/secure/acl/policy): policy, `key_prefix`, quyền read/write/deny và scope token.
-- [HashiCorp Consul – ACL Bootstrap](https://developer.hashicorp.com/consul/docs/secure/acl/bootstrap): bật ACL, default deny và bootstrap token.
-- [HashiCorp Consul – Manage Agent mTLS Encryption](https://developer.hashicorp.com/consul/docs/secure/encryption/tls/mtls): CA, certificate, xác thực hai chiều và luân chuyển TLS.
-- [HashiCorp Consul – TLS Configuration Parameters](https://developer.hashicorp.com/consul/docs/reference/agent/configuration-file/tls): `verify_incoming`, `verify_outgoing`, `verify_server_hostname` và TLS stanza.
+- [Spring Cloud Consul – Common Application Properties](https://docs.spring.io/spring-cloud-consul/reference/appendix.html): ACL tokens, TLS, retry, Config Watch, and configuration properties.
+- [Spring Cloud Consul – Distributed Configuration with Consul](https://docs.spring.io/spring-cloud-consul/reference/): Config Data import, fail-fast, Config Watch, and retry.
+- [HashiCorp Consul – ACL Policies](https://developer.hashicorp.com/consul/docs/secure/acl/policy): policies, `key_prefix`, read/write/deny permissions, and token scoping.
+- [HashiCorp Consul – ACL Bootstrap](https://developer.hashicorp.com/consul/docs/secure/acl/bootstrap): enabling ACLs, default deny, and bootstrap tokens.
+- [HashiCorp Consul – Manage Agent mTLS Encryption](https://developer.hashicorp.com/consul/docs/secure/encryption/tls/mtls): CAs, certificates, mutual authentication, and TLS rotation.
+- [HashiCorp Consul – TLS Configuration Parameters](https://developer.hashicorp.com/consul/docs/reference/agent/configuration-file/tls): `verify_incoming`, `verify_outgoing`, `verify_server_hostname`, and the TLS stanza.

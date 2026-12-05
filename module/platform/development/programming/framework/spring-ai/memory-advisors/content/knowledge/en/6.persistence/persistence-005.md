@@ -1,64 +1,64 @@
-# Xóa hội thoại bằng `deleteByConversationId`
+# Deleting Conversations with `deleteByConversationId`
 
-## 1. Khi nào cần xóa một cuộc hội thoại khỏi bộ nhớ?
+## 1. When Do You Need to Delete a Conversation from Memory?
 
-Một ứng dụng trợ lý khách hàng dùng Spring AI có thể cho người dùng mở nhiều cuộc hội thoại. Mỗi cuộc có `conversationId` riêng, được `ChatClient` và Memory Advisor sử dụng để truy xuất các thông điệp cũ. Khi người dùng nhấn **“Xóa bộ nhớ hội thoại này”**, ứng dụng cần ngừng đưa những thông điệp đã lưu của cuộc hội thoại đó vào prompt ở các lượt tiếp theo.
+A customer support assistant built with Spring AI may let users open multiple conversations. Each conversation has its own `conversationId`, used by `ChatClient` and the Memory Advisor to retrieve past messages. When a user clicks **"Clear this conversation's memory"**, the application must stop including that conversation's stored messages in prompts on subsequent turns.
 
-Ví dụ:
+Example:
 
-- Hội thoại `c-101`: khách hỏi về giao hàng, địa chỉ và thời gian nhận hàng.
-- Hội thoại `c-102`: cùng khách hỏi về bảo hành.
-- Người dùng chọn xóa bộ nhớ của `c-101`.
-- Sau thao tác, bộ nhớ `c-101` phải rỗng; `c-102` vẫn còn nguyên.
+- Conversation `c-101`: the customer asks about delivery, address, and delivery time.
+- Conversation `c-102`: the same customer asks about warranty coverage.
+- The user chooses to clear the memory of `c-101`.
+- Afterward, `c-101`'s memory must be empty; `c-102` must remain intact.
 
-Spring AI cung cấp phương thức `ChatMemoryRepository.deleteByConversationId(String conversationId)` để xóa các thông điệp đang được lưu trong repository dưới khóa hội thoại chỉ định. Phương thức này hữu ích khi người dùng bắt đầu lại ngữ cảnh, một phiên kết thúc, hoặc ứng dụng cần dọn dữ liệu theo chính sách lưu giữ.
+Spring AI provides `ChatMemoryRepository.deleteByConversationId(String conversationId)` to remove the messages stored in the repository under the specified conversation key. This method is useful when a user resets context, a session ends, or the application needs to purge data under a retention policy.
 
-Tuy nhiên, **xóa thông điệp khỏi `ChatMemoryRepository` không tự động xóa mọi bản sao dữ liệu của cuộc hội thoại**. Một hệ thống có thể còn có transcript riêng, Vector Store, bản tóm tắt, cache, log hoặc kho Session Memory. Bài học này sẽ làm rõ giới hạn đó trước khi triển khai API xóa.
+However, **deleting messages from `ChatMemoryRepository` does not automatically delete every copy of the conversation's data**. A system may also have a separate transcript store, Vector Store, summaries, caches, logs, or a Session Memory store. This lesson clarifies those boundaries before you implement a deletion API.
 
-Bài thuộc chương **Kho lưu trữ** của module **SPRING_AI_MEMORY_ADVISORS**. Kiến thức được đặt trong mạch học `ChatMemory`, `ChatMemoryRepository`, các Advisor của `ChatClient`, giới hạn cửa sổ ngữ cảnh, bộ nhớ ngữ nghĩa và những yêu cầu về quyền riêng tư, chi phí, tính nhất quán.
+This lesson belongs to the **Persistence** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. Its concepts fit into the learning sequence covering `ChatMemory`, `ChatMemoryRepository`, `ChatClient` Advisors, context window limits, semantic memory, and requirements around privacy, cost, and consistency.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Gọi đúng `deleteByConversationId`, hiểu tham số và kết quả của nó.
-2. Phân biệt `ChatMemory.clear` ở tầng memory với `ChatMemoryRepository.deleteByConversationId` ở tầng lưu trữ.
-3. Xóa đúng hội thoại mà người dùng đã xác thực có quyền quản lý, không ảnh hưởng hội thoại khác.
-4. Kiểm chứng kết quả xóa bằng repository, thay vì đoán từ câu trả lời của mô hình.
-5. Thiết kế quy trình xóa dữ liệu dẫn xuất và xử lý lỗi/đồng thời.
-6. Nhận biết API thay thế trong **Session Memory của Spring AI 2.1**.
+1. Call `deleteByConversationId` properly, understanding its parameter and outcome.
+2. Distinguish `ChatMemory.clear` at the memory layer from `ChatMemoryRepository.deleteByConversationId` at the storage layer.
+3. Delete only the conversation that an authenticated user is authorized to manage, without affecting other conversations.
+4. Verify deletion results via the repository rather than guessing from model responses.
+5. Design workflows for deleting derived data and handling errors/concurrency.
+6. Recognize the replacement API in **Spring AI 2.1 Session Memory**.
 
-## 2. `ChatMemoryRepository` thực sự lưu và xóa gì?
+## 2. What Does `ChatMemoryRepository` Actually Store and Delete?
 
-Trong dòng API `ChatMemory`, repository có trách nhiệm lưu và truy xuất danh sách thông điệp theo một `conversationId`. Các thao tác chính gồm:
+In the `ChatMemory` API family, the repository is responsible for storing and retrieving a message list by `conversationId`. Its core operations include:
 
-| Phương thức | Ý nghĩa | Kết quả |
+| Method | Meaning | Return |
 | --- | --- | --- |
-| `findConversationIds()` | Liệt kê các conversation ID có trong repository | `List<String>` |
-| `findByConversationId(id)` | Lấy thông điệp đang lưu của hội thoại `id` | `List<Message>` |
-| `saveAll(id, messages)` | Ghi thay thế danh sách thông điệp của `id` | `void` |
-| **`deleteByConversationId(id)`** | Xóa dữ liệu thông điệp thuộc `id` trong repository | **`void`** |
+| `findConversationIds()` | List the conversation IDs present in the repository | `List<String>` |
+| `findByConversationId(id)` | Fetch stored messages for conversation `id` | `List<Message>` |
+| `saveAll(id, messages)` | Overwrite the message list for `id` | `void` |
+| **`deleteByConversationId(id)`** | Delete message data belonging to `id` in the repository | **`void`** |
 
-Chữ ký cần nhớ:
+Signature to remember:
 
 ```java
 void deleteByConversationId(String conversationId);
 ```
 
-Đây là phương thức của interface `org.springframework.ai.chat.memory.ChatMemoryRepository`. Tên phương thức cho biết phép xóa được định phạm vi bởi **một ID**, không phải lệnh xóa tất cả hội thoại trong repository.
+This is a method of the `org.springframework.ai.chat.memory.ChatMemoryRepository` interface. Its name indicates the deletion is scoped to **a single ID**, not a command to wipe all conversations in the repository.
 
-### 2.1. Phạm vi của `conversationId`
+### 2.1. Scope of `conversationId`
 
-`conversationId` là khóa do ứng dụng cung cấp. Không có bảo đảm rằng chuỗi `"123"` thuộc người dùng đang gọi API; một người khác có thể đoán hoặc gửi cùng chuỗi. Vì vậy:
+`conversationId` is an application-supplied key. There is no guarantee that the string `"123"` belongs to the user calling the API; someone else could guess or send the same string. Therefore:
 
-- Tạo ID theo phạm vi người dùng hoặc tenant, ưu tiên ID khó đoán và ánh xạ quyền ở backend.
-- Tách danh tính đã xác thực (`principalId`) khỏi tham số `conversationId` do client gửi.
-- Trước khi đọc/xóa, kiểm tra **người gọi sở hữu hoặc được cấp quyền quản lý** cuộc hội thoại.
-- Đừng đưa thẳng danh sách `findConversationIds()` ra API công khai; kết quả này không tự lọc theo tài khoản người gọi.
+- Generate IDs scoped by user or tenant, preferring hard-to-guess IDs and server-side ownership mappings.
+- Separate the authenticated identity (`principalId`) from the `conversationId` parameter sent by the client.
+- Before reading or deleting, verify that **the caller owns or has permission to manage** the conversation.
+- Never expose `findConversationIds()` directly on a public API; its result is not automatically filtered by the caller's account.
 
-Trong ứng dụng đa tenant, một mô hình khóa có thể là `tenant-id:conversation-uuid`, nhưng **ghép tên tenant vào ID không thay thế kiểm tra quyền**. Các bảng lưu chủ sở hữu và các ràng buộc dữ liệu vẫn cần được thực thi tại máy chủ.
+In multi-tenant applications, a key pattern might look like `tenant-id:conversation-uuid`, yet **embedding the tenant name into the ID does not replace authorization checks**. Ownership tables and data constraints must still be enforced on the server.
 
-### 2.2. Ví dụ tối giản
+### 2.2. Minimal Example
 
 ```java
 import java.util.List;
@@ -70,37 +70,37 @@ import org.springframework.ai.chat.messages.UserMessage;
 ChatMemoryRepository repository = new InMemoryChatMemoryRepository();
 
 repository.saveAll("user-17:chat-a",
-    List.of(new UserMessage("Tôi muốn học Spring AI.")));
+    List.of(new UserMessage("I want to learn Spring AI.")));
 repository.saveAll("user-17:chat-b",
-    List.of(new UserMessage("Giải thích Vector Store.")));
+    List.of(new UserMessage("Explain Vector Store.")));
 
-// Xóa đúng một hội thoại.
+// Delete exactly one conversation.
 repository.deleteByConversationId("user-17:chat-a");
 
-// Bản ghi của chat-a đã được xóa khỏi repository.
+// Records for chat-a have been removed from the repository.
 List<?> deletedConversation =
     repository.findByConversationId("user-17:chat-a");
 
-// Bản ghi chat-b vẫn được giữ lại.
+// Records for chat-b are preserved.
 List<?> otherConversation =
     repository.findByConversationId("user-17:chat-b");
 ```
 
-Kết quả mong đợi: `deletedConversation.isEmpty()` là `true`, còn `otherConversation.size()` là `1`. Ví dụ dùng repository in-memory để minh họa hành vi; trong ứng dụng thật, **đoạn xóa chỉ được gọi sau khi kiểm tra quyền**. Các repository tùy biến phải tuân thủ hợp đồng interface nhưng cách xử lý lỗi, giao dịch và trường hợp ID không tồn tại có thể khác nhau.
+Expected outcome: `deletedConversation.isEmpty()` is `true`, while `otherConversation.size()` is `1`. The example uses an in-memory repository to demonstrate behavior; in a real application, **the deletion call must happen only after authorization checks**. Custom repositories must uphold the interface contract, though error handling, transactions, and nonexistent-ID behavior may differ.
 
-### 2.3. Phương thức trả `void` — hiểu đúng ý nghĩa
+### 2.3. A `void` Return Type — Understanding Its Meaning
 
-`deleteByConversationId(...)` không trả số hàng đã xóa, danh sách thông điệp hay cờ `true/false`. Vì vậy không thể suy ra:
+`deleteByConversationId(...)` does not return a deleted row count, a list of messages, or a `true/false` flag. Hence you cannot infer:
 
-- Có bao nhiêu thông điệp đã tồn tại trước lúc xóa;
-- Một cuộc hội thoại từng tồn tại hay chưa;
-- Có bản sao nào còn trong cơ sở dữ liệu, cache hoặc hệ thống khác hay không.
+- How many messages existed before deletion;
+- Whether a conversation ever existed;
+- Whether copies remain in another database, cache, or external system.
 
-Muốn kiểm tra kết quả tại repository, hãy đọc lại bằng `findByConversationId(id)` trong điều kiện không có thao tác ghi đồng thời. Với yêu cầu xóa dữ liệu toàn hệ thống, phải theo dõi từng bước của quy trình dọn dữ liệu dẫn xuất.
+To verify the repository state, read back with `findByConversationId(id)` when no concurrent writes are happening. For system-wide erasure requests, track every step of the derived-data cleanup pipeline.
 
-## 3. Khác nhau giữa `ChatMemory.clear` và `deleteByConversationId`
+## 3. Difference Between `ChatMemory.clear` and `deleteByConversationId`
 
-Spring AI đưa ra hai tầng API:
+Spring AI exposes two API layers:
 
 ```mermaid
 flowchart TD
@@ -112,11 +112,11 @@ flowchart TD
     G["repository.deleteByConversationId(conversationId)"] --> D
 ```
 
-**`ChatMemory.clear(conversationId)`** là thao tác xóa ngữ cảnh ở cấp abstraction `ChatMemory`. Với `MessageWindowChatMemory` được hỗ trợ bởi repository, thao tác clear làm sạch các thông điệp của ID đó trong storage mà memory sử dụng.
+**`ChatMemory.clear(conversationId)`** clears context at the `ChatMemory` abstraction layer. With a repository-backed `MessageWindowChatMemory`, clearing removes that ID's messages from the underlying storage used by memory.
 
-**`ChatMemoryRepository.deleteByConversationId(conversationId)`** đi trực tiếp vào tầng persistence. Sử dụng khi service sở hữu repository cần chủ động xóa theo ID hoặc muốn kiểm tra chính xác các thao tác lưu/truy xuất.
+**`ChatMemoryRepository.deleteByConversationId(conversationId)`** goes directly to the persistence layer. Use it when a service owning the repository needs to delete by ID directly or inspect exact save/retrieval operations.
 
-Ví dụ thao tác qua memory:
+Example operating through memory:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -134,7 +134,7 @@ public class ChatMemoryResetService {
 }
 ```
 
-Ví dụ thao tác trực tiếp trên repository:
+Example operating directly on the repository:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -152,27 +152,27 @@ public class RepositoryDeletionService {
 }
 ```
 
-Hai ví dụ giả định `verifiedConversationId` đã được xác thực quyền và là ID thật sự dùng bởi Advisor. **Không cần gọi cả `clear` lẫn `deleteByConversationId` để “xóa hai lần”** nếu chúng cùng thao tác trên một repository. Chọn một đường đi nhất quán và có kiểm soát quyền; nếu ứng dụng có nhiều kho dữ liệu độc lập, mỗi kho phải có bước xóa riêng.
+Both examples assume `verifiedConversationId` has already passed authorization checks and is the actual ID used by the Advisor. **There is no need to call both `clear` and `deleteByConversationId` to "delete twice"** when both target the same repository. Pick one consistent, access-controlled path; if the application maintains multiple independent data stores, each store needs its own deletion step.
 
-### 3.1. Xóa và eviction của cửa sổ bộ nhớ là hai việc khác nhau
+### 3.1. Deletion and Memory Window Eviction Are Different Things
 
-`MessageWindowChatMemory` thường chỉ giữ một số thông điệp mới nhất, mặc định 20. Khi vượt ngưỡng `maxMessages`, những thông điệp cũ có thể bị loại khỏi repository đang dùng để dựng prompt. Đây là **eviction theo chính sách ngữ cảnh**, không phải hành động “người dùng yêu cầu xóa hội thoại”.
+`MessageWindowChatMemory` typically keeps only a fixed number of recent messages, defaulting to 20. When exceeding `maxMessages`, older messages may be evicted from the repository used to construct prompts. This is **context-policy eviction**, not an explicit "user requested to delete the conversation" action.
 
-Ngược lại, `deleteByConversationId` xóa **toàn bộ những thông điệp hiện còn lưu cho ID đó trong repository**, bất kể chúng mới hay cũ, là message hệ thống hay người dùng. Nếu hệ thống cần giữ transcript đầy đủ độc lập với prompt memory, nó phải có kho archive riêng; cả eviction lẫn xóa repository đều không được tự động thao tác lên archive đó, trừ khi một quy trình xóa dữ liệu được phép yêu cầu.
+By contrast, `deleteByConversationId` removes **all messages currently stored for that ID in the repository**, whether new or old, system or user messages. If the system must keep a complete transcript independent of prompt memory, it needs a dedicated archive store; neither eviction nor repository deletion should touch that archive automatically unless an authorized data-deletion workflow calls for it.
 
-### 3.2. Không nhầm với `saveAll(id, List.of())`
+### 3.2. Do Not Confuse with `saveAll(id, List.of())`
 
-Mục đích chính của `saveAll` là **ghi thay thế danh sách** thông điệp. Dù một số implementation có thể coi danh sách rỗng là xóa, cách biểu đạt rõ hợp đồng khi cần xóa hội thoại vẫn là:
+The primary purpose of `saveAll` is **overwriting the message list**. Even though some implementations might treat an empty list similarly to deletion, the clearest expression of intent when deleting a conversation is still:
 
 ```java
 repository.deleteByConversationId(conversationId);
 ```
 
-Không sử dụng thao tác ghi đè mơ hồ thay cho API xóa chuyên dụng khi code sẽ được bảo trì bởi nhóm.
+Do not use an ambiguous overwrite operation in place of the dedicated deletion API in team-maintained code.
 
-## 4. Trên JDBC, xóa dữ liệu ở đâu?
+## 4. On JDBC, Where Is Data Deleted?
 
-Trong ứng dụng cần lưu qua lần khởi động, bạn có thể dùng `JdbcChatMemoryRepository` thông qua starter của Spring AI. Ví dụ Maven (Spring AI BOM đã quản lý version):
+In applications that must persist across restarts, you can use `JdbcChatMemoryRepository` through Spring AI's starter. Maven example (version managed by the Spring AI BOM):
 
 ```xml
 <dependency>
@@ -181,15 +181,15 @@ Trong ứng dụng cần lưu qua lần khởi động, bạn có thể dùng `J
 </dependency>
 ```
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ```kotlin
 implementation("org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc")
 ```
 
-Với `DataSource` hợp lệ và auto-configuration phù hợp, Spring AI có thể tạo bean `ChatMemoryRepository` dùng JDBC. Bảng được sử dụng trong triển khai JDBC mặc định là `SPRING_AI_CHAT_MEMORY`. `conversation_id` định danh nhóm thông điệp, và bản Spring AI mới còn có `sequence_id` để giữ thứ tự.
+With a valid `DataSource` and appropriate auto-configuration, Spring AI can create a JDBC-backed `ChatMemoryRepository` bean. The table used in the default JDBC implementation is `SPRING_AI_CHAT_MEMORY`. `conversation_id` identifies the message group, and newer Spring AI releases also include `sequence_id` to preserve ordering.
 
-Ví dụ cấu hình khởi tạo schema:
+Example schema initialization configuration:
 
 ```yaml
 spring:
@@ -201,47 +201,47 @@ spring:
             initialize-schema: never
 ```
 
-`never` phù hợp khi đội vận hành quản lý schema bằng migration như Flyway/Liquibase. Mặc định là `embedded`: Spring AI tự khởi tạo cho database nhúng đủ điều kiện; với PostgreSQL/MySQL trong môi trường thử nghiệm có thể dùng `always` khi phù hợp. Trong production, phải chuẩn bị schema và migration trước khi triển khai; các thuộc tính kết nối database được cấu hình bằng Spring Boot và secrets ngoài mã nguồn.
+`never` is suitable when operations teams manage schemas using migrations such as Flyway/Liquibase. The default is `embedded`: Spring AI auto-initializes eligible embedded databases; for PostgreSQL/MySQL in test environments, `always` may be used when appropriate. In production, prepare schemas and migrations before deployment; database connection properties are configured via Spring Boot and externalized secrets outside source code.
 
-Khi repository JDBC thực thi:
+When the JDBC repository executes:
 
 ```java
 repository.deleteByConversationId(verifiedConversationId);
 ```
 
-thao tác được định phạm vi tới những bản ghi memory ứng với ID đó trong repository. Nó **không có nghĩa**:
+the operation is scoped to the memory records matching that ID in the repository. It **does not mean**:
 
-- Database đã xóa bảng của hội thoại khác;
-- Các bảng transcript riêng của ứng dụng bị xóa;
-- Dữ liệu đã được xóa khỏi mọi bản backup hoặc log;
-- Ký ức đã ghi vào Vector Store cũng bị xóa;
-- Nội dung từng gửi sang nhà cung cấp LLM được “thu hồi” từ phía nhà cung cấp.
+- The database dropped tables for other conversations;
+- Separate application transcript tables were deleted;
+- Data was purged from all backups or logs;
+- Memories written to a Vector Store were also deleted;
+- Content previously sent to an LLM provider was "recalled" from the provider.
 
-Thứ tự, atomicity và cơ chế giao dịch ở JDBC cần được kiểm chứng bằng đúng repository/dialect đang chạy; không suy diễn một giao dịch bao trùm mọi kho dữ liệu chỉ vì cùng dùng `conversationId`.
+Ordering, atomicity, and transaction mechanics in JDBC must be verified with your exact running repository/dialect; never assume a single transaction spans every data store just because they share the same `conversationId`.
 
-> **Giới hạn liên quan:** `JdbcChatMemoryRepository` của dòng Chat Memory cũ không lưu đầy đủ các thông điệp tool-call/tool-response. Nếu ứng dụng cần toàn bộ sự kiện gọi công cụ, phải thiết kế lưu trữ bổ sung hoặc cân nhắc Session Memory. Vì vậy, kể cả trước khi xóa, bảng JDBC Chat Memory không nhất thiết là transcript nghiệp vụ hoàn chỉnh.
+> **Related limitation:** The legacy Chat Memory `JdbcChatMemoryRepository` does not fully persist tool-call/tool-response messages. If your application requires the complete tool-invocation event trail, design additional storage or consider Session Memory. Thus, even before deletion, the JDBC Chat Memory table is not necessarily a complete business transcript.
 
-## 5. Thiết kế API xóa đúng quyền trong ứng dụng nhiều người dùng
+## 5. Designing an Authorized Deletion API in Multi-User Apps
 
-Một endpoint thường thấy là:
+A typical endpoint looks like:
 
 ```http
 DELETE /api/conversations/{conversationId}/memory
 Authorization: Bearer <access-token>
 ```
 
-Server cần biết **ai đang đăng nhập**, **conversation ID nào đang được yêu cầu xóa**, và **người đó có quyền xóa hay không**. Thiết kế service nên tập trung kiểm tra quyền trước khi chạm đến repository.
+The server needs to know **who is logged in**, **which conversation ID is requested for deletion**, and **whether that person is allowed to delete it**. Service design should enforce authorization before touching the repository.
 
-### 5.1. Service có bước kiểm tra quyền
+### 5.1. Service with an Authorization Step
 
-Ví dụ dưới đây là code tổ chức ứng dụng. Interface `ConversationAuthorization` **do ứng dụng định nghĩa**, không phải một API Spring AI có sẵn. Implementation cần đọc quyền từ cơ sở dữ liệu/cơ chế cấp quyền của sản phẩm:
+The snippet below is application-level code. The `ConversationAuthorization` interface is **defined by the application**, not a built-in Spring AI API. Its implementation should check permissions against the product's database or access-control system:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.stereotype.Service;
 
 interface ConversationAuthorization {
-    // Từ chối nếu người gọi không có quyền xóa conversationId.
+    // Reject if the caller lacks permission to delete conversationId.
     void requireDeleteAccess(String principalId, String conversationId);
 }
 
@@ -264,9 +264,9 @@ public class ConversationMemoryDeletionService {
 }
 ```
 
-Đoạn mã này cố ý chỉ xóa **memory repository**. Với một endpoint xóa cả hội thoại, service điều phối còn phải xử lý transcript, summary, vector, session log và các nguồn dữ liệu khác theo yêu cầu nghiệp vụ.
+This snippet intentionally clears only **the memory repository**. For an endpoint that deletes the entire conversation, an orchestrating service must also handle transcripts, summaries, vectors, session logs, and other data sources as required by the business.
 
-### 5.2. Controller sử dụng danh tính được xác thực
+### 5.2. Controller Using the Authenticated Identity
 
 ```java
 import java.security.Principal;
@@ -307,125 +307,125 @@ public class ConversationMemoryController {
 }
 ```
 
-`204 No Content` thể hiện service đã xử lý thành công yêu cầu xóa memory trong phạm vi được thiết kế. Nó **không chứng minh** các bản backup, kết quả mô hình đã sinh hay mọi nguồn dữ liệu dẫn xuất đã được làm sạch.
+`204 No Content` indicates that the service successfully handled the memory deletion request within its designed scope. It **does not prove** that backups, previously generated model outputs, or every derived data source have been scrubbed.
 
-Ở lớp security thực tế, cần bật xác thực và kiểm tra quyền endpoint; `Principal` có thể được cung cấp từ cơ chế xác thực đã cấu hình. Không cho phép khách chưa đăng nhập xóa tùy ý. `ConversationAuthorization` phải từ chối truy cập trái quyền, có thể dùng phản hồi `404` để không tiết lộ sự tồn tại của hội thoại khác theo chính sách bảo mật của ứng dụng.
+In the real security layer, enable authentication and endpoint authorization; `Principal` can be supplied by the configured authentication mechanism. Never let unauthenticated guests delete arbitrarily. `ConversationAuthorization` must deny unauthorized access, optionally returning `404` to avoid leaking the existence of other conversations depending on the application's security policy.
 
-### 5.3. Ai được quyền thực hiện “quên thông tin”?
+### 5.3. Who Is Authorized to "Forget Information"?
 
-Phân biệt hai loại yêu cầu:
+Distinguish two types of requests:
 
-| Yêu cầu | Quyền cần xác minh | Phạm vi xóa |
+| Request | Permission to Verify | Deletion Scope |
 | --- | --- | --- |
-| “Đừng dùng các tin nhắn cũ ở lần trả lời sau.” | Quyền chỉnh memory của hội thoại | `ChatMemoryRepository` / active prompt view |
-| “Xóa toàn bộ lịch sử chat này.” | Quyền xóa hội thoại và chính sách lưu giữ | Transcript, memory, index, summary và các bản sao trong phạm vi |
-| “Xóa dữ liệu cá nhân của tôi.” | Xác thực chủ thể dữ liệu và nghĩa vụ pháp lý | Nhiều hội thoại và kho dữ liệu cần nhận diện theo chủ thể |
-| “Xóa cache/tóm tắt nhưng giữ bản gốc.” | Quyền bảo trì hoặc quyết định sản phẩm | Kho dẫn xuất được chọn |
+| "Stop using old messages in future replies." | Permission to edit conversation memory | `ChatMemoryRepository` / active prompt view |
+| "Delete this entire chat history." | Conversation deletion permission and retention policy | Transcripts, memory, indexes, summaries, and in-scope copies |
+| "Erase my personal data." | Data subject verification and legal obligations | Multiple conversations and data stores identifiable to the subject |
+| "Clear caches/summaries but keep the original." | Maintenance permission or product decision | Selected derived stores |
 
-Trong UI, tên nút phải phản ánh đúng hành vi. Gọi `deleteByConversationId` rồi thông báo **“Đã xóa vĩnh viễn mọi dữ liệu của bạn”** là khẳng định quá phạm vi phương thức.
+In the UI, button labels must accurately reflect behavior. Calling `deleteByConversationId` and displaying **"Permanently deleted all of your data"** overstates the method's scope.
 
-## 6. Dòng đời một lần xóa và những cuộc đua dữ liệu
+## 6. Lifecycle of a Deletion and Data Races
 
-Thao tác xóa đơn giản nhất có dạng:
+The simplest deletion flow looks like:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant API as API/Service
-    participant ACL as Kiểm tra quyền
+    participant ACL as Authorization Check
     participant Repo as ChatMemoryRepository
     U->>API: DELETE conversationId
-    API->>ACL: Kiểm tra principal + conversationId
-    alt Không đủ quyền
-        ACL-->>API: Từ chối
-        API-->>U: 401 / 403 / 404 theo chính sách
-    else Có quyền
-        ACL-->>API: Cho phép
+    API->>ACL: Check principal + conversationId
+    alt Unauthorized
+        ACL-->>API: Deny
+        API-->>U: 401 / 403 / 404 per policy
+    else Authorized
+        ACL-->>API: Allow
         API->>Repo: deleteByConversationId(conversationId)
-        Repo-->>API: void (hoàn thành)
+        Repo-->>API: void (done)
         API-->>U: 204 No Content
     end
 ```
 
-Nhưng trong hệ thống thực, có thể tồn tại một yêu cầu `ChatClient` đang chạy **cùng lúc**:
+In a real system, however, a `ChatClient` request may be executing **at the same time**:
 
-1. Lượt hỏi A bắt đầu, `MessageChatMemoryAdvisor` đọc bộ nhớ `c-101`.
-2. Người dùng nhấn xóa và server thực hiện `deleteByConversationId("c-101")`.
-3. Lượt hỏi A kết thúc sau đó; Advisor ghi lại user/assistant message vào repository.
-4. Bộ nhớ `c-101` **xuất hiện trở lại** dù API xóa đã trả kết quả.
+1. Turn A starts; `MessageChatMemoryAdvisor` reads memory for `c-101`.
+2. The user clicks delete and the server runs `deleteByConversationId("c-101")`.
+3. Turn A finishes afterward; the Advisor writes the user/assistant messages back to the repository.
+4. Memory for `c-101` **reappears** even though the delete API already returned success.
 
-Đây là lỗi kiểu *delete–write race*: thành công của câu lệnh xóa không bảo đảm dữ liệu tiếp tục rỗng nếu có tiến trình khác đang ghi vào cùng ID.
+This is a *delete–write race* bug: a successful delete statement does not guarantee data stays empty if another process is still writing to the same ID.
 
-### 6.1. Cách hạn chế tái tạo ngoài ý muốn
+### 6.1. How to Prevent Unintended Resurrection
 
-Khi yêu cầu là **kết thúc/xóa hội thoại**, có thể thiết kế trạng thái ở tầng ứng dụng:
+When the request is to **close/delete a conversation**, you can model state at the application layer:
 
 ```text
 ACTIVE
   |
-  | Người sở hữu yêu cầu xóa
+  | Owner requests deletion
   v
-DELETING -- khóa lượt mới/đợi lượt đang chạy --> DELETED
-                                               |
-                                               v
-                                     Không cho dùng lại ID này
+DELETING -- block new turns / wait for in-flight turns --> DELETED
+                                                             |
+                                                             v
+                                                  Disallow reusing this ID
 ```
 
-Một quy trình vận hành có thể:
+An operational workflow can:
 
-1. Chuyển hội thoại sang `DELETING` trong kho metadata được bảo vệ bằng giao dịch/khóa phù hợp.
-2. Chặn yêu cầu mới và điều phối/đợi hoặc hủy các lượt model đang chạy cho hội thoại.
-3. Xóa `ChatMemoryRepository`; tiếp tục dọn transcript, summary, vector và cache nếu phạm vi yêu cầu bao gồm chúng.
-4. Ghi nhận trạng thái `DELETED` hoặc tombstone tối thiểu để chống tạo lại ID, theo chính sách dữ liệu.
-5. Có cơ chế retry/đối soát nếu một bước xóa thất bại.
+1. Transition the conversation to `DELETING` in a metadata store protected by an appropriate transaction/lock.
+2. Reject new requests and coordinate/wait for or cancel in-flight model turns for the conversation.
+3. Delete from `ChatMemoryRepository`; proceed to clean up transcripts, summaries, vectors, and caches if included in scope.
+4. Record `DELETED` status or a minimal tombstone to prevent recreating the ID, according to data policy.
+5. Provide retry/reconciliation if any cleanup step fails.
 
-Nếu mục đích chỉ là **reset ngữ cảnh rồi tiếp tục chat**, việc tạo các message mới sau xóa là **hành vi mong đợi**. Khi đó có thể bắt đầu một `conversationId` mới để tránh nhầm giữa trạng thái trước và sau reset.
+If the goal is simply to **reset context and continue chatting**, creating new messages after deletion is **expected behavior**. In that case, you can also start a fresh `conversationId` to avoid mixing pre-reset and post-reset state.
 
-### 6.2. Xóa lặp, lỗi và tính idempotent
+### 6.2. Repeated Deletes, Errors, and Idempotency
 
-API `DELETE` nên được thiết kế để yêu cầu lặp không gây mất dữ liệu của hội thoại khác. Về trạng thái, nếu dữ liệu của ID đã rỗng thì các lần xóa lại nên vẫn để nó rỗng. Tuy nhiên:
+A `DELETE` API should be designed so repeated requests never cause data loss in other conversations. State-wise, if an ID's data is already empty, subsequent deletes should leave it empty. However:
 
-- Interface `ChatMemoryRepository` không định nghĩa mã HTTP hay số hàng đã xóa; controller quyết định trả `204`/`404` theo chính sách và quyền sở hữu.
-- Một repository tùy biến có thể ném ngoại lệ khi kết nối lỗi hoặc ID không hợp lệ; đừng tự động coi mọi ngoại lệ là thành công.
-- Không để một truy vấn xóa theo ID trống/null hoặc ID mặc định chung làm ảnh hưởng phạm vi nhiều người dùng.
-- Đối với nhiều kho lưu trữ, mỗi bước phải có trạng thái, retry phù hợp và đủ thông tin đối soát.
+- The `ChatMemoryRepository` interface does not define HTTP status codes or deleted row counts; the controller decides whether to return `204`/`404` based on policy and ownership.
+- A custom repository may throw an exception on connection errors or invalid IDs; never automatically treat every exception as success.
+- Never allow a delete query with an empty/null ID or a shared default ID to affect multiple users.
+- Across multiple stores, every step must track status, apply safe retries, and capture enough information for reconciliation.
 
-Không có giao dịch ACID duy nhất bao phủ một cơ sở dữ liệu JDBC, Vector Store ở dịch vụ khác, cache, hệ thống log và các lời gọi LLM qua mạng. Quy trình xóa dữ liệu toàn diện cần xử lý **thành công một phần**.
+No single ACID transaction spans a JDBC database, a remote Vector Store service, caches, logging pipelines, and network LLM calls. Comprehensive data deletion workflows must handle **partial success**.
 
-## 7. Xóa đúng mọi lớp dữ liệu: memory, transcript, vector và summary
+## 7. Deleting Across Every Data Layer: Memory, Transcript, Vector, and Summary
 
-Một Memory Advisor có thể lưu hoặc truy xuất từ nhiều nơi. `deleteByConversationId` chỉ biết `ChatMemoryRepository` mà nó được gọi trên:
+A Memory Advisor may store or retrieve from multiple places. `deleteByConversationId` knows only about the `ChatMemoryRepository` it is called on:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu xóa được xác thực"] --> B["Bộ điều phối xóa của ứng dụng"]
+    A["Authenticated deletion request"] --> B["Application deletion orchestrator"]
     B --> C["ChatMemoryRepository: deleteByConversationId"]
-    B --> D["Transcript/archive độc lập: xóa theo quyền và retention"]
-    B --> E["Vector Store: xóa document/embedding liên quan"]
-    B --> F["Summary/cache: xóa hoặc vô hiệu hóa"]
-    B --> G["Backup/log: thực thi vòng đời theo chính sách"]
-    C --> H["Xác minh, đối soát, ghi trạng thái"]
+    B --> D["Independent transcript/archive: delete per permissions & retention"]
+    B --> E["Vector Store: delete related documents/embeddings"]
+    B --> F["Summary/cache: delete or invalidate"]
+    B --> G["Backup/logs: enforce policy lifecycle"]
+    C --> H["Verify, reconcile, record status"]
     D --> H
     E --> H
     F --> H
     G --> H
 ```
 
-| Dữ liệu | Phương thức xóa cần xem xét | `deleteByConversationId` có tự xử lý không? |
+| Data | Deletion Method to Consider | Handled Automatically by `deleteByConversationId`? |
 | --- | --- | --- |
-| Cửa sổ `ChatMemory` trong repository chỉ định | `ChatMemoryRepository.deleteByConversationId(id)` hoặc `ChatMemory.clear(id)` | **Có**, cho đúng repository đó |
-| Transcript đầy đủ của ứng dụng | Xóa theo `conversationId` và quyền ở DAO/repository riêng | **Không** |
-| Embedding và document trong Vector Store | Truy tìm document ID / metadata đã gắn hội thoại và xóa bằng API Vector Store phù hợp | **Không** |
-| Bản tóm tắt lịch sử | Xóa các bản summary trong storage riêng hoặc đánh dấu hết hiệu lực | **Không** |
-| Session Memory 2.1 | `SessionService.delete(sessionId)` | **Không**, khác API và kho lưu |
-| Cache/CDN/log/backup | Cơ chế retention, invalidation, redaction và xóa theo chính sách | **Không** |
-| Nội dung từng gửi cho LLM provider | Phụ thuộc quyền và chính sách dữ liệu của nhà cung cấp | **Không** |
+| `ChatMemory` window in the target repository | `ChatMemoryRepository.deleteByConversationId(id)` or `ChatMemory.clear(id)` | **Yes**, for that specific repository |
+| Full application transcript | Delete by `conversationId` and permissions in separate DAO/repository | **No** |
+| Embeddings and documents in Vector Store | Locate document IDs / metadata tagged with the conversation and delete via the Vector Store API | **No** |
+| History summaries | Delete summaries in separate storage or mark invalid | **No** |
+| Session Memory 2.1 | `SessionService.delete(sessionId)` | **No**, different API and store |
+| Cache/CDN/logs/backups | Policy-based retention, invalidation, redaction, and deletion mechanisms | **No** |
+| Content previously sent to LLM provider | Subject to provider terms and data policies | **No** |
 
-### 7.1. Nếu đã dùng `VectorStoreChatMemoryAdvisor`
+### 7.1. If Using `VectorStoreChatMemoryAdvisor`
 
-`VectorStoreChatMemoryAdvisor` làm việc với `VectorStore` và có thể lưu ký ức ngữ nghĩa theo cách riêng. Xóa một conversation ID khỏi JDBC chat memory không tự tìm và xóa các embedding trong Vector Store.
+`VectorStoreChatMemoryAdvisor` works with `VectorStore` and can persist semantic memories in its own way. Deleting a conversation ID from JDBC chat memory does not automatically locate and remove embeddings in the Vector Store.
 
-Ngay từ lúc ghi vector, hãy lưu metadata thích hợp, ví dụ:
+At vector write time, store appropriate metadata, such as:
 
 ```json
 {
@@ -437,36 +437,36 @@ Ngay từ lúc ghi vector, hãy lưu metadata thích hợp, ví dụ:
 }
 ```
 
-Đây là **metadata ứng dụng tự thiết kế**, không phải các field mặc định bắt buộc của Spring AI. Đối với yêu cầu xóa, ứng dụng phải tìm đúng các document ID liên quan bằng chỉ mục/metadata đã lưu, rồi gọi API xóa của Vector Store phù hợp với backend. Không giả định mọi Vector Store hỗ trợ bộ lọc xóa theo metadata theo cùng một cách.
+This is **application-designed metadata**, not mandatory built-in Spring AI fields. For deletion requests, the application must locate the relevant document IDs via stored indexes/metadata, then call the backend-appropriate Vector Store delete API. Never assume all Vector Stores support metadata-filter deletion identically.
 
-Nếu sử dụng chiến lược truy xuất theo `topK` hoặc giới hạn token, việc một đoạn ký ức không còn xuất hiện trong prompt **không chứng minh** nó đã bị xóa khỏi kho vector.
+When using `topK` retrieval or token limits, the fact that a memory snippet no longer appears in prompts **does not prove** it was deleted from the vector store.
 
-### 7.2. Kho transcript có thể chứa nhiều thông tin hơn memory
+### 7.2. Transcript Stores Can Hold More Data Than Memory
 
-`ChatMemoryRepository` không mặc nhiên là lịch sử đầy đủ của ứng dụng:
+`ChatMemoryRepository` is not inherently the application's complete history:
 
-- `MessageWindowChatMemory` có thể loại thông điệp cũ theo cửa sổ.
-- JDBC Chat Memory cũ không lưu một số loại tool-call/tool-result.
-- Ứng dụng có thể ghi thêm phản hồi streaming, file đính kèm, sự kiện gọi tool, metadata và trạng thái nghiệp vụ vào transcript riêng.
+- `MessageWindowChatMemory` may evict older messages due to the window.
+- Legacy JDBC Chat Memory does not store certain tool-call/tool-result types.
+- The application may record streaming chunks, attachments, tool events, metadata, and business state in a dedicated transcript store.
 
-Khi người dùng yêu cầu **xóa toàn bộ lịch sử**, hãy xác định rõ dữ liệu cần xóa từ transcript theo chính sách retention. Việc chỉ chạy `deleteByConversationId` trên prompt memory là chưa đủ cho yêu cầu đó.
+When a user requests **to delete all history**, clearly identify the data to purge from the transcript according to retention policies. Running `deleteByConversationId` on prompt memory alone is insufficient for that requirement.
 
-### 7.3. Quyền riêng tư và bảo vệ dữ liệu
+### 7.3. Privacy and Data Protection
 
-Một quy trình xóa cần xem xét:
+A deletion workflow must consider:
 
-- **Phạm vi chủ thể:** xóa đúng hội thoại thuộc người dùng/tenant đã xác thực; tránh dùng câu lệnh xóa rộng toàn bảng.
-- **Tính tối thiểu:** không ghi nguyên văn nội dung nhạy cảm vào access log hoặc error log của thao tác xóa.
-- **Bảo mật khóa:** API key, token xác thực và chuỗi kết nối database không xuất hiện trong phản hồi/xử lý lỗi.
-- **Retention và backup:** quy định thời hạn giữ bản sao, quy trình khôi phục và cách ngăn dữ liệu đã xóa tái xuất hiện khi restore.
-- **Bằng chứng vận hành:** nếu cần audit, ghi sự kiện “ai yêu cầu xóa cái gì, khi nào, kết quả nào” với metadata tối thiểu; không giữ nội dung chat chỉ để chứng minh đã xóa.
-- **Quy định pháp lý:** có thể tồn tại ngoại lệ lưu giữ bắt buộc; ứng dụng cần công bố phạm vi và thời hạn thay vì cam kết xóa ngay mọi bản sao trong mọi trường hợp.
+- **Subject scope:** delete only conversations belonging to the authenticated user/tenant; avoid broad table-wide delete statements.
+- **Minimization:** never log sensitive message bodies verbatim in deletion access or error logs.
+- **Credential security:** API keys, auth tokens, and database connection strings must never appear in responses or error handling.
+- **Retention and backups:** define backup retention windows, restoration procedures, and how to prevent deleted data from reappearing after a restore.
+- **Operational evidence:** if auditing is required, log an event stating "who requested deletion of what, when, and with what result" using minimal metadata; do not retain chat content just to prove deletion.
+- **Legal obligations:** mandatory retention exceptions may exist; the application should disclose scope and retention timelines rather than promising instantaneous erasure of every copy in all circumstances.
 
-## 8. Spring AI 2.1: tương ứng với `SessionService.delete`
+## 8. Spring AI 2.1: Equivalent with `SessionService.delete`
 
-**Lưu ý về phiên bản:** Từ Spring AI **2.1.0**, dòng `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` được đánh dấu **deprecated**, dự kiến bỏ ở 3.0. Bài học này vẫn cần thiết để đọc hiểu và bảo trì API cũ, nhưng ứng dụng mới nên tìm hiểu **Session Memory**.
+**Version note:** Starting in Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked **deprecated**, slated for removal in 3.0. This lesson remains essential for reading and maintaining the legacy API, while new applications should explore **Session Memory**.
 
-Session Memory thay thế kiểu lưu “danh sách message của một conversation ID” bằng **session có event log**, hỗ trợ duy trì bản ghi và chọn active view cho prompt. Nó dùng API:
+Session Memory replaces storing "a message list for a conversation ID" with **a session backed by an event log**, supporting record durability and active-view selection for prompts. It uses the API:
 
 ```java
 import org.springframework.ai.session.SessionService;
@@ -484,27 +484,27 @@ public class SessionDeletionService {
 }
 ```
 
-`SessionService.delete(sessionId)` xóa **session và các event của session** trong Session Repository, theo hợp đồng API mới. `SessionService.deleteExpiredSessions(Instant before)` hỗ trợ xóa session hết hạn theo mốc thời gian, nhưng lịch chạy dọn dữ liệu cần được ứng dụng tự cấu hình; không mặc nhiên có scheduler chạy tự động.
+`SessionService.delete(sessionId)` removes **the session and its events** from the Session Repository under the new API contract. `SessionService.deleteExpiredSessions(Instant before)` supports deleting expired sessions by timestamp, though the cleanup schedule must be configured by the application; no automatic scheduler runs by default.
 
-So sánh nhanh:
+Quick comparison:
 
-| API cũ: Chat Memory | API mới: Session Memory |
+| Legacy API: Chat Memory | New API: Session Memory |
 | --- | --- |
 | `ChatMemory.clear(conversationId)` | `SessionService.delete(sessionId)` |
-| `ChatMemoryRepository.deleteByConversationId(conversationId)` | `SessionRepository.delete(sessionId)` hoặc gọi qua `SessionService` |
-| Repository chứa danh sách thông điệp có thể bị eviction | Event log của session; compaction chỉ thay active view |
-| Memory window phục vụ dựng prompt | Session active view phục vụ dựng prompt |
-| Không tự xóa transcript/vector độc lập | Cũng không tự xóa transcript/vector độc lập |
+| `ChatMemoryRepository.deleteByConversationId(conversationId)` | `SessionRepository.delete(sessionId)` or via `SessionService` |
+| Repository holds a message list subject to eviction | Session event log; compaction only changes the active view |
+| Memory window used to assemble prompts | Session active view used to assemble prompts |
+| Does not auto-delete independent transcripts/vectors | Also does not auto-delete independent transcripts/vectors |
 
-**Không gọi `deleteByConversationId` và kỳ vọng nó sẽ xóa `SessionService`.** Hai cơ chế sử dụng repository khác nhau, và bảng JDBC cũ `SPRING_AI_CHAT_MEMORY` không được tự động đọc/chuyển sang Session Memory. Khi di chuyển ứng dụng, phải tính đến dữ liệu cũ và các yêu cầu xóa theo đúng nguồn lưu trữ hiện có.
+**Do not call `deleteByConversationId` expecting it to clear `SessionService`.** The two mechanisms use different repositories, and the legacy JDBC table `SPRING_AI_CHAT_MEMORY` is not automatically read or migrated into Session Memory. When migrating an application, account for legacy data and delete requests against the actual active stores.
 
-Đặc biệt, **Session compaction không đồng nghĩa xóa dữ liệu**: compaction thêm một event ranh giới để giảm active view, vẫn giữ các event cũ trong log cho đến khi session bị xóa/retention tác động.
+In particular, **Session compaction does not mean deleting data**: compaction appends a boundary event to shrink the active view while retaining older events in the log until the session is deleted or retention acts on them.
 
-## 9. Kiểm tra thao tác xóa có hiệu lực
+## 9. Verifying That Deletion Takes Effect
 
-### 9.1. Kiểm tra ở cấp repository
+### 9.1. Verifying at the Repository Level
 
-Ví dụ kiểm thử minh họa bằng `InMemoryChatMemoryRepository`:
+Illustrative test using `InMemoryChatMemoryRepository`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -525,9 +525,9 @@ class ConversationDeletionTest {
             new InMemoryChatMemoryRepository();
 
         repository.saveAll("user-a:chat-1",
-            List.of(new UserMessage("Nội dung cần xóa")));
+            List.of(new UserMessage("Content to delete")));
         repository.saveAll("user-a:chat-2",
-            List.of(new UserMessage("Nội dung cần giữ")));
+            List.of(new UserMessage("Content to keep")));
 
         repository.deleteByConversationId("user-a:chat-1");
 
@@ -539,131 +539,131 @@ class ConversationDeletionTest {
 }
 ```
 
-Test này kiểm tra **đúng phạm vi repository**, không kiểm tra quyền hay các kho dữ liệu dẫn xuất. Với `JdbcChatMemoryRepository`, bổ sung integration test dùng đúng database/dialect đang triển khai. Nếu test phụ thuộc nhiều container/dịch vụ lưu trữ, hãy kiểm tra kết quả ở từng nơi và quy tắc retry lỗi.
+This test verifies **repository scope only**, not authorization or derived data stores. For `JdbcChatMemoryRepository`, add integration tests against the actual deployed database/dialect. If tests span multiple storage containers/services, verify results in each store as well as error-retry rules.
 
-### 9.2. Kiểm tra qua `ChatClient`
+### 9.2. Verifying Through `ChatClient`
 
-Để kiểm tra hiệu lực ở mức hành vi:
+To verify behavioral effect:
 
-1. Dùng conversation ID A, gửi tin nhắn chứa một sở thích dễ xác nhận.
-2. Chạy một lượt hỏi lại để xác nhận Memory Advisor đã truy xuất đúng ngữ cảnh.
-3. Xóa repository của A bằng API có kiểm tra quyền.
-4. Đọc repository của A, xác nhận danh sách rỗng khi không có request ghi đồng thời.
-5. Gửi lượt mới với cùng ID A. Kiểm tra prompt được dựng từ memory trống trước lượt mới, sau đó memory có thể được tạo lại từ các tin nhắn mới.
-6. Lặp lại với hội thoại B để bảo đảm xóa A không ảnh hưởng B.
+1. Using conversation ID A, send a message containing an easily verifiable preference.
+2. Run a follow-up question turn to confirm the Memory Advisor retrieved that context.
+3. Delete A's repository entries through an authorization-checked API.
+4. Read A from the repository and confirm an empty list when no concurrent writes occur.
+5. Send a new turn with the same ID A. Verify the prompt is built from empty memory before the new turn, after which memory can be populated again from new messages.
+6. Repeat with conversation B to ensure deleting A did not affect B.
 
-Không chỉ dựa vào câu trả lời ngôn ngữ tự nhiên của mô hình. Mô hình đôi khi đoán đúng thông tin cũ dù không có memory. Kết quả mạnh nhất ở lớp repository là trạng thái thực tế và cấu trúc prompt quan sát được trong môi trường test, với dữ liệu nhạy cảm đã được che.
+Do not rely solely on the model's natural-language reply. Models occasionally guess prior info even without memory. The strongest verification at the repository layer is actual stored state and observable prompt structure in a test environment with sensitive data masked.
 
-### 9.3. Ma trận tình huống cần kiểm tra
+### 9.3. Test Scenario Matrix
 
-| Tình huống | Cách kiểm tra | Kỳ vọng |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Xóa hội thoại đang có message | Gọi `deleteByConversationId(A)` rồi đọc A | A rỗng nếu không có ghi đồng thời |
-| Không ảnh hưởng hội thoại khác | Lưu A và B, chỉ xóa A | B giữ nguyên |
-| Xóa lặp | Gọi xóa A thêm lần nữa | Không xóa nhầm B, ứng dụng xử lý ổn định |
-| ID không tồn tại | Gọi với ID hợp lệ nhưng chưa có memory | Ứng dụng xử lý theo hợp đồng repo và API |
-| ID thuộc người khác | Gọi endpoint bằng tài khoản khác | Từ chối trước khi repository được gọi |
-| Có request đang chạy | Gây race giữa xóa và lượt ChatClient | Cơ chế chặn/điều phối không để dữ liệu tái xuất hiện ngoài ý muốn |
-| Có vector/summary | Lưu bản sao dẫn xuất trước khi xóa | Xóa/invalidate đúng phạm vi nếu yêu cầu là xóa dữ liệu toàn diện |
-| JDBC lỗi kết nối | Giả lập lỗi DB | API không trả “thành công” giả; có retry/giám sát |
-| Restart ứng dụng | Dùng JDBC repository sau xóa rồi restart | Dữ liệu đã xóa không phục hồi từ bảng active |
-| Phục hồi backup | Khôi phục bản sao cũ trong môi trường kiểm soát | Có quy trình áp dụng lại yêu cầu xóa/tombstone đúng chính sách |
+| Delete conversation with messages | Call `deleteByConversationId(A)` then read A | A is empty if no concurrent writes occur |
+| Other conversations unaffected | Save A and B, delete only A | B remains intact |
+| Repeated deletion | Call delete on A again | B is not accidentally deleted; application handles cleanly |
+| Nonexistent ID | Call with a valid ID that has no memory yet | Application handles per repo and API contracts |
+| Another user's ID | Call endpoint using a different account | Rejected before the repository is invoked |
+| In-flight request | Trigger a race between delete and a `ChatClient` turn | Blocking/coordination prevents unintended reappearance |
+| Vectors/summaries present | Save derived copies before deleting | Scoped deletion/invalidation when full erasure is requested |
+| JDBC connection error | Simulate DB failure | API does not return false "success"; retries/monitoring active |
+| Application restart | Use JDBC repository, delete, then restart | Deleted data does not return from active tables |
+| Backup restore | Restore an older snapshot in a controlled test | Policy-compliant replay of deletes/tombstones runs |
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-### Lỗi 1 — Xóa đúng tên phương thức nhưng sai repository
+### Pitfall 1 — Right Method Name, Wrong Repository
 
-Ứng dụng có hai `ChatMemoryRepository` hoặc môi trường database khác nhau. Service xóa trên bean A nhưng `ChatClient` đọc trên bean B.
+The application has two `ChatMemoryRepository` beans or points to different database environments. The deletion service hits bean A while `ChatClient` reads from bean B.
 
-**Xử lý:** kiểm tra wiring/bean, cấu hình `DataSource` và Advisor. Chắc chắn thao tác xóa hướng đến chính repository mà memory đang dùng.
+**Fix:** inspect bean wiring, `DataSource` configuration, and Advisor setup. Ensure deletion targets the exact repository used by memory.
 
-### Lỗi 2 — Dùng conversation ID chung
+### Pitfall 2 — Using a Shared Conversation ID
 
-Ví dụ mọi request đều dùng `"default"`. Khi xóa ID này, nhiều người dùng có thể mất chung ngữ cảnh hoặc đã bị trộn thông tin ngay từ trước.
+For instance, every request uses `"default"`. Deleting that ID wipes context for many users or mixes their data beforehand.
 
-**Xử lý:** sinh ID theo hội thoại và chủ sở hữu ở máy chủ, kiểm tra phân quyền, không dùng mặc định toàn hệ thống.
+**Fix:** generate per-conversation, owner-bound IDs on the server, enforce authorization, and never use a global default ID.
 
-### Lỗi 3 — Xóa trong repository nhưng UI vẫn thấy lịch sử
+### Pitfall 3 — Deleted from Repository, Yet History Still Shows in UI
 
-UI có thể đọc từ bảng transcript riêng. Đây có thể là hành vi đúng nếu API được mô tả là “xóa bộ nhớ gợi nhớ” chứ không phải “xóa tất cả lịch sử”.
+The UI may read from a separate transcript table. This can be expected behavior if the API is described as "clear recall memory" rather than "delete all history."
 
-**Xử lý:** phân biệt rõ hai mục đích sản phẩm. Nếu yêu cầu là xóa toàn bộ dữ liệu, điều phối xóa các kho phù hợp theo chính sách.
+**Fix:** clearly distinguish the two product intents. If full data erasure is required, orchestrate deletion across the appropriate stores per policy.
 
-### Lỗi 4 — Xóa rồi tin nhắn cũ tái xuất hiện
+### Pitfall 4 — Old Messages Reappear After Deletion
 
-Một lượt ChatClient đang chạy hoặc job đồng bộ muộn ghi lại message sau khi xóa.
+An in-flight `ChatClient` turn or delayed sync job writes messages back after the delete ran.
 
-**Xử lý:** quản lý trạng thái `DELETING/DELETED`, chặn lượt mới, điều phối lượt đang chạy, kiểm tra idempotency.
+**Fix:** manage `DELETING/DELETED` states, block new turns, coordinate in-flight turns, and check idempotency.
 
-### Lỗi 5 — Xóa memory nhưng Vector Store vẫn trả ký ức cũ
+### Pitfall 5 — Memory Cleared, Yet Vector Store Still Returns Old Memories
 
-Embedding đã được lưu độc lập, không nằm trong `ChatMemoryRepository`.
+Embeddings were stored independently, outside `ChatMemoryRepository`.
 
-**Xử lý:** thiết kế metadata `conversationId`/`tenantId`, lưu ánh xạ document ID và xóa/invalidate đúng các vector liên quan.
+**Fix:** design `conversationId`/`tenantId` metadata, track document ID mappings, and delete/invalidate the corresponding vectors.
 
-### Lỗi 6 — Dựa vào `void` để tuyên bố dữ liệu đã được xóa vĩnh viễn
+### Pitfall 6 — Relying on `void` to Claim Data Was Permanently Erased
 
-`void` chỉ là kiểu trả về; không có thống kê bản sao dữ liệu đã xóa. Hoàn thành một phương thức không chứng minh toàn bộ pipeline dữ liệu đã được làm sạch.
+`void` is just a return type; it provides no count of deleted copies. A method returning normally does not prove the entire data pipeline was scrubbed.
 
-**Xử lý:** tách kết quả theo kho, đối soát và dùng ngôn ngữ thông báo chính xác phạm vi.
+**Fix:** track per-store outcomes, reconcile, and phrase user notifications accurately within scope.
 
-### Lỗi 7 — Nhầm API của Chat Memory và Session Memory
+### Pitfall 7 — Mixing Up Chat Memory and Session Memory APIs
 
-Project đang dùng Spring AI 2.1 Session Advisors nhưng code xóa vẫn chỉ gọi `ChatMemoryRepository.deleteByConversationId`.
+The project uses Spring AI 2.1 Session Advisors, yet deletion code still only calls `ChatMemoryRepository.deleteByConversationId`.
 
-**Xử lý:** kiểm tra loại memory và repository thực sự được cấu hình. Với Session Memory, dùng `SessionService.delete(sessionId)` sau khi kiểm tra quyền.
+**Fix:** verify which memory and repository types are actually configured. For Session Memory, call `SessionService.delete(sessionId)` after authorization checks.
 
-## 11. Bài thực hành
+## 11. Practice Exercises
 
-### Bài tập A — Xóa một hội thoại, giữ các hội thoại còn lại
+### Exercise A — Delete One Conversation, Keep the Rest
 
-Tạo `InMemoryChatMemoryRepository` và lưu ba hội thoại:
+Create an `InMemoryChatMemoryRepository` and save three conversations:
 
 ```text
-tenant-1:user-A:conversation-1 → ["Xin chào", "Tôi đang học Java"]
-tenant-1:user-A:conversation-2 → ["Cho ví dụ Spring AI"]
-tenant-1:user-B:conversation-3 → ["Giải thích JDBC"]
+tenant-1:user-A:conversation-1 → ["Hello", "I am learning Java"]
+tenant-1:user-A:conversation-2 → ["Give a Spring AI example"]
+tenant-1:user-B:conversation-3 → ["Explain JDBC"]
 ```
 
-Gọi `deleteByConversationId("tenant-1:user-A:conversation-1")`. Viết kiểm thử chứng minh hội thoại 1 rỗng, hội thoại 2 và 3 không đổi. Sau đó thử xóa hội thoại 3 bằng tài khoản A ở cấp service: thao tác phải bị từ chối **trước khi gọi repository**.
+Call `deleteByConversationId("tenant-1:user-A:conversation-1")`. Write a test proving conversation 1 is empty while conversations 2 and 3 remain unchanged. Then attempt to delete conversation 3 using Account A at the service layer: the operation must be rejected **before calling the repository**.
 
-### Bài tập B — Reset ngữ cảnh trong `ChatClient`
+### Exercise B — Reset Context in `ChatClient`
 
-Tạo `MessageWindowChatMemory` với `maxMessages(6)` và một `MessageChatMemoryAdvisor`. Gửi hai lượt, xác nhận memory đã ghi thông điệp, gọi `chatMemory.clear(conversationId)`, đọc lại memory và bắt đầu câu hỏi mới. Giải thích vì sao lượt mới có thể tạo nội dung memory trở lại và điều đó khác với quy trình xóa vĩnh viễn toàn bộ conversation.
+Create a `MessageWindowChatMemory` with `maxMessages(6)` and a `MessageChatMemoryAdvisor`. Send two turns, verify memory recorded the messages, call `chatMemory.clear(conversationId)`, read memory again, and start a new question. Explain why the new turn repopulates memory and how that differs from permanently deleting an entire conversation.
 
-### Bài tập C — Xóa có nhiều kho
+### Exercise C — Multi-Store Deletion
 
-Thiết kế sơ đồ service có ba kho: `ChatMemoryRepository` (prompt memory), PostgreSQL transcript (lịch sử đầy đủ), Vector Store (ký ức dài hạn). Người dùng gửi yêu cầu “Xóa mọi dữ liệu của cuộc trò chuyện này”. Hãy định nghĩa:
+Design a service diagram with three stores: `ChatMemoryRepository` (prompt memory), PostgreSQL transcript (full history), and Vector Store (long-term memory). A user submits "Delete all data for this conversation." Define:
 
-- Bước xác thực chủ sở hữu và trạng thái hội thoại để ngăn ghi mới;
-- Các bản ghi phải xóa/invalidate ở từng kho;
-- Cách ghi nhận tiến độ khi xóa PostgreSQL thành công nhưng Vector Store lỗi;
-- Cách kiểm tra lại và retry mà không xóa nhầm hội thoại khác;
-- Thông báo cho người dùng phản ánh đúng trạng thái hoàn tất.
+- Owner authentication and conversation state transition to block new writes;
+- Which records must be deleted/invalidated in each store;
+- How progress is recorded if PostgreSQL succeeds while Vector Store fails;
+- How to verify and retry without accidentally deleting other conversations;
+- A user-facing message that accurately reflects completion status.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. `deleteByConversationId` nhận tham số nào?** Một `String conversationId`.
+**1. What parameter does `deleteByConversationId` take?** A `String conversationId`.
 
-**2. Nó có trả số thông điệp bị xóa không?** Không, kiểu trả về là `void`.
+**2. Does it return the number of deleted messages?** No, its return type is `void`.
 
-**3. `chatMemory.clear(id)` có phải một cách xóa ở tầng `ChatMemory` không?** Có; với `MessageWindowChatMemory` dùng repository, nó dọn memory của ID đó.
+**3. Is `chatMemory.clear(id)` a way to delete at the `ChatMemory` layer?** Yes; with a repository-backed `MessageWindowChatMemory`, it clears memory for that ID.
 
-**4. Xóa JDBC chat memory có xóa vector embedding và transcript khác không?** Không.
+**4. Does deleting JDBC chat memory delete vector embeddings and separate transcripts?** No.
 
-**5. Nếu một lượt đang chạy ghi message sau khi xóa, repository có thể lại có nội dung không?** Có. Cần điều phối đồng thời hoặc dùng ID mới/tombstone theo mục tiêu sản phẩm.
+**5. If an in-flight turn writes messages after deletion, can the repository contain data again?** Yes. Concurrency coordination or a new ID/tombstone is needed depending on product goals.
 
-**6. Session Memory 2.1 dùng API nào để xóa session và event?** `SessionService.delete(sessionId)`.
+**6. Which API does Session Memory 2.1 use to delete a session and its events?** `SessionService.delete(sessionId)`.
 
-**7. Chỉ cần ID khó đoán là đủ quyền xóa không?** Không. Luôn xác minh quyền của người gọi.
+**7. Is an unguessable ID alone sufficient authorization for deletion?** No. Always verify the caller's permissions.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Spring AI Reference — Chat Memory, Conversation IDs và Storage](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
-- [Spring AI Reference — ChatClient và Memory Advisors](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI Reference — Chat Memory, Conversation IDs, and Storage](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI Reference — ChatClient and Memory Advisors](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI API — ChatMemoryRepository](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html)
 - [Spring AI Reference — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)
 - [Spring AI API — SessionService](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/session/SessionService.html)
 - [Spring AI Reference — Vector Store API](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 
-> **Ghi nhớ:** `deleteByConversationId(conversationId)` xóa **thông điệp đang được lưu cho một ID trong `ChatMemoryRepository` cụ thể**. Một thao tác xóa an toàn phải kiểm tra quyền và xử lý ghi đồng thời; một yêu cầu xóa dữ liệu toàn diện còn phải xem xét transcript, Session Memory, Vector Store, summary, cache và chính sách lưu giữ.
+> **Remember:** `deleteByConversationId(conversationId)` deletes **the messages currently stored for one ID in a specific `ChatMemoryRepository`**. A safe deletion operation must enforce authorization and handle concurrent writes; a comprehensive data-erasure request must also account for transcripts, Session Memory, Vector Stores, summaries, caches, and retention policies.

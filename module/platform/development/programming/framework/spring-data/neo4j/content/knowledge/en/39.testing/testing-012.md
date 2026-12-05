@@ -1,40 +1,40 @@
-# Kiểm thử rollback, auditing, callback và xung đột đồng thời
+# Testing Rollback, Auditing, Callbacks, and Concurrent Conflicts
 
-Bài học này thuộc chương **Kiểm thử** của module **SPRING_DATA_NEO4J**. Một ứng dụng Spring Data Neo4j không chỉ cần kiểm tra repository có lưu và đọc đúng node hay không. Những lỗi khó phát hiện thường xuất hiện ở ranh giới transaction, khi dữ liệu phải rollback sau exception, auditing cần ghi đúng thời điểm, callback biến đổi entity trước hoặc sau khi ánh xạ, và nhiều request cùng cập nhật một node hoặc relationship.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_NEO4J** module. A Spring Data Neo4j application needs more than tests checking whether repositories save and load nodes properly. Subtle bugs often surface at transaction boundaries, when data must roll back after an exception, auditing must record accurate timestamps, callbacks transform entities before or after mapping, or multiple requests update the same node or relationship concurrently.
 
-Một bộ kiểm thử tốt cần xác minh cả kết quả cuối trong graph lẫn cách Spring Data Neo4j phối hợp với transaction manager và Neo4j Java Driver. Các tình huống cần kiểm tra gồm:
+A thorough test suite must verify both the final state in the graph and how Spring Data Neo4j coordinates with the transaction manager and Neo4j Java Driver. Scenarios to verify include:
 
-- Một nghiệp vụ gồm nhiều thao tác ghi phải rollback toàn bộ khi có lỗi.
-- Trường tạo/cập nhật và auditor phải được điền đúng.
-- Callback phải chạy đúng thời điểm và thay đổi đúng object được persistence.
-- Hai thao tác dùng cùng phiên bản entity không được âm thầm ghi đè thay đổi của nhau.
-- Các thao tác Cypher nguyên tử, lock contention và deadlock phải có hành vi có thể dự đoán.
+- A business flow spanning multiple write operations must roll back completely on error.
+- Created/modified timestamps and auditor fields must be populated accurately.
+- Callbacks must run at the right phase and mutate the object being persisted.
+- Two operations using the same entity version must not silently overwrite each other's changes.
+- Atomic Cypher operations, lock contention, and deadlocks must behave predictably.
 
-## 1. Chọn loại kiểm thử phù hợp
+## 1. Choosing the Right Test Type
 
-Có thể chia kiểm thử thành ba lớp:
+Testing can be divided into three layers:
 
-| Loại kiểm thử | Phạm vi | Công cụ phù hợp |
+| Test Type | Scope | Appropriate Tools |
 |---|---|---|
-| Unit test | Quy tắc domain, hàm chuyển đổi thuần, xử lý dữ liệu không truy cập database | JUnit, Mockito hoặc AssertJ |
-| Integration test | Repository, mapping, auditing, callback, Cypher và transaction thực tế | Spring Boot **@DataNeo4jTest** cùng Neo4j Testcontainers hoặc Neo4j Test Harness |
-| Concurrency/integration stress test | Xung đột phiên bản, lock contention, deadlock, retry và tải đồng thời | Neo4j thật hoặc Testcontainers, nhiều thread/session/transaction độc lập |
+| Unit test | Domain rules, pure conversion functions, data processing without database access | JUnit, Mockito, or AssertJ |
+| Integration test | Repositories, mapping, auditing, callbacks, Cypher, and real transactions | Spring Boot **@DataNeo4jTest** with Neo4j Testcontainers or Neo4j Test Harness |
+| Concurrency/integration stress test | Version conflicts, lock contention, deadlocks, retries, and concurrent load | Real Neo4j or Testcontainers, multiple independent threads/sessions/transactions |
 
-Không nên giả lập repository khi mục tiêu là kiểm tra rollback, auditing hoặc optimistic locking. Những hành vi này phụ thuộc vào transaction manager, mapping context và phản hồi thực tế từ Neo4j.
+Do not mock repositories when the goal is to test rollback, auditing, or optimistic locking. Those behaviors depend on the transaction manager, mapping context, and real responses from Neo4j.
 
-## 2. Dùng @DataNeo4jTest cho integration test
+## 2. Using @DataNeo4jTest for Integration Tests
 
-Spring Boot cung cấp **@DataNeo4jTest** trong spring-boot-starter-test. Test slice này cấu hình các thành phần cần cho kiểm thử SDN:
+Spring Boot provides **@DataNeo4jTest** in `spring-boot-starter-test`. This test slice configures components required for SDN testing:
 
-- Driver và hạ tầng kết nối theo cấu hình test.
-- Neo4jClient và Neo4jTemplate.
-- Transaction manager imperative hoặc reactive tương ứng.
-- Các repository Neo4j và entity được phát hiện.
-- Spring TestContext cho JUnit Jupiter.
+- Driver and connection infrastructure per test configuration.
+- `Neo4jClient` and `Neo4jTemplate`.
+- The corresponding imperative or reactive transaction manager.
+- Discovered Neo4j repositories and entities.
+- Spring TestContext for JUnit Jupiter.
 
-**@DataNeo4jTest** không tự khởi chạy một database. Test cần kết nối tới Neo4j Testcontainers, Neo4j Test Harness hoặc một database test được cấu hình riêng. Test Harness chạy cùng JVM và có thể nhanh, nhưng hiệu năng/thời gian không nhất thiết giống môi trường production.
+**@DataNeo4jTest** does not automatically start a database. Tests must connect to Neo4j Testcontainers, Neo4j Test Harness, or a separately configured test database. Test Harness runs in-JVM and can be fast, though its performance/timing does not necessarily match production environments.
 
-Ví dụ dùng Testcontainers:
+Example using Testcontainers:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -79,15 +79,15 @@ class Neo4jSliceTest {
 }
 ~~~
 
-Chọn image Neo4j tương thích với phiên bản Java Driver, Spring Boot và SDN mà ứng dụng đang dùng. Không dùng database production cho test rollback hoặc concurrency vì test có thể tạo, sửa và xóa dữ liệu thật.
+Choose a Neo4j image compatible with the Java Driver, Spring Boot, and SDN versions used by your application. Never use a production database for rollback or concurrency tests because tests create, modify, and delete real data.
 
-**@DataNeo4jTest** là test slice nên không tự quét mọi service component trong ứng dụng. Khi cần kiểm tra service transaction, import service vào test context bằng **@Import(ServiceClass.class)** hoặc dùng **@SpringBootTest** nếu cần toàn bộ application context.
+**@DataNeo4jTest** is a test slice, so it does not automatically scan every service component in the application. When testing service transactions, import the service into the test context using **@Import(ServiceClass.class)** or use **@SpringBootTest** if the full application context is needed.
 
-## 3. Transaction mặc định của @DataNeo4jTest
+## 3. Default Transaction Behavior of @DataNeo4jTest
 
-**@DataNeo4jTest** thêm một transaction imperative ngầm cho mỗi test method. Theo mặc định, transaction này rollback sau khi test kết thúc. Điều đó giúp dữ liệu tạo trong một test không tồn tại trong test tiếp theo.
+**@DataNeo4jTest** adds an implicit imperative transaction to each test method. By default, this transaction rolls back after the test finishes. That prevents data created in one test from lingering into the next test.
 
-Ví dụ:
+Example:
 
 ~~~java
 @DataNeo4jTest
@@ -105,20 +105,20 @@ class NoteRepositoryTest {
 }
 ~~~
 
-Sau khi test kết thúc, Spring TestContext rollback transaction của test. Tuy nhiên, cần hiểu đúng giới hạn:
+After the test completes, Spring TestContext rolls back the test transaction. However, understand the exact limitations:
 
-- Các repository call trong test thường tham gia transaction test đang mở.
-- Nếu service có propagation REQUIRED, service có thể tham gia transaction test đó thay vì mở một transaction độc lập.
-- Việc test tự kết thúc bằng rollback không chứng minh một service transaction đã rollback đúng tại thời điểm exception.
-- Transaction test mặc định là imperative. Nó không tự kiểm tra reactive transaction.
+- Repository calls in the test typically join the open test transaction.
+- If a service uses `REQUIRED` propagation, the service joins that test transaction instead of opening an independent transaction.
+- Having the test end with a rollback does not prove that a service transaction rolled back properly at the moment an exception was thrown.
+- The default test transaction is imperative. It does not automatically test reactive transactions.
 
-Khi cần kiểm tra ranh giới transaction thật của service, hãy tắt transaction do test quản lý bằng **@Transactional(propagation = Propagation.NOT_SUPPORTED)**. Khi đó, method service được Spring proxy sẽ mở và hoàn tất transaction riêng.
+When testing a service's real transaction boundary, disable the test-managed transaction with **@Transactional(propagation = Propagation.NOT_SUPPORTED)**. The Spring-proxied service method will then open and complete its own transaction.
 
-## 4. Kiểm thử rollback của một nghiệp vụ nhiều thao tác
+## 4. Testing Rollback of a Multi-Operation Workflow
 
-Giả sử một nghiệp vụ tạo node Note, sau đó ghi thêm node AuditMarker bằng Cypher. Nếu thao tác thứ hai hoặc logic nghiệp vụ ném exception, cả hai thay đổi phải rollback khi chúng nằm trong cùng Neo4j transaction.
+Suppose a business operation creates a `Note` node and then writes an `AuditMarker` node via Cypher. If the second operation or business logic throws an exception, both changes must roll back when they run inside the same Neo4j transaction.
 
-Entity và repository:
+Entity and repository:
 
 ~~~java
 package com.example.graph.domain;
@@ -174,7 +174,7 @@ public interface NoteRepository extends Neo4jRepository<Note, String> {
 }
 ~~~
 
-Service mở transaction:
+Service opening a transaction:
 
 ~~~java
 package com.example.graph.service;
@@ -213,9 +213,9 @@ public class NoteCommandService {
 }
 ~~~
 
-Repository và Neo4jClient cần dùng cùng hạ tầng Driver/transaction manager để câu Cypher tùy biến tham gia transaction đang mở. Không tự mở một session/transaction độc lập bằng Driver nếu mong đợi thao tác đó rollback cùng repository.
+The repository and `Neo4jClient` must share the same Driver/transaction manager infrastructure so custom Cypher statements join the open transaction. Do not manually open an independent Driver session/transaction if you expect that operation to roll back alongside the repository.
 
-Test phải không nằm trong transaction test-managed:
+The test must not run inside a test-managed transaction:
 
 ~~~java
 import com.example.graph.repository.NoteRepository;
@@ -267,13 +267,13 @@ class TransactionRollbackTest {
 }
 ~~~
 
-Test này xác nhận cả node được lưu bằng repository lẫn node được tạo bằng Neo4jClient đều biến mất sau rollback. Nếu chỉ kiểm tra repository, một transaction độc lập vô tình được mở bởi custom Driver code có thể vẫn commit mà test không phát hiện.
+This test confirms that both the node saved via the repository and the node created via `Neo4jClient` disappear after rollback. If only the repository were checked, an independent transaction accidentally opened by custom Driver code might still commit undetected.
 
-## 5. Quy tắc rollback với checked và unchecked exception
+## 5. Rollback Rules with Checked and Unchecked Exceptions
 
-Theo mặc định của Spring @Transactional, transaction rollback khi method ném RuntimeException hoặc Error. Checked exception không tự động kích hoạt rollback theo quy tắc mặc định.
+By default in Spring `@Transactional`, transactions roll back when a method throws a `RuntimeException` or `Error`. Checked exceptions do not trigger rollback automatically under default rules.
 
-Nếu nghiệp vụ dùng checked exception để báo lỗi cần rollback, khai báo rõ:
+If business logic uses a checked exception to signal an error requiring rollback, declare it explicitly:
 
 ~~~java
 public class ImportFailedException extends Exception {
@@ -289,33 +289,33 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Transactional(rollbackFor = ImportFailedException.class)
 public void importGraph() throws ImportFailedException {
-    // ghi nhiều node và relationship
+    // write multiple nodes and relationships
     throw new ImportFailedException("Invalid graph data");
 }
 ~~~
 
-Không bắt exception rồi bỏ qua nếu muốn transaction rollback. Nếu bắt exception để bổ sung log hoặc chuyển đổi kiểu lỗi, hãy ném lại exception phù hợp hoặc đánh dấu transaction rollback-only khi thật sự cần.
+Do not catch and swallow an exception if you want the transaction to roll back. If you catch an exception to log or translate the error type, rethrow an appropriate exception or explicitly mark the transaction rollback-only when genuinely required.
 
-Một lỗi thường gặp trong test là bắt exception bên trong method @Transactional rồi tiếp tục trả về bình thường. Khi đó, Spring có thể không nhận được tín hiệu lỗi để rollback theo quy tắc mong đợi. Hãy để exception đi qua transaction interceptor hoặc đánh dấu rollback-only một cách tường minh.
+A common testing mistake is catching an exception inside a `@Transactional` method and returning normally. When that happens, Spring may not receive an error signal to roll back as expected. Let the exception propagate through the transaction interceptor or mark rollback-only explicitly.
 
-## 6. Phân biệt rollback của database và trạng thái object trong bộ nhớ
+## 6. Distinguishing Database Rollback from In-Memory Object State
 
-Rollback khôi phục graph trong database về trạng thái trước transaction. Nó không tự khôi phục object Java mà ứng dụng đang giữ.
+Rollback restores the graph in the database to its pre-transaction state. It does not automatically revert Java objects held in memory by the application.
 
-Ví dụ, sau repository.save(note), object note có thể đã được cập nhật ID, version, @CreatedDate hoặc @LastModifiedDate. Nếu transaction sau đó rollback, các giá trị trong object vẫn có thể còn nguyên dù node không tồn tại trong Neo4j.
+For example, after `repository.save(note)`, the `note` object may already have updated ID, version, `@CreatedDate`, or `@LastModifiedDate` fields. If the transaction subsequently rolls back, those values on the object may still remain even though the node does not exist in Neo4j.
 
-Vì vậy:
+Therefore:
 
-- Sau rollback, không dùng lại object đã thay đổi như thể nó phản ánh trạng thái database.
-- Nếu cần tiếp tục nghiệp vụ, hãy tải lại entity trong transaction mới.
-- Trong test, xác minh trạng thái bằng repository hoặc query mới sau khi transaction kết thúc.
-- Không dùng giá trị trong object tại thời điểm exception làm bằng chứng rằng dữ liệu đã commit.
+- After rollback, do not reuse the mutated object as though it reflects database state.
+- To continue processing, reload the entity in a new transaction.
+- In tests, verify state via repositories or new queries after the transaction finishes.
+- Never use values on an object at the moment of an exception as proof that data was committed.
 
-## 7. Kiểm thử auditing với DateTimeProvider xác định
+## 7. Testing Auditing with a Deterministic DateTimeProvider
 
-Auditing của Spring Data Neo4j hỗ trợ @CreatedDate và @LastModifiedDate. Hãy bật @EnableNeo4jAuditing và cung cấp DateTimeProvider có thời gian xác định trong test.
+Spring Data Neo4j auditing supports `@CreatedDate` and `@LastModifiedDate`. Enable `@EnableNeo4jAuditing` and supply a deterministic `DateTimeProvider` in tests.
 
-Thêm trường audit vào entity:
+Add audit fields to the entity:
 
 ~~~java
 import java.time.Instant;
@@ -338,7 +338,7 @@ public Instant getLastModifiedAt() {
 }
 ~~~
 
-Provider có thể dùng AtomicReference<Instant> để test chủ động thay đổi thời gian:
+The provider can use `AtomicReference<Instant>` so tests can control time explicitly:
 
 ~~~java
 import java.time.Instant;
@@ -364,7 +364,7 @@ public class MutableDateTimeProvider implements DateTimeProvider {
 }
 ~~~
 
-Cấu hình test:
+Test configuration:
 
 ~~~java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -385,7 +385,7 @@ public class AuditingTestConfiguration {
 }
 ~~~
 
-Test tạo rồi cập nhật cùng một entity:
+Test creating and then updating the same entity:
 
 ~~~java
 import java.time.Instant;
@@ -431,29 +431,29 @@ class NoteAuditingTest {
 }
 ~~~
 
-Test trên dùng modifyOnCreate = true, nên @LastModifiedDate được điền ngay lần lưu đầu. Nếu cấu hình modifyOnCreate = false, hãy điều chỉnh expectation cho lần tạo. Không dùng Thread.sleep() để đợi thời gian thay đổi; provider xác định làm test nhanh và lặp lại ổn định.
+This test uses `modifyOnCreate = true`, so `@LastModifiedDate` is populated on the initial save. If configured with `modifyOnCreate = false`, adjust expectations for creation. Never use `Thread.sleep()` to wait for time to advance; a deterministic provider keeps tests fast and reliably repeatable.
 
-Nếu entity có @CreatedBy hoặc @LastModifiedBy, cần cấu hình AuditorAware<T> để cung cấp principal. Chỉ theo dõi ngày tạo/cập nhật thì không cần auditor provider.
+If the entity uses `@CreatedBy` or `@LastModifiedBy`, configure an `AuditorAware<T>` to supply the principal. Tracking only creation/modification dates does not require an auditor provider.
 
-## 8. Kiểm thử auditing khi transaction rollback
+## 8. Testing Auditing on Transaction Rollback
 
-Auditing callback chạy trước khi entity được bind và ghi xuống graph. Nếu transaction rollback, các property audit đã được ghi trong transaction cũng rollback cùng node.
+Auditing callbacks run before the entity is bound and written to the graph. If the transaction rolls back, audit properties written within the transaction also roll back along with the node.
 
-Một test có thể:
+A test can:
 
-1. Đặt DateTimeProvider ở thời điểm cố định.
-2. Gọi service @Transactional để lưu entity có @CreatedDate.
-3. Cố ý ném unchecked exception sau khi lưu.
-4. Xác nhận repository không tìm thấy entity sau rollback.
-5. Không dùng object Java đã lưu làm bằng chứng entity còn tồn tại.
+1. Set `DateTimeProvider` to a fixed timestamp.
+2. Call a `@Transactional` service to save an entity with `@CreatedDate`.
+3. Intentionally throw an unchecked exception after saving.
+4. Confirm the repository cannot find the entity after rollback.
+5. Never use the saved Java object as proof that the entity still exists.
 
-Lưu ý: nếu callback ghi log hoặc gọi một hệ thống ngoài, hành động bên ngoài đó không tự rollback cùng Neo4j. Callback nên tập trung vào việc chuẩn bị entity. Với side effect chỉ được thực hiện sau khi commit, dùng event được xử lý ở pha AFTER_COMMIT hoặc transactional outbox.
+Note: if a callback logs or calls an external system, that external action does not automatically roll back with Neo4j. Callbacks should focus on preparing the entity. For side effects that must occur only after commit, use events handled in the `AFTER_COMMIT` phase or a transactional outbox.
 
-## 9. Kiểm thử BeforeBindCallback
+## 9. Testing BeforeBindCallback
 
-BeforeBindCallback<T> được gọi trước khi SDN chuyển entity thành record để ghi vào Neo4j. Callback có thể trả về chính entity đã sửa hoặc một instance mới.
+`BeforeBindCallback<T>` is invoked before SDN converts the entity into a record to write to Neo4j. The callback may return the modified entity itself or a new instance.
 
-Ví dụ chuẩn hóa tiêu đề trước khi lưu:
+Example normalizing the title before saving:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -474,7 +474,7 @@ public class NoteCallbackConfiguration {
 }
 ~~~
 
-Kiểm thử callback qua repository:
+Testing the callback through the repository:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -504,15 +504,15 @@ class NoteCallbackTest {
 }
 ~~~
 
-Test đọc lại entity từ database để xác nhận giá trị đã được ghi, thay vì chỉ kiểm tra object đầu vào đã bị callback sửa trong bộ nhớ.
+The test reloads the entity from the database to confirm the normalized value was persisted, rather than only inspecting the input object mutated in memory by the callback.
 
-Nhiều BeforeBindCallback có thể cùng tồn tại. Nếu thứ tự có ý nghĩa, triển khai Ordered hoặc dùng @Order để xác định trình tự. Không dựa vào thứ tự khởi tạo bean ngẫu nhiên.
+Multiple `BeforeBindCallback` beans can coexist. If ordering matters, implement `Ordered` or use `@Order` to define execution order. Do not rely on arbitrary bean initialization order.
 
-## 10. Kiểm thử AfterConvertCallback
+## 10. Testing AfterConvertCallback
 
-AfterConvertCallback<T> chạy sau khi SDN đã đọc record và hydrate entity cùng các association. Callback có thể điều chỉnh instance được trả về cho phần còn lại của quá trình đọc.
+`AfterConvertCallback<T>` runs after SDN reads a record and hydrates the entity along with its associations. The callback can adjust the instance returned for the remainder of the read operation.
 
-Ví dụ thêm nhãn hiển thị chỉ dùng trong ứng dụng:
+Example adding a display label used only in the application:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -533,9 +533,9 @@ public class NoteReadCallbackConfiguration {
 }
 ~~~
 
-SDN không có ReactiveAfterConvertCallback riêng; AfterConvertCallback có thể được dùng cho cả luồng imperative và reactive.
+SDN has no separate `ReactiveAfterConvertCallback`; `AfterConvertCallback` can be used for both imperative and reactive flows.
 
-Trường displayTitle nên được đánh dấu @Transient nếu không muốn lưu thành property Neo4j:
+The `displayTitle` field should be annotated with `@Transient` if you do not want it stored as a Neo4j property:
 
 ~~~java
 import org.springframework.data.annotation.Transient;
@@ -552,14 +552,14 @@ public void setDisplayTitle(String displayTitle) {
 }
 ~~~
 
-Kiểm thử cần phân biệt hai trạng thái:
+Tests must distinguish two states:
 
-- Object sau khi đọc có thể chứa displayTitle do callback tạo ra.
-- Graph vẫn không có property displayTitle nếu trường được đánh dấu transient.
+- The loaded object contains `displayTitle` populated by the callback.
+- The graph still lacks any `displayTitle` property if the field is marked transient.
 
-AfterConvertCallback không phải nơi để ghi ngược thay đổi vào database. Nếu callback thay đổi một field persistent trên object được đọc rồi ứng dụng lưu lại object đó, thay đổi có thể được ghi trong lần save sau; đó là một thao tác persistence riêng.
+`AfterConvertCallback` is not the place to write changes back to the database. If the callback modifies a persistent field on a loaded object and the application later saves that object, that change may be persisted on the subsequent save; that is a separate persistence operation.
 
-Có thể xác minh callback khi đọc và xác minh property transient không được lưu:
+You can verify both the read callback and that the transient property is not persisted:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -603,33 +603,33 @@ class NoteReadCallbackTest {
 }
 ~~~
 
-## 11. Callback và auditing có chạy với mọi câu Cypher không?
+## 11. Do Callbacks and Auditing Run for Every Cypher Query?
 
-Không. Callback của SDN gắn với quá trình mapping entity.
+No. SDN callbacks are tied to entity mapping.
 
-| Đường truy cập | BeforeBindCallback | Auditing entity | AfterConvertCallback |
+| Access Path | BeforeBindCallback | Entity Auditing | AfterConvertCallback |
 |---|---|---|---|
-| repository.save(entity) | Có | Có, nếu bật auditing | Có thể chạy khi hydrate kết quả |
-| Neo4jTemplate.save(entity) | Có | Có, nếu bật auditing | Có thể chạy khi hydrate kết quả |
-| Neo4jClient.query(...).run() ghi Cypher thô | Không | Không tự chạy | Không có entity để hydrate |
-| Driver Session.run(...) trực tiếp | Không | Không tự chạy | Không có entity để hydrate |
-| Query trả entity qua cơ chế mapping SDN | Không có bước bind entity để ghi | Không tự điền audit lúc query đọc | Có thể chạy sau khi hydrate entity |
+| `repository.save(entity)` | Yes | Yes, if auditing enabled | May run when hydrating results |
+| `Neo4jTemplate.save(entity)` | Yes | Yes, if auditing enabled | May run when hydrating results |
+| `Neo4jClient.query(...).run()` raw Cypher write | No | Does not run automatically | No entity to hydrate |
+| Direct Driver `Session.run(...)` | No | Does not run automatically | No entity to hydrate |
+| Query returning entity via SDN mapping | No entity bind step for write | Does not populate audit on read query | Can run after hydrating entity |
 
-Nếu custom Cypher trực tiếp tạo hoặc cập nhật node, hãy tự đặt các property audit trong câu lệnh hoặc gọi một đường ghi entity có auditing. Không giả định annotation trên entity tự động tác động tới mọi lệnh Cypher.
+If custom Cypher directly creates or updates nodes, set audit properties explicitly in the statement or route through an audited entity write path. Do not assume annotations on an entity automatically affect arbitrary Cypher commands.
 
-## 12. Optimistic locking với @Version
+## 12. Optimistic Locking with @Version
 
-Spring Data Neo4j hỗ trợ optimistic locking bằng @Version trên field kiểu Long. SDN tự quản lý version:
+Spring Data Neo4j supports optimistic locking via `@Version` on a `Long` field. SDN manages the version automatically:
 
-- Entity mới nhận giá trị version ban đầu do SDN quản lý.
-- Mỗi lần cập nhật thành công, version được tăng tự động.
-- Khi lưu một entity mang version cũ, SDN phát hiện version trong database đã thay đổi và ném OptimisticLockingFailureException.
-- Ứng dụng cần tải phiên bản mới nhất, hợp nhất ý định nghiệp vụ rồi mới thử lưu lại.
+- New entities receive an initial version managed by SDN.
+- On each successful update, the version increments automatically.
+- When saving an entity carrying a stale version, SDN detects that the version in the database has changed and throws `OptimisticLockingFailureException`.
+- The application must load the latest version, merge business intent, and only then attempt to save again.
 
-Không tự tăng hoặc gán version bằng code nghiệp vụ.
-Với entity dùng business ID do ứng dụng cấp, @Version cũng là metadata quan trọng để SDN phân biệt trạng thái mới và đã tồn tại; version mới thường bắt đầu từ 0.
+Never manually increment or assign the version in business code.
+For entities using application-assigned business IDs, `@Version` is also essential metadata for SDN to distinguish new from existing state; new versions typically start at `0`.
 
-Ví dụ entity dùng business ID:
+Example entity with a business ID:
 
 ~~~java
 @Node("Note")
@@ -647,13 +647,13 @@ public class Note {
 }
 ~~~
 
-Với business ID do ứng dụng cấp, @Version cũng giúp SDN phân biệt entity mới với entity đã tồn tại. Không bỏ version field khỏi entity chỉ vì ID đã là duy nhất.
+With application-assigned business IDs, `@Version` also lets SDN distinguish new entities from existing ones. Do not omit the version field just because the ID is already unique.
 
-## 13. Kiểm thử stale update một cách xác định
+## 13. Testing Stale Updates Deterministically
 
-Không nhất thiết phải tạo một cuộc đua thread khó tái hiện để kiểm tra optimistic locking. Có thể tải cùng entity hai lần, giữ hai snapshot cùng version, lưu snapshot thứ nhất rồi thử lưu snapshot thứ hai.
+You do not necessarily need a hard-to-reproduce thread race to test optimistic locking. You can load the same entity twice, hold two snapshots with the same version, save the first snapshot, and then attempt to save the second snapshot.
 
-Service phải được gọi qua Spring proxy để mỗi method có transaction riêng:
+The service must be called through its Spring proxy so each method gets its own transaction:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -682,7 +682,7 @@ public class NoteEditService {
 }
 ~~~
 
-Test không mở transaction bao ngoài:
+Test without an enclosing outer transaction:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -737,11 +737,11 @@ class OptimisticLockingTest {
 }
 ~~~
 
-Test này mô phỏng hai editor đọc cùng một phiên bản. Sau khi editor thứ nhất commit, editor thứ hai không được phép ghi snapshot cũ và âm thầm ghi đè dữ liệu. Kiểm tra entity cuối cùng để xác nhận giá trị của lần cập nhật hợp lệ vẫn được giữ.
+This test simulates two editors reading the same version. After the first editor commits, the second editor is forbidden from writing a stale snapshot and silently overwriting data. Inspect the final entity to confirm the valid update's value is preserved.
 
-## 14. Kiểm thử hai transaction đồng thời bằng barrier
+## 14. Testing Two Concurrent Transactions with a Barrier
 
-Để kiểm tra tương tác giữa các transaction thực sự chạy trên hai thread, có thể dùng CountDownLatch trong test-only service. Mỗi invocation mở transaction riêng, đọc cùng version, chờ cả hai thread đã đọc xong rồi mới ghi.
+To verify interaction between transactions genuinely running on two threads, you can use a `CountDownLatch` in a test-only service. Each invocation opens its own transaction, reads the same version, waits for both threads to finish reading, and then writes.
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -786,7 +786,7 @@ public class ConcurrentNoteService {
 }
 ~~~
 
-Test chạy hai invocation qua cùng Spring bean proxy:
+The test runs two invocations through the same Spring bean proxy:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -873,14 +873,14 @@ class ConcurrentNoteUpdateTest {
 }
 ~~~
 
-Barrier buộc cả hai transaction đọc trước khi được phép ghi. Vì vậy, hai transaction bắt đầu với cùng version và một transaction phải thất bại sau khi transaction còn lại commit. Test cần có timeout để không treo CI nếu một thread không đến được barrier.
+The barrier forces both transactions to read before either is allowed to write. Thus, both transactions start with the same version and one must fail after the other commits. The test must include timeouts so CI cannot hang if a thread fails to reach the barrier.
 
-Đây là integration test có điều phối nên nên chạy trên Neo4j test instance thật hoặc Testcontainers. Không dùng chung transaction test-managed giữa các thread; mỗi service invocation cần đi qua proxy và có transaction riêng.
-Việc chờ barrier bên trong transaction chỉ phục vụ kiểm thử để giữ hai transaction cùng đọc một version; không đưa thao tác chờ hoặc I/O ngoài database vào transaction nghiệp vụ production.
+This is a coordinated integration test and should run against a real Neo4j test instance or Testcontainers. Never share a test-managed transaction across threads; each service invocation must pass through the proxy and hold its own transaction.
+Waiting on a barrier inside a transaction is strictly for testing to keep two transactions reading the same version; never place waits or external I/O inside production business transactions.
 
-## 15. Cách xử lý OptimisticLockingFailureException
+## 15. Handling OptimisticLockingFailureException
 
-Không retry bằng cách lưu lại chính object stale. Cách đúng là tải lại version hiện tại và hợp nhất ý định nghiệp vụ:
+Never retry by saving the same stale object again. The right approach is reloading the current version and merging business intent:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -910,15 +910,15 @@ public class NoteRetryCoordinator {
 }
 ~~~
 
-Coordinator là một Spring bean riêng và không mở transaction bao ngoài. Các lời gọi qua NoteEditService đi qua proxy để mỗi lần tải/lưu có transaction boundary riêng. Đây chỉ là minh họa cho một lần tải lại; trong production, retry nên có giới hạn, backoff và chính sách merge theo nghiệp vụ. Không phải mọi xung đột đều có thể giải quyết bằng cách ghi đè field của người khác. Nếu hai người cùng thay đổi một tập dữ liệu không thể merge, hãy trả conflict cho client để người dùng quyết định.
+The coordinator is a separate Spring bean and does not open an enclosing transaction. Calls to `NoteEditService` pass through its proxy so each load/save gets its own transaction boundary. This illustrates a single reload; in production, retries should have limits, backoff, and a business-appropriate merge policy. Not every conflict can be resolved by overwriting someone else's field. If two users edit incompatible fields of the same dataset, return a conflict to the client so the user can decide.
 
-Đặt retry ở service boundary phù hợp và bảo đảm mỗi lần thử bắt đầu trong transaction mới. Không bắt exception rồi tiếp tục dùng transaction đã bị đánh dấu rollback-only.
+Place retries at the proper service boundary and ensure every attempt starts in a fresh transaction. Never catch an exception and keep using a transaction already marked rollback-only.
 
-## 16. Read-committed, write lock và lost update trong Neo4j
+## 16. Read-Committed, Write Locks, and Lost Updates in Neo4j
 
-Neo4j mặc định dùng isolation level read committed. Một transaction đọc node hoặc relationship không khóa dữ liệu đó để ngăn transaction khác cập nhật trước khi transaction đọc kết thúc. Neo4j tự lấy write lock khi thực hiện nhiều loại thao tác ghi, nhưng điều đó không có nghĩa mọi chuỗi đọc-sửa-ghi ở tầng ứng dụng đều tránh được lost update.
+Neo4j defaults to read committed isolation. A transaction reading a node or relationship does not lock that data to prevent another transaction from updating it before the reader finishes. Neo4j automatically acquires write locks when executing many types of write operations, but that does not prevent lost updates across application-level read-modify-write sequences.
 
-Ví dụ một câu Cypher tăng counter có phụ thuộc trực tiếp vào property đang cập nhật:
+Example of a Cypher counter increment that depends directly on the property being updated:
 
 ~~~cypher
 MATCH (c:Counter {id: $id})
@@ -926,9 +926,9 @@ SET c.value = c.value + $delta
 RETURN c.value AS value
 ~~~
 
-Cypher tự lấy write lock trước khi đọc property trong biểu thức cập nhật. Điều này bảo vệ phép tăng nguyên tử khỏi một số trường hợp lost update.
+Cypher acquires a write lock before reading the property inside the update expression. This protects atomic increments against certain lost-update scenarios.
 
-Ngược lại, nếu ứng dụng đọc giá trị trong một câu lệnh trước, tính toán ở Java, rồi gửi giá trị tuyệt đối trong câu lệnh sau, hai transaction có thể cùng tính từ một giá trị cũ và ghi đè nhau:
+Conversely, if the application reads the value in one statement, computes in Java, and sends an absolute value in a later statement, two transactions can compute from the same stale value and overwrite each other:
 
 ~~~java
 long current = counterRepository.findValue(id);
@@ -936,11 +936,11 @@ long next = current + delta;
 counterRepository.setValue(id, next);
 ~~~
 
-Nếu use case chỉ là tăng/giảm một giá trị, ưu tiên thực hiện phép toán ngay trong một câu Cypher có phụ thuộc trực tiếp vào property. Nếu cần bảo vệ một aggregate entity được đọc rồi chỉnh sửa trong Java, dùng @Version để phát hiện stale update.
+If the use case is simply incrementing/decrementing a value, prefer performing the arithmetic inside a single Cypher statement referencing the property directly. When protecting an aggregate entity read and modified in Java, use `@Version` to detect stale updates.
 
-## 17. Kiểm thử custom Cypher với version compare-and-set
+## 17. Testing Custom Cypher with Version Compare-and-Set
 
-Một câu Cypher tùy biến không tự đi qua quy trình repository.save(entity) và không nên được giả định là tự áp dụng @Version hoặc entity callbacks. Nếu custom query phải cập nhật entity có version, hãy đưa điều kiện version vào query:
+A custom Cypher query does not pass through `repository.save(entity)` and must not be assumed to automatically apply `@Version` or entity callbacks. If a custom query must update a versioned entity, include the version check directly in the query:
 
 ~~~cypher
 MATCH (n:Note {id: $id})
@@ -950,50 +950,50 @@ SET n.title = $title,
 RETURN n
 ~~~
 
-Nếu không có record trả về, version không còn khớp hoặc entity không tồn tại. Ứng dụng cần phân biệt hai trường hợp nếu hợp đồng API yêu cầu, ví dụ kiểm tra tồn tại bằng một truy vấn riêng hoặc trả conflict chung cho stale write.
+If no record is returned, either the version no longer matches or the entity does not exist. The application must distinguish those two cases if required by the API contract, such as checking existence in a separate query or returning a general conflict for stale writes.
 
-Test custom query nên xác minh:
+Custom query tests should verify:
 
-- Version cũ cho phép cập nhật đúng một lần.
-- Cùng version cũ được dùng lần thứ hai không cập nhật tiếp.
-- Version mới có thể cập nhật thành công.
-- Các callback/auditing không tự chạy cho query ghi thô; query phải tự xử lý property cần thiết.
+- The old version permits updating exactly once.
+- Using the same old version a second time performs no further update.
+- The new version can update successfully.
+- Callbacks/auditing do not run automatically on raw write queries; the query must handle required properties itself.
 
-## 18. Deadlock và thứ tự ghi
+## 18. Deadlocks and Write Ordering
 
-Deadlock xảy ra khi hai transaction giữ lock mà transaction kia cần. Ví dụ:
+Deadlocks occur when two transactions hold locks that the other transaction needs. For example:
 
-- Transaction A cập nhật node A, sau đó chờ node B.
-- Transaction B cập nhật node B, sau đó chờ node A.
+- Transaction A updates node A, then waits for node B.
+- Transaction B updates node B, then waits for node A.
 
-Neo4j phát hiện deadlock và kết thúc một transaction với mã lỗi transient như Neo.TransientError.Transaction.DeadlockDetected. Các lock của transaction bị kết thúc được giải phóng khi transaction rollback.
+Neo4j detects the deadlock and terminates one transaction with a transient error code such as `Neo.TransientError.Transaction.DeadlockDetected`. Locks held by the terminated transaction are released when the transaction rolls back.
 
-Để giảm deadlock:
+To reduce deadlocks:
 
-- Luôn cập nhật nhiều node/relationship theo cùng một thứ tự ổn định, chẳng hạn sắp xếp ID tăng dần.
-- Tránh transaction mở lâu và tránh chờ dịch vụ bên ngoài trong lúc đang giữ lock.
-- Giảm số entity dùng chung bị nhiều request cập nhật cùng lúc.
-- Chia batch lớn thành các transaction nhỏ.
-- Chỉ retry lỗi transient khi toàn bộ thao tác có thể chạy lại an toàn.
+- Always update multiple nodes/relationships in a consistent deterministic order, such as ascending ID order.
+- Avoid long-running transactions and never wait on external services while holding locks.
+- Reduce shared entities updated concurrently by many requests.
+- Split large batches into smaller transactions.
+- Only retry transient errors when the entire operation can safely re-execute.
 
-Không nên viết test unit dựa vào một lịch thread cụ thể để bắt buộc deadlock xảy ra. Deadlock phụ thuộc timing, lock order và query plan; hãy dùng stress/integration test có kiểm soát và quan sát mã lỗi, thay vì giả định một interleaving luôn xảy ra.
+Do not write unit tests relying on a specific thread schedule to force a deadlock. Deadlocks depend on timing, lock order, and query plans; use controlled stress/integration tests and observe error codes rather than assuming a particular interleaving will always occur.
 
-## 19. Retry transaction và tính idempotent
+## 19. Transaction Retries and Idempotency
 
-Neo4j Java Driver managed transaction function có thể tự chạy lại callback khi gặp lỗi transient. Do callback có thể được thực thi nhiều lần, logic bên trong phải idempotent:
+Neo4j Java Driver managed transaction functions may automatically re-execute callbacks upon encountering transient errors. Because callbacks can execute multiple times, logic inside them must be idempotent:
 
-- Không gửi email hoặc gọi payment API trực tiếp trong transaction callback.
-- Không tăng biến static hoặc sửa global state như một side effect của mỗi lần thử.
-- Dùng khóa nghiệp vụ và MERGE có định danh ổn định cho thao tác tạo dữ liệu có thể retry.
-- Chỉ commit side effect ngoài database sau khi transaction đã commit hoặc dùng transactional outbox.
+- Do not send emails or call payment APIs directly inside a transaction callback.
+- Do not increment static counters or mutate global state as a side effect of each attempt.
+- Use business keys and `MERGE` with stable identifiers for retryable creation operations.
+- Only commit external side effects after the transaction has committed, or use a transactional outbox.
 
-Đừng mặc định một method Spring @Transactional sẽ tự động được gọi lại khi có deadlock hoặc optimistic locking failure. Nếu cần retry ở tầng Spring, thiết kế retry boundary rõ ràng để mỗi lần thử có transaction mới và bắt đầu từ dữ liệu mới nhất.
+Do not assume a Spring `@Transactional` method will automatically retry on a deadlock or optimistic locking failure. If retries are needed at the Spring layer, design an explicit retry boundary so each attempt opens a fresh transaction starting from the latest data.
 
-## 20. Kiểm thử reactive rollback
+## 20. Testing Reactive Rollback
 
-@DataNeo4jTest có thể cấu hình cả imperative và reactive infrastructure, nhưng transaction ngầm của test slice là imperative. Để kiểm tra reactive transaction, dùng ReactiveTransactionManager và TransactionalOperator.
+`@DataNeo4jTest` can configure both imperative and reactive infrastructure, yet the test slice's implicit transaction is imperative. To test reactive transactions, use `ReactiveTransactionManager` and `TransactionalOperator`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -1037,9 +1037,9 @@ class ReactiveRollbackTest {
 }
 ~~~
 
-Trong reactive test, không dùng block() hoặc tự subscribe() để kiểm tra transaction. Hãy nối các thao tác vào cùng publisher và dùng StepVerifier để tạo subscription. Nếu test slice đang mở imperative test transaction, hãy vô hiệu hóa transaction test-managed cho test reactive và để TransactionalOperator điều khiển transaction cần xác minh.
+In reactive tests, do not use `block()` or manually call `subscribe()` to test transactions. Chain operations onto the same publisher and use `StepVerifier` to create the subscription. If the test slice opens an imperative test transaction, disable the test-managed transaction for reactive tests and let `TransactionalOperator` govern the transaction under verification.
 
-Repository reactive dùng trong ví dụ:
+Reactive repository used in the example:
 
 ~~~java
 import com.example.graph.domain.Note;
@@ -1050,72 +1050,72 @@ public interface ReactiveNoteRepository
 }
 ~~~
 
-## 21. Kiểm thử relationship entity và auditing
+## 21. Testing Relationship Entities and Auditing
 
-Nếu relationship có property riêng như role, joinedAt hoặc weight, hãy kiểm tra entity @RelationshipProperties và target node cùng transaction. Nếu relationship entity có @Version, kiểm tra stale update của relationship bằng hai snapshot tương tự node entity.
+If a relationship carries its own properties such as `role`, `joinedAt`, or `weight`, test the `@RelationshipProperties` entity and target node in the same transaction. If the relationship entity has `@Version`, test stale relationship updates using two snapshots just like node entities.
 
-Ví dụ các trường cần xác minh:
+Examples of fields to verify:
 
-- Relationship được tạo với đúng type và direction.
-- Property của relationship được ghi cùng với relationship.
-- @CreatedDate/@LastModifiedDate trên relationship entity được điền nếu auditing được bật và mapping hỗ trợ.
-- Rollback xóa hoặc khôi phục cả relationship và property liên quan.
-- Xung đột version trên relationship không làm ghi đè dữ liệu mới.
+- The relationship is created with the exact type and direction.
+- Relationship properties are persisted along with the relationship.
+- `@CreatedDate`/`@LastModifiedDate` on the relationship entity are populated when auditing is enabled and mapping supports it.
+- Rollback deletes or restores both the relationship and its properties.
+- Version conflicts on the relationship do not overwrite newer data.
 
-Khi test relationship, kiểm tra graph bằng query Cypher sau khi lưu. Chỉ kiểm tra collection trong object Java có thể bỏ sót sai direction, sai relationship type hoặc property chưa được ghi.
+When testing relationships, inspect the graph with Cypher queries after saving. Inspecting only collections on Java objects can miss inverted directions, wrong relationship types, or unpersisted properties.
 
-## 22. Những lỗi thường gặp trong test
+## 22. Common Pitfalls in Testing
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Test pass nhưng service rollback sai | Test-managed transaction che khuất ranh giới transaction của service | Dùng Propagation.NOT_SUPPORTED cho test và gọi service qua proxy |
-| Node vẫn còn sau rollback | Một thao tác ghi dùng transaction độc lập hoặc transaction manager khác | Dùng chung SDN infrastructure và xác minh mọi write cùng transaction |
-| @CreatedDate luôn null | Chưa bật auditing hoặc test không dùng cấu hình auditing | Import cấu hình @EnableNeo4jAuditing và provider |
-| Timestamp test chập chờn | Dùng đồng hồ thật hoặc Thread.sleep() | Inject DateTimeProvider cố định/điều khiển được |
-| Callback không chạy | Ghi bằng Driver/Cypher thô thay vì entity persistence | Test qua repository hoặc template |
-| Callback sửa object nhưng graph không đổi | Chỉ kiểm tra object trong bộ nhớ hoặc callback chạy ở pha đọc | Reload entity và xác minh property trong graph |
-| Hai writer ghi đè nhau | Entity không có @Version hoặc query custom bỏ qua version | Dùng optimistic locking hoặc compare-and-set trong Cypher |
-| Retry làm tạo dữ liệu trùng | Transaction callback có side effect không idempotent | Dùng khóa ổn định, MERGE, outbox và retry có giới hạn |
-| Test concurrency bị treo | Barrier/latch không có timeout hoặc thread không được giải phóng | Đặt timeout và luôn mở latch trong finally |
-| Test reactive không rollback | Đang dựa vào transaction imperative ngầm của @DataNeo4jTest | Dùng TransactionalOperator và reactive transaction manager |
+| Test passes yet service rollback is broken | Test-managed transaction masks the service's transaction boundary | Use `Propagation.NOT_SUPPORTED` on the test and invoke service via proxy |
+| Node remains after rollback | One write used an independent transaction or different transaction manager | Share SDN infrastructure and confirm all writes share the transaction |
+| `@CreatedDate` is always null | Auditing not enabled or test lacks auditing configuration | Import `@EnableNeo4jAuditing` configuration and provider |
+| Timestamp tests flake | Relying on real wall clock or `Thread.sleep()` | Inject a fixed/controllable `DateTimeProvider` |
+| Callback does not run | Writing with raw Driver/Cypher instead of entity persistence | Test through repository or template |
+| Callback mutates object yet graph is unchanged | Checking only in-memory object or callback ran on read phase | Reload entity and verify properties in the graph |
+| Two writers overwrite each other | Entity lacks `@Version` or custom query ignores version | Use optimistic locking or compare-and-set in Cypher |
+| Retries create duplicate data | Transaction callback has non-idempotent side effects | Use stable keys, `MERGE`, outbox, and bounded retries |
+| Concurrency test hangs | Barrier/latch lacks timeout or thread never gets released | Set timeouts and always release latches in `finally` |
+| Reactive test fails to roll back | Relying on `@DataNeo4jTest`'s implicit imperative transaction | Use `TransactionalOperator` and reactive transaction manager |
 
-## 23. Ma trận kiểm thử nên có
+## 23. Recommended Test Matrix
 
-| Nhóm | Kịch bản | Kết quả cần xác minh |
+| Group | Scenario | Expected Verification |
 |---|---|---|
-| Rollback | Lưu node rồi ném unchecked exception | Node không tồn tại sau khi transaction kết thúc |
-| Rollback nhiều abstraction | Repository và Neo4jClient ghi trong cùng transaction | Cả hai thay đổi rollback |
-| Rollback checked exception | Checked exception với rollbackFor | Toàn bộ thay đổi rollback theo cấu hình |
-| Auditing | Tạo entity với thời gian cố định | Created/modified date đúng |
-| Auditing | Cập nhật entity với thời gian mới | Created date giữ nguyên, modified date thay đổi |
-| Callback | BeforeBind chuẩn hóa field | Graph lưu giá trị đã chuẩn hóa |
-| Callback | AfterConvert tạo field transient | Object đọc có field dẫn xuất, graph không có property đó |
-| Optimistic locking | Hai snapshot cùng version | Chỉ lần ghi đầu commit, lần ghi stale bị từ chối |
-| Atomic Cypher | Nhiều request tăng counter bằng một câu lệnh | Giá trị cuối bằng tổng delta |
-| Deadlock | Stress test với thứ tự lock khác nhau | Có thể quan sát transient deadlock và retry an toàn |
-| Reactive rollback | Publisher phát lỗi trong transaction | Không còn dữ liệu sau rollback |
+| Rollback | Save node then throw unchecked exception | Node does not exist after transaction ends |
+| Multi-abstraction rollback | Repository and `Neo4jClient` write in same transaction | Both changes roll back |
+| Checked exception rollback | Checked exception with `rollbackFor` | All changes roll back per configuration |
+| Auditing | Create entity with fixed time | Created/modified dates match |
+| Auditing | Update entity with new time | Created date unchanged, modified date updated |
+| Callback | `BeforeBind` normalizes field | Graph stores normalized value |
+| Callback | `AfterConvert` populates transient field | Loaded object has derived field, graph lacks that property |
+| Optimistic locking | Two snapshots with same version | Only first write commits, stale write rejected |
+| Atomic Cypher | Multiple requests increment counter in one statement | Final value equals sum of deltas |
+| Deadlock | Stress test with differing lock order | Transient deadlocks observed and safely retried |
+| Reactive rollback | Publisher emits error inside transaction | No data remains after rollback |
 
-## 24. Nguyên tắc cần nhớ
+## 24. Key Principles to Remember
 
-- Dùng @DataNeo4jTest cho repository/mapping integration test; nó không tự khởi chạy database.
-- @DataNeo4jTest mặc định mở imperative test transaction và rollback sau mỗi test.
-- Dùng Propagation.NOT_SUPPORTED khi cần xác minh transaction riêng của service.
-- Repository và Neo4jClient chỉ rollback cùng nhau khi tham gia cùng transaction manager/Driver.
-- Mặc định Spring rollback với unchecked exception và Error; khai báo rollbackFor cho checked exception cần rollback.
-- Kiểm tra trạng thái graph sau khi transaction kết thúc, không chỉ trạng thái object trong bộ nhớ.
-- Dùng DateTimeProvider cố định để test auditing; không dùng thời gian thực hoặc sleep.
-- BeforeBindCallback chạy trước khi entity được bind; AfterConvertCallback chạy sau khi hydrate.
-- Callback entity không tự chạy cho câu Cypher ghi thô qua Driver hoặc client.
-- Dùng @Version Long để phát hiện stale update và không sửa version thủ công.
-- Khi gặp optimistic conflict, tải entity mới và hợp nhất ý định nghiệp vụ; không retry object stale.
-- Neo4j mặc định dùng read committed; dùng phép cập nhật Cypher nguyên tử hoặc optimistic locking khi phù hợp.
-- Giữ thứ tự cập nhật node/relationship ổn định để giảm deadlock.
-- Retry transaction phải có giới hạn và logic idempotent.
-- Reactive rollback cần ReactiveTransactionManager/TransactionalOperator, không dựa vào imperative test transaction.
+- Use `@DataNeo4jTest` for repository/mapping integration tests; it does not start a database automatically.
+- `@DataNeo4jTest` opens an imperative test transaction by default and rolls back after each test.
+- Use `Propagation.NOT_SUPPORTED` when verifying a service's own transaction.
+- Repositories and `Neo4jClient` roll back together only when sharing the same transaction manager/Driver.
+- By default, Spring rolls back on unchecked exceptions and `Error`; declare `rollbackFor` for checked exceptions that require rollback.
+- Verify graph state after the transaction ends, not just in-memory object state.
+- Use a deterministic `DateTimeProvider` to test auditing; avoid real clocks or sleep.
+- `BeforeBindCallback` runs before entity binding; `AfterConvertCallback` runs after hydration.
+- Entity callbacks do not run automatically for raw Cypher writes through Driver or client.
+- Use `@Version Long` to detect stale updates and never mutate version manually.
+- Upon optimistic conflict, load the fresh entity and merge business intent; never retry stale objects.
+- Neo4j defaults to read committed; use atomic Cypher updates or optimistic locking where appropriate.
+- Maintain a consistent update order across nodes/relationships to minimize deadlocks.
+- Transaction retries must be bounded and built on idempotent logic.
+- Reactive rollback requires `ReactiveTransactionManager`/`TransactionalOperator`, never relying on imperative test transactions.
 
-Khi kiểm thử Spring Data Neo4j, hãy tạo các integration test phản ánh đúng transaction boundary của ứng dụng. Xác minh dữ liệu sau rollback, kiểm soát thời gian auditing, kiểm tra callback qua đúng persistence path và mô phỏng stale writer bằng version. Những test này giúp phát hiện sớm lỗi chỉ xuất hiện khi nhiều thao tác hoặc nhiều request cùng tác động lên một graph.
+When testing Spring Data Neo4j, write integration tests that mirror your application's actual transaction boundaries. Verify data after rollback, control auditing timestamps, test callbacks along the real persistence path, and simulate stale writers using versions. These tests catch subtle bugs that only emerge when multiple operations or concurrent requests act on the same graph.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 – Testing with Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Spring Data Neo4j 8.1 – Metadata-based Mapping and @Version](https://docs.spring.io/spring-data/neo4j/reference/8.1/object-mapping/metadata-based-mapping.html)

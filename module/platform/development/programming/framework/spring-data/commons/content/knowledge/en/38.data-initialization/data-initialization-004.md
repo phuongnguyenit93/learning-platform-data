@@ -1,91 +1,91 @@
-# Dependency tùy chọn, cấu hình resource và vòng đời khởi tạo
+# Optional dependencies, resource configuration, and initialization lifecycle
 
-## 1. Ba điều kiện để dữ liệu khởi tạo được nạp đúng
+## 1. Three conditions for initialization data to load properly
 
-Trong chương **Khởi tạo dữ liệu** của module **SPRING_DATA_COMMONS**, repository populator giúp đọc đối tượng từ resource rồi lưu chúng qua repository phù hợp.
+In the **Data Initialization** chapter of the **SPRING_DATA_COMMONS** module, repository populators read objects from resources and save them through matching repositories.
 
-Cơ chế này hữu ích cho dữ liệu tham chiếu nhỏ, dữ liệu minh họa hoặc fixture của một môi trường học. Để nó hoạt động đúng, cần đồng thời xác định:
+This mechanism is useful for small reference data, illustrative datasets, or fixtures in a learning environment. For it to work properly, you must determine at the same time:
 
-1. Dependency nào cung cấp bộ đọc JSON hoặc XML.
-2. Resource nằm ở đâu và được ánh xạ thành domain object như thế nào.
-3. Thời điểm nào trong vòng đời application context việc lưu dữ liệu được thực hiện.
+1. Which dependencies provide the JSON or XML reader.
+2. Where resources live and how they map to domain objects.
+3. At which point in the application context lifecycle saving actually runs.
 
-Có JSON trên classpath chưa đủ để tự nạp dữ liệu. Có class populator trong Commons cũng chưa đủ để tạo repository hoặc cơ sở dữ liệu.
+Having JSON on the classpath is not enough to load data automatically. Having populator classes in Commons is also not enough to create repositories or a database.
 
-Luồng khái quát:
+High-level flow:
 
 ```text
-Resource JSON/XML
+JSON/XML resource
       |
       v
-ResourceReader hoặc Unmarshaller
+ResourceReader or Unmarshaller
       |
       v
-Domain object hoặc Collection<domain object>
+Domain object or Collection<domain object>
       |
       v
-Tìm repository tương ứng với kiểu đối tượng
+Locate repository matching object type
       |
       v
-Gọi thao tác lưu qua RepositoryInvoker
+Invoke save operation via RepositoryInvoker
 ```
 
-Phần dùng chung điều phối đọc và lưu. Mapping entity, phát hiện đối tượng mới, transaction, cascade và cách ghi dữ liệu vẫn thuộc module lưu trữ cùng cấu hình ứng dụng.
+The common layer coordinates reading and saving. Entity mapping, new-object detection, transactions, cascading, and write mechanics still belong to the storage module and application configuration.
 
-Sau bài học, bạn có thể chọn dependency cần thiết, cấu hình resource rõ ràng, giải thích thời điểm populate và nhận diện các giới hạn về chạy lại, thứ tự cùng tính nguyên tử.
+After this lesson, you will be able to select required dependencies, configure resources clearly, explain when population runs, and recognize limitations regarding re-runs, ordering, and atomicity.
 
-## 2. Dependency tùy chọn nghĩa là gì?
+## 2. What do optional dependencies mean?
 
-### 2.1. Chỉ đưa vào ứng dụng những thành phần được sử dụng
+### 2.1. Only pull into the application what you actually use
 
-Commons cung cấp abstraction và các điểm tích hợp, nhưng không bắt mọi ứng dụng phải kéo theo toàn bộ thư viện JSON/XML.
+Commons provides abstractions and integration points, without forcing every application to pull in all JSON/XML libraries.
 
-Ví dụ trong POM của dòng Commons 3.5, `jackson-databind` và `spring-oxm` được khai báo optional. Ứng dụng sử dụng những nhánh tích hợp đó cần bảo đảm dependency cần thiết có mặt qua khai báo trực tiếp hoặc dependency phù hợp khác. Xem [POM chính thức của Commons 3.5](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/pom.xml).
+For instance, in the Commons 3.5 line POM, `jackson-databind` and `spring-oxm` are declared as optional. Applications using those integration paths must ensure required dependencies are present via direct declaration or another suitable dependency. See [Official Commons 3.5 POM](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/pom.xml).
 
-| Nhu cầu | Thành phần cần có trong ứng dụng |
+| Need | Components required in the application |
 | --- | --- |
-| Populator JSON dùng Jackson 2 | Commons cùng Jackson 2 databind và các module dữ liệu cần thiết |
-| Populator JSON dùng API Jackson 3 | Phiên bản Commons có API tương ứng cùng Jackson 3 phù hợp |
-| Populator XML qua Spring OXM | `spring-oxm` và một `Unmarshaller` đã cấu hình |
-| XML qua JAXB | API và runtime JAXB tương thích với nền tảng |
-| Lưu domain object | Module lưu trữ, repository, mapping và kết nối backend |
+| JSON populator using Jackson 2 | Commons plus Jackson 2 databind and required data modules |
+| JSON populator using Jackson 3 API | Commons version with matching API plus compatible Jackson 3 |
+| XML populator via Spring OXM | `spring-oxm` and a configured `Unmarshaller` |
+| XML via JAXB | Platform-compatible JAXB API and runtime |
+| Saving domain objects | Storage module, repositories, mapping, and backend connection |
 
-Các tọa độ thường gặp:
+Common coordinates:
 
 - Jackson 2 databind: `com.fasterxml.jackson.core:jackson-databind`.
 - Spring OXM: `org.springframework:spring-oxm`.
 - JAXB API: `jakarta.xml.bind:jakarta.xml.bind-api`.
-- Một runtime JAXB phù hợp, chẳng hạn implementation do nền tảng lựa chọn.
+- A compatible JAXB runtime, such as the implementation chosen by your platform.
 
-Không cần thêm XML stack nếu ứng dụng chỉ dùng JSON. Ngược lại, thêm một JAXB API chưa chắc đã cung cấp runtime thực hiện unmarshalling.
+You do not need the XML stack if your application only uses JSON. Conversely, adding a JAXB API alone does not necessarily supply the runtime performing unmarshalling.
 
-Nên giữ các phiên bản theo BOM hoặc dependency management của nền tảng đang dùng. “Optional” không có nghĩa phiên bản của thư viện có thể chọn tùy ý.
+Keep versions aligned with your platform's BOM or dependency management. "Optional" does not mean library versions can be picked arbitrarily.
 
-### 2.2. Phân biệt Jackson 2 và Jackson 3 theo phiên bản
+### 2.2. Distinguishing Jackson 2 and Jackson 3 by version
 
-Các ví dụ JSON chính của bài dùng **Java 17, Commons 3.5 và Jackson 2**:
+The main JSON examples in this lesson use **Java 17, Commons 3.5, and Jackson 2**:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.repository.init.Jackson2RepositoryPopulatorFactoryBean;
 ```
 
-Từ Commons 4.0 có `JacksonRepositoryPopulatorFactoryBean` cho đường Jackson 3:
+Starting in Commons 4.0, `JacksonRepositoryPopulatorFactoryBean` serves the Jackson 3 path:
 
 ```java
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.data.repository.init.JacksonRepositoryPopulatorFactoryBean;
 ```
 
-Factory mới xuất hiện từ 4.0; factory Jackson 2 được đánh dấu deprecated từ dòng này để chuyển sang API mới. Xem [API JacksonRepositoryPopulatorFactoryBean](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.html) và [mã nguồn tại tag 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.java).
+The new factory appeared in 4.0; the Jackson 2 factory is deprecated from that line onward to transition to the new API. See [JacksonRepositoryPopulatorFactoryBean API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.html) and [source at tag 4.0.0](https://raw.githubusercontent.com/spring-projects/spring-data-commons/4.0.0/src/main/java/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.java).
 
-Hai `ObjectMapper` ở trên thuộc hai package khác nhau. Không chỉ đổi tên factory rồi truyền mapper của nhánh còn lại.
+The two `ObjectMapper` types above belong to different packages. Do not just rename the factory and pass a mapper from the other branch.
 
-Khi áp dụng cho phiên bản khác, đối chiếu đúng API và dependency đã resolve; không trộn ví dụ từ các dòng tài liệu khác nhau.
+When applying to a different version, verify against the resolved API and dependencies; do not mix snippets from different documentation lines.
 
-## 3. Domain và repository của ví dụ JSON
+## 3. Domain and repository for the JSON example
 
-Để làm ví dụ cụ thể, phần này chọn JPA. Cơ chế populator vẫn điều phối qua repository, nhưng các annotation persistence dưới đây thuộc lựa chọn JPA.
+To make the example concrete, this section picks JPA. The populator still coordinates via the repository, while the persistence annotations below belong to the JPA choice.
 
 ```java
 package example.catalog;
@@ -136,38 +136,38 @@ public interface CountryRepository
 }
 ```
 
-Ứng dụng vẫn cần cấu hình JPA, quét entity và repository, cùng schema hoặc cơ chế tạo schema phù hợp. Với store khác, dùng mapping định danh và repository mà store đó hỗ trợ.
+The application still needs JPA configuration, entity and repository scanning, and a schema or appropriate schema-generation mechanism. For other stores, use the identifier mapping and repositories supported by that store.
 
-Resource JSON minh họa tại `seed/countries.json` trên classpath:
+Illustrative JSON resource at `seed/countries.json` on the classpath:
 
 ```json
 [
   {
     "_class": "example.catalog.Country",
     "code": "VN",
-    "name": "Việt Nam"
+    "name": "Vietnam"
   },
   {
     "_class": "example.catalog.Country",
     "code": "JP",
-    "name": "Nhật Bản"
+    "name": "Japan"
   }
 ]
 ```
 
-Trong đường reader JSON này, `_class` giúp xác định kiểu Java của từng đối tượng. Tên class phải khớp với class có trong ứng dụng, và phải có repository phù hợp cho kiểu đó.
+In this JSON reader path, `_class` helps determine the Java type of each object. The class name must match a class present in the application, and a matching repository must exist for that type.
 
-Đây là metadata của dữ liệu khởi tạo, không phải yêu cầu thêm một thuộc tính `_class` vào entity.
+This is initialization data metadata, not a requirement to add a `_class` property to the entity.
 
-Reader không tự biến một DTO bất kỳ thành entity. Nếu `_class` chỉ đến kiểu không có repository lưu tương ứng, quá trình persist có thể thất bại.
+The reader does not automatically turn an arbitrary DTO into an entity. If `_class` points to a type with no corresponding repository to save it, persistence can fail.
 
-Vì type hint xác định class được tạo, resource seed nên là dữ liệu do ứng dụng kiểm soát. Cơ chế này khác với thiết kế một API nhập JSON tùy ý từ client.
+Because the type hint determines which class gets instantiated, seed resources should be application-controlled data. This mechanism differs from designing an API accepting arbitrary JSON from clients.
 
-## 4. Cấu hình JSON populator trong Commons 3.5
+## 4. Configuring the JSON populator in Commons 3.5
 
-### 4.1. FactoryBean do Spring quản lý
+### 4.1. Spring-managed FactoryBean
 
-Ví dụ ứng dụng đã có một bean `ObjectMapper` được cấu hình cho các kiểu dữ liệu cần đọc:
+Assume the application already has an `ObjectMapper` bean configured for the data types to be read:
 
 ```java
 package example.catalog;
@@ -203,7 +203,7 @@ public class ReferenceDataConfiguration {
         for (Resource resource : resources) {
             if (!resource.exists() || !resource.isReadable()) {
                 throw new IllegalStateException(
-                        "Không đọc được resource khởi tạo: "
+                        "Cannot read initialization resource: "
                                 + resource.getDescription());
             }
         }
@@ -222,53 +222,53 @@ public class ReferenceDataConfiguration {
 }
 ```
 
-Có bốn quyết định của ứng dụng trong ví dụ:
+Four application decisions are visible in this example:
 
-1. Chỉ đăng ký cấu hình khi profile `demo` hoạt động.
-2. Dùng mapper copy để giữ những hỗ trợ kiểu dữ liệu cần thiết mà không sửa mapper chung.
-3. Bỏ qua riêng metadata `_class` khi ánh xạ `Country`, đồng thời từ chối field JSON khác không thuộc mô hình.
-4. Kiểm tra resource mong đợi có tồn tại và đọc được.
+1. Register configuration only when the `demo` profile is active.
+2. Use a mapper copy to preserve needed data-type support without mutating the shared mapper.
+3. Ignore `_class` metadata specifically when mapping `Country`, while rejecting other JSON fields not in the model.
+4. Verify expected resources exist and are readable.
 
-Profile điều khiển việc đăng ký cấu hình. Nó không thay thế dependency cần thiết khi biên dịch hoặc nạp phần cấu hình đó.
+The profile controls configuration registration. It does not replace dependencies required to compile or load that configuration.
 
-### 4.2. Vì sao phải chú ý mapper tùy chỉnh?
+### 4.2. Why pay attention to custom mappers?
 
-Ở reader Jackson 2 của Commons 3.5, mapper mặc định được tạo riêng và tắt `FAIL_ON_UNKNOWN_PROPERTIES`. Reader đọc type hint rồi dùng mapper để ánh xạ node thành kiểu đã tìm được. Xem [Jackson2ResourceReader](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/Jackson2ResourceReader.java).
+In Commons 3.5's Jackson 2 reader, the default mapper is created separately with `FAIL_ON_UNKNOWN_PROPERTIES` disabled. The reader reads the type hint and uses the mapper to map the node into the resolved type. See [Jackson2ResourceReader](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/Jackson2ResourceReader.java).
 
-Khi truyền mapper riêng, ứng dụng chịu trách nhiệm với chính sách unknown field và các module đã đăng ký. Nếu mapper bật kiểm tra field không biết nhưng chưa xử lý `_class`, metadata này có thể làm deserialize thất bại.
+When supplying a custom mapper, the application is responsible for the unknown-field policy and registered modules. If the mapper enables unknown-field checks without handling `_class`, this metadata can cause deserialization to fail.
 
-Mixin trong ví dụ giữ domain không cần khai báo thuộc tính cho metadata seed. Nó cũng cho phép bắt một lỗi chính tả như `nmae` thay vì âm thầm bỏ field đó.
+The mixin in the example keeps the domain free of properties solely for seed metadata. It also catches typos like `nmae` instead of silently dropping that field.
 
-Với domain có `Instant`, `LocalDate`, `Optional` hoặc kiểu riêng, kiểm tra mapper dùng cho seed có module, format và converter cần thiết. Không mặc định rằng mapper do populator tự tạo giống mapper của ứng dụng web.
+For domains with `Instant`, `LocalDate`, `Optional`, or custom types, verify the seed mapper has the needed modules, formats, and converters. Do not assume a populator-created mapper matches the web application's mapper.
 
-### 4.3. Tạo bean chưa đồng nghĩa đã lưu dữ liệu
+### 4.3. Creating the bean does not mean data is already saved
 
-Bean method trả về `Jackson2RepositoryPopulatorFactoryBean`. Spring quản lý callback và listener của factory; sản phẩm của factory là `ResourceReaderRepositoryPopulator`.
+The bean method returns `Jackson2RepositoryPopulatorFactoryBean`. Spring manages the factory's callbacks and listeners; the factory's product is `ResourceReaderRepositoryPopulator`.
 
-Không tự tạo factory bằng `new` ở một đoạn code rồi gọi `getObject()` trước khi lifecycle được hoàn tất và kỳ vọng nó tự nhận các event của context.
+Do not instantiate the factory with `new` in random code, call `getObject()` before the lifecycle finishes, and expect it to automatically receive context events.
 
-Trong cách truy xuất bean của Spring, tên bean thông thường trỏ tới sản phẩm factory; tiền tố `&` dùng khi cần chính factory. Phân biệt này giúp tránh nhầm giữa cấu hình factory và việc gọi populate trực tiếp.
+In Spring bean lookup, the plain bean name points to the factory's product; the `&` prefix accesses the factory itself. Distinguishing these avoids confusing factory configuration with directly invoking population.
 
-## 5. Resource: vị trí, số lượng và thứ tự
+## 5. Resources: location, count, and ordering
 
-### 5.1. Chọn đúng abstraction
+### 5.1. Choosing the right abstraction
 
-| Cách cấu hình | Ý nghĩa |
+| Configuration style | Meaning |
 | --- | --- |
-| `new ClassPathResource("seed/countries.json")` | Một resource theo đường dẫn classpath |
-| `resourceLoader.getResource("classpath:seed/countries.json")` | Resolve một location qua `ResourceLoader` |
-| Location có tiền tố `file:` | Resource từ hệ thống file theo môi trường triển khai |
-| Pattern `classpath*:seed/reference/*.json` | Tìm nhiều resource qua `ResourcePatternResolver` |
+| `new ClassPathResource("seed/countries.json")` | A single resource by classpath path |
+| `resourceLoader.getResource("classpath:seed/countries.json")` | Resolve a location via `ResourceLoader` |
+| Location with `file:` prefix | Filesystem resource depending on deployment environment |
+| Pattern `classpath*:seed/reference/*.json` | Find multiple resources via `ResourcePatternResolver` |
 
-Constructor `ClassPathResource` nhận đường dẫn classpath, không cần thêm tiền tố `classpath:` vào chuỗi của constructor này.
+The `ClassPathResource` constructor takes a classpath path; do not add a `classpath:` prefix to that constructor's string.
 
-Resource trên classpath có thể nằm trong JAR. Vì vậy, không thay cơ chế đọc stream bằng `getFile()` rồi suy rằng mọi resource đều là file vật lý riêng. Spring mô tả các khả năng này trong [tài liệu Resources](https://docs.spring.io/spring-framework/reference/core/resources.html).
+Classpath resources may reside inside a JAR. Therefore, do not replace stream reading with `getFile()` assuming every resource is a standalone physical file. Spring documents these capabilities in [Resources documentation](https://docs.spring.io/spring-framework/reference/core/resources.html).
 
-### 5.2. Pattern rỗng và resource trùng
+### 5.2. Empty patterns and duplicate resources
 
-Khi dùng resolver để lấy nhiều file, cần quyết định rõ nếu pattern không khớp file nào.
+When using a resolver to fetch multiple files, decide clearly what happens if the pattern matches no files.
 
-Ví dụ thay phần tạo mảng resource trong bean method, với `context` là `ApplicationContext` được inject:
+For example, replacing the resource-array creation in the bean method, with `context` as an injected `ApplicationContext`:
 
 ```java
 Resource[] resources =
@@ -276,7 +276,7 @@ Resource[] resources =
 
 if (resources.length == 0) {
     throw new IllegalStateException(
-            "Không tìm thấy resource dữ liệu tham chiếu");
+            "Reference data resources not found");
 }
 
 java.util.Arrays.sort(
@@ -286,29 +286,29 @@ java.util.Arrays.sort(
 factory.setResources(resources);
 ```
 
-Đoạn này cần đặt trong phương thức cho phép xử lý `IOException`, và `factory` là factory đã được cấu hình mapper.
+This snippet belongs in a method handling `IOException`, where `factory` already has its mapper configured.
 
-Việc có một mảng resource rỗng không luôn tự gây lỗi ở populator. Nếu dữ liệu bắt buộc phải có, ứng dụng cần kiểm tra yêu cầu đó.
+An empty resource array does not always cause an error in the populator by itself. If data is mandatory, the application must check that requirement.
 
-`classpath*:` có thể tìm thấy nhiều resource cùng tên từ các thành phần classpath khác nhau. Vì thế, cũng cần xác định có cho phép dữ liệu trùng nguồn hay không.
+`classpath*:` can discover multiple resources with the same name from different classpath entries. Thus, also decide whether duplicate resource sources are allowed.
 
-### 5.3. Thứ tự kỹ thuật không thay cho quan hệ dữ liệu
+### 5.3. Technical order does not substitute for data relationships
 
-Populator đọc các resource theo collection đã cấu hình. Sắp xếp theo mô tả làm thứ tự rõ hơn, nhưng không chứng minh thứ tự đó đúng với phụ thuộc nghiệp vụ.
+The populator reads resources in the configured collection order. Sorting by description makes ordering clearer, but does not prove that order satisfies business dependencies.
 
-Nếu bảng thành phố cần quốc gia tồn tại trước, hãy thiết kế thứ tự resource hoặc luồng seed theo quan hệ đó. Với dữ liệu có phụ thuộc phức tạp, một service khởi tạo tường minh có thể phù hợp hơn việc dựa vào kết quả glob.
+If a cities table requires countries to exist first, design resource ordering or the seed flow around that relationship. For data with complex dependencies, an explicit initialization service can be better than relying on glob results.
 
-Mỗi factory dùng một đường reader đã chọn. Không đưa cả JSON và XML vào cùng danh sách rồi kỳ vọng nó tự suy ra reader theo phần mở rộng.
+Each factory uses a single chosen reader path. Do not mix JSON and XML in the same list expecting it to infer the reader from file extensions.
 
-Resource được cấu hình trước khi factory tạo sản phẩm. Đây không phải cơ chế theo dõi thay đổi file; sửa resource sau khi ứng dụng đã khởi tạo không tự kích hoạt một lần populate mới.
+Resources are configured before the factory builds its product. This is not a file-watching mechanism; editing a resource after the application has initialized does not automatically trigger another population pass.
 
-## 6. Phương án XML qua Spring OXM
+## 6. The XML option via Spring OXM
 
-### 6.1. Chọn Unmarshaller phù hợp
+### 6.1. Choosing an appropriate Unmarshaller
 
-`UnmarshallerRepositoryPopulatorFactoryBean` dùng abstraction `org.springframework.oxm.Unmarshaller`. Factory yêu cầu một unmarshaller đã được cung cấp; chỉ thêm XML resource chưa đủ.
+`UnmarshallerRepositoryPopulatorFactoryBean` uses the `org.springframework.oxm.Unmarshaller` abstraction. The factory requires a provided unmarshaller; adding XML resources alone is not enough.
 
-Nếu chọn JAXB cho ví dụ, domain `Country` cần mapping JAXB tương ứng. Với biến thể thực hành XML, có thể bổ sung lên class `Country`:
+If choosing JAXB for the example, domain `Country` needs corresponding JAXB mappings. For the XML practice variant, you can add to `Country`:
 
 ```java
 import jakarta.xml.bind.annotation.XmlAccessType;
@@ -319,19 +319,19 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 @XmlAccessorType(XmlAccessType.FIELD)
 ```
 
-Các annotation này được đặt cùng các annotation persistence trên class đã khai báo. Đây là bổ sung cho phương án XML, không phải dependency bắt buộc của phương án JSON.
+These annotations sit alongside persistence annotations on the declared class. They are an addition for the XML option, not a required dependency for the JSON option.
 
-Resource `seed/country.xml` minh họa một đối tượng:
+Illustrative `seed/country.xml` resource for one object:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <country>
     <code>VN</code>
-    <name>Việt Nam</name>
+    <name>Vietnam</name>
 </country>
 ```
 
-### 6.2. Cấu hình factory XML
+### 6.2. Configuring the XML factory
 
 ```java
 package example.catalog;
@@ -374,121 +374,121 @@ public class XmlReferenceDataConfiguration {
 }
 ```
 
-`Jaxb2Marshaller` triển khai cả abstraction marshaller và unmarshaller. Cần JAXB API/runtime tương thích; Spring OXM không tự cung cấp mọi implementation XML. Xem [tài liệu Spring OXM](https://docs.spring.io/spring-framework/reference/data-access/oxm.html).
+`Jaxb2Marshaller` implements both marshaller and unmarshaller abstractions. A compatible JAXB API/runtime is required; Spring OXM does not supply every XML implementation itself. See [Spring OXM documentation](https://docs.spring.io/spring-framework/reference/data-access/oxm.html).
 
-Ở factory XML, thiếu unmarshaller bị phát hiện trong quá trình khởi tạo bean. Cơ chế này được thể hiện trong [UnmarshallerRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/UnmarshallerRepositoryPopulatorFactoryBean.java).
+In the XML factory, a missing unmarshaller is caught during bean initialization. This check is shown in [UnmarshallerRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/UnmarshallerRepositoryPopulatorFactoryBean.java).
 
-### 6.3. Chú ý hình dạng object sau unmarshalling
+### 6.3. Pay attention to object shape after unmarshalling
 
-Populator lưu object do reader trả về, hoặc từng phần tử nếu kết quả là collection. Nó không tự hiểu mọi wrapper XML do ứng dụng định nghĩa.
+The populator saves the object returned by the reader, or each element if the result is a collection. It does not automatically understand every application-defined XML wrapper.
 
-Ví dụ, nếu unmarshaller trả một object `Countries` chứa field `List<Country>`, không nên mặc định populator sẽ tự lấy field đó rồi lưu từng quốc gia. Phải bảo đảm hình dạng kết quả phù hợp hoặc bổ sung bước đọc/chuyển đổi theo thiết kế.
+For example, if the unmarshaller returns a `Countries` object containing a `List<Country>` field, do not assume the populator will extract that field and save each country. Ensure the result shape matches or add a reading/conversion step per your design.
 
-Mapping XML, validation schema và validation nghiệp vụ cũng là các phần riêng. Có một `Unmarshaller` không tự chứng minh mọi nội dung XML đã được kiểm tra bằng XSD.
+XML mapping, schema validation, and business validation are also separate concerns. Having an `Unmarshaller` does not prove all XML content has been checked against an XSD.
 
-Hai cấu hình JSON và XML trong bài là phương án minh họa thay thế. Nếu cùng bật chúng với cùng dữ liệu, cả hai có thể thực hiện lưu; cần chủ động tránh nạp trùng ngoài ý định.
+The JSON and XML configurations in this lesson are illustrative alternatives. Enabling both simultaneously with the same data can cause both to save; actively avoid unintended duplicate loading.
 
-## 7. Vòng đời khởi tạo: lúc nào việc ghi thực sự diễn ra?
+## 7. Initialization lifecycle: when does writing actually occur?
 
-### 7.1. Hai giai đoạn khác nhau
+### 7.1. Two distinct phases
 
-Ở cơ chế factory của Commons 3.5, có thể phân biệt:
+In the Commons 3.5 factory mechanism, we can distinguish:
 
-| Giai đoạn | Việc diễn ra |
+| Phase | What happens |
 | --- | --- |
-| Tạo và cấu hình factory bean | Nhận mapper/unmarshaller, resources và application context |
-| Khởi tạo sản phẩm factory | Tạo `ResourceReaderRepositoryPopulator` với reader và resources |
-| Nhận `ContextRefreshedEvent` của context tương ứng | Tìm repository rồi gọi `populate(...)` |
-| Đọc và lưu thành công các resource | Có thể phát `RepositoriesPopulatedEvent` qua publisher đã cấu hình |
+| Creating and configuring the factory bean | Receives mapper/unmarshaller, resources, and application context |
+| Initializing the factory product | Creates `ResourceReaderRepositoryPopulator` with reader and resources |
+| Receiving `ContextRefreshedEvent` for that context | Looks up repositories and invokes `populate(...)` |
+| Successfully reading and saving resources | May publish `RepositoriesPopulatedEvent` via configured publisher |
 
-Factory kiểm tra application context của event trước khi thực hiện populate. Không nên hiểu một event từ bất kỳ context nào đều là yêu cầu nạp dữ liệu của factory này. Xem [AbstractRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java).
+The factory checks the event's application context before populating. Do not treat an event from an arbitrary context as a request to populate this factory. See [AbstractRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java).
 
-### 7.2. Trình tự thông thường với event đồng bộ
+### 7.2. Typical sequence with synchronous events
 
 ```text
-Bắt đầu refresh ApplicationContext
+Start ApplicationContext refresh
         |
         v
-Đăng ký và tạo các bean cần thiết
+Register and instantiate required beans
         |
         v
-Factory nhận resources và reader
+Factory receives resources and reader
         |
         v
-Tạo ResourceReaderRepositoryPopulator
+Create ResourceReaderRepositoryPopulator
         |
         v
 ContextRefreshedEvent
         |
         v
-Factory xử lý event của context tương ứng
+Factory handles event for the matching context
         |
         v
-Đọc resource -> tạo domain object -> gọi repository save
+Read resource -> instantiate domain object -> invoke repository save
         |
         v
-RepositoriesPopulatedEvent của lần populate đó
+RepositoriesPopulatedEvent for that population pass
         |
         v
-Hoàn tất đường refresh
+Complete refresh path
         |
         v
-Trong Spring Boot: ApplicationRunner / CommandLineRunner
+In Spring Boot: ApplicationRunner / CommandLineRunner
         |
         v
 ApplicationReadyEvent
 ```
 
-Sơ đồ mô tả đường event đồng bộ thông thường. Nếu ứng dụng thay event multicaster bằng cơ chế bất đồng bộ, phải kiểm tra lại giả định về việc dữ liệu đã sẵn sàng trước consumer khác.
+The diagram shows the typical synchronous event path. If the application swaps the event multicaster for an asynchronous mechanism, re-verify assumptions about data readiness before other consumers run.
 
-Trong Boot, các runner được gọi sau khi context đã refresh; `ApplicationReadyEvent` nằm sau runner. Trình tự ứng dụng được mô tả trong [tài liệu SpringApplication](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html).
+In Boot, runners are invoked after the context has refreshed; `ApplicationReadyEvent` follows the runners. Application sequencing is described in [SpringApplication documentation](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html).
 
-### 7.3. Những nơi có thể đọc quá sớm
+### 7.3. Places that can read too early
 
-Một bean dùng `@PostConstruct` để kiểm tra quốc gia `VN` có thể chạy trước khi populator nhận event refresh. Vì vậy, phụ thuộc vào repository bean không đồng nghĩa phụ thuộc vào việc seed đã hoàn tất.
+A bean using `@PostConstruct` to check for country `VN` may execute before the populator receives the refresh event. Therefore, depending on a repository bean does not mean depending on seeding having completed.
 
-Tương tự, một callback khởi tạo singleton trước khi publish refresh event chưa phải tín hiệu dữ liệu seed đã có.
+Similarly, a singleton initialization callback running before the refresh event is published is not a signal that seed data already exists.
 
-Nếu consumer cần dữ liệu sau populate, chọn một pha tương ứng:
+If a consumer needs data after population, pick an appropriate phase:
 
-- Một bước chạy sau refresh trong thiết kế đồng bộ.
-- Một cơ chế điều phối gắn với lần populate cần thiết.
-- Một service khởi tạo có quy trình và trạng thái hoàn tất rõ ràng.
+- A step executing after refresh in a synchronous design.
+- A coordination mechanism tied to the required population pass.
+- An initialization service with an explicit workflow and completion state.
 
-Không suy rằng `@Order` đặt trên một bean bất kỳ tự giải quyết được mọi quan hệ trước/sau giữa tạo bean, event listener và migration.
+Do not assume putting `@Order` on an arbitrary bean automatically resolves every before/after relationship among bean creation, event listeners, and migrations.
 
-### 7.4. RepositoriesPopulatedEvent nói lên điều gì?
+### 7.4. What does RepositoriesPopulatedEvent indicate?
 
-Event này cho biết một lời gọi populate đã đi đến bước hoàn tất trong luồng thực thi của nó. Nó không tự mang các bảo đảm sau:
+This event indicates that one populate call reached completion in its execution flow. It does not automatically guarantee:
 
-- Mọi populator khác trong ứng dụng cũng đã chạy xong.
-- Số lượng dữ liệu bắt buộc đã đúng với nghiệp vụ.
-- Một transaction bên ngoài đã commit.
-- Toàn bộ ứng dụng đã sẵn sàng nhận mọi yêu cầu.
+- Every other populator in the application has also finished.
+- Required record counts match business expectations.
+- An outer transaction has committed.
+- The entire application is ready to serve every request.
 
-Nếu có nhiều factory, cần xác định event nào liên quan đến consumer nào. Một listener chung không nên coi event đầu tiên là tín hiệu tất cả nguồn dữ liệu đã được nạp.
+If multiple factories exist, identify which event corresponds to which consumer. A generic listener should not treat the first event as a signal that all data sources have been loaded.
 
-Ở implementation được mô tả, publisher được factory cung cấp từ context. Nếu tự tạo một populator ngoài cơ chế đó, cần hiểu rằng cấu hình publisher và việc gọi populate là trách nhiệm của người gọi.
+In the described implementation, the publisher is supplied to the factory from the context. If instantiating a populator manually outside that mechanism, configuring the publisher and calling populate are the caller's responsibility.
 
-## 8. Phối hợp với schema, migration và consumer
+## 8. Coordinating with schemas, migrations, and consumers
 
-### 8.1. Có repository chưa đủ để backend sẵn sàng
+### 8.1. Having a repository is not enough for the backend to be ready
 
-Trước khi lưu dữ liệu, các điều kiện persistence cần được đáp ứng:
+Before saving data, persistence prerequisites must be satisfied:
 
-- Kết nối backend hoạt động.
-- Schema, collection hoặc cấu trúc cần thiết tồn tại theo yêu cầu store.
-- Migration bắt buộc đã hoàn tất.
-- Mapping và metadata repository hợp lệ.
-- Quyền ghi của tài khoản ứng dụng phù hợp.
+- Backend connection works.
+- Required schemas, collections, or structures exist as the store requires.
+- Mandatory migrations have completed.
+- Mappings and repository metadata are valid.
+- The application account has appropriate write permissions.
 
-Repository populator không tạo một hệ thống migration cho toàn bộ schema. Với SQL, việc Flyway, Liquibase hoặc cơ chế schema initialization chạy theo thứ tự nào phụ thuộc cấu hình nền tảng.
+A repository populator does not replace a full schema migration system. For SQL, the order in which Flyway, Liquibase, or schema initialization runs depends on platform configuration.
 
-Nếu một runner tùy chỉnh chỉ tạo bảng sau refresh, populator chạy ở refresh có thể truy cập bảng quá sớm. Cần thiết kế dependency hoặc pha khởi tạo thực tế, không chỉ đổi tên bean.
+If a custom runner only creates tables after refresh, a populator running on refresh may access tables too early. Design real dependencies or lifecycle phases rather than merely renaming beans.
 
-### 8.2. Một runner có thể dùng để kiểm tra kết quả
+### 8.2. A runner can verify the outcome
 
-Trong ứng dụng Boot với đường event đồng bộ, có thể dùng một bước kiểm tra sau refresh:
+In a Boot application using synchronous events, a post-refresh verification step can be used:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -501,133 +501,133 @@ ApplicationRunner verifyReferenceData(CountryRepository repository) {
     return args -> {
         if (!repository.existsById("VN")) {
             throw new IllegalStateException(
-                    "Thiếu quốc gia VN sau bước khởi tạo");
+                    "Missing country VN after initialization");
         }
     };
 }
 ```
 
-Bean method này được đặt trong cấu hình của ứng dụng. Nó kiểm tra kết quả, không gọi populate lần nữa.
+This bean method sits in application configuration. It verifies the result; it does not call populate again.
 
-Nếu lựa chọn một runner để tự điều phối seed thay cho factory lắng nghe refresh, hãy giữ một đường thực thi duy nhất cho tập dữ liệu đó. Đăng ký factory tự động rồi lại gọi populate trong runner có thể gây lưu hai lần.
+If choosing a runner to coordinate seeding yourself instead of a refresh-listening factory, keep a single execution path for that dataset. Registering an automatic factory and also calling populate in a runner can cause double saves.
 
-### 8.3. Không trộn mọi nhiệm vụ vào seed
+### 8.3. Do not mix every task into seeding
 
-Có thể phân biệt:
+We can distinguish:
 
-| Nhu cầu | Cơ chế thường phù hợp |
+| Need | Commonly suitable mechanism |
 | --- | --- |
-| Dữ liệu demo nhỏ theo profile | Repository populator |
-| Đọc dữ liệu tham chiếu đơn giản qua repository | Populator, kèm chính sách chạy lại rõ ràng |
-| Thay đổi schema có phiên bản | Công cụ migration phù hợp |
-| Khởi tạo có nhiều bước nghiệp vụ và transaction | Service/luồng seed tường minh |
-| Nhập khối lượng lớn, cần checkpoint và retry | Quy trình import hoặc batch được thiết kế riêng |
+| Small profile-scoped demo data | Repository populator |
+| Loading simple reference data via repository | Populator, accompanied by an explicit re-run policy |
+| Versioned schema changes | Appropriate migration tool |
+| Initialization with multi-step business logic and transactions | Explicit service/seed flow |
+| High-volume imports needing checkpoints and retries | Dedicated import or batch process |
 
-Không có lựa chọn nào được suy ra chỉ từ định dạng JSON hay XML. Quyết định phụ thuộc vòng đời, khối lượng, quan hệ dữ liệu và yêu cầu chạy lại.
+No option is inferred solely from JSON or XML format. Decisions depend on lifecycle, volume, data relationships, and re-run requirements.
 
-## 9. Tính nguyên tử, chạy lại và nhiều instance
+## 9. Atomicity, re-runs, and multiple instances
 
-### 9.1. Populator không tự bọc cả tập dữ liệu trong một transaction
+### 9.1. The populator does not wrap the whole dataset in one transaction
 
-Implementation `ResourceReaderRepositoryPopulator` đọc từng resource rồi gọi `invokeSave` cho từng object. Trong lớp này không có một transaction chung bao quanh mọi resource và mọi repository. Xem [mã nguồn ResourceReaderRepositoryPopulator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java).
+The `ResourceReaderRepositoryPopulator` implementation reads each resource and calls `invokeSave` per object. Inside this class, there is no single transaction spanning all resources and all repositories. See [ResourceReaderRepositoryPopulator source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java).
 
-Transaction thực tế phụ thuộc người gọi, repository và store. Vì vậy, khi phần tử sau bị lỗi lưu, phần tử trước có thể đã được commit.
+Actual transaction scope depends on the caller, repository, and store. Thus, when a later item fails to save, earlier items may already be committed.
 
-Không nên suy rằng thêm `@Transactional` lên bean method tạo factory sẽ bao phủ các lần ghi phát sinh sau đó khi nhận refresh event. Hai thời điểm thực thi khác nhau.
+Do not assume adding `@Transactional` to the factory-creating bean method covers later writes triggered on refresh event. Those are two different execution times.
 
-Nếu cần all-or-nothing, phải thiết kế một ranh giới transaction phù hợp với store và đường gọi thực sự thực hiện ghi.
+If all-or-nothing is required, design a transaction boundary suited to the store and the actual call path performing writes.
 
-### 9.2. Phân biệt lỗi đọc và lỗi lưu
+### 9.2. Distinguishing read errors from save errors
 
-Trong reader JSON của ví dụ, một resource mảng được đọc và ánh xạ thành danh sách trước khi populator duyệt lưu từng phần tử.
+In the example's JSON reader, an array resource is read and mapped into a list before the populator iterates to save each element.
 
-Do đó, nếu deserialize resource đó thất bại, populator có thể chưa lưu phần tử nào từ chính resource ấy. Tuy nhiên, các resource trước đó có thể đã được xử lý.
+Therefore, if deserializing that resource fails, the populator may not have saved any items from that resource yet. However, earlier resources may have already been processed.
 
-Một ví dụ khác: mọi object đều deserialize được, nhưng object thứ hai vi phạm ràng buộc khi lưu. Khi ấy trạng thái dữ liệu phụ thuộc transaction, và việc object đầu đã được ghi là khả năng cần xét đến.
+Another example: every object deserializes, yet the second object violates a constraint on save. Then data state depends on transactions, and the first object already being written is a possibility to consider.
 
-“Ứng dụng khởi động lỗi” không tự đồng nghĩa “backend chưa thay đổi”.
+"Application startup failed" does not automatically mean "the backend remained untouched."
 
-### 9.3. ID cố định giúp nhận diện, chưa bảo đảm idempotent
+### 9.3. Fixed IDs aid identification, not guaranteed idempotency
 
-JSON mẫu dùng khóa `VN` và `JP` để nhận diện dữ liệu ổn định. Điều này hữu ích khi chạy lại, nhưng chưa tự quyết định hành vi lưu:
+The sample JSON uses keys `VN` and `JP` for stable identification. This helps on re-runs, but does not by itself dictate save behavior:
 
-- Store có thể cập nhật bản ghi đã có.
-- Cơ chế phát hiện đối tượng mới có thể dẫn đến nhánh persist khác.
-- Constraint hoặc version có thể gây lỗi.
-- Một giá trị seed có thể ghi đè dữ liệu người dùng đã sửa.
+- The store may update an existing record.
+- New-entity detection may take a different persist branch.
+- Constraints or versions may cause errors.
+- Seed values may overwrite user-modified data.
 
-Populator không tự gọi `existsById` để chỉ chèn khi thiếu. Cũng không tự giữ một lịch sử seed đã chạy theo phiên bản.
+The populator does not automatically call `existsById` to insert only when missing. Nor does it maintain a versioned history of executed seeds.
 
-Cần chọn chính sách rõ: chỉ chạy trên kho rỗng, chỉ thêm bản ghi thiếu, đồng bộ dữ liệu tham chiếu hay áp dụng seed có phiên bản.
+Pick a clear policy: run only on an empty store, insert missing records only, synchronize reference data, or apply versioned seeds.
 
-### 9.4. Singleton không có nghĩa chỉ chạy một lần toàn hệ thống
+### 9.4. Singleton does not mean system-wide run-once
 
-Factory thông thường tạo một sản phẩm singleton trong context. Điều đó không phải cơ chế “đã seed rồi” lưu trong backend.
+A factory typically produces a singleton bean in the context. That is not a "already seeded" flag stored in the backend.
 
-Một lần khởi động context mới có thể thực hiện nạp lại. Nhiều instance ứng dụng có thể cùng chạy seed với cùng dữ liệu. Kiểm tra context trong listener cũng không tạo distributed lock.
+Starting a new context can reload the data. Multiple application instances can run seeds concurrently with the same data. Checking context state in a listener also does not create a distributed lock.
 
-Nếu nhiều instance cùng quản lý dữ liệu tham chiếu chung, cần một cơ chế phối hợp hoặc thao tác ghi có tính lặp phù hợp. Mẫu “kiểm tra chưa có rồi chèn” riêng lẻ cũng cần xét tình huống cạnh tranh và constraint của backend.
+If multiple instances share common reference data, use a coordination mechanism or idempotent write operations. Even a standalone "check absent then insert" pattern must account for races and backend constraints.
 
-## 10. Validation, auditing và khả năng của từng store
+## 10. Validation, auditing, and per-store capabilities
 
-Deserialize được một object chỉ chứng minh reader đã ánh xạ được dữ liệu. Nó chưa chứng minh mọi validation hoặc quy tắc trong service/controller của ứng dụng đã chạy.
+Deserializing an object only proves the reader mapped the data. It does not prove every validation or rule in application services/controllers ran.
 
-Các thao tác seed đi thẳng qua repository có thể bỏ qua luồng nghiệp vụ đặt ở service. Module hoặc persistence provider có thể có callback và kiểm tra riêng khi lưu; cần xác định chính xác lớp nào chịu trách nhiệm cho quy tắc cần bảo vệ.
+Seed operations going straight through repositories can bypass business flows located in services. Modules or persistence providers may have their own callbacks and checks on save; verify exactly which layer enforces the rules you rely on.
 
-Với auditing, khởi tạo lúc startup thường không có request HTTP cùng người dùng hiện tại. Nếu auditor là bắt buộc, ứng dụng cần một chính sách system auditor hoặc cơ chế thích hợp cho pha này.
+For auditing, startup initialization typically has no current HTTP request or user. If an auditor is required, the application needs a system-auditor policy or suitable mechanism for this phase.
 
-Cũng cần kiểm tra:
+Also verify:
 
-- ID được gán sẵn có phù hợp với chiến lược định danh không.
-- Quan hệ lồng nhau có được persist theo cascade mà module thực sự hỗ trợ không.
-- Field ngày giờ được parse theo format nào.
-- Version và optimistic locking được xử lý ra sao khi seed chạy lại.
-- Domain có nhiều repository/module thì metadata chọn đúng repository không.
+- Whether pre-assigned IDs match the identifier strategy.
+- Whether nested relationships cascade as the module actually supports.
+- Which format date/time fields are parsed with.
+- How versions and optimistic locking behave when seeds re-run.
+- When a domain has multiple repositories/modules, whether metadata selects the intended repository.
 
-Commons cung cấp điều phối dùng chung. Nó không làm mọi store có cùng cơ chế cascade, transaction hoặc upsert.
+Commons provides shared coordination. It does not give every store identical cascading, transaction, or upsert semantics.
 
-Với dữ liệu lớn, lưu từng object qua vòng lặp này không tương đương một bulk loader tự tối ưu. Reader JSON còn tạo cây và danh sách object trong bộ nhớ cho resource. Chọn quy trình import phù hợp nếu kích thước dữ liệu vượt mục tiêu seed nhỏ của thiết kế.
+For large datasets, saving object by object through this loop is not equivalent to a self-optimizing bulk loader. The JSON reader also constructs a tree and object list in memory for the resource. Choose a suitable import process if data size exceeds the small-seed target of this design.
 
-## 11. Thực hành quan sát vòng đời và lỗi
+## 11. Practicing lifecycle and error observation
 
-Một tập quan sát có ích:
+A useful checklist of observations:
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Bật profile demo, resource hợp lệ | Context khởi động và repository đọc được VN, JP |
-| Không bật profile demo | Không có lần ghi từ cấu hình demo |
-| Resource thiếu | Thất bại rõ tại bước kiểm tra/đọc đã thiết kế |
-| JSON sai cú pháp | Lỗi reader; xác định resource nào đã được xử lý trước |
-| Thiếu hoặc sai `_class` | Lỗi xác định kiểu trước khi chọn repository lưu |
-| Mapper thiếu module ngày giờ | Lỗi deserialize ở kiểu tương ứng, không nhầm thành lỗi repository |
-| Type hint trỏ đến kiểu không có repository | Đọc được object chưa đủ để lưu thành công |
-| XML thiếu unmarshaller/runtime | Phân biệt lỗi cấu hình bean với lỗi parse XML |
-| Ghi một phần tử bị constraint từ chối | Kiểm tra trạng thái thực tế của phần tử/resource trước |
-| Khởi động lại cùng backend | Xác minh đúng chính sách chạy lại |
-| Hai factory nạp cùng dữ liệu | Nhận diện số lần lưu và ảnh hưởng cập nhật |
-| Ứng dụng đã khởi động rồi resource thay đổi | Không tự có cơ chế reload nếu ứng dụng chưa thiết kế thêm |
+| Demo profile on, valid resource | Context starts and repository reads back VN, JP |
+| Demo profile off | No writes from the demo configuration |
+| Missing resource | Fails cleanly at the designed check/read step |
+| Malformed JSON | Reader error; identify which prior resources were processed |
+| Missing or wrong `_class` | Type resolution error before repository selection |
+| Mapper missing date/time module | Deserialization error on that type, not mistaken for repository error |
+| Type hint pointing to type without repository | Reading the object is insufficient to save successfully |
+| XML missing unmarshaller/runtime | Distinguish bean configuration error from XML parse error |
+| Write of one item rejected by constraint | Check actual state of earlier items/resources |
+| Restart against the same backend | Verify behavior matches re-run policy |
+| Two factories loading the same data | Observe save count and update impact |
+| Resource edited after startup | No automatic reload unless the application adds one |
 
-Nên quan sát log đọc resource, thời điểm event, lần gọi repository và dữ liệu sau cùng. Một event hoàn tất không thay thế việc kiểm tra những khóa nghiệp vụ bắt buộc.
+Observe resource-reading logs, event timing, repository calls, and resulting data. A completion event does not replace checking mandatory business keys.
 
-Trong kiểm thử tích hợp, seed chạy trong lúc khởi tạo application context có thể xảy ra trước transaction của từng test method. Không mặc định rằng `@Transactional` trên test method sẽ rollback dữ liệu đã được seed từ startup.
+In integration tests, seeding during application context startup may occur before individual test method transactions. Do not assume `@Transactional` on a test method rolls back data seeded at startup.
 
-Test có context được cache cũng không đồng nghĩa seed được chạy lại trước từng phương thức. Cần database hoặc namespace dữ liệu riêng cùng chính sách reset phù hợp với mục tiêu kiểm thử.
+Cached test contexts also do not mean seeding re-runs before every test method. Use an isolated database or data namespace with a reset policy suited to your test goals.
 
-## 12. Lỗi thường gặp và cách suy luận
+## 12. Common issues and reasoning
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution approach |
 | --- | --- | --- |
-| Thiếu class Jackson/OXM | Nhánh tích hợp được dùng nhưng dependency tùy chọn chưa có | Bổ sung đúng dependency theo nền tảng |
-| Truyền mapper không đúng kiểu | Trộn Jackson 2 và Jackson 3 | Đối chiếu factory, package mapper và phiên bản Commons |
-| Có file JSON nhưng không có dữ liệu | Chưa đăng ký populator, profile tắt hoặc resource không được chọn | Kiểm tra bean, profile và danh sách resource |
-| Pattern không có file mà startup vẫn thành công | Mảng resource rỗng chưa bị ứng dụng từ chối | Kiểm tra điều kiện dữ liệu bắt buộc |
-| Chạy trong IDE được nhưng trong JAR lỗi resource | Giả định classpath resource là file vật lý hoặc resource chưa được đóng gói | Dùng Resource/stream và kiểm tra artifact |
-| Mapper báo field `_class` không biết | Mapper riêng bật kiểm tra field nhưng chưa xử lý type hint | Dùng mapping/mixin phù hợp cho seed |
-| Dữ liệu ngày giờ không đọc được | Mapper seed khác mapper ứng dụng hoặc thiếu module | Cấu hình reader với mapper đúng khả năng |
-| Consumer ở PostConstruct không thấy dữ liệu | Consumer chạy trước populate tại refresh event | Chọn pha khởi tạo sau dữ liệu hoặc điều phối tường minh |
-| Seed chạy trước bước tạo schema tùy chỉnh | Các pha khởi tạo chưa có quan hệ phù hợp | Thiết kế thứ tự theo dependency/vòng đời thực tế |
-| Startup thất bại nhưng vẫn còn bản ghi | Không có transaction chung cho toàn seed | Kiểm tra trạng thái và ranh giới ghi |
-| Khởi động lại làm ghi đè hoặc tạo trùng | Chưa có chính sách chạy lại | Thiết kế ID, constraint và hành vi seed phù hợp |
-| Event hoàn tất đến nhưng dữ liệu mong đợi chưa đủ | Có nhiều populator hoặc resource rỗng, thiếu kiểm tra nghiệp vụ | Theo dõi đúng nguồn và kiểm tra kết quả bắt buộc |
+| Missing Jackson/OXM class | Integration branch used without optional dependency | Add the right dependency for your platform |
+| Passing mapper of wrong type | Mixing Jackson 2 and Jackson 3 | Align factory, mapper package, and Commons version |
+| JSON file present but no data | Populator not registered, profile off, or resource not selected | Check beans, active profiles, and resource list |
+| Empty pattern yet startup succeeds | Empty resource array not rejected by application | Validate mandatory data conditions |
+| Works in IDE but fails in JAR | Assuming classpath resource is a physical file or resource not packaged | Use Resource/stream and inspect artifact |
+| Mapper reports unknown `_class` field | Custom mapper checks unknown fields without handling type hint | Add matching mapping/mixin for seeding |
+| Date/time data fails to read | Seed mapper differs from app mapper or lacks module | Configure reader with a capable mapper |
+| PostConstruct consumer sees no data | Consumer runs before refresh-event population | Choose a post-data phase or coordinate explicitly |
+| Seed runs before custom schema creation | Initialization phases lack proper dependency ordering | Design order around real dependencies/lifecycle |
+| Startup fails yet records remain | No shared transaction spanning the entire seed | Inspect partial state and write boundaries |
+| Restart overwrites or duplicates | No re-run policy | Design IDs, constraints, and seed behavior properly |
+| Completion event arrives yet data incomplete | Multiple populators or empty resources, missing business check | Track exact sources and assert required outcomes |
 
-Trước khi bật một cấu hình khởi tạo, hãy xác định reader và dependency, danh sách resource, repository đích, thời điểm ghi, ranh giới transaction và chính sách chạy lại. Những quyết định này giúp repository populator hoạt động đúng trong vòng đời ứng dụng và đúng với khả năng của kho dữ liệu được chọn.
+Before enabling an initialization configuration, establish the reader and dependencies, resource list, target repositories, write timing, transaction boundaries, and re-run policy. These decisions ensure repository populators operate reliably within the application lifecycle and match your chosen data store's capabilities.

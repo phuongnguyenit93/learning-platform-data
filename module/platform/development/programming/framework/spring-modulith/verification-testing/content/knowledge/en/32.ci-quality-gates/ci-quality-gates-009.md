@@ -1,8 +1,8 @@
-# Quality gate cho dependency cycle
+# Quality Gate for Dependency Cycles
 
-## 1. Hợp đồng CI: không cho vòng phụ thuộc module lọt vào nhánh chính
+## 1. CI Contract: Keep Module Dependency Cycles Out of Main
 
-Giả sử module `orders` gọi `inventory` để kiểm tra còn hàng. Một developer thêm listener trong `inventory` nhận trực tiếp Java event của `orders`. Dự án vẫn **biên dịch** được, và các unit test có thể xanh, nhưng dependency graph đã thành:
+Suppose the `orders` module calls `inventory` to check stock availability. A developer adds a listener in `inventory` that directly consumes `orders`'s Java event. The project still **compiles**, and unit tests may pass green, yet the dependency graph has become:
 
 ```text
 orders ──────> inventory
@@ -10,36 +10,36 @@ orders ──────> inventory
    └──────────────┘
 ```
 
-Đây là **dependency cycle giữa application modules**. Nó làm mất chiều phụ thuộc rõ ràng: muốn thay hoặc tách `inventory` phải quan tâm lại `orders`, và muốn thay `orders` cũng bị ràng buộc theo chiều ngược. Nếu hai module còn inject bean của nhau, đôi khi xuất hiện vòng khởi tạo Spring context; nhưng **compile-time cycle** đã là vi phạm kiến trúc ngay cả khi chưa có lỗi tạo bean.
+This is a **dependency cycle between application modules**. It erases clear dependency direction: changing or extracting `inventory` now affects `orders`, and changing `orders` is constrained in reverse. If both modules also inject each other's beans, Spring context startup cycles can sometimes occur; yet a **compile-time cycle** is already an architectural violation even without bean-creation errors.
 
-Trong chương **CI và quality gate** của `SPRING_MODULITH_VERIFICATION_TESTING`, yêu cầu là biến quy tắc **“application modules không được tạo dependency cycle”** thành phép kiểm tự động, chạy trên mọi pull request và ngăn merge khi vi phạm. Bài này tập trung vào:
+In the **CI and quality gates** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, the requirement is turning the rule **"application modules must not form dependency cycles"** into an automated check running on every pull request and blocking merges on violations. This lesson focuses on:
 
-- Định nghĩa đúng node/edge của dependency graph ở cấp **Spring Modulith module**, không nhầm với Gradle dependency graph hay Spring bean graph.
-- Viết một JUnit test dùng `ApplicationModules.of(...).verify()`, không khởi động Spring context nặng.
-- Tạo thử một cycle **có thể compile** và kiểm tra rằng test phải đỏ.
-- Chọn cách phá vòng phụ thuộc đúng semantics, thay vì thêm một exception vào rule.
-- Thiết lập task Gradle, workflow CI, required check và bằng chứng test thực sự chạy.
+- Defining nodes and edges of the dependency graph accurately at the **Spring Modulith module** level, without confusing them with Gradle dependency graphs or Spring bean graphs.
+- Writing a JUnit test using `ApplicationModules.of(...).verify()`, without booting a heavy Spring context.
+- Creating a test **compilable** cycle and verifying the test must turn red.
+- Choosing semantically sound ways to break cycles rather than adding rule exceptions.
+- Configuring the Gradle task, CI workflow, required check, and proof that the test actually ran.
 
-**Hợp đồng gate:** cycle xuất hiện → kiểm chứng kiến trúc FAIL → CI required check FAIL → không được merge. Đổi tên test, tắt test hoặc không chọn được test cũng **không được coi là PASS**.
+**Gate contract:** cycle introduced → architecture verification FAILS → CI required check FAILS → merge blocked. Renaming, disabling, or failing to select the test must **never count as PASS**.
 
-### Acceptance criteria
+### Acceptance Criteria
 
-| ID | Điều kiện | Kết quả cần quan sát |
+| ID | Condition | Observable Result |
 | --- | --- | --- |
-| `CYCLE-01` | `orders → inventory`, không có chiều ngược | `ApplicationModules.verify()` PASS |
-| `CYCLE-02` | Thêm `inventory → orders` qua một type public | `ApplicationModules.verify()` FAIL |
-| `CYCLE-03` | Refactor phá một chiều dependency | Gate trở lại PASS |
-| `CI-01` | Test bị đổi tên/không được chọn | Task Gradle FAIL, không âm thầm 0 tests |
-| `CI-02` | Test bị `@Disabled` | CI evidence step FAIL |
-| `CI-03` | Cycle test fail | Required status check đỏ, PR bị chặn |
+| `CYCLE-01` | `orders → inventory`, no reverse edge | `ApplicationModules.verify()` PASSES |
+| `CYCLE-02` | Add `inventory → orders` via a public type | `ApplicationModules.verify()` FAILS |
+| `CYCLE-03` | Refactor to remove one dependency direction | Gate returns to PASS |
+| `CI-01` | Test renamed/not selected | Gradle task FAILS, never silently 0 tests |
+| `CI-02` | Test marked `@Disabled` | CI evidence step FAILS |
+| `CI-03` | Cycle test fails | Required status check red, PR blocked |
 
-**Phạm vi kết luận:** PASS xác nhận các ràng buộc kiến trúc mà Spring Modulith nhận diện ở source/classpath được kiểm. Nó **không** xác nhận mọi tính toán, database transaction hay external event delivery đã đúng; các hợp đồng đó có test riêng.
+**Conclusion scope:** PASS confirms architectural constraints recognized by Spring Modulith in source/classpath were verified. It **does not** confirm calculations, database transactions, or external event delivery are valid; those contracts have separate tests.
 
-## 2. Vẽ graph đúng: dependency module không phải chỉ là constructor injection
+## 2. Drawing the Graph Right: Module Dependencies Go Beyond Constructor Injection
 
-Một **node** trong graph là một application module mà Spring Modulith nhận diện, thông thường từ package con trực tiếp dưới root application. Một **edge `A → B`** tồn tại khi code của A sử dụng type/API được định nghĩa trong B theo các quan hệ phụ thuộc mà bộ phân tích kiến trúc ghi nhận.
+A **node** in the graph is an application module recognized by Spring Modulith, typically direct subpackages under the root application. An **edge `A → B`** exists whenever code in A uses a type/API defined in B through dependency relationships tracked by the architecture analyzer.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.shop
@@ -54,39 +54,39 @@ com.example.shop
         └── InMemoryStockAvailability
 ```
 
-Hướng hợp lệ ban đầu:
+Valid initial direction:
 
 ```mermaid
 flowchart LR
     O["orders"] -->|"import inventory.StockAvailability"| I["inventory"]
-    I -.->|"không import type orders"| O
+    I -.->|"no import of orders types"| O
 ```
 
-Vòng phụ thuộc có thể hình thành qua nhiều loại tham chiếu Java:
+Dependency cycles can arise from many kinds of Java references:
 
-| Tham chiếu trong module A | Có thể tạo edge A → B? | Nhận xét |
+| Reference Inside Module A | Can Create Edge A → B? | Remarks |
 | --- | --- | --- |
-| Constructor parameter là public interface B | Có | Dù Bean B chưa được khởi tạo |
-| Method parameter/return type thuộc B | Có | Không cần Spring DI |
-| Class field/annotation dùng type của B | Có thể | Tùy quan hệ mà bộ phân tích nhận diện |
-| Listener nhận Java event class của B | Có | Import type event tạo ràng buộc ở source |
-| `new B.SomeType(...)` | Có | Phụ thuộc type/class trực tiếp |
-| Chỉ truyền `String orderId` | Không tự tạo edge đến module chứa `Order` | Primitive/value tự thân không tham chiếu type module |
-| HTTP URL đến service ngoài JVM | Không phải static Java module edge | Cần integration contract khác |
-| Gradle project dependency | Không đồng nhất với application-module edge | Một project Gradle có thể chứa nhiều module |
-| Bean cycle trong Spring `ApplicationContext` | Khái niệm khác | Có thể gặp mà không phải cycle theo module model, và ngược lại |
+| Constructor parameter is public interface B | Yes | Even if Bean B isn't instantiated yet |
+| Method parameter/return type from B | Yes | Requires no Spring DI |
+| Class field/annotation using B's type | Possibly | Depends on relationships analyzed |
+| Listener accepting B's Java event class | Yes | Importing the event type creates a source dependency |
+| `new B.SomeType(...)` | Yes | Direct type/class dependency |
+| Passing only `String orderId` | Does not automatically create an edge to `Order`'s module | Primitives/values carry no module type reference |
+| HTTP URL to an out-of-JVM service | Not a static Java module edge | Requires a separate integration contract |
+| Gradle project dependency | Not identical to an application-module edge | One Gradle project can contain multiple modules |
+| Bean cycle in Spring `ApplicationContext` | Different concept | Can happen without a module-model cycle, and vice versa |
 
-**Quan trọng:** một cycle không đòi hai service phải gọi nhau trong runtime. Chỉ cần `inventory` tham chiếu type `orders`, trong khi `orders` đã dùng `inventory`, là mô hình dependency đã có chiều ngược.
+**Important:** a cycle does not require two services to call each other at runtime. Simply having `inventory` reference an `orders` type while `orders` already uses `inventory` gives the dependency model a reverse edge.
 
-Một cycle dài hơn cũng không hợp lệ: `orders → inventory → catalog → orders`. Không giới hạn kiểm tra ở các cặp module trực tiếp; cycle là một đường khép kín trong toàn graph.
+Longer cycles are also invalid: `orders → inventory → catalog → orders`. Never restrict checks to direct module pairs; a cycle is any closed path across the entire graph.
 
-`@ApplicationModule(allowedDependencies = "inventory")` cho `orders` chỉ giới hạn **đích mà orders được phụ thuộc**. Nó **không biến cycle thành hợp lệ**. Ngay cả khi mỗi edge riêng lẻ được liệt kê như “được phép”, graph có vòng vẫn trái nguyên tắc acyclic.
+`@ApplicationModule(allowedDependencies = "inventory")` on `orders` only restricts **targets that `orders` may depend on**. It **does not make a cycle valid**. Even if every individual edge is listed as "allowed", a cyclic graph still violates the acyclic rule.
 
-## 3. Dựng ví dụ Java hợp lệ: chỉ một chiều `orders → inventory`
+## 3. Building a Valid Java Example: One-Way `orders → inventory` Only
 
-Ví dụ dùng Java 17+, Spring Boot và Spring Modulith tương thích. Các file dưới đây là **mẫu trong bài học**, không phải thay đổi thêm vào repository của nhiệm vụ hiện tại.
+Examples use Java 17+, Spring Boot, and compatible Spring Modulith. Files below are **lesson samples**, not additions to the current task's repository.
 
-Ứng dụng gốc:
+Root application:
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -103,7 +103,7 @@ public class ShopApplication {
 }
 ```
 
-API công khai của module `inventory`:
+Public API of the `inventory` module:
 
 ```java
 // src/main/java/com/example/shop/inventory/StockAvailability.java
@@ -114,7 +114,7 @@ public interface StockAvailability {
 }
 ```
 
-Implementation thuộc `inventory.internal`:
+Implementation inside `inventory.internal`:
 
 ```java
 // src/main/java/com/example/shop/inventory/internal/
@@ -139,7 +139,7 @@ class InMemoryStockAvailability implements StockAvailability {
 }
 ```
 
-Public domain event của `orders`:
+Public domain event of `orders`:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderAccepted.java
@@ -149,7 +149,7 @@ public record OrderAccepted(String orderId, String sku) {
 }
 ```
 
-Service `orders` chỉ import API của `inventory`:
+The `orders` service imports only `inventory`'s API:
 
 ```java
 // src/main/java/com/example/shop/orders/
@@ -190,7 +190,7 @@ public class OrderAcceptanceService {
 }
 ```
 
-Khai báo module caller chỉ được phụ thuộc `inventory`:
+Declare the caller module may only depend on `inventory`:
 
 ```java
 // src/main/java/com/example/shop/orders/package-info.java
@@ -200,22 +200,22 @@ Khai báo module caller chỉ được phụ thuộc `inventory`:
 package com.example.shop.orders;
 ```
 
-**Graph hiện tại:**
+**Current graph:**
 
 ```text
 orders ── StockAvailability ──> inventory
-inventory ── implementation nội bộ ──> (không có orders)
+inventory ── internal implementation ──> (no orders)
 ```
 
-Điều service mẫu hứa: SKU hợp lệ và còn hàng thì phát `OrderAccepted` trong Spring context; SKU hết hàng thì trả `false`, không phát event. Đây **không phải hệ thống đặt hàng production hoàn chỉnh**: chưa có transaction, stock reservation atomic, database commit, idempotency hay broker. Bài đang kiểm **cycle của package/module dependency graph**, không kiểm những cam kết runtime đó.
+What the sample service promises: valid and in-stock SKUs emit `OrderAccepted` within the Spring context; out-of-stock SKUs return `false` without publishing events. This is **not a complete production ordering system**: there are no transactions, atomic stock reservations, database commits, idempotency, or brokers yet. This lesson checks **package/module dependency graph cycles**, not those runtime guarantees.
 
-### Cảnh báo về `internal`
+### Warning About `internal`
 
-`InMemoryStockAvailability` không trở thành public module API vì có annotation `@Service`. Nó là một implementation package-private nằm dưới `inventory.internal`. `orders` chỉ import `inventory.StockAvailability`, đúng ranh giới module.
+`InMemoryStockAvailability` does not become a public module API merely because it has `@Service`. It is a package-private implementation under `inventory.internal`. `orders` imports only `inventory.StockAvailability`, respecting module boundaries.
 
-## 4. JUnit quality gate: `ApplicationModules.verify()` thuần kiến trúc
+## 4. JUnit Quality Gate: Pure-Architecture `ApplicationModules.verify()`
 
-Viết một test class ở package root, **không** gắn `@SpringBootTest` hoặc `@ApplicationModuleTest`.
+Write a test class in the root package, **without** `@SpringBootTest` or `@ApplicationModuleTest`.
 
 ```java
 // src/test/java/com/example/shop/ModuleCycleTest.java
@@ -233,25 +233,25 @@ class ModuleCycleTest {
 }
 ```
 
-`verify()` là phép kiểm kiến trúc mà Spring Modulith cung cấp. Nó kiểm tra graph và các quy tắc ranh giới phụ thuộc, trong đó có **dependency cycles** theo mô hình mà thư viện nhận diện. Ngoài cycle, phép kiểm có thể đỏ do vi phạm public/internal hoặc `allowedDependencies`—đó đều là lỗi kiến trúc cần sửa, không phải lý do bỏ test.
+`verify()` is the architectural check provided by Spring Modulith. It inspects the graph and dependency boundary rules, including **dependency cycles** as recognized by the library. Besides cycles, it can turn red on public/internal or `allowedDependencies` violations—all architectural bugs to fix, never excuses to drop the test.
 
-Để đảm bảo kết luận “cycle” là đúng khi test fail, đọc chi tiết các dependency được báo cáo thay vì suy từ một dòng `AssertionError` chung.
+To ensure a "cycle" diagnosis is accurate when the test fails, read the reported dependency details rather than assuming from a generic `AssertionError` line.
 
-### Vì sao không khởi động Spring context?
+### Why Not Boot a Spring Context?
 
 ```java
-// KHÔNG CẦN cho gate kiến trúc này:
+// UNNECESSARY for this architecture gate:
 @SpringBootTest
 class ModuleCycleTest {
     // ...
 }
 ```
 
-Test thật phía trên chỉ cần mô hình class/package và JUnit runner. Không khởi tạo DataSource, Kafka, web server hay producer bean. Điều này làm gate dễ đặt ở **lane sớm, nhanh** của CI.
+The real test above needs only the class/package model and the JUnit runner. It starts no DataSource, Kafka, web server, or producer beans. That makes the gate easy to place in an **early, fast lane** of CI.
 
-### Một module behavior test riêng nếu cần
+### A Separate Module Behavior Test When Needed
 
-Ở module `orders`, kiểm hành vi bằng `@ApplicationModuleTest`, mock đúng collaborator **ngoài module**:
+In `orders`, verify behavior with `@ApplicationModuleTest`, mocking only the **cross-module** collaborator:
 
 ```java
 // src/test/java/com/example/shop/orders/
@@ -304,14 +304,14 @@ class OrderAcceptanceModuleTest {
 }
 ```
 
-`@MockitoBean` yêu cầu Spring Framework 6.2+ với Spring Boot/Spring Modulith tương thích; trên stack cũ có thể cần `@MockBean`. **Test module behavior không thay `ModuleCycleTest`**: Mockito có thể làm caller hoạt động dù graph còn cycle ở class khác. Ngược lại, graph không có cycle cũng chưa chứng minh sự kiện có payload đúng.
+`@MockitoBean` requires Spring Framework 6.2+ with compatible Spring Boot/Spring Modulith; older stacks may need `@MockBean`. **Module behavior tests do not replace `ModuleCycleTest`**: Mockito can make the caller pass even when a cycle exists in another class. Conversely, an acyclic graph does not yet prove event payloads are right.
 
-## 5. Negative drill: cố tình tạo cycle dù Java vẫn compile
+## 5. Negative Drill: Intentionally Creating a Compilable Cycle
 
-Để xác minh gate có “răng”, hãy thực hiện trên **nhánh tạm không merge**. Giữ code `orders → inventory` như ở phần 3, rồi thêm class sau vào `src/main/java`:
+To prove the gate has teeth, run this on a **temporary non-merge branch**. Keep the `orders → inventory` code from section 3, and add the following class under `src/main/java`:
 
 ```java
-// PHẢN VÍ DỤ — CHỈ THÊM TRÊN NHÁNH THỬ NGHIỆM.
+// COUNTER-EXAMPLE — ADD ONLY ON TEST BRANCH.
 // src/main/java/com/example/shop/inventory/internal/
 // BadOrderDependency.java
 package com.example.shop.inventory.internal;
@@ -327,7 +327,7 @@ final class BadOrderDependency {
 }
 ```
 
-Về Java, class này dùng một `public record` có thể truy cập được. Nó không inject bean và không cần được Spring khởi tạo. Nhưng nó tạo **static dependency từ `inventory` sang `orders`**, trong khi `orders` đã import `inventory.StockAvailability`.
+In Java, this class uses an accessible `public record`. It injects no beans and doesn't need Spring to instantiate it. Yet it introduces a **static dependency from `inventory` to `orders`**, while `orders` already imports `inventory.StockAvailability`.
 
 ```mermaid
 flowchart LR
@@ -335,47 +335,47 @@ flowchart LR
     I -->|"OrderAccepted"| O
 ```
 
-Hãy chạy **trong project demo đã thêm code mẫu**:
+Run **in the demo project containing the sample code**:
 
 ```bash
-# Test trực tiếp, khi chưa có task Gradle riêng.
+# Direct test run before adding a dedicated Gradle task.
 ./gradlew --no-daemon test \
   --tests com.example.shop.ModuleCycleTest
 ```
 
-Kết quả cần ghi lại:
+Record these outcomes:
 
-1. **Java compile thành công** với ví dụ vì import hợp lệ theo Java.
-2. JUnit `ModuleCycleTest` chạy thật, không skipped.
-3. `ApplicationModules.verify()` **FAIL** với đường phụ thuộc khép kín `orders ↔ inventory`.
-4. Gradle task test trả exit code khác 0.
-5. Xóa/revert `BadOrderDependency` → chạy lại → PASS.
+1. **Java compiles successfully** in this example because the import is legal Java.
+2. JUnit `ModuleCycleTest` actually executes, not skipped.
+3. `ApplicationModules.verify()` **FAILS** reporting the closed `orders ↔ inventory` dependency loop.
+4. The Gradle test task returns a non-zero exit code.
+5. Delete/revert `BadOrderDependency` → re-run → PASSES.
 
-Không thay `ApplicationModules.of(ShopApplication.class)` thành một root package hẹp hơn để “sửa” lỗi; không thêm `@Disabled`, không dùng `-x test` hoặc loại class khỏi test selection.
+Do not narrow `ApplicationModules.of(ShopApplication.class)` to a smaller root package to "fix" the error; do not add `@Disabled`, use `-x test`, or drop the class from test selection.
 
-### Vì sao đây là một negative test kiến trúc tốt?
+### Why Is This a Good Negative Architecture Test?
 
-- **Không dựa vào Spring bean wiring:** vẫn kiểm được cycle dù runtime chưa gặp lỗi.
-- **Không lẫn lỗi compile:** code hợp lệ ở cấp Java.
-- **Không lẫn sai dependency allowlist:** dù `orders` được phép phụ thuộc `inventory`, chiều ngược tạo vòng.
-- **Có hướng trở về PASS:** revert class tham chiếu `OrderAccepted`.
-- **Có thể chạy trước mọi Testcontainers/database integration.**
+- **Does not rely on Spring bean wiring:** detects cycles even before runtime errors happen.
+- **No confusion with compile errors:** code is valid Java.
+- **No confusion with allowlist errors:** even though `orders` may depend on `inventory`, the reverse edge forms a loop.
+- **Clean path back to PASS:** revert the class referencing `OrderAccepted`.
+- **Runs ahead of all Testcontainers/database integrations.**
 
-### Nếu fail vì lý do khác?
+### What If It Fails for Another Reason?
 
-Bản demo phải được bắt đầu từ trạng thái `ModuleCycleTest` PASS. Nếu ngay từ đầu đã fail do một cycle khác, hãy xử lý graph nền trước rồi mới kết luận mutation này chứng minh điều gì. Không đọc mỗi tên class trong stack trace rồi gắn nhãn “cycle” nếu `verify()` thực tế báo internal API violation.
+The demo must start from a `ModuleCycleTest` PASS baseline. If it already fails initially due to another cycle, fix the baseline graph before drawing conclusions from this mutation. Never read just class names in a stack trace and label it "cycle" if `verify()` actually reported an internal API violation.
 
-## 6. Phá cycle đúng nghĩa: chọn một chiều phụ thuộc, không che rule
+## 6. Breaking Cycles Properly: Pick One Direction Instead of Masking the Rule
 
-Đừng giải quyết vòng phụ thuộc bằng cách đổi cả hai chiều thành “allowed”. **Acyclic** là tính chất của graph, khác với việc từng edge có được liệt kê trong `allowedDependencies` hay không.
+Never solve a dependency cycle by marking both directions as "allowed". **Acyclicity** is a graph-wide property, distinct from whether each individual edge appears in `allowedDependencies`.
 
-Có hai chiến lược có ý nghĩa nghiệp vụ khác nhau.
+There are two strategies with different business semantics.
 
-### Phương án A — Giữ gọi đồng bộ `orders → inventory`
+### Option A — Keep Synchronous `orders → inventory` Calls
 
-Nếu business yêu cầu `orders` **phải kiểm tra kho ngay** trước khi chấp nhận đơn, giữ `StockAvailability` trong module `inventory`. Loại bỏ việc `inventory` import `orders.OrderAccepted` và truyền dữ liệu cần thiết qua API của chính `inventory`, nếu nghiệp vụ thật sự đòi thao tác thêm.
+If business rules require `orders` to **check stock immediately** before accepting an order, keep `StockAvailability` in `inventory`. Remove `inventory`'s import of `orders.OrderAccepted` and pass needed data via `inventory`'s own API if additional operations are truly needed.
 
-Ví dụ mở rộng API inventory:
+Example expanding inventory's API:
 
 ```java
 // src/main/java/com/example/shop/inventory/StockReservations.java
@@ -384,20 +384,20 @@ package com.example.shop.inventory;
 public interface StockReservations {
 
     /**
-     * Lệnh nghiệp vụ: reserve theo orderId và SKU.
-     * Có thể cần idempotency/transaction riêng trong production.
+     * Business command: reserve by orderId and SKU.
+     * May require separate idempotency/transactions in production.
      */
     boolean reserve(String orderId, String sku);
 }
 ```
 
-`orders` gọi `StockReservations.reserve(...)`; implementation `inventory.internal` xử lý nghiệp vụ dựa trên `String orderId`, **không import Java type thuộc `orders`**. Graph vẫn một chiều `orders → inventory`.
+`orders` calls `StockReservations.reserve(...)`; `inventory.internal`'s implementation acts on `String orderId`, **without importing any Java type from `orders`**. The graph stays one-way: `orders → inventory`.
 
-**Trade-off:** gọi đồng bộ tạo coupling về thời gian/khả dụng, nhưng có thể là yêu cầu nghiệp vụ hợp lệ. Nếu reserve có side effect, cần contract về idempotency, concurrency, transaction; architecture gate không tự kiểm chúng.
+**Trade-off:** synchronous calls introduce temporal/availability coupling, which can be a valid business requirement. If `reserve` has side effects, contracts for idempotency, concurrency, and transactions are required; the architecture gate doesn't test those automatically.
 
-### Phương án B — Nếu inventory thực sự phải phản ứng với event của orders
+### Option B — When `inventory` Truly Reacts to `orders` Events
 
-Nếu `inventory` được thiết kế thành consumer của `OrderRequested`, có thể chọn chiều ngược: **`inventory → orders`** ở compile time, còn `orders` không import inventory type. Khi đó `orders` công bố sự kiện thuộc API mình:
+If `inventory` is designed as a consumer of `OrderRequested`, you can pick the reverse compile-time direction: **`inventory → orders`**, with `orders` importing no inventory types. `orders` publishes an event from its API:
 
 ```java
 // src/main/java/com/example/shop/orders/OrderRequested.java
@@ -434,7 +434,7 @@ public class OrderRequestService {
 }
 ```
 
-`inventory` lắng nghe Java event công khai đó:
+`inventory` listens to that public Java event:
 
 ```java
 // src/main/java/com/example/shop/inventory/internal/
@@ -450,19 +450,19 @@ class OrderRequestListener {
 
     @EventListener
     void on(OrderRequested event) {
-        // Delegate tới inventory policy/port nội bộ.
-        // Không import OrderAcceptanceService để gọi ngược.
+        // Delegate to internal inventory policy/port.
+        // Never import OrderAcceptanceService to call back.
     }
 }
 ```
 
-**Muốn graph thật sự đảo chiều, phải loại bỏ cả `OrderAcceptanceService → StockAvailability` của phương án A**, không giữ hai phiên bản service đồng thời rồi nghĩ rằng event tự động phá cycle. Trong thiết kế B, `orders` không còn import API inventory; `inventory` import event type `orders.OrderRequested` và graph có một chiều `inventory → orders`. Metadata `orders/package-info.java` cũng nên bỏ quyền phụ thuộc inventory không còn cần thiết để tránh nới khả năng phụ thuộc trong tương lai.
+**To truly reverse the graph, you must also remove `OrderAcceptanceService → StockAvailability` from Option A**, rather than keeping both services side-by-side and expecting events to break the cycle automatically. In Design B, `orders` no longer imports inventory APIs; `inventory` imports `orders.OrderRequested` and the graph points strictly `inventory → orders`. Metadata in `orders/package-info.java` should also drop the no-longer-needed `inventory` permission to avoid widening future dependency allowance.
 
-**Trade-off quan trọng:** `OrderRequestService.request(...)` chỉ công bố một yêu cầu, **không xác nhận kho đã reserve xong**. `@EventListener` minh họa xử lý trong JVM; nếu cần hậu commit, bất đồng bộ, độ bền hoặc retry, hãy chọn `@ApplicationModuleListener`/transactional event publication phù hợp phiên bản và test transaction/recovery riêng. Không thay gọi đồng bộ bằng event rồi ngầm giữ cam kết “stock đã được xác nhận trước khi trả response”.
+**Important trade-off:** `OrderRequestService.request(...)` only publishes a request; **it does not confirm stock was reserved**. `@EventListener` illustrates in-JVM handling; if you need post-commit, async, durability, or retries, pick `@ApplicationModuleListener`/transactional event publication per your version and test transactions/recovery separately. Never swap synchronous calls for events while implicitly keeping the promise "stock was verified before returning the response".
 
-### Khi nào cần module điều phối thứ ba?
+### When Is a Third Orchestrating Module Needed?
 
-Nếu `orders` và `inventory` **đều cần phối hợp nhưng không nên import ngược nhau**, có thể đưa orchestration vào một module `checkout` ở tầng cao:
+If `orders` and `inventory` **both need coordination without importing each other**, orchestration can move into a higher-level `checkout` module:
 
 ```text
         checkout
@@ -471,18 +471,18 @@ Nếu `orders` và `inventory` **đều cần phối hợp nhưng không nên im
     orders   inventory
 ```
 
-`checkout` phụ thuộc API công khai của cả hai; `orders` và `inventory` không phụ thuộc lẫn nhau. Cách này phù hợp khi workflow thực sự có owner mới, nhưng không nên tạo module thứ ba chỉ để giấu cycle: phải xác định transaction boundary, state transitions và ownership của orchestration.
+`checkout` depends on the public APIs of both; `orders` and `inventory` have no dependency on each other. This fits when the workflow truly has a new owner, though you shouldn't invent a third module merely to hide a cycle: define transaction boundaries, state transitions, and orchestration ownership explicitly.
 
-### Quy tắc chọn
+### Selection Rule
 
-**Giữ một chiều rõ ràng rồi chạy lại `ApplicationModules.verify()`.** Nếu business semantics buộc cả hai chiều phải giao tiếp, hãy đổi cách phân phối trách nhiệm, không sửa test để cho phép vòng.
+**Keep one clear direction and re-run `ApplicationModules.verify()`.** If business semantics force bidirectional communication, redistribute responsibilities rather than modifying tests to allow loops.
 
-## 7. Gradle task riêng: cycle gate chạy nhanh và fail nếu 0 test
+## 7. Dedicated Gradle Task: Fast Cycle Gate That Fails on Zero Tests
 
-Quality gate sẽ khó duy trì nếu người dùng phải chạy cả DB/Kafka suite dài chỉ để phát hiện cycle. Trong một Gradle project **Groovy DSL** dùng Java plugin/Spring Boot, tạo task riêng chọn chính xác `ModuleCycleTest`:
+A quality gate is hard to sustain if developers must run an entire long DB/Kafka suite just to catch cycles. In a **Groovy DSL** Gradle project using the Java plugin/Spring Boot, create a dedicated task targeting `ModuleCycleTest`:
 
 ```groovy
-// build.gradle — thêm vào project chứa ShopApplication.
+// build.gradle — add to the project containing ShopApplication.
 
 tasks.register('moduleCycleTest', Test) {
     group = 'verification'
@@ -513,38 +513,38 @@ tasks.named('check') {
 }
 ```
 
-Chạy trong project demo:
+Run in the demo project:
 
 ```bash
 ./gradlew --no-daemon moduleCycleTest
 ```
 
-Khi test đã được chọn đúng, Gradle sẽ chạy `ApplicationModules.of(...).verify()` mà **không** bootstrap toàn bộ application context. Task vẫn cần biên dịch test và chuẩn bị classpath, nhưng không khởi động Testcontainers/Kafka chỉ để phân tích graph.
+When the test is selected properly, Gradle runs `ApplicationModules.of(...).verify()` **without** bootstrapping a full application context. The task still compiles tests and builds the classpath, yet never spins up Testcontainers/Kafka just to analyze the graph.
 
-### Phân biệt các trạng thái Gradle
+### Distinguishing Gradle Task Outcomes
 
-| Task outcome | Có chấp nhận? | Lý do |
+| Task Outcome | Acceptable? | Reason |
 | --- | --- | --- |
-| `SUCCESS`, report có test executed và không skipped | Có | Có bằng chứng verify chạy |
-| `FAILED` do cycle | Không | Chính sách gate hoạt động đúng |
-| `FAILED` do filter không match | Không | `failOnNoMatchingTests=true` chặn “0 tests” |
-| `SKIPPED` do `enabled=false` hoặc `onlyIf` | Không | Verify không chạy |
-| Report chỉ có `skipped=1` vì `@Disabled` | Không | Task có thể xanh dù phép kiểm bị vô hiệu |
-| `UP-TO-DATE`/`FROM-CACHE` | Có điều kiện | Chỉ chấp nhận nếu cache inputs/results hợp lệ và report/evidence được cung cấp |
-| `FAILED` do compile/dependency | Không | Chặn merge, phân loại nguyên nhân chứ không gắn nhãn cycle |
+| `SUCCESS`, report shows executed non-skipped test | Yes | Evidence `verify()` ran |
+| `FAILED` due to cycle | No | Gate policy working properly |
+| `FAILED` due to filter mismatch | No | `failOnNoMatchingTests=true` blocks "0 tests" |
+| `SKIPPED` due to `enabled=false` or `onlyIf` | No | Verification never ran |
+| Report shows only `skipped=1` from `@Disabled` | No | Task can look green even while check is disabled |
+| `UP-TO-DATE`/`FROM-CACHE` | Conditional | Acceptable only if cache inputs/results are valid and report/evidence exists |
+| `FAILED` due to compile/dependency error | No | Block merge; classify cause rather than labeling it a cycle |
 
-**Không trộn cycle verification và module test có Spring context vào cùng một class**. Điều này giữ gate kiến trúc nhanh, dễ phân loại lỗi và dễ đưa vào CI trước test tích hợp nặng.
+**Never mix cycle verification and Spring-context module tests into the same class.** Doing so keeps the architecture gate fast, failures easy to classify, and CI able to run it before heavy integration tests.
 
-### Có nên cấu hình test suite mặc định chạy lại `ModuleCycleTest`?
+### Should the Default Test Suite Still Re-Run `ModuleCycleTest`?
 
-Có thể để `test` mặc định chạy class này nữa; chi phí thường nhỏ. Nếu tổ chức quyết định chỉ chạy qua `moduleCycleTest`, phải đảm bảo workflow và `check` luôn phụ thuộc task ấy, đồng thời có required check độc lập. Không loại test khỏi mọi lane để giảm vài giây.
+You can let default `test` run this class too; cost is typically small. If your organization chooses to run it exclusively via `moduleCycleTest`, ensure workflows and `check` always depend on that task alongside an independent required check. Never exclude the test from every lane just to shave a few seconds.
 
-## 8. GitHub Actions required gate: không để cycle bị bỏ qua
+## 8. GitHub Actions Required Gate: Never Let Cycles Slip Past
 
-Ví dụ workflow với hai job, architecture chạy trước, module/integration chạy sau. Dùng một required job tên **Dependency cycle gate** để bảo vệ pull request.
+Sample workflow with two jobs: architecture runs first, module/integration runs afterward. Use a required job named **Dependency cycle gate** to protect pull requests.
 
 ```yaml
-# Ví dụ: .github/workflows/modulith-cycles.yml
+# Example: .github/workflows/modulith-cycles.yml
 name: Modulith dependency cycle gate
 
 on:
@@ -615,83 +615,83 @@ jobs:
         run: ./gradlew --no-daemon --console=plain test
 ```
 
-### Tại sao job này là một gate thực sự?
+### Why Is This Job a Genuine Gate?
 
-1. `moduleCycleTest` chạy trước lane nặng. Cycle fail → job fail → `module-tests` với `needs` không chạy trong workflow ví dụ.
-2. Không đặt `continue-on-error: true` cho test architecture.
-3. Gradle filter bắt buộc tìm thấy `ModuleCycleTest`.
-4. Bước evidence yêu cầu JUnit XML hiện diện, `tests>0`, `skipped=0` để bắt trường hợp test bị disable.
-5. XML/HTML report được upload cả khi Gradle step fail.
-6. Không có `paths:` filter làm các thay đổi ở `package-info.java`, build scripts hoặc source module vô tình không kích hoạt gate.
-7. `actions/checkout@v4`, `setup-java@v4` và `setup-gradle@v4` là ví dụ; tổ chức có thể pin full commit SHA theo chính sách supply-chain.
+1. `moduleCycleTest` runs before the heavy lane. Cycle fails → job fails → `module-tests` with `needs` does not execute in the example workflow.
+2. No `continue-on-error: true` on architecture tests.
+3. Gradle filter enforces finding `ModuleCycleTest`.
+4. The evidence step requires JUnit XML present, `tests>0`, `skipped=0` to catch disabled tests.
+5. XML/HTML reports upload even when Gradle fails.
+6. No `paths:` filter that could let edits to `package-info.java`, build scripts, or module sources skip triggering the gate.
+7. `actions/checkout@v4`, `setup-java@v4`, and `setup-gradle@v4` are illustrative; organizations may pin full commit SHAs per supply-chain policy.
 
-**Giới hạn của bước grep:** nó phù hợp report JUnit XML **một class** trong demo và cấu trúc report Gradle thông dụng. Với nhiều class/method hoặc report khác, dùng XML parser đáng tin để cộng các chỉ số thay vì grep; bảo đảm `failures/errors=0` nếu bước này được tách khỏi Gradle failure handling. Bản workflow này dựa vào exit code của Gradle để fail khi JUnit test thất bại.
+**Limitation of the grep step:** it fits the **single-class** JUnit XML format in this demo and standard Gradle report layouts. With multiple classes/methods or custom reports, use a reliable XML parser aggregating counts instead of grep, ensuring `failures/errors=0` if separated from Gradle failure handling. This workflow relies on Gradle's exit code to fail when JUnit tests fail.
 
-### Còn một bước ngoài YAML: branch protection
+### One More Step Outside YAML: Branch Protection
 
-Repository owner phải đánh dấu check **Dependency cycle gate** là **required status check** trong branch ruleset/protection cho nhánh cần bảo vệ. Chỉ có workflow YAML mà không có required check thì PR có thể vẫn được merge khi test đỏ, tùy quyền và chính sách repository.
+The repository owner must mark **Dependency cycle gate** as a **required status check** in branch rulesets/protection for protected branches. With only workflow YAML and no required check, PRs can still be merged while tests are red depending on repository permissions and policy.
 
-Không đặt điều kiện `if: false`, `@Disabled` hay `-x moduleCycleTest` để “sửa” build. Nếu cần test performance, đo riêng compilation và verification; không hạ mức kiến trúc.
+Never use `if: false`, `@Disabled`, or `-x moduleCycleTest` to "fix" the build. To test performance, measure compilation and verification separately; never lower architectural checks.
 
-## 9. Kiểm chứng chất lượng của chính gate bằng phép thử có kiểm soát
+## 9. Verifying the Gate's Own Quality via Controlled Experiments
 
-Trước khi coi CI đã bảo vệ dependency cycle, chạy các **negative drills** trên pull request thử nghiệm rồi revert. Không sửa file thật của nhiệm vụ này để chạy thí nghiệm; đây là hướng dẫn thực hành cho project demo.
+Before trusting CI to block dependency cycles, run **negative drills** on a test pull request and then revert. Do not edit real files of this assignment for testing; this is a practice guide for the demo project.
 
-| Thí nghiệm | Thay đổi có chủ đích | Bằng chứng bắt buộc |
+| Experiment | Intentional Change | Mandatory Evidence |
 | --- | --- | --- |
-| **Green baseline** | Không có vòng `orders ↔ inventory` | `ModuleCycleTest` PASS, report có test chạy |
-| **Direct cycle** | Thêm `BadOrderDependency` ở phần 5 | Compile PASS, `verify()` FAIL, required check đỏ |
-| **Cycle dài** | Thêm cạnh tạo `orders → inventory → catalog → orders` trong demo ba module | `verify()` FAIL, xác định được đường vòng |
-| **Refactor hợp lệ** | Bỏ import ngược; giữ một chiều | `verify()` PASS trở lại |
-| **Test renamed** | Đổi `ModuleCycleTest` mà không đổi filter | Gradle FAIL do không match |
-| **Test disabled** | Thêm `@Disabled` vào test `applicationModulesMustRemainAcyclic` | XML có skipped, evidence step FAIL |
-| **Task disabled** | Tạm đặt `enabled=false` cho `moduleCycleTest` | Không có bằng chứng thực thi; CI FAIL |
-| **Behavior thay đổi nhưng graph không đổi** | Ví dụ `accept(...)` trả sai boolean | Cycle gate có thể PASS; behavior test phải bắt |
-| **Infrastructure chậm** | DB/Kafka integration kéo dài | Gate cycle vẫn chạy riêng; không skip vì chậm |
+| **Green baseline** | No `orders ↔ inventory` loop | `ModuleCycleTest` PASSES, report shows executed test |
+| **Direct cycle** | Add `BadOrderDependency` from section 5 | Compile PASSES, `verify()` FAILS, required check red |
+| **Long cycle** | Add edge forming `orders → inventory → catalog → orders` in 3-module demo | `verify()` FAILS, identifies loop path |
+| **Valid refactor** | Remove reverse import; keep one direction | `verify()` PASSES again |
+| **Test renamed** | Rename `ModuleCycleTest` without updating filter | Gradle FAILS on no match |
+| **Test disabled** | Add `@Disabled` to `applicationModulesMustRemainAcyclic` | XML shows skipped, evidence step FAILS |
+| **Task disabled** | Temporarily set `enabled=false` on `moduleCycleTest` | No execution evidence; CI FAILS |
+| **Behavior changed without graph change** | E.g., `accept(...)` returns wrong boolean | Cycle gate may PASS; behavior test must catch it |
+| **Slow infrastructure** | DB/Kafka integration takes long | Cycle gate still runs independently; never skipped for slowness |
 
-### Khi bị báo cycle, đọc lỗi theo trình tự nào?
+### When a Cycle Is Reported, in What Order Should You Read the Error?
 
-1. Kiểm tra **có đúng test `ModuleCycleTest` chạy** hay không.
-2. Đọc phần failure báo các application modules tham gia cycle; ghi lại đường vòng.
-3. Với mỗi edge, xác định **type/import/method/annotation** nào tạo phụ thuộc.
-4. Phân biệt **cycle thật** với lỗi public/internal/allowed dependency khác trong `verify()`.
-5. Xác định owner của trách nhiệm bị đặt sai. Module nào cần API, module nào chỉ nên phản ứng một sự kiện?
-6. Chọn giữ một chiều phụ thuộc, đảo chiều theo semantics hoặc tách orchestration.
-7. Chạy lại architecture gate; sau đó chạy `@ApplicationModuleTest`/integration tests có liên quan để chứng minh **hành vi không bị phá khi refactor**.
+1. Verify **the `ModuleCycleTest` test actually ran**.
+2. Read the failure detailing which application modules participate in the cycle; trace the loop.
+3. For each edge, identify **which type/import/method/annotation** creates the dependency.
+4. Distinguish a **true cycle** from other public/internal/allowed-dependency errors in `verify()`.
+5. Identify the owner of the misplaced responsibility. Which module needs the API, and which should only react to an event?
+6. Choose to keep one dependency direction, reverse it semantically, or extract orchestration.
+7. Re-run the architecture gate; then run relevant `@ApplicationModuleTest`/integration tests to prove **behavior wasn't broken during refactoring**.
 
-### Những phản ứng sai khi gate đỏ
+### Wrong Reactions When the Gate Turns Red
 
-- **“Tăng retry 3 lần.”** Static cycle không tự biến mất khi chạy lại cùng source.
-- **“Chạy `-x test` cho nhanh.”** Build thành công không chứng minh đã kiểm kiến trúc.
-- **“Đổi `allowedDependencies` để cho phép cả hai chiều.”** Không loại bỏ vòng.
-- **“Chuyển class sang package khác để verifier không nhìn thấy.”** Có thể che vấn đề và làm hỏng ownership; chỉ chuyển khi package/module thật sự đúng.
-- **“Mock bean ở `@ApplicationModuleTest` là xong.”** Mock có thể giải quyết context/wiring của behavior test nhưng không xóa compile-time edge.
-- **“Chuyển mọi lời gọi thành event.”** Nếu producer vẫn import consumer type, hoặc consumer dùng event rồi producer tiếp tục gọi trực tiếp consumer, graph vẫn cycle.
+- **"Increase retries to 3."** Static cycles don't vanish by re-running the same source.
+- **"Run `-x test` to go faster."** Build success does not prove architecture was verified.
+- **"Edit `allowedDependencies` to permit both directions."** Doesn't eliminate the cycle.
+- **"Move the class to another package so the verifier misses it."** Hides the issue and breaks ownership; only move when package/module placement is genuinely right.
+- **"Mocking the bean in `@ApplicationModuleTest` fixes it."** Mocks may resolve behavior-test context wiring, yet never erase the compile-time edge.
+- **"Convert every call into an event."** If the producer still imports consumer types, or the consumer takes an event while the producer still calls the consumer directly, the graph remains cyclic.
 
-## 10. Checklist, bài tập và Definition of Done
+## 10. Checklist, Exercises, and Definition of Done
 
-### Checklist cho pull request có thay đổi dependency
+### Checklist for Pull Requests Modifying Dependencies
 
-- [ ] Xác định module owner và dependency graph trước/sau refactor.
-- [ ] Không chỉ kiểm Java compile; có `ApplicationModules.verify()`.
-- [ ] Kiểm tra cả cycle hai module và đường vòng nhiều module.
-- [ ] `orders` chỉ import API công khai `inventory` khi chọn chiều đồng bộ.
-- [ ] Không dùng `catalog.internal`/`inventory.internal` như API xuyên module.
-- [ ] `allowedDependencies` không được dùng làm “ngoại lệ cho cycle”.
-- [ ] Có JUnit `ModuleCycleTest` không bootstrap Spring context không cần thiết.
-- [ ] Gradle `moduleCycleTest` chọn đúng class và `failOnNoMatchingTests=true`.
-- [ ] `check` không bỏ `moduleCycleTest`; CI không dùng `-x` hoặc `enabled=false`.
-- [ ] JUnit report tồn tại, số test > 0 và skipped = 0.
-- [ ] GitHub required check **Dependency cycle gate** được bật cho nhánh bảo vệ.
-- [ ] Đã thử cố tình tạo cycle, quan sát gate đỏ và revert.
-- [ ] Sau phá cycle, chạy module behavior/event tests để đảm bảo nghiệp vụ vẫn đúng.
-- [ ] Nếu đổi synchronous sang asynchronous, transaction/eventual consistency được review.
-- [ ] Gate architecture không bị chuyển thành nightly-only chỉ vì integration suite chậm.
-- [ ] Có owner xử lý khi CI phát hiện vi phạm dependency graph.
+- [ ] Identify module owners and dependency graph before/after refactoring.
+- [ ] Don't rely on Java compilation alone; run `ApplicationModules.verify()`.
+- [ ] Check both two-module cycles and multi-module loops.
+- [ ] `orders` imports only `inventory`'s public API when choosing synchronous calls.
+- [ ] Never use `catalog.internal`/`inventory.internal` as a cross-module API.
+- [ ] `allowedDependencies` is never used as a "cycle exemption".
+- [ ] JUnit `ModuleCycleTest` exists without bootstrapping unnecessary Spring contexts.
+- [ ] Gradle `moduleCycleTest` selects the right class with `failOnNoMatchingTests=true`.
+- [ ] `check` never drops `moduleCycleTest`; CI never uses `-x` or `enabled=false`.
+- [ ] JUnit report exists, test count > 0, and skipped = 0.
+- [ ] GitHub required check **Dependency cycle gate** is enabled on protected branches.
+- [ ] Intentionally created a cycle, observed the red gate, and reverted.
+- [ ] After breaking the cycle, ran module behavior/event tests to ensure business logic remains intact.
+- [ ] If switching synchronous to asynchronous, reviewed transactions/eventual consistency.
+- [ ] Architecture gate was not demoted to nightly-only just because integration suites are slow.
+- [ ] Clear owner assigned when CI flags a dependency graph violation.
 
-### Bài tập A — Xác định chiều gây cycle
+### Exercise A — Identifying Which Edge Causes a Cycle
 
-Cho graph:
+Given the graph:
 
 ```text
 checkout  → orders
@@ -700,43 +700,43 @@ inventory → catalog
 catalog   → orders
 ```
 
-**Câu hỏi:** có cycle không?  
-**Đáp:** **Không**, vì `orders` không có cạnh dẫn ngược về `checkout`, `inventory` hay `catalog`; các nhánh cùng đổ về `orders` vẫn là DAG nếu không có thêm cạnh. Một node có nhiều incoming dependencies không tự thành cycle.
+**Question:** is there a cycle?  
+**Answer:** **No**, because `orders` has no edge leading back to `checkout`, `inventory`, or `catalog`; branches converging onto `orders` remain a DAG without an extra edge. A node having multiple incoming dependencies does not make a cycle by itself.
 
-Thêm `orders → inventory` thì sao?  
-**Đáp:** có vòng `orders → inventory → catalog → orders`. `ApplicationModules.verify()` phải fail khi các edges đó xuất hiện trong mô hình được kiểm.
+What if `orders → inventory` is added?  
+**Answer:** cycle `orders → inventory → catalog → orders`. `ApplicationModules.verify()` must fail when those edges appear in the verified model.
 
-### Bài tập B — Review một patch “tối ưu”
+### Exercise B — Reviewing a Flawed "Optimization" Patch
 
 ```groovy
-// PHẢN VÍ DỤ
+// COUNTER-EXAMPLE
 tasks.named('moduleCycleTest') {
     enabled = false
 }
 ```
 
-**Câu hỏi:** vì sao `./gradlew check` có thể xanh nhưng không an toàn?  
-**Đáp:** task bị vô hiệu hóa; dependency graph của Gradle vẫn có thể chứa task nhưng verification không chạy. Cần xóa cấu hình này, giữ required CI check và xác nhận JUnit evidence.
+**Question:** why can `./gradlew check` pass green while still being unsafe?  
+**Answer:** the task is disabled; Gradle's dependency graph may still include it, yet verification never executes. Remove this config, preserve the required CI check, and verify JUnit evidence.
 
-### Bài tập C — Sửa một thiết kế event tạo vòng
+### Exercise C — Fixing a Cyclic Event Design
 
-`orders` gọi `inventory.StockAvailability` rồi `inventory` lắng nghe `orders.OrderAccepted`. Hãy chọn và giải thích:
+`orders` calls `inventory.StockAvailability` and `inventory` listens to `orders.OrderAccepted`. Choose and explain:
 
-- Giữ gọi đồng bộ và bỏ import event ngược ở `inventory`.
-- Bỏ gọi đồng bộ, dùng event từ `orders` để `inventory` phản ứng rồi thiết kế workflow eventual consistency.
-- Đưa orchestration lên module thứ ba nếu đây là trách nhiệm nghiệp vụ hợp lệ.
+- Keep synchronous calls and remove the reverse event import in `inventory`.
+- Drop synchronous calls, let `inventory` react to an event from `orders`, and design an eventual consistency workflow.
+- Lift orchestration into a third module if it represents a valid business responsibility.
 
-**Yêu cầu chấm:** graph sau sửa phải acyclic; `ModuleCycleTest` PASS; test hành vi chứng minh user-visible semantics theo phương án đã chọn. Chỉ làm JUnit xanh bằng cách tắt verifier không được coi là hoàn thành.
+**Grading requirement:** the post-fix graph must be acyclic; `ModuleCycleTest` PASSES; behavioral tests prove user-visible semantics under the chosen design. Turning JUnit green merely by disabling the verifier does not count as complete.
 
 ### Definition of Done
 
-Một quality gate cho dependency cycle được chấp nhận khi:
+A quality gate for dependency cycles is accepted when:
 
-1. **Có graph và rule rõ ràng:** tất cả application modules liên quan nằm trong phạm vi verification.
-2. **Có bài kiểm tự động:** `ApplicationModules.of(ShopApplication.class).verify()` chạy trong JUnit.
-3. **Có negative proof:** import ngược tạo vòng khiến test và required CI check FAIL.
-4. **Không có silent skip:** test rename/`@Disabled`/task disabled đều bị phát hiện.
-5. **Có cách sửa đúng kiến trúc:** loại bỏ một chiều phụ thuộc nhưng vẫn kiểm tra lại behavior.
-6. **CI chạy sớm và bắt buộc:** không chờ đến khi integration suite nặng kết thúc mới biết graph sai.
+1. **Clear graph and rules:** all relevant application modules sit inside verification scope.
+2. **Automated check:** `ApplicationModules.of(ShopApplication.class).verify()` executes in JUnit.
+3. **Negative proof:** adding a cyclic reverse import makes both the test and required CI check FAIL.
+4. **Zero silent skips:** renamed tests/`@Disabled`/disabled tasks are all caught.
+5. **Architecturally sound fixes:** one dependency direction is removed while still re-verifying behavior.
+6. **Early and mandatory CI execution:** never waits until heavy integration suites finish to discover a broken graph.
 
-**Ghi nhớ:** dependency cycle là **lỗi kiến trúc**, không phải lỗi có thể chữa bằng mock, retry hay bỏ test. Với Spring Modulith, `ApplicationModules.verify()` làm gate ở cấp module graph; `@ApplicationModuleTest` bảo vệ hành vi sau refactor; Gradle/GitHub Actions bảo đảm phép kiểm thực sự chạy và chặn merge. Một quality gate tốt phải **đỏ khi graph có vòng, xanh khi vòng bị loại bỏ, và không thể xanh giả chỉ vì test bị bỏ qua**.
+**Remember:** a dependency cycle is an **architectural defect**, not something curable via mocks, retries, or dropping tests. With Spring Modulith, `ApplicationModules.verify()` acts as the module-graph gate; `@ApplicationModuleTest` protects behavior after refactoring; Gradle/GitHub Actions guarantee the check actually runs and blocks merges. A sound quality gate must **turn red when the graph has cycles, turn green when cycles are eliminated, and never turn falsely green merely because tests were skipped**.

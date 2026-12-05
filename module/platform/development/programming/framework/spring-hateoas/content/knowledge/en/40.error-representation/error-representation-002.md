@@ -1,34 +1,34 @@
-# Link trong error response
+# Links in Error Responses
 
-## Mục tiêu
+## Objectives
 
-Một REST API có thể trả lỗi khi request không hợp lệ, tài nguyên không còn tồn tại, thao tác xung đột với trạng thái hiện tại hoặc người dùng chưa đáp ứng điều kiện nghiệp vụ. Error response tốt cần giúp client hiểu loại vấn đề, nhận diện lần xảy ra cụ thể và biết bước tiếp theo có thể thực hiện.
+A REST API can return errors when a request is invalid, a resource no longer exists, an operation conflicts with the current state, or the user has not met a business precondition. A good error response should help clients understand the problem type, identify the specific occurrence, and know what next steps are available.
 
-Spring HATEOAS có thể giúp server công bố các URI khôi phục như trang hướng dẫn, danh sách phương thức thanh toán hoặc tài nguyên cần cập nhật. Tuy nhiên, error representation thường dùng Problem Details theo RFC 9457, không phải HAL. Vì vậy, cần chọn cách đưa links vào response sao cho client hiểu được và media type vẫn đúng với hợp đồng lỗi.
+Spring HATEOAS can help the server publish recovery URIs such as a help page, a list of payment methods, or a resource that needs updating. However, error representations typically use Problem Details per RFC 9457, not HAL. Therefore, you need to choose how to include links in the response so that clients understand them and the media type remains faithful to the error contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Problem Details với HAL error representation.
-- Hiểu vai trò của các trường type, title, status, detail và instance.
-- Thêm các URI khôi phục vào extension member của Problem Details.
-- Tạo URI bằng WebMvcLinkBuilder trong @ControllerAdvice.
-- Dùng HTTP Link header cho quan hệ liên kết chuẩn.
-- Chọn giữa ProblemDetail của Spring Framework và Problem của Spring HATEOAS.
-- Xử lý lỗi từ Spring Security và kiểm thử error links bằng MockMvc.
+- Distinguish Problem Details from HAL error representations.
+- Understand the roles of the `type`, `title`, `status`, `detail`, and `instance` fields.
+- Add recovery URIs to an extension member of Problem Details.
+- Build URIs with `WebMvcLinkBuilder` inside `@ControllerAdvice`.
+- Use the HTTP `Link` header for standard link relations.
+- Choose between Spring Framework's `ProblemDetail` and Spring HATEOAS's `Problem`.
+- Handle errors from Spring Security and test error links with `MockMvc`.
 
-## Error response có thể giúp client làm gì?
+## What Can Error Responses Help Clients Do?
 
-HTTP status cho biết kết quả ở mức giao thức, ví dụ 400 Bad Request, 401 Unauthorized, 403 Forbidden, 404 Not Found, 409 Conflict hoặc 422 Unprocessable Content. Body có thể cung cấp thêm thông tin máy đọc được để client sửa request hoặc điều hướng tới bước khắc phục.
+The HTTP status indicates the outcome at the protocol level, such as `400 Bad Request`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `409 Conflict`, or `422 Unprocessable Content`. The body can provide additional machine-readable information so clients can fix the request or navigate to a remediation step.
 
-Ví dụ, khi thanh toán bị từ chối vì phương thức thanh toán hết hạn, client có thể cần:
+For example, when a payment is declined because the payment method has expired, the client may need:
 
-- Mã loại lỗi ổn định để phân biệt với lỗi thanh toán khác.
-- Thông báo ngắn gọn cho người dùng.
-- URI của lần xảy ra lỗi để hỗ trợ hoặc tra cứu.
-- Link tới trang hướng dẫn xử lý.
-- Link tới danh sách phương thức thanh toán để người dùng chọn phương thức khác.
+- A stable error category code to distinguish it from other payment errors.
+- A concise message for the user.
+- The URI of the error occurrence for support or lookup.
+- A link to a troubleshooting guide page.
+- A link to the list of payment methods so the user can pick another method.
 
-Một response có thể trông như sau:
+A response might look like this:
 
 ~~~http
 HTTP/1.1 402 Payment Required
@@ -53,52 +53,52 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Trong ví dụ này, links là extension member do API định nghĩa. Nó giúp client biết các URI liên quan đến cách khắc phục lỗi. Client chỉ nên xử lý những relation mà nó hiểu; các extension member không nhận diện được phải được bỏ qua để API có thể mở rộng trong tương lai.
+In this example, `links` is an API-defined extension member. It informs the client of URIs related to resolving the error. Clients should only process relations they understand; unrecognized extension members should be ignored so the API can evolve in the future.
 
-## Phân biệt các trường của Problem Details
+## Distinguishing Problem Details Fields
 
-RFC 9457 định nghĩa các trường chuẩn sau:
+RFC 9457 defines the following standard fields:
 
-| Trường | Ý nghĩa | Vai trò đối với điều hướng |
+| Field | Meaning | Role in Navigation |
 |---|---|---|
-| type | URI định danh loại vấn đề. | Có thể trỏ tới tài liệu mô tả loại lỗi. |
-| title | Tóm tắt ngắn gọn loại vấn đề. | Dành cho người đọc; không nên dùng làm mã lỗi để so sánh. |
-| status | HTTP status của lần xảy ra lỗi. | Phải khớp với status thực tế trong HTTP response. |
-| detail | Giải thích cụ thể cho lần xảy ra lỗi. | Nên hướng dẫn cách sửa request, không chứa thông tin debug nội bộ. |
-| instance | URI định danh lần xảy ra lỗi cụ thể. | Có thể dùng để tra cứu hoặc gửi cho bộ phận hỗ trợ. |
-| Extension members | Dữ liệu bổ sung do problem type định nghĩa. | Có thể chứa links, errors, balance hoặc dữ liệu nghiệp vụ phù hợp. |
+| `type` | URI identifying the problem type. | Can point to documentation describing the error type. |
+| `title` | Short summary of the problem type. | For human readers; should not be used as an error code for comparison. |
+| `status` | HTTP status of the error occurrence. | Must match the actual status in the HTTP response. |
+| `detail` | Specific explanation for this error occurrence. | Should guide how to fix the request, without internal debug info. |
+| `instance` | URI identifying the specific error occurrence. | Can be used for lookup or sent to support. |
+| Extension members | Additional data defined by the problem type. | Can contain `links`, `errors`, `balance`, or relevant business data. |
 
-Không nhầm type, instance và link khôi phục:
+Do not confuse `type`, `instance`, and recovery links:
 
-- type định danh loại lỗi, ví dụ payment-declined. Nếu URI này truy cập được, nó nên cung cấp tài liệu mô tả loại lỗi.
-- instance định danh một lần xảy ra lỗi cụ thể. Nó có thể là URI truy cập được hoặc chỉ là định danh opaque.
-- links công bố những tài nguyên hoặc bước tiếp theo mà client có thể sử dụng.
+- `type` identifies the error category, such as `payment-declined`. If this URI is dereferenceable, it should provide documentation describing the error type.
+- `instance` identifies a specific occurrence of the error. It can be a dereferenceable URI or simply an opaque identifier.
+- `links` advertises resources or next steps that the client can use.
 
-Đừng dùng detail làm nơi nhúng URL để client phải phân tích chuỗi. Đặt URI trong extension member có cấu trúc rõ ràng để client không phụ thuộc vào ngôn ngữ hoặc cách viết thông báo.
+Do not use `detail` as a place to embed URLs that clients must parse from text. Put URIs in clearly structured extension members so clients do not depend on language or message phrasing.
 
-## Problem Details không tự có _links của HAL
+## Problem Details Does Not Automatically Have HAL _links
 
-HAL có cấu trúc liên kết riêng, thường đặt links trong _links. Problem Details có media type application/problem+json và bộ trường chuẩn riêng. RFC 9457 không định nghĩa một trường _links hoặc một cấu trúc links chuẩn.
+HAL has its own linking structure, typically placing links inside `_links`. Problem Details has the `application/problem+json` media type and its own set of standard fields. RFC 9457 does not define a `_links` field or a standard `links` structure.
 
-Vì vậy, khi API dùng Problem Details, có hai cách thường gặp:
+Therefore, when an API uses Problem Details, there are two common approaches:
 
-1. Định nghĩa extension member như links chứa các object có rel và href. Cấu trúc này thuộc hợp đồng của API.
-2. Gửi các quan hệ liên kết qua HTTP Link header theo RFC 8288. Cách này hữu ích cho những link có semantics chuẩn và không cần thêm cấu trúc vào body.
+1. Define an extension member such as `links` containing objects with `rel` and `href`. This structure is part of the API contract.
+2. Send link relations via the HTTP `Link` header per RFC 8288. This is useful for links with standard semantics that do not require adding structure to the body.
 
-Ví dụ header:
+Header example:
 
 ~~~http
 Link: <https://docs.example.com/payments/declined>; rel="help"
 Link: </api/payment-methods>; rel="payment-methods"
 ~~~
 
-Hai cách có thể được dùng cùng nhau nếu client cần cả extension data lẫn header link. Không nên serialize một EntityModel<ProblemDetail> thành HAL rồi đặt Content-Type là application/problem+json; body HAL không còn tuân theo cấu trúc Problem Details.
+Both approaches can be used together if clients need both extension data and header links. Do not serialize an `EntityModel<ProblemDetail>` into HAL and then set `Content-Type` to `application/problem+json`; a HAL body no longer conforms to the Problem Details structure.
 
-Nếu muốn error body thực sự dùng _links, hãy chọn một media type hypermedia như HAL và thiết kế error representation theo media type đó. Khi cần tương thích với client hiểu RFC 9457, giữ Problem Details và định nghĩa extension member có tài liệu.
+If you want the error body to actually use `_links`, choose a hypermedia media type such as HAL and design the error representation according to that media type. When compatibility with RFC 9457-aware clients is needed, keep Problem Details and define a documented extension member.
 
-## Tạo link khôi phục bằng WebMvcLinkBuilder
+## Building Recovery Links with WebMvcLinkBuilder
 
-Spring HATEOAS có thể tạo URI cho link lỗi dựa trên mapping của controller. Ví dụ, link help trỏ tới tài liệu trong API, còn payment-methods trỏ tới collection phương thức thanh toán:
+Spring HATEOAS can generate URIs for error links based on controller mappings. For example, a `help` link points to API documentation, and `payment-methods` points to the payment methods collection:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -117,15 +117,15 @@ Link paymentMethods = linkTo(methodOn(PaymentMethodController.class)
         .withRel(LinkRelation.of("payment-methods"));
 ~~~
 
-methodOn(...) tạo proxy để Spring HATEOAS đọc mapping của method, không gọi controller method thật. linkTo(...) tạo URI từ mapping và request context hiện tại. Relation help dùng quan hệ chuẩn; payment-methods là relation nghiệp vụ riêng của API.
+`methodOn(...)` creates a proxy so Spring HATEOAS reads the method mapping without invoking the actual controller method. `linkTo(...)` builds the URI from the mapping and the current request context. The `help` relation uses a standard relation; `payment-methods` is an API-specific business relation.
 
-Nếu link hướng tới một URI bên ngoài như trang tài liệu được host ở hệ thống khác, có thể tạo bằng Link.of(...) với URI công khai đã cấu hình. Không ghép URL nội bộ hoặc hostname của service vào error body.
+If a link points to an external URI such as a documentation page hosted on another system, you can create it using `Link.of(...)` with a configured public URI. Never assemble internal URLs or service hostnames into the error body.
 
-## Thêm links vào ProblemDetail của Spring Framework
+## Adding Links to Spring Framework's ProblemDetail
 
-Spring Framework cung cấp ProblemDetail cho RFC 9457. ProblemDetail có các trường chuẩn và map properties để thêm extension members. Với Jackson, Spring đăng ký mixin để các property bổ sung được serialize thành thuộc tính cấp cao nhất của JSON.
+Spring Framework provides `ProblemDetail` for RFC 9457. `ProblemDetail` has standard fields and a `properties` map for adding extension members. With Jackson, Spring registers a mixin so additional properties are serialized as top-level JSON fields.
 
-Ví dụ @RestControllerAdvice xử lý một lỗi thanh toán:
+Example `@RestControllerAdvice` handling a payment error:
 
 ~~~java
 import java.net.URI;
@@ -187,15 +187,15 @@ class PaymentExceptionHandler {
 }
 ~~~
 
-Ví dụ giả định PaymentDeclinedException có getOccurrenceId() và các controller đích có method tương ứng. ProblemDetail.setProperty("links", links) thêm extension member links; mỗi phần tử chứa relation và href. Client có thể tìm relation payment-methods để chuyển người dùng tới collection.
+This example assumes `PaymentDeclinedException` has `getOccurrenceId()` and the target controllers have the corresponding methods. `ProblemDetail.setProperty("links", links)` adds the `links` extension member; each element contains a `rel` and `href`. Clients can look up the `payment-methods` relation to navigate the user to the collection.
 
-Status trong ProblemDetail và HTTP response phải giống nhau. Ở đây cả hai đều là 402. Nếu trả ProblemDetail trực tiếp từ một @ExceptionHandler, Spring MVC cũng có thể dùng trường status của nó để tạo response. Dùng ResponseEntity khi muốn đặt thêm header hoặc kiểm soát status rõ ràng.
+The status inside `ProblemDetail` and the HTTP response status must match. Here both are `402`. If you return `ProblemDetail` directly from an `@ExceptionHandler`, Spring MVC can also use its `status` field to build the response. Use `ResponseEntity` when you want to set additional headers or explicitly control the status.
 
-## Dùng Problem type của Spring HATEOAS
+## Using Spring HATEOAS's Problem Type
 
-Spring HATEOAS cũng cung cấp Problem trong package org.springframework.hateoas.mediatype.problem. Đây là kiểu miền dữ liệu cho Problem Details, có các phương thức tạo type, title, status, detail, instance và withProperties(...).
+Spring HATEOAS also provides `Problem` in the `org.springframework.hateoas.mediatype.problem` package. This is a domain type for Problem Details with methods to set `type`, `title`, `status`, `detail`, `instance`, and `withProperties(...)`.
 
-Ví dụ tạo problem với extension links:
+Example creating a `Problem` with extension links:
 
 ~~~java
 import java.net.URI;
@@ -224,7 +224,7 @@ Problem problem = Problem.create()
                                 "href", "/api/payment-methods"))));
 ~~~
 
-Khi dùng kiểu Problem của Spring HATEOAS, cấu hình media type HTTP Problem Details tương ứng bằng @EnableHypermediaSupport(type = HypermediaType.HTTP_PROBLEM_DETAILS) nếu ứng dụng cần đăng ký hỗ trợ này một cách tường minh:
+When using Spring HATEOAS's `Problem` type, configure the corresponding HTTP Problem Details media type with `@EnableHypermediaSupport(type = HypermediaType.HTTP_PROBLEM_DETAILS)` if the application needs to register this support explicitly:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -237,30 +237,30 @@ class ProblemDetailsConfiguration {
 }
 ~~~
 
-Problem không phải RepresentationModel và không tự chuyển extension member thành HAL _links. Các URI được thêm qua withProperties(...) vẫn là extension data theo hợp đồng Problem Details. Nếu ứng dụng đã cấu hình một hypermedia type khác, hãy kiểm tra cách đăng ký media type của ứng dụng trước khi thêm một cấu hình @EnableHypermediaSupport riêng.
+`Problem` is not a `RepresentationModel` and does not automatically convert extension members into HAL `_links`. URIs added via `withProperties(...)` remain extension data according to the Problem Details contract. If the application already configures another hypermedia type, check how media types are registered in your application before adding a separate `@EnableHypermediaSupport` configuration.
 
-@EnableHypermediaSupport nhận một hypermedia type cho mỗi cấu hình. Nếu ứng dụng đang dùng HAL cho response thành công và cần Problem Details cho lỗi, đừng giả định một annotation đơn lẻ sẽ tự bật đồng thời cả hai định dạng. Với Spring MVC, có thể tiếp tục dùng ProblemDetail và setProperty(...) như ví dụ trước; cách này không yêu cầu thay media type hypermedia chính của ứng dụng.
+`@EnableHypermediaSupport` accepts one hypermedia type configuration per annotation. If the application uses HAL for success responses and needs Problem Details for errors, do not assume a single annotation will automatically enable both formats at the same time. With Spring MVC, you can continue using `ProblemDetail` and `setProperty(...)` as in the earlier example; this approach does not require changing the application's primary hypermedia type.
 
-## Spring MVC và xử lý lỗi tập trung
+## Spring MVC and Centralized Error Handling
 
-Spring Framework hỗ trợ các abstraction sau:
+Spring Framework supports the following abstractions:
 
-| Abstraction | Vai trò |
+| Abstraction | Role |
 |---|---|
-| ProblemDetail | Body theo RFC 9457, có các trường chuẩn và extension properties. |
-| ErrorResponse | Hợp đồng cung cấp HTTP status, headers và ProblemDetail body cho lỗi. |
-| ErrorResponseException | Base class tiện lợi cho exception mang thông tin HTTP error response. |
-| ResponseEntityExceptionHandler | Base class cho @ControllerAdvice, xử lý nhiều exception MVC tích hợp sẵn. |
+| `ProblemDetail` | RFC 9457 body with standard fields and extension properties. |
+| `ErrorResponse` | Contract providing HTTP status, headers, and a `ProblemDetail` body for errors. |
+| `ErrorResponseException` | Convenient base class for exceptions carrying HTTP error response details. |
+| `ResponseEntityExceptionHandler` | Base class for `@ControllerAdvice`, handling many built-in MVC exceptions. |
 
-Có thể mở rộng ResponseEntityExceptionHandler để chuẩn hóa các lỗi từ Spring MVC và thêm handler riêng cho exception nghiệp vụ. Trong Spring Boot, thuộc tính spring.mvc.problemdetails.enabled=true bật auto-configuration cho Problem Details của các exception MVC tích hợp sẵn.
+You can extend `ResponseEntityExceptionHandler` to standardize Spring MVC errors and add dedicated handlers for business exceptions. In Spring Boot, the property `spring.mvc.problemdetails.enabled=true` enables auto-configuration for Problem Details on built-in MVC exceptions.
 
-Nếu cần tùy chỉnh một exception tích hợp sẵn khi Boot đã cấu hình handler, cần đảm bảo @ControllerAdvice tùy chỉnh được ưu tiên xử lý trước handler auto-configured. Đừng tạo hai handler cùng bắt một exception mà không kiểm soát thứ tự.
+If you need to customize a built-in exception when Boot has already configured a handler, ensure the custom `@ControllerAdvice` takes precedence over the auto-configured handler. Do not create two handlers that catch the same exception without controlling their order.
 
-Các lỗi xác thực từ Spring Security có thể bị xử lý trong security filter chain trước khi request tới controller. @ControllerAdvice không nhất thiết bắt được chúng. Với lỗi 401 và 403 phát sinh từ Spring Security, cấu hình AuthenticationEntryPoint và AccessDeniedHandler để tạo Problem Details và các links phù hợp.
+Authentication and authorization errors from Spring Security may be handled inside the security filter chain before a request reaches a controller. `@ControllerAdvice` will not necessarily catch them. For `401` and `403` errors originating from Spring Security, configure `AuthenticationEntryPoint` and `AccessDeniedHandler` to produce Problem Details and appropriate links.
 
-## Link header trong error response
+## Link Headers in Error Responses
 
-HTTP Link header theo RFC 8288 có thể công bố một hoặc nhiều quan hệ liên kết mà không thay đổi cấu trúc body Problem Details:
+The HTTP `Link` header per RFC 8288 can advertise one or more link relations without modifying the Problem Details body structure:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -269,48 +269,48 @@ Link: </docs/orders/conflict>; rel="help"
 Link: </api/orders/order-42>; rel="current"
 ~~~
 
-Header link hữu ích khi client đã hỗ trợ Web Linking và cần một relation chuẩn hoặc URI tham chiếu mà không cần đọc extension member trong JSON. Body extension phù hợp hơn khi ứng dụng cần định nghĩa một cấu trúc riêng gồm nhiều trường cho mỗi link, ví dụ rel, href, title hoặc type.
+A link header is useful when clients already support Web Linking and need a standard relation or reference URI without reading JSON extension members. A body extension is more suitable when the application needs a custom structure with multiple fields per link, such as `rel`, `href`, `title`, or `type`.
 
-Trong controller, có thể thêm giá trị Link header vào ResponseEntity bằng HttpHeaders.LINK. Giá trị header tuân theo cú pháp RFC 8288, gồm URI tham chiếu trong dấu ngoặc nhọn và thuộc tính rel. Khi có nhiều link, gửi nhiều giá trị Link header thay vì nối chúng thành một chuỗi tùy ý.
+In a controller, you can add `Link` header values to a `ResponseEntity` using `HttpHeaders.LINK`. The header value follows RFC 8288 syntax, with the URI reference enclosed in angle brackets and a `rel` attribute. When there are multiple links, send multiple `Link` header values rather than concatenating them in an arbitrary format.
 
-Không phải mọi link đều nên xuất hiện trong error response. Chỉ công bố link có ích cho bước sửa lỗi, như help, payment methods hoặc current representation. Nếu tài nguyên đích yêu cầu quyền, endpoint đó vẫn phải thực hiện authentication và authorization như bình thường.
+Not every link should appear in an error response. Only publish links helpful for resolving the error, such as `help`, `payment-methods`, or `current` representation. If the target resource requires permissions, that endpoint must still perform authentication and authorization as usual.
 
-## Chọn relation và thiết kế đường khôi phục
+## Choosing Relations and Designing Recovery Paths
 
-Relation phải mô tả ý nghĩa của link, không phải tên class hoặc method Java. Có thể dùng relation chuẩn như help khi semantics phù hợp và relation tùy chỉnh như payment-methods cho nghiệp vụ riêng.
+Relations must describe the meaning of the link, not Java class or method names. Use standard relations like `help` when the semantics fit, and custom relations like `payment-methods` for domain-specific needs.
 
-Ví dụ:
+Examples:
 
-| Loại lỗi | Link có ích | Mục đích |
+| Error Type | Useful Links | Purpose |
 |---|---|---|
-| Thanh toán bị từ chối | help, payment-methods | Đọc hướng dẫn hoặc chọn phương thức khác. |
-| Dữ liệu xung đột | current, help | Tải representation hiện tại và xem cách xử lý xung đột. |
-| Validation thất bại | help, profile | Xem quy tắc trường hoặc hợp đồng dữ liệu. |
-| Phiên đăng nhập hết hạn | login hoặc relation đăng nhập do API định nghĩa | Bắt đầu lại quy trình xác thực. |
-| Giới hạn tốc độ | help, status | Xem chính sách giới hạn hoặc tình trạng dịch vụ. |
+| Payment declined | `help`, `payment-methods` | Read instructions or choose another method. |
+| Data conflict | `current`, `help` | Fetch the current representation and see how to resolve the conflict. |
+| Validation failed | `help`, `profile` | View field rules or the data contract. |
+| Session expired | `login` or an API-defined login relation | Restart the authentication flow. |
+| Rate limited | `help`, `status` | View rate-limit policies or service status. |
 
-Với lỗi validation, nên cung cấp extension errors chứa mã lỗi và JSON Pointer tới vị trí trong request body. Link help có thể dẫn tới tài liệu về schema hoặc quy tắc validation. Không yêu cầu client phân tích câu detail để tìm tên trường.
+For validation errors, provide an `errors` extension containing error codes and JSON Pointers to locations in the request body. A `help` link can point to schema or validation rule documentation. Do not require clients to parse the `detail` sentence to find field names.
 
-Link retry chỉ nên xuất hiện khi thao tác có thể thử lại an toàn. Với request không idempotent, client cần biết quy tắc idempotency hoặc dùng idempotency key trước khi retry. Đừng công bố link retry chung cho mọi lỗi 5xx nếu thao tác có thể tạo giao dịch trùng lặp.
+A retry link should only appear when the operation can be safely retried. For non-idempotent requests, clients must know the idempotency rules or use an idempotency key before retrying. Do not publish a generic retry link for every `5xx` error if the operation could create duplicate transactions.
 
-## Bảo mật và nội dung error response
+## Security and Error Response Content
 
-Error response là dữ liệu công khai của API. Không đưa stack trace, SQL query, tên bảng, đường dẫn file nội bộ, access token, secret, thông tin cá nhân không cần thiết hoặc nội dung exception thô vào detail hay extension members.
+An error response is public API output. Do not include stack traces, SQL queries, table names, internal file paths, access tokens, secrets, unnecessary personal data, or raw exception messages in `detail` or extension members.
 
-Khi tạo links, lưu ý:
+When generating links, keep in mind:
 
-- Không công bố URI của tài nguyên mà người gọi không được phép biết.
-- Không đưa token hoặc dữ liệu nhạy cảm vào query string.
-- Không dùng link ẩn như cơ chế bảo mật; endpoint đích vẫn phải kiểm tra quyền.
-- Không tạo link dựa trên Host hoặc forwarded headers không đáng tin cậy.
-- Không để instance tiết lộ ID tuần tự hoặc thông tin nội bộ nếu không cần thiết.
-- Chỉ dùng link tới hệ thống ngoài khi đó là đích được kiểm soát và có chủ đích.
+- Do not expose URIs of resources the caller is not permitted to know about.
+- Do not put tokens or sensitive data in query strings.
+- Do not rely on hidden links as a security mechanism; target endpoints must still enforce authorization.
+- Do not build links from untrusted `Host` or forwarded headers.
+- Do not let `instance` leak sequential IDs or internal information unnecessarily.
+- Only link to external systems when the destination is controlled and intentional.
 
-type URI có thể dẫn tới tài liệu công khai mô tả problem type. instance nên là định danh duy nhất cho occurrence và có thể liên kết với correlation ID trong log nội bộ. Không trả correlation ID nhạy cảm hoặc dữ liệu log trực tiếp cho client.
+The `type` URI can point to public documentation describing the problem type. `instance` should be a unique identifier for the occurrence and can correlate with internal logs. Do not return sensitive correlation IDs or raw log data directly to clients.
 
-## Kiểm thử error links bằng MockMvc
+## Testing Error Links with MockMvc
 
-Kiểm thử response status, media type và extension links:
+Test the response status, media type, and extension links:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -345,9 +345,9 @@ void paymentDeclinedResponseContainsRecoveryLinks() throws Exception {
 }
 ~~~
 
-Test giả định endpoint và service được cấu hình để ném PaymentDeclinedException. Nếu link được tạo bằng WebMvcLinkBuilder, kiểm tra href theo path của mapping và tránh so sánh hostname/port tuyệt đối nếu chúng thay đổi trong test environment.
+The test assumes the endpoint and service are configured to throw `PaymentDeclinedException`. If links are created with `WebMvcLinkBuilder`, assert `href` against the mapped path and avoid hardcoding absolute hostnames or ports if they vary in the test environment.
 
-Nếu API gửi Link header, kiểm thử header riêng:
+If the API sends a `Link` header, test the header separately:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -358,7 +358,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
-// requestBody là JSON đầu vào được chuẩn bị trong test fixture.
+// requestBody is the input JSON prepared in the test fixture.
 mockMvc.perform(post("/api/payments")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(requestBody))
@@ -368,47 +368,47 @@ mockMvc.perform(post("/api/payments")
                 containsString("rel=\"help\"")));
 ~~~
 
-Với @ControllerAdvice, nên kiểm thử:
+With `@ControllerAdvice`, you should test that:
 
-- Exception nghiệp vụ được ánh xạ tới đúng HTTP status.
-- Content-Type là application/problem+json.
-- status trong body khớp status HTTP.
-- type ổn định và instance định danh đúng occurrence.
-- Extension links chứa relation và href mong muốn.
-- Link được tạo từ controller mapping và đúng context path.
-- Error response không để lộ exception message hoặc dữ liệu nhạy cảm.
+- Business exceptions map to the expected HTTP status.
+- `Content-Type` is `application/problem+json`.
+- `status` in the body matches the HTTP status.
+- `type` is stable and `instance` properly identifies the occurrence.
+- Extension `links` contain the expected `rel` and `href`.
+- Links are generated from controller mappings with the correct context path.
+- Error responses do not leak exception messages or sensitive data.
 
-Với lỗi 401/403 từ Spring Security, dùng MockMvc có security filter chain và kiểm thử AuthenticationEntryPoint/AccessDeniedHandler. Đừng chỉ kiểm thử @ControllerAdvice rồi kết luận mọi lỗi bảo mật đều được xử lý.
+For `401`/`403` errors from Spring Security, use `MockMvc` with the security filter chain enabled and test `AuthenticationEntryPoint`/`AccessDeniedHandler`. Do not test `@ControllerAdvice` alone and assume all security errors are covered.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Coi Problem Details là HAL:** application/problem+json không tự có _links; dùng extension member hoặc Link header.
-- **Đặt URL trong detail:** client không nên phân tích văn bản; dùng links có cấu trúc.
-- **Nhầm type với link khôi phục:** type định danh loại lỗi, thường trỏ tới tài liệu mô tả problem type.
-- **Dùng instance làm link hành động:** instance định danh lần xảy ra lỗi, không phải endpoint để client thực hiện thao tác.
-- **Không đồng bộ status:** trường status trong body phải khớp HTTP status thực tế.
-- **Trả HAL body với Content-Type Problem Details:** media type và cấu trúc JSON phải thống nhất.
-- **Dùng VndErrors cho dự án mới:** kiểu này đã deprecated; dùng Problem Details hoặc Problem của Spring HATEOAS.
-- **Cho rằng ControllerAdvice xử lý mọi lỗi:** lỗi từ Spring Security filter chain cần entry point và access denied handler riêng.
-- **Công bố link tới tài nguyên bị cấm:** chỉ công bố link có thể sử dụng trong ngữ cảnh hiện tại; endpoint vẫn phải kiểm tra quyền.
-- **Công bố retry không an toàn:** cân nhắc idempotency và khả năng tạo tác dụng phụ trước khi đưa link retry.
-- **Đưa stack trace vào detail:** chỉ cung cấp thông tin giúp client sửa request; giữ dữ liệu debug trong log nội bộ.
+- **Treating Problem Details as HAL:** `application/problem+json` does not automatically have `_links`; use an extension member or the `Link` header.
+- **Putting URLs inside `detail`:** Clients should not parse prose text; use structured links.
+- **Confusing `type` with a recovery link:** `type` identifies the error category and usually points to documentation describing the problem type.
+- **Using `instance` as an action link:** `instance` identifies the error occurrence, not an endpoint for the client to perform an action.
+- **Desynchronized status:** The `status` field in the body must match the actual HTTP status.
+- **Returning a HAL body with a Problem Details `Content-Type`:** The media type and JSON structure must agree.
+- **Using `VndErrors` for new projects:** This type is deprecated; use Problem Details or Spring HATEOAS's `Problem`.
+- **Assuming `ControllerAdvice` handles all errors:** Errors from the Spring Security filter chain require dedicated entry points and access denied handlers.
+- **Publishing links to forbidden resources:** Only publish links usable in the current context; endpoints must still check authorization.
+- **Publishing unsafe retries:** Consider idempotency and potential side effects before offering a retry link.
+- **Putting stack traces in `detail`:** Only provide information that helps clients fix the request; keep debug data in internal logs.
 
-## Quy trình thiết kế error links
+## Error Link Design Workflow
 
-1. Chọn HTTP status đúng với semantics của lỗi.
-2. Định nghĩa problem type URI ổn định và nội dung title/detail có thể hiển thị an toàn.
-3. Tạo instance để nhận diện occurrence cụ thể.
-4. Xác định những relation và URI thật sự giúp client khắc phục lỗi.
-5. Tạo URI bằng WebMvcLinkBuilder hoặc nguồn cấu hình công khai đáng tin cậy.
-6. Thêm links vào extension member của Problem Details hoặc HTTP Link header.
-7. Bảo đảm media type, status body và status HTTP nhất quán.
-8. Kiểm tra quyền trên tài nguyên đích và loại bỏ thông tin nhạy cảm.
-9. Kiểm thử cả error body, link headers và lỗi do security filter chain tạo ra.
+1. Choose the HTTP status that matches the error semantics.
+2. Define a stable problem `type` URI and safe displayable `title`/`detail` text.
+3. Generate an `instance` to identify the specific occurrence.
+4. Determine which relations and URIs genuinely help the client recover from the error.
+5. Build URIs using `WebMvcLinkBuilder` or a trusted public configuration source.
+6. Add links to a Problem Details extension member or the HTTP `Link` header.
+7. Ensure the media type, body `status`, and HTTP status are consistent.
+8. Verify authorization on target resources and strip sensitive information.
+9. Test the error body, link headers, and errors generated by the security filter chain.
 
-Link trong error response giúp client hiểu bước tiếp theo sau khi request thất bại. Khi dùng Problem Details làm định dạng lỗi, hãy giữ nguyên semantics RFC 9457 và công bố links qua extension member có cấu trúc hoặc HTTP Link header. Spring HATEOAS hỗ trợ tạo URI theo mapping để các đường khôi phục luôn khớp với API, còn Spring MVC cung cấp ProblemDetail và ResponseEntityExceptionHandler để chuẩn hóa nội dung lỗi.
+Links in error responses help clients understand the next step after a request fails. When using Problem Details as the error format, preserve RFC 9457 semantics and publish links via a structured extension member or the HTTP `Link` header. Spring HATEOAS helps build URIs from mappings so recovery paths stay aligned with the API, while Spring MVC provides `ProblemDetail` and `ResponseEntityExceptionHandler` to standardize error content.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, HTTP Problem Details: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.problem
 - Spring HATEOAS API, Problem: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/problem/Problem.html

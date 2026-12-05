@@ -1,32 +1,32 @@
-# Chạy thử luồng thêm tài liệu và tìm kiếm tối thiểu
+# Run a Minimal Document Ingestion and Search Smoke Test
 
-Bài thực hành này dựng một ứng dụng Spring AI nhỏ để kiểm tra trọn luồng **thêm tài liệu vào vector store rồi tìm lại bằng câu hỏi ngữ nghĩa**. Ứng dụng dùng `EmbeddingModel` để biến văn bản thành vector, `VectorStore` làm giao diện lưu và tìm kiếm, và PGvector để lưu vector trong PostgreSQL.
+This hands-on exercise builds a small Spring AI application to verify the end-to-end flow of **adding documents to a vector store and retrieving them with a semantic query**. The application uses `EmbeddingModel` to convert text into vectors, `VectorStore` as the storage and search interface, and PGvector to store vectors in PostgreSQL.
 
-Sau khi hoàn thành, bạn có thể gửi một yêu cầu HTTP để nạp hai đoạn chính sách mẫu, rồi gửi câu hỏi có cách diễn đạt khác với nội dung gốc để kiểm tra khả năng tìm kiếm theo ý nghĩa. Đây là bước chạy thử tối thiểu cho module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`; các phần đọc PDF, chia tài liệu lớn, phân quyền và đánh giá retrieval sẽ được mở rộng sau khi pipeline cơ bản hoạt động.
+Once completed, you can send an HTTP request to load two sample policy snippets, then send a query phrased differently from the original text to verify semantic search. This is the minimal smoke test for the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module; PDF reading, chunking large documents, access control, and retrieval evaluation will be added after the basic pipeline works.
 
-## 1. Luồng sẽ chạy
+## 1. Execution Flow
 
 ```mermaid
 flowchart TD
-    A[POST /api/knowledge/sample] --> B[Tạo các Document và metadata]
+    A[POST /api/knowledge/sample] --> B[Create Document instances and metadata]
     B --> C[VectorStore.add]
-    C --> D[EmbeddingModel tạo vector]
+    C --> D[EmbeddingModel generates vectors]
     D --> E[(PostgreSQL + PGvector)]
     F[GET /api/knowledge/search?q=...] --> G[VectorStore.similaritySearch]
-    G --> H[EmbeddingModel tạo vector câu hỏi]
-    H --> I[PGvector tìm các vector gần nhất]
+    G --> H[EmbeddingModel generates query vector]
+    H --> I[PGvector finds nearest vectors]
     E --> I
-    I --> J[Danh sách Document phù hợp]
+    I --> J[Matching Document list]
 ```
 
-Hai điểm cần nhớ khi chạy thử:
+Two points to keep in mind when running the test:
 
-- Ứng dụng gọi `vectorStore.add(...)` và `vectorStore.similaritySearch(...)`. Khi adapter đã được cấu hình với embedding model, vector store tự gọi model để tạo vector cho tài liệu và câu hỏi.
-- `similaritySearch` trả về các đoạn tài liệu phù hợp. Nó chưa tạo câu trả lời bằng mô hình chat; bước tạo câu trả lời dựa trên các đoạn tìm được thuộc quy trình RAG.
+- The application calls `vectorStore.add(...)` and `vectorStore.similaritySearch(...)`. When the adapter is configured with an embedding model, the vector store automatically invokes the model to compute vectors for documents and queries.
+- `similaritySearch` returns matching document segments. It does not generate an answer with a chat model yet; generating an answer from retrieved segments belongs to the RAG step.
 
-## 2. Chuẩn bị PostgreSQL có PGvector
+## 2. Prepare PostgreSQL with PGvector
 
-Có thể chạy PostgreSQL kèm extension PGvector bằng Docker Compose. Tạo file `compose.yaml` ở thư mục dự án:
+You can run PostgreSQL with the PGvector extension using Docker Compose. Create `compose.yaml` in your project directory:
 
 ```yaml
 services:
@@ -51,24 +51,24 @@ volumes:
   pgvector-data:
 ```
 
-Khởi động database:
+Start the database:
 
 ```powershell
 docker compose up -d
 docker compose ps
 ```
 
-Image `pgvector/pgvector` đã đóng gói extension PGvector. Spring AI có thể khởi tạo extension, bảng và index khi bật `initialize-schema`. Tài khoản database cần đủ quyền cho thao tác khởi tạo lần đầu. Nếu tổ chức quản lý extension riêng, quản trị viên database có thể tạo extension trước:
+The `pgvector/pgvector` image bundles the PGvector extension. Spring AI can initialize the extension, table, and index when `initialize-schema` is enabled. The database user needs sufficient privileges for initial setup. If your organization manages extensions separately, a database administrator can create the extension beforehand:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
-Kiểm tra PostgreSQL sẵn sàng trước khi chạy ứng dụng. Nếu cổng `5432` đã được chương trình khác sử dụng, đổi port phía host trong Compose và cập nhật JDBC URL tương ứng.
+Check that PostgreSQL is ready before running the application. If port `5432` is already used by another program, change the host port in Compose and update the JDBC URL accordingly.
 
-## 3. Thêm dependency Spring AI
+## 3. Add Spring AI Dependencies
 
-Ví dụ dưới đây dùng Maven. Đặt phiên bản Spring AI BOM tương thích với phiên bản Spring Boot đang dùng trong dự án; các dependency của Spring AI nên cùng một phiên bản BOM.
+The example below uses Maven. Set the Spring AI BOM version compatible with the Spring Boot version used in your project; all Spring AI dependencies should share the same BOM version.
 
 ```xml
 <properties>
@@ -108,11 +108,11 @@ Ví dụ dưới đây dùng Maven. Đặt phiên bản Spring AI BOM tương th
 </dependencies>
 ```
 
-Nếu dự án dùng Gradle, thêm cùng các artifact `spring-ai-starter-model-openai`, `spring-ai-starter-vector-store-pgvector` và `spring-boot-starter-web`, đồng thời import Spring AI BOM trong dependency management của Gradle. Tên starter và cấu hình có thể thay đổi giữa các dòng phiên bản; hãy đối chiếu tài liệu đúng phiên bản mà dự án khóa.
+If your project uses Gradle, add the same artifacts `spring-ai-starter-model-openai`, `spring-ai-starter-vector-store-pgvector`, and `spring-boot-starter-web`, and import the Spring AI BOM in Gradle dependency management. Starter names and settings can vary across version lines; check the documentation for the exact version pinned in your project.
 
-## 4. Cấu hình embedding model và PGvector
+## 4. Configure the Embedding Model and PGvector
 
-Tạo hoặc cập nhật `src/main/resources/application.yml`:
+Create or update `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -134,34 +134,34 @@ spring:
         index-type: HNSW
 ```
 
-Giải thích các giá trị chính:
+Key settings explained:
 
-| Cấu hình | Ý nghĩa |
+| Setting | Meaning |
 |---|---|
-| `spring.ai.openai.api-key` | API key để gọi dịch vụ embedding; lấy từ biến môi trường `OPENAI_API_KEY`. |
-| `embedding.options.model` | Model tạo embedding. Ví dụ này dùng `text-embedding-3-small`. |
-| `datasource.url` | Địa chỉ PostgreSQL đang chạy trong Compose. |
-| `initialize-schema` | Cho phép adapter khởi tạo schema cần thiết khi phát triển. |
-| `dimensions` | Số chiều vector mà cột PGvector lưu trữ. Với model ví dụ, cấu hình 1536 chiều. |
-| `distance-type` | Phép đo khoảng cách dùng để xếp hạng vector; ví dụ chọn cosine distance. |
-| `index-type` | Kiểu index tìm kiếm gần đúng; ví dụ chọn HNSW. |
+| `spring.ai.openai.api-key` | API key for calling the embedding service; read from the `OPENAI_API_KEY` environment variable. |
+| `embedding.options.model` | Embedding generation model. This example uses `text-embedding-3-small`. |
+| `datasource.url` | Address of the PostgreSQL instance running in Compose. |
+| `initialize-schema` | Allows the adapter to initialize the required schema during development. |
+| `dimensions` | Number of vector dimensions stored in the PGvector column. For the example model, configure 1536 dimensions. |
+| `distance-type` | Distance metric used to rank vectors; this example uses cosine distance. |
+| `index-type` | Approximate nearest neighbor index type; this example uses HNSW. |
 
-Số chiều phải khớp với embedding model và cấu hình vector store. Nếu đổi model hoặc tùy chỉnh số chiều đầu ra, hãy kiểm tra lại cấu hình và lập kế hoạch tạo lại vector đã lưu. HNSW có thể giúp tìm kiếm nhanh trên tập dữ liệu lớn nhưng tiêu tốn tài nguyên để xây dựng và duy trì index; với tập dữ liệu thử nghiệm nhỏ, mục tiêu trước tiên là xác nhận luồng hoạt động.
+The dimension count must match the embedding model and vector store configuration. If you switch models or customize output dimensions, verify the configuration again and plan to regenerate stored vectors. HNSW can speed up searches on large datasets but consumes resources to build and maintain the index; for a small test dataset, the first goal is simply verifying the flow works.
 
-Không ghi API key thật vào file cấu hình hoặc Git. Trên PowerShell, thiết lập biến môi trường cho cửa sổ terminal hiện tại:
+Do not write real API keys into config files or Git. In PowerShell, set environment variables for the current terminal session:
 
 ```powershell
 $env:OPENAI_API_KEY = "your-api-key"
 $env:DB_PASSWORD = "local-dev-password"
 ```
 
-Mỗi lần nạp tài liệu hoặc tìm kiếm, ứng dụng có thể gọi dịch vụ embedding và phát sinh mức sử dụng theo nhà cung cấp/model. Giữ dữ liệu thử nghiệm nhỏ và theo dõi hạn mức trong quá trình thực hành.
+Each ingestion or search call can invoke the embedding service and incur usage billed by the provider/model. Keep test data small and monitor quotas while practicing.
 
-Khi chạy ở môi trường chia sẻ hoặc production, dùng secret manager và tài khoản database có quyền tối thiểu. `initialize-schema: true` phù hợp cho môi trường phát triển; môi trường production nên quản lý schema và index bằng quy trình migration có kiểm soát.
+When running in shared or production environments, use a secret manager and a least-privilege database account. `initialize-schema: true` is suitable for development; production environments should manage schemas and indexes through controlled migration processes.
 
-## 5. Tạo endpoint thêm và tìm kiếm tài liệu
+## 5. Create Document Ingestion and Search Endpoints
 
-Tạo `KnowledgeController.java` trong package component-scan của ứng dụng Spring Boot:
+Create `KnowledgeController.java` inside your Spring Boot application's component-scan package:
 
 ```java
 package com.example.demo;
@@ -192,8 +192,8 @@ public class KnowledgeController {
     public Map<String, String> addSampleDocuments() {
         List<Document> documents = List.of(
             new Document(
-                "Khách hàng được yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày mua. "
-                    + "Yêu cầu cần có mã đơn hàng hợp lệ.",
+                "Customers may request a refund within 30 days of purchase. "
+                    + "The request requires a valid order ID.",
                 Map.of(
                     "source", "refund-policy",
                     "category", "policy",
@@ -201,8 +201,8 @@ public class KnowledgeController {
                 )
             ),
             new Document(
-                "Sản phẩm còn bảo hành có thể được gửi đến trung tâm dịch vụ để kiểm tra "
-                    + "và sửa chữa theo điều kiện bảo hành.",
+                "Products still under warranty can be sent to a service center for inspection "
+                    + "and repair under warranty terms.",
                 Map.of(
                     "source", "warranty-guide",
                     "category", "support",
@@ -212,7 +212,7 @@ public class KnowledgeController {
         );
 
         vectorStore.add(documents);
-        return Map.of("message", "Đã gửi 2 tài liệu vào vector store.");
+        return Map.of("message", "Sent 2 documents to the vector store.");
     }
 
     @GetMapping("/search")
@@ -234,52 +234,52 @@ public class KnowledgeController {
 }
 ```
 
-Thay `com.example.demo` bằng package thực tế của ứng dụng. Spring Boot cần quét được package chứa controller. Khi ứng dụng khởi tạo, starter cung cấp `EmbeddingModel` và PGvector `VectorStore` dựa trên cấu hình; Spring inject `VectorStore` vào controller.
+Replace `com.example.demo` with your application's actual package. Spring Boot must scan the package containing the controller. At startup, the starters provide `EmbeddingModel` and the PGvector `VectorStore` based on your configuration; Spring injects `VectorStore` into the controller.
 
-Endpoint `POST /sample` tạo hai `Document`. Mỗi tài liệu có nội dung và metadata để nhận diện nguồn, nhóm nội dung và tenant. Lệnh `vectorStore.add(documents)` gửi nội dung tới embedding model, sau đó adapter lưu văn bản, vector và metadata trong PGvector.
+The `POST /sample` endpoint creates two `Document` instances. Each document contains text content and metadata identifying its source, content category, and tenant. Calling `vectorStore.add(documents)` sends the text to the embedding model, and the adapter stores the text, vector, and metadata in PGvector.
 
-Endpoint `GET /search` nhận câu hỏi, tạo `SearchRequest` với giới hạn năm kết quả và gọi `similaritySearch`. Adapter tạo embedding cho câu hỏi, tìm các vector gần nhất rồi trả về các `Document` có nội dung và metadata. Ví dụ cố ý chưa đặt `similarityThreshold` để lần chạy đầu dễ quan sát kết quả; sau đó có thể thử ngưỡng phù hợp với model và tập dữ liệu.
+The `GET /search` endpoint receives a query, builds a `SearchRequest` limited to five results, and calls `similaritySearch`. The adapter embeds the query, finds the nearest vectors, and returns the matching `Document` entries with their text and metadata. The example intentionally omits `similarityThreshold` so results are easy to observe on the first run; later you can experiment with a threshold suited to your model and dataset.
 
-## 6. Khởi động và gửi yêu cầu thử nghiệm
+## 6. Start the Application and Send Test Requests
 
-Giữ PostgreSQL đang chạy, sau đó mở terminal tại thư mục dự án và khởi động Spring Boot. Với Maven Wrapper trên Windows:
+Keep PostgreSQL running, then open a terminal in the project directory and start Spring Boot. With the Maven Wrapper on Windows:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Với Gradle Wrapper:
+With the Gradle Wrapper:
 
 ```powershell
 .\gradlew.bat bootRun
 ```
 
-Khi ứng dụng khởi động thành công và kết nối được PostgreSQL, gửi yêu cầu thêm tài liệu. Trong PowerShell:
+Once the application starts cleanly and connects to PostgreSQL, send a request to add documents. In PowerShell:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/knowledge/sample"
 ```
 
-Kết quả mong đợi:
+Expected response:
 
 ```json
 {
-  "message": "Đã gửi 2 tài liệu vào vector store."
+  "message": "Sent 2 documents to the vector store."
 }
 ```
 
-Tiếp theo, tìm bằng một câu hỏi không trùng nguyên văn với tài liệu:
+Next, search using a question that does not reuse the exact wording of the documents:
 
 ```powershell
-Invoke-RestMethod -Uri "http://localhost:8080/api/knowledge/search?q=Làm sao lấy lại tiền sau khi mua hàng?"
+Invoke-RestMethod -Uri "http://localhost:8080/api/knowledge/search?q=How do I get my money back after a purchase?"
 ```
 
-Kết quả dự kiến có tài liệu `refund-policy` ở vị trí đầu hoặc trong nhóm kết quả đầu, vì nội dung nói về điều kiện hoàn tiền. Hình thức JSON sẽ tương tự:
+The expected result places the `refund-policy` document first or near the top, since its content covers refund eligibility. The JSON shape will look similar to:
 
 ```json
 [
   {
-    "text": "Khách hàng được yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày mua. Yêu cầu cần có mã đơn hàng hợp lệ.",
+    "text": "Customers may request a refund within 30 days of purchase. The request requires a valid order ID.",
     "metadata": {
       "source": "refund-policy",
       "category": "policy",
@@ -289,13 +289,13 @@ Kết quả dự kiến có tài liệu `refund-policy` ở vị trí đầu ho�
 ]
 ```
 
-Thứ tự và số lượng kết quả thực tế phụ thuộc model embedding, adapter, index và dữ liệu đang có trong database. Đây là ví dụ minh họa kết quả có thể nhận được, không phải output cố định của mọi lần chạy.
+Actual ordering and result count depend on the embedding model, adapter, index, and existing data in the database. This is an example of the output you can expect, not a fixed output for every run.
 
-**Lưu ý:** mỗi lần gọi `POST /sample` sẽ thêm các bản ghi mẫu lần nữa. Chỉ gọi một lần cho lần chạy đầu, hoặc xóa dữ liệu thử nghiệm trước khi nạp lại. Ứng dụng thực tế cần định danh ổn định cho tài liệu/chunk và xử lý cập nhật, xóa để tránh kết quả trùng hoặc lỗi thời.
+**Note:** each call to `POST /sample` inserts the sample records again. Call it only once for the initial run, or clear test data before reloading. A production application needs stable IDs for documents/chunks and must handle updates and deletions to avoid duplicate or stale results.
 
-## 7. Thử lọc theo metadata
+## 7. Try Filtering by Metadata
 
-Khi đã thấy kết quả tìm kiếm, có thể giới hạn phạm vi bằng metadata. Ví dụ, thay phần tạo `SearchRequest` trong endpoint tìm kiếm bằng:
+Once search results appear, you can narrow the scope using metadata. For example, replace the `SearchRequest` creation in the search endpoint with:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -305,15 +305,15 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ```
 
-Filter chỉ trả về tài liệu có `tenantId` là `demo` và `category` là `policy`. Các khóa được lọc phải tồn tại trong metadata và được adapter hỗ trợ. Cú pháp filter có thể khác nhau giữa các vector store; hãy kiểm tra khả năng của PGvector adapter theo phiên bản Spring AI đang dùng.
+The filter only returns documents where `tenantId` is `demo` and `category` is `policy`. Filtered keys must exist in metadata and be supported by the adapter. Filter syntax can differ across vector stores; verify the PGvector adapter's capabilities for your Spring AI version.
 
-Trong ứng dụng nhiều tenant, tenant phải lấy từ danh tính đã xác thực ở phía máy chủ. Không cho client tự chọn tenant để truy vấn dữ liệu. Điều kiện phân quyền phải được áp dụng cho mọi truy vấn, kể cả khi client bỏ qua hoặc sửa tham số filter.
+In a multi-tenant application, the tenant must come from the authenticated server-side identity. Never let the client freely specify which tenant's data to query. Authorization conditions must be enforced on every query, even if the client omits or tampers with filter parameters.
 
-## 8. Mở rộng từ tài liệu mẫu sang tài liệu thật
+## 8. Scale from Sample Snippets to Real Documents
 
-Ví dụ trên xem mỗi `Document` là một đoạn ngắn để tập trung vào việc xác nhận tích hợp. Với PDF, DOCX hoặc văn bản dài, cần thêm các bước đọc, chuẩn hóa và chia đoạn trước khi gọi `add`.
+The example above treats each `Document` as a short snippet to focus on verifying the integration. For PDFs, DOCX files, or long texts, add reading, normalization, and splitting steps before calling `add`.
 
-Ví dụ minh họa cách dùng `TokenTextSplitter` với một `Document` đã có nội dung:
+Example illustrating `TokenTextSplitter` on an existing `Document`:
 
 ```java
 import java.util.List;
@@ -326,32 +326,32 @@ List<Document> chunks = splitter.apply(List.of(sourceDocument));
 vectorStore.add(chunks);
 ```
 
-Khi mở rộng pipeline, cần kiểm tra metadata có được giữ trên từng chunk hay không. Mỗi chunk nên có thông tin nguồn như `sourceId`, `page`, `section` hoặc `chunkIndex` để có thể truy nguyên kết quả. Kích thước chunk và overlap cần được điều chỉnh theo loại tài liệu, giới hạn model và chất lượng truy xuất đo được.
+When expanding the pipeline, verify whether metadata is preserved on every chunk. Each chunk should carry provenance info such as `sourceId`, `page`, `section`, or `chunkIndex` so results can be traced back. Chunk size and overlap should be tuned to document type, model limits, and measured retrieval quality.
 
-Sau khi thêm tài liệu thật, hãy lưu phiên bản nguồn và xây dựng quy trình đồng bộ: tài liệu thay đổi thì cập nhật các chunk liên quan; tài liệu bị thu hồi thì xóa toàn bộ chunk của nguồn đó. Không để một tài liệu cũ tiếp tục xuất hiện trong kết quả chỉ vì vector của nó vẫn còn trong database.
+Once ingesting real documents, track source versions and build a synchronization process: when a document changes, update the affected chunks; when a document is retired, delete all chunks from that source. Never let an outdated document continue appearing in results simply because its vectors remain in the database.
 
-## 9. Kiểm tra lỗi thường gặp
+## 9. Common Troubleshooting Checks
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| Ứng dụng không kết nối được database | Container chưa sẵn sàng, sai port hoặc sai thông tin đăng nhập | Chạy `docker compose ps`, xem log container và đối chiếu JDBC URL, username, password. |
-| Không tạo được extension hoặc bảng | Database role thiếu quyền hoặc schema chưa được khởi tạo | Tạo extension `vector` bằng tài khoản có quyền phù hợp; kiểm tra `initialize-schema` và quyền schema. |
-| Không tạo được embedding | Thiếu `OPENAI_API_KEY`, key không hợp lệ hoặc dịch vụ từ chối yêu cầu | Kiểm tra biến môi trường, quyền sử dụng model, hạn mức và log lỗi từ nhà cung cấp. |
-| Lỗi số chiều vector | `dimensions` không khớp với model hoặc schema hiện có | Đối chiếu số chiều model với cấu hình PGvector; tạo lại schema/vector khi thay đổi không gian embedding. |
-| Tìm kiếm không có kết quả | Chưa gọi endpoint nạp, filter quá chặt hoặc database đang trỏ sang nơi khác | Gọi `POST /sample`, kiểm tra datasource và thử truy vấn không filter. |
-| Kết quả có bản ghi lặp | Đã gọi endpoint nạp mẫu nhiều lần | Xóa dữ liệu thử nghiệm hoặc dùng ID ổn định và quy trình cập nhật có kiểm soát. |
-| Kết quả không liên quan | Nội dung mẫu quá ít, câu hỏi mơ hồ hoặc model không phù hợp | Thử câu hỏi cụ thể hơn, thêm dữ liệu đại diện và đánh giá chất lượng trên tập câu hỏi thực tế. |
+| Application cannot connect to database | Container not ready, wrong port, or wrong credentials | Run `docker compose ps`, check container logs, and verify JDBC URL, username, and password. |
+| Cannot create extension or table | Database role lacks privileges or schema not initialized | Create the `vector` extension with an authorized account; check `initialize-schema` and schema privileges. |
+| Cannot generate embeddings | Missing `OPENAI_API_KEY`, invalid key, or service rejected request | Check environment variables, model permissions, quota, and provider error logs. |
+| Vector dimension mismatch error | `dimensions` does not match the model or existing schema | Compare model dimensions against PGvector config; recreate schema/vectors when changing embedding spaces. |
+| Search returns no results | Ingestion endpoint not called yet, overly strict filter, or pointing to another database | Call `POST /sample`, check datasource, and test querying without a filter. |
+| Results contain duplicate records | Sample ingestion endpoint was called multiple times | Clean up test data or use stable IDs and a controlled update workflow. |
+| Irrelevant results returned | Too little sample content, ambiguous query, or unsuitable model | Try a more specific query, add representative data, and evaluate quality on real queries. |
 
-Khi điều tra lỗi, lần lượt xác nhận database hoạt động, ứng dụng kết nối được, endpoint thêm tài liệu chạy thành công, embedding được tạo, rồi mới kiểm tra truy vấn. Trình tự này giúp khoanh vùng lỗi theo từng ranh giới của pipeline.
+When investigating errors, verify step by step that the database is running, the application connects, the ingestion endpoint succeeds, embeddings are generated, and only then test search queries. This order isolates failures cleanly at each pipeline boundary.
 
-## 10. Kết quả cần xác nhận
+## 10. Outcomes to Verify
 
-Sau bài thực hành, cần giải thích được các điểm sau:
+After this exercise, you should be able to explain:
 
-1. `Document` mang nội dung và metadata nào được lưu vào vector store.
-2. `VectorStore.add(...)` phối hợp với `EmbeddingModel` như thế nào để tạo và lưu vector.
-3. `similaritySearch(...)` biến câu hỏi thành vector và lấy các đoạn gần nhất ra sao.
-4. PGvector cần đúng số chiều và kiểu khoảng cách để so sánh vector.
-5. Metadata filter giới hạn kết quả như thế nào và vì sao điều kiện tenant phải được kiểm soát phía máy chủ.
+1. Which `Document` content and metadata are stored in the vector store.
+2. How `VectorStore.add(...)` coordinates with `EmbeddingModel` to compute and store vectors.
+3. How `similaritySearch(...)` turns a query into a vector and retrieves the closest chunks.
+4. Why PGvector needs matching dimensions and distance metric to compare vectors.
+5. How metadata filters narrow results and why tenant constraints must be enforced server-side.
 
-Khi hai endpoint thêm và tìm kiếm hoạt động, bạn đã xác nhận được đường đi cơ bản từ văn bản tới embedding, từ embedding tới PGvector và từ câu hỏi tới các đoạn tài liệu liên quan. Đây là nền tảng để tiếp tục tích hợp reader, chunking cho tài liệu lớn, đánh giá chất lượng truy xuất và tối ưu chi phí trong ứng dụng Spring AI.
+Once both the ingestion and search endpoints work, you have verified the fundamental path from text to embedding, from embedding to PGvector, and from a question to relevant document chunks. This forms the foundation for adding document readers, chunking for large documents, retrieval quality evaluation, and cost optimization in your Spring AI application.

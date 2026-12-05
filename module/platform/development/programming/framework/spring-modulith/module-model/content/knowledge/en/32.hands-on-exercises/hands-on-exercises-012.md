@@ -1,10 +1,10 @@
-# Migration một package legacy thành open module
+# Migrating a Legacy Package to an Open Module
 
-Trong bài thực hành này, bạn sẽ đưa một vùng package cũ vào module model của Spring Modulith mà chưa phải sửa tất cả consumer cùng lúc. Bạn sẽ nhận diện package legacy, đánh dấu nó thành open module, giữ cho các luồng nghiệp vụ hiện tại tiếp tục sử dụng được các lớp cũ, sau đó từng bước tạo API công khai và chuyển consumer sang hợp đồng mới. Cuối cùng, bạn sẽ đóng mô-đun và kiểm tra lại boundary.
+In this hands-on exercise, you will bring an existing legacy package area into Spring Modulith's module model without having to rewrite every consumer all at once. You will identify the legacy package, mark it as an open module, allow existing business flows to keep using legacy classes, then incrementally introduce a public API and migrate consumers to the new contract. Finally, you will close the module and re-verify its boundaries.
 
-Open module hữu ích trong giai đoạn đầu của quá trình modular hóa một ứng dụng Spring Boot lâu năm. Khi mô-đun được đánh dấu `OPEN`, các mô-đun khác có thể truy cập kiểu nội bộ của nó. Cơ chế này giúp nhóm chuyển đổi theo từng bước. Tuy nhiên, open module làm giảm một phần bảo vệ kiến trúc: các kiểu trong package con được đưa vào unnamed interface và open module bị loại khỏi thuật toán phát hiện dependency cycle của Spring Modulith. Vì vậy, mục tiêu của bài tập là dùng `OPEN` như trạng thái chuyển tiếp, rồi đưa mô-đun về `CLOSED` sau khi consumer đã chuyển sang API được công khai.
+Open modules are helpful in the early stages of modularizing a long-lived Spring Boot application. When a module is marked `OPEN`, other modules can access its internal types. This mechanism lets teams migrate incrementally. However, an open module weakens architectural protection: types in subpackages are placed into the unnamed interface, and open modules are excluded from Spring Modulith's dependency cycle detection algorithm. Therefore, the goal of this exercise is to use `OPEN` as a transitional state, then return the module to `CLOSED` once consumers have migrated to exposed APIs.
 
-Các ví dụ architecture test và module integration test cần Spring Modulith test support. Nếu dự án quản lý version bằng BOM, khai báo dependency test mà không ghi version riêng:
+The architecture test and module integration test examples require Spring Modulith test support. If your project manages versions via a BOM, declare the test dependency without a separate version:
 
 ```xml
 <dependency>
@@ -14,9 +14,9 @@ Các ví dụ architecture test và module integration test cần Spring Modulit
 </dependency>
 ```
 
-## 1. Chuẩn bị codebase legacy
+## 1. Preparing the Legacy Codebase
 
-Giả sử ứng dụng bán hàng có package gốc `com.acme.shop` và cấu trúc sau:
+Assume a shop application with root package `com.acme.shop` and the following structure:
 
 ```text
 com.acme.shop
@@ -37,9 +37,9 @@ com.acme.shop
         └── LegacyEntityManager.java
 ```
 
-Trong ví dụ, `legacy` là package con trực tiếp của `com.acme.shop`, nên được nhận diện là một application module theo detection mặc định. Các mô-đun `orders` và `customers` đang import những kiểu nằm trong package con của `legacy`.
+In this example, `legacy` is a direct subpackage of `com.acme.shop`, so it is recognized as an application module under default detection. The `orders` and `customers` modules currently import types located inside subpackages of `legacy`.
 
-Lớp ứng dụng chính cần nằm tại package gốc:
+The main application class must sit in the root package:
 
 ```java
 package com.acme.shop;
@@ -56,7 +56,7 @@ public class ShopApplication {
 }
 ```
 
-Trước khi thay đổi, ghi lại các consumer đang truy cập `legacy`. Ví dụ, `OrderService` đang dùng trực tiếp implementation tính thuế:
+Before making changes, inventory the consumers accessing `legacy`. For instance, `OrderService` directly uses the tax calculation implementation:
 
 ```java
 package com.acme.shop.orders;
@@ -81,11 +81,11 @@ public class OrderService {
 }
 ```
 
-Đây là dependency tới package triển khai nội bộ. Trong một module `CLOSED`, Spring Modulith sẽ kiểm tra và báo truy cập package nội bộ từ mô-đun khác.
+This is a dependency on an internal implementation package. In a `CLOSED` module, Spring Modulith checks and flags internal package accesses from other modules.
 
-## 2. Ghi nhận trạng thái ban đầu
+## 2. Recording the Baseline State
 
-Tạo architecture test dùng application class của production:
+Create an architecture test referencing the production application class:
 
 ```java
 package com.acme.shop;
@@ -102,21 +102,21 @@ class ModularityTests {
 }
 ```
 
-Trước khi mở `legacy`, chạy test và lưu lại các violation liên quan tới package `legacy`. Nếu ứng dụng chưa có module test này, thêm nó vào test source set. Trong một codebase đã có architecture test, hãy dùng test hiện tại thay vì tạo một cổng kiểm tra trùng lặp.
+Before opening `legacy`, run the test and save the violations related to the `legacy` package. If the application does not have this module test yet, add it to the test source set. In a codebase that already has an architecture test, use the existing test rather than creating a duplicate gate.
 
-Ghi lại dependency theo mẫu:
+Record dependencies using a table like this:
 
-| Consumer | Package legacy đang dùng | Mục đích hiện tại | Hợp đồng dự kiến |
+| Consumer | Legacy package in use | Current purpose | Target contract |
 |---|---|---|---|
-| `orders` | `legacy.billing.internal` | Tính thuế đơn hàng | `legacy::api` |
-| `customers` | `legacy.customer.internal` | Tra cứu dữ liệu khách hàng cũ | `legacy::customer-api` hoặc API phù hợp |
-| `orders` | `legacy.persistence` | Truy cập helper persistence | Cần đánh giá; không mặc định công khai |
+| `orders` | `legacy.billing.internal` | Calculate order tax | `legacy::api` |
+| `customers` | `legacy.customer.internal` | Look up legacy customer data | `legacy::customer-api` or suitable API |
+| `orders` | `legacy.persistence` | Access persistence helper | Needs evaluation; do not expose by default |
 
-Danh sách này là đầu vào để theo dõi migration. Không đưa mọi package legacy vào API mới chỉ vì chúng đang được sử dụng.
+This list serves as input for tracking the migration. Do not dump every legacy package into the new API simply because it is currently used.
 
-## 3. Đánh dấu legacy thành OPEN
+## 3. Marking `legacy` as `OPEN`
 
-Tạo file `src/main/java/com/acme/shop/legacy/package-info.java`:
+Create `src/main/java/com/acme/shop/legacy/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -125,17 +125,17 @@ Tạo file `src/main/java/com/acme/shop/legacy/package-info.java`:
 package com.acme.shop.legacy;
 ```
 
-Annotation được đặt ở package gốc của mô-đun legacy. Không đặt tại `com.acme.shop` vì như vậy sẽ mở phạm vi của toàn bộ ứng dụng thay vì chỉ mở mô-đun cần chuyển đổi.
+Place the annotation on the root package of the legacy module. Do not place it on `com.acme.shop`, because that would open the entire application scope rather than only the module under migration.
 
-Với khai báo này, Spring Modulith cho phép các mô-đun khác truy cập kiểu trong package con của `legacy`. Các kiểu trong package gốc và package con được đưa vào unnamed interface, trừ kiểu/package đã được gán rõ ràng vào Named Interface. Điều này cho phép `orders` tiếp tục tham chiếu `LegacyTaxCalculator` trong giai đoạn chuyển tiếp.
+With this declaration, Spring Modulith permits other modules to access types in subpackages of `legacy`. Types in the root package and subpackages are placed into the unnamed interface, except for types/packages explicitly assigned to a Named Interface. This lets `orders` continue referencing `LegacyTaxCalculator` during the transition period.
 
-Open module vẫn là một application module trong model. `OPEN` không thay đổi modifier Java, không di chuyển lớp, không tự đăng ký bean và không thay thế component scanning của Spring.
+An open module is still an application module in the model. `OPEN` does not change Java visibility modifiers, move classes, auto-register beans, or replace Spring component scanning.
 
-## 4. Giữ allow-list của consumer chính xác
+## 4. Keeping Consumer Allowlists Accurate
 
-Nếu mô-đun consumer không khai báo `allowedDependencies`, dependency được xử lý theo các quy tắc mặc định của module model. Nếu consumer đã khai báo allow-list, việc mở mô-đun đích không tự thêm tên mô-đun vào danh sách đó.
+If a consuming module does not declare `allowedDependencies`, dependencies are governed by the module model's default rules. If the consumer already declares an allowlist, opening the target module does not automatically add that target module's name to the list.
 
-Ví dụ, nếu `orders` có allow-list, hãy bổ sung `legacy` trong giai đoạn còn truy cập unnamed interface của open module:
+For example, if `orders` has an allowlist, add `legacy` while it still accesses the open module's unnamed interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -147,13 +147,13 @@ Ví dụ, nếu `orders` có allow-list, hãy bổ sung `legacy` trong giai đo�
 package com.acme.shop.orders;
 ```
 
-Nếu `orders` đã có các dependency khác, hãy giữ chúng và chỉ thêm entry cần thiết. Không thay toàn bộ allow-list bằng một danh sách mới thiếu các dependency hợp lệ đang tồn tại.
+If `orders` already lists other dependencies, keep them and add only the needed entry. Do not overwrite the entire allowlist with a new list missing existing valid dependencies.
 
-Sau khi khai báo `OPEN` và cập nhật allow-list cần thiết, chạy lại architecture test. Các vi phạm truy cập package nội bộ của `legacy` có thể không còn xuất hiện vì mô-đun đã mở. Những vi phạm khác, chẳng hạn dependency chưa được cho phép tới mô-đun khác, vẫn cần được xử lý riêng.
+After declaring `OPEN` and updating any needed allowlists, re-run the architecture test. Violations for accessing internal packages of `legacy` should disappear because the module is open. Other violations, such as unpermitted dependencies on other modules, still need to be resolved separately.
 
-## 5. Xác nhận module model và các consumer cũ
+## 5. Verifying the Module Model and Legacy Consumers
 
-In module model để chắc chắn `legacy` được nhận diện đúng:
+Print the module model to confirm `legacy` is recognized properly:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -161,27 +161,27 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Tìm các thông tin sau trong output:
+Look for the following details in the output:
 
-- Logical name của mô-đun là `legacy`.
-- Base package là `com.acme.shop.legacy`.
-- Các bean thuộc vùng legacy được gắn vào đúng mô-đun.
-- Các Named Interface đã khai báo vẫn được hiển thị riêng nếu có.
+- The module's logical name is `legacy`.
+- The base package is `com.acme.shop.legacy`.
+- Beans in the legacy area are attached to the right module.
+- Any declared Named Interfaces are still listed separately.
 
-Tiếp theo, kiểm tra những consumer cũ. Trong giai đoạn này, `OrderService` có thể tiếp tục inject `LegacyTaxCalculator` để hệ thống không phải chuyển đổi mọi luồng cùng lúc. Tuy nhiên, phải ghi nhận đây là dependency tạm thời và xác định người phụ trách cùng thời điểm loại bỏ.
+Next, check the legacy consumers. During this phase, `OrderService` can keep injecting `LegacyTaxCalculator` so the system does not have to migrate every flow simultaneously. However, track this as a temporary dependency and assign an owner and target removal date.
 
-## 6. Tạo API công khai cho nghiệp vụ tính thuế
+## 6. Creating a Public API for Tax Calculation
 
-Chọn một hợp đồng nhỏ mà consumer thực sự cần. Trong bài tập này, `orders` chỉ cần khả năng tính thuế, không cần biết lớp triển khai cũ hoặc cách tính thuế được lưu trữ.
+Choose a small contract representing what consumers actually need. In this exercise, `orders` only needs the ability to calculate tax—it does not need to know the legacy implementation class or how tax rules are stored.
 
-Tạo package `com.acme.shop.legacy.api` và đánh dấu Named Interface trong file `src/main/java/com/acme/shop/legacy/api/package-info.java`:
+Create the `com.acme.shop.legacy.api` package and mark the Named Interface in `src/main/java/com/acme/shop/legacy/api/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.legacy.api;
 ```
 
-Định nghĩa interface công khai:
+Define the public interface:
 
 ```java
 package com.acme.shop.legacy.api;
@@ -194,7 +194,7 @@ public interface TaxCalculator {
 }
 ```
 
-Điều chỉnh implementation cũ để triển khai interface mới:
+Adjust the legacy implementation to implement the new interface:
 
 ```java
 package com.acme.shop.legacy.billing.internal;
@@ -214,11 +214,11 @@ public class LegacyTaxCalculator implements TaxCalculator {
 }
 ```
 
-Implementation vẫn nằm trong package nội bộ. Consumer chỉ cần biết `TaxCalculator` trong Named Interface `legacy::api`.
+The implementation remains in the internal package. Consumers only need to know `TaxCalculator` in the `legacy::api` Named Interface.
 
-## 7. Chuyển consumer sang Named Interface
+## 7. Migrating Consumers to the Named Interface
 
-Thay đổi `OrderService` để inject interface công khai:
+Update `OrderService` to inject the public interface:
 
 ```java
 package com.acme.shop.orders;
@@ -243,7 +243,7 @@ public class OrderService {
 }
 ```
 
-Sau khi không còn import `LegacyTaxCalculator`, thu hẹp allow-list của `orders` về Named Interface:
+Once `LegacyTaxCalculator` is no longer imported, narrow `orders`'s allowlist to the Named Interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -255,33 +255,33 @@ Sau khi không còn import `LegacyTaxCalculator`, thu hẹp allow-list của `or
 package com.acme.shop.orders;
 ```
 
-`legacy::api` biểu diễn Named Interface `api` do mô-đun `legacy` công khai. Consumer không cần quyền truy cập toàn bộ unnamed interface hoặc các package nội bộ khác.
+`legacy::api` represents the `api` Named Interface exposed by the `legacy` module. Consumers do not need access to the entire unnamed interface or other internal packages.
 
-Nếu `customers` cũng đang truy cập `legacy.customer.internal`, hãy lặp lại quy trình: xác định dữ liệu hoặc hành vi thực sự cần dùng, tạo DTO/interface phù hợp trong Named Interface, chuyển consumer và thu hẹp allow-list. Không gom các hợp đồng không liên quan vào một interface lớn chỉ để giảm số lượng package.
+If `customers` also accesses `legacy.customer.internal`, repeat the process: identify the exact data or behavior needed, create an appropriate DTO/interface in a Named Interface, migrate the consumer, and narrow its allowlist. Do not merge unrelated contracts into one giant interface just to minimize package count.
 
-## 8. Theo dõi phần internal còn được sử dụng
+## 8. Tracking Remaining Internal Usage
 
-Sau mỗi lần chuyển consumer, cập nhật bảng migration:
+After migrating each consumer, update the migration tracking table:
 
-| Consumer | Dependency cũ | Hợp đồng mới | Trạng thái |
+| Consumer | Old dependency | New contract | Status |
 |---|---|---|---|
-| `orders` | `legacy.billing.internal.LegacyTaxCalculator` | `legacy::api.TaxCalculator` | Đã chuyển |
-| `customers` | `legacy.customer.internal.LegacyCustomerRepository` | `legacy::customer-api.CustomerLookup` | Chờ chuyển |
-| `orders` | `legacy.persistence.LegacyEntityManager` | Chưa xác định | Cần review quyền sở hữu |
+| `orders` | `legacy.billing.internal.LegacyTaxCalculator` | `legacy::api.TaxCalculator` | Migrated |
+| `customers` | `legacy.customer.internal.LegacyCustomerRepository` | `legacy::customer-api.CustomerLookup` | Pending migration |
+| `orders` | `legacy.persistence.LegacyEntityManager` | Undetermined | Needs ownership review |
 
-Có thể dùng tìm kiếm mã nguồn hoặc rule ArchUnit trong dự án để phát hiện các import còn trỏ tới package `legacy.internal` hoặc các package triển khai tương tự. Hãy kiểm tra cả constructor parameter, field, method parameter, return type và generic type; dependency không chỉ xuất hiện ở dòng import.
+You can use source-code search or ArchUnit rules in your project to find any remaining imports pointing to `legacy.internal` or similar implementation packages. Check constructor parameters, fields, method parameters, return types, and generic type arguments as well; dependencies do not appear only in import lines.
 
-Đặt tiêu chí hoàn thành rõ ràng:
+Set clear completion criteria:
 
-- Không còn consumer bên ngoài `legacy` tham chiếu package triển khai nội bộ.
-- Các hợp đồng cần chia sẻ được đặt trong package gốc công khai hoặc Named Interface có mục đích rõ ràng.
-- Allow-list của từng consumer chỉ cho phép mô-đun hoặc Named Interface thực sự cần thiết.
-- Các test nghiệp vụ vẫn hoạt động với implementation được inject qua API mới.
-- Dependency cycle liên quan tới `legacy` đã được xem xét riêng trong giai đoạn open.
+- No consumer outside `legacy` references internal implementation packages.
+- Shared contracts reside in the public root package or an intentionally defined Named Interface.
+- Each consumer's allowlist permits only the modules or Named Interfaces it genuinely needs.
+- Business tests continue to pass with the implementation injected via the new API.
+- Dependency cycles involving `legacy` have been reviewed separately during the open phase.
 
-## 9. Đóng mô-đun sau khi migration
+## 9. Closing the Module After Migration
 
-Khi các consumer đã chuyển sang API công khai, hãy đưa `legacy` về trạng thái `CLOSED`. Nếu file `package-info.java` chỉ được tạo để mở mô-đun, có thể bỏ annotation `OPEN`. Nếu muốn khai báo rõ trạng thái, dùng:
+Once consumers have migrated to the public APIs, return `legacy` to the `CLOSED` state. If `package-info.java` was created solely to open the module, you can remove the `OPEN` annotation. If you want to state the status explicitly, use:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -290,21 +290,21 @@ Khi các consumer đã chuyển sang API công khai, hãy đưa `legacy` về tr
 package com.acme.shop.legacy;
 ```
 
-Khi mô-đun đóng, các package con trở lại trạng thái nội bộ trừ những package được công khai bằng Named Interface. `legacy.api` vẫn là API được công khai vì có `@NamedInterface("api")`.
+When the module is closed, subpackages revert to internal visibility except for packages exposed as Named Interfaces. `legacy.api` remains exposed because it carries `@NamedInterface("api")`.
 
-Chạy lại:
+Re-run:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Nếu còn consumer truy cập `legacy.billing.internal`, `legacy.customer.internal` hoặc `legacy.persistence`, verification có thể báo vi phạm package boundary. Dùng thông tin source/target trong violation để tìm consumer còn sót và chuyển nó sang API phù hợp.
+If any consumer still accesses `legacy.billing.internal`, `legacy.customer.internal`, or `legacy.persistence`, verification will report a package boundary violation. Use the source/target details in the violation to locate remaining consumers and migrate them to the proper API.
 
-Sau khi đóng mô-đun, kiểm tra lại dependency cycle. Trong thời gian `legacy` là open module, nó bị loại khỏi thuật toán phát hiện dependency cycle của Spring Modulith; vì vậy một lần `verify()` pass khi module còn mở không chứng minh toàn bộ graph không có chu trình. Khi đã đóng, chạy verification lại để khôi phục kiểm tra cycle cho mô-đun này.
+After closing the module, re-check for dependency cycles. While `legacy` was an open module, it was excluded from Spring Modulith's cycle detection algorithm; therefore, a passing `verify()` while the module was open does not prove the full graph is acyclic. Once closed, re-run verification to restore cycle checking for this module.
 
-## 10. Kiểm thử hành vi sau khi chuyển API
+## 10. Testing Behavior After Migrating to the API
 
-Tạo module integration test cho `orders` để xác nhận Spring có thể inject implementation qua interface công khai:
+Create a module integration test for `orders` to confirm Spring injects the implementation via the public interface:
 
 ```java
 package com.acme.shop.orders;
@@ -331,66 +331,66 @@ class OrderTaxIntegrationTests {
 }
 ```
 
-Test này dùng `DIRECT_DEPENDENCIES` để bootstrap `orders` cùng mô-đun `legacy` mà nó phụ thuộc, sau đó kiểm tra luồng tới implementation của `TaxCalculator` đã được đăng ký trong Spring context. Nếu một test khác chỉ bootstrap `orders`, hãy dùng test double hoặc thêm dependency cần thiết theo đúng mục tiêu test. Không dùng `sharedModules` để biến một dependency nghiệp vụ thành cấu hình dùng chung.
+This test uses `DIRECT_DEPENDENCIES` to bootstrap `orders` together with the `legacy` module it depends on, then exercises the flow through the `TaxCalculator` implementation registered in the Spring context. If another test bootstraps only `orders`, use a test double or include the needed dependency according to the test's goal. Do not use `sharedModules` to turn a business dependency into global shared configuration.
 
-Giữ architecture test riêng để xác minh module graph và boundary. Integration test kiểm tra wiring/hành vi runtime; `ApplicationModules.verify()` kiểm tra các quy tắc cấu trúc. Hai loại kiểm tra bổ sung cho nhau.
+Keep architecture tests separate to verify the module graph and boundaries. Integration tests verify runtime wiring and behavior; `ApplicationModules.verify()` verifies structural rules. The two complement each other.
 
-## 11. Các lỗi thường gặp trong quá trình migration
+## 11. Common Issues During Migration
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `legacy` không xuất hiện trong module model | Package không nằm dưới application root hoặc detection strategy không nhận diện | Kiểm tra package root và module detection trước khi thêm `OPEN` |
-| Consumer vẫn bị báo dependency không được phép | Mô-đun nguồn khai báo `allowedDependencies` nhưng chưa cho phép `legacy` | Bổ sung đúng module/interface vào allow-list hiện tại |
-| `verify()` pass nhưng vẫn còn import internal | `OPEN` cho phép truy cập package con | Dùng tìm kiếm mã nguồn hoặc ArchUnit rule để theo dõi internal access |
-| Consumer không tìm thấy bean sau khi đổi sang interface | Implementation không được đăng ký hoặc component scan không bao phủ package | Kiểm tra stereotype, package và Spring context |
-| Test module không bootstrap được implementation legacy | Dependency module không nằm trong bootstrap mode | Dùng `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, `extraIncludes` hoặc mock theo mục tiêu test |
-| Sau khi đóng module, verification thất bại | Consumer còn tham chiếu package nội bộ | Chuyển consumer sang API/Named Interface rồi chạy lại |
-| Cycle không được báo khi module còn OPEN | Open module bị loại khỏi cycle detection | Review dependency graph riêng và xác minh lại sau khi đóng module |
+| `legacy` missing from module model | Package not under application root or detection strategy does not match | Check root package and module detection before adding `OPEN` |
+| Consumer still flagged for disallowed dependency | Source module declares `allowedDependencies` without permitting `legacy` | Add the exact module/interface to the existing allowlist |
+| `verify()` passes yet internal imports remain | `OPEN` allows access to subpackages | Use source search or ArchUnit rules to track internal access |
+| Consumer cannot find bean after switching to interface | Implementation not registered or component scan misses the package | Check stereotypes, package location, and Spring context |
+| Module test fails to bootstrap legacy implementation | Dependency module excluded by bootstrap mode | Use `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`, `extraIncludes`, or mocks depending on test intent |
+| Verification fails after closing the module | Consumer still references an internal package | Migrate consumer to API/Named Interface and re-run |
+| Cycles not reported while module is `OPEN` | Open modules are excluded from cycle detection | Review the dependency graph separately and re-verify after closing the module |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Hãy thực hiện migration trên một nhánh làm việc riêng với các yêu cầu:
+Perform the migration on a dedicated working branch with these requirements:
 
-1. Tạo hoặc chọn package `com.acme.shop.legacy` là package con trực tiếp của application root.
-2. Ghi lại ít nhất hai consumer đang import kiểu từ package con của `legacy`.
-3. Tạo architecture test gọi `ApplicationModules.of(ShopApplication.class).verify()` và ghi nhận các vi phạm ban đầu.
-4. Thêm `package-info.java` với `@ApplicationModule(type = ApplicationModule.Type.OPEN)` cho `legacy`.
-5. Cập nhật allow-list của consumer nếu chúng đang khai báo `allowedDependencies`.
-6. Chạy lại verification và xác nhận truy cập nội bộ legacy được cho phép trong giai đoạn chuyển tiếp.
-7. Tạo Named Interface `legacy::api` với một hợp đồng nghiệp vụ nhỏ, ví dụ `TaxCalculator`.
-8. Chuyển ít nhất một consumer từ implementation nội bộ sang interface công khai.
-9. Thu hẹp allow-list của consumer đó về `legacy::api` nếu dùng allow-list.
-10. Tìm các import nội bộ còn lại và ghi nhận owner cùng kế hoạch chuyển đổi.
-11. Khi không còn consumer ngoài mô-đun truy cập package internal, đóng `legacy`.
-12. Chạy lại `ApplicationModules.verify()` và kiểm tra các dependency cycle sau khi mô-đun đã đóng.
-13. Chạy module integration test để xác nhận bean implementation vẫn được inject qua API mới.
+1. Create or select `com.acme.shop.legacy` as a direct subpackage of the application root.
+2. Document at least two consumers importing types from subpackages of `legacy`.
+3. Create an architecture test calling `ApplicationModules.of(ShopApplication.class).verify()` and record the initial violations.
+4. Add `package-info.java` with `@ApplicationModule(type = ApplicationModule.Type.OPEN)` for `legacy`.
+5. Update consumer allowlists if they declare `allowedDependencies`.
+6. Re-run verification and confirm legacy internal access is allowed during the transition period.
+7. Create the Named Interface `legacy::api` with a small business contract, such as `TaxCalculator`.
+8. Migrate at least one consumer from the internal implementation to the public interface.
+9. Narrow that consumer's allowlist to `legacy::api` if an allowlist is used.
+10. Find remaining internal imports and record owners and a migration plan.
+11. Once no external consumer accesses internal packages, close `legacy`.
+12. Re-run `ApplicationModules.verify()` and check for dependency cycles after closing the module.
+13. Run a module integration test confirming the implementation bean is injected through the new API.
 
-Kết quả cần ghi lại:
+Results to record:
 
-| Mốc | Bằng chứng hoàn thành |
+| Milestone | Evidence of completion |
 |---|---|
-| Trước migration | Module map và danh sách consumer đang truy cập internal |
-| Sau khi mở module | `legacy` xuất hiện trong model với kiểu `OPEN`; các consumer cũ tiếp tục được phân tích |
-| Sau khi tạo API | Named Interface `legacy::api` chứa hợp đồng nghiệp vụ ổn định |
-| Sau khi chuyển consumer | Consumer import interface công khai, không import implementation nội bộ |
-| Trước khi đóng | Không còn internal access từ mô-đun khác; allow-list đã thu hẹp |
-| Sau khi đóng | `ApplicationModules.verify()` pass và dependency cycle được kiểm tra lại |
+| Before migration | Module map and list of consumers accessing internals |
+| After opening module | `legacy` appears in the model as `OPEN`; legacy consumers continue compiling and passing analysis |
+| After creating API | Named Interface `legacy::api` contains a stable business contract |
+| After migrating consumer | Consumer imports the public interface instead of the internal implementation |
+| Before closing | No remaining external internal access; allowlists narrowed |
+| After closing | `ApplicationModules.verify()` passes and dependency cycles are checked again |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-| Câu hỏi | Câu trả lời cần đạt |
+| Question | Expected answer |
 |---|---|
-| Khi nào nên dùng open module? | Khi cần đưa một codebase legacy vào module model và chuyển consumer theo từng bước. |
-| Khai báo `OPEN` ở đâu? | Trong `package-info.java` của package gốc mô-đun legacy. |
-| `OPEN` cho phép điều gì? | Mô-đun khác có thể truy cập kiểu nội bộ của mô-đun mở; các kiểu được đưa vào unnamed interface trừ kiểu đã gán Named Interface. |
-| Open module có tự thêm dependency vào allow-list không? | Không. Allow-list của mô-đun nguồn vẫn cần phản ánh dependency được phép. |
-| Vì sao không nên giữ module OPEN vĩnh viễn? | Nó làm giảm bảo vệ package boundary và bị loại khỏi thuật toán phát hiện dependency cycle. |
-| Khi nào có thể đóng module? | Khi consumer bên ngoài đã chuyển sang package gốc hoặc Named Interface và không còn internal access. |
-| Sau khi đóng cần kiểm tra gì? | Package access, allow-list, dependency cycle và hành vi integration qua API mới. |
+| When should you use an open module? | When bringing a legacy codebase into the module model and migrating consumers incrementally. |
+| Where is `OPEN` declared? | In `package-info.java` of the legacy module's root package. |
+| What does `OPEN` allow? | Other modules can access internal types of the open module; types are placed in the unnamed interface unless assigned to a Named Interface. |
+| Does opening a module automatically add it to consumer allowlists? | No. The consuming module's allowlist must still reflect permitted dependencies. |
+| Why should a module not stay `OPEN` permanently? | It weakens package boundary protection and is excluded from dependency cycle detection. |
+| When can the module be closed? | Once external consumers have migrated to the root package or Named Interfaces and no internal access remains. |
+| What must be checked after closing? | Package accesses, allowlists, dependency cycles, and integration behavior through the new API. |
 
-Hoàn thành bài tập khi bạn có thể giải thích vì sao open module là bước chuyển tiếp, tạo được một API có chủ sở hữu rõ ràng, chuyển consumer khỏi implementation nội bộ và đóng mô-đun mà không làm mất các luồng nghiệp vụ cần thiết.
+You have completed this exercise when you can explain why an open module is a transitional step, design an API with clear ownership, migrate consumers off internal implementations, and close the module without breaking required business flows.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Open Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.advanced.open)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

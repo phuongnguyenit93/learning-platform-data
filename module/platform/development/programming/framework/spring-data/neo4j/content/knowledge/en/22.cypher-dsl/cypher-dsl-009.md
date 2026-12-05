@@ -1,14 +1,14 @@
-# Phân biệt Cypher-DSL với Querydsl hoặc JPA Criteria
+# Distinguishing Cypher-DSL from Querydsl or JPA Criteria
 
-Bài học này thuộc chương **Cypher-DSL** của module **SPRING_DATA_NEO4J**. Khi cần tạo truy vấn động trong Java, có nhiều API dạng fluent hoặc builder trông khá giống nhau: Neo4j Cypher-DSL, Querydsl và JPA Criteria. Tuy nhiên, chúng được thiết kế cho những mô hình truy vấn và hệ sinh thái persistence khác nhau. Chọn đúng API giúp tận dụng được khả năng của Neo4j, tránh mang các giả định từ cơ sở dữ liệu quan hệ sang graph database.
+This lesson belongs to the **Cypher-DSL** chapter of the **SPRING_DATA_NEO4J** module. When building dynamic queries in Java, several fluent or builder-style APIs look quite similar: Neo4j Cypher-DSL, Querydsl, and JPA Criteria. However, they are designed for different query models and persistence ecosystems. Choosing the right API helps leverage Neo4j's strengths and avoids carrying relational database assumptions into a graph database.
 
-**Cypher-DSL là DSL chuyên biệt để xây dựng câu lệnh Cypher.** Querydsl là một framework truy vấn tổng quát hơn, có tích hợp với Spring Data Neo4j nhưng bị giới hạn trong phần điều kiện động. JPA Criteria là API chuẩn của Jakarta Persistence để tạo truy vấn cho JPA provider; nó không phải API truy vấn của Spring Data Neo4j.
+**Cypher-DSL is a specialized DSL for building Cypher statements.** Querydsl is a more general query framework that integrates with Spring Data Neo4j but is limited to dynamic conditions. JPA Criteria is the standard Jakarta Persistence API for building queries for JPA providers; it is not a Spring Data Neo4j query API.
 
-## 1. Cypher-DSL là gì?
+## 1. What Is Cypher-DSL?
 
-Neo4j Cypher-DSL cung cấp API Java để xây dựng câu lệnh Cypher bằng các đối tượng như `Node`, `Relationship`, `Property`, `Condition`, `Statement` và các bước builder. Thay vì ghép chuỗi Cypher bằng phép nối string, ứng dụng xây dựng một cấu trúc cú pháp (Abstract Syntax Tree - AST), sau đó có thể render AST thành câu Cypher.
+Neo4j Cypher-DSL provides a Java API for constructing Cypher statements using objects such as `Node`, `Relationship`, `Property`, `Condition`, `Statement`, and builder steps. Instead of assembling Cypher via string concatenation, the application constructs a syntax structure (Abstract Syntax Tree - AST) that can then be rendered into a Cypher statement.
 
-Ví dụ truy vấn tìm người sống tại Hà Nội:
+Example query finding people living in Hanoi:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -20,14 +20,14 @@ Node person = Cypher.node("Person").named("person");
 
 Statement statement = Cypher.match(person)
     .where(person.property("city")
-        .isEqualTo(Cypher.parameter("city", "Hà Nội")))
+        .isEqualTo(Cypher.parameter("city", "Hanoi")))
     .returning(person)
     .build();
 
 String cypher = Renderer.getDefaultRenderer().render(statement);
 ```
 
-Statement được tạo ra tương ứng với câu Cypher có dạng:
+The generated statement corresponds to a Cypher query of the form:
 
 ```cypher
 MATCH (person:`Person`)
@@ -35,39 +35,39 @@ WHERE person.city = $city
 RETURN person
 ```
 
-Tên tham số `city` được khai báo rõ trong ví dụ. Giá trị `Hà Nội` được giữ riêng như parameter của statement, không cần nối trực tiếp vào chuỗi truy vấn. Nếu dùng `Cypher.anonParameter(value)`, renderer sẽ tự sinh tên parameter; không nên phụ thuộc vào tên nội bộ đó.
+The parameter name `city` is declared explicitly in the example. The value `Hanoi` is kept separate as a statement parameter rather than concatenated directly into the query string. If `Cypher.anonParameter(value)` is used, the renderer generates a parameter name automatically; do not depend on that internal name.
 
-### AST và renderer
+### AST and Renderer
 
-Cypher-DSL xây dựng AST trước khi sinh câu Cypher. Điều này mang lại một số lợi ích:
+Cypher-DSL constructs an AST before generating Cypher. This brings several benefits:
 
-- Các bước builder giới hạn cách ghép cú pháp, giúp phát hiện nhiều lỗi cấu trúc ngay khi biên dịch.
-- Các thành phần AST và bước trung gian là immutable; mỗi thao tác builder trả về một bước mới.
-- Statement có thể được render thành chuỗi hoặc truyền trực tiếp cho API Spring Data Neo4j hỗ trợ `Statement`.
-- Parameter được quản lý riêng với cú pháp truy vấn, giảm nhu cầu ghép dữ liệu đầu vào vào câu lệnh.
-- Có thể biểu diễn node, relationship, direction, path, `WHERE`, `WITH`, `RETURN`, aggregation và các cấu trúc Cypher khác.
+- Builder steps constrain how syntax can be composed, catching many structural mistakes at compile time.
+- AST components and intermediate steps are immutable; each builder operation returns a new step.
+- A statement can be rendered into a string or passed directly to Spring Data Neo4j APIs that accept `Statement`.
+- Parameters are managed separately from query syntax, reducing the need to concatenate input data into commands.
+- It can express nodes, relationships, directions, paths, `WHERE`, `WITH`, `RETURN`, aggregations, and other Cypher constructs.
 
-Cypher-DSL giúp xây dựng câu lệnh đúng hình dạng cú pháp, nhưng không tự chứng minh rằng label, relationship type, property name hay logic nghiệp vụ tồn tại trong database. Nếu truyền tên label hoặc property bằng chuỗi, lỗi chính tả vẫn có thể chỉ được phát hiện khi chạy truy vấn. Annotation processor tạo static metamodel có thể giảm rủi ro này.
+Cypher-DSL helps build syntactically well-formed statements, though it does not prove that labels, relationship types, property names, or business logic exist in the database. If labels or properties are passed as strings, typos may still only surface at query execution time. An annotation processor generating a static metamodel can mitigate this risk.
 
-## 2. Cypher-DSL được dùng ở đâu trong Spring Data Neo4j?
+## 2. Where Is Cypher-DSL Used in Spring Data Neo4j?
 
-SDN sử dụng Cypher-DSL trong hạ tầng tạo truy vấn. Ứng dụng có thể sử dụng statement được xây dựng trực tiếp với `Neo4jTemplate`, hoặc thêm repository mixin để tạo điều kiện động hay toàn bộ câu truy vấn.
+SDN uses Cypher-DSL in its query generation infrastructure. An application can pass a built statement directly to `Neo4jTemplate`, or add repository mixins to supply dynamic conditions or entire queries.
 
-Có ba cách tích hợp đáng chú ý:
+There are three notable integration paths:
 
-| API | Vai trò | Phạm vi tùy biến |
+| API | Role | Customization Scope |
 |---|---|---|
-| `Neo4jTemplate` với `Statement` | Thực thi statement do ứng dụng tạo | Truy vấn đầy đủ; kết quả có thể ánh xạ thành entity |
-| `CypherdslConditionExecutor` | Thêm điều kiện Cypher-DSL vào truy vấn SDN tự sinh | Điều kiện, sắp xếp, phân trang, đếm và tồn tại |
-| `CypherdslStatementExecutor` | Thực thi statement Cypher-DSL hoàn chỉnh qua repository | Toàn bộ cấu trúc truy vấn, bao gồm traversal và projection |
+| `Neo4jTemplate` with `Statement` | Executes an application-built statement | Full query; results can be mapped to entities |
+| `CypherdslConditionExecutor` | Appends Cypher-DSL conditions to SDN-generated queries | Conditions, sorting, pagination, counting, and existence |
+| `CypherdslStatementExecutor` | Executes a complete Cypher-DSL statement through a repository | Full query structure, including traversals and projections |
 
-Hai executor là repository mixin độc lập. Có thể thêm một hoặc cả hai vào repository tùy nhu cầu. Với repository reactive, dùng các biến thể `ReactiveCypherdslConditionExecutor` và `ReactiveCypherdslStatementExecutor` tương ứng.
+The two executors are independent repository mixins. You can add one or both to a repository as needed. For reactive repositories, use the corresponding `ReactiveCypherdslConditionExecutor` and `ReactiveCypherdslStatementExecutor` variants.
 
-## 3. Cypher-DSL Condition Executor: chỉ thêm điều kiện vào truy vấn sinh sẵn
+## 3. Cypher-DSL Condition Executor: Appending Conditions to Generated Queries
 
-`CypherdslConditionExecutor` phù hợp khi cấu trúc truy vấn cơ bản vẫn do Spring Data Neo4j tạo, nhưng điều kiện lọc thay đổi theo đầu vào.
+`CypherdslConditionExecutor` fits when Spring Data Neo4j still generates the base query structure, while filtering conditions vary based on input.
 
-Khai báo repository:
+Repository declaration:
 
 ```java
 import com.example.graph.domain.Person;
@@ -81,7 +81,7 @@ public interface PersonRepository
 }
 ```
 
-Tạo điều kiện và dùng lại cho các thao tác:
+Creating a condition and reusing it across operations:
 
 ```java
 import java.util.Collection;
@@ -95,20 +95,20 @@ import org.neo4j.cypherdsl.core.Node;
 
 Node person = Cypher.node("Person").named("person");
 Condition cityIsHanoi = person.property("city")
-    .isEqualTo(Cypher.anonParameter("Hà Nội"));
+    .isEqualTo(Cypher.anonParameter("Hanoi"));
 
 Collection<Person> people = personRepository.findAll(cityIsHanoi);
 long total = personRepository.count(cityIsHanoi);
 boolean exists = personRepository.exists(cityIsHanoi);
 ```
 
-Executor sẽ bổ sung `Condition` vào truy vấn được SDN tạo cho entity gốc. Các thao tác như `findAll`, `findOne`, `count`, `exists`, sắp xếp và phân trang có thể sử dụng điều kiện này.
+The executor appends the `Condition` to the query SDN generates for the root entity. Operations like `findAll`, `findOne`, `count`, `exists`, sorting, and pagination can all use this condition.
 
-Điểm quan trọng là `CypherdslConditionExecutor` chỉ nhận một `Condition`; nó không thay thế toàn bộ câu truy vấn. Khi cần tự khai báo nhiều `MATCH`, traversal qua relationship, `WITH`, `UNWIND`, aggregation hoặc cách gom kết quả đặc thù, hãy dùng `CypherdslStatementExecutor` hay `Neo4jTemplate` với một `Statement` đầy đủ.
+Crucially, `CypherdslConditionExecutor` only accepts a `Condition`; it does not replace the entire query. When you need multiple `MATCH` clauses, relationship traversals, `WITH`, `UNWIND`, aggregations, or custom result shaping, use `CypherdslStatementExecutor` or `Neo4jTemplate` with a complete `Statement`.
 
-## 4. Cypher-DSL Statement Executor: xây dựng toàn bộ truy vấn
+## 4. Cypher-DSL Statement Executor: Building the Entire Query
 
-Khi cần kiểm soát graph traversal, ứng dụng có thể khai báo `CypherdslStatementExecutor`:
+When you need control over graph traversals, the application can declare `CypherdslStatementExecutor`:
 
 ```java
 import com.example.graph.domain.Person;
@@ -122,7 +122,7 @@ public interface PersonGraphRepository
 }
 ```
 
-Ví dụ tìm người sống tại một thành phố. Truy vấn trả node gốc, relationship `LIVES_AT` và node `Address` ở đầu còn lại:
+Example finding people living in a city. The query returns the root node, the `LIVES_AT` relationship, and the `Address` node at the other end:
 
 ```java
 import org.neo4j.cypherdsl.core.Cypher;
@@ -147,24 +147,24 @@ static Statement peopleLivingIn(String city) {
 }
 ```
 
-Gọi repository:
+Calling the repository:
 
 ```java
 import com.example.graph.domain.Person;
 import com.example.graph.repository.PersonGraphRepository;
 
 Collection<Person> people = personGraphRepository.findAll(
-    peopleLivingIn("Hà Nội")
+    peopleLivingIn("Hanoi")
 );
 ```
 
-Ở đây, truy vấn hoàn chỉnh do ứng dụng tạo. `collect(livesAt)` và `collect(address)` gom các relationship và node liên quan để có một record cho mỗi `Person` gốc. Điều này quan trọng khi ánh xạ collection relationship vào entity. Nếu truy vấn trả một record cho mỗi cạnh với cùng root node, SDN không tự động hợp nhất các record đó thành một graph hoàn chỉnh.
+Here, the complete query is built by the application. `collect(livesAt)` and `collect(address)` aggregate related relationships and nodes so there is one record per root `Person`. This matters when mapping relationship collections onto an entity. If a query returns one record per edge with the same root node, SDN does not automatically merge those records into a single complete graph.
 
-`CypherdslStatementExecutor` cung cấp các overload `findOne`, `findAll` và các biến thể projection. Statement phải trả dữ liệu đủ để ánh xạ domain type: node gốc, relationship và các node liên quan cần thiết. Với `findOne`, statement phải trả không quá một record có thể ánh xạ.
+`CypherdslStatementExecutor` provides `findOne`, `findAll`, and projection overloads. The statement must return enough data to map the domain type: root node, relationships, and required related nodes. For `findOne`, the statement must return at most one mappable record.
 
-## 5. Dùng Statement trực tiếp với Neo4jTemplate
+## 5. Using Statement Directly with Neo4jTemplate
 
-Không nhất thiết phải thêm repository mixin nếu use case phù hợp với template:
+Adding a repository mixin is not strictly required if the use case suits the template:
 
 ```java
 import java.util.Collection;
@@ -191,15 +191,15 @@ public class PersonGraphService {
 }
 ```
 
-Statement có thể được truyền trực tiếp vào các API template hỗ trợ Cypher-DSL. Không cần render thành chuỗi trước khi gọi. Nếu cần dùng Neo4j Java Driver hoặc API chỉ nhận chuỗi Cypher, có thể render bằng `Renderer` và truyền các parameter do statement cung cấp.
+A `Statement` can be passed directly to template APIs that support Cypher-DSL. There is no need to render it to a string before calling. If you need to use the Neo4j Java Driver or an API that only accepts Cypher strings, you can render it with `Renderer` and pass the parameters supplied by the statement.
 
-## 6. Cypher-DSL khác Querydsl ở đâu?
+## 6. How Does Cypher-DSL Differ from Querydsl?
 
-Querydsl là framework xây dựng truy vấn bằng Java fluent API, thường dùng các kiểu metamodel được sinh ra như `QPerson`. Nó hỗ trợ nhiều backend và có thể được tích hợp vào Spring Data thông qua `QuerydslPredicateExecutor`.
+Querydsl is a framework for building queries with a fluent Java API, typically using generated metamodel types such as `QPerson`. It supports multiple backends and can be integrated into Spring Data via `QuerydslPredicateExecutor`.
 
-Spring Data Neo4j hỗ trợ cả `QuerydslPredicateExecutor` và `CypherdslConditionExecutor`. Hai executor có mục tiêu tương tự: SDN tạo truy vấn cơ bản, ứng dụng cung cấp predicate hoặc condition để bổ sung điều kiện.
+Spring Data Neo4j supports both `QuerydslPredicateExecutor` and `CypherdslConditionExecutor`. Both executors share a similar goal: SDN generates the base query, and the application provides predicates or conditions to append filtering.
 
-Ví dụ repository dùng Querydsl:
+Example repository using Querydsl:
 
 ```java
 import com.example.graph.domain.Person;
@@ -213,7 +213,7 @@ public interface PersonQuerydslRepository
 }
 ```
 
-Giả sử Querydsl đã tạo `QPerson` cho entity:
+Assuming Querydsl generated `QPerson` for the entity:
 
 ```java
 import com.querydsl.core.types.Predicate;
@@ -222,30 +222,30 @@ import com.example.graph.domain.QPerson;
 import com.example.graph.repository.PersonQuerydslRepository;
 
 QPerson person = QPerson.person;
-Predicate predicate = person.city.eq("Hà Nội")
+Predicate predicate = person.city.eq("Hanoi")
     .and(person.active.isTrue());
 
 Iterable<Person> people = personQuerydslRepository.findAll(predicate);
 ```
 
-Querydsl có thể phù hợp khi đội ngũ đã quen API này hoặc đang dùng cùng một phong cách predicate ở nhiều Spring Data store. Tuy nhiên, tài liệu Spring Data Neo4j nêu rõ một số giới hạn trong tích hợp:
+Querydsl can make sense when a team is already familiar with its API or uses the same predicate style across multiple Spring Data stores. However, the Spring Data Neo4j documentation highlights several limitations in this integration:
 
-- Cần thêm thư viện Querydsl vào classpath; đây không phải DSL mà SDN dùng làm nền tảng truy vấn.
-- Predicate của Querydsl trong tích hợp này không hỗ trợ traversal qua relationship của graph.
-- API predicate không cung cấp cách truyền parameter vào truy vấn được tạo, dù bản thân Querydsl có khái niệm parameter.
-- Querydsl phù hợp hơn với điều kiện trên các thuộc tính của entity gốc; truy vấn graph phức tạp cần Cypher-DSL hoặc Cypher trực tiếp.
+- It requires adding Querydsl libraries to the classpath; it is not the DSL SDN uses as its query foundation.
+- Querydsl predicates in this integration do not support traversing graph relationships.
+- The predicate API provides no way to pass parameters into the generated query, even though Querydsl itself has a parameter concept.
+- Querydsl is better suited for conditions on root entity properties; complex graph queries require Cypher-DSL or direct Cypher.
 
-Cypher-DSL được SDN khuyến nghị cho điều kiện động vì nó là công cụ mà SDN sử dụng tự nhiên. Nó hỗ trợ tham số Cypher và mô hình hóa relationship/path, đồng thời có thể mở rộng từ một `Condition` tới một `Statement` hoàn chỉnh.
+Cypher-DSL is recommended by SDN for dynamic conditions because it is the tool SDN uses natively. It supports Cypher parameters and relationship/path modeling, and can scale from a single `Condition` to a full `Statement`.
 
-Hai hệ sinh thái cũng có thể phối hợp: Cypher-DSL cung cấp `Cypher.adapt(...)` để chuyển một số `Querydsl Predicate` hoặc `Expression` thành `Condition`/`Expression` của Cypher-DSL. Đây là adapter tùy chọn cần `querydsl-core`; nó cho phép tái sử dụng Q-type trong lúc xây dựng một `Statement`. Cách này khác với việc chỉ thêm `QuerydslPredicateExecutor` vào repository, và truy vấn cuối cùng vẫn được biểu diễn bằng Cypher-DSL.
+Both ecosystems can also interoperate: Cypher-DSL provides `Cypher.adapt(...)` to convert certain Querydsl `Predicate` or `Expression` objects into Cypher-DSL `Condition`/`Expression` objects. This is an optional adapter requiring `querydsl-core`; it lets you reuse Q-types while constructing a `Statement`. This differs from merely adding `QuerydslPredicateExecutor` to a repository, and the final query is still represented in Cypher-DSL.
 
-## 7. Cypher-DSL khác JPA Criteria ở đâu?
+## 7. How Does Cypher-DSL Differ from JPA Criteria?
 
-JPA Criteria là API chuẩn của Jakarta Persistence. Nó xây dựng truy vấn thông qua `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join` và `Predicate`, sau đó được thực thi bởi JPA provider thông qua `EntityManager`.
+JPA Criteria is the standard Jakarta Persistence API. It constructs queries via `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Join`, and `Predicate`, which are then executed by a JPA provider through `EntityManager`.
 
-Ví dụ truy vấn một entity quan hệ bằng JPA Criteria:
+Example querying a relational entity with JPA Criteria:
 
-Giả sử `entityManager` được inject và `PersonEntity` là một lớp được đánh dấu `@Entity` trong ứng dụng JPA:
+Assume `entityManager` is injected and `PersonEntity` is a class annotated with `@Entity` in a JPA application:
 
 ```java
 import java.util.List;
@@ -261,49 +261,49 @@ CriteriaQuery<PersonEntity> query =
 
 Root<PersonEntity> person = query.from(PersonEntity.class);
 query.select(person)
-    .where(builder.equal(person.get("city"), "Hà Nội"));
+    .where(builder.equal(person.get("city"), "Hanoi"));
 
 List<PersonEntity> result = entityManager.createQuery(query)
     .getResultList();
 ```
 
-Đoạn mã này thuộc hệ sinh thái JPA: nó cần `EntityManager`, entity được quản lý bởi JPA và một JPA provider. Spring Data Neo4j không cung cấp `EntityManager` hoặc triển khai `CriteriaQuery` cho Neo4j repository. Không thể truyền một `CriteriaQuery` vào `Neo4jRepository` để thực thi Cypher.
+This snippet belongs to the JPA ecosystem: it requires an `EntityManager`, JPA-managed entities, and a JPA provider. Spring Data Neo4j does not provide an `EntityManager` or implement `CriteriaQuery` for Neo4j repositories. You cannot pass a `CriteriaQuery` to a `Neo4jRepository` to execute Cypher.
 
-Hai API có điểm giống nhau ở cách tạo predicate và query bằng object thay vì nối chuỗi, nhưng ngôn ngữ đích và mô hình dữ liệu khác nhau:
+Both APIs resemble each other in constructing predicates and queries with objects instead of string concatenation, but their target languages and data models differ:
 
-- JPA Criteria mô tả truy vấn trên entity và association của mô hình persistence JPA.
-- Cypher-DSL mô tả pattern node, relationship, path và clause của ngôn ngữ Cypher.
-- JPA Criteria được thực thi qua `EntityManager` và JPA provider.
-- Cypher-DSL được render hoặc chuyển thành `Statement` cho Neo4j Java Driver, `Neo4jClient`, `Neo4jTemplate` hay SDN repository executor.
+- JPA Criteria describes queries over entities and associations of the JPA persistence model.
+- Cypher-DSL describes node patterns, relationships, paths, and clauses of the Cypher language.
+- JPA Criteria is executed through `EntityManager` and a JPA provider.
+- Cypher-DSL is rendered or passed as a `Statement` to the Neo4j Java Driver, `Neo4jClient`, `Neo4jTemplate`, or SDN repository executors.
 
-Nếu một ứng dụng dùng cả PostgreSQL qua Spring Data JPA và Neo4j qua Spring Data Neo4j, có thể dùng JPA Criteria cho phần dữ liệu quan hệ và Cypher-DSL cho phần graph. Hai API tồn tại song song ở hai persistence boundary khác nhau; không thay thế lẫn nhau.
+If an application uses both PostgreSQL via Spring Data JPA and Neo4j via Spring Data Neo4j, it can use JPA Criteria for relational data and Cypher-DSL for graph data. The two APIs coexist at separate persistence boundaries; they do not replace each other.
 
-## 8. Bảng so sánh tổng hợp
+## 8. Summary Comparison Table
 
-| Tiêu chí | Cypher-DSL | Querydsl trong SDN | JPA Criteria |
+| Criterion | Cypher-DSL | Querydsl in SDN | JPA Criteria |
 |---|---|---|---|
-| Ngôn ngữ đích | Cypher | Predicate được SDN chuyển thành điều kiện Cypher | Criteria query được JPA provider chuyển thành SQL |
-| Mô hình chính | Node, relationship, path, clause | Predicate trên metamodel entity | Root, path, join, predicate trên JPA entity |
-| Kiểu an toàn | API builder kiểm tra cấu trúc Cypher; static metamodel là tùy chọn | Q-type/metamodel được sinh | Generic API và metamodel JPA |
-| Traversal graph | Có | Hạn chế trong tích hợp SDN; không hỗ trợ traversal relationship | Join association của mô hình JPA, không phải Cypher graph traversal |
-| Parameter | Hỗ trợ parameter Cypher trong statement/condition | Không có API binding parameter trong predicate của tích hợp SDN | Hỗ trợ parameter expression qua Criteria API |
-| Tích hợp SDN | Native; condition executor, statement executor, template | Có `QuerydslPredicateExecutor`, cần dependency thêm | Không được SDN hỗ trợ |
-| Trường hợp phù hợp | Điều kiện động, traversal và truy vấn graph tùy biến | Điều kiện đơn giản trên entity gốc, khi đã quen Querydsl | Ứng dụng JPA với truy vấn động trên mô hình quan hệ |
+| Target language | Cypher | Predicates converted by SDN into Cypher conditions | Criteria queries converted by JPA provider into SQL |
+| Core model | Nodes, relationships, paths, clauses | Predicates on entity metamodel | Roots, paths, joins, predicates on JPA entities |
+| Type safety | Builder API checks Cypher structure; static metamodel is optional | Generated Q-types/metamodel | Generic API and JPA metamodel |
+| Graph traversal | Yes | Limited in SDN integration; no relationship traversal support | Joins JPA model associations, not Cypher graph traversals |
+| Parameters | Supports Cypher parameters in statements/conditions | No parameter binding API in predicate integration | Supports parameter expressions via Criteria API |
+| SDN integration | Native; condition executor, statement executor, template | `QuerydslPredicateExecutor`, requires extra dependencies | Not supported by SDN |
+| Best suited for | Dynamic conditions, traversals, and custom graph queries | Simple conditions on root entities when already using Querydsl | JPA applications with dynamic queries over relational models |
 
-## 9. Static metamodel của Cypher-DSL
+## 9. Cypher-DSL Static Metamodel
 
-Cypher-DSL có thể dùng trực tiếp với tên label và property dạng chuỗi:
+Cypher-DSL can be used directly with string-based label and property names:
 
 ```java
 Node person = Cypher.node("Person").named("person");
 person.property("firstName");
 ```
 
-Để giảm lỗi tên field, dự án cung cấp annotation processor cho Spring Data Neo4j. Processor đọc các entity được đánh dấu `@Node` và `@RelationshipProperties`, cùng metadata `@Relationship` và `@Property`, rồi tạo static metamodel trong source build.
+To reduce field-name typos, the project provides an annotation processor for Spring Data Neo4j. The processor reads entities annotated with `@Node` and `@RelationshipProperties`, along with `@Relationship` and `@Property` metadata, and generates a static metamodel during the source build.
 
-Ví dụ entity `Person` có thể sinh ra lớp metamodel `Person_`. Các API Cypher-DSL có thể sử dụng thông tin này để tham chiếu label và property mà không phải lặp lại mọi tên dưới dạng chuỗi.
+For example, a `Person` entity can generate a `Person_` metamodel class. Cypher-DSL APIs can use this metadata to reference labels and properties without repeating every name as a string literal.
 
-Một cấu hình Gradle có dạng:
+A Gradle configuration looks like:
 
 ```groovy
 dependencies {
@@ -311,15 +311,15 @@ dependencies {
 }
 ```
 
-`cypherDslVersion` cần được đặt theo phiên bản Cypher-DSL tương thích với Spring Data Neo4j đang dùng. Nên đặt processor trên annotation processor path riêng, không thêm nó vào runtime artifact nếu ứng dụng không cần processor khi chạy.
+`cypherDslVersion` should match the Cypher-DSL version compatible with your Spring Data Neo4j version. Place the processor on the dedicated annotation processor path rather than packaging it into runtime artifacts if the application does not need the processor at runtime.
 
-Static metamodel được sinh từ domain classes trong mã nguồn, không phải từ việc kết nối và introspect schema database. Nó giúp đồng bộ tên property giữa Java và truy vấn, nhưng không thay thế migration, index, constraint hay kiểm tra dữ liệu thực tế.
+The static metamodel is generated from domain classes in source code, not by connecting to and introspecting a database schema. It keeps property names synchronized between Java and queries, but does not replace migrations, indexes, constraints, or real data validation.
 
-## 10. Chọn dialect phù hợp với phiên bản Neo4j
+## 10. Selecting a Dialect Matching the Neo4j Version
 
-Cypher-DSL có cấu hình dialect để điều chỉnh cú pháp được render theo phiên bản Neo4j đích. Tài liệu Spring Data Neo4j 8.1.x cho biết dialect mặc định hướng tới Neo4j 5 LTS và tương thích Neo4j 5.23+ cùng Neo4j 2025.x. Nếu chạy phiên bản cũ hơn, cần cấu hình dialect phù hợp.
+Cypher-DSL includes dialect configuration to adjust rendered syntax for the target Neo4j version. Spring Data Neo4j 8.1.x documentation notes that the default dialect targets Neo4j 5 LTS and is compatible with Neo4j 5.23+ and Neo4j 2025.x. When running older versions, configure the appropriate dialect.
 
-Ví dụ dùng dialect Neo4j 4:
+Example using the Neo4j 4 dialect:
 
 ```java
 import org.neo4j.cypherdsl.core.renderer.Dialect;
@@ -338,70 +338,70 @@ public class CypherDslConfiguration {
 }
 ```
 
-Khi chạy Neo4j 5 hoặc phiên bản mới hơn được dialect mặc định hỗ trợ, hãy giữ cấu hình phù hợp với phiên bản server. Dialect ảnh hưởng cú pháp được render; nó không tự nâng cấp server hoặc làm cho một tính năng chưa được server hỗ trợ trở nên khả dụng.
+When running Neo4j 5 or newer versions supported by the default dialect, keep configuration aligned with the server version. Dialect affects rendered syntax; it does not upgrade the server or make unsupported server features available.
 
-## 11. Chọn API theo nhu cầu
+## 11. Choosing an API Based on Needs
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 |---|---|
-| CRUD và finder đơn giản theo mapping entity | `Neo4jRepository` và derived query |
-| Truy vấn cố định, muốn khai báo bằng chuỗi Cypher | `@Query` |
-| Điều kiện động trên truy vấn SDN tự sinh | `CypherdslConditionExecutor` |
-| Điều kiện động đơn giản, đội ngũ đã dùng Querydsl và chấp nhận giới hạn | `QuerydslPredicateExecutor` |
-| Tự xây dựng `MATCH`, relationship traversal, aggregation hoặc projection | `CypherdslStatementExecutor` |
-| Tạo statement rồi thực thi trong service hoặc component riêng | `Neo4jTemplate` với `Statement` |
-| Truy vấn JPA trên database quan hệ | JPA Criteria qua `EntityManager` |
+| Simple CRUD and finders based on entity mappings | `Neo4jRepository` and derived queries |
+| Fixed query declared as a Cypher string | `@Query` |
+| Dynamic conditions on SDN-generated queries | `CypherdslConditionExecutor` |
+| Simple dynamic conditions when the team already uses Querydsl and accepts its limits | `QuerydslPredicateExecutor` |
+| Custom `MATCH`, relationship traversals, aggregations, or projections | `CypherdslStatementExecutor` |
+| Building statements and executing them in a service or separate component | `Neo4jTemplate` with `Statement` |
+| JPA queries on a relational database | JPA Criteria via `EntityManager` |
 
-Không cần dùng Cypher-DSL cho mọi truy vấn. Derived query và `@Query` vẫn rõ ràng cho các trường hợp đơn giản hoặc truy vấn tĩnh. Cypher-DSL phát huy giá trị khi cấu trúc query hoặc điều kiện được tạo động, cần tham chiếu nhiều node/relationship hoặc muốn tái sử dụng các mảnh truy vấn an toàn hơn.
+You do not need Cypher-DSL for every query. Derived queries and `@Query` remain clear for simple or static queries. Cypher-DSL shines when query structure or conditions are built dynamically, when referencing multiple nodes/relationships, or when safely reusing query fragments.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to Fix |
 |---|---|---|
-| Nghĩ Cypher-DSL là JPA Criteria phiên bản graph | Chỉ nhìn thấy cú pháp builder giống nhau | Xác định ngôn ngữ đích: Cypher hay JPA Criteria/JPQL |
-| Dùng Querydsl để duyệt nhiều relationship trong SDN | Querydsl integration chỉ bổ sung predicate cho query sinh sẵn | Dùng `CypherdslStatementExecutor` hoặc `Neo4jTemplate` |
-| Ghép giá trị đầu vào vào chuỗi Cypher | Không dùng parameter của Cypher-DSL | Dùng `Cypher.parameter` hoặc `Cypher.anonParameter` |
-| Cho rằng tên property được kiểm tra theo schema database khi biên dịch | DSL mặc định có thể nhận tên label/property dạng chuỗi | Dùng static metamodel và integration test |
-| Dùng Condition Executor cho một truy vấn graph hoàn chỉnh | Nhầm condition với statement | Dùng Statement Executor khi cần tự tạo toàn bộ query |
-| Statement trả thiếu dữ liệu để hydrate entity | Chỉ trả root node hoặc một phần relationship | Trả các node/cạnh cần thiết; gom relationship bằng `collect()` để có một record cho mỗi root |
-| Render cú pháp không tương thích server | Chọn dialect sai phiên bản | Cấu hình dialect phù hợp với Neo4j đang chạy |
-| Tái sử dụng bước builder cũ | Các bước AST là immutable | Gán và tiếp tục dùng giá trị được trả về từ mỗi thao tác builder |
+| Thinking Cypher-DSL is a graph version of JPA Criteria | Only looking at similar builder syntax | Identify the target language: Cypher vs. JPA Criteria/JPQL |
+| Using Querydsl to traverse multiple relationships in SDN | Querydsl integration only adds predicates to generated queries | Use `CypherdslStatementExecutor` or `Neo4jTemplate` |
+| Concatenating input values into Cypher strings | Not using Cypher-DSL parameters | Use `Cypher.parameter` or `Cypher.anonParameter` |
+| Assuming property names are checked against database schema at compile time | Default DSL accepts string-based label/property names | Use the static metamodel and integration tests |
+| Using Condition Executor for a complete graph query | Confusing condition with statement | Use Statement Executor when you need to build the whole query |
+| Statement returns insufficient data to hydrate entities | Returning only the root node or partial relationships | Return needed nodes/edges; collect relationships with `collect()` for one record per root |
+| Rendering syntax incompatible with the server | Choosing the wrong version dialect | Configure a dialect matching the running Neo4j version |
+| Reusing an old builder step | AST steps are immutable | Assign and continue from the value returned by each builder call |
 
-## 13. Kiểm thử và xác nhận truy vấn
+## 13. Testing and Validating Queries
 
-Vì Cypher-DSL tạo AST trước khi render, có thể kiểm tra đầu ra truy vấn mà không cần kết nối database:
+Because Cypher-DSL constructs an AST before rendering, you can test query output without connecting to a database:
 
 ```java
-Statement statement = peopleLivingIn("Hà Nội");
+Statement statement = peopleLivingIn("Hanoi");
 String cypher = Renderer.getDefaultRenderer().render(statement);
 
 assertThat(cypher).contains("MATCH");
 assertThat(cypher).contains("LIVES_AT");
-assertThat(statement.getCatalog().getParameters()).containsEntry("city", "Hà Nội");
+assertThat(statement.getCatalog().getParameters()).containsEntry("city", "Hanoi");
 ```
 
-Kiểm tra render hữu ích để phát hiện lỗi cấu trúc, alias hoặc parameter. Tuy nhiên, nó không xác nhận rằng label/property tồn tại hoặc query plan hiệu quả. Cần bổ sung integration test với Neo4j để xác nhận:
+Testing rendered output helps catch structural, alias, or parameter errors. However, it does not verify that labels/properties exist or that the query plan is efficient. Complement it with Neo4j integration tests to verify:
 
-1. Query chạy được trên đúng phiên bản server và dialect.
-2. Parameter được bind đúng, kể cả dữ liệu có dấu nháy hoặc ký tự đặc biệt.
-3. Relationship traversal dùng đúng type và direction.
-4. Kết quả có đủ node, relationship và property để SDN hydrate entity/projection.
-5. Mỗi root chỉ xuất hiện trong một record nếu truy vấn hydrate collection relationship.
-6. Index/constraint và `EXPLAIN`/`PROFILE` đáp ứng yêu cầu hiệu năng.
+1. The query executes on the target server version and dialect.
+2. Parameters bind properly, including data with quotes or special characters.
+3. Relationship traversals use the right type and direction.
+4. Results include sufficient nodes, relationships, and properties for SDN to hydrate entities/projections.
+5. Each root appears in only one record when hydrating relationship collections.
+6. Indexes/constraints and `EXPLAIN`/`PROFILE` meet performance requirements.
 
-## 14. Nguyên tắc cần nhớ
+## 14. Key Principles to Remember
 
-- Cypher-DSL là DSL chuyên biệt cho Cypher, xây dựng AST và tạo `Statement` có thể render hoặc truyền trực tiếp cho API SDN hỗ trợ.
-- `CypherdslConditionExecutor` thêm điều kiện vào query SDN tự sinh; `CypherdslStatementExecutor` nhận toàn bộ statement do ứng dụng xây dựng.
-- Querydsl được SDN hỗ trợ như một lựa chọn predicate, nhưng thiếu relationship traversal và API binding parameter trong tích hợp này.
-- JPA Criteria thuộc Jakarta Persistence và không phải API truy vấn cho `Neo4jRepository`.
-- Static metamodel của Cypher-DSL là tùy chọn, được sinh từ entity SDN chứ không phải từ schema database.
-- Chọn dialect theo phiên bản Neo4j đích và kiểm thử query trên server thật.
-- Dùng parameter thay cho ghép chuỗi, và kiểm tra cả cấu trúc query lẫn kết quả mapping.
+- Cypher-DSL is a specialized DSL for Cypher that builds an AST and produces a `Statement` that can be rendered or passed directly to supporting SDN APIs.
+- `CypherdslConditionExecutor` appends conditions to SDN-generated queries; `CypherdslStatementExecutor` accepts an entire application-built statement.
+- Querydsl is supported by SDN as a predicate option, but lacks relationship traversal and parameter binding APIs in this integration.
+- JPA Criteria belongs to Jakarta Persistence and is not a query API for `Neo4jRepository`.
+- Cypher-DSL's static metamodel is optional and generated from SDN entities rather than from the database schema.
+- Choose the dialect according to the target Neo4j version and test queries against a real server.
+- Use parameters instead of string concatenation, and test both query structure and mapped results.
 
-Khi làm việc với Spring Data Neo4j, hãy ưu tiên Cypher-DSL cho các truy vấn động cần hiểu cấu trúc graph. Querydsl có thể hữu ích cho điều kiện đơn giản nếu đội ngũ đã sử dụng nó, còn JPA Criteria dành cho phần ứng dụng dùng JPA. Phân biệt được ngôn ngữ đích, mức độ tùy biến và cơ chế thực thi giúp chọn đúng công cụ cho từng persistence boundary.
+When working with Spring Data Neo4j, prefer Cypher-DSL for dynamic queries that must understand graph structure. Querydsl can be useful for simple conditions if the team already uses it, while JPA Criteria is meant for parts of an application using JPA. Distinguishing target language, customization level, and execution mechanism helps pick the right tool for each persistence boundary.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.1 – Spring Data Neo4j Extensions](https://docs.spring.io/spring-data/neo4j/reference/repositories/sdn-extension.html)
 - [Spring Data Neo4j 8.1.2 – Getting started and Cypher-DSL dialect](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)

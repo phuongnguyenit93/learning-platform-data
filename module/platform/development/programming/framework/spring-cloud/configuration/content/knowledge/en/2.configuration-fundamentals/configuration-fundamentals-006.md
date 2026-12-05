@@ -1,43 +1,43 @@
-# Kiểm tra ràng buộc cấu hình bằng Bean Validation
+# Validating Configuration Constraints with Bean Validation
 
-Spring Cloud Config giúp phân phối cấu hình đến nhiều ứng dụng Spring Boot theo tên ứng dụng, profile và label. Tuy nhiên, việc một giá trị được lấy thành công từ Config Server hoặc Git chưa đảm bảo giá trị đó hợp lệ với ứng dụng nhận nó. Một timeout có thể bằng 0, URL có thể sai định dạng, số lần thử lại có thể âm hoặc một thuộc tính bắt buộc có thể bị bỏ trống.
+Spring Cloud Config distributes configuration to multiple Spring Boot applications by application name, profile, and label. However, successfully fetching a value from Config Server or Git does not guarantee that the value is valid for the application receiving it. A timeout might be zero, a URL might be malformed, a retry count might be negative, or a required property might be left blank.
 
-Bean Validation giúp ứng dụng kiểm tra các điều kiện này ngay khi cấu hình được bind thành đối tượng Java. Nhờ vậy, lỗi cấu hình được phát hiện sớm trong quá trình khởi động hoặc khi cấu hình được nạp lại, thay vì xuất hiện muộn dưới dạng lỗi kết nối hay lỗi nghiệp vụ khó truy tìm.
+Bean Validation enables an application to verify these conditions as soon as configuration is bound into Java objects. As a result, configuration errors are caught early during startup or when configuration is reloaded, rather than surfacing later as hard-to-trace connection failures or business logic errors.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vị trí của Bean Validation trong luồng nạp cấu hình của Spring Boot và Spring Cloud Config.
-- Khai báo `@ConfigurationProperties` kết hợp `@Validated` và các constraint phổ biến.
-- Kiểm tra thuộc tính lồng nhau bằng `@Valid`.
-- Phân biệt lỗi bind kiểu dữ liệu với lỗi vi phạm constraint.
-- Thiết kế validation cho cấu hình theo profile và cấu hình được refresh.
-- Kiểm thử trường hợp cấu hình hợp lệ và không hợp lệ, đồng thời tránh để bí mật xuất hiện trong log lỗi.
+- Explain where Bean Validation sits in the Spring Boot and Spring Cloud Config loading flow.
+- Declare `@ConfigurationProperties` combined with `@Validated` and common constraints.
+- Validate nested properties using `@Valid`.
+- Distinguish type-binding errors from constraint-violation errors.
+- Design validation for profile-specific and refreshed configuration.
+- Write tests for valid and invalid configuration while preventing secrets from appearing in error logs.
 
-## Bean Validation nằm ở đâu trong luồng cấu hình?
+## Where Does Bean Validation Fit in the Configuration Flow?
 
-Khi ứng dụng dùng Spring Cloud Config, Config Client lấy các property source từ Config Server. Các nguồn này được kết hợp với cấu hình cục bộ, biến môi trường và những nguồn khác theo quy tắc ưu tiên của Spring Boot. Sau đó, Spring Boot bind các thuộc tính có cùng prefix vào bean `@ConfigurationProperties`.
+When an application uses Spring Cloud Config, Config Client retrieves property sources from Config Server. These sources are combined with local configuration, environment variables, and other sources according to Spring Boot's precedence rules. Spring Boot then binds properties sharing a prefix into `@ConfigurationProperties` beans.
 
-Bean Validation kiểm tra đối tượng đã bind dựa trên các constraint được khai báo. Nếu dữ liệu không thỏa mãn điều kiện, quá trình tạo bean cấu hình có thể thất bại và ứng dụng không khởi động thành công. Điều này tạo ra một hàng rào kiểm tra tại chính ứng dụng sử dụng cấu hình.
+Bean Validation checks the bound object against declared constraints. If the data fails to satisfy the rules, creating the configuration bean can fail and the application will not start successfully. This establishes a validation gate directly inside the consuming application.
 
 ```mermaid
 flowchart TD
     G[Git configuration repository] --> S[Config Server]
-    S --> C[Config Client lấy property sources]
-    L[Cấu hình cục bộ, biến môi trường] --> M[Hợp nhất Environment]
+    S --> C[Config Client fetches property sources]
+    L[Local config, environment variables] --> M[Merge into Environment]
     C --> M
-    M --> B[Bind vào ConfigurationProperties]
+    M --> B[Bind to ConfigurationProperties]
     B --> V[Bean Validation]
-    V -->|Hợp lệ| A[Ứng dụng tiếp tục khởi động]
-    V -->|Không hợp lệ| E[Bean creation thất bại và báo lỗi]
+    V -->|Valid| A[Application continues startup]
+    V -->|Invalid| E[Bean creation fails with error]
 ```
 
-Config Server chịu trách nhiệm cung cấp cấu hình. Bean Validation thường chạy ở phía client, nơi ứng dụng có hiểu biết về ý nghĩa và giới hạn của từng thuộc tính. Vì vậy, cùng một kho cấu hình có thể được nhiều ứng dụng sử dụng, nhưng mỗi ứng dụng vẫn kiểm tra các điều kiện phù hợp với hợp đồng cấu hình của chính nó.
+Config Server is responsible for serving configuration. Bean Validation usually runs on the client side, where the application understands the semantics and limits of each property. Therefore, the same configuration repository can be shared by multiple applications while each application still enforces constraints appropriate to its own configuration contract.
 
-## Chuẩn bị dependency và đăng ký Configuration Properties
+## Preparing Dependencies and Registering Configuration Properties
 
-Với Spring Boot, cần có implementation của Jakarta Bean Validation trên classpath. Trong dự án Maven sử dụng Spring Boot 3, có thể thêm starter sau:
+With Spring Boot, a Jakarta Bean Validation implementation must be on the classpath. In a Maven project using Spring Boot 3, you can add the following starter:
 
 ```xml
 <dependency>
@@ -46,9 +46,9 @@ Với Spring Boot, cần có implementation của Jakarta Bean Validation trên 
 </dependency>
 ```
 
-Spring Boot 3 sử dụng namespace `jakarta.validation`. Dự án Spring Boot 2 cũ thường dùng namespace `javax.validation`; không trộn hai namespace trong cùng một cấu hình ứng dụng.
+Spring Boot 3 uses the `jakarta.validation` namespace. Older Spring Boot 2 projects typically use the `javax.validation` namespace; do not mix the two namespaces in the same application configuration.
 
-Để Spring quản lý các lớp cấu hình có kiểu mạnh, có thể bật quét bằng `@ConfigurationPropertiesScan`:
+For Spring to manage strongly typed configuration classes, you can enable scanning with `@ConfigurationPropertiesScan`:
 
 ```java
 @SpringBootApplication
@@ -60,11 +60,11 @@ public class OrderServiceApplication {
 }
 ```
 
-Một lựa chọn khác là đăng ký từng lớp bằng `@EnableConfigurationProperties(GatewayProperties.class)` trên một lớp cấu hình. Chọn một cách đăng ký phù hợp với cấu trúc dự án để tránh cấu hình trùng lặp.
+Another option is registering individual classes with `@EnableConfigurationProperties(GatewayProperties.class)` on a configuration class. Choose a registration approach suited to your project structure to avoid duplicate registration.
 
-## Khai báo constraint trên thuộc tính
+## Declaring Constraints on Properties
 
-Ví dụ dịch vụ đặt hàng cần URL của cổng thanh toán, khóa truy cập và thời gian timeout. Ta gom những giá trị liên quan vào một lớp cấu hình có prefix `payment.gateway`:
+For example, an order service needs the payment gateway URL, access key, and timeout duration. We group those related settings into a configuration class with the `payment.gateway` prefix:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -88,30 +88,30 @@ public class GatewayProperties {
     @Max(10)
     private int connectTimeoutSeconds = 3;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-`@Validated` yêu cầu Spring thực hiện validation cho bean cấu hình. Các annotation như `@NotBlank`, `@NotNull`, `@Min` và `@Max` mô tả điều kiện mà giá trị phải đáp ứng:
+`@Validated` instructs Spring to perform validation on the configuration bean. Annotations such as `@NotBlank`, `@NotNull`, `@Min`, and `@Max` describe the conditions values must satisfy:
 
-| Constraint | Ý nghĩa | Trường hợp sử dụng |
+| Constraint | Meaning | Use Case |
 |---|---|---|
-| `@NotNull` | Giá trị không được là `null` | Đối tượng hoặc giá trị bắt buộc phải có |
-| `@NotBlank` | Chuỗi phải khác `null` và có ít nhất một ký tự không phải khoảng trắng | Tên, URL dạng chuỗi, mã định danh |
-| `@NotEmpty` | Chuỗi, collection hoặc mảng không được rỗng | Danh sách phải có phần tử |
-| `@Min` / `@Max` | Giá trị số nằm trong giới hạn | Timeout tính bằng giây, số worker, số lần retry |
-| `@Positive` / `@PositiveOrZero` | Giá trị số phải dương hoặc không âm | Kích thước, số lượng hoặc ngưỡng số |
-| `@Size` | Độ dài hoặc kích thước nằm trong khoảng | Chuỗi, danh sách, tập hợp |
-| `@Pattern` | Chuỗi khớp biểu thức chính quy | Mã vùng, định dạng tên hoặc giá trị có quy ước |
-| `@Email` | Chuỗi có định dạng email được provider chấp nhận | Địa chỉ email liên hệ |
+| `@NotNull` | Value must not be `null` | Required object or value |
+| `@NotBlank` | String must be non-`null` and contain at least one non-whitespace character | Names, string URLs, identifiers |
+| `@NotEmpty` | String, collection, or array must not be empty | List that must contain elements |
+| `@Min` / `@Max` | Numeric value within bounds | Timeout in seconds, worker count, retry count |
+| `@Positive` / `@PositiveOrZero` | Numeric value must be positive or non-negative | Sizes, counts, or numeric thresholds |
+| `@Size` | Length or size within a range | Strings, lists, sets |
+| `@Pattern` | String matches a regular expression | Region codes, naming formats, or patterned values |
+| `@Email` | String has a valid email format accepted by the provider | Contact email addresses |
 
-Chọn constraint đúng với kiểu dữ liệu và quy tắc nghiệp vụ. Ví dụ, `@NotBlank` phù hợp với chuỗi bắt buộc, trong khi `@NotNull` phù hợp với một đối tượng. `@NotEmpty` chỉ đảm bảo có phần tử hoặc có ký tự, không đảm bảo nội dung chuỗi có ý nghĩa.
+Choose constraints that match the data type and business rules. For example, `@NotBlank` fits required strings, whereas `@NotNull` fits objects. `@NotEmpty` only ensures elements or characters exist, not that a string contains meaningful non-whitespace content.
 
-Trong ví dụ trên, `connectTimeoutSeconds` là kiểu `int`, vì vậy giá trị mặc định của Java là `0` nếu không được bind. Constraint `@Min(1)` sẽ loại giá trị đó. Nếu cần phân biệt rõ thuộc tính bị thiếu với giá trị bằng 0, hãy dùng kiểu wrapper `Integer` cùng `@NotNull` và `@Min(1)`.
+In the example above, `connectTimeoutSeconds` is a primitive `int`, so Java's default value is `0` if unbound. The `@Min(1)` constraint will reject that value. If you need to distinguish a missing property from an explicit `0`, use the wrapper type `Integer` together with `@NotNull` and `@Min(1)`.
 
-## Kiểm tra thuộc tính lồng nhau
+## Validating Nested Properties
 
-Cấu hình thường có cấu trúc phân cấp. Ví dụ, cổng thanh toán có thể chứa nhóm retry với số lần thử và khoảng nghỉ. Để constraint trong đối tượng con được kiểm tra, cần đánh dấu thuộc tính cha bằng `@Valid`:
+Configuration is often hierarchical. For example, the payment gateway might include a retry group with attempt counts and backoff intervals. For constraints inside child objects to be validated, mark the parent property with `@Valid`:
 
 ```java
 import jakarta.validation.Valid;
@@ -121,7 +121,7 @@ import jakarta.validation.constraints.NotNull;
 @Validated
 public class GatewayProperties {
 
-    // Các thuộc tính baseUrl, apiKey và connectTimeoutSeconds như ví dụ trước
+    // Properties baseUrl, apiKey, and connectTimeoutSeconds as in the previous example
 
     @NotNull
     @Valid
@@ -135,23 +135,23 @@ public class GatewayProperties {
         @NotNull
         private Duration backoff;
 
-        // getters và setters
+        // getters and setters
     }
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-`@Valid` yêu cầu validator đi tiếp vào đối tượng con. Nếu thiếu `@Valid`, constraint đặt trên `Retry` có thể không được kiểm tra khi validate `GatewayProperties`. Kết hợp `@NotNull` với `@Valid` khi bản thân nhóm cấu hình con cũng bắt buộc phải tồn tại.
+`@Valid` tells the validator to cascade into the child object. Without `@Valid`, constraints placed on `Retry` may not be evaluated when validating `GatewayProperties`. Combine `@NotNull` with `@Valid` when the nested configuration group itself must be present.
 
-Với collection, có thể dùng validation theo phần tử. Ví dụ `List<URI>` có thể khai báo `List<@NotNull URI>` và đánh dấu thuộc tính bằng `@NotEmpty` nếu danh sách phải có ít nhất một địa chỉ. Khi mỗi phần tử là một đối tượng có constraint riêng, dùng `List<@Valid EndpointProperties>` hoặc `@Valid` trên thuộc tính collection tùy cách khai báo và phiên bản Jakarta Validation.
+For collections, element-level validation can be used. For example, `List<URI>` can be declared as `List<@NotNull URI>` and annotated with `@NotEmpty` if the list must contain at least one address. When each element is an object with its own constraints, use `List<@Valid EndpointProperties>` or `@Valid` on the collection property depending on declaration style and Jakarta Validation version.
 
-## Cấu hình từ Config Server theo profile
+## Profile-Specific Configuration from Config Server
 
-Các giá trị được bind có thể đến từ file cấu hình trong Git được Config Server phục vụ. Ví dụ:
+Bound values can come from configuration files in Git served by Config Server. For example:
 
 ```yaml
-# order-service-prod.yml trong config repository
+# order-service-prod.yml in the config repository
 payment:
   gateway:
     base-url: https://payments.example.com
@@ -162,17 +162,17 @@ payment:
       backoff: 250ms
 ```
 
-Trong ứng dụng, `spring.application.name=order-service` và profile `prod` giúp Config Client nhận bộ cấu hình tương ứng. Khi các giá trị được bind vào `GatewayProperties`, Bean Validation kiểm tra chúng theo constraint đã khai báo.
+In the application, `spring.application.name=order-service` and the `prod` profile allow Config Client to receive the corresponding configuration set. When values are bound into `GatewayProperties`, Bean Validation checks them against the declared constraints.
 
-Các profile có thể có giá trị khác nhau nhưng phải cùng thỏa mãn hợp đồng cấu hình của ứng dụng. Ví dụ `dev` có thể dùng timeout 2 giây, còn `prod` dùng 4 giây; cả hai đều phải nằm trong khoảng từ 1 đến 10 giây. Nếu một profile quên khai báo thuộc tính bắt buộc, ứng dụng có thể thất bại khi khởi động, trừ khi giá trị đó có mặc định hợp lệ hoặc được cung cấp từ nguồn cấu hình khác.
+Different profiles can have different values, yet they must all satisfy the application's configuration contract. For example, `dev` might use a 2-second timeout while `prod` uses 4 seconds; both must fall within 1 to 10 seconds. If a profile forgets to declare a required property, the application can fail at startup unless that value has a valid default or is supplied by another configuration source.
 
-Không lưu khóa API, mật khẩu hay token thật dưới dạng văn bản thuần trong Git. Ví dụ YAML chỉ khai báo URL và các tham số không nhạy cảm; bí mật nên được đưa vào từ biến môi trường, secret manager hoặc cơ chế bảo vệ phù hợp. Có thể áp dụng `@NotBlank` để buộc ứng dụng nhận được khóa từ nguồn an toàn, nhưng không ghi giá trị khóa vào thông báo validation hoặc log.
+Do not store real API keys, passwords, or tokens in plaintext in Git. The YAML example only declares the URL and non-sensitive parameters; secrets should be injected from environment variables, a secret manager, or an appropriate protection mechanism. You can apply `@NotBlank` to require that the application receives the key from a secure source, but never include the key value in validation messages or logs.
 
-## Constraint cho quy tắc phức hợp
+## Constraints for Compound Rules
 
-Các annotation có sẵn đáp ứng nhiều điều kiện đơn giản. Khi quy tắc liên quan đến nhiều thuộc tính, ví dụ `minPoolSize` không được lớn hơn `maxPoolSize`, có thể dùng class-level constraint tùy chỉnh.
+Built-in annotations handle many single-field conditions. When a rule involves multiple properties—such as `minPoolSize` not exceeding `maxPoolSize`—you can use a custom class-level constraint.
 
-Một cách đơn giản khác là kiểm tra trong constructor hoặc phương thức khởi tạo cấu hình:
+Another simple approach is validating inside the constructor or configuration initialization method:
 
 ```java
 public PoolProperties(int minPoolSize, int maxPoolSize) {
@@ -186,26 +186,26 @@ public PoolProperties(int minPoolSize, int maxPoolSize) {
 }
 ```
 
-Với quy tắc cần tái sử dụng hoặc cần tích hợp thống nhất vào Bean Validation, hãy tạo annotation constraint ở cấp lớp, implementation của `ConstraintValidator` và đặt annotation trên lớp `@ConfigurationProperties`. Thông báo lỗi nên nêu tên thuộc tính hoặc quy tắc bị vi phạm, không chứa giá trị bí mật.
+For rules that need to be reused or integrated uniformly into Bean Validation, create a class-level constraint annotation, implement `ConstraintValidator`, and apply the annotation to the `@ConfigurationProperties` class. Error messages should name the violated property or rule without containing secret values.
 
-Một số kiểu dữ liệu cần kiểm tra ngữ nghĩa riêng. `@NotNull` trên `URI` chỉ xác nhận đối tượng đã tồn tại, không đảm bảo scheme là HTTPS. Tương tự, `@NotNull` trên `Duration` không đảm bảo thời lượng dương. Với các quy tắc như vậy, hãy dùng custom constraint hoặc kiểm tra bất biến trong constructor, đồng thời tạo thông báo dễ hiểu cho người vận hành.
+Some data types require semantic checks of their own. `@NotNull` on `URI` only verifies the object exists; it does not ensure the scheme is HTTPS. Similarly, `@NotNull` on `Duration` does not guarantee a positive duration. For such rules, use custom constraints or invariant checks in the constructor, with messages clear to operators.
 
-## Phân biệt lỗi binding và lỗi validation
+## Distinguishing Binding Errors from Validation Errors
 
-Hai loại lỗi này thường xuất hiện gần nhau nhưng nguyên nhân khác nhau:
+These two error types often occur close together, but their causes differ:
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error Type | Example | How to Resolve |
 |---|---|---|
-| Lỗi binding / chuyển kiểu | `connect-timeout-seconds: fast` không chuyển được thành số nguyên | Sửa kiểu hoặc định dạng giá trị trong nguồn cấu hình |
-| Lỗi Bean Validation | `connect-timeout-seconds: 0` chuyển thành số thành công nhưng vi phạm `@Min(1)` | Sửa giá trị để thỏa mãn constraint |
-| Thiếu thuộc tính bắt buộc | `base-url` không được cung cấp và không có giá trị mặc định | Bổ sung giá trị từ đúng nguồn cấu hình hoặc profile |
-| Vi phạm quy tắc phức hợp | `minPoolSize` lớn hơn `maxPoolSize` | Sửa các giá trị liên quan để thỏa mãn bất biến |
+| Binding / conversion error | `connect-timeout-seconds: fast` cannot be converted to an integer | Fix the type or format of the value in the configuration source |
+| Bean Validation error | `connect-timeout-seconds: 0` converts to a number successfully but violates `@Min(1)` | Adjust the value to satisfy the constraint |
+| Missing required property | `base-url` is not provided and has no default value | Supply the value from the appropriate configuration source or profile |
+| Compound rule violation | `minPoolSize` is greater than `maxPoolSize` | Adjust the related values to satisfy the invariant |
 
-Binding xác định liệu dữ liệu có thể chuyển thành kiểu Java hay không. Bean Validation kiểm tra liệu đối tượng sau khi bind có thỏa mãn các điều kiện đã định nghĩa hay không. Cần đọc nguyên nhân gốc trong exception và đường dẫn thuộc tính để sửa đúng nơi.
+Binding determines whether the data can be converted into Java types. Bean Validation checks whether the bound object satisfies the defined conditions. Read the root cause and property path in the exception so you fix the right place.
 
-## Kiểm thử cấu hình hợp lệ và không hợp lệ
+## Testing Valid and Invalid Configuration
 
-Không nên chỉ kiểm tra rằng ứng dụng khởi động được với một file cấu hình mặc định. Cần kiểm tra cả giá trị biên và các profile quan trọng. Một ví dụ kiểm thử binding và validation bằng `ApplicationContextRunner`:
+Do not only test that the application starts with a single default configuration file. Test boundary values and critical profiles as well. Here is an example of testing binding and validation using `ApplicationContextRunner`:
 
 ```java
 class GatewayPropertiesTests {
@@ -245,30 +245,30 @@ class GatewayPropertiesTests {
 }
 ```
 
-Đoạn kiểm thử giả định lớp `GatewayProperties` có các getter/setter, có thuộc tính `retry` như ví dụ lồng nhau ở trên và các dependency kiểm thử Spring Boot, JUnit, AssertJ đã được khai báo. Các test cung cấp `retry.backoff` để đối tượng con cũng thỏa mãn constraint `@NotNull`. Có thể bổ sung trường hợp thiếu `base-url`, giá trị timeout bằng giới hạn nhỏ nhất/lớn nhất, `maxAttempts` âm hoặc cấu hình con bị thiếu. Với từng profile, nên nạp đúng bộ property tương ứng để bảo đảm không profile nào vô tình vi phạm hợp đồng.
+This test snippet assumes `GatewayProperties` has getters/setters, includes the `retry` property as in the nested example above, and has Spring Boot, JUnit, and AssertJ test dependencies declared. The tests supply `retry.backoff` so the nested object also satisfies its `@NotNull` constraint. You can add cases for missing `base-url`, minimum/maximum boundary timeout values, negative `maxAttempts`, or missing nested configuration. For each profile, load the corresponding property set to ensure no profile accidentally violates the contract.
 
-Khi cần kiểm tra riêng constraint, có thể inject `jakarta.validation.Validator` và gọi `validator.validate(properties)`. Cách này hữu ích cho custom constraint, nhưng không thay thế kiểm thử tích hợp quá trình binding từ các property source của Spring Boot.
+When testing constraints in isolation, you can inject `jakarta.validation.Validator` and call `validator.validate(properties)`. This is useful for custom constraints, though it does not replace integration tests covering Spring Boot's binding from property sources.
 
-## Validation khi refresh cấu hình
+## Validation During Configuration Refresh
 
-Spring Cloud Config hỗ trợ client lấy cấu hình mới. Endpoint refresh của Spring Boot Actuator hoặc Spring Cloud Bus có thể kích hoạt quá trình cập nhật cấu hình ở các instance. Khi cấu hình được bind hoặc rebind, các constraint vẫn cần được áp dụng để giá trị mới tuân thủ hợp đồng.
+Spring Cloud Config enables clients to fetch updated configuration. Spring Boot Actuator's refresh endpoint or Spring Cloud Bus can trigger configuration updates across instances. When configuration is bound or rebound, constraints must still be enforced so new values adhere to the contract.
 
-Ví dụ, `connect-timeout-seconds` đang là `4` và được đổi thành `0` trong Git. Sau khi client nhận giá trị mới, validation phải phát hiện vi phạm `@Min(1)`. Kết quả cụ thể của thao tác refresh phụ thuộc cách bean được quản lý, phiên bản Spring Boot/Spring Cloud và phạm vi refresh. Không nên giả định mọi bean đều được cập nhật nguyên tử hoặc mọi refresh thất bại đều tự động đưa toàn bộ hệ thống về phiên bản cấu hình trước.
+For example, suppose `connect-timeout-seconds` is `4` and gets changed to `0` in Git. Once the client receives the new value, validation must detect the `@Min(1)` violation. The exact outcome of a refresh operation depends on how beans are managed, the Spring Boot/Spring Cloud versions, and the refresh scope. Do not assume every bean updates atomically or that every failed refresh automatically rolls back the entire system to the previous configuration version.
 
-Vì refresh có thể tác động đến instance đang phục vụ lưu lượng, nên quy trình thay đổi cần có các bước kiểm tra trước khi phát hành: review cấu hình, kiểm thử với profile mục tiêu, triển khai theo từng nhóm instance nếu phù hợp, theo dõi lỗi validation và chuẩn bị phương án quay lại label hoặc commit ổn định. Nếu cấu hình mới không hợp lệ, cần xử lý lỗi và khôi phục nguồn cấu hình phù hợp trước khi tiếp tục refresh.
+Because refresh can affect instances serving live traffic, your change process should include pre-release checks: review configuration, test with the target profile, roll out to subsets of instances where appropriate, monitor validation errors, and keep a plan to revert to a stable label or commit. If the new configuration is invalid, resolve the error and restore a valid configuration source before continuing the refresh.
 
-## Các lưu ý khi thiết kế validation
+## Validation Design Guidelines
 
-- **Kiểm tra theo ý nghĩa nghiệp vụ:** timeout phải dương, số connection không vượt giới hạn tài nguyên, danh sách endpoint phải có phần tử nếu ứng dụng cần chúng.
-- **Chọn kiểu dữ liệu rõ ràng:** dùng `Duration`, `URI`, `DataSize` hoặc kiểu miền phù hợp khi chúng biểu diễn đúng ý nghĩa, rồi bổ sung constraint cho các điều kiện mà kiểu dữ liệu không tự bảo đảm.
-- **Quy định mặc định có chủ đích:** giá trị mặc định giúp ứng dụng hoạt động khi một thuộc tính tùy chọn bị thiếu; không dùng mặc định để che giấu một thuộc tính bắt buộc bị bỏ quên.
-- **Kiểm tra tất cả profile:** `dev`, `test`, `staging` và `prod` đều phải đáp ứng cùng hợp đồng hoặc có hợp đồng riêng được thiết kế rõ ràng.
-- **Không để lộ bí mật:** thông báo lỗi không nên chứa token, mật khẩu, private key hoặc toàn bộ object cấu hình.
-- **Giữ validation dễ vận hành:** dùng thông báo rõ ràng, nêu prefix và thuộc tính bị lỗi; ghi nhận profile và phiên bản cấu hình khi phù hợp để truy nguyên thay đổi.
-- **Đồng bộ thay đổi hợp đồng:** khi thêm constraint mới, kiểm tra các file cấu hình hiện có và quy trình phát hành để tránh làm hỏng đồng loạt những môi trường đang chạy.
+- **Validate according to business semantics:** timeouts must be positive, connection counts must not exceed resource limits, and endpoint lists must be non-empty if the application requires them.
+- **Choose explicit data types:** use `Duration`, `URI`, `DataSize`, or domain-specific types when they accurately represent intent, and add constraints for rules the type alone cannot enforce.
+- **Define defaults intentionally:** defaults help the application operate when an optional property is omitted; do not use defaults to hide a forgotten required property.
+- **Verify across all profiles:** `dev`, `test`, `staging`, and `prod` must satisfy the same contract or have explicitly designed separate contracts.
+- **Never expose secrets:** error messages must not include tokens, passwords, private keys, or the entire configuration object.
+- **Keep validation operable:** write clear messages naming the prefix and offending property; record the profile and configuration version where appropriate to trace changes.
+- **Coordinate contract changes:** when adding new constraints, audit existing configuration files and release pipelines to avoid breaking running environments simultaneously.
 
-## Kết luận
+## Conclusion
 
-Bean Validation bổ sung kiểm tra tính hợp lệ về mặt nghiệp vụ cho cấu hình đã được Spring Boot bind vào `@ConfigurationProperties`. `@Validated` kích hoạt validation, các constraint mô tả giới hạn của từng thuộc tính và `@Valid` cho phép kiểm tra sâu các nhóm cấu hình lồng nhau.
+Bean Validation adds business-level validity checks on top of configuration bound by Spring Boot into `@ConfigurationProperties`. `@Validated` enables validation, constraints express bounds on individual properties, and `@Valid` enables deep validation of nested configuration groups.
 
-Trong hệ thống dùng Spring Cloud Config, Config Server phân phối giá trị còn từng Config Client xác nhận rằng giá trị đó phù hợp với yêu cầu của ứng dụng. Kết hợp validation với kiểm thử theo profile, quản trị Git và quy trình refresh có kiểm soát giúp phát hiện cấu hình sai sớm, giảm lỗi khi vận hành nhiều dịch vụ và giữ cho thay đổi cấu hình có thể truy nguyên.
+In a system using Spring Cloud Config, Config Server distributes values while each Config Client verifies that those values meet the application's requirements. Combining validation with profile-based testing, Git governance, and controlled refresh workflows catches misconfigurations early, reduces operational failures across services, and keeps configuration changes traceable.

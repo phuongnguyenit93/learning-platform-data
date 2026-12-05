@@ -1,115 +1,115 @@
-# Xử lý nhiều chain với chính sách CSRF khác nhau
+# Handling Multiple Chains with Different CSRF Policies
 
-> **Chương:** Phạm vi kiểm tra CSRF  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — triển khai phòng vệ HTTP và trình duyệt trong Spring Security, gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session trên cả Servlet lẫn Reactive.  
-> **Tình huống trung tâm:** Một hệ thống phục vụ đồng thời giao diện web xác thực bằng cookie, REST API chỉ nhận bearer token và webhook xác thực bằng chữ ký. Mỗi nhóm có mô hình đe dọa khác nhau, vì vậy cần chọn đúng **security chain** trước khi áp dụng chính sách CSRF.
+> **Chapter:** CSRF Protection Scope  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — implementing HTTP and browser protection in Spring Security, covering CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and sessions across both Servlet and Reactive stacks.  
+> **Core Scenario:** A single system simultaneously serves a cookie-authenticated web UI, a bearer-only REST API, and signature-verified webhooks. Because each group faces a different threat model, you must select the right **security chain** before applying CSRF policy.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cơ chế **chọn security chain đầu tiên khớp** và phân biệt matcher chọn chain với matcher yêu cầu CSRF hoặc miễn trừ CSRF.
-2. Xây dựng mô hình ba khu vực: **web session cần CSRF**, **bearer-only API có thể không cần CSRF**, **webhook có cơ chế xác minh riêng**.
-3. Cấu hình nhiều `SecurityFilterChain` cho Spring MVC/Servlet và nhiều `SecurityWebFilterChain` cho Spring WebFlux/Reactive.
-4. Kiểm tra thứ tự `@Order`, matcher chồng lấn, chain dự phòng (fallback) và hậu quả nếu request không khớp bất cứ chain nào.
-5. Chẩn đoán việc request bị 403 CSRF trong chain không mong đợi, hoặc ngược lại bị miễn CSRF vì lọt vào chain sai.
-6. Viết ma trận kiểm thử chứng minh browser không thể đi vòng CSRF qua API bearer/webhook và bảo đảm CORS, security headers, session vẫn hoạt động theo đúng phạm vi.
+1. Explain the **first-matching security chain** selection mechanism and distinguish chain-selection matchers from CSRF requirement or exemption matchers.
+2. Build a three-zone architecture: **web sessions requiring CSRF**, **bearer-only APIs eligible to skip CSRF**, and **webhooks with independent verification**.
+3. Configure multiple `SecurityFilterChain` beans in Spring MVC/Servlet and multiple `SecurityWebFilterChain` beans in Spring WebFlux/Reactive.
+4. Audit `@Order` precedence, overlapping matchers, fallback chains, and the consequences when a request matches no chain at all.
+5. Diagnose requests failing with a 403 CSRF error in an unintended chain, or conversely bypassing CSRF by landing in the wrong chain.
+6. Build a test matrix proving browsers cannot bypass CSRF via bearer/webhook APIs while ensuring CORS, security headers, and sessions function within their intended scope.
 
-**Nguyên tắc:** Chính sách CSRF không được suy ra chỉ từ tên URL như `/api/**`. Trước hết phải xác định **client và credential mà server thực sự chấp nhận**, rồi tổ chức route và security chain theo hợp đồng đó.
+**Principle:** CSRF policy must never be inferred solely from URL names like `/api/**`. First establish **which clients and credentials the server actually accepts**, then organize routes and security chains around that contract.
 
-## 2. Vì sao một ứng dụng cần nhiều security chain?
+## 2. Why Does an Application Need Multiple Security Chains?
 
-Một dịch vụ bán hàng có thể phục vụ ba loại request:
+An e-commerce service may handle three kinds of requests:
 
-| Nhóm | Ví dụ | Credential được server chấp nhận | Chính sách CSRF hợp lý |
+| Group | Examples | Credentials Accepted by Server | Appropriate CSRF Policy |
 |---|---|---|---|
-| Web browser | `POST /web/orders`, `POST /logout` | Session cookie hoặc JWT trong cookie | **Bắt buộc CSRF token** cho method không an toàn |
-| Mobile/CLI/máy–máy | `POST /api/m2m/orders` | `Authorization: Bearer ...` do client chủ động gắn | Có thể tắt CSRF ở **chain bearer-only đã kiểm chứng** |
-| Webhook đối tác | `POST /integrations/payment-events` | Chữ ký HMAC/mTLS, không dùng cookie session | Có thể miễn CSRF **đúng method/route**, vẫn phải xác minh nguồn và chống replay |
+| Web browser | `POST /web/orders`, `POST /logout` | Session cookie or JWT in cookie | **Require CSRF token** for unsafe methods |
+| Mobile/CLI/M2M | `POST /api/m2m/orders` | `Authorization: Bearer ...` explicitly set by client | Can disable CSRF on a **verified bearer-only chain** |
+| Partner webhook | `POST /integrations/payment-events` | HMAC/mTLS signature, no session cookies | Can exempt CSRF on **exact method/route**; still verify source and prevent replay |
 
-Nếu tất cả đi qua một chain rồi viết `csrf.disable()` để mobile/webhook hoạt động, các thao tác web dùng session cookie cũng mất phòng vệ. Nếu giữ CSRF bắt buộc trên toàn bộ chain, client máy–máy vốn không có browser session/CSRF token lại có thể bị 403.
+If everything flows through one chain and you add `csrf.disable()` so mobile/webhooks work, web operations using session cookies lose protection. Conversely, keeping CSRF mandatory across the whole chain causes 403 errors for machine-to-machine clients lacking browser sessions or CSRF tokens.
 
-Nhiều chain cho phép tách ranh giới xác thực. Tuy nhiên, **mỗi chain chỉ hữu ích khi request đi vào đúng chain** và không có đường xác thực phụ như fallback từ bearer sai sang session cookie.
+Multiple chains let you separate authentication boundaries. However, **each chain is only effective when requests enter the right chain** and no side auth paths exist—such as falling back from a bad bearer token to a session cookie.
 
-### 2.1. Ba loại matcher hoàn toàn khác nhau
+### 2.1. Three Completely Different Matchers
 
-| Matcher / rule | Câu hỏi trả lời | Ảnh hưởng |
+| Matcher / Rule | Question Answered | Effect |
 |---|---|---|
-| Servlet `http.securityMatcher(...)` | Request này có thuộc `SecurityFilterChain` đang khai báo không? | **Chọn chain** |
-| WebFlux `http.securityMatcher(...)` | `ServerWebExchange` có thuộc chain reactive này không? | **Chọn chain** |
-| `authorizeHttpRequests().requestMatchers(...)` hoặc `authorizeExchange().pathMatchers(...)` | Principal có được phép truy cập **sau khi chain đã chọn** không? | Phân quyền |
-| `csrf().requireCsrfProtectionMatcher(...)` | Request trong chain có phải có CSRF token không? | Quy tắc bắt buộc CSRF |
-| Servlet `csrf().ignoringRequestMatchers(...)` | Request nào trong chain được miễn token CSRF? | Ngoại lệ CSRF, **không đổi quyền** |
+| Servlet `http.securityMatcher(...)` | Does this request belong to this `SecurityFilterChain`? | **Selects the chain** |
+| WebFlux `http.securityMatcher(...)` | Does this `ServerWebExchange` belong to this reactive chain? | **Selects the chain** |
+| `authorizeHttpRequests().requestMatchers(...)` or `authorizeExchange().pathMatchers(...)` | Is the principal allowed access **after the chain is chosen**? | Authorization |
+| `csrf().requireCsrfProtectionMatcher(...)` | Must requests in this chain carry a CSRF token? | Mandatory CSRF rule |
+| Servlet `csrf().ignoringRequestMatchers(...)` | Which requests in this chain skip the CSRF token check? | CSRF exemption; **does not alter permissions** |
 
-**Không được nhầm** `securityMatcher` với `requestMatchers` nằm bên trong authorization DSL. Một rule `permitAll` cho webhook trong chain thứ ba sẽ **không được xét** nếu chain thứ nhất đã khớp và xử lý webhook đó.
+**Never confuse** `securityMatcher` with `requestMatchers` inside the authorization DSL. A `permitAll` rule for webhooks in the third chain will **never be evaluated** if the first chain already matched and handled that webhook.
 
-### 2.2. Cách Spring Security chọn chain
+### 2.2. How Spring Security Selects a Chain
 
-Ở Servlet, `FilterChainProxy` xem danh sách `SecurityFilterChain` theo thứ tự và chọn **chain đầu tiên** có request matcher khớp. Ở WebFlux, `WebFilterChainProxy` chọn `SecurityWebFilterChain` phù hợp theo thứ tự. Request không lần lượt “đi qua tất cả các chain”.
+In Servlet, `FilterChainProxy` iterates through the ordered list of `SecurityFilterChain` beans and picks the **first chain** whose request matcher matches. In WebFlux, `WebFilterChainProxy` selects the matching `SecurityWebFilterChain` in order. A request does not "cascade sequentially through every chain."
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Chain 1 (ưu tiên cao) khớp?"}
-    B -- "Có" --> C["Áp dụng filters + CSRF + authorization của Chain 1"]
-    B -- "Không" --> D{"Chain 2 khớp?"}
-    D -- "Có" --> E["Áp dụng filters + CSRF + authorization của Chain 2"]
-    D -- "Không" --> F{"Fallback chain khớp?"}
-    F -- "Có" --> G["Áp dụng filters + CSRF + authorization của fallback"]
-    F -- "Không" --> H["Không có Spring Security filters từ chain nào khớp"]
-    C --> I["Đi tiếp tới handler nếu qua các bước bảo vệ"]
+    A["HTTP request"] --> B{"Matches Chain 1 (high priority)?"}
+    B -- "Yes" --> C["Apply filters + CSRF + authorization of Chain 1"]
+    B -- "No" --> D{"Matches Chain 2?"}
+    D -- "Yes" --> E["Apply filters + CSRF + authorization of Chain 2"]
+    D -- "No" --> F{"Matches Fallback chain?"}
+    F -- "Yes" --> G["Apply filters + CSRF + authorization of fallback"]
+    F -- "No" --> H["No Spring Security filters from any chain match"]
+    C --> I["Proceed to handler if checks pass"]
     E --> I
     G --> I
-    H --> J["Kiểm tra lỗ hổng phạm vi bảo vệ"]
+    H --> J["Check for protection scope gap"]
 ```
 
-Bài học từ sơ đồ:
+Lessons from the diagram:
 
-- `@Order(1)` được xét trước `@Order(2)`; thứ tự khai báo trong file Java không thay thế `@Order`.
-- Chain có matcher rất rộng, ví dụ `/**`, đặt trước các chain chuyên biệt có thể “nuốt” mọi request.
-- Nếu không có fallback chain, một request không khớp chain nào có thể đi đến ứng dụng **mà không chịu các Spring Security filters tương ứng**.
-- Không nên cấu hình cho hai chain cùng khớp một request rồi hy vọng Spring Security sẽ “ghép” CSRF của chain A với authorization của chain B.
+- `@Order(1)` is evaluated before `@Order(2)`; declaration order in a Java file does not replace `@Order`.
+- A chain with a broad matcher like `/**` placed ahead of specialized chains will "swallow" every request.
+- Without a fallback chain, requests matching no chain can reach the application **without those Spring Security filters**.
+- Never expect two chains matching the same request to "combine" CSRF from chain A with authorization from chain B.
 
-## 3. Thiết kế ranh giới trước khi viết code
+## 3. Designing Boundaries Before Writing Code
 
-Đề xuất phân chia route:
+Proposed route partitioning:
 
-| Phạm vi | Method/route | CSRF | Bảo vệ khác |
+| Scope | Method/Route | CSRF | Other Protections |
 |---|---|---|---|
-| Browser | `POST /web/orders` | Bật, yêu cầu token | Session login, quyền tạo đơn |
-| Browser | `POST /logout` | Bật, yêu cầu token | Quản lý phiên/logout |
-| Browser | `GET /register` | Không yêu cầu theo method | `permitAll`, security headers |
-| Browser | `POST /register` | Bật, yêu cầu token | `permitAll` về quyền, chống lạm dụng |
-| Bearer API | `POST /api/m2m/orders` | Tắt trong bearer-only chain | JWT validation, `SCOPE_orders.write` |
-| Bearer API | `GET /api/m2m/orders` | Tắt trong bearer-only chain | Scope/read permission riêng |
-| Webhook | `POST /integrations/payment-events` | Tắt hoặc miễn đúng endpoint | HMAC/PKI, timestamp, replay, idempotency |
-| Các route khác | Không khớp route chuyên biệt | Chính sách của fallback web chain | Mặc định yêu cầu authentication |
+| Browser | `POST /web/orders` | Enabled, token required | Session login, order-creation authority |
+| Browser | `POST /logout` | Enabled, token required | Session/logout management |
+| Browser | `GET /register` | Not required by method | `permitAll`, security headers |
+| Browser | `POST /register` | Enabled, token required | `permitAll` authz, abuse controls |
+| Bearer API | `POST /api/m2m/orders` | Disabled in bearer-only chain | JWT validation, `SCOPE_orders.write` |
+| Bearer API | `GET /api/m2m/orders` | Disabled in bearer-only chain | Dedicated read scope/permission |
+| Webhook | `POST /integrations/payment-events` | Disabled or exempted for exact endpoint | HMAC/PKI, timestamp, replay, idempotency |
+| Other routes | Unmatched by specialized routes | Fallback web chain policy | Requires authentication by default |
 
-Với các endpoint web, CSRF phù hợp vì browser tự đính kèm session cookie hoặc cookie JWT. Với bearer-only API, token được client chủ động gắn vào header và **không có cookie/session fallback**. Với webhook, chữ ký xác thực request máy–máy và kiểm soát phát lại.
+For web endpoints, CSRF is warranted because the browser auto-attaches session or JWT cookies. For bearer-only APIs, tokens are explicitly placed in headers by clients with **no cookie/session fallback**. For webhooks, signatures authenticate machine-to-machine requests and prevent replay.
 
-**Một điểm quan trọng:** Tắt CSRF trong một chain không tự chứng minh request đã xác thực hoặc có quyền. API bearer vẫn phải kiểm tra JWT và scope. Webhook vẫn phải xác minh chữ ký **trước khi** cập nhật dữ liệu.
+**Crucial point:** Disabling CSRF in a chain does not automatically authenticate or authorize requests. Bearer APIs must still validate JWTs and scopes. Webhooks must still verify signatures **before** updating data.
 
-### 3.1. Một request phải có một hợp đồng xác thực nhất quán
+### 3.1. Each Request Must Have One Consistent Auth Contract
 
-Bảng này giúp phát hiện vùng mơ hồ:
+This table exposes ambiguous zones:
 
-| Request | Có thể nhận session cookie? | Có thể nhận bearer header? | Thiết kế |
+| Request | Can Accept Session Cookie? | Can Accept Bearer Header? | Design |
 |---|---|---|---|
-| `POST /web/orders` | Có | Không, theo hợp đồng | Browser chain bật CSRF |
-| `POST /api/m2m/orders` | **Không** | Có | Bearer-only chain tắt CSRF |
-| `POST /integrations/payment-events` | **Không** | Không, dùng chữ ký riêng | Webhook chain xác minh chữ ký |
-| `POST /api/legacy/orders` | Có | Có | **Không** miễn toàn route; nên tách hai đường vào |
+| `POST /web/orders` | Yes | No, per contract | Browser chain with CSRF enabled |
+| `POST /api/m2m/orders` | **No** | Yes | Bearer-only chain with CSRF disabled |
+| `POST /integrations/payment-events` | **No** | No, uses own signature | Webhook chain verifying signatures |
+| `POST /api/legacy/orders` | Yes | Yes | **Do not** exempt whole route; split into two entry paths |
 
-Một API “stateless” không có nghĩa là CSRF không còn nếu backend vẫn đọc JWT từ cookie. Ngược lại, tách chain bearer-only không có tác dụng nếu custom authentication filter toàn cục vẫn dùng session cookie để xác thực request của chain đó.
+Calling an API "stateless" does not eliminate CSRF if the backend reads JWTs from cookies. Conversely, splitting out a bearer-only chain achieves nothing if a global custom authentication filter still authenticates that chain's requests using session cookies.
 
-## 4. Servlet: ba `SecurityFilterChain` với ba chính sách
+## 4. Servlet: Three `SecurityFilterChain` Beans with Three Policies
 
-Ví dụ dưới đây dùng Spring Security 6.x và giả định `DispatcherServlet` được mapping tại `/`. Các route minh họa:
+The examples below target Spring Security 6.x and assume `DispatcherServlet` is mapped at `/`. Illustrated routes:
 
-- `POST /integrations/payment-events`: webhook ký số, không dùng phiên người dùng.
-- `/api/m2m/**`: JWT bearer-only, không có session fallback.
-- Các request khác: web dùng form login/session, CSRF bật.
+- `POST /integrations/payment-events`: signed webhook, no user session.
+- `/api/m2m/**`: JWT bearer-only, no session fallback.
+- All other requests: web form login/session, CSRF enabled.
 
-### 4.1. Chain 1: webhook chính xác theo method và path
+### 4.1. Chain 1: Exact Method-and-Path Webhook
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -136,22 +136,22 @@ SecurityFilterChain signedWebhook(HttpSecurity http) throws Exception {
         .authorizeHttpRequests(auth -> auth
             .anyRequest().permitAll());
 
-    // Handler/filter riêng PHẢI xác minh chữ ký trước khi thay đổi dữ liệu.
+    // A dedicated handler/filter MUST verify the signature before altering data.
     return http.build();
 }
 ```
 
-Giải thích:
+Explanation:
 
-- Chain này chỉ được chọn khi **POST và path chính xác** cùng khớp.
-- `csrf.disable()` chỉ tắt CSRF **trong chain webhook**.
-- `permitAll` chỉ cho phép request đi tới trình xác minh chữ ký; nó **không xác thực** webhook.
-- Request thiếu/sai chữ ký, quá hạn hoặc bị replay phải bị từ chối trong filter/controller/service xác minh webhook.
-- `getServletPath()` phụ thuộc servlet mapping. Với context path hoặc reverse proxy, kiểm thử path thực mà matcher nhìn thấy; có thể thay bằng matcher đường dẫn tương thích với stack.
+- This chain is selected only when **both POST and the exact path** match.
+- `csrf.disable()` disables CSRF **only inside the webhook chain**.
+- `permitAll` only lets the request reach the signature verifier; it **does not authenticate** the webhook.
+- Requests with missing/bad signatures, expired timestamps, or replays must be rejected in the webhook verification filter/controller/service.
+- `getServletPath()` depends on servlet mappings. With context paths or reverse proxies, test the actual path observed by the matcher; substitute a stack-appropriate path matcher if needed.
 
-Nếu không muốn tạo chain riêng, có thể giữ một web chain và dùng `csrf.ignoringRequestMatchers(exactWebhookMatcher)`. Hai cách cần được lựa chọn nhất quán, không tạo đồng thời nhiều ngoại lệ rộng.
+If you prefer not to create a separate chain, keep a single web chain and use `csrf.ignoringRequestMatchers(exactWebhookMatcher)`. Choose one approach consistently without accumulating broad exemptions.
 
-### 4.2. Chain 2: bearer-only API
+### 4.2. Chain 2: Bearer-Only API
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -186,15 +186,15 @@ SecurityFilterChain bearerOnlyApi(HttpSecurity http) throws Exception {
 }
 ```
 
-Ở đây:
+Here:
 
-1. Chain 2 chỉ xét request chưa khớp chain 1 và thuộc `/api/m2m/**`.
-2. Access token phải được gửi bằng bearer header và được xác minh qua JWT decoder/trust configuration (issuer/JWK, audience/expiry/scope phù hợp).
-3. `SessionCreationPolicy.STATELESS` không tự kiểm tra hoặc loại mọi custom filter đọc cookie. **Phải chứng minh cookie session hợp lệ không xác thực được ở bearer chain**.
-4. Những method/route chưa khai báo nhận `denyAll`; tắt CSRF không đồng nghĩa mở quyền.
-5. `Authorization: Bearer` bị thiếu hoặc không hợp lệ phải bị từ chối, kể cả request đồng thời mang session cookie hợp lệ.
+1. Chain 2 evaluates only requests not matched by Chain 1 that fall under `/api/m2m/**`.
+2. Access tokens must arrive in the bearer header and be validated via JWT decoder/trust configuration (proper issuer/JWK, audience, expiry, and scopes).
+3. `SessionCreationPolicy.STATELESS` does not automatically audit or disable custom cookie-reading filters. **You must prove valid session cookies cannot authenticate on the bearer chain.**
+4. Undeclared methods/routes hit `denyAll`; disabling CSRF does not grant access.
+5. Missing or invalid `Authorization: Bearer` headers must be rejected even if the request also carries a valid session cookie.
 
-### 4.3. Chain 3: fallback cho browser/session
+### 4.3. Chain 3: Browser/Session Fallback
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -220,35 +220,35 @@ SecurityFilterChain browserFallback(HttpSecurity http) throws Exception {
 }
 ```
 
-**Không gọi `securityMatcher(...)`** ở đây để chain có phạm vi mặc định rộng và làm fallback cho những request chưa được các chain trước chọn. CSRF bật; POST `/register` dù `permitAll` về quyền vẫn cần CSRF token, giống các form login và thao tác khác từ browser.
+**Omit `securityMatcher(...)` here** so this chain keeps the broad default scope and acts as the fallback for requests unclaimed by earlier chains. CSRF is enabled; `POST /register`, though `permitAll` for authorization, still requires a CSRF token just like login forms and other browser actions.
 
-Ba snippet là **ba bean chain đồng thời** trong một cấu hình ứng dụng, mỗi bean chỉ tạo một filter chain. Các import có thể gộp vào một lớp khi sử dụng. Ứng dụng thực tế cần bổ sung bean JWT decoder, user authentication và handler webhook theo hạ tầng riêng.
+These three snippets represent **three concurrent chain beans** in one application config, each producing one filter chain. Combine imports into a single class in practice. Real apps also supply JWT decoder beans, user authentication, and webhook handlers tailored to their infrastructure.
 
-### 4.4. Ma trận chọn chain Servlet
+### 4.4. Servlet Chain Selection Matrix
 
-| Request | Chain đầu tiên khớp | CSRF theo chain | Kiểm tra bắt buộc khác |
+| Request | First Matching Chain | Chain CSRF Policy | Other Mandatory Checks |
 |---|---|---|---|
-| `POST /integrations/payment-events`, chữ ký hợp lệ | 1: webhook | Không cần token | Chữ ký, timestamp, replay, nghiệp vụ |
-| Cùng route, chữ ký sai hoặc không có | 1: webhook | Không cần token | **Từ chối bởi verifier** |
-| `PUT /integrations/payment-events` | 3: fallback | Bắt buộc vì PUT | Authentication/authorization |
-| `POST /integrations/payment-events/extra` | 3: fallback | Bắt buộc | Authentication/authorization |
-| `POST /api/m2m/orders`, JWT đúng scope | 2: bearer | Không cần token | JWT + scope |
-| Cùng route, chỉ có session cookie hợp lệ | 2: bearer | Không cần token | **Từ chối vì thiếu bearer** |
-| Cùng route, bearer sai + cookie hợp lệ | 2: bearer | Không cần token | **Từ chối, không fallback** |
-| `PATCH /api/m2m/orders` | 2: bearer | Không cần token | `denyAll` theo ví dụ |
-| `POST /web/orders`, session hợp lệ, thiếu token | 3: fallback | **Bị CSRF chặn** | Không thực thi nghiệp vụ |
-| `POST /web/orders`, session hợp lệ, token đúng | 3: fallback | Qua CSRF | Quyền và nghiệp vụ |
-| `POST /register`, anonymous, không token | 3: fallback | **Bị CSRF chặn** | `permitAll` không thay CSRF |
-| `GET /register`, anonymous | 3: fallback | Không cần theo method | `permitAll` |
-| `OPTIONS /api/m2m/orders` | 2: bearer | Không cần token | CORS/preflight cần xử lý riêng |
+| `POST /integrations/payment-events`, valid signature | 1: webhook | No token required | Signature, timestamp, replay, business rules |
+| Same route, invalid or missing signature | 1: webhook | No token required | **Rejected by verifier** |
+| `PUT /integrations/payment-events` | 3: fallback | Required because PUT | Authentication/authorization |
+| `POST /integrations/payment-events/extra` | 3: fallback | Required | Authentication/authorization |
+| `POST /api/m2m/orders`, valid JWT + scope | 2: bearer | No token required | JWT + scope |
+| Same route, valid session cookie only | 2: bearer | No token required | **Rejected for missing bearer** |
+| Same route, invalid bearer + valid cookie | 2: bearer | No token required | **Rejected, no fallback** |
+| `PATCH /api/m2m/orders` | 2: bearer | No token required | `denyAll` per example |
+| `POST /web/orders`, valid session, missing token | 3: fallback | **Blocked by CSRF** | Business logic not reached |
+| `POST /web/orders`, valid session, valid token | 3: fallback | Passes CSRF | Authorization and business logic |
+| `POST /register`, anonymous, no token | 3: fallback | **Blocked by CSRF** | `permitAll` does not replace CSRF |
+| `GET /register`, anonymous | 3: fallback | Not needed by method | `permitAll` |
+| `OPTIONS /api/m2m/orders` | 2: bearer | No token required | CORS/preflight needs dedicated handling |
 
-Điểm cuối của bảng cần lưu ý: CORS preflight có thể đi vào chain có matcher `/api/m2m/**`, nhưng preflight `OPTIONS` thường không có bearer credential. Cấu hình CORS nên xử lý preflight trước authentication/authorization, với origin/method/header theo nhu cầu. `permitAll` cho OPTIONS một mình không tự tạo CORS response đầy đủ.
+Note the final row: a CORS preflight can match `/api/m2m/**`, yet `OPTIONS` preflights typically carry no bearer credentials. Configure CORS to handle preflights ahead of authentication/authorization with appropriate origins/methods/headers. `permitAll` on OPTIONS alone does not emit a complete CORS response.
 
-## 5. Reactive: nhiều `SecurityWebFilterChain` với CSRF khác nhau
+## 5. Reactive: Multiple `SecurityWebFilterChain` Beans with Distinct CSRF Policies
 
-Trong WebFlux, bộ lọc tương ứng là `CsrfWebFilter` nằm trong `SecurityWebFilterChain`, còn matcher chọn chain nhận `ServerWebExchange`. Không copy trực tiếp kiểu `RequestMatcher` và API của Servlet sang Reactive.
+In WebFlux, the filter is `CsrfWebFilter` inside `SecurityWebFilterChain`, and chain-selection matchers operate on `ServerWebExchange`. Never copy Servlet `RequestMatcher` types and APIs directly into Reactive configs.
 
-### 5.1. Chain 1 WebFlux: webhook method + path chính xác
+### 5.1. WebFlux Chain 1: Exact Method + Path Webhook
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -282,9 +282,9 @@ SecurityWebFilterChain reactiveWebhook(ServerHttpSecurity http) {
 }
 ```
 
-Chain chỉ nhận POST webhook. Handler/`WebFilter` riêng phải xác minh chữ ký trên nội dung gốc, timestamp và chống replay **trước khi cập nhật dữ liệu**. Một request webhook không token CSRF nhưng chữ ký sai vẫn phải bị từ chối.
+This chain matches only the webhook POST. A dedicated handler/`WebFilter` must verify the raw-body signature, timestamp, and replay rules **before updating data**. A webhook without a CSRF token but with an invalid signature must still be rejected.
 
-### 5.2. Chain 2 WebFlux: bearer-only
+### 5.2. WebFlux Chain 2: Bearer-Only
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -317,9 +317,9 @@ SecurityWebFilterChain reactiveBearerApi(ServerHttpSecurity http) {
 }
 ```
 
-`NoOpServerSecurityContextRepository` không tải/lưu security context từ `WebSession` cho chain bearer. Tuy nhiên, điều này **không loại trừ** custom WebFilter hoặc gateway có thể gán authentication từ cookie/header không đúng hợp đồng. Vẫn cần test khi request chỉ mang web session hợp lệ hoặc bearer sai kèm cookie.
+`NoOpServerSecurityContextRepository` neither loads nor stores security contexts from `WebSession` for the bearer chain. However, this **does not rule out** custom WebFilters or gateways injecting authentication from out-of-contract cookies/headers. Still test requests carrying only a valid web session or a bad bearer plus cookie.
 
-### 5.3. Chain 3 WebFlux: fallback browser
+### 5.3. WebFlux Chain 3: Browser Fallback
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -344,18 +344,18 @@ SecurityWebFilterChain reactiveBrowserFallback(ServerHttpSecurity http) {
 }
 ```
 
-Khi dùng nhiều chain WebFlux, `@Order` ưu tiên chain đặc thù; chain cuối không giới hạn `securityMatcher` để nhận các request còn lại. SPA dùng `WebSession` và cookie vẫn cần nhận/gửi CSRF token cho POST/PATCH/DELETE.
+With multiple WebFlux chains, `@Order` prioritizes specialized chains; the last chain omits `securityMatcher` to catch remaining requests. SPAs using `WebSession` and cookies still need to obtain/send CSRF tokens on POST/PATCH/DELETE.
 
-### 5.4. Lưu ý riêng về Reactive và streaming
+### 5.4. Specific Notes on Reactive and Streaming
 
-WebFlux không làm biến mất nguy cơ CSRF: browser vẫn có thể gửi cookie session. Với WebSocket/SockJS, CSRF HTTP matcher mặc định theo method không bao phủ toàn bộ hành động phát sinh **sau handshake GET**; cần xác thực phiên/kết nối và áp dụng kiểm tra Origin, token hoặc cơ chế bảo vệ phù hợp giao thức, đặc biệt nếu có cookie session. Đánh dấu các endpoint streaming/WebSocket thành nhóm riêng khi kiểm kê; không đưa chúng mặc nhiên vào chain bearer-only chỉ vì là API Reactive.
+WebFlux does not eliminate CSRF risk: browsers can still send session cookies. For WebSocket/SockJS, the default HTTP method-based CSRF matcher does not cover actions occurring **after the GET handshake**; authenticate connections and enforce Origin checks, tokens, or protocol-appropriate defenses, especially when session cookies are present. Flag streaming/WebSocket endpoints separately during inventorying; never toss them into a bearer-only chain merely because they are Reactive APIs.
 
-## 6. Các lỗi thường gặp với thứ tự và phạm vi matcher
+## 6. Common Mistakes with Matcher Ordering and Scope
 
-### 6.1. Chain rộng đứng trước chain chuyên biệt
+### 6.1. Broad Chain Placed Before Specialized Chain
 
 ```java
-// PHẢN VÍ DỤ: chain này khớp tất cả request trước bearer API.
+// ANTI-PATTERN: this chain matches every request before the bearer API chain.
 @Bean
 @Order(1)
 SecurityFilterChain broadWebChain(HttpSecurity http) throws Exception {
@@ -374,62 +374,62 @@ SecurityFilterChain intendedBearerChain(HttpSecurity http)
 }
 ```
 
-Trong tình huống này, request `POST /api/m2m/orders` vào chain đầu tiên và có thể bị yêu cầu CSRF token hoặc bị redirect đến form login. Chain 2 sẽ không được chọn. Phải đặt chain chuyên biệt **trước** chain rộng/fallback.
+Here, `POST /api/m2m/orders` enters the first chain and may fail for missing CSRF tokens or redirect to form login. Chain 2 is never selected. Always place specialized chains **ahead of** broad/fallback chains.
 
-### 6.2. Hai chain cùng match một route, tưởng sẽ cộng dồn bảo vệ
+### 6.2. Two Chains Matching the Same Route, Expecting Combined Protection
 
-Nếu cả chain A và B đều khớp `/api/**`, chỉ một chain được chọn theo thứ tự. Không có chuyện CSRF của A cộng với JWT scope của B. Cần chỉnh matcher để mỗi đường có hợp đồng rõ, hoặc gộp rule vào một chain khi thực sự cùng mô hình xác thực.
+If both Chain A and Chain B match `/api/**`, only one chain runs according to order. CSRF from A does not combine with JWT scopes from B. Fix matchers so each path has one clear contract, or merge rules into one chain when they truly share the same authentication model.
 
-### 6.3. Thiếu fallback chain
+### 6.3. Missing Fallback Chain
 
-Nếu chỉ định nghĩa `securityMatcher("/api/m2m/**")` và `securityMatcher("/admin/**")`, nhưng không có chain nào khớp `/web/orders`, request web có thể không được bảo vệ bởi Spring Security. Không suy luận rằng framework luôn tự sinh fallback sau khi đã tự định nghĩa security chains. Cần một chain rộng cuối cùng hoặc một chính sách rõ ràng cho mọi request.
+If you only define `securityMatcher("/api/m2m/**")` and `securityMatcher("/admin/**")`, with no chain matching `/web/orders`, web requests may run unprotected by Spring Security. Do not assume the framework always auto-generates a fallback once custom chains are declared. Define a final catch-all chain or explicit policy covering every request.
 
-### 6.4. Dùng `requestMatchers` phân quyền thay cho `securityMatcher`
+### 6.4. Using Authorization `requestMatchers` Instead of `securityMatcher`
 
 ```java
-// Cấu hình này KHÔNG giới hạn chain chỉ ở /api/m2m/**.
+// This config DOES NOT restrict the chain to /api/m2m/**.
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/api/m2m/**").authenticated()
     .anyRequest().permitAll());
 ```
 
-Nếu ở cùng chain đã `csrf.disable()`, việc chỉ giới hạn authorization rule theo URL không giúp bật CSRF cho `/web/**`. `securityMatcher` mới là điều kiện chọn chain; `requestMatchers` chỉ kiểm soát quyền bên trong chain đó.
+If placed in a chain with `csrf.disable()`, restricting authorization rules by URL does nothing to re-enable CSRF for `/web/**`. `securityMatcher` selects the chain; `requestMatchers` only governs authorization within that chain.
 
-### 6.5. Dùng header client tự khai để quyết định chain
+### 6.5. Using Self-Reported Client Headers to Select a Chain
 
-Một `securityMatcher` kiểm tra `Authorization` có mặt hoặc `X-Client-Type: mobile` là tín hiệu dễ bị giả. Nếu bearer token sai mà server có fallback session, một request có header giả có thể vào chain CSRF-off rồi được xác thực qua cookie. Tránh điều này bằng đường dẫn bearer-only và cơ chế xác thực fail-closed, không fallback.
+A `securityMatcher` checking whether `Authorization` is present or `X-Client-Type: mobile` is easily spoofed. If a bad bearer token triggers session fallback, a request with a fake header enters the CSRF-off chain and authenticates via cookie. Prevent this with bearer-only paths and fail-closed authentication with zero fallback.
 
-### 6.6. Wildcard ngoại lệ vượt khỏi hợp đồng
+### 6.6. Exemption Wildcards Exceeding the Contract
 
-`csrf.ignoringRequestMatchers("/api/**")` trong chain browser có thể miễn mọi POST web dùng session. Tương tự, việc miễn cả `/integrations/**` có thể bao trùm route quản trị được thêm sau. Ngoại lệ phải có phạm vi method + path hoặc chain riêng thật sự độc lập.
+`csrf.ignoringRequestMatchers("/api/**")` in a browser chain strips protection from session-based web POSTs. Similarly, exempting all of `/integrations/**` can cover admin routes added later. Exemptions must be bound by exact method + path or placed in truly isolated chains.
 
-### 6.7. `permitAll` không loại bỏ CSRF
+### 6.7. `permitAll` Does Not Remove CSRF
 
-Một `POST /register` công khai vẫn cần token trong browser chain. Một webhook có `permitAll` nhưng không được miễn CSRF vẫn có thể bị `CsrfFilter` chặn trước khi verifier kiểm tra chữ ký. Authorization và CSRF là hai quyết định độc lập.
+A public `POST /register` still needs a token in the browser chain. A webhook with `permitAll` but no CSRF exemption can still be blocked by `CsrfFilter` before the verifier checks its signature. Authorization and CSRF are independent decisions.
 
-## 7. CORS, security headers, HTTP firewall và session trong nhiều chain
+## 7. CORS, Security Headers, HTTP Firewall, and Sessions Across Multiple Chains
 
-Nhiều chain cho phép thay đổi chính sách CSRF nhưng cần kiểm tra cả các lớp phòng vệ còn lại.
+Multiple chains allow differing CSRF policies, yet all other protection layers must be verified as well.
 
-| Lớp bảo vệ | Tác động khi có nhiều chain |
+| Protection Layer | Impact with Multiple Chains |
 |---|---|
-| CSRF | Mỗi chain có matcher, repository và bật/tắt riêng; request chỉ nhận chính sách của chain được chọn |
-| Authentication | Chain bearer xử lý JWT, chain browser xử lý session/login; không tự ghép principal giữa các chain |
-| Authorization | Quy tắc nằm trong từng chain; `permitAll` của chain không được chọn không có hiệu lực |
-| Security headers | Mỗi chain có cấu hình headers của nó; tắt CSRF không đồng nghĩa tắt headers |
-| CSP | Cần bật chủ động ở chain/đường trả HTML phù hợp; không được mặc định CSP có sẵn |
-| HSTS | Có thể được Spring Security ghi trên HTTPS theo cấu hình; proxy cũng có thể ghi riêng |
-| CORS | Preflight OPTIONS cần được CORS xử lý trước những bước đòi authentication; CORS không thay CSRF |
-| HTTP firewall | Servlet `FilterChainProxy` áp dụng firewall/chuẩn hóa request trước khi chọn filters; cần kiểm tra path thực tế |
-| Session | `STATELESS`/NoOp repository hỗ trợ bearer-only nhưng custom filter vẫn có thể đọc cookie; browser chain cần session/CSRF token phù hợp |
+| CSRF | Each chain has its own matcher, repository, and toggle; requests obey only the selected chain's policy |
+| Authentication | Bearer chain handles JWT, browser chain handles sessions/login; principals are not merged across chains |
+| Authorization | Rules are scoped to each chain; `permitAll` in an unselected chain has no effect |
+| Security headers | Each chain has its own headers config; disabling CSRF does not disable headers |
+| CSP | Must be explicitly enabled on chains/paths serving HTML; never assume CSP is enabled by default |
+| HSTS | Emitted by Spring Security on HTTPS per config; proxies may also emit it independently |
+| CORS | OPTIONS preflights need CORS processing ahead of credential checks; CORS never replaces CSRF |
+| HTTP firewall | Servlet `FilterChainProxy` applies firewall/normalization before selecting filters; verify real routed paths |
+| Sessions | `STATELESS`/NoOp repositories aid bearer-only chains, yet custom filters might still read cookies; browser chains need proper session/CSRF tokens |
 
-**Không nên dùng `web.ignoring()` để “miễn CSRF” cho một nhánh:** việc bỏ cả chain còn có thể bỏ authentication, authorization và security headers của Spring Security. Dùng chain đúng phạm vi với `csrf.disable()` chỉ khi hợp đồng thực sự cho phép.
+**Never use `web.ignoring()` to "exempt CSRF" on a branch:** skipping the whole chain can also drop Spring Security authentication, authorization, and security headers. Use a properly scoped chain with `csrf.disable()` only when the contract genuinely permits it.
 
-### 7.1. CORS preflight có thể rơi vào bearer chain
+### 7.1. CORS Preflights May Hit the Bearer Chain
 
-`OPTIONS /api/m2m/orders` khớp `/api/m2m/**`, nhưng preflight thường không có `Authorization`. Nếu bearer chain yêu cầu xác thực cho mọi request và CORS chưa được cấu hình, browser có thể thấy preflight lỗi trước POST thật.
+`OPTIONS /api/m2m/orders` matches `/api/m2m/**`, yet preflights usually lack `Authorization`. If the bearer chain requires authentication on all requests and CORS isn't configured, browsers see failed preflights ahead of the actual POST.
 
-Ví dụ Servlet có thể bật tích hợp CORS trong chain API:
+In Servlet, you can enable CORS integration on the API chain:
 
 ```java
 http
@@ -437,56 +437,56 @@ http
     .securityMatcher("/api/m2m/**");
 ```
 
-Điều này chỉ hữu ích khi đã cung cấp `CorsConfigurationSource` hoặc cấu hình CORS được Spring Security nhận diện và chính sách origin/method/header phù hợp. Không bật `*` cùng credential bừa bãi. Với WebFlux, cần cấu hình CORS tương ứng (`CorsWebFilter`/tích hợp Spring Security) cho các route cross-origin. Việc `OPTIONS` không cần CSRF token không có nghĩa mọi preflight sẽ được thông qua khi chưa có CORS policy hợp lệ.
+This helps only when a `CorsConfigurationSource` or Spring Security-recognized CORS config is provided with valid origins/methods/headers. Never pair `*` wildly with credentials. In WebFlux, configure matching CORS (`CorsWebFilter`/Spring Security integration) for cross-origin routes. The fact that `OPTIONS` needs no CSRF token does not mean preflights succeed without a valid CORS policy.
 
-### 7.2. CSRF token giữa các chain
+### 7.2. CSRF Tokens Across Chains
 
-Browser chain dùng `HttpSessionCsrfTokenRepository` (Servlet) hoặc `WebSessionServerCsrfTokenRepository` (Reactive) theo cấu hình thông dụng. Token có thể được cấp khi render form hoặc qua cơ chế SPA, gắn với phiên/ngữ cảnh bảo vệ.
+Browser chains typically use `HttpSessionCsrfTokenRepository` (Servlet) or `WebSessionServerCsrfTokenRepository` (Reactive). Tokens may be issued when rendering forms or via an SPA mechanism, bound to the protected session/context.
 
-Không mong bearer-only hoặc webhook chain cấp/đòi CSRF token nếu đã tắt CSRF ở chúng. Một browser chuyển từ thao tác GET web sang POST web phải gửi token hợp lệ của browser chain; POST với token của một phiên khác không đủ. Khi thay đổi login/logout/session, xem xét vòng đời token, deferred token và request handler phù hợp phiên bản.
+Do not expect bearer-only or webhook chains to issue or validate CSRF tokens when CSRF is disabled on them. A browser moving from a web GET to a web POST must submit a valid token from the browser chain; a token from another session will fail. When altering login/logout/session flows, review token lifecycles, deferred tokens, and version-appropriate request handlers.
 
-### 7.3. Reverse proxy, context path và HTTP firewall
+### 7.3. Reverse Proxies, Context Paths, and the HTTP Firewall
 
-Nếu gateway chuyển `/payments/events` công khai thành `/integrations/payment-events` nội bộ, matcher Spring Security thường đánh giá đường dẫn mà ứng dụng nhận **sau** routing/rewrite. Một matcher lấy `getServletPath()` có thể khác path external do context path hoặc servlet mapping. WebFlux dùng `pathWithinApplication()` tương ứng.
+If a gateway rewrites public `/payments/events` to internal `/integrations/payment-events`, Spring Security matchers evaluate the path received by the app **after** routing/rewrites. Matchers reading `getServletPath()` can differ from external paths due to context paths or servlet mappings. WebFlux uses `pathWithinApplication()` analogously.
 
-Kiểm thử dưới cùng cấu hình proxy/header forwarding gần production. Không dùng giá trị `X-Forwarded-*` do client tùy ý gửi để quyết định security chain nếu proxy chưa làm sạch và thiết lập nguồn tin cậy. `StrictHttpFirewall` có thể từ chối path/method/encoding bất thường trước khi các matcher CSRF hoạt động.
+Test under production-like proxy and forwarded-header setups. Never trust arbitrary client-sent `X-Forwarded-*` headers to select security chains unless a trusted proxy sanitizes them. `StrictHttpFirewall` may reject unusual paths/methods/encodings before CSRF matchers even run.
 
-## 8. Kiểm thử: phải chứng minh cả chain selection lẫn CSRF
+## 8. Testing: Prove Both Chain Selection and CSRF Enforcement
 
-Một test 403 không chứng minh CSRF đã hoạt động, vì authorization thiếu scope cũng trả 403. Một test JWT mock thành công không chứng minh decoder đã xác minh chữ ký thật. Kế hoạch kiểm thử cần tách ba vấn đề:
+A single 403 test does not prove CSRF ran, since missing-scope authorization also yields 403. A passing mock-JWT test does not prove your decoder verifies real signatures. Your test plan must isolate three questions:
 
-1. **Chain nào được chọn** theo method + path?
-2. **CSRF có được thực thi** theo chính sách của chain đó?
-3. **Credential/authorization** và nghiệp vụ có được kiểm tra đúng không?
+1. **Which chain is selected** for a given method + path?
+2. **Is CSRF enforced** according to that chain's policy?
+3. **Are credentials/authorization** and business rules validated properly?
 
-### 8.1. Ma trận kiểm thử trọng yếu
+### 8.1. Essential Test Matrix
 
-| Tình huống | Chain mong đợi | Kết quả |
+| Scenario | Expected Chain | Outcome |
 |---|---|---|
-| `POST /web/orders`, session hợp lệ, không CSRF token | Browser fallback | CSRF từ chối |
-| Cùng request, token sai | Browser fallback | CSRF từ chối |
-| Cùng request, token đúng | Browser fallback | Đi tiếp tới quyền/nghiệp vụ |
-| `POST /register`, anonymous, không token | Browser fallback | CSRF từ chối dù `permitAll` |
-| `POST /register`, anonymous, token hợp lệ | Browser fallback | Đi tiếp tới đăng ký |
-| `POST /api/m2m/orders`, JWT hợp lệ + scope, không CSRF | Bearer-only | Được xử lý theo nghiệp vụ |
-| Cùng route, JWT thiếu | Bearer-only | Từ chối authentication |
-| Cùng route, JWT sai, nhưng kèm **session cookie hợp lệ** | Bearer-only | **Không fallback** sang session |
-| Cùng route, chỉ có cookie/session hợp lệ | Bearer-only | **Không xác thực** bằng cookie |
-| Cùng route, JWT đúng nhưng thiếu scope | Bearer-only | Bị phân quyền từ chối |
-| `PATCH /api/m2m/orders`, JWT hợp lệ | Bearer-only | `denyAll` theo ví dụ |
-| `POST /integrations/payment-events`, chữ ký hợp lệ | Webhook | Không đòi CSRF, verifier cho qua |
-| Cùng route, chữ ký sai/thiếu | Webhook | Verifier từ chối trước nghiệp vụ |
-| `PUT /integrations/payment-events`, thiếu CSRF | Browser fallback | CSRF từ chối |
-| `POST /integrations/payment-events/other`, thiếu token | Browser fallback | CSRF từ chối |
-| `GET /register` anonymous | Browser fallback | Được `permitAll` |
-| `OPTIONS /api/m2m/orders` CORS preflight | Bearer-only/CORS | Theo CORS policy, không lỗi CSRF |
-| Route khác không nằm trong hai chain chuyên dụng | Fallback | Không bị bỏ khỏi bảo vệ Spring Security |
+| `POST /web/orders`, valid session, no CSRF token | Browser fallback | Rejected by CSRF |
+| Same request, invalid token | Browser fallback | Rejected by CSRF |
+| Same request, valid token | Browser fallback | Proceeds to authorization/business logic |
+| `POST /register`, anonymous, no token | Browser fallback | Rejected by CSRF despite `permitAll` |
+| `POST /register`, anonymous, valid token | Browser fallback | Proceeds to registration |
+| `POST /api/m2m/orders`, valid JWT + scope, no CSRF | Bearer-only | Processed per business logic |
+| Same route, missing JWT | Bearer-only | Rejected by authentication |
+| Same route, bad JWT, plus **valid session cookie** | Bearer-only | **No fallback** to session |
+| Same route, valid session cookie only | Bearer-only | **Not authenticated** by cookie |
+| Same route, valid JWT missing scope | Bearer-only | Rejected by authorization |
+| `PATCH /api/m2m/orders`, valid JWT | Bearer-only | Blocked by `denyAll` per example |
+| `POST /integrations/payment-events`, valid signature | Webhook | No CSRF required; passes verifier |
+| Same route, bad/missing signature | Webhook | Rejected by verifier before business logic |
+| `PUT /integrations/payment-events`, no CSRF | Browser fallback | Rejected by CSRF |
+| `POST /integrations/payment-events/other`, no token | Browser fallback | Rejected by CSRF |
+| `GET /register` anonymous | Browser fallback | Allowed by `permitAll` |
+| `OPTIONS /api/m2m/orders` CORS preflight | Bearer-only/CORS | Handled by CORS policy; no CSRF error |
+| Other routes outside the two specialized chains | Fallback | Still covered by Spring Security protection |
 
-**Đặc biệt:** test cookie-only phải sử dụng một session web **thực sự hợp lệ**. Cookie giả luôn bị từ chối và không chứng minh rằng hệ thống không có đường fallback.
+**Crucially:** cookie-only tests must use a **genuinely valid web session**. Fake cookies always fail and cannot prove your system lacks a fallback path.
 
-### 8.2. Servlet với MockMvc: xác minh CSRF của browser chain
+### 8.2. Servlet with MockMvc: Verifying Browser-Chain CSRF
 
-Giả định test đã tích hợp Spring Security filters, `POST /web/orders` có handler tạo đơn trả 201 khi body hợp lệ và user `alice` có đủ quyền.
+Assume tests wire Spring Security filters, `POST /web/orders` returns 201 for valid payloads, and user `alice` has required authorities.
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -524,9 +524,9 @@ void webOrderWithInvalidCsrfIsRejected() throws Exception {
 }
 ```
 
-Kỳ vọng 201 chỉ đúng nếu handler/test fixture trả 201. `with(user(...))` phù hợp để kiểm tra CSRF/authorization của web chain, nhưng **không phù hợp để chứng minh cookie fallback** vì nó gắn authentication giả lập vào security context test.
+Expecting 201 holds only if your handler/test fixture returns 201. `with(user(...))` works for testing web-chain CSRF/authorization, yet **must not be used to disprove cookie fallback** because it injects mocked authentication directly into the test security context.
 
-### 8.3. Servlet: test bearer chain và webhook
+### 8.3. Servlet: Testing Bearer Chain and Webhooks
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -543,15 +543,15 @@ void bearerPostWithMockJwtDoesNotNeedCsrf() throws Exception {
 }
 ```
 
-`jwt()` chỉ là test helper giả lập authentication; test integration với signed JWT, issuer/audience/scope thực mới đánh giá đầy đủ JWT decoder. Với webhook, cần tạo body và chữ ký hợp lệ theo hợp đồng nhà cung cấp, gọi `POST /integrations/payment-events` không CSRF token và kiểm tra xử lý một lần. Gọi cùng route với chữ ký sai hoặc sự kiện replay phải bị từ chối/bỏ qua side effect.
+`jwt()` is only a test helper mocking authentication; integration tests using real signed JWTs, issuers, audiences, and scopes are needed to fully validate the JWT decoder. For webhooks, construct a valid body and signature per provider contract, call `POST /integrations/payment-events` without a CSRF token, and assert single execution. Calling the same route with an invalid signature or replayed event must be rejected/skip side effects.
 
-Thêm test `PUT /integrations/payment-events` thiếu token và `POST /integrations/payment-events/other` thiếu token để chứng minh những request **không** lọt vào webhook chain.
+Add tests for `PUT /integrations/payment-events` without a token and `POST /integrations/payment-events/other` without a token to prove those requests **do not** enter the webhook chain.
 
-**Test không fallback:** Tạo session bằng luồng đăng nhập test thực, chứng minh session đó được web chain nhận, rồi dùng chính session ấy để gọi bearer endpoint **không** có bearer và với bearer sai. Request phải bị từ chối; không dùng `with(user())` hoặc `with(jwt())` cho negative test này.
+**No-fallback test:** Create a session via real test login, prove that session accesses the web chain, then reuse that exact session to call the bearer endpoint **without** a bearer token and with an invalid bearer token. Both must be rejected; never use `with(user())` or `with(jwt())` for this negative test.
 
-### 8.4. Reactive với WebTestClient
+### 8.4. Reactive with WebTestClient
 
-Giả định `WebTestClient` đi qua đúng `SecurityWebFilterChain`, handler trả 201 khi payload hợp lệ:
+Assume `WebTestClient` traverses the real `SecurityWebFilterChain` and handlers return 201 for valid payloads:
 
 ```java
 import org.springframework.http.MediaType;
@@ -593,54 +593,54 @@ void reactiveBearerPostDoesNotNeedCsrf() {
 }
 ```
 
-Thêm test bằng **WebSession đã xác thực thật** vào bearer chain mà không bearer; phải thất bại. Đối với webhook WebFlux, test chữ ký đúng/sai, request replay và path/method gần giống để bảo đảm chain matcher đúng.
+Add a test sending a **genuinely authenticated `WebSession`** into the bearer chain without a bearer token; it must fail. For WebFlux webhooks, test valid/invalid signatures, replayed requests, and lookalike paths/methods to verify the chain matcher.
 
-### 8.5. Cách xác nhận chain nào thực sự chạy
+### 8.5. How to Confirm Which Chain Actually Ran
 
-- Bật log chẩn đoán phù hợp cho Spring Security trong môi trường test, theo dõi matcher và bộ lọc từ chối.
-- Gửi cùng endpoint với token CSRF thiếu/sai/đúng để phân biệt lỗi CSRF với lỗi quyền.
-- Với JWT chain, kiểm tra 401 khi bearer thiếu/sai, 403 khi thiếu scope và success khi token/scope đúng.
-- Với webhook, xác minh side effect chỉ xảy ra khi chữ ký và event hợp lệ, không chỉ dựa trên status 2xx.
-- Kiểm tra các security headers dự kiến của từng chain; header do proxy thêm có thể khiến test header đơn lẻ không đủ chứng minh chain.
-- Không kết luận từ 403/302 đơn lẻ; đối chiếu authentication entry point, `CsrfFilter`/`CsrfWebFilter`, authorization và application exceptions.
+- Enable appropriate Spring Security diagnostic logging in test environments to trace matcher selection and rejecting filters.
+- Send requests to the same endpoint with missing, invalid, and valid CSRF tokens to distinguish CSRF errors from authorization errors.
+- On JWT chains, verify 401 on missing/bad bearer, 403 on missing scope, and success when token/scope match.
+- On webhooks, verify side effects occur only when signature and event checks pass, not solely by checking 2xx statuses.
+- Check expected security headers per chain; note that proxy-injected headers alone cannot prove which chain ran.
+- Never draw conclusions from an isolated 403/302; correlate authentication entry points, `CsrfFilter`/`CsrfWebFilter`, authorization, and application exceptions.
 
-## 9. Chẩn đoán các lỗi triển khai thường thấy
+## 9. Diagnosing Common Deployment Bugs
 
-### 9.1. Mobile nhận 403 do CSRF
+### 9.1. Mobile Receives 403 Due to CSRF
 
-Khả năng lớn request mobile đi vào browser chain hoặc bearer chain chưa thực sự tắt CSRF. Kiểm tra `@Order`, `securityMatcher`, path sau reverse proxy, method thực tế và chain khác có match sớm hơn không.
+Most likely mobile requests entered the browser chain, or the bearer chain did not actually disable CSRF. Check `@Order`, `securityMatcher`, post-proxy paths, actual HTTP methods, and whether another chain matched earlier.
 
-### 9.2. Browser POST không token vẫn thành công
+### 9.2. Browser POST Without Token Still Succeeds
 
-Có thể browser route bị match bởi chain CSRF-off có matcher rộng, hoặc fallback chain bị tắt CSRF; cũng có thể `web.ignoring()` bỏ cả filter chain. Kiểm tra đường xác thực cookie, chain selection và các ngoại lệ đang có. Đây là dấu hiệu cần sửa trước khi triển khai.
+A browser route may be caught by a broad CSRF-off chain, CSRF may be disabled on the fallback chain, or `web.ignoring()` may be skipping the filter chain. Audit cookie auth paths, chain selection, and active exemptions. Fix this before deployment.
 
-### 9.3. Request bearer thiếu token bị redirect 302 tới trang login
+### 9.3. Tokenless Bearer Request Redirects (302) to Login
 
-Thông thường bearer API phải trả 401 qua resource-server entry point khi thiếu bearer. Redirect login có thể cho thấy request rơi vào browser chain hoặc entry point chưa đúng. Kiểm tra `@Order` và matcher, không vội thêm `permitAll` để tránh redirect.
+Normally a bearer API returns 401 via its resource-server entry point when missing a bearer token. A login redirect suggests the request hit the browser chain or the wrong entry point is active. Fix `@Order` and matchers; never slap on `permitAll` to hide the redirect.
 
-### 9.4. Webhook đã miễn CSRF nhưng vẫn nhận 403
+### 9.4. CSRF-Exempt Webhook Still Returns 403
 
-Kiểm tra hai khả năng riêng: (1) webhook vào sai chain/CSRF matcher không khớp, (2) authorization hoặc verifier chữ ký từ chối đúng. Request webhook hợp lệ phải có test có chữ ký hợp lệ; request chữ ký sai phải bị từ chối dù không cần CSRF token.
+Check two distinct causes: (1) the webhook hit the wrong chain or missed the CSRF matcher, or (2) authorization or the signature verifier legitimately rejected it. Valid webhook tests must use valid signatures; invalid-signature requests must still be rejected even without CSRF tokens.
 
-### 9.5. CORS preflight thất bại dù POST bearer API hoạt động bằng curl
+### 9.5. CORS Preflight Fails Even Though Bearer API POST Works in curl
 
-curl không chịu CORS của browser. OPTIONS preflight thường thiếu bearer và không yêu cầu CSRF, nhưng chain bearer có thể từ chối nếu không có CORS xử lý đúng. Cấu hình CORS theo origin/method/header cần thiết và kiểm thử từ browser. Không bật wildcard origin với credentials tùy tiện.
+`curl` is not bound by browser CORS. `OPTIONS` preflights typically omit bearer tokens and require no CSRF, yet the bearer chain can reject them without proper CORS integration. Configure CORS with required origins/methods/headers and test from a browser. Never combine wildcard origins with credentials arbitrarily.
 
-### 9.6. Route mới không được bất kỳ chain nào bảo vệ
+### 9.6. New Route Is Unprotected by Any Chain
 
-Nếu các chain đều giới hạn matcher, một route mới `POST /reports/export` có thể lọt ra ngoài Spring Security filters. Kiểm thử fallback hoặc cấu hình một chain cuối bắt những request còn lại và thực thi chính sách bảo mật mặc định.
+If every chain uses narrow matchers, a new route like `POST /reports/export` can fall outside all Spring Security filters. Test fallback coverage or configure a final catch-all chain enforcing default security policy.
 
-### 9.7. Cookie session xác thực được API bearer
+### 9.7. Session Cookie Authenticates a Bearer API
 
-Nếu request có cookie session hợp lệ nhưng không bearer vẫn gọi thành công bearer API, một authentication filter/custom resolver đã phá hợp đồng bearer-only, hoặc request đang đi qua chain khác. Phải loại bỏ fallback trước khi dựa vào việc tắt CSRF.
+If a request carrying only a valid session cookie succeeds on the bearer API, an authentication filter/custom resolver broke the bearer-only contract or the request entered another chain. Eliminate the fallback before relying on disabled CSRF.
 
-### 9.8. Security headers khác nhau khó hiểu
+### 9.8. Confusingly Different Security Headers
 
-Mỗi chain có cấu hình header writer riêng; một chain có thể đặt CSP, chain khác không. Kiểm tra chính sách muốn áp dụng cho response HTML và HTTPS. HSTS thường gắn với HTTPS; CSP cần cấu hình chủ động. Việc tắt CSRF ở một chain **không tự động** tắt toàn bộ headers của chain đó.
+Each chain has its own header writer config; one chain might set CSP while another does not. Audit policies intended for HTML and HTTPS responses. HSTS is normally tied to HTTPS; CSP requires explicit configuration. Disabling CSRF on a chain **does not automatically** disable all headers on that chain.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercise
 
-Một dự án có các bean sau (mã rút gọn):
+A project has these beans (abbreviated):
 
 ```java
 @Bean
@@ -662,43 +662,43 @@ SecurityFilterChain mobile(HttpSecurity http) throws Exception {
 }
 ```
 
-Cả web và mobile dùng ứng dụng này. Mobile gửi `POST /api/m2m/orders` với bearer JWT hợp lệ nhưng nhận 403 thiếu CSRF. Nhóm phát triển định thêm `csrf.disable()` vào bean `first`.
+Both web and mobile clients use this app. Mobile sends `POST /api/m2m/orders` with a valid bearer JWT yet receives 403 for missing CSRF. The development team considers adding `csrf.disable()` to the `first` bean.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao request mobile không vào bean `mobile`?
-2. Nếu tắt CSRF ở `first`, các form web dùng session cookie chịu hậu quả gì?
-3. Sửa cấu hình nào để mobile đi đúng chain, web vẫn có CSRF?
-4. Làm thế nào xác minh không có bearer→cookie fallback?
-5. Nếu thêm webhook riêng, nên đặt chain và matcher thế nào?
+1. Why do mobile requests fail to enter the `mobile` bean?
+2. If CSRF is disabled in `first`, what consequences do cookie-authenticated web forms face?
+3. How should the configuration be fixed so mobile uses the right chain while web retains CSRF?
+4. How do you verify there is no bearer→cookie fallback?
+5. If adding a dedicated webhook, how should its chain and matcher be placed?
 
-**Phân tích đáp án:**
+**Answer Analysis:**
 
-1. `first` không có `securityMatcher` nên match mọi request và có `@Order(1)`. Nó bắt request mobile trước khi chain `mobile` có cơ hội xử lý.
-2. Tắt CSRF ở `first` làm browser-session POST/PUT/PATCH/DELETE mất bảo vệ, dẫn tới nguy cơ CSRF.
-3. Đặt bearer chain có matcher `/api/m2m/**` và `@Order(1)`, browser fallback `@Order(2)` không giới hạn matcher và bật CSRF. Bổ sung authorization scope phù hợp cho API bearer.
-4. Tạo session browser hợp lệ, dùng nó gọi bearer API khi không có bearer hoặc có bearer sai. Cả hai phải bị từ chối. Không mô phỏng bằng security test post-processor gắn authentication trực tiếp.
-5. Thêm chain webhook có ưu tiên cao, matcher **POST + path chính xác**, tắt CSRF **chỉ ở chain đó** và xác minh chữ ký/replay trước nghiệp vụ; hoặc dùng ngoại lệ CSRF hẹp trong một chain phù hợp.
+1. `first` has no `securityMatcher`, so it matches every request, and it carries `@Order(1)`. It intercepts mobile requests before `mobile` is ever evaluated.
+2. Disabling CSRF in `first` strips protection from browser-session POST/PUT/PATCH/DELETE requests, exposing CSRF vulnerabilities.
+3. Give the bearer chain `securityMatcher("/api/m2m/**")` with `@Order(1)`, and give the browser fallback `@Order(2)` without a restrictive matcher and with CSRF enabled. Add proper scope authorization for the bearer API.
+4. Establish a valid browser session and use it to call the bearer API with no bearer token and with an invalid bearer token. Both must be rejected. Never simulate this using test post-processors that inject authentication directly.
+5. Add a high-priority webhook chain matching **POST + exact path**, disable CSRF **only in that chain**, and enforce signature/replay verification ahead of business logic; or use a narrow CSRF exemption inside an appropriate chain.
 
-Không tắt CSRF của chain web để “sửa” một vấn đề **chọn chain sai**.
+Never disable CSRF on the web chain to "fix" a **chain-selection bug**.
 
-## 11. Checklist thiết kế và review
+## 11. Design and Review Checklist
 
-- [ ] Đã kiểm kê endpoint theo method, path, client, credential và hành vi thay đổi trạng thái.
-- [ ] Các chain có `securityMatcher` rõ ràng, chain đặc thù được ưu tiên trước fallback.
-- [ ] Có fallback chain hoặc chính sách bao phủ các request không khớp chain chuyên dụng.
-- [ ] Không nhầm `securityMatcher` với authorization `requestMatchers`/`pathMatchers`.
-- [ ] Browser/session chain bật CSRF và có cơ chế phân phối token cho form/SPA.
-- [ ] Bearer-only chain chỉ nhận bearer header, JWT được xác minh và không có cookie/Basic/session fallback.
-- [ ] Webhook chain chỉ khớp đúng method/path, bắt buộc xác minh chữ ký và chống replay.
-- [ ] Không suy `permitAll` đồng nghĩa miễn CSRF hoặc bỏ cả security chain.
-- [ ] Không dùng `web.ignoring()` hay ngoại lệ `/api/**` rộng để né kiểm tra CSRF.
-- [ ] Có test path chồng lấn, method khác, URL gần giống và path sau proxy/context path.
-- [ ] Có test browser POST token thiếu/sai/đúng; bearer API thiếu/sai JWT và thiếu scope.
-- [ ] Có test bearer API chỉ mang **session cookie hợp lệ** và bearer sai + cookie hợp lệ.
-- [ ] Có test webhook chữ ký đúng/sai, timestamp/replay và không lặp side effect.
-- [ ] OPTIONS preflight được CORS xử lý, không nhầm lỗi CORS với lỗi CSRF.
-- [ ] Security headers, CSP, HSTS, HTTP firewall và session được đánh giá theo từng chain.
-- [ ] Log/tracing đủ xác định chain, filter và nguyên nhân 401/403/302 mà không lộ token.
+- [ ] Endpoints are inventoried by method, path, client, credentials, and state-changing behavior.
+- [ ] Chains define clear `securityMatcher` scopes, with specialized chains prioritized before the fallback.
+- [ ] A fallback chain or policy covers all requests not matched by specialized chains.
+- [ ] `securityMatcher` is never confused with authorization `requestMatchers`/`pathMatchers`.
+- [ ] The browser/session chain enables CSRF and distributes tokens properly to forms/SPAs.
+- [ ] The bearer-only chain accepts only bearer headers, validates JWTs, and has zero cookie/Basic/session fallback.
+- [ ] The webhook chain matches only exact method/path and enforces signature and anti-replay verification.
+- [ ] `permitAll` is never assumed to waive CSRF or bypass the security chain.
+- [ ] `web.ignoring()` or broad `/api/**` exemptions are never used to dodge CSRF checks.
+- [ ] Tests cover overlapping paths, differing methods, lookalike URLs, and post-proxy/context-path routing.
+- [ ] Tests cover browser POSTs with missing/invalid/valid tokens, and bearer APIs with missing/bad JWTs or missing scopes.
+- [ ] Tests cover bearer APIs receiving **valid session cookies only** and bad bearer + valid cookies.
+- [ ] Tests cover webhooks with valid/invalid signatures, timestamps/replays, and idempotency.
+- [ ] OPTIONS preflights are handled by CORS without confusing CORS errors for CSRF errors.
+- [ ] Security headers, CSP, HSTS, HTTP firewall, and sessions are evaluated per chain.
+- [ ] Logs/tracing identify the chain, filter, and root cause of 401/403/302 responses without exposing tokens.
 
-**Ghi nhớ:** Với nhiều Spring Security chain, **request được chọn vào một chain trước khi chính sách CSRF của chain đó có hiệu lực**. Hãy thiết kế matcher và thứ tự chain theo hợp đồng credential rõ ràng: web session cần CSRF, bearer-only có thể tắt CSRF sau khi loại bỏ cookie fallback, webhook có chữ ký riêng được miễn hẹp. Một fallback chain được kiểm thử giúp tránh các request vô tình đi ngoài hệ thống bảo vệ trên cả Servlet và Reactive.
+**Remember:** With multiple Spring Security chains, **a request is routed into a chain before that chain's CSRF policy takes effect**. Design matchers and chain ordering around explicit credential contracts: web sessions require CSRF, bearer-only chains can disable CSRF once cookie fallback is eliminated, and independently signed webhooks receive narrow exemptions. A tested fallback chain prevents requests from accidentally slipping outside protection on both Servlet and Reactive stacks.

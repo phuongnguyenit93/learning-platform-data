@@ -1,75 +1,75 @@
-# Xử lý ô trống, nội dung nhiều dòng và chuỗi quá dài
+# Handling Empty Cells, Multi-Line Content, and Overly Long Strings
 
-Khi hiển thị dữ liệu trong bảng CLI, các ô không phải lúc nào cũng chứa một chuỗi ngắn, gọn. Một ô có thể là `null`, chuỗi rỗng, nội dung có nhiều dòng, đường dẫn rất dài hoặc mô tả vượt quá chiều rộng terminal. Nếu không chuẩn hóa, bảng có thể khó đọc, lệch cột hoặc chiếm quá nhiều màn hình.
+When displaying data in a CLI table, cells do not always contain short, tidy strings. A cell can be `null`, an empty string, multi-line content, a very long path, or a description that exceeds the terminal width. Without normalization, the table can become hard to read, misaligned, or take up too much of the screen.
 
-Spring Shell 4.x cung cấp table API để tách việc định dạng giá trị, tính chiều rộng cột, wrap nội dung và căn chỉnh. Bài viết hướng dẫn cách xử lý các trường hợp dữ liệu này bằng `Formatter`, `TextWrapper`, `SizeConstraints` và `CellMatcher`, đồng thời lưu ý về Unicode và dữ liệu không đáng tin cậy.
+Spring Shell 4.x provides a table API that separates value formatting, column width calculation, content wrapping, and alignment. This guide shows how to handle these data cases with `Formatter`, `TextWrapper`, `SizeConstraints`, and `CellMatcher`, along with notes on Unicode and untrusted data.
 
-## 1. Một ô bảng có thể chứa nhiều dạng dữ liệu
+## 1. Table Cells Can Hold Many Kinds of Data
 
-Trước khi chọn cách hiển thị, hãy phân biệt các trường hợp sau:
+Before choosing a presentation, distinguish the following cases:
 
-| Giá trị nguồn | Ý nghĩa có thể có | Cách hiển thị gợi ý |
+| Source value | Possible meaning | Recommended display |
 |---|---|---|
-| `null` | Không có giá trị hoặc chưa được cung cấp | `—` hoặc `(not set)` |
-| `""` | Giá trị có mặt nhưng rỗng | `(empty)` |
-| `"   "` | Chỉ chứa khoảng trắng | `(blank)` hoặc chuẩn hóa thành rỗng |
-| `"Line 1\nLine 2"` | Nội dung có xuống dòng có chủ đích | Giữ dòng hoặc wrap theo chiều rộng cột |
-| URL/path/hash dài | Chuỗi không có điểm ngắt tự nhiên | Rút gọn có dấu `...` hoặc cho phép cuộn/xem chi tiết |
-| Mô tả dài có dấu cách | Văn bản tự nhiên | Wrap tại ranh giới từ |
-| Tiếng Việt, CJK hoặc emoji | Ký tự có độ rộng hiển thị khác nhau | Đo theo terminal columns, không theo `String.length()` |
+| `null` | No value or not yet provided | `—` or `(not set)` |
+| `""` | Value is present but empty | `(empty)` |
+| `"   "` | Contains only whitespace | `(blank)` or normalize to empty |
+| `"Line 1\nLine 2"` | Content with intentional line breaks | Preserve lines or wrap to column width |
+| Long URL/path/hash | String without natural break points | Truncate with `...` or allow scrolling/detail view |
+| Long description with spaces | Natural prose | Wrap at word boundaries |
+| Vietnamese, CJK, or emoji | Characters with varying display widths | Measure in terminal columns, not `String.length()` |
 
-Không nên gộp mọi trường hợp thành một chuỗi trống. `null`, empty và blank có thể mang ý nghĩa nghiệp vụ khác nhau. Chọn placeholder phù hợp với dữ liệu mà command đang hiển thị.
+Do not collapse all cases into an empty string. `null`, empty, and blank can carry distinct business meanings. Choose placeholders that fit the data the command displays.
 
-## 2. Pipeline render của table trong Spring Shell 4
+## 2. Table Rendering Pipeline in Spring Shell 4
 
-Spring Shell 4 có table API trong package `org.springframework.shell.jline.tui.table`. `Table` nhận một `TableModel` chứa dữ liệu thô. Khi render, các bước chính diễn ra theo thứ tự:
+Spring Shell 4 places its table API in the `org.springframework.shell.jline.tui.table` package. `Table` takes a `TableModel` containing raw data. During rendering, the main steps run in order:
 
-1. **Formatter:** chuyển giá trị của cell thành một hoặc nhiều dòng văn bản.
-2. **Size constraints:** xác định chiều rộng tối thiểu và tối đa của từng cột.
-3. **Text wrapper:** wrap hoặc crop các dòng theo chiều rộng cột đã tính.
-4. **Aligner:** căn trái, giữa hoặc phải và đệm khoảng trắng để các cell thẳng hàng.
+1. **Formatter:** converts a cell value into one or more lines of text.
+2. **Size constraints:** determines the minimum and maximum width of each column.
+3. **Text wrapper:** wraps or crops lines to the calculated column width.
+4. **Aligner:** aligns left, center, or right and pads spaces so cells line up.
 
-`TableBuilder` mặc định dùng `toString()` để định dạng, tách chuỗi theo newline, tự tính kích thước cột, wrap tại dấu cách và căn trái. Có thể thay đổi từng chiến lược cho tất cả cell, một cột, một hàng, một vị trí hoặc các cell có kiểu dữ liệu cụ thể thông qua `CellMatcher`.
+By default, `TableBuilder` formats with `toString()`, splits strings on newlines, auto-sizes columns, wraps at spaces, and left-aligns. You can override each strategy for all cells, a column, a row, a single cell, or cells of a specific type via `CellMatcher`.
 
-Các API quan trọng:
+Key APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `TableModel` / `TableModelBuilder` | Cung cấp dữ liệu theo hàng và cột |
-| `Formatter` | Chuyển một giá trị thành `String[]` dòng hiển thị |
-| `SizeConstraints` | Quyết định chiều rộng cell/cột |
-| `TextWrapper` | Wrap hoặc crop nội dung theo chiều rộng |
-| `Aligner` | Căn chỉnh nội dung trong cell |
-| `CellMatchers` | Chọn cell cần áp dụng formatter, sizer, wrapper hoặc aligner |
-| `Table.render(int)` | Render bảng theo chiều rộng terminal được truyền vào |
+| `TableModel` / `TableModelBuilder` | Supplies data by row and column |
+| `Formatter` | Converts a value into a `String[]` of display lines |
+| `SizeConstraints` | Determines cell/column width |
+| `TextWrapper` | Wraps or crops content to width |
+| `Aligner` | Aligns content inside a cell |
+| `CellMatchers` | Selects cells for applying a formatter, sizer, wrapper, or aligner |
+| `Table.render(int)` | Renders the table for the given terminal width |
 
-## 3. Xử lý `null`, empty và blank trước khi render
+## 3. Handling `null`, Empty, and Blank Before Rendering
 
-`TableModel.getValue(row, column)` cho phép trả về `null`. Vì vậy, ứng dụng nên xác định cách hiển thị giá trị thiếu thay vì để người dùng phải đoán ý nghĩa của chuỗi `null` hoặc một ô trắng.
+`TableModel.getValue(row, column)` is allowed to return `null`. Therefore, an application should define how missing values appear rather than leaving users to guess what `"null"` or a blank cell means.
 
-Ví dụ quy ước:
+Example convention:
 
 ```text
 ID    NAME       EMAIL
 101   An         an@example.com
-102   Bình       —
+102   Binh       —
 103   Chi        (empty)
-104   Dũng       (blank)
+104   Dung       (blank)
 ```
 
-Trong bảng trên:
+In the table above:
 
-- `—` biểu thị giá trị nguồn là `null`.
-- `(empty)` biểu thị chuỗi có tồn tại nhưng không có ký tự.
-- `(blank)` biểu thị chuỗi chỉ có khoảng trắng.
+- `—` indicates the source value is `null`.
+- `(empty)` indicates a string exists but has zero characters.
+- `(blank)` indicates a string containing only whitespace.
 
-Nếu ứng dụng không cần phân biệt empty và blank, có thể chuẩn hóa cả hai thành cùng một placeholder. Hãy dùng một quy tắc nhất quán trong mọi command để người dùng không phải học nhiều cách hiểu.
+If the application does not need to distinguish empty and blank, you can normalize both to the same placeholder. Use one consistent convention across all commands so users do not have to learn multiple interpretations.
 
-Nếu terminal/font không hiển thị tốt dấu gạch ngang dài `—`, dùng placeholder ASCII như `(none)` hoặc `-` để bảo đảm tương thích.
+If a terminal or font does not render the em dash `—` cleanly, use an ASCII placeholder such as `(none)` or `-` to ensure compatibility.
 
-### Tạo formatter xử lý giá trị rỗng và xuống dòng
+### Creating a Formatter for Empty Values and Line Breaks
 
-`DefaultFormatter` dùng `Object.toString()` và tách nội dung theo newline. Khi cần placeholder riêng cho `null`, empty và blank, hãy tạo `Formatter` tùy chỉnh.
+`DefaultFormatter` uses `Object.toString()` and splits content on newlines. When you need dedicated placeholders for `null`, empty, and blank values, write a custom `Formatter`.
 
 ```java
 import org.jline.utils.AttributedString;
@@ -106,21 +106,21 @@ public class SafeCellFormatter implements Formatter {
 }
 ```
 
-`AttributedString.stripAnsi(...)` loại bỏ ANSI escape sequence khỏi dữ liệu cell; bước lọc tiếp theo loại bỏ control characters còn lại nhưng vẫn giữ newline. `split("\\n", -1)` giữ lại dòng rỗng ở cuối chuỗi. Điều này hữu ích nếu nội dung nhiều dòng có xuống dòng cuối mang ý nghĩa. Nếu không cần bảo toàn dòng rỗng cuối, có thể dùng chính sách chuẩn hóa khác, nhưng nên quyết định rõ để tránh kết quả không nhất quán.
+`AttributedString.stripAnsi(...)` strips ANSI escape sequences from cell data; the subsequent filter removes remaining control characters while preserving newlines. `split("\\n", -1)` preserves trailing empty lines. This is useful when multi-line content has a meaningful trailing newline. If preserving trailing empty lines is unnecessary, use a different normalization policy, but decide explicitly to avoid inconsistent output.
 
-Với dữ liệu đến từ bên ngoài, cần cân nhắc loại bỏ các ký tự điều khiển không mong muốn trước khi render. Giữ newline có chủ đích, chuẩn hóa tab thành dấu cách và loại bỏ ESC/control characters không cần thiết để nội dung không làm hỏng bố cục terminal.
+For data from external sources, consider stripping unwanted control characters before rendering. Keep intentional newlines, normalize tabs to spaces, and remove unnecessary ESC/control characters so data cannot corrupt the terminal layout.
 
-## 4. Nội dung nhiều dòng trong một cell
+## 4. Multi-Line Content Inside a Cell
 
-Một cell có thể chứa ghi chú, mô tả, địa chỉ hoặc lỗi gồm nhiều dòng. Spring Shell table formatter có thể chuyển nội dung đó thành mảng `String[]`; mỗi phần tử là một dòng trong cùng cell.
+A cell may contain notes, descriptions, addresses, or errors spanning multiple lines. A Spring Shell table formatter can turn that content into a `String[]` array, where each element is one line in the same cell.
 
-Ví dụ dữ liệu:
+Example data:
 
 ```java
 String note = "Import started\n3 rows skipped\nCompleted with warnings";
 ```
 
-Khi đưa vào table, nội dung có thể được hiển thị thành nhiều dòng trong cùng một hàng:
+When placed in a table, the content can appear across multiple lines within the same row:
 
 ```text
 +------+----------+-----------------------------+
@@ -132,28 +132,28 @@ Khi đưa vào table, nội dung có thể được hiển thị thành nhiều 
 +------+----------+-----------------------------+
 ```
 
-Các cell khác trên cùng một hàng được căn theo chiều cao của cell nhiều dòng nhất. Vì vậy, bảng có thể cao hơn số bản ghi. Đây là hành vi phù hợp khi cần giữ nội dung, nhưng không nên để các cột mô tả dài khiến bảng chiếm nhiều trang terminal.
+Other cells in the same row are sized to match the height of the tallest multi-line cell. As a result, the table can become taller than the number of records. This behavior is appropriate when content must be preserved, but avoid letting long description columns make tables span pages of terminal output.
 
-### Chuẩn hóa newline
+### Normalizing Newlines
 
-Nguồn dữ liệu có thể dùng nhiều kiểu line ending:
+Data sources can use different line endings:
 
 - `\n`: Unix/Linux/macOS.
 - `\r\n`: Windows.
-- `\r`: một số dữ liệu cũ hoặc hệ thống đặc thù.
+- `\r`: some legacy data or specialized systems.
 
-Nên chuẩn hóa về `\n` trước khi split. Nếu không, một chuỗi có `\r\n` có thể tạo ra ký tự `\r` còn sót ở cuối dòng.
+Normalize to `\n` before splitting. Otherwise, a string containing `\r\n` can leave stray `\r` characters at the end of lines.
 
-### Giữ hay gộp dòng trống?
+### Preserving or Collapsing Blank Lines?
 
-Hai nội dung sau không nhất thiết có cùng ý nghĩa:
+The following two pieces of content do not necessarily have the same meaning:
 
 ```text
 First line
 Second line
 ```
 
-và:
+and:
 
 ```text
 First line
@@ -161,13 +161,13 @@ First line
 Second line
 ```
 
-Trường hợp thứ hai có một dòng trống có chủ đích. Nếu dữ liệu là ghi chú do người dùng nhập, giữ dòng trống giúp bảo toàn cách trình bày. Nếu dữ liệu là log hoặc nội dung máy sinh, có thể chuẩn hóa nhiều dòng trống liên tiếp thành một dòng để giảm chiều cao bảng.
+The second case has an intentional blank line. If the data is user-entered notes, keeping blank lines preserves formatting. If the data is logs or machine-generated text, collapsing consecutive blank lines into one can reduce table height.
 
-## 5. Áp dụng formatter cho một cột bằng `CellMatchers`
+## 5. Applying a Formatter to One Column with `CellMatchers`
 
-Không phải cột nào cũng cần cùng một quy tắc. Ví dụ ID cần hiển thị nguyên vẹn, cột status ngắn, còn cột note cần placeholder và multiline formatting.
+Not every column needs the same rules. For instance, an ID should appear verbatim, a status column stays short, and a note column needs placeholders and multi-line formatting.
 
-Ví dụ tạo bảng:
+Example table setup:
 
 ```java
 import org.springframework.shell.jline.tui.table.CellMatchers;
@@ -201,33 +201,33 @@ Table table = builder.build();
 String rendered = table.render(100);
 ```
 
-`CellMatchers.column(2)` chọn cột `NOTE` vì chỉ số cột bắt đầu từ `0`. `SafeCellFormatter` chuyển `null` thành placeholder và tách multiline. `DelimiterTextWrapper` wrap các dòng tại ranh giới từ khi cần.
+`CellMatchers.column(2)` selects the `NOTE` column because column indices start at `0`. `SafeCellFormatter` converts `null` into a placeholder and splits multi-line strings. `DelimiterTextWrapper` wraps lines at word boundaries when needed.
 
-Các matcher thông dụng:
+Common matchers:
 
-| Matcher | Phạm vi |
+| Matcher | Scope |
 |---|---|
-| `CellMatchers.table()` | Tất cả cell |
-| `CellMatchers.column(2)` | Mọi cell trong cột thứ ba |
-| `CellMatchers.row(1)` | Mọi cell trong hàng thứ hai |
-| `CellMatchers.at(1, 2)` | Một cell tại hàng 1, cột 2 |
-| `CellMatchers.ofType(String.class)` | Các cell có giá trị thuộc kiểu `String` |
+| `CellMatchers.table()` | All cells |
+| `CellMatchers.column(2)` | Every cell in the third column |
+| `CellMatchers.row(1)` | Every cell in the second row |
+| `CellMatchers.at(1, 2)` | Single cell at row 1, column 2 |
+| `CellMatchers.ofType(String.class)` | Cells whose values are of type `String` |
 
-Chọn matcher hẹp nhất đáp ứng mục tiêu để formatter không vô tình thay đổi các cột có quy tắc dữ liệu khác.
+Choose the narrowest matcher that satisfies your goal so the formatter does not accidentally alter columns with different data rules.
 
-## 6. Wrap văn bản dài theo ranh giới từ
+## 6. Wrapping Long Text at Word Boundaries
 
-Với mô tả tự nhiên có dấu cách, wrap thường dễ đọc hơn cắt chuỗi. Spring Shell cung cấp `DelimiterTextWrapper`, mặc định wrap tại dấu cách.
+For natural-language descriptions containing spaces, wrapping is usually easier to read than truncation. Spring Shell provides `DelimiterTextWrapper`, which wraps at spaces by default.
 
-Ví dụ một nội dung dài:
+Example long content:
 
 ```text
 The import process validates every customer record before writing the result to the database.
 ```
 
-Nếu chiều rộng cột là 30 ký tự, nội dung có thể được chia thành các dòng ngắn hơn tại ranh giới từ thay vì bị cắt giữa một từ.
+If the column width is 30 characters, the text can be split into shorter lines at word boundaries instead of cutting mid-word.
 
-`TextWrapper.wrap(String[] original, int columnWidth)` nhận các dòng đã format và chiều rộng cột. Mỗi dòng kết quả phải có độ dài đúng bằng `columnWidth` theo hợp đồng API; wrapper có thể trả về nhiều dòng hơn đầu vào khi wrap.
+`TextWrapper.wrap(String[] original, int columnWidth)` receives the formatted lines and the column width. Per the API contract, each resulting line must have length equal to `columnWidth`; the wrapper may return more lines than the input when wrapping.
 
 ```java
 builder.on(CellMatchers.column(2))
@@ -235,31 +235,31 @@ builder.on(CellMatchers.column(2))
         .and();
 ```
 
-Đối với văn bản có delimiter khác dấu cách, có thể khởi tạo `DelimiterTextWrapper` với delimiter phù hợp. Tuy nhiên, không nên chọn delimiter tùy tiện nếu nó có thể xuất hiện bên trong dữ liệu và làm thay đổi ý nghĩa.
+For text using a delimiter other than space, you can instantiate `DelimiterTextWrapper` with the appropriate delimiter. However, avoid picking an arbitrary delimiter if it can appear inside the data and alter meaning.
 
-## 7. Xử lý chuỗi dài không có điểm ngắt tự nhiên
+## 7. Handling Long Strings Without Natural Break Points
 
-`DelimiterTextWrapper` phù hợp với văn bản có khoảng trắng. Nhưng một chuỗi như URL, hash, UUID, mã giao dịch hoặc đường dẫn dài có thể không có dấu cách. Nếu không có điểm ngắt, cột có thể rộng bất thường hoặc nội dung khó đọc.
+`DelimiterTextWrapper` works well for prose with spaces. However, a string such as a URL, hash, UUID, transaction ID, or long path may contain no spaces. Without break points, the column can become unusually wide or hard to read.
 
-Ví dụ:
+Example:
 
 ```text
 https://storage.example.com/archive/2026/11/customer-export-very-long-file-name.csv
 ```
 
-Có ba chiến lược chính:
+There are three main strategies:
 
-| Chiến lược | Cách dùng | Phù hợp khi |
+| Strategy | Usage | Best when |
 |---|---|---|
-| Wrap theo delimiter | Chia văn bản tại dấu cách hoặc delimiter đã chọn | Mô tả, ghi chú, địa chỉ |
-| Break token | Chia một token dài thành các đoạn | Hash, path, chuỗi kỹ thuật có thể đọc từng đoạn |
-| Truncate có dấu hiệu | Giữ phần đầu và thêm `...` | Bảng tổng quan cần gọn; giá trị đầy đủ có thể xem riêng |
+| Delimiter wrapping | Split text at spaces or a chosen delimiter | Descriptions, notes, addresses |
+| Token breaking | Split a long token into segments | Hashes, paths, technical strings readable in chunks |
+| Truncation with indicator | Keep the prefix and append `...` | Summary tables must stay compact; full value is viewable separately |
 
-Không nên âm thầm cắt mất phần cuối của ID hoặc URL nếu người dùng cần sao chép chính xác. Nếu truncate, hãy cung cấp command xem chi tiết hoặc cách lấy giá trị đầy đủ.
+Do not silently cut off the end of an ID or URL if users need to copy the exact value. If you truncate, provide a detail command or a way to retrieve the full value.
 
-### Giới hạn chiều rộng cột
+### Constraining Column Width
 
-`AbsoluteWidthSizeConstraints` áp dụng chiều rộng cố định cho cell. Có thể kết hợp nó với một wrapper để bảo đảm nội dung không làm cột phình quá mức.
+`AbsoluteWidthSizeConstraints` applies a fixed width to a cell. Combine it with a wrapper to ensure content does not over-expand the column.
 
 ```java
 import org.springframework.shell.jline.tui.table.AbsoluteWidthSizeConstraints;
@@ -270,11 +270,11 @@ builder.on(CellMatchers.column(2))
         .and();
 ```
 
-Chiều rộng `24` là ví dụ. Cần tính tổng chiều rộng các cột, border và khoảng cách để không vượt quá terminal. Nếu tổng kích thước tối thiểu của các cột lớn hơn chiều rộng terminal, bảng vẫn có thể bị tràn ngang.
+The width `24` is an example. Account for the total width of all columns, borders, and spacing so it does not exceed the terminal. If the sum of minimum column sizes exceeds the terminal width, the table can still overflow horizontally.
 
-### Wrapper truncate đơn giản cho dữ liệu ASCII
+### Simple Truncating Wrapper for ASCII Data
 
-Với mã kỹ thuật chỉ gồm ASCII, có thể tạo wrapper cắt chuỗi và thêm `...`. Ví dụ này chỉ dành cho ASCII vì nó dùng `String.length()` làm độ rộng; không dùng trực tiếp cho tiếng Việt, CJK hoặc emoji.
+For technical codes consisting strictly of ASCII, you can build a wrapper that truncates strings and appends `...`. This example is for ASCII only because it uses `String.length()` as width; do not use it directly for Vietnamese, CJK, or emoji.
 
 ```java
 import java.util.Arrays;
@@ -307,7 +307,7 @@ public class AsciiEllipsisWrapper implements TextWrapper {
 }
 ```
 
-Áp dụng wrapper:
+Applying the wrapper:
 
 ```java
 builder.on(CellMatchers.column(0))
@@ -316,58 +316,58 @@ builder.on(CellMatchers.column(0))
         .and();
 ```
 
-Đây là lựa chọn cho cột mã ASCII cần hiển thị gọn. Nếu giá trị là nội dung đa ngôn ngữ, cần wrapper đo theo terminal columns và không cắt giữa grapheme cluster.
+This is an option for ASCII code columns that need compact display. If values contain multilingual content, you need a wrapper that measures in terminal columns and does not split inside a grapheme cluster.
 
-## 8. Phân biệt wrap và truncate
+## 8. Distinguishing Wrap and Truncate
 
-Wrap và truncate giải quyết hai mục tiêu khác nhau:
+Wrapping and truncating serve two different goals:
 
-- **Wrap:** giữ toàn bộ nội dung, tăng số dòng trong cell.
-- **Truncate:** giảm số ký tự hiển thị, giữ bảng gọn hơn nhưng không còn toàn bộ nội dung trong cell.
+- **Wrap:** preserves all content, increasing the number of lines in the cell.
+- **Truncate:** reduces displayed characters, keeping the table compact at the cost of omitting full content from the cell.
 
-| Loại dữ liệu | Lựa chọn gợi ý | Lý do |
+| Data type | Recommended choice | Reason |
 |---|---|---|
-| Mô tả sản phẩm | Wrap | Người dùng cần đọc đầy đủ nội dung |
-| Ghi chú lỗi | Wrap, có giới hạn số dòng | Giữ thông tin chẩn đoán nhưng tránh bảng quá cao |
-| UUID | Truncate hoặc break token | Giá trị dài, ít điểm ngắt |
-| URL | Truncate trong bảng, xem đầy đủ ở lệnh detail | Giữ bố cục nhưng không mất khả năng truy xuất |
-| Hash | Hiển thị prefix và suffix | Dễ phân biệt các giá trị, vẫn nhận biết được phần đầu/cuối |
-| JSON/XML lớn | Hiển thị summary hoặc số dòng | Bảng không phù hợp để chứa payload lớn |
+| Product description | Wrap | Users need to read the full content |
+| Error notes | Wrap, with a line limit | Preserves diagnostics while avoiding overly tall tables |
+| UUID | Truncate or break token | Long value with few break points |
+| URL | Truncate in table, view full in detail command | Preserves layout without losing access |
+| Hash | Show prefix and suffix | Easy to distinguish values while keeping start/end recognizable |
+| Large JSON/XML | Show summary or line count | Tables are poorly suited to large payloads |
 
-Nếu cần giới hạn chiều cao cell, hãy xác định rõ phần bị lược bỏ và hiển thị dấu `…` hoặc thông tin như `(more)` để người dùng biết còn nội dung. Không nên âm thầm bỏ dòng cuối.
+If you must limit cell height, make the omission clear and display an ellipsis `…` or an indicator like `(more)` so users know more content exists. Never silently drop trailing lines.
 
-## 9. Căn chỉnh và chiều cao của cell nhiều dòng
+## 9. Alignment and Height of Multi-Line Cells
 
-Sau khi formatter và wrapper tạo ra các dòng, aligner quyết định cách căn chỉnh. Spring Shell hỗ trợ căn ngang trái, giữa, phải và căn dọc trên, giữa, dưới.
+After the formatter and wrapper produce lines, the aligner determines how they are positioned. Spring Shell supports horizontal alignment (left, center, right) and vertical alignment (top, middle, bottom).
 
-Các nguyên tắc thường dùng:
+Common guidelines:
 
-- Văn bản và mô tả: căn trái.
-- Số lượng và giá trị tiền: căn phải để dễ so sánh.
-- Trạng thái ngắn: căn giữa nếu bảng có nhiều cột trạng thái.
-- Nội dung nhiều dòng: thường căn dọc trên để dòng đầu bắt đầu cùng vị trí.
+- Text and descriptions: left-align.
+- Quantities and monetary values: right-align for easy comparison.
+- Short statuses: center-align if the table has multiple status columns.
+- Multi-line content: usually top-align vertically so the first line starts at the same position.
 
-Không nên căn giữa các đoạn mô tả dài. Khi cell có nhiều dòng, căn dọc trên giúp người đọc so sánh dòng đầu giữa các hàng dễ hơn.
+Avoid centering long descriptive paragraphs. When cells span multiple lines, vertical top alignment helps readers compare the first line across rows more easily.
 
-Nếu sử dụng `SimpleVerticalAligner` hoặc `SimpleHorizontalAligner`, hãy áp dụng bằng `CellMatcher` cho đúng cột và kiểm tra kết quả sau khi wrapper đã tạo các dòng. Formatter, sizer, wrapper và aligner có quan hệ với nhau; thay đổi thứ tự hoặc chiến lược có thể làm kết quả khác mong đợi.
+If using `SimpleVerticalAligner` or `SimpleHorizontalAligner`, apply them via `CellMatcher` on the appropriate column and inspect the result after the wrapper generates lines. Formatter, sizer, wrapper, and aligner interact; changing their order or strategies can alter the outcome.
 
-## 10. Đo chiều rộng hiển thị của Unicode
+## 10. Measuring Unicode Display Width
 
-Không dùng `String.length()` để quyết định chiều rộng cột cho văn bản đa ngôn ngữ. Java đếm UTF-16 code units, còn terminal hiển thị theo số cột.
+Do not use `String.length()` to determine column widths for multilingual text. Java counts UTF-16 code units, whereas terminals render by column count.
 
-Ví dụ:
+Examples:
 
-| Chuỗi | Đặc điểm |
+| String | Characteristics |
 |---|---|
-| `ABC` | 3 ký tự ASCII, thường chiếm 3 cột |
-| `Tiếng Việt` | Có ký tự có dấu và tổ hợp Unicode; số code unit không luôn bằng cột hiển thị |
-| `你好` | Mỗi ký tự CJK thường chiếm 2 cột terminal |
-| `😀` | Emoji thường chiếm 2 cột, tùy terminal/font |
-| `é` | Chữ `e` kết hợp dấu có thể gồm nhiều code point nhưng hiển thị như một grapheme |
+| `ABC` | 3 ASCII characters, typically occupies 3 columns |
+| `Tiếng Việt` | Contains accented characters and Unicode combining marks; code unit count does not always equal display columns |
+| `你好` | Each CJK character typically occupies 2 terminal columns |
+| `😀` | Emoji typically occupies 2 columns, depending on terminal/font |
+| `é` | Letter `e` with combining acute accent can span multiple code points while rendering as one grapheme |
 
-JLine cung cấp `WCWidth` để tính độ rộng hiển thị của Unicode code point. JLine cũng có các API đo chiều rộng `AttributedString` theo terminal columns. Với các chuỗi phức tạp như emoji ZWJ, cờ hoặc ký tự kết hợp, cần tính theo grapheme cluster thay vì cắt tùy ý theo `char` hoặc code point.
+JLine provides `WCWidth` to compute the display width of a Unicode code point. JLine also offers APIs to measure `AttributedString` width in terminal columns. For complex sequences such as ZWJ emoji, flags, or combining characters, measure by grapheme cluster instead of slicing arbitrarily by `char` or code point.
 
-Ví dụ đo độ rộng của chuỗi bằng JLine:
+Example measuring a string's display width with JLine:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -377,106 +377,106 @@ int terminalColumns = new AttributedString(text).columnLength();
 System.out.println("Display width: " + terminalColumns);
 ```
 
-Nếu tự triển khai wrapper Unicode:
+If you implement a custom Unicode wrapper:
 
-- Dùng API đo display width của JLine thay vì `String.length()`.
-- Không cắt giữa surrogate pair.
-- Không cắt giữa grapheme cluster hoặc chuỗi emoji kết hợp.
-- Xem xét tab, control characters và ANSI style sequence trước khi đo.
-- Kiểm thử trên terminal/font thực tế vì độ rộng emoji và ký tự East Asian Ambiguous có thể khác theo môi trường.
+- Use JLine's display width API instead of `String.length()`.
+- Do not split inside a surrogate pair.
+- Do not split inside a grapheme cluster or combined emoji sequence.
+- Account for tabs, control characters, and ANSI style sequences before measuring.
+- Test on actual target terminals/fonts because emoji and East Asian Ambiguous widths can vary by environment.
 
-## 11. Làm sạch nội dung trước khi đưa vào bảng
+## 11. Sanitizing Content Before Adding to a Table
 
-Dữ liệu trong cell có thể đến từ file import, API bên ngoài, log hoặc người dùng. Không nên giả định nội dung đó luôn là văn bản thuần an toàn.
+Cell data can come from imported files, external APIs, logs, or user input. Never assume the content is always safe plain text.
 
-Trước khi render, cân nhắc:
+Before rendering, consider:
 
-- Chuẩn hóa line ending.
-- Chuyển tab thành khoảng trắng để tránh phụ thuộc tab stop của terminal.
-- Loại bỏ ESC và control characters không được phép.
-- Giới hạn số dòng hoặc tổng độ dài nếu dữ liệu không đáng tin cậy.
-- Không render trực tiếp ANSI sequence do người dùng cung cấp nếu không có chủ đích.
-- Che dữ liệu nhạy cảm như token, mật khẩu, email hoặc thông tin cá nhân theo chính sách của ứng dụng.
+- Normalizing line endings.
+- Converting tabs to spaces to avoid depending on terminal tab stops.
+- Stripping disallowed ESC and control characters.
+- Limiting line count or total length for untrusted data.
+- Avoiding raw rendering of user-supplied ANSI sequences unless intended.
+- Masking sensitive data such as tokens, passwords, emails, or personal information per application policy.
 
-Một cell chứa ký tự điều khiển terminal có thể làm thay đổi màu, di chuyển con trỏ hoặc xóa nội dung ngoài dự kiến. Bảng không nên trở thành kênh thực thi terminal escape sequence từ dữ liệu bên ngoài.
+A cell containing terminal control characters can change colors, move the cursor, or erase content unexpectedly. A table must never become a channel for executing terminal escape sequences from external data.
 
-## 12. Chọn `AutoSizeConstraints`, `NoWrapSizeConstraints` hay chiều rộng cố định
+## 12. Choosing `AutoSizeConstraints`, `NoWrapSizeConstraints`, or Fixed Width
 
-Spring Shell có nhiều chiến lược tính chiều rộng:
+Spring Shell provides several width calculation strategies:
 
-| Sizer | Đặc điểm | Trường hợp dùng |
+| Sizer | Characteristics | Use case |
 |---|---|---|
-| `AutoSizeConstraints` | Tính khoảng chiều rộng dựa trên nội dung và ranh giới dấu cách | Bảng thông thường, nội dung có thể wrap |
-| `NoWrapSizeConstraints` | Dùng chiều dài dòng lớn nhất làm yêu cầu chiều rộng | Bảng cần giữ nguyên dòng và terminal đủ rộng |
-| `AbsoluteWidthSizeConstraints` | Ép chiều rộng cố định | Cột có giới hạn rõ ràng, kết hợp wrapper |
-| `KeyValueSizeConstraints` | Tối ưu cho dạng key-value | Bảng cấu hình hoặc thuộc tính |
+| `AutoSizeConstraints` | Computes width range from content and space boundaries | General tables where content can wrap |
+| `NoWrapSizeConstraints` | Uses the longest line length as width requirement | Tables that must keep lines unbroken in wide terminals |
+| `AbsoluteWidthSizeConstraints` | Forces a fixed width | Columns with explicit bounds, paired with a wrapper |
+| `KeyValueSizeConstraints` | Optimized for key-value layouts | Configuration or property tables |
 
-`NoWrapSizeConstraints` có thể khiến cột rất rộng nếu dữ liệu chứa một chuỗi dài. Tránh dùng nó cho dữ liệu tự do hoặc dữ liệu bên ngoài chưa được giới hạn.
+`NoWrapSizeConstraints` can make a column very wide if data contains a single long string. Avoid it for free-form text or unbounded external data.
 
-Khi dùng chiều rộng cố định, cần chọn wrapper tương ứng. Sizer quyết định kích thước; wrapper quyết định nội dung vừa vào kích thước đó bằng cách wrap hoặc crop.
+When using a fixed width, pair it with a suitable wrapper. The sizer determines the dimension; the wrapper fits content into that dimension by wrapping or cropping.
 
-## 13. Kiểm thử các trường hợp dữ liệu biên
+## 13. Testing Edge-Case Data
 
-Một bảng chỉ nên được đưa vào sử dụng sau khi kiểm tra các loại dữ liệu có thể phá vỡ bố cục.
+A table should only be shipped after testing data shapes that can break its layout.
 
-| Trường hợp | Dữ liệu thử | Kết quả cần xác nhận |
+| Case | Test input | Expected verification |
 |---|---|---|
-| Null | `null` | Hiển thị placeholder đã quy định |
-| Empty | `""` | Phân biệt với null nếu nghiệp vụ cần |
-| Blank | `"   "` | Không tạo ô trắng khó hiểu |
-| Một dòng | `"Ready"` | Căn chỉnh đúng |
-| Nhiều dòng | `"First\nSecond"` | Dòng nằm trong cùng cell |
-| Dòng rỗng ở giữa | `"First\n\nThird"` | Chính sách giữ/gộp dòng rõ ràng |
-| CRLF | `"First\r\nSecond"` | Không còn `\r` ở cuối dòng |
-| Tab | `"A\tB"` | Khoảng cách hiển thị ổn định |
-| Văn bản dài có dấu cách | Một đoạn mô tả dài | Wrap không cắt giữa từ |
-| Token dài không có dấu cách | UUID/hash/URL | Không làm bảng tràn bất ngờ |
-| Unicode | Tiếng Việt, CJK, emoji | Cột không lệch theo display width |
-| ANSI/control | Chuỗi có ESC | Không làm thay đổi terminal ngoài dự kiến |
-| Dòng quá dài | Hàng nghìn ký tự | Có giới hạn hoặc truncate rõ ràng |
+| Null | `null` | Displays the defined placeholder |
+| Empty | `""` | Distinguished from null if required by business rules |
+| Blank | `"   "` | Does not produce confusing empty space |
+| Single line | `"Ready"` | Aligned properly |
+| Multi-line | `"First\nSecond"` | Lines stay inside the same cell |
+| Middle blank line | `"First\n\nThird"` | Clear preserve/collapse policy applied |
+| CRLF | `"First\r\nSecond"` | No trailing `\r` remains |
+| Tab | `"A\tB"` | Consistent spacing in output |
+| Long text with spaces | A long description | Wraps without breaking mid-word |
+| Long token without spaces | UUID/hash/URL | Does not unexpectedly overflow table |
+| Unicode | Vietnamese, CJK, emoji | Columns align by display width |
+| ANSI/control | String with ESC | Does not alter terminal state unexpectedly |
+| Overly long line | Thousands of characters | Explicitly bounded or truncated |
 
-Ngoài unit test formatter và wrapper, nên render bảng ở nhiều chiều rộng khác nhau, ví dụ 60, 80 và 120 cột. Kiểm tra cả trường hợp chỉ có một hàng, không có dữ liệu và có nhiều hàng với độ cao cell khác nhau.
+In addition to unit testing formatters and wrappers, render the table at multiple widths such as 60, 80, and 120 columns. Test single-row, empty-data, and multi-row cases with varying cell heights.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Ô null hiện thành chữ `null` hoặc gây lỗi format | Chưa có quy tắc biểu diễn null | Dùng formatter trả placeholder rõ ràng |
-| Không phân biệt null và empty | Mọi giá trị đều bị chuyển thành chuỗi rỗng | Xác định placeholder cho từng trạng thái |
-| Dòng cuối bị mất | Split newline bỏ phần tử rỗng cuối | Dùng `split("\\n", -1)` nếu cần bảo toàn |
-| Nội dung multiline làm hàng quá cao | Không giới hạn số dòng hoặc độ dài | Giới hạn dòng và cung cấp lệnh xem chi tiết |
-| Cột rộng bất thường | Dữ liệu có token dài không chứa delimiter hoặc dùng `NoWrapSizeConstraints` | Đặt width cố định và chọn wrapper phù hợp |
-| URL bị cắt giữa ký tự khó đọc | Truncate không có dấu hiệu | Thêm `...` và giữ command detail để xem giá trị đầy đủ |
-| Cột tiếng Việt hoặc CJK lệch | Dùng `String.length()` để tính độ rộng | Dùng display width của JLine và kiểm thử terminal |
-| Emoji bị tách đôi | Cắt chuỗi theo UTF-16 index | Cắt theo grapheme cluster |
-| Tab làm lệch bảng | Giữ tab trong nội dung | Chuẩn hóa tab thành khoảng trắng |
-| ESC làm đổi style hoặc di chuyển con trỏ | Render trực tiếp control sequence từ dữ liệu | Loại bỏ control characters không được phép |
-| Bảng tràn terminal dù đã giới hạn một cột | Tổng chiều rộng tất cả cột và border vượt terminal | Tính ngân sách chiều rộng cho toàn bảng |
+| Null cell prints `null` or throws a formatting error | No rule defined for representing null | Use a formatter returning a clear placeholder |
+| Null and empty look identical | Every value is converted to an empty string | Define separate placeholders for each state |
+| Trailing empty line disappears | Splitting on newline drops trailing empty elements | Use `split("\\n", -1)` if preservation is needed |
+| Multi-line content makes rows too tall | No limit on line count or length | Cap lines and provide a detail command |
+| Unusually wide column | Data contains long tokens without delimiters or uses `NoWrapSizeConstraints` | Set a fixed width and choose an appropriate wrapper |
+| URL cut awkwardly mid-character | Truncation has no visual indicator | Append `...` and keep a detail command for the full value |
+| Vietnamese or CJK columns misalign | Width calculated with `String.length()` | Use JLine display width and test in real terminals |
+| Emoji split in half | String sliced by UTF-16 index | Slice by grapheme cluster |
+| Tabs break table alignment | Raw tabs left in cell content | Normalize tabs to spaces |
+| ESC changes style or moves cursor | Raw control sequences rendered from data | Strip disallowed control characters |
+| Table overflows terminal despite capping one column | Total width of all columns and borders exceeds terminal | Budget widths across the whole table |
 
-## 15. Checklist xử lý cell trước khi render
+## 15. Pre-Render Cell Handling Checklist
 
-- [ ] Đã quy định riêng cách hiển thị `null`, empty và blank.
-- [ ] Đã chuẩn hóa `\r\n`, `\r`, `\n` và tab.
-- [ ] Đã quyết định có giữ dòng trống hay không.
-- [ ] Dùng `Formatter` khi cần chuyển giá trị thành nhiều dòng hoặc placeholder.
-- [ ] Chọn `CellMatcher` đúng phạm vi cột/hàng/cell.
-- [ ] Dùng wrap cho mô tả và truncate có dấu hiệu cho giá trị cần bảng gọn.
-- [ ] Đã xử lý token dài không có dấu cách.
-- [ ] Đã chọn `SizeConstraints` phù hợp với chiều rộng terminal.
-- [ ] Không dùng `String.length()` làm display width cho Unicode.
-- [ ] Không cắt giữa surrogate pair hoặc grapheme cluster.
-- [ ] Đã loại bỏ ANSI/control characters không mong muốn từ dữ liệu ngoài.
-- [ ] Có cách xem giá trị đầy đủ khi cell bị truncate.
-- [ ] Đã kiểm thử ở nhiều terminal width và với dữ liệu biên.
+- [ ] Defined distinct displays for `null`, empty, and blank.
+- [ ] Normalized `\r\n`, `\r`, `\n`, and tabs.
+- [ ] Decided whether to preserve or collapse blank lines.
+- [ ] Used `Formatter` when converting values to multiple lines or placeholders.
+- [ ] Selected `CellMatcher` with the right column/row/cell scope.
+- [ ] Used wrapping for descriptions and indicated truncation where compact tables are needed.
+- [ ] Handled long tokens without spaces.
+- [ ] Chosen `SizeConstraints` suited to terminal width.
+- [ ] Avoided using `String.length()` as display width for Unicode.
+- [ ] Avoided splitting inside surrogate pairs or grapheme clusters.
+- [ ] Stripped unwanted ANSI/control characters from external data.
+- [ ] Provided a way to inspect full values when cells are truncated.
+- [ ] Tested across multiple terminal widths and edge-case inputs.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – `Table` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html) – pipeline format, size constraints, wrapping và alignment.
-2. [Spring Shell 4 – `TableBuilder` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html) – cấu hình formatter, sizer, wrapper và aligner theo cell matcher.
-3. [Spring Shell 4 – `DefaultFormatter` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/DefaultFormatter.html) – `toString()` và tách nội dung theo newline.
-4. [Spring Shell 4 – `TextWrapper` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TextWrapper.html) – hợp đồng wrap theo chiều rộng cột.
-5. [Spring Shell 4 – `TableModel` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModel.html) – mô hình dữ liệu và giá trị cell có thể là `null`.
-6. [JLine 3 – Unicode and display width](https://jline.org/versions/3.x/docs/advanced/attributed-strings/) – attributed text, độ rộng hiển thị và màu terminal.
-7. [JLine – Unicode Support](https://jline.org/docs/advanced/unicode-support/) – Unicode width, East Asian characters, emoji và fallback.
+1. [Spring Shell 4 – `Table` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/Table.html) – pipeline for formatting, size constraints, wrapping, and alignment.
+2. [Spring Shell 4 – `TableBuilder` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableBuilder.html) – configuring formatters, sizers, wrappers, and aligners via cell matchers.
+3. [Spring Shell 4 – `DefaultFormatter` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/DefaultFormatter.html) – `toString()` and splitting content on newlines.
+4. [Spring Shell 4 – `TextWrapper` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TextWrapper.html) – wrapping contract by column width.
+5. [Spring Shell 4 – `TableModel` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/jline/tui/table/TableModel.html) – data model and nullable cell values.
+6. [JLine 3 – Unicode and display width](https://jline.org/versions/3.x/docs/advanced/attributed-strings/) – attributed text, display width, and terminal colors.
+7. [JLine – Unicode Support](https://jline.org/docs/advanced/unicode-support/) – Unicode width, East Asian characters, emoji, and fallbacks.
 
-Một bảng dễ đọc cần xử lý dữ liệu trước khi tính kích thước: quy định placeholder cho ô thiếu, giữ hoặc chuẩn hóa newline, wrap văn bản tự nhiên và giới hạn chuỗi dài có chủ đích. Với dữ liệu Unicode, hãy tính theo số cột terminal thay vì số code unit của Java. Luôn giữ đường truy cập tới giá trị đầy đủ khi bảng chỉ hiển thị bản rút gọn.
+A readable table requires preparing data before calculating dimensions: define placeholders for missing cells, preserve or normalize newlines, wrap natural text, and intentionally constrain long strings. For Unicode content, measure in terminal columns rather than Java code units. Always provide a path to the full value whenever the table displays a shortened summary.

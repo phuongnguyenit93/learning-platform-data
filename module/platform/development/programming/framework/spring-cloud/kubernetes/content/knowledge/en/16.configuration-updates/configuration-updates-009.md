@@ -1,121 +1,121 @@
-# Độ trễ cập nhật và tính nhất quán giữa nhiều Pod
+# Update Latency and Multi-Pod Consistency
 
-## Mục tiêu và bối cảnh
+## Objectives and context
 
-Trong chương **Cập nhật cấu hình** của module **SPRING_CLOUD_KUBERNETES**, điều cần xác minh không chỉ là “ConfigMap đã sửa” mà còn là “những Pod nào đang phục vụ bằng cấu hình nào”. Với nhiều replica, tín hiệu cập nhật, dữ liệu đầu vào và đối tượng dùng cấu hình có thể thay đổi ở những thời điểm khác nhau.
+In the **Configuration Updates** chapter of the **SPRING_CLOUD_KUBERNETES** module, what needs to be verified is not merely “the ConfigMap was edited” but also “which Pods are serving with which configuration.” With multiple replicas, update signals, input data, and configuration-consuming objects can change at different times.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Tách độ trễ truyền dữ liệu, độ trễ áp dụng và thời gian toàn dịch vụ hội tụ.
-- Giải thích vì sao Configuration Watcher hoặc endpoint refresh không tạo ra cập nhật đồng thời trên mọi Pod.
-- Thiết kế phiên bản cấu hình, snapshot và cơ chế đối soát để tránh dùng lẫn hoặc áp dụng ngược phiên bản.
-- Đo trạng thái thực tế trên từng Pod, bao gồm Pod mới và Pod đang kết thúc.
-- Chọn mức nhất quán phù hợp với chính sách nghiệp vụ, bí mật truy cập và khả năng phục vụ của hệ thống.
+- Separate data propagation latency, apply latency, and service-wide convergence time.
+- Explain why Configuration Watcher or the refresh endpoint does not produce simultaneous updates across all Pods.
+- Design configuration versions, snapshots, and reconciliation mechanisms to prevent mixed usage or out-of-order version application.
+- Measure actual state on each Pod, including newly created Pods and terminating Pods.
+- Choose a consistency level suited to business policy, access secrets, and system availability.
 
-Ví dụ xuyên suốt là `shipping-service` có ba Pod. Phiên bản chính sách `101` miễn phí vận chuyển từ `500000` VND; phiên bản `102` nâng ngưỡng lên `600000` VND. Một đơn `550000` VND sẽ nhận kết quả khác nhau tùy Pod đang dùng phiên bản nào. Sự khác biệt này phải được nhìn thấy và được xử lý theo hợp đồng nghiệp vụ.
+The running example is `shipping-service` with three Pods. Policy version `101` grants free shipping starting at `500000` VND; version `102` raises the threshold to `600000` VND. A `550000` VND order receives different outcomes depending on which version a Pod uses. This discrepancy must be visible and handled according to the business contract.
 
-## 1. Cập nhật nguồn không đồng nghĩa mọi Pod đã áp dụng
+## 1. Updating the source does not mean every Pod has applied it
 
-Cần phân biệt bốn lớp trạng thái:
+Distinguish four state layers:
 
-| Lớp | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Layer | Question to answer | Appropriate evidence |
 | --- | --- | --- |
-| Nguồn cấu hình | Đối tượng mong muốn đã được ghi chưa? | Tên nguồn, phiên bản nghiệp vụ và phản hồi API |
-| Đầu vào của Pod | Pod này đã nhìn thấy dữ liệu mới chưa? | Phiên bản trong tệp hoặc dữ liệu client vừa đọc |
-| Đối tượng đang phục vụ | Bean hoặc client thực sự dùng phiên bản nào? | Snapshot của đối tượng được gọi trong luồng nghiệp vụ |
-| Toàn dịch vụ | Tập instance cần thiết đã chuyển chưa? | Quan sát từng Pod và phép kiểm tra chức năng |
+| Configuration source | Has the desired object been written? | Source name, business version, and API response |
+| Pod input | Has this Pod seen the new data yet? | Version inside the file or data just read by the client |
+| Serving object | Which version does the bean or client actually use? | Snapshot of the object invoked in the business flow |
+| Whole service | Have all required instances transitioned? | Per-Pod observation and functional verification |
 
-Kubernetes API có thể đã nhận phiên bản `102` trong khi cả ba Pod còn dùng `101`. Một Pod có thể đã thấy tệp mới nhưng singleton vẫn giữ giá trị cũ. Endpoint kiểm tra đọc trực tiếp tệp mới không chứng minh connection pool hoặc đối tượng tính giá đã đổi.
+The Kubernetes API may already hold version `102` while all three Pods still use `101`. One Pod may already see the new file while its singleton still holds the old value. A test endpoint that reads the new file directly does not prove connection pools or pricing objects changed.
 
-**Hội tụ** trong bài này nghĩa là, sau khi nguồn ổn định và đường truyền cũng như cơ chế áp dụng hoạt động, các instance thuộc phạm vi cuối cùng cùng sử dụng phiên bản mong muốn. Đó là một điều kiện cần thiết kế và quan sát, không phải lời hứa rằng chỉ cần chờ một số giây cố định thì mọi ứng dụng đều tự đồng bộ.
+**Convergence** in this lesson means that, after the source stabilizes and both propagation and application mechanisms operate, the in-scope instances eventually all use the desired version. It is a condition to design and observe, not a promise that waiting a fixed number of seconds automatically synchronizes every application.
 
-Nếu ứng dụng chỉ đọc lúc khởi động, hoặc một lần refresh đã đọc dữ liệu cũ rồi không có lần kiểm tra tiếp, trạng thái chạy có thể không hội tụ dù volume về sau đã cập nhật đúng.
+If an application reads only at startup, or a refresh read old data with no follow-up check, runtime state may fail to converge even after the volume later updates properly.
 
-## 2. Các đường truyền cấu hình có đặc tính độ trễ khác nhau
+## 2. Configuration delivery paths have different latency characteristics
 
-| Đường cấp cấu hình | Điều xảy ra khi nguồn thay đổi | Hệ quả đối với việc hội tụ |
+| Configuration delivery path | What happens when the source changes | Consequence for convergence |
 | --- | --- | --- |
-| Biến môi trường từ ConfigMap/Secret | Biến môi trường trong tiến trình đang chạy không tự đổi | Cần tạo lại Pod hoặc tiến trình theo thiết kế; chờ không phải giải pháp |
-| Volume thông thường | Tệp có thể được cập nhật sau độ trễ lan truyền | Ứng dụng còn phải đọc và áp dụng lại |
-| Mount bằng `subPath` | Không nhận cập nhật tự động từ nguồn mount | Không dùng mô hình chờ cập nhật tệp như volume thông thường |
-| Client đọc Kubernetes API | Client lấy dữ liệu theo cơ chế đọc lại hoặc theo dõi của nó | Cần xét cache, kết nối, quyền và thời điểm áp dụng |
-| Nguồn theo tên phiên bản và Pod mới | Pod được tạo với tham chiếu đã chọn | Vẫn có giai đoạn Pod cũ và mới cùng phục vụ khi rolling deployment |
+| Environment variables from ConfigMap/Secret | Environment variables in running processes do not change automatically | Recreate Pods or processes by design; waiting is not a solution |
+| Regular volume | Files can update after propagation latency | The application still must re-read and reapply |
+| Mount via `subPath` | Does not receive automatic updates from the mounted source | Do not rely on file-update waiting models as with regular volumes |
+| Client reading Kubernetes API | Client fetches data via its own re-read or watch mechanism | Account for caches, connections, permissions, and apply timing |
+| Version-named source and new Pods | Pods are created with the selected reference | Old and new Pods still coexist during rolling deployments |
 
-Với ConfigMap mount vào volume, Kubernetes mô tả độ trễ có thể gồm chu kỳ đồng bộ của kubelet và độ trễ truyền qua cache. Kiểu cache phụ thuộc cấu hình kubelet; không nên áp một con số như “luôn đúng một phút” cho mọi cụm. Xem [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+For volume-mounted ConfigMaps, Kubernetes notes that latency can include the kubelet sync period and cache propagation delay. Cache behavior depends on kubelet configuration; do not assume a figure like “always exactly one minute” across every cluster. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Secret mount vào volume có những lưu ý tương tự về cập nhật, cache và `subPath`. Ngoài độ trễ cấp dữ liệu, còn phải xét thời điểm client chuyển thông tin xác thực và thời điểm hệ thống đích thu hồi giá trị cũ. Xem [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Volume-mounted Secrets carry similar caveats regarding updates, caches, and `subPath`. Beyond data delivery latency, also consider when clients switch credentials and when target systems revoke old values. See [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Spring Boot không tự biến mọi thay đổi tệp thành thay đổi hành vi. Khi dùng Spring Cloud Context, chỉ những nguồn và bean được cơ chế tương ứng hỗ trợ mới được xử lý; một bean mới còn có thể chỉ được khởi tạo khi dùng sau refresh. Tham khảo [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+Spring Boot does not automatically turn every file change into a behavior change. With Spring Cloud Context, only sources and beans supported by the corresponding mechanism are handled; a new bean may also initialize only when accessed after refresh. See [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-## 3. Phân rã độ trễ bằng các mốc quan sát được
+## 3. Decomposing latency with observable milestones
 
-Đặt các mốc cho một đợt phát hành phiên bản `v`:
+Define milestones for a release of version `v`:
 
-- `t0`: bộ điều phối nhận phản hồi ghi nguồn thành công.
-- `tInput(i)`: Pod `i` có thể đọc được dữ liệu của phiên bản `v`.
-- `tTrigger(i)`: Pod `i` nhận một tín hiệu yêu cầu nạp lại.
-- `tApply(i)`: đối tượng đang phục vụ trong Pod `i` chuyển sang phiên bản `v`.
-- `tVerify(i)`: bộ quan sát xác minh được hành vi hoặc trạng thái áp dụng của Pod `i`.
+- `t0`: the orchestrator receives a successful source-write response.
+- `tInput(i)`: Pod `i` can read the data of version `v`.
+- `tTrigger(i)`: Pod `i` receives a reload signal.
+- `tApply(i)`: the serving object in Pod `i` switches to version `v`.
+- `tVerify(i)`: the observer verifies the behavior or applied state of Pod `i`.
 
-Độ trễ của Pod và của cả đợt, với tập Pod mục tiêu `P` đã xác định, có thể ghi:
+Per-Pod and rollout latencies for a defined target Pod set `P` can be written as:
 
 ```text
 inputLag(i)       = tInput(i) - t0
 applyLag(i)       = tApply(i) - t0
 verifiedLag(i)    = tVerify(i) - t0
-convergenceLag   = max(verifiedLag(i)), với i thuộc P
-mixedWindow     = max(tApply(i)) - min(tApply(i)), với i thuộc P
+convergenceLag   = max(verifiedLag(i)), for i in P
+mixedWindow     = max(tApply(i)) - min(tApply(i)), for i in P
 ```
 
-Các biểu thức chỉ có ý nghĩa khi xác định rõ mốc, tập Pod và cách đo. Nếu còn Pod chưa xác minh được, không được bỏ Pod đó khỏi mẫu rồi công bố toàn dịch vụ đã hội tụ. Đợt đang chờ hoặc đã timeout cần được ghi nhận riêng.
+These expressions are meaningful only when milestones, the Pod set, and measurement methods are clearly defined. If any Pod remains unverified, never drop that Pod from the sample and announce the whole service has converged. Pending or timed-out rollouts must be reported separately.
 
-`mixedWindow` mô tả khoảng cách giữa các lần chuyển phiên bản trong tập Pod, không khẳng định request cũ đã kết thúc. Một request bắt đầu trước khi Pod chuyển vẫn có thể hoàn thành sau đó với snapshot cũ.
+`mixedWindow` describes the spread between version-switch moments across the Pod set; it does not assert that old requests finished. A request started before a Pod switched can still finish afterward using the old snapshot.
 
-### Không cộng nhầm các đường truyền chạy song song
+### Do not mistakenly add parallel propagation paths
 
-Khi ứng dụng đọc volume nhưng Watcher theo dõi API, có hai nhánh riêng:
+When the application reads a volume while a Watcher monitors the API, there are two separate branches:
 
 ```mermaid
 flowchart LR
-    A[Ghi ConfigMap] --> W[Watcher thấy thay đổi]
-    W --> N[Gửi tín hiệu refresh]
-    A --> K[Kubelet và cache]
-    K --> F[Tệp mới tới Pod]
-    N --> R[Ứng dụng thử nạp lại]
+    A[Write ConfigMap] --> W[Watcher sees change]
+    W --> N[Send refresh signal]
+    A --> K[Kubelet and cache]
+    K --> F[New file reaches Pod]
+    N --> R[App attempts reload]
     F --> R
-    R --> V[Kiểm tra và áp dụng snapshot]
-    V --> O[Quan sát hành vi]
+    R --> V[Validate and apply snapshot]
+    V --> O[Observe behavior]
 ```
 
-Nhánh gửi tín hiệu có thể nhanh hơn nhánh cập nhật tệp. Vì vậy, không thể luôn tính tổng đơn giản “thời gian Watcher cộng thời gian kubelet cộng thời gian refresh”: một số công đoạn chạy song song và thứ tự gặp nhau mới quyết định kết quả.
+The signaling branch can outpace the file-update branch. Therefore, you cannot always add them simply as “Watcher time plus kubelet time plus refresh time”: several stages run in parallel, and the order in which they meet determines the outcome.
 
-Nếu refresh đến trước dữ liệu mới và không có lần thử lại, thời điểm áp dụng có thể không tồn tại trong đợt đó. Một công thức độ trễ hữu hạn không thể che giấu tình huống này.
+If refresh arrives before the new data and there is no retry, `tApply` may never occur in that cycle. No finite latency formula can hide that failure mode.
 
-### Đo thời gian mà không nhầm lệch đồng hồ
+### Measuring time without falling for clock skew
 
-Timestamp UTC ở các node có thể có độ lệch. Khi cần so sánh liên Pod, phải xét đồng bộ đồng hồ và sai số. Trong một tiến trình, đo khoảng thời gian bằng đồng hồ đơn điệu phù hợp hơn việc trừ hai thời điểm có thể bị điều chỉnh.
+UTC timestamps across nodes can drift. When cross-Pod comparisons are needed, account for clock synchronization and error bounds. Inside a single process, measuring intervals with a monotonic clock is safer than subtracting two wall-clock timestamps that may jump.
 
-Một bộ quan sát trung tâm có thể dùng đồng hồ của nó để đo từ lúc ghi thành công đến lúc lần đầu đọc thấy phiên bản áp dụng ở từng Pod. Kết quả này là độ trễ quan sát: còn chứa chu kỳ polling, độ trễ request và thời điểm lấy mẫu, không phải thời điểm chuyển chính xác bên trong Pod.
+A central observer can use its own clock to measure from write success until first observing the applied version on each Pod. That result is observation latency: it includes polling intervals, request latency, and sampling moments, not the exact internal switch moment inside the Pod.
 
-## 4. Ví dụ tín hiệu refresh đến quá sớm
+## 4. Example of a refresh signal arriving too early
 
-Các số dưới đây là tình huống giả định để phân tích, không phải kết quả đo hay mặc định của Kubernetes:
+The numbers below illustrate a hypothetical scenario for analysis, not measured benchmarks or Kubernetes defaults:
 
-| Pod | Tệp `102` xuất hiện | Refresh đầu tiên | Kết quả lần đầu | Lần kiểm tra lại đọc đúng dữ liệu | Áp dụng `102` |
+| Pod | File `102` appears | First refresh | First result | Re-check reading valid data | Applies `102` |
 | --- | --- | --- | --- | --- | --- |
-| A | Giây 8 | Giây 12 | Đọc được `102` | Không cần cho lần chuyển này | Giây 13 |
-| B | Giây 25 | Giây 12 | Vẫn đọc `101` | Giây 29 | Giây 30 |
-| C | Giây 63 | Giây 12 | Vẫn đọc `101` | Giây 68 | Giây 69 |
+| A | Second 8 | Second 12 | Reads `102` | Not needed for this switch | Second 13 |
+| B | Second 25 | Second 12 | Still reads `101` | Second 29 | Second 30 |
+| C | Second 63 | Second 12 | Still reads `101` | Second 68 | Second 69 |
 
-Từ giây 13 đến giây 69, các Pod lần lượt chuyển phiên bản. Với tập ba Pod này, khoảng lệch thời điểm áp dụng là `69 - 13 = 56` giây. Sau giây 69 vẫn phải xét request đang chạy và thời điểm xác minh.
+From second 13 to second 69, the Pods switch versions sequentially. For these three Pods, the apply spread is `69 - 13 = 56` seconds. Beyond second 69, in-flight requests and verification timing still apply.
 
-Nếu không có hai lần kiểm tra lại ở B và C, tệp trên cả ba Pod cuối cùng có thể là `102` nhưng B và C vẫn phục vụ bằng `101`. Refresh trả HTTP thành công lúc giây 12 không chứng minh nó đã đọc phiên bản mới.
+Without the two re-checks on B and C, files on all three Pods would eventually show `102` while B and C still served `101`. An HTTP success from refresh at second 12 does not prove it read the new version.
 
-Với đơn `550000` VND, A đã áp dụng `102` sẽ không miễn phí vận chuyển, trong khi B đang dùng `101` sẽ miễn phí. Đây là tác động nghiệp vụ của việc nhiều phiên bản cùng tồn tại, không chỉ là một chênh lệch timestamp.
+For a `550000` VND order, Pod A (already on `102`) denies free shipping, while Pod B (still on `101`) grants free shipping. This is the business impact of concurrent versions, not merely a timestamp discrepancy.
 
-### Ý nghĩa và giới hạn của `refreshDelay`
+### Meaning and limits of `refreshDelay`
 
-Configuration Watcher có tham số chờ trước khi phát sự kiện; ví dụ cấu hình cho container **Watcher**:
+Configuration Watcher provides a delay parameter before emitting events; example configuration for the **Watcher** container:
 
 ```yaml
 env:
@@ -123,15 +123,15 @@ env:
     value: "10000"
 ```
 
-Ví dụ đặt khoảng chờ `10000` mili giây. Giá trị này có thể giảm nguy cơ refresh trước khi volume đổi, nhưng không phải hàng rào bảo đảm mọi Pod đã có tệp mới. Cần đo trên cụm thực tế và kiểm tra cơ chế của phiên bản Watcher đang dùng. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+The example sets a `10000` millisecond wait. This value can reduce the risk of refreshing before volumes update, but it is not a guarantee that every Pod already has the new file. Measure on your actual cluster and check the mechanism of your Watcher version. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không đặt tham số trên vào ứng dụng rồi giả định nó điều khiển kubelet. Không tăng khoảng chờ vô hạn để thay cho việc phát hiện Pod không nhận được dữ liệu hoặc không áp dụng được dữ liệu.
+Do not put that parameter into the application and assume it controls kubelet. Never increase the delay indefinitely instead of detecting Pods that failed to receive or apply data.
 
-## 5. Định danh phiên bản và phạm vi nhất quán
+## 5. Version identifiers and consistency scope
 
-### 5.1. Phân biệt phiên bản Kubernetes và phiên bản nghiệp vụ
+### 5.1. Distinguishing Kubernetes versions from business versions
 
-Hãy dùng một mã có ý nghĩa với ứng dụng trong payload, ví dụ:
+Include an application-meaningful identifier inside the payload, for example:
 
 ```json
 {
@@ -141,34 +141,34 @@ Hãy dùng một mã có ý nghĩa với ứng dụng trong payload, ví dụ:
 }
 ```
 
-Trong ví dụ này, `epoch` là số thứ tự do quy trình phát hành của nhóm cấp cho **một luồng chính sách**. `version` là nhãn dễ đọc và truy vết. Một epoch chỉ được gắn với một nội dung chính sách; nếu nhiều pipeline cùng cấp số, phải có cơ chế phân bổ hoặc một chủ sở hữu rõ ràng.
+In this example, `epoch` is a sequence number issued by the team's release process for **one policy stream**. `version` is a human-readable, traceable label. One epoch must correspond to exactly one policy payload; if multiple pipelines issue numbers, establish an allocation mechanism or a single clear owner.
 
-`metadata.resourceVersion` dùng cho cơ chế phiên bản và đồng thời của Kubernetes. Client phải coi nó là giá trị opaque, không tự chuyển thành số để so sánh phiên bản nghiệp vụ hoặc sắp xếp các đối tượng khác nhau. Xem [Kubernetes ObjectMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/).
+`metadata.resourceVersion` serves Kubernetes' internal versioning and concurrency control. Clients must treat it as opaque rather than casting it to a number to compare business versions or order unrelated objects. See [Kubernetes ObjectMeta](https://kubernetes.io/docs/reference/kubernetes-api/definitions/object-meta-v1-meta/).
 
-Pod nên có định danh UID trong dữ liệu quan sát, vì Pod cùng vai trò hoặc cùng tên workload có thể đã được thay bằng tiến trình mới. Một báo cáo cũ từ Pod đã kết thúc không thay thế xác nhận của Pod mới.
+Pods should include a UID identifier in observation data, because a Pod with the same role or workload name may have been replaced by a new process. An old report from a terminated Pod never substitutes for confirmation from the new Pod.
 
-### 5.2. Các mức nhất quán khác nhau
+### 5.2. Different consistency scopes
 
-| Phạm vi | Điều cần bảo đảm | Cách thiết kế phù hợp |
+| Scope | What must be guaranteed | Appropriate design |
 | --- | --- | --- |
-| Một lần đọc | Không nhận nhóm thuộc tính chắp vá | Đọc và kiểm tra trọn một payload |
-| Một JVM | Chỉ công bố snapshot hợp lệ; không bị tác vụ cũ ghi đè | Đổi tham chiếu snapshot có kiểm soát phiên bản |
-| Một request | Dùng cùng chính sách từ đầu đến cuối | Lấy snapshot một lần và truyền theo luồng |
-| Một quy trình nhiều request | Báo giá và thanh toán dùng điều kiện đã thỏa thuận | Lưu phiên bản hoặc dữ liệu quyết định cùng nghiệp vụ |
-| Nhiều Pod | Phát hiện và xử lý instance còn cũ | Đối soát phiên bản trên tập instance thực tế |
-| Nhiều dịch vụ | Hành vi tương thích trong giai đoạn chuyển đổi | Giao thức phiên bản, điểm quyết định chung hoặc điều phối chuyên biệt |
+| Single read | No stitched-together partial property set | Read and validate an entire payload |
+| Single JVM | Publish only valid snapshots; prevent stale tasks overwriting newer ones | Swap snapshot references with version checks |
+| Single request | Use the same policy from start to finish | Grab snapshot once and pass it down the flow |
+| Multi-request workflow | Quote and checkout honor agreed terms | Persist the version or decision data with the business record |
+| Multiple Pods | Detect and handle stale instances | Reconcile versions across the actual instance set |
+| Multiple services | Compatible behavior during transition | Version protocols, shared decision point, or dedicated orchestration |
 
-Một phép cập nhật thành công của một ConfigMap không cung cấp giao dịch cho hai ConfigMap, một Secret và các client trong nhiều Pod. Các trường cần thay đổi cùng nhau nên được gom thành một đơn vị cấu hình hợp lý; nếu buộc phải nằm ở nhiều nguồn, cần thêm hợp đồng tương thích và cách phát hiện tổ hợp chưa sẵn sàng.
+A successful update of one ConfigMap does not provide a transaction across two ConfigMaps, one Secret, and clients in multiple Pods. Fields that must change together should live in one cohesive configuration unit; if forced across multiple sources, add compatibility contracts and detection for incomplete combinations.
 
-## 6. Tạo snapshot nhất quán trong một Pod
+## 6. Building consistent snapshots inside a Pod
 
-Để minh họa nguyên tắc, phần này dùng một tệp JSON không mật làm payload chính sách. Đây là **lõi thiết kế tùy biến của ứng dụng**, không phải tính năng được tự bật bởi Spring Cloud Kubernetes. JSON trong ví dụ không được mặc định hiểu là định dạng import Config Data của Spring Boot.
+To illustrate the principle, this section uses a non-sensitive JSON file as the policy payload. This is a **custom application design core**, not a feature automatically enabled by Spring Cloud Kubernetes. The JSON in this example is not assumed to be Spring Boot's Config Data import format.
 
-Ứng dụng cần một adapter để đọc tệp hoặc nguồn đã chọn, parse trọn payload, dựng đối tượng, rồi đưa vào kho snapshot. Adapter có thể được gọi sau tín hiệu cập nhật và bởi một vòng kiểm tra định kỳ. Nếu dùng `/actuator/refresh` cho các PropertySource thông thường, phải thiết kế cầu nối tương ứng; không mặc nhiên cho rằng endpoint này sẽ gọi lớp tùy biến bên dưới.
+The application needs an adapter to read the selected file or source, parse the full payload, construct the object, and push it into a snapshot store. The adapter can be invoked upon update signals and by a periodic reconciliation loop. If `/actuator/refresh` is used for standard PropertySources, design an explicit bridge; do not assume that endpoint automatically invokes your custom store.
 
-### 6.1. Đối tượng chính sách bất biến
+### 6.1. Immutable policy object
 
-Mẫu Java 17 trở lên:
+Java 17+ sample:
 
 ```java
 public record ShippingPolicy(
@@ -178,22 +178,22 @@ public record ShippingPolicy(
 
     public ShippingPolicy {
         if (epoch < 1) {
-            throw new IllegalArgumentException("epoch phải dương");
+            throw new IllegalArgumentException("epoch must be positive");
         }
         if (version == null || version.isBlank()) {
-            throw new IllegalArgumentException("Thiếu version chính sách");
+            throw new IllegalArgumentException("Missing policy version");
         }
         if (freeShippingThresholdVnd < 0
                 || freeShippingThresholdVnd > 1_000_000_000L) {
-            throw new IllegalArgumentException("Ngưỡng VND ngoài miền cho phép");
+            throw new IllegalArgumentException("VND threshold out of allowed range");
         }
     }
 }
 ```
 
-Giới hạn một tỷ VND là quy tắc ví dụ của bài học, không phải giới hạn của Kubernetes. Dùng số nguyên theo đơn vị VND để tránh nhầm đơn vị và biểu diễn số thực trong tình huống này.
+The one-billion VND cap is an illustrative rule of the lesson, not a Kubernetes limit. Use integer VND units here to avoid unit confusion and floating-point representation issues.
 
-### 6.2. Không cho tác vụ cũ ghi đè phiên bản mới
+### 6.2. Preventing stale tasks from overwriting newer versions
 
 ```java
 import java.time.Instant;
@@ -231,7 +231,7 @@ public final class PolicyStore {
             if (candidate.epoch() == currentEpoch) {
                 if (!candidate.equals(current.policy())) {
                     throw new IllegalStateException(
-                            "Cùng epoch nhưng khác nội dung chính sách");
+                            "Same epoch with different policy content");
                 }
                 return ApplyResult.ALREADY_APPLIED;
             }
@@ -245,13 +245,13 @@ public final class PolicyStore {
 }
 ```
 
-Ứng dụng Spring có thể đăng ký `PolicyStore` làm singleton và inject nó vào phần tính giá. Constructor nhận snapshot đầu tiên đã được đọc và kiểm tra hợp lệ; nếu chưa có chính sách bắt buộc, ứng dụng chưa nên nhận nghiệp vụ cần chính sách đó.
+A Spring application can register `PolicyStore` as a singleton and inject it into the pricing component. The constructor takes the validated initial snapshot; without a required initial policy, the application should not accept business traffic that depends on it.
 
-Đổi tham chiếu bằng `compareAndSet` giúp một tác vụ đang xử lý `102` không ghi đè `103` đã được tác vụ khác công bố trước đó. `ALREADY_APPLIED` làm cho việc nhận lại cùng một nội dung trở nên an toàn; cùng epoch mà khác nội dung được xem là xung đột cần điều tra. API nguyên tử của Java được mô tả tại [AtomicReference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
+Swapping references via `compareAndSet` prevents a slow task processing `102` from overwriting `103` already published by another task. `ALREADY_APPLIED` makes redelivering the same content idempotent; identical epochs with differing content indicate a conflict to investigate. Java's atomic API is documented in [AtomicReference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
 
-Đây chỉ là tính nhất quán trong một tiến trình. Khi Pod khởi động lại, bộ nhớ này mất đi; muốn ngăn Pod mới khởi động với cấu hình cũ phải có kiểm tra phiên bản tối thiểu hoặc tham chiếu nguồn theo phiên bản ở bước nhận lưu lượng. `AtomicReference` không điều phối các JVM và không cung cấp lưu trữ bền vững.
+This provides single-process consistency only. When a Pod restarts, this in-memory state disappears; preventing a new Pod from booting with stale configuration requires minimum-version checks or versioned source references before accepting traffic. `AtomicReference` does not coordinate across JVMs or provide durable storage.
 
-### 6.3. Lấy snapshot một lần cho một quyết định
+### 6.3. Grabbing one snapshot for one decision
 
 ```java
 public final class ShippingCalculator {
@@ -263,7 +263,7 @@ public final class ShippingCalculator {
 
     public QuoteResult quote(long orderTotalVnd) {
         if (orderTotalVnd < 0) {
-            throw new IllegalArgumentException("Tổng đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order total");
         }
         ShippingPolicy policy = store.snapshot().policy();
         boolean freeShipping = orderTotalVnd >= policy.freeShippingThresholdVnd();
@@ -278,49 +278,49 @@ public final class ShippingCalculator {
 }
 ```
 
-Phiên bản trong phản hồi được lấy từ chính snapshot đã tính kết quả. Không tính bằng một snapshot rồi đọc `version` từ `Environment` hoặc từ một snapshot khác để gắn vào kết quả.
+The version in the response comes from the exact snapshot that computed the result. Never compute using one snapshot and then read `version` from `Environment` or another snapshot to attach to the result.
 
-Đối với nghiệp vụ nhiều bước, lưu snapshot hoặc những dữ liệu cần thiết cùng báo giá/đơn hàng, có thời hạn và quy tắc xác minh phù hợp. Chỉ lưu mã phiên bản là chưa đủ nếu hệ thống không còn khả năng tìm và áp dụng nội dung của phiên bản đó.
+For multi-step workflows, store the snapshot or decision data alongside the quote/order, with an appropriate expiration and verification rule. Storing only a version code is insufficient if the system can no longer locate and apply that version's contents.
 
-## 7. Đối soát trạng thái để vượt qua sự kiện sớm hoặc bị gián đoạn
+## 7. State reconciliation to overcome early or interrupted events
 
-Tín hiệu cập nhật nên được hiểu là “hãy kiểm tra lại nguồn”. Sau đó ứng dụng phải xác minh nội dung đọc được và trạng thái đã áp dụng. Không nên coi một lần nhận sự kiện là bằng chứng công việc đã hoàn tất.
+An update signal should be interpreted as “re-check the source.” Then the application must verify the read contents and applied state. Never treat receiving an event as proof that the job is done.
 
-Một vòng đối soát có thể thực hiện:
+A reconciliation loop can execute:
 
 ```text
-1. Xác định mục tiêu của đợt phát hành đang được theo dõi.
-2. Đọc trọn payload từ nguồn hoặc tệp bằng một lần nạp mới.
-3. Parse, kiểm tra cấu trúc, đơn vị và ràng buộc nghiệp vụ.
-4. Đối chiếu epoch và nội dung với mục tiêu đã biết.
-5. Nếu đầu vào còn cũ: ghi WAITING_INPUT, hẹn kiểm tra lại.
-6. Nếu đầu vào sai: ghi REJECTED, giữ snapshot hợp lệ đang dùng.
-7. Nếu hợp lệ: thử công bố snapshot; xử lý lặp hoặc phiên bản cũ.
-8. Kiểm tra đối tượng đang phục vụ và ghi phiên bản áp dụng.
-9. Tiếp tục đối soát định kỳ để phát hiện thay đổi hoặc instance mới.
+1. Identify the target of the release being tracked.
+2. Read the entire payload from source or file via a fresh load.
+3. Parse, check structure, units, and business constraints.
+4. Compare epoch and content against the known target.
+5. If input is still stale: record WAITING_INPUT, schedule recheck.
+6. If input is invalid: record REJECTED, retain active valid snapshot.
+7. If valid: attempt to publish snapshot; handle duplicates or stale versions.
+8. Inspect the serving object and record applied version.
+9. Continue periodic reconciliation to detect changes or new instances.
 ```
 
-Đây là mô hình tùy biến, không phải mô tả rằng Watcher mặc định đã thực hiện đủ chín bước. Khi không có nguồn biết mục tiêu phát hành, ứng dụng chỉ có thể báo phiên bản nó đã thấy và đã dùng; nó không thể tự biết có phiên bản mới hơn mà nó chưa nhận được.
+This is a custom model, not a claim that the default Watcher executes all nine steps. Without a source reporting the release target, an application can only report which version it has seen and used; it cannot infer that a newer version exists that it has not yet received.
 
-Trong một đợt mục tiêu ổn định, nếu mong muốn `102` mà tệp vẫn là `101`, trạng thái đúng là còn chờ đầu vào. Nếu nguồn đã chuyển sang `103`, bộ điều phối cần ghi nhận đợt `102` đã bị thay thế hoặc quyết định rõ cách xử lý; không ghi thành công cho `102` chỉ vì giá trị hiện tại “có vẻ mới hơn”. Với các đợt phát hành chồng lấn, phải điều phối mục tiêu và xử lý thông báo muộn theo từng mã đợt.
+Within a steady target rollout, if `102` is desired while the file still shows `101`, the accurate status is still waiting for input. If the source has already moved to `103`, the orchestrator must mark `102` as superseded or decide explicitly how to handle it; do not mark `102` as succeeded merely because the current value “looks newer.” For overlapping rollouts, coordinate targets and handle late notifications per rollout ID.
 
-### Retry, đối soát định kỳ và tải hệ thống
+### Retries, periodic reconciliation, and system load
 
-- Retry có backoff và jitter giúp tránh mọi Pod cùng lặp request vào một thời điểm.
-- Có deadline và cảnh báo khi quá thời gian mục tiêu; hết deadline không có nghĩa dữ liệu tự quay về bản cũ.
-- Đối soát định kỳ giúp sửa tình huống tín hiệu đến sớm hoặc bị gián đoạn, với điều kiện nguồn vẫn truy cập được.
-- Gộp nhiều tín hiệu gần nhau có thể giảm tải nếu chỉ cần trạng thái mới nhất.
-- Một thao tác nhận lại cùng phiên bản phải có tính idempotent, tránh tạo lặp client, tác vụ hoặc tác dụng nghiệp vụ.
+- Retries with backoff and jitter prevent all Pods from hammering requests simultaneously.
+- Set deadlines and alert when exceeding target duration; hitting a deadline does not mean data reverts automatically to the old version.
+- Periodic reconciliation heals early or dropped signals, provided the source remains accessible.
+- Coalescing closely spaced signals reduces load when only the latest state matters.
+- Re-receiving the same version must be idempotent, avoiding duplicate clients, tasks, or business side effects.
 
-Chu kỳ polling ngắn giảm thời gian phát hiện nhưng tăng tải đọc, parse và có thể tăng tải Kubernetes API. Hãy tách polling tệp cục bộ khỏi polling API; hai cách có chi phí và yêu cầu quyền khác nhau.
+Short polling intervals reduce detection latency but increase read, parse, and potentially Kubernetes API load. Separate local file polling from API polling; the two carry different costs and permission needs.
 
-Nếu ứng dụng tự dùng watch API, phải xử lý ngắt kết nối và tình huống resource version không còn được lưu. Kubernetes mô tả việc client có thể phải list lại khi nhận `410 Gone`. Không dùng một kết nối watch như kho sự kiện nghiệp vụ bền vững. Xem [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+If the application uses the watch API directly, handle disconnects and expired resource versions. Kubernetes notes that clients may need to re-list upon receiving `410 Gone`. Never treat a watch connection as a durable business event store. See [Kubernetes API Concepts](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-Nếu mỗi phiên bản trung gian đều bắt buộc phải được xử lý, một ConfigMap chứa trạng thái hiện tại và việc đọc lại sau sự kiện không đủ làm nhật ký công việc. Khi đó cần một cơ chế lưu và xác nhận xử lý thích hợp, thay vì tăng tần suất refresh.
+If every intermediate version must be processed without skipping, a ConfigMap holding current state plus post-event reads is not a sufficient work log. Use a proper persistent queue and acknowledgment mechanism instead of cranking up refresh frequency.
 
-## 8. Quan sát `desired`, `observed` và `applied` riêng biệt
+## 8. Observing `desired`, `observed`, and `applied` separately
 
-Một hợp đồng endpoint quản trị có thể trả trạng thái không mật như sau:
+A management endpoint contract might return non-sensitive state like:
 
 ```json
 {
@@ -334,96 +334,96 @@ Một hợp đồng endpoint quản trị có thể trả trạng thái không m
 }
 ```
 
-Đây là mẫu dữ liệu ứng dụng tự cung cấp, không phải endpoint mặc định của Spring Boot. `targetEpoch` chỉ được điền nếu có nguồn mục tiêu đáng tin cậy; nếu chưa biết, trả trạng thái chưa biết thay vì sao chép `observedEpoch` sang trường này.
+This is an application-provided data model, not a built-in Spring Boot endpoint. Populate `targetEpoch` only when a trustworthy target source exists; if unknown, report unknown rather than copying `observedEpoch` into that field.
 
-Ý nghĩa của ba con số:
+Meaning of the three numbers:
 
-- `targetEpoch`: phiên bản đợt phát hành yêu cầu sử dụng.
-- `observedEpoch`: phiên bản ứng dụng vừa đọc được; có thể chưa qua kiểm tra.
-- `appliedEpoch`: phiên bản của snapshot đang phục vụ sau khi áp dụng thành công.
+- `targetEpoch`: version requested by the release.
+- `observedEpoch`: version the application most recently read; may not yet be validated.
+- `appliedEpoch`: version of the snapshot currently serving after a successful apply.
 
-Khi báo `APPLIED`, phiên bản và thời điểm công bố nên được lấy từ cùng một snapshot như `ActivePolicy` trong ví dụ. Khi báo lỗi, chỉ ghi mã lỗi phù hợp và thông tin chẩn đoán đã kiểm soát. Không trả nội dung Secret, password, token hay toàn bộ `Environment` trong endpoint này.
+When reporting `APPLIED`, take both version and timestamp from the same snapshot, as with `ActivePolicy` in the example. When reporting errors, log only appropriate error codes and controlled diagnostics. Never return Secrets, passwords, tokens, or the full `Environment` from this endpoint.
 
-### Chỉ số cần đo
+### Metrics to measure
 
-| Chỉ số hoặc trạng thái | Mục đích | Điểm cần tránh |
+| Metric or state | Purpose | Pitfall to avoid |
 | --- | --- | --- |
-| Thời gian từ ghi nguồn đến quan sát áp dụng | Đo độ trễ của đợt phát hành | Không gọi thời gian quan sát là thời điểm chuyển nội bộ chính xác |
-| Số Pod chưa xác minh được mục tiêu | Phát hiện chưa hội tụ | Không loại Pod lỗi hoặc mất liên lạc khỏi mẫu để làm đẹp kết quả |
-| Số lần áp dụng theo kết quả | Phân biệt thành công, từ chối, lặp và lỗi | Không gắn raw config hoặc secret làm nhãn |
-| Thời gian từ lần đối soát thành công gần nhất | Phát hiện vòng cập nhật đã ngừng | Mốc thành công không có nghĩa đã có bản mới nếu mục tiêu chưa biết |
-| Tỷ lệ lỗi và hành vi nghiệp vụ | Phát hiện cấu hình đúng định dạng nhưng sai tác động | Không chỉ dựa vào trạng thái `Running` hoặc HTTP refresh thành công |
+| Time from source write to observed apply | Measure rollout latency | Do not claim observation time is the exact internal switch instant |
+| Count of Pods not yet verified at target | Detect non-convergence | Never drop failing or unreachable Pods from the sample to make numbers look good |
+| Apply counts by outcome | Separate success, rejection, duplicate, and error | Never attach raw config or secrets as labels |
+| Time since last successful reconciliation | Detect stalled update loops | A success tick does not imply a new version if target is unknown |
+| Error rates and business behavior | Catch syntactically valid configs with wrong impact | Never rely solely on `Running` status or HTTP 200 from refresh |
 
-Histogram độ trễ chỉ ghi những lần hoàn thành sẽ không thể hiện hết những đợt bị treo. Cần theo dõi cả timeout, số đợt đang chờ và các lỗi từ chối. Với nhiều đợt thực tế, có thể đánh giá p95/p99 cùng tỷ lệ thành công; ba Pod trong một tình huống minh họa không phải bộ số liệu đủ để hứa một SLO thống kê.
+Latency histograms recording only completed runs miss stalled rollouts. Also track timeouts, pending counts, and rejections. Across multiple real rollouts, evaluate p95/p99 alongside success rate; three Pods in an illustrative scenario are not enough data to promise a statistical SLO.
 
-Tránh nhãn metric sinh vô hạn theo từng mã phát hành. Mã chi tiết có thể phù hợp hơn trong log hoặc báo cáo đợt; metric dùng tập nhãn đã kiểm soát.
+Avoid unbounded metric labels per release code. Detailed codes belong in logs or rollout reports; keep metrics on bounded label dimensions.
 
-## 9. Xác định tập Pod phải hội tụ
+## 9. Defining the Pod set that must converge
 
-Tập Pod không cố định nếu có autoscaling, restart, rollout hoặc Pod bị lỗi. Việc chỉ kiểm tra ba tên Pod đã chụp lúc bắt đầu có thể bỏ sót Pod thứ tư mới được tạo với cấu hình cũ.
+The Pod set is not static under autoscaling, restarts, rollouts, or Pod failures. Checking only the three Pod names captured at the start can miss a fourth Pod newly spawned with old configuration.
 
-Một đợt cập nhật cần định nghĩa:
+A rollout must define:
 
-1. Những instance nào thuộc workload và phạm vi nghiệp vụ đang thay đổi.
-2. Những instance nào đang nhận lưu lượng hoặc có thể được đưa vào nhận lưu lượng.
-3. Cách thêm Pod mới và loại Pod đã kết thúc khỏi danh sách theo dõi.
-4. Cách xử lý Pod đang kết thúc nhưng còn request hoặc tác vụ đang chạy.
-5. Điều kiện báo hội tụ, điều kiện timeout và tình huống thay đổi mục tiêu giữa chừng.
+1. Which instances belong to the workload and changing business scope.
+2. Which instances currently receive traffic or can be rotated into serving traffic.
+3. How newly created Pods are added and terminated Pods are removed from tracking.
+4. How terminating Pods with in-flight requests or tasks are handled.
+5. Convergence criteria, timeout criteria, and mid-rollout target changes.
 
-Đối chiếu UID thay vì chỉ tên. Một Pod biến mất cần được ghi nhận là kết thúc hoặc bị thay thế; nếu vẫn thuộc đường phục vụ mà không quan sát được thì đó là trạng thái chưa biết, không phải đã thành công.
+Correlate by UID rather than name alone. A vanished Pod must be marked terminated or replaced; if it remains in the serving path yet unobservable, its state is unknown, not succeeded.
 
-### Readiness không tự biết phiên bản mong muốn toàn cục
+### Readiness does not know the global desired version on its own
 
-Có thể thiết kế Pod chỉ sẵn sàng sau khi nạp được một chính sách hợp lệ. Có thể bổ sung yêu cầu epoch tối thiểu hoặc phiên bản cụ thể của đợt, nhưng Pod phải nhận được yêu cầu đó từ một nguồn đáng tin cậy. Nếu nó chỉ đọc tệp local `101`, nó không thể tự suy ra trên control plane đã có `102`.
+You can design a Pod to become ready only after loading a valid policy. You can also enforce a minimum epoch or specific release version, provided the Pod receives that requirement from a trustworthy source. If it reads only local file `101`, it cannot deduce on its own that `102` already exists on the control plane.
 
-Nếu mọi Pod đều bị gỡ readiness vì chưa tới mục tiêu, hệ thống có thể mất khả năng phục vụ. Cần quyết định rõ cho từng nghiệp vụ: tiếp tục dùng bản hợp lệ cũ trong khoảng cho phép, hạn chế riêng thao tác cần bản mới, hay dừng nhận lưu lượng để bảo vệ tính đúng đắn. Không dùng một quy tắc mặc định cho mọi loại cấu hình.
+If every Pod loses readiness for not yet reaching the target, the service can suffer an outage. Decide explicitly per business capability: continue serving with the old valid version within an allowed window, restrict only operations needing the new version, or stop accepting traffic to protect correctness. Do not apply one blanket rule to every configuration type.
 
-Kiểm tra riêng khả năng hội tụ và khả năng phục vụ. Chẳng hạn “hai trên ba Pod đã đúng” có thể giữ được công suất, nhưng không có nghĩa các yêu cầu không còn gặp Pod thứ ba. Một ngưỡng đa số không thay thế việc kiểm soát đường nhận lưu lượng.
+Check convergence separately from serving capacity. For instance, “two out of three Pods are updated” may preserve capacity, yet requests can still hit the third Pod. A majority threshold does not replace controlling traffic routing.
 
-## 10. Chọn chiến lược theo yêu cầu nghiệp vụ
+## 10. Choosing a strategy per business requirement
 
-| Yêu cầu | Thiết kế có thể cân nhắc | Giới hạn phải chấp nhận hoặc xử lý |
+| Requirement | Design to consider | Limitation to accept or handle |
 | --- | --- | --- |
-| Nội dung hiển thị có thể khác tạm thời | Cập nhật cuối cùng hội tụ, có đo độ trễ và retry | Một khoảng nhiều phiên bản cùng tồn tại |
-| Một request cần cùng một chính sách | Snapshot bất biến ở đầu request | Request khác có thể lấy phiên bản khác |
-| Báo giá phải giữ điều kiện đến lúc chốt đơn | Lưu phiên bản và dữ liệu quyết định của báo giá | Cần khả năng xác minh, thời hạn và giữ nội dung phiên bản |
-| Muốn giảm số trường hợp trộn cấu hình cũ/mới | Nguồn theo phiên bản và Pod template trỏ đúng nguồn | Rolling deployment vẫn có Pod cũ/mới cùng phục vụ |
-| Muốn kiểm chứng nhóm mới trước khi nhận lưu lượng | Blue/green hoặc nhóm thử nghiệm với nguồn tách biệt | Chuyển route và kết nối tồn tại không tạo giao dịch đồng thời toàn cục |
-| Cần thay đổi tại một thời điểm kinh doanh | Chuẩn bị trước, kiểm tra đã sẵn sàng, có quy tắc kích hoạt | Đồng hồ, Pod chậm và request đang chạy cần được xử lý |
-| Mọi giao dịch cần tuân theo một quyết định nhất quán nghiêm ngặt | Điểm quyết định chung hoặc giao thức nhất quán phù hợp nghiệp vụ | Có chi phí phối hợp, độ trễ và đánh đổi khi mất kết nối |
+| Display content may differ temporarily | Eventually consistent update, measuring latency and retrying | Temporary window of mixed versions |
+| One request needs one consistent policy | Immutable snapshot at request start | Different requests may get different versions |
+| Quotes must hold terms until checkout | Persist version and decision data on the quote | Requires verification, expiration, and version retention |
+| Reduce mixed old/new occurrences | Versioned sources and Pod templates pointing to exact sources | Rolling deployments still have old/new Pods coexisting |
+| Verify new group before serving traffic | Blue/green or canary with isolated sources | Route switches and open connections do not form global transactions |
+| Switch at a specific business timestamp | Pre-stage, verify readiness, explicit activation rule | Clock skew, slow Pods, and in-flight requests still need handling |
+| Every transaction must obey one strictly consistent decision | Shared decision point or domain consistency protocol | Coordination overhead, latency, and partition trade-offs |
 
-### Nguồn theo phiên bản giúp tái hiện, không tự xóa độ trễ
+### Versioned sources aid reproducibility, without erasing latency
 
-Một ConfigMap như `shipping-policy-102` có nội dung giữ nguyên, được tham chiếu từ Pod template, giúp biết Pod mới cần dùng nội dung nào. Chỉ sửa ConfigMap có tên cố định không tự kích hoạt rollout; thay đổi Pod template mới kích hoạt cơ chế đó. Xem [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+A ConfigMap such as `shipping-policy-102` with preserved contents, referenced from the Pod template, makes it clear which payload new Pods must use. Editing a fixed-name ConfigMap does not trigger a rollout automatically; changing the Pod template does. See [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Ngay cả khi các Pod mới đều có cấu hình đúng ngay từ lúc khởi động, Pod cũ vẫn có thể phục vụ trong thời gian thay thế. Cần giữ tính tương thích của request và quy trình nhiều bước trong khoảng này.
+Even when every new Pod starts with the right configuration from the outset, old Pods may continue serving during replacement. Maintain request and multi-step workflow compatibility during this window.
 
-### `activateAt` không phải đồng hồ toàn cục hoàn hảo
+### `activateAt` is not a perfect global clock
 
-Gắn thời điểm kích hoạt tương lai giúp chuẩn bị trước và giảm việc vừa truyền vừa kích hoạt. Tuy nhiên, phải chứng minh payload đã sẵn sàng ở các instance cần thiết, xem xét sai số đồng hồ và có quy tắc với Pod chưa chuẩn bị xong. Một field `activateAt` không tự tạo ra consensus hay chấm dứt request đang chạy với chính sách cũ.
+Attaching a future activation timestamp lets you pre-stage payloads and decouple propagation from cutover. Even so, you must prove the payload arrived at all needed instances, account for clock skew, and define rules for Pods that are not ready. An `activateAt` field does not automatically create consensus or abort requests mid-flight under the old policy.
 
-### DiscoveryClient và LoadBalancer không tự đồng bộ chính sách
+### DiscoveryClient and LoadBalancer do not synchronize policy automatically
 
-DiscoveryClient giúp tìm instance; Spring Cloud LoadBalancer giúp chọn đích gọi. Chúng không mặc định so sánh `appliedEpoch` rồi chỉ chọn Pod có phiên bản phù hợp.
+`DiscoveryClient` finds instances; Spring Cloud LoadBalancer picks call targets. Neither compares `appliedEpoch` by default to route strictly to Pods on matching versions.
 
-Nếu muốn định tuyến theo phiên bản, cần metadata được cập nhật đúng, bộ lọc và quy tắc xử lý khi không có instance tương thích. Metadata cũng có độ trễ, nên vẫn phải kiểm tra tại nơi ra quyết định nghiệp vụ. Sticky session có thể giảm việc người dùng đổi Pod, nhưng không bảo đảm Pod đó giữ nguyên cấu hình trong nhiều request.
+To route by version, you need timely metadata updates, filters, and fallback rules when no compatible instance exists. Metadata propagation also has latency, so still validate at the business decision point. Sticky sessions can reduce users hopping across Pods, without guaranteeing that a Pod's configuration stayed unchanged across requests.
 
-## 11. Thực hành đo độ trễ và phát hiện chưa hội tụ
+## 11. Hands-on lab: measuring latency and detecting non-convergence
 
-### 11.1. Chuẩn bị môi trường thực hành
+### 11.1. Preparing the lab environment
 
-Giả định có namespace `training-consistency` và ứng dụng `shipping-service` ba replica. Ứng dụng cần được hiện thực với adapter đọc chính sách, kho snapshot, vòng đối soát và hai đường kiểm tra theo hợp đồng dưới đây:
+Assume namespace `training-consistency` and a three-replica `shipping-service` application. Implement the app with the policy-reading adapter, snapshot store, reconciliation loop, and two inspection endpoints matching this contract:
 
-- `/internal/config-status`: trả UID Pod, phiên bản đã thấy, phiên bản áp dụng và trạng thái cập nhật không mật.
-- `/quotes/preview?totalVnd=550000`: trả kết quả tính phí cùng epoch đã dùng; đây là phép xem trước không tạo giao dịch.
+- `/internal/config-status`: returns Pod UID, observed version, applied version, and non-sensitive update state.
+- `/quotes/preview?totalVnd=550000`: returns the shipping fee result and the `epoch` used; this is a read-only preview creating no transaction.
 
-Tên endpoint là mẫu để tích hợp vào ứng dụng của người học, không phải endpoint có sẵn khi thêm starter. Với ứng dụng dùng refresh chuẩn của Spring Cloud, có thể thay cách nạp nhưng vẫn phải cung cấp được dấu hiệu của đối tượng thực sự phục vụ.
+These endpoint paths are illustrative patterns for the learner's application, not built-in endpoints provided by adding a starter. For apps using standard Spring Cloud refresh, you can swap the loading path while still exposing identifiers from the object actually serving traffic.
 
-Chỉ dùng cấu hình không mật và môi trường lab được cấp quyền. Trong lần đo cơ bản, giữ số replica ổn định để dễ giải thích; sau đó mới bổ sung tình huống thay Pod và autoscaling.
+Use only non-sensitive configuration and an authorized lab environment. Keep replica counts steady during baseline measurements for clear interpretation; introduce Pod replacement and autoscaling scenarios afterward.
 
-### 11.2. Cấp một payload có epoch
+### 11.2. Supplying an epoch-tagged payload
 
-Nội dung minh họa cho `shipping-policy-current.yaml`:
+Illustrative content for `shipping-policy-current.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -440,7 +440,7 @@ data:
     }
 ```
 
-Mount thư mục bằng volume thông thường, ví dụ phần trích từ Pod template:
+Mount the directory using a regular volume, e.g. this Pod template excerpt:
 
 ```yaml
 spec:
@@ -461,83 +461,83 @@ spec:
                 path: policy.json
 ```
 
-Phần trích không phải Deployment đầy đủ để áp dụng độc lập. Adapter của ứng dụng đọc `/etc/shipping-policy/policy.json`. Đường cấp tệp này không đòi hỏi chính ứng dụng được cấp quyền đọc API ConfigMap; thành phần dùng API và Watcher, nếu có, cần RBAC riêng cho nhiệm vụ của chúng.
+This excerpt is not a complete standalone Deployment. The application's adapter reads `/etc/shipping-policy/policy.json`. This file-delivery path does not require granting the application itself ConfigMap API read permissions; API-reading components and any Watcher need separate RBAC for their own roles.
 
-Nếu dùng Configuration Watcher cho lab, phải cấu hình đúng nguồn được theo dõi, ứng dụng đích và khả năng gọi endpoint. Không chỉ thêm nhãn vào một ConfigMap có tên khác ứng dụng rồi suy ra Watcher chắc chắn tìm đúng mọi instance. Vòng tùy biến của ví dụ cũng không được tự gọi bởi Watcher khi chưa có tích hợp tương ứng.
+If using Configuration Watcher in the lab, configure the watched sources, target application, and endpoint reachability properly. Do not merely slap a label onto a ConfigMap named differently from the app and assume the Watcher will reliably find every instance. Nor will the Watcher invoke the example's custom loop without explicit integration.
 
-### 11.3. Thu thập danh sách instance và đo đúng đích
+### 11.3. Collecting the instance list and targeting accurately
 
 ```powershell
 kubectl -n training-consistency get pods -l app=shipping-service -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,NODE:.spec.nodeName,PHASE:.status.phase,DELETING:.metadata.deletionTimestamp'
 kubectl -n training-consistency get deployment shipping-service
 ```
 
-Chọn từng Pod cụ thể để kiểm tra. Trong terminal thứ nhất, thay tên minh họa bằng tên vừa quan sát và giữ lệnh chạy:
+Select each specific Pod to inspect. In the first terminal, replace the placeholder with the observed Pod name and keep it running:
 
 ```powershell
-$selectedPod = 'TEN_POD_DA_CHON'
+$selectedPod = 'SELECTED_POD_NAME'
 kubectl -n training-consistency port-forward pod/$selectedPod 18081:8080
 ```
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ```powershell
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:18081/internal/config-status'
 Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:18081/quotes/preview?totalVnd=550000'
 ```
 
-Dừng port-forward trước khi dùng cùng cổng để kiểm tra Pod khác. Một hệ thống đo tự động có thể thăm dò các Pod song song qua đường quản trị được kiểm soát và gắn kết quả với UID. Các lần kiểm tra tuần tự bằng tay có thêm độ trễ quan sát; phải ghi rõ giới hạn này.
+Stop port-forward before reusing the same local port for another Pod. An automated observer can probe Pods in parallel over a controlled admin channel and correlate results by UID. Manual sequential checks add observation skew; note that limitation clearly.
 
-Không gửi nhiều request qua một Service rồi mặc định đã kiểm tra đủ replica. Kết quả cần nêu rõ Pod nào trả lời và phiên bản nào được dùng để tính toán.
+Never send multiple requests through a Service and assume you checked enough replicas. Results must specify which Pod answered and which version computed the quote.
 
-### 11.4. Cập nhật và lập bảng thời gian
+### 11.4. Updating and building a timeline table
 
-1. Xác nhận cả ba Pod đang áp dụng `101` và đơn `550000` VND được miễn phí vận chuyển.
-2. Sửa payload thành epoch `102`, nhãn `shipping-2026-11-b`, ngưỡng `600000` VND.
-3. Ghi thời điểm nhận phản hồi thành công của lần áp dụng:
+1. Confirm all three Pods apply `101` and a `550000` VND order gets free shipping.
+2. Edit the payload to epoch `102`, label `shipping-2026-11-b`, threshold `600000` VND.
+3. Record the timestamp when the apply command succeeds:
 
 ```powershell
 kubectl -n training-consistency apply -f ./shipping-policy-current.yaml
 ```
 
-4. Theo dõi tệp đầu vào, trạng thái áp dụng và phép xem trước trên từng UID Pod. Nếu image có tiện ích `cat`, chỉ đọc tệp chính sách không mật đã xác định; không mở rộng sang tệp Secret.
-5. Đợi đủ bằng chứng hội tụ hoặc kết thúc ở deadline lab do người thực hành chọn, ví dụ `90s`. Đây là giới hạn bài đo, không phải cam kết độ trễ của nền tảng.
+4. Monitor the input file, applied status, and quote preview per Pod UID. If the image includes `cat`, read only the designated non-sensitive policy file; never extend this to Secret files.
+5. Wait until full convergence evidence is gathered or stop at a chosen lab deadline, such as `90s`. That is a test boundary, not a platform latency guarantee.
 
-Bảng ghi nhận:
+Recording table:
 
-| UID Pod | Thấy tệp `102` lúc nào? | Áp dụng `102` lúc nào? | Lần đầu quan sát được `102` | Kết quả với `550000` VND | Trạng thái cuối |
+| Pod UID | When was file `102` visible? | When was `102` applied? | First time `102` observed | Result for `550000` VND | Final status |
 | --- | --- | --- | --- | --- | --- |
-| A | Ghi mốc đo | Ghi mốc ứng dụng nếu có | Ghi mốc bộ quan sát | Không miễn phí theo `102` | Hội tụ/chờ/lỗi |
-| B | Ghi mốc đo | Ghi mốc ứng dụng nếu có | Ghi mốc bộ quan sát | Không miễn phí theo `102` | Hội tụ/chờ/lỗi |
-| C | Ghi mốc đo | Ghi mốc ứng dụng nếu có | Ghi mốc bộ quan sát | Không miễn phí theo `102` | Hội tụ/chờ/lỗi |
+| A | Record timestamp | Record app timestamp if available | Record observer timestamp | No free shipping per `102` | Converged/pending/error |
+| B | Record timestamp | Record app timestamp if available | Record observer timestamp | No free shipping per `102` | Converged/pending/error |
+| C | Record timestamp | Record app timestamp if available | Record observer timestamp | No free shipping per `102` | Converged/pending/error |
 
-Không điền thời điểm không đo được bằng suy đoán. Nếu chỉ có lần quan sát đầu tiên, ghi đó là `tVerify`, không gán thành `tApply`.
+Never fill unmeasured timestamps by guessing. If you only have the first external observation, record it as `tVerify`, not `tApply`.
 
-### 11.5. Tạo tình huống lệch có kiểm soát
+### 11.5. Creating controlled skew scenarios
 
-Thực hiện từng tình huống riêng trong lab và ghi rõ cách mô phỏng:
+Run each scenario separately in the lab and clearly document how it was simulated:
 
-- Đặt chu kỳ đối soát của một instance dài hơn để thấy phần độ trễ do ứng dụng, không gọi đó là độ trễ kubelet.
-- Yêu cầu nạp lại sớm trong khi đầu vào chưa đổi để kiểm tra trạng thái còn chờ và lần đối soát sau đó.
-- Cho một adapter đọc thử dữ liệu không hợp lệ ở phiên bản mới; kiểm tra snapshot cũ vẫn được giữ và có cảnh báo.
-- Gửi hai ứng viên hợp lệ theo thứ tự xử lý chồng lấn; kiểm tra ứng viên cũ không ghi đè epoch mới hơn trong cùng tiến trình.
-- Tạo thêm Pod sau khi đã bắt đầu theo dõi và xác minh nó được thêm vào tập cần kiểm tra.
+- Set a longer reconciliation interval on one instance to observe application-induced latency without mislabeling it kubelet latency.
+- Trigger an early reload while input has not changed yet to verify pending status and subsequent reconciliation.
+- Feed one adapter invalid data in a new version; verify the old snapshot stays active with an alert.
+- Deliver two valid candidates in overlapping order; verify the older candidate does not overwrite the newer epoch inside the same process.
+- Scale up an extra Pod after observation begins and verify it joins the tracked set.
 
-Không chủ động làm lỗi node hoặc thay cấu hình kubelet dùng chung chỉ để tạo độ trễ cho bài tập. Một mô phỏng bằng adapter ứng dụng cần được ghi đúng là mô phỏng, không được công bố như số đo của một cụm Kubernetes thực tế.
+Never break a node or alter shared kubelet settings just to induce latency for an exercise. Label any simulation driven by the application adapter accurately as a simulation, never as measurements of a production Kubernetes cluster.
 
-## 12. Khôi phục và xử lý phiên bản không hội tụ
+## 12. Recovery and handling non-converging versions
 
-### Một Pod còn cũ
+### One Pod remains stale
 
-Xác định lớp đang chậm: không nhận đầu vào, không nạp lại, bị nguồn khác ghi đè, kiểm tra thất bại hay đối tượng dùng cấu hình chưa đổi. Khi cần thay Pod, phải bảo đảm nguồn hoặc tham chiếu khởi động đã đúng; thay Pod mà vẫn trỏ đầu vào sai sẽ lặp lại lỗi.
+Identify which layer stalled: input not received, not reloaded, overridden by another source, validation failed, or consuming object unchanged. When replacing the Pod, ensure the startup source or reference is already fixed; replacing a Pod while still pointing to bad inputs only repeats the error.
 
-### Nội dung mới không hợp lệ
+### Invalid new content
 
-Giữ snapshot hợp lệ gần nhất nếu yêu cầu nghiệp vụ cho phép, ghi trạng thái chưa đạt mục tiêu và cảnh báo. Không đổi `appliedEpoch` chỉ để làm báo cáo bằng `targetEpoch`. Nếu không có bản hợp lệ để phục vụ, chưa nhận những nghiệp vụ cần bản đó.
+Retain the last valid snapshot if business requirements permit, report non-target status, and alert. Never alter `appliedEpoch` just to make reports match `targetEpoch`. If no valid version exists to serve, stop accepting operations requiring that policy.
 
-### Quay lại hành vi trước nhưng vẫn giữ thứ tự phiên bản
+### Reverting behavior while preserving version ordering
 
-`PolicyStore` từ chối epoch cũ hơn, nên rollback không phải gửi lại `101` sau khi đã áp dụng `102`. Một cách phù hợp với hợp đồng này là phát hành epoch `103` mang ngưỡng của chính sách cũ, với nhãn mới mô tả đợt khôi phục.
+`PolicyStore` rejects older epochs, so rollback is not re-sending `101` after `102` has been applied. An approach honoring this contract is publishing epoch `103` carrying the old policy's threshold, with a new label indicating a recovery release.
 
 ```json
 {
@@ -547,23 +547,23 @@ Giữ snapshot hợp lệ gần nhất nếu yêu cầu nghiệp vụ cho phép,
 }
 ```
 
-Bản phát hành khôi phục vẫn phải được đo hội tụ như mọi bản khác. Tác vụ muộn mang `102` sẽ không ghi đè `103` trong tiến trình đã áp dụng nó. Nếu muốn rollback bằng tham chiếu nguồn theo phiên bản, cũng cần quy định rõ quan hệ giữa mã bản phát hành và epoch ứng dụng để không mâu thuẫn với kiểm tra thứ tự.
+The recovery release must still be verified for convergence like any other release. Delayed tasks carrying `102` will not overwrite `103` in processes that have already applied it. If rolling back via versioned source references, explicitly align release identifiers and application epochs so they do not conflict with ordering checks.
 
-### Bí mật truy cập và khoảng chuyển tiếp
+### Access secrets and transition windows
 
-Không kết luận xoay vòng bí mật hoàn tất chỉ vì tệp trên mọi Pod đã đổi. Phải kiểm tra client đang dùng thông tin mới, request/tác vụ cũ đã xử lý phù hợp và hệ thống đích chấp nhận thông tin đó.
+Never declare secret rotation complete merely because files changed on every Pod. Verify that clients use the new credentials, in-flight requests/tasks were handled properly, and the target system accepts the new credentials.
 
-Nếu nơi cấp hỗ trợ chồng lấn, giữ giá trị cũ trong một khoảng chuyển tiếp được kiểm soát rồi thu hồi sau khi đủ bằng chứng. Nếu không hỗ trợ chồng lấn, phải thiết kế phương án khác hoặc chấp nhận khoảng gián đoạn đã được xác định. Dữ liệu quan sát chỉ chứa mã phiên bản và trạng thái, không chứa giá trị bí mật hay hash dùng để dò đối chiếu bí mật.
+If the issuer supports overlapping validity, keep old values active during a controlled transition window and revoke them only after sufficient evidence. If overlap is unsupported, design another workflow or accept a defined maintenance window. Observation payloads must contain only version codes and status—never secret values or hashes usable to probe secrets.
 
-## 13. Điều kiện hoàn tất một đợt cập nhật
+## 13. Completion criteria for an update rollout
 
-Một đợt cập nhật cần có đủ bằng chứng sau:
+A rollout requires all of the following evidence:
 
-- Nguồn và mục tiêu phát hành đã được xác định rõ, không bị thay thế ngoài dự kiến.
-- Phiên bản áp dụng được đo từ đối tượng đang phục vụ, không chỉ từ API hoặc tệp.
-- Tập Pod đã được đối chiếu theo UID và xét các thay đổi thành viên trong thời gian theo dõi.
-- Những instance chưa quan sát được, bị từ chối hoặc timeout được báo riêng.
-- Hành vi nghiệp vụ và giới hạn của request đang chạy đã được kiểm tra.
-- Có cách phục hồi phù hợp với phiên bản, snapshot và thông tin xác thực còn hiệu lực.
+- Source and release target are clearly identified, without unexpected overrides.
+- Applied version is measured from the serving object, not merely from the API or file.
+- The Pod set is correlated by UID, accounting for membership changes during observation.
+- Unreachable, rejected, or timed-out instances are reported explicitly.
+- Business behavior and boundaries for in-flight requests have been verified.
+- A recovery path exists with valid versions, snapshots, and credentials.
 
-Với hệ thống chấp nhận độ trễ hội tụ, mục tiêu là có giới hạn vận hành đo được, phát hiện sai lệch và phục hồi được. Với nghiệp vụ yêu cầu nhất quán mạnh hơn, phải đưa phiên bản và điểm quyết định vào thiết kế nghiệp vụ; tăng tốc Watcher hoặc giảm chu kỳ polling không tự tạo ra bảo đảm đó.
+For systems tolerating convergence latency, the goal is measurable operational bounds, mismatch detection, and recoverability. For business domains requiring stronger consistency, build versions and decision points into the domain design; speeding up a Watcher or shortening polling intervals will not provide that guarantee by itself.

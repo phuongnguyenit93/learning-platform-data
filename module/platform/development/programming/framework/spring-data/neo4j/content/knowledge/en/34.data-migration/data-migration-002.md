@@ -1,34 +1,34 @@
-# Chọn công cụ migration phù hợp thay vì kỳ vọng SDN tự tạo schema
+# Choosing the Right Migration Tool Instead of Expecting SDN to Create the Schema Automatically
 
-Spring Data Neo4j (SDN) ánh xạ entity Java sang node, relationship và property trong Neo4j. Nhiệm vụ này khác với việc quản lý vòng đời schema và dữ liệu của database. Khi ứng dụng cần tạo index, constraint, đổi cấu trúc graph hoặc chuyển đổi dữ liệu cũ, hãy quản lý các thay đổi đó bằng migration có phiên bản và có thể kiểm tra lại.
+Spring Data Neo4j (SDN) maps Java entities to nodes, relationships, and properties in Neo4j. That responsibility is different from managing the database's schema and data lifecycle. When the application needs to create indexes, constraints, change graph structure, or transform legacy data, manage those changes with versioned and auditable migrations.
 
-Neo4j thường được gọi là database schema-optional: bạn có thể tạo node và relationship mà không cần khai báo trước một bộ bảng/cột cố định. Tuy vậy, production vẫn cần quy tắc dữ liệu, uniqueness constraint, index, chuẩn hóa property và kế hoạch chuyển đổi dữ liệu. SDN hiện đại không tự suy ra toàn bộ các yêu cầu này từ entity rồi tự áp dụng schema lên database. Chọn công cụ migration phù hợp giúp thay đổi graph có lịch sử, có thứ tự và có thể triển khai nhất quán qua các môi trường.
+Neo4j is often described as a schema-optional database: you can create nodes and relationships without declaring a fixed set of tables/columns in advance. Even so, production still requires data rules, uniqueness constraints, indexes, property normalization, and a data transformation plan. Modern SDN does not automatically infer all of these requirements from entities and apply the schema to the database on its own. Choosing the right migration tool gives graph changes history, ordering, and consistent deployment across environments.
 
-## 1. Phân biệt mapping, schema và data migration
+## 1. Distinguishing Mapping, Schema, and Data Migration
 
-Ba công việc thường bị nhầm lẫn:
+Three tasks are often confused:
 
-| Công việc | Câu hỏi cần trả lời | Ví dụ |
+| Task | Question to Answer | Example |
 |---|---|---|
-| Object mapping | Java object được đọc/ghi thành graph như thế nào? | `@Node`, `@Relationship`, `@Property`, repository |
-| Schema migration | Database cần index hoặc constraint nào? | Unique constraint cho `Person.personKey`, index cho `Person.email` |
-| Data migration | Dữ liệu hiện có cần chuyển đổi ra sao? | Chuẩn hóa email, đổi property `fullName` thành `name`, chuyển relationship type |
+| Object mapping | How are Java objects read/written as a graph? | `@Node`, `@Relationship`, `@Property`, repository |
+| Schema migration | Which indexes or constraints does the database need? | Unique constraint on `Person.personKey`, index on `Person.email` |
+| Data migration | How should existing data be transformed? | Normalize emails, rename property `fullName` to `name`, change relationship types |
 
-SDN tập trung vào mapping và truy cập dữ liệu. Entity có `@Id` không đồng nghĩa Neo4j đã có uniqueness constraint cho property tương ứng. Tương tự, khai báo property trong Java không tự tạo index để tối ưu truy vấn.
+SDN focuses on mapping and data access. An entity having `@Id` does not mean Neo4j already has a uniqueness constraint on the corresponding property. Similarly, declaring a property in Java does not automatically create an index to optimize queries.
 
-Trong các thế hệ SDN hiện đại, cơ chế automatic index manager của Neo4j-OGM đã bị loại bỏ. Những annotation cũ như `@Index`, `@CompositeIndex` và `@Required` không còn được hỗ trợ như một cơ chế thay thế để tự tạo schema. Vì vậy, hãy quản lý schema bằng migration có chủ đích. [Spring Data Neo4j reference – Automatic creation of constraints and indexes](https://docs.spring.io/spring-data/data-graph/docs/7.1.x/reference/html/).
+In modern SDN generations, Neo4j-OGM's automatic index manager mechanism has been removed. Legacy annotations such as `@Index`, `@CompositeIndex`, and `@Required` are no longer supported as a replacement mechanism for automatic schema creation. Therefore, manage the schema through intentional migrations. [Spring Data Neo4j reference – Automatic creation of constraints and indexes](https://docs.spring.io/spring-data/data-graph/docs/7.1.x/reference/html/).
 
-## 2. Neo4j có schema-optional nhưng vẫn cần quản lý schema
+## 2. Neo4j Is Schema-Optional, Yet Schema Management Is Still Needed
 
-Neo4j không yêu cầu mọi property phải được khai báo trước như cột trong bảng quan hệ. Tuy nhiên, index và constraint giúp bảo vệ invariant của domain và cải thiện hiệu năng:
+Neo4j does not require every property to be declared upfront like columns in a relational table. However, indexes and constraints help protect domain invariants and improve performance:
 
-- Unique constraint ngăn nhiều node cùng label có cùng business key.
-- Existence constraint hoặc key constraint có thể bảo đảm property bắt buộc, tùy phiên bản và edition.
-- Property type constraint giúp giới hạn kiểu dữ liệu khi mô hình cần điều đó.
-- Index giúp query planner tìm điểm bắt đầu hiệu quả hơn.
-- Constraint trên relationship giúp bảo vệ quy tắc liên quan đến property của relationship.
+- Unique constraints prevent multiple nodes with the same label from sharing the same business key.
+- Existence constraints or key constraints can enforce mandatory properties, depending on version and edition.
+- Property type constraints help restrict data types when the model requires it.
+- Indexes help the query planner find starting points more efficiently.
+- Constraints on relationships help enforce rules related to relationship properties.
 
-Ví dụ, ứng dụng tra cứu `Person` theo `personKey` trong nhiều use case. Nếu `personKey` phải duy nhất, hãy thể hiện quy tắc này bằng constraint:
+For example, the application looks up `Person` by `personKey` across many use cases. If `personKey` must be unique, express that rule with a constraint:
 
 ~~~cypher
 CREATE CONSTRAINT person_person_key_unique IF NOT EXISTS
@@ -36,7 +36,7 @@ FOR (p:Person)
 REQUIRE p.personKey IS UNIQUE;
 ~~~
 
-Nếu truy vấn thường xuyên lọc theo email nhưng email không phải duy nhất, có thể tạo index:
+If queries frequently filter by email but email is not unique, you can create an index:
 
 ~~~cypher
 CREATE INDEX person_email_idx IF NOT EXISTS
@@ -44,37 +44,37 @@ FOR (p:Person)
 ON (p.email);
 ~~~
 
-`IF NOT EXISTS` giúp câu lệnh có thể chạy lại trong một số tình huống, nhưng không thay thế việc quản lý phiên bản migration. Nó cũng không bảo đảm constraint đã tồn tại có đúng định nghĩa mong muốn; vẫn cần kiểm tra schema sau khi triển khai.
+`IF NOT EXISTS` makes the statement repeatable in certain situations, but it does not replace migration version management. Nor does it guarantee that an existing constraint already matches the intended definition; you still need to verify the schema after deployment.
 
-Tài liệu Neo4j giải thích cách dùng index và constraint trong schema mở tại [Neo4j – Defining a schema](https://neo4j.com/docs/getting-started/cypher/schema/).
+Neo4j's documentation explains how to use indexes and constraints in an open schema at [Neo4j – Defining a schema](https://neo4j.com/docs/getting-started/cypher/schema/).
 
-## 3. Vì sao không nên để mỗi instance ứng dụng tự thay đổi schema?
+## 3. Why Each Application Instance Should Not Modify the Schema on Its Own
 
-Nếu nhiều phiên bản ứng dụng cùng chạy trong quá trình rolling deployment, mỗi instance có thể được khởi động ở thời điểm khác nhau và kỳ vọng schema khác nhau. Nếu từng instance tự tạo hoặc xác nhận schema theo model của riêng nó, có thể phát sinh:
+If multiple application versions run concurrently during a rolling deployment, each instance may start at a different time and expect a different schema. If each instance creates or validates the schema based on its own model, this can cause:
 
-- Nhiều tiến trình cùng cố gắng áp dụng một thay đổi.
-- Phiên bản cũ gặp lỗi khi schema mới đã được áp dụng.
-- Một thay đổi destructive được thực hiện trước khi mọi instance ngừng dùng cấu trúc cũ.
-- Khó xác định database đã chạy đến phiên bản migration nào.
-- Không có lịch sử rõ ràng để biết ai triển khai thay đổi và thay đổi nào đã thành công.
+- Multiple processes attempting to apply the same change simultaneously.
+- Older versions failing once the new schema has been applied.
+- A destructive change being executed before all instances stop using the old structure.
+- Difficulty determining which migration version the database has reached.
+- No clear history showing who deployed a change or which changes succeeded.
 
-Migration tập trung giúp xác định trước thứ tự thay đổi và trạng thái database. Ứng dụng có thể tập trung vào mapping và nghiệp vụ, còn schema/data migration được chạy trong một bước triển khai được kiểm soát.
+Centralized migrations establish the order of changes and database state upfront. The application can focus on mapping and business logic, while schema/data migrations run in a controlled deployment step.
 
-## 4. Các lựa chọn công cụ migration
+## 4. Migration Tool Options
 
-Không có một công cụ duy nhất phù hợp cho mọi dự án. Hãy chọn theo cách nhóm phát triển viết Cypher, quy trình CI/CD hiện có, nhu cầu rollback và mức độ phức tạp của chuyển đổi graph.
+No single tool fits every project. Choose based on how the development team writes Cypher, your existing CI/CD workflow, rollback requirements, and the complexity of graph transformations.
 
-| Lựa chọn | Phù hợp khi | Điểm mạnh | Cần cân nhắc |
+| Option | Best Fit When | Strengths | Considerations |
 |---|---|---|---|
-| Neo4j-Migrations | Dự án Java/Spring muốn quản lý migration theo Cypher | Có Core API, CLI, Maven plugin và Spring Boot starter; lưu lịch sử migration trong database | Cần tuân thủ quy ước tên file, checksum và compatibility của phiên bản |
-| Liquibase Neo4j plugin | Tổ chức đã dùng Liquibase cho các database khác | Changelog, changeset, precondition và rollback; hỗ trợ Cypher cùng các format changelog khác | Phải ghép đúng phiên bản extension với Liquibase core và kiểm tra tính năng theo Neo4j version |
-| Script Cypher tự quản lý | Prototype hoặc tác vụ vận hành nhỏ, có phạm vi hẹp | Ít phụ thuộc, dễ đọc và chạy trực tiếp | Nhóm phải tự quản lý thứ tự, lịch sử, checksum, khóa chạy và xử lý lỗi |
+| Neo4j-Migrations | Java/Spring projects wanting Cypher-based migration management | Offers Core API, CLI, Maven plugin, and Spring Boot starter; stores migration history in the database | Must follow file naming conventions, checksums, and version compatibility |
+| Liquibase Neo4j plugin | The organization already uses Liquibase for other databases | Changelogs, changesets, preconditions, and rollback; supports Cypher alongside other changelog formats | Must match the extension version with Liquibase core and check feature support per Neo4j version |
+| Self-managed Cypher scripts | Prototypes or small, narrow-scope operational tasks | Minimal dependencies, easy to read and run directly | Team must manage ordering, history, checksums, execution locking, and error handling themselves |
 
 ### Neo4j-Migrations
 
-Neo4j-Migrations được thiết kế riêng cho Neo4j và lấy Cypher script làm trung tâm. Công cụ có các cách chạy migration qua Java API, CLI, Maven plugin và Spring Boot starter. Starter có thể dùng Driver do Spring Boot cấu hình và tự tìm migration scripts trong vị trí mặc định `classpath:neo4j/migrations`.
+Neo4j-Migrations is built specifically for Neo4j and centers around Cypher scripts. The tool provides ways to run migrations via a Java API, CLI, Maven plugin, and Spring Boot starter. The starter can reuse the Driver configured by Spring Boot and automatically scan migration scripts in the default location `classpath:neo4j/migrations`.
 
-Ví dụ một migration có phiên bản:
+Example of a versioned migration:
 
 ~~~text
 src/main/resources/
@@ -84,7 +84,7 @@ src/main/resources/
         └── V002__Normalize_person_email.cypher
 ~~~
 
-Nội dung `V001__Create_person_constraints.cypher`:
+Contents of `V001__Create_person_constraints.cypher`:
 
 ~~~cypher
 CREATE CONSTRAINT person_person_key_unique IF NOT EXISTS
@@ -96,7 +96,7 @@ FOR (p:Person)
 ON (p.email);
 ~~~
 
-Nội dung `V002__Normalize_person_email.cypher`:
+Contents of `V002__Normalize_person_email.cypher`:
 
 ~~~cypher
 MATCH (p:Person)
@@ -105,17 +105,17 @@ WHERE p.email IS NOT NULL
 SET p.emailNormalized = toLower(trim(p.email));
 ~~~
 
-Tên migration dùng tiền tố `V` cho versioned migration, phần version, hai dấu gạch dưới và mô tả. Neo4j-Migrations cũng hỗ trợ repeatable migration với tiền tố `R`; chỉ dùng loại này cho script an toàn khi được áp dụng lại.
+Migration filenames use the `V` prefix for versioned migrations, a version segment, two underscores, and a description. Neo4j-Migrations also supports repeatable migrations with the `R` prefix; use this type only for scripts that are safe when reapplied.
 
-Các versioned migration đã chạy cần được xem là bất biến. Neo4j-Migrations ghi nhận lịch sử và checksum; nếu sửa nội dung file đã áp dụng, bước validate có thể phát hiện checksum không còn khớp. Hãy tạo migration mới để sửa sai hoặc bổ sung thay đổi, thay vì viết lại lịch sử đã triển khai.
+Versioned migrations that have already run must be treated as immutable. Neo4j-Migrations records history and checksums; if an already-applied file is edited, the validate step can detect that the checksum no longer matches. Create a new migration to fix mistakes or add changes instead of rewriting deployed history.
 
-Tham khảo [Neo4j-Migrations – tài liệu và các module](https://neo4j.com/labs/neo4j-migrations/) và [Neo4j-Migrations – current manual](https://michael-simons.github.io/neo4j-migrations/current/).
+See [Neo4j-Migrations – documentation and modules](https://neo4j.com/labs/neo4j-migrations/) and [Neo4j-Migrations – current manual](https://michael-simons.github.io/neo4j-migrations/current/).
 
-### Liquibase Neo4j plugin
+### Liquibase Neo4j Plugin
 
-Nếu tổ chức đã chuẩn hóa Liquibase, plugin Neo4j cho phép quản lý database graph bằng changelog và changeset. Plugin hỗ trợ Cypher changes, các format changelog như XML, YAML, JSON và Cypher, cùng cơ chế precondition và rollback theo khả năng của từng change.
+If the organization has standardized on Liquibase, the Neo4j plugin lets you manage graph databases using changelogs and changesets. The plugin supports Cypher changes, changelog formats such as XML, YAML, JSON, and Cypher, along with preconditions and rollbacks depending on each change's capabilities.
 
-Ví dụ changelog theo định dạng Cypher:
+Example changelog in Cypher format:
 
 ~~~cypher
 -- liquibase formatted cypher
@@ -131,7 +131,7 @@ FOR (p:Person)
 ON (p.email);
 ~~~
 
-Với thao tác đổi dữ liệu, cần định nghĩa rollback nếu có thể khôi phục chính xác:
+For data-modifying operations, define a rollback if exact restoration is possible:
 
 ~~~xml
 <changeSet id="003-normalize-email" author="platform">
@@ -147,81 +147,81 @@ Với thao tác đổi dữ liệu, cần định nghĩa rollback nếu có th�
 </changeSet>
 ~~~
 
-Ví dụ XML chỉ minh họa cấu trúc changeset; cần khai báo namespace extension và schema location theo cấu hình Liquibase Neo4j của dự án. Rollback trên chỉ hợp lệ nếu property `emailNormalized` chưa được dùng cho dữ liệu khác và chưa có giá trị được tạo bởi quy trình khác. Với migration dữ liệu thực tế, rollback phải được thiết kế theo ngữ nghĩa nghiệp vụ.
+The XML example only illustrates changeset structure; you need to declare the extension namespace and schema location according to the project's Liquibase Neo4j configuration. The rollback above is only valid if the `emailNormalized` property has not been used for other data and no values were written by another process. For real-world data migrations, rollbacks must be designed around business semantics.
 
-Tài liệu plugin hiện công bố phiên bản riêng và yêu cầu kiểm tra cặp phiên bản `liquibase-neo4j` với Liquibase core tương ứng. Extension hiện hỗ trợ Neo4j Community và Enterprise, với Neo4j tối thiểu 4.4 theo tài liệu hiện hành. Đừng chọn version chỉ dựa trên số mới nhất của Liquibase core; hãy đối chiếu release notes và ma trận tương thích. [Neo4j Plugin for Liquibase – documentation](https://neo4j.com/labs/liquibase/docs/).
+The plugin documentation currently publishes separate versions and requires verifying the pairing between `liquibase-neo4j` and the corresponding Liquibase core version. The extension currently supports Neo4j Community and Enterprise, requiring at least Neo4j 4.4 per current documentation. Do not pick a version solely based on the latest Liquibase core number; check the release notes and compatibility matrix. [Neo4j Plugin for Liquibase – documentation](https://neo4j.com/labs/liquibase/docs/).
 
-### Script Cypher tự quản lý
+### Self-Managed Cypher Scripts
 
-Với prototype hoặc một thao tác vận hành một lần, có thể lưu Cypher script trong repository và chạy bằng công cụ CLI hoặc pipeline triển khai. Tuy nhiên, nếu dùng cách này cho production, nhóm phải tự bổ sung:
+For a prototype or a one-off operational task, you can store Cypher scripts in the repository and run them via a CLI tool or deployment pipeline. However, if using this approach for production, the team must implement on its own:
 
-- Số thứ tự và quy ước tên migration.
-- Bảng hoặc graph lưu lịch sử đã chạy.
-- Cơ chế ngăn hai pipeline chạy cùng một migration.
-- Checksum để phát hiện script đã thay đổi.
-- Quy tắc retry, tiếp tục sau lỗi và xác minh kết quả.
-- Cách xử lý rollback hoặc migration bù.
+- Sequence numbering and migration naming conventions.
+- A table or graph storing executed history.
+- A locking mechanism preventing two pipelines from running the same migration.
+- Checksums to detect modified scripts.
+- Rules for retries, resuming after failures, and verifying outcomes.
+- Handling rollbacks or compensating migrations.
 
-Khi các yêu cầu này bắt đầu xuất hiện, dùng công cụ migration chuyên dụng thường dễ kiểm soát hơn việc tự xây một framework nhỏ.
+Once these requirements begin to appear, using a dedicated migration tool is usually easier to control than building a custom mini-framework.
 
-### Còn Flyway thì sao?
+### What About Flyway?
 
-Neo4j-Migrations được lấy cảm hứng từ Flyway, nhưng đó là hai công cụ khác nhau. Không nên giả định một cấu hình Flyway dành cho SQL/JDBC có thể thực thi Cypher trên Neo4j chỉ vì cách đặt tên migration giống nhau. Nếu tổ chức muốn giữ Flyway trong quy trình, hãy xác minh rõ extension/driver hỗ trợ Neo4j ở phiên bản đang dùng. Với dự án Neo4j-native, Neo4j-Migrations hoặc Liquibase Neo4j plugin là những lựa chọn có tài liệu tích hợp riêng.
+Neo4j-Migrations was inspired by Flyway, but they are two different tools. Do not assume a Flyway configuration meant for SQL/JDBC can execute Cypher on Neo4j merely because the migration naming convention looks similar. If the organization wants to keep Flyway in its workflow, explicitly verify driver/extension support for Neo4j in the version in use. For Neo4j-native projects, Neo4j-Migrations or the Liquibase Neo4j plugin are options with dedicated integration documentation.
 
-## 5. Chọn công cụ theo yêu cầu của dự án
+## 5. Choosing a Tool Based on Project Requirements
 
-Có thể dùng các câu hỏi sau để đưa ra quyết định:
+You can use the following questions to make a decision:
 
-1. Nhóm có chủ yếu viết Cypher và muốn chạy migration từ Spring Boot, CLI hoặc CI/CD không? Nếu có, hãy đánh giá Neo4j-Migrations trước.
-2. Nhóm đã có quy trình Liquibase, cần changelog đa định dạng, precondition và rollback theo changeset không? Hãy đánh giá Liquibase Neo4j plugin.
-3. Thay đổi chỉ là một script nhỏ trong môi trường thử nghiệm hay cần quản lý qua nhiều môi trường production? Nếu là production, cần versioning và lịch sử được lưu bền vững.
-4. Migration có cần Java code để gọi API, đọc file hoặc thực hiện chuyển đổi đặc biệt không? Neo4j-Migrations hỗ trợ migration viết bằng Java; Liquibase có custom change extension theo mô hình riêng.
-5. Công cụ có tương thích Neo4j version, Java version, Spring Boot version và topology triển khai không? Hãy kiểm tra tất cả trước khi thêm dependency.
+1. Does the team primarily write Cypher and want to run migrations from Spring Boot, CLI, or CI/CD? If yes, evaluate Neo4j-Migrations first.
+2. Does the team already have a Liquibase workflow and need multi-format changelogs, preconditions, and per-changeset rollbacks? Evaluate the Liquibase Neo4j plugin.
+3. Is the change just a small script in a test environment, or does it need to be managed across multiple production environments? For production, versioning and durable history are required.
+4. Does the migration need Java code to call APIs, read files, or perform special transformations? Neo4j-Migrations supports Java-written migrations; Liquibase has custom change extensions with its own model.
+5. Is the tool compatible with the Neo4j version, Java version, Spring Boot version, and deployment topology? Check all of these before adding the dependency.
 
-Đừng chọn công cụ chỉ vì nó đã được dùng cho relational database. Điều quan trọng là công cụ hiểu cách kết nối Neo4j, thực thi Cypher, lưu lịch sử và xử lý failure theo đúng mô hình graph.
+Do not choose a tool simply because it is already used for relational databases. What matters is that the tool understands how to connect to Neo4j, execute Cypher, store history, and handle failures properly for the graph model.
 
-## 6. Phân loại migration theo mục đích
+## 6. Categorizing Migrations by Purpose
 
-Một quy trình rõ ràng thường tách các nhóm thay đổi:
+A clear process usually separates groups of changes:
 
-| Nhóm migration | Ví dụ | Mục tiêu |
+| Migration Group | Example | Goal |
 |---|---|---|
-| Schema/index | Tạo unique constraint, index, constraint property | Bảo vệ invariant và cải thiện truy vấn |
-| Data backfill | Bổ sung property mới từ dữ liệu cũ | Chuẩn bị dữ liệu cho model mới |
-| Graph refactoring | Đổi label, relationship type hoặc hướng relationship | Thay đổi cách biểu diễn domain |
-| Data cleanup | Xử lý duplicate, giá trị sai định dạng hoặc node mồ côi | Đưa graph về trạng thái hợp lệ |
-| Destructive cleanup | Xóa property cũ, label cũ hoặc relationship không còn dùng | Hoàn tất việc loại bỏ cấu trúc cũ sau giai đoạn chuyển tiếp |
+| Schema/index | Create unique constraints, indexes, property constraints | Protect invariants and improve queries |
+| Data backfill | Populate a new property from legacy data | Prepare data for the new model |
+| Graph refactoring | Change labels, relationship types, or relationship directions | Change how the domain is represented |
+| Data cleanup | Handle duplicates, malformed values, or orphan nodes | Bring the graph back to a valid state |
+| Destructive cleanup | Remove old properties, old labels, or unused relationships | Complete removal of old structures after the transition period |
 
-Không gộp tất cả vào một migration khổng lồ. Tách bước giúp xác định rõ điều kiện trước/sau, kiểm tra lỗi và triển khai theo giai đoạn.
+Do not lump everything into one giant migration. Splitting steps makes pre/post conditions clear, simplifies error checks, and supports phased rollouts.
 
-## 7. Quy trình triển khai expand–migrate–contract
+## 7. The Expand–Migrate–Contract Deployment Workflow
 
-Khi đổi cấu trúc graph mà nhiều phiên bản ứng dụng có thể cùng chạy, hãy triển khai theo hướng tương thích ngược:
+When changing the graph structure while multiple application versions may run concurrently, deploy with backward compatibility:
 
 ~~~mermaid
 flowchart TD
-    A[Phiên bản cũ đang chạy] --> B[Expand: thêm property/constraint mới]
-    B --> C[Deploy code đọc được cả cấu trúc cũ và mới]
-    C --> D[Backfill dữ liệu cũ]
-    D --> E[Kiểm tra và chuyển code sang cấu trúc mới]
-    E --> F[Deploy phiên bản chỉ dùng cấu trúc mới]
-    F --> G[Contract: xóa property/index/relationship cũ]
+    A[Old version running] --> B[Expand: add new property/constraint]
+    B --> C[Deploy code reading both old and new structures]
+    C --> D[Backfill legacy data]
+    D --> E[Verify and switch code to the new structure]
+    E --> F[Deploy version using only the new structure]
+    F --> G[Contract: remove old property/index/relationship]
 ~~~
 
-Ví dụ đổi `fullName` thành `name`:
+Example of renaming `fullName` to `name`:
 
-1. Tạo phiên bản ứng dụng có thể đọc `name` và fallback sang `fullName`.
-2. Thêm property `name` vào các node hiện có bằng migration backfill.
-3. Chuyển toàn bộ luồng ghi sang cập nhật `name`; trong giai đoạn chuyển tiếp có thể ghi cả hai property nếu cần tương thích với instance cũ.
-4. Kiểm tra không còn node cần đọc `fullName`.
-5. Triển khai phiên bản không còn tham chiếu `fullName`.
-6. Chạy migration loại bỏ property cũ sau khi mọi instance cũ đã ngừng hoạt động.
+1. Release an application version that can read `name` and fall back to `fullName`.
+2. Add the `name` property to existing nodes via a backfill migration.
+3. Switch all write paths to update `name`; during the transition period you can write both properties if compatibility with old instances is needed.
+4. Verify no nodes still need to rely on reading `fullName`.
+5. Deploy a version that no longer references `fullName`.
+6. Run a migration removing the old property after all old instances have stopped running.
 
-Không xóa property cũ ngay trong cùng đợt triển khai với code mới nếu còn instance cũ có thể đọc hoặc ghi property đó.
+Do not remove the old property in the same deployment as the new code if old instances may still read or write that property.
 
-## 8. Kiểm tra dữ liệu trước khi tạo constraint
+## 8. Validating Data Before Creating Constraints
 
-Một migration tạo unique constraint có thể thất bại nếu dữ liệu hiện tại đã vi phạm quy tắc. Trước khi tạo constraint cho `Person.personKey`, hãy kiểm tra duplicate:
+A migration that creates a unique constraint can fail if existing data already violates the rule. Before creating a constraint for `Person.personKey`, check for duplicates:
 
 ~~~cypher
 MATCH (p:Person)
@@ -232,7 +232,7 @@ RETURN personKey, total
 ORDER BY total DESC;
 ~~~
 
-Kiểm tra property bị thiếu:
+Check for missing properties:
 
 ~~~cypher
 MATCH (p:Person)
@@ -240,24 +240,24 @@ WHERE p.personKey IS NULL
 RETURN count(p) AS missingPersonKey;
 ~~~
 
-Nếu có duplicate hoặc giá trị thiếu, cần quyết định cách hợp nhất, gán lại key hoặc loại bỏ dữ liệu không hợp lệ trước khi tạo constraint. Không tự động xóa node trùng chỉ để migration chạy qua; phải xác định relationship và dữ liệu liên quan cần được hợp nhất ra sao.
+If duplicates or missing values exist, decide how to merge, reassign keys, or remove invalid data before creating the constraint. Do not automatically delete duplicate nodes just to make the migration pass; determine how relationships and associated data must be merged.
 
-Sau khi dữ liệu đã đạt yêu cầu, mới chạy lệnh tạo constraint. Cách làm này biến migration thành một thay đổi có thể giải thích và kiểm chứng.
+Only after the data meets the requirements should you run the constraint creation statement. This approach turns the migration into an explainable and verifiable change.
 
-## 9. Backfill dữ liệu với khối lượng lớn
+## 9. Backfilling Large Volumes of Data
 
-Với graph nhỏ, một câu lệnh `MATCH ... SET` có thể đủ. Với graph lớn, backfill trong một transaction kéo dài có thể giữ tài nguyên lâu, tăng transaction memory và làm ảnh hưởng workload đang chạy.
+For small graphs, a single `MATCH ... SET` statement may suffice. For large graphs, backfilling in one long-running transaction can hold resources for too long, increase transaction memory, and impact active workloads.
 
-Hãy cân nhắc:
+Consider:
 
-- Chạy backfill theo batch có giới hạn số node mỗi lần.
-- Lưu checkpoint hoặc điều kiện để biết batch nào đã hoàn tất.
-- Thiết kế câu lệnh idempotent để có thể chạy lại mà không làm hỏng dữ liệu.
-- Theo dõi số node đã xử lý, số node còn lại và thời gian mỗi batch.
-- Tách backfill khỏi bước tạo constraint nếu dữ liệu chưa thỏa điều kiện.
-- Chạy trong maintenance window nếu thay đổi ảnh hưởng đáng kể tới query production.
+- Running backfills in batches with a limit on nodes per batch.
+- Storing checkpoints or conditions to track which batches have completed.
+- Designing idempotent statements so they can be re-run without corrupting data.
+- Monitoring processed node counts, remaining node counts, and time per batch.
+- Separating backfills from constraint creation if data does not yet satisfy the condition.
+- Running within a maintenance window if the change significantly impacts production queries.
 
-Ví dụ một phép backfill có điều kiện:
+Example of a conditional backfill:
 
 ~~~cypher
 MATCH (p:Person)
@@ -266,70 +266,70 @@ WHERE p.email IS NOT NULL
 SET p.emailNormalized = toLower(trim(p.email));
 ~~~
 
-Điều kiện `p.emailNormalized IS NULL` giúp lần chạy tiếp theo bỏ qua node đã được cập nhật. Với dữ liệu rất lớn, hãy triển khai cơ chế phân trang/batch hoặc migration Java có checkpoint theo công cụ đã chọn; không giả định một script mặc định sẽ tự chia nhỏ transaction.
+The condition `p.emailNormalized IS NULL` lets subsequent runs skip already-updated nodes. For very large datasets, implement pagination/batching or a checkpointed Java migration according to your chosen tool; do not assume a default script will automatically split transactions.
 
-## 10. Migration phải có lịch sử và tính bất biến
+## 10. Migrations Must Have History and Immutability
 
-Một migration production nên có:
+A production migration should have:
 
-- Version duy nhất và mô tả dễ hiểu.
-- Nội dung được review và lưu trong version control.
-- Lịch sử đã áp dụng được ghi vào database hoặc hệ thống migration.
-- Checksum hoặc cơ chế phát hiện nội dung đã thay đổi.
-- Bằng chứng xác minh sau khi chạy.
+- A unique version and a clear description.
+- Reviewed contents stored in version control.
+- Applied history recorded in the database or migration system.
+- A checksum or mechanism to detect modified contents.
+- Post-run verification evidence.
 
-Sau khi migration đã chạy ở một môi trường dùng chung, không chỉnh sửa file cũ để “sửa cho đúng”. Hãy tạo migration tiếp theo để sửa trạng thái database. Việc thay đổi file đã áp dụng có thể khiến checksum mismatch hoặc làm môi trường khác nhau có lịch sử không thể so sánh.
+Once a migration has run in a shared environment, do not edit the old file to "fix it." Create the next migration to correct the database state. Modifying an already-applied file can cause checksum mismatches or leave different environments with incomparable histories.
 
-Với Neo4j-Migrations, versioned migration được ghi nhận trong migration chain và có checksum; công cụ có lệnh validate để phát hiện thiếu, sai thứ tự hoặc thay đổi migration đã áp dụng. [Neo4j-Migrations – concepts, naming conventions and validation](https://michael-simons.github.io/neo4j-migrations/current/).
+With Neo4j-Migrations, versioned migrations are recorded in the migration chain with checksums; the tool provides a validate command to detect missing, out-of-order, or modified applied migrations. [Neo4j-Migrations – concepts, naming conventions and validation](https://michael-simons.github.io/neo4j-migrations/current/).
 
-## 11. Rollback, forward fix và backup
+## 11. Rollback, Forward Fix, and Backup
 
-Rollback không phải lúc nào cũng đơn giản trong graph database. Một migration tạo index có thể có thao tác xóa tương ứng; nhưng một migration hợp nhất hai node hoặc xóa property cũ có thể làm mất thông tin không thể tái tạo.
+Rollback is not always straightforward in a graph database. A migration that creates an index can have a corresponding drop operation; however, a migration that merges two nodes or deletes an old property can destroy information that cannot be reconstructed.
 
-Phân biệt:
+Distinguish between:
 
-- **Rollback kỹ thuật:** đảo ngược một thay đổi khi dữ liệu gốc vẫn còn và thao tác đảo ngược là xác định.
-- **Forward fix:** tạo migration mới để sửa trạng thái hiện tại khi rollback không an toàn hoặc không thể thực hiện.
-- **Restore backup:** khôi phục database về một điểm trước migration khi sự cố có phạm vi lớn và đã có kế hoạch downtime/phục hồi.
+- **Technical rollback:** reversing a change when the original data still exists and the inverse operation is deterministic.
+- **Forward fix:** creating a new migration to repair the current state when rollback is unsafe or impossible.
+- **Restore backup:** restoring the database to a point before the migration when the incident has wide impact and a downtime/recovery plan is in place.
 
-Trước thay đổi destructive, cần backup phù hợp và thử quy trình restore. Không coi `IF EXISTS`, `IF NOT EXISTS` hoặc rollback script là bằng chứng rằng migration không thể gây mất dữ liệu.
+Before destructive changes, take an appropriate backup and test the restore procedure. Do not treat `IF EXISTS`, `IF NOT EXISTS`, or a rollback script as proof that a migration cannot cause data loss.
 
-Liquibase Neo4j plugin hỗ trợ rollback change và custom rollback, nhưng khả năng đảo ngược vẫn phụ thuộc nội dung change. Với chuyển đổi graph có mất thông tin, hãy lưu dữ liệu cần thiết hoặc chọn forward fix thay vì viết một rollback giả định. [Liquibase Neo4j – Cypher and rollback changes](https://neo4j.com/labs/liquibase/docs/reference-features/).
+The Liquibase Neo4j plugin supports change rollbacks and custom rollbacks, though reversibility still depends on the change contents. For lossy graph transformations, preserve necessary data or choose a forward fix instead of writing a speculative rollback. [Liquibase Neo4j – Cypher and rollback changes](https://neo4j.com/labs/liquibase/docs/reference-features/).
 
-## 12. Chạy migration ở đâu trong CI/CD?
+## 12. Where Should Migrations Run in CI/CD?
 
-Một pipeline triển khai có thể chia thành các bước:
+A deployment pipeline can be divided into steps:
 
-1. Kiểm tra migration naming, version và checksum trong pull request.
-2. Chạy migration trên database dùng cho integration test.
-3. Xác minh index, constraint và các invariant dữ liệu sau migration.
-4. Sao lưu hoặc xác nhận backup trước khi triển khai production nếu thay đổi có rủi ro.
-5. Chạy migration bằng một bước triển khai được điều phối, dùng tài khoản database có quyền cần thiết.
-6. Chờ migration hoàn tất và xác minh trạng thái.
-7. Triển khai phiên bản ứng dụng tương thích với schema mới.
-8. Theo dõi lỗi truy vấn và tình trạng database sau triển khai.
+1. Check migration naming, version, and checksums in the pull request.
+2. Run migrations on the database used for integration tests.
+3. Verify indexes, constraints, and data invariants after the migration.
+4. Back up or confirm backups before production deployment if the change carries risk.
+5. Run migrations via a coordinated deployment step using a database account with the necessary privileges.
+6. Wait for the migration to finish and verify status.
+7. Deploy the application version compatible with the new schema.
+8. Monitor query errors and database health after deployment.
 
-Với nhiều replica ứng dụng, tránh để nhiều instance cùng tự chạy một migration không được điều phối. Dùng một migration job hoặc release step duy nhất nếu quy trình triển khai cho phép. Nếu chọn Spring Boot starter tự chạy migration lúc khởi động, hãy hiểu rõ hành vi khi nhiều instance khởi động cùng lúc và kiểm tra cơ chế điều phối của công cụ.
+With multiple application replicas, avoid letting multiple instances independently run an uncoordinated migration. Use a single migration job or release step if your deployment process allows. If you choose to have the Spring Boot starter run migrations automatically at startup, understand its behavior when multiple instances start simultaneously and verify the tool's coordination mechanism.
 
-Không nên chạy migration production từ một developer laptop với thông tin đăng nhập thủ công mà không có log, review và lịch sử triển khai.
+Do not run production migrations from a developer laptop with manual credentials without logs, review, and deployment history.
 
-## 13. Xác minh sau migration
+## 13. Post-Migration Verification
 
-Migration kết thúc mà không báo lỗi chưa đủ để khẳng định graph ở trạng thái mong muốn. Hãy kiểm tra cả schema và dữ liệu.
+A migration finishing without errors is not enough to prove the graph is in the desired state. Verify both schema and data.
 
-Kiểm tra constraint:
+Check constraints:
 
 ~~~cypher
 SHOW CONSTRAINTS;
 ~~~
 
-Kiểm tra index:
+Check indexes:
 
 ~~~cypher
 SHOW INDEXES;
 ~~~
 
-Kiểm tra số node chưa được backfill:
+Check the count of nodes not yet backfilled:
 
 ~~~cypher
 MATCH (p:Person)
@@ -338,7 +338,7 @@ WHERE p.email IS NOT NULL
 RETURN count(p) AS notNormalized;
 ~~~
 
-Kiểm tra duplicate sau chuẩn hóa:
+Check duplicates after normalization:
 
 ~~~cypher
 MATCH (p:Person)
@@ -348,52 +348,52 @@ WHERE total > 1
 RETURN email, total;
 ~~~
 
-Ngoài các câu lệnh này, nên kiểm tra migration history, query quan trọng của ứng dụng và thời gian thực thi. Với index mới, kiểm tra trạng thái index đã sẵn sàng trước khi dựa vào nó trong workload production.
+Beyond these queries, check migration history, critical application queries, and execution times. For new indexes, verify that the index status is ready before relying on it in production workloads.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Kỳ vọng entity `@Node` tự tạo index hoặc constraint | Database không có schema rule như mong muốn | Quản lý schema bằng Cypher migration |
-| Dùng annotation cũ `@Index` của Neo4j-OGM trong SDN hiện đại | Annotation không còn là cơ chế schema management của SDN | Dùng migration tool và Cypher |
-| Tạo unique constraint trước khi xử lý duplicate | Migration thất bại do dữ liệu vi phạm constraint | Kiểm tra và làm sạch dữ liệu trước |
-| Sửa migration đã chạy ở môi trường khác | Checksum hoặc lịch sử các môi trường không còn khớp | Tạo migration mới để sửa |
-| Dùng script tự chạy không có lịch sử | Không biết môi trường đã chạy đến đâu | Dùng migration tool hoặc tự quản lý ledger/checksum |
-| Để mọi replica cùng chạy migration lúc startup | Có nguy cơ chạy đồng thời và gây cạnh tranh triển khai | Điều phối migration thành một release step |
-| Chạy backfill khổng lồ trong một transaction | Giữ tài nguyên lâu và ảnh hưởng workload | Chia batch, checkpoint và theo dõi tiến độ |
-| Xóa property cũ ngay khi deploy code mới | Instance cũ có thể vẫn cần property đó | Dùng expand–migrate–contract |
-| Viết rollback giả định có thể khôi phục dữ liệu đã xóa | Mất dữ liệu hoặc rollback không đúng | Backup, giữ dữ liệu nguồn hoặc dùng forward fix |
-| Không xác minh sau migration | Schema/data có thể chưa đạt yêu cầu dù lệnh đã chạy | Kiểm tra history, schema, invariant và query thực tế |
+| Expecting `@Node` entities to auto-create indexes or constraints | Database lacks the expected schema rules | Manage schema with Cypher migrations |
+| Using Neo4j-OGM's legacy `@Index` annotation in modern SDN | The annotation is no longer SDN's schema management mechanism | Use a migration tool and Cypher |
+| Creating a unique constraint before cleaning duplicates | Migration fails because data violates the constraint | Inspect and clean data first |
+| Editing a migration that already ran in another environment | Checksums or histories across environments no longer match | Create a new migration to fix it |
+| Using standalone scripts without history | Cannot tell which migrations an environment has run | Use a migration tool or maintain a ledger/checksum yourself |
+| Letting every replica run migrations on startup | Risk of concurrent runs and deployment race conditions | Coordinate migrations as a single release step |
+| Running a massive backfill in a single transaction | Holds resources too long and impacts workloads | Batch, checkpoint, and monitor progress |
+| Deleting old properties immediately when deploying new code | Old instances may still need those properties | Use expand–migrate–contract |
+| Writing a rollback assuming deleted data can be restored | Data loss or incorrect rollback | Back up, retain source data, or use a forward fix |
+| Skipping post-migration verification | Schema/data may still fail requirements despite command completion | Verify history, schema, invariants, and actual queries |
 
-## 15. Quy trình chọn và áp dụng migration tool
+## 15. Process for Selecting and Applying a Migration Tool
 
-1. Xác định thay đổi là schema migration, data migration hay graph refactoring.
-2. Chọn Neo4j-Migrations nếu muốn Cypher-first và tích hợp Java/Spring Boot/CLI; chọn Liquibase Neo4j nếu cần giữ changelog workflow của tổ chức.
-3. Kiểm tra compatibility giữa Neo4j, Java, Spring Boot, migration tool và edition đang triển khai.
-4. Viết migration có version, mô tả rõ và điều kiện chạy lại an toàn.
-5. Kiểm tra dữ liệu hiện tại trước khi tạo constraint hoặc xóa cấu trúc cũ.
-6. Chạy trên database thử nghiệm có dữ liệu gần production và xác minh kết quả.
-7. Đưa migration vào CI/CD như một bước triển khai được điều phối.
-8. Triển khai code theo expand–migrate–contract nếu cần tương thích nhiều phiên bản.
-9. Xác minh migration history, index, constraint, dữ liệu và các query quan trọng.
-10. Chuẩn bị backup, rollback hoặc forward fix trước khi áp dụng thay đổi destructive.
+1. Determine whether the change is a schema migration, data migration, or graph refactoring.
+2. Choose Neo4j-Migrations for Cypher-first workflows with Java/Spring Boot/CLI integration; choose Liquibase Neo4j if you need to preserve an organization-wide changelog workflow.
+3. Verify compatibility across Neo4j, Java, Spring Boot, the migration tool, and the deployed edition.
+4. Write migrations with clear versions, descriptions, and safe re-run conditions.
+5. Check existing data before creating constraints or removing old structures.
+6. Run on a test database with production-like data and verify the results.
+7. Integrate migrations into CI/CD as a coordinated deployment step.
+8. Deploy code using expand–migrate–contract if multi-version compatibility is needed.
+9. Verify migration history, indexes, constraints, data, and critical queries.
+10. Prepare backups, rollback, or forward-fix plans before applying destructive changes.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao mapping entity của SDN không đồng nghĩa database đã có index hoặc constraint tương ứng?
-2. `schema-optional` trong Neo4j có nghĩa là không cần quản lý schema trong production không?
-3. Neo4j-Migrations phù hợp với loại dự án nào và lưu lịch sử migration ra sao?
-4. Khi nào nên cân nhắc Liquibase Neo4j plugin thay vì thêm một công cụ migration mới?
-5. Vì sao không nên sửa nội dung versioned migration đã được áp dụng?
-6. Cần kiểm tra điều gì trước khi tạo unique constraint?
-7. Expand–migrate–contract giúp tránh vấn đề nào khi rolling deployment?
-8. Vì sao backfill dữ liệu lớn nên có batch và checkpoint?
-9. Khi nào rollback không phù hợp và cần dùng forward fix?
-10. Sau khi migration chạy xong, cần xác minh những gì ngoài trạng thái exit code?
+1. Why does SDN entity mapping not mean the database already has the corresponding indexes or constraints?
+2. Does `schema-optional` in Neo4j mean no schema management is needed in production?
+3. What kind of projects is Neo4j-Migrations suitable for, and how does it store migration history?
+4. When should you consider the Liquibase Neo4j plugin instead of adopting a new migration tool?
+5. Why should the contents of an already-applied versioned migration not be edited?
+6. What checks are needed before creating a unique constraint?
+7. What problems does expand–migrate–contract help avoid during rolling deployments?
+8. Why should large data backfills use batching and checkpoints?
+9. When is rollback unsuitable and when is a forward fix needed instead?
+10. After a migration finishes, what should be verified besides the exit code?
 
-SDN đảm nhiệm mapping và truy cập graph; migration tool đảm nhiệm lịch sử thay đổi schema và dữ liệu. Hãy chọn Neo4j-Migrations hoặc Liquibase Neo4j theo quy trình của nhóm, lưu migration có version trong source control, kiểm tra dữ liệu trước khi áp dụng constraint và xác minh kết quả sau triển khai. Cách làm này giúp database phát triển có kiểm soát khi model Java, Cypher và yêu cầu nghiệp vụ thay đổi theo thời gian.
+SDN handles mapping and graph access; the migration tool handles schema and data change history. Choose Neo4j-Migrations or Liquibase Neo4j based on your team's workflow, store versioned migrations in source control, validate data before applying constraints, and verify results after deployment. This approach keeps the database evolving in a controlled manner as Java models, Cypher queries, and business requirements change over time.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Data Neo4j – Automatic creation of constraints and indexes](https://docs.spring.io/spring-data/data-graph/docs/7.1.x/reference/html/)
 - [Neo4j – Defining a schema](https://neo4j.com/docs/getting-started/cypher/schema/)

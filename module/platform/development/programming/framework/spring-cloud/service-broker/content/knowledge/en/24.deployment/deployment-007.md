@@ -1,94 +1,94 @@
-# Dừng ứng dụng an toàn khi có thao tác cấp phát đang chạy
+# Graceful Shutdown While Provisioning Operations Are Running
 
-Service broker có thể đang xử lý nhiều yêu cầu provision, update, bind hoặc deprovision khi phiên bản ứng dụng cần được triển khai lại, scale down hoặc dừng vì sự cố hạ tầng. Nếu process bị kết thúc đột ngột, request đang xử lý có thể mất response, worker có thể bỏ dở bước gọi provider và trạng thái trong database có thể không phản ánh đúng tài nguyên thật.
+A service broker may be processing multiple provision, update, bind, or deprovision requests when a new application version needs to be deployed, scaled down, or stopped due to an infrastructure incident. If the process is terminated abruptly, in-flight requests can lose responses, workers can abandon mid-flight provider calls, and database state may fail to reflect real resources.
 
-Graceful shutdown (dừng ứng dụng có kiểm soát) giúp broker ngừng nhận công việc mới, hoàn tất hoặc bàn giao công việc đang chạy, đóng kết nối theo đúng thứ tự và cho phép instance mới tiếp tục phục vụ. Với SPRING_CLOUD_SERVICE_BROKER, cần phân biệt hai việc: drain các HTTP request đang mở và drain các operation bất đồng bộ đã được chấp nhận. HTTP request có thể kết thúc trong vài giây, trong khi một thao tác tạo database ở provider có thể kéo dài nhiều phút. Dừng web server êm ái không tự động bảo đảm worker operation được bảo toàn.
+Graceful shutdown lets the broker stop accepting new work, finish or hand off in-flight work, close connections in proper order, and allow new instances to keep serving. With SPRING_CLOUD_SERVICE_BROKER, distinguish two concerns: draining open HTTP requests and draining accepted asynchronous operations. An HTTP request can finish in seconds, whereas creating a database at a provider can take minutes. Stopping the web server gracefully does not automatically preserve worker operations.
 
-## 1. Vì sao cần graceful shutdown?
+## 1. Why Graceful Shutdown Is Needed
 
-Một broker thường chạy nhiều replica sau load balancer hoặc trong Kubernetes/Cloud Foundry. Khi deploy phiên bản mới, nền tảng có thể thay thế một replica trong khi các replica khác vẫn phục vụ. Replica sắp dừng cần rời khỏi traffic và bàn giao công việc đang sở hữu.
+A broker typically runs multiple replicas behind a load balancer or in Kubernetes/Cloud Foundry. When deploying a new version, the platform may replace one replica while others keep serving. The stopping replica must leave the traffic pool and hand off work it currently owns.
 
-Nếu process bị kill ngay:
+If the process is killed immediately:
 
-- Nền tảng có thể nhận timeout dù provider đã tạo tài nguyên thành công.
-- Broker có thể đã gửi lệnh đến provider nhưng chưa lưu provider resource ID hoặc job ID.
-- Worker có thể đang giữ lease khiến operation bị kẹt cho đến khi lease hết hạn.
-- Message có thể bị mất nếu queue acknowledgement diễn ra trước khi kết quả được lưu bền vững.
-- Database connection pool bị đóng trong khi transaction hoặc callback còn đang dùng.
-- Replica mới có thể nhận retry và tạo tài nguyên trùng nếu operation không idempotent.
-- Nền tảng có thể tiếp tục gọi replica đã bắt đầu shutdown nếu readiness/routing chưa cập nhật.
+- The platform may receive a timeout even though the provider created the resource successfully.
+- The broker may have sent a command to the provider without persisting the provider resource ID or job ID.
+- A worker may still hold a lease, leaving the operation stuck until the lease expires.
+- Messages can be lost if queue acknowledgement happens before the result is durably persisted.
+- The database connection pool closes while transactions or callbacks are still using it.
+- Another replica may receive a retry and create duplicate resources if the operation is not idempotent.
+- The platform may continue routing calls to a shutting-down replica if readiness/routing has not converged yet.
 
-Graceful shutdown không thể biến một lời gọi provider không thể rollback thành transaction nguyên tử. Mục tiêu là giữ operation state bền vững, tránh nhận thêm việc khi đang thoát và bảo đảm công việc chưa hoàn tất có thể được replica khác tiếp tục.
+Graceful shutdown cannot turn a non-rollbackable provider call into an atomic transaction. The goal is to keep operation state durable, avoid accepting new work while exiting, and ensure unfinished work can be resumed by another replica.
 
-## 2. Phân biệt HTTP request và background operation
+## 2. Distinguishing HTTP Requests and Background Operations
 
-Đây là ranh giới quan trọng nhất khi thiết kế shutdown cho broker.
+This is the most important boundary when designing shutdown for a broker.
 
-| Loại công việc | Thời gian thường gặp | Cách bảo toàn khi shutdown |
+| Work Type | Typical Duration | How to Preserve on Shutdown |
 |---|---|---|
-| GET catalog | Ngắn | Hoàn tất request đang mở hoặc đóng kết nối |
-| Request provision đồng bộ | Có thể kéo dài | Drain trong giới hạn; nếu không thể hoàn tất thì phải có recovery/idempotency |
-| Request provision trả 202 | Ngắn ở HTTP; operation kéo dài ở nền | Lưu operation bền vững trước response, worker có thể bàn giao |
-| Poll provider job | Ngắn mỗi lần gọi | Lưu provider job ID, trạng thái và next_poll_at |
-| Update/deprovision async | Có thể kéo dài nhiều phút | Persist state, lease và checkpoint; replica khác tiếp tục |
-| Queue consumer | Liên tục | Ngừng nhận message mới, xử lý hoặc trả message chưa hoàn tất về queue |
+| GET catalog | Short | Finish in-flight requests or close connections |
+| Synchronous provision request | Can be long | Drain within bounds; if unable to finish, rely on recovery/idempotency |
+| Provision request returning 202 | Short over HTTP; long operation in background | Persist operation durably before responding; another worker can take over |
+| Poll provider job | Short per call | Persist provider job ID, status, and next_poll_at |
+| Async update/deprovision | Can take several minutes | Persist state, lease, and checkpoints; another replica continues |
+| Queue consumer | Continuous | Stop consuming new messages; finish or return unfinished messages to the queue |
 
-Khi broker trả HTTP 202 Accepted, nền tảng đã nhận operation ID và có thể polling last_operation sau đó. Việc HTTP request đã kết thúc không có nghĩa operation đã hoàn tất. Operation phải được lưu trong database hoặc kho bền vững trước khi trả 202.
+When the broker returns HTTP 202 Accepted, the platform has received the operation ID and will poll last_operation later. The HTTP request finishing does not mean the operation is done. The operation must be persisted in the database or durable store before returning 202.
 
-Không nên giữ một HTTP request mở trong toàn bộ thời gian provider tạo tài nguyên nếu OSB request đã chấp nhận xử lý bất đồng bộ. Hãy tách tiếp nhận operation khỏi worker thực hiện operation.
+Do not hold an HTTP request open for the entire provider creation time if the OSB request accepted asynchronous processing. Separate operation intake from worker execution.
 
-## 3. Trình tự shutdown tổng thể
+## 3. Overall Shutdown Sequence
 
-Một quy trình shutdown an toàn có thể gồm các bước:
+A safe shutdown workflow can follow these steps:
 
-1. Nhận tín hiệu dừng hoặc lệnh drain từ nền tảng triển khai.
-2. Đánh dấu replica đang ở trạng thái DRAINING.
-3. Chuyển readiness thành không sẵn sàng để load balancer ngừng gửi traffic mới.
-4. Từ chối có kiểm soát các mutation request mới nếu chúng vẫn đến replica trong thời gian routing hội tụ.
-5. Cho các HTTP request đã được chấp nhận hoàn tất trong thời hạn cho phép.
-6. Ngừng scheduler/poller và không claim operation mới.
-7. Chờ worker đang chạy đến checkpoint an toàn hoặc lưu tiến độ và nhả lease.
-8. Trả message chưa xử lý về queue hoặc để visibility timeout/lease hết hạn theo cơ chế đã thiết kế.
-9. Đóng kết nối provider, queue và database theo thứ tự phụ thuộc.
-10. Kết thúc process trước khi termination grace period hết hạn.
+1. Receive a stop signal or drain command from the deployment platform.
+2. Mark the replica as DRAINING.
+3. Transition readiness to unready so the load balancer stops routing new traffic.
+4. Reject new mutation requests cleanly if they still arrive while routing converges.
+5. Let already-accepted HTTP requests complete within the allowed deadline.
+6. Stop schedulers/pollers and stop claiming new operations.
+7. Wait for running workers to reach a safe checkpoint or save progress and release leases.
+8. Return unprocessed messages to the queue or let visibility timeouts/leases expire per design.
+9. Close provider, queue, and database connections in dependency order.
+10. Exit the process before the termination grace period expires.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận SIGTERM hoặc lệnh drain] --> B[Đánh dấu replica DRAINING]
+    A[Receive SIGTERM or drain command] --> B[Mark replica DRAINING]
     B --> C[Readiness = DOWN]
-    C --> D[Ngừng nhận mutation mới]
-    D --> E[Drain HTTP request đang mở]
-    E --> F[Ngừng claim operation và message mới]
-    F --> G[Hoàn tất hoặc checkpoint worker đang chạy]
-    G --> H[Nhả lease / trả message chưa xử lý]
-    H --> I[Đóng provider, queue và database clients]
-    I --> J[Process thoát trước deadline]
+    C --> D[Stop accepting new mutations]
+    D --> E[Drain in-flight HTTP requests]
+    E --> F[Stop claiming new operations and messages]
+    F --> G[Finish or checkpoint running workers]
+    G --> H[Release leases / requeue unprocessed messages]
+    H --> I[Close provider, queue, and database clients]
+    I --> J[Process exits before deadline]
 ~~~
 
-Thứ tự chi tiết phụ thuộc kiến trúc. Ví dụ, nếu worker cần database để checkpoint, không được đóng connection pool trước khi worker hoàn tất bàn giao.
+Exact ordering depends on the architecture. For example, if workers need the database to checkpoint, do not close the connection pool before workers finish handing off.
 
-## 4. Trạng thái DRAINING và admission control
+## 4. DRAINING State and Admission Control
 
-Chỉ đổi readiness thành DOWN có thể chưa đủ. Load balancer và service discovery cần thời gian cập nhật; trong khoảng đó replica vẫn có thể nhận request mới. Broker nên có một cờ lifecycle nội bộ để biết replica đã bắt đầu drain.
+Switching readiness to DOWN alone may not be enough. Load balancers and service discovery take time to propagate; during that window, the replica may still receive new requests. The broker should keep an internal lifecycle flag indicating the replica has begun draining.
 
-Một mô hình đơn giản:
+A simple state model:
 
-| Trạng thái | Readiness | Request mới | Worker claim |
+| State | Readiness | New Requests | Worker Claiming |
 |---|---|---|---|
-| STARTING | DOWN | Chưa nhận | Không |
-| READY | UP | Nhận theo policy | Có |
-| DRAINING | DOWN | Từ chối mutation mới hoặc chỉ cho phép request được chọn | Không claim mới |
-| STOPPED | DOWN | Không nhận | Không |
+| STARTING | DOWN | Not accepting | No |
+| READY | UP | Accepting per policy | Yes |
+| DRAINING | DOWN | Reject new mutations or allow selected requests only | Do not claim new work |
+| STOPPED | DOWN | Not accepting | No |
 
-Trong DRAINING, broker cần quyết định rõ endpoint nào còn phục vụ. Có thể tiếp tục trả health/liveness, metric và một số GET read-only nếu chúng an toàn. Các thao tác thay đổi trạng thái như provision, update, bind, unbind và deprovision nên được chuyển sang replica khác hoặc trả lỗi tạm thời phù hợp nếu request đến sau khi drain bắt đầu.
+During DRAINING, decide explicitly which endpoints remain active. You can continue serving health/liveness, metrics, and safe read-only GETs. State-mutating actions like provision, update, bind, unbind, and deprovision should be routed to another replica or return an appropriate transient error if they arrive after drain begins.
 
-Nếu request bị từ chối vì replica đang drain, dùng status tạm thời như 503 Service Unavailable và không tạo side effect. Không trả 202 nếu operation chưa được ghi bền vững. Nền tảng có thể retry request đến replica khác; do đó handler và persistence vẫn phải idempotent.
+If a request is rejected because the replica is draining, return a transient status such as 503 Service Unavailable without triggering side effects. Never return 202 unless the operation has been durably persisted. The platform can retry the request against another replica; handlers and persistence must therefore remain idempotent.
 
-## 5. Graceful shutdown trong Spring Boot
+## 5. Graceful Shutdown in Spring Boot
 
-Spring Boot hỗ trợ graceful shutdown cho embedded web server. Khi bật, server ngừng nhận request mới ở mức connector và cho các request đang hoạt động thời gian hoàn tất theo timeout của lifecycle phase.
+Spring Boot supports graceful shutdown for embedded web servers. When enabled, the server stops accepting new requests at the connector level and gives active requests time to finish up to the lifecycle phase timeout.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 server:
@@ -99,21 +99,21 @@ spring:
     timeout-per-shutdown-phase: 45s
 ~~~
 
-Giá trị 45 giây chỉ là ví dụ. Cần chọn timeout dựa trên thời gian drain thực tế và termination grace period của nền tảng. Nếu ứng dụng dùng Spring Boot phiên bản cũ hoặc server/container khác, cần xác minh hỗ trợ và hành vi của phiên bản đang chạy.
+The 45-second value is only an example. Choose the timeout based on real drain duration and the platform's termination grace period. If using an older Spring Boot version or a different server/container, verify support and behavior for your exact runtime.
 
-Graceful shutdown của web server chỉ quản lý request đang mở. Nó không tự biết operation provision nào đã được ghi, worker nào đang giữ lease hoặc queue message nào cần trả lại. Phần worker lifecycle phải được thiết kế riêng.
+Web server graceful shutdown only manages open HTTP requests. It does not automatically know which provision operations were recorded, which workers hold leases, or which queue messages must be returned. The worker lifecycle must be designed explicitly.
 
-## 6. Readiness và liveness trong Spring Boot Actuator
+## 6. Readiness and Liveness in Spring Boot Actuator
 
-Readiness trả lời câu hỏi: replica có nên nhận traffic nghiệp vụ mới không? Liveness trả lời câu hỏi: process còn hoạt động và không bị kẹt đến mức cần restart không?
+Readiness answers: should this replica receive new business traffic? Liveness answers: is the process still alive and not stuck to the point of needing a restart?
 
-Khi bắt đầu drain:
+When draining begins:
 
-- Readiness phải chuyển DOWN để replica bị loại khỏi traffic.
-- Liveness thường vẫn UP trong thời gian drain; nếu liveness chuyển DOWN ngay, orchestrator có thể restart/kill process trước khi drain xong.
-- Khi shutdown hoàn tất, process thoát bình thường.
+- Readiness must transition DOWN so the replica is removed from traffic.
+- Liveness usually remains UP during draining; if liveness immediately transitions DOWN, the orchestrator may restart/kill the process before draining finishes.
+- Once shutdown completes, the process exits normally.
 
-Spring Boot Actuator có thể cung cấp readiness/liveness health groups khi bật probe support. Ví dụ:
+Spring Boot Actuator can expose readiness/liveness health groups when probe support is enabled. Example:
 
 ~~~yaml
 management:
@@ -127,21 +127,21 @@ management:
         include: health,info,prometheus
 ~~~
 
-Ứng dụng có thể tích hợp trạng thái DRAINING vào readiness indicator hoặc health contributor. Cần bảo đảm endpoint health được expose và probe path phù hợp với nền tảng. Không nên để một readiness check phụ thuộc provider API đang tạm lỗi nếu điều đó khiến tất cả replica đồng loạt bị loại khỏi traffic mà broker vẫn có thể xử lý các request khác.
+The application can wire the DRAINING state into a readiness indicator or health contributor. Ensure health endpoints are exposed and probe paths match the platform. Do not tie readiness to a temporarily failing provider API if doing so pulls every replica out of traffic even when the broker can still serve other requests.
 
-## 7. Quản lý worker bằng lifecycle rõ ràng
+## 7. Managing Workers with an Explicit Lifecycle
 
-Worker xử lý operation async nên có vòng đời độc lập với HTTP server. Khi shutdown bắt đầu, worker cần:
+Workers handling async operations should have a lifecycle independent of the HTTP server. When shutdown begins, workers must:
 
-- Ngừng nhận operation mới.
-- Ngừng poll hoặc claim queue message mới.
-- Cho operation đang chạy đến checkpoint an toàn.
-- Persist trạng thái hiện tại và next action.
-- Nhả lease hoặc lock có thời hạn.
-- Không acknowledge message trước khi kết quả đã được ghi bền vững.
-- Đóng client provider sau khi không còn request đang dùng.
+- Stop accepting new operations.
+- Stop polling or claiming new queue messages.
+- Allow running operations to reach a safe checkpoint.
+- Persist current state and next action.
+- Release time-bounded leases or locks.
+- Never acknowledge messages before results are durably persisted.
+- Close provider clients once no active requests remain.
 
-Có thể dùng Spring SmartLifecycle để điều phối component bắt đầu và dừng theo phase. Ví dụ minh họa:
+Spring SmartLifecycle can coordinate starting and stopping components by phase. Illustrative example:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -196,18 +196,18 @@ public class OperationWorkerLifecycle implements SmartLifecycle {
 }
 ~~~
 
-Đây là skeleton để giải thích lifecycle callback, không phải worker production hoàn chỉnh. Implementation thực tế cần timeout cho drain, xử lý lỗi, giới hạn số operation đang chạy và bảo đảm callback chỉ được gọi sau khi worker đã bàn giao hoặc kết thúc. Không được gọi subscribe tùy tiện nếu worker không quản lý subscription và cancellation một cách rõ ràng.
+This is a skeleton illustrating lifecycle callbacks, not a complete production worker. Real implementations need drain timeouts, error handling, limits on active operations, and guarantees that the callback is invoked only after the worker hands off or finishes. Never call subscribe arbitrarily unless the worker explicitly manages subscriptions and cancellation.
 
-## 8. Ngừng nhận công việc mới trước khi chờ công việc cũ
+## 8. Stop Accepting New Work Before Waiting on Old Work
 
-Một lỗi phổ biến là chỉ đợi executor kết thúc nhưng scheduler vẫn tiếp tục gửi job mới vào executor. Điều này có thể khiến shutdown không bao giờ hoàn tất.
+A common mistake is waiting for an executor to finish while a scheduler keeps submitting new jobs into it. Shutdown may then never finish.
 
-Nên tách hai thao tác:
+Separate two actions:
 
-1. Stop intake: dừng scheduler, queue listener hoặc poller tạo công việc mới.
-2. Drain active work: đợi các operation đã claim hoàn tất hoặc checkpoint.
+1. Stop intake: stop schedulers, queue listeners, or pollers creating new work.
+2. Drain active work: wait for already-claimed operations to complete or checkpoint.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 public Mono<Void> stopClaimingAndDrain() {
@@ -221,11 +221,11 @@ public Mono<Void> stopClaimingAndDrain() {
 }
 ~~~
 
-Nếu worker có nhiều loại công việc, có thể dừng claim theo thứ tự: mutation job trước, reconciliation job sau hoặc ngược lại tùy policy. Không để job repair/reconciliation quan trọng bị bỏ mặc nếu nó đang xử lý một resource ở trạng thái không xác định.
+If workers handle multiple job types, you can stop claiming in order: mutation jobs first and reconciliation jobs after, or vice versa depending on policy. Do not abandon critical repair/reconciliation jobs while they are handling a resource in an indeterminate state.
 
-## 9. Operation state phải được lưu trước khi thực hiện provider call
+## 9. Operation State Must Be Persisted Before Calling the Provider
 
-Một operation async cần có record bền vững trước khi broker trả 202. Ví dụ:
+An async operation needs a durable record before the broker returns 202. Example:
 
 ~~~text
 operation_id
@@ -242,34 +242,34 @@ created_at
 updated_at
 ~~~
 
-Khi worker claim operation, nó cập nhật lease và trạng thái thực thi. Khi provider trả job ID, broker lưu job ID ngay. Khi provider hoàn tất, broker xác minh resource và chuyển state sang terminal.
+When a worker claims the operation, it updates the lease and execution state. When the provider returns a job ID, the broker persists the job ID immediately. When the provider finishes, the broker verifies the resource and transitions state to terminal.
 
-Nếu process dừng, replica khác đọc record này và tiếp tục. Không lưu trạng thái operation chỉ trong memory, local queue hoặc Reactor Context vì những dữ liệu đó mất khi process thoát.
+If the process stops, another replica reads this record and resumes. Never store operation state solely in memory, local queues, or Reactor Context, as that data is lost when the process exits.
 
-## 10. Checkpoint và bàn giao operation
+## 10. Checkpoints and Operation Handoff
 
-Checkpoint là điểm mà worker đã lưu đủ thông tin để một worker khác tiếp tục mà không phải đoán bước trước đã thành công hay chưa.
+A checkpoint is a point where a worker has persisted enough information for another worker to resume without guessing whether the previous step succeeded.
 
-Ví dụ một workflow provision:
+Example provision workflow:
 
-| Bước | Dữ liệu cần lưu trước khi có thể bàn giao |
+| Step | Data to Persist Before Handoff Is Possible |
 |---|---|
-| Đã nhận request | broker operation ID, fingerprint, instance ID, normalized parameters |
-| Đã gửi lệnh provider | idempotency key, provider account/region, request reference nếu có |
-| Provider đã nhận job | provider job ID và trạng thái provider |
-| Provider tạo resource | provider resource ID, metadata và version |
-| Resource sẵn sàng | observed state, endpoint/reference cần trả cho nền tảng |
-| Hoàn tất | terminal state, safe description, completed_at |
+| Request accepted | broker operation ID, fingerprint, instance ID, normalized parameters |
+| Provider command sent | idempotency key, provider account/region, request reference if available |
+| Provider accepted job | provider job ID and provider status |
+| Provider created resource | provider resource ID, metadata, and version |
+| Resource ready | observed state, endpoint/reference to return to platform |
+| Completed | terminal state, safe description, completed_at |
 
-Nếu shutdown xảy ra giữa hai checkpoint, worker mới phải xác định được bước nào đã hoàn tất. Ví dụ, nếu provider đã tạo database nhưng broker chưa lưu response, worker cần truy vấn provider bằng idempotency key hoặc broker tag trước khi gửi lệnh tạo lại.
+If shutdown happens between two checkpoints, the new worker must determine which step completed. For example, if the provider created the database but the broker did not persist the response, the worker must query the provider using the idempotency key or broker tag before sending a create command again.
 
-Checkpoint không nhất thiết lưu toàn bộ response provider. Chỉ lưu các dữ liệu nghiệp vụ đủ để tiếp tục và audit, đồng thời lọc secret.
+Checkpoints do not need to store entire provider responses. Persist only the business data needed to continue and audit, while filtering out secrets.
 
-## 11. Lease, lock và tránh hai worker cùng xử lý
+## 11. Leases, Locks, and Preventing Two Workers from Processing Together
 
-Trong môi trường nhiều replica, operation đang chạy có thể được worker A giữ lease. Khi A shutdown, worker B chỉ nên claim sau khi A đã nhả lease hoặc lease hết hạn.
+In a multi-replica environment, a running operation may be leased by worker A. When A shuts down, worker B should claim it only after A releases the lease or the lease expires.
 
-Một lease có thể gồm:
+A lease can include:
 
 - operation ID.
 - worker/replica ID.
@@ -277,69 +277,69 @@ Một lease có thể gồm:
 - optimistic version.
 - heartbeat/last renewed time.
 
-Quy tắc:
+Rules:
 
-- Lease có thời hạn; không dùng lock vĩnh viễn.
-- Worker gia hạn lease khi vẫn hoạt động và còn quyền sở hữu.
-- Worker chỉ cập nhật operation nếu lease owner và version còn đúng.
-- Khi shutdown, worker nhả lease sau checkpoint.
-- Nếu process bị kill -9, lease tự hết hạn để worker khác tiếp quản.
-- Worker mới phải kiểm tra provider state trước khi lặp side effect.
+- Leases are time-bounded; never use permanent locks.
+- Workers renew leases while still active and holding ownership.
+- Workers update operations only if the lease owner and version still match.
+- On shutdown, workers release leases after checkpointing.
+- If a process is killed with kill -9, the lease expires naturally so another worker can take over.
+- New workers must check provider state before repeating side effects.
 
-Không giải phóng lease ngay khi nhận SIGTERM nếu worker vẫn đang gọi provider và chưa lưu kết quả. Làm vậy có thể khiến replica mới thực hiện cùng operation đồng thời.
+Do not release a lease immediately upon receiving SIGTERM if the worker is still calling the provider and has not saved the outcome. Doing so can cause a new replica to execute the same operation concurrently.
 
-## 12. Queue consumer và message acknowledgement
+## 12. Queue Consumers and Message Acknowledgement
 
-Nếu broker dùng RabbitMQ, Kafka hoặc một queue khác, cần xác định thời điểm message được acknowledge/commit offset.
+If the broker uses RabbitMQ, Kafka, or another queue, define clearly when messages are acknowledged or offsets are committed.
 
-Nguyên tắc tổng quát:
+General principles:
 
-- Chỉ acknowledge sau khi operation state hoặc checkpoint đã được lưu bền vững.
-- Khi shutdown, pause intake trước khi chờ message đang xử lý.
-- Message chưa bắt đầu có thể được trả lại queue hoặc không commit offset.
-- Message đang xử lý phải hoàn tất checkpoint hoặc được redeliver sau timeout.
-- Consumer phải idempotent vì redelivery là hành vi bình thường.
-- Dead-letter queue phải giữ message lỗi không thể retry theo policy.
+- Acknowledge only after operation state or checkpoints are durably persisted.
+- On shutdown, pause intake before waiting on in-flight messages.
+- Unstarted messages can be returned to the queue or left with uncommitted offsets.
+- In-flight messages must finish checkpointing or be redelivered after timeout.
+- Consumers must be idempotent because redelivery is normal behavior.
+- Dead-letter queues must retain failed messages that exceed retry policy.
 
-Với Kafka, việc commit offset và ghi kết quả database là hai hệ thống riêng trừ khi dùng transaction/integration đặc biệt. Cần thiết kế inbox/deduplication để xử lý lại message an toàn. Với RabbitMQ, manual acknowledgement và requeue có thể giúp bàn giao, nhưng message redelivery vẫn yêu cầu handler idempotent.
+With Kafka, committing offsets and writing database results hit two separate systems unless special transactions/integrations are used. Design an inbox/deduplication mechanism to reprocess messages safely. With RabbitMQ, manual acknowledgements and requeuing assist handoff, though redelivery still requires idempotent handlers.
 
-Không dùng memory queue làm nơi duy nhất lưu operation. Khi pod bị xóa, mọi task chưa được persist sẽ mất.
+Do not use an in-memory queue as the sole store for operations. When a pod is deleted, all unpersisted tasks are lost.
 
-## 13. Xử lý request đồng bộ đang chạy khi nhận shutdown
+## 13. Handling In-Flight Synchronous Requests on Shutdown
 
-Provision đồng bộ có thể đang chờ provider trong khi SIGTERM đến. Có ba lựa chọn:
+A synchronous provision request may be waiting on a provider when SIGTERM arrives. Three options exist:
 
-1. Chờ request hoàn tất trong giới hạn shutdown timeout.
-2. Nếu request có thể chuyển thành async theo hợp đồng đã thỏa thuận, persist operation và trả response phù hợp trước khi drain; không thể tự đổi semantics sau khi request đã bắt đầu nếu nền tảng không hỗ trợ.
-3. Nếu không thể hoàn tất trước deadline, đóng kết nối có kiểm soát và dựa vào idempotency/reconciliation khi nền tảng retry.
+1. Wait for the request to finish within the shutdown timeout.
+2. If the request can transition to async under an agreed contract, persist the operation and return the appropriate response before draining; you cannot unilaterally alter semantics after a request started if the platform does not support it.
+3. If it cannot finish before the deadline, close connections cleanly and rely on idempotency/reconciliation when the platform retries.
 
-Không được trả success chỉ để kết thúc request nhanh nếu provider chưa hoàn tất. Cũng không nên giữ process vô thời hạn vì một provider call bị treo.
+Never return success just to wrap up a request quickly if the provider has not finished. Nor should you keep the process alive indefinitely for a hung provider call.
 
-Đặt timeout cho HTTP client provider nhỏ hơn thời gian drain còn lại, dùng cancellation đúng cách và lưu trạng thái không xác định nếu không biết provider đã thực hiện side effect hay chưa.
+Set provider HTTP client timeouts shorter than the remaining drain window, use proper cancellation, and save an indeterminate state if it is unknown whether the provider executed side effects.
 
-## 14. Timeout và thứ tự shutdown
+## 14. Timeouts and Shutdown Ordering
 
-Tổng thời gian shutdown phải được chia thành ngân sách:
+Total shutdown time must be partitioned into a budget:
 
-| Giai đoạn | Ví dụ ngân sách |
-|---|---:|
-| Đánh dấu DRAINING và cập nhật readiness | 3 giây |
-| Chờ routing/load balancer loại replica | 5 giây |
-| Drain HTTP request | 15 giây |
-| Worker checkpoint và nhả lease | 20 giây |
-| Đóng queue/provider/database clients | 5 giây |
-| Dự phòng | 7 giây |
-| Tổng ví dụ | 55 giây |
+| Phase | Example Budget |
+|---|---|
+| Mark DRAINING and update readiness | 3 seconds |
+| Wait for routing/load balancer to drain replica | 5 seconds |
+| Drain HTTP requests | 15 seconds |
+| Worker checkpointing and lease release | 20 seconds |
+| Close queue/provider/database clients | 5 seconds |
+| Buffer | 7 seconds |
+| Example total | 55 seconds |
 
-Các con số chỉ để minh họa. Thời gian thực tế phải phù hợp với timeout của provider, số request đang mở và termination grace period của nền tảng. Nếu từng phase có timeout riêng, tổng thời gian cần nhỏ hơn giới hạn process termination.
+Numbers are illustrative. Actual durations must align with provider timeouts, open request counts, and the platform's termination grace period. When individual phases have their own timeouts, their sum must stay below the process termination limit.
 
-Đóng database pool quá sớm làm worker không thể checkpoint. Đóng provider client trước khi request đang chạy kết thúc có thể tạo trạng thái không xác định. Hãy xác định dependency graph và thứ tự stop component thay vì dựa vào thứ tự ngẫu nhiên.
+Closing the database pool too early prevents workers from checkpointing. Closing provider clients before running requests finish can leave indeterminate state. Define an explicit dependency graph and component stop order rather than relying on arbitrary shutdown ordering.
 
-## 15. Cấu hình Kubernetes cho graceful termination
+## 15. Kubernetes Configuration for Graceful Termination
 
-Kubernetes gửi tín hiệu SIGTERM đến process trong container khi Pod bị terminate, sau đó chờ hết terminationGracePeriodSeconds trước khi force kill. Hook preStop, nếu cấu hình, chạy trong khoảng grace period và kết thúc trước khi SIGTERM được gửi. Vì vậy thời gian hook cũng tiêu thụ ngân sách shutdown.
+Kubernetes sends SIGTERM to the container process when a Pod terminates, then waits up to terminationGracePeriodSeconds before force-killing it. A preStop hook, if configured, runs within that grace period and finishes before SIGTERM is sent. Thus, hook duration also consumes the shutdown budget.
 
-Ví dụ Deployment:
+Deployment example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -380,83 +380,83 @@ spec:
             periodSeconds: 10
 ~~~
 
-Đây là cấu hình minh họa. Endpoint drain phải được bảo vệ, chỉ cho phép kubelet hoặc mạng quản trị gọi. Nếu dùng preStop HTTP hook, ứng dụng nên đánh dấu DRAINING ngay khi nhận request và trả kết quả sau khi trạng thái đã được kích hoạt; không cần chờ toàn bộ operation provider kéo dài trong hook.
+This is an illustrative configuration. The drain endpoint must be protected so only kubelet or an administrative network can invoke it. When using an HTTP preStop hook, the application should immediately mark DRAINING upon receiving the request and return once that state is active; do not wait for long-running provider operations inside the hook.
 
-terminationGracePeriodSeconds phải lớn hơn tổng thời gian preStop và shutdown phases. Nếu hết grace period, kubelet có thể gửi SIGKILL và process không có cơ hội chạy cleanup.
+terminationGracePeriodSeconds must exceed the sum of preStop and shutdown phases. If the grace period expires, kubelet can send SIGKILL and the process loses its chance to run cleanup.
 
-## 16. Readiness propagation và Pod termination
+## 16. Readiness Propagation and Pod Termination
 
-Khi Pod bắt đầu terminate, Kubernetes cập nhật EndpointSlice và các proxy/load balancer dần ngừng định tuyến traffic mới đến endpoint đó. Việc cập nhật không nhất thiết tức thời ở mọi thành phần.
+When a Pod begins terminating, Kubernetes updates EndpointSlices and proxies/load balancers gradually stop routing new traffic to that endpoint. Updates are not guaranteed to be instantaneous across every component.
 
-Vì vậy:
+Therefore:
 
-- Đánh dấu readiness DOWN trước khi bắt đầu drain dài.
-- Có thể dùng preStop để kích hoạt drain sớm.
-- Admission control trong ứng dụng vẫn cần bảo vệ khoảng thời gian routing chưa hội tụ.
-- Không tắt liveness ngay khi drain bắt đầu.
-- Đặt maxUnavailable và maxSurge phù hợp trong rolling update để luôn có đủ replica phục vụ.
-- Không đặt readiness phụ thuộc worker backlog bằng 0 nếu backlog không thể drain hết trong thời gian rollout; cần phân biệt khả năng nhận request mới với việc còn operation nền.
+- Mark readiness DOWN before starting a long drain.
+- Use preStop if helpful to trigger draining early.
+- In-application admission control is still needed to cover the window before routing converges.
+- Do not turn off liveness immediately when draining begins.
+- Configure maxUnavailable and maxSurge appropriately in rolling updates so enough replicas remain serving.
+- Do not tie readiness to worker backlog equaling 0 if the backlog cannot drain completely during a rollout; distinguish readiness for new requests from having background operations remaining.
 
-## 17. Triển khai trên Cloud Foundry
+## 17. Deploying on Cloud Foundry
 
-Trên Cloud Foundry, ứng dụng chạy trong container do Diego quản lý. Khi deploy, restart hoặc scale down, platform sẽ thay thế hoặc dừng instance theo lifecycle của foundation. Chi tiết thời gian stop và routing drain phụ thuộc cấu hình/phiên bản foundation.
+On Cloud Foundry, applications run inside Diego-managed containers. During deploys, restarts, or scale-downs, the platform replaces or stops instances per the foundation's lifecycle. Exact stop timeouts and route draining behavior depend on foundation configuration and version.
 
-Broker nên:
+The broker should:
 
-- Bật graceful shutdown của Spring Boot embedded server.
-- Có readiness/admission state nếu tích hợp health check hoặc router phù hợp.
-- Không phụ thuộc vào local disk hoặc memory để giữ operation.
-- Persist provider job ID và operation state vào database dùng chung.
-- Dùng queue/lease để replica mới tiếp quản job.
-- Kiểm tra stop timeout và hành vi route drain của foundation đang chạy.
-- Triển khai rolling update với đủ capacity để replica còn lại tiếp tục nhận request.
+- Enable Spring Boot embedded server graceful shutdown.
+- Maintain readiness/admission state if integrated with compatible health checks or routers.
+- Never rely on local disk or memory to hold operations.
+- Persist provider job IDs and operation state in a shared database.
+- Use queues/leases so new replicas take over jobs.
+- Verify the actual foundation's stop timeout and route-draining behavior.
+- Execute rolling updates with sufficient capacity so remaining replicas keep serving requests.
 
-Không giả định Cloud Foundry tự chờ mọi provider operation hoàn tất trước khi dừng app. Một operation đã được chấp nhận phải có khả năng tiếp tục từ state store dù process cũ đã kết thúc.
+Do not assume Cloud Foundry automatically waits for every provider operation to finish before stopping an app. An accepted operation must be resumable from the state store even after the old process has exited.
 
-## 18. Không để deployment đồng thời làm mất operation
+## 18. Preventing Concurrent Deployments from Losing Operations
 
-Trong rolling deployment, replica cũ và replica mới có thể cùng tồn tại. Cả hai phải đọc/ghi cùng schema và operation format trong khoảng chuyển tiếp.
+During a rolling deployment, old and new replicas may run concurrently. Both must read and write compatible schemas and operation formats throughout the transition window.
 
-Các yêu cầu:
+Requirements:
 
-- Schema migration tương thích ngược trong giai đoạn rollout.
-- Message payload có version hoặc backward-compatible.
-- Worker mới có thể đọc operation được tạo bởi phiên bản cũ.
-- Worker cũ không ghi đè field hoặc state mới mà nó không hiểu.
-- Feature flag không thay đổi semantics giữa hai replica đang chạy.
-- Lease/optimistic locking bảo vệ cập nhật cạnh tranh.
-- Không chạy migration phá hủy trong lúc replica cũ còn hoạt động.
+- Backward-compatible schema migrations during the rollout window.
+- Versioned or backward-compatible message payloads.
+- New workers able to read operations created by the old version.
+- Old workers not overwriting new fields or states they do not understand.
+- Feature flags not changing semantics incompatibly across running replicas.
+- Leases/optimistic locking protecting concurrent updates.
+- No destructive migrations while old replicas are still active.
 
-Nếu đổi operation state machine, hãy dùng expand-migrate-contract: thêm field mới, deploy code đọc cả hai dạng, backfill, chuyển producer/consumer rồi mới bỏ field cũ ở release sau.
+When changing the operation state machine, use expand-migrate-contract: add new fields, deploy code reading both formats, backfill, switch producers/consumers, and only drop old fields in a subsequent release.
 
-## 19. Idempotency và crash recovery
+## 19. Idempotency and Crash Recovery
 
-Graceful shutdown giảm xác suất mất việc nhưng không loại bỏ crash, node failure hoặc SIGKILL. Vì vậy mọi operation quan trọng vẫn cần idempotency.
+Graceful shutdown lowers the probability of lost work, but it cannot eliminate crashes, node failures, or SIGKILL. Every critical operation therefore still requires idempotency.
 
-Một request provision nên có fingerprint ổn định từ instance ID, service ID, plan ID và parameters đã canonicalize. Khi retry:
+A provision request should have a stable fingerprint computed from instance ID, service ID, plan ID, and canonicalized parameters. On retry:
 
-- Nếu operation đã thành công, trả kết quả đã lưu theo OSB contract.
-- Nếu operation đang chạy, trả cùng operation ID.
-- Nếu provider đã nhận job nhưng broker chưa lưu job ID, tra cứu theo idempotency key hoặc broker tag trước khi gửi lại.
-- Nếu trạng thái không xác định, chuyển sang RECONCILING thay vì tạo resource mới ngay.
+- If the operation already succeeded, return the persisted result per the OSB contract.
+- If the operation is still running, return the same operation ID.
+- If the provider accepted the job before the broker saved the job ID, look it up by idempotency key or broker tag before resending.
+- If state is indeterminate, move to RECONCILING rather than immediately creating a new resource.
 
-Không tạo idempotency key mới mỗi lần worker restart. Key phải gắn với operation nghiệp vụ, không gắn với process hoặc attempt.
+Never generate a new idempotency key on every worker restart. Keys must be bound to the business operation, not to a process or attempt.
 
-## 20. Shutdown trong khi deprovision hoặc unbind
+## 20. Shutdown During Deprovision or Unbind
 
-Không chỉ provision mới cần được bảo vệ. Deprovision và unbind cũng có side effect quan trọng:
+Provision is not the only flow that needs protection. Deprovision and unbind also carry critical side effects:
 
-- Unbind có thể đang thu hồi database user hoặc token.
-- Deprovision có thể đang xóa database, network hoặc backup policy.
-- Nếu process dừng giữa chừng, broker cần biết tài nguyên nào đã bị xóa và bước nào còn lại.
+- Unbind may be revoking a database user or token.
+- Deprovision may be deleting a database, network, or backup policy.
+- If the process stops mid-way, the broker needs to know which resources were deleted and which steps remain.
 
-Worker phải checkpoint từng bước hoặc dùng provider operation ID để tiếp tục polling. Không đánh dấu binding REVOKED hoặc instance DEPROVISIONED trước khi provider xác nhận hoặc reconciliation chứng minh kết quả.
+Workers must checkpoint step by step or use a provider operation ID to resume polling. Never mark a binding REVOKED or an instance DEPROVISIONED before the provider confirms or reconciliation proves the outcome.
 
-Nếu shutdown xảy ra khi provider đã xóa tài nguyên nhưng broker chưa commit, worker mới cần truy vấn resource/job state. Xử lý DELETE phải idempotent để lần chạy tiếp theo không gây lỗi nghiêm trọng khi resource đã biến mất.
+If shutdown happens after the provider deleted the resource but before the broker committed, the new worker must query resource/job state. DELETE handling must be idempotent so a subsequent run does not fail fatally when the resource is already gone.
 
-## 21. Ví dụ admission gate trong Spring
+## 21. Example Admission Gate in Spring
 
-Một gate đơn giản có thể chặn mutation mới khi ứng dụng đang drain:
+A simple gate can block new mutations while the application is draining:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -487,13 +487,13 @@ public class BrokerAdmissionGate {
 }
 ~~~
 
-Gate cần được gọi ở ranh giới request mutation trước khi tạo side effect. Nếu dùng reactive stack, không block event loop. Nếu có nhiều loại endpoint, chỉ chặn mutation; health, metrics và các endpoint vận hành được bảo vệ có thể vẫn hoạt động trong drain.
+The gate should be called at the mutation request boundary before triggering side effects. On a reactive stack, never block the event loop. If there are multiple endpoint groups, block only mutations; health, metrics, and protected operational endpoints can stay available during drain.
 
-Trong môi trường nhiều replica, gate này chỉ áp dụng cho một process. Nó không thay thế idempotency, database lock hoặc cluster-wide admission control.
+In a multi-replica environment, this gate applies only to a single process. It does not replace idempotency, database locks, or cluster-wide admission control.
 
-## 22. Ví dụ kiểm tra operation worker đã drain
+## 22. Example Checking That Operation Workers Have Drained
 
-Worker có thể theo dõi số operation đang được claim và đợi chúng đến checkpoint:
+Workers can track claimed operations and wait for them to reach a checkpoint:
 
 ~~~java
 public interface ActiveOperationRegistry {
@@ -512,103 +512,103 @@ public Mono<Void> drainWorker() {
 }
 ~~~
 
-Đây là pseudocode. Khi timeout, chỉ được release lease sau khi đã persist checkpoint và bảo đảm worker cũ không tiếp tục side effect. Nếu không thể xác nhận an toàn, để lease hết hạn tự nhiên và worker mới chỉ claim sau khi hết hạn. Không xóa lease cưỡng bức trong khi request provider vẫn có thể hoàn tất ở process cũ.
+This is pseudocode. On timeout, release a lease only after persisting a checkpoint and ensuring the old worker cannot continue causing side effects. If safety cannot be confirmed, let the lease expire naturally and allow a new worker to claim only after expiration. Never forcefully clear a lease while a provider request might still finish in the old process.
 
-## 23. Xử lý timeout khi shutdown không đủ thời gian
+## 23. Handling Timeouts When Shutdown Lacks Enough Time
 
-Một provider call có thể kéo dài hơn termination grace period. Không thể bảo đảm process chờ vô hạn. Cần thiết kế timeout và recovery:
+A provider call can outlast the termination grace period. You cannot guarantee a process waits forever. Design timeouts and recovery:
 
-- Đặt provider HTTP timeout hữu hạn.
-- Dùng provider async job nếu API hỗ trợ.
-- Persist operation và provider reference trước khi chờ lâu.
-- Dùng cancellation khi client hỗ trợ, nhưng không giả định cancel HTTP request sẽ hủy side effect ở provider.
-- Khi timeout, lưu state UNKNOWN hoặc RECONCILING.
-- Nhả lease chỉ sau khi đã lưu trạng thái không xác định và worker cũ không còn quyền cập nhật.
-- Replica mới truy vấn provider để xác định kết quả.
-- Phát cảnh báo nếu operation không thể được đối soát.
+- Set bounded provider HTTP timeouts.
+- Use provider async jobs when supported by the API.
+- Persist the operation and provider reference before long waits.
+- Use cancellation when supported by the client, without assuming cancelling an HTTP request cancels side effects at the provider.
+- On timeout, persist state UNKNOWN or RECONCILING.
+- Release the lease only after saving the indeterminate state and ensuring the old worker can no longer update.
+- Have a new replica query the provider to determine the outcome.
+- Raise an alert if an operation cannot be reconciled.
 
-Nếu provider đã tiếp nhận lệnh, việc đóng socket không đồng nghĩa lệnh bị hủy. Broker phải xem kết quả là không xác định cho đến khi provider xác nhận.
+Once the provider has accepted a command, closing the socket does not mean the command was cancelled. The broker must treat the outcome as unknown until the provider confirms.
 
-## 24. Quan sát graceful shutdown
+## 24. Observing Graceful Shutdown
 
-Log và metric cần cho biết replica đang ở giai đoạn nào:
+Logs and metrics should show which stage a replica is in:
 
-- Thời điểm nhận SIGTERM hoặc drain request.
-- Thời điểm readiness chuyển DOWN.
-- Số HTTP request còn mở.
-- Số worker operation đang active.
-- Số message chưa xử lý và queue lag.
-- Số lease do replica sở hữu.
-- Số operation đã checkpoint, nhả lease hoặc hết thời gian drain.
-- Thời gian đóng provider/database clients.
-- Exit code và thời gian shutdown thực tế.
+- Timestamp when SIGTERM or drain request was received.
+- Timestamp when readiness transitioned DOWN.
+- Number of open HTTP requests.
+- Number of active worker operations.
+- Number of unprocessed messages and queue lag.
+- Number of leases owned by the replica.
+- Number of operations checkpointed, lease-released, or hitting drain timeout.
+- Time taken to close provider/database clients.
+- Exit code and actual shutdown duration.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| broker_shutdown_total | Số lần shutdown theo kết quả |
-| broker_shutdown_duration_seconds | Thời gian drain và đóng process |
-| broker_inflight_http_requests | Request đang mở |
-| broker_active_operations | Operation worker đang xử lý |
-| broker_owned_leases | Lease đang do replica giữ |
-| broker_operation_recovery_total | Operation được replica mới tiếp quản |
-| broker_shutdown_forced_total | Số lần process bị force kill hoặc drain timeout |
+| broker_shutdown_total | Shutdown count by outcome |
+| broker_shutdown_duration_seconds | Time spent draining and closing the process |
+| broker_inflight_http_requests | Currently open requests |
+| broker_active_operations | Operations currently being processed by workers |
+| broker_owned_leases | Leases currently held by the replica |
+| broker_operation_recovery_total | Operations taken over by a new replica |
+| broker_shutdown_forced_total | Count of forced kills or drain timeouts |
 
-Không đưa tenant ID, instance ID hoặc secret vào metric label vì cardinality và bảo mật. Có thể dùng correlation ID trong log có kiểm soát để truy vết từng operation.
+Do not put tenant IDs, instance IDs, or secrets into metric labels for cardinality and security reasons. Use correlation IDs in controlled logs to trace individual operations.
 
-## 25. Kiểm thử graceful shutdown
+## 25. Testing Graceful Shutdown
 
-Kiểm thử cần chứng minh replica dừng mà operation không bị mất:
+Tests should prove a replica can stop without losing operations:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Shutdown khi không có request | Readiness DOWN, process thoát bình thường |
-| Shutdown khi GET catalog đang mở | Request hoàn tất trong timeout |
-| Shutdown khi mutation mới đến sau DRAINING | Request không tạo side effect và được chuyển sang replica khác/retry |
-| Shutdown khi provision async đang chạy | Operation record vẫn tồn tại và replica mới tiếp tục |
-| Shutdown khi provider call đang chờ | Kết quả được checkpoint hoặc chuyển RECONCILING |
-| Shutdown khi worker giữ lease | Lease được nhả an toàn hoặc hết hạn |
-| Shutdown khi queue message chưa bắt đầu | Message vẫn có thể được xử lý lại |
-| Shutdown khi message đang xử lý | Không mất message; redelivery không tạo side effect trùng |
-| SIGKILL trước khi drain xong | Lease expiry và idempotency phục hồi operation |
-| Rolling deployment nhiều replica | Replica mới đọc được operation do replica cũ tạo |
-| Shutdown khi unbind/deprovision | Provider state được đối soát, không báo hoàn tất giả |
-| Hết termination grace period | Có metric/alert và recovery path cho operation chưa xong |
+| Shutdown with no active requests | Readiness DOWN, process exits cleanly |
+| Shutdown while GET catalog is open | Request completes within timeout |
+| Shutdown when a new mutation arrives after DRAINING | Request triggers no side effects and shifts to another replica/retry |
+| Shutdown while async provision is running | Operation record persists and a new replica resumes |
+| Shutdown while a provider call is waiting | Outcome is checkpointed or transitions to RECONCILING |
+| Shutdown while worker holds a lease | Lease is safely released or expires |
+| Shutdown with unstarted queue messages | Messages remain available for reprocessing |
+| Shutdown while processing a message | No lost messages; redelivery produces no duplicate side effects |
+| SIGKILL before drain completes | Lease expiry and idempotency recover the operation |
+| Multi-replica rolling deployment | New replicas read operations created by old replicas |
+| Shutdown during unbind/deprovision | Provider state is reconciled; no false completion reported |
+| Termination grace period expires | Metrics/alerts fire and a recovery path exists for unfinished operations |
 
-Có thể dùng integration test với Testcontainers cho database/queue, provider stub có khả năng delay và test process lifecycle. Để kiểm tra tín hiệu SIGTERM thực tế, chạy ứng dụng trong container test và gửi tín hiệu dừng, sau đó xác minh database/queue vẫn chứa đủ operation state.
+Use integration tests with Testcontainers for databases/queues, provider stubs capable of delaying responses, and process lifecycle tests. To test real SIGTERM delivery, run the application inside a test container, send a stop signal, and verify that the database/queue still holds complete operation state.
 
-## 26. Checklist triển khai
+## 26. Deployment Checklist
 
-- [ ] Bật graceful shutdown cho embedded server và đặt timeout phù hợp.
-- [ ] Readiness chuyển DOWN khi bắt đầu drain; liveness không bị tắt quá sớm.
-- [ ] Có admission gate để từ chối mutation mới trên replica đang drain.
-- [ ] Operation async được persist trước response 202.
-- [ ] Worker dừng claim job mới trước khi drain job đang active.
-- [ ] Có checkpoint, lease expiry và optimistic locking.
-- [ ] Queue consumer pause intake và acknowledgement sau khi persist kết quả.
-- [ ] Provider client timeout nhỏ hơn ngân sách shutdown còn lại.
-- [ ] Không giả định đóng HTTP connection sẽ hủy provider side effect.
-- [ ] Database/secret/queue clients chỉ đóng sau khi worker đã bàn giao.
-- [ ] Kubernetes terminationGracePeriodSeconds đủ lớn cho preStop và shutdown phases.
-- [ ] Cloud Foundry stop/routing behavior đã được xác minh trên foundation thực tế.
-- [ ] Schema và message tương thích trong rolling deployment.
-- [ ] Có metric cho in-flight request, active operation, lease và forced shutdown.
-- [ ] Đã kiểm thử restart, SIGTERM, SIGKILL, provider timeout và redelivery.
+- [ ] Enable graceful shutdown on the embedded server and set an appropriate timeout.
+- [ ] Readiness transitions DOWN when drain starts; liveness is not turned off prematurely.
+- [ ] An admission gate rejects new mutations on a draining replica.
+- [ ] Async operations are persisted before returning 202.
+- [ ] Workers stop claiming new jobs before draining active jobs.
+- [ ] Checkpoints, lease expiration, and optimistic locking are in place.
+- [ ] Queue consumers pause intake and acknowledge only after persisting results.
+- [ ] Provider client timeouts are shorter than the remaining shutdown budget.
+- [ ] Never assume closing an HTTP connection cancels provider side effects.
+- [ ] Database/secret/queue clients close only after workers finish handing off.
+- [ ] Kubernetes terminationGracePeriodSeconds exceeds preStop plus shutdown phases.
+- [ ] Cloud Foundry stop/routing behavior is verified on the actual foundation.
+- [ ] Schemas and messages stay compatible across rolling deployments.
+- [ ] Metrics exist for in-flight requests, active operations, leases, and forced shutdowns.
+- [ ] Tested restarts, SIGTERM, SIGKILL, provider timeouts, and redelivery.
 
-## 27. Trình tự triển khai cho service broker
+## 27. Implementation Sequence for a Service Broker
 
-Khi xây dựng graceful shutdown cho SPRING_CLOUD_SERVICE_BROKER, có thể thực hiện theo trình tự:
+When building graceful shutdown for SPRING_CLOUD_SERVICE_BROKER, you can follow this order:
 
-1. Tách HTTP request lifecycle khỏi operation worker lifecycle.
-2. Bảo đảm provision/update/deprovision async được lưu bền vững trước khi trả 202.
-3. Thêm trạng thái DRAINING, readiness indicator và admission gate.
-4. Bật Spring Boot graceful shutdown và cấu hình timeout theo ngân sách thực tế.
-5. Thiết kế worker stop-intake, checkpoint, lease release và queue acknowledgement.
-6. Bảo đảm provider calls có timeout, idempotency key và recovery cho kết quả không xác định.
-7. Cấu hình Kubernetes preStop/termination grace period hoặc xác minh stop behavior của Cloud Foundry.
-8. Kiểm tra tương thích schema/message trong rolling deployment.
-9. Thêm metric/log và cảnh báo cho drain timeout, forced kill và operation recovery.
-10. Diễn tập shutdown khi provision, update, unbind và deprovision đang chạy.
+1. Separate the HTTP request lifecycle from the operation worker lifecycle.
+2. Ensure async provision/update/deprovision records are durably persisted before returning 202.
+3. Add the DRAINING state, readiness indicator, and admission gate.
+4. Enable Spring Boot graceful shutdown and configure timeouts per your real budget.
+5. Design worker stop-intake, checkpointing, lease release, and queue acknowledgement.
+6. Ensure provider calls have timeouts, idempotency keys, and indeterminate-outcome recovery.
+7. Configure Kubernetes preStop/termination grace periods or verify Cloud Foundry stop behavior.
+8. Verify schema/message compatibility across rolling deployments.
+9. Add metrics/logs and alerts for drain timeouts, forced kills, and operation recovery.
+10. Rehearse shutdown while provision, update, unbind, and deprovision are running.
 
-Graceful shutdown chỉ an toàn khi broker có thể rời khỏi traffic mà không bỏ mất trạng thái nghiệp vụ. Spring Boot giúp drain HTTP request; readiness và admission control ngăn nhận việc mới; operation store, worker lease, checkpoint và idempotency giúp replica khác tiếp tục công việc đã được chấp nhận. Kết hợp các cơ chế này giúp deployment và scale down không biến một thao tác cấp phát đang chạy thành tài nguyên mồ côi hoặc operation bị treo.
+Graceful shutdown is only safe when the broker can step out of traffic without dropping business state. Spring Boot drains HTTP requests; readiness and admission control block new work; operation stores, worker leases, checkpoints, and idempotency let another replica resume accepted work. Combining these mechanisms ensures deployments and scale-downs do not turn an active provisioning action into an orphaned resource or a stuck operation.

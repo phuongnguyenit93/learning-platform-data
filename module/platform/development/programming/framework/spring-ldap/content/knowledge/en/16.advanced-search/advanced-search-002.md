@@ -1,8 +1,8 @@
-# Search result iteration và callback handler trong Spring LDAP
+# Search Result Iteration and Callback Handlers in Spring LDAP
 
-## 1. Vấn đề: xử lý từng kết quả mà không cần giữ toàn bộ List
+## 1. The Problem: Processing Each Result Without Holding an Entire List
 
-Một dịch vụ quản trị danh bạ cần duyệt tất cả tài khoản thuộc `ou=people` để tính số lượng hồ sơ, ghi thống kê hoặc chuyển từng hồ sơ sang một thành phần xử lý khác. Nếu dùng:
+A directory management service needs to traverse all accounts under `ou=people` to count records, compute statistics, or forward each profile to another processing component. If you use:
 
 ~~~java
 List<String> names = ldapTemplate.search(
@@ -13,23 +13,23 @@ List<String> names = ldapTemplate.search(
 );
 ~~~
 
-`LdapTemplate` thu thập các giá trị do mapper trả về vào một `List`. Cách này rất thuận tiện khi cần danh sách nhỏ để trả cho controller. Nhưng nếu truy vấn khớp hàng chục nghìn entry, việc lưu cả danh sách trong bộ nhớ có thể không cần thiết.
+`LdapTemplate` collects the values returned by the mapper into a `List`. This approach is very convenient when you need a small list to return to a controller. However, if the query matches tens of thousands of entries, keeping the entire list in memory may be unnecessary.
 
-Trong **Spring LDAP**, giao diện `NameClassPairCallbackHandler` cung cấp cách **xử lý lần lượt từng kết quả** trong khi `LdapTemplate.search(...)` đang duyệt kết quả trả về từ LDAP provider. Với overload callback, phương thức `search` trả về `void` thay vì gom tất cả đối tượng đã map vào một `List`.
+In **Spring LDAP**, the `NameClassPairCallbackHandler` interface provides a way to **process each result one by one** while `LdapTemplate.search(...)` iterates over results returned by the LDAP provider. With callback overloads, the `search` method returns `void` instead of collecting all mapped objects into a `List`.
 
-Điểm quan trọng: **callback không đồng nghĩa truy vấn bất đồng bộ, reactive stream hoặc server-side pagination**. Nó chỉ mô tả cách chương trình nhận và xử lý từng phần tử của một lần tìm kiếm.
+Important point: **a callback does not mean an asynchronous query, a reactive stream, or server-side pagination**. It only describes how the program receives and processes each item from a single search execution.
 
-Bài học thuộc chương **Search nâng cao** của module **Spring LDAP**, nối từ DN, schema, LDAP filter, scope, `ContextSource` và `LdapTemplate` tới xử lý dữ liệu an toàn, xác thực/TLS, giới hạn truy vấn, paging và kiểm thử.
+This lesson belongs to the **Advanced Search** chapter of the **Spring LDAP** module, connecting DN, schema, LDAP filters, scope, `ContextSource`, and `LdapTemplate` to safe data handling, authentication/TLS, query limits, paging, and testing.
 
-**Mục tiêu sau bài học:** bạn sẽ phân biệt ba API mapping/iteration; dùng `NameClassPairCallbackHandler` đúng chữ ký; nhận `SearchResult` và đọc `Attributes`; kiểm soát tải bộ nhớ, lỗi callback và side effect; không nhầm iteration với paging; và kiểm thử trên LDAP server có ACL/TLS phù hợp.
+**Learning goals:** you will distinguish the three mapping/iteration APIs; use `NameClassPairCallbackHandler` with the proper signature; receive `SearchResult` and read `Attributes`; control memory load, callback errors, and side effects; avoid confusing iteration with paging; and test against an LDAP server with appropriate ACLs/TLS.
 
-## 2. Luồng Search trong Spring LDAP
+## 2. Search Flow in Spring LDAP
 
 ~~~text
-Ứng dụng gọi ldapTemplate.search(...)
+Application calls ldapTemplate.search(...)
              |
              v
-ContextSource cung cấp read-only DirContext
+ContextSource provides read-only DirContext
              |
              v
 LDAP Search(base, scope, filter, attributes, limits)
@@ -41,53 +41,53 @@ JNDI NamingEnumeration<SearchResult>
      |                |
   List mapper     Callback handler
      |                |
-  map entry         xử lý entry
-  và gom List       ngay trong lượt duyệt
+  map entry         process entry
+  and collect List  during iteration
      |                |
      +-------+--------+
              |
              v
-LdapTemplate đóng enumeration/context,
-dịch lỗi JNDI theo hợp đồng framework
+LdapTemplate closes enumeration/context,
+translates JNDI exceptions per framework contract
 ~~~
 
-Trên đường đi này có ba lớp trách nhiệm:
+Along this path there are three layers of responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **LDAP server** | Xác định entry thỏa base/scope/filter/schema/ACL, áp giới hạn server |
-| **JNDI provider và LdapTemplate** | Gửi Search, duyệt các phần tử và quản lý tài nguyên kết nối/enumeration |
-| **Mapper hoặc callback của ứng dụng** | Chuyển `SearchResult` thành DTO, đếm, tổng hợp hoặc chuyển mỗi entry tới một consumer |
+| **LDAP server** | Determines entries matching base/scope/filter/schema/ACLs and enforces server limits |
+| **JNDI provider and LdapTemplate** | Sends the Search, iterates elements, and manages connection/enumeration resources |
+| **Application mapper or callback** | Converts `SearchResult` into a DTO, counts, aggregates, or passes each entry to a consumer |
 
-Mọi chiến lược đều phụ thuộc dữ liệu server thực sự trả về. Nếu ACL che một số entry hoặc thuộc tính, callback không thể tự xem lại dữ liệu đó.
+Every strategy depends on the data the server actually returns. If ACLs hide certain entries or attributes, the callback cannot retrieve that data on its own.
 
-### 2.1. Ba khái niệm cần phân biệt
+### 2.1. Three Concepts to Distinguish
 
-**Iteration:** duyệt từng kết quả của một LDAP Search, có thể gọi callback cho mỗi kết quả.
+**Iteration:** traversing each result of an LDAP Search, optionally invoking a callback for each result.
 
-**Materialization:** thu thập toàn bộ những kết quả đã map trong một `List<T>` ở client.
+**Materialization:** collecting all mapped results into a `List<T>` on the client.
 
-**Paging:** yêu cầu server trả từng **trang** của một tập kết quả theo LDAP control, quản lý cookie và nhiều Search request.
+**Paging:** requesting the server to return one **page** of a result set at a time via an LDAP control, managing a cookie and multiple Search requests.
 
-Một callback có thể tránh tự gom một `List` lớn, nhưng nếu một Search quá rộng thì server, provider và mạng vẫn có thể chịu tải. Paging giúp giới hạn cách **nhận dữ liệu từ server**; callback định nghĩa **xử lý từng entry trong phần dữ liệu nhận được**.
+A callback can avoid building a large `List` yourself, yet if a Search is overly broad, the server, provider, and network still bear the load. Paging governs how **data is received from the server**; a callback defines **how each entry in the received data is processed**.
 
-## 3. Những kiểu dữ liệu và callback quan trọng
+## 3. Key Data Types and Callbacks
 
-Với JNDI, các kiểu liên quan là:
+In JNDI, the relevant types are:
 
-| Kiểu | Vai trò |
+| Type | Role |
 | --- | --- |
-| `javax.naming.NameClassPair` | Tên và lớp của phần tử được liệt kê; kiểu cha chung |
-| `javax.naming.directory.SearchResult` | Kết quả Search; kế thừa `NameClassPair`, có `getAttributes()` |
-| `javax.naming.directory.Attributes` | Tập thuộc tính được trả về cho entry |
-| `javax.naming.directory.Attribute` | Một loại thuộc tính, có thể chứa nhiều giá trị |
-| `javax.naming.NamingEnumeration` | Cơ chế duyệt kết quả JNDI |
-| `org.springframework.ldap.core.NameClassPairCallbackHandler` | Callback xử lý mỗi `NameClassPair` |
-| `org.springframework.ldap.core.AttributesMapper<T>` | Chuyển `Attributes` của entry thành một đối tượng Java |
-| `org.springframework.ldap.core.ContextMapper<T>` | Chuyển đối tượng context của entry, có thể kèm DN |
-| `org.springframework.ldap.core.LdapTemplate` | Thực hiện Search, gọi mapper/callback và quản lý tài nguyên |
+| `javax.naming.NameClassPair` | Name and class of an enumerated element; common supertype |
+| `javax.naming.directory.SearchResult` | Search result; extends `NameClassPair` and provides `getAttributes()` |
+| `javax.naming.directory.Attributes` | Set of attributes returned for an entry |
+| `javax.naming.directory.Attribute` | A single attribute type, potentially holding multiple values |
+| `javax.naming.NamingEnumeration` | JNDI result iteration mechanism |
+| `org.springframework.ldap.core.NameClassPairCallbackHandler` | Callback processing each `NameClassPair` |
+| `org.springframework.ldap.core.AttributesMapper<T>` | Maps an entry's `Attributes` into a Java object |
+| `org.springframework.ldap.core.ContextMapper<T>` | Maps an entry's context object, optionally with its DN |
+| `org.springframework.ldap.core.LdapTemplate` | Executes the Search, invokes mappers/callbacks, and manages resources |
 
-Chữ ký thiết yếu của handler:
+Essential handler signature:
 
 ~~~java
 import javax.naming.NameClassPair;
@@ -100,24 +100,24 @@ public class MyHandler implements NameClassPairCallbackHandler {
     @Override
     public void handleNameClassPair(NameClassPair pair)
             throws NamingException {
-        // Được gọi với từng phần tử kết quả.
+        // Invoked for each result element.
     }
 }
 ~~~
 
-Với `LdapTemplate.search(...)`, phần tử được truyền thường là `SearchResult`. Với `list(...)` hoặc `listBindings(...)`, nó có thể là `NameClassPair` hoặc `Binding` tương ứng. **Đừng cast mọi `NameClassPair` thành `SearchResult` trong một handler dùng chung cho các kiểu liệt kê khác nhau.**
+With `LdapTemplate.search(...)`, the passed element is usually a `SearchResult`. With `list(...)` or `listBindings(...)`, it can be a `NameClassPair` or `Binding` respectively. **Never cast every `NameClassPair` to `SearchResult` in a handler shared across different listing operations.**
 
-### 3.1. SearchResult khác AttributesMapper
+### 3.1. How SearchResult Differs From AttributesMapper
 
-`AttributesMapper` chỉ nhận `Attributes`; nó thuận tiện khi cần `uid`, `cn`, `mail` nhưng không cần DN của entry.
+`AttributesMapper` receives only `Attributes`; it is convenient when you need `uid`, `cn`, and `mail` without needing the entry's DN.
 
-`NameClassPairCallbackHandler` nhận phần tử `NameClassPair`; trong Search, có thể ép kiểu kiểm tra thành `SearchResult` rồi đọc `getAttributes()` cùng tên kết quả. Với DN, `getName()` và `getNameInNamespace()` có semantics phụ thuộc provider và môi trường tìm kiếm; **đừng tự ghép một DN từ chuỗi chưa kiểm tra**.
+`NameClassPairCallbackHandler` receives a `NameClassPair`; in a Search, you can check and cast it to `SearchResult` and then read `getAttributes()` along with the result's name. For DNs, `getName()` and `getNameInNamespace()` have semantics dependent on the provider and search environment; **do not assemble a DN manually from unverified strings**.
 
-Nếu nghiệp vụ cần DN chuẩn để sửa entry về sau, dùng API phù hợp như `ContextMapper`/`DirContextOperations` và xác minh DN tương đối/tuyệt đối theo `ContextSource.base`.
+If business logic needs a canonical DN for modifying an entry later, use an appropriate API such as `ContextMapper`/`DirContextOperations` and verify relative vs. full DNs against `ContextSource.base`.
 
-## 4. Cấu hình ContextSource và SearchControls
+## 4. Configuring ContextSource and SearchControls
 
-Ví dụ này dùng Spring Java Config, LDAP directory **thử nghiệm**, base DN `dc=example,dc=org` và kết nối LDAPS.
+This example uses Spring Java Config, a **test** LDAP directory, base DN `dc=example,dc=org`, and an LDAPS connection.
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -151,7 +151,7 @@ public class LdapConfiguration {
 ~~~
 
 ~~~yaml
-# application.yml — minh họa, không chứa mật khẩu thật
+# application.yml — illustrative, contains no real passwords
 app:
   ldap:
     url: ${LDAP_URL:ldaps://ldap.example.org:636}
@@ -160,11 +160,11 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-`app.ldap.*` là thuộc tính cấu hình **do ví dụ tự định nghĩa**. Dự án dùng Spring Boot auto-configuration có thể chọn nhóm `spring.ldap.*` thay vì tự khai báo bean, tùy dependency và phiên bản. Tránh tạo hai bean hạ tầng không rõ nơi sử dụng.
+`app.ldap.*` are configuration properties **defined by this example**. Projects using Spring Boot auto-configuration may opt for the `spring.ldap.*` group instead of declaring beans manually, depending on dependencies and versions. Avoid creating duplicate infrastructure beans whose usage is unclear.
 
-Chỉ đọc qua LDAP account được cấp quyền tối thiểu, xác minh chứng chỉ TLS và hostname. `ldap://` không tự kích hoạt StartTLS; cần nâng cấp kết nối đúng cách **trước khi simple bind** nếu dùng StartTLS.
+Read using a least-privilege LDAP account and verify TLS certificates and hostnames. `ldap://` does not automatically enable StartTLS; upgrade the connection properly **before a simple bind** if StartTLS is used.
 
-### 4.1. Đặt phạm vi và thuộc tính được trả
+### 4.1. Setting Scope and Returning Attributes
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -179,21 +179,21 @@ controls.setTimeLimit(5000);
 controls.setReturningObjFlag(false);
 ~~~
 
-Các tham số:
+Parameters:
 
-- `SUBTREE_SCOPE`: tìm tại base và mọi entry con bên dưới.
-- `setReturningAttributes(...)`: chỉ yêu cầu các thuộc tính mà callback cần; không làm thay đổi filter.
-- `setCountLimit(200L)`: giới hạn tối đa các kết quả cần nhận ở client, không tự tạo trang tiếp theo.
-- `setTimeLimit(5000)`: giới hạn thời gian Search ở lớp API JNDI, đơn vị mili-giây; khác timeout kết nối/đọc socket.
-- `setReturningObjFlag(false)`: đủ cho callback chỉ đọc `SearchResult.getAttributes()`; không cần trả về đối tượng JNDI được bind.
+- `SUBTREE_SCOPE`: searches at the base and all child entries beneath it.
+- `setReturningAttributes(...)`: requests only the attributes the callback needs; does not alter the filter.
+- `setCountLimit(200L)`: caps the maximum results requested on the client; does not automatically create a next page.
+- `setTimeLimit(5000)`: sets the Search time limit at the JNDI API layer in milliseconds; distinct from socket connect/read timeouts.
+- `setReturningObjFlag(false)`: sufficient for callbacks that only read `SearchResult.getAttributes()`; no need to return bound JNDI objects.
 
-**Count limit hoặc time limit có thể dẫn đến kết quả không đầy đủ hoặc lỗi giới hạn.** Không coi số entry đã được callback xử lý là số lượng đầy đủ trong directory khi có giới hạn hay paging chưa hoàn tất.
+**Count limits or time limits can result in incomplete results or limit exceptions.** Never treat the number of entries processed by a callback as the complete count in the directory when limits apply or paging is unfinished.
 
-Nếu `ContextSource.base = dc=example,dc=org`, truyền `"ou=people"` vào search tương ứng với nhánh đầy đủ `ou=people,dc=example,dc=org`. DN tương đối này không tự tìm sang `ou=groups`.
+If `ContextSource.base = dc=example,dc=org`, passing `"ou=people"` to search targets the full branch `ou=people,dc=example,dc=org`. This relative DN does not automatically search into `ou=groups`.
 
-## 5. Ví dụ chính: gọi callback cho mỗi SearchResult
+## 5. Primary Example: Invoking a Callback per SearchResult
 
-Giả sử LDAP có các entry:
+Suppose the LDAP tree contains:
 
 ~~~text
 dc=example,dc=org
@@ -206,7 +206,7 @@ dc=example,dc=org
     └── cn=developers
 ~~~
 
-Các entry người dùng có object class `inetOrgPerson`; UID và tên được lưu dưới `uid`, `cn`. Mục tiêu: **đếm tất cả entry có UID đọc được**, không lưu lại toàn bộ kết quả vào List.
+User entries have object class `inetOrgPerson`; UIDs and names are stored under `uid` and `cn`. Goal: **count all entries with a readable UID**, without storing the entire result set in a List.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -262,22 +262,22 @@ public class DirectoryCounter {
 }
 ~~~
 
-**Cách đọc mã:** `ldapTemplate.search(...)` gọi handler cho từng phần tử Search. Handler không trả lại một DTO để template gom List; nó thực hiện tác vụ trực tiếp trên một counter được tạo cho **mỗi lần gọi**.
+**Reading the code:** `ldapTemplate.search(...)` invokes the handler for each Search element. The handler does not return a DTO for the template to collect into a List; it performs its work directly on a counter created **per invocation**.
 
-`AtomicInteger` ở đây chủ yếu giúp biến được lambda tham chiếu và thay đổi được; ví dụ **không khẳng định callback được gọi song song**. Có thể dùng một object accumulator khác nếu cần. Không dùng chung counter singleton cho các request đồng thời nếu muốn số đếm riêng.
+`AtomicInteger` is used here mainly so the variable can be referenced and mutated inside a lambda; the example **does not claim callbacks are invoked concurrently**. Another accumulator object could be used if needed. Never share a singleton counter across concurrent requests when independent counts are required.
 
-**Định nghĩa của con số:** phương thức đếm **những entry có `objectClass=inetOrgPerson` và có ít nhất một `uid` được trả về cho bind identity**. Nó không phải tổng số tài khoản toàn LDAP, không đếm những entry ngoài `ou=people`, không đếm những entry bị ACL che và không xác nhận duy nhất trên toàn subtree.
+**Definition of the number:** this method counts **entries with `objectClass=inetOrgPerson` that have at least one `uid` returned to the bind identity**. It is not the total number of accounts across all of LDAP, does not count entries outside `ou=people`, does not count entries hidden by ACLs, and does not verify uniqueness across the subtree.
 
-### 5.1. Callback làm việc với SearchResult, không phải một String
+### 5.1. Callbacks Work With SearchResult, Not a String
 
-Không viết callback như thể tham số của `handleNameClassPair` là tên người dùng:
+Do not write a callback as if `handleNameClassPair`'s parameter were a username:
 
 ~~~java
-// Sai về kiểu và ngữ nghĩa:
+// Wrong in both type and semantics:
 // handler.handleNameClassPair("alice");
 ~~~
 
-Handler nhận một `NameClassPair` (Search thường đưa `SearchResult`). Cần lấy `Attributes` rồi đọc giá trị:
+The handler receives a `NameClassPair` (Search usually passes a `SearchResult`). You must extract `Attributes` and then read values:
 
 ~~~java
 SearchResult result = (SearchResult) pair;
@@ -289,11 +289,11 @@ String displayName = cn == null || cn.size() == 0
         : String.valueOf(cn.get());
 ~~~
 
-Với thuộc tính đa trị, `Attribute.get()` chỉ lấy một giá trị, không phải toàn bộ tập. Có thể đọc bằng `Attribute.getAll()` nếu nghiệp vụ yêu cầu; xem phần 8.
+For multi-valued attributes, `Attribute.get()` retrieves only one value, not the full set. You can read all values with `Attribute.getAll()` if required by business logic; see section 8.
 
-### 5.2. Có thể bỏ qua một entry trong callback
+### 5.2. Skipping an Entry Inside the Callback
 
-Handler có thể dùng `return;` để bỏ qua phần xử lý của entry hiện tại:
+A handler can use `return;` to skip processing the current entry:
 
 ~~~java
 NameClassPairCallbackHandler handler = pair -> {
@@ -301,22 +301,22 @@ NameClassPairCallbackHandler handler = pair -> {
     Attribute mail = result.getAttributes().get("mail");
 
     if (mail == null || mail.size() == 0) {
-        return; // Bỏ qua entry này; Search vẫn tiếp tục.
+        return; // Skip this entry; the Search continues.
     }
 
-    // Xử lý mail cho entry có thuộc tính được trả.
+    // Process mail for entries where the attribute was returned.
 };
 ~~~
 
-**`return` ở lambda không yêu cầu LDAP server dừng trả kết quả**, nó chỉ kết thúc callback của entry đang xử lý. Giao diện `handleNameClassPair` trả `void`; không có cờ boolean chuẩn “dừng sau N entry”.
+**A `return` inside the lambda does not tell the LDAP server to stop sending results**; it only exits the callback for the current entry. The `handleNameClassPair` method returns `void`; there is no standard boolean flag to "stop after N entries."
 
-Muốn giới hạn số kết quả từ Search, nên dùng filter, base/scope, `SearchControls` hoặc server-side paging/controls phù hợp, thay vì hy vọng return sớm trong callback sẽ ngắt server.
+To limit the number of Search results, use filters, base/scope, `SearchControls`, or server-side paging/controls rather than hoping an early return in the callback aborts the server.
 
-## 6. So sánh callback và các mapper trả List
+## 6. Comparing Callbacks With List-Returning Mappers
 
-Ba API thường gặp:
+Three common APIs:
 
-### 6.1. AttributesMapper: chuyển mỗi entry thành DTO
+### 6.1. AttributesMapper: Convert Each Entry to a DTO
 
 ~~~java
 import java.util.List;
@@ -332,9 +332,9 @@ List<String> uids = ldapTemplate.search(
 );
 ~~~
 
-`AttributesMapper` ánh xạ `Attributes` thành `String`. `LdapTemplate` thu thập các giá trị trả về vào `List<String>`. Phù hợp khi ứng dụng **thật sự cần giữ danh sách kết quả**.
+`AttributesMapper` maps `Attributes` to a `String`. `LdapTemplate` collects the returned values into `List<String>`. Suitable when the application **actually needs to retain the list of results**.
 
-### 6.2. ContextMapper: dùng context và DN
+### 6.2. ContextMapper: Use Context and DN
 
 ~~~java
 import java.util.List;
@@ -351,14 +351,14 @@ List<String> dns = ldapTemplate.search(
 );
 ~~~
 
-`ContextMapper` phù hợp khi muốn map **DN và thông tin của entry/context** thay vì chỉ thuộc tính. Cần phân biệt DN tương đối từ `entry.getDn()` với DN đầy đủ theo `ContextSource.base`. Trong một số overload Search/JNDI, việc trả object phải được bật; các overload mapper được framework thiết kế để chuẩn bị ngữ cảnh phù hợp.
+`ContextMapper` is appropriate when you want to map **both the DN and entry/context information** rather than attributes alone. Distinguish the relative DN from `entry.getDn()` from the full DN including `ContextSource.base`. In some raw Search/JNDI overloads, returning objects must be enabled; framework mapper overloads are designed to prepare the appropriate context.
 
-### 6.3. NameClassPairCallbackHandler: thao tác mỗi entry
+### 6.3. NameClassPairCallbackHandler: Act on Each Entry
 
 ~~~java
 NameClassPairCallbackHandler handler = pair -> {
     SearchResult result = (SearchResult) pair;
-    // Xử lý entry và trả void.
+    // Process entry and return void.
 };
 
 ldapTemplate.search(
@@ -369,21 +369,21 @@ ldapTemplate.search(
 );
 ~~~
 
-| Tiêu chí | `AttributesMapper<T>` | `ContextMapper<T>` | `NameClassPairCallbackHandler` |
+| Criterion | `AttributesMapper<T>` | `ContextMapper<T>` | `NameClassPairCallbackHandler` |
 | --- | --- | --- | --- |
-| Đầu vào | `Attributes` | Context của entry | `NameClassPair`, Search thường là `SearchResult` |
-| Giá trị callback trả | `T` | `T` | `void` |
-| Kết quả của `search` thông dụng | `List<T>` | `List<T>` | `void` |
-| Đọc DN | Không trực tiếp qua chỉ `Attributes` | Thuận tiện qua `DirContextOperations` | Có thể dùng thông tin SearchResult, phải kiểm tra semantics |
-| Dùng để tổng hợp/đếm | Được, nhưng thường gom List | Được, nhưng thường gom List | Phù hợp cho một accumulator |
-| Có tự paging không? | Không | Không | Không |
-| Có tự chạy async không? | Không | Không | Không |
+| Input | `Attributes` | Entry context | `NameClassPair`, usually `SearchResult` for Search |
+| Callback return value | `T` | `T` | `void` |
+| Typical `search` return value | `List<T>` | `List<T>` | `void` |
+| Reading DN | Not directly via `Attributes` alone | Convenient via `DirContextOperations` | Possible via `SearchResult` info, must verify semantics |
+| Aggregation/counting | Possible, but usually builds a List | Possible, but usually builds a List | Well-suited for an accumulator |
+| Built-in paging? | No | No | No |
+| Runs async automatically? | No | No | No |
 
-**Không có lựa chọn nào vượt được ACL hoặc giới hạn phía server.** Sự khác biệt chính nằm ở cách ứng dụng **tiêu thụ kết quả đã được trả**.
+**None of these options bypass ACLs or server-side limits.** The main difference lies in how the application **consumes the returned results**.
 
-## 7. Tính số lượng bằng callback có sẵn
+## 7. Counting With a Built-In Callback
 
-Spring LDAP có `CountNameClassPairCallbackHandler` để đếm số phần tử handler đã nhận, tránh tự viết counter nếu yêu cầu chỉ là đếm những entry tìm được.
+Spring LDAP provides `CountNameClassPairCallbackHandler` to count the elements received by the handler, avoiding a custom counter when all you need is to count discovered entries.
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -407,27 +407,27 @@ ldapTemplate.search(
 int returnedCount = counter.getNoOfRows();
 ~~~
 
-**Tên biến `returnedCount` được chọn có chủ đích:** đây là số phần tử **được handler xử lý**, không phải một lệnh LDAP count có bảo đảm rằng server đã kiểm kê đầy đủ mọi entry. Nếu Search bị giới hạn, chưa phân trang đủ hoặc không thấy toàn bộ entry vì ACL, số này không thể được dùng như “tổng số người dùng của tổ chức”.
+**The variable name `returnedCount` is intentional:** this is the number of items **processed by the handler**, not an LDAP count command guaranteeing the server tallied every entry. If the Search hit a limit, did not finish all pages, or missed entries due to ACLs, this number cannot be used as the "total number of users in the organization."
 
-Khi muốn đếm theo nhiều điều kiện, có thể viết handler riêng hoặc dùng filter chọn lọc trên server thay vì lấy mọi entry rồi tính trong Java.
+When you need conditional counts, write a custom handler or use a selective server-side filter instead of fetching every entry and filtering in Java.
 
-## 8. Xử lý attribute thiếu và đa trị trong callback
+## 8. Handling Missing and Multi-Valued Attributes in a Callback
 
-LDAP entry không phải mọi thuộc tính đều đơn trị hoặc luôn được trả về. `mail` có thể tùy chọn, `telephoneNumber` có thể đa trị, và ACL/returning attributes có thể che giá trị.
+Not every LDAP entry attribute is single-valued or guaranteed to be returned. `mail` may be optional, `telephoneNumber` may be multi-valued, and ACLs or returning attributes may hide values.
 
-### 8.1. Phân biệt thiếu thuộc tính với không có entry
+### 8.1. Distinguishing a Missing Attribute From a Missing Entry
 
 ~~~java
 Attribute mail = result.getAttributes().get("mail");
 
 if (mail == null) {
-    // Không được trả về trong kết quả, chưa đủ kết luận server không lưu.
+    // Not returned in the result; insufficient to conclude the server does not store it.
 }
 ~~~
 
-Một attribute vắng có thể do entry không có dữ liệu, query không yêu cầu trường đó, ACL chặn đọc hoặc thuộc tính thuộc loại operational. Còn **không có kết quả Search** là trường hợp không có entry nào được handler gọi đến.
+A missing attribute may mean the entry has no value, the query did not request that field, ACLs blocked reading it, or the attribute is operational. By contrast, **no Search results** means the handler was never invoked for any entry.
 
-### 8.2. Đọc đủ thuộc tính đa trị
+### 8.2. Reading All Values of a Multi-Valued Attribute
 
 ~~~java
 import java.util.ArrayList;
@@ -465,56 +465,56 @@ public static List<String> readTextValues(
 }
 ~~~
 
-`Attribute.getAll()` trả `NamingEnumeration` và có `close()`. Khi tự mở enumeration này trong callback, hãy đóng bằng `finally`. Với kết quả Search tổng thể, `LdapTemplate` chịu trách nhiệm duyệt và đóng `NamingEnumeration` của JNDI, không nên cố lưu giữ hoặc dùng nó sau khi method search kết thúc.
+`Attribute.getAll()` returns a `NamingEnumeration` that has `close()`. When you open this enumeration yourself inside a callback, close it in `finally`. For the outer Search results, `LdapTemplate` is responsible for iterating and closing the JNDI `NamingEnumeration`; never store or reuse it after the search method finishes.
 
-**Các giá trị thuộc tính đa trị thông thường không có thứ tự nghiệp vụ được bảo đảm.** Với `telephoneNumber`, không nên coi phần tử đầu là “số chính”. Nếu nghiệp vụ cần ưu tiên, thiết kế field/policy riêng.
+**Multi-valued attribute values normally have no guaranteed business ordering.** For `telephoneNumber`, never assume the first element is the "primary number." If business logic requires priority, model an explicit field or policy.
 
-### 8.3. Không giữ trực tiếp object JNDI để dùng sau callback
+### 8.3. Do Not Retain JNDI Objects Beyond the Callback
 
-Một handler không nên lưu reference đến `SearchResult`, `Attributes` hoặc context được quản lý để xử lý tùy ý ở thread khác sau khi Search đóng tài nguyên. Hãy **chuyển dữ liệu cần thiết thành DTO bất biến** trong callback rồi bàn giao DTO đó theo một cơ chế được thiết kế rõ.
+A handler must not store references to `SearchResult`, `Attributes`, or managed contexts for arbitrary processing on another thread after the Search closes its resources. **Convert the required data into an immutable DTO** inside the callback and hand off that DTO through a well-defined mechanism.
 
-Tương tự, thuộc tính nhị phân có thể là `byte[]`; không dùng `toString()` để chuyển mọi kiểu sang text. Kiểm tra schema/provider và giới hạn dữ liệu trước khi sao chép, lưu hoặc gửi đi.
+Similarly, binary attributes can be `byte[]`; do not call `toString()` to convert arbitrary types to text. Check the schema/provider and bound data size before copying, storing, or transmitting.
 
 
-## 9. Callback có side effect: tại sao lỗi giữa vòng duyệt rất nguy hiểm?
+## 9. Callbacks With Side Effects: Why Mid-Iteration Failures Are Dangerous
 
-Callback có thể được dùng để ghi kết quả ra một kho dữ liệu khác, cập nhật bộ đếm nghiệp vụ, xuất báo cáo hay gửi thông điệp. Đây là những **side effect** không được LDAP Search quản lý như một transaction.
+A callback may be used to write results to another data store, update business counters, export reports, or send messages. These are **side effects** that are not managed by LDAP Search as a transaction.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Search trả: Alice, Bob, Carol, David
+Search returns: Alice, Bob, Carol, David
                    |
                    v
-callback(Alice) -> ghi CSV thành công
-callback(Bob)   -> ghi CSV thành công
-callback(Carol) -> ghi CSV thất bại
-callback(David) -> không được gọi
+callback(Alice) -> writes to CSV successfully
+callback(Bob)   -> writes to CSV successfully
+callback(Carol) -> CSV write fails
+callback(David) -> never called
 
-Kết quả: CSV đã có một phần dữ liệu.
+Outcome: CSV already contains partial data.
 ~~~
 
-LDAP Search không bảo đảm sẽ tự rollback các side effect đã tạo trước lỗi callback. Tương tự, callback không nằm trong một transaction bao trùm LDAP server và database bên ngoài.
+LDAP Search does not guarantee automatic rollback of side effects performed before a callback error. Likewise, a callback does not participate in a distributed transaction spanning the LDAP server and an external database.
 
-**Nguyên tắc thiết kế:** callback nên làm công việc nhỏ, nhanh, dễ kiểm tra; nếu cần cập nhật hệ thống bên ngoài, hãy thiết kế **idempotency, checkpoint và trạng thái partial/failed** rõ ràng.
+**Design principle:** callbacks should perform small, fast, easily verifiable work; if external systems must be updated, design explicit **idempotency, checkpoints, and partial/failed states**.
 
-### 9.1. Không bắt mọi exception rồi tiếp tục mù quáng
+### 9.1. Do Not Catch Every Exception and Blindly Continue
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
 NameClassPairCallbackHandler handler = pair -> {
     try {
         externalSystem.save(pair);
     } catch (Exception ex) {
-        // Bỏ qua mọi lỗi: kết quả có thể thiếu nhưng báo "thành công".
+        // Swallowing all errors: results may be incomplete yet report "success".
     }
 };
 ~~~
 
-Cách này làm cho `ldapTemplate.search(...)` có thể kết thúc bình thường dù một số kết quả **không được xử lý**. Nếu có lỗi trên một entry, cần một chính sách rõ: fail toàn job, ghi vào dead-letter/danh sách lỗi, retry theo entry hay cho phép partial result. Mỗi chính sách cần log/audit có kiểm soát và chỉ báo tình trạng không đầy đủ.
+This allows `ldapTemplate.search(...)` to finish normally even though some results **were never processed**. If an entry fails, define a clear policy: fail the whole job, record to a dead-letter/error list, retry per entry, or allow partial results. Every policy requires controlled logging/auditing and explicit reporting of incomplete status.
 
-### 9.2. Ví dụ handler giao DTO cho Consumer
+### 9.2. Example Handler Passing a DTO to a Consumer
 
 ~~~java
 import java.util.Objects;
@@ -579,12 +579,12 @@ public final class PersonRowHandler
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~java
 PersonRowHandler handler = new PersonRowHandler(row -> {
-    // Ví dụ: chuyển DTO sang một writer/buffer do job quản lý.
-    // Không dùng SearchResult hoặc Attributes bên ngoài callback.
+    // Example: forward DTO to a job-managed writer/buffer.
+    // Do not use SearchResult or Attributes outside the callback.
     System.out.println(row.uid());
 });
 
@@ -598,86 +598,86 @@ ldapTemplate.search(
 int completedRows = handler.getProcessed();
 ~~~
 
-**Lưu ý:** `System.out.println` là demo đơn giản; trong production, tránh in UID/dữ liệu cá nhân không cần thiết. Với Consumer gửi dữ liệu qua network/queue, cần chính sách retry và khả năng xảy ra duplicate. Nếu `consumer.accept(row)` ném lỗi, số `processed` chưa tăng cho row đó, nhưng consumer có thể đã **thực hiện một phần side effect** trước khi ném — vì thế bộ đếm không phải bằng chứng giao dịch thành công tuyệt đối.
+**Note:** `System.out.println` is a simple demo; in production, avoid printing UIDs or personal data unnecessarily. When a Consumer sends data over a network or queue, plan a retry policy and handle possible duplicates. If `consumer.accept(row)` throws an error, `processed` is not incremented for that row, yet the consumer may have **performed a partial side effect** before throwing—so the counter is not absolute proof of transactional success.
 
-Vì handler là object có trạng thái `processed`, hãy **tạo instance mới cho mỗi job Search**, không dùng một bean singleton có bộ đếm dùng chung giữa nhiều request.
+Because the handler holds `processed` state, **create a new instance for each Search job**, never a singleton bean with a shared counter across concurrent requests.
 
-### 9.3. Callback không phải cơ chế xử lý background
+### 9.3. Callbacks Are Not a Background Processing Mechanism
 
-`LdapTemplate.search(...)` chạy thao tác tìm kiếm và gọi handler trong luồng xử lý của lời gọi đó theo API thông thường. Nó không tự tạo background job hay chuyển data sang reactive `Flux`. Không đẩy toàn bộ `SearchResult` sang thread pool mà không có cơ chế đồng bộ/lifecycle.
+`LdapTemplate.search(...)` runs the search and calls the handler on the calling thread under standard synchronous API semantics. It does not spawn background jobs or turn data into a reactive `Flux`. Never push raw `SearchResult` instances to a thread pool without synchronization and lifecycle controls.
 
-Nếu ứng dụng dùng hàng đợi hoặc executor, hãy map DTO sớm, giới hạn queue để tránh tăng bộ nhớ không kiểm soát, và xác định rõ tín hiệu hoàn thành/đã xử lý. Callback không tự cung cấp backpressure xuyên LDAP provider và server theo giao thức reactive.
+If your application uses a queue or executor, map to DTOs early, bound the queue to prevent unbounded memory growth, and define clear completion/processed signals. Callbacks do not provide reactive backpressure across the LDAP provider and server.
 
-## 10. Xử lý exception và vòng đời tài nguyên
+## 10. Exception Handling and Resource Lifecycle
 
-Điểm thuận lợi của `LdapTemplate` là xử lý phần “plumbing” của LDAP Search: lấy context, duyệt `NamingEnumeration`, gọi callback và đóng tài nguyên. Nhiều `NamingException` được framework dịch sang hệ exception phù hợp.
+An advantage of `LdapTemplate` is handling the "plumbing" of an LDAP Search: acquiring a context, iterating `NamingEnumeration`, invoking the callback, and closing resources. Many `NamingException` instances are translated into appropriate Spring exceptions.
 
-### 10.1. Callback có thể ném NamingException
+### 10.1. Callbacks May Throw NamingException
 
-Giao diện cho phép:
+The interface permits:
 
 ~~~java
 @Override
 public void handleNameClassPair(NameClassPair pair)
         throws NamingException {
-    // Có thể ném NamingException nếu dữ liệu không hợp lệ.
+    // May throw NamingException if data is invalid.
 }
 ~~~
 
-Nếu callback phát hiện một entry thiếu thuộc tính mà **nghiệp vụ bắt buộc**, nó có thể báo lỗi thay vì tự bịa dữ liệu. Nhưng ném exception thường **ngắt quá trình xử lý kết quả**, và những side effect đã thực hiện trước đó ở các callback khác **không được rollback**.
+If the callback detects an entry missing an attribute that **business logic requires**, it can signal an error instead of fabricating data. However, throwing an exception generally **aborts result processing**, and side effects already performed by earlier callback invocations **are not rolled back**.
 
-Với lỗi từ consumer hoặc SQL, exception runtime cũng có thể làm search thất bại. Không nên đổi mọi lỗi đọc/ghi thành danh sách kết quả rỗng, vì như vậy ứng dụng nhầm “thất bại giữa chừng” với “LDAP không có entry”.
+Errors from consumers or SQL can also cause runtime exceptions that fail the search. Never convert all read/write failures into an empty result list, as doing so confuses "failed mid-way" with "LDAP has no entries."
 
-### 10.2. Không đóng context mà template đang quản lý
+### 10.2. Do Not Close the Context Managed by the Template
 
-Khi gọi overload `LdapTemplate.search(...)` thông thường, template chịu trách nhiệm quản lý context và enumeration của Search. Handler **không** nên đóng `DirContext` do framework cấp, cũng không nên giữ reference tới kết quả provider để dùng sau khi callback kết thúc.
+When calling standard `LdapTemplate.search(...)` overloads, the template owns the Search context and enumeration lifecycle. A handler must **not** close the framework-supplied `DirContext`, nor retain references to provider objects for use after the callback returns.
 
-Nếu tự dùng JNDI `DirContext.search(...)` trực tiếp:
+If using JNDI `DirContext.search(...)` directly:
 
 ~~~java
-// Phác thảo vòng đời khi dùng JNDI thô:
+// Lifecycle outline when using raw JNDI:
 NamingEnumeration<SearchResult> results =
         directoryContext.search(baseDn, filter, controls);
 
 try {
     while (results.hasMore()) {
         SearchResult result = results.next();
-        // Xử lý từng entry.
+        // Process each entry.
     }
 } finally {
     results.close();
 }
 ~~~
 
-Đoạn trên giả định `directoryContext` đã được tạo và thuộc quyền quản lý của code gọi; nó cũng phải được đóng đúng hợp đồng sau khi sử dụng. Đó là một phần công việc mà `LdapTemplate` giúp giảm bớt.
+This snippet assumes `directoryContext` was created and is owned by the calling code; it must also be closed per contract after use. That is part of the boilerplate `LdapTemplate` eliminates.
 
-### 10.3. Lỗi search chưa chắc là lỗi callback
+### 10.3. A Search Error Is Not Necessarily a Callback Bug
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Handler không được gọi | Không có entry khớp, scope/base/filter/ACL không phù hợp | Xác minh query và dữ liệu |
-| Handler được gọi một số lần rồi lỗi | Mapper/consumer lỗi, mạng, giới hạn server | Phân biệt partial processing và error |
-| Thiếu `mail` | Entry không có, không yêu cầu trả hoặc ACL che | Kiểm tra returning attributes/visibility |
-| `sizeLimitExceeded`, LDAP **4** | Server/client chạm giới hạn kết quả | Thu hẹp query hoặc thiết kế paging |
-| `timeLimitExceeded`, LDAP **3** | Quá giới hạn tìm kiếm | Tối ưu base/filter/index, time limit |
-| `noSuchObject`, LDAP **32** | Base không tồn tại hoặc không thể thấy | Kiểm tra DN/base; một số API xử lý name-not-found như không có kết quả |
-| LDAP **50** | Thiếu quyền tìm/đọc | Kiểm tra ACL, không tự nâng quyền |
-| LDAP **87** | Filter sai cú pháp | Dùng filter builder/escaping |
-| Bind/TLS/connection error | Credentials, truststore, network | Xử lý như sự cố kết nối, không thành danh sách rỗng |
+| Handler is never invoked | No matching entries, unsuitable scope/base/filter/ACLs | Verify the query and underlying data |
+| Handler runs several times then fails | Mapper/consumer error, network issue, server limit | Separate partial processing from failure |
+| Missing `mail` | Entry lacks it, not requested, or hidden by ACL | Check returning attributes and visibility |
+| `sizeLimitExceeded`, LDAP **4** | Server/client hit result count limit | Narrow the query or implement paging |
+| `timeLimitExceeded`, LDAP **3** | Exceeded search time limit | Optimize base/filter/indexes and time limit |
+| `noSuchObject`, LDAP **32** | Base does not exist or is invisible | Check DN/base; some APIs treat name-not-found as empty |
+| LDAP **50** | Insufficient search/read privileges | Review ACLs; do not escalate privileges arbitrarily |
+| LDAP **87** | Malformed filter syntax | Use a filter builder and proper escaping |
+| Bind/TLS/connection error | Credentials, truststore, network | Handle as a connectivity failure, not an empty list |
 
-**Không giả định cứ gọi callback ít hơn dự kiến là lỗi framework.** Có thể server trả ít entry vì filter, ACL, hạn mức hoặc dữ liệu hiện tại. Ngược lại, nếu có lỗi sau một phần kết quả, cần coi **toàn bộ job chưa hoàn tất** trừ khi nghiệp vụ định nghĩa và ghi nhận được partial result.
+**Do not assume fewer callback invocations than expected indicates a framework bug.** The server may return fewer entries due to filters, ACLs, quotas, or current data. Conversely, if an error occurs after partial results, treat **the whole job as incomplete** unless business logic explicitly defines and records partial outcomes.
 
-## 11. Filter an toàn khi giá trị đến từ người dùng
+## 11. Safe Filters When Values Come From Users
 
-Filter LDAP có cú pháp riêng. Đừng nối input vào chuỗi filter:
+LDAP filters have their own syntax. Never concatenate raw input into a filter string:
 
 ~~~java
 String unsafeFilter = "(uid=" + userProvidedUid + ")";
 ~~~
 
-Nếu `userProvidedUid` là `*`, biểu thức trở thành `(uid=*)` — một **presence filter**, có thể khớp mọi entry có UID, thay vì tìm literal dấu sao.
+If `userProvidedUid` is `*`, the expression becomes `(uid=*)`—a **presence filter** that can match every entry with a UID instead of searching for a literal asterisk.
 
-Với overload callback dùng chuỗi filter, ta có thể dùng lớp `EqualsFilter` hoặc `AndFilter` của Spring LDAP:
+With callback overloads that take a filter string, you can use Spring LDAP's `EqualsFilter` or `AndFilter`:
 
 ~~~java
 import org.springframework.ldap.filter.AndFilter;
@@ -695,59 +695,59 @@ ldapTemplate.search(
 );
 ~~~
 
-`EqualsFilter` encode **giá trị LDAP filter**; `LdapNameBuilder` là công cụ khác để dựng **DN/RDN**. Đừng dùng filter escaping để tạo DN hoặc ngược lại.
+`EqualsFilter` encodes **LDAP filter values**; `LdapNameBuilder` is a separate tool for building **DNs/RDNs**. Never use filter escaping to build a DN or vice versa.
 
-Ngay cả khi giá trị được encode, ứng dụng vẫn cần validate UID, hạn chế tên attribute và base DN, giới hạn độ dài/tần suất truy vấn, phân quyền người gọi và tránh các filter quá rộng.
+Even with encoded values, the application must still validate UIDs, restrict attribute names and base DNs, enforce length/rate limits, authorize callers, and avoid overly broad filters.
 
-### 11.1. Base/scope quyết định tập entry được duyệt
+### 11.1. Base and Scope Determine Which Entries Are Traversed
 
-Giả sử `uid=carol` nằm dưới `ou=engineering,ou=people`:
+Suppose `uid=carol` resides under `ou=engineering,ou=people`:
 
-- `SearchControls.OBJECT_SCOPE` chỉ xét entry tại base.
-- `ONELEVEL_SCOPE` chỉ xét con trực tiếp của base.
-- `SUBTREE_SCOPE` bao gồm base và mọi hậu duệ, nên mới xét Carol ở OU sâu.
+- `SearchControls.OBJECT_SCOPE` inspects only the base entry.
+- `ONELEVEL_SCOPE` inspects only immediate children of the base.
+- `SUBTREE_SCOPE` includes the base and all descendants, so it reaches Carol in the nested OU.
 
-Một filter đúng `(uid=carol)` cũng không tìm Carol nếu scope không bao phủ entry đó. Không nên thay scope bằng việc mở rộng filter.
+Even a valid filter `(uid=carol)` will not find Carol if the scope does not cover that entry. Do not try to compensate for scope by broadening the filter.
 
-### 11.2. Tối ưu truy vấn trước khi tối ưu callback
+### 11.2. Optimize the Query Before Optimizing the Callback
 
-Callback có thể giảm việc giữ dữ liệu ở client, nhưng một subtree Search với `(objectClass=*)` trên root rất rộng vẫn có thể gây tải lớn. Hãy ưu tiên base hẹp, filter có tính chọn lọc, các thuộc tính cần thiết, index server phù hợp và giới hạn kết quả.
+A callback can reduce client-side memory retention, yet a subtree Search with `(objectClass=*)` on a very broad root still causes heavy load. Prioritize a narrow base, selective filters, required attributes only, proper server indexes, and result limits.
 
-Nếu ứng dụng chỉ cần một trang nhỏ cho người dùng, đừng quét toàn directory rồi bỏ phần lớn kết quả trong callback.
+If the application only needs one small page for a user, do not scan the entire directory and discard most results inside the callback.
 
-## 12. Paging: xử lý nhiều trang và cookie
+## 12. Paging: Handling Multiple Pages and Cookies
 
-Khi tập kết quả lớn và server hỗ trợ LDAP Simple Paged Results control, ứng dụng có thể gửi **nhiều Search request**, mỗi request trả một trang. Server cung cấp cookie để tiếp tục trang kế tiếp. Spring LDAP có cơ chế `DirContextProcessor` giúp gắn request control trước Search và đọc response control sau Search.
+When a result set is large and the server supports the LDAP Simple Paged Results control, the application can issue **multiple Search requests**, each returning one page. The server returns a cookie to continue to the next page. Spring LDAP provides the `DirContextProcessor` mechanism to attach a request control before the Search and read the response control afterward.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-LDAP Search + page size = 100 + cookie trống
+LDAP Search + page size = 100 + empty cookie
         |
         v
-100 SearchResult -> handler xử lý từng entry
+100 SearchResults -> handler processes each entry
         |
         v
-Server trả cookie K1
+Server returns cookie K1
         |
         v
-LDAP Search tiếp + cookie K1
+Next LDAP Search + cookie K1
         |
         v
-Trang tiếp theo -> handler xử lý từng entry
+Next page -> handler processes each entry
         |
         v
 ...
         |
         v
-Cookie hết / không còn trang -> kết thúc
+Empty cookie / no more pages -> done
 ~~~
 
-**Mấu chốt:** mỗi trang có thể dùng callback để tránh giữ toàn bộ tập kết quả, nhưng callback **không tự tạo trang hay quản lý cookie**. Muốn paging, cần cấu hình request/response controls, vòng lặp qua trang và connection lifecycle phù hợp.
+**Key takeaway:** each page can use a callback to avoid buffering the entire result set, yet the callback **does not create pages or manage cookies on its own**. Paging requires configuring request/response controls, looping across pages, and proper connection lifecycle management.
 
-### 12.1. DirContextProcessor làm gì?
+### 12.1. What Does DirContextProcessor Do?
 
-Với overload hỗ trợ `DirContextProcessor`:
+With an overload accepting `DirContextProcessor`:
 
 ~~~java
 ldapTemplate.search(
@@ -759,51 +759,51 @@ ldapTemplate.search(
 );
 ~~~
 
-`processor` ở đây là một `DirContextProcessor` đã tạo và cấu hình theo nhu cầu. Framework gọi `preProcess` trước Search và `postProcess` sau khi xử lý enumeration, giúp làm việc với LDAP controls.
+Here `processor` is a `DirContextProcessor` created and configured as needed. The framework calls `preProcess` before the Search and `postProcess` after processing the enumeration, enabling interaction with LDAP controls.
 
-Spring LDAP có bộ xử lý dành cho paged results; tùy phiên bản có tên `PagedResultsControlExchangeDirContextProcessor` (được tài liệu phiên bản mới khuyến nghị) hoặc `PagedResultsDirContextProcessor` ở các phiên bản cũ hơn. Khi triển khai hãy đối chiếu **đúng API và trạng thái deprecated của phiên bản đang dùng**.
+Spring LDAP includes processors for paged results; depending on the version, this is `PagedResultsControlExchangeDirContextProcessor` (recommended in newer documentation) or `PagedResultsDirContextProcessor` in older releases. When implementing, verify **the exact API and deprecation status of your library version**.
 
-Đoạn trên chỉ mô tả overload; **chưa phải paging runnable** khi chưa tạo processor, giữ connection giữa các request và viết vòng lặp cookie.
+The snippet above only shows the overload; **it is not runnable paging** without instantiating the processor, keeping the connection across requests, and writing the cookie loop.
 
-### 12.2. Giữ cùng kết nối cho các trang
+### 12.2. Keeping the Same Connection Across Pages
 
-Trong những triển khai Spring LDAP/JNDI paged results cổ điển, cookie gắn với **cùng kết nối/context LDAP**. `LdapTemplate` thông thường có thể đóng context sau mỗi lời gọi, vì vậy chỉ gọi nhiều lần với một processor mà không quản lý connection có thể khiến paging sai hoặc bị từ chối.
+In classic Spring LDAP/JNDI paged results implementations, the cookie is tied to **the same LDAP connection/context**. Standard `LdapTemplate` calls may close the context after each call, so simply calling it repeatedly with a processor without connection management can break paging or be rejected.
 
-Tài liệu Spring LDAP mô tả các cách như `SingleContextSource.doWithSingleContext(...)` hoặc cơ chế transaction-aware context phù hợp nhằm giữ kết nối dùng cho chuỗi trang. Cần xác nhận server có hỗ trợ control, cookie còn hiệu lực, thứ tự/consistency dữ liệu trong lúc paging và chính sách timeout.
+Spring LDAP documentation describes approaches such as `SingleContextSource.doWithSingleContext(...)` or an appropriate transaction-aware context mechanism to keep one connection across a sequence of pages. Confirm server support for the control, cookie validity, data ordering/consistency during paging, and timeout policies.
 
-**Pooling không tự bảo đảm cùng kết nối cho mọi trang** nếu mỗi lần mượn context có thể trả một connection khác.
+**Pooling does not automatically guarantee the same connection for every page** if borrowing a context each time may yield a different connection.
 
-### 12.3. Paging không tự tạo snapshot nhất quán
+### 12.3. Paging Does Not Automatically Provide a Consistent Snapshot
 
-Nếu directory thay đổi trong lúc bạn duyệt nhiều trang, entry có thể được thêm, xóa hoặc đổi nhóm. Đừng mặc định tập kết quả nhiều trang là một snapshot transaction. Khi đồng bộ dữ liệu cần độ chính xác cao, phải thiết kế chiến lược reconciliation, checkpoint, xử lý trùng/thiếu theo DN/entry identity và đặc tính của server.
+If the directory changes while you iterate across multiple pages, entries may be added, deleted, or moved between groups. Do not assume a multi-page result set is a transactional snapshot. For high-accuracy data synchronization, design reconciliation strategies, checkpoints, and duplicate/missing handling keyed by DN/entry identity and server characteristics.
 
-### 12.4. Count limit không phải paging
+### 12.4. Count Limit Is Not Paging
 
-`setCountLimit(100)` không tương đương “lấy trang đầu rồi tự mở trang hai”. Nó chỉ đặt giới hạn cho Search hiện tại; ứng dụng vẫn phải dùng paging control hoặc một cơ chế chia nhỏ truy vấn hợp lệ để lấy đủ dữ liệu. Kết quả dừng vì limit **không thể được báo là đã đọc hết thư mục**.
+`setCountLimit(100)` does not mean "fetch the first page and automatically open page two." It only caps the current Search; the application must still use a paging control or a valid query-splitting mechanism to retrieve full data. Results stopped by a count limit **cannot be reported as having read the entire directory**.
 
-## 13. Tại sao không nên bỏ qua kết quả bất thường?
+## 13. Why Unusual Results Should Not Be Ignored
 
-Trong pipeline xử lý nhiều entry, có thể gặp một entry không có thuộc tính mà DTO yêu cầu. Có ba chiến lược, nhưng phải chọn có chủ đích:
+In a pipeline processing many entries, you may encounter an entry lacking an attribute required by the DTO. There are three strategies, which must be chosen deliberately:
 
-| Chiến lược | Khi nào phù hợp | Rủi ro cần kiểm soát |
+| Strategy | When appropriate | Risks to control |
 | --- | --- | --- |
-| **Fail fast** | Thiếu UID là vi phạm hợp đồng dữ liệu | Job có thể đã thực hiện side effect với entry trước |
-| **Skip with audit** | Thuộc tính tùy chọn vắng và nghiệp vụ cho phép bỏ qua | Thống kê số entry bỏ qua, không báo “đầy đủ” sai |
-| **Dead-letter/retry** | Ghi hệ thống ngoài lỗi tạm thời | Cần payload tối thiểu, idempotency, giới hạn retry, retention |
+| **Fail fast** | Missing UID violates the data contract | The job may already have produced side effects on prior entries |
+| **Skip with audit** | Attribute is optional and business rules permit skipping | Track skipped count; never falsely report "complete" |
+| **Dead-letter/retry** | Transient failure writing to an external system | Requires minimal payload, idempotency, retry limits, retention |
 
-Không có chiến lược nào biến LDAP Search thành transaction xuyên hệ thống. Nếu cần báo cáo chính xác số entry, hãy lưu `processed`, `skipped`, `failed`, `unknown` và trạng thái trang đã nhận thay vì chỉ một số tổng đơn giản.
+None of these strategies turns an LDAP Search into a cross-system transaction. When accurate entry reporting is required, record `processed`, `skipped`, `failed`, `unknown`, and received page status rather than a single naive total.
 
-### 13.1. Không lưu dữ liệu nhạy cảm vào log
+### 13.1. Do Not Write Sensitive Data to Logs
 
-Với exception trong callback, log nên có loại thao tác, correlation ID, mã LDAP, tên trường theo allowlist và vị trí job ở mức phù hợp. Tránh in toàn bộ `SearchResult`, `Attributes`, mật khẩu, hash, chứng chỉ, danh sách nhóm hoặc DN chứa dữ liệu cá nhân khi không cần.
+For exceptions inside a callback, logs should include operation type, correlation ID, LDAP result code, allowlisted field names, and job position at an appropriate level. Avoid printing full `SearchResult` objects, `Attributes`, passwords, hashes, certificates, group lists, or DNs containing personal data unnecessarily.
 
-Nếu cần tái xử lý, có thể lưu một định danh entry được bảo vệ hoặc checkpoint tại kho riêng thay vì sao chép toàn bộ hồ sơ sang log.
+If reprocessing is needed, store a protected entry identifier or checkpoint in dedicated storage rather than copying entire user profiles into logs.
 
-## 14. Kiểm thử callback không cần LDAP server
+## 14. Testing Callbacks Without an LDAP Server
 
-Ta có thể **gọi handler trực tiếp** bằng một `SearchResult` giả lập để kiểm tra mapping và side effect ở Java.
+You can **invoke the handler directly** with a mock `SearchResult` to test mapping and side effects in Java.
 
-### 14.1. Test xử lý entry có đủ uid/cn
+### 14.1. Testing an Entry With Complete uid/cn
 
 ~~~java
 import java.util.ArrayList;
@@ -840,9 +840,9 @@ class PersonRowHandlerTest {
 }
 ~~~
 
-`BasicAttributes(true)` là đối tượng JNDI dùng cho test, xử lý tên thuộc tính không phân biệt hoa thường theo cách cấu hình object. Test này kiểm tra logic handler, **không xác minh** ACL, filter, networking hay khả năng paging của server.
+`BasicAttributes(true)` is a JNDI class usable in tests that treats attribute names case-insensitively according to its constructor flag. This test verifies handler logic; it **does not verify** ACLs, filters, networking, or server paging capabilities.
 
-### 14.2. Test thuộc tính bắt buộc thiếu
+### 14.2. Testing a Missing Required Attribute
 
 ~~~java
 import javax.naming.NamingException;
@@ -872,9 +872,9 @@ class PersonRowHandlerMissingAttributeTest {
 }
 ~~~
 
-Nếu nghiệp vụ cho phép thiếu `cn`, test và handler cần chọn policy khác, ví dụ lưu `null` trong DTO hoặc bỏ qua có ghi nhận. **Không nên sửa test để che một hợp đồng dữ liệu chưa được định nghĩa rõ.**
+If business rules permit a missing `cn`, both test and handler must adopt a different policy, such as storing `null` in the DTO or skipping with tracking. **Never alter a test to hide an ill-defined data contract.**
 
-### 14.3. Test callback khi consumer thất bại
+### 14.3. Testing Callback Behavior When the Consumer Fails
 
 ~~~java
 import javax.naming.directory.BasicAttributes;
@@ -908,11 +908,11 @@ class PersonRowHandlerFailureTest {
 }
 ~~~
 
-Unit test này không thể kết luận external sink chắc chắn chưa ghi gì nếu sink có side effect một phần trước khi throw. Đó là bài toán **idempotency/transaction của downstream** và cần một bài integration/failure-injection test riêng.
+This unit test cannot prove the external sink wrote nothing if the sink performed a partial side effect before throwing. That is a **downstream idempotency/transaction** concern and requires a separate integration or failure-injection test.
 
-## 15. Kiểm thử tích hợp với LDAP server
+## 15. Integration Testing With an LDAP Server
 
-Hãy dùng một directory **dành cho test** với dữ liệu:
+Use a **dedicated test** directory with data:
 
 ~~~text
 ou=people,dc=example,dc=org
@@ -922,25 +922,25 @@ ou=people,dc=example,dc=org
     └── uid=carol
 ~~~
 
-Giả sử cả ba là `inetOrgPerson` hợp schema, đều có `uid` và `cn`. Cấu hình reader identity được phép xem ba entry. Khi đó:
+Assume all three are schema-valid `inetOrgPerson` entries containing both `uid` and `cn`. Configure the reader identity to have permission to view all three entries. Then:
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| Base `ou=people`, scope SUBTREE | Handler nhận cả Alice, Bob, Carol |
-| Base `ou=people`, scope ONELEVEL | Handler nhận Alice, Bob |
-| Filter `(uid=alice)` | Chỉ Alice trong nhánh đã chọn |
-| Không có entry khớp | Handler không được gọi |
-| Returning attributes chỉ có `uid` | Handler yêu cầu `cn` sẽ báo thiếu theo policy |
-| `mail` tùy chọn vắng | Logic cho mail tùy chọn xử lý được |
-| Attr đa trị `telephoneNumber` | Dùng `getAll()` và không dựa vào thứ tự |
-| Count limit thấp | Không kết luận đã duyệt toàn bộ entry |
-| Callback ném lỗi ở entry thứ hai | Job thất bại; kiểm tra side effect entry trước |
-| ACL che `cn` hoặc một OU | Handler không tự truy cập dữ liệu bị che |
-| TLS hoặc bind credentials sai | Thất bại kết nối/xác thực, không biến thành “0 entry” |
-| Paging nhiều trang | Cookie được duy trì; tập kết quả đúng theo server/consistency |
-| Hai job đồng thời | State handler độc lập, không lẫn số đếm |
+| Base `ou=people`, scope SUBTREE | Handler receives Alice, Bob, and Carol |
+| Base `ou=people`, scope ONELEVEL | Handler receives Alice and Bob |
+| Filter `(uid=alice)` | Only Alice within the selected branch |
+| No matching entries | Handler is never invoked |
+| Returning attributes `uid` only | Handler requiring `cn` reports missing per policy |
+| Optional `mail` absent | Logic for optional mail handles it cleanly |
+| Multi-valued `telephoneNumber` | Uses `getAll()` without relying on order |
+| Low count limit | Does not conclude all entries were visited |
+| Callback throws on second entry | Job fails; verify side effect from first entry |
+| ACL hides `cn` or an OU | Handler cannot access hidden data |
+| Wrong TLS or bind credentials | Connection/auth failure, not turned into "0 entries" |
+| Multi-page paging | Cookie preserved; result set matches server/consistency |
+| Two concurrent jobs | Handler states independent; counts do not mix |
 
-### 15.1. Một test integration tối giản
+### 15.1. Minimal Integration Test
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -954,7 +954,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class LdapCallbackIntegrationTest {
     private final LdapTemplate template;
 
-    // Spring Test/fixture phải cung cấp template đã cấu hình.
+    // Spring Test/fixture must supply a configured template.
     LdapCallbackIntegrationTest(LdapTemplate template) {
         this.template = template;
     }
@@ -980,68 +980,68 @@ class LdapCallbackIntegrationTest {
 }
 ~~~
 
-Đây là **khung test**, chỉ phù hợp khi directory test chứa **đúng ba** entry khớp filter, reader thấy đầy đủ và Spring Test/fixture inject được template. Nếu môi trường có thêm entry, không được giữ assertion `3` như chân lý phổ quát.
+This is a **test skeleton**, valid only when the test directory contains **exactly three** matching entries, the reader sees all of them, and Spring Test/the fixture injects the template. If the environment contains additional entries, do not treat the assertion `3` as universal truth.
 
-Khi cần kiểm tra tập đối tượng, so sánh **tập DN hoặc UID đã xác minh** thay vì thứ tự callback: LDAP Search thông thường không mặc định trả kết quả theo thứ tự nghiệp vụ. Với UID có thể trùng ở nhiều OU, dùng DN/định danh entry thay vì chỉ UID.
+When verifying the set of objects, compare **verified DNs or UIDs as a set** rather than relying on callback order: standard LDAP Search does not guarantee business ordering. Where UIDs can repeat across OUs, use the DN/entry identity rather than UID alone.
 
-### 15.2. Test lỗi giữa vòng duyệt
+### 15.2. Testing Mid-Iteration Failures
 
-Cần test khi handler ném exception ở entry thứ hai:
+You should test what happens when the handler throws an exception on the second entry:
 
-1. Xác nhận luồng xử lý không báo job `COMPLETE`.
-2. Xác nhận số entry đã xử lý trước đó được ghi nhận đúng (hoặc trạng thái UNKNOWN nếu downstream chưa chắc).
-3. Không giả định các side effect của entry thứ nhất tự rollback.
-4. Xác nhận LDAP context/enumeration được framework quản lý/giải phóng theo hợp đồng.
-5. Xác nhận cơ chế thử lại không sinh duplicate ở downstream.
+1. Verify the workflow does not report the job as `COMPLETE`.
+2. Verify the count of previously processed entries is recorded accurately (or `UNKNOWN` if downstream state is uncertain).
+3. Do not assume the first entry's side effects rolled back automatically.
+4. Verify the LDAP context/enumeration is managed and released by the framework per contract.
+5. Verify retries do not create duplicates downstream.
 
-Tình huống này kiểm tra **độ tin cậy của pipeline**, không chỉ chức năng trích xuất thuộc tính.
+This scenario tests **pipeline reliability**, not just attribute extraction.
 
-## 16. Bài thực hành: báo cáo danh bạ bằng callback
+## 16. Lab Exercise: Directory Reporting With a Callback
 
-**Bối cảnh:** phòng vận hành cần duyệt người dùng LDAP để thống kê số tài khoản theo OU, đồng thời hạn chế bộ nhớ và xử lý những entry thiếu thông tin.
+**Context:** the operations team needs to iterate over LDAP users to count accounts by OU while limiting memory usage and handling entries with missing information.
 
-1. Chuẩn bị LDAP test có ba người dùng ở hai cấp OU; thêm một entry không có `mail` và một entry có hai số điện thoại nếu schema cho phép.
-2. Cấu hình `LdapContextSource` với LDAPS, chứng chỉ tin cậy và read-only bind identity.
-3. Viết `SearchControls` với base `ou=people`, scope SUBTREE, returning attrs `uid`, `cn`, `mail`; không dùng filter quá rộng ngoài nhu cầu.
-4. Gọi `LdapTemplate.search(..., NameClassPairCallbackHandler)` và đếm các kết quả đã nhận.
-5. In thử `NameClassPair`/`SearchResult` ở mức kiểm soát, phân biệt tên tương đối với DN đầy đủ.
-6. Dùng `AttributesMapper` để thu List UID trên cùng filter; đối chiếu số phần tử với handler trong directory test nhỏ.
-7. Đổi scope sang ONELEVEL và giải thích vì sao user trong OU con sâu bị bỏ qua.
-8. Thử một thuộc tính đa trị và đọc đủ bằng `Attribute.getAll()`, đóng enumeration ở `finally`.
-9. Mô phỏng một lỗi trong callback; ghi nhận số entry đã xử lý và lý do không nên báo job hoàn tất.
-10. Thêm count/time limit và giải thích vì sao không thể coi số callback là tổng user của toàn LDAP.
-11. Nếu server hỗ trợ paging, triển khai vòng lặp cookie với `DirContextProcessor` thích hợp và giữ kết nối theo hướng dẫn của phiên bản Spring LDAP.
-12. Thử input UID có dấu `*`; dùng `EqualsFilter` để tránh biến thành wildcard/presence filter.
-13. Thử tài khoản reader bị hạn chế ACL hoặc truststore TLS sai; không đổi lỗi kết nối thành “0 entry”.
-14. Viết unit test handler và integration test thư mục, so sánh tập giá trị mà không dựa vào thứ tự search.
-15. Đánh giá có cần callback hay nên giữ mapper/List cho màn hình chỉ trả vài kết quả.
+1. Prepare a test LDAP directory with three users across two OU levels; add an entry without `mail` and an entry with two phone numbers if the schema permits.
+2. Configure `LdapContextSource` with LDAPS, trusted certificates, and a read-only bind identity.
+3. Configure `SearchControls` with base `ou=people`, scope SUBTREE, and returning attributes `uid`, `cn`, `mail`; avoid overly broad filters beyond what is needed.
+4. Call `LdapTemplate.search(..., NameClassPairCallbackHandler)` and count the received results.
+5. Print `NameClassPair`/`SearchResult` safely in a controlled way, distinguishing relative names from full DNs.
+6. Use `AttributesMapper` to collect a List of UIDs with the same filter; compare the item count against the handler in the small test directory.
+7. Change the scope to ONELEVEL and explain why users in nested child OUs are skipped.
+8. Test a multi-valued attribute and read all values via `Attribute.getAll()`, closing the enumeration in `finally`.
+9. Simulate an error inside the callback; record the number of entries already processed and explain why the job must not report completion.
+10. Add a count/time limit and explain why the callback count cannot be treated as the total user count across all of LDAP.
+11. If the server supports paging, implement a cookie loop with the appropriate `DirContextProcessor` and retain the connection according to your Spring LDAP version's guide.
+12. Test a UID input containing `*`; use `EqualsFilter` to prevent turning it into a wildcard/presence filter.
+13. Test an ACL-restricted reader account or an invalid TLS truststore; ensure connection errors do not turn into "0 entries."
+14. Write handler unit tests and directory integration tests, comparing result sets without relying on search order.
+15. Evaluate whether a callback is warranted or whether a mapper/List is preferable for a screen returning only a few results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `NameClassPairCallbackHandler` nhận kiểu dữ liệu gì và phương thức xử lý tên là gì?
-2. Tại sao `SearchResult` khác `NameClassPair` khi đọc thuộc tính?
-3. Vì sao `AttributesMapper<T>` và callback thường dẫn đến hai kiểu kết quả khác nhau của `LdapTemplate.search`?
-4. Callback có tự làm truy vấn thành bất đồng bộ hoặc tự paging không?
-5. `return;` trong handler có dừng LDAP Search trên server không?
-6. Vì sao cùng filter nhưng OBJECT, ONELEVEL, SUBTREE có thể có số callback khác nhau?
-7. Khi `Attribute.get("mail")` trả null, có thể khẳng định server không lưu email không?
-8. Tại sao phải đọc thuộc tính đa trị bằng `getAll()` và đóng enumeration?
-9. Khi callback thứ ba thất bại, hai side effect đầu có tự rollback không?
-10. Vì sao count limit khác server-side paging?
-11. Cookie paging và connection/context lifecycle liên quan thế nào?
-12. Khi nào `DirContextProcessor` được sử dụng?
-13. Vì sao cần `EqualsFilter` cho input động thay vì nối chuỗi?
-14. Đếm số callback có đồng nghĩa số entry toàn directory không?
-15. Nếu cần DN cho một thao tác Modify tiếp theo, làm sao tránh nhầm DN tương đối và đầy đủ?
+1. What data type does `NameClassPairCallbackHandler` receive, and what is the handler method name?
+2. Why does `SearchResult` differ from `NameClassPair` when reading attributes?
+3. Why do `AttributesMapper<T>` and a callback usually lead to two different return types on `LdapTemplate.search`?
+4. Does a callback automatically make a query asynchronous or paginated?
+5. Does `return;` in a handler stop the LDAP Search on the server?
+6. Why can the same filter produce different callback counts under OBJECT, ONELEVEL, and SUBTREE scopes?
+7. When `Attribute.get("mail")` returns null, can you conclude the server stores no email?
+8. Why must multi-valued attributes be read via `getAll()` with the enumeration closed?
+9. When the third callback fails, are the first two side effects automatically rolled back?
+10. How does a count limit differ from server-side paging?
+11. How do paging cookies relate to the connection/context lifecycle?
+12. When is `DirContextProcessor` used?
+13. Why is `EqualsFilter` needed for dynamic input instead of string concatenation?
+14. Does counting callback invocations equal the total entry count in the entire directory?
+15. If you need a DN for a subsequent Modify operation, how do you avoid confusing relative and full DNs?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Search result iteration và callback handler** trong Spring LDAP cho phép xử lý mỗi kết quả Search ngay khi `LdapTemplate` duyệt `NamingEnumeration`, thay vì luôn thu thập `List<T>`. Giao diện `NameClassPairCallbackHandler` cung cấp `handleNameClassPair(NameClassPair)`; với Search, phần tử được xử lý là `SearchResult` và có thể đọc `Attributes`, trong khi `AttributesMapper`/`ContextMapper` thích hợp để chuyển kết quả sang đối tượng và gom danh sách.
+**Search result iteration and callback handlers** in Spring LDAP let you process each Search result as `LdapTemplate` iterates over `NamingEnumeration`, rather than always collecting a `List<T>`. The `NameClassPairCallbackHandler` interface provides `handleNameClassPair(NameClassPair)`; for a Search, each element is a `SearchResult` from which `Attributes` can be read, whereas `AttributesMapper`/`ContextMapper` are suited to converting results into objects and collecting a list.
 
-Callback **không** tự cấp paging, streaming reactive, quyền truy cập hay transaction cho side effect. Với tập dữ liệu lớn, cần lọc hẹp, giới hạn tài nguyên, paging đúng cookie/kết nối khi server hỗ trợ, xử lý lỗi giữa vòng duyệt và đối soát khi downstream chưa hoàn tất. Kết hợp filter escaping, TLS được xác minh, ACL tối thiểu, mapper dữ liệu thiếu/đa trị và kiểm thử tích hợp sẽ giúp chương trình duyệt kết quả LDAP chính xác, hiệu quả và an toàn.
+A callback does **not** automatically provide paging, reactive streaming, access permissions, or transactions for side effects. For large datasets, use narrow filters, resource limits, proper cookie/connection-scoped paging when supported by the server, mid-iteration error handling, and reconciliation when downstream writes are incomplete. Combining filter escaping, verified TLS, least-privilege ACLs, mappers aware of missing/multi-valued attributes, and integration testing makes LDAP directory traversal accurate, efficient, and safe.
 
-### Tài liệu tham khảo
+### References
 
 - Spring LDAP API — `LdapTemplate`: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html
 - Spring LDAP API — `NameClassPairCallbackHandler`: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/NameClassPairCallbackHandler.html
-- Spring LDAP Reference — `Processing the DirContext` (bao gồm paged results): https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html
+- Spring LDAP Reference — `Processing the DirContext` (including paged results): https://docs.spring.io/spring-ldap/reference/processing-the-dircontext.html

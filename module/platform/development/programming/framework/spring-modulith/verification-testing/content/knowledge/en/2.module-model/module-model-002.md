@@ -1,27 +1,27 @@
-# ApplicationModule đại diện cho một vùng package ra sao?
+# How Does ApplicationModule Represent a Package Region?
 
-Trong một ứng dụng Spring Boot, **package** thường được dùng để nhóm mã nguồn, nhưng tên package tự nó chưa diễn đạt đầy đủ đâu là ranh giới nghiệp vụ. Spring Modulith xây dựng mô hình **application module** dựa trên cấu trúc package, rồi biểu diễn từng module bằng một đối tượng `ApplicationModule`. Đối tượng này giúp trả lời ba câu hỏi quan trọng: **module nằm ở đâu, sở hữu những lớp nào, và phần nào được phép sử dụng từ bên ngoài?**
+In a Spring Boot application, **packages** are commonly used to group source code, yet a package name on its own does not fully express where business boundaries lie. Spring Modulith builds an **application module** model based on the package structure and represents each module with an `ApplicationModule` object. This object helps answer three key questions: **where does the module live, which classes does it own, and which parts are allowed to be used from outside?**
 
-Bài học thuộc chương **Mô hình module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Việc đọc đúng một `ApplicationModule` là nền tảng để kiểm chứng ranh giới kiến trúc bằng `ApplicationModules.verify()`, hiểu phạm vi của `@ApplicationModuleTest`, và đưa kiểm tra phụ thuộc sai vào quality gate CI. Các bài thực hành kiểm thử sự kiện, cơ sở dữ liệu và tích hợp sẽ dựa trên mô hình module đã được nhận diện chính xác.
+This lesson belongs to the **Module Model** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. Correctly reading an `ApplicationModule` is the foundation for verifying architectural boundaries with `ApplicationModules.verify()`, understanding the scope of `@ApplicationModuleTest`, and bringing invalid dependency checks into CI quality gates. Subsequent hands-on lessons on event, database, and integration testing rely on an accurately identified module model.
 
-## 1. Phân biệt package Java và ApplicationModule
+## 1. Distinguishing a Java Package and an ApplicationModule
 
-Một Java package là không gian tên: nó tổ chức mã và chi phối khả năng truy cập `public`, `protected`, package-private và `private` theo quy tắc Java. Một **application module** là ranh giới kiến trúc mà Spring Modulith suy ra hoặc được cấu hình để nhận diện.
+A Java package is a namespace: it organizes code and governs `public`, `protected`, package-private, and `private` visibility according to Java rules. An **application module** is an architectural boundary that Spring Modulith infers or is configured to recognize.
 
-| Đối tượng | Đại diện cho | Ví dụ |
+| Concept | Represents | Example |
 | --- | --- | --- |
-| Java package | Một không gian tên, có thể chứa lớp hoặc package con | `com.acme.ticketing.booking.internal` |
-| Vùng package của module | Package gốc của một chức năng cùng các package con thuộc phạm vi của nó | `com.acme.ticketing.booking` và các package con |
-| `ApplicationModule` | Mô hình **một** module: danh tính, package gốc, các kiểu, API và phụ thuộc | Module `booking` |
-| `ApplicationModules` | Tập hợp nhiều đối tượng `ApplicationModule` của ứng dụng | `booking`, `seat`, `notification` |
+| Java package | A namespace that may contain classes or sub-packages | `com.acme.ticketing.booking.internal` |
+| Module package region | The base package of a capability along with the sub-packages within its scope | `com.acme.ticketing.booking` and its sub-packages |
+| `ApplicationModule` | The model of **one** module: identity, base package, types, API, and dependencies | The `booking` module |
+| `ApplicationModules` | The collection of the application's `ApplicationModule` instances | `booking`, `seat`, `notification` |
 
-Do đó, **không nên hiểu một `ApplicationModule` là một Java package đơn lẻ**. Mô hình thường bao quát **cả một cây package** bắt đầu tại package gốc của module. Các package con thông thường góp phần tạo nên cùng một đơn vị nghiệp vụ.
+Therefore, **an `ApplicationModule` should not be understood as a single Java package**. The model typically spans **an entire package tree** starting at the module's base package. Regular sub-packages contribute to the same business unit.
 
-Mô hình này độc lập với việc dự án có tách thành nhiều Maven/Gradle module hay không. Một ứng dụng Spring Boot đơn khối vẫn có thể chứa nhiều application module có ranh giới rõ ràng.
+This model is independent of whether the project is split into multiple Maven/Gradle modules. A monolithic Spring Boot application can still contain multiple application modules with clear boundaries.
 
-## 2. Ví dụ: ba vùng package trong ứng dụng đặt vé
+## 2. Example: Three Package Regions in a Ticketing Application
 
-Giả sử một ứng dụng đặt vé có lớp Spring Boot chính tại `com.acme.ticketing`:
+Suppose a ticketing application has its main Spring Boot class in `com.acme.ticketing`:
 
 ```text
 src/main/java/
@@ -48,7 +48,7 @@ src/main/java/
             └── EmailNotificationSender.java
 ```
 
-Lớp gốc:
+Root class:
 
 ```java
 package com.acme.ticketing;
@@ -60,22 +60,22 @@ public class TicketingApplication {
 }
 ```
 
-Theo chiến lược phát hiện module mặc định, **mỗi sub-package trực tiếp** dưới package ứng dụng là một application module:
+Under the default module detection strategy, **each direct sub-package** under the application package is an application module:
 
-| Package | Là module độc lập theo mặc định? | Giải thích |
+| Package | Independent Module by Default? | Explanation |
 | --- | --- | --- |
-| `com.acme.ticketing.booking` | Có: `booking` | Sub-package trực tiếp của package ứng dụng |
-| `com.acme.ticketing.seat` | Có: `seat` | Sub-package trực tiếp |
-| `com.acme.ticketing.notification` | Có: `notification` | Sub-package trực tiếp |
-| `com.acme.ticketing.booking.internal` | Không | Thuộc vùng package của `booking` |
-| `com.acme.ticketing.booking.internal.persistence` | Không | Vẫn thuộc `booking` dù sâu thêm một cấp |
-| `com.acme.ticketing.seat.events` | Không | Thuộc `seat`; có thể được khai báo là một *named interface* |
+| `com.acme.ticketing.booking` | Yes: `booking` | Direct sub-package of the application package |
+| `com.acme.ticketing.seat` | Yes: `seat` | Direct sub-package |
+| `com.acme.ticketing.notification` | Yes: `notification` | Direct sub-package |
+| `com.acme.ticketing.booking.internal` | No | Belongs to the `booking` package region |
+| `com.acme.ticketing.booking.internal.persistence` | No | Still belongs to `booking` despite being one level deeper |
+| `com.acme.ticketing.seat.events` | No | Belongs to `seat`; can be declared as a *named interface* |
 
-Như vậy, mô hình mặc định có **ba** đối tượng `ApplicationModule`, không phải một module cho mỗi dòng trong cây thư mục.
+Thus, the default model has **three** `ApplicationModule` instances, rather than one module per line in the directory tree.
 
 ```mermaid
 flowchart TB
-    APP["Package ứng dụng<br/>com.acme.ticketing"]
+    APP["Application package<br/>com.acme.ticketing"]
     APP --> B["ApplicationModule: booking<br/>com.acme.ticketing.booking"]
     APP --> S["ApplicationModule: seat<br/>com.acme.ticketing.seat"]
     APP --> N["ApplicationModule: notification<br/>com.acme.ticketing.notification"]
@@ -84,11 +84,11 @@ flowchart TB
     N --> NI["notification.internal"]
 ```
 
-Các mũi tên từ một module đến package con trong hình biểu thị **quan hệ bao chứa**, không phải phụ thuộc giữa các module. Phụ thuộc được xem xét riêng khi một kiểu thuộc module này tham chiếu kiểu thuộc module khác.
+The arrows from a module to sub-packages in the diagram represent **containment relationships**, not dependencies between modules. Dependencies are evaluated separately when a type in one module references a type in another module.
 
-### Quy tắc xác định phạm vi sở hữu
+### Rule for Determining Ownership Scope
 
-Với cấu hình mặc định, mọi kiểu thuộc `com.acme.ticketing.booking` **hoặc một package con của nó** được xem là nằm trong vùng mã nguồn do module `booking` quản lý:
+With default configuration, every type in `com.acme.ticketing.booking` **or one of its sub-packages** is considered to lie within the source region managed by the `booking` module:
 
 ```text
 com.acme.ticketing.booking.BookingFacade             -> booking
@@ -100,19 +100,19 @@ com.acme.ticketing.seat.SeatAvailability             -> seat
 com.acme.ticketing.seat.internal.SeatReservationService -> seat
 ```
 
-Việc nhận diện dựa trên **package của kiểu Java**, không căn cứ vào tiền tố tên lớp hoặc Spring stereotype. Một `record`, entity JPA, interface hoặc lớp tiện ích thuộc một vùng package vẫn là thành phần của vùng đó, kể cả khi bản thân nó không được đăng ký làm Spring bean.
+Recognition is based on the **package of the Java type**, not on class name prefixes or Spring stereotypes. A `record`, JPA entity, interface, or utility class in a package region is still part of that region even if it is not registered as a Spring bean itself.
 
-Từ “sở hữu” trong ngữ cảnh này là **sở hữu về kiến trúc**, không phải quyền sở hữu file ở hệ điều hành. Spring Modulith phân tích mô hình và phát hiện vi phạm, chứ không tự di chuyển source file sang package khác.
+The word "ownership" in this context means **architectural ownership**, not operating-system file ownership. Spring Modulith analyzes the model and detects violations; it does not automatically move source files to another package.
 
-## 3. Một module có package gốc và các package nội bộ
+## 3. A Module Has a Base Package and Internal Packages
 
-Với module `booking`, package `com.acme.ticketing.booking` đóng vai trò **base package**. Vùng này có thể chia thành:
+For the `booking` module, `com.acme.ticketing.booking` acts as the **base package**. This region can be divided into:
 
-1. **Base package:** nơi đặt các kiểu dự kiến công khai để module khác gọi.
-2. **Các package con:** nơi tổ chức việc triển khai nội bộ như domain, application service, repository, adapter.
-3. **Named interface (nếu khai báo):** phần API được công khai có chủ đích từ một hoặc nhiều package con.
+1. **Base package:** where types intended to be exposed for other modules to call are placed.
+2. **Sub-packages:** where internal implementation is organized, such as domain, application services, repositories, and adapters.
+3. **Named interface (if declared):** the API portion intentionally exposed from one or more sub-packages.
 
-Ví dụ module `booking` có API công khai:
+For example, the `booking` module has a public API:
 
 ```java
 // com/acme/ticketing/booking/BookingFacade.java
@@ -123,7 +123,7 @@ public interface BookingFacade {
 }
 ```
 
-Và giá trị kết quả cũng nằm ở API:
+And the result type is also in the API:
 
 ```java
 // com/acme/ticketing/booking/BookingId.java
@@ -135,7 +135,7 @@ public record BookingId(UUID value) {
 }
 ```
 
-Cài đặt nghiệp vụ có thể nằm trong `booking.internal`:
+The business implementation can reside in `booking.internal`:
 
 ```java
 // com/acme/ticketing/booking/internal/DefaultBookingFacade.java
@@ -159,16 +159,16 @@ class DefaultBookingFacade implements BookingFacade {
     @Override
     public BookingId createBooking(String customerId, String seatCode) {
         if (!seats.isAvailable(seatCode)) {
-            throw new IllegalStateException("Ghế không khả dụng");
+            throw new IllegalStateException("Seat is unavailable");
         }
 
-        // Demo mô hình module; việc lưu booking và giữ ghế chưa được triển khai.
+        // Module model demo; saving the booking and reserving the seat are not implemented.
         return new BookingId(UUID.randomUUID());
     }
 }
 ```
 
-Interface mà `booking` cần dùng thuộc package gốc của module `seat`:
+The interface that `booking` needs belongs to the base package of the `seat` module:
 
 ```java
 // com/acme/ticketing/seat/SeatAvailability.java
@@ -179,45 +179,45 @@ public interface SeatAvailability {
 }
 ```
 
-Trong ví dụ này, `DefaultBookingFacade` thuộc **module `booking`** nhưng sử dụng `SeatAvailability` thuộc **module `seat`**. Mô hình ghi nhận một phụ thuộc từ `booking` đến `seat`.
+In this example, `DefaultBookingFacade` belongs to **the `booking` module** but uses `SeatAvailability` from **the `seat` module**. The model records a dependency from `booking` to `seat`.
 
-### Public trong Java chưa chắc là API của module
+### Public in Java Is Not Necessarily a Module API
 
-Đây là điểm dễ nhầm nhất:
+This is the easiest point to confuse:
 
-| Vị trí kiểu Java | Kiểu được khai báo `public`? | Có phải API công khai theo mặc định của module? |
+| Java Type Location | Type Declared `public`? | Default Exposed API of the Module? |
 | --- | --- | --- |
-| `booking.BookingFacade` | Có | Có |
-| `booking.BookingId` | Có | Có |
-| `booking.internal.Booking` | Có hoặc không | Không |
-| `booking.internal.persistence.BookingRepository` | Có hoặc không | Không |
-| `seat.events.SeatReserved` | Có | Chưa, nếu chưa khai báo named interface |
+| `booking.BookingFacade` | Yes | Yes |
+| `booking.BookingId` | Yes | Yes |
+| `booking.internal.Booking` | Yes or no | No |
+| `booking.internal.persistence.BookingRepository` | Yes or no | No |
+| `seat.events.SeatReserved` | Yes | Not yet, unless a named interface is declared |
 
-**Java access modifier** quyết định chương trình có biên dịch được phép truy cập hay không. **Spring Modulith** đặt thêm quy tắc ranh giới ở cấp application module: một kiểu dù `public` nhưng ở package nội bộ vẫn không được module khác phụ thuộc trực tiếp trong mô hình module đóng mặc định.
+**Java access modifiers** determine whether the compiler allows access. **Spring Modulith** adds a boundary rule at the application module level: a type, even if `public`, in an internal package cannot be directly depended upon by another module under the default closed module model.
 
-Chẳng hạn, đổi `BookingRepository` thành `public` để module `notification` import trực tiếp có thể giúp Java biên dịch, nhưng sẽ bị phát hiện là xâm phạm nội bộ của `booking` khi xác minh kiến trúc.
+For instance, changing `BookingRepository` to `public` so the `notification` module can import it directly may let Java compile, but it will be flagged as intruding into `booking`'s internals during architectural verification.
 
-## 4. Một ApplicationModule lưu những thông tin gì?
+## 4. What Information Does an ApplicationModule Store?
 
-`ApplicationModule` là **đối tượng mô tả kiến trúc** do Spring Modulith tạo ra từ mã nguồn. Không cần thêm `@ApplicationModule` lên từng class nghiệp vụ để class đó “gia nhập” module.
+`ApplicationModule` is an **architectural descriptor object** created by Spring Modulith from source code. You do not need to add `@ApplicationModule` to every business class for it to "join" a module.
 
-Về mặt khái niệm, mô hình của `booking` chứa các nhóm thông tin sau:
+Conceptually, the model of `booking` contains the following groups of information:
 
-| Nhóm thông tin | Ví dụ với `booking` | Giá trị khi kiểm chứng |
+| Information Group | Example for `booking` | Value During Verification |
 | --- | --- | --- |
-| Danh tính module | `booking`, tên hiển thị tùy chọn | Định danh module trong báo cáo và quy tắc phụ thuộc |
-| Base package | `com.acme.ticketing.booking` | Xác định vùng sở hữu |
-| Các kiểu trong module | `BookingFacade`, `BookingId`, `DefaultBookingFacade`, `BookingRepository` | Phân biệt mã nội bộ và mã của module khác |
-| API được công khai | Các kiểu `public` ở base package và named interface hợp lệ | Kiểm tra tham chiếu xuyên module |
-| Các package con | `internal`, `internal.persistence` | Phân vùng cài đặt bên trong |
-| Phụ thuộc ra ngoài | `booking → seat` | Kiểm tra chu trình, ranh giới và danh sách được phép |
-| Metadata khai báo | Display name, `allowedDependencies`, loại module | Áp dụng các quy tắc thiết kế bổ sung |
+| Module identity | `booking`, optional display name | Identifies the module in reports and dependency rules |
+| Base package | `com.acme.ticketing.booking` | Defines the ownership region |
+| Types in the module | `BookingFacade`, `BookingId`, `DefaultBookingFacade`, `BookingRepository` | Distinguishes internal code from other modules' code |
+| Exposed API | `public` types in the base package and valid named interfaces | Checks cross-module references |
+| Sub-packages | `internal`, `internal.persistence` | Partitions internal implementation |
+| Outgoing dependencies | `booking → seat` | Checks cycles, boundaries, and allowed list |
+| Declared metadata | Display name, `allowedDependencies`, module type | Applies additional design rules |
 
-Một `ApplicationModule` không phải Spring bean và không phải runtime container dành riêng cho module. Nó cũng không tương đương với package `@Configuration`. Spring Modulith sử dụng mô hình này để phân tích kiến trúc trước hoặc cùng quá trình chạy kiểm thử phù hợp.
+An `ApplicationModule` is not a Spring bean and not a dedicated runtime container for the module. Nor is it equivalent to a `@Configuration` package. Spring Modulith uses this model to analyze architecture before or alongside running the appropriate tests.
 
-### Đọc một module từ tập ApplicationModules
+### Reading One Module from ApplicationModules
 
-Đưa `spring-modulith-core` vào dự án thông qua cơ chế quản lý dependency của Spring Modulith tương ứng với phiên bản Spring Boot. Sau đó có thể tạo và truy vấn mô hình:
+Add `spring-modulith-core` to the project via Spring Modulith's dependency management matching your Spring Boot version. You can then build and query the model:
 
 ```java
 package com.acme.ticketing;
@@ -233,7 +233,7 @@ public class InspectBookingModule {
 
         ApplicationModule booking = modules.getModuleByName("booking")
                 .orElseThrow(() -> new IllegalStateException(
-                        "Không phát hiện application module booking"
+                        "Application module booking not detected"
                 ));
 
         System.out.println(booking);
@@ -242,34 +242,34 @@ public class InspectBookingModule {
 }
 ```
 
-`ApplicationModules.of(TicketingApplication.class)` lấy package của lớp ứng dụng làm điểm xuất phát theo cách phát hiện mặc định. `getModuleByName("booking")` tìm một **module logic**, còn `forEach(...)` cho phép khảo sát toàn bộ mô hình. Không cần gọi `SpringApplication.run(...)` chỉ để dựng và kiểm tra mô hình module.
+`ApplicationModules.of(TicketingApplication.class)` takes the application class's package as the starting point under default detection. `getModuleByName("booking")` looks up a **logical module**, while `forEach(...)` lets you inspect the entire model. You do not need to call `SpringApplication.run(...)` just to build and inspect the module model.
 
-Nếu kết quả không có `booking` như mong đợi, hãy kiểm tra package thật của `TicketingApplication`, vị trí đặt code và chiến lược phát hiện module trước khi tìm lỗi ở Spring bean scanning.
+If the output does not include `booking` as expected, check the actual package of `TicketingApplication`, where the code is placed, and the module detection strategy before looking for issues in Spring bean scanning.
 
-## 5. Khai báo metadata cho vùng package bằng package-info.java
+## 5. Declaring Metadata for a Package Region with package-info.java
 
-Đối với module được phát hiện theo mặc định, file `package-info.java` và annotation `@ApplicationModule` **không bắt buộc** để module tồn tại. Khi cần mô tả rõ ý nghĩa hoặc hạn chế phụ thuộc, có thể dùng chúng:
+For modules discovered by default, `package-info.java` and the `@ApplicationModule` annotation are **not required** for the module to exist. When you need to clarify its meaning or restrict dependencies, you can use them:
 
 ```java
 // com/acme/ticketing/booking/package-info.java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đặt vé",
+        displayName = "Booking Management",
         allowedDependencies = "seat"
 )
 package com.acme.ticketing.booking;
 ```
 
-Khai báo này gắn metadata ở **base package của module `booking`**:
+This declaration attaches metadata to **the base package of the `booking` module**:
 
-- `displayName` đặt tên hiển thị dễ đọc trong tài liệu/đầu ra; danh tính logic mặc định vẫn là `booking`.
-- `allowedDependencies = "seat"` cho phép `booking` phụ thuộc vào API công khai của `seat`; nếu `booking` tham chiếu một module khác không được liệt kê, kiểm chứng sẽ phát hiện.
-- Danh sách được phép **không** tự công khai các kiểu thuộc `seat.internal`.
+- `displayName` sets a human-readable display name in documentation/output; the default logical identity remains `booking`.
+- `allowedDependencies = "seat"` allows `booking` to depend on `seat`'s exposed API; if `booking` references another unlisted module, verification will detect it.
+- The allowed list does **not** automatically expose types in `seat.internal`.
 
-Nếu `booking` cần sử dụng thêm API của `notification`, thiết kế phải được xem xét rồi mới khai báo thêm dependency hợp lệ. Không nên mở quyền tùy tiện chỉ để làm qua bài kiểm tra.
+If `booking` needs to use `notification`'s API as well, the design must be reviewed before declaring the additional valid dependency. Do not open permissions arbitrarily just to make a test pass.
 
-### Khi package con là API: Named Interface
+### When a Sub-package Is an API: Named Interface
 
-Giả sử `seat` có sự kiện miền `SeatReserved` đặt tại `com.acme.ticketing.seat.events`:
+Suppose `seat` has a domain event `SeatReserved` located in `com.acme.ticketing.seat.events`:
 
 ```java
 // com/acme/ticketing/seat/events/SeatReserved.java
@@ -279,7 +279,7 @@ public record SeatReserved(String seatCode, String bookingId) {
 }
 ```
 
-Vì `events` là package con, kiểu `SeatReserved` **chưa mặc nhiên** là API mà module khác được phụ thuộc. Để chủ động công khai giao diện này, thêm:
+Because `events` is a sub-package, `SeatReserved` is **not implicitly** an API that other modules may depend on. To intentionally expose this interface, add:
 
 ```java
 // com/acme/ticketing/seat/events/package-info.java
@@ -287,22 +287,22 @@ Vì `events` là package con, kiểu `SeatReserved` **chưa mặc nhiên** là A
 package com.acme.ticketing.seat.events;
 ```
 
-Khi đó `seat :: events` là tên tham chiếu đến named interface `events` của module `seat`. Module `booking` có thể khai báo rõ cả API package gốc lẫn giao diện sự kiện:
+Then `seat :: events` is the reference name for the `events` named interface of the `seat` module. The `booking` module can explicitly declare both the base package API and the event interface:
 
 ```java
 // com/acme/ticketing/booking/package-info.java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đặt vé",
+        displayName = "Booking Management",
         allowedDependencies = {"seat", "seat :: events"}
 )
 package com.acme.ticketing.booking;
 ```
 
-Điểm cần nhớ: **named interface vẫn thuộc application module `seat`**. Nó chỉ đánh dấu **một phần API được công khai của module đó**, không biến `seat.events` thành application module độc lập.
+Key point: **the named interface still belongs to the `seat` application module**. It only marks **an exposed API part of that module**, rather than turning `seat.events` into an independent application module.
 
-### Package tên `api` không có phép màu
+### A Package Named `api` Has No Magic
 
-Nếu dự án tổ chức:
+If a project organizes code as:
 
 ```text
 com.acme.ticketing.booking
@@ -310,13 +310,13 @@ com.acme.ticketing.booking
 └── internal/DefaultBookingFacade.java
 ```
 
-thì chỉ riêng cái tên `api` **không** khiến `booking.api` trở thành API công khai theo quy tắc mặc định. Cần đặt hợp đồng công khai ở package gốc `booking`, hoặc khai báo `booking.api` bằng `@NamedInterface`.
+then the name `api` alone does **not** make `booking.api` an exposed API under default rules. You must place public contracts in the base package `booking`, or declare `booking.api` with `@NamedInterface`.
 
-Sự phân biệt này giúp mô hình không phụ thuộc vào việc người phát triển tự đặt tên thư mục, và tránh công khai nhầm các lớp triển khai.
+This distinction keeps the model independent of arbitrary developer folder naming and avoids accidentally exposing implementation classes.
 
-## 6. Vùng package quyết định cạnh phụ thuộc như thế nào?
+## 6. How Do Package Regions Determine Dependency Edges?
 
-Giả sử có các tham chiếu sau:
+Suppose there are the following references:
 
 ```text
 booking.internal.DefaultBookingFacade
@@ -328,12 +328,12 @@ notification.internal.EmailNotificationSender
     -> booking.BookingFacade
 ```
 
-Để hiểu đồ thị, hãy gán **mỗi kiểu về module sở hữu nó trước**, rồi bỏ qua những cạnh chỉ nối các kiểu trong cùng module:
+To understand the graph, first assign **each type to its owning module**, then ignore edges that only connect types within the same module:
 
-| Tham chiếu | Module nguồn | Module đích | Kết quả trong đồ thị module |
+| Reference | Source Module | Target Module | Result in Module Graph |
 | --- | --- | --- | --- |
-| `DefaultBookingFacade → BookingFacade` | `booking` | `booking` | Nội bộ; không tạo cạnh liên module |
-| `DefaultBookingFacade → BookingId` | `booking` | `booking` | Nội bộ; không tạo cạnh liên module |
+| `DefaultBookingFacade → BookingFacade` | `booking` | `booking` | Internal; does not create an inter-module edge |
+| `DefaultBookingFacade → BookingId` | `booking` | `booking` | Internal; does not create an inter-module edge |
 | `DefaultBookingFacade → SeatAvailability` | `booking` | `seat` | `booking → seat` |
 | `EmailNotificationSender → BookingFacade` | `notification` | `booking` | `notification → booking` |
 
@@ -346,18 +346,18 @@ flowchart LR
     B -->|"SeatAvailability"| S
 ```
 
-Phép gán về vùng package giải thích vì sao một lớp nằm sâu trong `booking.internal.persistence` vẫn được xem là “bên trong `booking`”. Độ sâu package không thay đổi quyền sở hữu module, miễn không có cấu hình phát hiện khác hoặc ranh giới module lồng nhau được khai báo.
+Assigning types to package regions explains why a class deep inside `booking.internal.persistence` is still considered "inside `booking`". Package depth does not change module ownership, provided there is no different detection configuration or nested module boundary declared.
 
-### Ví dụ vi phạm: dùng lớp nội bộ của module khác
+### Violation Example: Using Another Module's Internal Class
 
-Đoạn sau minh họa một lỗi kiến trúc, giả sử `SeatReservationService` được khai báo `public` để Java cho phép import:
+The following snippet illustrates an architectural error, assuming `SeatReservationService` is declared `public` so Java allows importing it:
 
 ```java
 package com.acme.ticketing.booking.internal;
 
 import com.acme.ticketing.seat.internal.SeatReservationService;
 
-// VÍ DỤ CỐ TÌNH SAI VỀ KIẾN TRÚC
+// INTENTIONALLY ARCHITECTURALLY INCORRECT EXAMPLE
 class DirectSeatReservation {
     private final SeatReservationService reservationService;
 
@@ -367,26 +367,26 @@ class DirectSeatReservation {
 }
 ```
 
-Kiểu đích thuộc **vùng package nội bộ của `seat`**. Cho dù Java có thể biên dịch, quy tắc ranh giới module mặc định không cho `booking` dùng nó trực tiếp. Giải pháp là đưa thao tác cần sử dụng vào API hợp lệ của `seat` hoặc một named interface có chủ đích.
+The target type belongs to **`seat`'s internal package region**. Even though Java can compile it, default module boundary rules do not allow `booking` to use it directly. The solution is to expose the required operation in `seat`'s valid API or an intentional named interface.
 
-## 7. Khi nào quy tắc “một sub-package là một module” thay đổi?
+## 7. When Does the "One Sub-package Is One Module" Rule Change?
 
-Spring Modulith hỗ trợ các biến thể phát hiện và mô hình hóa. Cần phân biệt **cơ chế mặc định** với cách đã tùy biến trong một dự án thực tế:
+Spring Modulith supports detection and modeling variants. You should distinguish the **default mechanism** from what has been customized in a real project:
 
-| Tình huống | Hệ quả khi đọc vùng package |
+| Scenario | Consequence When Reading Package Regions |
 | --- | --- |
-| Phát hiện mặc định | Các sub-package trực tiếp dưới package ứng dụng thường là những module ngang hàng |
-| Chiến lược `explicitly-annotated` | Chỉ những package phù hợp quy tắc khai báo tường minh mới được phát hiện làm module; không nên giả định mọi sub-package đều xuất hiện |
-| Chiến lược phát hiện tùy biến | Ranh giới có thể khác cấu trúc mặc định, cần xem cấu hình đã được ứng dụng chọn |
-| Nested application module | Một vùng package con có thể trở thành ranh giới module lồng nhau nếu được cấu hình thích hợp; không phải mọi package con đều tự động là module |
-| Named interface | Công khai một phần API trong package con nhưng vẫn thuộc cùng module |
-| Open application module | Nới các ràng buộc đóng gói nội bộ theo chủ đích; cần cân nhắc tác động tới việc bảo vệ ranh giới |
+| Default detection | Direct sub-packages under the application package are typically peer modules |
+| `explicitly-annotated` strategy | Only packages matching the explicit declaration rule are detected as modules; do not assume every sub-package appears |
+| Custom detection strategy | Boundaries may differ from the default structure; check the configuration chosen by the application |
+| Nested application module | A sub-package region can become a nested module boundary if appropriately configured; not every sub-package is automatically a module |
+| Named interface | Exposes part of the API in a sub-package while still belonging to the same module |
+| Open application module | Intentionally relaxes internal encapsulation constraints; consider its impact on boundary protection |
 
-Vì thế, khi khảo sát một codebase chưa quen, **đừng suy luận chỉ từ cây thư mục**. Hãy dựng `ApplicationModules` thật sự và xem những `ApplicationModule` nào được phát hiện.
+Therefore, when exploring an unfamiliar codebase, **do not infer purely from the directory tree**. Build the actual `ApplicationModules` model and inspect which `ApplicationModule` instances are detected.
 
-## 8. Kiểm chứng mô hình bằng JUnit
+## 8. Verifying the Model with JUnit
 
-Kiểm thử đầu tiên có thể xác minh những module chủ chốt được nhận diện:
+The first test can verify that key modules are recognized:
 
 ```java
 package com.acme.ticketing;
@@ -415,41 +415,41 @@ class ModuleModelTest {
 }
 ```
 
-Hai phép kiểm tra giải quyết hai câu hỏi khác nhau:
+The two checks answer two different questions:
 
-- `getModuleByName(...)`: mô hình đã phát hiện **đúng các vùng package** dự kiến hay chưa?
-- `verify()`: phụ thuộc giữa những vùng đã phát hiện có tuân thủ quy tắc kiến trúc không?
+- `getModuleByName(...)`: has the model detected **the expected package regions**?
+- `verify()`: do dependencies between the detected regions comply with architectural rules?
 
-Theo cấu hình kiểm chứng mặc định của Spring Modulith, `verify()` kiểm tra những nhóm vi phạm như phụ thuộc vòng giữa module, truy cập kiểu nội bộ và giới hạn `allowedDependencies`. Nó tạo lỗi cho bài kiểm thử khi phát hiện vi phạm. Bài kiểm thử này chủ yếu dựa trên cấu trúc mã, **không cần** khởi động đầy đủ Spring Boot context như `@SpringBootTest`.
+Under Spring Modulith's default verification configuration, `verify()` checks violation groups such as cyclic dependencies between modules, access to internal types, and `allowedDependencies` constraints. It fails the test when violations are found. This test is primarily based on code structure and **does not need** to boot a full Spring Boot context like `@SpringBootTest`.
 
-### Liên hệ với @ApplicationModuleTest
+### Relationship to @ApplicationModuleTest
 
-`@ApplicationModuleTest` kiểm thử một module trong Spring Test context theo phạm vi module và cấu hình bootstrap được chọn. Việc test xác định **module nào là mục tiêu** dựa trên mô hình module của Spring Modulith; vì vậy nhận diện sai vùng package sẽ dẫn đến việc hiểu sai phạm vi kiểm thử.
+`@ApplicationModuleTest` tests a module in a Spring Test context according to the selected module scope and bootstrap configuration. The test determines **which module is the target** based on Spring Modulith's module model; therefore, misidentifying package regions will lead to misunderstanding the test scope.
 
-Để tránh nhầm lẫn:
+To avoid confusion:
 
-- `ApplicationModule` là **mô hình** một vùng mã nguồn;
-- `@ApplicationModuleTest` là **cơ chế kiểm thử tích hợp** cho module;
-- `verify()` là **phép kiểm chứng kiến trúc**, không thay thế kiểm tra hành vi sự kiện, transaction hay truy cập cơ sở dữ liệu.
+- `ApplicationModule` is the **model** of a source code region;
+- `@ApplicationModuleTest` is an **integration testing mechanism** for a module;
+- `verify()` is an **architectural verification check**, not a substitute for testing event behavior, transactions, or database access.
 
-Trong CI, cần đưa ít nhất bài kiểm thử `verify()` vào tập test bắt buộc trước khi hợp nhất mã. Các kiểm thử tích hợp và sự kiện bổ sung xác nhận module hoạt động đúng, còn mô hình package và quy tắc phụ thuộc giúp ngăn lớp từ module khác vô tình đi xuyên vào phần nội bộ.
+In CI, include at least the `verify()` test in the mandatory test suite before merging code. Additional integration and event tests confirm that the module behaves properly, while the package model and dependency rules prevent classes from other modules from accidentally piercing into internals.
 
-## 9. Chẩn đoán khi ApplicationModule không giống cây package mong đợi
+## 9. Diagnosing When ApplicationModule Does Not Match the Expected Package Tree
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Direction to Check |
 | --- | --- | --- |
-| Không tìm thấy module `booking` | Lớp gốc nằm ở package không bao trùm `booking`, hoặc chiến lược phát hiện khác mặc định | Kiểm tra package của lớp gốc và cấu hình phát hiện module |
-| `booking.internal` không hiện thành module riêng | Đây là package con nội bộ theo mặc định | Không cần sửa nếu đó là chủ ý thiết kế |
-| Class `public` trong `booking.internal` bị báo vi phạm | `public` của Java không có nghĩa là public API của Spring Modulith | Đổi cách gọi sang API của `booking`; không mở toàn bộ nội bộ |
-| `booking.api` chưa được xem là API công khai | Tên package `api` chưa tạo named interface | Đặt kiểu công khai ở base package hoặc khai báo `@NamedInterface` |
-| Phát sinh thêm module `common` ngoài dự kiến | `common` được đặt thành một sub-package trực tiếp trong vùng phát hiện mặc định | Quyết định đây có thực sự là module riêng, hoặc tổ chức lại package theo trách nhiệm |
-| `verify()` báo chu trình | Hai hoặc nhiều vùng module tham chiếu nhau thành vòng | Xem chiều phụ thuộc, thay đổi hợp đồng hoặc tách trách nhiệm |
+| `booking` module not found | Root class is in a package not enclosing `booking`, or detection strategy differs from default | Check the root class package and module detection configuration |
+| `booking.internal` does not appear as a separate module | It is an internal sub-package by default | No fix needed if that is the design intent |
+| A `public` class in `booking.internal` triggers a violation | Java `public` does not mean Spring Modulith public API | Switch the call to `booking`'s API; do not open all internals |
+| `booking.api` is not treated as exposed API | A package named `api` does not create a named interface | Place public types in the base package or declare `@NamedInterface` |
+| An unexpected `common` module appears | `common` was placed as a direct sub-package in the default detection region | Decide whether it truly is a separate module, or reorganize packages by responsibility |
+| `verify()` reports a cycle | Two or more module regions reference each other in a loop | Review dependency direction, change contracts, or split responsibilities |
 
-Một sai lầm phổ biến là chuyển mọi thứ về package `common` hoặc mở hàng loạt named interface để hết lỗi. Cách đó có thể che khuất ranh giới nghiệp vụ và làm cho sơ đồ module mất giá trị. Hãy quyết định API dựa trên **hợp đồng nghiệp vụ cần chia sẻ**, rồi mới cập nhật cấu trúc package.
+A common mistake is moving everything into a `common` package or opening numerous named interfaces just to make errors go away. That can obscure business boundaries and make the module diagram lose its value. Decide the API based on **the business contracts that need to be shared**, and only then update the package structure.
 
-## 10. Bài thực hành: xác định vùng package và API
+## 10. Hands-On Exercise: Identifying Package Regions and APIs
 
-Cho cấu trúc:
+Given the structure:
 
 ```text
 com.acme.store
@@ -470,40 +470,40 @@ com.acme.store
         └── PriceCalculator.java
 ```
 
-Giả thiết sử dụng cách phát hiện module mặc định, các kiểu trên đều khai báo `public`; chưa có named interface và chưa có cấu hình đặc biệt.
+Assume default module detection is used, all types above are declared `public`, and there are no named interfaces or special configurations yet.
 
-**Câu hỏi**
+**Questions**
 
-1. `ApplicationModules.of(StoreApplication.class)` phát hiện bao nhiêu module, và tên logic của chúng là gì?
-2. `ProductJpaRepository` thuộc module nào? Tại sao `checkout` không được phụ thuộc trực tiếp vào nó?
-3. `catalog.api.ProductView` đã là API công khai của `catalog` chưa, dù tên package là `api`?
-4. `CheckoutService` tham chiếu `catalog.ProductLookup`. Cạnh nào xuất hiện trên đồ thị module?
-5. Nếu muốn `checkout` sử dụng `catalog.api.ProductView`, hãy nêu hai cách tổ chức API phù hợp.
+1. How many modules does `ApplicationModules.of(StoreApplication.class)` detect, and what are their logical names?
+2. Which module does `ProductJpaRepository` belong to? Why cannot `checkout` depend directly on it?
+3. Is `catalog.api.ProductView` already an exposed API of `catalog`, even though the package is named `api`?
+4. `CheckoutService` references `catalog.ProductLookup`. Which edge appears on the module graph?
+5. If you want `checkout` to use `catalog.api.ProductView`, name two appropriate ways to organize the API.
 
-**Đáp án và giải thích**
+**Answers and Explanations**
 
-1. Có ba module: `catalog`, `checkout` và `pricing`. Đây là ba sub-package trực tiếp dưới `com.acme.store`.
-2. `ProductJpaRepository` thuộc vùng của `catalog`, nhưng ở package `catalog.internal`; tham chiếu từ `checkout` là truy cập nội bộ xuyên module.
-3. Chưa. Package con `catalog.api` mặc định vẫn thuộc vùng nội bộ của `catalog`, dù kiểu bên trong là `public`.
-4. Cạnh `checkout → catalog`, vì `CheckoutService` thuộc `checkout` còn `ProductLookup` thuộc `catalog`.
-5. Chuyển `ProductView` về base package `catalog` **hoặc** khai báo `catalog.api` là named interface và cấu hình các phụ thuộc được phép nếu dự án giới hạn bằng `allowedDependencies`.
+1. There are three modules: `catalog`, `checkout`, and `pricing`. These are the three direct sub-packages under `com.acme.store`.
+2. `ProductJpaRepository` belongs to `catalog`'s region, but in the `catalog.internal` package; a reference from `checkout` is a cross-module internal access.
+3. Not yet. The `catalog.api` sub-package still belongs to `catalog`'s internal region by default, even though the type inside is `public`.
+4. The edge `checkout → catalog`, because `CheckoutService` belongs to `checkout` and `ProductLookup` belongs to `catalog`.
+5. Move `ProductView` to the `catalog` base package **or** declare `catalog.api` as a named interface and configure allowed dependencies if the project restricts them with `allowedDependencies`.
 
-**Thử mở rộng:** chuyển `PriceCalculator` vào `pricing.domain.internal` rồi dựng lại mô hình. Trong cách phát hiện mặc định, số lượng module **không thay đổi**, vì kiểu đó vẫn nằm trong cây package thuộc `pricing`.
+**Extension exercise:** move `PriceCalculator` into `pricing.domain.internal` and rebuild the model. Under default detection, the number of modules **does not change**, because that type still resides inside the package tree belonging to `pricing`.
 
-## 11. Tự đánh giá trước khi viết bài test kiến trúc
+## 11. Self-Assessment Before Writing Architectural Tests
 
-Kiểm tra lần lượt các điều sau:
+Check each of the following in turn:
 
-1. Biết package gốc của ứng dụng và chiến lược nhận diện application module đang được dùng.
-2. Xác định được base package và toàn bộ package con do mỗi `ApplicationModule` quản lý.
-3. Phân biệt kiểu `public` theo Java với kiểu nằm trong API công khai của một application module.
-4. Phân biệt một package con nội bộ, một named interface và một nested application module.
-5. Hiểu cách Spring Modulith gom tham chiếu kiểu thành quan hệ phụ thuộc giữa hai module.
-6. Có kiểm thử `ApplicationModules.of(...).verify()` trong CI, đồng thời có kế hoạch kiểm thử hành vi module với `@ApplicationModuleTest`.
+1. Know the application's root package and the application module detection strategy in use.
+2. Identify the base package and all sub-packages managed by each `ApplicationModule`.
+3. Distinguish a `public` type in Java from a type belonging to an application module's exposed API.
+4. Distinguish an internal sub-package, a named interface, and a nested application module.
+5. Understand how Spring Modulith aggregates type references into dependencies between two modules.
+6. Have an `ApplicationModules.of(...).verify()` test in CI, along with a plan to test module behavior with `@ApplicationModuleTest`.
 
-**Ghi nhớ:** `ApplicationModule` đại diện cho **một vùng package thuộc về một trách nhiệm nghiệp vụ**. Package gốc định danh vùng; các package con thường là nội bộ; API được công khai có thể đến từ base package và named interface được khai báo. Phải xác định đúng vùng này trước khi đánh giá phụ thuộc giữa các module hay quyết định phạm vi kiểm thử tích hợp.
+**Remember:** `ApplicationModule` represents **a package region belonging to a single business responsibility**. The base package identifies the region; sub-packages are typically internal; exposed APIs can come from the base package and declared named interfaces. You must identify this region accurately before evaluating inter-module dependencies or deciding integration test scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

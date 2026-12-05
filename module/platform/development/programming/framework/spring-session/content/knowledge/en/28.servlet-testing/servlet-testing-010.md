@@ -1,98 +1,98 @@
-# Kiểm tra hành vi khi repository ném lỗi
+# Testing Behavior When the Repository Throws Exceptions
 
-Trong ứng dụng Servlet, Spring Session thay nơi lưu HttpSession bằng một SessionRepository như Redis hoặc JDBC. SessionRepositoryFilter khôi phục session trước khi request đi vào phần xử lý ứng dụng và lưu các thay đổi theo vòng đời response. Nếu repository ném lỗi do Redis timeout, database unavailable, lỗi serialization hoặc vi phạm schema, ứng dụng phải xử lý như một sự cố hạ tầng.
+In a Servlet application, Spring Session replaces `HttpSession` storage with a `SessionRepository` such as Redis or JDBC. `SessionRepositoryFilter` restores the session before the request enters application handling and saves changes according to the response lifecycle. If the repository throws an exception due to a Redis timeout, unavailable database, serialization failure, or schema violation, the application must treat it as an infrastructure incident.
 
-Điểm quan trọng nhất khi kiểm thử là phân biệt **session không tồn tại** với **không thể đọc session vì repository đang lỗi**. Theo hợp đồng SessionRepository, findById trả null khi không có session tương ứng hoặc session không còn hợp lệ. Một exception từ backend có nghĩa hệ thống chưa xác định được trạng thái session. Không được bắt exception rồi trả null, vì request có thể bị coi như anonymous và tiếp tục theo một đường xử lý khác mà không phản ánh sự cố thật.
+The most important distinction when testing is separating **a missing session** from **an inability to read the session because the repository is failing**. Under the `SessionRepository` contract, `findById` returns `null` when there is no matching session or the session is no longer valid. An exception from the backend means the system could not determine the session state. Never catch the exception and return `null`, because the request could be treated as anonymous and continue down a different code path without reflecting the real failure.
 
-Bài học này tập trung vào kiểm thử toàn bộ đường đi Servlet khi repository thất bại: khôi phục, tạo, lưu, xóa và xử lý hết hạn. Mục tiêu là chứng minh lỗi được quan sát rõ, không làm rò rỉ dữ liệu, không biến lỗi storage thành đăng xuất giả hoặc xác thực sai, và không báo thành công cho một thao tác cần session bền vững nhưng chưa được lưu.
+This lesson focuses on testing the entire Servlet path when the repository fails: restoration, creation, saving, deletion, and expiration handling. The goal is to prove failures are clearly observable, data is not leaked, storage failures are not turned into false logouts or false authentications, and an operation requiring durable session state does not report success when saving failed.
 
-## 1. Hiểu hợp đồng lỗi của SessionRepository
+## 1. Understanding the error contract of SessionRepository
 
-SessionRepository là API đồng bộ dùng trong ứng dụng Servlet. Các thao tác chính:
+`SessionRepository` is the synchronous API used in Servlet applications. Its core operations:
 
-| Phương thức | Mục đích | Kết quả bình thường |
+| Method | Purpose | Normal outcome |
 |---|---|---|
-| createSession() | Tạo session mới trong bộ nhớ để request sử dụng | Trả session mới |
-| findById(id) | Khôi phục session theo ID | Trả session hoặc null nếu không tồn tại/không còn hợp lệ |
-| save(session) | Lưu trạng thái session | Hoàn tất hoặc ném exception |
-| deleteById(id) | Xóa session | Hoàn tất hoặc ném exception |
+| `createSession()` | Creates a new in-memory session for the request to use | Returns a new session |
+| `findById(id)` | Restores a session by ID | Returns the session or `null` if absent/invalid |
+| `save(session)` | Saves session state | Completes or throws an exception |
+| `deleteById(id)` | Deletes a session | Completes or throws an exception |
 
-Các lỗi từ storage thường là unchecked exception, ví dụ DataAccessException từ Spring JDBC hoặc exception của Redis client. Repository custom cũng có thể bọc lỗi thành SessionStoreUnavailableException hoặc một exception hạ tầng riêng.
+Storage errors are typically unchecked exceptions, such as `DataAccessException` from Spring JDBC or Redis client exceptions. Custom repositories may also wrap errors into `SessionStoreUnavailableException` or a dedicated infrastructure exception.
 
-Không được nhập nhằng các trường hợp:
+Never conflate these cases:
 
-| Tình huống | Ý nghĩa | Cách xử lý |
+| Scenario | Meaning | How to handle |
 |---|---|---|
-| findById trả null | Session không tồn tại hoặc không còn hợp lệ | Xử lý như request chưa có session |
-| findById trả session hợp lệ | Repository đã khôi phục được phiên | Tiếp tục xử lý theo SecurityContext và chính sách |
-| findById ném lỗi kết nối | Không xác định được trạng thái phiên | Báo lỗi hạ tầng; không giả thành session missing |
-| findById ném lỗi deserialize | Có dữ liệu nhưng không khôi phục được | Ghi nhận lỗi dữ liệu; không dùng payload không hợp lệ |
-| save ném lỗi | Thay đổi session chưa được lưu bền vững | Không giả định request đã có session state mới |
-| deleteById ném lỗi | Không xác nhận được session đã bị thu hồi | Không tuyên bố logout hoàn tất ở phía server |
+| `findById` returns `null` | Session does not exist or is no longer valid | Treat as a request without a session |
+| `findById` returns a valid session | Repository restored the session | Proceed according to `SecurityContext` and policy |
+| `findById` throws a connection error | Session state could not be determined | Report infrastructure failure; do not pretend the session is missing |
+| `findById` throws a deserialization error | Data exists but could not be restored | Record data failure; do not use a corrupted payload |
+| `save` throws an error | Session changes were not durably saved | Do not assume the request has new persisted session state |
+| `deleteById` throws an error | Session revocation could not be confirmed | Do not claim logout succeeded on the server side |
 
-Việc phân biệt này là một phần của contract test. Nếu repository bắt lỗi backend và trả null, test phải phát hiện lỗi thiết kế đó.
+Verifying this distinction is part of contract testing. If a repository catches backend exceptions and returns `null`, tests must catch that design flaw.
 
-## 2. Những điểm trong request lifecycle có thể gọi repository
+## 2. Points in the request lifecycle where the repository may be called
 
-Với Servlet, SessionRepositoryFilter bọc request/response để ứng dụng tiếp tục dùng HttpSession. Các thao tác repository có thể xảy ra ở những thời điểm khác nhau:
+With Servlet, `SessionRepositoryFilter` wraps the request/response so the application continues using `HttpSession`. Repository operations can happen at different points:
 
-1. Request có cookie session: filter cần gọi findById để khôi phục session.
-2. Ứng dụng gọi getSession(true): session mới được tạo qua createSession.
-3. Controller hoặc service thay đổi session attributes: dữ liệu được đánh dấu thay đổi.
-4. Response được commit hoặc request kết thúc theo lifecycle của filter: repository được gọi để lưu thay đổi.
-5. Logout hoặc invalidate: repository cần xóa session.
+1. Request carries a session cookie: the filter calls `findById` to restore the session.
+2. Application calls `getSession(true)`: a new session is created via `createSession`.
+3. Controller or service modifies session attributes: data is marked dirty.
+4. Response commits or the request ends per filter lifecycle: the repository is called to save changes.
+5. Logout or invalidation: the repository must delete the session.
 
-Vì vậy, kiểm thử controller đơn lẻ có thể không bắt được lỗi save hoặc delete. Cần chạy request qua đầy đủ servlet filter chain, bao gồm SessionRepositoryFilter và Spring Security filter chain nếu ứng dụng có xác thực.
+Therefore, testing a controller in isolation may miss `save` or `delete` failures. Requests must run through the full servlet filter chain, including `SessionRepositoryFilter` and the Spring Security filter chain if the application uses authentication.
 
-Trong cấu hình chuẩn, SessionRepositoryFilter phải chạy trước Spring Security filter chain để SecurityContextRepository có thể đọc/ghi HttpSession đã được Spring Session quản lý. Nếu test tự đăng ký filter hoặc tạo MockMvc thủ công, hãy xác nhận thứ tự filter tương ứng với ứng dụng thực tế.
+In a standard setup, `SessionRepositoryFilter` must run before the Spring Security filter chain so `SecurityContextRepository` can read/write the `HttpSession` managed by Spring Session. If a test registers filters manually or constructs MockMvc by hand, confirm the filter order matches the real application.
 
-Không giả định mọi repository call đều xảy ra trong controller. Một lỗi có thể phát sinh ở bước commit response sau khi controller đã trả về. Điều này ảnh hưởng cách test nhận exception và cách ứng dụng chuyển lỗi thành HTTP response.
+Do not assume every repository call happens inside the controller. An error can arise during response commit after the controller has already returned. This affects how tests observe exceptions and how the application translates errors into HTTP responses.
 
-## 3. Xác định chính sách fail-closed
+## 3. Defining a fail-closed policy
 
-Khi repository không thể xác định session, ứng dụng cần bảo vệ tài nguyên nhạy cảm theo hướng fail-closed. Điều đó có nghĩa là không cho phép request dựa vào một Authentication mà server không thể khôi phục và xác minh theo chính sách.
+When the repository cannot determine a session, the application must protect sensitive resources in a fail-closed manner. That means disallowing requests that depend on an `Authentication` the server cannot restore and verify per policy.
 
-Các nguyên tắc:
+Principles:
 
-- Không biến backend timeout thành findById trả null.
-- Không tự tạo session anonymous rồi cho request truy cập tài nguyên cần đăng nhập.
-- Không dùng cache cục bộ cũ để tiếp tục xác thực nếu chính sách không cho phép stale session.
-- Không chuyển sang repository local tạm thời trong khi node khác vẫn dùng Redis/JDBC.
-- Không trả nội dung tài nguyên bảo vệ khi session store chưa xác định được trạng thái.
-- Ghi nhận lỗi hạ tầng riêng với lỗi credential sai hoặc session hết hạn.
+- Do not turn a backend timeout into `findById` returning `null`.
+- Do not create an anonymous session and allow the request to access resources requiring login.
+- Do not rely on a stale local cache to continue authenticating if policy forbids stale sessions.
+- Do not switch temporarily to a local repository while other nodes continue using Redis/JDBC.
+- Do not return protected resource content when session store state is undetermined.
+- Record infrastructure failures separately from bad credentials or expired sessions.
 
-Fail-closed không có nghĩa mọi endpoint đều phải ngừng hoạt động. Endpoint công khai không phụ thuộc session có thể tiếp tục phục vụ nếu kiến trúc cho phép. Nhưng request cần Authentication từ session phải bị từ chối hoặc trả lỗi tạm thời thay vì được coi là người dùng anonymous một cách âm thầm.
+Fail-closed does not mean every endpoint must stop working. Public endpoints that do not depend on a session can keep serving if the architecture allows it. However, requests requiring session-backed `Authentication` must be rejected or return a temporary error rather than silently falling back to anonymous access.
 
-## 4. Phân loại lỗi cần kiểm thử
+## 4. Classifying failures to test
 
-Một bộ test tốt không chỉ dùng một RuntimeException chung. Hãy mô phỏng các nhóm lỗi có hành vi khác nhau:
+A good test suite does not use only a single generic `RuntimeException`. Simulate failure categories with distinct behaviors:
 
-| Nhóm lỗi | Ví dụ | Mục tiêu kiểm thử |
+| Failure category | Examples | Testing goal |
 |---|---|---|
-| Tạm thời | timeout, connection reset, pool exhausted | Xác nhận timeout/retry có giới hạn và request không được xác thực sai |
-| Backend unavailable | Redis down, database unavailable | Xác nhận fail-closed và error handling có thể quan sát |
-| Authentication/authorization storage | Redis ACL denied, database permission denied | Phát hiện lỗi cấu hình/quyền, không retry vô hạn |
-| Schema | thiếu bảng/cột/index, sai migration | Báo lỗi triển khai rõ ràng |
-| Serialization | class không tương thích, payload hỏng | Không dùng session dữ liệu lỗi |
-| Transaction | deadlock, transaction rollback | Xác nhận không báo lưu thành công khi commit thất bại |
-| Capacity | Redis OOM, database quota đầy | Xác nhận create/save fail được truyền đúng |
-| Concurrency | optimistic conflict hoặc write race | Xác nhận retry/conflict theo semantics đã định nghĩa |
+| Transient | Timeout, connection reset, pool exhausted | Verify bounded timeout/retry and that requests are not mis-authenticated |
+| Backend unavailable | Redis down, database unavailable | Verify fail-closed behavior and observable error handling |
+| Storage auth/authorization | Redis ACL denied, database permission denied | Detect configuration/permission errors without infinite retries |
+| Schema | Missing table/column/index, bad migration | Report clear deployment errors |
+| Serialization | Incompatible class, corrupted payload | Refuse to use corrupted session data |
+| Transaction | Deadlock, transaction rollback | Verify save success is not reported when commit fails |
+| Capacity | Redis OOM, database quota full | Verify create/save failures propagate properly |
+| Concurrency | Optimistic conflict or write race | Verify retry/conflict behavior matches defined semantics |
 
-Lỗi tạm thời có thể được retry với số lần và deadline giới hạn nếu thao tác an toàn. Lỗi schema hoặc permission thường cần can thiệp cấu hình và không nên retry dày. Lỗi serialization cần được ghi nhận như dữ liệu không tương thích hoặc hỏng, không xử lý như một session không tồn tại nếu điều đó che giấu lỗi.
+Transient errors may be retried with bounded attempts and deadlines if the operation is safe. Schema or permission errors normally require configuration fixes and should not be retried aggressively. Serialization errors must be logged as incompatible or corrupted data, not treated as a missing session if that hides the fault.
 
-## 5. Kiểm thử findById ném lỗi
+## 5. Testing findById throwing exceptions
 
-Đây là trường hợp quan trọng nhất đối với request đã đăng nhập. Tạo một session hợp lệ, giữ lại cookie session ID, sau đó cấu hình repository test double để ném exception khi filter gọi findById.
+This is the most critical case for logged-in requests. Create a valid session, retain the session ID cookie, and configure the repository test double to throw an exception when the filter calls `findById`.
 
-Kết quả cần xác nhận:
+Outcomes to verify:
 
-- Request không đi đến controller bảo vệ như một người dùng anonymous.
-- Không trả nội dung được bảo vệ.
-- Exception được ghi nhận hoặc chuyển thành response lỗi hạ tầng theo error handling của ứng dụng.
-- Không có fallback sang session local hoặc dữ liệu xác thực cũ ngoài chính sách.
-- Log/metric chỉ chứa operation, backend và correlation ID; không chứa session ID hay cookie.
+- The request does not reach a protected controller as an anonymous user.
+- Protected content is not returned.
+- The exception is recorded or translated into an infrastructure error response per the application's error handling.
+- No fallback to a local session or stale authentication data outside policy occurs.
+- Logs/metrics contain only the operation, backend, and correlation ID; never the session ID or cookie.
 
-Ví dụ với Mockito khi test một component trực tiếp:
+Example with Mockito when testing a component directly:
 
 ~~~java
 doThrow(new SessionStoreUnavailableException("session store unavailable"))
@@ -102,75 +102,75 @@ assertThrows(SessionStoreUnavailableException.class,
         () -> repository.findById("known-session"));
 ~~~
 
-Đoạn trên chỉ chứng minh mock được cấu hình ném lỗi. Để kiểm tra hành vi của Spring Session, phải đưa repository lỗi vào application context hoặc filter chain và gửi HTTP request có cookie session tương ứng.
+The snippet above only proves the mock is configured to throw. To test Spring Session's behavior, wire the failing repository into the application context or filter chain and send an HTTP request carrying the matching session cookie.
 
-Không cố định mọi ứng dụng phải trả đúng một status code trong mọi môi trường. Nếu exception xảy ra trước DispatcherServlet, ControllerAdvice có thể không bắt được vì lỗi phát sinh ở filter. Servlet container error page, filter-level handler hoặc error dispatch có thể tham gia. Hãy kiểm tra response quan sát được ở runtime thật; thường có thể chọn 503 cho backend tạm thời không sẵn sàng hoặc 500 cho lỗi nội bộ, nhưng không trả 200 với dữ liệu thiếu.
+Do not hardcode a rule that every application must return the exact same status code across every environment. If the exception occurs before `DispatcherServlet`, `@ControllerAdvice` may not catch it because the error happens in a filter. Servlet container error pages, filter-level handlers, or error dispatches may participate. Check the observable response at real runtime; `503` for temporarily unavailable backend or `500` for internal errors are common choices, but never return `200` with missing data.
 
-## 6. Kiểm thử createSession ném lỗi
+## 6. Testing createSession throwing exceptions
 
-Request có thể tạo session mới khi controller gọi getSession(true), khi authentication flow cần lưu SecurityContext hoặc khi ứng dụng cần ghi flash/session attributes. Nếu createSession thất bại, request không có một session mới hợp lệ để tiếp tục dùng.
+A request may create a new session when the controller calls `getSession(true)`, when an authentication flow needs to save `SecurityContext`, or when the application writes flash/session attributes. If `createSession` fails, the request has no valid new session to use.
 
-Các ca kiểm thử:
+Test cases:
 
-- Endpoint tạo session mới khi repository unavailable.
-- Login thành công về credential nhưng repository không thể tạo/lưu session.
-- Request công khai có thể hoạt động mà không cần session; request có side effect cần session phải xử lý lỗi rõ ràng.
-- Không có cookie session giả được phát ra như thể session đã được tạo bền vững.
+- Endpoint creating a new session while the repository is unavailable.
+- Login succeeding on credentials while the repository fails to create/save the session.
+- Public requests working without a session; state-changing requests requiring a session handling the failure explicitly.
+- No fake session cookie emitted as if a durable session were created.
 
-Nếu ứng dụng dùng form login, lỗi có thể xảy ra ở bước tạo hoặc lưu SecurityContext tùy cấu hình và lifecycle. Test cần xác minh kết quả cuối cùng: request tiếp theo không được xác thực bằng một session không hề tồn tại trong repository.
+If the application uses form login, the error can occur during `SecurityContext` creation or save depending on configuration and lifecycle. Tests must verify the final outcome: the next request must not become authenticated with a session that does not exist in the repository.
 
-Không chỉ kiểm tra controller có gọi createSession. Hãy gửi request tiếp theo bằng cookie nhận từ response trước và xác nhận repository có thể khôi phục đúng session cùng Authentication. Đây là cách kiểm tra end-to-end bền vững.
+Do not merely check whether the controller calls `createSession`. Send the next request using the cookie from the previous response and verify the repository can restore the session along with `Authentication`. That is a durable end-to-end check.
 
-## 7. Kiểm thử save ném lỗi
+## 7. Testing save throwing exceptions
 
-save có thể được gọi khi session được tạo hoặc thay đổi. Trong Servlet, việc lưu có thể diễn ra khi response được commit hoặc filter hoàn tất lifecycle, nên exception có thể xuất hiện sau khi logic controller đã chạy.
+`save` can be called when a session is created or modified. In Servlet apps, saving may happen when the response commits or the filter finishes its lifecycle, so exceptions can occur after controller logic has run.
 
-Một test save failure nên:
+A save failure test should:
 
-1. Gửi request làm thay đổi session attribute.
-2. Cấu hình repository ném lỗi ở save.
-3. Quan sát exception/response cuối cùng sau khi response lifecycle hoàn tất.
-4. Dùng một request mới hoặc repository trực tiếp để kiểm tra thay đổi chưa được lưu không xuất hiện như trạng thái bền vững.
-5. Xác nhận không có log thành công gây hiểu nhầm.
+1. Send a request that modifies a session attribute.
+2. Configure the repository to throw on `save`.
+3. Observe the final exception/response after the response lifecycle completes.
+4. Use a new request or inspect the repository directly to verify the unsaved change does not appear as durable state.
+5. Verify no misleading success logs are emitted.
 
-Không giả định mọi response đã gửi một phần đều có thể đổi thành 5xx. Nếu response đã commit trước khi lỗi được phát hiện, container có thể chỉ ghi log hoặc đóng kết nối. Do đó, test cần bao gồm cả thời điểm lỗi trước commit và lỗi tại commit. Thiết kế ứng dụng không nên gửi xác nhận thành công nghiệp vụ quan trọng trước khi các ghi dữ liệu bắt buộc hoàn tất.
+Do not assume every partially sent response can be changed into a `5xx`. If the response already committed before the failure was detected, the container may only log the error or close the connection. Therefore, tests must cover both pre-commit failures and commit-time failures. Application design should avoid sending critical business confirmations before mandatory writes complete.
 
-Session không phải nguồn chuẩn cho giao dịch nghiệp vụ. Nếu business transaction đã commit nhưng save session thất bại, giao dịch nghiệp vụ vẫn có thể đã thành công. API cần idempotency và khả năng truy vấn trạng thái nghiệp vụ để client không tạo giao dịch trùng khi retry.
+The session is not the source of truth for business transactions. If a business transaction already committed while saving the session failed, the business transaction may still have succeeded. APIs need idempotency and status lookup capabilities so clients do not create duplicate transactions on retry.
 
-## 8. Kiểm thử deleteById ném lỗi khi logout
+## 8. Testing deleteById throwing exceptions during logout
 
-Logout có ít nhất hai mục tiêu: xóa SecurityContext/Authentication khỏi ngữ cảnh hiện tại và thu hồi session ở phía server. Nếu deleteById thất bại, cookie bị xóa ở browser không chứng minh session đã bị thu hồi. Một bản sao cookie cũ có thể vẫn dùng được nếu session còn trong repository.
+Logout has at least two goals: clearing `SecurityContext`/`Authentication` from the current context and revoking the session on the server side. If `deleteById` fails, clearing the cookie in the browser does not prove the session was revoked. A copy of the old cookie may still work if the session remains in the repository.
 
-Test logout failure cần:
+A logout failure test should:
 
-- đăng nhập và giữ session ID;
-- cấu hình repository ném lỗi khi deleteById;
-- gọi endpoint logout;
-- quan sát response/error theo cấu hình logout handler;
-- gửi lại session ID cũ bằng một client độc lập;
-- xác minh chính sách bảo vệ khi trạng thái thu hồi chưa được xác nhận.
+- Log in and retain the session ID.
+- Configure the repository to throw on `deleteById`.
+- Invoke the logout endpoint.
+- Observe the response/error per the logout handler configuration.
+- Resend the old session ID from an independent client.
+- Verify protective policy applies while revocation is unconfirmed.
 
-Nếu yêu cầu bảo mật cần thu hồi ngay, có thể dùng revocation marker hoặc credential/session version trong kho dữ liệu có consistency phù hợp. Marker phải được kiểm tra trên request bảo vệ và có cơ chế hết hạn/cleanup. Đây là thiết kế bổ sung của ứng dụng; Spring Session repository không tự tạo revocation marker khi delete thất bại.
+If security requirements demand immediate revocation, use a revocation marker or credential/session version in a datastore with appropriate consistency. Markers must be checked on protected requests and have an expiration/cleanup mechanism. This is an application-level addition; Spring Session repositories do not automatically create revocation markers when `delete` fails.
 
-Không báo logout hoàn tất nếu server chưa xác nhận session bị invalidate hoặc có một cơ chế thu hồi thay thế đã được xác nhận. Nếu response logout đã xóa cookie nhưng delete thất bại, phải có cảnh báo và cách xử lý để người dùng không hiểu nhầm rằng mọi bản sao session ID đều vô hiệu.
+Do not report logout as complete if the server has not confirmed session invalidation or an alternative revocation mechanism has not been verified. If the logout response cleared the cookie while `delete` failed, emit warnings and handle it so users are not misled into thinking all copies of the session ID are void.
 
-## 9. Phân biệt session hết hạn với repository lỗi
+## 9. Distinguishing expired sessions from repository errors
 
-Một session hết hạn là kết quả nghiệp vụ bình thường. Repository có thể trả null sau khi kiểm tra expiry và thực hiện cleanup theo implementation. Backend unavailable là lỗi hạ tầng; repository không thể xác định session còn tồn tại hay không.
+An expired session is a normal business outcome. The repository may return `null` after checking expiry and cleaning up according to its implementation. Backend unavailability is an infrastructure failure; the repository cannot determine whether the session still exists.
 
-| Tình huống | Kết quả dự kiến |
+| Scenario | Expected outcome |
 |---|---|
-| Session ID không có trong store | Request không có session |
-| Session vượt maxInactiveInterval | Request không có session hợp lệ |
-| Redis/JDBC không kết nối được | Request phụ thuộc session gặp lỗi hạ tầng |
-| Session payload không deserialize được | Lỗi dữ liệu/serialization được quan sát, không giả thành anonymous |
-| Cleanup job thất bại nhưng findById vẫn kiểm tra expiry | Session hết hạn vẫn không được trả như session hợp lệ |
+| Session ID not in store | Request has no session |
+| Session exceeded `maxInactiveInterval` | Request has no valid session |
+| Redis/JDBC unreachable | Session-dependent request encounters an infrastructure error |
+| Session payload fails deserialization | Data/serialization error is observed, not treated as anonymous |
+| Cleanup job fails while `findById` still checks expiry | Expired session is still not returned as valid |
 
-Với JDBC, bản ghi hết hạn có thể còn trong bảng cho đến cleanup job, nhưng repository phải kiểm tra expiry khi tìm theo ID. Với Redis, key expiration và event có thể có độ trễ; không dựa duy nhất vào notification để quyết định session có hợp lệ. Test phải phân biệt trạng thái logic với việc dữ liệu vật lý đã được dọn hay chưa.
+With JDBC, an expired record may remain in the table until the cleanup job runs, yet the repository must check expiry when looking up by ID. With Redis, key expiration and events can lag; do not rely solely on notifications to decide if a session is valid. Tests must distinguish logical state from whether physical data has been purged.
 
-## 10. Xây repository test double có thể bật/tắt lỗi
+## 10. Building a repository test double with toggleable failures
 
-Một cách hữu ích là bọc repository thật bằng decorator có thể ném lỗi theo operation. Test double cần giữ nguyên hành vi bình thường khi không bật lỗi và chỉ ném tại phương thức được chọn.
+A useful technique is wrapping the real repository with a decorator that can throw exceptions per operation. The test double must preserve normal behavior when no failure is armed and throw only on the selected method.
 
 ~~~java
 enum RepositoryOperation {
@@ -229,15 +229,15 @@ final class FailingSessionRepository
 }
 ~~~
 
-Đây là mẫu test double minh họa. SessionStoreUnavailableException là exception do ứng dụng định nghĩa; các import và bean wiring cần bổ sung theo project. compareAndSet làm lỗi chỉ xảy ra một lần ở operation được chọn, giúp test có thể quan sát retry hoặc request kế tiếp.
+This is an illustrative test-double pattern. `SessionStoreUnavailableException` is an application-defined exception; imports and bean wiring must be added per project. `compareAndSet` triggers the failure once for the chosen operation, allowing tests to observe retries or subsequent requests.
 
-Trong integration test, đưa decorator này vào vị trí repository mà SessionRepositoryFilter thực sự sử dụng. Tránh chỉ inject test double vào service nhưng filter vẫn dùng repository khác. Nếu dùng Spring Boot auto-configuration, kiểm tra bean override/primary và xác nhận filter nhận đúng bean.
+In integration tests, place this decorator in the exact repository slot actually used by `SessionRepositoryFilter`. Avoid injecting the test double only into a service while the filter still uses another repository. When using Spring Boot auto-configuration, check bean overriding/`@Primary` and confirm the filter receives the right bean.
 
-## 11. Ví dụ kiểm thử qua MockMvc
+## 11. Example testing via MockMvc
 
-MockMvc có thể chạy request qua Spring MVC và filter chain nếu được cấu hình với WebApplicationContext. Với Spring Boot, thường dùng @SpringBootTest và @AutoConfigureMockMvc để giữ cấu hình gần ứng dụng thật.
+MockMvc can run requests through Spring MVC and the filter chain when configured with `WebApplicationContext`. With Spring Boot, `@SpringBootTest` and `@AutoConfigureMockMvc` are commonly used to keep configuration close to the real application.
 
-Ví dụ khái niệm kiểm thử lỗi khi khôi phục session:
+Conceptual example testing a failure while restoring a session:
 
 ~~~java
 @SpringBootTest
@@ -262,15 +262,15 @@ class SessionRepositoryFailureMvcTests {
 }
 ~~~
 
-Test minh họa exception có thể thoát khỏi MockMvc nếu không có error dispatch/handler chuyển đổi. Trong ứng dụng có error mapping, thay assertThrows bằng assertion trên status/body phù hợp. Không dùng một assertion duy nhất cho mọi cấu hình; điều cần chứng minh là endpoint bảo vệ không trả dữ liệu và lỗi hạ tầng được ghi nhận.
+The test shows an exception can escape MockMvc if no error dispatch/handler translates it. In an application with error mapping, replace `assertThrows` with assertions on the appropriate status/body. Do not use a single assertion across all configurations; what must be proven is that protected endpoints do not return data and infrastructure failures are recorded.
 
-Cookie name trong ví dụ phải khớp CookieSerializer/HttpSessionIdResolver của ứng dụng. known-session cần được chuẩn bị từ repository test fixture trước khi bật failure nếu filter hoặc resolver cần dữ liệu liên quan.
+The cookie name in the example must match the application's `CookieSerializer`/`HttpSessionIdResolver`. `known-session` should be prepared from the repository test fixture before arming the failure if filters or resolvers expect corresponding data.
 
-Nếu MockMvc setup không chạy SessionRepositoryFilter, test này không kiểm tra được Spring Session. Xác minh filter có trong FilterChainProxy/servlet filter registrations của test context hoặc dùng embedded servlet container với HTTP client thật.
+If the MockMvc setup does not run `SessionRepositoryFilter`, this test cannot verify Spring Session. Verify the filter is present in `FilterChainProxy`/servlet filter registrations of the test context, or use an embedded servlet container with a real HTTP client.
 
-## 12. Kiểm thử save failure ở cuối response
+## 12. Testing save failures at response completion
 
-Để bắt lỗi xảy ra khi response được commit, tạo endpoint test chỉ sửa session:
+To catch failures happening when the response commits, create a test endpoint that only mutates the session:
 
 ~~~java
 @PostMapping("/test/session-value")
@@ -280,175 +280,175 @@ ResponseEntity<Void> updateSession(HttpServletRequest request) {
 }
 ~~~
 
-Sau đó cấu hình repository fail ở SAVE và gửi POST qua đầy đủ filter chain. Tùy thời điểm commit, MockMvc có thể ném exception hoặc response có thể đã được commit. Test cần ghi nhận hành vi thực tế và xác nhận một request mới không đọc được giá trị dark như thể save đã thành công.
+Then configure the repository to fail on `SAVE` and send a POST through the full filter chain. Depending on commit timing, MockMvc may throw an exception or the response may already be committed. The test should record the actual behavior and verify a new request does not read back `dark` as though the save succeeded.
 
-Trong test production-like, dùng embedded Tomcat/Jetty/Undertow và HTTP client để quan sát response, log và kết nối. Một số khác biệt về commit/flush không được mô phỏng đầy đủ bằng mock request/response.
+In production-like tests, use embedded Tomcat/Jetty/Undertow and an HTTP client to observe responses, logs, and connections. Certain commit/flush differences are not fully simulated by mock requests/responses.
 
-## 13. Kiểm thử logout failure và replay
+## 13. Testing logout failures and replay
 
-Logout là thao tác có side effect ở cả SecurityContext, repository và cookie. Một test mạnh phải giữ lại cookie cũ trước khi logout, vì browser thông thường sẽ tự cập nhật cookie mới hoặc xóa cookie sau response.
+Logout has side effects across `SecurityContext`, the repository, and cookies. A strong test must retain the old cookie before logging out, because a normal browser will overwrite or delete the cookie after the response.
 
-Trình tự:
+Sequence:
 
-1. Đăng nhập qua endpoint thật và lấy cookie session.
-2. Gọi một endpoint bảo vệ để xác nhận cookie hoạt động.
-3. Bật lỗi DELETE trong repository test double.
-4. Gọi logout và ghi nhận response/exception.
-5. Tắt lỗi hoặc phục hồi backend.
-6. Gửi lại cookie cũ bằng client không chia sẻ cookie jar.
-7. Xác nhận kết quả phù hợp với trạng thái thu hồi thực tế; nếu delete chưa thành công thì phải có cơ chế bảo vệ thay thế hoặc cảnh báo.
+1. Log in through the real endpoint and capture the session cookie.
+2. Call a protected endpoint to verify the cookie works.
+3. Arm a `DELETE` failure in the repository test double.
+4. Call logout and record the response/exception.
+5. Disarm the failure or recover the backend.
+6. Resend the old cookie from a client that does not share a cookie jar.
+7. Verify the outcome matches actual revocation state; if delete failed, alternative protection or warnings must be active.
 
-Có hai test riêng cần giữ:
+Maintain two separate tests:
 
-- **Delete thành công:** session ID cũ không còn khôi phục được và cookie được xóa.
-- **Delete thất bại:** ứng dụng không ghi nhận thu hồi thành công; hệ thống quan sát cảnh báo và chính sách bảo vệ bổ sung hoạt động.
+- **Delete succeeds:** the old session ID can no longer be restored and the cookie is cleared.
+- **Delete fails:** the application does not record revocation success; monitoring sees warnings and supplementary protective policies apply.
 
-Không viết test chỉ kiểm tra response logout 200 rồi kết luận session đã bị xóa. Hãy xác minh repository state hoặc thử replay ID cũ.
+Do not write a test that only asserts logout returns `200` and concludes the session was deleted. Check repository state or test replaying the old ID.
 
-## 14. Retry phải có giới hạn và tính idempotent
+## 14. Retries must be bounded and idempotent
 
-Retry có thể hữu ích khi Redis/database gặp lỗi tạm thời, nhưng retry mọi operation vô hạn sẽ giữ request thread, làm cạn connection pool và khuếch đại sự cố.
+Retries can help when Redis/the database hits transient failures, but retrying every operation indefinitely pins request threads, exhausts connection pools, and amplifies incidents.
 
-| Operation | Tính chất retry | Điều cần bảo đảm |
+| Operation | Retry characteristics | What to guarantee |
 |---|---|---|
-| findById | Thường an toàn để retry có giới hạn | Tổng deadline phù hợp request; không chuyển lỗi thành null |
-| createSession | Có thể tạo ID/session mới nếu lần đầu đã ghi nhưng response lỗi | Dùng định danh/operation semantics rõ, tránh session mồ côi |
-| save | Có thể ghi lặp nhưng phải xác định update có idempotent không | Version/CAS hoặc upsert có semantics rõ |
-| deleteById | Xóa lặp thường có thể idempotent nếu contract cho phép | Không trả thành công trước khi biết trạng thái cuối |
+| `findById` | Usually safe for bounded retries | Total deadline fits the request; never convert errors into `null` |
+| `createSession` | May create a new ID/session if the first call wrote before the response errored | Clear ID/operation semantics; avoid orphaned sessions |
+| `save` | Can write repeatedly, but verify whether updates are idempotent | Versioning/CAS or upsert with clear semantics |
+| `deleteById` | Repeated deletes are usually idempotent if the contract allows | Never report success before knowing final state |
 
-Nếu dùng Resilience4j hoặc retry ở client backend, chỉ cấu hình một lớp retry có chủ đích, có backoff và jitter. Không lồng nhiều tầng retry khiến số lần gọi tăng theo cấp số nhân. Phân biệt lỗi transient với lỗi permission, schema hoặc serialization không thể khắc phục bằng retry.
+If using Resilience4j or backend client retries, configure only one intentional retry layer with backoff and jitter. Never stack multiple retry layers that multiply attempts exponentially. Distinguish transient errors from permission, schema, or serialization errors that retries cannot fix.
 
-## 15. Không dùng fallback local để che repository outage
+## 15. Do not use a local fallback to mask a repository outage
 
-Một fallback như “nếu Redis lỗi thì chuyển sang MapSessionRepository” có thể khiến node này tạo session local trong khi các node khác vẫn dùng Redis. Người dùng sẽ gặp đăng xuất ngẫu nhiên theo node, và một số node có thể không áp dụng cùng chính sách thu hồi.
+A fallback like "if Redis fails, switch to `MapSessionRepository`" can cause one node to create local sessions while other nodes still use Redis. Users will suffer random logouts depending on which node they hit, and some nodes may not enforce the same revocation policies.
 
-Fallback chỉ hợp lệ nếu đó là một chế độ degraded được thiết kế rõ, có giới hạn chức năng, không duy trì Authentication hoặc quyền nhạy cảm ngoài kho có thẩm quyền, và được kiểm thử. Trong đa số ứng dụng có đăng nhập dựa trên session, trả lỗi tạm thời cho request cần session an toàn hơn việc âm thầm đổi sang store khác.
+A fallback is valid only if it is an explicitly designed degraded mode with limited functionality, does not preserve `Authentication` or sensitive permissions outside the authoritative store, and is thoroughly tested. In most session-authenticated applications, returning a temporary error for requests needing a session is safer than silently switching to a different store.
 
-## 16. Kiểm thử với backend thật
+## 16. Testing against a real backend
 
-Test double chứng minh ứng dụng phản ứng với exception được tiêm vào, nhưng không mô phỏng hết lỗi mạng, timeout, transaction hoặc connection pool. Cần integration test với backend cùng loại production:
+Test doubles prove the application reacts to injected exceptions, but they do not emulate all network failures, timeouts, transactions, or connection pools. Add integration tests with a production-equivalent backend:
 
-| Backend | Cách gây lỗi trong môi trường test | Điều cần quan sát |
+| Backend | How to induce failure in tests | What to observe |
 |---|---|---|
-| Redis | Dừng container, chặn kết nối, cấu hình timeout ngắn hoặc từ chối ACL | Redis client exception, retry, timeout và response |
-| JDBC | Dừng database, thu hồi quyền, dùng connection pool cạn hoặc transaction timeout | DataAccessException, rollback và pool recovery |
-| Serialization | Lưu payload không tương thích hoặc converter ném lỗi | Session không bị coi như missing |
-| Network | Proxy fault injection hoặc ngắt kết nối có kiểm soát | Thời gian phát hiện lỗi và hành vi fail-closed |
+| Redis | Stop container, block connection, set short timeout, or deny ACL | Redis client exceptions, retries, timeouts, and responses |
+| JDBC | Stop database, revoke permissions, exhaust connection pool, or hit transaction timeout | `DataAccessException`, rollbacks, and pool recovery |
+| Serialization | Store incompatible payload or make converter throw | Session is not treated as missing |
+| Network | Proxy fault injection or controlled disconnect | Failure detection latency and fail-closed behavior |
 
-Testcontainers có thể cung cấp Redis/database cô lập cho integration test. Với lỗi mạng, dùng proxy/fault injection trong môi trường test; không làm gián đoạn backend dùng chung của developer hoặc môi trường khác.
+Testcontainers can provide isolated Redis/databases for integration tests. For network faults, use proxy/fault injection in the test environment; never disrupt shared developer backends or other environments.
 
-Sau khi backend phục hồi, kiểm tra repository có thể phục vụ request mới, connection pool tái tạo kết nối và không còn circuit breaker mở ngoài thời gian dự kiến. Đừng chỉ test thời điểm lỗi; test cả quá trình hồi phục.
+After the backend recovers, verify the repository can serve new requests, the connection pool re-establishes connections, and circuit breakers do not stay open past their expected window. Do not test only the moment of failure; test recovery as well.
 
-## 17. Kiểm thử nhiều instance
+## 17. Multi-instance testing
 
-Spring Session thường được dùng để chia sẻ session giữa các node. Khi repository gặp lỗi, cần xác minh mọi instance phản ứng nhất quán:
+Spring Session is typically used to share sessions across nodes. When the repository fails, verify all instances behave consistently:
 
-1. Đăng nhập qua node A và lưu cookie.
-2. Gửi request tiếp theo qua node B để xác nhận session được chia sẻ.
-3. Làm repository unavailable đối với một node hoặc toàn cụm theo kịch bản kiểm thử.
-4. Gửi request có cookie cũ qua từng node.
-5. Xác nhận không node nào coi lỗi store là session missing rồi cho phép một luồng truy cập sai.
-6. Phục hồi backend và xác minh session/thu hồi theo trạng thái đã lưu.
+1. Log in via node A and save the cookie.
+2. Send the next request via node B to confirm the session is shared.
+3. Make the repository unavailable to one node or the entire cluster per the test scenario.
+4. Send a request with the old cookie through each node.
+5. Verify no node treats the store error as a missing session and permits an improper flow.
+6. Recover the backend and verify session/revocation matches stored state.
 
-Nếu chỉ một node mất kết nối, cần biết load balancer có tiếp tục gửi request tới node đó hay không. Health check/readiness có thể loại node khỏi traffic khi không thể phục vụ request cần session. Không trả readiness healthy nếu ứng dụng không thể thực hiện chức năng cốt lõi phụ thuộc session.
+If only one node loses connectivity, check whether the load balancer keeps routing requests to that node. Health/readiness checks can take a node out of rotation when it cannot serve session-dependent requests. Do not report healthy readiness if the application cannot perform core session-dependent functions.
 
-## 18. Lỗi ở filter và lỗi ở controller khác nhau
+## 18. Filter errors differ from controller errors
 
-SessionRepositoryFilter nằm trước DispatcherServlet. Vì vậy, exception lúc khôi phục session có thể xảy ra trước khi controller được gọi. @ControllerAdvice thường chỉ xử lý exception đi qua cơ chế xử lý của DispatcherServlet; nó không tự động bao phủ mọi exception phát sinh ở servlet filter phía trước.
+`SessionRepositoryFilter` sits before `DispatcherServlet`. Therefore, exceptions during session restoration can occur before any controller is called. `@ControllerAdvice` typically handles only exceptions flowing through `DispatcherServlet`'s handling mechanism; it does not automatically cover every exception thrown by an earlier servlet filter.
 
-Để xử lý lỗi đúng:
+To handle errors properly:
 
-- dùng error page/Servlet container error dispatch hoặc filter-level exception handling phù hợp;
-- giữ thứ tự filter chính xác;
-- ánh xạ lỗi hạ tầng sang response thống nhất mà không tiết lộ stack trace;
-- ghi log có correlation ID và operation name;
-- bảo đảm response không chứa dữ liệu nhạy cảm;
-- kiểm thử qua embedded container, không chỉ unit test controller.
+- Use error pages/Servlet container error dispatch or appropriate filter-level exception handling.
+- Maintain the exact filter order.
+- Map infrastructure errors to a consistent response without exposing stack traces.
+- Log with a correlation ID and operation name.
+- Ensure responses contain no sensitive data.
+- Test through an embedded container, not only controller unit tests.
 
-Nếu lỗi xảy ra sau khi response đã commit, không thể bảo đảm đổi status/body. Do đó, hãy phát hiện và hoàn tất các thao tác cần thiết trước khi gửi response thành công khi có thể; đồng thời có metric/log cho lỗi commit muộn.
+If an error occurs after the response has committed, changing the status/body cannot be guaranteed. Detect and complete required operations before sending a successful response whenever possible, and emit metrics/logs for late commit failures.
 
-## 19. Quan sát và cảnh báo
+## 19. Observability and alerting
 
-Nên theo dõi:
+Track:
 
-- số lần lỗi theo repository operation: create, find, save, delete;
-- tỷ lệ timeout, connection refused, pool exhausted và serialization failure;
-- thời gian xử lý repository và retry count;
-- số request bị lỗi do session store;
-- số lần logout/delete thất bại;
-- số session lookup trả missing so với số lookup ném exception;
-- thời gian phục hồi sau backend outage;
-- số node không đạt readiness do session repository.
+- Error counts by repository operation: create, find, save, delete.
+- Rates of timeouts, connection refused, pool exhaustion, and serialization failures.
+- Repository latency and retry counts.
+- Number of requests failed due to the session store.
+- Failed logout/delete counts.
+- Session lookups returning missing versus lookups throwing exceptions.
+- Recovery time after a backend outage.
+- Number of nodes failing readiness due to the session repository.
 
-Không dùng session ID làm label metric vì cardinality rất lớn và có thể làm lộ credential. Không log cookie hoặc header chứa ID. Dùng operation, backend type, exception class, node ID và correlation ID đã được làm sạch.
+Never use session IDs as metric labels, as cardinality is huge and credentials could leak. Never log cookies or headers containing IDs. Use operation, backend type, exception class, node ID, and sanitized correlation IDs.
 
-Alert cần phân biệt lỗi kéo dài với một lần timeout đơn lẻ. Với tỷ lệ lỗi find/save tăng, có thể cảnh báo mức cao vì đăng nhập, xác thực và trạng thái người dùng bị ảnh hưởng. Với lỗi cleanup job, đánh giá riêng vì repository có thể vẫn kiểm tra expiry trong findById.
+Alerts should distinguish sustained outages from single isolated timeouts. Rising find/save error rates warrant high-severity alerts because login, authentication, and user state are affected. Evaluate cleanup job failures separately since the repository may still enforce expiry inside `findById`.
 
-## 20. Ma trận kiểm thử tối thiểu
+## 20. Minimum testing matrix
 
-| ID | Điểm lỗi | Thiết lập | Kết quả cần xác nhận |
+| ID | Failure point | Setup | Outcome to verify |
 |---|---|---|---|
-| R-01 | findById | Trả null | Request không có session và không được coi là authenticated |
-| R-02 | findById | Ném timeout | Lỗi hạ tầng được quan sát; endpoint bảo vệ không trả dữ liệu |
-| R-03 | findById | Ném serialization exception | Không giả thành session missing |
-| R-04 | createSession | Ném lỗi | Không tạo cookie/session thành công giả |
-| R-05 | save | Ném lỗi trước commit | Thay đổi session không được xem là đã lưu |
-| R-06 | save | Ném lỗi khi commit response | Ghi nhận lỗi muộn; không báo thành công bền vững |
-| R-07 | deleteById | Ném lỗi khi logout | Không tuyên bố revoke thành công; replay được kiểm tra |
-| R-08 | deleteById | Thành công | ID cũ không khôi phục session |
-| R-09 | expiration | Session hết hạn | Repository không trả session hợp lệ |
-| R-10 | recovery | Backend phục hồi | Request mới hoạt động, không cần restart node nếu client hỗ trợ |
-| R-11 | multi-node | A và B cùng store | Mọi node áp dụng cùng kết quả lỗi/thu hồi |
-| R-12 | fallback | Backend down | Không chuyển âm thầm sang local session store |
+| R-01 | `findById` | Returns `null` | Request has no session and is not treated as authenticated |
+| R-02 | `findById` | Throws timeout | Infrastructure failure observed; protected endpoint returns no data |
+| R-03 | `findById` | Throws serialization exception | Not treated as a missing session |
+| R-04 | `createSession` | Throws error | No fake successful cookie/session is emitted |
+| R-05 | `save` | Throws error before commit | Session changes are not treated as saved |
+| R-06 | `save` | Throws error on response commit | Late error recorded; durable success not reported |
+| R-07 | `deleteById` | Throws error on logout | Revocation success not claimed; replay tested |
+| R-08 | `deleteById` | Succeeds | Old ID does not restore session |
+| R-09 | expiration | Session expired | Repository does not return a valid session |
+| R-10 | recovery | Backend recovers | New requests work without restarting nodes if client supports |
+| R-11 | multi-node | A and B share store | Every node applies consistent error/revocation outcomes |
+| R-12 | fallback | Backend down | No silent switch to a local session store |
 
-Test suite nên chạy định kỳ với backend thật và trong pipeline trước khi nâng phiên bản Spring Session, Spring Security, Redis client hoặc JDBC driver.
+The test suite should run periodically against a real backend and in pipelines before upgrading Spring Session, Spring Security, Redis clients, or JDBC drivers.
 
-## 21. Lỗi thường gặp khi viết test
+## 21. Common mistakes when writing tests
 
-| Sai lầm | Vì sao không đủ | Cách sửa |
+| Mistake | Why it is insufficient | Fix |
 |---|---|---|
-| Mock controller/service thay vì repository | Không đi qua SessionRepositoryFilter | Tiêm lỗi vào repository bean mà filter dùng |
-| Chỉ test findById trả null | Không kiểm tra exception từ storage | Thêm timeout/unavailable/serialization failure |
-| Chỉ assert status 500 | Không chứng minh dữ liệu bảo vệ không bị trả | Assert body, controller invocation và Authentication |
-| Chỉ assert logout trả 200 | Cookie có thể đã xóa nhưng session server còn | Replay ID cũ và kiểm tra repository |
-| Chỉ test unit | Không mô phỏng filter order và response commit | Thêm MockMvc filter-chain và embedded-container test |
-| Catch exception rồi trả null | Che giấu backend outage | Giữ exception phân loại và error mapping |
-| Retry vô hạn | Có thể làm cạn thread/connection pool | Deadline, backoff, giới hạn retry và circuit breaker |
-| Test chỉ trên một node | Bỏ sót khác biệt store/namespace | Test request luân phiên giữa các instance |
-| Log cookie để debug | Làm lộ bearer credential | Redact và dùng correlation ID |
+| Mocking controller/service instead of repository | Does not go through `SessionRepositoryFilter` | Inject failures into the repository bean used by the filter |
+| Testing only `findById` returning `null` | Does not test storage exceptions | Add timeout/unavailable/serialization failures |
+| Asserting only status `500` | Does not prove protected data was withheld | Assert body, controller invocation, and `Authentication` |
+| Asserting only logout returns `200` | Cookie may be cleared while server session persists | Replay old ID and inspect the repository |
+| Writing only unit tests | Does not simulate filter order and response commit | Add MockMvc filter-chain and embedded-container tests |
+| Catching exceptions and returning `null` | Hides backend outages | Preserve classified exceptions and error mapping |
+| Retrying infinitely | Can exhaust thread/connection pools | Deadlines, backoff, retry limits, and circuit breakers |
+| Testing on a single node only | Misses store/namespace mismatches | Alternate requests across instances |
+| Logging cookies for debugging | Exposes bearer credentials | Redact and use correlation IDs |
 
-## 22. Quy trình thực hiện kiểm thử
+## 22. Testing execution workflow
 
-1. Xác định repository bean thực tế được SessionRepositoryFilter sử dụng.
-2. Liệt kê các operation và exception có thể phát sinh.
-3. Viết contract test cho missing, expired và storage failure.
-4. Dùng repository decorator để tiêm lỗi theo operation.
-5. Chạy MockMvc qua toàn bộ filter chain.
-6. Chạy embedded-container test cho response commit và error dispatch.
-7. Chạy integration test với Redis/JDBC thật và fault injection.
-8. Chạy test nhiều instance và replay cookie cũ.
-9. Kiểm tra metric, log, alert và recovery sau khi backend hoạt động lại.
-10. Tài liệu hóa status code, retry policy và runbook theo ứng dụng.
+1. Identify the actual repository bean used by `SessionRepositoryFilter`.
+2. List the operations and exceptions that can occur.
+3. Write contract tests for missing, expired, and storage failure cases.
+4. Use a repository decorator to inject per-operation failures.
+5. Run MockMvc through the entire filter chain.
+6. Run embedded-container tests for response commit and error dispatch.
+7. Run integration tests with real Redis/JDBC and fault injection.
+8. Run multi-instance tests and replay old cookies.
+9. Verify metrics, logs, alerts, and recovery once the backend comes back up.
+10. Document status codes, retry policies, and runbooks for the application.
 
-## 23. Nguyên tắc kết luận
+## 23. Concluding principles
 
-- null từ findById là không có session; exception là không thể xác định trạng thái vì lỗi.
-- Không chuyển backend outage thành anonymous session hoặc fallback local ngoài thiết kế.
-- Kiểm thử cả create, find, save và delete; mỗi operation có thời điểm lỗi riêng.
-- Kiểm thử qua SessionRepositoryFilter và Spring Security filter chain.
-- Xác nhận lỗi save có thể xảy ra khi response commit, sau khi controller đã chạy.
-- Xác nhận logout chỉ hoàn tất khi session bị thu hồi hoặc cơ chế revoke thay thế được xác nhận.
-- Replay cookie cũ sau logout/expiration để chứng minh ID không còn dùng được.
-- Dùng backend thật, fault injection và nhiều instance để kiểm tra timeout, transaction và recovery.
-- Giới hạn retry, phân biệt lỗi tạm thời với lỗi cấu hình/dữ liệu.
-- Không log session ID, cookie hoặc SecurityContext.
+- `null` from `findById` means no session; an exception means state could not be determined due to an error.
+- Never turn a backend outage into an anonymous session or an undesigned local fallback.
+- Test `create`, `find`, `save`, and `delete`; each operation has its own failure timing.
+- Test through `SessionRepositoryFilter` and the Spring Security filter chain.
+- Confirm that `save` errors can occur during response commit after controller code has finished.
+- Confirm logout completes only when the session is revoked or an alternative revocation mechanism is verified.
+- Replay old cookies after logout/expiration to prove the ID can no longer be used.
+- Use real backends, fault injection, and multiple instances to test timeouts, transactions, and recovery.
+- Bound retries and distinguish transient failures from configuration/data errors.
+- Never log session IDs, cookies, or `SecurityContext`.
 
-Kiểm thử repository failure phải chứng minh ứng dụng giữ được ranh giới giữa session không tồn tại và session store không thể truy cập. Khi repository ném lỗi, request phụ thuộc xác thực session cần đi vào error path có thể quan sát và không được cấp quyền dựa trên trạng thái không xác định. Khi save hoặc delete thất bại, ứng dụng phải phản ánh đúng việc dữ liệu chưa được lưu hoặc chưa được thu hồi. Chỉ test xuyên filter chain, response lifecycle, backend thật và nhiều instance mới cho thấy hành vi đó có đúng trong môi trường Servlet đang vận hành hay không.
+Testing repository failures must prove the application preserves the boundary between a non-existent session and an unreachable session store. When the repository throws an exception, requests relying on session authentication must enter an observable error path and must never be granted access based on undetermined state. When `save` or `delete` fails, the application must accurately reflect that data was not persisted or not revoked. Only testing across the filter chain, response lifecycle, real backends, and multiple instances reveals whether that behavior holds in a live Servlet environment.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Session – HttpSession integration: https://docs.spring.io/spring-session/reference/http-session.html
-- Spring Session – API SessionRepository: https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/SessionRepository.html
+- Spring Session – SessionRepository API: https://docs.spring.io/spring-session/docs/current/api/org/springframework/session/SessionRepository.html
 - Spring Framework – Servlet filters: https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html
 - Spring Boot – Testing Spring Boot applications: https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html
 - Testcontainers for Java: https://java.testcontainers.org/

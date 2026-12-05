@@ -1,119 +1,119 @@
-# Quyền theo chủ sở hữu hoặc tenant trong tầng HTTP và nghiệp vụ
+# Owner- and Tenant-Based Authorization at the HTTP and Business Layers
 
-## 1. Đăng nhập đúng, có role đúng nhưng vẫn không được xem tài nguyên
+## 1. Logged In with the Right Role, Yet Still Forbidden to View the Resource
 
-Giả sử Alice và Bob đều đã đăng nhập và đều có quyền `SCOPE_orders.read`. Alice sở hữu đơn hàng `A-101`. Nếu Bob đổi ID trên URL từ đơn hàng của mình sang `A-101` và đọc được nội dung, hệ thống có lỗi **Broken Object Level Authorization (BOLA)**, thường được nhắc đến như một dạng **IDOR (Insecure Direct Object Reference)**. Với hệ thống nhiều tổ chức, lỗi còn nguy hiểm hơn: tài khoản của tenant B có thể truy cập đơn hàng của tenant A.
+Suppose Alice and Bob are both logged in and both have the `SCOPE_orders.read` authority. Alice owns order `A-101`. If Bob changes the ID in the URL from his own order to `A-101` and manages to read its contents, the system suffers from **Broken Object Level Authorization (BOLA)**, often referred to as a form of **IDOR (Insecure Direct Object Reference)**. In multi-organization systems, the bug is even more severe: an account from tenant B can access tenant A's orders.
 
-Một quy tắc URL như:
+A URL rule such as:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/orders/**")
     .hasAuthority("SCOPE_orders.read")
 ```
 
-chỉ chứng minh người gọi có quyền đọc **một loại tài nguyên**. Nó chưa chứng minh người đó có quyền đọc **đối tượng cụ thể** trong URL. Để bảo vệ đúng, ứng dụng cần kiểm tra đồng thời:
+only proves that the caller has permission to read **a category of resource**. It does not prove the caller has permission to read **the specific object** in the URL. To protect properly, the application must verify all of the following together:
 
-1. **Quyền HTTP:** Người gọi đã xác thực và có scope/role cần thiết cho thao tác?
-2. **Ranh giới tenant:** Người gọi thực sự thuộc tenant được yêu cầu và tài nguyên có nằm trong tenant đó?
-3. **Quyền nghiệp vụ:** Người gọi là chủ sở hữu, quản trị viên của **đúng tenant**, hoặc có quyền truy cập được nghiệp vụ cấp rõ ràng?
-4. **Truy vấn dữ liệu:** Query chỉ đọc/sửa dữ liệu thuộc phạm vi tenant và người dùng được phép?
+1. **HTTP authorization:** Is the caller authenticated and holding the scope/role required for the operation?
+2. **Tenant boundary:** Does the caller genuinely belong to the requested tenant, and does the resource reside in that tenant?
+3. **Business authorization:** Is the caller the owner, an administrator of the **right tenant**, or granted explicit business access?
+4. **Data query:** Does the query read/modify only data within the permitted tenant and user scope?
 
-Trong module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng những ranh giới này bằng `spring-security-test` trên **Servlet** với `MockMvc` và **Reactive** với `WebTestClient`. Các test sử dụng `SecurityContext`, `@WithMockUser` hoặc JWT/OAuth2/OIDC giả lập cần phân biệt rõ: giả lập danh tính giúp kiểm tra **logic phân quyền**, còn chữ ký token, claim đáng tin cậy và quy trình đăng nhập thật cần các kiểm thử riêng.
+In **SPRING_SECURITY_TESTING**, we verify these boundaries using `spring-security-test` on **Servlet** with `MockMvc` and **Reactive** with `WebTestClient`. Tests using `SecurityContext`, `@WithMockUser`, or simulated JWT/OAuth2/OIDC principals must maintain a clear distinction: simulating an identity tests **authorization logic**, whereas token signatures, trusted claims, and real login flows require separate tests.
 
-### Kết quả mong đợi sau bài học
+### Expected Outcomes After This Lesson
 
-- Phân biệt quyền ở tầng HTTP với quyền trên bản ghi/tài nguyên và phạm vi tenant.
-- Thiết kế chính sách **deny by default**, không tin ID người dùng/tenant do client tự khai.
-- Kiểm tra chủ sở hữu dựa trên danh tính đã xác thực và dữ liệu tin cậy ở server.
-- Dùng `@PreAuthorize`/service policy và repository query có ràng buộc tenant; hiểu nguy cơ khi kiểm tra xong rồi truy vấn/sửa không có điều kiện.
-- Viết đủ ca được phép, sai chủ sở hữu, sai tenant, thiếu scope và chưa xác thực trên MockMvc/WebTestClient.
-- Biết khi nào `403` hoặc `404` là lựa chọn API phù hợp và cách kiểm tra không rò rỉ dữ liệu hoặc gây tác dụng phụ.
+- Distinguish HTTP-layer authorization from record/resource-level authorization and tenant scope.
+- Design a **deny-by-default** policy that never trusts client-supplied user/tenant IDs.
+- Check ownership based on an authenticated identity and trusted server-side data.
+- Use `@PreAuthorize`/service policies and tenant-scoped repository queries; understand the risk of checking first and then querying/updating without conditions.
+- Write complete test cases covering permitted, wrong owner, wrong tenant, missing scope, and unauthenticated requests in MockMvc/WebTestClient.
+- Know when `403` or `404` is the right API choice and how to verify there is no data leakage or side effect.
 
-## 2. Mô hình ví dụ: đơn hàng thuộc người dùng và tổ chức
+## 2. Example Model: Orders Belonging to Users and Organizations
 
-Giả sử API quản lý đơn hàng theo mô hình nhiều tenant:
+Suppose an order-management API follows a multi-tenant model:
 
 ```text
 Tenant A
- ├─ alice (USER)       ── sở hữu order A1
- ├─ bob (USER)         ── sở hữu order A2
+ ├─ alice (USER)       ── owns order A1
+ ├─ bob (USER)         ── owns order A2
  └─ admin-a (TENANT_ADMIN)
 
 Tenant B
- ├─ charlie (USER)     ── sở hữu order B1
+ ├─ charlie (USER)     ── owns order B1
  └─ admin-b (TENANT_ADMIN)
 ```
 
-Các principal chỉ được cấp quyền trong tenant đã được xác thực của họ. `ROLE_TENANT_ADMIN` **không** có nghĩa quản trị mọi tenant; chỉ có quyền quản trị trong tenant tương ứng khi vượt qua bước kiểm tra tenant.
+Principals are only granted permissions within their authenticated tenant. `ROLE_TENANT_ADMIN` does **not** mean administering every tenant; it only grants administrative permissions within the corresponding tenant after passing the tenant check.
 
-API dùng hai endpoint chính:
+The API exposes two main endpoints:
 
-| Request | Quyền ở lớp HTTP | Quyền ở lớp nghiệp vụ |
+| Request | HTTP-layer authority | Business-layer authority |
 | --- | --- | --- |
-| `GET /api/tenants/{tenantId}/orders/{orderId}` | Đã xác thực và có `SCOPE_orders.read` | Tenant khớp danh tính **và** là chủ sở hữu hoặc quản trị viên của tenant |
-| `PATCH /api/tenants/{tenantId}/orders/{orderId}` | Đã xác thực và có `SCOPE_orders.write` | Tenant khớp danh tính **và** là chủ sở hữu hoặc quản trị viên của tenant |
+| `GET /api/tenants/{tenantId}/orders/{orderId}` | Authenticated and has `SCOPE_orders.read` | Tenant matches identity **and** caller is the owner or an admin of the tenant |
+| `PATCH /api/tenants/{tenantId}/orders/{orderId}` | Authenticated and has `SCOPE_orders.write` | Tenant matches identity **and** caller is the owner or an admin of the tenant |
 
-Trong ví dụ, tenant đang được chọn nằm trong claim `tenant_id` của JWT **đã được Resource Server xác minh**. Claim `sub` là định danh người dùng; một bản ghi đơn hàng lưu `tenantId` và `ownerSubject`. Chúng ta chủ động dùng bearer token cho API để tập trung vào quyền; CSRF được tắt **chỉ trong cấu hình API không sử dụng cookie để xác thực**. Nếu frontend sử dụng session/cookie, hãy áp dụng CSRF phù hợp, không sao chép cấu hình tắt CSRF.
+In this example, the active tenant is carried in the `tenant_id` claim of a JWT **already verified by the Resource Server**. The `sub` claim is the user identifier; an order record stores `tenantId` and `ownerSubject`. We intentionally use bearer tokens for the API to focus on authorization; CSRF is disabled **only in an API configuration that does not use cookies for authentication**. If a frontend uses sessions/cookies, apply CSRF appropriately—never copy a CSRF-disabled configuration blindly.
 
-Một ID có dạng UUID khó đoán **không thay thế** authorization. Kẻ tấn công vẫn có thể lấy ID từ log, đường dẫn được chia sẻ, API khác hoặc dữ liệu bị lộ.
+Hard-to-guess UUIDs **do not replace** authorization. Attackers can still obtain IDs from logs, shared links, other APIs, or leaked data.
 
-## 3. Ba lớp kiểm soát và trách nhiệm của từng lớp
+## 3. Three Control Layers and Each Layer's Responsibilities
 
-| Lớp | Thông tin có sẵn | Nên kiểm tra | Không thể kết luận chỉ từ lớp này |
+| Layer | Available information | What should be checked | What cannot be concluded from this layer alone |
 | --- | --- | --- | --- |
-| **HTTP security** | Method, path, Authentication, GrantedAuthority | Đã xác thực, quyền gọi loại endpoint, mặc định chặn đường dẫn lạ | Người dùng có sở hữu `orderId` không |
-| **Service/domain policy** | Principal đáng tin cậy, tenant, bản ghi, trạng thái nghiệp vụ | Tenant hợp lệ, ownership, quyền trong tổ chức, trạng thái cho phép sửa | Decoder đã kiểm tra JWT thật nếu test chỉ dùng principal giả |
-| **Repository/database** | Dữ liệu gốc và điều kiện truy vấn | Luôn lọc theo tenant; với update/delete thêm điều kiện sở hữu/quyền khi cần | Bản thân query đã thay thế toàn bộ quy tắc HTTP |
+| **HTTP security** | Method, path, Authentication, GrantedAuthority | Authenticated status, permission to call the endpoint type, deny unknown paths by default | Whether the user owns `orderId` |
+| **Service/domain policy** | Trusted principal, tenant, record, business state | Valid tenant, ownership, role within the organization, modifiable state | Whether the decoder verified a real JWT if tests use a mock principal |
+| **Repository/database** | Raw data and query predicates | Always filter by tenant; on update/delete add ownership/role predicates when needed | That the query alone replaces all HTTP rules |
 
-Một request hợp lệ thường đi qua chuỗi:
+A valid request typically flows through this chain:
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B{Xác thực hợp lệ?}
-    B -- Không --> C[401 hoặc redirect đăng nhập]
-    B -- Có --> D{Có scope hoặc role của endpoint?}
-    D -- Không --> E[403]
-    D -- Có --> F{Tenant hợp lệ và khớp?}
-    F -- Không --> G[403 hoặc 404 theo chính sách API]
-    F -- Có --> H{Là chủ sở hữu hoặc có quyền trong tenant?}
-    H -- Không --> G
-    H -- Có --> I[Truy vấn/cập nhật có điều kiện tenant]
-    I --> J[Phản hồi nghiệp vụ]
+    A[HTTP request] --> B{Valid authentication?}
+    B -- No --> C[401 or login redirect]
+    B -- Yes --> D{Has endpoint scope or role?}
+    D -- No --> E[403]
+    D -- Yes --> F{Valid and matching tenant?}
+    F -- No --> G[403 or 404 per API policy]
+    F -- Yes --> H{Is owner or authorized in tenant?}
+    H -- No --> G
+    H -- Yes --> I[Tenant-scoped query/update]
+    I --> J[Business response]
 ```
 
-**Nguyên tắc chính:** URL có thể chứa `tenantId` và `orderId` để định tuyến, nhưng chúng là **đầu vào chưa tin cậy**. Không suy ra quyền từ việc người gọi biết ID hoặc tự gửi header `X-Tenant-Id`. Nếu hệ thống cho phép một người dùng chuyển giữa nhiều tenant, server phải xác minh tư cách thành viên và tenant đang chọn bằng nguồn tin cậy trước khi áp dụng quyền.
+**Core principle:** The URL may contain `tenantId` and `orderId` for routing, but they are **untrusted input**. Never infer permission from the caller knowing an ID or sending an `X-Tenant-Id` header. If the system allows a user to switch between multiple tenants, the server must verify membership and the active tenant from a trusted source before applying permissions.
 
-## 4. Ma trận phân quyền theo owner và tenant
+## 4. Authorization Matrix by Owner and Tenant
 
-Giả sử có các bản ghi:
+Suppose the database contains these records:
 
-| Bản ghi | Tenant trong DB | `ownerSubject` |
+| Record | Tenant in DB | `ownerSubject` |
 | --- | --- | --- |
 | `A1` | `tenant-a` | `alice` |
 | `A2` | `tenant-a` | `bob` |
 | `B1` | `tenant-b` | `charlie` |
 
-Với tất cả request `GET` đã xác thực trong bảng sau, giả sử principal được cấp `SCOPE_orders.read`; ca `PATCH` dùng `SCOPE_orders.write`. Ví dụ này **trả 403** khi service policy từ chối truy cập đối tượng, bao gồm cả đối tượng không được tìm thấy trong tenant. Một ứng dụng có thể chọn che giấu tài nguyên bằng `404`; phải quyết định và kiểm thử nhất quán.
+For all authenticated `GET` requests in the following table, assume the principal is granted `SCOPE_orders.read`; `PATCH` cases use `SCOPE_orders.write`. This example **returns 403** when the service policy denies access to an object, including objects not found within the tenant. An application may instead choose to hide resources with `404`; decide on one convention and test it consistently.
 
-| Danh tính | Request | Kết quả | Lý do |
+| Identity | Request | Outcome | Reason |
 | --- | --- | ---: | --- |
-| Anonymous | `GET tenant-a/A1` | `401` | Chưa có danh tính |
-| Alice, tenant A | `GET tenant-a/A1` | `200` | Đúng tenant, đúng chủ sở hữu |
-| Bob, tenant A | `GET tenant-a/A1` | `403` | Cùng tenant nhưng không sở hữu |
-| Admin A, tenant A | `GET tenant-a/A1` | `200` | Quyền quản trị trong đúng tenant |
-| Charlie, tenant B | `GET tenant-a/A1` | `403` | Sai tenant dù có scope |
-| Admin B, tenant B | `GET tenant-a/A1` | `403` | Admin tenant B không quản trị tenant A |
-| Alice, tenant A, **thiếu scope đọc** | `GET tenant-a/A1` | `403` | Không qua tầng HTTP |
-| Alice, tenant A | `PATCH tenant-a/A1` | `204` | Đúng tenant, owner, scope ghi |
-| Bob, tenant A | `PATCH tenant-a/A1` | `403` | Không phải owner và không có quyền quản trị |
-| Admin A, tenant A | `PATCH tenant-a/A1` | `204` | Quản trị viên đúng tenant, có scope ghi |
-| Alice, tenant A, **thiếu scope ghi** | `PATCH tenant-a/A1` | `403` | Không qua tầng HTTP |
+| Anonymous | `GET tenant-a/A1` | `401` | No identity |
+| Alice, tenant A | `GET tenant-a/A1` | `200` | Right tenant, right owner |
+| Bob, tenant A | `GET tenant-a/A1` | `403` | Same tenant but not the owner |
+| Admin A, tenant A | `GET tenant-a/A1` | `200` | Admin privilege in the right tenant |
+| Charlie, tenant B | `GET tenant-a/A1` | `403` | Wrong tenant despite having scope |
+| Admin B, tenant B | `GET tenant-a/A1` | `403` | Tenant B admin does not administer tenant A |
+| Alice, tenant A, **missing read scope** | `GET tenant-a/A1` | `403` | Blocked at HTTP layer |
+| Alice, tenant A | `PATCH tenant-a/A1` | `204` | Right tenant, owner, write scope |
+| Bob, tenant A | `PATCH tenant-a/A1` | `403` | Neither owner nor admin |
+| Admin A, tenant A | `PATCH tenant-a/A1` | `204` | Admin in the right tenant, has write scope |
+| Alice, tenant A, **missing write scope** | `PATCH tenant-a/A1` | `403` | Blocked at HTTP layer |
 
-Điểm đáng chú ý: **Hai người có cùng role và scope vẫn có kết quả khác nhau** nếu một người sở hữu đối tượng còn người kia không. Tương tự, hai quản trị viên tenant khác nhau không có cùng phạm vi truy cập.
+Key takeaway: **Two users with the exact same role and scope still get different outcomes** when one owns the object and the other does not. Likewise, admins of two different tenants do not share access scopes.
 
-## 5. Cấu hình HTTP trên Servlet: kiểm tra loại thao tác
+## 5. Servlet HTTP Configuration: Checking the Operation Type
 
-Ví dụ Spring MVC dùng JWT Bearer Resource Server:
+Spring MVC example using a JWT Bearer Resource Server:
 
 ```java
 @Configuration
@@ -143,18 +143,18 @@ class OrderSecurityConfig {
 }
 ```
 
-Giả định API này chỉ dùng `Authorization: Bearer ...`, không sử dụng cookie phiên cho các thao tác thay đổi trạng thái. Trong hệ thống có cả web session/cookie, nên tách các filter chain phù hợp và **giữ CSRF cho những phần cần bảo vệ**. Mọi thay đổi cấu hình CSRF phải được kiểm chứng qua test thực tế.
+Assume this API only uses `Authorization: Bearer ...` and does not use session cookies for state-changing operations. In systems that also use web sessions/cookies, separate the filter chains appropriately and **keep CSRF enabled where protection is needed**. Every change to CSRF configuration must be verified by actual tests.
 
-Cấu hình này có hai giới hạn cần hiểu:
+This configuration has two limitations to keep in mind:
 
-- `hasAuthority("SCOPE_orders.read")` bảo đảm principal có authority tương ứng **sau khi ánh xạ JWT**. Nó không tự kiểm tra tenant hay ownership.
-- `@EnableMethodSecurity` kích hoạt method security, nhưng chỉ có tác dụng khi lời gọi đi qua **Spring proxy** của bean được bảo vệ; lời gọi tự gọi bên trong cùng đối tượng (`self-invocation`) có thể bỏ qua interceptor.
+- `hasAuthority("SCOPE_orders.read")` ensures the principal holds that authority **after JWT mapping**. It does not check tenant or ownership by itself.
+- `@EnableMethodSecurity` enables method security, but it only takes effect when calls go through the **Spring proxy** of the protected bean; internal calls within the same object (`self-invocation`) can bypass the interceptor.
 
-JWT Resource Server cần một `JwtDecoder` được cấu hình phù hợp để xác thực chữ ký, issuer, thời hạn và các yêu cầu token khác. Một kiểm thử dùng `jwt()` của `spring-security-test` sẽ giả lập principal và **không chạy qua toàn bộ việc giải mã chữ ký**.
+A JWT Resource Server needs a properly configured `JwtDecoder` to verify signature, issuer, expiration, and other token requirements. A test using `spring-security-test`'s `jwt()` simulates the principal and **does not run full signature decoding**.
 
-## 6. Lấy tenant từ nguồn tin cậy
+## 6. Obtaining the Tenant from a Trusted Source
 
-Với tenant đơn trong mỗi access token, một `JwtAuthenticationToken` đã được xác thực có thể chứa:
+With a single tenant per access token, an authenticated `JwtAuthenticationToken` might contain:
 
 ```json
 {
@@ -164,20 +164,20 @@ Với tenant đơn trong mỗi access token, một `JwtAuthenticationToken` đã
 }
 ```
 
-Để tin `tenant_id` và `sub` trong request thật, ứng dụng phải xác minh token của issuer được chấp nhận, chữ ký, hạn sử dụng và các ràng buộc cần thiết (chẳng hạn audience). Nếu token không đáng tin, cả tenant lẫn chủ thể trong claim đều có thể bị giả mạo.
+To trust `tenant_id` and `sub` in real requests, the application must verify that the token comes from an accepted issuer, check its signature, expiration, and any required constraints (such as audience). If the token is untrusted, both the tenant and subject in the claims could be forged.
 
-Trong API có URL `/api/tenants/tenant-a/orders/...`, **so sánh tenant từ path với tenant đáng tin cậy trong Authentication**. Ví dụ, một JWT mang `tenant_id=tenant-b` không được đổi URL sang `tenant-a` để đọc dữ liệu của tenant A.
+In an API with the URL `/api/tenants/tenant-a/orders/...`, **compare the tenant from the path against the trusted tenant in Authentication**. For instance, a JWT carrying `tenant_id=tenant-b` must not be able to change the URL to `tenant-a` to read tenant A's data.
 
-Đối với hệ thống một tài khoản có nhiều tenant, không nên nhét danh sách quyền vào một header rồi tin header đó. Một trong các cách hợp lệ là:
+For systems where one account belongs to multiple tenants, do not stuff a list of permissions into a header and trust that header. Valid approaches include:
 
-1. Token chứa tenant đang hoạt động do hệ thống phát hành đáng tin cậy xác nhận, có quy tắc chuyển tenant được kiểm soát; hoặc
-2. Server nhận tenant được chọn từ request, rồi tra cứu membership/role của principal trong tenant đó ở **nguồn dữ liệu tin cậy**.
+1. The token carries an active tenant confirmed by a trusted issuing system with controlled tenant switching; or
+2. The server receives the requested tenant and looks up the principal's membership/role in that tenant from a **trusted data source**.
 
-Tenant từ route/header khi chưa được xác minh chỉ là **tham số yêu cầu**, không phải quyền truy cập.
+An unverified tenant from a route or header is merely a **request parameter**, not an access permission.
 
-## 7. Kiểm tra ownership ở tầng nghiệp vụ
+## 7. Checking Ownership at the Business Layer
 
-Giả sử bảng `orders` có các cột `id`, `tenant_id`, `owner_subject` và `title`. Repository Spring Data JPA cần cung cấp truy vấn theo cả ID và tenant:
+Suppose the `orders` table has columns `id`, `tenant_id`, `owner_subject`, and `title`. The Spring Data JPA repository should provide a query scoped by both ID and tenant:
 
 ```java
 interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
@@ -185,9 +185,9 @@ interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ```
 
-Không dùng `findById(orderId)` rồi giả định chỉ vì ID hợp lệ thì đơn hàng thuộc tenant người gọi. Một phép tìm có điều kiện tenant tạo thêm ranh giới dữ liệu và giúp giảm rủi ro bỏ sót kiểm tra trong nhánh nghiệp vụ khác.
+Do not call `findById(orderId)` and assume that just because the ID is valid, the order belongs to the caller's tenant. A tenant-conditioned lookup creates an extra data boundary and reduces the risk of missing a check in another business branch.
 
-Tiếp theo định nghĩa policy bean. Nó kiểm tra đồng thời token, tenant, scope và quyền đối với bản ghi:
+Next, define a policy bean. It checks the token, tenant, scope, and record-level permission together:
 
 ```java
 @Component("orderPolicy")
@@ -220,7 +220,7 @@ class OrderPolicy {
             return false;
         }
 
-        // Chỉ truy vấn sau khi tenant từ JWT đã khớp tenant yêu cầu.
+        // Only query after the tenant from the JWT matches the requested tenant.
         return repository.findByIdAndTenantId(orderId, tenantId)
             .map(order -> canAccessLoaded(auth, tenantId, order, requiredScope))
             .orElse(false);
@@ -260,25 +260,25 @@ class OrderPolicy {
 }
 ```
 
-**Vì sao policy nhận cả `tenantId` và `orderId`?** Tenant từ URL là đối tượng được yêu cầu, còn tenant trong JWT xác định phạm vi danh tính có quyền truy cập. Bản ghi cũng phải thuộc đúng tenant đó. Kiểm tra cả ba tránh trường hợp quên một mối quan hệ quan trọng.
+**Why does the policy accept both `tenantId` and `orderId`?** The tenant from the URL is the requested target, while the tenant in the JWT defines the identity's authorized scope. The record itself must also belong to that same tenant. Checking all three avoids overlooking a critical link.
 
-Policy này dùng `ROLE_TENANT_ADMIN` trong tenant hiện tại. Nếu tenant admin có quyền khác với owner, chẳng hạn chỉ được đọc mà không sửa, hãy tách quy tắc `canRead` và `canRename` thay vì dùng chung quyền như ví dụ.
+This policy grants `ROLE_TENANT_ADMIN` access within the current tenant. If a tenant admin has different permissions from an owner—for instance, read-only without edit rights—separate the `canRead` and `canRename` rules rather than sharing the same permission as in this example.
 
-### Giới hạn của `@WithMockUser`
+### Limitations of `@WithMockUser`
 
-Policy trên yêu cầu `JwtAuthenticationToken` và các claim `tenant_id`/`sub`. Một test chỉ dùng:
+The policy above requires a `JwtAuthenticationToken` and the `tenant_id`/`sub` claims. A test using only:
 
 ```java
 @WithMockUser(username = "alice", roles = "USER")
 ```
 
-không tự có hai claim đó và cũng không tạo `JwtAuthenticationToken`. Nếu áp dụng y nguyên, policy sẽ trả `false`. Trong test cho **ứng dụng dùng JWT**, hãy dùng `jwt()` (MockMvc), `mockJwt()` (WebFlux) hoặc một `@WithSecurityContext` factory được xây theo kiểu Authentication của ứng dụng.
+does not automatically carry those two claims and does not create a `JwtAuthenticationToken`. Applied as-is, the policy will return `false`. In tests for a **JWT-based application**, use `jwt()` (MockMvc), `mockJwt()` (WebFlux), or a `@WithSecurityContext` factory tailored to the application's Authentication type.
 
-Với ứng dụng dùng session login, policy nên nhận principal chuyên biệt của domain, hoặc tra cứu tenant membership bằng `Authentication.getName()` từ server; không ép ứng dụng session phải dùng `JwtAuthenticationToken` chỉ để chạy theo ví dụ JWT này.
+For session-login applications, the policy should accept a domain-specific principal, or look up tenant membership on the server using `Authentication.getName()`; do not force a session application to use `JwtAuthenticationToken` just to match this JWT example.
 
-## 8. Gắn policy vào service và giữ điều kiện tenant khi truy vấn
+## 8. Attaching the Policy to the Service and Keeping Tenant Conditions in Queries
 
-Service thực hiện quyền ở ranh giới nghiệp vụ:
+The service enforces permissions at the business boundary:
 
 ```java
 @Service
@@ -317,7 +317,7 @@ class OrderService {
             .findByIdAndTenantId(orderId, tenantId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 
-        // Kiểm tra lại quyền trên bản ghi sẽ sửa trong transaction.
+        // Re-check permissions on the record to be modified inside the transaction.
         Authentication auth =
             SecurityContextHolder.getContext().getAuthentication();
         if (!policy.canAccessLoaded(
@@ -325,7 +325,7 @@ class OrderService {
             throw new AccessDeniedException("Cannot update order");
         }
 
-        order.setTitle(request.title()); // JPA dirty checking trong transaction
+        order.setTitle(request.title()); // JPA dirty checking within the transaction
     }
 }
 
@@ -334,9 +334,9 @@ record OrderView(UUID id, String title) {}
 record RenameOrderRequest(String title) {}
 ```
 
-Annotation `@P` ở đây đến từ `org.springframework.security.access.method.P`, giúp SpEL nhận đúng `#tenantId` và `#orderId` ngay cả khi cấu hình compiler không giữ tên tham số. Đoạn ví dụ giả định `OrderEntity` là JPA entity có getters và setter phù hợp.
+The `@P` annotation here comes from `org.springframework.security.access.method.P`, ensuring SpEL resolves `#tenantId` and `#orderId` reliably even if compiler settings do not preserve parameter names. The snippet assumes `OrderEntity` is a JPA entity with appropriate getters and setters.
 
-Controller chỉ truyền tham số request vào service; không tự xác nhận quyền dựa trên giá trị từ client:
+The controller simply passes request parameters to the service; it does not validate permissions based on client-supplied values:
 
 ```java
 @RestController
@@ -367,19 +367,19 @@ class OrderController {
 }
 ```
 
-Ví dụ kiểm tra ownership ở cả `@PreAuthorize` và bên trong thao tác sửa. Lý do: kết quả kiểm tra trước service có thể trở nên cũ nếu quyền sở hữu/tài nguyên thay đổi đồng thời; đối với cập nhật quan trọng, cần đảm bảo điều kiện tenant/owner vẫn đúng **tại thời điểm ghi**.
+The example checks ownership both in `@PreAuthorize` and inside the write operation. The reason: an evaluation before the service runs can become stale if ownership or the resource changes concurrently; for critical updates, ensure the tenant/owner condition still holds **at write time**.
 
-Để tránh lỗi **time-of-check/time-of-use (TOCTOU)**, ngoài việc kiểm tra trong transaction, có thể dùng câu lệnh `UPDATE ... WHERE id = ? AND tenant_id = ? AND owner_subject = ?` hoặc cơ chế locking/versioning phù hợp, rồi kiểm tra số hàng thực sự được cập nhật. Những biện pháp này quan trọng với thao tác có concurrency cao hoặc dữ liệu ownership có thể thay đổi. Nếu chính sách cho tenant admin sửa mọi đơn hàng trong tenant, câu lệnh cập nhật cần phản ánh chính xác hai nhánh quyền đó.
+To prevent **time-of-check/time-of-use (TOCTOU)** bugs, in addition to checking inside the transaction, you can use an `UPDATE ... WHERE id = ? AND tenant_id = ? AND owner_subject = ?` statement or appropriate locking/versioning, then verify the number of rows actually updated. These measures matter for high-concurrency operations or mutable ownership data. If the policy allows a tenant admin to modify any order in the tenant, the update statement must accurately reflect both permission branches.
 
-**Giới hạn hiệu năng:** Ví dụ `@PreAuthorize` và service đọc repository hai lần để dễ diễn giải. Trong ứng dụng thực tế có thể thiết kế một service duy nhất tải bản ghi theo tenant, kiểm quyền trên bản ghi vừa tải và thực hiện thao tác trong transaction, hoặc dùng query điều kiện để giảm lần truy vấn. Không nên hy sinh tính nhất quán vì muốn viết policy ngắn.
+**Performance caveat:** The example `@PreAuthorize` and service read the repository twice for clarity. In a production application, you can design a single service method that loads the record by tenant, checks permissions on the loaded record, and performs the operation within a transaction, or uses conditional queries to reduce round-trips. Never sacrifice consistency just to shorten a policy expression.
 
-## 9. MockMvc: kiểm thử quyền truy cập trên đối tượng thật
+## 9. MockMvc: Testing Access Control on Real Objects
 
-Để chứng minh cả HTTP rule lẫn `@PreAuthorize`, nên dùng test chạy qua **security filter chain và service thật**. Nếu dùng `@WebMvcTest` rồi mock toàn bộ `OrderService`, phương thức service với `@PreAuthorize` có thể không được gọi; kết quả `200` hoặc `403` từ HTTP slice chưa chứng minh ownership.
+To prove both HTTP rules and `@PreAuthorize`, use tests that run through the **real security filter chain and real service**. If you use `@WebMvcTest` and mock the entire `OrderService`, the service method with `@PreAuthorize` may never be invoked; a `200` or `403` from the HTTP slice alone does not prove ownership enforcement.
 
-Một lựa chọn là `@SpringBootTest` + `@AutoConfigureMockMvc`, giữ service và policy thực, còn repository được giả lập có kiểm soát cho ca quyền. Các ví dụ dưới đây giả định test dùng Spring Boot 3.4+ có `@MockitoBean`; ở phiên bản cũ, điều chỉnh sang cơ chế mock bean được hỗ trợ. Với `@SpringBootTest`, context còn cần `JwtDecoder` hợp lệ hoặc bean decoder giả lập để khởi tạo Resource Server, dù `jwt()` có thể bỏ qua bước decoder trong request test.
+One option is `@SpringBootTest` + `@AutoConfigureMockMvc`, keeping the real service and policy while mocking the repository in a controlled manner for permission tests. The examples below assume Spring Boot 3.4+ with `@MockitoBean`; on older versions, adjust to the supported mock bean mechanism. With `@SpringBootTest`, the context also needs a valid `JwtDecoder` or mock decoder bean to initialize the Resource Server, even though `jwt()` may bypass the decoder step during request execution.
 
-Fixture giả định:
+Fixture setup:
 
 ```java
 static final UUID A1 = UUID.fromString(
@@ -400,9 +400,9 @@ void fixture() {
 }
 ```
 
-Trong ví dụ, `OrderEntity(...)` là constructor test nhận `id`, `tenantId`, `ownerSubject`, `title`. Các phép thử dùng static import của Mockito `when`, Spring Security Test `jwt`, và MockMvc `get`, `patch`, `status`.
+In this example, `OrderEntity(...)` is a test constructor taking `id`, `tenantId`, `ownerSubject`, and `title`. The tests use static imports for Mockito's `when`, Spring Security Test's `jwt`, and MockMvc's `get`, `patch`, and `status`.
 
-Tạo một helper để cấp danh tính có tenant cùng authority:
+Create a helper to supply an identity with a tenant and authorities:
 
 ```java
 private RequestPostProcessor principal(
@@ -420,9 +420,9 @@ private RequestPostProcessor principal(
 }
 ```
 
-### Ca dương và ca âm cho cùng một đơn hàng
+### Positive and Negative Cases for the Same Order
 
-Các phương thức sau nằm trong lớp test có `@Autowired MockMvc mvc` và fixture ở trên:
+The following methods belong in a test class with `@Autowired MockMvc mvc` and the fixture above:
 
 ```java
 @Test
@@ -479,11 +479,11 @@ void anonymousMustAuthenticate() throws Exception {
 }
 ```
 
-Test về owner và tenant cố ý cấp **cùng scope `SCOPE_orders.read`** để lỗi `403` đến từ policy nghiệp vụ thay vì thiếu scope. Ngược lại, test thiếu scope dùng đúng owner/tenant để cô lập điều kiện ở tầng HTTP.
+The owner and tenant tests intentionally grant the **same `SCOPE_orders.read` scope** so that a `403` comes from the business policy rather than a missing scope. Conversely, the missing-scope test uses the valid owner and tenant to isolate the HTTP-layer condition.
 
-### Kiểm thử thao tác ghi và tác dụng phụ
+### Testing Write Operations and Side Effects
 
-Với Bearer Resource Server không dùng cookie phiên như ví dụ, CSRF đã được tắt cho API này. Nếu ứng dụng dùng session/cookie, test `PATCH` phải gửi CSRF hợp lệ để không nhầm `403` từ CSRF với `403` từ quyền đối tượng.
+For a Bearer Resource Server not using session cookies as in this example, CSRF is disabled for this API. If your application uses sessions/cookies, `PATCH` tests must send a valid CSRF token so you do not confuse a CSRF `403` with an object-permission `403`.
 
 ```java
 @Test
@@ -514,28 +514,28 @@ void ownerWithoutWriteScopeCannotRename() throws Exception {
 }
 ```
 
-Với fixture repository mock, có thể giữ một tham chiếu `OrderEntity` và so sánh `title` sau request bị cấm để kiểm tra service không chạy nhánh sửa. **Không** được coi đó là bằng chứng persistence thật không bị thay đổi. Cần bổ sung integration test dùng database test và đọc lại bản ghi sau request `403`, đặc biệt với thao tác ghi có side effect hoặc sự kiện bất đồng bộ.
+With a mocked repository fixture, you can hold a reference to the `OrderEntity` and check its `title` after a forbidden request to verify the service did not run the update branch. **Never** treat that as proof that real persistence was not modified. Add an integration test using a test database and re-read the record after a `403` request, especially for writes with side effects or asynchronous events.
 
-### Phân biệt mock repository và test database
+### Distinguishing Mocked Repository Tests from Database Tests
 
-| Kiểu test | Có thể chứng minh | Chưa chứng minh đầy đủ |
+| Test type | What it can prove | What it does not fully prove |
 | --- | --- | --- |
-| MockMvc + service/policy thật, repository mock | Filter chain, method security, logic owner/tenant theo dữ liệu giả lập | SQL thật có lọc tenant đúng không, race condition, transaction ghi |
-| `@DataJpaTest`/repository integration | Query `findByIdAndTenantId`, mapping database, giới hạn tenant | Toàn bộ chuỗi HTTP security |
-| End-to-end/integration với DB thật hoặc Testcontainers | Request → xác thực/authorization → service → truy vấn → dữ liệu | Việc token giả lập được kiểm tra chữ ký, trừ khi thực sự gửi Bearer token qua decoder |
+| MockMvc + real service/policy, mocked repository | Filter chain, method security, owner/tenant logic against fixture data | Whether real SQL filters by tenant properly, race conditions, write transactions |
+| `@DataJpaTest`/repository integration | `findByIdAndTenantId` query, database mapping, tenant isolation | The full HTTP security chain |
+| End-to-end/integration with real DB or Testcontainers | Request → authentication/authorization → service → query → data | Signature validation of mocked tokens, unless a real Bearer token is sent through the decoder |
 
-Nên có ít nhất một test đối chiếu truy vấn thật:
+You should have at least one test verifying the real query:
 
 ```java
 assertThat(repository.findByIdAndTenantId(A1, "tenant-a")).isPresent();
 assertThat(repository.findByIdAndTenantId(A1, "tenant-b")).isEmpty();
 ```
 
-Đặt các assert này trong test repository sử dụng database fixture thực; không dùng chúng làm bằng chứng truy vấn SQL nếu repository đang bị mock.
+Place these assertions in a repository test backed by real database fixtures; do not use them as proof of SQL queries if the repository is mocked.
 
-## 10. Reactive/WebFlux: giữ tenant trong Reactor Context
+## 10. Reactive/WebFlux: Keeping Tenant in the Reactor Context
 
-Trên WebFlux, HTTP authorization dùng `SecurityWebFilterChain`. Có thể giữ cùng quy tắc về scope:
+On WebFlux, HTTP authorization uses `SecurityWebFilterChain`. You can keep the same scope rules:
 
 ```java
 @Configuration
@@ -559,9 +559,9 @@ class ReactiveOrderSecurityConfig {
 }
 ```
 
-Trong WebFlux, không lấy danh tính bằng cách trông chờ `SecurityContextHolder` dạng `ThreadLocal` tồn tại xuyên suốt một luồng reactive. Dùng `ReactiveSecurityContextHolder` hoặc truyền principal đã được kiểm chứng qua phương thức service.
+In WebFlux, do not retrieve identity by expecting Servlet's `ThreadLocal`-based `SecurityContextHolder` to persist across a reactive stream. Use `ReactiveSecurityContextHolder` or pass the verified principal into the service method.
 
-Ví dụ service Reactive dùng `ReactiveOrderRepository` với phương thức `Mono<OrderEntity> findByIdAndTenantId(UUID id, String tenantId)`:
+Reactive service example using `ReactiveOrderRepository` with `Mono<OrderEntity> findByIdAndTenantId(UUID id, String tenantId)`:
 
 ```java
 @Service
@@ -606,9 +606,9 @@ class ReactiveOrderService {
 }
 ```
 
-Code trên kiểm tra tenant và ownership trong reactive pipeline, còn `SecurityWebFilterChain` kiểm tra scope đọc trước khi đi vào handler. Nếu service được gọi từ nguồn khác HTTP, nên chuyển điều kiện scope vào policy/service để bảo vệ toàn bộ entry point. Việc dùng repository đồng bộ chặn thread trong WebFlux có thể gây vấn đề hiệu năng; cần chọn driver/repository Reactive phù hợp hoặc bố trí blocking IO đúng cách.
+The code above checks tenant and ownership inside the reactive pipeline, while `SecurityWebFilterChain` checks the read scope before entering the handler. If the service can be invoked from outside HTTP, move the scope condition into the policy/service as well to protect all entry points. Using a blocking synchronous repository in WebFlux can cause performance problems; choose an appropriate Reactive driver/repository or isolate blocking I/O properly.
 
-Test WebFlux giả lập JWT bằng `mockJwt()` trong `SecurityMockServerConfigurers`:
+WebFlux tests simulate JWTs using `mockJwt()` in `SecurityMockServerConfigurers`:
 
 ```java
 @Test
@@ -636,68 +636,68 @@ void reactiveOtherTenantCannotRead() {
 }
 ```
 
-Đoạn test giả định `WebTestClient client` đã được gắn vào ứng dụng Reactive và repository test trả về bản ghi A1; nếu không có bản ghi/fixture, ca được phép có thể trả `404`. Dùng `@WebFluxTest` kèm import service và cấu hình bảo mật, hoặc full integration context tương ứng. `mockJwt()` không xác minh chữ ký token thật; khi kiểm tra authentication pipeline, cần test với Bearer token thật và Reactive JWT decoder.
+This snippet assumes `WebTestClient client` is bound to the Reactive application and the test repository returns record A1; without that record/fixture, the permitted case may return `404`. Use `@WebFluxTest` importing the service and security configuration, or a full integration context accordingly. `mockJwt()` does not verify real token signatures; when testing the authentication pipeline, test with a real Bearer token and Reactive JWT decoder.
 
-## 11. 403 hay 404 cho tài nguyên ngoài phạm vi?
+## 11. 403 or 404 for Out-of-Scope Resources?
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
-| Chiến lược | Ý nghĩa | Lợi ích và yêu cầu |
+| Strategy | Meaning | Benefits and requirements |
 | --- | --- | --- |
-| **403 Forbidden** | Đối tượng bị policy từ chối | Dễ phản ánh quyết định authorization, nhưng cần chú ý không tiết lộ sự tồn tại của đối tượng qua khác biệt phản hồi |
-| **404 Not Found** | Không cung cấp thông tin về tài nguyên ngoài phạm vi cho người gọi | Hữu ích để giảm khả năng liệt kê ID; cần áp dụng nhất quán giữa bản ghi không tồn tại và bản ghi không được phép xem |
+| **403 Forbidden** | Object was rejected by policy | Clearly reflects authorization decisions, though care is needed not to leak object existence through response differences |
+| **404 Not Found** | Reveals nothing about out-of-scope resources to the caller | Helps hinder ID enumeration; must be applied consistently between nonexistent records and unauthorized records |
 
-Ví dụ `OrderPolicy` ở mục 7 trả `false` nếu repository không thấy bản ghi trong tenant, nên `@PreAuthorize` thường trả **403** cho cả đối tượng không tồn tại trong tenant. Nếu API chọn `404` cho tài nguyên không được phép, hãy thiết kế luồng truy vấn/exception handler thống nhất, đồng thời duy trì nguyên tắc **không đọc hoặc trả dữ liệu ngoài tenant**.
+The `OrderPolicy` example in section 7 returns `false` if the repository finds no record in the tenant, so `@PreAuthorize` typically returns **403** even for objects that do not exist in the tenant. If your API chooses `404` for unauthorized resources, design a uniform query/exception-handling flow while keeping the rule **never to read or return data outside the tenant**.
 
-Đừng dựa duy nhất vào `404` như một biện pháp bảo mật: kể cả khi che giấu status, khác biệt thời gian xử lý, response body hoặc side effect vẫn có thể làm lộ thông tin. Quan trọng hơn là quyền được kiểm tra và dữ liệu chỉ được truy vấn trong phạm vi hợp lệ.
+Never rely solely on `404` as a security control: even when hiding the status code, differences in response timing, response body, or side effects can still leak information. More importantly, ensure permissions are verified and data is only queried within the valid scope.
 
-## 12. Danh sách, tìm kiếm, thống kê và các đường truy cập khác
+## 12. Listings, Search, Aggregations, and Other Access Paths
 
-Kiểm tra quyền của `GET /orders/{id}` chưa đủ nếu API còn:
+Checking authorization on `GET /orders/{id}` is not enough if the API also exposes:
 
-- `GET /orders` hoặc tìm kiếm theo điều kiện: truy vấn phải giới hạn tenant và phạm vi được phép của người gọi.
-- Export CSV/PDF, báo cáo tổng hợp: phải áp dụng cùng quy tắc tenant/ownership trước khi sinh file hoặc tổng hợp dữ liệu.
-- Download attachment, lấy ảnh, lịch sử cập nhật: các URL liên quan cũng phải gắn tenant và parent resource.
-- API batch hoặc bulk update: kiểm tra **từng đối tượng** được yêu cầu, hoặc dùng câu truy vấn có điều kiện tenant/owner bảo đảm không cập nhật vượt phạm vi.
-- WebSocket, background job hoặc message consumer: khi không có HTTP request, không thể phụ thuộc hoàn toàn vào `SecurityContext` của request; phải truyền và kiểm chứng chủ thể/tenant theo ngữ cảnh nghiệp vụ.
+- `GET /orders` or filtered search: queries must restrict by tenant and the caller's allowed scope.
+- CSV/PDF exports, summary reports: must enforce the same tenant/ownership rules before generating files or aggregating data.
+- Attachment downloads, image fetches, update history: related URLs must also bind to the tenant and parent resource.
+- Batch APIs or bulk updates: check **every requested object**, or use queries with tenant/owner predicates guaranteeing updates cannot cross boundaries.
+- WebSockets, background jobs, or message consumers: without an HTTP request, you cannot rely solely on a request `SecurityContext`; propagate and validate the principal/tenant in the business context.
 
-Ví dụ query danh sách cho user thông thường:
+Example listing query for a regular user:
 
 ```java
 List<OrderEntity> findAllByTenantIdAndOwnerSubject(
     String tenantId, String ownerSubject);
 ```
 
-Với tenant admin, có thể dùng `findAllByTenantId(tenantId)` **sau khi** đã xác minh vai trò của principal trong tenant được yêu cầu. Tránh truy vấn `findAll()` rồi lọc bằng Java sau khi đã tải dữ liệu của mọi tenant: dễ rò rỉ trong logs, cache, pagination và tốn tài nguyên.
+For a tenant admin, `findAllByTenantId(tenantId)` can be used **after** verifying the principal's role within the requested tenant. Avoid calling `findAll()` and filtering in Java after loading every tenant's data: it risks leaks in logs, caches, and pagination while wasting resources.
 
-Nếu dùng ORM hỗ trợ tenant filter, database row-level security hoặc partition theo tenant, các lớp này hữu ích như **defense in depth**; không thay thế việc kiểm chứng nguồn tenant và quyền trên đối tượng.
+If using an ORM with tenant filters, database row-level security, or tenant partitioning, those layers are useful as **defense in depth**; they do not replace verifying the tenant source and object-level permissions.
 
-## 13. Những lỗi kiểm thử khiến tưởng rằng ownership đã được bảo vệ
+## 13. Testing Mistakes That Create the Illusion Ownership Is Protected
 
-| Lỗi | Vì sao nguy hiểm | Test/cách sửa |
+| Mistake | Why it is dangerous | Test/fix |
 | --- | --- | --- |
-| Chỉ dùng `@WithMockUser(roles = "USER")` với policy đòi JWT tenant claim | Fixture không có `tenant_id`, mọi ca âm `403` có thể xanh sai nguyên nhân | Dùng `jwt()`/`mockJwt()` hoặc domain principal đúng kiểu |
-| Chỉ test cùng tenant, cùng owner | Không phát hiện IDOR hoặc xuyên tenant | Thêm **cùng tenant khác owner** và **khác tenant cùng scope** |
-| Chỉ kiểm tra status `403` | CSRF, thiếu scope hoặc routing có thể là nguyên nhân | Cấp scope/CSRF hợp lệ trước khi thử owner/tenant |
-| Mock toàn bộ service có `@PreAuthorize` | Method security trên bean thật không chạy | Test service thật qua Spring proxy |
-| Dùng `findById(id)` cho dữ liệu nhiều tenant | Dễ quên kiểm soát tenant khi code thay đổi | Test query thật `findByIdAndTenantId` và các mutation |
-| Dùng role `ADMIN` toàn cục cho quản trị tenant | Admin tenant B có thể xem dữ liệu tenant A | Luôn gắn role với membership/tenant đang được kiểm chứng |
-| Tin `X-Tenant-Id` hoặc `tenantId` do client gửi | Dễ giả mạo phạm vi tenant | So khớp với claim được xác minh hoặc membership ở server |
-| Chỉ giả lập JWT, không có test decoder | Không phát hiện token sai chữ ký/issuer/hết hạn | Integration test gửi Bearer token qua decoder |
-| Test request bị chặn nhưng không kiểm dữ liệu | Side effect vẫn có thể xảy ra trước khi trả lỗi | Kiểm tra DB, event hoặc state sau ca âm |
+| Using only `@WithMockUser(roles = "USER")` with a policy expecting a JWT tenant claim | Fixture lacks `tenant_id`; every negative `403` test may pass for the wrong reason | Use `jwt()`/`mockJwt()` or the matching domain principal type |
+| Testing only same tenant, same owner | Misses IDOR or cross-tenant leaks | Add **same tenant, different owner** and **different tenant, same scope** |
+| Asserting only status `403` | CSRF, missing scope, or routing might be the real cause | Supply valid scope/CSRF before testing owner/tenant |
+| Mocking the entire service that holds `@PreAuthorize` | Method security on the real bean does not run | Test the real service through the Spring proxy |
+| Using `findById(id)` on multi-tenant data | Easy to forget tenant enforcement as code evolves | Test real `findByIdAndTenantId` queries and mutations |
+| Using a global `ADMIN` role for tenant administration | Tenant B admin can view tenant A data | Always bind the role to verified membership/tenant |
+| Trusting client-sent `X-Tenant-Id` or `tenantId` | Trivial to spoof tenant scope | Match against verified claim or server-side membership |
+| Only mocking JWTs without decoder tests | Fails to catch invalid signature/issuer/expired tokens | Add integration tests sending Bearer tokens through the decoder |
+| Testing blocked requests without checking data | Side effects may still occur before an error is returned | Verify DB, events, or state after negative cases |
 
-### Phân biệt 401, 403, 404 và CSRF
+### Distinguishing 401, 403, 404, and CSRF
 
-- `401 Unauthorized`: thường khi Bearer token thiếu hoặc không hợp lệ; phụ thuộc cấu hình authentication entry point.
-- `403 Forbidden`: principal có xác thực nhưng thiếu scope/role, hoặc bị policy nghiệp vụ từ chối; cũng có thể do CSRF trong cấu hình áp dụng CSRF.
-- `404 Not Found`: tài nguyên không tồn tại trong phạm vi truy vấn, hoặc API chủ động che giấu sự tồn tại của tài nguyên bị cấm.
-- `302 Found`: ứng dụng form login có thể chuyển anonymous đến trang đăng nhập thay vì `401`.
+- `401 Unauthorized`: typically when a Bearer token is missing or invalid; depends on the authentication entry point configuration.
+- `403 Forbidden`: principal is authenticated but lacks the scope/role, or was rejected by business policy; can also come from CSRF in CSRF-enabled configurations.
+- `404 Not Found`: resource does not exist in the query scope, or the API intentionally conceals unauthorized resources.
+- `302 Found`: form-login applications may redirect anonymous users to the login page instead of `401`.
 
-Trong API Bearer token không dùng cookie của ví dụ, CSRF được tắt. Khi chuyển ví dụ sang cookie/session, hãy bổ sung `csrf()` với MockMvc hoặc `csrf()` của WebFlux Test cho thao tác ghi và kiểm thử CSRF riêng. Nếu một ca âm nhận `403`, phải biết filter hoặc service nào đã từ chối trước khi coi test là bằng chứng của ownership.
+In the cookie-free Bearer-token API example, CSRF is disabled. When adapting the example to cookies/sessions, add MockMvc `csrf()` or WebFlux Test `csrf()` for write operations and test CSRF separately. Whenever a negative case receives `403`, identify which filter or service denied it before treating the test as proof of ownership enforcement.
 
-## 14. Thực hành: phá vỡ rồi sửa một ranh giới tenant
+## 14. Practice: Break and Then Fix a Tenant Boundary
 
-Một hệ thống tài liệu có endpoint:
+A document system exposes these endpoints:
 
 ```text
 GET    /api/tenants/{tenantId}/documents/{documentId}
@@ -705,20 +705,20 @@ PATCH  /api/tenants/{tenantId}/documents/{documentId}
 GET    /api/tenants/{tenantId}/documents
 ```
 
-Chính sách:
+Policy:
 
-- Người đọc cần `SCOPE_documents.read`; người sửa cần `SCOPE_documents.write`.
-- Thành viên thường chỉ đọc/sửa tài liệu do mình sở hữu trong tenant hợp lệ.
-- `ROLE_TENANT_ADMIN` có quyền xem/sửa tài liệu của các thành viên trong **tenant của chính mình**, khi cũng có scope tương ứng.
-- Người thuộc tenant khác không được xem tài liệu, kể cả biết ID hoặc có role admin của tenant bên kia.
+- Readers need `SCOPE_documents.read`; editors need `SCOPE_documents.write`.
+- Regular members may read/edit only documents they own within a valid tenant.
+- `ROLE_TENANT_ADMIN` may view/edit documents belonging to members within **their own tenant**, when also holding the corresponding scope.
+- Users from another tenant may not view documents, even if they know the ID or hold an admin role in the other tenant.
 
-Hãy thực hiện:
+Complete these steps:
 
-1. Tạo dữ liệu tối thiểu hai tenant; trong tenant A có ít nhất hai người dùng sở hữu hai tài liệu khác nhau.
-2. Viết các matcher cho HTTP method và scope, kết thúc bằng `denyAll()`.
-3. Viết policy ở service kiểm chứng tenant từ principal đáng tin cậy, ownership hoặc tenant-admin; repository luôn lọc dữ liệu theo tenant.
-4. Viết các test MockMvc/WebTestClient: chủ sở hữu được đọc, người khác cùng tenant bị từ chối, admin cùng tenant được đọc, admin tenant khác bị từ chối, thiếu scope bị từ chối, anonymous phải xác thực.
-5. Với `PATCH`, xác minh tài liệu **không thay đổi** sau các request sai owner/tenant hoặc thiếu scope. Với `GET` danh sách, xác minh không trả tài liệu ngoài tenant hoặc của người dùng khác.
-6. Bổ sung test database cho query tenant và integration test Bearer token thật khi ứng dụng cần chứng minh decoder/claim đáng tin cậy.
+1. Create fixture data for at least two tenants; within tenant A, have at least two users owning two different documents.
+2. Write matchers for HTTP methods and scopes, ending with `denyAll()`.
+3. Write a service-layer policy verifying the tenant from a trusted principal, ownership, or tenant-admin role; ensure the repository always filters data by tenant.
+4. Write MockMvc/WebTestClient tests: owner can read, another user in the same tenant is denied, same-tenant admin can read, other-tenant admin is denied, missing scope is denied, anonymous must authenticate.
+5. For `PATCH`, verify that the document **remains unchanged** after wrong-owner/wrong-tenant or missing-scope requests. For the `GET` listing, verify no documents from other tenants or other users are returned.
+6. Add database tests for tenant queries and real Bearer-token integration tests when the application needs to prove trusted decoding/claims.
 
-**Tiêu chí hoàn thành:** mỗi hàng của ma trận có ca kiểm thử dương hoặc âm thể hiện đúng ranh giới; scope ở HTTP không thể thay thế quyền owner/tenant; service và dữ liệu cùng áp dụng ràng buộc tenant; một tài khoản dù biết ID cũng không thể đọc/sửa bản ghi ngoài quyền của mình; các request bị cấm không làm thay đổi dữ liệu.
+**Completion criteria:** every row of the matrix has a positive or negative test verifying the exact boundary; HTTP scopes never substitute for owner/tenant checks; service and data layers both enforce tenant constraints; an account knowing an ID still cannot read/modify records outside its rights; and forbidden requests cause no data changes.

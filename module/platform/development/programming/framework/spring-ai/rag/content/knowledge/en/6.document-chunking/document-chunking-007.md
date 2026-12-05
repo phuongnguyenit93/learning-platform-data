@@ -1,65 +1,65 @@
-# Giữ metadata nguồn khi tách một tài liệu thành nhiều đoạn
+# Preserving Source Metadata When Splitting a Document Into Multiple Chunks
 
-Trong ứng dụng **SPRING_AI_RAG**, một tài liệu nguồn có thể được tách thành hàng chục hoặc hàng nghìn chunk trước khi tạo embedding và ghi vào vector store. Sau khi tách, mỗi chunk phải giữ được mối liên hệ với tài liệu gốc: nó đến từ file nào, phiên bản nào, tenant nào, trang hoặc mục nào, được nạp trong lần chạy nào và có thể mở lại nguồn ở đâu.
+In a **SPRING_AI_RAG** application, a single source document can be split into dozens or thousands of chunks before generating embeddings and writing them to a vector store. After splitting, each chunk must retain its link to the original document: which file it came from, which version, which tenant, which page or section, which ingestion run processed it, and where the source can be reopened.
 
-Nếu chỉ lưu nội dung chunk và vector, hệ thống có thể tìm được một đoạn có vẻ phù hợp nhưng không biết đoạn đó thuộc tài liệu nào hoặc ở vị trí nào. Khi cần dẫn nguồn, xử lý tài liệu hết hiệu lực, xóa dữ liệu theo yêu cầu hoặc điều tra câu trả lời sai, việc thiếu metadata khiến ứng dụng không thể truy ngược chính xác. Vì vậy, metadata nguồn cần đi cùng nội dung xuyên suốt pipeline đọc, chuẩn hóa, chia đoạn, embedding, lưu trữ và truy xuất.
+If you store only the chunk content and its vector, the system may find a passage that looks relevant without knowing which document or location it belongs to. When you need to cite sources, expire outdated documents, delete data on request, or investigate wrong answers, missing metadata prevents the application from tracing back accurately. Therefore, source metadata must travel alongside the content throughout reading, normalization, splitting, embedding, storage, and retrieval.
 
-## 1. Metadata nguồn là dấu vết của tài liệu
+## 1. Source Metadata Is the Document's Trail
 
-Metadata nguồn mô tả tài liệu trước khi chia đoạn. Ví dụ, một file `security-policy-v3.pdf` có thể có các thuộc tính:
+Source metadata describes a document before splitting. For example, a file `security-policy-v3.pdf` might carry these attributes:
 
-| Metadata nguồn | Ví dụ | Mục đích |
+| Source Metadata | Example | Purpose |
 | --- | --- | --- |
-| `source_document_id` | `SEC-POLICY-001` | Định danh ổn định của tài liệu logic |
-| `source_version` | `3.0` | Phiên bản nội dung nguồn |
-| `source_ref` | `repo://policies/security/SEC-POLICY-001` | Tham chiếu để tra cứu tài liệu gốc |
-| `source_filename` | `security-policy-v3.pdf` | Tên file để hiển thị và điều tra |
-| `source_checksum` | `sha256:...` | Phát hiện file nguồn thay đổi |
-| `tenant_id` | `tenant-42` | Phạm vi dữ liệu do máy chủ xác định |
-| `language` | `vi-VN` | Ngôn ngữ nội dung |
-| `ingestion_run_id` | `ing-2026-11-28-001` | Lần pipeline đã xử lý tài liệu |
-| `ingested_at_epoch_ms` | `1795852800000` | Thời điểm nạp vào hệ thống |
+| `source_document_id` | `SEC-POLICY-001` | Stable identifier of the logical document |
+| `source_version` | `3.0` | Source content version |
+| `source_ref` | `repo://policies/security/SEC-POLICY-001` | Reference for looking up the original document |
+| `source_filename` | `security-policy-v3.pdf` | File name for display and investigation |
+| `source_checksum` | `sha256:...` | Detects whether the source file changed |
+| `tenant_id` | `tenant-42` | Server-determined data scope |
+| `language` | `vi-VN` | Content language |
+| `ingestion_run_id` | `ing-2026-11-28-001` | Pipeline run that processed the document |
+| `ingested_at_epoch_ms` | `1795852800000` | Timestamp when ingested into the system |
 
-Sau khi chia, mỗi chunk cần thêm metadata riêng như `chunk_index`, `chunk_count`, `chunking_version` và `chunk_id`. Một số metadata nguồn được sao chép vào tất cả chunk để có thể lọc từng chunk độc lập. Những metadata khác như vị trí ký tự hoặc trang có thể cần tính lại theo chunk.
+After splitting, each chunk needs its own metadata such as `chunk_index`, `chunk_count`, `chunking_version`, and `chunk_id`. Some source metadata is copied onto every chunk so each chunk can be filtered independently. Other metadata, such as character offsets or page coordinates, may need to be recomputed per chunk.
 
 ```mermaid
 flowchart TD
-    A[Tài liệu nguồn] --> B[Document nguồn + metadata]
+    A[Source document] --> B[Source Document + metadata]
     B --> C[DocumentTransformer / TokenTextSplitter]
-    C --> D1[Chunk 0 + metadata nguồn + metadata chunk]
-    C --> D2[Chunk 1 + metadata nguồn + metadata chunk]
-    C --> D3[Chunk n + metadata nguồn + metadata chunk]
+    C --> D1[Chunk 0 + source metadata + chunk metadata]
+    C --> D2[Chunk 1 + source metadata + chunk metadata]
+    C --> D3[Chunk n + source metadata + chunk metadata]
     D1 --> E[Embedding]
     D2 --> E
     D3 --> E
     E --> F[Vector store]
-    F --> G[Truy xuất chunk]
-    G --> H[Tra cứu metadata nguồn và vị trí]
-    H --> I[Câu trả lời và citation]
+    F --> G[Retrieve chunk]
+    G --> H[Look up source and location metadata]
+    H --> I[Answer and citations]
 ```
 
-## 2. Phân biệt metadata nguồn và metadata chunk
+## 2. Distinguishing Source Metadata From Chunk Metadata
 
-Không nên gom mọi thuộc tính vào một nhóm chung. Hai lớp metadata trả lời hai câu hỏi khác nhau:
+Do not lump all attributes into a single undifferentiated bucket. Two layers of metadata answer two different questions:
 
-| Nhóm | Câu hỏi cần trả lời | Field thường gặp |
+| Group | Question Answered | Common Fields |
 | --- | --- | --- |
-| Nguồn | Chunk đến từ tài liệu và revision nào? | `source_document_id`, `source_version`, `source_ref`, `source_checksum`, `tenant_id`, `language` |
-| Vị trí nguồn | Nội dung chunk nằm ở đâu trong tài liệu? | `page_number`, `page_start`, `page_end`, `section_path`, `heading_path`, `char_start`, `char_end` |
-| Chunk | Chunk này là phần nào trong tập chunk? | `chunk_id`, `chunk_index`, `chunk_count`, `parent_document_id` |
-| Pipeline | Chunk được tạo bằng quy trình nào? | `ingestion_run_id`, `chunking_strategy`, `chunking_version`, `embedding_model` |
+| Source | Which document and revision did the chunk come from? | `source_document_id`, `source_version`, `source_ref`, `source_checksum`, `tenant_id`, `language` |
+| Source Location | Where inside the document does the chunk content sit? | `page_number`, `page_start`, `page_end`, `section_path`, `heading_path`, `char_start`, `char_end` |
+| Chunk | Which part is this chunk within the chunk set? | `chunk_id`, `chunk_index`, `chunk_count`, `parent_document_id` |
+| Pipeline | Which process produced this chunk? | `ingestion_run_id`, `chunking_strategy`, `chunking_version`, `embedding_model` |
 
-Ví dụ, `source_document_id = SEC-POLICY-001` giống nhau trên mọi chunk của tài liệu. `chunk_index` thay đổi theo từng chunk. `chunking_version` giống nhau trong cùng một lần lập chỉ mục, nhưng thay đổi khi quy tắc chia đoạn được nâng cấp. `page_number` chỉ chính xác nếu nội dung nguồn được chia ở cấp trang hoặc splitter có khả năng xác định vị trí trang của chunk.
+For example, `source_document_id = SEC-POLICY-001` is identical across every chunk of the document. `chunk_index` changes per chunk. `chunking_version` stays constant within a given indexing pass, but changes when splitting rules are upgraded. `page_number` is accurate only if source content is split at the page level or the splitter can map each chunk to its page position.
 
-Giữ riêng hai lớp giúp hệ thống trả lời được cả “đây là tài liệu nào?” và “đây là đoạn nào của tài liệu?”. Chỉ lưu `source_filename` là chưa đủ vì hai tài liệu khác nhau có thể trùng tên, file có thể được đổi tên và cùng một tài liệu có nhiều phiên bản.
+Keeping these two layers distinct lets the system answer both "which document is this?" and "which part of the document is this?" Storing only `source_filename` is insufficient because two different documents can share a file name, files can be renamed, and one document can have multiple versions.
 
-## 3. Spring AI Document và việc sao chép metadata
+## 3. Spring AI Document and Metadata Copying
 
-Trong Spring AI, `Document` chứa nội dung văn bản hoặc media, một ID duy nhất và một map metadata. `DocumentReader` tạo các Document từ nguồn dữ liệu; `DocumentTransformer` biến đổi danh sách Document; `VectorStore` có thể ghi các Document đã được xử lý.
+In Spring AI, a `Document` holds text or media content, a unique ID, and a metadata map. `DocumentReader` creates `Document`s from data sources; `DocumentTransformer` transforms lists of `Document`s; `VectorStore` persists processed `Document`s.
 
-`TokenTextSplitter` là một `DocumentTransformer`. Theo tài liệu Spring AI 2.1.0, metadata của Document nguồn được giữ lại và sao chép sang các chunk được tạo từ Document đó. Vì vậy, các field như `source`, `source_ref`, `tenant_id`, `source_version` hoặc `language` đã có trên Document trước khi chia sẽ xuất hiện trên các chunk đầu ra. Splitter không tự suy ra mọi metadata đặc thù nghiệp vụ như `chunk_index`, `source_checksum`, `heading_path` hoặc `ingestion_run_id`; ứng dụng cần bổ sung các field này nếu quy trình yêu cầu. <Link url="https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html" title="Spring AI ETL Pipeline" />
+`TokenTextSplitter` is a `DocumentTransformer`. According to the Spring AI 2.1.0 documentation, metadata from the source `Document` is preserved and copied onto the chunks produced from that `Document`. Therefore, fields such as `source`, `source_ref`, `tenant_id`, `source_version`, or `language` present on the `Document` before splitting will appear on the output chunks. The splitter does not automatically infer business-specific metadata like `chunk_index`, `source_checksum`, `heading_path`, or `ingestion_run_id`; the application must add those fields if required by the workflow. <Link url="https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html" title="Spring AI ETL Pipeline" />
 
-Ví dụ một Document nguồn có metadata:
+Example source `Document` with metadata:
 
 ```java
 Map<String, Object> sourceMetadata = Map.of(
@@ -79,23 +79,23 @@ Document sourceDocument = new Document(
 );
 ```
 
-Khi truyền `sourceDocument` vào `TokenTextSplitter`, metadata nguồn được sao chép vào từng Document chunk. Đây là cơ chế hữu ích để duy trì provenance mà không cần tự thêm lại từng field sau mỗi bước chia đoạn.
+When `sourceDocument` is passed into `TokenTextSplitter`, source metadata is copied into each chunk `Document`. This is a helpful mechanism for preserving provenance without manually re-attaching every field after each splitting step.
 
-Tuy vậy, cần phân biệt **metadata được copy** với **ID được giữ nguyên**. ID của một Document là định danh của chính đối tượng đó. Đừng dùng ID của Document nguồn làm ID chung cho mọi chunk. Hãy lưu ID nguồn vào một field riêng, sau đó tạo ID riêng, ổn định cho từng chunk trước khi ghi vào vector store. Spring AI `Document` hỗ trợ tạo Document với ID tường minh và metadata tương ứng. <Link url="https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html" title="Spring AI Document API" />
+However, distinguish between **copied metadata** and **preserved ID**. A `Document`'s ID is the identifier of that specific object. Do not reuse the source `Document` ID as the shared ID for every chunk. Store the source ID in a dedicated field, then generate a unique, deterministic ID for each chunk before writing to the vector store. Spring AI `Document` supports constructing a `Document` with an explicit ID and metadata. <Link url="https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html" title="Spring AI Document API" />
 
-## 4. Chuẩn bị metadata trước khi chia
+## 4. Preparing Metadata Before Splitting
 
-Metadata nguồn cần được gắn trước khi gọi splitter. Nếu đợi đến sau khi chia rồi mới cố đoán nguồn từ nội dung, việc ghép chunk về đúng tài liệu trở nên dễ sai, nhất là khi một batch chứa nhiều tài liệu có nội dung tương tự.
+Source metadata should be attached before invoking the splitter. Waiting until after splitting to guess the source from text makes mapping chunks back to the right document error-prone, especially when a batch contains multiple documents with similar content.
 
-Một bước chuẩn bị có thể thực hiện:
+A preparation step can perform:
 
-1. Lấy `source_document_id`, `tenant_id`, version và trạng thái từ catalog hoặc hệ thống nghiệp vụ tin cậy.
-2. Lấy `source_ref`, tên file và thông tin vị trí từ DocumentReader hoặc bộ trích xuất.
-3. Tính checksum của file hoặc nội dung chuẩn hóa để nhận biết revision.
-4. Chuẩn hóa ngôn ngữ, loại tài liệu và thời gian nạp.
-5. Tạo Document nguồn với đầy đủ metadata rồi mới chia.
+1. Fetch `source_document_id`, `tenant_id`, version, and status from a trusted catalog or business system.
+2. Obtain `source_ref`, file name, and positional info from the `DocumentReader` or extractor.
+3. Compute a checksum of the file or normalized content to identify the revision.
+4. Normalize language, document type, and ingestion timestamp.
+5. Construct the source `Document` with complete metadata before splitting.
 
-Ví dụ, khi reader đã tạo Document nhưng chưa có metadata nghiệp vụ, có thể tạo một bản Document mới mang metadata đã bổ sung:
+For example, when a reader returns a `Document` without business metadata, you can create a new `Document` carrying the enriched metadata:
 
 ```java
 if (!readerDocument.isText() || readerDocument.getText() == null) {
@@ -117,15 +117,15 @@ Document sourceWithMetadata = new Document(
 );
 ```
 
-Các biến như `sourceDocumentId`, `sourceVersion`, `authenticatedTenantId` và `sourceChecksum` cần đến từ nguồn dữ liệu đáng tin cậy. Nếu reader trả về Document media thay vì text, hãy xử lý loại nội dung phù hợp trước khi tạo Document văn bản mới; không gọi `getText()` trên media Document.
+Variables such as `sourceDocumentId`, `sourceVersion`, `authenticatedTenantId`, and `sourceChecksum` must come from trusted data sources. If the reader returns a media `Document` instead of text, handle that media type appropriately before creating a text `Document`; do not call `getText()` on a media `Document`.
 
-`Document` metadata trong Spring AI dùng `Map<String, Object>`, nhưng các giá trị nên thuộc kiểu scalar đơn giản như String, Integer, Float hoặc Boolean để tương thích vector database. Không đặt `null` vào map metadata. Nếu field tùy chọn chưa có, hãy bỏ field đó thay vì ghi `null` hoặc chuỗi rỗng gây khó phân biệt với giá trị thực.
+`Document` metadata in Spring AI uses `Map<String, Object>`, but values should be simple scalar types such as `String`, `Integer`, `Float`, or `Boolean` for vector database compatibility. Do not put `null` into the metadata map. If an optional field is absent, omit the field rather than storing `null` or an empty string that blurs the distinction from real values.
 
-## 5. Chia tài liệu và bổ sung metadata riêng cho từng chunk
+## 5. Splitting Documents and Adding Per-Chunk Metadata
 
-Sau khi chia, cần biết chunk nào thuộc nguồn nào và vị trí của nó trong tập chunk. Đối với một Document nguồn, có thể lấy danh sách chunk, duyệt theo chỉ số, sao chép metadata đã được splitter giữ lại rồi bổ sung các field riêng.
+After splitting, you need to know which source each chunk belongs to and its position within the chunk set. For a given source `Document`, take the chunk list, iterate by index, copy the metadata preserved by the splitter, and add chunk-specific fields.
 
-Ví dụ dưới đây dùng `TokenTextSplitter` của Spring AI 2.1.x. `sourceDocumentId`, `sourceVersion`, `tenantId` và `sourceChecksum` được truyền từ catalog hoặc ngữ cảnh ingest đã xác thực:
+The example below uses `TokenTextSplitter` from Spring AI 2.1.x. `sourceDocumentId`, `sourceVersion`, `tenantId`, and `sourceChecksum` are supplied by a trusted catalog or authenticated ingestion context:
 
 ```java
 import java.util.ArrayList;
@@ -173,13 +173,13 @@ public class SourceAwareChunker {
             Document rawChunk = rawChunks.get(index);
             Map<String, Object> metadata = new HashMap<>(rawChunk.getMetadata());
 
-            // Các field nguồn tin cậy được gán lại để giữ đúng lineage và tenant.
+            // Trusted source fields are reassigned to preserve accurate lineage and tenant.
             metadata.put("source_document_id", sourceDocumentId);
             metadata.put("source_version", sourceVersion);
             metadata.put("source_checksum", sourceChecksum);
             metadata.put("tenant_id", tenantId);
 
-            // Các field này mô tả riêng chunk hiện tại.
+            // These fields specifically describe the current chunk.
             metadata.put("parent_document_id", sourceDocumentId);
             metadata.put("chunk_index", index);
             metadata.put("chunk_count", chunkCount);
@@ -196,35 +196,35 @@ public class SourceAwareChunker {
 }
 ```
 
-Đoạn code tạo ID từ tài liệu nguồn, phiên bản, phiên bản quy tắc chunking và chỉ số chunk. Nhờ đó, hai revision của cùng tài liệu hoặc hai lần chia theo quy tắc khác nhau không vô tình dùng chung ID. Trong hệ thống thực tế, cần chuẩn hóa các thành phần ID hoặc mã hóa chúng trước khi ghép nếu chúng có thể chứa dấu phân cách. Nếu cần chạy song song nhiều index hoặc nhiều embedding model, có thể thêm `index_name` hoặc `embedding_model_version` vào khóa chunk.
+This code builds IDs from the source document, version, chunking rule version, and chunk index. Consequently, two revisions of the same document or two splits under different rules will not accidentally collide on the same ID. In production systems, sanitize ID components or encode them before joining if they might contain delimiter characters. If running multiple indexes or embedding models in parallel, include `index_name` or `embedding_model_version` in the chunk key.
 
-Ví dụ trên giả định một Document nguồn được chia riêng. Nếu chia một batch nhiều tài liệu, hãy giữ liên hệ từng nguồn với danh sách chunk tương ứng; không đánh số chunk trên toàn batch rồi làm mất `source_document_id`. Có thể xử lý từng Document như ví dụ, hoặc dùng metadata nguồn đã được copy để nhóm chunk sau khi splitter trả về.
+The example assumes a single source `Document` is split individually. If splitting a multi-document batch, keep each source associated with its corresponding chunk list; do not number chunks across the entire batch and lose `source_document_id`. Process each `Document` as shown, or use the copied source metadata to group chunks after the splitter returns.
 
-## 6. Metadata vị trí: trang, mục và offset
+## 6. Positional Metadata: Page, Section, and Offsets
 
-Metadata nguồn cho biết chunk đến từ tài liệu nào, nhưng citation thường cần biết chunk nằm ở đâu trong tài liệu. Các field vị trí phổ biến gồm:
+Source metadata tells you which document a chunk came from, while citations often require knowing where inside the document the chunk resides. Common positional fields include:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `page_number` | Trang chứa nội dung nếu Document nguồn đại diện một trang |
-| `page_start`, `page_end` | Khoảng trang chứa chunk |
-| `section_path` | Đường dẫn mục, ví dụ `Security > Access Control > API` |
-| `heading_path` | Các heading Markdown cha và heading hiện tại |
-| `char_start`, `char_end` | Vị trí ký tự trong nội dung chuẩn hóa của tài liệu nguồn |
-| `token_start`, `token_end` | Khoảng token trong nội dung theo tokenizer đã xác định |
-| `element_id` | ID của bảng, hình, đoạn code hoặc phần tử nguồn |
+| `page_number` | Page containing the content when the source `Document` represents one page |
+| `page_start`, `page_end` | Page range containing the chunk |
+| `section_path` | Section path, e.g., `Security > Access Control > API` |
+| `heading_path` | Parent Markdown headings and the current heading |
+| `char_start`, `char_end` | Character offsets within the normalized text of the source document |
+| `token_start`, `token_end` | Token span in the content per the specified tokenizer |
+| `element_id` | ID of the source table, figure, code snippet, or element |
 
-Nếu reader tạo một Document cho mỗi trang PDF, metadata trang của Document có thể được copy sang mọi chunk tách từ trang đó. Ví dụ, một trang PDF dài tạo ra ba chunk thì cả ba chunk đều có `page_number = 12`; đó là thông tin chính xác ở cấp trang.
+If the reader creates one `Document` per PDF page, the `Document`'s page metadata can be copied to every chunk split from that page. For instance, if a long PDF page produces three chunks, all three carry `page_number = 12`; that is accurate page-level metadata.
 
-Nếu một Document nguồn chứa nội dung của nhiều trang, việc copy `page_start = 1` và `page_end = 20` sang mọi chunk chỉ cho biết phạm vi của toàn nguồn, không cho biết chunk cụ thể nằm ở trang nào. `TokenTextSplitter` chia văn bản theo token và không tự tạo ánh xạ token sang trang. Khi cần citation chính xác, hãy chia theo trang trước rồi mới chia từng trang, hoặc dùng splitter tùy chỉnh giữ offset và ánh xạ về page boundary.
+If a source `Document` contains text spanning multiple pages, copying `page_start = 1` and `page_end = 20` onto every chunk only shows the range of the entire source, not which page a specific chunk sits on. `TokenTextSplitter` splits text by tokens and does not automatically map tokens back to pages. When exact citations are needed, split by page first before splitting each page, or use a custom splitter that tracks offsets and maps them to page boundaries.
 
-Tương tự, nếu reader tạo một Document cho toàn bộ Markdown, mọi chunk có thể kế thừa cùng `heading_path` của tài liệu, nhưng điều đó không có nghĩa mỗi chunk nằm trong cùng một heading. Có thể chia theo heading trước, gắn `heading_path` cho từng section, rồi tiếp tục chia nhỏ nội dung section.
+Similarly, if a reader emits one `Document` for an entire Markdown file, every chunk could inherit the same document-level `heading_path`, which does not mean every chunk sits under the same heading. Split by heading first, attach `heading_path` to each section, and then split section content further.
 
-Không nên dùng `String.indexOf(chunkText)` để suy ra offset sau khi đã split nếu văn bản có đoạn lặp hoặc overlap. Cùng một câu có thể xuất hiện nhiều lần trong tài liệu hoặc nhiều chunk; `indexOf` có thể trả về vị trí đầu tiên sai. Nếu cần offset chính xác, splitter cần trả về cả nội dung và vị trí bắt đầu/kết thúc trong văn bản chuẩn hóa.
+Do not rely on `String.indexOf(chunkText)` to infer offsets after splitting if text contains repeated passages or overlap. The same sentence may appear multiple times in a document or across chunks; `indexOf` can return the wrong first match. If exact offsets are needed, the splitter must return both the text and start/end positions in the normalized text.
 
-## 7. Giữ metadata khi có nhiều transformer
+## 7. Preserving Metadata Across Multiple Transformers
 
-Pipeline ETL có thể có nhiều bước: chuẩn hóa nội dung, lọc header/footer, chia đoạn, bổ sung từ khóa hoặc summary, rồi ghi vector store. Mỗi transformer cần có quy ước rõ ràng về việc giữ metadata nguồn và bổ sung metadata mới.
+An ETL pipeline may include multiple steps: content normalization, header/footer stripping, splitting, keyword or summary enrichment, and writing to the vector store. Each transformer needs a clear contract for preserving source metadata and adding new metadata.
 
 ```mermaid
 flowchart LR
@@ -233,54 +233,54 @@ flowchart LR
     C --> D[TokenTextSplitter]
     D --> E[Metadata Enricher]
     E --> F[VectorStore]
-    B -. giữ source_ref/version .-> C
-    C -. giữ heading/page .-> D
-    D -. thêm chunk_index/id .-> E
+    B -. preserves source_ref/version .-> C
+    C -. preserves heading/page .-> D
+    D -. adds chunk_index/id .-> E
 ```
 
-Các nguyên tắc khi ghép transformer:
+Principles when chaining transformers:
 
-- Transformer chỉ sửa nội dung cần sửa, giữ lại metadata nguồn không liên quan đến phép biến đổi.
-- Nếu tạo nhiều Document mới, phải sao chép metadata từ Document cha sang từng Document con.
-- Metadata nguồn có độ tin cậy cao như `tenant_id`, `source_document_id`, `source_version` và `source_checksum` phải được kiểm soát bởi pipeline hoặc catalog; không để nội dung file ghi đè các giá trị này.
-- Metadata cấp chunk như `chunk_index`, `char_start`, `char_end` và `chunking_version` được bổ sung hoặc tính lại ở bước chia đoạn.
-- Khi một transformer gộp nhiều Document thành một, cần lưu danh sách nguồn hoặc quan hệ lineage phù hợp; không chọn ngẫu nhiên một `source_document_id` làm nguồn duy nhất.
+- Each transformer should modify only the content it is responsible for and retain unrelated source metadata.
+- When producing multiple new `Document`s, copy metadata from the parent `Document` to each child `Document`.
+- High-trust source metadata such as `tenant_id`, `source_document_id`, `source_version`, and `source_checksum` must be controlled by the pipeline or catalog; never allow file contents to overwrite these values.
+- Chunk-level metadata such as `chunk_index`, `char_start`, `char_end`, and `chunking_version` is added or recomputed at the splitting step.
+- When a transformer merges multiple `Document`s into one, record the source list or appropriate lineage relationship; never pick one `source_document_id` arbitrarily as the sole source.
 
-Spring AI `TokenTextSplitter` giữ metadata nguồn theo tài liệu. Với transformer tự viết, hãy chủ động tạo map metadata mới từ metadata của Document cha rồi thêm field mới. Không khởi tạo `new Document(text)` mà quên metadata nếu các bước sau cần provenance.
+Spring AI's `TokenTextSplitter` preserves source metadata per the documentation. For custom transformers, explicitly construct a new metadata map from the parent `Document`'s metadata and add new fields. Never instantiate `new Document(text)` without metadata if downstream steps require provenance.
 
-## 8. Bảo toàn metadata khi gộp hoặc tách nhiều nguồn
+## 8. Preserving Metadata When Merging or Splitting Multiple Sources
 
-Một số pipeline tạo một chunk từ nhiều nguồn, chẳng hạn gộp các đoạn liền nhau để giữ ngữ cảnh hoặc tổng hợp nhiều record thành một Document. Trường hợp này không còn một nguồn cha duy nhất.
+Some pipelines build one chunk from multiple sources, such as merging adjacent segments for context or aggregating multiple records into a single `Document`. In this scenario, there is no longer a single parent source.
 
-Có thể dùng một trong các cách sau:
+You can use one of the following approaches:
 
-| Tình huống | Cách biểu diễn lineage |
+| Scenario | How to Represent Lineage |
 | --- | --- |
-| Một chunk từ một tài liệu | `source_document_id` và `source_version` |
-| Một chunk từ một trang hoặc section | Thêm `page_number` hoặc `section_path` |
-| Một chunk gộp từ nhiều tài liệu | Lưu `source_group_id` và bảng quan hệ chunk–source trong catalog |
-| Một bản tổng hợp được tạo từ nhiều chunk | Lưu `derived_from_ids` trong hệ thống lineage riêng hoặc một mã tham chiếu tới danh sách nguồn |
+| One chunk from one document | `source_document_id` and `source_version` |
+| One chunk from one page or section | Add `page_number` or `section_path` |
+| One chunk merged from multiple documents | Store `source_group_id` and a chunk–source relation table in the catalog |
+| A summary derived from multiple chunks | Store `derived_from_ids` in a dedicated lineage store or a reference ID pointing to the source list |
 
-Metadata của Spring AI Document nên đơn giản và tương thích với vector store. Nếu một chunk có hàng trăm nguồn cha, không nên nhét một mảng object lớn vào metadata rồi kỳ vọng mọi adapter lọc được. Hãy lưu quan hệ nhiều-nhiều trong catalog hoặc bảng lineage riêng, còn metadata vector store chỉ giữ một `lineage_ref` hoặc `source_group_id` để tra cứu.
+Spring AI `Document` metadata should remain simple and vector-store friendly. If a chunk has hundreds of parent sources, do not stuff a huge object array into metadata and expect every adapter to filter on it. Persist many-to-many relationships in a catalog or dedicated lineage table, and store only a `lineage_ref` or `source_group_id` in vector store metadata for lookup.
 
-## 9. Metadata nguồn và bảo vệ dữ liệu
+## 9. Source Metadata and Data Protection
 
-Metadata có thể chứa đường dẫn nội bộ, mã khách hàng, tên người dùng, nhóm quyền hoặc thông tin nhạy cảm. Hãy phân loại field trước khi ghi vào vector store:
+Metadata may contain internal file paths, customer IDs, usernames, permission groups, or sensitive data. Classify fields before writing to the vector store:
 
-- **Dùng cho filter**: `tenant_id`, `access_group`, `status`, `language`, `document_version` và thời điểm hiệu lực. Các giá trị quyền phải do máy chủ gán.
-- **Dùng cho citation**: `source_document_id`, `source_version`, `page_number`, `section_path` và `source_ref` đã được ánh xạ qua API kiểm soát quyền.
-- **Dùng cho vận hành**: `ingestion_run_id`, `chunking_version`, `source_checksum`, thời gian ingest và trạng thái pipeline.
-- **Không nên đưa vào prompt nếu không cần**: đường dẫn file nội bộ, thông tin xác thực, token, thông tin cá nhân hoặc metadata không liên quan đến câu hỏi.
+- **For filtering**: `tenant_id`, `access_group`, `status`, `language`, `document_version`, and effective timestamps. Permission values must be server-assigned.
+- **For citations**: `source_document_id`, `source_version`, `page_number`, `section_path`, and `source_ref` mapped through an authorization-aware API.
+- **For operations**: `ingestion_run_id`, `chunking_version`, `source_checksum`, ingestion timestamp, and pipeline status.
+- **Omit from prompts unless needed**: internal file paths, credentials, tokens, personal data, or metadata irrelevant to the question.
 
-Không dùng metadata do người tải file cung cấp để xác định tenant hoặc quyền truy cập. Ví dụ, file có trường `tenant_id: tenant-admin` không có nghĩa người gửi được phép ghi tài liệu vào tenant đó. Backend phải xác định tenant từ security context và gán lại giá trị tin cậy trước khi chia.
+Never trust metadata supplied by an uploader to determine tenant or access permissions. For instance, a file containing `tenant_id: tenant-admin` does not mean the uploader is authorized to write documents into that tenant. The backend must resolve the tenant from the security context and overwrite the trusted value before splitting.
 
-Metadata cũng không tự tạo ra quyền truy cập. Trước khi đưa chunk vào prompt, ứng dụng phải lọc theo tenant và ACL. Khi người dùng nhấn citation để mở tài liệu, endpoint nguồn phải kiểm tra quyền lần nữa. Một citation hợp lệ không đồng nghĩa người dùng được phép đọc toàn bộ tài liệu gốc.
+Metadata also does not enforce authorization by itself. Before putting chunks into a prompt, the application must filter by tenant and ACL. When a user clicks a citation to open a document, the source endpoint must verify permissions again. A valid citation does not automatically mean the user is authorized to read the entire original document.
 
-## 10. Kiểm tra metadata sau khi chia
+## 10. Validating Metadata After Splitting
 
-Không nên chỉ kiểm tra số lượng chunk. Hãy xác minh mỗi chunk giữ đúng nguồn và có các field cần thiết trước khi gọi embedding hoặc vector store.
+Do not check chunk counts alone. Verify that every chunk retains the right source and required fields before calling embeddings or the vector store.
 
-Ví dụ kiểm tra lineage cơ bản:
+Example basic lineage validation:
 
 ```java
 public void validateChunks(
@@ -310,68 +310,68 @@ public void validateChunks(
 }
 ```
 
-Trong production, kiểm tra thêm:
+In production, also verify:
 
-- `chunk_id` là duy nhất trong batch và index đích.
-- `chunk_index` nằm trong khoảng từ `0` đến `chunk_count - 1`.
-- `chunk_count` nhất quán giữa các chunk cùng nguồn và cùng revision.
-- `source_checksum` và `source_version` giống nhau trên mọi chunk của cùng một revision.
-- `tenant_id`, ACL và trạng thái phát hành khớp catalog.
-- Field vị trí như `page_number`, `section_path` hoặc offset không vượt phạm vi nguồn.
-- Không có metadata `null`, sai kiểu hoặc vượt giới hạn mà vector store hỗ trợ.
+- `chunk_id` is unique within the batch and target index.
+- `chunk_index` falls in the range `0` to `chunk_count - 1`.
+- `chunk_count` is consistent across chunks of the same source and revision.
+- `source_checksum` and `source_version` match across all chunks of the same revision.
+- `tenant_id`, ACL, and publication status match the catalog.
+- Positional fields such as `page_number`, `section_path`, or offsets do not exceed source bounds.
+- No metadata value is `null`, mistyped, or exceeds limits supported by the vector store.
 
-Nếu một chunk không đạt validation, đưa cả tài liệu hoặc chunk lỗi vào trạng thái cách ly theo chính sách ingest. Không ghi một phần batch vào index rồi coi tài liệu đã nạp thành công nếu điều đó khiến tập chunk không đầy đủ.
+If a chunk fails validation, quarantine the document or failing chunks according to your ingestion policy. Do not write a partial batch to the index and mark the document as successfully ingested if doing so leaves an incomplete chunk set.
 
-## 11. Kiểm thử khả năng giữ metadata
+## 11. Testing Metadata Preservation
 
-Nên có unit test cho hàm bổ sung lineage và integration test với đúng splitter/vector store adapter đang sử dụng. Một bộ kiểm thử có thể gồm:
+Write unit tests for lineage enrichment functions and integration tests against the exact splitter/vector store adapter in use. A test suite can include:
 
-| Trường hợp | Điều kiện | Kết quả mong đợi |
+| Case | Condition | Expected Result |
 | --- | --- | --- |
-| Một nguồn tạo nhiều chunk | Document có metadata `source_document_id` và `source_version` | Tất cả chunk giữ đúng hai field nguồn |
-| Nhiều nguồn trong cùng batch | Mỗi nguồn có ID và checksum khác nhau | Không có chunk mang nhầm metadata của nguồn khác |
-| ID chunk | Cùng source/version/chunking version/index | Tạo cùng ID theo quy tắc idempotent |
-| Phiên bản mới | `source_version` thay đổi | ID chunk không đè revision cũ |
-| Quy tắc chunking mới | `chunking_version` thay đổi | Có thể phân biệt và tái lập index mới |
-| Metadata trang | Một Document nguồn tương ứng một trang | Mỗi chunk giữ đúng `page_number` |
-| Nguồn nhiều trang | Một Document nguồn chứa nhiều trang | Không giả định page number đơn lẻ là vị trí chính xác của từng chunk |
-| Metadata thiếu | Không có `source_document_id` hoặc checksum | Validation chặn trước khi ghi vector store |
-| Metadata không đáng tin | File đầu vào khai báo tenant khác | Backend ghi đè bằng tenant xác thực hoặc từ chối ingest |
-| Transformer tùy chỉnh | Transformer tạo Document mới | Metadata nguồn được sao chép rõ ràng |
-| Citation | Chunk được truy xuất và ánh xạ về source_ref | Mở đúng tài liệu, version và vị trí có quyền |
+| One source produces multiple chunks | `Document` has `source_document_id` and `source_version` metadata | All chunks retain both source fields accurately |
+| Multiple sources in the same batch | Each source has distinct ID and checksum | No chunk carries another source's metadata |
+| Chunk ID | Same source/version/chunking version/index | Generates identical ID idempotently |
+| New version | `source_version` changes | Chunk IDs do not overwrite the old revision |
+| New chunking rule | `chunking_version` changes | Can distinguish and rebuild a new index |
+| Page metadata | One source `Document` maps to one page | Each chunk retains the correct `page_number` |
+| Multi-page source | One source `Document` spans multiple pages | Does not assume a single page number pinpoints each chunk |
+| Missing metadata | Missing `source_document_id` or checksum | Validation blocks writing to the vector store |
+| Untrusted metadata | Input file declares a different tenant | Backend overrides with authenticated tenant or rejects ingestion |
+| Custom transformer | Transformer creates new `Document`s | Source metadata is copied explicitly |
+| Citation | Chunk is retrieved and mapped to `source_ref` | Opens the authorized document, version, and location |
 
-Một test hữu ích cho `TokenTextSplitter` là tạo Document nguồn có `source_document_id`, `source_version`, `tenant_id` và `source_ref`, chia nó thành nhiều chunk, sau đó kiểm tra mọi chunk đều có cùng giá trị các field đó. Tiếp theo, kiểm tra các field cấp chunk có chỉ số khác nhau và ID chunk không trùng nhau.
+A helpful test for `TokenTextSplitter` creates a source `Document` with `source_document_id`, `source_version`, `tenant_id`, and `source_ref`, splits it into multiple chunks, and verifies all chunks preserve identical values for those fields. Next, verify chunk-level fields carry distinct indices and non-colliding chunk IDs.
 
-## 12. Các lỗi thường gặp khi giữ metadata
+## 12. Common Mistakes When Preserving Metadata
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 | --- | --- | --- |
-| Truy xuất có nội dung nhưng không biết nguồn | Reader hoặc transformer không gắn metadata nguồn | Bổ sung metadata trước bước split và kiểm tra sau split |
-| Chunk từ hai file bị gắn cùng source ID | Gán metadata ở cấp batch thay vì từng Document | Xử lý theo từng nguồn hoặc dựa vào metadata được copy từ Document cha |
-| Mọi chunk dùng cùng Document ID | Dùng ID nguồn làm ID chunk | Tạo chunk ID riêng từ source ID, version, chunking version và index |
-| Citation chỉ mở đúng file nhưng sai trang | Metadata trang của toàn tài liệu bị copy sang chunk | Chia theo trang trước hoặc dùng splitter giữ offset trang |
-| Metadata bị mất sau transformer tự viết | Tạo Document mới mà không copy map metadata | Sao chép metadata cha và bổ sung field mới |
-| Tenant bị thay đổi trong lúc ingest | Dùng metadata từ file hoặc dữ liệu người dùng làm nguồn tin cậy | Gán tenant từ security context và kiểm tra trước khi ghi index |
-| Không xóa được toàn bộ chunk của một revision | Thiếu source ID/version hoặc ID chunk không ổn định | Chuẩn hóa lineage và lưu quan hệ chunk trong catalog |
-| Metadata filter không hoạt động ở một vector store | Adapter không hỗ trợ kiểu dữ liệu hoặc phép lọc đó | Dùng kiểu scalar, kiểm tra adapter và integration test |
+| Retrieval returns content without knowing its source | Reader or transformer omitted source metadata | Add metadata before splitting and validate after splitting |
+| Chunks from two files share the same source ID | Metadata assigned at batch level instead of per `Document` | Process per source or rely on metadata copied from parent `Document` |
+| All chunks share the same `Document` ID | Reusing source ID as chunk ID | Generate unique chunk IDs from source ID, version, chunking version, and index |
+| Citation opens the right file on the wrong page | Document-wide page metadata copied to all chunks | Split by page first or use a splitter tracking page offsets |
+| Metadata disappears after custom transformer | Instantiating new `Document` without copying metadata map | Copy parent metadata and add new fields |
+| Tenant changes during ingestion | Trusting metadata from file or user payload | Assign tenant from security context and validate before indexing |
+| Unable to delete all chunks of a revision | Missing source ID/version or unstable chunk IDs | Standardize lineage and track chunk relations in catalog |
+| Metadata filter fails on a vector store | Adapter does not support the data type or filter operation | Use scalar types, verify adapter support, and write integration tests |
 
-## 13. Quy trình thực hiện trong dự án Spring AI RAG
+## 13. Implementation Workflow in a Spring AI RAG Project
 
-1. Xác định ID tài liệu logic, revision và checksum từ catalog.
-2. Đọc tài liệu bằng `DocumentReader`, giữ lại source metadata mà reader cung cấp.
-3. Bổ sung `source_document_id`, `source_version`, `tenant_id`, `language`, `source_ref` và `ingestion_run_id` trước khi chia.
-4. Chọn chiến lược chia theo cấu trúc hoặc token phù hợp với nội dung.
-5. Chạy `DocumentTransformer` và xác nhận metadata nguồn được giữ trên từng chunk.
-6. Thêm metadata cấp chunk như ID, chỉ số, tổng số chunk, phiên bản splitter và vị trí.
-7. Kiểm tra lineage, kiểu dữ liệu, quyền truy cập và vị trí trước khi embedding.
-8. Ghi các chunk đã xác thực vào vector store.
-9. Khi truy xuất, dùng metadata để lọc theo tenant, revision, trạng thái và ngôn ngữ.
-10. Khi tạo citation, ánh xạ chunk về nguồn và vị trí, rồi kiểm tra quyền mở tài liệu.
+1. Resolve the logical document ID, revision, and checksum from the catalog.
+2. Read the document using `DocumentReader`, preserving reader-provided source metadata.
+3. Add `source_document_id`, `source_version`, `tenant_id`, `language`, `source_ref`, and `ingestion_run_id` before splitting.
+4. Choose a structure-aware or token-based splitting strategy suited to the content.
+5. Run `DocumentTransformer` and verify source metadata is retained on every chunk.
+6. Add chunk-level metadata such as ID, index, total chunk count, splitter version, and location.
+7. Validate lineage, data types, access permissions, and positions before embedding.
+8. Write validated chunks to the vector store.
+9. At retrieval time, use metadata to filter by tenant, revision, status, and language.
+10. When generating citations, map chunks back to source and location, then verify permission to open the document.
 
-Mỗi chunk cần giữ được đường đi từ tài liệu nguồn đến vector và kết quả truy xuất. Khi metadata nguồn được sao chép đúng, metadata riêng của chunk được bổ sung có kiểm soát và các bước transformer giữ nguyên lineage, ứng dụng RAG có thể dẫn nguồn chính xác, tái lập quá trình ingest, xử lý cập nhật hoặc xóa tài liệu và điều tra chất lượng câu trả lời.
+Every chunk must preserve its path from the source document through to vectors and retrieval results. When source metadata is copied accurately, chunk-specific metadata is added systematically, and transformers preserve lineage, a RAG application can cite sources accurately, reproduce ingestion runs, handle document updates or deletions, and investigate answer quality.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): vai trò DocumentReader, DocumentTransformer, TokenTextSplitter và việc metadata nguồn được sao chép sang chunk.
-- [Spring AI API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): ID, text, metadata, constructor và các kiểu metadata được hỗ trợ.
-- [Spring AI API — TokenTextSplitter](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/transformer/splitter/TokenTextSplitter.html): API chia Document theo token.
+- [Spring AI Reference — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html): role of `DocumentReader`, `DocumentTransformer`, `TokenTextSplitter`, and how source metadata is copied to chunks.
+- [Spring AI API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): ID, text, metadata, constructors, and supported metadata types.
+- [Spring AI API — TokenTextSplitter](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/transformer/splitter/TokenTextSplitter.html): API for token-based `Document` splitting.

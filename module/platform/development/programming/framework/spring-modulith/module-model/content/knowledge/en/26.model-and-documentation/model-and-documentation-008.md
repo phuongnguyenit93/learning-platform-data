@@ -1,30 +1,30 @@
-# Giữ display name ổn định
+# Keeping Display Names Stable
 
-Trong Spring Modulith, mỗi application module có một tên logic để nhận diện trong mô hình và có thể có một `displayName` để trình bày cho con người. Tên hiển thị xuất hiện trong tài liệu kiến trúc, module canvas hoặc báo cáo mô hình; nó giúp người đọc hiểu trách nhiệm nghiệp vụ của module mà không cần suy luận từ package Java.
+In Spring Modulith, each application module has a logical name for identification in the model and can have a `displayName` for human presentation. The display name appears in architecture documentation, module canvases, or model reports; it helps readers understand the module's business responsibility without having to deduce it from Java packages.
 
-Nếu không khai báo `displayName`, phần trình bày thường dựa trên tên module được phát hiện từ cấu trúc package. Điều này tiện khi package đã ổn định, nhưng nhãn có thể thay đổi khi nhóm đổi tên package hoặc tổ chức lại module. Khai báo `displayName` tường minh giúp giữ nhãn tài liệu ổn định qua các lần refactor kỹ thuật.
+If `displayName` is not declared, presentation usually relies on the module name discovered from package structure. This is convenient when packages are stable, but the label can shift when the team renames packages or reorganizes modules. Declaring `displayName` explicitly keeps documentation labels stable across technical refactorings.
 
-`displayName` là nhãn dành cho người đọc. Nó không thay thế module identifier, không thay đổi base package, không mở API và không quyết định dependency. Muốn giữ cả danh tính logic lẫn tên hiển thị ổn định, hãy quản lý `id` và `displayName` như hai metadata riêng biệt.
+`displayName` is a label for human readers. It does not replace the module identifier, change the base package, expose APIs, or govern dependencies. To keep both logical identity and display name stable, manage `id` and `displayName` as two separate pieces of metadata.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, cách đặt tên rõ ràng giúp tài liệu kiến trúc phản ánh trách nhiệm nghiệp vụ lâu dài của module, trong khi cấu trúc package có thể được cải tiến độc lập.
+Within `SPRING_MODULITH_MODULE_MODEL`, clear naming helps architecture documentation reflect the long-term business responsibility of a module while package structure can evolve independently.
 
-## 1. Phân biệt base package, module identifier và display name
+## 1. Distinguishing Base Package, Module Identifier, and Display Name
 
-Ba giá trị này có liên quan nhưng phục vụ các mục đích khác nhau:
+These three values are related but serve different purposes:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Base package | `com.example.shop.inventory` | Namespace Java chứa các kiểu thuộc module |
-| Module identifier (`id`) | `inventory` | Định danh logic dùng trong mô hình và metadata dependency |
-| Display name | `Inventory Management` | Nhãn dễ đọc dùng trong tài liệu và phần trình bày |
+| Base package | `com.example.shop.inventory` | Java namespace containing the module's types |
+| Module identifier (`id`) | `inventory` | Logical identifier used in the model and dependency metadata |
+| Display name | `Inventory Management` | Human-readable label used in documentation and presentation |
 
-Base package phục vụ Java compiler và quy tắc package. Identifier dùng để nhận diện module, chẳng hạn trong `allowedDependencies = "inventory"`. Display name giúp người đọc hiểu module phụ trách lĩnh vực nào.
+The base package serves the Java compiler and package rules. The identifier identifies the module, such as in `allowedDependencies = "inventory"`. The display name helps readers understand which domain area the module owns.
 
-Không nên dùng display name thay cho identifier trong cấu hình dependency. Ví dụ, `allowedDependencies` tham chiếu `inventory`, không tham chiếu chuỗi `Inventory Management`.
+Do not use the display name in place of the identifier in dependency configuration. For example, `allowedDependencies` references `inventory`, not the string `Inventory Management`.
 
-## 2. Khai báo `displayName` tại package gốc
+## 2. Declaring `displayName` on the Root Package
 
-`@ApplicationModule` được đặt trong `package-info.java` của package gốc application module. Có thể khai báo tên hiển thị tường minh như sau:
+`@ApplicationModule` is placed in `package-info.java` of the application module's root package. An explicit display name can be declared as follows:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -33,19 +33,19 @@ Không nên dùng display name thay cho identifier trong cấu hình dependency.
 package com.example.shop.inventory;
 ```
 
-File nằm tại:
+The file resides at:
 
 ```text
 src/main/java/com/example/shop/inventory/package-info.java
 ```
 
-Trong ví dụ:
+In this example:
 
-- Module vẫn có base package `com.example.shop.inventory`.
-- Identifier vẫn được xác định theo quy tắc nhận diện module hiện tại nếu chưa khai báo `id` tường minh.
-- `Inventory Management` là nhãn dùng để trình bày module.
+- The module keeps the base package `com.example.shop.inventory`.
+- The identifier continues to be determined by current module detection rules if no explicit `id` is declared.
+- `Inventory Management` is the label used to present the module.
 
-Nếu module đã có `id` riêng, có thể khai báo cả hai:
+If the module also has an explicit `id`, both can be declared:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -55,25 +55,25 @@ Nếu module đã có `id` riêng, có thể khai báo cả hai:
 package com.example.shop.stock;
 ```
 
-Ở đây package đã chuyển sang `com.example.shop.stock`, nhưng identifier vẫn là `inventory` và display name vẫn là `Inventory Management`. Ví dụ dùng `id` tường minh yêu cầu phiên bản Spring Modulith có hỗ trợ thuộc tính `id`.
+Here the package moved to `com.example.shop.stock`, yet the identifier remains `inventory` and the display name remains `Inventory Management`. Examples using explicit `id` require a Spring Modulith version that supports the `id` attribute.
 
-## 3. Vì sao nên khai báo display name tường minh?
+## 3. Why Declare Display Names Explicitly?
 
-Tên package thường phục vụ cấu trúc kỹ thuật. Theo thời gian, nhóm có thể đổi package để làm rõ namespace, gom module vào một bounded context hoặc loại bỏ tên cũ. Nếu tài liệu lấy nhãn trực tiếp từ tên module mặc định, việc đổi package có thể khiến tiêu đề trong sơ đồ và báo cáo thay đổi dù trách nhiệm nghiệp vụ không đổi.
+Package names often serve technical structure. Over time, teams may rename packages to clarify namespaces, group modules into a bounded context, or retire legacy names. If documentation derives labels directly from the default module name, renaming a package can change titles in diagrams and reports even though business responsibilities stayed the same.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```text
 com.example.shop.inventory
 ```
 
-Nhãn được trình bày có thể dựa trên tên module `inventory`. Sau một đợt refactor, package được đổi thành:
+The presented label might be based on the module name `inventory`. After a refactoring pass, the package is renamed to:
 
 ```text
 com.example.shop.stock
 ```
 
-Nếu không khai báo `displayName`, tên trong tài liệu có thể chuyển sang nhãn dựa trên `stock`. Nếu tên nghiệp vụ mà người đọc đã quen vẫn là “Inventory Management”, hãy giữ nhãn đó bằng metadata:
+Without `displayName` declared, the name in documentation might switch to a label based on `stock`. If the business name readers already know is still “Inventory Management”, preserve that label with metadata:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -83,21 +83,21 @@ Nếu không khai báo `displayName`, tên trong tài liệu có thể chuyển 
 package com.example.shop.stock;
 ```
 
-Nhờ vậy, tài liệu tiếp tục dùng cùng một nhãn trong khi package Java được tổ chức lại. Đây là sự ổn định ở lớp trình bày; các import và tham chiếu Java vẫn phải được cập nhật theo package mới.
+As a result, documentation continues using the same label while Java packages are reorganized. This is stability at the presentation layer; Java imports and references must still be updated to match the new package.
 
-## 4. Display name không phải định danh kỹ thuật
+## 4. Display Name Is Not a Technical Identifier
 
-Không dùng `displayName` để biểu diễn các giá trị mà code hoặc metadata dependency cần tham chiếu ổn định.
+Do not use `displayName` to represent values that code or dependency metadata need to reference reliably.
 
-| Công việc | Metadata nên dùng |
+| Task | Metadata to use |
 |---|---|
-| Import kiểu Java | Fully qualified class name trong base package thực tế |
-| Khai báo dependency tới module | Module identifier trong `allowedDependencies` |
-| Khai báo dependency tới named interface | `module-id::interface-name` |
-| Hiển thị tên module trong tài liệu | `displayName` |
-| Phân loại package nội bộ hay API | Package structure, `@NamedInterface` và module type |
+| Import a Java type | Fully qualified class name in the actual base package |
+| Declare dependency on a module | Module identifier in `allowedDependencies` |
+| Declare dependency on a named interface | `module-id::interface-name` |
+| Display module name in documentation | `displayName` |
+| Classify internal vs. API packages | Package structure, `@NamedInterface`, and module type |
 
-Ví dụ:
+Example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -107,7 +107,7 @@ Ví dụ:
 package com.example.shop.stock;
 ```
 
-Consumer vẫn tham chiếu identifier:
+Consumers still reference the identifier:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -116,59 +116,59 @@ Consumer vẫn tham chiếu identifier:
 package com.example.shop.order;
 ```
 
-Không viết `allowedDependencies = "Inventory Management"`. Display name có thể chứa dấu cách, chữ hoa hoặc cách diễn đạt hướng tới người đọc; đó không phải cú pháp identifier dành cho dependency.
+Do not write `allowedDependencies = "Inventory Management"`. A display name can contain spaces, uppercase letters, or reader-friendly phrasing; that is not the identifier syntax for dependencies.
 
-## 5. Display name không làm thay đổi module boundary
+## 5. Display Name Does Not Change Module Boundaries
 
-Thay đổi `displayName` chỉ thay đổi nhãn trình bày được khai báo trong metadata module. Nó không:
+Changing `displayName` only alters the presentation label declared in module metadata. It does not:
 
-- Biến package nội bộ thành API công khai.
-- Tạo hoặc xóa application module.
-- Thay đổi `allowedDependencies`.
-- Thay đổi tên package hoặc Java import.
-- Đăng ký, đổi tên hoặc inject Spring bean.
-- Phá hoặc tạo dependency cycle.
+- Turn an internal package into a public API.
+- Create or remove an application module.
+- Change `allowedDependencies`.
+- Change package names or Java imports.
+- Register, rename, or inject Spring beans.
+- Break or introduce a dependency cycle.
 
-Ví dụ, module có thể đổi nhãn từ `Inventory` thành `Inventory Management` mà không thay đổi API package hoặc quan hệ `order → inventory`. Ngược lại, chuyển package hoặc thay đổi `id` có thể ảnh hưởng đến nhận diện module và metadata dependency ngay cả khi display name không đổi.
+For example, a module can change its label from `Inventory` to `Inventory Management` without changing its API packages or the `order → inventory` relationship. Conversely, moving packages or changing `id` can affect module detection and dependency metadata even if the display name stays unchanged.
 
-Vì vậy, khi review thay đổi `displayName`, hãy xem đó là thay đổi cách tài liệu gọi module. Nếu cùng một commit còn đổi package, `id`, named interface hoặc whitelist, hãy review các thay đổi đó như những quyết định kiến trúc riêng.
+Therefore, when reviewing a `displayName` change, treat it as a change to how documentation refers to the module. If the same commit also alters packages, `id`, named interfaces, or whitelists, review those changes as separate architectural decisions.
 
-## 6. Chọn một display name phản ánh trách nhiệm nghiệp vụ
+## 6. Choosing a Display Name That Reflects Business Responsibility
 
-Display name tốt giúp người đọc hiểu module làm gì. Nên chọn nhãn ngắn, rõ và bền vững:
+A good display name helps readers understand what the module does. Choose labels that are short, clear, and durable:
 
-- Dùng tên lĩnh vực hoặc capability mà module sở hữu.
-- Ưu tiên ngôn ngữ nghiệp vụ quen thuộc với nhóm phát triển.
-- Tránh tên phụ thuộc vào một class, framework hoặc công nghệ lưu trữ.
-- Tránh đưa tên team, tên người phụ trách hoặc tên sprint vào nhãn.
-- Không dùng trạng thái tạm thời như `New`, `Legacy2`, `Temporary` nếu đó không phải khái niệm nghiệp vụ.
-- Dùng một quy ước viết hoa và cách diễn đạt thống nhất giữa các module.
+- Use the domain or capability name owned by the module.
+- Prefer business terminology familiar to the development team.
+- Avoid names tied to a specific class, framework, or storage technology.
+- Avoid putting team names, owner names, or sprint names into the label.
+- Do not use temporary states such as `New`, `Legacy2`, or `Temporary` unless they are domain concepts.
+- Apply consistent capitalization and phrasing conventions across modules.
 
-Ví dụ:
+Examples:
 
-| Tên kém ổn định | Tên hiển thị rõ trách nhiệm hơn |
+| Less stable name | Name that expresses responsibility more clearly |
 |---|---|
 | `InventoryJpaModule` | `Inventory Management` |
 | `OrderTeamModule` | `Order Management` |
 | `PaymentV2` | `Payment Processing` |
 | `CustomerNew` | `Customer Management` |
-| `StockRepositoryModule` | `Inventory Management` nếu module sở hữu toàn bộ nghiệp vụ tồn kho |
+| `StockRepositoryModule` | `Inventory Management` if the module owns the full inventory domain |
 
-Tên hiển thị không cần lặp lại từ `Module` ở cuối. Nó là nhãn tài liệu, không phải tên class.
+The display name does not need to repeat the word `Module` at the end. It is a documentation label, not a class name.
 
-## 7. Giữ nhãn ổn định khi package được đổi tên
+## 7. Keeping Labels Stable When Packages Are Renamed
 
-Hãy xem một lần refactor từ `inventory` sang `stock`. Có ba trường hợp:
+Consider a refactoring from `inventory` to `stock`. There are three cases:
 
-| Metadata trước refactor | Metadata sau refactor | Hệ quả |
+| Pre-refactor metadata | Post-refactor metadata | Outcome |
 |---|---|---|
-| Không có `id`, không có `displayName` | Package đổi từ `inventory` sang `stock` | Tên module mặc định và nhãn dựa trên tên module có thể thay đổi |
-| Có `displayName = "Inventory Management"`, không có `id` | Package đổi sang `stock`, giữ display name | Nhãn tài liệu ổn định; identifier mặc định có thể đổi theo package |
-| Có `id = "inventory"` và display name tường minh | Package đổi sang `stock`, giữ cả hai metadata | Identifier và nhãn tài liệu đều ổn định; package Java vẫn thay đổi |
+| No `id`, no `displayName` | Package renamed from `inventory` to `stock` | Default module name and module-name-based label may change |
+| Has `displayName = "Inventory Management"`, no `id` | Package renamed to `stock`, display name kept | Documentation label stays stable; default identifier may change with the package |
+| Has explicit `id = "inventory"` and display name | Package renamed to `stock`, both metadata kept | Both identifier and documentation label stay stable; Java package still changes |
 
-Nếu chỉ quan tâm tiêu đề trong tài liệu, `displayName` tường minh có thể đủ. Nếu consumer hoặc metadata kiến trúc cần giữ cùng identifier, phải quản lý thêm `id` tường minh.
+If you only care about documentation headings, an explicit `displayName` may suffice. If consumers or architectural metadata must keep the same identifier, you must also manage an explicit `id`.
 
-Ví dụ cấu hình trước refactor:
+Pre-refactor configuration example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -178,7 +178,7 @@ Ví dụ cấu hình trước refactor:
 package com.example.shop.inventory;
 ```
 
-Sau refactor:
+After refactoring:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -188,31 +188,31 @@ Sau refactor:
 package com.example.shop.stock;
 ```
 
-Giữ nguyên hai metadata nhưng cập nhật package declaration và các import Java theo namespace mới. Nếu không đặt `id`, đừng giả định display name ổn định cũng sẽ giữ nguyên identifier.
+Keep both metadata attributes intact while updating `package` declarations and Java imports to the new namespace. Without setting `id`, do not assume a stable display name also preserves the identifier.
 
-## 8. Giữ display name ổn định khi trách nhiệm module thay đổi
+## 8. Keeping Display Names Stable When Module Responsibilities Change
 
-Ổn định không có nghĩa là giữ một nhãn cũ bất kể module đã thay đổi trách nhiệm. Khi phạm vi nghiệp vụ thực sự thay đổi, hãy đánh giá lại tên hiển thị.
+Stability does not mean holding onto an outdated label regardless of how the module's responsibilities evolve. When the business scope genuinely changes, re-evaluate the display name.
 
-Ví dụ:
+Example:
 
-- Module `inventory` ban đầu chỉ quản lý số lượng tồn kho.
-- Sau đó module sở hữu cả chính sách đặt trước và phân bổ hàng.
-- `Inventory Management` có thể vẫn mô tả đúng phạm vi mới.
-- Nếu module chuyển thành một capability rộng hơn như quản lý chuỗi cung ứng, tên cũ có thể không còn chính xác.
+- The `inventory` module initially managed only stock quantities.
+- Later, the module also took ownership of reservation policies and stock allocation.
+- `Inventory Management` may still describe the expanded scope accurately.
+- If the module evolves into a broader capability such as supply chain management, the old name may no longer be accurate.
 
-Hãy phân biệt hai loại thay đổi:
+Distinguish two kinds of change:
 
-1. **Refactor kỹ thuật:** package, class hoặc cách tổ chức nội bộ thay đổi nhưng trách nhiệm nghiệp vụ giữ nguyên. Nên giữ display name.
-2. **Thay đổi ranh giới nghiệp vụ:** module nhận thêm, bỏ hoặc chuyển giao trách nhiệm. Có thể cần đổi display name để phản ánh phạm vi mới.
+1. **Technical refactoring:** packages, classes, or internal organization change while business responsibility stays the same. Keep the display name.
+2. **Business boundary change:** the module gains, drops, or transfers responsibilities. You may need to update the display name to reflect the new scope.
 
-Khi đổi nhãn, hãy cập nhật tài liệu sinh tự động và các tài liệu kiến trúc được quản lý thủ công có sử dụng tên cũ. Không đổi `id` chỉ để đồng bộ cách viết display name nếu danh tính logic của module không thay đổi.
+When renaming a label, update auto-generated documentation as well as manually maintained architecture docs using the old name. Do not change `id` merely to match the phrasing of a display name if the module's logical identity has not changed.
 
-## 9. Display name và tài liệu kiến trúc được sinh tự động
+## 9. Display Names and Auto-Generated Architecture Documentation
 
-Spring Modulith cung cấp `Documenter` để tạo tài liệu từ `ApplicationModules`, ví dụ Application Module Canvas và sơ đồ module. Metadata module giúp phần tài liệu trình bày module theo tên dễ đọc, thay vì chỉ liệt kê package kỹ thuật.
+Spring Modulith provides `Documenter` to generate documentation from `ApplicationModules`, such as Application Module Canvases and module diagrams. Module metadata allows documentation to present modules using readable names instead of only listing technical packages.
 
-Ví dụ tạo mô hình và sinh module canvas:
+Example creating the model and generating module canvases:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -223,37 +223,37 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 new Documenter(modules).writeModuleCanvases();
 ```
 
-Khi `displayName` được khai báo tường minh, tài liệu có thể sử dụng nhãn đó ở những vị trí trình bày tên module. Nhờ vậy, việc đổi package không nhất thiết làm tiêu đề module trong tài liệu đổi theo.
+When `displayName` is declared explicitly, documentation can use that label wherever the module name is presented. Consequently, renaming a package does not necessarily alter module headings in documentation.
 
-Sau khi thay đổi display name, hãy sinh lại tài liệu kiến trúc theo quy trình dự án và review các file đầu ra:
+After changing a display name, regenerate architecture documentation per project workflow and review the output files:
 
-- Tiêu đề module có đúng trách nhiệm nghiệp vụ không?
-- Cùng một module có đang xuất hiện dưới nhiều nhãn khác nhau không?
-- Sơ đồ dependency có giữ đúng các cạnh và module identifier không?
-- Các tài liệu được commit có còn chứa tên cũ không?
+- Does the module title accurately reflect business responsibility?
+- Does the same module appear under multiple different labels?
+- Do dependency diagrams preserve the right edges and module identifiers?
+- Do committed documents still contain the old name?
 
-Display name giúp tài liệu dễ đọc hơn, nhưng không thay thế việc review nội dung và phạm vi của sơ đồ. Nếu module boundary thay đổi, cần đánh giá cả các cạnh dependency và API được công bố.
+Display names make documentation easier to read, but they do not replace reviewing diagram content and scope. If module boundaries changed, evaluate both dependency edges and exposed APIs.
 
-## 10. Quy ước tên cho cả module
+## 10. Naming Conventions Across All Modules
 
-Một dự án nên định nghĩa quy ước rõ ràng để người viết metadata không tùy ý pha trộn package name, identifier và display name.
+A project should define clear conventions so metadata authors do not arbitrarily mix package names, identifiers, and display names.
 
-Ví dụ quy ước:
+Example convention:
 
-| Metadata | Quy ước đề xuất | Ví dụ |
+| Metadata | Recommended convention | Example |
 |---|---|---|
-| Base package | Tên package Java viết thường, theo namespace ứng dụng | `com.example.shop.inventory` |
-| Module identifier | Token ngắn, viết thường, ổn định | `inventory` |
-| Named interface | Token ngắn thể hiện nhóm hợp đồng | `spi`, `events`, `reporting` |
-| Display name | Cụm từ dễ đọc, thể hiện capability nghiệp vụ | `Inventory Management` |
+| Base package | Lowercase Java package name following application namespace | `com.example.shop.inventory` |
+| Module identifier | Short, lowercase, stable token | `inventory` |
+| Named interface | Short token indicating contract group | `spi`, `events`, `reporting` |
+| Display name | Readable phrase expressing business capability | `Inventory Management` |
 
-Không nên suy ra display name bằng cách ghép hoặc viết hoa identifier trong mọi trường hợp. Identifier `crm` có thể cần nhãn `Customer Relationship Management`; identifier `stock` có thể cần nhãn `Inventory Management` nếu đó là thuật ngữ người dùng nội bộ quen thuộc.
+Do not derive display names by concatenating or capitalizing identifiers in every case. Identifier `crm` may need the label `Customer Relationship Management`; identifier `stock` may need `Inventory Management` if that is the domain term internal users recognize.
 
-Đối với module mới, hãy chọn identifier và display name cùng lúc nhưng ghi rõ vai trò của từng giá trị. Đối với module cũ, ưu tiên giữ nhãn đã được dùng ổn định trong tài liệu nếu trách nhiệm nghiệp vụ chưa thay đổi.
+For new modules, choose the identifier and display name together while documenting each value's role. For existing modules, prefer keeping labels already used stably in documentation if business responsibilities have not changed.
 
-## 11. Kiểm tra metadata hiển thị của module
+## 11. Verifying a Module's Display Metadata
 
-Sau khi khai báo `displayName`, tạo mô hình để quan sát module:
+After declaring `displayName`, build the model to inspect the modules:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -262,9 +262,9 @@ ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ```
 
-Kết quả trình bày mô hình giúp kiểm tra logical name, base package và các Spring bean được nhận diện. Khi cần xác nhận nhãn được dùng trong tài liệu, hãy sinh module canvas hoặc tài liệu tương ứng bằng `Documenter` và kiểm tra đầu ra.
+The model output helps verify logical names, base packages, and recognized Spring beans. When you need to confirm which label appears in documentation, generate module canvases or corresponding documents with `Documenter` and inspect the output.
 
-`ApplicationModules.verify()` vẫn là kiểm tra kiến trúc:
+`ApplicationModules.verify()` remains the architecture check:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -272,78 +272,78 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-`verify()` kiểm tra dependency cycle, encapsulation và các quy tắc dependency đã khai báo. Nó không phải một bài kiểm tra chính tả hoặc chất lượng ngôn ngữ của `displayName`. Việc chọn nhãn đúng vẫn cần review của nhóm.
+`verify()` checks dependency cycles, encapsulation, and declared dependency rules. It is not a spellcheck or prose-quality check for `displayName`. Choosing a sound label still requires team review.
 
-## 12. Những thay đổi nào cần review khi đổi tên hiển thị?
+## 12. Which Changes Need Review When Updating a Display Name?
 
-Khi thay đổi `displayName`, hãy kiểm tra những phần phụ thuộc vào cách trình bày:
+When changing `displayName`, check artifacts that depend on presentation:
 
-- Module canvas và sơ đồ kiến trúc được sinh lại.
-- Tài liệu onboarding hoặc tài liệu thiết kế dùng nhãn cũ.
-- Báo cáo nội bộ hoặc trang tài liệu tham chiếu display name.
-- Quy ước tên của các module cùng cấp để bảo đảm nhất quán.
+- Regenerated module canvases and architecture diagrams.
+- Onboarding guides or design docs using the old label.
+- Internal reports or doc pages referencing the display name.
+- Naming conventions of sibling modules to ensure consistency.
 
-Nếu thay đổi đồng thời package hoặc identifier, cần review thêm:
+If packages or identifiers change at the same time, also review:
 
-- Package declaration và import Java.
-- `allowedDependencies` ở các consumer nếu identifier thay đổi.
-- Named interface dependency dạng `module::interface`.
-- Các cấu hình hoặc công cụ nội bộ tham chiếu module identifier.
-- Detection strategy và các bài kiểm tra kiến trúc sau refactor.
+- Java `package` declarations and `import` statements.
+- `allowedDependencies` in consumers if the identifier changed.
+- Named interface dependencies in `module::interface` form.
+- Configurations or internal scripts referencing module identifiers.
+- Detection strategy and architecture tests after refactoring.
 
-Đừng dùng một thay đổi display name để che giấu một lần đổi module identity. Hãy ghi rõ metadata nào thay đổi và lý do.
+Do not use a display name change to mask a module identity change. State clearly which metadata changed and why.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| `displayName` là module identifier | Identifier dùng nhận diện module; display name dùng trình bày. |
-| Đổi display name làm thay đổi `allowedDependencies` | Dependency tham chiếu identifier, không tham chiếu display name. |
-| Khai báo display name giữ nguyên package | Package Java vẫn thay đổi khi refactor; display name chỉ giữ nhãn tài liệu. |
-| Giữ display name đồng nghĩa giữ module ID | Cần khai báo `id` riêng nếu muốn identifier ổn định qua package rename. |
-| Display name quyết định package nào được expose | API exposure dựa trên package structure, Named Interface và module type. |
-| `@Service` hoặc bean name được đổi theo display name | Display name của module không phải tên Spring bean. |
-| Nên đưa tên team vào display name | Tên team có thể thay đổi; nhãn nên phản ánh trách nhiệm nghiệp vụ. |
-| Nên giữ display name cũ dù module đổi trách nhiệm | Nếu ranh giới nghiệp vụ thay đổi thực sự, hãy đánh giá và cập nhật nhãn cho đúng. |
-| `verify()` xác nhận display name phù hợp | `verify()` kiểm tra quy tắc kiến trúc, không đánh giá chất lượng tên hiển thị. |
+| `displayName` is the module identifier | The identifier identifies the module; display name is for presentation. |
+| Changing `displayName` changes `allowedDependencies` | Dependencies reference identifiers, not display names. |
+| Declaring `displayName` preserves the package | Java packages still change when refactored; display name only preserves the doc label. |
+| Keeping `displayName` means keeping the module ID | Declare `id` explicitly if the identifier must stay stable across package renames. |
+| Display name decides which packages are exposed | API exposure depends on package structure, Named Interfaces, and module type. |
+| `@Service` or bean names change to match `displayName` | A module's display name is not a Spring bean name. |
+| Team names belong in the display name | Team names can change; labels should reflect business responsibilities. |
+| Always keep the old display name even if responsibilities change | If business boundaries genuinely shift, evaluate and update the label appropriately. |
+| `verify()` validates that the display name is appropriate | `verify()` checks architectural rules, not display name wording quality. |
 
-## 14. Quy trình giữ display name ổn định
+## 14. Workflow for Keeping Display Names Stable
 
-Khi tạo module hoặc refactor package, thực hiện theo trình tự:
+When creating a module or refactoring packages, follow this sequence:
 
-1. **Xác định trách nhiệm nghiệp vụ.** Viết ngắn gọn module sở hữu capability nào.
-2. **Chọn display name.** Dùng cụm từ dễ đọc, không phụ thuộc package hoặc công nghệ.
-3. **Khai báo tường minh.** Đặt `displayName` trong `@ApplicationModule` ở `package-info.java` của package gốc.
-4. **Xác định nhu cầu giữ identifier.** Nếu consumer cần giữ cùng tên logic sau package rename, khai báo `id` tường minh trên phiên bản hỗ trợ.
-5. **Tách metadata khỏi package.** Không dùng display name làm tên package hoặc giá trị dependency.
-6. **Refactor package nếu cần.** Cập nhật namespace Java, import và cấu hình liên quan.
-7. **Sinh lại tài liệu.** Kiểm tra module canvas và sơ đồ có hiển thị đúng nhãn.
-8. **Review dependency.** Nếu `id` thay đổi, cập nhật các consumer tham chiếu identifier hoặc named interface.
-9. **Chạy kiểm tra kiến trúc.** Dùng `ApplicationModules.verify()` để xác nhận dependency và encapsulation.
-10. **Review ngôn ngữ.** Bảo đảm display name nhất quán với thuật ngữ của các module khác.
+1. **Identify business responsibility.** Briefly state which capability the module owns.
+2. **Choose the display name.** Use a readable phrase independent of packages or technologies.
+3. **Declare explicitly.** Set `displayName` inside `@ApplicationModule` in the root package's `package-info.java`.
+4. **Assess identifier stability needs.** If consumers must retain the same logical name across package renames, declare explicit `id` on a supported version.
+5. **Separate metadata from packages.** Never use display names as package names or dependency values.
+6. **Refactor packages if needed.** Update Java namespaces, imports, and related configurations.
+7. **Regenerate documentation.** Verify module canvases and diagrams display the expected labels.
+8. **Review dependencies.** If `id` changed, update consumers referencing the identifier or named interfaces.
+9. **Run architecture checks.** Use `ApplicationModules.verify()` to confirm dependencies and encapsulation.
+10. **Review terminology.** Ensure the display name aligns with terminology across other modules.
 
-## 15. Checklist cho display name ổn định
+## 15. Checklist for Stable Display Names
 
-- [ ] Display name mô tả trách nhiệm nghiệp vụ của module.
-- [ ] `displayName` được khai báo tường minh nếu cần giữ nhãn qua package refactor.
-- [ ] Display name không bị dùng nhầm làm module identifier.
-- [ ] `id` được quản lý riêng nếu cần giữ danh tính logic.
-- [ ] Tên không phụ thuộc team, người phụ trách, sprint hoặc công nghệ triển khai.
-- [ ] Cách viết hoa và thuật ngữ nhất quán với các module cùng cấp.
-- [ ] Package declaration và import được cập nhật độc lập khi refactor.
-- [ ] `allowedDependencies` dùng identifier, không dùng display name.
-- [ ] Named interface vẫn được tham chiếu bằng `module-id::interface-name`.
-- [ ] Tài liệu sinh tự động được tạo lại và review sau thay đổi.
-- [ ] `ApplicationModules.verify()` được chạy khi có thay đổi module metadata hoặc dependency.
-- [ ] Nhãn được cập nhật khi trách nhiệm nghiệp vụ thay đổi thực sự.
+- [ ] The display name describes the module's business responsibility.
+- [ ] `displayName` is declared explicitly if labels must survive package refactorings.
+- [ ] The display name is not mistakenly used as a module identifier.
+- [ ] `id` is managed separately if logical identity must be preserved.
+- [ ] The name does not depend on teams, owners, sprints, or implementation technologies.
+- [ ] Capitalization and terminology are consistent with peer modules.
+- [ ] Package declarations and imports are updated independently during refactoring.
+- [ ] `allowedDependencies` uses identifiers, not display names.
+- [ ] Named interfaces continue to be referenced as `module-id::interface-name`.
+- [ ] Auto-generated documentation is regenerated and reviewed after changes.
+- [ ] `ApplicationModules.verify()` is run whenever module metadata or dependencies change.
+- [ ] Labels are updated when business responsibilities genuinely change.
 
-## 16. Kết luận
+## 16. Conclusion
 
-`displayName` của `@ApplicationModule` là nhãn dành cho con người, giúp tài liệu và sơ đồ kiến trúc trình bày module theo trách nhiệm nghiệp vụ. Khai báo tường minh `displayName` giúp giữ nhãn ổn định khi package Java được đổi tên hoặc tổ chức lại. Tuy nhiên, display name không phải module identifier và không ảnh hưởng đến package, API exposure hay dependency rules.
+`@ApplicationModule`'s `displayName` is a human-readable label that helps documentation and architecture diagrams present modules by business responsibility. Declaring `displayName` explicitly keeps labels stable when Java packages are renamed or reorganized. However, a display name is not a module identifier and does not affect packages, API exposure, or dependency rules.
 
-Khi cần giữ danh tính logic qua refactor, hãy quản lý `id` riêng bên cạnh `displayName`. Consumer tiếp tục tham chiếu identifier trong `allowedDependencies`, còn tài liệu dùng display name để hiển thị. Chọn tên theo capability nghiệp vụ, sinh lại tài liệu sau thay đổi và review nhãn cùng sơ đồ để bảo đảm người đọc vẫn nhận ra đúng trách nhiệm của module.
+When logical identity must survive refactoring, manage `id` separately alongside `displayName`. Consumers continue referencing identifiers in `allowedDependencies`, while documentation uses display names for presentation. Choose names based on business capabilities, regenerate documentation after changes, and review labels alongside diagrams so readers still recognize each module's true responsibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)

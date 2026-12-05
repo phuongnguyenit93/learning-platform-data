@@ -1,27 +1,27 @@
-# Giới hạn của kiểm chứng tĩnh dựa trên bytecode và package trong Spring Modulith
+# Limitations of Static Verification Based on Bytecode and Packages in Spring Modulith
 
-## 1. Kiểm chứng kiến trúc là cần thiết, nhưng không phải kiểm chứng toàn bộ hệ thống
+## 1. Architecture Verification Is Necessary, Yet It Does Not Verify the Entire System
 
-Một ứng dụng Spring Boot có thể được chia thành các **application module** rõ ràng, chạy `ApplicationModules.verify()` thành công và vẫn tồn tại những vấn đề quan trọng: hai module cùng sửa một bảng dữ liệu, một listener không nhận được sự kiện, một adapter HTTP gọi sai endpoint hoặc một bean không được khởi tạo ở môi trường thật.
+A Spring Boot application can be split into clear **application modules**, pass `ApplicationModules.verify()`, and still harbor serious issues: two modules modifying the same database table, a listener failing to receive an event, an HTTP adapter calling the wrong endpoint, or a bean failing to initialize in the real environment.
 
-Điều này không làm `verify()` kém giá trị. Công cụ giải quyết **một lớp vấn đề cụ thể**: kiểm tra **cấu trúc phụ thuộc tĩnh giữa các kiểu Java và ranh giới application module**. Nó giúp phát hiện vòng phụ thuộc, sử dụng API nội bộ và quan hệ vượt `allowedDependencies` trước khi các thay đổi làm kiến trúc khó bảo trì.
+This does not diminish the value of `verify()`. The tool solves **a specific class of problems**: verifying **static dependency structures between Java types and application module boundaries**. It helps catch dependency cycles, internal API usage, and relationships violating `allowedDependencies` before changes make the architecture hard to maintain.
 
-Tuy nhiên, **“kiểm chứng tĩnh đạt” không đồng nghĩa “ứng dụng đúng nghiệp vụ, đúng dữ liệu và chạy đúng khi tích hợp”**.
+However, **"static verification passed" does not mean "the application has correct business logic, correct data, and runs properly when integrated"**.
 
-Bài học thuộc chương **ApplicationModules.verify** của `SPRING_MODULITH_VERIFICATION_TESTING`, với mục tiêu rèn kỹ năng kiểm chứng ranh giới kiến trúc và phối hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp cùng quality gate CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **ApplicationModules.verify** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, aiming to build skills in verifying architectural boundaries and combining `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent invalid dependencies and regressions.
 
-Sau khi học, bạn sẽ:
+After this lesson, you will:
 
-- Mô tả được đầu vào, phạm vi và kết quả của `ApplicationModules.verify()`.
-- Phân biệt **phụ thuộc tĩnh nhìn thấy qua bytecode** với **phụ thuộc động khi chạy**.
-- Giải thích vì sao HTTP, message broker, reflection, SQL và shared database có thể nằm ngoài khả năng phát hiện trực tiếp của phép kiểm chứng.
-- Nhận diện giới hạn của cách xác định module theo package và API được công bố.
-- Thiết kế **ma trận kiểm thử nhiều tầng** để bù đúng những điểm mà kiểm chứng tĩnh không thể xác nhận.
-- Đặt các bài kiểm tra thích hợp vào CI, tránh nhầm một architecture test xanh với chất lượng toàn hệ thống.
+- Describe the inputs, scope, and outputs of `ApplicationModules.verify()`.
+- Distinguish **static dependencies visible via bytecode** from **dynamic runtime dependencies**.
+- Explain why HTTP, message brokers, reflection, SQL, and shared databases can fall outside direct detection by this check.
+- Recognize the limits of determining modules by packages and published APIs.
+- Design a **multi-layered testing matrix** to cover precisely what static verification cannot confirm.
+- Place appropriate tests into CI, avoiding mistaking a green architecture test for overall system quality.
 
-## 2. `ApplicationModules.verify()` thực sự kiểm tra những gì?
+## 2. What Does `ApplicationModules.verify()` Actually Check?
 
-Giả sử một ứng dụng có cấu trúc:
+Suppose an application has the following structure:
 
 ```text
 com.acme.shop
@@ -44,19 +44,19 @@ com.acme.shop
         └── StockRecord.java
 ```
 
-Theo chiến lược nhận diện mặc định, các package con trực tiếp dưới package gốc ứng dụng tạo thành bốn application module: `catalog`, `ordering`, `payment` và `inventory`. Các kiểu nằm trực tiếp trong package gốc của module thuộc **API mặc định**; những kiểu ở package con chưa xuất bản được xem là **nội bộ**.
+With the default detection strategy, direct subpackages under the application's root package form four application modules: `catalog`, `ordering`, `payment`, and `inventory`. Types located directly in a module's root package belong to the **default API**; types in unpublished subpackages are considered **internal**.
 
-Spring Modulith xây dựng mô hình application module và sử dụng cơ chế phân tích kiến trúc dựa trên các kiểu Java đã biên dịch, thông qua những công cụ như ArchUnit, để xác định các quan hệ phụ thuộc tĩnh. Từ các quan hệ đó, `verify()` kiểm tra những quy tắc nền tảng:
+Spring Modulith builds an application module model and uses an architecture analysis engine based on compiled Java types, through tools such as ArchUnit, to determine static dependency relationships. From those relationships, `verify()` checks foundational rules:
 
-| Quy tắc | Ví dụ bị chặn | Lý do |
+| Rule | Blocked example | Reason |
 | --- | --- | --- |
-| Không có chu kỳ giữa các module | `ordering → payment → ordering` | Đồ thị phụ thuộc có đường quay về module ban đầu. |
-| Không truy cập phần API chưa được xuất bản | `ordering.OrderService` dùng `catalog.internal.ProductJpaRepository` | Module nguồn phụ thuộc implementation detail của module khác. |
-| Tuân thủ `allowedDependencies` nếu đã khai báo | `ordering` chỉ được dùng `catalog` nhưng tham chiếu `payment.PaymentPort` | Quan hệ nằm ngoài hướng phụ thuộc được cho phép. |
+| No cycles between modules | `ordering → payment → ordering` | The dependency graph has a path returning to the originating module. |
+| No access to unpublished API parts | `ordering.OrderService` uses `catalog.internal.ProductJpaRepository` | Source module depends on an implementation detail of another module. |
+| Comply with `allowedDependencies` if declared | `ordering` may only use `catalog` yet references `payment.PaymentPort` | Relationship falls outside permitted dependency directions. |
 
-Các ràng buộc khác có thể được bổ sung tùy cấu hình hoặc thư viện tích hợp. **Bộ quy tắc tĩnh không tự suy ra mọi quyết định kiến trúc mà nhóm chưa mô tả**.
+Other constraints may be added depending on configuration or integrated libraries. **The static rule set does not automatically infer every architectural decision the team has not described.**
 
-### Ví dụ kiểm chứng kiến trúc trong JUnit
+### Example Architecture Verification in JUnit
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -77,15 +77,15 @@ class ModuleArchitectureTests {
 }
 ```
 
-Khi không có vi phạm được nhận diện, lời gọi `verify()` kết thúc bình thường. Khi có vi phạm, nó ném ngoại lệ để JUnit đánh dấu bài kiểm thử thất bại, miễn là ngoại lệ không bị bắt rồi bỏ qua.
+When no violations are detected, `verify()` completes normally. When violations exist, it throws an exception so JUnit marks the test as failed, provided the exception is not caught and ignored.
 
-Đây là **kiểm chứng cấu trúc**. Bài test thông thường không cần khởi động đầy đủ Spring application context hay database để phân tích những quan hệ tĩnh ấy.
+This is **structural verification**. This test normally does not need to start a full Spring application context or database to analyze those static relationships.
 
-## 3. Bytecode cho thấy những quan hệ nào?
+## 3. Which Relationships Does Bytecode Reveal?
 
-Bộ phân tích kiến trúc xem các **tham chiếu kiểu Java thực sự tồn tại trong mã đã biên dịch**, không đơn giản đếm những dòng `import` xuất hiện trong file nguồn.
+The architecture analyzer inspects **actual Java type references present in compiled code**, rather than simply counting `import` lines appearing in source files.
 
-Ví dụ module `ordering` sử dụng API của `catalog`:
+For example, module `ordering` uses `catalog`'s API:
 
 ```java
 package com.acme.shop.ordering;
@@ -102,38 +102,38 @@ public class OrderService {
 }
 ```
 
-Field và constructor chứa kiểu `ProductCatalog`. Bộ phân tích có thể ghi nhận cạnh **`ordering → catalog`**. Một số nguồn tham chiếu kiểu tĩnh thường gặp gồm:
+The field and constructor contain the `ProductCatalog` type. The analyzer can record the **`ordering → catalog`** edge. Common sources of static type references include:
 
-| Nguồn quan hệ kiểu | Ví dụ | Có thể giúp phát hiện cạnh tĩnh? |
+| Type relationship source | Example | Can help detect static edge? |
 | --- | --- | --- |
-| Field | `ProductCatalog products` | Có. |
-| Tham số constructor | `OrderService(ProductCatalog products)` | Có. |
-| Kiểu tham số hoặc kết quả phương thức | `ProductInfo lookup(ProductId id)` | Có thể, theo kiểu được tham chiếu và metadata mà bộ phân tích thu thập. |
-| Kế thừa hoặc triển khai interface | `implements PaymentPort` | Có. |
-| Khởi tạo, gọi phương thức, truy cập thành viên | `new ProductId(...)` | Có khi phát sinh tham chiếu kiểu trong bytecode. |
-| Generic, annotation và metadata lớp | `List<ProductInfo>` | Có thể được nhận diện tùy dạng thông tin và bộ phân tích. |
-| `import` thừa, không dùng kiểu | `import com.acme.shop.payment.PaymentPort;` | **Không tự chứng minh** có cạnh phụ thuộc. |
+| Field | `ProductCatalog products` | Yes. |
+| Constructor parameter | `OrderService(ProductCatalog products)` | Yes. |
+| Method parameter or return type | `ProductInfo lookup(ProductId id)` | Possibly, depending on referenced types and metadata collected by the analyzer. |
+| Extending or implementing an interface | `implements PaymentPort` | Yes. |
+| Instantiation, method call, member access | `new ProductId(...)` | Yes when generating a type reference in bytecode. |
+| Generics, annotations, and class metadata | `List<ProductInfo>` | May be detected depending on the information form and analyzer. |
+| Unused, redundant `import` | `import com.acme.shop.payment.PaymentPort;` | **Does not by itself prove** a dependency edge. |
 
-Điểm cần nhớ là `ApplicationModules.verify()` đánh giá **những phụ thuộc tĩnh được công cụ phân tích nhận diện**, chứ không thực thi từng nhánh mã nghiệp vụ. Một kiểu có thể được tham chiếu nhưng nhánh chứa hành vi tương ứng chưa bao giờ chạy; ngược lại, một tương tác lúc chạy có thể xảy ra mà không có tham chiếu kiểu trực tiếp giữa hai module.
+The point to remember is that `ApplicationModules.verify()` evaluates **static dependencies detected by the analyzer**, rather than executing every business code branch. A type may be referenced in a branch whose behavior never runs; conversely, a runtime interaction can occur without a direct type reference between two modules.
 
 ```mermaid
 flowchart TD
-    CODE["Các lớp Java đã biên dịch"] --> TYPES["Tham chiếu kiểu tĩnh được phân tích"]
-    TYPES --> MODULES["Ánh xạ kiểu vào application module"]
-    MODULES --> RULES["Kiểm tra API, allowedDependencies, chu kỳ"]
-    RULES --> RESULT["verify(): kết thúc hoặc ném lỗi"]
-    RUNTIME["HTTP, SQL, broker, reflection và hành vi runtime"] -.->|"Không mặc nhiên thuộc toàn bộ phạm vi"| RULES
+    CODE["Compiled Java classes"] --> TYPES["Analyzed static type references"]
+    TYPES --> MODULES["Map types to application modules"]
+    MODULES --> RULES["Check APIs, allowedDependencies, cycles"]
+    RULES --> RESULT["verify(): returns or throws error"]
+    RUNTIME["HTTP, SQL, broker, reflection, and runtime behavior"] -.->|"Not automatically in full scope"| RULES
 ```
 
-Đây là sơ đồ phạm vi, không phải thứ tự thuật toán nội bộ được cam kết cho mọi phiên bản Spring Modulith.
+This is a scope diagram, not a guaranteed internal algorithm order across all Spring Modulith versions.
 
-## 4. Giới hạn thứ nhất: phụ thuộc động không nhất thiết tạo cạnh kiểu Java
+## 4. First Limitation: Dynamic Dependencies Do Not Necessarily Create Java Type Edges
 
-Một số hình thức giao tiếp được quyết định ở **runtime** bằng chuỗi cấu hình, URL, tên topic, tên lớp hoặc dữ liệu từ bên ngoài. Chúng có thể làm hai module ghép chặt về hành vi mà không hình thành cạnh phụ thuộc tĩnh giữa các kiểu tương ứng.
+Some forms of communication are resolved at **runtime** via configuration strings, URLs, topic names, class names, or external data. They can tightly couple two modules in behavior without forming a static dependency edge between the corresponding types.
 
-### 4.1. Gọi HTTP bằng URL
+### 4.1. HTTP Calls by URL
 
-Giả sử `ordering` gọi endpoint kiểm tra tồn kho:
+Suppose `ordering` calls a stock-checking endpoint:
 
 ```java
 package com.acme.shop.ordering;
@@ -157,23 +157,23 @@ public class RemoteStockLookup {
 }
 ```
 
-Ở mức kiểu Java, mã này tham chiếu `RestClient` của Spring Framework, không nhất thiết tham chiếu một lớp `inventory.StockAvailability` của application module `inventory`. **Đường dẫn chuỗi `/inventory/stock/{id}` không tự tạo một cạnh kiểu Java `ordering → inventory`** để `verify()` đánh giá.
+At the Java type level, this code references Spring Framework's `RestClient`, not necessarily an `inventory.StockAvailability` class from the `inventory` application module. **The path string `"/inventory/stock/{id}"` does not automatically create a Java type edge `ordering → inventory`** for `verify()` to evaluate.
 
-Tuy nhiên, runtime vẫn phụ thuộc vào endpoint, định dạng phản hồi, xác thực, độ trễ và khả năng sẵn sàng của bên cung cấp.
+Nevertheless, runtime still depends on the endpoint, response format, authentication, latency, and provider availability.
 
-**Bù bằng:** HTTP integration test, contract test, test timeout/retry và review quy tắc giao tiếp giữa các module. Nếu hai module thuộc cùng ứng dụng, cân nhắc xem gọi HTTP nội bộ có thật sự cần thiết hay chỉ làm ranh giới phức tạp hơn.
+**Compensate with:** HTTP integration tests, contract tests, timeout/retry tests, and reviews of inter-module communication rules. If both modules live in the same application, evaluate whether internal HTTP calls are truly necessary or merely complicate boundaries.
 
-### 4.2. Giao tiếp qua message broker
+### 4.2. Communication via Message Brokers
 
-Một publisher có thể gửi message qua topic tên `payment-requested`. Consumer ở module khác đọc message từ topic tương ứng. Nếu hai bên chỉ dùng **chuỗi tên topic và định dạng payload được cấu hình độc lập**, bộ kiểm tra tĩnh không nhất thiết nhận diện một quan hệ kiểu Java trực tiếp giữa publisher và consumer.
+A publisher may send a message to a topic named `payment-requested`. A consumer in another module reads messages from the corresponding topic. If both sides use only **topic name strings and independently configured payload formats**, the static verifier does not necessarily detect a direct Java type relationship between publisher and consumer.
 
-Ngược lại, nếu `payment` khai báo listener nhận một lớp sự kiện `ordering.OrderPlaced`, **chính tham chiếu tới kiểu sự kiện** có thể tạo cạnh `payment → ordering` mà công cụ phân tích nhận thấy. Nhưng kể cả khi `verify()` đánh giá cạnh đó hợp lệ, nó vẫn **không xác nhận** sự kiện được gửi, nhận, deserialize, xử lý hoặc retry đúng.
+Conversely, if `payment` declares a listener receiving an event class `ordering.OrderPlaced`, **the reference to the event type itself** can create a `payment → ordering` edge detected by the analyzer. Yet even if `verify()` judges that edge valid, it still **does not confirm** that the event is sent, received, deserialized, handled, or retried properly.
 
-**Bù bằng:** event scenario test, kiểm thử publisher/consumer, schema/contract test, transaction, xử lý trùng lặp và idempotency khi phù hợp.
+**Compensate with:** event scenario tests, publisher/consumer tests, schema/contract tests, transactions, duplicate handling, and idempotency when appropriate.
 
-### 4.3. Reflection và tên kiểu ở dạng chuỗi
+### 4.3. Reflection and String-Based Type Names
 
-Một ví dụ mang tính minh họa:
+An illustrative example:
 
 ```java
 package com.acme.shop.ordering;
@@ -187,17 +187,17 @@ public class DynamicAdapterLoader {
 }
 ```
 
-Nếu cấu hình runtime cấp tên `com.acme.shop.payment.internal.SomeAdapter`, mã chỉ có quan hệ trực tiếp với API reflection của Java; **không bắt buộc tồn tại một tham chiếu kiểu tĩnh** tới `SomeAdapter` trong lớp `DynamicAdapterLoader`.
+If runtime configuration supplies the name `com.acme.shop.payment.internal.SomeAdapter`, the code only has a direct relationship with Java's reflection API; **there is not necessarily a static type reference** to `SomeAdapter` in `DynamicAdapterLoader`.
 
-Các cách tải lớp qua reflection, plugin discovery hoặc tên class nằm trong configuration có thể không hiện thành cạnh liên module trong phân tích kiểu.
+Class loading via reflection, plugin discovery, or class names stored in configuration may not show up as inter-module edges in type analysis.
 
-**Bù bằng:** kiểm thử khởi tạo, kiểm thử cấu hình runtime, kiểm thử plugin/adapter được chọn và rà soát quy tắc cho phép tải kiểu.
+**Compensate with:** startup tests, runtime configuration tests, tests for selected plugins/adapters, and reviews of class-loading allowlists.
 
-## 5. Giới hạn thứ hai: phụ thuộc dữ liệu không thể suy ra đầy đủ từ package
+## 5. Second Limitation: Data Dependencies Cannot Be Fully Inferred from Packages
 
-Một ranh giới module tốt không chỉ bao gồm **ai import lớp của ai**, mà còn bao gồm **ai sở hữu dữ liệu nào**.
+A sound module boundary is not only about **who imports whose classes**, but also about **who owns which data**.
 
-Giả sử module `catalog` sở hữu bảng `products`. Một lớp trong `ordering` có thể chạy SQL bằng chuỗi:
+Suppose the `catalog` module owns the `products` table. A class in `ordering` might run SQL via a string:
 
 ```java
 package com.acme.shop.ordering;
@@ -222,36 +222,36 @@ public class OrderPricingQuery {
 }
 ```
 
-Mã chỉ tham chiếu `JdbcTemplate` ở mức kiểu. Tên bảng `products` nằm trong SQL string; `verify()` không tự biết rằng bảng này **được module `catalog` sở hữu**, cũng không thể khẳng định `ordering` đang vi phạm chính sách sở hữu dữ liệu chỉ bằng đồ thị module.
+The code only references `JdbcTemplate` at the type level. The table name `products` is inside a SQL string; `verify()` does not automatically know that this table **is owned by the `catalog` module**, nor can it conclude `ordering` violates data-ownership policy from the module graph alone.
 
-Điều tương tự có thể xảy ra khi:
+The same thing can happen when:
 
-- Hai module cùng sửa một bảng nhưng dùng repository hoặc query riêng.
-- Module A đọc trực tiếp schema của module B qua một JDBC connection chung.
-- Module A dựa vào trigger, view hoặc stored procedure do module B quản lý.
-- Dữ liệu được chia sẻ qua cache key hoặc tên collection ở dạng chuỗi.
+- Two modules modify the same table using separate repositories or queries.
+- Module A reads module B's schema directly over a shared JDBC connection.
+- Module A relies on triggers, views, or stored procedures managed by module B.
+- Data is shared via cache keys or string-based collection names.
 
-### Vì sao đây là rủi ro?
+### Why Is This a Risk?
 
-Nếu `catalog` đổi schema `products`, truy vấn SQL của `ordering` có thể hỏng dù mọi phụ thuộc kiểu Java giữa module vẫn hợp lệ. Với hai module cùng ghi dữ liệu, các quy tắc transaction và nhất quán còn có thể bị vi phạm mà không tạo chu kỳ hay truy cập package nội bộ.
+If `catalog` changes the `products` schema, `ordering`'s SQL query can break even though every Java type dependency between modules remains valid. When two modules both write data, transaction and consistency rules can also be violated without creating a cycle or internal package access.
 
-**Bù bằng:** quy định module sở hữu bảng/collection, review SQL và migration, kiểm thử repository với database thật hoặc gần thực tế, integration test transaction và kiểm tra quyền truy cập dữ liệu theo thiết kế.
+**Compensate with:** explicit table/collection ownership rules per module, SQL and migration reviews, repository tests against real or realistic databases, transaction integration tests, and design-level data access audits.
 
-Một giải pháp thường tốt hơn là để `catalog` xuất bản **API truy vấn nghiệp vụ** như `ProductCatalog.findName(...)`; module khác dùng API đó thay vì đọc bảng trực tiếp. Tuy nhiên, việc bảo vệ sở hữu dữ liệu vẫn cần quy tắc và test bổ sung.
+A usually better solution is to have `catalog` publish a **business query API** such as `ProductCatalog.findName(...)`; other modules use that API instead of reading the table directly. Even then, protecting data ownership still requires rules and additional tests.
 
-## 6. Giới hạn thứ ba: cấu trúc đúng không chứng minh bean wiring và hành vi đúng
+## 6. Third Limitation: Valid Structure Does Not Prove Bean Wiring and Correct Behavior
 
-Kiểm chứng tĩnh trả lời **“hướng phụ thuộc kiểu có hợp lệ?”**, không phải **“ứng dụng khởi động được và thực hiện đúng chức năng?”**.
+Static verification answers **"is the type dependency direction valid?"**, not **"can the application start up and perform its functions properly?"**.
 
-Ví dụ, `ordering` chỉ dùng interface công khai `catalog.ProductCatalog`. Quan hệ `ordering → catalog` có thể hợp lệ theo `verify()`. Nhưng khi chạy Spring context, ứng dụng vẫn có thể lỗi nếu:
+For example, `ordering` uses only the public interface `catalog.ProductCatalog`. The `ordering → catalog` relationship may be valid according to `verify()`. Yet when starting the Spring context, the application can still fail if:
 
-- Không có bean nào triển khai `ProductCatalog`.
-- Có nhiều bean cùng kiểu mà thiếu quy tắc chọn phù hợp.
-- Một bean phụ thuộc vào cấu hình bí mật, endpoint hoặc profile không khả dụng.
-- Một implementation đúng ranh giới nhưng trả kết quả nghiệp vụ sai.
-- Transaction hoặc xử lý ngoại lệ không phù hợp với yêu cầu.
+- No bean implements `ProductCatalog`.
+- Multiple beans of the same type exist without an appropriate selection rule.
+- A bean depends on unavailable secrets, endpoints, or profiles.
+- An implementation respects boundaries yet returns wrong business results.
+- Transactions or exception handling do not meet requirements.
 
-Một ví dụ phụ thuộc về mặt kiến trúc là hợp lệ:
+An architecturally valid dependency example:
 
 ```java
 package com.acme.shop.ordering;
@@ -274,22 +274,22 @@ public class OrderService {
 }
 ```
 
-`verify()` không khởi tạo bean `OrderService` để chứng minh có `ProductCatalog` thực sự được inject. Cần một bài test có **Spring application context** hoặc kiểm thử hành vi để xác nhận điều đó.
+`verify()` does not instantiate the `OrderService` bean to prove a `ProductCatalog` is actually injected. A test with a **Spring application context** or behavioral test is needed to confirm that.
 
-| Vấn đề runtime | `verify()` có bảo đảm phát hiện không? | Hướng kiểm chứng |
+| Runtime issue | Guaranteed to be caught by `verify()`? | Verification approach |
 | --- | --- | --- |
-| Thiếu bean triển khai interface | Không | Spring context test hoặc `@ApplicationModuleTest` |
-| Sai qualifier hoặc lựa chọn bean | Không | Test context và wiring |
-| Logic `existsById` trả kết quả sai | Không | Unit/module test |
-| Sai mapping entity hoặc query SQL | Không | Database integration test |
-| Lỗi transaction/rollback | Không | Integration test có transaction và database phù hợp |
-| Lỗi timeout, xác thực, TLS hoặc HTTP contract | Không | HTTP/contract/integration test |
+| Missing bean implementing interface | No | Spring context test or `@ApplicationModuleTest` |
+| Wrong qualifier or bean selection | No | Context and wiring tests |
+| `existsById` logic returns wrong result | No | Unit/module tests |
+| Wrong entity mapping or SQL query | No | Database integration tests |
+| Transaction/rollback error | No | Integration tests with appropriate transactions and database |
+| Timeout, auth, TLS, or HTTP contract error | No | HTTP/contract/integration tests |
 
-### `@ApplicationModuleTest` bổ sung điều gì?
+### What Does `@ApplicationModuleTest` Add?
 
-`@ApplicationModuleTest` cung cấp khả năng kiểm thử một application module trong ngữ cảnh Spring phù hợp. Nó giúp kiểm tra bean, cấu hình và hành vi trong phạm vi module; khi tương tác với module khác, cần thiết kế test theo cơ chế bootstrap/dependency của Spring Modulith và các test double hoặc fixture phù hợp.
+`@ApplicationModuleTest` provides the ability to test a single application module in an appropriate Spring context. It helps verify beans, configuration, and behavior within module scope; when interacting with other modules, tests must be designed around Spring Modulith's bootstrap/dependency mechanisms and suitable test doubles or fixtures.
 
-Ví dụ khung kiểm thử (phần assertion nghiệp vụ phải được hoàn thiện theo domain thật):
+Example test skeleton (business assertions must be completed according to the real domain):
 
 ```java
 package com.acme.shop.ordering;
@@ -313,13 +313,13 @@ class OrderingModuleTests {
 }
 ```
 
-Bài test mẫu kiểm tra việc nạp module và inject bean, **chưa đủ để xác nhận nghiệp vụ đặt hàng đúng**. Cần bổ sung ca kiểm thử đầu vào, kết quả, tương tác, transaction và lỗi nghiệp vụ của hệ thống cụ thể.
+The sample test checks module loading and bean injection, **which is not yet enough to confirm order-placement business logic is correct**. Test cases for inputs, outputs, interactions, transactions, and domain errors of the specific system must be added.
 
-## 7. Giới hạn thứ tư: event hợp lệ về dependency vẫn có thể chạy sai
+## 7. Fourth Limitation: Dependency-Valid Events Can Still Fail at Runtime
 
-Spring Modulith hỗ trợ giao tiếp giữa các module bằng sự kiện. Cơ chế này có thể giúp giảm phụ thuộc trực tiếp từ bên phát đến bên nhận, nhưng **không tự biến việc xử lý event thành đúng hoặc đáng tin cậy**.
+Spring Modulith supports inter-module communication via events. This mechanism can reduce direct dependencies from publisher to consumer, yet **it does not automatically make event handling correct or reliable**.
 
-Giả sử `ordering` công bố một kiểu sự kiện:
+Suppose `ordering` publishes an event type:
 
 ```java
 // com/acme/shop/ordering/OrderPlaced.java
@@ -329,7 +329,7 @@ public record OrderPlaced(Long orderId) {
 }
 ```
 
-Module `payment` có listener dùng kiểu đó:
+Module `payment` has a listener using that type:
 
 ```java
 // com/acme/shop/payment/internal/PaymentOnOrderPlaced.java
@@ -355,44 +355,44 @@ class PaymentOnOrderPlaced {
 }
 ```
 
-`PaymentProcessor` trong ví dụ là một thành phần thuộc chính `payment.internal`. Tham chiếu kiểu `OrderPlaced` tạo quan hệ tĩnh `payment → ordering`. Nếu `ordering` không tham chiếu ngược lại `payment`, đồ thị có thể không có vòng.
+`PaymentProcessor` in the example is a component inside `payment.internal` itself. Referencing the `OrderPlaced` type creates a static relationship `payment → ordering`. If `ordering` does not reference back to `payment`, the graph can remain acyclic.
 
-Tuy vậy, `verify()` **không kiểm tra rằng**:
+Even so, `verify()` **does not verify that**:
 
-- `OrderPlaced` thực sự được publish sau nghiệp vụ đặt hàng.
-- Listener được đăng ký và xử lý trong đúng transaction.
-- Cách xử lý đồng bộ, bất đồng bộ hoặc sau commit phù hợp.
-- Khi listener lỗi, retry/recovery hoặc lưu trữ publication hoạt động đúng theo cấu hình.
-- Sự kiện không bị xử lý hai lần theo cách gây tác dụng phụ ngoài ý muốn.
-- Dữ liệu event tương thích với contract và phiên bản consumer.
+- `OrderPlaced` is actually published after the ordering business operation.
+- The listener is registered and executes within the right transaction.
+- Synchronous, asynchronous, or after-commit execution matches requirements.
+- When a listener fails, retry/recovery or publication persistence behaves according to configuration.
+- Events are not processed twice in a way causing unintended side effects.
+- Event payloads match the consumer's contract and version.
 
-`@EventListener` cơ bản chỉ minh họa cách đăng ký listener. Nó **không tự bảo đảm** xử lý bất đồng bộ, delivery bền vững hoặc retry. Những tính chất đó phụ thuộc cơ chế, cấu hình và thiết kế cụ thể.
+A basic `@EventListener` only illustrates how a listener is registered. It **does not automatically guarantee** asynchronous processing, durable delivery, or retries. Those properties depend on specific mechanisms, configuration, and design.
 
-**Bù bằng:** kiểm thử event scenario, xác nhận event được publish/consume, kiểm thử transaction, fault injection, idempotency và integration test cho broker/event publication khi cần.
+**Compensate with:** event scenario tests, verifying event publishing/consumption, transaction tests, fault injection, idempotency tests, and integration tests for brokers/event publications when needed.
 
-## 8. Giới hạn thứ năm: mô hình module chỉ đúng trong phạm vi được phân tích
+## 8. Fifth Limitation: The Module Model Is Only Accurate Within the Analyzed Scope
 
-Một phép kiểm chứng có thể “đạt” vì **không thấy** phần ứng dụng mà nhóm tưởng nó đang kiểm tra. Vì vậy, phải kiểm chứng chính **phạm vi mô hình module**, không chỉ kết quả `verify()`.
+A verification check can "pass" because it **does not see** parts of the application that the team assumes it is checking. Therefore, you must verify the **module model scope itself**, not just the outcome of `verify()`.
 
-### 8.1. Package gốc và chiến lược nhận diện
+### 8.1. Root Package and Detection Strategy
 
-`ApplicationModules.of(ShopApplication.class)` được dùng để nhận diện các module thuộc ứng dụng. Với chiến lược mặc định, các package con trực tiếp dưới package ứng dụng trở thành application module. Nếu lớp ứng dụng đặt sai package, hoặc dự án tùy chỉnh chiến lược nhận diện, tập module thực tế có thể khác kỳ vọng.
+`ApplicationModules.of(ShopApplication.class)` is used to detect modules belonging to the application. With the default strategy, direct subpackages under the application package become application modules. If the application class sits in the wrong package, or if the project customizes the detection strategy, the actual module set may differ from expectations.
 
-Chẳng hạn, một package `com.acme.shared` nằm ngoài phạm vi được nhận diện không nên được **tự động mặc định** là một application module mà `verify()` sẽ bảo vệ giống `catalog`, `ordering` hoặc `payment`.
+For instance, a package `com.acme.shared` outside the detected scope should not be **assumed by default** to be an application module that `verify()` protects in the same way as `catalog`, `ordering`, or `payment`.
 
-**Việc cần làm:** kiểm tra cấu trúc package, module được nhận diện và lựa chọn lớp gốc ứng dụng trong test. Với dự án nhiều build module hoặc nhiều ứng dụng, hãy xác định rõ phạm vi nào được quét và kiểm chứng.
+**Action needed:** inspect package structure, detected modules, and the choice of root application class in tests. In multi-module builds or multi-application projects, clearly establish which scope is scanned and verified.
 
-### 8.2. Thay đổi package có thể đổi kết quả mà không cải thiện thiết kế
+### 8.2. Package Changes Can Alter Results Without Improving Design
 
-Giả sử nhóm chuyển repository `catalog.internal.ProductJpaRepository` lên `catalog.ProductJpaRepository`. Khi đó kiểu nằm ở API mặc định của module `catalog` theo quy ước, nên lỗi truy cập package nội bộ có thể biến mất. Nhưng **về thiết kế**, việc mở repository persistence ra bên ngoài có thể còn tệ hơn.
+Suppose a team moves the `catalog.internal.ProductJpaRepository` repository up to `catalog.ProductJpaRepository`. Then the type sits in `catalog`'s default API by convention, so the internal package access error disappears. Yet **from a design perspective**, exposing a persistence repository externally can be even worse.
 
-Điều này cho thấy **tuân thủ chính sách được cấu hình không đồng nghĩa chính sách đó đã đúng với nghiệp vụ**. Tên package và `@NamedInterface` cần phản ánh các hợp đồng thật, không phải được chỉnh chỉ để cho phép mọi tham chiếu.
+This shows that **complying with configured policy does not mean the policy itself aligns with business design**. Package names and `@NamedInterface` should reflect real contracts, not be tweaked merely to permit every reference.
 
-### 8.3. Cấu hình `allowedDependencies` không tự biết ý đồ nghiệp vụ
+### 8.3. `allowedDependencies` Configuration Does Not Infer Business Intent on Its Own
 
-Nếu nhóm chưa khai báo giới hạn phụ thuộc cho `ordering`, một quan hệ tới API công khai của `payment` có thể không vi phạm ràng buộc hướng phụ thuộc dù kiến trúc mong muốn là `ordering` không trực tiếp biết `payment`.
+If the team has not declared dependency restrictions for `ordering`, a reference to `payment`'s public API may not violate dependency-direction constraints even though the intended architecture forbids `ordering` from knowing `payment` directly.
 
-Có thể đặt ràng buộc:
+A constraint can be added:
 
 ```java
 // com/acme/shop/ordering/package-info.java
@@ -402,69 +402,69 @@ package com.acme.shop.ordering;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Khi đó, nếu `ordering` tham chiếu trực tiếp API của `payment`, `verify()` có cơ sở để báo quan hệ ngoài phạm vi cho phép.
+Then, if `ordering` directly references `payment`'s API, `verify()` has grounds to report a relationship outside the permitted scope.
 
-**Không khai báo quy tắc đồng nghĩa công cụ không có đủ thông tin để kiểm tra quy tắc ấy.** Cần đưa các quyết định kiến trúc quan trọng thành API module, named interface, ràng buộc `allowedDependencies` hoặc quy tắc kiểm chứng bổ sung phù hợp.
+**Not declaring a rule means the tool lacks sufficient information to enforce that rule.** Important architectural decisions must be encoded as module APIs, named interfaces, `allowedDependencies` constraints, or appropriate supplementary verification rules.
 
-### 8.4. Mã chưa được biên dịch hoặc không có trong tập phân tích
+### 8.4. Uncompiled Code or Code Excluded from the Analysis Set
 
-Vì phép kiểm tra dựa trên những lớp và metadata mà bộ phân tích truy cập được, không nên giả định mã nguồn chưa biên dịch, một plugin chỉ có ở môi trường triển khai hay artifact không nằm trên classpath phân tích đều được kiểm tra như mã của ứng dụng.
+Because verification relies on classes and metadata accessible to the analyzer, do not assume uncompiled source code, a deployment-only plugin, or an artifact absent from the analysis classpath is checked alongside application code.
 
-**Bù bằng:** chạy build đúng phạm vi, dùng dependency và cấu hình test phù hợp, kiểm tra source set/classpath, bảo đảm các application module cần bảo vệ có mặt trong mô hình.
+**Compensate with:** running builds with the right scope, using appropriate test dependencies and configuration, checking source sets/classpaths, and ensuring all application modules requiring protection are present in the model.
 
-## 9. Giới hạn thứ sáu: kiểm tra dependency không thay thế các nguyên tắc thiết kế
+## 9. Sixth Limitation: Dependency Checking Does Not Replace Design Principles
 
-Một quan hệ có thể hoàn toàn hợp lệ theo ranh giới package nhưng vẫn là **lựa chọn kiến trúc kém**:
+A relationship can be completely valid under package boundaries yet still be a **poor architectural choice**:
 
-- Một API công khai chứa quá nhiều method, làm module gọi phụ thuộc rộng vào nội bộ.
-- Module A biết quá nhiều khái niệm nghiệp vụ của module B dù không dùng package nội bộ.
-- Interface công khai trả về kiểu dữ liệu gắn với công nghệ persistence.
-- Module “common” trở thành nơi gom mọi DTO và helper dùng chéo, che giấu trách nhiệm sở hữu.
-- Hai module không có chu kỳ nhưng vẫn cần phát hành cùng nhau vì một contract dễ thay đổi.
-- Một hệ thống có giới hạn phụ thuộc Java hợp lệ nhưng dữ liệu, transaction và SLA tích hợp không rõ chủ sở hữu.
+- A public API exposes too many methods, making callers depend broadly on internals.
+- Module A knows too many business concepts of module B even without touching internal packages.
+- A public interface returns data types tied to a persistence technology.
+- A "common" module becomes a dumping ground for cross-cutting DTOs and helpers, obscuring ownership.
+- Two modules have no cycle yet still must be released together because of a volatile contract.
+- A system has valid Java dependency limits yet lacks clear ownership over data, transactions, and integration SLAs.
 
-`verify()` giúp thực thi **luật mà công cụ nhận diện**, chứ không chứng minh một kiến trúc đã tối ưu về domain boundaries, coupling nghiệp vụ, latency hay tính độc lập triển khai.
+`verify()` helps enforce **rules recognized by the tool**, not prove that an architecture is optimal in domain boundaries, business coupling, latency, or independent deployability.
 
-Để đánh giá chất lượng thiết kế, vẫn cần review trách nhiệm module, API surface, dữ liệu sở hữu và sự thay đổi của các contract theo thời gian.
+To evaluate design quality, teams still need to review module responsibilities, API surfaces, data ownership, and how contracts evolve over time.
 
-## 10. Ma trận chọn phép kiểm tra cho từng rủi ro
+## 10. Matrix for Selecting Checks per Risk
 
-Dựa trên các giới hạn ở trên, nên xây dựng chiến lược kiểm chứng nhiều tầng:
+Based on the limitations above, build a multi-layered verification strategy:
 
-| Rủi ro | Kiểm tra phù hợp | Kỳ vọng |
+| Risk | Appropriate check | Expectation |
 | --- | --- | --- |
-| Module tham chiếu package nội bộ của module khác | `ApplicationModules.verify()` | Chặn dependency tĩnh trái API. |
-| Module tạo vòng phụ thuộc | `ApplicationModules.verify()` | Chặn đường phụ thuộc khép kín trong đồ thị module. |
-| Module phụ thuộc trái `allowedDependencies` | `ApplicationModules.verify()` | Chặn hướng phụ thuộc không được khai báo. |
-| Bean thiếu hoặc inject sai | `@ApplicationModuleTest` / context integration test | Bắt lỗi wiring/cấu hình và khởi tạo. |
-| Nghiệp vụ của một module sai | Unit test, `@ApplicationModuleTest` | Kiểm tra kết quả, nhánh lỗi, invariant và side effect. |
-| Listener không nhận hoặc xử lý sai event | Event scenario test và integration test | Xác nhận publish, delivery/consumption theo cơ chế được dùng. |
-| Entity mapping hoặc query SQL sai | Database integration test | Xác nhận persistence với schema và transaction. |
-| Hai module cùng sửa một bảng | Review ownership + integration test + kiểm tra SQL/quyền dữ liệu | Ngăn coupling ngoài API Java. |
-| HTTP hoặc message contract thay đổi | Contract test + integration test | Bắt thay đổi endpoint, payload và lỗi tương tác. |
-| Reflection/plugin load sai cấu hình | Runtime/context test | Bắt lỗi tên lớp, bean và cấu hình. |
-| Thay đổi gây hồi quy sau merge | CI required checks | Bắt buộc các nhóm test phù hợp phải đạt. |
+| Module references another module's internal package | `ApplicationModules.verify()` | Blocks static dependencies violating APIs. |
+| Modules form a dependency cycle | `ApplicationModules.verify()` | Blocks closed dependency loops in the module graph. |
+| Module depends against `allowedDependencies` | `ApplicationModules.verify()` | Blocks undeclared dependency directions. |
+| Missing or wrongly injected bean | `@ApplicationModuleTest` / context integration test | Catches wiring/configuration and startup errors. |
+| Buggy business logic inside a module | Unit tests, `@ApplicationModuleTest` | Verifies outputs, error branches, invariants, and side effects. |
+| Listener misses or mishandles event | Event scenario tests and integration tests | Confirms publishing and delivery/consumption under the chosen mechanism. |
+| Wrong entity mapping or SQL query | Database integration tests | Confirms persistence against schema and transactions. |
+| Two modules modify the same table | Ownership review + integration tests + SQL/data permission checks | Prevents coupling outside Java APIs. |
+| HTTP or message contract changes | Contract tests + integration tests | Catches endpoint, payload, and interaction errors. |
+| Misconfigured reflection/plugin loading | Runtime/context tests | Catches class name, bean, and configuration errors. |
+| Post-merge regressions | CI required checks | Enforces passing of appropriate test groups. |
 
-Ma trận này không có nghĩa mọi bài test đều phải dùng cơ sở dữ liệu thật hoặc dịch vụ ngoài ở mọi lần chạy. Nên lựa chọn **unit test nhanh**, **module test theo phạm vi**, **test tích hợp có fixture đáng tin cậy** và **test kiến trúc nhanh** theo độ rủi ro của chức năng.
+This matrix does not mean every test must hit a real database or external service on every run. Choose **fast unit tests**, **scoped module tests**, **integration tests with reliable fixtures**, and **fast architecture tests** according to feature risk.
 
-## 11. Một chiến lược kiểm thử từ nhanh đến sâu
+## 11. A Testing Strategy from Fast to Deep
 
-Có thể sắp xếp pipeline theo thứ tự giúp nhận phản hồi nhanh:
+You can order the pipeline to provide fast feedback:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> STATIC["JUnit: ApplicationModules.verify()"]
-    STATIC -->|"Vi phạm cấu trúc"| BLOCK["CI không đạt"]
-    STATIC -->|"Đạt"| UNIT["Unit tests và @ApplicationModuleTest"]
+    STATIC -->|"Structural violation"| BLOCK["CI fails"]
+    STATIC -->|"Pass"| UNIT["Unit tests and @ApplicationModuleTest"]
     UNIT -->|"Fail"| BLOCK
-    UNIT -->|"Đạt"| EVENT["Event scenario / transaction tests"]
+    UNIT -->|"Pass"| EVENT["Event scenario / transaction tests"]
     EVENT -->|"Fail"| BLOCK
-    EVENT -->|"Đạt"| INTEG["Database, HTTP, broker và integration tests"]
+    EVENT -->|"Pass"| INTEG["Database, HTTP, broker, and integration tests"]
     INTEG -->|"Fail"| BLOCK
-    INTEG -->|"Đạt"| DONE["Đủ điều kiện merge theo các required checks"]
+    INTEG -->|"Pass"| DONE["Eligible to merge per required checks"]
 ```
 
-Ví dụ lệnh chạy test kiến trúc riêng khi đang refactor:
+Example command to run only the architecture test while refactoring:
 
 ```bash
 # Maven Wrapper
@@ -474,101 +474,101 @@ Ví dụ lệnh chạy test kiến trúc riêng khi đang refactor:
 ./gradlew test --tests "com.acme.shop.ModuleArchitectureTests"
 ```
 
-Ví dụ chạy các test theo vòng đời build:
+Example running tests via build lifecycle:
 
 ```bash
 # Maven
 ./mvnw verify
 
-# Gradle với Java plugin
+# Gradle with Java plugin
 ./gradlew check
 ```
 
-**Phân biệt:** pha `verify` trong Maven không phải phương thức Java `ApplicationModules.verify()`. Bài JUnit phải thực sự gọi phương thức này và được Maven/Gradle khám phá, chạy. Cần kiểm tra báo cáo test để tránh trường hợp job thành công nhưng bài kiểm chứng kiến trúc bị skip.
+**Distinction:** the `verify` phase in Maven is not the Java method `ApplicationModules.verify()`. A JUnit test must actually call this method and be discovered and run by Maven/Gradle. Inspect test reports to avoid situations where the job succeeds while the architecture verification test was skipped.
 
-Để quality gate có tác dụng, CI phải chạy trên pull request liên quan và cấu hình các job phù hợp thành **required checks** của nhánh đích. Kiến trúc tĩnh đạt không thể thay thế các kiểm thử event, dữ liệu hay tích hợp cần thiết.
+For the quality gate to work, CI must run on relevant pull requests and configure the appropriate jobs as **required checks** on the target branch. Passing static architecture checks cannot replace necessary event, data, or integration tests.
 
-## 12. Tình huống phân tích: `verify()` xanh, thanh toán vẫn gặp sự cố
+## 12. Analysis Scenario: `verify()` Is Green, Yet Payment Still Fails
 
-Giả sử ứng dụng có kiến trúc dự kiến:
+Suppose an application has the intended architecture:
 
-- `ordering` công bố sự kiện `OrderPlaced`.
-- `payment` lắng nghe `OrderPlaced` và gửi yêu cầu tới cổng thanh toán.
-- `catalog` sở hữu thông tin sản phẩm.
-- `inventory` sở hữu dữ liệu tồn kho.
+- `ordering` publishes the `OrderPlaced` event.
+- `payment` listens for `OrderPlaced` and sends a request to the payment gateway.
+- `catalog` owns product information.
+- `inventory` owns stock data.
 
-Khi chạy `ApplicationModules.verify()`, không phát hiện vi phạm: các module không có vòng phụ thuộc, kiểu được tham chiếu qua API đã xuất bản và quan hệ không vượt `allowedDependencies`.
+When running `ApplicationModules.verify()`, no violations are detected: modules have no dependency cycles, referenced types go through published APIs, and relationships stay within `allowedDependencies`.
 
-Tuy nhiên, khi kiểm thử end-to-end, phát hiện **hai lỗi**:
+However, end-to-end testing uncovers **two bugs**:
 
-1. `payment` xử lý lại cùng một event khiến cổng thanh toán được gọi hai lần.
-2. `ordering` đọc trực tiếp bảng tồn kho bằng SQL khi tạo đơn, nên một thay đổi schema của `inventory` khiến truy vấn hỏng.
+1. `payment` processes the same event twice, calling the payment gateway twice.
+2. `ordering` reads the stock table directly via SQL when placing an order, so a schema change in `inventory` breaks the query.
 
-### Phân tích bằng giới hạn của công cụ
+### Analyzing Through Tool Limitations
 
-| Lỗi | Vì sao `verify()` có thể vẫn đạt? | Cách kiểm tra và sửa |
+| Bug | Why could `verify()` still pass? | How to verify and fix |
 | --- | --- | --- |
-| Thanh toán hai lần | Dependency kiểu event hợp lệ không chứng minh idempotency hoặc delivery behavior. | Test event trùng lặp, thêm quy tắc idempotency và cơ chế xử lý/ghi nhận phù hợp. |
-| SQL đọc thẳng bảng `inventory` | Tên bảng là chuỗi SQL; không nhất thiết xuất hiện cạnh kiểu Java tới module `inventory`. | Review sở hữu dữ liệu, chuyển truy vấn qua API module, thêm database integration test. |
+| Double payment | Valid event type dependency does not prove idempotency or delivery behavior. | Test duplicate events, add idempotency rules and appropriate handling/recording mechanisms. |
+| SQL directly reading `inventory` table | Table name is a SQL string; does not necessarily create a Java type edge to `inventory`. | Review data ownership, move query behind a module API, add database integration tests. |
 
-Sau khi sửa, chạy **lại `verify()`**, vì việc thay thiết kế giao tiếp có thể tạo phụ thuộc kiểu mới. Đồng thời chạy **test event, database và module test**, vì việc đạt kiểm chứng tĩnh không xác nhận hai lỗi ban đầu đã biến mất.
+After fixing, **re-run `verify()`**, because changing the communication design can introduce new type dependencies. Also run **event, database, and module tests**, because passing static verification does not confirm the two original bugs are gone.
 
-**Bài học:** một kết quả kiểm chứng xanh là **bằng chứng giới hạn về những quy tắc đã kiểm tra**, không phải giấy chứng nhận chất lượng không điều kiện.
+**Lesson:** a green verification result is **bounded evidence for the checked rules**, not an unconditional quality certificate.
 
-## 13. Các hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Điều cần hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Không có dependency trong đồ thị nghĩa là hai module độc lập hoàn toàn.” | Chúng có thể phụ thuộc qua HTTP, SQL, broker, cache key hoặc cấu hình runtime. |
-| “`verify()` kiểm tra mọi file Java trực tiếp.” | Việc kiểm chứng phụ thuộc vào các kiểu và metadata đã biên dịch mà bộ phân tích có thể truy cập. |
-| “Mã biên dịch và `verify()` đạt nghĩa là Spring context khởi động được.” | Wiring, cấu hình, bean condition và các lỗi runtime cần test riêng. |
-| “Event không tạo dependency giữa module.” | Nếu listener tham chiếu một kiểu event của module khác, vẫn có dependency tĩnh theo hướng đó. |
-| “Event hợp lệ nghĩa là được giao và xử lý đúng một lần.” | Delivery, retry, idempotency, transaction là vấn đề runtime cần thiết kế/test. |
-| “Không thấy lỗi truy cập nội bộ nghĩa là API module đủ tốt.” | Một API quá rộng hoặc rò rỉ trách nhiệm nghiệp vụ vẫn có thể hợp lệ theo cấu hình. |
-| “Có `allowedDependencies` thì mọi ràng buộc dữ liệu đã được bảo vệ.” | Nó kiểm soát quan hệ được phép giữa các module/interface, không tự biết quyền sở hữu bảng hoặc schema. |
-| “Architecture test xanh là đủ cho CI.” | Cần unit, module, event, database, integration test và required checks theo mức rủi ro. |
+| "No dependency in the graph means two modules are completely independent." | They can still depend via HTTP, SQL, brokers, cache keys, or runtime configuration. |
+| "`verify()` inspects every Java file directly." | Verification depends on compiled types and metadata accessible to the analyzer. |
+| "Code compiles and `verify()` passes means the Spring context can start." | Wiring, configuration, bean conditions, and runtime errors require separate tests. |
+| "Events create no dependencies between modules." | If a listener references an event type from another module, a static dependency still exists in that direction. |
+| "A valid event means it is delivered and processed exactly once." | Delivery, retries, idempotency, and transactions are runtime concerns requiring design/testing. |
+| "No internal access errors means the module API is good enough." | An overly broad API or leaked business responsibility can still be valid under configuration. |
+| "Having `allowedDependencies` protects all data constraints." | It governs allowed relationships between modules/interfaces, without knowing table or schema ownership. |
+| "A green architecture test is enough for CI." | Unit, module, event, database, integration tests, and required checks are needed according to risk. |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-Giả sử một project có bốn application module `ordering`, `catalog`, `payment` và `inventory`. Bài test `ApplicationModules.of(ShopApplication.class).verify()` đã đạt.
+Suppose a project has four application modules `ordering`, `catalog`, `payment`, and `inventory`. The test `ApplicationModules.of(ShopApplication.class).verify()` has passed.
 
-**Câu 1.** `ordering` dùng `RestClient` gọi `/inventory/stock`. Điều này có chắc được `verify()` ghi nhận là cạnh `ordering → inventory` không?
+**Question 1.** `ordering` uses `RestClient` to call `/inventory/stock`. Will `verify()` definitely record this as an `ordering → inventory` edge?
 
-**Đáp án:** Không. URL ở dạng chuỗi không bắt buộc tạo tham chiếu kiểu Java đến module `inventory`. Cần kiểm thử HTTP contract/tích hợp và review hướng giao tiếp.
+**Answer:** No. URL strings do not necessarily create Java type references to the `inventory` module. HTTP contract/integration tests and communication-direction reviews are needed.
 
-**Câu 2.** `payment` có listener nhận kiểu `ordering.OrderPlaced`. Có phụ thuộc tĩnh liên module không?
+**Question 2.** `payment` has a listener receiving the `ordering.OrderPlaced` type. Is there an inter-module static dependency?
 
-**Đáp án:** Có thể có: chữ ký listener tham chiếu kiểu sự kiện của `ordering` nên có thể tạo cạnh `payment → ordering`. Nhưng `verify()` không xác nhận listener thực sự nhận hay xử lý event đúng.
+**Answer:** Likely yes: the listener signature references `ordering`'s event type, which can create a `payment → ordering` edge. Yet `verify()` does not confirm the listener actually receives or processes the event properly.
 
-**Câu 3.** `ordering` chạy SQL `SELECT * FROM products`, bảng do `catalog` sở hữu. Vì sao architecture test vẫn có thể xanh?
+**Question 3.** `ordering` runs SQL `SELECT * FROM products`, a table owned by `catalog`. Why can the architecture test still stay green?
 
-**Đáp án:** Việc chia sẻ bảng được thể hiện qua SQL string, không nhất thiết tạo dependency tới kiểu Java của module `catalog`. Cần kiểm tra sở hữu dữ liệu và database integration test.
+**Answer:** Table sharing is expressed in a SQL string, without necessarily creating a dependency on a Java type of the `catalog` module. Data ownership checks and database integration tests are needed.
 
-**Câu 4.** `ordering` inject interface `catalog.ProductCatalog`, một API công khai và được cho phép. `verify()` có bảo đảm có bean triển khai interface khi chạy thật không?
+**Question 4.** `ordering` injects the `catalog.ProductCatalog` interface, a public and permitted API. Does `verify()` guarantee a bean implementing the interface exists at runtime?
 
-**Đáp án:** Không. Cần `@ApplicationModuleTest` hoặc context integration test để kiểm tra bean wiring, và test hành vi để xác nhận logic.
+**Answer:** No. `@ApplicationModuleTest` or context integration tests are needed to verify bean wiring, and behavioral tests to confirm logic.
 
-**Câu 5.** Nhóm chuyển mọi repository từ `catalog.internal` lên package gốc `catalog` để `verify()` hết lỗi. Kiến trúc đã cải thiện chưa?
+**Question 5.** The team moves all repositories from `catalog.internal` to the `catalog` root package so `verify()` stops failing. Has the architecture improved?
 
-**Đáp án:** Chưa chắc; việc đó mở rộng API mặc định và có thể làm tăng coupling. Nên giữ repository nội bộ và xuất bản hợp đồng nghiệp vụ ổn định.
+**Answer:** Not necessarily; doing so widens the default API and can increase coupling. Repositories should stay internal while publishing stable business contracts.
 
-**Câu 6.** Nếu `verify()` không thấy module `inventory` trong mô hình do chọn sai lớp gốc, CI xanh có đáng tin không?
+**Question 6.** If `verify()` misses the `inventory` module in the model due to choosing the wrong root class, is a green CI trustworthy?
 
-**Đáp án:** Không. Cần xác định đúng phạm vi module được nhận diện, classpath/bộ build và chạy lại bài test.
+**Answer:** No. You must determine the proper module detection scope and classpath/build setup, then re-run the test.
 
-**Câu 7.** Để phát hiện lỗi xử lý event trùng lặp và lỗi transaction, chọn test nào?
+**Question 7.** Which tests should be chosen to catch duplicate event handling bugs and transaction errors?
 
-**Đáp án:** Kiểm thử event scenario và integration test transaction/database, bổ sung ca trùng lặp/idempotency theo yêu cầu nghiệp vụ; không chỉ chạy `verify()`.
+**Answer:** Event scenario tests and transaction/database integration tests, adding duplicate/idempotency cases per business requirements; not just running `verify()`.
 
-## 15. Checklist khi đánh giá phạm vi của `verify()`
+## 15. Checklist When Evaluating the Scope of `verify()`
 
-Trước khi coi kết quả kiến trúc đáng tin, hãy kiểm tra:
+Before trusting architecture verification results, check:
 
-- **Phạm vi:** lớp ứng dụng, package gốc, các module được nhận diện và các artifact đã biên dịch đúng kỳ vọng.
-- **Luật:** các API mặc định, `@NamedInterface` và `allowedDependencies` phản ánh chính sách kiến trúc dự kiến.
-- **Quan hệ tĩnh:** phụ thuộc nội bộ, chu kỳ và hướng phụ thuộc được kiểm tra bằng `verify()` trong một bài JUnit thực sự chạy.
-- **Phụ thuộc động:** HTTP, broker, reflection, cấu hình và tài nguyên dữ liệu có chiến lược kiểm thử/review riêng.
-- **Hành vi:** `@ApplicationModuleTest`, kiểm thử sự kiện, transaction, database và tích hợp được chạy theo kịch bản nghiệp vụ.
-- **CI:** các check thiết yếu thực thi trên pull request, báo lỗi đúng và bắt buộc đạt trước khi merge.
+- **Scope:** application class, root package, detected modules, and compiled artifacts match expectations.
+- **Rules:** default APIs, `@NamedInterface`, and `allowedDependencies` reflect intended architectural policy.
+- **Static relationships:** internal dependencies, cycles, and dependency directions are verified with `verify()` in an actually executed JUnit test.
+- **Dynamic dependencies:** HTTP, brokers, reflection, configuration, and data resources have separate testing/review strategies.
+- **Behavior:** `@ApplicationModuleTest`, event tests, transactions, database tests, and integration tests run against business scenarios.
+- **CI:** essential checks run on pull requests, fail accurately, and are required before merging.
 
-**Ghi nhớ:** `ApplicationModules.verify()` là **hàng rào kiểm chứng cấu trúc tĩnh dựa trên bytecode và ranh giới package/application module**, không phải bộ kiểm thử mọi tương tác runtime. Nó phát hiện sớm các phụ thuộc sai mà Java vẫn cho phép biên dịch, nhưng không tự thấy đầy đủ SQL, HTTP, broker, reflection hay tính đúng của giao dịch và sự kiện. Muốn ngăn hồi quy thực chất, hãy dùng `verify()` cùng `@ApplicationModuleTest`, kiểm thử event, database, integration và quality gate trong CI.
+**Takeaway:** `ApplicationModules.verify()` is a **static structural verification guardrail based on bytecode and package/application module boundaries**, not a test suite for all runtime interactions. It catches invalid dependencies early that Java still lets compile, yet it does not automatically see all SQL, HTTP, brokers, reflection, or correctness of transactions and events. To genuinely prevent regressions, use `verify()` together with `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates.

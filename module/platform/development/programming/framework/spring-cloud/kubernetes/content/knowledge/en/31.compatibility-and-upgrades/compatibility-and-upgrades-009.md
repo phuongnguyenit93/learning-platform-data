@@ -1,164 +1,164 @@
-# Rà soát tính năng bị thay thế hoặc ngừng hỗ trợ trong bản phát hành
+# Reviewing Replaced or Discontinued Features in a Release
 
-## Mục tiêu và phạm vi
+## Objective and Scope
 
-Một lần nâng cấp Spring Cloud Kubernetes có thể làm thay đổi cách nạp ConfigMap, kích hoạt auto-configuration hoặc gửi thông báo refresh, ngay cả khi ứng dụng vẫn build và Pod vẫn Ready. Rà soát bản phát hành cần trả lời: **ứng dụng đang phụ thuộc hành vi nào, hành vi đó còn được hỗ trợ ở phiên bản đích không và phải thay đổi gì để giữ đúng yêu cầu triển khai?**
+A Spring Cloud Kubernetes upgrade can change how ConfigMaps are loaded, how auto-configuration activates, or how refresh notifications are sent, even while the application still builds and Pods stay Ready. A release review must answer: **which behaviors does the application depend on, are those behaviors still supported in the target version, and what must change to preserve deployment requirements?**
 
-Trong module **SPRING_CLOUD_KUBERNETES**, phạm vi gồm DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher và các tích hợp Kubernetes đang được sử dụng. Các tính năng không dùng cần được xác định rõ để tránh mở rộng dependency, quyền RBAC hoặc số thành phần vận hành khi nâng cấp.
+In the **SPRING_CLOUD_KUBERNETES** module, the scope includes `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, and active Kubernetes integrations. Unused features must also be clearly identified to avoid needlessly expanding dependencies, RBAC permissions, or operational components during an upgrade.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt deprecated, removed, thay đổi mặc định và kết thúc hỗ trợ một dòng phiên bản.
-- Lập danh mục ảnh hưởng từ release notes, tài liệu theo phiên bản và artifact thực tế.
-- Chuyển một số cấu hình cũ sang cơ chế thay thế đúng ngữ nghĩa.
-- Thiết kế phép kiểm chứng hành vi và kế hoạch triển khai/quay lại.
-- Hoàn tất hồ sơ rà soát có bằng chứng, thay vì chỉ xóa hết cảnh báo.
+- Distinguish deprecated, removed, changed defaults, and end-of-support for a version line.
+- Build an impact inventory from release notes, version-specific docs, and actual artifacts.
+- Migrate selected legacy settings to semantically accurate replacements.
+- Design behavioral checks and deployment/rollback plans.
+- Complete an evidence-backed review record rather than simply silencing warnings.
 
-Bài không giả định phiên bản nguồn hoặc phiên bản đích của hệ thống bạn. Các mốc lịch sử bên dưới là ví dụ có nguồn để học cách phân loại; chúng không tạo thành khuyến nghị chọn một phiên bản cụ thể.
+This lesson does not assume your system's source or target versions. Historical milestones below are sourced examples for learning how to classify changes; they do not form a recommendation to select a specific version.
 
-## 1. Đọc đúng ý nghĩa của từng loại thay đổi
+## 1. Read the Exact Meaning of Each Change Type
 
-| Loại thay đổi | Ý nghĩa | Hành động phù hợp |
+| Change type | Meaning | Appropriate action |
 | --- | --- | --- |
-| Deprecated | Cơ chế cũ đã được khuyến cáo thay thế; có thể vẫn hoạt động trong bản đang xét | Ghi phạm vi sử dụng, cơ chế thay thế và kế hoạch chuyển |
-| Marked for removal | Có ý định loại bỏ, có thể kèm mốc hoặc chỉ ghi “future release” | Kiểm tra bản đích; không tự suy ra thời điểm loại bỏ |
-| Removed | API, property, module hoặc hành vi cũ đã bị bỏ trong phiên bản xác định | Loại bỏ phụ thuộc hoặc chuyển trước khi dùng bản đó |
-| Đổi tên/cách cấu hình | Có key, API hoặc cơ chế cấu hình khác | Kiểm tra alias, kiểu dữ liệu, giai đoạn nạp và thứ tự ưu tiên |
-| Đổi mặc định/hành vi | Cấu hình vẫn hợp lệ nhưng kết quả khi bỏ trống hoặc khi chạy có thể khác | Đặt rõ yêu cầu cần giữ và kiểm thử ngữ nghĩa |
-| Hết hỗ trợ một dòng phiên bản | Chính sách bảo trì không còn bao phủ dòng phiên bản theo loại hỗ trợ tương ứng | Chọn lộ trình nâng cấp; không đồng nhất với việc mọi tính năng đã bị xóa |
+| Deprecated | Legacy mechanism is recommended for replacement; may still work in the examined release | Record usage scope, replacement mechanism, and migration plan |
+| Marked for removal | Intended for removal, possibly with a target milestone or just "future release" | Check the target version; do not guess the removal timeline |
+| Removed | Legacy API, property, module, or behavior has been deleted in a defined version | Remove dependency or migrate before adopting that version |
+| Renamed/reconfigured | Different key, API, or configuration mechanism | Check aliases, data types, loading phase, and precedence |
+| Changed default/behavior | Config remains valid, yet omitted-value or runtime behavior differs | Define required behavior explicitly and test semantics |
+| End of support for a version line | Maintenance policy no longer covers the line under that support tier | Plan an upgrade path; do not equate this with every feature being deleted |
 
-Ba suy luận thường sai:
+Three common false inferences:
 
-1. “Vẫn có trang tài liệu nên tính năng chưa bị deprecated.”
-2. “Không còn xuất hiện trong trang tổng hợp property nên chắc chắn đã bị xóa.”
-3. “Có cơ chế mới nên cơ chế cũ đã bị loại ngay ở bản này.”
+1. "The doc page still exists, so the feature isn't deprecated yet."
+2. "It disappeared from the summary properties page, so it must have been removed."
+3. "A new mechanism exists, so the legacy one is already removed in this release."
 
-Một property có thể còn trong metadata để IDE thông báo cơ chế thay thế, dù runtime không còn bind nó. Một API nội bộ bị xóa cũng không đồng nghĩa cả tính năng sản phẩm bị xóa.
+A property may remain in metadata so IDEs warn about its replacement even when runtime no longer binds it. Conversely, an internal API removal does not mean the entire product feature was removed.
 
-Tình trạng hỗ trợ phiên bản và khả năng hoạt động kỹ thuật là hai câu hỏi khác nhau. Khi đánh giá vòng đời, kiểm tra [trang hỗ trợ Spring Cloud](https://spring.io/projects/spring-cloud#support) và [ánh xạ các thế hệ Spring](https://spring.io/projects/generations/); ghi rõ ngày tra cứu và phân biệt OSS với Enterprise support nếu có liên quan. Không dùng một bảng lịch sử làm bằng chứng rằng hiện tại một phiên bản vẫn được hỗ trợ.
+Version support status and technical operability are two distinct questions. When evaluating lifecycles, check the [Spring Cloud Support page](https://spring.io/projects/spring-cloud#support) and [Spring Generations mapping](https://spring.io/projects/generations/); record the lookup date and distinguish OSS from Enterprise support where relevant. Do not treat a historical table as proof that a version is currently supported.
 
-## 2. Chốt bộ phiên bản và các thành phần phải rà soát
+## 2. Lock Down the Version Set and Components to Review
 
-### 2.1. Ghi nhận trạng thái nguồn và trạng thái đích
+### 2.1. Record Source and Target States
 
-Trước khi sửa code hoặc YAML, lập bảng:
+Before editing code or YAML, build a table:
 
-| Thành phần | Đang chạy | Dự kiến nâng cấp |
+| Component | Currently running | Planned upgrade |
 | --- | --- | --- |
-| JDK | Phiên bản thực tế của image | Phiên bản dự kiến |
-| Spring Boot | Phiên bản đã đóng gói | Phiên bản đích |
-| Spring Cloud release train/BOM | Giá trị đã resolve | Giá trị đích |
-| Spring Cloud Kubernetes | Phiên bản từng artifact | Phiên bản đích |
-| Java client | Fabric8 hoặc Kubernetes Java Client và version | Client do bộ dependency đích chọn |
-| Thành phần triển khai riêng | DiscoveryServer, Configuration Watcher nếu có | Image/tag/digest dự kiến |
-| Kubernetes | Phiên bản và bản phân phối cluster | Môi trường sẽ triển khai |
-| Cấu hình triển khai | Profile, ConfigMap/Secret, Helm values, RBAC | Các thay đổi dự kiến |
+| JDK | Actual version in the image | Planned version |
+| Spring Boot | Packaged version | Target version |
+| Spring Cloud release train/BOM | Resolved value | Target value |
+| Spring Cloud Kubernetes | Version of each artifact | Target version |
+| Java client | Fabric8 or Kubernetes Java Client and version | Client selected by target dependency set |
+| Separately deployed components | DiscoveryServer, Configuration Watcher if any | Planned image/tag/digest |
+| Kubernetes | Cluster version and distribution | Environment to deploy onto |
+| Deployment configuration | Profiles, ConfigMaps/Secrets, Helm values, RBAC | Planned changes |
 
-Dùng image digest hoặc thông tin artifact đã đóng gói để gắn bằng chứng với đúng workload. POM của nhánh đang phát triển có thể khác image đang chạy.
+Use image digests or packaged artifact metadata to tie evidence to the exact workload. A POM on a development branch may differ from the running image.
 
-Trong dự án Maven cần rà soát, lệnh minh họa:
+In the Maven project under review, an illustrative command is:
 
 ~~~powershell
 mvn dependency:tree "-Dincludes=org.springframework.cloud:*,io.fabric8:*,io.kubernetes:*"
 ~~~
 
-Đọc dependency được chọn cuối cùng, gồm cả dependency bắc cầu. Khi dùng BOM, không override riêng một client mới chỉ để làm mất cảnh báo mà chưa đối chiếu cách Spring Cloud Kubernetes gọi client đó.
+Read the finally resolved dependencies, including transitive ones. When using a BOM, do not override an individual newer client just to silence a warning without verifying how Spring Cloud Kubernetes calls that client.
 
-### 2.2. Phân biệt release train với phiên bản project
+### 2.2. Distinguish Release Train From Project Version
 
-`2020.0`, `2022.0` là cách đặt phiên bản của Spring Cloud release train. Chúng không phải phiên bản artifact `spring-cloud-kubernetes-*` cùng số.
+`2020.0`, `2022.0` are Spring Cloud release train versioning formats. They are not `spring-cloud-kubernetes-*` artifact versions with the same numbers.
 
-Ví dụ, thông báo “deprecated in the 2020.0 release” trong tài liệu reload cần được hiểu trong ngữ cảnh release train. Khi lập hồ sơ, ghi cả release train và phiên bản Spring Cloud Kubernetes tương ứng.
+For example, the notice "deprecated in the 2020.0 release" in reload documentation must be read in the release train context. When documenting, record both the release train and the corresponding Spring Cloud Kubernetes version.
 
-Nếu đi qua nhiều thế hệ, đọc các breaking changes ở những mốc trung gian. Chỉ đọc ghi chú patch cuối cùng có thể bỏ sót thay đổi đã xuất hiện ở đầu dòng major.
+If crossing multiple generations, read breaking changes at intermediate milestones. Reading only the final patch notes can miss changes introduced earlier in the major line.
 
-### 2.3. Kiểm kê tính năng theo nơi thực thi
+### 2.3. Inventory Features by Where They Execute
 
-| Tính năng đang dùng | Nơi chạy | Những ràng buộc cần ghi |
+| Active feature | Where it runs | Constraints to record |
 | --- | --- | --- |
-| DiscoveryClient trực tiếp | Ứng dụng | Loại client, namespace, resource, selector |
-| HTTP DiscoveryClient | Ứng dụng và DiscoveryServer | Phiên bản hai phía và quyền của server |
-| ConfigMap/Secret PropertySource | Ứng dụng | Nạp qua API hay file, bootstrap hay Config Data |
-| Reload trong ứng dụng | Từng replica ứng dụng | Mode, strategy, đối tượng được refresh |
-| Configuration Watcher | Workload riêng | Namespace, bộ lọc, HTTP/Bus, ứng dụng đích |
-| Spring Cloud LoadBalancer | Ứng dụng | Mode, cách lấy instance và chọn port |
-| Leader election nếu có | Workload tham gia bầu | Implementation, loại khóa, listener và vòng đời |
+| Direct `DiscoveryClient` | Application | Client type, namespace, resources, selectors |
+| HTTP `DiscoveryClient` | Application and DiscoveryServer | Versions on both sides and server permissions |
+| ConfigMap/Secret PropertySource | Application | Loaded via API or files, bootstrap or Config Data |
+| In-app reload | Each application replica | Mode, strategy, refreshable objects |
+| Configuration Watcher | Separate workload | Namespaces, filters, HTTP/Bus, target apps |
+| Spring Cloud LoadBalancer | Application | Mode, instance lookup, and port selection |
+| Leader election if any | Participating workloads | Implementation, lock type, listeners, and lifecycle |
 
-Một ứng dụng không trực tiếp gọi Kubernetes API vẫn có thể phụ thuộc API thông qua DiscoveryServer. Một lần nâng image ứng dụng cũng không tự nâng image watcher hoặc server đang triển khai riêng.
+An application that does not call the Kubernetes API directly can still depend on the API through DiscoveryServer. Upgrading the application image also does not automatically upgrade separately deployed watcher or server images.
 
-## 3. Thu thập bằng chứng từ đúng nguồn
+## 3. Collect Evidence From the Right Sources
 
-### 3.1. Thứ tự đọc tài liệu
+### 3.1. Documentation Reading Order
 
-Với từng bản đích:
+For each target version:
 
-1. Đọc release notes của Spring Cloud để biết thay đổi liên project.
-2. Đọc release/changelog của Spring Cloud Kubernetes tại đúng tag.
-3. Đọc tài liệu của phiên bản nguồn và phiên bản đích cho tính năng đang dùng.
-4. Kiểm tra configuration metadata, Javadoc và source ở tag tương ứng khi cần làm rõ.
-5. Xác minh dependency/runtime rồi kiểm thử hành vi ứng dụng.
+1. Read Spring Cloud release notes for cross-project changes.
+2. Read Spring Cloud Kubernetes releases/changelogs at the exact tag.
+3. Read documentation for both source and target versions covering active features.
+4. Inspect configuration metadata, Javadocs, and source code at the corresponding tag when clarification is needed.
+5. Verify dependencies/runtime, then test application behavior.
 
-Điểm bắt đầu chính thức là [các bản phát hành Spring Cloud Kubernetes](https://github.com/spring-cloud/spring-cloud-kubernetes/releases). Khi lập báo cáo thật, lưu liên kết tới tag hoặc mục release cụ thể đã đọc; đường dẫn danh sách release có thể thay đổi theo thời gian.
+The official starting point is [Spring Cloud Kubernetes Releases](https://github.com/spring-cloud/spring-cloud-kubernetes/releases). In real reports, save links to the exact tag or release entry read; release list URLs can shift over time.
 
-Không lấy code của nhánh `main` làm bằng chứng rằng một thay đổi đã nằm trong bản GA đã chọn. PR đã merge cũng phải được đối chiếu với tag phát hành.
+Do not use code on the `main` branch as proof that a change is already in a chosen GA release. Merged PRs must also be cross-checked against release tags.
 
-### 3.2. Đọc phạm vi thay đổi, không chỉ tiêu đề
+### 3.2. Read the Scope of a Change, Not Just Its Title
 
-Một ghi chú có từ “remove” có thể nói về test, dependency build hoặc method nội bộ. Cần đọc đối tượng bị thay đổi, tính công khai của API và người dùng nào bị ảnh hưởng.
+A note containing the word "remove" might refer to a test, a build dependency, or an internal method. Inspect what changed, whether the API is public, and which consumers are affected.
 
-Ví dụ, [PR #2229 của Spring Cloud Kubernetes](https://github.com/spring-cloud/spring-cloud-kubernetes/pull/2229) có tiêu đề nhắc đến deprecation liên quan ConfigMap/Secret, nhưng phần thảo luận phân biệt sửa method nội bộ và các field được đánh dấu deprecated. Không thể suy từ tiêu đề đó rằng toàn bộ khả năng đọc ConfigMap/Secret đã ngừng hỗ trợ. Đây là cách diễn giải phạm vi từ nội dung PR; vẫn phải kiểm tra release chứa thay đổi trước khi áp dụng.
+For example, [Spring Cloud Kubernetes PR #2229](https://github.com/spring-cloud/spring-cloud-kubernetes/pull/2229) has a title mentioning ConfigMap/Secret deprecations, yet the discussion distinguishes internal method updates and fields marked deprecated. One cannot deduce from that title that all ConfigMap/Secret reading support was discontinued. This shows how to interpret scope from PR details; you must still verify which release contains the change before acting.
 
-Nếu nguồn ghi “will be removed in a future release”, hồ sơ nên ghi **chưa xác định mốc removal từ nguồn này**. Không tự thay bằng “bị loại ở major kế tiếp” trừ khi có bằng chứng rõ ràng.
+If a source states "will be removed in a future release," the record should note **removal milestone undetermined from this source**. Do not replace it with "removed in next major" unless explicit evidence exists.
 
-### 3.3. Giữ phân loại chưa xác minh
+### 3.3. Keep Unverified Classifications Distinct
 
-Mỗi phát hiện cần có tối thiểu:
+Each finding should capture at minimum:
 
 ~~~text
-Đối tượng: property/API/module/hành vi cụ thể
-Đang sử dụng tại: file cấu hình, lớp Java hoặc workload
-Phiên bản nguồn:
-Phiên bản đích:
-Loại thay đổi:
-Nguồn và vị trí bằng chứng:
-Cơ chế thay thế:
-Khác biệt hành vi cần kiểm tra:
-Quyết định và người phụ trách:
-Bằng chứng xác minh:
+Subject: specific property/API/module/behavior
+Used at: config file, Java class, or workload
+Source version:
+Target version:
+Change type:
+Source and location of evidence:
+Replacement mechanism:
+Behavior differences to verify:
+Decision and owner:
+Verification evidence:
 ~~~
 
-Khi chưa đủ dữ liệu, đánh dấu `CHƯA XÁC MINH`. Trạng thái này hữu ích hơn việc gán deprecated hoặc removed theo phỏng đoán.
+When data is insufficient, mark it `UNVERIFIED`. That status is far more useful than guessing deprecated or removed.
 
-## 4. Tìm điểm sử dụng trong code, cấu hình và artifact
+## 4. Locate Usages in Code, Config, and Artifacts
 
-### 4.1. Tìm cả cấu hình triển khai
+### 4.1. Search Deployment Configurations Too
 
-Những nơi cần rà soát:
+Places to review:
 
-- `application*.yml`, `application*.properties` và `bootstrap*` nếu có.
-- Biến môi trường, tham số JVM, command-line arguments.
-- ConfigMap, Secret tham chiếu, Helm values và manifest đã render.
-- Lớp tự cấu hình client, listener, bean mở rộng hoặc custom implementation.
-- Image/tag của DiscoveryServer và Configuration Watcher.
-- RBAC, probe, Service port và đường management endpoint.
+- `application*.yml`, `application*.properties`, and `bootstrap*` if present.
+- Environment variables, JVM flags, command-line arguments.
+- ConfigMaps, referenced Secrets, Helm values, and rendered manifests.
+- Custom client configuration classes, listeners, extension beans, or custom implementations.
+- DiscoveryServer and Configuration Watcher images/tags.
+- RBAC, probes, Service ports, and management endpoint paths.
 
-Trong checkout của ứng dụng cần kiểm tra, có thể dùng ripgrep để tìm tên tệp liên quan:
+Inside the application checkout under review, you can use `ripgrep` to find candidate files:
 
 ~~~powershell
 rg -l -i --glob '*.yml' --glob '*.yaml' --glob '*.properties' --glob '*.xml' --glob '*.java' --glob 'Dockerfile*' 'kubernetes|spring[.]cloud[.]bootstrap|spring[.]config[.]import|OnGrantedEvent|OnRevokedEvent'
 ~~~
 
-Lệnh này chỉ là cách thu hẹp nơi đọc. YAML có cấu trúc lồng nhau, template và biến môi trường không thể được phân tích đầy đủ chỉ bằng một regex.
+This command only narrows down where to read. Nested YAML structures, templates, and environment variables cannot be analyzed completely with a single regex.
 
-Đặc biệt, tìm cả dạng property và biến môi trường như `spring.cloud.kubernetes.enabled` và `SPRING_CLOUD_KUBERNETES_ENABLED`. Quy tắc relaxed binding không có nghĩa một tên cũ đã bị bỏ sẽ tự được ánh xạ sang một property mới khác ngữ nghĩa.
+In particular, search for both property and environment variable forms such as `spring.cloud.kubernetes.enabled` and `SPRING_CLOUD_KUBERNETES_ENABLED`. Relaxed binding rules do not mean a removed old name will automatically map to a new property with different semantics.
 
-Không xuất giá trị Secret hoặc toàn bộ môi trường Pod để phục vụ rà soát. Chỉ ghi tên key và phần cấu hình không nhạy cảm cần thiết.
+Do not dump Secret values or entire Pod environments for review. Record only key names and necessary non-sensitive configuration segments.
 
-### 4.2. Đọc metadata trong đúng JAR
+### 4.2. Read Metadata Inside the Exact JAR
 
-Spring Boot mô tả configuration metadata tại `META-INF/spring-configuration-metadata.json` trong JAR. Metadata có thể chứa `deprecation.level`, `reason`, `replacement` và `since`; xem [Metadata Format](https://docs.spring.io/spring-boot/3.3/specification/configuration-metadata/format.html).
+Spring Boot describes configuration metadata at `META-INF/spring-configuration-metadata.json` inside JARs. Metadata may include `deprecation.level`, `reason`, `replacement`, and `since`; see [Metadata Format](https://docs.spring.io/spring-boot/3.3/specification/configuration-metadata/format.html).
 
-Ví dụ PowerShell đọc metadata trực tiếp, không cần giải nén ra thư mục:
+PowerShell example reading metadata directly without extracting to disk:
 
 ~~~powershell
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -177,7 +177,7 @@ function Get-KubernetesPropertyMetadata {
             "META-INF/spring-configuration-metadata.json"
         )
         if ($null -eq $entry) {
-            throw "JAR khong co configuration metadata tai duong dan mong doi"
+            throw "JAR does not contain configuration metadata at expected path"
         }
 
         $reader = New-Object System.IO.StreamReader($entry.Open())
@@ -210,53 +210,53 @@ function Get-KubernetesPropertyMetadata {
     }
 }
 
-Get-KubernetesPropertyMetadata -JarPath "C:\lab\artifact-can-kiem-tra.jar" |
+Get-KubernetesPropertyMetadata -JarPath "C:\lab\artifact-to-check.jar" |
     Sort-Object Name |
     Format-Table -AutoSize
 ~~~
 
-Đường dẫn JAR là chỗ thay bằng artifact thật. Chạy cho các JAR liên quan ở cả bộ nguồn và bộ đích; một JAR commons không nhất thiết chứa toàn bộ metadata của mọi starter.
+The JAR path is where you substitute the actual artifact. Run this for relevant JARs in both source and target sets; a commons JAR does not necessarily contain metadata for all starters.
 
-Khi đọc kết quả:
+When reading results:
 
-- `warning` thể hiện deprecation ở mức cảnh báo.
-- `error` được dùng cho property không còn được quản lý/bind theo mô tả metadata.
-- Không có metadata hoặc không có entry tương ứng chưa đủ chứng minh runtime không hỗ trợ.
-- Có tên property trong metadata chưa đủ chứng minh property còn có tác dụng.
+- `warning` indicates deprecation at warning level.
+- `error` is used for properties no longer managed/bound per metadata description.
+- Absence of metadata or a matching entry does not prove runtime lacks support.
+- Presence of a property name in metadata does not prove the property still has effect.
 
-Metadata hỗ trợ tìm hiểu, không tự viết lại cấu hình và không thay thế kiểm tra auto-configuration hoặc hành vi runtime.
+Metadata aids investigation; it does not rewrite configuration automatically and does not replace auto-configuration or runtime behavior checks.
 
-### 4.3. Phát hiện phụ thuộc API Java
+### 4.3. Detect Java API Dependencies
 
-Bật cảnh báo deprecation trong lượt compile của dự án cần rà soát, đọc Javadoc của API ứng dụng trực tiếp dùng và kiểm tra các custom bean.
+Enable deprecation warnings during compilation of the project under review, read Javadocs for SDK APIs used directly by application code, and audit custom beans.
 
-Build không lỗi vẫn có thể bỏ sót:
+A clean build can still miss:
 
-- Property cũ bị bỏ qua mà không có lỗi bind.
-- Dependency chạy riêng như watcher chưa được nâng.
-- Method có mặt nhưng không còn được gọi ở nhánh cấu hình hiện tại.
-- Thay đổi mặc định chỉ xuất hiện khi có nhiều replica hoặc nhiều namespace.
-- Điều kiện kích hoạt bean đã thay đổi.
+- Legacy properties silently ignored without binding errors.
+- Standalone dependencies such as watcher not yet upgraded.
+- Methods present yet no longer invoked under current configuration branches.
+- Changed defaults that only manifest with multiple replicas or multiple namespaces.
+- Altered bean activation conditions.
 
-## 5. Ví dụ một property đã bị loại: nhận diện môi trường Kubernetes
+## 5. Example of a Removed Property: Kubernetes Environment Detection
 
-### 5.1. Phát hiện và phân loại
+### 5.1. Detection and Classification
 
-Một cấu hình cũ có thể chứa:
+An old configuration might contain:
 
 ~~~properties
 spring.cloud.kubernetes.enabled=false
 ~~~
 
-[Spring Cloud 2022.0 Release Notes](https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2022.0-Release-Notes) ghi nhận thay đổi nhận diện Kubernetes từ mốc 3.0.0-M1: property trên bị loại và không còn được hỗ trợ cho cơ chế awareness. [Tài liệu Kubernetes Awareness nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/kubernetes-awareness.html) cũng mô tả breaking change trong dòng 3.0.x.
+The [Spring Cloud 2022.0 Release Notes](https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2022.0-Release-Notes) note the Kubernetes detection change from milestone 3.0.0-M1: that property was removed and is no longer supported for the awareness mechanism. The [3.3 branch Kubernetes Awareness documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/kubernetes-awareness.html) also describes the breaking change in the 3.0.x line.
 
-Kết luận đúng cho hồ sơ là: **property nhận diện cũ đã bị loại trong dòng được tài liệu chỉ rõ**. Không kết luận rằng toàn bộ Spring Cloud Kubernetes đã mất khả năng chạy ngoài cluster.
+The accurate conclusion for the record is: **the legacy awareness property was removed in the documented line**. Do not conclude that Spring Cloud Kubernetes lost all ability to run outside a cluster.
 
-### 5.2. Chuyển theo ý định của cấu hình
+### 5.2. Migrate According to Configuration Intent
 
-Cơ chế được tài liệu nêu thay thế dựa trên Spring Boot `ConditionalOnCloudPlatform` và thuộc tính `spring.main.cloud-platform`.
+The documented replacement relies on Spring Boot's `ConditionalOnCloudPlatform` and the `spring.main.cloud-platform` property.
 
-Ví dụ ép nhận diện cho một lượt kiểm thử đã chuẩn bị:
+Example forcing detection for a prepared test run:
 
 ~~~yaml
 spring:
@@ -264,7 +264,7 @@ spring:
     cloud-platform: KUBERNETES
 ~~~
 
-Hoặc ép không nhận diện cloud platform khi đó là ý định cần kiểm tra:
+Or forcing no cloud platform detection when that is the intent to verify:
 
 ~~~yaml
 spring:
@@ -272,42 +272,42 @@ spring:
     cloud-platform: NONE
 ~~~
 
-Đây là hai lựa chọn riêng, không ghép thành một cấu hình. Không đổi mọi giá trị của property cũ theo một phép tìm-thay máy móc.
+These are two separate options; do not combine them into one configuration. Do not swap every occurrence of the old property via mechanical find-and-replace.
 
-Phải làm rõ mục đích ban đầu:
+Clarify the original intent:
 
-| Mục đích thật | Việc cần xác minh |
+| Real intent | What to verify |
 | --- | --- |
-| Chọn môi trường để auto-configuration xét điều kiện | Cloud platform được nhận diện đúng |
-| Tắt riêng discovery trong test | Cờ discovery của đúng phiên bản và bean thực tế |
-| Tắt đọc ConfigMap/Secret qua API | Cơ chế nạp nguồn, cờ tương ứng, request thực tế |
-| Tránh dùng credential/mạng Kubernetes trên máy phát triển | Không còn thành phần ngoài ý muốn gọi API |
-| Tạo profile chạy trong cluster | Profile và điều kiện được kích hoạt đúng giai đoạn |
+| Select environment for auto-configuration conditions | Cloud platform is detected properly |
+| Disable only discovery in tests | Discovery flag for exact version and active beans |
+| Disable ConfigMap/Secret reading via API | Source loading mechanism, matching flag, actual requests |
+| Avoid using Kubernetes credentials/network on dev machines | No unintended components call the API |
+| Create a profile for running in-cluster | Profile and conditions activate at the right phase |
 
-`spring.main.cloud-platform` ảnh hưởng nhận diện nền tảng. Không xem nó như bảo đảm rằng mọi client bean do người dùng tự khai báo sẽ bị tắt.
+`spring.main.cloud-platform` affects platform detection. Do not treat it as a guarantee that every user-declared client bean will be disabled.
 
-Thuộc tính phục vụ quyết định khởi động phải có mặt đủ sớm. Nếu vẫn sử dụng bootstrap, kiểm tra vị trí cấu hình theo hướng dẫn của nhánh đó; không đặt thuộc tính cần để quyết định nạp nguồn ở chính nguồn chưa được nạp.
+Properties governing startup decisions must be present early enough. If still using bootstrap, check configuration placement per that branch's guide; do not place a property needed to decide source loading inside the very source not yet loaded.
 
-### 5.3. Bằng chứng hoàn tất
+### 5.3. Completion Evidence
 
-Trong môi trường local/test và trong Pod lab, đối chiếu:
+In local/test environments and in a lab Pod, cross-check:
 
-- Báo cáo condition evaluation hoặc bean liên quan.
-- Tính năng nào được bật/tắt đúng yêu cầu.
-- Có request Kubernetes API ngoài ý muốn hay không.
-- Cấu hình cũ và biến môi trường tương ứng đã được loại khỏi mọi lớp ghi đè.
+- Condition evaluation report or related beans.
+- Which features are enabled/disabled as required.
+- Whether unintended Kubernetes API requests occur.
+- That legacy configuration and matching environment variables were removed from all override layers.
 
-Một lần khởi động không có exception chưa đủ chứng minh đã thay thế property thành công.
+One startup without exceptions is not enough to prove the property replacement succeeded.
 
-## 6. Ví dụ deprecated: đọc file mount qua config.paths
+## 6. Example of Deprecated: Reading Mounted Files via config.paths
 
-### 6.1. Phạm vi thông báo
+### 6.1. Scope of the Notice
 
-Tài liệu ConfigMap của nhánh 3.3 đánh dấu cơ chế `spring.cloud.kubernetes.config.paths` là deprecated và hướng sang `spring.config.import`. Nguồn ghi sẽ bị loại trong tương lai, không chỉ định trong câu thông báo đó một bản removal cụ thể. Xem [ConfigMap PropertySource nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+The 3.3 branch ConfigMap documentation marks `spring.cloud.kubernetes.config.paths` as deprecated and points toward `spring.config.import`. The source states it will be removed in the future, without specifying an exact removal version in that sentence. See [ConfigMap PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Điều bị thay thế ở ví dụ này là **cơ chế cấu hình đọc file bằng property đó**, không phải khả năng mount ConfigMap/Secret của Kubernetes.
+What is replaced in this example is **the configuration mechanism for reading files via that property**, not Kubernetes's ability to mount ConfigMaps/Secrets.
 
-Cấu hình cũ minh họa:
+Illustrative legacy configuration:
 
 ~~~yaml
 spring:
@@ -318,9 +318,9 @@ spring:
           - /etc/catalog/application.yaml
 ~~~
 
-### 6.2. Chọn import phù hợp dữ liệu đã mount
+### 6.2. Choose the Import Matching Mounted Data
 
-Nếu `/etc/catalog/application.yaml` là một tệp YAML chứa toàn bộ cấu hình:
+If `/etc/catalog/application.yaml` is a YAML file containing full configuration:
 
 ~~~yaml
 spring:
@@ -328,7 +328,7 @@ spring:
     import: "file:/etc/catalog/application.yaml"
 ~~~
 
-Nếu cấu trúc mount là mỗi tệp chứa giá trị của một key, có thể đánh giá `configtree:` theo cơ chế Config Data của Spring Boot. Ví dụ một thư mục chứa các file `demo.message` và `demo.region`:
+If the mount layout puts one key's value per file, you can evaluate `configtree:` under Spring Boot's Config Data mechanism. For example, a directory containing files `demo.message` and `demo.region`:
 
 ~~~yaml
 spring:
@@ -336,9 +336,9 @@ spring:
     import: "configtree:/etc/catalog/keys/"
 ~~~
 
-`file:` và `configtree:` là hai cách diễn giải nội dung khác nhau. Không đổi giữa chúng chỉ vì đều trỏ tới một volume. `optional:` chỉ thích hợp khi nguồn thực sự được phép vắng mặt; không thêm để che lỗi mount trong lượt migration. Xem [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html).
+`file:` and `configtree:` interpret contents differently. Do not swap between them just because both point to a volume. `optional:` is appropriate only when a source is genuinely allowed to be absent; do not add it to mask mount errors during migration. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html).
 
-Mặt khác:
+On the other hand:
 
 ~~~yaml
 spring:
@@ -346,48 +346,48 @@ spring:
     import: "kubernetes:"
 ~~~
 
-là đường nạp nguồn qua tích hợp Spring Cloud Kubernetes phù hợp với dependency đang chọn, không phải cách viết mới của một đường dẫn file mount.
+is the source-loading path through Spring Cloud Kubernetes integration matching the chosen dependencies, not a new syntax for a mounted file path.
 
-Đọc file bằng Config Data cũng không tự chứng minh ứng dụng sẽ ngừng mọi request Kubernetes. Discovery, watcher hoặc các starter khác vẫn phải được đánh giá riêng.
+Reading files via Config Data also does not prove the application stops making all Kubernetes requests. Discovery, watcher, or other starters must still be evaluated separately.
 
-### 6.3. Giữ ngữ nghĩa sau khi đổi
+### 6.3. Preserve Semantics After Switching
 
-Kiểm tra ba trạng thái bằng một thuộc tính lab không nhạy cảm:
+Verify three states using a non-sensitive lab property:
 
-| Trạng thái | Điều cần quan sát |
+| State | What to observe |
 | --- | --- |
-| Tệp tồn tại lúc khởi động | Giá trị được nạp từ đúng nguồn |
-| Tệp bắt buộc bị thiếu | Ứng dụng phản ứng theo chính sách mong muốn |
-| Có giá trị cùng key ở nguồn khác | Giá trị hiệu lực và thứ tự ưu tiên đúng thiết kế |
+| File exists at startup | Value loads from the right source |
+| Required file is missing | Application reacts according to desired policy |
+| Same key exists in another source | Effective value and precedence match design |
 
-Thử thêm việc thay đổi file sau khi Pod chạy. Nạp Config Data lúc khởi động và refresh bean khi file thay đổi là hai khả năng cần xác minh riêng.
+Also test modifying the file after the Pod is running. Loading Config Data at startup and refreshing beans when files change are two distinct capabilities to verify separately.
 
-Không coi việc tên property mới xuất hiện trong Environment là bằng chứng tất cả bean đã dùng giá trị mới. Một bean có thể đã chụp giá trị lúc khởi tạo hoặc không thuộc phạm vi refresh.
+Do not take a new property value appearing in `Environment` as proof that all beans use the new value. A bean may have captured the value at construction time or lie outside refresh scope.
 
-## 7. Ví dụ thay đổi cơ chế nạp: bootstrap và Config Data
+## 7. Example of Loading Mechanism Change: Bootstrap and Config Data
 
-Tài liệu Spring Cloud Kubernetes nhánh 3.3 mô tả nạp nguồn bằng `spring.config.import: "kubernetes:"` và vẫn nêu cách dùng bootstrap thông qua `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled=true` ở môi trường. Tài liệu cũng yêu cầu chọn một phương thức, không nạp cùng nguồn Kubernetes bằng cả hai. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Spring Cloud Kubernetes 3.3 branch documentation describes loading sources via `spring.config.import: "kubernetes:"` while still noting bootstrap usage via `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true` in the environment. The documentation also requires choosing one approach rather than loading the same Kubernetes sources with both. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Vì vậy, phát hiện “ứng dụng dùng bootstrap” không tự động được phân loại là “bootstrap đã bị loại”. Cần đối chiếu bản đích và kế hoạch nạp cấu hình của hệ thống.
+Therefore, finding "the application uses bootstrap" does not automatically classify as "bootstrap is removed." Cross-check your target version and the system's configuration-loading plan.
 
-Khi chọn chuyển sang Config Data:
+When choosing to migrate to Config Data:
 
-1. Xác định nguồn nào đang được bootstrap nạp và các thuộc tính cần có từ sớm.
-2. Chọn dependency phù hợp với cơ chế nạp mới.
-3. Khai báo import và tên/namespace nguồn theo phiên bản đích.
-4. Loại đường bootstrap cũ trong cùng kế hoạch thay đổi.
-5. Kiểm tra thứ tự ưu tiên, profile, fail-fast và hành vi khi thiếu nguồn.
-6. Xác minh mỗi nguồn được nạp đúng một lần theo thiết kế.
+1. Identify which sources bootstrap currently loads and which properties must exist early.
+2. Select dependencies compatible with the new loading mechanism.
+3. Declare imports and source names/namespaces per the target version.
+4. Remove the legacy bootstrap path within the same change plan.
+5. Verify precedence order, profiles, fail-fast, and missing-source behavior.
+6. Confirm each source is loaded exactly once as designed.
 
-Không giữ cả hai chỉ để “dự phòng” nếu tài liệu của nhánh đang xét không hỗ trợ cách đó. Hai đường nạp có thể làm kết quả khác nhau giữa local và cluster.
+Do not keep both as a "fallback" if the branch's documentation does not support that setup. Having two loading paths can produce differing results between local runs and cluster runs.
 
-Đừng xóa starter bootstrap trước khi biết một tích hợp khác trong ứng dụng có đang phụ thuộc nó hay không. Quyết định cần dựa trên dependency và nguồn cấu hình thực tế.
+Do not delete the bootstrap starter before knowing whether another integration in the application still depends on it. Decisions must rest on actual dependencies and configuration sources.
 
-## 8. Ví dụ deprecated: reload trong ứng dụng và cơ chế thay thế
+## 8. Example of Deprecated: In-App Reload and Its Replacement
 
-### 8.1. Phát hiện cơ chế reload cũ
+### 8.1. Detecting the Legacy Reload Mechanism
 
-Cấu hình kiểu sau là dấu hiệu cần đưa vào hồ sơ:
+Configuration like the following should be added to the review record:
 
 ~~~yaml
 spring:
@@ -399,40 +399,40 @@ spring:
         strategy: refresh
 ~~~
 
-Tài liệu `PropertySource Reload` của nhánh 3.3 ghi cơ chế này deprecated từ release train 2020.0 và chỉ tới Configuration Watcher như một phương án thay thế. Điều đó không tự chứng minh nó đã bị xóa khỏi mọi phiên bản sau đó. Xem [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+The 3.3 branch `PropertySource Reload` documentation marks this mechanism deprecated since the 2020.0 release train and points to Configuration Watcher as an alternative. That does not prove it was removed from all subsequent versions. See [PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-Trước khi thay, ghi chính xác hợp đồng hiện tại:
+Before replacing, record the exact current contract:
 
-| Thuộc tính hành vi | Câu hỏi cần trả lời |
+| Behavioral attribute | Question to answer |
 | --- | --- |
-| Nguồn | ConfigMap, Secret hay file mount nào? |
-| Phạm vi | Namespace, tên hoặc label nào? |
-| Cách phát hiện | Event hay polling? |
-| Cách áp dụng | Refresh bean, restart context hay shutdown ứng dụng? |
-| Thời gian | Bao lâu sau thay đổi thì nghiệp vụ thấy giá trị mới? |
-| Số replica | Mỗi replica có nhận và áp dụng thay đổi không? |
+| Sources | Which ConfigMaps, Secrets, or mounted files? |
+| Scope | Which namespaces, names, or labels? |
+| Detection method | Event or polling? |
+| Application method | Bean refresh, context restart, or application shutdown? |
+| Timing | How long after a change does business logic see the new value? |
+| Replica count | Does every replica receive and apply the change? |
 
-Strategy `refresh`, `restart_context` và `shutdown` không có cùng ngữ nghĩa. Đặc biệt, chuyển một thiết kế restart/shutdown sang gọi refresh có thể giữ lại tài nguyên hoặc trạng thái trước đây được tạo lại.
+The `refresh`, `restart_context`, and `shutdown` strategies do not share the same semantics. In particular, switching a restart/shutdown design to refresh may retain resources or state that previously got recreated.
 
-### 8.2. Hiểu thay đổi kiến trúc khi dùng Configuration Watcher
+### 8.2. Understand the Architectural Shift When Using Configuration Watcher
 
 ~~~mermaid
 flowchart LR
-    A[ConfigMap hoặc Secret thay đổi] --> B[Configuration Watcher]
-    B --> C[Thông báo HTTP hoặc Spring Cloud Bus]
-    C --> D[Ứng dụng nhận yêu cầu]
-    D --> E[Đọc lại cấu hình và áp dụng theo khả năng refresh]
+    A[ConfigMap or Secret changes] --> B[Configuration Watcher]
+    B --> C[HTTP or Spring Cloud Bus notification]
+    C --> D[Application receives request]
+    D --> E[Reload config and apply per refresh capability]
 ~~~
 
-Trong cơ chế reload bên trong ứng dụng, mỗi ứng dụng có đường phát hiện thay đổi của mình. Với watcher triển khai riêng, cần đánh giá workload watcher, danh tính, quyền, nguồn được theo dõi và đường thông báo đến ứng dụng.
+With in-app reload, each application runs its own change detection path. With a separately deployed watcher, evaluate the watcher workload, identity, permissions, watched sources, and notification path to applications.
 
-Tài liệu watcher nhánh 3.3 mô tả nguồn có label phù hợp và hai cách thông báo qua HTTP hoặc Spring Cloud Bus. Với HTTP, endpoint refresh của ứng dụng phải được cấu hình và truy cập được từ watcher. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+The 3.3 branch watcher documentation describes labeled sources and two notification channels via HTTP or Spring Cloud Bus. With HTTP, the application's refresh endpoint must be configured and reachable from the watcher. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Đây là thay đổi kiến trúc, không phải đổi `reload.enabled` thành một property mới rồi giữ nguyên mọi thứ còn lại.
+This is an architectural change, not renaming `reload.enabled` to a new property while leaving everything else unchanged.
 
-### 8.3. Một nguồn lab để kiểm chứng
+### 8.3. A Lab Source for Verification
 
-Ví dụ ConfigMap phục vụ bài kiểm tra theo nhánh watcher 3.3:
+Example ConfigMap for testing per the 3.3 watcher branch:
 
 ~~~yaml
 apiVersion: v1
@@ -448,160 +448,160 @@ data:
       migration-marker: before
 ~~~
 
-Cần cấu hình ứng dụng đọc đúng nguồn và watcher theo dõi đúng namespace. Khi đổi sang bản đích khác, kiểm tra lại label selector và cấu hình watcher của bản đó, không mặc định ví dụ lịch sử vẫn nguyên vẹn.
+Configure the application to read the right source and the watcher to monitor the right namespace. When moving to another target version, re-check that version's label selectors and watcher settings rather than assuming historical examples stay unchanged.
 
-Thiết lập đường quan sát nội bộ cho `demo.migration-marker`. Sau khi cập nhật nguồn thành `after`, ghi riêng các thời điểm:
+Set up an internal observation path for `demo.migration-marker`. After updating the source to `after`, record each timestamp separately:
 
 ~~~text
-t0: Kubernetes chấp nhận cập nhật nguồn
-t1: watcher nhận hoặc phát hiện thay đổi
-t2: ứng dụng nhận thông báo
-t3: hành vi/bean được kiểm tra nhìn thấy giá trị mới
+t0: Kubernetes accepts the source update
+t1: watcher receives or detects the change
+t2: application receives the notification
+t3: inspected behavior/bean observes the new value
 ~~~
 
-`t3 - t0` mới là độ trễ áp dụng mà người vận hành cần đánh giá. Log của watcher tại `t1` chưa chứng minh các replica đã áp dụng thành công.
+`t3 - t0` is the effective application latency operators must evaluate. Watcher logs at `t1` do not prove replicas applied the update successfully.
 
-### 8.4. Những việc phải hoàn tất khi chuyển cơ chế
+### 8.4. Tasks Required to Complete Mechanism Migration
 
-- Chọn HTTP hoặc Bus theo thiết kế đã kiểm chứng; không tự thêm broker chỉ vì có phương án Bus.
-- Cấp RBAC cho watcher theo nguồn và namespace thực sự theo dõi.
-- Phân biệt quyền đọc nguồn của watcher với quyền của ứng dụng đọc lại nguồn.
-- Bảo vệ endpoint quản trị, đồng thời cho phép đường gọi hợp lệ từ watcher.
-- Kiểm tra mọi replica, không chỉ một lần gọi qua Service cân bằng tải.
-- Tránh để hai cơ chế phát thông báo trùng nhau ngoài ý muốn trong giai đoạn chuyển tiếp.
-- Sau khi chứng minh cơ chế mới, loại cấu hình/dependency/quyền cũ không còn dùng.
+- Choose HTTP or Bus based on a verified design; do not introduce a broker just because a Bus option exists.
+- Grant RBAC to the watcher for the sources and namespaces it actually monitors.
+- Distinguish watcher read permissions from application source-reloading permissions.
+- Protect management endpoints while permitting legitimate calls from the watcher.
+- Verify every replica, not a single call through a load-balanced Service.
+- Avoid letting two mechanisms emit duplicate notifications accidentally during transition.
+- Once the new mechanism is proven, remove unused legacy configuration, dependencies, and permissions.
 
-Nếu yêu cầu chỉ là áp dụng cấu hình qua rollout được kiểm soát, có thể chọn quy trình đó thay vì thêm watcher. Cần ghi rõ sự thay đổi kỳ vọng vận hành; không gọi đó là thay thế tương đương cho nhu cầu refresh tức thời.
+If the requirement is simply applying configuration via controlled rollouts, you can choose that workflow instead of adding a watcher. Document the change in operational expectations clearly; do not label it an equivalent substitute for instant refresh requirements.
 
-## 9. Những phát hiện không được phân loại quá mức
+## 9. Findings That Must Not Be Over-Classified
 
-### 9.1. Có lựa chọn mới chưa phải cơ chế cũ đã bị xóa
+### 9.1. A New Option Existing Does Not Mean the Old Mechanism Was Removed
 
-Tài liệu leader election hiển thị phiên bản 5.1.0 mô tả lựa chọn native với nhóm `spring.cloud.kubernetes.leader.election.*`, cùng định hướng thay thế implementation cũ trong tương lai. Tài liệu đó vẫn trình bày implementation cũ. Vì vậy chỉ thông tin định hướng không đủ để đánh dấu “removed trong 5.1.0”. Xem [Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+Leader election documentation showing version 5.1.0 describes a native option under `spring.cloud.kubernetes.leader.election.*`, alongside guidance toward replacing the old implementation in the future. That documentation still presents the old implementation. Therefore, directional guidance alone is insufficient to mark it "removed in 5.1.0." See [Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
 
-Nếu ứng dụng có dùng leader election, việc đổi implementation cần kiểm tra lock, RBAC và loại sự kiện listener. Đừng đưa migration này vào một lần nâng cấp chỉ vì nó xuất hiện trong danh sách tính năng mới.
+If the application uses leader election, changing implementations requires checking locks, RBAC, and listener event types. Do not bundle this migration into an upgrade merely because it appears in a new-features list.
 
-### 9.2. Đổi mode không phải đổi tên property tương đương
+### 9.2. Changing Modes Is Not Equivalent to Renaming a Property
 
-Spring Cloud LoadBalancer có các mode được tài liệu mô tả với đường lấy instance khác nhau. Chuyển từ mode dựa vào DiscoveryClient sang mode Service là quyết định hành vi, không mặc định là bản thay thế bắt buộc. Xem [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+Spring Cloud LoadBalancer has documented modes with different instance-lookup paths. Moving from a `DiscoveryClient`-backed mode to `SERVICE` mode is a behavioral decision, not automatically a mandatory replacement. See [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-Khi rà soát, phải giữ mục tiêu gọi đúng backend, namespace và port. Một thay đổi làm hệ thống hết cảnh báo nhưng chuyển cách định tuyến cần được ghi và kiểm thử rõ ràng.
+During review, preserve the objective of reaching the right backend, namespace, and port. A change that silences warnings yet alters routing must be documented and tested explicitly.
 
-### 9.3. Các client khác nhau cần được đánh giá độc lập
+### 9.3. Different Clients Must Be Evaluated Independently
 
-Fabric8, Kubernetes Java Client và HTTP DiscoveryClient là những lựa chọn khác nhau được [tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html) mô tả. Không tự phân loại một lựa chọn là “ngừng hỗ trợ” chỉ vì release thêm hoặc cải tiến lựa chọn còn lại.
+Fabric8, Kubernetes Java Client, and HTTP `DiscoveryClient` are distinct options described in the [DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html). Do not classify one option as "discontinued" merely because a release adds or enhances another option.
 
-Tương tự, đổi từ ConfigMap đọc qua API sang file mount không chứng minh rằng ứng dụng đã không còn cần Kubernetes API: discovery hoặc thành phần khác có thể vẫn sử dụng.
+Similarly, switching from API-read ConfigMaps to mounted files does not prove the application no longer needs the Kubernetes API: discovery or other components may still use it.
 
-## 10. Biến phát hiện thành kế hoạch thay đổi có thể kiểm chứng
+## 10. Turn Findings Into a Verifiable Change Plan
 
-### 10.1. Lập bảng ảnh hưởng
+### 10.1. Build an Impact Table
 
-Ví dụ hồ sơ cho một ứng dụng giả định:
+Example record for a hypothetical application:
 
-| ID | Điểm sử dụng | Phân loại có bằng chứng | Hành động dự kiến | Bằng chứng hoàn tất |
+| ID | Usage point | Evidence-backed classification | Planned action | Completion evidence |
 | --- | --- | --- | --- | --- |
-| M01 | `spring.cloud.kubernetes.enabled` | Removed trong dòng 3.0.x đã dẫn nguồn | Thay theo ý định nhận diện/tắt tính năng | Bean và request đúng ở local/cluster |
-| M02 | `config.paths` | Deprecated trong tài liệu 3.3; chưa suy mốc removal | Chuyển file mount sang Config Data phù hợp | Giá trị, precedence và thiếu nguồn đúng kỳ vọng |
-| M03 | Reload trong ứng dụng | Deprecated; cơ chế cũ đang dùng refresh | Chọn watcher hoặc quy trình rollout đáp ứng yêu cầu | Thay đổi nguồn có hiệu lực trên mọi replica |
-| M04 | Bootstrap | Cần quyết định cách nạp, chưa kết luận removed | Chọn một đường nạp theo bản đích | Không nạp trùng, profile và nguồn đúng |
-| M05 | Tính năng chưa được ứng dụng dùng | Không áp dụng sau khi xác minh | Không thêm dependency/quyền để xử lý mục này | Không có kích hoạt ngoài ý muốn |
+| M01 | `spring.cloud.kubernetes.enabled` | Removed in 3.0.x line per cited source | Replace per awareness/feature-disable intent | Beans and requests accurate locally and in cluster |
+| M02 | `config.paths` | Deprecated in 3.3 docs; removal milestone uninferred | Move mounted files to appropriate Config Data | Values, precedence, and missing-source behavior match expectations |
+| M03 | In-app reload | Deprecated; legacy mechanism uses refresh | Choose watcher or rollout meeting requirements | Source changes take effect across all replicas |
+| M04 | Bootstrap | Loading mechanism choice needed; not concluded removed | Pick one loading path per target release | No duplicate loads; profiles and sources accurate |
+| M05 | Feature unused by application | Not applicable after verification | Do not add dependencies/permissions for this item | No unintended activation |
 
-Đây là ví dụ phân loại, không phải danh sách cần áp dụng nguyên trạng cho mọi lần nâng cấp.
+This is an example classification, not a template to apply unchanged across every upgrade.
 
-Ưu tiên xử lý theo ảnh hưởng:
+Prioritize remediation by impact:
 
-1. Tính năng đã bị loại trong bản đích và đang nằm trên đường khởi động/đường nghiệp vụ.
-2. Cấu hình có thể bị bỏ qua mà vẫn làm ứng dụng khởi động.
-3. Thay đổi quyền, cơ chế nạp, điều kiện kích hoạt và hành vi đa replica.
-4. Deprecation còn hoạt động nhưng cần lộ trình loại bỏ.
-5. Dọn dependency hoặc API không được ứng dụng sử dụng.
+1. Features already removed in the target version that sit on the startup or business path.
+2. Configuration that can be silently ignored while still letting the application start.
+3. Changes to permissions, loading mechanisms, activation conditions, and multi-replica behavior.
+4. Deprecations still functioning that require a phase-out roadmap.
+5. Cleaning up dependencies or APIs unused by the application.
 
-### 10.2. Kiểm thử theo hợp đồng hành vi
+### 10.2. Test Against Behavioral Contracts
 
-| Phạm vi | Phép thử có ý nghĩa |
+| Scope | Meaningful tests |
 | --- | --- |
-| Nạp cấu hình | Khởi động với nguồn đúng, thiếu nguồn bắt buộc và giá trị ghi đè |
-| Discovery | Lấy đúng service/instance rồi quan sát backend thêm hoặc mất readiness |
-| LoadBalancer | Gọi được đúng backend và port trước/sau thay đổi tập instance |
-| Refresh | Đổi marker lab, quan sát từng chặng và từng replica |
-| Secret | Nạp/đổi credential lab theo thiết kế, không lộ giá trị |
-| RBAC | Chỉ thành phần đúng danh tính truy cập được nguồn cần thiết |
-| Probe | Trạng thái health phản ánh yêu cầu vận hành đã đặt |
-| Quay lại | Image và cấu hình cũ còn hoạt động trong trạng thái hạ tầng dự kiến |
+| Configuration loading | Startup with valid sources, missing required sources, and override values |
+| Discovery | Fetch the right services/instances, then observe backends added or losing readiness |
+| LoadBalancer | Reach the right backend and port before/after instance pool changes |
+| Refresh | Change lab marker, observe every stage and every replica |
+| Secrets | Load/rotate lab credentials per design without leaking values |
+| RBAC | Only components with the right identity access required resources |
+| Probes | Health status reflects defined operational requirements |
+| Rollback | Old image and configuration still work under expected infrastructure state |
 
-Việc kiểm tra RBAC phải dùng resource, verb và namespace đúng request. Quyền Kubernetes dựa trên các thuộc tính đó; xem [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/). Không cấp quyền toàn cluster như cách mặc định để vượt một lỗi sau migration.
+RBAC verification must use the exact resource, verb, and namespace of real requests. Kubernetes authorization relies on those attributes; see [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/). Do not grant cluster-wide permissions as a default workaround for a post-migration error.
 
-Khi ứng dụng không sử dụng một tính năng, vẫn kiểm tra cấu hình/dependency không vô tình bật tính năng đó. Không áp dụng không có nghĩa bỏ qua dấu hiệu auto-configuration đang tạo request.
+When an application does not use a feature, still verify configuration and dependencies do not accidentally enable it. "Not applicable" does not mean ignoring signs that auto-configuration is issuing requests.
 
-### 10.3. Kiểm tra cả chiều lỗi
+### 10.3. Test Failure Modes Too
 
-Một kế hoạch migration cần biết hệ thống phản ứng thế nào khi:
+A migration plan must know how the system reacts when:
 
-- Không có file hoặc ConfigMap bắt buộc.
-- Watcher đọc được nguồn nhưng không gửi được refresh.
-- Ứng dụng đọc được nguồn nhưng một bean không được refresh.
-- Một replica vẫn chạy image/cấu hình cũ.
-- ConfigMap được cập nhật trong khi rollout chưa xong.
-- Nguồn cũ còn tồn tại và ghi đè lên nguồn mới ngoài ý muốn.
+- A required file or ConfigMap is missing.
+- Watcher can read the source but cannot deliver refresh notifications.
+- The application can read the source, yet a bean fails to refresh.
+- One replica is still running the old image/configuration.
+- A ConfigMap is updated mid-rollout.
+- A legacy source still exists and unexpectedly overrides the new source.
 
-Kết quả mong đợi có thể là fail-fast, tiếp tục với giá trị cũ có quan sát hoặc yêu cầu rollout. Chọn rõ theo yêu cầu sản phẩm, không chỉ làm cho health trả UP.
+Expected outcomes may be fail-fast, continuing with observed stale values, or requiring a rollout. Choose explicitly per product requirements rather than merely making health return UP.
 
-## 11. Triển khai và quay lại phải bao gồm cấu hình
+## 11. Deployment and Rollback Must Include Configuration
 
-Gọi `A0`, `C0` là image và cấu hình cũ; `A1`, `C1` là bộ mới:
+Let `A0`, `C0` denote old image and configuration; `A1`, `C1` denote the new pair:
 
-| Tổ hợp | Ý nghĩa |
+| Combination | Meaning |
 | --- | --- |
-| `A0 + C0` | Đường cơ sở trước migration |
-| `A1 + C1` | Trạng thái đích cần chứng minh |
-| `A1 + C0` | Cần kiểm tra nếu rollout có thời gian image mới dùng config cũ |
-| `A0 + C1` | Cần kiểm tra nếu kế hoạch rollback có thể giữ config mới |
+| `A0 + C0` | Pre-migration baseline |
+| `A1 + C1` | Target state to prove |
+| `A1 + C0` | Must test if rollout has a window where the new image reads old config |
+| `A0 + C1` | Must test if rollback plans may leave new config in place |
 
-Không mặc định các tổ hợp chuyển tiếp đều được hỗ trợ. Nếu property mới không tồn tại ở image cũ, rollback image đơn thuần có thể không khôi phục được hành vi.
+Do not assume transition combinations are automatically supported. If new properties do not exist in the old image, rolling back only the image may fail to restore behavior.
 
-Một kế hoạch khả thi cần ghi:
+A viable plan should record:
 
-- Cấu hình được version hóa và tham chiếu bằng cách nào.
-- Khi nào đổi label/selector hoặc nguồn mount.
-- Khi nào bật watcher mới và tắt cơ chế cũ.
-- Phiên bản của DiscoveryServer/watcher phối hợp với ứng dụng.
-- Thời điểm thu hồi quyền hoặc gỡ dependency cũ.
-- Điều kiện dừng rollout và bộ image/cấu hình dùng để quay lại.
+- How configuration is versioned and referenced.
+- When labels/selectors or mount sources change.
+- When the new watcher is enabled and the legacy mechanism disabled.
+- DiscoveryServer/watcher versions coordinated with the application.
+- When legacy permissions or dependencies are revoked/removed.
+- Rollout halt conditions and the image/configuration set used for rollback.
 
-Canary nhiều phiên bản có thể dùng chung ConfigMap. Thay đổi key hoặc label trên nguồn chung có thể ảnh hưởng cả replica cũ lẫn mới, nên phải đánh giá trước.
+Canary runs with multiple versions may share a ConfigMap. Editing keys or labels on a shared source can affect both old and new replicas, so evaluate upfront.
 
-Với migration liên quan refresh, việc khôi phục nội dung ConfigMap không luôn đồng nghĩa mọi bean đã quay về trạng thái ban đầu. Phương án quay lại cần có hành động refresh hoặc restart phù hợp với thiết kế đã thử.
+For migrations involving refresh, restoring ConfigMap contents does not always mean all beans reverted to their initial state. Rollback procedures need an appropriate refresh or restart action matching the tested design.
 
-## 12. Bài thực hành và tiêu chí kết thúc rà soát
+## 12. Hands-On Lab and Review Completion Criteria
 
-### 12.1. Tình huống thực hành
+### 12.1. Lab Scenario
 
-Ứng dụng `catalog-service` trong namespace `upgrade-lab` có hai replica, đọc một file YAML mount từ ConfigMap và đang dùng reload bên trong ứng dụng. Nhóm dự kiến nâng sang một bộ dependency mới đã chọn.
+The `catalog-service` application in namespace `upgrade-lab` runs two replicas, reads a YAML file mounted from a ConfigMap, and currently uses in-app reload. The team plans to upgrade to a selected new dependency set.
 
-Thực hiện trên bản sao lab:
+Execute on a lab copy:
 
-1. Ghi bộ phiên bản nguồn/đích và cách triển khai watcher/server nếu có.
-2. Tìm mọi chỗ dùng property nhận diện cũ, bootstrap, `config.paths` và `reload.*`.
-3. Đọc release notes, tài liệu đúng phiên bản và metadata của các JAR liên quan.
-4. Lập bảng phân loại; để `CHƯA XÁC MINH` nếu chưa có nguồn đủ rõ.
-5. Chọn cách nạp file và cách áp dụng cập nhật đáp ứng nhu cầu thật.
-6. Tạo marker không nhạy cảm, kiểm tra khởi động và cập nhật trên cả hai replica.
-7. Thử một tình huống lỗi và xác minh cách phát hiện/phục hồi.
-8. Diễn tập quay lại bộ image/cấu hình đã chuẩn bị.
+1. Record source/target versions and watcher/server deployment layout if present.
+2. Locate every usage of the legacy awareness property, bootstrap, `config.paths`, and `reload.*`.
+3. Read release notes, version-specific docs, and metadata of relevant JARs.
+4. Build the classification table; mark `UNVERIFIED` where sources are not clear enough.
+5. Choose a file-loading mechanism and update mechanism meeting real needs.
+6. Create a non-sensitive marker; verify startup and updates across both replicas.
+7. Inject one failure scenario and verify detection/recovery.
+8. Rehearse rolling back to the prepared image/configuration set.
 
-Không cố hoàn tất mọi migration trong một thay đổi duy nhất. Có thể tách những thay đổi độc lập, miễn trạng thái chuyển tiếp được ghi rõ và bản đích không còn phụ thuộc một cơ chế đã bị loại.
+Do not try to finish every migration in a single change. Independent changes can be split as long as transition states are documented and the target release no longer depends on a removed mechanism.
 
-### 12.2. Hồ sơ đầu ra
+### 12.2. Output Record
 
-Một lần rà soát hoàn chỉnh nên bàn giao được:
+A complete review should hand over:
 
-- Bộ phiên bản nguồn/đích, image digest và cấu hình thực tế.
-- Danh sách tính năng đang dùng và thành phần chịu trách nhiệm.
-- Mỗi phát hiện gắn với loại thay đổi, phiên bản và nguồn bằng chứng.
-- Quyết định chuyển đổi, giữ có thời hạn hoặc không áp dụng kèm lý do.
-- Kết quả kiểm chứng hành vi, gồm tình huống lỗi và đa replica cần thiết.
-- Kế hoạch rollout/quay lại và việc dọn cấu hình, dependency, RBAC cũ.
-- Các điểm chưa xác minh, người phụ trách và điều kiện phải hoàn tất.
+- Source/target version sets, image digests, and actual configurations.
+- List of active features and responsible components.
+- Each finding tied to change type, version, and source of evidence.
+- Decisions to migrate, retain temporarily, or mark not applicable with rationale.
+- Behavioral test results, including failure modes and multi-replica checks where needed.
+- Rollout/rollback plan and cleanup of legacy config, dependencies, and RBAC.
+- Any unverified items, owners, and completion prerequisites.
 
-Có thể kết thúc rà soát khi mọi phụ thuộc bị loại trong bản đích đã có cách xử lý được chứng minh, các thay đổi ngữ nghĩa đã được kiểm tra và trạng thái chuyển tiếp có phương án vận hành rõ ràng. Không cần đạt “không còn một dòng cảnh báo nào” bằng cách tắt tính năng hoặc che lỗi mà chưa đáp ứng yêu cầu triển khai.
+You can close the review once every dependency removed in the target version has a proven remediation, semantic changes have been tested, and transitional states have clear operational plans. You do not need to achieve "zero warning lines" by disabling features or masking errors before deployment requirements are met.

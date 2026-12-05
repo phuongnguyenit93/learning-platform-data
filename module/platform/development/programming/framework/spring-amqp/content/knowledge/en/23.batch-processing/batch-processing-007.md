@@ -1,89 +1,89 @@
-# Giới hạn khác nhau giữa SMLC và DMLC
+# Different Limits Between SMLC and DMLC
 
-Trong Spring AMQP, `SimpleMessageListenerContainer` (**SMLC**) và `DirectMessageListenerContainer` (**DMLC**) đều nhận message từ RabbitMQ để chuyển đến `@RabbitListener`. Tuy nhiên, **khả năng xử lý theo lô không giống nhau**. Một số thuộc tính tạo batch thực sự cho listener, một số chỉ giảm số lần gửi ACK, còn một số chỉ tách batch mà producer đã đóng gói trước đó. Chọn sai container hoặc nhầm ý nghĩa cấu hình có thể khiến listener không nhận được `List` như dự kiến, gom ACK ngoài ý muốn hoặc làm tăng số message bị giao lại sau sự cố.
+In Spring AMQP, both `SimpleMessageListenerContainer` (**SMLC**) and `DirectMessageListenerContainer` (**DMLC**) receive messages from RabbitMQ and pass them to `@RabbitListener`. However, their **batch processing capabilities are not identical**. Some properties create true batches for the listener, some only reduce ACK transmissions, and others merely unpack batches previously packed by the producer. Choosing the wrong container or misinterpreting a setting can keep the listener from receiving a `List` as expected, batch ACKs unintentionally, or inflate redelivery volume after a failure.
 
-Bài học thuộc chương **Xử lý theo lô** của module **SPRING_AMQP**. Ta sẽ đối chiếu các giới hạn của SMLC và DMLC trong quá trình tích hợp RabbitMQ qua queue, exchange, binding, `RabbitTemplate` và `@RabbitListener`; sau đó xây cấu hình mẫu và cách kiểm chứng ACK, transaction, retry và dead-letter để xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Batch Processing** chapter of the **SPRING_AMQP** module. We will contrast the limits of SMLC and DMLC when integrating RabbitMQ via queues, exchanges, bindings, `RabbitTemplate`, and `@RabbitListener`; then build sample configurations and verify ACKs, transactions, retries, and dead-lettering for reliable asynchronous processing.
 
-## 1. Trước hết, phải phân biệt ba kiểu “batch”
+## 1. First, Distinguish Three Types of "Batch"
 
-| Cơ chế | Ai gom? | RabbitMQ giao gì? | Listener có nhất thiết nhận `List`? |
+| Mechanism | Who groups? | What does RabbitMQ deliver? | Does the listener necessarily receive a `List`? |
 |---|---|---|---|
-| **Producer-created batch** | Publisher, ví dụ `BatchingRabbitTemplate` | Một *physical AMQP message* chứa nhiều phần tử logic, có metadata batch | Không. Có thể tách để gọi từng phần tử hoặc gọi listener một lần với `List` |
-| **Consumer-created batch** | Listener container gom các message **rời** đã nhận từ broker | Nhiều physical deliveries riêng, mỗi delivery có tag | Có, nếu bật `consumerBatchEnabled` và listener hỗ trợ batch |
-| **ACK batching** | Listener container trì hoãn/gom acknowledgment | Vẫn nhận từng physical delivery | **Không**. Listener có thể vẫn được gọi từng message |
+| **Producer-created batch** | Publisher, e.g., `BatchingRabbitTemplate` | One *physical AMQP message* containing multiple logical elements, with batch metadata | No. It can be split to invoke per element or passed once to the listener as a `List` |
+| **Consumer-created batch** | Listener container aggregates **separate** messages received from the broker | Multiple separate physical deliveries, each with its own tag | Yes, if `consumerBatchEnabled` is enabled and the listener supports batches |
+| **ACK batching** | Listener container defers/batches acknowledgments | Still receives each physical delivery | **No**. The listener may still be invoked one message at a time |
 
-Điều cần nhớ: **gom ACK ≠ gom payload để xử lý cùng lúc**. Cấu hình cho “20 messages per ACK” không đồng nghĩa method `@RabbitListener` nhận `List` gồm 20 message. Ngược lại, khi publisher gói 20 phần tử vào **một** AMQP message, broker chỉ có **một delivery tag** cho toàn bộ gói đó.
+Key point to remember: **batching ACKs ≠ batching payloads for joint processing**. Configuring "20 messages per ACK" does not mean the `@RabbitListener` method receives a `List` of 20 messages. Conversely, when a publisher packs 20 elements into **one** AMQP message, the broker has only **one delivery tag** for that entire bundle.
 
-Giả sử publisher gửi liên tiếp ba message `A`, `B`, `C`. Với consumer batching, SMLC có thể gọi:
+Suppose a publisher sends three messages `A`, `B`, `C` consecutively. With consumer batching, SMLC can call:
 
 ~~~text
 RabbitMQ: A[tag=1]  B[tag=2]  C[tag=3]
-SMLC:     gom [A, B, C] --> listener(List<Message>)
+SMLC:     aggregates [A, B, C] --> listener(List<Message>)
 ~~~
 
-Nếu publisher gửi một envelope chứa ba phần tử:
+If the publisher sends one envelope containing three elements:
 
 ~~~text
-RabbitMQ: [A|B|C][tag=1]  (một message vật lý)
-SMLC/DMLC: de-batch --> A, B, C (hoặc listener(List<Message>))
+RabbitMQ: [A|B|C][tag=1]  (one physical message)
+SMLC/DMLC: de-batch --> A, B, C (or listener(List<Message>))
 ~~~
 
-Hai hình thức có số delivery tag, phạm vi ACK và tác động khi retry khác nhau.
+The two forms differ in delivery tag count, ACK scope, and retry impact.
 
-## 2. Kiến trúc SMLC và DMLC
+## 2. SMLC and DMLC Architecture
 
-### SMLC: thread consumer độc lập, có bước gom message
+### SMLC: Independent consumer threads, with a message aggregation step
 
-SMLC tiếp nhận delivery từ thread của RabbitMQ client, đưa vào hàng đợi nội bộ rồi xử lý trên thread dành cho consumer. Lớp trung gian này hỗ trợ đợi và gom nhiều delivery thành một batch phía consumer. Container có thể khởi tạo số consumer ban đầu, tăng/giảm số consumer theo hoạt động và thực hiện acknowledgment/transaction theo `batchSize`.
+SMLC takes deliveries from the RabbitMQ client thread, places them into an internal queue, and processes them on consumer-dedicated threads. This intermediate layer supports waiting for and aggregating multiple deliveries into a consumer-side batch. The container can initialize an initial consumer count, scale consumers up/down based on activity, and perform acknowledgments/transactions according to `batchSize`.
 
-### DMLC: gọi listener trên thread RabbitMQ client
+### DMLC: Invokes the listener on the RabbitMQ client thread
 
-DMLC gọi listener trực tiếp trên thread do RabbitMQ client quản lý. Cách này tránh một bước chuyển thread, cho phép thay đổi queue đang lắng nghe hiệu quả hơn và cấu hình số consumer **trên từng queue**. Đổi lại, DMLC **không cung cấp `consumerBatchEnabled` và `batchSize` của SMLC**. Nó có `messagesPerAck` để giảm lượng acknowledgment và vẫn có thể tách batch do producer tạo.
+DMLC invokes the listener directly on threads managed by the RabbitMQ client. This avoids a thread handoff, handles changing the listened queue set more efficiently, and configures consumer count **per queue**. In return, DMLC **does not provide SMLC's `consumerBatchEnabled` and `batchSize`**. It provides `messagesPerAck` to reduce acknowledgments and can still unpack producer-created batches.
 
 ~~~mermaid
 flowchart TB
     subgraph S["SMLC"]
-      S1["RabbitMQ client delivery"] --> S2["Hàng đợi nội bộ"]
-      S2 --> S3["Thread của consumer"]
+      S1["RabbitMQ client delivery"] --> S2["Internal queue"]
+      S2 --> S3["Consumer thread"]
       S3 --> S4{"consumerBatchEnabled?"}
-      S4 -->|"Có"| S5["Gom tối đa batchSize physical messages"]
-      S4 -->|"Không"| S6["Chuyển từng message"]
-      S5 --> S7["@RabbitListener nhận List"]
-      S6 --> S8["@RabbitListener nhận từng message"]
+      S4 -->|"Yes"| S5["Aggregate up to batchSize physical messages"]
+      S4 -->|"No"| S6["Dispatch one message at a time"]
+      S5 --> S7["@RabbitListener receives List"]
+      S6 --> S8["@RabbitListener receives single message"]
     end
     subgraph D["DMLC"]
-      D1["RabbitMQ client delivery"] --> D2["Gọi listener trực tiếp"]
-      D2 --> D3["@RabbitListener nhận từng message"]
-      D3 --> D4["messagesPerAck: gom ACK, không gom payload"]
+      D1["RabbitMQ client delivery"] --> D2["Invoke listener directly"]
+      D2 --> D3["@RabbitListener receives single message"]
+      D3 --> D4["messagesPerAck: batches ACK, not payloads"]
     end
 ~~~
 
-Sơ đồ mô tả **message rời từ broker**. Với **producer-created batch**, cả hai container đều hỗ trợ de-batching; trường hợp đó không thuộc nhánh `consumerBatchEnabled`.
+The diagram illustrates **separate messages from the broker**. For **producer-created batches**, both containers support de-batching; that path does not belong to the `consumerBatchEnabled` branch.
 
-## 3. Bảng giới hạn: tính năng nào thuộc container nào?
+## 3. Limits Table: Which Feature Belongs to Which Container?
 
-| Khả năng / thuộc tính | SMLC | DMLC | Hệ quả khi chọn |
+| Capability / property | SMLC | DMLC | Design consequence |
 |---|---|---|---|
-| Gom các message rời do broker giao thành `List` | **Có**, `consumerBatchEnabled` | **Không** | Muốn xử lý 10–50 message rời trong một callback: chọn SMLC |
-| `batchSize` | **Có** | **Không** | Ở SMLC, ảnh hưởng kích thước consumer batch, tần suất ACK và giao dịch tùy chế độ |
-| `receiveTimeout`, `batchReceiveTimeout` khi gom batch | **Có** | **Không** | SMLC có thể trả về partial batch khi không đủ message |
-| `messagesPerAck`, `ackTimeout` | Không dùng theo cơ chế DMLC | **Có** | DMLC giảm số ACK mà vẫn gọi listener từng delivery |
-| De-batching batch do producer tạo | **Có** | **Có** | DMLC vẫn có thể hỗ trợ batch listener cho producer-created batch |
-| `batchListener = true` với `List` đầu vào | **Có** | **Có** cho batch do producer tạo | Chỉ định kiểu adapter; tự nó không bật gom message rời |
-| Giao dịch AMQP (`channelTransacted`) | **Có** | **Có** | Nhưng `messagesPerAck` của DMLC **không được dùng cùng transacted channel** |
-| Gom nhiều message trong một lần AMQP commit qua `batchSize` | **Có** | **Không** | Với DMLC, message được ACK/commit riêng trong từng transaction |
-| `concurrentConsumers` / `maxConcurrentConsumers` và autoscaling | **Có** | **Không** | DMLC dùng `consumersPerQueue`, thay đổi lập trình được |
-| `consumersPerQueue` | Không | **Có** | DMLC cấu hình số consumer cho mỗi queue |
-| Thêm/bớt queue khi đang chạy | Có, thường phải khởi tạo lại consumer liên quan | Có, ảnh hưởng ít hơn đến consumer của queue khác | DMLC thuận tiện khi danh sách queue thay đổi |
-| Listener method trả về reply khi nhận batch `List` | **Không được hỗ trợ trong batch listener** | **Không được hỗ trợ trong batch listener** | Với nhiều đầu vào, không rõ cách ghép một reply với từng request |
+| Aggregate separate broker deliveries into a `List` | **Yes**, `consumerBatchEnabled` | **No** | Need to process 10–50 separate messages in one callback: choose SMLC |
+| `batchSize` | **Yes** | **No** | In SMLC, affects consumer batch size, ACK frequency, and transactions depending on mode |
+| `receiveTimeout`, `batchReceiveTimeout` when batching | **Yes** | **No** | SMLC can return a partial batch when messages are insufficient |
+| `messagesPerAck`, `ackTimeout` | Not used in DMLC's way | **Yes** | DMLC reduces ACK count while still invoking the listener per delivery |
+| De-batching producer-created batches | **Yes** | **Yes** | DMLC can still support a batch listener for producer-created batches |
+| `batchListener = true` with `List` input | **Yes** | **Yes** for producer-created batches | Specifies adapter style; does not by itself enable aggregating separate messages |
+| AMQP transactions (`channelTransacted`) | **Yes** | **Yes** | However, DMLC's `messagesPerAck` **cannot be used with a transacted channel** |
+| Batch multiple messages into one AMQP commit via `batchSize` | **Yes** | **No** | With DMLC, each message is ACKed/committed in its own transaction |
+| `concurrentConsumers` / `maxConcurrentConsumers` and autoscaling | **Yes** | **No** | DMLC uses `consumersPerQueue`, adjustable programmatically |
+| `consumersPerQueue` | No | **Yes** | DMLC sets consumer count per queue |
+| Add/remove queues at runtime | Yes, often requires restarting affected consumers | Yes, with less disruption to consumers of other queues | DMLC is convenient when the queue list changes dynamically |
+| Listener method returning a reply when receiving a `List` batch | **Not supported in batch listeners** | **Not supported in batch listeners** | With multiple inputs, there is no clear way to pair a single reply with each request |
 
-**Không kết luận “DMLC không hỗ trợ batch” theo nghĩa tuyệt đối.** Điều đúng là DMLC **không tự gom nhiều physical deliveries rời thành consumer-side batch**. Nó vẫn hiểu batch được đóng gói từ phía publisher, và vẫn có tối ưu hóa ACK.
+**Do not conclude "DMLC does not support batching" in an absolute sense.** What is accurate is that DMLC **does not aggregate multiple separate physical deliveries into a consumer-side batch**. It still understands producer-packed batches and still offers ACK optimization.
 
-## 4. SMLC: cấu hình consumer-side batching
+## 4. SMLC: Configuring Consumer-Side Batching
 
-Giả sử nghiệp vụ cần ghi hàng loạt hóa đơn: publisher gửi từng sự kiện lên `billing.work.x` với routing key `billing.created`, binding đến `billing.work.q`. Consumer muốn gọi DAO theo lô để giảm chi phí database.
+Suppose business logic must batch-write invoices: the publisher sends individual events to `billing.work.x` with routing key `billing.created`, bound to `billing.work.q`. The consumer wants to call a DAO in batches to reduce database overhead.
 
-Ví dụ cấu hình Java (phù hợp Spring AMQP **3.1.2+** cho thuộc tính `batchReceiveTimeout`):
+Java configuration example (compatible with Spring AMQP **3.1.2+** for the `batchReceiveTimeout` property):
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -103,12 +103,12 @@ public class BatchListenerConfiguration {
                 new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
 
-        // Kích hoạt nhận một List các message rời từ broker.
+        // Enable receiving a List of separate messages from the broker.
         factory.setBatchListener(true);
         factory.setConsumerBatchEnabled(true);
         factory.setBatchSize(20);
 
-        // Trả partial batch nếu lưu lượng thấp.
+        // Return a partial batch under low traffic.
         factory.setReceiveTimeout(200L);
         factory.setBatchReceiveTimeout(1_000L);
 
@@ -121,7 +121,7 @@ public class BatchListenerConfiguration {
 }
 ~~~
 
-Listener nhận dữ liệu dạng một danh sách:
+Listener receiving data as a list:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -146,27 +146,27 @@ public class BillingBatchListener {
                 .map(m -> new String(m.getBody(), StandardCharsets.UTF_8))
                 .toList();
 
-        billingService.saveAll(events); // Ném lỗi nếu toàn batch thất bại.
+        billingService.saveAll(events); // Throws if the whole batch fails.
     }
 }
 ~~~
 
-`BillingService.saveAll` là hàm nghiệp vụ giả định, cần được cài đặt trong ứng dụng. Việc chuyển body thành `String` chỉ nhằm minh họa; production nên xác thực schema và sử dụng `MessageConverter` tương ứng. `List<org.springframework.amqp.core.Message>` cho phép truy cập header và delivery tag; nếu khai báo `List<Invoice>` với converter thích hợp, method nhận payload đã chuyển đổi.
+`BillingService.saveAll` is a hypothetical business method that must be implemented in the application. Converting the body to `String` is for illustration only; production code should validate schemas and use an appropriate `MessageConverter`. `List<org.springframework.amqp.core.Message>` grants access to headers and delivery tags; if declaring `List<Invoice>` with an appropriate converter, the method receives converted payloads.
 
-**Ý nghĩa từng cấu hình:**
+**Meaning of each setting:**
 
-1. `batchListener(true)`: chọn listener adapter nhận một danh sách. Trong Spring AMQP **3.0+**, `consumerBatchEnabled(true)` trên factory cũng tự bật chế độ batch listener; khai báo tường minh cả hai giúp ví dụ dễ hiểu.
-2. `consumerBatchEnabled(true)`: yêu cầu SMLC **gom các message rời**. Khi bật, `deBatchingEnabled` cần là `true` và factory sẽ bảo đảm điều này.
-3. `batchSize(20)`: giới hạn mục tiêu là **20 physical messages nhận từ RabbitMQ**, không nhất thiết là 20 phần tử logic sau de-batching producer batches.
-4. `receiveTimeout`: một trong những mốc để giao partial batch khi không đủ lưu lượng. `batchReceiveTimeout` (có từ Spring AMQP 3.1.2) giới hạn tổng thời gian gom batch; không có nó ở phiên bản cũ.
-5. `prefetchCount(40)`: RabbitMQ có thể giữ tối đa số lượng unacked tương ứng trên **mỗi consumer**; phải tính thêm số consumer đang hoạt động khi dự trù bộ nhớ.
-6. `AUTO`: container tự ACK khi listener hoàn tất thành công; nếu listener ném exception, xử lý lỗi/requeue tuân theo chính sách. Không tự gọi `basicAck` trong method này.
+1. `batchListener(true)`: selects the listener adapter that receives a list. In Spring AMQP **3.0+**, `consumerBatchEnabled(true)` on the factory also auto-enables batch listener mode; declaring both explicitly keeps the example clear.
+2. `consumerBatchEnabled(true)`: tells SMLC to **aggregate separate messages**. When enabled, `deBatchingEnabled` must be `true`, and the factory enforces this.
+3. `batchSize(20)`: target limit of **20 physical messages received from RabbitMQ**, not necessarily 20 logical elements after de-batching producer batches.
+4. `receiveTimeout`: one of the triggers to deliver a partial batch when traffic is insufficient. `batchReceiveTimeout` (from Spring AMQP 3.1.2) caps total batch collection time; unavailable in older versions.
+5. `prefetchCount(40)`: RabbitMQ can hold up to that many unacked messages **per consumer**; account for active consumer count when sizing memory.
+6. `AUTO`: the container ACKs automatically when the listener finishes normally; if the listener throws an exception, error/requeue handling follows policy. Do not manually call `basicAck` inside this method.
 
-**Quan trọng:** SMLC có thể giao **ít hơn** 20 message khi timeout; nếu một physical message là batch do producer tạo, danh sách đã tách có thể có **nhiều hơn** 20 phần tử logic. Vì vậy, thiết kế service nên chấp nhận batch có kích thước biến thiên.
+**Important:** SMLC may deliver **fewer** than 20 messages on timeout; if a physical message is a producer-created batch, the de-batched list may contain **more** than 20 logical elements. Therefore, service design should accept variable-sized batches.
 
-## 5. DMLC: `messagesPerAck` chỉ tối ưu acknowledgment
+## 5. DMLC: `messagesPerAck` Only Optimizes Acknowledgments
 
-Nếu mục tiêu là xử lý từng message độc lập nhưng giảm số lệnh ACK trên đường truyền, dùng DMLC với `messagesPerAck`:
+If the goal is to process each message independently while reducing ACK commands on the wire, use DMLC with `messagesPerAck`:
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -203,17 +203,17 @@ public void handleOne(byte[] body) {
 }
 ~~~
 
-Trong ví dụ này, framework vẫn gọi `handleOne` **một lần cho mỗi physical delivery**. Sau khi các callback xử lý thành công, container có thể gộp acknowledgment cho một nhóm message. `ackTimeout` chỉ là ngưỡng thời gian *xấp xỉ*: khi lưu lượng thấp, ACK có thể được gửi ở lần nhận tiếp theo hoặc khi vòng monitor kiểm tra; không hứa chính xác 1.000 ms.
+In this example, the framework still calls `handleOne` **once per physical delivery**. After callbacks succeed, the container can batch acknowledgments for a group of messages. `ackTimeout` is only an *approximate* time threshold: under low traffic, ACKs may be sent on the next receive or when the monitor loop checks; exact 1,000 ms precision is not promised.
 
-Khi listener ném exception, DMLC xử lý các pending acknowledgments phù hợp rồi reject message lỗi; vì thế `messagesPerAck` cũng ảnh hưởng phạm vi giao lại khi kết nối chết trước khi ACK. Nếu `prefetchCount` đặt nhỏ hơn `messagesPerAck`, container tăng prefetch để không làm ngưỡng ACK bị kẹt.
+When the listener throws an exception, DMLC flushes appropriate pending acknowledgments and then rejects the failing message; thus `messagesPerAck` also affects the redelivery window if the connection drops before ACKs are sent. If `prefetchCount` is set smaller than `messagesPerAck`, the container raises prefetch so the ACK threshold does not stall.
 
-Không bật `channelTransacted(true)` đồng thời với `messagesPerAck(20)`: **hai cấu hình không tương thích**. Với channel transacted, DMLC ACK/commit mỗi message trong transaction riêng. Đây là khác biệt then chốt so với việc SMLC dùng `batchSize` để gom nhiều message vào một lần commit.
+Do not enable `channelTransacted(true)` simultaneously with `messagesPerAck(20)`: **the two settings are incompatible**. With a transacted channel, DMLC ACKs/commits each message in its own transaction. This is a key contrast with SMLC using `batchSize` to group multiple messages into one commit.
 
-## 6. DMLC vẫn nhận được batch từ producer
+## 6. DMLC Can Still Receive Producer-Created Batches
 
-Một publisher có thể dùng `BatchingRabbitTemplate` với `SimpleBatchingStrategy` để đóng gói nhiều phần tử vào **một** physical AMQP message. Strategy mặc định dạng này ghi metadata `springBatchFormat=lengthHeader4` để consumer biết cách tách payload. Việc gom trên publisher có thể giữ message trong bộ nhớ trước khi gửi; cần timeout, giới hạn dung lượng và cân nhắc mất message chưa flush khi tiến trình dừng đột ngột.
+A publisher can use `BatchingRabbitTemplate` with `SimpleBatchingStrategy` to pack multiple elements into **one** physical AMQP message. This default strategy writes `springBatchFormat=lengthHeader4` metadata so the consumer knows how to split payloads. Buffering on the publisher holds messages in memory before sending; timeouts, capacity bounds, and potential loss of unflushed messages on abrupt process termination must be considered.
 
-Cả SMLC và DMLC có thể de-batch kiểu message đó. Trong các phiên bản Spring AMQP hiện đại (hỗ trợ từ **2.2.7** cho dạng `List<Message>` với listener hỗ trợ batch), cấu hình `batchListener(true)` cho DMLC để method nhận các phần tử trong một envelope:
+Both SMLC and DMLC can de-batch that message format. In modern Spring AMQP versions (supported since **2.2.7** for `List<Message>` with batch-capable listeners), configure `batchListener(true)` on DMLC so the method receives the elements of one envelope:
 
 ~~~java
 @Bean("producerBatchDirectFactory")
@@ -237,146 +237,146 @@ public void onProducerBatch(List<org.springframework.amqp.core.Message> fragment
 }
 ~~~
 
-**Giới hạn:** method nhận danh sách vì **publisher đã gói sẵn**. Nếu publisher gửi 100 message rời, DMLC không tự gom 100 message đó vào danh sách bằng `batchSize` hay `messagesPerAck`; phải đổi sang SMLC với `consumerBatchEnabled`, hoặc chủ động gom ở tầng ứng dụng bằng một cơ chế riêng có kiểm soát.
+**Limitation:** the method receives a list because the **publisher already packed it**. If the publisher sends 100 separate messages, DMLC will not aggregate those 100 messages into a list using `batchSize` or `messagesPerAck`; you must switch to SMLC with `consumerBatchEnabled`, or explicitly aggregate at the application layer with a controlled mechanism.
 
-Khi `batchListener(true)` được bật mà không bật consumer batching, quá trình de-batch producer message được chuyển về listener adapter. Cách cấu hình này không nên dùng chung với listener nhiều method `@RabbitHandler`, vì batch-enabled factory không hỗ trợ kiểu multi-method listener.
+When `batchListener(true)` is enabled without consumer batching, de-batching of producer messages moves to the listener adapter. This setup should not be combined with multi-method `@RabbitHandler` listeners, because batch-enabled factories do not support multi-method listeners.
 
-## 7. ACK, transaction và phạm vi thất bại không giống nhau
+## 7. ACK, Transactions, and Failure Scope Are Not the Same
 
-Điều quan trọng không chỉ là bao nhiêu message trong `List`, mà là **đơn vị RabbitMQ coi là đã giao và đã ACK**.
+What matters is not only how many messages are in `List`, but **the unit RabbitMQ considers delivered and ACKed**.
 
-| Tình huống | Tác động chính |
+| Scenario | Primary impact |
 |---|---|
-| **SMLC consumer-created batch** gồm 10 physical deliveries, listener ném exception | Nhiều delivery của batch có thể bị ảnh hưởng bởi cách ACK/rollback/requeue; không được giả định một phần tử xử lý thành công sẽ luôn được ACK riêng |
-| **DMLC `messagesPerAck(10)`** và callback xử lý từng message | Listener vẫn xử lý từng delivery; ACK có thể trì hoãn/gom. Kết nối chết trước ACK có thể khiến các message đã chạy nghiệp vụ được giao lại |
-| **Producer-created batch** gồm 10 phần tử trong một physical delivery | Broker chỉ biết **một** delivery; reject hoặc dead-letter có thể ảnh hưởng **cả envelope**, dù chỉ một phần tử logic lỗi |
-| **SMLC `channelTransacted(true)` và `batchSize`** | Có thể gom nhiều delivery vào một transaction AMQP; rollback làm tăng phạm vi giao lại |
-| **DMLC `channelTransacted(true)`** | Hỗ trợ transaction, nhưng không có cơ chế `batchSize` gom nhiều delivery trong cùng AMQP transaction |
+| **SMLC consumer-created batch** of 10 physical deliveries, listener throws an exception | Multiple deliveries in the batch may be affected by ACK/rollback/requeue handling; never assume one succeeded element is always ACKed separately |
+| **DMLC `messagesPerAck(10)`** with per-message callbacks | Listener still handles each delivery; ACKs may be deferred/batched. Connection drop before ACK can cause already-executed messages to be redelivered |
+| **Producer-created batch** of 10 elements in one physical delivery | Broker knows only **one** delivery; rejecting or dead-lettering can affect **the whole envelope**, even if only one logical element failed |
+| **SMLC `channelTransacted(true)` and `batchSize`** | Can group multiple deliveries into one AMQP transaction; rollback expands the redelivery scope |
+| **DMLC `channelTransacted(true)`** | Supports transactions, but lacks `batchSize` to group multiple deliveries into the same AMQP transaction |
 
-### 7.1. `batchSize` không phải một transaction database
+### 7.1. `batchSize` is not a database transaction
 
-Với SMLC, `batchSize` có thể quyết định thời điểm ACK hoặc commit của **AMQP channel transaction** khi các chế độ tương ứng được bật. Nó **không tự biến** các lệnh ghi cơ sở dữ liệu thành một transaction chung với RabbitMQ. Nếu database đã commit nhưng broker chưa nhận ACK, sau khi consumer chết RabbitMQ có thể giao lại các message đó. Một consumer an toàn phải dùng khóa idempotency, kiểm tra trùng lặp theo business key hoặc inbox table.
+With SMLC, `batchSize` can govern ACK timing or **AMQP channel transaction** commits when those modes are enabled. It **does not automatically turn** database writes into a shared transaction with RabbitMQ. If the database commits yet the broker never receives the ACK, RabbitMQ can redeliver those messages after a consumer crash. A safe consumer must use idempotency keys, business-key duplicate checks, or an inbox table.
 
-### 7.2. Retry một phần tử thất bại không hẳn là retry riêng phần tử đó
+### 7.2. Retrying one failing element is not necessarily retrying just that element
 
-Giả sử batch gồm `A`, `B`, `C`; service ghi `A` thành công rồi `B` thất bại. Nếu listener ném exception để hệ thống retry toàn batch, `A` có thể bị ghi lại. Với producer-created batch, cả ba phần tử nằm trong cùng một physical message nên broker không thể ACK riêng `A`. Với consumer-created batch, mỗi phần tử có tag riêng nhưng container và acknowledgment policy vẫn quyết định đơn vị được commit/requeue.
+Suppose a batch contains `A`, `B`, `C`; the service writes `A` successfully and then `B` fails. If the listener throws an exception so the system retries the entire batch, `A` may be written again. With a producer-created batch, all three elements live inside the same physical message, so the broker cannot ACK `A` separately. With a consumer-created batch, each element has its own tag, yet the container and acknowledgment policy still govern the unit committed/requeued.
 
-Hai hướng thiết kế thường dùng:
+Two common design patterns:
 
-- **All-or-nothing:** nghiệp vụ xử lý toàn batch trong transaction database phù hợp; khi lỗi, batch được thử lại; phải chống trùng lặp nếu xảy ra retry sau commit.
-- **Tách kết quả từng phần tử:** ghi nhận phần tử thành công bằng idempotency; các phần tử lỗi được publish lại sang retry/DLX có kiểm soát bằng `RabbitTemplate`, chờ publisher confirm trước khi xác nhận đầu vào phù hợp. Cần thiết kế rõ mối quan hệ giữa ACK gốc và publish bản sao để không làm mất message.
+- **All-or-nothing:** business logic processes the entire batch within an appropriate database transaction; on failure, the batch is retried; duplicates must be prevented if a retry happens after commit.
+- **Per-element outcome splitting:** record succeeded elements with idempotency; failed elements are republished to a controlled retry/DLX via `RabbitTemplate`, waiting for publisher confirms before acknowledging the input appropriately. Clearly design the relationship between original ACK and copy publish so messages are never lost.
 
-Không gọi `basicAck` cho từng phần tử đã de-batch từ cùng một producer envelope: các phần tử logic **không có delivery tag vật lý riêng**. Với chế độ `MANUAL` và consumer batch gồm các physical deliveries rời, chỉ ACK đúng các tag hợp lệ trên đúng channel; một ACK dùng `multiple=true` có thể xác nhận cả delivery khác mà bạn chưa xử lý xong.
+Never call `basicAck` for each de-batched element from the same producer envelope: logical elements **do not have separate physical delivery tags**. With `MANUAL` mode and a consumer batch of separate physical deliveries, only ACK valid tags on the right channel; an ACK with `multiple=true` can confirm other deliveries you have not finished processing.
 
-## 8. Concurrency, latency và backpressure
+## 8. Concurrency, Latency, and Backpressure
 
-SMLC cho phép cấu hình `concurrentConsumers`, `maxConcurrentConsumers` cùng các ngưỡng mở rộng/thu hẹp. Nó có bước bàn giao từ RabbitMQ client thread tới consumer thread và vì thế thích hợp khi cần gom batch hoặc muốn điều khiển việc tăng giảm consumer theo hoạt động. DMLC dùng `consumersPerQueue` và thread pool của RabbitMQ client; không có bộ autoscaling kiểu SMLC, nhưng số consumer trên từng queue có thể điều chỉnh trong lúc chạy.
+SMLC lets you configure `concurrentConsumers`, `maxConcurrentConsumers`, and scale-up/scale-down thresholds. It hands off from RabbitMQ client threads to consumer threads, making it suitable when batch aggregation or activity-based consumer scaling is needed. DMLC uses `consumersPerQueue` and the RabbitMQ client thread pool; it lacks SMLC-style autoscaling, though consumer count per queue can be adjusted at runtime.
 
-Ví dụ cùng lắng nghe 3 queue:
+Example listening to 3 queues simultaneously:
 
 ~~~text
 SMLC concurrentConsumers=2:
-  2 consumer threads dùng để lấy message từ các queue đã cấu hình.
+  2 consumer threads pulling messages from configured queues.
 
 DMLC consumersPerQueue=2:
-  3 queue × 2 consumers/queue = 6 consumers được tạo ở phía broker.
+  3 queues × 2 consumers/queue = 6 consumers created at the broker.
 ~~~
 
-Không xem hai con số “2” là hai cấu hình tương đương về tài nguyên hoặc mức song song. Ngoài ra, prefetch được áp dụng theo consumer; nếu cấu hình prefetch cao và message lớn, cả lượng message chưa ACK lẫn bộ nhớ sử dụng có thể tăng nhanh.
+Do not treat the two "2"s as equivalent resource or parallelism settings. Additionally, prefetch is applied per consumer; if prefetch is high and messages are large, both unacked count and memory usage can grow rapidly.
 
-Một mô hình ước lượng ban đầu:
+An initial estimation model:
 
 ~~~text
-Số physical deliveries có thể đang unacked
-  ≈ tổng số consumer đang hoạt động × prefetch mỗi consumer
+Number of physical deliveries potentially unacked
+  ≈ total active consumers × prefetch per consumer
 
-Bộ nhớ tối thiểu cho payload đang giữ
-  ≈ số deliveries trong bộ đệm × kích thước payload trung bình
+Minimum memory for buffered payloads
+  ≈ deliveries in buffer × average payload size
 ~~~
 
-Đây chỉ là ước lượng dung lượng, chưa tính object overhead, body sau chuyển đổi, danh sách batch, task đang chạy hay dữ liệu trong ứng dụng. Với SMLC consumer batching, nên đo đồng thời **kích thước batch thực tế**, **thời gian chờ fill batch** và **thời gian xử lý batch**. Batch quá lớn có thể làm tăng độ trễ của message đầu tiên và tạo nhóm retry lớn khi có lỗi.
+This is only a capacity estimate, excluding object overhead, converted bodies, batch lists, active tasks, or application state. With SMLC consumer batching, measure **actual batch size**, **batch fill wait time**, and **batch processing time** together. Overly large batches raise first-message latency and enlarge retry groups on error.
 
-## 9. So sánh hai cấu hình thực tế
+## 9. Comparing Two Practical Configurations
 
-Giả sử dịch vụ gửi 120 sự kiện hóa đơn mỗi giây, database có API `saveAll` hiệu quả, và mỗi sự kiện được publish **riêng lẻ** bằng `RabbitTemplate`.
+Suppose a service sends 120 invoice events per second, the database has an efficient `saveAll` API, and each event is published **individually** with `RabbitTemplate`.
 
-**Phương án A — SMLC consumer batching**
+**Option A — SMLC consumer batching**
 
 ~~~text
 Producer --> 120 physical deliveries/s --> SMLC
   consumerBatchEnabled=true; batchSize=20
   --> @RabbitListener(List<Message>)
-  --> saveAll(20 events) hoặc partial batch
+  --> saveAll(20 events) or partial batch
 ~~~
 
-Đây là lựa chọn tự nhiên khi ứng dụng thật sự muốn gộp nhiều message broker thành một thao tác database/API. Độ trễ của từng phần tử phụ thuộc tốc độ tích lũy batch và thời gian chờ, còn lỗi của một phần tử có thể ảnh hưởng phần tử khác nếu chưa xử lý kết quả riêng.
+This is the natural choice when the application genuinely wants to merge multiple broker messages into one database/API operation. Per-element latency depends on batch accumulation rate and wait timeout, and one element's failure can affect others unless outcomes are tracked individually.
 
-**Phương án B — DMLC ACK batching**
+**Option B — DMLC ACK batching**
 
 ~~~text
 Producer --> 120 physical deliveries/s --> DMLC
   messagesPerAck=20
-  --> @RabbitListener(byte[] body) mỗi message
+  --> @RabbitListener(byte[] body) per message
   --> saveOne(event)
-  --> container gom ACK
+  --> container batches ACKs
 ~~~
 
-Phương án này chỉ giảm overhead acknowledgment; database vẫn nhận khoảng 120 lời gọi `saveOne` mỗi giây. Nếu lưu lượng 120 sự kiện/giây trên toàn ứng dụng nhưng có nhiều consumer, mỗi consumer nhận ít hơn; thực tế có thể gửi ACK theo timeout trước khi đạt ngưỡng 20.
+This option only reduces acknowledgment overhead; the database still receives around 120 `saveOne` calls per second. If 120 events/sec spans the whole application across many consumers, each consumer receives fewer; in practice, ACKs may fire on timeout before hitting 20.
 
-**Phương án C — Producer-created batch + DMLC**
+**Option C — Producer-created batch + DMLC**
 
 ~~~text
-BatchingRabbitTemplate --> envelopes chứa N phần tử
+BatchingRabbitTemplate --> envelopes containing N elements
   --> DMLC batchListener=true
-  --> @RabbitListener(List<Message>) mỗi envelope
+  --> @RabbitListener(List<Message>) per envelope
 ~~~
 
-Phương án C cho phép dùng DMLC nhưng đòi hỏi producer chịu trách nhiệm gom và flush. Nó không thay thế khả năng gom các delivery rời của SMLC, và một lỗi trong envelope ảnh hưởng đơn vị ACK ở cấp physical message.
+Option C lets you use DMLC, but requires the producer to own packing and flushing. It does not replace SMLC's ability to aggregate separate deliveries, and an error inside an envelope affects the ACK unit at the physical message level.
 
-## 10. Chọn container theo yêu cầu
+## 10. Choosing a Container by Requirement
 
-| Yêu cầu thực tế | Lựa chọn khởi đầu | Cần kiểm tra thêm |
+| Practical requirement | Starting choice | What else to check |
 |---|---|---|
-| Các producer gửi message rời, consumer cần nhận `List` để `saveAll` | **SMLC + consumerBatchEnabled** | BatchSize, timeout, converter, chính sách lỗi từng record |
-| Muốn giảm lưu lượng ACK, listener vẫn xử lý từng message | **DMLC + messagesPerAck** | ACK trễ, prefetch, duplicate sau mất kết nối |
-| Producer đã tạo batch và listener muốn nhận `List` | **SMLC hoặc DMLC + batchListener** | Format `springBatchFormat`, phạm vi reject một envelope |
-| Cần nhiều delivery trong cùng AMQP transaction theo `batchSize` | **SMLC** | Rollback, duplicate, không đồng nhất nguyên tử với DB |
-| Thường xuyên thêm/bỏ queue khi runtime, không cần consumer batching | **DMLC** | consumersPerQueue, thread pool, prefetch |
-| Muốn autoscaling consumer có ngưỡng min/max | **SMLC** | Trigger, khoảng thời gian tăng/giảm |
-| Cần reply cho từng yêu cầu trong `List` | Thiết kế lại request/reply | Batch listener không hỗ trợ reply tự động |
+| Producers send separate messages, consumer wants `List` for `saveAll` | **SMLC + consumerBatchEnabled** | BatchSize, timeout, converter, per-record error policy |
+| Reduce ACK traffic while listener still processes one message at a time | **DMLC + messagesPerAck** | Delayed ACK, prefetch, duplicates after disconnect |
+| Producer already creates batches and listener wants `List` | **SMLC or DMLC + batchListener** | `springBatchFormat` format, whole-envelope rejection scope |
+| Need multiple deliveries in the same AMQP transaction via `batchSize` | **SMLC** | Rollback, duplicates, lack of atomicity with DB |
+| Frequently add/remove queues at runtime, no consumer batching needed | **DMLC** | consumersPerQueue, thread pool, prefetch |
+| Need consumer autoscaling with min/max bounds | **SMLC** | Triggers, scale-up/scale-down intervals |
+| Need a reply for each request in `List` | Redesign request/reply | Batch listeners do not support automatic replies |
 
-Một lỗi cấu hình thường gặp là đổi Spring Boot listener type từ `simple` sang `direct` rồi giữ nguyên ý định dùng `batchSize` để gọi `List`. Đổi loại container **không tự chuyển** logic consumer batching sang DMLC. Nên gắn `containerFactory` tường minh cho những listener có yêu cầu batching đặc biệt.
+A common configuration mistake is switching Spring Boot's listener type from `simple` to `direct` while keeping the expectation that `batchSize` will pass a `List`. Changing container type **does not automatically port** consumer batching logic to DMLC. Attach an explicit `containerFactory` to listeners with special batching requirements.
 
-## 11. Kiểm chứng bằng thí nghiệm nhỏ
+## 11. Verifying with Small Experiments
 
-Để xác nhận lựa chọn container trong môi trường của bạn, dùng queue thử nghiệm với dead-letter exchange và các binding tách biệt. Publisher lần lượt gửi message rời, rồi thử producer-created batch.
+To validate your container choice in your own environment, use a test queue with a dead-letter exchange and separate bindings. Have the publisher send separate messages first, then test producer-created batches.
 
-| Thí nghiệm | Mong đợi ở SMLC | Mong đợi ở DMLC |
+| Experiment | Expected on SMLC | Expected on DMLC |
 |---|---|---|
-| Gửi 30 message rời, cấu hình batchSize=10 | Khi bật consumerBatchEnabled, nhận nhiều lần callback `List` theo batch size/timeout | Không có consumer-side batch; nhận từng delivery |
-| Chỉ gửi 3 message rồi ngừng | Có thể nhận partial batch khi hết thời gian chờ | Không có khái niệm partial consumer batch |
-| Gửi producer envelope chứa nhiều phần tử | Có thể de-batch để đưa vào listener `List` | Cũng có thể de-batch producer envelope vào `List` |
-| Dùng `messagesPerAck=10` | Không áp dụng cho SMLC | Listener vẫn chạy một message/lần, ACK gom theo ngưỡng/timeout |
-| Bật `channelTransacted=true` cùng messagesPerAck | Không thuộc cấu hình SMLC | Cấu hình không hợp lệ |
-| Dừng consumer khi đã xử lý nhưng chưa ACK | Có thể redeliver các message trong phạm vi chưa ACK/commit | Có thể redeliver những message đang chờ ACK |
-| Làm một phần tử trong producer batch bị lỗi | Cần xét cả physical envelope | Cần xét cả physical envelope |
-| Thêm queue lúc runtime | Các consumer liên quan có thể phải khởi tạo lại | Các consumer của queue khác ít bị ảnh hưởng |
+| Send 30 separate messages, configure batchSize=10 | With `consumerBatchEnabled` enabled, receives multiple `List` callbacks per batch size/timeout | No consumer-side batching; receives delivery by delivery |
+| Send only 3 messages then stop | Can receive a partial batch when wait timeout expires | No concept of partial consumer batch |
+| Send a producer envelope containing multiple elements | Can de-batch into a listener `List` | Can also de-batch a producer envelope into a `List` |
+| Use `messagesPerAck=10` | Not applicable to SMLC | Listener still runs one message at a time; ACKs batch by count/timeout |
+| Enable `channelTransacted=true` with messagesPerAck | Not part of SMLC config | Invalid configuration |
+| Stop consumer after processing but before ACK | Can redeliver messages in the unacked/uncommitted scope | Can redeliver messages awaiting ACK |
+| Fail one element in a producer batch | Must consider the entire physical envelope | Must consider the entire physical envelope |
+| Add a queue at runtime | Affected consumers may need restart | Consumers of other queues are less affected |
 
-Quan sát trên RabbitMQ Management và log ứng dụng: số consumers, unacked, redelivered, ACK rate, chiều sâu dead-letter queue, kích thước `List` nhận được, tổng số lời gọi service và độ trễ ACK. **Không đánh đồng “gọi listener ít lần” với “gửi ACK ít lần”**; hai chỉ số phản ánh hai tối ưu hóa khác nhau.
+Watch RabbitMQ Management and application logs: consumer count, unacked, redelivered, ACK rate, dead-letter queue depth, received `List` sizes, total service invocations, and ACK latency. **Do not equate "fewer listener calls" with "fewer ACKs sent"**; these two metrics reflect two different optimizations.
 
-## 12. Những giới hạn cần ghi nhớ
+## 12. Limits to Remember
 
-1. **SMLC có `consumerBatchEnabled`; DMLC không có.** Đây là khác biệt quyết định khi nhiều publisher gửi message rời và consumer muốn nhận `List`.
-2. **SMLC `batchSize` đa nghĩa:** kích thước physical consumer batch khi đã bật consumer batching, ngưỡng ACK ở chế độ `AUTO`, và phạm vi commit trên AMQP transactional channel.
-3. **DMLC `messagesPerAck` chỉ gom acknowledgment**, với `ackTimeout` gần đúng; không biến các message rời thành một callback và không dùng cùng transacted channel.
-4. **Cả hai có thể de-batch producer-created message**; broker vẫn ACK/reject theo physical envelope, nên một phần tử logic lỗi có thể kéo theo phần tử khác.
-5. **Batch lớn hơn làm tăng hiệu quả thông lượng nhưng mở rộng phạm vi duplicate, độ trễ và bộ nhớ.** Cần thiết kế idempotency, retry hữu hạn, dead-letter queue và quan sát vận hành ngay từ đầu.
+1. **SMLC has `consumerBatchEnabled`; DMLC does not.** This is the decisive difference when multiple publishers send separate messages and the consumer wants a `List`.
+2. **SMLC `batchSize` is overloaded:** physical consumer batch size when consumer batching is enabled, ACK threshold in `AUTO` mode, and commit scope on an AMQP transactional channel.
+3. **DMLC `messagesPerAck` only batches acknowledgments**, with an approximate `ackTimeout`; it does not combine separate messages into one callback and cannot be used with a transacted channel.
+4. **Both can de-batch producer-created messages**; the broker still ACKs/rejects by physical envelope, so one failing logical element can drag others along.
+5. **Larger batches raise throughput efficiency but expand duplicate scope, latency, and memory.** Design idempotency, bounded retries, dead-letter queues, and operational observability from the start.
 
-### Tài liệu chính thức để đối chiếu theo phiên bản
+### Official Documentation for Version Cross-Checking
 
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): kiến trúc, các tính năng SMLC có mà DMLC không có.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): bảng thuộc tính, ACK, transaction, prefetch, timeout và hỗ trợ theo container.
-- [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): listener `List`, `consumerBatchEnabled`, producer batching và các giới hạn của batch listener.
-- [Spring AMQP — Batched Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html): cách de-batch và khác biệt giữa message rời với batch tạo từ producer.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): architecture and features SMLC has that DMLC lacks.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): property tables, ACK, transactions, prefetch, timeouts, and per-container support.
+- [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html): `List` listeners, `consumerBatchEnabled`, producer batching, and batch listener limitations.
+- [Spring AMQP — Batched Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html): de-batching mechanics and differences between separate messages and producer-created batches.
 
-Kết luận cho thiết kế: hãy chọn **SMLC khi cần container gom các message rời thành một lô để xử lý nghiệp vụ**, và chọn **DMLC khi cần xử lý từng delivery với mô hình thread trực tiếp hoặc muốn gom ACK**. Nếu đã có producer-created batch, cả hai đều có thể tiêu thụ theo `List`. Sau khi chọn, hãy kiểm tra phạm vi acknowledgment, transaction, retry và message có thể bị giao lại; chính các ranh giới này quyết định tính đáng tin cậy của hệ thống.
+Design conclusion: choose **SMLC when the container must aggregate separate messages into a batch for business processing**, and choose **DMLC when processing individual deliveries on a direct thread model or optimizing ACKs**. If producer-created batches are already in use, both can consume them as a `List`. After choosing, verify acknowledgment, transaction, retry, and redelivery boundaries—those boundaries determine the system's reliability.

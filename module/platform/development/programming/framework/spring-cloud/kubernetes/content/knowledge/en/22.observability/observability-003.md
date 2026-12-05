@@ -1,52 +1,52 @@
-# Theo dõi lỗi truy cập Kubernetes API và vòng đời watch
+# Monitoring Kubernetes API Access Errors and Watch Lifecycle
 
-Một ứng dụng Spring vẫn có thể trả HTTP 200 trong khi DiscoveryClient không cập nhật được địa chỉ backend hoặc Configuration Watcher không nhận được thay đổi ConfigMap. Quan sát riêng request nghiệp vụ chưa đủ: cần biết thành phần nào đang gọi Kubernetes API, watch của nó có phục hồi được không và dữ liệu đã nhận có được áp dụng hay chưa.
+A Spring application can still return HTTP 200 while `DiscoveryClient` fails to update backend addresses or Configuration Watcher fails to receive ConfigMap changes. Observing business requests alone is not enough: you need to know which component is calling the Kubernetes API, whether its watch can recover, and whether received data has actually been applied.
 
-Bài học thuộc chương **Khả năng quan sát** của module **SPRING_CLOUD_KUBERNETES**. Nội dung tập trung vào lỗi truy cập Kubernetes API và vòng đời theo dõi thay đổi, gắn với khám phá dịch vụ, cập nhật ConfigMap/Secret và vận hành Pod. Các tín hiệu dưới đây giúp quyết định khắc phục quyền, mạng, client hay pipeline xử lý sự kiện.
+This lesson belongs to the **Observability** chapter of the **SPRING_CLOUD_KUBERNETES** module. It focuses on Kubernetes API access errors and change-watch lifecycles, tied to service discovery, ConfigMap/Secret updates, and Pod operations. The signals below help decide whether to fix permissions, networking, the client, or the event-processing pipeline.
 
-## 1. Xác định đúng thành phần cần quan sát
+## 1. Identify the Right Component to Observe
 
-Trước khi tìm một dòng log lỗi, hãy vẽ đường đi của dữ liệu. Không phải mọi ứng dụng dùng Spring Cloud Kubernetes đều trực tiếp mở một watch tới API server.
+Before searching for an error log line, trace the data path. Not every application using Spring Cloud Kubernetes directly opens a watch against the API server.
 
-| Cách triển khai | Nơi cần tìm lỗi Kubernetes API | Ảnh hưởng có thể thấy |
+| Deployment Model | Where to Look for Kubernetes API Errors | Observable Impact |
 | --- | --- | --- |
-| DiscoveryClient dùng Fabric8 hoặc Kubernetes Java Client trực tiếp | Tiến trình có client và thao tác API tương ứng | Danh sách instance không cập nhật, lời gọi qua Spring Cloud LoadBalancer chọn địa chỉ cũ |
-| HTTP DiscoveryClient qua DiscoveryServer | Theo dõi HTTP ở ứng dụng và Kubernetes API ở DiscoveryServer | Ứng dụng gọi server lỗi hoặc server trả dữ liệu chưa cập nhật |
-| Configuration Watcher triển khai riêng | Pod Watcher và các client bên trong nó | Không thấy thay đổi hoặc không phát được thông báo refresh |
-| Ứng dụng đọc file ConfigMap/Secret được mount | Đường cập nhật volume và cơ chế nạp cấu hình đã chọn | File đã đổi nhưng giá trị trong ứng dụng vẫn cũ |
+| `DiscoveryClient` using Fabric8 or Kubernetes Java Client directly | Process hosting the client and its corresponding API operations | Instance list stops updating; calls via Spring Cloud LoadBalancer pick stale addresses |
+| HTTP `DiscoveryClient` via DiscoveryServer | Monitor HTTP on the application and Kubernetes API on DiscoveryServer | Application fails calling the server or the server returns stale data |
+| Separately deployed Configuration Watcher | Watcher Pod and the clients inside it | Changes are missed or refresh notifications fail to send |
+| Application reading mounted ConfigMap/Secret files | Volume update path and selected configuration loading mechanism | Files changed on disk, yet in-app values remain stale |
 
-Spring Cloud Kubernetes hỗ trợ các implementation discovery khác nhau; namespace và nơi cấu hình cũng khác giữa client trực tiếp và DiscoveryServer. Cần đối chiếu implementation thực tế trước khi chọn logger, hook hay quyền API. [Tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Spring Cloud Kubernetes supports different discovery implementations; namespaces and configuration locations also differ between direct clients and DiscoveryServer. Cross-check the actual implementation before choosing loggers, hooks, or API permissions. [DiscoveryClient Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Không dùng từ “watch” như một bảo đảm về giao thức. Trong tài liệu discovery dòng 3.3, catalog watch còn mô tả cơ chế phát heartbeat theo lịch. Heartbeat này không phải `BOOKMARK` của Kubernetes API và không chứng minh mọi kết nối watch cấp thấp đều khỏe. Các cấu hình cụ thể cần được đối chiếu với phiên bản đang dùng; không ghép tùy ý các bản client ngoài BOM tương thích của dự án.
+Do not treat the word "watch" as a protocol guarantee. In the 3.3 discovery documentation, catalog watch also describes a scheduled heartbeat mechanism. This heartbeat is not a Kubernetes API `BOOKMARK` and does not prove all low-level watch connections are healthy. Specific properties must be checked against the version in use; do not arbitrarily mix client versions outside the project's compatible BOM.
 
-Tình huống xuyên suốt: `orders` chạy trong namespace `apps`; một Watcher cần theo dõi ConfigMap cho dịch vụ này. Sau một thay đổi cấu hình, ứng dụng vẫn dùng giá trị cũ. Cần phân biệt ít nhất bốn chặng:
+Running scenario: `orders` runs in the `apps` namespace; a Watcher needs to monitor ConfigMaps for this service. After a configuration change, the application still uses the old values. Distinguish at least four stages:
 
 ```mermaid
 flowchart LR
-    API[Kubernetes API server] -->|LIST / WATCH| Client[Client hoặc informer]
-    Client --> Cache[Cache và hàng đợi xử lý]
-    Cache --> Decision[Chọn ứng dụng cần thông báo]
-    Decision -->|HTTP refresh hoặc Bus| Orders[Ứng dụng orders]
-    Orders --> Applied[Cấu hình được áp dụng]
+    API[Kubernetes API server] -->|LIST / WATCH| Client[Client or informer]
+    Client --> Cache[Cache and processing queue]
+    Cache --> Decision[Select applications to notify]
+    Decision -->|HTTP refresh or Bus| Orders[orders application]
+    Orders --> Applied[Configuration applied]
 ```
 
-Watch hoạt động chỉ xác nhận một phần đường đi. Label không khớp, thông báo refresh thất bại hoặc cấu hình không hỗ trợ cập nhật động đều có thể tạo cùng biểu hiện ở cuối chuỗi.
+An active watch confirms only part of the path. Mismatched labels, failed refresh notifications, or configurations that do not support dynamic updates can all produce the same symptom at the end of the chain.
 
-## 2. Hiểu vòng đời LIST rồi WATCH
+## 2. Understand the LIST-then-WATCH Lifecycle
 
-Để minh họa, bài dùng mô hình phổ biến: client lấy snapshot bằng LIST, rồi theo dõi thay đổi từ `resourceVersion` của snapshot đó. Một số phiên bản Kubernetes/client hỗ trợ cách khởi tạo stream khác; không suy rằng mọi implementation luôn phát đúng các request minh họa.
+For illustration, this lesson uses the common pattern: the client takes a snapshot via LIST, then watches changes from that snapshot's `resourceVersion`. Some Kubernetes/client versions support alternative stream initialization patterns; do not assume every implementation always emits these exact illustrative requests.
 
 ```text
-1. LIST ConfigMap trong apps với cùng phạm vi và selector cần theo dõi.
-2. Áp dụng đầy đủ snapshot vào cache.
-3. Lấy metadata.resourceVersion của collection làm cursor khởi đầu.
-4. Mở WATCH từ cursor đó.
-5. Nhận thay đổi, cập nhật cache và chuyển công việc sang bộ xử lý.
-6. Nếu stream đóng, xác định cần nối lại hay lấy snapshot mới.
-7. Khi ứng dụng dừng, hủy watch và tác vụ phục hồi có kiểm soát.
+1. LIST ConfigMaps in apps with the same scope and selector to watch.
+2. Apply the full snapshot to the cache.
+3. Capture the collection's metadata.resourceVersion as the starting cursor.
+4. Open WATCH from that cursor.
+5. Receive changes, update the cache, and hand work off to the handler.
+6. If the stream closes, decide whether to resume or take a fresh snapshot.
+7. When the application stops, cancel the watch and recovery tasks gracefully.
 ```
 
-Request dạng minh họa:
+Illustrative requests:
 
 ```http
 GET /api/v1/namespaces/apps/configmaps
@@ -54,101 +54,101 @@ GET /api/v1/namespaces/apps/configmaps
 GET /api/v1/namespaces/apps/configmaps?watch=true&resourceVersion=81234&timeoutSeconds=300&allowWatchBookmarks=true
 ```
 
-`81234` chỉ là giá trị ví dụ do API server trả về. Không tự tăng cursor hoặc lấy cursor của một object bất kỳ thay cho phiên bản collection của snapshot ban đầu. Bài chỉ sử dụng `resourceVersion` làm cursor; không lấy hiệu hai giá trị này để tính độ trễ theo giây. [Cơ chế phát hiện thay đổi của Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+`81234` is only an example value returned by the API server. Never manually increment the cursor or pick an arbitrary object's cursor in place of the initial snapshot collection's version. This lesson only uses `resourceVersion` as a cursor; do not subtract two values to compute latency in seconds. [Kubernetes API Efficient Detection of Changes](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Có thể biểu diễn trạng thái quan sát như sau:
+The observable states can be modeled as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Listing
-    Listing --> Watching: snapshot đã áp dụng và watch mở thành công
-    Listing --> Backoff: lỗi có thể thử lại
-    Listing --> Blocked: lỗi quyền hoặc cấu hình cần can thiệp
-    Watching --> Backoff: stream đóng hoặc lỗi mạng
-    Watching --> Listing: cursor hết hiệu lực
-    Watching --> Degraded: handler lỗi hoặc hàng đợi không tiến triển
-    Backoff --> Watching: nối lại từ cursor còn hợp lệ
-    Backoff --> Listing: cần dựng lại snapshot
-    Backoff --> Blocked: lỗi quyền hoặc cấu hình được xác nhận
-    Degraded --> Listing: reconciliation theo thiết kế
-    Blocked --> Listing: nguyên nhân đã được sửa và client phục hồi
-    Watching --> Stopped: dừng ứng dụng
-    Listing --> Stopped: dừng ứng dụng
-    Backoff --> Stopped: dừng ứng dụng
-    Blocked --> Stopped: dừng ứng dụng
-    Degraded --> Stopped: dừng ứng dụng
+    Listing --> Watching: snapshot applied and watch opened
+    Listing --> Backoff: retryable error
+    Listing --> Blocked: permission or config error requiring intervention
+    Watching --> Backoff: stream closed or network error
+    Watching --> Listing: cursor expired
+    Watching --> Degraded: handler error or queue stalled
+    Backoff --> Watching: resume from still-valid cursor
+    Backoff --> Listing: snapshot rebuild required
+    Backoff --> Blocked: permission or config error confirmed
+    Degraded --> Listing: designed reconciliation
+    Blocked --> Listing: root cause fixed and client recovers
+    Watching --> Stopped: application stopping
+    Listing --> Stopped: application stopping
+    Backoff --> Stopped: application stopping
+    Blocked --> Stopped: application stopping
+    Degraded --> Stopped: application stopping
     Stopped --> [*]
 ```
 
-Đây là mô hình để thiết kế log và metric, không phải tên state bắt buộc trong thư viện. Một snapshot đã khởi tạo không đồng nghĩa stream đang kết nối; stream đang kết nối cũng không đồng nghĩa callback đã xử lý hết hàng đợi.
+This is a model for designing logs and metrics, not mandatory state names inside a library. An initialized snapshot does not mean the stream is currently connected; an open stream does not mean callbacks have drained the queue.
 
-### Những sự kiện không được diễn giải sai
+### Events That Must Not Be Misinterpreted
 
-- `ADDED`, `MODIFIED`, `DELETED` mô tả thay đổi đối tượng trong phạm vi theo dõi. Chúng không tự xác nhận cấu hình đã được ứng dụng đích áp dụng.
-- `BOOKMARK` cung cấp mốc tiến triển của stream, không phải thay đổi dữ liệu nghiệp vụ. Máy chủ không bảo đảm gửi nó theo chu kỳ cố định, kể cả khi client yêu cầu.
-- Event `ERROR` cần đọc đối tượng trạng thái bên trong. Kết nối ban đầu thành công không có nghĩa stream sẽ không báo lỗi sau đó.
-- Không có thay đổi trong thời gian dài có thể hoàn toàn bình thường. Không phát cảnh báo “watch chết” chỉ vì không nhận `MODIFIED` trong vài phút.
+- `ADDED`, `MODIFIED`, and `DELETED` describe object changes within the watched scope. They do not themselves confirm that the target application applied the configuration.
+- `BOOKMARK` provides a stream progress checkpoint, not a business data change. The server does not guarantee sending it on a fixed cadence, even when requested by the client.
+- An `ERROR` event requires inspecting the inner status object. A successful initial connection does not mean the stream will not report an error later.
+- Long periods with no changes can be completely normal. Do not alert on "dead watch" solely because no `MODIFIED` event arrived for several minutes.
 
-Khi dùng informer, việc gọi lại handler theo chu kỳ resync có thể xuất phát từ dữ liệu cache. Nó không nhất thiết là một lần LIST mới qua mạng. Vì vậy, số callback hoặc log “resync thành công” không đủ chứng minh kết nối API server mới được kiểm tra. [Ví dụ SharedInformer của Fabric8](https://github.com/fabric8io/kubernetes-client/blob/main/doc/CHEATSHEET.md#sharedinformers).
+When using an informer, periodic resync callbacks can originate from cached data. They are not necessarily a fresh LIST over the network. Thus, callback counts or a "resync succeeded" log alone do not prove the API server connection was recently verified. [Fabric8 SharedInformer Example](https://github.com/fabric8io/kubernetes-client/blob/main/doc/CHEATSHEET.md#sharedinformers).
 
-## 3. Phân loại lỗi trước khi quyết định retry
+## 3. Classify Errors Before Deciding to Retry
 
-Lỗi cần được gắn với thao tác và giai đoạn: `get`, `list`, mở watch, đọc stream hay xử lý callback. Cùng mã HTTP nhưng khác request có thể dẫn tới cách khắc phục khác nhau.
+Errors must be tagged with operation and phase: `get`, `list`, opening the watch, reading the stream, or running the callback. The same HTTP status on different requests can require different fixes.
 
-| Tín hiệu | Cách hiểu ban đầu | Điều cần xác minh hoặc thực hiện |
+| Signal | Initial Interpretation | What to Verify or Do |
 | --- | --- | --- |
-| DNS, connect timeout, connection refused | Chưa thiết lập được kết nối tới đích | DNS trong Pod, API endpoint, cổng, route, egress policy, proxy hoặc mesh |
-| TLS handshake/certificate error | Không xác minh được kết nối bảo mật | CA, hostname/SAN, thời gian hệ thống và cấu hình trust |
-| `401 Unauthorized` | Thông tin xác thực không được chấp nhận | Token/chứng chỉ, audience, thời hạn và cách client đọc lại credential |
-| `403 Forbidden` | Request bị từ chối theo danh tính/phạm vi hiện tại | User được máy chủ nhận diện, verb, API group, resource và namespace |
-| `404 Not Found` | Đích request không tồn tại hoặc không được phục vụ | Object cụ thể, namespace, group/version/resource và API được cluster hỗ trợ |
-| `400 Bad Request` | Request không hợp lệ | Selector, tham số hoặc giá trị không đúng; retry nguyên request thường không giải quyết |
-| `410 Gone` / trạng thái `Expired` khi watch | Lịch sử cần để tiếp tục từ cursor không còn dùng được | Dựng lại snapshot và mở watch theo cursor mới |
-| `429 Too Many Requests` | Request đang bị giới hạn hoặc từ chối do tải/chính sách | Tôn trọng `Retry-After` nếu có, backoff và kiểm tra tổng tải của các client |
-| `5xx` hoặc gateway lỗi | Có thể có sự cố tạm thời ở server hoặc đường trung gian | Retry có kiểm soát và đối chiếu tín hiệu control plane |
-| EOF/stream đóng | Có thể là hết thời gian watch, shutdown hoặc mất kết nối | Lý do đóng, thời lượng phiên và quá trình phục hồi sau đó |
-| Callback ném exception hoặc queue tăng liên tục | Lỗi xử lý phía client dù transport có thể còn tốt | Handler, deadlock, pool, backpressure và reconciliation |
+| DNS, connect timeout, connection refused | Cannot establish connection to target | In-Pod DNS, API endpoint, port, route, egress policy, proxy, or mesh |
+| TLS handshake/certificate error | Cannot verify secure connection | CA, hostname/SAN, system clock, and trust configuration |
+| `401 Unauthorized` | Credentials rejected | Token/certificate, audience, expiration, and how the client reloads credentials |
+| `403 Forbidden` | Request denied for current identity/scope | Server-recognized user, verb, API group, resource, and namespace |
+| `404 Not Found` | Request target does not exist or is not served | Specific object, namespace, group/version/resource, and APIs supported by the cluster |
+| `400 Bad Request` | Invalid request | Selector, parameter, or invalid value; retrying the identical request usually will not help |
+| `410 Gone` / `Expired` watch status | History needed to resume from cursor is no longer available | Rebuild snapshot and open watch with the new cursor |
+| `429 Too Many Requests` | Request throttled or rejected due to load/policy | Respect `Retry-After` if present, back off, and check aggregate client load |
+| `5xx` or gateway error | Possible transient server or intermediary failure | Controlled retry and cross-check control plane signals |
+| EOF/stream closed | Could be watch timeout, shutdown, or connection drop | Close reason, session duration, and subsequent recovery |
+| Callback throws exception or queue grows continuously | Client-side processing failure even if transport is healthy | Handler, deadlock, thread pool, backpressure, and reconciliation |
 
-Nếu credential không được gửi, máy chủ có thể xử lý request dưới danh tính anonymous và trả `403`; không dựa riêng mã HTTP để kết luận đã xác thực thành công. Với `404`, cần phân biệt GET một ConfigMap không tồn tại với LIST/WATCH vào một API collection sai.
+If credentials are not sent, the server may process the request as anonymous and return `403`; do not rely solely on the HTTP status code to conclude authentication succeeded. For `404`, distinguish a GET for a nonexistent ConfigMap from a LIST/WATCH against the wrong API collection.
 
-Một lỗi `403` hữu ích phải dẫn tới câu mô tả cụ thể, chẳng hạn:
+A useful `403` error should lead to a concrete description, such as:
 
 ```text
-Danh tính system:serviceaccount:apps:orders-runtime
-không được watch configmaps thuộc core API group trong namespace apps.
+Identity system:serviceaccount:apps:orders-runtime
+is not permitted to watch configmaps in the core API group in namespace apps.
 ```
 
-Không thay mô tả này bằng “Kubernetes bị lỗi” rồi cấp `cluster-admin`. Nếu deployment vô tình mở rộng sang tất cả namespace, sửa phạm vi có thể đúng hơn mở rộng quyền.
+Do not replace this diagnosis with "Kubernetes is broken" and grant `cluster-admin`. If a deployment accidentally widened its watch to all namespaces, fixing the scope may be more accurate than expanding permissions.
 
-### Xử lý đúng `410 Gone`
+### Handling `410 Gone` Properly
 
-Khi cursor quá cũ, mở lại stream với chính cursor đó có thể tạo vòng lặp lỗi. Với mô hình LIST rồi WATCH, quá trình khôi phục cần lấy lại trạng thái hiện tại, thay thế/reconcile cache theo hợp đồng của client rồi mở watch từ phiên bản snapshot mới. Đối chiếu cả lỗi lúc mở kết nối và event `ERROR` bên trong stream. [Kubernetes: khôi phục khi lịch sử watch hết hiệu lực](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+When a cursor is too old, reopening the stream with that same cursor can create an error loop. Under the LIST-then-WATCH model, recovery must fetch the current state again, replace/reconcile the cache per the client's contract, and open a watch from the new snapshot's version. Inspect both connection-open errors and `ERROR` events inside the stream. [Kubernetes: Recovering from Expired Watch History](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Relist phải nhận biết đối tượng đã bị xóa trong khoảng mất kết nối. Chỉ thêm các object hiện còn trên server vào một cache cũ có thể giữ lại object không tồn tại. Khi dùng informer của thư viện, để cơ chế chuẩn quản lý cache; không xóa/chỉnh trực tiếp cấu trúc nội bộ từ một luồng giám sát bên ngoài.
+Relisting must detect objects deleted during the disconnection window. Merely adding objects currently on the server into an old cache can retain deleted objects. When using a library informer, let the standard mechanism manage the cache; never mutate its internal structures directly from an external monitoring thread.
 
-### Xử lý đúng credential và tải
+### Handling Credentials and Load Properly
 
-ServiceAccount hiện đại thường dùng token có thời hạn được chiếu vào Pod và được kubelet luân chuyển. Client cần sử dụng cơ chế credential phù hợp với vòng đời đó; sao chép token một lần vào một chuỗi cấu hình cố định có thể gây lỗi về sau. Không in token ra log để kiểm tra. [ServiceAccount và token](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Modern ServiceAccounts typically use time-bound tokens projected into the Pod and rotated by the kubelet. Clients must use a credential provider compatible with that lifecycle; copying a token once into a static configuration string will eventually break. Never print tokens to logs for debugging. [ServiceAccounts and Tokens](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Lỗi `429` có thể liên quan API Priority and Fairness. Đội vận hành có thể đối chiếu các metric control plane như `apiserver_flowcontrol_rejected_requests_total` và thời gian chờ hàng đợi nếu có quyền truy cập. Không suy rằng tăng retry phía ứng dụng sẽ làm server phục hồi nhanh hơn. [API Priority and Fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/).
+`429` errors may relate to API Priority and Fairness. Operations teams can inspect control plane metrics such as `apiserver_flowcontrol_rejected_requests_total` and queue wait times if they have access. Do not assume increasing client-side retries will help the server recover faster. [API Priority and Fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/).
 
-## 4. Thiết kế log cho cả lỗi và phục hồi
+## 4. Designing Logs for Both Errors and Recovery
 
-Mỗi dòng log cần giúp nối được lỗi với watch cụ thể, nhưng không chứa payload của Secret hay toàn bộ cấu hình. Một schema tự thiết kế có thể gồm:
+Each log line should correlate an error to a specific watch, without containing Secret payloads or entire configurations. A custom-designed schema might include:
 
-| Trường | Ví dụ hoặc ý nghĩa |
+| Field | Example or Meaning |
 | --- | --- |
 | `component` | `configuration-watcher`, `discovery-server`, `orders-runtime` |
-| `client` | `fabric8` hoặc `kubernetes-java` |
-| `watch_scope` | Tên ổn định như `apps-configmaps`; không phải một ID ngẫu nhiên |
+| `client` | `fabric8` or `kubernetes-java` |
+| `watch_scope` | Stable name such as `apps-configmaps`; not a random ID |
 | `operation`, `phase` | `watch` / `open`, `stream`, `callback` |
 | `api_group`, `resource`, `target_namespace` | `core`, `configmaps`, `apps` |
-| `outcome`, `http_status`, `reason` | Phân loại chuẩn hóa; status có thể không tồn tại ở lỗi transport |
-| `attempt`, `retry_delay_ms`, `elapsed_ms` | Phân biệt vòng lặp tức thời với phục hồi có backoff |
-| `watch_session` | ID phiên kết nối dùng trong log để liên kết các mốc |
-| `resource_version` | Cursor khi thực sự cần điều tra; không dùng làm nhãn metric |
+| `outcome`, `http_status`, `reason` | Standardized classification; status may be absent on transport errors |
+| `attempt`, `retry_delay_ms`, `elapsed_ms` | Distinguishes tight loops from backed-off recovery |
+| `watch_session` | Connection session ID used in logs to link milestones |
+| `resource_version` | Cursor when truly needed for investigation; never use as a metric label |
 
-Các dòng JSON dưới đây là định dạng minh họa do ứng dụng hoặc lớp quan sát bổ sung phát ra, không phải log mặc định được Spring Cloud Kubernetes bảo đảm cung cấp:
+The JSON lines below are illustrative formats emitted by an application or an added observability layer, not default logs guaranteed by Spring Cloud Kubernetes:
 
 ```json
 {"event":"watch_open_failed","component":"configuration-watcher","watch_scope":"apps-configmaps","operation":"watch","phase":"open","resource":"configmaps","target_namespace":"apps","http_status":403,"reason":"forbidden","attempt":1}
@@ -157,16 +157,16 @@ Các dòng JSON dưới đây là định dạng minh họa do ứng dụng ho�
 {"event":"watch_recovered","component":"configuration-watcher","watch_scope":"apps-configmaps","disconnected_ms":2800,"watch_session":"w-18"}
 ```
 
-Đặt chính sách mức log theo ý nghĩa vận hành:
+Set log level policies according to operational meaning:
 
-- `INFO`: khởi tạo hoàn tất, chuyển trạng thái quan trọng, phục hồi và dừng theo yêu cầu.
-- `DEBUG`: chi tiết reconnect dự kiến hoặc sự kiện thường xuyên khi điều tra có giới hạn.
-- `WARN`: mất kết nối tạm thời, cần relist hoặc số lần retry tăng bất thường.
-- `ERROR`: lỗi quyền/cấu hình kéo dài, không thể đồng bộ hoặc mất khả năng xử lý bắt buộc theo chính sách của hệ thống.
+- `INFO`: initialization completed, key state transitions, recovery, and requested shutdown.
+- `DEBUG`: expected reconnect details or frequent events during bounded investigations.
+- `WARN`: transient disconnects, required relists, or abnormally rising retry counts.
+- `ERROR`: persistent permission/configuration errors, inability to synchronize, or loss of required processing capacity per system policy.
 
-Không ghi stack trace đầy đủ ở mỗi lần reconnect cùng nguyên nhân. Có thể ghi lần đầu, đếm số lần lặp, phát bản tổng hợp theo cửa sổ thời gian và luôn giữ log phục hồi. Đặc biệt, đóng watch khi nhận SIGTERM phải được nhận diện là shutdown, tránh tạo cảnh báo giả đúng lúc rolling deployment.
+Do not log full stack traces on every reconnect with the same cause. Log the first occurrence, count repetitions, emit summaries over a time window, and always keep recovery logs. In particular, closing a watch upon receiving SIGTERM must be recognized as shutdown to avoid false alerts during rolling deployments.
 
-Cấu hình mức log khởi đầu có thể là:
+A starting log level configuration could be:
 
 ```yaml
 logging:
@@ -177,97 +177,97 @@ logging:
     com.example.platform.kubernetes: INFO
 ```
 
-Package cuối là logger do dự án tự sở hữu. Chỉ bật DEBUG tạm thời cho đúng package đang dùng; không bật đồng loạt HTTP wire logging hoặc dump request/response body. Với Watcher, tài liệu có hướng dẫn logger chuyên biệt để điều tra việc chọn nguồn cấu hình và phát thông báo. [Logging của Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+The last package is a logger owned by your project. Enable DEBUG temporarily only for the exact package in use; never enable wholesale HTTP wire logging or dump request/response bodies. For Watcher, the documentation provides dedicated loggers for investigating configuration source selection and notification dispatch. [Configuration Watcher Logging](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Tên logger, callback và khả năng gắn interceptor phụ thuộc phiên bản client. Giữ BOM tương thích, kiểm tra dependency thực tế và không thêm một client khác chỉ để lấy logger. Đối với Kubernetes Java Client, mã Reflector là một nơi thể hiện riêng luồng list/watch và xử lý lỗi; cần xem đúng tag của phiên bản dự án khi tích hợp hook. [Mã nguồn ReflectorRunnable](https://raw.githubusercontent.com/kubernetes-client/java/master/util/src/main/java/io/kubernetes/client/informer/cache/ReflectorRunnable.java).
+Logger names, callbacks, and interceptor hooks depend on client version. Keep a compatible BOM, verify actual dependencies, and do not add a second client just to obtain loggers. For Kubernetes Java Client, `ReflectorRunnable` is one place that explicitly shows the list/watch flow and error handling; check the exact tag matching your project version when integrating hooks. [ReflectorRunnable Source](https://raw.githubusercontent.com/kubernetes-client/java/master/util/src/main/java/io/kubernetes/client/informer/cache/ReflectorRunnable.java).
 
-## 5. Metric cần trả lời được câu hỏi cụ thể
+## 5. Metrics Must Answer Concrete Questions
 
-Các tên `platform_k8s_*` trong phần này là **metric đề xuất do bạn tự instrument**, không phải bộ metric có sẵn của Spring Cloud Kubernetes. Nếu chưa gắn log adapter, listener hoặc instrumentation vào client thực tế, các chuỗi này sẽ không tự xuất hiện tại Actuator.
+The `platform_k8s_*` names in this section are **proposed custom-instrumented metrics**, not a built-in metric suite from Spring Cloud Kubernetes. Unless you wire a log adapter, listener, or instrumentation into the actual client, these series will not appear automatically in Actuator.
 
-| Metric đề xuất khi xuất sang Prometheus | Loại | Hợp đồng đo |
+| Proposed Metric Exported to Prometheus | Type | Measurement Contract |
 | --- | --- | --- |
-| `platform_k8s_api_calls_total` | Counter | Lần gọi API theo `operation` và `outcome`; với watch chỉ đếm kết quả mở phiên, không đếm mỗi event thành request |
-| `platform_k8s_watch_connected` | Gauge 0/1 | Client quan sát phiên watch đang mở; không phải chứng minh toàn bộ pipeline còn tiến triển |
-| `platform_k8s_watch_disconnects_total` | Counter | Số lần mất một phiên đã mở, phân loại `reason` hữu hạn |
-| `platform_k8s_watch_reconnects_total` | Counter | Số phiên mở lại thành công sau một lần gián đoạn |
-| `platform_k8s_relist_total` | Counter | Số lần thực hiện relist, tách nguyên nhân và kết quả |
-| `platform_k8s_cache_initialized` | Gauge 0/1 | Đã áp dụng đầy đủ snapshot khởi tạo/khôi phục theo hợp đồng cache; không khẳng định dữ liệu luôn mới |
-| `platform_k8s_watch_disconnected_seconds` | Gauge | Thời gian liên tục chưa có phiên mở, bằng 0 khi đã nối lại |
-| `platform_k8s_callback_duration_seconds` | Timer/histogram | Thời gian xử lý callback, tách khỏi thời gian chờ kết nối |
-| `platform_k8s_event_queue_depth` | Gauge | Công việc đang chờ xử lý nếu có hàng đợi mà bạn quan sát được |
+| `platform_k8s_api_calls_total` | Counter | API calls by `operation` and `outcome`; for watches, count only session-open outcomes, not each event as a request |
+| `platform_k8s_watch_connected` | Gauge 0/1 | Client observes an open watch session; does not prove the entire pipeline is making progress |
+| `platform_k8s_watch_disconnects_total` | Counter | Number of times an open session was lost, classified by bounded `reason` |
+| `platform_k8s_watch_reconnects_total` | Counter | Number of sessions successfully reopened after an interruption |
+| `platform_k8s_relist_total` | Counter | Number of relists executed, separating reason and outcome |
+| `platform_k8s_cache_initialized` | Gauge 0/1 | Initial/recovery snapshot fully applied per cache contract; does not assert data is always fresh |
+| `platform_k8s_watch_disconnected_seconds` | Gauge | Continuous duration without an open session; 0 once reconnected |
+| `platform_k8s_callback_duration_seconds` | Timer/histogram | Callback execution duration, separated from connection wait time |
+| `platform_k8s_event_queue_depth` | Gauge | Pending work waiting to be processed if an observable queue exists |
 
-Nên gắn `resource`, `target_namespace` và `watch_scope` từ tập cấu hình hữu hạn. Nhãn `outcome` có thể chuẩn hóa thành `success`, `unauthorized`, `forbidden`, `expired`, `throttled`, `server_error`, `transport`, `invalid_request`, `other`. Các nhãn hạ tầng như Pod/instance có thể được hệ thống scrape bổ sung.
+Attach `resource`, `target_namespace`, and `watch_scope` from a finite configuration set. The `outcome` label can be standardized to `success`, `unauthorized`, `forbidden`, `expired`, `throttled`, `server_error`, `transport`, `invalid_request`, `other`. Infrastructure labels such as Pod/instance can be added by the scraping system.
 
-Không đưa `resourceVersion`, token, thông báo exception nguyên văn, object UID, URL đầy đủ hoặc ID phiên watch vào nhãn metric. Chúng tạo nhiều time series và có thể làm lộ dữ liệu. ID phiên phù hợp hơn với log đã giới hạn truy cập.
+Never put `resourceVersion`, tokens, raw exception messages, object UIDs, full URLs, or watch session IDs into metric labels. They explode time-series cardinality and can leak data. Session IDs belong in access-controlled logs instead.
 
-Khi dùng Micrometer, counter ghi số lần xảy ra và thường được phân tích bằng tốc độ tăng; gauge biểu diễn trạng thái tại thời điểm lấy mẫu. Timer đã có count cho các lần được đo thời gian, nên không cần tạo thêm counter trùng ý nghĩa cho chính các mẫu đó. [Counter của Micrometer](https://docs.micrometer.io/micrometer/reference/concepts/counters.html), [Gauge của Micrometer](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html).
+With Micrometer, counters record occurrence counts and are typically analyzed via rate of increase; gauges represent instantaneous state at sample time. Timers already include a count for timed invocations, so do not create a duplicate counter for the same samples. [Micrometer Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html), [Micrometer Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html).
 
-### Quy tắc cập nhật tín hiệu
+### Signal Update Rules
 
-Mã giả sau mô tả hợp đồng quan sát; hook cụ thể phải được nối vào implementation đang dùng:
+The pseudocode below describes the observation contract; specific hooks must be wired into the implementation in use:
 
 ```text
-khi bắt đầu một scope bắt buộc:
+when starting a required scope:
     connected = 0
     cache_initialized = 0
-    bắt đầu đo thời gian chưa kết nối
+    start tracking disconnected duration
 
-khi LIST trả về:
-    ghi kết quả API
-    chỉ đánh dấu cache_initialized = 1 sau khi snapshot được áp dụng đầy đủ
+when LIST returns:
+    record API outcome
+    set cache_initialized = 1 only after the snapshot is fully applied
 
-khi WATCH thực sự mở:
-    ghi kết quả mở phiên
+when WATCH actually opens:
+    record session-open outcome
     connected = 1
-    kết thúc khoảng gián đoạn
-    nếu là phiên phục hồi: tăng reconnects
+    end interruption duration
+    if recovery session: increment reconnects
 
-khi stream đã mở bị đóng:
+when an open stream closes:
     connected = 0
-    bắt đầu khoảng gián đoạn nếu chưa có
-    tăng disconnects theo lý do đã chuẩn hóa
-    để client/informer sở hữu việc phục hồi
+    start interruption duration if not already started
+    increment disconnects by standardized reason
+    let the client/informer own recovery
 
-khi cursor hết hiệu lực:
-    đánh dấu trạng thái nhất quán của cache không còn được bảo đảm
-    theo dõi relist và quá trình áp dụng snapshot mới
-    không giả vờ dữ liệu đã mới chỉ vì một request mở phiên thành công
+when cursor expires:
+    mark cache consistency as no longer guaranteed
+    track relist and new snapshot application
+    do not pretend data is fresh merely because an open-session request succeeded
 
-khi callback lỗi:
-    ghi lỗi xử lý và trạng thái queue/reconciliation
-    không tự suy ra transport đã bị ngắt
+when callback fails:
+    record processing error and queue/reconciliation state
+    do not automatically infer transport was disconnected
 
-khi dừng:
-    hủy watch và retry task
-    phân biệt shutdown với sự cố cần phục hồi
+when stopping:
+    cancel watch and retry tasks
+    distinguish shutdown from an outage needing recovery
 ```
 
-Nếu chưa khởi tạo được cache, dùng tín hiệu đó cùng thời gian khởi động để cảnh báo. Nếu đã có snapshot nhưng mất kết nối, có thể giữ snapshot cuối theo chính sách ứng dụng, đồng thời đánh dấu trạng thái suy giảm. Không đổi timestamp “dữ liệu đã cập nhật” ở mỗi vòng retry thất bại.
+If the cache has not initialized, combine that signal with startup duration to alert. If a snapshot exists but connectivity drops, retain the last snapshot according to application policy while marking a degraded state. Never update a "data refreshed" timestamp on failed retry cycles.
 
-## 6. Không nhầm tuổi sự kiện với độ mới dữ liệu
+## 6. Do Not Confuse Event Age with Data Freshness
 
-Một namespace ít thay đổi có thể không có event trong nhiều giờ. Tuổi của event cuối, tuổi LIST cuối và tuổi object có ý nghĩa khác nhau:
+A low-churn namespace might see no events for hours. Last event age, last LIST age, and object age have different meanings:
 
-| Quan sát | Điều có thể kết luận | Điều chưa thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| Không có `MODIFIED` gần đây | Chưa quan sát một thay đổi loại đó | Watch đã hỏng |
-| Có `BOOKMARK` | Stream đã xác nhận mốc tiến triển tương ứng | Handler phía sau đã xử lý xong hoặc bookmark sẽ tiếp tục đến theo lịch |
-| Watch đang mở | Client chưa quan sát kết thúc phiên | Không có kết nối nửa mở hoặc callback bị treo |
-| LIST thành công gần đây | API đã trả snapshot tại lần đọc đó | Snapshot đã được ứng dụng cuối áp dụng |
-| `cache_initialized=1` | Đã dựng được cache theo hợp đồng đo | Cache sẽ đúng vô thời hạn dù mất kết nối |
+| No recent `MODIFIED` | No change of that kind was observed | That the watch is broken |
+| `BOOKMARK` received | Stream confirmed progress up to that checkpoint | That downstream handlers finished or future bookmarks will arrive on schedule |
+| Watch currently open | Client has not observed session termination | That there is no half-open connection or hung callback |
+| Recent successful LIST | API returned a snapshot at that read time | That the final application applied the snapshot |
+| `cache_initialized=1` | Cache built per measurement contract | That the cache stays accurate indefinitely if connectivity drops |
 
-Không dùng `metadata.creationTimestamp` để tính thời gian truyền một lần sửa ConfigMap. Trường này là thời điểm tạo object, không phải thời điểm của từng lần cập nhật. Không diễn giải số chênh `resourceVersion` thành mili giây.
+Do not use `metadata.creationTimestamp` to measure propagation time of a ConfigMap edit. That field is the object's creation time, not the timestamp of individual updates. Do not interpret numeric differences in `resourceVersion` as milliseconds.
 
-Nếu cần bằng chứng đầu cuối, có thể thiết kế canary riêng trong môi trường thử nghiệm hoặc luồng vận hành đã được chấp thuận: sửa một annotation vô hại trên ConfigMap canary thuộc đúng namespace/selector, rồi xác nhận pipeline xử lý nhìn thấy phiên bản mới. Dùng đồng hồ của bộ đo để tính từ lúc phát thay đổi đến lúc nhận xác nhận; không ghi giá trị Secret vào tín hiệu canary.
+If end-to-end proof is needed, design a dedicated canary in a test environment or approved operational workflow: modify a harmless annotation on a canary ConfigMap matching the exact namespace/selector, then confirm the processing pipeline sees the new version. Use the measurer's own clock from change emission to confirmation receipt; never put Secret values in canary signals.
 
-Canary chỉ chứng minh phạm vi mà nó thực sự đi qua. Một ConfigMap canary không chứng minh watch Secret ở namespace khác còn tốt; việc callback nhận được object cũng chưa chứng minh mọi replica ứng dụng đã refresh. Hệ thống không yêu cầu refresh động thì không cần triển khai thêm canary thay đổi cấu hình cho mục đích đó.
+A canary proves only the scope it actually traverses. A ConfigMap canary does not prove Secret watches in another namespace are healthy; a callback receiving an object does not prove every application replica refreshed. Systems not requiring dynamic refresh do not need extra configuration-change canaries for that purpose.
 
-## 7. Cảnh báo theo thời gian gián đoạn và khả năng phục hồi
+## 7. Alerting on Disconnection Duration and Recovery Capacity
 
-Ví dụ PromQL sau giả định đã triển khai các metric tự định nghĩa ở mục 5. Ngưỡng chỉ để minh họa và cần dựa trên thời gian phục hồi chấp nhận được của hệ thống.
+The PromQL examples below assume the custom metrics from section 5 are implemented. Thresholds are illustrative and should be tuned to your system's acceptable recovery window.
 
-Phát hiện lỗi quyền xuất hiện trong cửa sổ năm phút:
+Detect permission errors occurring within a five-minute window:
 
 ```promql
 sum by (watch_scope, target_namespace, resource, outcome) (
@@ -275,9 +275,9 @@ sum by (watch_scope, target_namespace, resource, outcome) (
 ) > 0
 ```
 
-Tín hiệu này dùng để điều tra, không tự chứng minh lỗi vẫn đang diễn ra: request có thể đã phục hồi sau đó. Khi cảnh báo, kết hợp trạng thái hiện tại và khoảng gián đoạn; tránh chỉ gắn `for` vào một counter lịch sử rồi coi đó là kiểm tra lỗi liên tục.
+This signal is for investigation and does not itself prove the error is still ongoing: requests may have recovered afterward. For alerting, combine current state with outage duration; avoid simply slapping `for` onto a historical counter and treating it as a continuous failure check.
 
-Ví dụ cảnh báo scope bắt buộc mất kết nối kéo dài:
+Example alert for a required scope disconnected for an extended period:
 
 ```yaml
 groups:
@@ -289,25 +289,25 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Watch Kubernetes chưa phục hồi trong thời gian cho phép"
+          summary: "Kubernetes watch has not recovered within the allowed window"
 ```
 
-Với cách đo ở trên, điều kiện bắt đầu đúng sau hai phút gián đoạn và phải giữ thêm một phút để phát cảnh báo. Chỉ áp dụng cho các scope đang được yêu cầu hoạt động; watch đã bị tắt có chủ đích hoặc ứng dụng đang shutdown cần được xử lý trong thiết kế cảnh báo.
+With the measurement above, the condition begins right after two minutes of interruption and must hold for one more minute to fire. Apply this only to scopes expected to stay active; intentionally disabled watches or shutting-down applications must be handled in alert design.
 
-Dashboard nên đặt cạnh nhau:
+Dashboards should place side by side:
 
-1. Lỗi API theo operation/outcome, tốc độ reconnect và relist.
-2. Thời gian gián đoạn, cache đã khởi tạo chưa, queue depth và thời gian callback.
-3. Thay đổi số instance discovery hoặc kết quả chọn ứng dụng nhận thông báo.
-4. Kết quả gửi refresh và trạng thái áp dụng theo từng replica, nếu hệ thống dùng luồng đó.
+1. API errors by operation/outcome, reconnect rates, and relist rates.
+2. Disconnection duration, cache initialization state, queue depth, and callback duration.
+3. Changes in discovered instance count or application notification target selection.
+4. Refresh dispatch outcomes and per-replica apply status, if the system uses that flow.
 
-Theo dõi cả việc mất metric: khi Pod chết hoặc exporter không scrape được, điều kiện dựa trên một series không còn tồn tại có thể không phát như mong muốn. Cần có cảnh báo sức khỏe scrape/workload riêng. Không tăng polling tới API server ở mỗi request `/health` chỉ để tạo thêm bằng chứng kết nối.
+Monitor missing metrics as well: when a Pod dies or an exporter cannot be scraped, rules built on a vanished series may not fire as expected. Maintain separate scrape/workload health alerts. Do not increase API server polling on every `/health` request just to generate extra connectivity evidence.
 
-## 8. Runbook xác minh lỗi quyền và phạm vi
+## 8. Runbook for Verifying Permission and Scope Errors
 
-Các lệnh dưới đây dành cho người học chạy trên cluster được phép kiểm tra. Chúng không yêu cầu lấy nội dung Secret.
+The commands below are for learners to run against a cluster they are authorized to inspect. They do not require reading Secret contents.
 
-### 8.1. Xác định Pod và ServiceAccount thật
+### 8.1. Identify the Real Pod and ServiceAccount
 
 ```shell
 kubectl -n apps get pods -l app=orders -o wide
@@ -316,13 +316,13 @@ kubectl -n apps get pod orders-xxxxx -o jsonpath='{.spec.automountServiceAccount
 kubectl -n apps get serviceaccount orders-runtime -o yaml
 ```
 
-Thay tên Pod và ServiceAccount bằng giá trị thực tế. Nếu Pod không khai báo `automountServiceAccountToken`, còn phải xét cấu hình ServiceAccount và volume projection thực tế; một trường trống không đủ kết luận token được mount hay không.
+Replace Pod and ServiceAccount names with real values. If the Pod does not declare `automountServiceAccountToken`, also inspect the ServiceAccount configuration and actual projected volumes; an empty field alone cannot prove whether a token is mounted.
 
-Khi lỗi nằm ở Watcher hoặc DiscoveryServer, thực hiện bước này với Pod của thành phần đó. Kiểm tra ServiceAccount của `orders` sẽ không giải thích được một watch do Pod Watcher sở hữu.
+When the error occurs in Watcher or DiscoveryServer, run this step on that component's Pod. Checking `orders`'s ServiceAccount will not explain a watch owned by the Watcher Pod.
 
-### 8.2. Kiểm tra từng verb trên đúng resource
+### 8.2. Check Each Verb on the Exact Resource
 
-Giả sử RoleBinding gán trực tiếp cho ServiceAccount `orders-runtime`, có thể kiểm tra:
+Assuming a RoleBinding is attached directly to ServiceAccount `orders-runtime`, test:
 
 ```shell
 kubectl auth can-i get configmaps -n apps --as=system:serviceaccount:apps:orders-runtime
@@ -332,15 +332,15 @@ kubectl auth can-i list services -n apps --as=system:serviceaccount:apps:orders-
 kubectl auth can-i watch endpointslices.discovery.k8s.io -n apps --as=system:serviceaccount:apps:orders-runtime
 ```
 
-`get`, `list`, `watch` là các quyền khác nhau. `get=yes` không bảo đảm informer khởi tạo hoặc theo dõi được. Resource cuối chỉ phù hợp nếu implementation thực tế dùng EndpointSlice; client dùng Endpoints cần kiểm tra resource tương ứng.
+`get`, `list`, and `watch` are distinct permissions. `get=yes` does not guarantee an informer can initialize or watch. The last resource applies only if your actual implementation uses `EndpointSlice`; clients using `Endpoints` must check the corresponding resource.
 
-Lệnh `--as` yêu cầu người vận hành có quyền impersonation. Nếu quyền được cấp qua nhóm, cần mô phỏng đúng các nhóm liên quan với `--as-group` khi được phép; hoặc thực hiện phép kiểm tra bằng đúng credential của workload qua công cụ chẩn đoán phù hợp. Một kết quả thành công từ tài khoản quản trị cá nhân không xác minh quyền workload. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+The `--as` flag requires the operator to have impersonation permissions. If permissions are granted via groups, simulate the relevant groups with `--as-group` when permitted; otherwise perform checks using the workload's actual credentials via an approved diagnostic tool. A passing result from your personal admin account does not verify workload permissions. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Kết quả quyền hợp lệ cũng chưa chứng minh đường mạng, TLS và credential thực tế trong Pod đều đúng. Ngược lại, lỗi impersonation của tài khoản đang kiểm tra không phải lỗi `watch` của ServiceAccount đích.
+Valid permissions also do not prove the Pod's network path, TLS, and runtime credentials are all healthy. Conversely, an impersonation error on the checking user's account is not a `watch` error of the target ServiceAccount.
 
-### 8.3. Khoanh vùng namespace và resource
+### 8.3. Narrow Down Namespace and Resource
 
-Ví dụ phần rule cần cho một thành phần chỉ đọc/theo dõi ConfigMap trong namespace `apps`:
+Example rule needed for a component that only reads/watches ConfigMaps in namespace `apps`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -354,22 +354,22 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Role phải được gắn bằng RoleBinding thích hợp mới có tác dụng. Đây chỉ là quyền ConfigMap cho ví dụ, không phải bộ quyền đầy đủ để triển khai mọi loại DiscoveryClient hay Configuration Watcher. Không tự bổ sung quyền Secret nếu thành phần không dùng đến nó.
+A Role must be bound via an appropriate RoleBinding to take effect. This is only the ConfigMap rule for the example, not a complete permission set for deploying every type of `DiscoveryClient` or Configuration Watcher. Never add Secret permissions if the component does not use them.
 
-Nếu watch mở trên toàn cluster nhưng chỉ có Role ở `apps`, cần kiểm tra lại ý định chọn namespace. Phân quyền hạn chế bằng tên resource cũng cần đối chiếu request LIST/WATCH và field selector thực tế, không suy rằng quyền GET cho một tên sẽ tự áp dụng cho collection watch.
+If the watch is opened cluster-wide while only a Role in `apps` exists, re-check the namespace selection intent. Permissions restricted by `resourceNames` must also be checked against actual LIST/WATCH requests and field selectors—do not assume GET permission for one name automatically applies to a collection watch.
 
-## 9. Runbook xác minh transport, stream và handler
+## 9. Runbook for Verifying Transport, Stream, and Handler
 
-Sau khi xác minh đúng danh tính/phạm vi, tiếp tục theo thứ tự:
+After confirming identity and scope, proceed in order:
 
-1. **Transport:** kiểm tra API endpoint mà client thực sự dùng, DNS, cổng, CA, egress policy và proxy từ đúng Pod. Có thể dùng công cụ chẩn đoán được cấp quyền; không bỏ xác minh TLS để che lỗi CA.
-2. **Mở phiên:** xác định HTTP status hoặc lỗi transport. Lưu thời gian request, thao tác và reason đã chuẩn hóa.
-3. **Đọc stream:** xác định phiên mở bao lâu, đóng do timeout dự kiến hay reset bất thường, có event `ERROR` không.
-4. **Phục hồi:** tìm lần mở lại thành công hoặc relist hoàn tất. Không kết thúc điều tra ở dòng “will retry”.
-5. **Xử lý:** kiểm tra callback, executor, hàng đợi và dữ liệu trong cache mà thành phần thực sự sử dụng.
-6. **Áp dụng:** với Watcher, kiểm tra nguồn có được chọn không, thông báo gửi tới ứng dụng nào và kết quả theo từng instance.
+1. **Transport:** verify the API endpoint the client actually uses, DNS, port, CA, egress policy, and proxy from the exact Pod. Use authorized diagnostic tools; never disable TLS verification to mask CA errors.
+2. **Session open:** determine the HTTP status or transport error. Record request timestamp, operation, and standardized reason.
+3. **Stream read:** determine how long the session stayed open, whether it closed on expected timeout or abnormal reset, and whether an `ERROR` event appeared.
+4. **Recovery:** look for a successful reopen or completed relist. Do not stop investigating at a `"will retry"` line.
+5. **Processing:** inspect callbacks, executors, queues, and cached data actually used by the component.
+6. **Application:** for Watcher, verify whether the source was selected, which applications received notifications, and per-instance outcomes.
 
-Có thể đọc log và sự kiện Kubernetes bằng:
+Read logs and Kubernetes events using:
 
 ```shell
 kubectl -n apps logs pod/orders-xxxxx --since=15m
@@ -378,53 +378,53 @@ kubectl -n apps describe pod orders-xxxxx
 kubectl -n apps get events --sort-by=.metadata.creationTimestamp
 ```
 
-`--previous` chỉ có ích khi có container trước đó; với Pod nhiều container, chọn đúng `-c`. Kubernetes Events không tự chứa mọi lỗi HTTP mà thư viện Java đã nhận. Hãy đối chiếu log phía client và thông tin vận hành API server nếu có quyền.
+`--previous` is only useful when a previous container exists; for multi-container Pods, specify `-c`. Kubernetes Events do not automatically capture every HTTP error received by a Java library. Cross-check client logs and API server operational telemetry if authorized.
 
-Dấu hiệu lỗi callback thường là watch vẫn mở nhưng queue tăng, thời gian xử lý kéo dài hoặc không có xác nhận áp dụng. Tránh làm request chậm hay thao tác nghiệp vụ dài ngay trong callback nếu nó chặn luồng xử lý sự kiện. Callback nên có tính idempotent và có cơ chế reconciliation; không coi stream watch là một hàng đợi nghiệp vụ bảo đảm mỗi sự kiện chỉ được giao đúng một lần.
+Signs of callback trouble typically include an open watch paired with growing queues, lengthening processing times, or missing apply confirmations. Avoid slow requests or long business logic directly inside callbacks if they block the event-processing thread. Callbacks should be idempotent and paired with reconciliation; never treat a watch stream as an exactly-once business delivery queue.
 
-## 10. Retry, timeout và probe phải phục vụ việc phục hồi
+## 10. Retries, Timeouts, and Probes Must Support Recovery
 
-Với lỗi tạm thời, nguyên tắc chung là backoff có giới hạn và jitter; nếu server cung cấp `Retry-After`, tôn trọng yêu cầu chờ đó. Không thêm vòng retry vô hạn bên ngoài một informer vốn đã có cơ chế reconnect, vì có thể tạo nhiều watch trùng nhau và làm tải tăng.
+For transient errors, the general rule is bounded backoff with jitter; if the server provides `Retry-After`, honor that wait directive. Never wrap an outer infinite retry loop around an informer that already handles reconnects, as that can spawn duplicate watches and amplify load.
 
 ```text
-lỗi transport hoặc server tạm thời:
-    dùng retry/backoff mà implementation hỗ trợ
-    theo dõi thời gian gián đoạn và số lần thử
+transient transport or server error:
+    use retry/backoff supported by the implementation
+    track outage duration and attempt count
 
-cursor hết hiệu lực:
-    để cơ chế list/watch dựng lại snapshot
-    xác nhận phục hồi cache và stream
+expired cursor:
+    let list/watch rebuild the snapshot
+    confirm cache and stream recovery
 
-lỗi quyền hoặc request sai kéo dài:
-    phát tín hiệu cần can thiệp
-    sửa credential, RBAC, phạm vi hoặc request
-    không lặp nhanh một request không đổi
+persistent permission or invalid request error:
+    emit a signal requiring intervention
+    fix credentials, RBAC, scope, or request
+    do not rapidly repeat an unchanged request
 ```
 
-Connection timeout, read timeout của HTTP client, thời hạn watch phía server và thời gian chờ xử lý callback là các ngân sách khác nhau. Watch vốn là request sống lâu; áp một timeout ngắn dành cho GET thông thường có thể gây reconnect liên tục. Tên thuộc tính và ý nghĩa timeout phụ thuộc implementation: không chuyển nguyên cấu hình Fabric8 sang Kubernetes Java Client hoặc ngược lại. [Thuộc tính client của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html), [cấu hình Fabric8](https://github.com/fabric8io/kubernetes-client#configuring-the-client).
+Connection timeout, HTTP client read timeout, server-side watch timeout, and callback processing timeout are separate budgets. A watch is inherently a long-lived request; applying a short timeout meant for normal GETs can trigger continuous reconnects. Property names and timeout semantics depend on the implementation: never copy Fabric8 settings verbatim to Kubernetes Java Client or vice versa. [Spring Cloud Kubernetes Client Properties](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html), [Fabric8 Configuration](https://github.com/fabric8io/kubernetes-client#configuring-the-client).
 
-Probe cũng cần phản ánh nhu cầu nghiệp vụ:
+Probes should also reflect business needs:
 
-- Không gắn liveness trực tiếp với khả năng gọi API server. Control plane gián đoạn không nhất thiết được khắc phục bằng restart toàn bộ ứng dụng.
-- Nếu chưa có danh sách backend bắt buộc hoặc chưa có cấu hình an toàn để phục vụ, readiness có thể chưa đạt theo chính sách đã thiết kế.
-- Nếu ứng dụng vẫn hoạt động an toàn với snapshot cuối trong một khoảng thời gian, giữ phục vụ và phát trạng thái suy giảm/cảnh báo có thể phù hợp hơn loại tất cả replica ngay lập tức.
+- Do not tie liveness directly to API server reachability. A control plane hiccup is not necessarily cured by restarting the entire application.
+- If a required backend list or safe configuration is not yet present to serve traffic, readiness can remain unready per designed policy.
+- If the application can continue serving safely with the last snapshot for a period, keeping service up while emitting degraded status/alerts may be better than evicting all replicas immediately.
 
-Thời gian chấp nhận dữ liệu cũ phải được xác định theo loại dữ liệu. Địa chỉ backend cũ, cấu hình giao diện và Secret cần luân chuyển có mức rủi ro khác nhau; không dùng một ngưỡng duy nhất mà thiếu quyết định vận hành rõ ràng.
+Staleness tolerance must be defined by data type. Stale backend addresses, UI settings, and Secrets requiring rotation carry different risks; do not apply a single threshold without a clear operational decision.
 
-## 11. Bài tập và tiêu chí chứng minh phục hồi
+## 11. Exercises and Criteria for Proving Recovery
 
-Trên môi trường thử nghiệm biệt lập, thiết kế các phép thử sau bằng mock server, proxy thử lỗi hoặc thay đổi quyền/phạm vi có thể hoàn nguyên. Không tạo tải để ép API server production trả `429`.
+In an isolated test environment, design the following tests using a mock server, fault-injecting proxy, or reversible permission/scope changes. Never generate load to force a production API server to return `429`.
 
-| Tình huống | Tín hiệu cần thấy | Bằng chứng kết thúc |
+| Scenario | Signal to Observe | Completion Evidence |
 | --- | --- | --- |
-| GET được phép nhưng WATCH bị từ chối | Lỗi quyền ở đúng verb/phase, không báo nhầm DNS | Sau khi sửa quyền, stream mở và thay đổi thử nghiệm được xử lý |
-| Stream đóng theo thời hạn dự kiến | Đóng phiên, reconnect có kiểm soát, ít nhiễu log | Phiên mới hoạt động mà không restart Pod |
-| Cursor hết hiệu lực | Phân loại `expired`, relist được theo dõi | Snapshot mới áp dụng, object đã xóa không còn trong cache |
-| Gián đoạn mạng ngắn | Thời gian disconnected tăng, retry có khoảng chờ | Reconnect/relist theo nhu cầu và pipeline tiếp tục tiến triển |
-| Namespace không phát sinh thay đổi | Không có event dữ liệu nhưng không phát cảnh báo sai | Các tín hiệu kết nối/kiểm tra phạm vi vẫn phù hợp |
-| Handler xử lý chậm hoặc lỗi | Queue/callback bất thường dù watch có thể đang mở | Hàng đợi được xử lý hoặc reconciliation hoàn tất |
-| Watcher nhận đổi ConfigMap nhưng refresh bị từ chối | Chặng watch thành công, chặng gửi thông báo lỗi | Đúng ứng dụng và các replica cần thiết áp dụng được thay đổi |
+| GET allowed but WATCH denied | Permission error on exact verb/phase, not misreported as DNS | After fixing permissions, stream opens and test change is processed |
+| Stream closes at expected timeout | Session close, controlled reconnect, low log noise | New session operates without restarting the Pod |
+| Cursor expired | Classified as `expired`, relist tracked | New snapshot applied, deleted objects removed from cache |
+| Brief network disruption | Disconnected duration rises, retries wait between attempts | Reconnect/relist runs as needed and pipeline resumes progress |
+| Namespace produces no changes | No data events, yet no false alerts fired | Connectivity/scope-check signals remain healthy |
+| Slow or failing handler | Abnormal queue/callback signals even while watch remains open | Queue drains or reconciliation completes |
+| Watcher receives ConfigMap update but refresh is rejected | Watch stage succeeds, notification dispatch stage fails | Target app and required replicas apply the change |
 
-Một biên bản điều tra ngắn nên ghi: thành phần sở hữu API client, phiên bản client, phạm vi watch, danh tính, thao tác lỗi, nguyên nhân, thời điểm mất/phục hồi và bằng chứng dữ liệu đã được xử lý. Chỉ có “Pod đã restart” hoặc “hết log lỗi” chưa đủ chứng minh khôi phục.
+A concise investigation note should record: the component owning the API client, client version, watch scope, identity, failing operation, root cause, outage/recovery timestamps, and proof that data was processed. "Pod restarted" or "error logs stopped" alone does not prove recovery.
 
-Cuối cùng, chỉ quan sát các cơ chế thực sự được chọn cho triển khai. Nếu ứng dụng dùng DNS Service và cấu hình cập nhật bằng rolling restart, không cần thêm watch trực tiếp hoặc cấp quyền Kubernetes API chỉ để phục vụ dashboard. Khi đã dùng discovery động hoặc Configuration Watcher, khả năng thấy rõ mất đồng bộ và phục hồi là một phần của việc vận hành tính năng đó.
+Finally, observe only the mechanisms actually chosen for your deployment. If an application uses DNS Services and updates configuration via rolling restarts, do not add direct watches or grant Kubernetes API permissions solely to populate a dashboard. When dynamic discovery or Configuration Watcher is used, clear visibility into desynchronization and recovery is part of operating that feature.

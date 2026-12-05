@@ -1,36 +1,36 @@
-# Execution profile cho từng nhóm truy vấn
+# Execution Profiles for Query Groups
 
-Trong **Spring Data Cassandra**, một ứng dụng thường có nhiều nhóm thao tác trên Apache Cassandra: đọc một đơn hàng theo ID, lấy trang lịch sử mới nhất, ghi trạng thái nghiệp vụ và đôi khi đọc một tập dữ liệu lớn hơn để đối soát. Những thao tác này không nhất thiết có cùng thời gian phản hồi mong muốn, mức nhất quán hay kích thước trang. **Execution profile** của **Cassandra Java Driver 4** cho phép gom các tùy chọn thực thi thành cấu hình **có tên**, sau đó gắn tên đó vào từng CQL statement.
+In **Spring Data Cassandra**, an application typically runs multiple groups of Apache Cassandra operations: reading a single order by ID, fetching a page of recent history, writing business state, and occasionally scanning a larger dataset for reconciliation. These operations do not necessarily share the same latency target, consistency level, or page size. **Execution profiles** in **Cassandra Java Driver 4** let you group execution options into **named** configurations and attach those names to individual CQL statements.
 
-Bài học thuộc chương **Prepared statement** trong module **SPRING_DATA_CASSANDRA**. Chúng ta sẽ thiết kế bảng theo truy vấn, định nghĩa các profile cho nhóm đọc/ghi, dùng `PreparedStatement` và `BoundStatement`, tích hợp với `CqlTemplate` và phân biệt với các API entity của `CassandraTemplate`. Các vấn đề consistency, retry, idempotency, paging và hiệu năng được đặt trong đúng bối cảnh hệ dữ liệu phân tán.
+This lesson belongs to the **Prepared statement** chapter of the **SPRING_DATA_CASSANDRA** module. We will design tables around queries, define profiles for read/write groups, use `PreparedStatement` and `BoundStatement`, integrate with `CqlTemplate`, and contrast with `CassandraTemplate` entity APIs. Consistency, retries, idempotency, paging, and performance are framed in the context of a distributed data store.
 
-> **Nguyên tắc xuyên suốt:** Execution profile điều khiển **cách driver thực thi** một request; nó **không thay đổi CQL**, không tạo index, không sửa partition key, không cô lập tài nguyên của cluster thành những hàng đợi riêng và không biến một truy vấn sai thiết kế thành truy vấn nhanh.
+> **Guiding principle:** An execution profile controls **how the driver executes** a request; it **does not change CQL**, create indexes, fix partition keys, isolate cluster resources into separate queues, or turn a poorly designed query into a fast one.
 
-## 1. Vì sao cần execution profile?
+## 1. Why use execution profiles?
 
-Giả sử hệ thống thương mại có các nhóm truy vấn:
+Suppose an e-commerce system has the following query groups:
 
-| Nhóm thao tác | Ví dụ nghiệp vụ | Mục tiêu khác biệt |
+| Operation group | Business example | Distinct goal |
 |---|---|---|
-| **Point read** | Lấy một đơn hàng theo `tenant_id + order_id` | Truy vấn ngắn, giới hạn thời gian chờ |
-| **Timeline read** | Lấy trang lịch sử đơn của một khách trong tháng | Có thể có nhiều hàng, cần kiểm soát page size |
-| **State write** | Đổi trạng thái đơn hàng | Consistency và idempotency theo quy tắc nghiệp vụ |
-| **Conditional write** | Chỉ đổi `NEW → PAID` nếu điều kiện thỏa | LWT, serial consistency và xử lý kết quả `[applied]` |
+| **Point read** | Fetch one order by `tenant_id + order_id` | Short query, tight wait limit |
+| **Timeline read** | Fetch a page of a customer's order history for a month | May contain many rows; needs page size control |
+| **State write** | Update order status | Consistency and idempotency per business rules |
+| **Conditional write** | Transition `NEW → PAID` only if condition holds | LWT, serial consistency, and `[applied]` handling |
 
-Nếu mọi câu lệnh đều sử dụng một timeout quá ngắn, truy vấn lịch sử có thể thất bại không cần thiết. Nếu mọi câu lệnh đều dùng timeout quá dài, API đọc một đơn có thể chờ lâu hơn SLA và giữ request đang bay trong hệ thống.
+If every statement uses a very short timeout, timeline queries may fail unnecessarily. If every statement uses a very long timeout, single-order lookup APIs may wait far beyond their SLA and tie up in-flight requests.
 
-Thay vì rải các dòng `.setTimeout(...)`, `.setConsistencyLevel(...)` hoặc `.setPageSize(...)` khắp codebase, ta có thể:
+Instead of scattering `.setTimeout(...)`, `.setConsistencyLevel(...)`, or `.setPageSize(...)` across the codebase, you can:
 
-1. Đặt các tùy chọn chung trong **default profile**.
-2. Định nghĩa **named profiles** như `point_read`, `timeline_read`, `state_write`.
-3. Gắn tên profile trên **mỗi statement phù hợp**.
-4. Đo, kiểm tra hành vi và điều chỉnh bằng quy trình cấu hình có kiểm soát.
+1. Place shared defaults in the **default profile**.
+2. Define **named profiles** such as `point_read`, `timeline_read`, and `state_write`.
+3. Attach the profile name on **each appropriate statement**.
+4. Measure, verify behavior, and tune through controlled configuration management.
 
-Đây là cơ chế của Java Driver, **không phải annotation riêng** của `@Table`, `@Query` hay `@PrimaryKey`.
+This is a Java Driver mechanism, **not a special annotation** on `@Table`, `@Query`, or `@PrimaryKey`.
 
-## 2. Cơ chế kế thừa profile trong Java Driver 4
+## 2. Profile inheritance in Java Driver 4
 
-Driver luôn có một **default execution profile** không đặt tên. Các profile được đặt tên có thể **kế thừa** các tùy chọn chưa được khai báo từ default profile và ghi đè những tùy chọn cụ thể.
+The driver always has an unnamed **default execution profile**. Named profiles **inherit** any option they do not declare from the default profile and override specific options.
 
 ~~~text
 datastax-java-driver
@@ -43,38 +43,38 @@ datastax-java-driver
      |
      +-- point_read
      |     +-- override timeout
-     |     +-- inherit các tùy chọn còn lại
+     |     +-- inherit remaining options
      |
      +-- timeline_read
-     |     +-- override timeout và page size
+     |     +-- override timeout and page size
      |
      +-- state_write
-           +-- override consistency và timeout
+           +-- override consistency and timeout
 ~~~
 
-Khi một statement **không chỉ định profile**, driver dùng default profile. Khi có `setExecutionProfileName("timeline_read")`, các tùy chọn hiệu lực lấy từ profile đó, cộng các giá trị kế thừa.
+When a statement **does not specify a profile**, the driver uses the default profile. When `setExecutionProfileName("timeline_read")` is set, effective options come from that profile plus inherited defaults.
 
-**Thứ tự ưu tiên cần nhớ:** tùy chọn đặt rõ trên statement, chẳng hạn `bound.setTimeout(Duration.ofMillis(900))`, có thể ghi đè tùy chọn tương ứng trong execution profile. Không nên phụ thuộc vào những override ngầm này quá nhiều: profile nên là nguồn cấu hình chính, override từng statement chỉ dùng cho trường hợp thật sự đặc biệt và có kiểm chứng.
+**Precedence to remember:** options set explicitly on a statement, such as `bound.setTimeout(Duration.ofMillis(900))`, can override the corresponding option in the execution profile. Avoid over-relying on ad-hoc per-statement overrides: profiles should be the primary configuration source, with statement-level overrides reserved for genuinely special, verified cases.
 
-### 2.1. Những gì profile thường có thể cấu hình
+### 2.1. What profiles typically configure
 
-| Tùy chọn driver | Khóa HOCON | Vai trò |
+| Driver option | HOCON key | Role |
 |---|---|---|
-| Request timeout | `basic.request.timeout` | Giới hạn thời gian request ở tầng driver |
-| Consistency | `basic.request.consistency` | Mức xác nhận replica cho lệnh CQL |
-| Serial consistency | `basic.request.serial-consistency` | Mức serial consistency của câu lệnh điều kiện/LWT |
-| Page size | `basic.request.page-size` | Số hàng driver yêu cầu mỗi lần fetch |
-| Default idempotence | `basic.request.default-idempotence` | Giá trị mặc định khi statement chưa đánh dấu idempotent |
+| Request timeout | `basic.request.timeout` | Driver-side request timeout |
+| Consistency | `basic.request.consistency` | Replica acknowledgment level for CQL commands |
+| Serial consistency | `basic.request.serial-consistency` | Serial consistency for conditional/LWT statements |
+| Page size | `basic.request.page-size` | Number of rows the driver requests per fetch |
+| Default idempotence | `basic.request.default-idempotence` | Default value when a statement has not set idempotence |
 
-Một số tùy chọn chính sách nâng cao cũng hỗ trợ cấu hình theo profile, nhưng **không phải mọi tùy chọn đều cho phép override theo profile**. Đặc biệt không nên mặc định tạo rất nhiều profile với chính sách load-balancing/connection khác nhau: điều đó có thể tăng chi phí tài nguyên và vận hành. Hãy kiểm tra **reference configuration** ứng với phiên bản driver cụ thể trước khi chọn tùy chọn nâng cao.
+Some advanced policy options also support profile-level overrides, though **not every option can be overridden per profile**. In particular, avoid blindly creating many profiles with separate load-balancing or connection policies, as that can increase resource and operational overhead. Check the **reference configuration** for your specific driver version before enabling advanced options.
 
-**Timeout ngắn không làm CQL nhanh hơn**: nó chỉ khiến request thất bại sớm hơn nếu không đạt giới hạn. **Page size nhỏ không sửa hot partition**. **Consistency cao hơn không thay thế một giao dịch ACID nhiều bảng**.
+**A shorter timeout does not make CQL faster**: it only makes requests fail sooner when the limit is missed. **A smaller page size does not fix a hot partition**. **Higher consistency does not replace a multi-table ACID transaction**.
 
-## 3. Thiết kế query pattern và bảng trước khi chia profile
+## 3. Designing query patterns and tables before splitting profiles
 
-Chúng ta sử dụng hai bảng vì hai đường đọc khác nhau.
+We use two tables for two distinct read paths.
 
-### 3.1. Bảng tra một đơn hàng theo ID
+### 3.1. Table for looking up a single order by ID
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -87,7 +87,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Truy vấn point read có đủ composite partition key:
+Point-read query with the full composite partition key:
 
 ~~~sql
 SELECT status, total_amount, updated_at
@@ -95,9 +95,9 @@ FROM orders_by_id
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Vì `(tenant_id, order_id)` là toàn bộ primary key, truy vấn định vị đúng một hàng. Các dấu `?` là bind markers của prepared statement, không phải chuỗi được nối từ dữ liệu người dùng.
+Because `(tenant_id, order_id)` is the complete primary key, the query locates a single row. The `?` symbols are prepared statement bind markers, not strings concatenated from user data.
 
-### 3.2. Bảng đọc lịch sử theo khách hàng/tháng
+### 3.2. Table for reading customer history by month
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -114,7 +114,7 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-Truy vấn timeline read:
+Timeline-read query:
 
 ~~~sql
 SELECT created_at, order_id, status
@@ -124,9 +124,9 @@ WHERE tenant_id = ?
   AND month_bucket = ?;
 ~~~
 
-Partition key là bộ ba `(tenant_id, customer_id, month_bucket)`; bên trong partition, hàng được sắp theo `created_at DESC` rồi `order_id ASC`. Đọc lịch sử nhiều tháng nghĩa là đọc **nhiều partition**; một profile có page size nhỏ không gộp chúng thành một cursor toàn cục.
+The partition key is the triple `(tenant_id, customer_id, month_bucket)`; within a partition, rows are ordered by `created_at DESC` then `order_id ASC`. Reading history across multiple months means reading **multiple partitions**; a profile with a small page size does not merge them into one global cursor.
 
-### 3.3. Lệnh thay đổi trạng thái
+### 3.3. State-changing mutation
 
 ~~~sql
 UPDATE orders_by_id
@@ -134,7 +134,7 @@ SET status = ?, updated_at = ?
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Lệnh này sửa cột thường tại **một primary key xác định**, nhưng `UPDATE` vô điều kiện của Cassandra có **ngữ nghĩa upsert**: nếu hàng chưa có, nó có thể tạo hàng. Khi nghiệp vụ yêu cầu “phải tồn tại và trạng thái cũ phải là NEW”, cần lệnh điều kiện như:
+This statement modifies regular columns at **a specific primary key**, yet an unconditional Cassandra `UPDATE` has **upsert semantics**: if the row does not exist, it can create one. When business logic requires "must exist and prior status must be NEW," use a conditional statement such as:
 
 ~~~sql
 UPDATE orders_by_id
@@ -143,16 +143,16 @@ WHERE tenant_id = ? AND order_id = ?
 IF status = 'NEW';
 ~~~
 
-**Profile không làm thay đổi semantics của `UPDATE` hay `IF`**. Nó chỉ áp dụng các tùy chọn thực thi như timeout và consistency cho statement được chọn.
+**Profiles do not change the semantics of `UPDATE` or `IF`**. They only apply execution options such as timeout and consistency to the selected statement.
 
-## 4. Định nghĩa các named profiles bằng HOCON
+## 4. Defining named profiles with HOCON
 
-Java Driver 4 mặc định dùng **Typesafe Config / HOCON**. Một vị trí phổ biến là `src/main/resources/application.conf` trên classpath, với nội dung thuộc namespace `datastax-java-driver`.
+Java Driver 4 uses **Typesafe Config / HOCON** by default. A common location is `src/main/resources/application.conf` on the classpath, under the `datastax-java-driver` namespace.
 
 ~~~hocon
 datastax-java-driver {
-  # Cấu hình chung: các profile được đặt tên kế thừa các giá trị
-  # không được ghi đè ở phía dưới.
+  # Shared defaults: named profiles inherit values
+  # not overridden below.
   basic.request {
     timeout = 2 seconds
     consistency = LOCAL_ONE
@@ -189,22 +189,22 @@ datastax-java-driver {
 }
 ~~~
 
-Các timeout, consistency và page size trên là **giá trị minh họa**, không phải ngưỡng khuyến nghị cố định. Chúng chỉ hợp lệ sau khi đã xem replication factor, datacenter, dữ liệu, network latency và SLA của ứng dụng. Ví dụ `LOCAL_QUORUM` có ý nghĩa khác nhau theo số replica được cấu hình trong DC cục bộ.
+The timeouts, consistency levels, and page sizes above are **illustrative values**, not fixed universal recommendations. They are only valid after accounting for your replication factor, datacenter layout, data sizes, network latency, and application SLAs. For example, `LOCAL_QUORUM` behaves differently depending on the number of replicas configured in the local DC.
 
-Lưu ý:
+Notes:
 
-- `point_read` và `timeline_read` ghi đè timeout/page size và dùng `LOCAL_ONE` theo ví dụ; hai profile không thay đổi partition key.
-- `state_write` đặt `LOCAL_QUORUM` và giữ default idempotence ở `false` để ứng dụng **chủ động** xác định statement ghi nào thực sự idempotent.
-- `conditional_write` có thêm `LOCAL_SERIAL` cho LWT. Serial consistency chỉ liên quan câu lệnh điều kiện hỗ trợ; nó không biến `UPDATE` vô điều kiện thành LWT.
-- `basic.request.page-size` tính theo **số hàng**, không phải số byte. Nó không tương đương `LIMIT` của CQL.
-- Khi một profile không khai báo thuộc tính, thuộc tính hiệu lực đến từ default profile và cấu hình driver còn lại.
+- `point_read` and `timeline_read` override timeout/page size and use `LOCAL_ONE` in the example; neither profile alters the partition key.
+- `state_write` sets `LOCAL_QUORUM` and keeps default idempotence at `false` so the application **explicitly** declares which write statements are genuinely idempotent.
+- `conditional_write` adds `LOCAL_SERIAL` for LWT. Serial consistency applies only to supported conditional statements; it does not turn an unconditional `UPDATE` into an LWT.
+- `basic.request.page-size` counts **rows**, not bytes. It is not equivalent to CQL `LIMIT`.
+- When a profile omits an option, the effective value comes from the default profile and the rest of the driver configuration.
 
-### 4.1. HOCON và Spring Boot YAML là hai tầng khác nhau
+### 4.1. HOCON and Spring Boot YAML operate at different layers
 
-Spring Boot thường cấu hình kết nối bằng các thuộc tính như:
+Spring Boot typically configures connectivity with properties like:
 
 ~~~yaml
-# application.yml — kết nối đến cluster trong Spring Boot 3.x
+# application.yml — cluster connection in Spring Boot 3.x
 spring:
   cassandra:
     contact-points:
@@ -216,15 +216,15 @@ spring:
     password: ${CASSANDRA_PASSWORD}
 ~~~
 
-Trong khi đó, `application.conf` ở trên mô tả **các profile của driver**. Đừng tự ý đổi tiền tố `datastax-java-driver` thành `spring.cassandra.profiles` rồi giả định Spring Boot sẽ hiểu.
+Meanwhile, `application.conf` above defines **driver profiles**. Do not arbitrarily rename `datastax-java-driver` to `spring.cassandra.profiles` and expect Spring Boot to understand it.
 
-Khi ứng dụng dùng cấu hình session/custom driver loader, việc nạp HOCON, thứ tự override với thuộc tính Spring Boot và nguồn cấu hình cuối cùng có thể khác nhau. Vì vậy cần **kiểm tra profile thực tế từ `CqlSession`** (xem phần 5), không chỉ kiểm file đã có trong resources. Trong Spring Boot 2.x một số tên thuộc tính kết nối còn khác phiên bản 3.x.
+When an application customizes session or driver config loading, HOCON loading, override precedence against Spring Boot properties, and the final config source can vary. Therefore, **inspect the effective profiles directly from `CqlSession`** (see section 5), rather than only checking that the file exists in resources. In Spring Boot 2.x, some connection property names also differ from 3.x.
 
-Không đặt username/password thật trong ví dụ, file commit hoặc log. Một profile cũng **không phải** cơ chế phân quyền hoặc cô lập tenant.
+Never put real usernames or passwords in examples, committed files, or logs. A profile is also **not** an authorization or tenant-isolation mechanism.
 
-## 5. Kiểm chứng profile đã được driver nạp
+## 5. Verifying that the driver loaded your profiles
 
-Trước khi gửi request sản xuất, có thể đọc cấu hình hiệu lực qua `CqlSession`:
+Before serving production traffic, you can inspect the effective configuration via `CqlSession`:
 
 ~~~java
 import java.time.Duration;
@@ -257,18 +257,18 @@ public class ProfileInspector {
 }
 ~~~
 
-`config.getProfile("...")` sẽ không tạo profile mới khi thiếu tên hợp lệ; nên xác minh ngay trong integration test hoặc startup validation của dự án để phát hiện typo như `point-read` thay cho `point_read`.
+`config.getProfile("...")` will not create a missing profile when given an invalid name; validate profiles in integration tests or startup checks so typos like `point-read` instead of `point_read` are caught early.
 
-Ngoài timeout và page size, hãy kiểm tra **consistency hiệu lực**, serial consistency, idempotence mặc định và hành vi tải HOCON đúng với môi trường. Khi đưa profile mới lên production, tránh chỉ dựa vào việc code vẫn biên dịch: statement với tên profile sai có thể thất bại khi thực thi.
+Beyond timeout and page size, verify **effective consistency**, serial consistency, default idempotence, and HOCON loading behavior in your target environment. When shipping new profiles to production, do not rely solely on compilation succeeding: a statement referencing a misspelled profile name can fail at runtime.
 
-## 6. Chọn execution profile trên BoundStatement
+## 6. Selecting an execution profile on BoundStatement
 
-**Prepared statement** được chuẩn bị từ một CQL cố định và có thể dùng lại với nhiều giá trị tham số. **Bound statement** giữ các giá trị đã bind và tùy chọn của **một request cụ thể**, bao gồm tên execution profile.
+A **PreparedStatement** is prepared from a fixed CQL query and reused across many parameter values. A **BoundStatement** holds bound values and options for **one specific request**, including the execution profile name.
 
 ~~~mermaid
 flowchart LR
-    A[CQL có bind markers] --> B[session.prepare]
-    B --> C[PreparedStatement dùng lại]
+    A[CQL with bind markers] --> B[session.prepare]
+    B --> C[Reusable PreparedStatement]
     C --> D1[bind tenant A / order X]
     C --> D2[bind tenant B / order Y]
     D1 --> E1[BoundStatement + point_read]
@@ -277,9 +277,9 @@ flowchart LR
     E2 --> F
 ~~~
 
-### 6.1. Đọc một đơn với `point_read`
+### 6.1. Reading a single order with `point_read`
 
-Một DAO sử dụng `CqlSession` dùng chung và chuẩn bị statement khi được khởi tạo:
+A DAO uses the shared `CqlSession` and prepares the statement during initialization:
 
 ~~~java
 package example.orders;
@@ -329,28 +329,28 @@ public final class OrderPointReader {
 }
 ~~~
 
-`PreparedStatement` được giữ để tái sử dụng; **mỗi lượt đọc sinh một `BoundStatement` mới** với `tenantId`, `orderId` cụ thể. Profile được đặt trên bound statement **trước khi gọi `execute`**.
+`PreparedStatement` is retained for reuse; **each read creates a new `BoundStatement`** with concrete `tenantId` and `orderId`. The profile is attached to the bound statement **before calling `execute`**.
 
-Java Driver 4 dùng kiểu statement **bất biến** cho các triển khai dựng sẵn: `setExecutionProfileName` và `setIdempotent` trả về **một instance mới**, không sửa trực tiếp biến cũ. Nếu viết:
+Java Driver 4 uses **immutable** statement types for its built-in implementations: `setExecutionProfileName` and `setIdempotent` return **a new instance**, rather than mutating the existing variable in place. If you write:
 
 ~~~java
 BoundStatement bound = selectById.bind(tenantId, orderId);
-bound.setExecutionProfileName("point_read"); // Bỏ qua giá trị trả về: sai.
-session.execute(bound);                     // Vẫn có thể dùng default profile.
+bound.setExecutionProfileName("point_read"); // Return value discarded: bug.
+session.execute(bound);                     // Still uses the default profile.
 ~~~
 
-thì tên profile có thể **không được áp dụng**. Phải viết:
+then the profile name may **not be applied**. You must write:
 
 ~~~java
 bound = bound.setExecutionProfileName("point_read");
 session.execute(bound);
 ~~~
 
-Trong ví dụ đọc một đơn, `setIdempotent(true)` hợp lý vì câu `SELECT` này không gây mutation. Tuy nhiên **đọc cùng một partition** không nhất thiết trả cùng dữ liệu nếu writer cập nhật đồng thời: idempotence ở đây nói về **tác dụng của việc thực thi lặp lại**, không phải snapshot bất biến.
+In this single-order read example, `setIdempotent(true)` makes sense because `SELECT` performs no mutation. However, **reading the same partition** does not guarantee returning identical data if writers update concurrently: idempotence here refers to **the side-effect safety of repeated execution**, not an immutable snapshot.
 
-### 6.2. Cùng PreparedStatement có thể dùng profile khác
+### 6.2. The same PreparedStatement can use different profiles
 
-`PreparedStatement` mô tả CQL và metadata của các bind markers. Tên profile thuộc request/statement; cùng prepared statement có thể bind nhiều lần và gắn profile khác nhau khi nghiệp vụ thật sự yêu cầu:
+`PreparedStatement` describes the CQL and bind-marker metadata. The profile name belongs to the request/statement; the same prepared statement can be bound repeatedly with different profiles when business needs genuinely require it:
 
 ~~~java
 BoundStatement standardRead = selectById.bind(tenantId, orderId)
@@ -360,11 +360,11 @@ BoundStatement slowerDiagnosticRead = selectById.bind(tenantId, orderId)
         .setExecutionProfileName("timeline_read");
 ~~~
 
-Đây chỉ minh họa cơ chế. Không nên tùy tiện chọn profile `timeline_read` cho point read trong production nếu chưa có lý do và benchmark. Profile là **chính sách thực thi**; chuẩn bị lại nguyên CQL chỉ để thay timeout thường không cần thiết.
+This merely illustrates the mechanism. Do not casually pick `timeline_read` for point reads in production without justification and benchmarks. Profiles represent **execution policies**; re-preparing the exact same CQL just to change a timeout is usually unnecessary.
 
-### 6.3. Dùng `setExecutionProfile` khi đã có object
+### 6.3. Using `setExecutionProfile` when you already hold the object
 
-Driver còn hỗ trợ:
+The driver also supports:
 
 ~~~java
 DriverExecutionProfile profile =
@@ -374,11 +374,11 @@ BoundStatement bound = selectById.bind(tenantId, orderId)
         .setExecutionProfile(profile);
 ~~~
 
-`setExecutionProfileName(String)` thường đơn giản khi profile đã được khai báo trong HOCON. `setExecutionProfile(DriverExecutionProfile)` hữu ích khi cần truyền object đã được lấy từ cấu hình. Tránh tự sinh hàng nghìn derived profiles cho từng request; mỗi profile phái sinh có thể tăng chi phí cấu hình và khó quan sát.
+`setExecutionProfileName(String)` is usually simpler when profiles are declared in HOCON. `setExecutionProfile(DriverExecutionProfile)` is useful when passing a resolved config object. Avoid generating thousands of derived profiles per request; each derived profile increases configuration overhead and harms observability.
 
-## 7. Profile cho lịch sử và phân trang
+## 7. Profiles for timeline reads and pagination
 
-Với bảng `orders_by_customer_month`, chuẩn bị truy vấn cố định và gắn `timeline_read`:
+For `orders_by_customer_month`, prepare a fixed query and attach `timeline_read`:
 
 ~~~java
 import java.time.LocalDate;
@@ -414,33 +414,33 @@ public class OrderTimelineReader {
 }
 ~~~
 
-Trong cấu hình minh họa, `timeline_read` có `page-size = 100`. Điều đó nghĩa là driver yêu cầu dữ liệu theo **trang có mục tiêu 100 hàng**, **không phải** tự động giới hạn toàn bộ kết quả ở 100 hàng. Khi duyệt `ResultSet` đồng bộ, driver có thể tự fetch các trang tiếp theo.
+In the illustrative configuration, `timeline_read` has `page-size = 100`. That means the driver requests data in **pages targeting 100 rows**, **not** that the total result set is capped at 100 rows. While iterating a synchronous `ResultSet`, the driver automatically fetches subsequent pages.
 
-Nếu API yêu cầu **tối đa 50 đơn mới nhất**, CQL có thể thêm `LIMIT 50` vào câu được prepare. Nếu API yêu cầu một cursor nhiều trang, phải sử dụng **paging state** và chỉ tiêu thụ phần trang phù hợp. Đừng chỉ `setPageSize(50)` rồi duyệt toàn bộ `ResultSet` và nghĩ rằng chỉ có 50 hàng.
+If the API requires **at most the 50 newest orders**, include `LIMIT 50` in the prepared CQL. If the API needs multi-page cursor navigation, use **paging state** and consume only the requested page slice. Never call `setPageSize(50)`, iterate the whole `ResultSet`, and assume there are only 50 rows.
 
-| Khái niệm | Vai trò | Không làm được |
+| Concept | Role | What it cannot do |
 |---|---|---|
-| `LIMIT 50` | Giới hạn tổng số hàng của truy vấn | Không phải cursor trang kế tiếp |
-| Profile `page-size = 100` | Kích thước yêu cầu trang mặc định của driver | Không hạn chế tổng số hàng |
-| Statement `.setPageSize(50)` | Override page size cho một request | Không bảo đảm chỉ có một lần network fetch |
-| Paging state | Theo dõi vị trí tiếp tục của một truy vấn phù hợp | Không dùng chung tùy ý giữa customer, tháng hoặc CQL khác |
+| `LIMIT 50` | Caps total rows returned by the query | Not a next-page cursor |
+| Profile `page-size = 100` | Default driver page request size | Does not cap total row count |
+| Statement `.setPageSize(50)` | Overrides page size for one request | Does not guarantee a single network fetch |
+| Paging state | Tracks continuation position for a matching query | Cannot be shared arbitrarily across customers, months, or different CQL |
 
-**Không có OFFSET theo kiểu SQL quan hệ để nhảy trực tiếp tới trang 10000.** Nếu muốn duyệt nhiều tháng hoặc nhiều partition, ứng dụng phải quản lý cursor của từng truy vấn và cách hợp nhất kết quả. Profile không tự tạo một thứ tự toàn cục giữa các partition.
+**There is no relational-SQL-style `OFFSET` to jump straight to page 10000.** To scan across multiple months or partitions, the application must manage per-query cursors and result merging. Profiles do not establish a global ordering across partitions.
 
-### 7.1. Thứ tự ưu tiên khi có page size ở statement
+### 7.1. Precedence when page size is set on the statement
 
 ~~~java
 BoundStatement request =
         byCustomerMonth.bind(tenantId, customerId, firstDayOfMonth)
                 .setExecutionProfileName("timeline_read")
-                .setPageSize(25); // Ghi đè page-size = 100 của profile.
+                .setPageSize(25); // Overrides the profile's page-size = 100.
 ~~~
 
-Phương thức `setPageSize(25)` hữu ích khi một endpoint đã xác định page size riêng và có kiểm soát. Nhưng đặt nhiều override khác nhau khắp service sẽ làm mất lợi ích quản lý tập trung của named profiles; nên thống nhất chính sách ở tầng API.
+Calling `setPageSize(25)` is helpful when an endpoint controls its own page size explicitly. However, scattering different overrides across services erodes the centralized governance of named profiles; standardize policies at the API layer.
 
-## 8. Profile cho thao tác ghi: consistency không phải idempotency
+## 8. Profiles for writes: consistency is not idempotency
 
-Ví dụ lệnh ghi:
+Write statement example:
 
 ~~~sql
 UPDATE orders_by_id
@@ -448,7 +448,7 @@ SET status = ?, updated_at = ?
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Đặt profile `state_write`:
+Applying the `state_write` profile:
 
 ~~~java
 import java.time.Instant;
@@ -481,26 +481,26 @@ public class OrderStateWriter {
 }
 ~~~
 
-Ở đây chỉ gắn `setIdempotent(true)` khi **cùng command** thực sự gửi lại **cùng khóa, trạng thái và timestamp đã được cố định trước đó**, không có counter/list append hoặc thao tác tạo ID mới. Không sinh `Instant.now()` bên trong mỗi lần retry để rồi cho rằng request không đổi.
+Here `setIdempotent(true)` is set only when **the exact same command** resends **the exact same key, status, and pre-fixed timestamp**, with no counter increments, list appends, or new ID generation. Never generate `Instant.now()` inside each retry attempt and assume the request is unchanged.
 
-Tuy nhiên, idempotence không đồng nghĩa **an toàn trước mọi race condition**. Nếu các trạng thái `NEW → PAID → SHIPPED` được nhiều writer gửi không theo thứ tự, một lệnh ghi `PAID` cũ có thể đến muộn. Khi cần ràng buộc tiến trình trạng thái, phải bổ sung version/conditional write và cơ chế đồng bộ phù hợp.
+Moreover, idempotence does not mean **immunity to race conditions**. If transitions `NEW → PAID → SHIPPED` arrive out of order from multiple writers, a stale `PAID` write can arrive late. When state transition ordering must be enforced, add versioning/conditional writes and proper synchronization.
 
-### 8.1. Khi nào không được đặt idempotent=true?
+### 8.1. When must idempotent=true NOT be set?
 
-| Statement | Có nên đánh dấu idempotent? | Lý do |
+| Statement | Should it be marked idempotent? | Reason |
 |---|---|---|
-| `SELECT ... WHERE full_partition_key` | Thông thường **có** | Đọc không tạo mutation |
-| `UPDATE ... SET status = 'PAID'` cùng khóa/payload | Có thể, nếu không có ngữ nghĩa cạnh tranh đặc biệt | Ghi lại cùng giá trị theo command |
-| `UPDATE counter = counter + 1` | **Không** | Chạy hai lần tăng hai lần |
-| `UPDATE list_col = list_col + [value]` | **Không** | Retry có thể thêm trùng |
-| `INSERT` với `now()` hoặc UUID mới mỗi lần retry | **Không** theo logic command | Mỗi lần có thể tạo khóa khác |
-| LWT phụ thuộc trạng thái hiện tại | Cần đánh giá riêng | Retry có thể nhận `[applied]=false` sau lần đầu thành công |
+| `SELECT ... WHERE full_partition_key` | Usually **yes** | Reads perform no mutation |
+| `UPDATE ... SET status = 'PAID'` with same key/payload | Possibly, absent special concurrency semantics | Re-applies the same command value |
+| `UPDATE counter = counter + 1` | **No** | Running twice increments twice |
+| `UPDATE list_col = list_col + [value]` | **No** | Retries can append duplicates |
+| `INSERT` using `now()` or a fresh UUID per retry | **No** per command logic | Each attempt may generate a different key |
+| LWT depending on current state | Evaluate case-by-case | A retry may see `[applied]=false` after the first attempt succeeded |
 
-Driver có tùy chọn `basic.request.default-idempotence` để xác định giá trị mặc định khi statement **chưa** được đánh dấu. Đặt mặc định `false` là lựa chọn phòng thủ; trên statement được chứng minh an toàn, đặt `setIdempotent(true)` rõ ràng. Idempotence liên quan đến khả năng driver retry/speculative execution; đánh dấu sai có thể dẫn đến thay đổi dữ liệu ngoài dự kiến.
+The driver's `basic.request.default-idempotence` option supplies the fallback when a statement has **not** been marked explicitly. Defaulting to `false` is a defensive choice; mark statements `setIdempotent(true)` explicitly only when proven safe. Idempotence governs driver retries and speculative executions; mislabeling a statement can corrupt data unexpectedly.
 
-## 9. Conditional write và serial consistency
+## 9. Conditional writes and serial consistency
 
-LWT hỗ trợ thao tác có điều kiện:
+LWT supports conditional mutations:
 
 ~~~sql
 UPDATE orders_by_id
@@ -509,7 +509,7 @@ WHERE tenant_id = ? AND order_id = ?
 IF status = 'NEW';
 ~~~
 
-Với `conditional_write`, HOCON ví dụ có:
+With `conditional_write`, the example HOCON has:
 
 ~~~hocon
 profiles {
@@ -521,9 +521,9 @@ profiles {
 }
 ~~~
 
-`LOCAL_SERIAL` phục vụ **pha serial** của thao tác LWT trong datacenter phù hợp. `LOCAL_QUORUM` ở đây là consistency thông thường của statement. Cả hai phải phù hợp với replication, topology và yêu cầu tính nhất quán; không phải giá trị hợp lệ tuyệt đối cho mọi cluster.
+`LOCAL_SERIAL` serves the **serial phase** of LWT operations within the local datacenter. `LOCAL_QUORUM` here is the statement's regular consistency level. Both must align with replication, topology, and consistency requirements; neither is an absolute default for every cluster.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -543,18 +543,18 @@ if (outcome == null) {
 
 boolean applied = outcome.getBoolean("[applied]");
 if (!applied) {
-    // Trạng thái hiện tại không thỏa điều kiện hoặc dữ liệu đã thay đổi.
-    // Xử lý domain conflict / retry theo quy tắc nghiệp vụ.
+    // Current state did not match condition or data changed concurrently.
+    // Handle domain conflict / retry per business rules.
 }
 ~~~
 
-Không diễn giải `applied=false` thành “lệnh ghi chắc chắn chưa từng thành công ở lần thử trước”. Nếu lần đầu thành công nhưng response bị mất, lần retry có thể gặp trạng thái `PAID` và trả false. Cần idempotency key, đọc lại trạng thái hoặc quy trình đối soát theo hợp đồng nghiệp vụ.
+Never interpret `applied=false` as "the write definitely never succeeded on the prior attempt." If the first attempt succeeded but its response was lost, a retry may encounter status `PAID` and return `false`. Use idempotency keys, state re-reads, or reconciliation workflows per your business contract.
 
-**Profile không biến UPDATE vô điều kiện thành LWT**: phần `IF` phải xuất hiện trong CQL. Ngược lại, chỉ gắn profile `conditional_write` lên một `SELECT` không tạo hành vi compare-and-set.
+**A profile does not turn an unconditional UPDATE into an LWT**: the `IF` clause must be present in the CQL. Conversely, attaching `conditional_write` to a plain `SELECT` does not introduce compare-and-set behavior.
 
-## 10. Dùng execution profile từ CqlTemplate
+## 10. Using execution profiles from CqlTemplate
 
-Trong Spring Data Cassandra, `CqlTemplate`/`CqlOperations` làm việc với CQL và `RowMapper`. Khi cần điều khiển chính xác profile trên từng statement, có thể tự prepare/bind bằng Java Driver rồi truyền **`BoundStatement`** vào overload `query(Statement<?>, RowMapper<T>)` của `CqlOperations`.
+In Spring Data Cassandra, `CqlTemplate`/`CqlOperations` works with CQL and `RowMapper`. When you need exact profile control per statement, prepare/bind via the Java Driver and pass a **`BoundStatement`** into `CqlOperations`'s `query(Statement<?>, RowMapper<T>)` overload.
 
 ~~~java
 import java.math.BigDecimal;
@@ -598,9 +598,9 @@ public class OrderCqlReader {
 }
 ~~~
 
-Overload `cql.query(bound, MAPPER)` thực thi statement do ứng dụng cung cấp; các thuộc tính đã gắn trên `BoundStatement` được truyền qua đường gọi trực tiếp tới driver. Việc chọn statement có sẵn cũng cho phép kiểm soát rõ ràng bind markers, thay vì nối trực tiếp các giá trị người dùng vào chuỗi CQL.
+`cql.query(bound, MAPPER)` executes the application-supplied statement; options attached to `BoundStatement` flow straight through to the driver call. Using a prepared statement also keeps bind markers strictly controlled instead of concatenating user values into CQL strings.
 
-Spring Data Cassandra còn hỗ trợ overload với `PreparedStatementCreator` và `PreparedStatementBinder`, ví dụ:
+Spring Data Cassandra also supports overloads taking `PreparedStatementCreator` and `PreparedStatementBinder`, for example:
 
 ~~~java
 List<OrderSnapshot> rows = cql.query(
@@ -613,74 +613,74 @@ List<OrderSnapshot> rows = cql.query(
         MAPPER);
 ~~~
 
-Mẫu này vẫn giữ `CqlTemplate` thực hiện mapping/exception translation. Java Driver 4 có cache cho prepared statements nên prepare cùng query cố định không nhất thiết gửi lại PREPARE tới server mỗi lần; tuy vậy, một DAO/bean giữ statement cố định vẫn giúp code thể hiện rõ quyền sở hữu và ý định.
+This pattern keeps `CqlTemplate` handling row mapping and exception translation. Java Driver 4 caches prepared statements, so preparing the same fixed query does not necessarily send a new `PREPARE` to the server every time; even so, holding fixed statements in a DAO/bean expresses ownership and intent more clearly.
 
-### 10.1. Còn CassandraTemplate và repository?
+### 10.1. What about CassandraTemplate and repositories?
 
-`CassandraTemplate`/`CassandraOperations` làm việc ở mức entity, thường tự sinh CQL và sử dụng prepared statements. Repository xây trên các abstraction đó. Nhưng **không mặc nhiên có một annotation `@Query(profile="point_read")` phổ quát** làm driver tự chọn named profile.
+`CassandraTemplate`/`CassandraOperations` operates at the entity level, generally generating CQL and using prepared statements automatically. Repositories build atop those abstractions. However, **there is no universal `@Query(profile="point_read")` annotation** that makes the driver pick a named profile automatically.
 
-Khi profile là yêu cầu của một truy vấn riêng:
+When a specific query requires a profile:
 
-- Dùng `CqlOperations` với `BoundStatement` đã chọn profile như ví dụ.
-- Hoặc dùng `CqlSession` trực tiếp với prepared/bound statement.
-- Với `CassandraTemplate` phiên bản đang dùng, kiểm tra rõ overload `Statement` và cách template prepare/bind để tránh giả định rằng mọi tùy chọn gắn trên `SimpleStatement` luôn được bảo toàn.
-- Tổ chức lớp DAO hoặc custom repository phân nhóm truy vấn để profile không bị bỏ sót.
+- Use `CqlOperations` with a `BoundStatement` specifying the profile as shown above.
+- Or use `CqlSession` directly with prepared/bound statements.
+- With your version of `CassandraTemplate`, inspect `Statement` overloads and how the template prepares/binds so you do not assume every option set on a `SimpleStatement` is always preserved.
+- Organize DAOs or custom repositories by query group so profiles are never accidentally omitted.
 
-**Điều quan trọng:** sử dụng profile trong một đoạn code phải được **kiểm chứng thực tế**. Nếu chỉ gọi `template.select(Query, Entity.class)`, không thể tự kết luận statement bên dưới đã mang tên `timeline_read` chỉ vì tên service là TimelineService.
+**Important:** using a profile in code must be **verified in practice**. Simply calling `template.select(Query, Entity.class)` does not mean the underlying statement uses `timeline_read` just because the service is named `TimelineService`.
 
-## 11. Thứ tự ưu tiên và những hiểu lầm về profile
+## 11. Precedence and misconceptions about profiles
 
-Một request có thể nhận thông số từ nhiều nơi:
+A request can inherit or receive settings from multiple layers:
 
 ~~~text
 Driver configuration:
    default profile
         |
         v
-   named profile (nếu có)
+   named profile (if specified)
         |
         v
-   tùy chọn đặt trực tiếp trên Statement (nếu có)
+   options set directly on Statement (if specified)
         |
         v
-   request gửi tới cluster
+   request sent to cluster
 ~~~
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Không đặt tên profile | Dùng default profile |
-| `setExecutionProfileName("point_read")` | Dùng named profile đó |
-| `point_read` không khai báo page size | Kế thừa page size từ default |
-| Bound statement gắn profile rồi `.setPageSize(10)` | Page size của statement được ưu tiên |
-| Có profile timeout 500ms, server đang chậm | Request có thể timeout; server không tự nhanh hơn |
-| Profile `LOCAL_QUORUM` nhưng keyspace thiếu replica khả dụng | Request có thể thất bại vì không đạt consistency |
-| Gắn profile lên query thiếu partition key | Cassandra vẫn có thể từ chối hoặc query rất tốn kém |
-| Tạo 100 profile chỉ khác timeout nhỏ lẻ | Làm phức tạp cấu hình/quan sát, chưa chắc tăng hiệu năng |
+| No profile name set | Uses default profile |
+| `setExecutionProfileName("point_read")` | Uses that named profile |
+| `point_read` omits page size | Inherits page size from default |
+| Bound statement sets profile then `.setPageSize(10)` | Statement's page size takes precedence |
+| Profile has 500ms timeout while server is slow | Request may time out; server does not speed up automatically |
+| Profile uses `LOCAL_QUORUM` while keyspace lacks available replicas | Request may fail to achieve consistency |
+| Profile attached to query missing partition key | Cassandra may still reject it or run an expensive scan |
+| Creating 100 profiles differing only by minor timeout tweaks | Complicates config/observability without necessarily improving performance |
 
-Không nên coi tên profile là **nhãn nghiệp vụ** được Cassandra hiểu. Cluster không biết `point_read` nghĩa là “SLA dưới 100ms”; driver chỉ áp dụng những tùy chọn đã được định nghĩa.
+Do not treat a profile name as a **business label understood by Cassandra**. The cluster does not know `point_read` means "SLA under 100ms"; the driver simply applies the configured options.
 
-### 11.1. Request timeout và khởi tạo session
+### 11.1. Request timeout vs. session initialization
 
-Request timeout của driver liên quan thời gian thực thi **một request**; nó không thay thế cấu hình connect timeout, TLS handshake, authentication hoặc session initialization. Một lỗi do contact points không truy cập được, local datacenter sai hay keyspace chưa tồn tại không được khắc phục bằng cách tăng `point_read.basic.request.timeout`.
+The driver's request timeout governs **a single request's execution time**; it does not replace connect timeouts, TLS handshakes, authentication, or session initialization settings. Failures caused by unreachable contact points, a wrong local datacenter, or a missing keyspace cannot be fixed by raising `point_read.basic.request.timeout`.
 
-### 11.2. Profile không thay thế quản lý tài nguyên ứng dụng
+### 11.2. Profiles do not replace application resource management
 
-Nếu 10.000 request `timeline_read` cùng được gửi tới một hot partition, dù page size nhỏ vẫn có thể gây áp lực lớn lên Cassandra. Cần giới hạn concurrency, backpressure/rate limit, time bucketing, phù hợp partition key, timeout và cơ chế retry có kiểm soát.
+If 10,000 `timeline_read` requests hit a single hot partition at once, even a small page size can overload Cassandra. You still need concurrency limits, backpressure/rate limiting, time bucketing, proper partition keys, timeouts, and controlled retries.
 
-Nhóm truy vấn nặng có thể cần worker pool/bộ giới hạn tải riêng ở ứng dụng hoặc dịch vụ xử lý khác. Execution profile **không tự dành riêng CPU, I/O hay replica** cho nhóm ấy.
+Heavy query groups may need dedicated worker pools or load shedders in the application or separate services. Execution profiles **do not automatically reserve dedicated CPU, I/O, or replicas** for a group.
 
-## 12. Kiểm thử và quan sát hiệu năng theo profile
+## 12. Testing and observing performance by profile
 
-Để chứng minh profile hoạt động đúng, không chỉ kiểm tra có tên trong file cấu hình. Một kế hoạch validation có thể chia ba lớp:
+To prove a profile works as intended, do more than check that its name appears in a config file. A validation plan can span three layers:
 
-### 12.1. Kiểm tra cấu hình
+### 12.1. Configuration verification
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
-// Trong một integration test có inject CqlSession session:
+// Inside an integration test with CqlSession session injected:
 @Test
 void namedProfilesHaveExpectedSettings() {
     var config = session.getContext().getConfig();
@@ -697,61 +697,61 @@ void namedProfilesHaveExpectedSettings() {
 }
 ~~~
 
-Đây là **khung test minh họa**: cần các import, fixture session và cấu hình HOCON được nạp trong test. Nó chưa phải kết quả test đã chạy trong phạm vi STEP 4.
+This is an **illustrative test skeleton**: it requires imports, session fixtures, and HOCON config loaded in tests. It does not represent a test run executed within STEP 4.
 
-### 12.2. Kiểm tra câu CQL thực thi
+### 12.2. Executing query verification
 
-- Seed dữ liệu vào `orders_by_id` và `orders_by_customer_month` với cùng `tenant_id`, nhiều khách và nhiều tháng.
-- Với `point_read`, đọc đúng một hàng theo `(tenant_id, order_id)`; không quét toàn bảng.
-- Với `timeline_read`, đọc đúng một partition, kiểm tra thứ tự clustering và trang tiếp theo nếu có.
-- Với `state_write`, cố tình thử retry **cùng ID/payload**, rồi kiểm tra cả các access tables cần được cập nhật.
-- Với `conditional_write`, kiểm tra `[applied]` ở cả trường hợp trạng thái đúng và sai, cùng trường hợp timeout có kết quả chưa rõ.
-- So sánh kết quả qua CQL trực tiếp và `CassandraTemplate` nếu cùng bảng/đường đọc.
+- Seed `orders_by_id` and `orders_by_customer_month` with the same `tenant_id`, multiple customers, and multiple months.
+- For `point_read`, verify single-row lookup by `(tenant_id, order_id)`; no full-table scans.
+- For `timeline_read`, read a single partition, verify clustering order, and verify subsequent pages if present.
+- For `state_write`, deliberately test retrying **with the same ID/payload**, and check any secondary access tables that must be updated.
+- For `conditional_write`, test `[applied]` for both matching and non-matching states, plus ambiguous timeout scenarios.
+- Compare direct CQL results against `CassandraTemplate` when querying the same table/access path.
 
-Test dùng CQL/Java Driver thực hoặc Cassandra instance dành cho integration test. Unit test chỉ mock `CqlSession` chưa chứng minh HOCON được nạp, keyspace tồn tại hay consistency được cluster áp dụng.
+Run tests against real CQL/Java Driver and a Cassandra integration test instance. Unit tests that only mock `CqlSession` do not prove HOCON was loaded, the keyspace exists, or consistency is satisfied by the cluster.
 
-### 12.3. Theo dõi theo nhóm truy vấn
+### 12.3. Monitoring by query group
 
-| Chỉ số | Nhóm nào cần quan sát | Cách sử dụng |
+| Metric | Which group to watch | How to use it |
 |---|---|---|
-| p50/p95/p99 latency | Mọi profile | So với SLO tương ứng, không chỉ so giá trị trung bình |
-| Timeout/error rate | Point read, timeline, write | Phân biệt timeout, unavailable, lỗi bind và lỗi schema |
-| Số request đang bay | Timeline và nhóm nặng | Kiểm tra giới hạn tải và backpressure |
-| Số trang/fetch | Timeline read | Kiểm tra page size và kích thước payload |
-| Retry/speculative execution | Nhóm được phép idempotent | Tránh amplification khi cluster chậm |
-| Hot partitions/tombstones | Những đường đọc có lịch sử dài | Xem lại mô hình bảng, bucket và TTL |
-| LWT latency và `[applied]` | Conditional write | Tách conflict hợp lệ khỏi lỗi hạ tầng |
+| p50/p95/p99 latency | All profiles | Compare against each group's SLO, not just averages |
+| Timeout/error rate | Point read, timeline, write | Separate timeouts, unavailable errors, bind errors, and schema errors |
+| In-flight requests | Timeline and heavy groups | Verify load limits and backpressure |
+| Pages / fetches per query | Timeline read | Check page size and payload size |
+| Retries / speculative executions | Idempotent-enabled groups | Prevent amplification during cluster slowdowns |
+| Hot partitions / tombstones | Long-history read paths | Revisit table design, bucketing, and TTLs |
+| LWT latency and `[applied]` | Conditional write | Separate valid domain conflicts from infrastructure errors |
 
-Thống kê nên được gắn vào tên **nhóm truy vấn hoặc profile** với cardinality được kiểm soát. Không gắn trực tiếp `customerId`, `orderId` hoặc giá trị nhạy cảm vào metrics label. Khi benchmark, thay đổi một nhóm tùy chọn có chủ đích, ghi nhận trước/sau và đo cả tài nguyên cluster chứ không chỉ độ trễ tại client.
+Attach metrics to **query group or profile names** with bounded cardinality. Never put `customerId`, `orderId`, or sensitive values into metric labels. When benchmarking, change one option group intentionally, record before/after measurements, and monitor cluster resources as well as client latency.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Có profile trong HOCON nhưng không đặt trên statement | Request chạy theo default | Gắn `setExecutionProfileName` trên bound statement |
-| Gọi setter nhưng bỏ qua object trả về | Statement cũ không đổi | Reassign hoặc chain các setter |
-| Sai tên profile `point-read`/`point_read` | Không chọn được profile đã cấu hình | Kiểm tra runtime `getProfile(name)` và test |
-| Dùng `setPageSize(50)` như `LIMIT 50` | Driver có thể fetch thêm nhiều trang | Dùng CQL LIMIT hoặc cursor paging đúng nghĩa |
-| Tăng timeout để sửa truy vấn thiếu partition key | Hệ thống vẫn quét dữ liệu hoặc timeout | Sửa schema/đường truy vấn |
-| Đánh dấu mọi write là idempotent | Counter/list append có thể bị lặp | Đánh giá từng CQL/command |
-| Dùng LWT nhưng bỏ qua `[applied]` | Không phân biệt conflict với thành công | Đọc kết quả điều kiện và xử lý nghiệp vụ |
-| Mặc định `LOCAL_QUORUM` là luôn có 2 replica | Sai nếu RF/topology khác | Kiểm tra replication trong local DC |
-| Cho rằng Spring repository tự chọn profile | Query không có profile mong đợi | Custom repository/DAO với statement được kiểm soát |
-| Quá nhiều profile gần giống nhau | Khó maintain, đo và triển khai | Phân nhóm theo SLA/semantics thật |
-| Nhầm `request.timeout` với connect timeout | Chẩn đoán sai lỗi bootstrap | Kiểm tra từng tầng kết nối và driver |
-| Thử nghiệm trên production không có rate limit | Làm tăng tải/độ trễ của cluster | Benchmark trong môi trường có kiểm soát |
+| Defining a profile in HOCON without setting it on statements | Requests fall back to default | Call `setExecutionProfileName` on bound statements |
+| Calling setter and discarding the returned object | Old statement stays unchanged | Reassign or chain setter calls |
+| Misspelling profile name `point-read` vs. `point_read` | Fails to select configured profile | Check `getProfile(name)` at runtime and in tests |
+| Treating `setPageSize(50)` as `LIMIT 50` | Driver can fetch additional pages | Use CQL `LIMIT` or proper cursor paging |
+| Raising timeout to fix a query missing partition key | Still scans data or times out | Fix schema and query access path |
+| Marking all writes idempotent | Counters/list appends can duplicate | Evaluate each CQL/command individually |
+| Using LWT while ignoring `[applied]` | Cannot tell conflicts from successes | Inspect conditional outcome and handle business logic |
+| Assuming `LOCAL_QUORUM` always means 2 replicas | Wrong if RF/topology differs | Check replication in the local DC |
+| Assuming Spring repository picks profiles automatically | Queries lack expected profile | Use custom repository/DAO with controlled statements |
+| Too many nearly identical profiles | Hard to maintain, measure, and deploy | Group by real SLAs and semantics |
+| Confusing `request.timeout` with connect timeout | Misdiagnoses bootstrap failures | Check each connection and driver layer |
+| Running benchmarks in production without rate limits | Drives up cluster load and latency | Benchmark in a controlled environment |
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercise
 
-Một hệ thống logistics có ba yêu cầu:
+A logistics system has three endpoints:
 
 ~~~text
-GET  /packages/{packageId}                    → xem trạng thái hiện tại
-GET  /packages/{packageId}/scans?day=2026-11-25 → 50 lần quét mới nhất
-POST /packages/{packageId}/scans                → ghi sự kiện quét
+GET  /packages/{packageId}                      → inspect current state
+GET  /packages/{packageId}/scans?day=2026-11-25 → 50 latest scan events
+POST /packages/{packageId}/scans                → record a scan event
 ~~~
 
-Hai bảng tương ứng:
+Two corresponding tables:
 
 ~~~sql
 CREATE TABLE packages_by_id (
@@ -770,16 +770,16 @@ CREATE TABLE scans_by_package_day (
 ) WITH CLUSTERING ORDER BY (scanned_at DESC, scan_id ASC);
 ~~~
 
-Hãy:
+Tasks:
 
-1. Thiết kế named profiles `package_point_read`, `package_timeline_read`, `package_write` dựa trên ba nhóm thao tác, với timeout và page size minh họa.
-2. Viết `PreparedStatement` cho point read, timeline và insert event; chỉ ra đúng thành phần partition key của từng bảng.
-3. Trên mỗi `BoundStatement`, gọi `setExecutionProfileName(...)` và giải thích vì sao phải giữ object trả về.
-4. Đánh giá idempotence của `INSERT` khi retry dùng **cùng** `scan_id` và `scanned_at`, so với sinh `scan_id` mới trên mỗi lượt thử.
-5. Phân biệt `setPageSize(50)` với `LIMIT 50` nếu API chỉ cần 50 sự kiện mới nhất.
-6. Giải thích vì sao nếu một package có hàng triệu lần quét/ngày, sửa timeout không đủ; hãy đề xuất bucket theo giờ hoặc shard có cân nhắc chi phí đọc.
+1. Design named profiles `package_point_read`, `package_timeline_read`, and `package_write` for the three operation groups, with illustrative timeouts and page sizes.
+2. Write `PreparedStatement`s for point read, timeline read, and event insert; identify the exact partition key components for each table.
+3. On each `BoundStatement`, call `setExecutionProfileName(...)` and explain why you must capture the returned object.
+4. Evaluate the idempotency of `INSERT` when retrying with the **same** `scan_id` and `scanned_at` versus generating a new `scan_id` per attempt.
+5. Contrast `setPageSize(50)` with `LIMIT 50` when the API only needs the 50 latest events.
+6. Explain why raising timeouts is insufficient if one package accumulates millions of scans per day; propose hourly bucketing or sharding while weighing read costs.
 
-Một hướng giải khởi đầu:
+A starting solution outline:
 
 ~~~java
 PreparedStatement scanQuery = session.prepare(
@@ -791,43 +791,43 @@ BoundStatement request = scanQuery.bind(packageId, scanDay)
         .setIdempotent(true);
 
 ResultSet result = session.execute(request);
-// Tiêu thụ tối đa 50 hàng vì CQL đã có LIMIT 50.
+// Consumes at most 50 rows because CQL already specifies LIMIT 50.
 ~~~
 
-`packageId` là `UUID`, `scanDay` là `LocalDate` và `session` là `CqlSession` đã được tạo sẵn. Khi triển khai, phải khai báo profile `package_timeline_read` trong driver config (khác tên ví dụ `timeline_read` ở phần trước) và kiểm tra đã được nạp.
+`packageId` is a `UUID`, `scanDay` is a `LocalDate`, and `session` is an existing `CqlSession`. When implementing, declare `package_timeline_read` in the driver config (named differently from `timeline_read` in earlier sections) and verify it is loaded.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Execution profile nằm trong Spring Data annotation hay Cassandra Java Driver?
-2. Nếu `timeline_read` không khai báo `default-idempotence`, nó lấy từ đâu?
-3. `BoundStatement.setExecutionProfileName(...)` có sửa tại chỗ object cũ không?
-4. Một prepared statement có thể được bind nhiều lần cho nhiều tenant và profile khác nhau không?
-5. Profile với page size 100 có tự chặn truy vấn sau đúng 100 hàng không?
-6. Dùng `LOCAL_QUORUM` có tự biến ghi hai bảng projection thành một giao dịch không?
-7. Vì sao không nên đánh dấu phép tăng counter là idempotent?
-8. Tại sao timeout dài hơn không giúp truy vấn `WHERE status=?` trên bảng không có đường đọc theo status?
-9. Lệnh LWT có cần đọc `[applied]` không?
+1. Do execution profiles live in Spring Data annotations or the Cassandra Java Driver?
+2. If `timeline_read` omits `default-idempotence`, where does it get the value?
+3. Does `BoundStatement.setExecutionProfileName(...)` mutate the old object in place?
+4. Can one prepared statement be bound repeatedly for different tenants and profiles?
+5. Does a profile with page size 100 stop a query after exactly 100 rows?
+6. Does `LOCAL_QUORUM` automatically turn writes to two projection tables into a transaction?
+7. Why shouldn't counter increments be marked idempotent?
+8. Why doesn't a longer timeout help a `WHERE status=?` query on a table without a status read path?
+9. Does an LWT command need to read `[applied]`?
 
-**Gợi ý đáp án:** (1) Java Driver; (2) default profile; (3) không với các statement dựng sẵn của Driver 4, phải nhận object trả về; (4) có; (5) không, driver có thể fetch trang tiếp; (6) không; (7) retry tăng thêm; (8) vì chi phí truy cập/schema không thay đổi; (9) có, để phân biệt thao tác được áp dụng hay không.
+**Suggested answers:** (1) Java Driver; (2) the default profile; (3) no for Driver 4 built-in statements—capture the returned object; (4) yes; (5) no, the driver may fetch subsequent pages; (6) no; (7) retries increment again; (8) because access cost and schema remain unchanged; (9) yes, to tell whether the mutation was applied.
 
-## 15. Checklist khi đưa profile vào production
+## 15. Production rollout checklist for profiles
 
-- [ ] Đã phân loại truy vấn theo nhu cầu nghiệp vụ, SLA và đặc tính tải, không theo tên API tùy ý.
-- [ ] Bảng truy cập có partition key và clustering columns phù hợp từng nhóm truy vấn.
-- [ ] Default profile có timeout, consistency, page size và idempotence mặc định được quyết định rõ.
-- [ ] Named profiles chỉ override những thông số thực sự cần khác.
-- [ ] File HOCON được **driver thực sự nạp**, không chỉ tồn tại trong resources.
-- [ ] Tên profile được xác thực trong integration test/startup.
-- [ ] Mọi setter trên `BoundStatement` giữ object trả về, đặc biệt `setExecutionProfileName`.
-- [ ] `PreparedStatement` được sử dụng lại, bind markers và thứ tự tham số đúng kiểu CQL.
-- [ ] Không đánh dấu idempotent cho counter/list append hoặc mutation không an toàn khi retry.
-- [ ] Hiểu `LOCAL_ONE`, `LOCAL_QUORUM`, `LOCAL_SERIAL` theo topology/keyspace thực tế.
-- [ ] `page-size`, `LIMIT` và paging state được phân biệt rõ trong API.
-- [ ] Không dùng profile để chữa hot partition, sai schema hoặc truy vấn lọc không theo khóa.
-- [ ] Có metrics theo nhóm, giới hạn concurrency, retry/backoff và benchmark trên dữ liệu đại diện.
-- [ ] Có bài kiểm tra `CqlTemplate`/driver và các hành vi LWT, timeout, pagination quan trọng.
+- [ ] Classify queries by business need, SLA, and load characteristics, not arbitrary API names.
+- [ ] Ensure queried tables have partition keys and clustering columns suited to each query group.
+- [ ] Explicitly decide default profile timeout, consistency, page size, and default idempotence.
+- [ ] Have named profiles override only the parameters that truly need to differ.
+- [ ] Confirm the HOCON file is **actually loaded by the driver**, not merely present in resources.
+- [ ] Validate profile names in integration tests and at startup.
+- [ ] Capture the return value of every setter on `BoundStatement`, especially `setExecutionProfileName`.
+- [ ] Reuse `PreparedStatement`s and ensure bind markers and parameter order match CQL types.
+- [ ] Never mark counter/list-append or non-retry-safe mutations as idempotent.
+- [ ] Understand `LOCAL_ONE`, `LOCAL_QUORUM`, and `LOCAL_SERIAL` in your actual topology/keyspace.
+- [ ] Clearly distinguish `page-size`, `LIMIT`, and paging state in API contracts.
+- [ ] Never use profiles to mask hot partitions, flawed schemas, or unkeyed filter scans.
+- [ ] Maintain per-group metrics, concurrency limits, retry/backoff policies, and benchmarks on representative data.
+- [ ] Include tests covering `CqlTemplate`/driver integration and key LWT, timeout, and pagination behaviors.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Cassandra Java Driver 4 — Configuration and Execution Profiles](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/configuration/).
 - [Apache Cassandra Java Driver 4 — Reference Configuration](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/configuration/reference/).

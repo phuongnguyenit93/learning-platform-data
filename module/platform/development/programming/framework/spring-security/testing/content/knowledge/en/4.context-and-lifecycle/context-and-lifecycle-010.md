@@ -1,25 +1,25 @@
-# Ngữ cảnh luồng test không tự đi qua HTTP đến máy chủ chạy thật
+# Test Thread Context Does Not Automatically Travel Over HTTP to a Running Server
 
-Một bài test có thể dùng `@WithMockUser(username = "lan")` và đọc được người dùng `lan` từ `SecurityContextHolder`. Nhưng khi bài test gửi một HTTP request tới ứng dụng đang chạy trên cổng thật, controller vẫn có thể nhận request vô danh hoặc trả `401 Unauthorized`. Đây không phải lỗi ngẫu nhiên: context được gắn vào luồng chạy test không tự trở thành dữ liệu của HTTP request.
+A test may use `@WithMockUser(username = "lan")` and successfully read user `lan` from `SecurityContextHolder`. Yet when that test sends an HTTP request to the application running on a real port, the controller can still receive an anonymous request or return `401 Unauthorized`. This is not a random fluke: a context attached to the test runner thread does not automatically become HTTP request data.
 
-Trong module **SPRING_SECURITY_TESTING**, bài học thuộc chương **Ngữ cảnh và vòng đời**, giải thích ranh giới giữa context của test thread và context của request server. Điểm này rất quan trọng khi chuyển từ `MockMvc` sang kiểm thử tích hợp với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `TestRestTemplate` hoặc `WebTestClient.bindToServer()`. Người học cần biết cách gửi credentials, bearer token, cookie hoặc session qua HTTP thật để kiểm chứng xác thực, phân quyền và bảo vệ HTTP trên ứng dụng Servlet/Reactive.
+In the **SPRING_SECURITY_TESTING** module, this lesson belongs to the **Context and Lifecycle** chapter, explaining the boundary between the test thread's context and the server request's context. This distinction is critical when moving from `MockMvc` to integration tests with `@SpringBootTest(webEnvironment = RANDOM_PORT)`, `TestRestTemplate`, or `WebTestClient.bindToServer()`. Learners need to know how to send credentials, bearer tokens, cookies, or sessions over real HTTP to verify authentication, authorization, and HTTP protection in Servlet/Reactive applications.
 
-## 1. SecurityContextHolder là trạng thái trong tiến trình, không phải HTTP header
+## 1. SecurityContextHolder Is In-Process State, Not an HTTP Header
 
-Trên ứng dụng Servlet, `SecurityContextHolder` mặc định sử dụng chiến lược `MODE_THREADLOCAL`. Context được lưu gắn với thread đang xử lý. Khi test dùng `@WithMockUser`, listener của Spring Security Test tạo authentication và đặt context cho thread chạy phương thức test.
+In Servlet applications, `SecurityContextHolder` defaults to the `MODE_THREADLOCAL` strategy. The context is stored bound to the currently executing thread. When a test uses `@WithMockUser`, the Spring Security Test listener creates an authentication and sets the context on the thread executing the test method.
 
 ~~~text
-Thread chạy JUnit
+JUnit runner thread
   @WithMockUser("lan")
        │
        ▼
   TestSecurityContextHolder
        │
-       └── SecurityContextHolder (ThreadLocal của test thread)
+       └── SecurityContextHolder (ThreadLocal of the test thread)
                  │
-                 └── test đọc được Authentication "lan"
+                 └── test reads Authentication "lan"
 
-HTTP request gửi qua socket
+HTTP request sent over socket
        │
        ├── URL
        ├── HTTP method
@@ -28,41 +28,41 @@ HTTP request gửi qua socket
        └── body
              │
              ▼
-       Máy chủ nhận request
+       Server receives request
              │
              ▼
-       Thread xử lý request trên server
+       Server request-handling thread
              │
-             └── SecurityContextHolder riêng của request
+             └── Request's own SecurityContextHolder
 ~~~
 
-HTTP chỉ truyền dữ liệu nằm trong request: method, URL, header, cookie và body. `SecurityContextHolder` không tự được tuần tự hóa vào request, không tự thêm `Authorization` header và cũng không gửi `JSESSIONID` sang server.
+HTTP only transmits data contained in the request: method, URL, headers, cookies, and body. `SecurityContextHolder` is not automatically serialized into the request, does not automatically add an `Authorization` header, and does not send `JSESSIONID` to the server.
 
-Ngay cả khi test và server chạy trong cùng một JVM, request qua cổng mạng vẫn đi qua ranh giới HTTP và được server xử lý theo vòng đời request của nó. Thread server không tự đọc ThreadLocal của thread JUnit. Vì vậy:
+Even when the test and server run in the same JVM, a request over a network port crosses the HTTP boundary and is handled by the server under its own request lifecycle. The server thread does not automatically read the JUnit thread's ThreadLocal. Therefore:
 
-- `@WithMockUser` chứng minh test thread có authentication giả lập.
-- `SecurityContextHolder.getContext()` trong test không chứng minh server nhận được người dùng đó.
-- Muốn server xác thực request, test phải gửi thông tin mà cơ chế xác thực của server hiểu được.
-- Muốn tái sử dụng phiên đăng nhập, client phải giữ và gửi lại cookie/session tương ứng.
+- `@WithMockUser` proves the test thread has a mocked authentication.
+- `SecurityContextHolder.getContext()` in the test does not prove the server received that user.
+- For the server to authenticate a request, the test must send data understood by the server's authentication mechanism.
+- To reuse a login session, the client must retain and resend the corresponding cookie/session.
 
-## 2. Phân biệt MockMvc với máy chủ chạy thật
+## 2. Distinguishing MockMvc from a Live Server
 
-Cả `MockMvc` và HTTP client đều có thể gửi request trong test, nhưng chúng đi qua các đường xử lý khác nhau.
+Both `MockMvc` and an HTTP client can send requests in tests, but they travel through different execution paths.
 
-| Đặc điểm | `MockMvc` | HTTP client tới server thật |
+| Aspect | `MockMvc` | HTTP client to a live server |
 | --- | --- | --- |
-| Máy chủ TCP/HTTP đang lắng nghe cổng | Không cần | Có |
-| Cách gọi | Dispatch request giả lập vào Spring MVC trong tiến trình test | Gửi HTTP qua socket tới địa chỉ/cổng server |
-| Thread xử lý | Thường nằm trong quá trình thực thi MockMvc của test | Thread/container xử lý request ở phía server |
-| Context từ `@WithMockUser` | Có thể được cấp vào request qua tích hợp Spring Security Test | Không tự truyền qua mạng |
-| Cách cung cấp danh tính | `user(...)`, `authentication(...)`, `testSecurityContext()` hoặc annotation test đã tích hợp | Authorization header, cookie/session, chứng thư hoặc credential thực |
-| Điều kiểm chứng | Filter chain và authorization trong MVC test context | Hành vi của server khi nhận request HTTP thật |
+| TCP/HTTP server listening on a port | Not required | Yes |
+| How requests are invoked | Dispatches simulated request to Spring MVC inside the test process | Sends HTTP over a socket to the server address/port |
+| Processing thread | Usually runs within MockMvc execution of the test | Server-side request-handling thread/container |
+| Context from `@WithMockUser` | Can be supplied to the request via Spring Security Test integration | Does not automatically travel over the network |
+| How identity is supplied | `user(...)`, `authentication(...)`, `testSecurityContext()`, or integrated test annotations | Authorization header, cookie/session, certificate, or real credentials |
+| What is verified | Filter chain and authorization inside the MVC test context | Server behavior when receiving real HTTP requests |
 
-Với `MockMvc`, `springSecurity()` tích hợp các filter và thành phần test postprocessor cần thiết. `@WithMockUser` có thể cung cấp authentication cho request giả lập vì Spring Security Test chủ động nối context của test với request.
+With `MockMvc`, `springSecurity()` integrates the required filters and test post-processors. `@WithMockUser` can supply authentication to simulated requests because Spring Security Test explicitly bridges the test context into the request.
 
-Với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, Spring Boot khởi động server trên một cổng thật. Một HTTP client kết nối đến cổng đó không được `@WithMockUser` tự động cấp danh tính. Phải gửi thông tin xác thực qua HTTP.
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)`, Spring Boot starts a server on a real port. An HTTP client connecting to that port does not automatically receive an identity from `@WithMockUser`. Authentication details must be sent over HTTP.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 MockMvc test
@@ -75,32 +75,32 @@ MockMvc test
   MockMvc + springSecurity()
        │
        ▼
-  SecurityFilterChain trong MVC test
+  SecurityFilterChain in MVC test
        │
        ▼
   Controller
 
 RANDOM_PORT test
-  @WithMockUser("lan") ──► chỉ đặt context cho test thread
+  @WithMockUser("lan") ──► sets context on test thread only
        │
        ▼
   WebTestClient / TestRestTemplate / HttpClient
-       │  gửi HTTP headers/cookies/body
+       │  sends HTTP headers/cookies/body
        ▼
   Socket / embedded server
        │
        ▼
-  SecurityFilterChain của server
+  Server's SecurityFilterChain
        │
        ▼
   Controller
 ~~~
 
-Không nên coi `RANDOM_PORT` là “MockMvc chạy ở port khác”. Đây là một đường kiểm thử tích hợp khác: request thực sự đi qua HTTP server và chỉ mang danh tính được truyền trong giao thức.
+Do not treat `RANDOM_PORT` as "MockMvc running on another port". It is a different integration testing path: the request genuinely goes through the HTTP server and carries only the identity transmitted by the protocol.
 
-## 3. Ví dụ: @WithMockUser không xác thực request tới RANDOM_PORT
+## 3. Example: @WithMockUser Does Not Authenticate Requests to RANDOM_PORT
 
-Giả sử ứng dụng có endpoint `GET /api/profile` yêu cầu người dùng đã đăng nhập và dùng HTTP Basic. Ta viết test như sau:
+Assume the application has a `GET /api/profile` endpoint requiring a logged-in user and configured with HTTP Basic. Suppose we write the following test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -121,7 +121,7 @@ class RealHttpDoesNotInheritTestContextTest {
     @Test
     @WithMockUser(username = "lan", roles = "READER")
     void testThreadHasUserButServerRequestIsAnonymous() {
-        // Có thể đọc "lan" ở test thread.
+        // Can read "lan" on the test thread.
         assertThat(SecurityContextHolder.getContext()
                 .getAuthentication().getName()).isEqualTo("lan");
 
@@ -129,7 +129,7 @@ class RealHttpDoesNotInheritTestContextTest {
                 .baseUrl("http://localhost:" + port)
                 .build();
 
-        // Không gửi Authorization header hoặc cookie.
+        // No Authorization header or cookie is sent.
         client.get().uri("/api/profile")
                 .exchange()
                 .expectStatus().isUnauthorized();
@@ -137,17 +137,17 @@ class RealHttpDoesNotInheritTestContextTest {
 }
 ~~~
 
-Ví dụ giả định server bật HTTP Basic entry point, endpoint yêu cầu authentication và không có cơ chế đăng nhập khác tự cấp session. `WebTestClient.bindToServer()` tạo client kết nối qua HTTP đến server đang lắng nghe cổng được cấp. Request không có credentials nên server xử lý như một request chưa đăng nhập, dù test thread đang có `lan`.
+This example assumes the server enables an HTTP Basic entry point, the endpoint requires authentication, and no other login mechanism automatically creates a session. `WebTestClient.bindToServer()` builds a client that connects over HTTP to the server listening on the assigned port. Because the request carries no credentials, the server treats it as an unauthenticated request, even though the test thread holds `lan`.
 
-Các import bổ sung cần có trong ví dụ là `SecurityContextHolder` và `WithMockUser`. Ở đây `@WithMockUser` chỉ phục vụ assertion trên test thread; nó không thay thế thông tin xác thực mà HTTP client phải gửi.
+Additional imports needed in the example are `SecurityContextHolder` and `WithMockUser`. Here `@WithMockUser` only satisfies the assertion on the test thread; it does not replace the authentication credentials the HTTP client must send.
 
-Nếu endpoint dùng form login, custom entry point hoặc trả redirect, status của request vô danh có thể là `302` thay vì `401`. Kỳ vọng phải bám theo cấu hình `SecurityFilterChain` của ứng dụng.
+If the endpoint uses form login, a custom entry point, or redirects, the status for an anonymous request may be `302` instead of `401`. Expectations must match the application's actual `SecurityFilterChain` configuration.
 
-## 4. Gửi credentials qua HTTP Basic
+## 4. Sending Credentials via HTTP Basic
 
-Với HTTP Basic, client gửi header `Authorization: Basic ...`. Test phải dùng một username/password mà `AuthenticationManager` hoặc `UserDetailsService` phía server thực sự chấp nhận.
+With HTTP Basic, the client sends an `Authorization: Basic ...` header. The test must supply a username/password that the server's `AuthenticationManager` or `UserDetailsService` actually accepts.
 
-Ví dụ với `WebTestClient` kết nối server thật:
+Example with `WebTestClient` connecting to a live server:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -177,9 +177,9 @@ class HttpBasicLiveServerTest {
 }
 ~~~
 
-Ví dụ giả định người dùng `lan` tồn tại trong cấu hình xác thực của ứng dụng và password test là hợp lệ. Header Basic chỉ là phương thức vận chuyển credential; server vẫn phải kiểm tra credential bằng provider/authentication manager. Nếu gửi password sai, kỳ vọng thường là `401` theo cấu hình HTTP Basic.
+This example assumes user `lan` exists in the application's authentication configuration and the test password is valid. The Basic header is just the transport for credentials; the server still verifies them via its provider/authentication manager. Sending an incorrect password typically yields `401` under HTTP Basic.
 
-Có thể viết ca âm:
+You can also write a negative case:
 
 ~~~java
 client.get()
@@ -189,19 +189,19 @@ client.get()
         .expectStatus().isUnauthorized();
 ~~~
 
-Đây là test xác thực qua HTTP thật: nó kiểm chứng credential được gửi tới server và server xử lý kết quả xác thực. `@WithMockUser` không tham gia vào việc xác minh password này.
+This is a real HTTP authentication test: it verifies that credentials are sent to the server and the server processes the authentication outcome. `@WithMockUser` plays no part in this password verification.
 
-Không nên đặt password thật của môi trường production trong source test. Hãy dùng tài khoản fixture, test profile hoặc secret dành riêng cho môi trường kiểm thử.
+Never place real production passwords in test source code. Use fixture accounts, test profiles, or test-only secrets.
 
-## 5. Gửi bearer token tới Resource Server
+## 5. Sending a Bearer Token to a Resource Server
 
-Với OAuth2 Resource Server dùng JWT, HTTP request phải mang header:
+For an OAuth2 Resource Server using JWT, the HTTP request must carry the header:
 
 ~~~http
 Authorization: Bearer <access-token>
 ~~~
 
-Khi test chạy server thật, cần gửi một access token mà cấu hình decoder của server có thể xác minh. Token đó thường được ký bằng test key mà ứng dụng cấu hình tin cậy, hoặc được phát hành bởi một authorization server dành cho integration test.
+When testing against a live server, send an access token that the server's decoder configuration can verify. Such tokens are usually signed with a test key trusted by the application configuration, or issued by an authorization server configured for integration tests.
 
 ~~~java
 client.get()
@@ -211,65 +211,65 @@ client.get()
         .expectStatus().isOk();
 ~~~
 
-`validSignedAccessToken` là token test đã được tạo và ký theo cấu hình decoder/issuer/audience của server. Đoạn code trên chỉ minh họa việc gửi token qua HTTP; nó không tự tạo token hợp lệ.
+`validSignedAccessToken` is a test token generated and signed according to the server's decoder/issuer/audience settings. The snippet above only demonstrates sending the token over HTTP; it does not generate a valid token itself.
 
-Một test token sai chữ ký hoặc token hết hạn có thể kỳ vọng `401`. Một token có chữ ký hợp lệ nhưng thiếu scope/authority cần thiết có thể nhận `403`. Phân biệt hai tình huống:
+A test with an invalid signature or expired token can expect `401`. A validly signed token lacking the required scope/authority can receive `403`. Distinguish the two scenarios:
 
-| Token/request | Xác thực token | Authorization | Kết quả thường gặp |
+| Token/request | Token authentication | Authorization | Typical outcome |
 | --- | --- | --- | --- |
-| Không có bearer token | Không có credential | Không thể đáp ứng yêu cầu đăng nhập | `401` hoặc entry point redirect |
-| Token sai chữ ký/issuer/hết hạn | Thất bại | Không đi tới quyết định quyền thông thường | `401` |
-| Token hợp lệ, thiếu scope | Thành công | Thiếu authority | `403` |
-| Token hợp lệ, đủ scope | Thành công | Được phép | `200` hoặc status thành công của endpoint |
+| No bearer token | No credential | Cannot satisfy login requirement | `401` or entry point redirect |
+| Invalid signature / wrong issuer / expired token | Fails | Does not reach normal permission check | `401` |
+| Valid token, missing scope | Succeeds | Missing authority | `403` |
+| Valid token, sufficient scope | Succeeds | Permitted | `200` or endpoint's success status |
 
-Với `MockMvc`, request postprocessor `jwt()` tạo JWT authentication giả lập để kiểm tra authorization. Nó không chứng minh decoder đã xác minh chữ ký. Muốn kiểm tra decoder, issuer, audience, thời hạn và chữ ký, phải gửi token qua HTTP tới server hoặc gọi thành phần decoder với token thực sự phù hợp.
+With `MockMvc`, the `jwt()` request post-processor creates a mocked JWT authentication for testing authorization. It does not prove the decoder verified a signature. To test the decoder, issuer, audience, expiration, and signature, send the token over HTTP to the server or invoke the decoder component with an appropriate real token.
 
-## 6. Session và cookie cũng phải đi qua HTTP
+## 6. Sessions and Cookies Must Also Travel Over HTTP
 
-Không phải ứng dụng nào cũng dùng HTTP Basic hoặc bearer token. Với form login hoặc session-based authentication, server thường tạo session sau khi người dùng đăng nhập thành công và trả cookie (thường là `JSESSIONID`). Client phải giữ cookie đó và gửi lại ở request tiếp theo.
+Not every application uses HTTP Basic or bearer tokens. With form login or session-based authentication, the server typically creates a session upon successful login and returns a cookie (usually `JSESSIONID`). The client must retain that cookie and send it back on subsequent requests.
 
-Luồng tổng quát:
+General flow:
 
 ~~~text
-Client gửi POST /login với credentials (+ CSRF token nếu bật)
+Client sends POST /login with credentials (+ CSRF token if enabled)
        │
        ▼
-Server xác thực credentials
+Server authenticates credentials
        │
-       ├─ thất bại ─► 401/302 theo cấu hình
+       ├─ failure ─► 401/302 per configuration
        │
-       └─ thành công
+       └─ success
               │
               ▼
-       Tạo/cập nhật session và lưu SecurityContext
+       Creates/updates session and stores SecurityContext
               │
               ▼
        Response: Set-Cookie: JSESSIONID=...
               │
               ▼
-Client lưu cookie
+Client stores cookie
               │
               ▼
-Request kế tiếp gửi Cookie: JSESSIONID=...
+Next request sends Cookie: JSESSIONID=...
               │
               ▼
-Server tải SecurityContext từ session/repository
+Server loads SecurityContext from session/repository
 ~~~
 
-Trong test HTTP thật, dùng client có cookie store hoặc lấy cookie từ response rồi gửi lại. Không thể chỉ gọi `SecurityContextHolder.setContext(...)` ở test thread và mong server có session tương ứng.
+In live HTTP tests, use a client with a cookie store or extract the cookie from the response and send it back. You cannot simply call `SecurityContextHolder.setContext(...)` on the test thread and expect the server to have a matching session.
 
-Nếu ứng dụng bật CSRF, request login hoặc request thay đổi trạng thái có thể cần CSRF token hợp lệ. Đừng bỏ qua CSRF chỉ để test login chạy được; nếu mục tiêu là kiểm tra luồng form login thực, hãy lấy token theo cơ chế ứng dụng và gửi kèm request.
+If the application enables CSRF, login requests or state-changing requests may require a valid CSRF token. Do not disable CSRF just to make a login test pass; if your goal is testing the real form login flow, obtain the token via the application's mechanism and send it with the request.
 
-`MockMvc` có thể dùng session/request postprocessor để mô phỏng trạng thái session trong MVC test. Nhưng test đó vẫn khác với việc kiểm chứng cookie được tạo, truyền và sử dụng qua HTTP server thật.
+`MockMvc` can use session/request post-processors to simulate session state inside MVC tests. Even so, that test differs from verifying that cookies are issued, transmitted, and consumed across a real HTTP server.
 
-## 7. Ví dụ WebTestClient gửi HTTP thật tới server
+## 7. WebTestClient Example Sending Real HTTP to a Server
 
-`WebTestClient` có hai kiểu sử dụng cần phân biệt:
+Distinguish two usage modes of `WebTestClient`:
 
-- `bindToApplicationContext(...)` hoặc `bindToController(...)`: test gắn vào application context/controller trong tiến trình, không nhất thiết mở cổng HTTP thật.
-- `bindToServer().baseUrl(...)`: client kết nối đến server qua HTTP, có thể dùng với server Servlet hoặc Reactive đang chạy.
+- `bindToApplicationContext(...)` or `bindToController(...)`: binds tests to the in-process application context/controller without necessarily opening a real HTTP port.
+- `bindToServer().baseUrl(...)`: connects as an HTTP client to a running server, usable with either Servlet or Reactive servers.
 
-Ví dụ dưới đây dùng `RANDOM_PORT` và `bindToServer()`:
+The example below uses `RANDOM_PORT` and `bindToServer()`:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -313,15 +313,15 @@ class LiveHttpSecurityTest {
 }
 ~~~
 
-Ví dụ cần endpoint `/api/reports`, HTTP Basic, và user/password test được cấu hình trong ứng dụng. `@LocalServerPort` lấy cổng ngẫu nhiên mà server đã khởi động. Client được tạo trong `@BeforeEach` để mỗi test dùng một client có base URL rõ ràng.
+This example requires the `/api/reports` endpoint, HTTP Basic, and the test user/password configured in the application. `@LocalServerPort` injects the random port the server started on. The client is created in `@BeforeEach` so each test gets a client with an explicit base URL.
 
-Có thể dùng cùng cách này để test ứng dụng WebFlux; `WebTestClient.bindToServer()` không tự biến request thành một test context nội bộ. Request thực sự được gửi tới server và phải mang credential/token/cookie phù hợp.
+The same approach works for testing a WebFlux application; `WebTestClient.bindToServer()` does not turn the request into an in-process test context. The request is genuinely sent to the server and must carry the appropriate credentials, token, or cookie.
 
-Nếu dùng `TestRestTemplate` trong Spring Boot Servlet test, nguyên tắc vẫn giống nhau: `withBasicAuth("lan", "password")` hoặc gửi header/cookie tương ứng để server nhận được thông tin xác thực. Không có API nào khiến `@WithMockUser` tự chuyển thành HTTP Basic credential.
+If you use `TestRestTemplate` in Spring Boot Servlet tests, the same principle holds: use `withBasicAuth("lan", "password")` or send the corresponding headers/cookies so the server receives authentication details. There is no API that turns `@WithMockUser` into HTTP Basic credentials automatically.
 
-## 8. TestSecurityContextHolder cũng không phải kênh truyền HTTP
+## 8. TestSecurityContextHolder Is Not an HTTP Transport Either
 
-`TestSecurityContextHolder` lưu context riêng cho test và đồng bộ với `SecurityContextHolder` trên test thread. Trong MockMvc, request postprocessor `testSecurityContext()` có thể đọc context này và cấp vào request giả lập.
+`TestSecurityContextHolder` stores a dedicated context for tests and synchronizes with `SecurityContextHolder` on the test thread. In `MockMvc`, the `testSecurityContext()` request post-processor can read this context and attach it to a simulated request.
 
 ~~~java
 mockMvc.perform(get("/api/profile")
@@ -329,73 +329,73 @@ mockMvc.perform(get("/api/profile")
         .andExpect(status().isOk());
 ~~~
 
-Đây là hành vi do Spring Security Test tích hợp với MockMvc, không phải HTTP client gửi một object `SecurityContext` qua mạng.
+This behavior comes from Spring Security Test's integration with `MockMvc`, not from an HTTP client serializing a `SecurityContext` object over the network.
 
-Không có header chuẩn nào như `X-Security-Context` mà Spring Security tự hiểu để khôi phục toàn bộ context. Nếu tự gửi một JSON chứa username/role trong header tùy biến, server không được tin dữ liệu đó trừ khi ứng dụng có một cơ chế xác thực và bảo vệ rõ ràng. Không nên tạo một endpoint hoặc filter chấp nhận principal tùy ý từ client để thay thế authentication.
+There is no standard header like `X-Security-Context` that Spring Security automatically parses to restore an entire context. If you invent a custom header carrying JSON with a username/role, the server must never trust that data unless the application implements an explicit, secure verification mechanism. Never create an endpoint or filter that accepts an arbitrary client-supplied principal as a substitute for authentication.
 
-Server cần xác minh credential hoặc token theo cơ chế tin cậy của nó, sau đó tạo authentication và đặt vào context request. Đây là ranh giới bảo mật cốt lõi: **client gửi bằng chứng xác thực; server quyết định danh tính và quyền**.
+The server must verify credentials or tokens using its trusted mechanisms, then construct the authentication and place it into the request context. This is a core security boundary: **the client sends authentication proof; the server decides identity and permissions**.
 
-## 9. Phân biệt test context, request context và session context
+## 9. Distinguishing Test Context, Request Context, and Session Context
 
-Ba loại trạng thái sau có vòng đời và cách truyền khác nhau:
+These three kinds of state have distinct lifecycles and propagation mechanisms:
 
-| Loại trạng thái | Được tạo bởi | Phạm vi | Cách được dùng lại |
+| State type | Created by | Scope | How it is reused |
 | --- | --- | --- | --- |
-| Test context | `@WithMockUser`, listener hoặc code test | Phương thức test/thread JUnit | Listener quản lý; MockMvc có thể được cấp qua test postprocessor |
-| Request context | Security filter chain khi xử lý request | Một HTTP request trên server | Filter/repository tải và dọn theo request |
-| Session context | Cơ chế lưu bảo mật trong session/repository nếu ứng dụng bật | Nhiều request gắn cùng session | Client gửi lại session cookie hoặc session identifier phù hợp |
+| Test context | `@WithMockUser`, listener, or test code | Test method / JUnit thread | Managed by listener; `MockMvc` can receive it via test post-processor |
+| Request context | Security filter chain while handling a request | One HTTP request on the server | Loaded and cleared per request by filters/repositories |
+| Session context | Session/repository persistence mechanism if enabled by the app | Multiple requests tied to the same session | Client resends the matching session cookie or session identifier |
 
-Một người dùng có thể xuất hiện trong cả ba trạng thái, nhưng không có nghĩa chúng tự đồng bộ. Ví dụ, `@WithMockUser` tạo test context cho `lan`; MockMvc có thể cấp `lan` vào request giả lập; session của server vẫn chưa chắc được tạo hoặc lưu. Ngược lại, một client đăng nhập qua HTTP Basic có thể được server xác thực trên mỗi request mà không cần session.
+A user can appear in all three states, yet that does not mean they synchronize automatically. For instance, `@WithMockUser` creates a test context for `lan`; `MockMvc` can pass `lan` into a simulated request; the server's session may still not be created or saved. Conversely, a client authenticating with HTTP Basic can be verified by the server on every request without any session.
 
-Với `SecurityContextRepository`, cách lưu context phụ thuộc cấu hình. `HttpSessionSecurityContextRepository` có thể lưu trong HTTP session; repository kiểu request attribute hoặc stateless có vòng đời khác. Khi kiểm thử server thật, hãy xác định ứng dụng đang dùng mô hình session hay stateless để gửi đúng dữ liệu.
+With `SecurityContextRepository`, how context is persisted depends on configuration. `HttpSessionSecurityContextRepository` can store it in the HTTP session; request-attribute or stateless repositories have different lifecycles. When testing a live server, determine whether the application is session-based or stateless so you send the right data.
 
-## 10. Những tình huống kiểm thử nên có
+## 10. Test Scenarios Worth Having
 
-Đối với một endpoint bảo vệ, nên phân tách các mục tiêu:
+For a protected endpoint, separate the testing goals:
 
-| Mục tiêu | Cách kiểm thử phù hợp | Bằng chứng |
+| Goal | Suitable test approach | Evidence |
 | --- | --- | --- |
-| Service nhận được principal để kiểm tra logic nghiệp vụ | Unit test hoặc test Spring với `@WithMockUser` | Principal/authority trên test context |
-| Method security cho phép/từ chối theo authority | `@WithMockUser` + gọi method được bảo vệ | Giá trị trả về hoặc `AccessDeniedException` |
-| HTTP authorization trong Servlet filter chain | `MockMvc` tích hợp `springSecurity()` | Status/body/header của request giả lập |
-| HTTP server thật chấp nhận Basic credentials | `RANDOM_PORT` + HTTP client gửi Basic header | Server trả kết quả khi credentials đúng/sai |
-| Resource Server xác minh JWT thật | `RANDOM_PORT` + bearer token được ký theo cấu hình | Token hợp lệ được nhận, token sai bị từ chối |
-| Session được tạo và tái sử dụng | HTTP login, giữ cookie, gửi request tiếp theo | Cookie/session và trạng thái xác thực qua nhiều request |
-| WebFlux server thật nhận user/token | `RANDOM_PORT` + `WebTestClient.bindToServer()` | Kết quả HTTP từ server Reactive |
-| Test chỉ cần mô phỏng claim để kiểm tra authorization | `jwt()` hoặc `mockJwt()` trong test phù hợp | Authorization theo claim/authority giả lập |
+| Service receives principal to check business logic | Unit test or Spring test with `@WithMockUser` | Principal/authorities on the test context |
+| Method security allows/denies based on authority | `@WithMockUser` + invoking protected method | Return value or `AccessDeniedException` |
+| HTTP authorization in Servlet filter chain | `MockMvc` integrated with `springSecurity()` | Status/body/headers of the simulated request |
+| Live HTTP server accepts Basic credentials | `RANDOM_PORT` + HTTP client sending Basic header | Server response for valid/invalid credentials |
+| Resource Server verifies a real JWT | `RANDOM_PORT` + bearer token signed per config | Valid token accepted; invalid token rejected |
+| Session is created and reused | HTTP login, retain cookie, send next request | Cookie/session and authenticated state across requests |
+| Live WebFlux server receives user/token | `RANDOM_PORT` + `WebTestClient.bindToServer()` | HTTP response from Reactive server |
+| Test only needs mock claims to test authorization | `jwt()` or `mockJwt()` in appropriate tests | Authorization based on mocked claims/authorities |
 
-Đừng gộp tất cả mục tiêu vào một bài test. Một test dùng `@WithMockUser` có thể kiểm tra rất tốt method security, nhưng không chứng minh password đúng hoặc JWT signature hợp lệ. Một test HTTP thật xác minh credentials đi qua server, nhưng không nhất thiết cần lặp lại mọi ca unit test cho service.
+Do not cram every goal into a single test. A test using `@WithMockUser` verifies method security very well, yet proves nothing about password checking or JWT signature validation. A live HTTP test verifies credentials crossing the server boundary, without needing to repeat every service-level unit test.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Test thread thấy `lan` nhưng server trả `401` | `@WithMockUser` không truyền qua socket | Gửi Basic header, bearer token hoặc session cookie |
-| MockMvc test thành công nhưng RANDOM_PORT thất bại | MockMvc dùng test postprocessor cấp context; live server yêu cầu HTTP credentials | Viết test riêng cho đường HTTP thật |
-| HTTP Basic luôn trả `401` | Username/password không đúng với UserDetailsService/AuthenticationManager hoặc filter chưa bật | Kiểm tra test user và SecurityFilterChain |
-| JWT mock thành công nhưng bearer token thật bị từ chối | Mock bỏ qua decoder/signature validation | Dùng token ký bởi test key/issuer được decoder tin cậy |
-| Login thành công nhưng request tiếp theo mất user | Client không giữ/gửi lại cookie session, hoặc server không lưu context | Kiểm tra Set-Cookie, cookie store và SecurityContextRepository |
-| POST trả `403` dù credentials đúng | Thiếu CSRF token | Gửi CSRF token đúng quy trình hoặc kiểm tra cấu hình stateless phù hợp |
-| `WebTestClient` không mở được kết nối | Server chưa chạy hoặc sai port/base URL | Dùng `RANDOM_PORT` và `@LocalServerPort` |
-| `@WithMockUser` làm test pass dù server chưa cấu hình user đó | Mock user không cần tài khoản thật | Dùng HTTP thật với credential của user được cấu hình |
-| Server chạy cùng JVM nhưng vẫn không nhận context test | Thread và ranh giới HTTP độc lập | Truyền danh tính qua giao thức, không dựa vào ThreadLocal |
+| Test thread sees `lan` but server returns `401` | `@WithMockUser` does not cross sockets | Send Basic header, bearer token, or session cookie |
+| `MockMvc` test passes while `RANDOM_PORT` fails | `MockMvc` uses test post-processors; live server requires HTTP credentials | Write dedicated tests for the real HTTP path |
+| HTTP Basic always returns `401` | Username/password does not match `UserDetailsService`/`AuthenticationManager` or filter is not enabled | Check test user and `SecurityFilterChain` |
+| Mock JWT succeeds while real bearer token fails | Mock bypasses decoder/signature validation | Use a token signed with a test key/issuer trusted by the decoder |
+| Login succeeds but next request loses the user | Client fails to store/resend session cookie, or server does not persist context | Check `Set-Cookie`, cookie store, and `SecurityContextRepository` |
+| `POST` returns `403` despite valid credentials | Missing CSRF token | Send CSRF token properly or verify stateless configuration |
+| `WebTestClient` cannot open connection | Server is not running or wrong port/base URL | Use `RANDOM_PORT` and `@LocalServerPort` |
+| `@WithMockUser` makes test pass even though server has no such user configured | Mock user does not require a real account | Use live HTTP with credentials of a configured user |
+| Server runs in the same JVM yet still does not see test context | Thread and HTTP boundaries are independent | Transmit identity over the protocol, not via ThreadLocal |
 
-## 12. Bài thực hành
+## 12. Practice Exercise
 
-Tạo một ứng dụng Servlet có endpoint `GET /api/profile` yêu cầu authentication và endpoint `GET /api/admin` yêu cầu `ROLE_ADMIN`. Cấu hình HTTP Basic cho integration test, sau đó:
+Create a Servlet application with `GET /api/profile` requiring authentication and `GET /api/admin` requiring `ROLE_ADMIN`. Configure HTTP Basic for integration tests, then:
 
-1. Viết một test `@WithMockUser` và chứng minh test thread đọc được principal.
-2. Khởi động server bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)`, gửi request không có header và xác minh server từ chối.
-3. Gửi HTTP Basic với password đúng/sai; so sánh phản hồi.
-4. Gửi Basic credentials của người có `ROLE_READER` đến `/api/admin` và xác minh authorization từ chối.
-5. Gửi credentials của người có `ROLE_ADMIN` và xác minh endpoint được phép.
-6. Nếu ứng dụng dùng Resource Server, tạo JWT test được ký bởi key mà decoder tin cậy, gửi bằng bearer header và thêm ca token sai chữ ký/hết hạn.
-7. Nếu ứng dụng dùng session, thực hiện login, giữ cookie trả về và gửi request thứ hai với cookie đó.
-8. So sánh cùng một ca phân quyền giữa MockMvc và client tới RANDOM_PORT; giải thích dữ liệu danh tính được cấp bằng cách nào trong mỗi trường hợp.
+1. Write a `@WithMockUser` test and prove the test thread can read the principal.
+2. Start the server with `@SpringBootTest(webEnvironment = RANDOM_PORT)`, send a request with no headers, and verify the server rejects it.
+3. Send HTTP Basic with valid and invalid passwords; compare the responses.
+4. Send Basic credentials for a user with `ROLE_READER` to `/api/admin` and verify authorization rejects it.
+5. Send credentials for a user with `ROLE_ADMIN` and verify the endpoint permits access.
+6. If the application uses a Resource Server, generate a test JWT signed by a key trusted by the decoder, send it via the bearer header, and add invalid-signature/expired-token cases.
+7. If the application uses sessions, perform a login, keep the returned cookie, and send a second request with that cookie.
+8. Compare the same authorization case between `MockMvc` and a client hitting `RANDOM_PORT`; explain how identity data is supplied in each case.
 
-Sau bài thực hành, hãy tự trả lời: **Danh tính đang nằm trong test thread, request của MockMvc hay request HTTP của server? Client đã gửi bằng chứng xác thực nào? Server xác minh bằng cơ chế nào?** Khi phân biệt được ba ranh giới này, bạn sẽ tránh nhầm một test context giả lập với một phiên đăng nhập thật.
+After completing the exercise, answer for yourself: **Is the identity living in the test thread, the MockMvc request, or the server's HTTP request? What authentication proof did the client send? Which mechanism did the server use to verify it?** Distinguishing these three boundaries keeps you from confusing a mocked test context with a real logged-in session.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — MockMvc Setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html)

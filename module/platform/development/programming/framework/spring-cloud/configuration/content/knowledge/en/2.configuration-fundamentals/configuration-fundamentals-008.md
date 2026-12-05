@@ -1,79 +1,79 @@
-# Cấu hình chung, cấu hình theo môi trường và dữ liệu nghiệp vụ
+# Common Configuration, Environment-Specific Configuration, and Business Data
 
-Trong một hệ thống có nhiều ứng dụng Spring Boot, không phải mọi giá trị mà ứng dụng sử dụng đều thuộc cùng một loại. Một số giá trị là mặc định dùng chung cho nhiều dịch vụ; một số phụ thuộc môi trường triển khai như `dev`, `staging` hoặc `prod`; còn một số là dữ liệu nghiệp vụ được tạo và thay đổi trong quá trình xử lý đơn hàng, thanh toán hay quản lý tồn kho.
+In a system with multiple Spring Boot applications, not every value an application uses belongs to the same category. Some values are shared defaults used across multiple services; some depend on the deployment environment such as `dev`, `staging`, or `prod`; and others are business data created and modified while processing orders, payments, or inventory management.
 
-Phân biệt đúng ba nhóm này giúp tổ chức kho cấu hình Spring Cloud Config rõ ràng, giảm sao chép, tránh đưa dữ liệu nghiệp vụ vào Git và kiểm soát được phạm vi ảnh hưởng khi thay đổi. Bài học đặt trong bối cảnh quản lý cấu hình tập trung cho nhiều ứng dụng Spring Boot bằng Config Server, Config Client và nguồn cấu hình Git.
+Distinguishing these three groups properly keeps a Spring Cloud Config repository clean, reduces duplication, avoids putting business data into Git, and controls blast radius when changes occur. This lesson is framed in the context of centralized configuration management for multiple Spring Boot applications using Config Server, Config Client, and a Git configuration source.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cấu hình chung, cấu hình theo môi trường và dữ liệu nghiệp vụ dựa trên mục đích, chủ sở hữu và vòng đời thay đổi.
-- Chọn nơi lưu phù hợp cho một giá trị: tệp cấu hình dùng chung, tệp riêng cho ứng dụng, tệp theo profile, hệ thống quản lý bí mật hay kho dữ liệu nghiệp vụ.
-- Tổ chức các tệp `application.yml`, `application-{profile}.yml`, `{application}.yml` và `{application}-{profile}.yml` trong Git repository của Config Server.
-- Giải thích cách profile giúp chọn cấu hình theo môi trường và vì sao cần kiểm tra thứ tự ưu tiên khi một thuộc tính xuất hiện ở nhiều nguồn.
-- Sử dụng cấu hình có kiểu dữ liệu với `@ConfigurationProperties` và quản trị thay đổi theo phạm vi ảnh hưởng.
+- Distinguish common configuration, environment-specific configuration, and business data based on purpose, ownership, and change lifecycle.
+- Choose the appropriate storage location for a value: a shared configuration file, an application-specific file, a profile-specific file, a secret management system, or a business data store.
+- Organize `application.yml`, `application-{profile}.yml`, `{application}.yml`, and `{application}-{profile}.yml` files in Config Server's Git repository.
+- Explain how profiles select environment-specific configuration and why precedence must be checked when a property appears in multiple sources.
+- Use strongly typed configuration with `@ConfigurationProperties` and govern changes by impact scope.
 
-## 2. Ba nhóm giá trị cần phân biệt
+## 2. Three Categories of Values to Distinguish
 
-### Cấu hình chung
+### Common Configuration
 
-Cấu hình chung là các mặc định có cùng ý nghĩa và có thể tái sử dụng ở nhiều ứng dụng. Ví dụ:
+Common configuration consists of defaults that share the same semantics and can be reused across multiple applications. For example:
 
-- Mức log mặc định của các dịch vụ.
-- Thời gian chờ HTTP mặc định khi gọi dịch vụ nội bộ.
-- Một số thuộc tính quan sát hệ thống như tên môi trường trong nhãn metric hoặc tỷ lệ lấy mẫu trace mặc định.
-- Quy ước định dạng ngày giờ hoặc giới hạn kỹ thuật được nhiều ứng dụng cùng tuân theo.
+- Default log levels across services.
+- Default HTTP timeouts when calling internal services.
+- Observability properties such as environment label conventions for metrics or default trace sampling rates.
+- Date/time formatting conventions or technical limits followed across multiple applications.
 
-Đặt giá trị ở cấp chung giúp các dịch vụ nhất quán và giảm khai báo lặp. Tuy nhiên, chỉ dùng chung khi ngữ nghĩa thực sự giống nhau. Nếu một dịch vụ cần thời gian chờ dài hơn vì xử lý tác vụ khác biệt, hãy cho phép cấu hình riêng thay vì ép mọi dịch vụ dùng một con số.
+Placing values at the shared level keeps services consistent and reduces duplicate declarations. However, share values only when their semantics are genuinely identical. If one service needs a longer timeout because it performs a different kind of workload, allow an application-specific override rather than forcing every service to share one number.
 
-### Cấu hình theo môi trường
+### Environment-Specific Configuration
 
-Cấu hình theo môi trường là các giá trị thay đổi theo nơi ứng dụng được triển khai hoặc theo đặc điểm của môi trường chạy. Ví dụ:
+Environment-specific configuration consists of values that vary based on where the application is deployed or characteristics of the runtime environment. For example:
 
-- URL và cổng của cơ sở dữ liệu, message broker hoặc dịch vụ phụ thuộc.
-- Địa chỉ API của hệ thống thanh toán thử nghiệm và hệ thống thanh toán thật.
-- Thời gian chờ, giới hạn kết nối hoặc mức log được chọn cho từng môi trường.
-- Cờ bật tính năng phục vụ thử nghiệm có kiểm soát.
+- URLs and ports for databases, message brokers, or downstream services.
+- API addresses for sandbox payment gateways versus live payment gateways.
+- Timeouts, connection limits, or log levels chosen per environment.
+- Feature flags used for controlled testing.
 
-Một cấu hình có thể vừa thuộc phạm vi một ứng dụng vừa phụ thuộc môi trường. Chẳng hạn, URL cơ sở dữ liệu của `order-service` là cấu hình riêng của ứng dụng và có giá trị khác nhau ở `dev` và `prod`. Vì vậy, “chung/riêng theo ứng dụng” và “theo môi trường” là hai chiều phân loại có thể kết hợp, không phải ba ngăn hoàn toàn tách biệt.
+A setting can be both application-scoped and environment-dependent. For instance, the database URL of `order-service` is application-specific configuration that has different values in `dev` and `prod`. Thus, "shared vs. application-specific" and "environment-specific" are two combinable classification axes rather than three completely isolated buckets.
 
-### Dữ liệu nghiệp vụ
+### Business Data
 
-Dữ liệu nghiệp vụ mô tả các đối tượng và trạng thái mà hệ thống quản lý để thực hiện hoạt động kinh doanh. Ví dụ:
+Business data describes the entities and states that the system manages to carry out business operations. For example:
 
-- Khách hàng, địa chỉ giao hàng và trạng thái tài khoản.
-- Đơn hàng, dòng sản phẩm, trạng thái thanh toán và lịch sử hoàn tiền.
-- Số lượng tồn kho, lô hàng và lịch sử xuất nhập kho.
-- Giao dịch, hóa đơn và lịch sử sử dụng khuyến mãi.
+- Customers, shipping addresses, and account statuses.
+- Orders, line items, payment statuses, and refund histories.
+- Inventory quantities, batches, and stock movement histories.
+- Transactions, invoices, and promotion usage histories.
 
-Những dữ liệu này thường được tạo, cập nhật và truy vấn liên tục trong lúc hệ thống hoạt động. Chúng cần ràng buộc toàn vẹn, giao dịch, phân quyền theo nghiệp vụ, lịch sử kiểm toán và khả năng truy vấn. Vì thế, dữ liệu nghiệp vụ thường thuộc cơ sở dữ liệu, dịch vụ miền hoặc hệ thống dữ liệu chuyên trách, không nên được lưu như các thuộc tính cấu hình trong Git.
+This data is continuously created, updated, and queried while the system operates. It requires integrity constraints, transactions, business-level authorization, audit logs, and queryability. Therefore, business data belongs in databases, domain services, or dedicated data systems—not stored as configuration properties in Git.
 
-| Tiêu chí | Cấu hình chung | Cấu hình theo môi trường | Dữ liệu nghiệp vụ |
+| Criterion | Common Configuration | Environment-Specific Configuration | Business Data |
 | --- | --- | --- | --- |
-| Mục đích | Đặt mặc định kỹ thuật có thể dùng chung | Điều chỉnh ứng dụng cho nơi triển khai | Mô tả đối tượng và trạng thái nghiệp vụ |
-| Ví dụ | HTTP timeout mặc định, mức log mặc định | URL database, endpoint sandbox/prod | Đơn hàng, khách hàng, tồn kho |
-| Nhịp thay đổi | Thường theo thay đổi nền tảng hoặc tiêu chuẩn kỹ thuật | Theo thay đổi hạ tầng và vận hành môi trường | Có thể thay đổi liên tục theo giao dịch |
-| Nơi lưu thường gặp | Tệp cấu hình chung trong Git | Tệp cấu hình theo profile, biến môi trường hoặc secret manager | Cơ sở dữ liệu và hệ thống dữ liệu nghiệp vụ |
-| Cách phân phối | Config Server cung cấp cho nhiều client | Client nhận cấu hình của profile đang chạy | Ứng dụng truy vấn hoặc nhận sự kiện từ hệ thống dữ liệu |
+| Purpose | Set reusable technical defaults | Adapt an application to its deployment target | Model business entities and state |
+| Examples | Default HTTP timeouts, default log levels | Database URLs, sandbox/prod endpoints | Orders, customers, inventory |
+| Change cadence | Usually follows platform or technical standard updates | Follows infrastructure and environment operations | Can change continuously with transactions |
+| Typical storage | Shared configuration files in Git | Profile-specific files, env vars, or secret manager | Databases and business data systems |
+| Distribution mechanism | Config Server serves to multiple clients | Client receives configuration for active profile | Application queries or consumes events from data systems |
 
-## 3. Cách quyết định một giá trị thuộc nhóm nào
+## 3. How to Decide Which Category a Value Belongs To
 
-Khi gặp một giá trị mới, hãy đặt một số câu hỏi trước khi chọn nơi lưu:
+When encountering a new value, ask several questions before choosing where to store it:
 
-1. **Giá trị này mô tả cách ứng dụng được vận hành hay mô tả trạng thái của hoạt động kinh doanh?** Timeout kết nối là cấu hình; trạng thái đơn hàng là dữ liệu nghiệp vụ.
-2. **Ai chịu trách nhiệm thay đổi?** Nhóm nền tảng hoặc vận hành thường quản lý cấu hình kỹ thuật; nghiệp vụ hoặc người dùng được phân quyền có thể tạo và cập nhật dữ liệu nghiệp vụ.
-3. **Giá trị thay đổi theo môi trường triển khai hay theo từng giao dịch?** URL của dịch vụ phụ thuộc thường thay đổi theo môi trường; địa chỉ giao hàng thay đổi theo đơn hàng.
-4. **Có cần cập nhật nguyên tử cùng một giao dịch nghiệp vụ, tìm kiếm, lọc hoặc lưu lịch sử theo từng bản ghi không?** Nếu có, cơ sở dữ liệu hoặc dịch vụ nghiệp vụ thường phù hợp hơn tệp cấu hình.
-5. **Thay đổi có cần review và phát hành cùng phiên bản cấu hình không?** Nếu có, Git và quy trình review có thể là lựa chọn phù hợp.
+1. **Does this value describe how the application operates or the state of a business activity?** Connection timeout is configuration; order status is business data.
+2. **Who is responsible for changing it?** Platform or operations teams typically manage technical configuration; business staff or authorized users create and update business data.
+3. **Does the value vary by deployment environment or per transaction?** Downstream service URLs vary by environment; shipping addresses vary per order.
+4. **Does it need atomic updates within a business transaction, search, filtering, or per-record history?** If so, a database or business service is usually far better suited than configuration files.
+5. **Do changes need code/config review and release alongside a configuration version?** If so, Git and a review workflow may be appropriate.
 
-Một số trường hợp nằm ở ranh giới giữa cấu hình và dữ liệu. Ví dụ, mã quốc gia có thể là danh mục tham chiếu ổn định, nhưng bảng giá, thuế suất, hạn mức tín dụng hoặc chính sách khuyến mãi thường có ý nghĩa nghiệp vụ, hiệu lực theo thời gian và yêu cầu kiểm toán. Nếu các giá trị đó do nghiệp vụ quản lý, cần truy vấn hoặc thay đổi thường xuyên, hãy mô hình hóa chúng thành dữ liệu nghiệp vụ có phiên bản và quyền quản trị phù hợp.
+Some cases lie on the boundary between configuration and data. For example, country codes can be a stable reference list, whereas pricing tables, tax rates, credit limits, or promotion policies carry business meaning, effective date ranges, and audit requirements. If those values are managed by business users, queried, or changed frequently, model them as business data with proper versioning and governance permissions.
 
-Cờ tính năng (feature flag) cũng cần được xem xét theo cách sử dụng. Một cờ bật/tắt tính năng để triển khai theo đợt có thể là cấu hình vận hành. Một quy tắc quyết định khách hàng nào được hưởng ưu đãi lại là logic hoặc dữ liệu nghiệp vụ. Không nên biến mọi quy tắc kinh doanh thành một tập hợp biến cấu hình chỉ vì chúng có thể biểu diễn bằng boolean hoặc con số.
+Feature flags should also be evaluated by how they are used. A toggle enabling/disabling a feature for phased rollout can be operational configuration. A rule deciding which customers qualify for a discount is business logic or business data. Do not turn every business rule into a pile of configuration keys just because it can be expressed as a boolean or a number.
 
-## 4. Tổ chức các tệp trong Git repository
+## 4. Organizing Files in the Git Repository
 
-Spring Cloud Config có thể đọc các tệp cấu hình theo tên ứng dụng và profile. Một cách tổ chức thường gặp là:
+Spring Cloud Config can read configuration files by application name and profile. A common layout is:
 
 ```text
 config-repo/
@@ -88,21 +88,21 @@ config-repo/
 └── payment-service-prod.yml
 ```
 
-Ý nghĩa của các tệp:
+Role of each file:
 
-- `application.yml`: cấu hình mặc định dùng chung cho các ứng dụng.
-- `application-dev.yml` và `application-prod.yml`: cấu hình chung khi các ứng dụng chạy với profile tương ứng.
-- `order-service.yml`: cấu hình mặc định riêng của `order-service`.
-- `order-service-dev.yml` và `order-service-prod.yml`: cấu hình riêng của `order-service` theo từng môi trường.
-- Các tệp `payment-service...` tổ chức theo cùng nguyên tắc cho dịch vụ thanh toán.
+- `application.yml`: shared default configuration across applications.
+- `application-dev.yml` and `application-prod.yml`: shared configuration when applications run under those respective profiles.
+- `order-service.yml`: default configuration specific to `order-service`.
+- `order-service-dev.yml` and `order-service-prod.yml`: environment-specific configuration for `order-service`.
+- `payment-service...` files follow the same convention for the payment service.
 
-Tên ứng dụng thường được khai báo qua `spring.application.name`. Profile đang hoạt động quyết định nhóm cấu hình theo môi trường mà client yêu cầu. Config Server đọc các nguồn phù hợp và trả về một `Environment` gồm các property source. Client nhận các nguồn đó rồi sử dụng theo cơ chế cấu hình của Spring Boot.
+The application name is typically declared via `spring.application.name`. Active profiles determine which environment-specific configuration set the client requests. Config Server reads matching sources and returns an `Environment` containing property sources. The client receives those sources and applies them via Spring Boot's configuration mechanism.
 
-Không nhất thiết phải tạo đủ mọi tệp cho mọi ứng dụng và mọi môi trường. Chỉ tạo tệp khi có thuộc tính cần quản lý ở phạm vi đó. Một tệp profile rỗng hoặc sao chép toàn bộ nội dung từ tệp chung sẽ làm kho cấu hình khó bảo trì.
+You do not need to create every possible file for every application and every environment. Only create a file when there are properties to manage at that scope. Empty profile files or files duplicating all shared settings make the configuration repository harder to maintain.
 
-## 5. Ví dụ phân chia cấu hình
+## 5. Example of Splitting Configuration
 
-Giả sử hệ thống có `order-service` và `payment-service`. Hai dịch vụ dùng chung mặc định về thời gian chờ và logging, nhưng mỗi dịch vụ có cấu hình kết nối riêng. Ví dụ `application.yml`:
+Suppose a system has `order-service` and `payment-service`. Both services share defaults for timeouts and logging, while each service has its own connection settings. Example `application.yml`:
 
 ```yaml
 platform:
@@ -113,7 +113,7 @@ platform:
     level: INFO
 ```
 
-Các thuộc tính trên là mặc định kỹ thuật dùng chung. `order-service.yml` có thể bổ sung cấu hình riêng:
+These properties are shared technical defaults. `order-service.yml` can add service-specific configuration:
 
 ```yaml
 order:
@@ -123,7 +123,7 @@ order:
       read-timeout: 3s
 ```
 
-`payment-service.yml` có thể có nhóm thuộc tính riêng cho tích hợp thanh toán:
+`payment-service.yml` can hold properties specific to payment integration:
 
 ```yaml
 payment:
@@ -133,7 +133,7 @@ payment:
     retry-count: 2
 ```
 
-Giá trị endpoint cơ sở dữ liệu của `order-service` có thể thay đổi theo profile. Ví dụ `order-service-dev.yml`:
+Database endpoint settings for `order-service` can vary by profile. Example `order-service-dev.yml`:
 
 ```yaml
 spring:
@@ -142,7 +142,7 @@ spring:
     username: orders_app
 ```
 
-Và `order-service-prod.yml`:
+And `order-service-prod.yml`:
 
 ```yaml
 spring:
@@ -152,13 +152,13 @@ spring:
     password: ${ORDER_DB_PASSWORD}
 ```
 
-`ORDER_DB_PASSWORD` trong ví dụ là biến được cung cấp từ môi trường triển khai hoặc hệ thống quản lý bí mật. Không commit mật khẩu thật vào Git. Cách phân giải placeholder cần được kiểm tra với cấu hình client và nền tảng triển khai đang dùng.
+In this example, `ORDER_DB_PASSWORD` is supplied by the deployment environment or a secret management system. Never commit real passwords to Git. Placeholder resolution should be verified against the client configuration and deployment platform in use.
 
-Trong ví dụ này, URL database là cấu hình theo môi trường; tên người dùng là cấu hình kết nối; mật khẩu là bí mật cần bảo vệ. Bản ghi đơn hàng và số lượng tồn kho vẫn là dữ liệu nghiệp vụ và được lưu trong các hệ thống dữ liệu tương ứng.
+In this example, the database URL is environment-specific configuration; the username is connection configuration; the password is a secret to protect. Order records and inventory quantities remain business data stored in their respective data systems.
 
-## 6. Profile giúp chọn cấu hình môi trường
+## 6. How Profiles Select Environment Configuration
 
-Profile biểu diễn một nhóm điều kiện chạy, thường được đặt tên như `dev`, `test`, `staging` và `prod`. Ứng dụng có thể nhận profile qua biến môi trường hoặc tham số triển khai. Ví dụ cấu hình Config Client dùng Config Data API:
+Profiles represent a set of runtime conditions, commonly named `dev`, `test`, `staging`, and `prod`. An application can receive profiles via environment variables or deployment arguments. Example Config Client setup using the Config Data API:
 
 ```yaml
 spring:
@@ -168,39 +168,39 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Profile có thể được truyền từ môi trường chạy, chẳng hạn:
+The profile can be passed from the runtime environment, for example:
 
 ```text
 SPRING_PROFILES_ACTIVE=prod
 ```
 
-Khi đó, client yêu cầu cấu hình cho `order-service` với profile `prod`. Trong thực tế, địa chỉ Config Server cũng cần được cấp phù hợp cho môi trường. Nếu dùng tiền tố `optional:` trong `spring.config.import`, ứng dụng có thể khởi động khi Config Server không truy cập được; chỉ nên làm vậy nếu có giá trị dự phòng an toàn và ứng dụng vẫn có thể hoạt động đúng. Với cấu hình bắt buộc, nên để khởi động thất bại khi không lấy được cấu hình cần thiết.
+The client then requests configuration for `order-service` with the `prod` profile. In practice, the Config Server address should also be supplied appropriately for the environment. Using the `optional:` prefix in `spring.config.import` allows the application to start when Config Server is unreachable; do this only if safe fallback values exist and the application can still operate properly. For mandatory configuration, let startup fail when required settings cannot be fetched.
 
-Profile chỉ là cơ chế chọn cấu hình. Tên `prod` không tự tạo ra bảo mật, không mã hóa giá trị và không ngăn ứng dụng khác yêu cầu profile đó. Quyền đọc Config Server, quyền truy cập Git và quyền truy cập bí mật phải được kiểm soát riêng.
+Profiles are solely a configuration selection mechanism. Naming a profile `prod` does not create security on its own, encrypt values, or prevent another application from requesting that profile. Read access to Config Server, Git access, and secret access must be controlled separately.
 
-## 7. Thứ tự ưu tiên khi nhiều nguồn cùng khai báo một khóa
+## 7. Precedence Order When Multiple Sources Declare the Same Key
 
-Một thuộc tính có thể xuất hiện trong `application.yml`, tệp riêng của ứng dụng, tệp profile hoặc nguồn cấu hình cục bộ của client. Khi nhiều nguồn cùng khai báo một khóa, ứng dụng cần có quy tắc rõ ràng để xác định giá trị nào được sử dụng.
+A property may appear in `application.yml`, an application-specific file, a profile file, or local client configuration sources. When multiple sources declare the same key, the application needs clear rules to determine which value takes effect.
 
-Hãy phân biệt hai bước:
+Distinguish two steps:
 
-1. **Config Server tổng hợp nguồn từ repository:** server tìm các tệp phù hợp với tên ứng dụng và profile, rồi trả về danh sách property source. Thứ tự các nguồn trong phản hồi có ý nghĩa đối với việc ghi đè giá trị.
-2. **Spring Boot hợp nhất các nguồn của client:** cấu hình từ xa được đưa vào `Environment` cùng các nguồn khác như file cục bộ, biến môi trường và tham số dòng lệnh. Thứ tự ưu tiên thực tế chịu ảnh hưởng của phiên bản Spring Boot/Spring Cloud và chính sách override của Config Client.
+1. **Config Server aggregates sources from the repository:** the server locates files matching the application name and profile, then returns a list of property sources. The ordering of sources in the response affects overrides.
+2. **Spring Boot merges sources on the client:** remote configuration is added into `Environment` alongside local files, environment variables, and command-line arguments. Actual precedence depends on the Spring Boot/Spring Cloud versions and Config Client's override policy.
 
-Do đó, không nên mặc định rằng biến môi trường, file theo profile hay cấu hình từ xa luôn thắng trong mọi dự án. Khi cần xác định giá trị hiệu lực:
+Therefore, do not assume environment variables, profile files, or remote configuration always win in every project. When determining the effective value:
 
-- Kiểm tra endpoint Config Server theo ứng dụng, profile và label, ví dụ `GET /order-service/prod/main`, để xem các property source mà server trả về.
-- Kiểm tra cấu hình của client và các tùy chọn cho phép cấu hình từ xa bị ghi đè hoặc ghi đè cấu hình cục bộ. Những tùy chọn này cần được đặt đúng phía và theo phiên bản Spring Cloud đang dùng.
-- Trong môi trường đã bảo vệ, có thể dùng endpoint chẩn đoán của Spring Boot Actuator như `/actuator/env` để xác định nguồn của một thuộc tính. Endpoint này có thể tiết lộ thông tin nhạy cảm nên phải giới hạn quyền truy cập và che giá trị phù hợp.
-- Tránh khai báo cùng một khóa ở nhiều nơi nếu không có chủ đích. Nếu có ghi đè, hãy ghi rõ lý do và phạm vi áp dụng.
+- Query Config Server's endpoint by application, profile, and label—such as `GET /order-service/prod/main`—to inspect the property sources returned by the server.
+- Check client configuration and options controlling whether remote settings can be overridden or override local settings. These options must be set on the right side and according to your Spring Cloud version.
+- In a secured environment, you can use Spring Boot Actuator diagnostic endpoints such as `/actuator/env` to identify a property's source. Because this endpoint can expose sensitive data, restrict access and mask values appropriately.
+- Avoid declaring the same key in multiple places unless intentional. When overriding a value, document the reason and scope clearly.
 
-Ví dụ, `platform.http.read-timeout` có thể có mặc định 5 giây trong `application.yml`, nhưng `order-service` cần 3 giây. Nếu quy tắc property source được thiết lập để tệp riêng ứng dụng có ưu tiên cao hơn nguồn chung, giá trị 3 giây sẽ được dùng cho dịch vụ đó. Hãy xác minh thứ tự thực tế trong phản hồi và môi trường chạy thay vì dựa vào tên tệp để suy đoán.
+For example, `platform.http.read-timeout` may default to 5 seconds in `application.yml`, while `order-service` needs 3 seconds. If property source rules give application-specific files higher precedence than shared sources, the 3-second value takes effect for that service. Always verify actual ordering in the server response and runtime environment rather than guessing from filenames.
 
-## 8. Đọc cấu hình có kiểu dữ liệu trong Spring Boot
+## 8. Reading Typed Configuration in Spring Boot
 
-Khi cấu hình có nhiều thuộc tính liên quan, nên nhóm chúng thành một lớp hoặc record bằng `@ConfigurationProperties`. Cách này giúp cấu hình có cấu trúc, dễ kiểm tra và dễ sử dụng hơn việc rải nhiều chuỗi `@Value` trong mã nguồn.
+When configuration has multiple related properties, group them into a class or record using `@ConfigurationProperties`. This provides structured configuration that is easier to validate and consume than scattering `@Value` strings across code.
 
-Ví dụ với các thuộc tính `platform.http`:
+Example for `platform.http` properties:
 
 ```java
 import java.time.Duration;
@@ -214,78 +214,78 @@ public record HttpClientProperties(
 }
 ```
 
-Ứng dụng có thể bật quét cấu hình bằng `@ConfigurationPropertiesScan` trên lớp khởi động hoặc đăng ký lớp bằng `@EnableConfigurationProperties(HttpClientProperties.class)`. Sau đó inject `HttpClientProperties` vào thành phần cần dùng.
+The application can enable configuration scanning with `@ConfigurationPropertiesScan` on the startup class or register the class with `@EnableConfigurationProperties(HttpClientProperties.class)`. Then inject `HttpClientProperties` into consuming components.
 
-Việc dùng kiểu `Duration` cho thời gian chờ giúp giá trị trong YAML như `2s` hoặc `500ms` được biểu diễn rõ ràng. Với cấu hình quan trọng, có thể bổ sung validation như `@NotNull`, `@Min` hoặc các ràng buộc phù hợp để ứng dụng phát hiện giá trị không hợp lệ ngay khi khởi động.
+Using `Duration` for timeouts lets YAML values like `2s` or `500ms` be expressed clearly. For critical configuration, add validation such as `@NotNull`, `@Min`, or suitable constraints so the application catches invalid values at startup.
 
-Ví dụ cấu hình hợp lệ về cú pháp vẫn có thể sai về nghiệp vụ vận hành: timeout bằng 0, số kết nối âm hoặc URL trỏ nhầm môi trường. Kiểm tra kiểu dữ liệu và giới hạn hợp lệ giúp phát hiện một phần lỗi trước khi dịch vụ nhận lưu lượng.
+For example, syntactically valid configuration can still be operationally wrong: a zero timeout, negative connection pool size, or a URL pointing to the wrong environment. Enforcing data types and valid bounds catches a class of errors before the service handles traffic.
 
-## 9. Dữ liệu nghiệp vụ nên có vòng đời riêng
+## 9. Business Data Should Have Its Own Lifecycle
 
-Giả sử `order-service` cần lưu đơn hàng. Một đơn hàng có mã, khách hàng, danh sách sản phẩm, tổng tiền và trạng thái. Những giá trị này không phải cấu hình của ứng dụng. Chúng thay đổi theo giao dịch và cần được lưu bền vững trong hệ thống dữ liệu nghiệp vụ.
+Suppose `order-service` needs to persist orders. An order has an ID, customer, list of items, total amount, and status. These values are not application configuration. They change per transaction and must be durably stored in a business data system.
 
-Nếu đưa dữ liệu đơn hàng vào Git như cấu hình, mỗi lần tạo đơn sẽ cần thay đổi repository và kích hoạt quy trình phân phối cấu hình. Cách làm đó không hỗ trợ tốt giao dịch đồng thời, truy vấn theo khách hàng, ràng buộc dữ liệu hay lịch sử trạng thái. Nó còn khiến kho cấu hình chứa dữ liệu có thể nhạy cảm và mở rộng rất nhanh.
+If order data were placed into Git as configuration, creating each order would require modifying the repository and triggering configuration distribution. That approach does not support concurrent transactions, querying by customer, data integrity constraints, or state history. It would also fill the configuration repository with potentially sensitive, rapidly growing data.
 
-Tương tự, không nên lưu số lượng tồn kho hiện tại, số dư tài khoản, trạng thái thanh toán hoặc địa chỉ khách hàng trong Config Server. Ứng dụng nên đọc và cập nhật dữ liệu qua repository, database hoặc API của dịch vụ sở hữu dữ liệu đó.
+Similarly, never store current inventory counts, account balances, payment statuses, or customer addresses in Config Server. Applications should read and update such data via repositories, databases, or APIs of the owning domain service.
 
-Một số dữ liệu tham chiếu ít thay đổi như danh sách mã vùng hoặc đơn vị đo có thể được đóng gói hoặc quản lý tập trung nếu quy mô nhỏ và yêu cầu cập nhật đơn giản. Nhưng nếu danh mục được người dùng nghiệp vụ quản trị, có hiệu lực theo thời gian, cần tìm kiếm hoặc cần kiểm toán, hãy xem nó như dữ liệu nghiệp vụ và chọn hệ thống lưu trữ tương ứng.
+Some slowly changing reference data—such as region codes or measurement units—can be packaged or centrally managed if small in scale with simple update needs. However, if a catalog is managed by business users, has time-bounded validity, requires search, or needs auditing, treat it as business data and choose an appropriate data store.
 
-## 10. Bảo vệ bí mật trong cấu hình
+## 10. Protecting Secrets in Configuration
 
-Mật khẩu, token truy cập, khóa ký và chứng thư riêng là bí mật. Chúng thường được ứng dụng sử dụng cùng cấu hình kết nối, nhưng cần vòng đời và quyền truy cập riêng.
+Passwords, access tokens, signing keys, and private certificates are secrets. Applications often use them alongside connection settings, yet they require a separate lifecycle and access control.
 
-- Không lưu bí mật dạng văn bản thuần trong Git, kể cả trong tệp `*-prod.yml` hoặc nhánh chỉ dành cho sản xuất.
-- Ưu tiên Vault hoặc dịch vụ quản lý bí mật của nền tảng triển khai; cấp bí mật cho ứng dụng theo danh tính và quyền tối thiểu.
-- Nếu dùng cơ chế mã hóa của Spring Cloud Config, quản lý khóa giải mã bên ngoài repository, giới hạn endpoint mã hóa/giải mã và xây dựng quy trình xoay vòng khóa.
-- Bảo vệ Config Server bằng xác thực, phân quyền và TLS; giới hạn ứng dụng nào được đọc cấu hình nào.
-- Không để giá trị bí mật xuất hiện trong log, thông báo lỗi hoặc endpoint chẩn đoán.
+- Never store plaintext secrets in Git, even in `*-prod.yml` files or production-only branches.
+- Prefer Vault or your deployment platform's secret management service; grant secrets to applications by identity with least privilege.
+- If using Spring Cloud Config's encryption feature, manage decryption keys outside the repository, restrict encrypt/decrypt endpoints, and establish a key rotation process.
+- Protect Config Server with authentication, authorization, and TLS; restrict which applications can read which configurations.
+- Never allow secret values to appear in logs, error messages, or diagnostic endpoints.
 
-Việc tách bí mật khỏi Git cũng giúp phân biệt rõ cấu hình kết nối và thông tin xác thực. Ví dụ, URL database có thể được lưu theo profile, trong khi mật khẩu được lấy từ secret manager khi ứng dụng khởi động.
+Separating secrets from Git also clarifies the boundary between connection settings and credentials. For example, a database URL can be stored per profile while its password is retrieved from a secret manager at startup.
 
-## 11. Quản trị thay đổi theo đúng phạm vi
+## 11. Governing Changes by Scope
 
-Một thay đổi trong `application.yml` có thể ảnh hưởng nhiều dịch vụ; thay đổi trong `order-service-prod.yml` có phạm vi hẹp hơn. Trước khi cập nhật, hãy xác định các client nhận thuộc tính đó và môi trường nào sẽ bị tác động.
+A change in `application.yml` can affect many services; a change in `order-service-prod.yml` has a narrower scope. Before updating configuration, identify which clients consume the property and which environments will be impacted.
 
-Quy trình quản trị nên bao gồm:
+A governance process should include:
 
-1. **Đặt đúng phạm vi:** chỉ đưa giá trị dùng chung lên cấp `application`; đặt giá trị riêng trong tệp của ứng dụng; đặt giá trị theo môi trường trong tệp profile tương ứng.
-2. **Review thay đổi:** mô tả lý do, giá trị cũ/mới, ứng dụng và môi trường bị ảnh hưởng; yêu cầu người có trách nhiệm phê duyệt.
-3. **Kiểm tra trước khi áp dụng:** kiểm tra YAML, kiểu dữ liệu, giá trị bắt buộc, placeholder và tính tương thích với ứng dụng.
-4. **Chọn phiên bản có thể tái lập:** dùng label trỏ đến nhánh, tag hoặc commit theo chính sách phát hành; ghi nhận phiên bản cấu hình của từng môi trường.
-5. **Phân phối có kiểm soát:** thử trên môi trường hoặc nhóm instance nhỏ, quan sát metric và log, sau đó mới mở rộng.
-6. **Chuẩn bị quay lui:** giữ lại label hoặc commit đã biết là tốt và xác định cách đưa các instance về phiên bản đó.
+1. **Choose the right scope:** put only truly shared values at the `application` level; place service-specific values in the application's file; place environment-specific values in the matching profile file.
+2. **Review changes:** describe the reason, old/new values, and affected applications and environments; require approval from an accountable owner.
+3. **Validate before rollout:** verify YAML syntax, data types, required fields, placeholders, and compatibility with the application.
+4. **Use reproducible versions:** use labels pointing to branches, tags, or commits according to release policy; record the configuration version running in each environment.
+5. **Roll out safely:** test in a non-production environment or small instance subset, watch metrics and logs, and then expand.
+6. **Prepare rollback:** keep track of the last known-good label or commit and know how to return instances to that version.
 
-Không nên dùng một thay đổi cấu hình để lén thay đổi dữ liệu nghiệp vụ hoặc triển khai một quy tắc kinh doanh phức tạp. Khi thay đổi thuộc miền nghiệp vụ, hãy dùng quy trình và mô hình dữ liệu có kiểm soát tương ứng.
+Never use a configuration change to sneak in business data edits or complex business rules. When a change belongs to the business domain, use the corresponding controlled data model and workflow.
 
-## 12. Tình huống minh họa: hai dịch vụ, ba môi trường
+## 12. Illustrative Scenario: Two Services, Three Environments
 
-Một nền tảng có `order-service` và `payment-service`, triển khai ở `dev`, `staging` và `prod`.
+A platform runs `order-service` and `payment-service`, deployed across `dev`, `staging`, and `prod`.
 
-- Cả hai dịch vụ dùng chung mức log mặc định và timeout HTTP cơ bản. Các giá trị này đặt trong `application.yml`.
-- Mỗi dịch vụ có timeout gọi phụ thuộc riêng. Các giá trị này đặt trong `{application}.yml`.
-- URL database và endpoint thanh toán khác nhau theo môi trường. Các giá trị này đặt trong `{application}-{profile}.yml` hoặc được cấp qua cấu hình triển khai thích hợp.
-- Mật khẩu database và token cổng thanh toán lấy từ secret manager; chúng không được commit vào Git.
-- Đơn hàng, giao dịch thanh toán và tồn kho được lưu trong database hoặc dịch vụ nghiệp vụ sở hữu dữ liệu.
+- Both services share default log levels and basic HTTP timeouts. These live in `application.yml`.
+- Each service has its own downstream timeouts. These live in `{application}.yml`.
+- Database URLs and payment endpoints vary by environment. These live in `{application}-{profile}.yml` or are provided via appropriate deployment settings.
+- Database passwords and payment gateway tokens come from a secret manager; they are never committed to Git.
+- Orders, payment transactions, and inventory are stored in databases or domain services owning that data.
 
-Khi đổi timeout HTTP mặc định, nhóm nền tảng phải đánh giá cả hai dịch vụ. Khi đổi endpoint sandbox của cổng thanh toán, phạm vi chính là `payment-service` ở môi trường tương ứng. Khi cập nhật trạng thái một đơn hàng, `order-service` ghi dữ liệu nghiệp vụ qua giao dịch; Config Server không tham gia vào thao tác đó.
+When changing the default HTTP timeout, the platform team must evaluate both services. When changing the payment gateway's sandbox endpoint, the primary scope is `payment-service` in the relevant environment. When updating an order's status, `order-service` writes business data within a transaction; Config Server is not involved in that operation.
 
-| Thay đổi | Nơi quản lý phù hợp | Phạm vi cần xem xét |
+| Change | Appropriate Place to Manage | Scope to Review |
 | --- | --- | --- |
-| Timeout HTTP mặc định | `application.yml` trong Git | Các ứng dụng dùng mặc định chung |
-| Timeout riêng của gọi tồn kho | `order-service.yml` | `order-service` |
-| URL database sản xuất | `order-service-prod.yml` hoặc cấu hình môi trường | `order-service` ở `prod` |
-| Mật khẩu database | Secret manager hoặc nguồn bí mật của nền tảng | Ứng dụng được cấp quyền đọc bí mật |
-| Trạng thái đơn hàng | Cơ sở dữ liệu nghiệp vụ | Đơn hàng và quy trình xử lý liên quan |
-| Số lượng tồn kho hiện tại | Dịch vụ/kho dữ liệu tồn kho | Giao dịch nhập, xuất và giữ hàng |
+| Default HTTP timeout | `application.yml` in Git | Applications using shared defaults |
+| Inventory call timeout | `order-service.yml` | `order-service` |
+| Production database URL | `order-service-prod.yml` or environment config | `order-service` in `prod` |
+| Database password | Secret manager or platform secret store | Applications authorized to read the secret |
+| Order status | Business database | Orders and related workflows |
+| Current inventory count | Inventory service / data store | Inbound, outbound, and reservation transactions |
 
-## 13. Checklist trước khi thêm một thuộc tính
+## 13. Checklist Before Adding a Property
 
-- [ ] Đã xác định đây là cấu hình kỹ thuật, bí mật hay dữ liệu nghiệp vụ.
-- [ ] Đã xác định chủ sở hữu và những ứng dụng cần sử dụng giá trị.
-- [ ] Đã chọn đúng phạm vi chung, riêng theo ứng dụng và profile môi trường.
-- [ ] Đã kiểm tra xem thuộc tính có bị khai báo trùng ở nguồn khác không.
-- [ ] Đã xác định giá trị hiệu lực theo property source và chính sách override thực tế.
-- [ ] Đã tránh đưa mật khẩu, token hoặc khóa riêng vào Git ở dạng văn bản thuần.
-- [ ] Đã kiểm tra giá trị, kiểu dữ liệu, quyền truy cập và phương án quay lui.
+- [ ] Determined whether this is technical configuration, a secret, or business data.
+- [ ] Identified the owner and all applications consuming the value.
+- [ ] Selected the right scope: shared, application-specific, or environment profile.
+- [ ] Checked whether the property is duplicated in another source.
+- [ ] Verified the effective value under actual property sources and override policies.
+- [ ] Avoided placing passwords, tokens, or private keys in Git in plaintext.
+- [ ] Verified value bounds, data types, access permissions, and rollback plan.
 
-Khi tổ chức cấu hình Spring Cloud Config, hãy giữ cấu hình chung cho những mặc định kỹ thuật thực sự được chia sẻ, dùng profile để cung cấp giá trị phù hợp với môi trường và để dữ liệu nghiệp vụ đi theo vòng đời của hệ thống nghiệp vụ. Ranh giới rõ ràng giúp Config Server phân phối cấu hình nhất quán, đồng thời giữ cho dữ liệu giao dịch, bí mật và quy tắc kinh doanh được quản lý đúng cách.
+When organizing Spring Cloud Config configuration, keep common configuration for technical defaults that are genuinely shared, use profiles to supply environment-specific values, and let business data follow the lifecycle of business systems. Clear boundaries allow Config Server to distribute configuration consistently while ensuring transaction data, secrets, and business rules are managed properly.

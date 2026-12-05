@@ -1,51 +1,51 @@
-# Truyền lỗi Reactor và chuyển thành phản hồi OSB
+# Propagating Reactor Errors and Mapping Them to OSB Responses
 
-Trong Spring Cloud service broker, các handler thường trả về Reactor Mono để biểu diễn kết quả xử lý theo kiểu reactive. Khi một thao tác provision, update, bind hoặc deprovision thất bại, lỗi có thể xuất hiện từ validation, trạng thái instance, database broker, provider API hoặc chính pipeline Reactor. Broker cần truyền lỗi qua các lớp mà vẫn giữ được nguyên nhân nghiệp vụ, sau đó chuyển nó thành phản hồi HTTP đúng hợp đồng Open Service Broker API (OSB API).
+In a Spring Cloud service broker, handlers typically return a Reactor `Mono` to represent reactive processing results. When a provision, update, bind, or deprovision operation fails, errors can originate from validation, instance state, the broker database, the provider API, or the Reactor pipeline itself. The broker must propagate the error across layers while preserving the business cause, and then translate it into an HTTP response that conforms to the Open Service Broker API (OSB API) contract.
 
-Có hai việc cần phân biệt. Reactor biểu diễn lỗi bằng tín hiệu onError trong publisher. OSB API biểu diễn lỗi ở cấp giao thức bằng HTTP status và error response có cấu trúc. Việc một Mono phát tín hiệu lỗi không tự quyết định platform sẽ nhận HTTP 400, 404, 409, 422 hay 5xx. Ứng dụng cần có quy tắc phân loại và ánh xạ lỗi rõ ràng; Spring Cloud Open Service Broker có thể cung cấp cơ chế xử lý lỗi theo phiên bản thư viện, nhưng broker vẫn phải ném đúng loại exception và giữ thông tin nghiệp vụ cần thiết.
+Two distinct responsibilities must be separated. Reactor represents errors with an `onError` signal inside a publisher. The OSB API represents errors at the protocol level using HTTP statuses and structured error responses. A `Mono` emitting an error signal does not automatically decide whether the platform receives HTTP 400, 404, 409, 422, or 5xx. The application needs clear error classification and mapping rules; Spring Cloud Open Service Broker provides error-handling mechanisms depending on the library version, but the broker still has to throw the right exception types and preserve the necessary business context.
 
-Bài học trình bày cách Reactor truyền lỗi, cách sử dụng các operator xử lý lỗi, cách phân loại lỗi nghiệp vụ và lỗi provider, cách ánh xạ sang phản hồi OSB, cùng những khác biệt quan trọng giữa lỗi đồng bộ và lỗi của asynchronous operation.
+This lesson explains how Reactor propagates errors, how to use error-handling operators, how to classify business and provider errors, how to map them to OSB responses, and key differences between synchronous errors and asynchronous operation errors.
 
-## 1. Hai lớp lỗi trong service broker
+## 1. Two Error Layers in a Service Broker
 
-Một yêu cầu OSB đi qua nhiều lớp. Ví dụ platform yêu cầu provision một PostgreSQL instance:
+An OSB request flows through multiple layers. For example, suppose the platform requests provisioning a PostgreSQL instance:
 
-1. HTTP request đi vào OSB endpoint.
-2. Framework giải mã request thành request model.
-3. Handler hoặc application service kiểm tra service ID, plan ID, tenant và parameters.
-4. Broker lưu trạng thái instance và operation.
-5. Provider adapter gọi API nhà cung cấp.
-6. Broker tạo response hoặc chấp nhận thao tác bất đồng bộ.
+1. The HTTP request arrives at the OSB endpoint.
+2. The framework deserializes the request into a request model.
+3. The handler or application service validates the service ID, plan ID, tenant, and parameters.
+4. The broker persists instance and operation state.
+5. The provider adapter calls the provider API.
+6. The broker builds a response or accepts an asynchronous operation.
 
-Lỗi có thể xảy ra ở bất kỳ bước nào. Reactor chịu trách nhiệm truyền tín hiệu lỗi bên trong pipeline; lớp giao thức chuyển lỗi đó thành HTTP response mà platform hiểu.
+Errors can occur at any step. Reactor is responsible for propagating the error signal inside the pipeline; the protocol layer converts that error into an HTTP response the platform understands.
 
 ~~~mermaid
 flowchart TD
-    A[OSB HTTP request] --> B[Framework và handler]
+    A[OSB HTTP request] --> B[Framework and handler]
     B --> C[Application service]
     C --> D[Repository / quota / state]
     C --> E[Provider adapter]
-    D --> F{Có lỗi?}
+    D --> F{Any error?}
     E --> F
-    F -->|Không| G[Response thành công]
-    F -->|Có| H[Reactor onError]
-    H --> I[Phân loại lỗi nghiệp vụ]
+    F -->|No| G[Success response]
+    F -->|Yes| H[Reactor onError]
+    H --> I[Business error classification]
     I --> J[OSB error mapping]
-    J --> K[HTTP status và error response]
+    J --> K[HTTP status and error response]
 ~~~
 
-Hai lớp có mục tiêu khác nhau:
+The two layers have different goals:
 
-- Reactor cần giữ lỗi trong chuỗi xử lý để subscriber hoặc framework nhận được.
-- OSB cần mã lỗi và HTTP status phù hợp để platform quyết định có thể sửa request, retry hay dừng thao tác.
+- Reactor needs to preserve errors through the processing chain so the subscriber or framework receives them.
+- OSB needs appropriate error codes and HTTP statuses so the platform can decide whether to fix the request, retry, or stop the operation.
 
-Không nên trả HTTP 200 với một object mô tả lỗi chỉ vì pipeline Reactor đã hoàn tất bằng một giá trị. Điều đó khiến platform hiểu request đã thành công.
+Never return HTTP 200 with an error-describing object simply because the Reactor pipeline completed with a value. That causes the platform to treat the request as successful.
 
-## 2. Reactor biểu diễn lỗi bằng tín hiệu onError
+## 2. Reactor Represents Errors with the `onError` Signal
 
-Một Mono có thể phát ra tối đa một giá trị rồi hoàn tất, hoàn tất mà không có giá trị, hoặc phát ra lỗi. Lỗi được truyền dưới dạng tín hiệu onError.
+A `Mono` can emit at most one value and complete, complete without a value, or emit an error. Errors are propagated as an `onError` signal.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<String> success =
@@ -58,17 +58,17 @@ Mono<String> failure =
         Mono.error(new IllegalStateException("provider unavailable"));
 ~~~
 
-Ba trường hợp có ý nghĩa khác nhau:
+The three cases have different meanings:
 
-| Publisher | Tín hiệu | Ý nghĩa |
+| Publisher | Signal | Meaning |
 |---|---|---|
-| Mono.just(value) | onNext rồi onComplete | Có kết quả |
-| Mono.empty() | onComplete | Không có kết quả |
-| Mono.error(error) | onError | Xử lý thất bại |
+| `Mono.just(value)` | `onNext` then `onComplete` | Result present |
+| `Mono.empty()` | `onComplete` | No result |
+| `Mono.error(error)` | `onError` | Processing failed |
 
-Mono.empty không tự động có nghĩa là lỗi. Nếu repository trả Mono.empty khi không tìm thấy service instance, broker cần chuyển tình huống đó thành lỗi nghiệp vụ phù hợp, thay vì để endpoint hoàn tất mà không có response.
+`Mono.empty` does not automatically mean an error. If a repository returns `Mono.empty` when a service instance is not found, the broker must translate that situation into an appropriate business error instead of letting the endpoint complete with no response.
 
-Ví dụ:
+Example:
 
 ~~~java
 return instanceRepository.findById(instanceId)
@@ -76,11 +76,11 @@ return instanceRepository.findById(instanceId)
                 new InstanceNotFoundException(instanceId)));
 ~~~
 
-switchIfEmpty thay publisher rỗng bằng một publisher lỗi. Khi đó lỗi được truyền tiếp trong cùng reactive pipeline.
+`switchIfEmpty` replaces the empty publisher with an error publisher. The error then propagates through the same reactive pipeline.
 
-## 3. Lỗi phát sinh trong pipeline và lỗi khi dựng pipeline
+## 3. Errors Thrown Inside the Pipeline vs. While Building the Pipeline
 
-Lỗi có thể phát sinh khi pipeline đang chạy, ví dụ trong map, flatMap hoặc lời gọi provider. Reactor chuyển exception phát sinh bên trong các operator thành onError.
+Errors can arise while the pipeline is executing, such as inside `map`, `flatMap`, or provider calls. Reactor converts exceptions thrown inside operators into `onError` signals.
 
 ~~~java
 return repository.findById(instanceId)
@@ -93,9 +93,9 @@ return repository.findById(instanceId)
         });
 ~~~
 
-Nếu instance không ở trạng thái ACTIVE, exception được phát thành onError và đi tới subscriber hoặc error handler.
+If the instance is not in the `ACTIVE` state, the exception is emitted as `onError` and travels to the subscriber or error handler.
 
-Tuy nhiên, một method có thể ném exception đồng bộ trước khi trả về Mono:
+However, a method can throw a synchronous exception before returning a `Mono`:
 
 ~~~java
 public Mono<Result> execute(Command command) {
@@ -104,7 +104,7 @@ public Mono<Result> execute(Command command) {
 }
 ~~~
 
-Nếu validateCommandSynchronously ném lỗi, method chưa trả publisher nào. Lỗi thoát ra ở thời điểm gọi method. Framework web vẫn có thể xử lý exception đồng bộ theo cơ chế của nó, nhưng nếu muốn thống nhất lỗi trong reactive pipeline, có thể dùng Mono.defer:
+If `validateCommandSynchronously` throws, the method never returns a publisher. The error escapes at method invocation time. The web framework may still handle the synchronous exception through its own mechanism, but if you want consistent error handling inside the reactive pipeline, wrap it with `Mono.defer`:
 
 ~~~java
 public Mono<Result> execute(Command command) {
@@ -115,15 +115,15 @@ public Mono<Result> execute(Command command) {
 }
 ~~~
 
-Mono.defer trì hoãn việc gọi supplier đến lúc có subscription. Exception phát sinh trong supplier được chuyển thành onError. Cách này hữu ích khi việc khởi tạo pipeline có thể thực hiện validation hoặc gọi method ném exception.
+`Mono.defer` delays invoking the supplier until subscription time. Exceptions thrown inside the supplier are converted into `onError`. This is useful when pipeline construction may perform validation or call methods that throw exceptions.
 
-## 4. Các operator xử lý lỗi thường dùng
+## 4. Common Error-Handling Operators
 
-Reactor cung cấp nhiều operator cho những mục tiêu khác nhau. Cần chọn đúng operator để không vô tình biến lỗi thành thành công.
+Reactor provides several operators for different purposes. Choose the right operator so you do not inadvertently turn an error into a success.
 
-### 4.1. onErrorMap — chuyển loại lỗi
+### 4.1. `onErrorMap` — Transforming the Error Type
 
-onErrorMap chuyển một lỗi thành lỗi khác. Đây là cách phù hợp để chuyển exception kỹ thuật thành exception nghiệp vụ hoặc exception đã chuẩn hóa.
+`onErrorMap` translates one error into another. It is the right tool for turning technical exceptions into business or standardized exceptions.
 
 ~~~java
 return providerClient.createDatabase(command)
@@ -134,13 +134,13 @@ return providerClient.createDatabase(command)
                         error));
 ~~~
 
-Lỗi gốc nên được giữ làm cause để phục vụ điều tra nội bộ. Thông điệp public không nên chứa nội dung response thô hoặc credential của provider.
+Keep the original error as the cause to aid internal troubleshooting. Public messages should not leak raw provider response bodies or credentials.
 
-Không nên dùng onErrorMap để biến mọi lỗi thành cùng một RuntimeException chung nếu broker cần phân biệt validation, quota, conflict và lỗi tạm thời.
+Do not use `onErrorMap` to collapse every failure into the same generic `RuntimeException` when the broker needs to distinguish validation, quota, conflict, and transient errors.
 
-### 4.2. onErrorResume — chuyển sang publisher thay thế
+### 4.2. `onErrorResume` — Switching to a Fallback Publisher
 
-onErrorResume cho phép xử lý lỗi bằng một publisher khác. Có thể dùng khi có fallback hợp lệ hoặc cần thực hiện một bước bù trừ.
+`onErrorResume` handles an error by switching to another publisher. Use it when there is a valid fallback or when a compensation step is required.
 
 ~~~java
 return cacheClient.getResource(resourceId)
@@ -148,9 +148,9 @@ return cacheClient.getResource(resourceId)
                 error -> databaseClient.getResource(resourceId));
 ~~~
 
-Fallback chỉ nên được dùng khi ngữ nghĩa nghiệp vụ cho phép. Ví dụ, không nên chuyển sang một provider khác để tạo database mới chỉ vì provider hiện tại timeout, bởi tài nguyên ở provider đầu tiên có thể đã được tạo.
+Fallbacks should be used only when business semantics allow. For instance, do not switch to a different provider to create a new database just because the current provider timed out, since the resource at the first provider may already have been created.
 
-Nếu lỗi không thể phục hồi bằng fallback, hãy truyền tiếp lỗi:
+If the error cannot be recovered via fallback, propagate the error onward:
 
 ~~~java
 return providerClient.create(command)
@@ -162,9 +162,9 @@ return providerClient.create(command)
         });
 ~~~
 
-### 4.3. doOnError — quan sát lỗi, không xử lý thay thế
+### 4.3. `doOnError` — Observing Errors Without Replacing Them
 
-doOnError thực hiện side effect như ghi log hoặc tăng metric. Nó không tiêu thụ lỗi và không thay đổi tín hiệu lỗi.
+`doOnError` performs side effects such as logging or incrementing metrics. It does not consume the error or alter the error signal.
 
 ~~~java
 return providerClient.create(command)
@@ -172,24 +172,24 @@ return providerClient.create(command)
                 metrics.recordProviderFailure("create", error));
 ~~~
 
-Sau doOnError, lỗi vẫn tiếp tục tới downstream. Không dùng doOnError như thể nó đã chuyển lỗi thành response OSB.
+After `doOnError`, the error continues downstream. Do not treat `doOnError` as if it has converted the error into an OSB response.
 
-Log cần có correlation ID, operation ID và provider key. Không ghi toàn bộ request/response nếu chúng có thể chứa secret.
+Logs should include the correlation ID, operation ID, and provider key. Never log full request/response payloads if they could contain secrets.
 
-### 4.4. onErrorReturn — trả giá trị mặc định
+### 4.4. `onErrorReturn` — Returning a Default Value
 
-onErrorReturn thay lỗi bằng một giá trị. Cách này phù hợp với một số truy vấn có fallback an toàn, nhưng nguy hiểm trong thao tác vòng đời.
+`onErrorReturn` replaces an error with a static value. This is suitable for certain read queries with safe defaults, but dangerous in lifecycle operations.
 
 ~~~java
 return healthClient.checkProvider()
         .onErrorReturn(ProviderHealth.unavailable());
 ~~~
 
-Ví dụ trên có thể phù hợp vì trạng thái health unavailable là một kết quả nghiệp vụ được định nghĩa. Nhưng không nên dùng onErrorReturn để trả một ProvisionResponse rỗng khi provider create thất bại. Platform sẽ có thể hiểu thao tác đã thành công.
+The example above can be appropriate because an unavailable health status is a well-defined business result. However, never use `onErrorReturn` to return an empty `ProvisionResponse` when provider creation fails. The platform could interpret the operation as successful.
 
-### 4.5. retryWhen — thử lại có điều kiện
+### 4.5. `retryWhen` — Conditional Retries
 
-retryWhen resubscribe vào publisher khi lỗi thỏa điều kiện retry. Với lệnh có tác dụng phụ như create hoặc delete, chỉ retry khi thao tác có idempotency hoặc có thể xác định chắc chắn kết quả lần trước.
+`retryWhen` resubscribes to the publisher when an error satisfies a retry predicate. For commands with side effects such as create or delete, retry only when the operation is idempotent or when the previous attempt's outcome can be determined with certainty.
 
 ~~~java
 return providerClient.getOperation(operationId)
@@ -198,28 +198,28 @@ return providerClient.getOperation(operationId)
                         .filter(this::isTransientProviderError));
 ~~~
 
-Ví dụ này phù hợp hơn cho truy vấn trạng thái có thể lặp an toàn. Với create resource, cần idempotency key hoặc lookup/reconciliation trước khi retry.
+This example is better suited to status queries that can be safely repeated. For resource creation, use an idempotency key or perform a lookup/reconciliation before retrying.
 
-Thứ tự operator có ý nghĩa. Retry nên áp dụng cho lỗi kỹ thuật mà broker xác định có thể thử lại; sau khi hết retry, lỗi mới được chuẩn hóa và chuyển tới lớp OSB.
+Operator ordering matters. Retries should apply to technical errors the broker classifies as retryable; after retries are exhausted, the error is normalized and forwarded to the OSB layer.
 
-### 4.6. onErrorComplete — kết thúc mà không báo lỗi
+### 4.6. `onErrorComplete` — Completing Without Reporting an Error
 
-onErrorComplete thay onError bằng onComplete. Điều này có thể hữu ích cho một tác vụ best-effort, nhưng không phù hợp với thao tác OSB bắt buộc phải biết kết quả.
+`onErrorComplete` replaces `onError` with `onComplete`. This can be useful for best-effort tasks, but it is unsuitable for OSB operations whose outcomes must be known.
 
-Không dùng onErrorComplete để che lỗi provision, update, bind hoặc deprovision. Nếu broker hoàn tất publisher mà không có response, framework có thể trả kết quả rỗng hoặc lỗi kỹ thuật khác, trong khi nguyên nhân ban đầu đã bị mất.
+Never use `onErrorComplete` to hide provision, update, bind, or deprovision failures. If the broker completes the publisher without a response, the framework may return an empty result or another technical error while the original cause is lost.
 
-## 5. Không nhầm onError với Mono.empty
+## 5. Do Not Confuse `onError` with `Mono.empty`
 
-Một lỗi phổ biến là dùng Mono.empty khi không tìm thấy instance:
+A common mistake is using `Mono.empty` when an instance is not found:
 
 ~~~java
 return repository.findById(instanceId)
         .flatMap(this::deprovision);
 ~~~
 
-Nếu không tìm thấy instance, pipeline hoàn tất rỗng. Không có exception để OSB error mapper xử lý. Tùy endpoint và framework, kết quả có thể không phải response mong muốn.
+If the instance is not found, the pipeline completes empty. There is no exception for the OSB error mapper to process. Depending on the endpoint and framework, the outcome may not be the desired response.
 
-Hãy chuyển trạng thái không tồn tại thành một lỗi rõ ràng:
+Turn a missing record into an explicit error:
 
 ~~~java
 return repository.findById(instanceId)
@@ -228,13 +228,13 @@ return repository.findById(instanceId)
         .flatMap(this::deprovision);
 ~~~
 
-Tương tự, một provider API có thể trả response 204 không có body. Adapter cần quyết định đây là thành công rỗng hợp lệ hay thiếu dữ liệu cần thiết. Không nên tự động coi mọi response không có body là lỗi hoặc thành công; phải dựa vào contract của API provider.
+Similarly, a provider API may return a `204` response with no body. The adapter must decide whether that represents a valid empty success or missing required data. Never blindly treat every bodyless response as either an error or a success; rely on the provider API contract.
 
-## 6. Phân loại lỗi theo nguồn và ý nghĩa nghiệp vụ
+## 6. Classifying Errors by Source and Business Meaning
 
-Một service broker nên có taxonomy lỗi chung để mọi handler và provider adapter áp dụng nhất quán.
+A service broker should have a shared error taxonomy applied consistently across all handlers and provider adapters.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum BrokerFailureKind {
@@ -254,25 +254,25 @@ public enum BrokerFailureKind {
 }
 ~~~
 
-Có thể phân loại theo nguồn:
+Errors can be categorized by source:
 
-| Nguồn | Ví dụ | Loại lỗi cần biểu diễn |
+| Source | Example | Failure kind to represent |
 |---|---|---|
-| Request validation | Thiếu service ID, plan ID hoặc parameters sai | INVALID_REQUEST |
-| Authentication | Platform credentials không hợp lệ | UNAUTHENTICATED |
-| Authorization | Tenant không được thao tác instance | FORBIDDEN |
-| Broker state | Instance không tồn tại hoặc đang có operation xung đột | INSTANCE_NOT_FOUND / CONFLICT |
-| Quota | Tenant đã dùng hết quota | QUOTA_EXCEEDED |
-| Capability | Service không hỗ trợ binding hoặc update | UNSUPPORTED |
-| Provider | Provider trả lỗi tạm thời hoặc từ chối request | PROVIDER_UNAVAILABLE / PROVIDER_REJECTED |
-| Network | Timeout sau khi provider có thể đã nhận lệnh | PROVIDER_TIMEOUT_UNKNOWN |
-| Application | Lỗi không dự kiến | INTERNAL |
+| Request validation | Missing service ID, plan ID, or invalid parameters | `INVALID_REQUEST` |
+| Authentication | Invalid platform credentials | `UNAUTHENTICATED` |
+| Authorization | Tenant not allowed to operate on the instance | `FORBIDDEN` |
+| Broker state | Instance missing or conflicting operation in progress | `INSTANCE_NOT_FOUND` / `CONFLICT` |
+| Quota | Tenant quota exhausted | `QUOTA_EXCEEDED` |
+| Capability | Service does not support binding or updates | `UNSUPPORTED` |
+| Provider | Provider returns transient error or rejects request | `PROVIDER_UNAVAILABLE` / `PROVIDER_REJECTED` |
+| Network | Timeout after provider may have received the command | `PROVIDER_TIMEOUT_UNKNOWN` |
+| Application | Unexpected failure | `INTERNAL` |
 
-Phân loại theo ý nghĩa giúp broker quyết định retry, trả lỗi client hay cảnh báo vận hành. Không nên chỉ phân loại theo Java exception class hoặc HTTP status gốc của provider.
+Semantic classification helps the broker decide whether to retry, return a client error, or alert operations. Do not classify solely by Java exception class or raw provider HTTP status.
 
-## 7. Thiết kế exception nghiệp vụ
+## 7. Designing Business Exceptions
 
-Có thể tạo một exception chung chứa loại lỗi, mã lỗi nội bộ và nguyên nhân gốc:
+You can create a shared exception carrying the failure kind, internal error code, and root cause:
 
 ~~~java
 public class BrokerOperationException extends RuntimeException {
@@ -307,7 +307,7 @@ public class BrokerOperationException extends RuntimeException {
 }
 ~~~
 
-Application service có thể ném lỗi cụ thể:
+Application services can emit specific errors:
 
 ~~~java
 return quotaService.reserve(command)
@@ -320,13 +320,13 @@ return quotaService.reserve(command)
                         null)));
 ~~~
 
-Ví dụ này giả định quotaService biểu diễn việc không thể reserve bằng Mono.empty. Một dự án có thể chọn trả kiểu Result hoặc ném exception trực tiếp; điều quan trọng là lỗi được chuẩn hóa và không bị mất khi đi qua pipeline.
+This example assumes `quotaService` signals inability to reserve with `Mono.empty`. A project might choose to return a `Result` type or throw an exception directly; what matters is that errors are standardized and never lost as they traverse the pipeline.
 
-Không nên đưa HTTP status vào mọi exception nghiệp vụ nếu muốn giữ domain độc lập với giao thức. Một lớp OSB error mapper có thể chịu trách nhiệm ánh xạ BrokerFailureKind sang loại exception hoặc response mà framework hỗ trợ.
+Avoid embedding HTTP status codes directly into every business exception if you want to keep the domain independent of the transport protocol. An OSB error mapper layer can translate `BrokerFailureKind` into the exception or response types supported by the framework.
 
-## 8. Ánh xạ lỗi sang hợp đồng OSB
+## 8. Mapping Errors to the OSB Contract
 
-OSB error response có cấu trúc máy đọc được, thường gồm trường error và description. Ví dụ minh họa:
+OSB error responses have a machine-readable structure, typically containing `error` and `description` fields. Illustrative example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -340,43 +340,43 @@ Content-Type: application/json
 }
 ~~~
 
-HTTP status cho biết nhóm kết quả ở cấp giao thức. Trường error cung cấp mã lỗi để client hoặc người vận hành nhận diện; description giải thích ngắn gọn.
+The HTTP status indicates the protocol-level outcome category. The `error` field gives an error code for clients or operators to recognize; `description` provides a brief explanation.
 
-Một số nhóm status thường gặp:
+Common status groups:
 
-| HTTP status | Trường hợp thường dùng |
+| HTTP status | Typical usage |
 |---|---|
-| 400 Bad Request | Request không hợp lệ hoặc thiếu dữ liệu bắt buộc |
-| 401 Unauthorized | Xác thực broker client thất bại |
-| 403 Forbidden | Client đã xác thực nhưng không có quyền |
-| 404 Not Found | Tài nguyên hoặc endpoint không tồn tại theo ngữ nghĩa phù hợp |
-| 409 Conflict | Trạng thái hiện tại xung đột với thao tác |
-| 410 Gone | Tài nguyên đã bị thu hồi hoặc không còn tồn tại theo ngữ nghĩa endpoint |
-| 422 Unprocessable Entity | Request hợp lệ về cú pháp nhưng không thể xử lý theo điều kiện OSB, ví dụ asynchronous operation không được client chấp nhận |
-| 500 Internal Server Error | Lỗi nội bộ không dự kiến |
-| 502 Bad Gateway | Broker nhận phản hồi không hợp lệ từ dependency hoặc provider theo chính sách gateway của ứng dụng |
-| 503 Service Unavailable | Broker hoặc dependency tạm thời không sẵn sàng |
-| 504 Gateway Timeout | Dependency không phản hồi trong giới hạn thời gian |
+| `400 Bad Request` | Invalid request or missing required data |
+| `401 Unauthorized` | Broker client authentication failed |
+| `403 Forbidden` | Client authenticated but lacks permission |
+| `404 Not Found` | Resource or endpoint does not exist under the applicable semantics |
+| `409 Conflict` | Current state conflicts with the operation |
+| `410 Gone` | Resource was deleted or no longer exists under the endpoint's semantics |
+| `422 Unprocessable Entity` | Request is syntactically valid but cannot be processed under OSB conditions, e.g. asynchronous operation not accepted by client |
+| `500 Internal Server Error` | Unexpected internal failure |
+| `502 Bad Gateway` | Broker received an invalid response from a dependency or provider per the application's gateway policy |
+| `503 Service Unavailable` | Broker or dependency temporarily unavailable |
+| `504 Gateway Timeout` | Dependency did not respond within the time limit |
 
-Bảng này là hướng dẫn phân loại, không thay thế quy tắc cụ thể của phiên bản OSB API. Một số điều kiện có error code và status được đặc tả riêng; cần dùng đúng contract mà framework và platform đang hỗ trợ.
+This table is a classification guide and does not replace specific rules of the OSB API specification version. Some conditions have dedicated error codes and statuses defined in the spec; follow the exact contract supported by the framework and platform.
 
-Đặc biệt, không sao chép HTTP status từ provider một cách máy móc. Ví dụ provider trả 404 vì resource phía provider không tồn tại có thể là dấu hiệu mapping bị lệch, trong khi platform đang thao tác với một service instance hợp lệ. Broker phải diễn giải theo ngữ nghĩa nghiệp vụ trước khi trả lỗi OSB.
+In particular, never copy HTTP statuses mechanically from a provider. For example, a provider returning 404 because a provider-side resource is missing may indicate drifted mapping while the platform is operating on a valid service instance. The broker must interpret errors in business terms before returning an OSB error.
 
-## 9. Dùng cơ chế exception của Spring Cloud Open Service Broker
+## 9. Using Spring Cloud Open Service Broker's Exception Mechanisms
 
-Spring Cloud Open Service Broker cung cấp abstraction và cơ chế xử lý request/response OSB. Các phiên bản thư viện có thể cung cấp các exception chuyên biệt cho những trường hợp như instance không tồn tại, binding không tồn tại, request không hợp lệ hoặc broker không khả dụng.
+Spring Cloud Open Service Broker provides abstractions and handling for OSB requests and responses. Library versions may provide specialized exceptions for cases such as instance not found, binding not found, invalid request, or broker unavailable.
 
-Khi triển khai:
+When implementing:
 
-1. Kiểm tra phiên bản framework đang dùng và danh sách exception/response model được hỗ trợ.
-2. Ưu tiên ném loại exception của framework khi nó diễn tả đúng lỗi OSB.
-3. Với lỗi riêng của domain hoặc provider, dùng lớp adapter để chuyển sang exception framework tương ứng.
-4. Để framework thực hiện việc serialize và ánh xạ HTTP theo contract mà nó hỗ trợ.
-5. Chỉ bổ sung custom exception handler khi cần xử lý trường hợp framework không bao phủ và đã xác minh không xung đột với handler mặc định.
+1. Check the framework version in use and its supported exception and response models.
+2. Prefer throwing a framework exception when it accurately expresses the OSB error.
+3. For domain-specific or provider errors, use an adapter layer to translate into the corresponding framework exception.
+4. Let the framework perform response serialization and HTTP status mapping according to its contract.
+5. Add custom exception handlers only for cases not covered by the framework, and verify they do not conflict with the default handlers.
 
-Không nên giả định mọi phiên bản framework có cùng tên class, constructor hoặc cách ánh xạ. Hãy đối chiếu API của đúng release đang dùng. Tránh tự viết một WebExceptionHandler toàn cục chỉ để đổi mọi exception thành 500; cách đó có thể ghi đè xử lý OSB mặc định và làm mất error semantics.
+Do not assume every framework version shares the same class names, constructors, or mapping rules. Check the API docs of the exact release you use. Avoid writing a global `WebExceptionHandler` that turns every exception into 500; that can override default OSB handling and strip error semantics.
 
-Một adapter có thể có dạng khái niệm:
+An adapter conceptually looks like this:
 
 ~~~java
 public RuntimeException toFrameworkException(
@@ -399,30 +399,30 @@ public RuntimeException toFrameworkException(
 }
 ~~~
 
-frameworkErrors ở đây là facade minh họa của ứng dụng, không phải API có sẵn của thư viện. Mục đích là giữ logic phân loại tập trung, thay vì để từng handler tự chọn HTTP status.
+`frameworkErrors` here is an illustrative application facade, not a built-in library API. Its purpose is to centralize classification logic rather than letting each handler pick HTTP statuses independently.
 
-## 10. Ánh xạ lỗi theo từng thao tác OSB
+## 10. Mapping Errors per OSB Operation
 
-Cùng một lỗi kỹ thuật có thể mang ý nghĩa khác nhau tùy thao tác. Cần xét endpoint và trạng thái hiện tại.
+The same technical error can carry different meanings depending on the operation. Consider both the endpoint and current state.
 
-| Thao tác | Tình huống | Cách xử lý ở broker |
+| Operation | Scenario | Broker handling |
 |---|---|---|
-| Catalog | Cấu hình catalog không hợp lệ | Không công bố catalog sai; báo lỗi nội bộ và log có kiểm soát |
-| Provision | Plan ID không được hỗ trợ | Trả lỗi request phù hợp theo OSB |
-| Provision | Instance ID đã tồn tại với request khác | Xử lý conflict/idempotency |
-| Provision | Provider tạm thời không khả dụng | Retry có điều kiện hoặc trả lỗi tạm thời |
-| Update | Instance không tồn tại | Trả lỗi theo semantics endpoint |
-| Update | Instance đang có update khác | Trả conflict hoặc xử lý cùng operation nếu là retry |
-| Bind | Service không bindable | Từ chối theo capability và contract |
-| Bind | Instance chưa ACTIVE | Trả lỗi trạng thái hoặc conflict phù hợp |
-| Unbind | Binding không tồn tại | Xử lý theo semantics unbind và contract của framework |
-| Deprovision | Provider timeout sau khi gửi delete | Trạng thái chưa xác định; đối soát trước khi retry |
+| Catalog | Invalid catalog configuration | Do not publish a broken catalog; report internal error and log safely |
+| Provision | Unsupported Plan ID | Return appropriate OSB request error |
+| Provision | Instance ID already exists with different parameters | Handle conflict/idempotency |
+| Provision | Provider temporarily unavailable | Conditional retry or return transient error |
+| Update | Instance does not exist | Return error per endpoint semantics |
+| Update | Another update is in progress for the instance | Return conflict or join same operation if it is a retry |
+| Bind | Service is not bindable | Reject according to capabilities and contract |
+| Bind | Instance is not yet ACTIVE | Return appropriate state or conflict error |
+| Unbind | Binding does not exist | Handle per unbind semantics and framework contract |
+| Deprovision | Provider times out after delete was sent | Outcome unknown; reconcile before retrying |
 
-Không nên dùng cùng một response cho tất cả lỗi chỉ để đơn giản hóa code. Platform cần phân biệt request sai, thiếu quyền, xung đột trạng thái và lỗi dependency để có hành động phù hợp.
+Do not return the same response for every error just to simplify code. The platform must be able to distinguish invalid requests, insufficient permissions, state conflicts, and dependency failures to take proper action.
 
-## 11. Xử lý lỗi provider trong adapter
+## 11. Handling Provider Errors in Adapters
 
-Provider adapter nên chuyển lỗi riêng của SDK hoặc HTTP client thành loại lỗi chung. Ví dụ provider trả HTTP 429, 503 hoặc timeout.
+Provider adapters should translate SDK-specific or HTTP client errors into shared failure types. For example, when a provider returns HTTP 429, 503, or times out:
 
 ~~~java
 return providerClient.createResource(command)
@@ -454,15 +454,15 @@ return providerClient.createResource(command)
         });
 ~~~
 
-Ví dụ chỉ minh họa phân loại cơ bản. Cần xử lý riêng các mã 401/403, 404, 409 và timeout. Không phải mọi lỗi 5xx đều an toàn để retry một request tạo tài nguyên; cần idempotency key hoặc tra cứu trạng thái trước khi thử lại.
+This example illustrates only basic classification. Handle 401/403, 404, 409, and timeouts explicitly. Not every 5xx error is safe to retry for a resource creation request; require an idempotency key or state lookup before retrying.
 
-Nếu provider timeout sau khi đã nhận lệnh create, broker không biết chắc tài nguyên đã được tạo hay chưa. Hãy biểu diễn trạng thái UNKNOWN, giữ operation đang chờ đối soát và tránh trả lỗi theo cách khiến platform tạo một instance mới ngoài ý muốn.
+If a provider times out after accepting a create command, the broker cannot be certain whether the resource was created. Represent an `UNKNOWN` state, keep the operation pending reconciliation, and avoid returning an error in a way that prompts the platform to create an unintended duplicate instance.
 
-## 12. Retry trước hay sau khi chuẩn hóa lỗi?
+## 12. Retry Before or After Error Normalization?
 
-Thứ tự operator ảnh hưởng đến loại lỗi mà retryWhen nhìn thấy.
+Operator order determines which error type `retryWhen` observes.
 
-Một cách triển khai là phân loại lỗi provider trước, sau đó retry những lỗi đã được đánh dấu retryable:
+One approach is to classify provider errors first, and then retry only errors flagged as retryable:
 
 ~~~java
 return providerClient.getResource(resourceId)
@@ -475,29 +475,29 @@ return providerClient.getResource(resourceId)
                                         .retryable()));
 ~~~
 
-Với Java version hỗ trợ pattern matching, phần filter có thể viết ngắn hơn. Ví dụ trên dùng cú pháp phổ biến để dễ áp dụng.
+On Java versions supporting pattern matching, the filter can be written more concisely. The example uses standard syntax for broad compatibility.
 
-Không retry validation, authentication hoặc authorization error. Retry có giới hạn cho lỗi tạm thời và cần exponential backoff cùng jitter. Với thao tác có tác dụng phụ, chỉ retry khi idempotency được bảo đảm.
+Do not retry validation, authentication, or authorization errors. Bound retries to transient errors and use exponential backoff with jitter. For operations with side effects, retry only when idempotency is guaranteed.
 
-Sau khi retry hết số lần, lỗi cuối cùng tiếp tục downstream. Lớp application hoặc OSB mapper có thể chuyển nó thành phản hồi giao thức hoặc cập nhật operation failed.
+Once retries are exhausted, the final error continues downstream. The application layer or OSB mapper can turn it into a protocol response or mark the operation failed.
 
-Không nên đặt onErrorResume trả success sau retry chỉ để tránh lỗi hiển thị. Nếu provider vẫn thất bại, broker phải phản ánh đúng trạng thái.
+Do not add an `onErrorResume` returning success after retries merely to avoid surfacing errors. If the provider still fails, the broker must report the true state.
 
-## 13. Bảo toàn nguyên nhân gốc nhưng không lộ chi tiết nội bộ
+## 13. Preserving Root Causes Without Exposing Internal Details
 
-Exception chain nên giữ cause để log và trace nội bộ. Tuy nhiên, description trả platform phải an toàn.
+The exception chain should preserve the `cause` for internal logs and traces. However, the `description` returned to the platform must be safe.
 
-Ví dụ lỗi nội bộ có thể chứa:
+Internal errors may contain sensitive details such as:
 
-- Provider hostname và endpoint.
-- Tên account hoặc project.
-- Request/response body.
-- SDK stack trace.
-- Credential hoặc token.
-- Query database.
-- Thông tin tenant khác.
+- Provider hostnames and endpoints.
+- Account or project names.
+- Request/response bodies.
+- SDK stack traces.
+- Credentials or tokens.
+- Database queries.
+- Information about other tenants.
 
-Không trả các dữ liệu này trong OSB error response. Có thể dùng error code ngắn và correlation ID:
+Never include such data in OSB error responses. Use a short error code and a correlation ID instead:
 
 ~~~json
 {
@@ -506,25 +506,25 @@ Không trả các dữ liệu này trong OSB error response. Có thể dùng err
 }
 ~~~
 
-Correlation ID phải cho phép người vận hành tìm log nội bộ có quyền truy cập. Không dùng description làm nơi truyền stack trace.
+The correlation ID should allow operators with access to locate internal logs. Never use `description` as a vehicle for stack traces.
 
-Log nên ghi exception gốc ở mức phù hợp, đã redaction. Không log password, access token, private key hoặc connection string chứa credential. Cũng cần cân nhắc tránh tiết lộ sự tồn tại của instance thuộc tenant khác qua khác biệt message quá chi tiết.
+Logs should record the original exception at an appropriate level with redaction applied. Never log passwords, access tokens, private keys, or connection strings containing credentials. Also avoid revealing the existence of another tenant's instance through overly detailed error message differences.
 
-## 14. Lỗi đồng bộ và lỗi của asynchronous operation
+## 14. Synchronous Errors vs. Asynchronous Operation Errors
 
-Đây là khác biệt quan trọng trong OSB API.
+This is a critical distinction in the OSB API.
 
-Với thao tác đồng bộ, broker chưa trả response cuối cùng cho request ban đầu. Nếu pipeline thất bại, lỗi có thể được chuyển thành HTTP error response của request đó.
+For synchronous operations, the broker has not yet returned the final response to the initial request. If the pipeline fails, the error can be converted into an HTTP error response for that request.
 
-Với thao tác bất đồng bộ, broker đã trả HTTP 202 Accepted và operation ID. Request ban đầu đã kết thúc thành công ở cấp tiếp nhận. Nếu worker thất bại sau đó, broker không thể quay lại thay response 202 bằng HTTP 500 cho request cũ.
+For asynchronous operations, the broker has already returned HTTP `202 Accepted` and an operation ID. The initial request succeeded at the acceptance stage. If the worker fails later, the broker cannot retroactively replace the `202` response with HTTP `500` on the finished request.
 
-Khi worker lỗi:
+When a worker fails:
 
-1. Ghi operation state thành FAILED.
-2. Lưu error code và description an toàn.
-3. Cập nhật instance state theo quy tắc phục hồi.
-4. Endpoint last_operation trả state failed.
-5. Platform đọc kết quả và quyết định retry hoặc yêu cầu can thiệp.
+1. Record the operation state as `FAILED`.
+2. Persist a safe error code and description.
+3. Update instance state according to recovery rules.
+4. Return `state: failed` from the `last_operation` endpoint.
+5. The platform reads the outcome and decides whether to retry or request intervention.
 
 ~~~mermaid
 sequenceDiagram
@@ -533,22 +533,22 @@ sequenceDiagram
     participant W as Worker
     participant V as Provider
     P->>B: Provision request
-    B->>B: Lưu operation ACCEPTED
+    B->>B: Persist ACCEPTED operation
     B-->>P: 202 Accepted + operation ID
     W->>V: Create resource
     V--xW: Provider failure
-    W->>B: Lưu operation FAILED
+    W->>B: Persist FAILED operation
     P->>B: GET last_operation
     B-->>P: state = failed
 ~~~
 
-Không được biến lỗi worker sau 202 thành một response HTTP lỗi cho request đã hoàn tất. Trạng thái thất bại phải được truyền qua last_operation theo hợp đồng OSB.
+Never convert a post-202 worker failure into an HTTP error response for an already-completed request. Failure status must be communicated through `last_operation` per the OSB contract.
 
-Cũng cần phân biệt lỗi khi platform gọi chính endpoint last_operation, ví dụ operation ID không tồn tại, với việc operation đã tồn tại nhưng state là failed. Trường hợp thứ nhất là lỗi của request truy vấn; trường hợp thứ hai là kết quả nghiệp vụ của thao tác trước đó.
+Also distinguish errors when the platform calls `last_operation` itself — such as an unknown operation ID — from an existing operation whose state is `failed`. The first is a query request error; the second is the business outcome of the prior operation.
 
-## 15. Không để lỗi bị mất khi chạy background worker
+## 15. Never Lose Errors in Background Workers
 
-Nếu broker dùng queue hoặc executor để xử lý thao tác sau khi trả 202, lỗi trong worker không còn nằm trong subscription của request ban đầu. Worker phải tự bắt và lưu kết quả.
+When a broker uses a queue or executor to process operations after returning `202`, errors in the worker are no longer attached to the original request's subscription. The worker must catch and persist the outcome itself.
 
 ~~~java
 public Mono<Void> executeOperation(String operationId) {
@@ -565,56 +565,56 @@ public Mono<Void> executeOperation(String operationId) {
 }
 ~~~
 
-Ví dụ minh họa cho thấy worker chuyển lỗi thành trạng thái FAILED trong kho operation. Nếu việc ghi trạng thái FAILED cũng lỗi, không được âm thầm bỏ qua. Cần để message được retry hoặc đưa vào dead-letter/recovery flow theo chính sách.
+This illustrative example shows the worker converting failures into a `FAILED` state in the operation store. If persisting the `FAILED` state itself fails, never silently ignore it. Allow the message to be retried or routed to a dead-letter/recovery flow per policy.
 
-Không dùng doOnError để chỉ ghi log rồi coi worker đã xử lý xong. Nếu queue được ack trong khi operation chưa được cập nhật, platform có thể polling mãi mà không biết kết quả.
+Do not use `doOnError` merely to log and consider the worker done. If a queue message is acknowledged while the operation record remains un-updated, the platform may poll indefinitely without ever learning the outcome.
 
-## 16. Cancellation không đồng nghĩa rollback
+## 16. Cancellation Does Not Mean Rollback
 
-Trong WebFlux, client đóng kết nối hoặc timeout có thể khiến subscription bị cancel. Cancellation là tín hiệu điều khiển luồng reactive, không phải một giao dịch rollback cho hệ thống bên ngoài.
+In WebFlux, a client closing the connection or hitting a timeout can cause the subscription to be canceled. Cancellation is a reactive stream control signal, not a rollback transaction for external systems.
 
-Ví dụ provider đã tạo database nhưng platform đóng kết nối trước khi broker gửi response. Broker không thể giả định database đã bị xóa. Cần kiểm tra trạng thái provider và mapping trước khi xử lý retry.
+For example, suppose the provider created a database, but the platform closed the connection before the broker sent the response. The broker cannot assume the database was deleted. It must inspect provider state and mappings before retrying.
 
-Với operation đã được chấp nhận bền vững và trả 202, worker nên có vòng đời độc lập với HTTP subscription. Việc platform ngắt kết nối khi polling không được làm mất công việc đã được broker chấp nhận.
+For durably accepted operations that returned `202`, the worker must have a lifecycle independent of the HTTP subscription. If the platform disconnects during polling, work already accepted by the broker must not be lost.
 
-Có thể dùng doFinally để quan sát tín hiệu complete, error hoặc cancel, nhưng không nên tự động giải phóng quota hoặc xóa resource chỉ vì request bị cancel. Hành động bù trừ phải dựa trên state machine và kết quả provider thực tế.
+You can use `doFinally` to observe `complete`, `error`, or `cancel` signals, but do not automatically release quota or delete resources merely because a request was canceled. Compensation actions must be driven by the state machine and actual provider state.
 
-## 17. Xử lý lỗi ở tầng handler và global exception handler
+## 17. Error Handling at the Handler Layer and Global Exception Handlers
 
-Nên có một điểm tập trung để chuyển lỗi nghiệp vụ sang exception hoặc response mà Spring Cloud Open Service Broker hỗ trợ.
+There should be a centralized place to convert business errors into exceptions or responses supported by Spring Cloud Open Service Broker.
 
-Có thể tổ chức theo các lớp:
+You can organize this in layers:
 
-- Provider adapter chuẩn hóa lỗi SDK.
-- Application service phát sinh lỗi nghiệp vụ.
-- Error mapper chuyển BrokerFailureKind sang framework exception phù hợp.
-- Framework OSB xử lý response serialization và HTTP status.
-- Global exception handler chỉ xử lý các lỗi nằm ngoài cơ chế mặc định, sau khi xác minh không ghi đè contract OSB.
+- Provider adapters normalize SDK errors.
+- Application services emit business errors.
+- Error mappers translate `BrokerFailureKind` into matching framework exceptions.
+- The OSB framework handles response serialization and HTTP status codes.
+- Global exception handlers cover only errors outside the default mechanism, after verifying they do not override the OSB contract.
 
-Không nên đặt một catch-all trong mọi handler rồi trả một response thành công giả. Cũng không nên bắt Throwable và chuyển tất cả thành 400, vì lỗi nội bộ hoặc provider outage không phải lỗi request của client.
+Do not place a catch-all in every handler that returns a fake success response. Likewise, do not catch `Throwable` and turn everything into 400, since internal errors or provider outages are not client request errors.
 
-Nếu dùng @ControllerAdvice hoặc WebExceptionHandler, cần kiểm tra thứ tự ưu tiên và phạm vi áp dụng. Một handler toàn cục có thể bắt exception trước cơ chế OSB của framework, làm response thiếu trường error hoặc sai status.
+If using `@ControllerAdvice` or `WebExceptionHandler`, check ordering precedence and scope. A global handler can intercept exceptions ahead of the framework's OSB mechanism, producing responses missing the `error` field or returning the wrong status.
 
-Trong hệ thống có nhiều loại endpoint, có thể giới hạn custom handler vào các route hoặc exception cụ thể. Hãy kiểm thử response HTTP thực tế, không chỉ kiểm tra exception được ném trong unit test.
+In systems hosting multiple endpoint groups, restrict custom handlers to specific routes or exception types. Test actual HTTP responses, not merely thrown exceptions in unit tests.
 
-## 18. Kiểm thử error mapping
+## 18. Testing Error Mapping
 
-Kiểm thử nên bao gồm cả tín hiệu Reactor và response HTTP cuối cùng.
+Tests should cover both Reactor signals and final HTTP responses.
 
-| Kiểm thử | Kết quả cần xác minh |
+| Test case | Expected verification |
 |---|---|
-| Mono.error từ validation | Được chuyển thành lỗi request phù hợp |
-| Repository Mono.empty | Được chuyển thành lỗi not found nếu nghiệp vụ yêu cầu |
-| Provider 429 | Được phân loại rate limit và retry có giới hạn |
-| Provider timeout không rõ kết quả | Không tạo tác dụng phụ lặp; operation cần đối soát |
-| Lỗi authentication | Không retry vô hạn và không lộ credential |
-| Instance đang có operation khác | Response conflict phù hợp |
-| Worker thất bại sau 202 | last_operation trả failed |
-| last_operation không tìm thấy ID | Request truy vấn nhận lỗi phù hợp |
-| Client cancel | Không giải phóng resource hoặc quota sai |
-| Exception không dự kiến | Trả lỗi 5xx an toàn và có correlation ID |
+| `Mono.error` from validation | Translated to the appropriate request error |
+| Repository `Mono.empty` | Translated to a not-found error where business rules require |
+| Provider `429` | Classified as rate limit with bounded retry |
+| Provider timeout with unknown outcome | No duplicate side effects; operation flagged for reconciliation |
+| Authentication failure | Not retried indefinitely and credentials not leaked |
+| Instance has another operation in progress | Appropriate conflict response |
+| Worker fails after `202` | `last_operation` returns `failed` |
+| `last_operation` cannot find ID | Query request receives appropriate error |
+| Client cancels | Resources or quota are not released erroneously |
+| Unexpected exception | Returns safe 5xx error with correlation ID |
 
-Ví dụ kiểm thử pipeline:
+Pipeline test example:
 
 ~~~java
 StepVerifier.create(service.execute(command))
@@ -625,64 +625,63 @@ StepVerifier.create(service.execute(command))
         .verify();
 ~~~
 
-StepVerifier kiểm tra tín hiệu của publisher. Nó không chứng minh HTTP status và JSON error response đúng. Cần thêm kiểm thử tích hợp WebTestClient hoặc công cụ HTTP tương đương để gọi endpoint OSB, xác minh status, content type và body theo contract.
+`StepVerifier` verifies publisher signals. It does not prove HTTP status codes and JSON error responses are correct. Add integration tests with `WebTestClient` or equivalent HTTP tools to call OSB endpoints and verify status, content type, and body against the contract.
 
-Kiểm thử lỗi cần xác nhận cả phần không được phép xuất hiện: stack trace, password, provider token và raw response body.
+Error tests should also assert what must never appear: stack traces, passwords, provider tokens, and raw response bodies.
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Platform nhận HTTP 200 dù provider thất bại | onError bị thay bằng giá trị mặc định hoặc response giả | Giữ tín hiệu lỗi và ánh xạ qua OSB |
-| Instance không tồn tại nhưng endpoint trả rỗng | Không chuyển Mono.empty thành lỗi nghiệp vụ | Dùng switchIfEmpty |
-| Mọi lỗi thành HTTP 500 | Không có taxonomy và error mapper | Phân loại lỗi trước khi chuyển sang framework |
-| Provider 429 bị trả thành lỗi nội bộ | Không chuẩn hóa provider error | Map rate limit và retry có điều kiện |
-| Timeout create bị retry tạo resource trùng | Không phân biệt timeout chắc chắn và kết quả UNKNOWN | Idempotency key và reconciliation |
-| Lỗi chỉ xuất hiện trong log, platform không thấy | doOnError bị hiểu nhầm là xử lý lỗi | Để lỗi tiếp tục hoặc lưu trạng thái operation |
-| Worker thất bại nhưng last_operation vẫn in progress | Không ghi operation FAILED | Persist trạng thái lỗi và kiểm thử worker |
-| Cancellation làm giải phóng quota sớm | Coi cancel như rollback | Dựa trên state machine và provider state |
-| Global handler làm sai response OSB | Bắt exception trước framework handler | Kiểm tra thứ tự handler và giới hạn phạm vi |
-| Response lỗi chứa stack trace | Dùng exception message thô | Tách public description và internal cause |
+| Platform receives HTTP 200 even though provider failed | `onError` replaced with default value or fake response | Preserve error signal and map through OSB |
+| Instance missing yet endpoint returns empty | `Mono.empty` not converted into business error | Use `switchIfEmpty` |
+| Every error becomes HTTP 500 | Missing taxonomy and error mapper | Classify errors before forwarding to the framework |
+| Provider `429` returned as internal error | Provider errors not normalized | Map rate limits and apply conditional retry |
+| Create timeout retried and creates duplicate resource | No distinction between certain failure and `UNKNOWN` outcome | Use idempotency keys and reconciliation |
+| Error appears only in logs, invisible to platform | `doOnError` mistaken for error handling | Propagate error or persist operation state |
+| Worker fails yet `last_operation` stays in progress | `FAILED` state not persisted | Persist failure state and test worker error paths |
+| Cancellation releases quota prematurely | Cancellation treated as rollback | Rely on state machine and actual provider state |
+| Global handler breaks OSB responses | Intercepts exceptions before framework handler | Check handler ordering and restrict scope |
+| Error response contains stack trace | Raw exception message exposed | Separate public description from internal cause |
 
-## 20. Quy trình thiết kế và triển khai
+## 20. Design and Implementation Process
 
-Khi bổ sung error handling cho một service broker, có thể thực hiện theo trình tự:
+When adding error handling to a service broker, follow this sequence:
 
-1. Liệt kê lỗi có thể phát sinh ở handler, application service, repository và provider adapter.
-2. Phân loại lỗi theo ý nghĩa nghiệp vụ, khả năng retry và tính xác định của kết quả.
-3. Tạo exception hoặc error model chung, giữ cause cho log nội bộ.
-4. Chuẩn hóa lỗi provider trong adapter.
-5. Dùng Reactor operator đúng mục tiêu: map, resume, retry hoặc side effect.
-6. Chuyển lỗi nghiệp vụ sang exception framework OSB tương ứng.
-7. Xác minh HTTP status và error body cho thao tác đồng bộ.
-8. Với thao tác đã trả 202, lưu trạng thái FAILED và phục vụ qua last_operation.
-9. Redact thông tin nhạy cảm và gắn correlation ID.
-10. Kiểm thử StepVerifier cho pipeline và kiểm thử HTTP cho contract OSB.
-11. Kiểm thử retry, timeout, cancellation và worker restart.
-12. Theo dõi metric lỗi theo operation, provider và failure kind.
+1. Enumerate errors that can occur in handlers, application services, repositories, and provider adapters.
+2. Classify errors by business meaning, retryability, and outcome certainty.
+3. Define a shared exception or error model, keeping the cause for internal logs.
+4. Normalize provider errors inside adapters.
+5. Use Reactor operators intentionally: map, resume, retry, or side effect.
+6. Translate business errors into corresponding OSB framework exceptions.
+7. Verify HTTP status codes and error bodies for synchronous operations.
+8. For operations that returned `202`, persist the `FAILED` state and serve it via `last_operation`.
+9. Redact sensitive information and attach correlation IDs.
+10. Test with `StepVerifier` for pipelines and HTTP tests for the OSB contract.
+11. Test retries, timeouts, cancellation, and worker restarts.
+12. Monitor error metrics by operation, provider, and failure kind.
 
-Cần kiểm tra đúng phiên bản Spring Cloud Open Service Broker mà dự án đang sử dụng. Các exception type, response model và cơ chế xử lý lỗi có thể khác giữa các release. Hãy dùng abstraction được phiên bản đó hỗ trợ thay vì giả định một tên class hoặc builder luôn tồn tại.
+Always verify the exact Spring Cloud Open Service Broker version used by your project. Exception types, response models, and error-handling mechanisms can differ across releases. Use the abstractions supported by that version rather than assuming a particular class name or builder always exists.
 
-## 21. Checklist rà soát
+## 21. Review Checklist
 
-- [ ] Hiểu Mono truyền lỗi bằng onError và phân biệt với Mono.empty.
-- [ ] Exception trong pipeline được truyền tới subscriber/framework.
-- [ ] Lỗi phát sinh đồng bộ khi dựng pipeline được xử lý có chủ đích.
-- [ ] onErrorMap chỉ chuyển loại lỗi, không làm mất cause.
-- [ ] onErrorResume chỉ dùng khi có fallback nghiệp vụ hợp lệ.
-- [ ] doOnError chỉ dùng cho quan sát, không coi là đã xử lý lỗi.
-- [ ] Không dùng onErrorReturn hoặc onErrorComplete để che lỗi vòng đời.
-- [ ] Có taxonomy lỗi chung cho validation, authorization, conflict, quota và provider.
-- [ ] Provider error được chuẩn hóa trước khi tới OSB mapper.
-- [ ] Retry có giới hạn và chỉ áp dụng cho lỗi an toàn.
-- [ ] Timeout không rõ kết quả được xử lý bằng idempotency và reconciliation.
-- [ ] Lỗi đồng bộ được chuyển thành HTTP status và error body theo OSB.
-- [ ] Lỗi worker sau 202 được lưu và trả qua last_operation.
-- [ ] Cancellation không bị xem như rollback.
-- [ ] Global exception handler không ghi đè xử lý mặc định của framework.
-- [ ] Error response không chứa secret, stack trace hoặc raw provider body.
-- [ ] Có correlation ID để nối response lỗi với log nội bộ.
-- [ ] Đã kiểm thử cả Reactor signal và HTTP contract thực tế.
+- [ ] Understand that `Mono` propagates errors via `onError` and distinguish it from `Mono.empty`.
+- [ ] Exceptions inside the pipeline reach the subscriber/framework.
+- [ ] Synchronous errors thrown while constructing the pipeline are handled intentionally.
+- [ ] `onErrorMap` only translates error types without losing the cause.
+- [ ] `onErrorResume` is used only when a valid business fallback exists.
+- [ ] `doOnError` is used solely for observation, not treated as handling the error.
+- [ ] `onErrorReturn` or `onErrorComplete` is never used to mask lifecycle failures.
+- [ ] A shared error taxonomy exists for validation, authorization, conflict, quota, and provider errors.
+- [ ] Provider errors are normalized before reaching the OSB mapper.
+- [ ] Retries are bounded and applied only to safe errors.
+- [ ] Timeouts with unknown outcomes are handled via idempotency and reconciliation.
+- [ ] Synchronous errors map to OSB-compliant HTTP status codes and error bodies.
+- [ ] Post-202 worker errors are persisted and surfaced via `last_operation`.
+- [ ] Cancellation is not treated as a rollback.
+- [ ] Global exception handlers do not override default framework handling.
+- [ ] Error responses contain no secrets, stack traces, or raw provider bodies.
+- [ ] A correlation ID links error responses to internal logs.
+- [ ] Both Reactor signals and real HTTP contracts are tested.
 
-Reactor cung cấp cơ chế truyền lỗi trong pipeline; OSB API quy định cách broker thông báo lỗi cho platform. Một thiết kế tốt giữ được nguyên nhân gốc, phân loại lỗi theo ý nghĩa nghiệp vụ, retry có điều kiện và chuyển đúng loại lỗi sang framework. Với thao tác đồng bộ, lỗi được phản ánh trong HTTP response của request hiện tại. Với thao tác đã được chấp nhận bằng 202, lỗi xảy ra sau đó phải được lưu trong operation journal và trả qua last_operation. Khi hai lớp này được xử lý nhất quán, platform có thể phân biệt request sai, xung đột trạng thái, lỗi provider và sự cố nội bộ để phản ứng đúng.
-
+Reactor provides the mechanism for propagating errors within a pipeline; the OSB API defines how a broker reports errors to the platform. A sound design preserves root causes, classifies errors by business meaning, retries conditionally, and translates the right error types to the framework. For synchronous operations, errors are reflected in the HTTP response of the current request. For operations accepted with `202`, subsequent failures must be recorded in the operation journal and returned via `last_operation`. When both layers are handled consistently, the platform can distinguish invalid requests, state conflicts, provider failures, and internal incidents and respond appropriately.

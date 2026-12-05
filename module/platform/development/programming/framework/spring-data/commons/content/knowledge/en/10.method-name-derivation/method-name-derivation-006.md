@@ -1,23 +1,23 @@
-# And, Or và giới hạn diễn đạt nhóm điều kiện
+# And, Or, and Condition Grouping Limits
 
-Trong chương **Suy diễn tên phương thức** của Spring Data Commons (`SPRING_DATA_COMMONS`), `And` và `Or` cho phép kết hợp nhiều điều kiện trong tên query method. Khi hai từ khóa cùng xuất hiện, thứ tự nhóm điều kiện quyết định những bản ghi nào được chọn.
+In the **Method Name Derivation** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), `And` and `Or` allow combining multiple conditions in a query method name. When both keywords appear together, the grouping order determines which records are selected.
 
-Bài này tập trung vào cách đọc cấu trúc Boolean của derived query, giới hạn đặt nhóm trong tên và cách chuyển sang một cơ chế truy vấn phù hợp khi biểu thức trở nên phức tạp. Commons cung cấp phần phân tích cùng abstraction repository; module kho dữ liệu quyết định cách thực thi và những toán tử được hỗ trợ.
+This lesson focuses on reading the Boolean structure of derived queries, the limits of grouping inside a name, and how to move to a suitable query mechanism when expressions grow complex. Commons supplies parsing and repository abstractions; the data store module determines execution and supported operators.
 
-## 1. And và Or kết hợp các điều kiện như thế nào?
+## 1. How Do And and Or Combine Conditions?
 
-Giả sử mỗi ký hiệu `A`, `B`, `C` là một điều kiện đã được xác định rõ.
+Suppose each symbol `A`, `B`, `C` represents a clearly defined condition.
 
-| Cách kết hợp | Ý nghĩa |
+| Combination | Meaning |
 | --- | --- |
-| `A AND B` | Cả A và B đều phải đúng. |
-| `A OR B` | Ít nhất một điều kiện đúng; cả hai cùng đúng vẫn thỏa. |
-| `A AND B AND C` | Cả ba điều kiện đều phải đúng. |
-| `A OR B OR C` | Có ít nhất một trong ba điều kiện đúng. |
+| `A AND B` | Both A and B must hold. |
+| `A OR B` | At least one condition holds; both holding also matches. |
+| `A AND B AND C` | All three conditions must hold. |
+| `A OR B OR C` | At least one of the three conditions holds. |
 
-`Or` không có nghĩa “thử nhánh thứ nhất, không có dữ liệu thì mới chạy nhánh thứ hai”. Nó kết hợp các điều kiện trong truy vấn, không mô tả một chiến lược fallback giữa hai lần gọi repository.
+`Or` does not mean "try the first branch, and only if there is no data run the second branch." It combines conditions within a query, rather than describing a fallback strategy between two repository calls.
 
-Ví dụ:
+Example:
 
 ```java
 List<Ticket> findByStatusAndPriority(
@@ -26,9 +26,9 @@ List<Ticket> findByStatusAndPriority(
 );
 ```
 
-yêu cầu đồng thời khớp trạng thái và độ ưu tiên.
+requires matching both status and priority simultaneously.
 
-Còn:
+Whereas:
 
 ```java
 List<Ticket> findByStatusOrPriority(
@@ -37,87 +37,87 @@ List<Ticket> findByStatusOrPriority(
 );
 ```
 
-chấp nhận ticket khớp trạng thái, khớp độ ưu tiên hoặc khớp cả hai.
+accepts tickets matching the status, matching the priority, or matching both.
 
-Dạng thứ hai thường có tập kết quả rộng hơn với cùng dữ liệu và cùng giá trị so sánh. Việc đổi `And` thành `Or` là thay đổi nghiệp vụ, không phải thay đổi cách viết tên cho dễ đọc.
+The second form generally yields a broader result set given the same data and comparison values. Changing `And` to `Or` is a business change, not a readability tweak to the name.
 
-## 2. Quy tắc nhóm: And kết hợp chặt hơn Or
+## 2. Grouping Rule: And Binds Tighter Than Or
 
-Trong cơ chế phân tích `PartTree`, phần điều kiện được chia thành các nhánh `Or`; trong mỗi nhánh, các phần được nối bằng `And`. Có thể hình dung cấu trúc tổng quát:
+In `PartTree` parsing, the condition part is split into `Or` branches; within each branch, parts are joined by `And`. You can picture the general structure as:
 
 ```text
-(nhánh AND thứ nhất)
+(first AND branch)
 OR
-(nhánh AND thứ hai)
+(second AND branch)
 OR
 ...
 ```
 
-Vì vậy:
+Therefore:
 
 ```text
 AAndBOrC
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 (A AND B) OR C
 ```
 
-Còn:
+Whereas:
 
 ```text
 AOrBAndC
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 A OR (B AND C)
 ```
 
-Việc parser tách nhánh `Or` trước không có nghĩa `Or` có độ ưu tiên kết hợp cao hơn. Nó tạo những nhánh ở tầng ngoài, còn `And` nối các điều kiện bên trong từng nhánh. Cấu trúc này được thể hiện trong [mã nguồn PartTree của Spring Data Commons](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/query/parser/PartTree.java).
+The fact that the parser splits `Or` branches first does not mean `Or` has higher binding precedence. It creates outer branches, while `And` joins conditions inside each branch. This structure is shown in the [Spring Data Commons PartTree source code](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/repository/query/parser/PartTree.java).
 
-Một bảng đọc nhanh, trong đó A, B, C, D chỉ là ký hiệu điều kiện:
+A quick-reference table, where A, B, C, D are merely condition placeholders:
 
-| Mẫu tên trong predicate | Cấu trúc điều kiện |
+| Predicate Pattern | Condition Structure |
 | --- | --- |
 | `AAndBOrC` | `(A AND B) OR C` |
 | `AOrBAndC` | `A OR (B AND C)` |
 | `AAndBOrCAndD` | `(A AND B) OR (C AND D)` |
 | `AOrBOrCAndD` | `A OR B OR (C AND D)` |
 
-Các mẫu ký hiệu không phải tên method để sao chép nguyên vào repository. Method thực tế phải dùng các biểu thức thuộc tính tồn tại trong domain model.
+The symbolic patterns are not method names to copy verbatim into a repository. Real methods must use property expressions that exist in the domain model.
 
-Cũng không nên suy ra thứ tự đánh giá vật lý từ thứ tự chữ trong tên. Đây là ngữ nghĩa kết hợp điều kiện; kho dữ liệu có thể chọn kế hoạch thực thi khác.
+You should also not infer physical evaluation order from left-to-right text order in the name. This defines condition-combination semantics; the data store may choose a different execution plan.
 
-## 3. Ví dụ dễ đọc nhầm: điều kiện tenant chỉ nằm ở một nhánh
+## 3. An Easy-to-Misread Example: Tenant Condition in Only One Branch
 
-Giả sử `Ticket` đã được ánh xạ theo module và có các thuộc tính:
+Suppose `Ticket` is mapped according to the module and has these properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh ticket. |
-| `tenantId` | `String` | Tổ chức sở hữu ticket. |
-| `status` | `TicketStatus` | Ví dụ `OPEN`, `CLOSED`. |
-| `priority` | `TicketPriority` | Ví dụ `LOW`, `HIGH`. |
+| `id` | `Long` | Ticket identifier. |
+| `tenantId` | `String` | Organization owning the ticket. |
+| `status` | `TicketStatus` | For example `OPEN`, `CLOSED`. |
+| `priority` | `TicketPriority` | For example `LOW`, `HIGH`. |
 
-Yêu cầu nghiệp vụ:
+Business requirement:
 
-> Trong tenant đang xét, lấy ticket đang mở hoặc có độ ưu tiên cao.
+> Within the given tenant, retrieve tickets that are open or have high priority.
 
-Đặt:
+Let:
 
 ```text
-A = tenantId khớp tenant đang xét
-B = status khớp OPEN
-C = priority khớp HIGH
+A = tenantId matches the given tenant
+B = status matches OPEN
+C = priority matches HIGH
 
-Yêu cầu: A AND (B OR C)
+Requirement: A AND (B OR C)
 ```
 
-Một tên dễ được viết theo câu tiếng Việt:
+A name easily written following the natural phrasing:
 
 ```java
 List<Ticket> findByTenantIdAndStatusOrPriority(
@@ -127,33 +127,33 @@ List<Ticket> findByTenantIdAndStatusOrPriority(
 );
 ```
 
-Nhưng phép tách thực tế là:
+However, the actual split is:
 
 ```text
-Nhánh 1: TenantId AND Status
-Nhánh 2: Priority
+Branch 1: TenantId AND Status
+Branch 2: Priority
 
-Toàn bộ: (TenantId AND Status) OR Priority
+Overall:  (TenantId AND Status) OR Priority
 ```
 
-Nhánh thứ hai không chứa điều kiện tenant. Khi truyền `HIGH`, ticket có ưu tiên cao thuộc tenant khác cũng có thể thỏa truy vấn.
+The second branch contains no tenant condition. When `HIGH` is passed, high-priority tickets belonging to another tenant can also match the query.
 
-Đây là lỗi hợp đồng truy vấn có thể tồn tại dù repository khởi tạo thành công: tên hợp lệ và các thuộc tính đều tồn tại, nhưng biểu thức khác yêu cầu nghiệp vụ.
+This is a query-contract bug that can exist even though the repository starts up cleanly: the name is valid and all properties exist, yet the expression differs from the business requirement.
 
-### Dữ liệu phản ví dụ
+### Counterexample Dataset
 
-Với tenant cần tìm là `ACME`:
+With target tenant `ACME`:
 
-| id | tenantId | status | priority | Yêu cầu đúng | Tên method ở trên |
+| id | tenantId | status | priority | Correct Requirement | Method Name Above |
 | --- | --- | --- | --- | --- | --- |
-| 101 | ACME | OPEN | LOW | Chọn. | Chọn. |
-| 102 | ACME | CLOSED | HIGH | Chọn. | Chọn. |
-| 103 | ACME | CLOSED | LOW | Loại. | Loại. |
-| 104 | OTHER | CLOSED | HIGH | Loại. | Chọn sai. |
-| 105 | OTHER | OPEN | LOW | Loại. | Loại. |
-| 106 | ACME | OPEN | HIGH | Chọn. | Chọn. |
+| 101 | ACME | OPEN | LOW | Selected. | Selected. |
+| 102 | ACME | CLOSED | HIGH | Selected. | Selected. |
+| 103 | ACME | CLOSED | LOW | Excluded. | Excluded. |
+| 104 | OTHER | CLOSED | HIGH | Excluded. | Wrongly selected. |
+| 105 | OTHER | OPEN | LOW | Excluded. | Excluded. |
+| 106 | ACME | OPEN | HIGH | Selected. | Selected. |
 
-Ticket 104 là dữ liệu phân biệt hai biểu thức:
+Ticket 104 is the record that distinguishes the two expressions:
 
 ```text
 A = false, B = false, C = true
@@ -162,47 +162,47 @@ A AND (B OR C)  = false
 (A AND B) OR C  = true
 ```
 
-Nếu chỉ thử dữ liệu của tenant ACME, rất dễ không nhận ra sai lệch này.
+If you only test with data from tenant ACME, it is very easy to miss this discrepancy.
 
-## 4. Không có cú pháp ngoặc tùy ý trong derived method name
+## 4. No Arbitrary Parentheses Syntax in Derived Method Names
 
-Tên query method không cung cấp dấu ngoặc Boolean để người viết chọn cách nhóm bất kỳ.
+Query method names do not provide Boolean parentheses for authors to specify arbitrary groupings.
 
-Không thể viết một tên Java như:
+You cannot write a Java name like:
 
 ```text
 findByTenantIdAnd(StatusOrPriority)
 ```
 
-để biểu đạt ngoặc của biểu thức. Đây cũng không phải một tên phương thức Java hợp lệ.
+to express parentheses in the expression. Nor is that a valid Java method name.
 
-Các biến thể thêm từ mô tả như `Group`, `Grouped`, `With` không tự tạo nhóm. Đặt một từ trong phần chủ thể trước `By` cũng không làm thay đổi cấu trúc điều kiện sau `By`.
+Variants adding descriptive words like `Group`, `Grouped`, or `With` do not create grouping on their own. Putting a word in the subject before `By` also does not alter the condition structure after `By`.
 
-Dấu gạch dưới trong property expression có vai trò hỗ trợ phân giải đường dẫn thuộc tính; nó không phải dấu ngoặc cho `And` và `Or`. Không dùng tên kiểu:
+Underscores in property expressions help resolve property paths; they are not parentheses for `And` and `Or`. Do not use a name like:
 
 ```text
 findByTenantIdAnd_StatusOrPriority
 ```
 
-rồi kỳ vọng điều kiện trở thành `TenantId AND (Status OR Priority)`.
+expecting the condition to become `TenantId AND (Status OR Priority)`.
 
-Tương tự, `Distinct`, `Top`, `First` hoặc `OrderBy` không thay đổi độ ưu tiên kết hợp Boolean. Chúng có trách nhiệm khác trong truy vấn.
+Similarly, `Distinct`, `Top`, `First`, or `OrderBy` do not alter Boolean combination precedence. They have other responsibilities in the query.
 
-## 5. Viết lại bằng phép phân phối khi biểu thức còn nhỏ
+## 5. Rewriting Using Distribution While the Expression Is Still Small
 
-Có thể biến đổi yêu cầu:
+You can transform the requirement:
 
 ```text
 A AND (B OR C)
 ```
 
-thành:
+into:
 
 ```text
 (A AND B) OR (A AND C)
 ```
 
-Trong ví dụ, đặt điều kiện tenant ở cả hai nhánh:
+In the example, place the tenant condition in both branches:
 
 ```java
 List<Ticket> findByTenantIdAndStatusOrTenantIdAndPriority(
@@ -213,7 +213,7 @@ List<Ticket> findByTenantIdAndStatusOrTenantIdAndPriority(
 );
 ```
 
-Cấu trúc lúc này là:
+The structure is now:
 
 ```text
 (tenantId = tenantForStatus AND status = status)
@@ -221,7 +221,7 @@ OR
 (tenantId = tenantForPriority AND priority = priority)
 ```
 
-Phía gọi phải truyền cùng một tenant cho hai vị trí:
+The caller must pass the same tenant in both positions:
 
 ```java
 List<Ticket> tickets =
@@ -233,26 +233,26 @@ List<Ticket> tickets =
     );
 ```
 
-Với bộ dữ liệu ở trên, kết quả mong đợi gồm 101, 102 và 106.
+With the dataset above, the expected results are 101, 102, and 106.
 
-### Tại sao cần lặp cả đối số?
+### Why Must the Argument Also Be Repeated?
 
-Derived query có hai lần xuất hiện của phép so sánh `TenantId`. Với các phép so sánh bằng trong chữ ký này, mỗi lần xuất hiện tiêu thụ một giá trị nghiệp vụ.
+The derived query has two occurrences of the `TenantId` comparison. With equality comparisons in this signature, each occurrence consumes one business value.
 
-| Vị trí đối số | Phần điều kiện nhận giá trị |
+| Argument Position | Condition Part Receiving the Value |
 | --- | --- |
-| 1 | Tenant của nhánh trạng thái. |
-| 2 | Trạng thái của nhánh thứ nhất. |
-| 3 | Tenant của nhánh độ ưu tiên. |
-| 4 | Độ ưu tiên của nhánh thứ hai. |
+| 1 | Tenant for the status branch. |
+| 2 | Status for the first branch. |
+| 3 | Tenant for the priority branch. |
+| 4 | Priority for the second branch. |
 
-Tên biến Java giúp người đọc hiểu vai trò; nó không làm framework tự dùng lại đối số thứ nhất cho một lần xuất hiện khác của cùng thuộc tính.
+Java parameter names help readers understand roles; they do not make the framework automatically reuse the first argument for another occurrence of the same property.
 
-Nếu truyền hai tenant khác nhau, method sẽ diễn đạt hai nhánh theo hai tenant khác nhau. Đó không còn là yêu cầu ban đầu.
+If two different tenants are passed, the method expresses two branches across two different tenants. That is no longer the original requirement.
 
-### Bọc lời gọi để giữ bất biến tại một chỗ
+### Wrapping the Call to Keep the Invariant in One Place
 
-Một default method có thể giữ việc lặp giá trị trong repository:
+A default method can encapsulate repeating the value inside the repository:
 
 ```java
 import java.util.List;
@@ -283,21 +283,21 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-`findForTenant` có thân triển khai, nên không cần tên của nó diễn đạt một derived query. Phần suy diễn vẫn nằm ở method trừu tượng được gọi bên trong.
+`findForTenant` has an implementation body, so its name does not need to express a derived query. The derivation remains on the abstract method called inside.
 
-Cách bọc này tránh lặp đối số ở mọi nơi gọi; nó không tạo thêm khả năng đặt ngoặc cho parser.
+This wrapper avoids repeating the argument at every call site; it does not add parenthesizing capability to the parser.
 
-## 6. Khi phép phân phối làm tên phình lớn
+## 6. When Distribution Causes the Name to Bloat
 
-Không phải biểu thức nào cũng nên được chuyển thành một tên dài.
+Not every expression should be converted into a long name.
 
-Ví dụ:
+For example:
 
 ```text
 (A OR B) AND (C OR D)
 ```
 
-có thể phân phối thành:
+can be distributed into:
 
 ```text
 (A AND C)
@@ -309,27 +309,27 @@ OR
 (B AND D)
 ```
 
-Dạng ký hiệu tương ứng là:
+The corresponding symbolic form is:
 
 ```text
 AAndCOrAAndDOrBAndCOrBAndD
 ```
 
-Chỉ hai nhóm lựa chọn đã tạo bốn nhánh. Thêm nhiều nhóm có thể làm số nhánh tăng nhanh, kéo theo việc lặp điều kiện và đối số.
+Just two choice groups already create four branches. Adding more groups makes the branch count grow rapidly, bringing repeated conditions and arguments with it.
 
-Cần cân nhắc chuyển cơ chế truy vấn khi:
+Consider switching to another query mechanism when:
 
-- Một điều kiện chung phải lặp lại trong nhiều nhánh.
-- Có nhiều nhóm lựa chọn hoặc bộ lọc bật, tắt theo đầu vào.
-- Người đọc cần dựng lại biểu thức trên giấy để hiểu tên.
-- Việc thêm một điều kiện đòi hỏi sửa nhiều đoạn giống nhau.
-- Có nguy cơ truyền giá trị khác nhau cho những đối số vốn phải giống nhau.
+- A shared condition must be repeated across many branches.
+- There are multiple choice groups or filters toggled dynamically by input.
+- Readers have to reconstruct the expression on paper to understand the name.
+- Adding one condition requires editing several identical segments.
+- There is a risk of passing different values for arguments that must be identical.
 
-Phân phối là một lựa chọn biểu đạt logic, không phải bảo đảm về hiệu năng. Hai cách biểu diễn tương đương cần được đánh giá theo cách module và kho dữ liệu thực thi.
+Distribution is a choice for expressing logic, not a performance guarantee. Two equivalent representations must be evaluated based on how the module and data store execute them.
 
-## 7. Dùng declared query để thể hiện nhóm rõ ràng
+## 7. Using a Declared Query to Express Grouping Clearly
 
-Với Spring Data JPA, JPQL có thể biểu đạt trực tiếp dấu ngoặc. Ví dụ dưới đây **riêng cho module JPA**, giả sử `Ticket` là tên entity và các thuộc tính đã được mapping đúng:
+With Spring Data JPA, JPQL can express parentheses directly. The example below is **specific to the JPA module**, assuming `Ticket` is the entity name and properties are properly mapped:
 
 ```java
 import java.util.List;
@@ -356,20 +356,20 @@ public interface TicketJpaRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- Nhóm `status OR priority` được viết bằng ngoặc trong JPQL.
-- Điều kiện tenant bao ngoài toàn bộ nhóm.
-- Tenant chỉ có một named parameter và một vị trí trong chữ ký.
-- Tên `findForTenant` không cần mã hóa cấu trúc Boolean trong trường hợp declared query này được chọn.
+- The `status OR priority` group is written with parentheses in JPQL.
+- The tenant condition wraps the entire group.
+- Tenant has only one named parameter and one position in the signature.
+- The name `findForTenant` does not need to encode the Boolean structure when this declared query is selected.
 
-Ví dụ giả định query lookup strategy cho phép sử dụng khai báo `@Query`. Không áp dụng cách đọc tên derived query để thay cho nội dung JPQL có hiệu lực. Cơ chế khai báo của JPA được trình bày trong [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
+The example assumes the query lookup strategy allows using the `@Query` declaration. Do not apply derived-query name reading in place of active JPQL content. JPA's declaration mechanism is covered in [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
-Không đem annotation JPA sang một module khác rồi kỳ vọng có cùng ngôn ngữ truy vấn. Nếu dùng MongoDB hay một store khác, cần chọn declared query hoặc API tiêu chí tương ứng của module đó.
+Do not take JPA annotations to another module expecting the same query language. If using MongoDB or another store, choose the declared query or criteria API corresponding to that module.
 
-## 8. Dùng Specification cho các nhóm cần ghép động
+## 8. Using Specification for Groups That Need Dynamic Composition
 
-Repository JPA ở phần trước đã mở rộng `JpaSpecificationExecutor<Ticket>`. Có thể xây từng điều kiện rồi ghép thành cây rõ ràng:
+The JPA repository in the previous section extended `JpaSpecificationExecutor<Ticket>`. You can build individual conditions and combine them into an explicit tree:
 
 ```java
 import org.springframework.data.jpa.domain.Specification;
@@ -392,59 +392,59 @@ Specification<Ticket> criteria =
 List<Ticket> tickets = repository.findAll(criteria);
 ```
 
-Trong đoạn mã, `tenantId`, `status`, `priority` là các giá trị đầu vào của service; `repository` là `TicketJpaRepository`.
+In the snippet, `tenantId`, `status`, and `priority` are service input values; `repository` is `TicketJpaRepository`.
 
-Cặp ngoặc của lời gọi:
+The parentheses of the call:
 
 ```java
 sameTenant.and(requestedStatus.or(requestedPriority))
 ```
 
-thể hiện cấu trúc muốn giữ:
+express the intended structure:
 
 ```text
 sameTenant AND (requestedStatus OR requestedPriority)
 ```
 
-Đây là việc kết hợp đối tượng `Specification`, không phải nhúng dấu ngoặc vào tên phương thức. `Specification` và `JpaSpecificationExecutor` là khả năng của Spring Data JPA. Xem [Spring Data JPA — Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html).
+This is combining `Specification` objects, not embedding parentheses into a method name. `Specification` and `JpaSpecificationExecutor` are capabilities of Spring Data JPA. See [Spring Data JPA — Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html).
 
-Với API ghép điều kiện, cần phân biệt hai biểu thức:
+With condition-combining APIs, distinguish these two expressions:
 
 ```java
 sameTenant.and(requestedStatus.or(requestedPriority))
 ```
 
-và:
+and:
 
 ```java
 sameTenant.and(requestedStatus).or(requestedPriority)
 ```
 
-Biểu thức thứ hai vẫn là `(sameTenant AND requestedStatus) OR requestedPriority`. Chuyển sang API khác chỉ hữu ích khi cây điều kiện được xây đúng.
+The second expression is still `(sameTenant AND requestedStatus) OR requestedPriority`. Switching to another API only helps when the condition tree is constructed accurately.
 
-## 9. Query by Example không thay thế mọi nhóm Boolean
+## 9. Query by Example Does Not Replace Every Boolean Group
 
-Trong phạm vi Commons, Query by Example là một lựa chọn cho nhiều bộ lọc theo probe và matcher. Tuy nhiên, không nên xem nó như một cách tự động giải quyết mọi hạn chế của tên method.
+Within Commons' scope, Query by Example is an option for multiple filters via probes and matchers. However, it should not be viewed as a blanket fix for all method-name limitations.
 
-`ExampleMatcher.matchingAll()` yêu cầu các điều kiện được đưa vào cùng khớp. `matchingAny()` cho phép khớp một trong các điều kiện. Chỉ đổi giữa hai chế độ đó không tạo ra nhóm hỗn hợp:
+`ExampleMatcher.matchingAll()` requires included conditions to all match. `matchingAny()` allows matching any one of the conditions. Switching between those two modes alone does not produce a mixed grouping:
 
 ```text
-tenantId khớp
+tenantId matches
 AND
-(status khớp OR priority khớp)
+(status matches OR priority matches)
 ```
 
-Nếu dùng `matchingAny()` cho cả ba thuộc tính, điều kiện tenant cũng trở thành một lựa chọn ngang hàng, khác yêu cầu nghiệp vụ.
+If `matchingAny()` is used across all three properties, the tenant condition also becomes an equal alternative, diverging from the business requirement.
 
-Tài liệu Commons nêu QBE không hỗ trợ các ràng buộc thuộc tính được nhóm theo kiểu Boolean lồng nhau. Xem [Spring Data Commons — Query by Example](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
+Commons documentation notes that QBE does not support nested Boolean-style property constraint groupings. See [Spring Data Commons — Query by Example](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
 
-Khi chọn công cụ, cần xét đồng thời dạng nhóm cần biểu đạt và khả năng của store: derived query, declared query, Specification của JPA hoặc API tiêu chí phù hợp với module.
+When selecting a tool, consider both the grouping shape you need to express and the store's capabilities: derived query, declared query, JPA Specifications, or a module-appropriate criteria API.
 
-## 10. Null và bộ lọc tùy chọn không tự sửa cấu trúc nhóm
+## 10. Null and Optional Filters Do Not Automatically Fix Grouping Structure
 
-Các ví dụ ở bài dùng tenant, trạng thái và độ ưu tiên đã được xác định. Không nên truyền `null` để ngầm yêu cầu “bỏ điều kiện này” nếu hợp đồng truy vấn chưa quy định như vậy.
+The examples in this lesson use fixed tenant, status, and priority values. You should not pass `null` to implicitly mean "ignore this condition" unless the query contract defines that behavior.
 
-Ví dụ, chữ ký:
+For example, the signature:
 
 ```java
 List<Ticket> findByTenantIdAndStatusOrPriority(
@@ -454,80 +454,80 @@ List<Ticket> findByTenantIdAndStatusOrPriority(
 );
 ```
 
-vẫn có cấu trúc `(tenant AND status) OR priority` khi một đối số là null. Ý nghĩa so sánh null phụ thuộc loại truy vấn và module; nó không biến cây điều kiện thành `tenant AND (status OR priority)`.
+still has the structure `(tenant AND status) OR priority` when one argument is null. The meaning of comparing against null depends on the query type and module; it does not turn the condition tree into `tenant AND (status OR priority)`.
 
-Nếu status là bộ lọc tùy chọn, cần định nghĩa yêu cầu trước:
+If status is an optional filter, define the requirement first:
 
-- Không truyền status thì bỏ riêng nhánh status?
-- Không truyền status thì không lọc cả nhóm status/priority?
-- Không truyền cả hai thì lấy mọi ticket của tenant hay từ chối yêu cầu?
+- When status is omitted, drop only the status branch?
+- When status is omitted, skip the entire status/priority group?
+- When both are omitted, retrieve all tickets of the tenant or reject the request?
 
-Các lựa chọn đó tạo những biểu thức khác nhau. Một API xây tiêu chí động có thể biểu đạt chúng rõ hơn một tập method dài, nhưng service vẫn phải xác định chính sách.
+Those choices produce different expressions. A dynamic criteria-building API can express them more clearly than a long set of methods, yet the service must still define the policy.
 
-Khi kho dữ liệu có ngữ nghĩa riêng cho giá trị null, cũng cần xét ngữ nghĩa của từng điều kiện nguyên tử. Bảng Boolean hai giá trị trong bài dùng để chỉ ra sai nhóm với dữ liệu không null, không thay thế quy tắc null của store.
+When a data store has specific semantics for null values, you also need to examine the semantics of each atomic condition. The two-valued Boolean tables in this lesson illustrate grouping errors with non-null data and do not replace the store's null rules.
 
-## 11. Phân trang, sắp xếp và ghép hai lời gọi không thay thế nhóm đúng
+## 11. Pagination, Sorting, and Merging Two Calls Do Not Replace Proper Grouping
 
-Một query method có thể nhận `Pageable` hoặc `Sort`, hoặc khai báo sắp xếp tĩnh bằng `OrderBy`. Những phần đó không thay đổi tập điều kiện Boolean.
+A query method can accept `Pageable` or `Sort`, or declare static sorting with `OrderBy`. Those parts do not change the Boolean condition set.
 
-Ví dụ, thêm `Pageable` vào một query có cấu trúc sai chỉ phân trang tập kết quả của cấu trúc sai. Nó không bổ sung tenant vào một nhánh đang thiếu tenant.
+For example, adding `Pageable` to a query with the wrong structure merely paginates the result set of the wrong structure. It does not add a tenant filter to a branch missing the tenant condition.
 
-Tương tự, `Top10` giới hạn kết quả của truy vấn được tạo; nó không có nghĩa tự áp giới hạn riêng cho từng nhánh `Or`.
+Likewise, `Top10` limits the results of the generated query; it does not mean applying a separate limit to each `Or` branch.
 
-### Vì sao không mặc nhiên chạy hai query rồi nối List?
+### Why Not Simply Run Two Queries and Concatenate Lists?
 
-Có thể nghĩ tới hai lời gọi:
+One might consider two calls:
 
 ```text
 Query 1: tenant = ACME AND status = OPEN
 Query 2: tenant = ACME AND priority = HIGH
 ```
 
-rồi ghép kết quả ở Java. Nhưng để thay thế một query nhóm, cần giải quyết thêm:
+and then merge the results in Java. However, to replace a grouped query, you would also need to solve:
 
-- Ticket 106 thỏa cả hai query nên có thể xuất hiện hai lần trong danh sách ghép.
-- Sort riêng hai danh sách rồi nối không tạo ra thứ tự chung đúng.
-- Lấy một trang từ mỗi query rồi nối không tương đương lấy một trang của toàn bộ tập kết quả.
-- Hai lần đọc có thể quan sát dữ liệu tại những thời điểm khác nhau.
-- Tổng số và tín hiệu còn kết quả phải phản ánh tập kết hợp, không chỉ cộng cơ học.
+- Ticket 106 satisfies both queries and could appear twice in the merged list.
+- Sorting two lists separately and concatenating them does not produce a proper global order.
+- Taking one page from each query and concatenating them is not equivalent to taking one page from the combined result set.
+- Two reads can observe data at different points in time.
+- Total counts and has-next signals must reflect the combined set, not mechanical addition.
 
-Vì vậy, ghép hai danh sách không phải một phép thay thế mặc định cho nhóm Boolean trong repository. Nếu ứng dụng chủ động chọn cách ghép nhiều nguồn, cần thiết kế hợp đồng tổng hợp riêng.
+Therefore, merging two lists is not a default replacement for Boolean grouping in a repository. If an application intentionally chooses to merge multiple sources, it needs a dedicated aggregation contract.
 
-## 12. Thực hành đối chiếu biểu thức và tên
+## 12. Practice Matching Expressions and Names
 
-Trước tiên hãy viết biểu thức nghiệp vụ có ngoặc, sau đó đọc tên method theo các nhánh `Or`.
+First write the business expression with parentheses, then read the method name by `Or` branches.
 
-Với:
+With:
 
 ```text
-A = tenantId khớp
-B = status khớp
-C = priority khớp
+A = tenantId matches
+B = status matches
+C = priority matches
 ```
 
-hãy so sánh:
+compare:
 
-| Predicate của method | Biểu thức |
+| Method Predicate | Expression |
 | --- | --- |
 | `TenantIdAndStatusOrPriority` | `(A AND B) OR C`. |
 | `TenantIdOrStatusAndPriority` | `A OR (B AND C)`. |
-| `TenantIdAndStatusOrTenantIdAndPriority` | `(A AND B) OR (A AND C)`, khi hai tenant được truyền cùng giá trị. |
+| `TenantIdAndStatusOrTenantIdAndPriority` | `(A AND B) OR (A AND C)`, when both tenants receive the same value. |
 | `TenantIdAndStatusAndPriority` | `A AND B AND C`. |
 
-Trong bộ dữ liệu của bài:
+In the lesson's dataset:
 
-- Yêu cầu `A AND (B OR C)` chọn 101, 102, 106.
-- Predicate `TenantIdAndStatusOrPriority` chọn thêm ticket 104.
-- Predicate dùng `And` cho cả ba điều kiện chọn 106 vì yêu cầu vừa OPEN vừa HIGH trong ACME.
+- Requirement `A AND (B OR C)` selects 101, 102, 106.
+- Predicate `TenantIdAndStatusOrPriority` additionally selects ticket 104.
+- Predicate using `And` for all three conditions selects 106 because it requires both OPEN and HIGH in ACME.
 
-Khi kiểm chứng một yêu cầu có nhóm, nên có dữ liệu đại diện cho:
+When verifying a grouped requirement, include representative data for:
 
-1. Khớp điều kiện chung và chỉ nhánh thứ nhất.
-2. Khớp điều kiện chung và chỉ nhánh thứ hai.
-3. Khớp điều kiện chung và cả hai nhánh.
-4. Khớp điều kiện chung nhưng không nhánh nào.
-5. Không khớp điều kiện chung nhưng vẫn khớp một nhánh.
+1. Matches the shared condition and only the first branch.
+2. Matches the shared condition and only the second branch.
+3. Matches the shared condition and both branches.
+4. Matches the shared condition and neither branch.
+5. Does not match the shared condition yet still matches one branch.
 
-Trường hợp thứ năm làm lộ rõ việc đặt thiếu điều kiện chung ở một nhánh `Or`. Với ví dụ này, đó chính là ticket 104 thuộc tenant OTHER nhưng có ưu tiên HIGH.
+The fifth case exposes missing the shared condition in an `Or` branch. In this example, that is ticket 104 belonging to tenant OTHER yet having HIGH priority.
 
-Một method name ngắn có thể phù hợp cho nhóm đơn giản. Khi phải lặp nhiều điều kiện hoặc khó đối chiếu tên với biểu thức có ngoặc, hãy chọn cơ chế truy vấn thể hiện cây điều kiện trực tiếp và được module hỗ trợ.
+A short method name can fit simple groupings. When conditions must be repeated heavily or it becomes hard to match the name against a parenthesized expression, choose a query mechanism supported by the module that expresses the condition tree directly.

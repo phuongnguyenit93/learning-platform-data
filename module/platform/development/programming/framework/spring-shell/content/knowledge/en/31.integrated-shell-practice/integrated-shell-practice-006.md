@@ -1,66 +1,66 @@
-# Nhập nhiều bước bằng ComponentFlow trên nhánh hỗ trợ
+# Multi-Step Input Using ComponentFlow with Branching Support
 
-## 1. Bài toán nhập liệu nhiều bước
+## 1. The Multi-Step Input Problem
 
-Một command CLI đôi khi cần nhiều thông tin trước khi thực hiện nghiệp vụ. Ví dụ, thao tác cấu hình project có thể cần tên, mô tả và xác nhận; thao tác import cần chọn tệp rồi xác nhận. Nếu gom tất cả vào một dòng lệnh, cú pháp sẽ dài và khó nhớ. Nếu tự viết nhiều vòng đọc input, code phải quản lý prompt, trạng thái, điều hướng, hủy và hiển thị lỗi.
+A CLI command sometimes needs several pieces of information before executing business logic. For example, a project setup operation may need a name, description, and confirmation; an import operation may need to pick a file and then confirm. Packing everything into a single command line makes the syntax long and hard to remember. Writing multiple manual input-reading loops forces the code to manage prompts, state, navigation, cancellation, and error display.
 
-Spring Shell cung cấp các UI component như `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector` và `MultiItemSelector`. `ComponentFlow` kết nối các component thành một wizard có thứ tự và có thể rẽ nhánh theo kết quả của bước trước.
+Spring Shell provides UI components such as `StringInput`, `PathInput`, `ConfirmationInput`, `SingleItemSelector`, and `MultiItemSelector`. `ComponentFlow` connects these components into an ordered wizard that can branch based on the result of a previous step.
 
-Bài này sử dụng API ổn định của Spring Shell 3.4.3 trong package `org.springframework.shell.component.flow`. Ví dụ thực hiện một wizard cấu hình project: người dùng chọn tạo mới, import dữ liệu hoặc thoát; mỗi lựa chọn dẫn đến một nhánh nhập liệu khác nhau.
+This lesson uses the stable Spring Shell 3.4.3 API in the `org.springframework.shell.component.flow` package. The example implements a project configuration wizard: the user chooses to create a new project, import data, or exit; each choice leads to a different input branch.
 
-## 2. ComponentFlow hoạt động như thế nào?
+## 2. How Does ComponentFlow Work?
 
-Mỗi component đảm nhiệm một tương tác cụ thể. Khi chạy, component nhận input, tạo context chứa kết quả và hiển thị trạng thái cuối. `ComponentFlow` ghép các lần chạy đó thành một luồng.
+Each component handles one specific interaction. When run, a component receives input, creates a context holding its result, and renders its final state. `ComponentFlow` chains those executions into a single flow.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ComponentFlow.Builder` | Khai báo các component, ID, tên hiển thị, giá trị mặc định và điều hướng. |
-| `ComponentFlow` | Wizard được tạo từ builder và thực thi bằng `run()`. |
-| `ComponentFlow.ComponentFlowResult` | Kết quả trả về sau khi flow kết thúc. |
-| `ComponentContext` | Context key/value chứa kết quả của các component. |
-| `next(...)` | Chọn ID component tiếp theo hoặc dừng flow. |
-| `storeResult(...)` | Quyết định có tự lưu kết quả vào context theo ID component hay không. |
+| `ComponentFlow.Builder` | Declares components, IDs, display names, default values, and navigation. |
+| `ComponentFlow` | The wizard created from the builder and executed via `run()`. |
+| `ComponentFlow.ComponentFlowResult` | Result returned after the flow finishes. |
+| `ComponentContext` | Key/value context storing the results of components. |
+| `next(...)` | Selects the next component ID or stops the flow. |
+| `storeResult(...)` | Controls whether the result is automatically stored in the context under the component ID. |
 
-Luồng thông thường đi theo thứ tự component được thêm vào builder. Khi một component khai báo `next(...)`, giá trị trả về sẽ quyết định bước tiếp theo. Nếu callback trả về `null` hoặc ID không tồn tại, flow dừng tại đó.
+By default, execution follows the order in which components were added to the builder. When a component declares `next(...)`, the returned value determines the next step. If the callback returns `null` or an ID that does not exist, the flow stops there.
 
 ```mermaid
 flowchart TD
-    A[Component đầu tiên] --> B{Có next callback?}
-    B -->|Không| C[Component kế tiếp theo thứ tự builder]
-    B -->|Có: trả về ID| D[Nhảy đến component có ID đó]
-    B -->|Có: null hoặc ID không tồn tại| E[Kết thúc flow]
+    A["First component"] --> B{"Has next callback?"}
+    B -->|"No"| C["Next component in builder order"]
+    B -->|"Yes: returns ID"| D["Jump to component with that ID"]
+    B -->|"Yes: null or unknown ID"| E["End flow"]
     C --> B
     D --> B
 ```
 
-Điểm quan trọng là ID dùng trong `next(...)` phải trùng với ID truyền vào `withStringInput(...)`, `withPathInput(...)`, `withConfirmationInput(...)` hoặc selector tương ứng. Tên hiển thị trong `.name(...)` chỉ dành cho người dùng, không phải ID điều hướng.
+Crucially, the ID used in `next(...)` must match the ID passed to `withStringInput(...)`, `withPathInput(...)`, `withConfirmationInput(...)`, or the corresponding selector. The display label in `.name(...)` is only for the user, not the navigation ID.
 
-## 3. Các component có thể đưa vào flow
+## 3. Components Available in a Flow
 
-Spring Shell 3.4.3 cung cấp các loại component thường dùng sau:
+Spring Shell 3.4.3 provides the following commonly used component types:
 
-| Builder method | Dữ liệu nhận được | Trường hợp sử dụng |
+| Builder Method | Received Data | Use Case |
 |---|---|---|
-| `withStringInput(id)` | `String` | Tên, mô tả, mã định danh hoặc ghi chú. |
-| `withPathInput(id)` | `Path` | Chọn đường dẫn tệp hoặc thư mục. |
-| `withConfirmationInput(id)` | `Boolean` | Xác nhận trước thao tác có side effect. |
-| `withSingleItemSelector(id)` | Một giá trị được chọn | Chọn một thao tác, môi trường hoặc loại cấu hình. |
-| `withMultiItemSelector(id)` | Nhiều giá trị được chọn | Chọn nhiều module, tính năng hoặc tệp. |
+| `withStringInput(id)` | `String` | Name, description, identifier, or note. |
+| `withPathInput(id)` | `Path` | Selecting a file or directory path. |
+| `withConfirmationInput(id)` | `Boolean` | Confirming before an operation with side effects. |
+| `withSingleItemSelector(id)` | One selected value | Choosing an operation, environment, or configuration type. |
+| `withMultiItemSelector(id)` | Multiple selected values | Choosing multiple modules, features, or files. |
 
-Ví dụ một flow tuyến tính có thể hỏi tên project, thư mục đích rồi xác nhận:
+For example, a linear flow can ask for a project name, target directory, and then confirmation:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withStringInput("project-name")
-            .name("Tên project")
+            .name("Project name")
             .and()
         .withPathInput("target-directory")
-            .name("Thư mục đích")
+            .name("Target directory")
             .and()
         .withConfirmationInput("confirm")
-            .name("Tạo project với thông tin trên?")
+            .name("Create project with the above details?")
             .defaultValue(false)
             .and()
         .build();
@@ -68,11 +68,11 @@ ComponentFlow flow = componentFlowBuilder.clone().reset()
 ComponentFlow.ComponentFlowResult result = flow.run();
 ~~~
 
-Mỗi `with...Input(id)` trả về một spec builder. Gọi `.and()` để quay lại `ComponentFlow.Builder` và khai báo component tiếp theo. Sau khi khai báo xong, `.build()` tạo flow và `.run()` bắt đầu tương tác.
+Each `with...Input(id)` returns a spec builder. Call `.and()` to return to `ComponentFlow.Builder` and declare the next component. Once all declarations are complete, `.build()` creates the flow and `.run()` starts the interaction.
 
-## 4. Đăng ký ComponentFlow.Builder trong ứng dụng
+## 4. Registering ComponentFlow.Builder in the Application
 
-Trong Spring Shell 3.4.3, auto-configuration cung cấp `ComponentFlow.Builder` để inject vào bean. Tài liệu chính thức sử dụng builder được inject, sau đó gọi `clone().reset()` trước khi tạo flow.
+In Spring Shell 3.4.3, auto-configuration provides a `ComponentFlow.Builder` to inject into beans. Official documentation injects this builder and then calls `clone().reset()` before building a flow.
 
 ~~~java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -88,30 +88,30 @@ public class SetupCommands {
         this.componentFlowBuilder = componentFlowBuilder;
     }
 
-    @ShellMethod(key = "setup demo", value = "Chạy wizard cấu hình demo")
+    @ShellMethod(key = "setup demo", value = "Run the demo configuration wizard")
     public String setup() {
         ComponentFlow flow = componentFlowBuilder.clone().reset()
                 .withStringInput("environment")
-                    .name("Môi trường")
+                    .name("Environment")
                     .defaultValue("dev")
                     .and()
                 .withConfirmationInput("confirm")
-                    .name("Áp dụng cấu hình?")
+                    .name("Apply configuration?")
                     .defaultValue(false)
                     .and()
                 .build();
 
         ComponentFlow.ComponentFlowResult result = flow.run();
-        return "Đã thu thập cấu hình";
+        return "Configuration collected";
     }
 }
 ~~~
 
-Đây là ví dụ cấu trúc rút gọn; trong ứng dụng thật cần đọc `result.getContext()` và chỉ gọi service khi người dùng xác nhận. `clone().reset()` tạo builder mới cho lần chạy hiện tại, tránh để cấu hình của một lần gọi ảnh hưởng lần gọi tiếp theo.
+This is an abbreviated structural example; in a real application, read `result.getContext()` and invoke the service only when the user confirms. `clone().reset()` creates a fresh builder for the current invocation, preventing configuration from one call from leaking into the next.
 
-## 5. Khai báo các bước và đọc kết quả
+## 5. Declaring Steps and Reading Results
 
-Mỗi component có một ID. Theo mặc định, component tự lưu kết quả vào `ComponentContext` bằng ID đó (`storeResult` mặc định là `true`). Sau khi flow kết thúc, lấy context từ `ComponentFlowResult` rồi đọc giá trị theo ID:
+Each component has an ID. By default, the component automatically stores its result into `ComponentContext` under that ID (`storeResult` defaults to `true`). After the flow ends, obtain the context from `ComponentFlowResult` and read values by ID:
 
 ~~~java
 ComponentFlow.ComponentFlowResult result = flow.run();
@@ -121,74 +121,74 @@ String environment = values.get("environment", String.class);
 Boolean confirmed = values.get("confirm", Boolean.class);
 ~~~
 
-Với `PathInput`, kiểu kết quả là `Path`:
+For `PathInput`, the result type is `Path`:
 
 ~~~java
 Path target = values.get("target-directory", Path.class);
 ~~~
 
-Có thể kiểm tra một nhánh đã chạy hay chưa bằng `containsKey(...)`:
+You can check whether a branch ran using `containsKey(...)`:
 
 ~~~java
 if (values.containsKey("environment")) {
-    // Nhánh có bước nhập environment đã được thực hiện.
+    // The branch with the environment input step was executed.
 }
 ~~~
 
-Không nên giả định tất cả key đều tồn tại. Với flow có rẽ nhánh, các component thuộc nhánh không được chọn sẽ không chạy và vì vậy không có kết quả tương ứng trong context.
+Do not assume every key is present. In a branching flow, components on unselected branches do not run and therefore have no corresponding entries in the context.
 
-## 6. Rẽ nhánh bằng next callback
+## 6. Branching with the next Callback
 
-Một selector có thể trả về ID của bước cần chạy tiếp. Ví dụ, người dùng chọn một trong ba hành động:
+A selector can return the ID of the next step to execute. For instance, the user picks one of three actions:
 
-- Tạo project: chuyển đến `project-name`.
-- Import dữ liệu: chuyển đến `import-path`.
-- Thoát: kết thúc flow.
+- Create project: jump to `project-name`.
+- Import data: jump to `import-path`.
+- Exit: end the flow.
 
-Khai báo selector:
+Declaring the selector:
 
 ~~~java
 import java.util.List;
 import org.springframework.shell.component.flow.SelectItem;
 
 builder.withSingleItemSelector("operation")
-        .name("Bạn muốn thực hiện thao tác nào?")
+        .name("Which operation would you like to perform?")
         .selectItems(List.of(
-                SelectItem.of("Tạo project", "project-name"),
-                SelectItem.of("Import dữ liệu", "import-path"),
-                SelectItem.of("Thoát", "exit")))
+                SelectItem.of("Create project", "project-name"),
+                SelectItem.of("Import data", "import-path"),
+                SelectItem.of("Exit", "exit")))
         .next(context -> context.getValue()
                 .filter(value -> !"exit".equals(value))
                 .orElse(null))
         .and();
 ~~~
 
-`SingleItemSelectorContext.getValue()` trả về `Optional<String>`. Trong ví dụ, giá trị được chọn chính là ID của component tiếp theo. Giá trị `exit` được chuyển thành `null`, nên flow kết thúc ngay sau selector.
+`SingleItemSelectorContext.getValue()` returns `Optional<String>`. In the example, the selected value is the ID of the next component. The `exit` value is mapped to `null`, so the flow ends immediately after the selector.
 
-Nếu muốn đọc đối tượng lựa chọn đầy đủ, dùng `context.getResultItem()`. API này trả về `Optional` của item đã chọn; có thể lấy giá trị bằng `getResultItem().map(item -> item.getItem())`.
+If you need the full selected item object, use `context.getResultItem()`. This API returns an `Optional` of the selected item; you can extract the value with `getResultItem().map(item -> item.getItem())`.
 
-## 7. Sơ đồ wizard có hai nhánh
+## 7. Diagram of a Two-Branch Wizard
 
-Ví dụ tổng hợp dưới đây tạo hai nhánh độc lập. Nhánh tạo project hỏi tên, mô tả và xác nhận. Nhánh import hỏi tệp dữ liệu và xác nhận. Chỉ sau khi flow kết thúc, command mới gọi service nghiệp vụ.
+The integrated example below creates two independent branches. The project creation branch asks for a name, description, and confirmation. The import branch asks for a data file and confirmation. Only after the flow finishes does the command call the business service.
 
 ```mermaid
 flowchart TD
-    A[Chọn thao tác] -->|Tạo project| B[Nhập tên project]
-    B --> C[Nhập mô tả]
-    C --> D{Xác nhận tạo?}
-    A -->|Import dữ liệu| E[Chọn tệp]
-    E --> F{Xác nhận import?}
-    A -->|Thoát| Z[Kết thúc flow]
-    D --> R[Đọc ComponentContext]
+    A["Select operation"] -->|"Create project"| B["Enter project name"]
+    B --> C["Enter description"]
+    C --> D{"Confirm creation?"}
+    A -->|"Import data"| E["Select file"]
+    E --> F{"Confirm import?"}
+    A -->|"Exit"| Z["End flow"]
+    D --> R["Read ComponentContext"]
     F --> R
     Z --> R
-    R -->|Đã xác nhận| S[Gọi service nghiệp vụ]
-    R -->|Hủy hoặc thoát| T[Trả thông báo]
+    R -->|"Confirmed"| S["Call business service"]
+    R -->|"Cancelled or exited"| T["Return message"]
 ```
 
-## 8. Ví dụ hoàn chỉnh: wizard tạo project hoặc import tệp
+## 8. Complete Example: Wizard to Create a Project or Import a File
 
-Ví dụ sau dùng Spring Shell 3.4.3 với legacy command annotation để tập trung vào `ComponentFlow`. `ProjectService` và `ImportService` là service nghiệp vụ của ứng dụng; chúng cần được đăng ký thành Spring bean.
+The following example uses Spring Shell 3.4.3 with legacy command annotations to focus on `ComponentFlow`. `ProjectService` and `ImportService` are application business services; they must be registered as Spring beans.
 
 ~~~java
 package com.example.cli.commands;
@@ -224,31 +224,31 @@ public class ProjectWizardCommands {
         this.importService = importService;
     }
 
-    @ShellMethod(key = "project wizard", value = "Cấu hình project qua nhiều bước")
+    @ShellMethod(key = "project wizard", value = "Configure a project step by step")
     public String runWizard() {
         if (!shellContext.hasPty()) {
-            return "Wizard cần terminal tương tác. Hãy chạy trong REPL.";
+            return "The wizard requires an interactive terminal. Please run it in the REPL.";
         }
 
         ComponentFlow flow = componentFlowBuilder.clone().reset()
                 .withSingleItemSelector("operation")
-                    .name("Bạn muốn thực hiện thao tác nào?")
+                    .name("Which operation would you like to perform?")
                     .selectItems(List.of(
-                            SelectItem.of("Tạo project", "project-name"),
-                            SelectItem.of("Import dữ liệu", "import-path"),
-                            SelectItem.of("Thoát", "exit")))
+                            SelectItem.of("Create project", "project-name"),
+                            SelectItem.of("Import data", "import-path"),
+                            SelectItem.of("Exit", "exit")))
                     .next(context -> context.getValue()
                             .filter(value -> !"exit".equals(value))
                             .orElse(null))
                     .and()
 
                 .withStringInput("project-name")
-                    .name("Tên project")
+                    .name("Project name")
                     .next(context -> {
                         String name = context.getResultValue();
                         if (name == null || name.isBlank()) {
                             context.setMessage(
-                                    "Tên project không được để trống",
+                                    "Project name must not be blank",
                                     MessageLevel.ERROR);
                             return "project-name";
                         }
@@ -257,25 +257,25 @@ public class ProjectWizardCommands {
                     .and()
 
                 .withStringInput("project-description")
-                    .name("Mô tả project")
+                    .name("Project description")
                     .defaultValue("")
                     .next(context -> "confirm-create")
                     .and()
 
                 .withConfirmationInput("confirm-create")
-                    .name("Tạo project với thông tin trên?")
+                    .name("Create project with the above details?")
                     .defaultValue(false)
                     .next(context -> null)
                     .and()
 
                 .withPathInput("import-path")
-                    .name("Chọn tệp cần import")
+                    .name("Select file to import")
                     .next(context -> {
                         Path path = context.getResultValue();
                         if (path == null || !Files.isRegularFile(path)
                                 || !Files.isReadable(path)) {
                             context.setMessage(
-                                    "Tệp không tồn tại hoặc không đọc được",
+                                    "File does not exist or is not readable",
                                     MessageLevel.ERROR);
                             return "import-path";
                         }
@@ -284,7 +284,7 @@ public class ProjectWizardCommands {
                     .and()
 
                 .withConfirmationInput("confirm-import")
-                    .name("Import tệp này?")
+                    .name("Import this file?")
                     .defaultValue(false)
                     .next(context -> null)
                     .and()
@@ -296,74 +296,74 @@ public class ProjectWizardCommands {
         if (values.containsKey("project-name")) {
             Boolean confirmed = values.get("confirm-create", Boolean.class);
             if (!Boolean.TRUE.equals(confirmed)) {
-                return "Đã hủy thao tác tạo project";
+                return "Cancelled project creation";
             }
 
             String name = values.get("project-name", String.class).trim();
             String description = values.get("project-description", String.class);
             projectService.create(name, description == null ? "" : description.trim());
-            return "Đã tạo project " + name;
+            return "Created project " + name;
         }
 
         if (values.containsKey("import-path")) {
             Boolean confirmed = values.get("confirm-import", Boolean.class);
             if (!Boolean.TRUE.equals(confirmed)) {
-                return "Đã hủy thao tác import";
+                return "Cancelled import operation";
             }
 
             Path path = values.get("import-path", Path.class);
             importService.importFrom(path);
-            return "Đã import dữ liệu từ " + path;
+            return "Imported data from " + path;
         }
 
-        return "Đã thoát wizard";
+        return "Exited wizard";
     }
 }
 ~~~
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. `ShellContext.hasPty()` kiểm tra shell có terminal PTY thật hay không. Nếu command chạy trong CI hoặc input/output bị redirect, wizard trả thông báo thay vì chờ input.
-2. Selector trả về ID của bước đầu tiên thuộc nhánh được chọn. Nhánh còn lại không chạy.
-3. `project-name` kiểm tra tên ngay sau khi người dùng nhập. Nếu rỗng, callback đặt thông báo lỗi và trả lại chính ID `project-name` để hỏi lại.
-4. `import-path` xác nhận tệp tồn tại, là tệp thường và đọc được trước khi chuyển đến bước xác nhận.
-5. Các bước xác nhận mặc định là `false`. Người dùng phải chọn đồng ý thì service mới được gọi.
-6. `ComponentContext` chỉ có kết quả của những bước đã chạy. Command kiểm tra `containsKey(...)` để nhận biết nhánh.
+1. `ShellContext.hasPty()` checks whether the shell has a real PTY terminal. If the command runs in CI or input/output is redirected, the wizard returns a message instead of blocking for input.
+2. The selector returns the ID of the first step in the selected branch. The other branch does not run.
+3. `project-name` validates the name right after the user enters it. If blank, the callback sets an error message and returns the same ID `project-name` to prompt again.
+4. `import-path` verifies that the file exists, is a regular file, and is readable before advancing to confirmation.
+5. Confirmation steps default to `false`. The user must explicitly agree before the service is called.
+6. `ComponentContext` contains results only for steps that ran. The command checks `containsKey(...)` to identify the active branch.
 
-Trong dự án thật, `ProjectService.create(...)` và `ImportService.importFrom(...)` phải tự kiểm tra quy tắc nghiệp vụ lần cuối. Validation ở wizard cải thiện trải nghiệm nhập liệu; service vẫn là nơi bảo vệ tính đúng đắn của nghiệp vụ.
+In a real project, `ProjectService.create(...)` and `ImportService.importFrom(...)` must enforce business rules themselves as the final gate. Wizard validation improves the input experience; the service remains the place that protects business correctness.
 
-## 9. Hiểu thứ tự mặc định và điều hướng tường minh
+## 9. Understanding Default Order and Explicit Navigation
 
-Nếu không khai báo `next(...)`, flow đi tới component tiếp theo theo thứ tự builder. Điều này tiện cho form tuyến tính:
+If `next(...)` is not declared, the flow advances to the next component in builder order. This is convenient for linear forms:
 
 ~~~java
 builder.withStringInput("first")
-        .name("Bước 1")
+        .name("Step 1")
         .and()
     .withStringInput("second")
-        .name("Bước 2")
+        .name("Step 2")
         .and()
     .withConfirmationInput("finish")
-        .name("Hoàn tất?")
+        .name("Finish?")
         .and();
 ~~~
 
-Khi có nhánh, nên khai báo `next(...)` tường minh cho những bước quan trọng. Một component có thể nhảy qua nhiều component hoặc quay lại một component trước đó. Nếu trả về ID không tồn tại, flow dừng; điều này có thể dùng làm lối thoát nhưng cần ghi rõ ý nghĩa trong code.
+When branches exist, declare `next(...)` explicitly for key steps. A component can skip over multiple components or loop back to an earlier one. Returning a nonexistent ID stops the flow; this can serve as an exit path, though its intent should be clearly documented in code.
 
-Không phụ thuộc vào thứ tự ngầm khi một flow có nhiều nhánh. Khi thêm component mới, thứ tự builder có thể thay đổi đường đi mặc định. Việc khai báo `next(...)` làm ý định điều hướng rõ ràng hơn.
+Do not rely on implicit ordering when a flow has multiple branches. When adding a new component, builder order can silently shift the default path. Declaring `next(...)` makes navigation intent clear.
 
-## 10. Lưu kết quả và kiểm soát ResultMode
+## 10. Storing Results and Controlling ResultMode
 
-Mỗi input spec có `storeResult(boolean)`. Mặc định là `true`, nghĩa là kết quả component được lưu vào `ComponentContext` bằng ID đã khai báo. Nếu đặt `storeResult(false)`, component vẫn chạy nhưng không tự ghi kết quả vào context. Khi đó cần xử lý kết quả bằng handler hoặc context riêng.
+Each input spec provides `storeResult(boolean)`. The default is `true`, meaning the component result is saved to `ComponentContext` under the declared ID. If set to `false`, the component still runs but does not automatically write its result into the context. In that case, handle the result via a handler or custom context.
 
-`resultValue(...)` và `resultMode(...)` hữu ích khi ứng dụng đã có một giá trị đề xuất:
+`resultValue(...)` and `resultMode(...)` are useful when the application already has a suggested value:
 
-| ResultMode | Hành vi |
+| ResultMode | Behavior |
 |---|---|
-| `VERIFY` | Hiển thị giá trị như mặc định để người dùng kiểm tra hoặc thay đổi. |
-| `ACCEPT` | Tự chấp nhận `resultValue`, bỏ qua tương tác của component. |
+| `VERIFY` | Displays the value as a default for the user to inspect or change. |
+| `ACCEPT` | Automatically accepts `resultValue`, skipping the component interaction. |
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.component.flow.ResultMode;
@@ -375,20 +375,20 @@ builder.withStringInput("region")
         .and();
 ~~~
 
-Khi cần người dùng xác nhận một giá trị đã tính sẵn, `VERIFY` thường phù hợp. Chỉ dùng `ACCEPT` khi ứng dụng thực sự muốn bỏ qua bước hỏi người dùng.
+When you want the user to confirm a precomputed value, `VERIFY` is usually appropriate. Use `ACCEPT` only when the application genuinely intends to skip prompting the user.
 
-## 11. Dùng preHandler và postHandler đúng mục đích
+## 11. Using preHandler and postHandler Appropriately
 
-Các spec có `preHandler(...)` và `postHandler(...)`:
+Specs expose `preHandler(...)` and `postHandler(...)`:
 
-- `preHandler` chạy trước khi component bắt đầu tương tác, phù hợp chuẩn bị dữ liệu hoặc thay đổi context ban đầu.
-- `postHandler` chạy sau khi component hoàn tất, phù hợp ghi nhận kết quả, bổ sung metadata hoặc thực hiện xử lý nhẹ.
+- `preHandler` runs before the component begins interacting, suitable for preparing data or adjusting initial context.
+- `postHandler` runs after the component completes, suitable for recording results, adding metadata, or performing lightweight processing.
 
-Ví dụ gắn handler để ghi nhận giá trị đã nhập:
+Example of attaching a handler to record a normalized value:
 
 ~~~java
 builder.withStringInput("project-name")
-        .name("Tên project")
+        .name("Project name")
         .postHandler(context -> {
             String value = context.getResultValue();
             if (value != null) {
@@ -398,47 +398,47 @@ builder.withStringInput("project-name")
         .and();
 ~~~
 
-`postHandler` không thay thế logic điều hướng. Nếu cần kiểm tra dữ liệu và hỏi lại, dùng `next(...)` để quay lại component hoặc kiểm tra kết quả sau `flow.run()` trước khi gọi service.
+`postHandler` does not replace navigation logic. If you need to validate data and re-prompt, use `next(...)` to loop back to the component, or validate results after `flow.run()` before calling the service.
 
-Không đặt thao tác ghi dữ liệu quan trọng vào handler chỉ vì nó chạy sau một bước nhập. Hãy giữ side effect nghiệp vụ ở nơi có thể kiểm tra đầy đủ kết quả của flow và trạng thái xác nhận cuối cùng.
+Do not put important data-writing operations inside a handler merely because it runs after an input step. Keep business side effects where the full flow result and final confirmation state can be verified.
 
-## 12. Xử lý hủy và xác nhận trước side effect
+## 12. Handling Cancellation and Confirmation Before Side Effects
 
-Wizard nhiều bước thường thu thập dữ liệu trước khi thực hiện thay đổi. Nên tách hai giai đoạn:
+A multi-step wizard typically collects inputs before performing mutations. Separate the two phases:
 
-1. Thu thập và xác thực dữ liệu trong flow.
-2. Sau khi flow kết thúc, kiểm tra kết quả xác nhận rồi mới gọi service.
+1. Collect and validate data inside the flow.
+2. After the flow finishes, inspect the confirmation result and only then invoke the service.
 
-Ví dụ với thao tác xóa hoặc import:
+For delete or import operations:
 
-- Không xóa tệp ngay sau khi người dùng chọn đường dẫn.
-- Không import dữ liệu ngay sau khi chọn file.
-- Không tạo project ngay sau khi nhập tên.
-- Chỉ gọi service khi kết quả xác nhận là `Boolean.TRUE`.
+- Do not delete a file immediately after the user picks a path.
+- Do not import data immediately after picking a file.
+- Do not create a project immediately after entering the name.
+- Call the service only when the confirmation result is `Boolean.TRUE`.
 
-Nếu người dùng chọn không đồng ý, command trả thông báo hủy và không thực hiện mutation. Nếu họ chọn Thoát ở selector đầu tiên, flow kết thúc mà không có key dữ liệu của các nhánh.
+If the user declines, the command returns a cancellation message and performs no mutation. If they choose Exit on the first selector, the flow ends without any branch data keys.
 
-Với tác vụ có nhiều side effect, nên tạo một request object từ kết quả flow, validate request rồi gọi một service method duy nhất. Cách này giúp dễ đặt transaction và kiểm thử hơn.
+For tasks with multiple side effects, construct a request object from the flow result, validate the request, and call a single service method. This makes transaction boundaries and testing cleaner.
 
-## 13. ComponentFlow cần terminal tương tác
+## 13. ComponentFlow Requires an Interactive Terminal
 
-`ComponentFlow` là UI wizard cho người dùng tương tác. Nó cần terminal có khả năng nhận phím và render giao diện. Khi chạy trong script hoặc CI không có PTY, không nên gọi flow rồi chờ người dùng.
+`ComponentFlow` is a UI wizard for interactive users. It requires a terminal capable of receiving keystrokes and rendering UI components. When running in scripts or CI without a PTY, do not start the flow and wait for user input.
 
-Trong Spring Shell 3.4.x, interactive runner cần được bật nếu ứng dụng mặc định chạy non-interactive. Có thể bật trong `application.properties`:
+In Spring Shell 3.4.x, the interactive runner must be enabled if the application defaults to non-interactive mode. You can enable it in `application.properties`:
 
 ~~~properties
 spring.shell.interactive.enabled=true
 ~~~
 
-Khi chạy ứng dụng trong môi trường automation, truyền dữ liệu qua option/argument hoặc tạo command non-interactive riêng. Ví dụ `project create --name demo --description "Demo project"` có thể gọi cùng service với wizard mà không cần prompt.
+When running the application in automation environments, pass data via options/arguments or provide a separate non-interactive command. For instance, `project create --name demo --description "Demo project"` can call the same service as the wizard without prompting.
 
-Nếu muốn command hỗ trợ cả hai trường hợp, kiểm tra `ShellContext.hasPty()` trước khi chạy flow. Đừng chỉ kiểm tra `Terminal` có tồn tại: một terminal có thể được kết nối với pipe hoặc môi trường CI mà không có người dùng tương tác.
+If a command needs to support both modes, check `ShellContext.hasPty()` before running the flow. Do not check only whether `Terminal` exists: a terminal may be connected to a pipe or CI environment without an interactive user.
 
-## 14. Kiểm thử flow bằng ShellTestClient
+## 14. Testing Flows with ShellTestClient
 
-Spring Shell 3.4.3 cung cấp `ShellTestClient` với `interactive()` để mô phỏng phiên REPL. `InteractiveShellSession` có `write(...)`, `writeSequence()` và `screen()` để gửi input, tạo chuỗi phím và đọc màn hình.
+Spring Shell 3.4.3 provides `ShellTestClient` with `interactive()` to simulate a REPL session. `InteractiveShellSession` offers `write(...)`, `writeSequence()`, and `screen()` to send input, build key sequences, and inspect the screen.
 
-Ví dụ khởi động phiên interactive:
+Example starting an interactive session:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -464,52 +464,52 @@ class ProjectWizardTests {
                 .carriageReturn()
                 .build());
 
-        // Chờ màn hình cập nhật rồi kiểm tra prompt của selector.
-        // Dùng Awaitility trong test để tránh giả định cập nhật là đồng bộ.
+        // Wait for the screen to update and then assert the selector prompt.
+        // Use Awaitility in tests instead of assuming updates are synchronous.
     }
 }
 ~~~
 
-Để kiểm thử đầy đủ một nhánh, gửi lần lượt phím chọn, giá trị nhập và phím xác nhận bằng `writeSequence()`. Selector có thể cần phím lên/xuống trước Enter tùy item mặc định và cấu hình giao diện. Dùng `ShellAssertions.assertThat(session.screen())` để kiểm tra nội dung màn hình sau khi chờ output ổn định.
+To thoroughly test a branch, send selection keys, typed inputs, and confirmation keys sequentially using `writeSequence()`. Selectors may require up/down arrow keys before Enter depending on the default item and UI configuration. Use `ShellAssertions.assertThat(session.screen())` to assert screen contents after waiting for output to stabilize.
 
-Nên mock `ProjectService` và `ImportService` rồi xác nhận:
+Mock `ProjectService` and `ImportService` and verify:
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Expected Outcome to Verify |
 |---|---|
-| Chọn tạo project và xác nhận | `projectService.create(...)` được gọi đúng một lần. |
-| Chọn tạo project nhưng từ chối | Service không được gọi. |
-| Tên project để trống | Wizard yêu cầu nhập lại, service chưa được gọi. |
-| Chọn import và tệp hợp lệ | `importService.importFrom(...)` chỉ được gọi sau xác nhận. |
-| Chọn import nhưng đường dẫn sai | Wizard yêu cầu chọn lại tệp. |
-| Từ chối import | Service không được gọi. |
-| Chọn Thoát | Flow kết thúc, không gọi service. |
-| Không có PTY | Command trả thông báo hướng dẫn, không bắt đầu wizard. |
+| Choose create project and confirm | `projectService.create(...)` is called exactly once. |
+| Choose create project but decline | Service is not called. |
+| Project name is blank | Wizard prompts again; service is not yet called. |
+| Choose import with valid file | `importService.importFrom(...)` is called only after confirmation. |
+| Choose import with invalid path | Wizard asks to pick a file again. |
+| Decline import | Service is not called. |
+| Choose Exit | Flow ends without calling any service. |
+| No PTY present | Command returns guidance message without starting the wizard. |
 
-`ShellTestClient` mô phỏng terminal nhưng không thay thế hoàn toàn terminal emulator thật. Với selector nhiều phím hoặc giao diện tùy biến, nên có thêm smoke test trên terminal thực tế.
+`ShellTestClient` simulates a terminal but does not completely replace a real terminal emulator. For multi-key selectors or customized UI layouts, include smoke tests in a real terminal as well.
 
-## 15. Lỗi thường gặp khi xây ComponentFlow
+## 15. Common Errors When Building ComponentFlow
 
-**ID trong `next(...)` không khớp:** flow dừng sớm vì ID trả về không tồn tại. So sánh chuỗi trong callback với ID của `with...Input(...)`.
+**ID mismatch in `next(...)`:** the flow stops early because the returned ID does not exist. Compare the string in the callback against the ID passed to `with...Input(...)`.
 
-**Dùng `.name(...)` làm ID:** `.name(...)` chỉ là nhãn hiển thị. Dùng ID truyền vào `withStringInput`, `withPathInput` hoặc selector.
+**Using `.name(...)` as the ID:** `.name(...)` is only the display label. Use the ID passed to `withStringInput`, `withPathInput`, or the selector.
 
-**Quên `.and()`:** builder chưa quay về `ComponentFlow.Builder`, khiến chuỗi khai báo tiếp theo không đúng API. Gọi `.and()` sau mỗi spec.
+**Forgetting `.and()`:** the builder has not returned to `ComponentFlow.Builder`, causing the next chained call to fail against the wrong API. Call `.and()` after every spec.
 
-**Dùng chung builder đã bị thay đổi:** cấu hình flow cũ có thể ảnh hưởng lần chạy tiếp theo. Dùng `componentFlowBuilder.clone().reset()` cho mỗi lần tạo wizard.
+**Reusing a mutated builder:** previous flow configuration can affect subsequent runs. Use `componentFlowBuilder.clone().reset()` every time you build a wizard.
 
-**Đọc kết quả của nhánh chưa chạy:** context không chứa key của component bị bỏ qua. Kiểm tra `containsKey(...)` trước khi gọi `get(...)`.
+**Reading results from a branch that did not run:** the context does not contain keys for skipped components. Check `containsKey(...)` before calling `get(...)`.
 
-**Không kiểm tra kết quả xác nhận:** service có thể thực hiện thao tác dù người dùng đã từ chối. Chỉ tiếp tục khi giá trị xác nhận là `Boolean.TRUE`.
+**Not checking the confirmation result:** the service may execute even when the user declined. Proceed only when the confirmation value is `Boolean.TRUE`.
 
-**Để command prompt trong CI:** flow chờ input vô hạn hoặc thất bại vì terminal không có PTY. Kiểm tra `ShellContext.hasPty()` và cung cấp command nhận option cho automation.
+**Allowing the command to prompt in CI:** the flow blocks indefinitely waiting for input or fails because the terminal has no PTY. Check `ShellContext.hasPty()` and provide an option-driven command for automation.
 
-**Đưa side effect vào từng bước nhập:** nếu người dùng thoát ở bước sau, dữ liệu đã bị thay đổi một phần. Thu thập, xác thực, xác nhận rồi mới gọi service.
+**Putting side effects inside individual input steps:** if the user exits at a later step, data is left partially modified. Collect, validate, confirm, and only then call the service.
 
-**Dùng nhầm package giữa 3.4 và 4.x:** API ComponentFlow được chuyển package trong Spring Shell 4.0.3. Cập nhật import theo đúng major version.
+**Mixing packages between 3.4 and 4.x:** the ComponentFlow API moved packages in Spring Shell 4.0.3. Update imports to match your major version.
 
-## 16. Khác biệt package trong Spring Shell 4.x
+## 16. Package Differences in Spring Shell 4.x
 
-Các ví dụ trong bài nhắm đến Spring Shell 3.4.3. Khi chuyển lên Spring Shell 4.0.x, ComponentFlow vẫn tồn tại nhưng package đã được chuyển sang nhánh JLine TUI:
+The examples in this lesson target Spring Shell 3.4.3. When upgrading to Spring Shell 4.0.x, ComponentFlow still exists, but its packages moved under the JLine TUI branch:
 
 | Spring Shell 3.4.x | Spring Shell 4.0.x |
 |---|---|
@@ -518,42 +518,42 @@ Các ví dụ trong bài nhắm đến Spring Shell 3.4.3. Khi chuyển lên Spr
 | `org.springframework.shell.component.context.ComponentContext` | `org.springframework.shell.jline.tui.component.context.ComponentContext` |
 | `org.springframework.shell.component.PathInput` | `org.springframework.shell.jline.tui.component.PathInput` |
 
-Đừng trộn import của hai major version trong cùng một ví dụ. Khi nâng cấp, dùng API docs của đúng phiên bản và kiểm tra dependency cung cấp JLine/TUI component. Phần logic về flow, component ID, `next(...)` và context vẫn là mô hình cần giữ lại, nhưng package và một số API xung quanh có thể thay đổi.
+Do not mix imports from both major versions in the same example. When upgrading, consult the API docs for your exact version and verify the dependencies providing JLine/TUI components. The core design around flow, component IDs, `next(...)`, and context remains intact, while packages and surrounding APIs may change.
 
-## 17. Quy trình xây một wizard có nhánh
+## 17. Workflow for Building a Branching Wizard
 
-1. Liệt kê các thao tác người dùng có thể chọn ở bước đầu.
-2. Gán một ID riêng cho mỗi bước nhập liệu.
-3. Vẽ sơ đồ nhánh trước khi viết builder.
-4. Khai báo selector đầu tiên và trả về ID của nhánh được chọn.
-5. Thêm các component theo từng nhánh; dùng `next(...)` để nối hoặc kết thúc nhánh.
-6. Thêm bước xác nhận cuối cho mỗi thao tác có side effect.
-7. Chạy flow và lấy `ComponentFlowResult.getContext()`.
-8. Kiểm tra key của nhánh đã chạy, validate toàn bộ dữ liệu và xác nhận.
-9. Gọi service nghiệp vụ sau khi xác nhận thành công.
-10. Kiểm thử từng nhánh, đường thoát, input sai và môi trường không có PTY.
+1. List the operations the user can select in the first step.
+2. Assign a unique ID to each input step.
+3. Draw the branching diagram before writing the builder.
+4. Declare the initial selector and return the ID of the selected branch.
+5. Add components per branch; use `next(...)` to chain or terminate each branch.
+6. Add a final confirmation step for every operation with side effects.
+7. Run the flow and obtain `ComponentFlowResult.getContext()`.
+8. Check which branch key is present, validate all data, and check confirmation.
+9. Call the business service after confirmation succeeds.
+10. Test every branch, exit path, invalid input, and non-PTY environment.
 
-## 18. Checklist trước khi đưa wizard vào ứng dụng
+## 18. Pre-Release Checklist for Adding a Wizard
 
-- [ ] Đã xác định phiên bản Spring Shell mục tiêu và dùng đúng package.
-- [ ] Mỗi component có ID duy nhất, ổn định.
-- [ ] Tên hiển thị không bị nhầm với ID điều hướng.
-- [ ] Các nhánh trong `next(...)` trả về đúng ID hoặc `null` để dừng.
-- [ ] Đã dùng `clone().reset()` khi tạo flow cho từng lần gọi.
-- [ ] Kết quả cần dùng được lưu vào `ComponentContext`.
-- [ ] Đã kiểm tra `containsKey(...)` trước khi đọc kết quả của nhánh.
-- [ ] Input bắt buộc được xác thực; đường dẫn được kiểm tra trước khi xử lý.
-- [ ] Mỗi thao tác có side effect đều có bước xác nhận.
-- [ ] Service chỉ được gọi sau khi flow kết thúc và xác nhận thành công.
-- [ ] Command có kiểm tra PTY hoặc có phương án non-interactive.
-- [ ] Đã kiểm thử từng nhánh bằng `ShellTestClient`.
-- [ ] Đã kiểm tra hành vi trên terminal thực tế.
+- [ ] Target Spring Shell version is identified and matching packages are used.
+- [ ] Every component has a unique, stable ID.
+- [ ] Display names are not confused with navigation IDs.
+- [ ] Branches in `next(...)` return exact IDs or `null` to stop.
+- [ ] `clone().reset()` is used when constructing the flow per invocation.
+- [ ] Needed results are stored in `ComponentContext`.
+- [ ] `containsKey(...)` is checked before reading branch results.
+- [ ] Required inputs are validated; file paths are checked before processing.
+- [ ] Every operation with side effects has a confirmation step.
+- [ ] Services are called only after the flow finishes and confirmation succeeds.
+- [ ] Commands check PTY availability or provide a non-interactive alternative.
+- [ ] Every branch is tested with `ShellTestClient`.
+- [ ] Behavior is verified in a real terminal.
 
-## Kết luận
+## Conclusion
 
-`ComponentFlow` giúp tổ chức nhiều bước nhập liệu thành một wizard có thứ tự và có nhánh. Trong Spring Shell 3.4.3, inject `ComponentFlow.Builder`, tạo flow bằng `clone().reset()`, thêm component bằng `with...Input(id)` rồi nối các bước qua `.and()`. Dùng `next(...)` để chọn ID tiếp theo; trả về `null` hoặc ID không tồn tại để dừng. Sau `run()`, đọc `ComponentFlowResult.getContext()` và chỉ gọi service khi dữ liệu hợp lệ, nhánh phù hợp đã hoàn tất và người dùng xác nhận. Với script hoặc CI không có PTY, cung cấp command non-interactive thay vì chờ wizard.
+`ComponentFlow` helps organize multi-step input into an ordered, branching wizard. In Spring Shell 3.4.3, inject `ComponentFlow.Builder`, construct a flow with `clone().reset()`, add components with `with...Input(id)`, and chain steps via `.and()`. Use `next(...)` to choose the next ID; return `null` or a nonexistent ID to stop. After `run()`, read `ComponentFlowResult.getContext()` and invoke services only when data is valid, the intended branch completed, and the user confirmed. For scripts or CI without a PTY, provide a non-interactive command rather than waiting on a wizard.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 – Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [Spring Shell 3.4.3 – Flow Components](https://docs.spring.io/spring-shell/reference/3.4/components/ui/)

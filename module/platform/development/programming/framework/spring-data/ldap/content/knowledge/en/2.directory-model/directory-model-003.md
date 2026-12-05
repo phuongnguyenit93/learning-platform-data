@@ -1,17 +1,17 @@
-# Naming context, suffix và gốc của một miền thư mục
+# Naming context, suffix, and the root of a directory domain
 
-Trong **Spring Data LDAP**, một lời gọi `LdapRepository` hoặc `LdapTemplate` chỉ trả kết quả đúng khi ứng dụng biết **đang tìm ở nhánh nào của cây thư mục**. Hai hệ thống cùng chứa entry `uid=u1001` có thể trả kết quả khác nhau vì sử dụng những **naming context**, **suffix** hoặc **base DN** khác nhau. Việc cấu hình sai gốc tìm kiếm là một trong những nguyên nhân phổ biến khiến ứng dụng báo “không tìm thấy tài khoản” dù entry thực sự tồn tại.
+In **Spring Data LDAP**, an `LdapRepository` or `LdapTemplate` call only returns the right results when the application knows **which branch of the directory tree it is searching**. Two systems that both contain the entry `uid=u1001` can return different results because they use different **naming contexts**, **suffixes**, or **base DNs**. Misconfiguring the search root is one of the most common reasons an application reports "account not found" even though the entry actually exists.
 
-Bài thuộc chương **Mô hình thư mục** này giải thích naming context, suffix và gốc của một miền thư mục trong LDAP; phân biệt chúng với RootDSE, tên miền DNS, OU và search base. Từ đó, người học có thể chọn DN phù hợp khi ánh xạ entry phân cấp sang đối tượng Java, truy vấn bằng repository/`LdapTemplate`, thực hiện CRUD đúng phạm vi, áp dụng LDAP filter an toàn, cấu hình kết nối bảo mật và kiểm thử với directory thực tế.
+This lesson in the **Directory Model** chapter explains naming contexts, suffixes, and the root of a directory domain in LDAP, and distinguishes them from RootDSE, DNS domain names, OUs, and search bases. From there, you can choose the appropriate DN when mapping hierarchical entries to Java objects, querying with repositories/`LdapTemplate`, performing scoped CRUD operations, applying safe LDAP filters, configuring secure connections, and testing against a real directory.
 
-## 1. Nhìn một directory như cây các tên phân biệt
+## 1. Viewing a directory as a tree of distinguished names
 
-LDAP tổ chức entry thành **Directory Information Tree (DIT)**. Mỗi entry được nhận diện bằng **Distinguished Name (DN)**, ghép từ các **Relative Distinguished Name (RDN)** theo đường đi tới gốc đặt tên.
+LDAP organizes entries into a **Directory Information Tree (DIT)**. Each entry is identified by a **Distinguished Name (DN)**, built from **Relative Distinguished Names (RDNs)** along the path toward the naming root.
 
-Ví dụ về cây thư mục của tổ chức:
+Example of an organization's directory tree:
 
 ```text
-             (gốc logic của DIT)
+             (logical root of the DIT)
                      │
           dc=example,dc=org               ← naming context root / suffix
               ├── ou=people
@@ -21,22 +21,22 @@ Ví dụ về cây thư mục của tổ chức:
                     └── cn=developers
 ```
 
-DN của người dùng `u1001` là:
+The DN of user `u1001` is:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
 ```
 
-Các thành phần cần tách bạch:
+Components to keep distinct:
 
-- **RDN** `uid=u1001` đặt tên entry tương đối với entry cha.
-- **DN của cha** `ou=people,dc=example,dc=org` xác định nơi chứa entry.
-- **DN đầy đủ** `uid=u1001,ou=people,dc=example,dc=org` xác định entry theo vị trí hiện tại trong cây.
-- **Gốc của miền dữ liệu đang xét** `dc=example,dc=org` là entry ở đầu cây con mà server quản lý cho naming context trong ví dụ.
+- **RDN** `uid=u1001` names the entry relative to its parent entry.
+- **Parent DN** `ou=people,dc=example,dc=org` identifies where the entry is contained.
+- **Full DN** `uid=u1001,ou=people,dc=example,dc=org` identifies the entry at its current position in the tree.
+- **The root of the data domain under consideration** `dc=example,dc=org` is the entry at the top of the subtree managed by the server for the naming context in this example.
 
-Một directory có thể phục vụ **nhiều cây con độc lập**, vì vậy sơ đồ trên chưa chứng minh `dc=example,dc=org` là gốc duy nhất của mọi thông tin mà máy chủ LDAP cung cấp.
+A directory can serve **multiple independent subtrees**, so the diagram above does not imply that `dc=example,dc=org` is the sole root of all information provided by the LDAP server.
 
-### Entry ví dụ ở mỗi tầng
+### Example entries at each level
 
 ```ldif
 dn: dc=example,dc=org
@@ -60,99 +60,99 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-LDIF chỉ minh họa các entry liên quan, giả định schema directory có các object class đó. Các trường `objectClass`, `dc`, `ou`, `cn`, `sn` và `uid` có quy tắc bắt buộc/được phép theo schema; bạn không thể tạo entry bằng một DN hợp lệ nhưng bỏ qua schema hoặc quyền ghi của server.
+The LDIF merely illustrates the related entries, assuming the directory schema includes those object classes. The fields `objectClass`, `dc`, `ou`, `cn`, `sn`, and `uid` have schema-defined required/allowed rules; you cannot create an entry just by having a valid DN while ignoring the schema or server write permissions.
 
-## 2. Naming context là gì?
+## 2. What is a naming context?
 
-**Naming context (NC)** là một **cây con có tên gốc xác định** mà một dịch vụ thư mục quản lý, lưu trữ hoặc công bố là một đơn vị đặt tên. Naming context thường gắn với ranh giới lưu trữ, định tuyến yêu cầu, nhân bản hoặc quyền quản trị, tùy sản phẩm LDAP.
+A **Naming Context (NC)** is a **subtree with a defined root name** that a directory service manages, stores, or advertises as a naming unit. A naming context is often tied to storage boundaries, request routing, replication, or administrative boundaries, depending on the LDAP product.
 
-Ví dụ, một server có thể phục vụ:
+For example, a server may serve:
 
 ```text
 dc=example,dc=org            ← NC A
-dc=partners,dc=example,dc=org ← NC B nếu được cấu hình là NC riêng
+dc=partners,dc=example,dc=org ← NC B if configured as a separate NC
 ```
 
-NC B có DN trông như nằm dưới NC A, nhưng nếu là **phân vùng quản lý độc lập**, không nên mặc nhiên cho rằng một thao tác subtree search ở NC A sẽ đi xuyên qua NC B. Cách xử lý referral, subordinate database và phạm vi truy vấn phụ thuộc vào LDAP server/cấu hình cụ thể.
+NC B has a DN that looks like it sits beneath NC A, but if it is an **independent administrative partition**, you should not assume a subtree search in NC A will cross into NC B. How referrals, subordinate databases, and query scopes are handled depends on the specific LDAP server and its configuration.
 
-Trong một hệ thống khác, các NC có thể hoàn toàn không cùng hậu tố:
+In another system, NCs may not share any suffix at all:
 
 ```text
 dc=example,dc=org
 o=contractors
 ```
 
-Do đó, **naming context không bắt buộc bắt đầu bằng `dc=`** và không bắt buộc ánh xạ một-một với tên miền DNS.
+Therefore, **a naming context does not have to start with `dc=`** and does not have to map one-to-one with a DNS domain name.
 
-Một NC trả lời câu hỏi: **“Máy chủ này có trách nhiệm cung cấp dữ liệu dưới gốc tên nào?”** Nếu client gửi DN nằm ngoài các vùng server có thể phục vụ, server có thể báo không có đối tượng, cung cấp referral, hoặc từ chối tùy triển khai và chính sách.
+An NC answers the question: **"Under which root names is this server responsible for providing data?"** If a client sends a DN outside the regions the server can serve, the server may report no such object, return a referral, or reject the request depending on the implementation and policy.
 
-### Root của naming context có phải entry thật không?
+### Is the root of a naming context a real entry?
 
-Trong mô hình LDAP thường gặp, DN của NC root cũng biểu diễn một entry thật (ví dụ `dc=example,dc=org`) mà người dùng có thể tìm hoặc đọc nếu có quyền. Tuy nhiên việc server **công bố NC** và việc dữ liệu entry được **provision** theo schema là hai vấn đề khác nhau. Một số server có bootstrap tự tạo gốc, một số môi trường cần tạo entry gốc hợp lệ. Đừng dựa vào việc thấy `namingContexts` để suy ra mọi thuộc tính của root entry đã tồn tại hoặc có thể đọc.
+In the common LDAP model, the DN of an NC root also represents a real entry (such as `dc=example,dc=org`) that clients can search or read if permitted. However, **advertising an NC** and **provisioning the entry data** according to the schema are two separate things. Some servers bootstrap the root automatically, while some environments require creating a valid root entry. Do not rely on seeing `namingContexts` to assume all attributes of the root entry already exist or are readable.
 
-## 3. Suffix là gì và liên hệ thế nào với naming context?
+## 3. What is a suffix and how does it relate to a naming context?
 
-**Suffix** trong nhiều LDAP server là **DN gốc được cấu hình cho một database/backend hoặc vùng directory được phục vụ**. Trong nhiều tài liệu vận hành OpenLDAP, `suffix` chính là hậu tố DN của các entry dưới database đó, và thường tương ứng với root của naming context.
+A **suffix** in many LDAP servers is the **root DN configured for a database/backend or served directory region**. In many OpenLDAP operations guides, `suffix` is the DN suffix of entries stored under that database, and it usually corresponds to the root of a naming context.
 
-Ví dụ mô tả cấu hình (chỉ để minh họa ý nghĩa, không phải tệp cấu hình đầy đủ):
+Illustrative configuration description (for conceptual clarity only, not a complete config file):
 
 ```text
 OpenLDAP backend X:
     suffix = dc=example,dc=org
 
-Entry trong backend X:
+Entries in backend X:
     uid=u1001,ou=people,dc=example,dc=org
     cn=developers,ou=groups,dc=example,dc=org
 ```
 
-Để biết một entry thuộc suffix nào, xem **phần kết thúc DN**, không chỉ thành phần đầu tiên:
+To tell which suffix an entry belongs to, look at the **trailing end of the DN**, not just the first component:
 
-| DN | Thuộc suffix `dc=example,dc=org`? | Giải thích |
+| DN | Belongs to suffix `dc=example,dc=org`? | Explanation |
 |---|---|---|
-| `dc=example,dc=org` | Có | Chính entry gốc |
-| `ou=people,dc=example,dc=org` | Có | Nằm dưới gốc |
-| `uid=u1001,ou=people,dc=example,dc=org` | Có | Có hậu tố DN đúng ranh giới RDN |
-| `dc=another,dc=org` | Không | Cây tên khác |
-| `dc=notexample,dc=org` | Không | Không phải cùng RDN `dc=example` |
+| `dc=example,dc=org` | Yes | The root entry itself |
+| `ou=people,dc=example,dc=org` | Yes | Located under the root |
+| `uid=u1001,ou=people,dc=example,dc=org` | Yes | Has a matching DN suffix at RDN boundaries |
+| `dc=another,dc=org` | No | Different name tree |
+| `dc=notexample,dc=org` | No | Not the same `dc=example` RDN |
 
-Việc xác định “nằm dưới” phải so sánh **các thành phần DN theo cú pháp LDAP**, không chỉ dùng `String.endsWith(...)`. DN có escaping, nhiều cách biểu diễn và quy tắc chuẩn hóa riêng; sử dụng đối tượng `javax.naming.ldap.LdapName`/`Name` khi cần thao tác với DN trong Java.
+Determining whether an entry is "under" a suffix must compare **DN components according to LDAP syntax**, not simply call `String.endsWith(...)`. DNs have escaping, multiple string representations, and specific normalization rules; use `javax.naming.ldap.LdapName`/`Name` objects when manipulating DNs in Java.
 
-### Naming context và suffix có luôn đồng nghĩa?
+### Are naming context and suffix always synonymous?
 
-Trong bài học nhập môn, có thể xem **suffix là tên DN gốc được cấu hình** và **NC là phạm vi directory tương ứng**, nên hai thuật ngữ thường xuất hiện cạnh nhau. Tuy nhiên, cách gọi phụ thuộc sản phẩm:
+In an introductory lesson, you can think of **suffix as the configured root DN name** and **NC as the corresponding directory scope**, which is why the two terms often appear side by side. However, terminology depends on the product:
 
-- **OpenLDAP** thường nói tới `olcSuffix` hoặc database suffix.
-- **389 Directory Server** dùng thuật ngữ suffix gắn với backend/database.
-- **Active Directory Domain Services (AD DS)** thường dùng thuật ngữ **naming context/partition** (domain, configuration, schema, application), không mô tả toàn hệ thống bằng một suffix duy nhất.
+- **OpenLDAP** often refers to `olcSuffix` or database suffix.
+- **389 Directory Server** uses the term suffix tied to a backend/database.
+- **Active Directory Domain Services (AD DS)** commonly uses the term **naming context/partition** (domain, configuration, schema, application) rather than describing the whole system with a single suffix.
 
-Vì vậy, không nên lấy cách đặt tên của một server áp dụng máy móc cho sản phẩm LDAP khác. Khi làm việc với Spring Data LDAP, điều có thể kiểm tra trực tiếp nhất là **NC nào được server phục vụ, DN của entry là gì và base DN mà client đang sử dụng**.
+Thus, you should not mechanically apply one server's naming conventions to another LDAP product. When working with Spring Data LDAP, the most direct things to verify are **which NCs the server serves, what each entry's DN is, and what base DN the client is using**.
 
-## 4. Gốc của miền thư mục khác RootDSE như thế nào?
+## 4. How does a directory domain root differ from RootDSE?
 
-Thuật ngữ “gốc” dễ gây nhầm vì có **ít nhất ba khái niệm**:
+The word "root" easily causes confusion because there are **at least three concepts**:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Gốc logic của DIT | DN rỗng `""` | Điểm gốc của toàn namespace LDAP |
-| **RootDSE** | Entry đặc biệt truy cập tại DN rỗng | Công bố metadata và capability của directory server |
-| Gốc naming context / suffix | `dc=example,dc=org` | Gốc dữ liệu của một miền/partition cụ thể |
+| Logical root of the DIT | Empty DN `""` | Starting point of the entire LDAP namespace |
+| **RootDSE** | Special entry accessed at the empty DN | Advertises metadata and capabilities of the directory server |
+| Naming context root / suffix | `dc=example,dc=org` | Data root of a specific domain/partition |
 
-**RootDSE không phải entry `dc=example,dc=org`**. RootDSE là đối tượng đặc biệt ở DN rỗng, thường cho biết server công bố những naming context nào. Nó không phải OU, không phải một user và không phải gốc schema của domain mà ứng dụng tự tạo.
+**RootDSE is not the `dc=example,dc=org` entry**. RootDSE is a special object at the empty DN that typically reports which naming contexts the server advertises. It is not an OU, not a user, and not an application-created domain schema root.
 
-Hãy phân biệt rõ hai thao tác:
+Distinguish these two operations clearly:
 
 ```text
-Base DN = ""                         → đọc RootDSE (base-object scope)
-Base DN = "dc=example,dc=org"        → đọc/search dưới naming context đó
+Base DN = ""                         → read RootDSE (base-object scope)
+Base DN = "dc=example,dc=org"        → read/search under that naming context
 ```
 
-RootDSE không nhất thiết liệt kê tất cả phần dữ liệu mà một client có quyền xem; kết quả còn phụ thuộc sản phẩm, máy chủ đích, chính sách và trạng thái kết nối. Trong một số hệ thống, truy vấn RootDSE có thể thực hiện trước khi xác thực, nhưng không nên dựa vào điều này cho mọi directory.
+RootDSE does not necessarily list every piece of data a client is allowed to view; the output also depends on the product, target server, policies, and connection state. In some systems, RootDSE can be queried before authentication, though you should not rely on that across all directories.
 
-## 5. Khám phá naming context từ RootDSE
+## 5. Discovering naming contexts from RootDSE
 
-Trước khi cấu hình Spring Data LDAP cho một directory lạ, nên hỏi server về naming context đang được công bố, rồi xác minh cùng đội quản trị.
+Before configuring Spring Data LDAP for an unfamiliar directory, query the server for its advertised naming contexts and confirm them with the administration team.
 
-Ví dụ dùng công cụ dòng lệnh `ldapsearch` qua LDAPS (giá trị host và tài khoản là minh họa):
+Example using the `ldapsearch` CLI over LDAPS (host and account values are illustrative):
 
 ```bash
 ldapsearch -LLL -x \
@@ -162,14 +162,14 @@ ldapsearch -LLL -x \
   namingContexts supportedLDAPVersion supportedControl
 ```
 
-Các thành phần chính:
+Key parts:
 
-- `-b ""`: đặt base DN rỗng để đọc RootDSE.
-- `-s base`: chỉ đọc entry tại đúng DN đó, không tìm kiếm toàn cây.
-- `namingContexts`: thuộc tính RootDSE công bố các naming context mà server cung cấp.
-- `-H ldaps://...`: kết nối qua TLS; cần cấu hình tin cậy chứng chỉ CA hợp lệ cho client.
+- `-b ""`: sets an empty base DN to read RootDSE.
+- `-s base`: reads only the entry at that exact DN rather than searching the tree.
+- `namingContexts`: RootDSE attribute advertising the naming contexts provided by the server.
+- `-H ldaps://...`: connects over TLS; requires configuring client trust for a valid CA certificate.
 
-Output **minh họa**, thay đổi theo sản phẩm và cấu hình:
+**Illustrative** output, which varies by product and configuration:
 
 ```ldif
 dn:
@@ -178,11 +178,11 @@ namingContexts: o=partners
 supportedLDAPVersion: 3
 ```
 
-Một số thuộc tính có thể không hiện nếu server không hỗ trợ, không công bố hoặc chính sách truy cập hạn chế. Để xác nhận một suffix thực sự chứa dữ liệu mà ứng dụng cần, hãy **search có giới hạn** dưới suffix đó bằng tài khoản bind dự kiến sử dụng.
+Some attributes may not appear if the server does not support them, does not advertise them, or restricts them by access policy. To confirm a suffix actually holds the data your application needs, run a **scoped search** under that suffix using the intended bind account.
 
-### Trường hợp Active Directory
+### The Active Directory case
 
-AD DS thường công bố thêm các thuộc tính RootDSE như:
+AD DS commonly advertises additional RootDSE attributes such as:
 
 ```text
 defaultNamingContext
@@ -191,7 +191,7 @@ configurationNamingContext
 schemaNamingContext
 ```
 
-Ví dụ một domain AD `corp.example.com` có thể có:
+For example, an AD domain `corp.example.com` might have:
 
 ```text
 defaultNamingContext: DC=corp,DC=example,DC=com
@@ -199,24 +199,24 @@ configurationNamingContext: CN=Configuration,DC=corp,DC=example,DC=com
 schemaNamingContext: CN=Schema,CN=Configuration,DC=corp,DC=example,DC=com
 ```
 
-Đó là các **NC khác nhau**, không phải các OU tùy ý nằm trong domain NC. AD có thể có nhiều domain NC trong forest, application NC và dịch vụ **Global Catalog** với hành vi/thuộc tính được phục vụ khác một domain controller thông thường. Khi cần dữ liệu ở domain khác, phải kiểm chứng đúng DC/GC, base và phạm vi tìm kiếm; một subtree search ở domain NC hiện tại không bảo đảm tự đi qua các NC của domain khác.
+Those are **distinct NCs**, not arbitrary OUs inside the domain NC. AD can have multiple domain NCs in a forest, application NCs, and a **Global Catalog** service whose behavior and served attributes differ from a regular domain controller. When data in another domain is needed, verify the right DC/GC, base, and search scope; a subtree search in the current domain NC does not automatically traverse other domains' NCs.
 
-**Chú ý khi dùng Spring LDAP:** nếu `LdapContextSource` đã đặt base `dc=example,dc=org`, thì `ldapTemplate.lookup("")` trên context đó thường tham chiếu **entry tại base đã cấu hình**, không phải RootDSE. Hãy sử dụng client/context **không có base DN** nếu muốn truy cập DN rỗng thực sự để lấy RootDSE.
+**Note when using Spring LDAP:** if `LdapContextSource` already sets the base to `dc=example,dc=org`, calling `ldapTemplate.lookup("")` on that context usually refers to **the entry at the configured base**, not RootDSE. Use a client/context **without a base DN** when you want to access the true empty DN to retrieve RootDSE.
 
-## 6. So sánh suffix, LDAP base, search base và OU
+## 6. Comparing suffix, LDAP base, search base, and OU
 
-Trong ứng dụng Java, bốn giá trị này có mục đích riêng:
+In a Java application, these four values serve distinct purposes:
 
-| Thành phần | Ai định nghĩa? | Ví dụ | Tác dụng |
+| Component | Defined by? | Example | Effect |
 |---|---|---|---|
-| Suffix / NC root | Cấu hình/dịch vụ LDAP | `dc=example,dc=org` | Ranh giới cây dữ liệu server phục vụ |
-| LDAP context base | Cấu hình client `LdapContextSource` | `dc=example,dc=org` | Base mặc định của các thao tác Spring LDAP |
-| Search base | Từng truy vấn | `ou=people` (tương đối với context base) | Chỉ nhánh bắt đầu tìm kiếm |
-| OU | Entry trong DIT | `ou=people,dc=example,dc=org` | Một loại container trong cây |
+| Suffix / NC root | LDAP server config/service | `dc=example,dc=org` | Boundary of the data tree served by the server |
+| LDAP context base | `LdapContextSource` client config | `dc=example,dc=org` | Default base for Spring LDAP operations |
+| Search base | Individual query | `ou=people` (relative to context base) | Branch where a search starts |
+| OU | Entry in the DIT | `ou=people,dc=example,dc=org` | A container entry type in the tree |
 
-Hai cấu hình ứng dụng đều hợp lý nếu được dùng nhất quán:
+Both application configurations below are reasonable when used consistently:
 
-**Cấu hình A: context base ở suffix**
+**Configuration A: context base at the suffix**
 
 ```yaml
 spring:
@@ -227,16 +227,16 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Trong cấu hình A:
+In configuration A:
 
 ```text
-Context base:          dc=example,dc=org
-Search base truyền vào: ou=people
-DN lookup truyền vào:   uid=u1001,ou=people
-DN đầy đủ trên server:  uid=u1001,ou=people,dc=example,dc=org
+Context base:             dc=example,dc=org
+Search base passed in:    ou=people
+Lookup DN passed in:      uid=u1001,ou=people
+Full DN on the server:    uid=u1001,ou=people,dc=example,dc=org
 ```
 
-**Cấu hình B: context base ngay tại nhánh người dùng**
+**Configuration B: context base directly at the users branch**
 
 ```yaml
 spring:
@@ -247,13 +247,13 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Trong cấu hình B, DN tương đối để lookup cùng người dùng là `uid=u1001`; tìm ngay dưới base có thể dùng search base rỗng. Nhánh `ou=groups` không còn thuộc subtree của context base này, do đó nếu cũng cần đọc groups, phải thiết kế lại vùng truy cập hoặc dùng context/đường đi phù hợp.
+In configuration B, the relative DN to look up the same user is `uid=u1001`; searching directly under the base can use an empty search base. The `ou=groups` branch is no longer in the subtree of this context base, so if you also need to read groups, you must redesign the access scope or use an appropriate context/path.
 
-**Sai lầm phổ biến:** context đã có `dc=example,dc=org` nhưng mỗi truy vấn lại truyền DN đầy đủ kết thúc bằng cùng hậu tố đó, tạo đường đi bị lặp hoặc sai vị trí. Ngược lại, chỉ gửi `uid=u1001` trong cấu hình A cũng sai vì thiếu `ou=people`.
+**Common mistake:** the context already specifies `dc=example,dc=org`, yet every query passes full DNs ending with that same suffix, producing a duplicated suffix or wrong location. Conversely, passing only `uid=u1001` under configuration A is also wrong because `ou=people` is missing.
 
-## 7. Tra cứu đúng cây bằng Spring Data LDAP và LdapTemplate
+## 7. Querying the right tree with Spring Data LDAP and LdapTemplate
 
-Ví dụ sau dùng `LdapTemplate` tìm người theo `uid` trong OU `people`. Giả định context base đã cấu hình `dc=example,dc=org` như cấu hình A.
+The following example uses `LdapTemplate` to search for a person by `uid` in the `people` OU. Assume the context base is configured as `dc=example,dc=org` as in configuration A.
 
 ```java
 import java.util.List;
@@ -293,14 +293,14 @@ public class DirectoryUserReader {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `base("ou=people")` chọn nhánh **tương đối với base DN của context**.
-2. `.where("uid").is(uid)` xây LDAP filter; cách này giúp escape giá trị filter thay vì nối `"(uid=" + uid + ")"` từ dữ liệu bên ngoài.
-3. Kết quả là danh sách vì `uid` không nhất thiết duy nhất trên phạm vi mọi subtree hoặc nhiều suffix. Với nghiệp vụ yêu cầu một người duy nhất, kiểm tra trường hợp **0, 1, nhiều** entry.
-4. `attrs.get(...).get()` là cách đọc tối giản, giả định những thuộc tính đã có và là kiểu chuỗi. Trong ứng dụng thật phải xử lý thuộc tính tùy chọn, kiểu binary, thuộc tính đa trị và ACL.
+1. `base("ou=people")` selects the branch **relative to the context's base DN**.
+2. `.where("uid").is(uid)` builds the LDAP filter; this escapes filter values instead of concatenating `"(uid=" + uid + ")"` from external input.
+3. The result is a list because `uid` is not guaranteed to be unique across all subtrees or multiple suffixes. When business logic expects a single person, handle the **0, 1, and many** entry cases.
+4. `attrs.get(...).get()` is a minimal reader assuming those attributes are present and strings. In a real application, handle optional attributes, binary types, multi-valued attributes, and ACLs.
 
-Nếu đã biết **DN hiện tại** của entry, không cần search theo thuộc tính:
+If you already know the entry's **current DN**, there is no need to search by attribute:
 
 ```java
 import javax.naming.Name;
@@ -317,11 +317,11 @@ AttributesMapper<String> nameMapper = attrs ->
 String cn = ldapTemplate.lookup(relativeDn, nameMapper);
 ```
 
-`LdapNameBuilder` tạo RDN đúng cú pháp và escape ký tự đặc biệt trong giá trị. **LDAP DN escaping khác LDAP filter escaping**. Việc một entry có DN hiện tại không bảo đảm DN đó sẽ không đổi khi entry bị rename hoặc move sang OU khác.
+`LdapNameBuilder` constructs syntactically valid RDNs and escapes special characters in values. **LDAP DN escaping is different from LDAP filter escaping**. Having a current DN for an entry does not guarantee that DN will stay unchanged if the entry is renamed or moved to another OU.
 
-### Repository và ODM dùng base ra sao?
+### How do repositories and ODM use the base?
 
-Spring Data LDAP ánh xạ entry sang Java object thông qua **Object–Directory Mapping (ODM)**. Ví dụ:
+Spring Data LDAP maps entries to Java objects through **Object–Directory Mapping (ODM)**. Example:
 
 ```java
 import javax.naming.Name;
@@ -354,13 +354,13 @@ public class DirectoryPerson {
 }
 ```
 
-`@Entry(base = "ou=people")` nói tới vùng entry trong mapping ODM; `@Id` giữ DN theo `javax.naming.Name`. Nếu ánh xạ `DirectoryPerson` bằng `LdapRepository<DirectoryPerson>`, cần thống nhất **context base**, **base trên annotation** và DN mà mapper hoặc repository sử dụng. `@Entry` không tạo NC mới và không cấp quyền đọc vùng nằm ngoài suffix mà server phục vụ.
+`@Entry(base = "ou=people")` specifies the entry region in ODM mapping; `@Id` holds the DN as `javax.naming.Name`. When mapping `DirectoryPerson` with `LdapRepository<DirectoryPerson>`, keep **context base**, **annotation base**, and the DN used by mappers or repositories aligned. `@Entry` does not create a new NC and does not grant read permission outside the suffix served by the server.
 
-Khi tạo/sửa/xóa LDAP entry, DN mới phải thuộc naming context hợp lệ và entry phải đáp ứng **schema**, `objectClass`, thuộc tính bắt buộc cũng như ACL. Không được mặc định `repository.save()` có thể di chuyển entry giữa hai suffix hoặc tự xử lý đổi DN.
+When creating/updating/deleting an LDAP entry, the new DN must belong to a valid naming context, and the entry must satisfy the **schema**, `objectClass`, required attributes, and ACLs. Do not assume `repository.save()` can move an entry across two suffixes or handle DN changes automatically.
 
-## 8. Cùng một UID nhưng khác naming context
+## 8. Same UID in different naming contexts
 
-Giả sử directory có hai suffix:
+Suppose a directory has two suffixes:
 
 ```text
 dc=example,dc=org
@@ -372,99 +372,99 @@ o=partners
           └── uid=u1001
 ```
 
-Hai DN:
+The two DNs:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
 uid=u1001,ou=people,o=partners
 ```
 
-đều có giá trị `uid=u1001`, nhưng là **hai entry khác nhau**. Vì vậy:
+both have `uid=u1001`, yet they are **two distinct entries**. Therefore:
 
-- Không xem `uid` hoặc `cn` là khóa duy nhất toàn cục nếu chưa có ràng buộc rõ ở toàn hệ thống.
-- Không cấu hình một `spring.ldap.base` rồi mặc định mọi tenant/đơn vị đều nằm dưới đó.
-- Với nhiều suffix, thiết kế cách **chọn directory/context** từ thông tin đáng tin cậy của ứng dụng, không cho client tùy ý nhập base DN để truy cập mọi nhánh.
-- Nếu cần gộp dữ liệu từ nhiều NC, thu thập kết quả theo đúng từng phạm vi được cấp quyền, xử lý trùng định danh và khác biệt schema.
+- Do not treat `uid` or `cn` as a globally unique key unless enforced system-wide.
+- Do not configure a single `spring.ldap.base` and assume every tenant or unit resides beneath it.
+- With multiple suffixes, design how to **select the directory/context** from trusted application metadata rather than letting clients pass arbitrary base DNs to access any branch.
+- If you need to aggregate data from multiple NCs, collect results per authorized scope and handle identifier collisions and schema differences.
 
-Trong Active Directory, mỗi domain có thể có một **domain naming context** riêng. Global Catalog có thể hỗ trợ tìm qua các domain trong cùng forest với bộ thuộc tính được cung cấp một phần; không nên coi một search ở domain NC hiện tại là tự động bao phủ toàn forest.
+In Active Directory, each domain can have its own **domain naming context**. The Global Catalog can support searching across domains in the same forest with a partial set of attributes; do not assume a search in the current domain NC automatically covers the entire forest.
 
-## 9. Suffix, search scope và giới hạn của kết quả
+## 9. Suffix, search scope, and result boundaries
 
-**Base DN** xác định nơi bắt đầu tìm; **scope** xác định độ sâu được phép tìm bên dưới base. Trong LDAP:
+**Base DN** determines where searching starts; **scope** determines how deep below the base the search may go. In LDAP:
 
-| Scope | Ý nghĩa | Ví dụ khi base là `ou=people,dc=example,dc=org` |
+| Scope | Meaning | Example when base is `ou=people,dc=example,dc=org` |
 |---|---|---|
-| **BASE / OBJECT** | Chỉ entry tại base | Đọc chính entry `ou=people` |
-| **ONELEVEL** | Các entry con trực tiếp của base | Tìm `uid=u1001` nằm ngay dưới `ou=people` |
-| **SUBTREE** | Base và mọi entry con trong nhánh | Tìm cả entry nằm trong OU con dưới `ou=people` |
+| **BASE / OBJECT** | Only the entry at the base | Reads the `ou=people` entry itself |
+| **ONELEVEL** | Direct child entries of the base | Finds `uid=u1001` directly under `ou=people` |
+| **SUBTREE** | The base and all entries in its subtree | Also finds entries in child OUs under `ou=people` |
 
-Một search có thể trả **0 kết quả** vì dùng `ONELEVEL` trong khi entry nằm ở OU con, dùng base quá hẹp, filter không khớp, ACL giới hạn hoặc kết quả bị server hạn chế. **0 kết quả không đủ chứng minh entry không tồn tại ở toàn directory.**
+A search can return **0 results** because `ONELEVEL` was used while the entry resides in a child OU, the base was too narrow, the filter did not match, ACLs restricted visibility, or the server capped results. **0 results alone do not prove the entry does not exist anywhere in the directory.**
 
-Mở rộng scope tới `SUBTREE` không bảo đảm đi qua các **naming context khác**. Một số server trả referral khi truy vấn tới phân vùng khác; việc theo referral và chuyển kết nối phải được thiết kế/kiểm chứng rõ, kể cả hostname, TLS, quyền bind và timeout. Không bật follow referral tùy tiện chỉ để “tìm cho ra dữ liệu”.
+Expanding the scope to `SUBTREE` does not guarantee traversing into **other naming contexts**. Some servers return referrals when querying another partition; following referrals and switching connections must be explicitly designed and verified, including hostnames, TLS, bind permissions, and timeouts. Do not enable referral following indiscriminately just to "find the data."
 
-Tìm kiếm đúng phạm vi còn ảnh hưởng hiệu năng: base quá rộng, search scope sâu, bộ lọc thiếu index hoặc truy vấn nhiều suffix có thể làm tăng tải directory. Hãy đo độ trễ, số LDAP operations và số entry thực trả về trước khi thay đổi cấu hình để tối ưu.
+Scoping searches properly also affects performance: an overly broad base, deep search scope, unindexed filter, or querying multiple suffixes can increase directory load. Measure latency, LDAP operation counts, and actual entries returned before tuning configuration.
 
-## 10. Chẩn đoán khi gốc thư mục hoặc suffix bị cấu hình sai
+## 10. Diagnosing misconfigured directory roots or suffixes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách đối chiếu |
+| Symptom | Cause to check | How to verify |
 |---|---|---|
-| Lookup trả `NameNotFoundException` | DN tương đối sai; base bị thêm hai lần; entry đã chuyển OU | So sánh DN đầy đủ với context base và vị trí hiện tại |
-| Search trả danh sách rỗng | Base/scope quá hẹp, filter sai, tài khoản không có quyền | Dùng truy vấn test có cùng bind account và scope cụ thể |
-| Search lỗi `No such object` / LDAP result code 32 | Base DN không tồn tại, không được phục vụ hoặc tên sai | Đọc RootDSE, kiểm tra entry base và suffix phù hợp |
-| Đọc được user nhưng không đọc được groups | Context base chỉ tới `ou=people` | Kiểm tra groups nằm ở nhánh ngang hay NC khác |
-| Chỉ tìm được user của một domain | Ứng dụng đang dùng domain NC của một DC | Kiểm tra domain đúng và kiến trúc DC/GC/referral |
-| Entry cùng UID bị gộp sai | Dùng `uid` thay vì định danh ổn định có phạm vi xác định | Ghép định danh với nguồn/NC phù hợp, rà soát bản ghi trùng |
-| Đọc RootDSE ra entry tại `dc=example,dc=org` | Gọi DN rỗng trên context đã đặt base | Tạo client/context không base để truy cập RootDSE |
-| Ghi entry lỗi schema hoặc quyền | Root DN hợp lệ nhưng thiếu objectClass/MUST hoặc bind không có ACL | Kiểm tra schema thực tế, quyền và thao tác LDAP cụ thể |
+| Lookup throws `NameNotFoundException` | Wrong relative DN; base appended twice; entry moved to another OU | Compare full DN against context base and current location |
+| Search returns an empty list | Base/scope too narrow, wrong filter, account lacks permission | Run a test query with the same bind account and explicit scope |
+| Search fails with `No such object` / LDAP result code 32 | Base DN does not exist, is not served, or has the wrong name | Read RootDSE, check base entry and matching suffix |
+| Can read users but not groups | Context base points only to `ou=people` | Check whether groups live in a sibling branch or another NC |
+| Only finds users from one domain | Application uses one DC's domain NC | Check the target domain and DC/GC/referral architecture |
+| Entries with the same UID are merged incorrectly | Using `uid` instead of a stable scoped identifier | Pair identifier with its source/NC and audit duplicate records |
+| Reading RootDSE returns the entry at `dc=example,dc=org` | Querying empty DN on a context with a base configured | Create a baseless client/context to access RootDSE |
+| Writing an entry fails with schema or permission error | Root DN is valid, but missing `objectClass`/MUST attributes or bind lacks ACL | Inspect actual schema, permissions, and exact LDAP operation |
 
-### Trình tự kiểm tra hiệu quả
+### An effective troubleshooting sequence
 
-1. **Xác nhận endpoint:** hostname, cổng, TLS và directory server mà ứng dụng thực sự kết nối.
-2. **Đọc RootDSE đúng cách:** xem `namingContexts` và các thuộc tính riêng của server như `defaultNamingContext` trên AD.
-3. **Xác nhận NC cần dùng:** đối chiếu dữ liệu nghiệp vụ thật với suffix/partition; không suy từ tên DNS một cách máy móc.
-4. **Kiểm tra context base:** ghi nhận giá trị `spring.ldap.base` và cách tạo `LdapContextSource`.
-5. **Kiểm tra DN/search base:** so phần tương đối với context base; dùng `LdapNameBuilder` cho DN, builder filter cho dữ liệu đầu vào.
-6. **Phân loại lỗi:** lỗi không tìm thấy, lỗi bind, ACL, TLS, referral, timeout và lỗi schema có nguyên nhân khác nhau.
-7. **Kiểm chứng bằng tài khoản thật của ứng dụng:** thao tác bằng admin có thể thành công trong khi tài khoản dịch vụ bị hạn chế.
+1. **Confirm the endpoint:** verify the hostname, port, TLS, and directory server the application actually connects to.
+2. **Read RootDSE properly:** inspect `namingContexts` and server-specific attributes such as `defaultNamingContext` on AD.
+3. **Confirm the target NC:** match real business data with the suffix/partition rather than inferring mechanically from DNS names.
+4. **Inspect the context base:** note `spring.ldap.base` and how `LdapContextSource` is created.
+5. **Inspect DNs/search bases:** compare relative portions against the context base; use `LdapNameBuilder` for DNs and filter builders for user input.
+6. **Classify errors:** not-found errors, bind errors, ACLs, TLS, referrals, timeouts, and schema errors each have distinct causes.
+7. **Verify with the real application account:** admin credentials may succeed where a restricted service account fails.
 
-Không ghi mật khẩu bind, giá trị secret hay toàn bộ entry nhạy cảm vào log chỉ để debug DN.
+Never log bind passwords, secret values, or entire sensitive entries solely to debug a DN.
 
-## 11. Bảo mật và khả năng mở rộng khi quản lý nhiều suffix
+## 11. Security and scalability when managing multiple suffixes
 
-**Đặt base đúng là một phần của thiết kế an toàn**, nhưng không thay cho cơ chế phân quyền:
+**Setting the right base is part of secure design**, but it does not replace access control:
 
-- Dùng LDAPS hoặc StartTLS với **xác thực chứng chỉ máy chủ**, quản lý secret bên ngoài source code và đặt timeout thích hợp.
-- Tài khoản bind chỉ đọc cần quyền đọc đúng vùng và thuộc tính cần thiết. Quyền ghi entry nên tách khỏi quyền tra cứu khi nghiệp vụ không cần cập nhật.
-- Giới hạn lựa chọn tenant/directory theo cấu hình đáng tin cậy; không đưa DN thô do client tự gửi trực tiếp vào `lookup` hoặc `search` ngoài phạm vi nghiệp vụ.
-- Sử dụng filter builder khi tìm theo `uid`, `mail`, `cn`; sử dụng DN builder khi đặt RDN. Tránh LDAP injection cũng như đọc nhầm cây do ghép chuỗi sai.
-- Theo dõi LDAP server thực sự phục vụ suffix nào, đặc biệt khi có replica, proxy, referral hoặc thay đổi topology.
-- Xác định cách đồng bộ và đối chiếu identity khi user **rename/move**: DN có thể đổi mà định danh nghiệp vụ vẫn như cũ.
+- Use LDAPS or StartTLS with **server certificate validation**, store secrets outside source code, and set appropriate timeouts.
+- A read-only bind account should only have read access to the required regions and attributes. Separate write permissions from lookup permissions when updates are not needed.
+- Constrain tenant/directory selection via trusted configuration; never pass raw client-supplied DNs directly into `lookup` or `search` outside the intended scope.
+- Use filter builders when searching by `uid`, `mail`, or `cn`, and DN builders when constructing RDNs. Prevent both LDAP injection and accidental tree misreads from broken string concatenation.
+- Track which LDAP server actually serves each suffix, especially when replicas, proxies, referrals, or topology changes exist.
+- Define how identity synchronization and correlation work when a user undergoes a **rename/move**: the DN may change while the business identifier remains the same.
 
-Nếu tổ chức định tuyến các đơn vị khách hàng tới nhiều suffix, nên có **bảng ánh xạ định danh tổ chức → context/base được ủy quyền** và kiểm thử cả trường hợp tenant A không thể đọc tenant B. Tầng ứng dụng cũng phải kiểm soát quyền người dùng cuối, kể cả khi tài khoản bind LDAP có thể đọc nhiều nhánh.
+If an organization routes customer tenants to multiple suffixes, maintain a **mapping table from organization identifier → authorized context/base** and test that tenant A cannot read tenant B. The application layer must also enforce end-user authorization, even if the LDAP bind account can read multiple branches.
 
-## 12. Kiểm thử tích hợp với directory
+## 12. Integration testing with a directory
 
-Mock `LdapTemplate` có thể kiểm tra nhánh logic Java nhưng **không chứng minh được** naming context, suffix, base DN, schema hay quyền truy cập đã đúng. Hãy có directory thử nghiệm với ít nhất một suffix và các OU/entry tương ứng.
+Mocking `LdapTemplate` can test Java branching logic, yet it **cannot prove** that your naming context, suffix, base DN, schema, or access permissions are correct. Maintain a test directory with at least one suffix and corresponding OUs/entries.
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test case | Setup | Expected outcome |
 |---|---|---|
-| RootDSE | Context không base, query DN rỗng | Nhận các naming context mà server công bố |
-| Đọc NC root | Lookup `dc=example,dc=org` từ context không base hoặc lookup DN rỗng với context base là suffix | Nhận entry root nếu tồn tại và tài khoản có quyền |
-| Lookup đúng DN tương đối | Context base `dc=example,dc=org`; DN `uid=u1001,ou=people` | Đọc đúng entry người dùng |
-| DN bị thêm base hai lần | Truyền DN đầy đủ vào API cần DN tương đối | Kiểm thử phát hiện lỗi định vị |
-| Search theo UID | Search base `ou=people`, filter `uid=u1001` | Trả đúng các entry phù hợp |
-| Scope khác nhau | Entry ở OU con dưới `ou=people` | ONELEVEL không thấy, SUBTREE có thể thấy |
-| Hai suffix độc lập | Hai entry trùng `uid` trong NC khác nhau | Không nhầm hai entry thành một tài khoản |
-| Không có quyền | Bind bằng tài khoản chỉ đọc hạn chế ACL | Không tự suy ra lỗi quyền là entry không tồn tại |
-| DN ký tự đặc biệt | UID/CN thử nghiệm có giá trị cần escape hợp lệ với schema | DN builder đọc đúng; filter builder không mở rộng tìm kiếm |
-| Rename/move | Chuyển entry sang OU khác trong directory test | DN cũ không còn dùng được, DN mới được nhận diện |
-| Đổi context base | Chuyển từ suffix sang `ou=people` | Các DN/search base tương đối được điều chỉnh và trả cùng entry mong đợi |
+| RootDSE | Context without base, query empty DN | Receives the naming contexts advertised by the server |
+| Read NC root | Lookup `dc=example,dc=org` on baseless context, or lookup empty DN with context base set to suffix | Receives the root entry if it exists and account has permission |
+| Lookup with right relative DN | Context base `dc=example,dc=org`; DN `uid=u1001,ou=people` | Reads the expected user entry |
+| Base appended twice to DN | Pass full DN into an API expecting a relative DN | Test catches the addressing error |
+| Search by UID | Search base `ou=people`, filter `uid=u1001` | Returns the matching entries |
+| Different scopes | Entry in a child OU under `ou=people` | Not visible under ONELEVEL; visible under SUBTREE |
+| Two independent suffixes | Two entries with the same `uid` in different NCs | Does not conflate the two entries into one account |
+| Missing permissions | Bind with an ACL-restricted read-only account | Does not misinterpret permission denial as non-existence |
+| DN special characters | Test UID/CN containing schema-valid characters requiring escaping | DN builder reads correctly; filter builder does not widen search |
+| Rename/move | Move entry to another OU in the test directory | Old DN stops working; new DN resolves |
+| Change context base | Switch from suffix to `ou=people` | Relative DNs/search bases adjust and return the same expected entry |
 
-Tùy mục tiêu, có thể dùng embedded LDAP hoặc LDAP server trong môi trường test; riêng các đặc tính partition/referral/Global Catalog của AD cần kiểm thử với **AD hoặc môi trường mô phỏng đúng tính năng AD**. Khi log hoặc đo hiệu năng, ghi nhận số search/bind, thời gian truy vấn, số entry và lỗi theo đúng server/NC đã thử.
+Depending on your goals, you can use an embedded LDAP server or a test-environment LDAP server; AD-specific partition/referral/Global Catalog behavior must be tested against **AD or an environment faithfully emulating those AD features**. When logging or benchmarking, record bind/search counts, query latency, entry counts, and errors per server/NC tested.
 
-## 13. Bài tập vận dụng
+## 13. Practice exercise
 
-Một ứng dụng dùng Spring Data LDAP có cấu hình:
+An application using Spring Data LDAP has this configuration:
 
 ```yaml
 spring:
@@ -473,7 +473,7 @@ spring:
     base: dc=example,dc=org
 ```
 
-Directory công bố hai naming context: `dc=example,dc=org` và `o=partners`. Trong đó có:
+The directory advertises two naming contexts: `dc=example,dc=org` and `o=partners`. It contains:
 
 ```text
 uid=u1001,ou=people,dc=example,dc=org
@@ -481,23 +481,23 @@ uid=u1001,ou=people,o=partners
 uid=u2001,ou=contractors,dc=example,dc=org
 ```
 
-Hãy tự trả lời:
+Answer these questions:
 
-1. `spring.ldap.base` đang trỏ tới gốc naming context nào? Đây có phải RootDSE không?
-2. DN tương đối cần truyền vào `ldapTemplate.lookup` để đọc `u1001` thuộc `ou=people` trong suffix `dc=example,dc=org` là gì?
-3. Với context base hiện tại, có thể mặc nhiên lookup `uid=u1001,ou=people,o=partners` bằng cách truyền đúng DN đầy đủ không? Vì sao?
-4. Để tìm `u2001`, nên chọn search base nào tương đối với context base? Nếu chỉ search `ou=people`, vì sao kết quả rỗng?
-5. Khi muốn hỏi server các NC nó phục vụ, cần dùng DN/base nào và scope nào?
-6. Nếu các LDAP entry có cùng `uid` trên nhiều NC, ứng dụng cần bổ sung gì vào quy tắc định danh để tránh nhầm tài khoản?
+1. Which naming context root does `spring.ldap.base` point to? Is it RootDSE?
+2. What relative DN should be passed to `ldapTemplate.lookup` to read `u1001` under `ou=people` in suffix `dc=example,dc=org`?
+3. With the current context base, can you assume `ldapTemplate.lookup` on `uid=u1001,ou=people,o=partners` will work simply by passing the full DN? Why or why not?
+4. To find `u2001`, what search base relative to the context base should you choose? Why would searching only `ou=people` return empty?
+5. When querying the server for the NCs it serves, which DN/base and scope should you use?
+6. If LDAP entries share the same `uid` across multiple NCs, what must the application add to its identity rules to avoid confusing accounts?
 
-**Gợi ý kiểm tra:** context base là `dc=example,dc=org`, khác RootDSE. DN tương đối của người `u1001` đầu tiên là `uid=u1001,ou=people`; người `u2001` nằm trong `ou=contractors`. Với `o=partners`, cần context/endpoint và quyền phù hợp cho NC đó; không tùy tiện dùng DN đầy đủ với context đã có suffix khác. Đọc RootDSE dùng DN rỗng và scope BASE trên kết nối không áp đặt context base. Quy tắc định danh cần xét cả nguồn/NC và một khóa ổn định theo nghiệp vụ.
+**Self-check hints:** the context base is `dc=example,dc=org`, which is distinct from RootDSE. The relative DN of the first `u1001` is `uid=u1001,ou=people`; `u2001` resides in `ou=contractors`. For `o=partners`, you need a matching context/endpoint and permissions for that NC; do not arbitrarily pass a full DN to a context already anchored to a different suffix. Reading RootDSE uses an empty DN and BASE scope on a connection without an imposed context base. Identity rules must include the source/NC alongside a business-stable key.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Naming context** mô tả cây con/partition mà directory quản lý; **suffix** thường là DN gốc được cấu hình cho vùng đó, cách gọi khác nhau theo sản phẩm LDAP.
-- **Gốc naming context** như `dc=example,dc=org` khác với **RootDSE** tại DN rỗng. RootDSE công bố các thuộc tính quản trị và có thể cho biết server phục vụ những NC nào.
-- **LDAP context base** và **search base** là lựa chọn của client. Chúng cần khớp với naming context và vị trí thực của entry; **OU** chỉ là một entry container bên trong cây.
-- Trong Spring Data LDAP, `LdapTemplate`, `LdapRepository` và ODM không làm mất ý nghĩa của DN, `objectClass` hay schema. DN có thể thay đổi khi entry bị đổi tên hoặc chuyển nhánh.
-- Khi tìm kiếm, dùng LDAP filter builder và DN builder phù hợp, bảo vệ kết nối bằng TLS, cấp quyền tối thiểu và kiểm thử trực tiếp với directory để phát hiện lỗi base/suffix/ACL.
+- A **naming context** describes a subtree/partition managed by a directory; a **suffix** is typically the root DN configured for that region, though exact terminology varies across LDAP products.
+- A **naming context root** such as `dc=example,dc=org` is distinct from **RootDSE** at the empty DN. RootDSE exposes administrative attributes and can show which NCs the server serves.
+- **LDAP context base** and **search base** are client choices. They must align with the naming context and the actual location of entries; an **OU** is simply a container entry inside the tree.
+- In Spring Data LDAP, `LdapTemplate`, `LdapRepository`, and ODM do not eliminate the significance of DNs, `objectClass`, or schemas. A DN can change when an entry is renamed or moved.
+- When searching, use proper LDAP filter builders and DN builders, protect connections with TLS, grant least privilege, and run integration tests directly against a directory to catch base/suffix/ACL issues.
 
-**Kết luận:** xác định đúng naming context và suffix giúp bạn chọn gốc tra cứu chính xác, thiết kế phạm vi truy cập an toàn và giải thích vì sao một LDAP entry có thể hiện diện trên server nhưng không xuất hiện trong kết quả Spring Data LDAP của ứng dụng.
+**Conclusion:** identifying the naming context and suffix accurately lets you choose the right lookup root, design safe access boundaries, and explain why an LDAP entry can exist on the server yet fail to appear in your application's Spring Data LDAP results.

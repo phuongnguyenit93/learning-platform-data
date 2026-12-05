@@ -1,81 +1,81 @@
-# CompletableFuture với @Async trong phạm vi được hỗ trợ
+# CompletableFuture with @Async Within Supported Scope
 
-Một truy vấn repository có thể mất thời gian chờ hệ thống lưu trữ. Nếu module hỗ trợ truy vấn bất đồng bộ, phương thức có thể trả về `CompletableFuture<T>` và dùng `@Async` để giao việc cho một executor của Spring.
+A repository query can take time waiting on the storage system. If the module supports asynchronous queries, a method can return `CompletableFuture<T>` and use `@Async` to offload the work to a Spring executor.
 
-Điều quan trọng là hiểu đúng kết quả: caller nhận được một future để theo dõi việc hoàn thành, còn công việc truy vấn được chạy ở nơi khác. Với truy vấn dùng JDBC/JPA, luồng worker vẫn có thể bị chặn trong lúc chờ database. Đây không phải sự chuyển đổi tự động sang truy cập dữ liệu reactive.
+The critical thing is understanding the result accurately: the caller receives a future to track completion, while the query work runs elsewhere. For queries using JDBC/JPA, the worker thread can still block while waiting on the database. This is not an automatic switch to reactive data access.
 
-Trong phạm vi Spring Data Commons, `CompletableFuture` là một kiểu bao kết quả cần được đặt trong hợp đồng của module cụ thể. Không phải mọi repository, store, tổ hợp kiểu trả về hoặc phương thức đều hỗ trợ nó giống nhau.
+Within Spring Data Commons, `CompletableFuture` is a result wrapper type that must be placed within the contract of the specific module. Not every repository, store, return-type combination, or method supports it identically.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt kiểu bao kết quả, cơ chế `@Async` và khả năng thực thi của store.
-- Cấu hình một executor có giới hạn cho truy vấn được hỗ trợ.
-- Ghép các bước xử lý future mà không chặn không cần thiết.
-- Xử lý lỗi, timeout và từ chối tác vụ đúng nghĩa.
-- Xác định transaction, dữ liệu JPA và context nằm ở luồng nào.
-- Chọn cách bao bất đồng bộ ở service khi module không hỗ trợ trực tiếp kiểu trả về repository.
+- Distinguish the result wrapper type, the `@Async` mechanism, and the store's execution capabilities.
+- Configure a bounded executor for supported queries.
+- Compose future processing steps without blocking unnecessarily.
+- Handle errors, timeouts, and task rejections properly.
+- Identify which thread holds transactions, JPA data, and contexts.
+- Choose service-layer async wrapping when the module does not directly support the repository return type.
 
-## 1. Ba thành phần làm ba việc khác nhau
+## 1. Three Components Doing Three Different Jobs
 
-| Thành phần | Trách nhiệm | Không tự bảo đảm |
+| Component | Responsibility | Does not guarantee on its own |
 |---|---|---|
-| `CompletableFuture<T>` | Đại diện cho kết quả sẽ hoàn thành, cho phép ghép các bước xử lý | Công việc đã chạy ở luồng khác |
-| `@Async` và hạ tầng Spring | Chặn lời gọi qua proxy, gửi tác vụ tới executor | Store dùng I/O không chặn |
-| Module Spring Data | Tạo truy vấn, bind, thực thi và ánh xạ kết quả | Mọi kiểu wrapper đều được hỗ trợ |
+| `CompletableFuture<T>` | Represents a result that will complete; allows composing processing steps | That work already ran on another thread |
+| `@Async` and Spring infrastructure | Intercepts calls via proxy, submits tasks to an executor | That the store uses non-blocking I/O |
+| Spring Data module | Creates the query, binds parameters, executes, and maps results | That every wrapper type is supported |
 
-Chỉ đổi kiểu trả về từ `List<Customer>` sang `CompletableFuture<List<Customer>>` không đủ để tạo một truy vấn bất đồng bộ đúng hợp đồng.
+Merely changing the return type from `List<Customer>` to `CompletableFuture<List<Customer>>` is not enough to create a contract-compliant asynchronous query.
 
-Ngược lại, đặt `@Async` lên một phương thức bình thường nhưng gọi trực tiếp trên một đối tượng không đi qua proxy cũng không tự kích hoạt executor.
+Conversely, placing `@Async` on a regular method while invoking it directly on an object without going through a proxy also does not trigger the executor.
 
-### 1.1. Điều kiện cần kiểm tra
+### 1.1. Conditions to Verify
 
-Trước khi dùng trực tiếp trên repository, cần xác định:
+Before using directly on a repository, determine:
 
-1. Module và phiên bản có hỗ trợ asynchronous query methods không.
-2. Kiểu trả về cụ thể có được hỗ trợ không.
-3. Hạ tầng xử lý `@Async` đã được bật.
-4. Lời gọi đi qua bean/proxy do Spring quản lý.
-5. Executor phù hợp đã được chọn và cấu hình.
-6. Chữ ký truy vấn, mapping và các điều kiện store vẫn hợp lệ.
+1. Whether the module and version support asynchronous query methods.
+2. Whether the specific return type is supported.
+3. Whether `@Async` processing infrastructure is enabled.
+4. Whether calls go through a Spring-managed bean/proxy.
+5. Whether an appropriate executor has been chosen and configured.
+6. Whether the query signature, mapping, and store conditions remain valid.
 
-Future không sửa được một tên phương thức suy diễn sai, một projection không ánh xạ được hoặc một truy vấn không được module triển khai.
+A future cannot fix a mis-derived method name, an unmappable projection, or a query not implemented by the module.
 
-## 2. Bất đồng bộ khác reactive
+## 2. Asynchronous Differs from Reactive
 
-Với một repository JPA sử dụng truy vấn chặn, đường đi có thể hình dung như sau:
+For a JPA repository using blocking queries, the flow can be pictured as follows:
 
 ```text
-Luồng caller:
-  gọi repository proxy
-      → gửi tác vụ
-      → nhận CompletableFuture
-      → tiếp tục làm việc khác
+Caller thread:
+  call repository proxy
+      → submit task
+      → receive CompletableFuture
+      → continue doing other work
 
-Luồng worker của executor:
-  lấy tác vụ
-      → gọi truy vấn JPA/JDBC
-      → chờ database
-      → ánh xạ kết quả
-      → hoàn thành future
+Executor worker thread:
+  pick up task
+      → invoke JPA/JDBC query
+      → wait for database
+      → map results
+      → complete future
 ```
 
-Caller được giải phóng khỏi việc chờ trực tiếp, nhưng hệ thống vẫn dùng một luồng cho công việc truy vấn đang chặn.
+The caller is freed from waiting directly, yet the system still occupies a thread for the blocking query work.
 
-Một repository reactive dùng `Mono` hoặc `Flux` có hợp đồng thực thi, cách truyền tín hiệu và cơ chế điều tiết nhu cầu khác. Không thêm `@Async` vào reactive repository rồi coi đó là cách tiêu chuẩn để “bật reactive”.
+A reactive repository using `Mono` or `Flux` has a different execution contract, signaling mechanism, and demand-control (backpressure) mechanism. Do not add `@Async` to a reactive repository and treat it as the standard way to "enable reactive".
 
-| Đặc điểm | Async với truy vấn chặn | Repository reactive phù hợp |
+| Characteristic | Async with blocking queries | Appropriate reactive repository |
 |---|---|---|
-| Kiểu kết quả tiêu biểu | `CompletableFuture<T>` | `Mono<T>`, `Flux<T>` |
-| Cơ chế chính | Giao tác vụ sang executor | Chuỗi tín hiệu reactive và driver phù hợp |
-| Luồng chờ truy vấn | Worker vẫn có thể bị chặn | Theo cơ chế không chặn của hạ tầng tương ứng |
-| Điều tiết nhu cầu | Future không cung cấp backpressure theo phần tử | Có hợp đồng reactive liên quan |
-| Dữ liệu nhiều phần tử | Một future có thể chứa cả danh sách | Có thể phát nhiều phần tử theo luồng |
+| Typical result type | `CompletableFuture<T>` | `Mono<T>`, `Flux<T>` |
+| Primary mechanism | Offload task to executor | Reactive signal chain and appropriate driver |
+| Query waiting thread | Worker can still block | Per non-blocking mechanism of corresponding infrastructure |
+| Demand regulation | Future provides no per-element backpressure | Has associated reactive contract |
+| Multi-element data | One future may hold an entire list | Can emit multiple elements over the stream |
 
-`CompletableFuture<List<T>>` là một kết quả danh sách được hoàn thành như một giá trị. Nó không tự phát từng bản ghi theo nhu cầu người nhận.
+`CompletableFuture<List<T>>` is a list result completed as a single value. It does not emit individual records on demand from the receiver.
 
-## 3. Bật @Async và chọn executor có giới hạn
+## 3. Enabling @Async and Choosing a Bounded Executor
 
-Ví dụ dưới đây minh họa cấu hình Spring cho một executor dành cho tác vụ truy vấn. Các con số chỉ để học cơ chế, không phải cấu hình tối ưu cho mọi ứng dụng.
+The example below illustrates Spring configuration for an executor dedicated to query tasks. The numbers are only for learning the mechanism, not an optimal configuration for every application.
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -110,34 +110,34 @@ public class AsyncQueryConfiguration {
 }
 ```
 
-Bean `ThreadPoolTaskExecutor` được Spring quản lý vòng đời; không cần tự gọi `initialize()` trong phương thức cấu hình này.
+The `ThreadPoolTaskExecutor` bean's lifecycle is managed by Spring; there is no need to call `initialize()` manually in this configuration method.
 
-### 3.1. Ý nghĩa các giới hạn
+### 3.1. Meaning of the Limits
 
-- `corePoolSize`: số luồng lõi theo cơ chế của pool.
-- `maxPoolSize`: mức tối đa pool có thể tăng tới.
-- `queueCapacity`: số tác vụ chờ trong hàng đợi hữu hạn.
-- `threadNamePrefix`: giúp nhận diện luồng khi quan sát.
-- Chính sách từ chối: xác định điều gì xảy ra khi không nhận thêm tác vụ.
-- Thiết lập shutdown: hỗ trợ quá trình dừng có thời gian chờ hữu hạn.
+- `corePoolSize`: core thread count per the pool's mechanics.
+- `maxPoolSize`: maximum level the pool can scale up to.
+- `queueCapacity`: number of tasks waiting in the bounded queue.
+- `threadNamePrefix`: helps identify threads when observing.
+- Rejection policy: defines what happens when no more tasks can be accepted.
+- Shutdown settings: support graceful termination with a bounded wait time.
 
-Với cơ chế `ThreadPoolExecutor`, tác vụ có thể được đưa vào queue sau khi các luồng lõi bận; pool không nhất thiết tăng ngay lên số luồng tối đa. Chỉ nhìn `maxPoolSize` chưa đủ để suy ra mức song song thực tế.
+With `ThreadPoolExecutor` mechanics, tasks can be queued once core threads are busy; the pool does not necessarily scale immediately to maximum threads. Looking at `maxPoolSize` alone is insufficient to infer actual concurrency.
 
-Thời gian chờ shutdown không phải query timeout. Hai cấu hình giải quyết hai vấn đề khác nhau.
+Shutdown wait duration is not a query timeout. The two settings solve two different problems.
 
-### 3.2. Tại sao gọi tên executor?
+### 3.2. Why Name the Executor?
 
 ```java
 @Async("repositoryQueryExecutor")
 ```
 
-Tên này thể hiện rõ nơi nhận tác vụ. Nếu ứng dụng có nhiều executor, không nên dựa vào suy đoán về executor mặc định.
+This name explicitly states where the task goes. If an application has multiple executors, do not rely on guessing the default executor.
 
-Executor dành cho truy vấn chặn cũng cần được tính cùng connection pool và giới hạn database. Tăng số worker không làm database có thêm năng lực xử lý.
+An executor for blocking queries must also be sized together with the connection pool and database limits. Adding more workers does not give the database extra processing capacity.
 
-## 4. Ví dụ repository trong bối cảnh JPA hỗ trợ
+## 4. Repository Example in a Supporting JPA Context
 
-Ví dụ sau đặt trong Spring Data JPA với asynchronous query methods được hỗ trợ. Giả sử entity `Customer` có các thuộc tính `id`, `tenantId`, `email`, `active`; kết nối, mapping và repository scanning đã được cấu hình.
+The following example is placed in Spring Data JPA with supported asynchronous query methods. Suppose entity `Customer` has properties `id`, `tenantId`, `email`, and `active`; connections, mapping, and repository scanning are already configured.
 
 ```java
 import java.util.List;
@@ -156,36 +156,36 @@ public interface AsyncCustomerRepository
 }
 ```
 
-Lời gọi từ một bean khác thông qua repository được inject:
+Call from another bean via the injected repository:
 
 ```java
 CompletableFuture<List<Customer>> pending =
     repository.findByTenantIdAndActiveTrue(tenantId);
 
-// Caller có thể tiếp tục công việc độc lập tại đây.
+// Caller can continue independent work here.
 ```
 
-Các điểm cần đọc đúng:
+Points to read accurately:
 
-- `findByTenantIdAndActiveTrue` vẫn phải được suy diễn thành truy vấn hợp lệ.
-- `tenantId` vẫn là điều kiện nghiệp vụ cần truyền đúng.
-- `@Async` chọn executor.
-- `CompletableFuture` bao kết quả và trạng thái hoàn thành.
-- `List<Customer>` là dạng dữ liệu kết quả của truy vấn, không phải một luồng reactive.
+- `findByTenantIdAndActiveTrue` must still derive a valid query.
+- `tenantId` is still a business criterion that must be passed correctly.
+- `@Async` selects the executor.
+- `CompletableFuture` wraps the result and completion status.
+- `List<Customer>` is the query's result data shape, not a reactive stream.
 
-Không sao chép nguyên chữ ký này sang một module khác chỉ vì module đó cũng kế thừa `Repository`.
+Do not copy this signature verbatim to another module simply because that module also extends `Repository`.
 
-### 4.1. Cardinality và giá trị rỗng vẫn cần hợp đồng
+### 4.1. Cardinality and Empty Values Still Require a Contract
 
-Với kiểu kết quả danh sách được hỗ trợ, không có phần tử phù hợp thường được biểu diễn bằng danh sách rỗng theo hợp đồng collection của repository.
+With a supported list result type, having no matching elements is normally represented by an empty list per the repository collection contract.
 
-Với một phương thức đơn kết quả, chẳng hạn `CompletableFuture<Customer>`, cần xem quy tắc không có kết quả, nhiều hơn một kết quả và nullability của repository. Future không tự thêm ý nghĩa `Optional`, cũng không tự biến lỗi nhiều kết quả thành một lựa chọn hợp lệ.
+For a single-result method such as `CompletableFuture<Customer>`, check the repository's rules for no results, more than one result, and nullability. A future does not add `Optional` semantics on its own, nor does it turn a multiple-result error into a valid choice.
 
-Các tổ hợp wrapper lồng nhau như `CompletableFuture<Optional<Customer>>` cần được xác nhận trên module và phiên bản cụ thể trước khi dùng. Không suy diễn rằng mọi kiểu bao đều có thể lồng tùy ý.
+Nested wrapper combinations like `CompletableFuture<Optional<Customer>>` must be verified against the specific module and version before use. Do not assume any wrapper types can be nested arbitrarily.
 
-## 5. Ghép kết quả mà không chờ ngay tại caller
+## 5. Composing Results Without Waiting Immediately at the Caller
 
-Future hữu ích khi caller có thể trả nó cho lớp hỗ trợ xử lý bất đồng bộ hoặc ghép các bước tiếp theo.
+A future is useful when the caller can hand it to an async-capable layer or compose subsequent steps.
 
 ```java
 CompletableFuture<List<Customer>> pending =
@@ -195,39 +195,39 @@ CompletableFuture<Integer> resultSize =
     pending.thenApply(List::size);
 ```
 
-Ví dụ chỉ minh họa chuyển kiểu kết quả của future. Nếu nghiệp vụ chỉ cần đếm, nên dùng truy vấn đếm phù hợp thay vì tải toàn bộ entity rồi lấy kích thước danh sách.
+This example only illustrates transforming the future's result type. If business logic only needs a count, use an appropriate count query instead of loading every entity just to take the list size.
 
-### 5.1. Các toán tử thường dùng
+### 5.1. Commonly Used Operators
 
-| API | Khi chạy | Vai trò |
+| API | When it runs | Role |
 |---|---|---|
-| `thenApply` | Khi bước trước thành công | Biến đổi giá trị `T` thành `U` |
-| `thenCompose` | Khi bước trước thành công | Nối một bước vốn trả về future, tránh future lồng future |
-| `thenCombine` | Khi hai kết quả cần thiết cùng thành công | Kết hợp hai giá trị |
-| `whenComplete` | Khi thành công hoặc thất bại | Quan sát kết quả/lỗi |
-| `exceptionally` | Khi thất bại | Chuyển lỗi thành giá trị dự phòng hoặc ném lỗi khác |
-| `handle` | Khi thành công hoặc thất bại | Biến đổi cả hai trường hợp thành một kết quả mới |
+| `thenApply` | When the previous step succeeds | Transforms value `T` into `U` |
+| `thenCompose` | When the previous step succeeds | Chains a step that itself returns a future, avoiding nested futures |
+| `thenCombine` | When two required results both succeed | Combines two values |
+| `whenComplete` | On success or failure | Observes result/error |
+| `exceptionally` | On failure | Converts error to a fallback value or throws another error |
+| `handle` | On success or failure | Transforms both outcomes into a new result |
 
-Mỗi lời gọi tạo hoặc trả về một stage cần được sử dụng đúng. Không mặc định một lỗi trong callback sẽ được xử lý chỉ vì bạn giữ tham chiếu tới future gốc.
+Every call that creates or returns a stage must be used properly. Do not assume an error inside a callback will be handled just because you hold a reference to the original future.
 
-Ví dụ, nếu `thenApply` ném lỗi trong quá trình chuyển đổi, future kết quả của `thenApply` thất bại; future truy vấn trước đó có thể đã hoàn thành bình thường.
+For example, if `thenApply` throws an error during transformation, the resulting future from `thenApply` fails; the preceding query future may have completed normally.
 
-### 5.2. thenApply không cố định luồng chạy callback
+### 5.2. `thenApply` Does Not Pin the Callback Thread
 
-Callback không có hậu tố `Async` có thể chạy trên luồng hoàn thành future, hoặc trên luồng đang đăng ký callback nếu kết quả đã có. Không viết logic dựa vào giả định nó luôn chạy trên luồng HTTP hoặc luôn trên một worker cụ thể.
+A callback without the `Async` suffix may run on the thread completing the future, or on the thread registering the callback if the result is already available. Do not write logic assuming it always runs on an HTTP thread or always on a specific worker.
 
-Với biến thể `thenApplyAsync`, cần phân biệt:
+For `thenApplyAsync` variants, distinguish:
 
-- Không truyền executor: dùng executor mặc định của `CompletableFuture`, thường là `ForkJoinPool.commonPool()`.
-- Truyền executor: dùng executor được chỉ định cho bước đó.
+- No executor passed: uses `CompletableFuture`'s default executor, usually `ForkJoinPool.commonPool()`.
+- Executor passed: uses the specified executor for that step.
 
-Bean executor của `@Async` không tự trở thành executor cho mọi callback có hậu tố `Async`.
+The `@Async` executor bean does not automatically become the executor for every callback with an `Async` suffix.
 
-Nếu cần định dạng một báo cáo tốn CPU sau khi đã lấy DTO, có thể chọn executor phù hợp cho bước định dạng. Không để một callback truy cập association lazy với kỳ vọng nó còn ở trong transaction truy vấn.
+If CPU-heavy report formatting is needed after fetching DTOs, you can choose an appropriate executor for the formatting step. Do not let a callback access a lazy association expecting it to still be inside the query transaction.
 
-### 5.3. Chờ nhóm future không tạo giới hạn đồng thời
+### 5.3. Waiting on a Group of Futures Does Not Create a Concurrency Limit
 
-Giả sử `first` và `second` là hai `CompletableFuture<List<CustomerSummary>>` đã được tạo cho hai công việc độc lập:
+Suppose `first` and `second` are two `CompletableFuture<List<CustomerSummary>>` instances already created for two independent tasks:
 
 ```java
 CompletableFuture<Integer> totalSize =
@@ -237,85 +237,85 @@ CompletableFuture<Integer> totalSize =
         );
 ```
 
-Trong callback này, `join()` chỉ đọc các kết quả đã hoàn thành bình thường, vì `thenApply` chạy sau khi `allOf` thành công.
+Inside this callback, `join()` only reads results that have already completed normally, because `thenApply` runs after `allOf` succeeds.
 
-Tuy nhiên:
+However:
 
-- `allOf` không tự thu thập giá trị thành danh sách.
-- Một future con lỗi có thể làm future nhóm hoàn thành lỗi.
-- Nó không tự hủy những truy vấn khác khi một truy vấn lỗi.
-- Nó không tự giới hạn số tác vụ đã được gửi.
-- Việc hai truy vấn chạy song song không tạo một transaction hay snapshot chung.
+- `allOf` does not collect values into a list by itself.
+- One failing child future can cause the group future to complete exceptionally.
+- It does not automatically cancel other queries when one query fails.
+- It does not limit how many tasks have been submitted.
+- Running two queries concurrently does not create a shared transaction or shared snapshot.
 
-Gửi hàng nghìn truy vấn rồi gọi `allOf` không phải cơ chế điều tiết tải.
+Submitting thousands of queries and calling `allOf` is not a load-throttling mechanism.
 
-## 6. get và join: điểm caller bắt đầu chờ
+## 6. `get` and `join`: Where the Caller Begins Blocking
 
 ```java
 List<Customer> rows = pending.join();
 ```
 
-Lời gọi này chặn luồng hiện tại cho tới khi future hoàn thành. Nếu thực hiện ngay sau khi gọi repository, caller lại phải chờ trong lúc một worker khác đang làm truy vấn.
+This call blocks the current thread until the future completes. If performed immediately after calling the repository, the caller still waits while another worker executes the query.
 
-| Lời gọi | Hành vi chờ | Lỗi đáng chú ý |
+| Call | Waiting behavior | Notable errors |
 |---|---|---|
-| `get()` | Chờ kết quả | `InterruptedException`, `ExecutionException` |
-| `get(timeout, unit)` | Chờ có giới hạn | Thêm `TimeoutException` |
-| `join()` | Chờ kết quả | Thường bọc lỗi bằng `CompletionException` |
-| Future bị cancel | Không có kết quả bình thường | Có thể nhận `CancellationException` |
+| `get()` | Waits for result | `InterruptedException`, `ExecutionException` |
+| `get(timeout, unit)` | Bounded wait | Adds `TimeoutException` |
+| `join()` | Waits for result | Usually wraps errors in `CompletionException` |
+| Cancelled future | No normal result | May receive `CancellationException` |
 
-`join()` không phải một phiên bản không chặn của `get()`. Khác biệt quan trọng là cách biểu diễn exception và hợp đồng API.
+`join()` is not a non-blocking version of `get()`. The key differences are how exceptions are represented and the API contract.
 
-Nếu một luồng bắt `InterruptedException` mà không tiếp tục ném nó, cần xử lý chính sách interruption phù hợp, thường bao gồm khôi phục cờ interrupt. Đừng biến mọi lỗi chờ thành danh sách rỗng.
+If a thread catches `InterruptedException` without rethrowing it, handle interruption policy appropriately, typically including restoring the interrupt flag. Do not turn every wait error into an empty list.
 
-Việc chờ có thể hợp lý tại ranh giới buộc phải đồng bộ. Nhưng cần làm rõ lợi ích của việc giao truy vấn sang executor nếu cuối cùng caller vẫn đứng chờ ngay lập tức.
+Waiting can make sense at a boundary that must be synchronous. Still, clarify the benefit of offloading the query to an executor if the caller immediately stands waiting anyway.
 
-## 7. Lỗi có thể xuất hiện trước và sau khi nhận future
+## 7. Errors Can Occur Before and After Receiving the Future
 
-### 7.1. Lỗi trước khi tác vụ được nhận
+### 7.1. Errors Before the Task Is Accepted
 
-Executor có giới hạn có thể từ chối tác vụ. Với cấu hình từ chối bằng exception, lời gọi qua proxy có thể ném lỗi ngay ở bước gửi việc, chẳng hạn `TaskRejectedException`.
+A bounded executor can reject tasks. When configured to reject via exception, the call through the proxy can throw immediately at submission time, such as `TaskRejectedException`.
 
-Khi đó, không thể mặc định đã có một future để gắn `exceptionally`.
+In that case, you cannot assume you already have a future to attach `exceptionally` to.
 
-Tương tự, một lỗi cấu hình hoặc lỗi tạo query có thể được phát hiện khi khởi tạo repository hoặc trước khi công việc tới worker.
+Similarly, a configuration error or query-creation error can be detected during repository initialization or before work reaches a worker.
 
-### 7.2. Lỗi trong công việc bất đồng bộ
+### 7.2. Errors Inside Asynchronous Work
 
-Nếu công việc đã chạy và truy vấn thất bại, future có thể hoàn thành exceptionally. Lỗi dữ liệu, lỗi kết nối, timeout ở tầng driver hoặc lỗi ánh xạ kết quả đều có thể đi theo đường này.
+If the task has started and the query fails, the future can complete exceptionally. Data errors, connection errors, driver-level timeouts, or result-mapping errors can all take this path.
 
-Khi đọc qua `get()` hoặc `join()`, cần xem nguyên nhân bên trong wrapper thay vì chỉ ghi nhận tên `ExecutionException` hoặc `CompletionException`.
+When reading via `get()` or `join()`, inspect the underlying cause inside the wrapper rather than only recording the name `ExecutionException` or `CompletionException`.
 
-### 7.3. Quan sát khác với phục hồi
+### 7.3. Observation Differs from Recovery
 
-Có thể dùng `whenComplete` để ghi nhận kết quả và lỗi. Callback quan sát cũng cần được viết cẩn thận: nếu nó ném exception, stage trả về có thể bị ảnh hưởng.
+`whenComplete` can be used to observe results and errors. An observation callback must also be written carefully: if it throws an exception, the returned stage can be affected.
 
-`exceptionally` và `handle` có khả năng chuyển thất bại thành thành công với một giá trị khác. Điều đó phải phù hợp nghiệp vụ.
+`exceptionally` and `handle` have the ability to turn a failure into a success with an alternate value. That must fit business logic.
 
-Ví dụ cần tránh nếu không có chủ đích:
+Example to avoid unless intentional:
 
 ```java
 CompletableFuture<List<Customer>> recovered =
     pending.exceptionally(error -> List.of());
 ```
 
-Đoạn này có thể khiến “database đang lỗi” trở thành “không có khách hàng phù hợp”. Hai tình huống không có cùng ý nghĩa.
+This snippet can turn "database is failing" into "no matching customers". The two situations do not share the same meaning.
 
-Một giá trị dự phòng từ cache có thể hợp lệ nếu API đã định nghĩa rõ, nhưng cần phân biệt dữ liệu dự phòng với kết quả truy vấn bình thường.
+A fallback value from a cache can be valid if the API defines it clearly, yet fallback data must be distinguished from normal query results.
 
-Với phương thức `@Async` trả future, lỗi công việc cần được theo dõi qua future. Không kỳ vọng cơ chế xử lý exception cho phương thức `void @Async` sẽ thay thế việc quan sát future.
+For `@Async` methods returning a future, task errors must be observed through the future. Do not expect the exception handling mechanism for `void @Async` methods to replace observing the future.
 
-## 8. Timeout không đồng nghĩa hủy truy vấn database
+## 8. Timeout Does Not Mean Canceling the Database Query
 
-Ba thao tác dễ bị nhầm:
+Three operations that are easily confused:
 
-| API | Điều thay đổi | Điều không được suy ra |
+| API | What changes | What must not be inferred |
 |---|---|---|
-| `get(2, SECONDS)` | Luồng đang chờ dừng chờ khi hết hạn | Future đã thất bại hoặc truy vấn đã dừng |
-| `orTimeout(2, SECONDS)` | Future được hoàn thành lỗi nếu chưa xong khi hết hạn | JDBC statement đã bị hủy |
-| `completeOnTimeout(fallback, 2, SECONDS)` | Future được hoàn thành bình thường bằng giá trị dự phòng khi hết hạn | Công việc nguồn đã dừng hoặc thực sự không có dữ liệu |
+| `get(2, SECONDS)` | Waiting thread stops waiting when expired | That the future failed or the query stopped |
+| `orTimeout(2, SECONDS)` | Future completes exceptionally if unfinished when expired | That the JDBC statement was canceled |
+| `completeOnTimeout(fallback, 2, SECONDS)` | Future completes normally with the fallback value when expired | That the source task stopped or no data actually existed |
 
-Ví dụ, trên phiên bản Java hỗ trợ API này:
+For example, on Java versions supporting this API:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -326,72 +326,72 @@ CompletableFuture<List<Customer>> pending =
 pending.orTimeout(2, TimeUnit.SECONDS);
 ```
 
-`orTimeout` tác động lên chính future đó và trả về nó; đây không chỉ là một thao tác chờ có thời hạn của một caller. Khi hết hạn, việc query ở tầng dưới có thể vẫn tiếp tục chiếm worker và connection.
+`orTimeout` mutates that future itself and returns it; it is not merely a timed wait by one caller. Upon expiration, the underlying query work may continue occupying a worker and a connection.
 
-Thời gian nằm trong queue cũng có thể tiêu thụ thời hạn mà caller đang theo dõi. Cần phân biệt:
+Time spent waiting in the queue also counts toward the deadline the caller is tracking. Distinguish:
 
-- Thời gian chờ tác vụ bắt đầu.
-- Thời gian lấy connection.
-- Thời gian thực thi query.
-- Thời gian ánh xạ và xử lý tiếp.
-- Thời hạn tổng của lời gọi nghiệp vụ.
+- Time waiting for the task to start.
+- Time acquiring a connection.
+- Query execution time.
+- Mapping and subsequent processing time.
+- Overall deadline of the business call.
 
-Muốn giới hạn công việc ở tầng dữ liệu phải xem query timeout, transaction timeout, timeout của driver hoặc cơ chế hủy mà hạ tầng cụ thể hỗ trợ.
+To bound work at the data layer, examine query timeouts, transaction timeouts, driver timeouts, or cancellation mechanisms supported by the specific infrastructure.
 
-### 8.1. cancel(true) không phải bằng chứng đã dừng SQL
+### 8.1. `cancel(true)` Is Not Proof That SQL Stopped
 
 ```java
 pending.cancel(true);
 ```
 
-Đối với `CompletableFuture`, không được coi đối số `true` là cam kết sẽ interrupt được worker rồi hủy query đang chạy. Trạng thái canceled của future và trạng thái tác vụ truy vấn là hai điều phải kiểm tra riêng.
+For `CompletableFuture`, do not treat the `true` argument as a guarantee that the worker will be interrupted and the running query canceled. The cancelled state of the future and the state of the query task are two separate things to verify.
 
-Nếu retry ngay sau timeout mà truy vấn cũ vẫn chạy, tải thực tế có thể tăng thêm. Với thao tác ghi, còn phải quan tâm kết quả chưa xác định và tính idempotent; timeout ở caller không chứng minh transaction đã rollback.
+If you retry immediately after a timeout while the old query is still running, actual load can increase further. For write operations, you must also consider indeterminate outcomes and idempotency; a caller-side timeout does not prove the transaction rolled back.
 
-## 9. Transaction không tự đi theo future sang luồng khác
+## 9. Transactions Do Not Automatically Follow a Future to Another Thread
 
-Trong mô hình transaction đồng bộ thông thường của Spring, tài nguyên transaction gắn với luồng thực thi. Một caller đang có `@Transactional` không tự truyền transaction đó sang worker của `@Async`.
+In Spring's standard synchronous transaction model, transaction resources are bound to the executing thread. A caller currently holding `@Transactional` does not automatically propagate that transaction to an `@Async` worker.
 
 ```text
-Luồng caller:
-  transaction A đang hoạt động
-      → gọi async repository
-      → tiếp tục hoặc kết thúc transaction A
+Caller thread:
+  transaction A is active
+      → call async repository
+      → continue or end transaction A
 
-Luồng worker:
-  thực thi query theo ranh giới transaction của chính công việc đó
+Worker thread:
+  execute query under the transaction boundary of that task itself
 ```
 
-Không được hiểu future là một “tay cầm” kéo dài transaction của caller cho tới khi có kết quả.
+Do not think of a future as a "handle" that keeps the caller's transaction alive until the result arrives.
 
-### 9.1. Vòng đời entity JPA cũng không được kéo dài
+### 9.1. JPA Entity Lifecycles Are Not Extended Either
 
-Một future đã hoàn thành chứa entity không có nghĩa persistence context vẫn mở. Sau khi ranh giới truy vấn/transaction kết thúc, việc callback truy cập association lazy có thể thất bại hoặc phát sinh hành vi ngoài dự kiến.
+A completed future containing entities does not mean the persistence context remains open. After the query/transaction boundary ends, a callback accessing lazy associations can fail or trigger unexpected behavior.
 
-Ngay cả khi callback tình cờ chạy trên cùng worker vừa truy vấn, transaction có thể đã kết thúc trước callback.
+Even if the callback happens to run on the same worker that ran the query, the transaction may have already ended before the callback runs.
 
-Nếu kết quả cần đi qua ranh giới luồng hoặc ranh giới ứng dụng, nên thiết kế DTO/projection phù hợp. Khi cần đọc association, hãy lấy dữ liệu và chuyển đổi trong ranh giới đọc đã xác định.
+If results need to cross thread boundaries or application boundaries, design appropriate DTOs/projections. When associations must be read, fetch the data and convert within a defined read boundary.
 
-### 9.2. Hai truy vấn async không tạo transaction chung
+### 9.2. Two Async Queries Do Not Form a Shared Transaction
 
-Chạy song song hai truy vấn rồi dùng `thenCombine` không cung cấp:
+Running two queries in parallel and using `thenCombine` does not provide:
 
-- Cùng một persistence context.
-- Cùng một JDBC connection.
-- Cùng snapshot dữ liệu.
-- Tính nguyên tử khi một thao tác thành công còn thao tác kia thất bại.
+- The same persistence context.
+- The same JDBC connection.
+- The same data snapshot.
+- Atomicity if one operation succeeds and the other fails.
 
-Nếu nghiệp vụ cần tính nhất quán như một đơn vị, phải thiết kế ranh giới transaction theo yêu cầu, thay vì chỉ kết hợp future.
+If business logic requires unit-level consistency, design transaction boundaries per requirements instead of merely combining futures.
 
-## 10. Bao bất đồng bộ ở service với ranh giới rõ ràng
+## 10. Wrapping Asynchrony in a Service with Clear Boundaries
 
-Khi module không hỗ trợ trực tiếp một chữ ký repository trả `CompletableFuture`, hoặc cần kiểm soát transaction và chuyển đổi DTO, có thể giữ repository đồng bộ rồi giao cả công việc service sang executor.
+When a module does not directly support a repository signature returning `CompletableFuture`, or when transaction and DTO conversion control is needed, you can keep the repository synchronous and offload the service work to an executor.
 
-Đây là một thiết kế ở tầng ứng dụng, không phải cách bổ sung khả năng asynchronous query methods cho module.
+This is an application-layer design, not a way to add asynchronous query method support to the module.
 
-Ví dụ sau vẫn đặt trong bối cảnh JPA. Các kiểu được trình bày thành những đoạn độc lập; dự án thực tế cần package, entity và cấu hình tương ứng. Phần dùng `record` và `Stream.toList()` giả định Java 17 trở lên.
+The following example remains in a JPA context. Types are shown as standalone snippets; a real project needs appropriate packages, entities, and configuration. Parts using `record` and `Stream.toList()` assume Java 17 or higher.
 
-### 10.1. Repository đồng bộ
+### 10.1. Synchronous Repository
 
 ```java
 import java.util.List;
@@ -405,14 +405,14 @@ public interface CustomerReadRepository
 }
 ```
 
-### 10.2. DTO chứa dữ liệu cần trả
+### 10.2. DTO Holding Data to Return
 
 ```java
 public record CustomerSummary(Long id, String email) {
 }
 ```
 
-### 10.3. Bean đọc dữ liệu trong transaction
+### 10.3. Bean Reading Data Inside a Transaction
 
 ```java
 import java.util.List;
@@ -442,7 +442,7 @@ public class CustomerReadService {
 }
 ```
 
-### 10.4. Bean giao công việc sang executor
+### 10.4. Bean Offloading Work to an Executor
 
 ```java
 import java.util.List;
@@ -472,217 +472,217 @@ public class AsyncCustomerFacade {
 }
 ```
 
-Caller ở bean khác gọi bean `AsyncCustomerFacade` được inject:
+A caller in another bean invokes the injected `AsyncCustomerFacade` bean:
 
 ```java
 CompletableFuture<List<CustomerSummary>> result =
     asyncCustomerFacade.loadActive(tenantId);
 ```
 
-Đường đi:
+Flow:
 
 ```text
 Caller
-  → proxy AsyncCustomerFacade gửi tác vụ
-      → worker chạy loadActive
-          → proxy CustomerReadService bắt đầu transaction đọc
-              → repository đồng bộ truy vấn
-              → tạo DTO
-          → transaction kết thúc
-      → hoàn thành future với DTO
+  → AsyncCustomerFacade proxy submits task
+      → worker runs loadActive
+          → CustomerReadService proxy starts read transaction
+              → synchronous repository queries
+              → constructs DTOs
+          → transaction ends
+      → completes future with DTOs
 ```
 
-Hai bean làm rõ hai ranh giới: chuyển luồng và transaction. DTO được tạo trước khi rời phần đọc dữ liệu.
+Two beans clarify two boundaries: thread handoff and transaction. DTOs are constructed before leaving the data-reading boundary.
 
-`CompletableFuture.completedFuture(...)` không tự tạo luồng. Trong ví dụ, `@Async` qua proxy mới là phần giao công việc sang executor; phương thức bên trong trả một future đã có giá trị để hạ tầng async hoàn tất hợp đồng.
+`CompletableFuture.completedFuture(...)` does not spawn threads. In the example, `@Async` through the proxy is what offloads work to the executor; the inner method returns an already-completed future so the async infrastructure fulfills the contract.
 
-Không dùng thêm một repository `@Async` bên trong facade này rồi `join()` kết quả. Thiết kế ở đây chủ đích gọi repository đồng bộ từ worker.
+Do not use another `@Async` repository inside this facade and call `join()` on it. The design here deliberately calls a synchronous repository from the worker.
 
-## 11. Proxy và context: lời gọi phải đi đúng đường
+## 11. Proxies and Context: Calls Must Follow the Right Path
 
-### 11.1. Self-invocation không kích hoạt proxy @Async mặc định
+### 11.1. Self-Invocation Does Not Trigger the Default @Async Proxy
 
-Nếu trong cùng đối tượng có:
+If inside the same object you have:
 
 ```java
 this.loadActive(tenantId);
 ```
 
-lời gọi trực tiếp không đi qua async proxy trong mô hình proxy mặc định. Annotation trên phương thức không đủ để chuyển công việc sang worker trong trường hợp đó.
+a direct call does not go through the async proxy in the default proxy model. Having the annotation on the method is insufficient to offload work to a worker in that case.
 
-Tương tự, tự tạo đối tượng bằng `new` rồi gọi phương thức không sử dụng hạ tầng proxy của bean được Spring quản lý.
+Similarly, manually creating an object with `new` and calling a method bypasses Spring-managed bean proxy infrastructure.
 
-Thiết kế facade được gọi từ bean khác giúp thể hiện rõ lời gọi đi qua proxy. Ranh giới transaction cũng cần lời gọi qua hạ tầng tương ứng; không chỉ thêm annotation rồi bỏ qua cách bean được gọi.
+Designing a facade invoked from another bean makes proxy traversal explicit. Transaction boundaries likewise require calls through the corresponding infrastructure; do not just add annotations and ignore how the bean is called.
 
-### 11.2. ThreadLocal không tự trở thành context của mọi tác vụ
+### 11.2. ThreadLocal Does Not Automatically Become Context for Every Task
 
-Các dữ liệu sau cần được xem xét khi chuyển luồng:
+The following data must be considered when switching threads:
 
-- Tenant hoặc thông tin phạm vi truy cập.
+- Tenant or access-scope information.
 - Security context.
-- Mã correlation và logging MDC.
-- Locale hoặc những giá trị request-specific.
-- Những tài nguyên transaction gắn với luồng.
+- Correlation IDs and logging MDC.
+- Locale or request-specific values.
+- Thread-bound transaction resources.
 
-Không mặc định mọi `ThreadLocal` của caller xuất hiện trong executor. Có thể truyền dữ liệu cần thiết bằng tham số hoặc dùng cơ chế propagation phù hợp, chẳng hạn task decorator cho context thích hợp.
+Do not assume every `ThreadLocal` on the caller automatically appears in the executor. You can pass needed data as parameters or use an appropriate propagation mechanism, such as a task decorator for the relevant context.
 
-Không truyền `EntityManager`, connection đang dùng hoặc entity đang được chỉnh sửa đồng thời sang nhiều tác vụ như thể chúng là dữ liệu thread-safe. Truyền định danh hoặc dữ liệu đầu vào độc lập thường dễ kiểm soát hơn.
+Do not pass an `EntityManager`, active connection, or entity being modified concurrently into multiple tasks as though they were thread-safe data. Passing identifiers or independent input values is usually much easier to control.
 
-Khi truyền `tenantId`, nguồn giá trị phải đúng với ngữ cảnh quyền của lời gọi. Chuyển sang worker không được làm mất điều kiện giới hạn dữ liệu.
+When passing `tenantId`, the value source must match the authorization context of the call. Offloading to a worker must not lose data-scoping conditions.
 
-## 12. Giới hạn tải và tránh tự chặn executor
+## 12. Bounding Load and Avoiding Self-Deadlocking the Executor
 
-### 12.1. Worker, queue và connection pool phải được xem cùng nhau
+### 12.1. Workers, Queues, and Connection Pools Must Be Considered Together
 
-Nếu nhiều worker cùng chờ connection, số luồng lớn hơn không làm truy vấn nhanh hơn. Nó có thể làm tăng lượng tác vụ treo, bộ nhớ và độ trễ.
+If many workers are simultaneously waiting for connections, more threads will not make queries faster. It can increase hanging tasks, memory, and latency.
 
-Queue cũng không tạo thêm năng lực xử lý. Một queue rất dài có thể khiến caller hết thời hạn trước khi công việc bắt đầu, trong khi công việc cũ vẫn tiếp tục tiêu thụ tài nguyên.
+A queue does not create extra processing capacity either. A very long queue can cause callers to time out before work even starts, while older work keeps consuming resources.
 
-Khi thiết kế cần xem:
+When designing, examine:
 
-- Số query đang chạy và thời gian chờ connection.
-- Số worker bận, độ dài queue và số tác vụ bị từ chối.
-- Độ trễ thực thi query và độ trễ tổng.
-- Số tác vụ được tạo từ một request hoặc một job.
-- Giới hạn của database và tải từ các luồng khác.
+- Active running queries and connection wait time.
+- Busy worker count, queue depth, and rejected task count.
+- Query execution latency and total latency.
+- Number of tasks spawned per request or per job.
+- Database limits and load from other threads.
 
-Không có backpressure theo phần tử từ `CompletableFuture`. Ứng dụng phải tự quyết định giới hạn đồng thời và cách phản hồi khi quá tải.
+There is no per-element backpressure from `CompletableFuture`. The application must define concurrency limits and overload behavior itself.
 
-### 12.2. Chờ tác vụ con trong cùng pool có thể gây kẹt
+### 12.2. Waiting on Child Tasks in the Same Pool Can Deadlock
 
-Giả sử một pool có bốn worker. Cả bốn đang chạy những tác vụ ngoài. Mỗi tác vụ lại gửi một truy vấn async vào chính pool đó rồi gọi `join()`.
+Suppose a pool has four workers. All four are running outer tasks. Each task submits an async query into that very same pool and calls `join()`.
 
 ```text
-4 worker:
-  đều chờ future con
+4 workers:
+  all waiting on child futures
 
 Queue:
-  chứa các truy vấn con đang đợi worker
+  holds child queries waiting for a worker
 
-Kết quả:
-  không còn worker để chạy công việc mà các worker đang chờ
+Result:
+  no workers remain to run the work the workers are waiting on
 ```
 
-Đây là vấn đề phân bổ công việc, không phải lỗi cú pháp truy vấn. Tăng thời gian chờ không giải quyết nguyên nhân.
+This is a work-allocation problem, not a query syntax bug. Increasing timeouts does not fix the root cause.
 
-Có thể tránh bằng cách chỉ có một ranh giới async cho công việc chặn, như facade gọi repository đồng bộ, hoặc ghép future mà không giữ worker đứng chờ tác vụ con.
+It can be avoided by having only one async boundary for blocking work, like the facade calling a synchronous repository, or by composing futures without holding a worker blocked on child tasks.
 
-### 12.3. commonPool không tự hiểu giới hạn truy vấn của ứng dụng
+### 12.3. `commonPool` Does Not Automatically Know Application Query Limits
 
-Dùng `CompletableFuture.supplyAsync(...)` không truyền executor sẽ chọn cơ chế executor mặc định của Java. Nó không tự dùng bean `repositoryQueryExecutor` đã cấu hình và không tự truyền transaction của caller.
+Using `CompletableFuture.supplyAsync(...)` without passing an executor picks Java's default executor mechanism. It does not use the configured `repositoryQueryExecutor` bean and does not propagate the caller's transaction.
 
-Nếu chủ động chọn cách này, cần tự thiết kế executor, context, transaction và cách theo dõi lỗi. Không dùng nó như một thao tác thay thế tương đương với lời gọi qua `@Async` của Spring.
+If you intentionally choose this approach, design the executor, context, transactions, and error tracking yourself. Do not use it as an equivalent replacement for calls through Spring's `@Async`.
 
-## 13. Chọn ranh giới bất đồng bộ theo yêu cầu
+## 13. Choosing an Async Boundary Based on Requirements
 
-| Tình huống | Lựa chọn cần xem xét |
+| Situation | Option to consider |
 |---|---|
-| Module hỗ trợ async query methods và chữ ký phù hợp | Dùng `@Async` cùng kiểu future được module hỗ trợ |
-| Chỉ có repository đồng bộ hoặc cần kiểm soát transaction/DTO | Bao công việc ở service async, gọi phần đọc đồng bộ có ranh giới rõ |
-| Hạ tầng truy cập dữ liệu đã reactive | Giữ hợp đồng reactive thích hợp, tránh bọc thêm async một cách tùy ý |
-| Caller phải chờ ngay và không có công việc độc lập | Cân nhắc truy vấn đồng bộ với hợp đồng đơn giản |
-| Nhiều truy vấn cần một transaction nhất quán | Thiết kế một đơn vị transaction trước khi quyết định chạy song song |
-| Query đang quá chậm hoặc trả quá nhiều dữ liệu | Tối ưu query, projection, index và giới hạn dữ liệu cùng với thiết kế executor |
+| Module supports async query methods and matching signature | Use `@Async` with a future type supported by the module |
+| Only synchronous repository exists or transaction/DTO control is needed | Wrap work in an async service calling a clearly bounded synchronous read |
+| Data access infrastructure is already reactive | Keep the appropriate reactive contract; avoid wrapping arbitrarily with async |
+| Caller must wait immediately and has no independent work | Consider a synchronous query with a simpler contract |
+| Multiple queries need one consistent transaction | Design one transaction unit before deciding to run in parallel |
+| Query is too slow or returns too much data | Optimize query, projection, indexes, and data limits alongside executor design |
 
-Asynchronous query methods là khả năng cần đối chiếu theo module và phiên bản. Kiểu `CompletableFuture` xuất hiện trong tài liệu chung không đủ chứng minh một module hỗ trợ mọi phương thức CRUD, query, projection hoặc wrapper lồng nhau.
+Asynchronous query methods are a capability to verify per module and version. Seeing `CompletableFuture` in general documentation is insufficient proof that a module supports every CRUD method, query, projection, or nested wrapper.
 
-Future cũng là trạng thái trong tiến trình ứng dụng, không phải bản ghi công việc bền vững. Nếu yêu cầu là một job phải tiếp tục sau khi tiến trình khởi động lại, cần một thiết kế quản lý công việc riêng.
+A future is also in-process application state, not a durable job record. If the requirement is a job that must survive process restarts, a separate job-management design is needed.
 
-## 14. Chẩn đoán và kiểm chứng trong dự án thực tế
+## 14. Diagnosing and Verifying in Real Projects
 
-### 14.1. Quan sát đúng vị trí thực thi
+### 14.1. Observe the Right Execution Points
 
-Khi kiểm chứng, cần biết:
+When verifying, identify:
 
-- Luồng gọi proxy.
-- Luồng chạy phần thân công việc/query.
-- Executor đã nhận tác vụ.
-- Vị trí bắt đầu và kết thúc transaction.
-- Vị trí callback xử lý kết quả.
+- The thread invoking the proxy.
+- The thread running the query/work body.
+- Which executor received the task.
+- Where the transaction starts and ends.
+- Where the result-handling callback runs.
 
-Một callback chạy trên luồng caller không chứng minh `@Async` bị hỏng: nếu future đã hoàn thành trước khi callback được đăng ký, callback không có hậu tố `Async` có thể chạy ngay ở luồng đăng ký.
+A callback running on the caller thread does not prove `@Async` is broken: if the future completed before the callback was registered, a callback without the `Async` suffix can run immediately on the registering thread.
 
-Tương tự, không viết kiểm tra luôn yêu cầu `future.isDone()` phải bằng `false` ngay sau lời gọi. Một công việc rất nhanh có thể hoàn thành trước khi caller kiểm tra trạng thái.
+Similarly, do not write tests asserting `future.isDone()` must be `false` immediately after the call. Very fast work can complete before the caller checks status.
 
-### 14.2. Phân biệt các lỗi qua triệu chứng
+### 14.2. Distinguishing Errors by Symptom
 
-| Triệu chứng | Điều cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Công việc chạy trực tiếp trên caller | `@EnableAsync`, bean được quản lý, self-invocation và proxy |
-| Query không được tạo | Module, chữ ký future, tên truy vấn và mapping |
-| Không nhận được future do exception ngay tại lời gọi | Executor từ chối hoặc lỗi trước khi gửi công việc |
-| Future hoàn thành lỗi | Nguyên nhân query, kết nối, chuyển đổi hoặc callback |
-| Sau timeout database vẫn bận | Timeout của future khác timeout/hủy ở tầng dữ liệu |
-| Lazy loading lỗi trong callback | Transaction/persistence context đã kết thúc |
-| Nhiều worker đứng chờ nhưng không có tiến triển | Tác vụ con trong cùng pool và chờ bằng `join/get` |
-| Context tenant hoặc logging bị mất | Cách truyền tham số và propagation context |
-| Chạy được nhưng tải cao làm độ trễ tăng mạnh | Queue, worker, connection pool và giới hạn đồng thời |
+| Work runs directly on caller | `@EnableAsync`, managed bean, self-invocation, and proxy |
+| Query is not created | Module, future signature, query name, and mapping |
+| No future received due to immediate call exception | Executor rejection or pre-submission error |
+| Future completes exceptionally | Query cause, connection, conversion, or callback |
+| Database stays busy after timeout | Future timeout differs from data-layer timeout/cancellation |
+| Lazy loading error in callback | Transaction/persistence context already ended |
+| Workers waiting with no progress | Child tasks in the same pool blocked on `join/get` |
+| Tenant or logging context missing | Parameter passing and context propagation |
+| Works under low load, latency spikes under high load | Queue, workers, connection pool, and concurrency limits |
 
-### 14.3. Kiểm chứng hợp đồng thay vì chỉ kiểm tra tên kiểu
+### 14.3. Verify the Contract Instead of Just Type Names
 
-Một bộ tình huống có ích trong dự án thực tế:
+A useful scenario suite in real projects:
 
-1. Query thành công và query không có dữ liệu.
-2. Query thất bại, bảo đảm lỗi không bị biến thành kết quả rỗng.
-3. Executor quá tải, quan sát cách lời gọi bị từ chối.
-4. Caller hết thời hạn, xác định trạng thái future và công việc nguồn.
-5. DTO được tạo trong ranh giới đọc, không phụ thuộc lazy loading ở callback.
-6. Nhiều lời gọi độc lập, kiểm tra giới hạn tài nguyên và dữ liệu đúng phạm vi.
-7. Đóng ứng dụng khi còn công việc, xác định chính sách chờ và xử lý công việc chưa xong.
+1. Successful query and empty-result query.
+2. Failed query, ensuring errors are not turned into empty results.
+3. Overloaded executor, observing how calls are rejected.
+4. Caller timeout, inspecting future status and underlying source work.
+5. DTO built inside the read boundary without depending on lazy loading in callbacks.
+6. Multiple independent calls, checking resource limits and properly scoped data.
+7. Application shutdown while tasks remain, verifying wait policy and handling of unfinished work.
 
-Một mock repository trả sẵn `CompletableFuture.completedFuture(...)` hữu ích cho logic ghép kết quả, nhưng không chứng minh proxy `@Async`, transaction và query creator của store hoạt động đúng.
+A mock repository returning pre-built `CompletableFuture.completedFuture(...)` is useful for testing composition logic, yet it does not prove `@Async` proxies, transactions, or the store's query creator work correctly.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-### Bài tập 1: Kiểu trả về có tạo luồng không?
+### Exercise 1: Does the Return Type Spawn a Thread?
 
-Một phương thức trả:
+A method returns:
 
 ```java
 return CompletableFuture.completedFuture(loadSynchronously());
 ```
 
-Không có `@Async`, không có executor được sử dụng trong lời gọi. `loadSynchronously()` có tự chạy ở luồng khác không?
+There is no `@Async`, and no executor is used in the call. Does `loadSynchronously()` automatically run on another thread?
 
-**Gợi ý lời giải:** Không. Java phải tính đối số `loadSynchronously()` trước khi tạo future đã hoàn thành. Muốn chuyển công việc cần một cơ chế thực thi bất đồng bộ thật sự; trong ví dụ service của bài, đó là lời gọi qua proxy `@Async`.
+**Solution Hint:** No. Java must evaluate the argument `loadSynchronously()` before creating the completed future. Offloading work requires an actual async execution mechanism; in this lesson's service example, that is a call through an `@Async` proxy.
 
-### Bài tập 2: Gọi join ngay sau truy vấn
+### Exercise 2: Calling `join` Immediately After the Query
 
-Caller gọi repository async rồi lập tức `join()`. Điều gì xảy ra?
+The caller invokes an async repository and immediately calls `join()`. What happens?
 
-**Gợi ý lời giải:** Caller chờ trong khi worker thực hiện query. Kiểu trả về vẫn là future, nhưng caller chưa tận dụng được khả năng tiếp tục làm việc hoặc trả kết quả bất đồng bộ cho tầng hỗ trợ. Việc thêm worker không tự làm query nhanh hơn.
+**Solution Hint:** The caller blocks while the worker executes the query. The return type is still a future, yet the caller gains no benefit from continuing other work or returning asynchronously to a supporting layer. Adding workers does not make the query faster.
 
-### Bài tập 3: Transaction của caller
+### Exercise 3: Caller's Transaction
 
-Một service có `@Transactional` thay đổi dữ liệu rồi gọi một repository async trước khi transaction caller commit. Worker có chắc chắn đọc thấy các thay đổi chưa commit không?
+A `@Transactional` service modifies data and then calls an async repository before the caller's transaction commits. Is the worker guaranteed to read the uncommitted changes?
 
-**Gợi ý lời giải:** Không. Transaction đồng bộ gắn với luồng caller không tự truyền sang worker. Khả năng nhìn thấy dữ liệu còn phụ thuộc commit, isolation và ranh giới query riêng; future không cung cấp bảo đảm đọc chung transaction.
+**Solution Hint:** No. A synchronous transaction bound to the caller's thread does not propagate to the worker. Data visibility depends on commits, isolation levels, and separate query boundaries; a future does not provide a shared-transaction read guarantee.
 
-### Bài tập 4: Timeout hai giây
+### Exercise 4: Two-Second Timeout
 
-Caller đặt `orTimeout(2, SECONDS)`. Sau hai giây future báo timeout, nhưng database tiếp tục chạy query trong vài giây nữa. Đây có phải mâu thuẫn không?
+The caller sets `orTimeout(2, SECONDS)`. After two seconds the future reports a timeout, yet the database continues running the query for several more seconds. Is this a contradiction?
 
-**Gợi ý lời giải:** Không. Future đã được hoàn thành lỗi theo thời hạn, còn việc hủy công việc dữ liệu là một cơ chế khác. Cần cấu hình và kiểm chứng timeout ở tầng query/driver phù hợp; không suy từ trạng thái future rằng tài nguyên đã được giải phóng.
+**Solution Hint:** No. The future was completed exceptionally on deadline, whereas canceling data work is a separate mechanism. Configure and verify timeouts at the appropriate query/driver layer; do not infer from future state that resources were released.
 
-### Bài tập 5: Bốn worker chờ bốn tác vụ con
+### Exercise 5: Four Workers Waiting on Four Child Tasks
 
-Một pool cố định bốn worker có bốn tác vụ đang chạy. Mỗi tác vụ gửi một query con vào cùng pool rồi `join()`. Vì sao hệ thống có thể đứng lại?
+A fixed pool of four workers has four running tasks. Each task submits a child query into the same pool and calls `join()`. Why can the system hang?
 
-**Gợi ý lời giải:** Các worker đều đang chờ; query con trong queue không có worker để chạy. Cần bỏ việc chờ lồng nhau hoặc chỉ giữ một ranh giới async cho công việc chặn.
+**Solution Hint:** All workers are waiting; the child queries in the queue have no available worker to run them. Remove nested waiting or keep only a single async boundary for blocking work.
 
-### Bài tập 6: Module chưa hỗ trợ future trên repository
+### Exercise 6: Module Without Future Support on Repositories
 
-Một module chỉ cung cấp phương thức query đồng bộ phù hợp. Có thể tuyên bố module hỗ trợ asynchronous query methods bằng cách bao nó trong một service `@Async` không?
+A module only provides synchronous query methods. Can you claim the module supports asynchronous query methods by wrapping it in an `@Async` service?
 
-**Gợi ý lời giải:** Không. Đây là bất đồng bộ ở tầng ứng dụng. Nó có thể là thiết kế phù hợp, nhưng repository vẫn thực thi theo hợp đồng đồng bộ; service chịu trách nhiệm executor, transaction, context và future.
+**Solution Hint:** No. That is application-layer asynchrony. It can be an appropriate design, yet the repository still executes under a synchronous contract; the service takes responsibility for the executor, transaction, context, and future.
 
-## 16. Những điều cần ghi nhớ
+## 16. Key Takeaways
 
-- `CompletableFuture` bao trạng thái/kết quả; nó không tự tạo công việc bất đồng bộ.
-- `@Async` cần hạ tầng được bật và lời gọi đi qua proxy phù hợp.
-- Chữ ký repository async phải được module và phiên bản thực tế hỗ trợ.
-- Giao truy vấn JPA/JDBC sang worker vẫn có thể là I/O chặn, với giới hạn worker và connection.
-- `join/get` chặn caller; callback và executor cần được thiết kế có chủ đích.
-- Timeout/cancel ở future không chứng minh query đã bị hủy hoặc transaction đã rollback.
-- Transaction và context của caller không tự đi sang worker.
-- Khi cần kiểm soát ranh giới, có thể dùng service async gọi phần đọc đồng bộ có transaction rồi trả DTO.
+- `CompletableFuture` wraps status/result; it does not create asynchronous work on its own.
+- `@Async` requires enabled infrastructure and calls passing through an appropriate proxy.
+- Async repository signatures must actually be supported by the module and version in use.
+- Offloading JPA/JDBC queries to a worker can still involve blocking I/O, bounded by workers and connections.
+- `join/get` blocks the caller; callbacks and executors must be designed deliberately.
+- Future timeout/cancel does not prove the query was canceled or the transaction rolled back.
+- Caller transactions and contexts do not automatically transfer to workers.
+- When boundary control is needed, an async service can invoke a transactional synchronous read and return DTOs.

@@ -1,16 +1,16 @@
-# RepositoryMethodContext và RepositoryMetadataAccess trong phiên bản có tính năng
+# RepositoryMethodContext and RepositoryMetadataAccess in Supported Versions
 
-Một repository fragment dùng chung có thể cần biết repository nào đang gọi nó. Ví dụ, cùng một fragment tìm kiếm được ghép vào `ProductRepository` và `ArticleRepository`, nhưng mỗi repository phải truy vấn một chỉ mục khác nhau. Nếu chỉ nhìn vào đối tượng implementation của fragment, ứng dụng chưa chắc biết được domain type của lời gọi hiện tại.
+A shared repository fragment may need to know which repository is calling it. For example, the same search fragment is composed into both `ProductRepository` and `ArticleRepository`, yet each repository must query a different index. Looking only at the fragment's implementation object, the application might not know the domain type of the current call.
 
-Trong những phiên bản Spring Data Commons có hỗ trợ, `RepositoryMethodContext` cung cấp ngữ cảnh của lời gọi repository, còn marker interface `RepositoryMetadataAccess` cho biết một fragment cần truy cập metadata đó. Hai API này giúp fragment dùng lại thông tin repository mà không buộc mỗi repository phải viết một bản sao implementation.
+In Spring Data Commons versions that support them, `RepositoryMethodContext` provides the context of the repository call, while the `RepositoryMetadataAccess` marker interface indicates that a fragment needs access to that metadata. Together, these two APIs let a fragment reuse repository information without forcing every repository to duplicate the implementation.
 
-Bài học thuộc chương **Repository fragment** của **Spring Data Commons**, tập trung vào metadata và cách ghép fragment. Khả năng truy vấn, lưu dữ liệu, auditing hoặc tìm kiếm của từng kho dữ liệu vẫn do module và công nghệ tương ứng quyết định.
+This lesson belongs to the **Repository fragments** chapter of **Spring Data Commons**, focusing on metadata and fragment composition. Querying, persistence, auditing, or search capabilities of individual data stores remain governed by their corresponding modules and technologies.
 
-## 1. Điều kiện áp dụng: dependency thực tế phải có tính năng
+## 1. Prerequisite: actual dependencies must support the feature
 
-Không áp dụng ví dụ chỉ vì dự án có dependency mang tên Spring Data. Cần phân biệt tên thư viện với tập API mà phiên bản đang dùng thực sự cung cấp.
+Do not apply this example merely because a project has a dependency named Spring Data. Distinguish the library name from the set of APIs actually provided by the version in use.
 
-Những kiểu được sử dụng trong bài là:
+The types used in this lesson are:
 
 ```java
 org.springframework.data.repository.core.RepositoryMethodContext
@@ -18,24 +18,24 @@ org.springframework.data.repository.core.support.RepositoryMetadataAccess
 org.springframework.data.repository.core.support.RepositoryFactoryBeanSupport
 ```
 
-Đường cấu hình tường minh trong bài còn cần API `setExposeMetadata(true)` trên repository factory bean của phiên bản tương ứng.
+The explicit configuration path in this lesson also requires the `setExposeMetadata(true)` API on the corresponding version's repository factory bean.
 
-Nếu IDE hoặc trình biên dịch không tìm thấy các kiểu hay phương thức này, trước hết kiểm tra phiên bản Spring Data Commons thực tế đã được quản lý trong dự án. Với ứng dụng Spring Boot, cần lưu ý bộ phiên bản Spring Data được dependency management của Boot lựa chọn; không mặc định phiên bản thư viện bằng phiên bản Boot.
+If your IDE or compiler cannot find these types or methods, first check the actual Spring Data Commons version managed in the project. In Spring Boot applications, check the Spring Data version selected by Boot's dependency management; do not assume the library version equals the Boot version.
 
-Không tự tạo một interface cùng tên để làm hết lỗi import. Marker do ứng dụng tự định nghĩa không làm hạ tầng Spring Data nhận diện nhu cầu metadata. Cũng không nên thay riêng một artifact Spring Data bằng một phiên bản khác mà bỏ qua tính tương thích của cả bộ thư viện.
+Do not create an interface of the same name yourself to silence import errors. An application-defined marker will not cause Spring Data infrastructure to recognize the metadata requirement. Nor should you swap out a single Spring Data artifact to another version while ignoring compatibility across the entire library suite.
 
-Bài này không gắn tính năng vào một số phiên bản cố định. Điều kiện sử dụng là bộ dependency đang chạy có các API và cơ chế kích hoạt tương ứng. Nếu dự án chưa có tính năng, có thể truyền domain type hoặc cấu hình chỉ mục một cách tường minh cho collaborator thay vì giả định context luôn tồn tại.
+This lesson does not bind the feature to a fixed list of version numbers. The prerequisite is that your running dependency set provides these APIs and activation mechanism. If a project lacks the feature yet, pass the domain type or index configuration explicitly to collaborators instead of assuming context always exists.
 
-## 2. Hai API đảm nhận hai vai trò khác nhau
+## 2. Two APIs serving two distinct roles
 
-| Thành phần | Vai trò | Không nên hiểu thành |
+| Component | Role | What NOT to mistake it for |
 | --- | --- | --- |
-| `RepositoryMethodContext` | Cho phép lấy metadata của lời gọi repository hiện tại | Một object chứa toàn bộ dữ liệu nghiệp vụ hoặc toàn bộ trạng thái persistence |
-| `RepositoryMetadataAccess` | Marker cho fragment implementation cần metadata | Annotation, lớp context hoặc API đọc metadata trực tiếp |
-| `RepositoryMetadata` | Mô tả repository, như repository interface, domain type và ID type | Mapping đầy đủ tên bảng, collection, index hoặc tenant |
-| `RepositoryFactoryBeanSupport#setExposeMetadata` | Cấu hình factory để expose metadata cho repository được tạo | Một thiết lập tự động áp dụng cho mọi object do ứng dụng tự tạo |
+| `RepositoryMethodContext` | Allows reading metadata of the current repository call | An object holding all business data or entire persistence state |
+| `RepositoryMetadataAccess` | Marker for a fragment implementation needing metadata | An annotation, context class, or direct metadata reader API |
+| `RepositoryMetadata` | Describes the repository, such as repository interface, domain type, and ID type | Complete mapping of table, collection, index, or tenant names |
+| `RepositoryFactoryBeanSupport#setExposeMetadata` | Configures the factory to expose metadata for the created repository | A setting automatically applied to every application-created object |
 
-Ví dụ truy cập các thông tin cơ bản trong một lời gọi hợp lệ:
+Example accessing basic metadata during a valid call:
 
 ```java
 import java.lang.reflect.Method;
@@ -52,49 +52,49 @@ Class<?> idType = repository.getIdType();
 Method method = context.getMethod();
 ```
 
-Các biến trên có ý nghĩa khác nhau:
+Each variable has a distinct meaning:
 
-- `repositoryInterface` cho biết kiểu repository được metadata mô tả.
-- `domainType` là domain type của repository, chẳng hạn `Product`.
-- `idType` là kiểu định danh được repository khai báo, chẳng hạn `Long`.
-- `method` mô tả phương thức của lời gọi hiện tại theo cơ chế phân giải của hạ tầng.
+- `repositoryInterface` indicates the repository type described by the metadata.
+- `domainType` is the repository's domain type, such as `Product`.
+- `idType` is the identifier type declared by the repository, such as `Long`.
+- `method` describes the method of the current call as resolved by the infrastructure.
 
-Nếu `ProductRepository` trả về một projection hoặc DTO từ một phương thức, domain type của repository vẫn có thể là `Product`. Không lấy `getDomainType()` để thay thế mọi phân tích về kiểu trả về của từng phương thức.
+If `ProductRepository` returns a projection or DTO from a method, the repository's domain type may still be `Product`. Do not use `getDomainType()` to replace per-method return type analysis.
 
-Tương tự, `method.getDeclaringClass()` có thể là một superinterface hoặc interface fragment. Không giả định nó luôn bằng repository interface cuối cùng; muốn lấy repository interface, dùng metadata của repository.
+Similarly, `method.getDeclaringClass()` may be a superinterface or fragment interface. Do not assume it always equals the final repository interface; to get the repository interface, use repository metadata.
 
-## 3. Vì sao metadata không được expose mặc định?
+## 3. Why is metadata not exposed by default?
 
-Để cung cấp context của lời gọi hiện tại, hạ tầng cần gắn và quản lý thông tin invocation quanh lời gọi repository. Công việc này có chi phí bổ sung. Vì vậy, việc expose metadata được tắt mặc định và cần được bật khi có nhu cầu.
+To supply the context of the current call, the infrastructure must attach and manage invocation state around repository calls. This work adds overhead. Therefore, metadata exposure is disabled by default and must be enabled when needed.
 
-Luồng sử dụng thông thường là:
+The typical execution flow is:
 
 ```text
-Người gọi
+Caller
    |
    v
-Repository proxy có bật expose metadata
+Repository proxy with metadata exposure enabled
    |
-   +-- Thiết lập context cho lời gọi hiện tại
+   +-- Set up context for the current call
    |
    v
 Fragment implementation
    |
    +-- RepositoryMethodContext.getContext()
-   +-- Đọc domain type / repository interface / method
-   +-- Thực hiện logic của fragment
+   +-- Read domain type / repository interface / method
+   +-- Execute fragment logic
    |
    v
-Lời gọi kết thúc, context của lời gọi được dọn hoặc khôi phục
+Call finishes; call context is cleared or restored
 ```
 
-Metadata ở đây thuộc phạm vi một lời gọi đang diễn ra. Nó không phải một registry toàn cục để bất kỳ bean nào cũng có thể hỏi “repository gần nhất là gì”.
+Metadata here is scoped to an in-progress call. It is not a global registry where any bean can ask "what was the most recent repository."
 
-Chỉ thêm dependency chứa `RepositoryMethodContext` chưa bật exposure. Chỉ gọi `getContext()` cũng không tự yêu cầu hạ tầng tạo context cho lời gọi ấy.
+Merely adding a dependency containing `RepositoryMethodContext` does not enable exposure. Calling `getContext()` alone does not instruct the infrastructure to populate context for that call either.
 
-## 4. Cách bật phù hợp với fragment: triển khai marker
+## 4. Fragment-friendly activation: implementing the marker
 
-Trong phiên bản hỗ trợ cơ chế marker, implementation của fragment có thể triển khai `RepositoryMetadataAccess`:
+In versions supporting the marker mechanism, the fragment implementation can implement `RepositoryMetadataAccess`:
 
 ```java
 import org.springframework.data.repository.core.support.RepositoryMetadataAccess;
@@ -102,30 +102,30 @@ import org.springframework.data.repository.core.support.RepositoryMetadataAccess
 public class SearchFragmentImpl
         implements SearchFragment, RepositoryMetadataAccess {
 
-    // Constructor và các phương thức của fragment.
+    // Constructor and fragment methods.
 }
 ```
 
-`RepositoryMetadataAccess` là marker interface: không có một phương thức nghiệp vụ cần được cài đặt để “trả metadata”. Hạ tầng nhận diện marker trên fragment implementation và bật exposure cho repository có composition cần metadata.
+`RepositoryMetadataAccess` is a marker interface: there is no business method to implement to "return metadata." The infrastructure detects the marker on the fragment implementation and enables exposure for repositories whose composition requires metadata.
 
-Cần đặt marker trên implementation được Spring Data thực sự sử dụng. Một lớp khác có triển khai marker nhưng không được ghép vào repository không giúp lời gọi đến fragment hiện tại có context.
+Place the marker on the implementation actually used by Spring Data. Another class implementing the marker that is not composed into the repository will not provide context to calls entering the active fragment.
 
-Cũng không cần ép interface nghiệp vụ `SearchFragment` phải công khai chi tiết hạ tầng này cho mọi người dùng. Đặt marker ở implementation thể hiện rằng nhu cầu đọc metadata thuộc cách triển khai của fragment.
+Nor should you force the business interface `SearchFragment` to expose this infrastructure detail to every consumer. Placing the marker on the implementation expresses that reading metadata belongs to how the fragment is implemented.
 
-Cơ chế marker giúp nhu cầu metadata đi cùng fragment. Tuy nhiên, khi một repository đã được bật exposure do chứa fragment này, không nên hiểu rằng chi phí hạ tầng chắc chắn chỉ phát sinh đúng tại một dòng `getContext()` trong fragment.
+The marker mechanism keeps metadata requirements attached to the fragment. However, once a repository enables exposure due to containing this fragment, do not assume infrastructure overhead occurs strictly at the single `getContext()` line in the fragment.
 
-## 5. Ví dụ đầy đủ về ý tưởng: fragment tìm kiếm dùng domain type để chọn index
+## 5. Complete conceptual example: search fragment using domain type to pick an index
 
-Giả sử ứng dụng có hai domain type là `Product` và `Article`, cùng các repository được module lưu trữ phù hợp quản lý. Dịch vụ tìm kiếm bên ngoài dùng hai index:
+Suppose the application has two domain types, `Product` and `Article`, along with repositories managed by the appropriate storage module. The external search service uses two indexes:
 
-| Domain type | Index tìm kiếm |
+| Domain type | Search index |
 | --- | --- |
 | `Product` | `catalog-products` |
 | `Article` | `editorial-articles` |
 
-Các đoạn mã dưới đây minh họa những kiểu cần thiết cho fragment. Mỗi public type nằm trong một tệp Java riêng. Entity, kết nối kho dữ liệu, search backend và cấu hình scan repository phải do ứng dụng cung cấp.
+The snippets below illustrate the types needed for the fragment. Each public type lives in its own Java file. Entities, data store connections, search backend, and repository scan configuration must be provided by the application.
 
-### 5.1. Hợp đồng của fragment và kết quả tìm kiếm
+### 5.1. Fragment contract and search hit result
 
 ```java
 import java.util.List;
@@ -140,9 +140,9 @@ public record SearchHit(String id, String title) {
 }
 ```
 
-Ví dụ trả về một kiểu kết quả tìm kiếm riêng nên fragment không cần ép kiểu metadata từ `Class<?>` thành `Class<T>`. Domain type được dùng để chọn index, không được dùng để khẳng định kết quả tìm kiếm là entity đã được persistence context quản lý.
+The example returns a dedicated search result type so the fragment does not need to cast metadata from `Class<?>` to `Class<T>`. The domain type is used to choose the index, not to claim search results are entities managed by a persistence context.
 
-### 5.2. Tách client tìm kiếm và quy tắc chọn index
+### 5.2. Separating the search client and index selection rules
 
 ```java
 import java.util.List;
@@ -158,11 +158,11 @@ public interface IndexNameResolver {
 }
 ```
 
-Đây là hai abstraction do ứng dụng định nghĩa, không phải API có sẵn của Spring Data Commons. `SearchClient` được hiện thực bằng công nghệ tìm kiếm mà ứng dụng chọn. `IndexNameResolver` quản lý ánh xạ từ domain type sang index.
+These are two application-defined abstractions, not built-in Spring Data Commons APIs. `SearchClient` is implemented using the search technology chosen by the application. `IndexNameResolver` manages the mapping from domain type to index.
 
-Không mặc định dùng `domainType.getSimpleName().toLowerCase()` làm tên index thật. Hai lớp khác package có thể trùng simple name, và tên index có thể cần tuân theo một quy ước riêng của hệ thống.
+Do not default to `domainType.getSimpleName().toLowerCase()` as the real index name. Two classes in different packages can share the same simple name, and index names may need to follow a system-specific convention.
 
-Ví dụ cấu hình ánh xạ tường minh:
+Example explicit mapping configuration:
 
 ```java
 import java.util.Map;
@@ -193,7 +193,7 @@ class SearchIndexConfiguration {
 }
 ```
 
-### 5.3. Implementation đọc context ngay trong lời gọi fragment
+### 5.3. Implementation reading context inside the fragment call
 
 ```java
 import java.util.List;
@@ -228,15 +228,15 @@ public class SearchFragmentImpl
 }
 ```
 
-Có ba điểm quan trọng trong implementation:
+There are three key points in this implementation:
 
-1. Context được lấy bên trong phương thức đang được repository proxy gọi, không lấy khi khởi tạo bean.
-2. Domain type được lấy cho từng invocation, không lưu thành một field đại diện cho mọi repository.
-3. Sau khi chọn được index, fragment chuyển cho client những giá trị cụ thể. Client không cần biết `RepositoryMethodContext` tồn tại.
+1. Context is retrieved inside the method invoked by the repository proxy, not during bean initialization.
+2. The domain type is read per invocation, not stored in a field representing every repository.
+3. After resolving the index, the fragment passes concrete values to the client. The client does not need to know `RepositoryMethodContext` exists.
 
-Hậu tố `Impl` trong `SearchFragmentImpl` tuân theo quy ước mặc định để tìm implementation của fragment. Package và cấu hình dò tìm của dự án phải cho phép Spring Data nhận diện đúng implementation; nếu đổi postfix hoặc đăng ký fragment theo cách khác, cần tuân theo cấu hình đó.
+The `Impl` postfix in `SearchFragmentImpl` follows the default convention for discovering fragment implementations. The project's package layout and discovery configuration must allow Spring Data to recognize the right implementation; if changing the postfix or registering fragments differently, follow that configuration.
 
-### 5.4. Ghép cùng một hợp đồng vào hai repository
+### 5.4. Composing the same contract into two repositories
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -254,29 +254,29 @@ public interface ArticleRepository
 }
 ```
 
-Khi gọi qua các repository proxy được cấu hình đúng:
+When called through properly configured repository proxies:
 
 ```java
 productRepository.searchIndex("spring");
-// SearchClient nhận indexName = "catalog-products".
+// SearchClient receives indexName = "catalog-products".
 
 articleRepository.searchIndex("spring");
-// SearchClient nhận indexName = "editorial-articles".
+// SearchClient receives indexName = "editorial-articles".
 ```
 
-Fragment đọc metadata của repository đang gọi nó. Nó không cần một nhánh kiểm tra tên bean repository và không nên lưu domain type của lời gọi đầu tiên để dùng cho mọi lời gọi sau.
+The fragment reads metadata of the repository currently calling it. It does not need a branch checking repository bean names and should not store the domain type from the first call for subsequent calls.
 
-### 5.5. Context không làm thay đổi khả năng của kho dữ liệu
+### 5.5. Context does not alter data store capabilities
 
-Lời gọi đến `SearchClient` ở ví dụ là logic ứng dụng. Nó không có nghĩa mọi repository CRUD đều tự có một search engine, hoặc Spring Data Commons tự thực thi truy vấn full-text cho mọi store.
+The call to `SearchClient` in the example is application logic. It does not mean every CRUD repository automatically gains a search engine, or that Spring Data Commons executes full-text queries itself for every store.
 
-Nếu dùng JPA, MongoDB hay một store khác, entity mapping, transaction và API ghi dữ liệu vẫn tuân theo module tương ứng. Nếu cần auditing hoặc projection, cũng phải xem đúng khả năng và cấu hình của module đang dùng.
+If using JPA, MongoDB, or another store, entity mappings, transactions, and persistence APIs still follow their corresponding modules. If auditing or projections are needed, check the capabilities and configuration of the module in use as well.
 
-## 6. Cách bật tường minh bằng repository factory bean
+## 6. Explicit activation via the repository factory bean
 
-Trong một số trường hợp, ứng dụng muốn cấu hình exposure ở tầng factory thay vì để nhu cầu đó được phát hiện qua marker. Với phiên bản có API hỗ trợ, có thể dùng `BeanPostProcessor` để đặt `setExposeMetadata(true)`.
+In some cases, an application wants to configure exposure at the factory level instead of relying on marker detection. In versions providing the supporting API, you can use a `BeanPostProcessor` to call `setExposeMetadata(true)`.
 
-Ví dụ sau chỉ nhắm đến repository có bean name `productRepository`:
+The example below targets only the repository with bean name `productRepository`:
 
 ```java
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -305,60 +305,60 @@ class RepositoryMetadataConfiguration {
 }
 ```
 
-Bean name trong ví dụ là một điều kiện cấu hình của ứng dụng. Nếu dự án tùy chỉnh cách đặt tên repository bean, cần dùng tên thực tế; không suy ra rằng mọi repository của một domain type đều có cùng tên này.
+The bean name in the example is an application configuration condition. If the project customizes repository bean naming, use the actual name; do not assume every repository for a domain type shares this name.
 
-Phương thức `@Bean` được khai báo `static` để đăng ký post-processor mà không cần khởi tạo sớm instance của lớp cấu hình chứa nó. Processor đặt thuộc tính trước khi factory bean hoàn tất quá trình khởi tạo repository.
+The `@Bean` method is declared `static` to register the post-processor without prematurely instantiating the enclosing configuration class. The processor sets the property before the factory bean finishes initializing the repository.
 
-Đây là một hướng cấu hình thay thế hoặc phục vụ nhu cầu riêng của ứng dụng. Với ví dụ fragment đã triển khai marker và hạ tầng hỗ trợ cơ chế đó, không cần thêm một post-processor chỉ để bật lại cùng tính năng.
+This is an alternative configuration approach or one tailored to specific application needs. For the example fragment that already implements the marker and runs on infrastructure supporting it, you do not need to add a post-processor just to re-enable the same capability.
 
-Nếu chỉ bật bằng processor trên, `ArticleRepository` không tự được bật chỉ vì dùng cùng kiểu fragment. Khi không có marker, phạm vi exposure phải bao phủ từng repository thực sự cần context. Có thể mở rộng điều kiện chọn repository một cách có chủ đích.
+If enabled solely via the processor above, `ArticleRepository` is not automatically enabled just for using the same fragment type. Without the marker, the exposure scope must cover every repository that genuinely needs context. You can broaden the repository selection condition intentionally.
 
-Tránh bỏ điều kiện tên rồi áp dụng cho tất cả factory bean chỉ vì một fragment cần metadata. Mở rộng phạm vi exposure nên đi kèm một nhu cầu cụ thể, vì đó là lựa chọn có ảnh hưởng đến mọi lời gọi repository nằm trong phạm vi ấy.
+Avoid removing the name condition and applying it to all factory beans just because one fragment needs metadata. Expanding exposure scope should accompany a concrete need, as it affects every repository call within that scope.
 
-## 7. Những thời điểm không có context hợp lệ
+## 7. When there is no valid context
 
-`RepositoryMethodContext.getContext()` yêu cầu có metadata của lời gọi đang được expose. Khi không có context hiện tại, API ném `IllegalStateException`; nó không trả về một repository mặc định để ứng dụng tiếp tục xử lý.
+`RepositoryMethodContext.getContext()` requires active invocation metadata to be exposed. When no current context exists, the API throws `IllegalStateException`; it does not return a default repository for the application to continue with.
 
-| Nơi đọc context | Điều cần lưu ý |
+| Where context is read | What to watch out for |
 | --- | --- |
-| Bên trong fragment được gọi qua repository proxy đã bật exposure | Đây là đường sử dụng chính của ví dụ |
-| Constructor của fragment | Chưa có một lời gọi repository đang được xử lý |
-| Phương thức `@PostConstruct` | Khởi tạo bean không phải invocation repository phục vụ nghiệp vụ |
-| Unit test gọi trực tiếp `new SearchFragmentImpl(...)` | Không đi qua repository proxy nên marker không tự tạo context |
-| Service tùy ý gọi `getContext()` trước khi gọi repository | Chưa có context của lời gọi repository sắp diễn ra |
-| Task chạy ở một thread khác | Không được mặc định mang theo context của thread gọi repository |
+| Inside a fragment invoked through a repository proxy with exposure enabled | This is the primary usage path in the example |
+| Fragment constructor | No repository call is being processed yet |
+| `@PostConstruct` method | Bean initialization is not a business repository invocation |
+| Unit test calling `new SearchFragmentImpl(...)` directly | Does not pass through the repository proxy, so the marker does not create context |
+| Arbitrary service calling `getContext()` before calling the repository | Context for the upcoming repository call does not exist yet |
+| Task running on another thread | Does not automatically inherit the context of the thread calling the repository |
 
-Không xử lý lỗi thiếu context bằng cách âm thầm chọn index mặc định. Với một fragment dùng chung cho nhiều domain type, cách fallback đó có thể gửi truy vấn đến sai nơi. Nếu thiết kế cần hoạt động cả khi không qua repository, hãy cung cấp dependency hoặc tham số tường minh cho phần logic dùng chung.
+Do not handle missing-context errors by silently falling back to a default index. With a fragment shared across multiple domain types, that fallback can send queries to the wrong place. If the design must also work without going through a repository, pass an explicit dependency or parameter to the shared logic.
 
-### 7.1. Không đọc context một lần rồi cache trong field
+### 7.1. Do not read context once and cache it in a field
 
-Thiết kế sau sai về phạm vi dữ liệu:
+The following design gets data scoping wrong:
 
 ```java
-// Sai: khởi tạo bean không cung cấp context của một lời gọi repository.
+// Wrong: bean initialization does not supply a repository call context.
 private final Class<?> domainType = RepositoryMethodContext.getContext()
         .getRepository()
         .getDomainType();
 ```
 
-Chuyển việc gán sang “lần gọi đầu tiên” cũng không sửa được toàn bộ vấn đề. Nếu cùng implementation phục vụ nhiều repository, field đó vẫn có thể giữ domain type của lời gọi trước.
+Deferring the assignment to "the first call" does not fix the full problem either. If the same implementation serves multiple repositories, that field can retain the domain type from a previous call.
 
-Nếu cần cache kết quả ánh xạ domain type sang index, cache theo một khóa phù hợp như `Class<?>`, đồng thời bảo đảm cấu trúc cache an toàn khi truy cập đồng thời. Không cache một context invocation rồi dùng lại cho lời gọi khác.
+If you need to cache domain-type-to-index resolution, cache keyed by an appropriate key such as `Class<?>`, ensuring the cache structure is concurrency-safe. Do not cache a call context and reuse it for another call.
 
-### 7.2. Context mô tả lời gọi hiện tại, không mô tả mọi lời gọi bên ngoài
+### 7.2. Context describes the current call, not every outer call
 
-Nếu một fragment gọi tiếp repository khác, code bên trong lời gọi repository thứ hai phải được hiểu theo context đang có hiệu lực tại vị trí đó. Đừng dùng một lần đọc context ở tầng sâu để suy luận toàn bộ chuỗi repository đã được gọi trước đó.
+If a fragment calls another repository, code inside the second repository call must be understood according to the context active at that location. Do not read context deep in the stack to infer the entire chain of prior repository calls.
 
-Nếu cần theo dõi chuỗi nghiệp vụ hoặc correlation ID, hãy dùng cơ chế được thiết kế cho mục đích đó. Metadata của một repository invocation không phải bản ghi toàn bộ call chain.
+If you need to trace a business chain or correlation ID, use a mechanism designed for that purpose. Metadata of one repository invocation is not a record of the entire call chain.
 
-## 8. Ranh giới thread và xử lý bất đồng bộ
+## 8. Thread boundaries and asynchronous processing
 
-Context của repository gắn với phạm vi thực thi lời gọi và cơ chế quản lý context của hạ tầng. Không mặc định rằng nó tự truyền sang executor, `CompletableFuture`, phương thức `@Async` hoặc một đoạn xử lý reactive được thực thi sau đó.
+Repository context is bound to the call execution scope and the infrastructure's context management mechanism. Do not assume it automatically propagates to an executor, `CompletableFuture`, `@Async` method, or deferred reactive stage executed later.
 
-Ví dụ ý tưởng dễ sai:
+An error-prone idea:
 
 ```java
-// Không dựa vào việc context của repository tự xuất hiện trong task này.
+// Do not rely on repository context automatically appearing inside this task.
 executor.execute(() -> {
     Class<?> domainType = RepositoryMethodContext.getContext()
             .getRepository()
@@ -367,63 +367,63 @@ executor.execute(() -> {
 });
 ```
 
-Cách tổ chức phù hợp hơn là đọc thông tin cần thiết khi còn ở trong lời gọi hợp lệ, rồi truyền giá trị đã xác định vào công việc tiếp theo:
+A cleaner organization reads the needed information while still inside the valid call, then passes the resolved value into subsequent work:
 
 ```java
-// Thực hiện bên trong lời gọi fragment có context hợp lệ.
+// Run inside a fragment call that has a valid context.
 Class<?> domainType = RepositoryMethodContext.getContext()
         .getRepository()
         .getDomainType();
 String indexName = indexNameResolver.indexNameFor(domainType);
 
-// Task chỉ dùng dữ liệu đã được xác định tường minh.
+// Task uses only explicitly resolved data.
 executor.execute(() -> client.search(indexName, text));
 ```
 
-Đoạn mã chỉ minh họa cách truyền dữ liệu qua ranh giới thread; nó không thay thế hợp đồng trả về đồng bộ của `SearchFragment.searchIndex` ở ví dụ trước. Nếu API thật cần trả kết quả bất đồng bộ, phải thiết kế riêng kiểu trả về, executor và cách xử lý lỗi tương ứng.
+The snippet only illustrates passing data across a thread boundary; it does not replace the synchronous return contract of `SearchFragment.searchIndex` in the earlier example. If a real API needs to return asynchronous results, design the return type, executor, and error handling separately.
 
-Cũng không dùng sự tồn tại của `RepositoryMethodContext` để kết luận một reactive pipeline bất kỳ sẽ có context này ở mọi operator. Tính năng expose invocation metadata không tự đồng nghĩa với cơ chế truyền Reactor Context hoặc mở rộng thời gian sống metadata cho mọi xử lý được trì hoãn.
+Nor should you take the existence of `RepositoryMethodContext` to mean an arbitrary reactive pipeline will retain this context across every operator. Exposing invocation metadata is not synonymous with Reactor Context propagation or extending metadata lifetime across deferred execution.
 
-## 9. Metadata nào nên dùng cho quyết định nào?
+## 9. Which metadata should drive which decisions?
 
-### 9.1. Domain type phục vụ chọn cấu hình theo entity
+### 9.1. Domain type serves per-entity configuration selection
 
-Domain type phù hợp để chọn một cấu hình đã khai báo trước, chẳng hạn index tìm kiếm hoặc một strategy xử lý theo domain. Như ví dụ, ánh xạ `Product.class` sang `catalog-products` là một quyết định của ứng dụng.
+The domain type fits selecting a pre-declared configuration, such as a search index or per-domain processing strategy. As in the example, mapping `Product.class` to `catalog-products` is an application decision.
 
-Không đồng nhất domain type với tên bảng, collection hoặc index. Những tên ấy có thể nằm trong mapping metadata của module lưu trữ hoặc cấu hình riêng, chứ không được bảo đảm bởi `RepositoryMetadata.getDomainType()`.
+Do not equate the domain type with a table, collection, or index name. Those names may live in storage module mapping metadata or separate configuration rather than being guaranteed by `RepositoryMetadata.getDomainType()`.
 
-### 9.2. Repository interface phục vụ nhận diện hợp đồng repository
+### 9.2. Repository interface serves repository contract identification
 
-Thông tin repository interface có thể giúp chẩn đoán fragment đang được dùng ở đâu hoặc chọn một cấu hình theo repository. Tuy nhiên, nếu cấu hình chỉ phụ thuộc domain type thì dùng domain type trực tiếp thường dễ bảo trì hơn việc so sánh chuỗi tên repository.
+Repository interface metadata can help diagnose where a fragment is being used or select a per-repository configuration. However, if configuration depends only on the domain type, using the domain type directly is usually more maintainable than comparing repository name strings.
 
-### 9.3. Method phục vụ thông tin về lời gọi
+### 9.3. Method provides call information
 
-`context.getMethod()` cung cấp đối tượng phản chiếu `Method`, có thể hữu ích cho log chẩn đoán hoặc phân tích hợp đồng phương thức. Khi dùng annotation, generic, phương thức kế thừa hoặc bridge method, phải xét các quy tắc phản chiếu và phân giải phương thức tương ứng; không giả định mọi annotation đều có mặt ngay trên một `Method` bất kỳ.
+`context.getMethod()` supplies the reflective `Method` object, which can be useful for diagnostic logging or analyzing method contracts. When inspecting annotations, generics, inherited methods, or bridge methods, account for corresponding reflection and method-resolution rules; do not assume every annotation is directly present on an arbitrary `Method`.
 
-API này không cung cấp sẵn câu SQL đã tạo, execution plan, persistence context, danh tính người dùng hay tenant hiện tại. Tham số nghiệp vụ như chuỗi `text` vẫn được nhận qua tham số phương thức của fragment.
+This API does not automatically supply generated SQL statements, execution plans, persistence contexts, user identities, or the current tenant. Business parameters such as the `text` string are still received through fragment method parameters.
 
-Đặc biệt, metadata repository không phải bằng chứng phân quyền. Việc chọn index theo domain type không thay thế kiểm tra quyền truy cập dữ liệu hoặc điều kiện tenant của ứng dụng.
+In particular, repository metadata is not authorization proof. Choosing an index by domain type does not replace checking data access permissions or application tenant conditions.
 
-## 10. Kiểm chứng ví dụ ở hai tầng
+## 10. Verifying the example at two layers
 
-### 10.1. Kiểm thử logic thuần không cần context
+### 10.1. Testing pure logic without context
 
-`IndexNameResolver` và `SearchClient` là các collaborator tường minh, nên có thể kiểm thử riêng mà không tạo repository proxy. Ví dụ, kiểm tra `Product.class` ánh xạ đúng index, domain chưa cấu hình gây lỗi rõ ràng, và client nhận đúng tên index khi được gọi.
+`IndexNameResolver` and `SearchClient` are explicit collaborators, so they can be tested independently without creating a repository proxy. For example, verify `Product.class` maps to the right index, unconfigured domains fail clearly, and the client receives the expected index name when called.
 
-Cách tách này giúp phần lớn logic không phụ thuộc trực tiếp vào một context chỉ tồn tại khi lời gọi repository đang diễn ra.
+This separation keeps most logic free from direct coupling to a context that exists only during an active repository call.
 
-### 10.2. Kiểm thử tích hợp phải đi qua repository proxy
+### 10.2. Integration tests must go through the repository proxy
 
-Để xác nhận marker và exposure thật sự hoạt động, cần gọi repository được Spring Data tạo trong ngữ cảnh kiểm thử phù hợp với store. Tạo trực tiếp implementation bằng `new` không xác nhận được việc hạ tầng nhận diện marker.
+To prove the marker and exposure actually work, invoke repositories created by Spring Data inside a test context matching the store. Directly creating the implementation with `new` cannot verify that the infrastructure recognizes the marker.
 
-Có thể dùng một `SearchClient` giả trong cấu hình kiểm thử:
+You can use a fake `SearchClient` in test configuration:
 
 ```java
 SearchClient fakeClient = (indexName, text) ->
         java.util.List.of(new SearchHit("demo", indexName));
 ```
 
-Sau khi đăng ký client giả thay cho client thật theo cách cấu hình kiểm thử của dự án, các xác nhận cần có là:
+After registering the fake client in place of the real client per your project's test configuration style, the assertions to verify are:
 
 ```java
 assertEquals(
@@ -437,41 +437,41 @@ assertEquals(
 );
 ```
 
-`assertEquals` trong ví dụ là assertion của framework kiểm thử, chẳng hạn JUnit. Các repository vẫn cần entity mapping và cấu hình của module lưu trữ; fake search client chỉ loại bỏ phụ thuộc vào search backend bên ngoài.
+`assertEquals` in the example is an assertion from a testing framework such as JUnit. Repositories still require entity mappings and storage module configuration; the fake search client only removes the dependency on an external search backend.
 
-Nên kiểm tra thêm:
+Also verify:
 
-- Gọi luân phiên hai repository không làm domain type bị giữ lại từ lời gọi trước.
-- Repository có domain chưa được ánh xạ bị từ chối rõ ràng.
-- Đường cấu hình được chọn thực sự bật exposure: marker hoặc factory configuration.
-- Gọi logic cần context ở ngoài repository invocation không bị hiểu nhầm thành một đường sử dụng hợp lệ.
+- Alternating calls to both repositories does not leak the domain type from the previous call.
+- A repository with an unmapped domain is rejected clearly.
+- The chosen configuration path actually enables exposure: marker or factory configuration.
+- Calling logic requiring context outside a repository invocation is not mistaken for a valid usage path.
 
-Nếu muốn xác nhận exposure mặc định là tắt, dùng một repository kiểm thử riêng không có marker và không được bật bằng factory configuration. Chỉ bỏ marker khỏi một lớp trong khi một cấu hình toàn cục vẫn bật exposure không tạo ra phép thử cho trạng thái mặc định.
+If you want to verify that exposure is off by default, use a separate test repository without the marker and not enabled via factory configuration. Simply removing the marker from one class while a global configuration still enables exposure does not test the default state.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Diagnosing common errors
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to inspect | How to address |
 | --- | --- | --- |
-| Không import được API | Phiên bản thực tế chưa có kiểu được sử dụng | Kiểm tra bộ dependency; dùng thiết kế tường minh nếu chưa hỗ trợ |
-| `getContext()` ném `IllegalStateException` | Chưa bật exposure hoặc đang gọi ngoài invocation hợp lệ | Kiểm tra marker, factory configuration và đường gọi qua proxy |
-| Đã thêm marker nhưng vẫn không có context | Marker nằm trên lớp không được ghép, hoặc fragment bị gọi trực tiếp | Xác nhận implementation được repository sử dụng |
-| Processor không bật được repository mong muốn | Điều kiện bean name không khớp hoặc processor không được đăng ký | Kiểm tra phạm vi cấu hình và factory bean thực tế |
-| Hai repository cùng truy vấn một index | Domain type hoặc tên index bị cache thành một field dùng chung | Đọc metadata theo invocation, ánh xạ theo khóa domain rõ ràng |
-| Có domain type nhưng chọn sai bảng hoặc collection | Đồng nhất Commons metadata với store mapping | Dùng đúng mapping API hoặc cấu hình của module lưu trữ |
-| Task bất đồng bộ mất context | Giả định context tự truyền qua thread | Đọc giá trị cần thiết trong invocation rồi truyền tường minh |
+| Cannot import APIs | Actual version lacks the types being used | Inspect dependency set; use explicit design if unsupported |
+| `getContext()` throws `IllegalStateException` | Exposure not enabled or called outside a valid invocation | Check marker, factory configuration, and proxy call path |
+| Marker added, yet context is still missing | Marker sits on an uncomposed class, or fragment called directly | Confirm which implementation the repository uses |
+| Processor fails to enable the intended repository | Bean name condition mismatch or processor not registered | Inspect configuration scope and actual factory bean |
+| Both repositories query the same index | Domain type or index name cached into a shared field | Read metadata per invocation, map by explicit domain key |
+| Domain type present, yet wrong table or collection selected | Equating Commons metadata with store mapping | Use the storage module's actual mapping API or configuration |
+| Asynchronous task loses context | Assuming context propagates automatically across threads | Read needed value inside invocation and pass it explicitly |
 
-Khi chẩn đoán, tách ba câu hỏi: phiên bản có API không, repository có bật exposure không, và đoạn code có chạy trong đúng lời gọi repository không. Sửa một câu hỏi không tự giải quyết hai câu hỏi còn lại.
+When diagnosing, separate three questions: does the version include the API, does the repository enable exposure, and does the code run inside the right repository call. Fixing one question does not automatically resolve the other two.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Trong một dự án có phiên bản hỗ trợ tính năng và store đã cấu hình:
+In a project with a version supporting the feature and a configured store:
 
-1. Tạo `SearchFragment` và implementation triển khai `RepositoryMetadataAccess`.
-2. Ghép fragment vào hai repository có domain type khác nhau.
-3. Dùng resolver tường minh và search client giả để xác nhận mỗi repository chọn đúng index.
-4. Gọi hai repository luân phiên nhiều lần để phát hiện việc lưu nhầm metadata vào state dùng chung.
-5. Tách riêng một cấu hình thử nghiệm bỏ marker, rồi bật exposure chỉ cho một repository bằng factory post-processor; giải thích vì sao repository còn lại không được bật bởi cấu hình đó.
-6. Thử gọi trực tiếp implementation ngoài repository proxy và giải thích lỗi thiếu context.
-7. Nếu đưa xử lý sang executor, truyền index đã xác định vào task thay vì gọi `getContext()` bên trong task.
+1. Create `SearchFragment` and an implementation implementing `RepositoryMetadataAccess`.
+2. Compose the fragment into two repositories with different domain types.
+3. Use an explicit resolver and fake search client to confirm each repository selects the right index.
+4. Alternate calls between both repositories several times to detect accidental metadata caching in shared state.
+5. Isolate a test configuration without the marker, then enable exposure for only one repository via a factory post-processor; explain why the other repository is not enabled by that configuration.
+6. Try calling the implementation directly outside the repository proxy and explain the missing-context error.
+7. If offloading work to an executor, pass the resolved index into the task instead of calling `getContext()` inside the task.
 
-Mục tiêu là sử dụng metadata đúng phạm vi: fragment khai báo nhu cầu, repository factory cung cấp context khi được bật, và implementation chỉ lấy thông tin của invocation đang diễn ra. Các quyết định về truy vấn, lưu trữ và mapping tiếp tục thuộc về abstraction ứng dụng và module dữ liệu tương ứng.
+The goal is using metadata within its proper scope: the fragment declares the need, the repository factory provides context when enabled, and the implementation reads only the in-progress invocation's information. Decisions regarding querying, persistence, and mapping continue to belong to application abstractions and the corresponding data modules.

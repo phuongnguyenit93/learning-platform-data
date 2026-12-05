@@ -1,21 +1,21 @@
-# Thứ tự duyệt Map và tính ổn định của kết quả
+# Map Iteration Order and Result Determinism
 
-Map là cấu trúc lưu trữ theo cặp key–value. Tuy nhiên, interface `Map` không quy định một thứ tự duyệt chung cho mọi implementation. Khi Spring Data KeyValue sử dụng adapter dựa trên Map, thứ tự kết quả có thể phụ thuộc vào loại Map nền, cách query engine lấy value và việc dữ liệu có thay đổi trong lúc duyệt hay không.
+A Map is a key–value storage structure. However, the `Map` interface does not mandate a single iteration order across all implementations. When Spring Data KeyValue uses a Map-based adapter, result ordering can depend on the underlying Map implementation, how the query engine retrieves values, and whether data changes during iteration.
 
-Vì vậy, ứng dụng không nên xem thứ tự phần tử trả về từ một lần truy vấn là thứ tự nghiệp vụ nếu chưa có hợp đồng sắp xếp rõ ràng. Muốn kết quả có thứ tự lặp lại được, hãy xác định tiêu chí sort và thêm một tiêu chí phụ duy nhất để phân biệt các phần tử có cùng giá trị sort.
+Therefore, an application should not treat the element order returned by a query as a business order unless an explicit sorting contract exists. To make result ordering repeatable, define sort criteria and add a unique secondary tie-breaker to distinguish elements with equal sort values.
 
-## Map không có một thứ tự duyệt mặc định
+## Maps Do Not Have a Single Default Iteration Order
 
-Interface `Map` định nghĩa quan hệ giữa key và value, còn thứ tự duyệt phụ thuộc implementation. Các implementation phổ biến có hành vi khác nhau:
+The `Map` interface defines the relationship between keys and values, while iteration order depends on the implementation. Common implementations behave differently:
 
-| Implementation | Hành vi duyệt thường gặp | Có nên dùng làm thứ tự nghiệp vụ? |
+| Implementation | Typical Iteration Behavior | Should It Be Used as Business Order? |
 |---|---|---|
-| `HashMap` | Không bảo đảm thứ tự cụ thể | Không |
-| `LinkedHashMap` | Giữ thứ tự chèn theo mặc định; có thể cấu hình access-order | Chỉ khi thứ tự chèn/truy cập thực sự là yêu cầu |
-| `TreeMap` | Duyệt theo thứ tự key dựa trên natural ordering hoặc comparator | Chỉ khi thứ tự key phù hợp với yêu cầu |
-| `ConcurrentHashMap` | Không bảo đảm thứ tự; iterator có tính weakly consistent | Không |
+| `HashMap` | No specific ordering guarantee | No |
+| `LinkedHashMap` | Preserves insertion order by default; configurable for access-order | Only when insertion/access order is genuinely a requirement |
+| `TreeMap` | Iterates by key order based on natural ordering or a comparator | Only when key order matches the requirement |
+| `ConcurrentHashMap` | No ordering guarantee; iterator is weakly consistent | No |
 
-Ví dụ cùng một tập dữ liệu có thể được lưu bằng các implementation khác nhau:
+For example, the same dataset can be stored using different implementations:
 
 ```java
 Map<String, String> hashMap = new HashMap<>();
@@ -34,48 +34,48 @@ keyOrder.put("a", "A");
 keyOrder.put("b", "B");
 ```
 
-Với `LinkedHashMap` mặc định, thứ tự duyệt theo thứ tự chèn: `c`, `a`, `b`. Với `TreeMap` dùng thứ tự tự nhiên của chuỗi, thứ tự là `a`, `b`, `c`. Với `HashMap`, không có cam kết rằng thứ tự sẽ giống thứ tự chèn, thứ tự sắp xếp hay giữ nguyên qua các lần chạy.
+With a default `LinkedHashMap`, iteration follows insertion order: `c`, `a`, `b`. With a `TreeMap` using natural string ordering, the order is `a`, `b`, `c`. With `HashMap`, there is no promise that the order will match insertion order, sorted order, or remain consistent across runs.
 
-Không nên dựa vào thứ tự quan sát được khi chạy thử một `HashMap`. Kích thước map, phân bố hash, việc resize, phiên bản JDK hoặc thay đổi dữ liệu có thể làm thứ tự duyệt khác đi. Một kết quả tình cờ ổn định trong vài lần chạy không tạo thành hợp đồng của API.
+You should not rely on the order observed when running a `HashMap` test. Map size, hash distribution, resizing, JDK version, or data changes can alter the iteration order. A result that happens to stay stable across a few runs does not constitute an API contract.
 
-## LinkedHashMap và TreeMap có ý nghĩa khác nhau
+## LinkedHashMap and TreeMap Have Different Meanings
 
-`LinkedHashMap` mặc định duy trì thứ tự chèn. Khi cập nhật value của một key đã tồn tại, entry thường vẫn ở vị trí chèn ban đầu. Nếu xóa entry rồi chèn lại, entry xuất hiện ở vị trí cuối. Do đó, thứ tự này phản ánh lịch sử chèn vào map theo implementation, không nhất thiết phản ánh thời điểm cập nhật gần nhất hoặc thời gian nghiệp vụ của bản ghi.
+By default, `LinkedHashMap` maintains insertion order. Updating the value of an existing key normally keeps the entry in its original insertion position. If an entry is removed and reinserted, it appears at the end. Thus, this order reflects insertion history into the map according to the implementation, not necessarily the most recent update time or the business timestamp of the record.
 
-`LinkedHashMap` cũng có thể được tạo ở chế độ access-order. Trong chế độ này, thao tác truy cập entry có thể làm thay đổi thứ tự duyệt. Cách dùng đó thường phục vụ chính sách như LRU, không phù hợp nếu ứng dụng muốn một danh sách có thứ tự cố định trong khi vẫn đọc dữ liệu.
+`LinkedHashMap` can also be constructed in access-order mode. In that mode, accessing an entry can change the iteration order. That usage typically serves policies like LRU and is unsuitable if the application expects a fixed-order list while reading data.
 
-`TreeMap` sắp xếp theo key, không theo thuộc tính của value. Nếu key là mã sản phẩm, kết quả sẽ theo thứ tự mã sản phẩm; điều đó không có nghĩa sản phẩm được sắp xếp theo giá, thời điểm tạo hoặc mức độ ưu tiên. Comparator của key cần nhất quán và các key phải có thể so sánh theo quy tắc đã chọn.
+`TreeMap` sorts by key, not by properties of the value. If the key is a product code, results follow product code order; that does not mean products are sorted by price, creation time, or priority. The key comparator must be consistent and keys must be comparable under the chosen rule.
 
-## MapKeyValueAdapter và thứ tự kết quả
+## MapKeyValueAdapter and Result Ordering
 
-`MapKeyValueAdapter` lưu trữ dữ liệu theo mô hình keyspace và key bằng một cấu trúc Map. Từ đó có thể xác định adapter làm việc với các value trong một keyspace, nhưng không nên suy ra rằng API truy vấn luôn trả về theo thứ tự chèn hoặc theo thứ tự key.
+`MapKeyValueAdapter` stores data under a keyspace-and-key model using a Map structure. From this, you know the adapter operates on the values within a keyspace, but you should not infer that query APIs always return items in insertion order or key order.
 
-Thứ tự kết quả quan sát được phụ thuộc ít nhất vào:
+The observed result order depends at least on:
 
-1. Implementation Map được adapter sử dụng cho keyspace.
-2. Cách adapter cung cấp các value cho query engine.
-3. Query engine có áp dụng điều kiện sort hay không.
-4. Dữ liệu có bị thêm, sửa hoặc xóa trong lúc đọc hay không.
+1. The Map implementation used by the adapter for the keyspace.
+2. How the adapter supplies values to the query engine.
+3. Whether the query engine applies a sort condition.
+4. Whether data is added, modified, or deleted during reads.
 
-Nếu phiên bản hoặc cấu hình adapter cho phép cung cấp Map nền tùy chỉnh, thứ tự có thể thay đổi theo implementation được cung cấp. Nếu adapter dùng Map mặc định, cần đọc hợp đồng và mã nguồn đúng phiên bản trước khi dựa vào chi tiết triển khai. Không nên lấy thứ tự từ một lần chạy để suy ra bảo đảm chung của Spring Data KeyValue.
+If the adapter version or configuration allows supplying a custom backing Map, ordering may change according to the supplied implementation. If the adapter uses its default Map, read the contract and source code of the exact version before relying on implementation details. Do not generalize a single run's order into a blanket guarantee of Spring Data KeyValue.
 
-Thứ tự duyệt của Map cũng không đồng nghĩa với thứ tự của một truy vấn domain. Query engine có thể lọc các value trước khi trả về kết quả; nếu không có tiêu chí sort được hỗ trợ và áp dụng rõ ràng, thứ tự còn lại không phải thứ tự nghiệp vụ được bảo đảm.
+Map iteration order is also not synonymous with domain query order. The query engine may filter values before returning results; without a supported and explicitly applied sort criterion, the remaining order is not a guaranteed business order.
 
-## Thứ tự duyệt, thứ tự sắp xếp và tính ổn định là ba khái niệm khác nhau
+## Iteration Order, Sort Order, and Result Determinism Are Three Different Concepts
 
-- **Thứ tự duyệt (iteration order):** thứ tự implementation Map cung cấp khi lặp qua entry hoặc value.
-- **Thứ tự sắp xếp (sort order):** thứ tự được xác định bởi một hoặc nhiều tiêu chí so sánh.
-- **Tính ổn định của kết quả (deterministic result order):** cùng một tập dữ liệu và cùng tiêu chí sort sẽ tạo ra cùng thứ tự kết quả.
+- **Iteration order:** the order a Map implementation produces when iterating over entries or values.
+- **Sort order:** the order defined by one or more comparison criteria.
+- **Deterministic result order:** the same dataset and the same sort criteria produce the same result order.
 
-Một collection có thể được duyệt theo cùng thứ tự trong một lần chạy nhưng đổi thứ tự ở lần chạy sau. Ngược lại, một danh sách được sắp xếp theo tiêu chí rõ ràng có thể cho kết quả lặp lại được nếu dữ liệu và các giá trị sort không thay đổi.
+A collection might iterate in the same order on one run and change order on the next. Conversely, a list sorted by explicit criteria produces repeatable results as long as the dataset and sort values do not change.
 
-Tính ổn định về thứ tự cũng khác tính nhất quán của snapshot. Một danh sách được sắp xếp không tự bảo đảm tất cả phần tử được đọc tại cùng một thời điểm. Nếu dữ liệu thay đổi trong lúc truy vấn hoặc giữa các trang kết quả, thứ tự vẫn có thể đúng theo comparator nhưng tập phần tử có thể thay đổi.
+Ordering determinism also differs from snapshot consistency. A sorted list does not by itself guarantee all elements were read at a single point in time. If data changes during a query or between result pages, the order may still obey the comparator while the set of elements changes.
 
-## Sắp xếp theo thuộc tính nghiệp vụ
+## Sorting by Business Properties
 
-Giả sử entity sản phẩm có các thuộc tính `id`, `name`, `price` và `createdAt`. Nếu giao diện cần hiển thị sản phẩm mới nhất trước, tiêu chí phải dựa trên `createdAt`, không dựa trên thứ tự duyệt của Map.
+Suppose a product entity has `id`, `name`, `price`, and `createdAt` properties. If the UI needs to show the newest products first, the criterion must be based on `createdAt`, not on Map iteration order.
 
-Sau khi lấy danh sách sản phẩm, có thể sắp xếp tường minh:
+After retrieving the product list, you can sort explicitly:
 
 ```java
 List<Product> products = loadProducts();
@@ -87,9 +87,9 @@ products.sort(
 );
 ```
 
-Trong ví dụ này, `createdAt` giảm dần là tiêu chí chính; `id` tăng dần là tiêu chí phụ để phân biệt các sản phẩm có cùng thời điểm tạo. Nếu chỉ sort theo `createdAt`, nhiều sản phẩm có cùng timestamp có thể giữ thứ tự đầu vào khác nhau. Thêm một khóa phụ duy nhất giúp kết quả có thứ tự toàn phần.
+In this example, descending `createdAt` is the primary criterion; ascending `id` is the secondary criterion to distinguish products created at the same timestamp. If you sort only by `createdAt`, multiple products sharing a timestamp may retain differing input orders. Adding a unique secondary key gives the result a total order.
 
-Nếu thuộc tính sort có thể là `null`, cần định nghĩa vị trí của giá trị null:
+If the sort property can be `null`, define where null values should go:
 
 ```java
 Comparator<Product> byCreatedAt =
@@ -101,22 +101,22 @@ Comparator<Product> byCreatedAt =
 products.sort(byCreatedAt);
 ```
 
-Comparator phải phản ánh quy tắc nghiệp vụ. Ví dụ, giá tiền cần so sánh bằng kiểu số thích hợp như `BigDecimal`, ngày giờ cần xác định múi giờ hoặc kiểu thời gian đã chuẩn hóa, còn chuỗi cần xác định quy tắc phân biệt hoa thường và locale nếu chúng ảnh hưởng kết quả.
+The comparator must reflect business rules. For example, prices should be compared with an appropriate numeric type such as `BigDecimal`, timestamps need a defined time zone or normalized time type, and strings need case-sensitivity and locale rules if they affect results.
 
-Nếu query API hoặc backend hỗ trợ sort ở tầng truy vấn, ưu tiên dùng khả năng đó khi phù hợp để tránh tải và sắp xếp lượng dữ liệu lớn trong ứng dụng. Tuy nhiên, phải xác minh adapter thực sự hỗ trợ thuộc tính và hướng sort đang yêu cầu. Nếu không có hỗ trợ, sắp xếp ở ứng dụng chỉ phù hợp khi số lượng dữ liệu đọc vào có giới hạn chấp nhận được.
+If the query API or backend supports query-level sorting, prefer using that capability when appropriate to avoid loading and sorting large datasets in the application. However, verify that the adapter actually supports the requested sort property and direction. Without such support, application-side sorting is only appropriate when the number of loaded records stays within an acceptable bound.
 
-## Sắp xếp trước khi phân trang
+## Sorting Before Pagination
 
-Phân trang cần một thứ tự xác định. Nếu ứng dụng lấy một tập kết quả không có sort rồi cắt thành các trang, cùng một bản ghi có thể xuất hiện ở trang khác nhau giữa các lần gọi.
+Pagination requires a deterministic order. If an application takes an unsorted result set and slices it into pages, the same record can appear on different pages across calls.
 
-Quy trình khái quát:
+General process:
 
-1. Xác định tiêu chí sort nghiệp vụ.
-2. Thêm tiêu chí phụ duy nhất, thường là ID.
-3. Áp dụng thứ tự sort.
-4. Chọn phần tử cho trang cần trả về.
+1. Define the business sort criteria.
+2. Add a unique secondary criterion, usually the ID.
+3. Apply the sort order.
+4. Select the elements for the page to return.
 
-Ví dụ:
+Example:
 
 ```java
 List<Product> ordered = loadProducts();
@@ -130,65 +130,65 @@ int to = Math.min(from + size, ordered.size());
 List<Product> pageItems = ordered.subList(from, to);
 ```
 
-Ví dụ minh họa thứ tự xử lý; mã thực tế cần kiểm tra `page`, `size` không âm, tránh tràn số khi tính chỉ số và chọn cách trả trang phù hợp với API ứng dụng. Việc tải toàn bộ rồi sort trong bộ nhớ có thể không phù hợp khi tập dữ liệu lớn.
+This example illustrates the processing order; real code must validate non-negative `page` and `size`, avoid integer overflow when computing indices, and choose a pagination representation suited to the application API. Loading everything and sorting in memory may be unsuitable for large datasets.
 
-Ngay cả khi có thứ tự toàn phần, offset pagination vẫn có thể dịch chuyển kết quả khi dữ liệu mới được thêm hoặc bị xóa giữa hai lần gọi. Với luồng dữ liệu thay đổi thường xuyên, có thể cân nhắc cursor/keyset pagination dựa trên cặp giá trị sort cuối cùng, chẳng hạn `(createdAt, id)`. Để các trang phản ánh cùng một tập dữ liệu, hệ thống còn cần snapshot, watermark hoặc một quy tắc giới hạn dữ liệu nhất quán.
+Even with a total order, offset pagination can still shift results when new data is inserted or deleted between two calls. For frequently changing data streams, consider cursor/keyset pagination based on the last sort value tuple, such as `(createdAt, id)`. For pages to reflect the exact same dataset, the system also needs snapshots, watermarks, or a consistent boundary rule.
 
-## Cập nhật đồng thời trong lúc duyệt
+## Concurrent Updates During Iteration
 
-Các Map thông thường như `HashMap` và `LinkedHashMap` không hỗ trợ việc nhiều luồng sửa đổi đồng thời mà không có đồng bộ phù hợp. Duyệt một map rồi sửa cấu trúc map từ luồng khác có thể dẫn đến hành vi không mong muốn hoặc `ConcurrentModificationException`. Cơ chế fail-fast chỉ nhằm phát hiện một số sửa đổi cấu trúc; nó không phải bảo đảm đồng bộ hay cơ chế xử lý xung đột.
+Standard Maps such as `HashMap` and `LinkedHashMap` do not support concurrent modification by multiple threads without proper synchronization. Iterating over a map while modifying its structure from another thread can cause unexpected behavior or `ConcurrentModificationException`. The fail-fast mechanism is only meant to detect certain structural modifications; it is not a synchronization guarantee or conflict-handling mechanism.
 
-`ConcurrentHashMap` hỗ trợ truy cập đồng thời tốt hơn, nhưng iterator của nó là weakly consistent: iterator có thể quan sát một phần cập nhật xảy ra trong quá trình duyệt và không đại diện cho snapshot bất biến tại một thời điểm duy nhất. Nó cũng không cam kết thứ tự duyệt.
+`ConcurrentHashMap` handles concurrent access better, but its iterator is weakly consistent: it may observe some updates occurring during iteration and does not represent an immutable point-in-time snapshot. Nor does it promise iteration order.
 
-Do đó, cần tách hai yêu cầu:
+Therefore, separate two requirements:
 
-- Muốn tránh lỗi cấu trúc khi nhiều luồng truy cập: chọn cấu trúc dữ liệu và cơ chế đồng bộ phù hợp.
-- Muốn một kết quả truy vấn ổn định theo snapshot: cần một cơ chế snapshot/transaction hoặc thiết kế đọc phù hợp với backend.
+- Avoiding structural errors under multi-threaded access: choose an appropriate data structure and synchronization mechanism.
+- Obtaining a stable snapshot query result: use a snapshot/transaction mechanism or a read design suited to the backend.
 
-Chỉ dùng một Map thread-safe không tự giải quyết mọi yêu cầu về thứ tự, snapshot hay tính nhất quán nghiệp vụ.
+Simply using a thread-safe Map does not automatically satisfy all ordering, snapshot, or business consistency requirements.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Map luôn duyệt theo thứ tự chèn | Chỉ một số implementation như LinkedHashMap mặc định có hành vi này |
-| HashMap giữ thứ tự vì lần chạy thử đang cho kết quả giống nhau | HashMap không bảo đảm thứ tự duyệt |
-| TreeMap sắp xếp value | TreeMap sắp xếp theo key hoặc comparator của key |
-| ConcurrentHashMap có thứ tự ổn định | Iterator không bảo đảm thứ tự và có thể quan sát cập nhật đồng thời |
-| Repository trả về danh sách nên thứ tự đã xác định | Kiểu collection trả về không tự tạo ra tiêu chí sort |
-| Sort theo một thuộc tính luôn tạo thứ tự duy nhất | Các phần tử có cùng giá trị sort vẫn có thể đổi chỗ; cần tie-breaker |
-| Sort ổn định đồng nghĩa snapshot ổn định | Thứ tự xác định không bảo đảm tập dữ liệu không đổi giữa các lần đọc |
-| Map adapter trong bộ nhớ giữ dữ liệu sau restart | Thứ tự duyệt và durability là hai vấn đề độc lập; dữ liệu Map vẫn gắn với vòng đời tiến trình |
+| Maps always iterate in insertion order | Only some implementations such as default `LinkedHashMap` behave this way |
+| `HashMap` preserves order because test runs return the same order | `HashMap` provides no iteration-order guarantee |
+| `TreeMap` sorts values | `TreeMap` sorts by key or key comparator |
+| `ConcurrentHashMap` has a stable order | Iterators provide no order guarantee and may observe concurrent updates |
+| Repository returns a list so order is deterministic | The returned collection type does not create sort criteria by itself |
+| Sorting by one property always produces a unique order | Elements with equal sort values can still swap places; a tie-breaker is needed |
+| Deterministic sort means a stable snapshot | Deterministic ordering does not guarantee the dataset did not change between reads |
+| In-memory Map adapter preserves data after restart | Iteration order and durability are independent concerns; Map data remains tied to process lifetime |
 
-## Kiểm thử thứ tự và tính ổn định
+## Testing Ordering and Determinism
 
-Khi thứ tự có ảnh hưởng đến API hoặc giao diện, hãy viết kiểm thử dựa trên hợp đồng sort mong muốn thay vì kỳ vọng thứ tự ngẫu nhiên của Map.
+When ordering affects an API or UI, write tests against the expected sort contract rather than expecting an incidental Map order.
 
-Một bộ kiểm thử hữu ích nên bao gồm:
+A useful test suite should cover:
 
-1. Tạo nhiều phần tử theo thứ tự chèn khác với thứ tự nghiệp vụ.
-2. Tạo hai phần tử có cùng giá trị sort chính nhưng ID khác nhau.
-3. Cập nhật value của một key đã tồn tại.
-4. Xóa rồi chèn lại một key nếu ứng dụng dùng LinkedHashMap và cần hiểu thứ tự chèn.
-5. Thêm dữ liệu trong khi duyệt nếu hệ thống có truy cập đồng thời.
-6. Chạy lại truy vấn nhiều lần và xác nhận thứ tự theo comparator, không theo thứ tự Map.
-7. Kiểm tra các trang khi dữ liệu mới được thêm hoặc xóa giữa hai lần lấy trang.
+1. Creating multiple items in an insertion order that differs from the business order.
+2. Creating two items with the same primary sort value but different IDs.
+3. Updating the value of an existing key.
+4. Removing and reinserting a key if the application uses `LinkedHashMap` and relies on insertion order.
+5. Adding data during iteration if the system has concurrent access.
+6. Re-running queries multiple times and asserting order by comparator, not by Map order.
+7. Checking pages when new data is added or deleted between two page fetches.
 
-Nếu ứng dụng dựa vào thứ tự chèn của `LinkedHashMap`, hãy kiểm thử rõ hành vi cập nhật, xóa và chèn lại. Nếu dùng `TreeMap`, kiểm thử comparator và các key có giá trị tương đương theo comparator. Nếu dùng `ConcurrentHashMap`, không viết kiểm thử đòi hỏi một thứ tự iterator cụ thể.
+If the application relies on `LinkedHashMap` insertion order, explicitly test updates, removals, and reinsertions. If using `TreeMap`, test the comparator and keys that compare equal under the comparator. If using `ConcurrentHashMap`, do not write tests requiring a specific iterator order.
 
-## Hướng dẫn lựa chọn
+## Selection Guide
 
-| Nhu cầu | Hướng tiếp cận |
+| Need | Approach |
 |---|---|
-| Chỉ cần lưu và tra cứu theo key | Dùng Map phù hợp, không phụ thuộc thứ tự duyệt |
-| Cần giữ thứ tự chèn | Dùng LinkedHashMap nếu adapter cho phép cấu hình Map đó và semantics này đáp ứng nghiệp vụ |
-| Cần duyệt theo key | Dùng TreeMap với comparator rõ ràng, nếu kiểu key và adapter hỗ trợ |
-| Cần truy cập đồng thời | Chọn Map thread-safe và xác định riêng chính sách snapshot |
-| Cần sắp xếp theo thuộc tính entity | Dùng sort ở query/backend nếu được hỗ trợ, hoặc sort danh sách đã đọc với comparator |
-| Cần phân trang ổn định | Dùng sort toàn phần có tie-breaker; cân nhắc cursor và snapshot khi dữ liệu thay đổi |
+| Only need to store and look up by key | Use an appropriate Map without depending on iteration order |
+| Need to preserve insertion order | Use `LinkedHashMap` if the adapter allows configuring that Map and its semantics satisfy business rules |
+| Need to iterate in key order | Use `TreeMap` with an explicit comparator if the key type and adapter support it |
+| Need concurrent access | Choose a thread-safe Map and define snapshot policy separately |
+| Need sorting by entity properties | Use query/backend sorting if supported, or sort the retrieved list with a comparator |
+| Need stable pagination | Use a total sort with a tie-breaker; consider cursors and snapshots when data changes |
 
-Với Spring Data KeyValue, hãy xem Map là cơ chế lưu trữ key–value và xác minh implementation thực tế của adapter. Nếu yêu cầu sản phẩm phụ thuộc vào thứ tự, hãy biến thứ tự thành tiêu chí sort tường minh ở tầng truy vấn hoặc tầng ứng dụng, thay vì dựa vào thứ tự duyệt nội bộ.
+With Spring Data KeyValue, treat the Map as a key–value storage mechanism and verify the adapter's actual implementation. If product requirements depend on ordering, make ordering an explicit sort criterion at the query or application layer rather than relying on internal iteration order.
 
-## Kết luận
+## Conclusion
 
-Map không có một thứ tự duyệt chung. HashMap và ConcurrentHashMap không bảo đảm thứ tự, LinkedHashMap giữ thứ tự chèn theo cấu hình mặc định, còn TreeMap sắp xếp theo key. MapKeyValueAdapter không nên được xem là cam kết thứ tự nghiệp vụ nếu adapter và query engine chưa cung cấp hợp đồng sort rõ ràng. Để kết quả lặp lại được, hãy sắp xếp theo thuộc tính nghiệp vụ, thêm ID làm tie-breaker, xử lý rõ null và phân biệt thứ tự ổn định với snapshot dữ liệu. Điều này đặc biệt quan trọng khi kết quả được phân trang hoặc được đọc trong lúc có cập nhật đồng thời.
+Maps have no universal iteration order. `HashMap` and `ConcurrentHashMap` make no ordering guarantees, `LinkedHashMap` preserves insertion order under its default configuration, and `TreeMap` sorts by key. `MapKeyValueAdapter` should not be assumed to guarantee business ordering unless the adapter and query engine provide an explicit sort contract. To achieve repeatable results, sort by business attributes, add the ID as a tie-breaker, handle nulls explicitly, and distinguish deterministic ordering from data snapshots. This is especially important when results are paginated or read alongside concurrent updates.

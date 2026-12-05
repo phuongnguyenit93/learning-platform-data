@@ -1,82 +1,82 @@
-# Cung cấp công cụ theo từng lần gọi ChatClient
+# Providing Tools per ChatClient Invocation
 
-Spring AI cho phép ứng dụng quyết định tập công cụ ở từng lần gọi `ChatClient`. Thay vì gắn mọi công cụ vào một client dùng chung, ứng dụng có thể thêm các đối tượng chứa phương thức `@Tool` bằng `.tools(...)` hoặc thêm callback đã được xây dựng sẵn bằng `.toolCallbacks(...)` ngay trên prompt hiện tại.
+Spring AI allows the application to decide the tool set on each individual `ChatClient` invocation. Instead of attaching every tool to a shared client, the application can add objects containing `@Tool` methods with `.tools(...)` or add pre-built callbacks with `.toolCallbacks(...)` directly on the current prompt.
 
-Cách đăng ký theo từng prompt hữu ích khi một ứng dụng có nhiều loại người dùng, nhiều nghiệp vụ hoặc các công cụ có quyền truy cập khác nhau. Trước khi gửi prompt tới mô hình, mã ứng dụng xác định người gọi đã xác thực, chọn tập callback được phép và cung cấp đúng tập đó cho lần gọi. Mô hình chỉ chọn trong những công cụ ứng dụng đã công bố; service phía máy chủ vẫn phải kiểm tra quyền khi thực thi.
+Per-prompt registration is useful when an application serves multiple user types, business domains, or tools with different access permissions. Before sending a prompt to the model, application code identifies the authenticated caller, selects the permitted set of callbacks, and supplies that exact set for the call. The model can only choose from the tools the application exposed; server-side services must still enforce authorization at execution time.
 
-Trong module `SPRING_AI_TOOL_CALLING`, tool calling là cơ chế để mô hình yêu cầu ứng dụng thực hiện một thao tác nghiệp vụ thông qua tên công cụ và đối số có cấu trúc. Ứng dụng điều phối nhiều lượt gọi, xác thực dữ liệu, kiểm tra quyền, xử lý lỗi và trả kết quả về hội thoại. Việc cung cấp công cụ theo từng lần gọi là một điểm kiểm soát quan trọng trong chu trình đó.
+In the `SPRING_AI_TOOL_CALLING` module, tool calling is the mechanism by which the model asks the application to perform a business operation via a tool name and structured arguments. The application orchestrates multi-turn calls, validates data, checks permissions, handles errors, and returns results to the conversation. Providing tools per invocation is a key control point in that lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đăng ký đối tượng có `@Tool` bằng `.tools(...)` cho một prompt.
-- Đăng ký `ToolCallback` bằng `.toolCallbacks(...)` cho một prompt.
-- Phân biệt đăng ký mặc định ở cấp `ChatClient.Builder` với đăng ký theo từng lần gọi.
-- Chọn callback dựa trên principal và chính sách quyền do máy chủ xác định.
-- Kết hợp danh sách công cụ, `ToolContext` và nhiều tool call trong một lượt hội thoại.
-- Kiểm thử rằng mỗi prompt chỉ nhận đúng tập công cụ dự kiến.
+- Register an object with `@Tool` methods using `.tools(...)` for a single prompt.
+- Register a `ToolCallback` using `.toolCallbacks(...)` for a single prompt.
+- Distinguish default registration at the `ChatClient.Builder` level from per-invocation registration.
+- Select callbacks based on the principal and server-defined permission policies.
+- Combine tool lists, `ToolContext`, and multiple tool calls within a conversation turn.
+- Test that each prompt receives only the expected set of tools.
 
-## 1. Tập công cụ là một phần của từng yêu cầu
+## 1. The tool set is part of each request
 
-Một `ChatClient` có thể được dùng cho nhiều tác vụ. Ví dụ, cùng một ứng dụng hỗ trợ khách hàng có thể nhận câu hỏi về tồn kho, trạng thái đơn hàng và hồ sơ khách hàng. Không phải lần gọi nào cũng cần tất cả công cụ.
+A single `ChatClient` can be used for multiple tasks. For example, the same customer support application may receive questions about inventory, order status, and customer profiles. Not every call needs all tools.
 
-Hãy hình dung hai yêu cầu:
+Consider two requests:
 
-- Nhân viên kho hỏi số lượng sản phẩm tại một kho. Lượt gọi cần công cụ tra cứu tồn kho.
-- Nhân viên chăm sóc khách hàng hỏi tình trạng giao hàng. Lượt gọi cần công cụ tra cứu đơn hàng.
+- A warehouse staff member asks for the quantity of a product at a warehouse. That call needs the inventory lookup tool.
+- A customer support agent asks about delivery status. That call needs the order lookup tool.
 
-Nếu cung cấp cả hai công cụ trong mọi prompt, mô hình phải lựa chọn giữa nhiều khả năng không liên quan và ứng dụng mở rộng phạm vi thao tác ở mọi luồng. Nếu chọn tập công cụ trước từng prompt, ứng dụng có thể giới hạn khả năng mà mô hình nhìn thấy theo đúng mục đích và quyền của request.
+If both tools are provided in every prompt, the model has to choose among unrelated capabilities and the application widens the operation surface across every flow. If the tool set is selected before each prompt, the application can constrain the capabilities visible to the model to match the exact intent and permissions of the request.
 
 ```mermaid
 flowchart TD
-    A[Request từ người dùng] --> B[Xác thực principal]
-    B --> C[Chọn tác vụ và kiểm tra chính sách]
-    C --> D{Tập công cụ được phép}
-    D -->|Tra cứu tồn kho| E[Inventory ToolCallback]
-    D -->|Tra cứu đơn hàng| F[Order ToolCallback]
-    D -->|Không cần tool| G[Không đăng ký callback]
-    E --> H[ChatClient prompt hiện tại]
+    A[User request] --> B[Authenticate principal]
+    B --> C[Select task and check policy]
+    C --> D{Permitted tool set}
+    D -->|Inventory lookup| E[Inventory ToolCallback]
+    D -->|Order lookup| F[Order ToolCallback]
+    D -->|No tool needed| G[Register no callbacks]
+    E --> H[Current ChatClient prompt]
     F --> H
     G --> H
-    H --> I[Mô hình chọn tool hoặc trả lời]
-    I --> J[Ứng dụng thực thi và kiểm tra quyền]
+    H --> I[Model selects tool or replies]
+    I --> J[Application executes and checks permissions]
 ```
 
-Quyết định cung cấp công cụ thuộc về ứng dụng. Mô hình không được tự yêu cầu một callback chưa được đăng ký cho lượt gọi đó.
+The decision to provide tools belongs to the application. The model cannot request a callback that was not registered for that call.
 
-## 2. Hai cách cung cấp công cụ ở cấp prompt
+## 2. Two ways to provide tools at the prompt level
 
-Spring AI có hai phương thức thường dùng trên prompt spec:
+Spring AI provides two commonly used methods on the prompt spec:
 
-| Phương thức | Đối tượng truyền vào | Khi phù hợp |
+| Method | Input Passed | When Appropriate |
 |---|---|---|
-| `.tools(...)` | Đối tượng Java có các phương thức được đánh dấu `@Tool` | Ứng dụng đang dùng annotation để khai báo công cụ |
-| `.toolCallbacks(...)` | Một hoặc nhiều `ToolCallback` đã được tạo | Ứng dụng muốn tái sử dụng callback hoặc tự kiểm soát định nghĩa công cụ |
+| `.tools(...)` | Java object with methods annotated with `@Tool` | The application uses annotations to declare tools |
+| `.toolCallbacks(...)` | One or more already-created `ToolCallback` instances | The application wants to reuse callbacks or control tool definitions explicitly |
 
-Ví dụ với đối tượng `@Tool`:
+Example with a `@Tool` object:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Mã SKU KB-104 còn bao nhiêu chiếc ở kho HN-01?")
+    .user("How many units of SKU KB-104 are left in warehouse HN-01?")
     .tools(inventoryTools)
     .call()
     .content();
 ```
 
-Ví dụ với callback:
+Example with a callback:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Mã SKU KB-104 còn bao nhiêu chiếc ở kho HN-01?")
+    .user("How many units of SKU KB-104 are left in warehouse HN-01?")
     .toolCallbacks(inventoryLookupTool)
     .call()
     .content();
 ```
 
-`inventoryTools` là đối tượng chứa một hoặc nhiều phương thức `@Tool`. `inventoryLookupTool` là một `ToolCallback`, ví dụ callback được tạo từ `FunctionToolCallback` hoặc `MethodToolCallback`. Chọn một cách phù hợp với kiểu công cụ đang có; không cần đăng ký cùng một công cụ qua cả hai phương thức trong một prompt.
+`inventoryTools` is an object containing one or more `@Tool` methods. `inventoryLookupTool` is a `ToolCallback`, such as one built with `FunctionToolCallback` or `MethodToolCallback`. Choose the approach that fits the tool representation you have; there is no need to register the same tool through both methods in a single prompt.
 
-## 3. Chuẩn bị công cụ dùng trong ví dụ
+## 3. Preparing the tools used in the examples
 
-Giả sử ứng dụng có service tra cứu tồn kho và một lớp công cụ khai báo bằng `@Tool`:
+Suppose the application has an inventory lookup service and a tool class declared with `@Tool`:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -94,18 +94,18 @@ public class InventoryTools {
 
     @Tool(
         name = "lookup_inventory",
-        description = "Tra cứu số lượng tồn kho của một mã sản phẩm tại một kho. "
-            + "Chỉ đọc tồn kho, không thay đổi số lượng."
+        description = "Look up the inventory quantity of a product SKU at a warehouse. "
+            + "Read-only lookup; does not modify stock."
     )
     public InventoryLookupResult lookupInventory(
-            @ToolParam(description = "Mã SKU của sản phẩm") String sku,
-            @ToolParam(description = "Mã kho cần tra cứu") String warehouseCode) {
+            @ToolParam(description = "Product SKU code") String sku,
+            @ToolParam(description = "Warehouse code to look up") String warehouseCode) {
 
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("sku không được để trống");
+            throw new IllegalArgumentException("sku must not be blank");
         }
         if (warehouseCode == null || warehouseCode.isBlank()) {
-            throw new IllegalArgumentException("warehouseCode không được để trống");
+            throw new IllegalArgumentException("warehouseCode must not be blank");
         }
 
         return inventoryService.lookup(sku.strip(), warehouseCode.strip());
@@ -113,9 +113,9 @@ public class InventoryTools {
 }
 ```
 
-Lớp công cụ chỉ đóng vai trò adapter. `InventoryService` thực hiện truy vấn và áp dụng quy tắc nghiệp vụ. DTO kết quả nên chứa các trường cần thiết cho câu trả lời, chẳng hạn SKU, mã kho, số lượng có thể bán và trạng thái còn hàng.
+The tool class serves only as an adapter. `InventoryService` executes the query and applies business rules. The result DTO should contain the fields needed for the answer, such as SKU, warehouse code, available-to-sell quantity, and stock status.
 
-Nếu ứng dụng đã tạo callback bean, có thể inject trực tiếp callback đó:
+If the application already created a callback bean, it can inject that callback directly:
 
 ```java
 @Bean
@@ -124,17 +124,17 @@ ToolCallback inventoryLookupTool(InventoryService inventoryService) {
         inventoryService.lookup(request.sku(), request.warehouseCode());
 
     return FunctionToolCallback.builder("lookup_inventory", function)
-        .description("Tra cứu số lượng tồn kho theo SKU và mã kho; chỉ đọc dữ liệu.")
+        .description("Look up inventory quantity by SKU and warehouse code; read-only.")
         .inputType(InventoryLookupRequest.class)
         .build();
 }
 ```
 
-Trong các ví dụ tiếp theo, có thể dùng `InventoryTools` qua `.tools(...)` hoặc `inventoryLookupTool` qua `.toolCallbacks(...)`. Cả hai đều minh họa việc chọn công cụ ngay trên prompt.
+In the following examples, you can use `InventoryTools` via `.tools(...)` or `inventoryLookupTool` via `.toolCallbacks(...)`. Both illustrate selecting tools right on the prompt.
 
-## 4. Cung cấp công cụ cho đúng một lần gọi
+## 4. Providing a tool for a single call
 
-Khi chỉ một thao tác cần công cụ tồn kho, thêm nó vào prompt đó:
+When only one operation needs the inventory tool, add it to that prompt:
 
 ```java
 @Service
@@ -160,13 +160,13 @@ public class InventoryAssistant {
 }
 ```
 
-Trong ví dụ này, `.tools(inventoryTools)` thuộc prompt đang được xây dựng. Một lần gọi khác qua cùng `chatClient` không tự động kế thừa đối tượng công cụ được thêm vào prompt trước đó.
+In this example, `.tools(inventoryTools)` belongs to the prompt being built. Another call through the same `chatClient` does not automatically inherit the tool object added to the previous prompt.
 
-Với callback đã tạo sẵn, thay `.tools(inventoryTools)` bằng `.toolCallbacks(inventoryLookupTool)`. Cách này phù hợp khi callback được đóng gói thành Spring bean và cần dùng lại ở nhiều assistant.
+For a pre-built callback, replace `.tools(inventoryTools)` with `.toolCallbacks(inventoryLookupTool)`. This works well when the callback is packaged as a Spring bean and reused across multiple assistants.
 
-## 5. Đăng ký mặc định và đăng ký theo từng prompt
+## 5. Default registration vs. per-prompt registration
 
-Spring AI cũng cho phép đặt công cụ mặc định khi xây dựng `ChatClient`:
+Spring AI also allows setting default tools when building a `ChatClient`:
 
 ```java
 ChatClient inventoryClient = chatClientBuilder
@@ -174,7 +174,7 @@ ChatClient inventoryClient = chatClientBuilder
     .build();
 ```
 
-Hoặc đăng ký callback mặc định:
+Or registering a default callback:
 
 ```java
 ChatClient inventoryClient = chatClientBuilder
@@ -182,24 +182,24 @@ ChatClient inventoryClient = chatClientBuilder
     .build();
 ```
 
-Các công cụ mặc định được cấu hình ở cấp builder sẽ có mặt trong những prompt sử dụng client đó theo cấu hình mặc định. Ngược lại, `.tools(...)` và `.toolCallbacks(...)` được gọi trên prompt để cung cấp thêm công cụ cho lần gọi hiện tại.
+Default tools configured at the builder level are present on prompts that use that client by default. Conversely, `.tools(...)` and `.toolCallbacks(...)` are called on a prompt to provide additional tools for the current invocation.
 
-| Cấp cấu hình | API | Phạm vi |
+| Configuration Level | API | Scope |
 |---|---|---|
-| `ChatClient.Builder` | `defaultTools(...)` | Công cụ mặc định của client |
-| `ChatClient.Builder` | `defaultToolCallbacks(...)` | Callback mặc định của client |
-| Prompt hiện tại | `tools(...)` | Đối tượng `@Tool` được thêm cho lần gọi |
-| Prompt hiện tại | `toolCallbacks(...)` | Callback được thêm cho lần gọi |
+| `ChatClient.Builder` | `defaultTools(...)` | Default tools for the client |
+| `ChatClient.Builder` | `defaultToolCallbacks(...)` | Default callbacks for the client |
+| Current prompt | `tools(...)` | `@Tool` objects added for the invocation |
+| Current prompt | `toolCallbacks(...)` | Callbacks added for the invocation |
 
-Nếu mục tiêu là giới hạn công cụ theo từng người dùng hoặc từng nghiệp vụ, tránh đặt công cụ nhạy cảm làm mặc định trên một `ChatClient` dùng chung cho mọi caller. Có thể tạo client chuyên biệt cho một nhóm quyền ổn định, hoặc dùng một client không có công cụ mặc định rồi bổ sung callback theo từng prompt.
+If the goal is to restrict tools per user or per business flow, avoid setting sensitive tools as defaults on a `ChatClient` shared across all callers. You can create specialized clients for stable permission groups, or use a client with no default tools and attach callbacks per prompt.
 
-Đăng ký mặc định và đăng ký theo prompt có thể cùng tồn tại trong một ứng dụng. Hãy kiểm tra tập công cụ cuối cùng được gửi tới model theo phiên bản Spring AI đang dùng và tránh trùng tên công cụ giữa các nguồn đăng ký.
+Default registration and per-prompt registration can coexist in the same application. Verify the final tool set sent to the model for the Spring AI version you are using and avoid duplicate tool names across registration sources.
 
-## 6. Chọn callback dựa trên quyền của người gọi
+## 6. Selecting callbacks based on caller permissions
 
-Không nên để mô hình tự quyết định người dùng có quyền sử dụng công cụ nào. Ứng dụng phải xác thực người gọi trước, sau đó dùng chính sách phía máy chủ để chọn callback cho prompt.
+Do not let the model decide which tools a user is allowed to use. The application must authenticate the caller first, then use a server-side policy to select callbacks for the prompt.
 
-Ví dụ, một policy service trả về danh sách callback mà principal được phép dùng:
+For example, a policy service returns the list of callbacks that a principal is permitted to use:
 
 ```java
 public interface ToolAccessPolicy {
@@ -207,7 +207,7 @@ public interface ToolAccessPolicy {
 }
 ```
 
-Assistant chọn callback trước khi gọi mô hình:
+The assistant selects callbacks before calling the model:
 
 ```java
 @Service
@@ -238,133 +238,133 @@ public class SupportAssistant {
 }
 ```
 
-`AuthenticatedPrincipal` phải được tạo từ cơ chế xác thực của ứng dụng, chẳng hạn Spring Security. Không dựng principal từ tên, role hoặc tenant do người dùng ghi trong prompt. `ToolAccessPolicy` phải kiểm tra quyền dựa trên nguồn tin cậy và trả về đúng các callback được phép.
+`AuthenticatedPrincipal` must be constructed from the application's authentication mechanism, such as Spring Security. Do not build the principal from a name, role, or tenant that the user wrote in the prompt. `ToolAccessPolicy` must check permissions against a trusted source and return only the allowed callbacks.
 
-Nếu danh sách rỗng, prompt không nhận thêm callback từ policy. Nếu client có công cụ mặc định, những công cụ mặc định đó vẫn thuộc cấu hình của client; do vậy, muốn kiểm soát tập công cụ hoàn toàn theo request, hãy sử dụng client không mang các callback mặc định có giới hạn quyền.
+If the list is empty, the prompt receives no additional callbacks from the policy. If the client has default tools, those defaults still belong to the client configuration; therefore, to control the tool set strictly per request, use a client that carries no permission-restricted default callbacks.
 
-## 7. Không nhầm việc mô hình chọn tool với việc cấp quyền
+## 7. Do not confuse tool selection by the model with authorization
 
-Việc chỉ cung cấp callback được phép là một lớp giới hạn hữu ích, nhưng chưa thay thế phân quyền tại service. Một callback có thể được gọi bởi nhiều assistant, hoặc một request có thể chứa dữ liệu do mô hình tự suy luận. Vì vậy, service vẫn cần xác minh quyền mỗi lần thực thi.
+Providing only permitted callbacks is a useful boundary layer, but it does not replace authorization in the service. A callback may be invoked by multiple assistants, or a request may contain data inferred by the model. Therefore, the service must still verify permissions on every execution.
 
-Ví dụ, `lookup_inventory` có thể chỉ được cung cấp cho nhân viên kho. Khi callback được gọi, service vẫn phải kiểm tra người dùng có quyền xem kho được yêu cầu và SKU thuộc phạm vi dữ liệu mà người dùng được phép truy cập hay không.
+For example, `lookup_inventory` may be provided only to warehouse staff. When the callback runs, the service must still check whether the user is allowed to view the requested warehouse and whether the SKU falls within the data scope the user may access.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Xác thực principal trước khi chọn callback.
-- Chọn callback bằng policy phía máy chủ, không dựa vào lời mô hình tự nhận mình có quyền.
-- Kiểm tra quyền ở cấp chức năng, tenant và tài nguyên trong service.
-- Coi mọi arguments do mô hình tạo là đầu vào không đáng tin cậy.
-- Không đưa callback quản trị hoặc callback có tác động phụ vào prompt của caller không đủ quyền.
-- Với công cụ ghi/xóa/thanh toán, yêu cầu xác nhận hoặc phê duyệt phù hợp và bảo vệ khỏi thực thi trùng.
+- Authenticate the principal before selecting callbacks.
+- Select callbacks via a server-side policy, not based on the model claiming it has permission.
+- Enforce permissions at the function, tenant, and resource levels inside the service.
+- Treat all arguments generated by the model as untrusted input.
+- Do not include administrative callbacks or callbacks with side effects in prompts for insufficiently privileged callers.
+- For write, delete, or payment tools, require appropriate confirmation or approval and guard against duplicate execution.
 
-Prompt injection có thể khiến mô hình cố yêu cầu một công cụ hoặc đối số ngoài mục đích ban đầu. Nếu callback không được cung cấp, mô hình không thể gọi callback đó qua lượt này; nếu callback được cung cấp, service vẫn phải kiểm tra quyền và dữ liệu trước khi thực thi.
+Prompt injection can cause the model to attempt requesting a tool or arguments outside the original intent. If the callback is not provided, the model cannot invoke it in that turn; if the callback is provided, the service must still validate permissions and data before executing.
 
-## 8. Kết hợp `ToolContext` với callback theo từng prompt
+## 8. Combining `ToolContext` with per-prompt callbacks
 
-Đối số công khai và context tin cậy có nguồn khác nhau. Ví dụ, mô hình có thể sinh `sku` và `warehouseCode`, còn ứng dụng lấy `tenantId` từ principal đã xác thực.
+Public arguments and trusted context come from different sources. For example, the model can produce `sku` and `warehouseCode`, while the application supplies `tenantId` from the authenticated principal.
 
-Khi gọi `ChatClient`, ứng dụng có thể truyền context cho lượt tool calling:
+When calling `ChatClient`, the application can pass context for the tool-calling turn:
 
 ```java
 chatClient.prompt()
-    .user("Tra cứu SKU KB-104 tại kho HN-01")
+    .user("Look up SKU KB-104 at warehouse HN-01")
     .toolContext(Map.of("tenantId", principal.tenantId()))
     .toolCallbacks(inventoryLookupTool)
     .call()
     .content();
 ```
 
-Với phương thức `@Tool` cần nhận context, có thể khai báo `ToolContext` như tham số đặc biệt theo hỗ trợ của Spring AI:
+For a `@Tool` method that needs context, you can declare `ToolContext` as a special parameter as supported by Spring AI:
 
 ```java
-@Tool(description = "Tra cứu tồn kho trong tenant hiện tại")
+@Tool(description = "Look up inventory within the current tenant")
 public InventoryLookupResult lookupInventory(
-        @ToolParam(description = "Mã SKU") String sku,
-        @ToolParam(description = "Mã kho") String warehouseCode,
+        @ToolParam(description = "SKU code") String sku,
+        @ToolParam(description = "Warehouse code") String warehouseCode,
         ToolContext toolContext) {
 
     String tenantId = (String) toolContext.getContext().get("tenantId");
     if (tenantId == null || tenantId.isBlank()) {
-        throw new IllegalStateException("Thiếu tenant context");
+        throw new IllegalStateException("Missing tenant context");
     }
 
     return inventoryService.lookup(tenantId, sku, warehouseCode);
 }
 ```
 
-`ToolContext` được cung cấp từ phía ứng dụng và không phải trường mà mô hình cần sinh trong JSON arguments. Với `FunctionToolCallback` có chữ ký `Function<I, O>` đơn giản, function không tự nhận tham số `ToolContext`; nếu cần context trong function, hãy dùng biến thể context-aware được phiên bản Spring AI đang sử dụng hỗ trợ hoặc tạo adapter phù hợp. Không giả định `.toolContext(...)` tự động truyền context vào mọi kiểu callback.
+`ToolContext` is supplied by the application and is not a field the model needs to generate in JSON arguments. With a `FunctionToolCallback` using a simple `Function<I, O>` signature, the function does not automatically receive a `ToolContext` parameter; if you need context in a function, use the context-aware variant supported by your Spring AI version or create a suitable adapter. Do not assume `.toolContext(...)` automatically passes context into every callback type.
 
-Chỉ truyền dữ liệu cần thiết. Không đưa password, access token hoặc secret vào context nếu callback không cần chúng. Context cũng không thay thế việc service kiểm tra quyền trên tài nguyên cụ thể.
+Pass only the necessary data. Do not place passwords, access tokens, or secrets into the context if the callback does not need them. Context also does not replace resource-level authorization checks in the service.
 
-## 9. Công cụ theo từng lượt trong hội thoại nhiều vòng
+## 9. Tools per turn in multi-round conversations
 
-Một lần gọi `ChatClient` có thể trải qua nhiều bước: mô hình yêu cầu tool, ứng dụng thực thi, gửi kết quả về mô hình và mô hình tiếp tục trả lời hoặc yêu cầu công cụ khác. Khi Spring AI quản lý vòng tool calling tự động, các callback đã đăng ký cho prompt đó được dùng trong quá trình xử lý của lượt gọi.
+A single `ChatClient` call can go through multiple steps: the model requests a tool, the application executes it, sends the result back to the model, and the model continues answering or requests another tool. When Spring AI manages the automatic tool-calling loop, the callbacks registered for that prompt are used during the processing of that call.
 
-Nếu ứng dụng tạo một prompt mới cho lượt hội thoại tiếp theo, hãy chọn và cung cấp lại tập công cụ cho prompt mới. Việc lưu lịch sử hội thoại hoặc bật chat memory không đồng nghĩa với việc callback theo prompt trước được giữ lại như quyền mặc định cho các lượt sau.
+If the application builds a new prompt for the next conversation turn, select and provide the tool set again for the new prompt. Saving conversation history or enabling chat memory does not mean callbacks from the previous prompt are retained as default permissions for subsequent turns.
 
-Điều này quan trọng với quyền truy cập: principal hoặc quyền có thể thay đổi giữa các lượt. Ứng dụng nên xác thực lại theo request hiện tại và chọn callback theo chính sách hiện hành, thay vì tin rằng người dùng vẫn có quyền giống lượt trước.
+This matters for access control: the principal or permissions can change between turns. The application should re-authenticate against the current request and select callbacks according to the active policy, rather than assuming the user still has the same permissions as in the previous turn.
 
-Khi một phản hồi yêu cầu nhiều tool call, chỉ cung cấp các callback mà ứng dụng đã cho phép trong lượt đó. Việc thực thi song song hay tuần tự phụ thuộc quan hệ giữa các công cụ và cấu hình điều phối. Chỉ chạy song song khi các thao tác độc lập và an toàn khi đồng thời. Đặt giới hạn số vòng, timeout và kích thước kết quả để tránh chu trình gọi công cụ kéo dài không kiểm soát.
+When a response requests multiple tool calls, provide only the callbacks the application permitted for that turn. Whether execution is parallel or sequential depends on the relationship between the tools and orchestration configuration. Run in parallel only when the operations are independent and safe to execute concurrently. Set round limits, timeouts, and result size bounds to prevent uncontrolled tool-calling loops.
 
-## 10. Tránh tên công cụ trùng và tập công cụ quá rộng
+## 10. Avoiding duplicate tool names and overly broad tool sets
 
-Tên công cụ là định danh được dùng để ánh xạ tool call tới callback. Trong tập công cụ cuối cùng của một prompt, mỗi tên cần phân giải rõ ràng.
+The tool name is the identifier used to map a tool call to a callback. Within the final tool set of a prompt, each name must resolve unambiguously.
 
-Nếu `defaultToolCallbacks(...)` đã cung cấp `lookup_inventory`, không nên thêm một callback khác có cùng tên bằng `.toolCallbacks(...)` trong cùng prompt. Nếu có hai nghiệp vụ khác nhau, hãy đặt tên rõ ràng như `lookup_inventory` và `lookup_order_status`.
+If `defaultToolCallbacks(...)` already provides `lookup_inventory`, do not add another callback with the same name via `.toolCallbacks(...)` in the same prompt. If there are two distinct operations, give them clear names such as `lookup_inventory` and `lookup_order_status`.
 
-Không cần đưa tất cả công cụ của toàn hệ thống vào một prompt. Một tập công cụ nhỏ và có mô tả tốt giúp mô hình lựa chọn dễ hơn, giảm nguy cơ gọi nhầm và thu hẹp bề mặt thực thi mà ứng dụng phải bảo vệ.
+There is no need to place every tool in the entire system into a single prompt. A small, well-described tool set makes it easier for the model to choose accurately, lowers the risk of misinvocation, and narrows the execution surface the application must protect.
 
-## 11. Xử lý khi không có công cụ phù hợp
+## 11. Handling when no suitable tool exists
 
-Không phải câu hỏi nào cũng cần tool call. Nếu danh sách callback theo policy rỗng, ứng dụng có thể gọi mô hình mà không thêm công cụ; mô hình sẽ trả lời từ nội dung prompt và kiến thức sẵn có. Với những câu hỏi đòi hỏi dữ liệu cập nhật, ứng dụng nên hướng dẫn mô hình nói rõ giới hạn nếu không có nguồn dữ liệu được phép.
+Not every question requires a tool call. If the policy-selected callback list is empty, the application can call the model without adding tools; the model will answer from the prompt content and existing knowledge. For questions requiring up-to-date data, the application should instruct the model to state its limitation clearly if no authorized data source is available.
 
-Nếu có callback nhưng mô hình không chọn công cụ, đó có thể là hành vi đúng nếu câu hỏi không cần tra cứu. Không ép mô hình gọi tool cho mọi câu hỏi bằng cách đưa mô tả công cụ quá rộng hoặc prompt chỉ thị không phù hợp.
+If callbacks are present but the model does not select any tool, that may be the right behavior when the question needs no lookup. Do not force the model to call a tool for every question by writing overly broad tool descriptions or inappropriate prompt instructions.
 
-Nếu người dùng yêu cầu một thao tác mà policy không cấp callback, ứng dụng có thể trả lời rằng thao tác không khả dụng hoặc người dùng cần quyền phù hợp. Không yêu cầu mô hình tự tạo callback hoặc đoán tên công cụ khác.
+If the user requests an operation for which the policy grants no callback, the application can reply that the action is unavailable or that the user needs appropriate permissions. Do not ask the model to invent a callback or guess another tool name.
 
-## 12. Kiểm thử việc cung cấp công cụ theo từng lần gọi
+## 12. Testing per-invocation tool provision
 
-Nên kiểm thử ba phần riêng biệt.
+Test three parts separately.
 
-**Kiểm thử policy:** với principal có quyền kho, policy trả callback tồn kho; principal chỉ có quyền hỗ trợ đơn hàng không nhận callback tồn kho; principal không có quyền nhận danh sách rỗng hoặc tập công cụ công khai phù hợp.
+**Policy tests:** for a principal with warehouse permissions, the policy returns the inventory callback; a principal with only order-support permissions does not receive the inventory callback; an unprivileged principal receives an empty list or only the appropriate public tools.
 
-**Kiểm thử prompt:** dùng model giả hoặc ChatModel test double để kiểm tra request gửi đi có đúng tên và schema của callback mong đợi. Xác nhận prompt khác qua cùng `ChatClient` không nhận callback đã thêm ở prompt trước.
+**Prompt tests:** use a mock model or `ChatModel` test double to inspect that the outgoing request contains the expected callback names and schemas. Verify that a subsequent prompt through the same `ChatClient` does not receive callbacks added on an earlier prompt.
 
-**Kiểm thử thực thi:** mô phỏng tool call hợp lệ và không hợp lệ, xác nhận callback gọi service đúng đối số, `ToolContext` được lấy từ ứng dụng và service từ chối truy cập trái phép.
+**Execution tests:** simulate valid and invalid tool calls, verify the callback invokes the service with the expected arguments, `ToolContext` is supplied by the application, and the service rejects unauthorized access.
 
-Ma trận kiểm thử cơ bản:
+Basic test matrix:
 
-| Trường hợp | Tập công cụ mong đợi | Kết quả mong đợi |
+| Case | Expected Tool Set | Expected Outcome |
 |---|---|---|
-| Nhân viên kho hỏi tồn kho | `lookup_inventory` | Có thể tra cứu theo SKU/kho được phép |
-| Nhân viên hỗ trợ hỏi giao hàng | `lookup_order_status` | Không thấy công cụ tồn kho nếu không cần |
-| Caller không có quyền tra cứu | Không có callback nhạy cảm | Không thể thực hiện thao tác |
-| Hai prompt liên tiếp cần hai nhóm công cụ khác nhau | Mỗi prompt nhận tập riêng | Không rò công cụ từ prompt trước |
-| Callback được cung cấp nhưng SKU thuộc kho ngoài phạm vi | Có callback tồn kho | Service từ chối truy cập tài nguyên |
-| Mô hình không yêu cầu tool | Callback vẫn được công bố | Không thực thi service ngoài yêu cầu |
-| Prompt có callback trùng tên | Không hợp lệ về cấu hình | Phát hiện xung đột trước khi chạy |
+| Warehouse staff asks about stock | `lookup_inventory` | Can look up permitted SKU/warehouse |
+| Support staff asks about delivery | `lookup_order_status` | Does not see inventory tool if not needed |
+| Caller without lookup permission | No sensitive callbacks | Cannot perform the operation |
+| Two consecutive prompts needing different tool groups | Each prompt gets its own set | No tool leakage from the previous prompt |
+| Callback provided but SKU belongs to out-of-scope warehouse | Inventory callback present | Service denies access to the resource |
+| Model does not request a tool | Callback is still advertised | Service is not executed unrequested |
+| Prompt has callbacks with duplicate names | Invalid configuration | Conflict detected before running |
 
-## 13. Lỗi thường gặp
+## 13. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Công cụ không xuất hiện với mô hình | Quên gọi `.tools(...)` hoặc `.toolCallbacks(...)` trên prompt và không có default | Đăng ký callback cho đúng lượt gọi |
-| Công cụ xuất hiện trong mọi prompt | Được cấu hình bằng `defaultTools` hoặc `defaultToolCallbacks` trên client dùng chung | Chuyển sang đăng ký theo prompt hoặc client chuyên biệt |
-| Prompt sau vẫn dùng nhầm tập công cụ | Tái sử dụng danh sách callback đã lưu theo caller hoặc mặc định quá rộng | Tính lại tập callback theo principal ở mỗi request |
-| Spring báo nhiều bean cùng kiểu | Inject `ToolCallback` mà không phân biệt bean | Dùng `@Qualifier` hoặc inject danh sách có chủ đích |
-| Tool name bị trùng | Hai callback khác nhau dùng cùng tên trong tập prompt | Đặt tên duy nhất và kiểm tra tập công cụ cuối cùng |
-| Người dùng gọi được công cụ ngoài quyền | Chỉ dựa vào mô tả hoặc prompt để phân quyền | Chọn callback bằng policy server và kiểm tra quyền trong service |
-| Tenant bị lẫn giữa request | Lưu context trong field hoặc capture khi tạo singleton | Truyền context theo request, không giữ state người dùng trong callback |
-| Tool call chạy nhiều vòng quá lâu | Không có giới hạn vòng, timeout hoặc kích thước kết quả | Đặt ngân sách điều phối và timeout rõ ràng |
+| Tool does not appear to the model | Forgot to call `.tools(...)` or `.toolCallbacks(...)` on the prompt and no defaults exist | Register the callback for the intended invocation |
+| Tool appears in every prompt | Configured via `defaultTools` or `defaultToolCallbacks` on a shared client | Switch to per-prompt registration or a specialized client |
+| Next prompt still uses the wrong tool set | Reusing a cached callback list per caller or overly broad defaults | Recompute the callback set per principal on each request |
+| Spring reports multiple beans of the same type | Injecting `ToolCallback` without distinguishing beans | Use `@Qualifier` or inject a list deliberately |
+| Duplicate tool names | Two different callbacks share the same name in a prompt's tool set | Assign unique names and inspect the final tool set |
+| User invokes an out-of-scope tool | Relying solely on descriptions or prompts for authorization | Select callbacks via server policy and check permissions in the service |
+| Tenant leaks across requests | Storing context in a field or capturing it when creating a singleton | Pass context per request; do not hold user state in callbacks |
+| Tool calling runs too many rounds for too long | No round limit, timeout, or result size limit | Set explicit orchestration budgets and timeouts |
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- `.tools(...)` cung cấp đối tượng chứa phương thức `@Tool` cho prompt hiện tại.
-- `.toolCallbacks(...)` cung cấp các callback đã tạo sẵn cho prompt hiện tại.
-- `defaultTools(...)` và `defaultToolCallbacks(...)` đặt công cụ mặc định ở cấp `ChatClient.Builder`; dùng chúng khi công cụ phù hợp với mọi prompt của client.
-- Muốn giới hạn công cụ theo caller hoặc nghiệp vụ, xác thực và chọn callback ở phía máy chủ trước mỗi lần gọi.
-- `ToolContext` truyền dữ liệu tin cậy do ứng dụng tạo; nó tách biệt với arguments do mô hình sinh và không thay thế phân quyền.
-- Công cụ theo prompt không tự động trở thành quyền mặc định cho prompt tiếp theo; hãy chọn lại tập công cụ ở mỗi request.
-- Service phải xác thực dữ liệu và quyền mỗi lần callback chạy, kể cả khi callback chỉ được cung cấp cho nhóm người dùng đã xác thực.
+- `.tools(...)` provides objects containing `@Tool` methods for the current prompt.
+- `.toolCallbacks(...)` provides pre-built callbacks for the current prompt.
+- `defaultTools(...)` and `defaultToolCallbacks(...)` set default tools at the `ChatClient.Builder` level; use them when tools fit every prompt of that client.
+- To restrict tools by caller or business flow, authenticate and select callbacks on the server side before each call.
+- `ToolContext` carries trusted application-created data; it is separate from model-generated arguments and does not replace authorization.
+- Per-prompt tools do not automatically become default permissions for the next prompt; re-select the tool set on every request.
+- Services must validate data and permissions every time a callback runs, even when the callback is provided only to authenticated user groups.
 
-Khi xây dựng assistant có nhiều nghiệp vụ, hãy để `ChatClient` dùng chung không mang các công cụ nhạy cảm làm mặc định. Ở mỗi request, xác thực principal, chọn callback theo policy, thêm chúng bằng `.tools(...)` hoặc `.toolCallbacks(...)`, truyền context tin cậy nếu cần và kiểm thử tập công cụ cuối cùng cùng hành vi service.
+When building a multi-domain assistant, keep a shared `ChatClient` free of sensitive tools by default. On each request, authenticate the principal, select callbacks via policy, attach them with `.tools(...)` or `.toolCallbacks(...)`, pass trusted context if needed, and test both the final tool set and service behavior.

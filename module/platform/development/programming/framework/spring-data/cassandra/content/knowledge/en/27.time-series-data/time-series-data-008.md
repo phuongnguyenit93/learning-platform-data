@@ -1,87 +1,87 @@
-# Tổng hợp trước theo cửa sổ phục vụ truy vấn thống kê
+# Windowed Pre-Aggregation for Statistical Queries
 
-Với **Spring Data Cassandra**, việc ghi từng sự kiện đo đạc rất tự nhiên: thiết bị gửi nhiệt độ, hệ thống nhận click hoặc dịch vụ phát sinh một log có thời điểm. Nhưng khi dashboard hỏi **“trung bình mỗi giờ trong bảy ngày”, “tổng giao dịch hôm qua”** hoặc **“số lần lỗi theo cửa sổ năm phút”**, đọc lại hàng triệu event rồi tính toán trên mỗi request thường không còn phù hợp.
+With **Spring Data Cassandra**, writing individual measurement events is natural: devices send temperatures, systems record clicks, or services emit timestamped logs. Yet when dashboards ask **“hourly averages over seven days”, “yesterday's transaction total”**, or **“error counts in five-minute windows”**, scanning millions of raw events and aggregating on every request is rarely viable.
 
-**Tổng hợp trước theo cửa sổ** (*windowed pre-aggregation*) là cách biến dòng sự kiện chi tiết thành các bản ghi thống kê có phạm vi thời gian rõ ràng: một dòng cho mỗi giờ, mỗi năm phút hoặc mỗi ngày, tùy hợp đồng truy vấn. Trong Apache Cassandra, cách làm này đặc biệt hữu ích vì cơ sở dữ liệu được thiết kế **theo đường truy cập và partition key**: Cassandra không phải một kho OLAP có thể tùy ý `GROUP BY` trên toàn cluster với chi phí thấp.
+**Windowed pre-aggregation** transforms detailed event streams into statistical records with explicit time scopes: one row per hour, per five minutes, or per day, depending on the query contract. In Apache Cassandra, this technique is especially valuable because the database is designed **around access paths and partition keys**: Cassandra is not an OLAP warehouse capable of cheap arbitrary cluster-wide `GROUP BY` queries.
 
-Bài học thuộc chương **Dữ liệu thời gian** của module `SPRING_DATA_CASSANDRA`. Ta sẽ thiết kế bảng sự kiện gốc và bảng tổng hợp, phân biệt *event time* với *processing time*, chọn cửa sổ, xử lý sự kiện trễ và trùng, ghi snapshot thống kê an toàn, đọc qua `CqlTemplate`/Spring Data và đánh giá hiệu năng, tính nhất quán, paging cùng vòng đời dữ liệu.
+This lesson belongs to the **Time-Series Data** chapter of the `SPRING_DATA_CASSANDRA` module. We will design both the raw event table and the summary table, distinguish *event time* from *processing time*, select windows, handle late and duplicate events, publish statistical snapshots safely, read via `CqlTemplate`/Spring Data, and evaluate performance, consistency, paging, and data lifecycle.
 
-## 1. Vì sao thống kê thời gian cần bảng đọc riêng?
+## 1. Why Do Time-Based Statistics Need a Dedicated Read Table?
 
-Giả sử một tenant có hàng nghìn thiết bị. Mỗi thiết bị gửi một mẫu nhiệt độ mỗi giây. Một màn hình cần biểu đồ **24 điểm theo giờ** của một thiết bị trong ngày UTC, kèm số mẫu, tổng giá trị, nhỏ nhất, lớn nhất và trung bình.
+Suppose a tenant has thousands of devices. Each device sends one temperature sample per second. A screen needs a chart of **24 hourly points** for one device on a UTC day, showing sample count, sum, minimum, maximum, and average.
 
-Hai chiến lược:
+Two strategies:
 
-| Chiến lược | Truy vấn đọc dữ liệu gì? | Chi phí chính |
+| Strategy | What Does the Query Read? | Primary Cost |
 | --- | --- | --- |
-| **Tính lúc đọc** | Toàn bộ event thô trong 24 giờ, rồi `count/sum/min/max` ở service | Số hàng và bytes tỷ lệ với số event; CPU đọc/tổng hợp lặp lại |
-| **Tổng hợp trước** | Tối đa 24 hàng hourly summary đã materialize | Phát sinh xử lý và ghi bổ sung trong pipeline; cần đối soát cập nhật |
+| **Compute on read** | All raw events over 24 hours, then `count/sum/min/max` in service | Rows and bytes scale with event count; repeated read/aggregation CPU |
+| **Pre-aggregate** | At most 24 materialized hourly summary rows | Extra pipeline processing and writes; update reconciliation required |
 
-Nếu thiết bị phát một mẫu/giây, một ngày có thể chứa **86.400 mẫu**, trong khi biểu đồ theo giờ chỉ cần **24 điểm**. Đây là ví dụ để hiểu số lượng hàng, **không phải benchmark tốc độ Cassandra**: hiệu năng còn phụ thuộc partition size, cấu trúc SSTable, replication, số thiết bị và tải đồng thời.
+If a device emits one sample/second, a single day holds **86,400 samples**, while an hourly chart only needs **24 points**. This example illustrates row counts, **not a Cassandra speed benchmark**: actual performance also depends on partition size, SSTable structure, replication, device counts, and concurrent load.
 
-Tổng hợp trước **không tự giảm chi phí ingest**; dữ liệu vẫn phải được đọc/xử lý ít nhất một lần để tính số liệu. Lợi ích chính là chuyển phép tính lặp của mỗi người xem dashboard sang một **pipeline có thể điều độ**, phục vụ nhiều request từ cùng kết quả đã tính.
+Pre-aggregation **does not reduce ingest work by itself**; data must still be read/processed at least once to compute metrics. The main win is shifting repeated calculations away from every dashboard viewer into a **schedulable pipeline**, serving many requests from the same precomputed results.
 
 ```mermaid
 flowchart LR
-    P["Sensor / event producer"] --> S["Nguồn event bền vững"]
-    S --> RAW["Raw event table theo device + ngày"]
+    P["Sensor / event producer"] --> S["Durable event source"]
+    S --> RAW["Raw event table by device + day"]
     S --> AGG["Window aggregator + dedup / checkpoint"]
     AGG --> HOURLY["Hourly aggregate read model"]
     HOURLY --> API["Spring Data Cassandra / CqlTemplate"]
-    API --> UI["Dashboard 24 điểm / thống kê"]
-    RAW -. "Replay hoặc backfill có kiểm soát" .-> AGG
+    API --> UI["24-point dashboard / statistics"]
+    RAW -. "Controlled replay or backfill" .-> AGG
 ```
 
-Một **read model tổng hợp** là dữ liệu phái sinh. Nên xác định rõ đâu là **nguồn sự thật** có thể tái dựng và đâu là bảng tối ưu cho truy vấn. Chỉ có counter hoặc bảng summary mà không còn event/nguồn chuẩn thì rất khó điều tra số liệu bị cộng trùng hoặc bỏ sót sau lỗi mạng.
+An **aggregated read model** is derived data. Clearly distinguish the **source of truth** capable of rebuilding state from the tables optimized for queries. Having only counters or summary tables with no canonical event source makes investigating double counts or missing increments after network failures nearly impossible.
 
-## 2. Chọn đúng loại cửa sổ thời gian
+## 2. Choosing the Right Time Window Type
 
-Một *window* được định nghĩa bởi **ranh giới thời gian** và quy tắc gán event vào window.
+A *window* is defined by **time boundaries** and the rule assigning events to windows.
 
-| Kiểu cửa sổ | Ví dụ | Cách lưu/đọc |
+| Window Type | Example | Storage/Read Pattern |
 | --- | --- | --- |
-| **Tumbling** (không chồng lấn) | `[10:00,11:00)`, `[11:00,12:00)` | Mỗi event thuộc **đúng một cửa sổ giờ**, dễ cộng dồn và rollup |
-| **Hopping** (bước nhảy nhỏ hơn độ dài) | Cửa sổ 60 phút, cập nhật mỗi 15 phút | Một event có thể thuộc nhiều cửa sổ; cần tính chi phí nhân bản |
-| **Sliding** (trượt theo thời điểm truy vấn) | “60 phút gần nhất” tại 10:37 | Có thể đọc các bucket phút và cộng lại; cần xử lý phần cửa sổ biên |
-| **Session** | Gom event tới khi im lặng 30 phút | Ranh giới phụ thuộc dòng dữ liệu, khó hơn khi event đến trễ |
+| **Tumbling** (non-overlapping) | `[10:00,11:00)`, `[11:00,12:00)` | Each event belongs to **exactly one hour window**; easy to sum and roll up |
+| **Hopping** (step smaller than length) | 60-minute window updated every 15 minutes | An event can belong to multiple windows; factor in duplication cost |
+| **Sliding** (slides relative to query time) | “Last 60 minutes” at 10:37 | Can read minute buckets and sum them; boundary edges need handling |
+| **Session** | Group events until 30 minutes of inactivity | Data-driven boundaries; harder with late-arriving events |
 
-Bài này lấy **tumbling hourly windows theo UTC** làm thiết kế chính. Mỗi window dùng khoảng **nửa mở** `[start, end)`: mốc bắt đầu được tính, mốc kết thúc thuộc window kế tiếp. Nhờ vậy một event đúng `11:00:00Z` không bị đếm vào cả giờ 10 lẫn giờ 11.
+This lesson uses **UTC tumbling hourly windows** as the primary design. Each window uses a **half-open** interval `[start, end)`: the start timestamp is included, and the end timestamp belongs to the next window. Thus an event at exactly `11:00:00Z` is never counted in both hour 10 and hour 11.
 
-Một truy vấn cần “60 phút gần nhất” tại `10:37` **không tương đương** đọc nguyên hai hourly buckets `09:00` và `10:00`; kết quả đó bao gồm dữ liệu ngoài khoảng `[09:37,10:37)`. Nếu yêu cầu chính xác đến phút, nên lưu bucket phút, đọc event ở rìa hoặc dùng pipeline sliding window được thiết kế riêng.
+A query wanting “the last 60 minutes” at `10:37` **is not equivalent** to reading the full `09:00` and `10:00` hourly buckets; that includes data outside `[09:37,10:37)`. When minute-exact precision is required, store minute buckets, read raw edge events, or build a dedicated sliding-window pipeline.
 
-### Cách chọn độ rộng window
+### How to Choose Window Width
 
-- **Độ phân giải UI:** biểu đồ 24 điểm/ngày → bucket giờ là ứng viên rõ ràng.
-- **Độ trễ cập nhật:** cảnh báo lỗi trong năm phút cần bucket nhỏ hoặc pipeline streaming riêng.
-- **Tần suất và hot key:** quá nhiều mutation tới một window duy nhất có thể tạo contention.
-- **Số hàng trả về:** một năm theo bucket phút ≈ 525.600 hàng cho mỗi chuỗi; không nên mặc định một API đọc hết.
-- **Độ trễ event:** event đến sau nhiều giờ có thể yêu cầu sửa window cũ, kéo theo rollup ngày/tháng.
-- **Retention:** độ phân giải cao giữ ít ngày, độ phân giải thấp có thể giữ lâu hơn.
+- **UI resolution:** a 24-point/day chart → hourly buckets are an obvious candidate.
+- **Update latency:** error alerts within five minutes need smaller buckets or a dedicated streaming pipeline.
+- **Frequency and hot keys:** too many mutations targeting a single window can cause contention.
+- **Returned row count:** one year of minute buckets ≈ 525,600 rows per series; never let one API call read all of them by default.
+- **Event lateness:** events arriving hours late may require revising older windows and cascading to daily/monthly rollups.
+- **Retention:** keep fine granularity for fewer days, coarser granularity for longer.
 
-Không có bucket tối ưu cho mọi use case. Bắt đầu bằng **hợp đồng truy vấn và SLA**, rồi chọn loại và kích thước window phù hợp.
+There is no single optimal bucket for all use cases. Start from the **query contract and SLA**, then pick the appropriate window type and width.
 
-## 3. Event time khác processing time
+## 3. Event Time Differs from Processing Time
 
-Giả sử thiết bị đo lúc **10:59:58Z** nhưng mất mạng, đến **11:03:20Z** mới gửi. Event nên thuộc cửa sổ nào?
+Suppose a device measures at **10:59:58Z**, loses network connectivity, and only delivers at **11:03:20Z**. Which window should the event belong to?
 
-- Theo **event time**: cửa sổ `[10:00,11:00)`.
-- Theo **processing time**: cửa sổ `[11:00,12:00)`.
+- By **event time**: `[10:00,11:00)`.
+- By **processing time**: `[11:00,12:00)`.
 
-Với một biểu đồ phản ánh **thời điểm đo thực**, thông thường cần dùng *event time*. Với báo cáo “số yêu cầu server xử lý ở mỗi giờ”, *processing time* có thể phù hợp. Phải viết rõ nguồn thời gian trong định nghĩa metric.
+For a chart reflecting **actual measurement time**, use *event time*. For a report on “requests processed by the server per hour”, *processing time* may fit. Document the time source explicitly in every metric definition.
 
 ```text
 10:00                    11:00                    12:00 UTC
 |-------------------------|-------------------------|
-           ^ event thực tế 10:59:58
-                                 ^ xử lý tại 11:03:20
+           ^ actual event 10:59:58
+                                 ^ processed at 11:03:20
 
-Window theo event time: [10:00, 11:00)
-Window theo processing time: [11:00, 12:00)
+Window by event time:      [10:00, 11:00)
+Window by processing time: [11:00, 12:00)
 ```
 
-### Chuẩn hóa bằng UTC, không dùng timezone mặc định
+### Standardize on UTC, Never Default Timezone
 
-Trong Java, một phép gán giờ đơn giản là:
+In Java, a simple hourly assignment looks like:
 
 ```java
 import java.time.Instant;
@@ -89,23 +89,23 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 
-Instant occurredAt = event.occurredAt(); // nguồn thời gian đã xác thực
+Instant occurredAt = event.occurredAt(); // validated time source
 Instant hourStart = occurredAt.truncatedTo(ChronoUnit.HOURS);
 LocalDate bucketDay = hourStart.atZone(ZoneOffset.UTC).toLocalDate();
 ```
 
-Mọi producer/worker/reader phải thống nhất:
+Every producer, worker, and reader must agree on:
 
-1. **Time zone của bucket**, ví dụ UTC thay vì `ZoneId.systemDefault()`.
-2. **Độ chính xác** của thời điểm: CQL `timestamp` lưu mốc ở độ chính xác millisecond; nếu event chứa nanosecond, cần chính sách làm tròn/cắt nhất quán.
-3. **Ranh giới `[start,end)`** và cách xử lý event đúng nửa đêm.
-4. **Sự kiện thiếu timestamp hoặc clock của thiết bị lệch:** reject, dùng server time hay gắn cờ chất lượng, không im lặng thay đổi định nghĩa thống kê.
+1. **Bucket timezone**, e.g., UTC rather than `ZoneId.systemDefault()`.
+2. **Timestamp precision**: CQL `timestamp` stores millisecond precision; if events contain nanoseconds, enforce a consistent rounding/truncation policy.
+3. **`[start,end)` boundaries** and midnight handling.
+4. **Missing timestamps or skewed device clocks:** reject, use server time, or attach quality flags without silently altering metric definitions.
 
-Nếu báo cáo có nghĩa “ngày địa phương của khách hàng” (ví dụ ngày tại `Asia/Ho_Chi_Minh`), đó là một hợp đồng khác. Không đổi UTC sang ngày local ngay trong đường ingest một cách tùy tiện; phải xét timezone, DST của những khu vực áp dụng và nhu cầu tái tính khi timezone cấu hình thay đổi.
+If reports mean “customer's local day” (e.g., `Asia/Ho_Chi_Minh`), that is a separate contract. Never arbitrarily convert UTC to local days inside the ingest path; consider timezones, DST where applicable, and recomputation needs when configured timezones change.
 
-## 4. Bảng lưu sự kiện gốc để truy xuất và tái dựng
+## 4. Raw Event Table for Traceability and Reconstruction
 
-Một bảng raw event theo tenant, thiết bị và ngày UTC:
+A raw event table keyed by tenant, device, and UTC day:
 
 ```sql
 CREATE TABLE sensor_event_by_device_day (
@@ -121,7 +121,7 @@ CREATE TABLE sensor_event_by_device_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Ví dụ đọc dữ liệu chi tiết để kiểm chứng một cửa sổ:
+Example reading detailed data to verify one window:
 
 ```sql
 SELECT occurred_at, event_id, metric_name, sample_value
@@ -133,15 +133,15 @@ WHERE tenant_id = ?
   AND occurred_at < ?;
 ```
 
-Truy vấn chỉ chọn một partition ngày của một thiết bị, rồi giới hạn bằng clustering key `occurred_at`. Nó **không tự lọc hiệu quả theo `metric_name`** vì đây là cột thường. Nếu một thiết bị phát nhiều metric và việc đọc từng metric riêng là đường nóng, cân nhắc đưa `metric_name` vào partition key của một bảng raw khác hoặc read model phù hợp.
+The query targets a single daily partition of one device and bounds by clustering key `occurred_at`. It **does not efficiently filter by `metric_name`** because `metric_name` is a regular column. If one device emits many metrics and reading one metric at a time is a hot path, consider placing `metric_name` in the partition key of another raw table or suitable read model.
 
-**Cần lưu ý trùng lặp:** `event_id` là thành phần clustering key nhưng primary key ở ví dụ còn gồm `occurred_at`. Hai lần gửi cùng event ID với **hai timestamp khác nhau** có thể tạo hai hàng. Nếu yêu cầu deduplicate toàn hệ, cần canonical event ID và cơ chế dedup/nguồn log đáng tin; một `INSERT` vào raw table này không tự bảo đảm event uniqueness trên mọi partition.
+**Duplicate caveat:** `event_id` is in the clustering key, yet the example primary key also includes `occurred_at`. Two submissions sharing an event ID with **two different timestamps** can create two rows. If system-wide deduplication is required, use a canonical event ID and reliable dedup/log source; an `INSERT` into this raw table alone does not guarantee event uniqueness across all partitions.
 
-Trong hệ có lưu lượng lớn, bucket ngày có thể tạo **partition quá rộng**. Khi đó phải đo kích thước partition, event/s và retention, rồi cân nhắc bucket theo giờ hoặc thêm shard có kiểm soát. Không chọn bucket chỉ dựa trên tên `time-series`.
+In high-throughput systems, daily buckets can create **overly wide partitions**. Measure partition sizes, events/s, and retention, then consider hourly buckets or controlled sharding. Never choose a bucket solely because the topic is “time-series”.
 
-## 5. Bảng tổng hợp theo giờ: read model chính
+## 5. Hourly Summary Table: Primary Read Model
 
-Giả sử dashboard truy vấn **một metric của một thiết bị trong một ngày**. Thiết kế summary theo đúng đường đọc đó:
+Suppose the dashboard queries **one metric of one device for one day**. Design the summary table directly around that read path:
 
 ```sql
 CREATE TABLE metric_hourly_by_device_day (
@@ -161,21 +161,21 @@ CREATE TABLE metric_hourly_by_device_day (
 ) WITH CLUSTERING ORDER BY (hour_start ASC);
 ```
 
-Giải thích các cột:
+Column breakdown:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `tenant_id, device_id, metric_name, bucket_day` | **Partition key ghép** định tuyến một chuỗi thống kê theo thiết bị/metric/ngày |
-| `hour_start` | **Clustering key**, mốc bắt đầu mỗi cửa sổ giờ UTC |
-| `event_count` | Số event hợp lệ, duy nhất theo định nghĩa metric |
-| `sum_value` | Tổng các mẫu số học trong window |
-| `min_value, max_value` | Cực trị trong window, không nhất thiết có khi window rỗng |
-| `source_checkpoint` | Mốc/nguồn dữ liệu mà projector đã tính, có phạm vi xác định |
-| `revision` | Phiên bản snapshot phục vụ kiểm soát ghi cạnh tranh |
+| `tenant_id, device_id, metric_name, bucket_day` | **Composite partition key** routing one metric series per device/metric/day |
+| `hour_start` | **Clustering key**, start timestamp of each UTC hourly window |
+| `event_count` | Number of valid, unique events per metric definition |
+| `sum_value` | Arithmetic sum of samples in the window |
+| `min_value, max_value` | Extrema in the window; may be absent when the window is empty |
+| `source_checkpoint` | Source offset/position processed by the projector, scoped appropriately |
+| `revision` | Snapshot version for guarding concurrent writes |
 
-Với thiết kế này, một ngày có **tối đa 24 hàng hourly** cho một tổ hợp tenant/device/metric, thay vì phải đọc mọi event gốc khi mở biểu đồ. Cột thống kê dùng `bigint`/`decimal` **thông thường**, **không phải kiểu CQL `counter`**. Vì thế projector có thể xuất bản **kết quả tuyệt đối** cho một window khi tái tính từ nguồn tin cậy.
+With this design, one day holds **at most 24 hourly rows** per tenant/device/metric combination, rather than scanning every raw event when opening a chart. Summary columns use **regular `bigint`/`decimal`**, **not CQL `counter`**. Thus, the projector can publish **absolute results** for a window when recomputing from a trusted source.
 
-Ví dụ một hàng kết quả:
+Example row:
 
 ```text
 tenant_id = tenant-a
@@ -191,9 +191,9 @@ source_checkpoint = stream-3/offset-98765
 revision = 4
 ```
 
-Giá trị trung bình của giờ này là `1500.0 / 60 = 25.0`. `source_checkpoint` chỉ là **ví dụ nhãn checkpoint**; thứ tự/khả năng so sánh giữa offsets thuộc những partition stream khác nhau phải do pipeline quy định, không dùng so sánh chuỗi ngẫu nhiên để quyết định dữ liệu nào mới hơn.
+The average for this hour is `1500.0 / 60 = 25.0`. `source_checkpoint` is merely an **example checkpoint label**; ordering and comparability of offsets across distinct stream partitions must be defined by the pipeline, never by arbitrary string comparisons to decide which data is newer.
 
-### CQL đọc theo cửa sổ trong một partition
+### CQL Window Read Within One Partition
 
 ```sql
 SELECT hour_start, event_count, sum_value,
@@ -208,11 +208,11 @@ WHERE tenant_id = ?
 LIMIT 24;
 ```
 
-Đây là query hợp với schema: **đủ toàn bộ partition key**, điều kiện range hợp lệ trên clustering key. `LIMIT 24` chỉ giới hạn số hàng trả về; không tự biến một truy vấn thiếu partition key thành hiệu quả. Nếu cần 48 giờ băng qua hai ngày UTC, service phải đọc các partition ngày liên quan và ghép kết quả theo thời gian.
+This query matches the schema: **full partition key** and valid range predicate on the clustering key. `LIMIT 24` only caps returned rows; it will not make a query missing partition keys efficient. To read 48 hours spanning two UTC days, the service must query the relevant daily partitions and merge chronologically.
 
-## 6. Lưu những thống kê nào để rollup không sai?
+## 6. Which Statistics Must Be Stored for Accurate Rollups?
 
-Với window `w`, đặt tập event hợp lệ, duy nhất là `E_w`. Các đại lượng cơ bản:
+For window `w`, let the set of valid, unique events be `E_w`. Fundamental quantities:
 
 \[
 N_w = |E_w|, \qquad
@@ -220,80 +220,80 @@ S_w = \sum_{e\in E_w} x_e, \qquad
 \bar{x}_w = \frac{S_w}{N_w}\quad(N_w>0)
 \]
 
-Ví dụ có hai giờ:
+Suppose two hours exist:
 
-| Giờ | Số mẫu `N` | Tổng `S` | Trung bình |
+| Hour | Sample Count `N` | Sum `S` | Average |
 | --- | ---: | ---: | ---: |
-| 10:00–11:00 | 60 | 1.500 | 25 |
+| 10:00–11:00 | 60 | 1,500 | 25 |
 | 11:00–12:00 | 30 | 900 | 30 |
 
-Trung bình đúng của cả hai giờ:
+True average across both hours:
 
 \[
 \bar{x}_{2h}=\frac{1500+900}{60+30}
-=\frac{2400}{90}\approx26{,}67
+=\frac{2400}{90}\approx 26.67
 \]
 
-**Không lấy `(25+30)/2 = 27,5`** nếu hai giờ có số mẫu khác nhau. Khi rollup từ giờ sang ngày, phải **cộng tổng và số mẫu rồi mới chia**, không lấy trung bình cộng đơn giản của các trung bình con.
+**Never take `(25+30)/2 = 27.5`** when the two hours have unequal sample counts. When rolling up from hours to days, **sum totals and counts first, then divide**—never average precomputed sub-averages.
 
-Các phép tổng hợp có thể gộp theo nhóm:
+Composable aggregations:
 
-| Thống kê lớn hơn | Cách gộp từ window nhỏ |
+| Higher-Level Metric | How to Roll Up from Smaller Windows |
 | --- | --- |
-| Count | Cộng `event_count` |
-| Sum | Cộng `sum_value` |
+| Count | Sum `event_count` |
+| Sum | Sum `sum_value` |
 | Average | `SUM(sum_value) / SUM(event_count)` |
-| Minimum | Lấy `MIN(min_value)` của các window có dữ liệu |
-| Maximum | Lấy `MAX(max_value)` của các window có dữ liệu |
-| Distinct users | **Không** cộng `distinct_count` nếu cùng user xuất hiện ở nhiều window |
-| Median/p95/p99 | **Không** lấy trung bình các median/p95 để có percentile chính xác |
+| Minimum | Take `MIN(min_value)` across non-empty windows |
+| Maximum | Take `MAX(max_value)` across non-empty windows |
+| Distinct users | **Never** sum `distinct_count` if the same user can appear across multiple windows |
+| Median/p95/p99 | **Never** average medians/p95s to compute exact percentiles |
 
-Các thống kê như *distinct*, percentile hoặc histogram cần **cấu trúc phái sinh có tính merge phù hợp** (ví dụ sketch/histogram có định nghĩa độ chính xác) hoặc phải tính lại từ raw events. Không hứa kết quả chính xác tuyệt đối chỉ vì mỗi window đã lưu một số `p95`.
+Metrics like *distinct* counts, percentiles, or histograms require **mergeable derived data structures** (e.g., sketches/histograms with defined error bounds) or recomputation from raw events. Never promise exact percentiles just because each window stored a `p95` number.
 
-### Sự kiện bị sửa/xóa làm cực trị khó hơn
+### Modified or Deleted Events Complicate Extrema
 
-Nếu chỉ append event mới, `min/max` có thể cập nhật từ các mẫu mới. Nhưng nếu event từng giữ giá trị nhỏ nhất bị **thu hồi hoặc sửa**, không thể suy ra `min` mới chỉ bằng cách trừ một delta khỏi số cũ. Cần tái tính cửa sổ từ nguồn hợp lệ hoặc duy trì cấu trúc dữ liệu phức tạp hơn. Đây là lý do nên có **khả năng rebuild summary**.
+If events are append-only, `min/max` can update incrementally from new samples. However, if an event that held the minimum value is **retracted or amended**, you cannot derive the new `min` by subtracting a delta from the old number. You must recompute the window from valid sources or maintain richer state—another reason to support **summary rebuilds**.
 
-## 7. Pipeline tổng hợp trước có checkpoint và ranh giới rõ
+## 7. Pre-Aggregation Pipeline with Explicit Checkpoints and Boundaries
 
-Một pipeline đáng tin cậy không chỉ lấy event rồi `UPDATE count = count + 1`. Nó cần xác định **sự kiện đã xử lý, trạng thái window và mốc đã công bố**:
+A reliable pipeline does not just grab an event and run `UPDATE count = count + 1`. It must track **processed events, window state, and published checkpoints**:
 
 ```mermaid
 flowchart TD
     E["Durable event stream / canonical events"] --> V["Validate + normalize event-time"]
-    V --> U["Deduplicate theo event_id và policy"]
-    U --> W["Gán window start UTC"]
-    W --> A["Tính count/sum/min/max"]
-    A --> P["Publish snapshot có revision/checkpoint"]
+    V --> U["Deduplicate by event_id and policy"]
+    U --> W["Assign UTC window start"]
+    W --> A["Compute count/sum/min/max"]
+    A --> P["Publish snapshot with revision/checkpoint"]
     P --> DB[("Cassandra hourly read model")]
-    DB --> Q["Query theo partition key"]
+    DB --> Q["Query by partition key"]
     Q --> UI["Dashboard"]
     E -. "Replay/backfill" .-> A
 ```
 
-Một cách triển khai có thể dùng stream processor giữ state theo key/window, batch job cho window đã đóng hoặc một worker micro-batch tái tính các cửa sổ bị tác động. Công cụ cụ thể không quan trọng bằng các bất biến:
+Implementations may use a stateful stream processor keyed by window, a batch job for closed windows, or a micro-batch worker recomputing touched windows. The exact tool matters less than these invariants:
 
-1. Event ID/khóa event phải **ổn định giữa retry**.
-2. Mỗi event hợp lệ được đưa vào **đúng window theo chính sách**.
-3. Window có **revision/checkpoint** để nhận diện kết quả đã phát hành.
-4. Khi xử lý lặp, hệ phải có cách **tái công bố cùng kết quả** hoặc đối soát mà không cộng trùng.
-5. Một window được sửa vì event đến trễ phải cập nhật các **rollup cấp cao** chịu ảnh hưởng.
-6. Việc xử lý lỗi/timeout không được âm thầm bỏ event hoặc giả định Cassandra đã ghi thành công.
+1. Event IDs/keys must remain **stable across retries**.
+2. Every valid event lands in **the exact policy-defined window**.
+3. Windows carry a **revision/checkpoint** identifying the published result.
+4. On reprocessing, the system can **republish the identical result** or reconcile without double-counting.
+5. When a window updates due to late arrivals, affected **higher-level rollups** must update too.
+6. Error/timeout handling must never silently drop events or assume Cassandra writes succeeded.
 
-**Đừng đồng nhất ACK của Cassandra với ACK của message broker.** Một pipeline có thể chết sau khi ghi summary nhưng trước khi checkpoint nguồn event; nếu phát lại một delta không idempotent, summary bị cộng hai lần. Ngược lại, checkpoint quá sớm có thể làm mất số liệu phái sinh.
+**Never equate Cassandra's ACK with the message broker's ACK.** A pipeline can crash after writing a summary but before checkpointing the event source; replaying a non-idempotent delta double-counts the summary. Conversely, checkpointing too early loses derived metrics.
 
-## 8. Tái tính và ghi snapshot tuyệt đối thay vì cộng delta mù
+## 8. Recomputing and Writing Absolute Snapshots Instead of Blind Delta Increments
 
-Giả sử window 10:00–11:00 được tính từ tập event hợp lệ có ID duy nhất:
+Suppose window 10:00–11:00 is computed from a set of valid events with unique IDs:
 
 ```text
-Batch lần 1: N=100, S=2520, revision=1, checkpoint=C1
-Batch lần 2: có event đến trễ → N=101, S=2549, revision=2, checkpoint=C2
+Batch run 1: N=100, S=2520, revision=1, checkpoint=C1
+Batch run 2: late event arrives -> N=101, S=2549, revision=2, checkpoint=C2
 ```
 
-Nếu projector ghi **giá trị tuyệt đối** `N=101,S=2549` của cùng một window vào bảng scalar thường, việc tái chạy tính toán từ cùng nguồn có thể tạo lại **cùng kết quả nghiệp vụ**. Nhưng vẫn phải bảo vệ trước **projector cũ ghi đè snapshot mới**, vì Cassandra hòa giải scalar cells theo write timestamp; không nên suy từ “batch này có checkpoint cao hơn” rằng tất cả mutation tự có thứ tự đúng.
+If the projector writes **absolute values** `N=101, S=2549` for that window into a regular scalar table, recomputing from the same source reproduces **the same business result**. Still, guard against **an older projector overwriting a newer snapshot**, since Cassandra reconciles scalar cells by write timestamp; never assume “this batch has a higher checkpoint” guarantees mutations land in order.
 
-### Tạo window lần đầu bằng conditional insert
+### Initial Window Creation with Conditional Insert
 
 ```sql
 INSERT INTO metric_hourly_by_device_day
@@ -304,7 +304,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 IF NOT EXISTS;
 ```
 
-### Sửa window với version/optimistic locking
+### Updating a Window with Version / Optimistic Locking
 
 ```sql
 UPDATE metric_hourly_by_device_day
@@ -322,19 +322,19 @@ WHERE tenant_id = ?
 IF revision = ?;
 ```
 
-Giả sử `revision` đang là 1, projector muốn công bố phiên bản 2. Nó gửi các giá trị tuyệt đối cùng `IF revision = 1`, và **phải kiểm tra `[applied]`** của LWT:
+Suppose `revision` is currently 1, and the projector wants to publish version 2. It sends absolute values with `IF revision = 1`, and **must inspect `[applied]`** from the LWT:
 
-- `true`: snapshot phiên bản mới được áp dụng theo điều kiện.
-- `false`: đã có một thay đổi cạnh tranh; đọc lại revision/checkpoint và quyết định retry hay bỏ kết quả cũ.
-- Timeout: kết quả chưa xác định; đọc và đối soát, không giả định cập nhật đã thất bại.
+- `true`: the new snapshot revision was applied conditionally.
+- `false`: a competing change occurred; re-read revision/checkpoint and decide whether to retry or discard stale state.
+- Timeout: outcome uncertain; read and reconcile rather than assuming the update failed.
 
-Đây là **mẫu conditional publish**, không phải transaction gồm nhiều window/bảng. `revision` phải được duy trì **đơn điệu theo từng key**, không đơn giản lấy `now()` của các host khác nhau. Checkpoint phải gắn với **phạm vi nguồn tương ứng**; offset của các partition stream độc lập không thể tự so sánh như một số phiên bản toàn hệ.
+This is a **conditional publish pattern**, not a multi-window/multi-table transaction. `revision` must remain **monotonic per key**—do not simply take `now()` from separate hosts. Checkpoints must align with the **exact source scope**; offsets from independent stream partitions cannot be compared directly as a global version number.
 
-Nếu tải cập nhật window rất lớn, **LWT trên mọi sự kiện** sẽ tạo contention/latency không cần thiết. Có thể gộp thay đổi trong một worker trước, giảm tần suất xuất bản snapshot và dùng một writer logic trên mỗi key/window; vẫn cần chiến lược recovery khi writer chuyển chủ.
+If window update frequency is very high, **running LWT on every event** adds unnecessary contention and latency. Buffer changes inside a worker first, publish snapshots at bounded intervals, and use one logical writer per key/window—still keeping a recovery plan for writer handovers.
 
-## 9. Dùng Cassandra counter khi thống kê gần đúng được chấp nhận
+## 9. Using Cassandra Counters When Approximate Metrics Are Acceptable
 
-Một phương án nhẹ hơn là cộng delta trực tiếp vào counter table:
+A lighter-weight option adds deltas directly into a counter table:
 
 ```sql
 CREATE TABLE metric_hour_counter_by_device_day (
@@ -350,7 +350,7 @@ CREATE TABLE metric_hour_counter_by_device_day (
 );
 ```
 
-Trong đó `sum_scaled` có thể là số nguyên đã nhân hệ số, ví dụ lưu độ C `25,34` thành `2534` theo scale 100 **nếu miền giá trị và giới hạn overflow đã được thiết kế**. Counter không có kiểu `decimal counter`; mọi non-key column trong counter table phải là counter.
+Here `sum_scaled` stores a scaled integer, such as storing `25.34` °C as `2534` (scale 100), **provided value bounds and overflow limits are designed carefully**. Counters have no `decimal counter` type; every non-key column in a counter table must be a counter.
 
 ```sql
 UPDATE metric_hour_counter_by_device_day
@@ -363,22 +363,22 @@ WHERE tenant_id = ?
   AND hour_start = ?;
 ```
 
-**Đánh đổi cốt lõi:** counter mutation **không idempotent**. Một request cộng delta đã được áp dụng nhưng bị mất ACK rồi bị retry có thể tính cùng event hai lần. Một lần `INSERT event IF NOT EXISTS` trong bảng khác rồi `UPDATE counter` vẫn **không tạo transaction atomic hai bảng**; crash giữa hai bước có thể để lại event đã ghi nhưng count chưa cập nhật.
+**Core trade-off:** counter mutations are **not idempotent**. An increment applied on the server whose ACK is lost and retried counts the same event twice. Running `INSERT event IF NOT EXISTS` in one table followed by `UPDATE counter` still **does not create a two-table atomic transaction**; crashing between steps leaves the event recorded while the count lags behind.
 
-| Đặc điểm | Snapshot scalar có version | Counter delta |
+| Property | Versioned Scalar Snapshot | Counter Delta |
 | --- | --- | --- |
-| Ghi gì? | Tổng/count tuyệt đối của một window | Thay đổi `+delta` |
-| Replay cùng tập event | Có thể rebuild và xuất bản lại có kiểm soát | Dễ tăng trùng nếu replay mutation |
-| `min/max` | Lưu được như scalar thường | Không tính trực tiếp bằng phép cộng counter |
-| TTL của giá trị tổng hợp | Có thể cấu hình theo chính sách, cần kiểm chứng cập nhật | Counter **không hỗ trợ TTL** |
-| LWT/CAS trên số đã tính | Dùng được trên bảng thường | Không dùng `IF` trực tiếp cho counter update |
-| Tải ghi | Tùy batch/window revisions; CAS có chi phí | Nhiều increment có thể tạo hot key |
+| What is written? | Absolute window total/count | `+delta` change |
+| Replay of same events | Can rebuild and republish safely | Risks double-counting if mutation replays |
+| `min/max` | Stored as regular scalars | Cannot compute directly via counter addition |
+| TTL on aggregated values | Configurable per policy (verify update behavior) | Counters **do not support TTL** |
+| LWT/CAS on computed values | Supported on regular tables | No direct `IF` conditions on counter updates |
+| Write load | Depends on batching/revisions; CAS has cost | Frequent increments can create hot keys |
 
-Nên dùng **snapshot có thể tái dựng** nếu yêu cầu chính xác cao, late events/corrections thường xuyên hoặc cần version. Counter có thể phù hợp cho metric cộng dồn chấp nhận sai số được quy định rõ, nhưng **không phải nguồn sự thật thanh toán/tồn kho/quota**.
+Prefer **rebuildable snapshots** when high accuracy, frequent late events/corrections, or versioning are required. Counters suit additive metrics with explicitly accepted error tolerances, but **never as a source of truth for billing, inventory, or quotas**.
 
-## 10. Đọc hourly summary bằng `CqlTemplate`
+## 10. Reading Hourly Summaries with `CqlTemplate`
 
-`CqlTemplate` cho phép chọn chính xác các cột summary và map trực tiếp sang DTO mà không cần lấy toàn bộ entity. Ví dụ Java Driver 4 và Spring Data Cassandra:
+`CqlTemplate` selects exact summary columns and maps directly to a DTO without loading full entities. Java Driver 4 and Spring Data Cassandra example:
 
 ```java
 import java.math.BigDecimal;
@@ -416,7 +416,7 @@ public final class HourlyMetricReader {
                 || day == null || fromInclusive == null
                 || toExclusive == null
                 || !fromInclusive.isBefore(toExclusive)) {
-            throw new IllegalArgumentException("Thông số đọc không hợp lệ");
+            throw new IllegalArgumentException("Invalid read parameters");
         }
 
         Instant dayStart = day.atStartOfDay(ZoneOffset.UTC).toInstant();
@@ -424,7 +424,7 @@ public final class HourlyMetricReader {
                 .atStartOfDay(ZoneOffset.UTC).toInstant();
         if (fromInclusive.isBefore(dayStart)
                 || toExclusive.isAfter(nextDayStart)) {
-            throw new IllegalArgumentException("Range phải thuộc một ngày UTC");
+            throw new IllegalArgumentException("Range must fall within one UTC day");
         }
 
         SimpleStatement stmt = SimpleStatement.builder(
@@ -452,11 +452,11 @@ public final class HourlyMetricReader {
 }
 ```
 
-Đây là ví dụ method hoàn chỉnh ở tầng đọc (giả sử `CqlTemplate` được Spring quản lý, keyspace/session chọn đúng và schema đã tồn tại). `tenantId` phải được xác thực theo quyền người dùng; không tin một giá trị tenant tự do từ client. `LIMIT 24` là giới hạn 24 window/hour trong ngày, còn `setPageSize(24)` chỉ là **fetch page size của driver**, không tạo cơ chế offset cho API.
+This is a complete read-layer method example (assuming `CqlTemplate` is Spring-managed, the right keyspace/session is active, and the schema exists). `tenantId` must be authorized from user permissions; never trust an unchecked tenant value from the client. `LIMIT 24` caps the 24 hourly windows in a day, while `setPageSize(24)` is only the **driver fetch page size**, not an API offset mechanism.
 
-Truy vấn băng qua ngày cần **chia thành các query theo `bucket_day`** rồi merge phía service. Không dùng `ALLOW FILTERING` để tránh điều kiện partition key.
+Queries crossing midnight must **split by `bucket_day`** and merge in the service layer. Never use `ALLOW FILTERING` to bypass partition key requirements.
 
-### Tính tổng và trung bình từ nhiều window
+### Computing Totals and Averages Across Multiple Windows
 
 ```java
 import java.math.BigDecimal;
@@ -484,11 +484,11 @@ public static Optional<WindowSummary> summarize(
 }
 ```
 
-Khi `count=0`, không nên trả `average=0` như thể đã quan sát mẫu bằng 0; hãy biểu diễn **không có dữ liệu**. Ví dụ giả định `sum_value` khác null với các window đã được ghi; pipeline phải xác minh invariant này và test dữ liệu legacy/migration.
+When `count=0`, never return `average=0` as if zero-valued samples were observed; represent **no data**. This example assumes `sum_value` is non-null on written windows; the pipeline must enforce this invariant and test legacy/migrated rows.
 
-## 11. Khi nào dùng repository và `CassandraTemplate`?
+## 11. When to Use Repositories and `CassandraTemplate`?
 
-Với Spring Data Cassandra, có thể ánh xạ bảng summary bằng `@PrimaryKeyClass` và `@Table` khi ứng dụng muốn tái sử dụng mapping/converter.
+With Spring Data Cassandra, summary tables can be mapped using `@PrimaryKeyClass` and `@Table` when the app wants reusable entity mapping/converters.
 
 ```java
 import java.io.Serializable;
@@ -523,7 +523,7 @@ public class HourlyKey implements Serializable {
     private Instant hourStart;
 
     public HourlyKey() {}
-    // Bổ sung constructor, getters/setters, equals() và hashCode().
+    // Add constructors, getters/setters, equals(), and hashCode().
 }
 ```
 
@@ -557,141 +557,141 @@ public class HourlyMetricEntity {
     private Long revision;
 
     public HourlyMetricEntity() {}
-    // Bổ sung constructor và getters/setters theo mapping thực tế.
+    // Add constructors and getters/setters per actual mapping.
 }
 ```
 
-Các đoạn trên là **khung mapping**, chưa phải source Java hoàn chỉnh. Repository có thể cung cấp các query method cho summary, nhưng `repository.save(entity)` **không tự kiểm tra version/checkpoint**. Nếu nhiều projector có thể ghi cùng window, hãy dùng conditional CQL/LWT cụ thể hoặc cơ chế optimistic locking được cấu hình và kiểm chứng trên phiên bản Spring Data Cassandra dự án.
+These snippets are **mapping skeletons**, not complete Java files. Repositories can expose query methods for summaries, yet `repository.save(entity)` **does not automatically verify versions/checkpoints**. When multiple projectors can write the same window, use explicit conditional CQL/LWT or configured optimistic locking verified against your project's Spring Data Cassandra version.
 
-Một `Long revision` bình thường chỉ là cột dữ liệu; tên `revision` không làm Spring Data tự tăng hay kiểm tra CAS. Tương tự, `CassandraTemplate` có thể giúp chọn entity bằng khóa, nhưng **không giải quyết tính idempotent của toàn pipeline sự kiện**.
+A plain `Long revision` is just a data column; naming it `revision` does not make Spring Data increment or CAS-check it automatically. Likewise, `CassandraTemplate` selects entities by key, but **does not solve end-to-end event pipeline idempotency**.
 
-## 12. Sự kiện đến trễ, đến sai thứ tự và watermark
+## 12. Late Events, Out-of-Order Arrivals, and Watermarks
 
-Một event có thể được phát lúc 10:50, đến hệ thống 11:15 hoặc thậm chí ngày hôm sau. Nếu projector đóng window ngay tại 11:00 theo đồng hồ xử lý, những event đến muộn có thể bị bỏ sót.
+An event produced at 10:50 may reach the system at 11:15 or even the next day. If the projector closes the window right at 11:00 on the processing clock, late events get missed.
 
-**Watermark** là khái niệm trong xử lý stream để thể hiện một ước lượng về **tiến độ event time** của dữ liệu đã nhận. Chẳng hạn chọn allowed lateness 10 phút: có thể công bố kết quả tạm thời của window 10:00–11:00 rồi chờ đến khi watermark vượt một ngưỡng thích hợp mới coi cửa sổ đủ ổn định theo chính sách.
+**Watermark** is a stream-processing concept estimating **event-time progress** across received data. For example, with 10 minutes of allowed lateness: you can publish provisional results for `[10:00,11:00)` and wait until the watermark crosses a threshold before considering the window settled per policy.
 
 ```text
-Window event-time:        [10:00, 11:00)
-Event nhận sớm:           10:05, 10:30, 10:59
-Event nhận tại 11:04:     occurred_at = 10:58  (đến trễ)
-Event nhận tại 11:45:     occurred_at = 10:42  (rất trễ)
+Event-time window:        [10:00, 11:00)
+Timely events:            10:05, 10:30, 10:59
+Received at 11:04:        occurred_at = 10:58  (late)
+Received at 11:45:        occurred_at = 10:42  (very late)
 
-Chính sách:
-- Trước đóng window: cập nhật bản provisional.
-- Trễ trong mức cho phép: tính lại và tăng revision.
-- Rất trễ: backfill/correction riêng hoặc reject có audit.
+Policy:
+- Before window close: update provisional version.
+- Within allowed lateness: recompute and bump revision.
+- Very late: dedicated backfill/correction or audited rejection.
 ```
 
-Watermark **không phải tính năng tự động của bảng Cassandra**. Nó thuộc pipeline xử lý event và cần được định nghĩa theo phân vùng nguồn, idle partition, khả năng reorder và chính sách nghiệp vụ. Với nhiều producer, một clock nhanh không có nghĩa mọi event ở các producer khác đều đã đến.
+Watermarks are **not an automatic Cassandra table feature**. They live in the event-processing pipeline and must be defined per source partition, idle partitions, reordering tolerance, and business policy. With multiple producers, one fast clock does not imply all events from other producers have arrived.
 
-### Công bố trạng thái provisional và final
+### Publishing Provisional and Final States
 
-Service có thể công khai metadata “đang cập nhật”/“đã chốt” bên ngoài bảng summary, hoặc thêm trạng thái thuộc kế hoạch schema nếu contract UI cần. Đừng tự mặc định rằng hàng `hour_start=10:00` đã là **final** chỉ vì đồng hồ hiện tại qua 11:00.
+The service can expose “updating”/“finalized” metadata outside the summary table, or include a status column in the schema if the UI contract requires it. Never assume `hour_start=10:00` is **final** simply because the wall clock passed 11:00.
 
-Khi một correction xuất hiện sau khi đã rollup ngày, cần:
+When a correction arrives after a daily rollup has run:
 
-1. Tái tính hourly snapshot chịu ảnh hưởng từ nguồn event.
-2. Tái tính daily summary dựa trên các hourly snapshots đúng revision hoặc trực tiếp từ nguồn chuẩn.
-3. Công bố phiên bản mới theo thứ tự an toàn, tránh dashboard trộn hourly mới với daily cũ mà không có nhãn độ mới.
-4. Có log/checkpoint để xác định công việc correction đã hoàn tất hay chưa.
+1. Recompute the affected hourly snapshot from the event source.
+2. Recompute the daily summary from updated hourly snapshots at the right revisions or directly from the canonical source.
+3. Publish new versions in a safe order so dashboards do not mix new hourly rows with stale daily totals without freshness labels.
+4. Log/checkpoint whether the correction job has completed.
 
-Nếu không hỗ trợ sửa sau hạn, phải diễn đạt rõ rằng đó là **cửa sổ được chốt theo chính sách với khả năng thiếu event trễ**, không gọi là thống kê tuyệt đối đúng trong mọi tình huống.
+If late corrections are unsupported past a cutoff, state clearly that it is a **policy-closed window potentially excluding late arrivals**, rather than claiming universally exact statistics.
 
-## 13. Rollup nhiều cấp: giờ → ngày → tháng
+## 13. Multi-Level Rollups: Hourly → Daily → Monthly
 
-Một trang lịch sử hai năm không nên đọc `24 × 365 × 2` hàng hourly mỗi lần chỉ để hiển thị hai điểm theo năm. Có thể tạo thêm các **read models tổng hợp theo cấp**:
+A two-year history page should not read `24 × 365 × 2` hourly rows on every request just to plot two annual points. Build **tiered aggregated read models**:
 
-| Độ phân giải | Ví dụ khóa truy cập | Phục vụ | Retention minh họa |
+| Resolution | Example Access Key | Purpose | Illustrative Retention |
 | --- | --- | --- | --- |
-| Raw events | Tenant + device + ngày + thời điểm | Điều tra sự kiện, đối soát | 7–30 ngày nếu nguồn chuẩn khác vẫn tồn tại |
-| Hourly | Tenant + device + metric + ngày | Biểu đồ 24 điểm/ngày, 7 ngày | 90 ngày |
-| Daily | Tenant + device + metric + tháng | Biểu đồ 30 điểm/tháng | 2 năm |
-| Monthly | Tenant + device + metric + năm | Báo cáo dài hạn | Theo yêu cầu nghiệp vụ |
+| Raw events | Tenant + device + day + timestamp | Event inspection, reconciliation | 7–30 days if another canonical source exists |
+| Hourly | Tenant + device + metric + day | 24-point/day charts, 7-day views | 90 days |
+| Daily | Tenant + device + metric + month | 30-point/month charts | 2 years |
+| Monthly | Tenant + device + metric + year | Long-term reports | Per business needs |
 
-Những con số retention là **ví dụ**, không phải quy định chung. Nếu event raw được xóa sau 7 ngày nhưng sự kiện trễ có thể đến sau 30 ngày, hệ thống cần nguồn bền vững khác hoặc quy tắc correction; nếu không, không còn khả năng tái dựng đầy đủ.
+Retention numbers are **examples**, not universal rules. If raw events are purged after 7 days while late events can arrive 30 days later, the system needs another durable source or explicit correction rules; otherwise full recomputation becomes impossible.
 
-Khi rollup theo ngày, chỉ cộng **24 cửa sổ hourly không chồng lấn** của cùng ngày UTC, với chính sách về những window thiếu/đang mở. Khi rollup theo tháng, không lấy trung bình các daily average; dùng **tổng sum/count** và kiểm tra window nào còn provisional.
+When rolling up daily, sum only the **24 non-overlapping hourly windows** of the same UTC day, with clear rules for missing/open windows. When rolling up monthly, never average daily averages; use **sum of sums / sum of counts** and track which windows remain provisional.
 
-### Không trộn full bucket với partial bucket
+### Never Mix Full Buckets with Partial Buckets
 
-Giả sử dashboard hỏi `[10:20,12:15)`, nhưng chỉ có hourly summary `[10:00,11:00)`, `[11:00,12:00)`, `[12:00,13:00)`. Việc cộng toàn bộ ba hàng sẽ tính thêm dữ liệu **ngoài khoảng yêu cầu**.
+Suppose a dashboard asks for `[10:20,12:15)`, while only hourly summaries `[10:00,11:00)`, `[11:00,12:00)`, and `[12:00,13:00)` exist. Summing all three rows includes data **outside the requested range**.
 
-Có ba lựa chọn rõ ràng:
+Three clean choices:
 
-- Đổi contract API thành **chỉ nhận ranh giới giờ** và trả đúng full windows.
-- Lưu độ phân giải nhỏ hơn (ví dụ 5 phút) và chỉ cộng các bucket phù hợp, vẫn cần xử lý phần biên.
-- Dùng các hourly window đầy đủ ở giữa và truy vấn raw events để tính **hai đoạn rìa** nếu chi phí chấp nhận được.
+- Restrict the API contract to **hour-aligned boundaries** returning exact full windows.
+- Store finer granularity (e.g., 5-minute buckets) and sum matching buckets, still handling edges.
+- Use full hourly windows in the middle and query raw events for **the two edge slices** if the cost is acceptable.
 
-Không âm thầm trả một phép tổng hợp gần đúng rồi gắn nhãn “tổng chính xác” nếu API yêu cầu đúng đến từng phút.
+Never silently return an approximate sum labeled “exact total” when the API specifies minute-level bounds.
 
-## 14. Partition key, số partition và rủi ro hot key
+## 14. Partition Keys, Partition Counts, and Hot Key Risks
 
-Thiết kế `metric_hourly_by_device_day` hữu ích cho **một tenant + một device + một metric + một ngày**. Nó không tự phục vụ rẻ truy vấn **“tổng tất cả thiết bị trong tenant này”**: muốn tính bằng cách quét tất cả device partitions có thể tạo fan-out lớn.
+`metric_hourly_by_device_day` serves **one tenant + one device + one metric + one day**. It does not cheaply serve **“total across all devices in this tenant”**: scanning every device partition causes huge fan-out.
 
-Nếu dashboard tenant-level là đường nóng, tạo **read model riêng** theo tenant/metric/ngày hoặc tenant/nhóm thiết bị/bucket với quy tắc tổng hợp tương ứng. Đây là **nhân bản dữ liệu có chủ đích**, không phải một truy vấn `GROUP BY` tùy ý.
+If tenant-level dashboards are a hot path, create a **dedicated read model** keyed by tenant/metric/day or tenant/device-group/bucket with matching aggregation rules. This is **intentional data duplication**, not an arbitrary `GROUP BY`.
 
-Một tenant có hàng triệu thiết bị hoặc hàng chục nghìn event/giây có thể tạo **hot bucket** nếu tất cả update liên tục dồn vào một partition/row summary. Các cách giảm áp lực:
+A tenant with millions of devices or tens of thousands of events/second can create a **hot bucket** if continuous updates hammer a single summary partition/row. Mitigations:
 
-1. **Micro-batch** nhiều event cùng window rồi xuất bản snapshot theo chu kỳ có giới hạn.
-2. **Sharding có kiểm soát** cho bước tích lũy nếu throughput yêu cầu, sau đó merge các shard trước khi publish read model cuối.
-3. Phân tách **per-device/per-tenant** và tránh một khóa global nhận mọi mutation.
-4. Giới hạn số cửa sổ được mở/cập nhật đồng thời cho mỗi tenant/worker.
-5. Đo `p95/p99`, số mutation/key, partition size, read bytes và tốc độ compaction trước khi thêm shard.
+1. **Micro-batch** multiple events in the same window and publish snapshots on bounded intervals.
+2. **Controlled sharding** during accumulation if throughput demands it, then merge shards before publishing the final read model.
+3. Separate **per-device/per-tenant** keys and avoid one global key receiving all mutations.
+4. Bound concurrently open/updated windows per tenant/worker.
+5. Measure `p95/p99`, mutations/key, partition sizes, read bytes, and compaction speed before adding shards.
 
-Sharding làm giảm contention trên một khóa nhưng tăng **fan-out đọc, logic merge và độ phức tạp recovery**. Cùng một event phải luôn định tuyến tới shard theo quy tắc có thể tái lập khi replay, hoặc có hệ thống dedup/checkpoint để không đếm trùng.
+Sharding lowers single-key contention at the cost of **read fan-out, merge logic, and recovery complexity**. The same event must always route deterministically to the same shard on replay, or use dedup/checkpointing to prevent double-counting.
 
-## 15. TTL, compaction và vòng đời của dữ liệu tổng hợp
+## 15. TTL, Compaction, and Aggregate Data Lifecycle
 
-Dữ liệu thời gian thường được giữ theo cấp độ: raw chi tiết giữ ngắn, hourly/daily rollups giữ dài. Cassandra hỗ trợ TTL trên scalar cells, nhưng **hết TTL không có nghĩa file trên đĩa biến mất tức thì**. Dữ liệu hết hạn cần đi qua cơ chế tombstone/compaction.
+Time-series data typically uses tiered retention: short-lived raw details and longer-lived hourly/daily rollups. Cassandra supports TTL on scalar cells, yet **TTL expiry does not erase files on disk immediately**. Expired data flows through tombstones and compaction.
 
-### Những điều cần thiết kế
+### Aspects to Design
 
-- **Retention theo bucket:** event/day nào cần giữ, thời điểm nào có thể xóa và quyền tái dựng từ nguồn chuẩn.
-- **TTL khi upsert:** nếu sửa summary liên tục, thời điểm hết hạn của từng cell có thể thay đổi theo write/TTL policy. Cần tránh một row chỉ còn vài cột hoặc dữ liệu bị hết hạn không đồng bộ.
-- **Late updates:** window đã cũ nhưng được cập nhật muộn phải phù hợp chính sách retention; đừng làm sống lại dữ liệu đáng lẽ đã hết hạn mà không có chủ đích.
-- **Tombstone và repair:** lượng lớn TTL/delete tăng công việc đọc/compaction; `gc_grace_seconds` và lịch repair cần được thiết kế theo topology, không hạ về 0 để “dọn nhanh” một cách thiếu đánh giá.
-- **Compaction strategy:** TWCS có thể hữu ích với workload ghi theo thời gian, gần append-only và TTL tương đối đồng nhất; bảng summary **cập nhật lặp lại cửa sổ cũ** có pattern khác, nên phải thử và chọn compaction strategy theo workload thật.
+- **Per-bucket retention:** which events/days to keep, when deletion is permitted, and whether canonical sources allow rebuilds.
+- **TTL on upserts:** repeatedly updating a summary can shift cell expiration times depending on write/TTL policies. Avoid partial rows or unevenly expired columns.
+- **Late updates:** updating an older window must respect retention policies; never unintentionally resurrect expired data.
+- **Tombstones and repair:** heavy TTLs/deletes increase read/compaction work; tune `gc_grace_seconds` and repair schedules to match topology rather than dropping grace to `0` blindly to “clean faster”.
+- **Compaction strategy:** TWCS suits append-mostly, chronological workloads with uniform TTLs; summary tables **repeatedly updating older windows** behave differently, so benchmark and pick compaction strategies from actual workloads.
 
-Một đặc điểm quan trọng: **counter table không hỗ trợ TTL thông thường**. Nếu chọn counter cho dữ liệu tổng hợp và cần retention tự động theo ngày, phải dùng bucket/cleanup có kế hoạch thay vì giả định `USING TTL` hoạt động.
+Important rule: **counter tables do not support standard TTLs**. If choosing counters for aggregates with automatic daily retention, plan bucketed cleanups rather than assuming `USING TTL` works.
 
-## 16. Consistency, paging và tính đúng đắn của thống kê
+## 16. Consistency, Paging, and Statistical Accuracy
 
-Các read/write CL như `LOCAL_ONE` và `LOCAL_QUORUM` ảnh hưởng số replica cần đáp ứng, latency và khả năng quan sát dữ liệu mới. Nhưng **tăng CL không sửa được** việc một event bị cộng hai lần, một projector ghi snapshot cũ hoặc định nghĩa window UTC sai.
+Read/write consistency levels such as `LOCAL_ONE` and `LOCAL_QUORUM` control replica acknowledgments, latency, and freshness visibility. However, **raising CL cannot fix** double-counted events, stale projector overwrites, or wrong UTC window boundaries.
 
-Đối với dashboard:
+For dashboards:
 
-- **Đọc 24 hàng của một ngày** thường không cần cursor nhiều trang, nhưng vẫn phải giới hạn query và kiểm tra partition.
-- **Đọc 90 ngày** đòi hỏi nhiều partition ngày, có ngân sách fan-out và cách ghép kết quả; `LIMIT 24` trên từng partition không giới hạn tổng số request.
-- **Paging state** của driver không phải snapshot giao dịch xuyên nhiều partition/window.
-- **Ghi revision bằng LWT** trên từng window không tạo transaction nguyên tử cho toàn bộ ngày, toàn bộ metric hay bảng hourly + daily.
-- **Nhiều datacenter:** write thành công với `LOCAL_QUORUM` ở DC A không tự bảo đảm dashboard đọc `LOCAL_QUORUM` ở DC B thấy revision mới ngay lập tức.
-- **Bảo mật:** tenant từ ngữ cảnh xác thực phải ràng buộc truy vấn; không dùng dữ liệu của tenant khác để “làm đầy” khoảng thời gian thiếu.
+- **Reading 24 rows for one day** rarely needs multi-page cursors, yet still requires bounded queries and partition checks.
+- **Reading 90 days** spans many daily partitions, needing a fan-out budget and result merging; `LIMIT 24` per partition does not bound total request count.
+- Driver **paging state** is not a transactional snapshot across multiple partitions/windows.
+- **Writing revisions with LWT** per window does not create an atomic transaction across an entire day, all metrics, or both hourly and daily tables.
+- **Multi-datacenter:** a `LOCAL_QUORUM` write succeeding in DC A does not guarantee a `LOCAL_QUORUM` dashboard read in DC B sees the new revision immediately.
+- **Security:** bind queries using the tenant from authenticated context; never fill missing intervals with another tenant's data.
 
-Khi cần thống kê được kiểm toán, nên trả kèm **checkpoint/revision hoặc thời điểm dữ liệu tính đến**, chính sách provisional/final và phiên bản định nghĩa metric, thay vì chỉ trả một con số không có ngữ cảnh độ mới.
+For auditable statistics, return **the checkpoint/revision or data freshness timestamp**, provisional/final status, and metric definition version alongside numbers rather than bare figures lacking freshness context.
 
-## 17. Ma trận kiểm thử cho windowed pre-aggregation
+## 17. Test Matrix for Windowed Pre-Aggregation
 
-| Mã | Kịch bản | Điều cần xác minh |
+| Code | Scenario | What to Verify |
 | --- | --- | --- |
-| W01 | Event lúc `10:00:00Z` | Vào window `[10:00,11:00)` |
-| W02 | Event lúc `11:00:00Z` | Chỉ vào window `[11:00,12:00)` |
-| W03 | Event `10:59:58Z` xử lý lúc 11:03 | Vẫn gán vào giờ 10 theo event time |
-| W04 | Cùng `event_id` replay hai lần | Snapshot tính từ nguồn dedup **không tăng count hai lần** |
-| W05 | Projector chết sau publish nhưng trước checkpoint | Replay/rebuild không cộng delta trùng |
-| W06 | Hai projector cùng xuất bản một window | Revision/CAS ngăn bản cũ ghi đè mới theo quy tắc đã định |
-| W07 | Event trễ sửa giá trị min/max | Window được tái tính từ nguồn đúng, không suy ra min mới bằng phép trừ |
-| W08 | Trung bình hai giờ có số mẫu khác nhau | `SUM(sum)/SUM(count)`, không average của average |
-| W09 | Range qua nửa đêm UTC | Service đọc đúng hai partition `bucket_day` |
-| W10 | Range không trùng full hourly windows | API xử lý rìa theo contract, không cộng thừa |
-| W11 | Snapshot bị đọc trước khi hội tụ replica | Thể hiện CL/độ mới và không gắn nhãn final sai |
-| W12 | Raw data hết TTL, window có correction | Chính sách từ chối/tái dựng bằng nguồn khác được kiểm chứng |
-| W13 | Một tenant quá nhiều event vào cùng bucket | Đo hot key, contention, độ trễ và khả năng micro-batch |
-| W14 | Summary row vắng/giá trị null do schema cũ | Phân biệt không có dữ liệu với tổng bằng 0 và lỗi mapping |
+| W01 | Event at `10:00:00Z` | Lands in `[10:00,11:00)` |
+| W02 | Event at `11:00:00Z` | Lands only in `[11:00,12:00)` |
+| W03 | Event `10:59:58Z` processed at 11:03 | Assigned to hour 10 by event time |
+| W04 | Same `event_id` replayed twice | Snapshot from deduped source **does not double-count** |
+| W05 | Projector crashes after publish before checkpoint | Replay/rebuild does not double-add deltas |
+| W06 | Two projectors publish the same window | Revision/CAS prevents older write from overwriting newer per policy |
+| W07 | Late event alters min/max | Window recomputed from valid source, never derived by subtracting |
+| W08 | Average of two hours with unequal counts | `SUM(sum)/SUM(count)`, not average of averages |
+| W09 | Range crosses UTC midnight | Service reads both `bucket_day` partitions |
+| W10 | Range unaligned to full hourly windows | API handles edges per contract without over-counting |
+| W11 | Snapshot read before replica convergence | Reflects CL/freshness without false final label |
+| W12 | Raw data expired via TTL, window corrected | Rejection/rebuild policy using another source verified |
+| W13 | One tenant floods a single bucket | Measure hot keys, contention, latency, and micro-batching |
+| W14 | Missing summary row / null from legacy schema | Distinguish no data from zero sum and mapping bugs |
 
-**Test unit** phù hợp với gán window UTC, phép tính sum/count/average và dedup function. **Integration test** cần Cassandra thật để kiểm tra primary key, CQL, Java mapping và conditional writes. **Fault test** cần môi trường phù hợp để thử timeout, retry, sự kiện đến trễ và nhiều writer; một mock repository không chứng minh được hành vi phân tán.
+**Unit tests** fit UTC window assignment, sum/count/average math, and dedup functions. **Integration tests** require real Cassandra to verify primary keys, CQL, Java mappings, and conditional writes. **Fault tests** need a suitable environment for timeouts, retries, late events, and concurrent writers; mocked repositories cannot prove distributed behavior.
 
-### Ví dụ kiểm thử ranh giới window bằng JUnit 5
+### JUnit 5 Window Boundary Test Example
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -728,75 +728,75 @@ class WindowAssignmentTest {
 }
 ```
 
-Test này chỉ xác minh **quy tắc thời gian Java**, chưa chứng minh pipeline đã chống trùng event hoặc dữ liệu Cassandra đã được publish đúng. Cần kiểm thử riêng các bước xác thực, dedup, ghi summary, checkpoint và phục hồi.
+This test only verifies **Java time arithmetic**; it does not prove pipeline deduplication or accurate Cassandra summary publishing. Separately test validation, dedup, summary writes, checkpoints, and recovery.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách xử lý |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| Mỗi lần mở dashboard đọc toàn bộ raw events rồi tính `AVG` | Đọc lặp nhiều hàng và tốn CPU | Pre-aggregate theo cửa sổ hợp use case |
-| Dùng `GROUP BY` như SQL OLAP trên nhiều partition Cassandra | Không có khả năng nhóm tùy ý rẻ trên toàn cluster | Thiết kế materialized read model theo access pattern |
-| Dùng giờ nhận message thay cho event-time mà không có contract | Event trễ rơi sai window | Định nghĩa nguồn thời gian và watermark |
-| Window `[start,end]` đóng hai đầu | Event ở biên bị tính hai lần | Dùng khoảng nửa mở `[start,end)` |
-| Lấy trung bình daily từ trung bình hourly trực tiếp | Sai khi số lượng mẫu khác nhau | Lưu và rollup từ sum + count |
-| Cộng các giá trị p95 hoặc distinct count của nhiều window | Sai ngữ nghĩa thống kê | Dùng cấu trúc merge được hoặc tái tính |
-| Upsert scalar snapshot không có version giữa nhiều projector | Snapshot cũ có thể thắng do ghi cạnh tranh | Single writer theo key hoặc revision/CAS |
-| Counter + ledger được coi là exactly-once | Hai bảng không có commit nguyên tử | Nguồn event bền vững và reconciliation |
-| Sự kiện đến trễ chỉ update hourly | Daily/monthly rollup cũ vẫn sai | Phát hành correction tới các cấp liên quan |
-| Dùng hourly buckets để tính 60 phút trượt bất kỳ | Tính thừa ở hai cửa sổ biên | Minute buckets hoặc đọc raw cho phần rìa |
-| Tenant-level query fan-out qua mọi device | Chi phí đọc tăng theo số thiết bị | Bảng tổng hợp riêng cho tenant/metric |
-| Dùng TWCS cho mọi bảng summary | Frequent updates khác workload append-only | Chọn compaction theo thực nghiệm |
-| `LIMIT 24` được coi là một trang cho 90 ngày | Giới hạn áp dụng trên từng query, không trên toàn API | Thiết kế ngân sách partition và pagination |
-| Xóa raw sớm hơn khả năng correction mà không còn nguồn | Không thể tái dựng thống kê | Retention phối hợp với watermark/replay |
+| Reading all raw events and computing `AVG` on every dashboard load | Repeated wide reads and CPU burn | Pre-aggregate by query-aligned windows |
+| Using SQL OLAP-style `GROUP BY` across Cassandra partitions | No cheap arbitrary cluster-wide grouping | Design materialized read models per access pattern |
+| Using message receive time instead of event time without contract | Late events fall into wrong windows | Define time source and watermarks |
+| Closed `[start,end]` windows on both ends | Boundary events double-counted | Use half-open `[start,end)` intervals |
+| Averaging hourly averages directly for daily average | Wrong when sample counts differ | Store and roll up sums + counts |
+| Summing p95s or distinct counts across windows | Statistically invalid | Use mergeable sketches or recompute |
+| Unversioned scalar snapshot upserts from multiple projectors | Stale snapshot can win under races | Single writer per key or revision/CAS |
+| Treating counter + ledger as exactly-once | Two tables lack atomic commit | Durable event source and reconciliation |
+| Late events updating only hourly summaries | Daily/monthly rollups stay stale | Propagate corrections to affected rollup tiers |
+| Using hourly buckets for arbitrary rolling 60 minutes | Over-counts edge windows | Minute buckets or read raw edges |
+| Tenant-level query fanning out across all devices | Read cost scales with device count | Dedicated tenant/metric summary table |
+| Using TWCS for every summary table | Frequent updates differ from append-only | Choose compaction empirically |
+| Treating `LIMIT 24` as a page cap across 90 days | Limit applies per query, not across API | Budget partitions and pagination |
+| Purging raw data earlier than correction horizon without backup source | Cannot rebuild stats | Align retention with watermark/replay needs |
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-1. **Viết câu hỏi thống kê:** cần số điểm/độ phân giải, range, tenant/device/metric nào?
-2. **Chọn cửa sổ:** tumbling hay sliding/hopping, `[start,end)`, UTC hoặc timezone nghiệp vụ rõ.
-3. **Xác định nguồn sự thật:** event ID ổn định, dedup và đường replay/backfill.
-4. **Thiết kế partition key:** bảng raw và hourly/daily read model theo đúng query.
-5. **Chọn thước đo có thể gộp:** count, sum, min/max; phân biệt average, distinct, percentile.
-6. **Định nghĩa provisional/final:** watermark, allowed lateness và cơ chế correction.
-7. **Chọn chiến lược xuất bản:** snapshot tuyệt đối có revision/checkpoint; counter delta chỉ khi chấp nhận giới hạn idempotency.
-8. **Kiểm soát concurrency:** version/CAS hoặc single writer logic theo key/window.
-9. **Xử lý nhiều cấp rollup:** cập nhật hourly/daily có cơ chế đối soát và gắn độ mới.
-10. **Giới hạn đọc:** số partition, `LIMIT`, `pageSize`, range và fan-out API.
-11. **Đánh giá hot key/retention:** micro-batch, shard, TTL, compaction và repair.
-12. **Kiểm thử thực tế:** ranh giới giờ/ngày, replay, timeout, event trễ, out-of-order và cluster.
-13. **Theo dõi chất lượng dữ liệu:** source lag, số window provisional, revision conflicts, reconciliation drift và p95/p99.
+1. **Write the statistical questions:** what resolution, ranges, and tenant/device/metric dimensions are needed?
+2. **Pick windows:** tumbling vs. sliding/hopping, `[start,end)`, UTC or explicit business timezone.
+3. **Define the source of truth:** stable event IDs, deduplication, and replay/backfill paths.
+4. **Design partition keys:** raw table and hourly/daily read models aligned to queries.
+5. **Choose composable measures:** count, sum, min/max; handle averages, distincts, and percentiles carefully.
+6. **Define provisional/final:** watermarks, allowed lateness, and correction mechanisms.
+7. **Pick a publish strategy:** absolute snapshots with revisions/checkpoints; counter deltas only when idempotency limits are acceptable.
+8. **Control concurrency:** versions/CAS or single logical writer per key/window.
+9. **Handle multi-tier rollups:** update hourly/daily summaries with reconciliation and freshness metadata.
+10. **Bound reads:** partition counts, `LIMIT`, `pageSize`, ranges, and API fan-out.
+11. **Evaluate hot keys/retention:** micro-batching, sharding, TTL, compaction, and repair.
+12. **Test realistically:** hour/day boundaries, replays, timeouts, late/out-of-order events, and cluster tests.
+13. **Monitor data quality:** source lag, provisional window counts, revision conflicts, reconciliation drift, and p95/p99.
 
-## 20. Bài tập tình huống
+## 20. Scenario Exercises
 
-**Tình huống A — Trung bình sai.** Giờ 10 có 10 mẫu trung bình 20; giờ 11 có 90 mẫu trung bình 30. Lấy trung bình hai số `20` và `30` được 25. Đúng hay sai?
+**Scenario A — Wrong Average.** Hour 10 has 10 samples averaging 20; hour 11 has 90 samples averaging 30. Averaging `20` and `30` gives 25. Right or wrong?
 
-**Gợi ý:** Sai cho toàn bộ 100 mẫu. Trung bình có trọng số là `(10×20 + 90×30)/100 = 29`. Lưu `sum_value` và `event_count`, cộng rồi chia.
+**Hint:** Wrong for the combined 100 samples. The weighted average is `(10×20 + 90×30)/100 = 29`. Store `sum_value` and `event_count`, sum them, then divide.
 
-**Tình huống B — Event đến trễ.** Sensor đo tại 10:58 nhưng gửi lúc 11:20; dashboard giờ 10 đã hiển thị. Hệ thống cần gì để không đánh mất event?
+**Scenario B — Late Event.** A sensor measures at 10:58 but delivers at 11:20; the hour-10 dashboard is already displayed. What does the system need to avoid losing the event?
 
-**Gợi ý:** Phân biệt event time, watermark/allowed lateness, cơ chế mở lại/rebuild window và tăng revision; nếu đã rollup ngày thì cần correction tương ứng.
+**Hint:** Separate event time, watermarks/allowed lateness, a mechanism to reopen/rebuild windows and bump revisions; if daily rollups already ran, emit corresponding corrections.
 
-**Tình huống C — Retry sau ACK bị mất.** Projector cập nhật counter `event_count += 1`, Cassandra áp dụng nhưng response thất lạc, projector retry. Số đếm sẽ như thế nào?
+**Scenario C — Retry After Lost ACK.** A projector increments counter `event_count += 1`; Cassandra applies it, the response is lost, and the projector retries. What happens to the count?
 
-**Gợi ý:** Có thể tăng 2 cho một event. Counter không tự dedup theo event ID; cần nguồn tin cậy và thiết kế snapshot/reconciliation hoặc hợp đồng sai số.
+**Hint:** It may increment by 2 for one event. Counters do not deduplicate by event ID automatically; use a trusted source with snapshots/reconciliation or an explicit error-tolerance contract.
 
-**Tình huống D — Hai projector.** Worker A giữ snapshot revision 4, worker B đã publish revision 5. A vẫn chạy `UPDATE` scalar không điều kiện. Nguy cơ gì?
+**Scenario D — Two Projectors.** Worker A holds snapshot revision 4 while worker B has already published revision 5. A executes an unconditional scalar `UPDATE`. What is the risk?
 
-**Gợi ý:** A có thể ghi đè giá trị mới nếu timestamp mutation phù hợp. Phải dùng conditional publish theo revision hoặc cơ chế single-writer, kiểm tra `[applied]`.
+**Hint:** A can overwrite the newer snapshot if its mutation timestamp wins. Use conditional publishing by revision or a single-writer mechanism, checking `[applied]`.
 
-**Tình huống E — Khoảng 90 phút.** API muốn `[10:15,11:45)`; hệ thống chỉ có hàng hourly 10:00–11:00 và 11:00–12:00. Cộng toàn bộ hai hàng có đúng không?
+**Scenario E — 90-Minute Range.** An API wants `[10:15,11:45)`; the system only has hourly rows 10:00–11:00 and 11:00–12:00. Is summing both full rows accurate?
 
-**Gợi ý:** Không. Nó tính cả 10:00–10:15 và 11:45–12:00. Cần bucket nhỏ hoặc đọc raw ở biên, hay đổi hợp đồng API.
+**Hint:** No. That includes 10:00–10:15 and 11:45–12:00. Use finer buckets, query raw events at the edges, or adjust the API contract.
 
-**Tình huống F — Nhiều thiết bị.** Bảng hourly partition theo device, nhưng màn hình sản phẩm cần trung bình toàn tenant trên một triệu device. Đọc một triệu partition mỗi lần có hợp lý?
+**Scenario F — Many Devices.** An hourly table partitions by device, yet a product screen needs a tenant-wide average across one million devices. Is reading one million partitions per request reasonable?
 
-**Gợi ý:** Không phải đường đọc nóng dễ dự đoán. Thiết kế thêm read model tổng hợp theo tenant/metric/bucket, tính weighted average từ sum/count và có kế hoạch xử lý hot key.
+**Hint:** Not as a predictable hot read path. Build an additional summary read model by tenant/metric/bucket, compute weighted averages from sums/counts, and plan for hot keys.
 
-**Tình huống G — Chỉ còn rollup.** Raw events đã hết TTL sau bảy ngày; sau hai tuần phát hiện một event có giá trị sai, cần sửa min/max của một giờ cũ. Có thể luôn sửa chính xác từ `count/sum/min/max` không?
+**Scenario G — Rollup Only.** Raw events expire via TTL after seven days; two weeks later, one event is found to have had a bad value, requiring a fix to an old hour's min/max. Can min/max always be corrected accurately from `count/sum/min/max` alone?
 
-**Gợi ý:** Không, đặc biệt khi giá trị sai là cực trị. Cần nguồn event bền vững khác hoặc chính sách giới hạn correction/retention rõ ràng.
+**Hint:** No, especially when the bad value was an extremum. You need another durable event source or clear correction/retention bounds.
 
-## Kết luận
+## Conclusion
 
-**Tổng hợp trước theo cửa sổ** giúp biến số lượng lớn event Cassandra thành **những read model nhỏ, có partition key và clustering order phục vụ đúng truy vấn thống kê**. Thiết kế tốt cần giữ **count + sum** để tạo trung bình đúng, định nghĩa window `[start,end)` theo nguồn thời gian nhất quán và xử lý event trễ/correction theo checkpoint hoặc revision. Chỉ chọn counter delta khi đã hiểu rằng retry có thể làm cộng trùng và counter không phải nguồn sự thật exactly-once.
+**Windowed pre-aggregation** turns high-volume Cassandra events into **compact read models with partition keys and clustering orders tailored to statistical queries**. Solid designs store **count + sum** for accurate averages, define `[start,end)` windows from a consistent time source, and handle late events/corrections via checkpoints or revisions. Choose counter deltas only when retry double-counting risks are understood and counters are not treated as an exactly-once source of truth.
 
-Trong Spring Data Cassandra, trình tự hợp lý là **định nghĩa truy vấn → chọn window/timezone → thiết kế bảng raw và summary → dedup + checkpoint → publish snapshot có kiểm soát → đọc giới hạn theo partition → kiểm thử replay/late events → theo dõi hiệu năng và đối soát**. Khi những yếu tố đó nhất quán, dashboard có thể đọc vài chục hàng thay vì quét hàng trăm nghìn sự kiện, đồng thời vẫn có khả năng lý giải và phục hồi con số được công bố.
+In Spring Data Cassandra, the sound sequence is **define queries → choose windows/timezone → design raw and summary tables → deduplicate + checkpoint → publish snapshots safely → bound reads per partition → test replays/late events → monitor performance and reconciliation**. When those pieces align, dashboards read a few dozen rows instead of scanning hundreds of thousands of events, while keeping every published number explainable and recoverable.

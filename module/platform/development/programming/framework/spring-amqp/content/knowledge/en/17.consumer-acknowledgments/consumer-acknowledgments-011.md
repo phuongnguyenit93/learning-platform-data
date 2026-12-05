@@ -1,51 +1,51 @@
-# Thời hạn xác nhận của consumer và thời gian xử lý kéo dài
+# Consumer Acknowledgement Timeout and Long Processing Times
 
-## 1. Một consumer vẫn chạy nhưng RabbitMQ đã giao lại công việc
+## 1. A consumer is still running yet RabbitMQ already redelivered the work
 
-Với **Spring AMQP**, producer có thể gửi thông điệp bằng `RabbitTemplate.convertAndSend(...)`; RabbitMQ định tuyến qua **exchange**, **routing key** và **binding** vào **queue**; consumer sử dụng `@RabbitListener` để xử lý và gửi xác nhận (ACK). Nếu phương thức listener mất nhiều phút, người học thường cho rằng RabbitMQ sẽ đợi vô hạn miễn là chương trình Java vẫn hoạt động. Điều đó **không luôn đúng**.
+With **Spring AMQP**, a producer can send messages via `RabbitTemplate.convertAndSend(...)`; RabbitMQ routes through an **exchange**, **routing key**, and **binding** into a **queue**; and a consumer uses `@RabbitListener` to process and acknowledge (ACK). When a listener method takes several minutes, learners often assume RabbitMQ will wait indefinitely as long as the Java process stays alive. That is **not always true**.
 
-RabbitMQ có cơ chế **consumer delivery acknowledgement timeout** (thường được gọi ngắn là **consumer timeout** hoặc **ACK timeout**). Khi một delivery cần ACK bị giữ quá thời hạn do broker quy định, broker có thể đóng channel với lỗi **`PRECONDITION_FAILED`**. Các delivery chưa ACK gắn với channel đó có thể được đưa trở lại để giao cho consumer khác. Trong khi ấy, luồng Java đang xử lý nghiệp vụ có thể vẫn đang chạy hoặc đang cố commit database.
+RabbitMQ enforces a **consumer delivery acknowledgement timeout** (often called **consumer timeout** or **ACK timeout**). When an ACK-required delivery is held beyond the broker-configured deadline, the broker can close the channel with a **`PRECONDITION_FAILED`** error. Any unacked deliveries tied to that channel can be returned to the queue for delivery to another consumer. Meanwhile, the original Java thread executing business work may still be running or attempting to commit to the database.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-09:00  RabbitMQ giao event evt-1001 cho Consumer A.
-09:00  Spring @RabbitListener bắt đầu tạo báo cáo lớn.
-09:30  Delivery vẫn chưa ACK, ngưỡng timeout của broker bị vượt.
-09:31  Broker kiểm tra timeout, đóng channel của A.
-09:31  Message chưa ACK có thể được requeue/redeliver tới Consumer B.
-09:32  A hoàn tất ghi dữ liệu, nhưng ACK qua channel cũ không còn hợp lệ.
-09:33  B có thể đang thực hiện lại cùng evt-1001.
+09:00  RabbitMQ delivers event evt-1001 to Consumer A.
+09:00  Spring @RabbitListener starts generating a large report.
+09:30  Delivery is still unacked; broker timeout threshold is exceeded.
+09:31  Broker runs timeout sweep and closes A's channel.
+09:31  Unacked message can be requeued/redelivered to Consumer B.
+09:32  A finishes writing data, yet ACKing on the old channel is no longer valid.
+09:33  B may now be processing the exact same evt-1001 again.
 ~~~
 
-Các mốc thời gian chỉ minh họa. Thời điểm kiểm tra timeout có thể lệch so với ngưỡng cấu hình vì broker thực hiện kiểm tra định kỳ. Vấn đề thật sự là **một event có thể đang được xử lý đồng thời hoặc tuần tự nhiều lần sau lỗi channel**, không phải chỉ đơn giản “listener chậm nên phải tăng timeout”.
+These timestamps are illustrative. Timeout enforcement timing can lag behind the configured threshold because the broker sweeps periodically. The real problem is that **one event can be executed concurrently or sequentially multiple times after channel closure**, not merely "the listener is slow so raise the timeout."
 
-**Điểm cần nhớ:**
+**Key point:**
 
-> ACK timeout là **chính sách bảo vệ consumer ở phía RabbitMQ**, không phải giới hạn thời gian chạy Java method do Spring tự đặt. Khi quá hạn, broker có thể đóng channel và giao lại **những delivery chưa được xác nhận**. Do đó cần phối hợp timeout, prefetch, transaction, idempotency và mô hình xử lý công việc dài.
+> ACK timeout is a **RabbitMQ-side consumer protection policy**, not a Spring-imposed Java method execution limit. Upon expiration, the broker can close the channel and redeliver **unacknowledged deliveries**. Therefore, coordinate timeouts, prefetch, transactions, idempotency, and long-running job patterns together.
 
-Bài thuộc chương **Xác nhận tiêu thụ** của module **Spring AMQP**; tập trung vào cơ chế timeout khi nhận message, cách xử lý job kéo dài, cấu hình RabbitMQ/Spring, các lựa chọn kiến trúc đáng tin cậy và cách quan sát lỗi.
+This lesson belongs to the **Consumer Acknowledgments** chapter of the **Spring AMQP** module; it focuses on consumption timeouts, handling long-running jobs, RabbitMQ/Spring settings, reliable architectural alternatives, and observing failures.
 
-## 2. Phân biệt bốn loại “timeout” thường gặp
+## 2. Distinguishing six commonly confused "timeouts"
 
-Không phải timeout nào cũng liên quan đến ACK của consumer:
+Not every timeout relates to consumer ACKs:
 
-| Cơ chế | Bên đặt/giám sát | Điều gì được giới hạn? | Khi quá hạn có thể xảy ra gì? |
+| Mechanism | Set / monitored by | What is bounded? | What happens when exceeded? |
 | --- | --- | --- | --- |
-| **Consumer delivery acknowledgement timeout** | RabbitMQ broker | Thời gian một delivery còn chờ ACK theo chính sách broker. | Broker đóng channel, requeue các delivery chưa ACK tùy tình trạng queue/channel. |
-| **AMQP heartbeat timeout** | Client và broker | Phát hiện connection không còn trao đổi heartbeat/network phù hợp. | Connection bị xem là không còn sống và đóng. |
-| **Connection timeout** | RabbitMQ client / Spring configuration | Thời gian cố thiết lập TCP/AMQP connection. | Producer/consumer không mở được connection đúng hạn. |
-| **Business/DB/API timeout** | Ứng dụng và dịch vụ phụ thuộc | Giới hạn thời gian query, HTTP call hoặc transaction. | Exception trong listener, rollback/retry theo code. |
-| **Publisher confirm timeout** | Ứng dụng producer, nếu có deadline riêng | Thời gian chờ broker xác nhận một lần publish. | Producer chưa biết kết quả publish, phải đối soát/retry an toàn. |
-| **Message TTL** | RabbitMQ queue/message policy | Thời gian message đủ điều kiện tồn tại trong queue trước khi expire. | Có thể expire/dead-letter; **không phải** consumer ACK deadline. |
+| **Consumer delivery acknowledgement timeout** | RabbitMQ broker | How long a delivery can await ACK per broker policy. | Broker closes channel and requeues unacked deliveries per queue/channel state. |
+| **AMQP heartbeat timeout** | Client and broker | Detects connections no longer exchanging timely heartbeats/traffic. | Connection is treated as dead and closed. |
+| **Connection timeout** | RabbitMQ client / Spring config | Time allowed to establish TCP/AMQP connection. | Producer/consumer fails to open connection in time. |
+| **Business/DB/API timeout** | Application and downstream services | Bounds queries, HTTP calls, or transactions. | Exception in listener, rollback/retry per app code. |
+| **Publisher confirm timeout** | Producer app, if a deadline is set | Wait time for broker confirmation of a publish. | Producer doesn't know publish outcome; must reconcile/retry safely. |
+| **Message TTL** | RabbitMQ queue/message policy | How long a message may sit in a queue before expiring. | Can expire/dead-letter; **not** a consumer ACK deadline. |
 
-**Ví dụ dễ nhầm:** Một consumer chạy job 40 phút nhưng connection luôn có heartbeat đều đặn. Heartbeat chỉ cho thấy connection còn trao đổi tín hiệu, **không làm mới thời hạn ACK** của một delivery đã nhận. Nếu consumer timeout là 30 phút, channel vẫn có thể bị đóng dù heartbeat bình thường.
+**Common trap:** a consumer runs a 40-minute job while the connection exchanges heartbeats steadily. Heartbeats only show the connection is alive—they **do not renew the ACK deadline** for an already-delivered message. If consumer timeout is 30 minutes, the channel still closes despite healthy heartbeats.
 
-Ngược lại, một listener xử lý nhanh có thể chưa gửi ACK nếu code dùng **manual ACK**, batch ACK, giữ transaction lâu hoặc quên xác nhận. Broker không biết logic Java “đã xong”; nó chỉ biết **ACK frame thực sự tới channel hay chưa**.
+Conversely, a fast listener may still fail to ACK in time if code uses **manual ACK**, batch ACKs, long-held transactions, or forgets to acknowledge. The broker cannot tell Java logic "finished"; it only knows **whether the ACK frame reached the channel**.
 
-## 3. Ready, Unacknowledged, ACK và Redelivery
+## 3. Ready, Unacknowledged, ACK, and Redelivery
 
-### 3.1. Vòng đời message theo cơ chế có ACK
+### 3.1. Message lifecycle with acknowledgements
 
 ~~~mermaid
 flowchart TD
@@ -53,158 +53,158 @@ flowchart TD
     X["Exchange + binding"]
     Q["Queue: READY"]
     U["Delivery: UNACKNOWLEDGED"]
-    L["@RabbitListener xử lý"]
+    L["@RabbitListener processing"]
     DB["Database / side effect"]
     ACK["Consumer ACK"]
-    TIME{"Vượt consumer ACK timeout?"}
-    CLOSE["Broker đóng channel<br/>PRECONDITION_FAILED"]
-    RE["Requeue / redelivery<br/>delivery chưa ACK"]
-    DL["Reject / dead-letter<br/>theo policy"]
+    TIME{"Exceeded consumer ACK timeout?"}
+    CLOSE["Broker closes channel<br/>PRECONDITION_FAILED"]
+    RE["Requeue / redelivery<br/>of unacked deliveries"]
+    DL["Reject / dead-letter<br/>per policy"]
     P --> X --> Q --> U --> L --> DB --> ACK
     U --> TIME
-    TIME -- "Có" --> CLOSE --> RE --> Q
-    L -. "Reject không requeue" .-> DL
+    TIME -- "Yes" --> CLOSE --> RE --> Q
+    L -. "Reject without requeue" .-> DL
 ~~~
 
-Sơ đồ khái niệm, không phải lịch trình frame chính xác của tất cả biến thể listener. ACK và timeout có thể **đua nhau**: nếu ACK chưa được broker xử lý trước lúc channel bị đóng, phía client không nên mặc định message đã được xác nhận.
+Conceptual diagram, not an exact frame schedule for every listener variant. ACK and timeout can **race**: if the broker hasn't processed the ACK before closing the channel, the client must never assume the message was settled.
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Messages Ready** | Message sẵn sàng giao trong queue. |
-| **Messages Unacknowledged** | Delivery đã giao nhưng broker chưa nhận ACK/NACK kết thúc phù hợp. |
-| **Consumer ACK** | Consumer xác nhận một hoặc nhiều delivery trên channel. |
-| **Consumer NACK/Reject** | Consumer từ chối delivery, có thể yêu cầu requeue hoặc dead-letter tùy cấu hình. |
-| **Redelivery** | RabbitMQ có thể giao lại message chưa ACK sau connection/channel mất hoặc requeue. |
-| **Delivery tag** | Số nhận diện delivery **theo channel** để ACK/NACK, không phải logical event ID. |
+| **Messages Ready** | Messages in the queue ready for delivery. |
+| **Messages Unacknowledged** | Deliveries sent for which the broker hasn't received final ACK/NACK settlement. |
+| **Consumer ACK** | Consumer confirms one or more deliveries on a channel. |
+| **Consumer NACK/Reject** | Consumer refuses a delivery, optionally requesting requeue or dead-lettering per config. |
+| **Redelivery** | RabbitMQ can resend unacked messages after connection/channel loss or requeue. |
+| **Delivery tag** | Per-channel delivery identifier for ACK/NACK, not a logical event ID. |
 
-**Ready giảm không có nghĩa job hoàn thành.** Với `prefetch=20`, broker có thể đã chuyển 20 delivery tới consumer dù listener xử lý tuần tự; tất cả đang tính thời gian chờ ACK theo cơ chế broker liên quan, kể cả delivery chưa bắt đầu được method xử lý thực sự.
+**Ready dropping does not mean work completed.** With `prefetch=20`, the broker can push 20 deliveries to a consumer even though the listener processes sequentially; all 20 start ticking toward the broker's ACK deadline, including deliveries whose method invocation hasn't even begun.
 
-### 3.2. Channel bị đóng tác động cả những delivery khác
+### 3.2. Channel closure affects other deliveries too
 
-Khi broker đóng một channel do lỗi acknowledgement timeout, hậu quả không chỉ nhất thiết giới hạn ở **message đầu tiên bị chậm**. **Những delivery còn unacknowledged trên channel đó** có thể phải được đưa trở lại để giao lại, làm tăng lượng công việc và khả năng duplicate. Nếu consumer dùng chung channel với nhiều delivery, phạm vi ảnh hưởng có thể lớn hơn một job.
+When the broker closes a channel due to an acknowledgement timeout, the blast radius isn't limited to **the first slow message**. **All remaining unacknowledged deliveries on that channel** must be returned for redelivery, amplifying workload and duplicate risk. When a consumer shares a channel across multiple deliveries, the impact spans beyond a single job.
 
-Đây là lý do phải tính **prefetch** cùng thời gian xử lý, thay vì chỉ xem thời gian của job riêng lẻ.
+This is why you must evaluate **prefetch** alongside processing duration, rather than looking only at one job's runtime.
 
-## 4. RabbitMQ consumer acknowledgement timeout hoạt động thế nào?
+## 4. How does RabbitMQ consumer acknowledgement timeout work?
 
-### 4.1. Broker kiểm tra delivery đã chờ ACK quá lâu
+### 4.1. Broker sweeps deliveries awaiting ACK too long
 
-Trong RabbitMQ, cơ chế này bảo vệ broker khỏi việc consumer nhận message nhưng **không xác nhận quá lâu**, đặc biệt khi có những delivery giữ tài nguyên queue hoặc ảnh hưởng tiến độ. Broker kiểm tra timeout theo chu kỳ; các tài liệu RabbitMQ hiện đại mô tả việc kiểm tra định kỳ khoảng **mỗi phút**, vì vậy việc đóng channel có thể xảy ra **sau** mốc timeout danh nghĩa, không đúng từng millisecond.
+In RabbitMQ, this mechanism protects the broker against consumers taking messages yet **never acknowledging them for too long**, especially when unacked deliveries pin queue resources or stall progress. The broker checks timeouts periodically; modern RabbitMQ documentation describes sweeps roughly **every minute**, so channel closure can happen **after** the nominal deadline rather than to the exact millisecond.
 
-Khi vượt ngưỡng, một lỗi thường gặp trong broker log có dạng:
+When triggered, a common broker log entry looks like:
 
 ~~~text
 PRECONDITION_FAILED - delivery acknowledgement on channel ... timed out.
 Timeout value used: 1800000 ms.
 ~~~
 
-Chuỗi chi tiết thay đổi theo phiên bản và ngữ cảnh. Broker có thể ghi consumer/channel, delivery tag và thời gian đã chờ; client Spring AMQP có thể báo `ShutdownSignalException`, channel shutdown hoặc các exception liên quan. **Hãy đọc nguyên nhân từ RabbitMQ broker log và client log cùng thời điểm**, không chỉ kết luận từ exception bao ngoài.
+Exact wording varies by version and context. The broker may log consumer/channel, delivery tag, and elapsed wait; the Spring AMQP client may report `ShutdownSignalException`, channel shutdown, or related exceptions. **Read both RabbitMQ broker logs and client logs from the same timestamp**, rather than guessing from a wrapper exception alone.
 
-### 4.2. Giá trị mặc định và phạm vi cấu hình
+### 4.2. Default values and configuration scope
 
-Trong nhiều bản RabbitMQ gần đây, ngưỡng mặc định thường được công bố là **30 phút (1.800.000 ms)** nếu không được cấu hình khác. Tuy nhiên, **mặc định, nơi có thể override và loại queue được hỗ trợ có thể thay đổi theo phiên bản RabbitMQ**. Hãy kiểm tra cấu hình broker đang chạy trước khi đưa ra giới hạn cho production.
+In many recent RabbitMQ releases, the published default threshold is **30 minutes (1,800,000 ms)** unless overridden. However, **defaults, where overrides apply, and supported queue types vary across RabbitMQ versions**. Check your running broker's configuration before choosing production limits.
 
-Ví dụ cấu hình **toàn broker** trong `rabbitmq.conf`:
+**Broker-wide** configuration example in `rabbitmq.conf`:
 
 ~~~ini
-# RabbitMQ broker configuration; đơn vị: milliseconds.
+# RabbitMQ broker configuration; unit: milliseconds.
 consumer_timeout = 1800000
 ~~~
 
-Ví dụ ngưỡng **5 phút** cho bài lab (chỉ nên dùng nơi được phép điều chỉnh):
+Example **5-minute** threshold for a lab (use only where adjustment is permitted):
 
 ~~~ini
 consumer_timeout = 300000
 ~~~
 
-**Không đặt giá trị 10 giây rồi kỳ vọng broker luôn đóng channel đúng 10 giây.** RabbitMQ kiểm tra định kỳ, các giá trị cực thấp không phù hợp/không được hỗ trợ ở nhiều phiên bản; tài liệu khuyến nghị không dùng nhỏ hơn vài phút. Đồng thời, ngưỡng quá cao che giấu consumer bị treo và có thể khiến unacked tồn tại lâu.
+**Never set 10 seconds expecting the broker to close channels at exact 10 seconds.** RabbitMQ sweeps periodically, and ultra-low values are unsuitable or unsupported in many versions; docs recommend not going below a few minutes. Conversely, overly huge thresholds mask hung consumers and leave unacked messages stranded.
 
-Một số phiên bản hỗ trợ cấu hình timeout **theo queue** thông qua policy `consumer-timeout` hoặc queue argument `x-consumer-timeout`. Cú pháp áp dụng và mức hỗ trợ theo **classic/quorum queue** phụ thuộc phiên bản RabbitMQ; không giả định mọi môi trường RabbitMQ đều có cùng hành vi.
+Some versions support **per-queue** timeouts via the `consumer-timeout` policy or `x-consumer-timeout` queue argument. Applicable syntax and support across **classic/quorum queues** depend on RabbitMQ version; never assume identical behavior across all RabbitMQ environments.
 
-### 4.3. Không có “ACK heartbeat” để gia hạn delivery
+### 4.3. There is no "ACK heartbeat" to extend a delivery
 
-Trong AMQP 0-9-1, message ACK là thao tác **xác nhận đã xử lý delivery**, không phải tín hiệu “tôi vẫn đang làm, cho tôi thêm 5 phút”. **AMQP connection heartbeat**, log tiến độ, hoặc ghi `lastProgressAt` vào DB **không gia hạn tự động consumer acknowledgement timeout**.
+In AMQP 0-9-1, a message ACK **confirms delivery completion**, not "I'm still working, give me 5 more minutes." **AMQP connection heartbeats**, progress logs, or writing `lastProgressAt` to a DB **never extend the consumer acknowledgement timeout**.
 
-Không nên gọi `basicAck` trước khi công việc hoàn thành chỉ để tránh timeout, trừ khi đã thiết kế **bàn giao công việc bền vững** sang một hệ thống khác và việc ACK lúc đó mang đúng ý nghĩa đã nhận trách nhiệm.
+Never call `basicAck` before work finishes just to dodge a timeout—unless you explicitly designed a **durable work handoff** to another system where ACK accurately means responsibility was accepted.
 
-## 5. Thời hạn ACK bắt đầu trước khi method listener chạy xong
+## 5. The ACK clock starts before the listener method finishes
 
-Một ngộ nhận là timeout bắt đầu khi code gọi `processOrder()`. Trên thực tế, RabbitMQ giám sát **delivery chưa được xác nhận**, tức thời gian chờ có thể bao gồm:
+A common misconception is that the timer begins when code calls `processOrder()`. In reality, RabbitMQ tracks **unacknowledged deliveries**, meaning wait time includes:
 
-- Thời gian broker đã giao message nhưng nó đang chờ trong client/container do prefetch.
-- Thời gian method `@RabbitListener` đang chạy.
-- Thời gian retry đồng bộ ngay trong method/advice.
-- Thời gian chờ database commit, outbound HTTP call hoặc lock.
-- Thời gian ACK bị trì hoãn bởi batch acknowledgement.
+- Time after the broker delivered the message while it sits buffered in the client/container due to prefetch.
+- Time the `@RabbitListener` method runs.
+- Time spent in synchronous retries inside the method/advice.
+- Time waiting on DB commits, outbound HTTP calls, or locks.
+- Time ACKs are delayed by batch acknowledgement.
 
-### 5.1. Ví dụ prefetch khiến message chưa chạy đã gần timeout
+### 5.1. Example where prefetch brings queued messages near timeout before running
 
-Giả sử:
+Suppose:
 
 ~~~text
-RabbitMQ consumer timeout: 30 phút
+RabbitMQ consumer timeout: 30 minutes
 prefetch: 4
 consumer concurrency: 1
-mỗi message mất 10 phút xử lý
-container xử lý các delivery theo thứ tự:
+each message takes 10 minutes to process
+container processes deliveries sequentially:
 
-T0: broker giao m1, m2, m3, m4 (đều unacked).
-T0–T10: xử lý m1 -> ACK.
-T10–T20: xử lý m2 -> ACK.
-T20–T30: xử lý m3 -> ACK.
-T30+: m4 mới bắt đầu hoặc sắp bắt đầu xử lý.
+T0: broker delivers m1, m2, m3, m4 (all unacked).
+T0–T10: processes m1 -> ACK.
+T10–T20: processes m2 -> ACK.
+T20–T30: processes m3 -> ACK.
+T30+: m4 barely starts or is about to start processing.
 ~~~
 
-**m4 đã được giao khoảng 30 phút dù method cho m4 hầu như chưa chạy**. Mức độ và thời điểm broker đóng channel phụ thuộc phiên bản/chu kỳ kiểm tra/ACK timing, nhưng ví dụ cho thấy vì sao `prefetch=4` có thể không phù hợp với job kéo dài 10 phút mỗi cái.
+**m4 has already been delivered for roughly 30 minutes even though m4's method barely started**. Exactly when the broker closes the channel depends on version, sweep interval, and ACK timing, yet this shows why `prefetch=4` is dangerous for 10-minute jobs.
 
-Nếu giảm `prefetch=1`, consumer không giữ trước ba message nữa; broker chỉ giao job mới khi job trước được ACK. Điều đó **giảm số delivery đang đếm thời gian chờ**, nhưng vẫn **không cứu được job đơn lẻ dài hơn timeout**.
+Lowering to `prefetch=1` stops the consumer from pre-buffering three extra messages; the broker pushes the next job only after the previous one ACKs. That **cuts down deliveries ticking on the clock**, yet still **cannot save a single job that itself exceeds the timeout**.
 
-### 5.2. Ước lượng để lập ngân sách
+### 5.2. Estimation for budgeting
 
-Một phép tính sơ bộ cho consumer xử lý tuần tự:
+A rough formula for a sequentially processing consumer:
 
 \[
-\text{Thời gian chờ của delivery thứ }k
+\text{Wait time of the } k\text{-th delivery}
 \approx \sum_{i=1}^{k-1} t_i + t_k + t_{\text{ACK}}
 \]
 
-Trong đó `t_i` là thời gian xử lý từng delivery trước đó và `t_ACK` là phần trễ để broker nhận ACK. Nếu prefetch đủ lớn để cấp `k` delivery từ sớm, số hạng **chờ các job đứng trước** cũng đáng kể.
+Here `t_i` is the processing duration of each earlier delivery and `t_ACK` is the delay until the broker receives ACK. When prefetch is large enough to deliver `k` messages upfront, the **time waiting behind preceding jobs** becomes substantial.
 
-Đây chỉ là **mô hình ước lượng**: thời điểm RabbitMQ gửi từng delivery, concurrency, client buffering, prefetch policy, ACK batching và queue type thay đổi kết quả thực. Không lấy tổng đó làm cam kết broker sẽ đóng channel chính xác lúc nào.
+This is only an **estimation model**: when RabbitMQ dispatches deliveries, concurrency, client buffering, prefetch policies, ACK batching, and queue types all alter actual outcomes. Never treat this sum as an exact prediction of when the broker closes the channel.
 
-## 6. Spring AUTO, MANUAL và NONE: ACK thực sự được gửi khi nào?
+## 6. Spring AUTO, MANUAL, and NONE: when is ACK actually sent?
 
-### 6.1. So sánh chế độ
+### 6.1. Comparing modes
 
-| `AcknowledgeMode` | Khi nào gửi ACK? | Quan hệ với consumer timeout |
+| `AcknowledgeMode` | When is ACK sent? | Relationship to consumer timeout |
 | --- | --- | --- |
-| **AUTO** | Spring listener container thường ACK sau khi method hoàn thành **thành công**, theo cấu hình batching/transaction liên quan. | Method hoặc transaction quá lâu có thể vượt broker ACK timeout. |
-| **MANUAL** | Code hoặc thành phần được ủy quyền gọi `basicAck/basicNack/basicReject`. | Quên ACK, ACK muộn hoặc xử lý nền không ACK khiến delivery giữ unacked. |
-| **NONE** | Broker nhận tiêu thụ kiểu auto-ack; không chờ ACK thủ công sau xử lý. | Không cùng cơ chế unacked/timeout ACK như AUTO/MANUAL, nhưng có nguy cơ mất message khi xử lý thất bại. |
+| **AUTO** | Spring listener container typically ACKs after method completes **successfully**, per batching/transaction settings. | Slow methods or transactions can exceed broker ACK timeout. |
+| **MANUAL** | App code or delegated component calls `basicAck/basicNack/basicReject`. | Forgetting ACK, late ACK, or un-ACKed background work keeps deliveries unacked. |
+| **NONE** | Broker consumes in auto-ack mode; waits for no manual ACK post-processing. | Lacks the same unacked/timeout ACK behavior as AUTO/MANUAL, yet risks losing messages on failure. |
 
-`spring.rabbitmq.listener.simple.acknowledge-mode: auto` là **Spring container AUTO**, không phải `autoAck=true` của AMQP. Với AUTO, nếu method ném exception thì container quyết định reject/requeue theo error handling; với NONE, broker có thể coi delivery đã được chấp nhận ngay khi giao, không chờ method xử lý thành công.
+`spring.rabbitmq.listener.simple.acknowledge-mode: auto` is **Spring container AUTO**, not AMQP's `autoAck=true`. With AUTO, if a method throws an exception, the container decides reject/requeue per error handling; with NONE, the broker considers the delivery accepted on dispatch without waiting for method success.
 
-### 6.2. Vì sao MANUAL có rủi ro lớn hơn khi xử lý dài?
+### 6.2. Why does MANUAL carry higher risk on long jobs?
 
-Khi bật MANUAL, một lệnh `basicAck` bị quên có thể giữ delivery unacked dù nghiệp vụ đã hoàn tất. Khi tổng unacked chạm prefetch, broker ngừng cấp thêm; đến khi consumer timeout, broker có thể đóng channel. Các trường hợp thường gây lỗi:
+With MANUAL enabled, a single forgotten `basicAck` leaves a delivery unacked even after business work finished. Once unacked hits prefetch, the broker stops delivering more; once consumer timeout fires, the broker closes the channel. Frequent causes:
 
-- Có nhánh `return` bỏ qua ACK/NACK.
-- Bắt exception rồi chỉ log, không phản hồi broker.
-- Đưa job vào `CompletableFuture.runAsync(...)`, method trả về nhưng không có ai quản lý ACK.
-- Dùng raw `Channel` sau khi thread/channel đã bị đóng.
-- ACK nhiều lần hoặc ACK delivery tag không thuộc channel tương ứng.
+- A `return` branch skips ACK/NACK.
+- Catching an exception only to log, without notifying the broker.
+- Offloading to `CompletableFuture.runAsync(...)` and returning while nobody handles ACK.
+- Using a raw `Channel` after the thread/channel closed.
+- Double ACKing or ACKing a delivery tag on the wrong channel.
 
-Manual ACK hữu ích khi cần kiểm soát phức tạp, nhưng nếu không có yêu cầu cụ thể, **AUTO với transaction boundary rõ ràng** thường đơn giản và an toàn vận hành hơn.
+Manual ACK is useful when complex control is required, yet unless explicitly needed, **AUTO with clear transaction boundaries** is simpler and safer operationally.
 
-### 6.3. Async listener không tự giải quyết thời hạn
+### 6.3. Async listeners don't automatically extend the deadline
 
-Spring AMQP hỗ trợ một số kiểu **asynchronous return types** cho `@RabbitListener` với cơ chế ACK phù hợp theo phiên bản. Nếu dùng `CompletableFuture`, `Mono` hoặc API bất đồng bộ khác, cần đọc contract phiên bản Spring AMQP và xác minh **ACK diễn ra khi tác vụ thật sự hoàn tất**. Không giả định method “return một future ngay” đồng nghĩa broker đã nhận ACK.
+Spring AMQP supports several **asynchronous return types** on `@RabbitListener` with version-appropriate ACK coordination. When using `CompletableFuture`, `Mono`, or another async API, read your Spring AMQP version's contract and verify **ACK happens only when the real task completes**. Never assume returning a future immediately means the broker received an ACK.
 
-Nếu future chạy 45 phút trong khi broker timeout là 30 phút, rủi ro timeout vẫn còn. Chuyển sang async API chỉ thay thread chờ, **không tự gia hạn ACK deadline**.
+If the future takes 45 minutes while the broker timeout is 30 minutes, timeout risk remains. Switching to an async API only frees the listener thread—**it never extends the ACK deadline**.
 
-## 7. Cấu hình Spring Boot để điều tiết thời gian giữ delivery
+## 7. Spring Boot configuration to regulate delivery hold times
 
-Ví dụ **Spring Boot 3.x / Spring AMQP 3.x**, Java 17+, RabbitMQ AMQP 0-9-1:
+Example for **Spring Boot 3.x / Spring AMQP 3.x**, Java 17+, RabbitMQ AMQP 0-9-1:
 
 ~~~groovy
 dependencies {
@@ -229,22 +229,22 @@ spring:
         max-concurrency: 4
 ~~~
 
-Ở đây:
+Here:
 
-- `prefetch=1` giảm lượng message một consumer giữ trước khi ACK, phù hợp để **thử nghiệm** tác vụ dài.
-- `concurrency=2` tạo hai consumer lúc khởi đầu; `max-concurrency=4` cho phép Simple container mở rộng theo tải, nếu các điều kiện scale được đáp ứng.
-- `acknowledge-mode=auto` giúp container gửi ACK sau khi listener xử lý thành công.
-- `requested-heartbeat=30s` chỉ điều chỉnh **AMQP heartbeat**, không gia hạn thời hạn ACK.
+- `prefetch=1` minimizes messages held per consumer prior to ACK, suited for **testing** long tasks.
+- `concurrency=2` starts two consumers; `max-concurrency=4` lets the Simple container scale under load if scaling conditions are met.
+- `acknowledge-mode=auto` makes the container ACK after the listener succeeds.
+- `requested-heartbeat=30s` adjusts **AMQP heartbeat** only—it does not extend the ACK timeout.
 
-**Không có thuộc tính Spring Boot `spring.rabbitmq.listener.simple.consumer-timeout` phổ quát để thay đổi RabbitMQ broker ACK timeout.** Ngưỡng acknowledgement timeout được broker kiểm soát; đặt ở `rabbitmq.conf` hoặc cơ chế policy/queue argument được hỗ trợ ở phiên bản RabbitMQ thực tế.
+**There is no universal Spring Boot property `spring.rabbitmq.listener.simple.consumer-timeout` to change RabbitMQ's broker ACK timeout.** Acknowledgement timeout is controlled on the broker; configure it in `rabbitmq.conf` or via policies/queue arguments supported by your RabbitMQ version.
 
-Tài khoản `guest/guest` chỉ dành cho RabbitMQ demo cục bộ; ở production dùng user/vhost riêng, quyền phù hợp, TLS và bảo vệ secrets.
+`guest/guest` is strictly for local RabbitMQ demos; production requires dedicated users/vhosts, least-privilege permissions, TLS, and secret management.
 
-### 7.1. Simple và Direct listener container
+### 7.1. Simple vs. Direct listener containers
 
-Spring AMQP có `SimpleMessageListenerContainer` và `DirectMessageListenerContainer`. Chúng khác nhau ở mô hình luồng, cách quản lý consumer và cấu hình concurrency.
+Spring AMQP offers `SimpleMessageListenerContainer` and `DirectMessageListenerContainer`. They differ in threading model, consumer management, and concurrency settings.
 
-Trong Spring Boot, Direct container có ví dụ:
+In Spring Boot, Direct container example:
 
 ~~~yaml
 spring:
@@ -257,22 +257,22 @@ spring:
         consumers-per-queue: 2
 ~~~
 
-Đây là **cấu hình thay thế** cho block Simple ở trên, không gộp cả hai vào một ý nghĩa. Dù chọn Simple hay Direct, nếu consumer ACK quá muộn so với chính sách broker thì channel vẫn có thể bị đóng. Chuyển loại container không tự giải quyết job quá dài.
+This is an **alternative** to the Simple block above—do not combine both expecting them to merge. Whether choosing Simple or Direct, if a consumer ACKs later than broker policy allows, the channel still closes. Switching container types will not fix overly long jobs.
 
-### 7.2. Tăng concurrency có giải quyết timeout không?
+### 7.2. Does raising concurrency solve timeouts?
 
-Nếu nhiều message đang chờ ở queue và từng job tương đối độc lập, tăng số consumer có thể giảm thời gian message chờ **trước khi được giao**. Tuy nhiên:
+If many messages wait in the queue and individual jobs are independent, adding consumers cuts how long messages wait **before dispatch**. However:
 
-- Nó không rút ngắn một job riêng lẻ 40 phút xuống dưới timeout 30 phút.
-- Nó tăng tải database, CPU, downstream và số message có thể đang unacked.
-- Nếu prefetch lớn, mỗi consumer vẫn có thể giữ nhiều delivery chờ ACK.
-- Với job cần xử lý theo thứ tự, tăng concurrency có thể làm thứ tự hoàn tất khác thứ tự publish.
+- It will not shrink a single 40-minute job below a 30-minute timeout.
+- It adds load on DBs, CPUs, downstreams, and increases potential unacked volume.
+- With large prefetch, each consumer still holds many deliveries ticking toward ACK timeout.
+- For jobs needing ordering, raising concurrency can scramble completion order relative to publish order.
 
-Nên tuning **prefetch, concurrency và xử lý nghiệp vụ** như ba biến riêng biệt, dựa trên metrics thay vì tăng tất cả cùng lúc.
+Tune **prefetch, concurrency, and business execution** as three separate levers driven by metrics instead of cranking everything up at once.
 
-## 8. Khai báo exchange, queue và consumer thử nghiệm
+## 8. Declaring exchange, queue, and test consumer
 
-### 8.1. Topology tối giản
+### 8.1. Minimal topology
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -308,9 +308,9 @@ public class LongJobTopology {
 }
 ~~~
 
-Khi `RabbitAdmin` được cấu hình phù hợp, Spring có thể khai báo queue, exchange, binding. Một queue durable chỉ bảo đảm **định nghĩa queue** có thể tồn tại qua restart theo điều kiện hỗ trợ; sự bền vững của message còn phụ thuộc delivery mode, confirms, queue type, replication và sự cố thực tế.
+When `RabbitAdmin` is configured properly, Spring declares queues, exchanges, and bindings. A durable queue ensures **the queue definition** survives restarts under supported conditions; message durability also depends on delivery mode, confirms, queue type, replication, and failure modes.
 
-### 8.2. Producer gửi job ID ổn định
+### 8.2. Producer sending a stable `jobId`
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -341,9 +341,9 @@ public class LongJobPublisher {
 }
 ~~~
 
-Giữ **`jobId` không đổi** khi retry cùng logical job. Nếu cần biết broker đã nhận và định tuyến thành công, kết hợp **publisher confirms** và **mandatory returns**; lời gọi `convertAndSend` không ném exception chưa đủ chứng minh consumer đã xử lý.
+Keep **`jobId` unchanged** when retrying the same logical job. To confirm the broker accepted and routed the message, combine **publisher confirms** and **mandatory returns**; `convertAndSend` returning without throwing never proves a consumer processed it.
 
-### 8.3. Listener chậm minh họa
+### 8.3. Illustrative slow listener
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -354,27 +354,27 @@ public class SlowJobListener {
 
     @RabbitListener(queues = LongJobTopology.QUEUE)
     public void handle(String jobId) throws InterruptedException {
-        // CHỈ DÙNG TRONG LAB: giả lập tác vụ lâu.
+        // FOR LAB ONLY: simulates a long-running task.
         Thread.sleep(6 * 60 * 1_000L);
         System.out.println("Finished job " + jobId);
     }
 }
 ~~~
 
-Nếu broker/queue timeout được cấu hình khoảng 5 phút trong một môi trường thử nghiệm có hỗ trợ, listener ngủ 6 phút có thể khiến broker đóng channel **trước khi container ACK thành công**. Nhưng thời điểm broker phát hiện timeout không chính xác từng giây, vì vậy kết quả phải kiểm chứng qua **broker logs, channel status và redelivery**, không chỉ nhìn một exception.
+If broker/queue timeout is set around 5 minutes in a supporting test setup, a listener sleeping 6 minutes can trigger broker channel closure **before the container ACKs**. Exact timeout detection is not accurate to the second, so verify outcomes via **broker logs, channel status, and redelivery** rather than a single exception.
 
-**Không dùng `Thread.sleep` để xử lý job thật**; ví dụ chỉ phục vụ mô phỏng. Khi cần xử lý lâu, thiết kế theo các hướng ở mục 10–11.
+**Never use `Thread.sleep` for real job processing**; this snippet is strictly for simulation. For genuinely long work, follow the architectures in sections 10–11.
 
-## 9. Cấu hình timeout theo queue: chỉ khi phiên bản hỗ trợ
+## 9. Per-queue timeout configuration: only where version supports it
 
-Một số bản RabbitMQ hỗ trợ queue argument `x-consumer-timeout`. Ví dụ minh họa bằng Spring:
+Some RabbitMQ releases support the `x-consumer-timeout` queue argument. Illustrative Spring example:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.context.annotation.Bean;
 
-// Chỉ dùng thay thế jobsQueue() ở mục 8 trong lab tương thích.
+// Use ONLY as a replacement for jobsQueue() in section 8 in compatible labs.
 @Bean
 Queue jobsQueueWithTimeout() {
     return QueueBuilder.durable(LongJobTopology.QUEUE)
@@ -383,81 +383,81 @@ Queue jobsQueueWithTimeout() {
 }
 ~~~
 
-**Đừng đăng ký cùng lúc hai bean queue có cùng tên nhưng arguments khác nhau.** Đây là **phương án thay thế** cho định nghĩa queue ở mục 8 và chỉ phù hợp khi RabbitMQ version/queue type hỗ trợ argument. Một số môi trường hỗ trợ cấu hình timeout qua policy, thường thuận tiện hơn cho việc quản lý nhiều queue. Có phiên bản giới hạn chính sách theo queue type.
+**Never register two `Queue` beans with the same name and different arguments simultaneously.** This is an **alternative** to section 8's queue definition and applies only when your RabbitMQ version and queue type support the argument. Some environments allow setting timeouts via policies, which is cleaner across many queues. Certain versions restrict policy support by queue type.
 
-Nếu queue đã tồn tại với arguments khác, khai báo lại một queue không tương đương có thể dẫn đến **`406 PRECONDITION_FAILED`**. Không xóa queue production chỉ để đổi timeout khi queue đang có message; hãy đánh giá policy/migration và sao lưu kế hoạch thay đổi.
+If the queue already exists with different arguments, declaring an inequivalent queue triggers **`406 PRECONDITION_FAILED`**. Never delete a production queue holding messages just to change its timeout; plan policy updates or migrations with backups.
 
-Ví dụ dưới đây là cấu hình broker global, **không đặt vào `application.yml` của Spring Boot**:
+The following is a global broker config, **not something to put in Spring Boot's `application.yml`**:
 
 ~~~ini
-# rabbitmq.conf - thay đổi theo chính sách vận hành broker
+# rabbitmq.conf - change per broker operational policy
 consumer_timeout = 300000
 ~~~
 
-**Nguyên tắc:** Thay đổi timeout ở **đúng nơi RabbitMQ thực sự đọc** và xác minh bằng broker logs/config hiệu lực; không giả định sửa YAML phía Java sẽ đổi được ngưỡng broker.
+**Rule:** change the timeout **where RabbitMQ actually reads it** and verify effective config/logs on the broker; never assume editing Java YAML alters broker thresholds.
 
-## 10. Ba cách xử lý tác vụ kéo dài
+## 10. Three ways to handle long-running tasks
 
-### 10.1. Cách A: tối ưu job để hoàn tất và ACK trong ngưỡng
+### 10.1. Approach A: optimize the job to finish and ACK within the threshold
 
-Nếu công việc thông thường chỉ mất vài giây nhưng đôi lúc thành vài phút:
+If normal work takes seconds yet occasionally stretches into minutes:
 
-- Tìm bottleneck ở DB, HTTP downstream, lock contention, file I/O.
-- Đặt timeout cho từng dependency để tránh chờ vô hạn.
-- Giảm prefetch để hạn chế message bị giữ trước khi xử lý.
-- Cân nhắc tăng concurrency khi CPU/DB còn sức và công việc độc lập.
-- Chia job quá lớn thành các bước nhỏ có event/ID riêng nếu phù hợp nghiệp vụ.
+- Hunt bottlenecks in DB queries, downstream HTTP, lock contention, or file I/O.
+- Set explicit timeouts on every dependency to avoid indefinite hangs.
+- Lower prefetch to minimize pre-delivered messages waiting to start.
+- Consider raising concurrency if CPU/DB have headroom and jobs are independent.
+- Split oversized jobs into smaller steps with separate event IDs if domain semantics allow.
 
-Ưu điểm: giữ được contract đơn giản “listener xử lý xong mới ACK”. Nhược điểm: nếu job bản chất dài hơn giới hạn an toàn, việc tuning nhỏ lẻ không giải quyết được.
+Pros: keeps the simple "ACK only after listener finishes" contract. Cons: if a job is inherently longer than safe limits, micro-tuning won't solve it.
 
-### 10.2. Cách B: tăng consumer timeout có kiểm soát
+### 10.2. Approach B: raise consumer timeout in a controlled way
 
-Tăng timeout có thể phù hợp nếu:
+Raising the timeout can fit if:
 
-- Job thật sự cần giữ message unacked trong khi xử lý.
-- Thời gian xử lý tối đa được biết/giới hạn.
-- Broker, queue type và cluster chấp nhận thời gian unacked kéo dài.
-- Có giám sát job bị treo, memory và tình huống consumer crash.
+- The job genuinely needs the message kept unacked during processing.
+- Maximum runtime is known and bounded.
+- Your broker, queue type, and cluster tolerate extended unacked durations.
+- Monitoring exists for hung jobs, memory, and consumer crashes.
 
-Nhưng **tăng timeout không làm job chạy nhanh hơn**, không tránh redelivery khi connection mất và có thể khiến message bị giữ lâu khi consumer thực sự treo. Đừng dùng giá trị cực lớn hoặc tắt cơ chế bảo vệ mà không có hệ thống theo dõi và recovery tương đương.
+However, **raising timeout doesn't make jobs run faster**, doesn't prevent redelivery on connection loss, and leaves messages stuck longer if a consumer truly hangs. Never set huge thresholds or disable protections without equivalent monitoring and recovery.
 
-Nếu phải tăng thời hạn, đặt nó dựa trên **thời gian delivery-to-ACK**, bao gồm chờ prefetch, retry, DB commit và khoảng dự phòng; không chỉ dựa trên thời gian chạy method trung bình.
+When raising the deadline, base it on **delivery-to-ACK duration**—including prefetch wait, retries, DB commit, and headroom—not just average method execution time.
 
-### 10.3. Cách C: ACK sau khi bàn giao công việc bền vững
+### 10.3. Approach C: ACK after durably handing off the job
 
-Với job thật sự kéo dài hàng chục phút hoặc hàng giờ, một kiến trúc thường tốt hơn là **listener chỉ nhận yêu cầu rồi ghi vào một inbox/job table bền vững**. Sau khi transaction DB commit thành công, listener được phép hoàn thành để container ACK; một worker riêng thực hiện công việc dài và cập nhật trạng thái.
+For jobs taking tens of minutes or hours, a better architecture is **having the listener receive the request and persist it into a durable inbox/job table**. Once the DB transaction commits, the listener returns so the container ACKs; a separate background worker runs the long job and updates status.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant P as RabbitTemplate Producer
     participant Q as RabbitMQ Queue
-    participant L as @RabbitListener tiếp nhận
+    participant L as Intake @RabbitListener
     participant DB as Job Inbox DB
     participant W as Background Job Worker
     P->>Q: publish jobId
     Q->>L: deliver jobId
     L->>DB: transaction insert-if-absent(jobId, PENDING)
     DB-->>L: COMMIT
-    L-->>Q: Consumer ACK qua Spring AUTO
-    W->>DB: Claim job PENDING
-    W->>W: Xử lý lâu, cập nhật checkpoint
+    L-->>Q: Consumer ACK via Spring AUTO
+    W->>DB: Claim PENDING job
+    W->>W: Run long work, save checkpoints
     W->>DB: DONE / RETRYABLE / FAILED
 ~~~
 
-Điểm cốt lõi: **ACK ở đây có nghĩa “đã tiếp nhận trách nhiệm vào kho việc bền vững”**, **không** có nghĩa “đã hoàn tất nghiệp vụ cuối cùng”. Điều này chỉ an toàn nếu:
+The crux: **ACK here means "durably accepted responsibility into the persistent work store,"** **not** "final business execution completed." This is safe only if:
 
-1. Database/queue nội bộ thực sự ghi **bền vững** trước khi listener trả thành công.
-2. Job worker có cơ chế khôi phục các job `PENDING/RUNNING` sau crash, chẳng hạn lease và timeout ở job table.
-3. `jobId` duy nhất, phép insert idempotent, nhiều lần giao message không tạo hai logical job.
-4. Job worker tự có retry/backoff, trạng thái thất bại cuối cùng và cảnh báo.
-5. Người dùng/API phân biệt **ACCEPTED** với **COMPLETED**.
+1. The internal database/store commits **durably** before the listener returns normally.
+2. Job workers have crash recovery for `PENDING/RUNNING` jobs, such as table leases and timeouts.
+3. `jobId` is unique and inserts are idempotent so redeliveries never spawn two logical jobs.
+4. Job workers implement their own retry/backoff, terminal failure states, and alerting.
+5. Users/APIs distinguish **ACCEPTED** from **COMPLETED**.
 
-**Không thay bằng việc chỉ gọi `executor.submit(...)` rồi ACK ngay**. Thread pool/queue trong RAM có thể mất toàn bộ job khi JVM chết, trong khi RabbitMQ đã nhận ACK và xóa delivery.
+**Never substitute this with calling `executor.submit(...)` and ACKing immediately.** An in-memory thread pool/queue loses all queued jobs on JVM death while RabbitMQ already deleted the ACKed deliveries.
 
-## 11. Ví dụ Spring: lưu job vào inbox rồi mới ACK
+## 11. Spring example: persisting to a job inbox before ACK
 
-### 11.1. Listener giữ thời gian giao nhận ngắn
+### 11.1. Listener keeping delivery hold time short
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -473,14 +473,14 @@ public class JobIntakeListener {
 
     @RabbitListener(queues = LongJobTopology.QUEUE)
     public void accept(String jobId) {
-        // Phải COMMIT bền vững trước khi method trả thành công.
+        // Must COMMIT durably before returning normally.
         jobInbox.persistIfAbsent(jobId);
-        // Với Spring container AUTO, ACK diễn ra sau thành công.
+        // With Spring container AUTO, ACK occurs after success.
     }
 }
 ~~~
 
-### 11.2. Transaction và khóa chống trùng
+### 11.2. Transaction and deduplication lock
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -496,14 +496,14 @@ public class JobInboxService {
 
     @Transactional
     public void persistIfAbsent(String jobId) {
-        // Repository phải triển khai INSERT ... ON CONFLICT DO NOTHING
-        // hoặc một cơ chế unique constraint/atomic tương đương.
+        // Repository must run INSERT ... ON CONFLICT DO NOTHING
+        // or an equivalent atomic unique-constraint check.
         repository.insertPendingIfAbsent(jobId);
     }
 }
 ~~~
 
-`JobRepository` là abstraction của tầng database, chưa được triển khai trong bài vì SQL/ORM cụ thể phụ thuộc dự án. Dưới đây là ví dụ cấu trúc PostgreSQL:
+`JobRepository` is a database-layer abstraction left unimplemented here because SQL/ORM choices vary by project. Example PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE jobs (
@@ -515,36 +515,36 @@ CREATE TABLE jobs (
     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Pseudocode SQL do repository dùng trong transaction:
+-- Pseudocode SQL used by repository inside transaction:
 INSERT INTO jobs(job_id, status)
 VALUES (:job_id, 'PENDING')
 ON CONFLICT (job_id) DO NOTHING;
 ~~~
 
-Sau khi ghi job với `job_id` duy nhất thành công (hoặc xác định job đã tồn tại), `JobIntakeListener` trả về; container AUTO có thể ACK. Nếu database thất bại trước commit, method ném exception, container **không nên ACK như thành công**.
+Once the unique `job_id` row is persisted (or confirmed already present), `JobIntakeListener` returns and the AUTO container ACKs. If the DB fails before commit, the method throws and the container **does not ACK as successful**.
 
-Để tránh mất việc, worker riêng phải đọc các job `PENDING`, claim bằng transaction/lease, xử lý và đánh dấu `DONE`. Phải có quá trình phục hồi `RUNNING` khi worker chết, không giữ việc duy nhất trong executor RAM.
+To avoid losing work, a separate worker polls `PENDING` jobs, claims them via transaction/lease, executes them, and marks them `DONE`. Recovery must reclaim `RUNNING` jobs if a worker dies, rather than holding jobs solely in executor RAM.
 
-**Lưu ý:** không đồng thời kích hoạt `SlowJobListener` và `JobIntakeListener` trên cùng queue trong lab nếu muốn đánh giá riêng mô hình; cả hai sẽ cạnh tranh tiêu thụ message.
+**Note:** do not enable `SlowJobListener` and `JobIntakeListener` simultaneously on the same queue in a lab when evaluating one model; both will compete for messages.
 
-### 11.3. Thời gian ACK ngắn hơn nhưng thời gian nghiệp vụ vẫn dài
+### 11.3. Short ACK window while business runtime stays long
 
-Với thiết kế inbox:
+With the inbox design:
 
 ~~~text
-RabbitMQ delivery -> DB insert/commit -> ACK (thường ngắn)
+RabbitMQ delivery -> DB insert/commit -> ACK (typically fast)
                                |
                                v
-                     Job worker xử lý lâu
+                     Job worker executes long task
                                |
                            DONE/FAILED
 ~~~
 
-Đây là cách **thay đổi ranh giới trách nhiệm**, không phải “lách” broker timeout. Hệ thống cần một hợp đồng rõ ràng rằng đã ACK tức là yêu cầu đã được lưu để hoàn tất sau. Nếu cần response đồng bộ báo “xử lý hoàn tất”, caller phải theo dõi trạng thái job thay vì suy từ consumer ACK.
+This **shifts the responsibility boundary** rather than "cheating" the broker timeout. The system needs an explicit contract that ACK means the request was durably persisted for later completion. If a caller needs a synchronous "finished" signal, poll job status instead of inferring completion from consumer ACK.
 
-## 12. Manual ACK: xác nhận sau commit, không xác nhận hai lần
+## 12. Manual ACK: acknowledge after commit, never twice
 
-Khi cần kiểm soát trực tiếp, tạo một `SimpleRabbitListenerContainerFactory` với `AcknowledgeMode.MANUAL`:
+When direct control is needed, define a `SimpleRabbitListenerContainerFactory` with `AcknowledgeMode.MANUAL`:
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -569,7 +569,7 @@ public class ManualAckConfig {
 }
 ~~~
 
-Một ví dụ chỉ dùng trong lab:
+Lab-only listener example:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -597,10 +597,10 @@ public class ManualJobIntakeListener {
             throws IOException {
 
         try {
-            jobInbox.persistIfAbsent(jobId); // Transaction đã COMMIT khi return.
+            jobInbox.persistIfAbsent(jobId); // Transaction COMMITTED on return.
         } catch (RuntimeException dbFailure) {
-            // Chỉ là lựa chọn lab. Production cần retry/backoff,
-            // không requeue vô hạn nếu lỗi vĩnh viễn.
+            // Lab choice only. Production needs retry/backoff,
+            // never infinite requeue on permanent errors.
             channel.basicNack(deliveryTag, false, true);
             return;
         }
@@ -610,160 +610,160 @@ public class ManualJobIntakeListener {
 }
 ~~~
 
-**Không bật đồng thời các listener mẫu** cho cùng một queue khi muốn thử riêng mỗi chế độ ACK. Trong mã trên, nếu `basicAck` thất bại do channel đã đóng, method không nên gửi ACK lại bằng một channel khác với delivery tag cũ.
+**Do not enable sample listeners simultaneously** on the same queue when testing individual ACK modes. In the code above, if `basicAck` fails because the channel already closed, never resend ACK on a different channel with the old delivery tag.
 
-Các nguyên tắc cần tuân thủ:
+Rules to obey:
 
-- `deliveryTag` chỉ có ý nghĩa **trên channel hiện tại**; khác `jobId/messageId`.
-- `basicAck(deliveryTag, false)` ACK một delivery, `multiple=true` có thể ACK nhiều delivery và cần hết sức cẩn thận nếu xử lý bất đồng bộ.
-- Không ACK và NACK **hai lần** một delivery; broker có thể trả `PRECONDITION_FAILED - unknown delivery tag` và đóng channel.
-- Nếu ACK bị mất do connection đứt, message có thể được giao lại. `JobInboxService.persistIfAbsent` phải idempotent.
-- Một transaction database không tự gộp nguyên tử với ACK RabbitMQ; thứ tự commit rồi ACK vẫn có cửa sổ redelivery.
+- `deliveryTag` is meaningful **only on the current channel**; distinct from `jobId/messageId`.
+- `basicAck(deliveryTag, false)` ACKs one delivery; `multiple=true` can ACK multiple deliveries and requires extreme care under async processing.
+- Never ACK or NACK the same delivery **twice**; RabbitMQ can return `PRECONDITION_FAILED - unknown delivery tag` and close the channel.
+- If ACK is lost due to a dropped connection, the message can redeliver. `JobInboxService.persistIfAbsent` must be idempotent.
+- A database transaction is not automatically atomic with a RabbitMQ ACK; commit-then-ACK still leaves a redelivery window.
 
-Nếu không có yêu cầu manual đặc biệt, **AUTO với service transaction rõ ràng** thường ít rủi ro hơn.
+Unless special manual control is required, **AUTO with a clear transactional service** carries lower operational risk.
 
-## 13. Vì sao tăng prefetch và batch ACK có thể làm timeout xuất hiện sớm?
+## 13. Why high prefetch and batch ACK can trigger timeouts sooner
 
-### 13.1. Prefetch giữ nhiều delivery đồng thời
+### 13.1. Prefetch holds multiple deliveries concurrently
 
-Nếu prefetch lớn, broker có thể gửi nhiều message trước khi method xử lý từng cái. Các message đang đợi trong client/container cũng có thể đang đếm thời gian chưa ACK. Vì thế một job chưa được bắt đầu có thể vẫn liên quan đến lỗi timeout của channel.
+With high prefetch, the broker pushes many messages before the method handles each one. Messages waiting inside the client/container are already ticking toward the ACK deadline. Thus, even a job that hasn't started running yet can trigger a channel timeout.
 
-Giảm prefetch là cách **giảm số lượng delivery nằm ngoài queue nhưng chưa xử lý** và giới hạn phạm vi requeue nếu một channel bị đóng. Tuy nhiên, prefetch 1 không đủ nếu một job đơn lẻ đã vượt timeout.
+Lowering prefetch **reduces unstarted deliveries sitting outside the queue** and shrinks the requeue blast radius if a channel closes. Still, prefetch=1 won't help if a single job exceeds the timeout by itself.
 
-### 13.2. Batch acknowledgement trì hoãn ACK
+### 13.2. Batch acknowledgement delays ACK
 
-Với một số container, `batchSize` hoặc `messagesPerAck` cho phép gom nhiều ACK:
+On certain containers, `batchSize` or `messagesPerAck` batches ACKs together:
 
 ~~~text
-Method xử lý m1 thành công.
-Container chờ thêm message để ACK theo batch.
-m1 vẫn Unacknowledged cho tới khi broker nhận ACK.
+Method processes m1 successfully.
+Container waits for more messages to send a batch ACK.
+m1 remains Unacknowledged until the broker receives the ACK.
 ~~~
 
-Nếu job dài hoặc listener ít traffic, việc trì hoãn ACK cần được xem cùng consumer timeout. Đừng nhầm **batch ACK** với xử lý batch payload; hai cơ chế có thể có ngữ nghĩa khác nhau. Trong Spring AMQP, các cấu hình batch có thể khiến framework điều chỉnh prefetch để đủ số lượng xử lý/ACK; hãy kiểm tra factory đang chạy thay vì chỉ nhìn YAML.
+If jobs run long or traffic is sparse, delayed ACKs interact with consumer timeouts. Do not confuse **ACK batching** with batch-payload listeners; the two have different semantics. In Spring AMQP, batch settings can cause the framework to adjust prefetch to satisfy batch counts; inspect the live factory rather than reading YAML alone.
 
-### 13.3. Retry ngay trong listener kéo dài cùng một delivery
+### 13.3. In-listener retries stretch a single delivery
 
-Ví dụ một DB query timeout sau 4 phút, listener retry ba lần với backoff ngay trong cùng delivery. Tổng thời gian giữ delivery có thể vượt 12 phút dù một lượt thực thi thường dưới 5 phút.
+Suppose a DB query times out after 4 minutes and the listener retries three times with backoff within the same delivery. Total hold time exceeds 12 minutes even though a single attempt normally finishes under 5 minutes.
 
-| Retry kiểu nào? | Delivery nguồn còn unacked? | Hệ quả |
+| Retry style | Source delivery stays unacked? | Consequence |
 | --- | --- | --- |
-| Retry đồng bộ trong method/advice | Thường **có**, cho đến khi listener kết thúc/ACK/NACK. | Tăng thời gian giữ unacked, có thể chạm timeout. |
-| NACK `requeue=true` | Delivery cũ kết thúc, broker có thể giao lại. | Dễ thành vòng lặp nóng nếu lỗi vĩnh viễn. |
-| Reject không requeue với DLX | Delivery cũ kết thúc; message có thể đi DLQ/retry topology. | Cần cấu hình DLX/binding và theo dõi. |
-| Bàn giao bền vững sang job table rồi ACK | Delivery được ACK sau commit inbox. | Job worker cần tự timeout/retry/checkpoint và idempotency. |
+| Synchronous retry in method/advice | Usually **yes**, until listener exits/ACKs/NACKs. | Extends unacked hold time; risks hitting timeout. |
+| NACK `requeue=true` | Old delivery ends; broker can redeliver. | Risks tight hot loop on permanent errors. |
+| Reject without requeue + DLX | Old delivery ends; message goes to DLQ/retry topology. | Requires valid DLX/binding and monitoring. |
+| Durable handoff to job table then ACK | Delivery ACKs right after inbox commit. | Job worker needs its own timeouts/retries/checkpoints and idempotency. |
 
-**Không dùng RabbitMQ requeue ngay vô hạn như giải pháp thay thế timeout**. Consumer có thể bị quá tải bởi cùng poison message và liên tục tạo lỗi channel.
+**Never use infinite RabbitMQ immediate requeue as a substitute for handling timeouts.** Consumers get overwhelmed by the same poison message and repeatedly trigger channel errors.
 
-## 14. Khi channel đóng: lỗi tác động tới Spring thế nào?
+## 14. When the channel closes: how errors impact Spring
 
-### 14.1. Không đồng nhất lỗi broker và exception trong listener
+### 14.1. Do not equate broker errors with listener exceptions
 
-Nếu RabbitMQ phát hiện timeout và đóng channel:
+When RabbitMQ detects a timeout and closes the channel:
 
-- Broker log có thể ghi `PRECONDITION_FAILED` với nguyên nhân **delivery acknowledgement timed out**.
-- Java client nhận channel shutdown; listener container có thể log warning, recovery/cancellation và tái tạo consumer/channel tùy tình trạng kết nối/cấu hình.
-- Delivery chưa ACK thuộc channel có thể được requeue/redeliver.
-- Method Java đang làm việc có thể không lập tức bị ngắt. Nếu nó hoàn tất sau đó, ACK trên channel cũ có thể thất bại.
+- Broker logs record `PRECONDITION_FAILED` with **delivery acknowledgement timed out**.
+- The Java client sees channel shutdown; the listener container logs warnings, handles recovery/cancellation, and recreates the consumer/channel per connection/config state.
+- Unacked deliveries on that channel can requeue/redeliver.
+- The running Java method is not automatically interrupted immediately. When it finishes later, ACKing on the old channel fails.
 
-**Không mặc định chỉ vì Spring tự tạo consumer mới thì message cũ đã xử lý chính xác một lần.** Cần idempotency và quan sát DB.
+**Never assume that just because Spring recreates the consumer, the old message ran exactly once.** Maintain idempotency and monitor DB state.
 
-### 14.2. Hai lỗi PRECONDITION_FAILED không giống nhau
+### 14.2. Different `PRECONDITION_FAILED` errors are not the same
 
-| Broker error | Nguyên nhân |
+| Broker error | Cause |
 | --- | --- |
-| `PRECONDITION_FAILED - delivery acknowledgement ... timed out` | Một delivery chưa ACK vượt timeout của consumer. |
-| `PRECONDITION_FAILED - unknown delivery tag` | Ứng dụng ACK/NACK delivery tag không hợp lệ trên channel, có thể do double ACK hoặc nhầm channel. |
-| `PRECONDITION_FAILED - inequivalent arg ...` | Ứng dụng khai báo lại queue/exchange với properties/arguments không tương đương. |
+| `PRECONDITION_FAILED - delivery acknowledgement ... timed out` | An unacked delivery exceeded the consumer timeout. |
+| `PRECONDITION_FAILED - unknown delivery tag` | App ACKed/NACKed an invalid delivery tag on the channel (e.g., double ACK or wrong channel). |
+| `PRECONDITION_FAILED - inequivalent arg ...` | App redeclared a queue/exchange with mismatched properties/arguments. |
 
-Tất cả có thể làm đóng channel nhưng cần **cách sửa khác nhau**. Không tăng consumer timeout để chữa lỗi double ACK hoặc khai báo queue sai.
+All three can close the channel, yet each needs **a different fix**. Never raise consumer timeout to treat double ACKs or mismatched queue declarations.
 
-### 14.3. Có nên tăng network heartbeat không?
+### 14.3. Should you increase the network heartbeat?
 
-**Không** nếu nguyên nhân là consumer acknowledgement timeout. Heartbeat và ACK thuộc hai tầng khác nhau. Heartbeat giúp phát hiện connection còn sống; nó không cho broker bằng chứng rằng message đã hoàn tất nghiệp vụ.
+**No**, if the root cause is consumer acknowledgement timeout. Heartbeats and ACKs operate at different layers. Heartbeats check whether the connection is alive; they give the broker no proof that business processing finished.
 
-Nếu network bị đứt thì heartbeat/connection recovery lại là chủ đề đúng; nhưng việc tăng heartbeat timeout quá cao có thể khiến lỗi connection được phát hiện muộn. Cần xác định **lỗi thật trong broker log** trước khi thay đổi cấu hình.
+If the network is actually dropping, then heartbeat/connection recovery is the right focus; yet raising heartbeats too high delays detecting dead connections. Identify **the exact error in broker logs** before changing settings.
 
-## 15. Quan sát và cảnh báo trong production
+## 15. Production observability and alerting
 
-### 15.1. Metric cần xem
+### 15.1. Metrics to watch
 
-| Chỉ số | Câu hỏi |
+| Metric | Question answered |
 | --- | --- |
-| `messages_ready` | Bao nhiêu message còn sẵn sàng giao? |
-| `messages_unacknowledged` | Bao nhiêu delivery đang chờ consumer ACK? |
-| Consumer count | Bao nhiêu consumer đang hoạt động; có liên tục mất và reconnect không? |
-| Delivery/ACK rate | Delivery có được xác nhận đều không? |
-| Redelivery rate | Message có bị giao lại do lỗi hoặc consumer restart không? |
-| `listener_processing_duration` p50/p95/p99 | Thời gian xử lý method có tiến gần timeout không? |
-| **Delivery-to-ACK latency** (nếu có instrumentation) | Bao gồm thời gian giữ trước xử lý, retry, commit và ACK. |
-| Channel shutdown reason | Có `PRECONDITION_FAILED` do ACK timeout không? |
-| DLQ depth | Có poison message hay job không thể hoàn tất cần điều tra không? |
-| Job inbox pending/running age | Trong mô hình bàn giao, job có bị treo sau khi RabbitMQ đã ACK không? |
-| DB pool, CPU, heap/GC, downstream latency | Nguồn gây tác vụ kéo dài nằm ở đâu? |
+| `messages_ready` | How many messages await dispatch? |
+| `messages_unacknowledged` | How many deliveries await consumer ACK? |
+| Consumer count | How many consumers are active; are they flapping/reconnecting? |
+| Delivery/ACK rate | Are deliveries getting acknowledged steadily? |
+| Redelivery rate | Are messages resending due to errors or consumer restarts? |
+| `listener_processing_duration` p50/p95/p99 | Is method runtime approaching the timeout? |
+| **Delivery-to-ACK latency** (if instrumented) | Covers prefetch wait, retries, commit, and ACK. |
+| Channel shutdown reason | Any `PRECONDITION_FAILED` from ACK timeout? |
+| DLQ depth | Are poison messages or failed jobs piling up for triage? |
+| Job inbox pending/running age | In handoff architectures, are jobs stuck after RabbitMQ already ACKed? |
+| DB pool, CPU, heap/GC, downstream latency | Where does long processing time originate? |
 
-**Lưu ý:** `listener_processing_duration` chỉ đo thời gian chạy method; broker có thể tính thời gian từ **lúc delivery**, đặc biệt khi prefetch lớn. Đừng coi method duration luôn bằng delivery-to-ACK latency. Nếu muốn cảnh báo sát ngưỡng, cần tự instrument nhận/giao và ACK theo khả năng của container, đồng thời đối chiếu broker metrics.
+**Note:** `listener_processing_duration` measures only method execution; the broker starts its clock from **delivery**, especially with large prefetch. Never assume method duration equals delivery-to-ACK latency. To alert near the threshold, instrument receipt/dispatch and ACK timing per container capabilities and correlate against broker metrics.
 
-### 15.2. RabbitMQ Management UI và CLI
+### 15.2. RabbitMQ Management UI and CLI
 
-Trong Management UI, xem queue **Ready**, **Unacked**, **Total**, consumers và rates. Kiểm tra connections/channels để phát hiện consumer liên tục reconnect. Ví dụ lệnh quản trị:
+In Management UI, watch queue **Ready**, **Unacked**, **Total**, consumers, and rates. Inspect connections/channels to spot consumers reconnecting repeatedly. Example admin commands:
 
 ~~~bash
-# Queue có bao nhiêu message sẵn sàng/chưa ACK?
+# How many messages are ready/unacked on queues?
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 
-# Xem thông tin consumers và các tham số QoS theo phiên bản broker.
+# View consumer details and QoS parameters per broker version.
 rabbitmqctl list_consumers -p /
 
-# Xem trạng thái kết nối và số channel.
+# Check connection state and channel counts.
 rabbitmqctl list_connections -p / name state channels
 ~~~
 
-Những lệnh này chỉ chạy ở nơi có quyền quản trị RabbitMQ. Cú pháp field và thông tin hiển thị có thể khác theo phiên bản; dùng `rabbitmqctl help <command>` và log broker để xác định chính xác ACK timeout. Không dùng CLI chạy liên tục từ mỗi Java instance như hệ thống telemetry production; thường tích hợp Management API/Prometheus và Micrometer tốt hơn.
+Run these only where you hold RabbitMQ admin permissions. Column syntax varies across versions; use `rabbitmqctl help <command>` and broker logs to confirm exact ACK timeouts. Never poll the CLI continuously from Java instances as production telemetry; integrate Management API/Prometheus and Micrometer instead.
 
-### 15.3. Phân loại tình huống qua dấu hiệu
+### 15.3. Classifying situations by symptoms
 
-| Triệu chứng | Nghi vấn | Hướng xử lý |
+| Symptom | Suspected cause | Remediation |
 | --- | --- | --- |
-| Unacked cao, ACK rate thấp | Listener chậm, retry, quên manual ACK hoặc batch ACK. | Đo processing/DB latency, kiểm tra ACK path và prefetch. |
-| Broker log có acknowledgement timed out | Delivery giữ quá thời hạn broker. | Kiểm tra timeout hiệu lực, thời gian delivery-to-ACK, số message prefetch. |
-| Consumer reconnect liên tục, job duplicate | Channel bị đóng, unacked bị requeue. | Xác định shutdown reason, kiểm tra idempotency. |
-| Job xử lý lâu hơn timeout dù prefetch 1 | Tác vụ đơn lẻ vượt ngưỡng. | Chia job, bàn giao vào inbox bền vững hoặc tăng timeout có kiểm soát. |
-| Đổi heartbeat nhưng vẫn lỗi ACK timeout | Cấu hình sai tầng. | Sửa job/ACK policy hoặc broker consumer timeout. |
-| Method hoàn thành nhưng Unacked không giảm | Batch/manual ACK chưa gửi, channel đã mất hoặc lỗi ACK. | Đối chiếu container mode, ACK logs, channel shutdown. |
-| Ready thấp, Unacked rất cao | Nhiều delivery đã được giao trước, chưa xử lý. | Giảm prefetch, đo backlog thật và tốc độ hoàn thành. |
-| Inbox đã ACK nhưng job ở RUNNING quá lâu | Worker nội bộ bị kẹt; RabbitMQ không còn quản lý job đó. | Lease/recovery/checkpoint và cảnh báo ở job table. |
+| High Unacked, low ACK rate | Slow listener, retries, missed manual ACK, or batch ACK. | Measure processing/DB latency, audit ACK path and prefetch. |
+| Broker logs show acknowledgement timed out | Delivery held past broker deadline. | Check effective timeout, delivery-to-ACK latency, and prefetch count. |
+| Consumer reconnects repeatedly, duplicate jobs | Channel closing, unacked requeuing. | Identify shutdown reason and verify idempotency. |
+| Job takes longer than timeout even with prefetch=1 | Single task exceeds limit. | Split job, hand off to durable inbox, or raise timeout carefully. |
+| Changed heartbeat yet ACK timeout persists | Wrong layer configured. | Fix job/ACK policy or broker consumer timeout. |
+| Method completes yet Unacked never drops | Batch/manual ACK unsent, channel lost, or ACK failed. | Check container mode, ACK logs, and channel shutdowns. |
+| Low Ready, very high Unacked | Many deliveries pushed ahead, awaiting processing. | Lower prefetch, measure true backlog and completion rate. |
+| Inbox ACKed yet job stuck `RUNNING` | Internal worker hung; RabbitMQ no longer tracks that job. | Add leases/recovery/checkpoints and job-table alerts. |
 
-## 16. Bài thực hành có thể kiểm chứng
+## 16. Verifiable hands-on lab
 
-Làm trên RabbitMQ cục bộ hoặc môi trường test chuyên dụng, không thay timeout/kill consumer ở production.
+Run on local RabbitMQ or a dedicated test environment—never alter timeouts or kill consumers in production.
 
-| Bước | Thao tác | Kỳ vọng quan sát |
+| Step | Action | Expected observation |
 | --- | --- | --- |
-| 1 | Khai báo topology `jobs.events`, `jobs.requested.q` và binding; chạy consumer AUTO. | Queue/consumer tồn tại; message được xử lý và ACK bình thường nếu ngắn. |
-| 2 | Ghi nhận consumer timeout đang có hiệu lực ở broker. | Biết ngưỡng áp dụng và nơi được cấu hình; không đoán từ Spring YAML. |
-| 3 | Đặt lab timeout khoảng 5 phút bằng cơ chế RabbitMQ version hỗ trợ. | Broker log/cấu hình xác nhận ngưỡng; không dùng giá trị vài giây để thử. |
-| 4 | Dùng listener chậm ở mục 8 và gửi một job. | Nếu delivery vượt ngưỡng, có thể thấy channel shutdown với `PRECONDITION_FAILED` và redelivery. |
-| 5 | So sánh `prefetch=1` và `prefetch=4` với vài job dài. | Lượng Unacked và thời gian chờ của các delivery phía sau khác nhau. |
-| 6 | Bật manual ACK trong một listener thay thế; cố ý không ACK một message test. | Unacked còn giữ, consumer có thể dừng nhận thêm khi hết prefetch, rồi broker đóng channel nếu vượt deadline. |
-| 7 | Quan sát RabbitMQ logs và Spring logs cùng timestamp. | Phân biệt ACK timeout với `unknown delivery tag` và lỗi connection heartbeat. |
-| 8 | Triển khai inbox pattern `JobIntakeListener` + transaction DB + worker độc lập. | RabbitMQ ACK sau commit inbox, job dài tiếp tục được quản lý trong DB. |
-| 9 | Kill job worker sau khi listener đã ACK. | Job PENDING/RUNNING được recovery từ DB lease; không mất chỉ vì RAM bị xóa. |
-| 10 | Publish lại cùng jobId và cho consumer nhận trùng. | Unique jobId giúp idempotent; không tạo hai logical jobs. |
-| 11 | Thử DB timeout trước commit inbox. | Listener không ACK như thành công; delivery được xử lý theo retry/requeue/DLQ policy. |
+| 1 | Declare `jobs.events`, `jobs.requested.q`, and binding; start AUTO consumer. | Queue/consumer exist; short messages process and ACK normally. |
+| 2 | Record the effective consumer timeout on the broker. | Know exact active limit and config source; don't guess from Spring YAML. |
+| 3 | Set a ~5-minute lab timeout using a method supported by your RabbitMQ version. | Broker logs/config confirm threshold; never use a few-second timeout. |
+| 4 | Use section 8's slow listener and publish a job. | Once delivery exceeds threshold, observe channel shutdown with `PRECONDITION_FAILED` and redelivery. |
+| 5 | Compare `prefetch=1` vs. `prefetch=4` across several long jobs. | Unacked counts and wait times for trailing deliveries differ. |
+| 6 | Enable manual ACK in an alternate listener; intentionally skip ACK on a test message. | Unacked stays held, consumer stalls at prefetch, then broker closes channel at deadline. |
+| 7 | Compare RabbitMQ logs and Spring logs at matching timestamps. | Distinguish ACK timeout from `unknown delivery tag` and connection heartbeat loss. |
+| 8 | Implement inbox pattern `JobIntakeListener` + DB transaction + standalone worker. | RabbitMQ ACKs right after inbox commit; long job continues tracked in DB. |
+| 9 | Kill the job worker after the listener already ACKed. | `PENDING`/`RUNNING` job recovers via DB lease; not lost when RAM clears. |
+| 10 | Republish the same `jobId` so consumer receives a duplicate. | Unique `jobId` enforces idempotency; never creates two logical jobs. |
+| 11 | Simulate DB timeout before inbox commit. | Listener does not ACK as success; delivery follows retry/requeue/DLQ policy. |
 
-### Mẫu ghi nhận kết quả
+### Result logging template
 
 ~~~text
 Spring Boot / Spring AMQP version:
 RabbitMQ version / queue type:
-Broker consumer_timeout thực tế:
-Queue-level timeout/policy có được hỗ trợ?:
+Actual broker consumer_timeout:
+Queue-level timeout/policy supported?:
 Listener container: SIMPLE / DIRECT
 ACK mode: AUTO / MANUAL / NONE
 Configured prefetch / active consumers:
 Job processing time p50/p95/p99:
-Delivery-to-ACK latency (nếu đo được):
+Delivery-to-ACK latency (if measured):
 Messages Ready / Unacknowledged:
 Channel shutdown reason:
 Redelivery count / rate:
@@ -775,75 +775,75 @@ Job recovery after worker crash?:
 DLQ depth:
 ~~~
 
-**Điều phải ghi nhận:** broker kiểm tra timeout định kỳ, vì vậy một bài test với job vừa vượt ngưỡng không bắt buộc đóng channel ngay lập tức. Hãy dựa vào broker log, mức timeout hiệu lực, quá trình ACK và trạng thái redelivery để xác minh thay vì suy luận từ thời điểm method kết thúc.
+**Must note:** the broker sweeps timeouts periodically, so a test job barely crossing the threshold may not close the channel immediately. Rely on broker logs, effective timeout values, ACK progress, and redelivery state rather than extrapolating from method finish times alone.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common misconceptions
 
-**“Kết nối vẫn có heartbeat nghĩa là delivery không thể bị timeout.”** Không. Heartbeat và acknowledgement timeout là hai cơ chế khác nhau.
+**"An active connection heartbeat means deliveries cannot time out."** False. Heartbeats and acknowledgement timeouts are two separate mechanisms.
 
-**“Spring AUTO ACK ngay khi @RabbitListener bắt đầu.”** Không. Container thường ACK sau khi method hoàn tất thành công và theo cấu hình ACK liên quan.
+**"Spring AUTO ACKs as soon as `@RabbitListener` starts."** False. The container normally ACKs after the method completes successfully per ACK configuration.
 
-**“Prefetch=1 bảo đảm không bị ACK timeout.”** Không. Một job đơn lẻ dài hơn timeout vẫn có nguy cơ.
+**"Prefetch=1 guarantees zero ACK timeouts."** False. A single job running longer than the timeout still trips it.
 
-**“Prefetch=10 nghĩa là chỉ một delivery có thời hạn ACK.”** Không. Nhiều delivery có thể đã được giao và chưa ACK, kể cả delivery đang chờ xử lý trong client.
+**"Prefetch=10 means only one delivery's ACK clock is ticking."** False. Multiple deliveries have already been pushed and remain unacked, including those waiting client-side.
 
-**“Chỉ message bị timeout mới chịu ảnh hưởng khi channel đóng.”** Không. Những delivery khác còn unacked trên channel đó cũng có thể phải được giao lại.
+**"Only the timed-out message is affected when the channel closes."** False. All other unacked deliveries on that channel can also be returned for redelivery.
 
-**“Tăng consumer timeout là cách duy nhất để chạy job hàng giờ.”** Không. Có thể chia job hoặc bàn giao bền vững vào inbox/job table rồi ACK; worker riêng quản lý thời gian và recovery.
+**"Raising consumer timeout is the only way to run multi-hour jobs."** False. Split jobs or persist durably to an inbox/job table before ACKing, letting a dedicated worker manage duration and recovery.
 
-**“ACK ngay sau executor.submit bảo đảm job không mất.”** Không. Executor trong RAM có thể biến mất khi process crash; chỉ ACK sớm sau một **handoff bền vững**.
+**"ACKing right after `executor.submit` guarantees jobs aren't lost."** False. An in-memory executor vanishes on process crash; only ACK early after a **durable handoff**.
 
-**“Consumer timeout hoạt động giống TTL.”** Không. TTL và ACK timeout giải quyết các trạng thái/thời điểm khác nhau của message.
+**"Consumer timeout works just like TTL."** False. TTL and ACK timeout govern completely different message states and deadlines.
 
-**“ACK trước rồi xử lý DB vẫn exactly once.”** Không. ACK trước DB commit có thể khiến message bị mất khỏi queue dù DB thất bại; commit trước ACK có nguy cơ redelivery, cần idempotency.
+**"ACKing first then updating the DB is still exactly-once."** False. ACKing before DB commit loses messages if the DB fails; committing before ACK risks redelivery and requires idempotency.
 
-**“Publisher confirms xác nhận consumer đã ACK.”** Không. Publisher confirm chỉ liên quan broker xử lý publish, không nói consumer đã hoàn tất.
+**"Publisher confirms verify the consumer ACKed."** False. Publisher confirms cover broker publish acceptance only, not consumer completion.
 
-**“Thấy PRECONDITION_FAILED thì luôn do consumer timeout.”** Không. Unknown delivery tag hoặc redeclare queue arguments không tương đương cũng có thể gây PRECONDITION_FAILED.
+**"Seeing `PRECONDITION_FAILED` always means consumer timeout."** False. Unknown delivery tags or inequivalent queue argument redeclarations also trigger `PRECONDITION_FAILED`.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Câu 1.** Consumer thực hiện một job 40 phút, broker consumer timeout 30 phút. Heartbeat đều đặn có ngăn channel bị đóng không?
+**Question 1.** A consumer runs a 40-minute job while the broker consumer timeout is 30 minutes. Do steady heartbeats stop the channel from closing?
 
-**Trả lời:** Không. Heartbeat kiểm tra connection, còn consumer ACK timeout theo dõi delivery chưa xác nhận.
+**Answer:** No. Heartbeats verify connection liveness, whereas consumer ACK timeout tracks unacknowledged deliveries.
 
-**Câu 2.** Vì sao prefetch 4 có thể khiến message thứ tư bị ảnh hưởng dù method của nó chưa thực thi?
+**Question 2.** Why can `prefetch=4` hurt the fourth message even if its method hasn't run yet?
 
-**Trả lời:** Broker có thể đã giao sớm cả bốn delivery; message thứ tư đã ở trạng thái unacked và chờ các job trước, nên thời gian delivery-to-ACK bao gồm cả thời gian chờ.
+**Answer:** The broker pushed all four deliveries upfront; the fourth sits unacked waiting behind earlier jobs, so its delivery-to-ACK time includes all that queue wait.
 
-**Câu 3.** Khi channel bị đóng vì ACK timeout, có thể chỉ ACK lại delivery cũ trên channel mới bằng delivery tag cũ không?
+**Question 3.** When a channel closes due to ACK timeout, can you simply ACK the old delivery on a new channel using the old delivery tag?
 
-**Trả lời:** Không. Delivery tag có phạm vi **channel**. Consumer phải xử lý delivery được broker giao lại với tag mới và có idempotency.
+**Answer:** No. Delivery tags are **channel-scoped**. The consumer must handle the broker's redelivered message with its new tag and enforce idempotency.
 
-**Câu 4.** Vì sao tăng `spring.rabbitmq.requested-heartbeat` không sửa được lỗi consumer ACK timeout?
+**Question 4.** Why won't raising `spring.rabbitmq.requested-heartbeat` fix consumer ACK timeout errors?
 
-**Trả lời:** Vì heartbeat timeout và acknowledgement timeout thuộc các cơ chế riêng. Cần sửa thời gian giữ delivery, mô hình xử lý hoặc cấu hình broker.
+**Answer:** Because heartbeat timeout and acknowledgement timeout are separate mechanisms. You must adjust delivery hold time, processing architecture, or broker timeout settings.
 
-**Câu 5.** Nếu inbox đã commit job rồi listener ACK, trong khi worker xử lý job 2 giờ, thiết kế có hợp lệ không?
+**Question 5.** If the inbox commits a job and the listener ACKs while a worker spends 2 hours running the job, is this design valid?
 
-**Trả lời:** Có thể hợp lệ, **nếu** ACK biểu thị đã bàn giao bền vững, job worker có lease/recovery và xử lý trùng theo job ID. Không thể chỉ dùng executor RAM.
+**Answer:** It can be valid **if** ACK denotes durable handoff, workers implement leases/crash recovery, and duplicates are deduplicated by job ID. Never rely on an in-memory executor alone.
 
-**Câu 6.** Spring `AcknowledgeMode.NONE` có phải cách an toàn để tránh consumer timeout không?
+**Question 6.** Is Spring `AcknowledgeMode.NONE` a safe way to avoid consumer timeouts?
 
-**Trả lời:** Không. Broker không chờ ACK nhưng message có thể bị coi là đã tiêu thụ trước khi xử lý xong, tăng nguy cơ mất việc khi lỗi.
+**Answer:** No. The broker stops waiting for ACKs, meaning messages count as consumed before processing finishes and increasing data-loss risk on failure.
 
-**Câu 7.** Broker log báo `PRECONDITION_FAILED - unknown delivery tag`. Có nên tăng timeout ngay không?
+**Question 7.** Broker logs report `PRECONDITION_FAILED - unknown delivery tag`. Should you raise the timeout right away?
 
-**Trả lời:** Không. Kiểm tra double ACK, dùng nhầm channel hoặc delivery tag sai. Đây không phải lỗi acknowledgement timed out.
+**Answer:** No. Investigate double ACKs, cross-channel ACKs, or wrong delivery tags. This is not an acknowledgement-timeout error.
 
-**Câu 8.** Consumer đã commit DB nhưng ACK bị mất; RabbitMQ redeliver cùng event. Cần cơ chế gì?
+**Question 8.** The consumer committed the DB yet the ACK was lost; RabbitMQ redelivers the same event. What mechanism is needed?
 
-**Trả lời:** Logical event ID ổn định, transaction cùng dấu đã xử lý/unique constraint, và listener idempotent; chỉ thay prefetch/timeout không tạo exactly-once side effect.
+**Answer:** A stable logical event ID, a transaction recording processed state / unique constraint, and an idempotent listener; tuning prefetch or timeouts alone never produces exactly-once side effects.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [RabbitMQ — Consumers / Delivery Acknowledgement Timeout](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout): cơ chế timeout, lỗi channel, cấu hình và những lưu ý theo phiên bản.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK, delivery tags, khác biệt với publisher confirms.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, giới hạn per-consumer và tác động tới Unacked.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): khi nào message bị dead-letter và các chính sách DLX/DLQ.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): Simple/Direct containers, prefetch, batching và ack modes.
-- [Spring AMQP — Annotation-driven Listener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, method invocation và khả năng xử lý bất đồng bộ.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): xử lý lỗi, reject/requeue và lựa chọn retry.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): transaction boundary và tương tác với acknowledgements.
+- [RabbitMQ — Consumers / Delivery Acknowledgement Timeout](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout): timeout mechanics, channel errors, settings, and version notes.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK/NACK, delivery tags, differences from publisher confirms.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): `basic.qos`, per-consumer limits, and Unacked impact.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): when messages dead-letter and DLX/DLQ policies.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): Simple/Direct containers, prefetch, batching, and ack modes.
+- [Spring AMQP — Annotation-driven Listener](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, method invocation, and async processing support.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): error handling, reject/requeue, and retry options.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): transaction boundaries and interactions with acknowledgements.
 
-**Ghi nhớ:** RabbitMQ có thể áp dụng **consumer delivery acknowledgement timeout** để đóng channel khi delivery còn chờ ACK quá lâu; message chưa ACK có thể được **redeliver**, thậm chí khi tác vụ Java cũ vẫn chạy. Phải phân biệt timeout này với **heartbeat, connection timeout, TTL và publisher confirms**. Với **Spring AMQP**, hãy chọn `AUTO/MANUAL` ACK hợp lý, giảm prefetch khi job lâu, đo delivery-to-ACK, tránh retry nóng và giữ **idempotency**. Đối với công việc thực sự kéo dài, ưu tiên **bàn giao bền vững vào inbox/job table trước khi ACK**, rồi để worker có lease/recovery tiếp tục; hoặc tăng broker timeout có kiểm soát sau khi đánh giá rủi ro. Kết hợp exchange/queue/binding, publisher confirms, retry/dead-letter, transaction và giám sát để tạo hệ thống xử lý bất đồng bộ đáng tin cậy.
+**Key takeaway:** RabbitMQ enforces **consumer delivery acknowledgement timeouts** to close channels when deliveries await ACK too long; unacked messages can be **redelivered** even while older Java tasks still run. Distinguish this timeout from **heartbeats, connection timeouts, TTL, and publisher confirms**. With **Spring AMQP**, choose `AUTO`/`MANUAL` ACKs carefully, lower prefetch for long jobs, measure delivery-to-ACK time, avoid hot retries, and enforce **idempotency**. For genuinely long tasks, prefer **durably handing off to an inbox/job table before ACK** and letting leased/recoverable workers continue, or raise the broker timeout carefully after assessing risks. Combine exchanges/queues/bindings, publisher confirms, retry/dead-lettering, transactions, and monitoring to build reliable asynchronous systems.

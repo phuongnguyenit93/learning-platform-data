@@ -1,23 +1,23 @@
-# Kiểm soát label, loại relationship và cấu trúc truy vấn động
+# Controlling Labels, Relationship Types, and Dynamic Query Structure
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giá trị dữ liệu với các thành phần cấu trúc của Cypher như label, relationship type, property key và hướng quan hệ.
-- Giải thích vì sao bind một parameter thông thường không thể thay thế trực tiếp mọi thành phần trong pattern.
-- Dùng dynamic label và dynamic relationship type trong Neo4j 5.26 trở lên.
-- Giới hạn label, relationship type và property được phép qua allowlist của ứng dụng.
-- Dùng Neo4jClient để bind tham số và chạy truy vấn có token động an toàn.
-- Tổ chức query template cố định khi cần thay đổi hướng quan hệ hoặc cấu trúc câu lệnh.
-- Tránh Cypher injection, lộ dữ liệu giữa tenant và truy cập vượt quyền.
-- Kiểm thử query động, quyền truy cập và hiệu năng theo phiên bản Neo4j.
+- Distinguish data values from Cypher structural elements such as labels, relationship types, property keys, and relationship directions.
+- Explain why binding a normal parameter cannot directly substitute every element in a pattern.
+- Use dynamic labels and dynamic relationship types in Neo4j 5.26 and later.
+- Restrict allowed labels, relationship types, and properties through an application-layer allowlist.
+- Use `Neo4jClient` to bind parameters and execute queries with dynamic tokens safely.
+- Organize fixed query templates when relationship direction or statement structure must vary.
+- Prevent Cypher injection, cross-tenant data exposure, and over-privileged access.
+- Test dynamic queries, access permissions, and performance across Neo4j versions.
 
-## 1. Label, relationship type và query structure là gì?
+## 1. What Are Labels, Relationship Types, and Query Structure?
 
-Trong Neo4j, label phân loại node, còn relationship type mô tả loại liên kết giữa hai node. Một node có thể mang nhiều label, nhưng mỗi relationship chỉ có một type.
+In Neo4j, a label categorizes a node, while a relationship type describes the kind of connection between two nodes. A node can carry multiple labels, whereas each relationship has exactly one type.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 (:Person {personId: 'p-100'})
@@ -25,29 +25,29 @@ Ví dụ:
 (:Person {personId: 'p-200'})
 ~~~
 
-Trong pattern này:
+In this pattern:
 
-- `Person` là label của node.
-- `REPORTS_TO` là relationship type.
-- `personId` và `since` là property key.
-- `'p-100'`, `'p-200'` và ngày là giá trị dữ liệu.
-- Mũi tên `->` là hướng relationship.
+- `Person` is the node label.
+- `REPORTS_TO` is the relationship type.
+- `personId` and `since` are property keys.
+- `'p-100'`, `'p-200'`, and the date are data values.
+- The arrow `->` is the relationship direction.
 
-Ứng dụng có thể cần tìm nhiều loại node hoặc loại relationship tùy chức năng. Ví dụ màn hình quản trị cho phép tìm `Person` hoặc `Team`, còn màn hình đồ thị quan hệ cho phép chọn `KNOWS` hoặc `REPORTS_TO`.
+An application may need to query different node types or relationship types depending on the feature. For example, an admin screen may allow searching `Person` or `Team`, while a relationship graph screen may allow choosing `KNOWS` or `REPORTS_TO`.
 
-Rủi ro xuất hiện khi ứng dụng ghép trực tiếp dữ liệu request vào chuỗi Cypher. Nếu một giá trị được chèn vào vị trí cú pháp, người dùng có thể làm thay đổi pattern hoặc thêm clause ngoài dự kiến.
+Risk arises when the application concatenates request data directly into a Cypher string. If a value is inserted into a syntactic position, a user can alter the pattern or inject unexpected clauses.
 
-Cần phân biệt ba lớp kiểm soát:
+Three layers of control must be distinguished:
 
-1. **Parameter binding:** giữ giá trị dữ liệu tách khỏi câu query.
-2. **Allowlist:** chỉ cho phép ứng dụng chọn những label, type và property mà nghiệp vụ đã định nghĩa.
-3. **Database authorization:** giới hạn tài khoản Neo4j chỉ đọc hoặc ghi đúng phần graph cần thiết.
+1. **Parameter binding:** keeps data values separate from the query.
+2. **Allowlist:** permits the application to select only the labels, types, and properties defined by business rules.
+3. **Database authorization:** restricts the Neo4j account to reading or writing only the necessary portion of the graph.
 
-Parameter binding giúp ngăn dữ liệu trở thành cú pháp query. Allowlist quyết định lựa chọn đó có hợp lệ với nghiệp vụ hay không. Quyền database giới hạn tác động nếu ứng dụng có lỗi.
+Parameter binding prevents data from becoming query syntax. The allowlist determines whether a selection is valid for the business domain. Database permissions limit blast radius if the application contains a bug.
 
-## 2. Parameter thông thường không thay thế trực tiếp label hoặc relationship type
+## 2. Standard Parameters Do Not Directly Substitute Labels or Relationship Types
 
-Với dữ liệu thông thường, hãy luôn dùng parameter:
+For ordinary data, always use parameters:
 
 ~~~cypher
 MATCH (p:Person)
@@ -55,42 +55,42 @@ WHERE p.personId = $personId
 RETURN p
 ~~~
 
-Giá trị `personId` được bind riêng khi thực thi. Không cần ghép giá trị vào chuỗi query.
+The `personId` value is bound separately at execution time. There is no need to concatenate values into the query string.
 
-Tuy nhiên, cú pháp sau không hợp lệ:
+However, the following syntax is invalid:
 
 ~~~cypher
 MATCH (n:$label)
 RETURN n
 ~~~
 
-Parameter `$label` đang được đặt ở vị trí token label theo cách thông thường. Cypher không diễn giải nó như tên label.
+The `$label` parameter is placed in a label token position in the standard parameter form. Cypher does not interpret it as a label name.
 
-Tương tự, cú pháp này cũng không hợp lệ:
+Similarly, this syntax is also invalid:
 
 ~~~cypher
 MATCH (a)-[r:$relationshipType]->(b)
 RETURN a, r, b
 ~~~
 
-Lý do là label và relationship type trong pattern vốn là thành phần cấu trúc của query. Cách bind giá trị property như `$personId` không tự động áp dụng cho mọi thành phần cú pháp.
+The reason is that labels and relationship types in patterns are structural elements of the query. Property value binding like `$personId` does not automatically apply to every syntactic construct.
 
-Từ Neo4j 5.26, Cypher bổ sung cú pháp dynamic label và dynamic relationship type. Cú pháp này cho phép biểu diễn token động qua expression và parameter mà không cần ghép chuỗi query.
+Starting with Neo4j 5.26, Cypher added dynamic label and dynamic relationship type syntax. This syntax lets you express dynamic tokens via expressions and parameters without concatenating query strings.
 
-## 3. Dùng dynamic label và relationship type từ Neo4j 5.26
+## 3. Using Dynamic Labels and Relationship Types Since Neo4j 5.26
 
-### Dynamic label trong MATCH
+### Dynamic Labels in `MATCH`
 
-Cú pháp:
+Syntax:
 
 ~~~cypher
 MATCH (n:$($label))
 RETURN n
 ~~~
 
-`$label` là parameter được đánh giá trong expression `$()` để xác định label cần match.
+`$label` is a parameter evaluated inside the `$()` expression to determine which label to match.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (n:$($label))
@@ -100,18 +100,18 @@ RETURN n.externalId AS id,
        n.displayName AS displayName
 ~~~
 
-Ứng dụng bind ba giá trị `label`, `tenantId` và `externalId`. Label được truyền theo dynamic token syntax; hai giá trị còn lại là property parameters thông thường.
+The application binds three values: `label`, `tenantId`, and `externalId`. The label is passed using dynamic token syntax; the other two values are standard property parameters.
 
-### Dynamic relationship type trong MATCH
+### Dynamic Relationship Types in `MATCH`
 
-Cú pháp:
+Syntax:
 
 ~~~cypher
 MATCH (a)-[r:$($relationshipType)]->(b)
 RETURN a, type(r) AS relationshipType, b
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (source:Person {
@@ -124,15 +124,15 @@ RETURN target.personId AS targetId,
        type(r) AS relationshipType
 ~~~
 
-Parameter `relationshipType` chọn loại quan hệ tại runtime. Hướng relationship vẫn được xác định bởi pattern `->`.
+The `relationshipType` parameter selects the relationship type at runtime. The relationship direction is still determined by the `->` pattern.
 
-Expression dynamic phải trả về một `STRING NOT NULL` hoặc danh sách string không null. Với một relationship pattern, relationship chỉ có đúng một type; truyền danh sách có nhiều type sẽ không khớp relationship nào. Trong use case thông thường, hãy bind một string lấy từ `RelationshipKind`.
+The dynamic expression must evaluate to a `STRING NOT NULL` or a list of non-null strings. For a single relationship pattern, a relationship has exactly one type; passing a list with multiple types will not match any relationship. In typical use cases, bind a single string obtained from `RelationshipKind`.
 
-Dynamic token syntax không có nghĩa là mọi chuỗi do người dùng gửi đều nên được chấp nhận. Ứng dụng vẫn phải kiểm tra lựa chọn theo quyền và nghiệp vụ trước khi bind.
+Dynamic token syntax does not mean every user-submitted string should be accepted. The application must still validate the selection against permissions and business rules before binding.
 
-### Dynamic label và relationship type trong CREATE hoặc MERGE
+### Dynamic Labels and Relationship Types in `CREATE` or `MERGE`
 
-Neo4j 5.26 trở lên cũng hỗ trợ dynamic token trong `CREATE` và `MERGE`.
+Neo4j 5.26 and later also support dynamic tokens in `CREATE` and `MERGE`.
 
 ~~~cypher
 CREATE (n:$($label) {
@@ -158,13 +158,13 @@ ON CREATE SET r.createdAt = $createdAt
 RETURN type(r) AS relationshipType
 ~~~
 
-Với các thao tác ghi, allowlist và authorization đặc biệt quan trọng. Một label hoặc relationship type có cú pháp hợp lệ vẫn có thể không được phép tạo trong use case hiện tại.
+For write operations, allowlists and authorization are especially important. A syntactically valid label or relationship type may still not be permitted to be created in the current use case.
 
-Dynamic token syntax được giới thiệu ở Neo4j 5.26. Nếu ứng dụng phải chạy trên server cũ hơn, hãy dùng query template cố định được chọn từ allowlist; không quay lại ghép dữ liệu request vào Cypher.
+Dynamic token syntax was introduced in Neo4j 5.26. If the application must run on older servers, use fixed query templates selected from an allowlist; never fall back to concatenating request data into Cypher.
 
-## 4. Allowlist label ở application layer
+## 4. Allowlisting Labels at the Application Layer
 
-Giả sử API hỗ trợ tìm hai loại node: `Person` và `Team`. Hãy biểu diễn lựa chọn này bằng enum:
+Suppose an API supports searching two node types: `Person` and `Team`. Represent this choice with an enum:
 
 ~~~java
 import java.util.Arrays;
@@ -195,29 +195,29 @@ public enum NodeKind {
 }
 ~~~
 
-API nhận một lựa chọn nghiệp vụ như `PERSON`. Ứng dụng chuyển nó thành enum và lấy label cố định từ enum.
+The API receives a business selection such as `PERSON`. The application converts it into the enum and retrieves the fixed label from the enum.
 
-Không dùng trực tiếp `request.getLabel()` làm label cho query. Ví dụ:
+Never use `request.getLabel()` directly as a query label. For example:
 
 ~~~java
-// Không an toàn: request quyết định trực tiếp cấu trúc query.
+// Unsafe: the request directly determines the query structure.
 String query = "MATCH (n:" + request.getLabel() + ") RETURN n";
 ~~~
 
-Thay vào đó, chuyển giá trị đầu vào thành một lựa chọn đã được xác nhận:
+Instead, map the input value to a validated selection:
 
 ~~~java
 NodeKind kind = NodeKind.fromApi(request.getKind());
 String label = kind.label();
 ~~~
 
-Nếu giá trị không nằm trong allowlist, từ chối request trước khi gửi query. Không cố "làm sạch" bằng cách xóa dấu cách hoặc dấu câu rồi tiếp tục dùng tên token tùy ý; cách đó có thể biến một đầu vào không hợp lệ thành lựa chọn ngoài dự kiến.
+If the value is not in the allowlist, reject the request before sending a query. Do not try to "sanitize" by stripping spaces or punctuation and continuing to use arbitrary token names; that approach can turn an invalid input into an unintended selection.
 
-Allowlist cũng giúp giới hạn phạm vi nghiệp vụ. Một tài khoản ứng dụng có thể được phép truy vấn `Person` và `Team`, nhưng không có nghĩa API tìm kiếm công khai được quyền chọn label nội bộ như `Credential`, `AuditRecord` hoặc `PaymentSecret`.
+An allowlist also bounds business scope. An application account might have permission to query `Person` and `Team`, but that does not mean a public search API should be able to select internal labels such as `Credential`, `AuditRecord`, or `PaymentSecret`.
 
-## 5. Bind dynamic label bằng Neo4jClient
+## 5. Binding Dynamic Labels with `Neo4jClient`
 
-`Neo4jClient` cung cấp fluent API để bind parameter vào query. Ví dụ dưới đây giả định các loại node được tìm kiếm đều có `tenantId`, `externalId` và `displayName`.
+`Neo4jClient` provides a fluent API to bind parameters to a query. The example below assumes the searched node types all share `tenantId`, `externalId`, and `displayName`.
 
 ~~~java
 import java.util.Collection;
@@ -262,19 +262,19 @@ public class GraphSearchRepository {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- Query template vẫn được khai báo rõ ràng trong code.
-- `label` đến từ enum đã được allowlist.
-- `tenantId`, `searchText` và `limit` được bind thành dữ liệu.
-- Kết quả chỉ trả hai field cần thiết, không trả toàn bộ node.
-- `limit` được giới hạn ở application layer để tránh request lấy lượng dữ liệu quá lớn.
+- The query template remains explicitly declared in code.
+- `label` comes from an allowlisted enum.
+- `tenantId`, `searchText`, and `limit` are bound as data.
+- Results return only the two required fields rather than the entire node.
+- `limit` is capped at the application layer to prevent requests from fetching excessive amounts of data.
 
-Ví dụ này dùng cùng property contract cho `Person` và `Team`. Nếu các label có cấu trúc property khác nhau, hãy định nghĩa DTO/query template riêng theo từng loại thay vì giả định mọi node đều có cùng schema.
+This example assumes the same property contract for `Person` and `Team`. If labels have different property structures, define separate DTOs and query templates per type rather than assuming every node shares the same schema.
 
-## 6. Allowlist relationship type
+## 6. Allowlisting Relationship Types
 
-Tạo enum riêng cho loại quan hệ mà một use case được phép truy vấn:
+Create a dedicated enum for the relationship types a use case is allowed to query:
 
 ~~~java
 import java.util.Arrays;
@@ -307,7 +307,7 @@ public enum RelationshipKind {
 }
 ~~~
 
-Repository có thể nhận enum này và bind type:
+The repository can accept this enum and bind the type:
 
 ~~~java
 public Collection<Map<String, Object>> findOutgoingPeople(
@@ -334,21 +334,21 @@ public Collection<Map<String, Object>> findOutgoingPeople(
 }
 ~~~
 
-Enum ngăn API chọn một relationship type không thuộc chức năng. Dynamic token syntax giữ type nằm trong parameter, không được ghép vào chuỗi query.
+The enum prevents the API from selecting a relationship type outside the feature's scope. Dynamic token syntax keeps the type inside a parameter instead of concatenating it into the query string.
 
-Cần xác định rõ mỗi loại relationship có ý nghĩa gì. Ví dụ `REPORTS_TO` có thể được phép trong màn hình sơ đồ tổ chức, còn `OWNS_CREDENTIAL` không được phép xuất hiện trong chức năng tìm quan hệ công khai dù query có thể chạy được.
+Clearly define what each relationship type means. For example, `REPORTS_TO` may be allowed in an org-chart screen, while `OWNS_CREDENTIAL` must never appear in a public relationship lookup even if the query could execute it.
 
-## 7. Hướng relationship và các phần query structure khác
+## 7. Relationship Direction and Other Structural Query Parts
 
-Dynamic relationship type chỉ làm type trở thành động. Hướng quan hệ vẫn là một phần của pattern:
+Dynamic relationship types only make the type dynamic. Relationship direction remains part of the pattern:
 
-- `-[r:TYPE]->` là outgoing.
-- `<-[r:TYPE]-` là incoming.
-- `-[r:TYPE]-` là undirected.
+- `-[r:TYPE]->` is outgoing.
+- `<-[r:TYPE]-` is incoming.
+- `-[r:TYPE]-` is undirected.
 
-Không thể bind một parameter thông thường để thay `->` thành `<-`. Nếu API cho phép chọn hướng, hãy chuyển lựa chọn thành enum rồi chọn một trong các query template cố định.
+You cannot bind an ordinary parameter to change `->` into `<-`. If the API allows choosing direction, convert the selection into an enum and pick one of the fixed query templates.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum TraversalDirection {
@@ -415,21 +415,21 @@ public Collection<Map<String, Object>> findPeople(
 }
 ~~~
 
-`queryFor` chỉ chọn giữa ba chuỗi query hằng số trong source code. Không có phần nào của request được nối vào query string.
+`queryFor` simply selects among three constant query strings in source code. No part of the request is appended to the query string.
 
-Cùng cách này áp dụng cho những lựa chọn cấu trúc khác như:
+The same approach applies to other structural options such as:
 
-- Có hoặc không có `OPTIONAL MATCH`.
-- Một trong các pattern đường đi đã định nghĩa.
-- Một trong các thứ tự sắp xếp được hỗ trợ.
-- Một trong các nhánh `UNION` đã được kiểm soát.
-- Một trong các procedure hoặc clause được ứng dụng cho phép.
+- With or without `OPTIONAL MATCH`.
+- One of several predefined path patterns.
+- One of the supported sort orders.
+- One of the controlled `UNION` branches.
+- One of the procedures or clauses permitted by the application.
 
-Khi query có nhiều tổ hợp cấu trúc, hãy tạo query builder với các lựa chọn kiểu enum hoặc dùng Cypher DSL phù hợp. Không tạo một ngôn ngữ truy vấn tùy ý bằng cách nhận cả đoạn Cypher từ client.
+When a query has many structural combinations, build a query builder backed by enum choices or use an appropriate Cypher DSL. Never create an arbitrary query language by accepting raw Cypher fragments from the client.
 
-## 8. Dynamic property key và sắp xếp
+## 8. Dynamic Property Keys and Sorting
 
-Property key cũng cần được xử lý riêng. Cú pháp như sau không hợp lệ:
+Property keys also require special handling. Syntax like the following is invalid:
 
 ~~~cypher
 MATCH (n:Person)
@@ -437,7 +437,7 @@ WHERE n.$propertyName = $value
 RETURN n
 ~~~
 
-Cypher hỗ trợ truy cập property động bằng dấu ngoặc vuông:
+Cypher supports dynamic property access using square brackets:
 
 ~~~cypher
 MATCH (n:Person)
@@ -445,7 +445,7 @@ WHERE n[$propertyName] = $value
 RETURN n.personId AS personId
 ~~~
 
-Với Neo4j hỗ trợ dynamic property access, `$propertyName` là giá trị được bind. Khi cập nhật:
+With Neo4j supporting dynamic property access, `$propertyName` is a bound value. When updating:
 
 ~~~cypher
 MATCH (n:Person {
@@ -456,7 +456,7 @@ SET n[$propertyName] = $value
 RETURN n.personId AS personId
 ~~~
 
-Tuy nhiên, không nên cho client tự chọn mọi property. Hãy giới hạn bằng enum:
+However, clients must not be allowed to freely choose arbitrary properties. Restrict them using an enum:
 
 ~~~java
 public enum EditablePersonProperty {
@@ -476,13 +476,13 @@ public enum EditablePersonProperty {
 }
 ~~~
 
-Không cho phép request cập nhật những field như `tenantId`, `ownerId`, `createdBy`, `role` hoặc metadata bảo mật thông qua một endpoint cập nhật property tổng quát. Những field đó cần use case riêng và authorization cụ thể.
+Do not allow requests to update fields such as `tenantId`, `ownerId`, `createdBy`, `role`, or security metadata through a generic property-update endpoint. Those fields require dedicated use cases and explicit authorization.
 
-Với `ORDER BY`, có thể dùng dynamic property expression như `n[$sortProperty]`, nhưng chỉ cho phép một danh sách property đã xác định. Nếu cần thứ tự tăng/giảm, hãy chuyển direction thành enum và chọn query template hoặc biểu thức cố định; không nối chuỗi `ASC` hay `DESC` trực tiếp từ request.
+For `ORDER BY`, you can use a dynamic property expression like `n[$sortProperty]`, provided only a defined list of properties is permitted. If ascending/descending order is needed, map the direction to an enum and select a fixed query template or expression; never concatenate `ASC` or `DESC` directly from the request.
 
-## 9. Repository @Query hay Neo4jClient?
+## 9. Repository `@Query` or `Neo4jClient`?
 
-Repository query phù hợp khi pattern và loại node đã biết trước:
+Repository queries are well suited when the pattern and node types are known in advance:
 
 ~~~java
 import java.util.Optional;
@@ -491,7 +491,7 @@ import org.springframework.data.neo4j.repository.Neo4jRepository;
 import org.springframework.data.neo4j.repository.query.Query;
 import org.springframework.data.repository.query.Param;
 
-// Giả sử Person là @Node entity trong cùng package.
+// Assumes Person is a @Node entity in the same package.
 public interface PersonRepository extends Neo4jRepository<Person, String> {
 
     @Query("""
@@ -508,33 +508,33 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Các giá trị `tenantId` và `personId` được bind như parameter. Label `Person` được cố định trong query.
+The values `tenantId` and `personId` are bound as parameters. The `Person` label is fixed in the query.
 
-Khi cần dynamic label hoặc relationship type, `Neo4jClient` thường phù hợp hơn vì service có thể chọn query template, bind dynamic token và ánh xạ kết quả theo nhu cầu.
+When dynamic labels or relationship types are needed, `Neo4jClient` is usually a better fit because the service can choose the query template, bind dynamic tokens, and map results as required.
 
-| Cách tiếp cận | Dùng khi | Kiểm soát cần có |
+| Approach | When to Use | Required Controls |
 |---|---|---|
-| Repository `@Query` | Pattern cố định, method gắn với domain entity | Bind mọi giá trị dữ liệu |
-| `Neo4jClient` với dynamic token | Label/type thay đổi trong phạm vi allowlist, server hỗ trợ Neo4j 5.26+ | Enum allowlist, bind token và property |
-| Nhiều query template cố định | Server cũ hoặc cấu trúc pattern/hướng thay đổi | Chỉ chọn template từ enum hoặc map nội bộ |
-| Cypher DSL/query builder | Query có nhiều tổ hợp cấu trúc được ứng dụng tạo | Builder chỉ nhận thành phần đã xác thực |
+| Repository `@Query` | Fixed pattern, methods tied to a domain entity | Bind all data values |
+| `Neo4jClient` with dynamic tokens | Label/type varies within an allowlist, server supports Neo4j 5.26+ | Enum allowlist, bind tokens and properties |
+| Multiple fixed query templates | Older server or varying pattern/direction structure | Select template only from an enum or internal map |
+| Cypher DSL / query builder | Queries with many application-constructed structural combinations | Builder accepts only validated components |
 
-Dù dùng API nào, không để người dùng gửi raw query, raw pattern hoặc tên procedure tùy ý.
+Regardless of which API is used, never allow users to submit raw queries, raw patterns, or arbitrary procedure names.
 
-## 10. Cypher injection và các cách triển khai không an toàn
+## 10. Cypher Injection and Unsafe Implementations
 
-### Ghép label hoặc relationship type vào query
+### Concatenating Labels or Relationship Types into the Query
 
-Không nên:
+Do not do this:
 
 ~~~java
 String query = "MATCH (n:" + request.label() + ") RETURN n";
 return client.query(query).fetch().all();
 ~~~
 
-Khi dữ liệu request được nối trực tiếp vào query, người dùng có thể tác động đến cấu trúc Cypher. Việc chỉ kiểm tra chuỗi không rỗng hoặc xóa một số ký tự không phải cơ chế bảo vệ đáng tin cậy.
+When request data is concatenated directly into a query, users can influence Cypher structure. Checking that a string is non-empty or stripping a few characters is not a reliable defense.
 
-Nên dùng dynamic token parameter trên Neo4j 5.26+:
+Use dynamic token parameters on Neo4j 5.26+:
 
 ~~~java
 return client.query("""
@@ -548,17 +548,17 @@ return client.query("""
     .all();
 ~~~
 
-Hoặc chọn query template cố định qua allowlist khi server không hỗ trợ dynamic token.
+Or select a fixed query template via an allowlist when the server does not support dynamic tokens.
 
-### Ghép property value vào query
+### Concatenating Property Values into the Query
 
-Không nên:
+Do not do this:
 
 ~~~java
 String query = "MATCH (p:Person {name: '" + request.name() + "'}) RETURN p";
 ~~~
 
-Nên:
+Instead do this:
 
 ~~~java
 client.query("""
@@ -570,9 +570,9 @@ client.query("""
     .all();
 ~~~
 
-### Nhận raw query từ client
+### Accepting Raw Queries from Clients
 
-Không xây API như:
+Do not build APIs like:
 
 ~~~json
 {
@@ -580,17 +580,17 @@ Không xây API như:
 }
 ~~~
 
-API công khai nên nhận filter có kiểu dữ liệu rõ ràng như `nodeKind`, `relationshipKind`, `direction`, `searchText` và `limit`. Server chịu trách nhiệm tạo query từ những lựa chọn đã được xác thực.
+Public APIs should accept strongly typed filters such as `nodeKind`, `relationshipKind`, `direction`, `searchText`, and `limit`. The server is responsible for constructing queries from validated selections.
 
-### Tự escape identifier bằng backtick
+### Manually Escaping Identifiers with Backticks
 
-Cypher cho phép dùng backtick để quote identifier. Tuy nhiên, tự ghép identifier và tự escape backtick rất dễ bỏ sót trường hợp Unicode hoặc ký tự đặc biệt. Không chọn cách này khi có thể dùng parameterized dynamic token hoặc query template cố định.
+Cypher allows backticks to quote identifiers. However, manually concatenating identifiers and escaping backticks is prone to edge-case bugs with Unicode or special characters. Avoid this technique when parameterized dynamic tokens or fixed query templates can be used.
 
-## 11. Parameterization không thay thế authorization
+## 11. Parameterization Does Not Replace Authorization
 
-Một truy vấn có parameter binding vẫn có thể truy cập sai dữ liệu nếu tài khoản database có quyền quá rộng hoặc query thiếu điều kiện phân quyền.
+A query with parameter binding can still access unauthorized data if the database account has overly broad privileges or the query omits authorization conditions.
 
-Với ứng dụng nhiều tenant, lấy tenant ID từ security context đã xác thực, không lấy từ một field request body mà client có thể tự sửa.
+In multi-tenant applications, obtain the tenant ID from the authenticated security context rather than from a request body field the client can tamper with.
 
 ~~~java
 public Collection<Map<String, Object>> findPeople(
@@ -608,7 +608,7 @@ public Collection<Map<String, Object>> findPeople(
 }
 ~~~
 
-Query phải đưa tenant scope vào pattern hoặc điều kiện lọc:
+The query must include the tenant scope in its pattern or filter predicate:
 
 ~~~cypher
 MATCH (p:Person {
@@ -619,13 +619,13 @@ RETURN p.personId AS personId,
        p.displayName AS displayName
 ~~~
 
-Không dựa vào label động để phân tách tenant. Hai tenant có thể cùng sử dụng label `Person`; tenant boundary cần được kiểm tra bằng tenant key và/hoặc mô hình phân quyền database.
+Do not rely on dynamic labels for tenant isolation. Two tenants may share the `Person` label; tenant boundaries must be enforced via a tenant key and/or the database authorization model.
 
-### Áp dụng least privilege ở Neo4j
+### Applying Least Privilege in Neo4j
 
-Neo4j hỗ trợ role-based access control với quyền đọc, duyệt graph và ghi. Ở các phiên bản/edition hỗ trợ graph privileges, quyền có thể được giới hạn theo label, relationship type và property.
+Neo4j supports role-based access control with read, graph traversal, and write privileges. On versions/editions supporting graph privileges, permissions can be restricted by label, relationship type, and property.
 
-Ví dụ minh họa cho tài khoản chỉ đọc Person:
+Illustrative example for an account that only reads `Person` nodes:
 
 ~~~cypher
 GRANT ACCESS
@@ -645,69 +645,69 @@ ON GRAPH neo4j NODES Person
 TO app_reader;
 ~~~
 
-Cú pháp và khả năng áp dụng quyền phụ thuộc phiên bản Neo4j và edition đang triển khai. Hãy xác nhận các privilege được hỗ trợ trong môi trường thật trước khi đưa vào migration.
+Exact syntax and privilege support depend on your deployed Neo4j version and edition. Verify supported privileges in your actual environment before placing them in migrations.
 
-Tài khoản chạy ứng dụng không nên mặc định có quyền quản trị schema, tạo label/type mới, xóa database hoặc thực thi mọi procedure. Tách credential đọc và ghi nếu ứng dụng có các workload với quyền khác nhau.
+Runtime application accounts should not by default hold schema administration rights, permissions to create new labels/types, database deletion rights, or permission to execute arbitrary procedures. Separate read and write credentials if the application runs workloads with differing privilege requirements.
 
-## 12. Giới hạn kết quả và hiệu năng truy vấn động
+## 12. Result Limits and Dynamic Query Performance
 
-Dynamic label và relationship type giúp tái sử dụng query template, nhưng không bảo đảm mọi pattern có hiệu năng như nhau.
+Dynamic labels and relationship types allow query template reuse, yet they do not guarantee identical performance across all patterns.
 
-Hãy lưu ý:
+Keep in mind:
 
-- Giới hạn kết quả bằng `LIMIT` và dùng pagination khi cần.
-- Tránh `RETURN n` nếu client chỉ cần một vài property.
-- Tạo index phù hợp cho các property lọc thường xuyên như `tenantId`, `personId` hoặc `externalId`.
-- Dùng `EXPLAIN` và `PROFILE` để xem plan thực tế trên phiên bản Neo4j đang chạy.
-- So sánh query động với query label/type cố định nếu đây là đường truy vấn có tải cao.
-- Tránh tạo projection hoặc traversal không giới hạn độ sâu từ dữ liệu request.
-- Đặt timeout và giới hạn concurrency cho tác vụ graph tốn tài nguyên.
+- Limit results with `LIMIT` and use pagination when needed.
+- Avoid `RETURN n` if the client only needs a few properties.
+- Create appropriate indexes for frequently filtered properties such as `tenantId`, `personId`, or `externalId`.
+- Use `EXPLAIN` and `PROFILE` to inspect the actual execution plan on your running Neo4j version.
+- Compare dynamic queries against fixed-label/type queries on high-traffic query paths.
+- Avoid unbounded projections or unbounded traversal depths driven by request data.
+- Configure timeouts and concurrency limits for resource-intensive graph operations.
 
-Dynamic token syntax không xóa bỏ chi phí tìm kiếm. Đặc biệt, implementation và khả năng tận dụng index của dynamic label/type có thể khác giữa các phiên bản Neo4j. Hãy đo bằng query plan và dữ liệu gần với production thay vì suy luận từ cú pháp.
+Dynamic token syntax does not eliminate search cost. In particular, the implementation and index utilization of dynamic labels/types can vary across Neo4j versions. Measure using query plans and production-like data instead of guessing from syntax.
 
-Tài liệu Cypher hiện hành mô tả các mốc hiệu năng cho dynamic `MATCH` như sau:
+Current Cypher documentation describes the following planner milestones for dynamic `MATCH`:
 
-| Phiên bản Neo4j | Hành vi planner được tài liệu ghi nhận |
+| Neo4j Version | Documented Planner Behavior |
 |---|---|
-| 5.26 đến 2025.07 | Chưa tận dụng index scan/seek cho dynamic token; planner phải dùng `AllNodesScan` |
-| 2025.08 đến 2025.10 | Có thể dùng token lookup index cho dynamic label/type, nhưng chưa dùng index trên property value |
-| 2025.11 trở lên | Có thể dùng exact seek trên range index cho property value; chưa hỗ trợ full-text/spatial seek, tận dụng index order hoặc kết hợp nhiều index seek cho nhiều dynamic label |
+| 5.26 through 2025.07 | Does not yet leverage index scan/seek for dynamic tokens; planner must fall back to `AllNodesScan` |
+| 2025.08 through 2025.10 | Can use token lookup index for dynamic labels/types, but not yet indexes on property values |
+| 2025.11 onward | Can use exact seek on range indexes for property values; does not yet support full-text/spatial seeks, index-backed order, or combining multiple index seeks for multiple dynamic labels |
 
-Đây là mô tả planner của `MATCH` trong tài liệu phiên bản hiện hành; hãy kiểm tra đúng phiên bản server và query plan của ứng dụng trước khi áp dụng kết luận cho workload cụ thể.
+This describes `MATCH` planner behavior in current version documentation; verify against your exact server version and application query plans before drawing conclusions for a specific workload.
 
-Nếu một use case chỉ hỗ trợ hai label cố định và cần hiệu năng có thể dự đoán, hai query template tĩnh có thể dễ tối ưu hơn một query động tổng quát. Chọn cách phù hợp dựa trên số lượng loại token, khả năng bảo trì và kết quả đo.
+If a use case only supports two fixed labels and requires predictable performance, two static query templates may be easier to optimize than one generic dynamic query. Choose based on the number of token types, maintainability, and benchmark results.
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `MATCH (n:$label)` báo syntax error | Parameter được dùng trực tiếp ở vị trí label | Dùng `MATCH (n:$($label))` trên Neo4j 5.26+ |
-| Dynamic token báo không hỗ trợ | Server Neo4j cũ hơn phiên bản hỗ trợ | Dùng query template cố định được chọn từ allowlist |
-| Query chạy nhưng không có kết quả | Label hoặc relationship type không khớp dữ liệu | Kiểm tra enum mapping và token thực tế |
-| Người dùng chọn được loại node không được phép | Chưa có allowlist ở application layer | Chuyển request thành enum và từ chối giá trị lạ |
-| Truy vấn trả dữ liệu tenant khác | Query thiếu tenant predicate hoặc tenant lấy từ request không tin cậy | Lấy tenant từ security context và kiểm tra mọi pattern |
-| `n.$property` báo lỗi | Property key được viết như một parameter thông thường | Dùng `n[$property]` nếu phiên bản hỗ trợ, kèm allowlist |
-| Query thay đổi khi nhận input lạ | Ghép chuỗi input vào query structure | Dùng parameter hoặc template cố định |
-| Query động chậm hơn dự kiến | Planner không chọn plan/index như query tĩnh | Dùng `PROFILE`, bổ sung index và benchmark |
-| Tài khoản có thể ghi label/type ngoài chức năng | Database privilege quá rộng | Giới hạn quyền CREATE, SET LABEL và relationship type |
-| API trả quá nhiều dữ liệu | Thiếu LIMIT, pagination hoặc projection field | Giới hạn đầu ra và chỉ trả field cần thiết |
+| `MATCH (n:$label)` throws a syntax error | Parameter used directly in the label position | Use `MATCH (n:$($label))` on Neo4j 5.26+ |
+| Dynamic token reports unsupported | Neo4j server is older than the required version | Use fixed query templates selected from an allowlist |
+| Query runs but returns no results | Label or relationship type does not match stored data | Check enum mapping and actual tokens |
+| User can pick an unauthorized node type | Missing application-layer allowlist | Map request to an enum and reject unknown values |
+| Query returns another tenant's data | Missing tenant predicate or tenant taken from untrusted request | Obtain tenant from security context and check all patterns |
+| `n.$property` throws an error | Property key written like an ordinary parameter | Use `n[$property]` if supported, paired with an allowlist |
+| Query changes when given unusual input | Input string concatenated into query structure | Use parameters or fixed templates |
+| Dynamic query is slower than expected | Planner does not pick the same plan/index as a static query | Run `PROFILE`, add indexes, and benchmark |
+| Account can write out-of-scope labels/types | Database privileges are too broad | Restrict `CREATE`, `SET LABEL`, and relationship type privileges |
+| API returns too much data | Missing `LIMIT`, pagination, or field projection | Cap output size and return only needed fields |
 
-## 14. Kiểm thử bảo mật cho query động
+## 14. Security Testing for Dynamic Queries
 
-Một bộ test nên xác minh cả tính hợp lệ của lựa chọn và ranh giới dữ liệu:
+A test suite should verify both selection validity and data boundaries:
 
-1. Giá trị enum hợp lệ tạo đúng query và trả kết quả mong đợi.
-2. Label không nằm trong allowlist bị từ chối trước khi gọi Neo4jClient.
-3. Relationship type không nằm trong allowlist bị từ chối.
-4. Direction không hợp lệ không được dùng để tạo query.
-5. Chuỗi tìm kiếm chứa dấu nháy hoặc ký tự Cypher vẫn chỉ được coi là giá trị dữ liệu.
-6. `tenantId` lấy từ security context được bind vào mọi query cần tenant isolation.
-7. User không thể yêu cầu property nhạy cảm qua endpoint dynamic property.
-8. Giới hạn `limit` được áp dụng ngay cả khi request gửi số rất lớn.
-9. Tài khoản chỉ đọc không thể thực hiện thao tác ghi.
-10. Query động được chạy trên đúng phiên bản Neo4j mà ứng dụng hỗ trợ.
+1. Valid enum values produce the expected query and return expected results.
+2. Labels outside the allowlist are rejected before calling `Neo4jClient`.
+3. Relationship types outside the allowlist are rejected.
+4. Invalid directions cannot be used to construct queries.
+5. Search strings containing quotes or Cypher characters are treated strictly as data values.
+6. `tenantId` from the security context is bound into every query requiring tenant isolation.
+7. Users cannot request sensitive properties via a dynamic property endpoint.
+8. The `limit` cap is enforced even when the request supplies a very large number.
+9. Read-only accounts cannot execute write operations.
+10. Dynamic queries run against the exact Neo4j version supported by the application.
 
-Ví dụ unit test cho allowlist:
+Example unit test for an allowlist:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -732,64 +732,64 @@ class NodeKindTest {
 }
 ~~~
 
-Unit test xác nhận lựa chọn đầu vào. Integration test với Neo4j xác nhận cú pháp dynamic token được server hỗ trợ và query trả đúng graph. Test authorization cần chạy với credential/role tương ứng, không chỉ mock repository.
+Unit tests validate input selection. Integration tests with Neo4j verify that dynamic token syntax is supported by the server and the query returns the right graph. Authorization tests must run with actual credentials/roles rather than merely mocking repositories.
 
-## 15. Checklist trước khi phát hành query động
+## 15. Pre-Release Checklist for Dynamic Queries
 
-- [ ] Mọi giá trị dữ liệu đều được bind thành parameter.
-- [ ] Label và relationship type chỉ lấy từ allowlist.
-- [ ] Dynamic token syntax chỉ dùng khi Neo4j server hỗ trợ.
-- [ ] Direction và clause được chọn từ query template cố định.
-- [ ] Property key động được giới hạn theo use case.
-- [ ] Không nhận raw Cypher hoặc raw pattern từ client.
-- [ ] Tenant ID đến từ security context đáng tin cậy.
-- [ ] Query chỉ trả property mà người gọi được phép xem.
-- [ ] Tài khoản Neo4j tuân theo least privilege.
-- [ ] Có LIMIT, pagination và timeout phù hợp.
-- [ ] Đã kiểm tra EXPLAIN/PROFILE trên dữ liệu gần production.
-- [ ] Có unit test allowlist và integration test trên đúng phiên bản Neo4j.
+- [ ] All data values are bound as parameters.
+- [ ] Labels and relationship types come exclusively from an allowlist.
+- [ ] Dynamic token syntax is used only when supported by the Neo4j server.
+- [ ] Direction and clauses are selected from fixed query templates.
+- [ ] Dynamic property keys are restricted per use case.
+- [ ] No raw Cypher or raw patterns are accepted from clients.
+- [ ] Tenant ID comes from a trusted security context.
+- [ ] Queries return only properties the caller is permitted to see.
+- [ ] The Neo4j account adheres to least privilege.
+- [ ] Appropriate `LIMIT`, pagination, and timeouts are enforced.
+- [ ] `EXPLAIN`/`PROFILE` have been checked on production-like data.
+- [ ] Allowlist unit tests and integration tests exist on the target Neo4j version.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercise
 
-Xây dựng API tìm kiếm graph cho ứng dụng có hai label `Person`, `Team` và hai relationship type `KNOWS`, `REPORTS_TO`.
+Build a graph search API for an application with two labels `Person`, `Team` and two relationship types `KNOWS`, `REPORTS_TO`.
 
-Thực hiện:
+Steps:
 
-1. Tạo enum `NodeKind` với hai label được phép.
-2. Tạo enum `RelationshipKind` với hai type được phép.
-3. Tạo enum `TraversalDirection` cho outgoing, incoming và undirected.
-4. Viết API nhận loại node, từ khóa và giới hạn kết quả.
-5. Dùng Neo4jClient và dynamic label syntax để tìm node.
-6. Viết query dynamic relationship type để tìm hàng xóm của một Person.
-7. Chọn hướng quan hệ bằng ba query template cố định.
-8. Lấy tenant ID từ security context và bind vào mọi query.
-9. Thêm giới hạn tối đa 100 kết quả.
-10. Viết test từ chối label/type không nằm trong allowlist.
-11. Thử chuỗi tìm kiếm có dấu nháy và xác nhận nó không làm thay đổi query.
-12. Chạy integration test trên Neo4j 5.26+ và so sánh với query template tĩnh.
-13. Dùng PROFILE để so sánh plan và thời gian thực thi.
-14. Tạo một role chỉ đọc và xác minh tài khoản đó không thể ghi graph.
+1. Create a `NodeKind` enum with the two allowed labels.
+2. Create a `RelationshipKind` enum with the two allowed types.
+3. Create a `TraversalDirection` enum for outgoing, incoming, and undirected.
+4. Write an API accepting node kind, search keyword, and result limit.
+5. Use `Neo4jClient` and dynamic label syntax to search nodes.
+6. Write a dynamic relationship type query to find neighbors of a `Person`.
+7. Select relationship direction using three fixed query templates.
+8. Obtain tenant ID from the security context and bind it into every query.
+9. Enforce a maximum cap of 100 results.
+10. Write tests rejecting labels/types not in the allowlist.
+11. Test a search string containing quotes and confirm it does not alter the query.
+12. Run integration tests on Neo4j 5.26+ and compare against static query templates.
+13. Use `PROFILE` to compare execution plans and timings.
+14. Create a read-only role and verify that account cannot write to the graph.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao `MATCH (n:$label)` không phải cách bind label hợp lệ?
-- Cú pháp `MATCH (n:$($label))` được hỗ trợ từ phiên bản Neo4j nào?
-- Dynamic token có thay thế allowlist không?
-- Vì sao hướng relationship cần query template riêng?
-- Khi nào nên dùng `@Query` và khi nào nên dùng `Neo4jClient`?
-- Property key động được truy cập bằng cú pháp nào?
-- Parameterization và authorization khác nhau ra sao?
-- Vì sao tenant ID phải đến từ security context?
-- RBAC có thể giới hạn quyền theo label và relationship type như thế nào?
-- Cần kiểm tra gì bằng `EXPLAIN` và `PROFILE` trước khi phát hành?
+- Why is `MATCH (n:$label)` not a valid way to bind a label?
+- From which Neo4j version is `MATCH (n:$($label))` supported?
+- Do dynamic tokens replace the need for an allowlist?
+- Why does relationship direction require separate query templates?
+- When should you use `@Query` vs. `Neo4jClient`?
+- Which syntax is used to access dynamic property keys?
+- How do parameterization and authorization differ?
+- Why must the tenant ID come from the security context?
+- How can RBAC restrict privileges by label and relationship type?
+- What should you inspect with `EXPLAIN` and `PROFILE` before releasing?
 
-## Kết luận
+## Conclusion
 
-Kiểm soát label, relationship type và query structure đòi hỏi phân biệt rõ token Cypher với giá trị dữ liệu. Parameter binding là lựa chọn mặc định cho property values. Từ Neo4j 5.26, dynamic token syntax `:$($label)` và `:$($relationshipType)` cho phép dùng label/type động mà không ghép chuỗi query. Ứng dụng vẫn cần allowlist để giới hạn lựa chọn theo nghiệp vụ.
+Controlling labels, relationship types, and query structure requires cleanly separating Cypher tokens from data values. Parameter binding is the default choice for property values. Starting in Neo4j 5.26, dynamic token syntax `:$($label)` and `:$($relationshipType)` enables dynamic labels/types without concatenating query strings. Applications still need allowlists to constrain selections to business rules.
 
-Với hướng quan hệ và các phần cấu trúc khác, hãy chọn giữa những query template cố định hoặc query builder chỉ nhận thành phần đã xác thực. Kết hợp Neo4jClient binding, tenant scoping, RBAC least privilege, giới hạn kết quả và kiểm thử trên đúng phiên bản server để query động an toàn và có thể vận hành.
+For relationship direction and other structural elements, choose among fixed query templates or a query builder that accepts only validated components. Combining `Neo4jClient` binding, tenant scoping, RBAC least privilege, result limits, and testing on the target server version ensures dynamic queries remain secure and operable.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual: Parameters](https://neo4j.com/docs/cypher-manual/current/syntax/parameters/)
 - [Neo4j Cypher Manual: MATCH with dynamic node labels and relationship types](https://neo4j.com/docs/cypher-manual/25/clauses/match/)

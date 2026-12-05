@@ -1,26 +1,26 @@
-# Phân biệt truy cập Key-Value, truy vấn SQL++ và tìm kiếm toàn văn trong Spring Data Couchbase
+# Distinguishing Key-Value Access, SQL++ Queries, and Full-Text Search in Spring Data Couchbase
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong một ứng dụng dùng **Spring Data Couchbase**, ba yêu cầu có thể đều là “lấy sản phẩm” nhưng cần ba cơ chế truy cập rất khác nhau:
+In an application using **Spring Data Couchbase**, three requests might all sound like "get products" yet require three very different access mechanisms:
 
-1. “Lấy sản phẩm có mã `product::p-1001`” — đã biết **document ID**.
-2. “Lọc sản phẩm thuộc nhóm `headphones`, giá dưới 2 triệu, sắp xếp giá tăng dần” — cần truy vấn theo các **trường có cấu trúc**.
-3. “Tìm sản phẩm liên quan đến cụm ‘tai nghe chống ồn’ dù câu mô tả không trùng hoàn toàn” — cần **tìm kiếm trên nội dung văn bản** và xếp hạng liên quan.
+1. "Get the product with key `product::p-1001`" — the **document ID** is already known.
+2. "Filter products in category `headphones`, priced under 2 million, sorted by ascending price" — requires querying on **structured fields**.
+3. "Find products related to the phrase 'tai nghe chống ồn' even if the description does not match verbatim" — requires **searching text content** and relevance ranking.
 
-Couchbase cung cấp các cách giải quyết tương ứng: **Key-Value (KV)**, **SQL++** và **Full-Text Search (FTS, Search Service)**. Spring Data Couchbase hỗ trợ ánh xạ JSON document sang Java object, Repository, `CouchbaseTemplate` và các API reactive; với trường hợp tìm kiếm toàn văn, ứng dụng có thể tích hợp thêm **Couchbase Java SDK Search API**.
+Couchbase provides corresponding mechanisms: **Key-Value (KV)**, **SQL++**, and **Full-Text Search (FTS, Search Service)**. Spring Data Couchbase supports JSON document-to-Java object mapping, Repositories, `CouchbaseTemplate`, and reactive APIs; for full-text search cases, the application can additionally integrate the **Couchbase Java SDK Search API**.
 
-Kết thúc bài học, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Chọn đúng đường truy cập theo câu hỏi nghiệp vụ và hiểu vì sao mỗi đường có hiệu năng khác nhau.
-- Phân biệt document key, secondary index cho SQL++ và Search index cho FTS.
-- Viết ví dụ Java/Spring Data cho KV và SQL++; nhận diện cách gọi Search API.
-- Giải thích khác biệt về trả kết quả, sắp xếp, phân trang, độ mới dữ liệu và chi phí vận hành.
-- Thiết kế luồng kết hợp Search → KV/SQL++ mà vẫn chú ý quyền truy cập, CAS, TTL và tính nhất quán.
+- Choose the right access path for each business question and understand why each path has different performance characteristics.
+- Distinguish document keys, secondary indexes for SQL++, and Search indexes for FTS.
+- Write Java/Spring Data examples for KV and SQL++, and recognize how to invoke the Search API.
+- Explain differences in result shapes, sorting, pagination, data freshness, and operational cost.
+- Design a Search → KV/SQL++ flow while still accounting for access control, CAS, TTL, and consistency.
 
-## 2. Một kho dữ liệu, ba cách truy cập
+## 2. One Data Store, Three Access Paths
 
-Giả sử bucket `catalog` có một document ID là `product::p-1001` trong collection `_default` của scope `_default`. Body JSON minh họa:
+Suppose the `catalog` bucket contains a document with ID `product::p-1001` in the `_default` collection of the `_default` scope. Illustrative JSON body:
 
 ~~~json
 {
@@ -34,93 +34,93 @@ Giả sử bucket `catalog` có một document ID là `product::p-1001` trong co
 }
 ~~~
 
-**ID không nằm trong body JSON của ví dụ.** ID là metadata của Couchbase; Spring Data thường ánh xạ thuộc tính gắn `@Id` thành metadata key. Nếu ứng dụng tự thêm trường `id` vào JSON, trường đó không tự trở thành metadata ID.
+**The ID is not inside the JSON body of the example.** The ID is Couchbase metadata; Spring Data typically maps the property annotated with `@Id` to the metadata key. If an application manually adds an `id` field into JSON, that field does not automatically become the metadata ID.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Spring"] --> B{"Biết rõ document ID?"}
-    B -->|Có| C["KV: Data Service"]
-    B -->|"Không; lọc/sắp xếp trường"| D["SQL++: Query Service"]
-    B -->|"Không; nội dung ngôn ngữ tự nhiên"| E["FTS: Search Service"]
-    C --> F[("JSON documents trong Couchbase")]
-    D --> I["Secondary index phù hợp"]
+    A["Spring Application"] --> B{"Known document ID?"}
+    B -->|Yes| C["KV: Data Service"]
+    B -->|"No; filter/sort fields"| D["SQL++: Query Service"]
+    B -->|"No; natural-language content"| E["FTS: Search Service"]
+    C --> F[("JSON documents in Couchbase")]
+    D --> I["Matching secondary index"]
     I --> F
     E --> S["Search index + analyzer"]
     S --> F
 ~~~
 
-Sơ đồ là cách nhìn về luồng truy cập, không phải mô hình triển khai node bắt buộc. Các service có thể chạy trên những node khác nhau; SQL++ có thể truy cập các index và dữ liệu theo kế hoạch thực thi, còn Search Service sử dụng chỉ mục tìm kiếm của riêng nó.
+The diagram is a logical view of access paths, not a mandatory node deployment layout. Services may run on separate nodes; SQL++ can access indexes and data according to its execution plan, while the Search Service uses its own search indexes.
 
-### 2.1. Bảng so sánh nhanh
+### 2.1. Quick Comparison Table
 
-| Tiêu chí | KV | SQL++ | FTS |
+| Criterion | KV | SQL++ | FTS |
 | --- | --- | --- | --- |
-| Câu hỏi | “Document có **ID này** là gì?” | “Document nào **thỏa điều kiện**?” | “Nội dung nào **liên quan** đến từ/cụm từ này?” |
-| Đầu vào chính | Collection và key chính xác | Câu lệnh với `WHERE`, `ORDER BY`, `JOIN`, `GROUP BY`… | Query văn bản và tùy chọn tìm kiếm |
-| Dịch vụ chính | Data Service | Query Service, thường với Index Service | Search Service |
-| Chỉ mục cần dùng | Không cần secondary index cho lookup theo ID | Thường cần secondary index phù hợp | Cần Search index |
-| Kết quả điển hình | Một document hoặc không có | Tập hàng (rows) theo điều kiện | Hits có ID, điểm liên quan, có thể có highlight/facet |
-| Thứ tự kết quả | Không áp dụng với một key | Do `ORDER BY` quyết định | Thường xếp theo **relevance score**, có thể cấu hình sắp xếp |
-| Điểm mạnh | Truy cập trực tiếp với chi phí thấp khi biết key | Lọc, kết hợp, tổng hợp dữ liệu có cấu trúc | Phân tích văn bản, search-as-you-type, ranking theo độ liên quan |
-| Giới hạn quan trọng | Không dò tìm theo trường hay từ khóa | `LIKE` không thay thế công cụ tìm kiếm văn bản chuyên dụng | Không là nguồn chính để xác nhận bản ghi/số dư/tồn kho chính xác |
-| API Java thường gặp | `Repository.findById`, Template, SDK KV | Derived query, `@Query`, Template hoặc SDK query | SDK Search API; có thể phối hợp với Spring Data |
+| Question | "What is the document with **this ID**?" | "Which documents **satisfy these conditions**?" | "Which content is **relevant** to these terms/phrases?" |
+| Primary input | Collection and exact key | Statement with `WHERE`, `ORDER BY`, `JOIN`, `GROUP BY`… | Text query and search options |
+| Primary service | Data Service | Query Service, usually with Index Service | Search Service |
+| Index required | No secondary index needed for ID lookup | Usually needs a matching secondary index | Requires a Search index |
+| Typical result | One document or not found | Set of rows matching conditions | Hits with ID, relevance score, optional highlights/facets |
+| Result ordering | Not applicable for a single key | Determined by `ORDER BY` | Usually ranked by **relevance score**; custom sorting configurable |
+| Strength | Low-overhead direct access when key is known | Filtering, joining, aggregating structured data | Text analysis, search-as-you-type, relevance ranking |
+| Key limitation | Cannot scan/filter by fields or keywords | `LIKE` does not replace a dedicated text search engine | Not an authoritative source for verifying balances or exact inventory |
+| Common Java APIs | `Repository.findById`, Template, SDK KV | Derived queries, `@Query`, Template, or SDK query | SDK Search API; can be combined with Spring Data |
 
-**Mấu chốt:** Ba cơ chế có thể đọc dữ liệu trong cùng Couchbase cluster, nhưng **chúng giải quyết ba loại câu hỏi khác nhau**. Chọn đường truy cập ngay từ thiết kế API giúp tránh tạo index dư thừa hoặc gửi mọi yêu cầu qua một loại query.
+**Key takeaway:** All three mechanisms can read data from the same Couchbase cluster, but **they answer three different kinds of questions**. Choosing the access path upfront in API design prevents redundant indexes or forcing every request through one query mechanism.
 
-## 3. Key-Value: biết khóa là lấy trực tiếp document
+## 3. Key-Value: Know the Key, Fetch the Document Directly
 
-### 3.1. KV hoạt động thế nào?
+### 3.1. How Does KV Work?
 
-Để đọc sản phẩm `product::p-1001`, ứng dụng cung cấp **bucket/scope/collection đã chọn** và **ID chính xác**. Couchbase tìm giá trị bằng cơ chế KV; thao tác không cần quét tất cả document hay tra cứu secondary index theo trường `name`.
+To read product `product::p-1001`, the application supplies the **target bucket/scope/collection** and the **exact ID**. Couchbase locates the value via KV; the operation does not scan all documents or look up a secondary index on `name`.
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~text
 Collection: catalog._default._default
 Document ID: product::p-1001
 
 GET (collection, "product::p-1001")
-    -> body JSON + metadata, nếu document tồn tại
-    -> lỗi/không có dữ liệu, nếu không tồn tại
+    -> JSON body + metadata, if document exists
+    -> error/not found, if it does not exist
 ~~~
 
-KV thường phù hợp với:
+KV is typically well suited for:
 
-- Mở chi tiết sản phẩm, hồ sơ khách hàng, đơn hàng đã biết mã.
-- Đọc hoặc cập nhật giỏ hàng theo ID người dùng.
-- Lấy session bằng session ID.
-- Kiểm tra hoặc xóa một document bằng khóa chính xác.
+- Opening product details, customer profiles, or orders with known IDs.
+- Reading or updating a shopping cart by user ID.
+- Fetching a session by session ID.
+- Checking or deleting a document by exact key.
 
-Một ID như `cart::user-42` có thể được **suy ra** từ ID người dùng khi quy ước nghiệp vụ bảo đảm một giỏ hiện hành cho mỗi người. Tiền tố `cart::` chỉ là quy ước đặt tên do ứng dụng chọn. Truy cập KV yêu cầu **toàn bộ khóa**; biết “các key bắt đầu bằng `cart::`” chưa đủ để thực hiện `get` cho cả nhóm.
+An ID such as `cart::user-42` can be **derived** from the user ID when business rules guarantee one active cart per user. The `cart::` prefix is simply an application naming convention. KV access requires the **complete key**; knowing "keys starting with `cart::`" is not enough to perform a `get` for the whole group.
 
-### 3.2. CRUD theo key và các thao tác có điều kiện
+### 3.2. Key-Based CRUD and Conditional Operations
 
-Ở mức Couchbase KV/SDK, cần phân biệt:
+At the Couchbase KV/SDK level, distinguish:
 
-| Thao tác | Ý nghĩa | Ví dụ nghiệp vụ |
+| Operation | Meaning | Business Example |
 | --- | --- | --- |
-| `get` | Đọc theo key | Xem chi tiết sản phẩm |
-| `insert` | Tạo document khi key chưa tồn tại; trùng key là xung đột | Đăng ký một giỏ duy nhất theo ID |
-| `upsert` | Tạo mới hoặc thay thế giá trị theo key | Đồng bộ một trạng thái mà ứng dụng chủ động chấp nhận ghi đè |
-| `replace` | Thay document đã tồn tại; có thể kèm CAS | Sửa hồ sơ dựa trên phiên bản vừa đọc |
-| `remove` | Xóa theo key | Xóa token hết hạn theo yêu cầu |
-| Sub-document operations | Chỉ đọc/sửa một phần cấu trúc JSON ở mức SDK | Cập nhật một đường dẫn trường cụ thể |
+| `get` | Read by key | View product details |
+| `insert` | Create document only if key does not exist; duplicate key fails with conflict | Register a unique cart by ID |
+| `upsert` | Create or replace value at key | Sync state where application explicitly accepts overwrites |
+| `replace` | Replace an existing document; can include CAS | Edit profile based on the version just read |
+| `remove` | Delete by key | Delete an expired token on request |
+| Sub-document operations | Read/modify only part of the JSON structure at the SDK level | Update a specific field path |
 
-Trong Spring Data, `repository.save(entity)` là thao tác trên **entity đã được mapping**; không nên giả định nó luôn có ngữ nghĩa giống hệt mọi lệnh `upsert` ở SDK. Cách xác định entity mới, `@Version` và cấu hình mapping có thể ảnh hưởng xử lý insert/update.
+In Spring Data, `repository.save(entity)` operates on a **mapped entity**; do not assume it always carries identical semantics to every SDK `upsert` call. New-entity detection, `@Version`, and mapping configuration can affect insert/update behavior.
 
-### 3.3. KV nhanh nhưng không “tìm kiếm”
+### 3.3. KV Is Fast, Not "Search"
 
-Giả sử request hỏi: “Danh sách sản phẩm của hãng Nova dưới 2 triệu”. Nếu chỉ biết `brand` và `priceVnd`, ứng dụng không thể gọi `get` khi chưa biết key. Hai hướng là dùng SQL++/index để tìm document phù hợp, hoặc thiết kế một danh sách ID phụ được cập nhật theo nghiệp vụ; cách thứ hai đòi hỏi xử lý đồng bộ, tính nhất quán và kích thước danh sách.
+Suppose a request asks: "List Nova products under 2 million." Knowing only `brand` and `priceVnd`, the application cannot call `get` without knowing the keys. Two options are using SQL++/indexes to locate matching documents, or maintaining a secondary ID-list document updated by business logic; the latter demands careful synchronization, consistency, and list-size management.
 
-**Đừng lạm dụng KV bằng cách tải toàn bộ document rồi lọc trong Java.** Cách đó làm tăng truyền dữ liệu, bộ nhớ, độ trễ và khó mở rộng.
+**Do not abuse KV by loading all documents and filtering in Java.** That increases network transfer, memory usage, and latency, and does not scale.
 
-## 4. SQL++: điều kiện có cấu trúc, sắp xếp và tổng hợp
+## 4. SQL++: Structured Predicates, Sorting, and Aggregations
 
-### 4.1. SQL++ tìm theo thuộc tính, không cần biết ID trước
+### 4.1. SQL++ Searches by Attributes Without Knowing IDs Upfront
 
-SQL++ (trước đây thường gọi là N1QL) là ngôn ngữ truy vấn tài liệu trong Couchbase. Nó cho phép lọc trường, truy cập trường lồng nhau, sắp xếp, phân trang, nối dữ liệu và tổng hợp.
+SQL++ (formerly commonly called N1QL) is Couchbase's document query language. It supports filtering fields, accessing nested fields, sorting, pagination, joins, and aggregations.
 
-Ví dụ trong collection `catalog._default._default`:
+Example in collection `catalog._default._default`:
 
 ~~~sql
 SELECT META(p).id AS documentId, p.name, p.category, p.priceVnd
@@ -131,22 +131,22 @@ ORDER BY p.priceVnd ASC
 LIMIT 20;
 ~~~
 
-Trong một ứng dụng, `$category` và `$maxPriceVnd` cần được truyền dưới dạng **tham số truy vấn**; không tự ghép chuỗi từ đầu vào người dùng để xây dựng câu SQL++. Giá trị ví dụ: `category = "headphones"` và `maxPriceVnd = 2000000`.
+In an application, `$category` and `$maxPriceVnd` should be passed as **query parameters**; never concatenate user input into SQL++ strings. Example values: `category = "headphones"` and `maxPriceVnd = 2000000`.
 
-Đây là truy vấn SQL++ minh họa, không khẳng định Spring Data sẽ sinh ra đúng từng ký tự SQL++ này. Khi có mapping đa kiểu trong cùng collection, Spring Data có thể bổ sung điều kiện về discriminator/type.
+This is an illustrative SQL++ query, not a claim that Spring Data generates these exact characters. When multiple entity types share one collection, Spring Data may add discriminator/type predicates.
 
-### 4.2. Chỉ mục SQL++ là gì?
+### 4.2. What Is a SQL++ Index?
 
-Vì SQL++ cần xác định những document có trường `category` và `priceVnd` tương ứng, **secondary index** giúp Query Service tránh quét toàn bộ dữ liệu ở những kế hoạch truy vấn phù hợp.
+Because SQL++ must locate documents with matching `category` and `priceVnd` fields, a **secondary index** helps the Query Service avoid full scans in appropriate execution plans.
 
 ~~~sql
 CREATE INDEX ix_product_category_price
 ON `catalog`.`_default`.`_default`(category, priceVnd);
 ~~~
 
-Chỉ mục trên là **ví dụ bắt đầu** cho điều kiện lọc theo category và price. Thứ tự trường, độ chọn lọc, `ORDER BY`, projection, điều kiện discriminator và lượng dữ liệu quyết định việc index có thật sự tốt hay không.
+The index above is a **starting example** for filtering by category and price. Field order, selectivity, `ORDER BY`, projections, discriminator predicates, and data volume determine whether an index actually performs well.
 
-Để kiểm tra:
+To verify:
 
 ~~~sql
 EXPLAIN
@@ -158,71 +158,71 @@ ORDER BY p.priceVnd ASC
 LIMIT 20;
 ~~~
 
-Cần xem kế hoạch thực tế có dùng index mong muốn, có phát sinh fetch/sort tốn kém hay không. Một index phục vụ truy vấn SQL++ **không tự trở thành Search index cho FTS**. Ngược lại, một Search index không mặc nhiên thay thế mọi secondary index cho `WHERE`/`ORDER BY`.
+Check the actual plan to see whether the expected index is chosen and whether expensive fetches or sorts occur. An index built for SQL++ queries **does not automatically become a Search index for FTS**. Conversely, a Search index does not automatically replace secondary indexes for `WHERE`/`ORDER BY`.
 
-### 4.3. SQL++ mạnh ở những bài toán nào?
+### 4.3. Which Problems Is SQL++ Strong At?
 
-| Yêu cầu | Ví dụ điều kiện SQL++ | Vì sao thích hợp |
+| Requirement | Example SQL++ Predicate | Why It Fits |
 | --- | --- | --- |
-| Lọc trạng thái | `WHERE status = "PAID"` | So sánh chính xác giá trị |
-| Lọc khoảng giá | `priceVnd BETWEEN 500000 AND 2000000` | So sánh có thứ tự |
-| Lọc khoảng thời gian | `createdAt >= $from AND createdAt < $to` | Lọc theo khoảng |
-| Sắp xếp | `ORDER BY priceVnd ASC` | Thứ tự dữ liệu có cấu trúc |
-| Tổng hợp | `GROUP BY category`, `COUNT(*)` | Báo cáo đơn giản hoặc đếm nhóm |
-| Kết hợp điều kiện | `category = $c AND inStock = true` | Lọc theo nhiều thuộc tính |
+| Status filtering | `WHERE status = "PAID"` | Exact value comparison |
+| Price range filtering | `priceVnd BETWEEN 500000 AND 2000000` | Ordered range comparison |
+| Time range filtering | `createdAt >= $from AND createdAt < $to` | Range filtering |
+| Sorting | `ORDER BY priceVnd ASC` | Structured ordering |
+| Aggregation | `GROUP BY category`, `COUNT(*)` | Simple reporting or group counts |
+| Combined predicates | `category = $c AND inStock = true` | Multi-attribute filtering |
 
-SQL++ cũng có `LIKE` để so khớp mẫu ký tự, nhưng phép tìm chuỗi chứa như `LIKE "%chong on%"` thường không có tính năng tokenizer, analyzer, stemming, từ đồng nghĩa hoặc ranking thích hợp cho trải nghiệm tìm kiếm văn bản tự nhiên. SQL++ vẫn có vai trò trong tìm kiếm nâng cao; chỉ cần hiểu khi nào điều kiện cấu trúc là đủ và khi nào nên dùng Search Service.
+SQL++ also supports `LIKE` for character pattern matching, but substring searches such as `LIKE "%chong on%"` typically lack tokenizers, analyzers, stemming, synonyms, or relevance ranking needed for natural-text search experiences. SQL++ still plays a role in advanced search; simply understand when structured predicates suffice and when the Search Service is better.
 
-### 4.4. Index và phân trang có chi phí
+### 4.4. Indexes and Pagination Have Costs
 
-- Một secondary index tiêu tốn dung lượng, CPU và tài nguyên cập nhật mỗi khi document liên quan thay đổi.
-- `ORDER BY`, `OFFSET` lớn, bộ lọc độ chọn lọc thấp hoặc index thiếu phù hợp có thể tăng độ trễ.
-- Với dữ liệu biến động, phân trang dựa trên `OFFSET` có thể thấy phần tử lặp/bỏ sót giữa các trang; cần chọn chiến lược phân trang theo yêu cầu nhất quán.
-- Primary index hữu ích trong một số ngữ cảnh phát triển/khám phá dữ liệu nhưng không nên coi quét rộng là kế hoạch truy vấn mặc định cho production.
+- Every secondary index consumes storage, CPU, and update resources whenever matching documents change.
+- `ORDER BY`, large `OFFSET` values, low-selectivity filters, or mismatched indexes can increase latency.
+- With changing datasets, `OFFSET`-based pagination can return duplicates or skip items across pages; choose a pagination strategy suited to consistency needs.
+- Primary indexes can be useful in certain development/exploration contexts, but broad scans should not be treated as a default production query plan.
 
-## 5. Full-Text Search: tìm theo ngôn ngữ, độ liên quan và trải nghiệm người dùng
+## 5. Full-Text Search: Language, Relevance, and User Experience
 
-### 5.1. FTS giải quyết vấn đề mà so sánh chính xác không giải quyết tốt
+### 5.1. FTS Solves Problems Exact Matching Handles Poorly
 
-Người dùng gõ “tai nghe khử ồn”, trong khi document ghi:
+A user types "tai nghe khử ồn", while the document says:
 
-> “Tai nghe không dây chống ồn chủ động, pin 40 giờ.”
+> "Tai nghe không dây chống ồn chủ động, pin 40 giờ."
 
-Từ khóa người dùng có thể khác biểu thức lưu trong JSON. Công cụ tìm kiếm văn bản cần các bước xử lý **phân tích văn bản** và **xếp hạng liên quan**. Couchbase cung cấp **Search Service** (Full-Text Search/FTS) với **Search index** được cấu hình trên các trường cần tìm.
+User keywords may differ from exact phrasing stored in JSON. A text search engine needs **text analysis** and **relevance ranking** steps. Couchbase provides the **Search Service** (Full-Text Search/FTS) with **Search indexes** configured on searchable fields.
 
-Tùy cấu hình index/analyzer, FTS có thể hỗ trợ:
+Depending on index/analyzer configuration, FTS can support:
 
-- **Tokenization:** chia văn bản thành token có thể tra cứu.
-- **Normalization:** xử lý chữ hoa/chữ thường và các dạng ký tự phù hợp.
-- **Stemming/language analysis:** xử lý biến thể từ, phụ thuộc ngôn ngữ và analyzer có sẵn.
-- **Phrase/boolean/fuzzy/prefix query:** các kiểu khớp từ/cụm từ hay gần đúng, phụ thuộc query và cấu hình.
-- **Relevance score:** sắp xếp kết quả theo độ phù hợp thay vì một trường giá cố định.
-- **Highlight và facet:** đánh dấu đoạn khớp hoặc tổng hợp số lượng theo nhóm trong giao diện tìm kiếm.
+- **Tokenization:** splitting text into searchable tokens.
+- **Normalization:** handling letter casing and character normalization appropriately.
+- **Stemming/language analysis:** handling word variants, depending on language and available analyzers.
+- **Phrase/boolean/fuzzy/prefix queries:** flexible word/phrase or approximate matching, depending on query and configuration.
+- **Relevance score:** ordering results by relevance rather than a fixed field like price.
+- **Highlights and facets:** highlighting matched snippets or summarizing counts by category in search UIs.
 
-Các khả năng trên **không tự động xuất hiện đầy đủ chỉ vì bật FTS**. Cần cấu hình loại field, analyzer, query và thử nghiệm với ngôn ngữ/dữ liệu thực tế. Với tiếng Việt, nên kiểm tra việc tách từ nhiều âm tiết, dấu, lỗi chính tả và cách người dùng nhập không dấu; không mặc định analyzer mặc định sẽ hiểu các quan hệ ngữ nghĩa như “khử ồn” và “chống ồn”.
+These capabilities **do not appear automatically in full just by enabling FTS**. You must configure field types, analyzers, and queries, and test against real language data. For Vietnamese, test multi-syllable tokenization, diacritics, typos, and diacritic-free user input; do not assume the default analyzer understands semantic relationships like "khử ồn" and "chống ồn".
 
-### 5.2. Search index khác secondary index
+### 5.2. Search Indexes Differ from Secondary Indexes
 
-| Điểm khác nhau | Secondary index (SQL++) | Search index (FTS) |
+| Difference | Secondary Index (SQL++) | Search Index (FTS) |
 | --- | --- | --- |
-| Chỉ mục được thiết kế cho | Điều kiện giá trị, khoảng, thứ tự, truy vấn có cấu trúc | Trường văn bản, token và truy vấn tìm kiếm |
-| Ví dụ | Chỉ mục theo `(category, priceVnd)` | Index text của `name`, `description`, `tags` |
-| Đường truy cập | Query/Index Service | Search Service |
-| Cách tạo/quản lý | Câu lệnh `CREATE INDEX` của SQL++ hoặc cơ chế quản trị tương ứng | Cấu hình Search index trong Search Service qua UI/API/tooling |
-| Kết quả | Rows theo projection truy vấn | Search hits có ID, score, metadata tìm kiếm |
-| Câu hỏi kiểm tra hiệu năng | Index có được chọn? Có scan/fetch/sort rộng không? | Analyzer có phù hợp? Index có giới hạn field? Score và độ trễ có đạt yêu cầu? |
+| Designed for | Value conditions, ranges, ordering, structured queries | Text fields, tokens, and search queries |
+| Example | Index on `(category, priceVnd)` | Text index on `name`, `description`, `tags` |
+| Access path | Query/Index Service | Search Service |
+| Creation/management | SQL++ `CREATE INDEX` statement or equivalent admin mechanism | Search index definition in Search Service via UI/API/tooling |
+| Output | Rows matching query projection | Search hits with ID, score, search metadata |
+| Performance check questions | Is the index selected? Are there wide scans/fetches/sorts? | Is the analyzer appropriate? Is the index scoped to needed fields? Do score and latency meet targets? |
 
-Không thể dùng câu `CREATE INDEX` ở mục SQL++ để tạo ra chỉ mục FTS chuyên dụng. Index tìm kiếm cần lifecycle riêng: định nghĩa, build, theo dõi trạng thái và kiểm soát tài nguyên.
+You cannot use the `CREATE INDEX` statement from the SQL++ section to create a dedicated FTS index. Search indexes have their own lifecycle: definition, building, status monitoring, and resource management.
 
-### 5.3. Search index là bản nhìn phục vụ tìm kiếm
+### 5.3. A Search Index Is a Search-Oriented View
 
-Search index được cập nhật dựa trên thay đổi của dữ liệu nguồn. Sau thao tác ghi thành công vào KV, document có thể **chưa ngay lập tức** xuất hiện trong kết quả tìm kiếm FTS. Tương tự, một document vừa bị xóa có thể còn xuất hiện ngắn hạn trong search hit cho đến khi index bắt kịp.
+Search indexes update asynchronously from mutations in the source data. After a successful KV write, a document may **not immediately** appear in FTS results. Similarly, a newly deleted document may briefly remain in search hits until the index catches up.
 
-Vì thế, Search hit thường là **gợi ý định vị một document**, không phải bằng chứng cuối cùng rằng sản phẩm đang còn hàng hay người dùng có quyền xem nó. Với thông tin nhạy cảm hoặc thay đổi nhanh, phải xác minh trên dữ liệu nguồn và áp dụng phân quyền ở ứng dụng/dịch vụ.
+Therefore, a search hit is typically a **pointer locating a candidate document**, not final proof that the product is in stock or that the user has permission to view it. For sensitive or rapidly changing data, verify against the source data and enforce authorization in the application/service.
 
-## 6. Một ví dụ Spring Data Couchbase cho KV và SQL++
+## 6. A Spring Data Couchbase Example for KV and SQL++
 
-Đặt bucket `catalog` và collection mặc định như ví dụ. Ứng dụng Spring Boot cần khai báo starter Spring Data Couchbase tương thích với phiên bản framework:
+Assume the `catalog` bucket and default collection from the example. A Spring Boot application declares the Spring Data Couchbase starter compatible with its framework version:
 
 ~~~groovy
 dependencies {
@@ -230,7 +230,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình thông dụng (cú pháp tùy phiên bản Spring Boot; luôn kiểm tra tài liệu của stack đang dùng):
+Common configuration (syntax depends on Spring Boot version; always check documentation for your stack):
 
 ~~~yaml
 spring:
@@ -243,9 +243,9 @@ spring:
       bucket-name: catalog
 ~~~
 
-Cluster và bucket phải tồn tại, tài khoản cần quyền tương ứng. Không đưa mật khẩu thật vào tệp cấu hình được commit. Với scope/collection riêng, cấu hình mapping và quyền truy cập phải đúng keyspace thực tế.
+The cluster and bucket must exist, and the account needs appropriate permissions. Never commit real passwords into configuration files. For custom scopes/collections, mapping and permissions must match the actual keyspace.
 
-### 6.1. Định nghĩa entity
+### 6.1. Defining the Entity
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -313,12 +313,12 @@ public class Product {
 }
 ~~~
 
-- `@Id` chỉ metadata ID; không mặc định xuất hiện trong JSON body.
-- `@Field` ánh xạ thuộc tính Java sang field JSON.
-- `@Version` hỗ trợ optimistic locking dựa trên CAS khi sửa cùng document.
-- Spring Data có thể lưu thêm metadata phân biệt loại entity (thường là discriminator) trong JSON, tùy cấu hình mapping.
+- `@Id` denotes the metadata ID; it does not appear in the JSON body by default.
+- `@Field` maps Java properties to JSON fields.
+- `@Version` supports CAS-based optimistic locking when modifying the same document.
+- Spring Data may store extra entity-type metadata (typically a discriminator) in JSON depending on mapper configuration.
 
-### 6.2. Repository: hai phương thức, hai đường truy cập
+### 6.2. Repository: Two Methods, Two Access Paths
 
 ~~~java
 import java.util.List;
@@ -356,20 +356,20 @@ public class ProductService {
 }
 ~~~
 
-Hai lời gọi quan trọng:
+Two key calls:
 
-1. `findById(...)`: lookup theo **document ID**, thường đi theo đường KV; không cần secondary index cho chính key này.
-2. `findByCategoryAndPriceVndLessThanEqual(...)`: **derived query** từ tên phương thức; Spring Data sinh truy vấn theo thuộc tính, thường thông qua SQL++ và yêu cầu index phù hợp.
+1. `findById(...)`: lookup by **document ID**, usually taking the KV path; no secondary index is needed for the key itself.
+2. `findByCategoryAndPriceVndLessThanEqual(...)`: a **derived query** from the method name; Spring Data generates an attribute-based query, typically via SQL++, requiring a suitable index.
 
-Truy vấn dẫn xuất không đồng nghĩa index tự được tạo tối ưu. Cần kiểm tra câu SQL++ thực tế, phân biệt type nếu collection có nhiều entity, dùng `EXPLAIN` và đo với dữ liệu đủ lớn. Tùy yêu cầu, có thể viết truy vấn rõ ràng bằng `@Query` hoặc `CouchbaseTemplate`.
+A derived query does not mean an optimal index is created automatically. Inspect the actual SQL++ query, add type discrimination if multiple entities share a collection, run `EXPLAIN`, and measure against realistic data volumes. Depending on needs, you can write explicit queries with `@Query` or `CouchbaseTemplate`.
 
-## 7. Tích hợp Search Service từ ứng dụng Spring
+## 7. Integrating the Search Service from a Spring Application
 
-Spring Data Couchbase giúp quản lý entity và nhiều trường hợp truy vấn; khi muốn tính năng FTS chuyên dụng, ứng dụng có thể gọi **Couchbase Java SDK Search API** trên cluster đã cấu hình. API chính xác, phạm vi Search index ở cluster/scope và quyền truy cập phải phù hợp với phiên bản SDK/Server.
+Spring Data Couchbase handles entities and many query patterns; when dedicated FTS features are needed, the application can call the **Couchbase Java SDK Search API** on the configured cluster. Exact APIs, cluster- vs. scope-level Search indexes, and permissions must match your SDK/Server version.
 
-### 7.1. Ví dụ gọi Search API
+### 7.1. Example Calling the Search API
 
-Giả sử quản trị viên đã tạo và build một Search index tên `idx_products_text` trên các field `name`, `description`, `tags` của collection sản phẩm, với analyzer phù hợp. Ví dụ Java SDK 3.x ở mức minh họa:
+Suppose an administrator created and built a Search index named `idx_products_text` on `name`, `description`, and `tags` of the product collection with an appropriate analyzer. Illustrative Java SDK 3.x example:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -401,148 +401,148 @@ public class ProductSearchGateway {
 }
 ~~~
 
-Đoạn trên cho thấy **query văn bản → Search index → danh sách hit gồm ID và score**; không cần biết trước ID sản phẩm. Trong ứng dụng thực tế, thay `System.out.println` bằng DTO trả về service, có validate input, phân trang, timeout, xử lý lỗi, giới hạn số kết quả và quyền xem.
+This snippet shows **text query → Search index → list of hits containing ID and score** without needing product IDs upfront. In a real application, replace `System.out.println` with DTOs returned to the service, adding input validation, pagination, timeouts, error handling, result limits, and access checks.
 
-Lưu ý: một số phiên bản SDK/Server hỗ trợ API tìm kiếm theo **scope** thay vì gọi index cấp cluster; ví dụ trên giả định index và API tương ứng đã được cấu hình đúng. Không suy ra rằng tên index SQL++ ở mục 4 là tên Search index này.
+Note: some SDK/Server versions support **scope-level** search APIs rather than cluster-level index calls; the example assumes the index and API match your setup. Do not infer that the SQL++ index name from Section 4 is this Search index name.
 
-### 7.2. Kết hợp FTS với đọc document thực
+### 7.2. Combining FTS with Authoritative Document Reads
 
-Search thường trả về hit/metadata, còn màn hình cần thông tin sản phẩm. Một cách phối hợp:
+Search typically returns hits/metadata, while the UI needs full product details. One integration pattern:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Spring API
     participant S as Search Service
     participant K as KV / Repository
-    U->>A: Tìm "tai nghe chống ồn"
-    A->>S: Search index theo text
-    S-->>A: Hits (ID, score, có thể highlight)
-    A->>K: Đọc document theo các ID phù hợp
-    K-->>A: Sản phẩm hiện hành
-    A-->>U: Kết quả được phép hiển thị
+    U->>A: Search "tai nghe chống ồn"
+    A->>S: Query search index by text
+    S-->>A: Hits (ID, score, optional highlights)
+    A->>K: Read documents by matching IDs
+    K-->>A: Current products
+    A-->>U: Permitted results for display
 ~~~
 
-Trong thực tế cần lưu ý:
+In practice, keep in mind:
 
-- Nếu gọi `findById` tuần tự cho từng hit, ứng dụng có thể phát sinh **N lượt đọc** và tăng độ trễ. Hãy cân nhắc batch, giới hạn hit, projection hoặc chiến lược fetching phù hợp.
-- Giữ thứ tự ranking của Search hits khi ghép dữ liệu; không giả định `findAllById` trả cùng thứ tự đầu vào.
-- Document có thể bị xóa hoặc đổi trạng thái giữa thời điểm tìm kiếm và đọc KV; xử lý kết quả thiếu và kiểm tra lại trạng thái.
-- Áp dụng **phân quyền/tenant** trước khi trả dữ liệu. Search index và search filter là một phần giải pháp, không tự thay thế authorization.
-- Một số giải pháp còn kết hợp SQL++ và chức năng tìm kiếm qua tích hợp Search index/`SEARCH()` khi phiên bản và điều kiện hỗ trợ. Đây là lựa chọn nâng cao cần kiểm thử query plan; không mặc định mọi SQL++ đều tự dùng Search index.
+- Calling `findById` sequentially for each hit can trigger **N reads** and increase latency. Consider batching, capping hit counts, projections, or an appropriate fetching strategy.
+- Preserve the ranking order of Search hits when merging data; do not assume `findAllById` preserves input order.
+- A document might be deleted or change status between search and KV lookup; handle missing results and re-verify current state.
+- Apply **authorization/tenant checks** before returning data. Search indexes and search filters are part of the solution, not a replacement for authorization.
+- Some designs also combine SQL++ and search via Search index/`SEARCH()` integration where supported by version and conditions. This is an advanced option requiring query plan testing; never assume every SQL++ query automatically uses a Search index.
 
-### 7.3. Khi nào không nên dùng FTS?
+### 7.3. When Should You Not Use FTS?
 
-Nếu câu hỏi chỉ là “document ID này”, FTS làm tăng số bước và yêu cầu index không cần thiết. Nếu cần “tồn kho hiện hành = 3” hay “giá nhỏ hơn 500.000 đồng”, đây là điều kiện dữ liệu cấu trúc; SQL++ hoặc KV có điều kiện thường rõ ràng hơn.
+If the question is simply "this document ID", FTS adds extra steps and unnecessary index requirements. If you need "current stock = 3" or "price below 500,000 VND", those are structured data predicates; SQL++ or conditional KV is clearer.
 
-FTS nên giải quyết **truy vấn văn bản và ranking**, không nên là nơi quyết định cuối cùng về giao dịch tài chính, hàng tồn hoặc phân quyền nhạy cảm.
+FTS should handle **text queries and relevance ranking**, not serve as the final authority for financial transactions, inventory levels, or sensitive access control.
 
-## 8. Consistency: tại sao vừa ghi xong chưa thấy trong kết quả?
+## 8. Consistency: Why Doesn't a New Write Appear Immediately in Results?
 
-Giả sử người quản trị tạo sản phẩm `product::p-1002` và ngay lập tức thử ba thao tác:
+Suppose an admin creates product `product::p-1002` and immediately runs three operations:
 
 ~~~text
-T0  Ghi document thành công theo KV
-T1  GET theo key product::p-1002
+T0  Document written successfully via KV
+T1  GET by key product::p-1002
 T2  SQL++: WHERE category = "headphones"
-T3  FTS: tìm "tai nghe chống ồn"
+T3  FTS: search "tai nghe chống ồn"
 ~~~
 
-- **KV theo ID** không phụ thuộc secondary/Search index để tìm document.
-- **SQL++** thường sử dụng secondary index. Trạng thái index có thể chưa bắt kịp mutation; query với consistency mặc định có thể không thấy document vừa ghi.
-- **FTS** dựa trên Search index có pipeline cập nhật riêng; kết quả Search cũng có thể tạm thời chưa thấy bản ghi mới.
+- **KV by ID** does not depend on secondary/Search indexes to locate the document.
+- **SQL++** typically uses secondary indexes. Index state may lag behind the mutation; a query with default consistency might miss the newly written document.
+- **FTS** relies on a Search index with its own update pipeline; Search results may also temporarily omit the new record.
 
-Đây là khác biệt **độ mới của kết quả truy vấn**, không phải dấu hiệu chắc chắn thao tác ghi thất bại.
+This reflects differences in **query result freshness**, not proof that the write failed.
 
-| Yêu cầu nhất quán | Hướng tiếp cận | Đánh đổi |
+| Consistency Requirement | Approach | Trade-off |
 | --- | --- | --- |
-| Vừa lưu xong phải hiển thị chính document đó | Đọc trực tiếp bằng ID | Cần biết key và quyền truy cập |
-| SQL++ phải nhìn thấy mutation gần đây | Cân nhắc scan consistency như `request_plus` hoặc consistency gắn mutation token khi API hỗ trợ | Có thể phải đợi index cập nhật, tăng độ trễ |
-| Search phải phản ánh mutation trước đó | Xem cơ chế consistency của Search SDK/Server nếu có, hoặc thiết kế UX chấp nhận thời gian cập nhật | Chi phí chờ hoặc giới hạn khả năng ở phiên bản/hệ thống |
-| Tồn kho, số dư phải đúng tại thời điểm chốt | Xác nhận bằng KV/truy cập authoritative và quy tắc concurrency/transaction | Cần thêm logic nghiệp vụ và kiểm soát ghi |
+| Must display the exact document right after saving | Read directly by ID | Requires knowing the key and having access |
+| SQL++ must observe recent mutations | Consider scan consistency such as `request_plus` or mutation-token consistency where supported by API | May have to wait for index catch-up, increasing latency |
+| Search must reflect prior mutations | Check Search SDK/Server consistency options if available, or design UX accepting update delay | Waiting overhead or capability limits in your version/system |
+| Stock or balance must be accurate at checkout | Verify via authoritative KV access and concurrency/transaction rules | Requires extra business logic and write controls |
 
-**Không dùng một tùy chọn consistency duy nhất cho cả ba đường truy cập mà không kiểm tra semantics từng API.** Các kiểu và cấu hình trong SDK thay đổi theo phiên bản. Hãy đo độ trễ, timeout và hành vi retry khi yêu cầu “đọc sau ghi” thực sự bắt buộc.
+**Do not apply one consistency setting across all three access paths without checking each API's semantics.** SDK types and options vary by version. Measure latency, timeouts, and retry behavior whenever "read-your-writes" is strictly mandatory.
 
-CAS giúp phát hiện **cập nhật đồng thời trên cùng document**. Nó khác việc đợi secondary index hoặc Search index cập nhật. Giao dịch nhiều document cũng không đồng nghĩa mọi index tìm kiếm cập nhật đồng thời với lúc commit. TTL cho phép document tự hết hạn; thời điểm nó biến mất khỏi kết quả index/Search còn phụ thuộc quá trình cập nhật liên quan.
+CAS detects **concurrent updates on the same document**. It is distinct from waiting for secondary or Search indexes to update. Multi-document transactions likewise do not mean every search index updates synchronously at commit time. TTL lets documents expire automatically; when an expired document disappears from index/Search results also depends on their update pipelines.
 
-## 9. Chọn đường truy cập theo API và workload
+## 9. Choosing an Access Path by API and Workload
 
-| Chức năng ứng dụng | Phương án thường chọn | Lý do và lưu ý |
+| Application Feature | Typical Choice | Rationale and Notes |
 | --- | --- | --- |
-| `GET /products/{id}` | KV qua `findById` | Đã biết key, tránh tìm kiếm không cần thiết |
-| `GET /cart` sau khi biết user ID | KV với quy ước `cart::userId` | Lookup một giỏ, chú ý CAS khi cập nhật |
-| `GET /products?category=...&maxPrice=...` | SQL++ + secondary index | Lọc/sắp xếp giá trị có cấu trúc |
-| `GET /orders?customerId=...&from=...` | SQL++ + index theo mẫu truy vấn | Điều kiện kết hợp, phân trang |
-| `GET /search?q=tai+nghe+chong+on` | FTS Search index | Khớp từ/cụm từ, ranking, analyzer |
-| Thanh tìm kiếm có gợi ý khi gõ | FTS với thiết kế prefix/auto-complete phù hợp | Kiểm soát độ trễ, analyzer và độ dài truy vấn |
-| Đặt hàng sau khi đã tìm kiếm sản phẩm | KV/transaction ở tầng ghi nghiệp vụ | Kiểm tra giá, tồn kho và concurrency lần cuối |
-| Dashboard đếm số đơn theo trạng thái | SQL++ aggregate hoặc mô hình dữ liệu tổng hợp riêng | Cân nhắc lượng dữ liệu và yêu cầu cập nhật thời gian thực |
+| `GET /products/{id}` | KV via `findById` | Key is known; avoid unnecessary searching |
+| `GET /cart` once user ID is known | KV with `cart::userId` convention | Single-cart lookup; watch CAS on updates |
+| `GET /products?category=...&maxPrice=...` | SQL++ + secondary index | Filtering/sorting structured values |
+| `GET /orders?customerId=...&from=...` | SQL++ + index aligned to query pattern | Combined predicates, pagination |
+| `GET /search?q=tai+nghe+chong+on` | FTS Search index | Word/phrase matching, ranking, analyzers |
+| Search bar with typeahead suggestions | FTS with tuned prefix/autocomplete design | Control latency, analyzers, and query length |
+| Placing an order after product search | KV/transaction at business write layer | Final check on price, stock, and concurrency |
+| Dashboard counting orders by status | SQL++ aggregate or separate summary model | Consider data volume and real-time freshness needs |
 
-### 9.1. Decision tree có thể áp dụng trong service
+### 9.1. Decision Tree for Services
 
 ~~~mermaid
 flowchart TD
-    A{"Request cần tìm gì?"}
-    A -->|"Một document đã biết ID"| B["KV: get / repository.findById"]
-    A -->|"Tập record theo thuộc tính"| C["SQL++ + index"]
-    A -->|"Từ ngữ tự nhiên, relevance"| D["FTS + Search index"]
-    D --> E{"Có cần body cập nhật / quyền / tồn kho?"}
-    E -->|Có| F["Lấy document theo ID, kiểm tra lại"]
-    E -->|Không| G["Dùng metadata/search result phù hợp"]
-    C --> H["Xem EXPLAIN và đo query latency"]
-    B --> I["Xử lý not-found / CAS khi ghi"]
+    A{"What does the request need to find?"}
+    A -->|"Single document with known ID"| B["KV: get / repository.findById"]
+    A -->|"Records matching attribute predicates"| C["SQL++ + index"]
+    A -->|"Natural-language terms, relevance"| D["FTS + Search index"]
+    D --> E{"Need fresh body / permissions / stock?"}
+    E -->|Yes| F["Fetch document by ID and re-check"]
+    E -->|No| G["Use appropriate metadata/search result"]
+    C --> H["Inspect EXPLAIN and measure query latency"]
+    B --> I["Handle not-found / CAS on write"]
 ~~~
 
-Khi một màn hình vừa có search text vừa có bộ lọc giá/tình trạng, có thể dùng FTS với filter phù hợp rồi kiểm tra thông tin hiện hành, hoặc cân nhắc tích hợp SQL++/Search nếu phiên bản hỗ trợ. Kiểm thử trên dữ liệu đại diện để tránh áp dụng nhiều lớp lọc tốn tài nguyên và làm mất tính ổn định của phân trang/ranking.
+When a screen combines text search with price/status filters, you can run FTS with appropriate filters and then verify current fields, or evaluate SQL++/Search integration if supported by your version. Test with representative data to avoid stacking expensive filter layers that destabilize pagination or ranking.
 
-## 10. Vấn đề vận hành và hiệu năng
+## 10. Operational and Performance Considerations
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to Check | Action |
 | --- | --- | --- |
-| `findById` chậm bất thường | Network, nóng một key, timeout, tài nguyên Data Service, kích thước document | Đo latency KV, traffic, phân bố key và kích thước body |
-| SQL++ lọc đơn giản nhưng chậm | Thiếu index, chọn index sai, scan/fetch/sort lớn | `EXPLAIN`, index phù hợp, projection và giới hạn kết quả |
-| Search không tìm được cụm từ đúng kỳ vọng | Analyzer, mapping field, từ đồng nghĩa, tiếng Việt có dấu/không dấu | Xem cấu hình Search index và đánh giá trên bộ câu truy vấn thật |
-| FTS kết quả thiếu sản phẩm mới | Chỉ mục chưa cập nhật hoặc policy consistency | Theo dõi index freshness, cân nhắc UX hoặc cơ chế consistency |
-| FTS có kết quả nhưng API trả sai thứ tự | Khi hydrate document đã mất thứ tự Search hit | Ghép theo ID nhưng giữ ranking từ Search |
-| Chi phí ghi/index tăng đột biến | Nhiều secondary/Search index, cập nhật document thường xuyên | Rà soát index không cần thiết, capacity và nhịp ghi |
-| Tìm kiếm trả sản phẩm đã ngừng bán | Search result không phải xác nhận trạng thái mới nhất | Lọc lại bằng nguồn dữ liệu hiện hành trước khi quyết định |
-| Người dùng thấy kết quả ngoài tenant | Không áp dụng authorization/tenant filter thống nhất | Áp dụng phân quyền ở cả truy vấn và bước trả kết quả |
+| `findById` is unusually slow | Network, hot key, timeouts, Data Service resources, document size | Measure KV latency, traffic, key distribution, and body size |
+| Simple SQL++ filter is slow | Missing index, wrong index selected, large scan/fetch/sort | Run `EXPLAIN`, design matching index, add projections and limits |
+| Search misses expected phrases | Analyzer, field mapping, synonyms, Vietnamese diacritics/no-diacritics | Inspect Search index config and evaluate against real query sets |
+| FTS results miss new products | Index has not caught up or consistency policy | Monitor index freshness; adjust UX or consistency mechanism |
+| FTS returns hits, but API order is wrong | Document hydration lost Search hit ordering | Merge by ID while preserving Search ranking |
+| Write/index overhead spikes | Too many secondary/Search indexes, frequent document updates | Audit unneeded indexes, capacity, and write rates |
+| Search returns discontinued products | Search result is not the latest authoritative state | Re-filter against authoritative source before deciding |
+| User sees cross-tenant results | Inconsistent authorization/tenant filtering | Enforce tenant access control in both queries and response assembly |
 
-Ở môi trường sản xuất, cần có các chỉ số tối thiểu: KV latency theo percentile, SQL++ latency và query plan, Search latency/hit count, thời gian cập nhật index, timeout/retry, tốc độ mutation và tài nguyên Data/Query/Index/Search Service. Đặt ngân sách độ trễ và số lượng kết quả cho từng API.
+In production, track at least: percentile KV latency, SQL++ latency and query plans, Search latency/hit counts, index update lag, timeouts/retries, mutation rates, and Data/Query/Index/Search Service resources. Set latency and result-count budgets for each API.
 
-**Reactive API:** `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate` có thể giảm chi phí chiếm luồng khi nhiều I/O đồng thời trong ứng dụng Spring WebFlux. Reactive **không thay thế index**, không sửa một truy vấn SQL++ thiếu index hay cải thiện analyzer FTS. Tránh `block()` trong luồng xử lý reactive và kiểm soát backpressure/số thao tác đồng thời khi kết hợp tìm kiếm với nhiều lượt đọc KV.
+**Reactive APIs:** `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate` can reduce thread blocking under high concurrent I/O in Spring WebFlux applications. Reactive **does not replace indexes**, fix an unindexed SQL++ query, or improve an FTS analyzer. Avoid `block()` in reactive pipelines and control backpressure/concurrency when combining search with multiple KV reads.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một cửa hàng có 100.000 sản phẩm trong Couchbase. Mỗi document có ID, tên, nhãn hàng, danh mục, giá, mô tả và tồn kho. Hãy chọn đường truy cập cho từng yêu cầu:
+A store has 100,000 products in Couchbase. Each document has ID, name, brand, category, price, description, and stock. Choose the access path for each requirement:
 
-1. Người dùng nhấp vào sản phẩm `product::p-203`.
-2. Người dùng lọc “hàng có sẵn, giá từ 1 đến 3 triệu, hãng Nova”.
-3. Người dùng gõ “tai nghe chống ồn đeo êm”; muốn kết quả được xếp theo mức độ phù hợp.
-4. Sau khi tìm được sản phẩm, người dùng nhấn “Mua”; hệ thống phải kiểm tra tồn kho hiện tại.
-5. Quản trị viên cập nhật mô tả sản phẩm; search chưa thấy mô tả mới ngay.
+1. User clicks product `product::p-203`.
+2. User filters "in stock, price from 1 to 3 million, brand Nova".
+3. User types "tai nghe chống ồn đeo êm" and wants results ordered by relevance.
+4. After finding a product, user clicks "Buy"; the system must check current stock.
+5. An admin updates a product description; search does not show the new description immediately.
 
-**Gợi ý lời giải:**
+**Suggested answers:**
 
-| Yêu cầu | Đường truy cập | Giải thích |
+| Requirement | Access Path | Explanation |
 | --- | --- | --- |
-| 1 | KV | Có document key chính xác |
-| 2 | SQL++ | Lọc giá trị có cấu trúc, cân nhắc index cho hãng, trạng thái và khoảng giá |
-| 3 | FTS | Cần phân tích nội dung văn bản và relevance |
-| 4 | KV/logic ghi có kiểm soát CAS hoặc transaction | Search result không đại diện cho tồn kho authoritative |
-| 5 | Theo dõi cập nhật Search index và consistency/UX | Search index có thể trễ hơn mutation |
+| 1 | KV | Exact document key is known |
+| 2 | SQL++ | Structured value filtering; consider indexes for brand, status, and price range |
+| 3 | FTS | Requires text analysis and relevance |
+| 4 | KV/write logic with CAS control or transaction | Search results do not represent authoritative stock |
+| 5 | Monitor Search index updates and consistency/UX | Search indexes can lag behind mutations |
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Secondary index SQL++ có cần cho `repository.findById` không? **Không**, khi truy cập chính xác key.
-- Có thể dùng `LIKE` trong SQL++ để tìm chuỗi không? **Có**, nhưng phép so khớp chuỗi không tự cung cấp ranking/analyzer như FTS.
-- Search index có giống index theo `(category, priceVnd)` không? **Không**; khác mục đích và cách quản lý.
-- FTS có thể trả ID mà không trả đầy đủ JSON body không? **Có**; ứng dụng có thể cần đọc document hoặc dùng thông tin lưu trong search hit theo cấu hình.
-- Sau thao tác ghi, KV, SQL++ và FTS có cùng độ mới dữ liệu mặc định không? **Không nên giả định như vậy**.
-- Thêm `@Version` cho entity có làm Search index cập nhật tức thời không? **Không**; `@Version` giải quyết optimistic locking/CAS khi ghi.
+- Does `repository.findById` need a SQL++ secondary index? **No**, when accessing by exact key.
+- Can `LIKE` in SQL++ search strings? **Yes**, but string pattern matching does not automatically provide ranking/analyzers like FTS.
+- Is a Search index the same as an index on `(category, priceVnd)`? **No**; they serve different purposes and have different management models.
+- Can FTS return IDs without returning full JSON bodies? **Yes**; the application can fetch documents or use fields stored in search hits per configuration.
+- After a write, do KV, SQL++, and FTS share the same default data freshness? **Do not assume so**.
+- Does adding `@Version` to an entity make Search indexes update instantaneously? **No**; `@Version` addresses CAS/optimistic locking on writes.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Chọn **KV** khi đã biết document ID; chọn **SQL++** khi cần lọc, sắp xếp hoặc tổng hợp các trường có cấu trúc; chọn **FTS** khi cần phân tích nội dung văn bản, khớp từ/cụm từ và xếp hạng liên quan. Đây là ba cách truy cập bổ sung cho nhau trong Couchbase.
+Choose **KV** when the document ID is known; choose **SQL++** when filtering, sorting, or aggregating structured fields; choose **FTS** when you need text analysis, term/phrase matching, and relevance ranking. These are three complementary access paths in Couchbase.
 
-Trong tầng truy cập Spring Data Couchbase, `CouchbaseRepository` và `CouchbaseTemplate` phù hợp với entity mapping, KV và nhiều truy vấn SQL++; **Couchbase Java SDK Search API** có thể bổ sung tính năng tìm kiếm toàn văn. Để có hiệu năng và tính đúng đắn, hãy thiết kế bucket/scope/collection, ID và từng loại index theo workload thực tế; kiểm soát độ mới của kết quả, TTL, CAS, giao dịch, phân quyền và việc kiểm tra lại dữ liệu trước các quyết định quan trọng.
+In the Spring Data Couchbase access layer, `CouchbaseRepository` and `CouchbaseTemplate` fit entity mapping, KV, and many SQL++ queries; the **Couchbase Java SDK Search API** adds full-text search. For performance and correctness, align buckets/scopes/collections, IDs, and each index type with real workloads; control result freshness, TTL, CAS, transactions, authorization, and authoritative re-verification before critical decisions.

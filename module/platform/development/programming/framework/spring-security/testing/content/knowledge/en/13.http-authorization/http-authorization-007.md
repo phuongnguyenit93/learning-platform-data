@@ -1,115 +1,115 @@
-# Thứ tự rule và chính sách mặc định cho request không khớp
+# Rule Ordering and Default Policy for Unmatched Requests
 
-## 1. Vì sao thứ tự matcher có thể mở nhầm quyền?
+## 1. Why Can Matcher Order Accidentally Open Access?
 
-Giả sử API có hai vùng:
+Suppose an API has two areas:
 
-- `/api/admin/**`: chỉ quản trị viên được truy cập.
-- `/api/**`: người có scope đọc API được truy cập.
+- `/api/admin/**`: accessible only to administrators.
+- `/api/**`: accessible to callers with an API-read scope.
 
-Nếu cấu hình rule tổng quát trước rule quản trị:
+If you configure the broad rule before the admin rule:
 
 ```java
 .requestMatchers("/api/**").hasAuthority("SCOPE_api.read")
 .requestMatchers("/api/admin/**").hasRole("ADMIN")
 ```
 
-request `GET /api/admin/audit` cũng khớp `/api/**`. Rule đầu tiên đã quyết định quyền, nên rule `hasRole("ADMIN")` phía sau không được xét. Một người có `SCOPE_api.read` nhưng không có `ROLE_ADMIN` có thể truy cập audit.
+a `GET /api/admin/audit` request also matches `/api/**`. The first rule decides the permission, so the later `hasRole("ADMIN")` rule is never evaluated. Someone with `SCOPE_api.read` but without `ROLE_ADMIN` can access audit logs.
 
-Spring Security đánh giá các rule authorization **theo thứ tự khai báo**. Với các matcher chồng lấp, matcher đầu tiên khớp sẽ quyết định AuthorizationManager được dùng. Vì vậy, rule cụ thể và nhạy cảm phải đứng trước rule tổng quát.
+Spring Security evaluates authorization rules **in declaration order**. For overlapping matchers, the first matching matcher selects the `AuthorizationManager` to apply. Therefore, specific and sensitive rules must precede broad rules.
 
-Trong module **SPRING_SECURITY_TESTING**, người học dùng `spring-security-test` để kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế trên Servlet/Reactive bằng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào hai câu hỏi:
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test` to verify real authentication, authorization, and HTTP protections on Servlet/Reactive using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC principals. This lesson focuses on two questions:
 
-1. **Request khớp rule nào đầu tiên?**
-2. **Nếu không có rule nào khớp, chính sách cuối cùng là gì?**
+1. **Which rule does a request match first?**
+2. **If no rule matches, what is the final fallback policy?**
 
-Sau bài học, bạn có thể sắp xếp matcher đúng, chọn fallback phù hợp, phân biệt authorization rule với filter chain, và viết test hồi quy cho cả endpoint đã khai báo lẫn request chưa được dự kiến.
+After this lesson, you will be able to order matchers properly, choose the right fallback, distinguish authorization rules from filter chains, and write regression tests for both declared endpoints and unexpected requests.
 
-## 2. First-match-wins: rule đầu tiên khớp sẽ được áp dụng
+## 2. First-Match-Wins: The First Matching Rule Applies
 
-Ví dụ cấu hình đúng:
+Correct configuration example:
 
 ```java
 .authorizeHttpRequests(auth -> auth
-    // Vùng quản trị: rule cụ thể, nhạy cảm
+    // Admin area: specific, sensitive rule
     .requestMatchers("/api/admin/**").hasRole("ADMIN")
 
-    // Endpoint công khai nằm bên trong /api
+    // Public endpoint located inside /api
     .requestMatchers("/api/public/**").permitAll()
 
-    // Rule tổng quát cho API đọc
+    // Broad rule for read API
     .requestMatchers(HttpMethod.GET, "/api/**")
         .hasAuthority("SCOPE_api.read")
 
-    // Mọi request còn lại bị từ chối
+    // All remaining requests are denied
     .anyRequest().denyAll()
 )
 ```
 
-Hãy đọc từ trên xuống:
+Read from top to bottom:
 
-| Request | Matcher đầu tiên khớp | Chính sách |
+| Request | First matching matcher | Policy |
 | --- | --- | --- |
 | `GET /api/admin/audit` | `/api/admin/**` | `ROLE_ADMIN` |
 | `POST /api/admin/users` | `/api/admin/**` | `ROLE_ADMIN` |
-| `GET /api/public/status` | `/api/public/**` | Công khai |
+| `GET /api/public/status` | `/api/public/**` | Public |
 | `GET /api/orders` | `GET /api/**` | `SCOPE_api.read` |
-| `POST /api/orders` | Không có rule trước fallback | `denyAll` |
-| `GET /internal/health` | Không có rule trước fallback | `denyAll` |
+| `POST /api/orders` | No rule before fallback | `denyAll` |
+| `GET /internal/health` | No rule before fallback | `denyAll` |
 
-Matcher `/api/admin/**` phải nằm trước `/api/**` vì mọi đường dẫn admin cũng thuộc vùng API tổng quát. Tương tự, nếu `/api/public/**` cần công khai, rule đó phải đứng trước rule `GET /api/**`.
+The `/api/admin/**` matcher must come before `/api/**` because every admin path also falls under the broad API area. Similarly, if `/api/public/**` must be public, that rule must precede the `GET /api/**` rule.
 
-### Rule không được cộng dồn
+### Rules Do Not Stack
 
-Không nên hình dung các rule như một danh sách điều kiện mà request phải vượt qua tất cả. Trong DSL authorization thông thường, một request không nhận đồng thời cả `hasRole("ADMIN")` và `hasAuthority("SCOPE_api.read")` chỉ vì nó khớp hai pattern. Rule đầu tiên khớp được chọn.
+Do not picture the rules as a checklist where a request must pass every matching rule. In the standard authorization DSL, a request does not require both `hasRole("ADMIN")` and `hasAuthority("SCOPE_api.read")` simply because it matches two patterns. The first matching rule is chosen.
 
-Nếu muốn người gọi phải có **cả hai** quyền, hãy kết hợp điều kiện trong cùng một authorization manager hoặc dùng policy nghiệp vụ rõ ràng. Ví dụ về mặt ý nghĩa:
+If you want a caller to have **both** permissions, combine the conditions inside a single authorization manager or use an explicit business policy. Conceptually:
 
 ```text
 ROLE_ADMIN AND SCOPE_api.read
 ```
 
-Đây là logic AND; nó khác với hai matcher riêng biệt đặt nối tiếp nhau. Cũng không nhầm với `hasAnyRole`/`hasAnyAuthority`, vốn biểu diễn lựa chọn OR trong nhóm quyền.
+This is AND logic; it differs from two separate matchers placed one after another. Also do not confuse it with `hasAnyRole`/`hasAnyAuthority`, which express OR logic across a group of authorities.
 
-## 3. Thứ tự cụ thể trước tổng quát
+## 3. Specific-Before-General Ordering
 
-Một quy tắc thực hành hữu ích:
+A practical ordering guideline:
 
-1. Matcher cho vùng quản trị hoặc thao tác nhạy cảm.
-2. Matcher cho endpoint công khai có phạm vi hẹp.
-3. Matcher có điều kiện method/path cụ thể.
-4. Matcher cho vùng API tổng quát.
-5. Fallback áp dụng cho mọi request còn lại.
+1. Matchers for administrative areas or sensitive operations.
+2. Matchers for narrowly scoped public endpoints.
+3. Matchers with specific method/path conditions.
+4. Matchers for general API areas.
+5. Fallback applying to all remaining requests.
 
-Đây là cách tổ chức dễ đọc, không phải thứ tự máy móc bắt buộc cho mọi ứng dụng. Điều cần bảo đảm là **mọi cặp matcher chồng lấp đều có thứ tự được chủ ý**.
+This is a readable structure, not a mechanical order forced on every application. What matters is ensuring **every overlapping pair of matchers is intentionally ordered**.
 
-Ví dụ sai khác:
+Other common mistakes:
 
-| Cấu hình | Hậu quả |
+| Configuration | Consequence |
 | --- | --- |
-| `/api/**` trước `/api/admin/**` | Rule tổng quát che rule admin |
-| `GET /api/**` trước `GET /api/public/**` | Endpoint public GET không còn được permit |
-| `/api/**` với `authenticated()` trước matcher `DELETE /api/users/**` với `hasRole("ADMIN")` | Người dùng đã đăng nhập có thể vượt rule admin nếu request khớp rule tổng quát |
-| `anyRequest().permitAll()` ở cuối | Mọi request không được mô tả trước đó đều được mở |
-| `anyRequest().authenticated()` ở cuối | Endpoint mới thêm vào có thể tự động mở cho mọi người đăng nhập |
+| `/api/**` before `/api/admin/**` | Broad rule shadows admin rule |
+| `GET /api/**` before `GET /api/public/**` | Public GET endpoint is no longer permitted |
+| `/api/**` with `authenticated()` before `DELETE /api/users/**` with `hasRole("ADMIN")` | Authenticated users can bypass the admin rule if the request matches the broad rule |
+| `anyRequest().permitAll()` at the end | Any previously unlisted request is opened |
+| `anyRequest().authenticated()` at the end | Newly added endpoints automatically open to any logged-in user |
 
-Đừng chỉ xem cấu hình có đủ matcher hay không. Hãy kiểm tra **vị trí** của chúng và viết test cho các path có thể khớp nhiều rule.
+Do not just check whether all matchers exist in the configuration. Check their **positions** and write tests for paths that could match multiple rules.
 
-## 4. Fallback: denyAll, authenticated hay permitAll?
+## 4. Fallback: denyAll, authenticated, or permitAll?
 
-`anyRequest()` là matcher cuối cùng đại diện cho mọi request trong phạm vi filter chain đang cấu hình mà chưa được rule trước đó xử lý. Quyết định sau `anyRequest()` định nghĩa chính sách mặc định:
+`anyRequest()` is the final matcher representing any request within the configured filter chain not already handled by an earlier rule. The decision after `anyRequest()` defines the default policy:
 
-| Fallback | Người anonymous | Người đã xác thực | Ý nghĩa |
+| Fallback | Anonymous user | Authenticated user | Meaning |
 | --- | --- | --- | --- |
-| `anyRequest().denyAll()` | Bị từ chối (thường qua entry point thành `401` hoặc redirect) | Bị từ chối `403` | Mặc định đóng |
-| `anyRequest().authenticated()` | Cần xác thực (thường `401` hoặc redirect) | Được phép qua bước URL authorization | Mặc định mở cho mọi principal đã đăng nhập |
-| `anyRequest().permitAll()` | Được phép qua bước URL authorization | Được phép qua bước URL authorization | Mặc định công khai |
+| `anyRequest().denyAll()` | Denied (usually `401` or redirect via entry point) | Denied `403` | Closed by default |
+| `anyRequest().authenticated()` | Authentication required (usually `401` or redirect) | Allowed past the URL authorization step | Open by default to any authenticated principal |
+| `anyRequest().permitAll()` | Allowed past the URL authorization step | Allowed past the URL authorization step | Public by default |
 
-Trong DSL `authorizeHttpRequests` hiện đại, nếu không có matcher nào khớp và không khai báo `anyRequest()`, `RequestMatcherDelegatingAuthorizationManager` cũng từ chối request. Tuy vậy, nên khai báo tường minh `anyRequest().denyAll()` để chính sách mặc định hiển thị ngay trong cấu hình và được kiểm thử như một phần hợp đồng. Với WebFlux, dùng `anyExchange().denyAll()` tương ứng.
+In the modern `authorizeHttpRequests` DSL, if no matcher matches and `anyRequest()` is omitted, `RequestMatcherDelegatingAuthorizationManager` also denies the request. Even so, declare `anyRequest().denyAll()` explicitly so the default policy is visible right in the configuration and tested as part of the contract. In WebFlux, use `anyExchange().denyAll()` correspondingly.
 
-### Khi nào dùng denyAll?
+### When to Use denyAll?
 
-Đây là lựa chọn phù hợp cho API có danh sách endpoint được duyệt rõ ràng:
+This is the right choice for an API with an explicitly approved list of endpoints:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -119,11 +119,11 @@ Trong DSL `authorizeHttpRequests` hiện đại, nếu không có matcher nào k
     .anyRequest().denyAll())
 ```
 
-Nếu một endpoint mới được thêm vào mà chưa có chính sách, request không tự động được cấp quyền chỉ vì người gọi đã đăng nhập. Nhóm phát triển phải chủ động thêm rule và test tương ứng.
+If a new endpoint is added before a policy is written for it, requests are not automatically permitted merely because the caller is logged in. The team must intentionally add the corresponding rule and tests.
 
-### Khi nào dùng authenticated?
+### When to Use authenticated?
 
-Một ứng dụng web có thể chủ ý yêu cầu đăng nhập cho tất cả trang còn lại:
+A web application might intentionally require login for all remaining pages:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -132,26 +132,26 @@ Một ứng dụng web có thể chủ ý yêu cầu đăng nhập cho tất c�
     .anyRequest().authenticated())
 ```
 
-Đây là chính sách hợp lệ nếu **mọi route mới** thực sự phải yêu cầu đăng nhập. Tuy nhiên, nó không có nghĩa mọi endpoint đã được phân quyền đầy đủ: bất kỳ người dùng đăng nhập nào cũng vượt qua fallback, trừ khi có rule cụ thể hơn.
+This is a valid policy if **every new route** genuinely only needs login. However, it does not mean every endpoint is sufficiently authorized: any logged-in user passes the fallback unless a more specific rule exists.
 
-### Vì sao tránh permitAll làm fallback?
+### Why Avoid permitAll as a Fallback?
 
-`anyRequest().permitAll()` khiến endpoint mới được thêm vào có thể công khai ngoài dự kiến. Nếu chỉ một vài endpoint được mở, hãy chỉ định từng path/method và dùng `denyAll` cho phần còn lại.
+`anyRequest().permitAll()` causes newly added endpoints to become unexpectedly public. If only a few endpoints should be open, specify each path/method explicitly and use `denyAll` for the rest.
 
-### Fallback ở lớp authorization không tắt các filter khác
+### A Fallback at the Authorization Layer Does Not Disable Other Filters
 
-`permitAll()` chỉ cho phép request vượt qua **bước authorization URL**. Request vẫn có thể bị filter khác từ chối, ví dụ:
+`permitAll()` only allows a request past the **URL authorization step**. Other filters can still reject the request, for example:
 
-- CSRF chặn request ghi dữ liệu thiếu token.
-- CORS không chấp nhận origin/method/header của browser.
-- Authentication filter xử lý credentials sai theo cơ chế xác thực.
-- Firewall/container từ chối request không hợp lệ trước khi tới authorization.
+- CSRF blocks write requests missing a valid token.
+- CORS rejects browser origins/methods/headers that are not allowed.
+- Authentication filters handle invalid credentials per the configured authentication mechanism.
+- The firewall/container rejects malformed requests before authorization.
 
-Vì vậy, không suy luận rằng `permitAll` đồng nghĩa mọi request sẽ nhận `200`. Nó chỉ nói rằng rule authorization này không yêu cầu principal có quyền cụ thể.
+Therefore, never infer that `permitAll` guarantees every request returns `200`. It only states that this authorization rule requires no specific authority on the principal.
 
-## 5. Request không khớp và route chưa tồn tại
+## 5. Unmatched Requests and Nonexistent Routes
 
-Một request không khớp rule cụ thể sẽ rơi vào fallback nếu có `anyRequest()` trong chain:
+A request matching no specific rule falls into the fallback if `anyRequest()` is configured in the chain:
 
 ```java
 .requestMatchers("/api/admin/**").hasRole("ADMIN")
@@ -160,33 +160,33 @@ Một request không khớp rule cụ thể sẽ rơi vào fallback nếu có `a
 .anyRequest().denyAll()
 ```
 
-Với cấu hình trên, `GET /new-feature`, `POST /api/orders` và `DELETE /api/orders/42` đều rơi vào `denyAll` nếu chưa có rule tương ứng.
+With the configuration above, `GET /new-feature`, `POST /api/orders`, and `DELETE /api/orders/42` all fall into `denyAll` if no corresponding rules exist.
 
-### Request không có controller mapping vẫn có thể bị security từ chối trước
+### Requests Without a Controller Mapping Can Still Be Rejected by Security First
 
-Giả sử `GET /internal/feature` không có controller. Với `anyRequest().denyAll()`:
+Suppose `GET /internal/feature` has no controller. With `anyRequest().denyAll()`:
 
-- Người đã xác thực thường nhận `403` do authorization từ chối.
-- Anonymous có thể nhận `401` hoặc redirect tùy AuthenticationEntryPoint.
-- Controller không nhất thiết được gọi, nên MVC chưa có cơ hội trả `404`.
+- Authenticated users typically receive `403` because authorization rejects them.
+- Anonymous users may receive `401` or a redirect depending on `AuthenticationEntryPoint`.
+- The controller does not necessarily run, so MVC does not get a chance to return `404`.
 
-Nếu fallback là `authenticated()`, anonymous vẫn bị yêu cầu đăng nhập; người đã xác thực có thể đi qua security và sau đó nhận `404` vì không có handler. Với `permitAll()`, request được qua authorization và routing mới quyết định `404` hay kết quả khác.
+If the fallback is `authenticated()`, anonymous users are still asked to log in; authenticated users pass security and then receive `404` because no handler exists. With `permitAll()`, the request passes authorization and routing determines `404` or another result.
 
-Điều này quan trọng khi viết test: **`403` từ fallback denyAll không chứng minh route tồn tại**; `404` cũng không chứng minh endpoint đã được bảo vệ. Cần kiểm tra tầng đang tạo ra phản hồi.
+This matters when writing tests: **a `403` from a `denyAll` fallback does not prove the route exists**; likewise, `404` does not prove an endpoint is protected. Inspect which layer produces the response.
 
-## 6. Một cấu hình Servlet hoàn chỉnh
+## 6. A Complete Servlet Configuration
 
-Giả sử controller cung cấp:
+Suppose a controller provides:
 
-| Endpoint | Chính sách |
+| Endpoint | Policy |
 | --- | --- |
-| `GET /api/public/status` | Công khai |
+| `GET /api/public/status` | Public |
 | `GET /api/orders` | `SCOPE_api.read` |
 | `GET /api/admin/audit` | `ROLE_ADMIN` |
-| `GET /api/profile` | Chỉ cần xác thực |
-| Các request còn lại | Từ chối |
+| `GET /api/profile` | Authentication only |
+| Remaining requests | Denied |
 
-Cấu hình:
+Configuration:
 
 ```java
 @Configuration
@@ -196,20 +196,20 @@ class OrderedAuthorizationConfig {
             throws Exception {
         return http
             .authorizeHttpRequests(auth -> auth
-                // Cụ thể và nhạy cảm trước
+                // Specific and sensitive first
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
 
-                // Public hẹp trước rule API tổng quát
+                // Narrow public before broad API rule
                 .requestMatchers("/api/public/**").permitAll()
 
-                // Profile chỉ cần đăng nhập: đặt trước rule GET tổng quát
+                // Profile only requires authentication: place before broad GET rule
                 .requestMatchers("/api/profile/**").authenticated()
 
-                // Rule theo method
+                // Method-based rule
                 .requestMatchers(HttpMethod.GET, "/api/**")
                     .hasAuthority("SCOPE_api.read")
 
-                // Mọi request chưa được liệt kê bị từ chối
+                // All unlisted requests are denied
                 .anyRequest().denyAll()
             )
             .httpBasic(Customizer.withDefaults())
@@ -218,11 +218,11 @@ class OrderedAuthorizationConfig {
 }
 ```
 
-Các rule được xếp theo thứ tự cụ thể trước tổng quát: admin, public, profile, rồi mới đến GET API. Vì vậy, principal chỉ cần đăng nhập có thể đọc profile mà không cần `SCOPE_api.read`. Nếu profile cũng cần scope đọc, hãy bỏ rule riêng hoặc đổi điều kiện theo hợp đồng API.
+The rules are ordered specific before general: admin, public, profile, and only then the broad GET API rule. Thus, an authenticated principal can read the profile without needing `SCOPE_api.read`. If the profile also needs the read scope, remove the separate rule or update the condition according to the API contract.
 
-## 7. Kiểm thử thứ tự rule bằng MockMvc
+## 7. Testing Rule Order with MockMvc
 
-Thêm `spring-security-test` ở test scope. Ví dụ dùng `@WebMvcTest`, cấu hình trên và controller fixture:
+Add `spring-security-test` in test scope. Example using `@WebMvcTest`, the configuration above, and a fixture controller:
 
 ```java
 @RestController
@@ -295,36 +295,36 @@ class OrderedAuthorizationMvcTest {
 }
 ```
 
-Test quan trọng nhất để bắt lỗi thứ tự là cặp:
+The most important pair of tests for catching ordering bugs is:
 
-- `SCOPE_api.read` gọi `/api/admin/audit` phải nhận `403`.
-- `ROLE_ADMIN` gọi cùng endpoint phải nhận `200`.
+- `SCOPE_api.read` calling `/api/admin/audit` must receive `403`.
+- `ROLE_ADMIN` calling the same endpoint must receive `200`.
 
-Nếu rule `/api/**` đứng trước `/api/admin/**`, ca đầu tiên có thể nhận `200` và phát hiện lỗi cấp quyền quá rộng. Ca fallback xác minh endpoint chưa được khai báo không tự động mở cho principal đã xác thực.
+If `/api/**` came before `/api/admin/**`, the first case would return `200`, exposing the overly broad permission bug. The fallback cases verify that undeclared endpoints do not open automatically to authenticated principals.
 
-`@WithMockUser` tạo principal giả lập để kiểm tra authorization. Nó không kiểm tra HTTP Basic credentials hoặc JWT decoder. Với test slice/full context, bảo đảm Spring Security filter được tích hợp; khi tự dựng `MockMvcBuilders`, áp dụng `springSecurity()`.
+`@WithMockUser` creates a mock principal to test authorization. It does not test HTTP Basic credentials or a JWT decoder. In slice/full-context tests, ensure Spring Security filters are wired; when building `MockMvcBuilders` manually, apply `springSecurity()`.
 
-### Kiểm thử fallback với các loại danh tính
+### Testing the Fallback Across Identity Types
 
-| Danh tính | Request chưa khai báo | Kỳ vọng với `denyAll` |
+| Identity | Undeclared request | Expected under `denyAll` |
 | --- | --- | --- |
-| Anonymous | `GET /internal/feature` | `401` với HTTP Basic API trong ví dụ |
-| Người đã xác thực | `GET /internal/feature` | `403` |
+| Anonymous | `GET /internal/feature` | `401` with the example HTTP Basic API |
+| Authenticated user | `GET /internal/feature` | `403` |
 | Admin | `DELETE /internal/feature` | `403` |
 
-Admin không được miễn fallback. Quyền quản trị chỉ áp dụng trong matcher được khai báo; không phải quyền vượt qua mọi chính sách.
+Admin is not exempt from the fallback. Administrative privileges apply only within declared matchers, not as a blanket bypass of every policy.
 
-## 8. Thử nghiệm có chủ ý: fallback khác nhau tạo kết quả khác nhau
+## 8. Intentional Experiment: Different Fallbacks Produce Different Results
 
-Giả sử cùng một endpoint chưa được khai báo `GET /internal/feature`. Thay đổi fallback sẽ làm hành vi đổi:
+Consider the same undeclared endpoint `GET /internal/feature`. Changing the fallback alters the behavior:
 
-| Fallback | Anonymous | User đã đăng nhập | Controller không tồn tại |
+| Fallback | Anonymous | Logged-in user | Nonexistent controller |
 | --- | --- | --- | --- |
-| `denyAll()` | `401`/redirect | `403` | Không tới MVC routing |
-| `authenticated()` | `401`/redirect | Được qua security, sau đó `404` | Có thể tới MVC routing |
-| `permitAll()` | Được qua security | Được qua security | Có thể tới MVC routing |
+| `denyAll()` | `401`/redirect | `403` | Does not reach MVC routing |
+| `authenticated()` | `401`/redirect | Passes security, then `404` | Can reach MVC routing |
+| `permitAll()` | Passes security | Passes security | Can reach MVC routing |
 
-Để kiểm tra `authenticated()`, tạo một cấu hình test riêng hoặc thay fallback trong cấu hình ứng dụng, rồi xác minh user đã đăng nhập nhận `404` cho route không tồn tại. Đừng thay đổi cấu hình production chỉ để làm test xanh; hãy dùng profile/test configuration có chính sách được kiểm tra rõ.
+To test `authenticated()`, create a dedicated test configuration or switch the fallback in the application configuration, then verify that a logged-in user receives `404` for a nonexistent route. Never modify production configuration just to make a test pass; use a profile/test configuration whose policy is explicitly under test.
 
 ```java
 @Test
@@ -335,13 +335,13 @@ void authenticatedFallbackLetsUnknownRouteReachMvc() throws Exception {
 }
 ```
 
-Test trên chỉ đúng khi cấu hình test đang dùng `anyRequest().authenticated()`, không phải cấu hình `denyAll` ở mục trước. Hãy ghi rõ cấu hình nào đang được test để không tạo kỳ vọng mâu thuẫn.
+The test above only applies when the active test configuration uses `anyRequest().authenticated()`, not the `denyAll` configuration from the previous section. State clearly which configuration is under test so expectations never conflict.
 
-## 9. Nhiều SecurityFilterChain: thứ tự chain khác thứ tự rule
+## 9. Multiple SecurityFilterChains: Chain Order Differs from Rule Order
 
-Ứng dụng có thể có nhiều `SecurityFilterChain`, ví dụ API dùng bearer token và web UI dùng form login. Spring Security xét các chain theo thứ tự; **chain đầu tiên có `securityMatcher` khớp request sẽ xử lý request đó**. Các chain sau không được xét tiếp cho request đã chọn chain.
+An application can have multiple `SecurityFilterChain` beans, such as a bearer-token API and a form-login web UI. Spring Security evaluates the chains in order; **the first chain whose `securityMatcher` matches the request handles that request**. Subsequent chains are not evaluated for a request that has already selected a chain.
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -371,24 +371,24 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ```
 
-`/api/**` đi vào API chain; fallback `denyAll` của chain đó chỉ áp dụng cho request đã được chain nhận. `/internal/feature` không khớp API chain nên đi tới web chain và có thể được yêu cầu đăng nhập theo fallback của web chain.
+`/api/**` enters the API chain; that chain's `denyAll` fallback applies only to requests accepted by that chain. `/internal/feature` does not match the API chain, so it proceeds to the web chain and can be prompted to log in by the web chain's fallback.
 
-Một lỗi thường gặp là đặt chain tổng quát ở `@Order(1)` với matcher mặc định bao phủ mọi request; khi đó chain API ở order sau không bao giờ được chọn. Ngược lại, nếu API chain không có matcher phù hợp và không có chain fallback, request có thể không được bảo vệ bởi chain mà nhóm phát triển mong muốn.
+A common mistake is placing a catch-all chain at `@Order(1)` with a default matcher covering all requests; the later API chain is then never selected. Conversely, if the API chain lacks an appropriate matcher and there is no fallback chain, requests may not be protected by the chain the team intended.
 
-Nếu **không có `SecurityFilterChain` nào khớp request**, `FilterChainProxy` không tự áp dụng fallback `anyRequest()` của một chain khác. Vì vậy, ứng dụng nhiều chain thường cần một chain cuối có phạm vi bao phủ các request còn lại và chính sách rõ ràng. `anyRequest()` chỉ là fallback **bên trong chain đã được chọn**, không phải fallback toàn cục cho mọi chain.
+If **no `SecurityFilterChain` matches the request**, `FilterChainProxy` does not automatically apply another chain's `anyRequest()` fallback. Therefore, multi-chain applications usually need a final chain covering remaining requests with an explicit policy. `anyRequest()` is only a fallback **within the selected chain**, not a global fallback across all chains.
 
-**Không đồng nhất hai loại thứ tự:**
+**Do not confuse the two kinds of ordering:**
 
-| Loại thứ tự | Phạm vi | Quyết định |
+| Order type | Scope | What it decides |
 | --- | --- | --- |
-| `@Order` của filter chain | Giữa các `SecurityFilterChain` | Request vào chain nào |
-| Thứ tự `requestMatchers` | Bên trong một chain | Rule authorization nào được áp dụng |
+| Filter chain `@Order` | Between `SecurityFilterChain` beans | Which chain a request enters |
+| `requestMatchers` order | Inside a single chain | Which authorization rule applies |
 
-Test nên có ít nhất một request thuộc API chain và một request thuộc web chain để phát hiện chain tổng quát che chain chuyên biệt.
+Tests should cover at least one request belonging to the API chain and one belonging to the web chain so a broad chain cannot silently shadow a specialized chain.
 
-## 10. Reactive/WebFlux: thứ tự pathMatchers và anyExchange
+## 10. Reactive/WebFlux: pathMatchers Ordering and anyExchange
 
-Với WebFlux, DSL tương ứng là `authorizeExchange`:
+In WebFlux, the corresponding DSL is `authorizeExchange`:
 
 ```java
 @Configuration
@@ -409,11 +409,11 @@ class ReactiveAuthorizationConfig {
 }
 ```
 
-`anyExchange().denyAll()` là fallback trong chain Reactive. Nó bao phủ các exchange không khớp rule trước đó trong chain đang xử lý, bao gồm method/path chưa được liệt kê.
+`anyExchange().denyAll()` is the fallback within the Reactive chain. It covers exchanges matching no prior rule in the active chain, including unlisted methods/paths.
 
-### Kiểm thử WebTestClient
+### Testing with WebTestClient
 
-Giả sử `ReactiveDemoController` có các endpoint tương ứng:
+Assuming `ReactiveDemoController` provides the matching endpoints:
 
 ```java
 @WebFluxTest(ReactiveDemoController.class)
@@ -458,86 +458,86 @@ class ReactiveAuthorizationOrderTest {
 }
 ```
 
-Trong WebFlux, `mockUser` thuộc `SecurityMockServerConfigurers`. Với ứng dụng Reactive dùng JWT Resource Server, `mockJwt()` có thể tạo principal cùng authority; test decoder thật cần một luồng kiểm thử riêng. Nếu tự dựng `WebTestClient`, phải bảo đảm client đi qua `SecurityWebFilterChain`.
+In WebFlux, `mockUser` belongs to `SecurityMockServerConfigurers`. In Reactive apps using a JWT Resource Server, `mockJwt()` can create principals with authorities; testing a real decoder requires a separate test path. If constructing `WebTestClient` manually, ensure requests pass through `SecurityWebFilterChain`.
 
-## 11. Viết test phát hiện matcher chồng lấp
+## 11. Writing Tests to Catch Overlapping Matchers
 
-Một cách kiểm thử hữu ích là lập danh sách các path nằm trong nhiều pattern. Ví dụ:
+A helpful testing technique is listing paths covered by multiple patterns. For example:
 
-| Path | Matcher tổng quát | Matcher cụ thể | Quy tắc mong muốn |
+| Path | Broad matcher | Specific matcher | Intended rule |
 | --- | --- | --- | --- |
 | `/api/admin/audit` | `/api/**` | `/api/admin/**` | Admin |
 | `/api/public/status` | `/api/**` | `/api/public/**` | Public |
 | `/api/profile` | `/api/**` | `/api/profile/**` | Authenticated |
-| `/api/orders` | `/api/**` | Không có | Scope đọc |
-| `/internal/feature` | Không có | Không có | Deny all trong API-only chain; tùy chain khác nếu không thuộc API |
+| `/api/orders` | `/api/**` | None | Read scope |
+| `/internal/feature` | None | None | Deny all in API-only chain; depends on another chain if outside API |
 
-Với mỗi path chồng lấp, tạo ít nhất hai principal có quyền khác nhau:
+For each overlapping path, create at least two principals with distinct authorities:
 
-- Principal chỉ có scope tổng quát, không có role đặc biệt.
-- Principal có role đặc biệt nhưng không có scope tổng quát.
+- A principal with only the broad scope and no special role.
+- A principal with the special role and no broad scope.
 
-Nếu test chỉ dùng principal có **cả hai** quyền, cấu hình sai thứ tự có thể vẫn xanh vì principal vượt qua cả rule rộng lẫn rule hẹp. Hai principal tách biệt mới chứng minh được matcher đúng đang quyết định kết quả.
+If tests only use a principal holding **both** authorities, a misordered configuration can stay green because that principal satisfies both the broad and narrow rules. Two separated principals prove that the intended matcher is the one deciding the outcome.
 
-### Test mutation của thứ tự rule
+### Mutation-Testing Rule Order
 
-Một cách kiểm chứng tư duy là tạm đổi thứ tự matcher trong test configuration:
+One way to verify test sensitivity is temporarily swapping matcher order in a test branch:
 
 ```java
-// Cấu hình sai để minh họa:
+// Wrong configuration for illustration:
 .requestMatchers("/api/**").hasAuthority("SCOPE_api.read")
 .requestMatchers("/api/admin/**").hasRole("ADMIN")
 ```
 
-Test `apiReaderCannotReadAdmin` phải thất bại vì reader có scope tổng quát được phép vào audit. Nếu một test không phát hiện thay đổi này, bộ test chưa đủ nhạy để bảo vệ chính sách.
+The `apiReaderCannotReadAdmin` test must fail because the reader with the broad scope is now permitted to access audit. If no test catches this mutation, the test suite is not sensitive enough to protect the policy.
 
-Không giữ cấu hình sai trong ứng dụng; mục đích là hiểu vì sao ca hồi quy phải dùng danh tính thiếu quyền đặc biệt.
+Never keep the broken configuration in the application; the goal is understanding why regression tests must use identities that lack the privileged authority.
 
-## 12. Chẩn đoán lỗi và checklist review
+## 12. Error Diagnosis and Review Checklist
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| User scope thường vào được vùng admin | Matcher tổng quát đứng trước matcher admin | Dùng principal chỉ có scope và gọi path admin |
-| Admin bị từ chối dù có role | Matcher scope tổng quát khớp trước | Đưa rule admin lên trước; kiểm tra `ROLE_ADMIN` thực tế |
-| Endpoint mới tự mở cho user đăng nhập | Fallback `authenticated()` | Xác định endpoint nào thật sự cần login; cân nhắc `denyAll` |
-| Request lạ vẫn public | Fallback `permitAll()` hoặc chain khác mở rộng | Kiểm tra tất cả chain và fallback |
-| API bị áp dụng form login | Chain web tổng quát đứng trước API chain | Kiểm tra `@Order` và `securityMatcher` |
-| `403` dù matcher đúng | Thiếu authority, CSRF hoặc filter khác từ chối | Cô lập từng tầng bằng request có điều kiện hợp lệ |
-| Test unknown route nhận `404` thay vì `403` | Fallback đang `authenticated()`/`permitAll()` hoặc request không vào chain dự kiến | Xác nhận chain và fallback thực tế |
-| Reactive và Servlet có kết quả khác | Cấu hình `anyExchange`/`anyRequest`, matcher hoặc test client khác nhau | So sánh rule và bảo đảm client đi qua đúng security chain |
+| User with normal scope enters admin area | Broad matcher placed before admin matcher | Use a principal with only the broad scope and call the admin path |
+| Admin is denied despite holding the role | Broad scope matcher matched first | Move the admin rule earlier; verify actual `ROLE_ADMIN` |
+| New endpoint opens automatically to logged-in users | `authenticated()` fallback | Decide which endpoints genuinely need login; consider `denyAll` |
+| Unknown request remains public | `permitAll()` fallback or another broad chain | Inspect all chains and fallbacks |
+| API gets form login applied | Broad web chain precedes API chain | Inspect `@Order` and `securityMatcher` |
+| `403` despite right matcher | Missing authority, CSRF, or another filter rejecting | Isolate each layer with a request meeting all other conditions |
+| Unknown route test gets `404` instead of `403` | Fallback is `authenticated()`/`permitAll()` or request enters a different chain | Confirm active chain and fallback |
+| Reactive and Servlet behave differently | Differences in `anyExchange`/`anyRequest`, matchers, or test client | Compare rules and ensure clients run through the right security chain |
 
-Trước khi merge thay đổi authorization, review các câu hỏi:
+Before merging authorization changes, review these questions:
 
-- Matcher cụ thể có đứng trước matcher tổng quát không?
-- Có pattern nào chồng lấp nhưng chưa có test phân biệt principal không?
-- Mọi method nhạy cảm đã có rule riêng chưa?
-- Fallback có phản ánh đúng chính sách cho endpoint mới chưa?
-- Các `SecurityFilterChain` có thứ tự và phạm vi rõ ràng không?
-- Test anonymous, user thường, admin và principal thiếu scope có kết quả đúng không?
-- Có test cho path chưa tồn tại/chưa khai báo và xác minh đúng tầng tạo response không?
-- CSRF/CORS có bị nhầm với authorization không?
+- Are specific matchers placed before broad matchers?
+- Are there any overlapping patterns without tests distinguishing principals?
+- Does every sensitive method have its own rule?
+- Does the fallback reflect the right policy for new endpoints?
+- Are multiple `SecurityFilterChain` beans clearly ordered and scoped?
+- Do tests for anonymous, regular user, admin, and missing-scope principals return the right outcomes?
+- Are nonexistent/undeclared paths tested with the layer producing the response verified?
+- Are CSRF/CORS kept clearly separated from authorization?
 
-## 13. Thực hành: đóng mặc định cho API mới
+## 13. Practice: Close by Default for a New API
 
-Một hệ thống nội bộ có các vùng:
+An internal system has these areas:
 
-| Path | Chính sách |
+| Path | Policy |
 | --- | --- |
-| `/public/status` | Công khai |
+| `/public/status` | Public |
 | `/api/admin/**` | `ROLE_ADMIN` |
 | `/api/reports/**` | `SCOPE_reports.read` |
-| `/api/profile/**` | Chỉ cần đăng nhập |
-| `/api/**` còn lại với `GET` | `SCOPE_api.read` |
-| Request còn lại | Từ chối |
+| `/api/profile/**` | Authentication only |
+| Remaining `/api/**` with `GET` | `SCOPE_api.read` |
+| Remaining requests | Denied |
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Viết matcher cụ thể trước matcher tổng quát và thêm `anyRequest().denyAll()`.
-2. Tạo test cho một path chồng lấp, ví dụ `/api/admin/audit`, với hai principal: scope reader và admin không có scope đọc API.
-3. Tạo test cho `/api/profile` để chứng minh rule `authenticated()` được áp dụng trước rule scope tổng quát.
-4. Tạo test anonymous và authenticated cho `/new-feature` hoặc `/internal/feature` để chứng minh fallback.
-5. Nếu có nhiều `SecurityFilterChain`, thêm test chứng minh request API vào API chain và request web vào web chain.
-6. Lặp lại chính sách bằng `authorizeExchange`/`anyExchange` trong WebFlux và viết test `WebTestClient`.
-7. Tạm đảo thứ tự hai matcher trong một nhánh thử nghiệm và xác nhận test hồi quy phát hiện lỗi.
+1. Write specific matchers before broad matchers and end with `anyRequest().denyAll()`.
+2. Write tests for an overlapping path such as `/api/admin/audit` with two principals: a scope reader and an admin without the API-read scope.
+3. Write tests for `/api/profile` proving the `authenticated()` rule applies before the broad scope rule.
+4. Write anonymous and authenticated tests for `/new-feature` or `/internal/feature` to prove the fallback.
+5. If multiple `SecurityFilterChain` beans exist, add tests proving API requests enter the API chain and web requests enter the web chain.
+6. Replicate the policy using `authorizeExchange`/`anyExchange` in WebFlux and write `WebTestClient` tests.
+7. Temporarily swap the order of two matchers in an experimental branch and confirm the regression test catches the bug.
 
-**Tiêu chí hoàn thành:** mỗi request chồng lấp được xử lý bởi rule đúng; request không khớp không tự được cấp quyền; fallback được khai báo và kiểm thử; thứ tự filter chain không che chain chuyên biệt; các ca âm chứng minh được rằng người chỉ có quyền tổng quát không thể truy cập vùng cần quyền đặc biệt.
+**Completion criteria:** every overlapping request is handled by the right rule; unmatched requests are never granted access automatically; the fallback is explicitly declared and tested; filter-chain ordering does not shadow specialized chains; and negative tests prove that principals with only broad authorities cannot access privileged areas.

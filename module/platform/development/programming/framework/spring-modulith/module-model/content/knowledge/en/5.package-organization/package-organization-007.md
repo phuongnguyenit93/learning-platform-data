@@ -1,18 +1,18 @@
-# Tránh component scan phá vỡ ý định đóng gói
+# Avoiding Component Scans That Break Encapsulation Intent
 
-Trong Spring Boot, component scan tìm các lớp được đánh dấu bằng `@Component`, `@Service`, `@Repository`, `@Controller` và các stereotype liên quan để đăng ký chúng thành Spring bean. Trong Spring Modulith, package lại thể hiện ranh giới của application module: package gốc chứa API được công bố, còn các package con thường chứa phần triển khai nội bộ.
+In Spring Boot, component scanning searches for classes annotated with `@Component`, `@Service`, `@Repository`, `@Controller`, and related stereotypes to register them as Spring beans. In Spring Modulith, packages express the boundaries of application modules: the root package contains the exposed API, while subpackages typically contain internal implementation.
 
-Hai cơ chế này phục vụ hai mục đích khác nhau. Component scan quyết định bean nào được đăng ký trong `ApplicationContext`; mô hình module của Spring Modulith xác định phần mã nào được phép tham chiếu từ module khác. Nếu cấu hình scan quá rộng hoặc dùng tra cứu bean để gọi trực tiếp thành phần nội bộ, ứng dụng có thể chạy được nhưng tạo ra các quan hệ runtime đi ngược ý định đóng gói.
+These two mechanisms serve two different purposes. Component scanning determines which beans are registered in the `ApplicationContext`; Spring Modulith's module model determines which code is allowed to be referenced from another module. If scan configuration is overly broad or bean lookup is used to directly invoke internal components, the application may still run while creating runtime relationships that contradict encapsulation intent.
 
-Trong `SPRING_MODULITH_MODULE_MODEL`, tổ chức package theo nghiệp vụ chỉ có giá trị khi cách cấu hình Spring cũng tôn trọng ranh giới đó. Bài học này hướng dẫn đặt component scan đúng vị trí, phân biệt bean discovery với module encapsulation và giữ giao tiếp liên module qua API được công bố.
+In `SPRING_MODULITH_MODULE_MODEL`, business-oriented package organization only pays off when Spring configuration also respects those boundaries. This lesson guides you on placing component scanning in the right location, distinguishing bean discovery from module encapsulation, and keeping inter-module communication going through exposed APIs.
 
-## 1. Component scan và application module giải quyết hai việc khác nhau
+## 1. Component scan and application modules solve two different problems
 
-`@SpringBootApplication` bao gồm ba khả năng chính: cấu hình Spring Boot, bật auto-configuration và kích hoạt component scan. Mặc định, component scan bắt đầu từ package chứa lớp ứng dụng và đi xuống các package con.
+`@SpringBootApplication` encompasses three main capabilities: Spring Boot configuration, enabling auto-configuration, and activating component scanning. By default, component scanning starts from the package containing the application class and descends into subpackages.
 
-Spring Modulith cũng dùng package của lớp ứng dụng làm điểm xuất phát để xây dựng mô hình module. Theo quy ước mặc định, mỗi package con trực tiếp của package gốc là một application module. Package gốc của module là bề mặt API mặc định; các package con như `internal` được xem là phần nội bộ.
+Spring Modulith also uses the application class's package as the starting point for building the module model. Under the default convention, each direct subpackage of the root package is an application module. The module's root package is the default API surface; subpackages such as `internal` are treated as internal.
 
-Ví dụ:
+Example:
 
 ```text
 com.example.shop
@@ -27,17 +27,17 @@ com.example.shop
         └── PlaceOrderService.java
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- Component scan bắt đầu ở `com.example.shop` có thể tìm các bean thuộc cả `inventory` và `order`, bao gồm cả các bean nằm trong package `internal`.
-- Spring Modulith nhận diện `inventory` và `order` là hai module riêng.
-- Module `order` chỉ được tham chiếu API được công bố của `inventory`; các kiểu trong `inventory.internal` vẫn là nội bộ theo mô hình module.
+- Component scanning starting at `com.example.shop` can discover beans belonging to both `inventory` and `order`, including beans located in `internal` packages.
+- Spring Modulith identifies `inventory` and `order` as two separate modules.
+- The `order` module may only reference the exposed API of `inventory`; types in `inventory.internal` remain internal according to the module model.
 
-Việc một lớp nội bộ được đăng ký làm Spring bean không tự động biến lớp đó thành API công khai của module. Tuy nhiên, nếu module khác truy cập bean nội bộ qua tên bean, `ApplicationContext` hoặc một kiểu triển khai nội bộ, ranh giới kiến trúc có thể bị phá vỡ ở thời điểm chạy.
+The fact that an internal class is registered as a Spring bean does not automatically turn that class into the module's public API. However, if another module accesses an internal bean by bean name, via `ApplicationContext`, or through an internal implementation type, architectural boundaries can be broken at runtime.
 
-## 2. Đặt lớp ứng dụng ở package gốc
+## 2. Placing the application class in the root package
 
-Một cách tổ chức đơn giản và dễ kiểm soát là đặt lớp khởi chạy ở package gốc chung của ứng dụng:
+A simple and easy-to-control way of organizing is placing the launcher class in the application's common root package:
 
 ```java
 package com.example.shop;
@@ -54,15 +54,15 @@ public class ShopApplication {
 }
 ```
 
-Với vị trí này, component scan mặc định bao phủ các module con trong `com.example.shop`. Các module có thể đặt bean của mình ở package gốc hoặc các package con phù hợp mà không cần khai báo một `@ComponentScan` riêng cho từng module.
+With this placement, default component scanning covers child modules inside `com.example.shop`. Modules can place their beans in the root package or appropriate subpackages without needing to declare a separate `@ComponentScan` for each module.
 
-Tránh đặt lớp ứng dụng quá sâu, ví dụ `com.example.shop.bootstrap`, trong khi `inventory` và `order` lại là các package ngang hàng bên ngoài `bootstrap`. Component scan mặc định từ `bootstrap` sẽ không đi ngược lên để tìm các package anh em. Một cách sửa vội thường gặp là mở rộng scan lên `com.example`; điều đó có thể kéo theo các package không thuộc ứng dụng hoặc các thành phần không nên được đăng ký trong context.
+Avoid placing the application class too deep, for example `com.example.shop.bootstrap`, while `inventory` and `order` are peer packages outside `bootstrap`. Default component scanning from `bootstrap` will not walk upward to find sibling packages. A common hasty fix is widening the scan to `com.example`; that can pull in packages not belonging to the application or components that should not be registered in the context.
 
-Nếu cấu trúc hiện tại buộc phải đặt lớp ứng dụng ở package khác, hãy xác định rõ các package cần scan và kiểm tra chúng có thực sự thuộc phạm vi ứng dụng hay không.
+If the existing structure forces placing the application class in another package, explicitly identify the packages to scan and verify they actually belong to the application's scope.
 
-## 3. Cấu hình scan quá rộng có thể tạo ra điều gì?
+## 3. What can an overly broad scan configuration cause?
 
-Giả sử package gốc của ứng dụng là `com.example.shop`, nhưng lớp ứng dụng khai báo:
+Suppose the application's root package is `com.example.shop`, but the application class declares:
 
 ```java
 @SpringBootApplication(scanBasePackages = "com.example")
@@ -70,9 +70,9 @@ public class ShopApplication {
 }
 ```
 
-Thiết lập này mở rộng component scan lên `com.example`, bao gồm mọi package con bên dưới, không chỉ các module của cửa hàng. Những component ở package hỗ trợ, ứng dụng khác hoặc thư viện nội bộ cùng namespace cũng có thể được đăng ký ngoài dự kiến.
+This setting widens component scanning up to `com.example`, including every subpackage underneath, not just the shop's modules. Components in supporting packages, other applications, or internal libraries sharing the namespace can also be registered unexpectedly.
 
-Một cấu hình scan đặt trong module cũng có thể vô tình kéo component của module khác vào phạm vi cấu hình riêng:
+A scan configuration placed inside a module can also inadvertently pull another module's components into its own configuration scope:
 
 ```java
 package com.example.shop.order;
@@ -86,15 +86,15 @@ class OrderConfiguration {
 }
 ```
 
-`order` lúc này chủ động quét package triển khai nội bộ của `inventory`. Cấu hình này khiến `order` phụ thuộc vào cách `inventory` tổ chức component bên trong, và có thể tạo ra các bean trùng hoặc nhiều bean cùng thỏa mãn một điểm injection. Khi `inventory` đổi cấu trúc hoặc thay cách triển khai, cấu hình của `order` cũng có thể phải thay đổi.
+`order` now actively scans `inventory`'s internal implementation package. This configuration makes `order` depend on how `inventory` organizes components internally, and can create duplicate beans or multiple beans satisfying the same injection point. When `inventory` changes its structure or switches implementation, `order`'s configuration may also have to change.
 
-Không nên dùng component scan để kéo implementation của module khác vào module hiện tại. Nếu cần một khả năng từ module khác, hãy phụ thuộc vào API của module đó và để module sở hữu tự đăng ký bean triển khai.
+Do not use component scanning to pull another module's implementation into the current module. If you need a capability from another module, depend on that module's API and let the owning module register its implementation beans itself.
 
-## 4. Giữ implementation nội bộ, công bố interface nghiệp vụ
+## 4. Keeping implementations internal, exposing business interfaces
 
-Một mẫu tổ chức phổ biến là đặt interface được công bố trong package gốc module và đặt lớp triển khai trong package con `internal`.
+A common organizational pattern is placing the exposed interface in the module's root package and placing the implementation class in the `internal` subpackage.
 
-Interface công khai của module `inventory`:
+Public interface of the `inventory` module:
 
 ```java
 package com.example.shop.inventory;
@@ -105,7 +105,7 @@ public interface InventoryAvailability {
 }
 ```
 
-Lớp triển khai thuộc nội bộ module:
+Implementation class belonging to the module's internals:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -129,7 +129,7 @@ class DefaultInventoryAvailability implements InventoryAvailability {
 }
 ```
 
-`DefaultInventoryAvailability` được Spring phát hiện và đăng ký bean nhờ component scan từ package gốc. Module `order` chỉ cần tham chiếu interface công khai:
+`DefaultInventoryAvailability` is detected by Spring and registered as a bean via component scanning from the root package. The `order` module only needs to reference the public interface:
 
 ```java
 package com.example.shop.order.internal;
@@ -151,22 +151,22 @@ class PlaceOrderService {
             throw new IllegalStateException("Insufficient stock");
         }
 
-        // Tiếp tục xử lý đơn hàng.
+        // Continue processing the order.
     }
 }
 ```
 
-Spring inject implementation phù hợp cho interface `InventoryAvailability`. Về mặt mã nguồn, `order` chỉ phụ thuộc vào API công khai. Nó không cần import `DefaultInventoryAvailability` hoặc `InventoryRepository`.
+Spring injects the matching implementation for the `InventoryAvailability` interface. In source code, `order` depends only on the public API. It does not need to import `DefaultInventoryAvailability` or `InventoryRepository`.
 
-Trong ví dụ, `InventoryRepository` được giả định là một bean nội bộ do module `inventory` đăng ký, chẳng hạn một Spring Data repository hoặc một repository triển khai riêng.
+In the example, `InventoryRepository` is assumed to be an internal bean registered by the `inventory` module, such as a Spring Data repository or a custom repository implementation.
 
-Trong cấu trúc có nhiều package con, một số kiểu nội bộ có thể cần modifier `public` để các lớp khác bên trong cùng module sử dụng. Spring Modulith kiểm tra quy tắc truy cập giữa các module, nên `public` ở cấp Java không đồng nghĩa với việc kiểu đó được phép dùng từ module khác.
+In a structure with multiple subpackages, some internal types may require the `public` modifier so other classes inside the same module can use them. Spring Modulith checks access rules between modules, so `public` at the Java level does not mean the type is permitted to be used from another module.
 
-## 5. Đặt cấu hình bean trong module sở hữu bean
+## 5. Placing bean configuration in the module that owns the bean
 
-Không phải bean nào cũng cần được đăng ký bằng stereotype. Một module có thể dùng `@Configuration` và `@Bean` để tạo implementation của API do chính module đó sở hữu:
+Not every bean needs to be registered with a stereotype. A module can use `@Configuration` and `@Bean` to instantiate the implementation of an API that the module itself owns:
 
-Đây là một cách đăng ký thay thế cho việc gắn `@Service` trực tiếp lên `DefaultInventoryAvailability` ở ví dụ trước. Chọn một cách cho cùng một implementation để tránh đăng ký hai bean cùng cung cấp `InventoryAvailability`.
+This is an alternative registration approach to putting `@Service` directly on `DefaultInventoryAvailability` in the previous example. Choose one approach for the same implementation to avoid registering two beans providing `InventoryAvailability`.
 
 ```java
 package com.example.shop.inventory.internal;
@@ -185,13 +185,13 @@ class InventoryConfiguration {
 }
 ```
 
-`InventoryConfiguration` nằm trong module `inventory` và chịu trách nhiệm tạo bean cho API của module. Module khác không cần import cấu hình nội bộ này. Component scan từ package ứng dụng sẽ tìm cấu hình và đăng ký bean.
+`InventoryConfiguration` lives in the `inventory` module and is responsible for creating the bean for the module's API. Other modules do not need to import this internal configuration. Component scanning from the application package will discover the configuration and register the bean.
 
-Nếu cần dùng `@Import`, hãy import cấu hình có chủ đích thuộc phạm vi ứng dụng hoặc hợp đồng cấu hình được công bố. Tránh import trực tiếp một lớp cấu hình nội bộ của module khác, vì như vậy module tiêu thụ phải biết chi tiết tổ chức bên trong module cung cấp.
+If `@Import` is needed, import an intentional configuration within the application scope or a published configuration contract. Avoid directly importing an internal configuration class of another module, because doing so forces the consuming module to know the internal organizational details of the providing module.
 
-## 6. Tránh service locator và tra cứu bean nội bộ
+## 6. Avoiding service locators and internal bean lookups
 
-Một cách khác có thể làm mờ ranh giới là dùng `ApplicationContext` để lấy bean theo tên:
+Another practice that can blur boundaries is using `ApplicationContext` to retrieve beans by name:
 
 ```java
 @Service
@@ -205,14 +205,14 @@ class PlaceOrderService {
 
     void place(String sku) {
         Object service = context.getBean("defaultInventoryAvailability");
-        // Gọi service lấy được bằng cơ chế tra cứu động.
+        // Invoke the service retrieved via dynamic lookup.
     }
 }
 ```
 
-Cách này tạo phụ thuộc runtime ẩn trong chuỗi tên bean. Trình biên dịch không thể hiện rõ module `order` đang cần hợp đồng nào, và việc đổi tên bean hoặc thay implementation có thể làm luồng chạy lỗi. Việc tra cứu động cũng khiến việc đọc và kiểm tra quan hệ module khó hơn.
+This approach creates a hidden runtime dependency inside a bean-name string. The compiler does not clearly reflect which contract the `order` module needs, and renaming the bean or swapping the implementation can break the execution flow. Dynamic lookup also makes reading and verifying module relationships harder.
 
-Hãy dùng constructor injection với interface công khai:
+Use constructor injection with the public interface:
 
 ```java
 PlaceOrderService(InventoryAvailability inventory) {
@@ -220,30 +220,30 @@ PlaceOrderService(InventoryAvailability inventory) {
 }
 ```
 
-Nếu thực sự cần lựa chọn implementation theo runtime, hãy biểu diễn lựa chọn đó qua một abstraction hoặc registry có hợp đồng rõ ràng, đặt trong module sở hữu chức năng tương ứng. Không dùng `ApplicationContext` làm đường tắt để truy cập package nội bộ của module khác.
+If choosing an implementation at runtime is truly required, express that selection through an abstraction or registry with an explicit contract placed in the module that owns the corresponding functionality. Do not use `ApplicationContext` as a shortcut to access another module's internal package.
 
-## 7. Phân biệt component scan với module detection
+## 7. Distinguishing component scan from module detection
 
-Component scan và module detection có thể bắt đầu từ cùng package gốc, nhưng chúng không phải một cơ chế:
+Component scanning and module detection may start from the same root package, yet they are not the same mechanism:
 
-| Cơ chế | Nhiệm vụ | Cấu hình tiêu biểu |
+| Mechanism | Responsibility | Typical configuration |
 |---|---|---|
-| Component scan | Tìm lớp Spring stereotype và đăng ký bean | `@ComponentScan`, `@SpringBootApplication(scanBasePackages = ...)` |
-| Module detection | Xác định package nào tạo thành application module | Quy ước package mặc định, `@ApplicationModule`, `spring.modulith.detection-strategy`, `@Modulithic` |
+| Component scan | Discover Spring stereotype classes and register beans | `@ComponentScan`, `@SpringBootApplication(scanBasePackages = ...)` |
+| Module detection | Determine which packages form application modules | Default package convention, `@ApplicationModule`, `spring.modulith.detection-strategy`, `@Modulithic` |
 
-Ví dụ, `@Modulithic(additionalPackages = "...")` yêu cầu Spring Modulith xem các package bổ sung như root package để phát hiện module. Thuộc tính này không thay thế `@ComponentScan` và không tự đăng ký các component thành Spring bean.
+For example, `@Modulithic(additionalPackages = "...")` instructs Spring Modulith to treat additional packages as root packages for module detection. This attribute does not replace `@ComponentScan` and does not automatically register components as Spring beans.
 
-Ngược lại, thêm một package vào `scanBasePackages` chỉ mở rộng nơi Spring tìm component. Việc đó không tự biến package thành application module trong mô hình Spring Modulith.
+Conversely, adding a package to `scanBasePackages` only expands where Spring searches for components. Doing so does not automatically turn a package into an application module in the Spring Modulith model.
 
-Vì vậy, khi bean không được tạo, hãy kiểm tra component scan và cấu hình bean. Khi module không được nhận diện, hãy kiểm tra package gốc, module detection strategy và cấu trúc package. Không thay đổi một cơ chế để cố giải quyết vấn đề thuộc cơ chế còn lại.
+Therefore, when a bean is not created, check component scanning and bean configuration. When a module is not recognized, check the root package, module detection strategy, and package structure. Do not alter one mechanism to try solving an issue belonging to the other mechanism.
 
-## 8. Kiểm chứng ranh giới đóng gói
+## 8. Verifying encapsulation boundaries
 
-Nên kết hợp kiểm tra cấu trúc module và kiểm thử Spring context.
+You should combine module structure verification with Spring context tests.
 
-### Kiểm tra cấu trúc module
+### Verifying module structure
 
-Spring Modulith có thể phân tích module và kiểm tra các tham chiếu trái với ranh giới đã khai báo:
+Spring Modulith can analyze modules and check references that violate declared boundaries:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -258,11 +258,11 @@ class ModularityTests {
 }
 ```
 
-Kiểm tra này hữu ích để phát hiện module tham chiếu kiểu nội bộ của module khác hoặc vi phạm quy tắc dependency. Tuy nhiên, các package trong chuỗi cấu hình scan có thể được khai báo bằng tên dạng `String`; vì vậy không nên giả định rằng kiểm tra dependency tĩnh sẽ phát hiện mọi trường hợp quét bean quá rộng.
+This check is useful for detecting modules referencing internal types of other modules or violating dependency rules. However, packages in scan configuration strings can be declared as `String` names; therefore, do not assume static dependency verification will catch every case of overly broad bean scanning.
 
-### Kiểm tra wiring qua API công khai
+### Verifying wiring via public APIs
 
-Một kiểm thử context có thể xác nhận bean API được tạo và inject thành công:
+A context test can confirm that the API bean is created and injected successfully:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -285,27 +285,27 @@ class ModuleWiringTests {
 }
 ```
 
-Ngoài ra, hãy rà soát mọi khai báo `@ComponentScan`, `scanBasePackages`, `@Import` và các lệnh `ApplicationContext.getBean(...)`. Xác nhận mỗi scan có phạm vi cần thiết và mỗi module tiêu thụ gọi qua hợp đồng được công bố.
+In addition, review all declarations of `@ComponentScan`, `scanBasePackages`, `@Import`, and `ApplicationContext.getBean(...)` calls. Confirm that each scan has only the necessary scope and each consuming module calls through exposed contracts.
 
-## 9. Checklist cấu hình component scan
+## 9. Component scan configuration checklist
 
-- [ ] Lớp `@SpringBootApplication` nằm ở package gốc chung của ứng dụng.
-- [ ] Component scan mặc định bao phủ các module thuộc ứng dụng.
-- [ ] Không mở rộng scan lên namespace cha rộng hơn nếu không có lý do cụ thể.
-- [ ] Không đặt component scan trong một module để quét package nội bộ của module khác.
-- [ ] Bean triển khai được đăng ký trong module sở hữu nó.
-- [ ] Module tiêu thụ inject interface hoặc hợp đồng công khai bằng constructor.
-- [ ] Không dùng bean name hoặc `ApplicationContext` để truy cập implementation nội bộ.
-- [ ] Phân biệt cấu hình component scan với cấu hình module detection.
-- [ ] Chạy `ApplicationModules.verify()` và kiểm thử Spring context.
+- [ ] The `@SpringBootApplication` class resides in the application's common root package.
+- [ ] Default component scanning covers the modules belonging to the application.
+- [ ] Scanning is not widened to a broader parent namespace without a specific reason.
+- [ ] Component scanning is not placed inside one module to scan another module's internal package.
+- [ ] Implementation beans are registered in the module that owns them.
+- [ ] Consuming modules inject public interfaces or contracts via constructors.
+- [ ] Bean names or `ApplicationContext` are not used to access internal implementations.
+- [ ] Component scan configuration is distinguished from module detection configuration.
+- [ ] `ApplicationModules.verify()` and Spring context tests are executed.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Component scan là cơ chế đăng ký Spring bean; nó không thay thế và cũng không tự thay đổi ranh giới module do Spring Modulith xác định. Đặt lớp ứng dụng ở package gốc thường cho phép scan các module trong phạm vi ứng dụng. Các bean nội bộ vẫn có thể được đăng ký để module sở hữu sử dụng hoặc để triển khai API công khai.
+Component scanning is the mechanism for registering Spring beans; it neither replaces nor automatically alters the module boundaries defined by Spring Modulith. Placing the application class in the root package typically allows scanning modules within the application's scope. Internal beans can still be registered for use by the owning module or to implement public APIs.
 
-Ý định đóng gói được giữ vững khi module khác chỉ tham chiếu hợp đồng công khai, còn implementation và cấu hình bean được quản lý trong module sở hữu. Hãy tránh scan quá rộng, scan package nội bộ từ module tiêu thụ và tra cứu bean bằng tên. Kết hợp `ApplicationModules.verify()` với kiểm thử context để kiểm tra cả cấu trúc kiến trúc lẫn wiring khi chạy.
+Encapsulation intent is preserved when other modules reference only public contracts, while implementations and bean configurations are managed inside the owning module. Avoid overly broad scans, scanning internal packages from consuming modules, and looking up beans by name. Combine `ApplicationModules.verify()` with context tests to verify both architectural structure and runtime wiring.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Using the `@SpringBootApplication` Annotation](https://docs.spring.io/spring-boot/reference/using/using-the-springbootapplication-annotation.html)
 - [Spring Boot — Structuring Your Code](https://docs.spring.io/spring-boot/reference/using/structuring-your-code.html)

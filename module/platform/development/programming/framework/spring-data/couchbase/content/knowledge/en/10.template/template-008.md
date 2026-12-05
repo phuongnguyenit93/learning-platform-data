@@ -1,63 +1,63 @@
-# Áp dụng CAS, thời gian hết hạn và yêu cầu độ bền
+# Applying CAS, Expiration Time, and Durability Requirements
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Kết thúc bài học, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích **CAS (Compare-And-Swap)**, **TTL/expiry** và **durability** là ba chính sách khác nhau của thao tác key-value trong Couchbase.
-2. Sử dụng `@Version` và `CouchbaseOperations.save(…)` để bảo vệ thao tác đọc–sửa–ghi trước xung đột đồng thời; nhận diện và xử lý `OptimisticLockingFailureException`.
-3. Đặt hạn dùng trên entity bằng `@Document(expiry = …)` hoặc trên fluent operation bằng `withExpiry(Duration)`, đồng thời đánh giá tác động của việc ghi lại document đến expiry hiện có.
-4. Chọn `DurabilityLevel` phù hợp và dùng `withDurability(…)` ở nhánh ghi để cân đối yêu cầu độ bền, tài nguyên cụm và thời gian đáp ứng.
-5. Phối hợp CAS, TTL và durability trong cùng một kịch bản, phân biệt timeout không rõ kết quả với lỗi CAS hoặc document hết hạn.
-6. Nhận biết khi nào cần dùng Couchbase Java SDK, transaction, API reactive hoặc thiết kế index và query consistency riêng.
+1. Explain **CAS (Compare-And-Swap)**, **TTL/expiry**, and **durability** as three distinct policies of key-value operations in Couchbase.
+2. Use `@Version` and `CouchbaseOperations.save(…)` to protect read–modify–write operations against concurrent conflicts; recognize and handle `OptimisticLockingFailureException`.
+3. Set expiration on an entity using `@Document(expiry = …)` or on a fluent operation using `withExpiry(Duration)`, while evaluating the impact of re-writing a document on existing expiry.
+4. Choose an appropriate `DurabilityLevel` and use `withDurability(…)` on write branches to balance durability requirements, cluster resources, and response time.
+5. Combine CAS, TTL, and durability in the same scenario, distinguishing ambiguous timeouts from CAS conflicts or expired documents.
+6. Recognize when to use the Couchbase Java SDK, transactions, the reactive API, or separate index and query consistency designs.
 
-**Ngữ cảnh module:** `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase với Spring Data thông qua document mapping, repository, `CouchbaseTemplate` và SQL++. Chương **Template** hướng tới những thao tác CRUD cụ thể trong bucket/scope/collection; bài này tập trung vào ba chính sách ảnh hưởng mạnh đến **đúng dữ liệu, vòng đời dữ liệu và khả năng chịu lỗi** của một document. Không có ghi chú bổ sung ngoài phạm vi module.
+**Module context:** `SPRING_DATA_COUCHBASE` builds the Couchbase access layer with Spring Data via document mapping, repositories, `CouchbaseTemplate`, and SQL++. The **Template** chapter targets concrete CRUD operations within bucket/scope/collection; this lesson focuses on three policies that strongly impact **data correctness, data lifecycle, and fault tolerance** of a document. No additional notes outside the module scope.
 
-## 1. Ba câu hỏi độc lập trước mỗi thao tác ghi
+## 1. Three Independent Questions Before Every Write Operation
 
-Hãy xem xét ba câu hỏi của một hệ thống bán hàng:
+Consider three questions in a sales system:
 
-- **CAS:** “Đơn hàng này còn đúng phiên bản mà người dùng đã đọc trước khi sửa hay không?”
-- **TTL:** “Mã xác nhận thanh toán tạm này được phép tồn tại thêm bao lâu?”
-- **Durability:** “Trước khi báo ghi thành công, cluster phải xác nhận mutation ở mức nào?”
+- **CAS:** "Is this order still the exact version the user read before editing?"
+- **TTL:** "How much longer is this temporary payment verification token allowed to live?"
+- **Durability:** "Before reporting a write as successful, at what level must the cluster acknowledge the mutation?"
 
-| Cơ chế | Điều nó kiểm soát | Bài toán điển hình | Không tự bảo đảm |
+| Mechanism | What It Controls | Typical Use Case | What It Does Not Automatically Guarantee |
 | --- | --- | --- | --- |
-| **CAS / optimistic locking** | Điều kiện phiên bản của **một document** | Hai worker cùng đổi trạng thái đơn hàng | Thời gian lưu giữ, replication hay giao dịch nhiều document |
-| **TTL / expiry** | Thời điểm document hết hạn theo metadata | Session, token, cache, khóa tạm | Chống lost update, lưu trữ vĩnh viễn, bảo đảm xóa vật lý ngay đúng giây |
-| **Durability** | Mức xác nhận replication/persistence của một mutation | Đơn hàng quan trọng, dấu vết giao dịch | CAS, tính duy nhất nghiệp vụ, query index đã cập nhật |
-| **Transaction** | Phối hợp thay đổi qua nhiều document trong một ranh giới giao dịch | Cập nhật đơn hàng và tồn kho cùng lúc | Tự chọn TTL hoặc durability phù hợp cho mọi nghiệp vụ |
-| **SQL++ scan consistency** | Mức đồng bộ của secondary index khi truy vấn | Vừa ghi KV rồi lọc theo `state` | Điều kiện CAS, transaction hay durability |
+| **CAS / optimistic locking** | Version condition of **one document** | Two workers concurrently changing an order's status | Retention duration, replication, or multi-document transactions |
+| **TTL / expiry** | When a document expires according to metadata | Sessions, tokens, caches, temporary locks | Lost-update prevention, permanent storage, or physical deletion at the exact second |
+| **Durability** | Replication/persistence acknowledgment level for one mutation | Critical orders, transaction trails | CAS, business uniqueness, or updated query indexes |
+| **Transaction** | Coordinates changes across multiple documents within a transactional boundary | Updating an order and inventory together | Automatically choosing appropriate TTL or durability for every business case |
+| **SQL++ scan consistency** | Synchronization level of secondary indexes during queries | Writing KV then immediately filtering by `state` | CAS conditions, transactions, or durability |
 
-Một lời gọi `insertById` hoặc `upsertById` có thể đi kèm TTL và durability. Một luồng `findById → save` có thể dùng CAS. Nhưng việc thêm TTL hoặc durability **không làm cho ghi đè bằng upsert trở thành ghi có điều kiện phiên bản**.
+An `insertById` or `upsertById` call can include TTL and durability. A `findById → save` flow can use CAS. However, adding TTL or durability **does not turn an `upsert` overwrite into a version-conditioned write**.
 
 ```mermaid
 flowchart LR
-    A["Đọc document + CAS A"] --> B["Áp dụng quy tắc nghiệp vụ"]
-    B --> C["Ghi kèm điều kiện CAS A"]
-    C --> D{"CAS vẫn là A?"}
-    D -- "Có" --> E["Mutation được chấp nhận"]
-    D -- "Không" --> F["Xung đột: đọc lại hoặc báo 409"]
-    E --> G["Áp dụng expiry nếu được cấu hình"]
-    E --> H["Chờ durability nếu được yêu cầu"]
+    A["Read document + CAS A"] --> B["Apply business rules"]
+    B --> C["Write with CAS A condition"]
+    C --> D{"CAS still A?"}
+    D -- "Yes" --> E["Mutation accepted"]
+    D -- "No" --> F["Conflict: re-read or return 409"]
+    E --> G["Apply expiry if configured"]
+    E --> H["Wait for durability if requested"]
 ```
 
-Sơ đồ có tính khái niệm: CAS là điều kiện quyết định mutation có được chấp nhận; expiry là metadata vòng đời; durability quyết định mức xác nhận thành công. Các cơ chế được Couchbase xử lý trong thao tác tương ứng, không nhất thiết theo trình tự thực thi tuần tự như mũi tên hình vẽ.
+Conceptual diagram: CAS is the condition determining whether the mutation is accepted; expiry is lifecycle metadata; durability determines the success acknowledgment level. These mechanisms are processed by Couchbase within the respective operation, not necessarily as sequential execution steps following the diagram arrows.
 
-## 2. Chuẩn bị entity và vị trí lưu document
+## 2. Preparing Entities and Document Storage Locations
 
-Ví dụ dùng bucket `appdata`, scope `commerce`, hai collection `orders` và `checkout_tokens`:
+The example uses bucket `appdata`, scope `commerce`, and two collections `orders` and `checkout_tokens`:
 
 ```text
 appdata
 └── commerce
     ├── orders
-    │   └── order::1001            (cần giữ, cần CAS + durability)
+    │   └── order::1001            (retained, needs CAS + durability)
     └── checkout_tokens
-        └── checkout::1001         (tạm thời, cần TTL)
+        └── checkout::1001         (temporary, needs TTL)
 ```
 
-Bucket do cấu hình Spring Boot chọn, ví dụ:
+The bucket is chosen via Spring Boot configuration, for example:
 
 ```yaml
 spring:
@@ -70,9 +70,9 @@ spring:
       bucket-name: appdata
 ```
 
-Trong ứng dụng thật, mật khẩu phải được cấp từ biến môi trường hoặc trình quản lý secret; đoạn trên là placeholder để mô tả vị trí thuộc tính, **không** sử dụng làm mật khẩu thật. Scope và collection phải tồn tại, tài khoản kết nối phải có RBAC thích hợp.
+In a real application, the password must come from an environment variable or secret manager; the snippet above is a placeholder illustrating property placement, **not** to be used as an actual password. The scope and collections must exist, and the connecting account must have appropriate RBAC permissions.
 
-### 2.1. Entity có CAS
+### 2.1. Entity with CAS
 
 ```java
 package com.example.commerce;
@@ -127,15 +127,15 @@ public class OrderDocument {
     public void setTotalVnd(long value) { totalVnd = value; }
 
     public long getVersion() { return version; }
-    // Không tạo setter version cho mã nghiệp vụ.
+    // Do not create a version setter for business code.
 }
 ```
 
-`@Id` xác định document key và `@Field` định nghĩa các thuộc tính JSON. `@Version` ánh xạ **CAS** của Couchbase, thường được lấy khi đọc entity qua Spring Data; giá trị này **không phải trường version tự tăng** do ứng dụng quản lý. Trong ví dụ dùng `long` theo tài liệu Spring Data; có thể dùng kiểu hỗ trợ khác nếu đúng phiên bản dependency.
+`@Id` identifies the document key and `@Field` defines JSON properties. `@Version` maps Couchbase's **CAS**, typically populated when reading the entity via Spring Data; this value is **not an auto-incrementing version field** managed by the application. The example uses `long` per Spring Data documentation; other supported types can be used if compatible with your dependency version.
 
-Không để controller tự đặt `version` bằng số từ request rồi lưu như một giá trị nghiệp vụ. Khi cần kiểm tra điều kiện phiên bản từ client HTTP, cần hợp đồng ETag/If-Match hoặc cơ chế xác thực rõ ràng, không tin CAS người dùng gửi tùy tiện.
+Never let a controller set `version` from a request number and save it as a business value. When verifying version conditions from HTTP clients, use an explicit ETag/If-Match contract or validation mechanism rather than trusting arbitrary user-supplied CAS values.
 
-### 2.2. Entity có hạn dùng
+### 2.2. Entity with Expiration
 
 ```java
 package com.example.commerce;
@@ -146,7 +146,7 @@ import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.core.mapping.Field;
 import org.springframework.data.couchbase.core.mapping.Scope;
 
-@Document(expiry = 900)  // 900 giây = 15 phút
+@Document(expiry = 900)  // 900 seconds = 15 minutes
 @Scope("commerce")
 @Collection("checkout_tokens")
 public class CheckoutToken {
@@ -179,38 +179,38 @@ public class CheckoutToken {
 }
 ```
 
-`@Document(expiry = 900)` mô tả chính sách hết hạn mặc định cho các mutation do Spring Data thực hiện trên entity này. Không nhầm annotation với một trường `expiresAt` trong JSON. Mặc định đơn vị của `expiry` là giây; với cấu hình có thể đổi đơn vị hoặc sử dụng `expiryExpression` nếu phiên bản thư viện hỗ trợ.
+`@Document(expiry = 900)` describes the default expiration policy for mutations executed by Spring Data on this entity. Do not confuse the annotation with an `expiresAt` field inside the JSON. By default, `expiry` is in seconds; configuration can change the unit or use `expiryExpression` if supported by your library version.
 
-**Vì sao hai entity khác nhau?** Đơn hàng cần lưu giữ theo quy tắc kinh doanh, còn token xác nhận cần tự hết hạn. Áp dụng TTL cho toàn bộ đơn hàng chỉ vì token có hạn dùng là một lỗi thiết kế vòng đời dữ liệu.
+**Why two different entities?** Orders must be retained according to business rules, whereas confirmation tokens should automatically expire. Applying TTL to all orders just because tokens have an expiration is a data lifecycle design error.
 
-## 3. CAS hoạt động như thế nào?
+## 3. How Does CAS Work?
 
-### 3.1. Từ đọc đến ghi có điều kiện
+### 3.1. From Read to Conditional Write
 
-Mỗi Couchbase document có CAS, một giá trị metadata thay đổi sau mutation. Khi client đọc document, nó nhận nội dung và CAS hiện tại. Khi gửi mutation có điều kiện CAS, Couchbase chỉ chấp nhận nếu CAS được gửi vẫn phù hợp với CAS hiện hành.
+Every Couchbase document has a CAS, a metadata value that changes after a mutation. When a client reads a document, it receives the content and current CAS. When sending a CAS-conditioned mutation, Couchbase accepts it only if the supplied CAS still matches the current CAS.
 
 ```text
 Document: order::1001, status=NEW, CAS=A
 
-Worker A đọc → status=NEW, CAS=A
-Worker B đọc → status=NEW, CAS=A
+Worker A reads → status=NEW, CAS=A
+Worker B reads → status=NEW, CAS=A
 
-Worker A ghi status=PAID với CAS=A → THÀNH CÔNG, CAS=B
-Worker B ghi status=CANCELLED với CAS=A → CAS MISMATCH
+Worker A writes status=PAID with CAS=A → SUCCEEDS, CAS=B
+Worker B writes status=CANCELLED with CAS=A → CAS MISMATCH
 
-Worker B phải đọc lại status=PAID và áp dụng lại luật chuyển trạng thái.
+Worker B must re-read status=PAID and re-apply state transition rules.
 ```
 
-Điều này giải quyết **lost update**: một worker dựa trên bản đọc cũ sẽ không âm thầm ghi đè mutation đã xảy ra sau đó, miễn là lệnh ghi thực sự dùng điều kiện CAS.
+This solves **lost updates**: a worker relying on a stale read will not silently overwrite a subsequent mutation, provided the write command actually enforces the CAS condition.
 
-- CAS là token **opaque**: không diễn giải như timestamp hay số phiên bản tuần tự.
-- CAS bảo vệ **một document** được ghi có điều kiện; nó không khóa toàn bộ collection.
-- CAS có thể thay đổi khi metadata như expiry thay đổi, kể cả khi payload JSON không đổi.
-- So sánh CAS trước ở ứng dụng bằng `if` rồi dùng `upsert` không đủ: sẽ có race giữa kiểm tra và ghi. Điều kiện phải được server kiểm tra tại chính mutation.
+- CAS is an **opaque** token: do not interpret it as a timestamp or sequential version number.
+- CAS protects **one document** written conditionally; it does not lock the entire collection.
+- CAS can change when metadata such as expiry changes, even if the JSON payload did not change.
+- Comparing CAS beforehand in the application with `if` and then calling `upsert` is insufficient: a race exists between check and write. The condition must be checked by the server on the mutation itself.
 
-### 3.2. Optimistic locking bằng @Version và save
+### 3.2. Optimistic Locking with @Version and save
 
-Spring Data Couchbase tự chuyển CAS của document sang field `@Version` khi đọc bằng Template hoặc repository. Khi ghi lại entity, cơ chế optimistic locking có thể từ chối CAS cũ với `OptimisticLockingFailureException`.
+Spring Data Couchbase automatically copies the document's CAS into the `@Version` field when reading via Template or repository. When saving the entity back, optimistic locking can reject a stale CAS with `OptimisticLockingFailureException`.
 
 ```java
 package com.example.commerce;
@@ -236,12 +236,12 @@ public class OrderStateService {
                 .one(id);
 
         if (current == null) {
-            throw new NoSuchElementException("Không thấy đơn " + id);
+            throw new NoSuchElementException("Order not found: " + id);
         }
 
         if (!"NEW".equals(current.getStatus())) {
             throw new IllegalStateException(
-                    "Chỉ thanh toán đơn ở trạng thái NEW");
+                    "Only orders in NEW status can be paid");
         }
 
         current.setStatus("PAID");
@@ -250,17 +250,17 @@ public class OrderStateService {
 }
 ```
 
-Luồng trên yêu cầu một document hiện có: đọc → kiểm tra trạng thái → sửa → ghi. Vì entity có `@Version` được map từ CAS khi đọc, `save` dùng cơ chế optimistic locking của Spring Data cho thao tác ghi tiếp theo.
+The flow above requires an existing document: read → check status → edit → write. Because the entity has `@Version` mapped from CAS on read, `save` uses Spring Data's optimistic locking mechanism for the subsequent write.
 
-Nếu có cập nhật đồng thời, ngoại lệ là **một kết quả đúng của cơ chế phòng vệ**, không nhất thiết là lỗi Couchbase cần báo động. Cách ứng dụng xử lý tùy nghiệp vụ:
+When concurrent updates occur, the exception is **the intended outcome of the safeguard**, not necessarily a Couchbase failure requiring an alert. How the application handles it depends on business rules:
 
-- Trả `409 Conflict` nếu client phải tải lại đơn và quyết định.
-- Đọc lại trạng thái rồi chạy lại **toàn bộ quy tắc nghiệp vụ** với số lần retry giới hạn nếu thao tác cho phép.
-- Nếu một tác vụ đã thanh toán, không tự ghi lại “PAID” hoặc tạo thêm lần thanh toán từ dữ liệu cũ: cần idempotency ở nghiệp vụ thanh toán.
+- Return `409 Conflict` if the client must reload the order and decide.
+- Re-read the state and re-run the **entire business rule** with bounded retries if the operation permits it.
+- If another task has already paid the order, do not blindly write "PAID" again or trigger a second payment from stale data: payment business logic still needs idempotency.
 
-### 3.3. Một retry an toàn phải tính lại trạng thái
+### 3.3. A Safe Retry Must Recompute State
 
-Ví dụ minh họa retry có giới hạn; giả định chỉ cập nhật trường trạng thái và không phát sinh side effect như gọi cổng thanh toán bên trong vòng lặp:
+Illustrative bounded-retry example; assumes only updating the status field and triggering no side effects like calling a payment gateway inside the loop:
 
 ```java
 public OrderDocument markPaidWithRetry(String id) {
@@ -269,15 +269,15 @@ public OrderDocument markPaidWithRetry(String id) {
                 .findById(OrderDocument.class).one(id);
 
         if (current == null) {
-            throw new NoSuchElementException("Không thấy đơn " + id);
+            throw new NoSuchElementException("Order not found: " + id);
         }
 
         if ("PAID".equals(current.getStatus())) {
-            return current; // Xử lý idempotent cho trạng thái này.
+            return current; // Idempotent handling for this status.
         }
         if (!"NEW".equals(current.getStatus())) {
             throw new IllegalStateException(
-                    "Không thể chuyển sang PAID từ " + current.getStatus());
+                    "Cannot transition to PAID from " + current.getStatus());
         }
 
         current.setStatus("PAID");
@@ -287,31 +287,31 @@ public OrderDocument markPaidWithRetry(String id) {
             if (attempt == 3) {
                 throw conflict;
             }
-            // Lặp lại sẽ đọc CAS và trạng thái mới.
+            // Next iteration will read the fresh CAS and status.
         }
     }
-    throw new IllegalStateException("Không tới được nhánh này");
+    throw new IllegalStateException("Unreachable branch");
 }
 ```
 
-Tại môi trường production cần bổ sung backoff/jitter nếu conflict thường xuyên, giám sát số lần retry và bảo đảm các thao tác side effect (thanh toán, gửi email) được điều phối bằng cơ chế idempotency/giao dịch tương ứng. Không retry vô hạn với chính entity giữ CAS cũ.
+In production, add backoff/jitter if conflicts occur frequently, monitor retry counts, and ensure side-effect operations (payments, sending emails) are coordinated via corresponding idempotency/transactional mechanisms. Never retry indefinitely with the same entity holding a stale CAS.
 
-### 3.4. insert, upsert, replace và save khác nhau
+### 3.4. Differences Among insert, upsert, replace, and save
 
-| Cách ghi | Điều kiện tồn tại | Điều kiện phiên bản |
+| Write Method | Existence Condition | Version Condition |
 | --- | --- | --- |
-| `insertById(T.class).one(entity)` | Chỉ tạo khi ID chưa tồn tại | Việc ID chưa tồn tại là điều kiện server kiểm tra |
-| `upsertById(T.class).one(entity)` | Tạo mới hoặc thay thế | Không được giả định tự kiểm tra CAS cũ |
-| `replaceById(T.class).one(entity)` | Phải có ID để thay | Có thể kết hợp CAS theo API/mapping; bản thân điều kiện tồn tại chưa đủ |
-| `save(entity)` với `@Version` đã đọc | Spring Data chọn đường ghi theo trạng thái/version | Có cơ chế optimistic locking được mô tả trong tài liệu Spring Data |
+| `insertById(T.class).one(entity)` | Creates only if ID does not exist yet | ID non-existence is checked by the server |
+| `upsertById(T.class).one(entity)` | Creates new or replaces | Must not be assumed to check old CAS automatically |
+| `replaceById(T.class).one(entity)` | ID must exist to replace | Can be combined with CAS depending on API/mapping; existence alone is insufficient |
+| `save(entity)` with read `@Version` | Spring Data chooses write path based on state/version | Has optimistic locking mechanism documented in Spring Data reference |
 
-Với các trường hợp kiểm tra CAS phức tạp hoặc phối hợp `preserveExpiry`, có thể dùng `ReplaceOptions.cas(…)` của Couchbase Java SDK; xem phần 7. Khi chọn một thao tác, cần phân biệt **chỉ được tạo**, **phải tồn tại**, và **phải giữ đúng phiên bản**.
+For complex CAS checks or combining `preserveExpiry`, you can use `ReplaceOptions.cas(…)` from the Couchbase Java SDK; see section 7. When choosing an operation, distinguish **must only create**, **must exist**, and **must preserve the exact version**.
 
-## 4. TTL/expiry: vòng đời của document
+## 4. TTL/Expiry: Document Lifecycle
 
-TTL xác định khi nào document được Couchbase coi là hết hạn. Nó phù hợp với session tạm, token, cache, giỏ hàng bỏ dở hoặc dữ liệu thử nghiệm. Khi hết hạn, document không còn được đọc như một document hợp lệ; việc xóa vật lý và dọn tài nguyên có thể được server thực hiện bất đồng bộ.
+TTL determines when a document is considered expired by Couchbase. It fits temporary sessions, tokens, caches, abandoned carts, or test data. Upon expiration, the document can no longer be read as a valid document; physical deletion and resource reclamation may happen asynchronously on the server.
 
-### 4.1. Đặt hạn dùng trên từng lần insert
+### 4.1. Setting Expiration Per Insert
 
 ```java
 import java.time.Duration;
@@ -325,72 +325,72 @@ CheckoutToken created = operations
         .one(token);
 ```
 
-`withExpiry(Duration)` là option của fluent operation có hỗ trợ expiry. Khi entity đã có `@Document(expiry = 900)`, việc chỉ định rõ 15 phút ở operation nhấn mạnh mong muốn của caller; không cần đặt lặp trong mọi lời gọi nếu policy mặc định đã đủ.
+`withExpiry(Duration)` is an option on fluent operations that support expiry. Even when the entity already has `@Document(expiry = 900)`, explicitly specifying 15 minutes on the operation emphasizes caller intent; you do not need to repeat it on every call if the default policy suffices.
 
-**Chú ý:** Điều kiện hết hạn được Couchbase quản lý qua metadata, không phải qua `createdAt + duration` trong JSON nếu không có logic tự viết. Muốn hiển thị thời gian chính xác cho user, lưu hoặc suy ra mốc business phù hợp theo hợp đồng ứng dụng và cân nhắc sai lệch thời gian.
+**Note:** Expiration is managed by Couchbase via metadata, not via `createdAt + duration` in JSON unless you implement custom logic. If you want to display an accurate expiration time to users, store or derive an appropriate business timestamp per the application contract and account for clock skew.
 
-### 4.2. Expiry trên annotation và cấu hình động
+### 4.2. Annotation Expiry and Dynamic Configuration
 
-Các cách phổ biến:
+Common approaches:
 
 ```java
-// Giá trị cố định tính bằng giây.
+// Fixed value in seconds.
 @Document(expiry = 900)
 class TemporarySession { /* mapping fields */ }
 
-// Có thể lấy số giây từ Spring property source.
+// Seconds can be resolved from a Spring property source.
 @Document(expiryExpression = "${session.ttl.seconds}")
 class ConfigurableSession { /* mapping fields */ }
 ```
 
-Trong ứng dụng thật, hai class chỉ minh họa cách ghi annotation; cần bổ sung `@Id`, scope, collection và các trường mapping để trở thành entity hoàn chỉnh. `expiryExpression` lấy giá trị từ Spring property sources theo cơ chế được Spring Data hỗ trợ, **không phải biểu thức SpEL tùy ý**. Không đặt đồng thời `expiry` và `expiryExpression` trên cùng entity.
+In a real application, these two classes only illustrate annotation usage; add `@Id`, scope, collection, and mapped fields to make complete entities. `expiryExpression` resolves values from Spring property sources as supported by Spring Data, **not arbitrary SpEL expressions**. Never specify both `expiry` and `expiryExpression` on the same entity.
 
-### 4.3. Quy tắc hết hạn theo cấp
+### 4.3. Hierarchical Expiration Rules
 
-Expiry thực tế còn chịu ảnh hưởng cấu hình của bucket và collection:
+Actual expiry is also influenced by bucket and collection settings:
 
-| Cấp | Thiết lập | Ý nghĩa |
+| Level | Setting | Meaning |
 | --- | --- | --- |
-| Document | Expiry khi mutation hoặc từ annotation | Chính sách áp dụng cho một document |
-| Collection | `maxExpiry` | Ràng buộc/chính sách mặc định cho các document thuộc collection |
-| Bucket | `maxExpiry` | Chính sách cấp bucket nếu collection kế thừa |
-| Operation | `withExpiry(Duration)` hoặc SDK expiry option | Chỉ định hạn dùng trên lệnh ghi nếu được hỗ trợ |
+| Document | Expiry on mutation or from annotation | Policy applied to a single document |
+| Collection | `maxExpiry` | Constraint/default policy for documents in the collection |
+| Bucket | `maxExpiry` | Bucket-level policy if inherited by the collection |
+| Operation | `withExpiry(Duration)` or SDK expiry option | Sets expiration on the write command if supported |
 
-Chi tiết về `maxExpiry=0`, `maxExpiry=-1`, hành vi kế thừa và thứ tự ưu tiên phụ thuộc phiên bản Couchbase Server/SDK. Đặc biệt, không suy luận rằng `0` ở mọi cấp luôn có nghĩa “vĩnh viễn”; hãy kiểm tra cấu hình thực tế của bucket/collection.
+Details regarding `maxExpiry=0`, `maxExpiry=-1`, inheritance behavior, and precedence order depend on your Couchbase Server/SDK version. Specifically, do not assume `0` at every level always means "forever"; inspect the actual bucket/collection configuration.
 
-### 4.4. Ghi lại document có thể thay đổi TTL
+### 4.4. Re-Writing a Document Can Change Its TTL
 
-Điểm thường gây lỗi: **một mutation mới có thể làm thay đổi hoặc xóa expiry trước đó**, tùy API và option. Nếu token được tạo với hạn dùng 15 phút, sau 10 phút người dùng refresh token, cần chọn một trong hai chính sách:
+Common pitfall: **a new mutation can modify or clear the previous expiry**, depending on the API and options. If a token is created with a 15-minute expiry and the user refreshes it after 10 minutes, choose one of two policies:
 
-1. **Hạn dùng cố định từ lúc tạo:** vẫn hết hạn theo mốc ban đầu, không vì refresh mà kéo dài.
-2. **Sliding expiration:** mỗi lần người dùng hoạt động sẽ gia hạn thành 15 phút tiếp theo.
+1. **Fixed lifetime from creation:** still expires at the original deadline, not extended by a refresh.
+2. **Sliding expiration:** each valid user activity extends the lifetime by another 15 minutes.
 
-Hai policy khác nhau về bảo mật và trải nghiệm. Không dựa vào hành vi mặc định của một câu `upsert` hoặc `replace` để quyết định ngầm.
+These two policies differ in security and user experience. Never rely on the implicit default behavior of an `upsert` or `replace` call to decide silently.
 
-Ở Couchbase Java SDK, có thể dùng `preserveExpiry(true)` khi mutation cần **giữ nguyên thời điểm hết hạn** hiện có. Muốn gia hạn thì cần đặt expiry mới một cách chủ động, ví dụ dùng `touch` hoặc mutation có option expiry tương ứng.
+In the Couchbase Java SDK, `preserveExpiry(true)` can be used when a mutation must **keep the existing expiration timestamp**. To extend it, explicitly set a new expiry, for example via `touch` or a mutation with the corresponding expiry option.
 
-### 4.5. Expiry không thay thế trạng thái nghiệp vụ
+### 4.5. Expiry Does Not Replace Business State
 
-Document tự hết hạn phù hợp cho cache/session, nhưng đơn hàng đã thanh toán thường phải có chính sách retention riêng. Nếu yêu cầu xóa chỉ sau khi `status=PROCESSED`, tenant hợp lệ và hết 30 ngày, TTL đơn giản có thể chưa đủ để biểu diễn mọi điều kiện; khi đó cần job cleanup có kiểm soát hoặc mô hình state machine.
+Automatic document expiration works well for caches/sessions, whereas paid orders usually need a dedicated retention policy. If deletion is required only after `status=PROCESSED`, valid tenant, and 30 days elapsed, simple TTL may be unable to express every condition; a controlled cleanup job or state-machine model is needed instead.
 
-Expiry có thể khiến một entity vừa được đọc bị biến mất trước khi ghi tiếp. Lệnh `replace` sau đó thất bại vì ID không còn tồn tại. **Không tự chuyển sang `upsert`** để khắc phục, vì như vậy có thể vô tình hồi sinh dữ liệu đã chủ động cho hết hạn.
+Expiry can cause an entity just read to disappear before the next write. A subsequent `replace` fails because the ID no longer exists. **Do not automatically fall back to `upsert`** to work around it, as that can accidentally resurrect data intentionally expired by policy.
 
-## 5. Durability: mức xác nhận trước khi coi ghi thành công
+## 5. Durability: Acknowledgment Level Before Considering a Write Successful
 
-Thông thường, ghi KV được gửi tới active Data Service node; cluster tiếp tục replication/persistence theo cơ chế Couchbase. Nếu yêu cầu durability mạnh hơn, client chờ Couchbase xác nhận mutation đã đạt một mức bền vững nhất định trước khi báo thành công.
+Normally, a KV write goes to the active Data Service node; the cluster continues replication/persistence per Couchbase mechanics. If stronger durability is required, the client waits for Couchbase to confirm the mutation reached a certain durability level before reporting success.
 
-### 5.1. Các mức DurabilityLevel
+### 5.1. DurabilityLevel Tiers
 
-| Mức | Điều kiện xác nhận chính | Đánh đổi |
+| Level | Primary Acknowledgment Condition | Trade-off |
 | --- | --- | --- |
-| `NONE` | Không yêu cầu durable write bổ sung ngoài xác nhận ghi thông thường | Độ trễ thấp hơn; không đợi replication/persistence theo mức nâng cao |
-| `MAJORITY` | Mutation được giữ trong bộ nhớ của **đa số bản sao liên quan**, theo quy tắc majority của cluster | Chờ xác nhận từ cụm, thường lâu hơn `NONE` |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Đạt majority trong bộ nhớ **và** được ghi bền xuống đĩa ở active vBucket | Có thêm chi phí I/O trên node active |
-| `PERSIST_TO_MAJORITY` | Đạt mức persist xuống đĩa ở đa số bản sao liên quan | Thường có chi phí cao nhất và yêu cầu topology/disk phù hợp |
+| `NONE` | No extra durable write requirement beyond standard write acknowledgment | Lower latency; does not wait for enhanced replication/persistence |
+| `MAJORITY` | Mutation is held in memory by a **majority of relevant replicas**, per cluster majority rules | Waits for cluster acknowledgment, typically slower than `NONE` |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Reaches in-memory majority **and** persisted to disk on the active vBucket | Adds disk I/O cost on the active node |
+| `PERSIST_TO_MAJORITY` | Persisted to disk across a majority of relevant replicas | Usually highest latency cost and requires suitable topology/disks |
 
-Không mặc định cho rằng `MAJORITY` luôn là “2 node”: đa số phụ thuộc số replica/topology của bucket. Với ephemeral bucket, các mức đòi ghi ra đĩa không phù hợp. Cluster và Couchbase Server phải hỗ trợ loại durable write được yêu cầu.
+Do not assume `MAJORITY` always means "2 nodes": majority depends on the bucket's replica count and topology. For ephemeral buckets, disk-persistence levels are unsuitable. Both the cluster and Couchbase Server must support the requested durable write type.
 
-### 5.2. Fluent option trên một thao tác ghi
+### 5.2. Fluent Option on a Write Operation
 
 ```java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -404,24 +404,24 @@ OrderDocument written = operations
         .one(order);
 ```
 
-Sử dụng `insertById` để tránh âm thầm ghi đè đơn hàng cùng ID. `withDurability` bổ sung yêu cầu replication trước khi coi thao tác thành công; nó không làm thay đổi quy tắc trùng key của `insert`.
+Using `insertById` avoids silently overwriting an order with the same ID. `withDurability` adds a replication acknowledgment requirement before the operation is considered successful; it does not alter `insert`'s duplicate-key rule.
 
-Spring Data cũng có thể đọc durability mặc định từ `@Document(durabilityLevel = DurabilityLevel.MAJORITY)` hoặc annotation tương ứng. Tùy chọn trực tiếp ở thao tác hữu ích khi một số mutation cần mức cao hơn chuẩn chung; trước khi triển khai cần kiểm tra cấu hình durability ở phía server/bucket và behavior của phiên bản dùng.
+Spring Data can also read default durability from `@Document(durabilityLevel = DurabilityLevel.MAJORITY)` or an equivalent annotation. Per-operation overrides are helpful when specific mutations require higher guarantees than the baseline; before deploying, verify server/bucket durability settings and the behavior of your library version.
 
-### 5.3. Durability không phải “ghi nhanh hơn” hay “một transaction”
+### 5.3. Durability Is Not "Faster Writes" or "A Transaction"
 
-Bật `PERSIST_TO_MAJORITY` có thể làm tăng độ trễ và timeout ở cụm dưới tải lớn. Nhưng durability không tự giải quyết:
+Enabling `PERSIST_TO_MAJORITY` can increase latency and timeouts on a heavily loaded cluster. Moreover, durability alone does not solve:
 
-- **Lost update** khi hai worker dùng `upsert` không có CAS.
-- **Query chưa thấy document vừa ghi**, do secondary index còn cập nhật bất đồng bộ.
-- **Tính nguyên tử của hai mutation ở hai document**.
-- **Đảm bảo không xử lý lặp nghiệp vụ** khi client retry sau timeout.
+- **Lost updates** when two workers call `upsert` without CAS.
+- **Queries not yet seeing a newly written document**, because secondary indexes update asynchronously.
+- **Atomicity of two mutations across two documents**.
+- **Preventing duplicate business processing** when a client retries after a timeout.
 
-Vì vậy, đừng dùng mức durability cao làm biện pháp thay thế CAS, transaction hoặc idempotency.
+Therefore, never use a high durability level as a substitute for CAS, transactions, or idempotency.
 
-## 6. Kết hợp expiry và durability trên cùng fluent operation
+## 6. Combining Expiry and Durability on the Same Fluent Operation
 
-Một mã xác nhận tạm có thể vừa cần TTL 15 phút, vừa cần Couchbase xác nhận ghi qua majority trước khi trả kết quả. Fluent API cho phép truyền nhiều option trong một lệnh.
+A temporary verification token might need both a 15-minute TTL and Couchbase majority write confirmation before returning. The fluent API lets you pass multiple options in one call.
 
 ```java
 import java.time.Duration;
@@ -439,30 +439,30 @@ CheckoutToken stored = operations
         .one(token);
 ```
 
-**Thứ tự builder cần chú ý.** Với các interface fluent của Spring Data Couchbase hiện đại, `withExpiry` trả một builder còn hỗ trợ `withDurability`; `withDurability` trả builder còn hỗ trợ `inScope`; tiếp đó `inCollection` dẫn đến terminal. Vì vậy, thứ tự trong ví dụ có ý nghĩa đối với Java type system: không phải mọi method đều gọi được sau mọi method khác. Khi đã cấu hình `@Scope`/`@Collection` ở entity, có thể bỏ hai bước override cuối.
+**Watch the builder order.** In modern Spring Data Couchbase fluent interfaces, `withExpiry` returns a builder that still supports `withDurability`; `withDurability` returns a builder supporting `inScope`; then `inCollection` leads to the terminal. Thus the order in the example matters to the Java type system: not every method is callable after every other method. When `@Scope`/`@Collection` are already configured on the entity, the final two override calls can be omitted.
 
-Đánh đổi của lệnh trên:
+Trade-offs of the call above:
 
-- Nếu ID `checkout::1002` đã tồn tại, `insert` báo xung đột dù TTL hay durability có được chọn.
-- Nếu cluster không thể thỏa majority theo thời gian chờ, có thể phát sinh timeout hoặc lỗi durability.
-- Nếu đã ghi thành công nhưng phản hồi bị mất, retry có thể gặp ID trùng; phải đối soát theo idempotency key.
-- TTL 15 phút không có nghĩa token được phép sử dụng bất kể trạng thái nghiệp vụ: service vẫn phải xác thực token, trạng thái đơn và thời điểm sử dụng.
+- If ID `checkout::1002` already exists, `insert` reports a conflict regardless of TTL or durability settings.
+- If the cluster cannot satisfy majority within the timeout, a durability error or timeout can occur.
+- If the write succeeded but the response was lost, a retry can hit a duplicate ID; reconcile using an idempotency key.
+- A 15-minute TTL does not mean the token is valid to use regardless of business state: the service must still validate the token, order status, and usage timestamp.
 
-### 6.1. Cần TTL, CAS và durability đồng thời?
+### 6.1. Need TTL, CAS, and Durability Together?
 
-Tình huống khó hơn: một session có expiry cố định từ lần tạo; sau đó worker sửa state, muốn bảo toàn expiry, kiểm tra CAS và yêu cầu majority. Cách đặt option có thể vượt khỏi contract đơn giản của fluent builder. Lúc này, dùng SDK cho một thao tác chuyên biệt hoặc kiểm tra `withOptions(…)` trên nhánh Template tương ứng.
+A harder scenario: a session has a fixed expiry from creation; later a worker updates its state and needs to preserve expiry, verify CAS, and require majority. Option combinations may go beyond the fluent builder's simple contract. In that case, use the SDK for that specialized operation or check `withOptions(…)` on the corresponding Template branch.
 
-Không tách thành “đọc CAS → upsert không CAS → touch expiry” rồi giả định tương đương một mutation bảo vệ tất cả điều kiện. Cách tách đó tạo thêm cửa sổ race, thay đổi số lần truy cập mạng và có thể làm rơi expiry khi ghi lại.
+Do not split it into "read CAS → upsert without CAS → touch expiry" assuming it equals a single mutation protecting all conditions. Splitting introduces race windows, changes network round-trips, and can drop expiry during the write.
 
-## 7. Thao tác SDK có CAS + preserveExpiry + durability
+## 7. SDK Operation with CAS + preserveExpiry + Durability
 
-Couchbase Java SDK cung cấp `GetResult.cas()` và `ReplaceOptions` để điều chỉnh một mutation với nhiều điều kiện. Đây là ví dụ cho một document session hoặc token đã tồn tại, khi cần:
+The Couchbase Java SDK provides `GetResult.cas()` and `ReplaceOptions` to tune a single mutation with multiple conditions. Here is an example for an existing session or token document when you need to:
 
-- Đọc trạng thái mới nhất và CAS.
-- Kiểm tra trạng thái nghiệp vụ.
-- Thay JSON bằng điều kiện CAS hiện hành.
-- Giữ **mốc expiry đang có**.
-- Chờ durability ở mức majority.
+- Read the latest state and CAS.
+- Validate business state.
+- Replace the JSON conditioned on the current CAS.
+- Preserve the **existing expiration timestamp**.
+- Wait for majority durability.
 
 ```java
 package com.example.commerce;
@@ -491,7 +491,7 @@ public class CheckoutTokenUpdater {
 
         if (!"PENDING".equals(body.getString("state"))) {
             throw new IllegalStateException(
-                    "Token không còn ở trạng thái PENDING");
+                    "Token is no longer in PENDING state");
         }
 
         body.put("state", "USED");
@@ -507,34 +507,34 @@ public class CheckoutTokenUpdater {
 }
 ```
 
-**Ý nghĩa từng option:**
+**Meaning of each option:**
 
-- `cas(loaded.cas())`: nếu document đã được worker khác cập nhật, mutation thất bại do CAS mismatch.
-- `preserveExpiry(true)`: thay thế nội dung nhưng giữ nguyên expiry hiện có (không âm thầm kéo dài hoặc bỏ thời hạn token).
-- `durability(MAJORITY)`: xác nhận mutation theo mức majority của cụm trước khi hoàn thành.
-- `replace(…)`: yêu cầu ID đã tồn tại; nếu token đã hết hạn thì không được tạo mới.
+- `cas(loaded.cas())`: if another worker updated the document, the mutation fails with a CAS mismatch.
+- `preserveExpiry(true)`: replaces content while preserving the existing expiry (does not silently extend or clear the token's lifetime).
+- `durability(MAJORITY)`: confirms the mutation at cluster majority before completing.
+- `replace(…)`: requires the ID to exist; if the token already expired, no new document is created.
 
-Dùng SDK trực tiếp đồng nghĩa đoạn code trên làm việc với `JsonObject` và **không tự chạy Spring Data converter, entity mapping hoặc các callback của Template**. Đừng trộn logic SDK và Template mà chưa xác định ai quản lý metadata `@Version` và expiry.
+Using the SDK directly means this code operates on `JsonObject` and **does not automatically run Spring Data converters, entity mappings, or Template callbacks**. Never mix SDK and Template logic without clearly defining who manages `@Version` and expiry metadata.
 
-### 7.1. Nếu một mutation thất bại thì sao?
+### 7.1. What If a Mutation Fails?
 
-| Tình huống | Biểu hiện có thể gặp | Hành động đúng |
+| Situation | Possible Symptoms | Right Action |
 | --- | --- | --- |
-| CAS không còn khớp | `CasMismatchException` ở SDK hoặc lỗi optimistic locking ở Spring Data | Đọc lại, kiểm tra state và quyết định retry có giới hạn |
-| Document đã hết hạn hoặc bị xóa | `DocumentNotFoundException`/lỗi not found tương ứng | Coi token không còn hợp lệ; không hồi sinh bằng upsert |
-| Không đạt durability đúng thời hạn | Lỗi durability hoặc timeout, có thể không chắc kết quả | Đối soát trạng thái trước khi retry; kiểm tra topology |
-| Tài khoản thiếu quyền vào collection | Lỗi quyền truy cập | Sửa RBAC ở môi trường hoặc quyền ứng dụng, không retry vô hạn |
-| Lỗi JSON/mapping | Lỗi giải mã hoặc dữ liệu không đúng schema | Kiểm tra payload/schema và chính sách migration |
+| CAS no longer matches | `CasMismatchException` in SDK or optimistic locking failure in Spring Data | Re-read, check state, and decide on bounded retry |
+| Document expired or deleted | `DocumentNotFoundException`/corresponding not-found error | Treat token as invalid; do not resurrect via upsert |
+| Durability not reached in time | Durability error or timeout, potentially ambiguous result | Reconcile state before retrying; inspect topology |
+| Account lacks collection permissions | Access permission error | Fix RBAC in environment or app permissions; do not retry forever |
+| JSON/mapping error | Decoding error or schema mismatch | Check payload/schema and migration policy |
 
-Tên exception cụ thể ở tầng Spring Data có thể khác sau khi dịch lỗi từ SDK. Phân biệt lỗi nghiệp vụ thông thường với lỗi hạ tầng, đồng thời ghi log vừa đủ để điều tra mà không làm lộ nội dung token.
+Exact exception names at the Spring Data layer may differ after error translation from the SDK. Distinguish normal business errors from infrastructure failures, and log enough context to investigate without leaking token contents.
 
-## 8. TTL, CAS và durability trong kịch bản thực tế
+## 8. TTL, CAS, and Durability in Real-World Scenarios
 
-### 8.1. Tạo đơn hàng mới
+### 8.1. Creating a New Order
 
-**Yêu cầu:** ID duy nhất, không tự hết hạn, cần xác nhận ghi theo majority.
+**Requirement:** Unique ID, does not auto-expire, requires majority write acknowledgment.
 
-Hướng triển khai:
+Implementation approach:
 
 ```java
 OrderDocument created = operations
@@ -544,49 +544,49 @@ OrderDocument created = operations
                 "order::1003", "customer::43", "NEW", 890_000L));
 ```
 
-Không gán TTL cho entity `OrderDocument` nếu quy trình lưu trữ đơn hàng cần giữ dài hạn. Sau khi tạo, `@Version` giúp lần cập nhật tiếp theo phát hiện xung đột CAS.
+Do not attach a TTL to `OrderDocument` if order retention rules require long-term storage. After creation, `@Version` enables subsequent updates to detect CAS conflicts.
 
-### 8.2. Cập nhật đơn hàng khi có hai nguồn ghi
+### 8.2. Updating an Order with Two Write Sources
 
-**Yêu cầu:** Nhân viên không được ghi đè kết quả thanh toán vừa được worker khác cập nhật.
+**Requirement:** Staff must not overwrite a payment result just updated by another worker.
 
-Hướng triển khai: `findById → kiểm tra state → save(entity có @Version)`. Nếu CAS conflict, đọc lại. Không thay `save` bằng `upsertById` khi chưa có chiến lược kiểm soát phiên bản.
+Implementation approach: `findById → check state → save(entity with @Version)`. On CAS conflict, re-read. Do not replace `save` with `upsertById` without a version-control strategy.
 
-### 8.3. Token thanh toán tạm
+### 8.3. Temporary Payment Token
 
-**Yêu cầu:** Hết hạn sau 15 phút; khi được dùng, giữ nguyên expiry và chống hai worker đồng thời xác nhận token.
+**Requirement:** Expires after 15 minutes; when redeemed, preserve expiry and prevent two workers from simultaneously confirming the token.
 
-Hướng triển khai: tạo token bằng `insertById + withExpiry`; khi cập nhật dùng SDK `replace` có `cas` và `preserveExpiry(true)`; cân nhắc majority nếu chính sách yêu cầu. Mặc dù CAS giúp tránh hai update thành công từ cùng bản đọc cũ, **thanh toán ngoài Couchbase vẫn cần idempotency** để tránh gọi cổng thanh toán hai lần.
+Implementation approach: create the token with `insertById + withExpiry`; on update use SDK `replace` with `cas` and `preserveExpiry(true)`; consider majority if policy demands it. Although CAS prevents two updates succeeding from the same stale read, **payments external to Couchbase still require idempotency** to avoid calling the payment gateway twice.
 
-### 8.4. Session kéo dài khi người dùng hoạt động
+### 8.4. Session Extended on User Activity
 
-**Yêu cầu:** Sau mỗi tương tác hợp lệ, gia hạn thêm 15 phút.
+**Requirement:** After each valid interaction, extend lifetime by another 15 minutes.
 
-Hướng triển khai: dùng chính sách sliding expiry tường minh thông qua mutation có expiry mới, `touch` hoặc `getAndTouch` khi phù hợp. Nếu đồng thời cần kiểm tra trạng thái và CAS, phải lựa chọn API có điều kiện đồng thời rõ ràng; không dùng `touch` như công cụ thay thế xác thực phiên.
+Implementation approach: use an explicit sliding expiry policy via a mutation with a new expiry, `touch`, or `getAndTouch` when appropriate. If state and CAS also need checking simultaneously, choose an API with clear concurrency conditions; do not use `touch` as a substitute for session authentication.
 
-### 8.5. Snapshot dữ liệu từ hệ thống nguồn
+### 8.5. Data Snapshots from a Source System
 
-**Yêu cầu:** Có thể tạo hoặc thay toàn bộ document, miễn là hệ thống nguồn nắm thẩm quyền.
+**Requirement:** Can create or replace the whole document, provided the source system is authoritative.
 
-Hướng triển khai: `upsertById` là lựa chọn có thể phù hợp, nhưng nếu có nguồn cập nhật khác cùng document, phải thiết kế conflict resolution hoặc CAS. Durability chỉ thay đổi mức xác nhận, không quyết định nguồn nào được quyền ghi đè.
+Implementation approach: `upsertById` can fit, though if another source also updates the same document, design conflict resolution or CAS. Durability only changes acknowledgment strength; it does not decide which source is allowed to overwrite.
 
-## 9. TTL không phải scan consistency và CAS không phải transaction
+## 9. TTL Is Not Scan Consistency and CAS Is Not a Transaction
 
-Một bộ lọc SQL++ như `WHERE state = "USED"` có thể đi qua Query Service và secondary index, trong khi `findById` truy cập KV theo ID. Sau khi mutation KV thành công, query SQL++ có thể chưa thấy document do index cập nhật bất đồng bộ. Khi cần mức nhìn thấy dữ liệu mới hơn, dùng scan consistency như `REQUEST_PLUS` theo API truy vấn có hỗ trợ.
+A SQL++ filter such as `WHERE state = "USED"` can go through the Query Service and secondary indexes, whereas `findById` accesses KV by ID. After a KV mutation succeeds, SQL++ queries may not see the document yet due to asynchronous index updates. When fresher visibility is needed, use scan consistency such as `REQUEST_PLUS` where supported by the query API.
 
-Tuy nhiên:
+However:
 
-- `REQUEST_PLUS` không ngăn một worker khác sửa document sau khi query hoàn tất.
-- CAS không bảo vệ điều kiện duy nhất trên toàn collection hay cập nhật nhiều document.
-- Durability không làm cho query SQL++ đồng bộ tức thì.
-- TTL không xóa các side effect đã gửi ra dịch vụ thanh toán hoặc hàng đợi.
-- Hai lệnh Template riêng lẻ không mặc nhiên có atomicity như một transaction nhiều document.
+- `REQUEST_PLUS` does not stop another worker from modifying the document after the query finishes.
+- CAS does not enforce collection-wide uniqueness or multi-document updates.
+- Durability does not make SQL++ queries immediately synchronous.
+- TTL does not undo side effects already sent to payment services or queues.
+- Two separate Template calls do not implicitly gain atomicity like a multi-document transaction.
 
-Khi quy trình “thanh toán đơn và giảm tồn kho” cần giữ bất biến xuyên nhiều document, cân nhắc Couchbase Transactions với retry và commit outcome phù hợp; CAS có thể vẫn hữu ích ở từng thao tác nhưng không thay thế transaction đó.
+When a workflow like "pay order and decrement inventory" must preserve cross-document invariants, consider Couchbase Transactions with appropriate retry and commit-outcome handling; CAS can still help on individual operations, but does not replace that transaction.
 
-## 10. Reactive API và các quyết định tương tự
+## 10. Reactive API and Similar Decisions
 
-`ReactiveCouchbaseOperations` có các fluent operation tương ứng nhưng terminal phát publisher của Reactor:
+`ReactiveCouchbaseOperations` exposes corresponding fluent operations whose terminals emit Reactor publishers:
 
 ```java
 import java.time.Duration;
@@ -612,85 +612,85 @@ public class ReactiveCheckoutTokenWriter {
 }
 ```
 
-`Mono<CheckoutToken>` không phải `CheckoutToken` trực tiếp. Thao tác xảy ra khi publisher được subscribe; nếu một publisher ghi được subscribe lặp mà không kiểm soát, lệnh insert có thể bị thực hiện nhiều lần với cùng ID. Không gọi `block()` trong event loop WebFlux để nhận giá trị đồng bộ.
+`Mono<CheckoutToken>` is not a `CheckoutToken` directly. The operation executes when the publisher is subscribed; if a write publisher is subscribed repeatedly without control, the insert command can run multiple times with the same ID. Never call `block()` on a WebFlux event loop to obtain a synchronous value.
 
-Khi dùng `Mono.timeout(…)`, chỉ giới hạn thời gian phía pipeline; đừng mặc định mutation ở Couchbase Server bị rollback. Retry reactive cũng cần giới hạn, idempotency và phân biệt CAS conflict, document hết hạn và timeout không chắc chắn như imperative API.
+When using `Mono.timeout(…)`, it only bounds pipeline wait time; do not assume the mutation on Couchbase Server is rolled back. Reactive retries also require bounds, idempotency, and distinguishing CAS conflicts, expired documents, and ambiguous timeouts just like the imperative API.
 
-## 11. Timeout và trạng thái kết quả không chắc chắn
+## 11. Timeouts and Ambiguous Outcome States
 
-Khi ghi durable, thao tác có thể phải chờ replication hoặc persistence. Client có thể timeout trong khi server đã nhận hoặc hoàn tất mutation. Một chuỗi sự kiện dễ gặp:
+For durable writes, operations may need to wait for replication or persistence. The client can time out while the server has already accepted or completed the mutation. A common sequence of events:
 
 ```text
-Client -> INSERT token::01 với MAJORITY -> Data Service
-                                           |
-                                           | mutation đã được chấp nhận
-                                           | đang xác nhận durable write
-Client <- timeout (không có xác nhận cuối cùng)
+Client -> INSERT token::01 with MAJORITY -> Data Service
+                                            |
+                                            | mutation accepted
+                                            | confirming durable write
+Client <- timeout (no final confirmation)
 
-Client retry INSERT token::01 -> có thể gặp ID đã tồn tại
+Client retries INSERT token::01 -> may hit ID already exists
 ```
 
-Lúc này không thể kết luận ngay “lần đầu thất bại” chỉ từ timeout; cũng không thể kết luận thành công nghiệp vụ chỉ từ ID trùng ở retry. Đọc lại trạng thái, đối chiếu idempotency key hoặc nguồn sự thật của nghiệp vụ rồi quyết định retry. Cần phân biệt timeout ambiguous và unambiguous theo loại exception mà SDK/Template cung cấp.
+At this point, you cannot immediately conclude "the first attempt failed" from the timeout alone; nor can you conclude business success solely from the duplicate ID on retry. Re-read state, check the idempotency key or business source of truth, and then decide on retrying. Distinguish ambiguous vs. unambiguous timeouts via exception types provided by the SDK/Template.
 
-Với CAS conflict, retry với **chính CAS cũ** thường vô ích; cần đọc lại và áp dụng logic mới. Với token đã hết hạn, việc tạo lại bằng upsert có thể vi phạm chính sách an toàn, nên phải báo không hợp lệ thay vì tự động hồi sinh.
+For CAS conflicts, retrying with **the exact same stale CAS** is usually pointless; re-read and re-apply business logic. For expired tokens, recreating them via upsert can violate security policies, so report invalid rather than silently resurrecting them.
 
-Durability mạnh hơn thường cần timeout phù hợp với workload và topology. Không tăng timeout vô hạn để che giấu cụm thiếu replica, disk chậm hoặc quá tải.
+Stronger durability generally needs timeouts suited to workload and topology. Do not raise timeouts indefinitely to mask a cluster with missing replicas, slow disks, or overload.
 
-## 12. Bảng quyết định và lỗi thường gặp
+## 12. Decision Table and Common Mistakes
 
-| Nhu cầu hoặc lỗi | Cơ chế/API nên xem | Điểm cần kiểm chứng |
+| Need or Error | Mechanism/API to Check | What to Verify |
 | --- | --- | --- |
-| Hai worker cùng sửa một đơn | `@Version` + `save` hoặc SDK CAS | Có lỗi khi CAS cũ; retry phải đọc lại |
-| Tạo mới nhưng trùng ID | `insertById` | Chặn ghi đè ngay tại server |
-| Cần thay document đang tồn tại và giữ expiry | `replace` với `preserveExpiry` | Có thể cần SDK/withOptions phù hợp |
-| Session tự biến mất | `@Document(expiry)`, `withExpiry`, bucket/collection `maxExpiry` | Quy tắc expiry thực tế, có mutation gia hạn hay không |
-| Token không được sống lại sau TTL | `replace`/CAS thay vì `upsert` tùy tiện | Nếu not found thì báo token không hợp lệ |
-| Ghi cần bảo vệ khi node lỗi | `withDurability` | Số replica, cấu hình cluster, mức ghi đĩa, latency |
-| Query không thấy thay đổi vừa ghi | SQL++ index/scan consistency | Thử KV theo ID hoặc `REQUEST_PLUS` |
-| Hai document phải cùng commit hoặc cùng rollback | Couchbase Transactions | Không dựa vào hai lời gọi KV độc lập |
-| Ghi timeout sau khi đã gửi request | Idempotency, audit, đối soát | Không mặc định server đã rollback |
-| Cập nhật nhiều lần không đúng TTL mong muốn | `preserveExpiry` hoặc đặt expiry mới rõ ràng | Chọn fixed-expiry hay sliding-expiry |
-| Dùng CAS như số version tăng dần | Sửa domain model | CAS là opaque token metadata |
-| Mức durability cao khiến p99 tăng | Theo dõi replication/disk/timeout | Chọn SLA và mức xác nhận tương thích |
+| Two workers edit the same order | `@Version` + `save` or SDK CAS | Fails on stale CAS; retry must re-read |
+| Create new but duplicate ID | `insertById` | Blocks overwrite directly at server |
+| Must replace existing document and preserve expiry | `replace` with `preserveExpiry` | May require SDK/appropriate `withOptions` |
+| Session disappears unexpectedly | `@Document(expiry)`, `withExpiry`, bucket/collection `maxExpiry` | Actual expiry rules, whether any mutation refreshes it |
+| Token must not revive after TTL | `replace`/CAS instead of arbitrary `upsert` | If not found, report invalid token |
+| Write needs protection against node failure | `withDurability` | Replica count, cluster config, disk tier, latency |
+| Query misses newly written change | SQL++ index/scan consistency | Try KV by ID or `REQUEST_PLUS` |
+| Two documents must commit or roll back together | Couchbase Transactions | Do not rely on two independent KV calls |
+| Write times out after sending request | Idempotency, audit, reconciliation | Do not assume server rolled back |
+| Repeated updates have wrong TTL | `preserveExpiry` or explicit new expiry | Choose fixed-expiry vs. sliding-expiry |
+| Using CAS as an incrementing version number | Fix domain model | CAS is opaque metadata token |
+| High durability pushes p99 up | Monitor replication/disk/timeouts | Choose compatible SLA and acknowledgment level |
 
-**Quan sát vận hành:** ghi metric theo loại mutation (insert, upsert, replace), latency p50/p95/p99, lỗi CAS, lỗi document not found, số timeout không rõ kết quả, mức durability, số mutation có TTL và tỉ lệ retry. Kết nối trace nên gắn document ID đã được xử lý an toàn, scope/collection và operation type; tránh log token, dữ liệu thanh toán hoặc thông tin nhạy cảm.
+**Operational observability:** track metrics by mutation type (insert, upsert, replace), p50/p95/p99 latencies, CAS errors, document-not-found errors, ambiguous timeout counts, durability levels, TTL-enabled mutation counts, and retry rates. Traces should safely attach document ID, scope/collection, and operation type; avoid logging tokens, payment payloads, or sensitive information.
 
-## 13. Bài thực hành có kiểm chứng
+## 13. Verified Hands-On Lab
 
-Chuẩn bị Couchbase Server với bucket `appdata`, scope `commerce` và hai collection `orders`, `checkout_tokens`. Chỉ dùng dữ liệu thử nghiệm.
+Prepare Couchbase Server with bucket `appdata`, scope `commerce`, and collections `orders` and `checkout_tokens`. Use test data only.
 
-1. **Entity:** Tạo `OrderDocument` có `@Version` và `CheckoutToken` có `@Document(expiry = 900)`. Kiểm tra Spring Data mapping đúng collection.
-2. **CAS cơ bản:** Insert `order::lab-01`, đọc từ hai luồng cùng lúc; mỗi luồng sửa trạng thái và gọi `save`. Ghi nhận chỉ một mutation dùng CAS cũ có thể thành công.
-3. **Retry:** Thiết kế `markPaidWithRetry` đọc lại entity sau xung đột. Chứng minh retry không ghi đè trạng thái đã chuyển sang một giá trị không hợp lệ.
-4. **TTL:** Insert `checkout::lab-01` với `withExpiry(Duration.ofSeconds(30))` và quan sát sau khi hết hạn. Không dùng document sản xuất để thử expiry ngắn.
-5. **Preserve expiry:** Với SDK, đọc token, cập nhật trường `state` bằng `ReplaceOptions.cas(…).preserveExpiry(true)` và xác minh hạn dùng không bị gia hạn.
-6. **Sliding expiry:** Thử `touch`/`getAndTouch` trên token thử nghiệm và ghi lại thời điểm expiry mới; so sánh với fixed expiry.
-7. **Durability:** So sánh latency của `NONE` và `MAJORITY` khi cấu hình cluster đủ replica; nếu có disk-backed bucket, quan sát thêm `MAJORITY_AND_PERSIST_TO_ACTIVE` theo khả năng môi trường.
-8. **Kết hợp:** Insert token dùng `withExpiry(…).withDurability(…).one(token)`; kiểm tra thứ tự fluent theo IDE/Javadoc và đọc lại document.
-9. **Timeout:** Mô phỏng delay hoặc sự cố mạng trên môi trường kiểm thử; phân biệt timeout với CAS mismatch và document not found. Đề xuất cách đối soát kết quả.
-10. **Kiến trúc:** Mô tả vì sao các cơ chế trên không thay thế Couchbase Transactions khi cập nhật đồng thời đơn hàng và tồn kho.
+1. **Entities:** Create `OrderDocument` with `@Version` and `CheckoutToken` with `@Document(expiry = 900)`. Verify Spring Data maps to the right collections.
+2. **Basic CAS:** Insert `order::lab-01`, read from two threads concurrently; each thread modifies status and calls `save`. Observe that only one mutation using the old CAS can succeed.
+3. **Retry:** Design `markPaidWithRetry` to re-read the entity after conflict. Prove the retry does not overwrite a status that has already transitioned to an invalid state.
+4. **TTL:** Insert `checkout::lab-01` with `withExpiry(Duration.ofSeconds(30))` and observe after expiration. Never use production documents to test short expiries.
+5. **Preserve expiry:** Using the SDK, read the token, update the `state` field with `ReplaceOptions.cas(…).preserveExpiry(true)`, and verify the expiration deadline was not extended.
+6. **Sliding expiry:** Try `touch`/`getAndTouch` on a test token and record the new expiration time; compare with fixed expiry.
+7. **Durability:** Compare latencies of `NONE` and `MAJORITY` when the cluster has sufficient replicas; if using a disk-backed bucket, also observe `MAJORITY_AND_PERSIST_TO_ACTIVE` as environment permits.
+8. **Combination:** Insert a token using `withExpiry(…).withDurability(…).one(token)`; check fluent ordering via IDE/Javadoc and read back the document.
+9. **Timeouts:** Simulate delay or network failure in a test environment; distinguish timeout from CAS mismatch and document not found. Propose a result reconciliation method.
+10. **Architecture:** Describe why the mechanisms above do not replace Couchbase Transactions when concurrently updating an order and inventory.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- CAS là gì, lấy từ đâu, và tại sao không nên tự gán một số version?
-- Một lần `upsertById` có thể ghi đè thay đổi của worker khác dù đã bật `MAJORITY` không? Vì sao?
-- TTL được lưu ở JSON hay metadata? Vì sao document có thể hết hạn sau khi được đọc nhưng trước khi replace?
-- Fixed expiry khác sliding expiry như thế nào?
-- `preserveExpiry(true)` giải quyết vấn đề gì khi replace document?
-- `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY` khác nhau ở điều kiện xác nhận nào?
-- Vì sao timeout của durable write có thể cần đối soát thay vì retry mù?
-- CAS, durability và `REQUEST_PLUS` có thể thay thế transaction cập nhật hai document không?
-- Khi dùng `ReactiveCouchbaseOperations`, tại sao cần kiểm soát số lần subscribe của một publisher ghi?
+- What is CAS, where does it come from, and why should you not manually assign a version number?
+- Can an `upsertById` call overwrite another worker's change even with `MAJORITY` enabled? Why?
+- Is TTL stored in JSON or metadata? Why can a document expire after being read but before `replace`?
+- How does fixed expiry differ from sliding expiry?
+- What problem does `preserveExpiry(true)` solve when replacing a document?
+- On what acknowledgment conditions do `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, and `PERSIST_TO_MAJORITY` differ?
+- Why might a durable write timeout require reconciliation instead of blind retries?
+- Can CAS, durability, and `REQUEST_PLUS` replace a transaction updating two documents?
+- When using `ReactiveCouchbaseOperations`, why must you control how many times a write publisher is subscribed?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
-- [Spring Data Couchbase — Modeling entities, expiry và optimistic locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html).
+- [Spring Data Couchbase — Modeling entities, expiry, and optimistic locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html).
 - [Spring Data Couchbase Javadoc — ExecutableInsertByIdOperation](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableInsertByIdOperation.html).
 - [Spring Data Couchbase Javadoc — ExecutableReplaceByIdOperation](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ExecutableReplaceByIdOperation.html).
-- [Spring Data Couchbase Javadoc — WithExpiry và WithDurability](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/support/package-summary.html).
+- [Spring Data Couchbase Javadoc — WithExpiry and WithDurability](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/support/package-summary.html).
 - [Couchbase Java SDK — KV operations, CAS, TTL, durability](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
-- [Couchbase Java SDK — Durability và expiry](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html).
+- [Couchbase Java SDK — Durability and expiry](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html).
 - [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html).
 
-> **Ranh giới phiên bản:** Các ví dụ diễn đạt API phổ biến của Spring Data Couchbase/Couchbase Java SDK hiện đại. Trước khi tích hợp, cần đối chiếu Javadoc của phiên bản dependency đang khóa, cấu hình `maxExpiry` và durability của cluster, đồng thời kiểm thử tích hợp điều kiện CAS/expiry/timeout trên môi trường đại diện. Bài được hoàn thành ở bước viết Markdown (STEP 4); quy trình QA học thuật chuyên sâu diễn ra ở STEP 6.
+> **Version boundary:** Examples express common APIs of modern Spring Data Couchbase/Couchbase Java SDK. Before integrating, cross-check the Javadoc of your locked dependency version, cluster `maxExpiry` and durability settings, and run integration tests for CAS/expiry/timeout conditions in a representative environment. This lesson was completed at the Markdown authoring step (STEP 4); deep academic QA takes place in STEP 6.

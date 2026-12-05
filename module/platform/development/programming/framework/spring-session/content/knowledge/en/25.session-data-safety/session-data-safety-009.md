@@ -1,69 +1,69 @@
-# Tối thiểu hóa dữ liệu cá nhân và thời gian giữ lại
+# Minimizing Personal Data and Retention Duration
 
-Spring Session giúp ứng dụng Servlet hoặc WebFlux lưu trạng thái phiên ở một kho dữ liệu dùng chung như Redis hoặc JDBC. Vì session có thể chứa thông tin xác thực, tùy chọn người dùng và trạng thái nghiệp vụ tạm thời, kho session cũng là nơi lưu dữ liệu cá nhân cần được quản lý vòng đời. Một session còn tồn tại sau khi người dùng đã rời ứng dụng, một attribute không còn cần thiết hoặc một bản backup cũ vẫn có thể làm tăng phạm vi dữ liệu bị lộ.
+Spring Session enables Servlet or WebFlux applications to store session state in a shared store such as Redis or JDBC. Because sessions can hold authentication details, user preferences, and temporary business state, the session store also holds personal data requiring lifecycle governance. A session lingering after a user leaves the application, an attribute that is no longer needed, or an old backup still expands the scope of exposed data.
 
-Nguyên tắc thiết kế là chỉ lưu thông tin thật sự cần cho các request tiếp theo, giữ trong thời gian ngắn nhất đáp ứng nghiệp vụ, và bảo đảm dữ liệu được xóa hoặc không còn được sử dụng sau khi hết hạn. Spring Session cung cấp cơ chế timeout và lưu/xóa phiên; ứng dụng vẫn phải quyết định dữ liệu nào được đưa vào session, khi nào xóa attribute, cách quản lý backup, log, remember-me và các bản sao dữ liệu khác.
+The design principle is storing only information genuinely needed for subsequent requests, retaining it for the shortest duration satisfying business needs, and ensuring data is deleted or no longer usable once expired. Spring Session provides timeouts and session save/delete mechanisms; the application must still decide which data enters the session, when to remove attributes, and how to govern backups, logs, remember-me credentials, and other data copies.
 
-## 1. Session không phải hồ sơ người dùng
+## 1. A Session Is Not a User Profile
 
-Session là trạng thái tạm thời gắn với một lần sử dụng ứng dụng. Nó thường phục vụ các mục đích như:
+A session is temporary state bound to a usage interval of the application. It typically serves purposes such as:
 
-- Giữ `SecurityContext` hoặc trạng thái xác thực cần thiết giữa các request.
-- Giữ mã tham chiếu tới giỏ hàng, quy trình đang thực hiện hoặc bản nháp ngắn hạn.
-- Giữ lựa chọn giao diện hoặc ngôn ngữ trong phạm vi phiên.
-- Giữ một nonce hoặc dữ liệu chống CSRF theo cơ chế bảo mật của framework.
-- Ghi nhận bước hiện tại của một quy trình nhiều request.
+- Holding the `SecurityContext` or authentication state needed across requests.
+- Holding a reference ID to a shopping cart, active workflow, or short-lived draft.
+- Holding UI or language preferences within the session scope.
+- Holding a nonce or anti-CSRF data per framework security mechanisms.
+- Tracking the current step of a multi-request workflow.
 
-Session không nên trở thành bản sao đầy đủ của hồ sơ người dùng, cơ sở dữ liệu nghiệp vụ hoặc kho lưu trữ lâu dài. Nếu một request cần địa chỉ, số điện thoại hoặc thông tin hồ sơ, thường chỉ cần lưu `userId` trong session rồi tải dữ liệu cần thiết từ service có kiểm tra quyền.
+Sessions should never become full copies of user profiles, business databases, or long-term storage. If a request needs an address, phone number, or profile details, it is usually sufficient to store `userId` in the session and load needed fields from an access-checked service.
 
-Ví dụ, thay vì lưu toàn bộ đối tượng người dùng:
+For example, instead of storing the entire user object:
 
 ```java
-// Tránh đưa toàn bộ hồ sơ cá nhân vào session
+// Avoid placing the entire personal profile into the session
 session.setAttribute("user", userEntity);
 
-// Ưu tiên lưu một định danh tối thiểu khi cần tra cứu lại
+// Prefer storing a minimal identifier when re-lookup is needed
 session.setAttribute("userId", userId);
 ```
 
-`userId` vẫn có thể là dữ liệu cá nhân nếu có thể liên kết với một cá nhân. Tuy nhiên, lưu một định danh nội bộ thường giảm lượng dữ liệu, tránh lưu bản sao các trường không cần thiết và giảm rủi ro serialization của entity lớn.
+`userId` can still qualify as personal data if linkable to an individual. However, storing an internal identifier generally reduces data volume, avoids duplicating unneeded fields, and lowers serialization risk from large entities.
 
-## 2. Lập danh mục session attributes trước khi lưu
+## 2. Inventory Session Attributes Before Storing Them
 
-Hãy liệt kê từng attribute và trả lời bốn câu hỏi: mục đích là gì, request nào cần nó, dữ liệu có nhạy cảm không, và khi nào có thể xóa?
+List every attribute and answer four questions: what is its purpose, which requests need it, is the data sensitive, and when can it be deleted?
 
-| Attribute | Có thể cần lưu? | Cách giảm dữ liệu và thời gian giữ |
+| Attribute | Worth Storing? | How to Minimize Data and Retention |
 |---|---|---|
-| `SecurityContext` | Có, nếu dùng session-based authentication | Chỉ lưu thông tin xác thực cần thiết; đặt timeout phù hợp và invalidate khi logout |
-| `userId` | Có thể | Dùng ID nội bộ; tải hồ sơ từ nguồn chính khi cần |
-| `cartId` | Thường phù hợp | Lưu mã tham chiếu; giỏ hàng và thời hạn của nó thuộc kho nghiệp vụ |
-| `cart` chứa toàn bộ sản phẩm/giá | Thường không cần | Lưu `cartId`; đọc nội dung giỏ hàng từ service |
-| `email`, số điện thoại, địa chỉ | Chỉ khi có nhu cầu rõ ràng | Tránh sao chép; nếu thật sự cần, xóa ngay khi bước nghiệp vụ kết thúc |
-| Mật khẩu, OTP, access token bí mật | Không nên | Chỉ giữ trong luồng xác thực cần thiết; không lưu vào session lâu dài hoặc log |
-| Dữ liệu thẻ thanh toán, CVV | Không | Dùng nhà cung cấp thanh toán và token tham chiếu phù hợp |
-| Entity ORM và lazy collections | Tránh | Chuyển thành DTO nhỏ hoặc ID |
-| Kết quả tra cứu lớn | Thường không | Cache riêng có TTL và giới hạn kích thước nếu thực sự cần |
+| `SecurityContext` | Yes, if using session-based authentication | Store only essential auth info; set proper timeout and invalidate on logout |
+| `userId` | Possibly | Use internal ID; load profile from primary source when needed |
+| `cartId` | Often suitable | Store reference ID; cart contents and expiry belong in the business store |
+| `cart` with full items/prices | Usually unnecessary | Store `cartId`; fetch cart contents from the service |
+| `email`, phone number, address | Only with clear necessity | Avoid duplicating; if truly needed, remove as soon as the business step finishes |
+| Passwords, OTPs, secret access tokens | Should not | Keep only inside the required auth flow; never persist long-term in sessions or logs |
+| Payment card data, CVV | No | Use payment providers and appropriate reference tokens |
+| ORM entities and lazy collections | Avoid | Convert to small DTOs or IDs |
+| Large lookup results | Usually not | Use a separate cache with TTL and size limits if genuinely needed |
 
-Không phải mọi dữ liệu gắn với tài khoản đều cần có trong session. Đừng lưu một giá trị chỉ vì việc truy cập nó trong controller sẽ tiện hơn. Mỗi attribute làm tăng kích thước session, chi phí serialize/deserialize, dung lượng Redis/JDBC và phạm vi ảnh hưởng khi dữ liệu bị truy cập trái phép.
+Not every piece of account-related data belongs in the session. Never store a value merely because accessing it in a controller feels convenient. Every attribute increases session size, serialization/deserialization cost, Redis/JDBC capacity, and blast radius upon unauthorized access.
 
-## 3. Không lưu bí mật hoặc dữ liệu nhạy cảm không cần thiết
+## 3. Do Not Store Unnecessary Secrets or Sensitive Data
 
-Tránh lưu các dữ liệu sau trong session trừ khi có một yêu cầu kỹ thuật cụ thể, thời gian tồn tại ngắn và biện pháp bảo vệ đã được đánh giá:
+Avoid storing the following in sessions unless there is a concrete technical requirement, short lifespan, and evaluated safeguards:
 
-- Mật khẩu dạng rõ, password hash hoặc câu trả lời bảo mật.
-- OTP, mã khôi phục, mã xác minh một lần sau khi đã dùng.
-- Access token/refresh token của hệ thống khác nếu không cần cho request kế tiếp.
-- Số thẻ thanh toán đầy đủ, CVV hoặc dữ liệu xác thực thanh toán.
-- Nội dung giấy tờ định danh, dữ liệu tài chính hoặc sức khỏe không cần cho luồng hiện tại.
-- Toàn bộ hồ sơ người dùng hoặc bản sao dữ liệu từ hệ thống nguồn.
+- Plaintext passwords, password hashes, or security-question answers.
+- OTPs, recovery codes, or one-time verification codes after they have been consumed.
+- Third-party access/refresh tokens when not required for the next request.
+- Full payment card numbers, CVVs, or payment authentication data.
+- Identity document contents, financial records, or health data unneeded for the active flow.
+- Entire user profiles or replicated copies from authoritative systems.
 
-Nếu ứng dụng phải giữ credential để gọi một hệ thống khác, hãy dùng một kho bí mật hoặc token store có kiểm soát quyền, mã hóa và khả năng thu hồi. Session có thể chỉ giữ một handle hoặc ID tham chiếu. Không đưa bí mật vào cookie session ID; cookie nên chứa một định danh ngẫu nhiên khó đoán, còn trạng thái được lưu phía server.
+If the application must hold credentials to call another system, use a secrets store or token store with access control, encryption, and revocation capability. The session can hold only a handle or reference ID. Never put secrets inside the session ID cookie; the cookie should hold an unpredictable random identifier while state stays server-side.
 
-`HttpOnly`, `Secure` và `SameSite` bảo vệ một số khía cạnh của cookie session ID. Chúng không mã hóa các attributes trong Redis/JDBC và không làm dữ liệu cá nhân trong session tự an toàn. Bảo vệ kho dữ liệu và giảm dữ liệu lưu vẫn là yêu cầu riêng.
+`HttpOnly`, `Secure`, and `SameSite` protect specific aspects of the session ID cookie. They do not encrypt attributes inside Redis/JDBC and do not automatically make personal data inside the session safe. Protecting the backing store and minimizing stored data remain separate requirements.
 
-## 4. Lưu DTO nhỏ và ổn định
+## 4. Store Small, Stable DTOs
 
-Khi cần lưu trạng thái tạm thời, hãy tạo DTO chỉ chứa trường cần thiết:
+When temporary state must be stored, define a DTO containing only required fields:
 
 ```java
 public record CheckoutSessionState(
@@ -74,7 +74,7 @@ public record CheckoutSessionState(
 }
 ```
 
-Ví dụ đặt attribute:
+Example setting the attribute:
 
 ```java
 session.setAttribute("checkoutState", new CheckoutSessionState(
@@ -84,79 +84,79 @@ session.setAttribute("checkoutState", new CheckoutSessionState(
         Instant.now().getEpochSecond()));
 ```
 
-Không đưa tên, địa chỉ, email và toàn bộ nội dung đơn hàng vào DTO nếu bước hiện tại chỉ cần `checkoutId` và `currentStep`. Khi cần hiển thị thông tin, tải lại dữ liệu từ nguồn nghiệp vụ với kiểm tra chủ sở hữu và quyền truy cập.
+Do not put names, addresses, emails, and full order contents into the DTO if the current step needs only `checkoutId` and `currentStep`. When displaying information, reload data from the business source with ownership and authorization checks.
 
-DTO session nên có schema ổn định giữa các instance đang chạy. Nếu thay đổi class hoặc serializer, kiểm thử tương thích dữ liệu trong giai đoạn rolling deployment. Dữ liệu session cũ có thể tồn tại đến hết TTL, vì vậy không xóa class/field ngay khi phiên bản mới được triển khai nếu instance cũ hoặc session cũ còn cần đọc chúng.
+Session DTOs should keep stable schemas across running instances. When changing classes or serializers, test data compatibility during rolling deployments. Old session data may survive until its TTL expires, so do not delete classes/fields the moment a new version ships if old instances or old sessions still need to read them.
 
-## 5. Đặt thời hạn session theo mục đích
+## 5. Set Purpose-Appropriate Session Lifetimes
 
-Spring Session quản lý thời gian không hoạt động tối đa của phiên thông qua `maxInactiveInterval`. Với Servlet API, ứng dụng có thể đặt timeout theo giây:
+Spring Session manages maximum inactivity duration via `maxInactiveInterval`. With the Servlet API, applications can set timeout in seconds:
 
 ```java
 HttpSession session = request.getSession();
-session.setMaxInactiveInterval(20 * 60); // 20 phút không hoạt động
+session.setMaxInactiveInterval(20 * 60); // 20 minutes of inactivity
 ```
 
-Khi dùng Spring Session, giá trị này được repository sử dụng để xác định thời điểm hết hạn. Với cấu hình Spring Boot, có thể đặt timeout mặc định cho session theo property của phiên bản đang dùng, thường là `spring.session.timeout` hoặc cấu hình tương ứng do starter cung cấp. Hãy kiểm tra configuration metadata của đúng dòng Boot/Spring Session.
+With Spring Session, the repository uses this value to compute expiration time. In Spring Boot configuration, a default session timeout can be set via your version's property, commonly `spring.session.timeout` or the corresponding starter configuration. Check configuration metadata for your exact Boot/Spring Session release.
 
-Không chọn một timeout quá dài chỉ để tránh người dùng phải đăng nhập lại. Hãy cân nhắc:
+Do not pick an excessively long timeout just to avoid users having to sign in again. Weigh:
 
-- Độ nhạy cảm của dữ liệu và quyền trong session.
-- Mức độ rủi ro nếu thiết bị bị mất hoặc cookie bị đánh cắp.
-- Thời gian trung bình người dùng cần để hoàn tất quy trình.
-- Có remember-me hoặc cơ chế xác thực lại hay không.
-- Có yêu cầu timeout riêng cho tài khoản quản trị hoặc thao tác nhạy cảm hay không.
+- Sensitivity of data and privileges in the session.
+- Risk level if a device is lost or a cookie is stolen.
+- Average time users need to complete workflows.
+- Whether remember-me or re-authentication flows exist.
+- Whether stricter timeouts are needed for admin accounts or sensitive operations.
 
-Một ứng dụng có thể dùng timeout mặc định 20 phút cho session thông thường, timeout ngắn hơn cho luồng quản trị và yêu cầu xác thực lại trước khi đổi mật khẩu hoặc xác nhận thanh toán. Con số cụ thể cần dựa trên threat model và yêu cầu sản phẩm, không có một giá trị đúng cho mọi ứng dụng.
+An application might use a 20-minute default timeout for regular sessions, a shorter timeout for admin workflows, and require re-authentication before password changes or payment confirmation. Specific numbers must derive from the threat model and product needs; no single value fits every application.
 
-## 6. Session timeout khác cookie Max-Age
+## 6. Session Timeout Differs from Cookie Max-Age
 
-Thời hạn server-side và thời hạn cookie trình duyệt là hai cơ chế riêng:
+Server-side lifetime and browser cookie lifetime are two distinct mechanisms:
 
-| Cơ chế | Nơi áp dụng | Ý nghĩa |
+| Mechanism | Where Applied | Meaning |
 |---|---|---|
-| `maxInactiveInterval` | Spring Session/repository | Phiên không còn hợp lệ sau thời gian không hoạt động |
-| Cookie `Max-Age`/`Expires` | Trình duyệt | Thời gian trình duyệt giữ và gửi session ID |
-| Remember-me validity | Spring Security | Thời hạn credential dài hạn có thể xác thực lại người dùng |
-| TTL của attribute riêng | Logic ứng dụng | Thời gian một attribute cụ thể được phép sử dụng |
+| `maxInactiveInterval` | Spring Session/repository | Session becomes invalid after an inactivity period |
+| Cookie `Max-Age`/`Expires` | Browser | How long the browser retains and sends the session ID |
+| Remember-me validity | Spring Security | Lifetime of long-lived credentials able to re-authenticate users |
+| Per-attribute TTL | Application logic | How long a specific attribute remains valid for use |
 
-Session cookie không có `Max-Age` thường là cookie theo phiên trình duyệt, nhưng điều đó không làm session server-side tự hết hạn khi trình duyệt đóng. Session có thể còn trong Redis/JDBC cho tới khi timeout hoặc bị invalidate. Ngược lại, cookie có thể còn trong browser sau khi session đã hết hạn; server vẫn phải từ chối ID cũ.
+A session cookie without `Max-Age` is normally a browser-session cookie, yet that does not automatically expire the server-side session when the browser closes. The session may remain in Redis/JDBC until timeout or invalidation. Conversely, a cookie may persist in the browser after the server session expires; the server must still reject the old ID.
 
-Không đặt cookie Max-Age bằng nhiều ngày rồi cho rằng session có thời hạn tương ứng. Cũng không coi remember-me cookie là session cookie. Remember-me có thể tạo một session mới sau khi session cũ hết hạn và cần chính sách riêng về thời hạn, thu hồi và bảo vệ.
+Do not set cookie Max-Age to several days and assume the server session lives just as long. Likewise, do not treat remember-me cookies as session cookies. Remember-me can mint a new session after the old session expires and requires its own lifetime, revocation, and protection policies.
 
-## 7. TTL và cleanup trong Redis
+## 7. TTL and Cleanup in Redis
 
-Với Redis repository, Spring Session lưu dữ liệu session dưới dạng các key/hash theo namespace và áp dụng TTL để quản lý vòng đời. Khi session được truy cập, last-access time và thời hạn có thể được cập nhật theo repository. Với một số triển khai indexed, repository giữ thêm expiration marker và sorted set để hỗ trợ xử lý sự kiện hết hạn.
+With the Redis repository, Spring Session stores session data as namespaced keys/hashes and applies TTLs to manage lifecycles. When a session is accessed, last-access time and expiration may be updated per repository behavior. In some indexed implementations, the repository maintains additional expiration markers and sorted sets to support expiration event handling.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Session hết hạn logic khi vượt `maxInactiveInterval`.
-- TTL của key Redis là cơ chế giúp Redis dọn dữ liệu vật lý.
-- Một số key phụ trợ có thể có thời gian tồn tại hoặc cleanup riêng để hỗ trợ event.
-- Expiration notification có thể đến trễ; không dùng thời điểm xóa vật lý làm căn cứ duy nhất cho authorization.
-- Namespace giúp tách session giữa ứng dụng/môi trường, nhưng không thay thế ACL và phân quyền Redis.
+- Sessions expire logically once `maxInactiveInterval` is exceeded.
+- Redis key TTLs let Redis physically reclaim expired data.
+- Auxiliary keys may carry separate lifetimes or cleanup schedules to support events.
+- Expiration notifications can arrive late; never rely on physical deletion timing as the sole basis for authorization.
+- Namespaces separate sessions between apps/environments, yet do not replace Redis ACLs and access control.
 
-Không tự đặt TTL cho key session bằng lệnh Redis riêng nếu không hiểu cấu trúc repository. Thao tác thủ công có thể làm hash, expiration marker, index và event không còn nhất quán. Hãy dùng API Spring Session hoặc cơ chế cleanup được hỗ trợ.
+Do not manually alter TTLs on session keys using raw Redis commands unless you understand repository internals. Manual edits can desynchronize hashes, expiration markers, indexes, and events. Use Spring Session APIs or supported cleanup mechanisms.
 
-Với Redis managed hoặc cluster, xác minh persistence, replication, keyspace notifications và chính sách eviction. Nếu Redis bị cấu hình eviction theo memory pressure, session có thể biến mất sớm hơn timeout dự kiến. Đó là hành vi khác với retention policy có chủ đích và cần được theo dõi.
+With managed Redis or Redis Cluster, verify persistence, replication, keyspace notifications, and eviction policies. If Redis is configured to evict under memory pressure, sessions can vanish earlier than the intended timeout. That behaves differently from intentional retention policies and must be monitored.
 
-## 8. Cleanup trong JDBC và thời điểm xóa vật lý
+## 8. Cleanup in JDBC and Physical Deletion Timing
 
-Với JDBC repository, session metadata thường nằm trong bảng `SPRING_SESSION`, attributes nằm trong `SPRING_SESSION_ATTRIBUTES`. `EXPIRY_TIME` biểu diễn thời điểm hết hạn logic. Một cleanup task định kỳ xóa các hàng đã hết hạn; thời điểm cleanup chạy phụ thuộc lịch, tải database và cấu hình repository.
+With the JDBC repository, session metadata typically resides in `SPRING_SESSION`, and attributes reside in `SPRING_SESSION_ATTRIBUTES`. `EXPIRY_TIME` represents logical expiration. A periodic cleanup task deletes expired rows; exact deletion timing depends on schedules, database load, and repository configuration.
 
-Điều đó có nghĩa:
+This means:
 
-- Một session có thể đã hết hạn logic nhưng hàng vật lý vẫn tồn tại tạm thời.
-- Truy vấn `findById` phải không khôi phục phiên đã hết hạn chỉ vì hàng chưa bị cleanup.
-- Bảng attributes cần được xóa cùng session theo khóa ngoại/cascade hoặc logic repository.
-- Cleanup quá thưa làm tăng dung lượng lưu trữ và thời gian giữ dữ liệu vật lý.
-- Cleanup quá thường xuyên có thể tăng tải, lock và I/O trên database.
+- A session may already be logically expired while its physical row temporarily remains.
+- `findById` queries must never restore an expired session just because the row has not been cleaned up yet.
+- Attribute rows must be deleted alongside the session via foreign-key cascades or repository logic.
+- Infrequent cleanup increases storage usage and physical data retention duration.
+- Overly frequent cleanup can add database load, locks, and I/O contention.
 
-Trong production, dùng migration để quản lý schema/index và theo dõi số hàng hết hạn, thời gian cleanup và dung lượng bảng. Không chạy `DELETE` tùy tiện trên bảng session khi ứng dụng đang hoạt động; xóa ngoài repository có thể bỏ qua event hoặc quan hệ phụ trợ cần thiết.
+In production, use migrations to manage schemas/indexes and monitor expired row counts, cleanup durations, and table sizes. Do not run ad-hoc `DELETE` statements on session tables while the application runs; out-of-band deletes can bypass required events or auxiliary relationships.
 
-## 9. Xóa attribute ngay khi không còn cần
+## 9. Remove Attributes as Soon as They Are No Longer Needed
 
-Không phải mọi dữ liệu đều cần giữ tới khi cả session hết hạn. Khi người dùng hoàn tất một bước, dữ liệu tạm thời có thể được xóa ngay:
+Not all data needs to live until the entire session expires. Once a user finishes a step, temporary data can be deleted immediately:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -166,24 +166,24 @@ if (session != null) {
 }
 ```
 
-`getSession(false)` tránh tạo một session mới chỉ để xóa attribute. Với WebFlux, dùng `WebSession.getAttributes().remove(...)` và để WebSession lifecycle lưu thay đổi theo reactive chain; nếu cần xác nhận lưu xong trước bước tiếp theo, compose `session.save()` vào publisher.
+`getSession(false)` avoids creating a brand-new session just to remove attributes. In WebFlux, use `WebSession.getAttributes().remove(...)` and let the WebSession lifecycle persist changes along the reactive chain; if persistence must be confirmed before the next step, compose `session.save()` into the publisher.
 
-Các thời điểm nên xóa dữ liệu tạm:
+Moments when temporary data should be deleted:
 
-- Sau khi OTP đã được xác minh hoặc hết hiệu lực.
-- Sau khi quy trình checkout hoàn tất hoặc bị hủy.
-- Sau khi người dùng đổi tài khoản hoặc tenant.
-- Sau khi quyền truy cập tạm thời được cấp và sử dụng xong.
-- Sau khi một bản nháp được chuyển sang nguồn lưu trữ nghiệp vụ chính.
-- Khi logout hoặc session bị thu hồi.
+- After an OTP is verified or expires.
+- After a checkout flow completes or is canceled.
+- After a user switches accounts or tenants.
+- After temporary elevated access is granted and consumed.
+- After a draft is committed to the authoritative business store.
+- Upon logout or session revocation.
 
-Khi xóa một attribute, cần xác nhận repository thực sự ghi thao tác remove. Với `SaveMode.ON_SET_ATTRIBUTE`, thay đổi qua API session được theo dõi; nếu attribute là object mutable, thay đổi nội dung object mà không gọi lại `setAttribute` có thể không được nhận diện là thay đổi. Đối với dữ liệu nhạy cảm, hãy dùng `removeAttribute` và kiểm thử đọc lại từ repository.
+When removing an attribute, verify the repository actually persists the removal. Under `SaveMode.ON_SET_ATTRIBUTE`, mutations via the session API are tracked; if an attribute is a mutable object, mutating it internally without calling `setAttribute` again may go undetected. For sensitive data, use `removeAttribute` and test reading back from the repository.
 
-## 10. TTL riêng cho từng attribute
+## 10. Individual TTLs per Attribute
 
-Spring Session thường áp dụng timeout cho toàn bộ session, không cung cấp một TTL độc lập tự động cho mọi attribute. Nếu một attribute chỉ có hiệu lực trong vài phút nhưng session sống lâu hơn, ứng dụng cần quản lý thời hạn riêng.
+Spring Session normally applies timeouts to the entire session and does not provide automatic independent TTLs for every attribute. When an attribute should stay valid for only a few minutes while the session lives longer, the application must manage its expiration explicitly.
 
-Một cách là lưu envelope chứa dữ liệu và thời điểm hết hạn:
+One approach is storing an envelope containing the data and expiration timestamp:
 
 ```java
 public record ExpiringValue<T>(T value, Instant expiresAt)
@@ -191,7 +191,7 @@ public record ExpiringValue<T>(T value, Instant expiresAt)
 }
 ```
 
-Khi lưu:
+When storing:
 
 ```java
 session.setAttribute("verificationState",
@@ -199,7 +199,7 @@ session.setAttribute("verificationState",
                 Instant.now().plus(Duration.ofMinutes(5))));
 ```
 
-Khi đọc:
+When reading:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -208,19 +208,19 @@ ExpiringValue<VerificationState> stored =
 
 if (stored == null || !stored.expiresAt().isAfter(Instant.now())) {
     session.removeAttribute("verificationState");
-    throw new IllegalStateException("Trạng thái xác minh đã hết hạn");
+    throw new IllegalStateException("Verification state has expired");
 }
 
 VerificationState value = stored.value();
 ```
 
-Đây là mẫu minh họa. Trong ứng dụng thật, nên validate kiểu và schema thay vì cast không kiểm soát, dùng clock có thể thay thế trong test và xử lý đồng thời khi nhiều request cùng đọc/xóa. Việc xóa lười khi đọc chỉ diễn ra nếu attribute được truy cập; nếu cần xóa vật lý đúng hạn ngay cả khi không có request, cần một cleanup job hoặc lưu loại dữ liệu đó trong kho có TTL riêng.
+This is an illustrative pattern. In real applications, validate types and schemas rather than using unchecked casts, use an injectable clock for tests, and handle concurrency when multiple requests read/delete simultaneously. Lazy deletion on read occurs only if the attribute is accessed; if prompt physical deletion is required even without requests, use a cleanup job or store that data in a backing store with native TTLs.
 
-Không dùng TTL riêng để thay thế session timeout. Session có thể hết hạn trước attribute TTL; khi đó toàn bộ session không còn hợp lệ. Ngược lại, attribute hết hạn trước session phải bị từ chối ngay cả khi session còn tồn tại.
+Never use per-attribute TTLs as a replacement for session timeout. The session can expire before the attribute TTL, invalidating the entire session. Conversely, an attribute expiring before the session must be rejected even while the session stays active.
 
-## 11. Logout và thu hồi dữ liệu session
+## 11. Logout and Revoking Session Data
 
-Đăng xuất cần vô hiệu hóa phiên phía server và xóa cookie phía client. Với Servlet:
+Logout must invalidate the session server-side and delete the cookie client-side. With Servlet:
 
 ```java
 @PostMapping("/logout")
@@ -233,61 +233,61 @@ public ResponseEntity<Void> logout(HttpServletRequest request) {
 }
 ```
 
-Trong ứng dụng Spring Security, ưu tiên logout filter/handler được cấu hình để clear SecurityContext, invalidate session và xóa cookie theo đúng tên/path/domain. Nếu có remember-me, phải xóa hoặc thu hồi credential remember-me theo cơ chế của Spring Security; invalidate session đơn lẻ không thu hồi token dài hạn.
+In Spring Security applications, prefer configured logout filters/handlers to clear SecurityContext, invalidate the session, and delete cookies with the exact name/path/domain. If remember-me is active, delete or revoke remember-me credentials via Spring Security's mechanism; invalidating the session alone does not revoke long-lived tokens.
 
-Với “logout mọi thiết bị”, tìm các session theo principal index nếu repository hỗ trợ, thu hồi từng session và xử lý các remember-me token tương ứng. Cookie trên thiết bị khác không thể bị xóa trực tiếp nếu thiết bị không nhận response, nhưng server phải từ chối session/token cũ theo chính sách.
+For "log out all devices," look up sessions via the principal index if supported by the repository, revoke each session, and handle corresponding remember-me tokens. Cookies on other devices cannot be deleted directly if those devices do not receive a response, yet the server must reject old sessions/tokens per policy.
 
-Không tuyên bố logout hoàn tất nếu thao tác thu hồi ở repository thất bại. Thiết kế retry idempotent và ghi nhận lỗi bằng correlation ID đã che; không ghi session ID hoặc token nguyên vẹn vào log.
+Never report logout complete if repository revocation fails. Design idempotent retries and log failures with masked correlation IDs; never write raw session IDs or tokens to logs.
 
-## 12. Session retention không phải retention của mọi bản sao
+## 12. Session Retention Is Not Retention of Every Copy
 
-Xóa session khỏi Redis/JDBC không có nghĩa mọi bản sao dữ liệu biến mất ngay lập tức. Cần lập danh mục các nơi dữ liệu session có thể xuất hiện:
+Deleting a session from Redis/JDBC does not mean every copy of the data vanishes immediately. Inventory all places where session data can appear:
 
-- Redis replication, persistence file, snapshot hoặc backup.
-- Backup database, transaction log, replica và bản sao phục hồi.
-- Log ứng dụng, trace, error report hoặc dump khi vô tình ghi attribute.
-- Cache trung gian, message hoặc event payload do ứng dụng tự phát.
-- Dữ liệu trong bộ nhớ của request đang chạy.
-- Export/debug dump do nhân viên vận hành tạo.
+- Redis replication, persistence files, snapshots, or backups.
+- Database backups, transaction logs, replicas, and recovery copies.
+- Application logs, traces, error reports, or dumps when attributes are accidentally logged.
+- Intermediate caches, messages, or event payloads emitted by the application.
+- In-memory state of in-flight requests.
+- Exports/debug dumps created by operators.
 
-Đặt chính sách retention riêng cho backup và snapshot, giới hạn quyền truy cập, mã hóa khi lưu và có quy trình xóa/hết hạn theo lịch. Nếu cần phục hồi backup, đánh giá nguy cơ đưa session đã bị thu hồi trở lại hệ thống. Với kho session, có thể dùng namespace/version hoặc chiến lược vô hiệu hóa session sau restore để tránh tái kích hoạt credential cũ.
+Establish separate retention policies for backups and snapshots, restrict access permissions, encrypt at rest, and run scheduled deletion/expiration workflows. If a backup restore is ever required, assess the risk of resurrecting previously revoked sessions. For session stores, consider namespace/version changes or post-restore session invalidation strategies to prevent reactivating old credentials.
 
-Log không nên chứa toàn bộ session attributes, cookie, Authorization header, OTP, email hoặc token. Nếu cần điều tra, chỉ ghi loại sự kiện, tên attribute không nhạy cảm, kết quả xử lý, timestamp và định danh đã che.
+Logs should never contain full session attributes, cookies, Authorization headers, OTPs, emails, or tokens. For investigations, log only event type, non-sensitive attribute names, outcome, timestamp, and masked identifiers.
 
-## 13. Bảo vệ kho session và dữ liệu trên đường truyền
+## 13. Protecting the Session Store and Data in Transit
 
-Tối thiểu hóa dữ liệu giảm tác động khi bị lộ; các biện pháp bảo vệ kho dữ liệu giảm khả năng truy cập trái phép:
+Data minimization limits impact upon exposure; store security controls reduce unauthorized access:
 
-- Dùng TLS cho kết nối ứng dụng tới Redis/database khi đi qua mạng không hoàn toàn tin cậy.
-- Dùng ACL hoặc database account riêng cho service; cấp quyền tối thiểu trên key pattern/schema cần thiết.
-- Không công khai Redis port ra Internet hoặc mạng người dùng.
-- Quản lý credential bằng secret manager và xoay vòng định kỳ.
-- Mã hóa disk/backup và kiểm soát quyền đọc snapshot.
-- Tách môi trường dev, staging và production; tránh dùng chung namespace hoặc credential.
-- Giới hạn quyền truy cập công cụ debug và dashboard có thể xem session content.
-- Theo dõi truy cập bất thường, export hàng loạt và thay đổi cấu hình TTL/cleanup.
+- Use TLS for connections from applications to Redis/databases across any network not fully trusted.
+- Use dedicated ACLs or database accounts for the service; grant least privilege on required key patterns/schemas.
+- Never expose Redis ports to the Internet or user networks.
+- Manage credentials with a secret manager and rotate them periodically.
+- Encrypt disks/backups and control snapshot read permissions.
+- Separate dev, staging, and production environments; avoid sharing namespaces or credentials.
+- Restrict access to debug tools and dashboards capable of viewing session content.
+- Monitor anomalous access, bulk exports, and TTL/cleanup configuration changes.
 
-Mã hóa cookie không phải mã hóa session data. `Secure` bảo vệ cookie trên kênh HTTPS; `HttpOnly` hạn chế truy cập từ JavaScript; còn dữ liệu trong Redis/JDBC cần TLS, encryption at rest và quyền truy cập kho riêng.
+Cookie encryption is not session data encryption. `Secure` protects cookies over HTTPS; `HttpOnly` limits JavaScript access; data in Redis/JDBC still needs TLS, encryption at rest, and dedicated store access controls.
 
-## 14. Dữ liệu cá nhân trong principal và SecurityContext
+## 14. Personal Data in Principals and SecurityContext
 
-Session-based authentication thường lưu `SecurityContext`, có thể tham chiếu tới `Authentication`, principal và authorities. Nếu principal là một `UserDetails` lớn chứa email, số điện thoại, địa chỉ và nhiều thuộc tính khác, toàn bộ dữ liệu đó có thể bị serialize vào session.
+Session-based authentication typically stores `SecurityContext`, which can reference `Authentication`, the principal, and authorities. If the principal is a large `UserDetails` carrying email, phone number, address, and many extra fields, all of that data may be serialized into the session.
 
-Hãy thiết kế principal/session representation gọn:
+Design a lean principal/session representation:
 
-- Giữ subject/user ID ổn định và authorities cần thiết cho authorization.
-- Tránh nhúng toàn bộ hồ sơ người dùng vào principal.
-- Không lưu password thô hoặc credential không cần thiết sau xác thực.
-- Khi thông tin quyền thay đổi, cân nhắc cách cập nhật/revoke SecurityContext đang tồn tại.
-- Đảm bảo principal có thể serialize/deserialize giữa các instance và phiên bản.
+- Keep a stable subject/user ID and authorities needed for authorization.
+- Avoid embedding the entire user profile inside the principal.
+- Never store raw passwords or unnecessary credentials post-authentication.
+- When authorization details change, plan how existing SecurityContexts are updated/revoked.
+- Ensure principals serialize/deserialize reliably across instances and versions.
 
-Không tự giảm SecurityContext xuống một chuỗi username nếu ứng dụng cần authorities và các chi tiết xác thực khác. Mục tiêu là lưu đúng dữ liệu bảo mật cần thiết, không làm mất semantics của Spring Security.
+Do not arbitrarily strip SecurityContext down to a plain username string if the application needs authorities and other authentication details. The goal is storing strictly necessary security data without breaking Spring Security semantics.
 
-## 15. Cookie session ID và phạm vi dữ liệu
+## 15. Session ID Cookies and Data Scope
 
-Cookie session thường chỉ mang session ID ngẫu nhiên, không chứa trực tiếp attributes. Đây là một lợi thế của mô hình server-side session: dữ liệu cá nhân ở kho server thay vì nằm trong cookie client. Tuy nhiên, session ID là bearer credential; ai có ID còn hiệu lực có thể thử sử dụng phiên.
+A session cookie normally carries only a random session ID rather than raw attributes. That is a strength of server-side sessions: personal data remains in the server store instead of client cookies. Nevertheless, the session ID is a bearer credential; anyone holding a valid ID can try to use the session.
 
-Cấu hình cookie nên xem xét:
+Cookie configuration to review:
 
 ```java
 @Bean
@@ -302,88 +302,88 @@ CookieSerializer cookieSerializer() {
 }
 ```
 
-Đặt `Secure` khi chạy HTTPS, `HttpOnly` để JavaScript không đọc trực tiếp cookie và `SameSite` theo luồng cross-site/SSO của ứng dụng. Các thuộc tính cookie không thay thế CSRF protection. Giới hạn domain/path để cookie không được gửi rộng hơn cần thiết. Nếu TLS kết thúc ở proxy, cấu hình forwarded headers đáng tin cậy để ứng dụng nhận diện đúng scheme.
+Set `Secure` when serving over HTTPS, `HttpOnly` so JavaScript cannot read the cookie directly, and `SameSite` tailored to the application's cross-site/SSO flows. Cookie attributes do not replace CSRF protection. Narrow domain/path so cookies are never sent more broadly than needed. When TLS terminates at a proxy, configure trusted forwarded headers so the application detects the scheme accurately.
 
-## 16. Theo dõi retention mà không thu thập thêm dữ liệu cá nhân
+## 16. Monitoring Retention Without Collecting Extra Personal Data
 
-Observability cần đo được vòng đời session mà không lưu nội dung session. Các metric hữu ích:
+Observability should measure session lifecycles without storing session contents. Useful metrics:
 
-- Số session đang hoạt động theo application/namespace.
-- Số session được tạo, invalidate và hết hạn trong một khoảng thời gian.
-- Phân bố tuổi session và thời gian không hoạt động.
-- Số attributes và kích thước session trung bình/p95/p99 nếu đo được an toàn.
-- Số lỗi serialize/deserialize và lỗi repository.
-- Số hàng JDBC hết hạn đang chờ cleanup hoặc backlog expiration trong Redis.
-- Số lần logout thất bại và số kết nối dài hạn chưa được đóng sau revoke.
+- Active session count per application/namespace.
+- Sessions created, invalidated, and expired over a time window.
+- Distributions of session age and inactivity duration.
+- Attribute counts and average/p95/p99 session sizes if measured safely.
+- Serialization/deserialization failures and repository errors.
+- Expired JDBC rows awaiting cleanup or Redis expiration backlog.
+- Failed logout counts and unclosed long-lived connections after revocation.
 
-Ưu tiên metric tổng hợp, không gắn nhãn bằng email, username, session ID hoặc token. Cardinality cao và dữ liệu nhận dạng trong metric có thể biến hệ thống monitoring thành một kho dữ liệu cá nhân khác.
+Prefer aggregate metrics; never label metrics with emails, usernames, session IDs, or tokens. High cardinality and identifying values inside metrics can turn monitoring into another personal data store.
 
-Đặt ngưỡng cảnh báo cho session size bất thường, session lifetime vượt chính sách, cleanup chậm, tăng số session đột biến và lỗi thu hồi. Khi điều tra, dùng correlation ID ngắn hạn và định danh đã che.
+Set alerts for abnormal session sizes, session lifetimes exceeding policy, sluggish cleanup, sudden spikes in session creation, and revocation failures. For investigations, rely on short-lived correlation IDs and masked identifiers.
 
-## 17. Kiểm thử thời gian giữ lại và xóa dữ liệu
+## 17. Testing Retention Duration and Data Deletion
 
-Một bộ kiểm thử nên xác nhận dữ liệu thực sự không còn được sử dụng sau khi hết hạn hoặc bị xóa:
+A test suite should confirm that data actually ceases to be usable after expiration or deletion:
 
-1. Tạo session và chỉ lưu các attributes được phép.
-2. Kiểm tra không có password, OTP đã dùng, token thô hoặc dữ liệu hồ sơ dư thừa trong attributes.
-3. Đặt timeout ngắn và xác nhận session hết hạn logic; request dùng ID cũ không khôi phục được phiên.
-4. Với Redis, kiểm tra TTL/key cleanup trong môi trường test và lưu ý grace-period/index keys của repository.
-5. Với JDBC, xác nhận `findById` không trả session hết hạn và cleanup xóa metadata/attributes theo lịch.
-6. Gọi `removeAttribute` sau khi quy trình hoàn tất; đọc lại session để xác nhận attribute không còn.
-7. Kiểm thử TTL riêng của attribute: giá trị hết hạn phải bị từ chối dù session còn hoạt động.
-8. Logout và xác nhận session ID cũ không còn hợp lệ.
-9. Nếu dùng remember-me, kiểm tra token có chính sách retention/revocation riêng.
-10. Kiểm tra response xóa cookie đúng name/domain/path và không log cookie.
-11. Kiểm tra backup/restore hoặc quy trình phục hồi không vô tình kích hoạt session đã bị thu hồi.
-12. Kiểm tra log, trace và metric không chứa nội dung attributes hoặc định danh nhạy cảm.
+1. Create a session and store only permitted attributes.
+2. Verify no passwords, consumed OTPs, raw tokens, or redundant profile data appear in attributes.
+3. Configure a short timeout and verify logical session expiration; requests using the old ID cannot restore the session.
+4. For Redis, verify TTL/key cleanup in a test environment while accounting for repository grace periods and index keys.
+5. For JDBC, verify `findById` does not return expired sessions and scheduled cleanup deletes metadata/attributes.
+6. Call `removeAttribute` after a workflow completes; re-read the session to confirm the attribute is gone.
+7. Test per-attribute TTLs: expired values must be rejected even while the session stays active.
+8. Log out and verify the old session ID is no longer valid.
+9. If using remember-me, verify tokens follow separate retention/revocation policies.
+10. Verify cookie-deletion responses use the right name/domain/path and cookies are never logged.
+11. Verify backups/restores or recovery procedures do not accidentally reactivate revoked sessions.
+12. Verify logs, traces, and metrics contain no attribute contents or sensitive identifiers.
 
-Không dùng `Thread.sleep(timeout)` làm bằng chứng duy nhất rằng Redis TTL hoặc JDBC cleanup đã chạy. Dùng polling có timeout để chờ trạng thái quan sát được, test clock nếu implementation cho phép, và kiểm tra cả tính hợp lệ logic lẫn việc xóa vật lý.
+Do not rely solely on `Thread.sleep(timeout)` as proof that Redis TTL or JDBC cleanup ran. Use bounded polling to await observable state, inject test clocks when supported by the implementation, and verify both logical validity and physical deletion.
 
-## 18. Ma trận retention mẫu
+## 18. Sample Retention Matrix
 
-Mỗi loại dữ liệu cần có mục đích, nơi lưu, thời hạn và hành động khi hết hạn:
+Every data category needs a defined purpose, storage location, lifetime, and expiration action:
 
-| Loại dữ liệu | Nơi lưu phù hợp | Retention gợi ý theo mục đích | Hành động hết hạn |
+| Data Category | Appropriate Store | Purpose-Based Suggested Retention | Expiration Action |
 |---|---|---|---|
-| SecurityContext trong session | Spring Session store | Theo session inactivity timeout | Invalidate/expire session |
-| Checkout step | Session hoặc workflow store | Chỉ trong thời gian hoàn tất quy trình | Xóa attribute hoặc workflow record |
-| OTP state | Kho xác minh có TTL ngắn | Vài phút hoặc theo chính sách xác minh | Từ chối và xóa |
-| Cart ID | Session | Theo thời gian người dùng tiếp tục phiên | Xóa attribute; giỏ hàng có TTL riêng |
-| Hồ sơ người dùng | Database nghiệp vụ | Theo chính sách dữ liệu tài khoản | Quản lý ở nguồn chính, không nhân bản trong session |
-| Remember-me token | Persistent token store | Theo chính sách đăng nhập dài hạn | Thu hồi token/series |
-| Log vận hành | Hệ thống log | Theo nhu cầu vận hành và chính sách tổ chức | Xóa/ẩn danh theo lịch |
-| Backup Redis/JDBC | Kho backup | Theo lịch backup/khôi phục đã phê duyệt | Hết hạn hoặc xóa bản sao an toàn |
+| SecurityContext in session | Spring Session store | Per session inactivity timeout | Invalidate/expire session |
+| Checkout step | Session or workflow store | Only until workflow completion | Remove attribute or workflow record |
+| OTP state | Short-TTL verification store | A few minutes or per verification policy | Reject and delete |
+| Cart ID | Session | Duration of user's active session | Remove attribute; cart has separate TTL |
+| User profile | Business database | Per account data policy | Manage in authoritative source, never duplicate in session |
+| Remember-me token | Persistent token store | Per long-lived login policy | Revoke token/series |
+| Operational logs | Logging system | Per operational needs and org policy | Delete/anonymize on schedule |
+| Redis/JDBC backups | Backup vault | Per approved backup/restore schedule | Expire or securely purge copies |
 
-Các thời hạn trong bảng chỉ là ví dụ phân loại; tổ chức cần đặt giá trị thực dựa trên yêu cầu nghiệp vụ, threat model và nghĩa vụ bảo vệ dữ liệu áp dụng. Không dùng một TTL duy nhất cho mọi loại dữ liệu.
+Durations in this table are illustrative categories; organizations must set concrete values based on business needs, threat models, and applicable data protection obligations. Never apply a single uniform TTL to all data categories.
 
-## 19. Lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-| Vấn đề | Hậu quả | Cách cải thiện |
+| Issue | Consequence | Improvement |
 |---|---|---|
-| Lưu toàn bộ User/ORM entity | Session lớn, chứa nhiều dữ liệu cá nhân và dễ lỗi serialization | Dùng ID hoặc DTO nhỏ |
-| Lưu OTP sau khi đã xác minh | Mã đã dùng vẫn tồn tại trong kho session | `removeAttribute` ngay sau khi dùng và kiểm thử |
-| Session timeout quá dài | Credential bị đánh cắp có cửa sổ sử dụng lớn | Đặt timeout theo mức nhạy cảm và yêu cầu xác thực lại |
-| Chỉ xóa cookie khi logout | Session phía server vẫn còn | Invalidate qua repository và xóa cookie |
-| Chỉ xóa session nhưng quên remember-me | Token dài hạn có thể đăng nhập lại | Thu hồi remember-me riêng |
-| Dùng cookie Max-Age thay server TTL | Cookie tồn tại lâu nhưng session có thể hết hạn, hoặc ngược lại | Quản lý hai thời hạn độc lập |
-| Chờ Redis/JDBC xóa vật lý mới từ chối request | Có thể chấp nhận session đã hết hạn | Dựa vào semantics hết hạn logic của repository |
-| Log toàn bộ session khi lỗi | Tạo thêm bản sao dữ liệu cá nhân/bí mật | Log metadata đã che, không log payload |
-| Không tính backup và replica | Dữ liệu còn tồn tại ngoài kho chính | Đặt retention và quyền truy cập cho mọi bản sao |
-| Dùng session làm kho nghiệp vụ lâu dài | Dữ liệu khó quản lý, khó đối soát và có thể mất khi hết hạn | Lưu nghiệp vụ ở database/service phù hợp |
+| Storing full User/ORM entities | Bloated sessions, excessive personal data, fragile serialization | Use IDs or small DTOs |
+| Keeping OTPs after verification | Used codes linger in the session store | Call `removeAttribute` immediately after use and test |
+| Overly long session timeouts | Stolen credentials have a wide abuse window | Tune timeouts to sensitivity and require re-authentication |
+| Deleting only cookies on logout | Server-side session stays valid | Invalidate via repository and delete cookies |
+| Deleting session but forgetting remember-me | Long-lived tokens can log back in | Revoke remember-me separately |
+| Using cookie Max-Age instead of server TTL | Cookie outlives session or vice versa | Manage the two lifetimes independently |
+| Waiting for physical Redis/JDBC cleanup before rejecting | Expired sessions may still be accepted | Rely on repository logical expiration semantics |
+| Logging full sessions on error | Creates extra copies of personal data/secrets | Log masked metadata, never payloads |
+| Ignoring backups and replicas | Data persists outside the primary store | Set retention and access controls across all copies |
+| Using sessions as long-term business storage | Hard to manage, reconcile, and prone to loss on expiry | Store business state in appropriate databases/services |
 
-## 20. Quy trình áp dụng trong dự án
+## 20. Project Adoption Workflow
 
-1. Liệt kê tất cả attributes đang được đưa vào `HttpSession`/`WebSession`.
-2. Xác định mục đích, mức nhạy cảm, consumer và thời điểm xóa của từng attribute.
-3. Loại bỏ dữ liệu không cần; thay entity lớn bằng ID hoặc DTO tối thiểu.
-4. Không lưu password, OTP đã dùng, dữ liệu thanh toán hoặc credential thô.
-5. Chọn session inactivity timeout theo rủi ro và thời gian nghiệp vụ.
-6. Đặt TTL riêng cho attribute cần hết hạn sớm hơn session.
-7. Cấu hình Redis TTL hoặc JDBC cleanup và theo dõi hoạt động thực tế.
-8. Xóa attribute ngay sau khi hoàn tất bước nghiệp vụ; invalidate session khi logout.
-9. Quản lý remember-me, access token, cookie và backup theo retention riêng.
-10. Bảo vệ Redis/JDBC, backup, log và monitoring bằng quyền tối thiểu và che dữ liệu.
-11. Kiểm thử hết hạn logic, cleanup vật lý, logout, multi-instance và khôi phục backup.
-12. Định kỳ rà soát danh mục dữ liệu để loại bỏ attributes không còn được sử dụng.
+1. Inventory every attribute currently placed into `HttpSession`/`WebSession`.
+2. Identify each attribute's purpose, sensitivity, consumers, and deletion point.
+3. Remove unneeded data; replace large entities with IDs or minimal DTOs.
+4. Never store passwords, consumed OTPs, payment data, or raw credentials.
+5. Select session inactivity timeouts aligned with risk and business flow duration.
+6. Enforce per-attribute TTLs when data must expire sooner than the session.
+7. Configure Redis TTL or JDBC cleanup and monitor real behavior.
+8. Remove attributes right after business steps finish; invalidate sessions on logout.
+9. Govern remember-me, access tokens, cookies, and backups under separate retention rules.
+10. Protect Redis/JDBC, backups, logs, and monitoring with least privilege and data masking.
+11. Test logical expiration, physical cleanup, logout, multi-instance behavior, and backup restores.
+12. Periodically review the data inventory to prune obsolete attributes.
 
-Tối thiểu hóa dữ liệu và giới hạn thời gian giữ lại là hai lớp kiểm soát bổ sung cho Spring Session. Lưu ít dữ liệu hơn làm giảm tác động khi kho session bị truy cập; timeout, TTL, `removeAttribute`, invalidate và cleanup giới hạn khoảng thời gian dữ liệu còn được sử dụng. Để chính sách có hiệu lực, cần kiểm tra cả session store, cookie, remember-me, request đang chạy, log, replica và backup. Hãy xem session là trạng thái tạm thời có chủ đích, không phải nơi lưu hồ sơ cá nhân hoặc dữ liệu nghiệp vụ lâu dài.
+Data minimization and retention limits are two complementary control layers for Spring Session. Storing less data shrinks the impact when a session store is accessed; timeouts, TTLs, `removeAttribute`, invalidation, and cleanup bound how long data remains usable. For policies to hold in practice, inspect the session store, cookies, remember-me tokens, in-flight requests, logs, replicas, and backups together. Treat sessions as intentional temporary state, never as storage for personal profiles or long-lived business data.

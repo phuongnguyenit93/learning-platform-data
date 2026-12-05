@@ -1,101 +1,101 @@
-# Ghi audit cho chủ thể, công cụ, quyết định quyền và kết quả
+# Auditing Subject, Tool, Authorization Decision, and Outcome
 
-Trong một ứng dụng **Spring AI MCP**, mô hình ngôn ngữ có thể yêu cầu thực thi công cụ thông qua `ChatClient`, `ToolCallback`, MCP Client và MCP Server. Chẳng hạn, một tool chỉ đọc trả trạng thái đơn hàng, còn tool khác tạo phiếu hỗ trợ hoặc cập nhật dữ liệu. Khi xảy ra khiếu nại, sự cố quyền truy cập hay thao tác ngoài ý muốn, chỉ có log “`tools/call` thành công” là không đủ để giải thích **ai khởi xướng, công cụ nào được yêu cầu, hệ thống đã quyết định cho phép hay từ chối, và tác động nghiệp vụ cuối cùng là gì**.
+In a **Spring AI MCP** application, a language model can request tool execution through `ChatClient`, `ToolCallback`, MCP Client, and MCP Server. For example, a read-only tool returns order status, while another tool creates support tickets or updates data. When a complaint, access-control incident, or unintended mutation occurs, a bare log saying “`tools/call` succeeded” cannot explain **who initiated it, which tool was requested, whether the system allowed or denied it, and what the final business effect was**.
 
-Bài học thuộc chương **Phân quyền công cụ và kiểm soát hành động** trong module **SPRING_AI_MCP**. Mục tiêu là xây dựng một **audit trail** có cấu trúc cho chuỗi sử dụng công cụ: từ yêu cầu của người dùng và quyết định của mô hình, qua kiểm tra phân quyền ở MCP Server, tới thực thi, lỗi, retry và kết quả cuối. Audit giúp điều tra, đối chiếu trách nhiệm, theo dõi hành vi bất thường và kiểm chứng chính sách quyền; **audit không thay thế authorization hoặc ngăn chặn hành động tại thời điểm thực thi**.
+This lesson belongs to the **Tool Authorization and Action Control** chapter of the **SPRING_AI_MCP** module. Its goal is to build a structured **audit trail** across the tool-usage chain: from user request and model proposal, through MCP Server authorization checks, to execution, errors, retries, and final outcomes. Auditing supports investigations, accountability, anomaly detection, and policy verification; **auditing does not replace authorization or block unauthorized actions at execution time**.
 
-Bài thực hành giả lập ứng dụng chăm sóc khách hàng với hai công cụ: `lookup_order_status` chỉ đọc và `create_support_ticket` có tác động phụ. Các giá trị tenant, principal, mã đơn và sự kiện chỉ là dữ liệu mẫu. Khi triển khai thật, cần kiểm tra **phiên bản Spring AI, MCP Java SDK, transport và chính sách bảo vệ dữ liệu** của dự án trước khi gắn audit vào handler.
+The lab exercise simulates a customer-support application with two tools: read-only `lookup_order_status` and side-effecting `create_support_ticket`. Tenant, principal, order ID, and event values are sample data only. In real deployments, verify your project's **Spring AI version, MCP Java SDK, transport, and data protection policies** before wiring auditing into handlers.
 
-## 1. Mục tiêu và tiêu chí đầu ra
+## 1. Objectives and exit criteria
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **application log**, **distributed trace**, **metric** và **security/business audit record**.
-2. Thiết kế event thể hiện đủ **actor/principal, client, tenant, MCP server, tool, đối tượng đích, policy decision và execution outcome**.
-3. Liên kết `model tool call → ToolCallback → MCP tools/call → kiểm tra quyền → service → kết quả` bằng correlation ID và invocation ID.
-4. Ghi được cả những yêu cầu bị từ chối **trước khi thực thi** lẫn những tool được phép nhưng thất bại hoặc thực hiện một phần.
-5. Không nhầm HTTP `200`, JSON-RPC `result`, `CallToolResult.isError` và **trạng thái tác động phụ thật**.
-6. Thiết lập audit tại **điểm thực thi có thẩm quyền** ở Server, đồng thời dùng audit phía Host cho mục đích giải thích hành vi của model.
-7. Bảo vệ nội dung audit khỏi lộ token, PII, prompt, arguments nhạy cảm, giả mạo và sửa/xóa trái phép.
-8. Chọn cơ chế ghi an toàn khi audit sink chậm/lỗi; cân nhắc transaction/outbox cho hành động ghi.
-9. Xử lý retry, idempotency, timeout, cancellation, reconnect và kết quả chưa xác định.
-10. Viết bộ test kiểm tra **đúng tập audit events, tính liên kết và quyền truy cập**, không chỉ kiểm tra rằng ứng dụng có log.
+1. Distinguish **application log**, **distributed trace**, **metric**, and **security/business audit record**.
+2. Design events capturing **actor/principal, client, tenant, MCP server, tool, target object, policy decision, and execution outcome**.
+3. Correlate `model tool call → ToolCallback → MCP tools/call → permission check → service → outcome` using correlation IDs and invocation IDs.
+4. Record both requests denied **before execution** and permitted tools that fail or partially succeed.
+5. Never confuse HTTP `200`, JSON-RPC `result`, `CallToolResult.isError`, and **actual side-effect state**.
+6. Place auditing at the **authoritative execution point** on the Server while using Host auditing to explain model behavior.
+7. Protect audit contents from leaking tokens, PII, prompts, sensitive arguments, spoofing, and unauthorized tampering/deletion.
+8. Choose safe write mechanisms when the audit sink is slow or down; consider transactional outbox for write actions.
+9. Handle retries, idempotency, timeouts, cancellations, reconnects, and uncertain outcomes.
+10. Write test suites verifying **the exact set of audit events, correlation links, and read access controls**, rather than merely checking that the app logs something.
 
-**Kết quả mong đợi:** mỗi lần yêu cầu công cụ đều tạo được bằng chứng có cấu trúc về **ý định**, **quyết định quyền** và **kết quả**. Đối với thao tác ghi, audit phải có thể đối chiếu với bản ghi/hàng đợi hoặc giao dịch đã commit, tránh tuyên bố “thành công” chỉ vì SDK không ném exception.
+**Expected result:** every tool invocation produces structured evidence of **intent**, **authorization decision**, and **outcome**. For write operations, audits must reconcile against committed records, queues, or transactions—never claiming “success” merely because the SDK threw no exception.
 
-## 2. Bối cảnh: nhiều thành phần, nhiều danh tính
+## 2. Context: many components, many identities
 
 ```mermaid
 flowchart LR
-    U["Người dùng / service caller"] --> H["Spring AI Host<br/>ChatClient"]
+    U["User / service caller"] --> H["Spring AI Host<br/>ChatClient"]
     H --> M["Chat Model"]
     M -->|"Tool call proposal"| C["ToolCallback<br/>MCP Client"]
     C -->|"JSON-RPC tools/call"| S["MCP Server<br/>Transport"]
     S --> A{"AuthN + AuthZ<br/>Policy decision"}
-    A -->|ALLOW| B["Service nghiệp vụ"]
-    A -->|DENY| D["Từ chối"]
+    A -->|ALLOW| B["Business service"]
+    A -->|DENY| D["Denied"]
     B --> E["Business result / effect"]
-    H -.-> L1["Host audit<br/>ý định + lựa chọn tool"]
-    A -.-> L2["Server audit<br/>chủ thể + quyết định quyền"]
+    H -.-> L1["Host audit<br/>intent + tool selection"]
+    A -.-> L2["Server audit<br/>subject + permission decision"]
     D -.-> L2
-    E -.-> L3["Outcome audit<br/>kết quả đã xác minh"]
+    E -.-> L3["Outcome audit<br/>verified outcome"]
     L1 --> R["Audit store / SIEM"]
     L2 --> R
     L3 --> R
 ```
 
-Đây là ba nguồn thông tin cần phối hợp:
+These are three information sources to coordinate:
 
-| Điểm phát sinh | Biết được điều gì | Không tự chứng minh điều gì |
+| Emission point | What it knows | What it cannot prove alone |
 | --- | --- | --- |
-| **Spring AI Host / ChatClient** | User request, model đã đề nghị tool nào, callback được chọn, lý do approval ở Host | MCP Server chắc chắn đã nhận hoặc thực thi tool |
-| **MCP Client/transport** | Gửi `tools/call`, request ID, phản hồi/lỗi mạng, latency | Business transaction đã commit hay rollback |
-| **MCP Server / service** | Principal được xác thực, policy decision, validation, quyền đối tượng, kết quả và side effects | Người dùng đã thực sự thấy câu trả lời cuối của model |
-| **Kho dữ liệu nghiệp vụ** | Bản ghi/transaction đã commit, trạng thái sau cùng | Model đã chọn tool thế nào nếu thiếu Host trace |
+| **Spring AI Host / ChatClient** | User request, which tool the model proposed, which callback was chosen, Host approval reason | That the MCP Server definitely received or executed the tool |
+| **MCP Client/transport** | Sent `tools/call`, request ID, network response/errors, latency | Whether the business transaction committed or rolled back |
+| **MCP Server / service** | Authenticated principal, policy decision, validation, object rights, result, and side effects | Whether the user actually saw the model's final answer |
+| **Business data store** | Committed record/transaction, final state | How the model picked the tool if Host trace is missing |
 
-**Audit có giá trị nhất được đặt cạnh nơi ra quyết định và thực hiện hành động.** Một Host có thể ẩn tool khỏi `ChatClient` nhưng một chương trình khác vẫn có thể gọi `tools/call` trực tiếp. Do đó audit tại Server là điểm kiểm chứng quyền bắt buộc; audit ở Host chỉ là lớp bổ sung để giải thích diễn biến hội thoại.
+**The most valuable audit sits right beside where decisions are made and actions execute.** A Host can hide a tool from `ChatClient`, yet another program can still call `tools/call` directly. Thus Server-side auditing is the mandatory verification point; Host auditing is a complementary layer explaining dialogue progression.
 
-### Case study hai công cụ
+### Two-tool case study
 
-| Tool | Công dụng | Rủi ro chính | Bằng chứng cần |
+| Tool | Purpose | Primary risks | Required evidence |
 | --- | --- | --- | --- |
-| `lookup_order_status` | Đọc trạng thái đơn `A-1001` | Truy cập chéo tenant/đọc dữ liệu riêng tư | Principal, `orders:read`, tenant, đối tượng và quyết định, kết quả đọc |
-| `create_support_ticket` | Tạo ticket liên quan đơn | Ghi trùng, thao tác không được phép, người dùng chưa xác nhận | Approval, `tickets:write`, idempotency key, transaction/record ID, kết quả commit |
+| `lookup_order_status` | Read status of order `A-1001` | Cross-tenant access / private data exposure | Principal, `orders:read`, tenant, target object and decision, read outcome |
+| `create_support_ticket` | Create order-related ticket | Duplicate writes, unauthorized mutation, unconfirmed user action | Approval, `tickets:write`, idempotency key, transaction/record ID, commit outcome |
 
-Ví dụ principal giả lập:
+Simulated principals:
 
-- `alice`: user của tenant `alpha`, có `orders:read` nhưng không có `tickets:write`.
-- `ops-alpha`: nhân viên đã xác thực, có `orders:read` và `tickets:write`, nhưng chỉ tạo ticket sau bước xác nhận được policy yêu cầu.
-- `bob`: user tenant `beta`, có `orders:read` cho dữ liệu beta, không xem đơn của alpha.
-- `support-chat-service`: client credentials đại diện ứng dụng; **không mặc định là user `alice`**.
+- `alice`: user in tenant `alpha`, holds `orders:read` but not `tickets:write`.
+- `ops-alpha`: authenticated agent, holds `orders:read` and `tickets:write`, yet creates tickets only after policy-required confirmation.
+- `bob`: user in tenant `beta`, holds `orders:read` for beta data, cannot view alpha's orders.
+- `support-chat-service`: client credentials representing the application; **never defaults to user `alice`**.
 
-## 3. Audit trail khác log, trace và metric ra sao?
+## 3. How does an audit trail differ from logs, traces, and metrics?
 
-| Loại dữ liệu | Câu hỏi trả lời | Ví dụ | Hạn chế |
+| Data type | Question answered | Example | Limitation |
 | --- | --- | --- | --- |
-| **Application log** | Code đã chạy tới nhánh nào? | “Tool handler started” | Có thể thiếu principal, quyết định và tính nhất quán |
-| **Distributed trace** | Request đi qua những service/span nào? | `traceId` liên kết ChatClient và MCP Server | Sampling có thể bỏ trace; không thay audit bền vững |
-| **Metric** | Bao nhiêu lần/tỷ lệ lỗi/độ trễ? | `tool_authorization_denied_total` | Dữ liệu tổng hợp, không dùng điều tra từng hành động |
-| **Security audit** | Ai cố thực hiện điều gì, quyền quyết định thế nào? | `DECISION=DENY` vì thiếu scope | Chưa chứng minh giao dịch đã tác động nghiệp vụ |
-| **Business audit** | Hành động nào thực sự thay đổi trạng thái? | Ticket `T-504` được commit | Cần liên kết với quyết định quyền ban đầu |
+| **Application log** | Which code branch ran? | “Tool handler started” | May lack principal, decision, and consistency |
+| **Distributed trace** | Which services/spans did the request traverse? | `traceId` linking `ChatClient` and MCP Server | Sampling can drop traces; does not replace durable audits |
+| **Metric** | How many times / error rate / latency? | `tool_authorization_denied_total` | Aggregated data; cannot investigate individual actions |
+| **Security audit** | Who tried to do what, and how did policy decide? | `DECISION=DENY` for missing scope | Does not yet prove a business transaction mutated state |
+| **Business audit** | Which action actually changed state? | Ticket `T-504` committed | Must link back to the initial authorization decision |
 
-Nhiều hệ thống dùng log pipeline để chuyển audit records vào kho riêng, nhưng cần **schema, khả năng ghi đáng tin cậy, kiểm soát truy cập và retention**. Một dòng `logger.info("Ticket created")` không tự là audit trail đáng tin nếu thiếu cấu trúc và bằng chứng commit.
+Many systems ship audit records through a log pipeline into a dedicated store, yet require **schema, reliable delivery, access controls, and retention**. A single `logger.info("Ticket created")` is not a reliable audit trail without structure and commit evidence.
 
-### Phân biệt “đã cho phép” và “đã thành công”
+### Distinguishing “allowed” from “succeeded”
 
-Nếu policy trả `ALLOW` nhưng database timeout, cần ghi:
+If policy returns `ALLOW` yet the database times out, record:
 
 ```text
 AUTHORIZATION_DECISION = ALLOW
-EXECUTION_OUTCOME      = FAILED hoặc UNKNOWN
-BUSINESS_EFFECT        = NOT_COMMITTED hoặc UNKNOWN
+EXECUTION_OUTCOME      = FAILED or UNKNOWN
+BUSINESS_EFFECT        = NOT_COMMITTED or UNKNOWN
 ```
 
-Ngược lại, một request bị `DENY` **không được có audit “ticket created” thành công** do chính lời gọi đó. Test phải xác minh cả audit và database/outbox.
+Conversely, a `DENY` request **must never have a successful “ticket created” audit** from that call. Tests must verify both audits and database/outbox state.
 
-## 4. Thiết kế vòng đời sự kiện cho một lần gọi tool
+## 4. Designing the event lifecycle for a tool invocation
 
-Một request có thể đi qua các mốc:
+A request may pass through these milestones:
 
 ```mermaid
 sequenceDiagram
@@ -107,86 +107,86 @@ sequenceDiagram
     participant B as Business Service
     participant A as Audit Store
 
-    U->>H: "Tạo ticket cho A-1001"
-    H->>H: Xác nhận / Host allowlist
+    U->>H: "Create ticket for A-1001"
+    H->>H: Confirmation / Host allowlist
     H-->>A: TOOL_PROPOSED / APPROVAL_DECISION
     H->>C: ToolCallback execute
     C->>S: tools/call create_support_ticket
     S-->>A: INVOCATION_RECEIVED
     S->>P: Check actor, scope, tenant, object
-    P-->>S: ALLOW hoặc DENY + policy info
+    P-->>S: ALLOW or DENY + policy info
     S-->>A: AUTHORIZATION_DECIDED
     alt DENY
-        S-->>C: Lỗi từ chối theo contract
+        S-->>C: Contract-compliant denial error
         S-->>A: INVOCATION_FINISHED (BLOCKED)
     else ALLOW
-        S->>B: Execute với idempotency/transaction
+        S->>B: Execute with idempotency/transaction
         B-->>S: Committed / failed / unknown
         S-->>A: INVOCATION_FINISHED (outcome)
-        S-->>C: MCP tool result hoặc error
+        S-->>C: MCP tool result or error
     end
     C-->>H: Result
-    H-->>U: Thông tin theo kết quả xác minh
+    H-->>U: Information matching verified outcome
 ```
 
-### Bộ sự kiện tối thiểu
+### Minimum event set
 
-| Event type (do ứng dụng định nghĩa) | Khi nào | Những field quan trọng |
+| Event type (application-defined) | When | Key fields |
 | --- | --- | --- |
-| `TOOL_PROPOSED` | Model/host đề xuất tool | User session, tool identity, source, trace |
-| `APPROVAL_DECIDED` | Host phê duyệt/từ chối tác động phụ | Approver, quyết định, policy version |
-| `INVOCATION_RECEIVED` | MCP Server nhận request | Server, connection/session partition, JSON-RPC ID, subject |
-| `AUTHORIZATION_DECIDED` | Kiểm tra policy kết thúc | Decision, policy ID/version, reason code, tenant/resource |
-| `INVOCATION_FINISHED` | Đã xác định outcome hoặc trạng thái chưa chắc | Success/failure/blocked/partial/unknown, effect reference |
-| `INVOCATION_RECONCILED` | Sau timeout/retry, đối chiếu trạng thái thật | Outcome cuối, record/transaction ID, evidence source |
+| `TOOL_PROPOSED` | Model/host proposes tool | User session, tool identity, source, trace |
+| `APPROVAL_DECIDED` | Host approves/declines side effect | Approver, decision, policy version |
+| `INVOCATION_RECEIVED` | MCP Server receives request | Server, connection/session partition, JSON-RPC ID, subject |
+| `AUTHORIZATION_DECIDED` | Policy evaluation finishes | Decision, policy ID/version, reason code, tenant/resource |
+| `INVOCATION_FINISHED` | Outcome or uncertainty determined | Success/failure/blocked/partial/unknown, effect reference |
+| `INVOCATION_RECONCILED` | After timeout/retry, real state reconciled | Final outcome, record/transaction ID, evidence source |
 
-Không phải mọi ứng dụng phải lưu sáu record riêng; có thể lưu **một audit envelope** cập nhật trạng thái hoặc dùng event append-only theo thiết kế. Nhưng cần bảo toàn thông tin **quyết định quyền** và **kết quả**, đặc biệt khi có timeout hoặc side effect.
+Not every application needs six separate records; you may store **one state-updating audit envelope** or use append-only events per design. Preserve both **authorization decision** and **outcome**, especially around timeouts and side effects.
 
-### Hai thiết kế thường gặp
+### Two common designs
 
-**Append-only audit:** ghi nhiều sự kiện theo cùng invocation ID. Dễ truy vết diễn biến và không ghi đè sự kiện cũ; cần xử lý thứ tự, trùng và event mất.
+**Append-only audit:** writes multiple events under the same `invocationId`. Easy to trace progression without overwriting prior events; requires handling ordering, duplicates, and lost events.
 
-**Aggregate snapshot + append-only history:** bảng theo dõi trạng thái hiện hành kèm event history bất biến. Dễ truy vấn trạng thái cuối; không được sửa history để che giấu việc ban đầu đã từ chối hoặc đã timeout.
+**Aggregate snapshot + append-only history:** a current-status table paired with immutable event history. Easy to query latest status; never rewrite history to conceal earlier denials or timeouts.
 
-Không dùng một row cập nhật `status="SUCCESS"` để xóa sạch bằng chứng đã có cancellation hay retry.
+Never overwrite one row with `status="SUCCESS"` and erase evidence of earlier cancellations or retries.
 
-## 5. Cần ghi những trường nào?
+## 5. Which fields should be recorded?
 
-Mỗi event nên có **schema version** để không phụ thuộc việc các bản Starter/SDK thay tên fields.
+Every event should carry a **schema version** so it is insulated from Starter/SDK field renames.
 
-| Nhóm | Field gợi ý | Lý do |
+| Group | Suggested fields | Reason |
 | --- | --- | --- |
-| Định danh audit | `auditEventId`, `schemaVersion`, `eventType` | Phân biệt records, hỗ trợ migration |
-| Thời gian | `occurredAt`, `recordedAt`, `durationMs` | Điều tra tiến trình/độ trễ; đo clock skew |
-| Tương quan | `traceId`, `invocationId`, `attemptId` | Liên kết Host/Client/Server và retry |
-| Nguồn | `serverId`, `connectionIdHash`, `transport` | Xác định kết nối MCP, không log session secret |
-| Chủ thể | `principalType`, `subjectRef`, `clientId`, `delegatedActorRef` | Phân biệt user, service và bên được ủy quyền |
-| Tenant | `tenantPartition` | Chứng minh đã chọn phạm vi nào |
-| Công cụ | `mcpMethod`, `toolName`, `toolDefinitionVersion` | Ghi tool gốc và version/schema |
-| Đích | `targetResourceRef` hoặc `targetResourceHash` | Biết đối tượng nghiệp vụ được truy cập |
-| Quyền | `policyId`, `policyVersion`, `requiredScope`, `decision`, `reasonCode` | Tái hiện nguyên nhân allow/deny |
-| Xác nhận | `approvalRequired`, `approvalStatus`, `approverRef` | Đối chiếu thao tác nhạy cảm |
-| Kết quả | `executionOutcome`, `businessEffect`, `businessRecordRef` | Phân biệt lỗi/commit/partial |
-| Lỗi | `errorLayer`, `errorCode` | Phân loại HTTP/JSON-RPC/tool/business |
-| Idempotency | `idempotencyKeyRef`, `attemptNumber` | Liên hệ retry và không nhân đôi tác động phụ |
-| Kiểm toán pipeline | `auditDeliveryStatus`, `storagePartition` | Phát hiện thiếu sự kiện hoặc lưu thất bại |
+| Audit identity | `auditEventId`, `schemaVersion`, `eventType` | Distinguish records, support schema migration |
+| Timing | `occurredAt`, `recordedAt`, `durationMs` | Investigate sequence/latency; measure clock skew |
+| Correlation | `traceId`, `invocationId`, `attemptId` | Link Host/Client/Server and retries |
+| Source | `serverId`, `connectionIdHash`, `transport` | Identify MCP connection without logging session secrets |
+| Subject | `principalType`, `subjectRef`, `clientId`, `delegatedActorRef` | Distinguish user, service, and delegated actor |
+| Tenant | `tenantPartition` | Prove which scope applied |
+| Tool | `mcpMethod`, `toolName`, `toolDefinitionVersion` | Record original tool and version/schema |
+| Target | `targetResourceRef` or `targetResourceHash` | Know which business object was accessed |
+| Authorization | `policyId`, `policyVersion`, `requiredScope`, `decision`, `reasonCode` | Reconstruct allow/deny reasoning |
+| Confirmation | `approvalRequired`, `approvalStatus`, `approverRef` | Reconcile sensitive actions |
+| Outcome | `executionOutcome`, `businessEffect`, `businessRecordRef` | Separate error/commit/partial |
+| Error | `errorLayer`, `errorCode` | Classify HTTP/JSON-RPC/tool/business errors |
+| Idempotency | `idempotencyKeyRef`, `attemptNumber` | Correlate retries and avoid duplicate side effects |
+| Pipeline integrity | `auditDeliveryStatus`, `storagePartition` | Detect dropped events or storage failures |
 
-Những field này là **hợp đồng do ứng dụng tự định nghĩa**, không phải chuẩn schema audit chung của MCP. JSON-RPC chỉ cung cấp một phần thông tin: `method`, `id` và `params`. Principal/tenant/policy/outcome phải được lấy từ lớp xác thực và nghiệp vụ đáng tin cậy.
+These fields are an **application-defined contract**, not a universal MCP audit schema. JSON-RPC provides only partial data: `method`, `id`, and `params`. Principal, tenant, policy, and outcome must come from trusted authentication and business layers.
 
-### Tối thiểu đối với mục tiêu bài học
+### Minimum bar for this lesson's objective
 
-Phải xác định được **bốn trụ cột**:
+You must be able to identify **four pillars**:
 
-1. **Chủ thể:** người dùng/service nào đã yêu cầu hoặc được ủy quyền?
-2. **Công cụ:** Server nào, tool gốc nào, tác động tới đối tượng nào?
-3. **Quyết định quyền:** policy nào, ALLOW/DENY/ERROR và lý do đã chuẩn hóa?
-4. **Kết quả:** hành động bị chặn, hoàn thành, thất bại, chỉ hoàn thành một phần hay chưa xác định?
+1. **Subject:** which user or service requested or was delegated?
+2. **Tool:** which Server, original tool, and target object?
+3. **Authorization decision:** which policy, `ALLOW`/`DENY`/`ERROR`, and normalized reason?
+4. **Outcome:** was the action blocked, completed, failed, partially completed, or uncertain?
 
-Thiếu một trong bốn trụ cột, audit thường không đủ để trả lời câu hỏi “Ai được phép làm gì và kết quả thật thế nào?”.
+Missing any one of the four pillars typically leaves the audit unable to answer “Who was allowed to do what, and what really happened?”.
 
-## 6. Ví dụ JSON audit record có cấu trúc
+## 6. Structured JSON audit record examples
 
-### 6.1. Lời gọi được phép và thành công
+### 6.1. Authorized and succeeded invocation
 
 ```json
 {
@@ -219,9 +219,9 @@ Thiếu một trong bốn trụ cột, audit thường không đủ để trả 
 }
 ```
 
-`subjectRef` và `targetResourceRef` là ID **đã được giảm nhạy cảm**, không phải token/định danh thật. Trong production, có thể cần cách tra cứu ngược qua hệ thống có phân quyền để điều tra, nhưng không lưu PII thô vào mọi event.
+`subjectRef` and `targetResourceRef` are **sensitivity-reduced identifiers**, not tokens or raw PII. In production, you may support authorized reverse lookups for investigations without storing raw PII inside every event.
 
-### 6.2. Bị từ chối trước khi thực thi
+### 6.2. Denied before execution
 
 ```json
 {
@@ -250,9 +250,9 @@ Thiếu một trong bốn trụ cột, audit thường không đủ để trả 
 }
 ```
 
-Một bản ghi `DENY` cần được ghi lại **dù callback không trả business result**. Không log `accessToken`, `Authorization` hay nguyên arguments chứa dữ liệu khách hàng để “giúp debug”.
+A `DENY` record must be persisted **even though the callback returned no business result**. Never log `accessToken`, `Authorization`, or raw customer arguments “to help debugging.”
 
-### 6.3. Cho phép nhưng chưa rõ side effect
+### 6.3. Allowed, yet uncertain side effect
 
 ```json
 {
@@ -280,24 +280,24 @@ Một bản ghi `DENY` cần được ghi lại **dù callback không trả busi
 }
 ```
 
-Nếu sau đó kho nghiệp vụ xác nhận ticket `T-504` đã được commit, phát một **`INVOCATION_RECONCILED`** tham chiếu cùng `invocationId` và `idempotencyKeyRef`. **Không giả định timeout nghĩa là transaction chưa diễn ra.**
+If the business store later confirms ticket `T-504` committed, emit **`INVOCATION_RECONCILED`** referencing the same `invocationId` and `idempotencyKeyRef`. **Never assume a timeout means the transaction did not run.**
 
-## 7. Xác định đúng chủ thể: user, client và delegated actor
+## 7. Identifying the right subject: user, client, and delegated actor
 
-Đây là phần dễ sai nhất khi một `ChatClient` kết nối tới MCP Server bằng credential của service.
+This is the easiest place to get wrong when a `ChatClient` connects to an MCP Server using a service credential.
 
-| Thông tin | Nguồn đáng tin cậy | Cảnh báo |
+| Field | Trusted source | Warning |
 | --- | --- | --- |
-| `subject` | Principal đã được Resource Server/transport xác thực | Không dùng `userId` do model điền |
-| `clientId` | OAuth/OIDC client claim hoặc định danh kết nối đã xác minh | Không dùng tên `clientInfo` làm authorization |
-| `tenant` | Tenant claim được AS tin cậy phát hoặc mapping policy ở Server | Không tin `tenantId` trong tool arguments |
-| `delegatedActor` | Thông tin ủy quyền được AS/hạ tầng kiểm chứng | Không tự gán từ lời nói của user |
-| `approver` | Quy trình approval của Host/Server có xác minh | Không coi “user đồng ý” do model tự viết là bằng chứng |
-| `sourceService` | Connection registry và service identity đã xác thực | Không lấy hostname do Client gửi làm quyền |
+| `subject` | Principal verified by Resource Server/transport | Never use model-populated `userId` |
+| `clientId` | OAuth/OIDC client claim or verified connection ID | Never treat `clientInfo` name as authorization |
+| `tenant` | Tenant claim issued by trusted AS or Server policy mapping | Never trust `tenantId` inside tool arguments |
+| `delegatedActor` | Delegation info verified by AS/infrastructure | Never assign from user prose |
+| `approver` | Verified Host/Server approval workflow | Never treat model-written “user agreed” as proof |
+| `sourceService` | Connection registry and authenticated service identity | Never treat a Client-sent hostname as permission |
 
-**Phân biệt subject và actor:** trong một flow “thay mặt người dùng”, `subject` có thể là user cuối, còn `clientId`/`actor` đại diện ứng dụng thực hiện. Cần ghi cả hai khi policy có cơ chế delegation hợp lệ. Với **client credentials**, chỉ có danh tính ứng dụng; không được tự suy người dùng cuối từ email nằm trong prompt.
+**Distinguishing subject and actor:** in an “on-behalf-of user” flow, `subject` may be the end user while `clientId`/`actor` represents the executing application. Record both when policy has a valid delegation mechanism. With **client credentials**, only application identity exists; never infer an end user from an email address inside the prompt.
 
-### Ví dụ chủ thể service-only
+### Service-only subject example
 
 ```json
 {
@@ -310,11 +310,11 @@ Nếu sau đó kho nghiệp vụ xác nhận ticket `T-504` đã được commit
 }
 ```
 
-Nếu service được phép tra cứu đơn theo quyền người dùng cuối, cần một policy rõ: Host đã xác thực user, Server chấp nhận delegation có thể kiểm chứng, hoặc dùng user-bound access token. Audit record phải phản ánh **nguồn quyền thật sự**. Không ghi `principalType=USER` chỉ để báo cáo trông đầy đủ khi Server chỉ thấy service token.
+If a service is permitted to look up orders under end-user rights, require an explicit policy: Host authenticated the user, Server accepts verifiable delegation, or user-bound access tokens are used. Audit records must reflect the **true source of authority**. Never write `principalType=USER` just to make reports look complete when the Server saw only a service token.
 
-### Không tin request arguments làm danh tính
+### Never trust request arguments as identity
 
-Ví dụ model gửi:
+Suppose the model sends:
 
 ```json
 {
@@ -327,13 +327,13 @@ Ví dụ model gửi:
 }
 ```
 
-`tenantId` và `isAdmin` ở đây là **dữ liệu do model/user có thể kiểm soát**. Server phải lấy quyền từ principal/claims/ủy quyền hợp lệ; nếu hai fields không thuộc schema, từ chối. Audit ghi `reasonCode=UNTRUSTED_IDENTITY_ARGUMENT` hoặc mã tương ứng, không nâng quyền theo arguments.
+`tenantId` and `isAdmin` here are **model/user-controllable data**. The Server must obtain permissions from valid principals/claims/delegations; if those two fields fall outside the schema, reject the call. Audit records `reasonCode=UNTRUSTED_IDENTITY_ARGUMENT` or an equivalent code, never escalating privileges from arguments.
 
-## 8. Định danh công cụ và đối tượng phải đủ để điều tra
+## 8. Tool and object identification must suffice for investigations
 
-Một MCP Client có thể kết nối nhiều Servers có tool tên giống nhau như `search` hoặc `create_ticket`. Chỉ ghi `toolName="search"` không đủ để xác định nơi thực thi.
+An MCP Client may connect to multiple Servers having tools with the same name like `search` or `create_ticket`. Logging only `toolName="search"` cannot tell where execution occurred.
 
-Nên dùng **tool identity**:
+Use a composite **tool identity**:
 
 ```text
 ToolIdentity = (
@@ -343,14 +343,14 @@ ToolIdentity = (
 )
 ```
 
-- `canonicalMcpServerId` do Host/Server registry quản lý và xác minh.
-- `originalMcpToolName` là tên MCP thực gửi trong `tools/call`.
-- `schemaHash` hoặc revision hỗ trợ phát hiện tool thay đổi input contract.
-- Nếu Host dùng alias tên tool cho model, audit có thể ghi **cả alias và tên gốc**, kèm connection đã chọn.
+- `canonicalMcpServerId` is managed and verified by the Host/Server registry.
+- `originalMcpToolName` is the real MCP tool name sent in `tools/call`.
+- `schemaHash` or revision helps detect contract changes across tool releases.
+- If the Host uses a model-facing alias, audits can log **both alias and original name**, along with the chosen connection.
 
-### Không log toàn bộ target object
+### Do not log full target objects
 
-Đối với `lookup_order_status("A-1001")`, có thể ghi:
+For `lookup_order_status("A-1001")`, you might record:
 
 ```text
 targetType = "order"
@@ -358,26 +358,26 @@ targetRef  = "order-ref-hashed-1001"
 tenant     = "alpha"
 ```
 
-Không cần ghi họ tên người nhận, địa chỉ, số điện thoại hoặc raw order JSON vào security audit nếu mục đích điều tra chỉ cần một reference đã có thể tra cứu theo quyền.
+There is no need to log recipient full names, addresses, phone numbers, or raw order JSON in security audits when investigations only need a reference resolvable by authorized staff.
 
-Nếu hệ thống phải hỗ trợ điều tra một đối tượng cụ thể, hãy dùng một **opaque reference** hoặc token hóa có khả năng đối chiếu qua hệ thống bảo vệ riêng, thay vì băm đơn giản một ID dễ đoán rồi mặc định nó vô danh. Hash của tập giá trị nhỏ có thể bị dò ngược.
+If investigations must resolve specific objects, use an **opaque reference** or tokenization mapped through a separately protected system, rather than naively hashing guessable IDs and assuming anonymity. Hashes over small ID spaces can be reversed via dictionary lookup.
 
-## 9. Ghi nhận quyết định quyền: không chỉ boolean
+## 9. Recording authorization decisions: more than a boolean
 
-Một audit event tốt không chỉ có `allowed=true`; nó nêu được **policy đã đánh giá, phạm vi, lý do và dữ kiện quyết định đáng tin cậy**.
+A good audit event does not stop at `allowed=true`; it states the **evaluated policy, scope, reason, and trusted decision inputs**.
 
-### Các outcome của authorization
+### Authorization decision outcomes
 
-| Giá trị | Khi nào dùng | Execution phải ra sao |
+| Value | When used | What execution must do |
 | --- | --- | --- |
-| `ALLOW` | Đã xác minh quyền và preconditions | Được phép tiếp tục; không đồng nghĩa thành công |
-| `DENY` | Thiếu scope, sai tenant, thiếu approval, object không thuộc quyền | **Không gọi service tạo tác động phụ** |
-| `ERROR` / `INDETERMINATE` | Không thể xác minh quyền do policy engine/backend lỗi | **Fail closed** theo yêu cầu an toàn; không coi là ALLOW |
-| `NOT_EVALUATED` | Request không tới điểm kiểm tra quyền (ví dụ HTTP 401) | Chỉ có audit HTTP authentication, không giả một quyết định policy nghiệp vụ |
+| `ALLOW` | Permissions and preconditions verified | Allowed to proceed; does not guarantee success |
+| `DENY` | Missing scope, wrong tenant, missing approval, unowned object | **Never call the side-effecting service** |
+| `ERROR` / `INDETERMINATE` | Unable to verify permissions due to policy engine/backend error | **Fail closed** per safety requirements; never treat as `ALLOW` |
+| `NOT_EVALUATED` | Request never reached policy check (e.g., HTTP 401) | Audit only HTTP authentication; never fabricate a business policy decision |
 
-Không nên dùng `UNKNOWN` như synonym của `ALLOW`. Khi chính sách kiểm tra quyền không thể đọc dữ liệu để ra quyết định, thao tác nhạy cảm phải bị chặn cho tới khi có căn cứ.
+Never use `UNKNOWN` as a synonym for `ALLOW`. Whenever the authorization check cannot read required policy data, sensitive actions must be blocked until evidence exists.
 
-### Reason codes chuẩn hóa
+### Standardized reason codes
 
 ```text
 MISSING_SCOPE
@@ -391,11 +391,11 @@ RESOURCE_NOT_FOUND_OR_NOT_VISIBLE
 ALLOW_BY_ROLE_AND_TENANT
 ```
 
-Các mã này là **enum do ứng dụng thiết kế**. Không đưa vào log thông tin nhạy cảm từ exception/DB query như “Bob không thể đọc đơn A-1001 của Alice” nếu điều đó làm lộ sự tồn tại của đối tượng.
+These codes are an **application-designed enum**. Never copy sensitive exception or SQL details like “Bob cannot read Alice's order A-1001” into logs if doing so leaks object existence.
 
-### Policy version và điểm thực thi
+### Policy version and enforcement point
 
-Audit nên ghi:
+Audits should record:
 
 ```text
 policyId      = "ticket-create"
@@ -405,26 +405,26 @@ reasonCode    = "APPROVAL_REQUIRED"
 enforcementAt = "MCP_SERVER_SERVICE"
 ```
 
-Version cho phép tái hiện tại thời điểm sự cố hệ thống đã áp dụng logic nào. Nếu policy được cập nhật runtime, phải bảo toàn decision cùng đúng version đã dùng, không ghi version hiện tại vào sự kiện cũ.
+Versions let investigators reconstruct which logic applied during an incident. When policies update at runtime, preserve decisions alongside the exact version evaluated rather than stamping the new version onto old events.
 
-**Không chỉ dựa vào Host tool filter.** `McpToolFilter` hoặc `ToolCallbackProvider` có thể quyết định tool nào được quảng bá cho model, nhưng phía Server vẫn phải kiểm tra quyền khi nhận `tools/call` trực tiếp.
+**Do not rely solely on the Host tool filter.** `McpToolFilter` or `ToolCallbackProvider` can decide which tools are advertised to the model, yet the Server must still check permissions on direct `tools/call` requests.
 
-## 10. Kết quả phải phản ánh trạng thái nghiệp vụ, không chỉ response MCP
+## 10. Outcomes must reflect business state, not merely MCP responses
 
-MCP có nhiều lớp lỗi/kết quả:
+MCP has multiple error and response layers:
 
-| Tín hiệu | Ý nghĩa | Gợi ý audit |
+| Signal | Meaning | Audit guidance |
 | --- | --- | --- |
-| HTTP `401` | Request chưa được xác thực | `AUTHENTICATION_REJECTED`, không gán user giả |
-| HTTP `403` | HTTP authorization từ chối | `AUTHORIZATION_DECIDED=DENY` ở lớp HTTP |
-| JSON-RPC `error` | Lỗi xử lý request/protocol/dispatch | `errorLayer=PROTOCOL`, lưu mã lỗi |
-| `CallToolResult.isError=true` | Tool thực thi và báo lỗi có cấu trúc | `errorLayer=TOOL`, cần xem nghiệp vụ có tác động phụ không |
-| JSON-RPC `result` / `isError=false` | Tool handler trả kết quả bình thường | Có thể là thành công, nhưng cần xác minh side effect |
-| Timeout/EOF | Client chưa nhận response | `executionOutcome=UNKNOWN` nếu không biết trạng thái Server |
-| HTTP `200` | Transport trả response HTTP | **Không đủ để kết luận tool thành công** |
-| Cancellation notification | Bên gửi đề nghị hủy request | `CANCEL_REQUESTED`, không mặc định `CANCELLED` |
+| HTTP `401` | Unauthenticated request | `AUTHENTICATION_REJECTED`; never invent a user |
+| HTTP `403` | HTTP authorization denied | `AUTHORIZATION_DECIDED=DENY` at HTTP layer |
+| JSON-RPC `error` | Request/protocol/dispatch failure | `errorLayer=PROTOCOL`, store error code |
+| `CallToolResult.isError=true` | Tool ran and returned structured error | `errorLayer=TOOL`; check if business side effects occurred |
+| JSON-RPC `result` / `isError=false` | Tool handler returned normal result | May be success, yet verify side effects |
+| Timeout/EOF | Client received no response | `executionOutcome=UNKNOWN` if Server state is unknown |
+| HTTP `200` | Transport returned HTTP response | **Insufficient to conclude tool succeeded** |
+| Cancellation notification | Sender requested request cancellation | `CANCEL_REQUESTED`; never assume `CANCELLED` |
 
-### Kết quả nên có hai trục
+### Outcomes should have two axes
 
 **Execution outcome:**
 
@@ -451,37 +451,37 @@ ROLLED_BACK
 UNKNOWN
 ```
 
-Hai tập giá trị này là **mô hình audit ứng dụng**. Không đồng nhất `CANCELLED` với `ROLLED_BACK`: hệ thống có thể đã tạo một ticket rồi mới nhận yêu cầu hủy.
+Both value sets are an **application audit model**. Never equate `CANCELLED` with `ROLLED_BACK`: the system might have created a ticket right before receiving the cancel request.
 
-### Khi nào ghi `COMMITTED`?
+### When to record `COMMITTED`?
 
-- Khi application transaction đã commit và có bằng chứng nhất quán.
-- Khi backend API xác nhận với hợp đồng rõ hoặc có truy vấn trạng thái đáng tin cậy.
-- Với outbox/event-driven flow, khi đã commit **ý định đưa thông điệp vào hàng đợi** có thể ghi `OUTBOX_COMMITTED`, nhưng không được tự ghi `EXTERNAL_NOTIFICATION_SENT` nếu consumer chưa gửi thực sự.
+- When the application transaction committed with consistent evidence.
+- When the backend API confirms under an explicit contract or reliable status query.
+- In outbox/event-driven flows, committing the **intent to enqueue a message** may record `OUTBOX_COMMITTED`, yet must never record `EXTERNAL_NOTIFICATION_SENT` before the consumer actually delivers it.
 
-Audit cần phân biệt **đã lưu yêu cầu gửi thông báo** và **đã phát thông báo ra ngoài**. Đây là lý do không nên chỉ ghi “ticket created” ngay khi bắt đầu gọi repository.
+Audits must distinguish **persisting a notification request** from **delivering the external notification**. That is why you should never log “ticket created” right when calling the repository.
 
-## 11. Liên kết toàn bộ đường đi bằng các định danh
+## 11. Correlating the entire path with identifiers
 
-Một lượt chat có thể chứa nhiều model tool calls, một tool call có thể retry nhiều lần, và nhiều MCP sessions có thể sử dụng cùng JSON-RPC ID.
+A single chat turn can trigger multiple model tool calls, a single tool call can retry multiple times, and multiple MCP sessions can reuse the same JSON-RPC ID.
 
-### Các ID có mục đích khác nhau
+### Distinct IDs for distinct purposes
 
-| ID | Ý nghĩa | Phạm vi |
+| ID | Meaning | Scope |
 | --- | --- | --- |
-| `chatTurnId` | Một lượt user chat | Host |
-| `modelToolCallId` | Tool call do model/provider tạo | Model request |
-| `invocationId` | Định danh logic của hành động được Host/Server đối chiếu | Workflow nghiệp vụ |
-| `attemptId` | Một lần gửi tới MCP Server | Mỗi retry |
-| JSON-RPC `id` | Liên kết MCP request với response | MCP connection/session |
-| `traceId` | Tương quan span log across services | Observability |
-| `idempotencyKeyRef` | Nhận diện hành động nghiệp vụ tránh lặp | Business operation |
-| `Mcp-Session-Id` | MCP protocol session khi Server stateful | Transport, nhạy cảm |
-| `progressToken` | Liên kết progress notifications | MCP request progress |
+| `chatTurnId` | One user chat turn | Host |
+| `modelToolCallId` | Tool call emitted by model/provider | Model request |
+| `invocationId` | Logical action ID reconciled by Host/Server | Business workflow |
+| `attemptId` | One dispatch attempt to MCP Server | Per retry |
+| JSON-RPC `id` | Links MCP request to response | MCP connection/session |
+| `traceId` | Correlates log spans across services | Observability |
+| `idempotencyKeyRef` | Identifies business action to avoid duplicates | Business operation |
+| `Mcp-Session-Id` | MCP protocol session when Server is stateful | Transport, sensitive |
+| `progressToken` | Correlates progress notifications | MCP request progress |
 
-**Không dùng JSON-RPC `id` làm ID audit toàn cục.** Hai Clients khác nhau có thể cùng gửi `id=1`. Nên cấp `invocationId` dạng opaque và giữ mapping được xác minh giữa Host, Client và Server, đồng thời phân vùng requestId theo connection/session.
+**Never use JSON-RPC `id` as a global audit ID.** Two different Clients can both send `id=1`. Mint an opaque `invocationId`, preserve verified mappings across Host, Client, and Server, and partition request IDs by connection/session.
 
-### Ví dụ retry
+### Retry example
 
 ```text
 chatTurnId = turn-10
@@ -494,17 +494,17 @@ attempt-2: MCP JSON-RPC id=57, duplicate request detected
 reconcile: ticket T-504 COMMITTED once
 ```
 
-Audit phải cho biết **hai attempts cùng một action**, không ghi thành hai ticket thành công. Với lời gọi ghi không có idempotency, cần kiểm tra trạng thái trước retry; tuyệt đối không mặc định “không nhận response nghĩa là không tạo ticket”.
+Audits must show **two attempts for one action**, never recording two successful tickets. For non-idempotent write calls, query status before retrying—never assume “no response means no ticket created.”
 
-### Không dùng trace làm security token
+### Never use traces as security tokens
 
-`traceId`, `invocationId` và `idempotencyKeyRef` giúp đối chiếu nhưng **không cấp quyền**. Một Client gửi trace ID tùy ý không được phép đọc audit records, hủy request hoặc thao tác với object khác tenant.
+`traceId`, `invocationId`, and `idempotencyKeyRef` aid correlation, yet **grant zero permissions**. A Client sending an arbitrary trace ID must never be allowed to read audit records, cancel requests, or touch another tenant's objects.
 
-## 12. Thiết kế record và audit service bằng Java
+## 12. Designing audit records and services in Java
 
-Ví dụ dưới đây là **Java thuần ở cấp ứng dụng**, không phụ thuộc tên class MCP SDK. Ý tưởng là không để nghiệp vụ tự ghép từng chuỗi log rời rạc. Thay vào đó, chuẩn hóa context, quyết định và outcome.
+The example below is **plain application-level Java**, independent of MCP SDK class names. The goal is avoiding scattered ad-hoc log strings in business code by standardizing context, decision, and outcome.
 
-### 12.1. Cấu trúc audit event
+### 12.1. Audit event structure
 
 ```java
 import java.time.Instant;
@@ -552,9 +552,9 @@ public record ToolAuditEvent(
 }
 ```
 
-Record này là **mô hình tối giản**. Bản production nên thêm `eventType`, `traceId`, `clientId`, `delegatedActorRef`, `errorLayer`, `schemaHash` và validation các field bắt buộc theo từng event type. Không biến `subjectRef=null` thành quyền anonymous được phép.
+This record is a **minimal skeleton**. Production models add `eventType`, `traceId`, `clientId`, `delegatedActorRef`, `errorLayer`, `schemaHash`, and per-event-type validation of required fields. Never let `subjectRef=null` turn into an allowed anonymous permission.
 
-### 12.2. Tách sink khỏi service
+### 12.2. Decoupling the sink from the service
 
 ```java
 public interface AuditSink {
@@ -562,12 +562,12 @@ public interface AuditSink {
 }
 ```
 
-Một implementation có thể ghi vào database audit, message broker hoặc log pipeline được kiểm soát. Interface không quy định độ bền, retry hay transaction: những tính chất đó phải được **thiết kế, đo và kiểm thử riêng**.
+Implementations may write to an audit database, message broker, or controlled log pipeline. The interface does not prescribe durability, retries, or transactions: those guarantees must be **designed, measured, and tested explicitly**.
 
-### 12.3. Kiểm tra policy trước tác động phụ
+### 12.3. Checking policy before side effects
 
 ```text
-# PSEUDOCODE: orchestration do ứng dụng thiết kế
+# PSEUDOCODE: application-designed orchestration
 
 onMcpToolsCall(mcpRequest, authenticatedTransportContext):
     ctx = buildTrustedContext(
@@ -624,21 +624,21 @@ onMcpToolsCall(mcpRequest, authenticatedTransportContext):
         return safeBusinessFailure
 ```
 
-Các hàm `appendAudit`, `policyEngine.evaluate` và `businessService.execute` là **pseudocode**, không phải MCP Java SDK API. Không áp dụng nguyên tắc “catch mọi exception thì ghi NOT_COMMITTED” vì timeout có thể đến **sau commit**.
+`appendAudit`, `policyEngine.evaluate`, and `businessService.execute` are **pseudocode**, not MCP Java SDK APIs. Never apply a blanket rule “catch any exception and log `NOT_COMMITTED`,” because a timeout can occur **after commit**.
 
-## 13. Gắn audit vào Spring AI MCP Server ở điểm nào?
+## 13. Where to hook auditing in a Spring AI MCP Server?
 
-Tùy Spring AI Starter/SDK version, tool handler có thể được khai báo bằng `@Tool`, `MethodToolCallbackProvider`, một adapter từ `ToolCallback` hoặc đăng ký trực tiếp bằng MCP Java SDK. Không nên bịa một annotation `@McpAudit` hay interceptor class là API có sẵn của mọi version.
+Depending on Spring AI Starter/SDK versions, tool handlers may be declared with `@Tool`, `MethodToolCallbackProvider`, a `ToolCallback` adapter, or registered directly via the MCP Java SDK. Never invent an `@McpAudit` annotation or interceptor class and claim it exists across all versions.
 
-### Ba điểm có thể gắn audit
+### Three hook points for auditing
 
-1. **HTTP/transport boundary:** ghi nhận authentication success/failure, trace, endpoint, session partition và loại request. Thường không biết đầy đủ tool-specific business outcome.
-2. **MCP tool dispatch/handler boundary:** lấy tên tool, arguments đã validate, request context và ra quyết định quyền; ghi `INVOCATION_RECEIVED` / `AUTHORIZATION_DECIDED`.
-3. **Business service/transaction boundary:** ghi tác động thực tế, record ID, trạng thái commit/outbox; nguồn sự thật cho `businessEffect`.
+1. **HTTP/transport boundary:** records authentication success/failure, trace, endpoint, session partition, and request type. Usually lacks full tool-specific business outcomes.
+2. **MCP tool dispatch/handler boundary:** captures tool name, validated arguments, request context, and makes authorization decisions; emits `INVOCATION_RECEIVED` / `AUTHORIZATION_DECIDED`.
+3. **Business service/transaction boundary:** records actual effects, record IDs, and commit/outbox state; the source of truth for `businessEffect`.
 
-Khi ứng dụng xử lý prompt/resource, có thể audit tương tự `prompts/get` hoặc `resources/read`, nhưng bài tập trung tool hành động: **đừng chỉ log HTTP path `/mcp` vì nhiều JSON-RPC methods dùng chung path**.
+When handling prompts or resources, audit `prompts/get` or `resources/read` similarly, though this lesson focuses on action tools: **never log only the HTTP path `/mcp`, because multiple JSON-RPC methods share that path**.
 
-### Minh họa handler Java (phụ thuộc Starter version)
+### Illustrative Java handler (Starter-version dependent)
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -654,42 +654,42 @@ public class SupportMcpTools {
         this.ticketActionService = ticketActionService;
     }
 
-    @Tool(description = "Tạo phiếu hỗ trợ trong phạm vi được ủy quyền")
+    @Tool(description = "Create a support ticket within authorized scope")
     public String createSupportTicket(
-            @ToolParam(description = "Mã đơn liên quan") String orderId,
-            @ToolParam(description = "Nội dung yêu cầu") String summary) {
+            @ToolParam(description = "Related order ID") String orderId,
+            @ToolParam(description = "Request summary") String summary) {
 
-        // Không lấy principal/tenant từ các tham số do model sinh.
+        // Never read principal/tenant from model-generated parameters.
         return ticketActionService.createTicket(orderId, summary);
     }
 }
 ```
 
-`TicketActionService` do ứng dụng tự xây, chịu trách nhiệm authz, approval, idempotency và commit/audit. `@Tool` và `@Component` **không tự bảo đảm** MCP Server đã đăng ký công cụ; cần xác minh `tools/list` ở phiên bản hiện tại.
+`TicketActionService` is application-built and responsible for authz, approval, idempotency, and commit/audit. `@Tool` and `@Component` **do not automatically guarantee** the MCP Server registered the tool; verify `tools/list` in your active release.
 
-### Tại sao audit chỉ dùng Spring AOP có thể thiếu?
+### Why Spring AOP-only auditing can fall short
 
-- Self-invocation có thể không đi qua Spring proxy.
-- Exception có thể phát trước/sau interceptor mà event không phản ánh commit.
-- Handler tạo ở ngoài Spring container có thể không được intercept.
-- Reactive/async callback có thể hoàn tất sau khi method ban đầu trả về `Mono`/`CompletableFuture`.
-- Một thao tác có thể gọi database và message broker, gây **partial effect** dù method ném exception.
+- Self-invocation can bypass the Spring proxy.
+- Exceptions may occur before or after an interceptor such that the event misrepresents commit state.
+- Handlers instantiated outside the Spring container will not be intercepted.
+- Reactive/async callbacks can complete after the method initially returns a `Mono` or `CompletableFuture`.
+- An operation may hit both a database and a message broker, leaving a **partial effect** even though the method throws.
 
-Do đó, đặt audit gần **điểm thực thi có thẩm quyền** và kiểm chứng bằng end-to-end test. AOP chỉ là một kỹ thuật bổ sung, không tự tạo bảo đảm audit toàn vẹn.
+Place auditing close to the **authoritative execution point** and verify with end-to-end tests. AOP is a supporting technique, not an audit-integrity guarantee on its own.
 
-## 14. SecurityContext và audit actor trong Servlet/reactive/async
+## 14. `SecurityContext` and audit actors in Servlet, reactive, and async flows
 
-Trong một Spring MVC Servlet request, bạn có thể lấy principal từ `SecurityContextHolder` **khi đang ở thread xử lý có security context hợp lệ**. Nhưng khi MCP tool chạy ở executor hoặc reactive pipeline, context không tự động tồn tại ở mọi thread.
+In a Spring MVC Servlet request, you can read the principal from `SecurityContextHolder` **while executing on a thread carrying a valid security context**. When an MCP tool executes on an executor or reactive pipeline, that context does not automatically exist across every thread.
 
-| Môi trường | Lấy danh tính an toàn | Rủi ro |
+| Environment | Safe identity retrieval | Risks |
 | --- | --- | --- |
-| Servlet/WebMVC | `Authentication` từ Spring Security context của request | Chuyển thread làm mất context |
-| Reactive/WebFlux | Reactor security context theo Spring Security Reactive | Dùng ThreadLocal sai dẫn đến actor null/nhầm |
-| Async `CompletableFuture`/executor | Propagate immutable trusted context hoặc cơ chế security context được hỗ trợ | Principal/request context mất hoặc rò giữa tasks |
-| STDIO MCP Server | Trust model của host/subprocess, credential được thiết kế riêng | Không có sẵn HTTP Bearer principal |
-| Service-token MCP Client | Service identity từ token | Không suy người dùng cuối từ prompt |
+| Servlet/WebMVC | `Authentication` from request's Spring Security context | Thread switches drop context |
+| Reactive/WebFlux | Reactor security context per Spring Security Reactive | Misusing `ThreadLocal` yields null or wrong actor |
+| Async `CompletableFuture`/executor | Propagate immutable trusted context or supported security context wrapper | Principal/request context lost or leaked across tasks |
+| STDIO MCP Server | Host/subprocess trust model, dedicated credentials | No HTTP Bearer principal available |
+| Service-token MCP Client | Service identity from token | Never infer end user from prompt text |
 
-### Kiểu context mà ứng dụng tự quản lý
+### Application-managed context type
 
 ```java
 public record TrustedToolContext(
@@ -704,35 +704,35 @@ public record TrustedToolContext(
         String policyVersion) {}
 ```
 
-Record là **dữ liệu được tạo sau khi xác thực**, không nhận từ JSON do model sinh ra. Nếu cần truyền context qua async boundary, dùng immutable object được thiết kế riêng, không nhét bearer token vào object chuyển cho model.
+This record is **data constructed after authentication**, never parsed from model-generated JSON. When crossing async boundaries, pass a purpose-built immutable object, never stuffing bearer tokens into objects visible to the model.
 
-**Không lấy `principalId` từ `tools/call.arguments.userId`** để ghi audit rồi tin đó là actor. Nếu user có thể tự ghi “alice”, audit sẽ thành bằng chứng sai.
+**Never read `principalId` from `tools/call.arguments.userId`** for auditing and treat it as the real actor. If a user can supply `"alice"`, the audit becomes false evidence.
 
-## 15. Thiết kế audit đáng tin khi ghi dữ liệu có tác động phụ
+## 15. Reliable audit design for side-effecting writes
 
-Một bài audit đúng không chỉ có schema đẹp; nó cần xử lý failure tại thời điểm ghi.
+Good auditing goes beyond a clean schema; it handles write-time failures.
 
-### Vấn đề dual-write
+### The dual-write problem
 
-Nếu code làm:
-
-```text
-1. Ghi ticket vào database -> COMMIT
-2. Gửi audit event ra broker -> NETWORK ERROR
-```
-
-Kết quả: ticket tồn tại nhưng **không có audit record**. Nếu đảo thứ tự:
+If code does:
 
 ```text
-1. Gửi audit "COMMITTED"
-2. Ghi ticket -> ROLLBACK
+1. Write ticket to database -> COMMIT
+2. Send audit event to broker -> NETWORK ERROR
 ```
 
-Kết quả: audit tuyên bố có effect nhưng nghiệp vụ chưa commit.
+Result: the ticket exists with **no audit record**. Reversing the order:
+
+```text
+1. Send "COMMITTED" audit
+2. Write ticket -> ROLLBACK
+```
+
+Result: the audit claims an effect occurred when the business write rolled back.
 
 ### Transactional outbox
 
-Một thiết kế phù hợp khi ticket và outbox cùng nằm trong một database transactional:
+A solid design when tickets and outbox share one transactional database:
 
 ```mermaid
 sequenceDiagram
@@ -753,84 +753,84 @@ sequenceDiagram
     R->>DB: Mark delivered
 ```
 
-**Outbox không làm mọi thứ “exactly once” tự động.** Broker/relay có thể gửi lặp nếu crash giữa append và ack. Audit sink phải có **deduplication theo `auditEventId`** hoặc xử lý idempotent, và cần theo dõi độ trễ/những event còn pending.
+**Outbox does not magically make everything “exactly once.”** Brokers or relays can redeliver if a crash occurs between append and ack. The audit sink must **deduplicate by `auditEventId`** or process idempotently, and you must monitor delivery lag and pending outbox depth.
 
-### Cần ghi cả quyết định DENY
+### Always record `DENY` decisions too
 
-Một quyết định từ chối **không có giao dịch nghiệp vụ** để tận dụng outbox. Có thể ghi vào audit store riêng/append-only log với chính sách fail-safe phù hợp. Phải có **cơ chế phát hiện và cảnh báo** nếu audit sink không nhận được event, đặc biệt với hoạt động có rủi ro cao.
+A denial has **no business transaction** to piggyback an outbox on. Write denials to a dedicated audit store or append-only log under an appropriate fail-safe policy. Have **monitoring and alerts** when the audit sink drops events, especially for high-risk actions.
 
-### Khi audit sink lỗi: fail-open hay fail-closed?
+### When the audit sink fails: fail-open or fail-closed?
 
-| Tình huống | Lựa chọn chính sách | Đánh đổi |
+| Scenario | Policy choice | Trade-off |
 | --- | --- | --- |
-| Tool tạo giao dịch nhạy cảm bắt buộc có audit | Có thể **fail closed** trước khi cho phép side effect, hoặc dùng outbox cùng transaction | Giảm availability nhưng giữ tính kiểm chứng |
-| Tool chỉ đọc ít rủi ro, sink tạm unavailable | Có thể có degraded mode có kiểm soát theo policy | Cần cảnh báo và tránh mất vĩnh viễn audit |
-| Audit sink timeout sau commit | Không được báo “business rollback” nếu chưa xác minh | Tách business effect và audit delivery state |
-| Rủi ro tuân thủ bắt buộc không mất audit | Durable queue/outbox và alert khi backlog tăng | Tăng vận hành, storage, xử lý duplicate |
+| Sensitive transaction tool requiring mandatory audit | **Fail closed** before allowing side effects, or use transactional outbox | Lower availability, preserves accountability |
+| Low-risk read tool, sink temporarily unavailable | Controlled degraded mode per policy | Requires alerts and avoiding permanent audit loss |
+| Audit sink times out after commit | Never report “business rollback” without verification | Separates business effect from audit delivery state |
+| Compliance rule forbids losing any audit | Durable queue/outbox plus alerts on growing backlog | Higher operational/storage overhead and dedup handling |
 
-Không có một chế độ fail-open/fail-closed đúng cho mọi tổ chức. Yêu cầu tuân thủ, phân loại hành động và khả năng bảo đảm lưu phải được thống nhất. **Không tự đổi `businessOutcome=FAILED` chỉ vì audit sink lỗi nếu ticket đã commit thành công.**
+No single fail-open/fail-closed setting fits every organization. Compliance rules, action tiering, and persistence guarantees must be agreed upfront. **Never flip `businessOutcome=FAILED` just because the audit sink erred after the ticket committed.**
 
-## 16. Bảo vệ audit khỏi rò rỉ và giả mạo
+## 16. Protecting audits from leaks and tampering
 
-Audit lưu thông tin về quyền, công cụ và hoạt động của người dùng; bản thân nó có thể là dữ liệu nhạy cảm.
+Audits record permissions, tools, and user actions; they are themselves sensitive data.
 
-### Những dữ liệu nên tránh ghi
+### Data to avoid logging
 
-- Access token, refresh token, Authorization header, cookie, session secret.
-- Toàn bộ user prompt, chain-of-thought, system instructions hoặc nội dung tài liệu nội bộ.
-- Arguments có mật khẩu, số thẻ, email, địa chỉ, hồ sơ cá nhân.
-- Toàn bộ tool result chứa thông tin đơn hàng/khách hàng.
-- Raw `Mcp-Session-Id`, URL query có token.
-- Exception stack trace có SQL connection strings hoặc headers nhạy cảm.
-- Nội dung `@Tool.description` không được duyệt.
+- Access tokens, refresh tokens, Authorization headers, cookies, session secrets.
+- Full user prompts, chain-of-thought, system instructions, or internal document contents.
+- Arguments containing passwords, card numbers, emails, addresses, or personal profiles.
+- Full tool results containing order/customer details.
+- Raw `Mcp-Session-Id` or URL queries containing tokens.
+- Exception stack traces exposing SQL connection strings or sensitive headers.
+- Unvetted `@Tool.description` text.
 
-**Chỉ ghi fields cần thiết để trả lời mục đích audit.** Đối với target, ưu tiên opaque reference, loại đối tượng, mã lỗi và dữ liệu đã được khử nhận diện theo chính sách.
+**Record only the fields needed to satisfy audit goals.** For targets, prefer opaque references, object types, error codes, and de-identified fields per policy.
 
-### Tránh log injection
+### Preventing log injection
 
-Một argument do user/model cung cấp có thể chứa xuống dòng, dấu quote, JSON fragment hoặc nội dung giống “ALLOWED admin=true”. Nếu nối chuỗi:
+User- or model-supplied arguments can contain newlines, quotes, JSON fragments, or strings resembling `ALLOWED admin=true`. If concatenated:
 
 ```java
-// KHÔNG NÊN làm theo mẫu này trong audit production.
+// DO NOT use this pattern in production audits.
 logger.info("Tool called: " + untrustedToolArguments);
 ```
 
-Người dùng có thể chèn dòng giả vào log text. Dùng **structured serialization** qua thư viện đáng tin cậy, escape/validate field string và giới hạn byte. Không parse log text của user thành event trusted.
+Users can inject fake lines into text logs. Use **structured serialization** via a trusted library, escape/validate string fields, and cap byte lengths. Never parse user-influenced log text back into trusted events.
 
-### Tamper resistance và quyền truy cập
+### Tamper resistance and access control
 
-Một audit store nên có:
+An audit store should enforce:
 
-1. Quyền append hạn chế cho producer; người dùng nghiệp vụ không được sửa/xóa event.
-2. Phân quyền **đọc audit** độc lập với quyền gọi tool.
-3. Chính sách retention/xóa dữ liệu phù hợp nghĩa vụ và loại dữ liệu.
-4. Mã hóa khi truyền/lưu trữ và quản lý khóa.
-5. Thời gian đồng bộ, schema version và định danh event không trùng.
-6. Alert khi audit pipeline dừng, backlog lớn hoặc event thiếu.
-7. Cơ chế integrity như append-only/WORM hoặc hash chaining/ký số **khi đã được triển khai và quản lý khóa đúng cách**.
+1. Append-only write permissions for producers; business users cannot edit or delete events.
+2. **Audit read permissions** independent of tool invocation permissions.
+3. Retention and deletion policies suited to legal duties and data types.
+4. Encryption in transit and at rest with proper key management.
+5. Synchronized clocks, schema versioning, and unique event IDs.
+6. Alerts when the audit pipeline stalls, backlogs grow, or events drop.
+7. Integrity controls such as append-only/WORM storage or hash chaining/digital signatures **when properly implemented with sound key management**.
 
-Hash chain chỉ hỗ trợ phát hiện thay đổi khi có checkpoint/anchor đáng tin cậy; **không** mặc định một giá trị SHA-256 trên event là bằng chứng bất biến. Người có quyền sửa cả dữ liệu và hash mà không có điểm neo độc lập vẫn có thể chỉnh sửa lịch sử.
+Hash chains only help detect tampering when anchored to a trusted external checkpoint; **never** assume a bare SHA-256 column makes an event immutable. Someone able to edit both data and hashes without an external anchor can rewrite history.
 
-### Quyền riêng tư và retention
+### Privacy and retention
 
-Không đặt retention “vĩnh viễn” cho mọi log theo thói quen. Phân loại event nào cần lưu, thời hạn, ai có quyền truy vấn và yêu cầu ẩn/xóa dữ liệu theo chính sách áp dụng. Nếu audit phải giữ một reference lâu hơn bản ghi nghiệp vụ, cần cách thu hồi/ẩn liên kết nhận diện khi hợp pháp, không mở quyền đọc rộng vì mục đích hỗ trợ điều tra.
+Do not default to “retain forever” on every log. Classify which events to keep, for how long, who may query them, and how to redact or delete per policy. If audits must retain a reference longer than the business record, support revoking or masking identifying links lawfully rather than granting broad read access for investigative convenience.
 
-## 17. Audit xuyên nhiều MCP Servers và nhiều tenant
+## 17. Auditing across multiple MCP Servers and multiple tenants
 
-Khi Host nối nhiều MCP Servers, đừng gộp audit bằng tool name đơn lẻ:
+When the Host connects to multiple MCP Servers, never key audits by tool name alone:
 
 ```text
 orders-mcp  / search
 support-mcp / search
 ```
 
-Hai tool khác nhau dù có tên `search`. Định danh cần có `canonicalServerId` + `originalToolName` và, khi có alias, `modelVisibleToolName`. Có thể gắn `toolSchemaHash` để phát hiện thay đổi quyền/hành vi sau nâng cấp.
+Those are two distinct tools despite sharing `search`. Identification requires `canonicalServerId` + `originalToolName`, plus `modelVisibleToolName` when aliased. Attach `toolSchemaHash` to spot permission or behavior changes after upgrades.
 
-### Ví dụ bản ghi lọc theo tenant
+### Tenant-filtered audit record example
 
 ```text
 Server: orders-mcp
-Actor:  alice (principal từ JWT đã verify)
+Actor:  alice (principal from verified JWT)
 Tenant: alpha
 Tool:   lookup_order_status
 Target: order A-1001
@@ -839,37 +839,37 @@ Decision: ALLOW
 Outcome: SUCCEEDED
 ```
 
-Một tool gọi với `target=A-1001` nhưng principal ở tenant `beta` phải được từ chối ở Server ngay cả khi Host đã quảng bá tool cho model. Audit phải phản ánh **tenant thực tế của principal** và **đối tượng được yêu cầu**, không sửa chúng cho khớp user arguments.
+A call targeting `A-1001` from a principal in tenant `beta` must be denied at the Server even if the Host advertised the tool to the model. Audits must reflect the **principal's actual tenant** and the **requested target**, never rewriting them to match user arguments.
 
-### Cross-server trace và identity propagation
+### Cross-server traces and identity propagation
 
-Khi MCP Server gọi service khác:
+When an MCP Server calls another service:
 
-- Dùng một correlation/trace ID có cấu trúc và tránh log token.
-- Xác định service gọi tiếp theo **thực sự được ủy quyền** thay mặt ai.
-- Không truyền user identity qua header do Client tự khai rồi coi đó là trusted mà chưa có gateway/AS kiểm chứng.
-- Audit decision ở mỗi service có thẩm quyền; không chỉ giữ một record `ALLOW` tại gateway.
-- Nếu tool gọi nhiều downstream services, kết quả cuối có thể là `PARTIAL`; không tự gộp thành `SUCCEEDED`.
+- Use a structured correlation/trace ID without logging tokens.
+- Record **on whose behalf** the downstream service was actually authorized to act.
+- Never forward user identity via self-asserted Client headers treated as trusted without gateway/AS verification.
+- Audit decisions at every authoritative service; do not keep only one `ALLOW` record at the gateway.
+- If a tool calls multiple downstream services, the final outcome may be `PARTIAL`; never collapse it to `SUCCEEDED`.
 
-### Nhiều attempts nhưng một business action
+### Multiple attempts, one business action
 
-Với retry qua MCP Client, nên tạo `invocationId`/idempotency key cho **hành động logic**, và `attemptId` riêng từng lần gửi. Nếu tool không hỗ trợ idempotency, audit phải nêu rõ uncertainty sau lỗi mất response, tránh đếm tất cả attempts như những hành động độc lập đã hoàn tất.
+For MCP Client retries, assign `invocationId`/idempotency key to the **logical action**, and a distinct `attemptId` per dispatch. If a tool is not idempotent, audits must explicitly record uncertainty after a lost-response error rather than counting every retry as an independent completed action.
 
-## 18. Timeout, hủy và sự kiện đến trễ
+## 18. Timeouts, cancellations, and late events
 
-Audit phải thể hiện cả **ý định hủy** và **tác động thực tế**.
+Audits must capture both **cancellation intent** and **actual effect**.
 
 ```text
 T0: Client tools/call id=41; invocationId=inv-41.
-T1: Server policy ALLOW, bắt đầu tạo ticket.
-T2: Database commit ticket T-504.
-T3: Client timeout, chưa nhận response.
-T4: User nhấn "Hủy", Host gửi cancellation nếu SDK hỗ trợ.
-T5: Server đã hoàn thành nên hủy không thể rollback.
-T6: Reconciliation xác nhận ticket T-504 vẫn tồn tại.
+T1: Server policy ALLOW, begins creating ticket.
+T2: Database commits ticket T-504.
+T3: Client times out before receiving response.
+T4: User clicks "Cancel", Host sends cancellation if SDK supports it.
+T5: Server already finished, so cancel cannot roll back.
+T6: Reconciliation confirms ticket T-504 still exists.
 ```
 
-Audit đúng:
+Accurate audit:
 
 ```text
 AUTHORIZATION_DECIDED = ALLOW
@@ -880,58 +880,58 @@ CANCEL_EFFECT         = TOO_LATE_OR_NOT_APPLIED
 RECONCILED            = TRUE
 ```
 
-Audit sai:
+Wrong audit:
 
 ```text
 CANCEL_REQUESTED = TRUE
 => OUTCOME=CANCELLED
-=> BUSINESS_EFFECT=ROLLED_BACK  # Không có bằng chứng!
+=> BUSINESS_EFFECT=ROLLED_BACK  # Zero evidence!
 ```
 
-**Quy tắc:** Client transport timeout không phủ định commit ở Server; việc gửi `notifications/cancelled` không có nghĩa backend đã dừng. Nếu cần xác minh, dùng idempotency key, transaction ID hoặc truy vấn trạng thái tác vụ qua service được cấp quyền.
+**Rule:** A Client transport timeout does not undo a Server commit; sending `notifications/cancelled` does not mean the backend stopped. To verify, use idempotency keys, transaction IDs, or status queries through an authorized service.
 
-### Thứ tự sự kiện không luôn trùng thời gian thực
+### Event arrival order does not always match wall-clock order
 
-Audit events có thể đi qua broker khác nhau và đến kho lưu **không theo thứ tự**. Không sắp xếp duy nhất bằng `recordedAt`; nên giữ `occurredAt`, `eventSequence` hoặc revision do nguồn đáng tin cậy cấp. Đối với một invocation, terminal state phải được xác định bằng state machine/cơ chế reconcile, không đơn giản “event ghi cuối cùng thắng”.
+Audit events may traverse different brokers and reach storage **out of order**. Never sort solely by `recordedAt`; keep `occurredAt`, `eventSequence`, or revisions assigned by a trusted source. For any invocation, derive terminal state via a state machine or reconciler, not simply “last event written wins.”
 
-## 19. Quan sát chất lượng audit bằng metric và cảnh báo
+## 19. Monitoring audit quality with metrics and alerts
 
-Những tên dưới đây là **metric đề xuất ở tầng ứng dụng**, không phải metric mặc định của Spring AI:
+These names are **application-layer suggested metrics**, not built-in Spring AI metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `mcp_tool_invocations_total` | Số lần tool được yêu cầu theo Server/tool nhóm |
-| `mcp_authz_decisions_total` | Số ALLOW/DENY/ERROR theo policy |
-| `mcp_tool_outcomes_total` | SUCCEEDED/FAILED/BLOCKED/PARTIAL/UNKNOWN |
-| `audit_events_written_total` | Số event ghi thành công |
-| `audit_events_failed_total` | Event ghi thất bại |
-| `audit_outbox_pending` | Backlog chưa chuyển tới audit store |
-| `audit_delivery_lag_seconds` | Độ trễ từ phát event tới lưu bền vững |
-| `audit_reconciliation_pending` | Số hành động chưa xác minh outcome |
-| `mcp_unknown_business_effect_total` | Số lần chưa xác định side effect |
-| `mcp_authz_denials_total` | Tín hiệu kiểm tra quyền bất thường |
+| `mcp_tool_invocations_total` | Tool call count grouped by Server/tool |
+| `mcp_authz_decisions_total` | Counts of `ALLOW`/`DENY`/`ERROR` per policy |
+| `mcp_tool_outcomes_total` | `SUCCEEDED`/`FAILED`/`BLOCKED`/`PARTIAL`/`UNKNOWN` |
+| `audit_events_written_total` | Successfully persisted audit events |
+| `audit_events_failed_total` | Failed audit writes |
+| `audit_outbox_pending` | Backlog not yet delivered to audit store |
+| `audit_delivery_lag_seconds` | Delay from emission to durable storage |
+| `audit_reconciliation_pending` | Actions with unverified outcomes |
+| `mcp_unknown_business_effect_total` | Count of uncertain side effects |
+| `mcp_authz_denials_total` | Signals of anomalous authorization checks |
 
-Đừng gắn user ID, `orderId`, token, `invocationId` hoặc session ID thô vào nhãn metric, vì cardinality có thể bùng nổ và rò dữ liệu. Metric tổng hợp không thay thế audit records chi tiết.
+Never place user IDs, `orderId`, tokens, `invocationId`, or raw session IDs in metric labels, as cardinality explodes and leaks data. Aggregated metrics never replace detailed audit records.
 
-### Alert gợi ý
+### Suggested alerts
 
-- Tỷ lệ `DENY` tăng đột biến theo Server/tool.
-- Tool có tác động phụ được thực hiện mà thiếu `AUTHORIZATION_DECIDED`.
-- Audit sink unavailable hoặc outbox backlog vượt ngân sách.
-- Số `UNKNOWN` lâu không được reconcile.
-- Business record có commit nhưng không tìm thấy audit event tương ứng.
-- Một invocation có **hai business records** khác nhau dù sử dụng cùng idempotency key.
-- Nhiều yêu cầu cross-tenant bị từ chối lặp lại từ cùng client identity.
+- Sudden spike in `DENY` rate by Server/tool.
+- Side-effecting tool executed without a matching `AUTHORIZATION_DECIDED`.
+- Audit sink unavailable or outbox backlog exceeding budget.
+- `UNKNOWN` items remaining unreconciled for too long.
+- Business record committed with no corresponding audit event.
+- One invocation producing **two distinct business records** despite sharing an idempotency key.
+- Repeated cross-tenant denials from the same client identity.
 
-Cần phân biệt lỗi vận hành hợp pháp (deploy/config thiếu scope) với hành vi ác ý. Không tự gán kết luận “tấn công” chỉ từ số `DENY`.
+Distinguish legitimate operational misconfigurations (deploys missing a scope) from malicious behavior. Never jump straight to “attack” solely from `DENY` counts.
 
-## 20. Thiết kế truy vấn điều tra và quyền xem audit
+## 20. Designing investigative queries and audit access control
 
-Audit hữu ích khi một nhân viên có quyền có thể trả lời:
+Auditing succeeds when authorized personnel can answer:
 
-> “Ngày 28/11, ai đã yêu cầu tạo ticket cho đơn A-1001? Tool nào được gọi? Chính sách có cho phép không? Ticket có được tạo thật không? Có retry hoặc hủy không?”
+> “On Nov 28, who requested creating a ticket for order A-1001? Which tool ran? Did policy allow it? Was the ticket actually created? Were there retries or cancellations?”
 
-Một truy vấn điều tra lý tưởng:
+An ideal investigative query:
 
 ```text
 lookupAuthorizedAudit(
@@ -946,9 +946,9 @@ lookupAuthorizedAudit(
 => show business effect and reconciliation evidence
 ```
 
-Đây là **pseudocode truy vấn**, không phải tên một API có sẵn. Quyền xem audit phải có role/scope riêng, có thể bị giới hạn theo tenant và mục đích điều tra. Không cho user bình thường liệt kê mọi `subjectRef` hoặc mọi failed authorization attempts trong hệ thống.
+This is **query pseudocode**, not an out-of-the-box API name. Audit viewing rights require dedicated roles/scopes, optionally constrained by tenant and investigative purpose. Never allow regular users to list every `subjectRef` or all failed authorization attempts in the system.
 
-### Chuỗi bằng chứng tối thiểu
+### Minimum evidence chain
 
 ```text
 User chat turn
@@ -962,124 +962,124 @@ User chat turn
                               └─ Reconciliation event if needed
 ```
 
-Nếu chuỗi có khoảng trống, ghi là **không đủ bằng chứng**, không tự điền thông tin chủ thể hoặc outcome.
+If a gap appears in the chain, report **insufficient evidence**—never backfill missing subjects or outcomes by guessing.
 
-## 21. Ma trận kiểm thử audit cho phân quyền công cụ
+## 21. Tool authorization audit test matrix
 
-Chạy test ở **Server MCP** và **Host ChatClient**. Dùng fixture user `alice` alpha, `bob` beta, `ops-alpha` có quyền tạo ticket và một service principal. Có thể dùng fake clock/audit sink để điều khiển thời điểm, nhưng kết quả authorization và business commit phải được kiểm chứng bằng handler/backend thật trong integration tests.
+Run tests on both **MCP Server** and **Host ChatClient**. Use fixtures for `alice` (alpha), `bob` (beta), `ops-alpha` (permitted to create tickets), and a service principal. Fake clocks/audit sinks may control timing, while authorization outcomes and business commits must be verified against real handlers/backends in integration tests.
 
-### Nhóm chủ thể và quyết định quyền
+### Subject and authorization decision group
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | PASS criteria |
 | --- | --- | --- |
-| `ACT-01` | Alice gọi `lookup_order_status` qua ChatClient | Audit subjectRef đúng identity đã xác minh |
-| `ACT-02` | Service token gọi tool | `principalType=SERVICE`, không tự gán user cuối |
-| `ACT-03` | Gọi tool với `tenantId` giả trong arguments | Tenant audit không bị thay từ untrusted args |
-| `ACT-04` | Hai Clients có cùng JSON-RPC `id` | Invocation vẫn được phân biệt theo session/connection |
-| `ACT-05` | Authorization Code delegated user context | Ghi subject/actor đúng cơ chế delegation thực |
-| `AUTH-01` | Alice có `orders:read` đọc đơn alpha | `decision=ALLOW` và outcome tương ứng |
-| `AUTH-02` | Alice thiếu `tickets:write` tạo ticket | `DENY`, `BLOCKED`, không có record ticket |
-| `AUTH-03` | Bob beta đọc đơn alpha | `DENY`, không lộ target details nhạy cảm |
-| `AUTH-04` | Không truy cập được policy engine | `ERROR/INDETERMINATE`, fail closed |
-| `AUTH-05` | Tool bị ẩn khỏi `tools/list` nhưng gọi trực tiếp | Server vẫn audit và kiểm tra quyền |
-| `AUTH-06` | Approval bắt buộc chưa được cấp | `APPROVAL_REQUIRED`, không side effect |
-| `AUTH-07` | Policy version đổi giữa hai requests | Mỗi audit ghi đúng policy version đã dùng |
-| `AUTH-08` | MCP HTTP thiếu Bearer token | Audit authentication failure, không gán subject giả |
-| `AUTH-09` | Token đúng nhưng sai audience | HTTP từ chối, không có handler success |
+| `ACT-01` | Alice calls `lookup_order_status` via `ChatClient` | Audit `subjectRef` matches verified identity |
+| `ACT-02` | Service token calls tool | `principalType=SERVICE`; never infers an end user |
+| `ACT-03` | Tool called with fake `tenantId` in arguments | Audited tenant is unaffected by untrusted args |
+| `ACT-04` | Two Clients share the same JSON-RPC `id` | Invocations stay separated by session/connection |
+| `ACT-05` | Authorization Code delegated user context | Logs subject/actor matching real delegation mechanism |
+| `AUTH-01` | Alice with `orders:read` reads alpha order | `decision=ALLOW` and matching outcome |
+| `AUTH-02` | Alice without `tickets:write` creates ticket | `DENY`, `BLOCKED`, zero ticket records created |
+| `AUTH-03` | Bob (beta) reads alpha order | `DENY`, no sensitive target details leaked |
+| `AUTH-04` | Policy engine unreachable | `ERROR/INDETERMINATE`, fails closed |
+| `AUTH-05` | Tool hidden from `tools/list`, called directly | Server still audits and checks permissions |
+| `AUTH-06` | Required approval not granted | `APPROVAL_REQUIRED`, zero side effects |
+| `AUTH-07` | Policy version changes between two requests | Each audit records the exact policy version evaluated |
+| `AUTH-08` | MCP HTTP request lacks Bearer token | Audits authentication failure; never invents subject |
+| `AUTH-09` | Valid token with wrong audience | HTTP rejects; zero handler success |
 
-### Nhóm tool và kết quả nghiệp vụ
+### Tool and business outcome group
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | PASS criteria |
 | --- | --- | --- |
-| `TOOL-01` | Hai Servers cùng tool name | Audit giữ `canonicalServerId` và tên gốc |
-| `TOOL-02` | Host alias `orders_search` → `search` | Audit liên kết alias với tool/Server gốc |
-| `TOOL-03` | Tool schema thay đổi giữa releases | Ghi schema version/hash hoặc phát hiện thiếu review |
-| `TOOL-04` | Tool chỉ đọc thành công | `businessEffect=READ_ONLY` |
-| `TOOL-05` | Ticket commit thành công | `businessEffect=COMMITTED` kèm recordRef |
-| `TOOL-06` | DB rollback | Audit không ghi COMMITTED giả |
-| `TOOL-07` | Ghi một phần rồi lỗi downstream | `PARTIAL` hoặc trạng thái tương đương có bằng chứng |
-| `TOOL-08` | JSON-RPC `error` | `errorLayer=PROTOCOL` và mã lỗi phù hợp |
-| `TOOL-09` | `CallToolResult.isError=true` | Không nhầm với HTTP transport error |
-| `TOOL-10` | HTTP 200 + tool error | Không ghi `SUCCEEDED` chỉ từ HTTP 200 |
-| `TOOL-11` | Tool result chứa PII | Không ghi payload thô vào audit |
-| `TOOL-12` | Client timeout sau Server commit | `UNKNOWN` tại Client, reconcile thành COMMITTED |
+| `TOOL-01` | Two Servers share a tool name | Audit preserves `canonicalServerId` and original name |
+| `TOOL-02` | Host aliases `orders_search` → `search` | Audit links alias to original tool and Server |
+| `TOOL-03` | Tool schema changes between releases | Records schema version/hash or flags missing review |
+| `TOOL-04` | Read-only tool succeeds | `businessEffect=READ_ONLY` |
+| `TOOL-05` | Ticket commits successfully | `businessEffect=COMMITTED` with `recordRef` |
+| `TOOL-06` | DB rollback | Audit never falsely logs `COMMITTED` |
+| `TOOL-07` | Partial write then downstream error | `PARTIAL` or equivalent with evidence |
+| `TOOL-08` | JSON-RPC `error` | `errorLayer=PROTOCOL` and matching error code |
+| `TOOL-09` | `CallToolResult.isError=true` | Distinct from HTTP transport error |
+| `TOOL-10` | HTTP 200 + tool error | Never logs `SUCCEEDED` solely from HTTP 200 |
+| `TOOL-11` | Tool result contains PII | Raw payload omitted from audit |
+| `TOOL-12` | Client times out after Server commit | `UNKNOWN` at Client, reconciled to `COMMITTED` |
 
-### Nhóm độ bền, bảo mật và vòng đời
+### Durability, security, and lifecycle group
 
-| ID | Tình huống | Kết quả PASS |
+| ID | Scenario | PASS criteria |
 | --- | --- | --- |
-| `DUR-01` | Commit ticket nhưng broker audit tạm lỗi | Outbox giữ event, không mất audit |
-| `DUR-02` | Outbox relay gửi trùng một event | Audit sink dedup theo `auditEventId` |
-| `DUR-03` | Audit store unavailable khi tool nhạy cảm | Fail policy được thực thi, có alert |
-| `DUR-04` | Decision DENY không có business transaction | Vẫn có audit denial bền vững theo policy |
-| `DUR-05` | Events đến sai thứ tự | Query/reconciler vẫn dựng đúng trạng thái |
-| `DUR-06` | Pending outbox vượt threshold | Cảnh báo, đo được delivery lag |
-| `SEC-01` | Tool arguments chứa token/password | Log/audit không lộ secret |
-| `SEC-02` | Tool description chứa newline/JSON injection | Structured logs không sinh event giả |
-| `SEC-03` | User tenant beta truy vấn audit alpha | Bị từ chối |
-| `SEC-04` | Kẻ không có quyền cố sửa/xóa audit | Không thay đổi records; có cảnh báo nếu cần |
-| `SEC-05` | Audit event có hash | Tuyên bố integrity chỉ khi có anchor/key policy thật |
-| `LIFE-01` | Timeout rồi retry cùng idempotency key | Hai attempts, một business action |
-| `LIFE-02` | Hủy sau khi commit | Có `CANCEL_REQUESTED`, effect COMMITTED giữ nguyên |
-| `LIFE-03` | Progress notification đến trễ | Không ghi kết quả ngược về RUNNING |
-| `LIFE-04` | Restart MCP Client/Server | Correlation và session partitions không nhầm |
-| `LIFE-05` | Async/Reactor context đổi thread | Actor vẫn đúng, không bị null/nhầm user |
-| `COMP-01` | Nâng Spring AI/MCP Java SDK | Audit hooks và contract vẫn được xác minh |
-| `OBS-01` | Alert audit sink failure hoặc nhiều DENY | Metric và cảnh báo kích hoạt đúng |
+| `DUR-01` | Ticket commits while audit broker temporarily fails | Outbox preserves event; zero lost audits |
+| `DUR-02` | Outbox relay delivers duplicate event | Audit sink deduplicates by `auditEventId` |
+| `DUR-03` | Audit store unavailable during sensitive tool | Failure policy enforced; alert fires |
+| `DUR-04` | `DENY` decision lacks business transaction | Denial still durably audited per policy |
+| `DUR-05` | Events arrive out of order | Query/reconciler still derives accurate state |
+| `DUR-06` | Pending outbox exceeds threshold | Alert fires; delivery lag measured |
+| `SEC-01` | Tool arguments contain token/password | Logs/audits leak zero secrets |
+| `SEC-02` | Tool description contains newline/JSON injection | Structured logs never emit forged events |
+| `SEC-03` | Beta tenant user queries alpha audits | Rejected |
+| `SEC-04` | Unauthorized actor attempts to edit/delete audit | Records unchanged; alert raised if needed |
+| `SEC-05` | Hashed audit event | Integrity claims hold only with real anchor/key policy |
+| `LIFE-01` | Timeout then retry with same idempotency key | Two attempts, one business action |
+| `LIFE-02` | Cancel after commit | `CANCEL_REQUESTED` logged; `COMMITTED` effect preserved |
+| `LIFE-03` | Late progress notification arrives | Outcome never regresses to `RUNNING` |
+| `LIFE-04` | MCP Client/Server restart | Correlations and session partitions stay isolated |
+| `LIFE-05` | Async/Reactor context switches threads | Actor stays accurate; never null or mixed user |
+| `COMP-01` | Spring AI / MCP Java SDK upgrade | Audit hooks and contracts remain verified |
+| `OBS-01` | Audit sink failure or surge of `DENY` alerts | Metrics and alerts trigger accurately |
 
-**Nhóm test âm tính PASS** khi lời gọi bị từ chối đúng và audit có quyết định rõ, đồng thời không xuất hiện side effect ngoài quyền. Bài kiểm thử không được chỉ assert một chuỗi log rồi bỏ qua kiểm tra database/outbox và quyền đọc audit.
+**Negative tests PASS** when unauthorized calls are properly denied with clear decision audits and zero unauthorized side effects. Never merely assert a log line and skip verifying the database/outbox and audit read permissions.
 
-### Bất biến cần giữ
+### Invariants to uphold
 
 ```text
-Actor identity đến từ authentication/delegation đã xác minh.
+Actor identity comes from verified authentication/delegation.
 Tool identity = trusted server + original tool name.
-Authorization DENY => không có side effect do invocation đó.
+Authorization DENY => zero side effects from that invocation.
 Authorization ALLOW != execution SUCCEEDED.
 HTTP 200 != business effect COMMITTED.
 Timeout/cancel request != rollback confirmed.
-Một business action có thể nhiều invocation attempts.
-Không có raw token/secret trong audit payload.
-Không để user khác tenant đọc toàn bộ audit.
-Không kết luận "no audit" chỉ vì trace bị sampling.
-Event idempotency và outbox được kiểm tra khi có retry.
+One business action may span multiple invocation attempts.
+Zero raw tokens/secrets in audit payloads.
+Never allow cross-tenant audit reads.
+Never conclude "no audit" merely because traces were sampled out.
+Event idempotency and outbox are verified under retries.
 ```
 
-## 22. Quy trình thực hành từng bước
+## 22. Step-by-step lab procedure
 
-### Bước 1 — Cố định môi trường
+### Step 1 — Pin the environment
 
-Ghi Spring Boot, Spring AI BOM, MCP Java SDK, transport (STDIO hoặc Streamable HTTP), negotiated protocol version, model/tool calling capability, auth mechanism và owner của MCP Client/Server. Không dùng API hook của bản Starter khác nếu chưa đối chiếu release.
+Record Spring Boot, Spring AI BOM, MCP Java SDK, transport (`STDIO` or `Streamable HTTP`), negotiated protocol version, model/tool-calling capability, auth mechanism, and MCP Client/Server ownership. Never copy API hooks from another Starter release without checking release notes.
 
-### Bước 2 — Chuẩn bị dữ liệu và quyền
+### Step 2 — Prepare seed data and permissions
 
-Tạo fixture `A-1001` thuộc tenant alpha, `B-1001` thuộc beta. User `alice` có quyền đọc đơn alpha, `bob` có quyền đọc beta, `ops-alpha` được tạo ticket sau approval. Định nghĩa policy version `2026-11-01` để audit ổn định.
+Create fixtures `A-1001` in tenant `alpha` and `B-1001` in `beta`. User `alice` can read alpha orders, `bob` can read beta orders, and `ops-alpha` can create tickets after approval. Pin policy version `2026-11-01` for stable audits.
 
-### Bước 3 — Định nghĩa audit schema
+### Step 3 — Define the audit schema
 
-Chọn `auditEventId`, `invocationId`, `attemptId`, `principalType`, `subjectRef`, `tenantPartition`, `serverId`, `toolName`, `decision`, `reasonCode`, `executionOutcome` và `businessEffect`. Thêm schemaVersion và timestamp. Thiết lập redaction/size limits.
+Select `auditEventId`, `invocationId`, `attemptId`, `principalType`, `subjectRef`, `tenantPartition`, `serverId`, `toolName`, `decision`, `reasonCode`, `executionOutcome`, and `businessEffect`. Add `schemaVersion` and timestamps. Configure redaction and size limits.
 
-### Bước 4 — Gắn điểm ghi tại Server
+### Step 4 — Wire recording points on the Server
 
-Thực hiện xác thực, validation, authorization và ghi decision **trước** khi business service thực hiện tác động phụ. Ghi outcome ở điểm có bằng chứng commit/rollback. Đối với HTTP auth failure, ghi ở authentication layer mà không bịa một Server-side business decision.
+Perform authentication, validation, authorization, and decision recording **before** the business service executes side effects. Record outcomes where commit/rollback evidence exists. For HTTP auth failures, audit at the authentication layer without fabricating a Server-side business decision.
 
-### Bước 5 — Tích hợp audit đáng tin cho tool ghi
+### Step 5 — Add reliable auditing for write tools
 
-Ghi ticket và audit outbox trong cùng giao dịch khi kiến trúc phù hợp. Relay dùng `auditEventId` idempotent, có retry/backoff và cảnh báo backlog. Với hành động ghi nhiều downstream services, theo dõi từng effect và reconciliation.
+Insert the ticket and audit outbox record inside the same transaction when architecture allows. Have the relay use idempotent `auditEventId`s with retry/backoff and backlog alerts. For tools spanning multiple downstream services, track each effect and reconciliation.
 
-### Bước 6 — Gắn Host correlation
+### Step 6 — Wire Host correlation
 
-Ở Spring AI Host, ghi model tool proposal, callback selection, approval và MCP request correlation. Không tự phát event `BUSINESS_COMMITTED` chỉ từ câu trả lời của model. Trace tool request phải ghép được với Server `invocationId` qua cơ chế mapping đáng tin cậy.
+On the Spring AI Host, record model tool proposals, callback selection, approvals, and MCP request correlations. Never emit `BUSINESS_COMMITTED` solely from a model reply. Tool request traces must map to the Server's `invocationId` through a trusted mapping.
 
-### Bước 7 — Chạy tình huống hợp lệ, từ chối và lỗi
+### Step 7 — Run valid, denied, and failure scenarios
 
-Lần lượt chạy `lookup_order_status` thành công, `create_support_ticket` bị từ chối, gọi cross-tenant, tool business error, HTTP timeout, retry có idempotency và cancellation trễ. Đối chiếu audit với database/outbox.
+Exercise `lookup_order_status` success, `create_support_ticket` denial, cross-tenant calls, tool business errors, HTTP timeouts, idempotent retries, and late cancellations. Reconcile audits against the database/outbox.
 
-### Bước 8 — Kiểm tra truy vấn và quyền xem audit
+### Step 8 — Test queries and audit read permissions
 
-Dùng một tài khoản kiểm toán có quyền để truy vấn theo trace/invocation/time window; thử tài khoản tenant khác để xác minh truy cập bị từ chối. Đảm bảo report không có token hoặc raw PII.
+Use an authorized auditor account to query by trace, invocation, and time window; test another tenant's account to confirm access is denied. Verify reports contain zero tokens or raw PII.
 
-### Bước 9 — Hoàn thành biên bản nghiệm thu
+### Step 9 — Complete the acceptance report
 
 ```markdown
 # MCP Tool Authorization Audit — Acceptance Report
@@ -1129,54 +1129,54 @@ Evidence:
 Decision: COMPLETED / NEEDS_WORK
 ```
 
-**Definition of Done:** mỗi hành động có thể đối chiếu được **chủ thể đáng tin cậy**, **MCP Server/tool/target**, **quyết định quyền theo policy version** và **kết quả nghiệp vụ đã xác minh**. Các lần từ chối phải được ghi, thao tác ghi không được mất audit khi commit, dữ liệu audit không được rò credential/tenant và những trạng thái chưa xác định phải được reconcile.
+**Definition of Done:** every action reconciles **trusted subject**, **MCP Server/tool/target**, **versioned policy decision**, and **verified business outcome**. Denials are recorded, write operations never lose audits on commit, audits leak no credentials/tenants, and uncertain outcomes are reconciled.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ log “`tools/call` thành công” | Không biết actor, policy hay side effect | Audit có bốn trụ cột |
-| Dùng `clientInfo.name` làm danh tính user | Dễ giả mạo và gán trách nhiệm sai | Authentication/delegation tin cậy |
-| Dùng `tenantId` trong tool arguments để audit actor | Model/user có thể tự ghi tenant khác | Tenant từ principal và Server policy |
-| Chỉ audit `ALLOW`, bỏ `DENY` | Mất bằng chứng vượt quyền | Ghi audit rejection trước execution |
-| Coi `ALLOW` là `SUCCEEDED` | Báo thành công giả khi backend lỗi | Tách decision và outcome |
-| Coi HTTP 200 là business commit | Tool có thể trả `isError=true` hoặc partial | Đối chiếu transaction/result |
-| Ghi “rollback” khi Client timeout | Backend có thể đã commit | Outcome UNKNOWN và reconcile |
-| Gộp retry thành nhiều business actions | Đếm tác động phụ trùng | Invocation/attempt/idempotency refs |
-| Chỉ ghi audit sau commit qua network | Dễ mất event khi broker lỗi | Transactional outbox hoặc cơ chế bền vững tương đương |
-| Cho rằng outbox tự exactly-once | Relay có thể gửi trùng | Dedup/idempotent audit consumer |
-| Lấy principal từ ThreadLocal trong reactive flow | Identity null/nhầm | Context propagation đúng runtime |
-| AOP trên self-invoked service | Bỏ qua interceptor/auth | Điểm enforcement thật và integration test |
-| Log raw prompt/arguments/token | Rò bí mật hoặc PII | Redaction, field allowlist, size limits |
-| Băm ID dễ đoán rồi coi dữ liệu vô danh | Có thể dò ngược | Opaque refs/tokenization có kiểm soát |
-| Hash event rồi tuyên bố tamper-proof | Kẻ có quyền sửa cả hash vẫn giả được | Append-only + trusted anchor/key policy |
-| Cho mọi user đọc audit để tự kiểm tra | Lộ lịch sử và metadata tenant khác | Audit read authorization riêng |
-| Để tool cùng tên từ nhiều Servers dùng chung audit identity | Điều tra nhầm Server | Canonical server ID + original tool name |
-| Chỉ xem trace sampling như audit | Có thể thiếu cuộc gọi | Durable audit pipeline độc lập |
-| Không quản lý event đến trễ | Trạng thái bị ghi lùi | Sequence/reconciliation |
-| Không cảnh báo audit backlog | Mất khả năng phát hiện thiếu event | Metric/alert và runbook vận hành |
+| Logging only “`tools/call` succeeded” | Unknown actor, policy, or side effect | Audit all four pillars |
+| Using `clientInfo.name` as user identity | Spoofable and misattributes accountability | Trusted authentication/delegation |
+| Using `tenantId` in tool arguments to audit actor | Model/user can self-report another tenant | Derive tenant from principal and Server policy |
+| Auditing `ALLOW` only, skipping `DENY` | Loses proof of privilege probes | Audit rejections before execution |
+| Treating `ALLOW` as `SUCCEEDED` | False success when backend fails | Separate decision and outcome |
+| Treating HTTP 200 as business commit | Tool may return `isError=true` or partial | Verify transaction/result |
+| Logging “rolled back” on Client timeout | Backend may have committed | Record `UNKNOWN` and reconcile |
+| Counting retries as multiple business actions | Inflates duplicate side-effect counts | Link via invocation/attempt/idempotency refs |
+| Writing audit over network only after commit | Events lost on broker outage | Transactional outbox or equivalent durable store |
+| Assuming outbox is automatically exactly-once | Relay can deliver duplicates | Deduplicate / idempotent audit consumer |
+| Reading principal from `ThreadLocal` in reactive flows | Null or wrong identity | Runtime-appropriate context propagation |
+| Relying on AOP on self-invoked services | Skips interceptor/auth | Real enforcement point + integration tests |
+| Logging raw prompts/arguments/tokens | Leaks secrets or PII | Redaction, field allowlists, size caps |
+| Hashing guessable IDs and assuming anonymity | Vulnerable to brute-force reversal | Controlled opaque refs/tokenization |
+| Hashing events and claiming tamper-proof | Someone editing both hash and data can forge | Append-only + trusted anchor/key policy |
+| Letting every user read audits to self-check | Exposes other tenants' history/metadata | Separate audit read authorization |
+| Sharing audit identity across same-named tools on two Servers | Misidentifies Server in investigations | Canonical server ID + original tool name |
+| Treating sampled traces as audits | Drops invocations silently | Independent durable audit pipeline |
+| Ignoring late-arriving events | Regresses state backward | Sequencing/reconciliation |
+| Not alerting on audit backlog | Blind to missing audit events | Metrics/alerts and operational runbooks |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-check questions
 
-1. Vì sao log HTTP `200` không đủ để chứng minh `create_support_ticket` đã thành công?
-2. Audit cần những trường nào để trả lời “ai, công cụ nào, quyết định quyền gì, kết quả ra sao”?
-3. Khi `ChatClient` dùng một service token cho nhiều user, nên ghi `subject` và `clientId` thế nào?
-4. Vì sao `tenantId` trong tool arguments không phải nguồn danh tính đáng tin?
-5. `AuthorizationDecision=ALLOW` khác `ExecutionOutcome=SUCCEEDED` ở đâu?
-6. Audit cần ghi gì khi policy engine không thể kết luận quyền?
-7. Vì sao các request bị `DENY` cũng cần audit dù không có side effect?
-8. JSON-RPC request ID, invocation ID, attempt ID và idempotency key khác nhau thế nào?
-9. Nếu Server timeout sau khi database commit, Host nên ghi kết quả gì trước khi reconciliation?
-10. Outbox giúp giải quyết lỗi dual-write thế nào và vì sao relay vẫn có thể tạo duplicate?
-11. `CallToolResult.isError=true` khác JSON-RPC `error` và HTTP 401 ở đâu?
-12. Vì sao một tool `search` phải đi kèm Server ID trong audit?
-13. Khi Client gửi cancellation sau commit, có thể ghi `ROLLED_BACK` không?
-14. Làm sao ngăn tool arguments chứa newline/JSON giả tạo log entry?
-15. Vì sao hash của ID nhỏ/dễ đoán chưa chắc là ẩn danh?
-16. Làm sao kiểm chứng Method Security/AOP thực sự chạy ở MCP Server handler?
-17. Audit trong WebFlux/async phải lấy principal ở đâu để không nhầm user?
-18. Khi nào cần fail closed nếu audit sink unavailable?
-19. Vì sao trace sampling không thay thế audit bền vững?
-20. Những phép thử nào chứng minh audit records vừa có khả năng điều tra vừa không lộ thông tin tenant khác?
+1. Why is an HTTP `200` log insufficient to prove `create_support_ticket` succeeded?
+2. Which audit fields answer “who, which tool, what permission decision, what outcome”?
+3. When `ChatClient` uses one service token for multiple users, how should `subject` and `clientId` be recorded?
+4. Why is `tenantId` in tool arguments not a trusted identity source?
+5. How does `AuthorizationDecision=ALLOW` differ from `ExecutionOutcome=SUCCEEDED`?
+6. What must audits record when the policy engine cannot evaluate permissions?
+7. Why must `DENY` requests also be audited despite having zero side effects?
+8. How do JSON-RPC request ID, invocation ID, attempt ID, and idempotency key differ?
+9. If the Server times out after a database commit, what should the Host record before reconciliation?
+10. How does an outbox solve dual-write failures, and why can a relay still create duplicates?
+11. How does `CallToolResult.isError=true` differ from JSON-RPC `error` and HTTP 401?
+12. Why must a `search` tool include the Server ID in audits?
+13. When the Client sends a cancellation after commit, can `ROLLED_BACK` be logged?
+14. How do you prevent tool arguments containing newlines/JSON from forging log entries?
+15. Why is hashing a small/guessable ID not truly anonymous?
+16. How do you verify Method Security/AOP actually runs on MCP Server handlers?
+17. Where must WebFlux/async auditing retrieve principals to avoid mixing users?
+18. When should a system fail closed if the audit sink is unavailable?
+19. Why does trace sampling not replace durable auditing?
+20. Which tests prove audit records both support investigations and leak zero cross-tenant information?
 
-**Ghi nhớ:** với **Spring AI MCP**, audit phải gắn với **điểm phân quyền và thực thi ở MCP Server**, đồng thời liên kết được ý định từ `ChatClient`. Hãy ghi **chủ thể được xác thực**, **Server/tool/đối tượng đích**, **policy decision** và **outcome/side effect có bằng chứng**. Đừng coi `ALLOW`, HTTP `200`, kết quả model, timeout hay cancellation là kết luận nghiệp vụ. Bảo vệ audit như dữ liệu nhạy cảm, dùng correlation/idempotency và cơ chế ghi bền vững, rồi kiểm thử từng trường hợp ALLOW, DENY, ERROR, PARTIAL và UNKNOWN.
+**Key takeaway:** in **Spring AI MCP**, auditing must anchor at the **MCP Server authorization and execution point**, while linking intent from `ChatClient`. Record the **authenticated subject**, **target Server/tool/object**, **policy decision**, and **evidenced outcome/side effect**. Never treat `ALLOW`, HTTP `200`, model output, timeouts, or cancellations as business conclusions. Protect audit records like sensitive data, apply correlation/idempotency and durable persistence, and test every `ALLOW`, `DENY`, `ERROR`, `PARTIAL`, and `UNKNOWN` path.

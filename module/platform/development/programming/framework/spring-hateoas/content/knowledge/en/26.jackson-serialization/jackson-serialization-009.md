@@ -1,51 +1,51 @@
-# Lỗi serialization
+# Serialization errors
 
-## Mục tiêu
+## Objectives
 
-Trong Spring MVC, controller thường trả về DTO, EntityModel, CollectionModel hoặc PagedModel. Trước khi gửi response, HTTP message converter dùng Jackson để chuyển object thành JSON hoặc HAL JSON. Nếu object graph chứa kiểu dữ liệu Jackson không xử lý được, có vòng tham chiếu, proxy persistence hoặc cấu hình hypermedia không phù hợp, quá trình ghi response có thể thất bại.
+In Spring MVC, controllers typically return a DTO, `EntityModel`, `CollectionModel`, or `PagedModel`. Before sending the response, an HTTP message converter uses Jackson to convert objects into JSON or HAL JSON. If the object graph contains a data type Jackson cannot handle, circular references, persistence proxies, or improper hypermedia configuration, writing the response can fail.
 
-Lỗi thường xuất hiện dưới dạng HttpMessageNotWritableException ở tầng Spring MVC, nhưng nguyên nhân gốc thường nằm sâu hơn trong exception của Jackson hoặc persistence provider. Muốn sửa đúng, cần đọc exception gốc và xác định object/property cụ thể gây lỗi.
+The error often surfaces as `HttpMessageNotWritableException` at the Spring MVC layer, though the root cause usually lies deeper in an exception from Jackson or the persistence provider. To fix it properly, read the root cause exception and identify the specific object/property causing the failure.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện lỗi serialization trong luồng trả response của Spring MVC.
-- Phân biệt lỗi thiếu serializer, vòng tham chiếu, lazy proxy và lỗi module Jackson.
-- Tránh serialize trực tiếp entity JPA trong representation HATEOAS.
-- Cấu hình Jackson và Spring HATEOAS đúng cách.
-- Xử lý các kiểu ngày giờ, custom type và thuộc tính không cần công khai.
-- Kiểm thử JSON/HAL response để phát hiện lỗi trước khi triển khai.
+- Identify serialization errors in Spring MVC's response-handling flow.
+- Distinguish missing serializer errors, circular references, lazy proxies, and Jackson module errors.
+- Avoid serializing JPA entities directly in HATEOAS representations.
+- Configure Jackson and Spring HATEOAS properly.
+- Handle date/time types, custom types, and internal properties that should not be exposed.
+- Test JSON/HAL responses to catch errors before deployment.
 
-## Serialization xảy ra ở đâu?
+## Where does serialization happen?
 
-Controller không nhất thiết tự tạo chuỗi JSON. Khi controller trả một object, Spring MVC chọn HttpMessageConverter phù hợp với kiểu response và media type mà client yêu cầu. Với JSON, converter thường dùng Jackson ObjectMapper để duyệt các property và ghi chúng thành JSON.
+A controller does not necessarily construct JSON strings itself. When a controller returns an object, Spring MVC selects an `HttpMessageConverter` matching the response type and the media type requested by the client. For JSON, the converter typically uses a Jackson `ObjectMapper` to traverse properties and write them as JSON.
 
-Luồng đơn giản:
+Simplified flow:
 
 ~~~mermaid
 flowchart TD
     A[HTTP request] --> B[Controller]
-    B --> C[Service và assembler]
-    C --> D[DTO hoặc RepresentationModel]
+    B --> C[Service and assembler]
+    C --> D[DTO or RepresentationModel]
     D --> E[Spring HttpMessageConverter]
     E --> F[Jackson ObjectMapper]
-    F --> G[JSON hoặc HAL JSON]
+    F --> G[JSON or HAL JSON]
     G --> H[HTTP response]
 ~~~
 
-Nếu Jackson không thể serialize một property, lỗi xảy ra khi response được ghi. Vì vậy, controller có thể đã chạy xong và service đã trả dữ liệu, nhưng client vẫn nhận lỗi HTTP do bước serialization thất bại.
+If Jackson cannot serialize a property, the failure happens while writing the response. Thus, the controller may have finished executing and the service may have returned data, yet the client still receives an HTTP error because the serialization step failed.
 
-Trong Spring MVC, exception bên ngoài có thể là HttpMessageNotWritableException. Hãy xem nguyên nhân lồng bên trong:
+In Spring MVC, the outer exception can be `HttpMessageNotWritableException`. Inspect the nested root causes:
 
-- InvalidDefinitionException: Jackson không có cách serialize kiểu dữ liệu hoặc cấu trúc được khai báo.
-- JsonMappingException: lỗi khi ánh xạ một property hoặc nhánh cụ thể của object graph.
-- StackOverflowError hoặc lỗi phát hiện vòng lặp: object graph tham chiếu qua lại.
-- LazyInitializationException: serializer truy cập quan hệ JPA lazy khi persistence context đã đóng.
+- `InvalidDefinitionException`: Jackson has no way to serialize the declared data type or structure.
+- `JsonMappingException`: error while mapping a specific property or branch of the object graph.
+- `StackOverflowError` or cycle-detection error: the object graph references itself circularly.
+- `LazyInitializationException`: the serializer accesses a lazy JPA association after the persistence context has closed.
 
-Đừng chỉ đọc dòng đầu tiên của stack trace. Thông tin như tên class, property path và nguyên nhân lồng bên trong thường chỉ ra chính xác trường gây lỗi.
+Do not read only the first line of the stack trace. Details such as class names, property paths, and nested causes usually pinpoint the exact field causing the error.
 
-## Lỗi không tìm thấy serializer
+## Missing serializer errors
 
-Một lỗi phổ biến có dạng:
+A common error looks like:
 
 ~~~text
 InvalidDefinitionException:
@@ -53,15 +53,15 @@ No serializer found for class ... and no properties discovered
 to create BeanSerializer
 ~~~
 
-Jackson đã gặp một object nhưng không tìm thấy property có thể serialize. Nguyên nhân thường gặp:
+Jackson encountered an object but found no serializable properties. Common causes:
 
-- Class không có public getter và không phải record có component được Jackson nhận diện.
-- Field bị ẩn theo visibility configuration.
-- Kiểu trả về là một object rỗng hoặc wrapper tùy biến không có property được công bố.
-- Một thư viện hoặc kiểu đặc biệt cần Jackson module riêng.
-- Ứng dụng dùng ObjectMapper tự tạo, thiếu module mà mapper do Spring Boot hoặc Spring HATEOAS cung cấp.
+- The class has no public getters and is not a record with Jackson-recognized components.
+- Fields are hidden under visibility configuration.
+- The return type is an empty object or custom wrapper with no exposed properties.
+- A library or special type requires a dedicated Jackson module.
+- The application uses a manually created `ObjectMapper`, missing modules provided by Spring Boot or Spring HATEOAS.
 
-Ví dụ class không có getter:
+Example class without getters:
 
 ~~~java
 public class OrderResponse {
@@ -76,20 +76,20 @@ public class OrderResponse {
 }
 ~~~
 
-Jackson có thể không nhìn thấy property theo visibility mặc định. Hãy công bố getter hoặc dùng record:
+Jackson may not see properties under default visibility. Expose getters or use a record:
 
 ~~~java
 public record OrderResponse(String id, String status) {
 }
 ~~~
 
-Nếu tên property hoặc visibility cần tùy chỉnh, dùng annotation Jackson như JsonProperty hoặc cấu hình visibility có chủ đích. Không nên thay đổi visibility toàn cục chỉ để một class lỗi được serialize, vì có thể vô tình làm lộ field nội bộ của các response khác.
+If property names or visibility need customization, use Jackson annotations such as `JsonProperty` or intentional visibility configuration. Do not change global visibility just to make one broken class serialize, as that can accidentally expose internal fields in other responses.
 
-Không nên xử lý nhanh bằng cách tắt SerializationFeature.FAIL_ON_EMPTY_BEANS cho toàn ứng dụng. Cấu hình này có thể biến lỗi rõ ràng thành JSON rỗng hoặc object không có dữ liệu hữu ích, khiến lỗi hợp đồng API khó phát hiện hơn. Hãy sửa class hoặc serializer thực sự cần thiết.
+Do not apply a quick fix by disabling `SerializationFeature.FAIL_ON_EMPTY_BEANS` application-wide. That setting can turn an explicit error into empty JSON or objects with no useful data, making API contract bugs harder to detect. Fix the actual class or serializer instead.
 
-## Vòng tham chiếu vô hạn trong object graph
+## Infinite circular references in the object graph
 
-Jackson duyệt object graph theo các property có thể serialize. Entity JPA có quan hệ hai chiều thường tạo chu trình:
+Jackson traverses the object graph through serializable properties. JPA entities with bidirectional relationships frequently form cycles:
 
 ~~~text
 Customer
@@ -100,7 +100,7 @@ Customer
                   ...
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 class Customer {
@@ -112,11 +112,11 @@ class Order {
 }
 ~~~
 
-Nếu cả hai chiều đều được serialize, Jackson có thể lặp vô hạn và gây StackOverflowError hoặc lỗi phát hiện self-reference.
+If both directions are serialized, Jackson can recurse infinitely and trigger a `StackOverflowError` or self-reference detection error.
 
-### Ưu tiên DTO cho response
+### Prefer DTOs for responses
 
-Trong API HATEOAS, nên chuyển entity thành DTO hoặc representation model trước khi serialize. DTO chỉ chứa dữ liệu cần công bố và không giữ tham chiếu ngược tới toàn bộ object graph persistence:
+In HATEOAS APIs, convert entities into DTOs or representation models before serializing. DTOs only contain the data to be exposed and do not hold back-references to the entire persistence object graph:
 
 ~~~java
 public record CustomerSummary(
@@ -132,7 +132,7 @@ public record OrderSummary(
 }
 ~~~
 
-Assembler lấy dữ liệu cần thiết từ entity và tạo representation:
+The assembler extracts needed data from the entity and builds the representation:
 
 ~~~java
 EntityModel<OrderSummary> toModel(Order order) {
@@ -147,18 +147,18 @@ EntityModel<OrderSummary> toModel(Order order) {
 }
 ~~~
 
-Client điều hướng qua links hypermedia thay vì nhận toàn bộ object graph entity. Đây cũng là cách kiểm soát trường dữ liệu được công khai.
+Clients navigate through hypermedia links rather than receiving the entire entity object graph. This is also how you control which fields are exposed.
 
-### Khi buộc phải serialize quan hệ hai chiều
+### When bidirectional relationships must be serialized
 
-Jackson có các annotation để quản lý tham chiếu:
+Jackson provides annotations to manage references:
 
-- JsonManagedReference đánh dấu chiều được serialize.
-- JsonBackReference đánh dấu chiều ngược lại không được serialize như một object lồng nữa.
-- JsonIdentityInfo cho phép biểu diễn object bằng định danh để xử lý tham chiếu lặp.
-- JsonIgnore có thể loại bỏ property khỏi JSON khi quan hệ ngược không cần công bố.
+- `JsonManagedReference` marks the forward side that gets serialized.
+- `JsonBackReference` marks the back side so it is omitted as a nested object.
+- `JsonIdentityInfo` represents objects by identifier to handle repeated references.
+- `JsonIgnore` excludes a property from JSON when the inverse relationship does not need to be exposed.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Customer {
@@ -174,22 +174,22 @@ class Order {
 }
 ~~~
 
-Các annotation này hữu ích trong một số mô hình serialization, nhưng chúng gắn chặt entity với định dạng JSON. Với REST API có hợp đồng riêng và links HATEOAS, DTO/model response thường dễ kiểm soát và tiến hóa hơn.
+These annotations are helpful in certain serialization models, but they tightly couple entities to JSON formats. For REST APIs with dedicated contracts and HATEOAS links, DTO/model responses are usually easier to control and evolve.
 
-## LazyInitializationException khi Jackson truy cập entity
+## LazyInitializationException when Jackson accesses an entity
 
-Một response có thể gặp lỗi:
+A response can fail with:
 
 ~~~text
 LazyInitializationException:
 could not initialize proxy - no Session
 ~~~
 
-Lỗi này thường xuất hiện khi Jackson gọi getter của một quan hệ lazy sau khi transaction hoặc persistence context đã đóng. Ví dụ controller trả entity trực tiếp, rồi serializer đọc order.getLines() để tạo JSON. Việc truy cập getter lúc serialize kích hoạt lazy loading ngoài session.
+This error usually happens when Jackson invokes a getter on a lazy relationship after the transaction or persistence context has closed. For example, a controller returns an entity directly, and the serializer calls `order.getLines()` to build JSON. Accessing the getter during serialization triggers lazy loading outside a session.
 
-Không nên coi việc bật Open Session in View là cách sửa mặc định. Cách đó có thể che giấu truy vấn phát sinh trong quá trình serialize và khiến response tạo nhiều SQL không dự đoán được.
+Do not treat enabling Open Session in View as a default fix. That approach can hide queries fired during serialization and cause responses to execute unpredictable SQL queries.
 
-Hãy tải đúng dữ liệu trong service và chuyển sang DTO khi persistence context còn hoạt động:
+Fetch the required data in the service and map to DTOs while the persistence context is still active:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -205,15 +205,15 @@ public OrderDetailResponse getOrder(UUID id) {
 }
 ~~~
 
-Repository có thể dùng fetch join, EntityGraph hoặc projection tùy truy vấn. Mục tiêu là nạp dữ liệu cần cho response một cách có chủ đích, sau đó serialize DTO không phụ thuộc session.
+Repositories can use fetch joins, `EntityGraph`, or projections depending on the query. The goal is to load the data needed for the response intentionally, then serialize session-independent DTOs.
 
-Nếu dùng assembler, thực hiện việc ánh xạ trong service transaction hoặc bảo đảm dữ liệu cần thiết đã được tải trước khi transaction kết thúc. Đừng để Jackson quyết định lúc nào phải truy vấn database.
+If using an assembler, perform mapping inside the service transaction or ensure required data is loaded before the transaction ends. Never let Jackson decide when to query the database.
 
-## Lỗi với ngày giờ và kiểu dữ liệu đặc biệt
+## Errors with dates, times, and special types
 
-Jackson cần module phù hợp để serialize một số kiểu dữ liệu. Ví dụ, Java Time API có LocalDate, LocalDateTime, OffsetDateTime và Instant. Nếu thiếu Java Time module, có thể gặp InvalidDefinitionException thông báo kiểu java.time chưa được hỗ trợ.
+Jackson requires appropriate modules to serialize certain data types. For example, the Java Time API has `LocalDate`, `LocalDateTime`, `OffsetDateTime`, and `Instant`. Without the Java Time module, you may encounter `InvalidDefinitionException` stating that `java.time` types are not supported.
 
-Với Jackson 2, module tương ứng là jackson-datatype-jsr310 và JavaTimeModule:
+For Jackson 2, the corresponding dependency and module are `jackson-datatype-jsr310` and `JavaTimeModule`:
 
 ~~~xml
 <dependency>
@@ -222,9 +222,9 @@ Với Jackson 2, module tương ứng là jackson-datatype-jsr310 và JavaTimeMo
 </dependency>
 ~~~
 
-Trong ứng dụng Spring Boot, dependency và Jackson auto-configuration thường giúp đăng ký module phù hợp. Nếu tự tạo ObjectMapper, hãy bảo đảm mapper đó đăng ký JavaTimeModule hoặc được xây dựng từ cấu hình Jackson do Spring quản lý.
+In a Spring Boot application, dependencies and Jackson auto-configuration normally register the appropriate module. If creating an `ObjectMapper` manually, make sure it registers `JavaTimeModule` or is built from Spring-managed Jackson configuration.
 
-Có thể định dạng property cụ thể bằng JsonFormat:
+Specific properties can be formatted with `JsonFormat`:
 
 ~~~java
 public record OrderResponse(
@@ -234,15 +234,15 @@ public record OrderResponse(
 }
 ~~~
 
-Chỉ dùng JsonFormat khi hợp đồng yêu cầu định dạng cụ thể. Với timestamp có múi giờ, chọn kiểu như OffsetDateTime hoặc Instant phù hợp với ý nghĩa dữ liệu; không biến timestamp thành chuỗi tùy ý chỉ để tránh lỗi serializer.
+Only use `JsonFormat` when the contract requires a specific format. For timestamps with time zones, choose types like `OffsetDateTime` or `Instant` matching the data's semantics; do not turn timestamps into arbitrary strings merely to avoid serializer errors.
 
-Các kiểu thư viện khác như tiền tệ, geometry hoặc custom value object cũng có thể cần module hay serializer riêng. Hãy kiểm tra dependency, module đã đăng ký và định dạng JSON mà client cần.
+Other library types such as monetary values, geometry, or custom value objects may also need dedicated modules or serializers. Verify dependencies, registered modules, and the JSON format expected by clients.
 
-## Cấu hình Jackson và Spring HATEOAS
+## Configuring Jackson and Spring HATEOAS
 
-Spring HATEOAS dùng Jackson module và cấu hình riêng để serialize Link, RepresentationModel, HAL links và embedded resources. Nếu ứng dụng dùng Spring Boot với starter HATEOAS, ưu tiên cấu hình auto-configuration của framework.
+Spring HATEOAS uses its own Jackson modules and configuration to serialize `Link`, `RepresentationModel`, HAL links, and embedded resources. If the application uses Spring Boot with the HATEOAS starter, prefer the framework's auto-configuration.
 
-Với ứng dụng cấu hình Spring MVC thủ công, bật hypermedia support:
+For manually configured Spring MVC applications, enable hypermedia support:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -255,19 +255,19 @@ class HypermediaConfiguration {
 }
 ~~~
 
-Khi cấu hình này được bật, Spring HATEOAS đăng ký các thành phần cần thiết cho HAL serialization. Trong Spring Boot, starter HATEOAS thường tự cấu hình hypermedia support; hãy kiểm tra cấu hình hiện tại trước khi thêm một ObjectMapper hoặc cấu hình hypermedia thứ hai.
+When this configuration is enabled, Spring HATEOAS registers the components needed for HAL serialization. In Spring Boot, the HATEOAS starter typically auto-configures hypermedia support; inspect existing configuration before adding a second `ObjectMapper` or hypermedia configuration.
 
-Một lỗi thường gặp là tự tạo ObjectMapper bằng new ObjectMapper() rồi dùng mapper đó để serialize response. Mapper độc lập có thể thiếu JavaTimeModule, module HATEOAS, naming strategy, custom serializer hoặc các thiết lập do Spring Boot quản lý.
+A common mistake is instantiating `ObjectMapper` via `new ObjectMapper()` and using it to serialize responses. A standalone mapper may lack `JavaTimeModule`, HATEOAS modules, naming strategies, custom serializers, or settings managed by Spring Boot.
 
-Ví dụ không nên tự serialize trong controller:
+Example of what not to do manually in a controller:
 
 ~~~java
-// Tránh cách làm này trong controller.
+// Avoid doing this in a controller.
 String json = new ObjectMapper().writeValueAsString(model);
 return ResponseEntity.ok(json);
 ~~~
 
-Hãy trả object representation và để Spring MVC chọn message converter:
+Return the representation object and let Spring MVC select the message converter:
 
 ~~~java
 @GetMapping(
@@ -278,13 +278,13 @@ EntityModel<OrderResponse> findById(@PathVariable UUID id) {
 }
 ~~~
 
-Nếu cần tùy chỉnh Jackson, ưu tiên các cơ chế cấu hình mà Spring Boot/Spring Framework cung cấp như builder customizer, module bean hoặc serializer bean. Tránh thay thế hoàn toàn ObjectMapper đã được framework cấu hình trừ khi bạn chủ động đăng ký lại tất cả module và thành phần cần thiết.
+If Jackson needs customization, prefer configuration mechanisms provided by Spring Boot/Spring Framework such as builder customizers, module beans, or serializer beans. Avoid completely replacing the framework-configured `ObjectMapper` unless you intentionally re-register every required module and component.
 
-## Kiểm tra content negotiation và HAL media type
+## Checking content negotiation and HAL media type
 
-Một response có links nhưng không xuất hiện _links có thể do client yêu cầu media type không phù hợp hoặc endpoint đang trả JSON thông thường.
+A response with links that omits `_links` may result from the client requesting an unsuitable media type or the endpoint returning plain JSON.
 
-HAL JSON dùng media type application/hal+json. Trong test, có thể yêu cầu media type bằng MediaTypes.HAL_JSON:
+HAL JSON uses the `application/hal+json` media type. In tests, request the media type with `MediaTypes.HAL_JSON`:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -294,22 +294,22 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Nếu endpoint khai báo produces, bảo đảm media type đó tương thích với Accept của client. Nếu ứng dụng hỗ trợ cả application/json và application/hal+json, kiểm thử từng representation để xác định đúng converter và serializer được dùng.
+If the endpoint declares `produces`, ensure that media type is compatible with the client's `Accept` header. If the application supports both `application/json` and `application/hal+json`, test each representation to verify the right converter and serializer are selected.
 
-Đừng kiểm tra HAL bằng cách gọi ObjectMapper mới trong một unit test đơn giản rồi kết luận cấu hình HTTP đã đúng. Kiểm thử qua MockMvc hoặc WebTestClient xác nhận cả content negotiation, message converter và hypermedia serialization.
+Do not verify HAL by invoking a fresh `ObjectMapper` in a simple unit test and concluding the HTTP configuration is correct. Testing through MockMvc or `WebTestClient` verifies content negotiation, message converters, and hypermedia serialization together.
 
-## Thuộc tính không cần công khai và custom serializer
+## Properties that should not be exposed and custom serializers
 
-Một số lỗi hoặc dữ liệu ngoài ý muốn xuất hiện vì response chứa property không nên serialize:
+Some errors or unintended output happen because responses contain properties that should not be serialized:
 
-- Trường mật khẩu, token hoặc dữ liệu nội bộ.
-- Proxy, session hoặc object từ thư viện không thuộc hợp đồng API.
-- Quan hệ entity lớn hoặc có vòng tham chiếu.
-- Custom type chưa có serializer phù hợp.
+- Passwords, tokens, or internal data fields.
+- Proxies, sessions, or library objects outside the API contract.
+- Large entity associations or circular references.
+- Custom types lacking an appropriate serializer.
 
-Dùng DTO để xác định chính xác response shape. Với property cần loại khỏi JSON, có thể dùng JsonIgnore hoặc JsonProperty(access = JsonProperty.Access.WRITE_ONLY/READ_ONLY) tùy mục đích. Không dùng annotation chỉ để che một lỗi lazy loading nếu nguyên nhân gốc là response đang serialize entity không phù hợp.
+Use DTOs to define the exact response shape. For properties to exclude from JSON, use `JsonIgnore` or `JsonProperty(access = JsonProperty.Access.WRITE_ONLY/READ_ONLY)` depending on the goal. Do not use annotations merely to mask a lazy loading bug if the root cause is that the response is serializing an inappropriate entity.
 
-Khi thực sự cần một kiểu custom, viết JsonSerializer và đăng ký qua Jackson module hoặc cơ chế cấu hình Spring:
+When a custom type is genuinely needed, write a `JsonSerializer` and register it via a Jackson module or Spring configuration mechanism:
 
 ~~~java
 public class MoneySerializer extends JsonSerializer<Money> {
@@ -328,33 +328,33 @@ public class MoneySerializer extends JsonSerializer<Money> {
 }
 ~~~
 
-Serializer cần có định dạng ổn định và được kiểm thử độc lập. Chỉ tạo custom serializer khi DTO hoặc serializer có sẵn không đáp ứng được hợp đồng JSON cần công bố.
+The serializer should have a stable format and be tested independently. Only create a custom serializer when DTOs or built-in serializers cannot satisfy the JSON contract being exposed.
 
-## Quy trình chẩn đoán lỗi serialization
+## Workflow for diagnosing serialization errors
 
-1. Xác định lỗi xảy ra ở response nào, media type nào và property nào.
-2. Đọc exception gốc và property path trong JsonMappingException/InvalidDefinitionException.
-3. Nếu không tìm thấy serializer, kiểm tra getter, record component, visibility và module cho kiểu đặc biệt.
-4. Nếu có vòng lặp, kiểm tra quan hệ hai chiều và chuyển entity thành DTO hoặc cấu hình identity/reference phù hợp.
-5. Nếu gặp LazyInitializationException, tải dữ liệu trong service transaction và ánh xạ DTO trước khi trả response.
-6. Nếu HAL links hoặc embedded resources biến mất, kiểm tra ObjectMapper do Spring quản lý, hypermedia support và Accept header.
-7. Viết test HTTP xác nhận status, content type, dữ liệu, links và embedded resources.
+1. Identify which response, media type, and property failed.
+2. Read the root cause exception and property path in `JsonMappingException`/`InvalidDefinitionException`.
+3. If no serializer is found, check getters, record components, visibility, and modules for special types.
+4. If there is a cycle, inspect bidirectional relationships and convert entities to DTOs or configure appropriate identity/reference annotations.
+5. If encountering `LazyInitializationException`, load data inside the service transaction and map to DTOs before returning the response.
+6. If HAL links or embedded resources disappear, inspect the Spring-managed `ObjectMapper`, hypermedia support, and `Accept` header.
+7. Write HTTP tests verifying status, content type, data, links, and embedded resources.
 
-## Những lỗi thường gặp
+## Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| No serializer found for class | Không có property Jackson nhìn thấy hoặc thiếu serializer/module. | Thêm getter/record component, JsonProperty hoặc module phù hợp. |
-| Infinite recursion / StackOverflowError | Quan hệ hai chiều hoặc object graph có chu trình. | Trả DTO; cân nhắc JsonManagedReference/JsonBackReference hoặc JsonIdentityInfo nếu phù hợp. |
-| LazyInitializationException | Jackson truy cập quan hệ lazy sau khi session đóng. | Fetch dữ liệu cần thiết trong service và ánh xạ DTO. |
-| Java time type not supported | Thiếu JavaTimeModule hoặc mapper tùy chỉnh không đăng ký module. | Thêm jackson-datatype-jsr310 và dùng mapper được cấu hình đúng. |
-| _links hoặc _embedded không xuất hiện | Sai media type, thiếu HATEOAS module hoặc dùng ObjectMapper độc lập. | Bật hypermedia support và kiểm tra Accept/content type. |
-| Thuộc tính nhạy cảm xuất hiện trong JSON | Response serialize entity hoặc object có quá nhiều field. | Tạo DTO, dùng JsonIgnore/JsonProperty có chủ đích. |
-| Custom type serialize sai định dạng | Jackson không có serializer phù hợp hoặc serializer không đúng hợp đồng. | Viết và đăng ký JsonSerializer, sau đó kiểm thử JSON. |
+| No serializer found for class | No Jackson-visible properties or missing serializer/module. | Add getters/record components, `JsonProperty`, or the appropriate module. |
+| Infinite recursion / StackOverflowError | Bidirectional relationships or cyclic object graph. | Return DTOs; consider `JsonManagedReference`/`JsonBackReference` or `JsonIdentityInfo` if appropriate. |
+| LazyInitializationException | Jackson accesses a lazy relation after session close. | Fetch needed data in the service and map to DTOs. |
+| Java time type not supported | Missing `JavaTimeModule` or custom mapper missing the module. | Add `jackson-datatype-jsr310` and use a properly configured mapper. |
+| `_links` or `_embedded` missing | Wrong media type, missing HATEOAS module, or standalone `ObjectMapper`. | Enable hypermedia support and verify `Accept`/content type. |
+| Sensitive properties appear in JSON | Response serializes an entity or object with too many fields. | Create a DTO and use `JsonIgnore`/`JsonProperty` deliberately. |
+| Custom type serializes in wrong format | Jackson lacks a matching serializer or serializer breaks the contract. | Write and register a `JsonSerializer`, then test JSON output. |
 
-## Kiểm thử response serialization
+## Testing response serialization
 
-Một test tích hợp nên xác minh cả dữ liệu và hypermedia:
+An integration test should verify both data and hypermedia:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -373,15 +373,15 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Với collection, kiểm tra _embedded và link collection. Với response có ngày giờ, kiểm tra định dạng theo hợp đồng. Với entity có quan hệ hai chiều, kiểm tra response không chứa object graph lặp hoặc trường persistence không được công khai.
+For collections, verify `_embedded` and collection links. For responses with dates/times, verify formatting against the contract. For entities with bidirectional relationships, verify responses do not contain cyclic object graphs or unexposed persistence fields.
 
-Khi cần kiểm thử custom serializer, có thể kiểm tra JSON được tạo từ ObjectMapper trong Spring application context. Dùng đúng mapper được cấu hình trong ứng dụng, không tạo mapper mới chỉ cho test vì như vậy test có thể bỏ qua lỗi cấu hình production.
+When testing a custom serializer, you can inspect the JSON produced by the `ObjectMapper` from the Spring application context. Use the exact mapper configured in the application; do not instantiate a new mapper solely for tests, because doing so can miss production configuration bugs.
 
-## Kết luận
+## Conclusion
 
-Phần lớn lỗi serialization trong API HATEOAS xuất phát từ object graph được trả về, module Jackson chưa được cấu hình hoặc media type không phù hợp. Hãy giữ response model tách khỏi entity persistence, tải dữ liệu cần thiết trước khi serialize, dùng ObjectMapper do Spring quản lý và kiểm thử qua HTTP converter. Khi xác định đúng exception gốc và property gây lỗi, việc sửa serialization sẽ có mục tiêu rõ ràng và hợp đồng JSON/HAL ổn định hơn.
+Most serialization errors in HATEOAS APIs stem from the returned object graph, unconfigured Jackson modules, or mismatched media types. Keep response models separate from persistence entities, load needed data before serializing, use the Spring-managed `ObjectMapper`, and test through HTTP converters. Once you identify the exact root cause exception and offending property, fixing serialization becomes targeted and yields a more stable JSON/HAL contract.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Framework Reference Documentation, HTTP message conversion: https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html
 - Spring HATEOAS Reference Documentation: https://docs.spring.io/spring-hateoas/docs/current/reference/html/

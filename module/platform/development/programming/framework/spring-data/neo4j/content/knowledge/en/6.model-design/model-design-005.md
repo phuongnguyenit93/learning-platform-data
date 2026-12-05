@@ -1,14 +1,14 @@
-# Chọn hướng ánh xạ theo ca sử dụng thay vì sao chép mọi quan hệ
+# Choosing Mapping Direction by Use Case Instead of Mirroring Every Relationship
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một graph Neo4j có thể chứa rất nhiều loại relationship giữa các node. Tuy nhiên, một màn hình hoặc một nghiệp vụ thường chỉ cần đi qua một phần nhỏ của graph. Khi dùng Spring Data Neo4j (SDN), việc đưa tất cả relationship vào mọi entity có thể làm object graph phức tạp, truy vấn nặng và khó kiểm soát cập nhật.
+A Neo4j graph can contain many relationship types between nodes. However, a single screen or business operation typically only needs to traverse a small slice of the graph. When using Spring Data Neo4j (SDN), adding every relationship to every entity can bloat the object graph, slow down queries, and make updates hard to control.
 
-Bài học này hướng dẫn cách chọn relationship cần ánh xạ dựa trên ca sử dụng, xác định hướng từ góc nhìn của node đang được ánh xạ, và chọn giữa entity mapping, relationship properties hoặc truy vấn trả về projection. Mục tiêu là xây dựng tầng dữ liệu đồ thị phù hợp với cách ứng dụng đọc và ghi dữ liệu, đồng thời giữ được ý nghĩa của mô hình Neo4j.
+This lesson explains how to choose which relationships to map based on the use case, determine direction from the perspective of the entity being mapped, and choose among entity mapping, relationship properties, or projection-returning queries. The goal is to build a graph data layer aligned with how the application reads and writes data while preserving the meaning of the Neo4j model.
 
-## 1. Mô hình graph và object graph phục vụ những mục đích khác nhau
+## 1. The graph model and the object graph serve different purposes
 
-Giả sử một hệ thống bán hàng có graph như sau:
+Suppose a sales system has the following graph:
 
 ```mermaid
 graph LR
@@ -20,35 +20,35 @@ graph LR
     C -->|MEMBER_OF| G[Group]
 ```
 
-Graph có thể biểu diễn toàn bộ các liên kết trên. Nhưng từng ca sử dụng có phạm vi khác nhau:
+The graph can represent all of the links above. Yet each use case has a different scope:
 
-- Trang hồ sơ khách hàng cần thông tin khách hàng và có thể cần danh sách đơn hàng gần đây.
-- Trang chi tiết đơn hàng cần đơn hàng, các sản phẩm trong đơn và có thể cần tên khách hàng.
-- Báo cáo doanh thu chỉ cần một số thuộc tính của đơn hàng, không cần nạp toàn bộ entity khách hàng hoặc sản phẩm.
-- Trang cộng đồng cần các nhóm khách hàng tham gia, không cần duyệt các đơn hàng.
+- The customer profile page needs customer details and possibly a list of recent orders.
+- The order detail page needs the order, the products in the order, and possibly the customer's name.
+- A revenue report only needs a few order properties, without loading full customer or product entities.
+- A community page needs the groups a customer belongs to, without traversing orders.
 
-Entity mapping mô tả cách SDN ánh xạ node và những relationship mà ứng dụng muốn truy cập qua entity. Nó không phải là bản sao bắt buộc của toàn bộ graph. Nếu thêm mọi relationship vào mọi entity chỉ vì chúng tồn tại trong Neo4j, ứng dụng sẽ tạo ra một object graph lớn hơn nhu cầu thực tế.
+Entity mapping describes how SDN maps nodes and the relationships the application wants to access via entities. It is not a mandatory mirror of the entire graph. If you add every relationship to every entity just because it exists in Neo4j, the application creates a larger object graph than it actually needs.
 
-Một nguyên tắc hữu ích là: **ánh xạ đường đi mà ca sử dụng thực sự cần, rồi dùng truy vấn chuyên biệt cho những góc nhìn còn lại**. Một relationship vẫn tồn tại và có thể được truy vấn bằng Cypher dù entity hiện tại không khai báo trường tương ứng.
+A useful principle is: **map the path the use case genuinely needs, and use dedicated queries for the remaining perspectives**. A relationship still exists and can be queried with Cypher even if the current entity does not declare a corresponding field.
 
-## 2. Chọn hướng relationship từ góc nhìn của entity
+## 2. Choosing relationship direction from the entity's perspective
 
-Relationship trong Neo4j có hướng từ node bắt đầu đến node kết thúc. Trong SDN, thuộc tính `direction` của `@Relationship` mô tả hướng đi từ entity đang chứa trường quan hệ:
+Relationships in Neo4j are directed from a start node to an end node. In SDN, the `direction` attribute on `@Relationship` describes the direction from the perspective of the entity holding the relationship field:
 
-- `Direction.OUTGOING`: relationship đi từ node hiện tại đến node đích.
-- `Direction.INCOMING`: relationship đi từ node nguồn khác vào node hiện tại.
+- `Direction.OUTGOING`: the relationship goes from the current node to the target node.
+- `Direction.INCOMING`: the relationship comes from another source node into the current node.
 
-Ví dụ graph có cạnh:
+For example, the graph has the edge:
 
 ```cypher
 (:Customer)-[:PLACED]->(:Order)
 ```
 
-Nếu entity gốc là `Customer`, trường danh sách đơn hàng là quan hệ outgoing. Nếu entity gốc là `Order`, trường khách hàng là quan hệ incoming. Hướng trong graph không đổi; chỉ góc nhìn ánh xạ thay đổi.
+If the root entity is `Customer`, the order list field is an outgoing relationship. If the root entity is `Order`, the customer field is an incoming relationship. The direction in the graph does not change; only the mapping perspective changes.
 
-### Ca sử dụng lấy đơn hàng từ khách hàng
+### Use case: fetching orders from a customer
 
-Khi nghiệp vụ thường bắt đầu từ khách hàng rồi xem các đơn hàng của họ, có thể ánh xạ theo hướng outgoing:
+When business workflows typically start from a customer and inspect their orders, you can map along the outgoing direction:
 
 ```java
 @Node("Customer")
@@ -62,7 +62,7 @@ public class Customer {
     @Relationship(type = "PLACED", direction = Direction.OUTGOING)
     private Set<Order> orders = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 @Node("Order")
@@ -77,15 +77,15 @@ public class Order {
 
     private LocalDateTime createdAt;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trường `orders` biểu diễn các node `Order` mà khách hàng hiện tại đã tạo. Dùng `Set` nếu tập liên kết cần loại bỏ phần tử trùng theo quy tắc equality của entity; dùng `List` khi thứ tự hoặc việc giữ các phần tử lặp có ý nghĩa. Thứ tự kết quả vẫn nên được quy định rõ trong truy vấn nếu nghiệp vụ yêu cầu sắp xếp.
+The `orders` field represents the `Order` nodes created by the current customer. Use `Set` if the link collection should deduplicate elements by entity equality rules; use `List` when ordering or preserving duplicates matters. Result ordering should still be specified explicitly in the query if the business requires sorting.
 
-### Ca sử dụng bắt đầu từ đơn hàng
+### Use case: starting from an order
 
-Nếu ứng dụng chủ yếu mở trang chi tiết đơn hàng và cần biết khách hàng đặt đơn đó, có thể chọn entity `Order` làm điểm bắt đầu ánh xạ:
+If the application primarily opens the order detail page and needs to know which customer placed that order, you can choose the `Order` entity as the mapping starting point:
 
 ```java
 @Node("Order")
@@ -99,32 +99,32 @@ public class Order {
     @Relationship(type = "PLACED", direction = Direction.INCOMING)
     private Customer customer;
 
-    // Các thuộc tính và phương thức khác được lược bỏ.
+    // Other properties and methods omitted.
 }
 ```
 
-Với khai báo này, SDN tìm node `Customer` có relationship `PLACED` hướng vào `Order` hiện tại. Ví dụ trên là một lựa chọn mô hình theo góc nhìn đơn hàng. Không cần khai báo thêm một trường quan hệ đối ứng trên `Customer` chỉ để lặp lại cùng một liên kết nếu ca sử dụng không cần điều đó.
+With this declaration, SDN finds the `Customer` node that has a `PLACED` relationship pointing into the current `Order`. The example above is a modeling choice from the order's perspective. There is no need to declare a reciprocal relationship field on `Customer` just to duplicate the same link if the use case does not need it.
 
-Nếu một ứng dụng có nhiều luồng nghiệp vụ cần cả hai góc nhìn, hãy cân nhắc giữ một mô hình entity nhất quán và dùng truy vấn tùy chỉnh cho góc nhìn còn lại. Chỉ ánh xạ hai chiều khi object model thực sự cần điều hướng từ cả hai phía và nhóm phát triển đã kiểm soát được việc lưu, nạp và tuần tự hóa object graph.
+If an application has multiple business flows needing both perspectives, consider keeping one consistent entity model and using custom queries for the other perspective. Map bidirectionally only when the object model truly requires navigation from both sides and the team has saving, loading, and serialization of the object graph under control.
 
-## 3. Khi nào nên ánh xạ relationship thành thuộc tính của entity?
+## 3. When should a relationship be mapped as an entity property?
 
-Hãy khai báo `@Relationship` khi entity cần điều hướng qua liên kết đó trong những thao tác đọc hoặc ghi thường xuyên. Không cần thêm trường quan hệ chỉ vì graph có cạnh tương ứng.
+Declare `@Relationship` when the entity needs to navigate across that link in frequent read or write operations. Do not add a relationship field simply because the corresponding edge exists in the graph.
 
-| Nhu cầu của ca sử dụng | Cách biểu diễn phù hợp |
+| Use case need | Appropriate representation |
 |---|---|
-| Đọc khách hàng và danh sách đơn hàng của họ | Trường `@Relationship` trên `Customer` |
-| Mở đơn hàng và tìm khách hàng đặt đơn | Relationship `PLACED` incoming trên `Order`, nếu đây là đường đi thường dùng |
-| Chỉ lấy mã đơn, số đơn và tổng tiền cho bảng báo cáo | Cypher với projection hoặc DTO |
-| Lọc đơn hàng theo trạng thái hoặc thời gian mà không cần object graph đầy đủ | Truy vấn Cypher chuyên biệt trả về các trường cần thiết |
-| Lưu vai trò thành viên hoặc thời điểm tham gia trên chính liên kết | `@RelationshipProperties` |
-| Quan hệ ít dùng, chỉ xuất hiện trong một truy vấn đặc thù | Không nhất thiết phải đưa vào entity mapping |
+| Reading a customer and their list of orders | `@Relationship` field on `Customer` |
+| Opening an order and finding the customer who placed it | Incoming `PLACED` relationship on `Order`, if this is a frequent path |
+| Fetching only order ID, order number, and total for a report table | Cypher with a projection or DTO |
+| Filtering orders by status or time without needing the full object graph | Dedicated Cypher query returning the needed fields |
+| Storing member role or join timestamp on the link itself | `@RelationshipProperties` |
+| Rarely used relationship appearing only in one specialized query | Does not necessarily need to be in the entity mapping |
 
-Một trường `@Relationship` có thể khiến SDN phải nạp thêm các node và relationship theo cấu trúc mapping. Nếu entity lại chứa những entity khác có nhiều trường quan hệ, phạm vi object graph có thể mở rộng qua nhiều tầng. Hãy cân nhắc số lượng liên kết, độ sâu và số node có thể được nạp khi thiết kế.
+A `@Relationship` field may require SDN to load additional nodes and relationships according to the mapping structure. If an entity contains other entities that also have many relationship fields, the object graph scope can expand across many hops. Consider link counts, depth, and how many nodes might be loaded when designing.
 
-### Relationship có thuộc tính riêng
+### Relationships with their own properties
 
-Nếu dữ liệu mô tả chính liên kết, ví dụ vai trò của khách hàng trong một nhóm, hãy dùng lớp relationship properties. Giá trị `role` có thể khác nhau ở từng nhóm nên không phù hợp để đặt thành thuộc tính chung trên `Customer`:
+If data describes the link itself—for example, a customer's role in a group—use a relationship properties class. The `role` value can differ per group, so it does not belong as a shared property on `Customer`:
 
 ```java
 @Node("Customer")
@@ -136,7 +136,7 @@ public class Customer {
     @Relationship(type = "MEMBER_OF", direction = Direction.OUTGOING)
     private Set<Membership> memberships = new LinkedHashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 @Node("Group")
@@ -147,7 +147,7 @@ public class Group {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 @RelationshipProperties
@@ -163,19 +163,19 @@ public class Membership {
     @TargetNode
     private Group group;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trong ví dụ này, `Membership` mô tả relationship `MEMBER_OF`. `@TargetNode` đánh dấu node đích là `Group`; các trường `role` và `joinedAt` là thuộc tính của relationship. `@RelationshipId` là định danh nội bộ do SDN quản lý, không phải mã nghiệp vụ của thành viên.
+In this example, `Membership` describes the `MEMBER_OF` relationship. `@TargetNode` marks the target node as `Group`; the `role` and `joinedAt` fields are properties of the relationship. `@RelationshipId` is an internal identifier managed by SDN, not a business membership code.
 
-Nếu ca sử dụng chỉ cần danh sách nhóm mà khách hàng tham gia và không cần thuộc tính trên liên kết, một collection trỏ trực tiếp đến `Group` sẽ đơn giản hơn. Chọn lớp relationship properties khi metadata của cạnh thực sự được dùng trong domain logic hoặc truy vấn.
+If the use case only needs the list of groups a customer belongs to and needs no properties on the link, a collection pointing directly to `Group` is simpler. Choose a relationship properties class when edge metadata is genuinely used in domain logic or queries.
 
-## 4. Dùng projection khi ca sử dụng chỉ cần một góc nhìn dữ liệu
+## 4. Use projections when a use case only needs one data view
 
-Entity mapping phù hợp khi ứng dụng cần làm việc với domain object và các liên kết của nó. Các trang danh sách, báo cáo và API đọc thường chỉ cần một tập trường nhỏ. Với các trường hợp đó, truy vấn Cypher trả về projection giúp tránh nạp toàn bộ object graph.
+Entity mapping fits well when the application needs to work with domain objects and their links. List pages, reports, and read APIs typically only need a small subset of fields. In those cases, a Cypher query returning a projection avoids loading the entire object graph.
 
-Ví dụ, màn hình lịch sử mua hàng chỉ cần mã đơn, số đơn và tổng tiền:
+For example, a purchase history screen only needs the order ID, order number, and total amount:
 
 ```java
 public interface OrderSummary {
@@ -185,7 +185,7 @@ public interface OrderSummary {
 }
 ```
 
-Repository có thể khai báo truy vấn riêng:
+The repository can declare a dedicated query:
 
 ```java
 public interface CustomerRepository
@@ -202,22 +202,22 @@ public interface CustomerRepository
 }
 ```
 
-Truy vấn bắt đầu từ `Customer`, đi theo `PLACED` đến `Order`, rồi chỉ trả về ba trường mà màn hình cần. Alias trong `RETURN` cần khớp với getter của projection. Nếu cần giới hạn số đơn gần đây, có thể thêm tham số giới hạn và mệnh đề `LIMIT` phù hợp với quy tắc phân trang của ứng dụng.
+The query starts from `Customer`, follows `PLACED` to `Order`, and returns only the three fields the screen needs. Aliases in `RETURN` must match the projection's getters. If you need to cap the number of recent orders, add a limit parameter and a `LIMIT` clause suited to the application's pagination rules.
 
-Điểm quan trọng là truy vấn vẫn duyệt được relationship `PLACED` dù entity `Customer` không khai báo trường `orders`. Cypher mô tả đường đi trong graph; entity mapping mô tả object graph mà SDN ánh xạ. Hai cơ chế hỗ trợ nhau nhưng không bắt buộc phải giống hệt nhau.
+The key point is that the query can still traverse the `PLACED` relationship even if the `Customer` entity does not declare an `orders` field. Cypher describes paths in the graph; entity mapping describes the object graph SDN maps. The two mechanisms complement each other without having to be identical.
 
-Projection cũng hữu ích khi cần truy vấn từ hướng ngược lại. Ví dụ, tìm khách hàng đã đặt một đơn hàng cụ thể:
+Projections are also helpful when querying from the opposite direction. For example, finding the customer who placed a specific order:
 
 ```cypher
 MATCH (c:Customer)-[:PLACED]->(o:Order {id: $orderId})
 RETURN c.id AS customerId, c.name AS customerName
 ```
 
-Truy vấn này không đòi hỏi entity `Order` phải có trường `customer`. Khi góc nhìn chỉ phục vụ một endpoint hoặc một báo cáo, projection thường giúp giữ entity gọn và làm rõ dữ liệu trả về.
+This query does not require the `Order` entity to have a `customer` field. When a view serves a single endpoint or report, projections generally keep entities lean and make returned data explicit.
 
-## 5. Chọn mô hình cho thao tác ghi
+## 5. Choosing a model for write operations
 
-Khi ghi dữ liệu, cần xác định entity nào là aggregate root và những relationship nào thuộc phạm vi cập nhật của nghiệp vụ. Ví dụ, quy trình tạo đơn hàng có thể bắt đầu từ một khách hàng, tạo node `Order`, rồi nối bằng relationship `PLACED`. Các bước cần thành công hoặc thất bại cùng nhau nên nằm trong một transaction ở tầng service:
+When writing data, identify which entity is the aggregate root and which relationships fall within the business update scope. For example, an order creation flow might start from a customer, create an `Order` node, and connect them with a `PLACED` relationship. Steps that must succeed or fail together should sit inside one service-layer transaction:
 
 ```java
 @Service
@@ -235,17 +235,17 @@ public class OrderService {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Customer not found"));
 
-        // Kiểm tra dữ liệu đơn hàng và quy tắc nghiệp vụ.
-        // Gắn order vào aggregate theo mô hình đã chọn.
+        // Validate order data and business rules.
+        // Attach order to the aggregate according to the chosen model.
         // customer.addOrder(order);
         // customerRepository.save(customer);
     }
 }
 ```
 
-Đây là khung minh họa ranh giới transaction; phần gắn và lưu relationship cần được triển khai theo constructor, phương thức domain và quy tắc aggregate của ứng dụng. Không nên xem một object entity chỉ chứa một phần thuộc tính hoặc một phần collection relationship như một bản vá tự động. Khi gọi `save`, hãy hiểu rõ phạm vi dữ liệu quan hệ mà object graph đại diện và cách phiên bản SDN của dự án đồng bộ các liên kết đó.
+This is a skeleton illustrating the transaction boundary; attaching and saving the relationship should be implemented according to your application's constructors, domain methods, and aggregate rules. Do not treat an entity object holding only partial properties or a partial relationship collection as an automatic patch. When calling `save`, understand the scope of relational data represented by the object graph and how your project's SDN version synchronizes those links.
 
-Với cập nhật nhỏ như đổi vai trò trên một relationship, một câu Cypher có tham số có thể rõ ràng hơn việc nạp và lưu lại toàn bộ aggregate:
+For small updates like changing a role on a relationship, a parameterized Cypher statement can be clearer than loading and re-saving the entire aggregate:
 
 ```cypher
 MATCH (c:Customer {id: $customerId})-[r:MEMBER_OF]->(g:Group {id: $groupId})
@@ -253,55 +253,55 @@ SET r.role = $role
 RETURN c.id AS customerId, g.id AS groupId, r.role AS role
 ```
 
-Đặt câu lệnh trong repository hoặc thành phần truy cập dữ liệu phù hợp, rồi gọi từ service có transaction nếu nghiệp vụ gồm nhiều thao tác cần tính nguyên tử. Truy vấn tùy chỉnh cần trả về đúng dữ liệu mà tầng gọi mong đợi; không giả định rằng cập nhật bằng Cypher sẽ tự đồng bộ mọi object đang nằm trong bộ nhớ.
+Place the statement in a repository or appropriate data access component, and call it from a transactional service if the workflow spans multiple operations requiring atomicity. Custom queries should return the exact data expected by the caller; do not assume a Cypher update automatically synchronizes every object already held in memory.
 
-## 6. Tránh object graph quá rộng và vòng tham chiếu
+## 6. Avoiding oversized object graphs and circular references
 
-Ánh xạ relationship ở cả hai phía có thể tạo cấu trúc tham chiếu vòng trong Java. Chẳng hạn `Customer` chứa danh sách `Order`, đồng thời mỗi `Order` lại chứa `Customer`. Khi tuần tự hóa trực tiếp entity thành JSON, cấu trúc này có thể gây đệ quy hoặc tạo payload lớn ngoài ý muốn.
+Mapping relationships on both sides can create circular reference structures in Java. For example, `Customer` holds a list of `Order`s while each `Order` holds `Customer`. When serializing entities directly to JSON, this structure can cause recursion or unexpectedly large payloads.
 
-Một số nguyên tắc giúp giữ mô hình dễ quản lý:
+Several principles help keep the model manageable:
 
-- Chọn một phía làm đường điều hướng chính cho từng aggregate hoặc ca sử dụng.
-- Dùng projection hoặc DTO cho API thay vì trả trực tiếp entity có nhiều relationship.
-- Chỉ ánh xạ relationship mà domain logic thực sự cần truy cập.
-- Dùng truy vấn có điều kiện, giới hạn kết quả và trả về các trường cần thiết.
-- Tránh dùng collection relationship không giới hạn cho các node có thể có số liên kết rất lớn.
-- Tách các truy vấn báo cáo khỏi thao tác nạp và lưu aggregate khi hai nhu cầu có phạm vi dữ liệu khác nhau.
+- Pick one side as the primary navigation path for each aggregate or use case.
+- Use projections or DTOs for APIs instead of directly returning entities with many relationships.
+- Map only relationships that domain logic genuinely needs to access.
+- Use filtered queries, limit results, and return only required fields.
+- Avoid unbounded relationship collections on nodes that can accumulate very large numbers of links.
+- Separate reporting queries from aggregate load-and-save operations when the two needs have different data scopes.
 
-Một graph có thể có nhiều cạnh và nhiều hướng duyệt, nhưng điều đó không có nghĩa mọi object Java đều phải giữ tham chiếu đến tất cả node lân cận. Truy vấn Cypher cho phép ứng dụng khai thác graph theo nhu cầu mà không cần mở rộng entity mapping cho mọi trường hợp.
+A graph can have many edges and traversal directions, but that does not mean every Java object must hold references to all neighboring nodes. Cypher queries let the application exploit the graph on demand without expanding entity mappings for every scenario.
 
-## 7. Kiểm tra hiệu quả truy vấn
+## 7. Checking query efficiency
 
-Sau khi chọn các relationship cần ánh xạ, hãy kiểm tra truy vấn mà SDN thực thi hoặc câu Cypher tùy chỉnh. Một số điểm nên xem xét:
+After selecting which relationships to map, inspect the queries SDN executes or your custom Cypher statements. Several points to examine:
 
-1. **Điểm bắt đầu:** Truy vấn có định vị node nguồn bằng nhãn và thuộc tính có index hay không?
-2. **Hướng duyệt:** Mẫu relationship có đi đúng chiều nghiệp vụ và đúng kiểu không?
-3. **Phạm vi mở rộng:** Truy vấn có duyệt sang những nhánh mà ca sử dụng không cần không?
-4. **Kết quả:** Ứng dụng cần entity graph hay chỉ cần vài trường trong projection?
-5. **Kích thước:** Collection có thể tăng không giới hạn hay cần phân trang, giới hạn hoặc truy vấn riêng?
-6. **Kế hoạch thực thi:** Dùng `EXPLAIN` để xem kế hoạch dự kiến và `PROFILE` để đo các operator, số dòng và lượng dữ liệu thực tế.
+1. **Starting point:** Does the query locate the source node using an indexed label and property?
+2. **Traversal direction:** Does the relationship pattern follow the right business direction and type?
+3. **Expansion scope:** Does the query traverse into branches the use case does not need?
+4. **Result shape:** Does the application need an entity graph or just a few fields in a projection?
+5. **Cardinality:** Can a collection grow unbounded, or does it need pagination, limits, or a separate query?
+6. **Execution plan:** Use `EXPLAIN` to view the planned execution and `PROFILE` to measure operators, row counts, and actual data volume.
 
-Nếu một entity được dùng ở nhiều màn hình với nhu cầu dữ liệu khác nhau, đừng mặc định tăng số trường relationship trên entity cho đến khi nó trở thành một object graph khổng lồ. Hãy xác định ca sử dụng nào cần domain entity, ca sử dụng nào cần projection và đo truy vấn trên dữ liệu có quy mô đại diện.
+If an entity is used across many screens with different data needs, do not keep adding relationship fields to the entity by default until it becomes a giant object graph. Determine which use cases need domain entities, which need projections, and measure queries on representative data volumes.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-| Cách làm | Vấn đề | Điều chỉnh |
+| Practice | Problem | Adjustment |
 |---|---|---|
-| Ánh xạ mọi relationship có trong graph vào entity | Object graph lớn và khó dự đoán phạm vi nạp | Chỉ ánh xạ liên kết cần cho domain logic |
-| Chọn `OUTGOING` hoặc `INCOMING` theo tên trường Java | Hướng không khớp với hướng cạnh trong graph | Xác định node nguồn và node đích trước khi khai báo |
-| Khai báo quan hệ đối ứng ở mọi entity | Có thể tạo tham chiếu vòng và làm thao tác lưu khó kiểm soát | Chọn hướng điều hướng chính; dùng truy vấn cho góc nhìn khác |
-| Dùng entity đầy đủ cho bảng báo cáo | Nạp nhiều thuộc tính và quan hệ không cần thiết | Dùng `@Query` và projection |
-| Đặt thuộc tính của relationship lên node | Dữ liệu bị gắn sai phạm vi, ví dụ vai trò thành viên chỉ có một giá trị cho mọi nhóm | Dùng `@RelationshipProperties` |
-| Lưu object được dựng thiếu relationship như bản vá | Có nguy cơ làm trạng thái graph khác với ý định cập nhật | Nạp đúng aggregate hoặc dùng Cypher update có phạm vi cụ thể |
-| Trả entity trực tiếp từ API | Payload lớn hoặc gặp vòng tham chiếu | Chuyển sang DTO phù hợp với endpoint |
+| Mapping every relationship in the graph onto entities | Large object graph and unpredictable loading scope | Map only links needed by domain logic |
+| Choosing `OUTGOING` or `INCOMING` based on Java field name | Direction does not match the edge direction in the graph | Identify source and target nodes before declaring |
+| Declaring reciprocal relationships on every entity | Can create circular references and make save operations hard to control | Choose a primary navigation direction; use queries for other views |
+| Using full entities for report tables | Loads unnecessary properties and relationships | Use `@Query` and projections |
+| Putting relationship properties on a node | Data attached to the wrong scope, e.g., a member role limited to one value across all groups | Use `@RelationshipProperties` |
+| Saving an object constructed with missing relationships as a patch | Risks leaving graph state different from the intended update | Load the proper aggregate or use a narrowly scoped Cypher update |
+| Returning entities directly from APIs | Large payloads or circular reference errors | Switch to DTOs tailored to the endpoint |
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-1. Graph có `(:Customer)-[:PLACED]->(:Order)`. Nếu entity gốc là `Customer` và cần danh sách đơn hàng, nên chọn hướng nào?
-2. Nếu entity gốc là `Order` và cần điều hướng đến khách hàng đặt đơn, hướng ánh xạ thay đổi ra sao?
-3. Một báo cáo chỉ cần mã đơn và tổng tiền. Có nhất thiết phải nạp entity `Customer` cùng các relationship của nó không?
-4. Khi một relationship `MEMBER_OF` có thuộc tính `role`, nên đặt `role` ở đâu?
-5. Vì sao cần cẩn trọng khi gọi `save` với entity được dựng từ một phần dữ liệu?
-6. Nếu Cypher có thể truy vấn cạnh theo cả hai hướng, điều đó có buộc entity phải khai báo relationship ở cả hai phía không?
+1. The graph has `(:Customer)-[:PLACED]->(:Order)`. If the root entity is `Customer` and you need the list of orders, which direction should you choose?
+2. If the root entity is `Order` and you need to navigate to the customer who placed the order, how does the mapping direction change?
+3. A report only needs the order ID and total amount. Is it necessary to load the `Customer` entity along with its relationships?
+4. When a `MEMBER_OF` relationship has a `role` property, where should `role` be placed?
+5. Why should you be careful when calling `save` on an entity constructed from partial data?
+6. If Cypher can query an edge in either direction, does that force entities to declare the relationship on both sides?
 
-Hãy chọn một endpoint cụ thể của ứng dụng, ghi rõ node bắt đầu, relationship cần duyệt và các trường cần trả về. Từ đó quyết định endpoint nên dùng entity mapping hay projection. Thử so sánh hai cách bằng `EXPLAIN` hoặc `PROFILE` trên dữ liệu có kích thước gần với môi trường thực tế.
+Pick a specific endpoint in your application, write down the starting node, the relationships to traverse, and the fields to return. From there, decide whether the endpoint should use entity mapping or a projection. Compare both approaches with `EXPLAIN` or `PROFILE` on data sized close to a realistic environment.

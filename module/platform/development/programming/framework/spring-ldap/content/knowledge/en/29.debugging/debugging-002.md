@@ -1,28 +1,28 @@
-# Log filter LDAP đã encode nhưng không ghi dữ liệu nhạy cảm
+# Logging Encoded LDAP Filters Without Recording Sensitive Data
 
-Khi tìm kiếm bằng Spring LDAP trả về kết quả rỗng hoặc sai, lập trình viên thường muốn in LDAP filter ra log để kiểm tra dấu ngoặc, ký tự đặc biệt và điều kiện ghép `AND`/`OR`. Tuy nhiên, **filter đã encode vẫn có thể chứa nguyên vẹn tên đăng nhập, email, số nhân viên hoặc dữ liệu định danh**. Vì vậy, mục tiêu của debugging là quan sát được **cấu trúc và trạng thái của truy vấn** mà không đưa giá trị nhạy cảm vào hệ thống log.
+When searching with Spring LDAP returns empty or wrong results, developers often want to print the LDAP filter to logs to check parentheses, special characters, and `AND`/`OR` combinations. However, **an encoded filter can still contain the raw username, email, employee number, or identifying data**. Therefore, the goal of debugging is to observe the **structure and status of the query** without putting sensitive values into the logging system.
 
-Bài này áp dụng cho các truy vấn LDAP qua `LdapTemplate`, `LdapClient` hoặc các lớp repository/ODM của Spring LDAP. Ví dụ tập trung vào filter và logging; nguyên tắc tương tự cũng áp dụng khi xem lỗi cấu hình `ContextSource`, bind identity, TLS và quyền truy cập thư mục.
+This lesson applies to LDAP queries via `LdapTemplate`, `LdapClient`, or Spring LDAP repository/ODM classes. The examples focus on filters and logging; the same principles also apply when inspecting `ContextSource` configuration errors, bind identity, TLS, and directory access permissions.
 
-## 1. Encode filter giải quyết vấn đề cú pháp, không giải quyết bí mật dữ liệu
+## 1. Filter Encoding Solves Syntax Issues, Not Data Secrecy
 
-LDAP search filter dùng cú pháp như sau:
+An LDAP search filter uses syntax like this:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Ở đây `&` là phép AND; mỗi cặp ngoặc là một biểu thức lọc. Khi giá trị đến từ input, các ký tự đặc biệt phải được **escape theo RFC 4515** để server hiểu chúng là dữ liệu thay vì toán tử lọc.
+Here `&` is the AND operator; each pair of parentheses is a filter expression. When a value comes from input, special characters must be **escaped according to RFC 4515** so the server treats them as data rather than filter operators.
 
-| Ký tự trong giá trị | Biểu diễn đã escape trong LDAP filter |
+| Character in value | Escaped representation in LDAP filter |
 |---|---|
 | `*` | `\2a` |
 | `(` | `\28` |
 | `)` | `\29` |
 | `\` | `\5c` |
-| Byte NUL | `\00` |
+| NUL byte | `\00` |
 
-Ví dụ với dữ liệu giả định, không phải thông tin người dùng thật:
+Example with synthetic data, not real user information:
 
 ```java
 import org.springframework.ldap.filter.EqualsFilter;
@@ -33,49 +33,49 @@ String encoded = filter.encode();
 // (uid=an\2a\28qa\29)
 ```
 
-Dấu `*` và ngoặc của giá trị được escape, nên chúng không còn thay đổi cấu trúc filter. Nhưng ai đọc chuỗi `encoded` vẫn có thể nhận ra `an` và `qa`. Với email hoặc mã định danh thật, **encode không phải mã hóa bảo mật, ẩn danh hay che dữ liệu**.
+The `*` and parentheses in the value are escaped, so they no longer alter the filter structure. However, anyone reading the `encoded` string can still recognize `an` and `qa`. With real emails or identifiers, **encoding is not encryption, anonymization, or data masking**.
 
-Ba phép biến đổi thường bị nhầm lẫn:
+Three transformations that are often confused:
 
-| Phép biến đổi | Mục đích | Có thể ghi log giá trị thật không? |
+| Transformation | Purpose | Can the real value be logged? |
 |---|---|---|
-| **LDAP filter escaping** (RFC 4515) | Giữ giá trị input không làm thay đổi cú pháp/filter logic | **Không**; dữ liệu vẫn có thể đọc được. |
-| **DN escaping** (RFC 4514) | Biểu diễn đúng các ký tự đặc biệt trong Distinguished Name | **Không**; DN có thể chứa họ tên hoặc tài khoản. |
-| **URL encoding** | Biểu diễn ký tự trong URL | **Không**; không bảo vệ bí mật hoặc thay thế LDAP escaping. |
-| **Redaction/masking** | Thay giá trị thật bằng placeholder không nhạy cảm trong bản ghi chẩn đoán | **Có**, nếu toàn bộ trường được ghi đều đã được kiểm soát. |
+| **LDAP filter escaping** (RFC 4515) | Prevent input values from altering filter syntax/logic | **No**; the data remains readable. |
+| **DN escaping** (RFC 4514) | Properly represent special characters in a Distinguished Name | **No**; a DN can contain full names or usernames. |
+| **URL encoding** | Represent characters in a URL | **No**; does not protect secrets or replace LDAP escaping. |
+| **Redaction/masking** | Replace real values with non-sensitive placeholders in diagnostic records | **Yes**, provided all logged fields are controlled. |
 
-**Không ghép filter thủ công** bằng `"(uid=" + uid + ")"`. Nên dùng `LdapQueryBuilder`, `EqualsFilter`, `LikeFilter` hoặc các kiểu `Filter` tương ứng để thư viện escape giá trị đúng mục đích. Không đưa tên thuộc tính, toán tử hay cấu trúc filter do người dùng nhập vào builder nếu chưa có danh sách cho phép: escape **giá trị** không tự động làm cho mọi thành phần truy vấn động trở nên an toàn.
+**Do not build filters manually** with `"(uid=" + uid + ")"`. Use `LdapQueryBuilder`, `EqualsFilter`, `LikeFilter`, or the corresponding `Filter` types so the library escapes values for the intended purpose. Do not pass user-supplied attribute names, operators, or filter structures into the builder without an allowlist: escaping **values** does not automatically make all dynamic query components safe.
 
-## 2. Những dữ liệu không được xuất hiện trong log
+## 2. Data That Must Not Appear in Logs
 
-Một dòng log dễ gây lộ dữ liệu là:
+A log line that easily leaks data is:
 
 ```java
-// KHÔNG dùng trong môi trường có dữ liệu thật:
+// DO NOT use in environments with real data:
 log.debug("LDAP query: {}", filter.encode());
 log.debug("LDAP query object: {}", query);
 log.error("LDAP search failed for uid={}", uid, exception);
 ```
 
-Dòng thứ nhất ghi giá trị đã escape nhưng vẫn nhận diện được người dùng. Dòng thứ hai có thể vô tình gọi `toString()` của đối tượng truy vấn và hiển thị filter chứa input. Dòng thứ ba vừa ghi identifier, vừa có thể đưa thông tin DN, filter hoặc thuộc tính từ exception vào log. Logger tham số hóa bằng `{}` giúp định dạng log đúng cách; **nó không tự che PII**.
+The first line records an escaped value that still identifies the user. The second line may inadvertently invoke `toString()` on the query object and expose the filter containing input. The third line logs both the identifier and potentially DN, filter, or attribute details from the exception. Parameterized logging with `{}` formats log messages properly; **it does not mask PII automatically**.
 
-| Trường dữ liệu | Cách xử lý khi ghi log |
+| Data field | How to handle when logging |
 |---|---|
-| Username, email, `uid`, số nhân sự, số điện thoại, giá trị thuộc tính tìm kiếm | Không ghi giá trị; thay bằng `[REDACTED]` ở bản xem trước hoặc chỉ ghi mã loại truy vấn. |
-| Mật khẩu bind, secret, token, cookie, khóa TLS, thông tin xác thực | Tuyệt đối không ghi giá trị, kể cả bản encode hoặc rút gọn. |
-| DN của user/entry, base DN động | Có thể chứa PII; dùng mã nhánh cố định như `baseId=people` nếu đủ để chẩn đoán. |
-| Filter đầy đủ đã encode, `query.toString()`, raw LDAP request/response | Không ghi trong luồng log ứng dụng thông thường. |
-| Thuộc tính entry trả về, toàn bộ exception message/stack trace | Có thể chứa dữ liệu thư mục; rà soát và giới hạn theo chính sách log. |
-| Mã thao tác, mẫu điều kiện đã redacted, scope, outcome, thời gian, mã lỗi được chuẩn hóa | Thường hữu ích, với quyền truy cập và thời hạn lưu trữ phù hợp. |
-| Số lượng kết quả | Hữu ích khi debug; cân nhắc quyền xem log vì con số có thể tiết lộ sự tồn tại của tài khoản/nhóm. |
+| Username, email, `uid`, employee ID, phone number, search attribute values | Do not log values; replace with `[REDACTED]` in previews or log only a query type code. |
+| Bind password, secret, token, cookie, TLS key, credentials | Never log values, even encoded or truncated versions. |
+| User/entry DN, dynamic base DN | May contain PII; use a fixed branch identifier such as `baseId=people` if sufficient for diagnosis. |
+| Full encoded filter, `query.toString()`, raw LDAP request/response | Do not log in normal application log streams. |
+| Returned entry attributes, full exception message/stack trace | May contain directory data; review and restrict according to logging policy. |
+| Operation code, redacted condition shape, scope, outcome, duration, normalized error code | Usually useful, with appropriate access controls and retention periods. |
+| Result count | Useful when debugging; consider log read permissions because counts can reveal the existence of accounts/groups. |
 
-**Nguyên tắc thực hành:** tạo một **biểu diễn chẩn đoán riêng** từ danh sách các trường đã được cho phép; đừng lấy chuỗi filter thật rồi cố xóa giá trị bằng regex. LDAP filter có thể lồng nhau, có escape hex và nhiều toán tử, nên regex thay thế dễ bỏ sót hoặc cắt nhầm dữ liệu.
+**Practical principle:** construct a **separate diagnostic representation** from an allowlisted set of fields; do not take the real filter string and try to strip values with regex. LDAP filters can be nested, contain hex escapes, and use multiple operators, so regex replacement easily misses or truncates the wrong data.
 
-## 3. Mẫu triển khai Spring LDAP: truy vấn đúng, log an toàn
+## 3. Spring LDAP Implementation Pattern: Accurate Queries, Safe Logs
 
-Giả sử ứng dụng tìm tên hiển thị theo `uid`, và `ContextSource` đã đặt base `dc=example,dc=com`. Nhánh `ou=people` là **base tương đối** dùng cho `LdapTemplate`. Ta muốn kiểm tra truy vấn có chạy, chọn scope gì và trả bao nhiêu entry mà không đưa `uid` vào log.
+Suppose the application looks up display names by `uid`, and `ContextSource` already sets the base to `dc=example,dc=com`. The `ou=people` branch is the **relative base** used by `LdapTemplate`. We want to verify whether the query ran, which scope was selected, and how many entries were returned without putting `uid` into the logs.
 
-Ví dụ Java sau sử dụng `LdapQueryBuilder` để tạo filter an toàn và ghi **mẫu filter đã thay giá trị**. Phần `filterShape` là chuỗi được định nghĩa trước, dùng **chỉ để chẩn đoán**, không phải filter gửi tới LDAP server:
+The following Java example uses `LdapQueryBuilder` to build a safe filter and logs a **redacted filter shape**. The `filterShape` string is predefined and used **only for diagnostics**, not as the filter sent to the LDAP server:
 
 ```java
 import java.util.List;
@@ -108,7 +108,7 @@ public final class DirectoryLookup {
             throw new IllegalArgumentException("uid is required");
         }
 
-        // Giá trị uid được encode bởi LdapQueryBuilder.
+        // The uid value is encoded by LdapQueryBuilder.
         LdapQuery query = LdapQueryBuilder.query()
                 .base("ou=people")
                 .searchScope(SearchControls.ONELEVEL_SCOPE)
@@ -131,7 +131,7 @@ public final class DirectoryLookup {
             resultCount = names.size();
             return names;
         } finally {
-            // Không log uid, query, names, bind DN hay exception message.
+            // Do not log uid, query, names, bind DN, or exception message.
             long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
             log.debug(
                     "ldap.search filterId={} filterShape={} baseId={} " +
@@ -143,26 +143,26 @@ public final class DirectoryLookup {
 }
 ```
 
-Điểm cần đọc kỹ:
+Key points to read carefully:
 
-1. `LdapQueryBuilder.where(...).is(uid)` xây điều kiện đẳng thức và escape **giá trị** `uid`; nó không yêu cầu tự nối chuỗi.
-2. `filterId=person.byUid.v1` là định danh cố định của loại truy vấn; `FILTER_SHAPE` giữ cấu trúc AND và tên thuộc tính nhưng dùng `[REDACTED]`. Chuỗi này là **bản mô tả sau che dữ liệu**, không phải nội dung truy vấn thật.
-3. `baseId=people` là mã logic không chứa DN cá nhân; `scope=ONELEVEL` giúp phát hiện nhanh trường hợp quét sai độ sâu thư mục.
-4. `outcome` và `elapsedMs` hỗ trợ phân biệt truy vấn thất bại với truy vấn trả về 0 kết quả. `count=-1` biểu thị chưa có kết quả vì lỗi, khác với `count=0`.
-5. Ví dụ cố ý không log `names`. Những chuỗi được trả về từ mapper phục vụ logic ứng dụng và có thể chứa PII; không vì được ánh xạ bằng `LdapTemplate` mà trở thành dữ liệu công khai.
+1. `LdapQueryBuilder.where(...).is(uid)` builds an equality condition and escapes the `uid` **value**; it does not require manual string concatenation.
+2. `filterId=person.byUid.v1` is a fixed identifier for the query type; `FILTER_SHAPE` preserves the AND structure and attribute names while using `[REDACTED]`. This string is a **redacted description**, not the actual query content.
+3. `baseId=people` is a logical code that contains no personal DN; `scope=ONELEVEL` helps quickly detect cases where the wrong directory depth is scanned.
+4. `outcome` and `elapsedMs` help distinguish a failed query from a query returning 0 results. `count=-1` indicates no result was obtained due to an error, unlike `count=0`.
+5. The example intentionally does not log `names`. Strings returned from the mapper serve application logic and can contain PII; being mapped via `LdapTemplate` does not make them public data.
 
-Nếu nghiệp vụ yêu cầu tìm cả các OU con, cần chọn `SearchControls.SUBTREE_SCOPE` theo cây thư mục thực tế và cập nhật giá trị scope dùng trong log. Nếu cần diễn giải lỗi, ánh xạ exception thành **mã lỗi đã chuẩn hóa** bằng danh sách cho phép thay vì ghi nguyên `exception.getMessage()`. Ví dụ có thể dùng các mã như `LDAP_AUTH_FAILED`, `LDAP_BASE_NOT_FOUND`, `LDAP_TIMEOUT`, `LDAP_SEARCH_FAILED`; hãy giữ nguyên exception cho tầng xử lý phù hợp nhưng kiểm soát chặt việc serializing nó ra log.
+If business requirements call for searching child OUs as well, choose `SearchControls.SUBTREE_SCOPE` according to the actual directory tree and update the scope value logged. If errors need to be interpreted, map exceptions to **normalized error codes** using an allowlist instead of logging raw `exception.getMessage()`. For example, you can use codes such as `LDAP_AUTH_FAILED`, `LDAP_BASE_NOT_FOUND`, `LDAP_TIMEOUT`, and `LDAP_SEARCH_FAILED`; preserve the exception for the appropriate handling layer while strictly controlling what is serialized to logs.
 
-## 4. Muốn có “filter đã encode” trong log thì tạo bản redacted riêng
+## 4. When You Want an "Encoded Filter" in Logs, Build a Separate Redacted One
 
-Trong một số trường hợp, việc nhìn đúng dấu ngoặc, AND/OR và escape của filter hữu ích hơn chỉ biết `filterId`. Khi đó có thể **dựng một filter mẫu riêng với placeholder**, rồi gọi `encode()` trên mẫu này. Tuyệt đối không gọi `encode()` trên input thật để gửi vào logger.
+In some cases, seeing the exact parentheses, AND/OR structure, and filter escaping is more useful than knowing only `filterId`. In that situation, you can **build a separate template filter with placeholders**, then call `encode()` on that template. Never call `encode()` on real input to pass into the logger.
 
 ```java
 import org.springframework.ldap.filter.AndFilter;
 import org.springframework.ldap.filter.EqualsFilter;
 import org.springframework.ldap.filter.Filter;
 
-// Chỉ chứa các hằng số được kiểm soát; không có dữ liệu người dùng.
+// Contains only controlled constants; no user data.
 Filter safePreview = new AndFilter()
         .and(new EqualsFilter("objectClass", "inetOrgPerson"))
         .and(new EqualsFilter("uid", "[REDACTED]"));
@@ -171,41 +171,41 @@ String redactedEncodedPreview = safePreview.encode();
 log.debug("ldap.search filterId={} filterPreview={}",
           "person.byUid.v1", redactedEncodedPreview);
 
-// Ví dụ nội dung log:
+// Example log output:
 // ldap.search filterId=person.byUid.v1
 // filterPreview=(&(objectClass=inetOrgPerson)(uid=[REDACTED]))
 ```
 
-Đây là **một filter mẫu đã encode và đã che giá trị**, không phải bản chụp truy vấn thật. Bản xem trước giúp kiểm tra cấu trúc, nhưng **không chứng minh** một giá trị input cụ thể đã được escape đúng: muốn kiểm tra ký tự đặc biệt, hãy dùng giá trị giả trong bài test thay vì ghi lại dữ liệu thật. Nếu sản phẩm có nhiều điều kiện tìm kiếm tùy chọn, có thể ghi danh sách các điều kiện **được kích hoạt** bằng nhãn cố định (ví dụ `hasDepartmentCondition=true`) và mã dạng filter như `person.byUidAndDepartment.v2`. Chỉ áp dụng bản xem trước khi chắc chắn mọi phần của nó là literal an toàn; tránh đưa ngay cả giá trị constant vào log nếu nó là tenant ID, nhóm nhạy cảm hoặc điều kiện bảo mật nội bộ.
+This is an **encoded and redacted template filter**, not a snapshot of the actual query. The preview helps verify structure, but **does not prove** that a specific input value was escaped properly: to test special characters, use synthetic values in tests instead of recording real data. If the product has multiple optional search conditions, you can log which conditions are **enabled** using fixed labels (for example `hasDepartmentCondition=true`) and a filter shape ID such as `person.byUidAndDepartment.v2`. Only apply the preview when you are certain every part of it is a safe literal; avoid logging even constant values if they represent a tenant ID, sensitive group, or internal security condition.
 
-Mô hình luồng dữ liệu khuyến nghị:
+Recommended data flow model:
 
 ```mermaid
 flowchart TD
-    A[Input từ ứng dụng] --> B[LdapQueryBuilder hoặc Filter]
-    B --> C[Filter thật được escape]
-    C --> D[LdapTemplate gửi tới LDAP server]
-    A --> E[Chọn mã loại truy vấn cố định]
-    E --> F[Tạo mẫu filter chỉ có placeholder]
-    F --> G[Log metadata và preview đã che dữ liệu]
-    D --> H[Chỉ ghi outcome, count, duration vào log]
+    A[Application input] --> B[LdapQueryBuilder or Filter]
+    B --> C[Actual filter is escaped]
+    C --> D[LdapTemplate sends to LDAP server]
+    A --> E[Select fixed query type ID]
+    E --> F[Build filter template with placeholders only]
+    F --> G[Log redacted metadata and preview]
+    D --> H[Log only outcome, count, duration]
     H --> G
 ```
 
-Hai nhánh có trách nhiệm khác nhau: **nhánh gửi truy vấn** phải đúng dữ liệu và an toàn cú pháp; **nhánh logging** chỉ được chứa những giá trị chẩn đoán đã cho phép. Không ghi filter thật vào cả hai nhánh.
+The two branches have separate responsibilities: the **query execution branch** must have accurate data and safe syntax; the **logging branch** may contain only allowlisted diagnostic values. Do not send the real filter to both branches.
 
-## 5. Debug theo triệu chứng mà không cần lộ input
+## 5. Debugging by Symptom Without Exposing Input
 
-| Biểu hiện | Trường an toàn nên theo dõi | Hướng kiểm tra |
+| Symptom | Safe fields to monitor | Investigation direction |
 |---|---|---|
-| `count=0`, `outcome=ok` | `filterId`, `baseId`, `scope` | Kiểm tra base DN hiệu lực, scope `ONELEVEL`/`SUBTREE` và điều kiện nghiệp vụ. |
-| `outcome=failed` | Mã lỗi đã chuẩn hóa, `elapsedMs`, request/trace ID nội bộ | Phân biệt timeout, thiếu quyền, bind sai hoặc base không tồn tại. |
-| Filter có dấu ngoặc sai | `filterPreview` được tạo từ hằng số bằng `Filter.encode()` | So sánh cấu trúc builder và toán tử logic; không in chuỗi với dữ liệu thật. |
-| Tìm nhầm nhiều entry | `baseId`, `scope`, `count` (nếu được phép) | Xem phạm vi quá rộng, filter thiếu điều kiện hoặc điều kiện OR sai. |
-| Log có xuống dòng hoặc ký tự lạ | Tên thao tác và các field được cho phép | Rà soát nơi ghi trực tiếp input hoặc exception. Escape filter chưa đủ chống log injection. |
-| Chỉ lỗi trên môi trường production | Mã cấu hình môi trường không nhạy cảm, thời gian, mã lỗi | Kiểm tra `ContextSource`, TLS, LDAP ACL và chính sách log theo môi trường; không bật ghi dump request chứa PII. |
+| `count=0`, `outcome=ok` | `filterId`, `baseId`, `scope` | Check effective base DN, `ONELEVEL`/`SUBTREE` scope, and business condition. |
+| `outcome=failed` | Normalized error code, `elapsedMs`, internal request/trace ID | Distinguish timeout, insufficient rights, bad bind, or missing base. |
+| Filter has mismatched parentheses | `filterPreview` built from constants using `Filter.encode()` | Compare builder structure and logical operators; do not print strings with real data. |
+| Unexpectedly matches multiple entries | `baseId`, `scope`, `count` (if permitted) | Check if scope is too broad, filter is missing a condition, or OR logic is wrong. |
+| Logs contain newlines or strange characters | Operation name and allowlisted fields | Audit places that log raw input or exceptions. Filter escaping alone is not enough to prevent log injection. |
+| Fails only in production | Non-sensitive environment config ID, timestamp, error code | Check `ContextSource`, TLS, LDAP ACLs, and environment log policies; do not enable request dumps containing PII. |
 
-Một bản ghi chẩn đoán an toàn có thể trông như sau:
+A safe diagnostic log record might look like this:
 
 ```text
 ldap.search filterId=person.byUid.v1 baseId=people scope=ONELEVEL
@@ -213,36 +213,36 @@ filterShape="(&(objectClass=inetOrgPerson)(uid=[REDACTED]))"
 outcome=ok count=0 elapsedMs=18 traceId=4c8e...
 ```
 
-`traceId` nên do hệ thống tạo, không phải email, session token, username hoặc chuỗi do client tùy ý gửi. Khi phân tích sự cố, có thể nối các bản ghi theo trace ID và `filterId` thay vì đưa định danh người dùng vào log.
+`traceId` should be system-generated, not an email, session token, username, or arbitrary client-supplied string. During incident analysis, you can correlate log records by trace ID and `filterId` instead of putting user identifiers in logs.
 
-## 6. Các bẫy bảo mật và vận hành cần tránh
+## 6. Security and Operational Pitfalls to Avoid
 
-### Escape không phải masking
+### Escaping Is Not Masking
 
-`String encoded = filter.encode();` chỉ xử lý cú pháp filter. Việc dùng Base64, URL encoding hoặc hash thông thường trên email/`uid` cũng không đủ để coi dữ liệu đã được ẩn danh. Với giá trị có tập khả năng nhỏ hoặc dễ đoán, hash không có khóa có thể bị dò lại. Nếu thật sự cần tương quan cùng một giá trị giữa các request, phải thiết kế riêng cơ chế pseudonymization có khóa, giới hạn mục đích, quyền truy cập và thời hạn lưu; không triển khai bằng cách thêm `hashCode()` hoặc SHA-256 trực tiếp vào log.
+`String encoded = filter.encode();` only handles filter syntax. Applying Base64, URL encoding, or a plain hash to email/`uid` is also insufficient to treat the data as anonymized. For values from a small or predictable domain, an unkeyed hash can be reversed by guessing. If correlating the same value across requests is genuinely required, design a dedicated keyed pseudonymization mechanism with restricted purpose, access controls, and retention limits; do not implement it by logging `hashCode()` or SHA-256 directly.
 
-### Log nguyên exception có thể tiết lộ DN
+### Logging Raw Exceptions Can Leak DNs
 
-Không mặc định coi `log.error("...", ex)` là an toàn: message và stack trace từ LDAP/JNDI/framework có thể chứa đường dẫn DN, filter hoặc thông tin kết nối. Ở tầng request, ghi mã lỗi được chuẩn hóa và trace ID; nếu cần giữ stack trace để điều tra sự cố, sử dụng kênh hạn chế quyền và rà soát nội dung theo chính sách vận hành. Đặc biệt không log bind password, secret trong cấu hình `ContextSource` hoặc dữ liệu riêng từ bản ghi LDAP.
+Do not assume `log.error("...", ex)` is safe by default: messages and stack traces from LDAP/JNDI/frameworks may contain DN paths, filters, or connection details. At the request layer, log a normalized error code and trace ID; if stack traces must be retained for incident investigation, use a restricted-access channel and review content under operational policy. In particular, never log bind passwords, secrets in `ContextSource` configuration, or private data from LDAP entries.
 
-### Bật DEBUG của framework phải xem nội dung thực tế
+### Inspect Actual Output Before Enabling Framework DEBUG
 
-Các logger trong hệ sinh thái `org.springframework.ldap` và JNDI có thể cung cấp nhiều chi tiết tùy phiên bản hoặc lớp tích hợp. Trước khi bật mức DEBUG/TRACE ở hệ thống dùng dữ liệu thật, hãy kiểm tra những message nào được phát ra và liệu chúng chứa filter, DN hoặc thuộc tính cá nhân. Mức log của ứng dụng an toàn không bảo đảm logger thấp hơn cũng an toàn. Giới hạn quyền truy cập, thời gian lưu và khả năng tìm kiếm của hệ thống log.
+Loggers in the `org.springframework.ldap` and JNDI ecosystem can emit extensive details depending on the version or integration layer. Before enabling DEBUG/TRACE on systems with real data, check which messages are emitted and whether they contain filters, DNs, or personal attributes. A safe application log level does not guarantee lower-level loggers are also safe. Restrict read access, retention period, and searchability of the logging system.
 
-### Redact sau khi log không đáng tin cậy
+### Post-Log Redaction Is Unreliable
 
-Không trông chờ pipeline xử lý log sẽ luôn che dữ liệu sau khi ứng dụng đã phát ra. Dữ liệu có thể tồn tại trong console, sidecar, buffer, exporter, APM hoặc bản lưu trung gian trước khi tới bộ lọc. **Giảm dữ liệu ở điểm phát sinh log** là lớp bảo vệ quan trọng nhất.
+Do not rely on a log processing pipeline to always mask data after the application emits it. Data may persist in console output, sidecars, buffers, exporters, APM tools, or intermediate storage before reaching the filter. **Data minimization at the log emission point** is the most important safeguard.
 
-## 7. Checklist thực hành
+## 7. Practical Checklist
 
-Trong một LDAP server kiểm thử với dữ liệu giả, chạy ba tình huống: `uid` bình thường; `uid` chứa dấu `*`, ngoặc hoặc dấu `\`; và truy vấn không có kết quả. Với mỗi tình huống, kiểm tra rằng kết quả tìm kiếm phản ánh dữ liệu mong đợi và log chỉ chứa các field đã cho phép.
+In a test LDAP server with synthetic data, run three scenarios: a normal `uid`; a `uid` containing `*`, parentheses, or `\`; and a query with no results. For each scenario, verify that search results match expected data and logs contain only allowlisted fields.
 
-- [ ] Filter gửi server được tạo bằng `LdapQueryBuilder`/`Filter`, có escape giá trị theo RFC 4515.
-- [ ] Log không có `uid`, email, mật khẩu, bind DN, entry DN, thuộc tính kết quả hoặc filter thật.
-- [ ] Bản xem trước filter được tạo từ placeholder/hằng số, và không dùng để thực thi truy vấn.
-- [ ] Log phân biệt `outcome=ok, count=0` với `outcome=failed`; scope và mã nhánh đúng cấu hình.
-- [ ] Tình huống input chứa ký tự xuống dòng và dấu ngoặc không tạo ra bản ghi log giả hoặc lộ input.
-- [ ] Log cấp framework, exception handling, MDC, tracing và exporter cũng được kiểm tra cùng chính sách.
-- [ ] Quyền đọc log và thời gian lưu phù hợp với độ nhạy của metadata còn được ghi.
+- [ ] Filters sent to the server are built using `LdapQueryBuilder`/`Filter`, with values escaped per RFC 4515.
+- [ ] Logs contain no `uid`, email, password, bind DN, entry DN, result attributes, or real filter.
+- [ ] Filter previews are built from placeholders/constants and are not used to execute queries.
+- [ ] Logs distinguish `outcome=ok, count=0` from `outcome=failed`; scope and branch ID match configuration.
+- [ ] Input scenarios containing newlines and parentheses do not produce forged log entries or leak input.
+- [ ] Framework-level logs, exception handling, MDC, tracing, and exporters are also audited under the same policy.
+- [ ] Log read permissions and retention period match the sensitivity of the metadata still recorded.
 
-Một truy vấn Spring LDAP an toàn cần **encode filter đúng khi gửi đến LDAP** và **ghi log bản mô tả đã che dữ liệu** khi debug. Giữ riêng hai biểu diễn đó giúp điều tra lỗi filter, scope, quyền truy cập hoặc kết nối mà không vô tình biến hệ thống logging thành nơi lưu dữ liệu thư mục nhạy cảm.
+A safe Spring LDAP query requires **encoding the filter properly when sending to LDAP** and **logging a redacted description** when debugging. Keeping those two representations separate lets you investigate filter, scope, permission, or connection issues without accidentally turning your logging system into a store of sensitive directory data.

@@ -1,53 +1,53 @@
-# Cùng đường dẫn nhưng khác HTTP method có thể có chính sách khác nhau
+# Same Path, Different HTTP Methods Can Have Different Policies
 
-## 1. Một URL không đồng nghĩa với một quyền duy nhất
+## 1. One URL Does Not Imply One Single Permission
 
-Trong API REST, cùng một tài nguyên có thể hỗ trợ nhiều hành động. Với đường dẫn `/api/orders/42`:
+In a REST API, the same resource can support multiple actions. For the path `/api/orders/42`:
 
-- `GET` đọc thông tin đơn hàng.
-- `PATCH` thay đổi một phần thông tin đơn hàng.
-- `DELETE` xóa hoặc hủy đơn hàng.
+- `GET` reads the order information.
+- `PATCH` modifies part of the order information.
+- `DELETE` deletes or cancels the order.
 
-Ba request dùng cùng URL nhưng rủi ro và yêu cầu quyền khác nhau. Người dùng có quyền đọc chưa chắc được sửa; người được sửa chưa chắc được xóa. Nếu cấu hình Spring Security chỉ xét đường dẫn mà bỏ qua HTTP method, ứng dụng có thể vô tình cấp quyền rộng hơn chính sách nghiệp vụ.
+All three requests use the same URL, yet carry different risks and authority requirements. A user permitted to read is not necessarily permitted to modify; someone permitted to modify is not necessarily permitted to delete. If a Spring Security configuration checks only the path and ignores the HTTP method, the application can accidentally grant broader access than the business policy intends.
 
-Trong module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng **Servlet** và **Reactive**. Bài này tập trung vào việc kết hợp **HTTP method + path + danh tính/authority** để bảo vệ từng thao tác, rồi kiểm thử các trường hợp được phép và bị từ chối bằng `MockMvc` và `WebTestClient`.
+In the **SPRING_SECURITY_TESTING** module, we verify real authentication, authorization, and HTTP protections using `spring-security-test` on **Servlet** and **Reactive** applications. This lesson focuses on combining **HTTP method + path + identity/authority** to protect each operation, and then testing both permitted and denied cases with `MockMvc` and `WebTestClient`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết matcher phân quyền riêng cho `GET`, `POST`, `PATCH`, `PUT`, `DELETE` và các method cần thiết khác.
-- Hiểu thứ tự matcher, rule mặc định và sự khác nhau giữa chọn `SecurityFilterChain` với chọn rule authorization bên trong chain.
-- Kiểm thử cùng một path với nhiều method, gồm cả `HEAD`, `OPTIONS` và preflight CORS.
-- Phân biệt lỗi do authentication, authorization, CSRF và routing.
-- Dùng `@WithMockUser`, request postprocessor, `mockUser` và `mockJwt` để tạo danh tính đúng quyền cho từng ca.
+- Write authorization matchers tailored to `GET`, `POST`, `PATCH`, `PUT`, `DELETE`, and other required methods.
+- Understand matcher ordering, default rules, and the difference between selecting a `SecurityFilterChain` and selecting an authorization rule inside the chain.
+- Test the same path with multiple methods, including `HEAD`, `OPTIONS`, and CORS preflight requests.
+- Distinguish errors caused by authentication, authorization, CSRF, and routing.
+- Use `@WithMockUser`, request post-processors, `mockUser`, and `mockJwt` to create identities with exact authorities for each case.
 
-## 2. Mô hình API và ma trận quyền theo method
+## 2. API Model and Permission Matrix by Method
 
-Giả sử API quản lý đơn hàng có hợp đồng:
+Suppose an order-management API has this contract:
 
-| HTTP method | Endpoint | Quyền cần có | Kết quả khi được phép |
+| HTTP method | Endpoint | Required authority | Outcome when permitted |
 | --- | --- | --- | --- |
 | `GET` | `/api/orders` | `SCOPE_orders.read` | `200 OK` |
 | `GET` | `/api/orders/{id}` | `SCOPE_orders.read` | `200 OK` |
-| `HEAD` | `/api/orders` hoặc `/api/orders/{id}` | `SCOPE_orders.read` | `200 OK`, không có response body |
+| `HEAD` | `/api/orders` or `/api/orders/{id}` | `SCOPE_orders.read` | `200 OK`, no response body |
 | `POST` | `/api/orders` | `SCOPE_orders.create` | `201 Created` |
 | `PATCH` | `/api/orders/{id}` | `SCOPE_orders.write` | `204 No Content` |
 | `DELETE` | `/api/orders/{id}` | `ROLE_ADMIN` | `204 No Content` |
-| `PUT` | `/api/orders/{id}` | Không hỗ trợ trong API này | Bị từ chối theo rule mặc định |
+| `PUT` | `/api/orders/{id}` | Not supported in this API | Denied by default rule |
 
-Trong ví dụ, `ROLE_ADMIN` không tự động có các scope đọc, tạo hay sửa. Nếu admin cần thực hiện những hành động đó, hệ thống phải cấp thêm authority tương ứng hoặc định nghĩa chính sách kết hợp rõ ràng.
+In this example, `ROLE_ADMIN` does not automatically include the read, create, or write scopes. If an admin needs to perform those actions, the system must grant the corresponding authorities as well or define an explicit combined policy.
 
-Các scope thường đến từ OAuth2 access token; với JWT Resource Server mặc định, scope `orders.read` có thể được ánh xạ thành authority `SCOPE_orders.read`. Đối với role, `hasRole("ADMIN")` kiểm tra `ROLE_ADMIN` theo tiền tố mặc định.
+Scopes typically come from an OAuth2 access token; with a default JWT Resource Server, the `orders.read` scope can map to the `SCOPE_orders.read` authority. For roles, `hasRole("ADMIN")` checks `ROLE_ADMIN` under the default prefix convention.
 
-**Điều quan trọng:** quyền được gắn với từng cặp method/path. Không thể kết luận `GET` được phép thì `DELETE` cũng được phép chỉ vì URL giống nhau.
+**Key takeaway:** permissions are bound to each method/path pair. You cannot conclude that because `GET` is allowed, `DELETE` is allowed too simply because the URL is the same.
 
-## 3. Spring Security chọn rule như thế nào?
+## 3. How Does Spring Security Choose a Rule?
 
-Có hai bước cần phân biệt:
+There are two steps to distinguish:
 
-1. **Chọn filter chain:** `securityMatcher(...)` của từng `SecurityFilterChain` hoặc `SecurityWebFilterChain` xác định chain nào xử lý request.
-2. **Chọn chính sách authorization:** bên trong chain, `requestMatchers(...)` hoặc `pathMatchers(...)` được xét theo thứ tự khai báo; matcher đầu tiên khớp sẽ quyết định rule.
+1. **Selecting the filter chain:** `securityMatcher(...)` on each `SecurityFilterChain` or `SecurityWebFilterChain` determines which chain handles the request.
+2. **Selecting the authorization policy:** inside that chain, `requestMatchers(...)` or `pathMatchers(...)` are evaluated in declaration order; the first matching matcher decides the rule.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -56,9 +56,9 @@ Ví dụ sai:
     .anyRequest().denyAll())
 ```
 
-Rule tổng quát `/api/orders/**` đứng trước đã khớp mọi method ở đường dẫn đó. Request `DELETE /api/orders/42` của một người dùng bất kỳ đã đăng nhập có thể được chấp nhận trước khi rule admin phía sau được xét.
+The broad `/api/orders/**` rule comes first and matches every method on that path. A `DELETE /api/orders/42` request from any authenticated user could be accepted before the later admin rule is ever evaluated.
 
-Hãy đặt các matcher cụ thể theo method/path trước:
+Place specific method/path matchers first:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -72,13 +72,13 @@ Hãy đặt các matcher cụ thể theo method/path trước:
     .anyRequest().denyAll())
 ```
 
-Trong ví dụ hoàn chỉnh bên dưới, `HEAD` cũng được khai báo riêng. Rule `anyRequest().denyAll()` đóng các method/path chưa được đưa vào hợp đồng, ví dụ `PUT` hoặc một endpoint mới chưa được xem xét.
+In the complete example below, `HEAD` is also declared explicitly. `anyRequest().denyAll()` closes methods/paths not included in the contract, such as `PUT` or a newly added endpoint not yet reviewed.
 
-`securityMatcher` và `requestMatchers` không thay thế nhau. Nếu request không đi vào chain chứa các rule trên, việc sắp xếp matcher bên trong chain đó không có tác dụng. Với ứng dụng có nhiều chain (ví dụ web session và API bearer token), hãy kiểm tra chain được chọn trước khi điều tra quyền của endpoint.
+`securityMatcher` and `requestMatchers` do not substitute for each other. If a request does not enter the chain containing these rules, matcher ordering inside that chain has no effect. In applications with multiple chains (such as web sessions and Bearer-token APIs), verify which chain is selected before investigating endpoint permissions.
 
-## 4. Cấu hình Servlet: một path, nhiều chính sách
+## 4. Servlet Configuration: One Path, Multiple Policies
 
-Ví dụ dùng Spring MVC và `SecurityFilterChain`:
+Example using Spring MVC and `SecurityFilterChain`:
 
 ```java
 @Configuration
@@ -105,24 +105,24 @@ class OrderHttpSecurityConfig {
                 oauth2.jwt(Customizer.withDefaults()))
             .sessionManagement(session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            // Chỉ phù hợp với API Bearer token không dùng cookie để xác thực.
+            // Only suitable for Bearer-token APIs that do not use cookies for authentication.
             .csrf(AbstractHttpConfigurer::disable)
             .build();
     }
 }
 ```
 
-Các matcher dùng method cụ thể và path cụ thể:
+The matchers specify both exact method and exact path:
 
-- Collection `/api/orders` cho `GET` và `POST`.
-- Một order `/api/orders/*` cho `GET`, `HEAD`, `PATCH` và `DELETE`.
-- `PUT` không có matcher riêng nên bị `denyAll`.
+- Collection `/api/orders` for `GET` and `POST`.
+- Single order `/api/orders/*` for `GET`, `HEAD`, `PATCH`, and `DELETE`.
+- `PUT` has no dedicated matcher and is blocked by `denyAll`.
 
-Đây là cấu hình cho API xác thực bằng Bearer token, không dùng cookie/session để xác thực request. Trong ứng dụng dùng cookie hoặc session, CSRF là một lớp bảo vệ quan trọng; không tắt CSRF chỉ vì endpoint có `POST`/`PATCH`/`DELETE`. Hãy giữ CSRF phù hợp và gửi token hợp lệ trong test kiểm tra authorization để không nhầm nguyên nhân `403`.
+This configuration is for an API authenticating with Bearer tokens without cookies/sessions. In applications using cookies or sessions, CSRF is an important protection layer; never disable CSRF merely because an endpoint uses `POST`/`PATCH`/`DELETE`. Keep CSRF enabled appropriately and send a valid token in authorization tests so you do not misdiagnose the cause of a `403`.
 
-### Controller tương ứng
+### Corresponding Controller
 
-Controller mẫu giúp test đi qua cả filter chain lẫn MVC handler:
+Sample controller so tests exercise both the filter chain and MVC handlers:
 
 ```java
 @RestController
@@ -155,13 +155,13 @@ class OrderController {
 }
 ```
 
-Spring MVC có thể xử lý `HEAD` thông qua handler `GET` tương ứng và không gửi response body. Tuy nhiên, authorization matcher có method `GET` thường so khớp đúng method `GET`; nó không tự động biến matcher đó thành matcher `HEAD`. Nếu API cần hỗ trợ `HEAD`, hãy cho phép rõ ràng như cấu hình trên và kiểm thử riêng. Nếu không muốn hỗ trợ `HEAD`, hãy để request bị từ chối theo chính sách mặc định và ghi rõ trong hợp đồng API.
+Spring MVC can serve `HEAD` through the matching `GET` handler without sending a response body. However, an authorization matcher specifying `HttpMethod.GET` normally matches only `GET`; it does not automatically turn that matcher into a `HEAD` matcher. If the API needs to support `HEAD`, permit it explicitly as in the configuration above and test it separately. If you do not want to support `HEAD`, let it be denied by the default policy and document that in the API contract.
 
-## 5. Đọc ma trận kết quả và phân biệt các nguyên nhân từ chối
+## 5. Reading the Result Matrix and Distinguishing Denial Reasons
 
-Giả sử mọi request dưới đây đi vào API Bearer Resource Server, và mỗi principal có đúng tập authority được ghi:
+Suppose every request below hits the Bearer Resource Server API, and each principal holds the exact authority set listed:
 
-| Danh tính | Authority |
+| Identity | Authorities |
 | --- | --- |
 | Reader | `SCOPE_orders.read` |
 | Creator | `SCOPE_orders.create` |
@@ -169,7 +169,7 @@ Giả sử mọi request dưới đây đi vào API Bearer Resource Server, và 
 | Admin | `ROLE_ADMIN` |
 | Manager | `SCOPE_orders.read`, `SCOPE_orders.write` |
 
-Kết quả mong đợi:
+Expected outcomes:
 
 | Request | Reader | Creator | Writer | Admin | Manager |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -180,25 +180,25 @@ Kết quả mong đợi:
 | `DELETE /api/orders/42` | `403` | `403` | `403` | `204` | `403` |
 | `PUT /api/orders/42` | `403` | `403` | `403` | `403` | `403` |
 
-Anonymous thường nhận `401` với Bearer Resource Server khi truy cập endpoint được bảo vệ. Với form login, anonymous có thể nhận `302` chuyển đến trang đăng nhập. Một request đã xác thực nhưng thiếu authority nhận `403`. Với `PUT` trong ma trận, `403` là kết quả của `denyAll` khi principal đã xác thực; controller không cần có `@PutMapping` vì authorization có thể từ chối trước khi MVC xử lý.
+Anonymous callers normally receive `401` with a Bearer Resource Server when accessing protected endpoints. With form login, anonymous callers may receive a `302` redirect to the login page. An authenticated request lacking the required authority receives `403`. For `PUT` in the matrix, `403` is the result of `denyAll` when the principal is already authenticated; the controller does not need a `@PutMapping` because authorization can reject the request before MVC processes it.
 
-Đừng gộp mọi `403` vào một loại lỗi. `CsrfFilter` có thể từ chối request ghi dữ liệu trước khi authorization chạy; CORS có thể từ chối preflight; rule method/path có thể từ chối do thiếu quyền; controller/service cũng có thể trả lỗi nghiệp vụ. Mỗi nhóm cần test riêng.
+Do not lump every `403` into one bucket. `CsrfFilter` can reject write requests before authorization runs; CORS can reject preflight requests; method/path rules can reject due to missing authority; and controllers/services can also return business errors. Each category needs its own tests.
 
-## 6. `HEAD`, `OPTIONS` và CORS preflight
+## 6. `HEAD`, `OPTIONS`, and CORS Preflight
 
-Hai method thường bị bỏ quên khi tạo ma trận:
+Two methods frequently forgotten when building a matrix:
 
 ### `HEAD`
 
-`HEAD` yêu cầu metadata/headers tương tự `GET` nhưng không cần response body. Spring MVC có thể phục vụ `HEAD` bằng mapping `GET`. Tuy nhiên, rule security có điều kiện `HttpMethod.GET` không nhất thiết khớp request `HEAD`. Vì vậy:
+`HEAD` requests metadata/headers like `GET` without needing a response body. Spring MVC can serve `HEAD` using a `GET` mapping. However, a security rule conditioned on `HttpMethod.GET` does not necessarily match a `HEAD` request. Therefore:
 
-- Nếu hỗ trợ `HEAD`, khai báo matcher `HttpMethod.HEAD` với cùng mức quyền đọc phù hợp.
-- Nếu không hỗ trợ, đừng vô tình cho phép chỉ vì matcher path tổng quát.
-- Kiểm tra status, header cần thiết và response body rỗng.
+- If `HEAD` is supported, declare an `HttpMethod.HEAD` matcher with the appropriate read authority.
+- If it is not supported, do not accidentally allow it via a broad path matcher.
+- Verify status, expected headers, and an empty response body.
 
-### `OPTIONS` và CORS preflight
+### `OPTIONS` and CORS Preflight
 
-Browser có thể gửi CORS preflight:
+Browsers may send a CORS preflight request:
 
 ```http
 OPTIONS /api/orders/42 HTTP/1.1
@@ -207,7 +207,7 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: authorization, content-type
 ```
 
-Đây là request hỏi server liệu origin, method và headers có được phép hay không. Nó không phải request `PATCH` thật. Khi bật CORS đúng cách, Spring Security cần xử lý CORS trước bước authorization để preflight hợp lệ được trả lời:
+This is a request asking the server whether the origin, method, and headers are allowed. It is not the actual `PATCH` request. When CORS is enabled properly, Spring Security must process CORS before authorization so valid preflight requests receive an answer:
 
 ```java
 @Bean
@@ -227,19 +227,19 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ```
 
-Kết nối cấu hình CORS trong security chain:
+Wire CORS into the security chain:
 
 ```java
 http.cors(Customizer.withDefaults());
 ```
 
-Origin ở đây chỉ là ví dụ. Trong ứng dụng thật, chỉ khai báo origin tin cậy và method/header cần thiết. Nếu dùng cookie với `allowCredentials(true)`, không thể dùng wildcard origin `*` theo cách cho phép credentials; cần cấu hình origin cụ thể và bảo vệ CSRF tương ứng.
+The origin here is only an example. In a real application, list only trusted origins and required methods/headers. If using cookies with `allowCredentials(true)`, you cannot use the wildcard origin `*` with credentials; configure explicit origins and matching CSRF protection.
 
-Không nên thêm `requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()` chỉ để browser preflight chạy qua. Rule đó mở mọi request OPTIONS ở tầng authorization và có thể che giấu cấu hình CORS sai. Hãy cấu hình CORS và kiểm thử preflight hợp lệ; một request OPTIONS không phải preflight vẫn cần chính sách rõ ràng.
+Do not add `requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()` just to let browser preflights pass. That rule opens every `OPTIONS` request at the authorization layer and can mask a broken CORS configuration. Configure CORS properly and test valid preflights; non-preflight `OPTIONS` requests still need an explicit policy.
 
-## 7. Kiểm thử Servlet với MockMvc
+## 7. Testing Servlet with MockMvc
 
-Thêm dependency `spring-security-test` vào test scope. Với Spring Boot, có thể dùng `@WebMvcTest` để kiểm tra controller và security config:
+Add the `spring-security-test` dependency to test scope. With Spring Boot, `@WebMvcTest` can test the controller and security configuration:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -320,13 +320,13 @@ class OrderMethodAuthorizationTest {
 }
 ```
 
-Các ví dụ dùng `@WithMockUser` để dựng `Authentication` cho test. Dù security config ví dụ có Resource Server, `@WithMockUser` không xác minh JWT; test chỉ kiểm tra authorization sau khi principal đã có authority được chỉ định. Để context khởi động, test slice/full context vẫn cần các bean phụ thuộc mà cấu hình Resource Server yêu cầu, ví dụ `JwtDecoder`; có thể cung cấp decoder mock trong cấu hình test mà không nhầm nó với test chữ ký token thật.
+The examples use `@WithMockUser` to populate `Authentication` for the test. Even though the example security config enables Resource Server, `@WithMockUser` does not verify JWTs; these tests only check authorization once the principal holds the specified authority. For the context to start, slice/full-context tests still need the beans required by the Resource Server configuration, such as `JwtDecoder`; you can provide a mock decoder in test configuration without mistaking it for real token-signature testing.
 
-Nếu test dùng `httpBasic` thay vì `@WithMockUser`, cần cấu hình `UserDetailsService`/authentication provider và gửi credentials để kiểm tra xác thực HTTP Basic. Không trộn hai mục tiêu thành một test rồi kết luận rằng cả đăng nhập lẫn phân quyền đều đã được xác minh.
+If a test uses `httpBasic` instead of `@WithMockUser`, configure a `UserDetailsService`/authentication provider and send credentials to test HTTP Basic authentication. Never mix the two goals into a single test and claim that both login and authorization were verified.
 
-### Khi ứng dụng dùng CSRF
+### When the Application Uses CSRF
 
-Cấu hình ở mục 4 tắt CSRF vì chỉ dùng Bearer token và không dùng cookie. Nếu ứng dụng dùng session/cookie, giữ CSRF bật. Khi đó các test quyền cho `POST`, `PATCH` và `DELETE` cần gửi token hợp lệ:
+The configuration in section 4 disables CSRF because it only uses Bearer tokens and no cookies. If the application uses sessions/cookies, keep CSRF enabled. Then permission tests for `POST`, `PATCH`, and `DELETE` must send a valid token:
 
 ```java
 @Test
@@ -344,11 +344,11 @@ void adminStillNeedsCsrfWhenCsrfIsEnabled() throws Exception {
 }
 ```
 
-Trong test thứ hai, `403` là do thiếu CSRF, không phải do thiếu role. Để chứng minh role admin có quyền xóa, gửi `.with(csrf())`; để chứng minh CSRF bắt buộc, giữ admin và thay đổi riêng token.
+In the second test, `403` is caused by missing CSRF, not a missing role. To prove the admin role can delete, send `.with(csrf())`; to prove CSRF is mandatory, keep admin and vary only the token.
 
-## 8. Dùng parameterized test để kiểm tra ma trận method
+## 8. Using Parameterized Tests to Verify the Method Matrix
 
-Khi endpoint tăng, có thể lưu các ca như dữ liệu. Ví dụ dưới đây minh họa cách tạo request từ method/path/authority; đặt trong lớp test có `MockMvc mvc`:
+As endpoints grow, cases can be stored as data. The example below shows how to build requests from method/path/authority; place it in a test class with `MockMvc mvc`:
 
 ```java
 static Stream<Arguments> methodCases() {
@@ -393,13 +393,13 @@ void methodAndAuthorityMatrix(
 }
 ```
 
-Ví dụ dùng các static import `GET`, `PATCH`, `DELETE`, `POST` từ `MockMvcRequestBuilders`, `arguments` và JUnit Jupiter `@ParameterizedTest`/`@MethodSource`. Có thể bổ sung `HEAD` vào switch nếu cần kiểm tra HEAD. Nếu CSRF bật, hãy thêm token hợp lệ vào các request ghi dữ liệu trong ma trận authorization.
+The example uses static imports `GET`, `PATCH`, `DELETE`, `POST` from `MockMvcRequestBuilders`, `arguments`, and JUnit Jupiter `@ParameterizedTest`/`@MethodSource`. You can add `HEAD` to the branches if testing HEAD. If CSRF is enabled, attach a valid token to write requests in the authorization matrix.
 
-Parameterized test không nên làm mất thông tin khi thất bại. Tên ca cần thể hiện method và quyền, và mỗi hàng phải giữ điều kiện request giống nhau để nguyên nhân khác biệt chỉ nằm ở quyền hoặc HTTP method đang kiểm tra.
+Parameterized tests should not hide information on failure. Case names should state the method and authority, and every row should keep other request conditions identical so the only difference comes from the authority or HTTP method under test.
 
-## 9. Reactive/WebFlux: khai báo method-specific pathMatchers
+## 9. Reactive/WebFlux: Declaring Method-Specific pathMatchers
 
-Trong ứng dụng WebFlux, dùng `SecurityWebFilterChain` và `authorizeExchange`:
+In WebFlux applications, use `SecurityWebFilterChain` and `authorizeExchange`:
 
 ```java
 @Configuration
@@ -429,9 +429,9 @@ class ReactiveOrderSecurityConfig {
 }
 ```
 
-Như ví dụ Servlet, việc tắt CSRF chỉ phù hợp với API bearer token không dùng cookie. Nếu dùng session/cookie trong WebFlux, giữ CSRF và dùng tiện ích `csrf()` của Spring Security Test WebFlux cho các request thay đổi trạng thái.
+As in the Servlet example, disabling CSRF is only appropriate for cookie-free bearer-token APIs. If using sessions/cookies in WebFlux, keep CSRF enabled and use Spring Security Test WebFlux's `csrf()` utility for state-changing requests.
 
-Với `WebTestClient` đã được gắn vào ứng dụng Reactive, các ca có thể viết:
+With `WebTestClient` bound to the Reactive application, cases can be written as:
 
 ```java
 @WebFluxTest(ReactiveOrderController.class)
@@ -493,87 +493,87 @@ class ReactiveOrderMethodAuthorizationTest {
 }
 ```
 
-Ở Reactive, `mockJwt()` và `mockUser()` đến từ `SecurityMockServerConfigurers`; ở Servlet, `jwt()`/`user()` đến từ `SecurityMockMvcRequestPostProcessors`. Chúng là hai bộ API khác nhau. `mockJwt()` tạo principal giả để kiểm tra quyền; nó không kiểm tra chữ ký, issuer, audience hoặc thời hạn JWT thật.
+In Reactive, `mockJwt()` and `mockUser()` come from `SecurityMockServerConfigurers`; in Servlet, `jwt()`/`user()` come from `SecurityMockMvcRequestPostProcessors`. They are two distinct APIs. `mockJwt()` creates a mock principal to test authorization; it does not check signature, issuer, audience, or real JWT expiration.
 
-Vì cấu hình Resource Server cần Reactive JWT decoder, test slice/full context cũng cần bean decoder phù hợp để khởi tạo context; có thể cung cấp decoder mock trong test khi chỉ kiểm tra authorization. Điều đó không thay thế integration test cho decoder thật.
+Because the Resource Server configuration requires a Reactive JWT decoder, slice/full-context tests also need a corresponding decoder bean to start the context; you can provide a mock decoder when testing authorization only. That does not replace integration tests for the real decoder.
 
-Nếu tự dựng `WebTestClient`, hãy gắn client với ứng dụng và Spring Security filter chain theo cách phù hợp. Một test chỉ gọi handler trực tiếp mà không đi qua `SecurityWebFilterChain` không chứng minh rule method/path đang hoạt động.
+If you build `WebTestClient` manually, attach it to the application and the Spring Security filter chain properly. A test that invokes the handler directly without going through `SecurityWebFilterChain` does not prove that method/path rules are working.
 
-## 10. CORS, method không hỗ trợ và method override
+## 10. CORS, Unsupported Methods, and Method Override
 
-### CORS không phải authorization theo method
+### CORS Is Not Method-Based Authorization
 
-CORS quyết định browser có được phép thực hiện/chia sẻ request cross-origin theo origin, method và headers hay không. Nó không chứng minh người dùng có scope `orders.write` hoặc role admin. Một preflight `OPTIONS` thành công chỉ cho biết browser có thể gửi request dự kiến; request `PATCH` thực tế vẫn phải qua authentication và authorization.
+CORS governs whether a browser may execute/share cross-origin requests for given origins, methods, and headers. It does not prove the user has `orders.write` scope or admin role. A successful `OPTIONS` preflight only tells the browser it may send the intended request; the actual `PATCH` request still has to pass authentication and authorization.
 
-Test CORS nên xác minh:
+CORS tests should verify:
 
-- Origin được phép nhận `Access-Control-Allow-Origin` phù hợp.
-- `Access-Control-Allow-Methods` có method dự kiến, ví dụ `PATCH`.
-- `Access-Control-Allow-Headers` cho phép headers cần thiết, ví dụ `Authorization` và `Content-Type`.
-- Origin hoặc method không được phép không nhận phản hồi CORS chấp thuận.
+- Allowed origins receive the appropriate `Access-Control-Allow-Origin` header.
+- `Access-Control-Allow-Methods` includes the expected method, such as `PATCH`.
+- `Access-Control-Allow-Headers` permits required headers, such as `Authorization` and `Content-Type`.
+- Disallowed origins or methods do not receive an affirmative CORS response.
 
-Đừng dùng CORS như một lớp thay thế cho Spring Security. Client không phải browser có thể không thực thi chính sách CORS; server vẫn phải bảo vệ endpoint.
+Never use CORS as a substitute for Spring Security. Non-browser clients do not have to enforce CORS policies; the server must still protect endpoints.
 
-### Method không được hỗ trợ
+### Unsupported Methods
 
-Giả sử API không có `PUT`. Có hai câu hỏi riêng:
+Suppose the API has no `PUT` endpoint. There are two separate questions:
 
-1. **Security có cho phép method này không?** Với `anyRequest().denyAll()`, request đã xác thực nhưng không có matcher sẽ bị chặn.
-2. **MVC có handler cho method này không?** Nếu request vượt qua security mà không có mapping, MVC có thể trả `405 Method Not Allowed`.
+1. **Does security allow this method?** With `anyRequest().denyAll()`, an authenticated request without a matching rule is blocked.
+2. **Does MVC have a handler for this method?** If the request gets past security without a mapping, MVC can return `405 Method Not Allowed`.
 
-Vì security có thể chặn trước routing, kết quả `403` không chứng minh controller có mapping PUT. Khi kiểm tra hợp đồng API, cần test cả status security dự kiến và hành vi routing trong một cấu hình test phù hợp.
+Because security can block before routing, a `403` result does not prove the controller has a `PUT` mapping. When testing the API contract, verify both the expected security status and routing behavior in an appropriate test setup.
 
-### Method override
+### Method Override
 
-Một số ứng dụng/form có cơ chế chuyển một request POST thành method khác thông qua filter hoặc tham số như `_method`. Khi có cơ chế override, cần biết filter chuyển đổi chạy ở đâu so với Spring Security và matcher nhìn thấy method nào. Đừng giả định một header `X-HTTP-Method-Override` hoặc form parameter sẽ tự được Spring Security hỗ trợ. Nếu ứng dụng bật method override, viết test tích hợp cho chính filter đó và bảo đảm không thể dùng nó để né rule của `DELETE`/`PATCH`.
+Some applications/forms support converting a `POST` request into another method via a filter or parameter such as `_method`. When method override is enabled, you need to know where the conversion filter runs relative to Spring Security and which method the matchers observe. Do not assume an `X-HTTP-Method-Override` header or form parameter is supported automatically by Spring Security. If the application enables method override, write integration tests for that filter and ensure it cannot be used to bypass `DELETE`/`PATCH` rules.
 
-## 11. Các lỗi cấu hình và cách chẩn đoán
+## 11. Configuration Bugs and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| User có scope đọc gọi `DELETE` vẫn thành công | Rule path tổng quát đứng trước rule method-specific | Đưa matcher cụ thể lên trước, thêm test âm cho DELETE |
-| `GET` được phép nhưng `HEAD` nhận `403` | Matcher `GET` không khớp `HEAD` | Khai báo `HttpMethod.HEAD` riêng hoặc chủ động từ chối HEAD |
-| Browser preflight `OPTIONS` nhận `401/403` | CORS chưa được cấu hình hoặc không chạy trước authorization | Bật CORS integration, kiểm tra origin/method/headers |
-| `OPTIONS` mọi path đều được phép | Rule permitAll rộng cho mọi OPTIONS | Chỉ xử lý preflight CORS hợp lệ, rà lại rule OPTIONS |
-| POST/PATCH/DELETE luôn nhận `403` trong ứng dụng session | CSRF token thiếu/sai | Gửi CSRF hợp lệ khi test quyền, test CSRF riêng |
-| Test trả `200` nhưng request thật bị từ chối | Test bỏ qua filter chain hoặc dùng principal giả khác thực tế | Kiểm tra MockMvc/WebTestClient integration và token decoder |
-| Method lạ nhận `405` thay vì `403` | Request đã qua authorization nhưng không có handler | Xem matcher, chain và MVC mapping |
-| Thêm matcher DELETE nhưng không có tác dụng | Request vào filter chain khác hoặc matcher rộng đã khớp trước | Kiểm tra `securityMatcher` và thứ tự authorization matcher |
+| User with read scope succeeds on `DELETE` | Broad path rule appears before method-specific rule | Move specific matchers earlier, add negative test for DELETE |
+| `GET` succeeds but `HEAD` gets `403` | `GET` matcher does not match `HEAD` | Declare `HttpMethod.HEAD` explicitly or intentionally reject HEAD |
+| Browser preflight `OPTIONS` gets `401/403` | CORS is not configured or does not run before authorization | Enable CORS integration, check origin/method/headers |
+| `OPTIONS` on every path is allowed | Broad `permitAll` rule for all OPTIONS | Handle only valid CORS preflights, audit OPTIONS rules |
+| POST/PATCH/DELETE always gets `403` in a session app | Missing/invalid CSRF token | Send valid CSRF when testing permissions, test CSRF separately |
+| Test returns `200` yet real request is denied | Test bypasses filter chain or uses mock principal differing from reality | Check MockMvc/WebTestClient integration and token decoder |
+| Unknown method gets `405` instead of `403` | Request passed authorization but has no handler | Inspect matcher, chain, and MVC mapping |
+| Adding a DELETE matcher has no effect | Request enters a different filter chain or broad matcher matched earlier | Inspect `securityMatcher` and authorization matcher ordering |
 
-### Quy trình điều tra một request
+### Request Investigation Workflow
 
-Khi `PATCH /api/orders/42` cho kết quả bất ngờ, hãy kiểm tra theo trình tự:
+When `PATCH /api/orders/42` yields an unexpected outcome, check in sequence:
 
-1. Request thực tế đến server có method nào? Có proxy, gateway hoặc method override biến đổi không?
-2. `SecurityFilterChain` nào được chọn? Request có khớp `securityMatcher` của chain dự kiến?
-3. Matcher method/path nào khớp đầu tiên? Có rule path tổng quát đứng trước không?
-4. Principal có authority chính xác mà rule yêu cầu không? `ROLE_ADMIN` khác `SCOPE_orders.write`.
-5. Request có bị CSRF hoặc CORS chặn trước authorization không?
-6. Sau khi qua security, controller có handler cho method đó không? Service có thêm kiểm tra quyền đối tượng không?
+1. Which HTTP method actually reached the server? Did a proxy, gateway, or method override transform it?
+2. Which `SecurityFilterChain` was selected? Did the request match the intended chain's `securityMatcher`?
+3. Which method/path matcher matched first? Is a broad path rule placed before it?
+4. Does the principal have the exact authority required by the rule? `ROLE_ADMIN` differs from `SCOPE_orders.write`.
+5. Did CSRF or CORS block the request before authorization?
+6. After passing security, does the controller have a handler for that method? Does the service enforce additional object-level permissions?
 
-Phân biệt rõ `401` (cần xác thực/xác thực thất bại), `403` (thiếu quyền hoặc bị một lớp bảo vệ từ chối), `405` (method không được handler hỗ trợ) và `302` (redirect đăng nhập trong một số cấu hình). Không đổi kỳ vọng test trước khi xác định đúng tầng tạo ra phản hồi.
+Clearly distinguish `401` (authentication required/failed), `403` (missing authority or blocked by another protection layer), `405` (method not supported by handler), and `302` (login redirect in some configurations). Never change test expectations before identifying which layer produced the response.
 
-## 12. Thực hành: bảo vệ cùng một tài nguyên theo hành động
+## 12. Practice: Protect the Same Resource by Action
 
-Một API quản lý tài liệu hỗ trợ:
+A document management API supports:
 
-| Method | Endpoint | Chính sách |
+| Method | Endpoint | Policy |
 | --- | --- | --- |
-| `GET` | `/api/documents` và `/api/documents/{id}` | `SCOPE_documents.read` |
+| `GET` | `/api/documents` and `/api/documents/{id}` | `SCOPE_documents.read` |
 | `HEAD` | `/api/documents/{id}` | `SCOPE_documents.read` |
 | `POST` | `/api/documents` | `SCOPE_documents.create` |
 | `PUT` | `/api/documents/{id}` | `SCOPE_documents.write` |
 | `PATCH` | `/api/documents/{id}` | `SCOPE_documents.write` |
 | `DELETE` | `/api/documents/{id}` | `ROLE_ADMIN` |
 
-Yêu cầu:
+Requirements:
 
-1. Viết `SecurityFilterChain` hoặc `SecurityWebFilterChain` dùng matcher kết hợp method và path, rule cụ thể trước, mặc định `denyAll`.
-2. Tạo các persona reader, creator, writer, admin, manager có tập authority riêng; lập ma trận cho từng method.
-3. Viết test anonymous và test cho từng persona bằng MockMvc hoặc WebTestClient; ít nhất một ca dương và một ca âm cho mỗi method.
-4. Kiểm tra `HEAD` riêng, không mặc định rằng matcher GET bao phủ HEAD.
-5. Nếu API được gọi từ browser, cấu hình CORS và test preflight `OPTIONS`; chứng minh request thật vẫn cần authority.
-6. Nếu ứng dụng dùng cookie/session, bật CSRF và gửi token hợp lệ trong test authorization; viết test thiếu/sai token riêng.
-7. Gửi `PUT` hoặc một method không được khai báo và xác minh chính sách từ chối như dự kiến.
+1. Write a `SecurityFilterChain` or `SecurityWebFilterChain` using matchers combining method and path, specific rules first, defaulting to `denyAll`.
+2. Create personas `reader`, `creator`, `writer`, `admin`, and `manager` with distinct authority sets; build a matrix for every method.
+3. Write anonymous tests and tests for each persona using MockMvc or WebTestClient; at least one positive and one negative case per method.
+4. Test `HEAD` explicitly without assuming the GET matcher covers HEAD.
+5. If the API is called from browsers, configure CORS and test `OPTIONS` preflight; prove real requests still require authorities.
+6. If the application uses cookies/sessions, enable CSRF and send a valid token in authorization tests; write separate missing/invalid token tests.
+7. Send `PUT` or an undeclared method and verify the policy denies it as expected.
 
-**Tiêu chí hoàn thành:** cùng một path có kết quả khác nhau theo method đúng hợp đồng; không có matcher rộng cấp quyền ngoài ý muốn; test thực sự đi qua security filter chain; CORS/CSRF được tách khỏi authorization; mọi method không được hỗ trợ đều có kết quả được xác định rõ.
+**Completion criteria:** the same path produces different outcomes per method matching the contract; no broad matcher accidentally grants unintended access; tests actually run through the security filter chain; CORS/CSRF are isolated from authorization; and every unsupported method has a clearly defined outcome.

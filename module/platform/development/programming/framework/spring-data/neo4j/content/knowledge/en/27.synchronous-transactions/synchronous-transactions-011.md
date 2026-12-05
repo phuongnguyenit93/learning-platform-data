@@ -1,56 +1,56 @@
-# Phân biệt giao dịch Spring với giao dịch tự mở bằng Driver
+# Distinguishing Spring Transactions from Driver-Opened Transactions
 
-Khi ứng dụng Spring Data Neo4j (SDN) ghi dữ liệu, transaction có thể được quản lý bởi Spring hoặc được mở trực tiếp từ Neo4j Java Driver. Hai cách đều có thể bảo đảm một nhóm lệnh Cypher được commit hoặc rollback cùng nhau, nhưng chúng có vòng đời và cơ chế tham gia khác nhau.
+When a Spring Data Neo4j (SDN) application writes data, transactions can be managed by Spring or opened directly from the Neo4j Java Driver. Both approaches can ensure a group of Cypher statements commits or rolls back together, but they have different lifecycles and participation mechanisms.
 
-Với transaction do Spring quản lý, service xác định ranh giới nghiệp vụ bằng `@Transactional` hoặc `TransactionTemplate`. Repository, `Neo4jTemplate` và `Neo4jClient` sử dụng transaction hiện hành do Spring cung cấp. Với transaction tự mở bằng Driver, code trực tiếp tạo `Session`, gọi `beginTransaction()`, rồi tự commit, rollback và đóng tài nguyên. Một transaction Driver được mở thủ công không tự động tham gia transaction Spring chỉ vì cả hai cùng dùng một `Driver` bean.
+With a Spring-managed transaction, the service defines the business boundary using `@Transactional` or `TransactionTemplate`. Repositories, `Neo4jTemplate`, and `Neo4jClient` use the active transaction provided by Spring. With a Driver-opened transaction, code directly creates a `Session`, calls `beginTransaction()`, and manually commits, rolls back, and closes resources. A manually opened Driver transaction does not automatically join a Spring transaction simply because both use the same `Driver` bean.
 
-Bài học này giúp chọn đúng cơ chế cho ứng dụng đồng bộ, tránh vô tình chia một nghiệp vụ thành hai transaction độc lập và quản lý đúng vòng đời của session/transaction.
+This lesson helps you choose the right mechanism for synchronous applications, avoid accidentally splitting a single business operation into two independent transactions, and properly manage session/transaction lifecycles.
 
-## 1. Transaction bảo vệ điều gì?
+## 1. What Does a Transaction Protect?
 
-Một transaction nhóm các thay đổi dữ liệu thành một đơn vị. Ví dụ, khi phát hành một phim, ứng dụng có thể:
+A transaction groups data changes into a single unit. For example, when publishing a movie, an application might:
 
-1. Cập nhật trạng thái phim thành `PUBLISHED`.
-2. Ghi thời điểm phát hành.
-3. Tạo relationship tới người phê duyệt.
-4. Ghi một node sự kiện kiểm toán.
+1. Update the movie status to `PUBLISHED`.
+2. Record the publication timestamp.
+3. Create a relationship to the approver.
+4. Write an audit event node.
 
-Nếu bước thứ tư thất bại, nghiệp vụ có thể yêu cầu ba bước trước cũng phải được hoàn tác. Khi tất cả thao tác chạy trong cùng một transaction Neo4j, database chỉ commit khi toàn bộ công việc thành công; nếu transaction rollback, các thay đổi của transaction đó không được lưu.
+If the fourth step fails, business rules may require that the previous three steps also be undone. When all operations run inside the same Neo4j transaction, the database commits only if all work succeeds; if the transaction rolls back, changes from that transaction are not saved.
 
-Transaction không thay thế validation nghiệp vụ. Trước khi ghi, ứng dụng vẫn phải kiểm tra quyền, trạng thái hợp lệ và các quy tắc như mã phim duy nhất. Transaction bảo vệ tính nhất quán của những thay đổi được thực hiện trong ranh giới của nó.
+Transactions do not replace business validation. Before writing, the application must still verify permissions, valid states, and rules such as unique movie codes. A transaction protects the consistency of changes made within its boundary.
 
-## 2. Hai cách quản lý transaction đồng bộ
+## 2. Two Ways to Manage Synchronous Transactions
 
 <table>
   <table-row>
     <table-cell width="50%">
       **Spring-managed transaction**
 
-      - Ranh giới đặt ở service.
-      - Dùng `@Transactional` hoặc `TransactionTemplate`.
-      - Spring mở và hoàn tất transaction.
-      - Repository, template và client tham gia transaction hiện hành.
-      - Phù hợp với phần lớn nghiệp vụ trong ứng dụng Spring.
+      - Boundary placed at the service.
+      - Uses `@Transactional` or `TransactionTemplate`.
+      - Spring opens and completes the transaction.
+      - Repositories, templates, and clients join the active transaction.
+      - Suitable for most business operations in Spring applications.
     </table-cell>
     <table-cell width="50%">
       **Driver-managed transaction**
 
-      - Code trực tiếp mở `Session` và `Transaction`.
-      - Dùng `session.beginTransaction()`.
-      - Code tự commit hoặc rollback.
-      - Code tự đóng transaction và session.
-      - Phù hợp khi cần dùng trực tiếp Driver API ngoài luồng repository/template.
+      - Code directly opens `Session` and `Transaction`.
+      - Uses `session.beginTransaction()`.
+      - Code manually commits or rolls back.
+      - Code manually closes the transaction and session.
+      - Suitable when direct Driver APIs outside repository/template flows are needed.
     </table-cell>
   </table-row>
 </table>
 
-Hai cách này là hai cơ chế quản lý transaction khác nhau. Cần chọn một cơ chế làm chủ ranh giới nghiệp vụ. Nếu một method Spring đang chạy trong transaction mà lại mở thêm transaction Driver thủ công, hai transaction đó là độc lập và có thể commit/rollback riêng.
+These two are distinct transaction management mechanisms. Pick one mechanism to own the business boundary. If a Spring method is running inside a transaction and manually opens an additional Driver transaction, those two transactions are independent and can commit/roll back separately.
 
-## 3. Transaction do Spring quản lý với @Transactional
+## 3. Spring-Managed Transactions with @Transactional
 
-Trong ứng dụng imperative, SDN tích hợp với transaction abstraction của Spring thông qua `Neo4jTransactionManager`. Spring Boot thường tự cấu hình transaction manager phù hợp khi dependency và cấu hình Neo4j được thiết lập. Nếu tự cấu hình ứng dụng, cần khai báo transaction manager và bật transaction management theo cấu hình Spring.
+In an imperative application, SDN integrates with Spring's transaction abstraction via `Neo4jTransactionManager`. Spring Boot usually auto-configures the appropriate transaction manager when Neo4j dependencies and settings are present. When configuring the application manually, declare the transaction manager and enable transaction management in Spring configuration.
 
-Đặt `@Transactional` ở service để bao trùm toàn bộ thao tác tạo thành một nghiệp vụ:
+Place `@Transactional` on the service to cover all operations forming one business workflow:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -77,25 +77,25 @@ public class MoviePublishingService {
 }
 ```
 
-Ví dụ giả định các repository method thực hiện lệnh ghi bằng SDN và dùng cùng Neo4j transaction manager. Nếu cả ba lời gọi thành công, Spring commit khi method kết thúc. Nếu một lời gọi ném exception làm transaction rollback, các thay đổi đã thực hiện trong transaction đó được hoàn tác.
+This example assumes the repository methods perform write statements using SDN and share the same Neo4j transaction manager. If all three calls succeed, Spring commits when the method ends. If any call throws an exception triggering a transaction rollback, changes made within that transaction are undone.
 
-Các thao tác SDN tham gia transaction hiện hành:
+SDN operations that join the active transaction:
 
-- `Neo4jRepository` và các repository method được gọi trong service.
+- `Neo4jRepository` and repository methods invoked in the service.
 - `Neo4jTemplate`.
-- `Neo4jClient` imperative.
+- Imperative `Neo4jClient`.
 
-Vì vậy, service có thể phối hợp nhiều repository và template mà không phải tự truyền `Session` hoặc `Transaction` qua từng method.
+Therefore, a service can coordinate multiple repositories and templates without manually passing a `Session` or `Transaction` across every method.
 
-### Ranh giới transaction nằm ở đâu?
+### Where Does the Transaction Boundary Sit?
 
-`@Transactional` được xử lý bởi Spring AOP/proxy. Khi một bean khác gọi method được proxy quản lý, Spring áp dụng transaction attribute trước khi chạy method. Một lời gọi nội bộ từ method này sang method khác trong cùng object (`this.otherMethod()`) thường không đi qua proxy, do đó annotation trên method được gọi nội bộ có thể không tạo ranh giới transaction mới.
+`@Transactional` is processed by Spring AOP/proxies. When another bean calls a proxy-managed method, Spring applies transaction attributes before running the method. An internal call from one method to another on the same object (`this.otherMethod()`) typically bypasses the proxy, so the annotation on the internally called method may not establish a new transaction boundary.
 
-Đặt transaction ở public service method được gọi từ bên ngoài bean là cách dễ hiểu và dễ kiểm tra. Không đặt annotation rải rác ở mọi repository method nếu nghiệp vụ cần một transaction xuyên suốt nhiều thao tác.
+Placing the transaction on a public service method called from outside the bean is easy to understand and verify. Do not scatter annotations across every repository method if the business operation requires a single transaction spanning multiple steps.
 
-### Rollback theo exception
+### Exception-Based Rollback
 
-Theo mặc định của Spring, transaction rollback khi method ném `RuntimeException` hoặc `Error`. Checked exception không tự động kích hoạt rollback theo quy tắc mặc định. Nếu nghiệp vụ yêu cầu rollback cả checked exception, khai báo rõ:
+By Spring's default, a transaction rolls back when a method throws a `RuntimeException` or `Error`. Checked exceptions do not automatically trigger rollback under default rules. If the business logic requires rolling back on checked exceptions as well, declare it explicitly:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
@@ -107,11 +107,11 @@ public void publish(String movieCode, String approverCode)
 }
 ```
 
-Chọn rollback rule theo loại exception thực tế. Nếu code bắt exception rồi không ném lại, Spring có thể xem method đã hoàn tất bình thường và commit; trong trường hợp muốn rollback sau khi bắt lỗi, có thể đánh dấu transaction rollback-only bằng cơ chế Spring phù hợp.
+Choose rollback rules according to actual exception types. If code catches an exception and does not rethrow it, Spring may treat the method as having finished normally and commit; if a rollback is desired after catching an error, mark the transaction as rollback-only using the appropriate Spring mechanism.
 
-## 4. Dùng TransactionTemplate khi muốn điều khiển bằng code
+## 4. Using TransactionTemplate for Programmatic Control
 
-Không phải lúc nào cũng cần annotation. `TransactionTemplate` cho phép chạy một khối công việc trong transaction do Spring quản lý:
+Annotations are not always required. `TransactionTemplate` lets you run a block of work inside a Spring-managed transaction:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -141,15 +141,15 @@ public class MovieImportService {
 }
 ```
 
-`TransactionTemplate` vẫn sử dụng transaction manager của Spring. Các repository method bên trong callback tham gia cùng transaction. Đây là quản lý transaction theo chương trình của Spring, không phải mở transaction trực tiếp bằng Driver.
+`TransactionTemplate` still uses Spring's transaction manager. Repository methods inside the callback join the same transaction. This is Spring programmatic transaction management, not opening a transaction directly with the Driver.
 
-Chọn `TransactionTemplate` khi ranh giới transaction cần được quyết định trong luồng code, ví dụ chỉ mở transaction cho từng phần tử của một import hoặc cần bắt lỗi và xử lý kết quả ngay quanh callback. Với ranh giới ổn định quanh service method, `@Transactional` thường dễ đọc hơn.
+Choose `TransactionTemplate` when transaction boundaries must be decided within code flow—for example, opening a transaction per item in an import or catching errors and handling outcomes directly around the callback. For stable boundaries around service methods, `@Transactional` is usually easier to read.
 
-## 5. Transaction do Driver quản lý thủ công
+## 5. Manually Driver-Managed Transactions
 
-Neo4j Java Driver cho phép code làm việc trực tiếp với `Driver`, `Session` và `Transaction`. Khi dùng explicit transaction, ứng dụng chịu trách nhiệm bắt đầu, commit/rollback và đóng tài nguyên.
+The Neo4j Java Driver lets code work directly with `Driver`, `Session`, and `Transaction`. When using an explicit transaction, the application is responsible for beginning, committing/rolling back, and closing resources.
 
-Ví dụ tạo một phim và ghi sự kiện kiểm toán bằng một transaction Driver:
+Example creating a movie and writing an audit event using a Driver transaction:
 
 ```java
 import java.util.Map;
@@ -185,40 +185,40 @@ public class DriverMovieWriter {
 }
 ```
 
-Nếu cả hai câu lệnh thành công, `tx.commit()` xác nhận thay đổi. Nếu code thoát khỏi khối `try` trước khi commit, đóng explicit transaction chưa commit sẽ rollback transaction; session cũng được đóng bởi try-with-resources.
+If both statements succeed, `tx.commit()` confirms the changes. If execution exits the `try` block before committing, closing an uncommitted explicit transaction rolls it back; the session is also closed by try-with-resources.
 
-Khi cần xử lý lỗi rõ ràng, có thể gọi `rollback()` trong `catch`, sau đó ném lại exception. Luôn để transaction và session được đóng kể cả khi query hoặc commit thất bại.
+When explicit error handling is needed, you can call `rollback()` in a `catch` block and then rethrow the exception. Always ensure both the transaction and session are closed even when a query or commit fails.
 
-### Vòng đời Session và Transaction
+### Session and Transaction Lifecycle
 
 ```text
-Driver (được quản lý lâu dài bởi ứng dụng)
-  └── Session (ngắn hạn, không chia sẻ giữa các thread)
-        └── Transaction (một đơn vị công việc)
+Driver (long-lived, managed by the application)
+  └── Session (short-lived, not shared across threads)
+        └── Transaction (one unit of work)
               ├── tx.run(...)
               ├── tx.run(...)
-              └── commit() hoặc rollback()
+              └── commit() or rollback()
         └── close Session
 ```
 
-`Driver` là đối tượng thread-safe, thường được quản lý như singleton bean và đóng khi ứng dụng dừng. `Session` và `Transaction` không thread-safe; tạo chúng cho một đơn vị công việc, không chia sẻ cho nhiều thread đồng thời. Dùng try-with-resources để tránh rò rỉ tài nguyên.
+`Driver` is thread-safe, typically managed as a singleton bean and closed when the application stops. `Session` and `Transaction` are not thread-safe; create them for a single unit of work and do not share them across multiple threads concurrently. Use try-with-resources to avoid resource leaks.
 
-Nếu ứng dụng dùng nhiều database, có thể chỉ định database khi tạo session:
+If the application uses multiple databases, you can specify the database when creating a session:
 
 ```java
 import org.neo4j.driver.SessionConfig;
 
 try (Session session = driver.session(
         SessionConfig.builder().withDatabase("neo4j").build())) {
-    // Thực hiện công việc với database đã chọn.
+    // Perform work against the selected database.
 }
 ```
 
-Không giữ một session mở suốt vòng đời ứng dụng hoặc dùng một session làm field chia sẻ giữa các request.
+Do not keep a session open for the entire lifetime of the application or store a session in a field shared across requests.
 
-## 6. Transaction function của Driver khác explicit transaction
+## 6. Driver Transaction Functions Differ from Explicit Transactions
 
-Driver còn cung cấp transaction function như `executeRead` và `executeWrite`. Chúng vẫn là transaction do Driver quản lý, nhưng Driver điều khiển vòng đời transaction và có thể retry transaction function khi gặp lỗi transient phù hợp.
+The Driver also provides transaction functions such as `executeRead` and `executeWrite`. These are still Driver-managed transactions, but the Driver controls the transaction lifecycle and can retry the transaction function on appropriate transient errors.
 
 ```java
 import java.util.Map;
@@ -246,20 +246,20 @@ public class DriverMovieReader {
 }
 ```
 
-Với write transaction function, dùng `session.executeWrite(tx -> { ... })`. Driver quản lý commit/rollback và có thể chạy lại callback khi retry. Vì callback có thể được thực thi nhiều lần, không đặt side effect bên ngoài Neo4j bên trong callback, ví dụ gửi email hoặc ghi file. Những side effect đó có thể lặp nếu Driver retry transaction function.
+For write transaction functions, use `session.executeWrite(tx -> { ... })`. The Driver manages commit/rollback and may re-run the callback on retries. Because the callback can be executed multiple times, do not place side effects outside Neo4j inside the callback, such as sending emails or writing files. Those side effects could repeat if the Driver retries the transaction function.
 
-Explicit transaction qua `beginTransaction()` hữu ích khi code cần tự điều khiển chính xác thời điểm commit. Transaction function hữu ích khi muốn Driver quản lý vòng đời và retry theo cơ chế của Driver.
+Explicit transactions via `beginTransaction()` are useful when code needs to control the exact commit point manually. Transaction functions are useful when you want the Driver to manage the lifecycle and retries according to Driver mechanics.
 
-## 7. Điểm khác biệt quan trọng: transaction Driver không tự tham gia transaction Spring
+## 7. Key Difference: Driver Transactions Do Not Automatically Join Spring Transactions
 
-Đây là lỗi thiết kế dễ tạo ra dữ liệu không nhất quán.
+This is a design mistake that easily produces inconsistent data.
 
-Giả sử service có `@Transactional`, sau đó gọi repository để cập nhật phim và mở một session Driver mới để ghi audit:
+Suppose a service has `@Transactional`, calls a repository to update a movie, and then opens a new Driver session to write an audit record:
 
 ```java
 @Transactional
 public void publish(String code) {
-    movieRepository.markPublished(code); // Transaction Spring
+    movieRepository.markPublished(code); // Spring Transaction
 
     try (Session session = driver.session();
          Transaction tx = session.beginTransaction()) {
@@ -267,24 +267,24 @@ public void publish(String code) {
             "CREATE (:AuditEvent {movieCode: $code})",
             Map.of("code", code)
         ).consume();
-        tx.commit(); // Transaction Driver riêng
+        tx.commit(); // Separate Driver Transaction
     }
 
     throw new IllegalStateException("Simulated failure");
 }
 ```
 
-Khi exception xuất hiện:
+When the exception occurs:
 
-- Transaction Spring có thể rollback cập nhật phim.
-- Transaction Driver đã commit audit trước đó, nên audit vẫn tồn tại.
+- The Spring transaction can roll back the movie update.
+- The Driver transaction already committed the audit earlier, so the audit still exists.
 
-Hai thao tác dùng cùng một `Driver` bean cũng không làm chúng tự động trở thành cùng transaction. Spring transaction manager quản lý tài nguyên transaction mà nó đã mở và gắn với transaction context hiện hành; session được tạo độc lập bằng `driver.session()` không tự tham gia context đó.
+Even when both operations use the same `Driver` bean, they do not automatically become the same transaction. The Spring transaction manager manages the transaction resources it opened and bound to the current transaction context; a session created independently with `driver.session()` does not automatically join that context.
 
 <table>
   <table-row>
     <table-cell width="50%">
-      **Luồng một transaction**
+      **Single-transaction flow**
 
       `@Transactional`
 
@@ -292,10 +292,10 @@ Hai thao tác dùng cùng một `Driver` bean cũng không làm chúng tự đ�
       - Neo4jTemplate write
       - Neo4jClient write
 
-      Spring commit/rollback cả nhóm.
+      Spring commits/rolls back the entire group.
     </table-cell>
     <table-cell width="50%">
-      **Hai transaction độc lập**
+      **Two independent transactions**
 
       `@Transactional`
 
@@ -303,36 +303,36 @@ Hai thao tác dùng cùng một `Driver` bean cũng không làm chúng tự đ�
 
       `driver.session()` + `beginTransaction()`
 
-      Driver commit/rollback riêng.
+      Driver commits/rolls back separately.
     </table-cell>
   </table-row>
 </table>
 
-Nếu cần các thao tác cùng atomic, hãy dùng `Neo4jRepository`, `Neo4jTemplate` hoặc `Neo4jClient` trong transaction Spring. Đừng mở một explicit Driver transaction mới bên trong service chỉ để chạy thêm một câu Cypher.
+If operations must be atomic together, use `Neo4jRepository`, `Neo4jTemplate`, or `Neo4jClient` inside the Spring transaction. Do not open a new explicit Driver transaction inside a service just to run one more Cypher statement.
 
-## 8. Khi nào nên dùng trực tiếp Driver trong ứng dụng Spring?
+## 8. When Should the Driver Be Used Directly in a Spring Application?
 
-Có thể có tình huống cần tính năng cấp thấp của Driver mà abstraction repository hoặc template chưa cung cấp. Trước tiên, hãy xem `Neo4jClient` có đáp ứng được hay không. `Neo4jClient` cho phép viết Cypher tùy chỉnh nhưng vẫn tích hợp với transaction Spring hiện hành.
+Situations may arise requiring low-level Driver features that repository or template abstractions do not expose. First, check whether `Neo4jClient` meets your needs. `Neo4jClient` lets you write custom Cypher while still integrating with the active Spring transaction.
 
-Chỉ dùng raw Driver khi thực sự cần API đặc thù, ví dụ thao tác quản lý session, bookmark hoặc chức năng Driver mà `Neo4jClient` không bộc lộ. Nếu raw Driver được dùng độc lập, hãy để transaction Driver sở hữu toàn bộ nhóm công việc đó và quản lý session/transaction rõ ràng.
+Only use the raw Driver when specialized APIs are genuinely required, such as session management operations, bookmarks, or Driver features not exposed by `Neo4jClient`. If the raw Driver is used independently, let the Driver transaction own that entire group of work and manage the session/transaction explicitly.
 
-Nếu một service cần phối hợp thao tác SDN và một đoạn query đặc thù, ưu tiên đưa đoạn query qua `Neo4jClient` hoặc `Neo4jTemplate` để mọi thao tác cùng tham gia transaction Spring.
+If a service needs to coordinate SDN operations with a specialized query, prefer running that query through `Neo4jClient` or `Neo4jTemplate` so all operations join the Spring transaction.
 
-Không lấy `Driver` rồi tạo session mới trong mỗi repository method để thay thế SDN. Cách đó bỏ qua transaction manager, mapping và các abstraction sẵn có, khiến ứng dụng khó kiểm soát nhất quán dữ liệu.
+Do not take `Driver` and create a new session in every repository method as a replacement for SDN. That approach bypasses the transaction manager, mapping, and built-in abstractions, making data consistency hard to control.
 
-## 9. Propagation và transaction lồng nhau trong Spring
+## 9. Propagation and Nested Transactions in Spring
 
-Spring cung cấp propagation để quyết định cách method tham gia transaction hiện hành:
+Spring provides propagation to decide how a method interacts with an active transaction:
 
-| Propagation | Hành vi khái quát | Trường hợp sử dụng |
+| Propagation | General Behavior | Use Case |
 |---|---|---|
-| `REQUIRED` (mặc định) | Tham gia transaction hiện hành; nếu chưa có thì tạo mới | Hầu hết service nghiệp vụ |
-| `REQUIRES_NEW` | Tạm treo transaction hiện hành và mở transaction mới | Một thao tác cần commit độc lập theo yêu cầu rõ ràng |
-| `SUPPORTS` | Tham gia nếu có transaction; nếu không thì chạy không có transaction | Một số thao tác có thể chạy trong hoặc ngoài transaction |
-| `MANDATORY` | Yêu cầu phải có transaction hiện hành | Method chỉ hợp lệ khi được gọi trong transaction |
-| `NOT_SUPPORTED` | Tạm treo transaction hiện hành và chạy không có transaction | Công việc không nên giữ transaction mở |
+| `REQUIRED` (default) | Joins the active transaction; creates a new one if none exists | Most business services |
+| `REQUIRES_NEW` | Suspends the active transaction and opens a new one | An operation that must commit independently per explicit requirement |
+| `SUPPORTS` | Joins a transaction if one exists; otherwise runs without a transaction | Operations that can run with or without a transaction |
+| `MANDATORY` | Requires an active transaction | Methods only valid when called inside a transaction |
+| `NOT_SUPPORTED` | Suspends the active transaction and runs without a transaction | Work that should not keep a transaction open |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.transaction.annotation.Propagation;
@@ -343,15 +343,15 @@ public void recordIndependentAudit(String code) {
 }
 ```
 
-`REQUIRES_NEW` vẫn là transaction do Spring quản lý. Nó không tương đương với việc tự mở `driver.session().beginTransaction()`. Dùng propagation khác mặc định khi nghiệp vụ thực sự yêu cầu semantics đó, vì transaction độc lập có thể commit dù transaction bên ngoài rollback.
+`REQUIRES_NEW` is still a Spring-managed transaction. It is not equivalent to manually opening `driver.session().beginTransaction()`. Use non-default propagation only when the business logic genuinely requires those semantics, because the independent transaction can commit even if the outer transaction rolls back.
 
-Lưu ý rằng khả năng nested transaction vật lý phụ thuộc transaction manager và database. Không mặc định rằng `NESTED` tạo savepoint trong Neo4j; hãy kiểm tra hỗ trợ của `Neo4jTransactionManager` trong phiên bản đang dùng.
+Note that physical nested transaction capability depends on the transaction manager and database. Do not assume `NESTED` creates a savepoint in Neo4j; check `Neo4jTransactionManager` support in your version.
 
-## 10. Thread, async và ranh giới transaction
+## 10. Threads, Async, and Transaction Boundaries
 
-Imperative Spring transaction thường gắn với thread hiện tại. Vì vậy, khi code tạo thread mới, gửi tác vụ sang executor hoặc dùng `@Async`, transaction của thread gọi không tự động truyền sang thread mới.
+Imperative Spring transactions are typically bound to the current thread. Therefore, when code spawns a new thread, submits a task to an executor, or uses `@Async`, the caller thread's transaction is not automatically propagated to the new thread.
 
-Ví dụ không nên kỳ vọng thao tác trong thread mới tham gia transaction của method bên ngoài:
+Example where operations in the new thread should not be expected to join the outer method's transaction:
 
 ```java
 @Transactional
@@ -364,13 +364,13 @@ public void publish(String code) {
 }
 ```
 
-Tác vụ executor chạy ngoài transaction context của thread gọi. Nếu cần tính atomic, hãy thực hiện các thao tác trong cùng thread/transaction trước khi trả về. Nếu tác vụ bất đồng bộ là một nghiệp vụ độc lập, hãy đặt transaction riêng ở bean được gọi trong thread worker và thiết kế retry/idempotency cho nó.
+The executor task runs outside the caller thread's transaction context. If atomicity is needed, execute the operations on the same thread/transaction before returning. If the async task is an independent business operation, place a separate transaction on the bean called inside the worker thread and design retries/idempotency for it.
 
-Không truyền `Session` hoặc `Transaction` Driver sang thread khác. Chúng không thread-safe. Hãy tạo session và transaction mới trong thread thực thi công việc.
+Do not pass a Driver `Session` or `Transaction` to another thread. They are not thread-safe. Create a new session and transaction inside the thread executing the work.
 
-## 11. Transaction và xử lý batch
+## 11. Transactions and Batch Processing
 
-Với import hàng trăm nghìn node, mở một transaction duy nhất cho toàn bộ job có thể giữ transaction và tài nguyên quá lâu. Thường nên chia dữ liệu thành batch, mỗi batch có transaction riêng:
+When importing hundreds of thousands of nodes, opening a single transaction for the entire job can hold the transaction and resources open for too long. Data is usually split into batches, each with its own transaction:
 
 ```java
 public void importMovies(List<MovieInput> inputs) {
@@ -384,91 +384,91 @@ public void importMovies(List<MovieInput> inputs) {
 }
 ```
 
-Ví dụ dùng `TransactionTemplate` để mỗi batch là một transaction độc lập. Nếu batch thứ tư thất bại, ba batch trước có thể đã commit; job cần checkpoint hoặc cơ chế chạy lại an toàn để tiếp tục. Chọn kích thước batch dựa trên thời gian query, lượng dữ liệu và giới hạn tài nguyên thực tế.
+The example uses `TransactionTemplate` so each batch is an independent transaction. If the fourth batch fails, the first three batches may already have committed; the job needs checkpointing or a safe rerun mechanism to continue. Choose batch size based on query duration, data volume, and actual resource limits.
 
-`partition(inputs, 500)` trong ví dụ là hàm tiện ích chia danh sách thành các nhóm tối đa 500 phần tử; hãy dùng implementation phù hợp với dự án hoặc thư viện đang có.
+`partition(inputs, 500)` in the example is a utility function splitting the list into chunks of at most 500 elements; use an implementation suited to your project or available libraries.
 
-Nếu toàn bộ batch phải thành công hoặc thất bại cùng nhau theo yêu cầu nghiệp vụ, phải giữ chúng trong cùng transaction và chấp nhận chi phí của transaction dài. Đây là quyết định về semantics nghiệp vụ, không chỉ là tối ưu hiệu năng.
+If the entire batch must succeed or fail together per business requirements, keep all items in the same transaction and accept the cost of a long transaction. This is a decision about business semantics, not merely performance optimization.
 
-## 12. Bảng so sánh chi tiết
+## 12. Detailed Comparison Table
 
-| Tiêu chí | Spring `@Transactional` / `TransactionTemplate` | Driver `beginTransaction()` |
+| Criterion | Spring `@Transactional` / `TransactionTemplate` | Driver `beginTransaction()` |
 |---|---|---|
-| Ai mở transaction? | Spring transaction manager | Code ứng dụng |
-| Cách xác định ranh giới | Service method hoặc callback | Khối code quanh `beginTransaction()` |
-| Repository/Template/Client có tham gia? | Có, khi dùng cùng transaction manager/context | Không tự động tham gia transaction Driver được mở riêng |
-| Commit/rollback | Spring quản lý theo kết quả method/callback và rollback rule | Code gọi `commit()`/`rollback()`; đóng transaction chưa commit sẽ rollback |
-| Session lifecycle | Transaction manager quản lý session gắn với transaction | Code phải đóng session |
-| Retry | Theo cơ chế Spring/ứng dụng; không tự giả định method được chạy lại | Explicit transaction không có retry transaction-function tự động; `executeRead/executeWrite` có retry phù hợp |
-| Tích hợp với service nghiệp vụ | Tự nhiên trong ứng dụng Spring | Cần tự quản lý và phối hợp |
-| Dùng khi | Hầu hết nghiệp vụ SDN | Cần Driver API trực tiếp và chấp nhận tự quản lý vòng đời |
+| Who opens the transaction? | Spring transaction manager | Application code |
+| How boundaries are defined | Service method or callback | Code block around `beginTransaction()` |
+| Do Repository/Template/Client participate? | Yes, when using the same transaction manager/context | Do not automatically join a separately opened Driver transaction |
+| Commit/rollback | Managed by Spring per method/callback outcome and rollback rules | Code calls `commit()`/`rollback()`; closing an uncommitted transaction rolls back |
+| Session lifecycle | Transaction manager manages the session bound to the transaction | Code must close the session |
+| Retry | Per Spring/application mechanism; do not assume the method is re-run automatically | Explicit transactions have no automatic transaction-function retry; `executeRead/executeWrite` have appropriate retries |
+| Integration with business services | Natural in Spring applications | Requires manual management and coordination |
+| When to use | Most SDN business operations | When direct Driver APIs are needed and manual lifecycle management is acceptable |
 
-## 13. Kiểm thử transaction
+## 13. Testing Transactions
 
-Một bài kiểm thử transaction nên chứng minh cả trường hợp commit và rollback.
+A transaction test should demonstrate both commit and rollback cases.
 
-**Trường hợp commit:**
+**Commit case:**
 
-1. Gọi service có `@Transactional` để cập nhật phim và ghi audit.
-2. Để method hoàn tất bình thường.
-3. Đọc lại bằng repository hoặc Cypher.
-4. Xác nhận cả trạng thái phim và audit đều tồn tại.
+1. Call a `@Transactional` service to update a movie and write an audit record.
+2. Let the method complete normally.
+3. Re-read via repository or Cypher.
+4. Verify both the movie state and the audit record exist.
 
-**Trường hợp rollback:**
+**Rollback case:**
 
-1. Gọi service thực hiện cùng các thay đổi.
-2. Làm phát sinh `RuntimeException` sau bước ghi.
-3. Đọc lại sau khi transaction kết thúc.
-4. Xác nhận cả trạng thái phim và audit đều trở về dữ liệu trước transaction.
+1. Call the service performing the same changes.
+2. Trigger a `RuntimeException` after the write steps.
+3. Re-read after the transaction ends.
+4. Verify both the movie state and the audit revert to pre-transaction data.
 
-**Kiểm tra transaction độc lập:**
+**Testing independent transactions:**
 
-1. Trong một service `@Transactional`, cập nhật node bằng repository.
-2. Mở explicit Driver transaction riêng và commit audit.
-3. Ném exception để transaction Spring rollback.
-4. Xác nhận cập nhật node bị rollback nhưng audit đã commit vẫn còn.
+1. Inside a `@Transactional` service, update a node using a repository.
+2. Open a separate explicit Driver transaction and commit an audit record.
+3. Throw an exception so the Spring transaction rolls back.
+4. Verify the node update rolled back while the committed audit record still remains.
 
-Test thứ ba minh họa vì sao không trộn hai transaction nếu kỳ vọng atomicity. Khi dùng test method có `@Transactional`, hãy chú ý dữ liệu có thể được rollback sau test; nếu cần quan sát trạng thái đã commit, hãy kiểm tra ngoài transaction test hoặc cấu hình test phù hợp.
+The third test demonstrates why not to mix two transactions when atomicity is expected. When using test methods annotated with `@Transactional`, note that data may roll back after the test; if you need to observe committed state, inspect outside the test transaction or configure the test accordingly.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Repository rollback nhưng query raw Driver vẫn còn dữ liệu | Driver session mở transaction độc lập và đã commit | Dùng `Neo4jClient`/`Neo4jTemplate` trong transaction Spring |
-| Repository method không rollback khi lỗi | Không có transaction Spring bao quanh toàn nghiệp vụ hoặc exception bị bắt | Đặt `@Transactional` ở service và kiểm tra rollback rule |
-| Checked exception không rollback | Spring mặc định rollback cho runtime exception và error | Cấu hình `rollbackFor` nếu cần |
-| Annotation `@Transactional` không có tác dụng | Self-invocation không đi qua proxy hoặc thiếu transaction manager | Gọi qua Spring bean proxy và kiểm tra cấu hình |
-| Session/connection bị giữ lâu | Quên đóng Session/Transaction hoặc giữ session trong field | Dùng try-with-resources và phạm vi session ngắn |
-| Lỗi khi chia sẻ session giữa request | Session và Transaction không thread-safe | Tạo session riêng cho đơn vị công việc |
-| Transaction không bao gồm tác vụ async | Transaction imperative gắn với thread gọi | Mở transaction riêng trong worker hoặc giữ thao tác trong cùng transaction |
-| Callback Driver gửi email lặp | `executeWrite` có thể retry transaction function | Chỉ đặt thao tác Neo4j có thể retry trong callback; xử lý side effect ngoài callback |
-| Batch job giữ transaction quá lâu | Toàn bộ job chạy trong một transaction lớn | Chia batch và đặt transaction theo batch nếu nghiệp vụ cho phép |
+| Repository rolls back but raw Driver query data remains | Driver session opened an independent transaction and committed | Use `Neo4jClient`/`Neo4jTemplate` inside the Spring transaction |
+| Repository method does not roll back on error | No Spring transaction wraps the full business workflow or exception was caught | Place `@Transactional` on the service and check rollback rules |
+| Checked exception does not roll back | Spring rolls back runtime exceptions and errors by default | Configure `rollbackFor` if needed |
+| `@Transactional` annotation has no effect | Self-invocation bypasses proxy or transaction manager is missing | Call through the Spring bean proxy and verify configuration |
+| Sessions/connections held for a long time | Forgot to close Session/Transaction or stored session in a field | Use try-with-resources and keep session scope short |
+| Errors when sharing a session across requests | Session and Transaction are not thread-safe | Create a separate session per unit of work |
+| Transaction excludes async tasks | Imperative transactions are bound to the caller thread | Open a separate transaction in the worker or keep operations in the same transaction |
+| Driver callback sends duplicate emails | `executeWrite` may retry transaction functions | Place only retry-safe Neo4j operations in the callback; handle side effects outside the callback |
+| Batch job holds a transaction too long | Entire job runs in one large transaction | Split into batches and use per-batch transactions if business rules allow |
 
-## 15. Quy trình chọn cơ chế
+## 15. Process for Choosing a Mechanism
 
-1. Xác định các thao tác nào phải commit hoặc rollback cùng nhau.
-2. Nếu thao tác dùng repository, `Neo4jTemplate` hoặc `Neo4jClient`, đặt ranh giới ở service bằng `@Transactional` hoặc `TransactionTemplate`.
-3. Nếu cần raw Driver, kiểm tra trước xem `Neo4jClient` có đáp ứng được hay không.
-4. Nếu mở transaction bằng Driver, tự quản lý `Session`, `Transaction`, commit/rollback và close.
-5. Không giả định transaction Driver mở thủ công sẽ tham gia transaction Spring đang chạy.
-6. Tránh chạy thao tác cần atomicity ở thread khác hoặc trong transaction độc lập.
-7. Với batch lớn, chọn transaction theo batch hoặc toàn job dựa trên yêu cầu nghiệp vụ.
-8. Kiểm thử commit, rollback, exception và trường hợp hai transaction độc lập.
+1. Identify which operations must commit or roll back together.
+2. If operations use repositories, `Neo4jTemplate`, or `Neo4jClient`, place the boundary at the service using `@Transactional` or `TransactionTemplate`.
+3. If raw Driver is needed, check first whether `Neo4jClient` can satisfy the requirement.
+4. If opening transactions with the Driver, manually manage `Session`, `Transaction`, commit/rollback, and close.
+5. Do not assume a manually opened Driver transaction will join a running Spring transaction.
+6. Avoid running operations requiring atomicity on another thread or in an independent transaction.
+7. For large batches, choose per-batch or whole-job transactions based on business requirements.
+8. Test commit, rollback, exceptions, and the case of two independent transactions.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. `@Transactional` trong ứng dụng SDN được thực thi thông qua thành phần nào của Spring?
-2. Vì sao repository và `Neo4jClient` có thể tham gia cùng transaction do Spring quản lý?
-3. `TransactionTemplate` có phải là transaction tự mở bằng Driver không? Giải thích.
-4. Khi dùng `driver.session().beginTransaction()`, code phải quản lý những thao tác vòng đời nào?
-5. Vì sao cùng dùng một `Driver` bean không làm explicit transaction tự tham gia transaction Spring?
-6. Điều gì xảy ra nếu transaction Driver đã commit nhưng transaction Spring bên ngoài rollback?
-7. Khác biệt giữa `beginTransaction()` và `session.executeWrite(...)` là gì?
-8. Vì sao callback của `executeWrite` không nên gửi email hoặc ghi file?
-9. Tại sao transaction imperative không tự truyền sang thread `@Async`?
-10. Khi nào nên dùng transaction riêng cho từng batch trong một import lớn?
+1. Which Spring component executes `@Transactional` in an SDN application?
+2. Why can repositories and `Neo4jClient` join the same Spring-managed transaction?
+3. Is `TransactionTemplate` a transaction manually opened by the Driver? Explain.
+4. When using `driver.session().beginTransaction()`, which lifecycle operations must code manage?
+5. Why does sharing the same `Driver` bean not make an explicit transaction automatically join a Spring transaction?
+6. What happens if a Driver transaction commits while the outer Spring transaction rolls back?
+7. What is the difference between `beginTransaction()` and `session.executeWrite(...)`?
+8. Why should an `executeWrite` callback not send emails or write files?
+9. Why does an imperative transaction not propagate automatically to an `@Async` thread?
+10. When should separate per-batch transactions be used in a large import?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Managing Transactions](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)

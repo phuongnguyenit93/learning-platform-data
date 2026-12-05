@@ -1,18 +1,18 @@
-# Phản hồi active=false, thiếu scope hoặc thiếu dữ liệu cần thiết
+# Handling active=false, Missing Scopes, or Missing Required Data
 
-Khi API dùng **opaque access token**, chuỗi token chỉ là một định danh mà Resource Server thường không thể tự giải mã để biết người dùng, quyền hoặc thời hạn. Thay vào đó, API gửi token tới **introspection endpoint** của Authorization Server để nhận kết quả: token còn hiệu lực hay không, thuộc chủ thể nào và được cấp những scope nào.
+When an API uses an **opaque access token**, the token string is just an identifier that the Resource Server usually cannot decode on its own to learn the user, permissions, or expiration. Instead, the API sends the token to the Authorization Server's **introspection endpoint** to receive the result: whether the token is still active, who it belongs to, and which scopes were granted.
 
-Bài thuộc chương **Opaque token** của module **SPRING_SECURITY_TESTING**. Trọng tâm là kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng Spring Security trên Servlet với **MockMvc** và `spring-security-test`; cuối bài đối chiếu cách thử trên Reactive bằng **WebTestClient**. Ta sẽ phân biệt ba tình huống có thể dễ bị nhầm lẫn:
+This lesson belongs to the **Opaque token** chapter of the **SPRING_SECURITY_TESTING** module. The focus is verifying real authentication, authorization, and HTTP protection using Spring Security on Servlet with **MockMvc** and `spring-security-test`; the end of the lesson contrasts this with testing on Reactive using **WebTestClient**. We will distinguish three scenarios that can easily be confused:
 
-1. Introspection trả `{"active":false}`: token **không được xác thực**.
-2. Introspection trả `{"active":true}` nhưng **thiếu scope cần thiết**: token có thể được xác thực nhưng **không được cấp quyền** tới endpoint nhất định.
-3. Introspection trả `{"active":true}` nhưng **thiếu thông tin ứng dụng yêu cầu**, chẳng hạn `tenant_id` hay `sub`: cần phân biệt các field tùy chọn theo chuẩn với chính sách kiểm tra bổ sung của API.
+1. Introspection returns `{"active":false}`: the token is **not authenticated**.
+2. Introspection returns `{"active":true}` but **lacks the required scope**: the token may be authenticated, yet **not authorized** for a given endpoint.
+3. Introspection returns `{"active":true}` but **lacks information required by the application**, such as `tenant_id` or `sub`: we must distinguish optional standard fields from additional API validation policies.
 
-Mục tiêu là kiểm tra các trường hợp được phép và bị từ chối theo đúng đường đi `Authorization: Bearer ...`, không suy đoán từ một status code đơn lẻ.
+The goal is to test allowed and denied cases along the exact `Authorization: Bearer ...` path, without guessing from a single status code.
 
-## 1. Opaque token và phản hồi introspection
+## 1. Opaque tokens and introspection responses
 
-Một yêu cầu thường có hai đoạn HTTP riêng biệt:
+A request typically involves two separate HTTP legs:
 
 ```text
 Client                         Resource Server                  Authorization Server
@@ -29,9 +29,9 @@ Client                         Resource Server                  Authorization Se
   |<----------------------------------|                                    |
 ```
 
-Introspection thường gửi token trong body `application/x-www-form-urlencoded`; Resource Server xác thực với Authorization Server bằng cơ chế được cấu hình, ví dụ HTTP Basic với client ID và client secret. Không chuyển client secret này về phía trình duyệt.
+Introspection typically sends the token in an `application/x-www-form-urlencoded` body; the Resource Server authenticates to the Authorization Server using the configured mechanism, such as HTTP Basic with a client ID and client secret. Never expose this client secret to the browser.
 
-Ví dụ phản hồi introspection **hợp lệ** theo RFC 7662:
+Example of a **valid** introspection response per RFC 7662:
 
 ```json
 {
@@ -43,7 +43,7 @@ Ví dụ phản hồi introspection **hợp lệ** theo RFC 7662:
 }
 ```
 
-Và phản hồi cho token không còn hiệu lực:
+And a response for a token that is no longer active:
 
 ```json
 {
@@ -51,50 +51,50 @@ Và phản hồi cho token không còn hiệu lực:
 }
 ```
 
-**Điểm phân biệt quan trọng:** HTTP `200 OK` từ **introspection endpoint** chỉ có nghĩa Authorization Server đã trả lời được yêu cầu introspection. Body `active:false` vẫn cho biết token không hợp lệ; Resource Server phải từ chối bearer token đó. Không được suy luận `HTTP 200 của introspection` thành `HTTP 200 của API`.
+**Key distinction:** HTTP `200 OK` from the **introspection endpoint** only means the Authorization Server successfully answered the introspection request. A body with `active:false` still indicates the token is invalid; the Resource Server must reject that bearer token. Never infer `API HTTP 200` from `introspection HTTP 200`.
 
-Theo RFC 7662, `active` là boolean cần có trong phản hồi introspection thành công. Các trường như `scope`, `client_id`, `username`, `token_type`, `exp`, `iat`, `nbf`, `sub`, `aud` và `iss` là thông tin bổ sung, có thể vắng mặt tùy loại token và nhà cung cấp. `scope` theo chuẩn là **chuỗi các scope phân tách bằng dấu cách**, ví dụ `"orders:read profile:read"`.
+Per RFC 7662, `active` is the required boolean in a successful introspection response. Fields like `scope`, `client_id`, `username`, `token_type`, `exp`, `iat`, `nbf`, `sub`, `aud`, and `iss` are supplemental and may be absent depending on the token type and provider. By specification, `scope` is a **space-separated string of scopes**, such as `"orders:read profile:read"`.
 
-### Bảng kỳ vọng hành vi
+### Expected behavior matrix
 
-Giả sử API có `GET /api/profile` chỉ đòi xác thực và `GET /api/orders` yêu cầu `SCOPE_orders:read`:
+Suppose the API has `GET /api/profile` requiring only authentication and `GET /api/orders` requiring `SCOPE_orders:read`:
 
-| Phản hồi introspection | `/api/profile` | `/api/orders` | Giải thích |
+| Introspection response | `/api/profile` | `/api/orders` | Explanation |
 | --- | --- | --- | --- |
-| `{"active":false}` | 401 | 401 | Token không được xác thực |
-| `{"active":true,"sub":"alice"}` | 200 | 403 | Xác thực được nhưng thiếu `orders:read` |
-| `{"active":true,"sub":"alice","scope":"orders:read"}` | 200 | 200 | Có quyền yêu cầu |
-| `{"active":true,"sub":"alice","scope":"profile:read"}` | 200 | 403 | Có scope khác, không có `orders:read` |
-| `{"active":true}` | Tùy introspector và hợp đồng danh tính | Tùy introspector/quyền | Không mặc định coi thiếu mọi field là 401 |
-| `{"active":true,"sub":"alice"}`, nhưng API **bắt buộc** `tenant_id` | Từ chối **nếu API đã cài kiểm tra riêng** | Từ chối **nếu API đã cài kiểm tra riêng** | `tenant_id` là quy tắc ứng dụng, không phải field bắt buộc của RFC 7662 |
+| `{"active":false}` | 401 | 401 | Token is not authenticated |
+| `{"active":true,"sub":"alice"}` | 200 | 403 | Authenticated, but missing `orders:read` |
+| `{"active":true,"sub":"alice","scope":"orders:read"}` | 200 | 200 | Has the required permission |
+| `{"active":true,"sub":"alice","scope":"profile:read"}` | 200 | 403 | Has another scope, not `orders:read` |
+| `{"active":true}` | Depends on introspector and identity contract | Depends on introspector/permissions | Do not assume missing every optional field yields 401 |
+| `{"active":true,"sub":"alice"}`, but API **requires** `tenant_id` | Rejected **if the API installs a custom check** | Rejected **if the API installs a custom check** | `tenant_id` is an application rule, not a required RFC 7662 field |
 
-Các mã 401/403 bên trên giả định chuỗi bảo mật HTTP bearer mặc định và các endpoint được cấu hình như ví dụ. Ở ứng dụng thật, handler hoặc quy tắc tùy biến có thể thay đổi cách trả lỗi; bài kiểm thử phải đối chiếu hợp đồng HTTP của chính sản phẩm.
+The 401/403 codes above assume the default HTTP bearer security chain and endpoints configured as shown. In real applications, custom handlers or rules may alter error responses; tests must match the product's actual HTTP contract.
 
-## 2. Ba tầng kiểm tra không nên gộp làm một
+## 2. Three verification layers that should not be conflated
 
 ```mermaid
 flowchart TD
-    A["GET /api/orders với Bearer token"] --> B["BearerTokenAuthenticationFilter"]
-    B --> C["OpaqueTokenAuthenticationProvider gọi OpaqueTokenIntrospector"]
-    C --> D{"Introspection xác nhận active=true?"}
-    D -- "Không" --> E["401: không có authentication hợp lệ"]
-    D -- "Có" --> F["Xây dựng OAuth2AuthenticatedPrincipal và authorities"]
-    F --> G{"Có đủ SCOPE_orders:read?"}
-    G -- "Không" --> H["403: đã xác thực, thiếu quyền"]
-    G -- "Có" --> I["200: endpoint được gọi"]
+    A["GET /api/orders with Bearer token"] --> B["BearerTokenAuthenticationFilter"]
+    B --> C["OpaqueTokenAuthenticationProvider calls OpaqueTokenIntrospector"]
+    C --> D{"Introspection confirms active=true?"}
+    D -- "No" --> E["401: no valid authentication"]
+    D -- "Yes" --> F["Build OAuth2AuthenticatedPrincipal and authorities"]
+    F --> G{"Has SCOPE_orders:read?"}
+    G -- "No" --> H["403: authenticated, missing permission"]
+    G -- "Yes" --> I["200: endpoint is called"]
 ```
 
-Cần đặt riêng ba loại trách nhiệm:
+Keep three responsibilities separate:
 
-- **Authentication:** token có được Authorization Server chấp nhận hay không. `active=false` là lỗi xác thực, thông thường trả 401.
-- **Authorization:** principal đã được xác thực có authority cần thiết không. `active=true` nhưng thiếu `SCOPE_orders:read` thường dẫn tới 403 trên endpoint yêu cầu scope ấy.
-- **Ràng buộc dữ liệu nghiệp vụ:** ứng dụng có bắt buộc `tenant_id`, `account_id`, `sub` hoặc `aud` không. Một số field không bắt buộc theo RFC nhưng có thể bắt buộc theo **chính sách API**; cần kiểm tra rõ ở tầng thích hợp và quyết định từ chối truy cập an toàn khi dữ liệu bị thiếu.
+- **Authentication:** whether the token is accepted by the Authorization Server. `active=false` is an authentication failure, typically returning 401.
+- **Authorization:** whether the authenticated principal holds the required authority. `active=true` without `SCOPE_orders:read` typically leads to 403 on an endpoint requiring that scope.
+- **Business data constraints:** whether the application requires `tenant_id`, `account_id`, `sub`, or `aud`. Fields optional by RFC may be mandatory by **API policy**; validate explicitly at the right layer and fail closed safely when required data is missing.
 
-Một câu lệnh `.authenticated()` **không yêu cầu scope cụ thể**. Nếu muốn từ chối token `active=true` thiếu scope, endpoint phải có ràng buộc quyền, chẳng hạn `.hasAuthority("SCOPE_orders:read")`.
+A plain `.authenticated()` rule **does not require any specific scope**. To reject an `active=true` token missing a scope, the endpoint must enforce a permission constraint such as `.hasAuthority("SCOPE_orders:read")`.
 
-## 3. Cấu hình một Resource Server trên Servlet
+## 3. Configuring a Resource Server on Servlet
 
-Với Spring Boot 3.x, dùng các dependency tương ứng:
+With Spring Boot 3.x, use the appropriate dependencies:
 
 ```gradle
 dependencies {
@@ -105,12 +105,12 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")
 
-    // Chỉ dành cho test: giả lập endpoint introspection qua HTTP cục bộ.
+    // Test-only: simulate the introspection endpoint over local HTTP.
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 ```
 
-Cấu hình minh họa khi kết nối Authorization Server thật:
+Illustrative configuration when connecting to a real Authorization Server:
 
 ```yaml
 spring:
@@ -123,9 +123,9 @@ spring:
           client-secret: ${INTROSPECTION_CLIENT_SECRET}
 ```
 
-Đây là cấu hình opaque token; không dùng `jwt.issuer-uri` để giả định opaque token tự mang claim có thể giải mã. Trong môi trường thật, cần lưu client secret bằng cơ chế bí mật phù hợp, dùng HTTPS và cấu hình đúng endpoint introspection được cung cấp. Test ở mục sau **thay URI bằng máy chủ HTTP cục bộ**, không phải gọi tới `auth.example.test`.
+This is an opaque-token configuration; do not use `jwt.issuer-uri` assuming an opaque token carries self-decodable claims. In production, store client secrets using proper secret management, use HTTPS, and configure the exact provided introspection endpoint. The tests in the next section **override the URI with a local HTTP server**, rather than calling `auth.example.test`.
 
-Ví dụ SecurityFilterChain và controller:
+Example `SecurityFilterChain` and controller:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -171,13 +171,13 @@ class ApiController {
 }
 ```
 
-Với introspector mặc định, các scope trả về trong thuộc tính `scope` thường được ánh xạ thành `GrantedAuthority` có tiền tố `SCOPE_`. Ví dụ `"orders:read profile:read"` cung cấp `SCOPE_orders:read` và `SCOPE_profile:read`. Không có `scope` thì không tự sinh quyền đọc orders.
+With the default introspector, scopes returned in the `scope` attribute are typically mapped to `GrantedAuthority` instances prefixed with `SCOPE_`. For example, `"orders:read profile:read"` provides `SCOPE_orders:read` and `SCOPE_profile:read`. Without `scope`, no order-reading permission is generated automatically.
 
-## 4. Kiểm thử HTTP introspection thật bằng MockMvc
+## 4. Testing real HTTP introspection with MockMvc
 
-Mục tiêu là giữ lại đường đi thực tế từ `Authorization` header qua `BearerTokenAuthenticationFilter` tới `OpaqueTokenIntrospector`. Ta giả lập **chỉ Authorization Server** bằng `MockWebServer`; Spring Security vẫn tự gửi HTTP introspection và xử lý JSON nhận được. Điều này khác với việc đặt sẵn principal qua `opaqueToken()` của `spring-security-test`.
+The goal is to preserve the real path from the `Authorization` header through `BearerTokenAuthenticationFilter` to `OpaqueTokenIntrospector`. We mock **only the Authorization Server** using `MockWebServer`; Spring Security still sends the HTTP introspection request and parses the returned JSON itself. This differs from pre-populating a principal via `spring-security-test`'s `opaqueToken()`.
 
-Ví dụ giả định dự án có `@SpringBootApplication` quét được các lớp ở mục 3. Test sau dùng JUnit 5, Spring Boot 3.x và máy chủ HTTP loopback:
+The example assumes the project has a `@SpringBootApplication` scanning the classes from section 3. The following test uses JUnit 5, Spring Boot 3.x, and a loopback HTTP server:
 
 ```java
 import java.io.IOException;
@@ -306,21 +306,21 @@ class OpaqueIntrospectionHttpTests {
 }
 ```
 
-Mỗi test xếp đúng **một phản hồi** vào hàng đợi của HTTP mock server và kích hoạt đúng **một request** đi qua introspection. Ví dụ này phù hợp với các test chạy tuần tự; khi dự án chạy kiểm thử song song, hãy tách máy chủ/fixture cho từng test hoặc đồng bộ để không tráo các phản hồi giữa ca kiểm thử.
+Each test enqueues exactly **one response** in the HTTP mock server queue and triggers exactly **one request** through introspection. This example suits sequential test execution; when running tests in parallel, isolate the server/fixture per test or synchronize so responses are not swapped between test cases.
 
-### Vì sao các assertion này có ý nghĩa?
+### Why are these assertions meaningful?
 
-1. **`inactiveTokenReturns401EvenThoughIntrospectionHttpReturns200`:** mock Authorization Server trả HTTP 200 nhưng body `active=false`. Spring Security phải từ chối bearer token, nên Resource Server trả 401.
-2. **`activeTokenWithoutScopeCannotReadProtectedOrders`:** introspection nói token còn hiệu lực, nhưng principal không có `SCOPE_orders:read`. Spring Security đã qua xác thực rồi mới chặn ở authorization, nên trả 403.
-3. **`activeTokenWithoutScopeStillPassesAuthenticatedOnlyRoute`:** cùng kiểu token thiếu scope vẫn được vào endpoint chỉ yêu cầu `authenticated()`; test này chứng minh rõ **thiếu scope không đồng nghĩa token inactive**.
-4. **`activeTokenWithRequiredScopeCanReadOrders`:** cả authentication lẫn authorization đều đạt.
-5. **`otherScopeDoesNotGrantOrdersRead`:** một scope hợp lệ nhưng khác tên không được dùng thay scope yêu cầu.
+1. **`inactiveTokenReturns401EvenThoughIntrospectionHttpReturns200`:** the mock Authorization Server returns HTTP 200 with body `active=false`. Spring Security must reject the bearer token, so the Resource Server returns 401.
+2. **`activeTokenWithoutScopeCannotReadProtectedOrders`:** introspection states the token is active, but the principal lacks `SCOPE_orders:read`. Spring Security passes authentication and blocks at authorization, returning 403.
+3. **`activeTokenWithoutScopeStillPassesAuthenticatedOnlyRoute`:** the same under-scoped token still reaches an endpoint requiring only `authenticated()`; this clearly proves **missing scope does not mean inactive token**.
+4. **`activeTokenWithRequiredScopeCanReadOrders`:** both authentication and authorization succeed.
+5. **`otherScopeDoesNotGrantOrdersRead`:** a valid scope with a different name cannot substitute for the required scope.
 
-Ở sản phẩm có tùy biến mapping scope, hãy kiểm tra authorities thực tế rồi sửa assertion theo hợp đồng ứng dụng. Đừng tự kết luận rằng chuỗi `"orders:read"` là một role hay authority không có tiền tố nếu cấu hình mặc định đang tạo `SCOPE_orders:read`.
+In products with customized scope mapping, inspect the actual authorities and adjust assertions to match the application's contract. Never assume the string `"orders:read"` is a role or an unprefixed authority if the default configuration produces `SCOPE_orders:read`.
 
-### Kiểm chứng introspection request đã được gửi đi
+### Verifying the introspection request was sent
 
-Nếu muốn kiểm chứng mạnh hơn cho giao tiếp HTTP, có thể đọc lại request mà mock server đã nhận:
+If you want stronger verification of the HTTP exchange, you can inspect the request received by the mock server:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -335,27 +335,27 @@ assertThat(captured.getBody().readUtf8())
     .contains("token=inactive-token");
 ```
 
-Đặt đoạn này sau lời gọi MockMvc trong một test phù hợp, thêm static import `org.assertj.core.api.Assertions.assertThat`. Token có thể được URL-encode trong body; với `inactive-token` như ví dụ thì chuỗi vẫn dễ nhận diện. Nếu muốn xác minh HTTP Basic, kiểm tra header Authorization của **request introspection tới mock server** mà không in client secret ra log.
+Place this snippet after the MockMvc call in an appropriate test, adding static import `org.assertj.core.api.Assertions.assertThat`. The token may be URL-encoded in the body; for `inactive-token` as in the example, the string remains easy to spot. If you want to verify HTTP Basic, inspect the `Authorization` header of the **introspection request to the mock server** without logging client secrets.
 
-## 5. Thiếu dữ liệu: cần phân biệt chuẩn giao thức và hợp đồng API
+## 5. Missing data: distinguishing protocol standard from API contract
 
-Đây là phần rất dễ viết sai phép thử. Trong RFC 7662, `active` là field trọng tâm; `sub`, `scope`, `tenant_id` **không mặc nhiên là bộ field bắt buộc chung** cho mọi loại token. Token dùng trong giao tiếp giữa hai dịch vụ có thể có `client_id` mà không có một người dùng cuối ở `sub`. `tenant_id` là claim riêng của ứng dụng, không thuộc field bắt buộc của RFC.
+This is an area where tests are very easy to write incorrectly. In RFC 7662, `active` is the core field; `sub`, `scope`, and `tenant_id` **are not universally mandatory fields** for every token type. Service-to-service tokens may have `client_id` without an end user in `sub`. `tenant_id` is an application-specific claim, not an RFC-mandated field.
 
-Có ba nhóm cần xử lý khác nhau:
+There are three groups to handle differently:
 
-| Thiếu thông tin | Cách hiểu | Quy tắc kiểm thử |
+| Missing information | How to interpret | Testing rule |
 | --- | --- | --- |
-| `active` hoặc `active` không phải boolean hợp lệ | Phản hồi introspection không thỏa hợp đồng tối thiểu | Không được xác thực token như `active=true`; kiểm tra lỗi theo thư viện và chính sách |
-| `scope` trong phản hồi `active=true` | Có thể là token không được cấp scope nào | Endpoint chỉ `authenticated()` có thể cho qua; endpoint cần scope phải chặn |
-| `sub`, `tenant_id`, `aud` hoặc dữ liệu ứng dụng cần | Có thể tùy chọn theo giao thức nhưng bắt buộc theo nghiệp vụ | Định nghĩa hợp đồng rõ ràng; nếu thiếu, đặt validator và viết test cho nó |
+| `active` or `active` is not a valid boolean | Introspection response fails the minimum contract | Must not authenticate token as `active=true`; test error per library and policy |
+| `scope` in an `active=true` response | May be a token granted no scopes | `authenticated()`-only endpoints may allow it; scope-protected endpoints must block it |
+| `sub`, `tenant_id`, `aud`, or required app data | May be optional by protocol yet mandatory by business rules | Define a clear contract; if missing, add a validator and write tests for it |
 
-**Không nên mặc định viết test “`active=true` nhưng thiếu `sub` luôn là 401”** khi chưa có kiểm tra tương ứng. Kết quả tùy cách introspector khởi tạo principal, cách Resource Server sử dụng danh tính và các quy tắc ứng dụng. Một endpoint chỉ xét authority có thể có hành vi khác endpoint yêu cầu `sub` để truy vấn dữ liệu người dùng.
+**Do not blindly write a test claiming "`active=true` without `sub` is always 401"** when no corresponding check exists. Behavior depends on how the introspector builds the principal, how the Resource Server uses the identity, and application rules. An endpoint checking only authorities can behave differently from an endpoint requiring `sub` to query user data.
 
-### Ví dụ: API bắt buộc có tenant_id
+### Example: API requiring `tenant_id`
 
-Giả sử đây là API đa tenant và thiết kế yêu cầu mọi token truy cập API phải có `tenant_id` khác rỗng. Ta có thể **bọc introspector thật** để từ chối token ngay sau khi introspection thành công nhưng trước khi tạo Authentication.
+Suppose this is a multi-tenant API and the design requires every token accessing the API to have a non-blank `tenant_id`. We can **wrap the real introspector** to reject the token right after introspection succeeds but before creating the `Authentication`.
 
-Ví dụ cho phiên bản Spring Security 6.x có `NimbusOpaqueTokenIntrospector`:
+Example for Spring Security 6.x with `NimbusOpaqueTokenIntrospector`:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -395,9 +395,9 @@ class StrictIntrospectionConfig {
 }
 ```
 
-Cấu hình này là **phương án thay thế** cho introspector tự cấu hình của Boot, không đặt đồng thời với một bean `OpaqueTokenIntrospector` khác cùng phạm vi nếu không có cơ chế chọn bean tường minh. Khi khai báo bean trên trong ứng dụng test, cập nhật fixture introspection của các ca được chấp nhận bằng `"tenant_id":"tenant-a"`.
+This configuration is an **alternative** to Boot's auto-configured introspector; do not define it alongside another `OpaqueTokenIntrospector` bean in the same scope without explicit bean selection. When declaring this bean in the test application, update the introspection fixtures of passing cases to include `"tenant_id":"tenant-a"`.
 
-Sau khi thêm validator, có thể viết ca kiểm thử:
+After adding the validator, you can write these test cases:
 
 ```java
 @Test
@@ -428,13 +428,13 @@ void tokenWithMandatoryTenantAndScopeIsAccepted() throws Exception {
 }
 ```
 
-Hai phép thử này chỉ đúng khi ứng dụng đã kích hoạt `StrictIntrospectionConfig` hoặc cấu hình tương đương. Mục đích của `BadOpaqueTokenException` là biến vi phạm hợp đồng dữ liệu thành lỗi xác thực token. Nếu sản phẩm muốn coi thiếu tenant là lỗi **phân quyền** hoặc xử lý bằng endpoint riêng, hãy thiết kế rule và status tương ứng thay vì dùng đoạn mã này một cách máy móc.
+These two tests only hold when the application activates `StrictIntrospectionConfig` or an equivalent setup. The purpose of `BadOpaqueTokenException` is to turn a data-contract violation into a token authentication failure. If the product treats a missing tenant as an **authorization** error or handles it per endpoint, design the matching rule and status instead of copying this snippet mechanically.
 
-**Đặt rule gần nguồn dữ liệu được kiểm tra:** validation `tenant_id`, `aud` hay `client_id` cần được thực hiện trước khi ứng dụng truy cập tài nguyên nhạy cảm. Không chuyển giá trị thiếu thành tenant mặc định hoặc coi chuỗi rỗng là một tenant hợp lệ.
+**Place rules close to the validated data source:** validation of `tenant_id`, `aud`, or `client_id` should occur before the application accesses sensitive resources. Never turn a missing value into a default tenant or treat a blank string as a valid tenant.
 
-## 6. Vì sao opaqueToken() giả lập không đủ để chứng minh active=false?
+## 6. Why mocked `opaqueToken()` is not enough to prove `active=false`
 
-`spring-security-test` cung cấp postprocessor `opaqueToken()` để gắn principal và authorities vào ngữ cảnh bảo mật của MockMvc. Đây là công cụ tốt để kiểm thử **authorization** mà không cần gọi Authorization Server:
+`spring-security-test` provides the `opaqueToken()` post-processor to attach a principal and authorities to MockMvc's security context. It is a good tool for testing **authorization** without calling the Authorization Server:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -447,39 +447,39 @@ mvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ```
 
-Điều đáng chú ý: đoạn test trên có thể trả 200 dù ứng dụng thật sẽ từ chối chuỗi bearer token có `active=false`, vì `opaqueToken()` **bỏ qua việc gửi token tới introspection endpoint**. Tương tự, `@WithMockUser` và `@WithSecurityContext` giả lập danh tính để thử phân quyền, không chứng minh kết quả introspection.
+Crucially, this snippet can return 200 even though the real application would reject a bearer token with `active=false`, because `opaqueToken()` **skips sending the token to the introspection endpoint**. Likewise, `@WithMockUser` and `@WithSecurityContext` mock identities to test authorization, not introspection results.
 
-Nên chia test thành hai mục đích rõ ràng:
+Split tests into two clear goals:
 
-- **Test quyền truy cập nhanh:** dùng `opaqueToken()` với các authorities cụ thể để kiểm tra `hasAuthority`, `hasRole`, cấu hình URL và method security.
-- **Test xác thực opaque token:** gửi `Authorization: Bearer ...` thật, trả các JSON introspection khác nhau từ HTTP mock server và kiểm chứng status 401, 403, 200; thêm test cho timeout, HTTP error và dữ liệu thiếu nếu ứng dụng phụ thuộc chúng.
+- **Fast access-permission tests:** use `opaqueToken()` with specific authorities to verify `hasAuthority`, `hasRole`, URL rules, and method security.
+- **Opaque token authentication tests:** send a real `Authorization: Bearer ...` header, return varied introspection JSON from an HTTP mock server, and verify 401, 403, and 200 statuses; add tests for timeouts, HTTP errors, and missing data if the application relies on them.
 
-Không nên đặt tên một test dùng `opaqueToken()` là “inactive token bị từ chối”; helper này không có chức năng xác nhận `active=false` với nhà phát hành.
+Do not name a test using `opaqueToken()` "inactive token is rejected"; this helper has no ability to verify `active=false` with an issuer.
 
-## 7. Các tình huống biên cần kiểm thử
+## 7. Edge cases to test
 
-| Trường hợp | Nguy cơ khi kiểm thử hời hợt | Cách kiểm tra đúng |
+| Case | Risk of superficial testing | Proper way to test |
 | --- | --- | --- |
-| Introspection trả 200 với `active=false` | Chỉ assert HTTP 200 upstream rồi kết luận token hợp lệ | Assert HTTP 401 từ Resource Server |
-| Introspection trả `active=true` nhưng thiếu `scope` | Luôn kỳ vọng 401, bỏ qua bước authorization | Assert 403 với endpoint cần scope và 200 với endpoint chỉ cần xác thực |
-| Introspection trả `active=true` và scope khác | Chấp nhận mọi chuỗi scope | Kiểm tra đúng authority `SCOPE_<scope>` |
-| Introspection thiếu hoặc sai kiểu `active` | “Fail open” nếu chỉ kiểm tra field có tồn tại | Bảo đảm token không được xác thực như active |
-| Introspection timeout/HTTP 5xx | Nhầm sự cố nhà cung cấp với `active=false` | Kiểm chứng xử lý lỗi, monitoring và HTTP contract riêng; không tự quy 401 cho mọi lỗi hệ thống |
-| Introspection thiếu `tenant_id` mà API yêu cầu | Đọc null, dùng tenant mặc định, truy cập nhầm dữ liệu | Bật validator theo hợp đồng và assert từ chối |
-| Token có scope đọc nhưng request đòi scope ghi | Kiểm tra `authenticated()` là đủ | Assert 403 với `SCOPE_orders:write` |
-| Test chỉ gọi `opaqueToken()` | Không chạy HTTP introspection | Có thêm bộ test dùng bearer header thật |
+| Introspection returns 200 with `active=false` | Only asserting upstream HTTP 200 and assuming token is valid | Assert HTTP 401 from the Resource Server |
+| Introspection returns `active=true` without `scope` | Always expecting 401, skipping authorization step | Assert 403 for scope-protected endpoints and 200 for authenticated-only endpoints |
+| Introspection returns `active=true` with a different scope | Accepting any scope string | Check exact `SCOPE_<scope>` authority |
+| Introspection missing `active` or wrong type | "Fail open" if only checking field presence | Ensure token is never authenticated as active |
+| Introspection timeout / HTTP 5xx | Confusing provider outage with `active=false` | Verify error handling, monitoring, and HTTP contract separately; do not assume 401 for all system errors |
+| Introspection missing `tenant_id` required by API | Reading null, using default tenant, accessing wrong data | Enable contract validator and assert rejection |
+| Token has read scope, request requires write scope | Checking `authenticated()` only | Assert 403 against `SCOPE_orders:write` |
+| Tests only call `opaqueToken()` | HTTP introspection never runs | Maintain an additional test suite using real bearer headers |
 
-Lưu ý phân biệt **token không hợp lệ** (`active=false`) với **dịch vụ introspection không khả dụng** (timeout, lỗi mạng, HTTP 5xx). Cả hai đều phải tránh cấp quyền truy cập thiếu bằng chứng, nhưng cách báo lỗi và quan sát vận hành không nhất thiết giống nhau.
+Be careful to distinguish an **invalid token** (`active=false`) from an **unavailable introspection service** (timeout, network error, HTTP 5xx). Both must avoid granting access without proof, though error reporting and operational observability do not have to be identical.
 
-Introspection có thể được cache theo cấu hình ứng dụng. Nếu sử dụng cache, kiểm thử phải kiểm soát hiệu lực cache hoặc dùng token khác nhau cho từng ca. Nếu không, một token đã cache `active=true` có thể làm ta tưởng rằng phản hồi `active=false` mới không được áp dụng, dù ứng dụng không hề gọi introspection lại.
+Introspection may be cached per application configuration. If caching is used, tests must control cache lifetime or use distinct tokens per case. Otherwise, a previously cached `active=true` token can make it look like a new `active=false` response was ignored, when the application never called introspection again.
 
-## 8. Liên hệ với Reactive và WebTestClient
+## 8. Connection to Reactive and WebTestClient
 
-Trên Spring WebFlux, ý tưởng bảo mật tương đương nhưng luồng xử lý dùng `SecurityWebFilterChain` và `ReactiveOpaqueTokenIntrospector`. `WebTestClient` thích hợp để gửi bearer token qua HTTP test:
+On Spring WebFlux, the security concepts are equivalent, though the processing flow uses `SecurityWebFilterChain` and `ReactiveOpaqueTokenIntrospector`. `WebTestClient` is well suited for sending bearer tokens over test HTTP:
 
 ```java
-// Khi WebTestClient đã được bind vào ứng dụng WebFlux
-// và ReactiveOpaqueTokenIntrospector đã được cấu hình:
+// When WebTestClient is bound to the WebFlux application
+// and ReactiveOpaqueTokenIntrospector is configured:
 webTestClient.get()
     .uri("/api/orders")
     .headers(headers -> headers.setBearerAuth("no-scope-token"))
@@ -487,27 +487,26 @@ webTestClient.get()
     .expectStatus().isForbidden();
 ```
 
-Các test `mockOpaqueToken()` trong Reactive cũng tạo authentication giả lập, hữu ích để kiểm tra permission, nhưng không xác minh phản hồi `active=false` từ HTTP introspection. Muốn kiểm chứng remote introspection, hãy cấu hình `ReactiveOpaqueTokenIntrospector` trỏ tới một mock HTTP server hoặc sử dụng một fixture tương ứng trên reactive stack.
+`mockOpaqueToken()` tests in Reactive also create a mocked authentication, useful for permission checks, but do not verify an `active=false` response from HTTP introspection. To verify remote introspection, configure `ReactiveOpaqueTokenIntrospector` to point to a mock HTTP server or use an equivalent fixture on the reactive stack.
 
-Với JWT thì khác: API thường có thể xác minh chữ ký và claim tại chỗ. Với opaque token, API thường phải tin kết quả **introspection** (trực tiếp hoặc qua cơ chế cache được kiểm soát). Khi đối chiếu với OAuth2/OIDC, đừng giả định rằng một token có dạng JWT và một opaque token có cùng đường đi xác thực.
+With JWT it is different: the API can typically verify signatures and claims locally. With an opaque token, the API generally has to trust the **introspection** result (directly or through controlled caching). When comparing against OAuth2/OIDC, do not assume a JWT-shaped token and an opaque token follow the same authentication path.
 
-## 9. Bài tập thực hành
+## 9. Practice exercises
 
-1. Chạy ca `active=false` và giải thích tại sao introspection endpoint trả HTTP 200 nhưng API lại trả HTTP 401.
-2. Cho `/api/profile` dùng `authenticated()` và `/api/orders` dùng `hasAuthority("SCOPE_orders:read")`. Gửi cùng phản hồi `active=true` không có `scope`, rồi so sánh 200 và 403.
-3. Đổi `scope` thành `"profile:read orders:write"`. Dự đoán kết quả GET `/api/orders`, sau đó xác nhận bằng MockMvc.
-4. Bổ sung `StrictIntrospectionConfig` bắt buộc `tenant_id`. Viết một test thiếu tenant bị từ chối và một test đủ tenant cùng scope được chấp nhận.
-5. Thử introspection trả `{"active":true,"scope":"orders:read"}` không có `sub`. Quan sát hành vi cụ thể của phiên bản introspector đang dùng, rồi xác định xem API có thực sự bắt buộc `sub` hay không.
-6. Mô phỏng Authorization Server trả HTTP 503. Kiểm chứng ứng dụng không tự cho phép truy cập nếu chưa nhận được kết quả xác thực; ghi nhận cách ứng dụng phản hồi lỗi hệ thống.
-7. Viết một test authorization dùng `opaqueToken()`, sau đó viết test cùng endpoint bằng bearer token và HTTP mock server. Nêu rõ mỗi test đang kiểm chứng tầng nào.
+1. Run the `active=false` case and explain why the introspection endpoint returns HTTP 200 while the API returns HTTP 401.
+2. Have `/api/profile` use `authenticated()` and `/api/orders` use `hasAuthority("SCOPE_orders:read")`. Return the same `active=true` response without `scope`, then compare 200 and 403.
+3. Change `scope` to `"profile:read orders:write"`. Predict the result of GET `/api/orders`, then confirm with MockMvc.
+4. Add `StrictIntrospectionConfig` requiring `tenant_id`. Write one test where missing tenant is rejected and one where matching tenant and scope are accepted.
+5. Have introspection return `{"active":true,"scope":"orders:read"}` without `sub`. Observe the specific behavior of your introspector version, then determine whether the API actually requires `sub`.
+6. Simulate the Authorization Server returning HTTP 503. Verify the application does not grant access without an authentication result; document how the application reports system errors.
+7. Write an authorization test using `opaqueToken()`, then write a test for the same endpoint using a bearer token and HTTP mock server. State which layer each test verifies.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **`active=false` không phải một token có ít quyền; đó là token không được xác thực.** Resource Server từ chối nó ngay cả khi HTTP introspection trả 200.
-- **`active=true` không đồng nghĩa có mọi quyền.** Không có scope cần thiết thường dẫn tới 403 trên endpoint yêu cầu authority, trong khi một endpoint chỉ cần `authenticated()` vẫn có thể chấp nhận.
-- **Không phải mọi thuộc tính vắng mặt đều là lỗi giao thức.** Xác định rõ dữ liệu nào bắt buộc theo RFC, dữ liệu nào bắt buộc theo hợp đồng nghiệp vụ và đặt validator tương ứng.
-- **Mock authentication khác với kiểm thử introspection.** `opaqueToken()` và `@WithMockUser` giúp kiểm thử phân quyền; kiểm chứng `active=false` thực tế cần đi qua introspector bằng bearer token.
-- **Kiểm tra đúng nguồn của status HTTP.** 200 của Authorization Server khác 200 của API; 401 vì xác thực thất bại khác 403 vì thiếu quyền.
+- **`active=false` is not a low-privilege token; it is an unauthenticated token.** The Resource Server rejects it even when HTTP introspection returns 200.
+- **`active=true` does not mean all permissions.** Missing the required scope usually yields 403 on an authority-protected endpoint, while an endpoint requiring only `authenticated()` may still allow it.
+- **Not every absent attribute is a protocol error.** Clearly distinguish data required by the RFC from data required by the business contract, and add validators accordingly.
+- **Mocking authentication differs from testing introspection.** `opaqueToken()` and `@WithMockUser` help test authorization; verifying `active=false` for real requires going through the introspector with a bearer token.
+- **Check the right source of the HTTP status.** HTTP 200 from the Authorization Server differs from HTTP 200 from the API; 401 for failed authentication differs from 403 for missing permissions.
 
-Trong **SPRING_SECURITY_TESTING**, một bộ kiểm thử opaque token có ý nghĩa cần chứng minh cả ba: **token được chấp nhận hay bị từ chối, principal được cấp những authorities nào và dữ liệu bắt buộc cho nghiệp vụ có đầy đủ không**. Chỉ khi tách rõ ba câu hỏi này mới tránh được lỗi cấp quyền vô tình hoặc từ chối sai người dùng hợp lệ.
-
+In **SPRING_SECURITY_TESTING**, a meaningful opaque-token test suite needs to prove all three: **whether the token is accepted or rejected, which authorities the principal receives, and whether business-critical data is present**. Only by separating these three questions can you avoid accidentally granting access or wrongly rejecting valid users.

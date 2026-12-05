@@ -1,48 +1,48 @@
-# Sự kiện trước và sau khi đọc hoặc xóa theo khóa
+# Events Before and After Reading or Deleting by Key
 
-Một thao tác đọc hoặc xóa trong kho khóa–giá trị có thể cần tạo điểm móc để ghi audit, đo thời gian, kiểm tra quyền truy cập hoặc làm mới cache. Ứng dụng có thể phát sự kiện trước và sau thao tác, mang theo **keyspace** cùng **key/ID** để listener biết chính xác địa chỉ dữ liệu đang được xử lý.
+A read or delete operation in a key-value store may need hooks for auditing, timing, access checks, or cache invalidation. An application can publish events before and after the operation, carrying both the **keyspace** and the **key/ID** so listeners know the exact address of the data being processed.
 
-Trong `SPRING_DATA_KEY_VALUE`, Repository và `KeyValueOperations` cung cấp API truy cập dữ liệu, còn `KeyValueTemplate` điều phối thao tác xuống `KeyValueAdapter`. Hợp đồng KeyValue chung không nên được hiểu là mọi adapter đều tự phát cùng một bộ sự kiện trước/sau cho mọi lần đọc hoặc xóa. Nếu cần hành vi nhất quán ở cấp ứng dụng, có thể phát application event tại service bao quanh thao tác Repository/Template; event riêng do adapter phát thì cần được xác minh theo implementation và phiên bản đang dùng.
+In `SPRING_DATA_KEY_VALUE`, Repositories and `KeyValueOperations` provide the data-access API, while `KeyValueTemplate` coordinates operations down to `KeyValueAdapter`. The general KeyValue contract should not be interpreted as meaning every adapter automatically publishes the exact same set of before/after events for every read or delete. When consistent application-level behavior is needed, you can publish application events in a service wrapping Repository/Template operations; adapter-specific events must be verified against the implementation and version in use.
 
-## 1. Vì sao cần sự kiện quanh thao tác đọc và xóa?
+## 1. Why Emit Events Around Read and Delete Operations?
 
-Một thao tác theo ID thường được định vị bằng cặp `(keyspace, key)`. Chỉ có ID có thể chưa đủ để nhận diện bản ghi vì nhiều keyspace có thể dùng cùng một giá trị ID.
+An operation by ID is typically addressed by a `(keyspace, key)` pair. An ID alone may not be enough to identify a record because multiple keyspaces can use the same ID value.
 
-Ví dụ:
+Example:
 
 ```text
 customers / C-100 -> Customer
 orders    / C-100 -> Order
 ```
 
-Sự kiện nên mang cả keyspace và key để listener phân biệt hai địa chỉ. Các mục đích thường gặp:
+Events should carry both the keyspace and the key so listeners can distinguish the two addresses. Common purposes include:
 
-| Thời điểm | Mục đích | Ví dụ |
+| Timing | Purpose | Example |
 |---|---|---|
-| Trước khi đọc | Kiểm tra quyền, ghi dấu bắt đầu, đo thời gian | Ghi nhận service sắp đọc `customers/C-100` |
-| Sau khi đọc | Audit kết quả, thống kê hit/miss, bổ sung cache | Ghi nhận có tìm thấy khách hàng hay không |
-| Trước khi xóa | Kiểm tra quy tắc nghiệp vụ, ghi nhận ý định xóa | Kiểm tra khách hàng có đang được tham chiếu không |
-| Sau khi xóa | Audit thao tác đã hoàn tất, làm mới cache hoặc phát sự kiện domain | Xóa cache khách hàng sau khi thao tác xóa trả về bình thường |
+| Before read | Permission checks, start timestamps, timing | Record that the service is about to read `customers/C-100` |
+| After read | Result auditing, hit/miss statistics, cache population | Record whether the customer was found |
+| Before delete | Business rule checks, recording delete intent | Check whether the customer is still referenced |
+| After delete | Auditing the completed delete, cache invalidation, or emitting a domain event | Evict the customer cache after the delete operation returns normally |
 
-Sự kiện giúp tách phần quan sát và phản ứng phụ khỏi luồng truy cập dữ liệu chính. Tuy nhiên, listener không tự tạo transaction, không bảo đảm dữ liệu đã được lưu bền và cũng không thay thế kiểm tra quyền tại service.
+Events help separate observation and side effects from the main data-access flow. However, listeners do not create transactions, do not guarantee data durability, and do not replace authorization checks in the service.
 
-## 2. Phân biệt event của framework/adapter và application event
+## 2. Distinguishing Framework/Adapter Events from Application Events
 
-Spring có cơ chế `ApplicationEventPublisher` và `@EventListener` để các bean trao đổi sự kiện trong cùng ApplicationContext. Ứng dụng có thể định nghĩa event riêng cho các thao tác đọc/xóa và phát event tại ranh giới service.
+Spring provides `ApplicationEventPublisher` and `@EventListener` so beans can exchange events within the same ApplicationContext. An application can define its own events for read/delete operations and publish them at service boundaries.
 
-Một số module lưu trữ hoặc adapter có thể phát event riêng trong quá trình thao tác. Các event đó phản ánh chi tiết mà implementation cụ thể công bố. Không nên mặc định mọi `KeyValueAdapter` đều phát event trước và sau mỗi lần gọi `findById` hoặc `delete` với cùng tên, cùng payload và cùng thứ tự.
+Some storage modules or adapters may publish their own events during operations. Those events reflect details exposed by the specific implementation. You should not assume every `KeyValueAdapter` publishes before and after events for every `findById` or `delete` call with the same names, payloads, and ordering.
 
-| Cách phát event | Ai quyết định thời điểm? | Phạm vi bảo đảm |
+| Publishing Approach | Who Controls Timing? | Scope of Guarantees |
 |---|---|---|
-| Application event do service phát | Ứng dụng kiểm soát vị trí phát trước/sau lời gọi | Nhất quán theo những service đi qua điểm phát event đó |
-| Event do adapter/backend phát | Implementation adapter/backend kiểm soát | Chỉ theo hành vi được adapter cụ thể công bố |
-| Entity callback hoặc mapping callback | Mapping/store infrastructure gọi tại lifecycle point được hỗ trợ | Phục vụ bước mapping/chuyển đổi tương ứng, không mặc nhiên bao phủ mọi thao tác xóa/đọc |
+| Application events published by service | The application controls publishing before/after the call | Consistent across services passing through that publishing point |
+| Events published by adapter/backend | Controlled by the adapter/backend implementation | Only according to behavior documented by the specific adapter |
+| Entity callbacks or mapping callbacks | Invoked by mapping/store infrastructure at supported lifecycle points | Serves the corresponding mapping/conversion step; does not inherently cover every read/delete operation |
 
-Nếu yêu cầu là “mọi lần đọc/xóa qua ứng dụng đều phải phát event”, hãy đặt event ở service hoặc một lớp truy cập dữ liệu dùng chung mà mọi luồng đều đi qua. Nếu cần quan sát thao tác ở mức backend, hãy kiểm tra API event của adapter cụ thể và bổ sung integration test.
+If the requirement is "every read/delete through the application must emit an event," place event publishing in the service or a shared data-access layer that all flows pass through. If you need to observe operations at the backend level, check the event API of the specific adapter and add integration tests.
 
-## 3. Thiết kế event mang keyspace và key
+## 3. Designing Events Carrying Keyspace and Key
 
-Một event nên chứa lượng thông tin đủ để listener hiểu thao tác mà không phải mang toàn bộ entity hoặc dữ liệu nhạy cảm. Ví dụ dưới đây dùng Java record để biểu diễn event do ứng dụng định nghĩa:
+An event should contain enough information for listeners to understand the operation without carrying the entire entity or sensitive data. The example below uses a Java record to represent an application-defined event:
 
 ```java
 public record KeyValueOperationEvent(
@@ -64,19 +64,19 @@ public record KeyValueOperationEvent(
 }
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `operation`: loại thao tác, trong ví dụ là `READ` hoặc `DELETE`.
-- `phase`: event được phát trước hay sau lời gọi lưu trữ.
-- `keyspace`: namespace chứa dữ liệu.
-- `key`: ID được dùng để định vị value trong keyspace.
-- `found`: kết quả tìm thấy khi đọc; để `null` ở event trước khi đọc và trong event xóa.
+- `operation`: operation type, `READ` or `DELETE` in this example.
+- `phase`: whether the event is published before or after the storage call.
+- `keyspace`: namespace containing the data.
+- `key`: ID used to locate the value within the keyspace.
+- `found`: lookup result on read; `null` for before-read events and delete events.
 
-Với entity dùng ID kiểu `UUID` hoặc kiểu khác, có thể chuẩn hóa ID thành một biểu diễn chuỗi ổn định theo quy ước ứng dụng. Tránh dùng `toString()` tùy tiện nếu định dạng đó không ổn định hoặc không thể khôi phục. Cũng không nên đưa toàn bộ entity vào event nếu listener chỉ cần biết keyspace và key.
+For entities using `UUID` or other ID types, you can normalize the ID into a stable string representation according to application conventions. Avoid arbitrary `toString()` calls if the format is unstable or non-recoverable. Also avoid putting the entire entity into the event if listeners only need the keyspace and key.
 
-## 4. Phát event trước và sau khi đọc theo key
+## 4. Publishing Events Before and After Reading by Key
 
-`KeyValueOperations` cho phép tìm entity theo ID, kiểu domain và keyspace. Service có thể phát event trước khi gọi thao tác đọc, rồi phát event sau khi đã nhận kết quả:
+`KeyValueOperations` lets you find an entity by ID, domain type, and keyspace. A service can publish an event before calling the read operation, then publish another event after receiving the result:
 
 ```java
 import java.util.Optional;
@@ -128,20 +128,20 @@ public class CustomerKeyValueService {
 }
 ```
 
-Luồng này có các điểm rõ ràng:
+This flow has clear steps:
 
-1. Event `READ/BEFORE` được phát trước khi gọi `findById`.
-2. Service gọi `KeyValueOperations.findById` với ID, kiểu `Customer` và keyspace `customers`.
-3. Khi lời gọi trả về bình thường, event `READ/AFTER` được phát; trường `found` cho biết có nhận được entity hay không.
-4. Kết quả được trả về dưới dạng `Optional<Customer>`.
+1. A `READ/BEFORE` event is published before calling `findById`.
+2. The service calls `KeyValueOperations.findById` with the ID, `Customer` type, and `customers` keyspace.
+3. When the call returns normally, a `READ/AFTER` event is published; the `found` field indicates whether an entity was returned.
+4. The result is returned as `Optional<Customer>`.
 
-Nếu thao tác đọc ném exception, đoạn mã trên không phát `READ/AFTER`; exception tiếp tục truyền lên caller. Nếu muốn quan sát lỗi, có thể bổ sung phase `FAILED` và phát event trong nhánh `catch`, đồng thời bảo đảm listener lỗi không che mất exception gốc.
+If the read operation throws an exception, the snippet above does not publish `READ/AFTER`; the exception continues propagating to the caller. If you want to observe failures, you can add a `FAILED` phase and publish an event in a `catch` block, while ensuring a failing listener does not mask the original exception.
 
-Event `READ/AFTER` có nghĩa thao tác đọc đã trả về bình thường. `found = false` biểu thị không có value tại key đó; đây không phải lỗi backend.
+A `READ/AFTER` event means the read operation returned normally. `found = false` indicates there is no value at that key; it is not a backend error.
 
-## 5. Phát event trước và sau khi xóa theo key
+## 5. Publishing Events Before and After Deleting by Key
 
-Xóa theo key cũng có thể được bao quanh bởi event trước/sau:
+Deleting by key can also be wrapped with before/after events:
 
 ```java
 public void deleteById(String id) {
@@ -165,13 +165,13 @@ public void deleteById(String id) {
 }
 ```
 
-Event `DELETE/BEFORE` biểu thị ứng dụng chuẩn bị yêu cầu xóa địa chỉ `customers/id`. Event `DELETE/AFTER` biểu thị lời gọi `operations.delete` đã trả về bình thường.
+`DELETE/BEFORE` indicates that the application is about to request deleting `customers/id`. `DELETE/AFTER` indicates that the `operations.delete` call returned normally.
 
-Không nên diễn giải `DELETE/AFTER` thành bằng chứng chắc chắn rằng một value đã tồn tại và bị xóa. Một số hợp đồng xóa không trả về cờ cho biết key có tồn tại trước đó hay không; thao tác có thể hoàn tất bình thường ngay cả khi key không tồn tại. Nếu nghiệp vụ cần phân biệt “đã xóa” với “không có bản ghi”, cần một API/backend cung cấp kết quả phù hợp. Kiểm tra `contains` trước khi xóa có thể hữu ích cho thông báo, nhưng hai lời gọi riêng biệt có thể gặp race condition khi có tiến trình khác thay đổi key.
+Do not interpret `DELETE/AFTER` as definitive proof that a value previously existed and was removed. Some delete contracts do not return a flag indicating whether the key existed beforehand; the operation can complete normally even when the key did not exist. If business logic must distinguish "deleted" from "record not found," you need an API/backend that provides the appropriate result. Checking `contains` before deleting can help for notifications, though two separate calls can encounter race conditions if another process modifies the key.
 
-## 6. Đăng ký listener bằng `@EventListener`
+## 6. Registering Listeners with `@EventListener`
 
-Listener là một Spring bean có phương thức nhận event. Ví dụ:
+A listener is a Spring bean with a method that accepts the event. Example:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -185,92 +185,91 @@ public class CustomerKeyValueListener {
         if (event.operation() == KeyValueOperationEvent.Operation.READ
                 && event.phase() == KeyValueOperationEvent.Phase.AFTER) {
             if (Boolean.TRUE.equals(event.found())) {
-                // Ghi nhận một lần đọc thành công.
+                // Record a successful read.
             } else {
-                // Ghi nhận cache/data miss.
+                // Record a cache/data miss.
             }
         }
 
         if (event.operation() == KeyValueOperationEvent.Operation.DELETE
                 && event.phase() == KeyValueOperationEvent.Phase.AFTER) {
-            // Làm mới cache hoặc ghi audit thao tác xóa đã hoàn tất.
+            // Refresh cache or audit the completed delete operation.
         }
     }
 }
 ```
 
-`ApplicationEventPublisher` phát event trong ApplicationContext và listener phù hợp sẽ nhận event. Với cấu hình mặc định, listener thường chạy đồng bộ trong luồng phát event. Nếu listener đồng bộ ném exception, exception có thể truyền ngược về caller. Vì vậy listener audit hoặc metrics nên được thiết kế gọn, có xử lý lỗi phù hợp và tránh làm hỏng thao tác lưu trữ chỉ vì một bước quan sát thất bại.
+`ApplicationEventPublisher` dispatches the event in the ApplicationContext and matching listeners receive it. Under default configuration, listeners typically run synchronously in the publishing thread. If a synchronous listener throws an exception, the exception can propagate back to the caller. Therefore, audit or metrics listeners should be kept concise, include proper error handling, and avoid breaking storage operations just because an observation step failed.
 
-Nếu chuyển listener sang xử lý bất đồng bộ, thao tác đọc/xóa có thể kết thúc trước khi listener chạy. Khi đó event không còn là điểm chặn để kiểm tra trước thao tác, và thứ tự xử lý giữa các event có thể khác thứ tự phát. Cần thiết kế lại nếu yêu cầu nghiệp vụ phụ thuộc thứ tự hoặc kết quả listener.
+If you switch listeners to asynchronous processing, the read/delete operation may finish before the listener runs. In that case, the event is no longer a blocking checkpoint before the operation, and processing order across events may differ from publishing order. Redesign if business requirements depend on listener ordering or results.
 
-## 7. Ý nghĩa và giới hạn của từng phase
+## 7. Meaning and Limitations of Each Phase
 
-| Phase | Điều đã biết | Điều chưa thể kết luận |
+| Phase | What Is Known | What Cannot Be Concluded |
 |---|---|---|
-| `READ/BEFORE` | Ứng dụng sắp gọi thao tác đọc key đã chỉ định | Chưa biết key có tồn tại hoặc backend có đọc thành công không |
-| `READ/AFTER`, `found=true` | Lời gọi đọc trả về một entity | Không chứng minh entity không bị thay đổi ngay sau đó |
-| `READ/AFTER`, `found=false` | Lời gọi đọc trả về không có entity | Không đồng nghĩa backend bị lỗi |
-| `DELETE/BEFORE` | Ứng dụng sắp yêu cầu xóa key | Chưa biết key có tồn tại hoặc xóa có thành công không |
-| `DELETE/AFTER` | Lời gọi xóa trả về bình thường | Không nhất thiết chứng minh trước đó có value và value đã bị loại bỏ |
+| `READ/BEFORE` | The application is about to invoke a read for the specified key | Whether the key exists or the backend read will succeed |
+| `READ/AFTER`, `found=true` | The read call returned an entity | Does not prove the entity was not modified immediately afterward |
+| `READ/AFTER`, `found=false` | The read call returned no entity | Does not mean the backend failed |
+| `DELETE/BEFORE` | The application is about to request deleting the key | Whether the key exists or the delete will succeed |
+| `DELETE/AFTER` | The delete call returned normally | Does not necessarily prove a value existed beforehand and was removed |
 
-Nếu cần phase `FAILED`, hãy định nghĩa rõ event được phát khi nào: lỗi trước khi gọi adapter, lỗi từ adapter, hay lỗi do listener. Ba trường hợp này có ý nghĩa khác nhau. Không nên gộp lỗi của listener sau thao tác thành lỗi của thao tác lưu trữ.
+If you need a `FAILED` phase, define clearly when the event is published: error before calling the adapter, error from the adapter, or error caused by a listener. These three cases mean different things. Do not conflate a post-operation listener failure with a storage operation failure.
 
-## 8. Event trước thao tác không tự thay thế authorization
+## 8. Pre-Operation Events Do Not Replace Authorization
 
-Một listener nhận `READ/BEFORE` có thể ghi nhận ý định đọc hoặc kiểm tra một điều kiện bổ sung. Tuy nhiên, nếu listener không có cơ chế veto được thiết kế rõ ràng, việc phát event không tự ngăn thao tác đọc. Với listener đồng bộ, exception có thể dừng luồng gọi, nhưng dùng exception của listener như cơ chế authorization chung sẽ khiến luồng điều khiển khó hiểu.
+A listener receiving `READ/BEFORE` can log read intent or check an additional condition. However, unless listeners have a deliberately designed veto mechanism, publishing an event does not automatically prevent the read operation. With synchronous listeners, an exception can halt the call flow, but using listener exceptions as a general authorization mechanism makes control flow hard to follow.
 
-Kiểm tra quyền nên được thực hiện rõ ràng trong service hoặc security layer trước khi phát event và gọi Repository/Template. Event phù hợp để quan sát hoặc thông báo một mốc vòng đời; nó không thay thế quy tắc bảo mật, validation hoặc kiểm soát tham chiếu.
+Permission checks should be performed explicitly in the service or security layer before publishing events and calling the Repository/Template. Events are suited for observing or signaling a lifecycle milestone; they do not replace security rules, validation, or referential integrity checks.
 
-Tương tự, `DELETE/BEFORE` có thể giúp ghi nhận yêu cầu xóa hoặc kiểm tra điều kiện nghiệp vụ, nhưng quy tắc như “không xóa khách hàng còn đơn hàng đang mở” nên được thể hiện rõ trong service/domain logic và cần bảo đảm nhất quán với backend.
+Similarly, `DELETE/BEFORE` can help record a delete request or check a business condition, but rules such as "do not delete a customer who still has open orders" should be expressed explicitly in service/domain logic and kept consistent with the backend.
 
-## 9. Event và transaction: không mặc định có rollback
+## 9. Events and Transactions: No Default Rollback
 
-Application event đồng bộ chỉ có nghĩa listener được gọi trong luồng phát event. Nó không tự tạo transaction cho thao tác KeyValue. Nếu `DELETE/AFTER` được phát sau khi adapter đã xóa value, listener thất bại không tự khôi phục value đã xóa.
+Synchronous application events only mean the listener is invoked within the event-publishing flow. They do not create a transaction for KeyValue operations. If `DELETE/AFTER` is published after the adapter has already deleted the value, a failing listener does not automatically restore the deleted value.
 
-Nếu backend cùng transaction manager hỗ trợ transaction và thao tác thực sự tham gia transaction đó, có thể cân nhắc `@TransactionalEventListener` để gắn xử lý event với các phase transaction như `AFTER_COMMIT`. Nhưng điều này chỉ có ý nghĩa khi transaction tồn tại và adapter/backend tham gia đúng transaction. Không nên suy ra `MapKeyValueAdapter` có transaction chỉ vì service được gắn `@Transactional`.
+If the backend and transaction manager support transactions and the operation actually participates in that transaction, you can consider `@TransactionalEventListener` to bind event handling to transaction phases such as `AFTER_COMMIT`. However, this only makes sense when a transaction exists and the adapter/backend properly participates in it. Do not assume `MapKeyValueAdapter` is transactional just because a service is annotated with `@Transactional`.
 
-Đối với xử lý phụ cần độ tin cậy cao, chẳng hạn gửi thông báo hoặc đồng bộ hệ thống ngoài, event trong bộ nhớ không bảo đảm giao nhận sau khi tiến trình dừng. Hãy cân nhắc outbox hoặc cơ chế message bền vững phù hợp với backend và yêu cầu nghiệp vụ.
+For high-reliability side effects such as sending notifications or synchronizing external systems, in-memory events do not guarantee delivery after a process stops. Consider an outbox or a durable messaging mechanism suited to your backend and business requirements.
 
-## 10. Thiết kế listener an toàn và dễ vận hành
+## 10. Designing Safe and Operable Listeners
 
-Listener nên làm công việc nhỏ và có giới hạn:
+Listeners should perform small, bounded work:
 
-- Audit: ghi operation, phase, keyspace, key đã được chuẩn hóa và thời điểm.
-- Metrics: tăng bộ đếm read hit/miss hoặc số lần xóa theo loại entity.
-- Cache invalidation: xóa cache theo keyspace và key sau thao tác xóa hoàn tất.
-- Quan sát lỗi: ghi nhận loại lỗi và correlation ID nếu ứng dụng cung cấp.
+- Auditing: record operation, phase, keyspace, normalized key, and timestamp.
+- Metrics: increment read hit/miss counters or delete counts by entity type.
+- Cache invalidation: evict cache entries by keyspace and key after the delete operation finishes.
+- Error observation: record error type and correlation ID if provided by the application.
 
-Tránh các việc sau:
+Avoid the following:
 
-- Gửi toàn bộ entity hoặc dữ liệu nhạy cảm vào event khi listener không cần.
-- Gọi lại chính Repository trong listener mà không có kiểm soát, gây vòng lặp event.
-- Thực hiện tác vụ mạng dài trong listener đồng bộ, làm tăng latency của request.
-- Giả định listener bất đồng bộ hoàn tất trước khi service trả kết quả.
-- Coi event sau xóa là bằng chứng về durability hoặc transaction commit nếu backend không cung cấp bảo đảm đó.
+- Sending entire entities or sensitive data in events when listeners do not need them.
+- Calling the same Repository inside a listener without guards, causing event loops.
+- Performing long network calls inside synchronous listeners, increasing request latency.
+- Assuming asynchronous listeners finish before the service returns its result.
+- Treating post-delete events as proof of durability or transaction commit when the backend provides no such guarantee.
 
-Key hoặc ID cũng có thể là dữ liệu nhạy cảm. Nếu dùng event cho audit/metrics, hãy cân nhắc băm, rút gọn hoặc thay bằng correlation token theo chính sách logging của ứng dụng.
+Keys or IDs can also be sensitive data. When using events for auditing/metrics, consider hashing, truncating, or replacing them with a correlation token according to the application's logging policy.
 
-## 11. Kiểm thử event trước và sau thao tác
+## 11. Testing Before- and After-Operation Events
 
-Kiểm thử nên xác nhận cả thứ tự phát và trạng thái dữ liệu:
+Tests should verify both publishing order and data state:
 
-1. Gọi service đọc một key tồn tại và xác nhận event `READ/BEFORE` xuất hiện trước `READ/AFTER` với `found=true`.
-2. Đọc key không tồn tại và xác nhận `READ/AFTER` có `found=false`, không xem đây là backend failure.
-3. Gây lỗi khi đọc và xác nhận event `READ/AFTER` không được phát theo quy ước; nếu có `FAILED`, xác nhận phase đó được phát.
-4. Gọi xóa và xác nhận event `DELETE/BEFORE` đứng trước lời gọi xóa, `DELETE/AFTER` chỉ xuất hiện khi lời gọi trả về bình thường.
-5. Gây lỗi khi xóa và xác nhận không phát `DELETE/AFTER`.
-6. Kiểm tra listener đồng bộ ném exception có ảnh hưởng caller như thiết kế hay không.
-7. Nếu listener chạy async hoặc dùng transaction event, kiểm tra thứ tự và phase thực tế bằng integration test.
+1. Call the service to read an existing key and verify `READ/BEFORE` appears before `READ/AFTER` with `found=true`.
+2. Read a non-existent key and verify `READ/AFTER` has `found=false`, without treating this as a backend failure.
+3. Induce a read error and verify `READ/AFTER` is not published as designed; if `FAILED` exists, verify that phase is published.
+4. Invoke delete and verify `DELETE/BEFORE` precedes the delete call, and `DELETE/AFTER` only appears when the call returns normally.
+5. Induce a delete error and verify `DELETE/AFTER` is not published.
+6. Verify whether a synchronous listener throwing an exception affects the caller as designed.
+7. If listeners run asynchronously or use transaction events, verify actual ordering and phases with integration tests.
 
-Unit test có thể dùng event collector hoặc mock `ApplicationEventPublisher` để xác minh service phát đúng event. Integration test với `KeyValueTemplate` và adapter thật cần xác minh thao tác đọc/xóa có hành vi như mong đợi. Test với Map adapter chỉ xác minh trạng thái trong bộ nhớ của adapter đó.
+Unit tests can use an event collector or mock `ApplicationEventPublisher` to verify that the service publishes the right events. Integration tests with `KeyValueTemplate` and a real adapter should verify that read/delete operations behave as expected. Tests with a Map adapter only verify the in-memory state of that adapter.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- Địa chỉ dữ liệu nên được nhận diện bằng cặp `(keyspace, key)`; ID đơn lẻ có thể trùng giữa các keyspace.
-- Application event do service phát giúp kiểm soát rõ thời điểm trước/sau thao tác đọc hoặc xóa.
-- Không mặc định mọi `KeyValueAdapter` phát cùng một bộ framework event cho mỗi lần đọc/xóa; event tích hợp phụ thuộc implementation và phiên bản.
-- `READ/AFTER` có thể ghi nhận hit/miss; `DELETE/AFTER` biểu thị lời gọi xóa hoàn tất bình thường, không nhất thiết chứng minh đã có value bị xóa.
-- Listener đồng bộ có thể ảnh hưởng trực tiếp caller nếu ném exception; listener async không bảo đảm hoàn tất trước khi thao tác trả về.
-- Event không tự cung cấp authorization, transaction, rollback hay durability. `@TransactionalEventListener` chỉ có ý nghĩa khi transaction manager và backend thực sự hỗ trợ.
-- Giữ payload event tối thiểu, tránh lộ dữ liệu nhạy cảm và kiểm thử thứ tự event cùng hành vi adapter thực tế.
-
+- Data addresses should be identified by the `(keyspace, key)` pair; a standalone ID can collide across keyspaces.
+- Service-published application events give clear control over timing before and after read or delete operations.
+- Do not assume every `KeyValueAdapter` publishes the same set of framework events for each read/delete; built-in events depend on the implementation and version.
+- `READ/AFTER` can record hit/miss; `DELETE/AFTER` indicates the delete call completed normally, not necessarily proving that a value existed and was removed.
+- Synchronous listeners can directly affect the caller if they throw exceptions; async listeners are not guaranteed to finish before the operation returns.
+- Events do not inherently provide authorization, transactions, rollback, or durability. `@TransactionalEventListener` is meaningful only when the transaction manager and backend actually support it.
+- Keep event payloads minimal, avoid leaking sensitive data, and test event ordering alongside actual adapter behavior.

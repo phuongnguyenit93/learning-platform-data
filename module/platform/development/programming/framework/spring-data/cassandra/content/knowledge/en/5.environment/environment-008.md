@@ -1,98 +1,98 @@
-# Kiểm tra node sẵn sàng trước khi ứng dụng bắt đầu
+# Checking Node Readiness Before Application Startup
 
-Khi ứng dụng **Spring Data Cassandra** khởi động, việc có địa chỉ IP và cổng Cassandra không đồng nghĩa với việc cơ sở dữ liệu đã có thể phục vụ truy vấn. Một node có thể đang mở cổng nhưng còn bootstrap, vừa tham gia lại cluster, chưa đồng bộ schema, chưa có quyền truy cập cho ứng dụng, hoặc không đủ replica để đáp ứng consistency level cần thiết.
+When a **Spring Data Cassandra** application starts up, having Cassandra's IP address and port does not mean the database is already able to serve queries. A node may have an open port yet still be bootstrapping, rejoining the cluster, syncing schemas, lacking permissions for the application, or lacking enough replicas to satisfy the required consistency level.
 
-Trong chương **Môi trường**, bài này hướng dẫn cách xác nhận Cassandra sẵn sàng trước khi cho ứng dụng nhận lưu lượng: từ trạng thái node, kết nối CQL, keyspace và schema, đến khả năng đọc/ghi thực tế theo consistency level. Ta sẽ kết nối các kiểm tra đó với **Spring Data Cassandra**, repository, `CassandraTemplate`, Cassandra Java Driver, Spring Boot Actuator và Kubernetes.
+Within the **Environment** chapter, this guide shows how to confirm Cassandra readiness before allowing the application to accept traffic: from node status, CQL connectivity, keyspace and schema, to real read/write capability at the chosen consistency level. We connect these checks to **Spring Data Cassandra**, repositories, `CassandraTemplate`, the Cassandra Java Driver, Spring Boot Actuator, and Kubernetes.
 
-> **Mục tiêu thực tế:** Chỉ cho ứng dụng nhận request khi đường truy cập Cassandra mà nghiệp vụ phụ thuộc đã đủ sẵn sàng, đồng thời phân biệt việc **node đang chạy**, **cluster có thể phục vụ truy vấn** và **ứng dụng được phép nhận traffic**.
+> **Practical goal:** Only allow the application to accept requests once the Cassandra access paths required by the business are sufficiently ready, while distinguishing **node is running**, **cluster can serve queries**, and **application is allowed to receive traffic**.
 
-## 1. “Node sẵn sàng” có nhiều tầng ý nghĩa
+## 1. "Node Readiness" Has Multiple Layers of Meaning
 
-Cassandra là hệ quản trị phân tán. Không có một tín hiệu duy nhất bảo đảm tất cả bảng, mọi partition, các replica và các consistency level đều hoạt động tốt.
+Cassandra is a distributed database. No single signal guarantees that all tables, partitions, replicas, and consistency levels are healthy.
 
-| Tầng kiểm tra | Câu hỏi | Ví dụ bằng chứng | Điều chưa được chứng minh |
+| Check Layer | Question | Example Evidence | What Is Still Unproven |
 | --- | --- | --- | --- |
-| **Tiến trình** | Cassandra có đang chạy? | Process/service đang hoạt động | CQL đã sẵn sàng |
-| **Mạng** | Từ ứng dụng có tới được cổng native transport không? | TCP 9042 kết nối được | TLS, xác thực hay truy vấn thành công |
-| **Cluster membership** | Node đang ở trạng thái nào trong ring? | `nodetool status` báo `UN` | Mọi replica của dữ liệu ứng dụng đều khỏe |
-| **CQL** | Driver/cqlsh có tạo phiên và thực thi CQL không? | `SELECT ... FROM system.local` thành công | Bảng nghiệp vụ đã tồn tại hoặc app có quyền |
-| **Schema và quyền** | Keyspace, table, column và account ứng dụng có đúng không? | Truy vấn `system_schema` và query bảng thật | Đủ replica cho consistency level mong muốn |
-| **Đường đọc/ghi nghiệp vụ** | Query từ ứng dụng có đáp ứng CL, độ trễ và yêu cầu dữ liệu? | Query kiểm tra theo partition key/CL thành công | Toàn bộ partition của cluster đều khỏe |
-| **Application readiness** | Ứng dụng đã hoàn tất khởi tạo và có thể nhận request? | Health readiness trả trạng thái thành công | Lúc nào trong tương lai cũng sẽ khỏe |
+| **Process** | Is Cassandra running? | Process/service is active | CQL is ready |
+| **Network** | Can the app reach the native transport port? | TCP 9042 connects | TLS, auth, or queries succeed |
+| **Cluster membership** | What is the node's state in the ring? | `nodetool status` reports `UN` | Every replica of application data is healthy |
+| **CQL** | Can driver/cqlsh open a session and execute CQL? | `SELECT ... FROM system.local` succeeds | Business tables exist or app has permissions |
+| **Schema & privileges** | Are keyspace, table, columns, and app account right? | Query `system_schema` and query the real table | Enough replicas for desired consistency level |
+| **Business read/write path** | Do app queries meet CL, latency, and data requirements? | Probe query by partition key/CL succeeds | Every partition in the cluster is healthy |
+| **Application readiness** | Has the app finished initializing and can it take requests? | Readiness health check returns success | It will stay healthy at all future times |
 
-Hãy kiểm tra từ tầng thấp đến tầng cao. Nếu cổng 9042 không truy cập được, không cần đo độ trễ query. Nếu cổng đã mở nhưng tài khoản không có quyền `SELECT`, phải xử lý quyền trước khi thay đổi connection pool.
+Check from the lowest layer up. If port 9042 is unreachable, there is no point measuring query latency. If the port is open yet the account lacks `SELECT` privilege, fix permissions before tuning connection pools.
 
-### Node `UN` chưa đủ để khẳng định ứng dụng đã sẵn sàng
+### A `UN` Node Is Insufficient to Claim the Application Is Ready
 
-Khi chạy `nodetool status`, `UN` thường biểu thị node **Up/Normal** theo góc nhìn của cluster: node đang hoạt động và ở trạng thái normal trong ring. Tuy nhiên:
+When running `nodetool status`, `UN` normally indicates **Up/Normal** from the cluster's perspective: the node is alive and in normal ring state. However:
 
-- Native transport CQL vẫn có thể không truy cập được từ container/pod ứng dụng do mạng, cấu hình bind, firewall hoặc TLS.
-- Node có thể quá tải, ổ đĩa gần đầy, đang có quá nhiều pending tasks, dù chưa bị đánh dấu Down.
-- Truy vấn với `LOCAL_QUORUM` có thể thất bại khi không đủ replica cục bộ cho partition cần đọc.
-- Migrations/schema chưa hoàn tất hoặc account ứng dụng thiếu quyền.
-- Một node khỏe không chứng minh mọi replica, mọi rack/datacenter đều khỏe.
+- CQL native transport might still be unreachable from the app container/pod due to networking, bind address, firewall, or TLS.
+- The node could be overloaded, nearly out of disk, or backed up with pending tasks without yet being marked Down.
+- Queries using `LOCAL_QUORUM` can still fail when too few local replicas are available for the target partition.
+- Migrations/schema updates might be incomplete, or the app account lacks privileges.
+- One healthy node does not prove all replicas, racks, or datacenters are healthy.
 
-Vì vậy, **`nodetool status` là bước quan sát topology, không phải phép kiểm tra readiness hoàn chỉnh**.
+Therefore, **`nodetool status` is a topology observation step, not a complete readiness check**.
 
-## 2. Hiểu luồng từ ứng dụng đến các replica
+## 2. Understanding the Flow from Application to Replicas
 
-Một truy vấn qua Spring Data Cassandra thường đi theo chuỗi:
+A query through Spring Data Cassandra typically follows this chain:
 
 ```mermaid
 flowchart LR
-    A["Service ứng dụng"]
+    A["Application Service"]
     B["Repository / CassandraTemplate"]
     C["Cassandra Java Driver"]
-    D["Coordinator ở local DC"]
-    E["Replica của partition"]
+    D["Coordinator in local DC"]
+    E["Partition replicas"]
     A --> B --> C --> D --> E
     C -.->|discovery, routing, retry| D
 ```
 
-**Contact points** giúp driver khám phá cluster; chúng không có nghĩa mọi truy vấn phải chạy vào đúng một node contact point. Khi session sẵn sàng, driver chọn coordinator theo routing policy, local datacenter và trạng thái node. Coordinator liên hệ replica dựa trên partition key, replication strategy và consistency level.
+**Contact points** help the driver discover the cluster; they do not mean every query runs on a single contact point node. Once the session is ready, the driver picks a coordinator according to its routing policy, local datacenter, and node states. The coordinator contacts replicas based on partition key, replication strategy, and consistency level.
 
-Một kiểm tra TCP thành công tới contact point chỉ chứng minh mạng tới **địa chỉ đó**. Một query CQL thành công kiểm tra sâu hơn, nhưng vẫn là phép kiểm tra tại thời điểm và trên đường truy cập cụ thể.
+A successful TCP check to a contact point only proves network reachability to **that address**. A successful CQL query checks deeper, yet remains a point-in-time test on one specific access path.
 
-Ba loại sẵn sàng cần tách ra:
+Three types of readiness must be separated:
 
-1. **Node readiness:** node cụ thể có thể tham gia và phục vụ CQL.
-2. **Cluster/query readiness:** với keyspace, partition và CL đã chọn, có đủ replica phù hợp để trả lời.
-3. **Application readiness:** ứng dụng đủ điều kiện tiếp nhận traffic theo hợp đồng nghiệp vụ.
+1. **Node readiness:** a specific node can participate and serve CQL.
+2. **Cluster/query readiness:** for the chosen keyspace, partition, and CL, enough eligible replicas can respond.
+3. **Application readiness:** the application meets business-contract conditions to receive traffic.
 
-Trong triển khai có nhiều replica và nhiều ứng dụng, **application readiness** thường là tín hiệu hợp lý để load balancer/Kubernetes quyết định có gửi request tới một instance hay không.
+In deployments with multiple replicas and multiple app instances, **application readiness** is usually the right signal for a load balancer or Kubernetes to decide whether to route requests to an instance.
 
-## 3. Chuẩn bị thông tin trước khi kiểm tra
+## 3. Gathering Information Before Running Checks
 
-Trước khi vận hành, cần xác nhận:
+Before operating checks, confirm:
 
-| Thông tin | Tại sao cần |
+| Information | Why Needed |
 | --- | --- |
-| Các endpoint Cassandra đã cấu hình | Biết contact points, DNS và cổng native transport, thường là 9042 |
-| **Tên local datacenter** | Driver cần biết DC ứng dụng ưu tiên kết nối; tên phải khớp topology Cassandra |
-| Phiên bản Cassandra và driver | Lệnh `nodetool`, tùy chọn `cqlsh` và properties có thể khác |
-| Keyspace và tên bảng ứng dụng | Kiểm tra đúng schema mà repository hoặc `CassandraTemplate` thực sự truy vấn |
-| Tài khoản/role ứng dụng | Kiểm tra authentication, authorization và quyền CQL |
-| TLS/certificate nếu bật | Phải hoàn tất handshake, xác minh chứng chỉ và hostname |
-| RF/replication strategy | Biết số replica mong muốn trong từng DC |
-| Consistency level của request | Xác định số replica cần phản hồi |
-| Query mẫu có partition key | Kiểm tra đường đọc thật mà không quét dữ liệu |
-| Yêu cầu nghiệp vụ khi Cassandra chậm hoặc mất kết nối | Quyết định fail-fast, chờ/retry hay tạm ngừng nhận traffic |
+| Configured Cassandra endpoints | Know contact points, DNS, and native transport port, typically 9042 |
+| **Local datacenter name** | Driver needs the DC the app prefers; name must match Cassandra topology |
+| Cassandra and driver versions | `nodetool` commands, `cqlsh` flags, and properties may differ |
+| Application keyspace and table names | Inspect the exact schema repositories or `CassandraTemplate` actually query |
+| Application account/role | Verify authentication, authorization, and CQL grants |
+| TLS/certificates if enabled | Must complete handshake, verify certificate chain and hostname |
+| RF/replication strategy | Know expected replica counts per DC |
+| Request consistency level | Determines how many replicas must respond |
+| Sample query with partition key | Test a real read path without scanning data |
+| Business policy when Cassandra is slow or unreachable | Decide fail-fast, wait/retry, or pause accepting traffic |
 
-**Chạy kiểm tra từ đúng môi trường mạng của ứng dụng.** Lệnh `cqlsh` thành công trên máy vận hành không bảo đảm pod ứng dụng có route, chứng chỉ hoặc quyền tương tự.
+**Run checks from the application's actual network environment.** A `cqlsh` command succeeding from an operator laptop does not guarantee an application pod shares the same routing, certificates, or permissions.
 
-### Không đưa bí mật kết nối vào ví dụ hoặc log
+### Keep Connection Secrets Out of Examples and Logs
 
-Các thông tin như password, token, private key phải lấy từ secret store hoặc cơ chế quản lý bí mật của môi trường. Không nên ghi password trực tiếp vào command-line, URL, YAML commit trong repository hoặc log lỗi. Ví dụ dưới đây dùng host nội bộ minh họa và không chứa thông tin xác thực thật.
+Secrets such as passwords, tokens, and private keys must come from a secret store or the environment's secret management system. Never write passwords directly into command lines, URLs, committed YAML files, or error logs. Examples below use illustrative internal hosts and contain no real credentials.
 
-## 4. Bước 1 — Xác minh node trong cluster
+## 4. Step 1 — Verifying Nodes in the Cluster
 
-Trên máy được cấp quyền vận hành, chạy:
+On a machine authorized for cluster operations, run:
 
 ```bash
 nodetool status
 ```
 
-Ví dụ đầu ra rút gọn:
+Abbreviated example output:
 
 ```text
 Datacenter: dc_hcm
@@ -104,16 +104,16 @@ UN  10.10.1.12       ...        16      ...   ...
 DN  10.10.1.13       ...        16      ...   ...
 ```
 
-Đây là dữ liệu minh họa để đọc hai ký tự trạng thái. `UN` là Up/Normal; `DN` là Down/Normal. Trong thực tế, số token, địa chỉ và số node thay đổi theo cấu hình.
+This is illustrative output for reading the two status characters. `UN` is Up/Normal; `DN` is Down/Normal. In practice, token counts, addresses, and node counts vary by setup.
 
-Cần chú ý:
+Watch for:
 
-- **Có bao nhiêu node `UN` trong local DC?** Số lượng này chỉ là điều kiện gợi ý; phải xét đúng replica của partition khi kết luận về CL.
-- **Có node `UJ`/`UL`/`UM` không?** Joining/Leaving/Moving cho thấy topology đang chuyển đổi; cần kiểm tra quy trình thay đổi cluster trước khi coi môi trường ổn định.
-- **Các DC/rack có đúng với cấu hình replication không?** Tên DC sai có thể dẫn đến routing hoặc replica placement không như dự kiến.
-- **Có thay đổi topology gần đây không?** Thêm node/DC, thay RF hoặc decommission có thể đòi hỏi streaming và repair theo kế hoạch vận hành.
+- **How many `UN` nodes are in the local DC?** This count is only an indicator; consider exact partition replicas when reasoning about CL.
+- **Are any nodes `UJ`/`UL`/`UM`?** Joining/Leaving/Moving means topology is transitioning; inspect cluster change workflows before assuming stability.
+- **Do DCs/racks match replication configuration?** Wrong DC names can lead to unexpected routing or replica placement.
+- **Were there recent topology changes?** Adding nodes/DCs, changing RF, or decommissioning may require streaming and repairs per operational plans.
 
-Có thể xem thêm:
+You can also inspect:
 
 ```bash
 nodetool info
@@ -121,60 +121,60 @@ nodetool netstats
 nodetool describecluster
 ```
 
-- `info` giúp quan sát thông tin node cụ thể.
-- `netstats` hỗ trợ kiểm tra hoạt động streaming/network ở một số phiên bản.
-- `describecluster` cung cấp bối cảnh cluster/topology/schema theo khả năng của phiên bản đang chạy.
+- `info` shows details for a specific node.
+- `netstats` helps inspect streaming/network activity in certain versions.
+- `describecluster` provides cluster/topology/schema context as supported by the running version.
 
-Không phải thông số nào cũng là tín hiệu pass/fail tuyệt đối. Nếu quá trình bootstrap/streaming đang diễn ra, phải đánh giá yêu cầu sẵn sàng của ứng dụng và mức nhất quán dự kiến.
+Not every metric is a strict binary pass/fail. If bootstrapping/streaming is underway, evaluate application availability requirements and expected consistency.
 
-## 5. Bước 2 — Kiểm tra TCP, DNS, TLS và xác thực CQL
+## 5. Step 2 — Checking TCP, DNS, TLS, and CQL Authentication
 
-Từ cùng network namespace/container hoặc đường kết nối tương đương môi trường ứng dụng, kiểm tra DNS và đường mạng tới native transport:
+From the same network namespace/container or equivalent network path as the application, test DNS and reachability to native transport:
 
 ```bash
-# Ví dụ dùng công cụ có sẵn trong môi trường Linux
+# Example using a tool available in Linux environments
 nc -vz cassandra-hcm-1.example.internal 9042
 ```
 
-Kết nối TCP thành công **chưa** chứng minh CQL sẵn sàng. Nếu TCP thất bại, kiểm tra lần lượt hostname/DNS, route, firewall/security group/network policy, port, service binding và native transport.
+A successful TCP connection does **not** prove CQL is ready. If TCP fails, check in order: hostname/DNS, routing, firewall/security group/network policy, port, service binding, and native transport.
 
-Sau đó tạo kết nối bằng công cụ CQL với TLS và xác thực đúng cấu hình, chẳng hạn:
+Next, establish a CQL client connection with proper TLS and authentication configuration, for example:
 
 ```bash
-# Ví dụ: bật TLS nếu cluster yêu cầu; nhập thông tin bí mật qua cơ chế an toàn
+# Example: enable TLS if required by cluster; supply secrets securely
 cqlsh cassandra-hcm-1.example.internal 9042 --ssl -u app_reader
 ```
 
-Tùy phiên bản/cài đặt, `cqlsh` có thể cần thêm CA/cấu hình TLS trong file cấu hình riêng. Tài khoản `app_reader` chỉ là tên minh họa. Không bỏ TLS chỉ để “cho kết nối được” khi cluster yêu cầu bảo vệ kết nối.
+Depending on version/setup, `cqlsh` may need extra CA/TLS config in a dedicated config file. The `app_reader` account is only an illustrative name. Never skip TLS just to "make it connect" when the cluster mandates encrypted transport.
 
-Trong phiên `cqlsh` thành công:
+In a successful `cqlsh` session:
 
 ```sql
 SELECT release_version, data_center, rack
 FROM system.local;
 ```
 
-Truy vấn metadata này xác minh được session CQL đã hình thành và node đang phản hồi. Nó **không xác minh đầy đủ quyền trên bảng nghiệp vụ hoặc quorum khi truy vấn dữ liệu ứng dụng**.
+This metadata query confirms a CQL session formed and the node is responding. It **does not fully verify privileges on business tables or quorum for application data queries**.
 
-### Cùng cổng 9042 nhưng vẫn có thể kết nối lỗi
+### Same Port 9042, Yet Connections Can Still Fail
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 | --- | --- |
-| Không phân giải được hostname | DNS/service discovery |
-| Connection refused | Cassandra chưa lắng nghe cổng, sai port, cấu hình native transport |
-| Kết nối timeout | Firewall, network policy, routing, network partition |
-| TLS handshake/certificate error | CA trust, chứng chỉ, hostname, TLS version |
-| Authentication failed | Role, password/cơ chế xác thực, cấu hình driver |
-| Unauthorized trên bảng | Quyền keyspace/table của account ứng dụng |
-| Kết nối được một node nhưng driver không tìm thấy host phù hợp | `local-datacenter`, contact point, topology/discovery, host filtering |
+| Cannot resolve hostname | DNS / service discovery |
+| Connection refused | Cassandra not listening on port, wrong port, native transport config |
+| Connection timeout | Firewall, network policy, routing, network partition |
+| TLS handshake/certificate error | CA trust, certificate, hostname, TLS version |
+| Authentication failed | Role, password/auth mechanism, driver config |
+| Unauthorized on table | Keyspace/table privileges for the application account |
+| Connects to one node, but driver finds no eligible hosts | `local-datacenter`, contact point, topology/discovery, host filtering |
 
-**Ưu tiên chẩn đoán đúng lớp lỗi.** Tăng timeout của driver không giải quyết được quyền truy cập sai hoặc tên DC không tồn tại.
+**Prioritize diagnosing the right layer.** Increasing driver timeouts will not fix missing permissions or a non-existent DC name.
 
-## 6. Bước 3 — Kiểm tra schema và keyspace đúng với ứng dụng
+## 6. Step 3 — Checking Schema and Keyspace Expected by the Application
 
-Một môi trường có Cassandra khỏe nhưng bảng ứng dụng chưa được tạo vẫn chưa sẵn sàng cho repository.
+An environment with healthy Cassandra where application tables have not been created yet is still unready for repositories.
 
-Xem replication của keyspace:
+Inspect keyspace replication:
 
 ```sql
 SELECT keyspace_name, replication
@@ -182,7 +182,7 @@ FROM system_schema.keyspaces
 WHERE keyspace_name = 'orders_ks';
 ```
 
-Kiểm tra danh sách bảng trong keyspace:
+Check the list of tables in the keyspace:
 
 ```sql
 SELECT keyspace_name, table_name
@@ -190,36 +190,36 @@ FROM system_schema.tables
 WHERE keyspace_name = 'orders_ks';
 ```
 
-Xem cột khóa và dữ liệu bảng bằng `DESCRIBE TABLE` trong `cqlsh` khi tài khoản đủ quyền:
+Inspect key columns and table metadata with `DESCRIBE TABLE` in `cqlsh` if the account has sufficient privileges:
 
 ```text
 DESCRIBE TABLE orders_ks.orders_by_id;
 ```
 
-`DESCRIBE` là lệnh hỗ trợ của công cụ `cqlsh`; không phải câu `SELECT` chuẩn để gửi trực tiếp qua driver.
+`DESCRIBE` is a `cqlsh` helper command; it is not a standard `SELECT` statement to send directly through the driver.
 
-Đối chiếu với cấu hình entity:
+Cross-check against entity configuration:
 
-- Tên `@Table` có đúng bảng thật không?
-- `@PrimaryKey`, `@PrimaryKeyClass` hoặc `@PrimaryKeyColumn` có đúng partition/clustering key không?
-- Tên cột và kiểu dữ liệu có tương thích entity mapping không?
-- Repository và `CassandraTemplate` có dùng đúng keyspace không?
-- Role ứng dụng có quyền `SELECT`, `INSERT`/`UPDATE` theo nhu cầu không?
-- Nếu vừa migration, các node có hội tụ schema chưa và đã kiểm tra thành công truy vấn nghiệp vụ chưa?
+- Does `@Table` match the exact table name?
+- Do `@PrimaryKey`, `@PrimaryKeyClass`, or `@PrimaryKeyColumn` match the partition/clustering keys?
+- Are column names and data types compatible with entity mapping?
+- Do repositories and `CassandraTemplate` target the right keyspace?
+- Does the application role have `SELECT`, `INSERT`/`UPDATE` privileges as needed?
+- If a migration just ran, have all nodes reached schema agreement and has a business query succeeded?
 
-Đừng mặc định chạy DDL như `CREATE TABLE` hay `ALTER KEYSPACE` ở mỗi lần pod khởi động. Trong production, thay đổi schema nên đi qua quy trình migration/triển khai riêng và được kiểm tra trước khi cho traffic vào ứng dụng.
+Do not default to running DDL like `CREATE TABLE` or `ALTER KEYSPACE` on every pod startup. In production, schema changes should go through a separate migration/deployment pipeline and be verified before letting traffic reach the application.
 
-### Schema agreement là một điều kiện cần xem sau migration
+### Schema Agreement Is Worth Checking After Migrations
 
-Cassandra truyền thay đổi schema giữa các node theo cơ chế cluster. Sau migration hoặc thay topology, các node có thể chưa nhìn thấy cùng phiên bản schema tại một thời điểm. Driver và công cụ quản trị có cơ chế theo dõi/đợi schema agreement; cách kiểm tra cụ thể khác nhau theo phiên bản.
+Cassandra propagates schema changes across nodes using cluster mechanisms. Right after migrations or topology changes, nodes might not see the exact same schema version simultaneously. Drivers and admin tools have ways to track/wait for schema agreement; exact checks vary by version.
 
-Thực hành hợp lý là **đợi migration hoàn tất, kiểm tra schema và chạy truy vấn thực tế**, thay vì chỉ thấy một câu lệnh DDL trả thành công rồi mở traffic ngay.
+Good practice is to **wait for migrations to finish, verify the schema, and execute a real query**, instead of opening traffic the moment a DDL statement returns success.
 
-## 7. Bước 4 — Kiểm tra truy vấn theo keyspace, partition key và consistency level
+## 7. Step 4 — Testing Queries by Keyspace, Partition Key, and Consistency Level
 
-Đây là bước gần với “ứng dụng thực sự dùng được Cassandra” nhất.
+This step is closest to "the application can genuinely use Cassandra."
 
-Giả sử ứng dụng có bảng đã được triển khai trước:
+Suppose the application has a pre-deployed table:
 
 ```sql
 CREATE TABLE orders_ks.orders_by_id (
@@ -231,15 +231,15 @@ CREATE TABLE orders_ks.orders_by_id (
 );
 ```
 
-DDL này chỉ mô tả bảng mẫu để hiểu truy vấn; không cần chạy tạo bảng trong lúc kiểm tra startup nếu bảng đã tồn tại.
+This DDL only describes the sample table to understand the query; do not run table creation during startup checks if the table already exists.
 
-Chọn cùng consistency level với đường đọc mà ứng dụng dự định sử dụng:
+Select the same consistency level as the read path the application intends to use:
 
 ```text
 CONSISTENCY LOCAL_QUORUM;
 ```
 
-Dòng trên là lệnh của **`cqlsh`**, không phải câu lệnh CQL để nhúng trong `@Query`. Sau đó thực thi truy vấn có đầy đủ partition key:
+The line above is a **`cqlsh`** command, not a CQL statement to embed inside `@Query`. Then run a query supplying the full partition key:
 
 ```sql
 SELECT tenant_id, order_id, status
@@ -248,35 +248,35 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Truy vấn trả về **0 hàng** vẫn có thể là thành công: ta đang kiểm tra session, schema, quyền đọc, routing và khả năng thực thi request ở CL đã chọn. Nếu muốn kiểm tra tính đúng đắn dữ liệu, cần thêm một tập dữ liệu probe có kỳ vọng rõ ràng.
+Returning **0 rows** can still count as success: we are testing session creation, schema, read privileges, routing, and request execution at the chosen CL. If you want to verify data integrity, maintain a dedicated probe dataset with clear expectations.
 
-Một truy vấn như `SELECT * FROM orders_by_id LIMIT 1` không có partition key có thể không kiểm tra đúng đường đọc quan trọng của ứng dụng. Với Cassandra, **kiểm tra khả năng phục vụ một partition cụ thể thường có giá trị hơn một câu query tùy ý trên metadata**.
+A query like `SELECT * FROM orders_by_id LIMIT 1` without a partition key may fail to test the application's critical read path. In Cassandra, **testing reachability of a specific partition is usually more valuable than an arbitrary metadata query**.
 
-### RF và CL quyết định bao nhiêu replica phải phản hồi
+### RF and CL Determine How Many Replicas Must Respond
 
-Giả sử `orders_ks` dùng `NetworkTopologyStrategy` với `dc_hcm: 3`:
+Suppose `orders_ks` uses `NetworkTopologyStrategy` with `dc_hcm: 3`:
 
-- `LOCAL_ONE` thường cần một replica trong DC của coordinator.
-- `LOCAL_QUORUM` cần ít nhất `floor(3 / 2) + 1 = 2` replica trong DC đó.
-- `ALL` với chỉ một DC RF = 3 đòi đủ ba replica xác nhận.
-- Nếu có thêm DC, `QUORUM` tính trên **tổng RF**, còn `LOCAL_QUORUM` tính theo RF của DC cục bộ.
+- `LOCAL_ONE` typically needs one replica in the coordinator's DC.
+- `LOCAL_QUORUM` needs at least `floor(3 / 2) + 1 = 2` replicas in that DC.
+- `ALL` with a single DC at RF = 3 requires all three replicas to acknowledge.
+- If another DC is added, `QUORUM` is calculated over the **total RF**, whereas `LOCAL_QUORUM` is calculated over the local DC's RF.
 
-Vì thế, **một node `UN` không có nghĩa `LOCAL_QUORUM` đã sẵn sàng**. Ngược lại, không cần bắt buộc *mọi node của cluster* đều `UN` nếu loại truy vấn và CL của ứng dụng vẫn có thể được phục vụ theo mục tiêu availability đã chọn.
+Hence, **one `UN` node does not mean `LOCAL_QUORUM` is ready**. Conversely, you do not have to require *every node in the cluster* to be `UN` if the application's queries and CL can still be served within your availability goals.
 
-### Một query probe không đại diện cho mọi partition
+### One Probe Query Does Not Represent Every Partition
 
-Cassandra chọn replica dựa trên token của **partition key**. Một query tới một partition thành công không chứng minh mọi partition có đủ replica hoặc không có hotspot. Hãy kết hợp:
+Cassandra picks replicas using the **partition key** token. A successful query to one partition does not prove every partition has enough replicas or lacks hotspots. Combine:
 
-1. Topology và trạng thái node từ vận hành.
-2. Kiểm tra một số đường đọc đại diện theo keyspace/CL.
-3. Metric request thực tế: timeout, unavailable, độ trễ, lỗi ứng dụng.
-4. Kiểm tra theo DC khi ứng dụng hoạt động ở nhiều khu vực.
+1. Topology and node states from operations.
+2. Checks on representative read paths by keyspace/CL.
+3. Live request metrics: timeouts, unavailable, latency, application errors.
+4. Per-DC checks when the application operates across multiple regions.
 
-Nếu hệ thống cần bảo đảm khả năng **ghi**, không được giả định một query chỉ đọc đã kiểm tra đầy đủ quyền ghi, dung lượng và xác nhận ghi. Có thể xây dựng phép kiểm tra ghi/xóa hoặc ghi TTL vào **bảng probe riêng được cấp phép**, nhưng phải kiểm soát tần suất, tải, idempotency và cơ chế dọn dữ liệu. Không nên viết/xóa bản ghi nghiệp vụ thật chỉ để kiểm tra health.
+If the system must verify **write** capability, never assume a read-only query has verified write permissions, disk capacity, or write acknowledgments. You can build a write/delete or TTL-write check on a **dedicated authorized probe table**, while strictly controlling frequency, load, idempotency, and cleanup. Never write or delete real business records just for health checks.
 
-## 8. Cấu hình Spring Boot kết nối đúng local datacenter
+## 8. Configuring Spring Boot to Connect to the Right Local Datacenter
 
-Ví dụ ứng dụng Spring Boot 3.x dùng Spring Data Cassandra:
+Example Spring Boot 3.x application using Spring Data Cassandra:
 
 ```yaml
 spring:
@@ -292,48 +292,48 @@ spring:
       timeout: 5s
 ```
 
-Đây là cấu hình minh họa; tên property và tính năng hỗ trợ phải đối chiếu với **phiên bản Spring Boot, Spring Data Cassandra và Cassandra Java Driver** đang dùng. Cấu hình authentication/TLS được quản lý riêng bằng bí mật môi trường.
+This configuration is illustrative; verify property names and supported features against your **Spring Boot, Spring Data Cassandra, and Cassandra Java Driver versions**. Authentication/TLS configuration is managed separately via environment secrets.
 
-Những điểm cần kiểm tra:
+Key points to verify:
 
-- `contact-points` phải có tên/IP mà pod ứng dụng thực sự truy cập được. Nên chuẩn bị nhiều endpoint hợp lệ theo chiến lược vận hành để hỗ trợ khám phá cluster.
-- `local-datacenter` phải khớp **chính xác** tên DC trong topology Cassandra. Đây là tham số quan trọng của Cassandra Java Driver khi định tuyến.
-- `keyspace-name` phải tồn tại và account ứng dụng có quyền phù hợp.
-- `request.consistency` nên tương thích RF, mức chịu lỗi và yêu cầu nhất quán của nghiệp vụ.
-- `timeout` cần phù hợp SLO, không quá ngắn khi cluster cần ổn định sau startup và không quá dài đến mức treo request không kiểm soát.
+- `contact-points` must contain names/IPs the application pod can actually reach. Prepare multiple valid endpoints per operational policy to aid cluster discovery.
+- `local-datacenter` must match the **exact** DC name in Cassandra topology. This is a critical routing parameter for the Cassandra Java Driver.
+- `keyspace-name` must exist and the application account must have appropriate permissions.
+- `request.consistency` should align with RF, fault tolerance, and business consistency requirements.
+- `timeout` should match SLOs—neither so short that it breaks when the cluster stabilizes after startup, nor so long that requests hang indefinitely.
 
-**Contact points là nơi bắt đầu khám phá, không phải danh sách cố định của tất cả coordinator.** Driver có thể khám phá và định tuyến tới các node khác theo metadata và policy của nó. Một cấu hình chỉ trỏ tới địa chỉ chưa thể truy cập sẽ làm bước khởi tạo khó thành công, dù trong cluster có node khỏe khác.
+**Contact points are where discovery starts, not a fixed list of all coordinators.** The driver can discover and route to other nodes based on metadata and routing policies. A config pointing only to unreachable addresses hampers initialization even when other nodes in the cluster are healthy.
 
-### Tránh đánh đồng kết nối thành công với nghiệp vụ đã sẵn sàng
+### Avoid Equating Successful Connection with Business Readiness
 
-Lỗi khi Spring Data Cassandra khởi tạo có thể đến từ:
+Failures during Spring Data Cassandra initialization can stem from:
 
-- Sai contact points, port hoặc TLS.
-- Driver không xác định được local DC phù hợp.
-- Sai credentials.
-- Keyspace cấu hình không tồn tại.
-- Entity mapping hoặc câu CQL không khớp schema.
-- Không đủ replica để đạt CL trên truy vấn thực tế.
+- Wrong contact points, port, or TLS.
+- Driver unable to determine a matching local DC.
+- Invalid credentials.
+- Configured keyspace does not exist.
+- Entity mapping or CQL mismatching the schema.
+- Insufficient replicas to satisfy CL on actual queries.
 
-Một health check chỉ thử tạo `CqlSession` có thể bỏ sót lỗi của bảng nghiệp vụ; vì vậy nên bổ sung kiểm tra schema và query phù hợp với yêu cầu triển khai.
+A health check that merely opens a `CqlSession` can miss errors on business tables; therefore add schema and query checks suited to your deployment needs.
 
-## 9. Kiểm tra trước khi mở traffic: ba lựa chọn
+## 9. Checking Before Opening Traffic: Three Options
 
-### Lựa chọn A — Preflight trước khi deploy
+### Option A — Pre-Deploy Preflight
 
-CI/CD hoặc runbook vận hành kiểm tra Cassandra từ mạng gần môi trường triển khai trước khi rollout:
+CI/CD or an ops runbook checks Cassandra from a network close to the deployment target before rollout:
 
-1. Chạy `nodetool status` và đánh giá các DC/node quan trọng.
-2. Kết nối CQL từ vùng mạng dành cho ứng dụng.
-3. Kiểm tra schema và quyền.
-4. Chạy query đại diện theo consistency level yêu cầu.
-5. Ghi nhận kết quả rồi mới tiếp tục rollout.
+1. Run `nodetool status` and evaluate key DCs/nodes.
+2. Connect via CQL from the application network zone.
+3. Verify schema and privileges.
+4. Run a representative query at the required consistency level.
+5. Record results before proceeding with rollout.
 
-Ưu điểm: phát hiện lỗi môi trường trước khi deploy hàng loạt. Giới hạn: hệ thống có thể thay đổi ngay sau preflight, nên vẫn phải có readiness động.
+Pros: catches environment issues before fleet deployment. Limitation: system state can change right after preflight, so dynamic readiness is still necessary.
 
-### Lựa chọn B — Fail-fast khi chạy `ApplicationRunner`
+### Option B — Fail-Fast Using `ApplicationRunner`
 
-Nếu sản phẩm **bắt buộc** kiểm tra Cassandra trước khi instance được đánh dấu sẵn sàng, có thể dùng `ApplicationRunner` để xác minh một query đọc đã biết. Ví dụ dưới đây giả định bảng `orders_by_id` ở trên đã tồn tại và hai UUID chỉ dùng để xác định một partition kiểm tra, không yêu cầu có bản ghi thật.
+If the product **mandates** verifying Cassandra before marking an instance ready, an `ApplicationRunner` can validate a known read query. The example below assumes `orders_by_id` above already exists and the two UUIDs simply identify a test partition, without requiring an actual row.
 
 ```java
 import java.time.Duration;
@@ -374,14 +374,14 @@ public class CassandraStartupPreflight implements ApplicationRunner {
             .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
             .setTimeout(Duration.ofSeconds(5));
 
-        // Nếu thất bại, exception làm bước khởi tạo ứng dụng thất bại.
-        // 0 hàng là hợp lệ: phép kiểm tra xác nhận khả năng thực thi query.
+        // If this fails, the exception fails application startup.
+        // 0 rows is valid: this check verifies query execution capability.
         session.execute(statement);
     }
 }
 ```
 
-Bật khi thật sự cần fail-fast:
+Enable only when fail-fast is genuinely desired:
 
 ```yaml
 app:
@@ -389,22 +389,22 @@ app:
     startup-preflight-enabled: true
 ```
 
-Trong Spring Boot, `ApplicationRunner` chạy trong giai đoạn khởi động; trạng thái readiness của Boot thường chỉ chuyển sang chấp nhận traffic sau khi runner hoàn tất. Tuy nhiên, runner vẫn chạy **sau khi application context đã được tạo** và không thay thế được cơ chế readiness của orchestrator.
+In Spring Boot, `ApplicationRunner` executes during startup; Boot's readiness state normally transitions to accepting traffic only after runners finish. However, the runner still executes **after the application context is created** and cannot replace orchestrator readiness probes.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Đây là kiểm tra **một lần lúc startup**; nó không phát hiện Cassandra mất kết nối sau đó.
-- Query dùng một cặp UUID minh họa nên chỉ kiểm tra đường truy cập của partition đó. Production cần định nghĩa dữ liệu/probe policy phù hợp và không dùng dữ liệu nhạy cảm.
-- Nếu session không thể tạo ngay từ đầu, Spring có thể thất bại trước khi runner chạy.
-- Exception làm instance khởi động lỗi; nếu cả cluster đang hồi phục chậm, có thể tạo nhiều lần restart. Cần cân nhắc deadline/backoff của nền tảng và chính sách rollout, tránh vòng crash liên tục.
+- This is a **one-time startup check**; it does not detect Cassandra losing connectivity later.
+- The query uses an illustrative UUID pair, testing only that partition's access path. Production should define appropriate probe data/policies without using sensitive data.
+- If the session cannot be created initially, Spring may fail before the runner executes.
+- Exceptions fail instance startup; if the whole cluster is recovering slowly, this can trigger repeated restarts. Account for platform deadlines/backoff and rollout policies to avoid crash loops.
 
-Nếu yêu cầu chỉ là **chưa nhận traffic khi Cassandra tạm thời chưa sẵn sàng**, readiness probe thường cho hành vi linh hoạt hơn một bước fail-fast tuyệt đối.
+If the goal is merely **holding off traffic while Cassandra is temporarily unready**, readiness probes usually behave much more gracefully than a strict fail-fast step.
 
-### Lựa chọn C — Readiness liên tục qua Spring Boot Actuator
+### Option C — Continuous Readiness via Spring Boot Actuator
 
-Spring Boot Actuator hỗ trợ **health indicators** và các nhóm health cho readiness/liveness. Khi ứng dụng có Cassandra và Actuator tương thích, có thể có health contributor mang tên `cassandra` để kiểm tra kết nối cơ bản.
+Spring Boot Actuator supports **health indicators** and health groups for readiness/liveness. When an application includes compatible Cassandra and Actuator dependencies, a health contributor named `cassandra` can perform basic connectivity checks.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 management:
@@ -417,15 +417,15 @@ management:
           include: readinessState,cassandra
 ```
 
-Với cấu hình và phiên bản phù hợp, endpoint `/actuator/health/readiness` kết hợp **trạng thái readiness của ứng dụng** với health contributor Cassandra. Cần xác minh health contributor `cassandra` thật sự được đăng ký trong ứng dụng; nếu chưa có, cần kiểm tra dependency/auto-configuration hoặc xây health contributor thích hợp.
+With appropriate configuration and versions, `/actuator/health/readiness` combines **application readiness state** with the Cassandra health contributor. Verify that the `cassandra` health contributor is actually registered in the application; if absent, inspect dependencies/auto-configuration or build an appropriate health contributor.
 
-Một endpoint health kiểm tra Cassandra cơ bản vẫn không chắc thử đúng bảng, CL, partition key và mức tải nghiệp vụ. Với dịch vụ có yêu cầu đặc biệt, hãy cân nhắc **health indicator riêng** sử dụng truy vấn nhẹ, giới hạn timeout và có kiểm soát tần suất.
+A basic Cassandra health endpoint still might not test the exact business table, CL, partition key, and realistic load. For services with stricter requirements, consider a **custom health indicator** running a lightweight query with bounded timeout and rate control.
 
-**Không đưa Cassandra vào liveness chỉ vì readiness cần Cassandra.** Liveness trả lời ứng dụng có bị hỏng đến mức cần restart không; Cassandra đang mất kết nối trong vài phút không có nghĩa khởi động lại mọi instance ứng dụng sẽ sửa được database.
+**Do not put Cassandra into liveness just because readiness needs Cassandra.** Liveness answers whether the app itself is broken enough to warrant a restart; Cassandra being unreachable for a few minutes does not mean restarting every application instance will fix the database.
 
-## 10. Kubernetes: startup, readiness và liveness khác nhau
+## 10. Kubernetes: Startup, Readiness, and Liveness Differ
 
-Một triển khai dùng Spring Boot Actuator có thể khai báo probe như sau:
+A deployment using Spring Boot Actuator can declare probes like this:
 
 ```yaml
 startupProbe:
@@ -452,194 +452,194 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Các ngưỡng thời gian chỉ minh họa, cần chọn theo SLO, thời gian startup thực và khả năng chịu tải.
+Timing thresholds are illustrative; tune them according to SLOs, actual startup duration, and load tolerance.
 
-| Probe | Hỏi điều gì? | Nếu thất bại |
+| Probe | What Does It Ask? | If It Fails |
 | --- | --- | --- |
-| **startupProbe** | Ứng dụng đã vượt qua giai đoạn khởi động ban đầu chưa? | Cho phép thời gian khởi động; quá giới hạn có thể bị restart |
-| **readinessProbe** | Instance hiện tại có nên nhận request không? | Loại pod khỏi tập endpoint sẵn sàng; pod thường vẫn chạy |
-| **livenessProbe** | Process có còn hoạt động bình thường không? | Có thể khiến kubelet restart container |
+| **startupProbe** | Has the app passed initial startup? | Grants startup window; exceeding limit may trigger restart |
+| **readinessProbe** | Should this instance accept requests right now? | Removes pod from ready endpoints; pod normally keeps running |
+| **livenessProbe** | Is the process still operating normally? | May cause kubelet to restart the container |
 
-Khi readiness nhóm cả Cassandra health, mất kết nối có thể khiến **mọi instance của service cùng unready**. Điều này phù hợp với service hoàn toàn không thể phục vụ bất kỳ request nào nếu không có Cassandra. Nhưng nếu service vẫn có endpoint cache, static content hoặc hoạt động dự phòng, cần thảo luận policy readiness theo khả năng thực tế; tránh làm cả deployment biến mất khỏi load balancer chỉ vì một dependency có thể xử lý suy giảm.
+When readiness includes Cassandra health, losing connectivity can make **every instance of the service unready simultaneously**. That fits services completely unable to serve any request without Cassandra. However, if the service also serves cached endpoints, static content, or degraded fallback modes, discuss readiness policy against actual capabilities to avoid pulling the whole deployment off the load balancer for one degradable dependency.
 
-### “Ứng dụng bắt đầu” có nghĩa là gì trong Kubernetes?
+### What Does "Application Started" Mean in Kubernetes?
 
-Một container có thể đã chạy nhưng **chưa ready**. Đó là hành vi bình thường:
+A container can be running yet **not ready**. That is normal behavior:
 
 ```mermaid
 flowchart TD
-    A["Container/process bắt đầu"] --> B["Spring context và driver khởi tạo"]
-    B --> C{"Readiness thành công?"}
-    C -->|Chưa| D["Không đưa pod vào nhóm endpoint sẵn sàng"]
+    A["Container/process starts"] --> B["Spring context and driver initialize"]
+    B --> C{"Readiness succeeds?"}
+    C -->|Not yet| D["Keep pod out of ready endpoints"]
     D --> C
-    C -->|Có| E["Pod nhận traffic"]
-    E --> F{"Readiness suy giảm?"}
-    F -->|Có| D
-    F -->|Không| E
+    C -->|Yes| E["Pod receives traffic"]
+    E --> F{"Readiness degrades?"}
+    F -->|Yes| D
+    F -->|No| E
 ```
 
-Vì thế mục tiêu vận hành thường không phải “cấm JVM chạy khi Cassandra chưa chạy”; thay vào đó là “không chuyển traffic nghiệp vụ sang instance chưa thể phục vụ”. Cách này tránh phụ thuộc vào thứ tự khởi động tuyệt đối giữa các dịch vụ phân tán.
+Therefore, the operational goal is usually not "prevent the JVM from starting while Cassandra is down"; rather, it is "do not route business traffic to an instance unable to serve yet." This avoids fragile strict startup ordering across distributed services.
 
-## 11. Xử lý lỗi thoáng qua mà không làm tình hình xấu hơn
+## 11. Handling Transient Failures Without Making Things Worse
 
-Cassandra có thể mất kết nối vài giây khi node restart, failover, cập nhật topology hoặc xảy ra sự cố mạng. Ứng dụng cần cơ chế phục hồi có giới hạn.
+Cassandra can drop connectivity for a few seconds during node restarts, failovers, topology updates, or network blips. Applications need bounded recovery mechanisms.
 
-### Nguyên tắc cho driver và startup
+### Principles for Driver and Startup
 
-- Cấu hình **nhiều contact points hợp lệ** để hỗ trợ khám phá, nhưng vẫn phải hiểu rằng driver không thể kết nối nếu toàn bộ đường mạng không tới được node nào.
-- Dùng **timeout có giới hạn** cho tạo session và request; không treo startup vô thời hạn.
-- Để driver xử lý **reconnection** theo cơ chế chính thức, tránh tự tạo `CqlSession` mới cho mỗi lần truy vấn.
-- Nếu cần retry ở tầng ứng dụng, dùng số lần có giới hạn, backoff và jitter. Không retry vô hạn khi lỗi là xác thực, quyền, schema hoặc CQL sai.
-- Không tự động retry mọi lệnh ghi: timeout có thể xảy ra sau khi một số replica đã ghi thành công. Phải đánh giá **idempotency** và cách tránh tạo dữ liệu trùng hoặc thay đổi trạng thái sai.
-- Dùng readiness để phản ánh khả năng phục vụ theo thời gian, tránh biến mọi gián đoạn ngắn thành làn sóng restart qua liveness.
+- Configure **multiple valid contact points** to support discovery, while recognizing the driver cannot connect if the entire network path fails to reach any node.
+- Use **bounded timeouts** for session creation and requests; never hang startup indefinitely.
+- Let the driver handle **reconnection** via its built-in mechanism; avoid creating a new `CqlSession` per query.
+- When application-level retries are needed, use capped attempts, backoff, and jitter. Never retry endlessly on auth, permission, schema, or invalid CQL errors.
+- Do not automatically retry every write: timeouts can occur after some replicas already succeeded. Evaluate **idempotency** and how to prevent duplicate data or invalid state transitions.
+- Use readiness to reflect serving ability over time, avoiding turning every brief outage into a liveness restart storm.
 
-### Kiểm tra quá nặng cũng gây mất sẵn sàng
+### Heavy Checks Also Cause Unavailability
 
-Một readiness probe không nên:
+A readiness probe should never:
 
-- Quét toàn bảng hoặc đọc partition lớn.
-- Tạo bảng, thay schema hoặc chạy repair.
-- Ghi bản ghi nghiệp vụ thật liên tục.
-- Mỗi lần health request lại tạo và đóng session mới.
-- Chạy quá thường xuyên với thời gian timeout dài, gây chồng hàng loạt truy vấn.
-- Trả công khai thông tin nội bộ về topology, mật khẩu hay lỗi CQL chi tiết.
+- Scan whole tables or read large partitions.
+- Create tables, alter schemas, or trigger repairs.
+- Continuously write real business records.
+- Create and close a fresh session on every health request.
+- Run too frequently with long timeouts, piling up concurrent queries.
+- Expose internal topology details, passwords, or verbose CQL errors publicly.
 
-Nên ưu tiên một truy vấn nhẹ, ổn định, dùng session sẵn có, theo chính sách bảo mật và tần suất hợp lý.
+Prefer a lightweight, stable query using the existing session, respecting security policies and reasonable frequency.
 
-## 12. Chẩn đoán nhanh theo biểu hiện
+## 12. Quick Diagnosis by Symptom
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng khắc phục |
+| Symptom | First Check | How to Resolve |
 | --- | --- | --- |
-| `nodetool status` báo node `DN` | Node/process, network/gossip, tài nguyên, log Cassandra | Khôi phục node hoặc xử lý sự cố mạng theo runbook |
-| Node `UN` nhưng app connection timeout | Kết nối **từ pod**, DNS, port 9042, network policy | Sửa network/contact points/native transport |
-| `NoNodeAvailable` hoặc driver không chọn được host | Discovery, local DC, các host reachable, driver log | Đúng tên local DC và tuyến mạng |
-| TLS handshake lỗi | CA, chứng chỉ, hostname, cấu hình TLS giữa app/server | Đồng bộ trust và cấu hình bảo mật |
-| Authentication/authorization lỗi | Role, secrets, grants trên keyspace/table | Cấp quyền tối thiểu cần thiết |
-| `InvalidQuery`, bảng/cột không tồn tại | Schema và migration, keyspace mặc định, entity mapping | Sửa migration/mapping hoặc query |
-| `Unavailable` tại `LOCAL_QUORUM` | RF local DC, replica của partition, số node đáp ứng | Khôi phục đủ replica hoặc xem lại CL theo yêu cầu nghiệp vụ |
-| `ReadTimeout`/`WriteTimeout` | Node quá tải, network, CL, latency, GC, disk | Phân tích metric, query profile và giới hạn tải |
-| Health `cassandra` UP nhưng endpoint nghiệp vụ lỗi | Schema bảng thật, quyền, CL, query có partition key | Bổ sung kiểm tra đường đọc/ghi nghiệp vụ |
-| Startup liên tục crash khi Cassandra chưa lên | Fail-fast runner, session init, retry policy, probe timeout | Điều chỉnh chiến lược startup và readiness |
-| Sau khi thêm DC, query chậm hoặc không ổn định | Replication strategy, RF, streaming, local DC, WAN | Hoàn tất quy trình mở rộng và xác minh theo DC |
+| `nodetool status` shows node `DN` | Node/process, network/gossip, resources, Cassandra logs | Recover node or resolve network outage per runbook |
+| Node `UN`, yet app connection times out | Connectivity **from pod**, DNS, port 9042, network policy | Fix networking / contact points / native transport |
+| `NoNodeAvailable` or driver finds no host | Discovery, local DC, reachable hosts, driver logs | Match local DC name and network routing |
+| TLS handshake error | CA, certificates, hostname, TLS config between app/server | Align trust and security configuration |
+| Authentication/authorization error | Role, secrets, keyspace/table grants | Grant minimal required privileges |
+| `InvalidQuery`, missing table/column | Schema and migrations, default keyspace, entity mapping | Fix migration/mapping or query |
+| `Unavailable` at `LOCAL_QUORUM` | Local DC RF, partition replicas, responding nodes | Restore enough replicas or review CL per business needs |
+| `ReadTimeout`/`WriteTimeout` | Overloaded node, network, CL, latency, GC, disk | Analyze metrics, query profiles, and load limits |
+| `cassandra` health UP, yet business endpoints fail | Real table schema, privileges, CL, partition-key queries | Add checks for business read/write paths |
+| Startup crash-loops while Cassandra is still booting | Fail-fast runner, session init, retry policy, probe timeout | Adjust startup and readiness strategy |
+| Slow or unstable queries after adding a DC | Replication strategy, RF, streaming, local DC, WAN | Complete expansion workflow and verify per DC |
 
-Các lỗi timeout và unavailable không đồng nghĩa cùng nguyên nhân: **unavailable** thường liên quan việc không đủ replica khả dụng cho CL ngay khi coordinator đánh giá; **timeout** có thể xảy ra khi replica không phản hồi đủ trong thời gian yêu cầu. Cần đọc chi tiết exception và metric thực tế.
+Timeout and unavailable errors do not share the same cause: **unavailable** typically means insufficient replicas are available for CL when the coordinator evaluates the request; **timeout** occurs when replicas fail to respond fully within the deadline. Inspect exact exception details and live metrics.
 
-### Tình huống 1 — Node `UN` nhưng `LOCAL_QUORUM` thất bại
+### Scenario 1 — Node `UN` Yet `LOCAL_QUORUM` Fails
 
-Cluster có RF = 3 trong `dc_hcm`, ứng dụng đặt `LOCAL_QUORUM`. Hai replica của một partition không khả dụng; node còn lại vẫn `UN`.
+A cluster has RF = 3 in `dc_hcm`, and the app uses `LOCAL_QUORUM`. Two replicas for a partition are unavailable; the remaining node is still `UN`.
 
-- `LOCAL_QUORUM` của RF = 3 cần hai replica phản hồi.
-- Việc một node khỏe và kết nối TCP thành công không đủ đáp ứng truy vấn đó.
-- Cần khôi phục replica/mạng hoặc đánh giá chính sách degraded mode đã được nghiệp vụ phê duyệt; không nên tự động chuyển toàn hệ thống sang `ONE` khi gặp lỗi.
+- `LOCAL_QUORUM` for RF = 3 needs two replicas to respond.
+- One healthy node passing TCP checks is not enough to satisfy that query.
+- Restore replicas/networking or follow an approved degraded-mode policy; do not blindly switch the whole system to `ONE` on errors.
 
-### Tình huống 2 — Actuator UP nhưng repository gặp `Unauthorized`
+### Scenario 2 — Actuator UP Yet Repository Hits `Unauthorized`
 
-Health check chỉ truy vấn `system.local`, trong khi role ứng dụng không có quyền đọc `orders_ks.orders_by_id`.
+The health check only queries `system.local`, while the application role lacks read privileges on `orders_ks.orders_by_id`.
 
-- Health cơ bản chứng minh CQL session, không chứng minh mọi quyền.
-- Kiểm tra grants và chạy query thật bằng **chính role ứng dụng**.
-- Nên bổ sung pre-deploy schema/permission check, hoặc health chuyên biệt nếu tính khả dụng của bảng đó là điều kiện readiness.
+- Basic health proves a CQL session exists, not all privileges.
+- Verify grants and run a real query using the **actual application role**.
+- Add pre-deploy schema/permission checks, or a specialized health check if that table's availability is a readiness condition.
 
-### Tình huống 3 — Khi rolling restart, toàn bộ service mất traffic
+### Scenario 3 — Whole Service Loses Traffic During Rolling Restart
 
-Nếu readiness yêu cầu tất cả các node Cassandra đều `UN` hoặc nếu liveness cũng gọi Cassandra, sự cố ngắn có thể khiến pod không ready hoặc bị restart hàng loạt.
+If readiness requires every Cassandra node to be `UN` or liveness also calls Cassandra, a brief blip can render pods unready or trigger mass restarts.
 
-- Xem lại tiêu chí readiness theo **khả năng phục vụ của ứng dụng**, không cứng nhắc đòi mọi node tuyệt đối khỏe.
-- Chỉ dùng liveness cho lỗi mà restart ứng dụng có khả năng khắc phục.
-- Hiệu chỉnh startup/readiness thresholds theo thời gian hồi phục đã quan sát, tránh probe quá dày.
+- Re-evaluate readiness criteria around **application serving capacity** rather than rigidly requiring every node to be 100% healthy.
+- Reserve liveness strictly for failures that restarting the app can cure.
+- Tune startup/readiness thresholds to observed recovery times and avoid overly aggressive probe intervals.
 
-## 13. Kiểm tra theo môi trường development, staging và production
+## 13. Checking by Environment: Development, Staging, and Production
 
-| Môi trường | Mục tiêu kiểm tra | Độ sâu hợp lý |
+| Environment | Check Goal | Appropriate Depth |
 | --- | --- | --- |
-| **Local development** | Developer truy cập được Cassandra và schema mẫu | Docker/service sẵn sàng, cqlsh, query mẫu |
-| **CI / integration test** | Ứng dụng khởi tạo và thực thi repository với keyspace test | Đợi service CQL, tạo schema qua test setup, chạy integration query |
-| **Staging** | Cấu hình gần production đúng, CL và mapping phù hợp | Check multi-node/DC nếu có, quyền app, migration, latency và tải đại diện |
-| **Production pre-deploy** | Cluster ổn định, schema/role/route đúng trước rollout | Runbook, schema agreement, CQL với role app, dashboard và cảnh báo |
-| **Production runtime** | Instance có thể tiếp tục nhận request | Readiness/liveness rõ ràng, metric và giám sát liên tục |
+| **Local development** | Developer can reach Cassandra and sample schema | Docker/service up, cqlsh, sample query |
+| **CI / integration test** | App initializes and runs repositories against test keyspace | Wait for CQL service, init schema via test setup, run integration queries |
+| **Staging** | Production-like config, valid CL and mappings | Multi-node/DC checks if applicable, app permissions, migrations, latency, representative load |
+| **Production pre-deploy** | Cluster stable, schema/role/routing verified before rollout | Runbook, schema agreement, CQL with app role, dashboards and alerts |
+| **Production runtime** | Instance can continue accepting requests | Clear readiness/liveness, continuous metrics and monitoring |
 
-Mỗi môi trường có topology, RF và mức chịu lỗi khác nhau. Một bài test chạy tốt trên Cassandra một node ở local **không xác minh** khả năng vận hành `LOCAL_QUORUM` của production ba node hoặc định tuyến theo nhiều DC.
+Each environment differs in topology, RF, and fault tolerance. A test passing on a single-node local Cassandra **does not verify** `LOCAL_QUORUM` behavior on a three-node production cluster or multi-DC routing.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Phân biệt các tín hiệu readiness
+### Exercise 1 — Distinguishing Readiness Signals
 
-Một node `UN`, TCP 9042 kết nối được, `SELECT release_version FROM system.local` thành công. Tuy nhiên `SELECT` trên bảng đơn hàng bị `Unauthorized`.
+A node is `UN`, TCP 9042 connects, and `SELECT release_version FROM system.local` succeeds. However, `SELECT` on the orders table throws `Unauthorized`.
 
-**Câu hỏi:** Cassandra node có đang chạy không? Ứng dụng đã đủ sẵn sàng để nhận request đơn hàng chưa?
+**Question:** Is the Cassandra node running? Is the application ready to serve order requests?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Node có dấu hiệu đang hoạt động và có thể xử lý CQL metadata, nhưng **ứng dụng chưa sẵn sàng phục vụ đường đọc đơn hàng** vì quyền trên bảng chưa đúng. Cần kiểm tra role app, grants, keyspace và query bảng thật trước khi mở traffic.
+The node shows signs of being active and able to serve CQL metadata, yet **the application is not ready to serve the order read path** because table permissions are incorrect. Check the app role, grants, keyspace, and query the real table before opening traffic.
 
 </details>
 
-### Bài 2 — Tính điều kiện quorum
+### Exercise 2 — Computing Quorum Conditions
 
-Keyspace cấu hình `NetworkTopologyStrategy` với `dc_hcm: 3`, `dc_hn: 3`. Ứng dụng đặt `local-datacenter: dc_hcm` và đọc bằng `LOCAL_QUORUM`.
+A keyspace uses `NetworkTopologyStrategy` with `dc_hcm: 3`, `dc_hn: 3`. The app sets `local-datacenter: dc_hcm` and reads with `LOCAL_QUORUM`.
 
-**Câu hỏi:** Khi HCM chỉ còn một replica của partition khả dụng, nhưng HN vẫn khỏe, truy vấn có đáp ứng CL không?
+**Question:** When HCM only has one available replica for a partition while HN remains healthy, does the query satisfy CL?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-Không. `LOCAL_QUORUM` tại HCM cần ít nhất **hai trong ba replica cục bộ** của partition. Replica ở HN không được tính thay cho quorum HCM. Nếu nghiệp vụ cần chịu mất cả DC, phải thiết kế chính sách chuyển hướng client và consistency phù hợp từ trước.
+No. `LOCAL_QUORUM` in HCM requires at least **two of the three local replicas** for the partition. Replicas in HN do not count toward HCM's local quorum. If the business must survive losing an entire DC, design client failover routing and consistency policies beforehand.
 
 </details>
 
-### Bài 3 — Chọn probe đúng
+### Exercise 3 — Choosing the Right Probes
 
-Bạn có ba đề xuất:
+You have three proposals:
 
-1. Liveness thực hiện một `SELECT` Cassandra mỗi hai giây; khi DB lỗi thì restart pod.
-2. Readiness dùng health contributor Cassandra, liveness chỉ kiểm tra trạng thái process, có metric theo dõi query thật.
-3. Mỗi lần readiness gọi `SELECT * FROM orders_ks.orders_by_id` không có partition key để “kiểm tra nhiều dữ liệu”.
+1. Liveness runs a Cassandra `SELECT` every two seconds; restart the pod whenever the DB fails.
+2. Readiness uses the Cassandra health contributor, liveness only checks process state, and real queries have metrics.
+3. Every readiness check calls `SELECT * FROM orders_ks.orders_by_id` without a partition key to "verify plenty of data."
 
-**Câu hỏi:** Đề xuất nào thích hợp nhất làm điểm khởi đầu, và cần bổ sung điều gì?
+**Question:** Which proposal is the best starting point, and what should be added?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-**Đề xuất 2** là điểm khởi đầu phù hợp hơn. Cần xác minh health contributor hoạt động và readiness có phản ánh đúng yêu cầu nghiệp vụ. Với dịch vụ cần kiểm tra bảng/CL cụ thể, bổ sung phép query nhẹ có partition key, chạy với role ứng dụng. Không nên cho liveness phụ thuộc trực tiếp Cassandra hoặc chạy truy vấn quét lớn làm health check.
+**Proposal 2** is the best starting point. Verify that the health contributor works and readiness accurately reflects business requirements. For services needing specific table/CL checks, add a lightweight partition-key query executed under the application role. Avoid making liveness depend directly on Cassandra or running full-scan queries as health checks.
 
 </details>
 
-### Bài 4 — Thiết kế checklist deploy
+### Exercise 4 — Designing a Deploy Checklist
 
-Tình huống: ứng dụng mới dùng Spring Data Cassandra, truy vấn danh sách đơn hàng qua repository, phân trang và dùng `LOCAL_QUORUM`. Sau deploy, một số pod không ready.
+Scenario: a new app uses Spring Data Cassandra, queries order lists via repository with paging, and uses `LOCAL_QUORUM`. After deployment, some pods stay unready.
 
-Hãy liệt kê thứ tự kiểm tra.
+List the diagnostic order.
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested Answer</summary>
 
-1. Đọc readiness/Actuator và log lỗi khởi tạo session/driver.
-2. Xác minh pod truy cập DNS/port/TLS của contact points.
-3. Kiểm tra `local-datacenter`, trạng thái node/replica trong local DC và RF.
-4. Thử `cqlsh` bằng role ứng dụng qua đường mạng tương đương.
-5. Xác minh keyspace, bảng, partition key và quyền.
-6. Chạy truy vấn đại diện theo `LOCAL_QUORUM`; kiểm tra timeout/unavailable.
-7. Kiểm tra cấu hình paging và câu query thật của repository; không dùng filtering/sort không phù hợp schema.
-8. Điều chỉnh readiness hoặc rollout theo kết quả, tránh tự động tăng timeout hoặc giảm CL mà không đánh giá nghiệp vụ.
+1. Check readiness/Actuator output and session/driver initialization error logs.
+2. Verify pods can reach DNS/port/TLS for contact points.
+3. Check `local-datacenter`, node/replica status in local DC, and RF.
+4. Test `cqlsh` using the application role over an equivalent network path.
+5. Verify keyspace, table, partition keys, and privileges.
+6. Run a representative query at `LOCAL_QUORUM`; check timeouts/unavailable errors.
+7. Check paging configuration and actual repository queries; avoid schema-incompatible filtering/sorting.
+8. Adjust readiness or rollout based on findings; avoid blindly raising timeouts or lowering CL without business sign-off.
 
 </details>
 
-## 15. Checklist trước khi cho ứng dụng nhận traffic
+## 15. Pre-Traffic Checklist
 
-- [ ] Đã xác định đúng địa chỉ, DNS, cổng native transport và đường mạng từ ứng dụng.
-- [ ] Đã kiểm tra trạng thái node/DC/rack và hiểu giới hạn của trạng thái `UN`.
-- [ ] TLS và authentication hoạt động với account ứng dụng.
-- [ ] `spring.cassandra.local-datacenter` khớp tên DC thật; contact points có thể truy cập.
-- [ ] Keyspace, replication strategy và RF phù hợp với topology.
-- [ ] Bảng/cột/khóa được kiểm tra sau migration, không còn thay đổi schema chưa hoàn tất.
-- [ ] Entity mapping, repository và `CassandraTemplate` trỏ đúng keyspace/bảng/CQL.
-- [ ] Đã kiểm tra một truy vấn thật có partition key với CL theo yêu cầu nghiệp vụ.
-- [ ] Nếu cần ghi, đã có chính sách kiểm tra quyền ghi an toàn; không dùng bản ghi thật để làm health test.
-- [ ] Có chiến lược phân trang, timeout và giới hạn tải cho các query dài.
-- [ ] Startup preflight, readiness và liveness có vai trò tách biệt.
-- [ ] Readiness phản ánh khả năng phục vụ thực tế và không tự tạo tải lớn lên Cassandra.
-- [ ] Có metric, alert và runbook cho lỗi kết nối, `Unavailable`, `ReadTimeout`, `WriteTimeout`.
-- [ ] Đã thử tình huống một node lỗi, Cassandra khởi động chậm và mất kết nối sau startup theo phạm vi môi trường cho phép.
+- [ ] Verified exact address, DNS, native transport port, and network path from the app.
+- [ ] Checked node/DC/rack status and understood the limits of `UN` status.
+- [ ] TLS and authentication work with the application account.
+- [ ] `spring.cassandra.local-datacenter` matches the real DC name; contact points are reachable.
+- [ ] Keyspace, replication strategy, and RF align with topology.
+- [ ] Tables/columns/keys verified post-migration with no pending schema changes.
+- [ ] Entity mapping, repositories, and `CassandraTemplate` target the right keyspace/table/CQL.
+- [ ] Tested a real partition-key query at the business-required CL.
+- [ ] If writes are needed, a safe write-permission check exists; real records are never used as health probes.
+- [ ] Paging strategy, timeouts, and load limits are in place for large queries.
+- [ ] Startup preflight, readiness, and liveness have distinct roles.
+- [ ] Readiness reflects true serving capacity without placing heavy load on Cassandra.
+- [ ] Metrics, alerts, and runbooks cover connection failures, `Unavailable`, `ReadTimeout`, and `WriteTimeout`.
+- [ ] Tested single-node failure, slow Cassandra startup, and post-startup disconnects within environment scope.
 
-**Ghi nhớ:** Một node Cassandra có thể **Up/Normal** mà ứng dụng vẫn chưa thể chạy truy vấn của mình. Hãy kiểm tra dần từ mạng và CQL đến schema, quyền, partition key, replication/consistency và query nghiệp vụ. Sau cùng, dùng readiness để điều khiển thời điểm instance được phép nhận traffic, đồng thời giữ cơ chế phục hồi khi Cassandra tạm thời suy giảm hoặc khởi động lại.
+**Remember:** A Cassandra node can be **Up/Normal** while the application still cannot run its queries. Check progressively from networking and CQL to schema, permissions, partition keys, replication/consistency, and business queries. Finally, use readiness to control when an instance accepts traffic, while preserving graceful recovery when Cassandra temporarily degrades or restarts.

@@ -1,30 +1,30 @@
-# Tên cổng và cấu hình ưu tiên cổng
+# Port names and port-priority configuration
 
-> Chương: ServiceInstance và cổng  
+> Chapter: ServiceInstance and Ports  
 > Module: SPRING_CLOUD_KUBERNETES
 
-Một Service Kubernetes có thể công bố đồng thời API nghiệp vụ, cổng quản trị và cổng dùng giao thức khác. Trong khi đó, mỗi `ServiceInstance` có một giá trị `getPort()`. DiscoveryClient phải chọn cổng nào để caller sử dụng; tìm đúng Pod nhưng chọn nhầm cổng vẫn có thể khiến ứng dụng nhận lỗi hoặc gọi vào một API khác.
+A Kubernetes Service can expose a business API, a management port, and a port for another protocol simultaneously. Meanwhile, each `ServiceInstance` carries a single `getPort()` value. `DiscoveryClient` must decide which port the caller will use; finding the right Pod while picking the wrong port can still cause the application to fail or call a different API.
 
-Bài này giải thích cách đặt tên cổng, quan hệ giữa tên cổng Service và tên cổng Pod, cùng cấu hình `primary-port-name` của Spring Cloud Kubernetes. Ví dụ xuyên suốt là ứng dụng `orders` khám phá `catalog` trong namespace `port-priority-lab`, với cổng API và cổng quản trị tách biệt.
+This lesson explains port naming, the relationship between Service port names and Pod port names, and Spring Cloud Kubernetes's `primary-port-name` configuration. The running example features the `orders` application discovering `catalog` in the `port-priority-lab` namespace, with the API port and management port separated.
 
-## 1. Mục tiêu và điều kiện của ví dụ
+## 1. Objectives and example prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng `name`, `port` và `targetPort` trong Service.
-- Chọn tên phù hợp cho `spring.cloud.kubernetes.discovery.primary-port-name`.
-- Giải thích thứ tự ưu tiên giữa nhãn Service và cấu hình discovery của caller.
-- Nhận diện trường hợp chỉ có một cổng, không có cổng hoặc tên ưu tiên không tồn tại.
-- Phân biệt lựa chọn cổng với lựa chọn giao thức HTTP/HTTPS.
-- Quan sát cổng thực tế trong ServiceInstance trước khi đưa cấu hình vào đường gọi nghiệp vụ.
+- Read `name`, `port`, and `targetPort` accurately in a Service.
+- Choose the appropriate name for `spring.cloud.kubernetes.discovery.primary-port-name`.
+- Explain the precedence order between a Service label and the caller's discovery configuration.
+- Recognize cases with only one port, no ports, or a nonexistent preferred name.
+- Distinguish port selection from HTTP/HTTPS protocol selection.
+- Inspect the actual port in `ServiceInstance` before wiring the configuration into a business call path.
 
-Ví dụ sử dụng Java 17 trở lên, một bộ Spring Boot/Spring Cloud tương thích do BOM của dự án quản lý và Kubernetes có EndpointSlice API `discovery.k8s.io/v1`. Phần lab dùng Fabric8 DiscoveryClient đọc trực tiếp Kubernetes API; không trộn thêm Kubernetes Java Client hoặc HTTP DiscoveryClient vào cùng cấu hình.
+The examples use Java 17 or later, a compatible Spring Boot/Spring Cloud set managed by the project BOM, and Kubernetes with the EndpointSlice API `discovery.k8s.io/v1`. The lab uses Fabric8 `DiscoveryClient` reading the Kubernetes API directly; do not mix in Kubernetes Java Client or HTTP DiscoveryClient in the same configuration.
 
-Các manifest, mã Java và kết quả bên dưới là hướng dẫn thực hành. IP, số cổng và kết quả kỳ vọng được dùng để giải thích cơ chế, không phải báo cáo một lần chạy cluster đã được kiểm chứng.
+The manifests, Java code, and outputs below are hands-on guides. IPs, port numbers, and expected results are used to explain the mechanism, not as a verified report from a real cluster run.
 
-## 2. Ba nơi có tên cổng cần phân biệt
+## 2. Three places where port names must be distinguished
 
-Xét một Service có hai cổng:
+Consider a Service with two ports:
 
 ```yaml
 apiVersion: v1
@@ -44,7 +44,7 @@ spec:
       targetPort: http-admin
 ```
 
-Pod được chọn có phần khai báo:
+The selected Pod has the declaration:
 
 ```yaml
 ports:
@@ -54,35 +54,35 @@ ports:
     containerPort: 9090
 ```
 
-Các trường có vai trò khác nhau:
+The fields play different roles:
 
-| Trường | Giá trị trong ví dụ | Ý nghĩa |
+| Field | Value in Example | Meaning |
 | --- | --- | --- |
-| `Service.spec.ports[].name` | `api` | Tên cổng trong Service |
-| `Service.spec.ports[].port` | 80 | Cổng mà Service công bố |
-| `Service.spec.ports[].targetPort` | `http-app` | Tham chiếu tới cổng có tên trên Pod |
-| `Pod.spec.containers[].ports[].name` | `http-app` | Tên cổng trong Pod |
-| `containerPort` | 8080 | Số cổng backend được mô tả |
+| `Service.spec.ports[].name` | `api` | Port name in the Service |
+| `Service.spec.ports[].port` | 80 | Port exposed by the Service |
+| `Service.spec.ports[].targetPort` | `http-app` | Reference to a named port on the Pod |
+| `Pod.spec.containers[].ports[].name` | `http-app` | Port name in the Pod |
+| `containerPort` | 8080 | Described backend port number |
 
-Ở đây, `api` và `http-app` không cần giống nhau. `targetPort: http-app` mới là phần liên kết Service tới cổng Pod có tên `http-app`. Nếu `targetPort` là số, Kubernetes dùng số đó; nếu bỏ qua, giá trị cổng đích được lấy theo cổng Service. Xem [hợp đồng ServicePort của Kubernetes](https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/).
+Here, `api` and `http-app` do not need to be identical. `targetPort: http-app` is what links the Service to the Pod port named `http-app`. If `targetPort` is a number, Kubernetes uses that number; if omitted, the target port defaults to the Service port. See the [Kubernetes ServicePort contract](https://kubernetes.io/docs/reference/kubernetes-api/core/service-v1/).
 
-Khai báo `containerPort: 8080` không tự mở socket hoặc đổi cấu hình tiến trình. Ứng dụng vẫn phải thực sự lắng nghe trên cổng 8080.
+Declaring `containerPort: 8080` does not open a socket or change process configuration automatically. The application must still actually listen on port 8080.
 
-### 2.1. Quy tắc đặt tên
+### 2.1. Naming rules
 
-Khi Service có nhiều cổng, mỗi cổng phải có tên để phân biệt. Tên cổng Service phải duy nhất trong Service và hợp lệ theo quy tắc Kubernetes; ví dụ `api`, `management`, `http`, `https`. Dùng chữ thường, chữ số và dấu gạch ngang; tránh dấu gạch dưới hoặc khoảng trắng. Xem [Service nhiều cổng](https://kubernetes.io/docs/concepts/services-networking/service/#multi-port-services).
+When a Service has multiple ports, each port must have a name to distinguish it. Service port names must be unique within the Service and valid under Kubernetes rules; for example, `api`, `management`, `http`, `https`. Use lowercase letters, digits, and hyphens; avoid underscores or spaces. See [multi-port Services](https://kubernetes.io/docs/concepts/services-networking/service/#multi-port-services).
 
-Tên cổng trên Pod cũng có ràng buộc riêng theo `IANA_SVC_NAME` và phải duy nhất trong Pod. Không coi quy tắc kiểm tra tên ServicePort và ContainerPort là hoàn toàn giống nhau. Các tên ngắn như `http-app` và `http-admin` trong ví dụ phù hợp cho việc tham chiếu. Xem [ContainerPort trong API Pod](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
+Port names on Pods also have their own constraints following `IANA_SVC_NAME` and must be unique within the Pod. Do not assume the validation rules for `ServicePort` and `ContainerPort` names are completely identical. Short names like `http-app` and `http-admin` in the example work well for referencing. See [ContainerPort in the Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
 
-### 2.2. Tên có vai trò ngữ nghĩa nhưng không tự cấu hình giao thức
+### 2.2. Names convey semantics but do not configure protocols
 
-Đặt tên cổng là `http` không biến một tiến trình TCP bất kỳ thành HTTP. Đặt tên `https` không tự bật TLS. Tên cổng giúp công cụ và thư viện diễn giải ý định; tiến trình backend, chính sách mạng và HTTP client vẫn phải được cấu hình tương ứng.
+Naming a port `http` does not turn an arbitrary TCP process into HTTP. Naming it `https` does not enable TLS automatically. Port names help tools and libraries interpret intent; the backend process, network policies, and HTTP clients must still be configured accordingly.
 
-Tương tự, `protocol: TCP` mô tả giao thức vận chuyển. Nó chưa trả lời cổng đó phục vụ HTTP thuần, HTTPS, gRPC hay một giao thức TCP khác.
+Similarly, `protocol: TCP` describes the transport protocol. It does not specify whether that port serves plain HTTP, HTTPS, gRPC, or another TCP-based protocol.
 
-## 3. DiscoveryClient nhìn thấy tên và số cổng nào?
+## 3. Which port names and numbers does DiscoveryClient see?
 
-Với Service có selector, Kubernetes quản lý dữ liệu endpoint cho các Pod phù hợp. Một phần EndpointSlice của ví dụ có thể là:
+For a Service with a selector, Kubernetes manages endpoint data for matching Pods. An EndpointSlice excerpt for the example might be:
 
 ```yaml
 metadata:
@@ -103,47 +103,47 @@ endpoints:
       ready: true
 ```
 
-Đây là dữ liệu minh họa để đọc, không phải manifest cần tự áp vào EndpointSlice do controller quản lý.
+This is illustrative data to read, not a manifest to apply manually to controller-managed EndpointSlices.
 
-Điểm cần chú ý:
+Key points to notice:
 
-- Tên cổng endpoint là `api` và `management`, tương ứng cổng Service.
-- Số cổng endpoint là 8080 và 9090, tương ứng backend.
-- Tên `http-app` giúp Kubernetes phân giải `targetPort` nhưng không trở thành tên `api` trong bảng cấu hình ưu tiên của caller.
+- The endpoint port names are `api` and `management`, matching the Service ports.
+- The endpoint port numbers are 8080 and 9090, matching the backend.
+- The name `http-app` helps Kubernetes resolve `targetPort` but does not become the name `api` in the caller's port-priority configuration.
 
-Đường ánh xạ có thể hình dung như sau:
+The mapping flow can be pictured as follows:
 
 ```mermaid
 flowchart LR
     A["Service: name api, port 80"] --> B["targetPort http-app"]
     B --> C["Pod: http-app = 8080"]
     C --> D["Endpoint: api = 8080"]
-    D --> E["Discovery chọn api"]
+    D --> E["Discovery selects api"]
     E --> F["ServiceInstance: Pod IP, port 8080"]
 ```
 
-Vì vậy, khi muốn chọn API của ví dụ, cấu hình đúng là:
+Therefore, when you want to select the API in this example, the right configuration is:
 
 ```properties
 spring.cloud.kubernetes.discovery.primary-port-name=api
 ```
 
-Cấu hình `primary-port-name=http-app` sẽ không tìm được tên đó trong bảng cổng endpoint minh họa. Cấu hình này có thể bị che bởi lựa chọn dự phòng, nên việc ứng dụng vẫn khởi động chưa chứng minh đã chọn đúng cổng.
+Setting `primary-port-name=http-app` will not find that name in the illustrative endpoint port table. This misconfiguration can be masked by fallback selection, so the application starting cleanly does not prove the right port was selected.
 
-Một Service có thể tạo nhiều EndpointSlice. Khi các Pod phân giải cùng tên cổng đích ra các số khác nhau, Kubernetes có thể nhóm chúng vào các slice khác nhau. Khi đối chiếu discovery, phải đọc đủ các slice và kiểm tra khả năng xử lý của đúng phiên bản client. Xem [cổng và cách phân chia EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+A Service can generate multiple EndpointSlices. When Pods resolve the same target port name to different numbers, Kubernetes can group them into separate slices. When cross-checking discovery, read all slices and verify how your exact client version handles them. See [EndpointSlice ports and splitting](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-## 4. Cấu hình cổng ưu tiên trong Spring Cloud Kubernetes
+## 4. Port-priority configuration in Spring Cloud Kubernetes
 
-Có hai nơi cấu hình thường gặp cho đường discovery:
+There are two common configuration locations for the discovery path:
 
-| Cấu hình | Nơi đặt | Phạm vi diễn đạt |
+| Configuration | Location | Scope Expressed |
 | --- | --- | --- |
-| Nhãn `primary-port-name` | `metadata.labels` của Service | Cổng ưu tiên của Service đó |
-| `spring.cloud.kubernetes.discovery.primary-port-name` | Cấu hình ứng dụng thực hiện discovery | Tên ưu tiên chung cho discovery của ứng dụng |
+| `primary-port-name` label | Service `metadata.labels` | Preferred port of that specific Service |
+| `spring.cloud.kubernetes.discovery.primary-port-name` | Configuration of the app performing discovery | Global preferred name for that app's discovery |
 
-### 4.1. Thuộc tính trong caller
+### 4.1. Property on the caller
 
-Trong `orders`:
+In `orders`:
 
 ```yaml
 spring:
@@ -153,25 +153,25 @@ spring:
         primary-port-name: api
 ```
 
-Giá trị là tên cổng, không phải số cổng, địa chỉ, URL hoặc path:
+The value is a port name, not a port number, address, URL, or path:
 
 ```text
-Đúng với ví dụ: api
+Correct for the example: api
 
-Không diễn đạt đúng tên cổng cần chọn:
+Does not correctly express the port name to select:
 8080
 http://catalog
 /api/products
 http-app
 ```
 
-`http-app` vẫn có thể là một tên hợp lệ ở nơi khác; nó không phải khóa cổng endpoint của Service trong ví dụ này.
+`http-app` can still be a valid name elsewhere; it is not the Service endpoint port key in this example.
 
-Thuộc tính `primary-port-name` không khai báo một danh sách ưu tiên kiểu `api,management`. Một chuỗi như vậy không có nghĩa “thử api rồi thử management”; nó không phải cơ chế thiết lập chuỗi fallback tùy ý.
+The `primary-port-name` property does not accept a priority list such as `api,management`. Such a string does not mean "try api then try management"; it is not a mechanism for defining an arbitrary fallback chain.
 
-### 4.2. Nhãn trên Service
+### 4.2. Label on the Service
 
-Service có thể chỉ định:
+A Service can specify:
 
 ```yaml
 metadata:
@@ -181,13 +181,13 @@ metadata:
     primary-port-name: api
 ```
 
-Đặt nhãn ở Service. Đặt cùng nhãn đó trong `spec.template.metadata.labels` của Deployment chỉ gắn nó lên Pod; điều đó không tương đương với nhãn Service mà thuật toán chọn cổng đọc.
+Place the label on the Service. Putting that same label under the Deployment's `spec.template.metadata.labels` attaches it only to Pods; that is not equivalent to the Service label read by the port-selection algorithm.
 
-Kubernetes chấp nhận nhãn như metadata nhưng bản thân nhãn này không thay đổi `port`, `targetPort` hoặc cách kube-proxy chuyển tiếp lưu lượng. Spring Cloud Kubernetes mới là thành phần diễn giải nó cho lựa chọn cổng.
+Kubernetes accepts the label as metadata, yet the label itself does not alter `port`, `targetPort`, or how kube-proxy forwards traffic. Spring Cloud Kubernetes is the component that interprets it for port selection.
 
-### 4.3. Nhãn Service được ưu tiên hơn thuộc tính caller
+### 4.3. Service label takes precedence over caller property
 
-Nếu Service có:
+If the Service has:
 
 ```yaml
 metadata:
@@ -195,82 +195,82 @@ metadata:
     primary-port-name: management
 ```
 
-trong khi caller có:
+while the caller has:
 
 ```properties
 spring.cloud.kubernetes.discovery.primary-port-name=api
 ```
 
-thì tên ưu tiên ở đường discovery này là `management`. Với dữ liệu ví dụ, ServiceInstance sẽ dùng cổng backend 9090 sau khi thay đổi đã được discovery quan sát.
+then the preferred name on this discovery path is `management`. With the example data, `ServiceInstance` will use backend port 9090 once discovery observes the change.
 
-Tài liệu Spring Cloud Kubernetes mô tả lựa chọn qua nhãn Service trước thuộc tính chung, rồi đến quy ước tên và lựa chọn dự phòng. Xem [lựa chọn cổng trong DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+The Spring Cloud Kubernetes documentation describes selecting via the Service label before the global property, followed by conventional names and fallback selection. See [port selection in DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Đây là ưu tiên giữa hai nguồn dữ liệu trong thuật toán discovery. Nó khác với thứ tự nguồn cấu hình của Spring Boot, chẳng hạn command line và biến môi trường, vốn quyết định giá trị cuối cùng của cùng một thuộc tính ứng dụng.
+This is precedence between two data sources within the discovery algorithm. It differs from Spring Boot's property source hierarchy—such as command-line arguments versus environment variables—which resolves the final value of a single application property.
 
-## 5. Hiểu chính xác các nhánh lựa chọn
+## 5. Understanding the selection branches accurately
 
-Không nên nhớ thuật toán dưới dạng “cứ cấu hình primary-port-name là luôn được cổng đó”. Số lượng cổng và việc tên có tồn tại đều ảnh hưởng kết quả.
+Do not memorize the algorithm as "setting `primary-port-name` always gives you that port." Both the number of ports and whether the name exists affect the outcome.
 
-Sơ đồ logic rút gọn của triển khai được tham chiếu:
+Simplified logic diagram of the referenced implementation:
 
 ```text
-Không có cổng                -> giá trị port đặc biệt, ví dụ 0
-Chỉ có một cổng              -> dùng cổng duy nhất
+No ports                   -> special port value, e.g., 0
+Only one port              -> use the sole port
 
-Có nhiều cổng:
-    tên ưu tiên = nhãn Service nếu có, nếu không thì thuộc tính discovery
-    tìm thấy tên ưu tiên    -> dùng cổng mang tên đó
-    có tên https            -> dùng https
-    có tên http             -> dùng http
-    còn lại                 -> lấy một phần tử theo thứ tự dữ liệu nội bộ
+Multiple ports:
+    preferred name = Service label if present, otherwise discovery property
+    preferred name found   -> use the port with that name
+    https name exists      -> use https
+    http name exists       -> use http
+    otherwise              -> take an element according to internal data order
 ```
 
-Trong mã nguồn được tham chiếu, sau khi chọn tên ưu tiên từ nhãn hoặc thuộc tính, nếu không tìm thấy tên đó thì thuật toán chuyển sang `https` rồi `http`. Nó không có bước quay lại thử thuộc tính chung khi nhãn đã được chọn nhưng không khớp. Xem [DiscoveryClientUtils và thứ tự chọn cổng](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java).
+In the referenced source code, once the preferred name is chosen from the label or property, if that name is not found, the algorithm moves on to `https` and then `http`. It does not fall back to trying the global property when a Service label was selected but did not match. See [DiscoveryClientUtils and port selection order](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DiscoveryClientUtils.java).
 
-Chi tiết triển khai có thể thay đổi theo phiên bản. Các kết quả bên dưới là suy ra từ luồng lựa chọn này, với giả định đang dùng đường discovery endpoint tương ứng.
+Implementation details can vary across versions. The outcomes below are derived from this selection flow, assuming the corresponding endpoint discovery path is used.
 
-### 5.1. Bảng tình huống
+### 5.1. Scenario table
 
-| Các tên cổng hiện có | Nhãn Service | Thuộc tính caller | Kết quả cần dự kiến |
+| Available Port Names | Service Label | Caller Property | Expected Outcome |
 | --- | --- | --- | --- |
-| `api`, `management` | Không có | `api` | Chọn `api` |
-| `api`, `management` | `management` | `api` | Chọn `management` |
-| `https`, `http` | Không có | Không có | Chọn `https` theo quy ước |
-| `https`, `http` | Không có | `http` | Chọn `http` |
-| `api`, `http` | `missing` | `api` | Không dùng lại `api` từ thuộc tính; chuyển tới `http` |
-| `api`, `management` | `missing` | `api` | Không có tên quy ước; rơi vào phần tử dự phòng |
-| Chỉ `management` | Không có | `api` | Dùng cổng duy nhất |
-| Không có cổng | Bất kỳ | Bất kỳ | Không có đích cổng nghiệp vụ hợp lệ để mặc định sử dụng |
+| `api`, `management` | Absent | `api` | Selects `api` |
+| `api`, `management` | `management` | `api` | Selects `management` |
+| `https`, `http` | Absent | Absent | Selects `https` by convention |
+| `https`, `http` | Absent | `http` | Selects `http` |
+| `api`, `http` | `missing` | `api` | Does not retry `api` from property; moves to `http` |
+| `api`, `management` | `missing` | `api` | No conventional name; falls into fallback element |
+| Only `management` | Absent | `api` | Uses the single port |
+| No ports | Any | Any | No valid business port target for default use |
 
-Trong hai hàng có `missing`, cấu hình không tự trở thành đúng chỉ vì thư viện trả một số cổng.
+In the two rows with `missing`, the configuration does not become valid just because the library still returns a port number.
 
-### 5.2. Cấu hình ưu tiên không phải điều kiện bắt buộc
+### 5.2. Priority configuration is not a strict filter
 
-Trường hợp chỉ có cổng `management` nhưng caller cấu hình `api` là một ví dụ quan trọng: tùy luồng triển khai, cổng duy nhất vẫn được chọn.
+The case where only the `management` port exists while the caller configures `api` is an important example: depending on the implementation branch, the sole port can still be chosen.
 
-Nếu yêu cầu nghiệp vụ là “chỉ được gọi API, tuyệt đối không dùng cổng khác”, chỉ đặt tên ưu tiên chưa đủ để biểu đạt ràng buộc đó. Cần thêm cách kiểm tra cấu hình/kết quả discovery phù hợp hoặc tách Service để chỉ công bố nhóm cổng mong muốn.
+If the business requirement is "only call API, never use any other port," setting a preferred name alone is insufficient to enforce that constraint. Add appropriate validation of the configuration/discovery result or split Services so only the desired port group is exposed.
 
-### 5.3. Không dựa vào phần tử đầu tiên
+### 5.3. Do not rely on the first element
 
-“Phần tử đầu tiên” trong fallback không phải hợp đồng ổn định để chọn API nghiệp vụ. Thứ tự có thể chịu ảnh hưởng của cách dữ liệu được thu thập và tổ chức trong thư viện.
+"First element" in fallback is not a stable contract for picking a business API. Ordering can be influenced by how data is collected and stored inside the library.
 
-Việc viết `api` trước `management` trong manifest không phải giải pháp cho một tên ưu tiên đang sai. Hãy sửa tên được chọn và xác minh kết quả.
+Writing `api` above `management` in the manifest is not a fix for a wrong preferred name. Fix the configured name and verify the result.
 
-### 5.4. Lỗi cấu hình có thể tồn tại âm thầm
+### 5.4. Misconfigurations can persist silently
 
-Giả sử bạn gõ `primary-port-name=ap1` thay vì `api`:
+Suppose you type `primary-port-name=ap1` instead of `api`:
 
-- Service có thêm cổng `http`: ứng dụng có thể vẫn chọn được một cổng bằng quy ước.
-- Service chỉ có `api` và `management`: ứng dụng có thể chọn một phần tử dự phòng.
-- Trong cả hai trường hợp, ứng dụng có thể khởi động bình thường.
+- If the Service also has an `http` port: the application may still select a port via convention.
+- If the Service only has `api` and `management`: the application may select a fallback element.
+- In both cases, the application can start up normally.
 
-Vì thế, cần kiểm tra `ServiceInstance.getPort()`, URI và API phản hồi. Không coi việc không xuất hiện exception lúc khởi động là bằng chứng cấu hình chọn cổng đúng.
+Therefore, inspect `ServiceInstance.getPort()`, the URI, and the responding API. Never treat the absence of startup exceptions as proof that port selection is configured properly.
 
-## 6. Chọn cổng và chọn HTTPS là hai bước khác nhau
+## 6. Port selection and HTTPS selection are two distinct steps
 
-Sau khi có cổng được chọn, Spring Cloud Kubernetes còn xác định có coi đích là secure hay không. Metadata `secured`, danh sách `known-secure-ports` và tên `https` có thể ảnh hưởng bước này theo triển khai. Xem [ServicePortSecureResolver](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/ServicePortSecureResolver.java).
+After a port is selected, Spring Cloud Kubernetes also determines whether to mark the target as secure. `secured` metadata, the `known-secure-ports` list, and the name `https` can influence this step depending on the implementation. See [ServicePortSecureResolver](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/ServicePortSecureResolver.java).
 
-Ví dụ một backend có hai cổng:
+For example, consider a backend with two ports:
 
 ```yaml
 ports:
@@ -282,24 +282,24 @@ ports:
     targetPort: 8443
 ```
 
-Muốn ưu tiên `api-tls` thì phải chọn tên đó. Việc thêm 8443 vào `known-secure-ports` chỉ giúp diễn giải một cổng đã chọn; nó không tự yêu cầu discovery chuyển từ `api` sang `api-tls`.
+To prefer `api-tls`, you must select that name. Adding 8443 to `known-secure-ports` only helps interpret an already selected port; it does not tell discovery to switch from `api` to `api-tls`.
 
-Ngược lại, nếu cổng tên `https` được chọn theo fallback nhưng backend chỉ phục vụ HTTP thuần, tên cổng có thể khiến URI dùng HTTPS và lời gọi thất bại ở TLS. Cần sửa sự không nhất quán giữa tên, giao thức thực và metadata.
+Conversely, if a port named `https` is selected via fallback while the backend only serves plain HTTP, the port name can cause the URI to use HTTPS and calls to fail during TLS. Fix any mismatch between port name, actual protocol, and metadata.
 
-Nếu Service có cả cổng quản trị HTTP và API HTTPS, nhãn `secured` ở cấp Service cũng cần được đánh giá theo cổng thực tế đang chọn. Không dùng một nhãn để bỏ qua việc kiểm tra giao thức của từng đường truy cập.
+If a Service has both an HTTP management port and an HTTPS API, a Service-level `secured` label must also be evaluated against the exact port being selected. Do not use a single label to skip protocol verification for each access path.
 
-## 7. Đừng nhầm với cấu hình cổng của LoadBalancer mode SERVICE
+## 7. Do not confuse with LoadBalancer port configuration in SERVICE mode
 
-Hai thuộc tính dưới đây không thay thế nhau:
+The following two properties do not replace each other:
 
-| Thuộc tính | Thành phần đọc | Ngữ cảnh chính |
+| Property | Component Reading It | Primary Context |
 | --- | --- | --- |
-| `spring.cloud.kubernetes.discovery.primary-port-name` | DiscoveryClient | Chọn cổng khi tạo instance từ discovery |
-| `spring.cloud.kubernetes.loadbalancer.port-name` | LoadBalancer riêng của Spring Cloud Kubernetes | Chọn cổng Service ở mode `SERVICE` |
+| `spring.cloud.kubernetes.discovery.primary-port-name` | DiscoveryClient | Selecting a port when building an instance from discovery |
+| `spring.cloud.kubernetes.loadbalancer.port-name` | Spring Cloud Kubernetes's own LoadBalancer | Selecting a Service port in `SERVICE` mode |
 
-Trong mode `POD` của starter LoadBalancer riêng, danh sách instance đi qua DiscoveryClient nên cấu hình discovery có liên quan. Trong mode `SERVICE`, thành phần này chọn đích theo Service và sử dụng cấu hình cổng riêng; mặc định tên là `http` theo tài liệu.
+In `POD` mode of the dedicated LoadBalancer starter, the instance list passes through `DiscoveryClient`, so discovery configuration is relevant. In `SERVICE` mode, that component targets the Service and uses its own port configuration; the default name is `http` per the documentation.
 
-Ví dụ riêng cho mode `SERVICE`:
+Dedicated example for `SERVICE` mode:
 
 ```yaml
 spring:
@@ -310,26 +310,26 @@ spring:
         port-name: api
 ```
 
-Với Service của bài, đường này chọn cổng Service 80. Đường discovery trực tiếp endpoint chọn `api` lại cho cổng backend 8080. Hai con số khác nhau có thể đều đúng vì host và đường kết nối khác nhau. Xem [các mode và chọn cổng của Kubernetes LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+With this lesson's Service, this path selects Service port 80. Direct endpoint discovery selecting `api` yields backend port 8080. Both different numbers can be valid because the hosts and connection paths differ. See [modes and port selection in Kubernetes LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Phần thực hành sau chỉ đọc DiscoveryClient, không yêu cầu cài starter LoadBalancer riêng. Không đưa cấu hình `loadbalancer.port-name` vào rồi kỳ vọng nó sửa kết quả của `discoveryClient.getInstances()`.
+The hands-on section below only reads `DiscoveryClient` and does not require installing the dedicated LoadBalancer starter. Do not add `loadbalancer.port-name` and expect it to change the output of `discoveryClient.getInstances()`.
 
-## 8. Chuẩn bị thí nghiệm
+## 8. Preparing the experiment
 
-### 8.1. Các thành phần cần có
+### 8.1. Required components
 
-Thí nghiệm gồm:
+The experiment includes:
 
-- Backend `catalog` phục vụ API trên 8080, Actuator trên 9090.
-- Service `catalog` có tên cổng `api` và `management` như mục 2.
-- Caller `orders` dùng Fabric8 DiscoveryClient để chụp cổng được chọn.
-- Namespace `port-priority-lab` và quyền đọc API trong namespace đó.
+- Backend `catalog` serving its API on 8080 and Actuator on 9090.
+- Service `catalog` with port names `api` and `management` as in section 2.
+- Caller `orders` using Fabric8 `DiscoveryClient` to capture the selected port.
+- Namespace `port-priority-lab` with API read permissions in that namespace.
 
-Backend cần starter web và Actuator của bộ Spring Boot đang dùng. Caller cần starter web và `spring-cloud-starter-kubernetes-fabric8` theo BOM tương thích. Việc chỉ quan sát discovery không cần thêm bộ cân bằng tải.
+The backend needs the web starter and Actuator from your Spring Boot stack. The caller needs the web starter and `spring-cloud-starter-kubernetes-fabric8` under a compatible BOM. Merely inspecting discovery does not require adding a load balancer.
 
-### 8.2. Backend catalog
+### 8.2. The catalog backend
 
-Cấu hình ứng dụng backend:
+Backend application configuration:
 
 ```yaml
 server:
@@ -348,7 +348,7 @@ management:
         enabled: true
 ```
 
-API nghiệp vụ đơn giản, đặt dưới package gốc của ứng dụng Spring Boot:
+Simple business API, placed under the root package of the Spring Boot application:
 
 ```java
 package example.catalog;
@@ -372,9 +372,9 @@ public class CatalogController {
 }
 ```
 
-Ứng dụng cần lớp chính `@SpringBootApplication` thông thường. Trong lab, API này nằm trên cổng 8080; cổng quản trị 9090 cung cấp health endpoint.
+The application needs a standard `@SpringBootApplication` main class. In the lab, this API runs on port 8080; management port 9090 provides the health endpoint.
 
-Thay `CATALOG_IMAGE` bằng image thực đã chứa ứng dụng:
+Replace `CATALOG_IMAGE` with an actual image containing the application:
 
 ```yaml
 apiVersion: apps/v1
@@ -409,13 +409,13 @@ spec:
             failureThreshold: 3
 ```
 
-Probe dùng `http-admin` vì đây là tên cổng Pod. Thuộc tính discovery lại dùng `api` vì đó là tên cổng endpoint/Service. Đây là hai phép tham chiếu khác nhau.
+The probe uses `http-admin` because that is the Pod port name. The discovery property uses `api` because that is the endpoint/Service port name. These are two different references.
 
-Nếu ứng dụng có security hoặc thay base path của Actuator, điều chỉnh probe cho khớp. Chỉ bật các đường quản trị cần cho môi trường thí nghiệm.
+If the application uses security or changes the Actuator base path, adjust the probe to match. Only enable the management routes required for the lab environment.
 
-### 8.3. Cấu hình caller orders
+### 8.3. Caller orders configuration
 
-Trong ứng dụng `orders`:
+In `orders`:
 
 ```yaml
 server:
@@ -440,9 +440,9 @@ spring:
           ports-prefix: "port."
 ```
 
-`primary-port-name` là tên ưu tiên; `metadata.add-ports` và `ports-prefix` chỉ phục vụ hiển thị metadata cổng. Việc bật metadata không tự chọn lại cổng. Xem [danh mục thuộc tính discovery](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+`primary-port-name` is the preferred name; `metadata.add-ports` and `ports-prefix` only display port metadata. Enabling metadata does not re-select the port. See the [discovery properties reference](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Bật profile `port-priority-lab` để sử dụng controller quan sát ở phần tiếp theo. Lớp chính có thể là:
+Enable the `port-priority-lab` profile to use the observation controller in the next section. The main class can be:
 
 ```java
 package example.orders;
@@ -461,11 +461,11 @@ public class OrdersApplication {
 }
 ```
 
-Với kiến trúc HTTP DiscoveryClient qua DiscoveryServer, cần tìm đúng phía tạo danh sách instance để cấu hình. Thuộc tính đặt ở caller HTTP không nên được mặc định là đã thay thuật toán chọn cổng trên server.
+In an HTTP DiscoveryClient architecture via DiscoveryServer, identify which side builds the instance list to configure it there. A property set on the HTTP caller should not be assumed to alter the port-selection algorithm on the server.
 
-### 8.4. Quyền đọc Kubernetes API
+### 8.4. Kubernetes API read permissions
 
-Ví dụ dùng ServiceAccount riêng:
+Example using a dedicated ServiceAccount:
 
 ```yaml
 apiVersion: v1
@@ -502,13 +502,13 @@ roleRef:
   name: orders-discovery-reader
 ```
 
-Deployment `orders` chạy trong namespace trên và dùng `serviceAccountName: orders-discovery`. Quyền Pod hỗ trợ các truy vấn của triển khai discovery; khi thay client hoặc tùy chọn metadata cần đối chiếu lại nhu cầu thực tế.
+Deployment `orders` runs in the namespace above and specifies `serviceAccountName: orders-discovery`. Pod permissions support the discovery implementation's queries; re-check actual requirements when switching clients or metadata options.
 
-Không cần quyền đọc Secret hoặc ConfigMap chỉ để lấy tên và số cổng từ discovery. Lỗi 403 khi đọc API phải được xử lý ở RBAC, không phải bằng cách đổi tên cổng ưu tiên.
+You do not need Secret or ConfigMap read permissions merely to obtain port names and numbers from discovery. A 403 error when reading the API must be fixed in RBAC, not by changing the preferred port name.
 
-## 9. Quan sát cổng đã chọn bằng Java
+## 9. Observing the selected port in Java
 
-Controller dưới đây không gọi backend; nó hiển thị kết quả discovery và các metadata cổng đã chọn lọc:
+The controller below does not call the backend; it displays the discovery result and filtered port metadata:
 
 ```java
 package example.orders;
@@ -572,7 +572,7 @@ public class PortSnapshotController {
 }
 ```
 
-Kết quả minh họa khi chọn `api`:
+Illustrative output when selecting `api`:
 
 ```json
 [
@@ -590,15 +590,15 @@ Kết quả minh họa khi chọn `api`:
 ]
 ```
 
-Metadata chứa nhiều cổng không có nghĩa LoadBalancer tự thử lần lượt tất cả. Cổng chính vẫn là `selectedPort` lấy từ `getPort()`.
+Metadata containing multiple ports does not mean LoadBalancer tries all of them sequentially. The primary port remains `selectedPort` obtained from `getPort()`.
 
-Trong các trường hợp nhiều nhóm endpoint có cổng khác nhau, cần đọc metadata cùng instance và dữ liệu endpoint tương ứng. Không lấy một bản đồ metadata tổng hợp bất kỳ rồi tự gán lại cổng cho mọi Pod.
+When multiple endpoint groups have different ports, read the metadata alongside the instance and corresponding endpoint data. Do not grab an arbitrary aggregated metadata map and assign ports manually to every Pod.
 
-## 10. Thực hành thay đổi cấu hình ưu tiên
+## 10. Hands-on: changing priority configuration
 
-Các lệnh dưới đây dùng PowerShell. Namespace, ứng dụng và Service phải được triển khai trước; Deployment `orders` phải chứa controller quan sát và bật đúng profile.
+The commands below use PowerShell. The namespace, applications, and Service must be deployed first; Deployment `orders` must include the observation controller and enable the right profile.
 
-### 10.1. Xác nhận dữ liệu nguồn
+### 10.1. Verifying source data
 
 ```powershell
 kubectl get service catalog -n port-priority-lab -o yaml
@@ -606,78 +606,78 @@ kubectl get pods -n port-priority-lab -l app=catalog -o wide
 kubectl get endpointslices -n port-priority-lab -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Đối chiếu rằng Service có hai tên `api`, `management` và dữ liệu endpoint có số cổng backend 8080, 9090. Nếu endpoint thiếu, giải quyết selector, tên `targetPort` hoặc readiness trước.
+Verify that the Service has the two names `api` and `management` and that endpoint data carries backend port numbers 8080 and 9090. If endpoints are missing, fix the selector, `targetPort` name, or readiness first.
 
-Không tự sửa EndpointSlice do controller quản lý để ép kết quả. Sửa khai báo Service, Pod hoặc tiến trình backend ở nguồn tạo ra dữ liệu.
+Do not manually edit controller-managed EndpointSlices to force a result. Fix the Service, Pod, or backend process declaration at the source generating the data.
 
-### 10.2. Đọc kết quả từ caller
+### 10.2. Reading the result from the caller
 
-Mở một cửa sổ port-forward:
+Open a port-forward window:
 
 ```powershell
 kubectl port-forward -n port-priority-lab deployment/orders 18081:8080
 ```
 
-Ở cửa sổ khác:
+In another window:
 
 ```powershell
 curl.exe -s http://127.0.0.1:18081/internal/lab/catalog-ports
 ```
 
-Khi chưa có nhãn `primary-port-name` trên Service, thuộc tính caller `api` phải dẫn tới cổng backend 8080 trong ví dụ.
+When there is no `primary-port-name` label on the Service, the caller's `api` property should resolve to backend port 8080 in the example.
 
-Snapshot là dữ liệu quan sát từ caller. Port-forward tới caller không tự tạo route từ máy cá nhân đến mọi Pod IP mà snapshot trả về.
+The snapshot is observation data from the caller. Port-forwarding to the caller does not create a route from your personal machine to every Pod IP returned in the snapshot.
 
-### 10.3. Cho nhãn Service ghi đè cấu hình caller
+### 10.3. Letting a Service label override caller configuration
 
 ```powershell
 kubectl label service catalog -n port-priority-lab primary-port-name=management --overwrite
 ```
 
-Sau thời gian cập nhật dữ liệu discovery, đọc lại snapshot. Kết quả mong đợi là `selectedPort: 9090`, trong khi thuộc tính caller vẫn là `api`.
+After discovery data updates, read the snapshot again. The expected result is `selectedPort: 9090`, even while the caller property remains `api`.
 
-Thay đổi nhãn không cần khởi động lại backend vì số cổng và tiến trình backend chưa đổi. Discovery vẫn cần thời gian nhận sự kiện; nếu không thấy cập nhật, kiểm tra watch, cache và loại client đang dùng.
+Changing the label does not require restarting the backend because the backend ports and process have not changed. Discovery still needs time to receive the event; if no update appears, check the watch, cache, and client type in use.
 
-Đây là thay đổi chỉ dành cho lab. Không cần gửi lưu lượng nghiệp vụ tới cổng quản trị để chứng minh rằng cổng đã được chọn.
+This change is strictly for the lab. You do not need to send business traffic to the management port to prove that the port was selected.
 
-### 10.4. Chọn đúng tên ServicePort
+### 10.4. Selecting the right ServicePort name
 
 ```powershell
 kubectl label service catalog -n port-priority-lab primary-port-name=api --overwrite
 ```
 
-Đọc lại snapshot và đợi cổng trở về 8080. Nhãn `api` khớp tên endpoint dù `targetPort` là `http-app`.
+Read the snapshot again and wait for the port to return to 8080. The `api` label matches the endpoint port name even though `targetPort` is `http-app`.
 
-Nếu muốn khảo sát lỗi nhầm tên, có thể đặt nhãn `http-app` trong lab rồi quan sát log và snapshot. Vì hai tên `api`, `management` không có tên quy ước `https` hoặc `http`, lựa chọn sẽ rơi xuống nhánh dự phòng; không khẳng định nó nhất thiết là 8080 hay 9090.
+If you want to investigate a wrong-name error, you can temporarily set the label to `http-app` in the lab and inspect the logs and snapshot. Because `api` and `management` include neither `https` nor `http`, selection falls into the fallback branch; do not assert that it must become 8080 or 9090.
 
-Ngay cả khi kết quả tình cờ vẫn là 8080, nhãn `http-app` vẫn sai với bảng cổng đang khảo sát.
+Even if the result happens to remain 8080 by chance, the `http-app` label is still wrong for the port table under study.
 
-### 10.5. Xóa nhãn để dùng cấu hình chung
+### 10.5. Removing the label to use the global configuration
 
 ```powershell
 kubectl label service catalog -n port-priority-lab primary-port-name-
 ```
 
-Dấu gạch ngang ở cuối khóa trong lệnh `kubectl label` yêu cầu xóa nhãn. Sau khi nhãn không còn, thuộc tính discovery `api` của caller lại là nguồn tên ưu tiên.
+The trailing hyphen in the `kubectl label` command removes the label. Once the label is gone, the caller's `api` discovery property becomes the preferred name source again.
 
-Nếu muốn giữ chính sách ở cấp Service, thay vì xóa có thể đặt lại:
+If you want to keep the policy at the Service level instead of removing it, you can re-apply:
 
 ```powershell
 kubectl label service catalog -n port-priority-lab primary-port-name=api --overwrite
 ```
 
-Chọn một trạng thái kết thúc rõ ràng cho lab và ghi lại giá trị đó để người chạy sau không phải suy đoán.
+Pick a clear final state for the lab and note that value so anyone running tests later does not have to guess.
 
-### 10.6. Kiểm tra hai cổng thực sự phục vụ gì
+### 10.6. Verifying what the two ports actually serve
 
-Chọn một Pod backend và mở port-forward riêng:
+Pick a backend Pod and open a dedicated port-forward:
 
 ```powershell
 $catalogPod = kubectl get pods -n port-priority-lab -l app=catalog -o jsonpath='{.items[0].metadata.name}'
 kubectl port-forward -n port-priority-lab "pod/$catalogPod" 18080:8080 19090:9090
 ```
 
-Ở cửa sổ gửi yêu cầu:
+In the request window:
 
 ```powershell
 curl.exe -i http://127.0.0.1:18080/api/catalog
@@ -685,84 +685,84 @@ curl.exe -i http://127.0.0.1:19090/actuator/health
 curl.exe -i http://127.0.0.1:19090/api/catalog
 ```
 
-Với backend mẫu, cổng 8080 trả API nghiệp vụ, cổng 9090 trả health và không có controller nghiệp vụ tương ứng trên management context thông thường.
+With the sample backend, port 8080 serves the business API, while port 9090 serves health and has no matching business controller on a typical management context.
 
-Phép kiểm tra này giúp phân biệt “TCP kết nối được” với “đúng cổng của API”. Port-forward đi trực tiếp tới Pod nên không phải phép kiểm chứng đầy đủ đường LoadBalancer hoặc đường Service.
+This check distinguishes "TCP connects" from "right port for the API". Because port-forward goes directly to the Pod, it is not a full verification of the LoadBalancer path or the Service path.
 
-## 11. Chọn chiến lược cấu hình theo nhu cầu
+## 11. Choosing a configuration strategy based on requirements
 
-### 11.1. Khi mọi dịch vụ dùng cùng quy ước
+### 11.1. When all services follow the same convention
 
-Nếu các Service đều công bố cổng nghiệp vụ dưới tên `api`, có thể đặt thuộc tính discovery chung là `api`. Các Service ngoại lệ cần cấu hình rõ ràng và được quan sát kết quả.
+If Services uniformly expose their business port under the name `api`, you can set the global discovery property to `api`. Exception Services need explicit configuration and verification of the results.
 
-Quy ước tên nên biểu đạt mục đích ổn định. Không đặt tên cổng là `8080` chỉ để phản ánh số hiện tại, vì một mục đích API có thể chuyển số cổng ở phiên bản sau.
+Naming conventions should express a stable purpose. Never name a port `8080` merely to mirror the current number, because an API purpose may move to another port number in a future release.
 
-### 11.2. Khi từng Service có quy ước riêng
+### 11.2. When each Service has its own convention
 
-Nhãn `primary-port-name` ở mỗi Service giúp chỉ rõ cổng cần dùng cho Service đó. Tuy nhiên, nhãn có tác động tới các caller cùng diễn giải quy ước này, nên thay đổi nhãn phải được xem là thay đổi hợp đồng định tuyến của ứng dụng.
+A `primary-port-name` label on each Service specifies the port to use for that Service. However, the label affects all callers interpreting this convention, so changing the label must be treated as changing the application's routing contract.
 
-Đặt nhãn mới không thay một trường YAML đơn thuần: sau khi discovery cập nhật, cùng một service ID có thể dẫn caller sang cổng khác.
+Setting a new label is not a trivial single-field YAML edit: once discovery updates, the same service ID can route callers to a different port.
 
-### 11.3. Khi các caller cần các cổng khác nhau
+### 11.3. When callers need different ports
 
-Giả sử `orders` cần API, còn công cụ quản trị cần cổng management. Một nhãn ưu tiên chung trên một Service không mô tả được hai lựa chọn độc lập của hai caller.
+Suppose `orders` needs the API, whereas an admin tool needs the management port. One shared priority label on a single Service cannot express two independent choices for two callers.
 
-Có thể cân nhắc hai Service cùng chọn một nhóm Pod nhưng công bố các mục đích riêng:
+Consider two Services selecting the same Pod group while exposing separate purposes:
 
 ```text
 catalog-api
-    chỉ công bố API nghiệp vụ
+    exposes only the business API
 
 catalog-management
-    công bố giao diện quản trị cho đúng đối tượng truy cập
+    exposes the management interface to the appropriate consumers
 ```
 
-Mỗi caller dùng service ID phù hợp. Cách này cũng giúp biểu đạt rõ chính sách truy cập và quan sát lưu lượng. Tách Service không tự áp đặt quyền truy cập mạng; vẫn cần cấu hình mạng và xác thực thích hợp.
+Each caller uses the appropriate service ID. This pattern also makes access policies and traffic observation clearer. Splitting Services does not enforce network access control by itself; appropriate network policies and authentication are still required.
 
-### 11.4. Khi đổi tên cổng
+### 11.4. When renaming a port
 
-Đổi tên `api` thành `public-api` cần xem lại các nơi tham chiếu:
+Renaming `api` to `public-api` requires reviewing all reference points:
 
-- Nhãn `primary-port-name` của Service.
-- Thuộc tính discovery của caller.
-- Cấu hình cổng của LoadBalancer mode `SERVICE` nếu có.
-- Công cụ quan sát hoặc cấu hình khác tham chiếu tên ServicePort.
-- `targetPort` và probe nếu đổi cả tên cổng Pod.
+- The Service's `primary-port-name` label.
+- The caller's discovery property.
+- LoadBalancer `SERVICE`-mode port configuration, if used.
+- Monitoring tools or other configurations referencing the ServicePort name.
+- `targetPort` and probes if Pod port names are also changed.
 
-Nếu chỉ đổi ServicePort name, probe đang dùng tên Pod `http-admin` không tự cần đổi. Nếu đổi tên Pod port mà quên cập nhật `targetPort`, endpoint có thể không phân giải được cổng đích.
+If only the ServicePort name changes, a probe using the Pod port name `http-admin` does not automatically need changes. If you rename a Pod port and forget to update `targetPort`, endpoints may fail to resolve the target port.
 
-Nên lập trình tự thay đổi tương thích và quan sát kết quả ở từng giai đoạn. Không mặc định tất cả instance và cache cập nhật cùng thời điểm.
+Sequence changes in a backward-compatible way and inspect results at each stage. Do not assume all instances and caches update simultaneously.
 
-## 12. Cập nhật cấu hình không đồng nghĩa mọi thành phần đã đổi ngay
+## 12. Updating configuration does not mean every component switches immediately
 
-Có hai kiểu thay đổi khác nhau trong bài:
+There are two distinct types of changes in this lesson:
 
-| Thay đổi | Thành phần quan sát | Điều cần xác minh |
+| Change | Component Observing | What to Verify |
 | --- | --- | --- |
-| Sửa nhãn trên Service | Client theo dõi Kubernetes API | Sự kiện được nhận và danh sách instance được cập nhật |
-| Sửa thuộc tính của ứng dụng | Cơ chế cấu hình Spring đang dùng | Giá trị hiệu lực và khả năng tạo lại thành phần liên quan |
+| Editing a label on a Service | Client watching the Kubernetes API | Event is received and the instance list is updated |
+| Editing an application property | Active Spring configuration mechanism | Effective value and whether related beans are recreated |
 
-Đưa `primary-port-name` vào ConfigMap có thể giúp quản lý cấu hình, nhưng sửa ConfigMap không tự chứng minh DiscoveryClient đã nạp lại và áp dụng giá trị. Configuration Watcher chỉ hữu ích khi được tích hợp với luồng cập nhật phù hợp; một số cấu hình vẫn cần refresh hoặc rollout theo thiết kế của phiên bản đang chạy.
+Putting `primary-port-name` in a ConfigMap can help manage configuration, yet editing the ConfigMap alone does not prove `DiscoveryClient` has reloaded and applied the value. Configuration Watcher is only useful when integrated with an appropriate refresh flow; some settings still require a refresh or rollout depending on the running version's design.
 
-Bài thực hành dùng cấu hình caller cố định và thay nhãn Service để tách hai vấn đề này. Khi triển khai thật, phải kiểm tra đúng cơ chế cập nhật của ứng dụng thay vì giả định tính động của mọi thuộc tính.
+The lab uses fixed caller configuration and changes the Service label to separate these two concerns. In production deployments, verify the application's actual reload mechanism rather than assuming every property is dynamic.
 
-Secret không cần thiết chỉ để lưu tên cổng ưu tiên. Tên cổng thường là một phần của cấu hình định tuyến, không phải mật khẩu hoặc thông tin xác thực.
+A Secret is unnecessary merely to store a preferred port name. A port name is routing configuration, not a password or credential.
 
-## 13. Chẩn đoán khi kết quả khác dự kiến
+## 13. Diagnosing unexpected results
 
-| Hiện tượng | Nguyên nhân cần xét | Bước đối chiếu |
+| Symptom | Causes to Investigate | Verification Step |
 | --- | --- | --- |
-| Cấu hình `api` nhưng chọn 9090 | Nhãn Service đang ưu tiên management | Đọc `metadata.labels` của Service |
-| Dùng `http-app` nhưng kết quả thay đổi khó hiểu | Nhầm tên Pod với tên ServicePort | Đọc tên cổng EndpointSlice |
-| Service chỉ có management vẫn được khám phá | Nhánh chỉ có một cổng | Không coi thuộc tính ưu tiên là bộ lọc bắt buộc |
-| Cổng đúng nhưng scheme HTTPS sai | Metadata hoặc tên cổng không khớp giao thức | Đọc secure, URI và cấu hình backend |
-| Đổi `loadbalancer.port-name` không làm snapshot đổi | Đã đổi cấu hình của thành phần khác | Xác định đang đọc DiscoveryClient hay mode SERVICE |
-| Service có cổng nhưng endpoint thiếu | Selector, targetPort hoặc readiness | Đối chiếu Pod và EndpointSlice |
-| Metadata có nhiều cổng nhưng getPort chỉ có một | Hành vi mô hình ServiceInstance | Dùng cổng đã được chọn cho đường gọi tương ứng |
-| Đổi nhãn nhưng snapshot chưa đổi | Độ trễ theo dõi, cache hoặc lỗi API | Kiểm tra log discovery và quyền watch |
-| Caller trả danh sách rỗng | Không nhất thiết do chọn cổng | Kiểm tra namespace, readiness, selector và RBAC |
+| Configured `api` yet 9090 is selected | Service label prefers `management` | Inspect Service `metadata.labels` |
+| Used `http-app` and outcome is confusing | Confusing Pod port name with ServicePort name | Inspect EndpointSlice port names |
+| Service with only `management` is still discovered | Single-port branch | Do not treat the priority property as a strict filter |
+| Port number is right yet HTTPS scheme is wrong | Metadata or port name mismatches protocol | Check `secure`, URI, and backend config |
+| Changing `loadbalancer.port-name` leaves snapshot unchanged | Edited config for a different component | Check whether inspecting `DiscoveryClient` or `SERVICE` mode |
+| Service has ports yet endpoints are missing | Selector, `targetPort`, or readiness | Cross-check Pods and EndpointSlices |
+| Metadata lists multiple ports yet `getPort` returns one | `ServiceInstance` model behavior | Use the selected port for the corresponding call path |
+| Label changed yet snapshot stays the same | Watch delay, cache, or API error | Check discovery logs and watch permissions |
+| Caller returns an empty list | Not necessarily caused by port selection | Check namespace, readiness, selector, and RBAC |
 
-Các lệnh quan sát bổ sung:
+Additional inspection commands:
 
 ```powershell
 kubectl describe service catalog -n port-priority-lab
@@ -771,40 +771,40 @@ kubectl logs deployment/orders -n port-priority-lab
 kubectl auth can-i watch endpointslices.discovery.k8s.io --as=system:serviceaccount:port-priority-lab:orders-discovery -n port-priority-lab
 ```
 
-Lệnh dùng `--as` yêu cầu tài khoản thực hiện có quyền impersonation. Nếu bước impersonation bị từ chối, chưa thể kết luận ServiceAccount của caller thiếu quyền đọc EndpointSlice.
+The command using `--as` requires the executing account to have impersonation permission. If impersonation is denied, you cannot yet conclude that the caller's ServiceAccount lacks EndpointSlice read permission.
 
-Khi ghi nhận lỗi, giữ lại tên Service, namespace, nhãn ưu tiên, thuộc tính hiệu lực, tên cổng endpoint, cổng đã chọn và URI. Các dữ liệu này giúp phân biệt chọn sai tên với lỗi mạng hoặc lỗi ứng dụng.
+When recording an incident, capture the Service name, namespace, priority label, effective property, endpoint port name, selected port, and URI. This data separates wrong-name selection from network or application failures.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement exercises
 
-### Tình huống 1: Nhầm targetPort
+### Scenario 1: Confusing targetPort
 
-Service có `name: rest`, `port: 80`, `targetPort: web`; Pod có `name: web` và `containerPort: 8080`. Caller nên đặt tên ưu tiên nào?
+A Service has `name: rest`, `port: 80`, `targetPort: web`; the Pod has `name: web` and `containerPort: 8080`. Which priority name should the caller configure?
 
-**Gợi ý:** `rest`, vì đó là tên cổng Service/endpoint. `web` là tên để phân giải cổng trên Pod.
+**Hint:** `rest`, because that is the Service/endpoint port name. `web` is the name used to resolve the port on the Pod.
 
-### Tình huống 2: Nhãn và thuộc tính mâu thuẫn
+### Scenario 2: Conflicting label and property
 
-Service có hai tên cổng `api`, `admin`, nhãn ưu tiên `admin`; caller cấu hình ưu tiên `api`.
+A Service has two port names `api` and `admin`, with priority label `admin`; the caller configures priority `api`.
 
-**Gợi ý:** Nhãn Service được chọn trước trong đường discovery đang xét. Muốn thay hành vi phải xử lý nhãn hoặc thay cách công bố dịch vụ.
+**Hint:** The Service label takes precedence on the inspected discovery path. To change behavior, update the label or change how the service is exposed.
 
-### Tình huống 3: Nhãn sai nhưng thuộc tính đúng
+### Scenario 3: Invalid label but valid property
 
-Service có `api` và `http`, nhãn ưu tiên `missing`; caller cấu hình `api`.
+A Service has `api` and `http`, with priority label `missing`; the caller configures `api`.
 
-**Gợi ý:** Trong thuật toán được tham chiếu, sau khi nhãn không khớp, lựa chọn chuyển sang các tên quy ước. Cổng `http` có thể được chọn; thuộc tính `api` không được thử lại.
+**Hint:** In the referenced algorithm, after the label fails to match, selection moves to conventional names. Port `http` can be selected; the `api` property is not retried.
 
-### Tình huống 4: Backend chỉ có một cổng
+### Scenario 4: Backend with only one port
 
-Service chỉ có `admin`, caller đặt `api`. Có thể xem đây là cách ngăn ứng dụng gọi nhầm cổng quản trị không?
+A Service only has `admin`, and the caller sets `api`. Can this be relied on to stop the app from accidentally calling the management port?
 
-**Gợi ý:** Không. Nhánh chỉ có một cổng có thể vẫn chọn `admin`. Cần biểu đạt ràng buộc bằng thiết kế Service hoặc kiểm tra rõ ràng hơn.
+**Hint:** No. The single-port branch can still pick `admin`. Express the constraint through Service design or more explicit validation.
 
-### Tình huống 5: HTTPS ở cổng tùy chỉnh
+### Scenario 5: HTTPS on a custom port
 
-Service có `api` và `api-tls`. Thêm số backend của `api-tls` vào `known-secure-ports` có tự làm nó trở thành cổng ưu tiên không?
+A Service has `api` and `api-tls`. Does adding the backend port number of `api-tls` to `known-secure-ports` automatically make it the preferred port?
 
-**Gợi ý:** Không. Cần chọn `api-tls` trước; quy tắc secure áp dụng để diễn giải giao thức cho cổng được chọn.
+**Hint:** No. `api-tls` must be selected first; the secure rule interprets the protocol for the already selected port.
 
-Tên cổng là một phần của hợp đồng giữa khai báo Kubernetes, dữ liệu endpoint và caller Spring. Cấu hình ưu tiên chỉ đáng tin khi tên được đặt đúng lớp, thứ tự ưu tiên được hiểu rõ và kết quả ServiceInstance đã được đối chiếu với đích phục vụ thực tế.
+Port names are part of the contract between Kubernetes declarations, endpoint data, and Spring callers. Priority configuration is only reliable when names are placed at the right layer, precedence order is clearly understood, and `ServiceInstance` results are verified against the actual serving target.

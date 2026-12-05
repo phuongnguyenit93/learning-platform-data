@@ -1,97 +1,97 @@
-# Mã hóa văn bản, đường dẫn và quyền thực thi trên các nền tảng
+# Text Encoding, Paths, and Execution Permissions Across Platforms
 
-Một ứng dụng Spring Shell có thể chạy đúng trên máy phát triển nhưng gặp lỗi khi được đóng gói và chuyển sang máy khác. Tiếng Việt hiển thị thành ký tự lỗi, file script không chạy, đường dẫn bị tách ở dấu cách, hoặc launcher hoạt động trên Linux nhưng thất bại trên Windows. Những vấn đề này thường đến từ khác biệt giữa hệ điều hành, terminal, encoding, line ending và quyền file.
+A Spring Shell application may run properly on a development machine yet fail once packaged and moved to another machine. Vietnamese text turns into garbled characters, script files fail to execute, paths split at spaces, or a launcher works on Linux but fails on Windows. These issues usually stem from differences across operating systems, terminals, encodings, line endings, and file permissions.
 
-Khi phân phối CLI, cần xem văn bản, đường dẫn và quyền thực thi là một phần của hợp đồng triển khai. File cấu hình phải được đọc bằng encoding đã thống nhất; đường dẫn phải được phân tích theo filesystem và shell đang dùng; launcher phải có line ending và quyền chạy phù hợp với nền tảng.
+When distributing a CLI, text, paths, and execution permissions must be treated as part of the deployment contract. Configuration files must be read with an agreed encoding; paths must be parsed according to the filesystem and shell in use; and launchers must have line endings and execution permissions appropriate for the platform.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Unicode, UTF-8, code page, BOM và line ending.
-- Chọn encoding nhất quán cho file cấu hình, dữ liệu và output của ứng dụng Java.
-- Hiểu thay đổi default charset từ JDK 17 trở về trước sang JDK 18 trở lên.
-- Phân biệt encoding của file với encoding của console và luồng process.
-- Xử lý khác biệt encoding giữa Windows PowerShell 5.1 và PowerShell 7+.
-- Dùng Path và Files để xây dựng đường dẫn đa nền tảng.
-- Truyền đường dẫn có dấu cách và ký tự Unicode an toàn qua shell và ProcessBuilder.
-- Nhận biết đường dẫn tương đối, tuyệt đối, UNC, ký tự dành riêng và giới hạn độ dài.
-- Thiết lập line ending cho shell script và Windows batch file.
-- Quản lý executable bit trên Linux/macOS và metadata file mode trong Git.
-- Tạo launcher phù hợp cho Windows, Linux và macOS.
-- Kiểm tra artifact sau khi đóng gói, giải nén và chạy trên từng hệ điều hành.
+- Distinguish between Unicode, UTF-8, code pages, BOM, and line endings.
+- Choose consistent encodings for configuration files, data, and Java application output.
+- Understand the default charset change from JDK 17 and earlier to JDK 18 and later.
+- Distinguish file encoding from console and process stream encodings.
+- Handle encoding differences between Windows PowerShell 5.1 and PowerShell 7+.
+- Use Path and Files to construct cross-platform paths.
+- Safely pass paths containing spaces and Unicode characters through shells and ProcessBuilder.
+- Recognize relative, absolute, and UNC paths, reserved characters, and length limits.
+- Configure line endings for shell scripts and Windows batch files.
+- Manage the executable bit on Linux/macOS and file mode metadata in Git.
+- Design appropriate launchers for Windows, Linux, and macOS.
+- Verify artifacts after packaging, extraction, and execution on each operating system.
 
-## 1. Ba nhóm vấn đề thường bị nhầm
+## 1. Three Commonly Confused Problem Categories
 
-Khi một CLI đọc file, nhận đối số và in kết quả, có ít nhất ba lớp độc lập:
+When a CLI reads files, accepts arguments, and prints results, at least three independent layers are involved:
 
-| Lớp | Ví dụ | Câu hỏi cần trả lời |
+| Layer | Example | Question to Answer |
 |---|---|---|
-| Encoding văn bản | UTF-8, UTF-16LE, Windows-1258 | Những byte trong file hoặc stream được giải mã thành ký tự nào? |
-| Đường dẫn và đối số | C:\Tools\Support CLI\config.yml, /opt/support/config.yml | Hệ điều hành và shell phân tích tên file/argument ra sao? |
-| Quyền và cách khởi chạy | chmod +x, .cmd, .ps1, java -jar | Ai có thể đọc/chạy file và chương trình nào thực thi nó? |
+| Text encoding | UTF-8, UTF-16LE, Windows-1258 | How are bytes in a file or stream decoded into characters? |
+| Paths and arguments | C:\Tools\Support CLI\config.yml, /opt/support/config.yml | How do the OS and shell parse filenames and arguments? |
+| Permissions and invocation | chmod +x, .cmd, .ps1, java -jar | Who can read/execute the file, and which program runs it? |
 
-Một file UTF-8 vẫn có thể không chạy nếu shell không hiểu launcher. Một đường dẫn hợp lệ vẫn có thể bị chia thành nhiều đối số nếu thiếu dấu nháy. Một script có nội dung đúng vẫn có thể bị từ chối vì thiếu execute permission hoặc bị chính sách PowerShell chặn.
+A UTF-8 file can still fail to run if the shell does not understand the launcher. A valid path can still be split into multiple arguments if quotes are missing. A script with valid contents can still be rejected due to a missing execute permission or a PowerShell policy block.
 
-Vì vậy, khi điều tra lỗi phân phối, hãy xác định lỗi thuộc lớp nào trước khi thay đổi cấu hình hệ thống.
+Therefore, when investigating distribution failures, identify which layer the error belongs to before changing system settings.
 
-## 2. Unicode và UTF-8
+## 2. Unicode and UTF-8
 
-Unicode là chuẩn biểu diễn ký tự. UTF-8 là một cách mã hóa các điểm mã Unicode thành byte. Cùng một chuỗi tiếng Việt có thể được biểu diễn bằng các byte UTF-8; nếu một chương trình giải mã các byte đó bằng code page khác, nội dung có thể biến thành mojibake, tức chuỗi ký tự sai.
+Unicode is a character representation standard. UTF-8 is a way to encode Unicode code points into bytes. The same Vietnamese string can be represented as UTF-8 bytes; if a program decodes those bytes using a different code page, the content can turn into mojibake, i.e., a garbled character string.
 
-Ví dụ, file cấu hình:
+For example, a configuration file:
 
 ~~~yaml
 application:
-  name: Công cụ quản trị khách hàng
-  welcome-message: Xin chào, Nguyễn Văn An!
+  name: Customer Administration Tool
+  welcome-message: Hello, Nguyễn Văn An!
 ~~~
 
-Nếu file được lưu bằng UTF-8 nhưng chương trình đọc theo Windows-1258 hoặc một code page khác, dấu tiếng Việt có thể bị sai. Ngược lại, nếu file thực tế được lưu theo encoding cũ nhưng chương trình luôn giả định UTF-8, việc giải mã cũng có thể thất bại.
+If the file is saved as UTF-8 but a program reads it using Windows-1258 or another code page, Vietnamese diacritics can become corrupted. Conversely, if the file was actually saved in a legacy encoding while the program always assumes UTF-8, decoding can also fail.
 
-Đối với artifact cấu hình và dữ liệu dùng chung giữa Windows, Linux và macOS, nên thống nhất UTF-8 trừ khi một định dạng hoặc hệ thống tích hợp yêu cầu encoding khác. Ghi encoding vào tài liệu phân phối để người tạo file và người đọc file sử dụng cùng quy ước.
+For configuration and data artifacts shared across Windows, Linux, and macOS, standardize on UTF-8 unless a format or integrated system requires another encoding. Document the encoding in distribution notes so file producers and consumers follow the same convention.
 
-### 2.1. BOM là gì?
+### 2.1. What Is a BOM?
 
-Byte Order Mark (BOM) là một dấu hiệu ở đầu file có thể giúp nhận biết encoding hoặc byte order. UTF-8 không cần BOM để xác định byte order. Nhiều công cụ Unix và một số parser không mong đợi BOM ở đầu file, đặc biệt khi file bắt đầu bằng một cú pháp có ý nghĩa như shebang.
+A Byte Order Mark (BOM) is a marker at the beginning of a file that can help identify the encoding or byte order. UTF-8 does not need a BOM to determine byte order. Many Unix tools and some parsers do not expect a BOM at the start of a file, especially when the file starts with syntax that carries meaning, such as a shebang.
 
-Quy tắc thực tế:
+Practical rules:
 
-- File JSON, YAML, CSV, properties và dữ liệu cấu hình dùng chung: ưu tiên UTF-8 không BOM nếu định dạng/consumer không yêu cầu khác.
-- Shell script có shebang: không đặt BOM trước ký tự #!; shebang phải ở đầu file.
-- PowerShell script cần hỗ trợ Windows PowerShell 5.1 và có ký tự ngoài ASCII: dùng UTF-8 có BOM để PowerShell 5.1 nhận diện đúng encoding nguồn.
-- PowerShell 7+ đọc và ghi UTF-8 không BOM theo mặc định ở các phiên bản hiện đại; vẫn nên quy định encoding rõ trong quy trình tạo file.
+- Shared JSON, YAML, CSV, properties, and configuration data files: prefer UTF-8 without BOM unless the format or consumer requires otherwise.
+- Shell scripts with a shebang: do not put a BOM before `#!`; the shebang must be at the very start of the file.
+- PowerShell scripts that must support Windows PowerShell 5.1 and contain non-ASCII characters: use UTF-8 with BOM so PowerShell 5.1 detects the source encoding properly.
+- PowerShell 7+ reads and writes UTF-8 without BOM by default in modern versions; still specify encoding explicitly in file generation workflows.
 
-Không chọn BOM chỉ vì một editor hiển thị tiếng Việt đúng. Hãy kiểm tra consumer cuối cùng sẽ đọc file.
+Do not choose a BOM simply because one editor displays Vietnamese properly. Check the final consumer that will read the file.
 
-## 3. Default charset của Java thay đổi từ JDK 18
+## 3. Java's Default Charset Changed in JDK 18
 
-Trước JDK 18, default charset của Java phụ thuộc môi trường và cấu hình hệ điều hành. Trên Windows, nó thường là một code page theo locale; trên macOS và Linux thường là UTF-8, ngoại trừ một số locale đặc biệt.
+Before JDK 18, Java's default charset depended on the environment and OS configuration. On Windows, it was typically a locale-based code page; on macOS and Linux, it was typically UTF-8, except in certain locales.
 
-Từ JDK 18, theo JEP 400, UTF-8 trở thành default charset của các Java SE API trên mọi hệ điều hành. Điều này giúp hành vi đọc/ghi dựa trên default charset nhất quán hơn, nhưng không có nghĩa mọi luồng I/O đều dùng cùng một encoding.
+Starting with JDK 18, under JEP 400, UTF-8 became the default charset of Java SE APIs across all operating systems. This makes read/write behavior based on the default charset more consistent, though it does not mean every I/O stream uses the same encoding.
 
-| Nền tảng Java | Default charset |
+| Java Platform | Default Charset |
 |---|---|
-| JDK 17 và cũ hơn | Phụ thuộc môi trường, locale và cấu hình |
-| JDK 18 trở lên | UTF-8 theo mặc định |
+| JDK 17 and older | Dependent on environment, locale, and configuration |
+| JDK 18 and newer | UTF-8 by default |
 
-Kiểm tra cấu hình runtime:
+Inspect runtime configuration:
 
 ~~~bash
 java -XshowSettings:properties -version
 ~~~
 
-Tìm thuộc tính file.encoding trong phần output. Trên Windows có thể lọc bằng findstr; trên Linux/macOS có thể lọc bằng grep.
+Look for the `file.encoding` property in the output. On Windows, you can filter with `findstr`; on Linux/macOS, you can filter with `grep`.
 
-Không nên dựa vào default charset cho file nghiệp vụ quan trọng. Hãy chỉ rõ charset trong code để ứng dụng hoạt động ổn định trên các JDK và môi trường khác nhau.
+Do not rely on the default charset for critical business files. Specify the charset explicitly in code so the application behaves consistently across different JDKs and environments.
 
-Tài liệu Oracle: [JDK 18 Release Notes — JEP 400](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html), [Supported Encodings](https://docs.oracle.com/en/java/javase/18/intl/supported-encodings.html).
+Oracle documentation: [JDK 18 Release Notes — JEP 400](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html), [Supported Encodings](https://docs.oracle.com/en/java/javase/18/intl/supported-encodings.html).
 
-## 4. Chỉ định encoding tường minh trong Java
+## 4. Specifying Encoding Explicitly in Java
 
-Các API tiện dụng như FileReader, FileWriter, InputStreamReader hoặc PrintStream có thể dùng default charset nếu không chỉ định encoding. Với file dữ liệu, nên truyền StandardCharsets.UTF_8 một cách tường minh.
+Convenience APIs like FileReader, FileWriter, InputStreamReader, or PrintStream can fall back to the default charset if no encoding is specified. For data files, pass `StandardCharsets.UTF_8` explicitly.
 
-Đọc file:
+Reading a file:
 
 ~~~java
 import java.io.BufferedReader;
@@ -108,7 +108,7 @@ public List<String> readLines(Path path) throws IOException {
 }
 ~~~
 
-Ghi file:
+Writing a file:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -125,104 +125,104 @@ public void writeReport(Path path, String report) throws IOException {
 }
 ~~~
 
-Với JDK 11 trở lên, Files.readString(Path) và Files.writeString(Path, CharSequence) mặc định dùng UTF-8. Khi muốn thể hiện hợp đồng encoding rõ ràng, có thể dùng overload nhận Charset:
+With JDK 11 and later, `Files.readString(Path)` and `Files.writeString(Path, CharSequence)` default to UTF-8. When you want to make the encoding contract explicit, use the overload taking a `Charset`:
 
 ~~~java
 String content = Files.readString(path, StandardCharsets.UTF_8);
 Files.writeString(path, content, StandardCharsets.UTF_8);
 ~~~
 
-Khi làm việc với byte array:
+When working with byte arrays:
 
 ~~~java
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(bytes, StandardCharsets.UTF_8);
 ~~~
 
-Không chuyển byte sang String bằng constructor không có charset nếu dữ liệu đến từ một file hoặc hệ thống có encoding đã biết.
+Do not convert bytes to a `String` using a constructor without a charset if the data comes from a file or system with a known encoding.
 
-### 4.1. Encoding của file khác encoding của console
+### 4.1. File Encoding Differs from Console Encoding
 
-Một điểm quan trọng: default charset của Java không nhất thiết là encoding dùng cho console. Java documentation nêu System.out và System.err sử dụng charset của console khi có console, thông qua Console.charset() ở các runtime hỗ trợ API đó.
+An important distinction: Java's default charset is not necessarily the encoding used for the console. Java documentation states that `System.out` and `System.err` use the console charset when a console is present, via `Console.charset()` on runtimes that support that API.
 
-Vì vậy, các trường hợp sau có thể xảy ra:
+Consequently, the following scenarios can occur:
 
-- File UTF-8 được đọc đúng nhưng terminal hiển thị tiếng Việt sai.
-- Terminal hiển thị đúng nhưng file export bị sai do writer dùng encoding khác.
-- Output chuyển hướng vào file có encoding khác với output hiển thị trực tiếp.
-- Java process nhận dữ liệu qua pipe từ một chương trình có code page khác.
+- A UTF-8 file is read accurately, yet the terminal displays Vietnamese incorrectly.
+- The terminal displays properly, yet exported files are corrupted because the writer uses a different encoding.
+- Output redirected to a file has a different encoding than output displayed directly.
+- A Java process receives data over a pipe from a program using a different code page.
 
-Khi command Spring Shell in tiếng Việt, cần kiểm tra cả chuỗi Java, writer của shell, terminal emulator và cách output được chuyển hướng. Đừng sửa encoding file chỉ vì terminal đang dùng font hoặc code page không phù hợp.
+When a Spring Shell command prints Vietnamese text, inspect the Java string, the shell writer, the terminal emulator, and how output is redirected. Do not change a file's encoding just because the terminal uses an unsuitable font or code page.
 
-## 5. Encoding của Windows PowerShell và PowerShell 7
+## 5. Encoding in Windows PowerShell and PowerShell 7
 
-PowerShell có khác biệt đáng kể giữa Windows PowerShell 5.1 và PowerShell 6+/7+.
+PowerShell exhibits significant differences between Windows PowerShell 5.1 and PowerShell 6+/7+.
 
-| Môi trường | Hành vi thường gặp |
+| Environment | Typical Behavior |
 |---|---|
-| Windows PowerShell 5.1 | Encoding mặc định của nhiều cmdlet không đồng nhất; script không có BOM có thể được đọc theo ANSI code page |
-| PowerShell 6+ | UTF-8 không BOM là mặc định cho nhiều thao tác text |
-| PowerShell 7.1+ | Có các tên encoding rõ ràng như utf8, utf8NoBOM và utf8BOM |
+| Windows PowerShell 5.1 | Default encodings across many cmdlets are inconsistent; scripts without a BOM may be read using the ANSI code page |
+| PowerShell 6+ | UTF-8 without BOM is the default for many text operations |
+| PowerShell 7.1+ | Provides explicit encoding names such as `utf8`, `utf8NoBOM`, and `utf8BOM` |
 
-Windows PowerShell 5.1 có thể hiểu sai script UTF-8 không BOM nếu nội dung chứa ký tự ngoài ASCII. Khi cần hỗ trợ 5.1, lưu script PowerShell bằng UTF-8 có BOM. Với file dữ liệu dùng chung cho Java/Linux/macOS, tiếp tục dùng UTF-8 không BOM theo hợp đồng dữ liệu; không biến mọi file trong dự án thành UTF-8 BOM chỉ để chiều một parser PowerShell cũ.
+Windows PowerShell 5.1 can misinterpret a UTF-8 script without a BOM if it contains non-ASCII characters. When 5.1 support is required, save PowerShell scripts as UTF-8 with BOM. For data files shared across Java/Linux/macOS, continue using UTF-8 without BOM per the data contract; do not convert every file in the project to UTF-8 BOM just to satisfy a legacy PowerShell parser.
 
-Ví dụ đọc và ghi file với PowerShell 7:
+Example reading and writing files with PowerShell 7:
 
 ~~~powershell
 $content = Get-Content -LiteralPath '.\config.yml' -Raw -Encoding utf8
 Set-Content -LiteralPath '.\report.txt' -Value $content -Encoding utf8
 ~~~
 
-Ví dụ tương thích Windows PowerShell 5.1 khi ghi file UTF-8 có BOM:
+Example compatible with Windows PowerShell 5.1 when writing a UTF-8 file with BOM:
 
 ~~~powershell
 Set-Content -LiteralPath '.\script.ps1' -Value $scriptText -Encoding utf8
 ~~~
 
-Trong PowerShell 5.1, giá trị utf8 của cmdlet tạo UTF-8 có BOM. Trong PowerShell 7+, utf8 thường là UTF-8 không BOM; nếu cần kiểm soát rõ, dùng utf8BOM hoặc utf8NoBOM theo phiên bản.
+In PowerShell 5.1, the cmdlet `utf8` value produces UTF-8 with BOM. In PowerShell 7+, `utf8` is usually UTF-8 without BOM; if explicit control is needed, use `utf8BOM` or `utf8NoBOM` depending on the version.
 
-Lưu ý thêm:
+Additional notes:
 
-- Trong Windows PowerShell 5.1, Out-File và toán tử chuyển hướng > thường tạo UTF-16LE.
-- Set-Content/Add-Content với file mới có thể dùng ANSI code page nếu không chỉ định encoding.
-- Trong PowerShell 7+, output text mặc định thường là UTF-8 không BOM.
-- Encoding của file output khác với encoding dùng khi PowerShell giao tiếp qua pipe với chương trình native; biến $OutputEncoding điều khiển một phần luồng này.
+- In Windows PowerShell 5.1, `Out-File` and the `>` redirection operator often produce UTF-16LE.
+- `Set-Content`/`Add-Content` for new files may use the ANSI code page if no encoding is specified.
+- In PowerShell 7+, text output defaults to UTF-8 without BOM.
+- File output encoding differs from the encoding used when PowerShell communicates over pipes with native programs; the `$OutputEncoding` variable partially controls this stream.
 
-Tài liệu Microsoft: [about_Character_Encoding — PowerShell 5.1](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1), [about_Character_Encoding — PowerShell 7](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-7).
+Microsoft documentation: [about_Character_Encoding — PowerShell 5.1](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-5.1), [about_Character_Encoding — PowerShell 7](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_character_encoding?view=powershell-7).
 
-## 6. Encoding của terminal và output được chuyển hướng
+## 6. Terminal Encoding and Redirected Output
 
-Terminal emulator, shell và chương trình native có thể dùng các quy ước encoding khác nhau. Việc đổi code page của terminal không sửa byte của file cấu hình và cũng không tự sửa encoding mà Java dùng khi đọc file.
+Terminal emulators, shells, and native programs may use different encoding conventions. Changing the terminal's code page does not modify the bytes of a configuration file, nor does it automatically alter the encoding Java uses when reading files.
 
-Khi tiếng Việt hiển thị sai, hãy kiểm tra theo thứ tự:
+When Vietnamese text renders incorrectly, check in this order:
 
-1. Chuỗi gốc trong file hoặc database có đúng không?
-2. Java đọc nguồn bằng charset nào?
-3. Chuỗi Java có đúng trước khi ghi ra output không?
-4. Shell/terminal đang nhận và giải mã output theo encoding nào?
-5. Font terminal có glyph cho các ký tự cần hiển thị không?
-6. Nếu redirect output ra file, consumer của file đó mong đợi encoding nào?
+1. Is the original string in the file or database intact?
+2. Which charset does Java use to read the source?
+3. Is the Java string valid before writing to output?
+4. Which encoding is the shell/terminal using to receive and decode output?
+5. Does the terminal font include glyphs for the characters being displayed?
+6. If output is redirected to a file, which encoding does that file's consumer expect?
 
-Trên Windows, lệnh chcp có thể hiển thị hoặc đổi active console code page trong cmd.exe. Đây là công cụ chẩn đoán môi trường console, không phải cách thay thế việc chỉ định UTF-8 cho file I/O. Tránh đưa lệnh đổi code page toàn cục vào launcher nếu chưa xác nhận nó phù hợp với mọi chương trình mà launcher gọi.
+On Windows, the `chcp` command displays or changes the active console code page in `cmd.exe`. This is a console environment diagnostic tool, not a substitute for specifying UTF-8 in file I/O. Avoid putting global code page changes into a launcher unless you have verified they suit every program the launcher invokes.
 
-## 7. Line ending: LF và CRLF
+## 7. Line Endings: LF and CRLF
 
-Line ending là chuỗi byte đánh dấu kết thúc một dòng:
+A line ending is a byte sequence marking the end of a line:
 
-| Kiểu | Byte | Nền tảng thường gặp |
+| Type | Bytes | Common Platforms |
 |---|---|---|
 | LF | \n | Linux, macOS, Unix |
 | CRLF | \r\n | Windows |
 
-Hầu hết editor hiện đại có thể đọc cả hai kiểu. Tuy nhiên, script và công cụ dòng lệnh có thể nhạy với line ending.
+Most modern editors can read both types. However, scripts and command-line tools can be sensitive to line endings.
 
-Shell script nên dùng LF. Nếu dòng đầu có shebang nhưng file dùng CRLF, một số môi trường Unix có thể đọc ký tự CR như một phần của tên interpreter và báo lỗi dạng /bin/bash^M: bad interpreter.
+Shell scripts should use LF. If the first line has a shebang but the file uses CRLF, some Unix environments may read the CR character as part of the interpreter name and report an error such as `/bin/bash^M: bad interpreter`.
 
-Windows batch file (.bat, .cmd) thường nên dùng CRLF để tương thích với các công cụ Windows cũ. PowerShell hỗ trợ line ending hiện đại, nhưng nên thống nhất quy ước trong repository.
+Windows batch files (`.bat`, `.cmd`) should generally use CRLF for compatibility with older Windows tools. PowerShell supports modern line endings, though repository conventions should be consistent.
 
-## 8. Chuẩn hóa line ending bằng Git
+## 8. Normalizing Line Endings with Git
 
-Git có thể chuẩn hóa line ending trong repository và chuyển đổi khi checkout. Dùng file .gitattributes để quy định rõ từng loại script:
+Git can normalize line endings in the repository and convert them on checkout. Use a `.gitattributes` file to specify rules explicitly per script type:
 
 ~~~gitattributes
 * text=auto
@@ -232,42 +232,42 @@ Git có thể chuẩn hóa line ending trong repository và chuyển đổi khi 
 *.cmd text eol=crlf
 ~~~
 
-Ví dụ trên yêu cầu shell script dùng LF và batch file dùng CRLF trong working tree. Git chuẩn hóa nội dung text trong index theo quy tắc của gitattributes.
+The example above enforces LF for shell scripts and CRLF for batch files in the working tree. Git normalizes text content in the index according to the `gitattributes` rules.
 
-Một số khái niệm:
+Key concepts:
 
-- text: Git xem file là văn bản và áp dụng chuyển đổi line ending.
-- text=auto: Git tự nhận diện file văn bản để chuẩn hóa.
-- eol=lf: checkout file với LF.
-- eol=crlf: checkout file với CRLF.
-- -text hoặc binary: không áp dụng chuyển đổi text.
+- `text`: Git treats the file as text and applies line ending conversion.
+- `text=auto`: Git automatically detects text files for normalization.
+- `eol=lf`: checks out the file with LF.
+- `eol=crlf`: checks out the file with CRLF.
+- `-text` or `binary`: disables text conversion.
 
-Không dùng core.autocrlf như cách duy nhất để xử lý mọi loại file trong dự án đa nền tảng. Thuộc tính theo phần mở rộng giúp shell script và batch file có quy tắc riêng.
+Do not rely on `core.autocrlf` as the sole way to handle all file types in a cross-platform project. Extension-based attributes allow shell scripts and batch files to have distinct rules.
 
-Ví dụ kiểm tra thay đổi line ending:
+Example for inspecting line-ending changes:
 
 ~~~bash
 git diff --check
 git config --get core.autocrlf
 ~~~
 
-Tài liệu Git: [gitattributes — End-of-line conversion](https://git-scm.com/docs/gitattributes.html), [Git FAQ — Line endings](https://git-scm.com/docs/gitfaq).
+Git documentation: [gitattributes — End-of-line conversion](https://git-scm.com/docs/gitattributes.html), [Git FAQ — Line endings](https://git-scm.com/docs/gitfaq).
 
-## 9. Đường dẫn tuyệt đối và tương đối
+## 9. Absolute and Relative Paths
 
-Đường dẫn tuyệt đối bắt đầu từ root hoặc volume. Đường dẫn tương đối được phân giải dựa trên thư mục làm việc hiện tại của process.
+An absolute path starts from the root or volume. A relative path is resolved relative to the process's current working directory.
 
-Ví dụ:
+Examples:
 
-| Hệ điều hành | Đường dẫn tuyệt đối | Đường dẫn tương đối |
+| Operating System | Absolute Path | Relative Path |
 |---|---|---|
 | Windows | C:\Apps\Support\config.yml | config\config.yml |
 | Linux | /opt/support/config.yml | config/config.yml |
 | macOS | /Applications/Support/config.yml | config/config.yml |
 
-Trong Java, đường dẫn tương đối được phân giải từ working directory của process, thường tương ứng với system property user.dir. Nó không tự động tương đối với thư mục chứa JAR hoặc thư mục chứa class.
+In Java, relative paths are resolved from the process working directory, which typically corresponds to the `user.dir` system property. They are not automatically relative to the directory containing the JAR or classes.
 
-Điều này ảnh hưởng trực tiếp đến CLI. Hai cách khởi chạy sau có thể cho kết quả khác nếu command dùng đường dẫn tương đối:
+This directly affects CLIs. The following two invocations can produce different outcomes if a command uses a relative path:
 
 ~~~bash
 cd /opt/support
@@ -279,18 +279,18 @@ cd /tmp
 java -jar /opt/support/support-cli.jar report export --output reports/daily.csv
 ~~~
 
-Trong trường hợp thứ hai, reports/daily.csv được phân giải theo /tmp nếu ứng dụng dùng working directory mặc định. Nếu muốn output luôn nằm cạnh ứng dụng, hãy xác định app home rõ ràng trong launcher hoặc cấu hình.
+In the second case, `reports/daily.csv` resolves relative to `/tmp` if the application uses the default working directory. If you want outputs to always live beside the application, define the app home explicitly in the launcher or configuration.
 
-## 10. Dùng Path thay vì nối chuỗi đường dẫn
+## 10. Using Path Instead of Concatenating Path Strings
 
-Không nên tự nối chuỗi bằng dấu slash hoặc backslash:
+Do not concatenate paths manually using slashes or backslashes:
 
 ~~~java
-// Không nên: phụ thuộc separator và dễ tạo đường dẫn sai.
+// Avoid: separator-dependent and prone to producing invalid paths.
 String config = baseDirectory + "\\" + "config" + "\\" + "app.yml";
 ~~~
 
-Dùng Path và resolve:
+Use `Path` and `resolve`:
 
 ~~~java
 import java.nio.file.Path;
@@ -300,7 +300,7 @@ Path baseDirectory = Paths.get("config");
 Path configFile = baseDirectory.resolve("app.yml");
 ~~~
 
-Khi cần đường dẫn tuyệt đối và chuẩn hóa các thành phần . hoặc ..:
+When you need an absolute path with `.` and `..` segments normalized:
 
 ~~~java
 Path output = Paths.get(userInput)
@@ -308,20 +308,20 @@ Path output = Paths.get(userInput)
         .normalize();
 ~~~
 
-Path sử dụng provider của filesystem hiện tại, vì vậy Java tự chọn cách biểu diễn separator phù hợp. Dùng Path.resolve để ghép thành phần đường dẫn và Files để đọc/ghi.
+`Path` uses the current filesystem provider, so Java automatically chooses the appropriate separator representation. Use `Path.resolve` to join path segments and `Files` for reading and writing.
 
-Không giả định một chuỗi đường dẫn Windows như C:\data\file.csv có thể được phân giải như đường dẫn Windows khi ứng dụng chạy trên Linux. Path được tạo bởi default filesystem provider của hệ điều hành đang chạy.
+Do not assume a Windows path string like `C:\data\file.csv` can be resolved as a Windows path when the application runs on Linux. `Path` is created by the default filesystem provider of the running operating system.
 
-## 11. Thư mục làm việc và thư mục ứng dụng
+## 11. Working Directory and Application Home
 
-CLI thường cần hai khái niệm:
+A CLI typically needs two distinct concepts:
 
-- **Working directory:** nơi process được khởi chạy; đường dẫn tương đối của người dùng thường được tính từ đây.
-- **Application home:** thư mục chứa JAR, launcher hoặc cấu hình phân phối.
+- **Working directory:** where the process was launched; user-supplied relative paths are usually resolved from here.
+- **Application home:** the directory containing the JAR, launcher, or distribution configuration.
 
-Không đồng nhất hai khái niệm. Người dùng có thể chạy launcher từ một thư mục bất kỳ trong PATH.
+Do not conflate the two concepts. A user can invoke the launcher from any directory via `PATH`.
 
-Với shell script, có thể xác định thư mục chứa script:
+In a shell script, you can determine the directory containing the script:
 
 ~~~bash
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -329,7 +329,7 @@ APP_JAR="$SCRIPT_DIR/support-cli.jar"
 exec java -jar "$APP_JAR" "$@"
 ~~~
 
-Với Windows batch:
+In a Windows batch file:
 
 ~~~bat
 @echo off
@@ -339,7 +339,7 @@ java -jar "%APP_HOME%support-cli.jar" %*
 exit /b %ERRORLEVEL%
 ~~~
 
-Với PowerShell, biến $PSScriptRoot cho biết thư mục chứa script:
+In PowerShell, the `$PSScriptRoot` variable indicates the directory containing the script:
 
 ~~~powershell
 $jarPath = Join-Path $PSScriptRoot 'support-cli.jar'
@@ -347,11 +347,11 @@ $jarPath = Join-Path $PSScriptRoot 'support-cli.jar'
 exit $LASTEXITCODE
 ~~~
 
-Các launcher trên minh họa cách tìm JAR tương đối với vị trí script. Nếu cần cho phép người dùng chỉ định working directory hoặc thư mục output, hãy mô tả riêng option đó.
+The launchers above illustrate locating the JAR relative to the script's location. If users need to specify a working directory or output directory, expose a dedicated option for it.
 
-## 12. Dấu cách và ký tự Unicode trong đường dẫn
+## 12. Spaces and Unicode Characters in Paths
 
-Tên thư mục có thể chứa dấu cách hoặc ký tự Unicode. Khi nhập đường dẫn ở shell, cần đặt dấu nháy để toàn bộ đường dẫn được truyền thành một argument.
+Directory names may contain spaces or Unicode characters. When entering paths in a shell, wrap them in quotes so the entire path is passed as a single argument.
 
 PowerShell:
 
@@ -365,11 +365,11 @@ Bash:
 java -jar "$HOME/tools/Support CLI/support-cli.jar" report export --output "$HOME/reports/Tháng 11/daily report.csv"
 ~~~
 
-Không đặt dấu nháy vào chính tên file hoặc lưu dấu nháy thành một phần của đường dẫn. Dấu nháy là cú pháp của shell để gom argument, không phải ký tự đường dẫn.
+Do not include quotes in the actual filename or store quotes as part of the path. Quotes are shell syntax for grouping arguments, not path characters.
 
-### 12.1. Khi gọi process từ Java
+### 12.1. When Launching Processes from Java
 
-Nếu ứng dụng khởi chạy một chương trình con bằng ProcessBuilder, truyền executable và từng argument thành các phần tử riêng:
+If an application launches a child process with `ProcessBuilder`, pass the executable and each argument as separate elements:
 
 ~~~java
 Path jar = Paths.get("C:/Tools/Support CLI/support-cli.jar");
@@ -387,40 +387,40 @@ ProcessBuilder builder = new ProcessBuilder(
 Process process = builder.start();
 ~~~
 
-Không tự ghép thành một chuỗi command rồi thêm dấu nháy theo phỏng đoán. ProcessBuilder nhận danh sách executable và arguments; mỗi argument có khoảng trắng vẫn là một phần tử riêng.
+Do not concatenate everything into a single command string and guess at quoting. `ProcessBuilder` takes a list of executable and arguments; an argument containing spaces remains a single list element.
 
-Nếu thật sự cần chạy qua cmd.exe, PowerShell hoặc Bash để dùng cú pháp shell, khi đó phải escape theo đúng shell được gọi. Cú pháp quoting của Bash không thể dùng nguyên xi trong PowerShell hoặc cmd.exe.
+If you genuinely need to invoke `cmd.exe`, PowerShell, or Bash to use shell syntax, you must escape according to the exact shell invoked. Bash quoting rules cannot be reused verbatim in PowerShell or `cmd.exe`.
 
-Tài liệu Java: [ProcessBuilder API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html).
+Java documentation: [ProcessBuilder API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html).
 
-## 13. UNC path và các giới hạn tên file trên Windows
+## 13. UNC Paths and Windows Filename Restrictions
 
-Windows hỗ trợ đường dẫn ổ đĩa và UNC:
+Windows supports drive-letter paths and UNC paths:
 
 ~~~text
 C:\Apps\Support\config.yml
 \\fileserver\shared\Support\config.yml
 ~~~
 
-UNC path bắt đầu bằng hai dấu backslash, tiếp theo là server và share. Khi phân phối CLI trong mạng nội bộ, không giả định đường dẫn share sẽ tồn tại hoặc tài khoản chạy process có quyền đọc/ghi.
+A UNC path starts with two backslashes, followed by the server and share name. When distributing a CLI on an internal network, do not assume a share path exists or that the account running the process has read/write permissions.
 
-Một số khác biệt Windows cần lưu ý:
+Several Windows differences to keep in mind:
 
-- Ký tự tên file không được chứa: < > : " / \ | ? *.
-- Tên thiết bị như CON, PRN, AUX, NUL, COM1 và LPT1 có quy tắc dành riêng.
-- Hệ thống thường không phân biệt chữ hoa/chữ thường trong tên file theo mặc định, dù NTFS có hỗ trợ cấu hình case-sensitive trong một số thư mục.
-- Đường dẫn dài có thể gặp giới hạn MAX_PATH khoảng 260 ký tự ở các API hoặc ứng dụng chưa hỗ trợ long path.
-- Dấu cách trong đường dẫn phải được quote khi truyền qua command line.
+- Filenames must not contain: `< > : " / \ | ? *`.
+- Device names such as `CON`, `PRN`, `AUX`, `NUL`, `COM1`, and `LPT1` have reserved rules.
+- The system is typically case-insensitive for filenames by default, although NTFS supports per-directory case-sensitivity configuration.
+- Long paths may hit the `MAX_PATH` limit of roughly 260 characters in APIs or applications lacking long-path support.
+- Spaces in paths must be quoted when passed on the command line.
 
-Để tăng tính di động, ưu tiên tên file ngắn, tránh ký tự đặc biệt và không dựa vào phân biệt hoa/thường. Nếu sản phẩm phải xử lý tên file do người dùng cung cấp, hãy validate theo quy tắc của hệ điều hành đích.
+To maximize portability, prefer short filenames, avoid special characters, and do not rely on case sensitivity. If your product handles user-supplied filenames, validate them against the target OS rules.
 
-Tài liệu Microsoft: [Naming Files, Paths, and Namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file), [Maximum Path Length Limitation](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation).
+Microsoft documentation: [Naming Files, Paths, and Namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file), [Maximum Path Length Limitation](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation).
 
-## 14. Chuẩn hóa đường dẫn và chống path traversal
+## 14. Path Normalization and Preventing Path Traversal
 
-Nếu command nhận tên file do người dùng nhập và chỉ cho phép truy cập bên trong một thư mục gốc, không chỉ nối chuỗi rồi mở file. Người dùng có thể truyền thành phần .. để đi lên thư mục cha.
+If a command accepts a user-supplied filename and should only allow access within a root directory, do not simply concatenate strings and open the file. A user could pass `..` segments to traverse up to parent directories.
 
-Ví dụ:
+Example:
 
 ~~~java
 Path base = Paths.get("/var/lib/support/uploads")
@@ -434,21 +434,21 @@ if (!requested.startsWith(base)) {
 }
 ~~~
 
-Kiểm tra startsWith sau normalize giúp ngăn đường dẫn lexical thoát khỏi thư mục gốc. Tuy nhiên, normalize không giải quyết symbolic link. Một file hoặc thư mục bên trong base có thể là symlink trỏ ra ngoài.
+Checking `startsWith` after `normalize` prevents lexical paths from escaping the root directory. However, `normalize` does not resolve symbolic links. A file or subdirectory inside `base` could be a symlink pointing outside.
 
-Nếu ranh giới thư mục là yêu cầu bảo mật:
+If directory boundaries are a security requirement:
 
-- Xác định rõ thư mục gốc được phép.
-- Dùng toRealPath khi file tồn tại để giải quyết symlink và so sánh đường dẫn thực.
-- Với file chưa tồn tại, kiểm tra parent directory thực và hạn chế quyền tạo symlink.
-- Dùng API thao tác file an toàn theo provider nếu ứng dụng cần chống race condition.
-- Kiểm tra quyền đọc/ghi ở thời điểm thực hiện, không chỉ lúc parse input.
+- Explicitly define the allowed root directory.
+- Use `toRealPath` when the file exists to resolve symlinks and compare real paths.
+- For files that do not yet exist, validate the real parent directory and restrict symlink creation permissions.
+- Use provider-safe file operation APIs if the application must guard against race conditions.
+- Check read/write permissions at execution time, not solely during input parsing.
 
-Đừng coi việc normalize chuỗi là một cơ chế phân quyền hoàn chỉnh.
+Do not treat string normalization as a complete authorization mechanism.
 
-## 15. Shebang và shell script trên Linux/macOS
+## 15. Shebang and Shell Scripts on Linux/macOS
 
-Shebang là dòng đầu của script, bắt đầu bằng hai ký tự #! và chỉ định interpreter. Ví dụ:
+A shebang is the first line of a script, beginning with `#!` and specifying the interpreter. Example:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -459,70 +459,70 @@ APP_JAR="$SCRIPT_DIR/support-cli.jar"
 exec java -jar "$APP_JAR" "$@"
 ~~~
 
-Khi người dùng chạy:
+When the user runs:
 
 ~~~bash
 ./support-cli
 ~~~
 
-hệ điều hành dùng interpreter trong shebang để thực thi script. Đường dẫn interpreter nên tồn tại trên máy đích; /usr/bin/env bash giúp tìm bash thông qua PATH.
+the operating system uses the interpreter specified in the shebang to execute the script. The interpreter path should exist on the target machine; `/usr/bin/env bash` locates `bash` via `PATH`.
 
-Các quy tắc:
+Rules:
 
-- Shebang phải nằm ở byte đầu tiên của file.
-- Không đặt UTF-8 BOM trước #!.
-- Dùng LF line ending.
-- Truyền lại arguments bằng "$@" để giữ từng argument, kể cả khi có dấu cách.
-- Dùng exec để process Java thay thế process shell wrapper, giúp tín hiệu và exit status được truyền tự nhiên hơn.
+- The shebang must start at the very first byte of the file.
+- Do not place a UTF-8 BOM before `#!`.
+- Use LF line endings.
+- Forward arguments using `"$@"` to preserve each argument, including those containing spaces.
+- Use `exec` so the Java process replaces the shell wrapper process, allowing signals and exit statuses to propagate cleanly.
 
-Nếu script có thể chạy trong nhiều shell, hãy chọn cú pháp phù hợp với interpreter khai báo. Script dùng cú pháp Bash không nên khai báo /bin/sh nếu không bảo đảm shell đó là Bash.
+If a script may run across multiple shells, choose syntax compatible with the declared interpreter. A script using Bash-specific syntax should not declare `/bin/sh` unless that shell is guaranteed to be Bash.
 
-## 16. Executable permission trên POSIX
+## 16. Executable Permissions on POSIX
 
-Linux và macOS sử dụng permission bit để quyết định ai có thể đọc, ghi và thực thi file. Với shell launcher, file cần execute permission nếu người dùng chạy trực tiếp bằng đường dẫn:
+Linux and macOS use permission bits to govern who can read, write, and execute files. For a shell launcher, the file needs execute permission if users invoke it directly by path:
 
 ~~~bash
 chmod +x bin/support-cli
 ./bin/support-cli
 ~~~
 
-Một file script có thể đọc được nhưng không chạy trực tiếp nếu thiếu execute bit. Người dùng vẫn có thể truyền file cho interpreter:
+A script file may be readable yet fail to run directly if its execute bit is missing. Users can still pass the file to an interpreter:
 
 ~~~bash
 bash bin/support-cli
 ~~~
 
-Trong trường hợp này, bash đọc file nên execute bit của chính file script không cần thiết, nhưng người dùng vẫn phải có quyền đọc file và quyền truy cập các thư mục cha.
+In that case, `bash` reads the file, so the script's own execute bit is unnecessary, though the user still needs read permission on the file and traversal permission on parent directories.
 
-Một số mode thường gặp:
+Common modes:
 
-| Mode | Ý nghĩa tổng quát |
+| Mode | General Meaning |
 |---|---|
-| 644 | Chủ sở hữu đọc/ghi; group và others đọc |
-| 755 | Chủ sở hữu đọc/ghi/thực thi; group và others đọc/thực thi |
-| 700 | Chỉ chủ sở hữu đọc/ghi/thực thi |
+| 644 | Owner read/write; group and others read |
+| 755 | Owner read/write/execute; group and others read/execute |
+| 700 | Owner only read/write/execute |
 
-Với launcher phân phối công khai, mode 755 thường được dùng để mọi người dùng có thể chạy. Với script chứa cấu hình nhạy cảm, không áp dụng 755 một cách máy móc; quyền file phải theo chính sách dữ liệu.
+For publicly distributed launchers, mode `755` is typically used so all users can run it. For scripts containing sensitive configuration, do not apply `755` blindly; file permissions must follow data security policies.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 ls -l bin/support-cli
 test -x bin/support-cli
 ~~~
 
-Execute bit trên thư mục có ý nghĩa cho phép traverse/đi vào thư mục. Không thay đổi permission đệ quy toàn bộ thư mục chỉ để sửa một launcher.
+The execute bit on a directory grants traverse/enter permission. Do not recursively change permissions across an entire directory just to fix one launcher.
 
-## 17. Git lưu executable bit như thế nào?
+## 17. How Does Git Store the Executable Bit?
 
-Git không lưu toàn bộ permission POSIX của file thường. Với file thường, Git chủ yếu ghi nhận hai mode:
+Git does not store full POSIX permissions for regular files. For regular files, Git primarily records two modes:
 
-| Git mode | Ý nghĩa |
+| Git Mode | Meaning |
 |---|---|
-| 100644 | File thường không executable |
-| 100755 | File thường executable |
+| 100644 | Regular non-executable file |
+| 100755 | Regular executable file |
 
-Để đánh dấu launcher executable:
+To mark a launcher as executable:
 
 ~~~bash
 chmod +x bin/support-cli
@@ -530,45 +530,45 @@ git add bin/support-cli
 git ls-files --stage bin/support-cli
 ~~~
 
-Kết quả trong index cần có mode 100755. Có thể kiểm tra thay đổi mode bằng:
+The index entry should show mode `100755`. You can inspect mode changes with:
 
 ~~~bash
 git diff --summary
 ~~~
 
-Trên filesystem không biểu diễn executable bit, hoặc khi repository được dùng qua một môi trường tương thích Windows, Git có thể đặt core.fileMode=false và bỏ qua thay đổi mode trong working tree. Khi cần ghi nhận mode trong index, có thể dùng:
+On filesystems that do not represent the executable bit, or when a repository is used through a Windows-compatible environment, Git may set `core.fileMode=false` and ignore mode changes in the working tree. When you need to record the mode in the index, use:
 
 ~~~bash
 git update-index --chmod=+x bin/support-cli
 git ls-files --stage bin/support-cli
 ~~~
 
-Chỉ dùng lệnh trên cho file thực sự phải executable. Không đổi core.fileMode toàn cục chỉ để che một khác biệt permission mà chưa hiểu nguyên nhân.
+Only use this command on files that genuinely must be executable. Do not toggle `core.fileMode` globally just to mask a permission discrepancy without understanding the root cause.
 
-Tài liệu Git: [core.fileMode](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefileMode), [Git User Manual — Tree Object](https://git-scm.com/docs/user-manual.html).
+Git documentation: [core.fileMode](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefileMode), [Git User Manual — Tree Object](https://git-scm.com/docs/user-manual.html).
 
-## 18. Windows không dùng executable bit theo cách POSIX
+## 18. Windows Does Not Use the POSIX Executable Bit
 
-Windows không dùng execute bit của file thường như Linux/macOS. Việc khởi chạy phụ thuộc vào loại file, phần mở rộng, file association, command interpreter và chính sách hệ thống.
+Windows does not use a POSIX-style execute bit on regular files as Linux/macOS does. Execution depends on file type, file extension, file associations, command interpreter, and system policy.
 
-Các kiểu launcher phổ biến:
+Common launcher types:
 
-| File | Cách chạy |
+| File | How It Runs |
 |---|---|
-| .exe | Chạy executable trực tiếp |
-| .cmd / .bat | Chạy qua Command Prompt |
-| .ps1 | Chạy trong PowerShell |
-| .jar | Gọi qua java -jar, trừ khi đã có launcher riêng |
+| .exe | Executed directly as a binary |
+| .cmd / .bat | Executed via Command Prompt |
+| .ps1 | Executed in PowerShell |
+| .jar | Invoked via `java -jar`, unless a dedicated launcher exists |
 
-PowerShell có Execution Policy điều khiển điều kiện chạy script. Chính sách có thể được đặt theo process, user, machine hoặc Group Policy. Execution Policy là một lớp kiểm soát vận hành, không phải security boundary; không hướng dẫn người dùng tắt chính sách toàn máy chỉ để launcher chạy được.
+PowerShell has an Execution Policy that governs script execution conditions. Policy can be scoped by process, user, machine, or Group Policy. Execution Policy is an operational control, not a security boundary; do not instruct users to disable machine-wide policy solely to make a launcher work.
 
-Khi phân phối script PowerShell cho tổ chức, cần tuân theo chính sách quản trị, chữ ký script và quy trình phát hành của môi trường đích. Nếu script bị chặn, kiểm tra policy đang có hiệu lực và yêu cầu quản trị viên cung cấp cách triển khai phù hợp.
+When distributing PowerShell scripts within an organization, adhere to administrative policies, script signing, and release procedures of the target environment. If a script is blocked, inspect the effective policy and work with administrators to establish an approved deployment approach.
 
-Tài liệu Microsoft: [about_Execution_Policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies).
+Microsoft documentation: [about_Execution_Policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies).
 
-## 19. Thiết kế launcher cho từng nền tảng
+## 19. Designing Launchers for Each Platform
 
-Không nên phát hành một shell script rồi kỳ vọng Windows thực thi như Bash. Một gói CLI đa nền tảng thường có thể cung cấp:
+Do not ship a single shell script and expect Windows to run it like Bash. A cross-platform CLI package can typically provide:
 
 ~~~text
 support-cli/
@@ -582,7 +582,7 @@ support-cli/
   README.txt
 ~~~
 
-Launcher POSIX:
+POSIX launcher:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -590,7 +590,7 @@ SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 exec java -jar "$SCRIPT_DIR/../support-cli.jar" "$@"
 ~~~
 
-Launcher Windows CMD:
+Windows CMD launcher:
 
 ~~~bat
 @echo off
@@ -600,7 +600,7 @@ java -jar "%SCRIPT_DIR%..\support-cli.jar" %*
 exit /b %ERRORLEVEL%
 ~~~
 
-Launcher PowerShell:
+PowerShell launcher:
 
 ~~~powershell
 $scriptDir = $PSScriptRoot
@@ -609,63 +609,63 @@ $jarPath = Join-Path $scriptDir '..\support-cli.jar'
 exit $LASTEXITCODE
 ~~~
 
-Các ví dụ giả định JAR nằm ở thư mục cha của bin. Nếu layout package khác, cập nhật đường dẫn tương ứng và kiểm tra bằng cách chạy từ một working directory khác.
+These examples assume the JAR resides in the parent directory of `bin`. If your package layout differs, update the paths accordingly and verify by running from a different working directory.
 
-JAR không cần execute bit khi được gọi bằng java -jar. Execute bit cần thiết cho shell wrapper nếu người dùng chạy trực tiếp ./bin/support-cli.
+A JAR does not need the execute bit when invoked via `java -jar`. The execute bit is required for the shell wrapper if users execute `./bin/support-cli` directly.
 
-## 20. Truyền arguments và giữ exit status qua launcher
+## 20. Passing Arguments and Preserving Exit Status Across Launchers
 
-Launcher cần giữ nguyên từng argument và trả lại exit status của Java process.
+A launcher must preserve each argument verbatim and return the Java process's exit status.
 
-Trong Bash, "$@" giữ ranh giới giữa các argument. Không thay bằng $* nếu có thể có giá trị chứa khoảng trắng.
+In Bash, `"$@"` preserves argument boundaries. Do not replace it with `$*` if values may contain spaces.
 
-Trong batch file, %* chuyển tiếp phần arguments còn lại; người dùng cần quote giá trị có khoảng trắng tại lệnh gọi.
+In batch files, `%*` forwards remaining arguments; callers must quote values containing spaces at invocation time.
 
-Trong PowerShell, splatting @args chuyển các argument còn lại tới chương trình native. $LASTEXITCODE chứa exit code của chương trình native gần nhất.
+In PowerShell, splatting `@args` forwards remaining arguments to native programs. `$LASTEXITCODE` holds the exit code of the most recent native program.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 exec java -jar "$APP_JAR" "$@"
 ~~~
 
-Ví dụ CMD:
+CMD example:
 
 ~~~bat
 java -jar "%APP_JAR%" %*
 exit /b %ERRORLEVEL%
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 & java -jar $jarPath @args
 exit $LASTEXITCODE
 ~~~
 
-Nếu wrapper luôn trả 0 hoặc bỏ qua exit code, scheduler và CI có thể đánh giá một lần chạy thất bại thành thành công. Hãy kiểm tra cả output lẫn exit status của launcher.
+If a wrapper always returns `0` or discards the exit code, schedulers and CI systems may treat a failed run as successful. Verify both output and exit status from the launcher.
 
-## 21. Đóng gói và giải nén có thể làm mất metadata
+## 21. Packaging and Extraction Can Strip Metadata
 
-Artifact ZIP, TAR, package manager hoặc hệ thống lưu trữ có thể xử lý permission và line ending khác nhau. Không giả định mọi công cụ giải nén đều khôi phục executable bit theo cùng cách.
+ZIP archives, TAR archives, package managers, or storage systems can handle permissions and line endings differently. Do not assume every extraction tool restores the executable bit identically.
 
-Đối với TAR trên POSIX, metadata mode thường được lưu cùng entry. Với ZIP, Unix file attributes có thể được lưu nhưng một số công cụ giải nén hoặc filesystem đích không khôi phục như mong đợi. Trên Windows, execute bit POSIX không có cùng ý nghĩa.
+For TAR on POSIX, mode metadata is typically stored with each entry. For ZIP, Unix file attributes can be stored, yet some extraction tools or target filesystems do not restore them as expected. On Windows, the POSIX execute bit does not carry the same meaning.
 
-Sau khi tạo artifact:
+After creating an artifact:
 
-1. Giải nén vào thư mục mới, không dùng working tree hiện tại.
-2. Kiểm tra nội dung launcher và line ending.
-3. Kiểm tra execute permission trên Linux/macOS.
-4. Chạy launcher từ thư mục khác.
-5. Kiểm tra đường dẫn có dấu cách và ký tự Unicode.
-6. Kiểm tra output UTF-8 và exit status.
-7. Xác nhận file JAR và file cấu hình nằm đúng vị trí tương đối.
+1. Extract into a fresh directory, not the current working tree.
+2. Inspect launcher contents and line endings.
+3. Verify execute permissions on Linux/macOS.
+4. Run the launcher from a different directory.
+5. Test paths containing spaces and Unicode characters.
+6. Verify UTF-8 output and exit status.
+7. Confirm the JAR and configuration files are in the expected relative locations.
 
-Nếu gói ZIP không giữ executable bit, tài liệu cài đặt cần nêu lệnh chmod phù hợp hoặc hướng dẫn chạy qua interpreter. Với package manager, khai báo permission trong metadata package theo chuẩn của hệ sinh thái đó.
+If a ZIP archive does not preserve the executable bit, installation docs must provide the appropriate `chmod` command or instructions for invoking via an interpreter. With package managers, declare permissions in package metadata per that ecosystem's conventions.
 
-## 22. Một số cấu hình Git hữu ích cho repository đa nền tảng
+## 22. Useful Git Configurations for Cross-Platform Repositories
 
-Có thể kết hợp .gitattributes để chuẩn hóa text và line ending:
+You can configure `.gitattributes` to standardize text handling and line endings:
 
 ~~~gitattributes
 * text=auto
@@ -680,165 +680,165 @@ Có thể kết hợp .gitattributes để chuẩn hóa text và line ending:
 *.png binary
 ~~~
 
-Đặt file script POSIX executable trong Git:
+Mark a POSIX script file executable in Git:
 
 ~~~bash
 git update-index --chmod=+x bin/support-cli
 git ls-files --stage bin/support-cli
 ~~~
 
-Không đánh dấu JAR, ZIP hoặc file nhị phân là text. Git không nên chuyển đổi line ending trong file nhị phân.
+Do not mark JAR, ZIP, or binary files as text. Git must never convert line endings inside binary files.
 
-Nếu thay đổi quy tắc line ending cho repository đã tồn tại, không chạy renormalize hàng loạt mà chưa xem diff. Hãy xác định file nào thực sự cần chuẩn hóa, kiểm tra working tree và phối hợp commit riêng để reviewer dễ đánh giá.
+If changing line-ending rules on an existing repository, do not run mass renormalization without inspecting the diff. Identify which files genuinely need normalization, verify the working tree, and coordinate a dedicated commit so reviewers can inspect it easily.
 
-## 23. Kiểm thử encoding, path và permission trong CI
+## 23. Testing Encoding, Paths, and Permissions in CI
 
-Một pipeline đa nền tảng nên có ma trận kiểm thử tối thiểu cho Windows, Linux và macOS nếu sản phẩm tuyên bố hỗ trợ cả ba.
+A cross-platform pipeline should include at least a test matrix covering Windows, Linux, and macOS if the product claims support for all three.
 
-| Nhóm kiểm thử | Windows | Linux | macOS |
+| Test Group | Windows | Linux | macOS |
 |---|---|---|---|
-| Đọc file UTF-8 có tiếng Việt | PowerShell/cmd và Java | Java | Java |
-| Ghi file UTF-8 rồi đọc lại | Kiểm tra byte và nội dung | Kiểm tra byte và nội dung | Kiểm tra byte và nội dung |
-| Đường dẫn có dấu cách | C:\Tools\Support CLI | /opt/Support CLI | /Applications/Support CLI |
-| Đường dẫn Unicode | Tên thư mục tiếng Việt | Tên thư mục tiếng Việt | Tên thư mục tiếng Việt |
-| Relative path | Chạy từ working directory khác | Chạy từ working directory khác | Chạy từ working directory khác |
+| Reading UTF-8 files with Vietnamese | PowerShell/cmd and Java | Java | Java |
+| Writing UTF-8 files and reading back | Verify bytes and content | Verify bytes and content | Verify bytes and content |
+| Paths with spaces | C:\Tools\Support CLI | /opt/Support CLI | /Applications/Support CLI |
+| Unicode paths | Vietnamese directory names | Vietnamese directory names | Vietnamese directory names |
+| Relative paths | Run from another working directory | Run from another working directory | Run from another working directory |
 | Launcher | .cmd/.ps1 | shell script | shell script |
-| Execute permission | Kiểm tra loại launcher/policy | Kiểm tra mode 100755 và chmod | Kiểm tra mode 100755 và chmod |
-| Line ending | CRLF cho batch | LF cho shell | LF cho shell |
-| Exit status | Kiểm tra %ERRORLEVEL%/$LASTEXITCODE | Kiểm tra $? | Kiểm tra $? |
+| Execute permission | Check launcher type/policy | Check mode 100755 and chmod | Check mode 100755 and chmod |
+| Line endings | CRLF for batch | LF for shell | LF for shell |
+| Exit status | Check %ERRORLEVEL%/$LASTEXITCODE | Check $? | Check $? |
 
-### 23.1. Test round-trip encoding
+### 23.1. Encoding Round-Trip Test
 
-Tạo file có các ký tự ASCII, tiếng Việt có dấu và một số ký tự Unicode khác. Ghi bằng UTF-8, đọc lại bằng UTF-8 và so sánh chuỗi chính xác:
+Create a file containing ASCII characters, accented Vietnamese characters, and other Unicode characters. Write using UTF-8, read back using UTF-8, and perform an exact string comparison:
 
 ~~~java
-String expected = "Xin chào, Nguyễn Văn An — 東京";
+String expected = "Hello, Nguyễn Văn An — 東京";
 Files.writeString(path, expected, StandardCharsets.UTF_8);
 
 String actual = Files.readString(path, StandardCharsets.UTF_8);
 assertThat(actual).isEqualTo(expected);
 ~~~
 
-Nếu ứng dụng hỗ trợ nhiều định dạng import/export, tạo fixture riêng cho từng định dạng và xác nhận consumer đọc được file.
+If the application supports multiple import/export formats, create dedicated fixtures for each format and verify that consumers can read the files.
 
-### 23.2. Test path có khoảng trắng
+### 23.2. Testing Paths with Spaces
 
-Tạo thư mục test có tên chứa dấu cách và ký tự Unicode. Chạy launcher với output path nằm trong thư mục đó. Xác nhận chỉ tạo đúng một file, tên file không chứa dấu nháy và nội dung đọc lại được.
+Create a test directory whose name contains spaces and Unicode characters. Run the launcher with an output path inside that directory. Confirm that exactly one file is created, its filename contains no quotes, and its contents read back accurately.
 
-### 23.3. Test launcher từ thư mục khác
+### 23.3. Testing Launchers from Another Directory
 
-Không chỉ chạy launcher từ thư mục chứa nó. Chuyển working directory sang một thư mục khác rồi gọi launcher bằng đường dẫn tuyệt đối. Điều này phát hiện lỗi do wrapper giả định user.dir luôn bằng app home.
+Do not run the launcher solely from the directory containing it. Change the working directory to another folder and invoke the launcher via its absolute path. This catches bugs where the wrapper assumes `user.dir` always equals app home.
 
-### 23.4. Test sau khi giải nén artifact
+### 23.4. Testing After Artifact Extraction
 
-CI cần kiểm tra artifact thực sự được tạo, giải nén vào thư mục sạch và chạy launcher từ đó. Test trực tiếp trong build directory không phát hiện lỗi permission hoặc line ending bị thay đổi trong quá trình đóng gói.
+CI must verify that the artifact is actually produced, extract it into a clean directory, and run the launcher from there. Testing directly inside the build directory will not catch permissions or line endings altered during packaging.
 
-## 24. Các lỗi thường gặp và cách chẩn đoán
+## 24. Common Errors and How to Diagnose Them
 
-### Tiếng Việt bị lỗi dấu trong output
+### Corrupted Vietnamese Diacritics in Output
 
-Kiểm tra chuỗi gốc, encoding khi đọc file, encoding của output stream, code page/terminal và font. Phân biệt file output với output hiển thị trực tiếp.
+Inspect the source string, file reading encoding, output stream encoding, code page/terminal, and font. Distinguish file output from direct terminal output.
 
-### File cấu hình đọc được trên JDK 21 nhưng sai trên JDK 17
+### Config File Reads Properly on JDK 21 but Fails on JDK 17
 
-Kiểm tra code có phụ thuộc default charset hay không. JDK 18 trở lên mặc định UTF-8; JDK 17 và cũ hơn phụ thuộc môi trường. Dùng StandardCharsets.UTF_8 cho file có hợp đồng UTF-8.
+Check whether the code depends on the default charset. JDK 18+ defaults to UTF-8; JDK 17 and older depend on the environment. Use `StandardCharsets.UTF_8` for files with a UTF-8 contract.
 
-### PowerShell 5.1 đọc script tiếng Việt sai
+### PowerShell 5.1 Misreads Vietnamese Scripts
 
-Kiểm tra file script có BOM không. Windows PowerShell 5.1 có thể diễn giải script không BOM theo ANSI code page. Nếu cần hỗ trợ 5.1, lưu script UTF-8 có BOM; giữ file dữ liệu dùng chung theo encoding được định nghĩa riêng.
+Check whether the script file has a BOM. Windows PowerShell 5.1 may interpret BOM-less scripts using the ANSI code page. When 5.1 support is needed, save scripts as UTF-8 with BOM; keep shared data files in their separately defined encoding.
 
-### Shell báo bad interpreter hoặc /bin/bash^M
+### Shell Reports bad interpreter or /bin/bash^M
 
-Kiểm tra shebang có ở byte đầu tiên không, file có BOM không và line ending có phải CRLF không. Dùng UTF-8 không BOM và LF cho shell script.
+Verify that the shebang is at byte zero, the file has no BOM, and the line endings are not CRLF. Use UTF-8 without BOM and LF for shell scripts.
 
-### Launcher báo permission denied
+### Launcher Reports permission denied
 
-Trên POSIX, kiểm tra execute bit, quyền thư mục cha, mount option và quyền người dùng. Xác nhận Git index ghi mode 100755 nếu launcher được phân phối qua Git.
+On POSIX, check the execute bit, parent directory permissions, mount options, and user privileges. Confirm the Git index records mode `100755` if the launcher is distributed via Git.
 
-### Launcher chạy trên Windows nhưng không chạy trên Linux
+### Launcher Works on Windows but Fails on Linux
 
-Kiểm tra file có phải .cmd/.bat hay shell script, shebang, line ending, execute permission và lệnh interpreter. Cung cấp launcher riêng theo nền tảng.
+Verify whether the file is `.cmd`/`.bat` vs. a shell script, check the shebang, line endings, execute permission, and interpreter invocation. Provide platform-specific launchers.
 
-### Đường dẫn có dấu cách bị chia thành nhiều argument
+### Path with Spaces Splits into Multiple Arguments
 
-Quote đường dẫn khi gọi từ shell. Khi dùng ProcessBuilder, truyền đường dẫn thành một phần tử riêng trong danh sách arguments; không tự ghép chuỗi command.
+Quote the path when invoking from a shell. When using `ProcessBuilder`, pass the path as a single element in the arguments list; do not concatenate command strings manually.
 
-### Đường dẫn tương đối ghi file vào vị trí bất ngờ
+### Relative Path Writes File to an Unexpected Location
 
-Kiểm tra working directory của process. Nếu cần đường dẫn tương đối với app home, resolve từ vị trí launcher hoặc cấu hình application home rõ ràng.
+Check the process's working directory. If a path must be relative to app home, resolve it from the launcher location or configure application home explicitly.
 
-### File không tìm thấy trên Windows nhưng có trên Linux
+### File Not Found on Windows but Present on Linux
 
-Kiểm tra chữ hoa/chữ thường, dấu phân cách, tên dành riêng, ổ đĩa hiện hành và UNC path. Đừng dựa vào hành vi case-insensitive của Windows nếu ứng dụng phải chạy trên filesystem phân biệt hoa/thường.
+Check case sensitivity, separators, reserved names, current drive, and UNC paths. Do not rely on Windows' case-insensitive behavior if the application must run on case-sensitive filesystems.
 
-### File không tìm thấy khi đường dẫn quá dài
+### File Not Found When Path Is Too Long
 
-Kiểm tra giới hạn MAX_PATH và hỗ trợ long path của Windows API, runtime và công cụ đóng gói. Giảm độ sâu thư mục hoặc tên file khi có thể; xác nhận cấu hình long path trên môi trường đích nếu cần.
+Check the `MAX_PATH` limit and long-path support in Windows APIs, the runtime, and packaging tools. Reduce directory depth or filename length where possible; verify long-path configuration in the target environment if needed.
 
-## 25. Checklist trước khi phân phối CLI
+## 25. Pre-Distribution CLI Checklist
 
-- [ ] Encoding file cấu hình và dữ liệu được quy định rõ, ưu tiên UTF-8.
-- [ ] Java đọc/ghi file bằng charset tường minh.
-- [ ] Đã kiểm tra khác biệt default charset giữa JDK 17 và JDK 18+.
-- [ ] Đã phân biệt encoding file, console và pipe/process.
-- [ ] Đã kiểm thử tiếng Việt trên terminal của từng nền tảng hỗ trợ.
-- [ ] BOM chỉ được dùng khi consumer yêu cầu; shell script không có BOM.
-- [ ] Shell script dùng LF; batch file dùng CRLF theo quy ước repository.
-- [ ] .gitattributes quy định line ending cho từng loại launcher.
-- [ ] Đường dẫn được xử lý bằng Path/Files thay vì nối chuỗi separator.
-- [ ] Đường dẫn có dấu cách và Unicode đã được kiểm thử.
-- [ ] Working directory và application home được phân biệt.
-- [ ] Đã kiểm tra UNC path, tên file dành riêng và giới hạn độ dài Windows.
-- [ ] Input path được validate; path traversal và symlink được xử lý nếu cần.
-- [ ] Shell launcher có shebang đúng và executable bit phù hợp.
-- [ ] Git index ghi mode 100755 cho launcher POSIX cần chạy trực tiếp.
-- [ ] Windows có launcher .cmd/.bat hoặc .ps1 phù hợp.
-- [ ] PowerShell Execution Policy được xử lý theo chính sách môi trường.
-- [ ] Launcher chuyển tiếp arguments và exit status chính xác.
-- [ ] Artifact được giải nén và kiểm thử từ thư mục sạch.
-- [ ] CI có kiểm thử Windows, Linux và macOS theo phạm vi hỗ trợ.
+- [ ] Encoding for configuration and data files is clearly defined, preferring UTF-8.
+- [ ] Java reads/writes files using an explicit charset.
+- [ ] Default charset differences between JDK 17 and JDK 18+ have been accounted for.
+- [ ] File, console, and pipe/process encodings are distinguished.
+- [ ] Vietnamese output has been tested in the terminal on every supported platform.
+- [ ] BOM is used only when required by the consumer; shell scripts have no BOM.
+- [ ] Shell scripts use LF; batch files use CRLF per repository conventions.
+- [ ] `.gitattributes` defines line endings for each launcher type.
+- [ ] Paths are handled via `Path`/`Files` rather than string concatenation with separators.
+- [ ] Paths containing spaces and Unicode characters have been tested.
+- [ ] Working directory and application home are distinguished.
+- [ ] UNC paths, reserved filenames, and Windows length limits have been checked.
+- [ ] Input paths are validated; path traversal and symlinks are handled where needed.
+- [ ] Shell launchers have a valid shebang and appropriate executable bit.
+- [ ] Git index records mode `100755` for POSIX launchers executed directly.
+- [ ] Windows has an appropriate `.cmd`/`.bat` or `.ps1` launcher.
+- [ ] PowerShell Execution Policy is handled according to environment policies.
+- [ ] Launchers forward arguments and exit statuses accurately.
+- [ ] The artifact has been extracted and tested from a clean directory.
+- [ ] CI tests Windows, Linux, and macOS within the supported scope.
 
-## 26. Tự kiểm tra
+## 26. Self-Check
 
-**Câu 1.** Vì sao JDK 18+ hiển thị file UTF-8 đúng nhưng ứng dụng vẫn có thể in tiếng Việt sai trên terminal?
+**Question 1.** Why might JDK 18+ read a UTF-8 file properly yet the application still print corrupted Vietnamese text in the terminal?
 
-**Gợi ý trả lời:** Default charset của Java SE API không đồng nhất với encoding của console, pipe và terminal. Cần kiểm tra từng lớp output và font hiển thị.
+**Answer Hint:** The Java SE API default charset is not identical to the encoding of the console, pipes, and terminal. Inspect each output layer and the display font.
 
-**Câu 2.** Khi nào nên chỉ định StandardCharsets.UTF_8 trong Java?
+**Question 2.** When should `StandardCharsets.UTF_8` be specified explicitly in Java?
 
-**Gợi ý trả lời:** Khi đọc hoặc ghi file có hợp đồng UTF-8, đặc biệt là cấu hình, dữ liệu import/export và file trao đổi giữa các nền tảng.
+**Answer Hint:** Whenever reading or writing files with a UTF-8 contract, especially configuration, import/export data, and files exchanged across platforms.
 
-**Câu 3.** Vì sao shell script không nên có BOM và CRLF?
+**Question 3.** Why should shell scripts avoid BOM and CRLF?
 
-**Gợi ý trả lời:** BOM làm #! không còn ở byte đầu tiên; CRLF có thể khiến ký tự CR bị xem là một phần của tên interpreter trên môi trường Unix.
+**Answer Hint:** A BOM prevents `#!` from being at the very first byte; CRLF can cause the CR character to be interpreted as part of the interpreter name on Unix environments.
 
-**Câu 4.** Tại sao nên dùng Path.resolve thay vì nối chuỗi với dấu backslash?
+**Question 4.** Why use `Path.resolve` instead of concatenating strings with backslashes?
 
-**Gợi ý trả lời:** Path dùng filesystem provider của nền tảng, tự xử lý separator và giúp code không phụ thuộc quy ước đường dẫn của Windows hoặc Unix.
+**Answer Hint:** `Path` uses the platform's filesystem provider, handles separators automatically, and keeps code independent of Windows or Unix path conventions.
 
-**Câu 5.** ProcessBuilder xử lý argument có dấu cách như thế nào?
+**Question 5.** How does `ProcessBuilder` handle arguments containing spaces?
 
-**Gợi ý trả lời:** Truyền executable và từng argument thành phần tử riêng của danh sách; một argument có dấu cách vẫn là một phần tử, không cần tự thêm dấu nháy.
+**Answer Hint:** Pass the executable and each argument as separate list elements; an argument with spaces remains one element with no manual quoting needed.
 
-**Câu 6.** Git lưu quyền executable của file thường dưới mode nào?
+**Question 6.** Under which mode does Git store executable permissions for regular files?
 
-**Gợi ý trả lời:** 100644 cho file không executable và 100755 cho file executable. Git chủ yếu theo dõi executable bit, không lưu toàn bộ permission POSIX.
+**Answer Hint:** `100644` for non-executable files and `100755` for executable files. Git primarily tracks the executable bit rather than full POSIX permissions.
 
-**Câu 7.** Vì sao chạy JAR bằng java -jar không cần execute bit?
+**Question 7.** Why does running a JAR via `java -jar` not require the execute bit?
 
-**Gợi ý trả lời:** Java launcher mở và thực thi JAR như dữ liệu ứng dụng. Execute bit chỉ cần cho shell wrapper được chạy trực tiếp trên POSIX.
+**Answer Hint:** The Java launcher opens and executes the JAR as application data. The execute bit is only needed for shell wrappers invoked directly on POSIX.
 
-**Câu 8.** Vì sao cần kiểm thử artifact sau khi giải nén?
+**Question 8.** Why is it necessary to test an artifact after extraction?
 
-**Gợi ý trả lời:** Quá trình đóng gói/giải nén có thể làm thay đổi line ending, permission hoặc layout. Chạy trong build directory không xác nhận artifact phân phối hoạt động đúng.
+**Answer Hint:** Packaging and extraction can alter line endings, permissions, or layout. Running inside the build directory does not verify that the distributed artifact behaves properly.
 
-## Kết luận
+## Conclusion
 
-Đóng gói CLI đa nền tảng đòi hỏi kiểm soát đồng thời encoding, đường dẫn, line ending và quyền thực thi. Hãy thống nhất UTF-8 cho file dữ liệu, chỉ định charset tường minh trong Java, kiểm tra riêng encoding của console và lưu ý khác biệt giữa Windows PowerShell 5.1 với PowerShell 7+. Dùng Path để xử lý đường dẫn, quote argument theo shell và truyền argument riêng qua ProcessBuilder.
+Cross-platform CLI packaging requires simultaneously controlling encoding, paths, line endings, and execution permissions. Standardize on UTF-8 for data files, specify charsets explicitly in Java, inspect console encoding separately, and account for differences between Windows PowerShell 5.1 and PowerShell 7+. Use `Path` to handle paths, quote arguments per shell, and pass separate arguments via `ProcessBuilder`.
 
-Với launcher, dùng LF, shebang và executable bit cho Linux/macOS; cung cấp .cmd/.bat hoặc .ps1 cho Windows theo chính sách môi trường. Để Git lưu đúng mode và line ending, khai báo .gitattributes và kiểm tra mode 100755. Cuối cùng, giải nén artifact vào thư mục sạch, chạy từ working directory khác và kiểm thử đường dẫn có dấu cách, ký tự Unicode, output và exit status. Những bước này giúp cùng một ứng dụng Spring Shell được phân phối với hành vi dự đoán được trên các nền tảng hỗ trợ.
+For launchers, use LF, a shebang, and the executable bit on Linux/macOS; provide `.cmd`/`.bat` or `.ps1` on Windows per environment policies. To have Git preserve modes and line endings, configure `.gitattributes` and verify mode `100755`. Finally, extract the artifact into a clean directory, run from a different working directory, and test paths with spaces, Unicode characters, output, and exit status. These practices help ensure the same Spring Shell application distributes with predictable behavior across supported platforms.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 18 Release Notes — JEP 400: UTF-8 by Default](https://www.oracle.com/java/technologies/javase/18-relnote-issues.html)
 - [Oracle — Supported Encodings](https://docs.oracle.com/en/java/javase/18/intl/supported-encodings.html)

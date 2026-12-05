@@ -1,63 +1,63 @@
-# Các ca anonymous, không có danh tính và thiếu quyền theo chính sách ứng dụng
+# Anonymous, Missing-Identity, and Insufficient-Permission Cases Under Application Policy
 
-Trong chương **Danh tính Reactive** của module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Với `WebTestClient`, `SecurityWebFilterChain` và `ReactiveSecurityContextHolder`, cần phân biệt ba tình huống dễ bị đánh đồng: **request anonymous**, **Reactor context không chứa danh tính**, và **request đã xác thực nhưng thiếu quyền**. Chúng có thể dẫn đến các quyết định bảo mật khác nhau và cần các phép kiểm thử riêng.
+In the **Reactive Identity** chapter of the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. With `WebTestClient`, `SecurityWebFilterChain`, and `ReactiveSecurityContextHolder`, we must distinguish three situations that are easily conflated: **anonymous requests**, **Reactor context without an identity**, and **authenticated requests lacking permissions**. They can lead to different security decisions and require separate tests.
 
-Ví dụ một API báo cáo có chính sách: đường dẫn công khai cho mọi người; báo cáo riêng chỉ cho người có `ROLE_ANALYST`; thao tác ghi yêu cầu thêm CSRF token nếu ứng dụng bật CSRF. Test chỉ chứng minh một người dùng giả lập truy cập thành công là chưa đủ. Phải có các ca từ chối để chắc chắn tài nguyên không bị lộ cho người chưa đăng nhập hoặc người đăng nhập nhưng không đủ quyền.
+For example, a reporting API has a policy: public path for everyone; private reports only for users with `ROLE_ANALYST`; write operations also require a CSRF token if the application enables CSRF. A test proving only that a mocked user accesses an endpoint successfully is not enough. Denied cases are required to ensure resources are not exposed to unauthenticated users or logged-in users lacking permissions.
 
-Bài này dùng **Spring WebFlux** làm trọng tâm, minh họa test HTTP với `WebTestClient` và test logic phụ thuộc `ReactiveSecurityContextHolder` bằng `StepVerifier`. Các ví dụ JWT/OAuth2/OIDC giả lập, `@WithMockUser` và `MockMvc` được đặt đúng vai trò để không nhầm giữa hai stack bảo mật.
+This lesson focuses on **Spring WebFlux**, illustrating HTTP tests with `WebTestClient` and testing logic depending on `ReactiveSecurityContextHolder` with `StepVerifier`. Mocked JWT/OAuth2/OIDC examples, `@WithMockUser`, and `MockMvc` are placed in their proper roles so the two security stacks are not confused.
 
-## 1. Ba tình huống cần phân biệt
+## 1. Three Situations to Distinguish
 
-| Tình huống | Điều đang xảy ra | Dấu hiệu trong kiểm thử | Kỳ vọng điển hình đối với endpoint bảo vệ |
+| Situation | What Is Happening | Sign in Testing | Typical Expectation for a Protected Endpoint |
 | --- | --- | --- | --- |
-| **Anonymous** | Request chưa xác thực; hạ tầng Spring Security có thể đại diện nó bằng anonymous authentication | Gửi HTTP không có thông tin xác thực | Thường `401` khi cần đăng nhập; `200` tại endpoint `permitAll` |
-| **Không có danh tính trong Reactor context** | Không tìm thấy `SecurityContext` hoặc `Authentication` trong luồng xử lý đang xét | Gọi service trực tiếp mà không gắn `ReactiveSecurityContextHolder` | Logic cần người dùng phải dừng hoặc báo lỗi theo hợp đồng |
-| **Đã xác thực nhưng thiếu quyền** | Có authentication hợp lệ nhưng authority không đáp ứng rule | Gắn `mockUser()` với role không phù hợp | Thường `403 Forbidden` |
+| **Anonymous** | Unauthenticated request; Spring Security infrastructure may represent it with anonymous authentication | Send HTTP without authentication info | Usually `401` when login is required; `200` on `permitAll` endpoints |
+| **No identity in Reactor context** | No `SecurityContext` or `Authentication` found in the processing flow under test | Call a service directly without attaching `ReactiveSecurityContextHolder` | Logic requiring a user must stop or error per contract |
+| **Authenticated but lacking permission** | Valid authentication exists, but authorities do not satisfy the rule | Attach `mockUser()` with an unsuitable role | Usually `403 Forbidden` |
 
-**Anonymous và context trống không phải hai tên gọi hoàn toàn đồng nghĩa.** Một request không mang credential có thể được Spring Security biểu diễn bằng `AnonymousAuthenticationToken` khi đi qua filter chain. Ngược lại, một `Mono` được chạy độc lập trong unit test có thể không có `SecurityContext` nào trong Reactor context. Cả hai đều không đủ điều kiện để vượt qua chính sách yêu cầu người dùng đã xác thực.
+**Anonymous and empty context are not completely synonymous terms.** A request carrying no credentials may be represented by Spring Security as an `AnonymousAuthenticationToken` when traversing the filter chain. Conversely, a `Mono` executed standalone in a unit test may have no `SecurityContext` at all in Reactor context. Neither qualifies to pass a policy requiring an authenticated user.
 
-Ngoài ra, `AnonymousAuthenticationToken` có thể có `isAuthenticated() == true` như một thuộc tính kỹ thuật của đối tượng authentication. Vì thế, **không được chỉ kiểm tra `isAuthenticated()` để kết luận một người dùng thật đã đăng nhập**. Hãy dùng chính sách `authenticated()` của Spring Security hoặc cơ chế nhận diện anonymous thích hợp như `AuthenticationTrustResolver`.
+Additionally, `AnonymousAuthenticationToken` can have `isAuthenticated() == true` as a technical property of the authentication object. Therefore, **never check only `isAuthenticated()` to conclude that a real user has logged in**. Use Spring Security's `authenticated()` policy or a proper anonymous detection mechanism such as `AuthenticationTrustResolver`.
 
-## 2. Xây dựng chính sách HTTP minh bạch
+## 2. Building a Transparent HTTP Policy
 
-Giả sử ứng dụng có các endpoint:
+Suppose the application has the following endpoints:
 
-- `GET /api/public`: công khai.
-- `GET /api/reports/42`: chỉ `ROLE_ANALYST` được xem.
-- `POST /api/reports`: chỉ `ROLE_ANALYST` được tạo; CSRF được bật.
-- `GET /api/account`: bất kỳ người dùng **đã xác thực** nào đều được vào, không yêu cầu role cụ thể.
+- `GET /api/public`: public.
+- `GET /api/reports/42`: only `ROLE_ANALYST` may view.
+- `POST /api/reports`: only `ROLE_ANALYST` may create; CSRF is enabled.
+- `GET /api/account`: any **authenticated** user may enter, with no specific role required.
 
-Luồng quyết định có thể mô tả như sau:
+The decision flow can be described as follows:
 
 ```mermaid
 flowchart TD
-    A["WebTestClient gửi request"] --> B["SecurityWebFilterChain"]
-    B --> C{"Đường dẫn permitAll?"}
-    C -->|Có| D["Cho phép vào handler"]
-    C -->|Không| E{"Có danh tính đã xác thực?"}
-    E -->|Không| F["Authentication entry point, thường 401"]
-    E -->|Có| G{"Đủ role / authority?"}
-    G -->|Không| H["Access denied, thường 403"]
-    G -->|Có| I{"Request ghi có CSRF hợp lệ?"}
-    I -->|Không| J["CSRF denied, thường 403"]
-    I -->|Có hoặc không yêu cầu CSRF| D
+    A["WebTestClient sends request"] --> B["SecurityWebFilterChain"]
+    B --> C{"Path is permitAll?"}
+    C -->|Yes| D["Allow into handler"]
+    C -->|No| E{"Has authenticated identity?"}
+    E -->|No| F["Authentication entry point, usually 401"]
+    E -->|Yes| G{"Sufficient role / authority?"}
+    G -->|No| H["Access denied, usually 403"]
+    G -->|Yes| I{"Write request has valid CSRF?"}
+    I -->|No| J["CSRF denied, usually 403"]
+    I -->|Yes or CSRF not required| D
 ```
 
-Mã HTTP chỉ có ý nghĩa khi gắn với cấu hình thực tế:
+HTTP status codes only have meaning when tied to the real configuration:
 
-| Rule Spring Security | Ý nghĩa | Điều cần test |
+| Spring Security Rule | Meaning | What to Test |
 | --- | --- | --- |
-| `permitAll()` | Endpoint cho phép cả anonymous truy cập | Không gửi credential vẫn trả dữ liệu được công khai |
-| `authenticated()` | Yêu cầu danh tính đã xác thực | Anonymous bị chặn; người dùng đã xác thực được qua nếu không có rule khác |
-| `hasRole("ANALYST")` | Yêu cầu authority `ROLE_ANALYST` | `ROLE_VIEWER` bị từ chối, `ROLE_ANALYST` được chấp nhận |
-| `hasAuthority("SCOPE_reports.read")` | Yêu cầu đúng authority OAuth2 scope | Không dùng `ROLE_ANALYST` thay thế trừ khi policy cho phép |
-| CSRF trên request ghi | Yêu cầu token CSRF khi bảo vệ CSRF có hiệu lực | Đủ role nhưng thiếu CSRF vẫn bị chặn |
+| `permitAll()` | Endpoint allows anonymous access as well | Sending no credentials still returns public data |
+| `authenticated()` | Requires an authenticated identity | Anonymous is blocked; authenticated users pass if no other rule blocks them |
+| `hasRole("ANALYST")` | Requires authority `ROLE_ANALYST` | `ROLE_VIEWER` is denied, `ROLE_ANALYST` is accepted |
+| `hasAuthority("SCOPE_reports.read")` | Requires exact OAuth2 scope authority | Do not substitute `ROLE_ANALYST` unless policy allows it |
+| CSRF on write requests | Requires CSRF token when CSRF protection is active | Sufficient role without CSRF is still blocked |
 
-Trong ví dụ, chỉ bật **HTTP Basic** làm cơ chế xác thực interactive và tắt form login để các ca GET chưa xác thực trả `401` rõ ràng. Một hệ thống có form login có thể trả `302` tới trang đăng nhập; custom authentication entry point/access-denied handler cũng có thể thay đổi status hoặc body. Không nên ép mọi ứng dụng luôn trả cùng một mã nếu hợp đồng HTTP khác nhau.
+In the example, only **HTTP Basic** is enabled as the interactive authentication mechanism and form login is disabled so unauthenticated GET cases clearly return `401`. A system with form login may return `302` to a login page; custom authentication entry points/access-denied handlers may also change the status or body. Do not force every application to always return the same code if the HTTP contract differs.
 
-## 3. Bộ cấu hình và controller minh họa cho WebFlux
+## 3. Sample WebFlux Configuration and Controller
 
-Đây là ví dụ tự chứa để đặt cạnh test. Định nghĩa `SecurityWebFilterChain` sử dụng `authorizeExchange`; CSRF để mặc định bật, HTTP Basic được cấu hình và form login tắt:
+Here is a self-contained example to place alongside tests. Define `SecurityWebFilterChain` using `authorizeExchange`; CSRF remains enabled by default, HTTP Basic is configured, and form login is disabled:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -117,18 +117,18 @@ class ReportSecurityConfig {
 }
 ```
 
-Điểm đáng chú ý:
+Key points to note:
 
-- `hasRole("ANALYST")` tự áp dụng tiền tố `ROLE_` theo mặc định; `mockUser("alice").roles("ANALYST")` tạo authority đúng với policy.
-- `GET /api/account` chỉ yêu cầu authentication: người có `ROLE_VIEWER` vẫn truy cập được, còn anonymous phải bị chặn.
-- Các rule HTTP xét request tới handler; một endpoint có thể còn kiểm tra method security ở service hoặc giới hạn dữ liệu theo tenant.
-- Với `POST /api/reports`, CSRF filter có thể từ chối **trước** khi permission rule được thực hiện. Để test riêng role, cần gửi CSRF hợp lệ.
+- `hasRole("ANALYST")` automatically applies the `ROLE_` prefix by default; `mockUser("alice").roles("ANALYST")` generates the authority matching the policy.
+- `GET /api/account` requires only authentication: a user with `ROLE_VIEWER` can still access it, while anonymous must be blocked.
+- HTTP rules evaluate the request before reaching the handler; an endpoint may also enforce method security in a service or tenant-based data filtering.
+- For `POST /api/reports`, the CSRF filter can deny the request **before** the permission rule is evaluated. To isolate role testing, send a valid CSRF token.
 
-Trong môi trường thật, dùng security configuration ứng dụng của bạn. Đoạn trên chỉ tạo hợp đồng minh họa, không thay thế kiểm thử các bean bảo mật production.
+In a real environment, use your application's own security configuration. The snippet above only defines an illustrative contract and does not replace testing production security beans.
 
-## 4. Thiết lập `WebTestClient` gắn Spring Security
+## 4. Setting Up `WebTestClient` with Spring Security
 
-Để test dùng đúng các WebFilter trong application context, cần tạo client bằng `bindToApplicationContext(...)` và áp dụng `SecurityMockServerConfigurers.springSecurity()`:
+For tests to run through the actual WebFilters in the application context, create the client with `bindToApplicationContext(...)` and apply `SecurityMockServerConfigurers.springSecurity()`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -143,13 +143,13 @@ WebTestClient client = WebTestClient.bindToApplicationContext(context)
         .build();
 ```
 
-`context` ở đây là `ApplicationContext` chứa controller, router và `SecurityWebFilterChain` của WebFlux. Khi dùng `@WebFluxTest`, cần bảo đảm test slice nạp đúng security configuration; có thể dùng `@Import(ReportSecurityConfig.class)`. Khi dùng `@SpringBootTest`, cần xác định WebFlux thực sự là stack ứng dụng đang được kiểm thử.
+Here `context` is the `ApplicationContext` containing WebFlux controllers, routers, and `SecurityWebFilterChain`. When using `@WebFluxTest`, ensure the test slice loads the right security configuration; you can use `@Import(ReportSecurityConfig.class)`. When using `@SpringBootTest`, confirm that WebFlux is genuinely the application stack under test.
 
-`springSecurity()` gắn khả năng dùng mock security context vào pipeline reactive. Nó **không tự tạo chính sách**. Nếu test vô tình bind một controller độc lập mà không chạy security WebFilters, kết quả `200` không chứng minh endpoint đã được bảo vệ.
+`springSecurity()` hooks mocked security context support into the reactive pipeline. It **does not create policies by itself**. If a test accidentally binds a standalone controller without running security WebFilters, a `200` result does not prove the endpoint is protected.
 
-## 5. Bộ kiểm thử HTTP: anonymous, thiếu quyền và đủ quyền
+## 5. HTTP Test Suite: Anonymous, Insufficient Permission, and Sufficient Permission
 
-Ví dụ dưới dùng `@WebFluxTest` cùng JUnit 5. Giả định `ReportController` và `ReportSecurityConfig` trong mục 3 có thể được import từ test package:
+The example below uses `@WebFluxTest` with JUnit 5. Assume `ReportController` and `ReportSecurityConfig` from section 3 can be imported from the test package:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -269,15 +269,15 @@ class ReactiveIdentityHttpTest {
 }
 ```
 
-Ở đây `client` gốc không mang authentication giả. Mỗi ca cần quyền đều tạo client biến thể bằng `mutateWith(mockUser(...))`; cách này giúp các test anonymous không vô tình kế thừa role từ test khác.
+Here the base `client` carries no mocked authentication. Each case needing permissions creates a mutated client via `mutateWith(mockUser(...))`; this prevents anonymous tests from accidentally inheriting roles from other tests.
 
-Với cấu hình HTTP Basic và form login đã nêu, `401` là kết quả của request chưa xác thực đến endpoint bảo vệ; `403` là kết quả của người đã xác thực nhưng thiếu quyền hoặc request bị CSRF từ chối. Nếu project có nhiều `SecurityWebFilterChain`, test phải bảo đảm URL đang chạy qua chain dự kiến.
+With the HTTP Basic and form login configuration described above, `401` is the result of an unauthenticated request hitting a protected endpoint; `403` is the result of an authenticated user lacking permission or a request rejected by CSRF. If the project has multiple `SecurityWebFilterChain`s, tests must ensure the URL traverses the intended chain.
 
-## 6. Khi nào cần test “không có danh tính” riêng?
+## 6. When Do You Need to Test "No Identity" Separately?
 
-Test HTTP không gửi `Authorization` hay cookie chứng minh **hành vi với request chưa xác thực**, nhưng không chứng minh `ReactiveSecurityContextHolder.getContext()` luôn trả `Mono.empty()` ở mọi vị trí. Filter chain có thể biểu diễn request đó bằng anonymous authentication.
+An HTTP test sending no `Authorization` header or cookie proves **behavior for unauthenticated requests**, but does not prove `ReactiveSecurityContextHolder.getContext()` always returns `Mono.empty()` everywhere. The filter chain may represent that request with anonymous authentication.
 
-Khi muốn kiểm thử **một lớp service trực tiếp đọc reactive security context**, nên xác định rõ hợp đồng cho trường hợp không có context và trường hợp context chứa anonymous authentication. Ví dụ service chỉ nhận danh tính người dùng thực, không chấp nhận anonymous:
+When testing **a service class that directly reads the reactive security context**, clearly define the contract for both an absent context and a context containing anonymous authentication. For example, a service accepting only a real user identity and rejecting anonymous:
 
 ```java
 import org.springframework.security.access.AccessDeniedException;
@@ -310,11 +310,11 @@ final class CurrentIdentity {
 }
 ```
 
-Trong chính sách này, cả `null`/thiếu context lẫn `AnonymousAuthenticationToken` đều bị từ chối. `AuthenticationTrustResolver` là công cụ giúp nhận diện anonymous; chỉ dựa vào `isAuthenticated()` có thể gây nhầm lẫn với loại authentication này. Method trên minh họa kiểm tra danh tính; bài toán phân quyền còn cần authorities, scope hoặc điều kiện tài nguyên tương ứng.
+Under this policy, both `null`/missing context and `AnonymousAuthenticationToken` are rejected. `AuthenticationTrustResolver` is the tool for detecting anonymous authentication; relying solely on `isAuthenticated()` can cause confusion with this authentication type. The method above illustrates identity validation; authorization problems also require matching authorities, scopes, or resource conditions.
 
-## 7. Dùng `StepVerifier` kiểm thử từng trạng thái Reactor context
+## 7. Using `StepVerifier` to Test Each Reactor Context State
 
-Với Reactor, security context đi theo **subscription context**, không phải mặc định được lưu trong thread-local cho mọi đoạn xử lý. Unit test có thể gắn hoặc xóa context trực tiếp trên publisher cần kiểm thử:
+In Reactor, the security context follows **subscription context**, rather than being stored in a thread-local by default for all processing segments. Unit tests can attach or clear the context directly on the publisher under test:
 
 ```java
 import java.util.List;
@@ -382,20 +382,20 @@ class CurrentIdentityTest {
 }
 ```
 
-Dependency `reactor-test` (thường được đưa vào test scope của dự án WebFlux/Spring Boot) cung cấp `StepVerifier`; nếu chưa có, cần thêm dependency test tương ứng.
+The `reactor-test` dependency (usually brought into test scope by a WebFlux/Spring Boot project) provides `StepVerifier`; if absent, add the corresponding test dependency.
 
-Ba test độc lập chứng minh:
+The four independent tests prove:
 
-1. `clearContext()` khiến publisher không tìm được security context: service báo lỗi theo hợp đồng.
-2. Có `SecurityContext` nhưng `getAuthentication()` trả `null`: service cũng báo lỗi, không phát sinh lỗi ánh xạ giá trị `null`.
-3. Có `AnonymousAuthenticationToken` nhưng vẫn không phải người dùng thật: service báo lỗi.
-4. Có authentication hợp lệ và không phải anonymous: service trả tên người dùng.
+1. `clearContext()` prevents the publisher from finding a security context: the service errors per contract.
+2. `SecurityContext` exists yet `getAuthentication()` returns `null`: the service also errors, without throwing a mapping error on `null`.
+3. `AnonymousAuthenticationToken` exists yet is still not a real user: the service errors.
+4. Valid non-anonymous authentication exists: the service returns the username.
 
-Đây là unit test **logic reactive context**, không chứng minh HTTP status `401` hay `403`. Việc biến `AccessDeniedException` thành HTTP response phụ thuộc vào filter chain, entry point và cách exception đi qua pipeline HTTP. Muốn khẳng định status, phải viết test `WebTestClient` như mục trước.
+These are unit tests of **reactive context logic**, not proof of HTTP status `401` or `403`. Translating `AccessDeniedException` into an HTTP response depends on the filter chain, entry point, and how exceptions travel through the HTTP pipeline. To assert status codes, write `WebTestClient` tests as in the previous section.
 
-## 8. Thiếu quyền khác với thiếu danh tính
+## 8. Insufficient Permission Differs from Missing Identity
 
-Một người dùng có thể đăng nhập thành công nhưng chưa có authority truy cập tài nguyên. Với API chỉ cho `ROLE_ANALYST`:
+A user can log in successfully yet lack the authority to access a resource. With an API restricted to `ROLE_ANALYST`:
 
 ```java
 client.mutateWith(mockUser("bob").roles("VIEWER"))
@@ -405,20 +405,20 @@ client.mutateWith(mockUser("bob").roles("VIEWER"))
         .expectStatus().isForbidden();
 ```
 
-Đây là ca `403` vì authentication `bob` tồn tại và có `ROLE_VIEWER`, nhưng không có `ROLE_ANALYST`. Nếu test dùng `mockUser("bob").roles("ANALYST")` rồi vẫn mong `403`, cần bổ sung điều kiện nghiệp vụ khác (chẳng hạn tenant) hoặc sửa kỳ vọng cho đúng chính sách.
+This is a `403` case because authentication `bob` exists and has `ROLE_VIEWER`, but not `ROLE_ANALYST`. If a test used `mockUser("bob").roles("ANALYST")` and still expected `403`, another business condition (such as tenant) would be required, or the expectation must be fixed to match policy.
 
-Trong Spring Security, hai API dễ nhầm:
+In Spring Security, two APIs are easy to confuse:
 
 ```java
-// Tạo ROLE_ANALYST, khớp hasRole("ANALYST")
+// Creates ROLE_ANALYST, matching hasRole("ANALYST")
 mockUser("alice").roles("ANALYST");
 
-// Tạo authority tên nguyên văn "ANALYST", không giống ROLE_ANALYST
+// Creates literal authority "ANALYST", not equivalent to ROLE_ANALYST
 mockUser("alice").authorities(
         new SimpleGrantedAuthority("ANALYST"));
 ```
 
-Với OAuth2 JWT resource server, ứng dụng có thể kiểm tra `SCOPE_reports.read`. Hãy dùng `mockJwt()` và authorities phù hợp thay vì giả định `ROLE_ANALYST` và `SCOPE_reports.read` có cùng ý nghĩa:
+With an OAuth2 JWT resource server, the application may check `SCOPE_reports.read`. Use `mockJwt()` and appropriate authorities instead of assuming `ROLE_ANALYST` and `SCOPE_reports.read` mean the same thing:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -436,81 +436,81 @@ client.mutateWith(mockJwt()
     .expectStatus().isOk();
 ```
 
-Assertion `200` của ví dụ cuối **chỉ đúng khi** rule của test context yêu cầu scope tương ứng; với `ReportSecurityConfig` ở mục 3, request này vẫn bị `403` vì rule đòi `ROLE_ANALYST`. `mockJwt()` cung cấp authentication giả lập; nó không xác minh chữ ký, `exp`, `aud` hay `iss` của token thật.
+The `200` assertion in the last example **only holds when** the test context's rule requires the corresponding scope; with `ReportSecurityConfig` in section 3, this request still returns `403` because the rule demands `ROLE_ANALYST`. `mockJwt()` provides a mocked authentication; it does not verify a real token's signature, `exp`, `aud`, or `iss`.
 
-## 9. Ma trận kiểm thử cho chính sách ứng dụng
+## 9. Testing Matrix for Application Policy
 
-Với filter chain HTTP Basic và các endpoint của mục 3:
+With the HTTP Basic filter chain and endpoints from section 3:
 
-| Request | Danh tính được mô phỏng | Kỳ vọng | Mục tiêu |
+| Request | Simulated Identity | Expectation | Goal |
 | --- | --- | --- | --- |
-| `GET /api/public` | Không có credential | `200` | `permitAll` hoạt động |
-| `GET /api/account` | Không có credential | `401` | `authenticated` từ chối request chưa xác thực |
-| `GET /api/account` | `ROLE_VIEWER` | `200` | Người đăng nhập đủ điều kiện `authenticated` |
-| `GET /api/reports/42` | Không có credential | `401` | Báo cáo không công khai |
-| `GET /api/reports/42` | `ROLE_VIEWER` | `403` | Đã xác thực nhưng thiếu role |
-| `GET /api/reports/42` | `ROLE_ANALYST` | `200` | Role đúng được phép |
-| `POST /api/reports` | `ROLE_ANALYST`, thiếu CSRF | `403` | Bảo vệ CSRF trên request ghi |
-| `POST /api/reports` | `ROLE_VIEWER`, có CSRF | `403` | Từ chối do role, đã loại trừ lỗi CSRF |
-| `POST /api/reports` | `ROLE_ANALYST`, có CSRF | `201` | Đủ cả role và CSRF |
+| `GET /api/public` | No credentials | `200` | `permitAll` works |
+| `GET /api/account` | No credentials | `401` | `authenticated` rejects unauthenticated requests |
+| `GET /api/account` | `ROLE_VIEWER` | `200` | Logged-in user satisfies `authenticated` |
+| `GET /api/reports/42` | No credentials | `401` | Report is not public |
+| `GET /api/reports/42` | `ROLE_VIEWER` | `403` | Authenticated but missing role |
+| `GET /api/reports/42` | `ROLE_ANALYST` | `200` | Matching role is allowed |
+| `POST /api/reports` | `ROLE_ANALYST`, missing CSRF | `403` | CSRF protection on write requests |
+| `POST /api/reports` | `ROLE_VIEWER`, with CSRF | `403` | Denied due to role, isolating CSRF error |
+| `POST /api/reports` | `ROLE_ANALYST`, with CSRF | `201` | Both role and CSRF satisfied |
 
-Nếu test GET anonymous trả `302` hoặc `403` thay vì `401`, cần xem lại entry point, form login, nhiều filter chain và handler tùy chỉnh. Nếu POST anonymous thiếu CSRF trả `403`, chưa thể kết luận rule phân quyền đúng hay sai: CSRF có thể đã chặn request trước khi kiểm tra authentication. Khi cần kiểm tra phân quyền của POST, phải cấp CSRF hợp lệ trong test.
+If an anonymous GET test returns `302` or `403` instead of `401`, check the entry point, form login, multiple filter chains, and custom handlers. If an anonymous POST without CSRF returns `403`, you cannot yet conclude whether the authorization rule is right or wrong: CSRF may have blocked the request before authentication was checked. When testing authorization on POST, supply a valid CSRF token in the test.
 
-## 10. Cẩn thận với context và tính độc lập của bài test
+## 10. Be Careful with Context and Test Independence
 
-Trong WebFlux, `ReactiveSecurityContextHolder` sử dụng Reactor context. Một số cách viết dễ gây lỗi hoặc làm mất danh tính:
+In WebFlux, `ReactiveSecurityContextHolder` uses Reactor context. Several patterns easily cause bugs or lose identity:
 
-- Đọc `SecurityContextHolder.getContext()` như một thread-local bên trong chuỗi Reactive rồi mặc định đó là principal của request đang chạy.
-- Tự gọi `subscribe()` tách khỏi pipeline có context được gắn, làm mất khả năng truyền security context mong muốn.
-- Lấy authentication tại một thời điểm rồi lưu vào singleton/service field dùng chung cho nhiều request.
-- Tái sử dụng một `WebTestClient` đã mutate bằng quyền admin cho các test anonymous.
-- Dùng `@WithMockUser` và `mutateWith(mockUser(...))` cùng lúc mà không xác định nguồn authentication nào được dùng.
+- Reading `SecurityContextHolder.getContext()` as a thread-local inside a Reactive sequence and assuming it is the current request's principal.
+- Calling `subscribe()` manually, detaching from the pipeline with the attached context, losing propagation of the intended security context.
+- Capturing authentication at one point and storing it in a singleton/service field shared across multiple requests.
+- Reusing a `WebTestClient` mutated with admin privileges for anonymous tests.
+- Combining `@WithMockUser` and `mutateWith(mockUser(...))` simultaneously without clarifying which authentication source takes effect.
 
-Ưu tiên đọc identity **tại lúc subscription** từ `ReactiveSecurityContextHolder`, chuyển cùng publisher qua các phép biến đổi Reactor và gắn identity cho từng test. Trong tích hợp HTTP, sử dụng `WebTestClient` cùng `SecurityWebFilterChain` giúp kiểm chứng quyền tại ranh giới request; trong logic service, dùng `StepVerifier` và `contextWrite` để kiểm tra phản ứng khi context có hoặc không có danh tính.
+Prefer reading identity **at subscription time** from `ReactiveSecurityContextHolder`, passing the same publisher through Reactor transformations, and setting identity per test. In HTTP integration tests, using `WebTestClient` with `SecurityWebFilterChain` verifies permissions at the request boundary; in service logic, use `StepVerifier` and `contextWrite` to test behavior with and without identity in context.
 
-## 11. Các trường hợp nâng cao nên bổ sung khi có chính sách riêng
+## 11. Advanced Cases to Add When Specific Policies Exist
 
-**Phân quyền theo tenant hoặc chủ sở hữu:** ngay cả `ROLE_ANALYST` cũng có thể chỉ được xem tài nguyên của `tenant-a`. Thêm ca đúng role nhưng sai tenant phải bị chặn, và xác minh service/repository không trả dữ liệu tenant khác.
+**Tenant or owner-based authorization:** even `ROLE_ANALYST` might only be allowed to view resources in `tenant-a`. Add a case with the right role but wrong tenant that must be blocked, and verify the service/repository does not return another tenant's data.
 
-**Phân quyền theo method:** khi dùng `@PreAuthorize` với service Reactive, ứng dụng cần bật `@EnableReactiveMethodSecurity` và method phải chạy qua Spring proxy. Test service không đi qua proxy có thể bỏ qua rule dù HTTP test vẫn chạy.
+**Method-level authorization:** when using `@PreAuthorize` on Reactive services, the application must enable `@EnableReactiveMethodSecurity` and methods must run through a Spring proxy. Service tests bypassing the proxy can skip the rule even while HTTP tests run.
 
-**Token giả lập và token thật:** `mockJwt()`, `mockOpaqueToken()`, `mockOAuth2Login()` giúp mô phỏng identity để kiểm tra quyền. Để xác minh decoder, introspection, issuer, audience hoặc hạn token, gửi Bearer token qua HTTP và cấu hình `ReactiveJwtDecoder`/`ReactiveOpaqueTokenIntrospector` phù hợp.
+**Mocked tokens and real tokens:** `mockJwt()`, `mockOpaqueToken()`, and `mockOAuth2Login()` simulate identities to test permissions. To verify decoder, introspection, issuer, audience, or token expiry, send a Bearer token over HTTP and configure an appropriate `ReactiveJwtDecoder`/`ReactiveOpaqueTokenIntrospector`.
 
-**Anonymous với chính sách riêng:** nếu ứng dụng chủ động cho phép anonymous truy cập một số endpoint hoặc kiểm tra `anonymous()`, cần test cả người chưa xác thực và người đã đăng nhập. Đừng suy diễn rằng `permitAll()` và `anonymous()` là như nhau: `permitAll()` cho phép cả hai nhóm, trong khi `anonymous()` có ý nghĩa chỉ chấp nhận anonymous theo chính sách tương ứng.
+**Anonymous with explicit policies:** if the application intentionally allows anonymous access to certain endpoints or checks `anonymous()`, test both unauthenticated users and logged-in users. Do not infer that `permitAll()` and `anonymous()` are identical: `permitAll()` allows both groups, whereas `anonymous()` specifically matches anonymous users per the policy.
 
-**Anonymous authentication và kiểm tra thủ công:** vì `AnonymousAuthenticationToken` có thể báo `isAuthenticated()` là `true`, các service tự viết cần dùng `AuthenticationTrustResolver` hoặc chính sách tương đương. Không tự suy rằng `principal.getName()` bằng `"anonymousUser"` luôn là dấu hiệu chắc chắn; tên có thể được cấu hình khác.
+**Anonymous authentication and manual checks:** because `AnonymousAuthenticationToken` can report `isAuthenticated()` as `true`, custom services need `AuthenticationTrustResolver` or an equivalent policy. Do not assume `principal.getName()` equal to `"anonymousUser"` is always a reliable indicator; the name can be configured differently.
 
-**Kết quả HTTP phụ thuộc cấu hình:** `401`/`403` trong bài là kỳ vọng cho security chain mẫu. Authentication entry point, CSRF, form login, exception handling và nhiều chain có thể thay đổi cách trả lỗi. Test nên khẳng định policy cụ thể của ứng dụng đang chạy.
+**HTTP results depend on configuration:** `401`/`403` in this lesson are expectations for the sample security chain. Authentication entry points, CSRF, form login, exception handling, and multiple chains can alter error responses. Tests should assert the concrete policy of the running application.
 
-## 12. Những lỗi kiểm thử thường gặp
+## 12. Common Testing Mistakes
 
-**Chỉ kiểm tra `200` cho người có role.** Không chứng minh được anonymous hoặc người thiếu quyền bị chặn. Cần đủ cặp được phép/bị từ chối.
+**Testing only `200` for users with the role.** Does not prove anonymous or underprivileged users are blocked. Need full allowed/denied pairs.
 
-**Nhầm thiếu quyền với chưa đăng nhập.** Một người dùng `ROLE_VIEWER` bị `403` khác với request không có credential thường bị `401`. Assertion và cách dựng test phải thể hiện được sự khác biệt.
+**Confusing missing permissions with unauthenticated.** A `ROLE_VIEWER` user getting `403` differs from a request without credentials typically getting `401`. Assertions and test setup must reflect this difference.
 
-**Giả định không gửi Bearer token nghĩa là Reactor context trống.** Security filter có thể đưa anonymous authentication vào context. Kiểm tra context trống bằng unit test riêng.
+**Assuming omitting a Bearer token means Reactor context is empty.** Security filters may put anonymous authentication into the context. Test an empty context with a separate unit test.
 
-**Chỉ kiểm tra `isAuthenticated()` ở service.** Với anonymous authentication, giá trị đó không đủ. Dùng trust resolver hoặc chính sách Spring Security đúng mục tiêu.
+**Checking only `isAuthenticated()` in a service.** With anonymous authentication, that value is insufficient. Use a trust resolver or the intended Spring Security policy.
 
-**Quên CSRF trong bài test POST.** Có thể nhận `403` do CSRF rồi tưởng là policy role đang từ chối. Dùng `csrf()` khi cần cô lập lỗi role.
+**Forgetting CSRF in POST tests.** You may receive `403` due to CSRF and mistake it for the role policy denying access. Use `csrf()` when isolating role errors.
 
-**Gắn sai Spring Security vào WebTestClient.** `bindToController(...)` không tự mang đầy đủ security chain. Khi muốn kiểm tra policy, dùng WebFlux context có `SecurityWebFilterChain` và `.apply(springSecurity())` hoặc test tích hợp được cấu hình tương đương.
+**Misconfiguring Spring Security on WebTestClient.** `bindToController(...)` does not automatically bring the full security chain. To test policy, use a WebFlux context with `SecurityWebFilterChain` and `.apply(springSecurity())` or an equivalently configured integration test.
 
-**Sử dụng `MockMvc` cho logic WebFlux mà tưởng tương đương.** `MockMvc` là công cụ kiểm thử Servlet. Với Reactive `SecurityWebFilterChain` và Reactor context, dùng `WebTestClient`. Các ứng dụng Servlet cần filter chain và post-processor riêng của `spring-security-test`.
+**Using `MockMvc` for WebFlux logic thinking it is equivalent.** `MockMvc` is a Servlet testing tool. For Reactive `SecurityWebFilterChain` and Reactor context, use `WebTestClient`. Servlet applications need their own filter chain and `spring-security-test` post-processors.
 
-**Nhầm role với scope.** `hasRole("ANALYST")` yêu cầu `ROLE_ANALYST`; `hasAuthority("SCOPE_reports.read")` yêu cầu đúng authority scope. Test phải theo rule thực tế.
+**Confusing role with scope.** `hasRole("ANALYST")` requires `ROLE_ANALYST`; `hasAuthority("SCOPE_reports.read")` requires the exact scope authority. Tests must follow the actual rule.
 
-## 13. Checklist hoàn thành
+## 13. Completion Checklist
 
-- Có chính sách rõ ràng cho `permitAll`, `authenticated`, role/authority và request ghi cần CSRF.
-- Bộ test chạy qua `SecurityWebFilterChain` của WebFlux; `WebTestClient` được cấu hình phù hợp.
-- Có ca anonymous truy cập endpoint công khai và bị chặn ở endpoint bảo vệ.
-- Có ca người dùng đã xác thực nhưng **thiếu role** và ca **đủ role** với assertion `403`/`200` tương ứng.
-- Các test POST tách riêng lỗi CSRF với lỗi phân quyền.
-- Test service dùng `ReactiveSecurityContextHolder` khi cần xác minh **context trống**, **anonymous authentication** và **authentication hợp lệ**.
-- Không dựa vào `isAuthenticated()` đơn lẻ để phân biệt anonymous với người dùng đã xác thực.
-- Danh tính và authorities được thiết lập riêng cho từng test, không vô tình rò rỉ giữa các request.
-- Test JWT/OAuth2/OIDC giả lập được dùng cho phân quyền; token thật được dùng khi cần xác minh decoder/introspection.
-- HTTP status và nội dung trả về được kiểm tra theo hợp đồng cụ thể của ứng dụng, gồm entry point và exception handler nếu đã tùy chỉnh.
+- Clear policies exist for `permitAll`, `authenticated`, roles/authorities, and write requests requiring CSRF.
+- The test suite executes through WebFlux's `SecurityWebFilterChain`; `WebTestClient` is configured properly.
+- Cases exist for anonymous accessing public endpoints and being blocked on protected endpoints.
+- Cases exist for authenticated users **lacking a role** and **having the role** with corresponding `403`/`200` assertions.
+- POST tests separate CSRF failures from authorization failures.
+- Service tests use `ReactiveSecurityContextHolder` when verifying **empty context**, **anonymous authentication**, and **valid authentication**.
+- Never rely solely on `isAuthenticated()` to distinguish anonymous from authenticated users.
+- Identities and authorities are set individually per test without accidentally leaking across requests.
+- Mocked JWT/OAuth2/OIDC tests are used for authorization; real tokens are used when verifying decoders/introspection.
+- HTTP status and response bodies are checked against the application's specific contract, including custom entry points and exception handlers if customized.
 
-**Kết quả mong đợi:** một bộ kiểm thử Reactive có thể chứng minh tài nguyên công khai vẫn cho anonymous truy cập, tài nguyên bảo vệ từ chối request chưa xác thực, và người dùng có danh tính nhưng không đủ quyền vẫn bị chặn. Khi kết hợp `WebTestClient` với `StepVerifier`, ta kiểm chứng được cả hành vi HTTP của Spring Security lẫn logic tiêu thụ danh tính trong Reactor context mà không đánh đồng anonymous với context trống.
+**Expected outcome:** a Reactive test suite capable of proving public resources remain accessible to anonymous users, protected resources reject unauthenticated requests, and users with an identity but insufficient permissions are still blocked. Combining `WebTestClient` with `StepVerifier` verifies both Spring Security's HTTP behavior and identity-consuming logic in Reactor context without conflating anonymous with an empty context.

@@ -1,111 +1,111 @@
-# Ghi lại đúng tài liệu đã đi vào yêu cầu mô hình trong RAG
+# Recording the Exact Documents That Entered the Model Request in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Phạm vi module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng bộ dữ liệu, tiêu chí relevance/fact checking, kiểm thử RAG và tool calling; kết hợp metrics, traces, token, chi phí và độ trễ để phát hiện suy giảm khi thay prompt, model hoặc pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module scope:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance/fact-checking criteria, RAG testing, and tool calling; combining metrics, traces, tokens, cost, and latency to detect regressions when changing prompts, models, or pipelines.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tài liệu tìm được**, **tài liệu được chọn để dựng ngữ cảnh** và **nội dung thực sự có mặt trong yêu cầu gửi tới mô hình**.
-2. Thiết kế một bản ghi **context manifest** có thể truy vết: tài liệu/chunk nào, thứ tự nào, phiên bản nào, nội dung nào đã được chèn vào từng lượt gọi model.
-3. Xác định điểm ghi nhận phù hợp khi dùng Spring AI `VectorStore`, `ChatClient`, advisor, prompt template hoặc tool calling.
-4. Phân biệt bằng chứng đã đưa vào prompt với bằng chứng được mô hình sử dụng đúng khi trả lời; dùng dữ liệu ghi nhận để đánh giá RAG và điều tra lỗi.
-5. Liên kết evidence với `trace_id`, `request_id`, phiên bản prompt/model, token, độ trễ và chi phí mà vẫn kiểm soát thông tin nhạy cảm.
+1. Distinguish between **retrieved documents**, **documents selected for context assembly**, and **content actually present in the request sent to the model**.
+2. Design a traceable **context manifest** record: which document/chunk, in what order, which version, and what content was inserted into each model call.
+3. Identify appropriate recording points when using Spring AI `VectorStore`, `ChatClient`, advisors, prompt templates, or tool calling.
+4. Distinguish evidence placed into the prompt from evidence properly used by the model when answering; use recorded data for RAG evaluation and failure investigation.
+5. Correlate evidence with `trace_id`, `request_id`, prompt/model versions, tokens, latency, and cost while keeping sensitive information controlled.
 
-## 1. Vì sao phải ghi lại **đúng** tài liệu đã vào prompt?
+## 1. Why Must We Record the **Exact** Documents That Entered the Prompt?
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), có ít nhất ba danh sách dễ bị đánh đồng:
+In a Retrieval-Augmented Generation (RAG) application, at least three lists are easily conflated:
 
-- **Retrieved candidates:** các kết quả công cụ tìm kiếm trả về, ví dụ 20 chunk từ vector database.
-- **Selected/context candidates:** các chunk còn lại sau lọc quyền truy cập, loại trùng, reranking, giới hạn `topK`, nén hoặc cắt theo ngân sách token.
-- **Final model context:** chính những đoạn văn bản thực sự xuất hiện trong *messages/prompt* được chuyển đến tầng gọi mô hình ở từng lần gọi.
+- **Retrieved candidates:** the results returned by the search engine, e.g., 20 chunks from a vector database.
+- **Selected/context candidates:** the chunks remaining after access control filtering, deduplication, reranking, `topK` limits, compression, or token budget truncation.
+- **Final model context:** the exact text segments that actually appear in the *messages/prompt* passed to the model invocation layer on each call.
 
-Nếu hệ thống chỉ log các tài liệu trả về từ `VectorStore.similaritySearch(...)` thì chưa thể kết luận các tài liệu ấy đã đi vào lời gọi LLM. Một đoạn có thể bị loại khi rerank, bị rút gọn, bị cắt do hết token, hoặc được định dạng lại. Khi prompt có nhiều bước, model có thể nhận những context khác nhau ở các lượt gọi khác nhau.
+If the system only logs the documents returned by `VectorStore.similaritySearch(...)`, you cannot conclude that those documents entered the LLM call. A chunk may be dropped during reranking, shortened, truncated due to token limits, or reformatted. When a prompt spans multiple steps, the model may receive different contexts on different calls.
 
 ```mermaid
 flowchart TD
-    Q["Câu hỏi"] --> R["Retriever: tìm candidates"]
+    Q["Question"] --> R["Retriever: find candidates"]
     R --> C1["Log candidates + rank"]
     R --> F["ACL/filter + rerank + dedup"]
     F --> B["Chunk selection + token budget"]
-    B --> T["Template/advisor: dựng messages"]
-    T --> P["Yêu cầu cuối tại ranh giới ChatModel"]
-    P --> M["Nhà cung cấp/model"]
-    M --> A["Câu trả lời"]
-    B --> C2["Manifest các đoạn được chọn"]
-    P --> C3["Ghi nhận context thực trong messages"]
-    A --> E["Đánh giá câu trả lời và trích dẫn"]
+    B --> T["Template/advisor: build messages"]
+    T --> P["Final request at ChatModel boundary"]
+    P --> M["Provider/model"]
+    M --> A["Answer"]
+    B --> C2["Manifest of selected chunks"]
+    P --> C3["Record actual context in messages"]
+    A --> E["Evaluate answer and citations"]
     C3 --> E
 ```
 
-**Nguyên tắc:** Sự kiện retrieval cho biết *hệ thống có cơ hội cung cấp thông tin nào*; bản ghi context tại ranh giới model cho biết *ứng dụng thực sự cung cấp bằng chứng nào*. Khi kiểm thử tính bám sát bằng chứng (groundedness/faithfulness), phải dùng **context ở ranh giới model** làm dữ liệu đối chiếu.
+**Principle:** The retrieval event tells you *what information the system had the opportunity to provide*; the context record at the model boundary tells you *what evidence the application actually provided*. When testing groundedness/faithfulness, you must use the **context at the model boundary** as the reference baseline.
 
-### Ví dụ về sai lệch khi chỉ log retrieval
+### Example of Misleading Conclusions When Logging Only Retrieval
 
-Giả sử một công ty có ba tài liệu giả định:
+Suppose a company has three hypothetical documents:
 
-| ID | Nội dung tài liệu |
+| ID | Document Content |
 | --- | --- |
-| `D01#c2` | “Đơn công tác phải gửi trước **3 ngày làm việc**.” |
-| `D02#c1` | “**Trưởng bộ phận** là người phê duyệt đơn.” |
-| `D07#c4` | “Phụ cấp bữa trưa tối đa 150.000 đồng.” |
+| `D01#c2` | “Travel requests must be submitted **3 business days** in advance.” |
+| `D02#c1` | “The **department head** is the person who approves the request.” |
+| `D07#c4` | “Maximum lunch allowance is 150,000 VND.” |
 
-Người dùng hỏi: “Cần gửi đơn công tác trước bao lâu và ai phê duyệt?”
+A user asks: “How far in advance must a travel request be submitted, and who approves it?”
 
-| Giai đoạn | Tài liệu/nội dung quan sát được |
+| Stage | Observed Documents / Content |
 | --- | --- |
 | Search candidates | `[D01#c2, D07#c4, D02#c1]` |
-| Sau lọc và giới hạn ngữ cảnh | `[D01#c2, D02#c1]` |
-| Prompt thực gửi | Đoạn `D01#c2` đầy đủ; `D02#c1` bị cắt sau “Trưởng bộ phận…” |
-| Câu trả lời | “Nộp trước 3 ngày làm việc; phòng nhân sự duyệt.” |
+| After filtering and context limit | `[D01#c2, D02#c1]` |
+| Actual sent prompt | `D01#c2` is complete; `D02#c1` is truncated after “The department head…” |
+| Answer | “Submit 3 business days in advance; HR approves.” |
 
-Ghi lại hai ID `D01` và `D02` đơn thuần có thể khiến người kiểm thử nghĩ mô hình đã nhận toàn bộ bằng chứng về người duyệt. Muốn biết model có đủ bằng chứng hay không, cần ghi **văn bản sau biến đổi**, **thứ tự**, **vị trí trong prompt** và **dấu hiệu bị cắt**. Khi không lưu được nguyên văn do chính sách bảo mật, phải có dấu vết kiểm chứng đáng tin, ví dụ digest của đoạn cuối, bản ghi phiên bản và kho evidence có phân quyền.
+Simply recording the two IDs `D01` and `D02` can lead a tester to think the model received full evidence about the approver. To know whether the model had sufficient evidence, you need to record the **post-transformation text**, **order**, **position in the prompt**, and **truncation indicator**. When raw text cannot be stored due to security policies, you must keep verifiable traces, such as a digest of the final block, a version record, and an access-controlled evidence store.
 
-## 2. “Đi vào yêu cầu mô hình” nghĩa chính xác là gì?
+## 2. What Does “Entered the Model Request” Mean Precisely?
 
-Trong Spring AI, một pipeline có thể dùng `VectorStore` tìm `Document`, `ChatClient` hoặc `ChatModel` để gọi LLM, advisor để thêm context, memory để thêm lịch sử, và tool calling để gọi công cụ. Không có một vị trí log duy nhất đúng cho mọi kiến trúc.
+In Spring AI, a pipeline may use `VectorStore` to retrieve `Document`s, `ChatClient` or `ChatModel` to invoke the LLM, advisors to inject context, memory to add conversation history, and tool calling to execute tools. There is no single logging point that fits every architecture.
 
-Phải chỉ ra **ranh giới quan sát** của mỗi bản ghi:
+You must specify the **observation boundary** of each record:
 
-| Điểm đo | Ghi được gì? | Không chứng minh được gì? |
+| Measurement Point | What Can Be Recorded? | What Cannot Be Proven? |
 | --- | --- | --- |
-| **Sau retrieval** | Các hit, ID, rank, điểm tìm kiếm, metadata | Hit đã nằm trong prompt hay chưa |
-| **Sau bước chọn/ngữ cảnh** | Các đoạn dự định chèn, thứ tự, độ dài, chunk bị cắt | Advisor hoặc template phía sau có sửa/loại nội dung không |
-| **Ngay trước `ChatModel.call`** | `Prompt`/messages mà ứng dụng giao cho tầng model | Provider SDK có đổi cấu trúc hoặc server có xử lý nội bộ gì không |
-| **Payload gửi từ provider adapter** (nếu có cơ chế ghi nhận được phép) | Các message/content thực sự được adapter gửi ra mạng | Nhà cung cấp đã xử lý/đưa toàn bộ token vào suy luận ra sao |
-| **Response từ model** | Nội dung trả lời, usage, latency, lỗi | Model đã dựa trên nguồn nào trong quá trình suy luận |
+| **After retrieval** | Hits, IDs, ranks, search scores, metadata | Whether hits made it into the prompt |
+| **After selection/context step** | Chunks intended for insertion, order, length, truncated chunks | Whether downstream advisors or templates altered/dropped content |
+| **Immediately before `ChatModel.call`** | `Prompt`/messages the application hands to the model layer | Whether the provider SDK reshaped the payload or the server processed it internally |
+| **Payload sent from the provider adapter** (if an authorized recording hook exists) | Messages/content actually sent over the network by the adapter | How the provider processed or attended to all tokens during inference |
+| **Response from the model** | Answer content, usage, latency, errors | Which sources the model relied on during reasoning |
 
-Vì vậy, trong tài liệu vận hành cần nói rõ: “**đã xuất hiện trong prompt truyền cho `ChatModel`**” hoặc “**đã có trong payload gửi provider**” tùy nơi đặt instrumentation. Đừng diễn đạt “mô hình chắc chắn đã đọc và sử dụng tài liệu D01” chỉ dựa vào log prompt.
+Therefore, operational documentation should state precisely: “**appeared in the prompt passed to `ChatModel`**” or “**was present in the payload sent to the provider**,” depending on where instrumentation is placed. Never claim “the model definitely read and used document D01” based solely on prompt logs.
 
-Một hệ thống có thể gọi model nhiều lần cho cùng câu hỏi, ví dụ: (1) viết lại câu truy vấn, (2) sinh câu trả lời, (3) kiểm chứng câu trả lời. **Mỗi model call phải có `call_id` riêng và danh sách context riêng.** Không dùng một tập tài liệu tổng hợp cho cả request vì sẽ che khuất bằng chứng mà từng call thực sự nhận.
+A system may call the model multiple times for the same question, for example: (1) rewrite the query, (2) generate the answer, (3) verify the answer. **Each model call must have its own `call_id` and its own context list.** Do not combine a single aggregated document set for the entire request, as this obscures the evidence each individual call actually received.
 
-## 3. Context manifest: thông tin nào phải ghi?
+## 3. Context Manifest: What Information Must Be Recorded?
 
-Manifest là bản ghi có cấu trúc mô tả nguồn gốc, thứ tự và trạng thái của những đoạn được chèn vào yêu cầu. Tối thiểu nên chứa:
+A manifest is a structured record describing the provenance, order, and state of the segments inserted into a request. At a minimum, it should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `request_id`, `trace_id`, `call_id` | Liên kết câu hỏi người dùng, chuỗi xử lý và đúng lượt gọi model |
-| `pipeline_version`, `prompt_version`, `model_id` | Tái hiện cấu hình khi đánh giá lại |
-| `corpus_version`, `index_version` | Xác nhận nguồn dữ liệu và chỉ mục truy xuất |
-| `source_document_id`, `chunk_id` | Định danh ổn định của tài liệu gốc và đoạn được dùng |
-| `source_revision` | Phiên bản riêng của tài liệu, tránh nhầm bản cũ và bản mới |
-| `position`, `message_role`, `citation_marker` | Thứ tự xuất hiện, message chứa bằng chứng, mã nguồn hiển thị trong prompt |
-| `inserted_text_digest`, `inserted_char_count` | Dấu vân tay và độ dài của **đoạn cuối được chèn**, sau mọi phép cắt/sửa |
-| `truncated`, `transformation` | Có bị cắt/tóm tắt/chuẩn hóa không và xử lý nào đã xảy ra |
-| `prompt_digest`, `input_token_count` | Fingerprint của prompt logic và usage token, nếu được cung cấp |
-| `recording_boundary`, `recording_state` | Vị trí instrument và trạng thái attempted/sent/completed/failed |
+| `request_id`, `trace_id`, `call_id` | Links the user question, execution trace, and exact model call |
+| `pipeline_version`, `prompt_version`, `model_id` | Reproduces the configuration during re-evaluation |
+| `corpus_version`, `index_version` | Confirms the data source and retrieval index |
+| `source_document_id`, `chunk_id` | Stable identifiers of the source document and the chunk used |
+| `source_revision` | Document-specific revision, avoiding confusion between old and new versions |
+| `position`, `message_role`, `citation_marker` | Appearance order, message containing the evidence, and source marker shown in the prompt |
+| `inserted_text_digest`, `inserted_char_count` | Fingerprint and length of the **final inserted block**, after all truncation/editing |
+| `truncated`, `transformation` | Whether it was truncated/summarized/normalized and what transformations occurred |
+| `prompt_digest`, `input_token_count` | Fingerprint of the logical prompt and token usage, if provided |
+| `recording_boundary`, `recording_state` | Instrumentation point and state: attempted/sent/completed/failed |
 
-Điểm cần đặc biệt chú ý:
+Points requiring special attention:
 
-1. **ID không thay cho nội dung.** Cùng `chunk_id` nhưng corpus đã thay đổi, hoặc một bộ lọc cắt mất câu quan trọng, thì hai prompt thực chất khác nhau.
-2. **Digest phải tính trên nội dung *sau* biến đổi.** Digest của nguyên bản `Document.getText()` không chứng minh đoạn đã chèn là nguyên bản đó.
-3. **Thứ tự có ý nghĩa.** Hai prompt chứa cùng các tài liệu nhưng theo thứ tự khác nhau có thể cho kết quả khác nhau.
-4. **Phải ghi nhận cả các đoạn không phải kết quả vector search.** Ví dụ ngữ cảnh từ SQL, tài liệu do tool trả về, lịch sử hội thoại hoặc dữ liệu được advisor thêm sau bước retrieval.
-5. **Digest không thay thế snapshot khi cần kiểm toán nội dung.** Hash cho phép đối chiếu bình đẳng/khác biệt; để tái hiện nội dung cần snapshot được bảo vệ hoặc một kho dữ liệu bất biến có thể lấy đúng revision.
+1. **IDs do not substitute for content.** Even with the same `chunk_id`, if the corpus changed or a filter stripped an important sentence, the two prompts are materially different.
+2. **Digests must be computed on the *post-transformation* content.** A digest of the raw `Document.getText()` does not prove the inserted segment matched that raw text.
+3. **Order matters.** Two prompts containing the same documents in different orders can produce different results.
+4. **Non-vector-search context must also be recorded.** For example, context from SQL, documents returned by tools, conversation history, or data added by an advisor after retrieval.
+5. **A digest does not replace a snapshot when content auditing is required.** Hashes verify equality or difference; reproducing content requires a protected snapshot or an immutable data store capable of fetching the exact revision.
 
-Ví dụ manifest cho một lần gọi sinh câu trả lời:
+Example manifest for an answer-generation call:
 
 ```json
 {
@@ -148,23 +148,23 @@ Ví dụ manifest cho một lần gọi sinh câu trả lời:
 }
 ```
 
-Các ID, phiên bản, số ký tự và digest trong JSON trên **chỉ minh họa cấu trúc**. Trong chương trình thật, digest phải được tính từ bytes UTF-8 của đoạn/prompt cuối; không được lưu placeholder. `recording_state = attempted` chỉ có nghĩa là ứng dụng chuẩn bị gửi prompt, **không xác nhận provider đã tiếp nhận**.
+The IDs, versions, character counts, and digests in the JSON above **only illustrate structure**. In a real program, digests must be computed from the UTF-8 bytes of the final block/prompt; placeholders must not be stored. `recording_state = attempted` only means the application prepared to send the prompt—it **does not confirm the provider received it**.
 
-## 4. Quy trình ghi nhận ở từng ranh giới pipeline
+## 4. Recording Workflow at Each Pipeline Boundary
 
-### Bước 1 — Tạo ID cho yêu cầu và từng lần gọi model
+### Step 1 — Generate IDs for the Request and Each Model Call
 
-Ngay khi nhận câu hỏi, tạo `request_id` và giữ nó xuyên suốt truy xuất, ghép ngữ cảnh và sinh. Mỗi lần gọi model thêm `call_id` và `call_purpose`, chẳng hạn `rewrite_query`, `answer_generation` hoặc `answer_verification`. Khi có distributed tracing, gắn chúng với span/trace tương ứng.
+As soon as a question arrives, create a `request_id` and propagate it through retrieval, context assembly, and generation. Each model call adds a `call_id` and `call_purpose`, such as `rewrite_query`, `answer_generation`, or `answer_verification`. When distributed tracing is active, attach them to the corresponding span/trace.
 
-### Bước 2 — Ghi candidates trước khi biến đổi
+### Step 2 — Record Candidates Before Transformation
 
-Ngay sau retrieval, ghi danh sách `chunk_id`, `source_document_id`, thứ hạng, metadata phiên bản, loại nguồn và số lượng kết quả. Điểm similarity chỉ có ý nghĩa trong bối cảnh phương pháp search và thang điểm tương ứng; không sử dụng điểm này như xác suất đúng.
+Immediately after retrieval, record the list of `chunk_id`, `source_document_id`, rank, version metadata, source type, and result count. Similarity scores are only meaningful within the context of the corresponding search method and scale; do not treat these scores as probabilities of correctness.
 
-Trong hệ thống có quyền truy cập theo người dùng hoặc tổ chức, áp dụng phân quyền trước khi gửi context đến model. Log/trace phải tuân thủ phân quyền riêng, không để metadata từ tài liệu chưa được phép truy cập xuất hiện trong hệ thống quan sát dùng chung.
+In systems with per-user or per-organization access control, enforce permissions before sending context to the model. Logs and traces must obey separate access controls and must not expose metadata from unauthorized documents in a shared observability system.
 
-### Bước 3 — Ghi các phép biến đổi
+### Step 3 — Record Transformations
 
-Với mỗi tác vụ như rerank, filter, dedup, merge chunks, compression, truncation, thêm một record cho biết đầu vào, đầu ra và lý do chọn/bỏ. Ví dụ:
+For each operation such as reranking, filtering, deduplication, chunk merging, compression, or truncation, add a record showing inputs, outputs, and reasons for keeping or dropping items. For example:
 
 ```text
 retrieval          D01#c2, D07#c4, D02#c1, D08#c1
@@ -175,35 +175,35 @@ token_budget       D01#c2(full), D02#c1(truncated)
 prompt_insertion   [1]=D01#c2, [2]=D02#c1
 ```
 
-Nếu nhiều chunks được trộn thành một đoạn tóm tắt, manifest phải ghi **nguồn gốc của đoạn tổng hợp**, cộng với digest của phần tóm tắt đã chèn. Không thể coi digest của tài liệu gốc là digest của văn bản tóm tắt.
+If multiple chunks are merged into a summary block, the manifest must record **the provenance of the synthesized block**, plus the digest of the inserted summary. You cannot treat the digest of the original documents as the digest of the summarized text.
 
-### Bước 4 — Ghi *sau cùng* tại ranh giới model
+### Step 4 — Record *Last* at the Model Boundary
 
-Chỉ khi đã dựng xong **system/user/assistant/tool messages** (trong những pipeline có các loại message đó), mới xác nhận phần context thực sự được truyền vào call. Ghi:
+Only after building the final **system/user/assistant/tool messages** (in pipelines that use those message types) can you confirm the context actually passed into the call. Record:
 
-- Nội dung bằng chứng cuối, thứ tự và vị trí (có thể là một snapshot được mã hóa/phân quyền).
-- Digest của từng block và của toàn bộ prompt/messages theo một quy tắc serialize nhất quán.
-- Phiên bản template, advisor và model; thời điểm ghi; danh sách tool messages nếu có.
+- Final evidence content, order, and position (which may be an encrypted/access-controlled snapshot).
+- Digest of each block and of the entire prompt/messages using a consistent serialization rule.
+- Template, advisor, and model versions; timestamp; list of tool messages if present.
 
-Khi dùng `ChatClient` với các advisor tự bổ sung retrieval/context, việc log ở lớp gọi `prompt().user(...)` thường **quá sớm**. Phải instrument tại vị trí **sau advisor cuối và trước `ChatModel`**, hoặc ở provider adapter nếu thật sự cần biết payload mạng. Cách mở rộng, tên API và thứ tự advisor phụ thuộc phiên bản Spring AI.
+When using `ChatClient` with advisors that automatically inject retrieval/context, logging at the `prompt().user(...)` call site is usually **too early**. You must instrument **after the last advisor and before `ChatModel`**, or at the provider adapter if you genuinely need the network payload. Extension points, API names, and advisor ordering depend on the Spring AI version.
 
-### Bước 5 — Ghi trạng thái lời gọi và kết quả
+### Step 5 — Record Call State and Outcome
 
-Phân biệt:
+Distinguish between:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `attempted` | Ứng dụng đã dựng prompt và bắt đầu quy trình gửi |
-| `sent` | Adapter xác nhận đã đưa yêu cầu đi (nếu instrument được) |
-| `completed` | Có response thành công; log usage/latency nếu có |
-| `failed` | Timeout, lỗi mạng, lỗi provider hoặc bị policy chặn |
-| `retried` | Có thêm attempt: mỗi attempt cần ID hoặc số thứ tự riêng |
+| `attempted` | The application built the prompt and initiated the send workflow |
+| `sent` | The adapter confirmed dispatching the request (if instrumented) |
+| `completed` | A successful response was received; log usage/latency if available |
+| `failed` | Timeout, network error, provider error, or policy block |
+| `retried` | An additional attempt occurred: each attempt needs its own ID or sequence number |
 
-Nhờ vậy khi thấy manifest không rỗng nhưng không có câu trả lời, ta có thể phân biệt **lỗi gọi model** với **lỗi đánh giá chất lượng**. Với retry, đừng mặc định các attempt dùng đúng cùng payload, đặc biệt khi có timestamps hoặc dữ liệu tool được cập nhật.
+This allows you to distinguish **model call failures** from **quality evaluation failures** when you see a non-empty manifest with no answer. On retries, do not assume every attempt uses the exact same payload, especially when timestamps or tool data are updated.
 
-## 5. Ví dụ Java với Spring AI: tự kiểm soát context đưa vào prompt
+## 5. Java Example with Spring AI: Controlling Context Inserted into the Prompt
 
-Một cách dễ hiểu để kiểm chứng là chủ động dựng prompt cuối và ghi manifest **từ chính các chuỗi sẽ được nối vào prompt**, thay vì log bản `Document` trước khi cắt. Ví dụ dưới đây sử dụng `VectorStore`, `ChatModel`, `SearchRequest`, `Prompt`, `SystemMessage` và `UserMessage` theo kiểu API Spring AI phổ biến. Các imports và constructor có thể cần điều chỉnh theo phiên bản thực tế.
+A clear way to verify context is to explicitly construct the final prompt and write the manifest **from the exact strings concatenated into the prompt**, rather than logging `Document` objects before truncation. The example below uses `VectorStore`, `ChatModel`, `SearchRequest`, `Prompt`, `SystemMessage`, and `UserMessage` following common Spring AI API patterns. Imports and constructors may need adjustment depending on your actual version.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -248,8 +248,8 @@ public final class AuditedRagService {
         List<Document> candidates = vectorStore.similaritySearch(
                 SearchRequest.builder().query(question).topK(5).build());
 
-        // Minh họa pipeline: chỉ giữ tối đa 3 đoạn, tối đa 800 ký tự mỗi đoạn.
-        // Trong thực tế: phân quyền, rerank, dedup và token budget trước bước này.
+        // Pipeline illustration: keep at most 3 chunks, max 800 characters per chunk.
+        // In practice: apply authorization, reranking, deduplication, and token budget before this step.
         List<String> finalBlocks = new ArrayList<>();
         List<Evidence> included = new ArrayList<>();
         int position = 1;
@@ -271,19 +271,19 @@ public final class AuditedRagService {
             position++;
         }
 
-        String system = "Chỉ trả lời dựa trên ngữ cảnh được cung cấp. "
-                + "Thiếu bằng chứng thì nói rõ. Trích dẫn [số] khi nêu dữ kiện.";
-        String user = "Ngữ cảnh:\n"
+        String system = "Answer only based on the provided context. "
+                + "State clearly if evidence is missing. Cite [number] when stating facts.";
+        String user = "Context:\n"
                 + String.join("\n\n", finalBlocks)
-                + "\n\nCâu hỏi:\n" + question;
+                + "\n\nQuestion:\n" + question;
 
-        // Đúng hai message này được chuyển vào ChatModel ở ví dụ này.
+        // Exactly these two messages are passed to ChatModel in this example.
         Prompt outgoingPrompt = new Prompt(List.of(
                 new SystemMessage(system), new UserMessage(user)));
 
-        // Fingerprint tính sau khi đã nối các block vào user message.
-        // Đây là manifest của INPUT LOGIC tại ranh giới ChatModel,
-        // không phải bằng chứng provider đã tiếp nhận.
+        // Fingerprint computed after concatenating blocks into the user message.
+        // This is the manifest of the LOGICAL INPUT at the ChatModel boundary,
+        // not proof that the provider received it.
         String logicalPrompt = "SYSTEM\n" + system + "\nUSER\n" + user;
         PromptManifest manifest = new PromptManifest(
                 requestId, requestId + "-answer-1",
@@ -301,57 +301,57 @@ public final class AuditedRagService {
                     .digest(input.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("Không có SHA-256", e);
+            throw new IllegalStateException("SHA-256 is not available", e);
         }
     }
 }
 ```
 
-**Giới hạn có chủ đích của ví dụ:**
+**Intentional limitations of this example:**
 
-- Đây là pipeline **trực tiếp** gọi `ChatModel`, chưa có advisor tự thêm nội dung sau bước dựng prompt. Nếu có advisor/agent khác biến đổi prompt, phải chuyển điểm ghi nhận đến **sau** biến đổi cuối.
-- `substring(0, 800)` chỉ minh họa việc cắt; ứng dụng thực tế cần dùng bộ đếm token phù hợp với model, tránh cắt hỏng Unicode và giữ nguyên đơn vị bằng chứng quan trọng.
-- `candidate.getId()` chỉ hữu ích nếu ánh xạ được sang `source_document_id`, `chunk_id` và revision ổn định; ID phát sinh mới mỗi lần index sẽ cản trở so sánh regression.
-- `logicalPromptSha256` được tính bằng cách serialize logic hai message theo quy ước riêng. Nó **không phải digest byte-for-byte của JSON request gửi provider**.
-- `auditSink` minh họa giao diện lưu bản ghi, chưa cung cấp cơ chế lưu bền vững, mã hóa, phân quyền, retry hay báo lỗi. Trong hệ thống bắt buộc audit, cần xác định rõ nếu ghi nhận thất bại thì có cho phép gửi model hay không.
-- Bản ví dụ ghi `attempted` một cách ngầm định; cần theo dõi kết quả gửi/hoàn tất/lỗi quanh lời gọi `ChatModel` nếu xây hệ thống production.
+- This is a **direct** pipeline calling `ChatModel`, with no advisors injecting content after prompt construction. If another advisor or agent transforms the prompt, move the recording point **after** the final transformation.
+- `substring(0, 800)` only illustrates truncation; production applications must use a model-appropriate tokenizer/token counter, avoid splitting Unicode characters, and preserve essential evidence units.
+- `candidate.getId()` is only useful if mapped to a stable `source_document_id`, `chunk_id`, and revision; IDs regenerated on every re-index will break regression comparisons.
+- `logicalPromptSha256` is computed by logically serializing the two messages under a custom convention. It is **not a byte-for-byte digest of the JSON request sent to the provider**.
+- `auditSink` illustrates a persistence interface without durable storage, encryption, access control, retries, or error reporting. In systems with mandatory auditing, define explicitly whether model calls may proceed if recording fails.
+- The example records `attempted` implicitly; in production, track sent/completed/failed states around the `ChatModel` call.
 
-### Nếu sử dụng advisor để làm RAG
+### If Using Advisors for RAG
 
-Với các kiến trúc Spring AI dùng retrieval advisor (ví dụ advisor truy vấn vector store và chèn đoạn trích vào user message), chỉ việc chèn logging ngay sau `similaritySearch` bên ngoài advisor **không bao quát** dữ liệu mà advisor thực sự thêm. Cách triển khai theo khái niệm:
+In Spring AI architectures that use retrieval advisors (e.g., an advisor querying a vector store and injecting snippets into the user message), logging right after `similaritySearch` outside the advisor **does not cover** the data the advisor actually adds. Conceptual approach:
 
-1. Thu thập danh sách tài liệu ở tầng retrieval nếu muốn đo retrieval.
-2. Theo dõi các bước rút gọn/tổng hợp context bên trong pipeline.
-3. Quan sát **đối tượng prompt/messages ngay trước lời gọi model** sau chuỗi advisor.
-4. Ghi manifest bằng cách liên kết các đoạn đã đánh dấu nguồn vào nội dung cuối; kiểm tra thực tế xem các citation marker còn nằm trong message không.
+1. Capture the document list at the retrieval layer if you want to measure retrieval.
+2. Track context reduction/synthesis steps inside the pipeline.
+3. Observe the **prompt/messages object immediately before the model call** after the advisor chain.
+4. Write the manifest by linking source-tagged segments into the final content; verify in practice that citation markers remain in the message.
 
-Trên mỗi phiên bản Spring AI, cần kiểm tra API, thứ tự chạy và khả năng can thiệp của advisor/callback tương ứng. Không tự giả định một advisor logging bất kỳ luôn chạy cuối hoặc thấy payload giống provider request.
+For each Spring AI version, check the API, execution order, and interception capabilities of the corresponding advisors/callbacks. Never assume an arbitrary logging advisor always runs last or sees the same payload as the provider request.
 
-## 6. Ghép nguồn với từng nhận định trong câu trả lời
+## 6. Linking Sources to Each Claim in the Answer
 
-Mục tiêu của manifest không chỉ là tạo log. Nó cung cấp dữ liệu chuẩn cho hai loại chấm điểm khác nhau:
+The goal of a manifest is not merely logging. It provides baseline data for two distinct kinds of scoring:
 
-| Kiểm tra | Input sử dụng | Câu hỏi được trả lời |
+| Check | Input Used | Question Answered |
 | --- | --- | --- |
-| **Retrieval recall/precision** | Golden relevant IDs + danh sách retrieval candidates | Retriever tìm đúng và đủ bằng chứng không? |
-| **Context coverage** | Golden relevant IDs + ID/bằng chứng thực có trong prompt | Model được cấp đủ thông tin cần thiết chưa? |
-| **Groundedness / faithfulness** | Nội dung context thực gửi + từng nhận định của câu trả lời | Có nhận định nào không được context hỗ trợ? |
-| **Citation accuracy** | Ánh xạ citation marker → final context block + câu được trích | Trích dẫn có chứng minh đúng nhận định không? |
-| **Factual correctness** | Câu trả lời + nguồn chuẩn độc lập/đáp án đã kiểm chứng | Nội dung có đúng thực tế/đúng revision được yêu cầu không? |
+| **Retrieval recall/precision** | Golden relevant IDs + retrieval candidates list | Did the retriever find the right and complete evidence? |
+| **Context coverage** | Golden relevant IDs + IDs/evidence actually present in prompt | Was the model supplied with all necessary information? |
+| **Groundedness / faithfulness** | Actual sent context content + each claim in the answer | Are there any claims unsupported by the context? |
+| **Citation accuracy** | Mapping citation marker → final context block + cited sentence | Does the citation actually prove the claim? |
+| **Factual correctness** | Answer + independent ground-truth source/verified answer | Is the content factually accurate / using the required revision? |
 
-Ví dụ model trả lời:
+Suppose the model answers:
 
-> “Nhân viên nộp trước **3 ngày làm việc** [1]; **trưởng bộ phận** duyệt [2].”
+> “Employees submit **3 business days** in advance [1]; the **department head** approves [2].”
 
-Manifest cho biết `[1]` gắn với `D01#c2` và `[2]` gắn với `D02#c1`. Cần kiểm tra **đoạn thực tế đã chèn** trong từng block:
+The manifest shows `[1]` maps to `D01#c2` and `[2]` maps to `D02#c1`. You must inspect the **actual inserted text** in each block:
 
-- Nếu block `[2]` còn nguyên câu về trưởng bộ phận: câu trả lời có căn cứ.
-- Nếu block `[2]` bị cắt chỉ còn “Trưởng bộ phận…” mà thiếu động từ “phê duyệt”: trích dẫn đó **chưa đủ chứng minh** nhận định; không thể dựa vào ID bản gốc để chấm groundedness.
-- Nếu trả lời dẫn `[3]` nhưng không có block `[3]` trong outgoing prompt: đó là citation sai, kể cả nội dung câu trả lời tình cờ đúng.
+- If block `[2]` retains the full sentence about the department head: the answer is grounded.
+- If block `[2]` was truncated to only “The department head…” without the verb “approves”: that citation **is insufficient to prove** the claim; you cannot rely on the original document's ID to score groundedness.
+- If the answer cites `[3]` when there is no block `[3]` in the outgoing prompt: that is a citation error, even if the answer content happens to be correct.
 
-**Chú ý:** Context coverage và retrieval recall không nhất thiết trùng nhau. Retriever có thể tìm thấy đủ chứng cứ nhưng bước tạo prompt loại mất một phần, làm context coverage thấp hơn. Ngược lại, context có thể chứa dữ kiện từ SQL hoặc tool khác mà danh sách vector search không ghi nhận; khi đó cần khai báo nguồn và cách chấm rõ ràng.
+**Note:** Context coverage and retrieval recall do not necessarily match. The retriever may find full evidence while prompt assembly drops part of it, lowering context coverage. Conversely, the context may include facts from SQL or another tool that the vector search list never recorded; in that case, declare the source and scoring rules explicitly.
 
-### Một record nối giữa evidence và câu trả lời
+### A Record Linking Evidence and Answer
 
 ```json
 {
@@ -359,49 +359,49 @@ Manifest cho biết `[1]` gắn với `D01#c2` và `[2]` gắn với `D02#c1`. C
   "answer_id": "answer-208",
   "claims": [
     {
-      "text": "Gửi trước 3 ngày làm việc",
+      "text": "Submit 3 business days in advance",
       "citation_markers": ["1"],
       "supported_by_final_context": true
     },
     {
-      "text": "Trưởng bộ phận phê duyệt",
+      "text": "Department head approves",
       "citation_markers": ["2"],
       "supported_by_final_context": false,
-      "reason": "Đoạn [2] trong prompt đã bị cắt thiếu thông tin phê duyệt"
+      "reason": "Block [2] in the prompt was truncated and lacked the approval detail"
     }
   ]
 }
 ```
 
-Điểm `supported_by_final_context` là kết quả **đánh giá theo evidence cuối**, không phải một thuộc tính tự suy ra từ việc có citation marker.
+The `supported_by_final_context` flag is the outcome of **evaluating against the final evidence**, not a property inferred automatically from the presence of a citation marker.
 
-## 7. Trường hợp phức tạp: hội thoại nhiều lượt và tool calling
+## 7. Complex Cases: Multi-Turn Conversations and Tool Calling
 
-Một ứng dụng Spring AI có memory và tools có thể đi qua chuỗi:
+A Spring AI application with memory and tools may go through a sequence like:
 
 ```text
-call-1: Model nhận câu hỏi + lịch sử → quyết định gọi tool searchPolicies
-tool-1: searchPolicies trả về D01, D02, D07
-call-2: Model nhận tool result + lịch sử → soạn câu trả lời
-tool-2: fetchPolicyRevision trả thêm revision mới của D02
-call-3: Model nhận thêm tool result → cập nhật câu trả lời cuối
+call-1: Model receives question + history → decides to call tool searchPolicies
+tool-1: searchPolicies returns D01, D02, D07
+call-2: Model receives tool result + history → drafts answer
+tool-2: fetchPolicyRevision returns an updated revision of D02
+call-3: Model receives additional tool result → updates final answer
 ```
 
-Mỗi call có một snapshot message khác nhau:
+Each call has a different message snapshot:
 
-- `call-1` chưa thể được đánh giá là “đã nhìn thấy D02” nếu kết quả tìm kiếm chỉ xuất hiện ở `tool-1` **sau đó**.
-- `call-2` có thể nhận nội dung của `tool-1` dưới dạng **tool message** thay vì context từ vector advisor; tool response cũng phải có provenance.
-- `call-3` có thể dùng revision mới, nên hai lần gọi không được gộp thành một manifest chung.
+- `call-1` cannot be evaluated as “having seen D02” if the search result only appeared in `tool-1` **afterward**.
+- `call-2` may receive the content of `tool-1` as a **tool message** rather than context from a vector advisor; tool responses must also carry provenance.
+- `call-3` may use a new revision, so the two calls must not be merged into one shared manifest.
 
-Lưu `tool_name`, `tool_call_id`, trạng thái thành công/lỗi, dữ liệu nguồn trả về, những đoạn tool output còn thực sự nằm trong message và thứ tự của chúng. Nếu model gọi lại tool do timeout, một kết quả ghi nhận “tool đã trả dữ liệu” chưa chứng minh model đã nhận được kết quả ấy; phải xem outgoing prompt của **lượt gọi model kế tiếp**.
+Record `tool_name`, `tool_call_id`, success/error status, returned source data, which tool output segments actually remain in the message, and their order. If the model retries a tool due to a timeout, a log saying “the tool returned data” does not prove the model received that result; inspect the outgoing prompt of the **next model call**.
 
-Với lịch sử hội thoại, nên ghi một reference cho nội dung memory được chèn vào từng call. Nếu dữ liệu cũ xuất hiện trong memory nhưng đã bị xóa khỏi corpus, hệ thống vẫn có thể phát sinh một câu trả lời theo thông tin lỗi thời; chỉ nhìn retrieval hiện tại sẽ bỏ sót nguồn sai lệch này.
+For conversation history, record a reference for the memory content injected into each call. If stale data appears in memory after being deleted from the corpus, the system can still generate an answer from outdated information; looking only at current retrieval would miss this source of error.
 
-## 8. Kết hợp manifest với metrics và traces
+## 8. Combining Manifests with Metrics and Traces
 
-Manifest cho phép điều tra **đúng nội dung ngữ cảnh**, còn metrics/traces chỉ ra **quá trình diễn ra như thế nào**. Hai nhóm cần cùng correlation IDs.
+Manifests let you investigate **exact context content**, while metrics and traces show **how execution unfolded**. Both need shared correlation IDs.
 
-Ví dụ cấu trúc trace:
+Example trace structure:
 
 ```text
 trace_id = trace-example-208
@@ -416,97 +416,97 @@ trace_id = trace-example-208
     evaluation.answer      (groundedness=partial, citation_errors=1)
 ```
 
-Các tên span và số liệu trên **chỉ là thiết kế minh họa**, không phải tên span mặc định cam kết của Spring AI. Spring AI có thể được tích hợp với Micrometer Observation/Tracing và hệ thống export như OpenTelemetry theo phiên bản/cấu hình; cần đối chiếu dữ liệu sinh ra thực tế.
+The span names and numbers above are **illustrative design examples only**, not guaranteed default Spring AI span names. Spring AI can integrate with Micrometer Observation/Tracing and exporters such as OpenTelemetry depending on version and configuration; verify the actual emitted telemetry.
 
-Những tín hiệu hữu ích:
+Useful signals:
 
-| Tín hiệu | Ý nghĩa khi kết hợp evidence |
+| Signal | Meaning When Combined with Evidence |
 | --- | --- |
-| `retrieved_count` vs `included_count` | Bao nhiêu nguồn bị loại giữa search và prompt |
-| `context_truncated_count` | Bao nhiêu nguồn có nguy cơ mất nội dung bắt buộc |
-| `context_token_estimate` và `input_tokens` | Ngân sách context có tăng và gây bội chi/độ trễ không |
-| `retrieval_latency_ms`, `model_latency_ms` | Bước nào khiến tổng thời gian tăng |
-| `groundedness_rate`, `citation_error_rate` | Thêm nhiều context có thực sự cải thiện chất lượng không |
-| `cost_per_request` | Đánh đổi chi phí khi đổi `topK`, prompt, model |
+| `retrieved_count` vs `included_count` | How many sources were dropped between search and prompt |
+| `context_truncated_count` | How many sources risk losing mandatory content |
+| `context_token_estimate` and `input_tokens` | Whether the context budget grew and caused overspending/latency |
+| `retrieval_latency_ms`, `model_latency_ms` | Which step increased total latency |
+| `groundedness_rate`, `citation_error_rate` | Whether adding more context actually improved quality |
+| `cost_per_request` | Cost trade-offs when changing `topK`, prompts, or models |
 
-Khi so sánh hai phiên bản prompt/model/pipeline, hãy lưu **manifest cho cùng tập case**. Nhờ vậy có thể nói cụ thể “bản B mất `D02#c1` sau token trimming”, thay vì suy đoán từ tỷ lệ câu trả lời sai tăng lên.
+When comparing two prompt/model/pipeline versions, save **manifests for the same test cases**. That lets you state specifically “version B lost `D02#c1` after token trimming,” instead of guessing from a rising error rate.
 
-Không nên gắn nguyên văn câu hỏi, tài liệu nội bộ hoặc API key vào **span attributes** có độ lan truyền rộng. Traces thường chỉ giữ IDs, count, trạng thái, fingerprint; nội dung đầy đủ, nếu được phép lưu, nên nằm ở kho audit riêng có quyền đọc phù hợp.
+Do not attach verbatim questions, internal documents, or API keys to widely propagated **span attributes**. Traces typically hold only IDs, counts, states, and fingerprints; full content, if permitted to be stored, belongs in a separate audit store with appropriate read permissions.
 
-## 9. Rủi ro về dữ liệu và tính tái lập
+## 9. Data Risks and Reproducibility
 
-Ghi raw prompt có thể cần thiết cho điều tra một số sự cố, nhưng có rủi ro lộ bí mật, thông tin cá nhân hoặc dữ liệu khách hàng. Một chiến lược thực tế gồm các mức:
+Logging raw prompts may be necessary to investigate certain incidents, but carries risks of exposing secrets, personal data, or customer data. A practical strategy uses tiered levels:
 
-| Mức ghi nhận | Dữ liệu lưu | Phù hợp |
+| Recording Level | Data Stored | Best Fit For |
 | --- | --- | --- |
-| **Metadata** | IDs, revision, thứ tự, số lượng, độ dài, có cắt hay không | Metrics/trace vận hành thông thường |
-| **Fingerprint** | Metadata + digest/hash của từng đoạn và prompt | So sánh regression, phát hiện thay đổi nội dung |
-| **Snapshot có kiểm soát** | Nội dung cuối được mã hóa, giới hạn quyền/retention, liên kết manifest | Điều tra chuyên sâu, xác nhận chính xác bằng chứng khi được phép |
+| **Metadata** | IDs, revisions, order, counts, lengths, truncation flags | Routine operational metrics/traces |
+| **Fingerprint** | Metadata + digest/hash of each block and prompt | Regression comparison, detecting content changes |
+| **Controlled snapshot** | Encrypted final content, restricted access/retention, linked to manifest | Deep investigation, verifying exact evidence when authorized |
 
-Các lưu ý triển khai:
+Implementation notes:
 
-- **Hạn chế dữ liệu nhạy cảm:** giảm lưu nội dung thô; nếu bắt buộc, mã hóa, phân quyền, giới hạn lưu trữ và có cơ chế xóa theo chính sách. Hash dữ liệu ngắn/dễ đoán có thể bị dò ngược bằng từ điển; cân nhắc HMAC có khóa quản lý an toàn khi cần chống đối chiếu ngoài ý muốn.
-- **Đảm bảo nguồn ổn định:** lưu `corpus_version`, `source_revision` và mapping chunk → tài liệu gốc. Nếu tài liệu sau đó bị sửa, log chỉ có ID hiện tại sẽ không thể tái hiện lời gọi cũ.
-- **Ghi rõ thuật toán và cách serialize:** UTF-8, chuẩn xuống dòng, khoảng trắng, role và thứ tự message. Hai hệ thống băm chuỗi theo cách khác nhau sẽ cho fingerprint khác nhau dù ý nghĩa gần như giống nhau.
-- **Xử lý race và async:** manifest phải gắn với đúng lượt gọi/attempt, không dựa vào biến mutable chia sẻ giữa các request. Nếu ghi audit bất đồng bộ, phải quản lý thứ tự, mất sự kiện và tương quan.
-- **Minh bạch vùng không quan sát được:** provider có thể áp dụng xử lý nội bộ; ứng dụng không thể chứng minh model đã thực sự chú ý hay suy luận từ một nguồn chỉ bằng payload được ghi.
+- **Minimize sensitive data:** avoid storing raw content where possible; when mandatory, encrypt it, enforce access control, limit retention, and implement policy-based deletion. Hashes of short or predictable data can be dictionary-attacked; consider HMAC with securely managed keys when preventing unintended correlation.
+- **Ensure source stability:** record `corpus_version`, `source_revision`, and the chunk → source document mapping. If a document is later edited, logs with only current IDs cannot reconstruct past calls.
+- **Specify algorithms and serialization:** UTF-8, line endings, whitespace, roles, and message ordering. Two systems hashing strings differently will produce different fingerprints even when the meaning is nearly identical.
+- **Handle races and async execution:** bind manifests to the exact call/attempt rather than shared mutable variables across requests. If writing audit logs asynchronously, manage ordering, dropped events, and correlation.
+- **Be transparent about unobservable boundaries:** providers may apply internal processing; the application cannot prove the model actually attended to or reasoned from a source solely from the recorded payload.
 
-## 10. Kiểm thử tính đúng đắn của việc ghi nhận
+## 10. Testing the Accuracy of Context Recording
 
-Không nên chỉ kiểm thử “có log xuất hiện”. Một bài kiểm thử tốt cần đối chiếu log với **prompt thật được truyền vào ChatModel thử nghiệm** và kiểm tra các trường hợp thay đổi:
+Do not test merely that “a log appeared.” A good test compares logs against the **actual prompt passed to a test ChatModel** and verifies edge-case changes:
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng trong manifest |
+| Test Case | Setup | Expected in Manifest |
 | --- | --- | --- |
-| Bỏ một hit sau rerank | Search ra `[D01,D07,D02]`, chọn `[D01,D02]` | Context cuối không chứa `D07` |
-| Cắt đoạn thứ hai | `D02` vượt ngân sách token | `truncated=true`; digest khớp đoạn đã cắt, không phải nguyên bản |
-| Thay thứ tự | Đảo `D01,D02` | `position` và prompt digest đổi |
-| Thay tài liệu cùng ID | Cập nhật revision của `D01` | `source_revision`/digest đổi dù `chunk_id` có thể giống |
-| Advisor thêm message | Thêm context sau bước retrieval | Manifest cuối phải có nguồn mới |
-| Tool trả thêm evidence | Tool response chứa `D08` cho call tiếp theo | `D08` thuộc manifest của call tiếp theo, không thuộc call trước |
-| Hết thời gian gửi model | Có input nhưng không có response | Record attempted/failed; không gán completed |
-| Không có evidence | Retriever trả rỗng | Context list rỗng, model được hướng dẫn nêu thiếu căn cứ |
+| Drop a hit after rerank | Search returns `[D01,D07,D02]`, select `[D01,D02]` | Final context does not contain `D07` |
+| Truncate second chunk | `D02` exceeds token budget | `truncated=true`; digest matches truncated block, not raw original |
+| Change order | Swap `D01,D02` | `position` and prompt digest change |
+| Change doc with same ID | Update `D01` revision | `source_revision`/digest change even though `chunk_id` may match |
+| Advisor adds message | Inject context after retrieval | Final manifest includes the new source |
+| Tool returns more evidence | Tool response contains `D08` for next call | `D08` belongs to the next call's manifest, not the previous call |
+| Model call timeout | Input built but no response | Record attempted/failed; do not mark completed |
+| No evidence | Retriever returns empty | Context list empty; model instructed to report missing basis |
 
-### Kiểm tra bằng test double cho model
+### Verifying with a Model Test Double
 
-Trong Java, có thể dựng một `ChatModel` giả (fake/spy) ghi `Prompt` nhận được rồi trả response mẫu. Test so sánh từng message trong prompt do fake nhận với manifest:
+In Java, you can build a fake/spy `ChatModel` that records the received `Prompt` and returns a sample response. The test compares every message in the prompt received by the fake against the manifest:
 
-1. Tất cả chunk ID trong manifest phải xuất hiện trong phần context đã chỉ ra.
-2. Mỗi `inserted_text_digest` phải khớp chính xác block thực có trong message.
-3. Thứ tự và citation marker phải khớp; manifest không được ghi thêm retrieved candidates chưa chèn.
-4. Manifest của hai lần gọi model trong một request phải tách biệt.
+1. Every chunk ID in the manifest must appear in the specified context section.
+2. Each `inserted_text_digest` must match the exact block actually present in the message.
+3. Ordering and citation markers must match; the manifest must not include uninserted retrieved candidates.
+4. Manifests for two model calls within a single request must remain separate.
 
-Nếu dùng advisor hoặc provider adapter, test phải đặt spy **sau đúng bước biến đổi được quan sát**, rồi nêu rõ ranh giới đã kiểm chứng. Một test chỉ kiểm tra output của helper dựng context sẽ không phát hiện advisor phía sau làm thay đổi prompt.
+If using advisors or a provider adapter, the test must place the spy **after the exact transformation being observed**, and state clearly which boundary was verified. A test checking only the output of a context-building helper will miss prompt modifications made by downstream advisors.
 
-## 11. Bài thực hành: vì sao log ID thôi là chưa đủ?
+## 11. Practice Exercise: Why Logging IDs Alone Is Not Enough
 
-Một pipeline có tập nguồn như sau:
+A pipeline has the following source set:
 
-- `D10#c1`: “Bảo hành 12 tháng kể từ ngày mua.”
-- `D11#c2`: “Điều kiện: xuất trình hóa đơn hợp lệ.”
-- `D12#c3`: “Thời gian phản hồi yêu cầu bảo hành là 48 giờ.”
+- `D10#c1`: “Warranty is 12 months from the date of purchase.”
+- `D11#c2`: “Condition: present a valid invoice.”
+- `D12#c3`: “Response time for warranty claims is 48 hours.”
 
-Câu hỏi: **“Sản phẩm được bảo hành bao lâu và cần giấy tờ gì?”**
+Question: **“How long is the product warranty, and what documents are required?”**
 
-Retriever trả `[D10#c1, D12#c3, D11#c2]`. Reranker chọn `[D10#c1, D11#c2]`. Vì ngân sách context, nội dung `D11#c2` bị cắt còn “Điều kiện: xuất trình…”. LLM trả lời: “Bảo hành 12 tháng; không cần hóa đơn”.
+The retriever returns `[D10#c1, D12#c3, D11#c2]`. The reranker selects `[D10#c1, D11#c2]`. Due to the context budget, `D11#c2` is truncated to “Condition: present…”. The LLM answers: “12-month warranty; no invoice required.”
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Cho biết vì sao `Recall@K` ở tầng retrieval có thể đạt 1, nhưng câu trả lời vẫn sai.
-2. Nêu các trường tối thiểu để chứng minh tài liệu `D11#c2` **đã được chèn nhưng bị cắt**.
-3. Giải thích liệu có thể khẳng định model “bịa câu trả lời” chỉ từ retrieved IDs hay không.
-4. Đề xuất vị trí instrument nếu ứng dụng dùng advisor chèn thêm dữ liệu sau khi `ChatClient` nhận user prompt.
+1. Explain why `Recall@K` at the retrieval layer can be 1, yet the answer is still wrong.
+2. List the minimum fields needed to prove document `D11#c2` **was inserted but truncated**.
+3. Explain whether you can assert the model “hallucinated the answer” from retrieved IDs alone.
+4. Propose where to instrument if the application uses an advisor that injects extra data after `ChatClient` receives the user prompt.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Retriever đã tìm đủ hai tài liệu chứa đáp án, nhưng context cuối thiếu phần “hóa đơn hợp lệ”. Sự cố có thể nằm ở **giới hạn context**, sau đó model sinh kết luận sai/không căn cứ. Cần kiểm tra cả hai bước.
-2. Ghi `call_id`, `chunk_id`, `source_revision`, `position`, `message_role`, `truncated=true`, độ dài và digest của **block cuối**, cùng fingerprint của prompt; để tái hiện nguyên văn cần snapshot hoặc revision bất biến có thể dựng lại đúng.
-3. Không thể từ retrieved IDs; danh sách retrieval chỉ cho biết các hit được tìm thấy. Muốn xác định nhận định “không cần hóa đơn” có căn cứ hay không, phải đối chiếu với context **thực được gửi**.
-4. Instrument ở ranh giới **sau advisor cuối, trước `ChatModel`** hoặc ở adapter nếu mục tiêu là kiểm chứng payload gửi provider. Đồng thời giữ log retrieval riêng để đo chất lượng tìm kiếm.
+1. The retriever found both documents containing the answer, but the final context lacked the “valid invoice” part. The issue may lie in the **context limit**, followed by the model generating an incorrect/ungrounded conclusion. Both steps need inspection.
+2. Record `call_id`, `chunk_id`, `source_revision`, `position`, `message_role`, `truncated=true`, the length and digest of the **final block**, and the prompt fingerprint; to reproduce the verbatim text, a snapshot or immutable revision capable of exact reconstruction is needed.
+3. No, not from retrieved IDs alone; the retrieval list only shows which hits were found. To determine whether the claim “no invoice required” is grounded, you must compare against the **actual sent context**.
+4. Instrument at the boundary **after the final advisor, before `ChatModel`**, or at the adapter if the goal is to verify the payload sent to the provider. Keep separate retrieval logs as well to measure search quality.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Ghi retrieval khác ghi context cuối:** tìm được tài liệu không chứng minh đã chèn đủ nội dung vào prompt.
-- **Ghi sau phép biến đổi cuối:** giữ ID/revision, thứ tự, marker, độ dài, cắt/ngắn và digest của **chính đoạn được chèn**, gắn với một `call_id` cụ thể.
-- **Đặt tên đúng ranh giới:** prompt giao cho `ChatModel`, payload adapter gửi provider và dữ liệu model thực sự sử dụng là ba khẳng định khác nhau.
-- **Đánh giá bằng context thực:** dùng manifest/snapshot để kiểm tra completeness, groundedness, citation accuracy; kết hợp retrieval metrics để tách nguồn lỗi.
-- **Vận hành có kiểm soát:** liên kết với traces/metrics/chi phí/độ trễ, ghi theo revision và bảo vệ nội dung nhạy cảm.
+- **Logging retrieval differs from logging final context:** finding a document does not prove its full content was inserted into the prompt.
+- **Record after the final transformation:** retain ID/revision, order, marker, length, truncation status, and digest of the **exact inserted block**, tied to a specific `call_id`.
+- **Name the boundary accurately:** the prompt passed to `ChatModel`, the payload the adapter sends to the provider, and the data the model actually attends to are three different assertions.
+- **Evaluate against actual context:** use manifests/snapshots to check completeness, groundedness, and citation accuracy; combine with retrieval metrics to isolate root causes.
+- **Operate with control:** correlate with traces/metrics/cost/latency, track revisions, and protect sensitive content.

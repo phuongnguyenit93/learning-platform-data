@@ -1,62 +1,62 @@
-# Ánh xạ kết quả về entity hoặc biểu diễn cần dùng
+# Mapping Results to Entities or Required Representations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quá trình Spring Data Couchbase chuyển JSON document, document ID và metadata CAS thành Java entity qua `CouchbaseTemplate`/`CouchbaseOperations`.
-2. Chọn **entity đầy đủ**, **projection chỉ chứa trường cần thiết**, **DTO phục vụ API** hoặc **kết quả JSON/aggregate từ Couchbase SDK** theo nhu cầu xử lý.
-3. Sử dụng `findById(…).one(id)`, `findByQuery(…).all()` và khả năng `project(String[])`/`as(Class)` của fluent API.
-4. Phân biệt projection của Template với projection qua repository và với bước `map(entity → dto)` trong application service.
-5. Xử lý các vấn đề thường gặp: tên trường `@Field` khác tên property, document ID không nằm trong JSON, CAS, trường thiếu/null, nested object, kiểu số, ngày giờ và schema thay đổi.
-6. Giải thích ảnh hưởng của chỉ mục, SQL++, TTL, truy vấn reactive và quyền truy cập đến tính đúng và hiệu năng của dữ liệu trả về.
+1. Explain how Spring Data Couchbase converts a JSON document, document ID, and CAS metadata into a Java entity through `CouchbaseTemplate`/`CouchbaseOperations`.
+2. Choose **full entity**, **projection containing only needed fields**, **API-facing DTO**, or **JSON/aggregate results from the Couchbase SDK** based on processing needs.
+3. Use `findById(…).one(id)`, `findByQuery(…).all()`, and the `project(String[])`/`as(Class)` capabilities of the fluent API.
+4. Distinguish Template projections from repository projections and from the `map(entity → dto)` step inside an application service.
+5. Handle common issues: `@Field` names differing from property names, document ID not inside JSON, CAS, missing/null fields, nested objects, numeric types, date/time types, and schema evolution.
+6. Explain how indexes, SQL++, TTL, reactive queries, and access permissions affect correctness and performance of returned data.
 
-**Bối cảnh:** Module `SPRING_DATA_COUCHBASE` hướng đến việc xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++. Chương **Template** cho phép kiểm soát thao tác theo bucket/scope/collection, kết quả, TTL, CAS và lựa chọn API reactive. Bài học này tập trung vào **hình dạng dữ liệu sau khi đọc**, từ document lưu trữ đến đối tượng phù hợp cho nghiệp vụ hoặc giao diện.
+**Context:** The `SPRING_DATA_COUCHBASE` module builds the Couchbase data access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. The **Template** chapter enables controlling operations by bucket/scope/collection, results, TTL, CAS, and reactive API selection. This lesson focuses on **the shape of data after reading**, from stored documents to objects tailored for business logic or UI presentation.
 
-## 1. Vì sao “lấy được dữ liệu” chưa đủ?
+## 1. Why Is "Getting the Data" Not Enough?
 
-Hãy tưởng tượng hệ thống thương mại điện tử lưu document đơn hàng gồm ID, khách hàng, trạng thái, số tiền và địa chỉ giao hàng. Ba caller cần ba cách biểu diễn:
+Imagine an e-commerce system storing order documents containing ID, customer, status, amount, and shipping address. Three callers need three representations:
 
-- **Worker cập nhật đơn** cần **entity đầy đủ**, gồm những trường cần dùng trong quy tắc nghiệp vụ và giá trị CAS để tránh ghi đè thay đổi của worker khác.
-- **Trang danh sách đơn hàng** chỉ cần mã đơn, trạng thái và tổng tiền; tải toàn bộ địa chỉ và những field nội bộ có thể lãng phí băng thông và tạo rủi ro lộ dữ liệu.
-- **Dashboard thống kê** chỉ cần số đơn theo trạng thái; không cần ánh xạ từng document về entity rồi tự đếm ở Java.
+- **Order update worker** needs the **full entity**, including fields required by business rules and the CAS value to avoid overwriting another worker's changes.
+- **Order list page** only needs order ID, status, and total amount; loading the full address and internal fields wastes bandwidth and introduces data-exposure risk.
+- **Analytics dashboard** only needs order counts by status; there is no need to map each document to an entity and count in Java.
 
-Một truy vấn đúng điều kiện vẫn có thể dẫn đến tầng truy cập dữ liệu kém hiệu quả nếu trả về biểu diễn sai.
+A query with the right filter can still lead to an inefficient data access layer if it returns the wrong representation.
 
-| Nhu cầu | Biểu diễn nên cân nhắc | Cách thực hiện |
+| Need | Representation to Consider | How to Implement |
 | --- | --- | --- |
-| Đọc một đơn theo ID để cập nhật | Entity đầy đủ, có `@Id` và `@Version` | `CouchbaseOperations.findById(OrderDocument.class).one(id)` |
-| Lấy nhiều đơn theo điều kiện để xử lý nghiệp vụ | `List<OrderDocument>` | `findByQuery(OrderDocument.class).matching(query).all()` |
-| Hiển thị danh sách chỉ có vài trường | DTO/record hoặc projection interface | `project(…).as(…)` trong Template hoặc repository projection |
-| Trả chi tiết đơn qua REST | DTO do service ánh xạ từ entity | `new OrderDetail(…)` hoặc mapper có kiểm soát |
-| Đếm số đơn theo trạng thái | Scalar/aggregate result | `count()` hoặc SQL++ `GROUP BY` qua SDK |
-| Thao tác JSON không theo domain mapping | `JsonObject`, `QueryResult` | Couchbase Java SDK và mapping rõ ràng |
-| Pipeline WebFlux | `Mono<T>`, `Flux<T>` rồi `map(…)` | `ReactiveCouchbaseOperations` |
+| Read one order by ID to update it | Full entity, with `@Id` and `@Version` | `CouchbaseOperations.findById(OrderDocument.class).one(id)` |
+| Fetch multiple orders by condition for business processing | `List<OrderDocument>` | `findByQuery(OrderDocument.class).matching(query).all()` |
+| Display a list with only a few fields | DTO/record or projection interface | `project(…).as(…)` in Template or repository projection |
+| Return order details over REST | DTO mapped by service from entity | `new OrderDetail(…)` or controlled mapper |
+| Count orders by status | Scalar/aggregate result | `count()` or SQL++ `GROUP BY` via SDK |
+| Manipulate JSON outside domain mapping | `JsonObject`, `QueryResult` | Couchbase Java SDK with explicit mapping |
+| WebFlux pipeline | `Mono<T>`, `Flux<T>` then `map(…)` | `ReactiveCouchbaseOperations` |
 
 ```mermaid
 flowchart TD
-    A["Document + metadata trong Couchbase"] --> B{"Lựa chọn đường đọc"}
+    A["Document + metadata in Couchbase"] --> B{"Choose read path"}
     B --> C["KV: findById"]
     B --> D["SQL++: findByQuery"]
     B --> E["SDK: GetResult / QueryResult"]
     C --> F["MappingCouchbaseConverter"]
     D --> F
-    F --> G["Entity đầy đủ"]
-    F --> H["Projection/DTO được chọn"]
-    G --> I["Service map sang API DTO"]
-    E --> J["JsonObject hoặc kết quả aggregate"]
+    F --> G["Full entity"]
+    F --> H["Selected Projection/DTO"]
+    G --> I["Service maps to API DTO"]
+    E --> J["JsonObject or aggregate result"]
     I --> K["Controller / Client"]
     H --> K
     J --> K
 ```
 
-**Nguyên tắc:** Entity lưu trữ, projection đọc và DTO phản hồi có thể cùng trường nhưng phục vụ **ba hợp đồng khác nhau**. Không nhất thiết dùng một Java class cho cả ghi, đọc, gửi ra REST và thống kê.
+**Principle:** Storage entities, read projections, and response DTOs may share fields yet serve **three different contracts**. You do not have to use a single Java class for writing, reading, exposing over REST, and analytics.
 
-## 2. Mô hình dữ liệu xuyên suốt bài học
+## 2. Running Data Model for This Lesson
 
-Ứng dụng dùng bucket `appdata`, scope `commerce`, collection `orders`. Document ID có dạng `order::1001`, nằm trong metadata của Couchbase, không nhất thiết xuất hiện thành field `id` của JSON.
+The application uses bucket `appdata`, scope `commerce`, and collection `orders`. Document IDs have the form `order::1001`, stored in Couchbase metadata and not necessarily appearing as an `id` field in the JSON.
 
-Một document minh họa:
+An illustrative document:
 
 ```json
 {
@@ -65,15 +65,15 @@ Một document minh họa:
   "state": "PAID",
   "amountCents": 129900,
   "delivery_address": {
-    "city": "Hà Nội",
-    "street": "Đường Ví Dụ"
+    "city": "Hanoi",
+    "street": "Example Street"
   }
 }
 ```
 
-Dữ liệu này có thể được lưu với document ID `order::1001` và CAS do Couchbase quản lý. Trường `_class` là metadata kiểu được Spring Data thêm trong cấu hình mapping thông dụng; giá trị cụ thể phụ thuộc package/class và cấu hình converter. Document JSON cũng có thể có những field khác nếu schema phát triển qua các phiên bản.
+This data can be stored under document ID `order::1001` with CAS managed by Couchbase. The `_class` field is type metadata added by Spring Data in standard mapping configurations; the exact value depends on package/class and converter settings. The JSON document may also contain other fields as the schema evolves across versions.
 
-### 2.1. Java entity với ID, CAS và tên trường tùy chỉnh
+### 2.1. Java Entity with ID, CAS, and Custom Field Names
 
 ```java
 package com.example.orders;
@@ -172,35 +172,35 @@ public class OrderDocument {
 }
 ```
 
-Ý nghĩa mapping:
+Mapping meanings:
 
-- `@Document` đánh dấu domain type; Spring Data dựa trên metadata entity để chuyển Java object sang JSON và ngược lại.
-- `@Scope("commerce")` và `@Collection("orders")` chọn vị trí mặc định **trong bucket đang cấu hình**.
-- `@Id` đại diện document key. Lệnh đọc KV có thể khôi phục `id` từ metadata; không cần JSON chứa thêm field `id`.
-- `@Version` giữ giá trị CAS đọc từ Couchbase. Không sửa nó như bộ đếm tự tăng; khi ghi entity có version, Spring Data dùng cơ chế optimistic locking phù hợp.
-- `@Field("delivery_address")` ánh xạ property Java `deliveryAddress` sang field JSON `delivery_address`. Khi truy vấn/chiếu trường, cần kiểm tra quy tắc ánh xạ của Spring Data theo phiên bản dùng.
-- `@Transient` loại property `presentationLabel` khỏi dữ liệu lưu trữ; nếu cần giá trị này để hiển thị, service phải tạo từ các trường liên quan.
-- `ShippingAddress` là **nested object**: ánh xạ từ object JSON, không phải một document Couchbase độc lập có ID riêng.
+- `@Document` marks the domain type; Spring Data uses entity metadata to convert Java objects to JSON and back.
+- `@Scope("commerce")` and `@Collection("orders")` choose the default location **within the configured bucket**.
+- `@Id` represents the document key. A KV read recovers `id` from metadata; the JSON does not need an extra `id` field.
+- `@Version` holds the CAS value read from Couchbase. Do not modify it like an auto-incrementing counter; when writing an entity with version, Spring Data uses the appropriate optimistic locking mechanism.
+- `@Field("delivery_address")` maps Java property `deliveryAddress` to JSON field `delivery_address`. When querying/projecting fields, check Spring Data's mapping rules for your version.
+- `@Transient` excludes property `presentationLabel` from persisted data; if needed for display, the service must derive it from relevant fields.
+- `ShippingAddress` is a **nested object**: mapped from a JSON object, not an independent Couchbase document with its own ID.
 
-Trong ứng dụng thật, thiết kế loại tiền tệ và đơn vị thống nhất. Bài dùng `amountCents` kiểu `long` để tránh so sánh số thực khi tính tiền; nếu xử lý nhiều tiền tệ, cần thêm `currency` và quy tắc đổi đơn vị.
+In a real application, standardize currency and unit design. This lesson uses `amountCents` as `long` to avoid floating-point comparison in money calculations; if handling multiple currencies, add `currency` and conversion rules.
 
-### 2.2. Spring Data tạo và điền đối tượng như thế nào?
+### 2.2. How Does Spring Data Create and Populate Objects?
 
-Đối với entity được mapping, quá trình đọc thường gồm:
+For mapped entities, the read process typically involves:
 
-1. Xác định class đích và metadata mapping.
-2. Tạo instance bằng constructor/factory phù hợp. Nếu có nhiều constructor, Spring Data ưu tiên theo những quy tắc như `@PersistenceCreator` hoặc constructor không tham số.
-3. Ánh xạ trường JSON vào property Java, dùng accessor/field và các converter đã đăng ký.
-4. Ánh xạ document key và CAS từ metadata vào `@Id` và `@Version` khi API cung cấp đầy đủ metadata.
-5. Trả instance cho tầng service.
+1. Resolving the target class and mapping metadata.
+2. Instantiating via the appropriate constructor/factory. If multiple constructors exist, Spring Data prioritizes by rules such as `@PersistenceCreator` or a no-arg constructor.
+3. Mapping JSON fields to Java properties using accessors/fields and registered converters.
+4. Mapping document key and CAS from metadata into `@Id` and `@Version` when the API provides full metadata.
+5. Returning the instance to the service layer.
 
-Không nên xem Spring Data là lệnh gọi `ObjectMapper.readValue(json, Entity.class)` đơn giản. Metadata Couchbase và các quy tắc mapping của Spring Data cũng tham gia quá trình này.
+Do not treat Spring Data as a simple `ObjectMapper.readValue(json, Entity.class)` call. Couchbase metadata and Spring Data mapping rules also participate in this process.
 
-Với immutable class hoặc Java record, constructor parameters cần khớp property và có metadata tên tham số thích hợp. Trường bắt buộc mà JSON không có có thể làm tạo instance thất bại; với entity mutable, nó có thể nhận giá trị mặc định/null theo kiểu Java. Hãy kiểm thử schema cũ và mới, không giả định mapping tự phát hiện ý nghĩa nghiệp vụ của field thiếu.
+For immutable classes or Java records, constructor parameters must match properties and have proper parameter-name metadata. A required field missing in JSON can cause instantiation to fail; for mutable entities, it may receive a Java default/null value. Test both old and new schemas rather than assuming mapping detects the business meaning of missing fields.
 
-## 3. Đọc entity đầy đủ theo ID bằng KV
+## 3. Reading the Full Entity by ID with KV
 
-Khi đã biết document key, thao tác đúng thường là `findById`:
+When the document key is known, the right operation is usually `findById`:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseOperations;
@@ -218,26 +218,26 @@ public class OrderLookup {
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 OrderDocument order = orderLookup.load("order::1001");
 
 if (order == null) {
-    // Chuyển thành lỗi "không tìm thấy" ở ranh giới ứng dụng.
+    // Translate to a "not found" error at the application boundary.
 } else {
     System.out.println(order.getCustomerId());
-    System.out.println(order.getVersion()); // CAS, không tự sửa.
+    System.out.println(order.getVersion()); // CAS, do not edit manually.
 }
 ```
 
-**Lợi ích:** Truy cập trực tiếp key trong đúng bucket/scope/collection, không cần secondary index SQL++. Kết quả được chuyển thành `OrderDocument` với field và metadata phù hợp để service tiếp tục xử lý.
+**Benefits:** Directly accesses the key in the exact bucket/scope/collection without needing a SQL++ secondary index. The result is converted into an `OrderDocument` with fields and metadata ready for further service processing.
 
-**Giới hạn:** Entity có thể chứa field nội bộ, địa chỉ hoặc dữ liệu nhạy cảm. Không trả thẳng entity từ REST controller nếu hợp đồng API chỉ cần tập trường giới hạn. Ngoài ra, nếu chỉ muốn hiển thị một nhãn ngắn, việc đọc toàn bộ JSON có thể không hiệu quả bằng projection được thiết kế đúng.
+**Limitations:** The entity may contain internal fields, addresses, or sensitive data. Do not return the entity directly from a REST controller if the API contract only calls for a restricted set of fields. Moreover, if you only want to display a short label, reading the entire JSON may be less efficient than a properly designed projection.
 
-## 4. Đọc entity đầy đủ theo điều kiện bằng findByQuery
+## 4. Reading Full Entities by Condition with findByQuery
 
-Khi bộ lọc dựa trên `customerId` hoặc `state`, dùng SQL++ thông qua Template:
+When filtering by `customerId` or `state`, use SQL++ through Template:
 
 ```java
 import java.util.List;
@@ -260,33 +260,33 @@ public List<OrderDocument> findPaidOrders(
 }
 ```
 
-- `findByQuery(OrderDocument.class)` xác định domain type dùng cho mapping và truy vấn.
-- `matching(query)` cung cấp bộ lọc và giới hạn.
-- `all()` trả `List<OrderDocument>`; không có match thì danh sách rỗng.
+- `findByQuery(OrderDocument.class)` specifies the domain type used for mapping and querying.
+- `matching(query)` supplies the filter and limit.
+- `all()` returns `List<OrderDocument>`; if there are no matches, the list is empty.
 
-Truy vấn do Spring Data sinh có thể tự lấy document key/CAS và thêm điều kiện type metadata. Nó khác câu SQL++ `SELECT o.*` thủ công trong vài chi tiết. Muốn biết dữ liệu thực sự được chọn và query plan, hãy xem truy vấn thực tế và dùng `EXPLAIN`.
+Spring Data-generated queries may automatically fetch document key/CAS and add type-metadata conditions. They differ in several details from a hand-written `SELECT o.*` SQL++ statement. To see what data is actually selected and the query plan, inspect the emitted query and run `EXPLAIN`.
 
-Một chỉ mục ví dụ:
+An example index:
 
 ```sql
 CREATE INDEX `idx_orders_customer_state`
 ON `appdata`.`commerce`.`orders`(customerId, state);
 ```
 
-Index cần tồn tại trên đúng collection. KV theo ID không cần secondary index, nhưng SQL++ có thể cần. Sau một mutation KV, secondary index có thể cập nhật bất đồng bộ, khiến query theo thuộc tính chưa nhìn thấy thay đổi ngay. Cân nhắc scan consistency như `REQUEST_PLUS` nếu nghiệp vụ yêu cầu; điều này có thể tăng latency và không tạo một snapshot nhất quán xuyên nhiều query.
+The index must exist on the right collection. KV by ID needs no secondary index, whereas SQL++ usually does. After a KV mutation, secondary indexes may update asynchronously, so attribute queries might not see the change immediately. Consider scan consistency such as `REQUEST_PLUS` if required by business logic; this can increase latency and does not create a consistent snapshot across multiple queries.
 
-## 5. Projection ở Template: chọn trường và loại kết quả
+## 5. Projections in Template: Choosing Fields and Result Types
 
-Hai bước có tác dụng khác nhau trong fluent API của `findByQuery`:
+Two steps have distinct roles in the `findByQuery` fluent API:
 
-- **`project(String[])`**: xác định những field cần đưa vào projection, nhằm tránh mang về tất cả thuộc tính khi chỉ cần một vài trường.
-- **`as(Class<R>)`**: yêu cầu chuyển kết quả sang một kiểu trả về khác domain type ban đầu.
+- **`project(String[])`**: specifies which fields to include in the projection, avoiding fetching all attributes when only a few fields are needed.
+- **`as(Class<R>)`**: requests converting results to a return type different from the initial domain type.
 
-Javadoc Spring Data Couchbase mô tả cả hai trên `ExecutableFindByQueryOperation`. `project` nhận **mảng String** trên API query hiện đại; khác với một số operation khác có khai báo varargs.
+Spring Data Couchbase Javadoc describes both on `ExecutableFindByQueryOperation`. `project` accepts a **String array** in modern query APIs, unlike some other operations that declare varargs.
 
-### 5.1. Tạo kiểu chỉ chứa dữ liệu danh sách
+### 5.1. Creating a Type Holding Only List Data
 
-Ví dụ trang danh sách chỉ cần khách hàng, trạng thái và tổng tiền:
+For example, a list page only needing customer, status, and total amount:
 
 ```java
 package com.example.orders;
@@ -298,9 +298,9 @@ public record OrderListItem(
 }
 ```
 
-Java record cung cấp một constructor canonical để mapping từng property. Đây là kiểu *read model* chỉ dùng cho danh sách, không cần đặt `@Document` hoặc dùng nó như entity để lưu lại nguyên document.
+A Java record provides a canonical constructor to map each property. This is a *read model* used solely for lists; do not annotate it with `@Document` or use it as an entity to save back the whole document.
 
-### 5.2. Dùng project(…).as(…) trong fluent chain
+### 5.2. Using project(…).as(…) in a Fluent Chain
 
 ```java
 import java.util.List;
@@ -321,24 +321,24 @@ List<OrderListItem> items = operations
         .all();
 ```
 
-Cách đọc:
+How to read it:
 
-1. `OrderDocument.class` cho Spring biết domain type dùng để xây query và xác định mapping ban đầu.
-2. `project(new String[]{…})` liệt kê field cần cho result.
-3. `as(OrderListItem.class)` đặt kiểu đích; lớp này có constructor nhận đúng các property được chọn.
-4. `matching(query).all()` thực thi và trả danh sách `OrderListItem`.
+1. `OrderDocument.class` tells Spring the domain type used to build the query and determine initial mapping.
+2. `project(new String[]{…})` lists the fields needed for the result.
+3. `as(OrderListItem.class)` sets the target type; this class has a constructor accepting the selected properties.
+4. `matching(query).all()` executes and returns a list of `OrderListItem`.
 
-**Vì sao không viết `.project("customerId", "state")`?** Chữ ký `project(String[])` của nhánh query trong một số phiên bản không phải varargs, nên dùng rõ `new String[] { … }` giúp mã thống nhất với Javadoc.
+**Why not write `.project("customerId", "state")`?** The `project(String[])` signature on the query branch in some versions is not varargs, so explicitly passing `new String[] { … }` keeps code aligned with the Javadoc.
 
-Các lưu ý quan trọng:
+Important notes:
 
-- Thuộc tính trong projection phải phù hợp với **kết quả query** và cơ chế mapping của bản Spring Data đang dùng. Nếu entity dùng `@Field("delivery_address")`, kiểm tra projection tên property hay field lưu trữ có được ánh xạ theo kỳ vọng; tránh đoán theo tên Java.
-- `OrderListItem` không có `id` hoặc `version` vì danh sách này không cần sửa document. Nếu UI cần ID để mở chi tiết, cần bổ sung chiến lược lấy document key từ metadata và kiểm thử projection tương ứng.
-- Projection chỉ tải một phần trường; nếu ép nó về `OrderDocument` rồi gọi `save`, có nguy cơ ghi đè thiếu field. **Đọc để hiển thị** và **đọc để cập nhật** phải dùng hợp đồng khác nhau.
-- Có `project` không đồng nghĩa mọi truy vấn đều trở thành *covering index query*. Query Service vẫn có thể phải fetch document hoặc đọc index theo kế hoạch thực tế. Kiểm tra `EXPLAIN` và latency.
-- Nếu Java record hoặc immutable DTO có parameter name không khớp dữ liệu trả về, việc ánh xạ có thể thất bại. Có thể cần `@PersistenceCreator` với class có nhiều constructor, hoặc chọn cách mapping DTO tại service.
+- Projected properties must match the **query result** and the mapping mechanism of your Spring Data version. If an entity uses `@Field("delivery_address")`, verify whether projecting by property name or stored field name maps as expected; do not guess from Java names.
+- `OrderListItem` lacks `id` and `version` because this list does not edit documents. If the UI needs the ID to open details, add a strategy to retrieve document keys from metadata and test the corresponding projection.
+- Projections load only a subset of fields; if cast back to `OrderDocument` and passed to `save`, you risk overwriting with missing fields. **Reading for display** and **reading for update** must use separate contracts.
+- Having `project` does not mean every query becomes a *covering index query*. The Query Service may still fetch documents or scan indexes depending on the actual plan. Check `EXPLAIN` and latency.
+- If a Java record or immutable DTO has parameter names that don't match the returned data, mapping can fail. You may need `@PersistenceCreator` on classes with multiple constructors, or opt for DTO mapping in the service.
 
-### 5.3. Chỉ project, vẫn giữ domain type?
+### 5.3. Project Only While Keeping the Domain Type?
 
 ```java
 List<OrderDocument> partialOrders = operations
@@ -348,13 +348,13 @@ List<OrderDocument> partialOrders = operations
         .all();
 ```
 
-Kiểu Java vẫn là `OrderDocument`, nhưng instance có thể **khuyết `amountCents`, `deliveryAddress`, document ID/CAS hoặc các field khác** tùy projection và metadata được trả về. Primitive `long amountCents` có thể giữ `0L` khiến caller nhầm đó là giá trị thật. Vì thế, dạng này chỉ nên dùng khi hiểu rõ dữ liệu khuyết và **không ghi lại** instance như entity đầy đủ.
+The Java type remains `OrderDocument`, but instances may **lack `amountCents`, `deliveryAddress`, document ID/CAS, or other fields** depending on the projection and returned metadata. Primitive `long amountCents` may hold `0L`, misleading callers into thinking it is a real value. Therefore, use this style only when you understand the missing data and **never save** the instance back as a full entity.
 
-## 6. DTO ở tầng service: cách tách hợp đồng API rõ ràng
+## 6. DTOs in the Service Layer: Separating API Contracts Cleanly
 
-Ngay cả khi đọc toàn bộ entity, tầng API thường nên đưa ra biểu diễn riêng. Đây là cách trực tiếp, dễ kiểm soát và ít phụ thuộc vào chi tiết projection của datastore.
+Even when loading the entire entity, the API layer should usually expose a dedicated representation. This approach is direct, easy to control, and less coupled to datastore projection specifics.
 
-Ví dụ DTO chi tiết:
+Detailed DTO example:
 
 ```java
 package com.example.orders;
@@ -368,7 +368,7 @@ public record OrderDetail(
 }
 ```
 
-Hàm chuyển đổi:
+Mapping helper:
 
 ```java
 public OrderDetail toDetail(OrderDocument entity) {
@@ -385,30 +385,30 @@ public OrderDetail toDetail(OrderDocument entity) {
 }
 ```
 
-Hàm này không trả `version`, `_class`, địa chỉ đường phố hoặc các field nội bộ. Nếu API cần ETag để hỗ trợ cập nhật có điều kiện, thiết kế ETag/If-Match và quyền truy cập rõ ràng thay vì tự động serialize CAS vào JSON công khai.
+This method omits `version`, `_class`, street address, and internal fields. If the API needs an ETag to support conditional updates, design an explicit ETag/If-Match contract and authorization rather than automatically serializing CAS into public JSON.
 
-### 6.1. Tại sao không chỉ dùng entity cho mọi endpoint?
+### 6.1. Why Not Just Use the Entity for Every Endpoint?
 
-Nếu một entity có thêm `internalRiskScore`, `paymentToken` hoặc thông tin vận hành khác, controller trả entity trực tiếp có thể vô tình làm lộ trường mới khi DTO không được quản lý. Ngoài ra:
+If an entity gains `internalRiskScore`, `paymentToken`, or other operational details, a controller returning the entity directly can accidentally leak new fields when DTOs are not maintained. Furthermore:
 
-- Thay đổi schema database không nhất thiết phải làm thay đổi hợp đồng REST.
-- DTO có thể ghép trường, ẩn dữ liệu nhạy cảm, đổi đơn vị tiền hoặc định dạng ngày.
-- Có thể kiểm soát null/optional và tương thích phiên bản API.
-- Service chủ động giới hạn dữ liệu theo quyền của caller (ví dụ nhân viên hỗ trợ được xem trạng thái nhưng không xem địa chỉ đầy đủ).
+- Database schema changes do not automatically force REST contract changes.
+- DTOs can combine fields, mask sensitive data, convert currency units, or format dates.
+- Nullability/optionality and API version compatibility can be controlled.
+- Services can actively restrict data by caller permissions (e.g., support staff can view status but not full street addresses).
 
-Đổi lại, mapping ở service sau khi tải entity **không giảm kích thước payload từ Couchbase về ứng dụng**. Nếu tập đọc lớn và chỉ cần một số field, cân nhắc projection trong query để giảm tải.
+In return, mapping in the service after loading the entity **does not shrink the payload from Couchbase to the application**. If the read set is large and only a few fields are needed, consider query-level projections to reduce transfer load.
 
-### 6.2. Projection server và mapping service có thể kết hợp
+### 6.2. Combining Server Projection and Service Mapping
 
-Một kiến trúc hợp lý là dùng Template lấy `OrderListItem` chỉ có trường cần thiết, rồi ở tầng API chuyển thành DTO với định dạng tương ứng. Ví dụ muốn hiển thị số tiền theo VND, service có thể chuyển đơn vị theo quy tắc tiền tệ thay vì yêu cầu database lưu một trường presentation riêng.
+A sound architecture uses Template to fetch `OrderListItem` with only required fields, then converts it at the API layer into a formatted DTO. For instance, to display amounts in VND, the service can convert units per currency rules instead of requiring the database to store a separate presentation field.
 
-Nên tách logic business/formatting khỏi converter lưu trữ, để thay đổi UI không làm thay đổi cách serialize document Couchbase.
+Keep business/formatting logic separate from persistence converters so UI changes do not alter Couchbase document serialization.
 
-## 7. Projection ở Repository: giao diện và kiểu DTO
+## 7. Repository Projections: Interfaces and DTO Types
 
-Repository có thể sử dụng Spring Data projection trực tiếp làm kiểu trả về của phương thức query. Đây là **cơ chế khác** với việc gọi `project(…).as(…)` trên Template, dù mục đích là lấy biểu diễn gọn hơn.
+Repositories can use Spring Data projections directly as query method return types. This is a **different mechanism** from calling `project(…).as(…)` on Template, even though both aim for a leaner representation.
 
-### 7.1. Interface-based projection
+### 7.1. Interface-Based Projections
 
 ```java
 package com.example.orders;
@@ -429,15 +429,15 @@ public interface OrderRepository
 }
 ```
 
-*Đoạn trên mô tả hai kiểu interface; trong dự án Java, mỗi public top-level type cần nằm trong file tương ứng.*
+*The snippet above illustrates two interface types; in a Java project, each public top-level type belongs in its own file.*
 
-Spring Data tạo projection implementation/proxy dựa trên accessor của interface. Với **closed projection** (getter tương ứng thuộc tính entity), hạ tầng có thể tối ưu số field cần lấy; nhưng mức tối ưu thực tế còn phụ thuộc datastore và query. Projection interface không phải entity ghi dữ liệu và không nên được dùng làm nguồn cập nhật không kiểm soát.
+Spring Data generates projection implementations/proxies from interface accessors. With **closed projections** (getters matching entity properties), the infrastructure can optimize which fields to fetch; actual optimization depends on the datastore and query. A projection interface is not a writable entity and must not be used as an uncontrolled update source.
 
-Nếu interface dùng `@Value` với SpEL để tính thuộc tính phức tạp, đó là **open projection**. Hạ tầng không thể luôn xác định tập field tối thiểu để tối ưu truy vấn vì expression có thể dùng toàn bộ entity.
+If an interface uses `@Value` with SpEL to compute complex properties, that is an **open projection**. The infrastructure cannot always determine a minimal field set to optimize queries because the expression can reference the entire entity.
 
-### 7.2. Class-based DTO và dynamic projection
+### 7.2. Class-Based DTOs and Dynamic Projections
 
-Một record như `OrderListItem` cũng có thể được dùng làm projection trả về từ query method khi constructor phù hợp. Spring Data hỗ trợ **dynamic projection**: chọn kiểu ở thời điểm gọi.
+A record like `OrderListItem` can also be used as a projection returned by a query method when its constructor matches. Spring Data supports **dynamic projections**: selecting the return type at call time.
 
 ```java
 import java.util.List;
@@ -450,7 +450,7 @@ public interface OrderRepository
 }
 ```
 
-Ví dụ gọi:
+Example usage:
 
 ```java
 List<OrderDocument> full =
@@ -460,13 +460,13 @@ List<OrderListItem> compact =
         orderRepository.findByState("PAID", OrderListItem.class);
 ```
 
-Cách này hữu ích khi có nhiều caller cần biểu diễn khác nhau mà vẫn chung điều kiện lọc. Tuy nhiên, không nên biến một repository method thành API tùy ý cho client bên ngoài chọn class. Server phải kiểm soát danh sách kiểu projection được phép và luôn kiểm tra quyền truy cập theo tenant.
+This is useful when multiple callers need different representations sharing the same filter condition. However, do not turn a repository method into an arbitrary API letting external clients pick classes. The server must restrict allowed projection types and always enforce tenant-based access control.
 
-**Đối với DTO nhiều constructor**, dùng `@PersistenceCreator` để chỉ constructor được ánh xạ, hoặc thiết kế Java record có canonical constructor rõ ràng. Các tên tham số phải tương ứng với trường cần đọc.
+**For DTOs with multiple constructors**, use `@PersistenceCreator` to designate the mapped constructor, or design a Java record with a clear canonical constructor. Parameter names must match the fields being read.
 
-## 8. Khi kết quả không phải một entity: SQL++ aggregate và JSON từ SDK
+## 8. When the Result Is Not an Entity: SQL++ Aggregates and SDK JSON
 
-Có những truy vấn không tạo ra một `OrderDocument` đúng nghĩa. Ví dụ tính **số đơn theo trạng thái**:
+Some queries do not produce an `OrderDocument` in any true sense. For example, counting **orders by status**:
 
 ```sql
 SELECT o.state AS state, COUNT(*) AS quantity
@@ -475,15 +475,15 @@ WHERE o.customerId = $customerId
 GROUP BY o.state;
 ```
 
-Mỗi hàng trả về có dạng:
+Each returned row looks like:
 
 ```json
 { "state": "PAID", "quantity": 12 }
 ```
 
-Không có `customerId`, `amountCents`, nested `deliveryAddress`, document ID hoặc CAS trong mỗi hàng. Đây là **aggregate result**, không phải document đơn hàng đầy đủ. Ép kết quả này thành `OrderDocument` có thể tạo instance khuyết field và làm hiểu sai dữ liệu.
+There is no `customerId`, `amountCents`, nested `deliveryAddress`, document ID, or CAS in each row. This is an **aggregate result**, not a full order document. Forcing this result into `OrderDocument` produces incomplete instances and misrepresents the data.
 
-### 8.1. Nhận JsonObject qua Java SDK
+### 8.1. Receiving JsonObject via the Java SDK
 
 ```java
 import java.util.List;
@@ -518,15 +518,15 @@ public List<StateCount> countByState(
 public record StateCount(String state, long quantity) {}
 ```
 
-*Phần trên minh họa một method và record; cần đặt chúng trong class Java thích hợp. Với JDK 17+, `Stream.toList()` có thể dùng trực tiếp.*
+*The snippet above illustrates a method and record; place them inside an appropriate Java class. On JDK 17+, `Stream.toList()` can be used directly.*
 
-- `rowsAsObject()` trả `List<JsonObject>` của SQL++, không phải `List<OrderDocument>`.
-- `JsonObject.getString/getLong` đọc đúng alias và kiểu kết quả ở các cột đã SELECT.
-- `StateCount` là biểu diễn dành riêng cho dashboard, không phải entity để ghi lại vào Couchbase.
-- Tham số `$customerId` được truyền bằng `QueryOptions.parameters` để tránh nội suy chuỗi người dùng vào câu SQL++.
-- Query cần index và quyền phù hợp trên collection. Kết quả query có thể bị ảnh hưởng scan consistency như các SQL++ khác.
+- `rowsAsObject()` returns SQL++ `List<JsonObject>`, not `List<OrderDocument>`.
+- `JsonObject.getString/getLong` reads exact aliases and types from the SELECTed columns.
+- `StateCount` is a representation dedicated to dashboards, not an entity to write back to Couchbase.
+- Parameter `$customerId` is passed via `QueryOptions.parameters` to avoid interpolating user strings into SQL++.
+- The query needs an appropriate index and collection permissions. Query results can be affected by scan consistency like any other SQL++.
 
-### 8.2. Khi đọc raw document theo ID
+### 8.2. Reading Raw Documents by ID
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -539,16 +539,16 @@ public JsonObject loadRawOrder(Cluster cluster, String id) {
             .collection("orders")
             .get(id);
 
-    long cas = result.cas(); // Metadata, không phải JSON field.
+    long cas = result.cas(); // Metadata, not a JSON field.
     return result.contentAsObject();
 }
 ```
 
-Raw SDK phù hợp khi cần kiểm tra JSON đặc biệt, tạo pipeline dữ liệu không theo entity hoặc sử dụng option SDK chưa được Template hỗ trợ. **Nhưng:** SDK trực tiếp không tự áp dụng `MappingCouchbaseConverter` của Spring Data, annotation `@Field`/`@Version` hoặc các callback entity của Template. Khi phải chuyển raw JSON về domain object, hãy đặt rõ tầng mapping và contract metadata.
+The raw SDK fits when inspecting ad-hoc JSON, building non-entity data pipelines, or using SDK options not yet supported by Template. **However:** direct SDK calls do not automatically apply Spring Data's `MappingCouchbaseConverter`, `@Field`/`@Version` annotations, or Template entity callbacks. When converting raw JSON to domain objects, explicitly define the mapping layer and metadata contract.
 
-### 8.3. Tránh sai lệch giữa SQL++ projection và mapping
+### 8.3. Avoiding Mismatches Between SQL++ Projections and Mapping
 
-Khi tự viết `SELECT`, hãy cho trường một alias nhất quán với DTO:
+When writing `SELECT` manually, give fields aliases consistent with your DTO:
 
 ```sql
 SELECT META(o).id AS id,
@@ -560,25 +560,25 @@ WHERE o.customerId = $customerId
 LIMIT 20;
 ```
 
-Ở đây `id` được tạo từ `META(o).id`; nếu chỉ dùng `SELECT o.*` và phía mapping kỳ vọng một trường JSON `id`, kết quả có thể không có key metadata như mong đợi. Với Spring Data Template, kết quả entity có đường mapping riêng; không suy diễn chính xác SQL++ mà Template phát ra từ câu SQL++ tự viết.
+Here `id` comes from `META(o).id`; if you only wrote `SELECT o.*` and mapping expects a JSON `id` field, the result may lack the key metadata as expected. With Spring Data Template, entity results have their own mapping pipeline; do not infer the exact SQL++ emitted by Template from hand-written SQL++.
 
-## 9. Custom conversion: khi JSON và Java không có kiểu tương ứng trực tiếp
+## 9. Custom Conversion: When JSON and Java Have No Direct Type Correspondence
 
-JSON có kiểu cơ bản: string, number, boolean, null, array và object. Java có nhiều kiểu hơn: value object, enum, số tiền, mã định danh và kiểu ngày. Spring Data cung cấp converter mặc định cho nhiều trường hợp, nhưng có thể cần **custom converter** nếu schema lưu trữ khác chuẩn ứng dụng.
+JSON has basic types: string, number, boolean, null, array, and object. Java has richer types: value objects, enums, monetary types, identifiers, and date/time types. Spring Data provides default converters for many cases, though a **custom converter** may be needed if storage schemas differ from application standards.
 
-Ví dụ bạn muốn trong Java dùng value object `PaymentChannel`, còn JSON lưu dạng string:
+For example, if you want Java to use a `PaymentChannel` value object while JSON stores a string:
 
 ```java
 public record PaymentChannel(String code) {
     public PaymentChannel {
         if (code == null || code.isBlank()) {
-            throw new IllegalArgumentException("code rỗng");
+            throw new IllegalArgumentException("empty code");
         }
     }
 }
 ```
 
-Converter đọc và ghi:
+Read and write converters:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -606,7 +606,7 @@ class PaymentChannelToString
 }
 ```
 
-Để Spring Data sử dụng chúng, phải **đăng ký converter** với cơ chế `CouchbaseCustomConversions`/cấu hình tương ứng, không chỉ đặt annotation rồi trông chờ component scan. Với cấu hình mở rộng `AbstractCouchbaseConfiguration` của Spring Data hiện đại, có thể thêm converter bằng hook `additionalConverters(…)`:
+For Spring Data to use them, **register the converters** with `CouchbaseCustomConversions`/corresponding configuration rather than just annotating them and relying on component scanning. In modern Spring Data configuration extending `AbstractCouchbaseConfiguration`, you can add converters via the `additionalConverters(…)` hook:
 
 ```java
 @Override
@@ -616,66 +616,66 @@ protected void additionalConverters(java.util.List<Object> converters) {
 }
 ```
 
-Đây là **một override đặt bên trong class cấu hình đã extends `AbstractCouchbaseConfiguration`**, không phải một file cấu hình độc lập. Khi ứng dụng dựa trên Spring Boot auto-configuration, kiểm tra cách tùy biến converter thích hợp để không vô tình thay thế các bean mặc định đang hoạt động.
+This is **an override placed inside a configuration class extending `AbstractCouchbaseConfiguration`**, not a standalone config file. When an application relies on Spring Boot auto-configuration, verify the proper way to customize converters so you do not accidentally override active default beans.
 
-**Những lưu ý về custom conversion:**
+**Notes on custom conversion:**
 
-- Dùng `@ReadingConverter` và `@WritingConverter` để phân biệt chiều chuyển đổi, nhất là cặp kiểu phổ biến `String ↔ value object`.
-- Converter rộng có thể tác động nhiều property cùng kiểu. Nếu chỉ một property cần chuyển đổi đặc biệt, nghiên cứu **property-specific value converter** hoặc cách mapping riêng phù hợp.
-- Khi dữ liệu cũ dùng số còn dữ liệu mới dùng string, converter đọc phải xử lý được cả hai nếu hỗ trợ migration; thiếu case có thể gây lỗi runtime.
-- Khi xử lý ngày hoặc timestamp, thống nhất đơn vị (giây/mili giây) và timezone. Không mặc định mọi giá trị JSON number biểu diễn cùng một thời gian.
-- Converter quyết định kiểu dữ liệu lưu trữ, còn DTO serializer quyết định kiểu API; tách riêng hai trách nhiệm để tránh vô tình đổi schema khi sửa giao diện.
+- Use `@ReadingConverter` and `@WritingConverter` to distinguish conversion directions, especially for common pairs like `String ↔ value object`.
+- A broad converter can affect multiple properties of the same type. If only one property needs special conversion, investigate **property-specific value converters** or a tailored mapping approach.
+- When legacy data uses numbers while newer data uses strings, the reading converter must handle both if supporting live migration; missing a case causes runtime failures.
+- When handling dates or timestamps, standardize units (seconds/milliseconds) and timezones. Never assume every JSON numeric value represents the same time unit.
+- Converters govern storage data types, while DTO serializers govern API types; separate the two responsibilities so UI edits do not inadvertently alter database schemas.
 
-## 10. Xử lý document thiếu trường, null và thay đổi schema
+## 10. Handling Missing Fields, Nulls, and Schema Changes
 
-Couchbase lưu JSON linh hoạt. Sau một thời gian, có thể đồng thời tồn tại nhiều dạng document.
+Couchbase stores flexible JSON. Over time, multiple document shapes may coexist simultaneously.
 
-Ví dụ phiên bản cũ:
+Example legacy version:
 
 ```json
 { "customerId": "customer::42", "state": "NEW" }
 ```
 
-Phiên bản mới:
+Newer version:
 
 ```json
 {
   "customerId": "customer::42",
   "state": "PAID",
   "amountCents": 129900,
-  "delivery_address": { "city": "Hà Nội" }
+  "delivery_address": { "city": "Hanoi" }
 }
 ```
 
-Khi `amountCents` là primitive `long`, document cũ không có field này có thể tạo entity với `0L`. Nếu service coi 0 là dữ liệu tài chính thật, đó là lỗi ngữ nghĩa dù mapping không ném exception.
+When `amountCents` is primitive `long`, an old document lacking that field can instantiate an entity with `0L`. If the service treats 0 as real financial data, that is a semantic bug even though mapping throws no exception.
 
-**Các cách xử lý nên cân nhắc:**
+**Handling strategies to consider:**
 
-1. Với trường không bắt buộc, dùng kiểu nullable phù hợp như `Long` hoặc value object biểu diễn rõ trạng thái “chưa có”.
-2. Với trường bắt buộc, validate tại ranh giới đọc/ghi và có kế hoạch migration/backfill document cũ.
-3. Với tên field đổi (ví dụ `amount` → `amountCents`), định nghĩa quy tắc chuyển đổi/schema version, tránh chỉ thêm `@Field` rồi giả định hai dạng dữ liệu tự tương thích.
-4. Với nested object, xử lý `deliveryAddress == null` trước khi lấy `city`.
-5. Với metadata, đừng giả định một projection không bao gồm ID/CAS có thể dùng để ghi entity an toàn.
-6. Với `_class`, hiểu cách Spring Data chọn loại entity khi có đa hình; tránh tự xóa/sửa metadata kiểu nếu chưa biết tác động lên query và mapping.
+1. For optional fields, use appropriate nullable types such as `Long` or a value object explicitly representing "absent".
+2. For required fields, validate at the read/write boundary and plan migrations/backfills for old documents.
+3. For renamed fields (e.g., `amount` → `amountCents`), define conversion/schema-versioning rules instead of merely adding `@Field` and assuming both shapes stay compatible.
+4. For nested objects, guard against `deliveryAddress == null` before reading `city`.
+5. For metadata, never assume a projection omitting ID/CAS can safely write an entity back.
+6. For `_class`, understand how Spring Data resolves entity types under polymorphism; avoid deleting/editing type metadata without understanding its effect on queries and mapping.
 
-### Mapping không thay thế validation
+### Mapping Does Not Replace Validation
 
-Converter có thể tạo thành công một entity có `state="PAIDD"` hoặc `amountCents=-500`; thư viện không tự hiểu luật trạng thái hay số tiền hợp lệ của nghiệp vụ. Kiểm tra đầu vào, ràng buộc domain và quyền truy cập ở service/validation layer.
+A converter can successfully construct an entity with `state="PAIDD"` or `amountCents=-500`; the library does not know your business rules for valid states or amounts. Enforce input validation, domain invariants, and access control at the service/validation layer.
 
-Ngoài ra, dữ liệu sai kiểu như `amountCents="không xác định"` có thể làm converter thất bại. Cần phân loại lỗi mapping khác với truy vấn không có match, lỗi thiếu index hoặc lỗi quyền. Không bắt mọi `Exception` rồi trả danh sách rỗng.
+Additionally, mistyped data such as `amountCents="unknown"` can make the converter fail. Classify mapping errors separately from zero-match queries, missing-index errors, or permission errors. Never catch all `Exception` types and return an empty list.
 
-## 11. Reactive mapping: Mono/Flux và bước chuyển đổi kết quả
+## 11. Reactive Mapping: Mono/Flux and Result Transformation Steps
 
-Với `ReactiveCouchbaseOperations`, domain mapping vẫn được sử dụng, nhưng kết quả là publisher:
+With `ReactiveCouchbaseOperations`, domain mapping still applies, but results are publishers:
 
-| Thao tác | Imperative | Reactive |
+| Operation | Imperative | Reactive |
 | --- | --- | --- |
-| Đọc theo ID | `OrderDocument` hoặc `null` | `Mono<OrderDocument>` |
-| Query nhiều entity | `List<OrderDocument>` | `Flux<OrderDocument>` |
-| Projection query nhiều item | `List<OrderListItem>` | `Flux<OrderListItem>` |
-| Map entity sang DTO | `stream().map(…).toList()` | `Flux.map(…)` hoặc `Mono.map(…)` |
+| Read by ID | `OrderDocument` or `null` | `Mono<OrderDocument>` |
+| Query multiple entities | `List<OrderDocument>` | `Flux<OrderDocument>` |
+| Projection query for multiple items | `List<OrderListItem>` | `Flux<OrderListItem>` |
+| Map entity to DTO | `stream().map(…).toList()` | `Flux.map(…)` or `Mono.map(…)` |
 
-Ví dụ chuyển entity thành DTO trong pipeline:
+Example transforming entities into DTOs in a pipeline:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseOperations;
@@ -724,40 +724,40 @@ public class ReactiveOrderQuery {
 }
 ```
 
-*Thêm các import của `Query` và `QueryCriteria` như ví dụ ở phần 4 khi dùng class trên.*
+*Add the `Query` and `QueryCriteria` imports as shown in section 4 when using the class above.*
 
-`Mono.empty()` biểu thị đọc theo ID không có kết quả; `Flux` có thể hoàn tất mà không phát item nếu query rỗng. Đừng ép thành `null` hay gọi `block()` trong event-loop WebFlux. Việc subscribe lặp có thể tạo các lần truy vấn mới; khi xử lý kết quả phải phân biệt dữ liệu snapshot và thay đổi thực tế ở Couchbase.
+`Mono.empty()` indicates an ID read found nothing; `Flux` can complete emitting no items on an empty query. Never coerce to `null` or call `block()` on a WebFlux event loop. Repeated subscriptions can trigger fresh queries; when processing results, distinguish snapshot data from live changes in Couchbase.
 
-## 12. Hiệu năng, index, CAS và TTL ảnh hưởng đến mapping thế nào?
+## 12. How Do Performance, Indexes, CAS, and TTL Affect Mapping?
 
-Một số quyết định liên quan kết quả có tác động đến truy cập dữ liệu:
+Several result-related decisions directly impact data access:
 
-| Cơ chế | Ảnh hưởng đến kiểu dữ liệu trả về | Điều cần lưu ý |
+| Mechanism | Impact on Returned Data Type | Considerations |
 | --- | --- | --- |
-| **KV theo ID** | Tạo entity từ một document và metadata | Không cần secondary index; phù hợp khi biết key |
-| **SQL++** | Có thể trả entity, DTO hoặc aggregate | Thường cần secondary index và query plan phù hợp |
-| **Projection chọn field** | Tạo đối tượng chỉ chứa field được chọn | Tiết kiệm payload có thể có lợi; không bảo đảm covering index |
-| **CAS / @Version** | Metadata phiên bản có thể vào entity | Cần entity đầy đủ/đúng CAS khi cập nhật có optimistic locking |
-| **TTL** | Document có thể hết hạn giữa hai lần đọc | Không nhầm “không có dữ liệu” với lỗi mapping |
-| **REQUEST_PLUS** | Tăng cơ hội query thấy các mutation đã được lập chỉ mục theo yêu cầu | Có thể tăng độ trễ, không bảo đảm cùng snapshot cho nhiều query |
-| **Reactive API** | `Mono<T>`/`Flux<T>` thay cho giá trị tức thời | Quản lý subscription, lỗi và pipeline |
-| **Transaction** | Ranh giới nhất quán cho nhiều thao tác phù hợp | Không tự giải quyết alias field hoặc DTO sai |
+| **KV by ID** | Constructs entity from one document and metadata | No secondary index needed; ideal when key is known |
+| **SQL++** | Can return entity, DTO, or aggregate | Usually requires secondary index and proper query plan |
+| **Field projection** | Builds object containing only selected fields | Payload savings can help; does not guarantee a covering index |
+| **CAS / @Version** | Version metadata can populate entity | Requires full entity / valid CAS for optimistic-locked updates |
+| **TTL** | Document can expire between reads | Do not confuse "no data" with a mapping error |
+| **REQUEST_PLUS** | Increases chance query sees mutations indexed up to request | Can increase latency; does not guarantee a shared snapshot across queries |
+| **Reactive API** | `Mono<T>`/`Flux<T>` instead of immediate values | Manage subscriptions, errors, and pipelines |
+| **Transaction** | Consistency boundary for coordinated operations | Does not automatically fix field aliases or bad DTOs |
 
-### 12.1. Projection và covering index
+### 12.1. Projections and Covering Indexes
 
-Giả sử giao diện chỉ cần `customerId, state, amountCents`. Nếu index được thiết kế phù hợp với filter và các field cần đọc, Query Service có thể trả dữ liệu hiệu quả hơn so với lấy toàn bộ document. Nhưng có những trường hợp vẫn cần fetch body vì thiếu field trong index hoặc vì query thực tế còn cần metadata `_class`, ID/CAS hoặc các điều kiện khác.
+Suppose the UI only needs `customerId, state, amountCents`. If an index is designed around the filter and required read fields, the Query Service can return data more efficiently than fetching whole documents. However, some cases still require fetching the document body due to fields missing from the index or because the actual query also needs `_class` metadata, ID/CAS, or additional predicates.
 
-Đừng mặc định giảm Java DTO từ 20 field xuống 3 field sẽ giảm truy cập disk/SQL++ tương ứng. Xem `EXPLAIN` của câu query thực tế, thời gian index scan, fetch, dữ liệu truyền và p95/p99 của response.
+Do not assume shrinking a Java DTO from 20 fields to 3 proportionally cuts disk/SQL++ work. Inspect `EXPLAIN` for the actual query, index scan duration, fetch phase, network transfer, and response p95/p99.
 
-### 12.2. Rủi ro bảo mật của projection
+### 12.2. Security Risks of Projections
 
-Projection có thể giảm số field ra ngoài, nhưng **không thay thế authorization**. Nếu service quên điều kiện `tenantId`, dù chỉ trả `customerId`/`state` cũng có thể lộ dữ liệu của khách hàng khác.
+Projections can reduce exposed fields, yet **do not replace authorization**. If a service omits the `tenantId` filter, returning even just `customerId`/`state` can leak another customer's data.
 
-Luôn lấy tenant/scope từ context đã xác thực; validate quyền trước khi query. Khi dùng `.inScope(…).inCollection(…)` hoặc SQL++ raw, không tin tên scope/collection do client gửi trực tiếp nếu chưa có allowlist/tenant mapping.
+Always derive tenant/scope from the authenticated security context; validate permissions before querying. When using `.inScope(…).inCollection(…)` or raw SQL++, never trust client-supplied scope/collection names directly without an allowlist/tenant mapping.
 
-## 13. Service mẫu: ba kiểu kết quả trong cùng một tầng truy cập
+## 13. Sample Service: Three Result Types in One Data Access Layer
 
-Sau khi định nghĩa `OrderDocument`, `OrderListItem` và `OrderDetail` như trên, có thể xây service rõ ba hợp đồng:
+After defining `OrderDocument`, `OrderListItem`, and `OrderDetail` above, you can build a service with three clear contracts:
 
 ```java
 package com.example.orders;
@@ -779,7 +779,7 @@ public class OrderReadService {
         this.operations = operations;
     }
 
-    // Dùng cho luồng nghiệp vụ có thể cần CAS khi ghi tiếp.
+    // Used for business flows that may need CAS for subsequent writes.
     public OrderDocument loadEntityForBusiness(String orderId) {
         OrderDocument entity = operations
                 .findById(OrderDocument.class)
@@ -787,13 +787,13 @@ public class OrderReadService {
 
         if (entity == null) {
             throw new NoSuchElementException(
-                    "Không tìm thấy đơn " + orderId);
+                    "Order not found: " + orderId);
         }
 
         return entity;
     }
 
-    // Dùng cho REST chi tiết: không phơi bày version/nội bộ.
+    // Used for REST details: does not expose version/internal fields.
     public OrderDetail getDetail(String orderId) {
         OrderDocument entity = loadEntityForBusiness(orderId);
 
@@ -809,7 +809,7 @@ public class OrderReadService {
                 city);
     }
 
-    // Dùng cho danh sách: chọn field và kiểu kết quả gọn hơn.
+    // Used for lists: selects leaner fields and result type.
     public List<OrderListItem> listForCustomer(String customerId) {
         Query query = Query.query(
                 QueryCriteria.where("customerId").is(customerId))
@@ -835,59 +835,59 @@ public class OrderReadService {
 }
 ```
 
-Mục tiêu của thiết kế là caller hiểu rõ **kiểu nào đại diện dữ liệu đầy đủ**, **kiểu nào chỉ để hiển thị** và **khi nào trả aggregate**. Phải kiểm tra quyền truy cập trước những method đọc theo ID hoặc customer; ví dụ không triển khai authentication/authorization để tập trung vào mapping.
+The goal of this design is that callers clearly understand **which type represents full data**, **which type is display-only**, and **when aggregates are returned**. Enforce access control before ID-based or customer-based read methods; the example omits authentication/authorization to keep focus on mapping.
 
-Không xem `OrderListItem` là entity có thể gọi `save`. Khi người dùng nhấn nút “cập nhật đơn”, service nên tải entity đầy đủ theo key, kiểm tra rule và CAS rồi mới ghi.
+Do not treat `OrderListItem` as an entity eligible for `save`. When a user clicks "update order", the service should load the full entity by key, check business rules and CAS, and only then write.
 
-## 14. Các lỗi phổ biến và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Entity đọc được nhưng `id == null` | Query raw thiếu metadata ID; projection không chọn ID | Kiểm tra đường đọc và `META().id`/mapping của Template |
-| `version == 0` sau projection | CAS không được cung cấp trong result hoặc bị bỏ | Không ghi lại partial entity; đọc entity đầy đủ để cập nhật |
-| Property `deliveryAddress == null` | JSON thiếu `delivery_address` hoặc tên field không khớp | Kiểm tra `@Field` và sample JSON thực tế |
-| Field số tiền bị `0` dù JSON cũ không có | Dùng primitive `long` khi trường thiếu | Dùng nullable type/migration và validation |
-| DTO record không tạo được | Constructor parameter name/type không khớp, thiếu field cần | Dùng canonical constructor, xác minh projection, cân nhắc mapper tường minh |
-| Query chạy nhưng không có index | Thiếu index trên đúng scope/collection | Tạo index và xem query plan |
-| Đọc KV thấy cập nhật nhưng query không thấy | Index SQL++ chưa theo kịp mutation | Cân nhắc `REQUEST_PLUS` hoặc dùng KV theo ID |
-| Raw SDK trả JSON nhưng `@Field` không có tác dụng | SDK không dùng Spring Data converter | Map thủ công hoặc dùng Template |
-| Lỗi chuyển số/string | Schema dữ liệu không đồng nhất hoặc converter chưa đăng ký | Chuẩn hóa schema, custom converter đọc tương thích |
-| REST vô tình trả field nhạy cảm | Controller serialize entity trực tiếp | Dùng DTO và kiểm tra authorization |
-| Dùng `first()` rồi nghĩ chỉ có một match | First lấy phần tử đầu, không kiểm tra uniqueness | Dùng `one()` khi yêu cầu tối đa một |
-| Query projection chậm dù ít field | Query vẫn fetch document/index không phù hợp | Đo plan thực tế, xem covering index |
-| Dùng projected entity để `save` | Field không được chọn bị ghi lại như null/0 | Tách read model với write model, đọc đầy đủ trước ghi |
+| Entity reads fine, but `id == null` | Raw query omitted ID metadata; projection did not select ID | Check read path and `META().id`/Template mapping |
+| `version == 0` after projection | CAS not provided in result or omitted | Do not save partial entity; load full entity to update |
+| `deliveryAddress == null` property | JSON missing `delivery_address` or field name mismatch | Check `@Field` and real JSON sample |
+| Amount field is `0` despite missing in legacy JSON | Primitive `long` used when field is absent | Use nullable type/migration and validation |
+| DTO record fails to instantiate | Constructor parameter name/type mismatch or missing needed field | Use canonical constructor, verify projection, consider explicit mapper |
+| Query runs without an index | Missing index on the right scope/collection | Create index and inspect query plan |
+| KV read sees update, but query does not | SQL++ index has not caught up with mutation | Consider `REQUEST_PLUS` or KV lookup by ID |
+| Raw SDK returns JSON, but `@Field` has no effect | SDK does not use Spring Data converters | Map manually or use Template |
+| Number/string conversion error | Inconsistent data schema or unregistered converter | Standardize schema, write backward-compatible reading converter |
+| REST accidentally returns sensitive fields | Controller serializes entity directly | Use DTOs and enforce authorization |
+| Used `first()` and assumed only one match exists | First returns the leading item without checking uniqueness | Use `one()` when at most one match is required |
+| Projection query is slow despite few fields | Query still fetches document / suboptimal index | Measure actual plan, check covering index |
+| Passing projected entity to `save` | Unselected fields get overwritten as null/0 | Separate read models from write models; load full entity before writing |
 
-**Gợi ý quan sát:** log có kiểm soát loại truy vấn và class kết quả (entity/DTO/aggregate), số item trả về, scope/collection, latency KV/SQL++ và lỗi chuyển đổi. Không log toàn bộ JSON chứa dữ liệu khách hàng hoặc token thanh toán.
+**Observability tip:** log query types and result classes (entity/DTO/aggregate) in a controlled manner, along with returned item counts, scope/collection, KV/SQL++ latencies, and conversion errors. Never log full JSON payloads containing customer data or payment tokens.
 
-## 15. Bài thực hành có tiêu chí kiểm chứng
+## 15. Hands-On Practice with Verification Criteria
 
-Chuẩn bị Couchbase Server với bucket `appdata`, scope `commerce`, collection `orders` và secondary index phù hợp điều kiện `customerId`, `state`. Chỉ dùng dữ liệu thử nghiệm.
+Prepare Couchbase Server with bucket `appdata`, scope `commerce`, collection `orders`, and secondary indexes matching `customerId` and `state`. Use test data only.
 
-1. **Mapping cơ bản:** Insert document `order::lab-01` có nested `delivery_address`. Đọc bằng `findById(OrderDocument.class).one(id)`; đối chiếu JSON, `@Field` và `@Id`.
-2. **CAS:** Đọc entity đã có, kiểm tra `@Version` nhận CAS. Trình bày vì sao không đưa partial projection vào một luồng `save` cần CAS.
-3. **Query đầy đủ:** Chèn ít nhất 10 đơn ở ba trạng thái và hai customer. Dùng `findByQuery(...).matching(...).all()`, kiểm tra `List<OrderDocument>`.
-4. **Projection Template:** Tạo `OrderListItem` record, gọi `project(new String[]{…}).as(OrderListItem.class)`; so sánh số trường và kích thước payload khi đọc dữ liệu.
-5. **DTO service:** Tạo `OrderDetail` từ entity. Kiểm tra response không có `version`, `_class` hoặc đường phố nếu API không cho phép.
-6. **Repository projection:** Tạo interface `OrderCard` và truy vấn theo customer. So sánh với dynamic projection và mapper thủ công.
-7. **Aggregate:** Dùng SQL++ `GROUP BY state` qua SDK, nhận `rowsAsObject()` rồi map thành `StateCount`. Xác nhận không trả `OrderDocument` cho aggregate.
-8. **Schema cũ:** Insert một document thiếu `amountCents`, một document có `amountCents` kiểu string. Quan sát null/default hoặc lỗi chuyển kiểu; đề xuất migration hoặc converter.
-9. **Tên field:** Thử thay `@Field("delivery_address")` thành mapping khác trong môi trường thử nghiệm và xem sự khác biệt. Xác minh cách query projection chọn nested field.
-10. **Hiệu năng:** Chạy `EXPLAIN` với query entity đầy đủ và query projection; xác định có fetch document hay sử dụng index bao phủ.
-11. **Reactive:** Chuyển một query danh sách sang `ReactiveCouchbaseOperations`; so sánh `Flux<OrderDocument>` và `Flux<OrderListItem>`.
-12. **Bảo mật:** Bổ sung điều kiện tenant từ security context và xác nhận DTO không làm lộ field ngoài quyền của caller.
+1. **Basic mapping:** Insert document `order::lab-01` with nested `delivery_address`. Read with `findById(OrderDocument.class).one(id)`; cross-check JSON, `@Field`, and `@Id`.
+2. **CAS:** Read an existing entity and verify `@Version` receives CAS. Explain why partial projections must not enter a CAS-checked `save` flow.
+3. **Full query:** Insert at least 10 orders across three statuses and two customers. Use `findByQuery(...).matching(...).all()` and inspect `List<OrderDocument>`.
+4. **Template projection:** Create the `OrderListItem` record, call `project(new String[]{…}).as(OrderListItem.class)`, and compare field counts and payload sizes when reading data.
+5. **Service DTO:** Build `OrderDetail` from the entity. Confirm the response excludes `version`, `_class`, or street details if disallowed by the API.
+6. **Repository projection:** Create the `OrderCard` interface and query by customer. Compare against dynamic projections and manual mappers.
+7. **Aggregates:** Use SQL++ `GROUP BY state` via the SDK, receive `rowsAsObject()`, and map to `StateCount`. Confirm `OrderDocument` is not returned for aggregates.
+8. **Legacy schema:** Insert one document missing `amountCents` and one with string `amountCents`. Observe null/default behavior or type conversion errors; propose a migration or converter.
+9. **Field names:** Try changing `@Field("delivery_address")` to another mapping in a test environment and observe the difference. Verify how query projections select nested fields.
+10. **Performance:** Run `EXPLAIN` on both a full-entity query and a projection query; determine whether document fetches occur or a covering index is used.
+11. **Reactive:** Port a list query to `ReactiveCouchbaseOperations`; compare `Flux<OrderDocument>` and `Flux<OrderListItem>`.
+12. **Security:** Add a tenant filter from the security context and verify DTOs do not expose fields outside the caller's permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `@Id` và `@Version` có thể được điền dù JSON document không chứa `id` và `version` như trường thông thường?
-- `project(String[])` khác `as(Class)` về mục đích gì?
-- Vì sao DTO projection không nên được dùng trực tiếp để `save` như một entity đầy đủ?
-- Kết quả `COUNT(*) GROUP BY state` có phải một `OrderDocument` không?
-- Khi nào cần giảm field ngay ở truy vấn, khi nào chỉ cần map entity sang DTO tại service?
-- Tại sao `@Field("delivery_address")` có thể làm Java property khác tên JSON?
-- Vì sao không nên phụ thuộc chỉ vào `@Transient` hoặc projection để bảo đảm authorization?
-- Nếu cùng tập dữ liệu SQL++ trả entity khác thời điểm so với KV, vấn đề có thể nằm ở mapping hay scan consistency?
+- Why can `@Id` and `@Version` be populated even though the JSON document does not contain `id` and `version` as regular fields?
+- How does `project(String[])` differ in purpose from `as(Class)`?
+- Why should a projection DTO not be passed directly to `save` as a full entity?
+- Is a `COUNT(*) GROUP BY state` result an `OrderDocument`?
+- When should you trim fields at the query level, and when is mapping entity to DTO in the service sufficient?
+- Why can `@Field("delivery_address")` make the Java property name differ from the JSON field name?
+- Why should you not rely solely on `@Transient` or projections to enforce authorization?
+- If SQL++ returns an entity from a different point in time than KV on the same dataset, does the issue lie in mapping or scan consistency?
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html).
@@ -899,4 +899,4 @@ Chuẩn bị Couchbase Server với bucket `appdata`, scope `commerce`, collecti
 - [Couchbase Java SDK — KV operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 - [Couchbase Java SDK — SQL++ Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html).
 
-> **Lưu ý phiên bản:** Tên method `project(String[])`, `as(Class)`, cơ chế constructor mapping và option query cần được đối chiếu với Javadoc đúng phiên bản Spring Data Couchbase đang khóa. Ví dụ về projection mang tính hướng dẫn; kiểm thử tích hợp trên bucket/scope/collection, index và schema dữ liệu thật là cần thiết trước khi đưa vào production. Bài được hoàn thành ở bước viết STEP 4, chưa qua Content QA học thuật STEP 6.
+> **Version note:** Method names `project(String[])`, `as(Class)`, constructor mapping mechanics, and query options must be cross-checked against the Javadoc for your locked Spring Data Couchbase version. Projection examples are instructional; integration testing against real buckets/scopes/collections, indexes, and data schemas is essential before production deployment. This lesson was completed at authoring step STEP 4 and has not yet undergone STEP 6 academic Content QA.

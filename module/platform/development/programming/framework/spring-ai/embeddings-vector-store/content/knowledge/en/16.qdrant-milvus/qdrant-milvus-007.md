@@ -1,36 +1,36 @@
-# Khả năng đọc sau ghi và các mức nhất quán theo từng kho
+# Read-After-Write Behavior and Consistency Levels by Store
 
-Trong một ứng dụng RAG, người dùng có thể vừa thêm hoặc cập nhật tài liệu rồi lập tức tìm kiếm tài liệu đó. Nếu thao tác ghi đã trả về thành công nhưng truy vấn ngay sau đó chưa thấy dữ liệu mới, ứng dụng có thể trả lời dựa trên phiên bản cũ hoặc thông báo sai rằng tài liệu chưa tồn tại. Hành vi này liên quan đến **read-after-write consistency** (khả năng đọc thấy dữ liệu vừa ghi) và các mức nhất quán mà vector database cung cấp.
+In a RAG application, a user may add or update a document and immediately search for it. If the write operation returned success yet an immediate query does not see the new data, the application may answer from a stale version or falsely report that the document does not exist. This behavior relates to **read-after-write consistency** and the consistency levels offered by the vector database.
 
-Qdrant và Milvus giải quyết vấn đề này theo hai mô hình khác nhau. Qdrant cung cấp các tùy chọn riêng cho xác nhận ghi, thứ tự ghi và cách đọc từ replica. Milvus định nghĩa các consistency level như `Strong`, `Session`, `Bounded` và `Eventually`, dựa trên guarantee timestamp. Spring AI cung cấp abstraction `VectorStore` chung, nhưng không phải mọi tùy chọn native của từng database đều xuất hiện trong `SearchRequest`.
+Qdrant and Milvus solve this problem with two different models. Qdrant provides separate controls for write acknowledgment, write ordering, and replica reads. Milvus defines consistency levels such as `Strong`, `Session`, `Bounded`, and `Eventually`, grounded in timestamp guarantees. Spring AI provides the shared `VectorStore` abstraction, though not every database-native option appears in `SearchRequest`.
 
-## 1. Read-after-write là gì?
+## 1. What Is Read-After-Write?
 
-Read-after-write là thuộc tính mà một thao tác đọc được thực hiện sau khi thao tác ghi thành công có thể nhìn thấy kết quả của lần ghi đó. Ví dụ:
+Read-after-write is the property that a read operation performed after a successful write can observe the outcome of that write. For example:
 
-1. Ứng dụng thêm document `policy-001` vào vector store.
-2. Lệnh thêm tài liệu trả về thành công.
-3. Ứng dụng tìm kiếm hoặc đọc lại `policy-001` ngay sau đó.
-4. Kết quả đọc phải phản ánh phiên bản vừa ghi theo mức nhất quán mà ứng dụng đã chọn.
+1. The application adds document `policy-001` to the vector store.
+2. The add call returns success.
+3. The application immediately searches or reads back `policy-001`.
+4. The read result must reflect the newly written version according to the consistency level chosen by the application.
 
-Trong hệ thống phân tán, dữ liệu có thể được sao chép qua nhiều node. Một node có thể đã nhận và áp dụng cập nhật trong khi node khác chưa xử lý xong. Nếu truy vấn được định tuyến đến node chưa cập nhật, ứng dụng có thể đọc thấy dữ liệu cũ.
+In a distributed system, data may be replicated across multiple nodes. One node may have received and applied an update while another has not finished processing it. If a query is routed to an out-of-date node, the application may read stale data.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Write acknowledged | Máy chủ đã nhận và xác nhận yêu cầu ghi; chưa nhất thiết mọi replica đã áp dụng xong |
-| Write applied | Thay đổi đã được áp dụng theo semantics của thao tác ghi và cấu hình database |
-| Read-after-write | Lần đọc sau khi ghi nhìn thấy thay đổi vừa ghi trong phạm vi đảm bảo đã chọn |
-| Read-your-writes | Một client/session đọc được các thay đổi do chính client/session đó ghi |
-| Strong consistency | Đọc theo mốc dữ liệu mới nhất được hệ thống bảo đảm, thường phải chờ các node/replica bắt kịp |
-| Eventual consistency | Các replica sẽ hội tụ nếu không còn cập nhật mới, nhưng lần đọc hiện tại có thể chưa thấy ghi gần đây |
+| Write acknowledged | The server received and acknowledged the write request; not necessarily applied on every replica yet |
+| Write applied | The change has been applied according to write semantics and database configuration |
+| Read-after-write | A read following a write sees the written change within the selected guarantee scope |
+| Read-your-writes | A client/session reads changes written by that same client/session |
+| Strong consistency | Reads at the latest system-guaranteed data point, often requiring nodes/replicas to catch up |
+| Eventual consistency | Replicas converge if no new updates occur, though current reads may miss recent writes |
 
-Một request ghi trả về thành công không tự động đồng nghĩa mọi node trong cluster đã đồng bộ. Cần xem rõ database đang xác nhận điều gì, số replica nào phải xác nhận và truy vấn đọc được thực hiện theo chính sách nào.
+A write request returning success does not automatically mean every node in the cluster is synchronized. You must examine what the database is acknowledging, how many replicas must confirm, and which policy governs read queries.
 
-## 2. Read-after-write trong Spring AI VectorStore
+## 2. Read-After-Write in Spring AI VectorStore
 
-Spring AI cung cấp API chung để thêm và tìm kiếm document:
+Spring AI provides a shared API for adding and searching documents:
 
 ```java
 import java.util.List;
@@ -53,7 +53,7 @@ public class KnowledgeIndexService {
     public List<Document> addThenSearch() {
         Document document = new Document(
             "policy-001",
-            "Quyền truy cập production phải được phê duyệt.",
+            "Production access permissions must be approved.",
             Map.of("category", "access-control", "status", "published")
         );
 
@@ -61,7 +61,7 @@ public class KnowledgeIndexService {
 
         return vectorStore.similaritySearch(
             SearchRequest.builder()
-                .query("Ai phê duyệt quyền truy cập production?")
+                .query("Who approves production access permissions?")
                 .topK(5)
                 .build()
         );
@@ -69,28 +69,28 @@ public class KnowledgeIndexService {
 }
 ```
 
-Đoạn code thể hiện thứ tự gọi trong ứng dụng. Tuy nhiên, `VectorStore.add()` và `similaritySearch()` không cung cấp một hợp đồng nhất quán giống nhau cho mọi backend. Mức đảm bảo thực tế phụ thuộc implementation, cấu hình cluster, client SDK và các tham số native được gửi đến database.
+This code shows the call sequence in an application. However, `VectorStore.add()` and `similaritySearch()` do not enforce an identical consistency contract across all backends. Actual guarantees depend on the implementation, cluster configuration, client SDK, and native parameters sent to the database.
 
-Ngoài ra, một truy vấn similarity search không phải phép kiểm tra tồn tại chính xác. Tài liệu vừa ghi có thể đã tồn tại nhưng không nằm trong top-k do embedding, threshold, metadata filter hoặc dữ liệu cạnh tranh. Khi kiểm thử read-after-write, nên đọc theo ID/primary key bằng API native hoặc truy vấn chính xác theo ID, sau đó mới kiểm tra khả năng tìm thấy bằng similarity search.
+Additionally, a similarity search query is not an exact existence check. A newly written document might already exist yet miss the top-k due to embeddings, thresholds, metadata filters, or competing data. When testing read-after-write, fetch by ID/primary key via a native API or exact ID lookup first, and only then verify discoverability via similarity search.
 
-## 3. Qdrant: ba cơ chế điều khiển tính nhất quán
+## 3. Qdrant: Three Mechanisms Controlling Consistency
 
-Qdrant tách các đảm bảo thành ba tùy chọn chính:
+Qdrant separates guarantees into three primary options:
 
-1. `wait`: yêu cầu ghi chờ đến khi thay đổi được áp dụng hay chỉ trả về sau khi server xác nhận đã nhận request.
-2. `write_consistency_factor`: số replica cần xác nhận thao tác ghi trước khi thao tác được coi là thành công.
-3. `ordering`: quy định thứ tự thực hiện các thao tác ghi qua leader.
+1. `wait`: whether the write waits until changes are applied or returns once the server acknowledges receiving the request.
+2. `write_consistency_factor`: how many replicas must confirm a write before it is considered successful.
+3. `ordering`: dictates the execution order of writes through a leader.
 
-Đối với thao tác đọc, Qdrant có tham số `consistency` để chọn cách tổng hợp kết quả từ replica. Các tham số này giải quyết những vấn đề khác nhau và cần được kết hợp theo yêu cầu của ứng dụng.
+For reads, Qdrant provides the `consistency` parameter to choose how results are aggregated across replicas. These parameters address distinct concerns and must be combined according to application requirements.
 
-### 3.1. wait: chờ ghi được áp dụng
+### 3.1. wait: Waiting for Writes to Be Applied
 
-Qdrant write API hỗ trợ `wait`:
+The Qdrant write API supports `wait`:
 
-- `wait=true`: chỉ trả kết quả sau khi các thay đổi của thao tác đã được áp dụng.
-- `wait=false`: trả về sau khi server xác nhận đã nhận thao tác; phần xử lý có thể tiếp tục bất đồng bộ.
+- `wait=true`: returns only after the operation's changes have been applied.
+- `wait=false`: returns once the server acknowledges receiving the operation; processing may continue asynchronously.
 
-Ví dụ REST API:
+REST API example:
 
 ```bash
 curl -X PUT \
@@ -102,7 +102,7 @@ curl -X PUT \
         "id": "policy-001",
         "vector": [0.12, 0.34, 0.56, 0.78],
         "payload": {
-          "doc_content": "Quyền truy cập production phải được phê duyệt.",
+          "doc_content": "Production access permissions must be approved.",
           "category": "access-control"
         }
       }
@@ -110,15 +110,15 @@ curl -X PUT \
   }'
 ```
 
-`wait=true` giúp ứng dụng biết thao tác đã được áp dụng theo semantics của Qdrant trước khi chuyển sang bước tiếp theo. Nó không thay thế `write_consistency_factor`, không tự chọn `ordering=strong` và cũng không buộc lần đọc tiếp theo truy vấn tất cả replica. Vì vậy, không nên diễn giải `wait=true` là bảo đảm mọi replica trong cluster đã có cùng dữ liệu.
+`wait=true` tells the application that the operation has been applied under Qdrant's semantics before moving to the next step. It does not replace `write_consistency_factor`, does not automatically pick `ordering=strong`, and does not force subsequent reads to query all replicas. Therefore, never interpret `wait=true` as a guarantee that every replica in the cluster holds identical data.
 
-Một điểm dễ nhầm là gọi `.get()` trên `ListenableFuture` của Java client chỉ chờ future hoàn tất ở phía client. Điều đó không tự chứng minh request native đã được gửi với `wait=true`; cần kiểm tra request hoặc overload API thực tế đang dùng. Qdrant Java client có overload nhận request native, cho phép đặt rõ các trường của `UpsertPoints`.
+A common pitfall is assuming calling `.get()` on the Java client's `ListenableFuture` is enough—that only waits for the future to complete client-side. It does not prove the native request was sent with `wait=true`; inspect the actual request or API overload in use. The Qdrant Java client provides overloads accepting native requests, allowing explicit fields on `UpsertPoints`.
 
-### 3.2. write_consistency_factor: số replica xác nhận ghi
+### 3.2. write_consistency_factor: Replicas Confirming a Write
 
-`write_consistency_factor` là số replica phải xác nhận một thao tác ghi trước khi Qdrant trả thành công. Giá trị mặc định là 1 và không được vượt quá số replica của mỗi shard.
+`write_consistency_factor` is the number of replicas that must acknowledge a write before Qdrant returns success. The default is 1 and cannot exceed the shard's replica count.
 
-Ví dụ tạo collection có hai replica và yêu cầu cả hai xác nhận ghi:
+Example creating a collection with two replicas and requiring both to confirm writes:
 
 ```json
 {
@@ -131,21 +131,21 @@ Ví dụ tạo collection có hai replica và yêu cầu cả hai xác nhận gh
 }
 ```
 
-Nếu số replica còn hoạt động không đủ để đáp ứng write consistency factor, thao tác ghi có thể thất bại. Một thao tác có thể đã được áp dụng trên một phần replica trước khi báo lỗi; ứng dụng cần retry có kiểm soát và dùng ID ổn định để upsert có tính lặp an toàn.
+If active replicas fall below the write consistency factor, write operations may fail. An operation might already be applied on a subset of replicas before returning an error; the application should perform controlled retries and use stable IDs for idempotent upserts.
 
-Tăng `write_consistency_factor` cải thiện mức xác nhận ghi giữa các replica, nhưng làm giảm khả năng chấp nhận ghi khi một số replica không sẵn sàng và có thể tăng latency. Chọn giá trị theo replication factor, SLA và khả năng chịu lỗi của cluster.
+Increasing `write_consistency_factor` strengthens write confirmation across replicas, but reduces write availability when replicas go down and can increase latency. Choose the value based on replication factor, SLAs, and cluster fault tolerance.
 
-### 3.3. ordering: thứ tự các thao tác ghi
+### 3.3. ordering: Ordering of Write Operations
 
-Qdrant hỗ trợ ba chế độ ordering:
+Qdrant supports three ordering modes:
 
-| Giá trị | Hành vi | Đánh đổi |
+| Value | Behavior | Trade-off |
 |---|---|---|
-| `weak` | Mặc định; không bổ sung bảo đảm thứ tự, thao tác ghi có thể được sắp xếp lại | Thông lượng cao hơn |
-| `medium` | Tuần tự hóa thao tác qua leader được bầu động | Có thể có bất nhất ngắn khi leader thay đổi |
-| `strong` | Tuần tự hóa qua permanent leader, các replica áp dụng concurrent writes theo cùng thứ tự | Có thể không ghi được khi permanent leader không sẵn sàng |
+| `weak` | Default; no extra ordering guarantee, writes may be reordered | Higher throughput |
+| `medium` | Serializes operations through a dynamically elected leader | Brief inconsistency possible during leader changes |
+| `strong` | Serializes through a permanent leader; replicas apply concurrent writes in the same order | Writes may fail if the permanent leader is unavailable |
 
-Ví dụ:
+Example:
 
 ```bash
 curl -X PUT \
@@ -156,28 +156,28 @@ curl -X PUT \
       {
         "id": "policy-001",
         "vector": [0.12, 0.34, 0.56, 0.78],
-        "payload": {"doc_content": "Phiên bản chính sách mới", "version": 2}
+        "payload": {"doc_content": "New policy version", "version": 2}
       }
     ]
   }'
 ```
 
-`ordering=strong` giải quyết thứ tự ghi giữa các replica, đặc biệt khi nhiều writer đồng thời cập nhật cùng point. Nó không thay thế write consistency factor hoặc read consistency. Khi yêu cầu vừa xác nhận ghi, vừa tuần tự hóa cập nhật, vừa đọc nhất quán từ cluster, cần chọn cả ba cơ chế phù hợp.
+`ordering=strong` resolves write ordering across replicas, especially when multiple writers concurrently update the same point. It does not replace `write_consistency_factor` or read consistency. When you need write confirmation, serialized updates, and consistent cluster reads, configure all three mechanisms appropriately.
 
-### 3.4. Read consistency của Qdrant
+### 3.4. Qdrant Read Consistency
 
-Các thao tác search/retrieve của Qdrant hỗ trợ tham số `consistency`:
+Qdrant search/retrieve operations support the `consistency` parameter:
 
-| Giá trị | Cách chọn kết quả |
+| Value | Result Selection Behavior |
 |---|---|
-| `1`, `2`, `3`, ... | Truy vấn số replica chỉ định; chỉ trả các point hiện diện trên tất cả replica đã truy vấn |
-| `majority` | Truy vấn tất cả replica và trả các point có mặt trên đa số replica; giá trị được giữ theo đa số |
-| `quorum` | Truy vấn một nhóm replica chiếm đa số và trả các point có mặt trên tất cả replica trong nhóm đã chọn |
-| `all` | Truy vấn tất cả replica và chỉ trả các point hiện diện trên tất cả replica |
+| `1`, `2`, `3`, ... | Queries the specified number of replicas; returns only points present on all queried replicas |
+| `majority` | Queries all replicas and returns points present on a majority; values follow the majority |
+| `quorum` | Queries a majority subset of replicas and returns points present on all replicas in the selected subset |
+| `all` | Queries all replicas and returns only points present on every replica |
 
-Mặc định là `1`, tức đọc từ một replica. Điều này ưu tiên latency nhưng hai lần đọc có thể nhận kết quả khác nhau nếu replica chưa đồng bộ. `majority` giúp chọn trạng thái được đa số replica giữ; `all` nghiêm ngặt hơn nhưng có thể loại point chưa xuất hiện trên một replica nào đó.
+The default is `1`, meaning reading from a single replica. This optimizes latency, but two consecutive reads may observe different results if replicas are out of sync. `majority` selects the state held by a majority of replicas; `all` is stricter but may drop points not yet present on one replica.
 
-Ví dụ đọc bằng Qdrant Query API với majority consistency:
+Example reading via Qdrant Query API with majority consistency:
 
 ```bash
 curl -X POST \
@@ -190,76 +190,76 @@ curl -X POST \
   }'
 ```
 
-Read consistency có thể tăng tải vì Qdrant phải hỏi nhiều replica và đối chiếu kết quả. Không nên đặt `all` cho mọi truy vấn chỉ để xử lý một luồng vừa ghi vừa đọc; hãy dùng mức phù hợp với nghiệp vụ và chỉ bật ở request cần thiết.
+Read consistency can increase load because Qdrant must query multiple replicas and reconcile results. Do not set `all` on every query just to handle a single write-then-read flow; choose the level suited to business needs and enable it only where needed.
 
-### 3.5. Kết hợp tùy chọn Qdrant cho read-after-write
+### 3.5. Combining Qdrant Options for Read-After-Write
 
-Một luồng ghi rồi đọc trong cluster có thể thiết kế như sau:
+A cluster write-then-read flow can be designed as follows:
 
-1. Ghi point bằng `wait=true` để chờ thao tác được áp dụng.
-2. Chọn `write_consistency_factor` phù hợp để yêu cầu đủ replica xác nhận.
-3. Nếu nhiều writer có thể cập nhật cùng ID, dùng `ordering=medium` hoặc `ordering=strong` theo yêu cầu thứ tự.
-4. Đọc lại với `consistency=majority` hoặc mức phù hợp khác.
-5. Nếu cần xác minh chính xác document vừa ghi, đọc theo ID và kiểm tra `version` trong payload.
+1. Write points with `wait=true` to wait for the operation to be applied.
+2. Choose an appropriate `write_consistency_factor` to require enough replica confirmations.
+3. If multiple writers can update the same ID, use `ordering=medium` or `ordering=strong` as ordering requires.
+4. Read back with `consistency=majority` or another suitable level.
+5. When exact verification of a newly written document is needed, read by ID and check `version` in the payload.
 
-Không có một giá trị đơn lẻ nào thay thế được toàn bộ các bước này. `wait`, `write_consistency_factor`, `ordering` và read `consistency` có ý nghĩa khác nhau.
+No single setting replaces all of these steps. `wait`, `write_consistency_factor`, `ordering`, and read `consistency` carry distinct meanings.
 
-## 4. Milvus: consistency level và GuaranteeTs
+## 4. Milvus: Consistency Levels and GuaranteeTs
 
-Milvus cung cấp bốn consistency level phổ biến: `Strong`, `Session`, `Bounded` (bounded staleness) và `Eventually`. Milvus dùng timestamp để xác định mốc dữ liệu mà một truy vấn phải nhìn thấy.
+Milvus provides four standard consistency levels: `Strong`, `Session`, `Bounded` (bounded staleness), and `Eventually`. Milvus uses timestamps to determine the data point a query must observe.
 
-Mỗi thao tác DML như insert, upsert hoặc delete được gắn timestamp. Khi truy vấn, Milvus so sánh `GuaranteeTs` của request với `ServiceTime` mà Query Node đã xử lý. Nếu `ServiceTime` chưa đạt `GuaranteeTs`, truy vấn phải chờ hoặc sử dụng mức nhất quán cho phép một mốc cũ hơn.
+Every DML operation such as insert, upsert, or delete is assigned a timestamp. When querying, Milvus compares the request's `GuaranteeTs` with the `ServiceTime` processed by Query Nodes. If `ServiceTime` has not reached `GuaranteeTs`, the query waits or uses a consistency level allowing an older point in time.
 
 ### 4.1. Strong
 
-`Strong` dùng timestamp mới nhất của hệ thống làm GuaranteeTs. Truy vấn phải chờ cho đến khi dữ liệu trước mốc đó có thể nhìn thấy.
+`Strong` uses the system's latest timestamp as `GuaranteeTs`. Queries wait until all data prior to that timestamp is visible.
 
-- Phù hợp khi nghiệp vụ yêu cầu đọc phiên bản mới nhất sau khi ghi.
-- Hữu ích cho kiểm thử chức năng và các thao tác mà kết quả đọc ngay sau ghi phải chính xác.
-- Có thể tăng latency do query node phải chờ dữ liệu mới nhất.
+- Suitable when business rules require reading the latest version right after a write.
+- Useful for functional tests and operations where immediate post-write reads must be exact.
+- Can increase latency because query nodes may have to wait for the latest data.
 
 ### 4.2. Session
 
-`Session` dùng timestamp của lần ghi gần nhất trong cùng client session làm GuaranteeTs. Client có thể đọc được các thay đổi mà chính session đó đã ghi, trong khi không cần chờ mọi ghi mới nhất từ toàn hệ thống.
+`Session` uses the timestamp of the latest write within the same client session as `GuaranteeTs`. A client can read changes written by its own session without waiting for every latest write across the entire system.
 
-- Phù hợp cho luồng người dùng thêm tài liệu rồi tìm lại ngay trong cùng session.
-- Thường có latency thấp hơn `Strong` khi chỉ cần bảo đảm read-your-writes.
-- Không bảo đảm nhìn thấy ngay mọi cập nhật gần đây do client/session khác thực hiện.
+- Suitable for user flows that add a document and immediately search for it within the same session.
+- Typically has lower latency than `Strong` when only read-your-writes is required.
+- Does not guarantee immediate visibility of recent updates made by other clients/sessions.
 
-Phải xác định đúng phạm vi session của SDK. Nếu ứng dụng tạo client mới cho mỗi thao tác hoặc chuyển request sang client/session khác, không được mặc định rằng timestamp của lần ghi trước sẽ được mang theo. Hãy kiểm tra cách SDK đang dùng lưu và truyền session timestamp.
+You must verify your SDK's session scope. If the application creates a new client per operation or routes requests across different clients/sessions, do not assume the previous write's timestamp carries over. Check how your SDK stores and propagates session timestamps.
 
-### 4.3. Bounded staleness
+### 4.3. Bounded Staleness
 
-`Bounded` cho phép truy vấn đọc một mốc dữ liệu cũ hơn thời điểm mới nhất trong giới hạn staleness được hệ thống xác định. Đây là mức mặc định của Milvus.
+`Bounded` allows queries to read a data snapshot older than the latest point within a system-defined staleness bound. This is Milvus's default level.
 
-- Phù hợp cho recommendation, khám phá nội dung hoặc tìm kiếm mà một số ghi gần đây chưa xuất hiện ngay vẫn chấp nhận được.
-- Giảm thời gian chờ so với Strong trong nhiều tình huống.
-- Có thể bỏ sót tài liệu vừa được insert/update trong một khoảng thời gian.
+- Suitable for recommendations, content discovery, or search where brief delays in seeing recent writes are acceptable.
+- Reduces waiting compared to `Strong` in many scenarios.
+- May miss documents inserted/updated within a short recent window.
 
-Không nên dựa vào `Bounded` để kiểm thử read-after-write tức thời. Nếu cần chắc chắn thấy một lần ghi cụ thể, dùng `Session` trong đúng client session hoặc `Strong`.
+Do not rely on `Bounded` for immediate read-after-write tests. If a specific write must definitely be visible, use `Session` within the same client session or `Strong`.
 
 ### 4.4. Eventually
 
-`Eventually` bỏ qua phần lớn bước chờ đồng bộ timestamp và đọc theo dữ liệu hiện có ở query node. Các replica sẽ hội tụ nếu không còn ghi mới, nhưng lần đọc hiện tại có thể chưa thấy dữ liệu mới nhất.
+`Eventually` skips most timestamp synchronization waits and reads whatever data is currently available on query nodes. Replicas converge once writes stop, though current reads may miss the newest data.
 
-- Phù hợp khi ưu tiên latency và có thể chấp nhận dữ liệu trễ.
-- Không dùng cho màn hình xác nhận một thao tác ghi vừa hoàn tất nếu người dùng kỳ vọng nhìn thấy ngay kết quả.
-- Cần có retry hoặc cơ chế trạng thái xử lý nếu sản phẩm cần hiển thị tiến độ đồng bộ.
+- Suitable when prioritizing latency and stale reads are acceptable.
+- Do not use for a confirmation screen right after a write if the user expects to see the result immediately.
+- Requires retries or a processing-status mechanism if the product displays sync progress.
 
-### 4.5. Bảng so sánh Milvus
+### 4.5. Milvus Comparison Table
 
-| Consistency level | Đảm bảo dữ liệu nhìn thấy | Latency tương đối | Tình huống phù hợp |
+| Consistency Level | Visible Data Guarantee | Relative Latency | Suitable Scenarios |
 |---|---|---|---|
-| `Strong` | Dữ liệu mới nhất trước thời điểm truy vấn | Cao hơn do có thể phải chờ | Đọc sau ghi nghiêm ngặt, kiểm thử chức năng |
-| `Session` | Các ghi của cùng client/session | Trung bình; chờ phần ghi của session | Người dùng ghi rồi đọc lại trong cùng session |
-| `Bounded` | Dữ liệu cũ trong giới hạn staleness | Thấp hơn Strong trong nhiều trường hợp | Search/recommendation chấp nhận trễ ngắn |
-| `Eventually` | Dữ liệu đã có sẵn ở query node; không bảo đảm thấy ghi mới | Thấp nhất | Workload ưu tiên tốc độ, chấp nhận trễ |
+| `Strong` | Latest data prior to query time | Higher due to potential wait | Strict read-after-write, functional testing |
+| `Session` | Writes from the same client/session | Moderate; waits for session writes | User writes then reads back in the same session |
+| `Bounded` | Stale data within bounded window | Often lower than `Strong` | Search/recommendation tolerating brief delay |
+| `Eventually` | Data already on query nodes; no recent write guarantee | Lowest | Speed-first workloads tolerating staleness |
 
-Milvus dùng Bounded làm consistency level mặc định nếu không chỉ định mức khác. Cấu hình mặc định của một SDK có thể khác nhau; hãy xác nhận API client và collection đang dùng thay vì suy luận chỉ từ tài liệu tổng quan.
+Milvus uses `Bounded` as its default consistency level unless another level is specified. SDK defaults may vary; verify the actual client API and collection settings rather than inferring solely from overview docs.
 
-## 5. Milvus native API và cấu hình consistency
+## 5. Milvus Native API and Consistency Configuration
 
-Milvus Java SDK cho phép chọn consistency level khi tạo search request. Ví dụ minh họa dùng `MilvusServiceClient` và `SearchParam`:
+The Milvus Java SDK lets you specify consistency level on search requests. Illustrative example using `MilvusServiceClient` and `SearchParam`:
 
 ```java
 import java.util.List;
@@ -271,8 +271,8 @@ import io.milvus.param.MetricType;
 import io.milvus.param.dml.SearchParam;
 import org.springframework.ai.embedding.EmbeddingModel;
 
-// embeddingModel và milvusClient được inject từ cấu hình Spring.
-float[] queryEmbedding = embeddingModel.embed("Ai phê duyệt quyền truy cập?");
+// embeddingModel and milvusClient are injected from Spring configuration.
+float[] queryEmbedding = embeddingModel.embed("Who approves access permissions?");
 
 List<List<Float>> queryVectors = List.of(
     IntStream.range(0, queryEmbedding.length)
@@ -292,45 +292,45 @@ SearchParam searchParam = SearchParam.newBuilder()
 milvusClient.search(searchParam);
 ```
 
-Tên enum import có thể khác giữa các phiên bản Java SDK; dùng enum `ConsistencyLevelEnum` hoặc kiểu tương ứng được phiên bản client đang dùng cung cấp. Ví dụ trên minh họa vị trí cấu hình ở native SearchParam, không phải API chung của Spring AI.
+Enum import names may vary across Java SDK versions; use `ConsistencyLevelEnum` or the equivalent type provided by your client version. The example above illustrates configuration on the native `SearchParam`, not Spring AI's shared API.
 
-Để dùng `Session`, thay mức consistency bằng `SESSION` và giữ đúng client session đã thực hiện insert/upsert. Để giảm độ trễ có thể chọn `BOUNDED` hoặc `EVENTUALLY`, nhưng phải chấp nhận các giới hạn visibility tương ứng.
+To use `Session`, set the consistency level to `SESSION` and retain the exact client session that executed insert/upsert. To reduce latency, you can choose `BOUNDED` or `EVENTUALLY`, accepting the corresponding visibility trade-offs.
 
-## 6. Giới hạn của Spring AI MilvusVectorStore
+## 6. Limitations of Spring AI MilvusVectorStore
 
-Spring AI cung cấp `MilvusVectorStore` để dùng Milvus qua abstraction `VectorStore`. `MilvusSearchRequest` mở rộng `SearchRequest` với `nativeExpression` và `searchParamsJson`, nhưng không có trường consistency level.
+Spring AI provides `MilvusVectorStore` to use Milvus through the `VectorStore` abstraction. `MilvusSearchRequest` extends `SearchRequest` with `nativeExpression` and `searchParamsJson`, but has no consistency level field.
 
-Trong implementation Spring AI 2.1.x hiện tại, `MilvusVectorStore` tạo native `SearchParam` với `ConsistencyLevelEnum.STRONG` khi thực hiện `doSimilaritySearch`. Vì vậy, truy vấn qua implementation này dùng Strong; `MilvusSearchRequest` không cho phép đổi sang Session, Bounded hoặc Eventually. Khi nâng cấp patch version, hãy kiểm tra source/API đúng phiên bản đang pin trước khi dựa vào hành vi này.
+In the current Spring AI 2.1.x implementation, `MilvusVectorStore` builds a native `SearchParam` with `ConsistencyLevelEnum.STRONG` when executing `doSimilaritySearch`. Consequently, queries through this implementation use `Strong`; `MilvusSearchRequest` does not allow switching to `Session`, `Bounded`, or `Eventually`. When upgrading patch versions, check the exact pinned version's source/API before relying on this behavior.
 
-Ví dụ sử dụng Spring AI:
+Spring AI usage example:
 
 ```java
 vectorStore.add(documents);
 
 List<Document> results = vectorStore.similaritySearch(
     SearchRequest.builder()
-        .query("Tài liệu vừa được lập chỉ mục")
+        .query("Recently indexed document")
         .topK(5)
         .build()
 );
 ```
 
-Trong stock MilvusVectorStore 2.1.x, bước tìm kiếm sử dụng Strong theo implementation nêu trên. Nếu ứng dụng cần lựa chọn Session/Bounded/Eventually theo từng request, cần gọi Milvus Java SDK native hoặc xây dựng adapter/retriever riêng có cấu hình consistency rõ ràng. Không thể truyền consistency level qua `SearchRequest` chuẩn hoặc `MilvusSearchRequest` hiện có.
+In stock `MilvusVectorStore` 2.1.x, the search step uses `Strong` per the implementation noted above. If the application needs per-request `Session`/`Bounded`/`Eventually` selection, call the native Milvus Java SDK or build a dedicated adapter/retriever with explicit consistency configuration. Consistency levels cannot be passed through standard `SearchRequest` or current `MilvusSearchRequest`.
 
-## 7. Giới hạn của Spring AI QdrantVectorStore
+## 7. Limitations of Spring AI QdrantVectorStore
 
-`QdrantVectorStore` cung cấp `add`, `delete` và similarity search qua `VectorStore`. `SearchRequest` chuẩn của Spring AI có query, topK, threshold và metadata filter; nó không có trường Qdrant native như `consistency`, `wait` hoặc `ordering`.
+`QdrantVectorStore` provides `add`, `delete`, and similarity search via `VectorStore`. Spring AI's standard `SearchRequest` includes query, topK, threshold, and metadata filter; it has no Qdrant-native fields such as `consistency`, `wait`, or `ordering`.
 
-Do đó, khi dùng `QdrantVectorStore` qua abstraction chung, ứng dụng không thể chọn riêng read consistency hoặc write ordering chỉ bằng cách thay đổi `SearchRequest`. Cũng không nên suy luận rằng gọi `vectorStore.add()` rồi nhận về thành công có nghĩa tất cả replica đã đồng bộ.
+As a result, when using `QdrantVectorStore` through the shared abstraction, the application cannot select per-query read consistency or write ordering merely by changing `SearchRequest`. Nor should you infer that `vectorStore.add()` returning success means all replicas are synchronized.
 
-Nếu nghiệp vụ yêu cầu kiểm soát chính xác:
+If business requirements demand precise control:
 
-- Dùng Qdrant Java client native cho thao tác upsert có `wait`, `ordering` và timeout rõ ràng.
-- Dùng native Query/Retrieve API để đặt `readConsistency` phù hợp.
-- Giữ một adapter riêng bao quanh Qdrant native client để các service nghiệp vụ không phụ thuộc trực tiếp vào generated gRPC request.
-- Nếu vẫn muốn dùng `VectorStore`, xác định rõ ranh giới: luồng thông thường dùng abstraction; luồng cần consistency native dùng adapter chuyên biệt.
+- Use the native Qdrant Java client for upsert operations with explicit `wait`, `ordering`, and timeouts.
+- Use the native Query/Retrieve API to set an appropriate `readConsistency`.
+- Wrap the native Qdrant client in a dedicated adapter so business services do not depend directly on generated gRPC requests.
+- If still using `VectorStore`, draw a clear boundary: standard flows use the abstraction; flows needing native consistency use the specialized adapter.
 
-Ví dụ native Java client đặt write wait và ordering:
+Native Java client example setting write wait and ordering:
 
 ```java
 import io.qdrant.client.QdrantClient;
@@ -351,7 +351,7 @@ UpsertPoints request = UpsertPoints.newBuilder()
 client.upsertAsync(request).get();
 ```
 
-Đọc với consistency majority qua native Query API:
+Reading with majority consistency via the native Query API:
 
 ```java
 import static io.qdrant.client.QueryFactory.nearest;
@@ -372,40 +372,40 @@ QueryPoints query = QueryPoints.newBuilder()
 client.queryAsync(query).get();
 ```
 
-Các helper như `nearest(...)`, `points`, `client` và cấu hình kết nối được tạo theo Qdrant Java client version của dự án. Mẫu trên minh họa các trường native cần đặt; kiểm tra chữ ký builder và package generated gRPC khi pin phiên bản thư viện.
+Helpers such as `nearest(...)`, `points`, `client`, and connection setup follow your project's Qdrant Java client version. The sample illustrates the native fields to set; verify builder signatures and generated gRPC packages for your pinned library version.
 
-## 8. So sánh Qdrant và Milvus
+## 8. Comparing Qdrant and Milvus
 
-Hai hệ thống không dùng cùng một bộ khái niệm. Qdrant chia điều khiển ghi, thứ tự ghi và đọc replica thành nhiều tham số; Milvus dùng consistency level để xác định mốc dữ liệu truy vấn phải nhìn thấy.
+The two systems do not share the same set of concepts. Qdrant splits write waiting, write ordering, and replica reads into separate parameters; Milvus uses consistency levels to specify the data point a query must observe.
 
-| Nhu cầu | Qdrant | Milvus |
+| Need | Qdrant | Milvus |
 |---|---|---|
-| Chờ thao tác ghi được áp dụng | `wait=true` | Insert/upsert trả mutation result; đọc visibility được quyết định bởi consistency level/GuaranteeTs |
-| Yêu cầu nhiều replica xác nhận ghi | `write_consistency_factor` | Không dùng cùng tham số; consistency level chủ yếu điều khiển đọc |
-| Tuần tự hóa các thao tác ghi | `ordering=weak/medium/strong` | Dùng timestamp và thứ tự DML của hệ thống; không có tham số cùng tên trong consistency levels |
-| Đọc theo đa số replica | `consistency=majority` | Không có tên lựa chọn tương đương trực tiếp; dùng Strong/Session/Bounded/Eventually theo GuaranteeTs |
-| Read-your-writes | Kết hợp write wait, write quorum/ordering phù hợp và read consistency; hoặc giữ cùng replica route khi chỉ cần ổn định theo client | `Session` dùng timestamp ghi mới nhất của cùng client/session |
-| Đọc dữ liệu mới nhất toàn hệ thống | Chọn read consistency và cấu hình ghi phù hợp | `Strong` |
-| Ưu tiên latency, chấp nhận trễ | Read mặc định một replica hoặc cấu hình nhẹ hơn | `Bounded` hoặc `Eventually` |
+| Wait for write to be applied | `wait=true` | Insert/upsert returns mutation result; read visibility is governed by consistency level/`GuaranteeTs` |
+| Require multiple replicas to confirm write | `write_consistency_factor` | No identical parameter; consistency level primarily governs reads |
+| Serialize write operations | `ordering=weak/medium/strong` | Uses system timestamps and DML ordering; no identically named parameter in consistency levels |
+| Read from a majority of replicas | `consistency=majority` | No direct equivalent option name; use `Strong`/`Session`/`Bounded`/`Eventually` via `GuaranteeTs` |
+| Read-your-writes | Combine write wait, appropriate write quorum/ordering, and read consistency; or pin same replica route when client stability suffices | `Session` uses the latest write timestamp of the same client/session |
+| Read latest system-wide data | Choose appropriate read consistency and write settings | `Strong` |
+| Prioritize latency, tolerate staleness | Default single-replica read or lighter settings | `Bounded` or `Eventually` |
 
-Không nên chuyển nguyên một cấu hình từ Qdrant sang Milvus chỉ bằng cách đổi tên tham số. Mỗi backend có mô hình replication, visibility và API riêng.
+Do not port a Qdrant configuration verbatim to Milvus merely by renaming parameters. Each backend has its own replication, visibility, and API model.
 
-## 9. Chọn mức nhất quán theo tình huống nghiệp vụ
+## 9. Choosing Consistency Levels by Business Scenario
 
-| Tình huống | Gợi ý thiết kế | Lý do |
+| Scenario | Design Recommendation | Rationale |
 |---|---|---|
-| Người dùng tải tài liệu lên rồi mở ngay kết quả lập chỉ mục | Qdrant: `wait=true`, sau đó đọc theo ID với consistency phù hợp; Milvus: Session nếu cùng client session hoặc Strong | Người dùng kỳ vọng thấy tài liệu vừa tải lên |
-| Ingestion batch lớn chạy nền, người dùng không cần thấy ngay | Qdrant: wait theo batch/checkpoint và cấu hình replica theo SLA; Milvus: Bounded | Cân bằng throughput và độ trễ |
-| Nhiều worker cập nhật cùng document ID | Qdrant: stable ID và `ordering=strong` nếu cần thứ tự; Milvus: upsert/versioning và kiểm soát writer | Tránh cập nhật cũ ghi đè cập nhật mới theo thứ tự không mong muốn |
-| Search recommendation với dữ liệu cập nhật liên tục | Qdrant: read consistency nhẹ; Milvus: Bounded hoặc Eventually | Một số dữ liệu mới chưa hiển thị ngay có thể chấp nhận được |
-| Kiểm thử integration ngay sau insert | Qdrant: `wait=true` và đọc xác nhận; Milvus: Strong | Tránh test thất bại do độ trễ đồng bộ replica |
-| Kiểm tra cập nhật hoặc xóa từ client khác | Qdrant: read consistency majority/all tùy yêu cầu; Milvus: Strong | Read-your-writes trong một session không đảm bảo client khác đã thấy dữ liệu |
+| User uploads a document and immediately opens indexed results | Qdrant: `wait=true`, then read by ID with matching consistency; Milvus: `Session` if same client session, else `Strong` | Users expect to see newly uploaded documents |
+| Large background batch ingestion, immediate visibility unnecessary | Qdrant: batch/checkpoint wait and replica settings per SLA; Milvus: `Bounded` | Balances throughput and latency |
+| Multiple workers updating the same document ID | Qdrant: stable IDs and `ordering=strong` if ordering needed; Milvus: upsert/versioning and writer coordination | Prevents stale updates overwriting newer ones out of order |
+| Recommendation search over continuously updated data | Qdrant: light read consistency; Milvus: `Bounded` or `Eventually` | Minor delay in surfacing new items is acceptable |
+| Integration test immediately after insert | Qdrant: `wait=true` and verified read; Milvus: `Strong` | Prevents flaky tests from replica sync lag |
+| Verifying updates or deletes from a different client | Qdrant: `majority`/`all` read consistency as needed; Milvus: `Strong` | Session read-your-writes does not guarantee another client sees the data |
 
-Chọn mức nhất quán dựa trên điều người dùng cần quan sát. Ví dụ, giao diện báo “Đã lập chỉ mục” chỉ nên xuất hiện sau khi pipeline đã hoàn tất mức xác nhận mà sản phẩm cam kết. Nếu sản phẩm chỉ xác nhận đã nhận job, cần hiển thị trạng thái “Đang xử lý” và cho phép truy vấn lại sau.
+Choose consistency levels based on what users must observe. For example, a UI status of "Indexed" should only appear once the pipeline reaches the confirmation level promised by the product. If the product only confirms job acceptance, display "Processing" and allow querying again later.
 
-## 10. Thiết kế luồng ingest và search an toàn
+## 10. Designing a Safe Ingest and Search Flow
 
-Một luồng ingest có thể chia thành các trạng thái:
+An ingest pipeline can be divided into states:
 
 ```mermaid
 stateDiagram-v2
@@ -423,108 +423,108 @@ stateDiagram-v2
     VERIFY_PENDING --> FAILED: deadline exceeded
 ```
 
-Không gộp `RECEIVED`, `WRITING`, `APPLIED` và `SEARCHABLE` thành một trạng thái `SUCCESS` duy nhất. Mỗi trạng thái biểu thị một mức đảm bảo khác nhau.
+Do not collapse `RECEIVED`, `WRITING`, `APPLIED`, and `SEARCHABLE` into a single `SUCCESS` state. Each state represents a distinct guarantee.
 
-Một thiết kế thực tế:
+A practical design:
 
-1. Sinh document ID/chunk ID ổn định và gắn `source_version`.
-2. Tạo embedding, kiểm tra dimensions và ghi vector/payload.
-3. Chờ phản hồi ghi theo chính sách backend đã chọn.
-4. Nếu nghiệp vụ yêu cầu read-after-write, đọc lại bằng ID và kiểm tra `source_version`.
-5. Chỉ đánh dấu `SEARCHABLE` khi xác minh đạt điều kiện đã cam kết.
-6. Nếu chưa nhìn thấy dữ liệu nhưng thao tác ghi đã được chấp nhận, retry đọc trong deadline; tránh ghi lặp không kiểm soát.
-7. Ghi log correlation ID, document ID, collection, consistency mode và thời gian chờ.
+1. Generate stable document/chunk IDs and attach `source_version`.
+2. Generate embeddings, validate dimensions, and write vectors/payloads.
+3. Wait for write responses according to the chosen backend policy.
+4. If business rules require read-after-write, read back by ID and verify `source_version`.
+5. Mark `SEARCHABLE` only after promised verification criteria pass.
+6. If data is not yet visible despite accepted writes, retry reads within a deadline; avoid uncontrolled duplicate writes.
+7. Log correlation ID, document ID, collection, consistency mode, and wait duration.
 
-Với Qdrant, upsert có ID ổn định giúp retry cùng thao tác mà không tạo point mới. Với Milvus, cần xác định rõ semantics của insert/upsert và primary key để retry không tạo duplicate ngoài ý muốn.
+In Qdrant, upserts with stable IDs allow safely retrying operations without creating extra points. In Milvus, clarify insert/upsert and primary key semantics so retries do not create unintended duplicates.
 
-## 11. Kiểm thử read-after-write
+## 11. Testing Read-After-Write
 
-Một bài kiểm thử nên tách việc xác nhận write acknowledgement khỏi việc xác nhận read visibility.
+Tests should separate verifying write acknowledgment from verifying read visibility.
 
-### Test cơ bản
+### Basic Test
 
-1. Tạo collection/database riêng cho test.
-2. Thêm document với ID duy nhất, payload chứa `test_run_id`.
-3. Chờ thao tác ghi hoàn tất theo API.
-4. Đọc lại bằng ID/primary key với consistency mode đã chọn.
-5. Kiểm tra nội dung, metadata và version.
-6. Thực hiện similarity search bằng query tương ứng để kiểm tra thêm đường retrieval.
-7. Xóa dữ liệu test và xác minh trạng thái xóa theo cùng mức consistency.
+1. Create a dedicated collection/database for testing.
+2. Add a document with a unique ID and payload containing `test_run_id`.
+3. Wait for the write API call to complete.
+4. Read back by ID/primary key using the chosen consistency mode.
+5. Verify content, metadata, and version.
+6. Execute similarity search with a matching query to also verify the retrieval path.
+7. Delete test data and verify deletion under the same consistency level.
 
-Không dùng duy nhất similarity search để xác định dữ liệu đã được ghi hay chưa. Kết quả có thể không xuất hiện trong top-k do ranking, filter, threshold hoặc ANN index dù point đã tồn tại.
+Do not rely solely on similarity search to check whether data was written. A document can miss the top-k due to ranking, filters, thresholds, or ANN approximations even when the point exists.
 
-### Ma trận tình huống
+### Scenario Matrix
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Ghi rồi đọc ngay trên cùng client | Read-your-writes có đạt theo cấu hình không |
-| Ghi ở client A, đọc ở client B | Cross-client visibility có đạt yêu cầu không |
-| Ghi vào một node, đọc qua node khác | Replica lag có làm mất dữ liệu mới không |
-| Cập nhật cùng ID hai lần | Thứ tự và version cuối có đúng không |
-| Xóa rồi đọc lại | Point đã biến mất theo mức đảm bảo đã chọn chưa |
-| Một replica tạm thời mất kết nối | Ghi/đọc có lỗi, chờ hoặc trả kết quả cũ như thế nào |
-| Timeout khi ghi | Thao tác đã được áp dụng hay chỉ được nhận; retry có an toàn không |
-| Filter metadata | Point mới có xuất hiện khi filter đúng và không xuất hiện khi filter sai không |
+| Write then immediately read on same client | Does read-your-writes hold under configuration |
+| Write on client A, read on client B | Does cross-client visibility meet requirements |
+| Write to one node, read via another node | Does replica lag hide new data |
+| Update the same ID twice | Are final order and version correct |
+| Delete then read back | Does the point disappear under the chosen guarantee |
+| One replica temporarily disconnected | How writes/reads fail, wait, or return stale results |
+| Write timeout | Was the operation applied or only received; is retry safe |
+| Metadata filter | Does the new point appear for matching filters and stay excluded for non-matching ones |
 
-### Đo latency và visibility lag
+### Measuring Latency and Visibility Lag
 
-Ghi lại các mốc thời gian:
+Record timestamps:
 
-- `t0`: bắt đầu gửi thao tác ghi.
-- `t1`: client nhận xác nhận ghi.
-- `t2`: lần đọc đầu tiên nhìn thấy đúng ID/version.
+- `t0`: start sending write operation.
+- `t1`: client receives write acknowledgment.
+- `t2`: first read observing the right ID/version.
 
-`write_latency = t1 - t0`; `visibility_lag = t2 - t1`. Với `wait=true` hoặc `Strong`, visibility lag thường giảm nhưng write/read latency có thể tăng. Với `Bounded` hoặc `Eventually`, visibility lag có thể lớn hơn và cần được đo trên workload thực tế.
+`write_latency = t1 - t0`; `visibility_lag = t2 - t1`. With `wait=true` or `Strong`, visibility lag typically drops while write/read latency may rise. With `Bounded` or `Eventually`, visibility lag can be larger and should be measured under realistic workloads.
 
-Theo dõi p50/p95/p99, số lần retry, timeout, lỗi quorum, số lần đọc không thấy dữ liệu mới và số lần thấy version cũ. Không dùng một giá trị sleep cố định làm bằng chứng nhất quán.
+Track p50/p95/p99, retry counts, timeouts, quorum errors, missed new reads, and stale-version reads. Never use a fixed sleep duration as proof of consistency.
 
-## 12. Retry, timeout và cập nhật đồng thời
+## 12. Retries, Timeouts, and Concurrent Updates
 
-Khi ghi timeout, không phải lúc nào cũng có thể kết luận database chưa áp dụng thay đổi. Ví dụ Qdrant có thể đã nhận thao tác nhưng chưa hoàn tất khi timeout; Milvus client cũng có thể mất kết nối sau khi server đã xử lý DML.
+When a write times out, you cannot always conclude the database failed to apply the change. For instance, Qdrant may have received an operation without completing before timeout; the Milvus client can likewise lose connectivity after the server already processed the DML.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-- Dùng ID ổn định để retry upsert có tính idempotent.
-- Lưu version hoặc timestamp nguồn để phát hiện ghi cũ ghi đè ghi mới.
-- Retry với exponential backoff và jitter trong một deadline hữu hạn.
-- Phân biệt lỗi xác thực/cấu hình không thể retry với lỗi mạng hoặc replica tạm thời.
-- Sau timeout không tạo ID mới cho cùng một nội dung nếu chưa đối soát trạng thái lần ghi trước.
-- Với Qdrant, chọn `ordering` khi cần tuần tự hóa concurrent writes; cấu hình write consistency factor phù hợp.
-- Với Milvus, giữ client session khi dùng Session consistency và cân nhắc Strong cho đọc từ client khác.
+- Use stable IDs so upsert retries are idempotent.
+- Store source versions or timestamps to detect stale writes overwriting newer ones.
+- Retry with exponential backoff and jitter within a bounded deadline.
+- Distinguish non-retryable auth/config errors from transient network or replica errors.
+- After a timeout, never generate a new ID for the same content without reconciling the previous write's status.
+- In Qdrant, set `ordering` when concurrent writes must be serialized; configure an appropriate write consistency factor.
+- In Milvus, preserve the client session when using `Session` consistency and consider `Strong` for cross-client reads.
 
-Nếu có nhiều worker cập nhật cùng một tài liệu, nên dùng một nguồn version có thứ tự và chỉ chấp nhận version mới hơn. Consistency level không tự giải quyết xung đột nghiệp vụ giữa hai nội dung khác nhau cùng được ghi vào một ID.
+If multiple workers update the same document, use an ordered version source and accept only newer versions. Consistency levels do not automatically resolve business conflicts between two different payloads written to the same ID.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“API trả thành công nghĩa là mọi replica đã thấy dữ liệu.”** Write acknowledgement, write applied và read visibility là các mốc khác nhau. Xem `wait`, write consistency factor và read consistency của Qdrant hoặc GuaranteeTs của Milvus.
+**"API returning success means every replica sees the data."** Write acknowledgment, write applied, and read visibility are distinct milestones. Inspect Qdrant's `wait`, write consistency factor, and read consistency, or Milvus's `GuaranteeTs`.
 
-**“Qdrant wait=true tương đương ordering=strong.”** `wait` chờ thao tác được áp dụng; `ordering` quyết định thứ tự ghi qua leader. Hai tùy chọn có mục đích khác nhau.
+**"Qdrant wait=true equals ordering=strong."** `wait` waits for the operation to be applied; `ordering` controls write order through the leader. They serve different purposes.
 
-**“Qdrant write_consistency_factor là read consistency.”** Write consistency factor quy định số replica xác nhận ghi. Read `consistency` quyết định cách tổng hợp kết quả từ replica khi đọc.
+**"Qdrant write_consistency_factor is read consistency."** Write consistency factor sets how many replicas confirm writes. Read `consistency` governs how replica results are reconciled during reads.
 
-**“Milvus Session luôn thấy mọi dữ liệu mới của toàn hệ thống.”** Session bảo đảm các ghi của cùng client/session; ghi từ session khác có thể chưa xuất hiện ngay.
+**"Milvus Session always sees all new data system-wide."** `Session` guarantees writes from the same client/session; writes from other sessions may not appear immediately.
 
-**“Bounded staleness là strong sau một khoảng thời gian cố định.”** Bounded cho phép đọc một mốc cũ trong giới hạn hệ thống; không nên tự giả định một thời gian cố định nếu chưa cấu hình/kiểm tra phiên bản.
+**"Bounded staleness becomes strong after a fixed delay."** `Bounded` permits reading an older snapshot within system bounds; never assume a fixed duration without checking configuration and version behavior.
 
-**“SearchRequest của Spring AI có thể chọn mọi consistency native.”** `SearchRequest` chung không mang đầy đủ các tham số consistency của Qdrant/Milvus. MilvusSearchRequest hiện bổ sung native filter và search params, không bổ sung consistency level.
+**"Spring AI SearchRequest can select any native consistency."** The generic `SearchRequest` does not carry Qdrant/Milvus consistency parameters. `MilvusSearchRequest` currently adds native filters and search params, not consistency level.
 
-**“Tìm không thấy trong top-k chứng minh ghi thất bại.”** Có thể do threshold, filter, ranking hoặc ANN. Hãy đọc theo ID để xác minh visibility trước.
+**"Not finding a document in top-k proves the write failed."** It could be due to thresholds, filters, ranking, or ANN behavior. Read by ID first to verify visibility.
 
-## 14. Quy trình lựa chọn và triển khai
+## 14. Selection and Implementation Workflow
 
-1. Xác định nghiệp vụ cần read-your-writes trong cùng client, giữa nhiều client hay cần đọc trạng thái mới nhất toàn cluster.
-2. Chọn backend và consistency mode phù hợp; ghi rõ trade-off latency, availability và visibility.
-3. Với Qdrant, thiết kế đồng thời `wait`, `write_consistency_factor`, `ordering` và read `consistency`.
-4. Với Milvus, chọn `Strong`, `Session`, `Bounded` hoặc `Eventually`; hiểu cách SDK giữ session timestamp và GuaranteeTs.
-5. Kiểm tra Spring AI VectorStore implementation đang dùng có expose tham số native hay hard-code mức nhất quán.
-6. Nếu cần native controls chưa có trong abstraction, tạo adapter dùng Qdrant Java client hoặc Milvus Java SDK.
-7. Kiểm thử đọc theo ID sau ghi, đọc cross-client, cập nhật đồng thời, xóa và replica failure.
-8. Đo write latency, visibility lag, read latency, retry và lỗi theo p50/p95/p99.
-9. Chỉ đánh dấu dữ liệu `SEARCHABLE` sau khi đạt điều kiện xác nhận mà sản phẩm đã công bố.
+1. Determine whether the business needs read-your-writes within one client, across multiple clients, or cluster-wide latest state.
+2. Select backend and consistency mode; document latency, availability, and visibility trade-offs.
+3. For Qdrant, design `wait`, `write_consistency_factor`, `ordering`, and read `consistency` together.
+4. For Milvus, choose `Strong`, `Session`, `Bounded`, or `Eventually`; understand how the SDK tracks session timestamps and `GuaranteeTs`.
+5. Check whether your Spring AI `VectorStore` implementation exposes native parameters or hard-codes consistency levels.
+6. If native controls missing from the abstraction are needed, build an adapter using the Qdrant Java client or Milvus Java SDK.
+7. Test post-write reads by ID, cross-client reads, concurrent updates, deletes, and replica failures.
+8. Measure write latency, visibility lag, read latency, retries, and errors at p50/p95/p99.
+9. Mark data `SEARCHABLE` only after meeting published product verification criteria.
 
-Read-after-write là một phần của hợp đồng giữa ingestion pipeline và retrieval API. Khi phân biệt được xác nhận ghi, thứ tự ghi và chính sách đọc, ứng dụng Spring AI có thể lựa chọn mức nhất quán phù hợp cho từng luồng, tránh vừa tăng latency toàn hệ thống vừa để người dùng đọc phải dữ liệu cũ.
+Read-after-write is part of the contract between ingestion pipelines and retrieval APIs. By distinguishing write acknowledgment, write ordering, and read policies, Spring AI applications can select the right consistency level per flow—avoiding both unnecessary system-wide latency and stale reads for users.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 – Qdrant Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html)
 - [Spring AI 2.1.0 – Milvus Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html)

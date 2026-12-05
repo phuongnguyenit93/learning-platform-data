@@ -1,222 +1,222 @@
-# Checklist production: Đã có runbook vận hành cho Spring Batch scaling
+# Production Checklist: Operational Runbooks Ready for Spring Batch Scaling
 
-## 1. Vì sao có runbook là điều kiện trước khi lên production?
+## 1. Why Are Runbooks a Prerequisite for Production?
 
-Module **SPRING_BATCH_SCALING_OPERATIONS** hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng **multi-threaded step**, **parallel steps**, **partitioning** và các mô hình phân tán phù hợp. Khi đưa vào production, hiệu năng chỉ là một phần của bài toán: đội vận hành phải biết **phát hiện, khoanh vùng, dừng an toàn, khôi phục và đối soát dữ liệu** nếu JobRepository, worker, message broker, database hoặc external API gặp sự cố.
+The **SPRING_BATCH_SCALING_OPERATIONS** module focuses on scaling Spring Batch for large data workloads using **multi-threaded steps**, **parallel steps**, **partitioning**, and appropriate distributed topologies. In production, throughput is only half the problem: operations must know how to **detect, isolate, stop safely, recover, and reconcile data** when `JobRepository`, workers, message brokers, databases, or external APIs fail.
 
-Trong chương **Checklist production**, mục **"Đã có runbook vận hành"** không đơn thuần là đánh dấu rằng có một tài liệu tên "Runbook". Điều kiện đạt phải là:
+In the **Production Checklist** chapter, the item **"Operational runbooks ready"** is not merely checking off that a file named "Runbook" exists. The passing condition is:
 
-> **Người trực vận hành có thể nhận một cảnh báo thật, tìm đúng job/execution và dùng tài liệu được duyệt để thực hiện hoặc điều phối hành động an toàn, trong giới hạn quyền hạn, sau đó chứng minh trạng thái hệ thống và dữ liệu đã phục hồi đúng.**
+> **An on-call responder can receive a real alert, locate the exact job/execution, and use an approved document to execute or coordinate safe actions within authorized permissions, then verify that system state and data have recovered accurately.**
 
-Runbook tốt giảm thời gian xác định người phụ trách, tránh phán đoán lúc áp lực cao và nhất là ngăn những hành động gây mất dữ liệu như xóa message tồn đọng, đổi JobParameters tùy tiện hoặc sửa bảng metadata để "ép" job hoàn tất.
+A good runbook shrinks time-to-owner, prevents guesswork under pressure, and above all blocks destructive actions such as purging queued messages, arbitrarily changing `JobParameters`, or editing metadata tables to "force" a job to complete.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định tiêu chuẩn **runbook production-ready** và phân biệt với tài liệu thiết kế/FAQ.
-- Liệt kê những tình huống tối thiểu phải có playbook trong các kiểu Spring Batch scaling.
-- Chuẩn hóa câu lệnh quan sát, quyết định **stop/restart/replay**, escalation và đối soát.
-- Xây bảng cảnh báo, vai trò, quyền thao tác, điều kiện **GO/NO-GO** cho production.
-- Diễn tập recovery, lưu bằng chứng và tổ chức vòng cải tiến runbook sau release/sự cố.
+- Define **production-ready runbook** standards and distinguish runbooks from design docs or FAQs.
+- List the minimum scenarios requiring playbooks across Spring Batch scaling topologies.
+- Standardize inspection queries, **stop/restart/replay** decisions, escalation paths, and reconciliation checks.
+- Build alert-to-action tables, roles, operator permissions, and **GO/NO-GO** production gates.
+- Rehearse recovery drills, store evidence, and establish a post-release/post-incident runbook improvement loop.
 
-## 2. Runbook không phải design document
+## 2. A Runbook Is Not a Design Document
 
-Một design document giải thích **vì sao** dùng remote partitioning hoặc cấu hình pool nào. Runbook trả lời **làm gì tiếp theo khi nhận triệu chứng cụ thể**, với đầu vào, quyền, hành động, tiêu chí an toàn và bước xác nhận.
+A design document explains **why** remote partitioning or a given pool sizing was chosen. A runbook answers **what to do next when a specific symptom occurs**, specifying inputs, permissions, actions, safety criteria, and verification steps.
 
-| Loại tài liệu | Câu hỏi chính | Ví dụ |
+| Document Type | Primary Question | Example |
 |---|---|---|
-| **Architecture/design** | Hệ thống được xây dựng thế nào? | Manager/worker, broker, JobRepository, transaction boundary |
-| **Operating guide** | Vận hành thường ngày thế nào? | Lịch job, tăng giảm worker, bảo trì |
-| **Runbook theo triệu chứng** | Khi một cảnh báo xảy ra, làm gì theo thứ tự? | Job stuck, DB lock, broker lag, worker crash |
-| **Disaster recovery plan** | Khi mất hạ tầng hoặc dữ liệu lớn, khôi phục đến đâu? | Restore metadata DB, mất vùng triển khai |
-| **Post-incident review** | Sự cố có nguyên nhân gì và cần cải thiện gì? | Timeline, root cause, action items |
+| **Architecture/design** | How is the system built? | Manager/worker, broker, `JobRepository`, transaction boundaries |
+| **Operating guide** | How is day-to-day operation handled? | Job schedules, scaling workers up/down, maintenance |
+| **Symptom-driven runbook** | When an alert fires, what steps run in order? | Stuck job, DB locks, broker lag, worker crash |
+| **Disaster recovery plan** | On major infra or data loss, how far do we recover? | Restoring metadata DB, losing an availability zone |
+| **Post-incident review** | What caused the incident and what must improve? | Timeline, root cause, action items |
 
-Một runbook có thể liên kết tới architecture và dashboard, nhưng **không đẩy toàn bộ quyết định thao tác sang một đường dẫn mơ hồ**. Người trực phải thấy được ngay: tình trạng, nơi quan sát, hành động được phép, hành động bị cấm, khi nào chuyển cấp và điều kiện dừng xử lý.
+A runbook may link to architecture docs and dashboards, yet **must never punt all operational decisions to a vague link**. An on-call responder must immediately see: current state, where to inspect, allowed actions, forbidden actions, when to escalate, and incident exit criteria.
 
-## 3. Tiêu chuẩn "ĐÃ CÓ" – bằng chứng thay vì cam kết
+## 3. Standard for "READY" — Evidence Instead of Promises
 
-| Yêu cầu | Bằng chứng chấp nhận | Không đạt khi |
+| Requirement | Acceptance Evidence | Fails When |
 |---|---|---|
-| **Dễ tìm** | Đường dẫn cố định trong dashboard/alert hoặc trang vận hành chính; truy cập được khi service lỗi | Tài liệu nằm trong máy cá nhân hoặc link hỏng |
-| **Có owner** | Tên nhóm/on-call, backup, kênh escalation và người phê duyệt hành động rủi ro | "Liên hệ dev" nhưng không rõ ai |
-| **Đúng release** | Tên dịch vụ, môi trường, version, topology và ngày kiểm chứng | Lệnh/cấu hình của release cũ |
-| **Có tiền điều kiện** | Quyền truy cập, môi trường, JobInstance/JobExecution, ảnh hưởng và rollback plan | Operator chạy lệnh khi chưa biết tác động |
-| **Có bước phát hiện** | Alert cụ thể, ngưỡng, biểu đồ, log và cách phân biệt lỗi | Chỉ ghi "kiểm tra logs" |
-| **Có thao tác chuẩn** | Các bước theo thứ tự, lệnh đọc/điều khiển qua công cụ được duyệt | Chỉ mô tả nguyên nhân mà không có hành động |
-| **Có guardrails** | Danh sách điều cấm, approval gate, cách tránh mất/trùng dữ liệu | Khuyên kill process hoặc xóa queue vô điều kiện |
-| **Có điểm thoát** | Điều kiện thành công, thất bại, thời hạn/escalation | Không biết khi nào kết thúc incident |
-| **Có đối soát** | Cách kiểm chứng item/partition, business keys, side effects và checkpoint | Chỉ nhìn thấy trạng thái COMPLETED |
-| **Được diễn tập** | Biên bản drill, người thực hiện, kết quả, lỗi phát hiện và phiên bản runbook | Runbook viết xong nhưng chưa thử |
+| **Discoverable** | Stable link inside alerts/dashboards or main ops portal; accessible even when the service is down | Document sits on someone's laptop or link is broken |
+| **Clear owner** | On-call team name, backup, escalation channel, and approvers for risky actions | Says "contact dev" without naming who |
+| **Release-accurate** | Service name, environment, version, topology, and last verified date | Commands/configs belong to an obsolete release |
+| **Explicit preconditions** | Access rights, environment, `JobInstance`/`JobExecution`, blast radius, and rollback plan | Operator runs commands without knowing impact |
+| **Detection steps** | Concrete alerts, thresholds, charts, logs, and fault isolation steps | Merely says "check logs" |
+| **Standard actions** | Ordered steps and read/control commands via approved tools | Only describes causes without actionable steps |
+| **Guardrails** | Explicit "do not do" list, approval gates, and safeguards against data loss/duplication | Advises killing processes or purging queues unconditionally |
+| **Exit criteria** | Success conditions, failure conditions, and escalation time limits | Unclear when an incident can be closed |
+| **Reconciliation** | How to verify items/partitions, business keys, side effects, and checkpoints | Looks only at `COMPLETED` status |
+| **Rehearsed** | Drill report, participants, outcomes, discovered gaps, and runbook version | Written on paper and never tested |
 
-Trạng thái **GO** chỉ được đưa ra khi các yêu cầu quan trọng đã qua kiểm chứng theo mức rủi ro của workload. Một runbook đầy đủ về câu chữ nhưng chưa xác minh được quyền operator, dashboard, JobRepository hay khôi phục từ lỗi là **NO-GO** hoặc cần chấp nhận rủi ro theo quy trình riêng của tổ chức.
+A **GO** decision may be issued only once critical requirements pass verification aligned with workload risk. A well-written runbook whose operator permissions, dashboards, `JobRepository` access, or error recovery remain unverified is **NO-GO**—or requires formal risk acceptance under organizational policy.
 
-## 4. Mẫu thông tin bắt buộc trên đầu mỗi runbook
+## 4. Mandatory Header Metadata on Every Runbook
 
-Ví dụ bản ghi metadata **do dự án tự quản lý** (không phải file mà Spring Batch tự nạp):
+Example of **project-managed** metadata (not a file auto-loaded by Spring Batch):
 
 ~~~yaml
 runbook:
   id: "batch-import-worker-unavailable"
-  title: "Worker không phản hồi partition"
+  title: "Worker not responding to partition"
   service: "SPRING_BATCH_SCALING_OPERATIONS"
   environment: "production"
   ownerTeam: "data-platform"
   primaryOnCall: "on-call rotation / service directory"
   escalation: "database-oncall, messaging-oncall, incident-commander"
   supportedTopology: "remote-partitioning"
-  releaseRange: "theo compatibility manifest đã kiểm chứng"
-  lastVerified: "ghi ngày diễn tập thực tế"
-  severity: "phân loại theo SLO và mức độ mất dữ liệu"
+  releaseRange: "per verified compatibility manifest"
+  lastVerified: "record actual drill date"
+  severity: "classified by SLO and data-loss risk"
   evidence:
     - "jobExecutionId, stepExecutionId, partitionName"
     - "worker instance/release, request/reply correlation"
     - "StepExecution status, commit/rollback, backlog"
-  recoveryApproval: "chỉ những hành động được cấp quyền"
+  recoveryApproval: "only explicitly authorized actions"
 ~~~
 
-Các giá trị owner và ngày ở trên **chỉ là placeholder**: trước production phải thay bằng danh bạ, lịch trực, nhóm hỗ trợ và bằng chứng diễn tập thật. Không ghi token, password, private key hay thông tin khách hàng vào runbook công khai.
+Owner names and dates above are **placeholders only**: before production, replace them with real directories, on-call rotations, support teams, and drill evidence. Never place tokens, passwords, private keys, or customer data inside public runbooks.
 
-Ngoài metadata, mỗi runbook nên có ít nhất các phần **Trigger → Impact → Preconditions → Triage → Mitigation → Recovery → Verification → Escalation → Rollback → Evidence**. Với sự cố gây hậu quả nghiệp vụ lớn, cần bổ sung bước xác nhận của business/data owner.
+Beyond metadata, every runbook should include at least: **Trigger → Impact → Preconditions → Triage → Mitigation → Recovery → Verification → Escalation → Rollback → Evidence**. For high-impact business incidents, add explicit sign-off from the business/data owner.
 
-## 5. Ma trận các runbook bắt buộc theo kiểu scaling
+## 5. Mandatory Runbook Matrix by Scaling Model
 
-| Tình huống | Multi-threaded step | Parallel steps | Local partitioning | Remote partitioning/chunking |
+| Scenario | Multi-Threaded Step | Parallel Steps | Local Partitioning | Remote Partitioning/Chunking |
 |---|---|---|---|---|
-| Job chậm hoặc stuck | Thread dump, reader/writer, executor queue | Flow/step dependency, executor | Partition skew và active StepExecution | Broker lag, worker liveness, network |
-| Pool/CPU/heap cạn | Executor, heap/GC, JDBC pool | Tổng tài nguyên nhiều flow | Tổng task trong một JVM | Tổng tài nguyên nhiều replica và broker |
-| Retry/skip/rollback tăng | Chunk boundary, lỗi item/transaction | Step bị lỗi, luồng chờ | Retry theo partition | Ack/redelivery, idempotency và message timeout |
-| JobRepository bị lock | Contention trên metadata | Nhiều step update | Nhiều partition update | Manager/worker dùng chung metadata DB |
-| Crash và restart | Checkpoint, StepExecution, reader state | Trạng thái từng nhánh | Partition còn dang dở | Worker/manager crash, in-flight requests/replies |
-| Deployment/rollback | Dừng job và restart cùng release | Thay đổi step graph | Partitioner/ExecutionContext version | Contract manager-worker, queue version, drain |
-| Security/permission | Datasource/secret | Quyền step và dependency | File/DB access theo partition | Broker ACL, TLS/mTLS, credentials, worker identity |
+| Job slow or stuck | Thread dumps, reader/writer, executor queue | Flow/step dependencies, executor | Partition skew and active `StepExecution` | Broker lag, worker liveness, network |
+| Pool/CPU/heap exhaustion | Executor, heap/GC, JDBC pool | Combined resources across flows | Total tasks inside one JVM | Aggregate resources across replicas and broker |
+| Surging retries/skips/rollbacks | Chunk boundaries, item/tx errors | Failing step, waiting flows | Per-partition retries | ACK/redelivery, idempotency, and message timeouts |
+| `JobRepository` locks | Metadata table contention | Concurrent step updates | Concurrent partition updates | Manager/workers sharing metadata DB |
+| Crash and restart | Checkpoints, `StepExecution`, reader state | Per-branch status | Incomplete partitions | Worker/manager crash, in-flight requests/replies |
+| Deployment/rollback | Stop job and restart on same release | Step graph changes | `Partitioner`/`ExecutionContext` version | Manager-worker contract, queue versioning, drain |
+| Security/permissions | Datasources/secrets | Step and dependency permissions | Per-partition file/DB access | Broker ACLs, TLS/mTLS, credentials, worker identity |
 
-Danh sách này là **tập tối thiểu để lập coverage**, không đòi hỏi mỗi ô tạo một tài liệu riêng. Có thể dùng một runbook chung với các nhánh theo topology, miễn rằng operator xác định chính xác **kiến trúc nào đang chạy** trước khi thao tác.
+This matrix is a **minimum coverage set**, not a mandate to create a separate file per cell. One shared runbook with topology-specific branches works fine as long as the operator identifies **the exact running architecture** before acting.
 
-Không nên sao chép mù quáng runbook của local partitioning sang remote chunking: một bên có StepExecution/ExecutionContext theo partition, bên còn lại có payload chunk và reply correlation với rủi ro redelivery khác nhau.
+Never copy a local-partitioning runbook blindly onto remote chunking: one uses per-partition `StepExecution`/`ExecutionContext`, while the other uses chunk payloads and reply correlation with distinct redelivery risks.
 
-## 6. Dữ liệu nhận diện một lần chạy: không được nhầm job với execution
+## 6. Identifying a Run: Never Confuse Job with Execution
 
-Trước bất kỳ hành động nào, xác định chính xác:
+Before taking any action, identify precisely:
 
-- **Job name** và **identifying JobParameters**: thường dùng để xác định **JobInstance**.
-- **JobInstance ID**: danh tính logic của một lần xử lý theo tham số định danh.
-- **JobExecution ID**: một lần thử thực thi của JobInstance, có thể có nhiều lần qua restart.
-- **StepExecution ID/name**: trạng thái một Step trong lần thực thi; với partitioning có thể có nhiều StepExecution.
-- **BatchStatus/ExitStatus** và timestamp, commit/rollback/read/write counts, ExecutionContext checkpoint.
-- **Worker process/container**, release, partition name, message ID/correlation khi có.
+- **Job name** and **identifying `JobParameters`**: usually define the **`JobInstance`**.
+- **`JobInstance` ID**: the logical identity of one run under those identifying parameters.
+- **`JobExecution` ID**: one execution attempt of a `JobInstance`; restarts create additional attempts.
+- **`StepExecution` ID/name**: state of one step within an execution; partitioning creates multiple `StepExecution`s.
+- **`BatchStatus`/`ExitStatus`**, timestamps, commit/rollback/read/write counts, and `ExecutionContext` checkpoints.
+- **Worker process/container**, release version, partition name, and message ID/correlation where applicable.
 
-**Ví dụ:** JobInstance "import giao dịch ngày D" có thể có JobExecution đầu bị FAILED, sau đó được restart thành JobExecution tiếp theo. Chạy job với **JobParameters định danh mới** chỉ để vượt lỗi "already running" thường tạo JobInstance khác: nguy cơ xử lý lại cùng dữ liệu từ đầu.
+**Example:** `JobInstance` "import transactions for day D" might have a first `JobExecution` that ended `FAILED`, then be restarted into a second `JobExecution`. Launching the job with **new identifying `JobParameters`** merely to bypass an "already running" error creates a different `JobInstance`, risking reprocessing all data from scratch.
 
-Khi operator chỉ báo "job import đang lỗi" mà không có ID và tham số, runbook phải hướng dẫn tìm và **xác nhận phạm vi** trước khi stop/restart.
+When an operator only reports "the import job is failing" without IDs or parameters, the runbook must guide them to locate and **confirm exact scope** before stopping or restarting.
 
-### 6.1. Trạng thái Spring Batch và ý nghĩa với runbook
+### 6.1. Spring Batch Statuses and Runbook Implications
 
-| BatchStatus | Ý nghĩa vận hành cơ bản | Điều kiện xử lý |
+| `BatchStatus` | Basic Operational Meaning | Handling Condition |
 |---|---|---|
-| STARTING/STARTED | Đang bắt đầu hoặc đang chạy theo metadata | Kiểm tra tiến trình thật, StepExecution, transaction, broker trước khi can thiệp |
-| STOPPING | Yêu cầu dừng đang được xử lý | Không mặc định đã dừng an toàn; xác minh worker/commit |
-| STOPPED | Đã dừng có kiểm soát theo cơ chế framework | Kiểm tra restartable, checkpoint và trạng thái phụ thuộc |
-| FAILED | Một lần thực thi thất bại | Chẩn đoán nguyên nhân rồi restart nếu job và dữ liệu cho phép |
-| COMPLETED | Lần thực thi được đánh dấu hoàn tất | Vẫn phải đối soát dữ liệu nếu có sự cố trước đó |
-| ABANDONED | Execution không được dự kiến restart theo trạng thái đó | Không ép restart; dùng quy trình xử lý riêng |
-| UNKNOWN | Không rõ trạng thái nhất quán | Dừng tự động xử lý, điều tra commit/checkpoint và escalate |
+| `STARTING`/`STARTED` | Starting up or running per metadata | Inspect live process, `StepExecution`, transactions, and broker before intervening |
+| `STOPPING` | Stop request is being processed | Do not assume it has stopped safely; verify workers/commits |
+| `STOPPED` | Stopped cleanly via framework controls | Verify restartability, checkpoints, and dependent state |
+| `FAILED` | An execution attempt failed | Diagnose root cause before restarting if job and data permit |
+| `COMPLETED` | Execution marked complete | Still reconcile data if an earlier incident occurred |
+| `ABANDONED` | Execution is not expected to restart in that state | Do not force restart; follow dedicated handling workflow |
+| `UNKNOWN` | State consistency unclear | Halt automated actions, investigate commits/checkpoints, and escalate |
 
-**STARTED tồn tại lâu** có thể là job đang làm việc thật hoặc metadata cũ sau crash; không thể suy ra chỉ bằng một cột trạng thái. **Yêu cầu stop là hợp tác (cooperative)** và có thể không hoàn tất ngay nếu step đang chờ DB lock, network I/O hoặc có custom code không kiểm tra tín hiệu dừng.
+A long-lived **`STARTED` status** can mean either a healthy working job or stale metadata after a crash; you cannot tell from one status column alone. **Stop requests are cooperative** and may not finish immediately if a step is blocked on DB locks, network I/O, or custom code ignoring stop signals.
 
-## 7. Bảng cảnh báo gắn với hành động runbook
+## 7. Alert-to-Runbook Action Table
 
-Cảnh báo phải có **hành động tiếp theo**, không chỉ hiển thị biểu đồ đỏ. Bảng dưới là ví dụ để thiết kế; ngưỡng cụ thể phải dựa trên baseline và SLO của hệ thống.
+Alerts must prescribe **next actions**, not just flash red charts. The table below is a design example; concrete thresholds must come from your system's baseline and SLOs.
 
-| Alert | Chẩn đoán đầu tiên | Điều kiện chuyển cấp |
+| Alert | First Triage Check | Escalation Trigger |
 |---|---|---|
-| Job duration vượt SLO | JobExecution, step duration, phân bố partition, downstream | Có nguy cơ trễ cutoff hoặc chưa tìm được nguyên nhân trong thời hạn ứng cứu |
-| Step không tiến triển quá thời hạn cho phép | So sánh thời gian last update, active worker, SQL wait, broker in-flight | Không xác định được worker/commit state |
-| JDBC pending/timeout tăng | Pool active/pending, DB connection quota, lock wait | DB ảnh hưởng nhiều service hoặc có transaction blocker không rõ |
-| JobRepository lock/deadlock | DB blocked/blocker, isolation, launcher trùng | Có nguy cơ metadata không nhất quán hoặc cần DBA can thiệp |
-| Worker unavailable/restart loop | Pod/process event, image, secret, connection, StepExecution | Có request đang in-flight và chưa chứng minh idempotency |
-| Broker request queue hoặc reply lag | Consumer count, unacked, routing, DLQ, connection | Message có nguy cơ hết hạn/đang được redeliver liên tục |
-| Retry/rollback/skip tăng đột biến | Lỗi gốc, chunk commit, retry policy, dữ liệu nguồn | Có khả năng sai hoặc trùng business output |
-| Heap/GC, CPU saturation | Executor active/queue, memory profile, load | OOM hoặc ảnh hưởng service khác |
-| Không khớp đối soát | Business IDs, source/target count, side effects | Luôn chuyển cấp cho data owner trước replay diện rộng |
+| Job duration exceeds SLO | `JobExecution`, step durations, partition distribution, downstream | Risks missing cutoff or root cause unfound within triage window |
+| Step makes no progress past limit | Compare last-updated time, active workers, SQL waits, broker in-flight | Cannot determine worker/commit state |
+| JDBC pending/timeouts rising | Pool active/pending, DB connection quotas, lock waits | DB impacts multiple services or blocking transaction unclear |
+| `JobRepository` lock/deadlock | Blocked/blocker DB sessions, isolation, duplicate launchers | Risk of metadata inconsistency or DBA intervention needed |
+| Worker unavailable / restart loop | Pod/process events, image, secrets, connectivity, `StepExecution` | Requests are in-flight without proven idempotency |
+| Broker request queue or reply lag | Consumer count, unacked, routing, DLQ, connections | Messages risk expiring or looping in redelivery |
+| Spike in retries/rollbacks/skips | Root exception, chunk commits, retry policy, source data | Risk of corrupt or duplicate business outputs |
+| Heap/GC, CPU saturation | Executor active/queued, memory profile, load | OOM or cross-service degradation |
+| Reconciliation mismatch | Business IDs, source/target counts, side effects | Always escalate to data owner before broad replay |
 
-**Thực hành tốt:** thêm đường dẫn runbook, dashboard, môi trường và ID liên quan trong alert payload; tránh nhúng credential hoặc nội dung dữ liệu nhạy cảm.
+**Best practice:** embed runbook links, dashboard links, environment, and relevant IDs in the alert payload; avoid embedding credentials or sensitive data payloads.
 
-## 8. Runbook tổng quát: từ nhận alert đến phục hồi
+## 8. General Runbook Flow: From Alert to Recovery
 
 ~~~mermaid
 flowchart TD
-    A[Alert / người dùng báo lỗi] --> B[Xác nhận environment, job và execution ID]
-    B --> C{Rủi ro dữ liệu/ảnh hưởng diện rộng?}
-    C -->|Có| D[Giảm nguồn việc mới, kích hoạt incident + owner]
-    C -->|Chưa rõ/Không| E[Thu thập metrics/log và phân loại]
+    A[Alert / user incident report] --> B[Confirm environment, job, and execution ID]
+    B --> C{Data risk or wide blast radius?}
+    C -->|Yes| D[Throttle new work, engage incident + owner]
+    C -->|Unknown/No| E[Gather metrics/logs and classify]
     D --> E
-    E --> F{Bottleneck hoặc lỗi đã xác minh?}
-    F -->|Chưa| G[Escalate, giữ bằng chứng; không thao tác phá hủy]
-    F -->|Có| H[Mitigation trong quyền được cấp]
-    H --> I[Xác minh DB, broker, worker, metadata ổn định]
-    I --> J{State đủ tin để restart/replay?}
-    J -->|Không| G
-    J -->|Có| K[Khôi phục theo policy được thử nghiệm]
-    K --> L[Đối soát output, side effects và SLA]
+    E --> F{Bottleneck or root fault confirmed?}
+    F -->|No| G[Escalate, preserve evidence; no destructive actions]
+    F -->|Yes| H[Mitigate within authorized bounds]
+    H --> I[Verify DB, broker, workers, and metadata stabilize]
+    I --> J{State trustworthy enough to restart/replay?}
+    J -->|No| G
+    J -->|Yes| K[Recover per rehearsed policy]
+    K --> L[Reconcile outputs, side effects, and SLA]
     L --> M{PASS?}
-    M -->|Có| N[Mở tải dần, đóng incident, cập nhật runbook]
-    M -->|Không| G
+    M -->|Yes| N[Ramp load gradually, close incident, update runbook]
+    M -->|No| G
 ~~~
 
-Luồng đề xuất theo thứ tự:
+Recommended sequence:
 
-1. **Acknowledge và ghi incident ID.** Ghi thời gian bắt đầu, độ nghiêm trọng, ảnh hưởng tới deadline, service owner và người đang xử lý.
-2. **Xác nhận execution.** Chụp metadata và thông tin phiên bản trước khi đổi hệ thống.
-3. **Giảm blast radius.** Có thể tạm dừng việc launch job mới hoặc giảm concurrency nếu đã được phép; không dừng bừa các step có side effect đang commit.
-4. **Phân loại nguyên nhân.** Chọn nhánh CPU/heap, DB locks, connection pool, broker/worker, data exception, credentials hoặc release mismatch.
-5. **Mitigation có guardrail.** Chỉ dùng hành động đã được diễn tập; với hạ tầng dùng chung cần DBA/messaging owner phê duyệt.
-6. **Phục hồi đúng semantics.** Xác định job có restart được không, partition/chunk nào đã commit, message nào unacked, worker cũ còn chạy không.
-7. **Đối soát.** Kiểm tra cả metadata và dữ liệu nghiệp vụ, bao gồm side effect bên ngoài DB.
-8. **Mở lại theo từng mức.** Theo dõi queue, rollback, duplicate, JDBC pending và thời gian hoàn thành; ghi timeline và action items.
+1. **Acknowledge and log incident ID.** Record start time, severity, deadline impact, service owner, and responder.
+2. **Confirm execution identity.** Snapshot metadata and release versions before changing anything.
+3. **Contain blast radius.** Pause new job launches or lower concurrency if authorized; never abruptly kill steps actively committing side effects.
+4. **Classify root cause.** Route to CPU/heap, DB locks, connection pools, broker/workers, data exceptions, credentials, or release mismatches.
+5. **Mitigate with guardrails.** Use only rehearsed actions; shared infrastructure changes require DBA/messaging owner approval.
+6. **Recover with exact semantics.** Verify whether the job is restartable, which partitions/chunks committed, which messages remain unacked, and whether old workers are still alive.
+7. **Reconcile.** Verify both metadata and business data, including out-of-DB side effects.
+8. **Ramp back up incrementally.** Watch queues, rollbacks, duplicates, JDBC pending counts, and completion times; record timeline and action items.
 
-Mọi runbook phải có nhánh **"không xác định được trạng thái"** để người trực **dừng và escalate**, thay vì suy đoán rồi replay.
+Every runbook must include an **"indeterminate state"** branch instructing on-call to **stop and escalate** rather than guessing and replaying.
 
-## 9. Runbook tình huống 1: job hoặc partition bị stuck
+## 9. Scenario Runbook 1: Stuck Job or Partition
 
 ### Trigger
 
-Job vượt ngưỡng runtime/không tăng writeCount hay commitCount; một số partition vẫn STARTED hoặc manager không nhận reply đúng deadline.
+Job exceeds runtime threshold or shows zero growth in `writeCount`/`commitCount`; some partitions stay `STARTED` or the manager receives no replies by deadline.
 
 ### Triage
 
-1. Xác nhận execution ID, release, StepExecution name, last updated, commit/rollback, số partition và worker active.
-2. Kiểm tra CPU, GC, thread pool active/queue, JDBC pending, DB lock wait và query latency.
-3. Với remote partitioning/chunking, kiểm tra broker request/reply queue, unacked, consumer count, DLQ và correlation.
-4. Phân biệt **partition skew** (một partition quá lớn vẫn chạy) với **deadlock/DB wait**, **worker crash**, **broker misroute** hoặc **message serializer mismatch**.
+1. Confirm execution ID, release, `StepExecution` name, last-updated timestamp, commits/rollbacks, partition count, and active workers.
+2. Inspect CPU, GC, thread pool active/queue depth, JDBC pending waits, DB lock waits, and query latency.
+3. For remote partitioning/chunking, check broker request/reply queues, unacked messages, consumer counts, DLQ, and correlation.
+4. Distinguish **partition skew** (one huge partition still working) from **deadlock/DB waits**, **worker crash**, **broker misrouting**, or **message serializer mismatch**.
 
-### Mitigation và recovery
+### Mitigation and Recovery
 
-- Nếu partition hợp lệ vẫn tiến triển, theo dõi deadline và cân nhắc giảm việc mới thay vì giết worker.
-- Nếu DB pool/CPU cạn, giảm áp lực theo resource budget; không đơn thuần tăng queue vô hạn hoặc số replica.
-- Nếu worker đã chết, kiểm tra trạng thái persisted và in-flight trước khi lên lịch retry/restart.
-- Nếu manager chờ reply nhưng worker đã commit, **không blind replay** vì có thể nhân đôi tác dụng phụ.
+- If a valid partition is still making progress, watch the deadline and throttle new launches instead of killing the worker.
+- If DB pools/CPU are saturated, shed load within resource budgets; never simply make queues unbounded or blindly add replicas.
+- If a worker died, check persisted and in-flight state before scheduling retries or restarts.
+- If the manager awaits a reply while the worker already committed, **do not blindly replay**, or you risk duplicating side effects.
 
 ### Verification
 
-Job/StepExecution đúng trạng thái; các partition dự kiến đều có kết quả; số key nghiệp vụ, tổng checksum/giá trị và side effect được đối soát. Queue trở lại mức nền, không có retry storm.
+Job/`StepExecution` statuses are valid; all expected partitions have outputs; business key counts, checksums/totals, and side effects reconcile. Queues return to baseline with zero retry storms.
 
-## 10. Runbook tình huống 2: JobRepository bị lock hoặc database quá tải
+## 10. Scenario Runbook 2: `JobRepository` Locked or Database Overloaded
 
-**Phân biệt trước:** row/table lock wait, deadlock victim, optimistic locking version conflict và JDBC connection acquisition timeout là **các nguyên nhân khác nhau**. Một log "metadata không cập nhật" chưa chứng minh bị khóa.
+**Distinguish first:** row/table lock waits, deadlock victims, optimistic-locking version conflicts, and JDBC connection acquisition timeouts are **different root causes**. A log saying "metadata not updating" does not by itself prove a lock.
 
-### Chuỗi hành động an toàn
+### Safe Action Sequence
 
-1. Chụp lỗi SQLSTATE/vendor code, job/step ID, datasource, query bị chặn và timeline commit.
-2. Xem session waiting/blocking, thời gian transaction, trạng thái idle-in-transaction hoặc DDL đang chạy với công cụ của database.
-3. Kiểm tra **tổng** connections của manager/worker replica và các ứng dụng khác cùng dùng database.
-4. Giảm scheduler/concurrent launcher hoặc worker pressure nếu được quyền; tránh thêm retry dồn dập.
-5. Nếu cần terminate transaction/blocker, **escalate DBA và owner**; đánh giá rollback và dữ liệu đang commit trước khi can thiệp.
-6. Chỉ restart sau khi resource ổn định và đã xác minh execution state/checkpoint.
+1. Capture SQLSTATE/vendor code, job/step IDs, datasource, blocked query, and commit timeline.
+2. Inspect waiting/blocking sessions, transaction ages, idle-in-transaction states, or active DDL using database tools.
+3. Check **total** connections across manager/worker replicas and all other services sharing that database.
+4. Throttle schedulers/concurrent launchers or worker pressure if authorized; avoid adding retry bursts.
+5. If a blocking transaction must be terminated, **escalate to DBA and owner**; assess rollbacks and in-flight commits before intervening.
+6. Restart only after resources stabilize and execution state/checkpoints are verified.
 
-**Không làm:** tự UPDATE/DELETE các bảng BATCH_*, sửa cột VERSION, đổi STATUS thành COMPLETED/FAILED hoặc hạ isolation chỉ để "mở khóa". Các thao tác này có thể phá tính nhất quán và làm restart xử lý trùng.
+**Do not:** manually `UPDATE`/`DELETE` `BATCH_*` tables, alter `VERSION` columns, flip `STATUS` to `COMPLETED`/`FAILED`, or lower isolation just to "unblock" a run. Those shortcuts break consistency and cause duplicate processing on restart.
 
-### Ví dụ truy vấn chỉ đọc cho PostgreSQL
+### Example Read-Only PostgreSQL Diagnostic Query
 
-Đây là ví dụ hỗ trợ xác định **session đang đợi và PID chặn**, không phải lệnh xử lý khóa; cần quyền giám sát phù hợp và kiểm tra SQL có chứa dữ liệu nhạy cảm trước khi chia sẻ:
+This example helps identify **waiting sessions and blocking PIDs**—not a lock-killing command; ensure proper monitoring privileges and redact sensitive SQL before sharing:
 
 ~~~sql
 SELECT
@@ -240,111 +240,111 @@ WHERE waiting.datname = current_database()
 ORDER BY waiting.query_start NULLS LAST;
 ~~~
 
-Với MySQL, xem các view Performance Schema thích hợp như **data_lock_waits/data_locks** cho lock dữ liệu hoặc **metadata_locks** khi có DDL/MDL. Không dán SQL PostgreSQL vào DB vendor khác và không suy ra lock từ mỗi metric JDBC pending.
+On MySQL, inspect appropriate Performance Schema views such as **`data_lock_waits`/`data_locks`** for row locks or **`metadata_locks`** for DDL/MDL contention. Never paste PostgreSQL queries onto another RDBMS vendor, and never infer DB locks solely from JDBC pending metrics.
 
-## 11. Runbook tình huống 3: worker/broker sự cố trong xử lý phân tán
+## 11. Scenario Runbook 3: Worker/Broker Incidents in Distributed Processing
 
-Trong **remote partitioning**, worker thường chạy StepExecution đã được manager tạo và truy cập shared JobRepository. Trong **remote chunking**, manager gửi item/chunk, worker xử lý và trả response. Hai topology có failure boundary khác nhau.
+In **remote partitioning**, workers normally run `StepExecution`s created by the manager and access the shared `JobRepository`. In **remote chunking**, the manager sends items/chunks, and workers process and return responses. These two topologies have different failure boundaries.
 
-| Giai đoạn xảy ra lỗi | Dữ liệu có thể đã tồn tại ở đâu? | Rủi ro nếu replay vô điều kiện |
+| Stage Where Fault Strikes | Where Might Data Already Exist? | Risk of Unconditional Replay |
 |---|---|---|
-| Request chưa được broker xác nhận | Chỉ có metadata manager hoặc producer buffer | Tạo thêm request cho execution đã có |
-| Broker lưu request nhưng worker chưa nhận | Broker backlog | Gửi trùng message khi producer retry |
-| Worker đang đọc/xử lý chưa commit | Transaction có thể rollback | Cần checkpoint và redelivery đúng |
-| Worker commit business DB nhưng chưa ack/reply | Business data đã ghi, message có thể redeliver | Ghi trùng side effect |
-| Worker update metadata nhưng reply mất | JobRepository có thể phản ánh tiến độ | Manager có thể tưởng execution còn chưa hoàn tất |
-| Manager crash khi worker đang chạy | Worker có thể tiếp tục ghi | Worker mới/manager mới có thể xử lý chồng lấn |
+| Request unconfirmed by broker | Only manager metadata or producer buffer | Emits duplicate requests for an existing execution |
+| Broker holds request, worker not received | Broker backlog | Sends duplicate messages if producer retries |
+| Worker reading/processing uncommitted | Transaction may roll back | Requires proper checkpoints and redelivery |
+| Worker committed business DB, pre-ACK/reply | Business data saved, message may redeliver | Duplicate business side effects |
+| Worker updated metadata, reply lost | `JobRepository` may reflect progress | Manager may think execution is still unfinished |
+| Manager crashed while workers running | Workers may continue writing | New worker/manager may process overlapping work |
 
-### Recovery checklist
+### Recovery Checklist
 
-- Kiểm tra worker live/dead, log theo **jobExecutionId, stepExecutionId, partition name, message correlation**.
-- Kiểm tra request/reply routing, queue depth, unacked, consumer count, DLQ, timeout, retry và retention.
-- Xác định transaction nào đã commit; đối soát business key và side effects.
-- Khôi phục kết nối broker/worker đúng release, secret và ACL; canary trước khi tăng consumer.
-- Chỉ replay/restart theo quy trình đã kiểm thử với checkpoint và **idempotent writer**, không xóa queue để "dọn".
+- Check worker liveness/deaths and logs by **`jobExecutionId`, `stepExecutionId`, partition name, and message correlation**.
+- Check request/reply routing, queue depth, unacked messages, consumer count, DLQ, timeouts, retries, and retention.
+- Determine which transactions already committed; reconcile business keys and side effects.
+- Restore broker/worker connectivity with verified release, secrets, and ACLs; canary before scaling consumers up.
+- Replay/restart strictly via rehearsed procedures backed by checkpoints and **idempotent writers**—never purge queues to "clean up".
 
-**Đặc biệt:** mTLS tới broker bảo vệ từng kết nối manager↔broker và worker↔broker; không tự bảo đảm mTLS cho đường JobRepository, cũng không giải quyết duplicate delivery.
+**Note:** mTLS to a broker secures manager↔broker and worker↔broker hops; it does not automatically secure the `JobRepository` path or prevent duplicate deliveries.
 
-## 12. Runbook tình huống 4: quá tải CPU/heap/queue/JDBC
+## 12. Scenario Runbook 4: CPU/Heap/Queue/JDBC Overload
 
-Một hệ thống vừa mở rộng worker có thể chậm hơn vì database, broker hoặc API trở thành nút thắt chung. Runbook nên chỉ dẫn theo **nguyên nhân đã đo**, không chỉ có một nút "scale up".
+Scaling workers up can actually slow a system down when a database, broker, or API becomes the shared bottleneck. Runbooks should route by **measured root cause** rather than offering only a "scale up" button.
 
-| Dấu hiệu | Giả thuyết | Hành động cần được đánh giá |
+| Signal | Hypothesis | Actions to Evaluate |
 |---|---|---|
-| CPU worker cao, queue tăng, DB còn dư | CPU-bound và thiếu capacity xử lý | Scale worker trong ngân sách, benchmark throughput |
-| Heap/GC tăng cùng queue | Unbounded queue/retained task hoặc memory leak | Giới hạn input, bounded queue, heap profile |
-| JDBC pending tăng, DB lock wait cao | DB đang bão hòa hoặc transaction giữ lock | Giảm concurrency, rút ngắn transaction, DBA review |
-| Broker lag tăng, consumer thấp | Worker down, routing/ACL lỗi hoặc capacity thấp | Khôi phục consumer và kiểm tra message compatibility |
-| Retry và 429 API tăng khi scale | Rate limit/timeout downstream | Rate limit, backoff/jitter, giảm active worker |
-| Nhiều partition chạy rất lâu, số item lệch | Partition skew | Phân tích phân bổ dữ liệu, chia lại ở release tương lai |
+| Worker CPU high, queue growing, DB idle | CPU-bound and short on compute capacity | Scale workers within budget; benchmark throughput |
+| Heap/GC climbing alongside queue | Unbounded queue / retained tasks or memory leak | Bound inputs, enforce bounded queues, profile heap |
+| JDBC pending rising, high DB lock waits | DB saturated or transactions holding locks | Reduce concurrency, shorten transactions, engage DBA |
+| Broker lag rising, consumers low | Workers down, routing/ACL issue, or low capacity | Restore consumers and verify message compatibility |
+| Retries and API 429s surging on scale | Downstream rate limit / timeouts | Apply rate limiting, backoff/jitter, reduce active workers |
+| Several partitions running very long, skewed counts | Partition skew | Analyze data distribution, re-split in a future release |
 
-Giới hạn **executor threads, queue capacity, partition concurrency, consumer prefetch và JDBC pool** phải tính ở **toàn cụm**, không chỉ trên một pod. Tăng worker từ 8 lên 20 với pool 10 connections có thể tăng lượng kết nối tối đa tiềm năng từ 80 lên 200, trước khi tính manager và dịch vụ khác.
+Caps on **executor threads, queue capacity, partition concurrency, consumer prefetch, and JDBC pools** must be calculated **cluster-wide**, not per pod alone. Scaling workers from 8 to 20 with a 10-connection pool jumps potential connections from 80 to 200 before even counting the manager and other services.
 
-Runbook phải có **điểm dừng scaling**, ví dụ khi DB lock wait hoặc connection acquisition time vượt SLO, khi broker lag không giảm sau scale hoặc khi dữ liệu reconciliation thất bại.
+Runbooks must define **scaling stop thresholds**—for instance, when DB lock waits or connection acquisition times breach SLO, broker lag fails to drop after scaling, or data reconciliation fails.
 
-## 13. Runbook tình huống 5: stop, restart và reprocess
+## 13. Scenario Runbook 5: Stop, Restart, and Reprocess
 
-Đây là nhánh rủi ro cao vì metadata và side effects phải nhất quán.
+This is a high-risk branch because metadata and side effects must stay consistent.
 
-### Điều kiện trước khi bấm restart
+### Preconditions Before Triggering Restart
 
-- JobExecution đã ở trạng thái **cho phép restart** theo semantics và job configuration; **COMPLETED** không mặc nhiên được restart.
-- Không còn manager/worker cũ đang thực thi cùng logical work, hoặc có **fencing/lease** và quy trình xử lý chồng lấn phù hợp.
-- Lỗi gây FAILED/STOPPED đã được xử lý; resource như DB/broker/credentials hoạt động bình thường.
-- Reader/processor/writer và ExecutionContext đủ tin cậy để tiếp tục từ checkpoint.
-- Những side effect ngoài transaction (email, API, file, broker event) được thiết kế idempotent hoặc có đối soát/bù đắp.
-- Người thực hiện có quyền thao tác đúng JobInstance, và có phương án rollback nếu restart gây vấn đề.
+- `JobExecution` is in a state **permitting restart** under Spring Batch semantics and job configuration; `COMPLETED` is not restartable by default.
+- No stale manager/worker is still executing the same logical work, or **fencing/leases** and overlap controls are verified.
+- The root fault behind `FAILED`/`STOPPED` is fixed; DB, broker, and credentials are healthy.
+- Reader/processor/writer and `ExecutionContext` are trustworthy enough to resume from checkpoint.
+- Out-of-transaction side effects (emails, APIs, files, broker events) are idempotent or backed by reconciliation/compensation.
+- Operator holds proper authorization for that `JobInstance` and has a rollback plan if restart misbehaves.
 
-### Phân biệt thao tác
+### Distinguishing Operations
 
-| Hành động | Ý nghĩa | Sai lầm cần tránh |
+| Action | Meaning | Mistake to Avoid |
 |---|---|---|
-| **Stop** | Yêu cầu job đang chạy dừng có kiểm soát | Nghĩ rằng stop hoàn tất ngay khi API nhận yêu cầu |
-| **Restart** | Khởi chạy lần thực thi tiếp cho cùng JobInstance được phép restart | Tự đổi identifying JobParameters |
-| **Retry item/chunk** | Thử lại phần công việc trong chính sách fault tolerance | Retry vĩnh viễn lỗi không thể phục hồi |
-| **Replay message** | Gửi/nhận lại request đã có | Bỏ qua commit/ack, gây duplicate side effects |
-| **Reprocess toàn bộ** | Xử lý lại dữ liệu đã xử lý theo yêu cầu nghiệp vụ riêng | Gọi nhầm là restart và không có deduplication |
+| **Stop** | Requests an active job to shut down gracefully | Assuming stop is complete the instant the API returns |
+| **Restart** | Launches the next execution for the same restartable `JobInstance` | Changing identifying `JobParameters` manually |
+| **Retry item/chunk** | Re-attempts work within fault-tolerance policy | Retrying unrecoverable errors infinitely |
+| **Replay message** | Re-sends/re-consumes an existing request | Ignoring commits/ACKs and duplicating side effects |
+| **Full reprocess** | Re-runs already-processed data under an explicit business mandate | Mislabeling it a restart without deduplication |
 
-Với JobExecution còn **STARTED** nhưng process thực tế đã chết, **không sửa STATUS bằng SQL ngay**. Cần quy trình recovery dành cho stale executions, đánh giá transaction/in-flight, quyền thao tác và cách JobOperator/JobRepository phiên bản đang dùng xử lý. Nếu không chứng minh được state, dừng và escalate.
+When a `JobExecution` stays **`STARTED`** after its process died, **do not immediately patch `STATUS` via SQL**. Follow your stale-execution recovery workflow, assessing active transactions, in-flight work, authorization, and how your Spring Batch version's `JobOperator`/`JobRepository` handles recovery. If state cannot be proven, stop and escalate.
 
-### Hậu kiểm
+### Post-Check
 
-So sánh số item đọc/ghi với nguồn, skip/filter reason, khóa nghiệp vụ duy nhất, checksum/tổng tiền và số side effect đã phát. Dữ liệu đúng quan trọng hơn việc dashboard chuyển sang màu xanh.
+Compare read/write counts against source inputs, skip/filter reasons, unique business keys, checksums/monetary totals, and emitted side effects. Data accuracy matters more than a dashboard turning green.
 
-## 14. Runbook tình huống 6: deployment, compatibility và rollback
+## 14. Scenario Runbook 6: Deployment, Compatibility, and Rollback
 
-Trong remote partitioning/remote chunking, manager và worker có thể được triển khai độc lập nên cần runbook cho **mixed-version**, **message tồn đọng** và **JobRepository schema/ExecutionContext**.
+In remote partitioning/remote chunking, managers and workers may deploy independently, requiring runbooks for **mixed versions**, **in-flight messages**, and **`JobRepository` schema/`ExecutionContext`** compatibility.
 
-1. Xác định release manager và từng nhóm worker, phiên bản Spring Batch/Integration, message converter, tên step, contract ExecutionContext, schema repository.
-2. Kiểm tra đã thử các cặp old/new cùng tồn tại hay chưa. Nếu không, áp dụng **quiesce/drain** thay vì rolling upgrade tự do.
-3. Dừng nhận **job mới** theo quy trình đã duyệt; đợi active partitions/chunks, unacked messages và reply backlog về điều kiện được phép cắt.
-4. Chụp metadata và backlog, ghi lại mọi job FAILED/STOPPED cần restart sau deploy.
-5. Deploy canary một worker/manager với certificate và quyền phù hợp; đối soát kết quả request → worker → reply → metadata.
-6. Mở lại tải theo mức tăng dần, theo dõi lỗi deserialize, unknown step, broker lag, JobRepository lock và duplicate keys.
-7. Nếu rollback, kiểm tra bản cũ **có đọc được ExecutionContext và schema/message do bản mới tạo**. Chuyển image về A không đủ nếu B đã thay đổi dữ liệu lưu bền vững.
+1. Record manager and per-worker-group releases, Spring Batch/Integration versions, message converters, step names, `ExecutionContext` contracts, and repository schemas.
+2. Verify whether old/new pairs were tested together. If not, enforce **quiesce/drain** instead of an unconstrained rolling upgrade.
+3. Pause launching **new jobs** per approved process; wait for active partitions/chunks, unacked messages, and reply backlogs to drain safely.
+4. Snapshot metadata and backlogs, noting any `FAILED`/`STOPPED` jobs requiring restart post-deploy.
+5. Canary-deploy one worker/manager with proper certificates and permissions; verify request → worker → reply → metadata end-to-end.
+6. Ramp load incrementally while watching deserialization errors, unknown steps, broker lag, `JobRepository` locks, and duplicate keys.
+7. Before rolling back, confirm the older version **can read `ExecutionContext`, schemas, and messages created by the newer version**. Reverting an image to A is insufficient if B already persisted incompatible state.
 
-Mọi runbook deployment phải chứa điều kiện **abort/rollback**, người có quyền ra quyết định và phương án với những message đã vào queue mới.
+Every deployment runbook must specify **abort/rollback** triggers, decision owners, and handling for messages already sitting in new queues.
 
-## 15. Bảo mật, quyền operator và bằng chứng thao tác
+## 15. Security, Operator Permissions, and Audit Evidence
 
-Runbook chỉ hữu ích nếu người trực có **quyền đọc cần thiết** nhưng không có thừa quyền phá hủy.
+A runbook helps only when responders have **necessary read access** without excessive destructive privileges.
 
-| Role | Quyền nên có | Hành động cần phê duyệt/escalation |
+| Role | Recommended Permissions | Actions Requiring Approval/Escalation |
 |---|---|---|
-| Viewer/on-call L1 | Xem dashboard, JobExplorer, log đã che dữ liệu nhạy cảm, trạng thái worker | Restart/replay/kill session |
-| Batch operator L2 | Stop/restart job theo danh sách được cấp, điều chỉnh admission đã định nghĩa | Reprocess diện rộng, đổi metadata thủ công |
-| DB on-call/DBA | Xem locks, transaction, connection và thao tác DB theo quy trình | Terminate blocker, migration, restore |
-| Messaging/platform on-call | Quan sát queue/DLQ/consumer và vận hành broker được cấp quyền | Purge/replay diện rộng, thay retention/ACL |
-| Data/business owner | Phê duyệt đối soát và xử lý dữ liệu sai/trùng | Xóa/bù đắp bản ghi nghiệp vụ |
-| Incident commander | Điều phối quyết định tác động rộng và truyền thông | Hành động ngoài runbook/ngoài quyền thường lệ |
+| Viewer / On-call L1 | View dashboards, `JobExplorer`, redacted logs, worker health | Restart/replay/kill sessions |
+| Batch operator L2 | Stop/restart approved job list, adjust defined admission controls | Broad reprocessing, manual metadata changes |
+| DB on-call / DBA | Inspect locks, transactions, connections, and standard DB ops | Terminate blockers, migrations, restores |
+| Messaging/platform on-call | Inspect queues/DLQs/consumers and authorized broker actions | Bulk purge/replay, retention/ACL edits |
+| Data/business owner | Approve reconciliation and duplicate/corrupt data remediation | Delete/compensate business records |
+| Incident commander | Coordinate broad-impact decisions and communications | Actions outside runbook or standard permissions |
 
-**Không đưa secret vào runbook**; dùng đường dẫn đến secret manager/quy trình truy cập đã phê duyệt. Audit log nên ghi **ai** thao tác, **lúc nào**, **đối tượng nào**, **lệnh/thay đổi gì**, **approval ticket** và kết quả, tránh ghi mật khẩu hoặc payload khách hàng.
+**Never put secrets in runbooks**; link to approved secret-manager paths or access workflows. Audit logs should record **who** acted, **when**, **on which target**, **what command/change**, **approval ticket**, and outcome—never logging passwords or customer payloads.
 
-Đối với remote execution, kiểm tra chính sách TLS/mTLS theo từng hop, broker queue ACL, database privilege và khả năng rotation certificate. Một service account đủ quyền publish request không có nghĩa được tự ý replay request của tenant khác.
+For remote execution, verify TLS/mTLS policies per hop, broker queue ACLs, database privileges, and certificate rotation procedures. A service account allowed to publish requests must never be able to arbitrarily replay another tenant's requests.
 
-## 16. Mẫu runbook thao tác có thể điền để đưa vào vận hành
+## 16. Fill-In-the-Blank Operational Runbook Template
 
-Đây là **mẫu nội dung**, không phải lệnh tự động. Khi áp dụng cho một hệ thống cụ thể, thay toàn bộ dấu giữ chỗ và dùng công cụ thao tác đã được cấp quyền.
+This is a **content template**, not an automated script. When applying it to a real system, replace every placeholder and execute commands solely through authorized tools.
 
 ~~~text
 RUNBOOK ID       : RB-BATCH-<system>-<symptom>
@@ -355,10 +355,10 @@ TRIGGER          : <alert name + threshold + dashboard URL>
 BUSINESS IMPACT  : <deadline, affected data, downstream consumers>
 
 PRECONDITIONS
-  [ ] Xác nhận environment và quyền operator.
-  [ ] Xác định job name, identifying parameters,
-      JobInstance/JobExecution/StepExecution ID.
-  [ ] Thu thập evidence và xác định điều không được làm.
+  [ ] Confirm environment and operator permissions.
+  [ ] Identify job name, identifying parameters,
+      JobInstance/JobExecution/StepExecution IDs.
+  [ ] Capture evidence and review forbidden actions.
 
 TRIAGE
   1. <JobRepository/JobExplorer status and counts>
@@ -387,105 +387,105 @@ EVIDENCE / AUDIT
   <incident ticket, timestamped metrics, actions and approvals>
 ~~~
 
-**Chất lượng của một runbook được đo bằng khả năng thực hiện trong sự cố**. Nếu chỗ giữ `<...>` vẫn còn ở production hoặc operator không có quyền mở dashboard, mẫu trên vẫn **chưa đạt** điều kiện "Đã có runbook vận hành".
+**Runbook quality is measured by usability during an incident.** If `<...>` placeholders remain in production or operators lack permission to open dashboards, the checklist item "Operational runbooks ready" is **still incomplete**.
 
-## 17. Ví dụ minh họa: job import qua remote partitioning bị ngắt
+## 17. Illustrative Example: Interrupted Remote-Partitioning Import Job
 
-Giả sử một job nhập **8 triệu bản ghi** được chia 32 partition, tối đa 8 worker chạy đồng thời. Manager gửi request qua broker; các worker và manager truy cập shared JobRepository. Một worker restart khi đang ghi DB; manager chờ reply và queue request có message redelivery.
+Suppose an import job for **8 million records** uses 32 partitions with up to 8 concurrent workers. The manager dispatches requests via a broker; both workers and manager share `JobRepository`. One worker restarts mid-DB-write; the manager awaits a reply while the request queue sees a message redelivery.
 
-### Trình tự vận hành đúng
+### Correct Operational Sequence
 
-1. Operator nhận alert **partition không tiến triển**, ghi incident ID, JobExecution và StepExecution ID, thời gian, release worker.
-2. Dashboard cho thấy một worker đã restart, broker có unacked/redelivered request, JobRepository vẫn lưu StepExecution. Chưa kết luận "chưa xử lý" chỉ vì reply chưa xuất hiện.
-3. Operator tạm ngừng tạo job import mới theo quyền được cấp, tránh làm đầy broker và metadata DB.
-4. Nhóm kiểm tra transaction của worker cũ: có commit dữ liệu hoặc side effect bên ngoài chưa? Đối soát các khóa trong partition.
-5. Nếu writer có deduplication/idempotency và trạng thái StepExecution được xác nhận, tiến hành recovery theo cơ chế đã diễn tập. Nếu không có bằng chứng về commit, **chuyển cấp data owner** trước replay.
-6. Sau phục hồi, kiểm tra tổng output, số business keys duy nhất, JobExecution status, thời gian hoàn thành, backlog và số retry.
-7. Mở scheduler dần, bổ sung RCA về worker restart và xem lại limit CPU/RAM, DB pool, queue capacity.
+1. Operator receives the **stalled partition** alert, logging incident ID, `JobExecution` and `StepExecution` IDs, timestamp, and worker release.
+2. Dashboards show one worker restarted, the broker has an unacked/redelivered request, and `JobRepository` still holds the `StepExecution`. Do not assume "unprocessed" merely because the reply is missing.
+3. Operator pauses new import job launches per authorized procedure to avoid flooding the broker and metadata DB.
+4. The team checks the old worker's transaction: did it commit business rows or external side effects? Reconcile keys inside that partition.
+5. If the writer enforces deduplication/idempotency and `StepExecution` state is confirmed, run the rehearsed recovery path. If commit evidence is missing, **escalate to the data owner** before replaying.
+6. Post-recovery, verify total output, unique business keys, `JobExecution` status, completion time, backlog, and retry counts.
+7. Re-enable the scheduler gradually, file an RCA on the worker restart, and review CPU/RAM, DB pool, and queue capacity limits.
 
-### Hành động sai
+### Wrong Action
 
-Xóa toàn bộ request queue để "dọn tồn", rồi launch lại job với tham số ngày giờ khác. Cách này có thể làm **mất request chưa xử lý** và tạo **JobInstance mới xử lý trùng** những record đã commit.
+Purging the entire request queue to "clear backlog" and launching the job again with a new date/time parameter. That can **drop unstarted work** and create a **new `JobInstance` that double-processes** already committed records.
 
-### Bằng chứng PASS
+### PASS Evidence
 
-Đủ 8 triệu bản ghi theo quy tắc nghiệp vụ (trừ các bản ghi filter/skip hợp lệ), không có business key trùng ngoài dự kiến, toàn bộ partition đạt trạng thái nhất quán, broker không còn backlog bất thường và có timeline ai đã cho phép recovery.
+All 8 million records accounted for per business rules (minus valid filtered/skipped items), zero unexpected duplicate business keys, all partitions consistent, broker backlog back to baseline, and an audit timeline showing who approved recovery.
 
-## 18. Diễn tập (game day) để chứng minh runbook có thể dùng
+## 18. Game-Day Drills to Prove the Runbook Works
 
-Không nên chấp nhận production readiness chỉ dựa trên việc review Markdown. Hãy có **game day** trong staging với dữ liệu, quota và topology đại diện. Một số bước có thể yêu cầu phối hợp DBA/platform để tránh ảnh hưởng môi trường dùng chung.
+Never sign off on production readiness from a Markdown review alone. Run a **game day** in staging using representative data, quotas, and topology. Some steps may require DBA/platform coordination to protect shared environments.
 
-| Kịch bản diễn tập | Tác động test | Điều kiện PASS |
+| Drill Scenario | Test Injection | PASS Criterion |
 |---|---|---|
-| Worker crash giữa chunk/partition | Dừng một worker test đúng thời điểm có in-flight | Phát hiện, khôi phục đúng state, output không trùng/thiếu |
-| Manager crash khi worker còn chạy | Dừng manager test | Phân biệt worker còn chạy, không chạy chồng lấn |
-| Broker reply mất hoặc bị delay | Mô phỏng lỗi route/reply trong test | Không blind replay, có alert và recovery |
-| JobRepository lock/timeout | Gây lock có giới hạn trên test DB | Xác định blocker, giảm tải, không sửa BATCH_* |
-| JDBC pool cạn | Giới hạn pool hoặc tải test theo guardrail | Phân biệt pool timeout với row lock |
-| API downstream trả 429/5xx | Fault injection ở mock dependency | Retry/backoff giới hạn, không retry storm |
-| Queue tăng/heap pressure | Tạo burst trong ngưỡng an toàn | Backpressure hoạt động, queue drain, không OOM |
-| Manager-worker version mismatch | Dùng cặp release không tương thích trong test | Deployment gate hoặc error rõ ràng; không xử lý sai dữ liệu |
-| Cert/ACL sai | Thay credential test hoặc chặn quyền queue | Không vượt bảo mật, lỗi được chẩn đoán |
-| Rolling deploy/rollback | Có in-flight và dữ liệu đã commit | Drain/restart/rollback theo contract, output vẫn đúng |
+| Worker crash mid-chunk/partition | Kill a test worker while work is in-flight | Detected, state recovered cleanly, zero duplicate/missing output |
+| Manager crash while workers run | Kill the test manager | Distinguishes live workers, zero overlapping runs |
+| Broker reply lost or delayed | Simulate route/reply fault in test | No blind replay; alert and recovery execute properly |
+| `JobRepository` lock/timeout | Inject bounded lock on test DB | Blocker identified, load shed, zero manual `BATCH_*` edits |
+| JDBC pool exhaustion | Constrain pool or apply guarded test load | Pool timeouts distinguished from row locks |
+| Downstream API returns 429/5xx | Fault injection on mock dependency | Bounded retry/backoff, zero retry storms |
+| Queue growth / heap pressure | Controlled burst within safe bounds | Backpressure engages, queue drains, zero OOM |
+| Manager-worker version mismatch | Deploy incompatible pair in test | Deployment gate or clear error; zero corrupt writes |
+| Bad cert/ACL | Rotate test credential or block queue ACL | Security holds; error diagnosed cleanly |
+| Rolling deploy/rollback | Active in-flight and committed data | Drain/restart/rollback follows contract; output accurate |
 
-Mỗi lần diễn tập cần lưu **operator tham gia, runbook version, input/steps, thời gian phát hiện, thời gian hoàn tất, số lần escalation, kết quả đối soát và lỗi tài liệu**. Nếu người trực làm khác tài liệu hoặc phải hỏi tác giả cách chạy bước quan trọng, cần sửa runbook rồi diễn tập lại.
+For every drill, log **participating operators, runbook version, inputs/steps, time to detect, time to recover, escalations, reconciliation outcome, and doc gaps**. If responders deviate from the doc or have to ask the author how to run a critical step, fix the runbook and drill again.
 
-## 19. Tiêu chí GO / NO-GO và ký duyệt production
+## 19. GO / NO-GO Criteria and Production Sign-Off
 
-Một checklist có thể đánh giá theo ba loại:
+Checklist items can be scored in three ways:
 
-- **PASS:** có bằng chứng cấu hình thực tế, quyền truy cập, diễn tập và kết quả đối soát.
-- **FAIL:** bước sai, thiếu hoặc chưa thể thực hiện; có nguy cơ mất dữ liệu, mất quyền kiểm soát hay không phục hồi được.
-- **NOT APPLICABLE:** topology không dùng thành phần đó, **có giải thích và xác nhận**, không bỏ trống.
+- **PASS:** backed by real config evidence, verified permissions, drill logs, and reconciliation results.
+- **FAIL:** steps are wrong, missing, or unexecutable; risks data loss, loss of control, or unrecoverable state.
+- **NOT APPLICABLE:** the topology does not use that component, **with written explanation and sign-off**—never left blank.
 
-### Checklist cuối cùng
+### Final Checklist
 
-- [ ] Có **index runbook** với link ổn định từ alert/dashboard và được operator mở thử.
-- [ ] Mỗi runbook ghi rõ service, topology, release, owner, backup, lịch trực, môi trường và lần kiểm chứng.
-- [ ] Đã phân loại các tình huống stuck job, rollback/retry, JobRepository lock, worker/broker outage, quá tải và deployment failure.
-- [ ] Có cách lấy **JobInstance, JobExecution, StepExecution, identifying JobParameters**, JobRepository status và counts.
-- [ ] Có dashboard/queries cho executor queue, CPU/heap/GC, JDBC pool, database locks, broker request/reply/unacked, partition skew.
-- [ ] Hướng dẫn xác định **đã commit hay chưa** trước stop/restart/replay; có quy tắc idempotency và checkpoint.
-- [ ] Có điều kiện dừng, escalation, quyền operator, approval và bước **không được làm**.
-- [ ] Có cách đối soát source/target, business key, tổng giá trị và side effects, không chỉ nhìn COMPLETED.
-- [ ] Có phương án mixed-version, drain, rolling deploy, rollback và bảo vệ schema/ExecutionContext.
-- [ ] Có chính sách TLS/mTLS, broker ACL, quyền DB và secret management cho remote workers.
-- [ ] Đã diễn tập ít nhất những failure mode quan trọng với topology đang dùng; bằng chứng được lưu và review.
-- [ ] Có kế hoạch cập nhật runbook khi release đổi Step name, schema, parameter, queue, metric hoặc quyền thao tác.
+- [ ] A **runbook index** exists with stable links from alerts/dashboards and verified operator access.
+- [ ] Every runbook lists service, topology, release, owner, backup, on-call rotation, environment, and last verification date.
+- [ ] Playbooks cover stuck jobs, rollbacks/retries, `JobRepository` locks, worker/broker outages, overload, and deployment failures.
+- [ ] Queries/commands exist to retrieve **`JobInstance`, `JobExecution`, `StepExecution`, identifying `JobParameters`**, `JobRepository` statuses, and counters.
+- [ ] Dashboards/queries cover executor queues, CPU/heap/GC, JDBC pools, database locks, broker requests/replies/unacked, and partition skew.
+- [ ] Instructions verify **commit status** before stop/restart/replay, enforcing idempotency and checkpoint rules.
+- [ ] Stop triggers, escalation paths, operator permissions, approvals, and **forbidden actions** are explicit.
+- [ ] Reconciliation covers source/target counts, business keys, value totals, and side effects—not just `COMPLETED`.
+- [ ] Plans exist for mixed versions, draining, rolling deploys, rollbacks, and schema/`ExecutionContext` compatibility.
+- [ ] TLS/mTLS, broker ACLs, DB privileges, and secret management policies are verified for remote workers.
+- [ ] At least the critical failure modes for the active topology were rehearsed, with evidence saved and reviewed.
+- [ ] A maintenance trigger updates runbooks whenever releases alter Step names, schemas, parameters, queues, metrics, or permissions.
 
-### Quy tắc ra quyết định
+### Decision Rules
 
-**GO:** Các mục bắt buộc PASS hoặc được đánh dấu N/A có giải thích; operator khác tác giả có thể thực hiện các bước an toàn; recovery và reconciliation đã được diễn tập.
+**GO:** Mandatory items are PASS or justified N/A; an operator other than the author can execute steps safely; recovery and reconciliation were rehearsed.
 
-**NO-GO:** Không có người chịu trách nhiệm, không biết restart đúng JobInstance, không xác định được dữ liệu đã commit, không có quyền/đường dẫn truy cập, hoặc chưa có phương án đối soát và rollback cho tình huống rủi ro cao.
+**NO-GO:** Missing owner, unclear how to restart the right `JobInstance`, unable to confirm committed data, missing permissions/access paths, or missing reconciliation and rollback plans for high-risk scenarios.
 
-**Exception có phê duyệt:** Nếu doanh nghiệp quyết định chấp nhận một khoảng thiếu coverage vì lý do đặc biệt, cần ghi **risk owner, phạm vi, biện pháp thay thế, thời hạn khắc phục và người ký**. Việc ghi exception không biến một runbook chưa được diễn tập thành PASS.
+**Approved Exception:** If the business accepts a coverage gap for exceptional reasons, document **risk owner, scope, compensating controls, remediation deadline, and approver signature**. Logging an exception does not turn an unrehearsed runbook into PASS.
 
-## 20. Duy trì runbook sau khi đã lên production
+## 20. Maintaining Runbooks in Production
 
-Runbook là **tài sản vận hành sống**. Các thay đổi sau đây phải kích hoạt review, và có thể cần game day lại:
+Runbooks are **living operational assets**. Any of these changes must trigger a review—and potentially a fresh game day:
 
-- Nâng phiên bản Spring Batch/Spring Boot, thay JobRepository schema hoặc ExecutionContext serializer.
-- Đổi partitioner, reader/writer, chunk size, retry/skip policy, transaction manager.
-- Thay broker, message converter, request/reply routing, consumer concurrency hoặc TLS/mTLS.
-- Thay worker image, service account, network policy, certificate/secret rotation.
-- Điều chỉnh core/max pool, queue capacity, JDBC pool, DB quota, autoscaling hoặc scheduler.
-- Thêm JobParameters định danh, step graph mới, business side effect hoặc SLA.
-- Sau incident có bước làm người trực bối rối, alert false positive hoặc recovery không đúng như mong đợi.
+- Upgrading Spring Batch/Spring Boot, altering `JobRepository` schemas, or changing `ExecutionContext` serializers.
+- Changing partitioners, readers/writers, chunk sizes, retry/skip policies, or transaction managers.
+- Changing brokers, message converters, request/reply routing, consumer concurrency, or TLS/mTLS.
+- Updating worker images, service accounts, network policies, or certificate/secret rotation.
+- Tuning core/max pools, queue capacities, JDBC pools, DB quotas, autoscaling, or schedulers.
+- Adding identifying `JobParameters`, new step graphs, business side effects, or SLAs.
+- Any post-incident finding where a step confused responders, an alert false-fired, or recovery behaved unexpectedly.
 
-Nên gắn phiên bản runbook với **release manifest**, có pull request/review của service owner và operator, kiểm tra link tự động khi có thể, và rà soát định kỳ kết quả drill/incident. Với job chỉ chạy cuối tháng/quý, điều quan trọng là runbook vẫn kiểm chứng được trước kỳ chạy, không đợi đến khi xảy ra sự cố thật.
+Tie runbook versions to **release manifests**, require PR reviews from both service owners and operators, automate link checks where possible, and review drill/incident outcomes periodically. For month-end or quarter-end jobs, validate runbooks ahead of the scheduled window rather than waiting for a real incident.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao việc có file `runbook.md` không đủ để đánh dấu "Đã có runbook vận hành"?
-2. Nếu JobExecution vẫn STARTED nhưng worker đã crash, bạn cần bằng chứng nào trước khi restart?
-3. Sự khác biệt vận hành giữa **retry item/chunk**, **restart JobInstance** và **reprocess toàn bộ** là gì?
-4. Khi broker reply mất sau khi worker đã commit business DB, điều gì giúp ngăn duplicate side effects?
-5. Tại sao cùng một runbook không thể giả định cho multi-threaded step và remote chunking mà không có nhánh riêng?
-6. Điều kiện nào khiến việc tăng số worker từ 8 lên 16 gây tác động xấu cho JDBC pool và metadata DB?
-7. Nếu operator chỉ có thể xem log mà không có quyền đọc JobExplorer hoặc liên hệ DBA, checklist nên ở trạng thái gì?
-8. Những bằng chứng nào chứng minh runbook đã được diễn tập bởi người trực thực tế?
+1. Why is simply having a `runbook.md` file insufficient to mark "Operational runbooks ready"?
+2. If `JobExecution` remains `STARTED` while the worker crashed, what evidence do you need before restarting?
+3. What is the operational difference between **retrying an item/chunk**, **restarting a `JobInstance`**, and **full reprocessing**?
+4. When a broker reply is lost after the worker committed to the business DB, what prevents duplicate side effects?
+5. Why can't a single runbook treat multi-threaded steps and remote chunking identically without topology-specific branches?
+6. Under what conditions can scaling workers from 8 to 16 hurt the JDBC pool and metadata DB?
+7. If an operator can view logs only and lacks `JobExplorer` access or a DBA escalation path, what status should the checklist hold?
+8. What evidence proves a runbook was genuinely rehearsed by real on-call responders?
 
-## 22. Kết luận
+## 22. Conclusion
 
-**"Đã có runbook vận hành" là một production gate về khả năng khôi phục, không phải một ô đánh dấu tài liệu.** Với Spring Batch scaling, runbook phải cho phép nhận diện chính xác JobInstance/JobExecution/StepExecution, phân biệt nút thắt thread/queue/CPU/JDBC/DB/broker, điều phối stop/restart/replay theo trạng thái đã commit, và **đối soát dữ liệu sau sự cố**. Nó phải có owner, quyền, dashboard, guardrail, escalation, kịch bản rollout/rollback và **bằng chứng diễn tập**. Chỉ khi một operator có thể làm theo runbook và phục hồi an toàn dưới các tình huống thực tế, tiêu chí production này mới nên được coi là **PASS**.
+**"Operational runbooks ready" is a recoverability production gate, not a documentation checkbox.** For Spring Batch scaling, runbooks must enable exact identification of `JobInstance`/`JobExecution`/`StepExecution`, isolation of thread/queue/CPU/JDBC/DB/broker bottlenecks, coordination of stop/restart/replay around committed state, and **post-incident data reconciliation**. They require owners, permissions, dashboards, guardrails, escalation paths, rollout/rollback plans, and **drill evidence**. Only when an operator can follow the runbook to recover safely under realistic failure conditions should this production criterion be marked **PASS**.

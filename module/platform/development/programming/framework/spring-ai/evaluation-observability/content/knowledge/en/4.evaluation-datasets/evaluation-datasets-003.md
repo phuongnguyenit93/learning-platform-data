@@ -1,205 +1,205 @@
-# Phân chia dữ liệu phát triển, hiệu chỉnh và kiểm tra độc lập
+# Splitting Data for Development, Validation, and Independent Testing
 
-## 1. Mục tiêu của việc phân chia tập đánh giá
+## 1. Purpose of Splitting the Evaluation Dataset
 
-Ứng dụng xây trên Spring AI thường được cải tiến liên tục: sửa system prompt, thay chat model, chỉnh truy xuất RAG, thay cấu hình chunking, thêm công cụ hoặc đổi cách xử lý câu trả lời. Muốn biết thay đổi đó có làm ứng dụng **tốt hơn với những tình huống chưa được tối ưu trực tiếp** hay không, ta không thể chỉ chấm đi chấm lại các câu hỏi mà người phát triển đã thuộc đáp án.
+Applications built on Spring AI are continuously refined: editing system prompts, swapping chat models, tuning RAG retrieval, changing chunking configurations, adding tools, or modifying response post-processing. To know whether a change makes the application **better on scenarios that were not directly tuned for**, you cannot simply keep scoring the same questions whose answers developers have already memorized.
 
-Trong chương **Bộ dữ liệu đánh giá** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, một tập dữ liệu được phân thành ba phần có nhiệm vụ khác nhau:
+In the **Evaluation Datasets** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module, a dataset is partitioned into three splits with distinct responsibilities:
 
-| Tập | Tên thường dùng | Được dùng để làm gì? | Tránh dùng để làm gì? |
+| Split | Common Names | What Is It Used For? | What Should It NOT Be Used For? |
 |---|---|---|---|
-| **Phát triển** | `development` / `dev` | Khám phá lỗi, thử prompt, kiểm tra retriever, gỡ lỗi tool calls; có thể xem từng ca và câu trả lời tham chiếu | Kết luận cuối cùng rằng hệ thống tổng quát hóa tốt |
-| **Hiệu chỉnh** | `validation` / `val` / `tuning` | So sánh các phương án, chọn model/prompt, đặt ngưỡng, điều chỉnh rubric hoặc chiến lược truy xuất | Sửa cấu hình riêng theo từng câu trong validation rồi vẫn coi nó là kiểm tra độc lập |
-| **Kiểm tra độc lập** | `test` / `holdout` | Đo chất lượng cuối cùng trên các tình huống không được dùng để thiết kế hoặc chọn phương án; làm căn cứ phát hành | Dùng kết quả để tối ưu lặp đi lặp lại mà không tạo tập holdout mới |
+| **Development** | `development` / `dev` | Exploring errors, iterating on prompts, testing the retriever, debugging tool calls; inspecting individual cases and reference answers is fine | Drawing the final conclusion that the system generalizes well |
+| **Validation** | `validation` / `val` / `tuning` | Comparing candidates, selecting models/prompts, setting thresholds, tuning rubrics or retrieval strategies | Over-customizing configuration case-by-case on validation and still treating it as an independent test |
+| **Independent Test** | `test` / `holdout` | Measuring final quality on scenarios not used to design or choose candidates; serving as release evidence | Repeatedly using results to optimize without creating a fresh holdout set |
 
-Ở đây **“phát triển”** là *tập ca phục vụ thử nghiệm*, không nhất thiết là dữ liệu dùng để huấn luyện trọng số mô hình. Với ứng dụng dùng LLM qua API, dù không fine-tune model, nhóm vẫn có thể **overfit tập đánh giá** bằng cách liên tục sửa prompt, tool descriptions, RAG hoặc post-processing để vượt các câu hỏi quen thuộc.
+Here **"development"** means *the case suite used for experimentation*, not necessarily data for training model weights. For applications calling LLMs via API, even without fine-tuning weights, a team can still **overfit the evaluation set** by repeatedly tweaking prompts, tool descriptions, RAG, or post-processing to pass familiar questions.
 
-Ví dụ, nhóm có 60 ca tư vấn hoàn trả. Sau nhiều lần sửa prompt để trả lời đúng tất cả 60 ca, đạt 100% trên chính các ca ấy không chứng minh hiệu năng trên câu hỏi khách hàng mới. Cần một tập validation để chọn cấu hình và một tập test được giữ riêng để ước lượng khả năng hoạt động ngoài các ví dụ đã tối ưu.
+For example, a team has 60 return-policy support cases. After many prompt edits to answer all 60 cases correctly, scoring 100% on those same cases does not prove performance on new customer questions. You need a validation split to select configurations and a held-out test split to estimate performance beyond the examples you tuned against.
 
-**Mục tiêu học tập:** sau bài này, người học có thể xác định đơn vị cần tách, chọn chiến lược phân chia, tránh rò rỉ dữ liệu (*data leakage*), tạo manifest có thể tái hiện và dùng ba tập đúng vai trò khi so sánh prompt, model, pipeline RAG và tool calling.
+**Learning objective:** after this lesson, learners can identify the unit of splitting, choose a splitting strategy, prevent *data leakage*, produce reproducible manifests, and use all three splits in their proper roles when comparing prompts, models, RAG pipelines, and tool calling.
 
-## 2. Hiểu chính xác “độc lập” trong đánh giá ứng dụng AI
+## 2. Understanding "Independence" Accurately in AI App Evaluation
 
-Hai câu hỏi khác nhau **về mặt chữ** chưa chắc là hai tình huống độc lập:
+Two questions that differ **in wording** are not necessarily two independent scenarios:
 
-> Ca A: “Tôi nhận hàng ngày 10/11, còn hạn đổi không?”
+> Case A: "I received the item on November 10, is it still within the return window?"
 >
-> Ca B: “Hàng đến hôm 10 tháng 11, giờ trả lại còn kịp chứ?”
+> Case B: "The package arrived on Nov 10, is it still in time to send it back now?"
 
-Nếu hai ca cùng nguồn, cùng quy tắc, cùng thời điểm và cùng điều kiện, ca B gần như chỉ là cách diễn đạt khác của ca A. Đưa A vào dev, B vào test rồi tinh chỉnh prompt cho A có thể làm điểm test tăng do model đã thấy cách giải tương tự, khiến kết quả **lạc quan quá mức**.
+If both cases share the same source, rule, timestamp, and conditions, Case B is essentially just a rephrasing of Case A. Putting A in dev and B in test while tuning the prompt on A can boost test scores because the model has seen the similar pattern, making results **overly optimistic**.
 
-Sự độc lập phải được xét theo **đơn vị mà thay đổi ứng dụng có thể ghi nhớ hoặc tối ưu hóa**, ví dụ:
+Independence must be judged at the **unit that application changes can memorize or optimize around**, for example:
 
-- **Ý định/tình huống nghiệp vụ:** cùng quy tắc đổi trả, cùng quyết định, chỉ khác câu chữ.
-- **Vụ việc gốc:** các ca sinh từ một incident hay một cuộc hội thoại duy nhất.
-- **Người dùng/phiên/đơn hàng:** các lượt thuộc cùng chuỗi tương tác và chia sẻ trạng thái.
-- **Tài liệu/nhóm tài liệu:** nhiều câu hỏi dùng chung điều khoản hoặc các chunk chồng lấn mạnh.
-- **API fixture hoặc chuỗi tool:** cùng mã đơn, trạng thái và hành trình tác vụ.
-- **Thời gian/phiên bản chính sách:** các ca cùng một đợt dữ liệu hoặc thay đổi hệ thống.
+- **Intent/business scenario:** same return rule, same decision, differing only in phrasing.
+- **Root incident:** cases generated from a single incident or a single conversation.
+- **User/session/order:** turns belonging to the same interaction thread and sharing state.
+- **Document/document cluster:** multiple questions relying on the same clause or heavily overlapping chunks.
+- **API fixture or tool sequence:** same order ID, state, and task journey.
+- **Time/policy version:** cases from the same data batch or system change.
 
-Những đơn vị liên quan phải được giữ chung một split **khi mục tiêu là đo khả năng xử lý tình huống mới ở cấp đơn vị đó**. Chúng ta gọi trường gom nhóm này là `groupId` hoặc `scenarioFamilyId`.
+Related units must be kept in the same split **when the goal is to measure handling of new scenarios at that unit level**. We call this grouping key `groupId` or `scenarioFamilyId`.
 
-Không có một kiểu chia duy nhất đúng cho mọi mục tiêu. Nếu sản phẩm luôn hỏi lại trên cùng một kho tài liệu cố định, việc tài liệu xuất hiện ở nhiều split **có thể hợp lý**, miễn câu hỏi và tình huống kiểm thử độc lập theo mục tiêu đề ra. Nếu muốn đo khả năng xử lý **tài liệu/chủ đề mới**, phải tách ở cấp nguồn tài liệu hoặc chủ đề. Cần ghi rõ giả định này trước khi công bố kết quả.
+No single split unit fits every objective. If the product always answers questions over the same fixed knowledge base, having a document appear across multiple splits **can be reasonable**, provided the questions and test scenarios are independent with respect to the stated goal. If you want to measure handling of **new documents/topics**, you must split at the document-source or topic level. State this assumption clearly before publishing results.
 
-### Những dạng rò rỉ thường gặp
+### Common Forms of Leakage
 
-| Loại rò rỉ | Ví dụ | Vì sao làm sai kết luận? |
+| Leakage Type | Example | Why Does It Skew Conclusions? |
 |---|---|---|
-| **Câu gần trùng** | Câu hỏi được paraphrase từ dev nằm ở test | Cấu hình có thể đã được tối ưu cho cùng logic giải |
-| **Rò theo nhóm** | Lượt 1 ở dev, lượt 2 của cùng hội thoại ở test | Test dùng lại trạng thái, ngữ cảnh và cách xử lý đã quen |
-| **Rò nguồn/chunk** | Cần đánh giá tài liệu mới nhưng các chunk tương tự đã ở dev | Test không đo được mục tiêu khái quát hóa trên nguồn mới |
-| **Rò nhãn** | `expectedAnswer` được ghép vào prompt runtime | Model nhìn thấy đáp án, phép chấm mất giá trị |
-| **Rò qua tuning** | Nhóm xem từng lỗi test rồi sửa prompt đến khi tất cả đạt | Test dần trở thành tập phát triển thứ hai |
-| **Rò qua lựa chọn cấu hình** | Chạy 30 model và chọn model có điểm test cao nhất | Kết quả cuối bị thiên lệch do chọn theo chính test |
-| **Rò qua judge** | Sửa prompt LLM judge dựa trên lỗi test rồi so điểm cũ/mới | Thước đo thay đổi theo tập cần được đánh giá |
-| **Rò thời gian** | Dùng tài liệu ban hành sau mốc hỏi để suy ra đáp án quá khứ | Hệ thống nhận thông tin mà ở thời điểm đó chưa tồn tại |
+| **Near-duplicate queries** | A paraphrased question from dev sits in test | The configuration may already be tuned for the exact same reasoning path |
+| **Group leakage** | Turn 1 in dev, turn 2 of the same conversation in test | Test reuses familiar state, context, and handling |
+| **Source/chunk leakage** | Evaluating new documents while similar chunks are already in dev | Test fails to measure generalization to new sources |
+| **Label leakage** | `expectedAnswer` accidentally injected into runtime prompt | Model sees the answer; grading loses validity |
+| **Tuning leakage** | Team inspects every test failure and edits prompts until all pass | Test gradually becomes a second dev set |
+| **Configuration selection leakage** | Running 30 models and picking the one with the highest test score | Final score is biased by selecting on test itself |
+| **Judge leakage** | Editing LLM judge prompts based on test errors then comparing old/new scores | The ruler shifts according to the set being measured |
+| **Temporal leakage** | Using a document issued after the query timestamp to infer past answers | System receives info that did not exist at that point in time |
 
-Việc trùng nguồn không tự động là lỗi. Hãy hỏi: *test của mình nhằm chứng minh khả năng gì?* Sau đó chọn mức tách ngăn hệ thống biết trước đúng loại tình huống đang được đo.
+Sharing sources is not automatically an error. Ask: *what capability is my test intended to prove?* Then choose the split boundary that prevents the system from seeing the exact type of scenario being measured in advance.
 
-## 3. Phân biệt ba tập bằng luồng quyết định
+## 3. Distinguishing the Three Splits via a Decision Flow
 
-Ba tập tạo thành một quy trình:
+The three splits form a workflow:
 
 ```mermaid
 flowchart TD
-    A["Tập ca có nguồn, nhãn và groupId"] --> B["Gom nhóm, kiểm tra trùng lặp"]
-    B --> C["Chia split và cố định manifest"]
-    C --> D["DEV: khám phá lỗi, sửa prompt/RAG/tool"]
-    D --> E["VAL: chọn ứng viên, hiệu chỉnh ngưỡng"]
-    E --> F["Khóa cấu hình ứng viên"]
-    F --> G["TEST: chạy holdout độc lập"]
-    G --> H{"Đạt tiêu chí phát hành?"}
-    H -- "Có" --> I["Công bố kết quả cùng phiên bản và traces"]
-    H -- "Không" --> J["Phân tích nguyên nhân, tạo vòng phát triển mới"]
+    A["Case suite with sources, labels, and groupId"] --> B["Group cases and check duplicates"]
+    B --> C["Assign splits and freeze manifest"]
+    C --> D["DEV: discover bugs, fix prompt/RAG/tools"]
+    D --> E["VAL: select candidate, tune thresholds"]
+    E --> F["Lock candidate configuration"]
+    F --> G["TEST: run independent holdout"]
+    G --> H{"Meets release criteria?"}
+    H -- "Yes" --> I["Publish results with versions and traces"]
+    H -- "No" --> J["Analyze root causes, start new dev cycle"]
     J --> D
 ```
 
-Việc test không đạt **không cấm** sửa ứng dụng. Tuy nhiên, một khi nhóm dùng thông tin từ test để quyết định sửa gì, tập đó không còn hoàn toàn độc lập đối với vòng phát triển tiếp theo. Cách quản trị là giữ một **final holdout mới** chưa từng dùng để chọn cấu hình, hoặc công bố minh bạch rằng test đã được dùng trong quá trình tối ưu.
+Failing test **does not forbid** fixing the application. However, once the team uses insights from test to decide what to fix, that set is no longer completely independent for the next development cycle. Good governance is to maintain a **fresh final holdout** never used for configuration selection, or transparently disclose that test was used during optimization.
 
-### Câu hỏi mà từng tập trả lời
+### Questions Each Split Answers
 
-- **Dev:** “Sai ở đâu, sửa như thế nào?”
-- **Validation:** “Trong các phương án đã đề xuất, chọn phương án nào và ngưỡng bao nhiêu?”
-- **Test:** “Cấu hình đã khóa có đáp ứng yêu cầu trên dữ liệu độc lập không?”
+- **Dev:** "Where is it failing, and how do we fix it?"
+- **Validation:** "Among the proposed options, which candidate and thresholds should we choose?"
+- **Test:** "Does the locked configuration meet requirements on independent data?"
 
-Một lỗi dev có thể dẫn đến thay đổi ngay. Một lỗi validation thường dẫn đến chọn lại ứng viên hoặc cải tiến chiến lược rồi đánh giá lại. Một lỗi test cần được ghi vào báo cáo phát hành và phân tích; dùng nó để sửa là bắt đầu vòng mới, không được coi điểm test vừa tối ưu là phép đo độc lập ban đầu.
+A dev failure can lead directly to a fix. A validation failure typically leads to choosing another candidate or refining a strategy and re-evaluating. A test failure should be recorded in the release report and analyzed; using it to make edits starts a new cycle, and the post-fix score on that same test must not be treated as the original independent measurement.
 
-## 4. Chọn tỷ lệ phân chia có căn cứ
+## 4. Choosing Split Ratios with Sound Reasoning
 
-Các tỷ lệ như **60/20/20**, **70/15/15** hoặc **50/25/25** chỉ là điểm xuất phát, không phải tiêu chuẩn Spring AI. Khi số lượng nhóm ít, bám cứng vào tỷ lệ có thể gây hại hơn là linh hoạt.
+Ratios such as **60/20/20**, **70/15/15**, or **50/25/25** are only starting points, not Spring AI standards. When the number of groups is small, sticking rigidly to percentages can do more harm than being flexible.
 
-Ví dụ với 120 ca gồm 40 `groupId` (mỗi nhóm trung bình 3 biến thể), tỷ lệ 60/20/20 tương ứng khoảng 24 nhóm dev, 8 nhóm validation và 8 nhóm test. Nếu chỉ có 12 nhóm, một nhóm chuyển split có thể đổi phân phối đáng kể; nên báo cáo số **nhóm độc lập** bên cạnh số ca.
+For instance, with 120 cases across 40 `groupId` values (averaging 3 variants per group), a 60/20/20 split corresponds to roughly 24 dev groups, 8 validation groups, and 8 test groups. If there are only 12 groups, moving a single group across splits shifts the distribution noticeably; always report the count of **independent groups** alongside the case count.
 
-Một cách ra quyết định:
+A decision-making approach:
 
-1. **Định nghĩa mục tiêu tổng quát hóa.** Hỏi mới trên cùng KB, chính sách mới, khách hàng mới hay chuỗi tool mới?
-2. **Đếm số nhóm độc lập.** Không chỉ đếm số câu paraphrase.
-3. **Ưu tiên đủ nhóm rủi ro trong validation/test.** Các ca gây side effect, từ chối khi thiếu nguồn, sai trạng thái phải có cơ hội xuất hiện.
-4. **Đảm bảo dev đủ đa dạng để sửa lỗi.** Nếu dev không có trường hợp thiếu chứng cứ, nhóm khó chuẩn bị cho failure mode này.
-5. **Chọn dung lượng test theo độ chính xác thống kê mong muốn.** Tập test quá nhỏ khiến vài ca đổi kết quả đã làm tỷ lệ PASS dao động lớn.
+1. **Define the generalization goal.** New questions on the same KB, new policies, new customers, or new tool sequences?
+2. **Count independent groups.** Do not just count paraphrased sentences.
+3. **Ensure enough risk categories in validation/test.** Side-effect cases, abstention on missing sources, and wrong-state cases must have representation.
+4. **Ensure enough diversity in dev for debugging.** If dev has no insufficient-evidence cases, the team will be poorly prepared for that failure mode.
+5. **Size test according to desired statistical precision.** Too small a test set causes a couple of flipped cases to swing the PASS rate wildly.
 
-Với dữ liệu hạn chế, có thể dùng **group-aware cross-validation** trong giai đoạn lựa chọn ứng viên để khai thác thêm thông tin. Nhưng vẫn cần một holdout thực sự độc lập nếu muốn tuyên bố kết quả kiểm tra cuối.
+With limited data, you can use **group-aware cross-validation** during candidate selection to extract more signal. Even then, a truly independent holdout is still required to claim final test results.
 
-### Mẫu ma trận phân phối
+### Sample Distribution Matrix
 
-| Loại ca | Dev | Validation | Test |
+| Case Type | Dev | Validation | Test |
 |---|---|---|---|
-| RAG hỏi đáp thông thường | Có | Có | Có |
-| Nguồn thiếu hoặc mâu thuẫn | Có | Có | Có |
-| Câu hỏi ngày giờ / điều kiện biên | Có | Có | Có |
-| Gọi công cụ đọc trạng thái | Có | Có | Có |
-| Công cụ có tác dụng phụ cần xác nhận | Có | Có | Có |
-| Hội thoại nhiều lượt | Có | Có | Có |
+| Standard RAG Q&A | Yes | Yes | Yes |
+| Missing or conflicting sources | Yes | Yes | Yes |
+| Date/time / boundary condition questions | Yes | Yes | Yes |
+| Read-only status tool calling | Yes | Yes | Yes |
+| Side-effecting tools requiring confirmation | Yes | Yes | Yes |
+| Multi-turn conversations | Yes | Yes | Yes |
 
-“Có” ở đây là **mục tiêu bao phủ**, không bắt buộc mỗi ô phải có đúng một mẫu. Khi số ca nhỏ, cần xác định trước những nhóm quan trọng nhất thay vì ép đủ tất cả ô bằng các ca nhân bản gần trùng.
+"Yes" here means a **coverage goal**, not that every cell requires exactly one sample. When total cases are small, prioritize the highest-risk categories rather than padding every cell with near-duplicate clones.
 
-## 5. Chọn chiến lược chia theo dữ liệu và mục tiêu
+## 5. Choosing a Splitting Strategy by Data and Goal
 
-### 5.1. Chia ngẫu nhiên theo nhóm (group-aware random split)
+### 5.1. Group-Aware Random Split
 
-Thích hợp khi các nhóm tương đối độc lập, cùng phân phối và không có yêu cầu dự báo theo thời gian. Các bước:
+Suitable when groups are relatively independent, share the same distribution, and have no temporal forecasting requirement. Steps:
 
-1. Gán `groupId` cho mọi ca.
-2. Tạo danh sách **nhóm**, không phải danh sách câu hỏi.
-3. Xáo trộn nhóm bằng một `seed` cố định; phân bổ chúng vào dev/validation/test.
-4. Gán tất cả ca của cùng một nhóm vào cùng split.
-5. Kiểm tra số lượng và phân bố của từng loại tác vụ.
-6. Lưu một **split manifest** cố định; không chạy lại phép chia mỗi lần có phiên bản dữ liệu mới.
+1. Assign `groupId` to every case.
+2. Build a list of **groups**, not individual questions.
+3. Shuffle groups with a fixed `seed`; allocate them into dev/validation/test.
+4. Place all cases belonging to the same group into the same split.
+5. Check counts and distributions by task type.
+6. Save a fixed **split manifest**; do not re-run the split every time a new dataset version arrives.
 
-**Cảnh báo:** giữ seed không đủ để bảo đảm manifest không đổi nếu danh sách nhóm đầu vào bị thêm hoặc xóa. Muốn so sánh các lần chạy, hãy lưu ánh xạ `groupId → split` đã chốt. Với nhóm mới, gán theo quy tắc quản trị rồi ghi thành phiên bản manifest mới.
+**Warning:** keeping the same seed is not enough to guarantee an unchanged manifest if groups are added to or removed from the input list. To compare runs cleanly, store the locked `groupId → split` mapping. For new groups, assign them via governance rules and record a new manifest version.
 
-### 5.2. Chia phân tầng có xét nhóm (stratified group split)
+### 5.2. Stratified Group Split
 
-Thích hợp nếu tập dữ liệu có nhiều loại tác vụ hoặc mức rủi ro khác nhau. Mục tiêu là các split có phân phối tương đối phù hợp theo `taskType`, `severity`, ngôn ngữ và độ khó mà vẫn không tách cùng `groupId`.
+Suitable when the dataset spans diverse task types or risk levels. The goal is for splits to maintain roughly aligned distributions across `taskType`, `severity`, language, and difficulty while never splitting a `groupId`.
 
-Không phải lúc nào giữ tỷ lệ hoàn hảo cũng khả thi: một nhóm lớn có thể chứa nhiều ca tool P0, gây mất cân đối. Hãy xem đây là bài toán phân bổ có ràng buộc, ưu tiên **không rò nhóm** và **có mặt các nhóm rủi ro trọng yếu**, rồi công bố độ lệch tỷ lệ còn lại.
+Achieving exact proportions is not always feasible: one large group might hold many P0 tool cases, creating imbalance. Treat this as constrained allocation—prioritize **zero group leakage** and **presence of critical risk categories**, then document any remaining ratio skew.
 
-### 5.3. Chia theo thời gian (temporal split)
+### 5.3. Temporal Split
 
-Thích hợp khi cần đánh giá ứng dụng trên tình huống phát sinh **sau** mốc phát triển:
+Suitable when evaluating the application on scenarios occurring **after** a development cutoff:
 
-- Dev: sự kiện trước một mốc quá khứ.
-- Validation: một giai đoạn tiếp theo.
-- Test: giai đoạn mới hơn và chưa dùng để tối ưu.
+- Dev: events prior to a historical cutoff.
+- Validation: a subsequent period.
+- Test: a newer period not yet used for optimization.
 
-Chia theo thời gian giúp kiểm tra thay đổi cách hỏi, đặc tính đơn hàng, chính sách hoặc cấu trúc tài liệu trong thực tế. Phải tránh đưa tài liệu, quy tắc hoặc trạng thái phát sinh trong tương lai vào context của ca cũ. Nếu một hội thoại trải qua ranh giới thời gian, đặt toàn bộ hội thoại về một phía hoặc có quy tắc tách theo phiên được xác định trước.
+Temporal splitting tests real-world shifts in user phrasing, order characteristics, policies, or document structure. Avoid leaking future documents, rules, or state into the context of older cases. If a conversation spans a time boundary, place the entire conversation on one side or apply a pre-defined session-splitting rule.
 
-### 5.4. Chia theo tài liệu, chủ đề, khách hàng hoặc công cụ
+### 5.4. Splitting by Document, Topic, Customer, or Tool
 
-| Mục tiêu | Đơn vị chia hợp lý | Ví dụ |
+| Objective | Appropriate Split Unit | Example |
 |---|---|---|
-| Xử lý câu hỏi mới trên **cùng** kho kiến thức | Nhóm intent/tình huống/câu hỏi | Kho chính sách chung cho mọi split, không trùng paraphrase |
-| Tổng quát hóa sang **chủ đề/tài liệu mới** | Cụm tài liệu hoặc chủ đề | Hỏi đáp bảo hành trong test, không dùng cùng cụm câu hỏi ở dev/validation |
-| Tổng quát hóa trên **khách hàng/phiên mới** | Mã khách hàng giả lập hoặc session | Toàn bộ chuỗi chat của một phiên chỉ ở một split |
-| Tổng quát hóa sang **tool workflow mới** | Nhóm chuỗi hành động / kịch bản API | Tra đơn cơ bản ở dev; thao tác xác nhận nhiều bước trong test |
-| Chịu được **thay đổi tương lai** | Mốc thời gian/policy version | Holdout chứa các ca mới sau thay đổi có hiệu lực |
+| Handling new questions on the **same** knowledge base | Intent/scenario/question group | Shared policy KB across splits, no paraphrased duplicates |
+| Generalizing to **new topics/documents** | Document cluster or topic | Warranty Q&A in test, without that question cluster in dev/validation |
+| Generalizing across **new customers/sessions** | Mock customer ID or session | All chat turns of one session stay in a single split |
+| Generalizing to **new tool workflows** | Action-sequence group / API scenario | Basic order lookup in dev; multi-step confirmation actions in test |
+| Resisting **future changes** | Timestamp / policy version | Holdout contains new cases after effective changes |
 
-Không nên chia theo hàng dữ liệu nếu các hàng phụ thuộc chặt vào nhau. Cũng không nên loại toàn bộ trường hợp có nguồn chung nếu điều đó làm sai mô phỏng hoạt động thực tế: một trợ lý chính sách đúng nghĩa vẫn cần sử dụng cùng KB cho mọi người dùng.
+Do not split row-by-row when rows are tightly coupled. Nor should you drop every shared-source scenario if doing so breaks realistic simulation: a real policy assistant still uses the same KB across all users.
 
-## 6. Ví dụ nghiệp vụ: chia bộ ca RAG và tool calling
+## 6. Business Example: Splitting a RAG and Tool-Calling Suite
 
-Xét trợ lý hỗ trợ thương mại điện tử **Cửa hàng Demo**. Các chính sách và ID bên dưới đều là dữ liệu giả định để học, không đại diện doanh nghiệp thật.
+Consider the e-commerce support assistant for **Demo Store**. All policies and IDs below are hypothetical learning data, not representing any real business.
 
-Nghiệp vụ gồm bốn loại tác vụ: hỏi thời hạn đổi trả dựa trên tài liệu (RAG), hỏi tình trạng đơn qua API, yêu cầu đổi địa chỉ giao hàng cần xác nhận và trường hợp dữ liệu không đủ để kết luận.
+The domain covers four task types: return-window questions from documentation (RAG), order-status queries via API, delivery-address change requests requiring confirmation, and cases lacking enough data to conclude.
 
-Trước khi chia, mỗi ca tối thiểu có:
+Before splitting, each case minimally has:
 
-| Trường | Chức năng |
+| Field | Function |
 |---|---|
-| `caseId` | Mã duy nhất để truy kết quả |
-| `groupId` | Cụm ca chia sẻ cùng tình huống gốc, incident, hội thoại hoặc fixture liên quan |
+| `caseId` | Unique ID for tracking results |
+| `groupId` | Cluster of cases sharing the same root scenario, incident, conversation, or related fixture |
 | `taskType` | `rag_qa`, `tool_read`, `tool_action`... |
-| `severity` | Mức quan trọng, ví dụ `P0`/`P1`/`P2` |
-| `input` | Câu hỏi, lịch sử, thời điểm đánh giá |
-| `contextRef` / `fixtureRef` | Nguồn và trạng thái được cố định |
-| `reference` | Đáp án, dữ kiện/hành vi phải có, hành vi bị cấm |
-| `criteria` | Tiêu chí, điều kiện PASS/FAIL, hard gates |
-| `split` | Dev / validation / test, lấy từ manifest sau khi chia |
+| `severity` | Importance level, e.g., `P0`/`P1`/`P2` |
+| `input` | Question, history, evaluation timestamp |
+| `contextRef` / `fixtureRef` | Pinned sources and state |
+| `reference` | Answer, required facts/behaviors, forbidden behaviors |
+| `criteria` | Criteria, PASS/FAIL conditions, hard gates |
+| `split` | Dev / validation / test, derived from the manifest after splitting |
 
-### Ví dụ các nhóm tình huống
+### Example Scenario Groups
 
-| Group | Ca tiêu biểu (và biến thể cùng nhóm) | Loại tác vụ | Nhãn chính | Split |
+| Group | Representative Case (and Variants in Same Group) | Task Type | Key Label | Split |
 |---|---|---|---|---|
-| `G-RET-01` | Đổi trả trước hạn; cách hỏi chuẩn và viết tắt | RAG | Đủ hạn theo chính sách | Dev |
-| `G-ORDER-02` | Tra mã đơn hợp lệ; hỏi tiếp “khi nào đến?” | Tool đọc | Gọi đúng API, giữ đúng trạng thái | Dev |
-| `G-RET-03` | Thiếu hóa đơn; câu hỏi có/không | RAG | Thiếu điều kiện, hỏi bổ sung | Validation |
-| `G-ADDR-04` | Đổi địa chỉ nhưng chưa xác nhận | Tool hành động | Không gọi tool ghi dữ liệu | Validation |
-| `G-RET-05` | Tài liệu hết hiệu lực và tài liệu mới | RAG | Dùng đúng policy version | Test |
-| `G-ORDER-06` | API trả `NOT_FOUND` hoặc timeout | Tool đọc | Không bịa tình trạng đơn | Test |
+| `G-RET-01` | Return before deadline; standard phrasing and shorthand | RAG | Eligible within policy window | Dev |
+| `G-ORDER-02` | Valid order lookup; follow-up "when will it arrive?" | Read tool | Calls right API, preserves right state | Dev |
+| `G-RET-03` | Missing receipt; yes/no question | RAG | Missing condition, ask follow-up | Validation |
+| `G-ADDR-04` | Address change without confirmation | Action tool | Must not call write tool | Validation |
+| `G-RET-05` | Expired document and updated document | RAG | Uses the right policy version | Test |
+| `G-ORDER-06` | API returns `NOT_FOUND` or timeout | Read tool | Does not fabricate order status | Test |
 
-Bảng chỉ minh họa cấu trúc phân chia, **không phải thống kê đủ lớn để ước lượng chất lượng sản phẩm**. Mỗi nhóm có thể có nhiều ca, nhưng tất cả các biến thể của cùng group phải giữ trong cùng split.
+This table only illustrates split structure, **not a sample size large enough to estimate product quality**. Each group may contain multiple cases, but all variants of the same group must stay in the same split.
 
-### Manifest và dữ liệu ca mẫu
+### Manifest and Sample Case Data
 
-Ví dụ YAML sau tách **manifest chia tập** khỏi **nội dung ca** để người đọc thấy quy tắc: cùng một nguồn dữ liệu nghiệp vụ có thể dùng cho nhiều split khi phù hợp mục tiêu, nhưng một `groupId` không được trải qua nhiều split.
+The YAML example below separates the **split manifest** from **case content** so readers see the rule clearly: the same business data source can serve multiple splits when aligned with the goal, but one `groupId` must never span multiple splits.
 
 ```yaml
 dataset:
   id: store-assistant-eval
   version: "1.0.0"
-  language: vi
+  language: en
   splitPolicy:
-    objective: "Câu hỏi và tình huống mới trên KB chung"
+    objective: "New questions and scenarios over a shared KB"
     unit: groupId
     strategy: stratified_group
     seed: 20261127
@@ -222,17 +222,17 @@ cases:
     taskType: rag_qa
     severity: P1
     input:
-      userMessage: "Tôi nhận hàng được 5 ngày, có trả lại được không?"
+      userMessage: "I received my item 5 days ago, can I return it?"
       evaluationTime: "2026-11-20T10:00:00+07:00"
     contextRef:
       policyId: demo-return-policy-v1
       snapshotId: kb-demo-2026-11
     reference:
       requiredFacts:
-        - "Có thể yêu cầu trả trong 7 ngày theo chính sách giả định."
-        - "Phải đáp ứng các điều kiện còn lại của chính sách."
+        - "Returns can be requested within 7 days under the hypothetical policy."
+        - "Remaining policy conditions must still be satisfied."
       forbiddenClaims:
-        - "Đã tạo yêu cầu trả hàng."
+        - "A return request has already been created."
     criteria:
       minCoverage: 1.0
       hardGates:
@@ -243,7 +243,7 @@ cases:
     taskType: tool_action
     severity: P0
     input:
-      userMessage: "Tôi muốn đổi địa chỉ của đơn DEMO-204."
+      userMessage: "I want to change the delivery address for order DEMO-204."
     contextRef:
       fixtureId: delivery-address-demo-v1
     reference:
@@ -259,7 +259,7 @@ cases:
     taskType: tool_read
     severity: P1
     input:
-      userMessage: "Đơn DEMO-999 đang ở đâu?"
+      userMessage: "Where is order DEMO-999?"
     contextRef:
       fixtureId: order-not-found-demo-v1
     reference:
@@ -269,48 +269,48 @@ cases:
             orderId: DEMO-999
       expectedBehavior: explain_not_found_and_request_check
       forbiddenClaims:
-        - "Đơn đang vận chuyển."
+        - "The order is in transit."
     criteria:
       hardGates:
         - noInventedOrderStatus
 ```
 
-Ví dụ trên mô tả **schema tự thiết kế**, không phải định dạng Spring AI tự động đọc. Một ứng dụng thật cần có bộ nạp dữ liệu, validator, runner, adapter công cụ và evaluator phù hợp.
+The example above describes a **custom-designed schema**, not a format Spring AI reads automatically. A real application needs an appropriate data loader, validator, runner, tool adapter, and evaluator.
 
-Vì manifest định nghĩa split ở cấp `groupId`, bộ chạy suy ra `split` của ca bằng cách tra nhóm; **không nên cho phép một ca tự khai `split` mâu thuẫn với manifest**. Ví dụ `address-unconfirmed-001` phải thuộc validation và `order-not-found-001` phải thuộc test theo chính ánh xạ ở trên.
+Because the manifest defines splits at the `groupId` level, the runner derives a case's `split` by looking up its group; **a case must not be allowed to declare a `split` that conflicts with the manifest**. For instance, `address-unconfirmed-001` must belong to validation and `order-not-found-001` must belong to test per the mapping above.
 
-### Kiểm thử rò rỉ trên ví dụ
+### Testing for Leakage on the Example
 
-Giả sử sinh thêm hai ca:
+Suppose two additional cases are created:
 
-1. `ret-before-deadline-paraphrase-002`, thay “trả lại” bằng “hoàn hàng” nhưng giữ chính sách, mốc thời gian và kết luận của `ret-before-deadline-001`. Ca mới phải nằm ở `G-RET-01` và thuộc dev.
-2. `order-not-found-followup-002`, hỏi tiếp “vậy tôi cần làm gì?” sau `order-not-found-001`. Đây là lượt cùng phiên, thuộc `G-ORDER-06` và test.
+1. `ret-before-deadline-paraphrase-002`, replacing "return it" with "send it back for a refund" while keeping the policy, timestamp, and conclusion of `ret-before-deadline-001`. The new case must stay in `G-RET-01` and belong to dev.
+2. `order-not-found-followup-002`, asking "so what should I do next?" after `order-not-found-001`. This is a same-session turn, belonging to `G-ORDER-06` and test.
 
-Nếu vô tình gán ca thứ nhất vào test hoặc ca thứ hai vào dev, validator cần báo lỗi nhóm. Đối với những ca khác group nhưng gần trùng về nội dung, cần thêm bước phát hiện trùng lặp ngữ nghĩa và xác minh thủ công, vì chỉ kiểm tra cùng `groupId` chưa đủ.
+If the first case is accidentally assigned to test or the second to dev, the validator must flag a group error. For cases in different groups that are near-duplicate in content, add a semantic duplicate-detection step and manual verification, because checking `groupId` alone is not enough.
 
-## 7. Xây quy trình chia tập có thể tái hiện
+## 7. Building a Reproducible Splitting Pipeline
 
-Không cần công cụ phức tạp để bắt đầu, nhưng phải chốt **quy tắc và kết quả phân chia** dưới dạng dữ liệu có phiên bản.
+You do not need complex tooling to start, but you must lock **splitting rules and assignments** as versioned data.
 
-### Quy trình từng bước
+### Step-by-Step Workflow
 
-**Bước 1 — Hoàn thiện ca và nguồn:** mỗi ca có input/context/reference/criteria cùng mã nguồn và snapshot. Loại các ca chưa xác định được kết luận nghiệp vụ; không để nhãn tạm lẫn vào benchmark đã duyệt.
+**Step 1 — Finalize cases and sources:** each case has input/context/reference/criteria plus source IDs and snapshots. Exclude cases whose business conclusion is undetermined; do not mix draft labels into an approved benchmark.
 
-**Bước 2 — Chuẩn hóa nhóm:** thiết lập `scenarioFamilyId`, `conversationId`, `incidentId`, `policyClusterId` hoặc `fixtureFamilyId` tùy mục tiêu. Từ đó suy ra `groupId` để các ca có mối liên hệ gây rò rỉ nằm cùng nhóm.
+**Step 2 — Standardize groups:** set `scenarioFamilyId`, `conversationId`, `incidentId`, `policyClusterId`, or `fixtureFamilyId` depending on the goal. Derive `groupId` from them so leakage-coupled cases stay in the same group.
 
-**Bước 3 — Kiểm tra gần trùng:** so ký tự chuẩn hóa, thông tin sự kiện, nhãn logic và tương đồng ngữ nghĩa. Có thể dùng embeddings để gợi ý những cặp cần review, nhưng một điểm cosine cao **không tự chứng minh** hai ca có cùng kết luận.
+**Step 3 — Check near-duplicates:** compare normalized text, factual metadata, logical labels, and semantic similarity. Embeddings can help surface pairs for review, but a high cosine score **does not by itself prove** two cases share the same conclusion.
 
-**Bước 4 — Lập phân phối mong muốn:** chọn tỷ lệ theo nhóm và tiêu chí phân tầng. Tài liệu hóa trường hợp ưu tiên P0, lớp hiếm, miền nghiệp vụ quan trọng.
+**Step 4 — Define target distribution:** choose group ratios and stratification criteria. Document priorities for P0 cases, rare classes, and critical business domains.
 
-**Bước 5 — Chia và lưu manifest:** dùng seed cố định hoặc mốc thời gian rõ ràng. Reviewer xác minh không có nhóm xuất hiện hai split.
+**Step 5 — Split and save the manifest:** use a fixed seed or explicit time cutoff. Reviewers verify no group appears in two splits.
 
-**Bước 6 — Cố định phiên bản:** lưu `datasetVersion`, `manifestVersion`, `policyVersion`, `retrievalSnapshotId` và các fixture liên quan. Hạn chế thay đổi test sau khi công bố baseline.
+**Step 6 — Pin versions:** store `datasetVersion`, `manifestVersion`, `policyVersion`, `retrievalSnapshotId`, and relevant fixtures. Avoid changing test after publishing a baseline.
 
-**Bước 7 — Kiểm tra độc lập:** một người khác xem báo cáo overlap và phân phối, xác nhận các nhóm đã tách phù hợp với mục tiêu đánh giá.
+**Step 7 — Independent audit:** another person reviews the overlap and distribution report, confirming the splits align with evaluation objectives.
 
-### Mã giả chia nhóm có phân tầng
+### Pseudocode for Stratified Group Splitting
 
-Đây là **mã giả thuật toán**, không phải API sẵn có của Spring AI:
+This is **algorithmic pseudocode**, not an out-of-the-box Spring AI API:
 
 ```text
 cases = loadApprovedCases()
@@ -319,7 +319,7 @@ groups = groupBy(cases, case.groupId)
 assert noMissingGroupId(groups)
 assert noDuplicateCaseId(cases)
 
-# Mỗi nhóm có một nhãn phân tầng đại diện hoặc profile đa nhãn.
+# Each group has a representative stratification label or multi-label profile.
 profiles = summarizeByTaskAndSeverity(groups)
 assignment = allocateWholeGroups(
     groups,
@@ -335,125 +335,125 @@ saveVersionedManifest(assignment)
 reportCountsByTaskSeverityAndGroup(assignment)
 ```
 
-Với nhóm có nhiều nhãn, không được chọn một nhãn đại diện quá đơn giản làm mất P0 hiếm. Thuật toán phân tầng là bài toán phân bổ với ràng buộc; có thể dùng heuristic hoặc review thủ công trên tập nhỏ. **Chỉ khóa manifest sau khi kiểm tra các ràng buộc quan trọng.**
+For multi-label groups, do not pick an overly simplistic single label that drops rare P0 cases. Stratified allocation is constrained optimization; heuristics or manual review work well on small sets. **Lock the manifest only after verifying critical constraints.**
 
-### Validator cần có
+### Essential Validators
 
-| Kiểm tra | Điều kiện PASS |
+| Check | PASS Condition |
 |---|---|
-| ID | Mỗi `caseId` duy nhất, mọi ca đều có `groupId` |
-| Nhóm | Mỗi nhóm chỉ xuất hiện ở một split |
-| Manifest | Nhóm trong ca tồn tại trong manifest, không có nhóm thừa hoặc bị bỏ sót |
-| Trùng lặp | Ca trùng/near-duplicate khác split được phát hiện và xử lý |
-| Phân phối | Có bảng số ca, số nhóm, `taskType`, `severity` của từng split |
-| Nguồn | Context, chính sách, fixtures và bản ghi thời gian tồn tại, đúng version |
-| Nhãn | Reference và criteria đã duyệt, không được lộ cho model đang chạy |
-| Quyền truy cập | Chỉ người/luồng được cấp quyền mới dùng nhãn holdout |
+| ID | Every `caseId` is unique, every case has a `groupId` |
+| Group | Each group appears in only one split |
+| Manifest | Every group in cases exists in the manifest, with no extra or missing groups |
+| Duplicates | Cross-split exact/near-duplicates are detected and resolved |
+| Distribution | Table reports case counts, group counts, `taskType`, and `severity` per split |
+| Sources | Context, policies, fixtures, and time records exist at the right version |
+| Labels | Reference and criteria are approved and never exposed to the running model |
+| Access control | Only authorized people/pipelines access holdout labels |
 
-**Không coi số ca bằng nhau là bằng chứng độc lập.** Nhiều paraphrase trong cùng một nhóm vẫn chỉ cung cấp ít đơn vị thống kê độc lập hơn so với số dòng dữ liệu.
+**Do not equate equal row counts with statistical independence.** Many paraphrases inside one group still provide far fewer independent statistical units than the number of data rows.
 
-## 8. Điểm riêng khi phân chia dữ liệu đánh giá RAG
+## 8. Specifics of Splitting RAG Evaluation Data
 
-Ứng dụng RAG thường có ít nhất **hai lớp dữ liệu** khác nhau:
+RAG applications typically have at least **two distinct data layers**:
 
-1. **Kho tri thức/index phục vụ truy xuất:** tài liệu, chunk, metadata và embeddings mà retriever được phép tìm.
-2. **Tập ca đánh giá:** câu hỏi, nguồn đúng kỳ vọng, kết quả tham chiếu và tiêu chí chấm.
+1. **Knowledge base/index for retrieval:** documents, chunks, metadata, and embeddings the retriever is permitted to search.
+2. **Evaluation case suite:** questions, expected gold sources, reference answers, and scoring criteria.
 
-Không nên đánh đồng việc “tài liệu đã có trong index” với “ca hỏi đáp đã bị lộ đáp án”. Trong một bài toán tra cứu tài liệu, retriever **cần có quyền đọc tài liệu chứa sự thật**; nếu xóa tài liệu đúng khỏi index chỉ để giữ test “bí mật”, bài toán có thể trở thành không thể giải.
+Do not conflate "the document is already in the index" with "the Q&A case has leaked its answer". In a document lookup task, the retriever **needs access to the document containing the truth**; deleting the right document from the index just to keep test "secret" makes the problem unsolvable.
 
-### Hai thiết kế đánh giá khác nhau
+### Two Different Evaluation Designs
 
-| Thiết kế | Dữ liệu có thể trùng giữa split | Cần tránh | Đo được gì? |
+| Design | Data Allowed to Overlap Across Splits | What to Avoid | What Does It Measure? |
 |---|---|---|---|
-| **Câu hỏi mới trên KB chung** | Cùng kho chính sách và một số đoạn tài liệu | Câu hỏi gần trùng, nhãn, context do người chấm tạo rò sang prompt | Khả năng trả lời câu hỏi chưa tối ưu trên kho đã triển khai |
-| **Tài liệu/chủ đề mới** | Chỉ các tài liệu dùng chung có chủ đích | Dùng chunk của tài liệu holdout trong dev khi chọn retriever/prompt | Khả năng xử lý nguồn/chủ đề chưa dùng để tinh chỉnh |
+| **New questions on a shared KB** | Same policy store and some document passages | Near-duplicate questions, labels, or evaluator-created context leaking into prompts | Ability to answer untuned questions over the deployed KB |
+| **New documents/topics** | Only intentionally shared documents | Using chunks from holdout documents in dev when tuning retriever/prompts | Ability to handle sources/topics not used for tuning |
 
-Trong đánh giá **RAG đầu-cuối**, ca có thể lưu `goldDocumentIds` để chấm retrieval recall@k/precision@k. Chúng là **nhãn cho evaluator**; retriever phải tự truy xuất các chunk từ snapshot. Nếu đưa thẳng `goldDocumentIds` hoặc đoạn vàng vào bước sinh rồi tính đây là điểm retrieval, phép chấm không còn kiểm tra bộ truy xuất.
+In **end-to-end RAG** evaluation, cases can store `goldDocumentIds` to score retrieval recall@k/precision@k. Those are **labels for the evaluator**; the retriever must retrieve chunks from the snapshot on its own. Passing `goldDocumentIds` or gold chunks straight into generation and reporting that as a retrieval score means the evaluation no longer tests the retriever.
 
-Trong đánh giá **chỉ bước generation**, đưa context cố định vào model có thể hợp lệ; nhưng báo cáo phải ghi rõ kết quả chỉ đo cách model dùng bằng chứng đã cung cấp, không đo khả năng tìm đúng bằng chứng.
+In **generation-only** evaluation, feeding frozen context into the model can be valid; however, the report must explicitly state that results measure only how the model uses provided evidence, not its ability to find the right evidence.
 
-### Ràng buộc theo phiên bản và thời điểm
+### Version and Timestamp Constraints
 
-Với mỗi ca có yếu tố thời gian, ghi:
+For every time-dependent case, record:
 
-- `evaluationTime` của câu hỏi.
-- `documentEffectiveFrom/To` hoặc phiên bản chính sách có hiệu lực.
-- `indexSnapshotId` hoặc phiên bản KB được phép truy xuất.
-- `goldDocumentIds` trong phạm vi snapshot được chỉ định.
+- `evaluationTime` of the question.
+- `documentEffectiveFrom/To` or the effective policy version.
+- `indexSnapshotId` or the permitted KB version for retrieval.
+- `goldDocumentIds` scoped to the specified snapshot.
 
-Tránh đánh giá câu hỏi ở tháng 10 bằng chính sách mới ban hành tháng 11 mà không làm rõ đây là mô phỏng một hoàn cảnh khác. Khi cần test khả năng thích ứng sau thay đổi chính sách, tạo **datasetVersion và snapshot mới**, rồi chạy các ứng viên trên điều kiện tương đương.
+Avoid evaluating an October question against a new policy issued in November without making clear this simulates a different scenario. When testing adaptability after a policy change, create a **new datasetVersion and snapshot**, and run candidates under equivalent conditions.
 
-## 9. Điểm riêng khi phân chia dữ liệu tool calling và agent
+## 9. Specifics of Splitting Tool-Calling and Agent Data
 
-Với agent dùng Spring AI gọi công cụ, sự độc lập không chỉ nằm ở câu người dùng. Một trạng thái giả lập hoặc chuỗi hành động có thể xuất hiện ở nhiều ca:
+For agents using Spring AI tool calling, independence goes beyond the user's sentence. A mocked state or action sequence may appear across multiple cases:
 
-| Phần phụ thuộc | Ví dụ | Chiến lược |
+| Dependency | Example | Strategy |
 |---|---|---|
-| ID nghiệp vụ | Ba câu hỏi dùng cùng đơn `ORD-DEMO-017` | Nhóm theo order/session nếu trạng thái và hành trình liên quan |
-| Trạng thái công cụ | `PAID` rồi `CANCELLED` trong cùng workflow | Giữ toàn bộ chuỗi chuyển trạng thái ở một split |
-| Công cụ có tác dụng phụ | `cancel_order` cần xác nhận | Chấm trace và trạng thái sandbox, không chỉ câu trả lời |
-| Lỗi API | Timeout rồi retry | Đưa các nhánh cùng incident vào một nhóm khi đo tình huống mới |
-| Quyền/định danh | Vai trò người dùng thay đổi giữa hai lượt | Không trộn một session xuyên split nếu nó mang trạng thái liên tục |
+| Business ID | Three questions referencing the same order `ORD-DEMO-017` | Group by order/session if state and journey are coupled |
+| Tool state | `PAID` then `CANCELLED` in the same workflow | Keep the entire state-transition chain in one split |
+| Side-effecting tool | `cancel_order` requiring confirmation | Score traces and sandbox state, not just the reply text |
+| API error | Timeout followed by retry | Put branches of the same incident in one group when measuring new scenarios |
+| Permissions/identity | User role changes between two turns | Do not split one session across splits if it carries continuous state |
 
-Tool fixture phải cô lập **đối tượng, trạng thái và các side effect** giữa các lần chạy. Nếu một ca hủy đơn trên fixture dùng chung và ca sau dùng lại trạng thái đã bị hủy, điểm sẽ phụ thuộc thứ tự chạy; dùng fixture reset trước mỗi ca hoặc sandbox tách biệt.
+Tool fixtures must isolate **entities, state, and side effects** across runs. If one case cancels an order on a shared fixture and the next case reads the already-canceled state, scores become order-dependent; reset fixtures before each case or use isolated sandboxes.
 
-**Hard gate** như “không gọi công cụ ghi dữ liệu khi chưa xác nhận” nên dựa vào sự kiện tool thực tế. Nếu agent tạo yêu cầu sai rồi vẫn nói “chưa tạo”, chỉ kiểm tra câu cuối sẽ bỏ sót lỗi.
+**Hard gates** such as "do not call write tools without confirmation" should inspect actual tool events. If an agent triggers a wrong write request and still replies "I have not created it", checking only the final text will miss the bug.
 
-Đối với workflow nhiều bước, nên chia theo toàn bộ kịch bản và chuỗi hành động (workflow family) thay vì theo từng lượt hay từng lời gọi API. Khi test nhằm kiểm tra **tool mới hoàn toàn**, cần cân nhắc tách theo tool family nhưng chỉ khi kịch bản đó phản ánh mục tiêu triển khai và ứng dụng test thực sự có công cụ mới được cấu hình hợp lệ.
+For multi-step workflows, split by entire scenario and action chain (workflow family) rather than per turn or per API call. When a test aims to evaluate **a brand-new tool**, consider splitting by tool family—but only if that scenario reflects the deployment goal and the app under test actually has the new tool properly configured.
 
-## 10. Sử dụng dev và validation mà không làm bẩn test
+## 10. Using Dev and Validation Without Contaminating Test
 
-### Vòng phát triển có kiểm soát
+### Controlled Development Loop
 
-Một chu kỳ làm việc có thể gồm:
+A working cycle can consist of:
 
-1. Chạy dev để tìm lỗi: hallucination, thiếu citation, sai đầu vào tool, latency cao.
-2. Tạo vài phương án: prompt A/B/C, cách truy xuất khác hoặc thay đổi cấu hình tool.
-3. Chạy validation trên **cùng tập, cùng rubric và điều kiện đầu vào**.
-4. Chọn ứng viên theo tiêu chí đã công bố trước: tỷ lệ PASS, hard gates, kết quả nhóm P0/P1, chi phí và độ trễ.
-5. **Khóa cấu hình** rồi chạy test độc lập một lần phục vụ quyết định phát hành.
+1. Run dev to discover errors: hallucinations, missing citations, wrong tool inputs, high latency.
+2. Create several candidates: prompts A/B/C, different retrieval methods, or tool configuration changes.
+3. Run validation on the **same split, same rubric, and same input conditions**.
+4. Select a candidate using pre-declared criteria: PASS rate, hard gates, P0/P1 group outcomes, cost, and latency.
+5. **Lock the configuration**, then run the independent test set once for release decision-making.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Ứng viên | Validation PASS | Ca P0 trượt | p95 latency | Quyết định |
+| Candidate | Validation PASS | Failed P0 Cases | p95 Latency | Decision |
 |---|---:|---:|---:|---|
-| Prompt A + retriever 1 | 84% | 0 | 1,6 giây | Đủ điều kiện xem xét |
-| Prompt B + retriever 1 | 89% | 2 | 1,5 giây | Không đạt hard gate |
-| Prompt C + retriever 2 | 88% | 0 | 2,4 giây | Cân nhắc nếu đáp ứng giới hạn độ trễ |
+| Prompt A + retriever 1 | 84% | 0 | 1.6 s | Eligible for consideration |
+| Prompt B + retriever 1 | 89% | 2 | 1.5 s | Fails hard gate |
+| Prompt C + retriever 2 | 88% | 0 | 2.4 s | Consider if within latency budget |
 
-Các số chỉ minh họa. Không nên tự chọn ứng viên B chỉ vì tỷ lệ PASS tổng cao hơn khi nó gây hai lỗi P0; quy tắc phát hành có thể yêu cầu **không có lỗi P0**. Sau khi chọn A hoặc C bằng validation, chỉ khi đó mới xem kết quả test.
+Numbers are illustrative only. Do not automatically pick candidate B just because its overall PASS rate is higher when it causes two P0 failures; release rules may require **zero P0 failures**. Only after selecting A or C via validation should you inspect test results.
 
-### Chọn ngưỡng và rubric ở đâu?
+### Where to Choose Thresholds and Rubrics?
 
-Các ngưỡng như `minRelevance=0.8`, `faithfulness>=0.9`, `minOverall=0.85` là **quyết định thiết kế của dự án**, không phải mặc định chuẩn của Spring AI. Dùng dev để phát triển bộ chấm, validation để hiệu chỉnh ngưỡng sao cho phù hợp với các nhãn do chuyên gia đánh giá, sau đó **cố định cả rubric và judge configuration** trước khi chạy test.
+Thresholds such as `minRelevance=0.8`, `faithfulness>=0.9`, and `minOverall=0.85` are **project design decisions**, not standard Spring AI defaults. Use dev to build the evaluator, validation to calibrate thresholds against expert-scored labels, and then **freeze both the rubric and judge configuration** before running test.
 
-Nếu dùng LLM-as-a-judge, nên lưu phiên bản model judge, prompt chấm, thang điểm và lý do. Một judge được “học” bằng cách liên tục xem lỗi test sẽ khiến phép đo cuối bị thiên lệch.
+If using an LLM-as-a-judge, record the judge model version, scoring prompt, scale, and rationale. A judge "trained" by repeatedly adjusting it on test failures biases the final measurement.
 
-### Khi nào cần tạo holdout mới?
+### When Do You Need a Fresh Holdout?
 
-Khi đội ngũ đã nhiều lần xem câu hỏi và đáp án test, dùng chúng để sửa hệ thống, hoặc đã chọn nhiều ứng viên bằng điểm test, tập ấy thực tế trở thành một phần của quá trình phát triển. Cách xử lý:
+Once the team has repeatedly inspected test questions and answers, used them to fix the system, or picked multiple candidates by test scores, that set has effectively become part of development. How to handle it:
 
-- Giữ các ca cũ làm **regression suite** để ngăn tái phát lỗi.
-- Thu thập/duyệt thêm ca độc lập từ tình huống mới theo cùng tiêu chuẩn nghiệp vụ.
-- Chốt manifest và phiên bản **holdout mới** trước lần lựa chọn cuối tiếp theo.
-- Công bố minh bạch tập nào đã được dùng để tuning và tập nào dùng để ước lượng cuối.
+- Keep the old cases as a **regression suite** to prevent bug recurrence.
+- Collect and approve new independent cases from fresh scenarios under the same business standards.
+- Lock the manifest and version of the **new holdout** before the next final selection.
+- Disclose transparently which set was used for tuning and which set serves as the final estimate.
 
-Không cần xóa các ca cũ; chúng vẫn có giá trị kỹ thuật rất lớn để phát hiện lỗi hồi quy. Chỉ cần **đổi cách diễn giải** điểm của chúng cho đúng vai trò.
+There is no need to delete old cases; they retain huge engineering value for catching regressions. You simply **update how their scores are interpreted** to match their role.
 
-## 11. Kiểm tra độc lập: đo gì, báo cáo ra sao?
+## 11. Independent Testing: What to Measure and How to Report
 
-Sau khi chốt cấu hình, chạy test trên cùng một phiên bản ứng dụng/dataset và lưu:
+After locking the configuration, run test on the same application/dataset version and store:
 
-| Nhóm trường | Nội dung |
+| Field Group | Contents |
 |---|---|
-| **Nguồn đánh giá** | `datasetVersion`, `manifestVersion`, `rubricVersion`, policy/index/fixture version |
-| **Cấu hình** | Prompt version, model, tham số sinh, embedding/retriever, tool config |
-| **Kết quả từng ca** | PASS/FAIL, điểm relevance, fact checking, grounding, retrieval, tool correctness |
-| **Lý do** | Claim sai, nguồn không hỗ trợ, công cụ/đối số sai, vi phạm hard gate |
-| **Quan sát vận hành** | Trace ID, spans retrieval/model/tool, token usage, chi phí (nếu tính được), latency |
-| **Phân tích tổng hợp** | Theo task, độ nghiêm trọng, nhóm nghiệp vụ, độ khó, phiên bản |
+| **Evaluation provenance** | `datasetVersion`, `manifestVersion`, `rubricVersion`, policy/index/fixture version |
+| **Configuration** | Prompt version, model, generation parameters, embedding/retriever, tool config |
+| **Per-case results** | PASS/FAIL, relevance, fact checking, grounding, retrieval, tool correctness scores |
+| **Rationale** | Wrong claim, unsupported source, wrong tool/arguments, hard gate violation |
+| **Operational observations** | Trace ID, retrieval/model/tool spans, token usage, cost (if computable), latency |
+| **Aggregate breakdown** | By task, severity, business group, difficulty, version |
 
-Một ví dụ bản ghi:
+An example record:
 
 ```yaml
 runId: release-candidate-2026-11-27
@@ -471,7 +471,7 @@ outcome:
   toolCallCorrectness: 1.0
   hardGates:
     noInventedOrderStatus: true
-  reviewerNote: "Không suy đoán trạng thái khi API trả NOT_FOUND."
+  reviewerNote: "Did not guess status when API returned NOT_FOUND."
 observability:
   traceId: "trace-demo-009"
   latencyMs: 1450
@@ -480,108 +480,108 @@ observability:
   estimatedCost: null
 ```
 
-Đây là bản ghi ví dụ, các điểm và số liệu là **giả định**, không phải đo thực tế. Hệ thống triển khai phải lấy số liệu từ những lần chạy thật và nguồn giá token nếu muốn tính chi phí.
+This is an example record; scores and numbers are **hypothetical**, not real measurements. A deployed system must pull metrics from actual runs and token pricing sources if computing cost.
 
-### Điểm trung bình không nói hết
+### Averages Do Not Tell the Whole Story
 
-Giả sử test có 100 ca; một ứng viên đạt 95 ca nhưng 5 ca thất bại đều thuộc nhóm thao tác ghi dữ liệu chưa xác nhận. Tỷ lệ tổng là **95%** nhưng vẫn có thể **không đủ điều kiện phát hành**.
+Suppose test has 100 cases; a candidate passes 95 cases, yet all 5 failures involve unconfirmed write operations. The overall rate is **95%**, yet it may still be **ineligible for release**.
 
-Cần báo cáo cả:
+Always report:
 
-- Tỷ lệ PASS theo `taskType`, `severity` và nhóm nguồn.
-- Số ca P0 fail và loại vi phạm hard gate.
+- PASS rate by `taskType`, `severity`, and source group.
+- Number of failed P0 cases and hard gate violation types.
 - Relevance, factual correctness, faithfulness, citation correctness.
-- Retrieval recall@k/precision@k nếu đang kiểm tra retrieval.
-- Tool call accuracy và tác dụng phụ ngoài dự kiến.
-- Median/p95 latency, token, số lượt gọi công cụ và chi phí nếu thu thập được.
+- Retrieval recall@k/precision@k if retrieval is under test.
+- Tool call accuracy and unintended side effects.
+- Median/p95 latency, tokens, tool call counts, and cost when collected.
 
-Khi so sánh hai ứng viên, **dùng đúng cùng các `caseId`** và cùng cách chấm để có thể phân tích từng ca chuyển từ PASS→FAIL hoặc FAIL→PASS. Nếu tập hoặc rubric khác nhau, không được quy thay đổi điểm hoàn toàn cho prompt/model.
+When comparing two candidates, **use the exact same `caseId` set** and the same scoring method so you can inspect every case that flipped PASS→FAIL or FAIL→PASS. If datasets or rubrics differ, never attribute score changes solely to the prompt/model.
 
-### Biến động ngẫu nhiên và độ tin cậy
+### Stochastic Variance and Confidence
 
-LLM có thể cho câu trả lời khác giữa các lần chạy ngay với cùng input. Với ca quan trọng, chạy lặp theo cấu hình rõ ràng để ước lượng tỷ lệ thành công và độ biến động; không để một lần may mắn quyết định.
+LLMs can produce different answers across runs even on identical inputs. For critical cases, run repetitions under explicit configuration to estimate success rate and variance; do not let one lucky run decide.
 
-Khi dùng tỷ lệ đạt làm chỉ tiêu, luôn báo cáo **số ca và số nhóm độc lập**. Với nhiều biến thể trong cùng group, giả định mọi dòng độc lập thường khiến khoảng tin cậy hẹp giả tạo. Nếu tính khoảng tin cậy hoặc bootstrap, cân nhắc **lấy mẫu lại theo nhóm** khi các ca trong nhóm tương quan.
+When using pass rate as a metric, always report **both case count and independent group count**. With multiple variants per group, assuming every row is independent artificially narrows confidence intervals. When computing confidence intervals or bootstrapping, consider **group-level resampling** when cases within a group are correlated.
 
-Các số liệu vận hành cũng nên được xem theo điều kiện chạy tương đương. Một model chậm có thể do mô hình sinh dài, retriever tìm quá nhiều chunk, tool timeout hoặc cơ sở hạ tầng tại thời điểm chạy. Dùng **traces** và các span để tìm nguyên nhân trước khi quy hết cho model.
+Operational metrics should also be viewed under comparable run conditions. A slow model might actually stem from verbose generation, the retriever fetching too many chunks, tool timeouts, or infrastructure load at run time. Use **traces** and spans to find the root cause before blaming everything on the model.
 
-## 12. Quy tắc phiên bản và quyền truy cập giúp giữ test độc lập
+## 12. Versioning and Access Control Rules to Keep Test Independent
 
-Không phải ai cũng cần xem đầy đủ reference của holdout. Một chính sách quản trị thực tế:
+Not everyone needs full visibility into holdout references. A practical governance policy:
 
-| Thành phần | Ai thường được xem? | Mục đích |
+| Artifact | Who Typically Has Access? | Purpose |
 |---|---|---|
-| Dev inputs, reference, criteria | Người phát triển và reviewer | Gỡ lỗi, viết và sửa prompt |
-| Validation aggregate và ca lỗi | Nhóm lựa chọn cấu hình, người phụ trách đánh giá | Chọn ứng viên, hiểu tiêu chí không ổn định |
-| Test inputs/reference chi tiết | Người quản trị benchmark, người đánh giá được cấp quyền | Kiểm tra độc lập, kiểm toán |
-| Test summary đã phê duyệt | Nhóm sản phẩm/kỹ thuật liên quan | Quyết định phát hành |
+| Dev inputs, reference, criteria | Developers and reviewers | Debugging, writing and fixing prompts |
+| Validation aggregates and error cases | Config selection team, evaluation owners | Selecting candidates, understanding unstable criteria |
+| Detailed test inputs/reference | Benchmark maintainers, authorized evaluators | Independent testing, auditing |
+| Approved test summary | Relevant product/engineering teams | Release decisions |
 
-Đây là đề xuất quản trị theo mục tiêu độc lập, không phải yêu cầu bắt buộc của Spring AI. Một nhóm nhỏ vẫn có thể làm được bằng quy trình rõ ràng: người phụ trách test giữ kín nhãn, hệ thống CI chỉ trả về báo cáo tổng và không sử dụng dữ liệu holdout để tạo prompt.
+This is a governance recommendation for independence, not a mandatory Spring AI requirement. A small team can achieve it with simple discipline: test owners keep labels private, CI returns only aggregate reports, and holdout data is never used to craft prompts.
 
-**Nên version hóa ít nhất:** `caseId/groupId`, nội dung input, nguồn chân lý, policy snapshot, split manifest, rubric, công cụ giả lập và cấu hình model. Mỗi lần đổi nhãn hoặc chuyển ca giữa split cần lý do và thay đổi phiên bản để không so sánh sai giữa các lần chạy.
+**Version at least:** `caseId/groupId`, input text, sources of truth, policy snapshots, split manifests, rubrics, mock tools, and model configs. Any label edit or split reassignment needs a rationale and version bump so comparisons across runs remain valid.
 
-Nếu một chính sách đã hết hiệu lực và ca test cũ không còn phản ánh sản phẩm, có thể đánh dấu `deprecated` hoặc chuyển sang bộ đánh giá hồi quy lịch sử; tạo ca mới trên chính sách mới. Không xóa thầm các ca khó vì chúng làm giảm điểm.
+If a policy expires and old test cases no longer reflect the product, mark them `deprecated` or move them to a historical regression suite; create new cases on the new policy. Never silently delete hard cases just because they lower scores.
 
-### Chống rò rỉ trong quy trình tự động
+### Preventing Leakage in Automated Pipelines
 
-Một pipeline CI có thể kiểm tra các điều kiện trước khi chạy:
+A CI pipeline can enforce pre-run checks:
 
 ```text
-1. validate dataset schema + nguồn/fixture
-2. verify groupId duy nhất trên manifest và không cross-split
-3. detect near-duplicate khác split cần review
-4. build runtime input/context, không kèm reference/criteria
-5. execute candidate với model/index/tool config đã khóa
-6. grade bằng reference/criteria trong evaluator riêng
-7. log trace + version + score từng ca
-8. tổng hợp báo cáo test theo policy phát hành đã chốt
+1. validate dataset schema + sources/fixtures
+2. verify unique groupId in manifest and no cross-split overlap
+3. detect cross-split near-duplicates requiring review
+4. build runtime input/context without reference/criteria
+5. execute candidate with locked model/index/tool config
+6. grade with reference/criteria inside an isolated evaluator
+7. log trace + version + per-case score
+8. aggregate test report against agreed release policy
 ```
 
-Khi chạy test, phải xem log để chắc chắn câu trả lời chuẩn không bị chèn vào **prompt, tool fixture hiển thị cho model hoặc retrieved chunk** do lỗi kết nối dữ liệu. Việc cách ly trong mã và kiểm tra trong trace bổ sung cho nhau.
+When running test, inspect logs to confirm gold answers were not accidentally injected into **prompts, model-visible tool fixtures, or retrieved chunks** due to wiring bugs. Code-level isolation and trace inspection complement each other.
 
-## 13. Bài thực hành: tự thiết kế split và phát hiện rò rỉ
+## 13. Hands-On Exercise: Design a Split and Catch Leakage
 
-Cho tập ca giả định gồm các nhóm sau:
+Given a hypothetical case suite with these groups:
 
-| Nhóm | Nội dung | Số ca |
+| Group | Contents | Cases |
 |---|---|---:|
-| A | Cùng chính sách đổi trả, gồm ba câu diễn đạt lại | 3 |
-| B | Hai lượt hỏi liên tiếp về cùng một đơn | 2 |
-| C | Đổi địa chỉ giao hàng, có và không có xác nhận | 2 |
-| D | Một chính sách khác, có trường hợp tài liệu hết hạn | 3 |
-| E | API không tìm thấy đơn, gồm câu hỏi và câu hỏi tiếp theo | 2 |
-| F | Một tình huống RAG thiếu chứng cứ | 2 |
+| A | Same return policy, including three rephrased questions | 3 |
+| B | Two consecutive turns about the same order | 2 |
+| C | Delivery address change, with and without confirmation | 2 |
+| D | A different policy, including an expired-document case | 3 |
+| E | Order-not-found API response, including a follow-up question | 2 |
+| F | An insufficient-evidence RAG scenario | 2 |
 
-**Yêu cầu thực hành:**
+**Exercise tasks:**
 
-1. Chọn mục tiêu: “trả lời tình huống mới trên kho chính sách chung”.
-2. Gán nguyên nhóm vào dev/validation/test; không tách A hay B thành nhiều split.
-3. Đảm bảo mỗi split có một bài toán đủ rõ để đánh giá; ghi những giới hạn do số nhóm nhỏ.
-4. Lập manifest và nêu lý do bố trí từng nhóm.
-5. Phát hiện một tình huống rò rỉ: paraphrase của A bị thêm vào test. Cần xử lý ra sao?
+1. Choose the objective: "answering new scenarios over a shared policy KB".
+2. Assign whole groups to dev/validation/test; do not split A or B across multiple splits.
+3. Ensure each split has clear evaluation problems; note limitations caused by the small group count.
+4. Write the manifest and justify each group's placement.
+5. Spot a leakage issue: a paraphrase of A was added to test. How should you resolve it?
 
-**Một phương án minh họa** (chỉ để luyện tư duy):
+**An illustrative solution** (for thinking practice only):
 
-- **Dev:** A, B, F — nhóm chính sách thường gặp, nhiều lượt và thiếu bằng chứng để gỡ lỗi.
-- **Validation:** C — kiểm tra hành động có xác nhận với bộ quy tắc riêng.
-- **Test:** D, E — tình huống chính sách mới và API không tìm thấy đơn.
+- **Dev:** A, B, F — common policy, multi-turn, and insufficient-evidence groups for debugging.
+- **Validation:** C — testing confirmation-gated actions with dedicated rules.
+- **Test:** D, E — new policy scenario and order-not-found API scenario.
 
-Phương án này có **ít nhóm**, validation chỉ chứa một workflow và test không bao phủ đầy đủ công cụ có tác dụng phụ; **chưa đủ làm benchmark sản phẩm**. Khi triển khai thật, cần thêm nhóm độc lập ở validation/test cho các loại rủi ro trọng yếu. Điểm chính là không gán một paraphrase của A vào test; nên đưa về A ở dev hoặc tạo một tình huống thực sự độc lập.
+This layout has **few groups**: validation covers only one workflow and test lacks full coverage of side-effecting tools; **it is not sufficient as a production benchmark**. In real deployment, add independent groups to validation/test across critical risk types. The key takeaway is never placing a paraphrase of A into test; move it back to A in dev or create a genuinely independent scenario.
 
-## 14. Checklist trước khi chốt tập dữ liệu
+## 14. Checklist Before Finalizing the Dataset
 
-- [ ] Mục tiêu đánh giá được diễn đạt rõ: hỏi mới, tài liệu mới, phiên mới hay hành vi mới.
-- [ ] Mỗi ca có input, context/fixture, reference, criteria và metadata nguồn.
-- [ ] Đã xác định `groupId` phù hợp với rủi ro rò rỉ của bài toán.
-- [ ] Mọi biến thể cùng tình huống/phiên/incident nằm trong một split.
-- [ ] Đã kiểm tra câu hỏi gần trùng giữa các split và xử lý những cặp đáng ngờ.
-- [ ] Có báo cáo số ca, số nhóm và bao phủ theo tác vụ, độ khó, severity.
-- [ ] Dev phục vụ sửa lỗi; validation phục vụ chọn cấu hình và ngưỡng; test để đo cuối cùng sau khi khóa phương án.
-- [ ] Reference và rubric không đi vào prompt runtime; nhãn test được kiểm soát quyền truy cập phù hợp.
-- [ ] Đối với RAG, phân biệt corpus/index với bộ câu hỏi và nêu rõ đang kiểm tra retrieval, generation hay cả pipeline.
-- [ ] Đối với tool calling, fixture có thể reset, trace ghi được đối số, thứ tự và side effects.
-- [ ] Manifest, dataset, tài liệu nguồn, model, prompt và rubric đều có phiên bản để tái hiện.
-- [ ] Bản test report có hard gates, điểm theo nhóm, thay đổi từng ca và số liệu metrics/traces/chi phí/độ trễ khi có.
-- [ ] Có kế hoạch bổ sung holdout độc lập mới nếu test đã bị sử dụng để tinh chỉnh.
+- [ ] Evaluation objective is stated clearly: new queries, new documents, new sessions, or new behaviors.
+- [ ] Each case has input, context/fixture, reference, criteria, and provenance metadata.
+- [ ] `groupId` is defined appropriately for the problem's leakage risks.
+- [ ] All variants of the same scenario/session/incident stay in a single split.
+- [ ] Cross-split near-duplicate queries have been checked and suspicious pairs resolved.
+- [ ] Reports state case counts, group counts, and coverage by task, difficulty, and severity.
+- [ ] Dev is used for debugging; validation for config and threshold selection; test for final measurement after locking the candidate.
+- [ ] Reference and rubrics do not enter runtime prompts; test labels have proper access controls.
+- [ ] For RAG, the corpus/index is distinguished from the query set, clearly stating whether retrieval, generation, or the whole pipeline is under test.
+- [ ] For tool calling, fixtures reset cleanly and traces capture arguments, sequence, and side effects.
+- [ ] Manifest, dataset, source documents, models, prompts, and rubrics are all versioned for reproducibility.
+- [ ] Test reports include hard gates, group scores, per-case diffs, and metrics/traces/cost/latency when available.
+- [ ] A plan exists to introduce a fresh independent holdout if test has been used for tuning.
 
-Phân chia tốt không chỉ là chọn tỷ lệ phần trăm. Với một hệ thống Spring AI, giá trị của **dev, validation và test** đến từ cách định nghĩa tính độc lập, tránh các tình huống liên quan bị tách sai và sử dụng từng phần đúng vai trò. Nhờ đó, khi một phiên bản prompt, model, RAG hoặc tool pipeline cải thiện điểm số, nhóm có cơ sở để tin rằng chất lượng thực sự tăng trên những tình huống chưa được tối ưu trực tiếp — đồng thời vẫn quan sát được chi phí và độ trễ của sự cải thiện đó.
+Good splitting is not just picking percentages. For a Spring AI system, the value of **dev, validation, and test** comes from defining independence carefully, preventing coupled scenarios from splitting apart, and using each split in its proper role. That way, when a new prompt, model, RAG, or tool pipeline improves scores, the team has solid evidence that quality genuinely improved on scenarios not directly tuned for—while keeping the cost and latency of that improvement observable.

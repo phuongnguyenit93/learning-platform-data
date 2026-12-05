@@ -1,34 +1,34 @@
-# Gửi JSON có phiên bản schema và nhận từ ứng dụng khác
+# Sending Versioned JSON and Consuming from Another Application
 
-Trong hệ thống bất đồng bộ, một service Java không thể giả định rằng mọi consumer đều dùng **cùng phiên bản code, cùng class Java hoặc cùng thời điểm triển khai**. Ứng dụng bán hàng có thể đã phát sự kiện `OrderPlaced` phiên bản 2, trong khi ứng dụng lập hóa đơn vẫn đang đọc các message phiên bản 1 nằm trong RabbitMQ. Nếu producer đổi tên trường, đổi đơn vị tiền hoặc dựa vào tên class trong header `__TypeId__`, việc deserialization có thể thất bại dù kết nối, exchange, queue và binding đều đúng.
+In an asynchronous system, a Java service cannot assume that every consumer runs **the same code version, the same Java classes, or deploys at the same time**. The orders application may already emit `OrderPlaced` version 2 while the billing application is still reading version 1 messages sitting in RabbitMQ. If the producer renames a field, changes currency units, or relies on class names in the `__TypeId__` header, deserialization can fail even though the connection, exchange, queue, and binding are all configured properly.
 
-Bài **thực hành tổng hợp** thuộc module **SPRING_AMQP**: xây dựng **hai ứng dụng Spring Boot độc lập**, dùng `RabbitTemplate` gửi **JSON UTF-8 có `schemaVersion`**, RabbitMQ direct exchange định tuyến, và `@RabbitListener` của ứng dụng khác nhận, kiểm tra, xử lý, ghi nhận kết quả. Chúng ta sẽ quan sát đường thành công, thay đổi schema tương thích, gửi message không hỗ trợ, kiểm tra dead-letter queue (DLQ), rồi bổ sung publisher confirms, idempotency và bài kiểm thử hợp đồng.
+This **hands-on practice** lesson belongs to the **SPRING_AMQP** module: build **two independent Spring Boot applications**, use `RabbitTemplate` to send **UTF-8 JSON with `schemaVersion`**, route via a RabbitMQ direct exchange, and have another application's `@RabbitListener` receive, validate, process, and record the outcome. We will observe the happy path, a compatible schema evolution, an unsupported message, inspect the dead-letter queue (DLQ), and add publisher confirms, idempotency, and contract tests.
 
-**Đầu ra phải chứng minh được:** hai tiến trình Spring Boot chạy riêng, không chia sẻ class DTO tại runtime, vẫn trao đổi một JSON contract chung và consumer biết rõ nó đã xử lý phiên bản nào.
+**Demonstrable outcome:** two separate Spring Boot processes, sharing no runtime DTO classes, still exchange a shared JSON contract and the consumer knows precisely which version it processed.
 
-## 1. Kết quả học tập và tiêu chí nghiệm thu
+## 1. Learning Outcomes and Acceptance Criteria
 
-Sau bài thực hành, bạn có thể:
+After this lab, you can:
 
-1. Thiết kế **envelope sự kiện có phiên bản schema** độc lập với tên package/class Java.
-2. Khởi chạy RabbitMQ cục bộ, khai báo exchange, queue, binding, dead-letter exchange và DLQ.
-3. Xây ứng dụng **`orders-producer`** gửi JSON qua `RabbitTemplate` với `contentType=application/json`, `messageId` và publish confirm.
-4. Xây ứng dụng **`billing-consumer`** nhận raw `Message` qua `@RabbitListener`, parse JSON, kiểm tra `eventType`/`schemaVersion`, xử lý v1/v2.
-5. Phân biệt **JSON/contract hợp lệ**, **message không hỗ trợ**, **lỗi nghiệp vụ tạm thời** và **lỗi giao nhận**.
-6. Kiểm chứng message được route từ ứng dụng A sang ứng dụng B, không phải một method call trong cùng JVM.
-7. Nêu cách tránh mất/lặp xử lý khi retry, DLQ, consumer redelivery hoặc rollout producer/consumer lệch phiên bản.
+1. Design a **schema-versioned event envelope** independent of Java package/class names.
+2. Start local RabbitMQ and declare exchanges, queues, bindings, a dead-letter exchange, and a DLQ.
+3. Build the **`orders-producer`** app sending JSON via `RabbitTemplate` with `contentType=application/json`, `messageId`, and publisher confirms.
+4. Build the **`billing-consumer`** app receiving raw `Message` via `@RabbitListener`, parsing JSON, validating `eventType`/`schemaVersion`, and handling v1/v2.
+5. Distinguish **valid JSON/contract**, **unsupported message**, **transient business error**, and **delivery failure**.
+6. Verify a message routed from application A to application B rather than an in-JVM method call.
+7. Explain how to prevent message loss or duplicate processing during retries, DLQ handling, consumer redelivery, or staggered producer/consumer rollouts.
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required Evidence |
 | --- | --- |
-| Producer và consumer độc lập | Hai ứng dụng/tiến trình, hai port HTTP, hai package/source riêng |
-| JSON có schema version | Body chứa `eventType`, `schemaVersion`, `eventId`, `occurredAt`, `payload` |
-| Version 1 được hiểu | Consumer ghi nhận payload v1 và kết quả tra cứu theo `eventId` |
-| Version 2 được hiểu | Consumer ghi nhận thêm `customerTier` mà không làm hỏng v1 |
-| Unsupported schema được kiểm soát | Message bị reject không requeue nóng; đi tới DLQ khi cấu hình đúng |
-| Định tuyến rõ ràng | Exchange/binding/queue tồn tại; producer confirms/returns hoạt động |
-| Có kiểm chứng end-to-end | Không chỉ nhìn thấy producer `send()` trả về mà còn tra kết quả ở consumer |
+| Independent producer and consumer | Two applications/processes, two HTTP ports, two separate packages/sources |
+| Versioned JSON | Body contains `eventType`, `schemaVersion`, `eventId`, `occurredAt`, `payload` |
+| Version 1 understood | Consumer records v1 payload and lookup result by `eventId` |
+| Version 2 understood | Consumer also records `customerTier` without breaking v1 |
+| Unsupported schema controlled | Message is rejected without hot requeue; routed to DLQ when properly configured |
+| Clear routing | Exchange/binding/queue exist; producer confirms/returns work |
+| End-to-end verification | Not just seeing `send()` return, but querying the outcome on the consumer |
 
-## 2. Kiến trúc hai ứng dụng độc lập
+## 2. Two-Application Architecture
 
 ```mermaid
 flowchart LR
@@ -42,31 +42,31 @@ flowchart LR
     U -->|"GET /billing/orders/{eventId}"| C
 ```
 
-**Quy ước topology trong phòng lab:**
+**Lab Topology Conventions:**
 
-| Thành phần | Tên | Vai trò |
+| Component | Name | Role |
 | --- | --- | --- |
-| Exchange chính | `lab.orders.events` | Direct exchange, durable |
-| Routing key | `order.placed` | Sự kiện order được xác nhận |
-| Queue chính | `lab.billing.order-placed` | Durable queue do Billing sở hữu |
-| Dead-letter exchange | `lab.billing.dlx` | Nhận message bị reject với `requeue=false` |
-| Dead-letter routing key | `order.placed.invalid` | Phân biệt tuyến lỗi |
-| Dead-letter queue | `lab.billing.order-placed.dlq` | Nơi giữ message không xử lý được |
-| Producer API | `localhost:8081` | Gửi sự kiện thử |
-| Consumer query API | `localhost:8082` | Quan sát business outcome |
+| Main exchange | `lab.orders.events` | Direct exchange, durable |
+| Routing key | `order.placed` | Order placed event |
+| Main queue | `lab.billing.order-placed` | Durable queue owned by Billing |
+| Dead-letter exchange | `lab.billing.dlx` | Receives messages rejected with `requeue=false` |
+| Dead-letter routing key | `order.placed.invalid` | Separates error route |
+| Dead-letter queue | `lab.billing.order-placed.dlq` | Holds unprocessable messages |
+| Producer API | `localhost:8081` | Sends test events |
+| Consumer query API | `localhost:8082` | Observes business outcome |
 
-**Phạm vi:** AMQP **0-9-1** với `spring-boot-starter-amqp`, `RabbitTemplate` và container `@RabbitListener` truyền thống. Không nhầm với nhánh RabbitMQ AMQP 1.0 `RabbitAmqpTemplate` hoặc native Stream protocol.
+**Scope:** AMQP **0-9-1** with `spring-boot-starter-amqp`, `RabbitTemplate`, and traditional `@RabbitListener` containers. Do not confuse with the RabbitMQ AMQP 1.0 `RabbitAmqpTemplate` branch or native Stream protocol.
 
-Topology thuộc **ứng dụng Billing**, vì nó sở hữu queue nhận sự kiện; Orders chỉ biết exchange và routing key theo hợp đồng. Trong production, có thể chuyển quyền khai báo topology sang IaC/operator, nhưng cần thống nhất ownership.
+The topology belongs to **Billing**, because it owns the receiving queue; Orders only knows the exchange and routing key per the contract. In production, topology declaration can be delegated to IaC/operators, provided ownership is agreed upon.
 
-## 3. Hợp đồng JSON: version nằm trong body, không nằm trong tên class
+## 3. JSON Contract: Version Lives in the Body, Not the Class Name
 
-Hợp đồng sự kiện `OrderPlaced` có hai phần:
+The `OrderPlaced` event contract has two parts:
 
-- **Envelope:** metadata đủ để định tuyến về mặt logic, truy vết, định danh và chọn phiên bản.
-- **Payload:** dữ liệu nghiệp vụ của phiên bản đó.
+- **Envelope:** metadata sufficient for logical routing, tracing, identification, and version selection.
+- **Payload:** business data for that version.
 
-### 3.1. Phiên bản v1
+### 3.1. Version v1
 
 ```json
 {
@@ -82,9 +82,9 @@ Hợp đồng sự kiện `OrderPlaced` có hai phần:
 }
 ```
 
-Ở đây, `totalMinor` là số nguyên đơn vị nhỏ nhất theo currency/contract đã thống nhất. **Không dùng `double` cho số tiền**: trong Java, cân nhắc `long`, `BigDecimal` và quy tắc scale/rounding được hợp đồng định nghĩa. Với VND, ví dụ hiểu `259900` là 259.900 VND; với đơn vị tiền có phần thập phân, hai bên phải cùng hiểu quy tắc minor units.
+Here, `totalMinor` is an integer in the smallest currency unit per the agreed contract. **Do not use `double` for monetary amounts**: in Java, consider `long`, `BigDecimal`, and explicit scale/rounding rules defined by the contract. For VND, `259900` means 259,900 VND; for currencies with decimal subdivisions, both sides must agree on the minor-unit convention.
 
-### 3.2. Phiên bản v2: thay đổi cộng thêm
+### 3.2. Version v2: Additive Change
 
 ```json
 {
@@ -101,33 +101,33 @@ Hợp đồng sự kiện `OrderPlaced` có hai phần:
 }
 ```
 
-**Điều được giữ nguyên:** `eventType`, kiểu dữ liệu của `orderId`, `totalMinor`, `currency`, ý nghĩa `eventId` và đơn vị tiền. **Điều được bổ sung:** `customerTier`. Consumer v2 trong bài sẽ hỗ trợ cả v1 (tự gán tier `STANDARD`) lẫn v2 (đọc tier), cho phép deploy consumer trước producer.
+**Preserved:** `eventType`, types of `orderId`, `totalMinor`, `currency`, meaning of `eventId`, and currency unit. **Added:** `customerTier`. The v2 consumer in this lesson supports both v1 (defaulting tier to `STANDARD`) and v2 (reading tier), allowing the consumer to deploy before the producer.
 
-**Tại sao không dùng `__TypeId__=com.shop.orders.dto.OrderPlaced` làm contract?** Vì Billing không nhất thiết có class đó, có thể viết bằng Python/Go và có vòng đời triển khai khác. Tên class Java là chi tiết kỹ thuật nội bộ, **không phải định danh schema liên dịch vụ**.
+**Why not use `__TypeId__=com.shop.orders.dto.OrderPlaced` as the contract?** Billing does not necessarily have that class, might be written in Python/Go, and has a different deployment lifecycle. A Java class name is an internal implementation detail, **not a cross-service schema identifier**.
 
-### 3.3. Hợp đồng cho từng trường
+### 3.3. Per-Field Contract
 
-| Trường | Kiểu JSON | Bắt buộc | Quy tắc |
+| Field | JSON Type | Required | Rule |
 | --- | --- | --- | --- |
-| `eventType` | String | Có | Bằng `OrderPlaced` |
-| `schemaVersion` | Integer | Có | Chỉ 1 hoặc 2 trong consumer phiên bản hiện tại |
-| `eventId` | String | Có | ID duy nhất cho **một event nghiệp vụ**, không đổi khi retry |
-| `occurredAt` | String | Có | ISO-8601 UTC, ví dụ `2026-11-26T02:00:00Z` |
-| `payload.orderId` | String | Có | ID đơn hàng không rỗng |
-| `payload.totalMinor` | Integer | Có | Số nguyên dương, thống nhất quy tắc currency |
-| `payload.currency` | String | Có | Mã currency có ba ký tự in hoa |
-| `payload.customerTier` | String | V2 có; V1 không có | Giá trị demo `STANDARD`/`GOLD`; production cần enum/policy |
+| `eventType` | String | Yes | Equals `OrderPlaced` |
+| `schemaVersion` | Integer | Yes | Only 1 or 2 in the current consumer version |
+| `eventId` | String | Yes | Unique ID for **one business event**, unchanged on retry |
+| `occurredAt` | String | Yes | ISO-8601 UTC, e.g. `2026-11-26T02:00:00Z` |
+| `payload.orderId` | String | Yes | Non-blank order ID |
+| `payload.totalMinor` | Integer | Yes | Positive integer following the currency unit rule |
+| `payload.currency` | String | Yes | Three-letter uppercase currency code |
+| `payload.customerTier` | String | Yes in V2; absent in V1 | Demo values `STANDARD`/`GOLD`; production needs enum/policy |
 
-Phiên bản là **một phần của body mà mọi consumer nhìn thấy**. Có thể thêm header `schema-id` cho tracing/schema registry khi hệ thống yêu cầu, nhưng phải tránh **hai nguồn sự thật**: nếu header nói v1 mà body nói v2, consumer phải reject hoặc áp dụng quy tắc lỗi rõ ràng, không đoán.
+The version is **part of the body visible to every consumer**. A `schema-id` header can be added for tracing/schema registry if required, but avoid **two sources of truth**: if a header says v1 while the body says v2, the consumer must reject or follow an explicit error rule rather than guessing.
 
-## 4. Môi trường và cấu trúc hai ứng dụng
+## 4. Environment and Structure of the Two Applications
 
-**Baseline minh họa:** Java 21, Spring Boot **3.5.x** (Spring AMQP 3.x, Jackson 2) và RabbitMQ **4.1** trong container. Chọn **bản vá 3.5.x được hỗ trợ thực tế** từ Spring Initializr/BOM dự án; không tự ghép version Spring AMQP/Jackson không tương thích. Nếu dùng Spring Boot 4.x, xem lưu ý converter/Jackson 3 ở mục 11.
+**Illustrative baseline:** Java 21, Spring Boot **3.5.x** (Spring AMQP 3.x, Jackson 2), and RabbitMQ **4.1** in a container. Pick an **actively supported 3.5.x patch** from Spring Initializr/your project BOM; do not mix incompatible Spring AMQP/Jackson versions manually. If using Spring Boot 4.x, check the converter/Jackson 3 notes in Section 11.
 
-Tạo **hai Spring Boot projects riêng**:
+Create **two separate Spring Boot projects**:
 
 ```text
-json-schema-lab/                    # Chỉ là thư mục học tập
+json-schema-lab/                    # Learning directory only
   orders-producer/
     pom.xml
     src/main/java/dev/lab/orders/
@@ -148,10 +148,10 @@ json-schema-lab/                    # Chỉ là thư mục học tập
     src/main/resources/application.yml
 ```
 
-Với **cả hai project** từ Spring Initializr, chọn `Spring for RabbitMQ`, `Spring Web` và `Spring Boot Test`. Đoạn dependency cốt lõi do Initializr/BOM quản lý:
+For **both projects** in Spring Initializr, choose `Spring for RabbitMQ`, `Spring Web`, and `Spring Boot Test`. Core dependencies managed by Initializr/BOM:
 
 ```xml
-<!-- Cả hai ứng dụng: các dependency đặt trong pom.xml của từng project. -->
+<!-- Both applications: place dependencies in each project's pom.xml. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
@@ -167,11 +167,11 @@ Với **cả hai project** từ Spring Initializr, chọn `Spring for RabbitMQ`,
 </dependency>
 ```
 
-Trong Boot 3.x, `spring-boot-starter-web` cung cấp Jackson 2 để dùng `com.fasterxml.jackson.databind.ObjectMapper`. Bài cố ý **không dùng shared Java DTO jar** giữa hai ứng dụng; thứ được chia sẻ là **JSON schema contract** và quy tắc tương thích, không phải code.
+In Boot 3.x, `spring-boot-starter-web` provides Jackson 2 for `com.fasterxml.jackson.databind.ObjectMapper`. This lesson intentionally avoids a **shared Java DTO jar** between the two apps; what is shared is the **JSON schema contract** and compatibility rules, not code.
 
-### 4.1. Chạy RabbitMQ cục bộ
+### 4.1. Running RabbitMQ Locally
 
-Ví dụ Docker (chỉ phục vụ local lab, không dùng mật khẩu demo trong production):
+Docker example (for local lab only; never use demo passwords in production):
 
 ```bash
 docker run -d --name rabbit-schema-lab \
@@ -180,19 +180,19 @@ docker run -d --name rabbit-schema-lab \
   -e RABBITMQ_DEFAULT_PASS=lab-dev-only \
   rabbitmq:4.1-management
 
-# Quan sát broker khởi động. Dùng user/password demo phía trên.
+# Watch broker startup. Uses the demo user/password above.
 docker logs rabbit-schema-lab
 ```
 
-Management UI: `http://localhost:15672`, tài khoản `lab` / `lab-dev-only`. Cổng `5672` là AMQP **plaintext** dùng trong local lab; cổng `15672` là HTTP Management, **không** phải cổng để `RabbitTemplate` publish. Mật khẩu mẫu chỉ dùng cho container thử nghiệm. Với staging/production, bắt buộc cấu hình secret ngoài source, phân quyền vhost và TLS theo chính sách tổ chức.
+Management UI: `http://localhost:15672`, credentials `lab` / `lab-dev-only`. Port `5672` is **plaintext** AMQP for the local lab; port `15672` is HTTP Management, **not** the port for `RabbitTemplate` publishing. Sample credentials are only for the test container. In staging/production, externalize secrets, enforce vhost permissions, and require TLS per organizational policy.
 
-Nếu máy đã có RabbitMQ hoặc port bị chiếm, đổi port mapping và cập nhật cả hai ứng dụng. Trên Docker Desktop, container cần khởi động xong trước khi listener khai báo queue.
+If RabbitMQ is already running on the machine or ports are occupied, change the port mappings and update both applications. On Docker Desktop, ensure the container finishes starting before the listener declares queues.
 
-## 5. Ứng dụng B: Billing sở hữu exchange, queue, binding và DLQ
+## 5. Application B: Billing Owns Exchange, Queue, Binding, and DLQ
 
-Ta tạo **ứng dụng nhận trước** để topology có sẵn khi Orders publish.
+We build the **consumer application first** so the topology is ready when Orders publishes.
 
-### 5.1. Điểm vào ứng dụng
+### 5.1. Application Entry Point
 
 ```java
 // billing-consumer/src/main/java/dev/lab/billing/BillingConsumerApplication.java
@@ -209,7 +209,7 @@ public class BillingConsumerApplication {
 }
 ```
 
-### 5.2. Cấu hình kết nối của Billing
+### 5.2. Billing Connection Configuration
 
 ```yaml
 # billing-consumer/src/main/resources/application.yml
@@ -229,15 +229,15 @@ spring:
         acknowledge-mode: auto
         concurrency: 1
         prefetch: 5
-        # Trong lab, lỗi không xử lý được đi DLQ thay vì requeue nóng.
+        # In the lab, unprocessable errors go to DLQ instead of hot requeue.
         default-requeue-rejected: false
 ```
 
-Trước khi chạy, đặt biến môi trường `LAB_RABBIT_PASSWORD=lab-dev-only` trong terminal khởi động ứng dụng. Khi triển khai thật, không để mật khẩu trong command history, repository hoặc image; dùng secret manager/secret volume và TLS.
+Before running, set `LAB_RABBIT_PASSWORD=lab-dev-only` in the terminal starting the app. In real deployments, never leave passwords in command history, repositories, or images; use a secret manager/volume and TLS.
 
-**`acknowledge-mode=auto` trong Spring container không đồng nghĩa broker “auto-ack”**: container ACK khi listener hoàn thành bình thường theo semantics của nó; lỗi gây reject/nack theo error handler và `default-requeue-rejected`. Broker `autoAck=true`/`AcknowledgeMode.NONE` là cơ chế khác, không dùng cho yêu cầu hoàn tất nghiệp vụ đáng tin cậy.
+**`acknowledge-mode=auto` in a Spring container does not mean broker "auto-ack"**: the container ACKs when the listener completes normally according to its semantics; errors trigger reject/nack per the error handler and `default-requeue-rejected`. Broker `autoAck=true`/`AcknowledgeMode.NONE` is a different mode and must not be used when reliable business completion is required.
 
-### 5.3. Topology với dead-letter
+### 5.3. Topology with Dead-Lettering
 
 ```java
 // billing-consumer/src/main/java/dev/lab/billing/BillingTopology.java
@@ -300,17 +300,17 @@ public class BillingTopology {
 }
 ```
 
-Spring Boot thường tự cấu hình `RabbitAdmin` (khi `spring.rabbitmq.dynamic=true`) và dùng các bean `Exchange`, `Queue`, `Binding` để khai báo topology khi kết nối thích hợp được mở. Nếu broker đã có queue cùng tên với arguments khác, redeclare có thể gây `406 PRECONDITION_FAILED`; không xóa queue đang có backlog để “sửa nhanh”.
+Spring Boot normally auto-configures `RabbitAdmin` (when `spring.rabbitmq.dynamic=true`) and uses `Exchange`, `Queue`, and `Binding` beans to declare the topology when a suitable connection opens. If the broker already has a queue with the same name and different arguments, redeclaring can fail with `406 PRECONDITION_FAILED`; never delete a queue with backlog as a "quick fix".
 
-**Tại sao chỉ một app quản lý topology?** Hai ứng dụng khai báo cùng một exchange với arguments khác nhau có thể xung đột. Với production, owner có thể là IaC/operator và service account runtime chỉ có `write` exchange hoặc `read` queue theo vai trò.
+**Why should only one app manage topology?** Two apps declaring the same exchange with different arguments can conflict. In production, IaC/operators can own topology while runtime service accounts receive only `write` on exchanges or `read` on queues per role.
 
-## 6. Ứng dụng B: nhận JSON và chọn parser bằng schemaVersion
+## 6. Application B: Receiving JSON and Selecting a Parser by schemaVersion
 
-Ứng dụng Billing không cần class `dev.lab.orders.OrderPlaced` của producer. Nó nhận **raw AMQP `Message`** và tự parse JSON bằng Jackson theo contract.
+Billing does not need the producer's `dev.lab.orders.OrderPlaced` class. It receives a **raw AMQP `Message`** and parses JSON with Jackson according to the contract.
 
-### 6.1. Lưu kết quả cho bài lab
+### 6.1. Storing Results for the Lab
 
-Để quan sát được qua HTTP, ta dùng một store in-memory thread-safe. **Nó chỉ minh họa; không bền vững khi restart và không thay thế idempotency bằng database.**
+To inspect outcomes over HTTP, we use a thread-safe in-memory store. **This is illustrative only; it does not survive restarts and does not replace database-backed idempotency.**
 
 ```java
 // billing-consumer/src/main/java/dev/lab/billing/ProcessedOrder.java
@@ -340,7 +340,7 @@ public class BillingStore {
             new ConcurrentHashMap<>();
 
     public boolean applyOnce(ProcessedOrder order) {
-        // putIfAbsent là atomic trong JVM này; demo cho idempotency.
+        // putIfAbsent is atomic within this JVM; demos idempotency.
         return processed.putIfAbsent(order.eventId(), order) == null;
     }
 
@@ -350,9 +350,9 @@ public class BillingStore {
 }
 ```
 
-**Trong production**, thay `ConcurrentHashMap` bằng bảng `processed_events`/`inbox` có unique constraint theo `(consumer_name, event_id)`, ghi marker và business side effect **trong cùng transaction**. Nếu service chạy nhiều pod, store trong bộ nhớ không đồng bộ giữa các pod và không chống trùng sau restart.
+**In production**, replace `ConcurrentHashMap` with a `processed_events`/`inbox` table having a unique constraint on `(consumer_name, event_id)`, writing the marker and business side effect **inside the same transaction**. Across multiple pods, an in-memory store neither synchronizes across pods nor prevents duplicates after restarts.
 
-### 6.2. Parser + listener có kiểm tra schema
+### 6.2. Parser + Schema-Validating Listener
 
 ```java
 // billing-consumer/src/main/java/dev/lab/billing/BillingOrderListener.java
@@ -398,8 +398,8 @@ public class BillingOrderListener {
         }
         catch (IOException | IllegalArgumentException
                | DateTimeParseException ex) {
-            // Lỗi payload/contract là lỗi vĩnh viễn trong bài lab.
-            // Container sẽ reject/nack với requeue=false, có DLX -> DLQ.
+            // Payload/contract errors are permanent errors in this lab.
+            // Container rejects/nacks with requeue=false; with DLX -> DLQ.
             throw new AmqpRejectAndDontRequeueException(
                 "Unsupported or invalid OrderPlaced JSON", ex);
         }
@@ -448,7 +448,7 @@ public class BillingOrderListener {
                 "messageId and eventId disagree");
         }
 
-        // Kiểm tra timestamp, không phụ thuộc múi giờ của máy chạy.
+        // Validate timestamp independent of host timezone.
         Instant.parse(requiredText(root, "occurredAt"));
 
         JsonNode payload = root.path("payload");
@@ -468,7 +468,7 @@ public class BillingOrderListener {
                 "totalMinor must be a positive integer");
         }
 
-        // V1 không có customerTier; V2 bổ sung trường này.
+        // V1 lacks customerTier; V2 adds this field.
         String tier = version == 1
                 ? "STANDARD"
                 : requiredText(payload, "customerTier");
@@ -489,11 +489,11 @@ public class BillingOrderListener {
 }
 ```
 
-**Một lưu ý biên dịch:** `Instant.parse(...)` có thể ném `DateTimeParseException` (thuộc nhánh `DateTimeException`, **không phải** `IllegalArgumentException`), nên được catch riêng trong multi-catch. `ObjectMapper.readTree(byte[])` có thể ném `IOException`; mã ví dụ phân loại các lỗi parse/validation này thành message sai schema trong bài lab.
+**Compilation note:** `Instant.parse(...)` can throw `DateTimeParseException` (a subclass of `DateTimeException`, **not** `IllegalArgumentException`), so it is listed explicitly in the multi-catch. `ObjectMapper.readTree(byte[])` can throw `IOException`; the sample classifies these parse/validation failures as invalid-schema messages in the lab.
 
-**Lưu ý xử lý lỗi:** `AmqpRejectAndDontRequeueException` yêu cầu không requeue message này; với DLX/DLQ đúng, broker chuyển nó sang tuyến dead-letter. Không phải mọi lỗi đều là “schema sai”: database timeout, downstream unavailable hoặc credential hết hạn cần **retry có backoff/giới hạn** và tách lỗi transient khỏi lỗi permanent. Lab cố tình dùng store in-memory để làm rõ đường đi trước khi thêm DB/retry.
+**Error handling note:** `AmqpRejectAndDontRequeueException` requests no requeue for this message; with a proper DLX/DLQ, the broker moves it to the dead-letter route. Not every failure is an "invalid schema": database timeouts, unavailable downstreams, or expired credentials require **bounded retries with backoff** and separating transient from permanent failures. The lab intentionally uses an in-memory store to clarify the flow before adding DB/retry mechanics.
 
-### 6.3. HTTP API đọc kết quả consumer
+### 6.3. HTTP API to Query Consumer Results
 
 ```java
 // billing-consumer/src/main/java/dev/lab/billing/BillingQueryController.java
@@ -524,13 +524,13 @@ public class BillingQueryController {
 }
 ```
 
-API này chỉ dùng để **xác nhận trạng thái bài thực hành**. Trong production không nên mở endpoint lộ event/order data mà thiếu authentication và authorization. Sau khi consumer xử lý v1 hoặc v2, query theo `eventId` phải trả đúng `schemaVersion`, `customerTier` và số tiền.
+This API is solely to **verify the lab state**. In production, never expose endpoints returning event/order data without authentication and authorization. Once the consumer processes v1 or v2, querying by `eventId` should return the expected `schemaVersion`, `customerTier`, and amount.
 
-## 7. Ứng dụng A: Orders publish JSON đúng hợp đồng
+## 7. Application A: Orders Publishes Contract-Compliant JSON
 
-Ứng dụng producer **không import một class DTO của Billing**, và Billing cũng không import class của Orders. Hai bên chia sẻ **cấu trúc JSON** có version rõ ràng.
+The producer application **does not import any Billing DTO class**, and Billing does not import any Orders class. Both sides share an explicitly versioned **JSON structure**.
 
-### 7.1. Điểm vào và cấu hình kết nối
+### 7.1. Entry Point and Connection Configuration
 
 ```java
 // orders-producer/src/main/java/dev/lab/orders/OrdersProducerApplication.java
@@ -566,13 +566,13 @@ spring:
       mandatory: true
 ```
 
-**Ba tín hiệu cần phân biệt:**
+**Three signals to distinguish:**
 
-- `RabbitTemplate.send(...)` không ném exception: lệnh gửi phía client đã chạy, **chưa chứng minh** consumer nhận.
-- Publisher confirm **ACK**: broker đã xử lý lần publish theo semantics của queue, **không chứng minh** message đến queue đích khi unroutable.
-- Với `mandatory=true` và publisher returns, có thể nhận `basic.return` khi message không được route tới queue; phải kiểm tra **cả confirm và return**.
+- `RabbitTemplate.send(...)` does not throw: the client-side send call executed, **not proving** the consumer received it.
+- Publisher confirm **ACK**: the broker handled the publish attempt under confirm semantics, **not proving** the message reached a target queue when unroutable.
+- With `mandatory=true` and publisher returns, `basic.return` arrives if the message cannot route to any queue; check **both confirm and return**.
 
-### 7.2. Tạo JSON với Jackson, gửi raw AMQP Message
+### 7.2. Building JSON with Jackson, Sending Raw AMQP Message
 
 ```java
 // orders-producer/src/main/java/dev/lab/orders/OrderEventsPublisher.java
@@ -640,7 +640,7 @@ public class OrderEventsPublisher {
         Message message = new Message(jsonBytes, properties);
         CorrelationData correlation = new CorrelationData(eventId);
 
-        // Gửi bytes JSON: không ràng buộc __TypeId__ với class Java.
+        // Send JSON bytes: no __TypeId__ coupling to a Java class.
         template.send(EXCHANGE, ROUTING_KEY, message, correlation);
 
         CorrelationData.Confirm confirm =
@@ -659,18 +659,18 @@ public class OrderEventsPublisher {
 }
 ```
 
-**Điểm cần giải thích trong bài demo:**
+**Points to note in the demo:**
 
-1. `writeValueAsBytes` tạo JSON UTF-8; Spring không tự gửi Java serialized object.
-2. `contentType=application/json` cho biết cách hiểu body; `contentEncoding=UTF-8` tránh giả định encoding.
-3. `messageId=eventId` hỗ trợ truy vết, nhưng business `eventId` trong body mới là contract.
-4. `PERSISTENT` + durable queue giúp độ bền theo điều kiện broker, **không thay publisher confirms**.
-5. `CorrelationData` ghép kết quả confirm/return với lần publish; không cần gửi tên class Java của producer.
-6. Lời gọi `get(10, TimeUnit.SECONDS)` chỉ nhằm đơn giản hóa lab. Trong hệ thống throughput cao, dùng async confirms/outbox thay vì chặn một HTTP thread cho mỗi event.
+1. `writeValueAsBytes` creates UTF-8 JSON; Spring does not send a Java-serialized object.
+2. `contentType=application/json` declares how to interpret the body; `contentEncoding=UTF-8` avoids encoding assumptions.
+3. `messageId=eventId` helps with tracing, while the business `eventId` in the body is the contract.
+4. `PERSISTENT` + a durable queue provide broker-conditional durability, **not a substitute for publisher confirms**.
+5. `CorrelationData` correlates confirm/return outcomes to the publish attempt without sending the producer's Java class name.
+6. Calling `get(10, TimeUnit.SECONDS)` only simplifies the lab. In high-throughput systems, use async confirms/outbox instead of blocking an HTTP thread per event.
 
-**Nếu timeout confirm:** trạng thái là **UNKNOWN**; broker có thể đã nhận message. Cần transactional outbox và retry **cùng eventId**, không tạo eventId mới khi chỉ gửi lại cùng sự kiện. Nếu muốn triển khai toàn bộ bất đồng bộ, API nên trả `202 Accepted` **sau khi ghi outbox commit**, còn dispatcher theo dõi confirm riêng. Mẫu lab chỉ minh họa publish trực tiếp.
+**On confirm timeout:** the outcome is **UNKNOWN**; the broker may already have received the message. Use a transactional outbox and retry with **the same eventId**, rather than generating a new eventId when re-sending the same event. For fully asynchronous handling, the API should return `202 Accepted` **after committing the outbox write**, while a dispatcher tracks confirms separately. The lab pattern only demonstrates direct publishing.
 
-### 7.3. API thử publish từ terminal
+### 7.3. HTTP API for Testing Publishes from the Terminal
 
 ```java
 // orders-producer/src/main/java/dev/lab/orders/DemoOrdersController.java
@@ -711,35 +711,35 @@ public class DemoOrdersController {
 }
 ```
 
-HTTP `202 Accepted` ở đây **không** có nghĩa Billing đã lập hóa đơn; nó chỉ thông báo producer đã nhận confirm và không quan sát thấy return cho lần publish. Client phải tra `/billing/orders/{eventId}` để biết kết quả của **ứng dụng khác**.
+HTTP `202 Accepted` here does **not** mean Billing created an invoice; it only signals that the producer received a confirm and saw no return for that publish. The client must query `/billing/orders/{eventId}` to observe the outcome in the **other application**.
 
-## 8. Chạy end-to-end và quan sát hai tiến trình
+## 8. Running End-to-End and Observing Two Processes
 
-Giữ RabbitMQ chạy; sau đó mở **hai terminal** độc lập, mỗi terminal có biến môi trường `LAB_RABBIT_PASSWORD` được cấp cho local lab.
+Keep RabbitMQ running; then open **two separate terminals**, each with the `LAB_RABBIT_PASSWORD` environment variable set for the local lab.
 
 ```bash
-# Terminal 1: chạy consumer và để nó khai báo topology trước.
+# Terminal 1: start the consumer first so it declares the topology.
 cd billing-consumer
 export LAB_RABBIT_PASSWORD='lab-dev-only'
 ./mvnw spring-boot:run
 ```
 
 ```bash
-# Terminal 2: chạy producer.
+# Terminal 2: start the producer.
 cd orders-producer
 export LAB_RABBIT_PASSWORD='lab-dev-only'
 ./mvnw spring-boot:run
 ```
 
-Trên Windows PowerShell, có thể đặt `$env:LAB_RABBIT_PASSWORD = 'lab-dev-only'` rồi chạy `.\mvnw.cmd spring-boot:run` trong từng project. Nếu không dùng Maven wrapper, dùng Maven cài sẵn. Các lệnh ở đây là **hướng dẫn người học**, không cần thao tác lên tài nguyên production.
+On Windows PowerShell, set `$env:LAB_RABBIT_PASSWORD = 'lab-dev-only'` and run `.\mvnw.cmd spring-boot:run` in each project. If you are not using Maven wrapper, use an installed Maven binary. These commands are **for learner practice**, not for operating on production resources.
 
-### 8.1. Gửi một sự kiện v1
+### 8.1. Sending a v1 Event
 
 ```bash
 curl -X POST "http://localhost:8081/demo/orders?schemaVersion=1"
 ```
 
-Phản hồi ví dụ:
+Example response:
 
 ```json
 {
@@ -750,46 +750,46 @@ Phản hồi ví dụ:
 }
 ```
 
-Trong log Billing cần thấy một dòng tương tự (giá trị thực thay đổi):
+In Billing's logs you should see a line similar to (actual values vary):
 
 ```text
 eventId=110b10ee-52db-4d92-8d32-acb8775fe28f schemaVersion=1 orderId=order-4c3a35d0-d1a4-4724-b477-b4f86c45b102 tier=STANDARD outcome=APPLIED
 ```
 
-Sau đó:
+Then:
 
 ```bash
 curl "http://localhost:8082/billing/orders/110b10ee-52db-4d92-8d32-acb8775fe28f"
 ```
 
-Kết quả trả về có `schemaVersion: 1` và `customerTier: "STANDARD"`. Nếu vừa gửi xong nhận HTTP 404 từ Billing, có thể listener **chưa kịp xử lý**; retry request GET theo điều kiện có timeout, **không sleep cố định rồi suy rằng 404 là mất message**.
+The response includes `schemaVersion: 1` and `customerTier: "STANDARD"`. If querying Billing immediately after sending returns HTTP 404, the listener may **not have processed it yet**; retry the GET request with a bounded timeout instead of sleeping a fixed duration and assuming 404 means a lost message.
 
-### 8.2. Gửi một sự kiện v2
+### 8.2. Sending a v2 Event
 
 ```bash
 curl -X POST "http://localhost:8081/demo/orders?schemaVersion=2"
 ```
 
-Lấy `eventId` mới trong response và GET ở Billing tương tự. Kỳ vọng `schemaVersion=2` và `customerTier="GOLD"`. Cả v1 và v2 đều đi **cùng exchange, routing key, queue**, nhưng consumer lựa chọn logic dựa trên **`schemaVersion`**.
+Grab the new `eventId` from the response and query Billing similarly. Expect `schemaVersion=2` and `customerTier="GOLD"`. Both v1 and v2 traverse **the same exchange, routing key, and queue**, while the consumer selects its logic based on **`schemaVersion`**.
 
-| Kịch bản | Producer JSON | Consumer kết quả |
+| Scenario | Producer JSON | Consumer Result |
 | --- | --- | --- |
-| V1 | Không có `customerTier` | `tier=STANDARD` |
-| V2 | Có `customerTier=GOLD` | `tier=GOLD` |
-| Producer chỉ được gọi với version 3 | API demo từ chối trước publish | Không có message mới |
-| Message version 99 tự publish trong **test** | JSON body version 99 | Consumer reject → DLQ theo cấu hình |
+| V1 | Omits `customerTier` | `tier=STANDARD` |
+| V2 | Includes `customerTier=GOLD` | `tier=GOLD` |
+| Producer called with version 3 | Demo API rejects before publish | No new message |
+| Version 99 message published directly in a **test** | JSON body version 99 | Consumer rejects → DLQ per config |
 
-### 8.3. Kiểm tra broker
+### 8.3. Inspecting the Broker
 
-Trong Management UI, xác minh:
+In the Management UI, verify:
 
-- Tab Exchanges có `lab.orders.events` và `lab.billing.dlx`.
-- Tab Queues có `lab.billing.order-placed` và `lab.billing.order-placed.dlq`.
-- Binding `order.placed` dẫn từ exchange chính đến queue chính.
-- Consumer count của queue chính thường bằng 1 (theo cấu hình lab).
-- Khi consumer xử lý nhanh, `messages_ready` có thể luôn bằng 0 ở thời điểm quan sát; **đây không phải lỗi**.
+- Exchanges tab shows `lab.orders.events` and `lab.billing.dlx`.
+- Queues tab shows `lab.billing.order-placed` and `lab.billing.order-placed.dlq`.
+- Binding `order.placed` connects the main exchange to the main queue.
+- Consumer count on the main queue is 1 (per lab configuration).
+- When the consumer processes quickly, `messages_ready` may remain 0 whenever observed; **this is not an error**.
 
-Có thể dùng lệnh đọc trạng thái trong container:
+You can also inspect status from inside the container:
 
 ```bash
 docker exec rabbit-schema-lab \
@@ -797,13 +797,13 @@ docker exec rabbit-schema-lab \
   name messages_ready messages_unacknowledged consumers
 ```
 
-Đừng dùng `Get messages` trên queue production như một thao tác quan sát vô hại: nó có thể tác động tới delivery. Đối với lab này có thể thao tác trên dữ liệu giả, nhưng vẫn cần hiểu mode ACK/requeue của công cụ.
+Do not treat `Get messages` on a production queue as a harmless read-only operation: it can affect delivery state. In this lab you may inspect dummy data, but still understand the tool's ACK/requeue modes.
 
-## 9. Vì sao dùng raw Message thay vì JSON converter tự động?
+## 9. Why Use Raw Message Instead of an Automatic JSON Converter?
 
-Spring AMQP có thể chuyển object Java thành JSON và chuyển ngược qua `MessageConverter`. Tuy nhiên, khi producer và consumer thuộc **hai codebase độc lập**, việc converter sử dụng header `__TypeId__` chứa **fully qualified class name** của producer có thể làm consumer không tìm thấy class hoặc tạo sự phụ thuộc vào chi tiết triển khai.
+Spring AMQP can convert Java objects to JSON and back via `MessageConverter`. However, when producer and consumer belong to **two independent codebases**, a converter using `__TypeId__` with the producer's **fully qualified class name** can cause the consumer not to find the class or couple it to implementation details.
 
-Trong bài ta dùng:
+In this lesson we use:
 
 ```text
 Producer:
@@ -812,7 +812,7 @@ Producer:
   RabbitTemplate.send(exchange, key, Message, CorrelationData)
 
 RabbitMQ:
-  Chỉ route/store bytes và properties theo AMQP.
+  Routes/stores bytes and properties strictly per AMQP.
 
 Consumer:
   @RabbitListener(Message)
@@ -820,16 +820,16 @@ Consumer:
   switch schemaVersion -> validation/handling.
 ```
 
-Không cần một Java class `OrderPlacedEvent` giống hệt ở cả hai phía. Đây cũng là cách dễ chuyển consumer sang Go, Python hoặc Node.js: chỉ cần cùng hợp đồng JSON, không cần Spring class metadata.
+Both sides do not need an identical `OrderPlacedEvent` Java class. This also makes it easy to migrate a consumer to Go, Python, or Node.js: they only need the shared JSON contract, not Spring class metadata.
 
-### 9.1. Khi nào nên dùng JacksonJsonMessageConverter?
+### 9.1. When Should You Use JacksonJsonMessageConverter?
 
-Nếu hai bên đã có **mô hình contract rõ và kiểm soát type mapping**, có thể dùng:
+If both sides share a **clear contract model and controlled type mapping**, you can use:
 
 - **Spring AMQP 3.x / Spring Boot 3.x:** `Jackson2JsonMessageConverter` (Jackson 2).
-- **Spring AMQP 4.x / Spring Boot 4.x:** `JacksonJsonMessageConverter` (Jackson 3); API Jackson 2 đã bị deprecate để dần loại bỏ.
+- **Spring AMQP 4.x / Spring Boot 4.x:** `JacksonJsonMessageConverter` (Jackson 3); Jackson 2 APIs are deprecated for removal.
 
-Ví dụ **chỉ cho Spring AMQP 3.x**:
+Example **for Spring AMQP 3.x only**:
 
 ```java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -841,49 +841,49 @@ Jackson2JsonMessageConverter jsonMessageConverter() {
 }
 ```
 
-Spring Boot có thể gắn bean `MessageConverter` vào `RabbitTemplate`/listener container mặc định theo cấu hình. Với `@RabbitListener` nhận một **concrete DTO**, Spring AMQP có thể suy ra type từ tham số method và ưu tiên type đó so với header type. Nhưng **không nên dựa vào behavior này như hợp đồng cross-service** nếu còn những kiểu abstract/interface, type hierarchy hoặc input không đáng tin.
+Spring Boot can wire a `MessageConverter` bean into `RabbitTemplate`/listener containers by default depending on configuration. With `@RabbitListener` taking a **concrete DTO**, Spring AMQP can infer the type from the method parameter and prefer it over the type header. Still, **do not rely on this behavior as a cross-service contract** when abstract/interface types, type hierarchies, or untrusted inputs are involved.
 
-**Bảo mật deserialization:** không bật “trust tất cả package” vô điều kiện cho message từ nguồn ngoài; giới hạn type mappings/trusted packages theo contract. Không gửi Java serialized object thay cho JSON chỉ để đơn giản hóa. Trong bài này, parser explicit và allowlist `eventType`/`schemaVersion` tránh phụ thuộc class names từ message header.
+**Deserialization security:** never enable unconditional "trust all packages" for external messages; restrict type mappings/trusted packages to your contract. Never send Java-serialized objects instead of JSON just for convenience. In this lesson, an explicit parser and an allowlist for `eventType`/`schemaVersion` avoid relying on class names from message headers.
 
-## 10. Schema evolution: thứ tự rollout quyết định khả năng tương thích
+## 10. Schema Evolution: Rollout Order Determines Compatibility
 
-Với các ứng dụng triển khai độc lập, “v2 có thêm trường” không đủ để gọi migration an toàn. Cần trả lời **producer mới → consumer cũ** và **producer cũ → consumer mới** có hoạt động hay không.
+With independently deployed applications, "v2 adds a field" is not enough to call a migration safe. You must answer whether **new producer → old consumer** and **old producer → new consumer** both work.
 
-| Cặp phiên bản | Khả năng | Điều kiện |
+| Version Pair | Works? | Condition |
 | --- | --- | --- |
-| Producer v1 → Consumer v1 | Có | Cùng contract v1 |
-| Producer v1 → Consumer v2 | **Có trong bài** | Consumer v2 vẫn parse v1 và gán default tier |
-| Producer v2 → Consumer v2 | Có | Consumer hiểu `customerTier` |
-| Producer v2 → Consumer v1 | **Phụ thuộc** | Consumer v1 phải bỏ qua trường JSON mới; nếu strict `additionalProperties=false` có thể reject |
-| Producer v3 đổi cấu trúc tiền → Consumer v2 | **Không** nếu chưa hỗ trợ | Phải có adapter, route/version mới hoặc rollout có barrier |
+| Producer v1 → Consumer v1 | Yes | Same v1 contract |
+| Producer v1 → Consumer v2 | **Yes in this lab** | Consumer v2 still parses v1 and assigns default tier |
+| Producer v2 → Consumer v2 | Yes | Consumer understands `customerTier` |
+| Producer v2 → Consumer v1 | **Depends** | Consumer v1 must ignore new JSON fields; strict `additionalProperties=false` may reject |
+| Producer v3 changes money structure → Consumer v2 | **No** without support | Requires an adapter, new route/version, or rollout barrier |
 
-### 10.1. Chiến lược expand → migrate → contract
+### 10.1. Expand → Migrate → Contract Strategy
 
-1. **Expand consumer:** deploy Billing mới có thể đọc cả schema 1 và 2, nhưng producer vẫn gửi v1.
-2. **Migrate producer:** cho Orders phát v2; đo tỷ lệ v1/v2, lỗi deserialization, backlog và DLQ.
-3. **Giữ cửa sổ tương thích:** các event v1 còn trên queue, retry queue, DLQ, outbox hoặc đang được replay vẫn phải đọc được.
-4. **Contract:** chỉ bỏ hỗ trợ v1 khi có inventory và bằng chứng không còn nguồn phát/replay v1 hoặc đã có adapter/migration.
+1. **Expand consumer:** deploy the new Billing capable of reading both schema 1 and 2 while the producer still sends v1.
+2. **Migrate producer:** switch Orders to emit v2; monitor v1/v2 ratios, deserialization errors, backlog, and DLQ.
+3. **Maintain a compatibility window:** v1 events remaining in queues, retry queues, DLQ, outbox, or undergoing replay must still be readable.
+4. **Contract:** remove v1 support only after inventorying and proving no v1 emitters/replays remain, or an adapter/migration is in place.
 
-**Không xóa code xử lý v1 ngay khi producer mặc định gửi v2.** Một queue durable có thể vẫn chứa message được tạo nhiều ngày trước; DLQ replay trong tương lai cũng có thể mang schema cũ.
+**Do not delete v1 handling immediately when the producer defaults to v2.** A durable queue may still hold messages produced days earlier; future DLQ replays may also carry the old schema.
 
-### 10.2. Những thay đổi thường tương thích
+### 10.2. Usually Compatible vs. Breaking Changes
 
-| Thay đổi | Có thể tương thích không? | Cẩn thận |
+| Change | Potentially Compatible? | Caution |
 | --- | --- | --- |
-| Thêm field tùy chọn | Thường có | Consumer cũ phải bỏ qua unknown fields |
-| Thêm field mới kèm giá trị default | Có điều kiện | Consumer mới đọc message cũ phải có default đúng nghiệp vụ |
-| Thêm enum value | Có điều kiện | Consumer cũ có thể reject giá trị chưa biết |
-| Đổi tên field | **Thường breaking** | Có thời kỳ dual-field/adapter hoặc version mới |
-| Đổi `totalMinor` thành `total` dạng decimal | **Breaking** | Khác tên, kiểu và đơn vị tiền |
-| Đổi `eventType` | **Breaking** với dispatcher cũ | Versioned routing/event type hoặc song song |
-| Xóa field bắt buộc | **Breaking** với consumer cũ | Phải deploy consumer hỗ trợ trước |
-| Đổi `eventId` mỗi lần retry | Không phải schema change, nhưng **phá idempotency** | Giữ stable event ID |
+| Add optional field | Usually yes | Old consumers must ignore unknown fields |
+| Add new field with a default | Conditionally yes | New consumers reading old messages must apply a valid business default |
+| Add enum value | Conditionally yes | Old consumers may reject unknown values |
+| Rename field | **Usually breaking** | Requires a dual-field/adapter period or new version |
+| Change `totalMinor` to decimal `total` | **Breaking** | Differs in name, type, and currency unit |
+| Change `eventType` | **Breaking** for old dispatchers | Use versioned routing/event type or run in parallel |
+| Remove required field | **Breaking** for old consumers | Deploy supporting consumers first |
+| Change `eventId` on every retry | Not a schema change, yet **breaks idempotency** | Keep a stable event ID |
 
-Độ tương thích thực tế còn phụ thuộc **JSON validator**, strictness khi deserialization, defaults, enum handling và quy tắc business. Nếu dùng JSON Schema, định nghĩa rõ `required`, `additionalProperties`, kiểu `integer` so với `number`, format timestamp và semantic version.
+Actual compatibility also depends on **JSON validators**, deserialization strictness, defaults, enum handling, and business rules. When using JSON Schema, explicitly define `required`, `additionalProperties`, `integer` vs. `number`, timestamp format, and semantic version.
 
-## 11. JSON Schema độc lập với Java DTO
+## 11. Language-Independent JSON Schema Beyond Java DTOs
 
-Khi có nhiều team/ngôn ngữ, nên lưu **hợp đồng JSON Schema** trong schema registry/repository hợp đồng do team quản lý, review và test trong CI. Ví dụ rút gọn với **JSON Schema Draft 2020-12**:
+When multiple teams/languages participate, store **JSON Schema contracts** in a schema registry or contract repository managed, reviewed, and tested in CI. Condensed example using **JSON Schema Draft 2020-12**:
 
 ```json
 {
@@ -920,42 +920,42 @@ Khi có nhiều team/ngôn ngữ, nên lưu **hợp đồng JSON Schema** trong 
 }
 ```
 
-URL `contracts.example.invalid` ở `$id` **chỉ là định danh minh họa, không phải endpoint có thể truy cập**. V1 cho phép payload có các field bổ sung để consumer cũ dung nạp các thay đổi additive, nhưng application code vẫn phải quyết định không tin những trường không được hiểu.
+The `contracts.example.invalid` URL in `$id` is **an illustrative identifier only, not a reachable endpoint**. V1 permits extra payload fields so old consumers tolerate additive changes, though application code must still choose not to trust unrecognized fields.
 
-Schema v2 có thể giữ phần lớn định nghĩa và đổi `schemaVersion` thành `const:2`, bổ sung `customerTier` vào `payload.properties` và `required` **cho riêng v2**. Không nên chỉ thay `$id` mà quên tăng `const` của version. Nếu hợp đồng cần chặt chẽ, dùng schema registry và CI test chéo các phiên bản thay vì sửa cấu hình runtime mù.
+Schema v2 can keep most of the definition, update `schemaVersion` to `const: 2`, and add `customerTier` to `payload.properties` and `required` **specifically for v2**. Do not just change `$id` and forget to bump the version `const`. When strict guarantees are needed, use a schema registry and cross-version CI tests rather than guessing runtime settings.
 
-### 11.1. Version nên được định nghĩa thế nào?
+### 11.1. How Should Versions Be Defined?
 
-Cách đơn giản trong lab là **số nguyên tăng dần**. Không có quy định rằng tất cả hệ thống phải đặt `schemaVersion=2` cho một field additive; tổ chức có thể chọn semantic version `"1.1.0"`, schema registry ID hoặc một mapping tương đương.
+The simple approach in this lab is an **incrementing integer**. There is no universal rule forcing `schemaVersion=2` for every additive field; organizations may choose semantic versioning `"1.1.0"`, schema registry IDs, or an equivalent mapping.
 
-Điểm quan trọng là:
+What matters is:
 
-- ID có ý nghĩa ổn định, được document và được kiểm thử.
-- Consumer nhận biết **phiên bản nó hỗ trợ**.
-- Producer không phát một cấu trúc mới dưới **cùng version nhưng ý nghĩa khác**.
-- Có lộ trình xử lý/quan sát message từ version chưa hỗ trợ.
+- The ID has stable semantics, is documented, and is tested.
+- The consumer knows **which versions it supports**.
+- The producer never emits a new structure under **the same version with changed semantics**.
+- There is a handling and observability path for unsupported versions.
 
-## 12. Xử lý message sai và dead-letter queue
+## 12. Handling Invalid Messages and the Dead-Letter Queue
 
-Ở lab, message không đúng JSON/`contentType`, sai `eventType` hoặc `schemaVersion=99` sẽ bị listener ném `AmqpRejectAndDontRequeueException`. Khi queue có DLX và binding đúng, broker chuyển message bị reject với `requeue=false` sang `lab.billing.order-placed.dlq`.
+In the lab, messages with invalid JSON/`contentType`, wrong `eventType`, or `schemaVersion=99` cause the listener to throw `AmqpRejectAndDontRequeueException`. When the queue has a properly configured DLX and binding, the broker routes messages rejected with `requeue=false` to `lab.billing.order-placed.dlq`.
 
 ```mermaid
 flowchart TD
     Q["Primary queue"] --> L{"Billing listener<br/>parse + validate"}
-    L -->|"V1 / V2 hợp lệ"| DB["Apply once<br/>billing store"]
+    L -->|"Valid V1 / V2"| DB["Apply once<br/>billing store"]
     DB --> ACK["Container ACK"]
-    L -->|"JSON invalid / version không hỗ trợ"| R["Reject, requeue=false"]
+    L -->|"Invalid JSON / unsupported version"| R["Reject, requeue=false"]
     R --> DX["DLX + binding"]
     DX --> DLQ["Dead-letter queue"]
 ```
 
-### 12.1. Tự tạo message version không hỗ trợ
+### 12.1. Manually Creating an Unsupported-Version Message
 
-Chỉ trong RabbitMQ **Management UI cục bộ**, mở exchange `lab.orders.events` và chọn publish một message:
+Only in the **local RabbitMQ Management UI**, open exchange `lab.orders.events` and publish a message:
 
 - Routing key: `order.placed`.
-- Content type: `application/json` (trong properties).
-- Payload JSON:
+- Content type: `application/json` (under properties).
+- JSON payload:
 
 ```json
 {
@@ -971,52 +971,52 @@ Chỉ trong RabbitMQ **Management UI cục bộ**, mở exchange `lab.orders.eve
 }
 ```
 
-Quan sát message được nhận vào queue chính rồi **chuyển sang DLQ** khi listener reject. Nếu Management UI không đặt được `content_type` đúng, listener cũng có thể reject vì content type; khi đó hãy phân biệt **lỗi content type** với **lỗi schema version** qua log có phân loại và test message properties.
+Watch the message enter the main queue and **move to the DLQ** once the listener rejects it. If the Management UI fails to set `content_type` properly, the listener will reject due to content type as well; distinguish **content type errors** from **schema version errors** using categorized logs and property tests.
 
-**Không thử việc này trên broker production:** một message test sai contract có thể tạo DLQ noise, alert hoặc tác động pipeline thật. Trong production, dùng queue sandbox/test vhost riêng.
+**Never test this on a production broker:** a bad test message can create DLQ noise, trigger alerts, or disrupt real pipelines. In production, use an isolated sandbox queue/test vhost.
 
-### 12.2. DLQ không phải nơi kết thúc trách nhiệm
+### 12.2. A DLQ Is Not the End of Responsibility
 
-Một message vào DLQ không có nghĩa nghiệp vụ được hoàn tất. Cần policy:
+A message landing in the DLQ does not mean the business action is complete. Establish a policy:
 
-1. Ghi nhận `eventId`, `schemaVersion`, lý do lỗi và `x-death` metadata (nếu có), **không log toàn bộ dữ liệu nhạy cảm**.
-2. Phân biệt **poison message** (schema/validation vĩnh viễn) với **transient failure** (DB/network).
-3. Khi consumer được nâng cấp hỗ trợ version, phát lại message có kiểm soát, giữ `eventId`.
-4. Áp dụng idempotency khi replay vì event có thể đã được xử lý ở đường khác.
-5. Theo dõi tuổi DLQ, số lượng và kết quả replay; không chỉ để message “nằm mãi”.
+1. Record `eventId`, `schemaVersion`, failure reason, and `x-death` metadata (if present), **without logging full sensitive data**.
+2. Separate **poison messages** (permanent schema/validation issues) from **transient failures** (DB/network).
+3. Once a consumer is upgraded to support the version, replay messages in a controlled manner while preserving `eventId`.
+4. Enforce idempotency during replay since an event might have already been processed via another path.
+5. Monitor DLQ age, depth, and replay outcomes; never just leave messages sitting forever.
 
-RabbitMQ dead-lettering có các điều kiện và mức độ bảo đảm khác nhau theo queue type/configuration. Không coi DLX là “giao dịch end-to-end tuyệt đối không mất message”; với nghiệp vụ quan trọng, duy trì outbox/inbox và đối soát.
+RabbitMQ dead-lettering has differing conditions and guarantees depending on queue type and configuration. Never treat a DLX as an "end-to-end zero-loss transaction"; for critical business flows, maintain an outbox/inbox and reconciliation.
 
-## 13. Nếu producer mới gửi trước khi consumer sẵn sàng
+## 13. When the New Producer Sends Before the Consumer Is Ready
 
-Trong bài này, consumer khởi động **trước producer** để khai báo topology. Nếu chạy Orders trước khi exchange `lab.orders.events` tồn tại, publish tới exchange không có có thể dẫn đến **channel exception `404 NOT_FOUND`**. Khi exchange có nhưng **chưa có binding phù hợp**, message có thể unroutable; publisher confirm **ACK** vẫn có thể đến, còn `mandatory=true` kích hoạt return theo protocol.
+In this lesson, the consumer starts **before the producer** to declare the topology. If Orders runs before exchange `lab.orders.events` exists, publishing to a missing exchange can cause a **channel exception `404 NOT_FOUND`**. When the exchange exists but **no matching binding exists yet**, the message is unroutable; publisher confirm **ACK** may still arrive while `mandatory=true` triggers a protocol return.
 
-| Tình huống | Tín hiệu có thể thấy | Hành động phù hợp |
+| Situation | Observable Signal | Appropriate Action |
 | --- | --- | --- |
-| RabbitMQ chưa khởi động | Connection refused/timeout | Kiểm tra broker, host/port/network, không tự tăng retry vô hạn |
-| Exchange chưa có | Channel `404 NOT_FOUND` | Provision topology trước producer |
-| Exchange có, binding thiếu | `basic.return` khi mandatory + confirm ACK | Sửa binding/routing key; không coi confirm là business success |
-| Queue có, consumer chưa chạy | Ready backlog tăng | Khởi động consumer; message có thể chờ nếu queue durable và không bị TTL/overflow |
-| Consumer chạy, schema chưa hỗ trợ | Reject/DLQ | Nâng cấp consumer/adapter; replay có kiểm soát |
-| Consumer đọc nhưng không có kết quả | Business exception, rollback, retry hoặc store lỗi | Kiểm tra transaction/idempotency, không chỉ queue depth |
+| RabbitMQ not started | Connection refused/timeout | Check broker, host/port/network; do not retry infinitely |
+| Exchange missing | Channel `404 NOT_FOUND` | Provision topology before starting producer |
+| Exchange exists, binding missing | `basic.return` when mandatory + confirm ACK | Fix binding/routing key; do not treat confirm as business success |
+| Queue exists, consumer not running | Ready backlog grows | Start consumer; messages wait if queue is durable without TTL/overflow |
+| Consumer running, schema unsupported | Reject/DLQ | Upgrade consumer/adapter; replay carefully |
+| Consumer reads yet no outcome appears | Business exception, rollback, retry, or store failure | Check transactions/idempotency, not just queue depth |
 
-**Bài học về thứ tự deployment:** tạo topology và deploy consumer có thể hiểu cả **cũ + mới** trước; sau đó mới cho producer phát schema mới. Đây là quy tắc **consumer-first evolution** thường an toàn cho thay đổi không phá tương thích.
+**Deployment order takeaway:** provision topology and deploy consumers supporting **both old + new** schemas first; only then let producers emit the new schema. This **consumer-first evolution** rule is generally safe for non-breaking changes.
 
-## 14. Kiểm thử tự động: đừng dùng Thread.sleep cố định
+## 14. Automated Testing: Avoid Fixed Thread.sleep Calls
 
-Kiểm thử hai ứng dụng độc lập nên có nhiều cấp:
+Testing two independent applications should cover multiple levels:
 
-| Cấp kiểm thử | Mục tiêu | Cần RabbitMQ thật? |
+| Test Level | Goal | Needs Real RabbitMQ? |
 | --- | --- | --- |
-| Unit test parser | JSON v1/v2/invalid → parse đúng/reject | Không |
-| Contract test | JSON Schema v1/v2, tính backward/forward compatibility | Không, nếu chỉ validate schema |
-| Integration test consumer | Message bytes qua queue tới `@RabbitListener` và output | Có; RabbitMQ test/Testcontainers |
-| End-to-end hai service | REST Orders → RabbitMQ → Billing REST/DB | Có, hai service chạy độc lập |
-| Reliability test | Missing binding, reconnect, redelivery, DLQ, idempotency | Có, môi trường cô lập |
+| Parser unit test | JSON v1/v2/invalid → parsed or rejected | No |
+| Contract test | JSON Schema v1/v2, backward/forward compatibility | No, if validating schemas only |
+| Consumer integration test | Message bytes through queue to `@RabbitListener` and output | Yes; test RabbitMQ/Testcontainers |
+| Two-service end-to-end | Orders REST → RabbitMQ → Billing REST/DB | Yes, both services running independently |
+| Reliability test | Missing binding, reconnect, redelivery, DLQ, idempotency | Yes, isolated environment |
 
-### 14.1. Chờ kết quả bằng điều kiện
+### 14.1. Waiting Conditionally for Outcomes
 
-Trong JUnit test hay tool test riêng có thể dùng Awaitility:
+In JUnit tests or a separate test harness, use Awaitility:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -1024,7 +1024,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 
-// Khi integration test có access tới store hoặc HTTP client của Billing:
+// When the integration test has access to Billing's store or HTTP client:
 await()
     .atMost(Duration.ofSeconds(15))
     .pollInterval(Duration.ofMillis(150))
@@ -1034,37 +1034,37 @@ await()
             .isEqualTo(2));
 ```
 
-`billingClient` và `ProcessedOrderView` là test adapters **do bạn triển khai**, không phải class của framework. Khi viết integration test tách project, gọi HTTP `/billing/orders/{eventId}` và assert JSON response bằng HTTP client của test thay vì import `dev.lab.billing.ProcessedOrder`.
+`billingClient` and `ProcessedOrderView` are **your own test adapters**, not framework classes. When writing cross-project integration tests, call HTTP `/billing/orders/{eventId}` and assert on the JSON response using a test HTTP client instead of importing `dev.lab.billing.ProcessedOrder`.
 
-**Không dùng `Thread.sleep(2000)` rồi assert ngay**: CI có thể chậm và message chưa được xử lý. Timeout bounded + điều kiện business outcome giúp test hoàn thành sớm nếu nhanh và thất bại có chẩn đoán nếu chậm.
+**Never use `Thread.sleep(2000)` and assert immediately**: CI may run slowly before the message is processed. Bounded timeouts + business outcome assertions finish early when fast and fail diagnostically when slow.
 
-### 14.2. Ma trận test contract tối thiểu
+### 14.2. Minimum Contract Test Matrix
 
-| Input | Kỳ vọng | Lỗi muốn ngăn |
+| Input | Expected | Failure Prevented |
 | --- | --- | --- |
-| V1 hợp lệ, thiếu `customerTier` | Xử lý, tier `STANDARD` | Consumer mới làm hỏng dữ liệu cũ |
-| V2 hợp lệ, có `customerTier=GOLD` | Xử lý, tier `GOLD` | Bỏ qua field mới |
-| Version 99 | Reject → DLQ | Diễn giải nhầm một version chưa hỗ trợ |
-| JSON sai cú pháp | Reject → DLQ | Retry vô hạn vì parse lỗi |
-| `eventType` không hợp lệ | Reject → DLQ | Consumer xử lý sai loại sự kiện |
-| `totalMinor` là string `"259900"` | Reject | Coercion âm thầm đổi contract |
-| `totalMinor` âm hoặc bằng 0 | Reject | Phá business invariant |
-| AMQP `messageId` khác body `eventId` | Reject | Trace/idempotency không nhất quán |
-| Cùng `eventId` hai lần | Chỉ một side effect trong cùng store | Duplicate trong một JVM |
-| Producer vào exchange không có binding | Return được phát hiện | “Publish ACK = đúng queue” |
-| Consumer restart sau commit trước ACK | Redelivery nhưng business không lặp | Gap giữa transaction và acknowledgement |
+| Valid V1, missing `customerTier` | Processed, tier `STANDARD` | New consumer breaking old data |
+| Valid V2, with `customerTier=GOLD` | Processed, tier `GOLD` | Ignoring new field |
+| Version 99 | Reject → DLQ | Misinterpreting an unsupported version |
+| Malformed JSON | Reject → DLQ | Infinite retries on parse errors |
+| Invalid `eventType` | Reject → DLQ | Consumer handling wrong event type |
+| `totalMinor` as string `"259900"` | Reject | Silent coercion altering contract |
+| `totalMinor` negative or zero | Reject | Breaking business invariants |
+| AMQP `messageId` differs from body `eventId` | Reject | Inconsistent tracing/idempotency |
+| Same `eventId` twice | One side effect in the same store | Duplicates within one JVM |
+| Producer publishes to exchange without binding | Return detected | Assuming "Publish ACK = reached queue" |
+| Consumer restarts after commit before ACK | Redelivered yet business not duplicated | Gap between transaction and acknowledgement |
 
-Khi dùng store demo trong bộ nhớ, test duplicate **chỉ chứng minh một JVM instance**. Cần DB unique constraint và integration test restart/nhiều instance để xác minh idempotency bền vững.
+With the in-memory demo store, duplicate tests **only prove a single JVM instance**. Production requires a DB unique constraint and multi-instance/restart integration tests to verify durable idempotency.
 
-## 15. Production: outbox, inbox và khả năng giao nhận đáng tin cậy
+## 15. Production: Outbox, Inbox, and Reliable Delivery
 
-Bài thực hành gửi trực tiếp từ REST để đơn giản. Hệ thống thật có nguy cơ:
+This lab publishes directly from REST for simplicity. Real systems face these risks:
 
-1. Orders ghi DB thành công nhưng crash **trước** khi publish event.
-2. Orders publish, broker nhận nhưng **confirm bị mất** → producer retry và tạo bản sao.
-3. Billing commit database rồi crash **trước** ACK → RabbitMQ redeliver cùng event.
-4. Billing gặp lỗi parsing vĩnh viễn → message đi DLQ, cần xử lý theo contract.
-5. Billing xử lý một `eventId` hai lần trên hai pod khác nhau nếu idempotency chỉ trong bộ nhớ.
+1. Orders commits to DB then crashes **before** publishing the event.
+2. Orders publishes, the broker receives it, **confirm is lost** → producer retries and creates a duplicate.
+3. Billing commits to DB then crashes **before** ACK → RabbitMQ redelivers the same event.
+4. Billing hits a permanent parsing error → message enters DLQ and needs contract-level handling.
+5. Billing processes one `eventId` twice across two pods if idempotency is only in-memory.
 
 ```mermaid
 sequenceDiagram
@@ -1081,43 +1081,43 @@ sequenceDiagram
     B->>D: Transaction: inbox E1 + invoice
     D-->>B: COMMIT
     B-->>R: Consumer ACK
-    Note over B,R: Nếu ACK mất, E1 có thể redeliver
+    Note over B,R: If ACK is lost, E1 may be redelivered
     R->>B: Redeliver E1
-    B->>D: Inbox E1 đã có → skip side effect
+    B->>D: Inbox E1 already present → skip side effect
     B-->>R: ACK
 ```
 
-**Transactional outbox:** ghi event vào bảng outbox **trong cùng transaction** với thay đổi order. Dispatcher gửi RabbitMQ, đánh dấu sau khi có kết quả publish phù hợp; khi UNKNOWN, retry cùng `eventId`.
+**Transactional outbox:** write the event to an outbox table **in the same transaction** as the order change. A dispatcher publishes to RabbitMQ and marks the row after an appropriate confirm outcome; on UNKNOWN, retry with the same `eventId`.
 
-**Transactional inbox/idempotency:** trong một transaction, insert marker theo `(consumerName, eventId)` có unique constraint, rồi tạo invoice hoặc cập nhật trạng thái. Khi nhận lại event, nếu marker đã tồn tại, không thực hiện side effect lần hai. Cần thiết kế cạnh tranh transaction đúng (không chỉ `SELECT` rồi `INSERT` không khóa).
+**Transactional inbox/idempotency:** within a single transaction, insert a marker keyed by `(consumerName, eventId)` with a unique constraint, then create the invoice or update state. On redelivery, if the marker already exists, skip the second side effect. Handle transaction concurrency properly (never an unlocked `SELECT` followed by `INSERT`).
 
-**ACK:** với Spring listener `AcknowledgeMode.AUTO`, để exception propagate khi transaction thất bại. Với `MANUAL`, ACK **sau commit**, đúng channel/delivery tag; không ACK trước khi xác nhận business outcome. Cả producer confirm lẫn consumer ACK **không tự tạo exactly-once processing** xuyên DB và RabbitMQ.
+**ACK:** with Spring listener `AcknowledgeMode.AUTO`, let exceptions propagate when a transaction fails. With `MANUAL`, ACK **after commit** on the matching channel/delivery tag; never ACK before confirming the business outcome. Neither producer confirms nor consumer ACKs **provide exactly-once processing by themselves** across DB and RabbitMQ.
 
-### 15.1. Tách các lớp retry
+### 15.1. Separating Retry Layers
 
-| Lỗi | Đối sách hợp lý |
+| Failure | Appropriate Mitigation |
 | --- | --- |
-| JSON hỏng, version không hỗ trợ | Không requeue nóng; quarantine/DLQ, cập nhật contract |
-| Database timeout tạm thời | Retry có giới hạn, exponential backoff/jitter, rồi DLQ/quarantine |
-| Publisher confirm unknown | Outbox retry cùng `eventId`, consumer idempotency |
-| Queue/exchange thiếu | Sửa topology, permission và routing trước khi phát lại |
-| Consumer crash sau commit | Redelivery dự kiến; inbox/unique business key bảo vệ side effect |
-| DLQ replay sau deploy consumer mới | Giữ original `eventId` và schemaVersion, audit reprocessing |
+| Malformed JSON, unsupported version | No hot requeue; quarantine/DLQ, fix contract |
+| Transient database timeout | Bounded retry with exponential backoff/jitter, then DLQ/quarantine |
+| Unknown publisher confirm | Outbox retry with same `eventId`, consumer idempotency |
+| Missing queue/exchange | Fix topology, permissions, and routing before replaying |
+| Consumer crash after commit | Expected redelivery; inbox/unique business key protects side effect |
+| DLQ replay after new consumer deploy | Preserve original `eventId` and `schemaVersion`, audit reprocessing |
 
-**Cảnh báo:** bật `default-requeue-rejected=false` trong demo giúp message lỗi đi DLQ, nhưng trong production **không đồng nghĩa mọi lỗi nên bỏ ngay lần đầu**. Xây retry/backoff có chủ đích trước khi đánh dấu lỗi terminal.
+**Warning:** setting `default-requeue-rejected=false` in the demo sends errors straight to the DLQ, which in production **does not mean every error should be dead-lettered on the first try**. Build intentional retry/backoff policies before declaring terminal errors.
 
-## 16. Quan sát và chẩn đoán khi hai ứng dụng nói chuyện qua broker
+## 16. Observability and Diagnostics Across Two Applications
 
-Một incident “Orders đã gửi, Billing chưa nhận” cần ít nhất các nguồn:
+An incident where "Orders sent it, Billing didn't receive it" needs at least these sources:
 
-| Nguồn | Nên thu thập | Giới hạn |
+| Source | What to Collect | Limitations |
 | --- | --- | --- |
-| Orders logs/outbox | `eventId`, `schemaVersion`, routing key, confirm ACK/NACK/UNKNOWN, return | Không chứng minh Billing commit |
-| RabbitMQ | Exchange/binding, queue ready/unacked, consumers, redelivery, DLQ | Broker không biết kết quả DB ở Billing |
-| Billing logs/DB | Listener ID, event ID, schema version, validation/commit/duplicate, exception | “Received” chưa đồng nghĩa ACK |
-| Metrics/tracing | Publish/ack rates, listener failures, latency, trace propagation | Sampling không đủ chứng minh event vắng mặt |
+| Orders logs/outbox | `eventId`, `schemaVersion`, routing key, confirm ACK/NACK/UNKNOWN, returns | Does not prove Billing committed |
+| RabbitMQ | Exchange/bindings, queue ready/unacked, consumers, redeliveries, DLQ | Broker does not know Billing's DB result |
+| Billing logs/DB | Listener ID, event ID, schema version, validation/commit/duplicate, exceptions | "Received" does not equal ACK |
+| Metrics/tracing | Publish/ack rates, listener failures, latency, trace propagation | Sampling cannot prove an event is absent |
 
-Ví dụ mẫu log có cấu trúc:
+Example structured log pattern:
 
 ```text
 orders-producer  event=PUBLISH_ATTEMPT eventId=E1 schemaVersion=2
@@ -1126,95 +1126,95 @@ billing-consumer event=DELIVERY_RECEIVED eventId=E1 schemaVersion=2
 billing-consumer event=BUSINESS_APPLIED eventId=E1 orderId=O1
 ```
 
-Không đưa `eventId`/`orderId` hoặc JSON payload vào Prometheus label; chúng có cardinality rất lớn và có thể chứa thông tin nhạy cảm. Dùng event ID ở log/trace theo chính sách, metric tags ở mức `service`, `queue`, `schemaVersion`, `outcome`.
+Never put `eventId`/`orderId` or JSON payloads into Prometheus labels; they have unbounded cardinality and may expose sensitive information. Keep event IDs in logs/traces per policy, and keep metric tags at `service`, `queue`, `schemaVersion`, `outcome` granularity.
 
-**Khi consumer không nhận:** kiểm tra queue có consumer không, binding đúng key chưa, `spring.rabbitmq.host/port/virtual-host` cùng broker chưa, có `ACCESS_REFUSED` hoặc `404 NOT_FOUND` không. Đừng tăng concurrency, tắt TLS hoặc purge queue khi chưa xác định nguyên nhân.
+**When the consumer is not receiving:** check whether the queue has consumers, whether the binding key matches, whether `spring.rabbitmq.host/port/virtual-host` point to the same broker, and whether `ACCESS_REFUSED` or `404 NOT_FOUND` occurred. Never raise concurrency, disable TLS, or purge queues before identifying the root cause.
 
-## 17. Bài tập mở rộng: nâng từ lab lên hợp đồng có thể vận hành
+## 17. Extension Exercises: From Lab to Operational Contract
 
-### Bài 1 — Consumer-first deployment
+### Exercise 1 — Consumer-First Deployment
 
-Giữ Orders chỉ gửi v1; triển khai Billing hỗ trợ v1/v2; chứng minh v1 vẫn được xử lý. Sau đó bật Orders v2. Ghi lại ma trận tương thích và cách rollback producer mà không mất message đang chờ.
+Keep Orders emitting v1 only; deploy Billing supporting v1/v2; prove v1 still processes cleanly. Then enable Orders v2. Document the compatibility matrix and how to roll back the producer without losing in-flight messages.
 
-### Bài 2 — Bổ sung một field tùy chọn
+### Exercise 2 — Adding an Optional Field
 
-Thêm `salesChannel` vào v2, không đổi kiểu các field cũ. Cho consumer v2 bỏ qua khi field vắng mặt và sử dụng khi có. Kiểm thử cả hai schema. Đánh giá việc consumer v1 có cấu hình reject unknown fields hay không.
+Add `salesChannel` to v2 without changing existing field types. Have the v2 consumer ignore it when absent and use it when present. Test both schemas. Evaluate whether a v1 consumer is configured to reject unknown fields.
 
-### Bài 3 — Thay đổi breaking
+### Exercise 3 — Breaking Change
 
-Giả sử v3 thay `totalMinor` bằng `amount: { "value": "259900", "currency": "VND" }`. Không tự decode v3 như v2. Thiết kế v3 parser/adapter hoặc routing key/queue version mới; kiểm tra tác động tới message v1/v2 tồn tại trong queue/DLQ.
+Suppose v3 replaces `totalMinor` with `amount: { "value": "259900", "currency": "VND" }`. Do not blindly decode v3 as v2. Design a v3 parser/adapter or a versioned routing key/queue; assess the impact on existing v1/v2 messages in queues/DLQs.
 
-### Bài 4 — Đổi ứng dụng nhận sang ngôn ngữ khác
+### Exercise 4 — Consuming in Another Language
 
-Viết consumer nhỏ bằng Python/Go/Node.js, subscribe cùng queue **trong môi trường test**. Nếu chạy song song với Billing, chúng là **competing consumers**, mỗi message thường được giao cho **một** consumer chứ không fan-out toàn bộ. Nếu muốn mỗi ứng dụng đều nhận event, tạo **mỗi ứng dụng một queue riêng** cùng bind exchange/routing key.
+Write a small consumer in Python/Go/Node.js subscribing to the same queue **in a test environment**. Running alongside Billing makes them **competing consumers**, so each message goes to **one** consumer rather than fanning out to both. If each application needs every event, create **a separate queue per application** bound to the exchange/routing key.
 
-Điều kiện nghiệm thu là consumer mới parse JSON contract và không phụ thuộc `__TypeId__` của Java. Kiểm tra ACK, DLQ, content type và schema version như với Billing.
+Acceptance requires the new consumer to parse the JSON contract without depending on Java `__TypeId__`. Test ACKs, DLQ, content type, and schema versions just like Billing.
 
-### Bài 5 — Tạo test pipeline CI
+### Exercise 5 — Building a CI Test Pipeline
 
-Sử dụng Testcontainers RabbitMQ để:
+Use Testcontainers RabbitMQ to:
 
-1. Boot broker sandbox.
-2. Provision topology, start consumer test.
-3. Publish fixture JSON v1 và v2.
-4. Chờ business condition bằng Awaitility thay vì `Thread.sleep`.
-5. Inject invalid version để xác minh DLQ có đúng event ID.
-6. Gửi duplicate `eventId` và assert chỉ một side effect trong DB.
-7. Đóng connection tại ranh giới commit–ACK để kiểm tra redelivery.
+1. Boot a sandbox broker.
+2. Provision topology and start the test consumer.
+3. Publish v1 and v2 JSON fixtures.
+4. Wait for business state using Awaitility instead of `Thread.sleep`.
+5. Inject an invalid version and verify the DLQ holds the expected event ID.
+6. Send a duplicate `eventId` and assert only one DB side effect occurs.
+7. Drop the connection on the commit–ACK boundary to test redelivery.
 
-**Không tuyên bố “test pass” nếu chưa chạy.** Khi thực hiện bài theo tài liệu, lưu kết quả thực tế/CI log và đối chiếu với tiêu chí ở mục 1.
+**Never claim "tests pass" without running them.** When executing the lab, capture actual test output/CI logs and verify against the criteria in Section 1.
 
-## 18. Checklist trước khi đưa contract ra nhiều service
+## 18. Checklist Before Exposing a Contract Across Services
 
-| Câu hỏi | Tiêu chí |
+| Question | Criterion |
 | --- | --- |
-| JSON có ID/phiên bản rõ ràng không? | `eventType`, `schemaVersion`, stable `eventId` |
-| Consumer có thể xử lý phiên bản cũ còn tồn tại không? | Có fixture tests và cửa sổ backward compatibility |
-| Có dựa vào Java `__TypeId__` xuyên service không? | Không, hoặc đã map type theo contract được kiểm soát |
-| Producer ghi `contentType`/encoding đúng? | `application/json`, UTF-8 |
-| Amount/currency có semantics ổn định? | Không đổi unit/type âm thầm, không dùng binary floating point |
-| Hợp đồng có test riêng không? | JSON Schema/consumer-driven contract + integration tests |
-| Exchange/queue/binding do ai quản lý? | Ownership rõ ràng, không redeclare trái phiên bản |
-| Có phân biệt confirm/return và business completion? | Có, dùng outbox/inbox khi cần độ tin cậy cao |
-| Lỗi version không hỗ trợ đi đâu? | DLQ/quarantine, owner và replay policy |
-| Có tránh requeue poison message vô hạn? | Có phân loại lỗi và backoff |
-| Consumer có idempotency bền vững không? | DB unique constraint + transaction, không chỉ in-memory |
-| Có theo dõi tỷ lệ schema v1/v2 và DLQ không? | Có log/metrics hợp lệ, không cardinality quá cao |
-| Có chiến lược rollout và rollback không? | Consumer-first, giữ khả năng đọc message cũ |
-| Có thể thêm ứng dụng nhận thứ ba không? | Có queue/binding riêng nếu cần fan-out |
+| Does JSON have explicit ID/version? | `eventType`, `schemaVersion`, stable `eventId` |
+| Can the consumer read older in-flight versions? | Fixture tests and a backward-compatibility window exist |
+| Any cross-service reliance on Java `__TypeId__`? | No, or type mapping is strictly contract-controlled |
+| Does the producer set `contentType`/encoding properly? | `application/json`, UTF-8 |
+| Are amount/currency semantics stable? | No silent unit/type changes, no binary floating point |
+| Is the contract tested independently? | JSON Schema/consumer-driven contract + integration tests |
+| Who owns exchanges/queues/bindings? | Clear ownership; no conflicting redeclarations across versions |
+| Are confirms/returns distinguished from business completion? | Yes; outbox/inbox used where high reliability is needed |
+| Where do unsupported-version errors go? | DLQ/quarantine with an owner and replay policy |
+| Are infinite poison-message requeues prevented? | Error classification and backoff are configured |
+| Does the consumer have durable idempotency? | DB unique constraint + transaction, not just in-memory |
+| Are v1/v2 ratios and DLQ depth monitored? | Valid logs/metrics without excessive label cardinality |
+| Are rollout and rollback strategies defined? | Consumer-first, preserving support for older messages |
+| Can a third consuming application be added? | Dedicated queue/binding when fan-out is needed |
 
-**Kết luận:** giao tiếp liên ứng dụng bằng RabbitMQ nên dựa vào **contract JSON có phiên bản**, không dựa vào Java class hoặc lịch deploy đồng thời. `RabbitTemplate` và `@RabbitListener` giải quyết việc gửi/nhận, còn **schemaVersion, kiểm tra hợp đồng, publisher confirms/returns, ACK, idempotency, DLQ và quy trình rollout** quyết định tính tương thích và độ tin cậy đầu cuối. Khi có thể chạy hai ứng dụng tách biệt, gửi cả v1 lẫn v2 và kiểm chứng kết quả theo `eventId`, bạn đã hoàn thành cốt lõi bài thực hành.
+**Conclusion:** cross-application messaging with RabbitMQ should rely on a **versioned JSON contract**, not Java class names or simultaneous deployment schedules. `RabbitTemplate` and `@RabbitListener` handle sending and receiving, while **`schemaVersion`, contract validation, publisher confirms/returns, ACKs, idempotency, DLQs, and rollout discipline** determine compatibility and end-to-end reliability. Once you can run two separate applications, send both v1 and v2, and verify outcomes by `eventId`, you have mastered the core of this lab.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao hai service không nên dùng fully qualified Java class name trong `__TypeId__` làm public event contract?
-2. Vai trò riêng của `eventType`, `schemaVersion` và `eventId` trong JSON envelope là gì?
-3. Vì sao `totalMinor` nên là số nguyên thay vì `double`? Khi đổi currency cần thống nhất điều gì?
-4. Khi Billing v2 nhận event v1 thiếu `customerTier`, nó chọn default ra sao mà không làm sai nghĩa nghiệp vụ?
-5. Khi nào thêm một field vào JSON vẫn làm consumer cũ thất bại dù trường cũ không đổi?
-6. `RabbitTemplate.send` trả về bình thường và publisher confirm ACK có chứng minh Billing đã tạo invoice không?
-7. Nếu exchange tồn tại nhưng binding `order.placed` không tồn tại, `mandatory=true` giúp quan sát gì?
-8. Vì sao `@RabbitListener(Message)` với `ObjectMapper.readTree` tránh phụ thuộc trực tiếp package Java của producer?
-9. Một message v99 đi DLQ cần chứa những định danh nào để replay sau khi consumer được nâng cấp?
-10. Tại sao dùng chung queue cho hai consumer app khác với tạo hai queue bind vào cùng exchange?
-11. Cần triển khai producer v2 trước hay consumer v2 trước trong thay đổi schema additive?
-12. Vì sao không được bỏ logic đọc v1 ngay khi producer mặc định gửi v2?
-13. Khi Billing commit DB rồi mất connection trước ACK, sự kiện nào có thể xảy ra và tại sao cần idempotency?
-14. Store bằng `ConcurrentHashMap` bảo vệ được trường hợp duplicate nào? Trường hợp nào nó **không** bảo vệ?
-15. Phân biệt lỗi JSON không hợp lệ, schema không hỗ trợ và database timeout về retry/DLQ.
-16. Những bài test tối thiểu nào cần chạy trước khi cho hệ thống thứ ba dùng cùng contract?
+1. Why should two services not use a fully qualified Java class name in `__TypeId__` as a public event contract?
+2. What are the distinct roles of `eventType`, `schemaVersion`, and `eventId` in the JSON envelope?
+3. Why should `totalMinor` be an integer rather than a `double`? What must be agreed upon when changing currency?
+4. When Billing v2 receives a v1 event missing `customerTier`, how does it assign a default without distorting business meaning?
+5. When can adding a field to JSON still break an old consumer even if existing fields do not change?
+6. Does `RabbitTemplate.send` returning normally and receiving a publisher confirm ACK prove Billing created an invoice?
+7. If the exchange exists but the `order.placed` binding is missing, what does `mandatory=true` reveal?
+8. Why does `@RabbitListener(Message)` with `ObjectMapper.readTree` avoid direct coupling to the producer's Java package?
+9. Which identifiers must a v99 message in the DLQ retain so it can be replayed after the consumer is upgraded?
+10. Why does sharing one queue across two consumer apps differ from creating two queues bound to the same exchange?
+11. Should you deploy producer v2 or consumer v2 first for an additive schema change?
+12. Why shouldn't v1 parsing logic be removed immediately once the producer defaults to v2?
+13. When Billing commits to the DB then loses its connection before ACK, what can happen and why is idempotency needed?
+14. Which duplicate scenarios does a `ConcurrentHashMap` store protect against? Which scenarios does it **not** protect against?
+15. Contrast invalid JSON, unsupported schema, and database timeout errors with respect to retries and DLQs.
+16. What minimum tests must pass before allowing a third system to consume the same contract?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html): `RabbitTemplate`, `RabbitAdmin` và cấu hình RabbitMQ trong Boot 3.5.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON conversion, inferred type, `__TypeId__` và thay đổi converter Jackson 2/3.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): cách `@RabbitListener` chọn kiểu dữ liệu, method argument conversion.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): khai báo exchange, queue, binding với Spring `RabbitAdmin`.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): `CorrelationData`, `mandatory`, confirms và returns.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): routing, direct exchange, queue bindings và unroutable messages.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ranh giới publisher confirm, ACK, redelivery và at-least-once.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, `requeue=false` và giới hạn độ tin cậy.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declarations, durability và quản lý topology.
-- [JSON Schema — Specification](https://json-schema.org/specification): khai báo contract độc lập ngôn ngữ và test compatibility.
-- [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): broker thật cho kiểm thử tích hợp.
-- [Awaitility — Usage Guide](https://github.com/awaitility/awaitility/wiki/Usage): assertion có timeout theo điều kiện cho workflow bất đồng bộ.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/3.5/reference/messaging/amqp.html): `RabbitTemplate`, `RabbitAdmin`, and RabbitMQ configuration in Boot 3.5.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON conversion, inferred types, `__TypeId__`, and Jackson 2/3 converter changes.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): how `@RabbitListener` selects target types and converts method arguments.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declaring exchanges, queues, and bindings with Spring `RabbitAdmin`.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): `CorrelationData`, `mandatory`, confirms, and returns.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): routing, direct exchanges, queue bindings, and unroutable messages.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm boundaries, ACKs, redelivery, and at-least-once delivery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing, `requeue=false`, and reliability boundaries.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue declarations, durability, and topology management.
+- [JSON Schema — Specification](https://json-schema.org/specification): language-independent contract specification and compatibility testing.
+- [Testcontainers for Java — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): real broker for integration tests.
+- [Awaitility — Usage Guide](https://github.com/awaitility/awaitility/wiki/Usage): bounded conditional assertions for asynchronous workflows.

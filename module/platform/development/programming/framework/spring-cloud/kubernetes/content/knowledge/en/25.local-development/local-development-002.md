@@ -1,63 +1,63 @@
-# Nạp image cục bộ vào cluster thử nghiệm
+# Loading Local Images into a Test Cluster
 
-Trong chương **Phát triển cục bộ** của module **SPRING_CLOUD_KUBERNETES**, một vòng thử nghiệm thường gồm: sửa ứng dụng Spring, tạo container image, đưa image tới node, triển khai Pod rồi kiểm tra kết quả. Bài này hướng dẫn thực hiện vòng đó bằng **kind** hoặc **minikube**, với một ứng dụng Spring Boot nhỏ.
+In the **Local Development** chapter of the **SPRING_CLOUD_KUBERNETES** module, a typical test cycle consists of: editing a Spring application, building a container image, delivering the image to the node, deploying a Pod, and verifying the result. This lesson walks through executing that cycle using **kind** or **minikube** with a small Spring Boot application.
 
-Kết quả cần đạt là biết image đang nằm ở đâu, nạp đúng image vào đúng cluster và chứng minh Pod đang chạy đúng bản build. Đây là nền tảng để thực hành DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher: nếu ứng dụng chưa khởi động được từ image mong muốn, các phép thử tích hợp phía sau chưa có cơ sở đáng tin cậy.
+The goal is to know where images live, load the right image into the right cluster, and prove the Pod is running the expected build. This forms the foundation for practicing `DiscoveryClient`, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher: if the application cannot start from the intended image yet, subsequent integration tests lack a reliable baseline.
 
-## 1. Mục tiêu và phạm vi thực hành
+## 1. Objectives and Practice Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `docker image ls` nhìn thấy image nhưng Pod vẫn báo thiếu image.
-- Build image Spring Boot với tên và tag rõ ràng, rồi nạp vào kind hoặc minikube.
-- Chọn `imagePullPolicy` phù hợp với image chỉ có trong máy thử nghiệm.
-- Đọc trạng thái rollout, image reference, image ID và mã bản build của ứng dụng.
-- Lặp lại quy trình với phiên bản mới, xử lý lỗi thường gặp và nhận ra khi nào nên chuyển sang registry.
+- Explain why `docker image ls` shows an image while the Pod still reports a missing image.
+- Build a Spring Boot image with an explicit name and tag, then load it into kind or minikube.
+- Choose an `imagePullPolicy` suited for an image that only exists on the test machine.
+- Read rollout status, image reference, image ID, and the application's build marker.
+- Repeat the workflow with a new version, troubleshoot common errors, and recognize when to switch to a registry.
 
-Lab tập trung vào việc phân phối image. Ứng dụng mẫu chỉ dùng Web và Actuator; các tính năng gọi Kubernetes API sẽ được bổ sung khi thực hành tích hợp Spring Cloud Kubernetes. Nhờ vậy, mỗi dấu hiệu lỗi trong lab có thể được đối chiếu với một bước cụ thể: build, load, tạo container hoặc khởi động ứng dụng.
+The lab focuses on image distribution. The sample application only uses Web and Actuator; features that call the Kubernetes API will be added when practicing Spring Cloud Kubernetes integration. As a result, every error symptom in the lab can be mapped to a specific step: build, load, container creation, or application startup.
 
-## 2. Image trên máy phát triển và image trên node
+## 2. Images on the Development Machine vs. Images on the Node
 
-Container image gồm các lớp filesystem cùng metadata để chạy ứng dụng. Registry là nơi phân phối image; node dùng container runtime để tạo container từ image.
+A container image consists of filesystem layers along with metadata to run the application. A registry distributes images; a node uses a container runtime to create containers from images.
 
-Với cluster cục bộ chạy trong container hoặc máy ảo, có nhiều nơi lưu image:
+With a local cluster running in containers or VMs, there are multiple places where images are stored:
 
-| Vị trí | Ví dụ | Cách quan sát |
+| Location | Example | How to inspect |
 | --- | --- | --- |
-| Docker daemon mà CLI đang kết nối | Docker Desktop trên máy lập trình | `docker context show`, `docker image ls` |
-| Runtime của một node Kubernetes | containerd bên trong node kind | Kiểm tra image bằng công cụ của runtime trên node |
-| Registry | Registry của nhóm phát triển | Kiểm tra repository, tag và digest trên registry |
+| Docker daemon that the CLI connects to | Docker Desktop on the developer's machine | `docker context show`, `docker image ls` |
+| Runtime of a Kubernetes node | containerd inside a kind node | Inspect images using the node's runtime tool |
+| Registry | Team's development registry | Check repository, tag, and digest on the registry |
 
-Một image xuất hiện ở vị trí đầu tiên chưa chứng minh rằng runtime trên node đã có image đó. Tên kubeconfig context cũng độc lập với Docker context.
+An image appearing in the first location does not prove that the node's runtime has that image. `kubeconfig` context names are also independent of Docker contexts.
 
 ~~~mermaid
 flowchart LR
-    S["Mã nguồn Spring Boot"] --> B["Build image trên máy phát triển"]
-    B --> H["Kho image của Docker daemon"]
+    S["Spring Boot source code"] --> B["Build image on dev machine"]
+    B --> H["Docker daemon image store"]
     H --> L["kind load / minikube image load"]
-    L --> N1["Image trong runtime node 1"]
-    L --> N2["Image trong runtime node 2, nếu có"]
-    N1 --> P1["Pod được lập lịch lên node 1"]
-    N2 --> P2["Pod được lập lịch lên node 2"]
+    L --> N1["Image in node 1 runtime"]
+    L --> N2["Image in node 2 runtime, if any"]
+    N1 --> P1["Pod scheduled onto node 1"]
+    N2 --> P2["Pod scheduled onto node 2"]
 ~~~
 
-Sơ đồ mô tả đích cần đạt khi dùng nhiều node: mọi node có thể nhận Pod đều cần truy cập được image. Image không thuộc namespace Kubernetes; namespace phân tách các tài nguyên như Deployment và Service, còn khả năng tạo container phụ thuộc runtime của node được chọn.
+The diagram illustrates the target state when using multiple nodes: every node that can receive a Pod needs access to the image. Images do not belong to a Kubernetes namespace; namespaces separate resources such as Deployments and Services, whereas container creation depends on the selected node's runtime.
 
-## 3. Chuẩn bị môi trường và quy ước
+## 3. Environment Preparation and Conventions
 
-Cần có:
+Prerequisites:
 
-- JDK và Maven Wrapper phù hợp với dự án Spring Boot đang học.
-- Một dự án Maven Spring Boot chạy được, có Spring Web, Actuator và `spring-boot-maven-plugin`.
-- Docker daemon hoạt động với Linux containers.
-- `kubectl` và một trong hai công cụ: `kind` hoặc `minikube`.
-- Mạng để tải dependency, builder/run image hoặc node image nếu chúng chưa được cache.
+- JDK and Maven Wrapper matching the Spring Boot project you are studying.
+- A working Maven Spring Boot project with Spring Web, Actuator, and `spring-boot-maven-plugin`.
+- Docker daemon running Linux containers.
+- `kubectl` and one of two tools: `kind` or `minikube`.
+- Network access to download dependencies, builder/run images, or node images if they are not cached yet.
 
-Giữ bộ phiên bản Spring Boot, Spring Cloud và Spring Cloud Kubernetes tương thích mà dự án đã chọn. Việc nạp image không yêu cầu nâng các dependency.
+Keep the compatible set of Spring Boot, Spring Cloud, and Spring Cloud Kubernetes versions selected by your project. Loading images does not require upgrading dependencies.
 
-Các lệnh dưới đây dùng **PowerShell**, chạy tại thư mục dự án ứng dụng. Trên Linux/macOS, đổi `.\mvnw.cmd` thành `./mvnw` và dùng cú pháp biến tương ứng của shell.
+The commands below use **PowerShell**, executed from the application project directory. On Linux/macOS, replace `.\mvnw.cmd` with `./mvnw` and use your shell's variable syntax.
 
-Đặt các biến dùng chung:
+Set shared variables:
 
 ~~~powershell
 $clusterName = "sck-dev"
@@ -65,38 +65,38 @@ $namespace = "sck-local"
 $imageV1 = "docker.io/library/catalog-api:dev-001"
 ~~~
 
-`docker.io/library/catalog-api:dev-001` là image reference dùng nhất quán trong lab. Tên này không có nghĩa image đã được push lên Docker Hub. Với quy trình load và pull policy phù hợp, ứng dụng được chạy từ image đã nạp trên node.
+`docker.io/library/catalog-api:dev-001` is the image reference used consistently in this lab. This name does not mean the image has been pushed to Docker Hub. With the load workflow and an appropriate pull policy, the application runs from the image loaded onto the node.
 
-Kiểm tra Docker trước khi build:
+Check Docker before building:
 
 ~~~powershell
 docker context show
 docker info
 ~~~
 
-Nếu Docker CLI trỏ tới daemon khác với daemon mà bạn định dùng để build và load, hãy xử lý sự khác biệt đó trước. Đặc biệt, một terminal từng chạy `minikube docker-env` có thể đang trỏ sang Docker bên trong minikube. Xem [hướng dẫn các cách đưa image vào minikube](https://minikube.sigs.k8s.io/docs/handbook/pushing/).
+If the Docker CLI points to a different daemon than the one you intend to use for building and loading, resolve that difference first. In particular, a terminal where `minikube docker-env` was run may be pointing to Docker inside minikube. See [the guide on pushing images to minikube](https://minikube.sigs.k8s.io/docs/handbook/pushing/).
 
-### Chọn một cluster
+### Choose One Cluster
 
-**Nhánh A — kind:**
+**Branch A — kind:**
 
 ~~~powershell
 kind create cluster --name $clusterName
 $kubeContext = "kind-$clusterName"
 ~~~
 
-Nếu cluster đã tồn tại, giữ cluster đó và chỉ gán `$kubeContext`. Có thể xem các cluster hiện có bằng `kind get clusters`.
+If the cluster already exists, keep it and just assign `$kubeContext`. You can list existing clusters with `kind get clusters`.
 
-**Nhánh B — minikube:**
+**Branch B — minikube:**
 
 ~~~powershell
 minikube start -p $clusterName --driver=docker
 $kubeContext = $clusterName
 ~~~
 
-Nếu dùng driver khác đã được thiết lập, giữ driver của môi trường. Các ví dụ chính giả định cluster một node; phần nhiều node được đề cập ở cuối bài.
+If using another configured driver, keep your environment's driver. The main examples assume a single-node cluster; multi-node considerations are covered near the end of this lesson.
 
-Sau khi chọn **một nhánh**, kiểm tra đúng đích:
+After choosing **one branch**, verify the exact target:
 
 ~~~powershell
 kubectl --context $kubeContext cluster-info
@@ -104,13 +104,13 @@ kubectl --context $kubeContext get nodes -o wide
 kubectl --context $kubeContext get nodes -o "custom-columns=NAME:.metadata.name,OS:.status.nodeInfo.operatingSystem,ARCH:.status.nodeInfo.architecture"
 ~~~
 
-Ghi nhận hệ điều hành và kiến trúc node. Image phải có biến thể chạy được trên nền tảng đó, chẳng hạn `linux/amd64` hoặc `linux/arm64`.
+Record the node's OS and architecture. The image must have a variant capable of running on that platform, such as `linux/amd64` or `linux/arm64`.
 
-## 4. Tạo dấu hiệu nhận biết bản build trong ứng dụng
+## 4. Adding a Build Marker in the Application
 
-Một tag đẹp chưa đủ để nhận biết mã thực sự đang chạy. Dùng endpoint nhỏ trả về một giá trị **được biên dịch vào ứng dụng** và tên Pod.
+A neat tag is not enough to identify the code actually running. Use a small endpoint returning a value **compiled into the application** along with the Pod name.
 
-Ví dụ lớp chính, đặt đúng package của dự án:
+Example main class, placed in the project's package:
 
 ~~~java
 package com.example.catalog;
@@ -140,9 +140,9 @@ public class CatalogApplication {
 }
 ~~~
 
-Nếu dự án đã có lớp `@SpringBootApplication`, giữ lớp đó và đưa endpoint vào một controller được component scan. Không tạo thêm lớp main gây mơ hồ cho quá trình đóng gói.
+If the project already has a `@SpringBootApplication` class, keep it and place the endpoint in a component-scanned controller. Do not create an extra main class that introduces ambiguity during packaging.
 
-Cấu hình mẫu trong `application.yml` của ứng dụng:
+Sample configuration in the application's `application.yml`:
 
 ~~~yaml
 spring:
@@ -163,52 +163,52 @@ management:
         enabled: true
 ~~~
 
-Lab giả định ứng dụng phục vụ `/build` và các health endpoint trên cổng 8080, không yêu cầu xác thực. Nếu dự án có Spring Security hoặc management port riêng, cần điều chỉnh endpoint/probe theo cấu hình thực tế.
+The lab assumes the application serves `/build` and health endpoints on port 8080 without authentication. If the project has Spring Security or a separate management port, adjust endpoints/probes to match your actual configuration.
 
-Actuator cung cấp các health group cho liveness và readiness; cấu hình trên bật probes một cách tường minh. Xem [tài liệu Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Actuator provides health groups for liveness and readiness; the configuration above enables probes explicitly. See [Actuator endpoints documentation](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-## 5. Build image Spring Boot trên máy phát triển
+## 5. Building the Spring Boot Image on the Development Machine
 
-Với Spring Boot Maven Plugin, có thể tạo OCI image bằng Cloud Native Buildpacks mà không cần Dockerfile cho lab này:
+With the Spring Boot Maven Plugin, you can build an OCI image using Cloud Native Buildpacks without needing a Dockerfile for this lab:
 
 ~~~powershell
 .\mvnw.cmd clean spring-boot:build-image "-Dspring-boot.build-image.imageName=$imageV1" "-Dspring-boot.build-image.publish=false"
-if ($LASTEXITCODE -ne 0) { throw "Build image thất bại; dừng trước bước load." }
+if ($LASTEXITCODE -ne 0) { throw "Image build failed; stopping before load step." }
 ~~~
 
-Goal `build-image` thực hiện lifecycle cần thiết để đóng gói ứng dụng và cần truy cập Docker daemon. Tham số `publish=false` yêu cầu giữ kết quả ở Docker daemon thay vì publish image lên registry. Builder và run image vẫn có thể cần được tải từ mạng trong quá trình build. Tham khảo [Spring Boot: Packaging OCI Images](https://docs.spring.io/spring-boot/maven-plugin/build-image.html).
+The `build-image` goal runs the lifecycle needed to package the application and requires access to the Docker daemon. The `publish=false` parameter keeps the output in the Docker daemon instead of publishing the image to a registry. Builder and run images may still need to be downloaded over the network during the build. Refer to [Spring Boot: Packaging OCI Images](https://docs.spring.io/spring-boot/maven-plugin/build-image.html).
 
-Kiểm tra image đầu ra:
+Inspect the resulting image:
 
 ~~~powershell
 docker image inspect $imageV1 --format '{{.Id}} {{.Os}}/{{.Architecture}}'
-if ($LASTEXITCODE -ne 0) { throw "Không tìm thấy image trong Docker daemon hiện tại." }
+if ($LASTEXITCODE -ne 0) { throw "Image not found in the current Docker daemon." }
 ~~~
 
-Lưu lại tên, tag và nền tảng image. Trong lab, `dev-001` đại diện cho đúng một lần build; lần sửa tiếp theo sẽ dùng `dev-002`.
+Record the image name, tag, and platform. In this lab, `dev-001` represents a single build; the next edit will use `dev-002`.
 
-Nếu dự án đã có Dockerfile, có thể dùng quy trình build của dự án thay cho Buildpacks. Với Buildx và builder không tự đưa kết quả về Docker image store, dùng `--load` cho kết quả một nền tảng:
+If the project already has a Dockerfile, you can use the project's build process instead of Buildpacks. With Buildx and a builder that does not automatically export to the Docker image store, use `--load` for a single-platform result:
 
 ~~~powershell
 docker buildx build --load --platform linux/amd64 -t $imageV1 .
 ~~~
 
-Lệnh này giả định thư mục hiện tại đã có Dockerfile hợp lệ và node là `linux/amd64`; đổi platform theo kết quả kiểm tra node. `--load` đưa kết quả về Docker daemon, chưa đưa image vào node Kubernetes. Xem [Docker Buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/).
+This command assumes the current directory already contains a valid Dockerfile and the node is `linux/amd64`; change the platform based on your node check results. `--load` places the result in the Docker daemon, not into the Kubernetes node yet. See [Docker Buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/).
 
-## 6. Nạp image vào cluster đã chọn
+## 6. Loading the Image into the Chosen Cluster
 
-Chỉ thực hiện nhánh tương ứng với cluster đang dùng.
+Only run the branch corresponding to the cluster you are using.
 
-### 6.1. Với kind
+### 6.1. With kind
 
 ~~~powershell
 kind load docker-image $imageV1 --name $clusterName
-if ($LASTEXITCODE -ne 0) { throw "Load image vào kind thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Loading image into kind failed." }
 ~~~
 
-Tham số `--name` phải đúng cluster đã tạo. Việc `kubectl` trỏ tới context nào không thay thế tham số này.
+The `--name` parameter must match the created cluster. Which context `kubectl` points to does not replace this parameter.
 
-Trong môi trường kind dùng Docker provider của lab, có thể xem image bên trong từng node:
+In the lab's kind environment using the Docker provider, you can inspect images inside each node:
 
 ~~~powershell
 $kindNodes = kind get nodes --name $clusterName
@@ -218,40 +218,40 @@ foreach ($nodeName in $kindNodes) {
 }
 ~~~
 
-Tìm repository `catalog-api` với tag `dev-001`. Việc runtime chuẩn hóa tên có thể làm cách hiển thị khác đôi chút; vẫn phải đối chiếu đúng repository và tag.
+Look for the `catalog-api` repository with tag `dev-001`. Runtime name normalization may cause the display to differ slightly; still verify both the repository and tag.
 
-Các thao tác load, load archive và kiểm tra bằng `crictl` được mô tả trong [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster).
+Load operations, archive loading, and `crictl` inspection are described in [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster).
 
-### 6.2. Với minikube
+### 6.2. With minikube
 
 ~~~powershell
 minikube -p $clusterName image load $imageV1 --daemon
-if ($LASTEXITCODE -ne 0) { throw "Load image vào minikube thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Loading image into minikube failed." }
 
 minikube -p $clusterName image ls
 ~~~
 
-`-p` chọn đúng profile. `--daemon` chỉ rõ lấy image từ Docker daemon. Kiểm tra danh sách có `catalog-api:dev-001` trước khi triển khai.
+`-p` selects the right profile. `--daemon` explicitly pulls the image from the Docker daemon. Verify `catalog-api:dev-001` appears in the list before deploying.
 
-Minikube cũng có `image build` để build trong môi trường cluster; lab chọn build ở máy phát triển rồi load để dùng cùng một quy trình cho cả hai loại cluster. Xem [tham chiếu minikube image](https://minikube.sigs.k8s.io/docs/commands/image/).
+Minikube also has `image build` to build inside the cluster environment; this lab chooses building on the dev machine and loading so both cluster types follow the same workflow. See [minikube image reference](https://minikube.sigs.k8s.io/docs/commands/image/).
 
-## 7. Chọn imagePullPolicy cho lab
+## 7. Choosing imagePullPolicy for the Lab
 
-Pull policy điều khiển việc lấy image khi container được khởi động:
+The pull policy controls how images are retrieved when a container starts:
 
-| Policy | Khi image đã có trên node | Khi chưa có | Dùng trong lab |
+| Policy | When image is already on node | When not present | Use in lab |
 | --- | --- | --- | --- |
-| `Never` | Dùng image trên node | Tạo container thất bại | Phù hợp để kiểm chứng load |
-| `IfNotPresent` | Dùng image trên node | Thử pull từ registry | Dùng khi chấp nhận cơ chế dự phòng |
-| `Always` | Vẫn cần liên hệ registry để giải quyết image reference | Thử pull | Cần registry truy cập được |
+| `Never` | Uses the image on the node | Container creation fails | Ideal for verifying image loading |
+| `IfNotPresent` | Uses the image on the node | Attempts to pull from registry | Use when a fallback pull is acceptable |
+| `Always` | Still contacts registry to resolve the image reference | Attempts to pull | Requires an accessible registry |
 
-`Always` có thể tái sử dụng layer đã cache sau khi xác định image; không đồng nghĩa tải lại mọi layer.
+`Always` can reuse cached layers after resolving the image; it does not mean re-downloading every layer.
 
-Lab đặt **`Never` tường minh** để việc quên load xuất hiện rõ. Kubernetes mặc định thường chọn `Always` với `:latest` hoặc không ghi tag, và `IfNotPresent` với tag khác. Policy đã được mặc định hóa không tự đổi chỉ vì sửa tag sau đó. Chi tiết ở [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy).
+The lab sets **`Never` explicitly** so forgetting to load becomes immediately obvious. Kubernetes defaults usually pick `Always` for `:latest` or untagged images, and `IfNotPresent` for other tags. Once defaulted, the policy does not automatically change just because you edit the tag later. Details are in [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy).
 
-## 8. Triển khai ứng dụng từ image đã nạp
+## 8. Deploying the Application from the Loaded Image
 
-Lưu manifest mẫu dưới tên `k8s-local.yml` trong dự án thực hành:
+Save the sample manifest as `k8s-local.yml` in your practice project:
 
 ~~~yaml
 apiVersion: v1
@@ -325,34 +325,34 @@ spec:
       targetPort: http
 ~~~
 
-Các lựa chọn của ví dụ:
+Key choices in the example:
 
-- `image` khớp hoàn toàn với tên đã build và load.
-- `POD_NAME` lấy từ metadata của Pod để giúp nhận biết instance trả lời.
-- Startup probe cho ứng dụng khoảng thời gian khởi động trước khi liveness/readiness bắt đầu tác động.
-- Readiness kiểm tra khả năng nhận lưu lượng; liveness kiểm tra tình trạng sống của tiến trình.
-- Resource là mức khởi đầu cho ứng dụng nhỏ, cần điều chỉnh theo nhu cầu đo được.
-- `automountServiceAccountToken: false` phù hợp với ứng dụng mẫu chưa gọi Kubernetes API. Khi thêm client tích hợp cần xác thực trong cluster, phải cấu hình ServiceAccount, token và RBAC tương ứng.
+- `image` matches the built and loaded name verbatim.
+- `POD_NAME` comes from Pod metadata to help identify which instance responded.
+- The startup probe gives the application startup time before liveness/readiness take effect.
+- Readiness checks ability to receive traffic; liveness checks process health.
+- Resources are a starting point for a small app and should be adjusted based on measured demand.
+- `automountServiceAccountToken: false` suits a sample app that does not call the Kubernetes API yet. When adding integration clients that authenticate in-cluster, configure the ServiceAccount, token, and RBAC accordingly.
 
-Áp dụng và chờ rollout:
+Apply and wait for rollout:
 
 ~~~powershell
 kubectl --context $kubeContext apply -f .\k8s-local.yml
-if ($LASTEXITCODE -ne 0) { throw "Apply manifest thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Applying manifest failed." }
 
 kubectl --context $kubeContext -n $namespace rollout status deployment/catalog-api --timeout=300s
 kubectl --context $kubeContext -n $namespace get pods -l app=catalog-api -o wide
 ~~~
 
-Một lần chạy thành công cần có Deployment rollout hoàn tất và Pod đạt `1/1 Ready`. `Running` đơn lẻ chưa chứng minh readiness đã đạt.
+A successful run requires the Deployment rollout to finish and the Pod to reach `1/1 Ready`. `Running` alone does not prove readiness has been achieved.
 
-`rollout status` theo dõi quá trình triển khai; khi timeout, dùng thông tin Pod và Events để tìm nguyên nhân. Xem [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
+`rollout status` tracks the deployment progress; on timeout, inspect Pod status and Events to find the cause. See [kubectl rollout status](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_status/).
 
-## 9. Kiểm chứng image và mã thực sự đang chạy
+## 9. Verifying the Image and Code Actually Running
 
-### 9.1. Quan sát từng Pod
+### 9.1. Inspecting Each Pod
 
-Lấy thông tin container từ kết quả Kubernetes:
+Extract container details from Kubernetes output:
 
 ~~~powershell
 $podList = kubectl --context $kubeContext -n $namespace get pods -l app=catalog-api -o json | ConvertFrom-Json
@@ -372,69 +372,69 @@ foreach ($pod in $podList.items) {
 }
 ~~~
 
-Đọc các thông tin cùng nhau:
+Read these fields together:
 
-| Dấu hiệu | Điều nó giúp xác nhận |
+| Signal | What it helps confirm |
 | --- | --- |
-| `RequestedImage` | PodSpec yêu cầu repository/tag nào |
-| `Node` | Node nào cần có image |
-| `RuntimeImageID` | Định danh image runtime báo cho container |
-| `Ready` và `Restarts` | Container có sẵn sàng và có đang khởi động lại hay không |
-| Endpoint `/build` | Mã ứng dụng đang chạy trả về dấu hiệu bản build nào |
+| `RequestedImage` | Which repository/tag the PodSpec requested |
+| `Node` | Which node must have the image |
+| `RuntimeImageID` | The image identifier reported by the runtime for the container |
+| `Ready` and `Restarts` | Whether the container is ready and whether it is restarting |
+| `/build` endpoint | Which build marker the running application code returns |
 
-`RuntimeImageID` có thể có định dạng khác nhau tùy runtime. Không mặc định nó phải bằng chuỗi `.Id` của `docker image inspect`: hai công cụ có thể đang hiển thị các loại định danh khác nhau. Lưu các giá trị để đối chiếu khi cần điều tra.
+`RuntimeImageID` can vary in format depending on the runtime. Do not assume it must equal the `.Id` string from `docker image inspect`: the two tools may display different identifier types. Save the values for cross-referencing during investigations.
 
-### 9.2. Gọi endpoint từ máy phát triển
+### 9.2. Calling the Endpoint from the Development Machine
 
-Mở một terminal giữ lệnh sau hoạt động:
+Open a terminal and keep the following command running:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward service/catalog-api 8080:80
 ~~~
 
-Ở terminal PowerShell thứ hai:
+In a second PowerShell terminal:
 
 ~~~powershell
 Invoke-RestMethod http://localhost:8080/build
 Invoke-RestMethod http://localhost:8080/actuator/health/readiness
 ~~~
 
-Kết quả mong đợi của `/build` chứa `build = dev-001` và tên Pod. Health readiness trả trạng thái `UP`.
+Expected output from `/build` contains `build = dev-001` and the Pod name. Health readiness returns status `UP`.
 
-Port-forward qua Service chọn một Pod để chuyển tiếp. Nó giúp truy cập lab, nhưng phép thử này chưa xác nhận đường đi ClusterIP, DNS nội bộ hoặc thuật toán Spring Cloud LoadBalancer. Khi Pod được thay thế, có thể cần dừng và chạy lại port-forward. Tham khảo [kubectl port-forward](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
+Port-forwarding through a Service selects one Pod to forward to. It lets you access the lab, but this check does not verify ClusterIP routing, internal DNS, or Spring Cloud LoadBalancer algorithms. When the Pod is replaced, you may need to stop and restart `port-forward`. Refer to [kubectl port-forward](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
 
-## 10. Lặp lại với bản build mới
+## 10. Repeating with a New Build
 
-Giả sử sửa `BUILD_MARKER` trong mã Java thành `dev-002`. Thực hiện theo đúng thứ tự: **build → load → đổi image của Deployment → chờ rollout → gọi lại ứng dụng**.
+Suppose you change `BUILD_MARKER` in Java code to `dev-002`. Follow the exact sequence: **build → load → update Deployment image → wait for rollout → call the app again**.
 
-### Bước 1 — Build với tag mới
+### Step 1 — Build with a New Tag
 
 ~~~powershell
 $imageV2 = "docker.io/library/catalog-api:dev-002"
 
 .\mvnw.cmd clean spring-boot:build-image "-Dspring-boot.build-image.imageName=$imageV2" "-Dspring-boot.build-image.publish=false"
-if ($LASTEXITCODE -ne 0) { throw "Build dev-002 thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Building dev-002 failed." }
 
 docker image inspect $imageV2
 ~~~
 
-### Bước 2 — Nạp vào cluster đang dùng
+### Step 2 — Load into the Active Cluster
 
-Với kind:
+For kind:
 
 ~~~powershell
 kind load docker-image $imageV2 --name $clusterName
-if ($LASTEXITCODE -ne 0) { throw "Load dev-002 vào kind thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Loading dev-002 into kind failed." }
 ~~~
 
-Hoặc với minikube:
+Or for minikube:
 
 ~~~powershell
 minikube -p $clusterName image load $imageV2 --daemon
-if ($LASTEXITCODE -ne 0) { throw "Load dev-002 vào minikube thất bại." }
+if ($LASTEXITCODE -ne 0) { throw "Loading dev-002 into minikube failed." }
 ~~~
 
-### Bước 3 — Yêu cầu Deployment dùng tag mới
+### Step 3 — Update the Deployment to Use the New Tag
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace set image deployment/catalog-api "catalog-api=$imageV2"
@@ -442,56 +442,56 @@ kubectl --context $kubeContext -n $namespace rollout status deployment/catalog-a
 kubectl --context $kubeContext -n $namespace get pods -l app=catalog-api -o wide
 ~~~
 
-Đồng thời cập nhật `image` trong `k8s-local.yml` thành `docker.io/library/catalog-api:dev-002` để file đang quản lý phản ánh đúng phiên bản mong muốn. Nếu giữ manifest cũ rồi apply lại, bạn sẽ yêu cầu quay về `dev-001`.
+At the same time, update `image` in `k8s-local.yml` to `docker.io/library/catalog-api:dev-002` so your managed file reflects the intended version. If you keep the old manifest and reapply it, you will instruct Kubernetes to revert to `dev-001`.
 
-Đổi image trong Pod template làm Deployment tạo rollout. Build hoặc load image đơn thuần không thay Pod đang chạy. Nếu giữ nguyên tag, apply một manifest không đổi cũng không tạo rollout mới. Cơ chế cập nhật Pod template được mô tả trong [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+Changing the image in the Pod template causes the Deployment to trigger a rollout. Merely building or loading an image does not replace running Pods. If you keep the same tag, applying an unchanged manifest also does not trigger a new rollout. Pod template update mechanics are described in [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-### Bước 4 — Xác nhận bản mới
+### Step 4 — Confirm the New Build
 
-Chạy lại port-forward khi cần rồi gọi `/build`. Kết quả phải là `dev-002`. Xem cả danh sách Pod và image ID sau rollout để tránh kết luận chỉ từ thông báo build thành công.
+Restart `port-forward` if needed, then call `/build`. The result must be `dev-002`. Inspect both the Pod list and image IDs after the rollout rather than drawing conclusions solely from a successful build message.
 
-Trong lab nhiều replica, hãy xác nhận trạng thái của toàn bộ Pod thuộc Deployment. Một lần gọi HTTP chỉ cho biết phiên bản của instance đã trả lời lần gọi đó.
+In a multi-replica lab, verify the status of every Pod belonging to the Deployment. A single HTTP call only reveals the version of the instance that answered that request.
 
-### Khi buộc phải tái sử dụng tag
+### When You Must Reuse a Tag
 
-Có thể build đè tag, load lại vào các node rồi dùng `rollout restart`. Tuy nhiên, cách này khiến việc xác định bản đang chạy khó hơn và có thể dùng image cũ nếu một node chưa được cập nhật. Nên dùng tag mới cho mỗi bản build thử nghiệm; quy ước tag chỉ có giá trị nếu bạn thực sự không ghi đè tag cũ.
+You can overwrite a tag during build, reload it into nodes, and run `rollout restart`. However, this makes identifying the running version harder and can leave an old image running if a node was not updated. Use a new tag for each test build; a tagging convention is only valuable if you actually avoid overwriting old tags.
 
-Nếu cần quay lại bản trước:
+If you need to roll back to the previous revision:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace rollout undo deployment/catalog-api
 kubectl --context $kubeContext -n $namespace rollout status deployment/catalog-api --timeout=300s
 ~~~
 
-Với policy `Never`, rollback chỉ chạy được khi image của revision trước còn tồn tại trên các node cần dùng. Đồng bộ lại manifest sau khi chọn phiên bản sẽ giữ.
+With policy `Never`, rollback only works if the previous revision's image still exists on the required nodes. Sync your manifest afterward once you decide which version to keep.
 
-## 11. Nạp bằng archive khi cần chuyển image giữa môi trường
+## 11. Loading via Archive When Moving Images Between Environments
 
-Nếu image được build ở daemon khác hoặc cần chuyển sang máy thử nghiệm, lưu image thành archive:
+If the image was built on a different daemon or needs to be transferred to another test machine, save the image as an archive:
 
 ~~~powershell
 docker image save --output .\catalog-api-dev-001.tar $imageV1
 ~~~
 
-Sau đó chọn một cách load:
+Then choose one loading method:
 
 ~~~powershell
 kind load image-archive .\catalog-api-dev-001.tar --name $clusterName
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 minikube -p $clusterName image load .\catalog-api-dev-001.tar
 ~~~
 
-`docker image save` lưu image để nạp lại, gồm các layer và thông tin image liên quan. `docker export` xuất filesystem của một container, không thay thế thao tác lưu image cho quy trình này. Xem [docker image save](https://docs.docker.com/reference/cli/docker/image/save/).
+`docker image save` saves an image for reloading, including layers and related image metadata. `docker export` exports a container's filesystem and is not a substitute for saving an image in this workflow. See [docker image save](https://docs.docker.com/reference/cli/docker/image/save/).
 
-Dù dùng archive, vẫn phải chọn đúng platform, tag và pull policy. Nạp image ứng dụng không bảo đảm toàn bộ lab hoạt động offline: node image, dependency Maven, builder image, sidecar hoặc image của các thành phần khác vẫn có thể cần mạng.
+Even when using an archive, you still must match the platform, tag, and pull policy. Loading the application image does not guarantee the entire lab works offline: node images, Maven dependencies, builder images, sidecars, or images for other components may still require network access.
 
-## 12. Chẩn đoán lỗi theo đúng bước
+## 12. Step-by-Step Troubleshooting
 
-Bắt đầu bằng trạng thái và Events:
+Start with status and Events:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace get pods -l app=catalog-api -o wide
@@ -499,76 +499,76 @@ kubectl --context $kubeContext -n $namespace describe pods -l app=catalog-api
 kubectl --context $kubeContext -n $namespace get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-| Hiện tượng | Điểm cần kiểm tra | Hướng xử lý trong lab |
+| Symptom | What to check | Lab remediation |
 | --- | --- | --- |
-| `ErrImageNeverPull` | Runtime trên node chưa có image đúng tên/tag | Load lại đúng cluster, kiểm tra node nhận Pod |
-| `ErrImagePull` hoặc `ImagePullBackOff` | Manifest đang cho phép/yêu cầu pull nhưng image không lấy được | Đọc Events; kiểm tra reference, policy, registry và xác thực nếu thực sự dùng registry |
-| Load báo không tìm thấy image | Docker daemon được loader dùng không có image | Kiểm tra Docker context, inspect image; có thể chuyển bằng archive |
-| Image đã load nhưng Pod ở cluster khác | Context của `kubectl` không khớp cluster/profile của loader | Đối chiếu `$kubeContext`, `--name` và `-p` |
-| `exec format error` | Image có thể sai kiến trúc hoặc executable không hợp lệ | Đối chiếu platform của image với node; xem entrypoint |
-| `CrashLoopBackOff` | Container đã được tạo nhưng tiến trình liên tục thoát | Đọc log, kiểm tra cấu hình/JVM/dependency |
-| Pod `Running` nhưng chưa Ready | Probe không nhận được phản hồi phù hợp | Kiểm tra path, port, xác thực và thời gian khởi động |
-| Rollout giữ cả Pod cũ lẫn Pod mới lỗi | Bản mới chưa đạt điều kiện để thay hết bản cũ | Điều tra Pod mới; không coi việc Pod cũ còn phục vụ là rollout thành công |
-| `/build` vẫn trả `dev-001` | Chưa đổi Pod template, gọi nhầm Pod hoặc bản build chưa chứa mã mới | Kiểm tra requested image, marker trong mã, rollout và port-forward |
+| `ErrImageNeverPull` | Node runtime does not have an image with the exact name/tag | Reload into the right cluster, check the Pod's assigned node |
+| `ErrImagePull` or `ImagePullBackOff` | Manifest allows/requires pulling, but the image cannot be fetched | Read Events; check reference, policy, registry, and auth if actually using a registry |
+| Load reports image not found | The Docker daemon used by the loader does not have the image | Check Docker context, inspect image; transfer via archive if needed |
+| Image loaded, but Pod is in another cluster | `kubectl` context does not match the loader's cluster/profile | Compare `$kubeContext`, `--name`, and `-p` |
+| `exec format error` | Image may have the wrong architecture or an invalid executable | Match image platform with node; check entrypoint |
+| `CrashLoopBackOff` | Container was created, but the process keeps exiting | Read logs; check config/JVM/dependencies |
+| Pod `Running` but not Ready | Probe is not receiving an expected response | Check path, port, auth, and startup time |
+| Rollout keeps both old Pods and failing new Pods | New revision has not met conditions to fully replace the old one | Investigate the new Pod; do not treat old Pods still serving as a successful rollout |
+| `/build` still returns `dev-001` | Pod template wasn't updated, wrong Pod called, or build lacked new code | Check requested image, marker in code, rollout, and `port-forward` |
 
-Khi container đã khởi động, xem log:
+Once the container has started, check logs:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace logs deployment/catalog-api --tail=100
 ~~~
 
-Lệnh trên lấy log từ Pod được chọn cho Deployment. Khi điều tra nhiều replica, lấy tên Pod cụ thể từ `get pods` rồi chạy `logs` cho đúng Pod; thêm `--previous` nếu cần log của lần chạy container trước.
+This command reads logs from one selected Pod in the Deployment. When investigating multiple replicas, get the specific Pod name from `get pods` and run `logs` for that Pod; add `--previous` if you need logs from the container's previous run.
 
-Nếu container còn đang chờ image, có thể chưa có log ứng dụng. Khi đó, Events và kho image trên node là các bằng chứng cần đọc trước.
+If the container is still waiting on the image, application logs may not exist yet. In that case, Events and the node's image store are the primary evidence to inspect first.
 
-Phân biệt lỗi phân phối image với lỗi tích hợp Spring Cloud Kubernetes: lỗi `403 Forbidden` khi ứng dụng gọi API cần kiểm tra ServiceAccount/RBAC; lỗi discovery rỗng cần kiểm tra namespace, nhãn và tài nguyên được khám phá. Nạp lại image không tự sửa các vấn đề cấu hình đó.
+Distinguish image distribution errors from Spring Cloud Kubernetes integration errors: a `403 Forbidden` error when the application calls the API requires checking ServiceAccount/RBAC; empty discovery results require checking namespaces, labels, and discovered resources. Reloading the image will not fix those configuration issues.
 
-## 13. Nhiều node và giới hạn của cách load cục bộ
+## 13. Multiple Nodes and Limitations of Local Loading
 
-Với nhiều node, một lần chạy thành công chưa chứng minh image có mặt ở mọi nơi. Hãy kiểm tra image trên từng node có thể nhận Pod, sau đó đối chiếu cột `NODE` của các Pod thực tế.
+With multiple nodes, one successful run does not prove the image is present everywhere. Inspect images on every node eligible to run Pods, then cross-check the `NODE` column of actual Pods.
 
-Đối với kind, dùng danh sách node và vòng kiểm tra `crictl` đã trình bày. Với minikube, kiểm tra hành vi load của phiên bản và profile đang dùng; nếu build trực tiếp bằng `minikube image build`, chú ý tùy chọn `--all` khi cần build trên mọi node. Không dùng việc `docker image ls` ở máy phát triển để thay cho các kiểm tra này.
+For kind, use the node list and the `crictl` loop shown earlier. For minikube, check the loading behavior of your version and profile; if building directly with `minikube image build`, pay attention to the `--all` flag when you need to build on all nodes. Do not use `docker image ls` on the development machine as a substitute for these checks.
 
-Nếu tạo lại cluster hoặc thêm node, hãy coi image ứng dụng cần được nạp và xác minh lại. Dữ liệu image cục bộ có thể mất khi node bị xóa hoặc được runtime dọn dẹp.
+If you recreate the cluster or add nodes, treat application images as needing to be reloaded and re-verified. Local image data can be lost when nodes are deleted or garbage-collected by the runtime.
 
-| Nhu cầu | Cách phân phối phù hợp |
+| Need | Suitable distribution approach |
 | --- | --- |
-| Một người thử nhanh trên cluster cá nhân | Build rồi load bằng công cụ cluster |
-| Chuyển một bản thử giữa hai máy | Save/load archive, ghi rõ tag và platform |
-| Nhóm phát triển chia sẻ image thường xuyên | Registry mà mọi node truy cập được |
-| CI hoặc môi trường có node thay đổi | Publish image, quản lý định danh bản phát hành và thông tin xác thực |
+| Individual quick test on a personal cluster | Build then load with the cluster tool |
+| Sharing a test build between two machines | Save/load archive, noting tag and platform |
+| Dev team sharing images frequently | A registry reachable by all nodes |
+| CI or environments with changing nodes | Publish images, manage release identifiers and credentials |
 
-Registry đặt tại `localhost` của máy phát triển cần cấu hình mạng phù hợp để node truy cập; `localhost` bên trong node chỉ chính node đó. Khi chuyển sang registry, phải thiết kế địa chỉ truy cập, bảo mật và pull policy theo môi trường mới.
+A registry hosted on `localhost` of the development machine needs appropriate network configuration for nodes to reach it; `localhost` inside a node refers only to that node itself. When moving to a registry, design the access address, security, and pull policy for the new environment.
 
-## 14. Áp dụng vào bài thực hành Spring Cloud Kubernetes
+## 14. Applying This to Spring Cloud Kubernetes Labs
 
-Sau khi vòng image đã ổn định, giữ nguyên quy trình build–load–rollout cho ứng dụng có các tích hợp khác:
+Once the image loop is stable, keep the same build–load–rollout workflow for applications with additional integrations:
 
-- **DiscoveryClient và Spring Cloud LoadBalancer:** kiểm chứng các Pod đã chạy đúng bản trước khi kiểm tra danh sách instance và định tuyến.
-- **ConfigMap và Secret:** tách thay đổi mã cần build image khỏi thay đổi cấu hình ngoài image; cơ chế cập nhật cấu hình phụ thuộc cách ứng dụng nạp chúng.
-- **Configuration Watcher:** xác định riêng image của ứng dụng và image của watcher nếu watcher được triển khai; mỗi workload có yêu cầu phân phối image riêng.
-- **RBAC:** cấp quyền theo tính năng thực sự dùng. Việc tải image do hạ tầng node/runtime đảm nhiệm, còn quyền đọc tài nguyên Kubernetes của ứng dụng là phần cấu hình khác.
-- **Sức khỏe Pod:** tiếp tục quan sát startup, readiness, liveness và log sau khi thêm tích hợp.
+- **DiscoveryClient and Spring Cloud LoadBalancer:** verify Pods are running the right build before inspecting instance lists and routing.
+- **ConfigMap and Secret:** separate code changes requiring an image rebuild from external configuration changes; how configuration updates work depends on how the application loads them.
+- **Configuration Watcher:** track the application image and watcher image separately if the watcher is deployed; each workload has its own image distribution requirement.
+- **RBAC:** grant permissions according to features actually used. Pulling images is handled by node/runtime infrastructure, whereas the application's permission to read Kubernetes resources is configured separately.
+- **Pod health:** continue monitoring startup, readiness, liveness, and logs after adding integrations.
 
-Không đưa kubeconfig hay Secret thật vào image để tiện chạy lab. Dùng cấu hình ngoài image và cơ chế xác thực phù hợp với bài thực hành. Với workload cần Kubernetes API, điều chỉnh cấu hình ServiceAccount và `automountServiceAccountToken` của manifest mẫu theo quyền đã thiết kế.
+Do not bake `kubeconfig` or real Secrets into images for lab convenience. Use external configuration and authentication mechanisms appropriate to the lab. For workloads needing the Kubernetes API, adjust the sample manifest's ServiceAccount and `automountServiceAccountToken` settings to match the designed permissions.
 
-## 15. Thực hành tự kiểm chứng
+## 15. Self-Verification Practice
 
-Thực hiện tuần tự và ghi lại bằng chứng ngắn cho mỗi bước:
+Execute sequentially and record brief evidence for each step:
 
-1. Build `dev-001`, load vào cluster đã chọn, rollout thành công và nhận `dev-001` từ `/build`.
-2. Dùng một tag mới chưa được build/load cùng policy `Never`; quan sát Events để nhận biết lỗi thiếu image.
-3. Build và load tag đó, chờ hoặc yêu cầu triển khai lại, rồi xác nhận Pod khởi động.
-4. Sửa marker thành `dev-002`, build/load `dev-002`, đổi image Deployment và xác nhận phản hồi mới.
-5. Giải thích vì sao chỉ build/load mà không đổi Pod template chưa cập nhật tiến trình đang chạy.
-6. Nếu dùng nhiều node, ghi tên node của từng Pod và kiểm tra image trên các node liên quan.
+1. Build `dev-001`, load it into your chosen cluster, roll out successfully, and get `dev-001` from `/build`.
+2. Use a new tag that has not been built/loaded with policy `Never`; observe Events to recognize the missing-image error.
+3. Build and load that tag, wait for or trigger redeployment, and confirm the Pod starts.
+4. Change the marker to `dev-002`, build/load `dev-002`, update the Deployment image, and confirm the new response.
+5. Explain why merely building/loading without changing the Pod template does not update the running process.
+6. If using multiple nodes, record each Pod's node name and check images on the relevant nodes.
 
-Hoàn thành khi bạn có thể chỉ ra đủ: **image reference đã build, cluster nhận image, node chạy Pod, trạng thái Ready và marker mà ứng dụng trả về**.
+You are done when you can point to all of the following: **the built image reference, the cluster that received the image, the node running the Pod, the Ready status, and the marker returned by the application**.
 
-Sau khi thực hành xong, có thể xóa các tài nguyên của lab bằng manifest, với điều kiện namespace `sck-local` chỉ chứa tài nguyên dành riêng cho bài:
+Once finished practicing, you can delete the lab resources using the manifest, provided the `sck-local` namespace contains only resources for this lesson:
 
 ~~~powershell
 kubectl --context $kubeContext delete -f .\k8s-local.yml
 ~~~
 
-Manifest có cả Namespace nên thao tác này cũng xóa các tài nguyên nằm trong namespace đó. Cluster và image trên node có vòng đời riêng; xóa workload không đồng nghĩa xóa image khỏi runtime.
+Because the manifest includes the Namespace, this operation also deletes resources inside that namespace. Clusters and node images have separate lifecycles; deleting workloads does not remove images from the runtime.

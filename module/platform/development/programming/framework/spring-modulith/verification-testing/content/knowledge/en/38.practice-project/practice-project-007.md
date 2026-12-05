@@ -1,23 +1,23 @@
-# Dự án thực hành: Viết scenario kích hoạt command và chờ event
+# Practice Project: Writing a Scenario That Triggers a Command and Waits for an Event
 
-> **Spring Modulith Verification & Testing** — bài thực hành của chương **Dự án thực hành**. Trọng tâm là dùng `Scenario` của Spring Modulith để gọi một command thật, chờ event bất đồng bộ từ module khác, đối chiếu correlation ID, trạng thái JPA và ranh giới kiến trúc. Ví dụ là một project độc lập, có thể dựng và chạy bằng Gradle.
+> **Spring Modulith Verification & Testing** — practice project for the **Practice Project** chapter. The focus is using Spring Modulith's `Scenario` to invoke a real command, wait for an asynchronous event from another module, match correlation IDs, verify JPA state, and uphold architectural boundaries. The example is a standalone project ready to build and run with Gradle.
 
-## 1. Đề bài, sản phẩm bàn giao và tiêu chí đạt
+## 1. Problem Statement, Deliverables, and Completion Criteria
 
-Trong ứng dụng bán hàng, module `orders` nhận command **đặt hàng**, ghi đơn vào database và phát `OrderPlaced`. Module `receipts` lắng nghe event này sau khi giao dịch đặt hàng commit, tạo bản ghi biên nhận và phát `ReceiptPrepared`. Bạn phải viết một **scenario test kích hoạt command** rồi **chờ chính event biên nhận của đơn đó** tới trước khi kết luận test thành công.
+In a sales application, the `orders` module receives a **place order** command, persists the order to the database, and publishes `OrderPlaced`. The `receipts` module listens for this event after the order transaction commits, creates a receipt record, and publishes `ReceiptPrepared`. You must write a **scenario test that triggers the command** and **waits for that order's specific receipt event** to arrive before declaring the test passed.
 
-Mục tiêu gắn với kỹ năng kiểm chứng kiến trúc ứng dụng Spring Modulith: dùng `ApplicationModules` kiểm tra phụ thuộc module, `@ApplicationModuleTest` khởi tạo đúng tập module, `Scenario` kiểm thử tích hợp bất đồng bộ, kiểm tra dữ liệu và đưa các test vào quality gate CI để chặn hồi quy.
+The goals align with Spring Modulith architecture verification skills: using `ApplicationModules` to check module dependencies, `@ApplicationModuleTest` to bootstrap the right set of modules, `Scenario` for asynchronous integration testing, database assertions, and putting the tests into a CI quality gate to stop regressions.
 
 **Definition of Done**:
 
-1. `ApplicationModules.of(ShopApplication.class).verify()` không phát hiện vòng phụ thuộc hoặc truy cập type nội bộ của module khác.
-2. Test nằm trong module `receipts`, dùng `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` để nạp `receipts` và `orders`.
-3. `scenario.stimulate(...)` gọi `OrderOperations.place(...)` thực; không thay command bằng cách trực tiếp publish event từ test.
-4. `Scenario` chờ `ReceiptPrepared` khớp **orderId** của command; timeout là hữu hạn, không dùng `Thread.sleep`.
-5. Event mang đúng ID và mã biên nhận; repository đã đọc được bản ghi biên nhận **sau commit**.
-6. Command không hợp lệ không phát `OrderPlaced`/`ReceiptPrepared`, không tạo bản ghi; CI chạy kiến trúc và scenario test.
+1. `ApplicationModules.of(ShopApplication.class).verify()` finds no dependency cycles or accesses to another module's internal types.
+2. The test resides in the `receipts` module and uses `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` to load `receipts` and `orders`.
+3. `scenario.stimulate(...)` calls the real `OrderOperations.place(...)`; never substitute the command by directly publishing an event from the test.
+4. `Scenario` waits for `ReceiptPrepared` matching the command's **orderId**; timeout is finite, without `Thread.sleep`.
+5. The event carries the exact ID and receipt code; the repository reads the receipt record **after commit**.
+6. Invalid commands publish neither `OrderPlaced` nor `ReceiptPrepared` and create no records; CI runs both architectural and scenario tests.
 
-## 2. Sơ đồ tương tác và hai ranh giới transaction
+## 2. Interaction Diagram and Two Transaction Boundaries
 
 ```mermaid
 sequenceDiagram
@@ -28,22 +28,22 @@ sequenceDiagram
     T->>O: Scenario.stimulate(place(command))
     O->>DB: INSERT purchase_orders
     O-->>R: publish OrderPlaced(orderId)
-    Note over O,DB: Transaction đặt hàng commit
+    Note over O,DB: Order transaction commits
     R->>R: @ApplicationModuleListener (async)
-    R->>DB: INSERT receipts (transaction mới)
+    R->>DB: INSERT receipts (new transaction)
     R-->>T: publish ReceiptPrepared(orderId)
     T->>T: andWaitForEventOfType + matching(orderId)
-    Note over R,DB: Transaction biên nhận có thể chưa commit tại lúc event được ghi nhận
-    T->>DB: Chờ receipts.findById(orderId) thấy dữ liệu đã commit
+    Note over R,DB: Receipt transaction may not have committed when event is observed
+    T->>DB: Wait for receipts.findById(orderId) to see committed data
 ```
 
-`orders` không import code từ `receipts`. `receipts` chỉ import **public event** `orders.OrderPlaced`, đây là hướng phụ thuộc hợp lệ: `receipts → orders`. Test đặt trong `receipts` để Spring Modulith bootstrap module này cùng module mà nó trực tiếp phụ thuộc (`orders`).
+`orders` does not import code from `receipts`. `receipts` imports only the **public event** `orders.OrderPlaced`, which is a valid dependency direction: `receipts → orders`. The test sits in `receipts` so Spring Modulith bootstraps this module together with the module it directly depends on (`orders`).
 
-**Điểm dễ mắc lỗi:** `@ApplicationModuleListener` tương đương một listener xử lý sau commit, bất đồng bộ và dùng transaction mới. `Scenario.stimulate(...)` cũng kích hoạt stimulus trong transaction riêng để transactional listener có thể hoạt động. Vì vậy các bản ghi do command tạo ra **không tự rollback theo transaction của test**; phải dọn fixture chủ động. Hơn nữa, nhìn thấy `ReceiptPrepared` không tự chứng minh transaction ghi biên nhận của listener đã commit — cần assertion chờ trạng thái database riêng.
+**Common pitfall:** `@ApplicationModuleListener` acts as an after-commit, asynchronous listener running in a new transaction. `Scenario.stimulate(...)` also triggers the stimulus in its own transaction so transactional listeners can fire. Consequently, rows created by the command **do not automatically roll back with a test transaction**; fixtures must be cleaned up explicitly. Moreover, seeing `ReceiptPrepared` does not prove the listener's receipt-writing transaction has committed — a separate assertion waiting on database state is required.
 
-## 3. Khởi tạo project và dependency kiểm thử
+## 3. Bootstrapping the Project and Test Dependencies
 
-Ví dụ nhất quán trên **Java 21, Spring Boot 3.5.x, Spring Modulith 1.4.x, JUnit Jupiter, AssertJ, Awaitility, Spring Data JPA và H2**. `spring-modulith-starter-test` cung cấp API `Scenario` và `@ApplicationModuleTest`. Với Spring Boot 4.x / Modulith 2.x, kiểm tra lại ma trận tương thích và BOM trước khi áp dụng nguyên mẫu.
+The example runs consistently on **Java 21, Spring Boot 3.5.x, Spring Modulith 1.4.x, JUnit Jupiter, AssertJ, Awaitility, Spring Data JPA, and H2**. `spring-modulith-starter-test` provides `Scenario` and `@ApplicationModuleTest`. For Spring Boot 4.x / Modulith 2.x, re-verify the compatibility matrix and BOM before applying the template verbatim.
 
 `build.gradle`:
 
@@ -91,9 +91,9 @@ spring.jpa.open-in-view=false
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-H2 và `ddl-auto=create-drop` phục vụ demo/test; với database production, bổ sung migration và Testcontainers để kiểm tra constraint, dialect và isolation tương ứng. Ví dụ dưới đây giữ logic business đơn giản để làm rõ **command → commit → event → listener → event → assertion**.
+H2 and `ddl-auto=create-drop` serve demo/test purposes; for production databases, add migrations and Testcontainers to verify constraints, dialects, and isolation properly. The example below keeps business logic simple to highlight **command → commit → event → listener → event → assertion**.
 
-## 4. Tổ chức package và định nghĩa public contract
+## 4. Organizing Packages and Defining Public Contracts
 
 ```text
 src/
@@ -120,7 +120,7 @@ src/
 └── test/resources/application.properties
 ```
 
-`ShopApplication.java` đặt ở package cha của hai module. `@EnableAsync` làm rõ việc thực thi `@Async` của listener:
+`ShopApplication.java` resides in the parent package of both modules. `@EnableAsync` makes the listener's `@Async` execution explicit:
 
 ```java
 package dev.example.shop;
@@ -138,7 +138,7 @@ public class ShopApplication {
 }
 ```
 
-Ba public type ở package gốc `orders` là hợp đồng giữa các module (mỗi đoạn nằm trong file cùng tên):
+Three public types in the root `orders` package form the cross-module contract (each snippet belongs in the file matching its name):
 
 ```java
 // orders/PlaceOrder.java
@@ -169,18 +169,18 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-Client cấp `orderId` bằng `UUID.randomUUID()` để test có **correlation ID** xác định trước khi kích hoạt command. Production có thể dùng ID sinh tại backend và correlation ID riêng, nhưng quy tắc quan trọng vẫn là: event phải mang khóa liên kết đủ để phân biệt các lần thực thi song song.
+The client supplies `orderId` via `UUID.randomUUID()` so the test holds a deterministic **correlation ID** before firing the command. Production may use backend-generated IDs and a separate correlation ID, yet the core rule remains: events must carry a linking key sufficient to distinguish concurrent executions.
 
-`receipts/package-info.java` cho phép module `receipts` phụ thuộc public API của `orders`:
+`receipts/package-info.java` permits the `receipts` module to depend on the public API of `orders`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(allowedDependencies = "orders")
 package dev.example.shop.receipts;
 ```
 
-Không import `orders.internal` vào `receipts`; dù một class nội bộ được khai báo `public`, Spring Modulith vẫn coi nó là type **không thuộc API công khai** của module nếu nằm ngoài package gốc hoặc named interface.
+Do not import `orders.internal` into `receipts`; even if an internal class is declared `public`, Spring Modulith still treats it as **not part of the module's public API** when outside the root package or a named interface.
 
-## 5. Hiện thực command trong module `orders`
+## 5. Implementing the Command in the `orders` Module
 
 `orders/internal/OrderEntity.java`:
 
@@ -269,9 +269,9 @@ class DefaultOrderOperations implements OrderOperations {
 }
 ```
 
-Order được ghi và event `OrderPlaced` được publish trong cùng transaction đặt hàng. `@TransactionalEventListener` tại module nhận sẽ chỉ xử lý **sau khi transaction nguồn commit thành công**. Nếu command bị từ chối trước `save` và `publish`, không có dữ liệu/event để listener xử lý.
+The order is persisted and `OrderPlaced` is published in the same order transaction. A `@TransactionalEventListener` in the receiving module executes **only after the source transaction commits successfully**. If the command is rejected before `save` and `publish`, there is no data or event for the listener to process.
 
-## 6. Hiện thực listener bất đồng bộ ở `receipts`
+## 6. Implementing the Asynchronous Listener in `receipts`
 
 Public event `receipts/ReceiptPrepared.java`:
 
@@ -349,7 +349,7 @@ class ReceiptHandler {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Minh họa tránh lặp trong xử lý tuần tự; PK orderId là hàng rào DB.
+        // Illustrates duplicate avoidance in sequential processing; PK orderId is the DB guard.
         if (repository.existsById(event.orderId())) {
             return;
         }
@@ -361,9 +361,9 @@ class ReceiptHandler {
 }
 ```
 
-`@ApplicationModuleListener` kết hợp xử lý **sau commit**, `@Async` và một transaction mới (`REQUIRES_NEW`); vì vậy hai module không cần gọi trực tiếp implementation của nhau. `existsById` chỉ minh họa xử lý lặp đơn giản; trong production cần thêm bảo đảm idempotency khi xử lý song song, unique constraint, retry và **event publication registry** để tránh mất sự kiện nếu listener gặp lỗi. Việc `ReceiptPrepared` đã được phát có thể xảy ra trước khi transaction của `ReceiptHandler` commit xong — scenario bên dưới xử lý đúng điểm này.
+`@ApplicationModuleListener` combines **after-commit** execution, `@Async`, and a new transaction (`REQUIRES_NEW`); thus the two modules never call each other's implementations directly. `existsById` illustrates simple duplicate handling; production needs concurrent idempotency guarantees, unique constraints, retries, and an **event publication registry** to prevent event loss on listener failures. `ReceiptPrepared` may be emitted before `ReceiptHandler`'s transaction finishes committing — the scenario below handles that exact behavior.
 
-## 7. Viết cổng kiểm chứng ranh giới module
+## 7. Writing the Module Boundary Verification Gate
 
 `src/test/java/dev/example/shop/ArchitectureVerificationTest.java`:
 
@@ -381,11 +381,11 @@ class ArchitectureVerificationTest {
 }
 ```
 
-Trong ví dụ, `receipts.internal.ReceiptHandler` chỉ import event `orders.OrderPlaced` từ package gốc của module nguồn; `receipts` cho phép phụ thuộc `orders`, còn `orders` không biết về `receipts`. Để quan sát cổng đỏ, tạm tạo một type `public` trong `orders.internal`, cho `ReceiptHandler` tham chiếu type đó, hoặc tạo vòng phụ thuộc `orders → receipts → orders`, rồi chạy riêng test kiến trúc; sau đó **hoàn nguyên** sửa đổi gây lỗi. Cổng kiểm chứng cấu trúc không phụ thuộc vào việc scenario test có chạy xanh hay không.
+In this example, `receipts.internal.ReceiptHandler` imports only the event `orders.OrderPlaced` from the source module's root package; `receipts` allows depending on `orders`, while `orders` knows nothing about `receipts`. To observe a red gate, temporarily create a `public` type in `orders.internal`, reference it from `ReceiptHandler`, or create a dependency cycle `orders → receipts → orders`, and run the architecture test by itself; then **revert** the fault-inducing edits. The structural verification gate does not depend on whether the scenario test is green.
 
-## 8. Viết scenario command → event có tương quan ID
+## 8. Writing the Command → Event Scenario with Correlation ID
 
-Đặt test tại `src/test/java/dev/example/shop/receipts/internal/ReceiptScenarioTest.java`. Annotation ở **module nhận** nên `DIRECT_DEPENDENCIES` nạp cả `receipts` và `orders`; `STANDALONE` chỉ nạp `receipts`, thiếu `OrderOperations`. `Scenario` được Spring Modulith truyền vào tham số phương thức test.
+Place the test at `src/test/java/dev/example/shop/receipts/internal/ReceiptScenarioTest.java`. Because the annotation sits in the **receiving module**, `DIRECT_DEPENDENCIES` loads both `receipts` and `orders`; `STANDALONE` loads only `receipts` and omits `OrderOperations`. `Scenario` is injected by Spring Modulith as a test method parameter.
 
 ```java
 package dev.example.shop.receipts.internal;
@@ -420,7 +420,7 @@ class ReceiptScenarioTest {
 
     @AfterEach
     void cleanCommittedRows() {
-        // Scenario tạo transaction thật: @Transactional trên test không đủ để rollback.
+        // Scenario creates real transactions: @Transactional on the test is not enough to roll back.
         jdbc.update("delete from receipts");
         jdbc.update("delete from purchase_orders");
     }
@@ -440,7 +440,7 @@ class ReceiptScenarioTest {
                     assertThat(event.orderId()).isEqualTo(orderId);
                     assertThat(event.code()).isEqualTo("RCPT-" + orderId);
 
-                    // Event có thể được publish trước commit của listener.
+                    // Event may be published before the listener's transaction commits.
                     await().atMost(Duration.ofSeconds(5))
                             .untilAsserted(() ->
                                     assertThat(receipts.findById(orderId))
@@ -468,29 +468,29 @@ class ReceiptScenarioTest {
 }
 ```
 
-**Đọc scenario theo đúng trình tự:**
+**Reading the scenario in exact order:**
 
-| Bước | API | Bất biến được kiểm tra |
+| Step | API | Invariant Verified |
 | --- | --- | --- |
-| 1. Kích hoạt | `stimulate(Supplier<UUID>)` | Gọi **command thật** và giữ kết quả trả về để so sánh |
-| 2. Giới hạn | `andWaitAtMost(Duration.ofSeconds(5))` | Có timeout rõ ràng, test không chờ vô hạn |
-| 3. Xác định event | `forEventOfType(ReceiptPrepared.class)` | Chờ kết quả cuối luồng, không chỉ sự kiện `OrderPlaced` ban đầu |
-| 4. Tương quan | `matching(event -> event.orderId().equals(orderId))` | Không ăn nhầm event của request khác |
-| 5. Xác minh | `toArriveAndVerify((event, returnedId) -> ...)` | Đúng ID, mã biên nhận và kết quả command |
-| 6. Kiểm tra DB | `await().untilAsserted(...)` | Biên nhận đã nhìn thấy qua repository sau khi listener commit |
+| 1. Trigger | `stimulate(Supplier<UUID>)` | Invokes the **real command** and retains the return value for comparison |
+| 2. Bound | `andWaitAtMost(Duration.ofSeconds(5))` | Explicit timeout; the test never waits indefinitely |
+| 3. Specify event | `forEventOfType(ReceiptPrepared.class)` | Waits for the end-of-flow outcome, not just the initial `OrderPlaced` |
+| 4. Correlate | `matching(event -> event.orderId().equals(orderId))` | Never mistakes an event from another request |
+| 5. Verify | `toArriveAndVerify((event, returnedId) -> ...)` | Exact ID, receipt code, and command result |
+| 6. Check DB | `await().untilAsserted(...)` | Receipt is visible through the repository after the listener commits |
 
-`PublishedEvents` hợp lý cho kiểm tra **event đã publish** của nhánh âm. `Scenario` phù hợp hơn khi kết quả được xử lý bất đồng bộ và cần chờ một **điều kiện hoàn tất**. Tránh `Thread.sleep(2000)` vì thời gian cố định vừa chậm vừa vẫn có thể khiến test chập chờn khi CI tải cao.
+`PublishedEvents` fits well for checking **published events** on negative paths. `Scenario` fits better when outcomes are processed asynchronously and you must wait for a **completion condition**. Avoid `Thread.sleep(2000)` because fixed sleeps are both slow and flaky under heavy CI load.
 
-## 9. Thử nghiệm lỗi, timeout và biến thể chờ state change
+## 9. Testing Failures, Timeouts, and the State-Change Variant
 
-Thực hiện thí nghiệm trên **một bản sửa tạm**, rồi hoàn nguyên:
+Run these experiments on a **temporary edit**, then revert:
 
-1. Tại `ReceiptHandler`, tạm bỏ `events.publishEvent(new ReceiptPrepared(...))`; case tích cực phải **timeout**, dù vẫn có thể có bản ghi `receipts`. Điều này chứng minh test thật sự đợi event cuối luồng.
-2. Khôi phục event, nhưng gán `orderId` sai trong `ReceiptPrepared`; predicate `.matching(...)` không chấp nhận event sai, test timeout. Nhờ correlation ID, event khác cùng kiểu không tạo ra false positive.
-3. Tạm đổi code biên nhận thành giá trị khác; event đúng ID đến nhưng assertion `code` đỏ ngay tại `toArriveAndVerify`.
-4. Tạm bỏ `@ApplicationModuleListener` hoặc cấu hình sai bootstrap mode; listener không xử lý và scenario đỏ, cho thấy việc mở rộng phạm vi module phải có chủ đích.
+1. In `ReceiptHandler`, temporarily omit `events.publishEvent(new ReceiptPrepared(...))`; the positive case must **time out**, even if a `receipts` row still exists. This proves the test genuinely waits for the end-of-flow event.
+2. Restore the event, yet assign the wrong `orderId` inside `ReceiptPrepared`; `.matching(...)` rejects the mismatched event and the test times out. Because of the correlation ID, another event of the same type produces no false positive.
+3. Temporarily change the receipt code to another value; the event with the right ID arrives, and the `code` assertion fails immediately inside `toArriveAndVerify`.
+4. Temporarily remove `@ApplicationModuleListener` or misconfigure bootstrap mode; the listener does not run and the scenario turns red, showing that module scope selection must be deliberate.
 
-Khi nhu cầu chính là **đợi database đổi trạng thái** thay vì event, dùng phương án `andWaitForStateChange` trong **một test riêng**, không gọi lại cùng command/ID trong case đã tạo đơn:
+When the primary need is **waiting for database state changes** instead of an event, use `andWaitForStateChange` in **a separate test**, without reusing the same command/ID from the already-created order case:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -502,19 +502,19 @@ scenario.stimulate(invoke)
         .andVerify(found -> assertThat(found).isPresent());
 ```
 
-`Optional.empty()` chưa phải trạng thái kết thúc, `Optional` có dữ liệu là trạng thái đạt; không cần `Thread.sleep`. Lựa chọn này kiểm tra kết quả database nhưng **không chứng minh đã publish `ReceiptPrepared`**; muốn cả hai thì giữ scenario chờ event và assertion repository như mục 8.
+`Optional.empty()` is not a terminal state, whereas a populated `Optional` satisfies the condition; no `Thread.sleep` is needed. This option verifies the database outcome yet **does not prove `ReceiptPrepared` was published**; to verify both, keep the event-waiting scenario and repository assertion from section 8.
 
-### Phân biệt ba kiểu thất bại
+### Distinguishing Three Types of Failures
 
-| Hiện tượng | Chẩn đoán | Cách xử lý |
+| Symptom | Diagnosis | Resolution |
 | --- | --- | --- |
-| Context không khởi tạo, thiếu `OrderOperations` | Test `receipts` ở chế độ `STANDALONE` nhưng cần command trong `orders` | Dùng `DIRECT_DEPENDENCIES` với đúng chiều phụ thuộc; không dùng `@SpringBootTest` để che ranh giới |
-| Scenario timeout sau 5 giây | Event không phát, listener không được đăng ký/chạy, predicate ID sai hoặc async xử lý quá chậm | Xem log của cả hai module; kiểm tra transaction commit, annotation và ID; chỉ tăng timeout sau khi đã xác định nguyên nhân |
-| Event đúng nhưng DB assertion thất bại | Event phát trước commit; transaction listener rollback; kết quả lưu khác kỳ vọng | Chờ state change sau commit, kiểm tra constraint và lỗi transaction listener; không suy ra database đã commit từ việc event xuất hiện |
+| Context fails to start, missing `OrderOperations` | `receipts` test uses `STANDALONE` yet needs a command in `orders` | Use `DIRECT_DEPENDENCIES` with proper dependency direction; do not use `@SpringBootTest` to mask boundaries |
+| Scenario times out after 5 seconds | Event not published, listener not registered/running, wrong ID predicate, or async too slow | Inspect logs of both modules; verify transaction commit, annotation, and IDs; raise timeout only after identifying root cause |
+| Event matches yet DB assertion fails | Event published before commit; listener transaction rolled back; saved value differs from expected | Wait for post-commit state change, check constraints and listener transaction errors; never infer DB commit from event arrival |
 
-## 10. Chạy kiểm thử và đặt quality gate CI
+## 10. Running Tests and Configuring the CI Quality Gate
 
-Ở thư mục **project demo** đã tạo đầy đủ các file Java và Gradle Wrapper:
+In the **demo project** directory with all Java files and Gradle Wrapper created:
 
 ```bash
 ./gradlew test --tests '*ArchitectureVerificationTest'
@@ -522,10 +522,10 @@ scenario.stimulate(invoke)
 ./gradlew clean test
 ```
 
-Trên Windows dùng `./gradlew.bat`. Vì bài demo có asynchronous listener và test dùng dữ liệu JPA thực, để fixture được kiểm soát nên **không bật parallel test execution** khi chưa có cơ chế tách database/correlation đầy đủ. Sau khi test chạy xanh tại máy local, đưa lệnh `clean test` vào workflow trong project:
+On Windows, use `./gradlew.bat`. Because the demo includes asynchronous listeners and tests use real JPA data, **do not enable parallel test execution** to keep fixtures under control unless full database/correlation isolation is in place. Once tests run green locally, add `clean test` to the project's workflow:
 
 ```yaml
-# .github/workflows/modulith-test.yml (trong project demo)
+# .github/workflows/modulith-test.yml (in the demo project)
 name: spring-modulith-quality-gate
 on: [push, pull_request]
 
@@ -542,21 +542,21 @@ jobs:
       - run: ./gradlew clean test --no-daemon
 ```
 
-Quality gate giữ đồng thời hai lớp bảo vệ: `ApplicationModules.verify()` ngăn vòng phụ thuộc / sử dụng nội bộ sai, `ReceiptScenarioTest` ngăn hồi quy command → event → listener → database. Với nghiệp vụ quan trọng, bổ sung test database thật bằng Testcontainers, kiểm thử idempotency/retry, và event publication registry để quản lý việc giao lại event khi xử lý lỗi. **Không diễn giải test scenario xanh thành bảo đảm gửi event ra message broker** nếu demo chỉ sử dụng application events trong một process.
+The quality gate maintains two protections simultaneously: `ApplicationModules.verify()` blocks dependency cycles / invalid internal access, and `ReceiptScenarioTest` blocks command → event → listener → database regressions. For critical business logic, add real-database tests with Testcontainers, idempotency/retry tests, and an event publication registry to manage redelivery on handler failures. **Do not interpret a green scenario test as a guarantee of external message broker delivery** when the demo uses only in-process application events.
 
-## 11. Checklist tự chấm và mở rộng bài tập
+## 11. Self-Grading Checklist and Extension Exercises
 
-- [ ] Dựng đúng cấu trúc `orders` và `receipts`; `receipts` chỉ phụ thuộc API `orders.OrderPlaced`.
-- [ ] `ArchitectureVerificationTest` chạy xanh; khi tạm dùng `orders.internal` thì verification đỏ và đã hoàn nguyên.
-- [ ] Test nằm trong `receipts.internal`, bootstrap bằng `DIRECT_DEPENDENCIES`, inject được `OrderOperations` thật.
-- [ ] `Scenario.stimulate` gọi `place(PlaceOrder)` và giữ ID command trả về.
-- [ ] `Scenario` đợi đúng `ReceiptPrepared` với ID từng lần chạy, có timeout hữu hạn.
-- [ ] Assert event có `orderId`/`code` đúng; repository trả về biên nhận với cùng mã sau commit.
-- [ ] Command invalid trả `INVALID_ORDER`, không publish event và không sinh bản ghi.
-- [ ] Thí nghiệm tắt emit event khiến scenario timeout; sửa event ID sai làm matcher không đạt; đã hoàn nguyên mã nguồn.
-- [ ] Dữ liệu test được dọn chủ động sau scenario, không giả định transaction test rollback được stimulus.
-- [ ] `./gradlew clean test` và CI quality gate có exit code 0 trong project demo.
+- [ ] Built proper `orders` and `receipts` structure; `receipts` depends only on public API `orders.OrderPlaced`.
+- [ ] `ArchitectureVerificationTest` runs green; temporarily referencing `orders.internal` turns verification red, and is reverted.
+- [ ] Test resides in `receipts.internal`, bootstraps with `DIRECT_DEPENDENCIES`, and injects real `OrderOperations`.
+- [ ] `Scenario.stimulate` calls `place(PlaceOrder)` and retains the returned command ID.
+- [ ] `Scenario` waits for `ReceiptPrepared` matching each run's ID, with a finite timeout.
+- [ ] Assertions verify matching `orderId`/`code` on the event, and the repository returns the receipt with the same code after commit.
+- [ ] Invalid command throws `INVALID_ORDER`, publishes no events, and inserts no records.
+- [ ] Experiment disabling event emission causes scenario timeout; wrong event ID fails the matcher; source code reverted.
+- [ ] Test data is cleaned up explicitly after the scenario, never assuming test transactions roll back the stimulus.
+- [ ] `./gradlew clean test` and the CI quality gate exit with code 0 in the demo project.
 
-**Bài tập mở rộng:** thêm lỗi giả lập trong listener để quan sát retry/idempotency; cho chạy hai command song song với hai `orderId` khác nhau nhằm xác nhận predicate lọc đúng; hoặc chuyển module `receipts` sang lắng nghe qua broker thật và thiết kế thêm một test tích hợp broker/Testcontainers tương ứng. Giữ một mục tiêu kiểm chứng cụ thể cho mỗi test để khi lỗi có thể xác định khâu gây ra.
+**Extension exercises:** inject a simulated failure inside the listener to observe retries/idempotency; run two commands concurrently with two distinct `orderId` values to confirm predicate filtering; or move `receipts` to listen via a real broker and design a matching broker/Testcontainers integration test. Keep one clear verification goal per test so any failure pinpoints the broken stage.
 
-**Đối chiếu API chính thức:** [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html), [Scenario 1.4 Javadoc](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.html), [Scenario.When 1.4 Javadoc](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.html), [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/1.4/events.html).
+**Official API references:** [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html), [Scenario 1.4 Javadoc](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.html), [Scenario.When 1.4 Javadoc](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.html), [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/1.4/events.html).

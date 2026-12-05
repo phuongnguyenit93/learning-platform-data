@@ -1,21 +1,21 @@
-# @CassandraType và điều khiển kiểu CQL tường minh
+# `@CassandraType` and Explicit CQL Type Control
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Spring Data Cassandra suy luận kiểu CQL từ field Java như thế nào và khi nào cần khai báo `@CassandraType`.
-- Dùng đúng ba thuộc tính của annotation: `type`, `typeArguments` và `userTypeName` để diễn đạt kiểu scalar, collection và user-defined type (UDT).
-- Phân biệt `UUID` với `timeuuid`, `int` với `bigint`/`varint`, `decimal` với `double`, `date`/`time` với `timestamp` và `duration` với số giây thông thường.
-- Phối hợp `@Table`, `@Column`, `@CassandraType`, `@UserDefinedType`, repository, `CassandraTemplate` và CQL mà không tạo metadata trái với schema thực tế.
-- Nhận biết giới hạn của annotation: nó không tự sửa cột đã tồn tại, không tự tạo converter/codec, không tự chọn partition key và không biến collection thành bảng quan hệ.
-- Kiểm tra schema và thử ghi/đọc để tránh lỗi chuyển kiểu, mất độ chính xác, dữ liệu null, retry và partition phình lớn.
+- Explain how Spring Data Cassandra infers CQL types from Java fields and when `@CassandraType` must be declared.
+- Use the three annotation attributes correctly: `type`, `typeArguments`, and `userTypeName` for scalar, collection, and user-defined types (UDTs).
+- Distinguish `UUID` vs. `timeuuid`, `int` vs. `bigint`/`varint`, `decimal` vs. `double`, `date`/`time` vs. `timestamp`, and `duration` vs. plain second counts.
+- Combine `@Table`, `@Column`, `@CassandraType`, `@UserDefinedType`, repositories, `CassandraTemplate`, and CQL without introducing metadata that conflicts with the actual schema.
+- Recognize the limits of the annotation: it does not alter existing columns, create converters/codecs, choose partition keys, or turn collections into relational tables.
+- Inspect schemas and run read/write tests to avoid type-conversion errors, precision loss, null issues, retry bugs, and oversized partitions.
 
-Bài thuộc chương **Kiểu dữ liệu** trong **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng Spring Data Cassandra, gồm entity mapping, repository, `CassandraTemplate` và truy vấn CQL. Chọn đúng kiểu là một phần của **thiết kế bảng theo truy vấn**: kiểu của partition key/clustering column ảnh hưởng đến khả năng bind tham số, so sánh giá trị, phạm vi truy vấn, paging và hiệu năng trên hệ thống phân tán.
+This lesson belongs to the **Data Types** chapter in **SPRING_DATA_CASSANDRA**: accessing Apache Cassandra with Spring Data Cassandra, including entity mapping, repositories, `CassandraTemplate`, and CQL queries. Choosing the right types is part of **query-driven table design**: partition key and clustering column types affect parameter binding, value comparisons, range queries, paging, and performance in a distributed system.
 
-## 1. Vì sao cần @CassandraType?
+## 1. Why Is `@CassandraType` Needed?
 
-Một bảng Cassandra có schema CQL xác định rõ kiểu từng cột:
+A Cassandra table has a CQL schema that explicitly defines every column's type:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -27,7 +27,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Java entity có thể ánh xạ thông qua kiểu thông dụng:
+A Java entity can map these using standard Java types:
 
 ~~~java
 @Table("orders_by_id")
@@ -51,51 +51,51 @@ public class OrderById {
 }
 ~~~
 
-Trong nhiều trường hợp, `MappingCassandraConverter` của Spring Data Cassandra đã có đủ thông tin để suy luận kiểu. Không cần gắn `@CassandraType` vào mọi field một cách máy móc. Tuy nhiên, cùng một kiểu Java có thể biểu diễn **nhiều kiểu CQL**:
+In many cases, Spring Data Cassandra's `MappingCassandraConverter` already has enough information to infer types. You do not need to place `@CassandraType` on every field mechanically. However, a single Java type can correspond to **multiple CQL types**:
 
-- `String` có thể tương ứng với `text`, `varchar` hoặc `ascii`.
-- `UUID` có thể lưu dưới `uuid` hoặc `timeuuid`, nhưng hai kiểu có ràng buộc khác nhau.
-- Một collection Java cần biết chính xác kiểu phần tử trong schema CQL, đặc biệt với `Map` hoặc collection có kiểu phức hợp.
-- Với `UdtValue`, Java không tự cho biết tên kiểu UDT trong keyspace.
-- Với custom converter, kiểu Java miền nghiệp vụ không nhất thiết trùng một kiểu CQL theo quy ước.
+- `String` can correspond to `text`, `varchar`, or `ascii`.
+- `UUID` can be stored as `uuid` or `timeuuid`, which enforce different constraints.
+- A Java collection needs exact element types matching the CQL schema, especially for `Map` or composite element types.
+- With `UdtValue`, Java does not indicate the UDT's name in the keyspace.
+- With custom converters, a domain Java type does not necessarily match any default CQL convention.
 
-**`@CassandraType` cho phép diễn đạt kiểu CQL mong muốn trực tiếp trong metadata mapping**, giảm nhập nhằng khi Spring Data chuyển đổi giữa object Java và giá trị driver Cassandra.
+**`@CassandraType` lets you declare the intended CQL type directly in mapping metadata**, reducing ambiguity when Spring Data converts between Java objects and Cassandra driver values.
 
-### 1.1. Vị trí của annotation trong luồng dữ liệu
+### 1.1. Where the Annotation Fits in the Data Flow
 
 ~~~mermaid
 flowchart LR
-    A[Entity Java] --> B[MappingCassandraConverter]
+    A[Java Entity] --> B[MappingCassandraConverter]
     C["@CassandraType / @Column"] --> B
     B --> D[Java Driver codec / CQL statement]
-    D --> E[Schema bảng Cassandra]
+    D --> E[Cassandra Table Schema]
     E --> D
     D --> B
-    B --> F[Entity được đọc]
+    B --> F[Entity Read Back]
 ~~~
 
-Vai trò từng lớp:
+Role of each layer:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Kiểu Java của field | Dạng dữ liệu mà ứng dụng thao tác: `UUID`, `Instant`, `BigDecimal`, `Map`... |
-| `@CassandraType` | Gợi ý/khai báo kiểu Cassandra mà mapping cần sử dụng |
-| `MappingCassandraConverter` và custom conversions | Chuyển giữa entity, kiểu miền nghiệp vụ và dạng dữ liệu của driver |
-| Codec của Java Driver | Mã hóa/giải mã kiểu Java hỗ trợ sang binary protocol theo kiểu CQL |
-| Schema CQL thật | Quy định cột tồn tại, tên, kiểu, partition key, clustering key và các ràng buộc |
+| Java field type | The data representation the application works with: `UUID`, `Instant`, `BigDecimal`, `Map`, etc. |
+| `@CassandraType` | Hints/declares the Cassandra type that mapping should target |
+| `MappingCassandraConverter` and custom conversions | Converts between entities, domain types, and driver representations |
+| Java Driver codec | Encodes/decodes supported Java types to binary protocol per CQL type |
+| Actual CQL schema | Defines existing columns, names, types, partition keys, clustering keys, and constraints |
 
-**Đừng nhầm annotation với migration:** sửa `@CassandraType(type = Name.BIGINT)` không đổi một cột Cassandra đang có kiểu `int` thành `bigint`. Khi không khớp, câu lệnh có thể thất bại ở bước mapping, bind, decode hoặc thực thi trên server. Việc thay schema/dữ liệu phải thực hiện qua quy trình riêng.
+**Do not confuse an annotation with a migration:** changing `@CassandraType(type = Name.BIGINT)` does not turn an existing `int` column in Cassandra into `bigint`. On mismatch, statements fail during mapping, binding, decoding, or server execution. Schema and data changes must go through a dedicated migration process.
 
-## 2. Cú pháp chính xác của @CassandraType
+## 2. Exact Syntax of `@CassandraType`
 
-Import trong Spring Data Cassandra:
+Imports in Spring Data Cassandra:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.CassandraType;
 import org.springframework.data.cassandra.core.mapping.CassandraType.Name;
 ~~~
 
-Ba thuộc tính của annotation:
+The three attributes of the annotation:
 
 ~~~java
 @CassandraType(
@@ -106,15 +106,15 @@ Ba thuộc tính của annotation:
 private Map<String, Boolean> flags;
 ~~~
 
-| Thuộc tính | Kiểu | Bắt buộc? | Ý nghĩa |
+| Attribute | Type | Required? | Meaning |
 | --- | --- | --- | --- |
-| `type` | `CassandraType.Name` | Có | Kiểu CQL chính, ví dụ `TEXT`, `TIMEUUID`, `MAP`, `UDT` |
-| `typeArguments` | `CassandraType.Name[]` | Không | Một phần tử cho `list`/`set`; hai phần tử cho `map`, lần lượt key và value |
-| `userTypeName` | `String` | Không | Tên user-defined type khi kiểu sử dụng `UDT` mà không thể suy được từ class có `@UserDefinedType` |
+| `type` | `CassandraType.Name` | Yes | Primary CQL type, e.g., `TEXT`, `TIMEUUID`, `MAP`, `UDT` |
+| `typeArguments` | `CassandraType.Name[]` | No | One element for `list`/`set`; two elements for `map` (key then value) |
+| `userTypeName` | `String` | No | User-defined type name when using `UDT` and it cannot be inferred from a `@UserDefinedType` class |
 
-Annotation áp dụng được cho field và những vị trí khác do API hỗ trợ, gồm tham số của query method. Ở bài này, ta tập trung vào field entity vì đây là trường hợp phổ biến nhất của `Spring Data Cassandra`.
+The annotation can be placed on fields and other API-supported locations, including query method parameters. This lesson focuses on entity fields since that is the most common usage in `Spring Data Cassandra`.
 
-Với collection, cần nhớ chính xác số `typeArguments`:
+For collections, remember the exact number of `typeArguments`:
 
 ~~~java
 @CassandraType(
@@ -136,18 +136,18 @@ private List<UUID> relatedIds;
 private Map<String, Boolean> settings;
 ~~~
 
-| Java field | CQL mong đợi | Ý nghĩa arguments |
+| Java Field | Expected CQL | Meaning of `typeArguments` |
 | --- | --- | --- |
-| `Set<String>` | `set<text>` | Một argument: `TEXT` |
-| `List<UUID>` | `list<uuid>` | Một argument: `UUID` |
-| `Map<String, Boolean>` | `map<text, boolean>` | Hai arguments: key `TEXT`, value `BOOLEAN` |
-| `Map<UUID, BigDecimal>` | `map<uuid, decimal>` | Hai arguments: `UUID`, `DECIMAL` |
+| `Set<String>` | `set<text>` | One argument: `TEXT` |
+| `List<UUID>` | `list<uuid>` | One argument: `UUID` |
+| `Map<String, Boolean>` | `map<text, boolean>` | Two arguments: key `TEXT`, value `BOOLEAN` |
+| `Map<UUID, BigDecimal>` | `map<uuid, decimal>` | Two arguments: `UUID`, `DECIMAL` |
 
-`typeArguments` không được hiểu là kích thước collection, số hàng/trang hay thứ tự cột khóa. Nó chỉ nói kiểu phần tử/khóa/giá trị của collection CQL. Nếu field **không** phải collection/map, `typeArguments` không có ý nghĩa.
+`typeArguments` must never be mistaken for collection size, rows per page, or key column order. It only describes the element/key/value types of a CQL collection. If a field is **not** a collection/map, `typeArguments` has no effect.
 
-### 2.1. Name là tên kiểu CQL, không phải class Java
+### 2.1. `Name` Represents CQL Types, Not Java Classes
 
-Các hằng thường gặp:
+Common constants:
 
 ~~~java
 Name.TEXT
@@ -168,55 +168,55 @@ Name.UDT
 Name.TUPLE
 ~~~
 
-Các hằng trên là giá trị `CassandraType.Name`, không phải tên bảng, Java class hay chuỗi truyền vào annotation.
+These constants are `CassandraType.Name` enum values, not table names, Java classes, or strings passed to the annotation.
 
-Ví dụ sai cú pháp:
+Invalid syntax example:
 
 ~~~java
-// SAI: type cần enum Name, không phải chuỗi.
+// WRONG: type requires the Name enum, not a String.
 @CassandraType(type = "timeuuid")
 private UUID eventId;
 ~~~
 
-Ví dụ đúng:
+Valid example:
 
 ~~~java
 @CassandraType(type = Name.TIMEUUID)
 private UUID eventId;
 ~~~
 
-Việc enum `Name` của Spring Data có hằng nào phải đối chiếu theo **phiên bản Spring Data Cassandra** đang dùng. Chẳng hạn hỗ trợ CQL vector xuất hiện trong các phiên bản Cassandra/Spring Data mới và có yêu cầu mapping bổ sung; không suy rằng một phiên bản cũ hỗ trợ chỉ vì server mới có kiểu đó.
+Which constants exist on Spring Data's `Name` enum must be checked against your **Spring Data Cassandra version**. For instance, CQL `vector` support arrived in newer Cassandra/Spring Data releases with additional mapping requirements; do not assume an older library version supports it simply because the server does.
 
-## 3. Các kiểu scalar và sự khác nhau dễ gây lỗi
+## 3. Scalar Types and Subtle Differences That Cause Bugs
 
-Trong những trường hợp quy ước đã rõ và schema khớp, không bắt buộc gắn annotation; bảng sau cho biết các cặp kiểu phổ biến:
+When conventions are unambiguous and schemas match, annotations are optional; the table below lists common type pairs:
 
-| Kiểu CQL | Kiểu Java thường dùng | Ý nghĩa/ràng buộc |
+| CQL Type | Common Java Type | Meaning / Constraints |
 | --- | --- | --- |
-| `text` / `varchar` | `String` | Chuỗi Unicode UTF-8 |
-| `ascii` | `String` | Chỉ ký tự ASCII; không dùng cho văn bản tiếng Việt |
-| `boolean` | `Boolean` / `boolean` | Giá trị đúng/sai |
-| `tinyint` | `Byte` | Số nguyên 8-bit |
-| `smallint` | `Short` | Số nguyên 16-bit |
-| `int` | `Integer` | Số nguyên 32-bit |
-| `bigint` | `Long` | Số nguyên 64-bit |
-| `varint` | `BigInteger` | Số nguyên độ chính xác tùy ý |
-| `float` | `Float` | Số thực IEEE-754 32-bit |
-| `double` | `Double` | Số thực IEEE-754 64-bit |
-| `decimal` | `BigDecimal` | Số thập phân độ chính xác tùy ý, phù hợp tiền khi chọn scale đúng |
-| `uuid` | `UUID` | UUID thường, có thể là nhiều version |
-| `timeuuid` | `UUID` | Bắt buộc UUID version 1 |
-| `date` | `LocalDate` | Chỉ ngày, không có giờ/múi giờ |
-| `time` | `LocalTime` | Giờ trong ngày, độ chính xác nano giây |
-| `timestamp` | `Instant` | Thời điểm tuyệt đối, Cassandra lưu theo mili giây |
-| `inet` | `InetAddress` | IPv4/IPv6 |
-| `blob` | `ByteBuffer` | Dữ liệu nhị phân tùy ý |
-| `duration` | `CqlDuration` của Java Driver | Có riêng months/days/nanoseconds; khác thời lượng cố định |
-| `counter` | Giá trị số 64-bit khi đọc | Chỉ cập nhật bằng phép cộng/trừ counter; không lưu như cột `bigint` thường |
+| `text` / `varchar` | `String` | UTF-8 Unicode string |
+| `ascii` | `String` | ASCII characters only; never use for Vietnamese/Unicode text |
+| `boolean` | `Boolean` / `boolean` | True/false logical value |
+| `tinyint` | `Byte` | 8-bit integer |
+| `smallint` | `Short` | 16-bit integer |
+| `int` | `Integer` | 32-bit integer |
+| `bigint` | `Long` | 64-bit integer |
+| `varint` | `BigInteger` | Arbitrary-precision integer |
+| `float` | `Float` | 32-bit IEEE-754 floating point |
+| `double` | `Double` | 64-bit IEEE-754 floating point |
+| `decimal` | `BigDecimal` | Arbitrary-precision decimal; suited for money when scale is explicitly managed |
+| `uuid` | `UUID` | Regular UUID; may be any version |
+| `timeuuid` | `UUID` | Requires UUID version 1 |
+| `date` | `LocalDate` | Calendar date only, no time or time zone |
+| `time` | `LocalTime` | Time of day, nanosecond precision |
+| `timestamp` | `Instant` | Absolute instant, stored in Cassandra as milliseconds |
+| `inet` | `InetAddress` | IPv4/IPv6 address |
+| `blob` | `ByteBuffer` | Arbitrary binary data |
+| `duration` | Java Driver `CqlDuration` | Separate months/days/nanoseconds; differs from fixed durations |
+| `counter` | 64-bit numeric value on read | Updated only via counter increment/decrement; cannot be stored like regular `bigint` |
 
-Bảng biểu diễn cách ánh xạ điển hình với Cassandra Java Driver 4.x; các converter được đăng ký trong dự án có thể thay đổi kiểu Java ở tầng domain. Không chọn kiểu chỉ theo tên giống nhau: **ý nghĩa dữ liệu và phạm vi giá trị mới quyết định**.
+This table shows typical mappings with Cassandra Java Driver 4.x; custom converters registered in a project can alter Java domain types. Never pick types purely by similar names: **data semantics and value ranges decide**.
 
-### 3.1. TEXT, VARCHAR và ASCII
+### 3.1. `TEXT`, `VARCHAR`, and `ASCII`
 
 ~~~sql
 CREATE TABLE customer_profiles (
@@ -245,11 +245,11 @@ public class CustomerProfile {
 }
 ~~~
 
-Chọn `ascii` cho mã quốc gia như `"VN"` có thể hợp lý nếu data contract chỉ cho phép ký tự ASCII. Không dùng `ascii` cho họ tên hay nội dung tiếng Việt có dấu: ví dụ `"Nguyễn"` cần `text`/`varchar`. `varchar` và `text` trong Cassandra đều biểu diễn chuỗi UTF-8, nên nhiều khi không cần ép riêng hai kiểu.
+Choosing `ascii` for a country code such as `"VN"` makes sense if the data contract guarantees ASCII-only characters. Never use `ascii` for personal names or accented Vietnamese text: `"Nguyễn"` requires `text`/`varchar`. In Cassandra, `varchar` and `text` both represent UTF-8 strings, so distinguishing them is rarely necessary.
 
-Annotation không thay thế validation dữ liệu. Nếu API nhận `countryCode = "Việt Nam"`, vẫn cần validate trước khi ghi để trả lỗi nghiệp vụ dễ hiểu; đừng trông chờ driver báo lỗi encoding để làm bước kiểm tra đầu vào.
+Annotations do not replace input validation. If an API receives `countryCode = "Việt Nam"`, validate it before writing to return a clear domain error; do not rely on driver encoding failures as input validation.
 
-### 3.2. INT, BIGINT, VARINT và DECIMAL
+### 3.2. `INT`, `BIGINT`, `VARINT`, and `DECIMAL`
 
 ~~~sql
 CREATE TABLE order_amounts_by_id (
@@ -271,18 +271,18 @@ private BigDecimal totalAmount;
 private BigInteger rewardPoints;
 ~~~
 
-Những khác biệt thực tế:
+Practical differences:
 
-- `int` và `bigint` đều là **số nguyên kích thước cố định**, nhưng giới hạn 32-bit và 64-bit khác nhau.
-- `varint` là số nguyên có độ dài tùy ý, thích hợp khi miền số thực sự vượt giới hạn `long`; nếu không, kiểu này có thể gây chi phí mã hóa/lưu trữ không cần thiết.
-- `decimal` lưu giá trị thập phân chính xác hơn `float`/`double` cho mục đích tiền tệ. Tránh dùng `double` làm số tiền rồi “chữa” bằng annotation `DECIMAL` trên field `Double`: cần chuyển Java sang `BigDecimal` và xem lại hợp đồng API.
-- `BigDecimal` không tự áp dụng quy tắc làm tròn/scale nghiệp vụ. Với tiền, xác định đơn vị và cách làm tròn ở domain, ví dụ hai chữ số thập phân, thay vì đặt kỳ vọng Cassandra làm công việc đó.
+- `int` and `bigint` are both **fixed-width integers**, with different 32-bit and 64-bit bounds.
+- `varint` is an arbitrary-length integer, suited only when values genuinely exceed `long`; otherwise it adds unnecessary encoding and storage overhead.
+- `decimal` stores decimals more accurately than `float`/`double` for monetary values. Avoid using `double` for money and trying to "fix" it with `@CassandraType(type = Name.DECIMAL)` on a `Double` field: switch the Java field to `BigDecimal` and review the API contract.
+- `BigDecimal` does not automatically enforce business rounding or scale rules. For money, define units and rounding rules in the domain (e.g., two decimal places) instead of expecting Cassandra to enforce them.
 
-Ví dụ ranh giới: lưu 4.294.967.296 vào cột `int` là vượt giới hạn 32-bit. Nếu business cần miền số này, sửa schema sang `bigint`/`varint` theo kế hoạch migration, và cập nhật kiểu Java/converter tương ứng. Chỉ đổi annotation không khắc phục.
+Boundary example: storing 4,294,967,296 in an `int` column overflows the 32-bit limit. If the business requires that range, migrate the schema to `bigint`/`varint` and update Java types/converters accordingly. Changing the annotation alone fixes nothing.
 
-### 3.3. UUID và TIMEUUID
+### 3.3. `UUID` and `TIMEUUID`
 
-`UUID` trong Java đại diện cả hai kiểu CQL, nhưng `timeuuid` có yêu cầu UUID version 1:
+Java's `UUID` represents both CQL types, yet `timeuuid` requires UUID version 1:
 
 ~~~sql
 CREATE TABLE events_by_user (
@@ -311,7 +311,7 @@ private UUID userId;
 private UUID eventId;
 ~~~
 
-Java Driver 4.x có tiện ích sinh time-based UUID:
+Java Driver 4.x provides a utility to generate time-based UUIDs:
 
 ~~~java
 import com.datastax.oss.driver.api.core.uuid.Uuids;
@@ -319,13 +319,13 @@ import com.datastax.oss.driver.api.core.uuid.Uuids;
 UUID eventId = Uuids.timeBased();  // UUID version 1
 ~~~
 
-Cần đảm bảo `eventId.version() == 1` cho giá trị ghi vào CQL `timeuuid`. `UUID.randomUUID()` thường sinh UUID version 4 và không hợp lệ cho `timeuuid`. Một kiểu Java `UUID` vẫn không đủ để biểu đạt ràng buộc này nếu thiếu annotation/schema validation.
+Ensure `eventId.version() == 1` for values written into CQL `timeuuid`. `UUID.randomUUID()` produces UUID version 4 and is invalid for `timeuuid`. Java's `UUID` type alone cannot express this constraint without annotation/schema validation.
 
-`timeuuid` có thứ tự dựa trên thành phần thời gian, hữu ích khi clustering theo sự kiện. Tuy nhiên, ứng dụng vẫn cần cân nhắc trùng thời gian, thời gian hệ thống không đồng bộ, phân bố tải và kích thước partition. Không dùng một partition vô hạn chỉ vì timeuuid tự mang timestamp.
+`timeuuid` orders by its time component, making it useful for event clustering. Still, applications must consider timestamp collisions, clock skew across hosts, load distribution, and partition sizes. Never rely on a single unbounded partition just because `timeuuid` carries a timestamp.
 
-### 3.4. DATE, TIME, TIMESTAMP và DURATION
+### 3.4. `DATE`, `TIME`, `TIMESTAMP`, and `DURATION`
 
-Các kiểu này không thể hoán đổi chỉ vì cùng liên quan “thời gian”:
+These types are not interchangeable simply because all relate to "time":
 
 ~~~sql
 CREATE TABLE appointments_by_id (
@@ -351,25 +351,25 @@ private Instant createdAt;
 private CqlDuration reminderDelay;
 ~~~
 
-Import `CqlDuration` từ `com.datastax.oss.driver.api.core.data.CqlDuration` khi dùng Java Driver 4.x. Ví dụ:
+Import `CqlDuration` from `com.datastax.oss.driver.api.core.data.CqlDuration` when using Java Driver 4.x. Example:
 
 ~~~java
 CqlDuration reminderDelay =
-    CqlDuration.newInstance(0, 1, 0);  // 0 tháng, 1 ngày, 0 nano giây
+    CqlDuration.newInstance(0, 1, 0);  // 0 months, 1 day, 0 nanoseconds
 ~~~
 
-`duration` trong CQL mô tả **số tháng, số ngày và số nano giây**. `1mo` không phải hằng số 30 ngày, và `1d` không luôn tương đương 24 giờ theo ngữ nghĩa thời gian lịch. Không mặc định ánh xạ thẳng sang `java.time.Duration` (chỉ biểu diễn thời lượng theo giây/nano giây) mà không có quy tắc chuyển đổi rõ ràng.
+CQL `duration` stores **months, days, and nanoseconds**. `1mo` is not a fixed 30 days, and `1d` is not always 24 hours under calendar semantics. Do not blindly map it directly to `java.time.Duration` (which only represents fixed seconds/nanoseconds) without an explicit conversion policy.
 
-Lưu ý:
+Notes:
 
-- `date` không chứa múi giờ hay giờ trong ngày.
-- `time` không chứa ngày/múi giờ.
-- `timestamp` biểu diễn thời điểm, được Cassandra lưu theo **mili giây**; Java `Instant` có thể có nano giây và bị mất phần nhỏ hơn một mili giây khi lưu/đọc.
-- `duration` không được dùng trong primary key CQL do không thể có thứ tự tổng quát độc lập với ngữ cảnh ngày tháng.
+- `date` contains no time zone or time of day.
+- `time` contains no date or time zone.
+- `timestamp` represents an instant, stored by Cassandra in **milliseconds**; Java `Instant` can hold nanoseconds and loses sub-millisecond precision on round-trip.
+- `duration` cannot be used in a CQL primary key because it has no total ordering independent of a calendar reference date.
 
-Nếu hệ thống cần hiển thị “09:00 giờ Việt Nam”, phải xác định múi giờ ở tầng ứng dụng/contract. Lưu mỗi `LocalTime` không đủ để suy ra một thời điểm toàn cầu.
+If a system must show "09:00 Vietnam time," capture the time zone in the application layer/contract. Storing `LocalTime` alone cannot determine a global instant.
 
-### 3.5. BLOB và INET
+### 3.5. `BLOB` and `INET`
 
 ~~~java
 @CassandraType(type = Name.BLOB)
@@ -379,13 +379,13 @@ private ByteBuffer checksumBytes;
 private InetAddress sourceIp;
 ~~~
 
-`blob` chứa byte thô; không tự hiểu nội dung là JSON, ảnh hay chuỗi UTF-8. Khi cần dữ liệu lớn như ảnh/tệp, cân nhắc object storage và lưu metadata/tham chiếu trong Cassandra thay vì đưa blob lớn vào row làm tăng payload, compaction và chi phí truyền dữ liệu.
+`blob` stores raw bytes; it does not interpret contents as JSON, images, or UTF-8 text. For large assets like images or files, consider object storage and store only metadata/references in Cassandra instead of bloating rows, compaction, and network transfer with large blobs.
 
-`inet` lưu địa chỉ IPv4/IPv6. Nếu domain dùng chuỗi `"192.0.2.5"`, phải đảm bảo có cách parse/convert đúng kiểu; đổi annotation cho field `String` thành `INET` không bảo đảm Spring Data/driver tự sinh converter mong muốn.
+`inet` stores IPv4/IPv6 addresses. If your domain holds strings like `"192.0.2.5"`, ensure proper parsing/conversion; putting `Name.INET` on a `String` field does not guarantee Spring Data or the driver automatically provides the desired converter.
 
-## 4. Collection: LIST, SET và MAP với typeArguments
+## 4. Collections: `LIST`, `SET`, and `MAP` with `typeArguments`
 
-Cassandra hỗ trợ ba kiểu collection chính, phù hợp **nhóm dữ liệu nhỏ, có giới hạn** thuộc cùng một row/partition. Đây không phải lựa chọn tốt để lưu hàng triệu event của một khách hàng.
+Cassandra supports three primary collection types, suited for **small, bounded groups of data** belonging to a single row/partition. They are a poor choice for storing millions of events for a customer.
 
 ~~~sql
 CREATE TABLE notification_settings_by_user (
@@ -396,7 +396,7 @@ CREATE TABLE notification_settings_by_user (
 );
 ~~~
 
-Ánh xạ tường minh:
+Explicit mapping:
 
 ~~~java
 @Table("notification_settings_by_user")
@@ -430,24 +430,24 @@ public class NotificationSettings {
 }
 ~~~
 
-Trong đoạn trên, `Name` là `CassandraType.Name`. Cần có import `UUID`, `Set`, `List`, `Map` và các annotation Spring Data tương ứng.
+Above, `Name` is `CassandraType.Name`. Include imports for `UUID`, `Set`, `List`, `Map`, and the corresponding Spring Data annotations.
 
-### 4.1. Chọn collection theo cách dùng
+### 4.1. Choosing Collections by Usage Pattern
 
-| CQL | Đặc trưng | Tình huống phù hợp | Sai lầm cần tránh |
+| CQL | Characteristics | Suitable Scenarios | Mistakes to Avoid |
 | --- | --- | --- | --- |
-| `set<text>` | Tập giá trị không trùng, không mang thứ tự chèn | Một danh sách tag nhỏ | Dùng như log sự kiện có thứ tự |
-| `list<uuid>` | Danh sách có thứ tự, phần tử có thể trùng | Một số ID liên quan có giới hạn | Dùng như lịch sử vô hạn, mutate theo index liên tục |
-| `map<text, boolean>` | Key duy nhất, tra cứu theo key trong row | Cờ cấu hình nhỏ | Thay thế bảng tra cứu quy mô lớn |
+| `set<text>` | Deduplicated values, no insertion order | Small tag list | Using as an ordered event log |
+| `list<uuid>` | Ordered list, duplicates allowed | Small bounded list of related IDs | Using as an unbounded history or mutating heavily by index |
+| `map<text, boolean>` | Unique keys, per-key lookup within a row | Small configuration flags | Replacing a large-scale lookup table |
 
-Các collection không phải mảng các row độc lập được Cassandra phân trang tự động như một truy vấn hàng theo clustering key. Đọc một row chứa collection quá lớn có thể trả payload lớn, gây áp lực bộ nhớ và timeout. Một số cập nhật `list` còn có tính chất **read-before-write** và khó retry an toàn nếu thao tác không idempotent.
+Collections are not arrays of independent rows that Cassandra automatically paginates like a clustering-key query. Reading a row with an oversized collection transfers a huge payload, causing heap pressure and timeouts. Several `list` mutations also perform **read-before-write** and are unsafe to retry blindly when non-idempotent.
 
-### 4.2. Kiểm tra đúng thứ tự typeArguments của MAP
+### 4.2. Checking `typeArguments` Order for `MAP`
 
-Ví dụ này **sai** với schema `map<text, boolean>`:
+This example is **wrong** for schema `map<text, boolean>`:
 
 ~~~java
-// SAI: đối số bị đảo, biến schema thành map<boolean, text>.
+// WRONG: arguments are swapped, turning the schema into map<boolean, text>.
 @CassandraType(
     type = Name.MAP,
     typeArguments = {Name.BOOLEAN, Name.TEXT}
@@ -455,7 +455,7 @@ Ví dụ này **sai** với schema `map<text, boolean>`:
 private Map<String, Boolean> featureFlags;
 ~~~
 
-Thứ tự đúng là **key trước, value sau**:
+The correct order is **key first, value second**:
 
 ~~~java
 @CassandraType(
@@ -465,11 +465,11 @@ Thứ tự đúng là **key trước, value sau**:
 private Map<String, Boolean> featureFlags;
 ~~~
 
-Sai kiểu phần tử có thể được phát hiện trong lúc tạo schema, sinh statement, bind hoặc decode. Nếu bảng đã tồn tại, lỗi không được khắc phục bằng việc đổi một phía; phải thống nhất giữa CQL, annotation và kiểu Java.
+Mismatched element types may surface during schema generation, statement creation, binding, or decoding. When the table already exists, fixing only one side does not resolve the error; CQL, annotations, and Java types must match.
 
-### 4.3. Collection lồng nhau và FROZEN
+### 4.3. Nested Collections and `FROZEN`
 
-Khi cần collection lồng nhau hoặc collection chứa UDT, CQL có những quy tắc về `frozen<...>`. Ví dụ:
+When nesting collections or placing UDTs inside collections, CQL enforces rules around `frozen<...>`. For example:
 
 ~~~sql
 CREATE TABLE user_notification_snapshots (
@@ -478,13 +478,13 @@ CREATE TABLE user_notification_snapshots (
 );
 ~~~
 
-`frozen` là khái niệm của **schema CQL**: với giá trị frozen, Cassandra xử lý giá trị phức hợp như một khối khi cập nhật, thay vì cập nhật riêng các phần tử bên trong theo một số cơ chế áp dụng cho kiểu non-frozen.
+`frozen` is a **CQL schema** concept: for frozen values, Cassandra treats the composite value as a single unit on update instead of updating inner elements separately via non-frozen mechanisms.
 
-`@CassandraType` **không phải cú pháp thay thế cho `frozen<...>` trong schema**. Với kiểu lồng nhau, cần đối chiếu khả năng mapping, codec và CQL của phiên bản Spring Data/driver. `typeArguments` trong annotation chỉ nhận các phần tử `Name` đơn giản; không coi nó là ngôn ngữ mô tả đệ quy toàn bộ `map<text, frozen<set<text>>>`. Nếu mapping mặc định không xử lý rõ ràng, hãy dùng kiểu/codec/UDT phù hợp và kiểm thử round-trip trên Cassandra.
+`@CassandraType` **is not a replacement for `frozen<...>` in the schema**. For nested types, verify mapping, codec, and CQL support on your Spring Data/driver version. `typeArguments` in the annotation accepts simple `Name` elements; do not treat it as a recursive grammar describing all of `map<text, frozen<set<text>>>`. If default mapping is unclear, use appropriate types/codecs/UDTs and run round-trip tests against Cassandra.
 
-## 5. User-Defined Type: @UserDefinedType và userTypeName
+## 5. User-Defined Types: `@UserDefinedType` and `userTypeName`
 
-UDT cho phép gom những field có cấu trúc lại thành một giá trị CQL. Ví dụ địa chỉ giao hàng:
+UDTs group structured fields into a single CQL value. Example shipping address:
 
 ~~~sql
 CREATE TYPE shipping_address (
@@ -500,9 +500,9 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Trong ví dụ, `shipping_address` là tên type do schema khai báo; field cùng tên trong bảng dùng `frozen<shipping_address>`. Dùng frozen giúp thao tác giá trị như một khối, phù hợp với snapshot địa chỉ ít cập nhật từng thuộc tính.
+Here `shipping_address` is the type declared in the schema; the table column uses `frozen<shipping_address>`. Freezing treats the value as a single unit, fitting address snapshots whose fields are rarely edited individually.
 
-### 5.1. Ánh xạ UDT thành domain class
+### 5.1. Mapping a UDT to a Domain Class
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -523,11 +523,11 @@ public class ShippingAddress {
     public ShippingAddress() {
     }
 
-    // Getters, setters hoặc constructor mapping phù hợp...
+    // Getters, setters, or appropriate constructor mapping...
 }
 ~~~
 
-Sử dụng trong entity:
+Used inside an entity:
 
 ~~~java
 @Table("orders_by_id")
@@ -547,9 +547,9 @@ public class OrderById {
 }
 ~~~
 
-Vì `ShippingAddress` đã có `@UserDefinedType("shipping_address")`, Spring Data có thể suy được tên UDT khi mapping. Tùy cấu hình ứng dụng, hệ thống cần `UserTypeResolver`/metadata driver phù hợp và keyspace chứa UDT đó; Spring Boot/Spring Data thông thường cung cấp cơ chế cấu hình tương ứng.
+Because `ShippingAddress` carries `@UserDefinedType("shipping_address")`, Spring Data can infer the UDT name during mapping. Depending on application setup, you need an appropriate `UserTypeResolver`/driver metadata and the keyspace containing the UDT; Spring Boot/Spring Data normally configures this automatically.
 
-Nếu không có annotation `@UserDefinedType` hoặc dùng `UdtValue` từ driver, có thể cần xác định tên type tường minh:
+Without `@UserDefinedType`, or when working with driver `UdtValue` directly, specify the type name explicitly:
 
 ~~~java
 import com.datastax.oss.driver.api.core.data.UdtValue;
@@ -562,11 +562,11 @@ import com.datastax.oss.driver.api.core.data.UdtValue;
 private UdtValue rawShippingAddress;
 ~~~
 
-`userTypeName` định danh **tên type CQL**, không phải tên class Java, bảng hay field. Không dùng `userTypeName` cho `text` hoặc `int` và mong nó đổi schema.
+`userTypeName` identifies the **CQL type name**, not a Java class, table, or field name. Never set `userTypeName` on `text` or `int` expecting it to alter the schema.
 
-### 5.2. UDT trong collection
+### 5.2. UDTs Inside Collections
 
-Giả sử một row chứa vài địa chỉ đã xác nhận, schema có thể dùng:
+If a row holds a few verified addresses, the schema may use:
 
 ~~~sql
 CREATE TABLE addresses_by_user (
@@ -575,7 +575,7 @@ CREATE TABLE addresses_by_user (
 );
 ~~~
 
-Khi annotation cần làm rõ phần tử UDT:
+When an annotation clarifies the UDT element type:
 
 ~~~java
 @CassandraType(
@@ -586,19 +586,19 @@ Khi annotation cần làm rõ phần tử UDT:
 private List<ShippingAddress> addresses;
 ~~~
 
-Đoạn này diễn đạt ý định kiểu UDT của collection. Trong Spring Data, `userTypeName` không bắt buộc nếu class phần tử đã ánh xạ bằng `@UserDefinedType` và metadata/UDT resolver đã đủ thông tin. Cần kiểm tra tương thích với phiên bản driver và schema frozen thực tế.
+This declares the intended UDT element type for the collection. In Spring Data, `userTypeName` may be optional if the element class is annotated with `@UserDefinedType` and metadata/`UserTypeResolver` has full info. Verify compatibility with your driver version and frozen schema.
 
-**Cẩn trọng với kích thước:** UDT/collection là lựa chọn tốt cho nhóm dữ liệu nhỏ có vòng đời cùng row; nếu người dùng có hàng nghìn địa chỉ, đơn hàng hoặc lịch sử cập nhật, hãy thiết kế bảng riêng theo truy vấn thay vì một `list<frozen<udt>>` tăng liên tục.
+**Watch size carefully:** UDTs/collections fit small groups sharing the parent row's lifecycle; if a user has thousands of addresses, orders, or edit history entries, design a separate query-driven table instead of an ever-growing `list<frozen<udt>>`.
 
-### 5.3. Schema UDT và sự phát triển dữ liệu
+### 5.3. UDT Schemas and Data Evolution
 
-Thay đổi UDT có thể ảnh hưởng tới mọi bảng/collection dùng type đó. Đừng tự giả định sửa class Java là đủ để thêm field vào UDT CQL. Cần migration schema trước hoặc đồng thời theo kế hoạch, kiểm tra đọc dữ liệu cũ, ghi dữ liệu mới và tương thích giữa các version ứng dụng.
+Changing a UDT affects every table and collection using that type. Never assume editing the Java class suffices to add a field to a CQL UDT. Plan schema migrations beforehand or alongside code changes, and test reading legacy data, writing new data, and cross-version compatibility.
 
-Đối với giá trị `frozen<shipping_address>`, nếu muốn thay một trường như `city`, thông thường phải ghi lại giá trị UDT theo ngữ nghĩa cập nhật whole value. Không suy ra rằng setter Java chỉ làm server patch đúng một field nếu schema frozen.
+For `frozen<shipping_address>`, changing a field like `city` normally requires rewriting the full UDT value under whole-value replacement semantics. Do not assume a Java setter causes the server to patch a single field when the schema is frozen.
 
-## 6. Tuple và kiểu phức hợp khác
+## 6. Tuples and Other Composite Types
 
-CQL còn có `tuple<...>`, trong khi Spring Data Cassandra có mô hình ánh xạ riêng bằng `@Tuple` và `@Element`. Ví dụ CQL:
+CQL also offers `tuple<...>`, while Spring Data Cassandra provides dedicated mapping via `@Tuple` and `@Element`. CQL example:
 
 ~~~sql
 CREATE TABLE location_snapshots (
@@ -607,7 +607,7 @@ CREATE TABLE location_snapshots (
 );
 ~~~
 
-Một class tuple có thể được ánh xạ như sau:
+A tuple class can be mapped as follows:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Element;
@@ -630,22 +630,22 @@ public class LocationPoint {
 }
 ~~~
 
-Entity có field `LocationPoint point` tương ứng với cột `point`. Với tuple, `@Element(0)`, `@Element(1)`, `@Element(2)` mô tả **vị trí** trong tuple CQL, khác với `ordinal` của khóa chính. Thứ tự phần tử tuple là phần của kiểu, nên khi thay đổi nó phải xem xét tương thích dữ liệu và codec.
+The entity holds `LocationPoint point` corresponding to column `point`. For tuples, `@Element(0)`, `@Element(1)`, and `@Element(2)` specify **positional indices** inside the CQL tuple—distinct from primary key `ordinal`s. Element order is part of the type itself, so changing it requires evaluating data compatibility and codecs.
 
-CQL tuple có tính chất frozen: khi đổi một thành phần, thao tác thường ghi lại tuple. Annotation `@CassandraType(type = Name.TUPLE)` một mình không diễn tả rõ mọi phần tử; Spring Data hỗ trợ `@Tuple`/`@Element` để ánh xạ đối tượng đúng cấu trúc.
+CQL tuples have frozen semantics: modifying one component typically rewrites the entire tuple. `@CassandraType(type = Name.TUPLE)` alone does not describe all element types; Spring Data provides `@Tuple`/`@Element` to map structured tuple objects cleanly.
 
-Với CQL `vector<...>` ở các phiên bản mới, không thể giả định gắn `@CassandraType(type = Name.VECTOR)` là đủ. Spring Data mới có cơ chế bổ sung như `@VectorType`, đồng thời cần Java Driver và server hỗ trợ cùng kiểu/phạm vi phần tử. Xác minh compatibility matrix trước khi dùng.
+For CQL `vector<...>` in newer releases, do not assume `@CassandraType(type = Name.VECTOR)` alone is sufficient. Newer Spring Data versions add dedicated mechanisms like `@VectorType`, requiring both Java Driver and server support for the element type and dimensions. Check the compatibility matrix before adopting it.
 
-## 7. @CassandraType không thay thế custom converters và codecs
+## 7. `@CassandraType` Does Not Replace Custom Converters and Codecs
 
-Giả sử ứng dụng sử dụng value object riêng:
+Suppose an application uses a custom value object:
 
 ~~~java
 public record OrderCode(String value) {
 }
 ~~~
 
-CQL bảng lưu giá trị này dưới `text`:
+The CQL table stores this value as `text`:
 
 ~~~sql
 CREATE TABLE orders_by_code (
@@ -654,7 +654,7 @@ CREATE TABLE orders_by_code (
 );
 ~~~
 
-Entity có thể khai báo:
+The entity can declare:
 
 ~~~java
 @Table("orders_by_code")
@@ -671,9 +671,9 @@ public class OrderByCode {
 }
 ~~~
 
-Tuy nhiên, Java Driver **không tự biết** cách mã hóa class `OrderCode` theo codec `text`; annotation chỉ nêu kiểu CQL mục tiêu. Cần custom conversions giữa `OrderCode` và `String` nếu Spring Data không có converter phù hợp.
+However, the Java Driver **does not automatically know** how to encode `OrderCode` with the `text` codec; the annotation only declares the target CQL type. You need custom conversions between `OrderCode` and `String` if Spring Data lacks a built-in converter.
 
-Ví dụ converter ở tầng Spring Data:
+Example converters at the Spring Data layer:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -701,9 +701,9 @@ public class OrderCodeReadConverter
 }
 ~~~
 
-Hai converter cần được **đăng ký** vào `CassandraCustomConversions` hoặc cơ chế cấu hình conversions tương ứng của phiên bản Spring Data Cassandra. Chỉ tạo class/đánh dấu annotation converter không bảo đảm Spring tự quét đăng ký chúng.
+Both converters must be **registered** with `CassandraCustomConversions` or the corresponding conversion configuration mechanism for your Spring Data Cassandra version. Merely creating the classes or adding converter annotations does not guarantee Spring scans and registers them automatically.
 
-Một cách tổng quát:
+In general:
 
 ~~~text
 OrderCode  --writing converter--> String
@@ -713,29 +713,29 @@ OrderCode  --writing converter--> String
    +<--reading converter---  CQL text
 ~~~
 
-Phân biệt:
+Distinguish:
 
-| Cơ chế | Xử lý |
+| Mechanism | Handles |
 | --- | --- |
-| `@CassandraType` | Khai báo Cassandra type metadata cho property/parameter |
-| Spring `Converter` / `CassandraCustomConversions` | Chuyển object domain sang kiểu dữ liệu có thể lưu/đọc |
-| Driver `TypeCodec` | Chuyển kiểu Java driver hiểu sang bytes cho kiểu CQL |
-| Migration CQL | Tạo/sửa schema vật lý trong cluster |
+| `@CassandraType` | Declares Cassandra type metadata for a property or parameter |
+| Spring `Converter` / `CassandraCustomConversions` | Translates domain objects to/from storable/readable Java types |
+| Driver `TypeCodec` | Encodes/decodes driver-known Java types to/from CQL wire bytes |
+| CQL Migration | Creates/alters physical schemas in the cluster |
 
-Nếu dùng custom Java codec trực tiếp với `CqlSession`, phải đảm bảo codec được đăng ký với driver và không xung đột với đường chuyển đổi của Spring Data. Tránh gắn converter hai chiều chồng chéo khiến dữ liệu bị mã hóa hai lần hoặc chuyển đổi mất thông tin.
+If registering a custom Java codec directly on `CqlSession`, ensure it is registered with the driver and does not conflict with Spring Data conversions. Avoid overlapping bidirectional converters that double-encode or lose data.
 
-### 7.1. Trường hợp String -> UUID cần quyết định nghiệp vụ
+### 7.1. The `String` -> `UUID` Case Requires an Architectural Choice
 
-Ví dụ API nhận order ID dưới dạng chuỗi `"2b0a..."`, nhưng CQL yêu cầu `uuid`. Có hai cách thường dùng:
+For instance, an API receives an order ID as string `"2b0a..."`, while CQL requires `uuid`. Two common approaches exist:
 
-- Chuyển chuỗi thành `UUID` ở biên ứng dụng và để entity dùng `UUID` đúng kiểu CQL.
-- Nếu domain thực sự cần `OrderId` value object, tạo converter sang `UUID` và đọc ngược; vẫn kiểm tra định dạng đầu vào.
+- Parse the string into `UUID` at the application boundary and let the entity use `UUID` matching CQL.
+- If the domain genuinely needs an `OrderId` value object, write converters to and from `UUID` while still validating input format.
 
-Đặt `@CassandraType(type = Name.UUID)` lên một field `String` mà không có converter không phải cách chắc chắn để tự parse mọi chuỗi. Với partition key, lỗi chuyển đổi còn có thể khiến truy vấn sai partition hoặc fail trước khi gửi request.
+Placing `@CassandraType(type = Name.UUID)` on a `String` field without a converter is not a reliable way to auto-parse arbitrary strings. For partition keys, conversion failures can route queries to the wrong partition or fail before sending requests.
 
-## 8. Viết một entity thực tế: schema và mapping đi cùng nhau
+## 8. Writing a Real Entity: Keeping Schema and Mapping Aligned
 
-Xét một ứng dụng bán hàng cần lưu đơn theo ID và hiển thị các thuộc tính nhỏ của đơn:
+Consider an e-commerce application storing orders by ID along with small order attributes:
 
 ~~~sql
 CREATE TYPE shipping_address (
@@ -755,7 +755,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Java entity minh họa:
+Illustrative Java entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -810,15 +810,15 @@ public class OrderById {
     public OrderById() {
     }
 
-    // Constructor, getters và setters cho các trường...
+    // Constructor, getters, and setters for fields...
 }
 ~~~
 
-Trong ứng dụng, các trường đơn giản `UUID`, `Instant`, `BigDecimal` thường **không cần** ép `@CassandraType` nếu mapping convention đã khớp; ví dụ ghi đầy đủ để người đọc thấy tương ứng với CQL. `ShippingAddress` phải là class được ánh xạ bằng `@UserDefinedType("shipping_address")` như phần 5, hoặc dùng con đường `UdtValue`/converter phù hợp.
+In practice, simple fields like `UUID`, `Instant`, and `BigDecimal` usually **do not need** explicit `@CassandraType` when mapping conventions already match; this example writes them out so readers can see the correspondence with CQL. `ShippingAddress` must be annotated with `@UserDefinedType("shipping_address")` as in Section 5, or use an appropriate `UdtValue`/converter path.
 
-Đảm bảo schema được tạo/migrate trước khi lưu entity. Ví dụ này không có quan hệ `@OneToMany`, khóa ngoại hoặc `JOIN` như JPA. Nếu một màn hình cần danh sách đơn của khách hàng theo thời gian, có thể cần thêm bảng theo `customer_id` và clustering key, và ứng dụng phải đồng bộ dữ liệu giữa các bảng.
+Ensure the schema is created/migrated before saving entities. This example has no JPA-style `@OneToMany`, foreign keys, or `JOIN`s. If a screen needs a customer's orders ordered by time, add a table keyed by `customer_id` with appropriate clustering columns and keep tables synchronized in application logic.
 
-### 8.1. Repository làm việc theo schema thật
+### 8.1. Repositories Operate Against the Real Schema
 
 ~~~java
 import java.util.UUID;
@@ -829,7 +829,7 @@ public interface OrderByIdRepository
 }
 ~~~
 
-Lưu/đọc:
+Save/read:
 
 ~~~java
 repository.save(order);
@@ -837,18 +837,18 @@ repository.save(order);
 Optional<OrderById> loaded = repository.findById(orderId);
 ~~~
 
-Repository dựa trên metadata entity để bind/read CQL values. Nó không “sửa giùm” kiểu cột thật trên cluster. Nếu database lưu `total_amount double` mà Java field khai `BigDecimal`/`DECIMAL`, cần sửa sự không nhất quán schema và migration; đừng giả định repository tự đổi kiểu khi đọc.
+The repository relies on entity metadata to bind and read CQL values. It does not "silently fix" actual column types on the cluster. If the database stores `total_amount double` while the Java field declares `BigDecimal`/`DECIMAL`, fix the schema mismatch via migration rather than assuming the repository converts types on the fly during reads.
 
-Với dữ liệu cần cập nhật có điều kiện hoặc truy vấn đặc thù, có thể dùng `CassandraTemplate`/`CqlSession`; quy tắc kiểu dữ liệu vẫn y hệt.
+For conditional updates or specialized queries, use `CassandraTemplate`/`CqlSession`; the exact same data-type rules apply.
 
-### 8.2. CassandraTemplate và truy vấn theo partition key
+### 8.2. `CassandraTemplate` and Partition-Key Queries
 
 ~~~java
 import java.util.UUID;
 import org.springframework.data.cassandra.core.query.Criteria;
 import org.springframework.data.cassandra.core.query.Query;
 
-// cassandraTemplate đã được inject qua constructor.
+// cassandraTemplate is injected via constructor.
 Query query = Query.query(
     Criteria.where("order_id").is(orderId)
 );
@@ -857,13 +857,13 @@ OrderById result =
     cassandraTemplate.selectOne(query, OrderById.class);
 ~~~
 
-`orderId` ở đây nên là `UUID`, phù hợp với CQL `order_id uuid PRIMARY KEY`. Mapping/codec xử lý kiểu dữ liệu, nhưng khả năng truy vấn hiệu quả đến từ việc dùng đúng **partition key**, không phải từ `@CassandraType`. CQL query tùy ý theo `status` trên bảng này không tự trở nên hiệu quả khi ta thêm annotation cho field `status`.
+`orderId` here should be `UUID`, matching CQL `order_id uuid PRIMARY KEY`. Mapping/codecs handle value conversion, whereas query efficiency comes from using the **partition key**—not from `@CassandraType`. Arbitrary queries filtering by `status` on this table do not become efficient just because you annotate the `status` field.
 
-## 9. Điều khiển type cho tham số truy vấn và ranh giới mapping
+## 9. Controlling Types on Query Parameters and Mapping Boundaries
 
-`@CassandraType` hỗ trợ khai báo trên **tham số của query method** theo API của Spring Data Cassandra, hữu ích khi Java type có thể bị suy luận nhập nhằng và query dùng tham số có CQL type rõ ràng.
+`@CassandraType` can be placed on **query method parameters** per Spring Data Cassandra's API, which is helpful when a Java type could be inferred ambiguously and the query binds a parameter with a specific CQL type.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 public interface EventsByUserRepository
@@ -880,21 +880,21 @@ public interface EventsByUserRepository
 }
 ~~~
 
-Ví dụ giả định class `EventByUser`/`EventKey` đã được định nghĩa với partition key `user_id` và clustering key `event_id timeuuid`. Mục đích là minh họa metadata của parameter; type thực tế phải phù hợp schema và giá trị UUID version 1.
+This example assumes `EventByUser`/`EventKey` are defined with partition key `user_id` and clustering key `event_id timeuuid`. Its goal is to illustrate parameter metadata; the actual type must match the schema and supply a version 1 UUID.
 
-Không nên xem annotation trên parameter là giải pháp thay thế việc khai báo sai kiểu field trên entity hoặc schema đã tồn tại. Với query được xây dựng theo cách riêng, đường conversion/binding cần được kiểm tra bằng integration test.
+Do not treat parameter annotations as a workaround for misdeclared entity field types or an incorrect existing schema. For custom queries, verify conversion and binding paths with integration tests.
 
-## 10. Kiểm tra schema CQL và xác minh round-trip
+## 10. Inspecting CQL Schemas and Verifying Round-Trips
 
-### 10.1. Kiểm tra kiểu thực tế ở Cassandra
+### 10.1. Checking Actual Types in Cassandra
 
-Trong `cqlsh`:
+In `cqlsh`:
 
 ~~~sql
 DESCRIBE TABLE order_service.orders_by_id;
 ~~~
 
-`DESCRIBE` là lệnh tiện ích của `cqlsh`. Truy vấn metadata schema bằng CQL:
+`DESCRIBE` is a `cqlsh` utility command. To query schema metadata via CQL:
 
 ~~~sql
 SELECT column_name, type, kind, position
@@ -903,52 +903,52 @@ WHERE keyspace_name = 'order_service'
   AND table_name = 'orders_by_id';
 ~~~
 
-`type` cho thấy kiểu cột thật như `uuid`, `decimal`, `set<text>`, `map<text, boolean>` hoặc `frozen<shipping_address>`. `kind` cho biết vị trí/loại cột trong primary key hay cột thường. Nếu CQL khác với annotation, cần xác định bên nào là nguồn schema dự kiến và thực hiện migration/điều chỉnh mapping có kế hoạch.
+`type` shows the physical column type such as `uuid`, `decimal`, `set<text>`, `map<text, boolean>`, or `frozen<shipping_address>`. `kind` shows whether the column is part of the primary key or a regular column. If CQL differs from annotations, decide which side is the intended source of truth and perform a planned migration or mapping adjustment.
 
-Cần so sánh ít nhất:
+Compare at least:
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expected |
 | --- | --- |
-| CQL `total_amount decimal` | Java `BigDecimal`, nếu ép thì `Name.DECIMAL` |
+| CQL `total_amount decimal` | Java `BigDecimal`, and `Name.DECIMAL` if specified |
 | CQL `labels set<text>` | Java `Set<String>`, `Name.SET` + `Name.TEXT` |
-| CQL `settings map<text, boolean>` | Java `Map<String, Boolean>`, đúng thứ tự `TEXT, BOOLEAN` |
-| CQL `shipping_address frozen<shipping_address>` | Class có `@UserDefinedType` hoặc `UdtValue` với tên UDT đúng |
-| CQL `event_id timeuuid` | Java `UUID` version 1 và `Name.TIMEUUID` khi cần chỉ định rõ |
-| Partition key `order_id uuid` | Query/binding có `UUID orderId` và điều kiện partition hợp lệ |
+| CQL `settings map<text, boolean>` | Java `Map<String, Boolean>`, ordered `TEXT, BOOLEAN` |
+| CQL `shipping_address frozen<shipping_address>` | Class with `@UserDefinedType` or `UdtValue` with matching UDT name |
+| CQL `event_id timeuuid` | Version 1 Java `UUID` and `Name.TIMEUUID` when disambiguation is needed |
+| Partition key `order_id uuid` | Query/binding supplies `UUID orderId` and valid partition predicates |
 
-### 10.2. Kiểm tra round-trip thay vì chỉ startup
+### 10.2. Testing Round-Trips Instead of Startup Alone
 
-Một ca kiểm tra có giá trị cần:
+A meaningful test case should:
 
-1. Tạo schema CQL trong test Cassandra đúng phiên bản mục tiêu.
-2. Khởi tạo object Java có `BigDecimal`, `Instant`, `Set`, `Map` và UDT.
-3. Ghi bằng repository/template, đọc lại bằng `findById`.
-4. So sánh **giá trị nghiệp vụ** sau khi chuyển đổi: số tiền, phần nano giây, timestamp, UUID version, collection và UDT.
-5. Thử giá trị lỗi có chủ đích: UUID v4 vào `timeuuid`, String chứa dấu vào `ascii`, giá trị vượt miền `int`, map có kiểu value sai.
-6. Kiểm tra CQL schema thực sự khớp khi Spring Boot không bật tự động tạo schema.
+1. Create the CQL schema on a test Cassandra matching the target version.
+2. Instantiate Java objects with `BigDecimal`, `Instant`, `Set`, `Map`, and UDT values.
+3. Write via repository/template and read back via `findById`.
+4. Compare **business values** after conversion: amounts, sub-millisecond truncation, timestamps, UUID versions, collections, and UDT fields.
+5. Intentionally test invalid inputs: UUID v4 into `timeuuid`, accented strings into `ascii`, values overflowing `int`, and maps with mismatched value types.
+6. Verify the CQL schema truly matches when Spring Boot schema auto-creation is disabled.
 
-Với `Instant`, test phải chấp nhận hoặc chủ động làm tròn xuống mili giây nếu quy ước lưu trữ là `timestamp`; đừng so sánh nano giây khi database chỉ lưu mili giây.
+For `Instant`, tests must accept or explicitly truncate to milliseconds when storing in `timestamp`; do not assert nanosecond equality when the database stores milliseconds only.
 
-Với `BigDecimal`, phân biệt **giá trị** và **scale** theo nhu cầu. Ví dụ `new BigDecimal("10.0")` và `new BigDecimal("10.00")` có thể tương đương về số học nhưng `equals()` trong Java xem xét scale; hợp đồng domain nên quy định làm tròn/scale rõ ràng.
+For `BigDecimal`, distinguish **numeric value** from **scale** as needed. For example, `new BigDecimal("10.0")` and `new BigDecimal("10.00")` are numerically equal, yet Java's `equals()` compares scale; domain contracts should define rounding and scale explicitly.
 
-### 10.3. Phân biệt các nhóm lỗi
+### 10.3. Categorizing Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| Không bind được `String` vào cột `uuid` | Java type không tương thích/thiếu converter | Chuyển sang `UUID` hoặc đăng ký converter chuẩn |
-| Lỗi khi lưu UUID v4 vào `timeuuid` | `timeuuid` yêu cầu UUID version 1 | Sinh giá trị version 1, xác minh trước khi ghi |
-| Lỗi ký tự tiếng Việt ở `ascii` | Kiểu CQL không cho Unicode | Dùng `text`/`varchar` cho văn bản đa ngôn ngữ |
-| Đọc `decimal` vào `Double` sai/thiếu chính xác | Java type không phù hợp | Dùng `BigDecimal` và chính sách scale |
-| `Map<String, Boolean>` không đọc được | CQL/typeArguments khác kiểu của field | Đối chiếu `map<text, boolean>` và mapping |
-| Không resolve được UDT | Sai tên UDT, keyspace, thiếu resolver/metadata hoặc converter | Kiểm tra `@UserDefinedType`, `userTypeName` và schema |
-| Đổi annotation mà lỗi vẫn còn | Schema vật lý chưa được migrate | Kiểm tra `system_schema.columns` và migration |
-| Đọc timestamp lệch giờ | Nhầm `timestamp` với giờ địa phương/format hiển thị | Dùng `Instant` cho thời điểm và chuyển múi giờ ở UI |
-| Collection gây timeout/memory tăng | Collection phình lớn; row payload lớn | Chia thành bảng với clustering key/partition phù hợp |
-| Retry thao tác counter tạo giá trị sai | Counter update không idempotent | Thiết kế retry/hợp đồng nhất quán riêng |
+| Cannot bind `String` to a `uuid` column | Incompatible Java type / missing converter | Switch to `UUID` or register a proper converter |
+| Error saving UUID v4 into `timeuuid` | `timeuuid` requires UUID version 1 | Generate version 1 UUIDs and validate before writing |
+| Accented Vietnamese character error in `ascii` | CQL type forbids non-ASCII | Use `text`/`varchar` for multilingual text |
+| Reading `decimal` into `Double` loses precision | Unsuitable Java type | Use `BigDecimal` with an explicit scale policy |
+| Unable to read `Map<String, Boolean>` | CQL/`typeArguments` mismatch field types | Align `map<text, boolean>` and mapping |
+| Unable to resolve UDT | Wrong UDT name, keyspace, missing resolver/metadata, or missing converter | Check `@UserDefinedType`, `userTypeName`, and schema |
+| Error persists after changing annotation | Physical schema was never migrated | Inspect `system_schema.columns` and run migrations |
+| Timestamps read back shifted by hours | Confused `timestamp` with local time/display format | Use `Instant` for instants and convert time zones in the UI |
+| Collections cause timeouts / high memory | Unbounded collection growth; huge row payloads | Split into a table with proper clustering/partition keys |
+| Retrying counter updates produces wrong counts | Counter updates are not idempotent | Design explicit retry/idempotency contracts |
 
-## 11. Các ràng buộc quan trọng của Cassandra không thể sửa bằng annotation
+## 11. Critical Cassandra Constraints Annotations Cannot Fix
 
-### 11.1. COUNTER không phải BIGINT thông thường
+### 11.1. `COUNTER` Is Not a Regular `BIGINT`
 
 ~~~sql
 CREATE TABLE page_views_by_page (
@@ -957,7 +957,7 @@ CREATE TABLE page_views_by_page (
 );
 ~~~
 
-Tăng bằng CQL:
+Increment via CQL:
 
 ~~~sql
 UPDATE page_views_by_page
@@ -965,36 +965,36 @@ SET views = views + 1
 WHERE page_id = ?;
 ~~~
 
-Không được xử lý counter như cột `bigint` rồi gọi `repository.save()` để đặt giá trị tuyệt đối theo cách thông thường. Counter có quy tắc riêng: không đặt trực tiếp giá trị, chỉ tăng/giảm; các cột không thuộc primary key trong bảng counter phải thuộc loại counter; không dùng TTL cho counter; retry khi timeout có nguy cơ **đếm đôi**.
+Never treat a counter like a `bigint` column by calling `repository.save()` to set an absolute value. Counters have strict rules: you cannot assign values directly, only increment/decrement; all non-primary-key columns in a counter table must be counters; TTLs are unsupported on counters; retrying on timeout risks **double counting**.
 
-`@CassandraType(type = Name.COUNTER)` chỉ nói kiểu, **không chuyển một mutation bất kỳ thành thao tác cộng counter hợp lệ**. Nếu nghiệp vụ cần bộ đếm chính xác dưới retry, phải thiết kế cơ chế chống lặp hoặc dữ liệu nguồn kiểm chứng khác.
+`@CassandraType(type = Name.COUNTER)` only declares the type; **it does not turn an arbitrary mutation into a valid counter increment**. If the domain requires exact counts under retries, design deduplication or verify from an immutable event source.
 
-### 11.2. NULL, unset và giá trị mặc định
+### 11.2. `NULL`, `UNSET`, and Default Values
 
-- `null` của Java có thể tương ứng với trạng thái cột không có giá trị; cách statement sinh ra với `null`, `UNSET` hoặc bỏ qua field phụ thuộc API và đường ghi cụ thể.
-- `null` trong CQL không đồng nghĩa ràng buộc `NOT NULL` kiểu RDBMS; một số phần của primary key bắt buộc có giá trị hợp lệ.
-- Dùng Java primitive `int`, `boolean` cho field nullable có thể khiến mã ứng dụng nhầm giá trị mặc định 0/false với dữ liệu không tồn tại. Cân nhắc wrapper `Integer`/`Boolean` theo hợp đồng domain.
-- Với collection rỗng, collection null và collection chưa cập nhật, cần kiểm chứng round-trip; đừng giả định cả ba trạng thái tương đương.
+- Java `null` may represent an absent column value; whether generated statements emit `null`, `UNSET`, or omit the field depends on the API and write path.
+- `null` in CQL does not behave like an RDBMS `NOT NULL` constraint; primary key components must always have valid non-null values.
+- Using Java primitives (`int`, `boolean`) for nullable fields can trick application code into confusing default `0`/`false` with missing data. Consider nullable wrappers (`Integer`/`Boolean`) per domain contracts.
+- Test empty collections, `null` collections, and uninitialized/unset collections in round-trip tests; never assume all three behave identically.
 
-Không dùng `@CassandraType` để thay validation đầu vào hoặc kỳ vọng nó tự thêm default value trên server.
+Never use `@CassandraType` to replace input validation or expect it to populate server-side defaults.
 
-### 11.3. Kiểu của primary key ảnh hưởng truy vấn và clustering
+### 11.3. Primary Key Types Affect Queries and Clustering
 
-Nếu schema dùng `created_at timeuuid` làm clustering key, query range và thứ tự khác với một cột `text` lưu timestamp đã format. Nếu dùng `timestamp`, thứ tự là theo thời điểm chứ không theo chuỗi hiển thị. Thiết kế type đúng giúp truy vấn range đúng, nhưng **partition key và thứ tự clustering** vẫn phải được xác định dựa trên access pattern.
+If the schema uses `created_at timeuuid` as a clustering key, range queries and ordering differ from a `text` column storing formatted timestamps. Using `timestamp` orders chronologically rather than lexicographically. Picking the right types enables proper range queries, though **partition keys and clustering order** still depend on access patterns.
 
-Ví dụ hệ thống cần tìm “20 event mới nhất của user trong ngày”: bảng có partition key `(user_id, day_bucket)` và clustering `timeuuid DESC` có thể hữu ích. Còn bảng chỉ có khóa `event_id uuid` sẽ không tự hỗ trợ truy vấn theo user/ngày khi thêm `@CassandraType`.
+For example, finding "a user's 20 newest events for a day" works well with partition key `(user_id, day_bucket)` and clustering `timeuuid DESC`. A table keyed only by `event_id uuid` will not support user/day queries simply by adding `@CassandraType`.
 
-### 11.4. Không dùng collection làm event log vô hạn
+### 11.4. Never Use a Collection as an Unbounded Event Log
 
 ~~~sql
--- Thiết kế khó vận hành nếu mỗi user có hàng triệu event:
+-- Hard to operate if each user has millions of events:
 CREATE TABLE user_events_bad (
     user_id uuid PRIMARY KEY,
     all_events list<text>
 );
 ~~~
 
-Một mô hình tốt hơn cho lịch sử theo user/tháng:
+A better model for user/monthly history:
 
 ~~~sql
 CREATE TABLE events_by_user_month (
@@ -1006,19 +1006,19 @@ CREATE TABLE events_by_user_month (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ~~~
 
-Ở bảng mới, mỗi event là một row có clustering key; ứng dụng có thể đọc có giới hạn, paging theo partition và quản lý kích thước bucket. Đây là **thiết kế theo truy vấn**, khác với tăng kích thước một collection không giới hạn.
+In the new table, each event is a row with a clustering key; the application can run bounded reads, paginate within partitions, and manage bucket size. This is **query-driven design**, rather than growing a collection without bounds.
 
-## 12. Tình huống thực hành: lưu thông báo đa kênh
+## 12. Hands-On Scenario: Storing Multi-Channel Notifications
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Mỗi thông báo có UUID version 1 để sắp xếp theo thời gian nhận.
-- Có tiêu đề tiếng Việt và trạng thái gửi.
-- Có tập kênh được chọn và một map nhỏ biểu thị bật/tắt các tuỳ chọn.
-- Có địa chỉ nhận gói trong dạng UDT, thay đổi nguyên khối khi cập nhật.
-- Phải đọc được 30 thông báo gần nhất của một user trong một ngày.
+- Each notification has a version 1 UUID to sort by receipt time.
+- Has a Vietnamese title and delivery status.
+- Has a set of selected channels and a small map of boolean feature toggles.
+- Has a recipient address stored as a UDT, replaced wholesale on update.
+- Must fetch a user's 30 latest notifications for a given day.
 
-### 12.1. Thiết kế CQL theo truy vấn
+### 12.1. Query-Driven CQL Design
 
 ~~~sql
 CREATE TYPE recipient_address (
@@ -1038,7 +1038,7 @@ CREATE TABLE notifications_by_user_day (
 ) WITH CLUSTERING ORDER BY (notification_id DESC);
 ~~~
 
-### 12.2. Java mapping
+### 12.2. Java Mapping
 
 ~~~java
 @UserDefinedType("recipient_address")
@@ -1108,9 +1108,9 @@ public class NotificationByUserDay {
 }
 ~~~
 
-Ví dụ lược bỏ imports và boilerplate của hai class sau. `NotificationKey` cần `equals()`/`hashCode()` nhất quán theo tất cả thành phần khóa; giá trị khóa cần ổn định sau khi lưu. Lưu ý Spring Data có thể cần cấu hình UDT resolver phù hợp, và các annotation phải khớp schema thật.
+This snippet omits imports and boilerplate for the latter two classes. `NotificationKey` needs consistent `equals()`/`hashCode()` across all key components, and key values must remain immutable after saving. Note that Spring Data may need an appropriate UDT resolver configuration, and annotations must match the actual schema.
 
-### 12.3. Truy vấn và paging
+### 12.3. Queries and Paging
 
 ~~~sql
 SELECT notification_id, title, channels, options, recipient
@@ -1120,92 +1120,92 @@ WHERE user_id = ?
 LIMIT 30;
 ~~~
 
-`day_bucket` là thành phần partition key thứ hai, buộc query cung cấp đủ điều kiện. `notification_id` là clustering key dạng `timeuuid`, giúp trả danh sách theo thứ tự giảm dần trong partition.
+`day_bucket` is the second partition key component, requiring queries to supply both partition key columns. `notification_id` is a `timeuuid` clustering key, returning rows in descending chronological order within the partition.
 
-Nếu cần xem nhiều ngày, ứng dụng chọn các day bucket phù hợp và ghép kết quả theo cursor. `@CassandraType` giúp mapping kiểu, còn việc phân trang hiệu quả phụ thuộc schema và giới hạn truy vấn, không có global offset tự động.
+To view across multiple days, the application selects the relevant day buckets and merges results via a cursor. `@CassandraType` handles type mapping, while efficient paging relies on schema and bounded queries—there is no automatic global offset.
 
-### 12.4. Kịch bản cần tự kiểm chứng
+### 12.4. Scenarios to Verify Yourself
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Lưu tiêu đề `"Giao hàng thành công"` | Unicode được giữ nguyên với CQL `text` |
-| Dùng `UUID.randomUUID()` cho `notification_id timeuuid` | Bị coi là không hợp lệ về CQL type version |
-| `channels = Set.of("email", "push")` | Lưu được `set<text>` nhỏ, không có phần tử trùng |
-| `options = Map.of("urgent", true)` | Lưu được `map<text, boolean>` |
-| `country_code = "VN"` | Hợp với `ascii` |
-| `country_code = "Việt Nam"` | Không hợp với CQL `ascii`, nên validate trước |
-| Lưu UDT `RecipientAddress` | Đọc lại đúng `city`, `countryCode`, xác minh tên type và schema |
-| Đọc list theo ngày | Đủ partition key, sắp xếp theo `timeuuid DESC` |
-| Đổi annotation mà schema chưa đổi | Vẫn phải làm migration; mapping một phía không đủ |
+| Saving title `"Giao hàng thành công"` | Unicode is preserved via CQL `text` |
+| Using `UUID.randomUUID()` for `notification_id timeuuid` | Invalid for the CQL type's UUID version requirement |
+| `channels = Set.of("email", "push")` | Stored as a small `set<text>` with no duplicates |
+| `options = Map.of("urgent", true)` | Stored as `map<text, boolean>` |
+| `country_code = "VN"` | Valid for `ascii` |
+| `country_code = "Việt Nam"` | Invalid for CQL `ascii`; validate upfront |
+| Saving UDT `RecipientAddress` | Reads back `city` and `countryCode` accurately; verify type name and schema |
+| Listing notifications by day | Supplies full partition key, sorted by `timeuuid DESC` |
+| Changing annotation without updating schema | Migration is still required; one-sided mapping is insufficient |
 
-## 13. Checklist thiết kế và kiểm soát hiệu năng
+## 13. Design and Performance Control Checklist
 
-Trước khi chốt một field có `@CassandraType`:
+Before finalizing a field with `@CassandraType`:
 
-1. **Xác định ý nghĩa dữ liệu:** số nguyên hay số thực; thời điểm hay ngày; UUID thường hay timeuuid.
-2. **Chọn kiểu Java tương thích:** `BigDecimal` cho decimal, `Instant` cho timestamp, `UUID` version 1 cho timeuuid; dùng converter nếu domain type riêng.
-3. **Đối chiếu CQL:** `@CassandraType`, tên cột, schema migration và version của cluster/driver phải đồng nhất.
-4. **Điền đủ typeArguments:** một phần tử cho `list`/`set`, hai phần tử cho `map`, đúng thứ tự key/value.
-5. **Phân biệt UDT và frozen:** xác định tên UDT, mapping class/`UdtValue` và ngữ nghĩa cập nhật whole value khi frozen.
-6. **Xem giới hạn kiểu:** không dùng `counter` như `bigint`, `ascii` cho Unicode, `duration` làm primary key, `UUID v4` cho timeuuid.
-7. **Đặt quy tắc null/precision:** wrapper nullable, timestamp mili giây, scale tiền tệ và định dạng số hợp lệ.
-8. **Ràng buộc kích thước collection:** giới hạn số phần tử và payload; thiết kế bảng riêng nếu cần lịch sử vô hạn.
-9. **Kiểm tra truy vấn:** partition key/clustering key phục vụ đúng `WHERE`, `ORDER BY`, paging và consistency yêu cầu.
-10. **Kiểm chứng round-trip và lỗi:** chạy thử với Cassandra thực của môi trường test; đo latency/payload/tombstone và kiểm tra lỗi mapping.
-11. **Quản lý thay đổi schema:** áp dụng migration và chuyển dữ liệu khi đổi kiểu; không trông chờ annotation thay toàn bộ dữ liệu cũ.
-12. **Giữ tính nhất quán giữa các bảng:** nếu một thuộc tính được denormalize vào nhiều bảng phục vụ truy vấn, ứng dụng phải cập nhật/đối soát từng biểu diễn.
+1. **Clarify data semantics:** integer vs. floating-point/decimal; instant vs. date; regular UUID vs. timeuuid.
+2. **Pick compatible Java types:** `BigDecimal` for decimal, `Instant` for timestamp, version 1 `UUID` for timeuuid; add converters for custom domain types.
+3. **Align with CQL:** `@CassandraType`, column names, schema migrations, and cluster/driver versions must agree.
+4. **Supply full `typeArguments`:** one argument for `list`/`set`, two for `map` in key/value order.
+5. **Distinguish UDTs and `frozen`:** verify UDT name, class/`UdtValue` mapping, and whole-value replacement semantics when frozen.
+6. **Respect type constraints:** never use `counter` as `bigint`, `ascii` for Unicode, `duration` in primary keys, or UUID v4 for `timeuuid`.
+7. **Define null/precision rules:** nullable wrappers, millisecond timestamps, currency scale, and valid numeric formats.
+8. **Cap collection size:** bound element counts and payloads; design a separate table for unbounded histories.
+9. **Validate queries:** partition keys and clustering keys must serve required `WHERE`, `ORDER BY`, paging, and consistency needs.
+10. **Test round-trips and failure cases:** run against a real test Cassandra; measure latency/payload/tombstones and verify mapping errors.
+11. **Manage schema evolution:** use migrations and data backfills when changing types; never expect annotations to rewrite legacy data.
+12. **Maintain cross-table consistency:** when denormalizing attributes across multiple query tables, update and reconcile every representation.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** `@CassandraType(type = Name.TIMEUUID)` trên `UUID` có làm mọi UUID tự động trở thành UUID version 1 không?
+**Question 1.** Does `@CassandraType(type = Name.TIMEUUID)` on a `UUID` field automatically convert every UUID into version 1?
 
-*Gợi ý:* Không. Phải cung cấp UUID version 1 thực sự; annotation không tạo/chuyển version.
+*Hint:* No. You must supply an actual version 1 UUID; the annotation neither generates nor converts UUID versions.
 
-**Câu 2.** `Map<String, Boolean>` lưu vào `map<text, boolean>` cần `typeArguments` thế nào?
+**Question 2.** What `typeArguments` does `Map<String, Boolean>` mapped to `map<text, boolean>` require?
 
-*Đáp án:* `{Name.TEXT, Name.BOOLEAN}`, key trước, value sau.
+*Answer:* `{Name.TEXT, Name.BOOLEAN}`, key first, value second.
 
-**Câu 3.** Tại sao không nên dùng `Double` để giữ tổng tiền nếu CQL đã dùng `decimal`?
+**Question 3.** Why should you avoid `Double` for monetary totals when CQL already uses `decimal`?
 
-*Gợi ý:* Số thực nhị phân có thể mất chính xác; `BigDecimal` phù hợp hơn và cần chính sách scale.
+*Hint:* Binary floating point loses decimal precision; `BigDecimal` fits better alongside an explicit scale policy.
 
-**Câu 4.** Trong trường hợp nào cần `userTypeName`?
+**Question 4.** When is `userTypeName` needed?
 
-*Gợi ý:* Khi Spring Data không suy được tên UDT từ class có `@UserDefinedType`, ví dụ mapping trực tiếp một `UdtValue`.
+*Hint:* When Spring Data cannot infer the UDT name from a `@UserDefinedType` class, such as mapping a raw `UdtValue`.
 
-**Câu 5.** `@CassandraType(type = Name.TEXT)` trên field `OrderCode` có tự sinh converter `OrderCode -> String` không?
+**Question 5.** Does `@CassandraType(type = Name.TEXT)` on an `OrderCode` field automatically generate an `OrderCode -> String` converter?
 
-*Đáp án:* Không; cần converter/mapping phù hợp.
+*Answer:* No; you need matching custom converters/mappings.
 
-**Câu 6.** Vì sao `timestamp` lưu từ Java `Instant` có thể không đọc lại được đúng phần nano giây?
+**Question 6.** Why might a `timestamp` saved from a Java `Instant` lose its nanosecond digits on readback?
 
-*Gợi ý:* Cassandra lưu timestamp theo mili giây.
+*Hint:* Cassandra stores `timestamp` at millisecond precision.
 
-**Câu 7.** Khi nào nên thay `list<text>` lớn thành bảng có clustering key?
+**Question 7.** When should a large `list<text>` be replaced by a table with a clustering key?
 
-*Gợi ý:* Khi collection tăng không giới hạn, gây payload lớn và khó phân trang/cập nhật an toàn.
+*Hint:* When the collection grows unboundedly, inflating payloads and preventing safe pagination/updates.
 
-**Câu 8.** Vì sao đặt `@CassandraType(type = Name.BIGINT)` không làm cột `int` đã tồn tại trên server đổi sang `bigint`?
+**Question 8.** Why does adding `@CassandraType(type = Name.BIGINT)` not change an existing `int` column on the server to `bigint`?
 
-*Gợi ý:* Annotation là mapping metadata phía ứng dụng; cần schema migration và kiểm tra dữ liệu.
+*Hint:* The annotation is application-side mapping metadata; you need a schema migration and data migration plan.
 
-**Câu 9.** Dùng `duration` để lưu “1 tháng” rồi tự đổi sang 30 ngày có đúng không?
+**Question 9.** Is it accurate to use `duration` for "1 month" and always convert it to 30 days?
 
-*Gợi ý:* Không; số ngày của tháng thay đổi, duration có semantics riêng.
+*Hint:* No; month lengths vary and `duration` carries calendar-aware semantics.
 
-**Câu 10.** Nếu muốn lọc thông báo theo `user_id` và `day_bucket`, annotation cho `title` có giúp truy vấn thiếu partition key chạy hiệu quả không?
+**Question 10.** If you want to filter notifications by `user_id` and `day_bucket`, does annotating `title` help a query missing its partition key run efficiently?
 
-*Gợi ý:* Không. Hiệu năng phụ thuộc mô hình partition/clustering và access pattern, không phải annotation cho một cột thường.
+*Hint:* No. Performance depends on the partition/clustering model and access pattern, not an annotation on a regular column.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `MappingCassandraConverter`, `@CassandraType`, collection, UDT và tuple.
-- [Spring Data Cassandra — API của CassandraType](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/mapping/CassandraType.html): các thuộc tính `type`, `typeArguments` và `userTypeName`.
-- [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html): kiểu native, collections, UDT, tuple, counter, frozen và các giới hạn.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): cú pháp schema và truy vấn.
+- [Spring Data Cassandra — Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `MappingCassandraConverter`, `@CassandraType`, collections, UDTs, and tuples.
+- [Spring Data Cassandra — `CassandraType` API](https://docs.spring.io/spring-data/cassandra/reference/api/java/org/springframework/data/cassandra/core/mapping/CassandraType.html): `type`, `typeArguments`, and `userTypeName` attributes.
+- [Apache Cassandra — CQL Data Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html): native types, collections, UDTs, tuples, counters, `frozen`, and constraints.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): schema and query syntax.
 
-## Kết luận
+## Conclusion
 
-`@CassandraType` giúp Spring Data Cassandra **biết chính xác kiểu CQL mong muốn** cho property hoặc tham số, nhất là khi cùng kiểu Java có thể tương ứng nhiều kiểu Cassandra hoặc khi dùng collection, UDT và converter tùy chỉnh. `type` chọn kiểu chính, `typeArguments` mô tả kiểu phần tử của collection/map, và `userTypeName` xác định tên UDT khi cần.
+`@CassandraType` tells Spring Data Cassandra **the exact intended CQL type** for a property or parameter, especially when one Java type maps to multiple Cassandra types or when using collections, UDTs, and custom converters. `type` selects the primary type, `typeArguments` specifies collection/map element types, and `userTypeName` identifies UDT names when needed.
 
-Một ánh xạ đáng tin cậy phải thống nhất **Java domain type → converter/mapping → Java Driver codec → CQL schema thật**. Đừng kỳ vọng annotation tự sửa schema, tạo codec mới hoặc thay đổi đặc tính của Cassandra. Hãy kiểm chứng round-trip và những ranh giới như timeuuid, độ chính xác timestamp, decimal, null, frozen và counter. Cuối cùng, chọn kiểu hợp lý cần đi cùng thiết kế partition key, clustering key, paging, consistency và giới hạn kích thước dữ liệu để truy vấn Spring Data Cassandra vận hành ổn định trên hệ thống phân tán.
+Reliable mapping aligns **Java domain type → converter/mapping → Java Driver codec → physical CQL schema**. Never expect annotations to alter schemas, synthesize new codecs, or change Cassandra's underlying semantics. Verify round-trips and edge cases such as `timeuuid`, timestamp precision, `decimal`, `null`, `frozen`, and `counter`. Ultimately, choosing sound types goes hand in hand with partition keys, clustering keys, paging, consistency, and payload limits so Spring Data Cassandra queries run reliably in a distributed system.

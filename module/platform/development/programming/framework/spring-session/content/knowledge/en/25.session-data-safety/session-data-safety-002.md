@@ -1,86 +1,86 @@
-# Sinh định danh, nguồn ngẫu nhiên và SessionIdGenerator theo phiên bản
+# Generating Identifiers, Randomness Sources, and SessionIdGenerator by Version
 
-Session ID là định danh mà client gửi lại trong cookie hoặc header để máy chủ tìm đúng phiên đã lưu. Với ứng dụng dùng Spring Session, repository có thể nằm trong Redis hoặc JDBC và được nhiều instance chia sẻ. Vì vậy, session ID không chỉ là một khóa kỹ thuật: ai sở hữu một ID còn hiệu lực có thể được máy chủ xem như đang sở hữu phiên tương ứng. Hãy bảo vệ nó như một bearer credential.
+A Session ID is the identifier that a client sends back in a cookie or header so the server can locate the stored session. In applications using Spring Session, the repository may reside in Redis or JDBC and be shared across multiple instances. Therefore, a session ID is not merely a technical key: anyone holding a valid ID can be treated by the server as the owner of that session. Protect it as a bearer credential.
 
-Spring Session mặc định sinh ID ngẫu nhiên an toàn. Trong phần lớn ứng dụng, nên giữ mặc định thay vì tự viết thuật toán. Khi có yêu cầu rõ ràng về định dạng, độ dài, nguồn ngẫu nhiên hoặc chuẩn tích hợp, Spring Session cung cấp điểm mở rộng SessionIdGenerator từ phiên bản 3.2. Bài học này giải thích cách sinh ID khó đoán, cách cấu hình SPI theo phiên bản, tác động tới Redis/JDBC và cách kiểm thử khi triển khai nhiều instance.
+Spring Session generates secure random IDs by default. In most applications, you should keep the default instead of writing your own algorithm. When there are explicit requirements around format, length, randomness source, or integration standards, Spring Session provides the SessionIdGenerator extension point starting in version 3.2. This lesson explains how to generate unpredictable IDs, how to configure the SPI by version, impacts on Redis/JDBC, and how to test in multi-instance deployments.
 
-## 1. Phân biệt định danh, tính duy nhất và tính khó đoán
+## 1. Distinguishing Identifiers, Uniqueness, and Unpredictability
 
-Một session ID cần đáp ứng đồng thời hai mục tiêu:
+A session ID must satisfy two goals simultaneously:
 
-- **Khó đoán:** người ngoài không thể suy ra ID hợp lệ tiếp theo từ các ID đã quan sát.
-- **Đủ duy nhất:** xác suất hai phiên nhận cùng ID phải cực kỳ thấp trong quy mô và thời gian vận hành của hệ thống.
+- **Unpredictable:** outsiders cannot deduce the next valid ID from previously observed IDs.
+- **Sufficiently unique:** the probability of two sessions receiving the same ID must be astronomically low across the system's scale and operating lifetime.
 
-Hai mục tiêu này liên quan nhưng không giống nhau. Bộ đếm tăng dần có thể tạo giá trị duy nhất nhưng dễ đoán. Một chuỗi dài có thể trông phức tạp nhưng vẫn yếu nếu được tạo từ timestamp, username, địa chỉ IP hoặc số thứ tự.
+These two goals are related but not identical. An incrementing counter can produce unique values that are easily predictable. A long string may look complex yet remain weak if constructed from a timestamp, username, IP address, or sequence number.
 
-Session ID thường được dùng như một capability: client gửi ID, server tra repository và khôi phục trạng thái. Nếu kẻ tấn công đoán hoặc đánh cắp ID, họ có thể chiếm phiên cho tới khi ID bị thu hồi, hết hạn hoặc bị thay thế. Vì vậy, ID phải được sinh bằng nguồn ngẫu nhiên mật mã học, không phải chỉ bằng thuật toán tạo chuỗi duy nhất.
+A session ID is typically used as a capability: the client sends the ID, and the server queries the repository and restores state. If an attacker guesses or steals the ID, they can hijack the session until the ID is revoked, expired, or replaced. Thus, IDs must be generated using a cryptographic randomness source, not merely a uniqueness-generating algorithm.
 
-### 1.1. Entropy quan trọng hơn độ dài hiển thị
+### 1.1. Entropy Matters More Than Display Length
 
-Entropy biểu thị mức không chắc chắn của giá trị. Nếu một ID có 128 bit entropy, không gian giá trị lý tưởng có kích thước 2^128. Thêm ký tự cố định hoặc thêm timestamp không làm tăng entropy tương ứng.
+Entropy represents the degree of uncertainty of a value. If an ID has 128 bits of entropy, the ideal value space has size 2^128. Adding fixed characters or appending a timestamp does not proportionally increase entropy.
 
-| Cách tạo ID | Đặc điểm | Đánh giá |
+| ID Generation Method | Characteristics | Assessment |
 |---|---|---|
-| Bộ đếm tuần tự | Dễ dự đoán giá trị tiếp theo | Không an toàn |
-| Timestamp hiện tại | Không gian đoán được từ thời gian | Không an toàn |
-| Hash của username và thời gian | Đầu vào có thể dự đoán hoặc tìm kiếm | Không thay thế CSPRNG |
-| UUID phiên bản 4 | Dùng nguồn ngẫu nhiên mạnh; có 122 bit ngẫu nhiên do các bit phiên bản/biến thể | Mặc định tốt cho phần lớn hệ thống |
-| 32 byte từ SecureRandom | 256 bit ngẫu nhiên trước khi mã hóa | Phù hợp khi có lý do cần token dài hơn |
+| Sequential counter | Easy to predict the next value | Unsafe |
+| Current timestamp | Predictable search space based on time | Unsafe |
+| Hash of username and timestamp | Inputs can be predicted or searched | Not a replacement for CSPRNG |
+| UUID version 4 | Uses strong randomness; has 122 random bits due to version/variant bits | Good default for most systems |
+| 32 bytes from SecureRandom | 256 random bits before encoding | Suitable when there is a valid reason for a longer token |
 
-Không đánh giá độ an toàn chỉ bằng số ký tự. Một ID 64 ký tự được tạo từ bộ đếm có thể yếu hơn UUID ngẫu nhiên 36 ký tự.
+Do not judge security solely by character count. A 64-character ID generated from a counter can be weaker than a 36-character random UUID.
 
-## 2. Nguồn ngẫu nhiên mật mã học
+## 2. Cryptographic Randomness Sources
 
-Trong Java, dùng java.security.SecureRandom để sinh byte ngẫu nhiên. SecureRandom là API dành cho số ngẫu nhiên mật mã học và được triển khai qua provider của JCA.
+In Java, use java.security.SecureRandom to generate random bytes. SecureRandom is the API intended for cryptographic random numbers and is implemented via JCA providers.
 
-Không dùng các nguồn sau để tạo session ID:
+Do not use the following sources to create session IDs:
 
 - java.util.Random.
 - ThreadLocalRandom.
 - Math.random().
-- Timestamp, sequence, số thứ tự database hoặc hash từ dữ liệu người dùng.
-- Bộ sinh giả ngẫu nhiên tự viết.
-- SecureRandom được seed thủ công bằng thời gian, PID, hostname hoặc giá trị dễ đoán.
+- Timestamps, sequences, database auto-increment IDs, or hashes of user data.
+- Custom-written pseudorandom number generators.
+- SecureRandom manually seeded with time, PID, hostname, or predictable values.
 
-Thông thường, tạo một SecureRandom cho generator singleton và gọi nextBytes cho mỗi ID. Không tạo lại generator cho từng request. Không tự đặt seed bằng dữ liệu ứng dụng; hãy để JVM/provider khởi tạo nguồn entropy theo môi trường.
+Typically, create a single SecureRandom instance for the singleton generator and call nextBytes for each ID. Do not recreate the generator on every request. Do not manually seed it with application data; let the JVM/provider initialize the entropy source from the environment.
 
-### 2.1. UUID ngẫu nhiên mặc định
+### 2.1. Default Random UUID
 
-Spring Session dùng UuidSessionIdGenerator làm lựa chọn mặc định trong các phiên bản hỗ trợ SPI. Lớp này sinh ID bằng java.util.UUID. UUID phiên bản 4 dành phần lớn bit cho dữ liệu ngẫu nhiên và giữ một số bit để biểu thị version/variant.
+Spring Session uses UuidSessionIdGenerator as the default choice in versions supporting the SPI. This class generates IDs using java.util.UUID. UUID version 4 dedicates most bits to random data while reserving a few bits to indicate version and variant.
 
-UUID ngẫu nhiên là lựa chọn phù hợp cho phần lớn ứng dụng web. Chỉ nên thay đổi khi có yêu cầu cụ thể, chẳng hạn cần độ dài/định dạng khác, tương thích với một hệ thống tích hợp hoặc chính sách bảo mật đã được đánh giá.
+Random UUIDs are a suitable choice for most web applications. Change them only when there is a concrete requirement, such as a different length/format, compatibility with an integrated system, or an evaluated security policy.
 
-Không nên thay UUID mặc định chỉ vì ID trông ngắn hoặc muốn thêm tiền tố tên ứng dụng. Tiền tố không tạo entropy; nếu muốn phân biệt môi trường hoặc tenant, hãy dùng namespace ở cấu hình repository và metadata vận hành thay vì nhúng dữ liệu nhận diện vào bearer token.
+Do not replace the default UUID simply because the ID looks short or to prepend an application name prefix. Prefixes add no entropy; if you want to distinguish environments or tenants, use repository namespace configuration and operational metadata instead of embedding identifying data in a bearer token.
 
-## 3. SessionIdGenerator xuất hiện từ phiên bản nào?
+## 3. Which Version Introduced SessionIdGenerator?
 
-API tùy chỉnh cách sinh ID có thay đổi theo thế hệ Spring Session. Cần kiểm tra version thực tế của dependency trước khi viết import hoặc gọi setter.
+The API for customizing ID generation has changed across Spring Session generations. Check the actual dependency version before writing imports or calling setters.
 
-| Phiên bản Spring Session | Cách tiếp cận |
+| Spring Session Version | Approach |
 |---|---|
-| Trước 3.2 | Không có SPI chung SessionIdGenerator như API hiện hành. Các repository mặc định vẫn sinh ID an toàn; MapSession có ID ngẫu nhiên theo mặc định. Không dùng ví dụ import của 3.2+ trong dự án cũ. |
-| 3.2 trở lên | Có org.springframework.session.SessionIdGenerator và UuidSessionIdGenerator. Có thể cung cấp bean hoặc cấu hình trực tiếp repository nếu tự tạo repository. |
-| Các bản 3.2.x, 3.3.x, 3.4.x, 3.5.x và 4.x | API SessionIdGenerator là điểm mở rộng được công bố; kiểm tra Javadoc đúng minor version và loại repository đang dùng. |
+| Before 3.2 | No shared SessionIdGenerator SPI like the current API. Default repositories still generate IDs securely; MapSession uses random IDs by default. Do not use 3.2+ import examples in older projects. |
+| 3.2 and later | Provides org.springframework.session.SessionIdGenerator and UuidSessionIdGenerator. You can provide a bean or configure the repository directly when instantiating it manually. |
+| 3.2.x, 3.3.x, 3.4.x, 3.5.x, and 4.x | The SessionIdGenerator API is a published extension point; check the Javadoc for your exact minor version and repository type. |
 
-SPI được thêm trong dòng 3.2. Với các bản milestone hoặc snapshot, tên API có thể khác trước khi ổn định; không lấy ví dụ từ milestone để áp dụng cho bản release. Hãy dùng BOM/dependency management để giữ Spring Session và các module Spring tương thích cùng một dòng phiên bản.
+The SPI was introduced in the 3.2 line. In milestone or snapshot builds, API names may differ prior to stabilization; do not copy milestone examples into release builds. Use BOM/dependency management to keep Spring Session and Spring modules aligned on the same release line.
 
-### 3.1. Các kiểu API cần nhận diện
+### 3.1. API Types to Recognize
 
-Trong Spring Session 3.2+:
+In Spring Session 3.2+:
 
-- SessionIdGenerator nằm trong package org.springframework.session.
-- Phương thức generate() trả về String.
-- UuidSessionIdGenerator là implementation mặc định sinh UUID ngẫu nhiên.
-- MapSession và các repository được hỗ trợ có thể nhận SessionIdGenerator.
-- Cấu hình Spring Session có thể sử dụng bean SessionIdGenerator do ứng dụng cung cấp.
+- SessionIdGenerator resides in the org.springframework.session package.
+- The generate() method returns a String.
+- UuidSessionIdGenerator is the default implementation that generates random UUIDs.
+- MapSession and supported repositories can accept a SessionIdGenerator.
+- Spring Session configuration can consume an application-provided SessionIdGenerator bean.
 
-SessionIdGenerator là SPI của Spring Session. Nó không phải HttpSessionIdResolver, CookieSerializer hoặc WebSessionIdResolver. Các thành phần kia quyết định cách client gửi/nhận ID; generator chỉ tạo giá trị ID mới.
+SessionIdGenerator is a Spring Session SPI. It is not HttpSessionIdResolver, CookieSerializer, or WebSessionIdResolver. Those components determine how the client sends/receives the ID; the generator only creates the new ID value.
 
-## 4. Cấu hình mặc định: không cần tự sinh ID
+## 4. Default Configuration: No Need to Generate IDs Manually
 
-Nếu không khai báo generator tùy chỉnh, Spring Session sử dụng chiến lược mặc định của repository. Với Spring Session 3.2+, lựa chọn phổ biến là UuidSessionIdGenerator.
+If no custom generator is declared, Spring Session uses the repository's default strategy. In Spring Session 3.2+, the standard default is UuidSessionIdGenerator.
 
-Đối với cấu hình tiêu chuẩn như @EnableJdbcHttpSession hoặc @EnableRedisHttpSession, không cần tạo bean chỉ để lặp lại mặc định. Chỉ thêm SessionIdGenerator bean khi thực sự muốn thay thuật toán:
+For standard configurations such as @EnableJdbcHttpSession or @EnableRedisHttpSession, there is no need to declare a bean just to repeat the default. Add a SessionIdGenerator bean only when you genuinely want to change the algorithm:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -98,11 +98,11 @@ public class SessionIdConfiguration {
 }
 ~~~
 
-Ví dụ trên minh họa cách tham chiếu implementation mặc định một cách tường minh. Trong ứng dụng không có yêu cầu tùy chỉnh, có thể bỏ cả bean này và để Spring Session tự cấu hình.
+The example above demonstrates explicitly referencing the default implementation. In applications without customization requirements, you can omit this bean altogether and let Spring Session configure it automatically.
 
-## 5. Tạo SessionIdGenerator tùy chỉnh bằng SecureRandom
+## 5. Creating a Custom SessionIdGenerator with SecureRandom
 
-Giả sử một hệ thống có yêu cầu ID dạng chữ số hex viết thường và muốn dùng 32 byte ngẫu nhiên. Mỗi byte mang 8 bit entropy; 32 byte tương đương 256 bit. Mã hóa hex tạo chuỗi 64 ký tự, mỗi ký tự biểu diễn 4 bit.
+Suppose a system requires lowercase hexadecimal IDs and wants to use 32 random bytes. Each byte carries 8 bits of entropy; 32 bytes equal 256 bits. Hex encoding produces a 64-character string, with each character representing 4 bits.
 
 ~~~java
 import java.security.SecureRandom;
@@ -126,19 +126,19 @@ public final class SecureSessionIdGenerator implements SessionIdGenerator {
 }
 ~~~
 
-Đặc điểm của ví dụ:
+Characteristics of this example:
 
-- Mỗi lần gọi generate() lấy 32 byte mới từ SecureRandom.
-- HexFormat mặc định tạo chữ số hex viết thường.
-- ID có 64 ký tự thuộc tập 0-9 và a-f.
-- Không chứa username, timestamp, node name hoặc dữ liệu nghiệp vụ.
-- Một instance SecureRandom được tái sử dụng bởi generator; không khởi tạo nguồn ngẫu nhiên mới trong mỗi lần gọi.
+- Each call to generate() draws 32 fresh bytes from SecureRandom.
+- Default HexFormat produces lowercase hex digits.
+- The ID is 64 characters from the set 0-9 and a-f.
+- Contains no username, timestamp, node name, or business data.
+- A single SecureRandom instance is reused by the generator; a new randomness source is not instantiated on every call.
 
-Java HexFormat có từ Java 17. Spring Session 3.2+ thuộc thế hệ yêu cầu Java hiện đại; nếu dự án có ràng buộc runtime khác, dùng encoder tương thích với Java target và kiểm tra lại định dạng đầu ra.
+Java HexFormat was added in Java 17. Spring Session 3.2+ targets modern Java runtimes; if your project has different runtime constraints, use an encoder compatible with your target Java version and re-verify the output format.
 
-### 5.1. Đăng ký bean cho Spring Session
+### 5.1. Registering the Bean for Spring Session
 
-Với cấu hình repository do Spring Session quản lý:
+For repository configurations managed by Spring Session:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -155,155 +155,155 @@ public class SessionIdConfiguration {
 }
 ~~~
 
-Khi bean SessionIdGenerator được cung cấp, cấu hình Spring Session tương ứng sử dụng generator đó để tạo session ID mới. Cách này áp dụng cho cấu hình repository được hỗ trợ; cần kiểm tra đúng module và phiên bản khi dùng cấu hình đặc biệt.
+When a SessionIdGenerator bean is provided, the corresponding Spring Session configuration uses that generator to create new session IDs. This applies to supported repository configurations; verify the exact module and version when using specialized setups.
 
-Nếu ứng dụng tự khởi tạo SessionRepository thay vì dùng annotation/auto-configuration, đặt generator trực tiếp trên implementation hỗ trợ setter:
+If the application instantiates SessionRepository manually instead of relying on annotations or auto-configuration, set the generator directly on implementations that expose the setter:
 
 ~~~java
 repository.setSessionIdGenerator(sessionIdGenerator);
 ~~~
 
-Ví dụ setter trên có trong các repository như JdbcIndexedSessionRepository và RedisSessionRepository ở Spring Session 3.2+. Chỉ gọi setter nếu kiểu repository và phiên bản thực tế cung cấp API đó. Không dùng reflection để sửa trường nội bộ khi setter không tồn tại.
+This setter exists on repositories such as JdbcIndexedSessionRepository and RedisSessionRepository in Spring Session 3.2+. Only call the setter if the actual repository type and version expose that API. Do not use reflection to modify internal fields when a setter does not exist.
 
-### 5.2. Chỉ có một chiến lược rõ ràng
+### 5.2. Maintain One Clear Strategy
 
-Ứng dụng nên có một generator được lựa chọn rõ ràng cho repository đang dùng. Nếu có nhiều bean cùng kiểu mà cấu hình không xác định bean nào được sử dụng, quá trình khởi tạo có thể lỗi hoặc repository nhận nhầm chiến lược.
+The application should have one clearly selected generator for the repository in use. If multiple beans of the same type exist and configuration does not specify which bean to use, startup may fail or the repository may pick up the wrong strategy.
 
-Không tạo generator khác nhau tùy request, tenant hoặc node nếu không có thiết kế rõ ràng. Mọi node cần chấp nhận định dạng ID do các node khác phát ra; việc generate không cần cùng trạng thái ngẫu nhiên giữa node, nhưng hợp đồng định dạng phải tương thích.
+Do not create different generators per request, tenant, or node without an explicit design. Every node must accept the ID format issued by other nodes; generation does not need shared random state across nodes, but the format contract must be compatible.
 
-## 6. Chọn định dạng ID
+## 6. Choosing an ID Format
 
-Định dạng ID ảnh hưởng đến cookie, schema database, index, log, proxy và công cụ tích hợp. Chọn định dạng đơn giản, không chứa dữ liệu nhận diện và có kích thước phù hợp.
+The ID format affects cookies, database schemas, indexes, logs, proxies, and integration tools. Choose a simple format with no identifying data and an appropriate length.
 
-| Định dạng | Ví dụ đặc điểm | Lưu ý |
+| Format | Example Characteristics | Notes |
 |---|---|---|
-| UUID dạng chuẩn | 36 ký tự có dấu gạch nối | Mặc định tương thích với schema JDBC phổ biến |
-| Hex 32 byte | 64 ký tự hex viết thường | Dễ kiểm tra, URL-safe; cần tăng độ dài cột JDBC mặc định |
-| Base64 URL-safe 32 byte | Khoảng 43 ký tự, có thể bỏ padding | Ngắn hơn hex; cần chú ý so sánh phân biệt hoa/thường trong database |
-| Chuỗi có tiền tố | Ví dụ app- cộng token | Tiền tố không tăng entropy và làm dài cookie/schema |
+| Standard UUID | 36 characters with hyphens | Compatible by default with common JDBC schemas |
+| 32-byte Hex | 64 lowercase hex characters | Easy to inspect, URL-safe; requires increasing default JDBC column length |
+| 32-byte URL-safe Base64 | Around 43 characters, padding optional | Shorter than hex; requires attention to case-sensitive database comparisons |
+| Prefixed string | e.g., app- plus token | Prefixes add no entropy and lengthen cookies/schemas |
 
-Không dùng Base64 thường nếu ký tự + hoặc / gây vấn đề với hệ thống truyền dẫn. Nếu dùng Base64 URL-safe, kiểm tra mọi thành phần có giữ nguyên chữ hoa/chữ thường hay không. Session ID là giá trị opaque và phải được so sánh chính xác.
+Do not use standard Base64 if + or / characters cause issues with transport layers. If using URL-safe Base64, verify whether all components preserve uppercase and lowercase characters. A session ID is an opaque value and must be compared with exact matching.
 
-Với ví dụ hex viết thường, chuỗi dễ truyền trong cookie, URL-safe và không phụ thuộc vào chữ hoa. Đổi lại, 32 byte ngẫu nhiên thành 64 ký tự, dài hơn UUID chuẩn.
+In the lowercase hex example, the string is easy to transmit in cookies, URL-safe, and case-independent. In return, 32 random bytes become 64 characters, which is longer than a standard UUID.
 
-## 7. Tác động đến schema JDBC
+## 7. Impact on the JDBC Schema
 
-Đây là điểm phải kiểm tra trước khi triển khai generator tùy chỉnh. Schema JDBC mặc định của Spring Session thường khai báo:
+This is something that must be checked before deploying a custom generator. Spring Session's default JDBC schema typically declares:
 
 ~~~sql
 SESSION_ID CHAR(36) NOT NULL
 ~~~
 
-Độ dài này phù hợp với UUID chuẩn 36 ký tự. Generator trong ví dụ tạo ID 64 ký tự; nếu giữ nguyên schema, insert có thể thất bại, bị cắt dữ liệu hoặc gặp lỗi tùy database và cấu hình.
+This length fits a standard 36-character UUID. The example generator produces 64-character IDs; if the schema is left unchanged, inserts may fail, truncate data, or raise errors depending on the database and configuration.
 
-Trước khi bật generator dài hơn:
+Before enabling a longer generator:
 
-1. Xác định độ dài tối đa của ID mới.
-2. Tạo migration database để mở rộng cột SESSION_ID đủ chứa giá trị.
-3. Giữ unique index trên SESSION_ID.
-4. Kiểm tra giới hạn độ dài index của hệ quản trị và encoding/collation.
-5. Triển khai migration trước khi các node bắt đầu phát ID mới.
-6. Kiểm thử insert, lookup, change ID và delete với định dạng mới.
+1. Determine the maximum length of the new ID.
+2. Create a database migration to widen the SESSION_ID column enough to hold the value.
+3. Preserve the unique index on SESSION_ID.
+4. Check index length limits and encoding/collation rules for your database engine.
+5. Deploy the migration before nodes begin issuing new IDs.
+6. Test insert, lookup, ID rotation, and delete with the new format.
 
-Với token hex 64 ký tự, có thể cân nhắc VARCHAR(64) hoặc cột rộng hơn để dự phòng thay đổi sau này. Cú pháp ALTER TABLE và loại cột phù hợp phụ thuộc PostgreSQL, MySQL, SQL Server, Oracle hoặc database đang dùng; dùng migration riêng cho dialect thực tế.
+For a 64-character hex token, consider VARCHAR(64) or a wider column to allow headroom for future changes. Appropriate ALTER TABLE syntax and column types depend on PostgreSQL, MySQL, SQL Server, Oracle, or whichever database is in use; write migrations tailored to your actual dialect.
 
-Không tự động thay đổi PRIMARY_ID chỉ vì SESSION_ID dài hơn. PRIMARY_ID là khóa nội bộ của bảng session; SessionIdGenerator sinh session ID mà client sử dụng. Hai giá trị có vai trò khác nhau.
+Do not automatically change PRIMARY_ID just because SESSION_ID is longer. PRIMARY_ID is the internal key of the session table; SessionIdGenerator generates the session ID used by the client. The two values serve different purposes.
 
-### 7.1. Index và collation
+### 7.1. Indexes and Collation
 
-SESSION_ID cần được tra cứu chính xác và có unique constraint/index. Nếu định dạng chứa cả chữ hoa và chữ thường, collation không phân biệt hoa/thường có thể khiến hai chuỗi khác nhau bị xem như cùng giá trị. Khi đó cần collation hoặc kiểu so sánh phân biệt chữ hoa/thường.
+SESSION_ID needs exact lookups and a unique constraint/index. If the format includes both uppercase and lowercase letters, a case-insensitive collation could cause two distinct strings to be treated as the same value. In that case, a case-sensitive collation or comparison type is required.
 
-Ví dụ hex viết thường chỉ dùng 0-9 và a-f, nên tránh khác biệt do chữ hoa trong generator. Dù vậy, hãy kiểm tra kiểu cột, collation và index trên database thật; không suy luận từ H2 hoặc môi trường test.
+The lowercase hex example uses only 0-9 and a-f, avoiding case ambiguity in the generator. Even so, verify the column type, collation, and index on the real database; do not extrapolate from H2 or test environments.
 
-## 8. Tác động đến Redis và các hệ thống phụ trợ
+## 8. Impact on Redis and Supporting Systems
 
-Redis không có cột SESSION_ID cố định 36 ký tự như schema JDBC mặc định, nhưng ID thường được đưa vào tên key hoặc cấu trúc lưu trữ. ID dài hơn làm key dài hơn và tăng nhẹ dung lượng metadata.
+Redis does not have a fixed 36-character SESSION_ID column like the default JDBC schema, but the ID is typically incorporated into key names or storage structures. Longer IDs produce longer keys and slightly increase metadata overhead.
 
-Kiểm tra:
+Check that:
 
-- Namespace/key format của repository có được cấu hình thống nhất không.
-- Không có script hoặc công cụ vận hành giả định ID là UUID 36 ký tự.
-- Không có regex ở proxy, WAF, log parser hoặc API gateway chỉ chấp nhận UUID.
-- Cookie/header được giữ nguyên, không bị decode hoặc chuẩn hóa sai.
-- Các node dùng chung serializer và cấu hình repository.
+- Repository namespace/key format is configured consistently.
+- No scripts or operational tools assume IDs are 36-character UUIDs.
+- No regexes in proxies, WAFs, log parsers, or API gateways accept only UUIDs.
+- Cookies/headers are preserved verbatim without unintended decoding or normalization.
+- All nodes share the same serializer and repository configuration.
 
-Không tự sửa key nội bộ của Spring Session để phù hợp generator. Repository chịu trách nhiệm ánh xạ ID vào cấu trúc lưu trữ. Ứng dụng nên dùng SessionRepository API thay vì tự tạo hoặc phân tích key.
+Do not manually modify Spring Session's internal keys to match a generator. The repository is responsible for mapping IDs into storage structures. Applications should use the SessionRepository API rather than constructing or parsing keys directly.
 
-## 9. SessionIdGenerator và cookie resolver là hai việc khác nhau
+## 9. SessionIdGenerator and Cookie Resolvers Are Separate Concerns
 
-Luồng khái niệm:
+Conceptual flow:
 
-1. Repository gọi SessionIdGenerator để tạo ID mới.
-2. Session được lưu trong Redis/JDBC bằng ID đó.
-3. Resolver/serializer gửi ID tới client, thường qua cookie.
-4. Client gửi lại cookie/header trong request sau.
-5. Resolver trích ID và repository tìm session tương ứng.
+1. The repository calls SessionIdGenerator to create a new ID.
+2. The session is stored in Redis/JDBC under that ID.
+3. The resolver/serializer sends the ID to the client, typically via a cookie.
+4. The client sends the cookie/header back on subsequent requests.
+5. The resolver extracts the ID and the repository looks up the corresponding session.
 
-Với Servlet, CookieSerializer như DefaultCookieSerializer quyết định tên cookie, path, domain và thuộc tính cookie. Với WebFlux, WebSessionIdResolver quyết định cách gửi/đọc ID. Các thành phần này không sinh session ID.
+For Servlet, a CookieSerializer such as DefaultCookieSerializer controls cookie name, path, domain, and cookie flags. For WebFlux, WebSessionIdResolver controls how the ID is sent and read. These components do not generate session IDs.
 
-Thay tên cookie không thay đổi entropy. Thêm jvmRoute hoặc suffix để định tuyến cũng không tạo thêm entropy. Nếu cookie bị lộ, kẻ tấn công vẫn có thể dùng giá trị session ID hợp lệ; hãy bảo vệ cookie bằng HTTPS, Secure, HttpOnly, SameSite phù hợp và không ghi giá trị vào log.
+Changing the cookie name does not change entropy. Appending a jvmRoute or routing suffix also adds no entropy. If a cookie is exposed, an attacker can still use the valid session ID value; protect the cookie with HTTPS, Secure, HttpOnly, appropriate SameSite settings, and avoid logging the value.
 
-## 10. Đổi session ID sau xác thực
+## 10. Rotating Session IDs After Authentication
 
-Session fixation xảy ra khi kẻ tấn công biết trước session ID của nạn nhân và tìm cách khiến nạn nhân tiếp tục dùng ID đó sau khi đăng nhập. Sau xác thực, ứng dụng cần đổi session ID theo cơ chế bảo vệ fixation của Spring Security/Servlet.
+Session fixation occurs when an attacker knows a victim's session ID beforehand and tricks the victim into continuing to use that ID after logging in. After authentication, the application must change the session ID using Spring Security/Servlet fixation protection.
 
-SessionIdGenerator cung cấp giá trị mới cho thao tác tạo ID hoặc đổi ID trong repository. Ứng dụng không nên tự gán một chuỗi tùy ý vào cookie hoặc sửa trực tiếp cột SESSION_ID.
+SessionIdGenerator supplies the new value for ID creation or ID rotation in the repository. The application should not manually assign an arbitrary string to a cookie or directly update the SESSION_ID column.
 
-Sau khi đổi ID:
+After changing the ID:
 
-- Client phải nhận ID mới.
-- ID cũ không còn được chấp nhận để khôi phục phiên đã xác thực.
-- Các thuộc tính session hợp lệ cần được giữ theo chiến lược fixation.
-- Request tiếp theo dùng ID mới phải tìm được cùng trạng thái phiên.
-- Kiểm tra nhiều node đều xử lý được ID sau khi đổi.
+- The client must receive the new ID.
+- The old ID must no longer be accepted to restore the authenticated session.
+- Valid session attributes must be preserved according to the fixation strategy.
+- Subsequent requests using the new ID must find the same session state.
+- Verify that all nodes handle the ID properly after rotation.
 
-Không nhầm đổi session ID với tạo một tài khoản hoặc session mới hoàn toàn. Rotation thay định danh của phiên theo cơ chế framework, trong khi dữ liệu phiên được bảo toàn theo chính sách.
+Do not confuse rotating a session ID with creating an entirely new account or brand-new session. Rotation replaces the session's identifier through the framework mechanism while preserving session data according to policy.
 
-## 11. Thay generator khi hệ thống đang chạy
+## 11. Changing the Generator in a Running System
 
-Thay thuật toán sinh ID không có nghĩa phải đổi ID của tất cả session đang tồn tại. Session cũ tiếp tục mang ID đã được cấp cho tới khi hết hạn, logout hoặc bị thu hồi. Generator mới chỉ áp dụng khi tạo session mới hoặc khi framework cần ID mới, ví dụ rotation.
+Changing the ID generation algorithm does not mean rotating the IDs of all existing sessions. Existing sessions continue carrying their issued IDs until they expire, log out, or are revoked. The new generator applies only when creating new sessions or when the framework needs a new ID, such as during rotation.
 
-ID cũ và mới có thể cùng tồn tại nếu repository xem ID như chuỗi opaque và mọi node đều hỗ trợ độ dài/định dạng cần thiết.
+Old and new IDs can coexist if the repository treats IDs as opaque strings and every node supports the required lengths and formats.
 
-### 11.1. Triển khai rolling an toàn
+### 11.1. Safe Rolling Deployment
 
-Một quy trình mở rộng schema trước, đổi generator sau:
+A schema-first, generator-second rollout process:
 
-1. Kiểm kê các node, phiên bản Spring Session, schema và thành phần trung gian có kiểm tra định dạng ID.
-2. Mở rộng cột SESSION_ID và index theo migration tương thích ngược.
-3. Cập nhật proxy, WAF, log parser và công cụ hỗ trợ nếu chúng đang giả định UUID 36 ký tự.
-4. Kiểm thử phiên UUID cũ và ID mới trên cùng repository.
-5. Triển khai generator mới trên các node theo kế hoạch rolling.
-6. Xác nhận node cũ có thể lookup ID mới nếu còn tham gia phục vụ traffic.
-7. Theo dõi lỗi lưu/đọc session, cookie parsing và session fixation rotation.
-8. Giữ schema mới trong thời gian session cũ còn tồn tại; chỉ thu hẹp sau khi không còn ID dài và có kế hoạch rõ ràng.
+1. Inventory nodes, Spring Session versions, schemas, and intermediaries that validate ID formats.
+2. Widen the SESSION_ID column and index via a backward-compatible migration.
+3. Update proxies, WAFs, log parsers, and support tools if they assume 36-character UUIDs.
+4. Test old UUID sessions and new IDs against the same repository.
+5. Roll out the new generator across nodes according to the rolling deployment plan.
+6. Confirm older nodes can look up new IDs if they are still serving traffic.
+7. Monitor for session read/write errors, cookie parsing issues, and session fixation rotation failures.
+8. Keep the widened schema while older sessions remain active; narrow it only after no long IDs remain and with an explicit plan.
 
-Nếu node cũ có logic parse UUID thay vì xem ID là opaque string, nó có thể không đọc được ID mới. Khi đó cần nâng cấp tất cả node đọc trước khi bật phát ID mới, hoặc dùng một giai đoạn chuyển tiếp tương thích. Không bật generator mới chỉ trên một node mà chưa xác nhận các node còn lại.
+If an older node runs UUID parsing logic instead of treating the ID as an opaque string, it may fail to read new IDs. In that case, upgrade all reader nodes before enabling new ID issuance, or use a compatible transition phase. Do not enable the new generator on a single node without confirming compatibility across the rest.
 
 ### 11.2. Rollback
 
-Rollback code không tự động làm mất các session đã được tạo bằng ID mới. Nếu schema vẫn đủ rộng và code cũ xử lý ID như chuỗi, node cũ có thể tiếp tục tra cứu chúng. Nếu code cũ, proxy hoặc database schema giới hạn 36 ký tự, rollback có thể khiến phiên mới không truy cập được.
+Rolling back application code does not automatically invalidate sessions created with new IDs. If the schema remains wide enough and old code treats IDs as strings, old nodes can keep looking them up. If old code, proxies, or the database schema enforce a 36-character limit, rolling back may render new sessions inaccessible.
 
-Vì vậy, phải kiểm thử rollback trước khi triển khai. Không thu hẹp cột SESSION_ID trong cùng đợt rollback nếu vẫn còn session dùng ID dài.
+Therefore, test rollback before deploying. Do not shrink the SESSION_ID column during the same rollback window if sessions using longer IDs still exist.
 
-## 12. Những điều không nên nhúng vào session ID
+## 12. What Should Never Be Embedded in a Session ID
 
-Không nhúng các thông tin sau vào ID:
+Do not embed the following information into an ID:
 
-- Username, email hoặc user ID.
-- Tenant ID, vai trò hoặc quyền.
-- Timestamp, thời điểm hết hạn hoặc thời gian đăng nhập.
-- Hostname, tên node hoặc địa chỉ IP.
-- Mã phiên bản ứng dụng.
-- Trạng thái nghiệp vụ hoặc mã đơn hàng.
+- Username, email, or user ID.
+- Tenant ID, roles, or permissions.
+- Timestamp, expiration time, or login time.
+- Hostname, node name, or IP address.
+- Application version identifier.
+- Business state or order ID.
 
-Các thông tin này có thể tiết lộ dữ liệu, tạo ID dễ đoán hoặc làm tăng coupling giữa cookie và hạ tầng. Nếu cần trace hoặc phân vùng, dùng correlation ID riêng hoặc metadata được quản lý an toàn; không biến session ID thành cấu trúc mang dữ liệu.
+Such information can leak data, create predictable IDs, or increase coupling between cookies and infrastructure. If tracing or partitioning is needed, use a separate correlation ID or safely managed metadata; do not turn the session ID into a data-carrying structure.
 
-Một tiền tố cố định như app- chỉ giúp nhận diện bằng mắt, không làm ID an toàn hơn. Nếu cần namespace, cấu hình namespace ở repository hoặc cookie name theo môi trường.
+A fixed prefix like app- only helps visual identification and does not make the ID more secure. If namespacing is needed, configure namespaces at the repository level or cookie names per environment.
 
-## 13. Kiểm thử generator
+## 13. Testing the Generator
 
-Kiểm thử cần xác nhận định dạng, khả năng sinh đồng thời và tích hợp repository. Một unit test cơ bản:
+Tests should verify format, concurrent generation, and repository integration. A basic unit test:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -331,88 +331,88 @@ class SecureSessionIdGeneratorTests {
 }
 ~~~
 
-Test này kiểm tra định dạng và phát hiện lỗi triển khai hiển nhiên như ID rỗng hoặc trùng trong mẫu nhỏ. Nó không chứng minh entropy 256 bit và không thay thế việc đánh giá nguồn SecureRandom.
+This test verifies format and catches obvious implementation bugs such as empty IDs or duplicates in a small sample. It does not prove 256 bits of entropy and does not replace evaluating the SecureRandom source.
 
-### 13.1. Kiểm thử đa luồng
+### 13.1. Concurrency Testing
 
-Gọi generator đồng thời từ nhiều thread và kiểm tra:
+Invoke the generator concurrently from multiple threads and verify:
 
-- Mỗi kết quả đúng định dạng.
-- Không có giá trị rỗng/null.
-- Không có lỗi do chia sẻ generator.
-- Không có trùng lặp trong mẫu kiểm thử.
-- Thời gian sinh ID phù hợp tải dự kiến.
+- Every result matches the expected format.
+- No empty or null values occur.
+- No errors arise from sharing the generator instance.
+- No duplicates occur within the test sample.
+- Generation latency suits expected load.
 
-Generator thường là singleton bean dùng trong nhiều request. SecureRandom được thiết kế để dùng an toàn trong môi trường đa luồng; không tự tạo một SecureRandom mới cho mỗi request chỉ để tránh chia sẻ.
+The generator is typically a singleton bean shared across many requests. SecureRandom is designed to be thread-safe; do not create a new SecureRandom per request merely to avoid sharing.
 
-### 13.2. Kiểm thử repository
+### 13.2. Repository Testing
 
-Với repository thật:
+With a real repository:
 
-1. Gọi createSession().
-2. Kiểm tra ID có định dạng mới.
-3. Gọi save(session).
-4. Dùng findById(id) để đọc lại.
-5. Gọi changeSessionId() theo API session phù hợp và kiểm tra ID mới.
-6. Xác nhận ID cũ không còn truy cập được theo hợp đồng repository.
-7. Xóa phiên và xác nhận lookup không còn kết quả.
+1. Call createSession().
+2. Verify the ID has the new format.
+3. Call save(session).
+4. Read it back using findById(id).
+5. Call changeSessionId() per the appropriate session API and verify the new ID.
+6. Confirm the old ID is no longer accessible per the repository contract.
+7. Delete the session and confirm lookup returns nothing.
 
-Chạy kiểm thử với Redis hoặc database cùng loại production. Với JDBC, xác minh migration cột SESSION_ID và unique index. Với Redis, xác minh key namespace và các thao tác lookup/delete.
+Run tests against Redis or the same database engine used in production. For JDBC, verify the SESSION_ID column migration and unique index. For Redis, verify key namespaces and lookup/delete operations.
 
-## 14. Kiểm thử tích hợp HTTP và nhiều instance
+## 14. HTTP and Multi-Instance Integration Testing
 
-Kiểm thử generator riêng chưa đủ. Cần kiểm tra toàn bộ vòng đời:
+Testing the generator in isolation is not enough. Verify the entire lifecycle:
 
-| Kịch bản | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Tạo session mới | Gọi endpoint tạo session | Cookie mang ID đúng định dạng |
-| Request tiếp theo | Gửi lại cookie | Repository khôi phục đúng session |
-| Rotation sau login | Đăng nhập và lấy cookie mới | ID mới được phát; ID cũ không còn dùng được |
-| Redis/JDBC lookup | Đọc từ repository bằng ID mới | Session được tìm thấy |
-| Hai node | Tạo session ở A, đọc ở B | B khôi phục session |
-| ID cũ và mới cùng tồn tại | Tạo session trước/sau thay đổi generator | Cả hai định dạng được lookup trong giai đoạn chuyển tiếp |
-| JDBC schema | Lưu ID dài hơn 36 ký tự | Insert/lookup thành công, unique index hoạt động |
-| Proxy/WAF | Gửi cookie ID mới qua hạ tầng | Không bị regex hoặc giới hạn header từ chối |
-| Rollback | Chạy node phiên bản trước với ID mới | Hành vi đúng như kế hoạch tương thích |
-| Logging | Tạo và sử dụng session | ID không xuất hiện trong log/trace |
+| Create new session | Call session-creating endpoint | Cookie carries ID in the expected format |
+| Subsequent request | Send cookie back | Repository restores the correct session |
+| Rotation after login | Log in and capture new cookie | New ID is issued; old ID is no longer usable |
+| Redis/JDBC lookup | Read from repository by new ID | Session is found |
+| Two nodes | Create session on A, read on B | B restores the session |
+| Old and new IDs coexisting | Create sessions before/after generator switch | Both formats can be looked up during transition |
+| JDBC schema | Store ID longer than 36 characters | Insert/lookup succeed, unique index works |
+| Proxy/WAF | Send new ID cookie through infrastructure | Not rejected by regex or header limits |
+| Rollback | Run previous version node against new IDs | Behavior matches compatibility plan |
+| Logging | Create and use session | ID does not appear in logs/traces |
 
-Không dùng cookie thật của người dùng production làm fixture. Test cần tạo session ID ngẫu nhiên riêng và xóa dữ liệu sau khi hoàn tất.
+Do not use real production user cookies as fixtures. Tests should generate their own random session IDs and clean up data afterward.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy SessionIdGenerator khi compile | Dự án dùng Spring Session trước 3.2 | Dùng API đúng phiên bản hoặc nâng cấp có kế hoạch |
-| Bean generator không được sử dụng | Repository được tạo thủ công hoặc cấu hình khác với auto-configuration | Gọi setter trên repository hỗ trợ và kiểm tra cấu hình thực tế |
-| JDBC insert lỗi hoặc ID bị cắt | SESSION_ID vẫn là CHAR(36) | Mở rộng cột và giữ unique index trước khi bật generator |
-| Node A tạo được nhưng node B không đọc được | Node B parse UUID hoặc giới hạn định dạng/độ dài | Đồng bộ phiên bản và kiểm thử ID opaque giữa node |
-| Hai ID khác nhau bị xem là trùng | Database collation không phân biệt hoa/thường | Chọn định dạng thống nhất hoặc collation phân biệt chính xác |
-| ID dài nhưng vẫn đoán được | Dùng timestamp, bộ đếm hoặc Random | Dùng SecureRandom và đánh giá entropy thực |
-| Cookie không được gửi | Cookie policy, domain/path, proxy hoặc giới hạn header | Kiểm tra resolver/serializer và hạ tầng |
-| Session fixation không đổi ID | Cơ chế rotation chưa chạy hoặc custom code bỏ qua strategy | Bật session fixation protection và kiểm thử ID cũ/mới |
-| Rollback làm mất truy cập phiên mới | Node cũ không hỗ trợ định dạng mới hoặc schema bị thu hẹp | Giữ schema tương thích và kiểm thử rollback |
-| Log có session ID | Debug HTTP/APM ghi cookie hoặc header | Redact Cookie, Set-Cookie và trường nhạy cảm |
+| SessionIdGenerator not found at compile time | Project uses Spring Session prior to 3.2 | Use the API for your version or plan an upgrade |
+| Generator bean is ignored | Repository instantiated manually or configured outside auto-configuration | Call the setter on supported repositories and check active configuration |
+| JDBC insert fails or ID is truncated | SESSION_ID is still CHAR(36) | Widen the column and keep the unique index before enabling the generator |
+| Node A creates it but node B cannot read it | Node B parses UUIDs or restricts format/length | Align versions and test opaque IDs across nodes |
+| Two distinct IDs collide as duplicates | Case-insensitive database collation | Choose a uniform format or exact case-sensitive collation |
+| Long ID is still predictable | Uses timestamp, counter, or Random | Use SecureRandom and evaluate actual entropy |
+| Cookie is not sent | Cookie policy, domain/path, proxy, or header limits | Inspect resolver/serializer and infrastructure |
+| Session fixation does not rotate ID | Rotation did not run or custom code bypassed strategy | Enable session fixation protection and test old/new IDs |
+| Rollback breaks access to new sessions | Old nodes reject new format or schema was shrunk | Keep compatible schema and test rollback |
+| Logs contain session ID | HTTP/APM debugging logs cookies or headers | Redact Cookie, Set-Cookie, and sensitive fields |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- Xác định rõ version Spring Session và kiểm tra API tương ứng.
-- Giữ UuidSessionIdGenerator mặc định nếu không có yêu cầu thay đổi đã được đánh giá.
-- Nếu tùy chỉnh trên Spring Session 3.2+, triển khai SessionIdGenerator và dùng SecureRandom.
-- Sinh đủ entropy; không dùng timestamp, bộ đếm, username hoặc Random.
-- Giữ ID opaque, không nhúng dữ liệu cá nhân hoặc thông tin hạ tầng.
-- Đăng ký generator như bean hoặc cấu hình trực tiếp repository theo API phiên bản.
-- Kiểm tra độ dài cookie, proxy, WAF, log parser và schema database.
-- Với JDBC, mở rộng SESSION_ID trước khi phát ID dài hơn 36 ký tự; giữ unique index.
-- Đồng bộ khả năng đọc ID giữa mọi node trong rolling deployment.
-- Kiểm thử create, lookup, rotation, delete, multi-node và rollback.
-- Không ghi session ID hoặc cookie vào log, trace, metric label hay ticket hỗ trợ.
+- Identify the exact Spring Session version and verify the corresponding API.
+- Keep the default UuidSessionIdGenerator unless there is an evaluated requirement to change.
+- If customizing on Spring Session 3.2+, implement SessionIdGenerator and use SecureRandom.
+- Generate sufficient entropy; do not use timestamps, counters, usernames, or Random.
+- Keep the ID opaque without embedding personal data or infrastructure details.
+- Register the generator as a bean or configure the repository directly per the version API.
+- Check cookie length, proxies, WAFs, log parsers, and database schemas.
+- For JDBC, widen SESSION_ID before issuing IDs longer than 36 characters; preserve the unique index.
+- Align ID reading capability across all nodes in rolling deployments.
+- Test create, lookup, rotation, delete, multi-node, and rollback behavior.
+- Never write session IDs or cookies into logs, traces, metric labels, or support tickets.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- Spring Session – Common Configurations, mục Changing How Session IDs Are Generated: https://docs.spring.io/spring-session/reference/configuration/common.html
+- Spring Session – Common Configurations, section Changing How Session IDs Are Generated: https://docs.spring.io/spring-session/reference/configuration/common.html
 - Spring Session – SessionIdGenerator API: https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/SessionIdGenerator.html
 - Spring Session – UuidSessionIdGenerator API: https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/UuidSessionIdGenerator.html
-- Spring Session – JdbcIndexedSessionRepository API và schema mặc định: https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/JdbcIndexedSessionRepository.html
+- Spring Session – JdbcIndexedSessionRepository API and default schema: https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/JdbcIndexedSessionRepository.html
 - Java Platform – SecureRandom API: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/SecureRandom.html
 
-Session ID là thông tin truy cập, nên mục tiêu chính là tạo giá trị không thể đoán và giữ nó opaque trong toàn bộ vòng đời. Spring Session 3.2+ cung cấp SessionIdGenerator để thay chiến lược mặc định khi thật sự cần; SecureRandom là nền tảng phù hợp cho generator tùy chỉnh. Khi đổi định dạng, phải tính cả schema JDBC, cookie, proxy, rolling deployment và khả năng đọc ID giữa các node, chứ không chỉ thay một bean trong ứng dụng.
+A session ID is an access credential, so the primary goal is generating an unpredictable value and keeping it opaque throughout its lifecycle. Spring Session 3.2+ provides SessionIdGenerator to replace the default strategy when truly needed; SecureRandom is the right foundation for custom generators. When changing the format, account for the JDBC schema, cookies, proxies, rolling deployments, and cross-node readability rather than merely swapping a single bean in the application.

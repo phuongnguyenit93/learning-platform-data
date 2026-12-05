@@ -1,40 +1,40 @@
-# Cấu hình kết nối, thông tin xác thực và các môi trường chạy
+# Configure Connections, Credentials, and Runtime Environments
 
-Một ứng dụng Spring AI dùng EmbeddingModel và VectorStore thường phụ thuộc vào ít nhất hai hệ thống bên ngoài: dịch vụ tạo embedding và nơi lưu trữ vector. Khi dùng PostgreSQL với pgvector, ứng dụng còn cần một kết nối cơ sở dữ liệu, extension vector, schema và quyền truy cập phù hợp.
+A Spring AI application using EmbeddingModel and VectorStore typically depends on at least two external systems: an embedding service and a vector storage backend. When using PostgreSQL with pgvector, the application also needs a database connection, the vector extension, a schema, and appropriate permissions.
 
-Thiết lập đúng nghĩa là quản lý được toàn bộ thông tin kết nối, thông tin xác thực và khác biệt giữa local, development, staging và production. Bài học này trình bày cách tổ chức cấu hình Spring Boot để ứng dụng có thể chạy ở nhiều môi trường, bảo vệ bí mật và phát hiện lỗi tích hợp sớm.
+Proper setup means managing all connection details, credentials, and differences across local, development, staging, and production environments. This lesson explains how to organize Spring Boot configuration so the application runs reliably across environments, protects secrets, and catches integration issues early.
 
-## 1. Các thành phần cần cấu hình
+## 1. Components to Configure
 
-Một ứng dụng tìm kiếm ngữ nghĩa thường có các thành phần sau:
+A semantic search application typically consists of the following components:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng Spring Boot"] --> B["EmbeddingModel"]
-    B --> C["Dịch vụ embedding"]
+    A["Spring Boot Application"] --> B["EmbeddingModel"]
+    B --> C["Embedding Service"]
     A --> D["VectorStore"]
     D --> E["PostgreSQL + pgvector"]
-    A --> F["Cấu hình theo môi trường"]
+    A --> F["Environment-Specific Configuration"]
     F --> G["URL, database user, password"]
     F --> H["API key, model, embedding dimensions"]
     F --> I["Schema, index, metric"]
 ~~~
 
-Các giá trị cấu hình thuộc ba nhóm:
+Configuration values fall into three groups:
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Examples | Purpose |
 |---|---|---|
-| Kết nối | JDBC URL, hostname, port, TLS, timeout | Xác định cách ứng dụng tiếp cận dịch vụ |
-| Xác thực | Database username/password, API key, token | Chứng minh ứng dụng được phép sử dụng dịch vụ |
-| Hành vi | Tên model, số chiều embedding, metric, schema, index | Đảm bảo dữ liệu và cách truy xuất tương thích |
+| Connection | JDBC URL, hostname, port, TLS, timeout | Defines how the application reaches the service |
+| Authentication | Database username/password, API key, token | Proves the application is authorized to use the service |
+| Behavior | Model name, embedding dimensions, metric, schema, index | Ensures data and retrieval behavior are compatible |
 
-Cần tách cấu hình theo từng dịch vụ. API key của nhà cung cấp embedding không phải thông tin đăng nhập PostgreSQL. Tài khoản database cũng không nên được dùng chung với tài khoản quản trị cơ sở dữ liệu.
+Keep configuration separated by service. An embedding provider's API key is not a PostgreSQL credential. Likewise, the application database user should not be shared with a database administrator account.
 
-## 2. Khai báo dependency và auto-configuration
+## 2. Declare Dependencies and Auto-Configuration
 
-Spring AI cung cấp các starter để tích hợp model và vector store. Ví dụ dưới đây dùng OpenAI làm nhà cung cấp embedding và PostgreSQL/pgvector làm nơi lưu vector. Hãy chọn cùng một dòng phiên bản Spring AI tương thích với Spring Boot của dự án và quản lý phiên bản bằng BOM.
+Spring AI provides starters to integrate models and vector stores. The example below uses OpenAI as the embedding provider and PostgreSQL/pgvector as the vector store. Choose a single Spring AI release line compatible with your project's Spring Boot version and manage versions with the BOM.
 
-Ví dụ phần dependency trong Maven:
+Example Maven dependency configuration:
 
 ~~~xml
 <properties>
@@ -70,15 +70,15 @@ Ví dụ phần dependency trong Maven:
 </dependencies>
 ~~~
 
-Trong ví dụ, giá trị phiên bản là chỗ giữ chỗ cần thay bằng phiên bản Spring AI tương thích mà dự án đã chọn. Tên starter có thể thay đổi giữa các dòng phiên bản; hãy dùng tên artifact và hướng dẫn cấu hình tương ứng với BOM đang sử dụng. Không trộn starter cũ và mới hoặc tự đặt các phiên bản Spring AI khác nhau cho từng module.
+In this example, the version value is a placeholder to be replaced with the compatible Spring AI version chosen for your project. Starter names can change across version lines; use the artifact names and configuration guide matching the BOM you are using. Do not mix old and new starters or set different Spring AI versions per module.
 
-Khi starter và các thuộc tính được khai báo hợp lệ, Spring Boot có thể tự tạo bean EmbeddingModel và VectorStore thông qua auto-configuration. Cách này giảm lượng cấu hình Java thủ công. Nếu tự khai báo bean thay thế, cần kiểm tra điều kiện auto-configuration để tránh có hai bean cùng vai trò hoặc vô tình bỏ qua cấu hình của starter.
+When starters and properties are declared properly, Spring Boot can automatically create the EmbeddingModel and VectorStore beans through auto-configuration. This reduces manual Java configuration. If you declare custom replacement beans, check auto-configuration conditions to avoid creating two beans for the same role or accidentally bypassing starter configuration.
 
-## 3. Cấu hình kết nối PostgreSQL và pgvector
+## 3. Configure PostgreSQL and pgvector Connections
 
-Ứng dụng cần biết địa chỉ PostgreSQL, database, tài khoản và các tùy chọn kết nối. Với Spring Boot, cấu hình datasource thường nằm dưới **spring.datasource**.
+The application needs to know the PostgreSQL host address, database, account, and connection options. In Spring Boot, datasource configuration typically lives under **spring.datasource**.
 
-Ví dụ **application.yml**:
+Example **application.yml**:
 
 ~~~yaml
 spring:
@@ -98,43 +98,43 @@ spring:
         table-name: vector_store
 ~~~
 
-Đây là cấu hình minh họa cho model **text-embedding-3-small** với vector 1536 chiều. Khi thay model hoặc cấu hình số chiều đầu ra, phải đặt **EMBEDDING_DIMENSIONS** theo đúng số chiều embedding thực tế. Vector truy vấn và vector tài liệu trong cùng một collection phải có số chiều tương thích.
+This is an illustrative configuration for the **text-embedding-3-small** model with 1536-dimensional vectors. When switching models or configuring output dimensions, set **EMBEDDING_DIMENSIONS** to the actual embedding dimension count. Query vectors and document vectors in the same collection must have compatible dimensions.
 
-Ý nghĩa các thuộc tính:
+Meaning of each property:
 
-- **spring.datasource.url**: JDBC URL để kết nối PostgreSQL.
-- **spring.datasource.username** và **spring.datasource.password**: tài khoản ứng dụng.
-- **initialize-schema**: điều khiển việc khởi tạo schema của pgvector theo khả năng của phiên bản starter. Trong ví dụ production, đặt **false** để schema được quản lý bằng quy trình migration có kiểm soát.
-- **dimensions**: số phần tử của mỗi vector.
-- **distance-type**: metric dùng khi so sánh vector, ví dụ **COSINE_DISTANCE**.
-- **index-type**: kiểu chỉ mục vector, ví dụ **HNSW**.
-- **schema-name** và **table-name**: vị trí lưu dữ liệu vector.
+- **spring.datasource.url**: JDBC URL to connect to PostgreSQL.
+- **spring.datasource.username** and **spring.datasource.password**: application database account.
+- **initialize-schema**: controls pgvector schema initialization according to the starter version's capabilities. In a production example, set this to **false** so the schema is managed by a controlled migration process.
+- **dimensions**: number of elements in each vector.
+- **distance-type**: metric used when comparing vectors, such as **COSINE_DISTANCE**.
+- **index-type**: vector index type, such as **HNSW**.
+- **schema-name** and **table-name**: location where vector data is stored.
 
-Tên và giá trị thuộc tính có thể thay đổi theo phiên bản Spring AI. Cần đối chiếu với tài liệu của đúng starter đang dùng và xác minh cấu hình thực tế khi khởi động ứng dụng. Không sao chép nguyên một cấu hình từ phiên bản khác mà không kiểm tra.
+Property names and values may vary across Spring AI versions. Cross-check against the documentation for the exact starter in use and verify the active configuration on startup. Do not copy a configuration verbatim from another version without checking.
 
-### Chuẩn bị PostgreSQL
+### Preparing PostgreSQL
 
-PostgreSQL phải có extension pgvector tương thích với phiên bản server. Trong môi trường do đội ngũ quản trị kiểm soát, extension thường được cài đặt ở cấp server trước, sau đó được bật trong database bằng lệnh:
+PostgreSQL must have a pgvector extension compatible with the server version. In administrator-managed environments, the extension is usually installed at the server level first, then enabled inside the database with:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ~~~
 
-Tài khoản ứng dụng cần quyền kết nối database và quyền đọc/ghi trên schema, bảng, sequence hoặc đối tượng mà ứng dụng sử dụng. Nếu migration tạo extension, hãy xác nhận tài khoản migration có đủ quyền; tài khoản chạy ứng dụng thường nên có ít quyền hơn.
+The application account needs permission to connect to the database and read/write permissions on the schema, table, sequence, or other objects it uses. If migrations create the extension, verify that the migration account has sufficient privileges; the application runtime account should normally have fewer privileges.
 
-Nếu dùng HNSW hoặc IVFFlat, operator class của index phải phù hợp với metric truy vấn. Chọn metric trong cấu hình VectorStore và cách tạo index như một quyết định thống nhất.
+When using HNSW or IVFFlat, the index's operator class must match the query metric. Choose the metric in the VectorStore configuration and the index creation approach as a unified decision.
 
-### TLS và giới hạn kết nối
+### TLS and Connection Limits
 
-Khi PostgreSQL nằm ngoài máy local, cần dùng kết nối được mã hóa theo chính sách của môi trường. Với PostgreSQL JDBC, tham số TLS có thể được khai báo trong JDBC URL, ví dụ **sslmode=require**; trong production, cần xác minh cả chứng thư và hostname theo cấu hình TLS mà hạ tầng yêu cầu.
+When PostgreSQL runs outside the local machine, use encrypted connections according to environment policy. With PostgreSQL JDBC, TLS parameters can be declared in the JDBC URL, such as **sslmode=require**; in production, also verify both certificates and hostnames according to the TLS configuration required by your infrastructure.
 
-Cũng cần xem xét connection pool, giới hạn kết nối của database và timeout. Nếu nhiều instance ứng dụng cùng mở pool lớn, tổng số connection có thể vượt giới hạn PostgreSQL. Hãy cấu hình pool dựa trên số instance, mức tải và giới hạn của database.
+Also consider the connection pool, database connection limits, and timeouts. If many application instances each open a large pool, the total connection count can exceed PostgreSQL's limit. Size the pool based on instance count, load, and database limits.
 
-## 4. Cấu hình dịch vụ tạo embedding
+## 4. Configure the Embedding Service
 
-EmbeddingModel gọi nhà cung cấp để chuyển văn bản thành vector. Ngoài API key, ứng dụng cần chọn model và có thể cần cấu hình endpoint, timeout hoặc các tùy chọn riêng của nhà cung cấp.
+EmbeddingModel calls the provider to turn text into vectors. Beyond the API key, the application needs to select a model and may need to configure an endpoint, timeout, or provider-specific options.
 
-Ví dụ cấu hình OpenAI trong **application.yml**:
+Example OpenAI configuration in **application.yml**:
 
 ~~~yaml
 spring:
@@ -146,29 +146,29 @@ spring:
           model: "${OPENAI_EMBEDDING_MODEL:text-embedding-3-small}"
 ~~~
 
-**OPENAI_API_KEY** được cung cấp từ môi trường chạy. Không ghi API key thật vào YAML, source code hoặc file cấu hình được commit. Tên model là một lựa chọn vận hành; cần xác nhận model đó được tài khoản sử dụng hỗ trợ và cấu hình số chiều tương ứng với VectorStore.
+**OPENAI_API_KEY** is supplied from the runtime environment. Never write real API keys into YAML, source code, or committed configuration files. The model name is an operational choice; verify that the model is supported by your account and configure matching dimensions in VectorStore.
 
-Nếu chuyển sang nhà cung cấp embedding khác, cần thay starter, các thuộc tính kết nối và thông tin xác thực theo adapter tương ứng. Cần giữ thống nhất model tạo vector tài liệu và model tạo vector truy vấn. Vector sinh bởi các model khác nhau không mặc nhiên nằm trong cùng không gian biểu diễn, dù chúng có cùng số chiều.
+If switching to another embedding provider, replace the starter, connection properties, and credentials according to the corresponding adapter. Keep the document embedding model and query embedding model consistent. Vectors produced by different models do not automatically lie in the same representation space, even if they share the same number of dimensions.
 
-### Những thông tin cần giữ đồng bộ
+### Details to Keep Synchronized
 
-| Thông tin | Khi thay đổi cần kiểm tra |
+| Item | What to Check When Changed |
 |---|---|
-| Nhà cung cấp embedding | API key, endpoint, quyền truy cập và giới hạn sử dụng |
-| Tên/phiên bản model | Khả năng tương thích của vector cũ và vector mới |
-| Số chiều đầu ra | Cấu hình cột vector và thuộc tính dimensions |
-| Tiền xử lý văn bản | Quy trình chunking, chuẩn hóa và tạo lại embedding |
-| Metric | Cấu hình truy vấn và operator class của index |
+| Embedding provider | API key, endpoint, access permissions, and usage limits |
+| Model name/version | Compatibility between old and new vectors |
+| Output dimensions | Vector column definition and the dimensions property |
+| Text preprocessing | Chunking pipeline, normalization, and re-embedding |
+| Metric | Query configuration and index operator class |
 
-Nếu đổi model hoặc số chiều, hãy lập kế hoạch tạo lại embedding và chuyển dữ liệu có kiểm soát. Không ghi vector từ model mới vào cùng collection với vector cũ chỉ vì database vẫn chấp nhận kiểu dữ liệu.
+If changing the model or dimensions, plan a controlled re-embedding and data migration. Do not write vectors from a new model into the same collection as old vectors just because the database accepts the data type.
 
-## 5. Quản lý thông tin xác thực an toàn
+## 5. Manage Credentials Securely
 
-Thông tin xác thực cần được cấp, lưu, truyền và luân chuyển theo cách phù hợp với từng môi trường.
+Credentials must be provisioned, stored, transmitted, and rotated appropriately for each environment.
 
-**Không commit bí mật vào Git.** Không đưa API key, database password, access token hoặc private key vào **application.yml**, source code, Dockerfile, file mẫu chứa giá trị thật hay lịch sử commit. Nếu một bí mật đã bị commit, xóa khỏi file hiện tại chưa đủ: cần thu hồi hoặc rotate bí mật đó và xử lý lịch sử theo quy trình của tổ chức.
+**Do not commit secrets to Git.** Never place API keys, database passwords, access tokens, or private keys in **application.yml**, source code, Dockerfiles, sample files containing real values, or commit history. If a secret has been committed, deleting it from the current file is not enough: revoke or rotate the secret and handle repository history according to your organization's procedures.
 
-**Dùng biến môi trường hoặc secret manager.** Spring Boot hỗ trợ externalized configuration, cho phép lấy giá trị từ biến môi trường, tham số dòng lệnh, file cấu hình bên ngoài hoặc nguồn cấu hình do nền tảng cung cấp. Ví dụ:
+**Use environment variables or a secret manager.** Spring Boot supports externalized configuration, allowing values to be read from environment variables, command-line arguments, external config files, or platform-provided configuration sources. For example:
 
 ~~~text
 DB_URL=jdbc:postgresql://db.internal:5432/knowledge
@@ -178,17 +178,17 @@ OPENAI_API_KEY=<secret>
 OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ~~~
 
-Các chuỗi **<secret>** chỉ là chỗ giữ chỗ để minh họa, không phải giá trị hợp lệ. Tạo biến trong môi trường chạy hoặc secret store theo đúng cơ chế triển khai. Spring Boot không tự động nạp mọi file **.env**; cần một công cụ hoặc cấu hình riêng nếu muốn dùng định dạng đó.
+The **<secret>** strings are merely placeholders for illustration, not valid values. Provision variables in the runtime environment or secret store according to your deployment mechanism. Spring Boot does not automatically load all **.env** files; a dedicated tool or explicit configuration is needed if you want to use that format.
 
-**Phân quyền tối thiểu.** Tài khoản ứng dụng chỉ nên có quyền cần cho chức năng runtime. Tách tài khoản migration/schema administration khỏi tài khoản đọc ghi thông thường khi kiến trúc yêu cầu. API key nên có phạm vi quyền và hạn mức phù hợp với ứng dụng.
+**Apply least privilege.** The application account should only have permissions required for runtime functionality. Separate the migration/schema administration account from the regular read/write account when architecture demands it. API keys should have scopes and quotas tailored to the application.
 
-**Rotate và kiểm soát truy cập.** Có quy trình thay API key, database password và token mà không phải sửa source code. Hạn chế ai có thể xem secret trong CI/CD, log, dashboard và công cụ vận hành. Không ghi giá trị secret vào log khi báo lỗi kết nối.
+**Rotate and control access.** Have a process to rotate API keys, database passwords, and tokens without modifying source code. Restrict who can view secrets in CI/CD, logs, dashboards, and operations tools. Never log secret values when reporting connection errors.
 
-## 6. Tổ chức cấu hình theo môi trường
+## 6. Organize Configuration by Environment
 
-Một dự án thường có local, development, staging và production. Mỗi môi trường có endpoint, tài khoản, secret, giới hạn tài nguyên và chính sách dữ liệu riêng.
+A project typically has local, development, staging, and production environments. Each environment has its own endpoints, accounts, secrets, resource limits, and data policies.
 
-Có thể tổ chức cấu hình như sau:
+You can organize configuration as follows:
 
 ~~~text
 src/main/resources/
@@ -199,9 +199,9 @@ src/main/resources/
   application-prod.yml
 ~~~
 
-**application.yml** chứa cấu hình chung và các placeholder. File profile chứa những giá trị không nhạy cảm cần ghi đè. Bí mật vẫn được truyền qua môi trường hoặc secret manager.
+**application.yml** holds shared configuration and placeholders. Profile files contain non-sensitive values that need overriding. Secrets are still injected via environment variables or a secret manager.
 
-Ví dụ **application-local.yml**:
+Example **application-local.yml**:
 
 ~~~yaml
 spring:
@@ -215,38 +215,38 @@ spring:
         table-name: vector_store_local
 ~~~
 
-Profile local trong ví dụ vẫn cần biến **DB_PASSWORD** trong môi trường chạy. Nếu kiểm thử gọi nhà cung cấp embedding thật, tiến trình cũng cần **OPENAI_API_KEY**; nếu dùng mock hoặc model local thì cấu hình provider phải tương ứng với adapter đó.
+The local profile in the example still requires **DB_PASSWORD** in the runtime environment. If tests call a real embedding provider, the process also needs **OPENAI_API_KEY**; if using a mock or local model, provider settings must match that adapter.
 
-Kích hoạt profile bằng biến môi trường:
+Activate a profile via an environment variable:
 
 ~~~text
 SPRING_PROFILES_ACTIVE=local
 ~~~
 
-Với production, nền tảng triển khai đặt profile **prod** và cung cấp secret, endpoint qua cơ chế được quản lý. Không bật profile **local** trong production và không để giá trị mặc định trỏ tới database thật khi biến môi trường bị thiếu.
+For production, the deployment platform sets the **prod** profile and supplies secrets and endpoints through a managed mechanism. Do not enable the **local** profile in production, and do not leave defaults pointing to a real database when environment variables are missing.
 
-### Khác biệt nên có giữa các môi trường
+### Expected Differences Across Environments
 
-| Thành phần | Local | Development/Staging | Production |
+| Component | Local | Development/Staging | Production |
 |---|---|---|---|
-| PostgreSQL | Container hoặc máy phát triển | Database dùng chung riêng cho môi trường | Database được quản lý, backup và giám sát |
-| Credentials | Bí mật giả lập hoặc tài khoản local | Secret theo từng môi trường | Secret manager, quyền tối thiểu, rotate |
-| Embedding API | Key phát triển, hạn mức thấp | Key riêng cho môi trường kiểm thử | Key vận hành riêng, giới hạn chi phí |
-| Schema | Có thể khởi tạo tự động | Migration có kiểm soát | Migration có phê duyệt và kế hoạch rollback |
-| Logging | Có thể chi tiết hơn | Có correlation ID và che secret | Giới hạn dữ liệu nhạy cảm, cảnh báo vận hành |
-| Dữ liệu | Dữ liệu mẫu | Dữ liệu kiểm thử được phép sử dụng | Dữ liệu theo chính sách bảo mật và lưu giữ |
+| PostgreSQL | Container or developer machine | Shared database dedicated to the environment | Managed database with backups and monitoring |
+| Credentials | Mock secrets or local accounts | Per-environment secrets | Secret manager, least privilege, rotation |
+| Embedding API | Dev key, low quota | Dedicated key for test environment | Dedicated ops key, cost limits |
+| Schema | May auto-initialize | Controlled migrations | Approved migrations with rollback plan |
+| Logging | Can be more verbose | Correlation IDs and secret masking | Restricted sensitive data, operational alerts |
+| Data | Sample data | Approved test data | Data governed by security and retention policies |
 
-Mỗi môi trường cần dùng database và credentials riêng. Tránh để ứng dụng development ghi vào vector store production. Nếu cần kiểm thử với dữ liệu gần thực tế, hãy dùng dữ liệu đã được phê duyệt và cơ chế ẩn danh phù hợp.
+Each environment must use its own database and credentials. Avoid letting a development application write to a production vector store. When testing with production-like data is required, use approved data with appropriate anonymization mechanisms.
 
-### Thứ tự ưu tiên cấu hình
+### Configuration Precedence
 
-Spring Boot hỗ trợ nhiều nguồn cấu hình và có quy tắc ưu tiên. Biến môi trường và tham số dòng lệnh thường được dùng để ghi đè cấu hình đóng gói trong ứng dụng. Nhờ vậy, cùng một artifact có thể chạy ở nhiều môi trường với các giá trị kết nối khác nhau.
+Spring Boot supports multiple configuration sources with defined precedence rules. Environment variables and command-line arguments are commonly used to override configuration packaged inside the application. This allows the same artifact to run across environments with different connection values.
 
-Tuy nhiên, không nên dựa vào việc “có thể ghi đè” để bỏ qua kiểm soát. Hãy xác định nguồn nào sở hữu từng giá trị, tránh đặt cùng một thuộc tính ở nhiều nơi với giá trị mâu thuẫn, và kiểm tra profile đang hoạt động khi ứng dụng khởi động.
+However, do not rely on "being overridable" as an excuse to skip controls. Define which source owns each value, avoid setting conflicting values for the same property in multiple places, and verify the active profiles when the application starts.
 
-## 7. Truyền cấu hình vào Docker và Kubernetes
+## 7. Pass Configuration into Docker and Kubernetes
 
-Trong Docker Compose, có thể truyền các biến môi trường vào container. Ví dụ rút gọn:
+In Docker Compose, you can pass environment variables into containers. Abbreviated example:
 
 ~~~yaml
 services:
@@ -263,9 +263,9 @@ services:
       - postgres
 ~~~
 
-Ví dụ trên minh họa cách truyền biến; nó không tự tạo secret store. Giá trị password và API key phải được cung cấp từ môi trường chạy an toàn. Không commit file Compose đã điền secret thật. Trong hệ thống cần quản lý bí mật, ưu tiên Docker secrets hoặc cơ chế secret injection của nền tảng.
+The example above illustrates passing variables; it does not create a secret store on its own. Password and API key values must be supplied from a secure runtime environment. Do not commit a Compose file populated with real secrets. In systems requiring secret management, prefer Docker secrets or the platform's secret injection mechanism.
 
-Với Kubernetes, tạo Secret bằng quy trình quản trị được tổ chức chấp thuận, sau đó tham chiếu Secret trong Pod:
+With Kubernetes, create a Secret through your organization's approved governance process, then reference the Secret in the Pod:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -309,49 +309,49 @@ spec:
                   key: openai-api-key
 ~~~
 
-Manifest chỉ tham chiếu tên Secret và key. Nội dung Secret cần được tạo và bảo vệ riêng, không lưu giá trị nhạy cảm trực tiếp trong manifest được commit. Giới hạn quyền đọc Secret theo namespace và service account; bật mã hóa dữ liệu Secret ở nơi lưu trữ nếu nền tảng hỗ trợ và chính sách yêu cầu.
+The manifest only references the Secret name and key. Secret contents must be created and protected separately, never stored as sensitive plaintext directly in committed manifests. Restrict Secret read access by namespace and service account; enable encryption at rest for Secrets if the platform supports it and policy requires it.
 
-## 8. Kiểm tra ứng dụng sau khi cấu hình
+## 8. Verify the Application After Configuration
 
-Khởi động thành công chưa chứng minh toàn bộ pipeline embedding và truy xuất hoạt động. Nên kiểm tra lần lượt từng ranh giới tích hợp:
+A successful startup does not prove the entire embedding and retrieval pipeline works. Verify each integration boundary one by one:
 
-1. **Kiểm tra cấu hình đã nạp:** xác nhận profile đang chạy, endpoint và tên model đúng. Khi log cấu hình, phải che API key, password và token.
-2. **Kiểm tra kết nối database:** ứng dụng có thể mở kết nối tới đúng host, port và database. Xác nhận TLS nếu môi trường yêu cầu.
-3. **Kiểm tra pgvector:** extension tồn tại, schema và bảng vector đã được tạo, tài khoản có quyền cần thiết.
-4. **Kiểm tra embedding:** gửi một văn bản kiểm thử qua EmbeddingModel, xác nhận có vector khác rỗng và số chiều đúng với cấu hình lưu trữ.
-5. **Kiểm tra ghi và truy vấn:** thêm một Document kiểm thử vào VectorStore, sau đó tìm kiếm bằng câu hỏi gần nghĩa và xác nhận có kết quả phù hợp.
-6. **Kiểm tra metadata/filter:** thử một bộ lọc đại diện và xác nhận dữ liệu của tenant hoặc phạm vi khác không bị trả về.
-7. **Kiểm tra lỗi và khả năng phục hồi:** thử tình huống API key sai, database không sẵn sàng hoặc timeout trong môi trường kiểm thử; xác nhận log đủ chẩn đoán nhưng không lộ secret.
+1. **Check loaded configuration:** confirm the active profile, endpoint, and model name are right. When logging configuration, mask API keys, passwords, and tokens.
+2. **Check database connectivity:** confirm the application can open connections to the right host, port, and database. Verify TLS if required by the environment.
+3. **Check pgvector:** confirm the extension exists, the vector schema and table exist, and the account has required privileges.
+4. **Check embedding:** send a test text through EmbeddingModel, verifying a non-empty vector is returned with dimensions matching storage configuration.
+5. **Check writes and queries:** add a test Document to VectorStore, then search with a semantically similar question and verify relevant results return.
+6. **Check metadata/filters:** test a representative filter and confirm data from another tenant or scope is not returned.
+7. **Check error handling and resilience:** test an invalid API key, unavailable database, or timeout scenario in a test environment; confirm logs provide enough diagnostic detail without leaking secrets.
 
-Có thể dùng một lệnh kiểm tra sức khỏe hoặc smoke test riêng cho môi trường triển khai. Không nên tự động ghi tài liệu rác vào vector store production mỗi lần ứng dụng khởi động. Nếu cần kiểm tra ghi/đọc, hãy dùng collection kiểm thử hoặc dữ liệu có thể dọn dẹp an toàn.
+You can use a dedicated health check or smoke test for deployment environments. Do not automatically write junk documents into a production vector store every time the application starts. If write/read checks are necessary, use a dedicated test collection or data that can be cleaned up safely.
 
-## 9. Xử lý các lỗi cấu hình thường gặp
+## 9. Troubleshooting Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Ứng dụng báo thiếu API key | Biến môi trường chưa được truyền hoặc tên biến sai | Kiểm tra cấu hình container, CI/CD và tên placeholder |
-| HTTP 401/403 từ embedding provider | Key sai, hết hạn hoặc thiếu quyền | Kiểm tra secret, quyền và trạng thái tài khoản; rotate nếu cần |
-| Không phân giải được hostname database | Sai host, DNS hoặc network policy | Kiểm tra DNS từ chính container/pod của ứng dụng |
-| Connection refused hoặc timeout | Sai port, database chưa sẵn sàng, firewall hoặc pool quá tải | Kiểm tra trạng thái database, đường mạng và giới hạn kết nối |
-| PostgreSQL báo thiếu kiểu vector | Extension pgvector chưa được cài hoặc bật trong database | Xác minh extension và quyền tạo extension |
-| Lỗi dimension mismatch | Model đầu ra và cột vector khác số chiều | So sánh số chiều thực tế, cấu hình dimensions và schema |
-| Truy vấn trả kết quả kém | Model tài liệu và truy vấn không tương thích, metric hoặc dữ liệu chưa đúng | Kiểm tra model, pipeline embedding, metric, chunking và dữ liệu |
-| Không dùng được index mong muốn | Operator class không phù hợp metric hoặc truy vấn | Kiểm tra loại index và toán tử truy vấn |
-| Local chạy được nhưng production lỗi | Thiếu secret, profile sai hoặc khác biệt network/TLS/quyền | So sánh cấu hình đã nạp và kiểm tra từng phụ thuộc từ production runtime |
+| Application reports missing API key | Environment variable not passed or variable name incorrect | Check container configuration, CI/CD, and placeholder names |
+| HTTP 401/403 from embedding provider | Wrong, expired, or unauthorized key | Check secret, permissions, and account status; rotate if needed |
+| Cannot resolve database hostname | Wrong host, DNS, or network policy | Test DNS resolution from inside the application container/pod |
+| Connection refused or timeout | Wrong port, database not ready, firewall, or exhausted pool | Check database status, network path, and connection limits |
+| PostgreSQL reports missing `vector` type | pgvector extension not installed or enabled in the database | Verify the extension and extension creation privileges |
+| Dimension mismatch error | Model output and vector column have different dimensions | Compare actual dimensions, `dimensions` setting, and schema |
+| Queries return poor results | Document and query models mismatch, wrong metric, or bad data | Check model, embedding pipeline, metric, chunking, and data |
+| Expected index is not used | Operator class does not match metric or query | Check index type and query operators |
+| Works locally but fails in production | Missing secret, wrong profile, or network/TLS/permission differences | Compare loaded configuration and test each dependency from production runtime |
 
-Khi chẩn đoán, ghi lại mã lỗi, tên dịch vụ, thời điểm, correlation ID và profile đang chạy. Không ghi nguyên JDBC URL nếu URL chứa thông tin xác thực, không log request header chứa API key và không dump toàn bộ biến môi trường của container.
+When diagnosing, record the error code, service name, timestamp, correlation ID, and active profile. Do not log full JDBC URLs if they contain credentials, do not log request headers containing API keys, and do not dump all container environment variables.
 
-## 10. Checklist trước khi đưa lên môi trường thật
+## 10. Pre-Production Checklist
 
-- [ ] Dependency Spring AI và Spring Boot tương thích, được quản lý phiên bản nhất quán.
-- [ ] Ứng dụng dùng đúng EmbeddingModel và endpoint của môi trường.
-- [ ] JDBC URL, TLS, database và pool đã được kiểm tra.
-- [ ] Extension pgvector, schema, bảng, dimensions, metric và index tương thích.
-- [ ] API key và database password được cấp từ secret store hoặc nguồn cấu hình an toàn.
-- [ ] Tài khoản runtime có quyền tối thiểu; quyền migration được quản lý riêng khi cần.
-- [ ] Profile production được kích hoạt đúng và không chứa giá trị local.
-- [ ] Không có secret trong Git, image, log hoặc manifest triển khai.
-- [ ] Smoke test xác nhận embedding, ghi vector, truy vấn và metadata filter hoạt động.
-- [ ] Có giám sát lỗi provider, lỗi database, latency, connection pool và chi phí embedding.
+- [ ] Spring AI and Spring Boot dependencies are compatible and consistently version-managed.
+- [ ] The application uses the correct EmbeddingModel and endpoint for the environment.
+- [ ] JDBC URL, TLS, database, and connection pool have been verified.
+- [ ] pgvector extension, schema, table, dimensions, metric, and index are compatible.
+- [ ] API keys and database passwords are supplied from a secret store or secure configuration source.
+- [ ] The runtime account has least privilege; migration privileges are managed separately when needed.
+- [ ] The production profile is properly activated and contains no local values.
+- [ ] No secrets exist in Git, images, logs, or deployment manifests.
+- [ ] Smoke tests confirm embedding, vector writes, queries, and metadata filters work.
+- [ ] Monitoring is in place for provider errors, database errors, latency, connection pool, and embedding costs.
 
-Cấu hình tốt giúp cùng một ứng dụng Spring AI chạy ổn định trên nhiều môi trường, trong khi endpoint, credentials và chính sách dữ liệu được kiểm soát riêng. Khi thay model embedding, database hoặc metric, hãy xem đó là thay đổi tương thích dữ liệu: kiểm tra dimensions, index, collection và kế hoạch tạo lại vector trước khi triển khai.
+Good configuration enables the same Spring AI application to run reliably across multiple environments while keeping endpoints, credentials, and data policies separately controlled. When changing the embedding model, database, or metric, treat it as a data compatibility change: verify dimensions, indexes, collections, and your vector regeneration plan before deploying.

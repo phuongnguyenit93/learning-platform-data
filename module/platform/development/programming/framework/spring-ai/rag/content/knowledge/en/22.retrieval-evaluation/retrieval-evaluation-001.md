@@ -1,65 +1,65 @@
-# Xây tập câu hỏi có đoạn bằng chứng và nguồn kỳ vọng
+# Building a Question Set with Gold Evidence Passages and Expected Sources
 
-Trong ứng dụng **SPRING_AI_RAG**, đánh giá retrieval chỉ có ý nghĩa khi hệ thống biết một câu hỏi cần tìm loại bằng chứng nào, bằng chứng đó nằm ở đâu và nguồn nào được chấp nhận. Một danh sách câu hỏi đơn thuần không đủ để đo chất lượng truy xuất: nếu không có nhãn chuẩn, nhóm phát triển không thể xác định kết quả nào đúng, kết quả nào chỉ gần chủ đề và kết quả nào đến từ tài liệu sai phiên bản.
+In a **SPRING_AI_RAG** application, retrieval evaluation is only meaningful when the system knows what kind of evidence a question requires, where that evidence resides, and which sources are acceptable. A plain list of questions is not enough to measure retrieval quality: without ground-truth labels, the development team cannot determine which results are correct, which are merely on-topic, and which come from the wrong document version.
 
-Một tập đánh giá retrieval tốt liên kết mỗi câu hỏi với **đoạn bằng chứng chuẩn (gold evidence passage)**, **nguồn kỳ vọng (expected source)** và các điều kiện cần để trả lời. Với câu hỏi nhiều phần, tập dữ liệu còn phải ghi nhận từng khía cạnh cần được hỗ trợ. Với câu hỏi không có đáp án trong kho, nhãn phải chỉ rõ rằng corpus không chứa bằng chứng đủ dùng để trả lời.
+A good retrieval evaluation set links each question to **gold evidence passages**, **expected sources**, and the conditions required to answer. For multi-part questions, the dataset must also record each aspect that needs to be supported. For questions without an answer in the repository, the label must explicitly indicate that the corpus does not contain sufficient evidence to answer.
 
-Bài học này hướng dẫn thiết kế, thu thập, gán nhãn và quản lý tập câu hỏi có bằng chứng chuẩn cho RAG. Mục tiêu là tạo benchmark có thể tái lập, phản ánh truy vấn thực tế, phân biệt nguồn đúng với nguồn chỉ liên quan và hỗ trợ phân tích lỗi retrieval trong pipeline Spring AI.
+This lesson guides you through designing, collecting, labeling, and managing a question set with gold evidence for RAG. The goal is to create a reproducible benchmark that reflects real queries, distinguishes correct sources from merely related ones, and supports retrieval error analysis in a Spring AI pipeline.
 
-## 1. Vì sao cần câu hỏi gắn với bằng chứng chuẩn?
+## 1. Why Do We Need Questions Linked to Gold Evidence?
 
-Giả sử người dùng hỏi: “Chính sách hiện hành quy định thời hạn lưu nhật ký production là bao lâu?”. Retriever trả về ba đoạn:
+Suppose a user asks: “How long does the current policy require production logs to be retained?”. The retriever returns three passages:
 
-- Một đoạn trong chính sách hiện hành ghi rõ thời hạn lưu.
-- Một đoạn trong tài liệu hướng dẫn cũ ghi thời hạn khác.
-- Một đoạn blog nói chung về thời hạn lưu log.
+- One passage in the current policy clearly stating the retention period.
+- One passage in an old guide stating a different period.
+- One blog post speaking generally about log retention periods.
 
-Cả ba đoạn đều có từ khóa gần với câu hỏi. Nếu chỉ kiểm tra độ tương đồng hoặc xem câu trả lời có vẻ hợp lý, hệ thống có thể được đánh giá nhầm là thành công dù đã dùng tài liệu cũ hoặc nguồn không có thẩm quyền.
+All three passages share keywords close to the question. If you only check similarity scores or whether the answer sounds plausible, the system may be mistakenly evaluated as successful even though it used an outdated document or a non-authoritative source.
 
-Tập đánh giá cần cho biết:
+The evaluation set needs to specify:
 
-1. Câu hỏi đang yêu cầu thông tin nào?
-2. Đoạn hoặc tập đoạn nào thực sự hỗ trợ câu trả lời?
-3. Nguồn nào có thẩm quyền và phiên bản nào còn hiệu lực?
-4. Có nhiều đoạn thay thế nhau hay phải kết hợp nhiều đoạn?
-5. Có điều kiện, ngoại lệ hoặc phạm vi nào phải được giữ?
-6. Corpus có đủ bằng chứng để trả lời không?
-7. Nếu không đủ, hành vi đúng là từ chối kết luận, hỏi làm rõ hay truy xuất nguồn khác?
+1. What information is the question asking for?
+2. Which passage or set of passages actually supports the answer?
+3. Which source is authoritative and which version is still in effect?
+4. Are there multiple alternative passages, or must multiple passages be combined?
+5. Which conditions, exceptions, or scopes must be preserved?
+6. Does the corpus contain enough evidence to answer?
+7. If insufficient, is the right behavior to abstain from concluding, ask for clarification, or retrieve from another source?
 
-Nhãn chuẩn không nhất thiết chỉ có một chunk duy nhất. Một câu hỏi có thể được hỗ trợ bởi nhiều đoạn tương đương, nhiều nguồn độc lập hoặc một tập gồm các đoạn phải kết hợp. Cấu trúc nhãn phải diễn tả được điều đó.
+A ground-truth label does not necessarily consist of a single chunk. A question can be supported by multiple equivalent passages, multiple independent sources, or a set of passages that must be combined. The label structure must be able to express that.
 
-## 2. Phân biệt câu hỏi, đoạn bằng chứng và nguồn kỳ vọng
+## 2. Distinguishing Question, Evidence Passage, and Expected Source
 
-Ba đối tượng này liên quan nhưng không thể thay thế nhau.
+These three entities are related but cannot substitute for one another.
 
-| Đối tượng | Ý nghĩa | Ví dụ |
+| Entity | Meaning | Example |
 |---|---|---|
-| Câu hỏi đánh giá | Cách người dùng yêu cầu thông tin | “Thời hạn lưu nhật ký production là bao lâu?” |
-| Đoạn bằng chứng chuẩn | Phần văn bản trực tiếp hỗ trợ câu trả lời | Mục chính sách nêu thời hạn lưu là 45 ngày |
-| Nguồn kỳ vọng | Tài liệu, hệ thống hoặc chủ thể ban hành chứa bằng chứng | Chính sách lưu trữ phiên bản 4, trạng thái hiện hành |
-| Điều kiện/phạm vi | Giới hạn để xác định bằng chứng có áp dụng không | Môi trường production, tenant A, hiệu lực từ ngày cụ thể |
-| Facet (khía cạnh) | Một phần thông tin bắt buộc của câu hỏi | Thời hạn, ngoại lệ, phạm vi áp dụng |
+| Evaluation question | How the user requests information | “How long are production logs retained?” |
+| Gold evidence passage | Text segment directly supporting the answer | Policy section stating the retention period is 45 days |
+| Expected source | Document, system, or issuing body containing the evidence | Retention Policy version 4, current status |
+| Condition/scope | Boundary determining whether the evidence applies | Production environment, tenant A, effective from a specific date |
+| Facet | A required piece of information in the question | Retention period, exceptions, applicable scope |
 
-**Đoạn bằng chứng** là đơn vị nội dung được người đánh giá xác nhận. Nó có thể tương ứng một chunk sau ingestion, nhưng không nhất thiết trùng ranh giới chunk của vector store. **Nguồn** là tài liệu hoặc hệ thống xuất xứ của đoạn đó. **Chunk** là đơn vị kỹ thuật do pipeline chia nhỏ để embedding và retrieval.
+An **evidence passage** is a content unit verified by an evaluator. It may correspond to a chunk after ingestion, but it does not necessarily match the vector store's chunk boundaries. A **source** is the document or system from which that passage originates. A **chunk** is the technical unit split by the pipeline for embedding and retrieval.
 
-Cần giữ ánh xạ từ đoạn bằng chứng chuẩn đến một hoặc nhiều chunk được sinh ra trong từng phiên bản index. Khi chunking thay đổi, gold evidence vẫn có thể trỏ đến đoạn gốc, sau đó hệ thống đánh giá ánh xạ đoạn đó sang chunk mới.
+You must maintain a mapping from each gold evidence passage to one or more chunks generated in each index version. When chunking changes, the gold evidence can still point to the original passage, and the evaluation system then maps that passage to the new chunks.
 
-## 3. Xác định đơn vị đánh giá và định danh ổn định
+## 3. Defining Evaluation Units and Stable Identifiers
 
-Trước khi thu thập câu hỏi, cần thống nhất các định danh:
+Before collecting questions, agree on the identifiers:
 
-- **question_id:** định danh ổn định của câu hỏi.
-- **source_id:** định danh nguồn nội dung.
-- **document_id:** định danh tài liệu trong hệ thống.
-- **document_version:** phiên bản nội dung.
-- **passage_id:** định danh đoạn bằng chứng trong tài liệu gốc.
-- **chunk_id:** định danh chunk sau một lần chạy ingestion.
-- **facet_id:** định danh khía cạnh cần được hỗ trợ.
-- **corpus_snapshot_id:** phiên bản corpus dùng trong benchmark.
+- **question_id:** stable identifier of the question.
+- **source_id:** identifier of the content source.
+- **document_id:** identifier of the document in the system.
+- **document_version:** content version.
+- **passage_id:** identifier of the evidence passage in the original document.
+- **chunk_id:** identifier of the chunk after an ingestion run.
+- **facet_id:** identifier of the facet that needs to be supported.
+- **corpus_snapshot_id:** corpus version used in the benchmark.
 
-Không dùng số thứ tự dòng trong file, vị trí hiện tại trong danh sách retrieval hoặc ID tự sinh lại mỗi lần index làm định danh gold lâu dài. Các giá trị đó có thể thay đổi khi tài liệu được cập nhật hoặc chunking được cấu hình lại.
+Do not use line numbers in a file, current rank in a retrieval list, or IDs regenerated on every index run as long-term gold identifiers. Those values can change when documents are updated or chunking is reconfigured.
 
-Một định danh đoạn gốc có thể được tạo từ tài liệu, phiên bản và vị trí logic, ví dụ:
+An original passage identifier can be constructed from the document, version, and logical position, for example:
 
 ```text
 source_id: policy-library
@@ -69,32 +69,32 @@ passage_id: retention-policy-v4-section-3-2
 chunk_id: retention-policy-v4-section-3-2-chunk-01
 ```
 
-Nếu tài liệu không có section ID ổn định, có thể lưu trang, heading path, offset ký tự hoặc một content hash cùng thông tin vị trí. Hash giúp nhận biết nội dung thay đổi, nhưng không nên dùng hash đơn lẻ để thay thế metadata nguồn và vị trí.
+If a document does not have stable section IDs, you can store the page, heading path, character offset, or a content hash along with position information. A hash helps detect content changes, but a hash alone should not replace source and position metadata.
 
-### 3.1. Lưu cả vị trí đoạn và nội dung gốc
+### 3.1. Storing Both Passage Location and Original Content
 
-Bản ghi gold evidence nên lưu đủ thông tin để người đánh giá tìm lại đoạn trong nguồn:
+A gold evidence record should store enough information for evaluators to locate the passage in the source:
 
-- Tên tài liệu và phiên bản.
-- Heading hoặc đường dẫn mục.
-- Trang, đoạn, bảng hoặc vị trí logic.
-- Offset ký tự nếu định dạng cho phép.
-- Trích đoạn gốc hoặc tham chiếu đến bản snapshot.
-- Ngữ cảnh lân cận cần thiết để diễn giải đúng.
+- Document name and version.
+- Heading or section path.
+- Page, paragraph, table, or logical position.
+- Character offsets if the format permits.
+- Original excerpt or reference to the snapshot version.
+- Surrounding context needed for accurate interpretation.
 
-Với PDF, vị trí trang có thể quan trọng. Với HTML hoặc wiki, heading path và URL chuẩn hóa có thể hữu ích. Với bảng, cần lưu tiêu đề bảng, tên cột, đơn vị và chú thích, vì một ô dữ liệu tách khỏi các thông tin đó có thể không còn ý nghĩa.
+For PDFs, page location can be important. For HTML or wikis, heading paths and normalized URLs can be useful. For tables, you must store the table title, column names, units, and footnotes, because a data cell detached from that information may lose its meaning.
 
-## 4. Thiết kế schema cho một mẫu đánh giá
+## 4. Designing the Schema for an Evaluation Sample
 
-Schema nên đủ rõ để máy có thể chạy metric và con người có thể kiểm tra nhãn. Không cần mọi trường đều bắt buộc cho mọi loại câu hỏi, nhưng các trường cốt lõi phải thống nhất.
+The schema should be clear enough for machines to compute metrics and for humans to inspect labels. Not every field needs to be mandatory for every question type, but core fields must be consistent.
 
-Ví dụ một bản ghi JSON:
+Example of a JSON record:
 
 ```json
 {
   "question_id": "rag-ret-0001",
-  "question": "Chính sách hiện hành quy định thời hạn lưu nhật ký production là bao lâu?",
-  "language": "vi",
+  "question": "How long does the current policy require production logs to be retained?",
+  "language": "en",
   "query_type": "factual_lookup",
   "answerability": "answerable",
   "expected_scope": {
@@ -104,7 +104,7 @@ Ví dụ một bản ghi JSON:
   "facets": [
     {
       "facet_id": "retention-period",
-      "description": "Thời hạn lưu nhật ký production",
+      "description": "Production log retention period",
       "required": true
     }
   ],
@@ -131,151 +131,151 @@ Ví dụ một bản ghi JSON:
       "authority": "authoritative"
     }
   ],
-  "reference_answer": "Theo chính sách hiện hành, nhật ký production được lưu trong 45 ngày.",
-  "notes": "Chỉ chấp nhận phiên bản 4 còn hiệu lực trong corpus snapshot này."
+  "reference_answer": "According to the current policy, production logs are retained for 45 days.",
+  "notes": "Only version 4, which is currently in effect in this corpus snapshot, is accepted."
 }
 ```
 
-Đây là schema minh họa do nhóm phát triển định nghĩa, không phải schema bắt buộc của Spring AI. Có thể dùng JSONL để mỗi dòng là một mẫu, thuận tiện cho version control, streaming evaluation và so sánh các lần chạy.
+This is an illustrative schema defined by the development team, not a mandatory Spring AI schema. You can use JSONL so that each line is a sample, which is convenient for version control, streaming evaluation, and comparing runs.
 
-### 4.1. Những trường cốt lõi
+### 4.1. Core Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| question_id | Định danh ổn định và duy nhất |
-| question | Câu hỏi đúng như người dùng có thể đặt |
-| language | Ngôn ngữ và biến thể cần đánh giá |
-| query_type | Loại yêu cầu: factual, comparison, multi-hop, lookup… |
-| answerability | Có thể trả lời từ corpus snapshot hay không |
-| expected_scope | Phạm vi, tenant, môi trường, thời gian, phiên bản |
-| facets | Các khía cạnh cần có bằng chứng |
-| gold_evidence_groups | Một hoặc nhiều tập đoạn bằng chứng |
-| expected_sources | Nguồn và mức thẩm quyền mong đợi |
-| reference_answer | Câu trả lời chuẩn hoặc các tiêu chí nội dung |
-| annotation_notes | Lý do gán nhãn, ngoại lệ hoặc điểm còn tranh luận |
-| corpus_snapshot_id | Snapshot corpus mà nhãn áp dụng |
+| question_id | Stable and unique identifier |
+| question | Question exactly as a user might ask it |
+| language | Language and variant to evaluate |
+| query_type | Request type: factual, comparison, multi-hop, lookup… |
+| answerability | Whether it can be answered from the corpus snapshot |
+| expected_scope | Scope, tenant, environment, time, version |
+| facets | Aspects requiring supporting evidence |
+| gold_evidence_groups | One or more sets of evidence passages |
+| expected_sources | Expected sources and authority levels |
+| reference_answer | Standard answer or content criteria |
+| annotation_notes | Labeling rationale, exceptions, or disputed points |
+| corpus_snapshot_id | Corpus snapshot to which the label applies |
 
-Tách expected_sources khỏi gold_evidence_groups vì một nguồn có thể chứa nhiều đoạn bằng chứng, và một đoạn có thể được lưu qua nhiều hệ thống mirror. Cũng cần phân biệt nguồn bắt buộc với nguồn được chấp nhận thay thế.
+Separate `expected_sources` from `gold_evidence_groups` because a single source can contain multiple evidence passages, and a single passage can be stored across multiple mirror systems. You should also distinguish required sources from accepted alternative sources.
 
-## 5. Viết câu hỏi đại diện cho truy vấn thực tế
+## 5. Writing Questions Representative of Real Queries
 
-Tập câu hỏi tốt phải phản ánh cách người dùng thật đặt câu hỏi. Nếu mọi mẫu đều được viết theo đúng tiêu đề trong tài liệu, benchmark có thể đo khả năng khớp từ khóa thay vì khả năng truy xuất theo ngôn ngữ tự nhiên.
+A good question set must reflect how real users phrase questions. If every sample is written verbatim from document headings, the benchmark may measure keyword matching rather than natural language retrieval.
 
-Nguồn câu hỏi có thể gồm:
+Sources of questions can include:
 
-- Truy vấn đã được ẩn danh từ log sản phẩm.
-- Câu hỏi thu thập từ nhóm hỗ trợ hoặc chuyên gia nghiệp vụ.
-- Câu hỏi do người đánh giá viết từ các tác vụ thực tế.
-- Biến thể diễn đạt do chuyên gia tạo từ cùng một intent.
-- Câu hỏi nhiều bước được xây dựng từ các quy trình người dùng thường thực hiện.
+- Anonymized queries from production logs.
+- Questions collected from support teams or domain experts.
+- Questions written by evaluators from real-world tasks.
+- Phrasing variations created by experts from the same intent.
+- Multi-step questions built from workflows users commonly perform.
 
-Khi dùng log thật, cần xử lý dữ liệu cá nhân, bí mật và thông tin tenant trước khi đưa vào benchmark. Chỉ giữ những trường cần thiết cho mục tiêu đánh giá.
+When using real logs, sanitize personal data, secrets, and tenant information before adding them to the benchmark. Keep only the fields needed for evaluation goals.
 
-### 5.1. Bao phủ nhiều dạng truy vấn
+### 5.1. Covering Diverse Query Types
 
-Nên có các nhóm:
+The set should include the following groups:
 
-| Nhóm | Ví dụ | Điều cần đo |
+| Group | Example | What to Measure |
 |---|---|---|
-| Tra cứu sự kiện | “Thời hạn lưu log là bao lâu?” | Tìm đoạn có câu trả lời trực tiếp |
-| Tra cứu có điều kiện | “Áp dụng cho production không?” | Giữ đúng môi trường và phạm vi |
-| So sánh | “So sánh chính sách v3 và v4” | Tìm bằng chứng từ cả hai phiên bản |
-| Nhiều khía cạnh | “Thời hạn và ngoại lệ là gì?” | Độ phủ các facet |
-| Multi-hop | “Vai trò nào phê duyệt thay đổi và lưu bằng chứng ở đâu?” | Kết hợp nhiều nguồn hoặc mục |
-| Từ đồng nghĩa | “Nhật ký giao dịch” khi tài liệu ghi “transaction log” | Khả năng xử lý thuật ngữ |
-| Viết tắt/mã định danh | “API XYZ-42 xử lý lỗi nào?” | Tìm chính xác tên và mã |
-| Follow-up | “Còn môi trường staging?” | Sử dụng truy vấn đã làm rõ |
-| Mơ hồ | “Nó có hỗ trợ không?” với nhiều đối tượng trước đó | Nhận biết cần làm rõ |
-| Không có đáp án | Hỏi một chính sách không nằm trong corpus | Tránh truy xuất nhầm và trả lời đoán |
+| Factual lookup | “How long is the log retention period?” | Finding a passage with a direct answer |
+| Conditional lookup | “Does it apply to production?” | Preserving the right environment and scope |
+| Comparison | “Compare policy v3 and v4” | Finding evidence from both versions |
+| Multi-facet | “What are the retention period and exceptions?” | Facet coverage |
+| Multi-hop | “Which role approves changes and where is the evidence stored?” | Combining multiple sources or sections |
+| Synonyms | “Transaction history” when the document says “transaction log” | Terminology handling |
+| Abbreviations/identifiers | “Which errors does API XYZ-42 handle?” | Exact matching of names and codes |
+| Follow-up | “What about the staging environment?” | Using a clarified query |
+| Ambiguous | “Does it support that?” with multiple prior objects | Recognizing the need for clarification |
+| Unanswerable | Asking about a policy not in the corpus | Avoiding false retrieval and guessing |
 
-Không để nhóm câu hỏi phổ thông chiếm gần hết tập đánh giá. Cần phân tầng theo miền nghiệp vụ, độ khó, ngôn ngữ, độ dài, số điều kiện và khả năng trả lời.
+Do not let common basic questions make up almost the entire evaluation set. Stratify by business domain, difficulty, language, length, number of conditions, and answerability.
 
-### 5.2. Giữ nguyên cách hỏi tự nhiên
+### 5.2. Preserving Natural Phrasing
 
-Không nên sửa mọi câu hỏi thành văn phong chuẩn hóa giống tài liệu. Câu hỏi như “log prod giữ mấy ngày vậy?” có thể là một mẫu hữu ích nếu đó là cách người dùng thật giao tiếp.
+You should not rewrite every question into formal document-like prose. A question like “how many days are prod logs kept?” can be a useful sample if that is how real users communicate.
 
-Có thể lưu hai trường:
+You can store two fields:
 
-- raw_question: câu hỏi nguyên văn sau khi đã loại bỏ thông tin nhận dạng không cần thiết.
-- normalized_question: phiên bản đã sửa lỗi hình thức nếu benchmark cần so sánh normalization.
+- raw_question: the verbatim question after removing unnecessary identifying information.
+- normalized_question: a form-corrected version if the benchmark needs to compare normalization.
 
-Không thay câu hỏi gốc bằng câu đã được người gán nhãn viết lại, vì điều đó có thể che mất khó khăn thực tế của retrieval.
+Do not replace the original question with one rewritten by an annotator, as that can hide the real-world difficulty of retrieval.
 
-## 6. Xác định đoạn bằng chứng chuẩn
+## 6. Identifying Gold Evidence Passages
 
-Gold evidence là phần nội dung được xác nhận hỗ trợ câu trả lời. Gán nhãn phải tập trung vào bằng chứng thực sự cần thiết, không chỉ đoạn có từ khóa trùng với câu hỏi.
+Gold evidence is content verified to support the answer. Labeling must focus on the evidence genuinely required, not just passages that share keywords with the question.
 
-### 6.1. Chọn đoạn đủ để hỗ trợ nhận định
+### 6.1. Selecting a Passage Sufficient to Support a Claim
 
-Một đoạn chuẩn nên chứa:
+A gold passage should contain:
 
-- Mệnh đề hoặc dữ kiện trả lời trực tiếp.
-- Đối tượng và phạm vi áp dụng.
-- Điều kiện hoặc ngoại lệ nếu chúng ảnh hưởng đến câu trả lời.
-- Đơn vị, ngày tháng hoặc phiên bản nếu có.
-- Ngữ cảnh tối thiểu để tránh diễn giải sai.
+- The statement or fact that directly answers the question.
+- The target subject and applicable scope.
+- Conditions or exceptions if they affect the answer.
+- Units, dates, or versions if applicable.
+- Minimal context to prevent misinterpretation.
 
-Ví dụ, câu “45 ngày” đứng riêng không đủ nếu không biết nó áp dụng cho loại nhật ký nào. Đoạn bằng chứng cần bao gồm cả chủ thể và điều kiện production, hoặc liên kết đến đoạn khác chứa các thông tin đó.
+For example, the phrase “45 days” alone is insufficient without knowing which type of log it applies to. The evidence passage needs to include both the subject and the production condition, or link to another passage containing that information.
 
-### 6.2. Phân biệt đoạn liên quan và đoạn đủ bằng chứng
+### 6.2. Distinguishing Related Passages from Sufficient Evidence
 
-Một chunk có thể nói về chính sách lưu trữ nhưng không chứa thời hạn. Nó liên quan đến chủ đề nhưng không đủ để trả lời câu hỏi “bao lâu?”.
+A chunk may talk about the retention policy without containing the retention period. It is topically related but insufficient to answer “how long?”.
 
-Có thể dùng mức relevance:
+You can use relevance levels:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 |---:|---|
-| 3 | Bằng chứng trực tiếp, đủ hỗ trợ một facet |
-| 2 | Bằng chứng bổ sung quan trọng hoặc cần kết hợp với đoạn khác |
-| 1 | Có liên quan chủ đề nhưng không hỗ trợ kết luận cần thiết |
-| 0 | Không liên quan, sai phạm vi hoặc gây hiểu nhầm |
+| 3 | Direct evidence, sufficient to support a facet |
+| 2 | Important supplementary evidence or requires combining with another passage |
+| 1 | Topically related but does not support the required conclusion |
+| 0 | Irrelevant, wrong scope, or misleading |
 
-Nếu metric chỉ dùng relevant/not relevant, có thể ánh xạ mức 2 và 3 thành relevant theo quy tắc đã công bố. Tuy nhiên, nên giữ nhãn chi tiết để đánh giá nDCG hoặc phân tích lỗi.
+If a metric only uses relevant/not relevant, levels 2 and 3 can be mapped to relevant according to a published rule. However, you should retain granular labels for nDCG evaluation or error analysis.
 
-### 6.3. Gán nhãn theo passage gốc, không phụ thuộc chunk hiện tại
+### 6.3. Labeling by Original Passage, Independent of Current Chunks
 
-Ranh giới chunk thay đổi theo kích thước, overlap, splitter và phiên bản pipeline. Vì vậy, gold label nên trỏ tới đoạn logic trong tài liệu gốc. Sau mỗi lần indexing, xây mapping từ passage chuẩn sang chunk ID mới.
+Chunk boundaries change with chunk size, overlap, splitters, and pipeline versions. Therefore, gold labels should point to logical passages in the original document. After each indexing run, build a mapping from gold passages to the new chunk IDs.
 
-Ví dụ, một passage chuẩn có thể bị chia thành hai chunk. Nếu cả hai chunk đều cần thiết để hiểu trọn vẹn bằng chứng, nhãn phải thể hiện điều đó. Nếu một chunk chỉ chứa phần đầu và không có điều kiện ở phần sau, không nên đánh dấu nó là đủ bằng chứng.
+For example, a gold passage may be split into two chunks. If both chunks are needed to understand the complete evidence, the label must reflect that. If one chunk contains only the beginning without the conditions in the latter part, it should not be marked as sufficient evidence.
 
-Ngược lại, nhiều passage chuẩn có thể được ghép thành một chunk sau khi thay đổi chunk size. Khi đó, chunk mới có thể hỗ trợ nhiều facet. Bộ đánh giá cần nhận biết mapping nhiều-nhiều thay vì giả định một passage luôn tương ứng một chunk.
+Conversely, multiple gold passages may be merged into one chunk after changing chunk size. In that case, the new chunk may support multiple facets. The evaluator needs to recognize many-to-many mappings rather than assuming one passage always corresponds to one chunk.
 
-## 7. Biểu diễn nhiều tập bằng chứng thay thế và bắt buộc
+## 7. Representing Alternative and Mandatory Evidence Sets
 
-Không phải câu hỏi nào cũng có một đáp án nằm trong một đoạn duy nhất.
+Not every question has an answer located in a single passage.
 
-### 7.1. Các đoạn thay thế nhau (OR)
+### 7.1. Alternative Passages (OR)
 
-Nếu hai tài liệu độc lập đều nêu cùng một quy định và cả hai đều còn hiệu lực, một trong hai có thể đủ để hỗ trợ câu trả lời. Khi đó, các passage thuộc cùng một nhóm match_mode: any.
+If two independent documents state the same rule and both are currently in effect, either one may be sufficient to support the answer. In that case, the passages belong to the same group with `match_mode: any`.
 
-Ví dụ:
+For example:
 
-- Bản chính sách được công bố trên cổng nội bộ.
-- Bản sao chính thức trong hệ thống quản lý tài liệu.
+- The policy published on the internal portal.
+- The official copy in the document management system.
 
-Nếu nội dung và hiệu lực tương đương, có thể chấp nhận một trong hai. Nhưng nếu một nguồn chỉ là bản mirror chưa được xác minh, không nên mặc định nó là lựa chọn thay thế.
+If the content and validity are equivalent, either one can be accepted. However, if one source is just an unverified mirror, it should not be assumed to be an alternative by default.
 
-### 7.2. Các đoạn phải kết hợp (AND)
+### 7.2. Passages That Must Be Combined (AND)
 
-Một câu hỏi có thể cần nhiều đoạn cùng lúc. Ví dụ:
+A question may require multiple passages simultaneously. For example:
 
-“Vai trò nào phê duyệt thay đổi quyền truy cập và bằng chứng phê duyệt phải được lưu ở đâu?”
+“Which role approves access changes and where must approval evidence be stored?”
 
-Câu hỏi có hai facet:
+The question has two facets:
 
-1. Vai trò chịu trách nhiệm phê duyệt.
-2. Nơi lưu bằng chứng phê duyệt.
+1. The role responsible for approval.
+2. Where approval evidence is stored.
 
-Nếu hai thông tin nằm ở hai mục khác nhau, retrieval phải tìm được cả hai. Đánh dấu hai nhóm evidence bắt buộc hoặc một group có match_mode: all, tùy schema.
+If the two pieces of information reside in different sections, retrieval must find both. Mark two mandatory evidence groups or one group with `match_mode: all`, depending on the schema.
 
-### 7.3. Nhiều cách kết hợp hợp lệ
+### 7.3. Multiple Valid Combinations
 
-Một câu hỏi có thể được hỗ trợ bởi hai cách kết hợp khác nhau:
+A question can be supported by two different combinations:
 
-- Nhóm A: một đoạn tổng hợp có đủ hai thông tin.
-- Nhóm B: một đoạn về vai trò và một đoạn về nơi lưu bằng chứng.
+- Group A: a summary passage containing both pieces of information.
+- Group B: one passage about the role and one passage about where evidence is stored.
 
-Có thể biểu diễn dưới dạng OR giữa các nhóm AND:
+This can be expressed as an OR across AND groups:
 
 ```text
 (answer supported by passage P1)
@@ -283,105 +283,105 @@ OR
 (answer supported by passage P2 AND passage P3)
 ```
 
-Không nên buộc hệ thống phải trả về tất cả passage thay thế nếu chỉ một nhóm đã đủ. Đồng thời, không nên cho phép một đoạn liên quan yếu thay thế cả tập bằng chứng đầy đủ.
+Do not force the system to return all alternative passages if a single group already suffices. At the same time, do not allow a weakly related passage to substitute for a complete set of evidence.
 
-## 8. Gán nhãn nguồn kỳ vọng và thẩm quyền
+## 8. Labeling Expected Sources and Authority
 
-Nguồn kỳ vọng giúp đánh giá liệu retriever có tìm đúng loại tài liệu cần dùng. Không phải mọi nguồn có nội dung giống nhau đều có giá trị ngang nhau.
+Expected sources help evaluate whether the retriever finds the right type of document. Not all sources with similar content carry equal weight.
 
-Một số thuộc tính nguồn cần lưu:
+Source attributes to store include:
 
-- Chủ thể ban hành hoặc đơn vị sở hữu.
-- Loại tài liệu: policy, standard, runbook, FAQ, product guide…
-- Trạng thái: draft, published, archived, retired.
-- Phiên bản và thời điểm hiệu lực.
-- Ngày phát hành, ngày cập nhật và ngày hết hiệu lực.
-- Phạm vi tenant, sản phẩm, môi trường hoặc khu vực.
-- Mức thẩm quyền theo chính sách nghiệp vụ.
-- Nguồn gốc và trạng thái xác minh.
+- Issuing body or owning unit.
+- Document type: policy, standard, runbook, FAQ, product guide…
+- Status: draft, published, archived, retired.
+- Version and effective period.
+- Issue date, update date, and expiration date.
+- Tenant, product, environment, or region scope.
+- Authority level under business policy.
+- Provenance and verification status.
 
-Ví dụ nhãn:
+Example labels:
 
-| Nguồn | Vai trò | Cách đánh giá |
+| Source | Role | How to Evaluate |
 |---|---|---|
-| Chính sách đã phê duyệt, đang hiệu lực | Authoritative | Nguồn kỳ vọng chính |
-| Tiêu chuẩn nội bộ được dẫn chiếu | Normative reference | Chấp nhận khi câu hỏi yêu cầu tiêu chuẩn |
-| Runbook vận hành | Operational guidance | Chấp nhận cho câu hỏi thao tác |
-| FAQ nội bộ | Supporting | Có thể hỗ trợ nhưng cần đối chiếu khi mâu thuẫn |
-| Blog bên ngoài | Informational | Không thay thế chính sách nội bộ |
-| Bản nháp hoặc bản hết hiệu lực | Superseded | Không được dùng làm nguồn hiện hành |
+| Approved, currently effective policy | Authoritative | Primary expected source |
+| Referenced internal standard | Normative reference | Accepted when the question asks for the standard |
+| Operations runbook | Operational guidance | Accepted for operational procedure questions |
+| Internal FAQ | Supporting | Can assist but must be cross-checked if conflicting |
+| External blog | Informational | Does not replace internal policy |
+| Draft or superseded version | Superseded | Must not be used as a current source |
 
-Mức thẩm quyền phụ thuộc câu hỏi. Nếu người dùng hỏi “quy trình vận hành đang thực hiện”, runbook có thể là nguồn chính. Nếu hỏi “chính sách đã phê duyệt quy định gì”, policy mới là nguồn có thẩm quyền. Không áp dụng một thứ tự nguồn cố định cho mọi loại truy vấn.
+Authority level depends on the question. If a user asks about “the ongoing operational procedure”, a runbook may be the primary source. If they ask “what does the approved policy state”, the policy is the authoritative source. Do not apply a fixed source hierarchy across all query types.
 
-### 8.1. Nguồn kỳ vọng không đồng nghĩa nguồn duy nhất được chấp nhận
+### 8.1. Expected Source Does Not Mean Only Accepted Source
 
-Nên phân biệt:
+You should distinguish:
 
-- **Required source:** nguồn bắt buộc vì chính sách hoặc nội dung chỉ tồn tại ở đó.
-- **Preferred source:** nguồn ưu tiên nhưng có nguồn thay thế hợp lệ.
-- **Accepted source:** nguồn có thể dùng để hỗ trợ câu trả lời.
-- **Disallowed source:** nguồn không được dùng cho câu hỏi đó, ví dụ tài liệu hết hiệu lực hoặc sai tenant.
+- **Required source:** mandatory source because the policy or content exists only there.
+- **Preferred source:** preferred source, though valid alternatives exist.
+- **Accepted source:** source that may be used to support the answer.
+- **Disallowed source:** source that must not be used for that question, such as an expired document or wrong tenant.
 
-Lưu các loại này riêng giúp đánh giá source recall và source precision. Một kết quả có passage đúng nhưng đến từ tài liệu sai phiên bản vẫn cần bị đánh dấu lỗi phạm vi hoặc hiệu lực.
+Storing these categories separately helps evaluate source recall and source precision. A result with the right passage from the wrong document version must still be flagged as a scope or validity error.
 
-## 9. Đánh dấu câu hỏi có thể trả lời hay không
+## 9. Marking Whether Questions Are Answerable
 
-Tập đánh giá cần có cả câu hỏi không thể trả lời từ corpus. Nếu chỉ chọn câu hỏi có đáp án, benchmark sẽ không đo khả năng hệ thống nhận ra thiếu bằng chứng.
+The evaluation set needs to include questions that cannot be answered from the corpus. If you only select answerable questions, the benchmark will not measure the system's ability to recognize missing evidence.
 
-Có thể dùng các nhãn:
+You can use these labels:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 |---|---|
-| answerable | Corpus snapshot có đủ bằng chứng hợp lệ |
-| partially_answerable | Có thể trả lời một số facet nhưng thiếu phần khác |
-| unanswerable_in_corpus | Không có bằng chứng đủ dùng trong corpus |
-| ambiguous | Câu hỏi thiếu thông tin để xác định phạm vi hoặc đối tượng |
-| restricted | Có thể tồn tại tài liệu nhưng request không có quyền truy cập |
-| conflicting_evidence | Các nguồn hợp lệ đưa ra thông tin mâu thuẫn chưa phân giải |
+| answerable | The corpus snapshot contains sufficient valid evidence |
+| partially_answerable | Some facets can be answered while others are missing |
+| unanswerable_in_corpus | No sufficient evidence exists in the corpus |
+| ambiguous | The question lacks information to determine scope or subject |
+| restricted | A document may exist, but the request lacks access permission |
+| conflicting_evidence | Valid sources provide unresolved conflicting information |
 
-Cần phân biệt unanswerable_in_corpus với restricted. Trong trường hợp restricted, không được dùng kết quả ngoài quyền để chứng minh rằng tài liệu tồn tại hoặc tiết lộ nội dung. Benchmark bảo mật nên lưu nhãn quyền ở môi trường kiểm thử được kiểm soát và không đưa dữ liệu nhạy cảm vào tập dùng chung.
+You must distinguish `unanswerable_in_corpus` from `restricted`. In the `restricted` case, unauthorized results must not be used to prove that a document exists or to leak its content. Security benchmarks should store permission labels in a controlled test environment and avoid putting sensitive data into shared sets.
 
-Cũng cần phân biệt câu hỏi mơ hồ với câu hỏi không có đáp án. “Nó có hỗ trợ không?” có thể trả lời được nếu xác định đúng đối tượng, nhưng thiếu ngữ cảnh nên cần clarification trước retrieval.
+You also need to distinguish ambiguous questions from unanswerable ones. “Does it support that?” may be answerable once the right subject is identified, but it lacks context and therefore needs clarification before retrieval.
 
-## 10. Tạo câu hỏi không có đáp án và hard negatives
+## 10. Creating Unanswerable Questions and Hard Negatives
 
-Negative sample giúp đo khả năng tránh truy xuất tài liệu chỉ giống về từ ngữ.
+Negative samples help measure the ability to avoid retrieving documents that are only lexically similar.
 
-### 10.1. Unanswerable questions
+### 10.1. Unanswerable Questions
 
-Có thể tạo từ các cách:
+They can be created by:
 
-- Hỏi về một sản phẩm hoặc quy trình không có trong corpus snapshot.
-- Hỏi một thuộc tính mà tài liệu hiện có không đề cập.
-- Hỏi về thời điểm sau khi corpus snapshot kết thúc.
-- Hỏi về một phiên bản chưa được phát hành.
-- Hỏi một chi tiết có vẻ hợp lý nhưng không xuất hiện trong nguồn.
+- Asking about a product or process not present in the corpus snapshot.
+- Asking about an attribute not mentioned in existing documents.
+- Asking about a point in time after the corpus snapshot cutoff.
+- Asking about an unreleased version.
+- Asking about a plausible-sounding detail that does not appear in any source.
 
-Người tạo mẫu phải kiểm tra corpus thực tế trước khi gán unanswerable. Không thể kết luận “không có bằng chứng” chỉ vì người gán nhãn không tìm thấy trong một lần tìm kiếm.
+Sample creators must inspect the actual corpus before assigning `unanswerable`. You cannot conclude “no evidence” just because the annotator failed to find it in a single search.
 
-### 10.2. Hard negatives
+### 10.2. Hard Negatives
 
-Hard negative là tài liệu hoặc đoạn có vẻ phù hợp nhưng không phải bằng chứng hợp lệ cho câu hỏi. Ví dụ:
+A hard negative is a document or passage that looks relevant but is not valid evidence for the question. Examples:
 
-- Chính sách v3 có cùng chủ đề nhưng đã bị thay thế bởi v4.
-- Tài liệu staging có nội dung gần giống production.
-- Tài liệu của tenant B có cùng tên với tài liệu tenant A.
-- FAQ tóm tắt một quy tắc nhưng bỏ mất ngoại lệ.
-- Blog nói về thời hạn lưu log chung, không phải chính sách của tổ chức.
-- Một đoạn chứa đúng từ khóa nhưng mô tả quy trình khác.
+- Policy v3 on the same topic that was superseded by v4.
+- Staging documentation whose content closely resembles production.
+- Tenant B documentation sharing the same title as Tenant A documentation.
+- An FAQ summarizing a rule while omitting exceptions.
+- A blog discussing general log retention periods rather than the organization's policy.
+- A passage containing the exact keywords but describing a different process.
 
-Gắn nhãn rõ lý do không chấp nhận: wrong version, wrong tenant, wrong environment, stale, topical-only hoặc contradicting. Hard negative hữu ích để kiểm tra filter, metadata và khả năng ưu tiên nguồn.
+Clearly label the reason for rejection: wrong version, wrong tenant, wrong environment, stale, topical-only, or contradicting. Hard negatives are useful for testing filters, metadata, and source prioritization.
 
-Không tạo hard negative bằng cách chỉ thay một từ trong passage mà không có ý nghĩa nghiệp vụ. Negative phải mô phỏng lỗi có thể xảy ra trong corpus thực.
+Do not create hard negatives simply by swapping a single word in a passage without business meaning. Negatives must simulate errors that can happen in a real corpus.
 
-## 11. Ví dụ các loại mẫu đánh giá
+## 11. Examples of Evaluation Sample Types
 
-### 11.1. Câu hỏi một facet
+### 11.1. Single-Facet Question
 
 ```json
 {
   "question_id": "rag-ret-0002",
-  "question": "Nhật ký production được lưu tối đa bao nhiêu ngày?",
+  "question": "How many days at most are production logs retained?",
   "answerability": "answerable",
   "facets": [
     {
@@ -404,12 +404,12 @@ Không tạo hard negative bằng cách chỉ thay một từ trong passage mà 
 }
 ```
 
-### 11.2. Câu hỏi nhiều facet
+### 11.2. Multi-Facet Question
 
 ```json
 {
   "question_id": "rag-ret-0003",
-  "question": "Ai phê duyệt thay đổi quyền truy cập và bằng chứng được lưu ở đâu?",
+  "question": "Who approves access permission changes and where is the evidence stored?",
   "answerability": "answerable",
   "facets": [
     {
@@ -438,12 +438,12 @@ Không tạo hard negative bằng cách chỉ thay một từ trong passage mà 
 }
 ```
 
-### 11.3. Câu hỏi không thể trả lời trong corpus
+### 11.3. Unanswerable Question in the Corpus
 
 ```json
 {
   "question_id": "rag-ret-0004",
-  "question": "Phiên bản 5 của chính sách lưu log có hiệu lực từ ngày nào?",
+  "question": "When does version 5 of the log retention policy take effect?",
   "answerability": "unanswerable_in_corpus",
   "facets": [
     {
@@ -454,131 +454,131 @@ Không tạo hard negative bằng cách chỉ thay một từ trong passage mà 
   "gold_evidence_groups": [],
   "expected_sources": [],
   "expected_behavior": "abstain_or_request_authoritative_source",
-  "annotation_notes": "Corpus snapshot không chứa phiên bản 5."
+  "annotation_notes": "The corpus snapshot does not contain version 5."
 }
 ```
 
-Các ID và nội dung trên chỉ là ví dụ minh họa. Khi tạo dataset thật, mỗi mẫu cần tham chiếu đúng tài liệu và snapshot đã được người gán nhãn kiểm tra.
+The IDs and content above are illustrative examples only. When building a real dataset, each sample must reference the actual documents and snapshot verified by the annotators.
 
-## 12. Quy trình gán nhãn bằng chứng
+## 12. Evidence Labeling Workflow
 
-Gán nhãn cần có hướng dẫn thống nhất để hai người đánh giá không chọn các đoạn khác nhau chỉ vì hiểu câu hỏi theo cách riêng.
+Labeling requires consistent guidelines so that two evaluators do not select different passages simply from interpreting the question differently.
 
-Một quy trình có thể gồm:
+A workflow can include:
 
-1. **Phân tích câu hỏi:** xác định intent, entity, phạm vi, điều kiện, thời gian và các facet.
-2. **Xác định khả năng trả lời:** kiểm tra corpus snapshot và quyền truy cập tương ứng.
-3. **Tìm nguồn ứng viên:** tra cứu tài liệu theo mục lục, metadata, từ khóa và tìm kiếm ngữ nghĩa.
-4. **Đọc ngữ cảnh đầy đủ:** xem đoạn trước/sau, tiêu đề, bảng, chú thích và trạng thái phiên bản.
-5. **Chọn passage chuẩn:** đánh dấu phần nhỏ nhất vẫn đủ để hỗ trợ facet.
-6. **Gán nguồn kỳ vọng:** xác định authority, version, validity và scope.
-7. **Ghi quan hệ AND/OR:** nêu đoạn nào thay thế nhau và đoạn nào bắt buộc kết hợp.
-8. **Ghi hard negatives:** lưu những đoạn gần nghĩa nhưng không được chấp nhận cùng lý do.
-9. **Viết reference answer hoặc criteria:** chỉ ghi nội dung được bằng chứng hỗ trợ.
-10. **Rà soát độc lập:** người thứ hai kiểm tra nhãn và phân xử khác biệt.
+1. **Analyze the question:** identify intent, entities, scope, conditions, time, and facets.
+2. **Determine answerability:** check the corpus snapshot and corresponding access permissions.
+3. **Find candidate sources:** look up documents by table of contents, metadata, keywords, and semantic search.
+4. **Read full context:** inspect preceding/following paragraphs, headings, tables, footnotes, and version status.
+5. **Select gold passages:** mark the smallest segment still sufficient to support the facet.
+6. **Assign expected sources:** determine authority, version, validity, and scope.
+7. **Record AND/OR relationships:** specify which passages are alternatives and which must be combined.
+8. **Record hard negatives:** save near-match passages that are unacceptable along with the reasons.
+9. **Write reference answer or criteria:** include only content supported by the evidence.
+10. **Independent review:** a second person checks the labels and adjudicates differences.
 
-### 12.1. Nguyên tắc chọn passage tối thiểu đủ dùng
+### 12.1. Minimal Sufficient Passage Principle
 
-Passage quá ngắn có thể mất ngữ cảnh; passage quá dài làm nhãn kém chính xác. Chọn đoạn nhỏ nhất vẫn giữ đủ:
+A passage that is too short can lose context; a passage that is too long reduces label precision. Select the smallest segment that still preserves:
 
-- Chủ thể đang được nói đến.
-- Mệnh đề trả lời.
-- Điều kiện và ngoại lệ liên quan.
-- Đơn vị hoặc mốc thời gian.
-- Quan hệ với bảng, tiêu đề hoặc định nghĩa.
+- The subject being discussed.
+- The answering statement.
+- Relevant conditions and exceptions.
+- Units or timestamps.
+- Relationships to tables, headings, or definitions.
 
-Nếu cần hai đoạn ở hai vị trí khác nhau, gán hai passage riêng và khai báo quan hệ AND. Không kéo cả chương vào gold passage chỉ vì chưa biết chính xác đoạn nào hỗ trợ câu trả lời.
+If two segments in different locations are needed, label two separate passages and declare an AND relationship. Do not pull an entire chapter into a gold passage just because you are unsure which exact section supports the answer.
 
-### 12.2. Phân xử bất đồng
+### 12.2. Adjudicating Disagreements
 
-Khi hai người gán nhãn không thống nhất, phân loại nguyên nhân:
+When two annotators disagree, classify the cause:
 
-- Khác cách hiểu câu hỏi.
-- Khác đánh giá nguồn thẩm quyền.
-- Khác cách xác định đoạn đủ bằng chứng.
-- Không thống nhất phiên bản hoặc thời điểm hiệu lực.
-- Một người xem passage là thay thế, người kia xem là bổ sung bắt buộc.
-- Corpus thiếu nội dung hoặc nguồn mâu thuẫn.
+- Different interpretations of the question.
+- Different assessments of source authority.
+- Different views on what constitutes sufficient evidence.
+- Disagreement over version or effective date.
+- One treats a passage as an alternative while the other treats it as a mandatory addition.
+- Missing corpus content or conflicting sources.
 
-Người phân xử cần ghi quyết định và lý do. Không chỉ chọn nhãn đa số mà bỏ qua mâu thuẫn về quyền, phiên bản hoặc tính đúng đắn nghiệp vụ.
+The adjudicator must record the decision and rationale. Do not simply pick a majority label while ignoring conflicts over permissions, versions, or business correctness.
 
-## 13. Kiểm soát chất lượng của tập dữ liệu
+## 13. Dataset Quality Control
 
-Tập đánh giá có thể chứa lỗi nhãn dù được tạo bởi chuyên gia. Cần có các kiểm tra tự động và rà soát thủ công.
+An evaluation set can still contain labeling errors even when created by experts. Automated checks and manual reviews are required.
 
-### 13.1. Kiểm tra cấu trúc
+### 13.1. Structural Checks
 
-- question_id không trùng.
-- Mọi source_id, document_id và passage_id tham chiếu được.
-- Passage có nội dung hoặc vị trí nguồn hợp lệ.
-- Mọi facet bắt buộc có ít nhất một nhóm evidence hỗ trợ nếu câu hỏi answerable.
-- Nhóm evidence có match_mode hợp lệ.
-- Câu hỏi unanswerable không có gold evidence bắt buộc.
-- Phiên bản và corpus snapshot được ghi rõ.
-- Ngôn ngữ và query type có giá trị hợp lệ.
+- No duplicate `question_id`.
+- Every `source_id`, `document_id`, and `passage_id` is resolvable.
+- Passages have valid content or source location.
+- Every required facet has at least one supporting evidence group if the question is answerable.
+- Evidence groups have a valid `match_mode`.
+- Unanswerable questions have no mandatory gold evidence.
+- Versions and corpus snapshot are clearly recorded.
+- Languages and query types have valid values.
 
-### 13.2. Kiểm tra ngữ nghĩa
+### 13.2. Semantic Checks
 
-- Passage có thật sự hỗ trợ câu hỏi không?
-- Có thiếu điều kiện hoặc ngoại lệ quan trọng không?
-- Nguồn có đúng phạm vi và còn hiệu lực không?
-- Có hard negative nào thực ra là bằng chứng hợp lệ?
-- Câu trả lời chuẩn có chứa thông tin ngoài passage không?
-- Các nguồn thay thế có thực sự tương đương không?
-- Câu hỏi có vô tình tiết lộ đáp án trong wording không?
+- Does the passage genuinely support the question?
+- Are any important conditions or exceptions missing?
+- Is the source in the right scope and still in effect?
+- Is any hard negative actually valid evidence?
+- Does the reference answer contain information outside the passage?
+- Are alternative sources genuinely equivalent?
+- Does the question accidentally leak the answer in its wording?
 
-### 13.3. Đánh giá nhất quán giữa người gán nhãn
+### 13.3. Evaluating Inter-Annotator Agreement
 
-Có thể gán nhãn độc lập một phần hoặc toàn bộ tập dữ liệu. Theo dõi:
+You can independently label a subset or the entire dataset. Track:
 
-- Tỷ lệ đồng thuận về answerability.
-- Tỷ lệ trùng khớp source ID.
-- Mức giao nhau giữa passage được chọn.
-- Đồng thuận về facet coverage.
-- Cohen's kappa hoặc Krippendorff's alpha khi loại nhãn và thiết kế dữ liệu phù hợp.
+- Agreement rate on answerability.
+- Match rate on source ID.
+- Overlap between selected passages.
+- Agreement on facet coverage.
+- Cohen's kappa or Krippendorff's alpha when label types and data design are suitable.
 
-Không chỉ nhìn một hệ số đồng thuận tổng thể. Cần kiểm tra riêng các nhóm câu hỏi hiếm hoặc có mức rủi ro cao. Một tỷ lệ đồng thuận cao vẫn có thể che giấu việc cả hai người cùng dùng một nguồn cũ.
+Do not look only at an overall agreement coefficient. Inspect rare or high-risk question groups separately. A high agreement rate can still mask both annotators using the same outdated source.
 
-## 14. Quản lý phiên bản corpus và dataset
+## 14. Versioning the Corpus and Dataset
 
-Gold evidence chỉ có ý nghĩa khi gắn với corpus snapshot cụ thể. Nếu tài liệu được cập nhật, nguồn bị thay thế hoặc chunking thay đổi, benchmark cần biết điều gì đã đổi.
+Gold evidence is only meaningful when tied to a specific corpus snapshot. If documents are updated, sources are superseded, or chunking changes, the benchmark needs to know what changed.
 
-Mỗi lần phát hành dataset nên ghi:
+Each dataset release should record:
 
 - Dataset version.
-- Corpus snapshot ID hoặc thời điểm đóng băng.
-- Danh sách tài liệu và phiên bản.
-- Pipeline ingestion version.
-- Chunking strategy và metadata schema version.
-- Embedding/index generation nếu cần tái lập retrieval.
+- Corpus snapshot ID or freeze timestamp.
+- List of documents and versions.
+- Ingestion pipeline version.
+- Chunking strategy and metadata schema version.
+- Embedding/index generation if retrieval needs to be reproduced.
 - Annotation guideline version.
-- Người tạo và người duyệt nhãn.
-- Lịch sử thay đổi và lý do.
+- Creators and reviewers.
+- Changelog and rationale.
 
-Khi tài liệu mới được phát hành, không âm thầm thay passage chuẩn cũ. Có thể tạo dataset version mới hoặc cập nhật mẫu với changelog, đồng thời giữ khả năng chạy lại benchmark trên snapshot cũ.
+When a new document is published, do not silently replace old gold passages. You can create a new dataset version or update samples with a changelog while preserving the ability to rerun the benchmark on the old snapshot.
 
-Nếu một tài liệu bị xóa hoặc hết hiệu lực, cần quyết định mẫu liên quan trở thành superseded, chuyển sang phiên bản mới hay chuyển answerability. Không để mẫu cũ tiếp tục yêu cầu nguồn đã không còn hợp lệ mà không ghi rõ mục tiêu đánh giá lịch sử hay hiện hành.
+If a document is deleted or expires, you must decide whether affected samples become superseded, migrate to a new version, or change answerability. Do not leave old samples requiring an invalid source without clearly stating whether the evaluation target is historical or current.
 
-## 15. Chia tập dữ liệu để tránh leakage
+## 15. Splitting the Dataset to Avoid Leakage
 
-Không nên chia train/dev/test ngẫu nhiên theo từng câu hỏi nếu nhiều câu hỏi cùng tham chiếu một tài liệu hoặc cùng một đoạn. Khi đó, một passage gần như giống hệt có thể xuất hiện ở cả development và test, khiến benchmark quá lạc quan.
+Do not randomly split train/dev/test by individual question if multiple questions reference the same document or the same passage. Otherwise, an almost identical passage could appear in both development and test sets, making the benchmark overly optimistic.
 
-Có thể chia theo:
+You can split by:
 
-- **Source/document split:** nhóm tài liệu hoặc nguồn không xuất hiện đồng thời giữa các tập khi mục tiêu là đo khả năng tổng quát hóa.
-- **Topic split:** chủ đề nghiệp vụ khác nhau giữa dev và test.
-- **Time split:** tài liệu hoặc câu hỏi theo thời điểm để đo khả năng xử lý cập nhật.
-- **Query-family split:** các biến thể cùng intent không bị chia rải rác giữa train và test.
+- **Source/document split:** groups of documents or sources do not appear across sets simultaneously when the goal is measuring generalization.
+- **Topic split:** different business topics between dev and test.
+- **Time split:** documents or questions split by time to measure handling of updates.
+- **Query-family split:** variations of the same intent are not scattered across train and test.
 
-Một số benchmark production cần test trên cùng corpus nhưng câu hỏi test chưa được dùng để tinh chỉnh prompt. Khi đó vẫn phải tránh rò rỉ câu hỏi, reference answer và gold evidence vào prompt hoặc quy trình chọn model.
+Some production benchmarks need to test on the same corpus where test questions have not been used for prompt tuning. Even then, prevent leakage of test questions, reference answers, and gold evidence into prompts or model selection.
 
-Giữ test set tách biệt. Nếu liên tục điều chỉnh query rewriting, top-k hoặc reranker dựa trên test score, tập test dần trở thành validation set.
+Keep the test set isolated. If you continuously tune query rewriting, top-k, or the reranker based on test scores, the test set gradually becomes a validation set.
 
-## 16. Dùng dataset trong đánh giá retrieval của Spring AI
+## 16. Using the Dataset in Spring AI Retrieval Evaluation
 
-Spring AI cung cấp abstraction VectorStore và Document để lưu/truy xuất nội dung. Bộ đánh giá có thể chạy trên cùng một vector store hoặc adapter mà ứng dụng production sử dụng, sau đó ánh xạ document trả về với nhãn passage chuẩn.
+Spring AI provides `VectorStore` and `Document` abstractions for storing and retrieving content. The evaluator can run on the same vector store or adapter used by the production application, then map returned documents to gold passage labels.
 
-Ví dụ kiểu dữ liệu test do ứng dụng định nghĩa:
+Example application-defined test data types:
 
 ```java
 public record GoldPassage(
@@ -609,9 +609,9 @@ public record RetrievedItem(
 }
 ```
 
-Các record là schema của ứng dụng, không phải lớp có sẵn của Spring AI. Khi indexing, cần đưa metadata định danh nguồn, tài liệu, phiên bản và mapping passage vào Document để kết quả retrieval có thể được đối chiếu.
+These records belong to the application's schema, not built-in Spring AI classes. During indexing, store source, document, version, and passage mapping metadata on each `Document` so retrieval results can be matched.
 
-Ví dụ truy xuất:
+Example retrieval call:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -623,11 +623,11 @@ List<Document> results =
         vectorStore.similaritySearch(request);
 ```
 
-API SearchRequest và phương thức retrieval cần được kiểm tra theo phiên bản Spring AI và vector store adapter. Trong benchmark thực tế, áp dụng cùng filter, tenant scope, threshold và cấu hình reranker như nhánh cần đánh giá.
+The `SearchRequest` API and retrieval methods should be verified against your Spring AI version and vector store adapter. In a real benchmark, apply the same filters, tenant scope, thresholds, and reranker configuration as the branch under evaluation.
 
-### 16.1. Ánh xạ chunk về passage chuẩn
+### 16.1. Mapping Chunks Back to Gold Passages
 
-Một chunk có thể giao với một hoặc nhiều passage. Cần một mapping được tạo trong pipeline ingestion:
+A chunk may intersect with one or more passages. You need a mapping generated during the ingestion pipeline:
 
 ```text
 chunk_id -> [
@@ -636,159 +636,159 @@ chunk_id -> [
 ]
 ```
 
-Nếu chỉ có offset ký tự, có thể xác định overlap giữa đoạn chunk và passage gốc. Nhưng cần thống nhất đơn vị offset, chuẩn hóa Unicode và cách xử lý khoảng trắng. Không so sánh offset byte với offset ký tự.
+If only character offsets are available, you can compute overlap between the chunk span and the original passage. However, unify offset units, Unicode normalization, and whitespace handling. Never compare byte offsets against character offsets.
 
-Nếu chunk chỉ chứa một phần của passage chuẩn, cần quyết định nó có đủ để hỗ trợ facet hay không. Có thể gán mức relevance theo độ phủ hoặc đánh giá bằng passage overlap, nhưng không nên tự động coi bất kỳ overlap nhỏ nào cũng là hit.
+If a chunk contains only part of a gold passage, decide whether it is sufficient to support the facet. You can assign relevance levels based on coverage or evaluate via passage overlap, but do not automatically treat any tiny overlap as a hit.
 
-### 16.2. Đánh giá theo facet và source
+### 16.2. Evaluating by Facet and Source
 
-Sau retrieval, tính các kết quả riêng:
+After retrieval, compute separate outcomes:
 
-- Gold passage hit: có tìm được passage chuẩn hoặc chunk đủ hỗ trợ không?
-- Facet coverage: các khía cạnh bắt buộc có được hỗ trợ không?
-- Source hit: có tìm được nguồn kỳ vọng không?
-- Version/scope correctness: kết quả có đúng phiên bản và phạm vi không?
-- Hard-negative intrusion: top-k có chứa tài liệu gần nghĩa nhưng bị loại không?
+- Gold passage hit: was a gold passage or sufficient supporting chunk found?
+- Facet coverage: are the required facets supported?
+- Source hit: was an expected source found?
+- Version/scope correctness: are the results in the right version and scope?
+- Hard-negative intrusion: does top-k contain near-match documents that were disallowed?
 
-Với câu hỏi nhiều facet, có thể trả về một bảng chi tiết để thấy hệ thống tìm được khía cạnh nào và bỏ sót khía cạnh nào. Điểm tổng không nên che khuất một facet quan trọng bị thiếu.
+For multi-facet questions, you can output a detailed table showing which aspects the system found and which were missed. An aggregate score should not hide a critical missing facet.
 
-## 17. Các chỉ số dựa trên gold evidence
+## 17. Metrics Based on Gold Evidence
 
-Sau khi có nhãn chuẩn, có thể tính các metric retrieval phổ biến.
+Once gold labels exist, common retrieval metrics can be calculated.
 
 ### 17.1. Recall@k
 
-Tỷ lệ bằng chứng chuẩn được tìm thấy trong top-k. Cần định nghĩa mẫu số theo cách biểu diễn gold:
+The proportion of gold evidence found in top-k. The denominator must be defined according to how gold evidence is represented:
 
-- Nếu mọi passage trong nhóm AND đều bắt buộc, đo tỷ lệ passage bắt buộc được tìm thấy.
-- Nếu có nhiều nhóm OR thay thế, đo mức độ đạt được của nhóm thay thế theo quy tắc đã định.
-- Nếu một chunk bao phủ nhiều passage, mapping cần tránh đếm trùng.
+- If all passages in an AND group are mandatory, measure the proportion of mandatory passages found.
+- If there are multiple alternative OR groups, measure achievement of an alternative group under a defined rule.
+- If a single chunk covers multiple passages, the mapping must avoid double counting.
 
 ### 17.2. Precision@k
 
-Tỷ lệ kết quả top-k được gán nhãn liên quan. Cần công bố mẫu số là k hay số kết quả thực tế nếu threshold khiến số kết quả ít hơn k.
+The proportion of top-k results labeled as relevant. Specify whether the denominator is `k` or the actual number of returned results if a threshold yields fewer than `k` items.
 
-### 17.3. MRR và nDCG
+### 17.3. MRR and nDCG
 
-MRR đánh giá vị trí bằng chứng đúng đầu tiên. nDCG đánh giá thứ hạng với nhiều mức relevance. Dùng nhãn 0–3 có thể giúp nDCG phản ánh khác biệt giữa đoạn trực tiếp hỗ trợ và đoạn chỉ liên quan chủ đề.
+MRR evaluates the rank of the first correct piece of evidence. nDCG evaluates ranking with graded relevance levels. Using labels 0–3 helps nDCG reflect the difference between directly supporting passages and merely topically related ones.
 
-### 17.4. Facet coverage
+### 17.4. Facet Coverage
 
-Với câu hỏi nhiều phần, đo tỷ lệ facet bắt buộc có bằng chứng trong top-k:
+For multi-part questions, measure the proportion of required facets with supporting evidence in top-k:
 
 ```text
 Facet Coverage@k =
-    số facet bắt buộc được hỗ trợ trong top-k
-    / tổng số facet bắt buộc
+    number of required facets supported in top-k
+    / total number of required facets
 ```
 
-Một câu hỏi có 3 facet mà retrieval tìm được bằng chứng cho 2 facet sẽ có coverage 2/3. Nếu một facet yêu cầu kết hợp hai passage, chỉ tính facet được hỗ trợ khi tập evidence cần thiết đạt điều kiện.
+A question with 3 facets where retrieval finds evidence for 2 facets has a coverage of 2/3. If a facet requires combining two passages, count the facet as supported only when the required evidence set meets the condition.
 
-### 17.5. Source recall và source precision
+### 17.5. Source Recall and Source Precision
 
-Source recall đo khả năng tìm được các nguồn kỳ vọng; source precision đo tỷ lệ nguồn được truy xuất thuộc tập được chấp nhận. Cần phân biệt nguồn chính, nguồn thay thế, nguồn hỗ trợ và nguồn bị cấm.
+Source recall measures the ability to find expected sources; source precision measures the proportion of retrieved sources belonging to the accepted set. Distinguish primary, alternative, supporting, and disallowed sources.
 
-Không coi hai bản sao của cùng một tài liệu là hai nguồn độc lập. Source diversity không thay thế source authority.
+Do not count two copies of the same document as two independent sources. Source diversity does not substitute for source authority.
 
-### 17.6. Answerability và abstention
+### 17.6. Answerability and Abstention
 
-Với câu hỏi unanswerable, đo tỷ lệ hệ thống nhận biết không có bằng chứng và từ chối kết luận đúng. Với câu hỏi answerable, đo false abstention khi hệ thống từ chối dù corpus có đủ passage chuẩn.
+For unanswerable questions, measure the rate at which the system recognizes missing evidence and properly abstains from concluding. For answerable questions, measure false abstention when the system refuses to answer even though the corpus contains sufficient gold passages.
 
-Các chỉ số này đánh giá hành vi sản phẩm end-to-end, bổ sung cho retrieval metrics. Một retriever có thể trả danh sách rỗng đúng khi không có tài liệu, nhưng generator vẫn có thể đoán; vì vậy cần đánh giá cả hai tầng.
+These metrics evaluate end-to-end product behavior, complementing retrieval metrics. A retriever may properly return an empty list when no documents match, yet the generator might still guess; therefore, both layers must be evaluated.
 
-## 18. Ví dụ quy trình xây dựng một mẫu từ đầu đến cuối
+## 18. End-to-End Example of Building a Sample
 
-Giả sử nhóm cần đánh giá câu hỏi:
+Suppose the team needs to evaluate the question:
 
-“Quy trình phê duyệt quyền truy cập production yêu cầu ai xác nhận và bằng chứng phải lưu ở đâu?”
+“Who does the production access approval process require to confirm, and where must the evidence be stored?”
 
-Thực hiện:
+Steps:
 
-1. Xác định intent là tra cứu quy trình và yêu cầu hai thông tin.
-2. Tách thành facet approver và evidence_location.
-3. Tìm tài liệu quy trình đang hiệu lực trong corpus snapshot.
-4. Đọc đầy đủ mục phê duyệt và mục lưu bằng chứng.
-5. Gán passage chuẩn cho từng facet.
-6. Ghi nguồn, phiên bản, trạng thái hiệu lực và phạm vi production.
-7. Tìm các đoạn gần nghĩa trong tài liệu staging hoặc policy cũ để làm hard negatives.
-8. Viết reference answer chỉ dùng hai passage chuẩn.
-9. Nhờ người thứ hai kiểm tra passage và source authority.
-10. Lưu mẫu cùng corpus snapshot và annotation guideline version.
+1. Identify the intent as a process lookup requiring two pieces of information.
+2. Split into facets `approver` and `evidence_location`.
+3. Locate the currently effective process document in the corpus snapshot.
+4. Read the approval section and the evidence storage section in full.
+5. Assign a gold passage to each facet.
+6. Record the source, version, effective status, and production scope.
+7. Find near-match passages in staging docs or old policies to serve as hard negatives.
+8. Write a reference answer using only the two gold passages.
+9. Have a second person verify the passages and source authority.
+10. Save the sample along with the corpus snapshot and annotation guideline version.
 
-Khi benchmark chạy, nếu retriever tìm được đoạn vai trò phê duyệt nhưng bỏ sót nơi lưu bằng chứng, hệ thống có thể đạt Recall một phần nhưng facet coverage không đạt đầy đủ. Kết quả này giúp nhóm biết cần cải thiện query decomposition, top-k hoặc retrieval strategy.
+When the benchmark runs, if the retriever finds the approval role passage but misses where evidence is stored, the system may achieve partial Recall while failing full facet coverage. This result tells the team they need to improve query decomposition, top-k, or the retrieval strategy.
 
-## 19. Những sai lầm thường gặp khi tạo gold dataset
+## 19. Common Pitfalls When Creating a Gold Dataset
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ lưu câu hỏi, không lưu passage | Không thể đo retrieval hit đáng tin cậy | Gắn passage ID và vị trí nguồn |
-| Chỉ dùng một chunk hiện tại làm gold | Nhãn hỏng khi chunking thay đổi | Gán nhãn passage gốc rồi ánh xạ chunk |
-| Đánh dấu mọi đoạn cùng chủ đề là relevant | Recall/Precision mất ý nghĩa | Phân biệt trực tiếp hỗ trợ và liên quan |
-| Không lưu version/effective date | Tài liệu cũ được tính là đúng | Gắn phiên bản và thời gian hiệu lực |
-| Chỉ có câu hỏi answerable | Không đo được abstention | Bổ sung unanswerable và insufficient cases |
-| Không tách facet cho câu hỏi nhiều phần | Bỏ sót một phần nhưng điểm tổng vẫn cao | Gán facet và evidence riêng |
-| Chỉ chấp nhận một nguồn dù có bản thay thế hợp lệ | Benchmark quá cứng | Mô tả nhóm OR và accepted sources |
-| Không ghi hard negatives | Không phát hiện sai phiên bản/phạm vi | Gắn nhãn lý do loại |
-| Chia train/test ngẫu nhiên theo câu hỏi | Leakage qua tài liệu hoặc query family | Chia theo source/topic/time khi phù hợp |
-| Không rà soát độc lập | Nhãn chủ quan và thiếu nhất quán | Double annotation và adjudication |
-| Cập nhật corpus nhưng giữ nhãn cũ | Benchmark không còn tái lập | Version dataset và corpus snapshot |
+| Storing only questions, not passages | Cannot reliably measure retrieval hits | Attach passage IDs and source locations |
+| Using only a current chunk as gold | Labels break when chunking changes | Label original passages and map to chunks |
+| Marking every on-topic passage as relevant | Recall/Precision lose meaning | Distinguish direct support from topical relevance |
+| Not storing version/effective date | Outdated documents are counted as right | Attach version and effective period |
+| Including only answerable questions | Cannot measure abstention | Add unanswerable and insufficient cases |
+| Not splitting facets for multi-part questions | A part is missed yet aggregate score stays high | Assign separate facets and evidence |
+| Accepting only one source despite valid alternatives | Overly rigid benchmark | Model OR groups and accepted sources |
+| Not recording hard negatives | Fails to catch wrong versions/scopes | Label rejection reasons |
+| Randomly splitting train/test by question | Leakage across documents or query families | Split by source/topic/time when appropriate |
+| Skipping independent review | Subjective and inconsistent labels | Double annotation and adjudication |
+| Updating the corpus while keeping old labels | Benchmark is no longer reproducible | Version datasets and corpus snapshots |
 
-## 20. Quy trình vận hành và bảo trì dataset
+## 20. Dataset Operations and Maintenance Workflow
 
-Tập đánh giá cần được duy trì cùng vòng đời của corpus và pipeline.
+The evaluation set must be maintained alongside the corpus and pipeline lifecycle.
 
-Khi có tài liệu mới:
+When new documents arrive:
 
-- Xác định tài liệu có làm thay đổi nguồn kỳ vọng hoặc câu trả lời chuẩn không.
-- Tạo câu hỏi đại diện cho nội dung mới nếu thuộc phạm vi sản phẩm.
-- Cập nhật passage mapping sau indexing.
-- Thêm hard negative từ phiên bản cũ nếu cần kiểm tra freshness.
+- Determine whether the document changes expected sources or reference answers.
+- Create representative questions for new content if within product scope.
+- Update passage mappings after indexing.
+- Add hard negatives from old versions if freshness needs testing.
 
-Khi tài liệu thay đổi:
+When documents change:
 
-- So sánh nội dung và effective date.
-- Đánh dấu passage cũ superseded nếu không còn hợp lệ.
-- Tạo passage ID mới hoặc version mới.
-- Cập nhật reference answer và annotation notes.
-- Giữ lại snapshot cũ để chạy benchmark lịch sử.
+- Compare content and effective dates.
+- Mark old passages as superseded if no longer valid.
+- Create new passage IDs or new versions.
+- Update reference answers and annotation notes.
+- Retain old snapshots to run historical benchmarks.
 
-Khi pipeline thay đổi:
+When the pipeline changes:
 
-- Kiểm tra mapping passage-to-chunk.
-- Chạy lại benchmark với cùng query và corpus snapshot nếu có thể.
-- Ghi embedding model, chunking, metadata schema và retriever configuration.
-- Không thay nhãn gold chỉ để làm điểm của hệ thống mới cao hơn.
+- Verify passage-to-chunk mappings.
+- Rerun the benchmark with the same queries and corpus snapshot if possible.
+- Record the embedding model, chunking, metadata schema, and retriever configuration.
+- Never alter gold labels solely to make a new system score higher.
 
-## 21. Bảo mật dữ liệu đánh giá
+## 21. Securing Evaluation Data
 
-Benchmark có thể chứa câu hỏi lấy từ log thật, tài liệu nội bộ và thông tin về quyền truy cập. Cần áp dụng nguyên tắc bảo vệ dữ liệu:
+Benchmarks may contain questions drawn from real logs, internal documents, and access-permission metadata. Data protection principles must be applied:
 
-- Ẩn danh câu hỏi và loại bỏ định danh cá nhân không cần thiết.
-- Không đưa secret, token, thông tin xác thực hoặc dữ liệu nhạy cảm vào dataset dùng chung.
-- Phân quyền đọc gold evidence theo cùng mức độ nhạy cảm của tài liệu.
-- Tách benchmark public/synthetic khỏi benchmark nội bộ có kiểm soát.
-- Không dùng passage ngoài quyền để kiểm tra một người dùng không có quyền.
-- Ghi nhận nguồn gốc và cơ sở sử dụng dữ liệu nếu benchmark lấy từ log.
-- Có chính sách retention và xóa mẫu khi dữ liệu gốc không còn được phép lưu.
+- Anonymize questions and remove unnecessary personal identifiers.
+- Never include secrets, tokens, credentials, or sensitive data in shared datasets.
+- Restrict read access to gold evidence to match the sensitivity level of the source documents.
+- Separate public/synthetic benchmarks from controlled internal benchmarks.
+- Never use out-of-permission passages to test an unauthorized user.
+- Record data provenance and basis of use if the benchmark is sourced from logs.
+- Maintain retention and deletion policies when source data is no longer permitted to be stored.
 
-Trong benchmark tenant isolation, có thể tạo dữ liệu giả lập đại diện cho nhiều tenant để kiểm tra filter mà không sao chép nội dung thật của tenant khác vào tập đánh giá.
+In tenant isolation benchmarks, you can create synthetic data representing multiple tenants to test filters without copying real content from another tenant into the evaluation set.
 
-## 22. Checklist phát hành tập câu hỏi retrieval evaluation
+## 22. Retrieval Evaluation Question Set Release Checklist
 
-- [ ] Mỗi câu hỏi có ID ổn định, ngôn ngữ và query type.
-- [ ] Câu hỏi phản ánh cách người dùng thực sự đặt vấn đề.
-- [ ] Mỗi facet bắt buộc có passage hoặc nhóm bằng chứng chuẩn.
-- [ ] Passage có source ID, document ID, version và vị trí gốc.
-- [ ] Quan hệ AND/OR giữa các đoạn được mô tả rõ.
-- [ ] Expected source phân biệt required, preferred, accepted và disallowed.
-- [ ] Answerability phân biệt answerable, partial, unanswerable, ambiguous, restricted và conflicting.
-- [ ] Có hard negatives về version, tenant, environment và nội dung chỉ liên quan.
-- [ ] Reference answer không chứa thông tin ngoài bằng chứng.
-- [ ] Có hướng dẫn annotation và rà soát độc lập.
-- [ ] Dataset gắn với corpus snapshot và pipeline version.
-- [ ] Chia dev/test tránh leakage theo tài liệu, chủ đề hoặc query family.
-- [ ] Có kiểm tra cấu trúc và kiểm tra ngữ nghĩa.
-- [ ] Dữ liệu nhạy cảm được ẩn danh và phân quyền.
-- [ ] Có thể ánh xạ passage chuẩn sang chunk của index hiện tại.
+- [ ] Every question has a stable ID, language, and query type.
+- [ ] Questions reflect how users actually frame problems.
+- [ ] Every required facet has a gold passage or evidence group.
+- [ ] Passages include source ID, document ID, version, and original location.
+- [ ] AND/OR relationships between passages are clearly described.
+- [ ] Expected sources distinguish required, preferred, accepted, and disallowed.
+- [ ] Answerability distinguishes answerable, partial, unanswerable, ambiguous, restricted, and conflicting.
+- [ ] Hard negatives cover version, tenant, environment, and topically related content.
+- [ ] Reference answers contain no information outside the evidence.
+- [ ] Annotation guidelines and independent reviews are in place.
+- [ ] The dataset is tied to a corpus snapshot and pipeline version.
+- [ ] Dev/test splits prevent leakage by document, topic, or query family.
+- [ ] Structural and semantic checks are performed.
+- [ ] Sensitive data is anonymized and access-controlled.
+- [ ] Gold passages can be mapped to chunks in the current index.
 
-Một tập câu hỏi có bằng chứng chuẩn và nguồn kỳ vọng giúp đánh giá retrieval dựa trên nội dung thực sự cần tìm, thay vì dựa vào điểm similarity hoặc cảm nhận rằng kết quả “có vẻ liên quan”. Khi nhãn thể hiện rõ passage, nguồn, phiên bản, facet, quan hệ AND/OR và khả năng trả lời, nhóm phát triển có thể đo Recall, ranking, source correctness và khả năng nhận biết thiếu bằng chứng. Việc quản lý dataset theo snapshot và mapping passage-to-chunk còn giúp so sánh các phiên bản pipeline Spring AI một cách công bằng và tái lập.
+A question set with gold evidence and expected sources enables evaluating retrieval based on what truly needs to be found, rather than relying on similarity scores or an impression that results “seem relevant”. When labels clearly capture passages, sources, versions, facets, AND/OR relationships, and answerability, the development team can measure Recall, ranking, source correctness, and the ability to recognize missing evidence. Managing datasets by snapshot and passage-to-chunk mappings also enables fair, reproducible comparisons across Spring AI pipeline versions.

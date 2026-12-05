@@ -1,33 +1,33 @@
-# Phát hiện vòng lặp lặp lại cùng công cụ hoặc cùng đối số
+# Detecting Loops That Repeat the Same Tool or Arguments
 
-Trong một vòng tool calling, mô hình có thể yêu cầu ứng dụng gọi công cụ, nhận kết quả rồi tiếp tục yêu cầu gọi công cụ khác. Chu trình này hữu ích khi cần tra cứu nhiều bước hoặc xử lý một quy trình nghiệp vụ. Tuy nhiên, mô hình cũng có thể lặp lại cùng một lời gọi nhiều lần: cùng tên công cụ, cùng đối số, cùng kết quả nhưng vẫn tiếp tục yêu cầu thực thi. Nếu không phát hiện, ứng dụng sẽ tiêu tốn token, thời gian và tài nguyên downstream; với công cụ ghi dữ liệu, việc lặp còn có thể tạo side effect trùng.
+In a tool-calling loop, the model can ask the application to call a tool, receive the result, and continue asking for other tools. This cycle is useful when multi-step lookups or business workflows are needed. However, the model can also repeat the exact same call many times: same tool name, same arguments, same result, yet it keeps requesting execution. Without detection, the application wastes tokens, time, and downstream resources; for write tools, repetition can also cause duplicate side effects.
 
-Spring AI có giới hạn số lần gọi công cụ trong một lượt, nhưng giới hạn theo số lượng không nhận diện được hai lần gọi có cùng ý nghĩa. Để phát hiện chính xác hơn, ứng dụng cần theo dõi dấu vân tay của lời gọi: tên công cụ kết hợp với đối số đã chuẩn hóa. Guard phải được đặt trước ranh giới thực thi, có phạm vi theo từng lượt người dùng và cho phép các trường hợp lặp hợp lệ như phân trang hoặc polling có giới hạn.
+Spring AI provides limits on the number of tool calls per turn, but count-based limits cannot tell whether two calls carry the same intent. For more accurate detection, the application needs to track a fingerprint of the call: tool name combined with canonicalized arguments. The guard must sit before the execution boundary, be scoped per user turn, and allow legitimate repetition cases such as pagination or bounded polling.
 
-## Vòng lặp lặp lại trông như thế nào?
+## What does a repetition loop look like?
 
-Một vòng lặp lặp lại thường có các dấu hiệu sau:
+A repetition loop typically exhibits these signs:
 
-- Mô hình gọi `lookupOrder` với cùng `orderId` nhiều lần dù tool result trước đó đã trả đủ trạng thái.
-- Mô hình gọi `searchProducts` liên tục với cùng query, cùng filter và cùng page cursor.
-- Mô hình gọi một công cụ, nhận lỗi, rồi yêu cầu lại cùng công cụ với cùng đối số mà không sửa điều kiện gây lỗi.
-- Mô hình luân phiên giữa hai công cụ theo cùng một chuỗi mà không tạo ra dữ liệu hoặc trạng thái mới.
-- Mô hình tạo tool call ID mới ở mỗi vòng nhưng tên công cụ và JSON arguments không đổi.
+- The model calls `lookupOrder` with the same `orderId` multiple times even though the previous tool result already returned sufficient status.
+- The model calls `searchProducts` repeatedly with the same query, filters, and page cursor.
+- The model calls a tool, receives an error, and requests the exact same tool with the same arguments again without fixing the error condition.
+- The model alternates between two tools in the same sequence without producing new data or state.
+- The model generates a new tool call ID on each round while the tool name and JSON arguments remain unchanged.
 
-Ví dụ:
+Example:
 
 ```text
-Vòng 1: lookupOrder({"orderId":"ORD-2048"})
-        -> trạng thái: PROCESSING
-Vòng 2: lookupOrder({"orderId":"ORD-2048"})
-        -> trạng thái: PROCESSING
-Vòng 3: lookupOrder({"orderId":"ORD-2048"})
-        -> trạng thái: PROCESSING
-Vòng 4: lookupOrder({"orderId":"ORD-2048"})
-        -> trạng thái: PROCESSING
+Round 1: lookupOrder({"orderId":"ORD-2048"})
+        -> status: PROCESSING
+Round 2: lookupOrder({"orderId":"ORD-2048"})
+        -> status: PROCESSING
+Round 3: lookupOrder({"orderId":"ORD-2048"})
+        -> status: PROCESSING
+Round 4: lookupOrder({"orderId":"ORD-2048"})
+        -> status: PROCESSING
 ```
 
-Nếu ứng dụng không đặt giới hạn, mô hình có thể tiếp tục yêu cầu cùng thao tác. Trong khi đó, các trường hợp sau chưa chắc là vòng lặp:
+If the application sets no limit, the model may keep requesting the same operation. Meanwhile, the following case is not necessarily a loop:
 
 ```text
 searchProducts({"query":"keyboard","cursor":"page-1"})
@@ -35,20 +35,20 @@ searchProducts({"query":"keyboard","cursor":"page-2"})
 searchProducts({"query":"keyboard","cursor":"page-3"})
 ```
 
-Tên công cụ giống nhau nhưng cursor thay đổi, nên đây có thể là phân trang hợp lệ. Detector cần phân biệt lời gọi trùng ý nghĩa với những lần gọi cùng công cụ nhưng có tiến triển.
+The tool name is the same, but the cursor changes, so this may be valid pagination. The detector must distinguish semantically duplicate calls from calls to the same tool that make progress.
 
-## Phân biệt giới hạn số lần gọi và phát hiện lời gọi trùng
+## Distinguishing call-count limits from duplicate-call detection
 
-`DefaultToolCallingManager` của Spring AI 2.1.0 có hai giới hạn mặc định trong một lượt:
+`DefaultToolCallingManager` in Spring AI 2.1.0 has two default limits per turn:
 
-| Giới hạn | Mặc định | Mục đích |
+| Limit | Default | Purpose |
 |---|---:|---|
-| Số lần gọi cho mỗi tool | 40 | Ngăn một công cụ bị gọi quá nhiều lần |
-| Tổng số tool call | 150 | Ngăn tổng số lần thực thi của tất cả công cụ vượt ngưỡng |
+| Calls per tool | 40 | Prevents one tool from being called too many times |
+| Total tool calls | 150 | Prevents total executions across all tools from exceeding the threshold |
 
-Manager đếm các `ToolResponseMessage` từ `UserMessage` cuối cùng trở đi. Bộ đếm này không so sánh tên công cụ với JSON arguments để xác định hai lần gọi có giống nhau hay không. Vì vậy, 10 lần gọi `lookupOrder` với 10 order ID khác nhau và 10 lần gọi `lookupOrder` với cùng một order ID đều tiêu thụ cùng số lượng trong giới hạn per-tool.
+The manager counts `ToolResponseMessage` instances from the latest `UserMessage` onward. This counter does not compare the tool name and JSON arguments to determine whether two calls are identical. Therefore, 10 calls to `lookupOrder` with 10 different order IDs and 10 calls to `lookupOrder` with the same order ID both consume the same amount of the per-tool limit.
 
-Có thể cấu hình các giới hạn tích hợp bằng properties:
+Built-in limits can be configured with properties:
 
 ```properties
 spring.ai.tools.limits.max-calls-per-tool-default=8
@@ -57,26 +57,26 @@ spring.ai.tools.limits.max-total-tool-calls=25
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ```
 
-`on-limit-exceeded` cũng có thể là `RETURN_ERROR_RESPONSE`, khi đó manager bỏ qua lời gọi vượt giới hạn và tạo tool response lỗi để mô hình biết giới hạn đã đạt. Các giá trị trên chỉ là ví dụ cấu hình; hãy chọn ngưỡng theo đặc điểm nghiệp vụ và ngân sách request.
+`on-limit-exceeded` can also be `RETURN_ERROR_RESPONSE`, in which case the manager skips the limit-exceeding call and creates an error tool response so the model knows the limit was reached. The values above are configuration examples; choose thresholds based on business characteristics and request budget.
 
-Hai lớp bảo vệ giải quyết hai vấn đề khác nhau:
+These two protection layers solve two different problems:
 
-| Cơ chế | Phát hiện | Ví dụ |
+| Mechanism | Detects | Example |
 |---|---|---|
-| Giới hạn số lần gọi của Spring AI | Một tool hoặc toàn bộ request bị gọi quá số lần cho phép | `lookupOrder` đã được gọi 8 lần trong lượt |
-| Repetition guard của ứng dụng | Cùng một lời gọi có cùng ý nghĩa xuất hiện quá ngưỡng | `lookupOrder` với `orderId=ORD-2048` bị yêu cầu lặp lại lần thứ ba |
+| Spring AI call-count limits | A tool or the whole request is called beyond the allowed count | `lookupOrder` has already been called 8 times in the turn |
+| Application repetition guard | The same semantically equivalent call appears past a threshold | `lookupOrder` with `orderId=ORD-2048` is requested repeatedly a third time |
 
-Nên dùng cả hai. Giới hạn tổng bảo vệ trước trường hợp mô hình thay đổi đối số liên tục để né detector trùng; repetition guard bắt được vòng lặp chính xác xảy ra ngay cả khi tổng số call vẫn còn thấp.
+Use both. The total limit protects against cases where the model keeps varying arguments to evade a duplicate detector; the repetition guard catches exact loops even when the total call count is still low.
 
-## Xác định thế nào là cùng một lời gọi?
+## Defining what counts as the same call
 
-Một khóa nhận diện cơ bản nên gồm:
+A basic identifying key should consist of:
 
 ```text
 fingerprint = toolName + canonicalArguments
 ```
 
-Ví dụ, hai JSON sau có cùng ý nghĩa nếu thứ tự thuộc tính không ảnh hưởng đến hợp đồng tool:
+For example, the following two JSON payloads have the same meaning if property order does not affect the tool contract:
 
 ```json
 {"orderId":"ORD-2048","includeItems":true}
@@ -89,23 +89,23 @@ Ví dụ, hai JSON sau có cùng ý nghĩa nếu thứ tự thuộc tính không
 }
 ```
 
-Nếu so sánh chuỗi thô, hai đối số này khác nhau do khoảng trắng và thứ tự key. Hãy parse JSON, sắp xếp key của object một cách đệ quy rồi serialize lại trước khi tạo fingerprint.
+Under raw string comparison, these two arguments differ because of whitespace and key order. Parse the JSON, recursively sort object keys, and serialize again before computing the fingerprint.
 
-Khi xây dựng fingerprint, lưu ý:
+When building a fingerprint, keep in mind:
 
-- Dùng tên tool cùng arguments; không dùng tool call ID vì model có thể tạo ID mới ở mỗi lần lặp.
-- Sắp xếp key của JSON object để bỏ khác biệt về thứ tự thuộc tính.
-- Giữ nguyên thứ tự phần tử của array vì thứ tự có thể mang ý nghĩa nghiệp vụ.
-- Chỉ chuẩn hóa chữ hoa/thường, khoảng trắng bên trong chuỗi, đơn vị hoặc giá trị số khi hợp đồng của tool quy định các dạng đó tương đương.
-- Không loại bỏ trường có ảnh hưởng tới kết quả. Ví dụ, `cursor`, `page`, `status` hoặc `includeHistory` có thể làm lời gọi khác về mặt nghiệp vụ.
-- Không thêm các giá trị ngẫu nhiên như trace ID vào arguments chỉ để tránh detector. Correlation ID không phải một phần của ý nghĩa nghiệp vụ.
-- Nếu guard tồn tại lâu hơn một request hoặc có nhiều tenant, đưa phạm vi bảo mật đã xác thực vào khóa. Với guard chỉ sống trong một request của một user/tenant, phạm vi có thể đã được bảo đảm bởi lifecycle của guard.
+- Use the tool name together with arguments; do not include the tool call ID because the model can generate a new ID on every iteration.
+- Sort JSON object keys to eliminate differences in property ordering.
+- Preserve array element order because order can carry business meaning.
+- Normalize letter case, internal whitespace in strings, units, or numeric representations only when the tool contract defines those forms as equivalent.
+- Do not strip fields that affect the outcome. For example, `cursor`, `page`, `status`, or `includeHistory` can make calls semantically different.
+- Do not add random values such as a trace ID to arguments just to bypass the detector. Correlation IDs are not part of business intent.
+- If the guard outlives a single request or serves multiple tenants, include the authenticated security scope in the key. For a guard scoped strictly to one request of one user/tenant, scope isolation may already be guaranteed by the guard's lifecycle.
 
-Không nên coi hai lời gọi của hai tool khác nhau là trùng chỉ vì chúng nhận cùng một chuỗi đối số. Ví dụ `lookupOrder(orderId)` và `getOrderStatus(orderId)` có thể là hai thao tác khác nhau. Tên tool cần nằm trong fingerprint.
+Do not treat calls to two different tools as duplicates simply because they receive the same argument string. For example, `lookupOrder(orderId)` and `getOrderStatus(orderId)` may be two distinct operations. The tool name must be part of the fingerprint.
 
-## Chuẩn hóa JSON trước khi so sánh
+## Canonicalizing JSON before comparison
 
-Một helper có thể parse arguments thành `JsonNode`, sắp xếp key đệ quy và giữ nguyên thứ tự array:
+A helper can parse arguments into a `JsonNode`, recursively sort keys, and preserve array order:
 
 ```java
 private JsonNode sortObjectKeys(JsonNode node) {
@@ -134,23 +134,23 @@ private String canonicalize(String rawArguments) {
     try {
         JsonNode parsed = objectMapper.readTree(rawArguments);
         if (parsed == null || !parsed.isObject()) {
-            throw new IllegalArgumentException("Tool arguments phải là JSON object.");
+            throw new IllegalArgumentException("Tool arguments must be a JSON object.");
         }
         return objectMapper.writeValueAsString(sortObjectKeys(parsed));
     }
     catch (JsonProcessingException ex) {
-        throw new IllegalArgumentException("Không thể chuẩn hóa tool arguments.", ex);
+        throw new IllegalArgumentException("Unable to canonicalize tool arguments.", ex);
     }
 }
 ```
 
-Đây là canonicalization ở mức cấu trúc object. Nếu hệ thống coi `1`, `1.0` hoặc hai định dạng ngày giờ là tương đương, hãy chuẩn hóa các trường đó theo schema nghiệp vụ trước khi serialize. Không tự động đổi mọi chuỗi thành chữ thường hoặc xóa khoảng trắng, vì có thể làm hai giá trị thực sự khác nhau trở thành một.
+This is object-structure-level canonicalization. If the system treats `1`, `1.0`, or two date-time formats as equivalent, normalize those fields according to the business schema before serializing. Do not blindly lowercase all strings or strip whitespace, as that can collapse two genuinely different values into one.
 
-## Theo dõi số lần lặp trong phạm vi một lượt
+## Tracking repetitions within a single turn
 
-Detector cần lưu trạng thái cho từng lượt người dùng, không lưu một bộ đếm mutable dùng chung cho mọi request. Nếu đặt map đếm vào singleton Spring bean mà không tách key theo conversation/turn, lời gọi của user A có thể ảnh hưởng user B và gây từ chối sai.
+The detector must maintain state per user turn, not a shared mutable counter across all requests. If you put a counting map in a singleton Spring bean without keying by conversation/turn, user A's calls can affect user B and cause false rejections.
 
-Một chính sách đơn giản là cho phép một lời gọi ban đầu và một lần thử lại cùng fingerprint; lần thứ ba bị chặn. Ngưỡng này chỉ là ví dụ, có thể cấu hình riêng theo tool:
+A simple policy allows one initial call and one retry with the same fingerprint; the third attempt is blocked. This threshold is just an example and can be configured per tool:
 
 ```java
 public final class RepeatedToolCallGuard {
@@ -178,18 +178,18 @@ public final class RepeatedToolCallGuard {
             }
         }
 
-        // Chỉ commit bộ đếm khi toàn bộ batch vượt qua preflight.
+        // Commit counters only after the entire batch passes preflight.
         pending.forEach((key, delta) -> counts.merge(key, delta, Integer::sum));
     }
 
 }
 ```
 
-Trong ví dụ, `canonicalize(...)` là helper ở phần trước; `fingerprint(...)` dùng HMAC như phần kế tiếp; `RepeatedToolCallException` là exception do ứng dụng định nghĩa. Map chỉ giữ fingerprint đã băm và số lần xuất hiện, không giữ raw arguments.
+In this example, `canonicalize(...)` is the helper from the previous section; `fingerprint(...)` uses HMAC as shown in the next section; `RepeatedToolCallException` is an application-defined exception. The map stores only hashed fingerprints and occurrence counts, never raw arguments.
 
-`checkBatch(...)` kiểm tra toàn bộ tool call trong một phản hồi trước khi manager thực thi bất kỳ callback nào. Nếu một call vượt ngưỡng, batch bị từ chối ở bước preflight. Bộ đếm chỉ được cập nhật khi tất cả call trong batch vượt qua kiểm tra, tránh ghi nhận một phần batch đã bị chặn.
+`checkBatch(...)` inspects all tool calls in a response before the manager executes any callback. If one call exceeds the threshold, the batch is rejected during preflight. Counters are updated only when every call in the batch passes validation, avoiding recording a partial blocked batch.
 
-Guard nên được tạo mới ở đầu lượt người dùng. `fingerprintKey` được lấy từ secret manager hoặc cấu hình bí mật của ứng dụng:
+The guard should be newly created at the start of each user turn. `fingerprintKey` is retrieved from a secret manager or the application's secret configuration:
 
 ```java
 public String ask(String question) {
@@ -206,7 +206,7 @@ public String ask(String question) {
         List<AssistantMessage.ToolCall> calls =
                 response.getResult().getOutput().getToolCalls();
 
-        guard.checkBatch(calls); // Chặn trước khi callback chạy.
+        guard.checkBatch(calls); // Block before callbacks run.
 
         ToolExecutionResult result =
                 toolCallingManager.executeToolCalls(prompt, response);
@@ -223,11 +223,11 @@ public String ask(String question) {
 }
 ```
 
-Ví dụ dùng vòng lặp `ChatModel` do ứng dụng điều khiển. `guard` là biến cục bộ của một lần `ask`, nên không chia sẻ trạng thái giữa các request. `convertDirectResult(...)` là hàm chuyển kết quả trực tiếp theo response contract của ứng dụng. Nếu `checkBatch(...)` ném `RepeatedToolCallException`, tầng điều phối bắt lỗi và kết thúc lượt với một trạng thái có kiểm soát, chẳng hạn `REPEATED_TOOL_CALL`; không tiếp tục gửi cùng một lời gọi cho manager.
+This example uses an application-controlled `ChatModel` loop. `guard` is a local variable for a single `ask` invocation, so state is not shared across requests. `convertDirectResult(...)` transforms a direct result according to the application's response contract. If `checkBatch(...)` throws `RepeatedToolCallException`, the orchestration layer catches the error and ends the turn with a controlled status such as `REPEATED_TOOL_CALL`; it does not keep sending the same call to the manager.
 
-## Tạo fingerprint an toàn khi arguments có dữ liệu nhạy cảm
+## Generating safe fingerprints when arguments contain sensitive data
 
-Arguments có thể chứa email, số hợp đồng, mã khách hàng, nội dung tìm kiếm hoặc dữ liệu cá nhân. Không ghi nguyên JSON arguments vào log chỉ để so sánh. Đặt phương thức HMAC-SHA-256 sau vào class `RepeatedToolCallGuard` để tạo khóa ổn định mà không lưu giá trị đầu vào:
+Arguments may contain emails, contract numbers, customer IDs, search queries, or personal data. Never log raw JSON arguments just to compare calls. Place the following HMAC-SHA-256 method inside `RepeatedToolCallGuard` to produce stable keys without storing input values:
 
 ```java
 private String fingerprint(String toolName, String canonicalArguments) {
@@ -240,30 +240,30 @@ private String fingerprint(String toolName, String canonicalArguments) {
         return HexFormat.of().formatHex(digest);
     }
     catch (GeneralSecurityException ex) {
-        throw new IllegalStateException("Không thể tạo tool-call fingerprint.", ex);
+        throw new IllegalStateException("Unable to generate tool-call fingerprint.", ex);
     }
 }
 ```
 
-`fingerprintKey` phải đến từ secret manager hoặc cấu hình bí mật của ứng dụng; không hard-code khóa trong source code và không ghi khóa vào log. Tạo một `Mac` mới cho mỗi lần gọi vì `Mac` không được thiết kế để chia sẻ đồng thời giữa nhiều thread. HMAC hữu ích khi fingerprint có thể được lưu hoặc ghi log; nếu chỉ giữ khóa trong bộ nhớ của một request, vẫn nên tránh lưu raw arguments không cần thiết.
+`fingerprintKey` must come from a secret manager or secret application configuration; do not hard-code keys in source code and never log the key. Create a new `Mac` instance per call because `Mac` is not designed for concurrent sharing across threads. HMAC is helpful when fingerprints may be persisted or logged; even if keys stay only in memory for a single request, avoid retaining raw arguments unnecessarily.
 
-Fingerprint không phải bằng chứng xác thực và không thay thế authorization. Nó chỉ là khóa nhận diện một lời gọi trong chính sách chống lặp.
+A fingerprint is not authentication proof and does not replace authorization. It is solely an identifying key for a call in the anti-repetition policy.
 
-## Phân biệt lặp chính xác với cùng công cụ nhưng có tiến triển
+## Distinguishing exact repetition from same-tool calls with progress
 
-Detector chỉ dựa vào fingerprint chính xác có thể phát hiện cùng tool + cùng arguments. Nhưng có những vòng lặp không dùng lại đối số hoàn toàn:
+A detector relying solely on exact fingerprints can catch same tool + same arguments. However, some loops do not reuse identical arguments:
 
-| Mẫu gọi | Cách nhận diện | Xử lý gợi ý |
+| Call pattern | How to identify | Suggested handling |
 |---|---|---|
-| Cùng tool, cùng arguments | Fingerprint giống hệt | Chặn khi vượt ngưỡng lặp |
-| Cùng tool, cursor/page thay đổi | Fingerprint khác nhau | Cho phép số trang hữu hạn; phát hiện cursor không tiến triển |
-| Cùng tool, arguments thay đổi liên tục | Per-tool count tăng | Dùng giới hạn per-tool và tổng call |
-| Hai tool luân phiên A-B-A-B | Chuỗi fingerprint lặp theo pattern | Theo dõi cửa sổ gần nhất và phát hiện chu kỳ |
-| Cùng tool, cùng arguments nhưng kết quả thay đổi | Fingerprint giống nhau nhưng có thể có tiến triển thời gian | Áp dụng chính sách riêng cho polling và giới hạn thời gian |
+| Same tool, same arguments | Identical fingerprint | Block when repetition threshold is exceeded |
+| Same tool, changing cursor/page | Different fingerprints | Allow a bounded number of pages; detect non-advancing cursors |
+| Same tool, continuously changing arguments | Per-tool count increases | Use per-tool and total call limits |
+| Two tools alternating A-B-A-B | Repeating fingerprint sequence pattern | Track a sliding window of recent fingerprints and detect cycles |
+| Same tool, same arguments, changing results | Same fingerprint but progress may occur over time | Apply a dedicated policy for polling and time limits |
 
-### Phát hiện chu kỳ nhiều công cụ
+### Detecting multi-tool cycles
 
-Ví dụ mô hình lặp lại chuỗi:
+For example, the model repeats the sequence:
 
 ```text
 getPaymentStatus(paymentId)
@@ -274,93 +274,93 @@ getPaymentStatus(paymentId)
 retryPayment(paymentId)
 ```
 
-Hai fingerprint đơn lẻ không lặp liên tiếp, nhưng cặp `[getPaymentStatus, retryPayment]` lặp lại. Với các workflow phức tạp, có thể giữ một cửa sổ N fingerprint gần nhất và kiểm tra chuỗi con lặp lại hai hoặc ba lần. Chỉ kích hoạt cơ chế này cho các luồng cần thiết vì chuỗi thao tác giống nhau đôi khi vẫn hợp lệ trong xử lý batch hoặc retry có chủ đích.
+Neither single fingerprint repeats back-to-back, yet the pair `[getPaymentStatus, retryPayment]` repeats. For complex workflows, you can keep a window of the last N fingerprints and check for subsequences repeating two or three times. Enable this mechanism only for flows that need it, because similar sequences can sometimes be valid in batch processing or intentional retries.
 
-### Kiểm tra tiến triển thay vì chỉ đếm lời gọi
+### Checking progress instead of only counting calls
 
-Một vòng lặp có tiến triển khi nó tạo ra thông tin hoặc trạng thái mới. Tùy loại tool, ứng dụng có thể theo dõi:
+A loop makes progress when it produces new information or new state. Depending on the tool, the application can track:
 
-- Cursor hoặc page token đã thay đổi chưa.
-- Số bản ghi mới có được trả về không.
-- Trạng thái nghiệp vụ có chuyển từ `PENDING` sang `COMPLETED`/`FAILED` không.
-- Kết quả có chứa resource ID hoặc version mới không.
-- Một điều kiện trước đó đã được giải quyết chưa.
+- Whether the cursor or page token has changed.
+- Whether new records were returned.
+- Whether business status transitioned from `PENDING` to `COMPLETED`/`FAILED`.
+- Whether the result contains a new resource ID or version.
+- Whether an earlier condition has been resolved.
 
-Nếu cursor không thay đổi hoặc cùng một trạng thái được trả về liên tục, có thể dừng phân trang/polling. Với polling hợp lệ, hãy quy định số lần tối đa, deadline tổng, khoảng thời gian giữa các lần kiểm tra và điều kiện dừng rõ ràng. Không để mô hình tự quyết định polling vô hạn.
+If the cursor stops advancing or the exact same status is returned repeatedly, stop pagination/polling. For legitimate polling, define a maximum attempt count, an overall deadline, a minimum interval between checks, and explicit stop conditions. Do not let the model decide to poll indefinitely.
 
-## Xử lý polling, retry và pagination hợp lệ
+## Handling valid polling, retries, and pagination
 
-Không phải mọi lời gọi giống nhau đều sai. Ví dụ, tool `getJobStatus(jobId)` có thể cần được gọi nhiều lần vì trạng thái job thay đổi theo thời gian. Một công cụ đọc cũng có thể được gọi lại sau khi hệ thống vừa cập nhật dữ liệu.
+Not all identical calls are wrong. For example, a `getJobStatus(jobId)` tool may need to be called multiple times because job status changes over time. A read tool may also be called again right after the system updates data.
 
-Thay vì bỏ detector cho toàn bộ tool, hãy khai báo chính sách theo tool:
+Instead of disabling the detector for all tools, declare policies per tool:
 
-| Loại tool | Chính sách gợi ý |
+| Tool type | Suggested policy |
 |---|---|
-| Tra cứu ổn định, read-only | Ngưỡng lặp thấp; có thể cache kết quả trong cùng lượt nếu freshness cho phép |
-| Polling trạng thái job | Cho phép số lần poll giới hạn, có deadline và khoảng cách tối thiểu |
-| Pagination | Cho phép cursor khác nhau; chặn nếu cursor lặp hoặc không tiến triển |
-| Retry dịch vụ tạm thời | Retry ở service/client với backoff và số lần tối đa; không giao retry không giới hạn cho model |
-| Ghi dữ liệu hoặc thanh toán | Dùng idempotency key ở service; guard phát hiện vòng lặp không thay thế cơ chế chống giao dịch trùng |
+| Stable, read-only lookups | Low repetition threshold; may cache results within the same turn if freshness permits |
+| Job status polling | Allow a bounded number of polls with a deadline and minimum interval |
+| Pagination | Allow distinct cursors; block if the cursor repeats or stops advancing |
+| Transient service retries | Retry in the service/client with backoff and a max attempt cap; do not delegate unbounded retries to the model |
+| Data writes or payments | Use an idempotency key in the service; a loop-detection guard does not replace duplicate-transaction prevention |
 
-Đối với thao tác ghi, việc chặn lời gọi lặp ở tầng hội thoại không bảo đảm exactly-once. Một request có thể timeout sau khi hệ thống đã commit. Nếu mô hình hoặc client gửi lại cùng thao tác, service cần idempotency key và lưu kết quả của lần thực thi đầu để trả lại khi nhận retry hợp lệ.
+For write operations, blocking repeated calls at the conversation layer does not guarantee exactly-once execution. A request can time out after the system has already committed. If the model or client resends the same operation, the service needs an idempotency key and must store the result of the first execution to return on valid retries.
 
-## Tích hợp guard với ChatClient tự động
+## Integrating the guard with automatic ChatClient
 
-`ChatClient` mặc định dùng `ToolCallingAdvisor` để chạy vòng tool calling tự động. Caller nhận phản hồi cuối sau khi advisor đã thực hiện các callback, vì vậy kiểm tra fingerprint sau `.call()` là quá muộn để ngăn side effect.
+By default, `ChatClient` uses `ToolCallingAdvisor` to run the tool-calling loop automatically. The caller receives the final response after the advisor has already executed callbacks, so checking fingerprints after `.call()` is too late to prevent side effects.
 
-Có hai hướng tích hợp:
+There are two integration approaches:
 
-1. **Bọc `ToolCallback` theo request:** tạo một decorator quanh từng callback, truyền `RepeatedToolCallGuard` riêng của request vào decorator và kiểm tra tên tool cùng raw JSON trước khi delegate thực thi. Decorator phải chuyển tiếp nguyên `ToolDefinition`, `ToolMetadata`, `call(String)` và `call(String, ToolContext)` tới callback gốc. Không giữ guard mutable dùng chung trong singleton callback.
-2. **Tự điều khiển vòng lặp hoặc dùng custom `ToolCallingAdvisor`:** kiểm tra toàn bộ batch tool call trước khi gọi manager. Cách này phù hợp khi chính sách yêu cầu nếu một call trong batch bị lặp thì không call nào trong batch được thực thi.
+1. **Wrap `ToolCallback` per request:** create a decorator around each callback, pass a request-scoped `RepeatedToolCallGuard` to the decorator, and check the tool name and raw JSON before delegating execution. The decorator must forward `ToolDefinition`, `ToolMetadata`, `call(String)`, and `call(String, ToolContext)` intact to the underlying callback. Never store a shared mutable guard inside a singleton callback.
+2. **Control the loop manually or use a custom `ToolCallingAdvisor`:** inspect the entire batch of tool calls before calling the manager. This fits when policy dictates that if one call in a batch is a repetition, none of the calls in the batch should execute.
 
-Callback decorator phát hiện ở ranh giới từng lần gọi; nếu nhiều tool được thực thi trong một batch, các callback khác có thể đã chạy trước khi decorator phát hiện một callback lặp. Nếu cần preflight nguyên batch để tránh partial side effect, hãy kiểm tra danh sách `AssistantMessage.ToolCall` trước `executeToolCalls(...)` hoặc tùy biến manager/advisor ở điểm phù hợp.
+A callback decorator detects at the boundary of each individual call; if multiple tools run in one batch, earlier callbacks may have already executed before the decorator catches a repeated callback. If you need batch-level preflight to prevent partial side effects, check the `AssistantMessage.ToolCall` list before `executeToolCalls(...)` or customize the manager/advisor at the appropriate point.
 
-Khi dùng `ChatClient`, có thể truyền callback đã bọc qua `.tools(...)` cho từng request. Guard phải được tạo mới cho mỗi user turn và không được chia sẻ giữa hai request đồng thời. Nếu hội thoại tạm dừng để xác nhận rồi tiếp tục ở request HTTP khác, hãy lưu trạng thái guard theo conversation/turn ở server-side store và khôi phục nó khi resume.
+When using `ChatClient`, you can pass wrapped callbacks via `.tools(...)` per request. The guard must be created fresh for each user turn and must never be shared between concurrent requests. If a conversation pauses for confirmation and resumes in a subsequent HTTP request, persist guard state by conversation/turn in a server-side store and restore it on resume.
 
-## Quyết định khi phát hiện lặp
+## Deciding what to do when repetition is detected
 
-Khi guard phát hiện vượt ngưỡng, ứng dụng cần chọn hành vi rõ ràng:
+When the guard detects a threshold breach, the application must choose a clear behavior:
 
-- **Dừng lượt:** trả trạng thái `REPEATED_TOOL_CALL` cho caller và ghi nhận lý do. Phù hợp khi cần bảo đảm không tiếp tục side effect.
-- **Gửi lỗi có kiểm soát về model một lần:** thông báo rằng lời gọi lặp đã bị chặn và yêu cầu mô hình trả lời từ kết quả hiện có hoặc hỏi người dùng. Nếu model tiếp tục lặp, kết thúc lượt.
-- **Dùng lại kết quả đã có:** với tool read-only và dữ liệu còn đủ mới, có thể trả lại kết quả đã cache thay vì gọi downstream lần nữa. Cần kiểm tra quyền và freshness trước khi dùng cache.
-- **Yêu cầu người dùng làm rõ:** nếu mô hình lặp do thiếu thông tin, kết thúc chuỗi và hỏi người dùng cung cấp dữ liệu còn thiếu.
+- **Stop the turn:** return a `REPEATED_TOOL_CALL` status to the caller and record the reason. Appropriate when preventing further side effects is critical.
+- **Send a controlled error back to the model once:** inform the model that the repeated call was blocked and instruct it to answer from existing results or ask the user. If the model repeats again, end the turn.
+- **Reuse existing results:** for read-only tools whose data is still fresh enough, return the cached result instead of calling downstream again. Verify permissions and freshness before using cached results.
+- **Ask the user for clarification:** if the model is looping due to missing information, end the chain and ask the user to supply the missing input.
 
-Không nên chỉ gửi cùng một thông báo lỗi về mô hình ở mọi vòng mà không có ngưỡng dừng. Mô hình có thể tiếp tục gọi cùng tool, làm lỗi lặp lại thành một vòng lặp mới. Khi phát hiện vượt ngưỡng, trạng thái phải được giữ trong guard để lần gọi tiếp theo không thể thực thi lại.
+Do not simply return the same error message to the model on every round without a stop threshold. The model may keep calling the same tool, turning repeated errors into a new loop. Once the threshold is exceeded, state must be retained in the guard so the next call cannot execute again.
 
-## Quan sát vòng lặp mà không làm lộ đối số
+## Observing loops without exposing arguments
 
-Spring AI phát Micrometer observation cho tool call với tên `spring.ai.tool`, bao gồm tên tool, metadata định nghĩa, thời gian thực thi và tracing context nếu có. Có thể kết hợp observation này với số liệu của guard:
+Spring AI emits a Micrometer observation for tool calls named `spring.ai.tool`, including tool name, definition metadata, execution duration, and tracing context if available. You can combine this observation with guard metrics:
 
-- Tổng số lần gọi theo tool trong một user turn.
-- Số fingerprint trùng và số lần bị chặn.
-- Lý do dừng: duplicate invocation, repeated cycle, per-tool limit, total limit hoặc deadline.
-- Thời gian từ lần gọi đầu tới lần lặp bị chặn.
-- Kết quả cuối cùng của service trước khi vòng lặp dừng.
+- Total calls per tool within a user turn.
+- Duplicate fingerprint counts and block counts.
+- Stop reason: duplicate invocation, repeated cycle, per-tool limit, total limit, or deadline.
+- Elapsed time from first call to the blocked repetition.
+- Last service result before the loop stopped.
 
-Không ghi raw arguments hoặc dữ liệu nhạy cảm vào log. Nếu cần liên kết các lần gọi, ghi HMAC fingerprint rút gọn cùng request ID, nhưng không ghi secret dùng tạo HMAC. Không ghi token, thông tin xác thực, dữ liệu khách hàng hoặc toàn bộ prompt chỉ để debug vòng lặp.
+Do not log raw arguments or sensitive data. If you need to correlate calls, log a truncated HMAC fingerprint alongside the request ID, never the secret used to compute the HMAC. Never log tokens, credentials, customer data, or full prompts solely to debug loops.
 
-## Kiểm thử repetition guard
+## Testing the repetition guard
 
-Nên kiểm thử riêng canonicalization, thuật toán đếm và tích hợp trước khi gọi downstream:
+Test canonicalization, the counting algorithm, and pre-downstream integration separately:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Cùng tool, cùng arguments | Fingerprint giống nhau và bộ đếm tăng |
-| JSON có key order/whitespace khác | Sau canonicalization vẫn là cùng fingerprint |
-| Array có thứ tự khác | Fingerprint khác nếu thứ tự array có ý nghĩa |
-| Cùng tool, cursor khác | Không bị xem là cùng lời gọi; vẫn chịu per-tool/total limit |
-| Hai tool khác tên, cùng arguments | Không bị gộp thành một fingerprint |
-| Tool call ID thay đổi nhưng arguments không đổi | Vẫn nhận diện là cùng lời gọi |
-| Vượt ngưỡng trong cùng batch | Preflight từ chối batch trước khi callback được thực thi |
-| Lần gọi thứ ba vượt ngưỡng | Ném `RepeatedToolCallException` hoặc trả trạng thái dừng theo chính sách |
-| Lượt người dùng mới | Guard mới bắt đầu với bộ đếm rỗng |
-| Hai request đồng thời | Bộ đếm của request A không ảnh hưởng request B |
-| Polling được cho phép | Số lần poll không vượt ngân sách và kết thúc theo deadline/trạng thái |
-| Thao tác ghi bị gọi lại | Idempotency ở service ngăn side effect trùng |
-| Model tiếp tục sau thông báo lỗi | Guard vẫn chặn lần lặp tiếp theo; không tạo vòng lỗi vô hạn |
+| Same tool, same arguments | Identical fingerprint and counter increments |
+| JSON with different key order/whitespace | Produces the same fingerprint after canonicalization |
+| Array with different element order | Different fingerprint if array order is significant |
+| Same tool, different cursor | Not treated as the same call; still subject to per-tool/total limits |
+| Two different tool names, same arguments | Not collapsed into one fingerprint |
+| Tool call ID changes while arguments stay the same | Still recognized as the same call |
+| Threshold exceeded within the same batch | Preflight rejects the batch before callbacks execute |
+| Third call exceeding threshold | Throws `RepeatedToolCallException` or returns stop status per policy |
+| New user turn starts | New guard starts with an empty counter |
+| Two concurrent requests | Request A's counters do not affect request B |
+| Permitted polling | Poll count stays within budget and ends on deadline/status |
+| Write operation invoked again | Service idempotency prevents duplicate side effects |
+| Model continues after error message | Guard still blocks subsequent repetition; no infinite error loop |
 
-Ví dụ kiểm thử preflight:
+Example preflight test:
 
 ```java
 @Test
@@ -381,29 +381,29 @@ void blocksThirdIdenticalInvocationBeforeExecution() {
 }
 ```
 
-`testFingerprintKey` là khóa giả chỉ dùng trong test. Trong integration test, gắn guard vào vòng điều phối và dùng mock service để xác minh lần gọi bị chặn không chạm repository hoặc API downstream. Cũng cần test trường hợp pagination có cursor thay đổi để tránh detector chặn nhầm luồng hợp lệ.
+`testFingerprintKey` is a dummy key used only in tests. In integration tests, wire the guard into the orchestration loop and use a mock service to verify that blocked calls never reach repositories or downstream APIs. Also test pagination with changing cursors so the detector does not falsely block valid flows.
 
-## Checklist triển khai
+## Implementation checklist
 
-1. Dùng giới hạn per-tool và tổng tool call tích hợp của Spring AI.
-2. Xây dựng fingerprint từ tên tool và JSON arguments đã canonicalize.
-3. Bỏ tool call ID khỏi fingerprint vì ID thay đổi qua từng lần model yêu cầu.
-4. Giữ thứ tự array và chỉ chuẩn hóa giá trị khi schema nghiệp vụ xác nhận chúng tương đương.
-5. Tạo guard theo từng user turn; không chia sẻ bộ đếm mutable giữa các request.
-6. Kiểm tra toàn bộ batch trước khi thực thi nếu cần tránh partial side effect.
-7. Đặt ngưỡng riêng cho polling, pagination và các tool có thể retry hợp lệ.
-8. Dùng idempotency ở service cho thao tác ghi; repetition guard không thay thế exactly-once.
-9. Khi vượt ngưỡng, dừng hoặc cho model một cơ hội phục hồi có giới hạn.
-10. Không ghi raw arguments hoặc fingerprint key vào log.
-11. Kiểm thử key order, duplicate batch, cursor tiến triển, reset theo lượt và request đồng thời.
+1. Enable Spring AI's built-in per-tool and total tool-call limits.
+2. Build fingerprints from the tool name and canonicalized JSON arguments.
+3. Exclude tool call IDs from fingerprints because IDs change on every model request.
+4. Preserve array order and normalize values only when the business schema confirms equivalence.
+5. Instantiate the guard per user turn; never share mutable counters across requests.
+6. Validate the entire batch before execution if partial side effects must be avoided.
+7. Set separate thresholds for polling, pagination, and legitimately retryable tools.
+8. Enforce idempotency in services for write operations; a repetition guard does not replace exactly-once guarantees.
+9. When the threshold is exceeded, stop or grant the model a bounded recovery opportunity.
+10. Never log raw arguments or the fingerprint key.
+11. Test key ordering, duplicate batches, advancing cursors, per-turn resets, and concurrent requests.
 
-## Kết luận
+## Conclusion
 
-Phát hiện vòng lặp lặp lại cần nhận diện ý nghĩa của lời gọi thay vì chỉ đếm số lần gọi công cụ. Hãy tạo fingerprint từ tên tool và JSON arguments đã chuẩn hóa, theo dõi trong phạm vi một lượt người dùng và chặn trước khi callback thực thi. Spring AI 2.1.0 cung cấp giới hạn per-tool và tổng tool call để bảo vệ ngân sách; repetition guard của ứng dụng bổ sung khả năng nhận diện cùng lời gọi. Cần giữ ngoại lệ cho pagination, polling và retry có tiến triển, dùng idempotency cho thao tác ghi và kết thúc vòng lặp bằng một trạng thái rõ ràng khi mô hình không còn tiến triển.
+Detecting repetition loops requires recognizing call intent rather than merely counting tool invocations. Build fingerprints from the tool name and canonicalized JSON arguments, track them within a single user turn, and block before callbacks execute. Spring AI 2.1.0 provides per-tool and total tool-call limits to protect the budget; an application-level repetition guard adds the ability to spot identical calls. Keep exceptions for pagination, polling, and retries that make progress, use idempotency for write operations, and terminate the loop with an explicit status when the model stops making progress.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — vòng lặp tự động, `ToolCallingAdvisor`, tool limits, counting và cấu hình `DefaultToolCallingManager`.
-- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools/chatmodel-tool-calling.html) — vòng lặp thủ công, kiểm tra `hasToolCalls()` và thực thi bằng `ToolCallingManager`.
-- [Spring AI 2.1.x — DefaultToolCallingManager API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/DefaultToolCallingManager.html) — giới hạn số lần gọi theo tool và tổng số tool call.
-- [Spring AI 2.1.x — AssistantMessage.ToolCall API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.ToolCall.html) — các trường `id`, `name` và `arguments` của một tool call.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — automatic loop, `ToolCallingAdvisor`, tool limits, counting, and configuring `DefaultToolCallingManager`.
+- [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools/chatmodel-tool-calling.html) — manual loop, checking `hasToolCalls()`, and execution via `ToolCallingManager`.
+- [Spring AI 2.1.x — DefaultToolCallingManager API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/DefaultToolCallingManager.html) — per-tool and total tool-call limits.
+- [Spring AI 2.1.x — AssistantMessage.ToolCall API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/messages/AssistantMessage.ToolCall.html) — `id`, `name`, and `arguments` fields of a tool call.

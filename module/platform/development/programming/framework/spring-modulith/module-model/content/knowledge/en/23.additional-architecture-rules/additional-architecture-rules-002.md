@@ -1,48 +1,48 @@
-# DDD architecture rules khi thư viện có trên classpath
+# DDD Architecture Rules When Libraries Are on the Classpath
 
-Spring Modulith không chỉ kiểm tra ranh giới giữa các application module. Khi thư viện jMolecules ArchUnit và mô hình DDD tương ứng có mặt trên classpath, các lần gọi `ApplicationModules.verify()` hoặc `detectViolations()` còn tự động chạy bộ quy tắc DDD của jMolecules.
+Spring Modulith does not only check boundaries between application modules. When the jMolecules ArchUnit library and the corresponding DDD model are present on the classpath, calls to `ApplicationModules.verify()` or `detectViolations()` also automatically execute jMolecules' DDD rule set.
 
-Điều này giúp nhóm kiểm tra một tầng kiến trúc khác: các entity, aggregate root, value object và association có tuân theo những quan hệ mà mô hình DDD đã khai báo hay không. Việc kích hoạt dựa trên classpath nên một bài test module có thể bắt đầu kiểm tra thêm các quy tắc DDD sau khi nhóm thêm dependency. Bài học này giải thích điều kiện kích hoạt, nhóm quy tắc được áp dụng, cách đọc lỗi và cách bổ sung các quy tắc layering, onion hoặc hexagonal khi dự án cần.
+This allows the team to verify another architectural layer: whether entities, aggregate roots, value objects, and associations adhere to the relationships declared by the DDD model. Activation is classpath-based, so a module test can begin checking additional DDD rules once the team adds the dependencies. This lesson explains the activation conditions, the rule groups applied, how to interpret errors, and how to add layering, onion, or hexagonal rules when the project needs them.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quy tắc module mặc định của Spring Modulith với quy tắc DDD do jMolecules bổ sung.
-- Xác định dependency cần có để kích hoạt tự động DDD verification.
-- Giải thích các quy tắc về identity, quyền sở hữu entity, tham chiếu giữa aggregate và value object.
-- Dùng annotation hoặc type-based model của jMolecules để mô tả domain model.
-- Chẩn đoán lỗi khi dependency DDD hoặc ArchUnit thiếu trên classpath.
-- Bổ sung quy tắc hexagonal, layered hoặc onion bằng `VerificationOptions`.
-- Đưa kiểm tra kiến trúc vào test và CI để phát hiện vi phạm sớm.
+- Distinguish Spring Modulith's default module rules from the DDD rules added by jMolecules.
+- Identify the dependencies required to enable automatic DDD verification.
+- Explain rules regarding identity, entity ownership, references between aggregates, and value objects.
+- Use jMolecules' annotation-based or type-based model to describe a domain model.
+- Diagnose errors when DDD or ArchUnit dependencies are missing from the classpath.
+- Add hexagonal, layered, or onion rules using `VerificationOptions`.
+- Integrate architecture verification into tests and CI to detect violations early.
 
-## Hai nhóm quy tắc chạy trong một lần verification
+## Two rule groups running in a single verification
 
-Spring Modulith luôn kiểm tra cấu trúc application module theo mô hình của nó. Các quy tắc cốt lõi gồm:
+Spring Modulith always checks application module structure according to its model. Core rules include:
 
-- Đồ thị dependency giữa các module không có chu trình.
-- Module khác chỉ được tham chiếu type nằm trong API package được công bố; truy cập package nội bộ bị từ chối, trừ trường hợp module được mở.
-- Nếu module khai báo `allowedDependencies`, các dependency phải tuân theo danh sách đó.
+- The dependency graph between modules has no cycles.
+- Other modules may only reference types located in exposed API packages; access to internal packages is rejected unless the module is open.
+- If a module declares `allowedDependencies`, dependencies must adhere to that list.
 
-Đây là các quy tắc bảo vệ ranh giới package và module. Chúng không tự xác minh rằng một aggregate có identity, một entity thuộc đúng aggregate root hay một value object tránh tham chiếu entity.
+These rules protect package and module boundaries. They do not automatically verify that an aggregate has an identity, that an entity belongs to the right aggregate root, or that a value object avoids referencing entities.
 
-Khi jMolecules ArchUnit có trên classpath, Spring Modulith tích hợp thêm bộ DDD verification của jMolecules. Vì vậy, một lệnh:
+When jMolecules ArchUnit is on the classpath, Spring Modulith additionally integrates jMolecules' DDD verification suite. Therefore, a single call:
 
 ```java
 ApplicationModules.of(Application.class).verify();
 ```
 
-có thể thực hiện cả hai nhóm kiểm tra. Nếu không có integration tương ứng trên classpath, Spring Modulith vẫn kiểm tra module như bình thường; phần DDD bổ sung không được kích hoạt.
+can perform both groups of checks. If the corresponding integration is not on the classpath, Spring Modulith still verifies modules as usual; the additional DDD checks are not activated.
 
-`detectViolations()` cũng sử dụng các verification mặc định dựa trên classpath. Vì vậy, việc chuyển từ `verify()` sang `detectViolations()` để lọc hoặc báo cáo vi phạm không tự tắt quy tắc DDD.
+`detectViolations()` also uses the classpath-based default verifications. Thus, switching from `verify()` to `detectViolations()` to filter or report violations does not automatically disable DDD rules.
 
-## Dependency nào kích hoạt DDD rules?
+## Which dependencies activate DDD rules?
 
-Spring Modulith tích hợp với artifact `org.jmolecules.integrations:jmolecules-archunit`. Để mô tả domain model bằng annotation hoặc interface, dự án còn cần artifact vocabulary như `org.jmolecules:jmolecules-ddd`.
+Spring Modulith integrates with the `org.jmolecules.integrations:jmolecules-archunit` artifact. To describe a domain model with annotations or interfaces, the project also needs a vocabulary artifact such as `org.jmolecules:jmolecules-ddd`.
 
-Nếu mã nguồn production dùng annotation DDD, hãy đặt `jmolecules-ddd` trên compile classpath. `jmolecules-archunit` thường được đặt ở test scope để các quy tắc chạy khi test kiến trúc được thực thi.
+If production source code uses DDD annotations, place `jmolecules-ddd` on the compile classpath. `jmolecules-archunit` is typically placed in test scope so the rules execute when architecture tests run.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -51,7 +51,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -66,22 +66,22 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Hãy quản lý phiên bản tương thích bằng BOM của jMolecules và Spring Modulith theo dependency management của dự án. Các dependency jMolecules được Spring Modulith khai báo ở dạng optional; không nên giả định chỉ thêm `spring-modulith-core` là đã kéo theo toàn bộ thư viện DDD và ArchUnit cần thiết.
+Manage compatible versions using the jMolecules and Spring Modulith BOMs according to your project's dependency management. jMolecules dependencies are declared as optional by Spring Modulith; you should not assume that merely adding `spring-modulith-core` pulls in all required DDD and ArchUnit libraries.
 
-`jmolecules-archunit` cũng khai báo các vocabulary artifact như `jmolecules-ddd` ở dạng optional. Nếu domain code dùng annotation hoặc interface DDD, khai báo `jmolecules-ddd` trực tiếp để bảo đảm type có trên compile classpath và test runtime. Nếu thiếu vocabulary nhưng ArchUnit integration đã được nạp, một số tổ hợp phiên bản có thể gặp lỗi thiếu class khi khởi tạo bộ quy tắc.
+`jmolecules-archunit` also declares vocabulary artifacts such as `jmolecules-ddd` as optional. If domain code uses DDD annotations or interfaces, declare `jmolecules-ddd` directly to ensure types are available on the compile classpath and test runtime. If the vocabulary is missing while the ArchUnit integration is loaded, some version combinations may encounter missing-class errors when initializing the rule set.
 
-Nếu chỉ thêm `jmolecules-ddd` mà không có `jmolecules-archunit`, nhóm có thể dùng các annotation và interface trong source code, nhưng Spring Modulith không có integration ArchUnit để tự chạy DDD rules.
+If you only add `jmolecules-ddd` without `jmolecules-archunit`, the team can use the annotations and interfaces in source code, but Spring Modulith lacks the ArchUnit integration to automatically run DDD rules.
 
-## jMolecules biểu diễn mô hình DDD như thế nào?
+## How does jMolecules represent the DDD model?
 
-jMolecules cung cấp hai cách diễn đạt domain model:
+jMolecules provides two ways to express a domain model:
 
-1. **Annotation-based model:** đánh dấu class hoặc field bằng annotation như `@AggregateRoot`, `@Entity`, `@Identity`, `@ValueObject` và `@Association`.
-2. **Type-based model:** triển khai các interface như `AggregateRoot<T, ID>`, `Entity<T, ID>`, `Identifier` và `Association<T, ID>` để thể hiện quan hệ trực tiếp trong hệ thống kiểu của Java.
+1. **Annotation-based model:** mark classes or fields with annotations such as `@AggregateRoot`, `@Entity`, `@Identity`, `@ValueObject`, and `@Association`.
+2. **Type-based model:** implement interfaces such as `AggregateRoot<T, ID>`, `Entity<T, ID>`, `Identifier`, and `Association<T, ID>` to express relationships directly in Java's type system.
 
-Hai cách đều giúp công cụ nhận biết ý nghĩa DDD trong mã nguồn. Type-based model có thể diễn đạt quan hệ sở hữu aggregate và kiểu identifier ngay trong generic type; annotation-based model ít thay đổi cấu trúc kế thừa hiện có hơn.
+Both approaches help tools recognize DDD semantics in source code. The type-based model can express aggregate ownership and identifier types directly in generic types; the annotation-based model requires fewer changes to existing inheritance hierarchies.
 
-Ví dụ annotation-based:
+Annotation-based example:
 
 ```java
 import java.util.UUID;
@@ -103,7 +103,7 @@ class Order {
 }
 ```
 
-Ví dụ type-based:
+Type-based example:
 
 ```java
 import java.util.UUID;
@@ -129,17 +129,17 @@ class Order implements AggregateRoot<Order, OrderId> {
 }
 ```
 
-Trong ví dụ type-based, `Order` khai báo rõ mình là aggregate root và `OrderId` là kiểu định danh của aggregate đó. Compiler có thể kiểm tra một phần quan hệ kiểu; jMolecules ArchUnit bổ sung kiểm tra cấu trúc trên tập class đã phân tích.
+In the type-based example, `Order` explicitly declares itself as an aggregate root and `OrderId` as the identifier type for that aggregate. The compiler can verify part of the type relationships; jMolecules ArchUnit adds structural checks across the analyzed set of classes.
 
-## Những quy tắc DDD thường được kiểm tra
+## Commonly checked DDD rules
 
-Bộ quy tắc `JMoleculesDddRules.all()` tập trung vào các ràng buộc giữa những building block DDD mà jMolecules nhận diện. Các nhóm lỗi thường gặp gồm:
+The `JMoleculesDddRules.all()` rule set focuses on constraints between the DDD building blocks recognized by jMolecules. Common error categories include:
 
-### Entity và aggregate root phải có identity
+### Entities and aggregate roots must have an identity
 
-Entity có vòng đời và định danh riêng. Aggregate root cũng là một entity và cần một identity rõ ràng. Với annotation model, identity thường được đánh dấu bằng `@Identity` trên field hoặc method. Với type-based model, entity cung cấp kiểu ID thông qua `Identifiable<ID>` hoặc các interface kế thừa.
+An entity has its own lifecycle and identifier. An aggregate root is also an entity and requires an explicit identity. In the annotation model, identity is typically marked with `@Identity` on a field or method. In the type-based model, an entity provides its ID type via `Identifiable<ID>` or its sub-interfaces.
 
-Ví dụ lỗi:
+Error example:
 
 ```java
 @AggregateRoot
@@ -148,7 +148,7 @@ class Order {
 }
 ```
 
-Nếu `number` là định danh của đơn hàng, hãy khai báo nó như identity theo mô hình jMolecules:
+If `number` is the identifier of the order, declare it as an identity according to the jMolecules model:
 
 ```java
 @AggregateRoot
@@ -159,11 +159,11 @@ class Order {
 }
 ```
 
-Tên một field như `id` hoặc `number` tự nó không đủ để công cụ kết luận đây là identity nếu mô hình không đánh dấu theo cách jMolecules nhận diện.
+A field name such as `id` or `number` alone is not enough for tools to conclude it is an identity if the model does not mark it in a way jMolecules recognizes.
 
-### Entity phải thuộc một aggregate root xác định
+### Entities must belong to a specific aggregate root
 
-Aggregate root xác định ranh giới nhất quán. Entity bên trong aggregate cần được khai báo là thuộc về aggregate root đó. Type-based model diễn đạt điều này bằng tham số generic đầu tiên của `Entity<T, ID>`:
+An aggregate root defines a consistency boundary. Entities inside an aggregate must be declared as belonging to that aggregate root. The type-based model expresses this through the first generic type parameter of `Entity<T, ID>`:
 
 ```java
 import java.util.UUID;
@@ -184,13 +184,13 @@ class OrderLine implements Entity<Order, OrderLineId> {
 }
 ```
 
-`OrderLine` khai báo rõ nó thuộc aggregate `Order`. Nhờ đó, công cụ có thể phát hiện một entity được sử dụng từ aggregate không sở hữu nó hoặc một quan hệ ownership không nhất quán với mô hình đã khai báo.
+`OrderLine` explicitly declares that it belongs to the `Order` aggregate. Thanks to this, tools can detect an entity being used from an aggregate that does not own it, or an ownership relationship inconsistent with the declared model.
 
-### Aggregate khác nhau tham chiếu nhau qua identity hoặc Association
+### Different aggregates reference each other via identity or Association
 
-Một aggregate không nên giữ trực tiếp object reference đến aggregate root khác như thể hai object thuộc cùng một consistency boundary. Tham chiếu chéo aggregate nên đi qua identity hoặc `Association`.
+An aggregate should not hold a direct object reference to another aggregate root as if the two objects belonged to the same consistency boundary. Cross-aggregate references should go through an identity or `Association`.
 
-Ví dụ type-based:
+Type-based example:
 
 ```java
 import java.util.UUID;
@@ -229,15 +229,15 @@ class Order implements AggregateRoot<Order, OrderId> {
 }
 ```
 
-`Order` giữ association đến `Customer` bằng identity. Nó không giữ trực tiếp một object `Customer` có vòng đời và consistency boundary riêng.
+`Order` holds an association to `Customer` by identity. It does not directly hold a `Customer` object that has its own lifecycle and consistency boundary.
 
-Mô hình annotation cũng có thể dùng annotation `@Association` để đánh dấu quan hệ đến aggregate khác. Cách khai báo cụ thể cần tuân theo API annotation và phiên bản jMolecules mà dự án đang dùng.
+The annotation model can also use the `@Association` annotation to mark relationships to another aggregate. The exact declaration syntax should follow the annotation API and jMolecules version used by the project.
 
-### Value object không tham chiếu identifiable
+### Value objects must not reference identifiables
 
-Value object được xác định bằng giá trị và không có identity độc lập. Vì vậy, một value object không nên chứa tham chiếu trực tiếp đến entity hoặc aggregate có identity.
+A value object is defined by its values and has no independent identity. Therefore, a value object should not contain direct references to entities or aggregates that have an identity.
 
-Ví dụ không phù hợp:
+Improper example:
 
 ```java
 import org.jmolecules.ddd.annotation.ValueObject;
@@ -246,13 +246,13 @@ import org.jmolecules.ddd.annotation.ValueObject;
 record ShippingPreference(String instructions, Customer customer) {}
 ```
 
-`Customer` là aggregate có identity. Đưa object đó vào value object khiến value object phụ thuộc vào một đối tượng có vòng đời riêng. Hãy xem lại mô hình: giữ các giá trị thực sự thuộc `ShippingPreference` trong value object và đặt association đến aggregate ở vị trí thích hợp trong aggregate sở hữu nó.
+`Customer` is an aggregate with an identity. Putting that object inside a value object makes the value object depend on an object with its own lifecycle. Review the model: keep only the values that truly belong to `ShippingPreference` in the value object and place the association to the aggregate in the appropriate owning aggregate.
 
-Các ràng buộc này giúp mô hình domain thể hiện rõ consistency boundary và giảm việc chia sẻ object graph giữa các aggregate.
+These constraints help the domain model clearly express consistency boundaries and reduce object graph sharing between aggregates.
 
-## Bài test Spring Modulith tự chạy DDD rules
+## Spring Modulith tests automatically run DDD rules
 
-Sau khi khai báo các dependency cần thiết, nhóm không cần tự gọi `JMoleculesDddRules.all()` trong một ArchUnit test riêng nếu mục tiêu là dùng integration mặc định của Spring Modulith.
+Once the required dependencies are declared, the team does not need to call `JMoleculesDddRules.all()` in a separate ArchUnit test if the goal is to use Spring Modulith's default integration.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -267,9 +267,9 @@ class ModularityTests {
 }
 ```
 
-Khi `jmolecules-archunit` và vocabulary DDD phù hợp có trên test runtime classpath, `verify()` sẽ áp dụng thêm DDD verification. Nếu có vi phạm, test thất bại và thông báo chỉ ra class hoặc field liên quan.
+When `jmolecules-archunit` and the appropriate DDD vocabulary are on the test runtime classpath, `verify()` applies DDD verification as well. If violations exist, the test fails and the message points to the relevant class or field.
 
-Nếu muốn lấy kết quả để in hoặc lọc, có thể dùng:
+If you want to capture the results to print or filter them, you can use:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -279,13 +279,13 @@ violations.getMessages().forEach(System.err::println);
 violations.throwIfPresent();
 ```
 
-`detectViolations()` cũng xét các verification mặc định theo classpath. Nếu chỉ in thông báo mà không gọi `throwIfPresent()` hoặc assertion tương ứng, test có thể vẫn xanh dù có lỗi DDD.
+`detectViolations()` also considers the classpath-based default verifications. If you only print messages without calling `throwIfPresent()` or a corresponding assertion, the test may still pass even when DDD violations exist.
 
-## Quy tắc layering, onion và hexagonal không tự động giống DDD rules
+## Layering, onion, and hexagonal rules are not automatic like DDD rules
 
-`jmolecules-archunit` cung cấp nhiều bộ quy tắc kiến trúc. Tuy nhiên, việc Spring Modulith tự động kích hoạt bộ DDD rules khi dependency có mặt không đồng nghĩa mọi quy tắc layered, onion hoặc hexagonal đều tự động chạy.
+`jmolecules-archunit` provides multiple architectural rule sets. However, the fact that Spring Modulith automatically activates the DDD rules when dependencies are present does not mean all layered, onion, or hexagonal rules run automatically.
 
-Nếu muốn kiểm tra kiến trúc hexagonal, hãy đăng ký quy tắc một cách tường minh:
+If you want to verify hexagonal architecture, register the rule explicitly:
 
 ```java
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
@@ -303,76 +303,76 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(Application.class).verify(options);
 ```
 
-Ví dụ này giữ các verification mặc định, bao gồm DDD rules nếu có trên classpath, rồi thêm quy tắc hexagonal ở chế độ strict. Tùy phiên bản jMolecules, API cũng cung cấp các lựa chọn để kiểm tra layered hoặc onion architecture.
+This example keeps the default verifications, including DDD rules if present on the classpath, and then adds the hexagonal rule in strict mode. Depending on the jMolecules version, the API also provides options for checking layered or onion architecture.
 
-Hãy phân biệt hai cách cấu hình:
+Distinguish between the two configuration methods:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| `VerificationOptions.defaults()` | Tạo cấu hình mặc định và bao gồm jMolecules verification nếu thư viện có trên classpath |
-| `andAdditionalVerifications(rule)` | Thêm quy tắc mới bên cạnh các quy tắc mặc định |
-| `withAdditionalVerifications(rule)` | Định nghĩa tập quy tắc bổ sung thay thế, vô hiệu hóa tập mặc định |
-| `withoutAdditionalVerifications()` | Tắt các verification bổ sung được đăng ký mặc định |
+| `VerificationOptions.defaults()` | Creates the default configuration and includes jMolecules verifications if the library is on the classpath |
+| `andAdditionalVerifications(rule)` | Adds new rules alongside the default rules |
+| `withAdditionalVerifications(rule)` | Defines a replacement set of additional verifications, disabling the default set |
+| `withoutAdditionalVerifications()` | Disables additional verifications registered by default |
 
-Nếu dùng `withAdditionalVerifications()` hoặc `withoutAdditionalVerifications()` mà không chủ ý, nhóm có thể vô tình bỏ các DDD rules tự động. Khi muốn giữ mặc định và bổ sung rule mới, ưu tiên `andAdditionalVerifications()`.
+If you unintentionally use `withAdditionalVerifications()` or `withoutAdditionalVerifications()`, the team may accidentally drop the automatic DDD rules. When you want to keep defaults and add new rules, prefer `andAdditionalVerifications()`.
 
-## Đọc và xử lý vi phạm DDD
+## Reading and handling DDD violations
 
-Thông báo vi phạm cần được đọc cùng với building block mà nhóm đã khai báo. Ví dụ:
+Violation messages should be read alongside the building blocks the team has declared. For example:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Aggregate root thiếu identity | Chưa đánh dấu field hoặc method định danh | Khai báo `@Identity` hoặc cung cấp ID qua type-based model |
-| Entity không xác định aggregate sở hữu | Thiếu quan hệ ownership hoặc khai báo sai generic type | Xác định aggregate root thực sự sở hữu entity |
-| Aggregate tham chiếu trực tiếp aggregate khác | Object graph vượt qua consistency boundary | Dùng identifier hoặc `Association` |
-| Value object chứa entity/aggregate | Value object phụ thuộc vào object có identity | Tách giá trị cần thiết và đặt association ở aggregate phù hợp |
-| Lỗi xuất hiện sau khi thêm dependency | DDD verification được kích hoạt theo classpath | Đọc violation và quyết định sửa model hay điều chỉnh phạm vi dependency có chủ đích |
+| Aggregate root missing identity | Identifying field or method not annotated | Declare `@Identity` or provide ID via the type-based model |
+| Entity does not specify owning aggregate | Missing ownership relationship or incorrect generic type declaration | Identify the aggregate root that truly owns the entity |
+| Aggregate directly references another aggregate | Object graph crosses a consistency boundary | Use an identifier or `Association` |
+| Value object contains an entity/aggregate | Value object depends on an object with identity | Extract only needed values and place the association in the appropriate aggregate |
+| Errors appear after adding dependencies | DDD verification was activated via classpath | Read the violation and decide whether to fix the model or intentionally adjust dependency scope |
 
-Không nên xóa dependency ArchUnit chỉ để test xanh nếu dự án chủ động muốn thực thi DDD. Nếu nhóm chưa sẵn sàng áp dụng DDD rules cho toàn bộ codebase, hãy xác định phạm vi mô hình được kiểm tra hoặc có kế hoạch chuyển đổi rõ ràng. Việc bỏ integration sẽ làm mất hàng rào DDD cho tất cả phần mã nằm trong phạm vi scan.
+Do not remove the ArchUnit dependency just to make tests pass if the project intentionally wants to enforce DDD. If the team is not ready to apply DDD rules to the entire codebase, define the scope of the model being checked or establish a clear migration plan. Removing the integration drops the DDD guardrails for all code within the scan scope.
 
-## Những lỗi cấu hình thường gặp
+## Common configuration mistakes
 
-| Lỗi | Kết quả | Cách xử lý |
+| Mistake | Result | How to Fix |
 |---|---|---|
-| Chỉ thêm `spring-modulith-core` | jMolecules optional dependencies có thể không được đưa vào ứng dụng | Khai báo trực tiếp artifact cần dùng |
-| Có `jmolecules-ddd` nhưng thiếu `jmolecules-archunit` | Có thể dùng annotation nhưng không tự chạy ArchUnit DDD rules | Thêm `jmolecules-archunit` vào test runtime classpath |
-| Có ArchUnit integration nhưng thiếu DDD vocabulary | Thiếu annotation/interface hoặc có thể gặp lỗi class khi khởi tạo rules | Thêm `jmolecules-ddd` và quản lý phiên bản tương thích |
-| Chỉ chạy test compile | Không thực thi `ApplicationModules.verify()` | Đặt verification trong test được CI chạy |
-| Dùng `withAdditionalVerifications()` khi muốn bổ sung | Tập rule mặc định có thể bị thay thế | Dùng `andAdditionalVerifications()` |
-| Nghĩ layering/onion/hexagonal tự chạy cùng DDD | Các quy tắc đó có thể chưa được đăng ký | Tạo `ArchRule` và thêm bằng `VerificationOptions` |
+| Only adding `spring-modulith-core` | Optional jMolecules dependencies may not be pulled into the application | Explicitly declare the required artifacts |
+| Having `jmolecules-ddd` without `jmolecules-archunit` | Annotations can be used, but ArchUnit DDD rules do not run automatically | Add `jmolecules-archunit` to the test runtime classpath |
+| Having ArchUnit integration without DDD vocabulary | Missing annotations/interfaces or potential class errors when initializing rules | Add `jmolecules-ddd` and manage compatible versions |
+| Only running test compilation | Does not execute `ApplicationModules.verify()` | Place verification in a test executed by CI |
+| Using `withAdditionalVerifications()` when intending to append | The default rule set may be replaced | Use `andAdditionalVerifications()` |
+| Assuming layering/onion/hexagonal run automatically with DDD | Those rules may not be registered | Create the `ArchRule` and add it with `VerificationOptions` |
 
-## Quy trình đưa DDD rules vào CI
+## Workflow for integrating DDD rules into CI
 
-1. Chọn cách biểu diễn DDD: annotation-based hoặc type-based, phù hợp với cấu trúc domain hiện có.
-2. Thêm `jmolecules-ddd` vào compile classpath nếu production source sử dụng vocabulary này.
-3. Thêm `jmolecules-archunit` vào test runtime classpath và quản lý phiên bản bằng BOM tương thích.
-4. Viết test `ApplicationModules.of(Application.class).verify()` để kiểm tra cả module boundaries và DDD rules mặc định.
-5. Đọc thông báo vi phạm và sửa identity, aggregate ownership, association hoặc value object theo đúng mô hình nghiệp vụ.
-6. Nếu cần layering, onion hoặc hexagonal verification, đăng ký riêng bằng `VerificationOptions`.
-7. Đưa test vào task verification bắt buộc của CI để thay đổi vi phạm làm pull request thất bại.
-8. Khi cập nhật phiên bản Spring Modulith hoặc jMolecules, chạy lại test và xem xét các thay đổi trong rule set.
+1. Choose the DDD representation: annotation-based or type-based, fitting the existing domain structure.
+2. Add `jmolecules-ddd` to the compile classpath if production sources use this vocabulary.
+3. Add `jmolecules-archunit` to the test runtime classpath and manage versions with a compatible BOM.
+4. Write an `ApplicationModules.of(Application.class).verify()` test to check both module boundaries and default DDD rules.
+5. Read violation messages and fix identity, aggregate ownership, associations, or value objects according to the business model.
+6. If layering, onion, or hexagonal verification is needed, register it explicitly with `VerificationOptions`.
+7. Include the test in mandatory CI verification tasks so violating changes fail pull requests.
+8. When upgrading Spring Modulith or jMolecules versions, re-run tests and review changes in the rule set.
 
-## Bài tập tự đánh giá
+## Self-assessment exercise
 
-Một ứng dụng có hai aggregate `Order` và `Customer`. `Order` được đánh dấu `@AggregateRoot` nhưng không có field hoặc method identity được đánh dấu. Nó giữ trực tiếp một object `Customer`. Ngoài ra, `ShippingAddress` được đánh dấu `@ValueObject` nhưng lại chứa một field `Customer`.
+An application has two aggregates, `Order` and `Customer`. `Order` is annotated with `@AggregateRoot` but has no annotated identity field or method. It holds a `Customer` object directly. In addition, `ShippingAddress` is annotated with `@ValueObject` yet contains a `Customer` field.
 
-Sau khi nhóm thêm `jmolecules-archunit` và `jmolecules-ddd`, test `ApplicationModules.of(Application.class).verify()` bắt đầu thất bại.
+After the team adds `jmolecules-archunit` and `jmolecules-ddd`, the `ApplicationModules.of(Application.class).verify()` test starts failing.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao cùng một test module lại bắt đầu phát hiện lỗi DDD sau khi dependency được thêm?
-2. `Order` cần khai báo identity như thế nào?
-3. Vì sao giữ trực tiếp `Customer` trong `Order` vượt qua ranh giới aggregate?
-4. Vì sao `ShippingAddress` không nên chứa object `Customer`?
-5. Nếu nhóm muốn kiểm tra thêm hexagonal architecture, cần thay đổi `VerificationOptions` ra sao?
+1. Why did the same module test start detecting DDD errors after the dependencies were added?
+2. How should `Order` declare its identity?
+3. Why does holding `Customer` directly inside `Order` cross the aggregate boundary?
+4. Why should `ShippingAddress` not contain a `Customer` object?
+5. If the team also wants to check hexagonal architecture, how should `VerificationOptions` be changed?
 
-Một hướng sửa là khai báo `OrderId` làm identity của `Order`, thay tham chiếu trực tiếp `Customer` bằng `CustomerId` hoặc `Association<Customer, CustomerId>`, và giữ `ShippingAddress` chỉ chứa các giá trị địa chỉ. Khi cần hexagonal verification, tạo rule bằng `JMoleculesArchitectureRules.ensureHexagonal(VerificationDepth.STRICT)` rồi thêm nó bằng `andAdditionalVerifications()` để giữ nguyên các DDD rules mặc định.
+One solution is to declare `OrderId` as the identity of `Order`, replace the direct `Customer` reference with `CustomerId` or `Association<Customer, CustomerId>`, and keep `ShippingAddress` containing only address values. When hexagonal verification is needed, create the rule with `JMoleculesArchitectureRules.ensureHexagonal(VerificationDepth.STRICT)` and add it using `andAdditionalVerifications()` to preserve the default DDD rules.
 
-## Kết luận
+## Conclusion
 
-Spring Modulith tự động bổ sung DDD verification khi jMolecules ArchUnit và vocabulary DDD cần thiết có trên classpath. Các quy tắc giúp kiểm tra identity, quyền sở hữu entity, tham chiếu giữa aggregate và tính độc lập của value object. Những quy tắc layered, onion hoặc hexagonal cần được đăng ký riêng khi dự án muốn áp dụng. Hãy quản lý dependency rõ ràng, dùng `VerificationOptions` đúng ý định và chạy `ApplicationModules.verify()` trong CI để giữ cả module boundary lẫn domain model nhất quán.
+Spring Modulith automatically adds DDD verification when jMolecules ArchUnit and the required DDD vocabulary are on the classpath. The rules help verify identity, entity ownership, cross-aggregate references, and value object independence. Layered, onion, or hexagonal rules must be registered explicitly when a project wants to enforce them. Manage dependencies clearly, use `VerificationOptions` as intended, and run `ApplicationModules.verify()` in CI to keep both module boundaries and the domain model consistent.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith API — `VerificationOptions`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html)

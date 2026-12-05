@@ -1,20 +1,20 @@
-# Relation related trong Spring HATEOAS
+# Relation related in Spring HATEOAS
 
-Một representation hypermedia có thể cung cấp nhiều link tới các tài nguyên liên quan. Khi quan hệ có vai trò cụ thể, API nên dùng relation diễn đạt rõ vai trò đó, chẳng hạn `customer`, `items` hoặc `invoice`. Nhưng đôi khi tài nguyên đích có liên quan tới tài nguyên hiện tại mà không có một relation chuyên biệt phù hợp. IANA link relation `related` được dùng cho trường hợp tổng quát này.
+A hypermedia representation can provide multiple links to related resources. When a relationship has a specific role, the API should use a relation that clearly expresses that role, such as `customer`, `items`, or `invoice`. However, sometimes a target resource is related to the current resource without having a suitable specialized relation. The IANA link relation `related` is used for this general case.
 
-Spring HATEOAS cung cấp `IanaLinkRelations.RELATED` để tạo link theo relation đã đăng ký. Relation này cho client biết link đích trỏ tới một tài nguyên có liên quan tới ngữ cảnh hiện tại. Nó không tự xác định loại association, chiều quan hệ, HTTP method hay quy tắc nghiệp vụ. Bài học này giải thích semantics của `related`, cách tạo link trong Spring HATEOAS, cách phân biệt nó với relation chuyên biệt và cách kiểm thử representation HAL.
+Spring HATEOAS provides `IanaLinkRelations.RELATED` to create links using the registered relation. This relation tells the client that the target link points to a resource related to the current context. It does not by itself specify the association type, relationship direction, HTTP method, or business rules. This lesson explains the semantics of `related`, how to create links in Spring HATEOAS, how to distinguish it from specialized relations, and how to test HAL representations.
 
-## 1. IANA link relation related là gì?
+## 1. What is the IANA link relation related?
 
-IANA đăng ký các link relation dùng chung trên Web. Relation `related` có mô tả ngắn: “Identifies a related resource.” Nó được đăng ký với tham chiếu RFC 4287 (Atom Syndication Format).
+IANA registers common link relations used across the Web. The `related` relation has the short description: “Identifies a related resource.” It is registered with reference to RFC 4287 (Atom Syndication Format).
 
-Trong một link, có thể hình dung:
+In a link, you can think of it as:
 
-- Context là tài nguyên đang chứa link.
-- Target là tài nguyên được trỏ tới bởi `href`.
-- Relation `related` mô tả mối quan hệ tổng quát giữa target và context.
+- Context is the resource containing the link.
+- Target is the resource pointed to by `href`.
+- The `related` relation describes a general relationship between the target and the context.
 
-Ví dụ, representation của một đơn hàng có thể liên kết tới một trang thông tin hỗ trợ liên quan:
+For example, an order representation may link to a related support information page:
 
 ```json
 {
@@ -26,67 +26,67 @@ Ví dụ, representation của một đơn hàng có thể liên kết tới m�
     },
     "related": {
       "href": "/support/orders/pending-delivery",
-      "title": "Thông tin hỗ trợ về đơn hàng đang chờ giao"
+      "title": "Support information for pending delivery orders"
     }
   }
 }
 ```
 
-Ở đây, link `related` chỉ ra tài nguyên hỗ trợ có liên quan đến đơn hàng. Client có thể theo URI đó nếu cần thông tin bổ sung. Relation không nói rằng tài nguyên hỗ trợ là cha, con, collection hay một bản thay thế của đơn hàng.
+Here, the `related` link points to a support resource related to the order. The client can follow that URI if it needs additional information. The relation does not say that the support resource is a parent, child, collection, or alternative version of the order.
 
-## 2. Ý nghĩa của related và những điều nó không khẳng định
+## 2. Meaning of related and what it does not assert
 
-`related` là relation rộng. Nó hữu ích khi server biết tài nguyên đích có liên quan, nhưng mối quan hệ không thuộc một loại đã đăng ký hoặc một relation nghiệp vụ cụ thể mà API muốn công bố.
+`related` is a broad relation. It is useful when the server knows the target resource is related, but the relationship does not fit a registered type or a specific business relation that the API wishes to advertise.
 
-Relation này **không tự khẳng định**:
+This relation **does not by itself assert** that:
 
-- Tài nguyên đích là cha hoặc con của tài nguyên hiện tại.
-- Tài nguyên đích là collection hay một item.
-- Tài nguyên đích là bản thay thế, bản mô tả hoặc bản xem trước.
-- Link tương ứng với thao tác GET, POST, PUT hay DELETE.
-- Client có quyền truy cập tài nguyên đích.
-- Tài nguyên đích phải được nhúng vào response hiện tại.
+- The target resource is a parent or child of the current resource.
+- The target resource is a collection or an item.
+- The target resource is an alternative, description, or preview.
+- The link corresponds to a GET, POST, PUT, or DELETE operation.
+- The client has permission to access the target resource.
+- The target resource should be embedded in the current response.
 
-Client chỉ có thể suy ra rằng target có liên quan tới context. Nếu client cần phân biệt chính xác loại quan hệ để thực hiện logic, server nên công bố relation chuyên biệt hơn hoặc cung cấp metadata bổ sung.
+The client can only infer that the target is related to the context. If the client needs to distinguish the exact type of relationship to drive logic, the server should advertise a more specific relation or provide additional metadata.
 
-## 3. Khi nào nên dùng related?
+## 3. When should related be used?
 
-Chọn `related` khi quan hệ có thật và có ích cho việc điều hướng, nhưng không có một relation chuyên biệt phù hợp hơn.
+Choose `related` when a relationship is real and helpful for navigation, yet no more specific relation fits better.
 
-Một số tình huống có thể dùng:
+Some situations where it can be used:
 
-| Context | Target | Vì sao related phù hợp |
+| Context | Target | Why related fits |
 | --- | --- | --- |
-| Đơn hàng | Trang hướng dẫn xử lý đơn hàng bị chậm | Tài liệu hỗ trợ có liên quan nhưng không phải chính sách, hóa đơn hay tài nguyên cha/con. |
-| Hồ sơ nhân viên | Trang thông tin về chương trình phúc lợi liên quan | Trang đó có liên quan đến hồ sơ nhưng không phải một phần của hồ sơ. |
-| Báo cáo | Tài nguyên giải thích dữ liệu nguồn | Có liên hệ ngữ cảnh nhưng không nhất thiết là tài liệu mô tả chính thức. |
-| Sản phẩm | Một tài nguyên nội dung bổ trợ | Có liên quan tới sản phẩm nhưng không phải biến thể hoặc tài nguyên thay thế. |
+| Order | Guide page for handling delayed orders | Support documentation is related, but is not a policy, invoice, or parent/child resource. |
+| Employee profile | Information page on related benefit programs | That page relates to the profile, yet is not part of the profile itself. |
+| Report | Resource explaining the source data | Contextually connected, though not necessarily a formal descriptive specification. |
+| Product | Supplementary content resource | Related to the product, yet not a variant or alternative resource. |
 
-Hãy đặt câu hỏi: “Nếu client chỉ đọc relation, nó có cần biết chính xác loại association để hoạt động không?” Nếu câu trả lời là có, `related` có thể quá chung. Nếu client chỉ cần biết có một tài nguyên liên quan để tùy chọn khám phá, `related` có thể phù hợp.
+Ask yourself: “If the client only reads the relation, does it need to know the exact association type to function?” If yes, `related` may be too generic. If the client only needs to know a related resource exists for optional discovery, `related` may be appropriate.
 
-## 4. Khi nào nên dùng relation chuyên biệt thay cho related?
+## 4. When should a specialized relation be used instead of related?
 
-Không dùng `related` như một nhãn mặc định cho mọi link không phải `self`. Relation chuyên biệt giúp client hiểu rõ vai trò của target.
+Do not use `related` as a catch-all label for every non-`self` link. Specialized relations help clients clearly understand the role of the target.
 
-| Ý nghĩa thực tế | Relation nên xem xét | Không nên dùng related khi… |
+| Actual meaning | Relation to consider | Do not use related when… |
 | --- | --- | --- |
-| Chính tài nguyên hiện tại | `self` | Target chính là context. |
-| Tài nguyên khách hàng của đơn hàng | `customer` (extension relation của API) | Client cần biết target là khách hàng. |
-| Collection các dòng hàng | `items` (extension relation của API) | Client cần biết target là collection dòng hàng. |
-| Tài nguyên cha trong hệ phân cấp | `up` | Quan hệ cha đã được xác định. |
-| Tài nguyên mô tả context | `describedby` | Target cung cấp mô tả cho context. |
-| Tài nguyên là chủ đề của context | `about` | Context đang nói về target. |
-| Bản thay thế của context | `alternate` | Target là representation hoặc tài nguyên thay thế. |
-| Tài nguyên đính kèm, có thể lớn | `enclosure` | Target là tài nguyên đính kèm cần xử lý đặc biệt. |
-| Tài nguyên xem trước context | `preview` | Target là bản xem trước. |
+| The current resource itself | `self` | The target is the context itself. |
+| The order's customer resource | `customer` (API extension relation) | Clients need to know the target is the customer. |
+| Collection of line items | `items` (API extension relation) | Clients need to know the target is the line-item collection. |
+| Parent resource in a hierarchy | `up` | A parent relationship is already defined. |
+| Resource describing the context | `describedby` | The target provides a description of the context. |
+| Resource that is the subject of the context | `about` | The context is about the target. |
+| Alternative version of the context | `alternate` | The target is an alternative representation or resource. |
+| Attached, potentially large resource | `enclosure` | The target is an enclosed resource needing special handling. |
+| Preview resource for the context | `preview` | The target is a preview. |
 
-Ví dụ, nếu đơn hàng có khách hàng sở hữu, dùng relation `customer` sẽ rõ hơn `related`. Nếu một tài liệu có trang hướng dẫn bổ sung nhưng không có khái niệm quan hệ cụ thể hơn, `related` có thể diễn đạt vừa đủ.
+For example, if an order belongs to a customer, using the `customer` relation is clearer than `related`. If a document has a supplementary help page with no more specific relationship concept, `related` can express it sufficiently.
 
-## 5. Dùng IanaLinkRelations.RELATED trong Spring HATEOAS
+## 5. Using IanaLinkRelations.RELATED in Spring HATEOAS
 
-Spring HATEOAS biểu diễn relation bằng `LinkRelation`. Các relation IANA được cung cấp dưới dạng hằng trong `IanaLinkRelations`. Với `related`, dùng `IanaLinkRelations.RELATED` thay vì tự gõ chuỗi trong nhiều nơi.
+Spring HATEOAS represents relations with `LinkRelation`. IANA relations are provided as constants in `IanaLinkRelations`. For `related`, use `IanaLinkRelations.RELATED` instead of typing the string in multiple places.
 
-Ví dụ tạo link tới tài nguyên hỗ trợ liên quan:
+Example creating a link to a related support resource:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -98,16 +98,16 @@ import org.springframework.hateoas.Link;
 Link relatedLink = linkTo(methodOn(SupportController.class)
         .orderHelp(order.getId()))
         .withRel(IanaLinkRelations.RELATED)
-        .withTitle("Hướng dẫn hỗ trợ đơn hàng");
+        .withTitle("Order support guide");
 ```
 
-`methodOn(...)` tham chiếu method controller để Spring HATEOAS dựng URI từ mapping và tham số. Nó không thực thi endpoint `orderHelp(...)`. `withRel(IanaLinkRelations.RELATED)` gắn relation chuẩn IANA; `withTitle(...)` bổ sung nhãn dễ đọc cho link.
+`methodOn(...)` references the controller method so Spring HATEOAS can build the URI from the mapping and arguments. It does not execute the `orderHelp(...)` endpoint. `withRel(IanaLinkRelations.RELATED)` attaches the standard IANA relation; `withTitle(...)` adds a human-readable label for the link.
 
-`IanaLinkRelations.RELATED` có kiểu `LinkRelation`. Nếu cần chuỗi tương ứng, Spring HATEOAS cũng cung cấp `IanaLinkRelations.RELATED_VALUE`, có giá trị `related`. Trong code tạo link, ưu tiên dùng hằng `LinkRelation` để tránh sai chính tả và giữ kiểu nhất quán.
+`IanaLinkRelations.RELATED` has type `LinkRelation`. If the corresponding string is needed, Spring HATEOAS also provides `IanaLinkRelations.RELATED_VALUE`, which has the value `related`. When creating links in code, prefer the `LinkRelation` constant to avoid typos and preserve type consistency.
 
-## 6. Gắn related link vào RepresentationModel hoặc EntityModel
+## 6. Attaching a related link to RepresentationModel or EntityModel
 
-Một assembler có thể tạo model tài nguyên, thêm self link và thêm link related:
+An assembler can create a resource model, add the `self` link, and add the `related` link:
 
 ```java
 @Component
@@ -126,20 +126,20 @@ class OrderModelAssembler {
         Link related = linkTo(methodOn(SupportController.class)
                 .orderHelp(order.getId()))
                 .withRel(IanaLinkRelations.RELATED)
-                .withTitle("Thông tin hỗ trợ liên quan");
+                .withTitle("Related support information");
 
         return EntityModel.of(view, self, related);
     }
 }
 ```
 
-Trong ví dụ, `self` nhận diện representation đơn hàng; `related` dẫn tới tài nguyên hỗ trợ. Hai link có semantics khác nhau dù cùng xuất hiện trong `_links`.
+In this example, `self` identifies the order representation; `related` leads to the support resource. The two links have distinct semantics even though both appear in `_links`.
 
-Nếu model đã được tạo, có thể bổ sung link bằng `model.add(relatedLink)`. Cách này phù hợp khi assembler hoặc processor có thêm ngữ cảnh để quyết định có công bố link hay không.
+If the model has already been created, links can be added with `model.add(relatedLink)`. This works well when an assembler or processor has extra context to decide whether to advertise the link.
 
-## 7. Related trong HAL JSON
+## 7. Related in HAL JSON
 
-Với HAL JSON, link relation trở thành tên thuộc tính trong `_links`. Một response đơn giản có thể như sau:
+In HAL JSON, the link relation becomes a property name inside `_links`. A simple response can look like this:
 
 ```json
 {
@@ -151,19 +151,19 @@ Với HAL JSON, link relation trở thành tên thuộc tính trong `_links`. M�
     },
     "related": {
       "href": "/support/orders/order-42",
-      "title": "Thông tin hỗ trợ liên quan"
+      "title": "Related support information"
     }
   }
 }
 ```
 
-`href` là URI client theo khi muốn khám phá tài nguyên liên quan. `title` là nhãn tùy chọn; nó giúp con người hiểu link nhưng không thay thế semantics của relation. Nếu client cần logic máy dựa trên loại tài nguyên đích, hãy dùng relation rõ nghĩa thay vì dựa vào `title`.
+`href` is the URI the client follows when it wants to discover the related resource. `title` is an optional label; it helps humans understand the link without replacing the relation's semantics. If a client needs machine logic based on the target resource type, use an explicit relation instead of relying on `title`.
 
-HAL có thể biểu diễn một link dưới dạng object và nhiều link cùng relation dưới dạng mảng. Do đó client cần chấp nhận cả hai hình dạng khi một relation có thể xuất hiện nhiều lần.
+HAL can represent a single link as an object and multiple links with the same relation as an array. Clients should therefore accept both shapes when a relation may appear multiple times.
 
-## 8. Một context có thể có nhiều link related
+## 8. A context can have multiple related links
 
-Một tài nguyên có thể liên quan tới nhiều tài nguyên khác nhau. Ví dụ một đơn hàng có thể liên kết tới hướng dẫn giao hàng, chính sách đổi trả và trang hỗ trợ thanh toán. Nếu API không cần phân biệt các loại đó bằng relation riêng, có thể công bố nhiều link cùng relation `related`.
+A resource can relate to several different resources. For example, an order might link to a delivery guide, a return policy, and a payment support page. If the API does not need to distinguish those types with separate relations, it can advertise multiple links sharing the `related` relation.
 
 ```java
 EntityModel<OrderView> model = EntityModel.of(view, selfLink);
@@ -172,19 +172,19 @@ model.add(
         linkTo(methodOn(SupportController.class)
                 .deliveryHelp(order.getId()))
                 .withRel(IanaLinkRelations.RELATED)
-                .withTitle("Hướng dẫn giao hàng"),
+                .withTitle("Delivery guide"),
         linkTo(methodOn(SupportController.class)
                 .returnPolicy(order.getId()))
                 .withRel(IanaLinkRelations.RELATED)
-                .withTitle("Chính sách đổi trả"),
+                .withTitle("Return policy"),
         linkTo(methodOn(SupportController.class)
                 .paymentHelp(order.getId()))
                 .withRel(IanaLinkRelations.RELATED)
-                .withTitle("Hỗ trợ thanh toán")
+                .withTitle("Payment support")
 );
 ```
 
-HAL response có thể biểu diễn nhiều link như một mảng:
+A HAL response can represent multiple links as an array:
 
 ```json
 {
@@ -192,72 +192,72 @@ HAL response có thể biểu diễn nhiều link như một mảng:
     "related": [
       {
         "href": "/support/orders/order-42/delivery",
-        "title": "Hướng dẫn giao hàng"
+        "title": "Delivery guide"
       },
       {
         "href": "/support/orders/order-42/returns",
-        "title": "Chính sách đổi trả"
+        "title": "Return policy"
       },
       {
         "href": "/support/orders/order-42/payment",
-        "title": "Hỗ trợ thanh toán"
+        "title": "Payment support"
       }
     ]
   }
 }
 ```
 
-Nếu client cần chọn một link dựa trên vai trò cụ thể, nhiều link cùng relation `related` có thể không đủ thông tin. Khi đó nên dùng relation chuyên biệt như `delivery-help`, `return-policy` hoặc `payment-help` theo quy ước extension relation của API. Có thể tiếp tục dùng `title` để hiển thị nhãn thân thiện.
+If the client needs to pick a link based on a specific role, multiple links sharing the `related` relation may not provide enough information. In that case, use specialized relations such as `delivery-help`, `return-policy`, or `payment-help` following the API's extension relation convention. You can continue using `title` to display user-friendly labels.
 
-## 9. Related link không phải embedded resource
+## 9. A related link is not an embedded resource
 
-Link và embedded resource có cách sử dụng khác nhau:
+Links and embedded resources serve different purposes:
 
-| Cách biểu diễn | Vị trí trong HAL | Ý nghĩa |
+| Representation | Location in HAL | Meaning |
 | --- | --- | --- |
-| Related link | `_links.related` | Công bố URI của tài nguyên có liên quan. |
-| Embedded resource | `_embedded` | Đưa representation của tài nguyên con vào response hiện tại. |
+| Related link | `_links.related` | Advertises the URI of a related resource. |
+| Embedded resource | `_embedded` | Includes the representation of a child/related resource in the current response. |
 
-Ví dụ, `related` có thể dẫn tới trang hỗ trợ nhưng không đưa nội dung trang hỗ trợ vào response đơn hàng. Client chỉ tải tài nguyên đó khi cần.
+For example, `related` can point to a support page without including the support page's content in the order response. The client only fetches that resource when needed.
 
-Không nhúng tài nguyên chỉ vì nó có relation `related`. Việc embedding cần được quyết định theo nhu cầu client, kích thước dữ liệu, cache và ranh giới representation. Ngược lại, nếu một tài nguyên được nhúng, API vẫn có thể cung cấp link để client truy cập trực tiếp tài nguyên đó.
+Do not embed a resource merely because it has the `related` relation. Embedding decisions should be based on client needs, payload size, caching, and representation boundaries. Conversely, if a resource is embedded, the API can still provide a link so clients can access that resource directly.
 
-## 10. Related không mô tả HTTP method hay affordance
+## 10. Related does not describe an HTTP method or affordance
 
-Relation cho biết mối quan hệ giữa link target và context. Nó không tự cho biết client phải gửi GET, POST, PATCH hay DELETE. Với link `related`, client thường theo URI để lấy tài nguyên, nhưng semantics của relation không đảm bảo method hoặc payload cụ thể.
+A relation states the relationship between the link target and the context. It does not tell the client whether to send GET, POST, PATCH, or DELETE. With a `related` link, clients typically follow the URI to retrieve the resource, yet the relation's semantics do not guarantee a specific method or payload.
 
-Nếu link đại diện cho một hành động có thể thực hiện, hãy xem xét affordance của Spring HATEOAS để mô tả method, target và input metadata. Relation có thể là một tên hành động phù hợp với hợp đồng API, hoặc dùng relation chuẩn như `edit` khi đúng semantics. Không nên dùng `related` như cách thay thế chung cho mọi action link.
+If a link represents an actionable operation, consider Spring HATEOAS affordances to describe the method, target, and input metadata. The relation can be an action name matching the API contract, or a standard relation like `edit` when the semantics fit. Do not use `related` as a generic substitute for action links.
 
-Ví dụ, tài nguyên đơn hàng có thể có link `related` tới hướng dẫn hỗ trợ và một affordance `cancel` mô tả thao tác hủy. Hai mục đích khác nhau nên không nên gộp vào cùng một relation.
+For example, an order resource may have a `related` link to a support guide and a `cancel` affordance describing the cancellation operation. The two serve different purposes and should not be collapsed into the same relation.
 
-## 11. Kết hợp related với các thuộc tính khác của Link
+## 11. Combining related with other Link attributes
 
-Spring HATEOAS `Link` hỗ trợ thêm thuộc tính theo Web Linking, tùy nhu cầu của API:
+Spring HATEOAS `Link` supports additional Web Linking attributes depending on the API's needs:
 
 ```java
 Link related = linkTo(methodOn(SupportController.class)
         .orderHelp(order.getId()))
         .withRel(IanaLinkRelations.RELATED)
-        .withTitle("Hướng dẫn xử lý đơn hàng")
+        .withTitle("Order handling guide")
         .withType(MediaType.TEXT_HTML_VALUE);
 ```
 
-Một số thuộc tính có thể hữu ích:
+Some attributes that may be useful:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `title` | Nhãn mô tả link cho người dùng. |
-| `type` | Gợi ý media type của representation tại target. |
-| `hreflang` | Gợi ý ngôn ngữ của tài nguyên đích. |
-| `name` | Phân biệt các link cùng relation trong một số định dạng/ứng dụng. |
-| `deprecation` | URI cung cấp thông tin về việc relation/link bị deprecated. |
-| `profile` | Tham chiếu profile mô tả semantics của representation đích. |
+| `title` | Human-readable label describing the link. |
+| `type` | Hint for the media type of the representation at the target. |
+| `hreflang` | Hint for the language of the target resource. |
+| `name` | Distinguishes links sharing a relation in certain formats/applications. |
+| `deprecation` | URI providing information about the relation/link being deprecated. |
+| `profile` | Reference to a profile describing the semantics of the target representation. |
 
-Các thuộc tính này bổ sung thông tin cho link; chúng không thay đổi định nghĩa của IANA relation `related`. Ví dụ `title` không biến `related` thành `customer`, và `type` không bảo đảm server sẽ luôn trả media type đó.
+These attributes add metadata to the link; they do not change the definition of the IANA `related` relation. For example, `title` does not turn `related` into `customer`, and `type` does not guarantee the server will always return that media type.
 
-## 12. Dùng related có điều kiện theo trạng thái hoặc dữ liệu
+## 12. Conditionally using related based on state or data
 
-Không phải tài nguyên nào cũng có cùng các liên kết liên quan. Có thể chỉ công bố link khi target tồn tại hoặc khi nó hữu ích với trạng thái hiện tại.
+Not every resource has the same related links. You can advertise a link only when the target exists or when it is helpful for the current state.
 
 ```java
 EntityModel<OrderView> model = EntityModel.of(view, selfLink);
@@ -266,17 +266,17 @@ if (order.getSupportCaseId() != null) {
     model.add(linkTo(methodOn(SupportCaseController.class)
             .one(order.getSupportCaseId()))
             .withRel(IanaLinkRelations.RELATED)
-            .withTitle("Vụ hỗ trợ liên quan"));
+            .withTitle("Related support case"));
 }
 ```
 
-Nếu không có vụ hỗ trợ, không tạo link tới một URI giả. Nếu link phụ thuộc quyền của người dùng, hãy quyết định công bố theo policy phù hợp. Tuy nhiên, endpoint đích vẫn phải tự xác thực và phân quyền khi request tới; việc link xuất hiện không cấp quyền truy cập.
+If there is no support case, do not generate a link to a fake URI. If a link depends on user permissions, decide whether to advertise it according to an appropriate policy. However, the target endpoint must still authenticate and authorize incoming requests on its own; exposing a link does not grant access permission.
 
-Khi nhiều loại tài nguyên khác nhau cùng được công bố bằng `related`, client cần có cách phân biệt nếu quy trình yêu cầu. Có thể dùng relation chuyên biệt, `name`, `title` hoặc metadata tài nguyên, tùy mức độ tự động hóa mà client cần.
+When multiple distinct resource types are advertised using `related`, clients need a way to differentiate them if the workflow requires it. You can use specialized relations, `name`, `title`, or resource metadata depending on the level of automation the client needs.
 
-## 13. Kiểm tra related link trong model bằng Java
+## 13. Checking related links in the model with Java
 
-Spring HATEOAS cho phép truy vấn link theo relation:
+Spring HATEOAS allows querying links by relation:
 
 ```java
 assertThat(model.hasLink(IanaLinkRelations.RELATED)).isTrue();
@@ -285,13 +285,13 @@ List<Link> relatedLinks = model.getLinks(IanaLinkRelations.RELATED);
 assertThat(relatedLinks).hasSize(2);
 ```
 
-`getLinks(...)` trả về tất cả link mang relation được chỉ định. Điều này hữu ích khi một model có nhiều link `related`. Nếu chỉ cần một link, có thể dùng `getLink(...)` để nhận `Optional<Link>`; không nên giả định relation chỉ xuất hiện một lần nếu hợp đồng cho phép nhiều target.
+`getLinks(...)` returns all links carrying the specified relation. This is useful when a model has multiple `related` links. If only a single link is expected, `getLink(...)` can be used to obtain an `Optional<Link>`; do not assume a relation appears only once if the contract allows multiple targets.
 
-Kiểm thử nên xác nhận cả `href` lẫn relation. Một link có thể có relation đúng nhưng URI sai, hoặc URI đúng nhưng relation bị đặt nhầm thành `self` hay `customer`.
+Tests should verify both `href` and the relation. A link might have the right relation with the wrong URI, or the right URI with the relation mistakenly set to `self` or `customer`.
 
-## 14. Kiểm thử related trong HAL bằng MockMvc
+## 14. Testing related in HAL with MockMvc
 
-Một integration test có thể xác nhận relation và URI được serialize đúng:
+An integration test can verify that the relation and URI serialize properly:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -303,54 +303,54 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(endsWith("/support/orders/" + orderId)));
 ```
 
-Nếu response có nhiều link `related`, kiểm tra từng phần tử trong mảng hoặc parse JSON thành `JsonNode` rồi duyệt `related`. Không viết test phụ thuộc thứ tự mảng nếu API không cam kết thứ tự các link.
+If the response has multiple `related` links, assert each element in the array or parse the JSON into a `JsonNode` and iterate through `related`. Do not write tests that depend on array ordering unless the API guarantees link order.
 
-Các trường hợp nên kiểm thử:
+Cases that should be tested:
 
-- Model có một link related.
-- Model có nhiều link cùng relation.
-- Target liên quan không tồn tại nên link không được thêm.
-- Link chỉ được công bố khi policy cho phép.
-- Relation chuyên biệt được dùng khi client cần phân biệt loại target.
-- `_links.related` không bị nhầm thành `_embedded`.
-- Link đích hoạt động và endpoint vẫn thực hiện authorization độc lập.
+- Model with a single `related` link.
+- Model with multiple links sharing the same relation.
+- Related target does not exist so the link is omitted.
+- Link is advertised only when policy permits.
+- Specialized relation is used when clients need to distinguish the target type.
+- `_links.related` is not confused with `_embedded`.
+- Target link works and the endpoint still enforces authorization independently.
 
-## 15. Các lỗi thường gặp khi dùng relation related
+## 15. Common mistakes when using the related relation
 
-**Dùng related cho mọi association.** Nếu client cần biết target là khách hàng, dòng hàng hoặc hóa đơn, hãy dùng relation chuyên biệt như `customer`, `items` hoặc `invoice`.
+**Using related for every association.** If clients need to know the target is a customer, line item, or invoice, use specialized relations such as `customer`, `items`, or `invoice`.
 
-**Dùng related thay cho self.** Link trỏ tới chính tài nguyên hiện tại cần relation `self`.
+**Using related instead of self.** A link pointing to the current resource itself requires the `self` relation.
 
-**Cho rằng related xác định quan hệ cha/con.** Relation này chỉ nói target có liên quan; dùng `up` hoặc relation chuyên biệt nếu cấu trúc phân cấp đã được xác định.
+**Assuming related defines a parent/child relationship.** This relation only states that the target is related; use `up` or a specialized relation when a hierarchy is defined.
 
-**Cho rằng related là action.** Relation không mô tả HTTP method hoặc payload. Dùng affordance khi cần công bố cách thực hiện thao tác.
+**Assuming related is an action.** Relations do not describe HTTP methods or payloads. Use affordances when advertising how to execute an operation.
 
-**Nhầm related link với embedded resource.** `_links.related` chỉ công bố URI; `_embedded` chứa representation được nhúng.
+**Confusing a related link with an embedded resource.** `_links.related` only advertises a URI; `_embedded` contains embedded representations.
 
-**Dùng title thay cho semantics.** `title` là nhãn hiển thị; client cần semantics ổn định nên dựa vào relation chuyên biệt.
+**Using title in place of semantics.** `title` is a display label; clients needing stable semantics should rely on specialized relations.
 
-**Giả định chỉ có một link related.** Một context có thể liên kết tới nhiều tài nguyên cùng relation; client và test cần hỗ trợ dạng mảng HAL.
+**Assuming there is only one related link.** A context can link to multiple resources with the same relation; clients and tests must support the HAL array form.
 
-**Coi link là quyền truy cập.** Endpoint đích vẫn phải xác thực và phân quyền mỗi request.
+**Treating a link as access permission.** The target endpoint must still authenticate and authorize every request.
 
-## 16. Bài tập thực hành và tiêu chí hoàn thành
+## 16. Practice exercise and completion criteria
 
-Hãy bổ sung link liên quan cho API quản lý đơn hàng:
+Add related links to an order management API:
 
-1. Tạo `OrderModelAssembler` trả `EntityModel<OrderView>` với self link.
-2. Tạo endpoint hỗ trợ đơn hàng và thêm link tới endpoint đó bằng `IanaLinkRelations.RELATED`.
-3. Bổ sung `title` để client có nhãn hiển thị.
-4. Tạo hai hoặc ba tài nguyên hỗ trợ liên quan và thử nhiều link cùng relation.
-5. Kiểm tra HAL biểu diễn một link và nhiều link trong `_links.related`.
-6. Thử một association có relation chuyên biệt như `customer` và so sánh khả năng hiểu của client với `related`.
-7. Xác nhận related link không tạo embedded resource ngoài ý muốn.
-8. Chỉ công bố link khi tài nguyên đích tồn tại và người dùng được phép khám phá.
-9. Viết unit test bằng `hasLink`/`getLinks` và integration test bằng MockMvc.
-10. Kiểm tra endpoint đích vẫn bảo vệ tài nguyên bằng authorization độc lập với link.
+1. Create `OrderModelAssembler` returning `EntityModel<OrderView>` with a `self` link.
+2. Create an order support endpoint and add a link to that endpoint using `IanaLinkRelations.RELATED`.
+3. Add `title` so clients have a display label.
+4. Create two or three related support resources and test multiple links sharing the relation.
+5. Verify how HAL represents a single link and multiple links in `_links.related`.
+6. Try an association with a specialized relation such as `customer` and compare client clarity against `related`.
+7. Confirm that a `related` link does not unintentionally create an embedded resource.
+8. Advertise the link only when the target resource exists and the user is permitted to discover it.
+9. Write unit tests using `hasLink`/`getLinks` and integration tests using MockMvc.
+10. Verify that the target endpoint still protects the resource with authorization independent of the link.
 
-Bạn đã hiểu relation `related` khi có thể giải thích ý nghĩa tổng quát của nó, chọn đúng tình huống cần liên kết tới tài nguyên có liên quan, sử dụng `IanaLinkRelations.RELATED`, phân biệt nó với `self` và relation chuyên biệt, xử lý nhiều link cùng relation và kiểm thử response HAL. Dùng `related` đúng phạm vi giúp API cung cấp đường điều hướng bổ sung mà không gán cho quan hệ một ý nghĩa cụ thể sai lệch.
+You understand the `related` relation when you can explain its general semantics, choose the right situations to link to related resources, use `IanaLinkRelations.RELATED`, distinguish it from `self` and specialized relations, handle multiple links with the same relation, and test HAL responses. Using `related` within its proper scope helps an API provide supplemental navigation without assigning a misleadingly specific meaning to the relationship.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [IANA Link Relations Registry](https://www.iana.org/assignments/link-relations)
 - [RFC 4287 – Atom Syndication Format, link relation types](https://www.rfc-editor.org/rfc/rfc4287)

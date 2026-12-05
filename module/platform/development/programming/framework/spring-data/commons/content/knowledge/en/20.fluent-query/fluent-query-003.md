@@ -1,14 +1,14 @@
-# sortBy, limit, as và project
+# sortBy, limit, as, and project
 
-Fluent query cho phép cấu hình cách thực thi một truy vấn ngay tại nơi gọi repository. Khi đã có điều kiện tìm kiếm, ứng dụng còn cần quyết định thứ tự kết quả, số bản ghi cần lấy, kiểu dữ liệu trả về và những thuộc tính cần dùng. Bốn phương thức `sortBy`, `limit`, `as` và `project` phục vụ các quyết định đó.
+Fluent queries let you configure how a query executes right at the repository call site. Once search criteria are defined, the application still needs to decide the result order, how many records to fetch, the return type, and which properties to include. The four methods `sortBy`, `limit`, `as`, and `project` serve these decisions.
 
-Trong Spring Data Commons, các phương thức này thuộc abstraction `FluentQuery` và các biến thể thực thi của nó. Store module cụ thể chịu trách nhiệm chuyển cấu hình thành truy vấn, ánh xạ kết quả và triển khai những thao tác được hỗ trợ. Không suy luận rằng mọi kho dữ liệu có cùng mức hỗ trợ chỉ vì cùng sử dụng interface Commons.
+In Spring Data Commons, these methods belong to the `FluentQuery` abstraction and its execution variants. Each specific store module is responsible for translating configuration into queries, mapping results, and implementing the supported operations. Do not assume every data store has the same level of support merely because they share the Commons interfaces.
 
-Bài học sử dụng luồng QBE đồng bộ thông qua `QueryByExampleExecutor.findBy`. Các ví dụ giả định phiên bản dependency có các phương thức được minh họa và store đang dùng hỗ trợ chúng. Khi một thao tác chưa được triển khai, chẳng hạn giới hạn kết quả trong một tổ hợp API cụ thể, có thể gặp `UnsupportedOperationException`; không giải quyết bằng cách bỏ qua cấu hình một cách âm thầm.
+This lesson uses the synchronous QBE flow via `QueryByExampleExecutor.findBy`. The examples assume the dependency version provides the illustrated methods and the underlying store supports them. When an operation is not implemented—such as limiting results in a particular API combination—you may encounter `UnsupportedOperationException`; do not resolve this by silently ignoring the configuration.
 
-## 1. Tách điều kiện tìm kiếm khỏi cách lấy kết quả
+## 1. Separating Search Criteria from Result Retrieval
 
-Với Query by Example, probe và `ExampleMatcher` xác định điều kiện. Callback của `findBy` xác định cách lấy kết quả cho điều kiện đó:
+With Query by Example, the probe and `ExampleMatcher` define the criteria. The `findBy` callback defines how results are fetched for those criteria:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -18,43 +18,43 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-Có thể đọc chuỗi trên theo ba bước:
+You can read this chain in three steps:
 
-1. Dùng `example` để chọn những khách hàng thỏa điều kiện.
-2. Cấu hình thứ tự và giới hạn trên fluent query.
-3. Gọi `all()` để thực thi thao tác lấy danh sách theo cấu hình đó.
+1. Use `example` to select customers matching the criteria.
+2. Configure sorting and limiting on the fluent query.
+3. Call `all()` to execute the list-retrieval operation with that configuration.
 
-Tên `all()` không có nghĩa là bỏ qua giới hạn đã được cấu hình. Trong tổ hợp `limit(10).all()` được store hỗ trợ, kết quả là danh sách tối đa 10 phần tử, có thể ít hơn nếu không có đủ bản ghi khớp.
+The name `all()` does not mean ignoring the configured limit. In a `limit(10).all()` combination supported by the store, the result is a list of at most 10 elements, possibly fewer if there are not enough matching records.
 
-Bốn phương thức có vai trò khác nhau:
+The four methods serve distinct roles:
 
-| Phương thức | Câu hỏi được giải quyết | Có tự thực thi truy vấn không? |
+| Method | Question Addressed | Executes the Query Itself? |
 | --- | --- | --- |
-| `sortBy(Sort)` | Kết quả cần có thứ tự nào? | Không |
-| `limit(int)` | Cần lấy tối đa bao nhiêu kết quả cho thao tác phù hợp? | Không |
-| `as(Class<R>)` | Cần ánh xạ kết quả sang kiểu nào? | Không |
-| `project(...)` | Cần đưa những thuộc tính hoặc đường dẫn nào vào phép chiếu? | Không |
+| `sortBy(Sort)` | What order should the results have? | No |
+| `limit(int)` | At most how many results should be retrieved for an applicable operation? | No |
+| `as(Class<R>)` | What type should the results be mapped to? | No |
+| `project(...)` | Which properties or paths should be included in the projection? | No |
 
-Một phương thức kết thúc như `all()`, `first()`, `one()` hoặc `page(...)` mới chọn cách lấy kết quả. Các thao tác đếm và kiểm tra tồn tại có mục tiêu khác với việc lấy một danh sách đã được giới hạn.
+Only a terminal method such as `all()`, `first()`, `one()`, or `page(...)` selects how results are fetched. Counting and existence-checking operations have different goals from fetching a bounded list.
 
-## 2. Mô hình và repository dùng trong ví dụ
+## 2. Model and Repository Used in Examples
 
-Giả sử mô hình khách hàng có các thuộc tính Java:
+Assume the customer model has the following Java properties:
 
-| Thuộc tính | Kiểu | Mục đích |
+| Property | Type | Purpose |
 | --- | --- | --- |
-| `id` | `Long` | Định danh |
-| `fullName` | `String` | Họ tên |
+| `id` | `Long` | Identifier |
+| `fullName` | `String` | Full name |
 | `email` | `String` | Email |
-| `city` | `String` | Thành phố |
-| `status` | `String` | Trạng thái nghiệp vụ |
-| `active` | `Boolean` | Đang hoạt động hay không |
-| `createdAt` | `Instant` | Metadata thời gian tạo |
-| `version` | `Long` | Metadata phiên bản |
+| `city` | `String` | City |
+| `status` | `String` | Business status |
+| `active` | `Boolean` | Whether active or not |
+| `createdAt` | `Instant` | Creation timestamp metadata |
+| `version` | `Long` | Version metadata |
 
-`Customer` có constructor không tham số cùng getter/setter tương ứng. Mapping lưu trữ phải được bổ sung theo store, chẳng hạn entity JPA hoặc document MongoDB; bảng trên không phải một mapping dùng nguyên trạng cho mọi kho dữ liệu.
+`Customer` has a no-arg constructor along with corresponding getters and setters. Storage mapping must be added according to the store, such as a JPA entity or MongoDB document; the table above is not a ready-to-use mapping for every data store.
 
-Repository công bố khả năng QBE:
+The repository exposes QBE capability:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -66,7 +66,7 @@ public interface CustomerRepository
 }
 ```
 
-Tạo điều kiện tìm khách hàng đang hoạt động tại Huế:
+Building criteria to find active customers in Huế:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -84,11 +84,11 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Các ví dụ tiếp theo sử dụng biến `example` này và một `repository` được Spring cung cấp. Kiểu `Boolean` cho phép các yêu cầu khác dùng `null` để biểu diễn không lọc theo `active`. Các trường metadata được bỏ qua vì không phải tiêu chí của bài toán tìm kiếm đang xét.
+The following examples use this `example` variable and a Spring-provided `repository`. Using `Boolean` lets other requests use `null` to represent not filtering by `active`. Metadata fields are ignored because they are not search criteria for this problem.
 
-## 3. sortBy: cấu hình thứ tự theo thuộc tính miền
+## 3. sortBy: Configuring Order by Domain Properties
 
-`sortBy` nhận một đối tượng `Sort`:
+`sortBy` accepts a `Sort` object:
 
 ```java
 import java.util.List;
@@ -100,7 +100,7 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-Thứ tự tăng hay giảm có thể được chỉ định theo từng thuộc tính:
+Ascending or descending order can be specified per property:
 
 ```java
 Sort order = Sort.by(
@@ -112,17 +112,17 @@ List<Customer> customers = repository.findBy(
         q -> q.sortBy(order).all());
 ```
 
-Trong ví dụ, `fullName` là khóa sắp xếp chính. `id` phân định thứ tự giữa các khách hàng có cùng tên.
+In this example, `fullName` is the primary sort key. `id` breaks ties among customers with the same name.
 
-### Vì sao cần khóa phân định khi dùng limit?
+### Why Is a Tie-Breaker Key Needed When Using limit?
 
-Giả sử nhiều người có cùng `fullName` và ứng dụng lấy 10 người đầu. Nếu chỉ sắp xếp theo tên, cơ sở dữ liệu có thể trả các bản ghi cùng tên theo thứ tự không được xác định đầy đủ. Khi các bản ghi nằm ở ranh giới thứ 10, tập kết quả có thể thay đổi giữa các lần thực thi ngay cả khi ứng dụng không yêu cầu thay đổi thứ tự.
+Suppose many people share the same `fullName` and the application fetches the first 10. If sorted only by name, the database may return records with the same name in an underspecified order. When records sit around the 10th-row boundary, the returned subset can vary across executions even though the application did not request a different order.
 
-Thêm một thuộc tính duy nhất như `id` giúp xác định thứ tự đầy đủ trong tập dữ liệu đang xét. Điều đó không bảo đảm kết quả bất biến khi dữ liệu bị thêm, sửa hoặc xóa đồng thời; nó giải quyết trường hợp các khóa sắp xếp bằng nhau.
+Adding a unique property such as `id` establishes a total order within the dataset under consideration. This does not guarantee invariant results if records are concurrently inserted, updated, or deleted; it resolves ties when sort keys are equal.
 
-### Các lần gọi sortBy được nối thêm
+### Chained sortBy Calls Accumulate
 
-Các thuộc tính sắp xếp được bổ sung vào cấu hình thứ tự đã có:
+Sort properties are appended to the existing sort configuration:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -132,15 +132,15 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-Có thể đọc thứ tự là `fullName` trước, sau đó `id`. Không dùng một lần gọi `sortBy` mới với kỳ vọng nó luôn xóa toàn bộ thứ tự trước đó. Khi cần thứ tự rõ ràng, thường nên dựng một `Sort` hoàn chỉnh rồi truyền vào một lần.
+This order reads as `fullName` first, then `id`. Do not make a new `sortBy` call expecting it to always wipe out all previous sorting. When a clear order is needed, it is usually better to build a complete `Sort` and pass it once.
 
-Tên dùng trong `Sort` là thuộc tính miền như `fullName`, không phải tên cột SQL như `full_name`, cũng không mặc nhiên là tên thuộc tính trong một DTO đầu ra khác. Đường dẫn lồng nhau, cách so sánh chuỗi, vị trí của null và hỗ trợ các gợi ý sắp xếp cần được đối chiếu với store và mapping.
+Names used in `Sort` are domain properties like `fullName`, not SQL column names like `full_name`, nor automatically property names on another output DTO. Nested paths, string comparison rules, null placement, and support for sort hints must be checked against the store and mapping.
 
-Nếu nhận yêu cầu sắp xếp từ giao diện, nên ánh xạ các lựa chọn được hỗ trợ sang thuộc tính miền đã xác định. Việc cho người dùng chọn sắp xếp không đồng nghĩa mọi chuỗi tên field đều là đường dẫn hợp lệ hoặc hợp lý về chi phí truy vấn.
+If accepting sort requests from a UI, map supported choices to known domain properties. Letting users choose sorting does not mean any arbitrary field name string is a valid path or reasonable in query cost.
 
-## 4. limit: lấy một tập kết quả có kích thước tối đa
+## 4. limit: Retrieving a Result Set with a Maximum Size
 
-`limit` cấu hình số lượng kết quả tối đa cho thao tác lấy dữ liệu hỗ trợ giới hạn:
+`limit` configures the maximum number of results for fetch operations that support limiting:
 
 ```java
 List<Customer> topTen = repository.findBy(
@@ -150,44 +150,44 @@ List<Customer> topTen = repository.findBy(
                 .all());
 ```
 
-Kỳ vọng của ví dụ là:
+The expectation of this example is:
 
 ```text
-Lọc theo Example
--> sắp xếp theo fullName, id
--> lấy tối đa 10 bản ghi
--> trả về List<Customer>
+Filter by Example
+-> sort by fullName, id
+-> take at most 10 records
+-> return List<Customer>
 ```
 
-Thứ tự logic này khác với việc đọc toàn bộ danh sách rồi mới gọi `subList`. Cấu hình fluent query cho phép store áp dụng giới hạn trong quá trình thực thi truy vấn phù hợp, thay vì buộc ứng dụng tải tất cả bản ghi chỉ để cắt lấy một đoạn.
+This logical sequence differs from reading the whole list and then calling `subList`. Fluent query configuration lets the store apply the limit during appropriate query execution, instead of forcing the application to load every record just to slice a portion.
 
-### Giới hạn không đồng nghĩa với phân trang
+### Limiting Is Not Pagination
 
-`limit(10)` không tự tạo page number, offset, `totalElements` hoặc tổng số trang. Nó phù hợp với yêu cầu như danh sách gợi ý, những bản ghi đầu theo thứ tự đã chọn hoặc một màn hình chỉ cần tối đa N phần tử.
+`limit(10)` does not produce a page number, offset, `totalElements`, or total page count. It fits needs such as suggestion lists, leading records under a chosen order, or a screen requiring at most N elements.
 
-Nếu giao diện cần trang thứ ba và tổng số bản ghi khớp, cần một thao tác phân trang thích hợp. Không cộng dồn các lần gọi `limit` để tạo offset.
+If the UI needs page three and the total count of matching records, an appropriate pagination operation is required. Do not stack `limit` calls to simulate an offset.
 
-### Kiểm tra giới hạn từ đầu vào
+### Validating Limits from Input
 
-Các ví dụ trong bài sử dụng số nguyên dương. Một tầng service có thể quy định phạm vi nghiệp vụ:
+The examples in this lesson use positive integers. A service layer can enforce business bounds:
 
 ```java
 static int validateLimit(int requestedLimit) {
     if (requestedLimit < 1 || requestedLimit > 100) {
         throw new IllegalArgumentException(
-                "Giới hạn phải nằm trong khoảng 1 đến 100");
+                "Limit must be between 1 and 100");
     }
     return requestedLimit;
 }
 ```
 
-Không dùng số âm. Cũng không dùng `0` như một cách mặc định để yêu cầu danh sách rỗng mà chưa kiểm tra hợp đồng API và store đang dùng. Nếu nghiệp vụ cần trả rỗng mà không truy vấn, tầng service có thể quyết định trực tiếp điều đó.
+Do not pass negative numbers. Also do not use `0` as a default way to request an empty list without checking the API contract and store in use. If business rules require returning an empty list without querying, the service layer can decide that directly.
 
-Nếu ứng dụng xác định giới hạn bằng nhiều nguồn cấu hình, nên tính ra một giá trị cuối cùng trước khi gọi `limit`, thay vì dựa vào việc gọi phương thức nhiều lần để giải thích quy tắc nghiệp vụ.
+If the application determines the limit from multiple configuration sources, compute one final value before calling `limit`, rather than relying on multiple method calls to encode business rules.
 
-## 5. as: chọn kiểu biểu diễn kết quả
+## 5. as: Choosing the Result Representation Type
 
-`as` thay đổi kiểu kết quả của fluent query. Ví dụ một interface projection cho thẻ khách hàng:
+`as` changes the result type of the fluent query. For example, an interface projection for a customer card:
 
 ```java
 public interface CustomerCard {
@@ -197,7 +197,7 @@ public interface CustomerCard {
 }
 ```
 
-Với store hỗ trợ loại projection này:
+With a store that supports this kind of projection:
 
 ```java
 List<CustomerCard> cards = repository.findBy(
@@ -206,21 +206,21 @@ List<CustomerCard> cards = repository.findBy(
                 .all());
 ```
 
-Sau `as(CustomerCard.class)`, kiểu phần tử kết quả trong chuỗi là `CustomerCard`, nên `all()` trả danh sách tương ứng. Điều kiện tìm kiếm vẫn xuất phát từ `Example<Customer>`; không chuyển sang tìm một collection hoặc bảng có tên `CustomerCard`.
+After `as(CustomerCard.class)`, the result element type in the chain becomes `CustomerCard`, so `all()` returns the corresponding list. The search criteria still come from `Example<Customer>`; it does not switch to querying a collection or table named `CustomerCard`.
 
-### as không phải phép ép kiểu Java
+### as Is Not a Java Type Cast
 
-Không nên hiểu `as(CustomerCard.class)` là thực hiện `(CustomerCard) customer` trên một entity đã tải. Store và hạ tầng projection quyết định cách tạo kết quả theo kiểu được yêu cầu.
+Do not interpret `as(CustomerCard.class)` as performing `(CustomerCard) customer` on a loaded entity. The store and projection infrastructure determine how results are constructed in the requested type.
 
-Tương tự, `as(String.class)` không mặc nhiên có nghĩa “chỉ lấy email”. Muốn một kiểu biểu diễn được hỗ trợ, cần định nghĩa projection hoặc DTO phù hợp và bảo đảm store có khả năng ánh xạ sang nó.
+Similarly, `as(String.class)` does not automatically mean “fetch only email”. To get a supported representation, define an appropriate projection or DTO and ensure the store can map to it.
 
-Kiểu DTO dựa trên constructor, record, interface projection và các projection lồng nhau không có cùng mức hỗ trợ trong mọi tổ hợp store và phiên bản. Việc Java chấp nhận một `Class<R>` ở thời điểm biên dịch chưa chứng minh kiểu đó có thể được ánh xạ khi truy vấn chạy.
+Constructor-based DTOs, records, interface projections, and nested projections do not share the same support across every combination of store and version. The fact that Java accepts a `Class<R>` at compile time does not prove that type can be mapped when the query runs.
 
-Nếu dùng DTO hoặc record, cần kiểm tra tên tham số, constructor, kiểu dữ liệu và quy tắc ánh xạ mà store yêu cầu. Bài học sử dụng interface projection để minh họa ý định; không đưa ra một quy tắc tạo DTO chung cho mọi module.
+If using a DTO or record, verify parameter names, constructors, data types, and mapping rules required by the store. This lesson uses an interface projection to illustrate intent; it does not prescribe a single DTO rule across all modules.
 
-## 6. project: chọn thuộc tính tham gia phép chiếu
+## 6. project: Selecting Properties Participating in the Projection
 
-`project` nhận tên thuộc tính hoặc đường dẫn thuộc tính cần dùng trong phép chiếu:
+`project` takes the property names or property paths to include in the projection:
 
 ```java
 List<CustomerCard> cards = repository.findBy(
@@ -230,7 +230,7 @@ List<CustomerCard> cards = repository.findBy(
                 .all());
 ```
 
-Có thể dùng dạng collection khi danh sách thuộc tính được dựng từ trước:
+You can use the collection overload when the property list is built ahead of time:
 
 ```java
 List<String> fields = List.of("id", "fullName", "email");
@@ -242,11 +242,11 @@ List<CustomerCard> cards = repository.findBy(
                 .all());
 ```
 
-Các chuỗi là đường dẫn trên mô hình miền. `project("email")` không khai báo một alias, một biểu thức SQL hoặc một phép tính tổng hợp.
+The strings are paths on the domain model. `project("email")` does not declare an alias, a SQL expression, or an aggregate calculation.
 
-### project không đổi generic result type
+### project Does Not Change the Generic Result Type
 
-Xét ví dụ:
+Consider this example:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -255,9 +255,9 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-Về kiểu khai báo của fluent query, kết quả vẫn là `Customer`, vì chưa gọi `as` sang kiểu khác. `project` không tự sinh lớp mới có đúng hai thuộc tính và cũng không chuyển kết quả thành `Map`.
+In terms of the fluent query's declared type, the result is still `Customer`, because `as` has not been called to switch to another type. `project` does not synthesize a new class with just two properties, nor does it convert the result into a `Map`.
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 List<CustomerCard> cards = repository.findBy(
@@ -267,40 +267,40 @@ List<CustomerCard> cards = repository.findBy(
                 .all());
 ```
 
-mới đồng thời biểu diễn hai ý định: dùng kiểu đầu ra `CustomerCard` và chọn các thuộc tính phù hợp với kiểu đó.
+simultaneously expresses both intents: using `CustomerCard` as the output type and selecting the properties matching that type.
 
-### Phép chiếu và lượng dữ liệu thực sự được đọc
+### Projections and the Amount of Data Actually Read
 
-Hỗ trợ phép chiếu và khả năng tối ưu truy vấn phụ thuộc store cùng loại projection. Không nên kết luận rằng thêm `project("email")` luôn tạo câu SQL chỉ có một cột hoặc một thao tác đọc tài liệu chỉ có đúng một field.
+Projection support and query optimization capabilities depend on the store and projection kind. Do not conclude that adding `project("email")` always generates a single-column SQL query or a document read fetching only one field.
 
-Store có thể cần thêm định danh, khóa sắp xếp hoặc dữ liệu phục vụ ánh xạ. Một kiểu projection phức tạp cũng có thể cần nhiều dữ liệu hơn một projection đơn giản. Cần xem truy vấn thực tế nếu mục tiêu là giảm lượng dữ liệu đọc và truyền.
+The store may still need identifiers, sort keys, or mapping metadata. A complex projection may also require more data than a simpler one. Inspect the actual executed query if the goal is to reduce data read and transfer volume.
 
-Không đặt các thuộc tính bắt buộc của projection ra ngoài danh sách lựa chọn rồi dựa vào một giả định chung rằng getter sẽ trả null, tự được nạp bổ sung hoặc luôn gây lỗi. Cách ánh xạ cần được xác minh theo store. Trong ví dụ `CustomerCard`, danh sách lựa chọn bao gồm đầy đủ ba thuộc tính mà interface công bố.
+Do not omit properties required by a projection from the selection list and rely on a blanket assumption that getters will return null, be lazily fetched, or always fail. Mapping behavior must be verified per store. In the `CustomerCard` example, the selection list includes all three properties declared by the interface.
 
-Một kết quả có thể chỉ chứa một phần dữ liệu không phải nền tảng an toàn để gọi `save` và kỳ vọng cập nhật đầy đủ entity. Với màn hình chỉ đọc một phần thông tin, nên dùng một kiểu đầu ra phản ánh rõ nhu cầu đó và tách luồng cập nhật theo quy tắc ứng dụng.
+A result that may contain only partial data is not a safe basis for calling `save` and expecting a full entity update. For screens reading only partial information, use an output type that reflects that intent clearly and keep update flows separate per application rules.
 
-## 7. So sánh as và project
+## 7. Comparing as and project
 
-| Khía cạnh | `as(CustomerCard.class)` | `project("id", "fullName", "email")` |
+| Aspect | `as(CustomerCard.class)` | `project("id", "fullName", "email")` |
 | --- | --- | --- |
-| Trọng tâm | Kiểu biểu diễn đầu ra | Các thuộc tính trong phép chiếu |
-| Thay đổi generic result type | Có, sang kiểu `CustomerCard` | Không |
-| Định nghĩa điều kiện lọc mới | Không | Không |
-| Định nghĩa thứ tự mới | Không | Không |
-| Tự cung cấp phép chuyển đổi tùy ý | Không; cần khả năng ánh xạ được hỗ trợ | Không |
-| Tự bảo đảm chỉ đọc đúng một tập cột/field | Không phải bảo đảm chung | Cần kiểm tra triển khai và truy vấn thực tế |
+| Focus | Output representation type | Properties in the projection |
+| Changes generic result type | Yes, to `CustomerCard` | No |
+| Defines new filter criteria | No | No |
+| Defines new ordering | No | No |
+| Provides arbitrary conversion by itself | No; requires supported mapping | No |
+| Guarantees reading only that exact column/field set | Not a general guarantee | Must verify implementation and actual query |
 
-Hai phương thức bổ sung cho nhau. `as` trả lời câu hỏi ứng dụng nhận kiểu gì; `project` thể hiện các thuộc tính muốn đưa vào phép chiếu. Cả hai đều cần được hiểu cùng mapping và store.
+The two methods complement each other. `as` answers what type the application receives; `project` specifies which properties to include in the projection. Both must be understood alongside the mapping and store.
 
-Nếu mục tiêu là API chỉ công bố ba thuộc tính, kiểu response hoặc projection cần thể hiện đúng ba thuộc tính đó. Không dùng `project` trên một entity đầy đủ như cơ chế duy nhất để quyết định field nào được phép trả cho người dùng.
+If the goal is an API exposing only three properties, the response type or projection should expose exactly those three properties. Do not rely on `project` over a full entity as the sole mechanism controlling which fields may be exposed to users.
 
-## 8. Kết hợp cả bốn phương thức
+## 8. Combining All Four Methods
 
-Yêu cầu thực tế:
+Practical requirement:
 
-> Tìm khách hàng đang hoạt động tại Huế, sắp xếp theo tên rồi id, lấy tối đa 10 người và trả các thẻ gồm id, tên, email.
+> Find active customers in Huế, sort by name then id, take at most 10 people, and return cards containing id, name, and email.
 
-Với `example` và `CustomerCard` đã định nghĩa:
+With `example` and `CustomerCard` already defined:
 
 ```java
 Sort order = Sort.by(
@@ -316,37 +316,37 @@ List<CustomerCard> cards = repository.findBy(
                 .all());
 ```
 
-Đọc cấu hình theo vai trò:
+Read the configuration by role:
 
 ```text
 Example<Customer>
-    Điều kiện: city = Huế AND active = true
+    Condition: city = Huế AND active = true
 
 sortBy(order)
-    Thứ tự: fullName tăng, id tăng
+    Order: fullName ascending, id ascending
 
 limit(10)
-    Tối đa 10 kết quả cho thao tác lấy danh sách
+    At most 10 results for the list fetch operation
 
 as(CustomerCard.class)
-    Kiểu phần tử đầu ra: CustomerCard
+    Output element type: CustomerCard
 
 project(id, fullName, email)
-    Các thuộc tính yêu cầu trong phép chiếu
+    Properties requested in the projection
 
 all()
-    Thực thi lấy danh sách theo cấu hình
+    Execute list retrieval according to configuration
 ```
 
-Không có lời gọi nào trong bốn lời gọi cấu hình thêm một predicate mới vào `Example`. Ví dụ, chọn `email` trong `project` không làm loại các khách hàng có email null. Nếu nghiệp vụ yêu cầu email phải có giá trị, cần cơ chế lọc thích hợp; không gán ý nghĩa đó cho phép chiếu.
+None of the four configuration calls adds a new predicate to `Example`. For instance, selecting `email` in `project` does not exclude customers with a null email. If business rules require email to be non-null, use an appropriate filtering mechanism; do not assign that meaning to projection.
 
-Thứ tự các phương thức trong chuỗi không phải thứ tự các vòng lặp Java trên một danh sách đã tải. Đây là quá trình tích lũy cấu hình cho store thực thi khi gặp phương thức kết thúc. Việc sắp xếp cần áp dụng trên tập bản ghi khớp trước khi chọn tập đầu theo giới hạn.
+The order of methods in the chain is not the order of Java loops over an already-loaded list. It is an accumulation of configuration for the store to execute when the terminal method is reached. Sorting must apply to the matching records before picking the leading subset under the limit.
 
-## 9. Dùng giá trị trả về của các phương thức cấu hình
+## 9. Using the Return Value of Configuration Methods
 
-Các phương thức fluent trả về đối tượng cấu hình kết quả. Cần tiếp tục chuỗi hoặc gán lại giá trị; không dựa vào tác dụng sửa đổi tại chỗ.
+Fluent methods return the configured query object. Continue chaining or reassign the returned value; do not rely on in-place mutation side effects.
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ```java
 List<Customer> customers = repository.findBy(example, q -> {
@@ -356,9 +356,9 @@ List<Customer> customers = repository.findBy(example, q -> {
 });
 ```
 
-Hai giá trị trả về bị bỏ đi. Không được kỳ vọng `q.all()` ở cuối sử dụng các cấu hình vừa gọi.
+Two return values are discarded. Do not expect `q.all()` at the end to use the configurations just invoked.
 
-Cách viết rõ ràng:
+Clear way to write it:
 
 ```java
 List<Customer> customers = repository.findBy(
@@ -368,28 +368,28 @@ List<Customer> customers = repository.findBy(
                 .all());
 ```
 
-Nếu cần chia bước, giữ cấu hình trả về trong biến cục bộ và thực thi trong callback. Không trả đối tượng fluent query ra khỏi callback để thực thi sau. `findBy` yêu cầu hàm truy vấn trả về kết quả của thao tác; nó không phải một factory phát ra query builder độc lập để lưu và dùng ở nơi khác.
+If you need separate steps, keep the returned configuration in a local variable and execute within the callback. Do not return the fluent query object outside the callback for later execution. `findBy` requires the query function to return the operation's result; it is not a factory emitting an independent query builder to store and use elsewhere.
 
-Khi `as` thay đổi kiểu kết quả, tiếp tục dùng đối tượng fluent query có kiểu mới. Không giữ biến kiểu cũ rồi kỳ vọng compiler tự thay đổi kiểu phần tử của biến đó.
+When `as` changes the result type, continue using the fluent query object of the new type. Do not keep a variable of the old type expecting the compiler to automatically change that variable's element type.
 
-## 10. Chọn phương thức kết thúc phù hợp
+## 10. Choosing the Right Terminal Method
 
-Bốn phương thức cấu hình cần được đọc cùng thao tác kết thúc:
+The four configuration methods must be read together with the terminal operation:
 
-| Nhu cầu | Thao tác thường dùng | Điểm cần chú ý |
+| Need | Common Operation | Points to Note |
 | --- | --- | --- |
-| Lấy danh sách tối đa N phần tử | `limit(N).all()` | Cần store hỗ trợ giới hạn; nên xác định thứ tự |
-| Lấy phần tử đầu theo thứ tự | `sortBy(...).first()` | Phần tử đầu không phải lời khẳng định điều kiện là duy nhất |
-| Yêu cầu tối đa một kết quả khớp | `one()` | Nhiều kết quả là lỗi về kích thước kết quả theo hợp đồng thao tác |
-| Lấy một trang có metadata | `page(Pageable)` | Dùng cấu hình phân trang thích hợp |
-| Đếm số bản ghi khớp | `count()` | Không suy ra từ kích thước một danh sách top N |
-| Kiểm tra có kết quả | `exists()` | Không cần lấy danh sách chỉ để kiểm tra rỗng |
+| Fetch a list of at most N elements | `limit(N).all()` | Requires store limit support; specify deterministic order |
+| Fetch the first element in order | `sortBy(...).first()` | The first element is not an assertion that the criteria match uniquely |
+| Require at most one matching result | `one()` | Multiple results are a result-size error per the operation contract |
+| Fetch a page with metadata | `page(Pageable)` | Use appropriate pagination configuration |
+| Count matching records | `count()` | Do not infer from the size of a top-N list |
+| Check whether results exist | `exists()` | No need to fetch a list just to check emptiness |
 
-Nếu nghiệp vụ cần xác minh email là duy nhất, không dùng `limit(1).all()` rồi diễn giải “đã lấy được một người” thành “chỉ có một người khớp”. Giới hạn số phần tử trả về và tính duy nhất của tập bản ghi là hai câu hỏi khác nhau. Ràng buộc duy nhất quan trọng ở tầng dữ liệu cũng cần được thiết kế bằng cơ chế phù hợp của store.
+If business logic needs to verify that an email is unique, do not use `limit(1).all()` and interpret “fetched one person” as “only one person matched”. Limiting the number of returned elements and uniqueness of the record set are two different questions. Critical uniqueness constraints at the data layer must also be designed with the store's appropriate mechanism.
 
-Tương tự, khi cần người đứng đầu theo một thứ tự, nên diễn đạt bằng `first()` và một thứ tự rõ ràng. Không chọn `one()` nếu nhiều bản ghi khớp là tình huống hợp lệ.
+Likewise, when you need the leading person under an order, express it with `first()` and an explicit sort order. Do not choose `one()` if multiple matching records are a valid case.
 
-### Đếm tổng và đếm số phần tử đã lấy
+### Total Count and Retrieved Element Count
 
 ```java
 List<CustomerCard> cards = repository.findBy(
@@ -404,13 +404,13 @@ long totalMatches = repository.findBy(example, q -> q.count());
 int returnedCount = cards.size();
 ```
 
-`returnedCount` là kích thước danh sách đã lấy, còn `totalMatches` được lấy bằng một thao tác đếm riêng trên điều kiện không gắn giới hạn trong callback. Không dùng một chuỗi `limit(...).count()` với giả định rằng mọi store đều đếm đúng N phần tử giống `all()`.
+`returnedCount` is the size of the fetched list, whereas `totalMatches` is retrieved by a separate count operation over the criteria without a limit attached inside the callback. Do not use a `limit(...).count()` chain assuming every store counts exactly N elements just like `all()`.
 
-Hai lời gọi repository là hai thao tác riêng. Nếu dữ liệu thay đổi giữa chúng, tổng đếm và danh sách có thể phản ánh các thời điểm khác nhau. Mức nhất quán cần được thiết kế theo transaction và kho dữ liệu, không được bảo đảm bởi cú pháp fluent.
+Two repository calls are two separate operations. If data changes between them, the total count and the list may reflect different points in time. Consistency levels must be designed via transactions and the data store, not guaranteed by fluent syntax.
 
-## 11. Khi cần page, đặt cấu hình phân trang rõ ràng
+## 11. When a Page Is Needed, Configure Pagination Explicitly
 
-Nếu yêu cầu là một trang 10 khách hàng cùng thông tin tổng số phần tử, có thể dùng:
+If the requirement is a page of 10 customers along with total element count metadata, you can use:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -426,51 +426,51 @@ Page<CustomerCard> page = repository.findBy(
                         Sort.by("fullName").and(Sort.by("id")))));
 ```
 
-Ở đây số trang, kích thước và thứ tự được thể hiện trong `PageRequest`. Ví dụ không chồng thêm một `limit` riêng hoặc một thứ tự khác trên fluent query.
+Here page number, size, and order are expressed in `PageRequest`. The example does not stack a separate `limit` or another sort order on the fluent query.
 
-Không mặc định `limit(5).page(pageableSize20)` có một quy tắc kết hợp portable trên mọi phiên bản và store. `page(...)` có hợp đồng riêng về offset, kích thước trang, thứ tự và metadata; cần kiểm tra triển khai nếu buộc phải phối hợp các cấu hình chồng chéo.
+Do not assume `limit(5).page(pageableSize20)` has a portable combination rule across all versions and stores. `page(...)` has its own contract for offset, page size, sorting, and metadata; check the implementation if you are forced to combine overlapping configurations.
 
-Cũng không đọc một page entity rồi lọc thêm bằng Java mà vẫn giữ nguyên `totalElements`. Khi có thêm điều kiện nghiệp vụ, đưa điều kiện đó vào truy vấn phù hợp để metadata được tính trên tập kết quả đúng.
+Also do not read a page of entities and filter further in Java while keeping `totalElements` unchanged. When additional business criteria apply, move those criteria into the appropriate query so metadata is computed over the true result set.
 
-## 12. Đường dẫn, phép chiếu và khả năng của store
+## 12. Paths, Projections, and Store Capabilities
 
-Trong ứng dụng thực tế, cần kiểm tra các điểm sau theo đúng store đang dùng:
+In real applications, check the following points against the specific store in use:
 
-| Vấn đề | Điều cần xác nhận |
+| Topic | What to Confirm |
 | --- | --- |
-| `sortBy` trên thuộc tính thường | Tên đường dẫn hợp lệ và thứ tự thực tế |
-| `sortBy` trên quan hệ hoặc thuộc tính lồng nhau | Khả năng duyệt đường dẫn, join, null và chi phí |
-| `limit` | API tồn tại trong dependency và thao tác kết thúc có hỗ trợ |
-| Interface projection | Quy tắc ánh xạ getter, thuộc tính và kiểu trả về |
-| DTO hoặc record qua `as` | Khả năng hỗ trợ kiểu kết quả và constructor |
-| `project` với đường dẫn lồng nhau | Cấu trúc dữ liệu được chọn và dữ liệu phụ store cần đọc |
-| Sắp xếp theo field không công bố ở đầu ra | Store có thể cần field đó để thực thi hoặc ánh xạ |
-| Projection kết hợp metadata | Định danh, version hoặc thuộc tính kỹ thuật có cần thiết không |
+| `sortBy` on regular properties | Valid path names and actual sort order |
+| `sortBy` on relationships or nested properties | Path traversal, joins, nulls, and cost |
+| `limit` | API exists in dependencies and terminal operation supports it |
+| Interface projection | Getter mapping rules, properties, and return types |
+| DTO or record via `as` | Support for the result type and constructor |
+| `project` with nested paths | Selected data structure and auxiliary data the store must read |
+| Sorting by a field not exposed in output | Store may still need that field to execute or map |
+| Projection combined with metadata | Whether identifier, version, or technical attributes are required |
 
-Ví dụ một kiểu đầu ra chỉ công bố tên và email vẫn có thể cần sắp xếp theo id ở tầng truy vấn. Điều đó không đồng nghĩa id phải được công bố trong response, và cũng không chứng minh rằng store không cần đọc id.
+For example, an output type exposing only name and email may still need to sort by id at the query layer. That does not mean id must be exposed in the response, nor does it prove the store does not need to read id.
 
-Với mô hình quan hệ, phép chiếu không tự chỉ định fetch join hay chiến lược nạp association. Với mô hình tài liệu, một đường dẫn nhúng trong cùng tài liệu khác với tham chiếu tới tài liệu khác. Các cấu hình Commons phải được đối chiếu với cách dữ liệu thực sự được lưu.
+In relational models, projections do not automatically specify fetch joins or association loading strategies. In document models, an embedded path inside the same document differs from a reference to another document. Commons configurations must always be checked against how data is actually stored.
 
-Nếu mục tiêu là tối ưu, cần quan sát truy vấn được sinh, số bản ghi đọc, lượng dữ liệu truyền và chỉ mục phù hợp với điều kiện cùng thứ tự. Không kết luận hiệu năng chỉ từ độ ngắn của chuỗi phương thức.
+If optimization is the goal, inspect the generated query, number of records read, amount of data transferred, and indexes matching the criteria and sort order. Do not judge performance merely by the brevity of a method chain.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Đã gọi sortBy nhưng kết quả không theo thứ tự mong đợi | Bỏ giá trị trả về hoặc khóa sắp xếp chưa phân định hết | Dùng chuỗi cấu hình và thêm khóa phân định |
-| Danh sách top N thay đổi ở các bản ghi trùng tên | Chỉ sắp xếp theo một thuộc tính không duy nhất | Thêm id hoặc khóa duy nhất phù hợp |
-| Lấy tối đa 10 nhưng giao diện cần trang thứ ba | Nhầm limit với phân trang | Dùng API page và Pageable phù hợp |
-| project hai field nhưng kiểu kết quả vẫn là Customer | project không đổi generic result type | Chọn projection bằng as nếu cần kiểu đầu ra khác |
-| Gọi as một DTO bất kỳ rồi lỗi lúc chạy | Store không ánh xạ được kiểu hoặc constructor đó | Dùng kiểu được hỗ trợ và cấu hình ánh xạ hợp lệ |
-| Getter projection không có dữ liệu như dự kiến | Danh sách project thiếu thuộc tính hoặc mapping không phù hợp | Đồng bộ kiểu đầu ra với danh sách thuộc tính |
-| Dùng tên cột trong sort hoặc project | Nhầm tên lưu trữ với tên thuộc tính miền | Dùng đường dẫn miền theo hợp đồng API |
-| Gọi limit nhưng store báo không hỗ trợ | Tổ hợp dependency, store và thao tác chưa hỗ trợ | Chọn API giới hạn hoặc phân trang được triển khai |
-| Lấy một bản ghi rồi cho rằng dữ liệu là duy nhất | Giới hạn đã che các bản ghi khớp khác | Phân biệt yêu cầu first với kiểm tra duy nhất |
-| Dùng project như cơ chế kiểm soát toàn bộ response | Kiểu entity và lớp serialize vẫn có thể công bố thuộc tính khác | Thiết kế kiểu response và quyền truy cập rõ ràng |
+| Called `sortBy` but results are not in expected order | Ignored return value or sort keys do not break ties | Chain configuration calls and add a tie-breaker key |
+| Top-N list fluctuates on records with identical names | Sorted only by a non-unique property | Add `id` or an appropriate unique key |
+| Fetched max 10 but UI needs page three | Confused `limit` with pagination | Use `page` API and appropriate `Pageable` |
+| Projected two fields but result type is still `Customer` | `project` does not change generic result type | Select a projection with `as` if a different output type is needed |
+| Passed an arbitrary DTO to `as` and failed at runtime | Store cannot map that type or constructor | Use a supported type and valid mapping configuration |
+| Projection getter lacks expected data | `project` list missed a property or mapping mismatched | Align output type with the property list |
+| Used column names in sort or project | Confused storage names with domain property names | Use domain paths per the API contract |
+| Called `limit` and store threw unsupported error | Combination of dependency, store, and operation is unsupported | Choose an implemented limiting or pagination API |
+| Fetched one record and assumed data is unique | Limit hid other matching records | Distinguish `first` requirement from uniqueness check |
+| Used `project` as sole control over the full response | Entity types and serializers may still expose other properties | Design explicit response types and access controls |
 
-## 14. Tự diễn giải một chuỗi fluent query
+## 14. Interpreting a Fluent Query Chain Yourself
 
-Với một chuỗi như sau:
+Given a chain like this:
 
 ```java
 List<CustomerCard> cards = repository.findBy(
@@ -482,12 +482,12 @@ List<CustomerCard> cards = repository.findBy(
                 .all());
 ```
 
-Cần trả lời được năm câu hỏi:
+You should be able to answer five questions:
 
-1. `example` đang lọc theo những thuộc tính nào và có điều kiện ngoài ý muốn từ metadata hay giá trị mặc định không?
-2. Thứ tự có phân định các bản ghi trùng khóa và có được store hỗ trợ không?
-3. Số 10 là giới hạn danh sách hay một yêu cầu phân trang có metadata?
-4. `CustomerCard` có phải kiểu kết quả mà store ánh xạ được không?
-5. Danh sách project có phù hợp với kiểu đầu ra, và truy vấn thực tế có đạt mục tiêu đọc dữ liệu không?
+1. Which properties is `example` filtering on, and are there unintended conditions from metadata or default values?
+2. Does the sort order break ties for duplicate keys, and is it supported by the store?
+3. Is `10` a list limit or a pagination requirement with metadata?
+4. Is `CustomerCard` a result type the store can map?
+5. Does the `project` list align with the output type, and does the actual query meet data-reading goals?
 
-Khi các câu trả lời đã rõ, chuỗi fluent query trở thành một mô tả có thể kiểm tra: điều kiện tìm kiếm, thứ tự, quy mô kết quả và hình dạng đầu ra. Giữ riêng từng vai trò này giúp mở rộng repository mà không gán cho `sortBy`, `limit`, `as` hoặc `project` những khả năng vượt quá hợp đồng của chúng.
+Once those answers are clear, the fluent query chain becomes an inspectable specification of search criteria, ordering, result scale, and output shape. Keeping each role distinct helps evolve repositories without attributing capabilities to `sortBy`, `limit`, `as`, or `project` that go beyond their contract.

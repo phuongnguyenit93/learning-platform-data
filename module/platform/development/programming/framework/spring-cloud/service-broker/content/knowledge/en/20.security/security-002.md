@@ -1,135 +1,135 @@
-# Xác thực nền tảng bằng HTTP Basic theo hợp đồng OSB và triển khai TLS
+# Authenticating the Platform with HTTP Basic per the OSB Contract and Implementing TLS
 
-Service broker nhận request từ platform để cung cấp catalog, provision service instance, update, deprovision, tạo binding và theo dõi operation. Các request này có thể tạo tài nguyên, cấp credential hoặc xóa dữ liệu production. Vì vậy, broker phải xác thực platform trước khi xử lý API. Open Service Broker API (OSB API) định nghĩa cơ chế HTTP Basic Authentication cho platform gọi broker; TLS bảo vệ credential và dữ liệu trên đường truyền.
+A service broker receives requests from the platform to serve the catalog, provision service instances, update, deprovision, create bindings, and track operations. These requests can create resources, issue credentials, or delete production data. Therefore, the broker must authenticate the platform before processing the API. The Open Service Broker API (OSB API) defines an HTTP Basic Authentication mechanism for the platform calling the broker; TLS protects credentials and data in transit.
 
-Trong mô hình này, platform là client của broker. Khi đăng ký broker, platform được cấu hình URL và thông tin xác thực do broker cấp. Platform gửi username/password trong header Authorization của các request OSB. Broker xác thực cặp credential, ánh xạ nó đến platform identity đã đăng ký và áp dụng quyền truy cập tương ứng. TLS xác thực server broker với platform và mã hóa kênh truyền; mutual TLS có thể được bổ sung nếu hạ tầng hỗ trợ.
+In this model, the platform is the broker's client. When registering the broker, the platform is configured with the URL and authentication credentials issued by the broker. The platform sends username/password in the Authorization header of OSB requests. The broker validates the credential pair, maps it to the registered platform identity, and applies the corresponding access permissions. TLS authenticates the broker server to the platform and encrypts the transport channel; mutual TLS can be added if the infrastructure supports it.
 
-HTTP Basic chỉ mã hóa username/password bằng Base64 để biểu diễn trong header; Base64 không phải mã hóa bảo mật. Vì vậy, Basic Authentication chỉ an toàn khi request đi qua HTTPS với chứng thư TLS được kiểm tra hợp lệ. Không được gửi credential broker qua HTTP thuần.
+HTTP Basic only encodes username/password in Base64 for representation in the header; Base64 is not cryptographic encryption. Therefore, Basic Authentication is only safe when requests travel over HTTPS with properly validated TLS certificates. Broker credentials must never be sent over plain HTTP.
 
-## 1. Vai trò xác thực trong kiến trúc Service Broker
+## 1. The Role of Authentication in Service Broker Architecture
 
-Có nhiều loại credential trong một hệ thống broker và cần tách biệt chúng:
+There are several types of credentials in a broker system, and they must be kept separate:
 
-| Credential | Chủ thể sử dụng | Mục đích |
+| Credential | Used By | Purpose |
 |---|---|---|
-| OSB broker credentials | Platform gửi đến broker | Xác thực platform với broker |
-| Provider credentials | Broker gửi đến Cloud API hoặc control plane | Cho broker tạo, cập nhật và thu hồi tài nguyên phía sau |
-| Service binding credentials | Ứng dụng consumer | Cho ứng dụng kết nối database, queue hoặc service |
-| TLS server private key | Broker hoặc TLS ingress | Chứng minh danh tính server broker |
-| TLS client certificate (nếu dùng mTLS) | Platform | Bổ sung xác thực client ở tầng TLS |
+| OSB broker credentials | Platform sending to broker | Authenticates the platform to the broker |
+| Provider credentials | Broker sending to Cloud API or control plane | Allows the broker to create, update, and revoke backend resources |
+| Service binding credentials | Consumer application | Allows the application to connect to a database, queue, or service |
+| TLS server private key | Broker or TLS ingress | Proves the identity of the broker server |
+| TLS client certificate (if using mTLS) | Platform | Adds client authentication at the TLS layer |
 
-Các loại credential này có vòng đời và phạm vi quyền khác nhau. Không dùng password của database binding làm Basic password cho platform. Không dùng provider API token làm OSB broker password. Không dùng private key TLS làm password HTTP Basic.
+These credential types have different lifecycles and permission scopes. Never use a database binding password as the Basic password for the platform. Never use a provider API token as the OSB broker password. Never use a TLS private key as an HTTP Basic password.
 
-Luồng tin cậy cơ bản:
+Basic trust flow:
 
     Platform -- HTTPS + Basic --> TLS endpoint --> Service Broker
-    Service Broker -- provider credentials riêng --> Provider API
+    Service Broker -- separate provider credentials --> Provider API
 
-TLS và HTTP Basic giải quyết hai phần bổ sung cho nhau: TLS bảo vệ kênh và xác thực server; Basic Authentication xác thực platform client ở tầng HTTP. Một kết nối HTTPS hợp lệ không tự chứng minh caller được phép thao tác trên service instance. Ngược lại, một cặp Basic credentials đúng không bảo vệ được password nếu gửi qua HTTP.
+TLS and HTTP Basic solve two complementary parts: TLS protects the channel and authenticates the server; Basic Authentication authenticates the platform client at the HTTP layer. A valid HTTPS connection does not by itself prove that the caller is permitted to operate on a service instance. Conversely, a valid pair of Basic credentials cannot protect the password if sent over HTTP.
 
-## 2. Hợp đồng HTTP Basic của OSB API
+## 2. The OSB API HTTP Basic Contract
 
-Khi platform đăng ký service broker, platform lưu thông tin xác thực broker và gửi chúng trong header Authorization của request đến broker. Dạng header:
+When a platform registers a service broker, the platform stores the broker authentication credentials and sends them in the Authorization header of requests to the broker. Header format:
 
     Authorization: Basic <base64(username:password)>
 
-Giá trị sau từ khóa Basic là Base64 của chuỗi username, dấu hai chấm và password. Ví dụ minh họa:
+The value after the Basic keyword is the Base64 encoding of the username, a colon, and the password. Illustrative example:
 
     username = platform-a
     password = <secret>
     raw value = platform-a:<secret>
     header = Authorization: Basic <base64-encoded-value>
 
-Không tự tạo Base64 bằng cách nối username/password trong log hoặc script rồi lưu kết quả như một secret mới. Base64 có thể giải mã trực tiếp về giá trị ban đầu.
+Do not manually build Base64 by concatenating username/password in logs or scripts and then storing the result as a new secret. Base64 can be decoded directly back to the original value.
 
-Broker cần hỗ trợ xác thực Basic theo hợp đồng OSB API và kiểm tra credential trên mọi endpoint OSB được bảo vệ, bao gồm:
+The broker must support Basic authentication per the OSB API contract and verify credentials on every protected OSB endpoint, including:
 
 - GET catalog.
-- PUT provision và PATCH update service instance.
+- PUT provision and PATCH update service instance.
 - DELETE deprovision.
-- PUT và DELETE service binding.
-- GET retrieve service instance hoặc binding khi broker công bố capability tương ứng.
-- GET last_operation cho các thao tác bất đồng bộ.
+- PUT and DELETE service binding.
+- GET retrieve service instance or binding when the broker advertises the corresponding capability.
+- GET last_operation for asynchronous operations.
 
-Không chỉ bảo vệ các endpoint tạo hoặc xóa tài nguyên. Catalog và endpoint đọc cũng có thể tiết lộ service, plan, metadata, trạng thái hoặc thông tin binding. Cần áp dụng chính sách xác thực nhất quán cho toàn bộ OSB API.
+Do not protect only endpoints that create or delete resources. Catalog and read endpoints can also expose services, plans, metadata, state, or binding information. A consistent authentication policy must be applied across the entire OSB API.
 
-Các endpoint quản trị nội bộ, actuator hoặc health check không mặc nhiên là endpoint OSB. Chúng cần chính sách truy cập riêng, giới hạn theo mạng và quyền vận hành. Không vô tình để endpoint quản trị công khai chỉ vì đã cấu hình Basic cho đường dẫn /v2/**.
+Internal management endpoints, actuators, or health checks are not automatically OSB endpoints. They require separate access policies restricted by network and operator permissions. Never accidentally leave management endpoints public just because Basic auth was configured for the `/v2/**` path.
 
-### 2.1. Basic Authentication không phải mã hóa
+### 2.1. Basic Authentication Is Not Encryption
 
-Base64 chỉ chuyển dữ liệu sang dạng biểu diễn khác. Người có được header có thể giải mã để lấy username và password. Vì vậy:
+Base64 merely transforms data into another representation. Anyone who obtains the header can decode it to retrieve the username and password. Therefore:
 
-- Chỉ chấp nhận Basic credentials trên HTTPS.
-- Tắt HTTP listener công khai hoặc chặn HTTP ở ingress/firewall.
-- Không dựa vào redirect từ HTTP sang HTTPS để bảo vệ credential; request HTTP đầu tiên đã có thể làm lộ header.
-- Không ghi Authorization header vào application log, access log, tracing hoặc error report.
-- Không đưa username/password vào query parameter hoặc request body.
-- Không gửi Basic credentials đến hostname không được platform cấu hình là broker.
+- Only accept Basic credentials over HTTPS.
+- Disable public HTTP listeners or block HTTP at the ingress/firewall.
+- Do not rely on redirecting from HTTP to HTTPS to protect credentials; the initial HTTP request can already leak the header.
+- Never write the Authorization header to application logs, access logs, tracing, or error reports.
+- Never place username/password in query parameters or request bodies.
+- Never send Basic credentials to a hostname not configured by the platform as the broker.
 
-### 2.2. Credential gắn với platform registration
+### 2.2. Credentials Tied to Platform Registration
 
-Mỗi platform registration nên có username hoặc credential identity riêng. Khi xác thực thành công, broker ánh xạ identity đó sang platform account hoặc installation tương ứng. Điều này giúp:
+Each platform registration should have its own username or credential identity. Upon successful authentication, the broker maps that identity to the corresponding platform account or installation. This enables:
 
-- Thu hồi quyền của một platform mà không ảnh hưởng platform khác.
-- Xoay credential theo từng registration.
-- Ghi audit biết request đến từ platform nào.
-- Áp dụng rate limit và chính sách truy cập theo platform.
-- Ngăn một credential dùng chung trở thành điểm xâm nhập cho toàn bộ broker.
+- Revoking one platform's access without affecting other platforms.
+- Rotating credentials per registration.
+- Recording in audit logs which platform a request came from.
+- Applying rate limits and access policies per platform.
+- Preventing a shared credential from becoming a single point of compromise for the entire broker.
 
-Không lấy platform identity từ một field do caller tự gửi trong JSON rồi coi đó là danh tính đã xác thực. Identity phải được suy ra từ credential đã xác thực hoặc một cơ chế tin cậy bổ sung.
+Never take the platform identity from a caller-supplied field in JSON and treat it as an authenticated identity. Identity must be derived from the verified credential or an additional trusted mechanism.
 
-## 3. Xác thực và phân quyền là hai bước riêng
+## 3. Authentication and Authorization Are Two Separate Steps
 
-Xác thực trả lời câu hỏi caller là ai. Phân quyền xác định caller đó được phép làm gì và trên phạm vi nào.
+Authentication answers who the caller is. Authorization determines what that caller is allowed to do and within what scope.
 
-Sau khi Basic credentials hợp lệ, broker nên tạo một principal nội bộ có thông tin như:
+Once Basic credentials are valid, the broker should construct an internal principal containing information such as:
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 |---|---|---|
-| principal ID | broker-client-17 | Định danh client đã xác thực |
-| platform ID | cf-prod-east | Phạm vi platform registration |
-| username | cf-prod-east-broker | Tìm credential record |
-| roles/authorities | OSB_PLATFORM | Quyền gọi OSB API |
-| status | ACTIVE | Có cho phép tiếp tục sử dụng credential không |
-| credential version | 4 | Theo dõi rotation và thu hồi |
-| expires/rotated at | Thời điểm | Chính sách vòng đời credential |
+| principal ID | broker-client-17 | Identifies the authenticated client |
+| platform ID | cf-prod-east | Platform registration scope |
+| username | cf-prod-east-broker | Looks up the credential record |
+| roles/authorities | OSB_PLATFORM | Permission to call the OSB API |
+| status | ACTIVE | Whether the credential is still permitted for use |
+| credential version | 4 | Tracks rotation and revocation |
+| expires/rotated at | Timestamp | Credential lifecycle policy |
 
-Với mô hình nhiều platform, cần kiểm tra service instance hoặc binding thuộc platform scope của principal. Ví dụ platform A không thể truy xuất binding của platform B chỉ vì đoán được instance ID và binding ID.
+In a multi-platform model, check that the service instance or binding belongs to the principal's platform scope. For example, platform A must not be able to retrieve a binding belonging to platform B merely by guessing the instance ID and binding ID.
 
-Một kiểm tra quyền điển hình:
+A typical authorization check:
 
-1. Xác thực username/password.
-2. Lấy platform ID gắn với credential record.
-3. Đọc service instance theo cặp platform ID và service instance ID.
-4. Kiểm tra service, plan và trạng thái instance phù hợp với operation.
-5. Chỉ sau đó mới gọi provider hoặc trả dữ liệu.
+1. Authenticate username/password.
+2. Retrieve the platform ID bound to the credential record.
+3. Load the service instance by the pair of platform ID and service instance ID.
+4. Verify that the service, plan, and instance state match the operation.
+5. Only then call the provider or return data.
 
-Không coi việc biết URL, instance ID, binding ID hoặc operation ID là bằng chứng có quyền truy cập. Các ID này là định danh tài nguyên, không phải bí mật xác thực.
+Do not treat knowledge of a URL, instance ID, binding ID, or operation ID as proof of access rights. These IDs are resource identifiers, not authentication secrets.
 
-## 4. TLS bảo vệ kênh platform đến broker
+## 4. TLS Protects the Platform-to-Broker Channel
 
-TLS cung cấp mã hóa, toàn vẹn dữ liệu và xác thực server thông qua chứng thư số. Khi platform kết nối đến broker bằng HTTPS, platform phải kiểm tra:
+TLS provides encryption, data integrity, and server authentication via digital certificates. When the platform connects to the broker over HTTPS, the platform must verify:
 
-- Chứng thư còn hiệu lực và chưa hết hạn.
-- Hostname trong URL khớp Subject Alternative Name (SAN) của certificate.
-- Certificate chain dẫn đến CA được platform tin cậy.
-- Chứng thư chưa bị thu hồi theo chính sách kiểm tra của môi trường.
-- TLS protocol và cipher suite đáp ứng baseline bảo mật của tổ chức.
+- The certificate is valid and not expired.
+- The hostname in the URL matches the certificate's Subject Alternative Name (SAN).
+- The certificate chain leads to a CA trusted by the platform.
+- The certificate has not been revoked according to the environment's checking policy.
+- The TLS protocol and cipher suites meet the organization's security baseline.
 
-Nên dùng TLS 1.2 trở lên; ưu tiên TLS 1.3 khi cả platform và broker hỗ trợ. Tắt SSL cũ và TLS version không còn an toàn. Không dùng chứng thư tự ký nếu platform không được cấu hình tin cậy CA/certificate đó.
+Use TLS 1.2 or higher; prefer TLS 1.3 when supported by both the platform and the broker. Disable legacy SSL and insecure TLS versions. Do not use self-signed certificates unless the platform is explicitly configured to trust that CA/certificate.
 
-### 4.1. Server certificate và private key
+### 4.1. Server Certificate and Private Key
 
-Broker hoặc TLS ingress cần certificate có SAN phù hợp với hostname mà platform sử dụng. Private key phải được bảo vệ như secret có giá trị cao:
+The broker or TLS ingress needs a certificate with a SAN matching the hostname used by the platform. The private key must be protected as a high-value secret:
 
-- Lưu trong secret manager, keystore hoặc cơ chế quản lý khóa của nền tảng.
-- Hạn chế quyền đọc private key cho process cần thiết.
-- Không commit private key hoặc keystore password vào Git.
-- Không in private key, certificate chain có thông tin nhạy cảm hoặc keystore password vào log.
-- Có lịch gia hạn và thay thế certificate trước khi hết hạn.
-- Kiểm tra chain và hostname từ chính mạng mà platform dùng để gọi broker.
+- Store it in a secret manager, keystore, or the platform's key management mechanism.
+- Restrict read permissions on the private key to the required process.
+- Never commit private keys or keystore passwords to Git.
+- Never print private keys, certificate chains containing sensitive details, or keystore passwords to logs.
+- Maintain a schedule to renew and replace certificates before expiration.
+- Verify the chain and hostname from the exact network path the platform uses to call the broker.
 
-Ví dụ cấu hình Spring Boot với keystore được mount từ secret:
+Example Spring Boot configuration with a keystore mounted from a secret:
 
     server:
       port: 8443
@@ -140,53 +140,53 @@ Ví dụ cấu hình Spring Boot với keystore được mount từ secret:
         key-store-password: "<injected-keystore-secret>"
         key-alias: service-broker
 
-Đây là cấu hình minh họa. Trong production, giá trị password phải được inject từ secret manager hoặc secret volume, không lưu nguyên văn trong application.yml. Nếu TLS được terminate ở ingress, cấu hình certificate nằm ở ingress; cần bảo vệ cả chặng ingress đến ứng dụng theo mô hình mạng của hệ thống.
+This is an illustrative configuration. In production, the password value must be injected from a secret manager or secret volume, not stored in plaintext in `application.yml`. If TLS is terminated at the ingress, the certificate configuration resides on the ingress; the hop from the ingress to the application must also be protected according to the system's network model.
 
-### 4.2. Không hạ cấp xuống HTTP
+### 4.2. Do Not Downgrade to HTTP
 
-Nếu certificate hết hạn, hostname sai hoặc CA không được tin cậy, cần sửa certificate/trust configuration. Không hướng dẫn platform tắt certificate validation hoặc dùng tùy chọn tương đương curl -k để làm cho kết nối hoạt động.
+If a certificate expires, the hostname is wrong, or the CA is untrusted, fix the certificate/trust configuration. Never instruct the platform to disable certificate validation or use options equivalent to `curl -k` to make the connection work.
 
-HTTP thuần không được phép chuyển tiếp Authorization header. Tốt nhất chỉ mở HTTPS listener ở public endpoint. Nếu cần HTTP giữa ingress và ứng dụng trong môi trường nội bộ, hãy giới hạn bằng network policy và cân nhắc TLS/mTLS trên internal hop; không để client bên ngoài truy cập trực tiếp listener đó.
+Plain HTTP must not be allowed to carry the Authorization header. Ideally, only open an HTTPS listener on the public endpoint. If HTTP is needed between the ingress and the application in an internal environment, restrict it with network policies and consider TLS/mTLS on the internal hop; never allow external clients to reach that listener directly.
 
-## 5. TLS termination tại ingress hoặc reverse proxy
+## 5. TLS Termination at the Ingress or Reverse Proxy
 
-Nhiều triển khai đặt load balancer, ingress controller hoặc reverse proxy trước ứng dụng Spring:
+Many deployments place a load balancer, ingress controller, or reverse proxy in front of the Spring application:
 
-    Platform -- HTTPS --> Ingress -- HTTPS hoặc private protected hop --> Spring Broker
+    Platform -- HTTPS --> Ingress -- HTTPS or private protected hop --> Spring Broker
 
-Trong mô hình này, platform xác thực certificate của ingress. Ingress giải mã TLS rồi chuyển request đến ứng dụng. Broker cần biết request ban đầu đến qua HTTPS để áp dụng chính sách an toàn, nhưng không được tin bất kỳ header forwarded nào từ một client tùy ý.
+In this model, the platform validates the ingress certificate. The ingress decrypts TLS and forwards the request to the application. The broker needs to know the original request arrived over HTTPS to enforce security policies, but it must not trust arbitrary forwarded headers from any random client.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ nhận traffic đến application port từ ingress/proxy được tin cậy.
-- Chỉ proxy tin cậy mới được thêm hoặc ghi đè Forwarded/X-Forwarded-Proto.
-- Loại bỏ forwarded headers do client bên ngoài tự gửi trước khi proxy ghi header của mình.
-- Không dùng X-Forwarded-Proto từ Internet làm bằng chứng request đã dùng HTTPS.
-- Cấu hình Spring forwarded-header handling đúng với topology; không bật chế độ trust-all nếu ứng dụng có thể nhận traffic trực tiếp.
-- Nếu có thể, dùng TLS trên cả hai chặng và xác thực proxy/application bằng network identity hoặc mTLS.
+- Only accept traffic on the application port from trusted ingress/proxies.
+- Only trusted proxies may add or overwrite `Forwarded` / `X-Forwarded-Proto`.
+- Strip client-supplied forwarded headers sent from outside before the proxy writes its own headers.
+- Never treat `X-Forwarded-Proto` from the Internet as proof that a request used HTTPS.
+- Configure Spring forwarded-header handling to match the topology; do not enable trust-all mode if the application can receive direct traffic.
+- When possible, use TLS on both hops and authenticate the proxy/application via network identity or mTLS.
 
-Không nên redirect một request Basic từ HTTP sang HTTPS như biện pháp bảo vệ duy nhất. Client có thể đã gửi Authorization header qua HTTP trước khi nhận redirect. Hãy chặn request HTTP trước khi nó đến tầng xử lý Basic Authentication.
+Do not rely on redirecting a Basic request from HTTP to HTTPS as the sole protection. The client may already have sent the Authorization header over HTTP before receiving the redirect. Block HTTP requests before they reach the Basic Authentication layer.
 
-## 6. Mutual TLS như lớp bảo vệ bổ sung
+## 6. Mutual TLS as an Additional Defense Layer
 
-HTTP Basic là cơ chế xác thực client ở tầng HTTP. Mutual TLS (mTLS) bổ sung xác thực client ở tầng TLS bằng certificate của platform. Khi mTLS được bật:
+HTTP Basic is a client authentication mechanism at the HTTP layer. Mutual TLS (mTLS) adds client authentication at the TLS layer using the platform's certificate. When mTLS is enabled:
 
-1. Broker trình server certificate cho platform.
-2. Platform xác minh certificate của broker.
-3. Broker yêu cầu client certificate.
-4. Platform gửi certificate của mình.
-5. Broker hoặc ingress xác minh chain, issuer, SAN và trạng thái certificate.
-6. Sau khi TLS handshake thành công, HTTP Basic vẫn có thể được dùng để ánh xạ platform registration theo hợp đồng OSB.
+1. The broker presents its server certificate to the platform.
+2. The platform verifies the broker's certificate.
+3. The broker requests a client certificate.
+4. The platform sends its certificate.
+5. The broker or ingress validates the chain, issuer, SAN, and certificate status.
+6. After the TLS handshake succeeds, HTTP Basic can still be used to map the platform registration per the OSB contract.
 
-mTLS hữu ích khi cần xác thực thiết bị/hệ thống ở tầng kết nối, nhưng làm tăng yêu cầu quản lý certificate, trust store, gia hạn và thu hồi. Không nên tự coi một certificate hợp lệ là quyền truy cập toàn bộ service instance; vẫn cần mapping identity và authorization.
+mTLS is useful when device/system authentication at the connection layer is required, but it increases certificate, trust store, renewal, and revocation management overhead. Never treat a valid certificate alone as permission to access all service instances; identity mapping and authorization are still required.
 
-Không phải mọi platform đều hỗ trợ mTLS cho Service Broker registration. Chỉ bật yêu cầu client certificate khi platform và ingress đã được cấu hình đồng bộ. Nếu không, platform sẽ không thể thiết lập kết nối ngay cả khi Basic credentials đúng.
+Not every platform supports mTLS for Service Broker registration. Enable client certificate requirements only when both the platform and ingress are configured consistently. Otherwise, the platform will fail to establish a connection even when Basic credentials are valid.
 
-## 7. Triển khai HTTP Basic bằng Spring Security
+## 7. Implementing HTTP Basic with Spring Security
 
-Spring Security có thể bảo vệ các route OSB bằng HTTP Basic. Với broker API stateless, mỗi request mang Authorization header; không cần tạo session trình duyệt.
+Spring Security can protect OSB routes using HTTP Basic. Because the broker API is stateless, each request carries an Authorization header; there is no need to create browser sessions.
 
-Ví dụ cấu hình nền tảng:
+Baseline configuration example:
 
     @Configuration
     @EnableWebSecurity
@@ -207,13 +207,13 @@ Ví dụ cấu hình nền tảng:
         }
     }
 
-Ví dụ này giả định các endpoint OSB nằm dưới /v2/** và broker không dùng cookie/session để xác thực API. CSRF có thể tắt cho nhóm API stateless dùng Basic credentials trong Authorization header, nhưng không nên áp dụng cấu hình này cho trang quản trị dùng cookie session. Quản trị UI cần filter chain và chính sách CSRF riêng.
+This example assumes OSB endpoints live under `/v2/**` and the broker does not use cookies/sessions for API authentication. CSRF can be disabled for stateless APIs using Basic credentials in the Authorization header, but this configuration must not be applied to an admin UI using cookie sessions. An admin UI requires a separate filter chain and CSRF policy.
 
-### 7.1. Nguồn lưu credential
+### 7.1. Credential Storage
 
-Trong môi trường thực tế, không nên dùng user mặc định hoặc password sinh tự động của Spring Boot. Credential platform cần được quản lý theo registration và có thể tra cứu từ database bảo vệ hoặc secret store.
+In real environments, never use Spring Boot's default user or auto-generated password. Platform credentials must be managed per registration and looked up from a protected database or secret store.
 
-Một credential record có thể gồm:
+A credential record may include:
 
     BrokerClientCredential
       username
@@ -225,9 +225,9 @@ Một credential record có thể gồm:
       expiresAt
       lastAuthenticatedAt
 
-Password nên là secret ngẫu nhiên có entropy cao, được lưu dưới dạng hash có salt bằng password hashing function phù hợp như BCrypt, Argon2id hoặc scrypt. Không dùng SHA-256 đơn giản làm password hash vì đây là hàm quá nhanh đối với việc dò mật khẩu. Với secret machine-to-machine dài và ngẫu nhiên, lựa chọn thuật toán và tham số cần phù hợp với thư viện, chính sách vận hành và yêu cầu kiểm tra của tổ chức.
+Passwords should be high-entropy random secrets stored as salted hashes using a suitable password hashing function such as BCrypt, Argon2id, or scrypt. Do not use plain SHA-256 as a password hash because it is too fast against password guessing. For long, random machine-to-machine secrets, the choice of algorithm and parameters should align with libraries, operational policies, and organizational audit requirements.
 
-Spring Security có thể dùng UserDetailsService và PasswordEncoder để xác thực. Ví dụ minh họa:
+Spring Security can use `UserDetailsService` and `PasswordEncoder` for authentication. Illustrative example:
 
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -246,26 +246,26 @@ Spring Security có thể dùng UserDetailsService và PasswordEncoder để xá
                 new UsernameNotFoundException("Invalid credentials"));
     }
 
-Đây là ví dụ cấu trúc. Trong production, cần xử lý trường hợp username không tồn tại sao cho không tạo khác biệt dễ khai thác qua thời gian phản hồi, dùng password encoder đúng cách và kiểm tra credential status/expiry. Nếu có nhiều platform, Authentication principal nên chứa platform ID đã được tra cứu từ credential record.
+This is a structural example. In production, handle missing usernames so that response-time differences are not easily exploitable, use the password encoder properly, and check credential status/expiry. When serving multiple platforms, the `Authentication` principal should contain the platform ID looked up from the credential record.
 
-### 7.2. Không tự viết Basic parser nếu không cần
+### 7.2. Do Not Write a Custom Basic Parser Unnecessarily
 
-Spring Security đã xử lý cú pháp header, decode và tích hợp authentication manager. Tự viết filter giải mã Base64 và so sánh chuỗi password dễ gây lỗi:
+Spring Security already handles header syntax, decoding, and authentication manager integration. Writing a custom filter to decode Base64 and compare password strings is error-prone:
 
-- Chấp nhận header sai định dạng.
-- So sánh secret bằng phép so sánh không an toàn.
-- Bỏ qua password encoder.
-- Không xử lý account disabled hoặc credential rotation.
-- Log nhầm header hoặc thông tin đăng nhập.
-- Tạo khác biệt response cho username tồn tại và không tồn tại.
+- Accepting malformed headers.
+- Comparing secrets with an unsafe comparison.
+- Bypassing the password encoder.
+- Failing to handle disabled accounts or credential rotation.
+- Accidentally logging headers or login details.
+- Creating distinguishable responses for existing versus non-existent usernames.
 
-Chỉ viết custom AuthenticationProvider khi cần tra cứu credential theo platform registration hoặc tích hợp secret manager. Vẫn nên để Spring Security quản lý filter chain và lifecycle authentication.
+Only write a custom `AuthenticationProvider` when you need to look up credentials by platform registration or integrate with a secret manager. Still let Spring Security manage the filter chain and authentication lifecycle.
 
-## 8. Cấu hình TLS trong Spring Boot và môi trường triển khai
+## 8. Configuring TLS in Spring Boot and Deployment Environments
 
-Nếu Spring Boot trực tiếp terminate TLS, cấu hình server SSL và keystore trong secret mount. Nếu ingress terminate TLS, ứng dụng cần giới hạn network access và cấu hình forwarded headers theo proxy đáng tin cậy.
+If Spring Boot terminates TLS directly, configure server SSL and the keystore in a secret mount. If the ingress terminates TLS, the application must restrict network access and configure forwarded headers for trusted proxies.
 
-Ví dụ cấu hình dạng YAML:
+YAML configuration example:
 
     server:
       port: 8443
@@ -278,64 +278,64 @@ Ví dụ cấu hình dạng YAML:
           - TLSv1.3
           - TLSv1.2
 
-Kiểm tra tên thuộc tính theo phiên bản Spring Boot đang sử dụng. Không phải mọi ingress hoặc runtime đều cần ứng dụng tự terminate TLS. Cần xác định một điểm kết thúc TLS rõ ràng và bảo vệ mọi hop tiếp theo.
+Verify property names against the Spring Boot version in use. Not every ingress or runtime requires the application to terminate TLS itself. Establish a clear TLS termination point and protect every subsequent hop.
 
-Trong Kubernetes:
+In Kubernetes:
 
-- Lưu TLS certificate/private key trong Kubernetes Secret hoặc tích hợp external secret manager.
-- Giới hạn RBAC để chỉ ingress/controller hoặc broker pod cần thiết đọc secret.
-- Dùng NetworkPolicy để chỉ ingress và thành phần quản trị tin cậy truy cập broker service.
-- Không đưa Basic password vào ConfigMap; dùng Secret hoặc external secret.
-- Không mount toàn bộ secret vào container nếu process chỉ cần một credential cụ thể.
+- Store TLS certificates/private keys in a Kubernetes Secret or integrate an external secret manager.
+- Restrict RBAC so only the required ingress/controller or broker pod can read the secret.
+- Use `NetworkPolicy` so only the ingress and trusted management components can reach the broker service.
+- Never put Basic passwords in a ConfigMap; use a Secret or external secret.
+- Do not mount an entire secret into a container if the process only needs one specific credential.
 
-Trong Cloud Foundry:
+In Cloud Foundry:
 
-- Đăng ký broker bằng HTTPS URL và credential do broker cấp.
-- Dùng cơ chế platform quản lý thông tin đăng nhập broker.
-- Kiểm tra certificate chain từ network path của Cloud Controller/platform đến broker.
-- Khi thay credential hoặc certificate, thực hiện theo quy trình registration và rotation được platform hỗ trợ.
+- Register the broker using an HTTPS URL and broker-issued credentials.
+- Use the platform's mechanism for managing broker login credentials.
+- Verify the certificate chain along the network path from the Cloud Controller/platform to the broker.
+- When changing credentials or certificates, follow the registration and rotation workflow supported by the platform.
 
-## 9. Quản lý và xoay vòng Basic credentials
+## 9. Managing and Rotating Basic Credentials
 
-Credential broker có thể tồn tại lâu trong cấu hình platform. Nếu bị lộ, người khác có thể gọi API bằng quyền của platform registration đó. Cần có chính sách rotation định kỳ và khi có dấu hiệu compromise.
+Broker credentials can remain in platform configuration for a long time. If leaked, an attacker can call APIs with that platform registration's permissions. Establish a periodic rotation policy as well as an emergency policy when compromise is suspected.
 
-Quy trình rotation an toàn có thể gồm:
+A safe rotation workflow may include:
 
-1. Tạo credential mới cho cùng platform registration hoặc tạo một credential version mới.
-2. Lưu password mới vào secret manager và cập nhật cấu hình platform theo quy trình hỗ trợ.
-3. Trong thời gian chuyển đổi, chỉ cho phép credential cũ và mới cùng hoạt động nếu hệ thống cần overlap; đặt thời hạn overlap ngắn và có audit.
-4. Kiểm tra request mới đã xác thực bằng credential mới.
-5. Thu hồi credential cũ.
-6. Ghi nhận thời điểm, người thực hiện, platform registration và credential version.
+1. Create a new credential for the same platform registration or create a new credential version.
+2. Store the new password in the secret manager and update platform configuration using the supported process.
+3. During transition, allow both old and new credentials to work only if the system requires overlap; set a short overlap window and audit usage.
+4. Verify that new requests authenticate with the new credential.
+5. Revoke the old credential.
+6. Record the timestamp, actor, platform registration, and credential version.
 
-Không xoay đồng loạt credential của mọi platform nếu chỉ một registration bị ảnh hưởng. Không gửi password mới qua email hoặc log. Không lưu password rõ để có thể hiển thị lại; chỉ hiển thị một lần khi tạo hoặc cung cấp qua secret manager.
+Do not rotate credentials for all platforms at once if only one registration is affected. Never send new passwords via email or logs. Never store plaintext passwords so they can be displayed again; display them once at creation or deliver them via a secret manager.
 
-Nếu phát hiện credential bị lộ:
+If a credential compromise is detected:
 
-- Vô hiệu hóa credential bị ảnh hưởng theo mức độ khẩn cấp.
-- Cấp credential thay thế và cập nhật platform.
-- Kiểm tra audit log để xác định request bất thường.
-- Rà soát binding/instance operations được gọi trong khoảng thời gian nghi ngờ.
-- Xoay các secret khác nếu có bằng chứng chúng bị lộ cùng lúc.
+- Disable the affected credential according to urgency.
+- Issue a replacement credential and update the platform.
+- Inspect audit logs to identify anomalous requests.
+- Review binding/instance operations invoked during the suspected window.
+- Rotate other secrets if there is evidence they were exposed at the same time.
 
-## 10. Phòng chống dò mật khẩu và lạm dụng API
+## 10. Preventing Password Guessing and API Abuse
 
-OSB broker là API machine-to-machine, nhưng vẫn có thể bị dò credential hoặc gửi request quá mức. Các biện pháp phù hợp:
+An OSB broker is a machine-to-machine API, yet it can still be targeted by credential guessing or excessive requests. Appropriate defenses include:
 
-- Dùng username/password dài, ngẫu nhiên và riêng cho từng platform.
-- Rate limit theo source network, platform identity hoặc credential identity.
-- Theo dõi số lần xác thực thất bại và cảnh báo khi vượt ngưỡng.
-- Áp dụng lockout hoặc cooldown thận trọng; tránh để attacker cố tình khóa credential hợp lệ bằng cách gửi sai password liên tục.
-- Giới hạn kích thước request body, thời gian xử lý và số request đồng thời.
-- Chỉ mở endpoint OSB trên network cần thiết.
-- Cập nhật Spring Boot, Spring Security, TLS library và reverse proxy.
-- Không bật debug logging cho security headers trong production.
+- Use long, random, per-platform usernames and passwords.
+- Rate limit by source network, platform identity, or credential identity.
+- Monitor failed authentication counts and alert when thresholds are exceeded.
+- Apply lockouts or cooldowns carefully; avoid letting an attacker deliberately lock out valid credentials by continuously sending wrong passwords.
+- Limit request body size, processing time, and concurrent requests.
+- Expose OSB endpoints only on required networks.
+- Keep Spring Boot, Spring Security, TLS libraries, and reverse proxies up to date.
+- Never enable debug logging for security headers in production.
 
-Không chỉ dựa vào IP allowlist vì platform có thể chạy trên hạ tầng có IP thay đổi hoặc dùng NAT. Network restriction là lớp bổ sung; Basic Authentication và TLS vẫn cần được cấu hình đúng.
+Do not rely solely on IP allowlists because platforms may run on infrastructure with changing IPs or behind NAT. Network restrictions are an additional layer; Basic Authentication and TLS still must be configured properly.
 
-## 11. Xử lý response khi xác thực thất bại
+## 11. Handling Responses When Authentication Fails
 
-Khi không có Authorization header, header sai định dạng hoặc credentials không hợp lệ, broker phải từ chối request trước khi gọi nghiệp vụ hoặc provider. Response thường dùng HTTP 401 Unauthorized; với HTTP Basic, có thể trả challenge:
+When the Authorization header is missing, malformed, or credentials are invalid, the broker must reject the request before invoking business logic or providers. The response typically uses HTTP 401 Unauthorized; with HTTP Basic, a challenge may be returned:
 
     HTTP/1.1 401 Unauthorized
     WWW-Authenticate: Basic realm="service-broker"
@@ -346,25 +346,25 @@ Khi không có Authorization header, header sai định dạng hoặc credential
       "description": "Valid broker credentials are required."
     }
 
-Nếu caller đã xác thực nhưng không có quyền trên platform scope hoặc tài nguyên, trả 403 Forbidden. Không trả 404 chỉ để che giấu quyền nếu điều đó làm sai hợp đồng hoặc gây khó hiểu cho platform; chính sách che giấu resource existence cần được áp dụng nhất quán và không được làm rò rỉ dữ liệu.
+If the caller is authenticated but lacks permissions for the platform scope or resource, return 403 Forbidden. Do not return 404 merely to hide authorization if doing so breaks the contract or confuses the platform; any resource-existence hiding policy must be applied consistently and must not leak data.
 
-Response không được phân biệt chi tiết rằng username tồn tại nhưng password sai hay username không tồn tại. Description nên chung chung. Không đưa password, username nhạy cảm, hash, credential version hoặc thông tin xác thực provider vào response.
+Responses must not distinguish whether a username exists with a wrong password or the username does not exist. Keep descriptions generic. Never include passwords, sensitive usernames, hashes, credential versions, or provider authentication details in responses.
 
-Authentication failure phải dừng trước các side effect. Một request có Basic credentials sai không được tạo operation, gọi provider, thay đổi binding hoặc cập nhật trạng thái service instance.
+Authentication failure must stop before any side effects. A request with invalid Basic credentials must never create an operation, call a provider, modify a binding, or update service instance state.
 
-## 12. Bảo vệ log, trace và telemetry
+## 12. Protecting Logs, Traces, and Telemetry
 
-Authorization là header nhạy cảm. Nhiều reverse proxy, access logger và tracing agent có thể ghi request headers theo mặc định. Cần rà soát toàn bộ đường đi của request:
+Authorization is a sensitive header. Many reverse proxies, access loggers, and tracing agents log request headers by default. Audit the entire request path:
 
-- Tắt hoặc mask Authorization trong access log.
-- Không log raw request headers ở exception handler.
-- Không đưa username/password hoặc Base64 token vào trace attributes.
-- Không ghi Basic credentials vào metric labels.
-- Không lưu request dump trong hệ thống hỗ trợ nếu chưa loại bỏ secret.
-- Hạn chế quyền truy cập log và áp dụng retention phù hợp.
-- Ghi principal ID, platform ID và kết quả xác thực thay vì credential.
+- Disable or mask `Authorization` in access logs.
+- Never log raw request headers in exception handlers.
+- Never put usernames/passwords or Base64 tokens into trace attributes.
+- Never record Basic credentials in metric labels.
+- Never store request dumps in support systems without stripping secrets.
+- Restrict log access permissions and apply appropriate retention.
+- Log the principal ID, platform ID, and authentication result instead of the credential.
 
-Log hữu ích có thể gồm:
+Useful log output may include:
 
     event=broker_authentication
     principal_id=broker-client-17
@@ -373,36 +373,36 @@ Log hữu ích có thể gồm:
     request_id=req-82f1
     timestamp=2026-11-27T10:00:00Z
 
-Không ghi header Authorization. Với thất bại, có thể ghi source network, kết quả generic và correlation ID; không ghi password hoặc header đã decode.
+Do not log the `Authorization` header. On failure, you may log source network, generic outcome, and correlation ID; never log passwords or decoded headers.
 
-## 13. Kiểm thử HTTP Basic và TLS
+## 13. Testing HTTP Basic and TLS
 
-Kiểm thử cần bao phủ cả authentication, authorization và transport security:
+Testing should cover authentication, authorization, and transport security:
 
-1. Request HTTPS có Basic credentials hợp lệ truy cập được catalog.
-2. Request thiếu Authorization nhận 401 và Basic challenge phù hợp.
-3. Username/password sai nhận 401 với message chung.
-4. Credential bị disable hoặc hết hạn không thể gọi OSB API.
-5. Credential của platform A không thể đọc hoặc thay đổi instance thuộc platform B.
-6. Tất cả endpoint /v2/** đều yêu cầu authentication, bao gồm catalog và last_operation.
-7. Request đã xác thực nhưng thiếu quyền nhận 403.
-8. Request HTTP thuần bị chặn trước khi Authorization header đến ứng dụng.
-9. Certificate hết hạn, sai hostname hoặc CA không tin cậy làm TLS handshake thất bại.
-10. Certificate hợp lệ với SAN đúng kết nối thành công.
-11. Nếu dùng mTLS, client certificate không tin cậy bị từ chối ở TLS handshake.
-12. TLS protocol yếu bị vô hiệu hóa theo baseline môi trường.
-13. Credential rotation cho phép chuyển đổi theo quy trình và credential cũ bị thu hồi đúng thời điểm.
-14. Access log, application log và tracing không chứa Authorization header.
-15. Authentication failure không tạo operation hoặc gọi provider.
-16. Reverse proxy loại bỏ forwarded headers không tin cậy và chỉ ghi header từ proxy được cấu hình.
+1. An HTTPS request with valid Basic credentials can access the catalog.
+2. A request missing `Authorization` receives 401 and an appropriate Basic challenge.
+3. An incorrect username/password receives 401 with a generic message.
+4. A disabled or expired credential cannot call the OSB API.
+5. Platform A's credential cannot read or modify an instance belonging to platform B.
+6. All `/v2/**` endpoints require authentication, including catalog and `last_operation`.
+7. An authenticated request lacking permissions receives 403.
+8. Plain HTTP requests are blocked before the `Authorization` header reaches the application.
+9. Expired certificates, wrong hostnames, or untrusted CAs cause the TLS handshake to fail.
+10. A valid certificate with the right SAN connects successfully.
+11. If using mTLS, an untrusted client certificate is rejected during the TLS handshake.
+12. Weak TLS protocols are disabled per the environment baseline.
+13. Credential rotation allows switching smoothly per workflow and revokes the old credential on time.
+14. Access logs, application logs, and traces do not contain the `Authorization` header.
+15. Authentication failures do not create operations or call the provider.
+16. The reverse proxy strips untrusted forwarded headers and only writes headers from the configured proxy.
 
-Ví dụ kiểm tra bằng curl:
+Example check with curl:
 
     curl --cacert broker-ca.pem \
       --user platform-a \
       https://broker.example.com/v2/catalog
 
-Khi không truyền password sau username, curl có thể yêu cầu nhập password tương tác. Không dùng tùy chọn bỏ qua certificate validation trong kiểm thử production. Với mTLS, có thể bổ sung client certificate và private key theo cấu hình platform:
+When omitting the password after the username, curl prompts for the password interactively. Never use flags that skip certificate validation in production tests. With mTLS, supply the client certificate and private key per platform configuration:
 
     curl --cacert broker-ca.pem \
       --cert platform-client.crt \
@@ -410,43 +410,43 @@ Khi không truyền password sau username, curl có thể yêu cầu nhập pass
       --user platform-a \
       https://broker.example.com/v2/catalog
 
-Không đặt password trực tiếp trong command line vì process list, shell history hoặc log có thể ghi lại giá trị. Dùng prompt, secret manager hoặc cơ chế credential injection của môi trường kiểm thử.
+Never pass passwords directly on the command line because process lists, shell history, or logs may record the value. Use interactive prompts, a secret manager, or the test environment's credential injection mechanism.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng Basic qua HTTP | Username/password có thể bị đọc trên đường truyền | Chỉ cho phép HTTPS và chặn HTTP trước khi xử lý |
-| Nghĩ Base64 là mã hóa | Credential bị lộ khi decode header | Coi Authorization là secret và bảo vệ bằng TLS |
-| Chỉ bảo vệ endpoint mutation | Catalog hoặc last_operation có thể bị truy cập trái phép | Áp dụng auth cho toàn bộ OSB API |
-| Dùng chung một credential cho mọi platform | Khó thu hồi và audit theo platform | Credential riêng cho từng registration |
-| Dùng provider token làm broker password | Trộn hai trust boundary và phạm vi quyền | Quản lý credential riêng cho từng kết nối |
-| Lưu password rõ trong database/config | Tăng nguy cơ lộ secret | Dùng password hash hoặc secret manager phù hợp |
-| Log Authorization header | Lộ Basic credentials qua log/trace | Mask hoặc loại bỏ header ở mọi tầng |
-| Chỉ xác thực mà không kiểm tra platform scope | Platform có thể truy cập tài nguyên của platform khác | Gắn principal với platform ID và kiểm tra ownership |
-| Redirect HTTP sang HTTPS sau khi nhận request | Header có thể đã đi qua HTTP | Chặn HTTP tại ingress/listener |
-| Tin mọi X-Forwarded-Proto | Client có thể giả mạo thông tin scheme | Chỉ tin forwarded headers từ proxy tin cậy |
-| Bật mTLS khi platform chưa hỗ trợ | Platform không thể kết nối broker | Chỉ bật sau khi cấu hình đồng bộ hai phía |
-| Không có quy trình rotation | Credential cũ tồn tại quá lâu | Xoay vòng, overlap ngắn và thu hồi có audit |
+| Using Basic over HTTP | Username/password can be read in transit | Allow HTTPS only and block HTTP before processing |
+| Thinking Base64 is encryption | Credentials exposed by decoding the header | Treat Authorization as a secret and protect with TLS |
+| Protecting only mutation endpoints | Catalog or `last_operation` can be accessed without authorization | Enforce auth across the entire OSB API |
+| Sharing one credential across all platforms | Hard to revoke and audit per platform | Issue separate credentials per registration |
+| Using a provider token as the broker password | Mixes two trust boundaries and permission scopes | Manage separate credentials for each connection |
+| Storing plaintext passwords in database/config | Increases secret exposure risk | Use password hashing or an appropriate secret manager |
+| Logging the Authorization header | Exposes Basic credentials in logs/traces | Mask or strip the header at every layer |
+| Authenticating without checking platform scope | One platform can access another platform's resources | Bind the principal to a platform ID and check ownership |
+| Redirecting HTTP to HTTPS after receiving the request | The header may already have crossed HTTP | Block HTTP at the ingress/listener |
+| Trusting every `X-Forwarded-Proto` | Clients can spoof scheme information | Trust forwarded headers only from trusted proxies |
+| Enabling mTLS before the platform supports it | The platform cannot connect to the broker | Enable only after both sides are configured together |
+| Lacking a rotation workflow | Old credentials remain valid too long | Rotate with a short overlap and audited revocation |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi đưa broker vào sử dụng, xác nhận:
+Before putting the broker into service, verify:
 
-- Platform registration có URL HTTPS và credential riêng.
-- Basic Authentication được bật cho tất cả endpoint OSB.
-- Credential được lưu và so sánh bằng cơ chế an toàn.
-- Principal sau xác thực được gắn với platform scope.
-- Broker kiểm tra quyền trên service instance và binding trước khi thao tác.
-- TLS certificate có SAN đúng, chain tin cậy và thời hạn hợp lệ.
-- TLS protocol yếu bị vô hiệu hóa.
-- HTTP thuần bị chặn, không chỉ redirect.
-- TLS termination và forwarded-header trust được cấu hình đúng.
-- Provider credentials và application binding credentials được quản lý tách biệt.
-- Authorization header bị loại khỏi log, trace và metric.
-- Có quy trình cấp mới, rotation, revoke và xử lý compromise.
-- Có kiểm thử auth failure, TLS failure, cross-platform access và credential rotation.
+- Platform registration has an HTTPS URL and dedicated credentials.
+- Basic Authentication is enabled for all OSB endpoints.
+- Credentials are stored and compared using secure mechanisms.
+- The authenticated principal is bound to a platform scope.
+- The broker verifies permissions on the service instance and binding before acting.
+- The TLS certificate has the right SAN, trusted chain, and valid expiration.
+- Weak TLS protocols are disabled.
+- Plain HTTP is blocked, not merely redirected.
+- TLS termination and forwarded-header trust are configured properly.
+- Provider credentials and application binding credentials are managed separately.
+- The `Authorization` header is excluded from logs, traces, and metrics.
+- Workflows exist for issuance, rotation, revocation, and compromise response.
+- Tests cover auth failures, TLS failures, cross-platform access, and credential rotation.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Theo hợp đồng OSB, platform xác thực với service broker bằng HTTP Basic Authentication. Broker phải kiểm tra credentials trên toàn bộ API OSB, ánh xạ caller thành platform identity và kiểm tra quyền trên từng service instance/binding. Vì Basic chỉ dùng Base64 để biểu diễn username/password, toàn bộ request phải đi qua HTTPS với TLS certificate được xác minh đúng hostname và trust chain. Spring Security có thể bảo vệ các route /v2/** theo mô hình stateless; credential cần được quản lý riêng theo platform registration, lưu an toàn, xoay vòng và loại khỏi log. Mutual TLS có thể bổ sung xác thực client ở tầng kết nối khi platform hỗ trợ. Kết hợp đúng Basic Authentication, TLS và authorization theo platform scope giúp broker bảo vệ các thao tác provision, update, deprovision và binding trong môi trường Cloud Foundry hoặc Kubernetes.
+Per the OSB contract, the platform authenticates to the service broker using HTTP Basic Authentication. The broker must verify credentials across the entire OSB API, map the caller to a platform identity, and enforce permissions on every service instance/binding. Because Basic only uses Base64 to represent username/password, all requests must pass over HTTPS with TLS certificates validated for the right hostname and trust chain. Spring Security can protect `/v2/**` routes in a stateless model; credentials must be managed separately per platform registration, stored securely, rotated, and excluded from logs. Mutual TLS can add connection-layer client authentication when supported by the platform. Properly combining Basic Authentication, TLS, and platform-scoped authorization enables the broker to protect provision, update, deprovision, and binding operations in Cloud Foundry or Kubernetes environments.

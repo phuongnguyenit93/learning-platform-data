@@ -1,132 +1,132 @@
-# Spy bean và nguy cơ chạy logic thật ngoài ý muốn
+# Spy Beans and the Risk of Unintended Real Logic Execution
 
-## 1. Spy không phải một mock “thông minh hơn”
+## 1. A Spy Is Not a "Smarter" Mock
 
-Trong Mockito, **mock** và **spy** đều cho phép kiểm tra lời gọi bằng `verify(...)`, nhưng hành vi mặc định khác nhau:
+In Mockito, both **mocks** and **spies** let you check calls with `verify(...)`, yet their default behaviors differ:
 
-- **Mock** thường không chạy implementation thật của method; nếu chưa stub, nó trả giá trị mặc định theo return type.
-- **Spy** bao quanh một đối tượng thật và **thường gọi method thật** khi chưa được stub. Điều này áp dụng cả khi method ghi database, gửi HTTP, gửi email hoặc ném exception.
+- A **Mock** normally does not run the method's real implementation; when unstubbed, it returns a default value for its return type.
+- A **Spy** wraps a real object and **normally calls real methods** when unstubbed. That applies even when the method writes to a database, makes HTTP calls, sends emails, or throws exceptions.
 
-Trong Spring Framework, `@MockitoBean` dùng bean override kiểu **REPLACE_OR_CREATE**, còn `@MockitoSpyBean` dùng **WRAP**: Spring lấy instance thật của bean rồi tạo Mockito spy. Spy vì thế **không phải công cụ để loại bỏ side effect**. Đặc biệt, một kiểu stubbing rất quen thuộc:
+In Spring Framework, `@MockitoBean` uses the **REPLACE_OR_CREATE** bean override strategy, whereas `@MockitoSpyBean` uses **WRAP**: Spring takes the real bean instance and creates a Mockito spy around it. A spy is therefore **not a tool for eliminating side effects**. In particular, a very familiar stubbing style:
 
 ~~~java
 when(auditService.record(orderId)).thenReturn("STUBBED");
 ~~~
 
-có thể gọi **`auditService.record(orderId)` thật ngay lúc thiết lập stub**. Nếu method đó ghi bảng audit, row có thể xuất hiện **trước khi gọi system under test (SUT)**. Nếu method gọi payment provider, HTTP request có thể đã được gửi ngay trong bước Given của test.
+can invoke the **real `auditService.record(orderId)` while setting up the stub**. If that method writes to an audit table, the row may appear **before calling the system under test (SUT)**. If the method calls a payment provider, an HTTP request may already be sent during the Given step of the test.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 doReturn("STUBBED").when(auditService).record(orderId);
 ~~~
 
-trong tình huống spy thông thường sẽ tránh gọi real method tại **thời điểm cấu hình stubbing**. Nhưng thao tác ấy còn một rủi ro khác: nó làm cho method thật **không chạy khi SUT gọi sau này**, có thể khiến test bỏ sót một side effect đáng ra phải được kiểm chứng.
+on a normal spy avoids calling the real method at **stub configuration time**. Yet that approach carries another risk: it prevents the real method from **running when the SUT calls it later**, potentially causing the test to miss a side effect that ought to be verified.
 
-> **Nguyên tắc trung tâm:** Chỉ spy khi bạn **cố ý muốn chạy logic thật** và cần quan sát hoặc thay thế có kiểm soát một phần của nó. Nếu mục tiêu là cô lập hệ thống ngoài, hãy mock đúng **module/API/I/O boundary**; nếu mục tiêu là kiểm chứng nghiệp vụ của module, hãy giữ implementation thật và assert kết quả.
+> **Core principle:** Spy only when you **intentionally want real logic to run** and need to observe or selectively replace part of it. If the goal is isolating external systems, mock the right **module/API/I/O boundary**; if the goal is verifying module business logic, keep the implementation real and assert outcomes.
 
-Bài thuộc chương **Mock và spy** trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, nơi chúng ta kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, thực hành `@ApplicationModuleTest`, kiểm thử event/database/integration và thiết kế quality gate CI chống phụ thuộc sai và hồi quy. Nội dung đặc biệt quan trọng vì một spy trong module test có thể khiến test **thực hiện công việc ngoài mong đợi** dù người viết nghĩ rằng đã “giả lập” mọi dependency.
+This lesson belongs to the **Mocks and Spies** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** course, where we verify architectural boundaries with `ApplicationModules`, practice `@ApplicationModuleTest`, test events/databases/integrations, and design CI quality gates against invalid dependencies and regressions. This topic is especially important because a spy in a module test can cause a test to **execute unexpected real work** even when the author assumes all dependencies are "simulated."
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa `@Mock`, `@Spy`, `@MockitoBean` và `@MockitoSpyBean`.
-2. Xác định **khi nào logic thật chạy**: lúc tạo bean, cấu hình `when`, gọi SUT, callback bất đồng bộ hoặc AOP advice.
-3. Nhận biết tác hại của `when(spy.method()).thenReturn(...)` đối với database, network, cache và transaction.
-4. Dùng `doReturn`, `doThrow`, `doAnswer` có cân nhắc và hiểu giới hạn khi Spring AOP proxy bao quanh spy.
-5. Chọn `@MockitoBean` cho public collaborator ngoài module, thay vì `@MockitoSpyBean` trên bean không được bootstrap trong `STANDALONE`.
-6. Viết module test giữ repository/event publisher thật, quan sát side effect của spy và phân biệt nó với state assertions.
-7. Kiểm thử lỗi, retry, async listener, idempotency và test isolation mà không đưa ra kết luận quá mức từ `verify(spy)`.
-8. Kết hợp `ApplicationModules.verify()`, provider contract, integration và CI quality gates.
+1. Explain the differences between `@Mock`, `@Spy`, `@MockitoBean`, and `@MockitoSpyBean`.
+2. Identify **when real logic runs**: during bean creation, `when` setup, SUT invocation, async callbacks, or AOP advice.
+3. Recognize the harm of `when(spy.method()).thenReturn(...)` to databases, networks, caches, and transactions.
+4. Use `doReturn`, `doThrow`, and `doAnswer` thoughtfully and understand limits when Spring AOP proxies wrap a spy.
+5. Choose `@MockitoBean` for cross-module public collaborators rather than `@MockitoSpyBean` on beans unbootstrapped in `STANDALONE`.
+6. Write module tests keeping repositories/event publishers real, observing spy side effects, and distinguishing them from state assertions.
+7. Test failures, retries, async listeners, idempotency, and test isolation without over-concluding from `verify(spy)`.
+8. Combine `ApplicationModules.verify()`, provider contracts, integration tests, and CI quality gates.
 
-## 2. Mock, spy, bean override: so sánh theo hành vi thật
+## 2. Mock, Spy, Bean Override: Comparing Real Behavior
 
-| Công cụ | Bean trong Spring context? | Method thật có chạy không? | Phù hợp với |
+| Tool | Bean in Spring context? | Does the real method run? | Best suited for |
 | --- | --- | --- | --- |
-| `Mockito.mock(Foo.class)` hoặc `@Mock` | Không tự đăng ký Spring bean. | Không, trừ khi cấu hình `CALLS_REAL_METHODS` hoặc một Answer đặc biệt. | Unit test không khởi tạo Spring. |
-| `Mockito.spy(realObject)` hoặc `@Spy` | Không tự thay bean trong context. | **Có** khi chưa stub. | Unit test cần quan sát object thật. |
-| `@MockitoBean Foo foo` | Có; Spring Test thay hoặc tạo bean. | Thông thường không. | Module test cô lập public API/I/O boundary. |
-| `@MockitoSpyBean Foo foo` | Có; Spring Test wrap **bean đã tồn tại**. | **Có**, mặc định. | Integration test muốn quan sát một bean thật. |
-| `@MockBean` / `@SpyBean` của Spring Boot cũ | Có, theo cơ chế Boot test. | Tương ứng mock/spy. | Dự án chưa chuyển sang Framework annotations. |
+| `Mockito.mock(Foo.class)` or `@Mock` | Does not register a Spring bean. | No, unless configured with `CALLS_REAL_METHODS` or a custom Answer. | Unit tests without starting Spring. |
+| `Mockito.spy(realObject)` or `@Spy` | Does not replace context beans. | **Yes** when unstubbed. | Unit tests needing to observe a real object. |
+| `@MockitoBean Foo foo` | Yes; Spring Test replaces or creates a bean. | Typically no. | Module tests isolating public API/I/O boundaries. |
+| `@MockitoSpyBean Foo foo` | Yes; Spring Test wraps an **existing bean**. | **Yes**, by default. | Integration tests needing to observe a real bean. |
+| Legacy Spring Boot `@MockBean` / `@SpyBean` | Yes, via Boot test mechanism. | Corresponding mock/spy behavior. | Projects not yet migrated to Framework annotations. |
 
-**Không đồng nhất spy với fake.** Fake là một implementation đơn giản có hành vi thực thi riêng do test kiểm soát (ví dụ repository in-memory). Spy lại có **code production thật** bên trong, nên các side effect của production có thể xảy ra.
+**Do not equate a spy with a fake.** A fake is a simplified working implementation controlled by the test (such as an in-memory repository). A spy holds **real production code** inside, so production side effects can still happen.
 
-### 2.1. Lựa chọn theo mục tiêu kiểm thử
+### 2.1. Choosing by Test Objective
 
-| Mục tiêu | Nên bắt đầu với | Vì sao? |
+| Objective | Start with | Why? |
 | --- | --- | --- |
-| `orders` gọi public API `customers` và test chỉ cần giá trị true/false. | `@MockitoBean CustomerEligibility`. | Cô lập module ngoài, không chạy database của `customers`. |
-| Test kiểm tra `OrderAuditService` **thật sự ghi database**. | Bean thật, không mock. | Query database là bằng chứng đáng tin hơn chỉ `verify(record)`. |
-| Test cần quan sát một callback thật mà vẫn để method chạy. | `@MockitoSpyBean`, có điều kiện. | Verify lời gọi nhưng phải chấp nhận real behavior. |
-| Test cần ngăn gửi email/thanh toán ra môi trường thật. | Fake/mock **gateway port** hoặc test server. | Spy lên gateway thật có thể gửi request ngoài ý muốn. |
-| Test logic thuần `DiscountPolicy`. | Tạo object thật, assert output. | Không cần Spring/Mockito/spy. |
-| Test giao tiếp HTTP, serialization và retry thực. | Integration test với mock HTTP server/Testcontainers. | Mockito spy không kiểm chứng wire contract. |
+| `orders` calls public `customers` API and the test only needs true/false. | `@MockitoBean CustomerEligibility`. | Isolates the external module without running `customers`'s database. |
+| Test verifies `OrderAuditService` **actually writes to the database**. | Real bean, no mock. | Querying the database is more trustworthy evidence than `verify(record)` alone. |
+| Test must observe a real callback while letting the method run. | `@MockitoSpyBean`, conditionally. | Verifies the call while accepting real behavior. |
+| Test must prevent sending emails/payments to real environments. | Fake/mock the **gateway port** or use a test server. | Spying on a real gateway risks unintended live requests. |
+| Test pure logic of `DiscountPolicy`. | Instantiate the real object, assert output. | No Spring/Mockito/spy needed. |
+| Test real HTTP communication, serialization, and retries. | Integration test with mock HTTP server/Testcontainers. | Mockito spies do not verify wire contracts. |
 
-## 3. Bốn thời điểm spy có thể tạo side effect
+## 3. Four Moments a Spy Can Trigger Side Effects
 
 ~~~mermaid
 flowchart TD
-    A["Spring tạo bean thật"] --> B["Constructor / @PostConstruct / init"]
-    B --> C["@MockitoSpyBean tạo spy (WRAP)"]
-    C --> D["Test cấu hình stubbing"]
-    D --> E["SUT gọi method"]
+    A["Spring creates real bean"] --> B["Constructor / @PostConstruct / init"]
+    B --> C["@MockitoSpyBean creates spy (WRAP)"]
+    C --> D["Test configures stubbing"]
+    D --> E["SUT calls method"]
     E --> F["Listener / retry / async callback"]
-    B -. "Có thể gọi DB/HTTP" .-> X["SIDE EFFECT"]
-    D -. "when(spy.method()) gọi thật" .-> X
-    E -. "Không stub => gọi thật" .-> X
-    F -. "Có thể chạy sau assertion" .-> X
+    B -. "May hit DB/HTTP" .-> X["SIDE EFFECT"]
+    D -. "when(spy.method()) calls real method" .-> X
+    E -. "Unstubbed => calls real method" .-> X
+    F -. "May run after assertions" .-> X
 ~~~
 
-Điều cần nhớ:
+Points to remember:
 
-1. **Khởi tạo bean:** constructor, `@PostConstruct`, `InitializingBean`, startup listener hoặc factory logic có thể chạy trước khi test method bắt đầu. Spy không chặn được việc bean thật cần được tạo.
-2. **Thiết lập stub:** `when(spy.realMethod())` thường thực thi real method ngay khi đánh giá biểu thức.
-3. **Lời gọi từ SUT:** nếu không stub method đó, spy thực thi code thật và các dependency của nó.
-4. **Callback khác:** event listener, scheduled task, retry hoặc executor có thể tiếp tục gọi spy ngoài thời điểm mà test đang quan sát.
+1. **Bean initialization:** constructors, `@PostConstruct`, `InitializingBean`, startup listeners, or factory logic may execute before the test method begins. A spy cannot prevent the real bean from being instantiated.
+2. **Stub setup:** `when(spy.realMethod())` usually executes the real method as the argument expression is evaluated.
+3. **SUT invocation:** if that method is unstubbed, the spy executes real code and its dependencies.
+4. **Other callbacks:** event listeners, scheduled tasks, retries, or executors may continue calling the spy outside the window the test observes.
 
-Khi có Spring AOP (`@Transactional`, `@Cacheable`, `@Retryable`), còn phải phân biệt **proxy**, **spy target** và real method. Một số advice có thể chạy hoặc cache dữ liệu ngay cả khi Mockito đã chặn thực thi real method.
+With Spring AOP (`@Transactional`, `@Cacheable`, `@Retryable`), you must also distinguish **proxy**, **spy target**, and real method. Some advice may run or cache data even when Mockito blocks the real method execution.
 
-## 4. @ApplicationModuleTest quyết định bean nào tồn tại
+## 4. @ApplicationModuleTest Determines Which Beans Exist
 
-Spring Modulith cho phép:
+Spring Modulith provides:
 
-| Bootstrap mode | Phạm vi nạp | Hệ quả với spy |
+| Bootstrap mode | Loaded scope | Consequence for spies |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | Chỉ module chứa lớp test. | Spy được bean **trong module**; implementation ngoài module thường không tồn tại để spy. |
-| `DIRECT_DEPENDENCIES` | Module hiện tại và những dependency trực tiếp. | Có thể spy bean thật của module phụ thuộc, đồng thời kích hoạt các dependency/side effect của nó. |
-| `ALL_DEPENDENCIES` | Module hiện tại và toàn cây phụ thuộc. | Càng nhiều bean thật được tạo; chi phí và nguy cơ side effect tăng. |
+| `STANDALONE` (default) | Only the module containing the test class. | Can spy beans **inside the module**; cross-module implementations generally do not exist to spy. |
+| `DIRECT_DEPENDENCIES` | Current module and direct dependencies. | Can spy real beans of dependent modules, while activating their dependencies/side effects. |
+| `ALL_DEPENDENCIES` | Current module and entire dependency tree. | More real beans created; cost and side-effect risk rise. |
 
-Với `@MockitoBean`, Spring Test thường có thể **tạo** mock khi bean chưa có (chiến lược `REPLACE_OR_CREATE`). Với `@MockitoSpyBean`, Spring Test cần **đúng một bean hiện hữu** để wrap (`WRAP`). Spy không biến một interface trống thành implementation mới.
+With `@MockitoBean`, Spring Test can normally **create** a mock when the bean is absent (`REPLACE_OR_CREATE`). With `@MockitoSpyBean`, Spring Test requires **an exact existing bean** to wrap (`WRAP`). A spy cannot turn an unimplemented interface into a new implementation.
 
 ~~~java
 @ApplicationModuleTest
 class OrdersIsolatedTests {
 
-    // Public API của module khác: có thể tạo bean giả.
+    // Public API of another module: can create a fake bean.
     @MockitoBean CustomerEligibility customers;
 
-    // Bean thật nằm trong orders: có thể wrap bằng spy.
+    // Real bean inside orders: can be wrapped with a spy.
     @MockitoSpyBean OrderAuditService audits;
 }
 ~~~
 
-Ngược lại, nếu cả `CustomerEligibility` implementation đều thuộc module `customers` bị loại khỏi `STANDALONE`:
+Conversely, if all `CustomerEligibility` implementations live in `customers` and are excluded by `STANDALONE`:
 
 ~~~java
 @ApplicationModuleTest
 class IncorrectSpyOnMissingBean {
 
     @MockitoSpyBean CustomerEligibility customers;
-    // Context có thể không khởi động: không có real bean để wrap.
+    // Context may fail to start: no real bean to wrap.
 }
 ~~~
 
-**Không khắc phục bằng cách chuyển mọi test sang `ALL_DEPENDENCIES`.** Nếu test chỉ cần public collaborator trả một kết quả định sẵn, `@MockitoBean` là ranh giới hợp lý hơn và tránh khởi tạo một cây implementation có database, HTTP hoặc scheduled tasks.
+**Do not work around this by switching every test to `ALL_DEPENDENCIES`.** If the test only needs a preset response from a public collaborator, `@MockitoBean` is the cleaner boundary and avoids initializing an implementation tree with databases, HTTP clients, or scheduled tasks.
 
-## 5. Ví dụ xuyên suốt: orders, customers và audit nội bộ
+## 5. Running Example: orders, customers, and Internal Auditing
 
-Giả sử ứng dụng Spring Modulith có root package `com.example.shop`:
+Suppose a Spring Modulith application has root package `com.example.shop`:
 
 ~~~text
 com.example.shop
@@ -155,30 +155,30 @@ com.example.shop
 
 Use case `orders.place(orderId, customerId)`:
 
-1. Hỏi public API của `customers` xem khách hàng có được đặt hàng không.
-2. Nếu bị từ chối, ném lỗi nghiệp vụ.
-3. Nếu được phép, lưu `OrderEntity`.
-4. Ghi một audit entry trong database **qua `OrderAuditService` thuộc chính module `orders`**.
-5. Phát `OrderPlaced` qua Spring `ApplicationEventPublisher`.
+1. Ask the public API of `customers` whether the customer may place an order.
+2. If rejected, throw a business exception.
+3. If allowed, save `OrderEntity`.
+4. Write an audit entry to the database **via `OrderAuditService` inside `orders`**.
+5. Publish `OrderPlaced` via Spring `ApplicationEventPublisher`.
 
-Hai collaborator cần đối xử khác nhau:
+Two collaborators require different treatment:
 
 ~~~mermaid
 flowchart LR
     T["@ApplicationModuleTest(orders)"] --> S["OrderService (real)"]
     S --> C["CustomerEligibility (mock)"]
-    S --> A["OrderAuditService (real hoặc spy)"]
+    S --> A["OrderAuditService (real or spy)"]
     S --> R["OrderRepository (real)"]
     S --> E["ApplicationEventPublisher (real)"]
     A --> AR["OrderAuditRepository (real)"]
-    R --> DB[("DB test")]
+    R --> DB[("Test DB")]
     AR --> DB
     E --> P["PublishedEvents"]
 ~~~
 
-**`CustomerEligibility` là boundary được mock. `OrderAuditService` là logic nội bộ; nếu spy nó, bạn vẫn đang chạy code có thể ghi database.**
+**`CustomerEligibility` is the mocked boundary. `OrderAuditService` is internal logic; if you spy on it, you are still running code that can write to the database.**
 
-### 5.1. Công bố đúng API của customers
+### 5.1. Exposing the Right customers API
 
 File `customers/api/CustomerEligibility.java`:
 
@@ -208,9 +208,9 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-Implementation `CustomerEligibilityService` ở `customers.internal` là chi tiết của module ngoài. Module `orders` không được import repository nội bộ `customers.internal.CustomerRepository` để test có thêm thứ “dễ spy”.
+The implementation `CustomerEligibilityService` in `customers.internal` is a detail of the external module. The `orders` module must not import `customers.internal.CustomerRepository` just to give tests something "easy to spy."
 
-## 6. Các entity và repository dùng để nhìn thấy side effect thật
+## 6. Entities and Repositories Used to Observe Real Side Effects
 
 File `orders/internal/OrderEntity.java`:
 
@@ -252,7 +252,7 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-Audit entry dùng **`orderId` làm khóa chính** nhằm minh họa quan hệ một order ↔ một audit entry. Đây không phải mô hình audit lịch sử đầy đủ cho production; một hệ thống nhiều audit actions thường cần `auditId` riêng và constraint tương ứng.
+The audit entry uses **`orderId` as its primary key** to illustrate a one-order ↔ one-audit-entry relationship. This is not a full production audit history model; systems with multiple audit actions typically need a dedicated `auditId` and corresponding constraints.
 
 File `orders/internal/OrderAuditEntry.java`:
 
@@ -293,7 +293,7 @@ public interface OrderAuditRepository
         extends JpaRepository<OrderAuditEntry, UUID> {}
 ~~~
 
-### 6.1. Real bean có side effect ngay trong method
+### 6.1. Real Bean with an Immediate Side Effect Inside the Method
 
 File `orders/internal/OrderAuditService.java`:
 
@@ -314,7 +314,7 @@ public class OrderAuditService {
     }
 
     public String record(UUID orderId) {
-        // Real side effect: JPA thật, không phải stub.
+        // Real side effect: real JPA, not a stub.
         entries.saveAndFlush(
                 new OrderAuditEntry(orderId, Instant.now()));
         return "RECORDED";
@@ -322,11 +322,11 @@ public class OrderAuditService {
 }
 ~~~
 
-`saveAndFlush` trong Spring Data JPA làm thao tác ghi/flush theo transaction của repository hoặc transaction bên ngoài. Nếu method được gọi trước SUT trong một test không có transaction bao ngoài, row có thể được commit **ngay khi bạn mới cấu hình Mockito**.
+`saveAndFlush` in Spring Data JPA performs a write/flush within the repository's transaction or an enclosing transaction. If the method is called before the SUT in a test with no enclosing transaction, the row may commit **while you are merely configuring Mockito**.
 
-Lớp này được thiết kế đơn giản để quan sát rủi ro. Trong code production, audit có thể được xử lý qua outbox/transactional event tùy yêu cầu bất biến, nhưng bài học tập trung vào **thời điểm thực thi thật của spy**.
+This class is kept simple to highlight the timing risk. In production code, auditing might use an outbox/transactional event depending on invariant requirements, while this lesson focuses on **when a spy's real execution happens**.
 
-### 6.2. Event và service nguồn
+### 6.2. Source Event and Service
 
 File `orders/events/OrderPlaced.java`:
 
@@ -418,13 +418,13 @@ public class OrderService {
 }
 ~~~
 
-`OrderService` là **system under test**. Module test cần để nó chạy thật; `CustomerEligibility` được mock ở module boundary, còn `OrderAuditService` là một bean thật có thể chọn spy **chỉ khi cần quan sát**.
+`OrderService` is the **system under test**. Module tests must let it run for real; `CustomerEligibility` is mocked at the module boundary, while `OrderAuditService` is a real bean you can optionally spy on **only when observation is needed**.
 
-## 7. Spy an toàn về ý định: quan sát real behavior, không stub
+## 7. Intentionally Safe Spy: Observing Real Behavior Without Stubbing
 
-Kịch bản đầu tiên cố ý dùng `@MockitoSpyBean` để verify invocation nhưng vẫn **cho phép method thật ghi audit**. Đây là trường hợp spy có ý nghĩa nếu lời gọi `record` là một yêu cầu cần quan sát.
+The first scenario intentionally uses `@MockitoSpyBean` to verify the invocation while still **allowing the real method to write the audit record**. This is a meaningful spy use case if calling `record` is a requirement you need to observe.
 
-File test `orders/OrderAuditSpyBehaviorTests.java`:
+Test file `orders/OrderAuditSpyBehaviorTests.java`:
 
 ~~~java
 package com.example.shop.orders;
@@ -468,14 +468,14 @@ class OrderAuditSpyBehaviorTests {
 
         service.place(orderId, customerId);
 
-        // Interaction trên spy: SUT đã gọi audit.
+        // Spy interaction: the SUT called audit.
         verify(audits).record(orderId);
 
-        // State thật: real record() đã GHI DATABASE.
+        // Real state: real record() WROTE TO THE DATABASE.
         assertThat(orders.existsById(orderId)).isTrue();
         assertThat(auditEntries.existsById(orderId)).isTrue();
 
-        // Publisher thật: event xuất hiện ở tầng ứng dụng.
+        // Real publisher: event appeared at the application layer.
         assertThat(publishedEvents.ofType(OrderPlaced.class)
                 .matching(OrderPlaced::orderId, orderId))
                 .singleElement()
@@ -486,23 +486,23 @@ class OrderAuditSpyBehaviorTests {
 }
 ~~~
 
-Ở đây `verify(audits).record(orderId)` **không phải thao tác làm phát sinh row**. Row được ghi vì `service.place` đã gọi real method qua spy. Assertion database mới xác nhận kết quả ghi.
+Here `verify(audits).record(orderId)` is **not what creates the row**. The row is written because `service.place` invoked the real method through the spy. The database assertion confirms the write outcome.
 
-Điều kiện chạy: cần Spring Data JPA, datasource và schema cho hai entities, transaction manager, starter test và module test dependency phù hợp. Không thêm `@Transactional` bao ngoài nếu muốn các lời gọi service commit riêng và kiểm tra state sau commit.
+Execution requirements: Spring Data JPA, a datasource and schema for both entities, a transaction manager, and appropriate test starter and module test dependencies. Do not add an outer `@Transactional` if you want service calls to commit on their own and check post-commit state.
 
-### 7.1. Có thật sự cần spy không?
+### 7.1. Is a Spy Really Necessary?
 
-Nếu mục tiêu chỉ là:
+If the objective is simply:
 
-> “Order hợp lệ phải có một row audit được lưu trong database.”
+> "A valid order must have an audit row saved in the database."
 
-thì có thể **không khai báo `@MockitoSpyBean`** mà vẫn assert `auditEntries.existsById(orderId)`. Test trở nên ít phụ thuộc method `record`: sau này team đổi sang method `append`, một event handler cùng module hoặc JPA auditing, miễn hợp đồng cuối giữ nguyên, state test vẫn đúng.
+you can **omit `@MockitoSpyBean`** and still assert `auditEntries.existsById(orderId)`. The test becomes less coupled to the `record` method: if the team later switches to an `append` method, an in-module event handler, or JPA auditing, as long as the final contract holds, the state test continues to pass.
 
-Spy hợp lý hơn khi **lời gọi vào bean cụ thể** là một phần hợp đồng cần kiểm chứng, không phải khi chỉ muốn nhìn thấy mọi bước triển khai.
+A spy is justified when **calling a specific bean** is itself part of the contract to verify, not merely to peek at every implementation step.
 
-## 8. Nguy hiểm: when(spy.method()) có thể ghi database trong bước Given
+## 8. Danger: when(spy.method()) Can Write to the Database in the Given Step
 
-Xem một test **minh họa hành vi nguy hiểm**, không phải mẫu stubbing được khuyến nghị:
+Look at a test **demonstrating dangerous behavior**, not a recommended stubbing pattern:
 
 ~~~java
 @Test
@@ -511,41 +511,41 @@ void whenStubbingExecutesRealMethodDuringSetup() {
 
     assertThat(auditEntries.existsById(orderId)).isFalse();
 
-    // NGUY HIỂM: Java phải đánh giá audits.record(orderId)
-    // trước khi Mockito nhận được lời gọi when(...).
+    // DANGER: Java must evaluate audits.record(orderId)
+    // before Mockito receives the when(...) call.
     when(audits.record(orderId))
             .thenReturn("STUBBED");
 
-    // Chưa gọi OrderService.place(...) mà row đã xuất hiện!
+    // OrderService.place(...) has not been called, yet the row already exists!
     assertThat(auditEntries.existsById(orderId)).isTrue();
 
-    // Lời gọi sau này trả kết quả giả, không ghi thêm lần nữa.
+    // Subsequent call returns the fake value without writing again.
     assertThat(audits.record(orderId)).isEqualTo("STUBBED");
 }
 ~~~
 
-Đoạn này đặt trong lớp test ở mục 7. Nó **chủ đích cho thấy một thao tác không nên làm trong test thông thường**. Vì `OrderAuditService.record` ghi database thật và không bị stub trước đó, lần gọi khi thiết lập `when` đã chạm repository.
+This snippet sits in the test class from Section 7. It **intentionally shows something you should not do in normal tests**. Because `OrderAuditService.record` writes to the real database and was not stubbed beforehand, calling it while setting up `when` hit the repository.
 
-Hậu quả ở hệ thống thực có thể nghiêm trọng hơn một row test:
+In real systems, consequences can be far worse than a stray test row:
 
-- Một HTTP request gửi ra provider trong giai đoạn test setup.
-- Email được gửi cho người thật nếu môi trường test cấu hình sai.
-- Transaction hoặc lock được mở bất ngờ.
-- Cache bị cập nhật trước khi SUT xử lý.
-- Exception xuất hiện ở dòng `when(...)`, khiến developer tưởng lỗi do Mockito.
-- Audit/event từ một test rò sang test khác nếu fixture không được cô lập.
+- An HTTP request sent out to a provider during test setup.
+- Emails sent to real recipients if the test environment is misconfigured.
+- Unexpected transactions or locks opened.
+- Caches populated before the SUT executes.
+- Exceptions thrown on the `when(...)` line, misleading developers into blaming Mockito.
+- Audits/events leaking from one test into another if fixtures are not isolated.
 
-### 8.1. Vì sao when() làm method thật chạy?
+### 8.1. Why Does when() Execute the Real Method?
 
-Trong Java, đối số của lời gọi được đánh giá trước khi method bên ngoài được gọi:
+In Java, call arguments are evaluated before the outer method is invoked:
 
 ~~~java
 when( spy.realMethod(argument) ).thenReturn(value);
 ~~~
 
-Vì `spy.realMethod(argument)` là **biểu thức đối số**, Mockito spy có thể thực thi code thật để lấy giá trị truyền vào `when`. Mockito sau đó mới ghi nhận stubbing. Đây là khác biệt cốt lõi với mock thông thường, nơi lời gọi chưa stub không chạy implementation thật.
+Because `spy.realMethod(argument)` is an **argument expression**, the Mockito spy can execute real code to compute the value passed into `when`. Only afterward does Mockito record the stubbing. This is the core difference from a normal mock, where unstubbed calls do not run real implementations.
 
-Một test có `@BeforeEach` hoặc setup dùng chung:
+A test with `@BeforeEach` or shared setup:
 
 ~~~java
 @BeforeEach
@@ -554,11 +554,11 @@ void stubAudit() {
 }
 ~~~
 
-có thể vô tình ghi row **trước mọi test method**, hoặc đụng unique constraint ở lần chạy tiếp. Tránh setup chung kiểu này đối với spy có side effect.
+can accidentally write a row **before every test method**, or collide on a unique constraint on the next run. Avoid shared setups like this on spies with side effects.
 
-## 9. doReturn tránh real call lúc stubbing, nhưng cũng có cái giá
+## 9. doReturn Avoids the Real Call During Stubbing, Yet Has a Cost
 
-Với spy thông thường **không bị AOP advice can thiệp**, cách sau không gọi `record` thật lúc cấu hình:
+On a normal spy **not intercepted by AOP advice**, the following avoids running the real `record` at configuration time:
 
 ~~~java
 doReturn("STUBBED")
@@ -566,7 +566,7 @@ doReturn("STUBBED")
         .record(orderId);
 ~~~
 
-Ví dụ kiểm chứng khác biệt:
+Example verifying the difference:
 
 ~~~java
 @Test
@@ -580,22 +580,22 @@ void doReturnDoesNotRecordAuditDuringSetup() {
     assertThat(auditEntries.existsById(orderId)).isFalse();
     assertThat(audits.record(orderId)).isEqualTo("STUBBED");
 
-    // Real record() không chạy ở cả bước setup và lời gọi đã stub.
+    // Real record() ran neither during setup nor on the stubbed call.
     assertThat(auditEntries.existsById(orderId)).isFalse();
 }
 ~~~
 
-Cần static import:
+Requires static import:
 
 ~~~java
 import static org.mockito.Mockito.doReturn;
 ~~~
 
-Đây không phải test “audit service đúng”. Nó chỉ chứng minh **cách stubbing làm mất side effect thật**. Nếu bạn viết test `OrderService` rồi dùng `doReturn` để chặn `audits.record`, test có thể thấy order và `OrderPlaced` nhưng **không có audit entry**. Nếu audit entry là bất biến nghiệp vụ, test đó đã trở nên quá dễ dãi.
+This is not a test that "audit service works." It only demonstrates **how stubbing suppresses the real side effect**. If you write an `OrderService` test and use `doReturn` to block `audits.record`, the test may observe the order and `OrderPlaced` yet **have no audit entry**. If the audit entry is a business invariant, that test has become too permissive.
 
-### 9.1. Test có chủ đích mô phỏng lỗi audit
+### 9.1. Intentionally Testing Audit Failure
 
-`doThrow` cũng có thể stub method trả giá trị trên spy mà không thực thi real method tại thời điểm cấu hình:
+`doThrow` can also stub a value-returning method on a spy without running the real method during configuration:
 
 ~~~java
 @Test
@@ -614,8 +614,8 @@ void auditFailureRollsBackOrder(PublishedEvents events) {
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Audit storage unavailable");
 
-    // OrderService có @Transactional, exception xảy ra trước
-    // publishEvent nên không ghi order hay phát event.
+    // OrderService is @Transactional and the exception happens before
+    // publishEvent, so neither order nor event is recorded.
     assertThat(orders.existsById(orderId)).isFalse();
     assertThat(auditEntries.existsById(orderId)).isFalse();
     assertThat(events.ofType(OrderPlaced.class)
@@ -624,28 +624,28 @@ void auditFailureRollsBackOrder(PublishedEvents events) {
 }
 ~~~
 
-Đoạn này đặt trong lớp mục 7 và cần:
+This snippet belongs in the Section 7 class and requires:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
 ~~~
 
-Nó có ích để tiêm lỗi khi cần kiểm tra rollback, **nhưng** nếu audit service là thành phần nội bộ quan trọng, một bài test database khác phải chạy implementation audit thật. Một lựa chọn thiết kế tốt hơn cho failure injection có thể là tách **persistence port** của audit service rồi mock port ấy; giữ domain/application service thật để kiểm tra phản ứng.
+It is useful for fault injection when verifying rollback, **but** if the audit service is a critical internal component, another database test must run the real audit implementation. A cleaner design for failure injection can be extracting a **persistence port** for the audit service and mocking that port, keeping the domain/application service real to verify its reaction.
 
-### 9.2. doNothing chỉ dành cho void method
+### 9.2. doNothing Is Only for Void Methods
 
-Với một spy có method `void notify(UUID)`:
+On a spy with a `void notify(UUID)` method:
 
 ~~~java
 doNothing().when(notificationSpy).notify(orderId);
 ~~~
 
-giúp không chạy real method khi SUT gọi nó. Nhưng nếu method gửi email, việc chặn này **không tự tạo bằng chứng email sẽ được gửi**. Thường an toàn hơn là mock một `EmailGateway` port với `@MockitoBean` và kiểm thử adapter gửi email riêng.
+prevents the real method from running when the SUT calls it. Yet if that method sends emails, suppressing it **produces no proof that an email would be sent**. It is usually safer to mock an `EmailGateway` port with `@MockitoBean` and test the email-sending adapter separately.
 
-## 10. Nguy cơ từ lúc tạo bean: @PostConstruct và constructor
+## 10. Risks from Bean Creation: @PostConstruct and Constructors
 
-Không phải mọi side effect xuất hiện vì `when(spy...)`. Để spy bean, Spring phải có **bean thật**. Ví dụ:
+Not all side effects come from `when(spy...)`. To spy on a bean, Spring must have a **real bean**. For example:
 
 ~~~java
 @Service
@@ -659,7 +659,7 @@ class ExternalCatalogWarmup {
 
     @PostConstruct
     void initialize() {
-        client.preloadCatalog(); // I/O thật khi khởi tạo bean.
+        client.preloadCatalog(); // Real I/O during bean initialization.
     }
 
     String status() {
@@ -668,36 +668,36 @@ class ExternalCatalogWarmup {
 }
 ~~~
 
-Nếu bạn khai báo:
+If you declare:
 
 ~~~java
 @MockitoSpyBean ExternalCatalogWarmup warmup;
 ~~~
 
-thì việc khởi tạo bean thật có thể đã gọi `preloadCatalog()` **trước khi test có cơ hội stub `warmup.status()`**. Câu:
+creating the real bean may already have called `preloadCatalog()` **before the test gets a chance to stub `warmup.status()`**. Writing:
 
 ~~~java
 doReturn("TEST").when(warmup).status();
 ~~~
 
-không thể quay ngược việc network call đã xảy ra lúc init.
+cannot undo the network call that already happened at initialization.
 
-### 10.1. Cách cô lập startup I/O
+### 10.1. How to Isolate Startup I/O
 
-- Không thực hiện I/O không cần thiết trong constructor hoặc `@PostConstruct` nếu có thể thiết kế lifecycle rõ hơn.
-- Tách I/O qua một **port/gateway** và dùng `@MockitoBean` cho gateway đó trong test, trước khi context tạo bean phụ thuộc.
-- Dùng `@Profile` hoặc test configuration có chủ đích để tránh chạy startup job không thuộc mục tiêu test.
-- Nếu muốn kiểm tra đúng startup behavior, dùng fake server/Testcontainers và assert request/side effect thật; không dựa vào spy để chặn.
-- Đừng mở `DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES` chỉ để spy một bean ngoài module rồi phát hiện toàn bộ các initializer của dependency cũng chạy.
+- Avoid unnecessary I/O in constructors or `@PostConstruct` when a cleaner lifecycle design is possible.
+- Put I/O behind a **port/gateway** and use `@MockitoBean` for that gateway in tests before the context creates dependent beans.
+- Use `@Profile` or purposeful test configuration to avoid running startup jobs unrelated to the test goal.
+- If you want to test actual startup behavior, use a fake server/Testcontainers and assert real requests/side effects; do not rely on spies to block it.
+- Do not open `DIRECT_DEPENDENCIES`/`ALL_DEPENDENCIES` just to spy on an external bean only to discover all initializers of its dependencies run too.
 
-**Lưu ý:** Mock một bean dependency qua Spring Test có thể chặn các lời gọi vào dependency đó nếu quá trình wiring sử dụng mock. Nhưng nếu network I/O xảy ra **ngay trong constructor hoặc static initializer của bean cần spy**, không có stubbing của spy sau bootstrap nào chặn được nó.
+**Note:** Mocking a dependency bean via Spring Test can intercept calls to that dependency if wiring uses the mock. However, if network I/O happens **inside the constructor or static initializer of the spied bean itself**, no post-bootstrap spy stubbing can stop it.
 
-## 11. @MockitoSpyBean và Spring AOP proxy: bẫy thứ hai
+## 11. @MockitoSpyBean and Spring AOP Proxies: The Second Trap
 
-Spring thường áp dụng proxy cho bean có `@Transactional`, `@Cacheable`, `@Retryable` hoặc method security. Với `@MockitoSpyBean`, Spring Framework dùng `WRAP`: tạo spy trên target rồi **AOP proxy vẫn có thể bao quanh spy**.
+Spring commonly applies proxies to beans with `@Transactional`, `@Cacheable`, `@Retryable`, or method security. With `@MockitoSpyBean`, Spring Framework uses `WRAP`: creating a spy on the target while **AOP proxies can still wrap the spy**.
 
 ~~~text
-Test inject một bean:
+Test injects a bean:
 
   Spring AOP proxy
         │
@@ -707,21 +707,21 @@ Test inject một bean:
         ▼
     Real target logic
 
-@MockitoBean thay bean:
+@MockitoBean replaces the bean:
 
-  Bare Mockito mock (không tự có các AOP advice gốc)
+  Bare Mockito mock (does not automatically carry original AOP advice)
 ~~~
 
-**Verification** bằng `verify(spyBean).method(...)` thường hoạt động qua proxy theo cơ chế Spring Test, nhưng **stubbing** qua proxy có thêm nguy cơ:
+**Verification** via `verify(spyBean).method(...)` normally works through the proxy under Spring Test's mechanism, yet **stubbing** through a proxy introduces extra hazards:
 
-- `when(proxy.method())` có thể chạy cả AOP advice và real method.
-- `doReturn(...).when(proxy).method()` tránh thực thi **real method** theo Mockito, nhưng một advice như `@Cacheable` vẫn có thể intercept lời gọi dùng để cấu hình stub.
-- Khi advice cache một giá trị “rỗng” từ lần ghi nhận stubbing, lời gọi sau đó có thể nhận giá trị cache ngoài ý muốn thay vì stub.
-- `@Retryable` hoặc transaction advice có thể thay đổi thời điểm/đếm invocation mà test quan sát.
+- `when(proxy.method())` may run both AOP advice and the real method.
+- `doReturn(...).when(proxy).method()` skips executing the **real method** in Mockito, yet advice like `@Cacheable` can still intercept the call used to configure the stub.
+- When advice caches an "empty" value during stub setup, later calls may unexpectedly receive the cached value instead of the stub.
+- `@Retryable` or transaction advice can alter the timing/count of invocations the test observes.
 
-### 11.1. Ví dụ cache proxy và cách unwrap
+### 11.1. Cache Proxy Example and Unwrapping
 
-Giả sử bean thật:
+Suppose a real bean:
 
 ~~~java
 @Service
@@ -740,9 +740,9 @@ public class ExchangeRateService {
 }
 ~~~
 
-Đây là ví dụ hạ tầng độc lập, cần định nghĩa `RateProvider`, bật Spring Cache và cấu hình cache manager. Trong test có `@MockitoSpyBean ExchangeRateService rates`, Spring có thể inject **AOP proxy** chứ không phải trực tiếp Mockito target.
+This is a standalone infrastructure example requiring `RateProvider`, Spring Cache enabled, and a cache manager configured. In a test with `@MockitoSpyBean ExchangeRateService rates`, Spring may inject the **AOP proxy** rather than the Mockito target directly.
 
-Theo hướng dẫn Spring Framework, khi cần stub một spy chịu proxy advice, có thể lấy target:
+Per Spring Framework guidance, when stubbing a spy wrapped in proxy advice, you can obtain the target:
 
 ~~~java
 import org.springframework.test.util.AopTestUtils;
@@ -757,31 +757,31 @@ doReturn(new BigDecimal("25000"))
         .rateFor("VND");
 ~~~
 
-Việc unwrap giúp tránh **lời gọi cấu hình stubbing đi qua AOP proxy**. Khi production/test gọi `rates.rateFor("VND")` qua proxy, caching advice vẫn tham gia như thông thường. Bạn vẫn phải reset/clear cache đúng cách, bảo đảm có một target được spy hợp lệ và kiểm thử riêng semantics của cache.
+Unwrapping prevents **the stub-configuration call from passing through the AOP proxy**. When production or test code calls `rates.rateFor("VND")` through the proxy, caching advice still participates normally. You still need to reset/clear caches properly, ensure a valid spied target exists, and test cache semantics separately.
 
-**Không nên áp dụng unwrap như một câu thần chú cho mọi test.** Nếu mục tiêu là kiểm tra behavior của `@Cacheable`, việc stub target có thể che chính logic cần kiểm chứng. Nếu mục tiêu là tránh gọi remote rate provider, ưu tiên mock `RateProvider` port thay vì spy cả `ExchangeRateService`.
+**Do not apply unwrapping as a magic incantation in every test.** If the goal is testing `@Cacheable` behavior, stubbing the target can mask the very logic under test. If the goal is avoiding calls to the remote rate provider, prefer mocking the `RateProvider` port instead of spying on all of `ExchangeRateService`.
 
-### 11.2. AOP còn khiến transaction assertion dễ hiểu sai
+### 11.2. AOP Also Makes Transaction Assertions Easy to Misread
 
-Trong một test dùng `@MockitoSpyBean` trên transactional service, lời gọi qua Spring proxy có thể đi qua advice, còn việc tự lấy target rồi gọi trực tiếp có thể **bỏ qua một số advice**. Đừng dùng:
+In a test using `@MockitoSpyBean` on a transactional service, calls through the Spring proxy go through advice, whereas grabbing the target and calling it directly can **bypass advice**. Never do:
 
 ~~~java
 spyTarget.placeOrder(...);
 ~~~
 
-để chứng minh transaction propagation. Hãy gọi **Spring-managed proxy của service** rồi assert database/commit/rollback. Chỉ unwrap khi cần cấu hình Mockito target trong tình huống đã hiểu tác động proxy.
+to prove transaction propagation. Call the **Spring-managed proxy of the service** and assert database/commit/rollback outcomes. Unwrap only when configuring the Mockito target in situations where proxy effects are well understood.
 
-## 12. Spy vào bean ngoài module: context có thể không khởi động
+## 12. Spying on Cross-Module Beans: The Context May Fail to Start
 
-Một sai lầm phổ biến trong `@ApplicationModuleTest(STANDALONE)`:
+A common mistake in `@ApplicationModuleTest(STANDALONE)`:
 
 ~~~java
 @MockitoSpyBean CustomerEligibility customers;
 ~~~
 
-Nếu `CustomerEligibilityService` thật chỉ thuộc module `customers`, nó không có trong Spring test context của `orders`. `@MockitoSpyBean` không thể tạo implementation từ một interface; Spring có thể báo lỗi **không tìm thấy bean cần wrap**.
+If the real `CustomerEligibilityService` belongs only to `customers`, it is absent from `orders`'s Spring test context. `@MockitoSpyBean` cannot synthesize an implementation from an interface; Spring may fail reporting **no bean found to wrap**.
 
-Khi chỉ cần điều khiển kết quả:
+When you only need to control the response:
 
 ~~~java
 @MockitoBean CustomerEligibility customers;
@@ -790,7 +790,7 @@ when(customers.canPlaceOrder(customerId))
         .thenReturn(true);
 ~~~
 
-Khi mục tiêu thực sự là kiểm tra public API và implementation `customers`:
+When the goal is genuinely testing the `customers` public API and implementation:
 
 ~~~java
 @ApplicationModuleTest(
@@ -800,36 +800,36 @@ class OrdersWithRealCustomersTests {
     @Autowired OrderService orders;
     @MockitoSpyBean CustomerEligibility customers;
 
-    // Chỉ hợp lệ nếu có đúng một bean thật phù hợp.
-    // Test cần fixture customers và các dependency thực.
+    // Valid only if an exact matching real bean exists.
+    // The test needs customers fixtures and real dependencies.
 }
 ~~~
 
-Nhưng trước khi spy bean thật trong integration test, hãy hỏi: **Có cần spy không, hay chỉ cần gọi API thật và assert kết quả DB?** Việc nạp module `customers` thật có thể khởi tạo thêm JPA, cache, HTTP adapter và listeners.
+Yet before spying on a real bean in an integration test, ask: **Do we even need a spy, or should we just call the real API and assert DB results?** Loading the real `customers` module may also initialize JPA, caches, HTTP adapters, and listeners.
 
-### 12.1. Nhiều bean cùng interface
+### 12.1. Multiple Beans Implementing the Same Interface
 
-Nếu có nhiều implementation `CustomerEligibility`, một `@MockitoSpyBean` theo type có thể mơ hồ. Dùng tên/qualifier đúng:
+If multiple `CustomerEligibility` implementations exist, an `@MockitoSpyBean` by type alone can be ambiguous. Use the right name/qualifier:
 
 ~~~java
 @MockitoSpyBean(name = "retailCustomerEligibility")
 CustomerEligibility customers;
 ~~~
 
-Tên phải ứng với bean **thực sự tồn tại** trong context; spy không tạo mới khi tên không tìm thấy. Kiểm tra cả injection point của SUT xem nó có dùng đúng bean đó không. Một `verify(spy)` trên bean khác với bean mà SUT inject sẽ gây `Wanted but not invoked`.
+The name must match a bean **actually present** in the context; a spy will not create one if the name is missing. Also check the SUT's injection point to ensure it uses that exact bean. Calling `verify(spy)` on a different bean than the one injected into the SUT causes `Wanted but not invoked`.
 
-### 12.2. Bean scopes và FactoryBean
+### 12.2. Bean Scopes and FactoryBean
 
-Khả năng override `prototype`, scoped proxy hoặc các bean được tạo qua `FactoryBean` có các quy tắc và khác biệt theo phiên bản Spring Framework. Không mặc định rằng có thể spy mọi scope như singleton bình thường:
+Support for overriding `prototype`, scoped proxies, or beans created by `FactoryBean` follows specific rules and varies by Spring Framework version. Do not assume every scope can be spied like a regular singleton:
 
-- Đối chiếu reference/Javadoc **đúng version** của dự án.
-- Xác nhận bean target được chọn đúng và không vô tình thay đổi lifecycle/scope trong test.
-- Với `FactoryBean`, cần hiểu mình spy **object do factory tạo** hay bản thân factory.
-- Tránh dựa vào trạng thái của spy singleton để suy luận đúng về production bean có request/session scope.
+- Check the reference docs/Javadoc for your project's **exact version**.
+- Confirm the right target bean is selected and test lifecycles/scopes are not accidentally altered.
+- With `FactoryBean`, clarify whether you are spying the **object produced by the factory** or the factory itself.
+- Avoid inferring correctness of request/session-scoped production beans from singleton spy state.
 
-## 13. Mockito @Spy thuần khác @MockitoSpyBean trong Spring context
+## 13. Pure Mockito @Spy vs. @MockitoSpyBean in a Spring Context
 
-Unit test không có Spring có thể làm:
+A unit test without Spring can do:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -840,7 +840,7 @@ class AuditUnitTests {
 
     @BeforeEach
     void prepareSpy() {
-        // @Mock đã được MockitoExtension khởi tạo trước @BeforeEach.
+        // @Mock is already initialized by MockitoExtension before @BeforeEach.
         audits = spy(new OrderAuditService(repository));
     }
 
@@ -855,9 +855,9 @@ class AuditUnitTests {
 }
 ~~~
 
-Đoạn test cần import `org.junit.jupiter.api.BeforeEach` và static `Mockito.spy`, `Mockito.verify`, `Mockito.any`. Khởi tạo spy trong `@BeforeEach` **sau khi `MockitoExtension` đã khởi tạo `@Mock repository`**; không truyền một field mock chưa được khởi tạo vào constructor trong field initializer. Vì repository là mock, đây là **unit test**, không chứng minh JPA row commit. `@Spy` hoặc `Mockito.spy(...)` áp dụng cho object trong unit test; chúng **không tự override bean** mà Spring inject vào một `OrderService` thuộc `@ApplicationModuleTest`.
+This test needs `org.junit.jupiter.api.BeforeEach` and static imports `Mockito.spy`, `Mockito.verify`, and `Mockito.any`. Initialize the spy in `@BeforeEach` **after `MockitoExtension` initializes `@Mock repository`**; do not pass an uninitialized mock field into the constructor in a field initializer. Because `repository` is a mock, this is a **unit test** and does not prove JPA row commits. `@Spy` or `Mockito.spy(...)` applies to objects in unit tests; they **do not override beans** injected by Spring into an `OrderService` in `@ApplicationModuleTest`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 @ApplicationModuleTest
@@ -866,15 +866,15 @@ class OrderAuditIntegrationTests {
 }
 ~~~
 
-đặt spy vào Spring test context. Các bean khác được Spring inject phù hợp với cơ chế bean override. Đây là khác biệt cốt lõi giữa test thuần Mockito và module integration test.
+places the spy inside the Spring test context. Other beans are injected by Spring through the bean override mechanism. This is the core distinction between pure Mockito tests and module integration tests.
 
-### 13.1. Mockito.spy(real) và tham chiếu đối tượng
+### 13.1. Mockito.spy(real) and Object References
 
-Với `Mockito.spy(existingObject)`, không nên tự giả định spy và object gốc là **cùng tham chiếu** hoặc mọi state change bên ngoài đều tự phản ánh theo một cách đơn giản. Mockito có cơ chế tạo spy từ object hiện có; hãy xác định rõ bạn đang gọi/verify **spy** hay object gốc. Trong Spring, dùng `@MockitoSpyBean` đúng context giúp tránh tình huống bạn verify một spy tự tạo nhưng SUT vẫn gọi bean không được spy.
+With `Mockito.spy(existingObject)`, do not assume the spy and the original object are **the same reference** or that external state mutations automatically reflect simplistically. Mockito creates a spy from the existing object; be explicit about whether you are calling/verifying **the spy** or the original object. In Spring, using `@MockitoSpyBean` in the right context avoids situations where you verify a manually created spy while the SUT still calls the unspied bean.
 
-## 14. Spy trong event listener: đừng biến kiểm thử thành side effect giả
+## 14. Spies in Event Listeners: Do Not Turn Testing into Fake Side Effects
 
-Giả sử module `notifications` có listener:
+Suppose the `notifications` module has a listener:
 
 ~~~java
 @Component
@@ -894,18 +894,18 @@ class OrderNotificationListener {
 }
 ~~~
 
-Nếu test tạo spy trên **listener thật** và gọi trực tiếp:
+If a test spies on the **real listener** and invokes it directly:
 
 ~~~java
 listener.on(event);
 verify(listener).on(event);
 ~~~
 
-thì real listener code đã chạy và có thể gửi email. Đồng thời test đó **không chứng minh** Spring event infrastructure đã kích hoạt callback sau commit hoặc Event Publication Registry đã hoàn tất.
+the real listener code runs and may send an email. At the same time, that test **does not prove** Spring's event infrastructure triggered the post-commit callback or that the Event Publication Registry completed.
 
-### 14.1. Test listener đúng phạm vi
+### 14.1. Testing Listeners at the Right Scope
 
-Thay vì spy gateway gửi email thật:
+Instead of spying on a real email-sending gateway:
 
 ~~~java
 @ApplicationModuleTest
@@ -913,40 +913,40 @@ class NotificationModuleTests {
 
     @MockitoBean EmailGateway email;
 
-    // Dùng Scenario/transaction thật để trigger và chờ listener.
-    // Sau đó verify email nhận đúng orderId/eventId,
-    // và assert registry/state theo mục tiêu bài test.
+    // Use Scenario/real transactions to trigger and await the listener.
+    // Then verify email received the exact orderId/eventId,
+    // and assert registry/state per the test objective.
 }
 ~~~
 
-`EmailGateway` cần là port được expose/inject hợp lệ trong test context; listener và event infrastructure nên chạy thật nếu mục tiêu là kiểm tra luồng event. Đây là **skeleton**, chưa có fixtures và cấu hình transaction.
+`EmailGateway` must be a port validly exposed/injected in the test context; the listener and event infrastructure should run for real when testing the event flow. This is a **skeleton**, lacking fixtures and transaction setup.
 
-Với `@ApplicationModuleListener`, callback thường chạy **sau commit**, bất đồng bộ và trong transaction mới. Test phải chờ kết quả theo điều kiện bằng `Scenario` hoặc Awaitility; không chạy trực tiếp `listener.on(event)` rồi kết luận annotation/transaction đã được kiểm chứng.
+With `@ApplicationModuleListener`, callbacks usually run **after commit**, asynchronously, and in a new transaction. Tests must await outcomes conditionally using `Scenario` or Awaitility; never call `listener.on(event)` directly and claim annotations/transactions were verified.
 
-### 14.2. PublishedEvents không chứng minh listener completed
+### 14.2. PublishedEvents Does Not Prove Listener Completion
 
-`PublishedEvents` ghi nhận ứng dụng **phát** event trong phạm vi test, không xác minh đầy đủ:
+`PublishedEvents` records events the application **published** within test scope; it does not fully verify:
 
-- Source transaction đã commit.
-- Async listener đã chạy xong.
-- Email provider đã nhận message.
-- Registry đã đánh dấu publication completed.
-- Consumer idempotent khi event được phát lại.
+- The source transaction committed.
+- Async listeners finished running.
+- The email provider received the message.
+- The Registry marked the publication completed.
+- The consumer is idempotent on event replay.
 
-Một `verify(spyListener).on(event)` cũng chỉ cho biết invocation xảy ra trên spy. Cần test side effect và transaction riêng ở receiver module/integration.
+Even `verify(spyListener).on(event)` only reports that an invocation hit the spy. Side effects and transactions must be tested separately in the receiving module/integration suite.
 
-## 15. Spy + transaction: rollback vẫn có thể bỏ sót side effect ngoài DB
+## 15. Spy + Transactions: Rollback Can Still Miss Non-DB Side Effects
 
-Trong `OrderService.place` ví dụ, `OrderAuditService.record` ghi database **trong transaction nguồn** khi được gọi từ service. Nếu một unchecked exception xảy ra trước commit và transaction rollback, DB records có thể bị rollback. Tuy vậy:
+In our `OrderService.place` example, `OrderAuditService.record` writes to the database **inside the source transaction** when called by the service. If an unchecked exception occurs before commit and the transaction rolls back, DB records can be rolled back. However:
 
-- Một real method bị gọi **trong stubbing** ở ngoài transaction service có thể đã commit row trước.
-- Một HTTP/email/payment call thực hiện trong real method **không được DB rollback thu hồi**.
-- Một event đã gọi `publishEvent` trước khi ném exception có thể vẫn được `PublishedEvents` quan sát, dù `@TransactionalEventListener(AFTER_COMMIT)` không chạy.
-- Một listener async có thể chạy sau thời điểm test method trả về nếu test chưa chờ đúng cách.
+- A real method invoked **during stubbing** outside the service transaction may already have committed a row earlier.
+- An HTTP/email/payment call executed in a real method **is not undone by a DB rollback**.
+- An event passed to `publishEvent` before throwing an exception may still be observed by `PublishedEvents`, even though `@TransactionalEventListener(AFTER_COMMIT)` does not run.
+- An async listener may execute after the test method returns if the test does not await it properly.
 
-### 15.1. Không để @Transactional bao toàn bộ test một cách vô thức
+### 15.1. Do Not Blindly Wrap Entire Tests in @Transactional
 
-Nếu test có:
+If a test has:
 
 ~~~java
 @ApplicationModuleTest
@@ -956,20 +956,20 @@ class OrderTests {
 }
 ~~~
 
-Spring Test thường tạo một transaction bao quanh test và rollback cuối test. Khi `OrderService` join transaction test, listener after-commit có thể **không chạy trong suốt test**. Điều này có thể che việc một spy real method đã ghi vào persistence context, đồng thời làm kết quả phụ thuộc transaction isolation.
+Spring Test typically creates an outer transaction around the test and rolls it back at the end. When `OrderService` joins the test transaction, after-commit listeners may **not run during the test**. That can mask the fact that a spy's real method wrote to the persistence context, while making results depend on transaction isolation.
 
-Khi mục tiêu là commit/after-commit:
+When the goal is commit/after-commit behavior:
 
-- Không thêm `@Transactional` bao ngoài nếu không cần.
-- Hoặc dùng `TransactionTemplate` / `TestTransaction` để kiểm soát commit rõ ràng.
-- Assert database qua transaction phù hợp.
-- Chờ callback async theo điều kiện.
+- Omit an outer `@Transactional` if unnecessary.
+- Or use `TransactionTemplate` / `TestTransaction` to control commits explicitly.
+- Assert the database through an appropriate transaction.
+- Await async callbacks conditionally.
 
-### 15.2. Đừng dùng spy để “chứng minh không có transaction”
+### 15.2. Do Not Use a Spy to "Prove Transactions Are Active"
 
-Nếu `@MockitoSpyBean` wrap bean có `@Transactional`, việc `verify(spy).method()` không cho biết transaction đang active, isolation đúng hay commit đã diễn ra. Muốn kiểm tra transaction, cần assertion về state/rollback hoặc một integration test có transaction manager thật.
+If `@MockitoSpyBean` wraps an `@Transactional` bean, `verify(spy).method()` does not tell you whether a transaction was active, isolation was right, or commit happened. To verify transactions, assert state/rollback outcomes or write an integration test with a real transaction manager.
 
-## 16. Khi nào dùng doThrow, doAnswer và doCallRealMethod?
+## 16. When to Use doThrow, doAnswer, and doCallRealMethod?
 
 ### 16.1. doThrow
 
@@ -978,7 +978,7 @@ doThrow(new IllegalStateException("Simulated"))
         .when(audits).record(orderId);
 ~~~
 
-Tác dụng: lần gọi `record(orderId)` sau khi stub sẽ ném exception do test chọn **thay vì chạy real method** (với điều kiện không có proxy advice gây khác biệt). Hữu ích để tiêm failure có chủ đích; không chứng minh database thật sẽ ném cùng exception.
+Effect: calling `record(orderId)` after stubbing throws the test-chosen exception **instead of running the real method** (assuming no proxy advice interferes). Useful for intentional fault injection; does not prove the real database throws the same exception.
 
 ### 16.2. doAnswer
 
@@ -993,85 +993,85 @@ doAnswer(invocation -> {
 }).when(audits).record(any(UUID.class));
 ~~~
 
-`doAnswer` giúp mô phỏng logic phụ thuộc argument; nhưng biến spy thành một fake phức tạp với trạng thái nội bộ có thể khó hiểu hơn việc tạo một test double rõ ràng cho public port.
+`doAnswer` helps simulate argument-dependent logic; yet turning a spy into a complex fake with internal state can be harder to understand than creating a clean test double for a public port.
 
 ### 16.3. doCallRealMethod
 
-Nếu đã stub một method nhưng muốn chạy real implementation cho invocation cụ thể, Mockito có:
+If a method was stubbed yet you want the real implementation for a specific invocation, Mockito offers:
 
 ~~~java
 doCallRealMethod().when(audits).record(orderId);
 ~~~
 
-Điều này **không an toàn** nếu bạn chưa chấp nhận side effect của real `record`. Với spy, real method đã là hành vi mặc định khi chưa stub; không cần `doCallRealMethod` chỉ để “cho chắc”.
+This is **unsafe** unless you accept the side effects of the real `record`. On a spy, the real method is already the default behavior when unstubbed; do not add `doCallRealMethod` just "to be sure."
 
-### 16.4. Tránh reset giữa chừng để “làm sạch” side effect
+### 16.4. Avoid Mid-Test Reset to "Clean Up" Side Effects
 
-`Mockito.reset(audits)` chỉ xóa stubbings/interactions của Mockito; nó **không xóa row database, đảo ngược email đã gửi hoặc dọn cache**. Với `@MockitoSpyBean`, reset ở cuối test theo framework cũng không sửa được tác động business. Phải thiết kế isolation và teardown đúng hạ tầng.
+`Mockito.reset(audits)` only clears Mockito stubbings/interactions; it **does not delete database rows, unsend emails, or clear caches**. With `@MockitoSpyBean`, framework resets at the end of a test likewise cannot undo business side effects. Design proper infrastructure isolation and teardown.
 
-## 17. Test isolation: một spy có thể gây nhiễu giữa nhiều test
+## 17. Test Isolation: A Spy Can Contaminate Multiple Tests
 
-Spring Test cache `ApplicationContext` để tăng tốc. `@MockitoSpyBean` có cơ chế reset giữa các test methods theo cấu hình nhưng **state ngoài Mockito** có thể còn:
+Spring Test caches `ApplicationContext` instances for speed. `@MockitoSpyBean` has configurable reset mechanics between test methods, yet **state outside Mockito** can linger:
 
-- Database row được ghi trong bước setup trước transaction test.
-- Cache entry do `@Cacheable` advice tạo.
-- Static counters hoặc state trong singleton bean thật.
-- Message nằm trong broker hoặc task đang chờ executor.
-- HTTP call đã gửi tới fake/external server.
-- Connection lock hoặc scheduled job đã kích hoạt khi bean khởi tạo.
+- Database rows written during setup outside the test transaction.
+- Cache entries populated by `@Cacheable` advice.
+- Static counters or state inside real singleton beans.
+- Messages sitting in a broker or tasks queued on an executor.
+- HTTP calls already sent to a fake/external server.
+- Connection locks or scheduled jobs triggered when the bean initialized.
 
-### 17.1. Dùng dữ liệu riêng, không dựa vào thứ tự test
+### 17.1. Use Unique Data, Not Test Execution Order
 
-Trong ví dụ audit, dùng `UUID.randomUUID()` cho từng test và assert row theo ID riêng. Với những test cần tái sử dụng ID hoặc schema:
+In the audit example, use `UUID.randomUUID()` per test and assert rows by unique ID. For tests that must reuse IDs or schemas:
 
-- Dùng transaction/DB cleanup có chủ đích.
-- Dùng `@Sql`/fixtures hoặc xóa row tại teardown theo chiến lược dự án.
-- Không trông chờ Mockito reset sẽ dọn DB.
-- Nếu dùng cache, clear/evict theo test lifecycle; nếu dùng broker, isolate topic/consumer offsets.
-- Nếu có async callback, đợi hoàn tất trước khi test kết thúc/reset spy.
+- Use deliberate transaction/DB cleanup.
+- Use `@Sql`/fixtures or teardown row deletions per project strategy.
+- Never expect Mockito reset to clean the DB.
+- If caching is active, clear/evict per test lifecycle; if using a broker, isolate topics/consumer offsets.
+- If async callbacks exist, wait for completion before ending the test/resetting the spy.
 
-### 17.2. Test chạy song song
+### 17.2. Parallel Test Execution
 
-Hai test dùng chung một spy singleton có thể cùng cấu hình stub hoặc reset, làm thay đổi cách real bean xử lý callback từ test khác. Không chạy song song nếu context/mock và fixture không được thiết kế thread-safe và isolated. Khi thật sự cần parallelism, tách context hoặc áp dụng cơ chế đồng bộ/dữ liệu độc lập phù hợp.
+Two tests sharing a singleton spy can stub or reset concurrently, altering how the real bean handles callbacks from the other test. Do not run tests in parallel unless contexts, mocks, and fixtures are designed to be thread-safe and isolated. When true parallelism is needed, split contexts or apply proper synchronization/independent data.
 
-### 17.3. Nên dùng integration boundary giả thay spy với side effect cao
+### 17.3. Prefer Fake Integration Boundaries Over High-Side-Effect Spies
 
-Nếu bean thực thi HTTP/network, dùng `@MockitoBean` ở **port** hoặc WireMock/MockWebServer để ngăn kết nối môi trường thật. Với Kafka/AMQP, dùng broker test container và ràng buộc topic test. Spy trực tiếp trên producer/gateway thật có nguy cơ gửi message tới hạ tầng không dự kiến nếu test config sai.
+If a bean performs HTTP/network I/O, use `@MockitoBean` at the **port** or WireMock/MockWebServer to prevent live environment connections. For Kafka/AMQP, use a test broker container and isolated test topics. Spying directly on a real producer/gateway risks sending messages to unintended infrastructure if test config drifts.
 
-## 18. Chẩn đoán các lỗi hay gặp với spy
+## 18. Diagnosing Common Spy Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| Database row xuất hiện **trước khi gọi SUT**. | `when(spy.record(...))` đã thực thi real method. | Dùng `doReturn` nếu thật sự cần stub; tốt hơn xem lại mục tiêu test. |
-| HTTP/email được gửi khi chạy `@BeforeEach`. | Stubbing trên spy gọi method thật, hoặc bean init có side effect. | Fake gateway trước bootstrap; bỏ I/O khỏi init nếu có thể. |
-| `@MockitoSpyBean` làm context fail “bean không tồn tại”. | `STANDALONE` không nạp implementation module ngoài. | `@MockitoBean` cho boundary, hoặc mở rộng bootstrap khi cần bean thật. |
-| Context fail vì nhiều candidate. | Spy theo type mơ hồ. | Đúng `@Qualifier` hoặc `name`; kiểm tra injection point. |
-| `doReturn` đã stub nhưng caller thấy `null`/giá trị cache khác. | AOP proxy `@Cacheable` can thiệp khi stubbing. | Lấy Mockito spy target với `AopTestUtils.getUltimateTargetObject`; clear cache đúng cách. |
-| `verify(spy)` pass nhưng database không có row. | Method bị stub chặn, transaction rollback hoặc kiểm tra sai DB. | Giữ real method khi test DB; assert state/commit. |
-| Spy báo nhiều invocation hơn dự kiến. | Retry, callback async, initializers hoặc test chưa isolated. | Xác định contract count và đo đúng lifecycle; không nới `times` tùy tiện. |
-| Test pass khi local nhưng flaky trên CI. | Scheduling/cache/context reuse/DB state không cô lập. | Awaitility/Scenario, unique IDs, cleanup, điều khiển concurrency. |
-| Mockito verify trên spy tự tạo báo “wanted but not invoked”. | SUT gọi Spring bean gốc thay vì object `Mockito.spy(...)` tự tạo. | Dùng đúng `@MockitoSpyBean` để wrap bean trong Spring context. |
-| Unit test pass nhưng production @Transactional lỗi. | Dựng bean bằng `new`/spy ngoài proxy, không chạy Spring AOP. | Integration test qua Spring-managed proxy và DB thật. |
+| Database row appears **before calling the SUT**. | `when(spy.record(...))` executed the real method. | Use `doReturn` if stubbing is truly needed; better yet, revisit test goal. |
+| HTTP/email fires during `@BeforeEach`. | Spy stubbing called the real method, or bean init had side effects. | Fake the gateway before bootstrap; remove I/O from init if possible. |
+| `@MockitoSpyBean` fails context with "no bean found." | `STANDALONE` does not load cross-module implementations. | `@MockitoBean` for the boundary, or widen bootstrap when real beans are needed. |
+| Context fails due to multiple candidates. | Spying by type is ambiguous. | Exact `@Qualifier` or `name`; check the injection point. |
+| `doReturn` stubbed, yet callers see `null`/stale cache values. | `@Cacheable` AOP proxy intercepted stubbing. | Unwrap Mockito spy target with `AopTestUtils.getUltimateTargetObject`; clear cache properly. |
+| `verify(spy)` passes, yet database lacks row. | Method was stubbed out, transaction rolled back, or wrong DB checked. | Keep real method when testing DB; assert state/commit. |
+| Spy reports more invocations than expected. | Retries, async callbacks, initializers, or unisolated tests. | Clarify contract counts and measure full lifecycle; do not loosen `times` blindly. |
+| Test passes locally, flakes in CI. | Scheduling/cache/context reuse/unisolated DB state. | Awaitility/Scenario, unique IDs, cleanup, concurrency controls. |
+| Mockito verify on manually created spy throws "wanted but not invoked." | SUT calls the original Spring bean instead of your `Mockito.spy(...)` instance. | Use `@MockitoSpyBean` to wrap the bean inside the Spring context. |
+| Unit tests pass, yet production `@Transactional` fails. | Instantiating bean with `new`/spying outside proxy skips Spring AOP. | Integration test through the Spring-managed proxy and real DB. |
 
-Trong một số lỗi debug, **lệnh verify thành công chỉ cho biết đối tượng spy đã nhận lời gọi**. Nó không phải giấy chứng nhận về absence of side effects, commit, durable delivery hoặc idempotency.
+When debugging, **a passing `verify` only tells you the spy received a call**. It is not proof of no side effects, committed transactions, durable delivery, or idempotency.
 
-## 19. Khi nào nên tránh spy hoàn toàn?
+## 19. When Should You Avoid Spies Completely?
 
-Cân nhắc **không spy** khi:
+Consider **not spying** when:
 
-1. Dependency là **public collaborator ngoài module** và test chỉ cần stub response.
-2. Bean thực thi payment charge, gửi email hoặc gọi external API mà test không định kiểm tra thực.
-3. Test chỉ cần khẳng định output/DB state, không cần bảo vệ lời gọi method cụ thể.
-4. Bean có `@PostConstruct` hoặc scheduled logic phụ thuộc I/O thật khó cô lập.
-5. AOP proxy/caching khiến stubbing dễ sai và có thể che hành vi cần bảo vệ.
-6. Bean có mutable state dùng chung, async tasks hoặc lifecycle/scopes khó kiểm soát.
-7. Test muốn kiểm chứng transaction commit, listener completion, broker delivery hoặc external contract — những thứ `verify(spy)` không chứng minh.
+1. The dependency is a **cross-module public collaborator** and the test only needs stubbed responses.
+2. The bean charges payments, sends emails, or calls external APIs the test does not intend to exercise for real.
+3. The test only needs to assert outputs/DB state without locking down specific method calls.
+4. The bean has `@PostConstruct` or scheduled logic tied to hard-to-isolate real I/O.
+5. AOP proxies/caching make stubbing error-prone and risk hiding the behavior under test.
+6. The bean holds shared mutable state, async tasks, or hard-to-control scopes/lifecycles.
+7. The test aims to verify transaction commits, listener completion, broker delivery, or external contracts — things `verify(spy)` cannot prove.
 
-**Spy không phải biểu tượng của integration test “thật hơn”.** Một test dùng real `OrderAuditService` **không spy** rồi query row thật thường mạnh hơn test spy chỉ verify `record(...)`.
+**A spy is not a badge of a "more real" integration test.** A test using a real `OrderAuditService` **without spying** and querying the real row is usually stronger than a spy test that merely verifies `record(...)`.
 
-## 20. Bảo vệ ranh giới kiến trúc bằng ApplicationModules
+## 20. Protecting Architectural Boundaries with ApplicationModules
 
-Mockito có thể khiến Spring context khởi động dù module `orders` truy cập implementation nội bộ của `customers`. Một `@MockitoSpyBean CustomerRepository` hoặc `@MockitoBean CustomerRepository` **không làm dependency sai thành hợp lệ**.
+Mockito can let a Spring context start even when `orders` accesses `customers`'s internal implementation. An `@MockitoSpyBean CustomerRepository` or `@MockitoBean CustomerRepository` **does not make an invalid dependency legal**.
 
 Architecture test:
 
@@ -1090,44 +1090,44 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc về module dependencies, public/named interfaces, cycle và `allowedDependencies` của Spring Modulith. Nó **không tự phát hiện mọi side effect của spy** hay tính đúng của schema/database/event. Vì vậy cần architecture gate **song song** với module behavior tests.
+`verify()` checks Spring Modulith rules on module dependencies, public/named interfaces, cycles, and `allowedDependencies`. It **does not automatically catch spy side effects** or validate schemas/databases/events. Thus, architecture gates must run **alongside** module behavior tests.
 
-### 20.1. Efferent dependencies và module coupling
+### 20.1. Efferent Dependencies and Module Coupling
 
-Nếu module `orders` phụ thuộc quá nhiều service ngoài module và mỗi test phải spy nhiều implementation thật, đó là dấu hiệu cần xem lại module coupling. Có thể:
+If `orders` depends on too many external services and every test must spy on multiple real implementations, that is a sign to review module coupling. You can:
 
-- Dùng public API hẹp theo named interface.
-- Mock collaborator ngoài module ở mức contract khi test riêng `orders`.
-- Chuyển các side effects sau commit sang domain events và listeners thuộc module nhận khi nghiệp vụ cho phép.
-- Tạo integration test riêng để bảo vệ hợp đồng giữa các modules thật.
+- Use narrow public APIs via named interfaces.
+- Mock cross-module collaborators at the contract level when testing `orders` in isolation.
+- Move post-commit side effects to domain events and receiving-module listeners when business permits.
+- Write dedicated integration tests to protect contracts across real modules.
 
-Không giải quyết coupling bằng cách spy mọi bean và test cùng lúc cả ứng dụng.
+Do not solve coupling by spying on every bean and testing the whole application at once.
 
-## 21. Test contract và integration: phần spy không chứng minh
+## 21. Contract and Integration Tests: What Spies Do Not Prove
 
-Trong `@ApplicationModuleTest(STANDALONE)`, dùng:
+In `@ApplicationModuleTest(STANDALONE)`, using:
 
 ~~~java
 @MockitoBean CustomerEligibility customers;
 when(customers.canPlaceOrder(customerId)).thenReturn(true);
 ~~~
 
-để test `orders` là hợp lý. Nhưng nó không chứng minh implementation thật của `customers` trả `true` đúng contract. Tương tự, spy một service dùng HTTP thật không chứng minh serialization, timeout hoặc authentication.
+to test `orders` is sensible. Yet it does not prove the real `customers` implementation returns `true` per contract. Similarly, spying on a service making real HTTP calls does not prove serialization, timeouts, or authentication.
 
-Cần các tầng:
+You need layered coverage:
 
-| Loại test | Chạy thật | Giả lập/cô lập | Điều cần assert |
+| Test type | Real code running | Simulated/isolated | What to assert |
 | --- | --- | --- | --- |
-| **Unit audit** | `OrderAuditService` method thật. | `@Mock OrderAuditRepository`. | Method gọi repository đúng; chưa chứng minh JPA. |
-| **Module orders** | OrderService, audit service, JPA, publisher. | `@MockitoBean CustomerEligibility` ngoài module. | Row order/audit và `PublishedEvents`. |
-| **Spy behavior demo** | `OrderAuditService` thật qua spy. | Có hoặc không stub từng method. | Phân biệt DB side effect trước/sau SUT. |
-| **Provider module test** | `CustomerEligibilityService` thật. | External gateway nếu cần. | Active/blocked customer đúng contract. |
-| **Direct dependencies test** | orders + customers thật. | Không mock API cần kiểm chứng. | Wiring, logic và JPA liên module. |
-| **HTTP adapter test** | HTTP client/serialization thật. | WireMock/MockWebServer. | Request, status, headers, retry. |
+| **Unit audit** | Real `OrderAuditService` method. | `@Mock OrderAuditRepository`. | Method calls repository properly; does not prove JPA. |
+| **`orders` module** | `OrderService`, audit service, JPA, publisher. | Cross-module `@MockitoBean CustomerEligibility`. | Order/audit rows and `PublishedEvents`. |
+| **Spy behavior demo** | Real `OrderAuditService` via spy. | With or without per-method stubbing. | Distinguish DB side effects before/after SUT. |
+| **Provider module test** | Real `CustomerEligibilityService`. | External gateway if needed. | Active/blocked customers match contract. |
+| **Direct dependencies test** | Real `orders` + `customers`. | Do not mock the API under verification. | Wiring, logic, and cross-module JPA. |
+| **HTTP adapter test** | Real HTTP client/serialization. | WireMock/MockWebServer. | Requests, statuses, headers, retries. |
 | **Event listener test** | Listener + transaction/event registry. | Fake email/gateway port. | AFTER_COMMIT, persistence, recovery/idempotency. |
-| **Architecture test** | Mô hình module tĩnh. | Không Mockito. | `ApplicationModules.verify()`. |
+| **Architecture test** | Static module model. | No Mockito. | `ApplicationModules.verify()`. |
 
-### 21.1. Integration test với implementation customers thật
+### 21.1. Integration Test with the Real customers Implementation
 
 ~~~java
 @ApplicationModuleTest(
@@ -1150,109 +1150,109 @@ class OrdersAndCustomersIntegrationTests {
 }
 ~~~
 
-`CustomerFixture` là **test fixture giả định cần triển khai**; snippet chưa hoàn chỉnh như một dự án có thể chạy độc lập. Điểm cần nhớ là **không dùng `@MockitoBean CustomerEligibility` trong test này**, vì mục tiêu đang là kiểm chứng bean thật và hợp đồng module.
+`CustomerFixture` is a **hypothetical test fixture you must implement**; the snippet is not a standalone runnable project. The point to remember is **do not use `@MockitoBean CustomerEligibility` in this test**, because the goal is verifying real beans and the module contract.
 
-## 22. Quality gate CI cho spy và side effect
+## 22. CI Quality Gates for Spies and Side Effects
 
-| Quality gate | Kịch bản | Lỗi có thể phát hiện |
+| Quality gate | Scenario | Bugs it catches |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(...).verify()`. | Truy cập API nội bộ/cycle/`allowedDependencies` sai. |
-| **Unit tests** | Method business thuần không spy; audit method với mock repository. | Logic, argument, nhánh exception. |
-| **Module behavior** | `@ApplicationModuleTest` giữ audit/DB/event thật. | Không lưu audit, lưu sai order, event sai. |
-| **Spy setup hazard test** | So `when(spy.method())` với `doReturn` trong môi trường cô lập. | Method chạy thật khi cấu hình stub. |
-| **Bean lifecycle test** | Bootstrap bean có init logic. | HTTP/DB work bất ngờ trong constructor/`@PostConstruct`. |
-| **AOP test** | Spy bean có `@Cacheable`/`@Transactional`. | Proxy stubbing sai/cached empty value/advice bị bỏ qua. |
-| **Negative/failure test** | Audit persistence lỗi giữa transaction. | Order không rollback, event phát sai thời điểm. |
-| **Provider contract** | `customers` thật theo active/blocked state. | Mock response không khớp implementation. |
-| **Async listener** | Event after commit, completion state. | Side effect chạy trễ, registry incomplete, callback lỗi. |
-| **External protocol** | Fake HTTP/broker test thay vì spy gateway thật. | Truyền sai headers/payload, timeout/retry. |
-| **Test isolation** | Chạy test lặp lại, xáo thứ tự, song song có kiểm soát. | Database/cache/async leakage giữa các tests. |
+| **Architecture** | `ApplicationModules.of(...).verify()`. | Internal API access/cycles/bad `allowedDependencies`. |
+| **Unit tests** | Pure business methods unspied; audit methods with mocked repository. | Logic, arguments, exception branches. |
+| **Module behavior** | `@ApplicationModuleTest` keeping audit/DB/events real. | Missing audits, wrong saved orders, wrong events. |
+| **Spy setup hazard test** | Comparing `when(spy.method())` vs. `doReturn` in an isolated setup. | Real method running during stub setup. |
+| **Bean lifecycle test** | Bootstrapping beans with init logic. | Unexpected HTTP/DB work in constructors/`@PostConstruct`. |
+| **AOP test** | Spying beans with `@Cacheable`/`@Transactional`. | Broken proxy stubbing/cached empty values/bypassed advice. |
+| **Negative/failure test** | Audit persistence failing mid-transaction. | Order failing to roll back, event emitted at wrong time. |
+| **Provider contract** | Real `customers` under active/blocked states. | Mock responses drifting from implementation. |
+| **Async listener** | Post-commit events, completion state. | Late side effects, incomplete registry entries, callback errors. |
+| **External protocol** | Fake HTTP/broker tests instead of spying real gateways. | Wrong headers/payloads, timeout/retry bugs. |
+| **Test isolation** | Repeated runs, shuffled order, controlled parallelism. | Database/cache/async leakage between tests. |
 
-Khi xây CI:
+When building CI:
 
-- Chạy unit, architecture và module integration tests trên mỗi pull request nếu chi phí phù hợp.
-- Chạy integration tests có database/broker thật hoặc Testcontainers tại stage chuyên biệt cho thay đổi liên quan.
-- Không cho test dùng spy trực tiếp kết nối endpoint production; ràng buộc environment/test profile.
-- Với lỗi async khó tái hiện, chờ trạng thái bằng `Scenario`/Awaitility thay vì `Thread.sleep` cố định.
-- Bất kỳ test nào cố ý dùng `when(spy.sideEffectMethod())` để minh họa nguy hiểm phải chạy trên fixture cô lập; **không tái sử dụng đối tượng có quyền ghi hệ thống ngoài**.
+- Run unit, architecture, and module integration tests on every pull request when cost permits.
+- Run integration tests with real databases/brokers or Testcontainers in a dedicated stage for relevant changes.
+- Never allow tests using spies to reach production endpoints; enforce environment/test profiles.
+- For hard-to-reproduce async errors, await state via `Scenario`/Awaitility instead of fixed `Thread.sleep`.
+- Any test intentionally using `when(spy.sideEffectMethod())` to demonstrate hazards must run on isolated fixtures; **never reuse credentials or targets with external write access**.
 
-## 23. Các anti-pattern đặc trưng
+## 23. Characteristic Anti-Patterns
 
-### 23.1. Spy gateway thật để “khỏi phải mock”
+### 23.1. Spying a Real Gateway "To Avoid Mocking"
 
 ~~~java
 @MockitoSpyBean PaymentGateway gateway;
 ~~~
 
-Nếu SUT gọi `gateway.capture(...)` khi chưa stub, **payment call thật có thể diễn ra**. Dùng mock/fake payment port và kiểm thử adapter với sandbox/provider hợp lệ.
+If the SUT calls `gateway.capture(...)` while unstubbed, **real payment calls may happen**. Mock/fake the payment port and test the adapter against a valid sandbox/provider.
 
-### 23.2. Stubbing with when trên real side-effect method
+### 23.2. Stubbing a Real Side-Effect Method with when
 
 ~~~java
 when(audits.record(orderId)).thenReturn("OK");
 ~~~
 
-Có thể ghi DB trước SUT. Dùng `doReturn` nếu thật sự muốn chặn call, nhưng cân nhắc xem việc chặn có khiến test mất giá trị không.
+Can write to the DB before the SUT runs. Use `doReturn` if you truly must block the call, while evaluating whether blocking it strips the test of value.
 
-### 23.3. Tin rằng doReturn ngăn mọi side effect
+### 23.3. Assuming doReturn Prevents All Side Effects
 
 ~~~java
 doReturn("OK").when(cacheProxySpy).value();
 ~~~
 
-Mockito tránh gọi real spy method khi cấu hình, nhưng **proxy advice có thể vẫn tham gia**; với `@Cacheable` cần cân nhắc unwrap target và clear cache.
+Mockito skips calling the real spy method during setup, yet **proxy advice may still participate**; with `@Cacheable`, consider unwrapping the target and clearing caches.
 
-### 23.4. Spy bean vắng mặt trong STANDALONE
+### 23.4. Spying an Absent Bean in STANDALONE
 
 ~~~java
 @MockitoSpyBean CustomerEligibility customers;
 ~~~
 
-Nếu module `customers` không được nạp, không có bean để wrap; dùng `@MockitoBean` ở public boundary.
+If `customers` is not loaded, there is no bean to wrap; use `@MockitoBean` at the public boundary.
 
-### 23.5. Spy business helper rồi verify mọi method nội bộ
+### 23.5. Spying Business Helpers and Verifying Every Internal Method
 
 ~~~java
 verify(policy).calculateDiscount(...);
 verify(policy).roundPrice(...);
 ~~~
 
-Gắn test vào implementation detail. Nếu mục tiêu là số tiền cuối, assert total trên DTO/entity.
+Couples tests to implementation details. If the goal is the final amount, assert the total on the DTO/entity.
 
-### 23.6. Cho spy chạy HTTP thật trong @BeforeEach
+### 23.6. Letting a Spy Make Real HTTP Calls in @BeforeEach
 
-Một stubbing `when(spy.fetchRemote())` có thể gọi remote ngay tại setup. Chuyển sang fake port hoặc fake server và tránh init I/O ngoài ý muốn.
+Stubbing `when(spy.fetchRemote())` can hit the remote endpoint during setup. Switch to a fake port or fake server and avoid unintended init I/O.
 
-### 23.7. Verify spy rồi kết luận database commit
+### 23.7. Verifying a Spy and Concluding Database Commit
 
 ~~~java
 verify(audits).record(orderId);
 ~~~
 
-Chỉ chứng minh một invocation; transaction có thể rollback hoặc method bị stub không ghi gì. Assert database state/commit riêng.
+Proves only an invocation; the transaction may roll back or a stubbed method may write nothing. Assert database state/commits separately.
 
-### 23.8. Dùng Mockito.reset để sửa state contamination
+### 23.8. Using Mockito.reset to Fix State Contamination
 
-Reset xóa Mockito invocations/stubs chứ không thu hồi DB row, email, broker message hay cache entry. Cần cleanup/isolation thật.
+Reset clears Mockito invocations/stubs, not DB rows, sent emails, broker messages, or cache entries. Real cleanup/isolation is required.
 
-### 23.9. Dùng spy để chứng minh event listener sau commit
+### 23.9. Using a Spy to Prove Post-Commit Event Listeners
 
-Gọi trực tiếp listener và verify method không chứng minh `AFTER_COMMIT`, registry lifecycle hoặc retries. Dùng module/integration test qua Spring event infrastructure.
+Calling a listener directly and verifying the method proves neither `AFTER_COMMIT`, registry lifecycle, nor retries. Use module/integration tests through Spring's event infrastructure.
 
-### 23.10. Chạy test song song với spy singleton không cô lập
+### 23.10. Running Parallel Tests with Unisolated Singleton Spies
 
-Một test reset/stub spy khi test khác đang dùng có thể gây kết quả không ổn định. Quản lý context, mock reset và async lifecycle có chủ đích.
+One test resetting/stubbing a spy while another uses it causes flaky results. Manage context reuse, mock resets, and async lifecycles intentionally.
 
-## 24. Bài tập thực hành
+## 24. Practical Exercise
 
-Một ứng dụng Spring Modulith có:
+A Spring Modulith application has:
 
-- Module `checkout` gọi public API `payments.api.PaymentAuthorization`.
-- Module `checkout` có `CheckoutAuditService.record(checkoutId)` ghi database.
-- Khi giao dịch thành công, `checkout` phát `CheckoutCompleted`.
-- Module `notifications` có listener `@ApplicationModuleListener` gửi email qua `EmailGateway`.
+- `checkout` module calling public API `payments.api.PaymentAuthorization`.
+- `checkout` module containing `CheckoutAuditService.record(checkoutId)` which writes to the database.
+- Upon transaction success, `checkout` publishes `CheckoutCompleted`.
+- `notifications` module has an `@ApplicationModuleListener` sending emails through `EmailGateway`.
 
-Bạn thấy trong một test:
+You see in a test:
 
 ~~~java
 @ApplicationModuleTest
@@ -1269,66 +1269,66 @@ class CheckoutTests {
 }
 ~~~
 
-### Câu hỏi
+### Questions
 
-1. Vì sao `@MockitoSpyBean PaymentAuthorization` có thể khiến `STANDALONE` context fail?
-2. Trong test chỉ kiểm tra logic `checkout`, thay annotation nào cho API `payments`?
-3. `when(audits.record(fixedCheckoutId))` có thể tạo side effect gì trước khi test gọi `CheckoutService`?
-4. `doReturn(...).when(audits).record(id)` tránh nguy cơ nào, và có thể **che mất** điều gì?
-5. Nếu `CheckoutAuditService` có `@PostConstruct` gọi REST API, `doReturn` trong test method có ngăn được REST call đã xảy ra lúc init không?
-6. Nếu audit service dùng `@Cacheable` qua proxy, cần lưu ý điều gì khi stub spy?
-7. Nếu `verify(audits).record(id)` pass nhưng DB không có audit row, đâu là các nguyên nhân có thể?
-8. Nếu test muốn xác nhận `CheckoutCompleted` được phát, nên mock `ApplicationEventPublisher` hay dùng `PublishedEvents`?
-9. Nếu muốn xác nhận notification listener đã chạy sau commit và email được gửi, có thể chỉ `verify(spyListener).on(event)` không?
-10. Nếu module `checkout` import `payments.internal.PaymentRepository`, Mockito spy có hợp thức hóa phụ thuộc không?
+1. Why can `@MockitoSpyBean PaymentAuthorization` make a `STANDALONE` context fail?
+2. In a test checking only `checkout` logic, which annotation should replace it for `payments`?
+3. What side effects can `when(audits.record(fixedCheckoutId))` cause before the test calls `CheckoutService`?
+4. What hazard does `doReturn(...).when(audits).record(id)` avoid, and what can it **hide**?
+5. If `CheckoutAuditService` has a `@PostConstruct` calling a REST API, does `doReturn` inside the test method prevent the REST call at init?
+6. If the audit service uses `@Cacheable` via a proxy, what must you watch out for when stubbing the spy?
+7. If `verify(audits).record(id)` passes yet the DB has no audit row, what are the possible causes?
+8. If a test wants to confirm `CheckoutCompleted` was published, should you mock `ApplicationEventPublisher` or use `PublishedEvents`?
+9. To confirm the notification listener ran after commit and sent an email, is `verify(spyListener).on(event)` enough?
+10. If `checkout` imports `payments.internal.PaymentRepository`, does a Mockito spy legalize the dependency?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. `@MockitoSpyBean` cần **một bean thật**; `STANDALONE` không nạp implementation `payments`.
-2. `@MockitoBean PaymentAuthorization` để stub approved/declined/error tại **public module boundary**.
-3. Real `record` có thể ghi DB, mở transaction hoặc ném exception ngay lúc cấu hình `when`; fixture dùng chung dễ bị nhiễu.
-4. `doReturn` thường ngăn real method chạy lúc setup trên spy thông thường, nhưng cũng **ngăn real audit logic chạy khi lời gọi đã stub xảy ra**, nên không chứng minh audit persistence.
-5. **Không**. Bean thật được khởi tạo trước khi test method stub spy; phải cô lập dependency hoặc thay đổi lifecycle thiết kế.
-6. `doReturn` qua AOP proxy có thể bị advice/cache can thiệp; cân nhắc `AopTestUtils.getUltimateTargetObject`, clear cache và test proxy semantics riêng.
-7. Method có thể bị stub, transaction rollback, kiểm tra sai datasource hoặc callback chưa hoàn tất; cần assert DB qua transaction phù hợp.
-8. Giữ publisher thật, dùng `PublishedEvents` lọc theo checkout ID và payload.
-9. **Không**. Phải trigger event trong transaction commit, chờ listener async, kiểm tra side effect và publication state nếu mục tiêu yêu cầu.
-10. Không. Phải sửa dependency về public/named interface và chạy `ApplicationModules.verify()`.
+1. `@MockitoSpyBean` requires **a real bean**; `STANDALONE` does not load `payments` implementations.
+2. `@MockitoBean PaymentAuthorization` to stub approved/declined/error outcomes at the **public module boundary**.
+3. Real `record` may write to the DB, open a transaction, or throw an exception while configuring `when`; shared fixtures easily get polluted.
+4. `doReturn` normally avoids running the real method during setup on a plain spy, yet also **prevents real audit logic from running when the stubbed call occurs**, so it does not prove audit persistence.
+5. **No**. The real bean is instantiated before the test method stubs the spy; isolate dependencies or redesign lifecycle initialization.
+6. `doReturn` through an AOP proxy can be intercepted by caching/proxy advice; consider `AopTestUtils.getUltimateTargetObject`, clearing caches, and testing proxy semantics separately.
+7. The method may have been stubbed out, the transaction rolled back, the wrong datasource checked, or callbacks unfinished; assert DB state through an appropriate transaction.
+8. Keep the publisher real and use `PublishedEvents` filtered by checkout ID and payload.
+9. **No**. Trigger the event in a committing transaction, await the async listener, and verify side effects and publication state as required.
+10. No. Fix the dependency to use a public/named interface and run `ApplicationModules.verify()`.
 
-## 25. Checklist trước khi khai báo @MockitoSpyBean
+## 25. Checklist Before Declaring @MockitoSpyBean
 
-- [ ] Đã xác định rõ **vì sao cần spy**, không chỉ vì muốn `verify` mà không viết mock.
-- [ ] Biết đối tượng là **bean thật trong ApplicationContext**, không phải public collaborator bị loại ở `STANDALONE`.
-- [ ] Đã kiểm tra số lượng candidate/qualifier/name để chọn đúng bean SUT thực sự dùng.
-- [ ] Đã phân biệt `@Spy` của Mockito với `@MockitoSpyBean` của Spring Test.
-- [ ] Đã hiểu mọi **real method không stub** có thể chạy và tạo side effect.
-- [ ] Đã kiểm tra constructor, `@PostConstruct` và init callbacks trước khi spy.
-- [ ] Không dùng `when(spy.sideEffectMethod())` nếu nó có thể ghi DB, gọi HTTP hoặc ném exception.
-- [ ] Nếu dùng `doReturn`/`doThrow`, hiểu nó có thể **che chính logic nghiệp vụ** cần kiểm chứng.
-- [ ] Nếu bean có `@Cacheable`/`@Transactional`/`@Retryable`, đã xem lại cách Spring AOP bao quanh spy.
-- [ ] Nếu stub qua proxy có vấn đề, cân nhắc unwrap Mockito target có kiểm soát; không gọi target trực tiếp để suy luận transaction.
-- [ ] Đã đánh giá bean scope, FactoryBean và hạn chế theo đúng version của Spring.
-- [ ] Nếu chỉ muốn cô lập network/payment/email, mock một **I/O port** hoặc dùng fake server thay vì spy gateway thật.
-- [ ] Trong module test, giữ service, JPA repository và publisher thật khi cần kiểm chứng state/event.
-- [ ] `PublishedEvents` chỉ dùng để quan sát event phát, không thay listener completion/integration test.
-- [ ] Với callback async, dùng `Scenario`/Awaitility và deadline rõ; không chỉ `verify(timeout())`.
-- [ ] Với transaction rollback, assert DB state; không suy commit từ `verify(spy)`.
-- [ ] Không dùng reset spy như phương án dọn database/cache/broker state.
-- [ ] Test data, mock reset, context reuse và parallel execution được cô lập.
-- [ ] API module ngoài có provider contract test thật, không chỉ stub trong module consumer.
-- [ ] Có integration test không override public collaborator nếu mục tiêu là kiểm chứng wiring thật.
-- [ ] `ApplicationModules.verify()` bảo vệ named interface và `allowedDependencies`.
-- [ ] CI bao phủ module state, startup side effect, AOP, async, security và integration.
+- [ ] Clearly identified **why a spy is needed**, not just wanting `verify` without writing a mock.
+- [ ] Confirmed the target is a **real bean in the `ApplicationContext`**, not a public collaborator excluded in `STANDALONE`.
+- [ ] Checked candidate count/qualifiers/names to select the exact bean the SUT uses.
+- [ ] Distinguished Mockito's `@Spy` from Spring Test's `@MockitoSpyBean`.
+- [ ] Understood that any **unstubbed real method** can run and produce side effects.
+- [ ] Checked constructors, `@PostConstruct`, and init callbacks before spying.
+- [ ] Never use `when(spy.sideEffectMethod())` if it can write to a DB, make HTTP calls, or throw exceptions.
+- [ ] When using `doReturn`/`doThrow`, understood it can **mask the business logic** under verification.
+- [ ] For beans with `@Cacheable`/`@Transactional`/`@Retryable`, reviewed how Spring AOP wraps the spy.
+- [ ] If stubbing through a proxy misbehaves, considered controlled Mockito target unwrapping; never call the target directly to infer transactions.
+- [ ] Evaluated bean scopes, `FactoryBean`, and limitations for your exact Spring version.
+- [ ] If only isolating network/payment/email, mock an **I/O port** or use a fake server instead of spying on a real gateway.
+- [ ] In module tests, keep services, JPA repositories, and publishers real when verifying state/events.
+- [ ] Use `PublishedEvents` solely to observe event publication, not to replace listener completion/integration tests.
+- [ ] For async callbacks, use `Scenario`/Awaitility and clear deadlines; not `verify(timeout())` alone.
+- [ ] For transaction rollbacks, assert DB state; do not infer commits from `verify(spy)`.
+- [ ] Never rely on resetting spies to clean up database/cache/broker state.
+- [ ] Isolate test data, mock resets, context reuse, and parallel execution.
+- [ ] External module APIs have real provider contract tests, not just stubs in consumer tests.
+- [ ] Have integration tests without overriding public collaborators when verifying real wiring.
+- [ ] `ApplicationModules.verify()` protects named interfaces and `allowedDependencies`.
+- [ ] CI covers module state, startup side effects, AOP, async execution, security, and integration.
 
-**Kết luận:** `@MockitoSpyBean` cho phép quan sát **bean thật** trong Spring Test context, nhưng đi kèm trách nhiệm chấp nhận **real behavior**. Nguy cơ không chỉ nằm ở lúc SUT gọi: constructor/`@PostConstruct`, `when(spy.method())`, AOP proxy và async callbacks đều có thể tạo side effect ngoài ý muốn. Trong Spring Modulith, hãy mock public collaborator ngoài module bằng `@MockitoBean` khi cần cô lập; giữ logic nội bộ thật và assert database/`PublishedEvents` khi cần chứng minh hành vi; chỉ spy khi có lý do hợp đồng rõ. Kết hợp với `ApplicationModules.verify()`, transaction tests và integration/CI gates để test vừa an toàn vừa phát hiện hồi quy thực.
+**Conclusion:** `@MockitoSpyBean` lets you observe a **real bean** in the Spring Test context, carrying the responsibility of accepting **real behavior**. Hazards arise not only at SUT invocation: constructors/`@PostConstruct`, `when(spy.method())`, AOP proxies, and async callbacks can all produce unintended side effects. In Spring Modulith, mock cross-module public collaborators with `@MockitoBean` when isolation is needed; keep internal logic real and assert database/`PublishedEvents` when proving behavior; spy only with an explicit contract reason. Pair this with `ApplicationModules.verify()`, transaction tests, and integration/CI gates so tests remain both safe and capable of catching real regressions.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework — `@MockitoBean` và `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): WRAP vs REPLACE_OR_CREATE, `doReturn` và AOP proxy/caching caveats.
-- [Spring Framework — Bean Overriding in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html): bean override strategies và Spring AOP lifecycle.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes và mock efferent dependencies.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): public module APIs, named interfaces và dependency rules.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listener, registry và test behavior.
-- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/Mockito.html): spies, `when`, `doReturn`, `doThrow`, `verify`.
+- [Spring Framework — `@MockitoBean` and `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): WRAP vs REPLACE_OR_CREATE, `doReturn`, and AOP proxy/caching caveats.
+- [Spring Framework — Bean Overriding in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/bean-overriding.html): bean override strategies and Spring AOP lifecycle.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, and mocking efferent dependencies.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): public module APIs, named interfaces, and dependency rules.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, registry, and test behavior.
+- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): spies, `when`, `doReturn`, `doThrow`, `verify`.
 
-> Ghi chú tương thích: bài minh họa với Spring Framework 6.2+, Spring Modulith, Mockito, JUnit 5 và Spring Data JPA. Chi tiết override non-singleton, scoped proxies hoặc FactoryBean cần đối chiếu đúng phiên bản framework đang dùng. Các entity, schema, Spring Cache/AOP configuration, database fixtures và external gateways cần bổ sung theo dự án. Theo quy trình STEP_4, chưa chạy Gradle hoặc vòng Content QA chuyên môn.
+> Compatibility note: examples illustrate Spring Framework 6.2+, Spring Modulith, Mockito, JUnit 5, and Spring Data JPA. Details for overriding non-singletons, scoped proxies, or `FactoryBean` must be checked against your exact framework version. Entities, schemas, Spring Cache/AOP configurations, database fixtures, and external gateways must be added per project. Per the STEP_4 workflow, Gradle execution and specialist Content QA have not yet been run.

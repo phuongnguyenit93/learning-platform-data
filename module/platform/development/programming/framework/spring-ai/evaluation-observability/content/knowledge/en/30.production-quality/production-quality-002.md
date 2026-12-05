@@ -1,34 +1,34 @@
-# Chất lượng khi vận hành: Lấy mẫu yêu cầu thật để đánh giá sau khi xử lý
+# Production Quality: Sampling Live Requests for Post-Response Evaluation
 
-## 1. Vì sao cần lấy mẫu traffic production?
+## 1. Why Sample Production Traffic?
 
-Một bộ benchmark cố định giúp so sánh prompt, model và retriever trong môi trường kiểm soát. Nhưng người dùng thật đặt câu hỏi đa dạng hơn: cách diễn đạt khác nhau, ngữ cảnh hội thoại dài, tài liệu mới, dữ liệu thiếu, tool timeout và nhiều trường hợp hiếm mà dataset hiện tại chưa có.
+A fixed benchmark helps compare prompts, models, and retrievers in a controlled environment. Real users, however, ask far more diverse questions: varied phrasing, long conversation contexts, new documents, missing data, tool timeouts, and many edge cases that are not yet in the current dataset.
 
-Nếu chỉ đánh giá bằng benchmark, nhóm phát triển có thể bỏ lỡ những lỗi chỉ xuất hiện trong traffic thật. Nếu chạy evaluator trên mọi request production, chi phí model judge, thời gian xử lý và lượng dữ liệu cần bảo vệ có thể tăng nhanh. **Lấy mẫu yêu cầu thật** tạo ra một tập con có kiểm soát để kiểm tra chất lượng sau khi ứng dụng đã xử lý request.
+If you evaluate only with benchmarks, the development team may miss defects that only appear in live traffic. If you run evaluators on every production request, judge model costs, processing time, and the volume of data that must be protected can grow rapidly. **Sampling live requests** produces a controlled subset for checking quality after the application has handled a request.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling tests; it also measures metrics, traces, cost, and latency to pinpoint the root cause of regressions across prompt, model, and pipeline versions.
 
-Mục tiêu là xây dựng một quy trình lấy mẫu có thể giải thích: biết request nào đủ điều kiện, vì sao được chọn, xác suất được chọn là bao nhiêu, dữ liệu nào được giữ lại, evaluator nào đã chạy và kết quả được dùng ra sao.
+The goal is to build an explainable sampling pipeline: knowing which requests are eligible, why one was selected, what its selection probability was, which data is retained, which evaluator ran, and how the results are used.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn đúng đơn vị lấy mẫu trong một ứng dụng có nhiều model calls và tool calls.
-- Phân biệt evaluation sampling với distributed trace sampling.
-- Thiết kế random, stratified, risk-based và reservoir sampling.
-- Kết hợp mẫu ngẫu nhiên đại diện với mẫu tập trung vào lỗi hiếm.
-- Lưu inclusion probability và policy version để diễn giải kết quả thống kê.
-- Chụp context cần thiết tại thời điểm xử lý mà không lưu toàn bộ traffic vô thời hạn.
-- Chạy evaluator bất đồng bộ sau response và kiểm soát queue, retry, concurrency, chi phí.
-- Đánh giá relevance, factuality, retrieval, tool execution và chất lượng đầu ra trên traffic thật.
-- Theo dõi coverage, sampling bias và chất lượng theo từng cohort.
+- Choose the right sampling unit in an application with multiple model calls and tool calls.
+- Distinguish evaluation sampling from distributed trace sampling.
+- Design random, stratified, risk-based, and reservoir sampling.
+- Combine a representative random sample with samples focused on rare errors.
+- Record inclusion probability and policy version to interpret statistical results.
+- Capture necessary context at processing time without storing all traffic indefinitely.
+- Run evaluators asynchronously post-response while controlling queues, retries, concurrency, and cost.
+- Evaluate relevance, factuality, retrieval, tool execution, and output quality on live traffic.
+- Monitor coverage, sampling bias, and quality per cohort.
 
-## 2. Đơn vị lấy mẫu là interaction, không phải từng span
+## 2. The Sampling Unit Is the Interaction, Not Individual Spans
 
-Một yêu cầu người dùng có thể tạo ra nhiều hoạt động bên trong:
+A single user request can trigger many internal operations:
 
 ~~~mermaid
 flowchart TD
-    USER["Một user request"] --> CHAT["ChatClient invocation"]
+    USER["One user request"] --> CHAT["ChatClient invocation"]
     CHAT --> RETRIEVAL["Retrieval / reranking"]
     CHAT --> MODEL1["Model operation #1"]
     MODEL1 --> TOOL["Tool execution"]
@@ -37,60 +37,60 @@ flowchart TD
     ANSWER --> EVAL["Post-response evaluation"]
 ~~~
 
-Nếu lấy mẫu từng span độc lập, một evaluation case có thể chỉ giữ lại model call thứ hai mà thiếu câu hỏi, retrieval context hoặc tool result. Khi đó evaluator không thể đánh giá đầy đủ câu trả lời cuối.
+If you sample individual spans independently, an evaluation case might retain only the second model call while missing the question, retrieval context, or tool result. In that situation, the evaluator cannot properly assess the final response.
 
-Đơn vị mặc định nên là **interaction** hoặc **assistant turn** mà người dùng nhìn thấy. Tất cả model operations, advisor executions, retrieval spans và tool calls liên quan cần được nối về interaction đó.
+The default unit should be the **interaction** or **assistant turn** that the user sees. All related model operations, advisor executions, retrieval spans, and tool calls must be linked back to that interaction.
 
-| Đơn vị | Dùng khi nào | Rủi ro nếu dùng sai |
+| Unit | When to Use | Risk If Misused |
 | --- | --- | --- |
-| User request | Một API request tương ứng một tác vụ | Một request có thể chứa nhiều assistant turns |
-| Interaction / assistant turn | Một kết quả AI cần đánh giá | Cần định nghĩa rõ khi tool loop hoặc retry tạo nhiều model calls |
-| Conversation | Đánh giá chất lượng cả phiên hội thoại | Một conversation dài có thể chứa nhiều chủ đề và nhiều câu trả lời |
-| Model operation | Phân tích một lần gọi model | Không đại diện cho trải nghiệm đầu-cuối của người dùng |
-| Trace | Điều tra execution path và latency | Trace không nhất thiết chứa prompt, response hoặc evidence cần cho evaluator |
-| Span | Phân tích một bước cụ thể | Lấy mẫu span riêng dễ làm mất quan hệ ngữ cảnh |
+| User request | One API request maps to one task | A single request may contain multiple assistant turns |
+| Interaction / assistant turn | One AI output that needs evaluation | Must be clearly defined when a tool loop or retry creates multiple model calls |
+| Conversation | Evaluating quality across an entire chat session | A long conversation may span many topics and many responses |
+| Model operation | Analyzing a single model invocation | Does not represent the end-to-end user experience |
+| Trace | Investigating execution path and latency | A trace does not necessarily contain the prompt, response, or evidence needed by an evaluator |
+| Span | Analyzing a single step | Sampling individual spans easily breaks contextual relationships |
 
-Tạo một interactionId ở tầng ứng dụng và gắn nó vào các event/span liên quan bằng trace context hoặc correlation metadata phù hợp. interactionId dùng để nối dữ liệu trong event store; không đưa nó thành metric label có cardinality cao.
+Generate an `interactionId` at the application layer and attach it to related events/spans using trace context or appropriate correlation metadata. `interactionId` is used to join records in the event store; do not turn it into a high-cardinality metric label.
 
-## 3. Evaluation sampling khác trace sampling
+## 3. Evaluation Sampling Differs from Trace Sampling
 
-Hai loại sampling giải quyết hai mục tiêu khác nhau:
+These two types of sampling address two distinct goals:
 
-| Khía cạnh | Evaluation sampling | Trace sampling |
+| Aspect | Evaluation Sampling | Trace Sampling |
 | --- | --- | --- |
-| Đối tượng | Interaction, assistant turn hoặc evaluation case | Distributed trace và các spans của trace |
-| Mục tiêu | Chọn nội dung thật để đánh giá chất lượng | Giảm lượng telemetry traces cần lưu |
-| Dữ liệu cần có | Input, response, RAG context/evidence và metadata cần thiết | Span attributes, events, timing và trace relationships |
-| Kết quả | Evaluation job, scores, verdict và review case | Trace được export hoặc loại bỏ |
-| Đơn vị quyết định | Thường là interaction | Trace ID |
-| Hệ thống thực hiện | Application sampling policy / evaluation pipeline | SDK sampler hoặc collector tail sampler |
+| Target | Interaction, assistant turn, or evaluation case | Distributed trace and its spans |
+| Goal | Select real content for quality evaluation | Reduce the volume of telemetry traces to store |
+| Required data | Input, response, RAG context/evidence, and needed metadata | Span attributes, events, timing, and trace relationships |
+| Output | Evaluation job, scores, verdict, and review case | Trace exported or dropped |
+| Decision unit | Typically the interaction | Trace ID |
+| Executing system | Application sampling policy / evaluation pipeline | SDK sampler or collector tail sampler |
 
-Spring AI cung cấp observations và metrics cho các thành phần như ChatClient, Advisor, ChatModel, EmbeddingModel và VectorStore. Những observations giúp đọc thời gian và execution path. Tuy nhiên, prompt/completion thường không được export mặc định vì dữ liệu có thể lớn và nhạy cảm. Vì vậy, **một trace được giữ lại không tự động có đủ nội dung để chạy evaluator**.
+Spring AI provides observations and metrics for components such as `ChatClient`, `Advisor`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. These observations help inspect timing and execution paths. However, prompts and completions are not exported by default because this data can be large and sensitive. Therefore, **a retained trace does not automatically contain enough content to run an evaluator**.
 
-Ngược lại, một interaction được chọn để đánh giá có thể không có trace đầy đủ nếu trace sampling đã loại bỏ spans. Khi cần liên kết trace cho các mẫu evaluation, hãy phối hợp hai policy hoặc lưu một trace reference cùng metadata envelope. Không coi hai tỷ lệ sampling là một.
+Conversely, an interaction selected for evaluation might lack a complete trace if trace sampling dropped its spans. When you need trace links for evaluation samples, coordinate both policies or store a trace reference alongside the metadata envelope. Do not treat both sampling rates as identical.
 
-### 3.1. Head sampling và tail sampling
+### 3.1. Head Sampling and Tail Sampling
 
-- **Head sampling** quyết định sớm khi trace bắt đầu, thường dựa trên xác suất hoặc thuộc tính sẵn có ở đầu request.
-- **Tail sampling** chờ thêm spans để quyết định theo kết quả cuối như error, latency hoặc attributes được tạo ra trong quá trình xử lý.
-- **Evaluation sampling** có thể quyết định trước hoặc sau khi có response, tùy chiến lược và dữ liệu cần đánh giá.
+- **Head sampling** decides early when a trace starts, typically based on probability or attributes available at the start of the request.
+- **Tail sampling** waits for additional spans to decide based on the final outcome, such as errors, latency, or attributes produced during processing.
+- **Evaluation sampling** can decide before or after a response is produced, depending on the strategy and data needed for evaluation.
 
-Tail sampler cần giữ state của trace trong lúc chờ quyết định. Với OpenTelemetry Collector tail sampling processor, các spans của cùng trace phải được route tới cùng collector instance để quyết định nhất quán. Cần cấu hình thời gian chờ, giới hạn số traces và bộ nhớ phù hợp; trace đến muộn sau quyết định có thể không ảnh hưởng quyết định ban đầu.
+A tail sampler must hold trace state while waiting for a decision. With the OpenTelemetry Collector tail sampling processor, spans belonging to the same trace must be routed to the same collector instance for consistent decisions. You must configure appropriate decision wait times, trace limits, and memory limits; late spans arriving after the decision may not alter the initial decision.
 
-Không dùng tail sampling như một evaluator. Tail sampler chỉ chọn traces; nó không kiểm tra câu trả lời có liên quan hoặc có căn cứ hay không.
+Do not use tail sampling as an evaluator. A tail sampler only selects traces; it does not check whether a response is relevant or grounded.
 
-## 4. Thiết kế hai giai đoạn: chọn mẫu và giữ evidence
+## 4. Two-Stage Design: Sampling Decisions and Evidence Retention
 
-Lấy mẫu sau khi xử lý có một điểm cần giải quyết: evaluator cần input, response và context, nhưng nếu ứng dụng chỉ quyết định chọn mẫu sau khi response hoàn tất thì dữ liệu có thể đã bị bỏ đi.
+Post-response sampling poses one practical issue: the evaluator needs the input, response, and context, yet if the application only decides to sample after the response completes, that data may already have been discarded.
 
-Một thiết kế production nên tách **metadata envelope** khỏi **evidence payload**:
+A production design should separate the **metadata envelope** from the **evidence payload**:
 
-1. Khi request bắt đầu, tạo interactionId và metadata envelope nhỏ: tenant scope, task family, provider, requested model, prompt/retriever version, timestamp và trace reference.
-2. Trong lúc xử lý, thu thập các outcome signals cần cho policy: HTTP status, tool failure, latency, timeout, token usage status và evaluator pre-check nếu có.
-3. Chọn interaction theo baseline random policy hoặc các điều kiện sau xử lý.
-4. Chỉ promote evidence payload của interaction được chọn sang evaluation store.
-5. Xóa staging data không được chọn theo TTL đã định.
-6. Chạy evaluator bất đồng bộ và ghi kết quả gắn với snapshot version.
+1. When the request starts, create an `interactionId` and a small metadata envelope: tenant scope, task family, provider, requested model, prompt/retriever version, timestamp, and trace reference.
+2. During processing, collect the outcome signals needed by the policy: HTTP status, tool failure, latency, timeout, token usage status, and evaluator pre-checks if any.
+3. Select interactions according to the baseline random policy or post-processing conditions.
+4. Promote only the evidence payload of selected interactions to the evaluation store.
+5. Purge unselected staging data according to the configured TTL.
+6. Run evaluators asynchronously and write results tied to the snapshot version.
 
 ~~~mermaid
 flowchart TD
@@ -106,123 +106,123 @@ flowchart TD
     RESULT --> DATASET["Review / dataset pipeline"]
 ~~~
 
-### 4.1. Baseline random sample cần được quyết định sớm
+### 4.1. Baseline Random Sampling Must Be Decided Early
 
-Nếu cần đánh giá nội dung input/response nhưng không muốn giữ raw content cho mọi request, chọn một phần traffic ngay khi request bắt đầu. Với các request được chọn, hệ thống có thể tạo evidence snapshot được bảo vệ và chỉ đưa đi đánh giá sau khi response hoàn tất.
+If you want to evaluate input/response content without keeping raw content for every request, select a fraction of traffic as soon as the request starts. For selected requests, the system can create a protected evidence snapshot and submit it for evaluation only after the response completes.
 
-Đây vẫn là hậu kiểm: việc chọn mẫu xảy ra trước, còn evaluator chạy sau khi có kết quả. Lợi ích là không cần lưu raw prompt và response của mọi request.
+This is still post-hoc evaluation: selection happens upfront, while the evaluator runs after the result is produced. The benefit is avoiding storing raw prompts and responses for every single request.
 
-### 4.2. Risk-based sample cần outcome signals
+### 4.2. Risk-Based Sampling Needs Outcome Signals
 
-Một số trường hợp chỉ biết sau khi xử lý:
+Some conditions are only known after processing:
 
-- HTTP/model/tool error.
-- Timeout hoặc latency vượt ngưỡng.
-- Stream bị cancel.
-- Retrieval trả context rỗng.
-- Tool loop vượt số vòng cho phép.
-- Response bị cắt hoặc có safety/refusal marker.
+- HTTP/model/tool errors.
+- Timeouts or latency exceeding a threshold.
+- Cancelled streams.
+- Retrieval returning an empty context.
+- Tool loops exceeding the allowed iteration count.
+- Truncated responses or safety/refusal markers.
 
-Để chọn các trường hợp này, policy cần metadata outcome. Nếu muốn đánh giá nội dung, dùng một trong hai cách:
+To select these cases, the policy needs outcome metadata. If you want to evaluate the content, use one of two approaches:
 
-- Có candidate evidence store mã hóa với TTL ngắn, giới hạn dung lượng và quyền truy cập; chỉ promote payload khi policy chọn.
-- Giữ reference tới evidence đã được ứng dụng lưu theo một chính sách hợp lệ, rồi chỉ cấp quyền truy cập cho evaluation worker khi được chọn.
+- Maintain an encrypted candidate evidence store with a short TTL, bounded capacity, and strict access control; promote the payload only when the policy selects it.
+- Keep a reference to evidence already stored by the application under a valid policy, and grant access to the evaluation worker only when selected.
 
-Không âm thầm bật logging toàn bộ prompt/completion để phục vụ risk sampling. Việc giữ evidence phải có mục đích, phạm vi và retention rõ ràng.
+Do not silently enable full prompt/completion logging just to support risk sampling. Retaining evidence must have a clear purpose, scope, and retention limit.
 
-## 5. Các chiến lược lấy mẫu
+## 5. Sampling Strategies
 
-Không có một tỷ lệ phù hợp cho mọi ứng dụng. Chọn phương pháp theo mục tiêu: ước lượng chất lượng traffic chung, tìm lỗi hiếm, so sánh cohort hay điều tra sự cố.
+No single rate fits every application. Choose the strategy based on your objective: estimating overall traffic quality, finding rare defects, comparing cohorts, or investigating incidents.
 
-### 5.1. Simple random sampling
+### 5.1. Simple Random Sampling
 
-Mỗi interaction đủ điều kiện có cùng xác suất được chọn là p.
+Every eligible interaction has the same selection probability `p`.
 
-Ví dụ, p = 0,02 nghĩa là chọn khoảng 2% traffic. Với 50.000 interactions, số mẫu kỳ vọng khoảng 1.000, nhưng số thực tế dao động ngẫu nhiên.
+For example, `p = 0.02` means selecting roughly 2% of traffic. Out of 50,000 interactions, the expected sample size is about 1,000, though the actual count fluctuates randomly.
 
-Ưu điểm:
+Advantages:
 
-- Dễ giải thích và dễ triển khai.
-- Phù hợp ước lượng chất lượng chung nếu mẫu được chọn đúng cách.
-- Không phụ thuộc evaluator pre-score hoặc người dùng gửi feedback.
+- Easy to explain and implement.
+- Suitable for estimating overall quality if the sample is drawn properly.
+- Independent of evaluator pre-scores or users submitting feedback.
 
-Giới hạn:
+Limitations:
 
-- Lỗi hiếm có thể không xuất hiện trong mẫu.
-- Một số task family ít traffic có thể có quá ít mẫu.
-- Không đảm bảo đủ số lượng cho từng model hoặc language.
+- Rare errors may not appear in the sample.
+- Low-traffic task families may yield too few samples.
+- Does not guarantee sufficient sample counts per model or language.
 
-### 5.2. Stratified sampling
+### 5.2. Stratified Sampling
 
-Chia traffic thành các strata trước khi lấy mẫu. Các chiều phân tầng có thể gồm:
+Divide traffic into strata before sampling. Stratification dimensions may include:
 
-- Task family: hỏi đáp, tóm tắt, phân loại, code assistant.
+- Task family: Q&A, summarization, classification, code assistant.
 - Pipeline: direct chat, RAG, tool calling, multi-step agent.
-- Provider hoặc model family.
-- Language hoặc region.
-- Traffic channel hoặc tenant tier.
+- Provider or model family.
+- Language or region.
+- Traffic channel or tenant tier.
 - Outcome class: success, retry, timeout, tool failure.
 
-Mỗi stratum có thể dùng tỷ lệ khác nhau. Ví dụ:
+Each stratum can use a different rate. For example:
 
-| Stratum | Tỷ lệ mẫu minh họa | Lý do |
+| Stratum | Illustrative Sample Rate | Reason |
 | --- | ---: | --- |
-| Direct chat success | 1% | Baseline đại diện |
-| RAG success | 3% | Cần kiểm tra retrieval grounding |
-| Tool calling | 5% | Nhiều bước và nhiều failure modes |
-| Timeout/tool error | 100% trong quota giới hạn | Điều tra các trường hợp thất bại |
-| Language ít traffic | 10% | Tránh cohort quá nhỏ |
+| Direct chat success | 1% | Representative baseline |
+| RAG success | 3% | Need to verify retrieval grounding |
+| Tool calling | 5% | Multiple steps and multiple failure modes |
+| Timeout/tool error | 100% within bounded quota | Investigate failure cases |
+| Low-traffic language | 10% | Avoid overly small cohorts |
 
-Các tỷ lệ trên chỉ là ví dụ. Nếu tăng tỷ lệ ở một stratum, kết quả tổng hợp phải tính đến xác suất chọn khác nhau; nếu không, mẫu sẽ đại diện quá mức cho các nhóm được oversample.
+These rates are illustrative only. If you increase the rate for one stratum, aggregate results must account for the differing selection probabilities; otherwise, the sample will over-represent oversampled groups.
 
-### 5.3. Risk-based sampling
+### 5.3. Risk-Based Sampling
 
-Chọn nhiều hơn các interaction có tín hiệu rủi ro:
+Sample more heavily from interactions showing risk signals:
 
-- Model error hoặc provider error.
-- Latency rất cao.
-- Retrieval score thấp hoặc context rỗng.
-- Tool execution thất bại.
-- Safety filter kích hoạt.
-- Token usage hoặc finish reason bất thường.
-- Response ngắn bất thường hoặc bị truncation.
-- User feedback negative đã được gửi.
+- Model errors or provider errors.
+- Very high latency.
+- Low retrieval scores or empty context.
+- Tool execution failures.
+- Safety filter triggers.
+- Abnormal token usage or finish reasons.
+- Unusually short or truncated responses.
+- Submitted negative user feedback.
 
-Risk-based sampling hữu ích để phát hiện và chẩn đoán lỗi. Tuy nhiên, **không thể dùng riêng mẫu rủi ro để ước lượng tỷ lệ lỗi của toàn traffic** nếu xác suất được chọn phụ thuộc vào chính tín hiệu lỗi.
+Risk-based sampling is valuable for discovering and diagnosing defects. However, **you cannot use a risk sample alone to estimate the error rate of all traffic** when selection probability depends on the error signals themselves.
 
-Giữ một baseline random sample bên cạnh risk sample. Baseline giúp ước lượng chất lượng chung; risk sample giúp tìm các tình huống cần điều tra.
+Always maintain a baseline random sample alongside the risk sample. The baseline estimates overall quality; the risk sample surfaces cases that need investigation.
 
-### 5.4. Systematic sampling
+### 5.4. Systematic Sampling
 
-Chọn mỗi request thứ k theo thứ tự arrival, ví dụ mỗi 100 request chọn một. Cách này dễ thực hiện và tạo phân bố đều theo thời gian, nhưng có thể bị bias nếu traffic có chu kỳ trùng với k: batch job, lịch campaign hoặc pattern theo giờ.
+Select every k-th request in arrival order, for instance one out of every 100 requests. This is simple to implement and distributes samples evenly over time, yet it can suffer from bias if traffic has periodic patterns aligned with k: batch jobs, campaign schedules, or hourly patterns.
 
-Nếu dùng systematic sampling, randomize điểm bắt đầu và kiểm tra phân bố mẫu theo thời gian, channel và task family.
+If you use systematic sampling, randomize the starting point and check sample distribution across time, channel, and task family.
 
-### 5.5. Reservoir sampling
+### 5.5. Reservoir Sampling
 
-Khi chỉ có một luồng request và chưa biết tổng số interactions, reservoir sampling giữ một tập mẫu có kích thước cố định N. Mỗi interaction mới có cơ hội thay thế một phần tử đang giữ, sao cho sau khi xử lý M interactions, mọi interaction có xác suất N/M được giữ.
+When there is only a stream of requests and the total number of interactions is unknown, reservoir sampling maintains a fixed-size sample of N items. Each new interaction has a chance to replace a currently retained item such that after processing M interactions, every interaction has probability N/M of being kept.
 
-Cách này hữu ích khi chọn mẫu đại diện cho một cửa sổ hoặc batch đã hoàn tất. Với production online cần đánh giá ngay, thường dễ triển khai random selection theo interactionId hơn.
+This is useful when drawing a representative sample from a completed window or batch. For online production systems needing immediate evaluation, random selection keyed by `interactionId` is usually simpler to implement.
 
-### 5.6. Adaptive sampling
+### 5.6. Adaptive Sampling
 
-Có thể thay đổi tỷ lệ theo thời gian hoặc tình trạng hệ thống, ví dụ tăng sampling khi:
+You can adjust rates over time or based on system health, for example increasing sampling when:
 
-- Vừa rollout model/prompt mới.
-- Quality guardrail giảm.
-- Error/latency tăng.
-- Một task family vừa xuất hiện.
-- Có incident đang được điều tra.
+- A new model or prompt has just rolled out.
+- Quality guardrails dip.
+- Errors or latency spike.
+- A new task family emerges.
+- An active incident is under investigation.
 
-Khi tỷ lệ thay đổi, lưu policy version và xác suất chọn thực tế của từng interaction. Không so sánh trực tiếp hai giai đoạn có sampling policy khác nhau mà không điều chỉnh.
+Whenever rates change, record the policy version and each interaction's actual selection probability. Never directly compare two periods with different sampling policies without adjusting for the difference.
 
-## 6. Kết hợp baseline và targeted sample
+## 6. Combining Baseline and Targeted Samples
 
-Một chính sách thực tế thường có ba phần:
+A practical policy usually has three parts:
 
-1. **Baseline random:** một tỷ lệ nhỏ, ổn định trên traffic đủ điều kiện.
-2. **Stratified sample:** tăng mẫu ở những nhóm có ý nghĩa sản phẩm hoặc ít traffic.
-3. **Risk/incident sample:** chọn các interaction có error, latency hoặc quality signals bất thường.
+1. **Baseline random:** a small, steady rate across eligible traffic.
+2. **Stratified sample:** higher sampling in product-critical or low-traffic groups.
+3. **Risk/incident sample:** selecting interactions with anomalous errors, latency, or quality signals.
 
 ~~~mermaid
 flowchart TD
@@ -236,94 +236,94 @@ flowchart TD
     UNION -->|No| DROP["Do not promote evidence"]
 ~~~
 
-Nếu một interaction khớp nhiều policy, cần xác định cách tính xác suất inclusion.
+If an interaction matches multiple policies, you must define how inclusion probability is calculated.
 
-Có hai cách:
+There are two approaches:
 
-- **Policy precedence:** một rule quyết định chính, các rule khác chỉ gắn reason code. Ví dụ incident rule có ưu tiên cao nhất; nếu không khớp thì áp dụng stratified rule; cuối cùng là baseline random.
-- **Independent random policies:** nếu các rule random độc lập với xác suất p1, p2, ..., xác suất được chọn ít nhất một lần là:
+- **Policy precedence:** one primary rule makes the decision, while other rules only attach reason codes. For example, incident rules take highest priority; if unmatched, apply stratified rules; finally, apply baseline random.
+- **Independent random policies:** if random rules are independent with probabilities `p1, p2, ...`, the probability of being selected at least once is:
 
 \[
 P(\text{selected}) = 1 - \prod_i (1-p_i)
 \]
 
-Ví dụ hai policy độc lập có p1 = 1% và p2 = 5%, xác suất inclusion tổng là 5,95%, không phải 6%. Công thức chỉ đúng khi các phép chọn độc lập và cùng áp dụng cho interaction đó.
+For example, two independent policies with `p1 = 1%` and `p2 = 5%` yield a combined inclusion probability of 5.95%, not 6%. This formula holds only when selections are independent and both apply to that interaction.
 
-Không cộng các tỷ lệ policy một cách tùy tiện. Ghi inclusion probability cuối cùng, selection reasons và policy version vào sample record.
+Do not arbitrarily add policy rates together. Record the final inclusion probability, selection reasons, and policy version in the sample record.
 
-## 7. Chọn tỷ lệ và kích thước mẫu
+## 7. Choosing Rates and Sample Sizes
 
-Tỷ lệ phần trăm không tự nói lên mẫu có đủ lớn hay không. 1% của một triệu request là 10.000 mẫu; 1% của 500 request chỉ khoảng 5 mẫu.
+A percentage alone does not tell you whether a sample is large enough. 1% of one million requests is 10,000 samples; 1% of 500 requests is only about 5 samples.
 
-Với mục tiêu ước lượng một tỷ lệ trong tổng thể lớn, công thức gần đúng cho cỡ mẫu ngẫu nhiên đơn giản là:
+To estimate a proportion in a large population, the approximate simple random sample size formula is:
 
 \[
 n_0 = \frac{z^2 p(1-p)}{e^2}
 \]
 
-Trong đó:
+Where:
 
-- z là quantile theo confidence level; với 95% thường dùng z ≈ 1,96.
-- p là tỷ lệ kỳ vọng; nếu chưa biết, p = 0,5 cho cỡ mẫu bảo thủ nhất.
-- e là sai số tuyệt đối mong muốn.
+- `z` is the quantile for the confidence level; for 95%, `z ≈ 1.96` is commonly used.
+- `p` is the expected proportion; if unknown, `p = 0.5` gives the most conservative sample size.
+- `e` is the desired absolute margin of error.
 
-Ví dụ 95% confidence, p = 0,5 và sai số ±5 điểm phần trăm:
+For example, 95% confidence, `p = 0.5`, and a ±5 percentage-point margin of error:
 
 \[
-n_0 \approx \frac{1,96^2 \times 0,5 \times 0,5}{0,05^2}
-\approx 384,16
+n_0 \approx \frac{1.96^2 \times 0.5 \times 0.5}{0.05^2}
+\approx 384.16
 \]
 
-Có thể làm tròn lên khoảng 385 mẫu cho ước lượng đơn giản trong điều kiện giả định của công thức. Cỡ mẫu thực tế cần điều chỉnh theo population size, non-response, clustering, nhiều strata và mục tiêu so sánh.
+You can round up to about 385 samples for a simple estimate under the formula's assumptions. Actual sample size needs adjustment for population size, non-response, clustering, multiple strata, and comparison goals.
 
-### 7.1. Cỡ mẫu cho cohort
+### 7.1. Sample Size per Cohort
 
-Nếu muốn so sánh RAG với direct chat, không chỉ tính tổng sample size. Mỗi cohort cần đủ mẫu để ước lượng riêng. Một mẫu 1.000 interactions nhưng chỉ có 12 tool calls không đủ để kết luận về chất lượng tool calling.
+If you want to compare RAG against direct chat, do not calculate only the total sample size. Each cohort needs enough samples to estimate separately. A sample of 1,000 interactions that contains only 12 tool calls is insufficient to draw conclusions about tool calling quality.
 
-Theo dõi:
+Track:
 
-- Số interaction đủ điều kiện trong mỗi cohort.
-- Số interaction được chọn.
-- Số evidence payload thực sự sẵn sàng.
-- Số evaluation job thành công.
-- Số case bị reviewer loại hoặc đánh dấu không đủ dữ liệu.
+- Eligible interactions in each cohort.
+- Selected interactions.
+- Interactions whose evidence payload is actually ready.
+- Succeeded evaluation jobs.
+- Cases rejected by reviewers or marked as having insufficient data.
 
-### 7.2. Mẫu ít không đồng nghĩa tỷ lệ bằng 0
+### 7.2. Small Samples Do Not Mean Zero Rate
 
-Nếu một stratum không có sample trong cửa sổ, dashboard cần hiển thị “không đủ dữ liệu”. Nếu không có defect trong 20 mẫu, điều đó không chứng minh defect rate bằng 0. Báo cáo tỷ lệ cùng sample count và confidence interval.
+If a stratum has zero samples in a window, the dashboard should display "insufficient data". Having zero defects in 20 samples does not prove the defect rate is 0. Report rates alongside sample counts and confidence intervals.
 
-### 7.3. Điều chỉnh theo population size
+### 7.3. Adjusting for Population Size
 
-Khi tổng số interactions hữu hạn và mẫu chiếm tỷ lệ lớn, có thể áp dụng finite population correction:
+When the total number of interactions is finite and the sample forms a large fraction, you can apply the finite population correction:
 
 \[
 n = \frac{n_0}{1 + \frac{n_0-1}{N}}
 \]
 
-Trong đó N là tổng số interactions đủ điều kiện trong population. Đây là công thức điều chỉnh cho sampling không hoàn lại trên population hữu hạn; không dùng máy móc cho dữ liệu traffic có phụ thuộc theo thời gian hoặc cohort.
+Where `N` is the total number of eligible interactions in the population. This correction applies to sampling without replacement from a finite population; do not apply it mechanically to traffic data that exhibits time or cohort dependencies.
 
-## 8. Inclusion probability và trọng số thống kê
+## 8. Inclusion Probability and Statistical Weighting
 
-Khi mỗi interaction có xác suất chọn khác nhau, phải lưu xác suất inclusion của nó.
+When interactions have different selection probabilities, you must store each interaction's inclusion probability.
 
-Ví dụ:
+Example:
 
-| Interaction | Stratum | Inclusion probability | Weight |
+| Interaction | Stratum | Inclusion Probability | Weight |
 | --- | --- | ---: | ---: |
-| A | Direct chat | 0,01 | 100 |
-| B | RAG | 0,05 | 20 |
-| C | Tool failure | 1,00 | 1 |
-| D | Language ít traffic | 0,10 | 10 |
+| A | Direct chat | 0.01 | 100 |
+| B | RAG | 0.05 | 20 |
+| C | Tool failure | 1.00 | 1 |
+| D | Low-traffic language | 0.10 | 10 |
 
-Weight cơ bản là:
+The basic weight is:
 
 \[
 w_i = \frac{1}{\pi_i}
 \]
 
-Trong đó πi là xác suất inclusion của interaction i.
+Where `πi` is the inclusion probability of interaction `i`.
 
-Nếu oversample tool failures, một lỗi tool trong sample không đại diện cho cùng tỷ trọng traffic như một direct chat sample. Khi ước lượng tỷ lệ hoặc mean trên toàn population, có thể dùng weighted ratio estimator:
+If you oversample tool failures, a tool error in the sample does not carry the same traffic weight as a direct chat sample. When estimating a proportion or mean across the entire population, you can use the weighted ratio estimator:
 
 \[
 \hat{\mu} =
@@ -331,13 +331,13 @@ Nếu oversample tool failures, một lỗi tool trong sample không đại di�
 {\sum_{i \in sample} w_i}
 \]
 
-Với y_i là outcome cần ước lượng, ví dụ evaluator pass = 1, fail = 0. Phải bảo đảm xác suất inclusion đã được tính đúng và mọi interaction trong population mục tiêu có xác suất được chọn khác 0.
+With `y_i` as the outcome to estimate, such as evaluator pass = 1, fail = 0. Ensure inclusion probabilities are computed accurately and every interaction in the target population has a non-zero probability of selection.
 
-Nếu chỉ báo cáo kết quả của từng stratum riêng, có thể trình bày tỷ lệ quan sát trong stratum cùng sample count; khi tổng hợp toàn traffic, cần dùng trọng số theo thiết kế mẫu và population shares.
+When reporting results for each stratum individually, you can show the observed proportion within the stratum alongside its sample count; when aggregating across all traffic, apply weights matching the sampling design and population shares.
 
-## 9. Ghi lại sample decision
+## 9. Recording the Sample Decision
 
-Một sample record nên giải thích được vì sao interaction được chọn:
+A sample record should explain why an interaction was selected:
 
 ~~~json
 {
@@ -359,30 +359,30 @@ Một sample record nên giải thích được vì sao interaction được ch�
 }
 ~~~
 
-Các ID và số liệu chỉ là ví dụ. inclusionProbability và samplingWeight trong ví dụ cần được tính từ policy thật, không hardcode. Lưu thêm seed/key version hoặc deterministic bucket reference nếu selection dùng hash. Không lưu secret salt trực tiếp trong sample record.
+IDs and numbers are examples only. `inclusionProbability` and `samplingWeight` in real usage must be calculated from the active policy, not hardcoded. Also store the seed/key version or deterministic bucket reference if selection uses hashing. Never store the secret salt directly in the sample record.
 
-Các trường nên có:
+Recommended fields:
 
-- Sample ID và interaction reference.
+- Sample ID and interaction reference.
 - Sampling unit.
 - Policy version.
-- Selected flag và selection reason.
-- Stratum và cohort.
-- Inclusion probability và sampling weight.
-- Timestamp quyết định.
-- Evidence reference và evidence status.
-- Evaluator status sau khi chạy.
+- Selected flag and selection reason.
+- Stratum and cohort.
+- Inclusion probability and sampling weight.
+- Decision timestamp.
+- Evidence reference and evidence status.
+- Evaluator status after execution.
 
-## 10. Lấy mẫu ổn định bằng hash của interactionId
+## 10. Stable Sampling Using a Hash of `interactionId`
 
-Với baseline random, một cách thực hiện ổn định là hash một interactionId do server tạo cùng secret salt thành bucket từ 0 đến 9.999. Nếu tỷ lệ chọn là 2%, chọn bucket nhỏ hơn 200.
+For baseline random sampling, a stable implementation hashes a server-generated `interactionId` with a secret salt into a bucket from 0 to 9,999. If the selection rate is 2%, select buckets below 200.
 
-Lợi ích:
+Benefits:
 
-- Retry hoặc duplicate event của cùng interaction không làm thay đổi quyết định.
-- Có thể tái hiện sample decision khi còn policy/key version.
-- Không cần giữ random generator state giữa các application instances.
-- Các worker có thể quyết định giống nhau nếu cùng thuật toán và key version.
+- Retries or duplicate events for the same interaction do not alter the decision.
+- Sample decisions are reproducible as long as the policy/key version is retained.
+- No need to share random generator state across application instances.
+- Workers can make identical decisions given the same algorithm and key version.
 
 Pseudocode:
 
@@ -398,13 +398,13 @@ SampleDecision decision = new SampleDecision(
         "BASELINE_RANDOM");
 ~~~
 
-Đây là pseudocode; hàm HMAC cần dùng secret key được quản lý bởi secret manager. Không dùng raw user ID, email hoặc prompt làm sampling key. Không ghi secret key vào logs. Khi rotate key, lưu key version và tránh vô tình đổi sample decision của interaction đã xử lý.
+This is pseudocode; the HMAC function must use a secret key managed by a secret manager. Do not use raw user IDs, emails, or prompts as the sampling key. Never write the secret key to logs. When rotating keys, record the key version and avoid accidentally changing sample decisions for already-processed interactions.
 
-Nếu dùng cùng bucket cho nhiều policy, hãy định nghĩa rõ cách kết hợp. Ví dụ một hash bucket có thể tạo sample lồng nhau: mọi interaction được chọn ở 1% cũng nằm trong nhóm 5%. Khi đó xác suất union không phải tổng xác suất độc lập; hãy tính theo rule thực tế.
+If you reuse the same bucket across multiple policies, clearly define how they combine. For instance, a single hash bucket can produce nested samples: every interaction selected at 1% is also in the 5% group. In that case, the union probability is not the sum of independent probabilities; compute it according to the actual rule.
 
-## 11. Tạo interaction envelope và evidence snapshot
+## 11. Creating the Interaction Envelope and Evidence Snapshot
 
-Một interaction envelope nhẹ có thể được ghi cho mọi request:
+A lightweight interaction envelope can be recorded for every request:
 
 ~~~json
 {
@@ -421,48 +421,48 @@ Một interaction envelope nhẹ có thể được ghi cho mọi request:
 }
 ~~~
 
-Envelope chứa metadata cần thiết để phân tầng và nối dữ liệu. Nó không nhất thiết chứa prompt, completion hoặc raw context.
+The envelope contains the metadata needed for stratification and linking records. It does not necessarily contain prompts, completions, or raw context.
 
-Khi interaction được chọn, evidence snapshot có thể gồm:
+When an interaction is selected, the evidence snapshot can include:
 
-| Thành phần | Nội dung |
+| Component | Contents |
 | --- | --- |
-| User input | Input đã redaction hoặc secure reference |
-| Assistant output | Response đã redaction hoặc secure reference |
-| Retrieval evidence | Document/chunk IDs, versions, rank, scores |
-| Tool execution | Tool name/version, status, duration và sanitized result reference |
+| User input | Redacted input or secure reference |
+| Assistant output | Redacted response or secure reference |
+| Retrieval evidence | Document/chunk IDs, versions, ranks, scores |
+| Tool execution | Tool name/version, status, duration, and sanitized result reference |
 | Model context | Provider, requested/reported model, generation parameters |
-| Pipeline context | Prompt, retriever, index, reranker, advisor và tool schema versions |
-| Runtime | Latency, TTFT, usage status, token counts và error category |
-| Trace | Trace reference, không phải raw trace payload |
+| Pipeline context | Prompt, retriever, index, reranker, advisor, and tool schema versions |
+| Runtime | Latency, TTFT, usage status, token counts, and error category |
+| Trace | Trace reference, not the raw trace payload |
 
-### 11.1. Giữ snapshot đúng thời điểm
+### 11.1. Preserve Point-in-Time Snapshots
 
-Không truy vấn lại vector store hiện tại để thay thế context cũ. Corpus hoặc index có thể đã được cập nhật sau khi interaction hoàn tất. Lưu document version, chunk ID và content hash để biết đúng evidence đã được dùng.
+Do not re-query the current vector store to replace old context. The corpus or index may have been updated after the interaction completed. Store document versions, chunk IDs, and content hashes to know the exact evidence used.
 
-Tương tự, không lấy prompt template hiện tại rồi gắn vào interaction cũ. Lưu prompt version hoặc immutable configuration reference.
+Similarly, do not take the current prompt template and attach it to an old interaction. Store the prompt version or an immutable configuration reference.
 
-### 11.2. Evidence không phải log vô thời hạn
+### 11.2. Evidence Is Not Indefinite Logging
 
-Nếu cần lưu raw content để evaluator đọc, lưu ở evidence store riêng có mã hóa, access control, audit và TTL. Sample store chỉ nên giữ reference và metadata. Khi evidence hết retention, sample record có thể chuyển sang trạng thái EXPIRED và không chạy lại được; không tái tạo dữ liệu bằng context hiện tại.
+If raw content must be saved for evaluators to read, store it in a dedicated evidence store with encryption, access control, auditing, and a TTL. The sample store should hold only references and metadata. Once evidence exceeds its retention period, the sample record can transition to `EXPIRED` and can no longer be rerun; never reconstruct data from current configuration.
 
-## 12. Chạy evaluator sau khi response hoàn tất
+## 12. Running Evaluators After the Response Completes
 
-Evaluation job nên chạy bất đồng bộ. User request không cần chờ model judge hoặc fact-checking job kết thúc.
+Evaluation jobs should run asynchronously. User requests should not wait for a judge model or fact-checking job to finish.
 
-Một flow:
+A typical flow:
 
-1. Ứng dụng hoàn tất response cho người dùng.
-2. Interaction snapshot được đánh dấu COMPLETED.
-3. Sampling policy xác nhận interaction được chọn.
-4. Outbox event được publish vào queue.
-5. Evaluation worker tải evidence theo quyền được cấp.
-6. Worker chạy evaluator và lưu result.
-7. Case cần xem xét được đưa vào review queue hoặc dataset pipeline.
+1. The application finishes returning the response to the user.
+2. The interaction snapshot is marked `COMPLETED`.
+3. The sampling policy confirms the interaction is selected.
+4. An outbox event is published to a queue.
+5. An evaluation worker loads the evidence under granted permissions.
+6. The worker runs the evaluator and saves the result.
+7. Cases needing attention are sent to the review queue or dataset pipeline.
 
-Spring AI cung cấp interface Evaluator với EvaluationRequest chứa user text, context data và response content. RelevancyEvaluator kiểm tra câu trả lời có liên quan đến câu hỏi và context hay không; FactCheckingEvaluator đánh giá claim có được hỗ trợ bởi context hay không. Chọn evaluator phù hợp với loại interaction; không chạy fact checking nếu không có evidence đáng tin cậy.
+Spring AI provides the `Evaluator` interface with `EvaluationRequest` containing user text, context data, and response content. `RelevancyEvaluator` checks whether the response is relevant to the question and context; `FactCheckingEvaluator` evaluates whether claims are supported by the context. Choose evaluators matching the interaction type; do not run fact checking without reliable evidence.
 
-### 12.1. Ví dụ gọi evaluator
+### 12.1. Example Evaluator Invocation
 
 ~~~java
 EvaluationRequest request = new EvaluationRequest(
@@ -473,59 +473,59 @@ EvaluationRequest request = new EvaluationRequest(
 EvaluationResponse response = evaluator.evaluate(request);
 ~~~
 
-Đây là ví dụ khái niệm; evaluator cụ thể và cách tạo request phụ thuộc phiên bản Spring AI. RelevancyEvaluator và FactCheckingEvaluator có thể dùng một model khác với model tạo câu trả lời. Lưu evaluator model, evaluator version, prompt/rubric version và timestamp để kết quả có thể giải thích.
+This is a conceptual example; specific evaluators and request construction depend on the Spring AI version. `RelevancyEvaluator` and `FactCheckingEvaluator` can use a different model from the one that generated the response. Record the evaluator model, evaluator version, prompt/rubric version, and timestamp so results remain explainable.
 
-### 12.2. Tách evaluator khỏi model generation
+### 12.2. Separate Evaluators from Model Generation
 
-Evaluator là một model operation hoặc tác vụ đánh giá riêng. Nó có token usage, latency và failure rate riêng. Không cộng chi phí evaluator vào chi phí generation mà không phân loại role.
+An evaluator is a distinct model operation or evaluation task. It has its own token usage, latency, and failure rate. Do not lump evaluator costs into generation costs without distinguishing roles.
 
-Nếu evaluator dùng cùng provider hoặc model với generation, tránh để dashboard gộp cả hai thành một metric “model latency” duy nhất. Gắn role hoặc operation type có cardinality thấp như GENERATION, EMBEDDING, JUDGE và FACT_CHECK.
+If the evaluator uses the same provider or model as generation, prevent dashboards from merging both into a single "model latency" metric. Tag low-cardinality roles or operation types such as `GENERATION`, `EMBEDDING`, `JUDGE`, and `FACT_CHECK`.
 
-### 12.3. Không xem LLM judge là ground truth
+### 12.3. Do Not Treat an LLM Judge as Ground Truth
 
-LLM judge có thể sai, thiên lệch theo văn phong hoặc ưu tiên câu trả lời dài. Dùng rubric rõ ràng, calibration trên tập human-reviewed và kiểm tra agreement giữa evaluator với reviewer.
+An LLM judge can make mistakes, exhibit stylistic bias, or favor longer answers. Use clear rubrics, calibrate on a human-reviewed set, and measure agreement between evaluators and human reviewers.
 
-Giữ các trường riêng:
+Keep fields separate:
 
-- evaluator score/verdict.
-- evaluator model và version.
-- rubric version.
-- human review verdict.
-- evidence reference.
-- disagreement status.
+- Evaluator score/verdict.
+- Evaluator model and version.
+- Rubric version.
+- Human review verdict.
+- Evidence reference.
+- Disagreement status.
 
-Nếu evaluator không đủ context, kết quả nên là INCONCLUSIVE hoặc INSUFFICIENT_EVIDENCE, không ép thành PASS/FAIL.
+If the evaluator lacks sufficient context, the result should be `INCONCLUSIVE` or `INSUFFICIENT_EVIDENCE`, rather than forcing `PASS`/`FAIL`.
 
-## 13. Queue, retry và chi phí evaluation
+## 13. Queues, Retries, and Evaluation Cost
 
-Post-response evaluation có thể tạo backlog khi traffic tăng hoặc provider judge chậm. Queue cần có:
+Post-response evaluation can build up a backlog when traffic spikes or the judge provider slows down. The queue needs:
 
-- Bounded concurrency theo provider/model.
-- Rate limit và token/cost budget.
-- Timeout riêng cho evaluation.
-- Retry có exponential backoff và jitter.
-- Idempotency key theo sampleId + evaluatorVersion.
-- Dead-letter queue cho job lỗi không thể retry.
-- Queue age và oldest job age metrics.
-- Circuit breaker khi evaluator provider bị lỗi.
-- Chính sách ưu tiên cho incident sample và baseline sample.
+- Bounded concurrency per provider/model.
+- Rate limits and token/cost budgets.
+- Dedicated timeouts for evaluation.
+- Retries with exponential backoff and jitter.
+- Idempotency key based on `sampleId + evaluatorVersion`.
+- A dead-letter queue for jobs that fail permanently.
+- Queue age and oldest-job-age metrics.
+- Circuit breakers when the evaluator provider fails.
+- Priority policies for incident samples and baseline samples.
 
-Không retry vô hạn. Một evaluator job lỗi không nên làm request người dùng thất bại hoặc chặn response đã trả.
+Do not retry indefinitely. A failing evaluation job must never fail a user request or block a response that has already been sent.
 
-### 13.1. Ưu tiên job
+### 13.1. Job Prioritization
 
-Một chính sách ưu tiên có thể là:
+A sample priority policy might be:
 
-1. Incident/security/critical error sample.
-2. Regression candidate sau rollout.
-3. Baseline random sample.
-4. Routine backfill hoặc replay.
+1. Incident/security/critical error samples.
+2. Regression candidates after a rollout.
+3. Baseline random samples.
+4. Routine backfills or replays.
 
-Ưu tiên chỉ ảnh hưởng thứ tự xử lý, không được làm thay đổi sample probability đã ghi. Nếu job bị bỏ vì vượt cost budget, ghi rõ SKIPPED_BUDGET thay vì xóa sample record.
+Priority affects only processing order and must never alter the recorded sample probability. If a job is skipped due to exceeding the cost budget, explicitly record `SKIPPED_BUDGET` rather than deleting the sample record.
 
-### 13.2. Ước lượng chi phí
+### 13.2. Cost Estimation
 
-Chi phí evaluation gần đúng:
+Approximate evaluation cost:
 
 \[
 C_{eval} =
@@ -533,87 +533,87 @@ N_{jobs} \times
 (C_{judge\ input} + C_{judge\ output} + C_{retrieval})
 \]
 
-Công thức chỉ mang tính khái niệm; cần dùng bảng giá hoặc cost model tương ứng provider, cộng chi phí storage và vận hành nếu cần.
+This formula is conceptual; use the pricing table or cost model for the corresponding provider, plus storage and operational costs where applicable.
 
-Theo dõi riêng:
+Track separately:
 
-- Số interaction được chọn.
-- Số evaluation jobs đã chạy.
+- Selected interactions.
+- Executed evaluation jobs.
 - Judge input/output tokens.
-- Cost estimate theo evaluator model.
-- Retry count và failed jobs.
-- Evidence storage bytes và retention.
+- Estimated cost per evaluator model.
+- Retry counts and failed jobs.
+- Evidence storage bytes and retention.
 
-## 14. Tránh sampling bias
+## 14. Avoiding Sampling Bias
 
-Một mẫu có thể sai lệch nếu selection policy chỉ chọn những trường hợp dễ phát hiện hoặc dễ lưu.
+A sample becomes skewed if the selection policy favors cases that are easy to detect or cheap to store.
 
-Các nguyên tắc:
+Key principles:
 
-- Luôn giữ baseline random sample ổn định.
-- Không chỉ lấy các interaction có feedback negative.
-- Không chỉ lấy trace có error; cần cả successful interactions.
-- Không bỏ qua language hoặc task family có traffic thấp.
-- Ghi inclusion probability cho mỗi sample.
-- Theo dõi evidence availability; nếu một stratum thường thiếu evidence, kết quả đánh giá trên stratum đó sẽ bị lệch.
-- Giữ non-selected count để biết sample coverage.
-- Khi policy thay đổi, version hóa và phân tích từng giai đoạn riêng.
+- Always keep a stable baseline random sample.
+- Do not sample only interactions with negative feedback.
+- Do not sample only traces with errors; include successful interactions too.
+- Do not skip low-traffic languages or task families.
+- Record the inclusion probability for every sample.
+- Monitor evidence availability; if one stratum frequently lacks evidence, evaluation results for that stratum will be biased.
+- Keep non-selected counts to know sample coverage.
+- Whenever the policy changes, version it and analyze each period separately.
 
-### 14.1. User feedback không phải random sample
+### 14.1. User Feedback Is Not a Random Sample
 
-Người dùng tự nguyện đánh giá thường có trải nghiệm rất tốt hoặc rất xấu. Đây là self-selection bias. Giữ feedback samples riêng với production random sample; có thể hợp nhất để điều tra, nhưng không gộp chúng như thể có cùng xác suất inclusion.
+Users who voluntarily submit ratings tend to have had either very good or very bad experiences. This is self-selection bias. Keep feedback samples separate from the production random sample; you may combine them for investigation, but never pool them as if they shared the same inclusion probability.
 
-### 14.2. Không loại lỗi chỉ vì không có response
+### 14.2. Do Not Exclude Failures Just Because There Is No Response
 
-Nếu chỉ lấy mẫu các interaction thành công, hệ thống sẽ bỏ qua timeout, provider error, stream cancellation và tool failure. Các outcome này vẫn là những case production cần điều tra.
+If you only sample successful interactions, the system will miss timeouts, provider errors, stream cancellations, and tool failures. Those outcomes are still production cases worth investigating.
 
-Với request không có response content, evaluator relevance/fact checking có thể không chạy được. Nhưng vẫn có thể tạo operational evaluation case về availability, error category và latency. Ghi evaluation type riêng.
+For requests with no response content, relevance or fact-checking evaluators may not be runnable. However, you can still create an operational evaluation case capturing availability, error category, and latency. Record the evaluation type separately.
 
-## 15. Đo chất lượng theo cohort và phiên bản
+## 15. Measuring Quality by Cohort and Version
 
-Khi đã có sample, phân tích theo các chiều có ý nghĩa:
+Once samples are collected, slice them along meaningful dimensions:
 
 - Prompt version.
-- Model/provider và model revision.
+- Model/provider and model revision.
 - Retriever/index/reranker version.
-- Task family và language.
+- Task family and language.
 - Direct chat, RAG, tool calling.
 - Successful, timeout, error, cancelled.
 - Sampling policy version.
 - Evaluator/rubric version.
 
-Không gộp các cohort có distribution khác nhau rồi kết luận model mới tốt hơn. Ví dụ model A nhận phần lớn direct chat đơn giản, model B nhận nhiều RAG và tool tasks; điểm trung bình có thể phản ánh khác biệt task mix thay vì model quality.
+Do not merge cohorts with different distributions and conclude that a new model is better. For instance, if model A receives mostly simple direct chat while model B handles heavy RAG and tool tasks, overall averages may reflect task mix differences rather than model quality.
 
-Khi so sánh candidate versions:
+When comparing candidate versions:
 
-1. Dùng cùng dataset replay để kiểm tra regression trong điều kiện kiểm soát.
-2. Dùng production sample để xác nhận hành vi trên traffic thực.
-3. Giữ cùng evaluator/rubric version hoặc hiệu chỉnh khi thay đổi.
-4. So sánh theo cohort trước khi xem aggregate.
-5. Báo sample count và uncertainty cùng score.
-6. Theo dõi latency, token usage và cost song song với quality.
+1. Use the same dataset replay to test for regressions under controlled conditions.
+2. Use production sampling to confirm behavior on live traffic.
+3. Keep the same evaluator/rubric version or calibrate when it changes.
+4. Compare cohort-by-cohort before looking at aggregates.
+5. Report sample count and uncertainty alongside scores.
+6. Monitor latency, token usage, and cost alongside quality.
 
-## 16. Metrics cho sampling và evaluation pipeline
+## 16. Metrics for Sampling and the Evaluation Pipeline
 
-Các metric sau là ví dụ do ứng dụng tự định nghĩa, không phải tên metric mặc định Spring AI:
+The following metrics are application-defined examples, not default Spring AI metric names:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai_eval_sampling_candidates_total | Số interactions đủ điều kiện |
-| ai_eval_sampling_decisions_total | Số quyết định theo policy và outcome |
-| ai_eval_samples_selected_total | Số interactions được chọn |
-| ai_eval_evidence_promoted_total | Số evidence snapshots được promote |
-| ai_eval_evidence_expired_total | Số evidence hết TTL hoặc bị xóa |
-| ai_eval_jobs_total | Số evaluation jobs theo status |
-| ai_eval_job_duration_seconds | Thời gian xử lý evaluation |
-| ai_eval_queue_oldest_age_seconds | Tuổi của job lâu nhất trong queue |
-| ai_eval_tokens_total | Token usage của evaluator |
-| ai_eval_cost_estimated_total | Chi phí evaluator ước lượng |
-| ai_eval_outcomes_total | Kết quả PASS/FAIL/INCONCLUSIVE theo dimension |
+| ai_eval_sampling_candidates_total | Number of eligible interactions |
+| ai_eval_sampling_decisions_total | Number of decisions by policy and outcome |
+| ai_eval_samples_selected_total | Number of selected interactions |
+| ai_eval_evidence_promoted_total | Number of promoted evidence snapshots |
+| ai_eval_evidence_expired_total | Number of expired or deleted evidence records |
+| ai_eval_jobs_total | Number of evaluation jobs by status |
+| ai_eval_job_duration_seconds | Evaluation processing duration |
+| ai_eval_queue_oldest_age_seconds | Age of the oldest job in the queue |
+| ai_eval_tokens_total | Evaluator token usage |
+| ai_eval_cost_estimated_total | Estimated evaluator cost |
+| ai_eval_outcomes_total | `PASS`/`FAIL`/`INCONCLUSIVE` outcomes by dimension |
 
-Dùng labels có cardinality hữu hạn như provider, task_family, policy, sample_reason, evaluator_version và status. Không dùng interactionId, traceId, user ID, prompt, response hoặc document ID làm metric labels.
+Use bounded-cardinality labels such as `provider`, `task_family`, `policy`, `sample_reason`, `evaluator_version`, and `status`. Never use `interactionId`, `traceId`, user ID, prompt, response, or document ID as metric labels.
 
-### 16.1. Tỷ lệ được chọn trên eligible interactions
+### 16.1. Selection Rate Over Eligible Interactions
 
 ~~~promql
 sum(rate(ai_eval_sampling_decisions_total{decision="SELECTED"}[1h]))
@@ -623,17 +623,17 @@ sum(rate(ai_eval_sampling_decisions_total{
 }[1h]))
 ~~~
 
-Đây là tỷ lệ sample trên các interactions đã đủ điều kiện, không phải tỷ lệ trên toàn bộ HTTP requests nếu nhiều HTTP requests không tạo interaction.
+This is the sample rate over eligible interactions, not the rate over all HTTP requests if many HTTP requests do not create an interaction.
 
-### 16.2. Evaluation queue backlog
+### 16.2. Evaluation Queue Backlog
 
 ~~~promql
 max(ai_eval_queue_oldest_age_seconds)
 ~~~
 
-Nếu queue age tăng liên tục, evaluator đang xử lý chậm hơn tốc độ job đến hoặc worker/provider bị giới hạn. Cần theo dõi cả queue depth, worker concurrency và failed jobs.
+If queue age grows continuously, evaluators are processing slower than jobs arrive or the worker/provider is throttled. Monitor queue depth, worker concurrency, and failed jobs together.
 
-### 16.3. Tỷ lệ evaluation job thành công
+### 16.3. Evaluation Job Success Rate
 
 ~~~promql
 sum(rate(ai_eval_jobs_total{status="SUCCEEDED"}[1h]))
@@ -641,9 +641,9 @@ sum(rate(ai_eval_jobs_total{status="SUCCEEDED"}[1h]))
 sum(rate(ai_eval_jobs_total[1h]))
 ~~~
 
-Không tính SKIPPED_BUDGET hoặc INCONCLUSIVE như evaluator failure nếu định nghĩa vận hành tách riêng các trạng thái đó.
+Do not count `SKIPPED_BUDGET` or `INCONCLUSIVE` as evaluator failures if your operational definitions separate those states.
 
-### 16.4. Theo dõi sample theo stratum
+### 16.4. Tracking Samples by Stratum
 
 ~~~promql
 sum by (task_family, sample_reason) (
@@ -651,140 +651,140 @@ sum by (task_family, sample_reason) (
 )
 ~~~
 
-Query này cho biết mẫu đến từ nhóm nào. So sánh với eligible traffic theo cùng dimensions để phát hiện stratum bị under-sampled hoặc policy đang chọn quá nhiều.
+This query shows which groups samples come from. Compare against eligible traffic along the same dimensions to spot under-sampled strata or overly aggressive policies.
 
-## 17. Dashboard và cảnh báo
+## 17. Dashboards and Alerts
 
-Một dashboard nên có bốn nhóm:
+A dashboard should have four panels:
 
-| Nhóm | Nội dung |
+| Panel | Contents |
 | --- | --- |
-| Sampling coverage | Eligible, selected, inclusion rate, sample count theo stratum |
-| Evaluation pipeline | Queue depth, oldest age, job duration, retry, DLQ |
-| Quality | Relevance, fact-check, tool correctness, INCONCLUSIVE rate |
+| Sampling coverage | Eligible, selected, inclusion rate, sample count by stratum |
+| Evaluation pipeline | Queue depth, oldest age, job duration, retries, DLQ |
+| Quality | Relevance, fact-check, tool correctness, `INCONCLUSIVE` rate |
 | Cost and operations | Judge tokens/cost, generation latency, tool failures, evidence storage |
 
-Cảnh báo khi:
+Alert when:
 
-- Sampling decision rate khác xa policy dự kiến.
-- Một stratum quan trọng không có mẫu trong nhiều cửa sổ.
-- Evidence promotion thất bại hoặc evidence hết TTL trước khi worker đọc.
-- Queue age vượt SLA.
-- Evaluator error rate tăng hoặc provider rate limit.
-- Judge token usage/cost vượt budget.
-- Quality score giảm sau model/prompt/retriever rollout.
-- Tỷ lệ INCONCLUSIVE tăng vì context hoặc evidence thiếu.
+- The sampling decision rate diverges significantly from the expected policy rate.
+- An important stratum receives zero samples over multiple windows.
+- Evidence promotion fails or evidence expires before workers read it.
+- Queue age exceeds the SLA.
+- Evaluator error rate rises or provider rate limits trigger.
+- Judge token usage/cost exceeds budget.
+- Quality scores drop after a model/prompt/retriever rollout.
+- The `INCONCLUSIVE` rate rises due to missing context or evidence.
 
-Không cảnh báo chỉ dựa trên một sample nhỏ. Dùng minimum sample count, cửa sổ thời gian và baseline trước khi tạo incident.
+Do not alert on a tiny sample alone. Require a minimum sample count, time window, and baseline before creating an incident.
 
-## 18. Bảo vệ dữ liệu và quyền truy cập
+## 18. Data Protection and Access Control
 
-Production sampling không phải lý do để sao chép toàn bộ traffic vào kho phân tích.
+Production sampling is no excuse to copy all traffic into an analytics warehouse.
 
-- Chỉ thu thập payload cần cho evaluator và mục đích đã xác định.
-- Redact PII, secrets, credentials và dữ liệu tenant khác trước khi promote.
-- Mã hóa evidence store và truyền dữ liệu qua kênh bảo mật.
-- Phân quyền riêng cho evaluator workers và reviewer UI.
-- Audit việc đọc, tải xuống và export evidence.
-- Đặt TTL cho staging và retention cho sampled evidence.
-- Tách raw content khỏi metrics và trace attributes.
-- Không bật prompt/completion logging toàn cục chỉ để tạo evaluation dataset.
-- Không đưa raw prompt, response, document text hoặc tool arguments vào baggage hay metric labels.
-- Xóa hoặc ẩn danh evidence theo chính sách dữ liệu; giữ metadata aggregate chỉ khi còn mục đích hợp lệ.
+- Collect only the payload needed by evaluators and defined purposes.
+- Redact PII, secrets, credentials, and cross-tenant data before promoting.
+- Encrypt the evidence store and transmit data over secure channels.
+- Separate permissions for evaluator workers and the reviewer UI.
+- Audit reads, downloads, and exports of evidence.
+- Set TTLs for staging and retention limits for sampled evidence.
+- Keep raw content out of metrics and trace attributes.
+- Never enable global prompt/completion logging solely to build evaluation datasets.
+- Never place raw prompts, responses, document text, or tool arguments into baggage or metric labels.
+- Delete or anonymize evidence per data policy; retain aggregate metadata only while a valid purpose remains.
 
-Spring AI không export prompt/completion mặc định vì chúng có thể lớn và nhạy cảm. Tool arguments/results cũng không export mặc định trong observations. Hãy giữ các mặc định bảo vệ này và dùng evidence pipeline có kiểm soát khi cần đánh giá nội dung.
+Spring AI does not export prompts/completions by default because they can be large and sensitive. Tool arguments/results are also not exported in observations by default. Keep these protective defaults and use a controlled evidence pipeline whenever content evaluation is needed.
 
-## 19. Quy trình triển khai end-to-end
+## 19. End-to-End Implementation Workflow
 
-1. Xác định mục tiêu: ước lượng chất lượng chung, tìm lỗi hiếm, so sánh cohort hay điều tra incident.
-2. Chọn sampling unit là interaction hoặc assistant turn.
-3. Tạo interactionId và metadata envelope ở đầu request.
-4. Xác định baseline random rate và các strata cần theo dõi.
-5. Định nghĩa risk rules và quota cho error/latency/tool failures.
-6. Tính inclusion probability cho từng policy combination.
-7. Lưu sampling policy version, selection reason và weight.
-8. Chọn thời điểm giữ evidence: preselect, secure staging TTL hoặc reference tới evidence store.
-9. Sau khi response hoàn tất, promote evidence của sample đã chọn.
-10. Publish evaluation job qua transactional outbox hoặc cơ chế reliable event.
-11. Chạy Evaluator/RelevancyEvaluator/FactCheckingEvaluator bất đồng bộ.
-12. Lưu evaluator/rubric version, model, scores, verdict và usage.
-13. Đưa trường hợp lỗi hoặc không chắc chắn vào human review.
-14. Tạo evaluation cases có provenance từ defects đã xác nhận.
-15. Theo dõi sample coverage, queue, cost và quality theo cohort.
-16. Version hóa policy và so sánh kết quả trước/sau khi thay đổi.
+1. Define the objective: estimate overall quality, find rare bugs, compare cohorts, or investigate incidents.
+2. Choose interaction or assistant turn as the sampling unit.
+3. Generate `interactionId` and a metadata envelope at the start of each request.
+4. Set the baseline random rate and the strata to monitor.
+5. Define risk rules and quotas for errors, latency, and tool failures.
+6. Compute inclusion probabilities for each policy combination.
+7. Store the sampling policy version, selection reason, and weight.
+8. Choose when to retain evidence: pre-selection, secure staging TTL, or reference to an evidence store.
+9. After the response finishes, promote the evidence of selected samples.
+10. Publish evaluation jobs via a transactional outbox or reliable event mechanism.
+11. Run `Evaluator`/`RelevancyEvaluator`/`FactCheckingEvaluator` asynchronously.
+12. Record evaluator/rubric version, model, scores, verdict, and usage.
+13. Route failing or uncertain cases to human review.
+14. Create evaluation cases with provenance from confirmed defects.
+15. Monitor sample coverage, queues, cost, and quality by cohort.
+16. Version policies and compare results before and after changes.
 
-## 20. Checklist kiểm thử production
+## 20. Production Testing Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| Baseline random với cùng interactionId được retry | Sample decision không đổi theo cùng policy/key version |
-| Interaction có nhiều model calls | Chỉ tạo một sample record theo sampling unit đã chọn |
-| RAG interaction được chọn | Snapshot giữ document/chunk version và retrieval scores |
-| Tool loop có nhiều tool calls | Toàn bộ execution summary liên quan cùng interaction được nối |
-| HTTP/model error | Risk sample được chọn theo policy/quota |
-| Interaction không có response | Có operational case; không giả vờ chạy relevance evaluator |
-| Hai policy cùng chọn một interaction | Inclusion probability được tính đúng, không cộng tỷ lệ tùy tiện |
-| Stratum ít traffic | Dashboard thể hiện sample count và thiếu dữ liệu |
-| Evidence payload bị thiếu | Job chuyển INCONCLUSIVE/INSUFFICIENT_EVIDENCE |
-| Worker nhận duplicate event | Idempotency không chạy evaluator hai lần ngoài chủ đích |
-| Evaluator provider timeout | Retry có giới hạn, DLQ và không ảnh hưởng user response |
-| Queue vượt budget | Job có status SKIPPED_BUDGET và sample record vẫn còn |
-| Trace sampling loại trace | Evaluation evidence vẫn có thể được đánh giá |
-| Trace tail sampling giữ error trace | Không nhầm trace retention với evaluation sample selection |
-| Sampling policy thay đổi | Policy version và inclusion probability mới được lưu |
-| Evidence hết TTL | Job báo EXPIRED, không lấy context hiện tại thay thế |
-| Privacy review | PII/secrets được redaction và access được audit |
+| Baseline random with retried `interactionId` | Sample decision stays identical under the same policy/key version |
+| Interaction with multiple model calls | Only one sample record created per chosen sampling unit |
+| RAG interaction selected | Snapshot preserves document/chunk versions and retrieval scores |
+| Tool loop with multiple tool calls | All related execution summaries linked to the same interaction |
+| HTTP/model error | Risk sample selected per policy/quota |
+| Interaction without response | Operational case created; relevance evaluator is not faked |
+| Two policies select the same interaction | Inclusion probability calculated properly, not arbitrarily summed |
+| Low-traffic stratum | Dashboard displays sample count and insufficient data |
+| Evidence payload missing | Job transitions to `INCONCLUSIVE`/`INSUFFICIENT_EVIDENCE` |
+| Worker receives duplicate event | Idempotency prevents unintended double evaluation |
+| Evaluator provider timeout | Bounded retries, DLQ, and no impact on user response |
+| Queue exceeds budget | Job marked `SKIPPED_BUDGET` and sample record remains |
+| Trace sampling drops the trace | Evaluation evidence can still be evaluated |
+| Trace tail sampling keeps an error trace | Trace retention is not confused with evaluation sample selection |
+| Sampling policy changes | New policy version and inclusion probability recorded |
+| Evidence TTL expires | Job reports `EXPIRED` without substituting current context |
+| Privacy review | PII/secrets redacted and access audited |
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1. Baseline random sample
+### Exercise 1. Baseline Random Sampling
 
-Tạo policy chọn 1% assistant turns bằng hash ổn định của interactionId. Ghi policy version, inclusion probability và sample reason. Gửi duplicate event để xác minh cùng interaction không bị chọn hai lần.
+Create a policy selecting 1% of assistant turns using a stable hash of `interactionId`. Record the policy version, inclusion probability, and sample reason. Send duplicate events to verify the same interaction is not selected twice.
 
-### Bài 2. Stratified RAG và tool calling
+### Exercise 2. Stratified RAG and Tool Calling
 
-Chia traffic thành direct chat, RAG và tool calling. Dùng tỷ lệ khác nhau cho từng stratum. Tính inclusion probability và weight; so sánh raw mean với weighted mean.
+Split traffic into direct chat, RAG, and tool calling. Use different rates for each stratum. Compute inclusion probabilities and weights; compare raw means against weighted means.
 
-### Bài 3. Risk-based sample
+### Exercise 3. Risk-Based Sampling
 
-Chọn interaction có timeout, tool failure hoặc latency vượt ngưỡng. Đảm bảo baseline random sample vẫn tồn tại để ước lượng chất lượng chung. Kiểm tra quota khi error spike xảy ra.
+Select interactions with timeouts, tool failures, or latency above threshold. Ensure the baseline random sample remains active to estimate overall quality. Verify quotas during an error spike.
 
-### Bài 4. Hậu kiểm bằng RelevancyEvaluator
+### Exercise 4. Post-Response Evaluation with `RelevancyEvaluator`
 
-Sau khi response hoàn tất, đưa user input, response và retrieved context vào evaluator worker. Lưu evaluator model/version và verdict. So sánh với một tập human-reviewed cases.
+After a response completes, feed user input, response, and retrieved context into an evaluator worker. Record evaluator model/version and verdict. Compare against a human-reviewed set.
 
-### Bài 5. Tail sampling cho traces
+### Exercise 5. Tail Sampling for Traces
 
-Cấu hình OpenTelemetry Collector tail sampling để giữ trace có error hoặc latency cao. Route spans theo trace ID về cùng collector. Kiểm tra decision wait, memory limit và late spans; so sánh trace sample với evaluation sample.
+Configure OpenTelemetry Collector tail sampling to retain traces with errors or high latency. Route spans by trace ID to the same collector. Check decision wait, memory limits, and late spans; compare the trace sample with the evaluation sample.
 
-### Bài 6. Kiểm tra sampling bias
+### Exercise 6. Checking Sampling Bias
 
-Oversample một task family ít traffic. Tính tỷ lệ raw và weighted. Giải thích vì sao risk sample không đại diện cho population nếu không có inclusion probability.
+Oversample a low-traffic task family. Calculate raw and weighted proportions. Explain why a risk sample does not represent the population without inclusion probabilities.
 
-### Bài 7. Dashboard production
+### Exercise 7. Production Dashboard
 
-Tạo dashboard gồm eligible/selected counts, sample rate theo stratum, evidence availability, queue age, evaluator success, relevance/fact-check scores, judge cost và latency. Thử trường hợp không có sample để xác minh dashboard hiển thị “không đủ dữ liệu”.
+Build a dashboard displaying eligible/selected counts, sample rates by stratum, evidence availability, queue age, evaluator success rate, relevance/fact-check scores, judge cost, and latency. Test the zero-sample case to verify the dashboard shows "insufficient data".
 
-## 22. Tổng kết
+## 22. Summary
 
-Lấy mẫu yêu cầu thật giúp kiểm tra chất lượng AI trong điều kiện người dùng và dữ liệu production, nhưng cần thiết kế như một quy trình có thể giải thích và kiểm toán:
+Sampling live requests lets you check AI quality under real user and production data conditions, but it must be designed as an explainable, auditable process:
 
-- Chọn interaction hoặc assistant turn làm sampling unit để giữ đầy đủ ngữ cảnh của một kết quả.
-- Phân biệt evaluation sampling với head/tail trace sampling; trace được giữ không đồng nghĩa có evidence cho evaluator.
-- Kết hợp baseline random với stratified và risk-based sampling.
-- Lưu inclusion probability, policy version, reason và weight để diễn giải thống kê.
-- Tạo metadata envelope cho traffic; chỉ giữ/promote evidence payload theo policy, quyền truy cập và TTL.
-- Chạy evaluator bất đồng bộ sau response, có idempotency, retry limit, queue budget và DLQ.
-- Giữ user feedback, evaluator verdict và human review thành các tín hiệu riêng.
-- Báo sample count, coverage và uncertainty; không xem mẫu rủi ro là đại diện cho toàn traffic.
-- Nối kết quả với prompt/model/retriever versions, RAG evidence, tool execution, latency và cost.
+- Choose interaction or assistant turn as the sampling unit so full context for an output is preserved.
+- Distinguish evaluation sampling from head/tail trace sampling; keeping a trace does not automatically mean evidence is available for evaluators.
+- Combine baseline random sampling with stratified and risk-based sampling.
+- Store inclusion probability, policy version, reason, and weight for sound statistical interpretation.
+- Create a metadata envelope for traffic; retain/promote evidence payloads strictly by policy, authorization, and TTL.
+- Run evaluators asynchronously post-response with idempotency, retry limits, queue budgets, and a DLQ.
+- Keep user feedback, evaluator verdicts, and human reviews as distinct signals.
+- Report sample counts, coverage, and uncertainty; never treat a risk sample as representative of all traffic.
+- Link results to prompt/model/retriever versions, RAG evidence, tool execution, latency, and cost.
 
-Khi production sampling được thiết kế đúng, các request thật trở thành nguồn evaluation cases có provenance. Nhóm phát triển có thể phát hiện lỗi chưa xuất hiện trong benchmark, xác định cohort bị ảnh hưởng và kiểm tra candidate versions trước khi rollout rộng hơn.
+When production sampling is properly designed, live requests become a source of provenance-backed evaluation cases. The development team can catch bugs absent from benchmarks, pinpoint affected cohorts, and verify candidate versions before wider rollout.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient, Advisor, ChatModel, EmbeddingModel, VectorStore observations, metrics, traces và mặc định không export prompt/completion.
-- [OpenTelemetry Collector Contrib — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): policy theo trace, decision wait, state/memory và yêu cầu gom spans cùng trace về một collector.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): khái niệm head sampling và tail sampling.
-- [OpenTelemetry — Trace Context](https://www.w3.org/TR/trace-context/): truyền trace context giữa các service.
+- [Spring AI 2.1.0 Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `ChatClient`, `Advisor`, `ChatModel`, `EmbeddingModel`, `VectorStore` observations, metrics, traces, and default suppression of prompt/completion export.
+- [OpenTelemetry Collector Contrib — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): trace-level policies, decision wait, state/memory, and requirement to route spans of the same trace to one collector.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling and tail sampling concepts.
+- [OpenTelemetry — Trace Context](https://www.w3.org/TR/trace-context/): propagating trace context across services.

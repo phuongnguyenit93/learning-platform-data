@@ -1,79 +1,79 @@
-# Thời điểm đăng ký Flux và tác động của nhiều lần đăng ký
+# Flux Subscription Timing and the Impact of Multiple Subscriptions
 
-Trong Spring AI, gọi `chatClient.prompt().stream().content()` thường trả về một **`Flux<String>`** để ứng dụng nhận các phần phản hồi của mô hình theo thời gian. Việc nhận được đối tượng `Flux` **không đồng nghĩa** toàn bộ cuộc hội thoại đã chạy xong, thậm chí không nhất thiết có nghĩa yêu cầu mạng đã được gửi đi. Phần lớn pipeline Reactor cho nguồn I/O được tổ chức để công việc thực tế bắt đầu khi có **subscriber**.
+In Spring AI, calling `chatClient.prompt().stream().content()` typically returns a **`Flux<String>`** so the application can receive model response chunks over time. Receiving a `Flux` object **does not mean** the entire conversation has finished running, nor does it necessarily mean a network request has even been sent. Most Reactor pipelines for I/O sources are structured so that actual work starts when a **subscriber** attaches.
 
-Điều này tạo ra một vấn đề quan trọng đối với **ChatMemory** và các **Advisor**: nếu cùng một luồng lạnh (*cold Flux*) bị đăng ký hai lần, phần xử lý phía sau có thể chạy hai lần — từ truy xuất lịch sử, gọi ChatModel, lấy ngữ cảnh từ Vector Store đến lưu thông điệp mới. Tùy triển khai và thời điểm thất bại, kết quả có thể là **hai lượt sinh văn bản, hai lần tính phí, lịch sử ghi lặp hoặc bị cập nhật sai thứ tự**.
+This creates an important issue for **ChatMemory** and **Advisors**: if the same cold stream (*cold Flux*) is subscribed to twice, downstream processing may run twice—from fetching history, calling `ChatModel`, retrieving context from the Vector Store, to saving new messages. Depending on the implementation and when failures occur, the outcome can be **two text generations, double billing, duplicated history writes, or out-of-order updates**.
 
-Bài thuộc chương **Streaming** của module **SPRING_AI_MEMORY_ADVISORS**. Module hướng dẫn quản lý ngữ cảnh bằng `ChatMemory`, `ChatMemoryRepository`, các Advisor của `ChatClient`, giới hạn cửa sổ thông điệp, kết hợp bộ nhớ ngữ nghĩa với Vector Store và kiểm soát quyền riêng tư, chi phí, tính nhất quán. Riêng bài này tập trung vào **thời điểm subscribe một Flux** và **hệ quả khi subscribe nhiều lần**, đồng thời đưa ra cách tổ chức pipeline an toàn hơn.
+This lesson belongs to the **Streaming** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module covers managing context with `ChatMemory`, `ChatMemoryRepository`, `ChatClient` Advisors, message window limits, combining semantic memory with Vector Store, and controlling privacy, cost, and consistency. Specifically, this lesson focuses on **when a Flux is subscribed to** and the **consequences of multiple subscriptions**, while presenting safer pipeline patterns.
 
-> **Nguyên tắc chủ đạo:** với một Flux lạnh có nguồn là lời gọi AI, **mỗi subscription có thể là một lần thực thi mới**. Đừng tự `subscribe()` để ghi log/kiểm tra kết quả rồi lại trả nguyên Flux đó cho WebFlux hoặc một subscriber khác. Nếu cần quan sát, hãy gắn các Reactor operator vào cùng luồng mà subscriber thực sự sử dụng.
+> **Core rule:** for a cold Flux backed by an AI call, **every subscription can trigger a new execution**. Never call `subscribe()` yourself to log or inspect results and then return that same Flux to WebFlux or another subscriber. When observation is needed, attach Reactor operators onto the same stream that the actual subscriber consumes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **assembly** (khai báo pipeline), **subscription** (đăng ký) và **signal** (`onNext`, `onError`, `onComplete`, `cancel`).
-2. Giải thích **cold publisher** và **hot publisher** mà không mặc định mọi Flux có cùng hành vi.
-3. Dự đoán khi nào một ChatClient streaming request có thể gọi lại ChatModel vì được subscribe nhiều lần.
-4. Phát hiện lỗi `subscribe()` thủ công ở service, controller, logger hoặc nhánh kiểm thử.
-5. Sử dụng `doOnSubscribe`, `doOnNext`, `doOnError`, `doFinally` để quan sát mà không tạo subscriber phụ.
-6. Phân biệt tác động của `retry`, `repeat`, `share`, `cache` và `Flux.defer` lên số lần thực thi.
-7. Phân tích lúc nào MessageChatMemoryAdvisor/VectorStore Advisor có thể ghi lịch sử hoặc dữ liệu trùng.
-8. Viết test Reactor xác minh số lần subscription, hoàn tất, lỗi và hủy stream.
-9. Thiết kế ứng dụng HTTP/SSE có quyền truy cập, correlation ID, giới hạn chi phí và idempotency.
+1. Distinguish **assembly** (pipeline declaration), **subscription**, and **signals** (`onNext`, `onError`, `onComplete`, `cancel`).
+2. Explain **cold publisher** vs. **hot publisher** without assuming every Flux behaves identically.
+3. Predict when a ChatClient streaming request might re-invoke ChatModel due to multiple subscriptions.
+4. Spot manual `subscribe()` bugs in services, controllers, loggers, or test branches.
+5. Use `doOnSubscribe`, `doOnNext`, `doOnError`, and `doFinally` to observe without creating extra subscribers.
+6. Distinguish the impact of `retry`, `repeat`, `share`, `cache`, and `Flux.defer` on execution counts.
+7. Analyze when MessageChatMemoryAdvisor/VectorStore Advisor may write duplicate history or records.
+8. Write Reactor tests verifying subscription counts, completion, errors, and stream cancellation.
+9. Design HTTP/SSE applications with authorization, correlation IDs, cost caps, and idempotency.
 
-Kiến thức nền: Java, ChatClient, ChatMemory và căn bản về Reactor `Flux`/`Mono`.
+Prerequisites: Java, ChatClient, ChatMemory, and Reactor `Flux`/`Mono` fundamentals.
 
-## 2. Ba thời điểm khác nhau: assembly, subscription và termination
+## 2. Three Distinct Moments: Assembly, Subscription, and Termination
 
-Một pipeline streaming trải qua các giai đoạn:
+A streaming pipeline progresses through these stages:
 
 ~~~mermaid
 flowchart LR
-    A["1. Assembly\nTạo Flux và gắn operator"] --> B["2. Subscription\nSubscriber đăng ký, phát request"]
-    B --> C["3. Signals\nonNext(chunk), onError hoặc onComplete"]
-    C --> D["4. Termination\nHoàn tất, lỗi hoặc cancel"]
+    A["1. Assembly\nCreate Flux and attach operators"] --> B["2. Subscription\nSubscriber attaches, requests items"]
+    B --> C["3. Signals\nonNext(chunk), onError, or onComplete"]
+    C --> D["4. Termination\nComplete, error, or cancel"]
 ~~~
 
-### 2.1. Assembly — tạo công thức xử lý
+### 2.1. Assembly — Building the Processing Recipe
 
 ~~~java
 Flux<String> response = chatClient.prompt()
-        .user("Giải thích Spring AI Memory.")
+        .user("Explain Spring AI Memory.")
         .stream()
         .content();
 ~~~
 
-Tại đây biến `response` giữ một **Publisher**. Tùy triển khai ChatClient và từng Advisor, một số công việc khởi tạo hay kiểm tra tham số có thể đã diễn ra trong lúc xây pipeline. **Không được phát biểu tuyệt đối rằng mọi side effect đều đợi subscribe**. Tuy nhiên, với luồng streaming lạnh thông thường, chính việc **subscribe** mới kích hoạt việc lấy dữ liệu từ upstream.
+Here the variable `response` holds a **Publisher**. Depending on the ChatClient implementation and individual Advisors, some initialization or parameter validation may already occur during pipeline construction. **Do not claim unconditionally that all side effects wait for subscribe**. However, for standard cold streaming pipelines, **subscribing** is what triggers fetching data from upstream.
 
-### 2.2. Subscription — khởi động hoặc nối vào nguồn
+### 2.2. Subscription — Starting or Connecting to the Source
 
 ~~~java
 response.subscribe(chunk -> {
-    // Xử lý một phần nội dung.
+    // Handle a chunk of content.
 });
 ~~~
 
-`subscribe()` là một **thao tác thực sự**. Nó tạo subscriber, đăng ký với upstream, dẫn đến việc Publisher phát dữ liệu khi có demand và có thể kích hoạt request tới nhà cung cấp mô hình. Với cold source, một lần `subscribe()` khác có thể thực hiện lại công việc.
+`subscribe()` is a **real action**. It creates a subscriber, attaches it to upstream, causes the Publisher to emit data upon demand, and can trigger a request to the model provider. With a cold source, another `subscribe()` call can re-run the entire work.
 
-Trong ứng dụng **Spring WebFlux**, bạn thường **không gọi subscribe thủ công** ở controller. Controller trả `Flux`; WebFlux là thành phần đăng ký để ghi dữ liệu ra HTTP response.
+In a **Spring WebFlux** application, you normally **do not call subscribe manually** in a controller. The controller returns the `Flux`; WebFlux is the component that subscribes to write data to the HTTP response.
 
-### 2.3. Signals — dữ liệu, lỗi và kết thúc
+### 2.3. Signals — Data, Errors, and Completion
 
-| Tín hiệu | Ý nghĩa | Cần lưu ý với AI streaming |
+| Signal | Meaning | Notes for AI streaming |
 |---|---|---|
-| `onSubscribe` | Subscriber nhận Subscription | Có thể quan sát bắt đầu của **một lần đăng ký** |
-| `request(n)` | Downstream yêu cầu thêm tối đa n item | Phản ánh cơ chế backpressure, không nhất thiết tương ứng n token |
-| `onNext` | Một phần phản hồi được phát ra | Một item không nhất thiết là một token hoặc một câu hoàn chỉnh |
-| `onComplete` | Stream hoàn tất bình thường | Có thể thực hiện xử lý hậu kỳ khi đã có đủ dữ liệu |
-| `onError` | Stream kết thúc vì lỗi | Dữ liệu đã gửi trước đó không tự bị thu hồi |
-| `cancel` | Subscriber ngừng nhận, không phải tín hiệu `onComplete` | Có thể khiến phản hồi dở dang và ảnh hưởng logic lưu memory |
+| `onSubscribe` | Subscriber receives Subscription | Can observe the start of **one subscription** |
+| `request(n)` | Downstream requests up to n more items | Reflects backpressure mechanics, not necessarily n tokens |
+| `onNext` | One response chunk is emitted | One item is not necessarily one token or one complete sentence |
+| `onComplete` | Stream finished normally | Can perform post-processing once full data is available |
+| `onError` | Stream terminated with an error | Previously sent chunks are not automatically retracted |
+| `cancel` | Subscriber stops receiving, not an `onComplete` signal | Can leave partial responses and affect memory saving logic |
 
-**Termination** là lúc quan sát một trong các kết quả **complete/error/cancel**. `doFinally` hữu ích vì có thể quan sát cả ba; `doOnComplete` chỉ chạy trên đường hoàn tất bình thường.
+**Termination** is when one of **complete/error/cancel** is observed. `doFinally` is useful because it observes all three; `doOnComplete` only runs on normal completion.
 
-## 3. Ví dụ Reactor thuần: subscribe hai lần chạy hai lần
+## 3. Pure Reactor Example: Subscribing Twice Runs Twice
 
-Đoạn code dưới đây không cần mô hình AI, dễ dùng để hiểu chính xác khái niệm:
+The snippet below needs no AI model and makes the concept concrete:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -87,95 +87,95 @@ public class ColdFluxDemo {
 
         Flux<String> source = Flux.defer(() -> {
             int attempt = executions.incrementAndGet();
-            System.out.println("Tao nguon lan " + attempt);
+            System.out.println("Creating source attempt " + attempt);
             return Flux.just(
-                    "lan-" + attempt + ":A",
-                    "lan-" + attempt + ":B");
+                    "attempt-" + attempt + ":A",
+                    "attempt-" + attempt + ":B");
         });
 
-        System.out.println("Sau assembly: " + executions.get());
+        System.out.println("After assembly: " + executions.get());
 
         source.collectList().block();
-        System.out.println("Sau subscription 1: " + executions.get());
+        System.out.println("After subscription 1: " + executions.get());
 
         source.collectList().block();
-        System.out.println("Sau subscription 2: " + executions.get());
+        System.out.println("After subscription 2: " + executions.get());
     }
 }
 ~~~
 
-Kết quả logic mong đợi:
+Expected logical output:
 
 ~~~text
-Sau assembly: 0
-Tao nguon lan 1
-Sau subscription 1: 1
-Tao nguon lan 2
-Sau subscription 2: 2
+After assembly: 0
+Creating source attempt 1
+After subscription 1: 1
+Creating source attempt 2
+After subscription 2: 2
 ~~~
 
-Lý do: `Flux.defer(...)` chỉ chạy **factory** khi có subscription; mỗi lần đăng ký lại tạo một Publisher nguồn mới. `collectList().block()` trong ví dụ chạy console này là cách đồng bộ hóa **chỉ để minh họa**; trong ứng dụng WebFlux xử lý request thực tế, không nên dùng `block()` để đợi phản hồi AI trên event-loop.
+Reason: `Flux.defer(...)` only invokes the **factory** upon subscription; each subscription creates a new source Publisher. `collectList().block()` in this console example is synchronous **purely for demonstration**; in real WebFlux request handling, never call `block()` to wait for AI responses on an event loop.
 
-**Chi tiết quan trọng:** không phải tất cả `Flux` đều hoãn việc **tạo ra giá trị**. Ví dụ:
+**Important detail:** not every `Flux` defers **value computation**. For example:
 
 ~~~java
-String value = expensiveOperation(); // Thực thi ngay.
+String value = expensiveOperation(); // Executes immediately.
 Flux<String> eager = Flux.just(value);
 ~~~
 
-`Flux.just(value)` phát dữ liệu khi subscribe, nhưng `expensiveOperation()` đã chạy trong bước **assembly**. Nếu cần trì hoãn luôn phép tính, dùng:
+`Flux.just(value)` emits data on subscribe, but `expensiveOperation()` already ran during **assembly**. To defer the computation itself, use:
 
 ~~~java
 Flux<String> lazy =
         Flux.defer(() -> Flux.just(expensiveOperation()));
 ~~~
 
-Vì vậy, khi phân tích code, hãy kiểm tra **side effect đặt ở đâu**, không chỉ nhìn thấy chữ `Flux`.
+Therefore, when analyzing code, check **where side effects live**, rather than just seeing `Flux`.
 
-## 4. Cold và hot publisher: cùng Flux nhưng semantics khác nhau
+## 4. Cold vs. Hot Publishers: Same Flux Type, Different Semantics
 
-### 4.1. Cold publisher
+### 4.1. Cold Publisher
 
-Một **cold publisher** thường tạo hoặc phát lại dữ liệu **riêng cho từng subscriber**. Với nguồn là HTTP request hoặc gọi ChatModel, lần đăng ký mới có thể khiến tài nguyên bên ngoài được truy cập lần nữa.
+A **cold publisher** typically generates or replays data **separately per subscriber**. With an HTTP request or ChatModel call as the source, a new subscription can access external resources all over again.
 
 ~~~text
-Flux lạnh
-  ├── Subscriber A → thực thi nguồn lần A → chunk A1, A2, ...
-  └── Subscriber B → thực thi nguồn lần B → chunk B1, B2, ...
+Cold Flux
+  ├── Subscriber A → executes source A → chunk A1, A2, ...
+  └── Subscriber B → executes source B → chunk B1, B2, ...
 ~~~
 
-Điều này **không có nghĩa** hai lần đăng ký luôn cho cùng văn bản: mô hình có thể trả đầu ra khác nhau do sampling, trạng thái ngoài hoặc thứ tự truy cập memory.
+This **does not mean** two subscriptions always yield identical text: the model may produce different outputs due to sampling, external state, or memory access order.
 
-### 4.2. Hot publisher
+### 4.2. Hot Publisher
 
-Một **hot publisher** chia sẻ một luồng phát đang diễn ra giữa các subscriber. Subscriber tới muộn có thể bỏ lỡ các chunk đã phát, tùy cơ chế phát lại.
+A **hot publisher** shares an ongoing emission stream among subscribers. Late subscribers may miss earlier chunks, depending on the replay mechanism.
 
 ~~~text
-Nguồn nóng
+Hot Source
    request → chunk1 → chunk2 → chunk3 → complete
                     │           │
-   subscriber A ────┴───────────┴── nhận phần đang phát
+   subscriber A ────┴───────────┴── receives ongoing emissions
                          │
-   subscriber B ──────────┴─────── nhận từ lúc tham gia
+   subscriber B ──────────┴─────── receives from join point
 ~~~
 
-Các operator như `share()`, `publish()` và một số cấu hình `replay`/`cache` có thể chia sẻ hoặc phát lại nguồn. Chúng **thay đổi hợp đồng lifecycle** và không nên được thêm tùy tiện chỉ để giảm số request.
+Operators such as `share()`, `publish()`, and certain `replay`/`cache` configurations can share or replay a source. They **alter the lifecycle contract** and should not be added casually just to reduce request counts.
 
-### 4.3. Bảng so sánh
+### 4.3. Comparison Table
 
-| Câu hỏi | Cold Flux thông thường | Shared/hot Flux |
+| Question | Standard Cold Flux | Shared/Hot Flux |
 |---|---|---|
-| Hai subscriber có kích hoạt hai upstream khác nhau? | **Có thể**, thường là có với nguồn lạnh | Có thể cùng dùng một upstream khi cùng tham gia |
-| Subscriber đến muộn có nhận chunk đầu? | Thường nhận chuỗi riêng từ đầu | Không bảo đảm; phụ thuộc share/replay/cache |
-| Có phù hợp để chia một câu trả lời AI cho nhiều HTTP client? | Mỗi client có thể làm phát sinh call riêng | Cần thiết kế fan-out, cô lập quyền và xử lý client tới muộn |
-| Có tự chống ghi lặp vào ChatMemory? | Không | Không; còn tùy lifecycle, retry và vị trí side effect |
-| Có tự bảo toàn toàn bộ transcript? | Không | Không |
+| Do two subscribers trigger two distinct upstreams? | **Possible**, usually yes for cold sources | Can share one upstream while concurrently subscribed |
+| Does a late subscriber receive the first chunks? | Usually receives its own sequence from the start | Not guaranteed; depends on share/replay/cache |
+| Suitable for broadcasting one AI answer to multiple HTTP clients? | Each client can trigger a separate call | Requires fan-out design, permission isolation, and late-join handling |
+| Automatically prevents duplicate writes to ChatMemory? | No | No; depends on lifecycle, retries, and side-effect placement |
+| Automatically preserves the entire transcript? | No | No |
 
-**Kết luận:** “Một Flux” là một **đối tượng Publisher**, không phải lời hứa rằng nó đại diện chính xác **một lần gọi mô hình** hoặc **một lượt ghi memory**.
+**Conclusion:** "One Flux" is a **Publisher object**, not a promise that it represents exactly **one model call** or **one memory write**.
 
-## 5. ChatClient streaming: ai là subscriber?
+## 5. ChatClient Streaming: Who Is the Subscriber?
 
-Một service đơn giản:
+A simple service:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -202,44 +202,44 @@ public final class StreamingChatService {
 }
 ~~~
 
-Đoạn trên giả định **ChatClient đã gắn đúng một Memory Advisor mặc định** và `conversationId` đã được phía máy chủ kiểm tra quyền. Việc truyền ID qua `.advisors(...param(...))` chỉ là thêm tham số cho Advisor đang được gắn, **không phải đăng ký Advisor lần hai**.
+The snippet above assumes **`ChatClient` already has a default Memory Advisor configured** and `conversationId` was authorized server-side. Passing the ID via `.advisors(...param(...))` only supplies a parameter to the attached Advisor—it **does not register the Advisor a second time**.
 
-Với một caller:
+For a caller:
 
 ~~~java
 Flux<String> answer = service.answer(
-        "conv-lab-01", "Tóm tắt nội dung Java record.");
+        "conv-lab-01", "Summarize Java records.");
 
-// Ở đây mới có Publisher, chưa cần tự gọi subscribe.
+// At this point we only have a Publisher; no need to call subscribe manually.
 return answer;
 ~~~
 
-Trong WebFlux, lớp HTTP framework thường là **subscriber thật sự**. Nếu code phía ngoài **subscribe trước để log** rồi lại trả `answer`, sẽ có một subscriber từ logger và một subscriber từ HTTP.
+In WebFlux, the HTTP framework layer is usually the **real subscriber**. If outer code **subscribes first to log** and then returns `answer`, there will be one subscriber from the logger and a second subscriber from HTTP.
 
-### 5.1. Lỗi kinh điển: subscribe để ghi log rồi trả cùng Flux
+### 5.1. Classic Bug: Subscribing to Log and Returning the Same Flux
 
 ~~~java
-// ANTI-PATTERN: có thể làm hai lần thực thi upstream.
+// ANTI-PATTERN: can trigger two upstream executions.
 Flux<String> answer = service.answer(conversationId, question);
 
 answer.subscribe(chunk ->
         log.debug("received chunk length={}", chunk.length()));
 
-return answer; // WebFlux có thể subscribe thêm lần nữa!
+return answer; // WebFlux may subscribe a second time!
 ~~~
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- hai lời gọi tới ChatModel thay vì một;
-- hai lần retrieval từ ChatMemory hoặc VectorStore;
-- hai đường xử lý ghi USER/ASSISTANT cho cùng conversation ID;
-- kết quả subscriber logger khác kết quả subscriber HTTP;
-- response HTTP bị trễ vì cạnh tranh tài nguyên;
-- sử dụng token hoặc phí API cao hơn mức dự tính.
+- two calls to ChatModel instead of one;
+- two retrievals from ChatMemory or VectorStore;
+- two USER/ASSISTANT write paths for the same conversation ID;
+- the logger subscriber receiving different text than the HTTP subscriber;
+- delayed HTTP responses due to resource contention;
+- higher token usage or API charges than expected.
 
-`subscribe()` thường **không đợi stream hoàn tất**; nó có thể khởi động một tác vụ bất đồng bộ rồi trả về. Vì thế log và phản hồi HTTP có thể chạy xen kẽ, khiến thứ tự message càng khó dự đoán.
+`subscribe()` generally **does not wait for the stream to finish**; it can kick off an asynchronous task and return immediately. Thus logging and HTTP emission can interleave, making message ordering even harder to predict.
 
-### 5.2. Cách đúng: quan sát ngay trên luồng trả về
+### 5.2. The Right Way: Observing Directly on the Returned Stream
 
 ~~~java
 Flux<String> answer = service.answer(conversationId, question);
@@ -256,21 +256,21 @@ return answer
                 log.debug("stream terminated: {}", signal));
 ~~~
 
-`metrics` là đối tượng ghi metric do ứng dụng tự cung cấp, không phải API Spring AI mặc định. Quan trọng nhất là code **không tạo subscriber phụ**. Các operator được thực thi khi **subscriber chính** của HTTP route đăng ký và nhận tín hiệu.
+`metrics` is an application-provided metrics object, not a default Spring AI API. Most importantly, the code **does not create a second subscriber**. The operators execute when the **primary subscriber** of the HTTP route subscribes and receives signals.
 
-**Không log nguyên prompt, chunks hoặc token bí mật.** Khi nhiều người dùng chia sẻ hạ tầng, nên dùng correlation ID được sinh phía máy chủ để liên kết các metric mà không ghi lộ message.
+**Do not log raw prompts, chunks, or secret tokens.** When multiple users share infrastructure, use a server-generated correlation ID to link metrics without exposing messages.
 
-## 6. Vai trò của StreamAdvisor và nextStream
+## 6. The Role of StreamAdvisor and nextStream
 
-Ở tầng Spring AI, một **StreamAdvisor** nhận request và `StreamAdvisorChain`, sau đó dùng:
+At the Spring AI layer, a **StreamAdvisor** receives a request and `StreamAdvisorChain`, then calls:
 
 ~~~java
 Flux<ChatClientResponse> downstream = chain.nextStream(request);
 ~~~
 
-Kết quả ở tầng Advisor là **`Flux<ChatClientResponse>`**, trong khi code gọi `chatClient.prompt().stream().content()` thường nhận **`Flux<String>`**. Hai luồng liên quan nhưng **khác kiểu dữ liệu**.
+The Advisor layer works with **`Flux<ChatClientResponse>`**, whereas code calling `chatClient.prompt().stream().content()` typically receives **`Flux<String>`**. The two streams are related but **carry different types**.
 
-Một Advisor chỉ ghi nhận lifecycle:
+An Advisor that solely records lifecycle metrics:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -303,10 +303,10 @@ public final class StreamLifecycleAdvisor implements StreamAdvisor {
             ChatClientRequest request,
             StreamAdvisorChain chain) {
 
-        // Chỉ gọi phần tử tiếp theo một lần ở tầng cấu trúc chain.
+        // Invoke the next chain element once at the chain structure level.
         Flux<ChatClientResponse> source = chain.nextStream(request);
 
-        // Đồng hồ và counter riêng cho từng subscription.
+        // Separate timer and counter per subscription.
         return Flux.defer(() -> {
             long startedAt = System.nanoTime();
             AtomicLong chunks = new AtomicLong();
@@ -330,19 +330,19 @@ public final class StreamLifecycleAdvisor implements StreamAdvisor {
 }
 ~~~
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-1. `nextStream(request)` được gọi **một lần trong một lần thực thi `adviseStream`**, tránh việc tự lặp chain ở mã của Advisor.
-2. `Flux.defer` cung cấp **thời điểm bắt đầu và bộ đếm riêng cho từng subscription** khi Publisher ở phía dưới được đăng ký.
-3. `doOnNext` đếm các **ChatClientResponse item**, không phải số token chính xác.
-4. `doFinally` quan sát complete/error/cancel mà không phải subscribe riêng.
-5. Nếu cùng Publisher được đăng ký hai lần, các nhánh `defer` và metric có thể chạy hai lần. **Advisor này chỉ quan sát, không biến nguồn lạnh thành nguồn dùng chung.**
+1. `nextStream(request)` is called **once per `adviseStream` execution**, avoiding accidental chain loops in Advisor code.
+2. `Flux.defer` gives **each subscription its own start time and counter** when the downstream Publisher is subscribed to.
+3. `doOnNext` counts **ChatClientResponse items**, not exact token counts.
+4. `doFinally` observes complete/error/cancel without creating a separate subscription.
+5. If the same Publisher is subscribed to twice, the `defer` branch and metrics will run twice. **This Advisor only observes; it does not turn a cold source into a shared source.**
 
-**Giới hạn:** các phiên bản Spring AI có thể xây dựng phần chain và các bước chuẩn bị ở các thời điểm khác nhau. Nếu downstream có side effect ngay trong `nextStream` khi assembly, code đo thời gian phía trên sẽ không bao phủ bước ấy. Muốn đánh giá chính xác độ trễ end-to-end, hãy dùng observability ở tầng request/client và kiểm thử theo phiên bản thực tế.
+**Limitation:** Spring AI versions may build the chain and preparation steps at different times. If downstream triggers side effects immediately inside `nextStream` during assembly, the timing code above will not capture that work. To measure end-to-end latency accurately, use request/client-level observability and test against your actual version.
 
-## 7. Khi Memory Advisor tham gia streaming
+## 7. When a Memory Advisor Participates in Streaming
 
-Trong một yêu cầu hội thoại có memory, pipeline điển hình là:
+In a conversational request with memory, a typical pipeline looks like:
 
 ~~~mermaid
 sequenceDiagram
@@ -351,7 +351,7 @@ sequenceDiagram
     participant R as ChatMemoryRepository
     participant L as ChatModel
     H->>A: subscribe()
-    A->>R: Đọc lịch sử theo conversationId
+    A->>R: Read history by conversationId
     R-->>A: Messages
     A->>L: ChatModel.stream(prompt)
     L-->>A: onNext(chunk 1)
@@ -359,156 +359,156 @@ sequenceDiagram
     L-->>A: onNext(chunk 2), ...
     A-->>H: onNext(chunk 2), ...
     L-->>A: onComplete
-    Note over A,R: Xử lý lưu thông điệp theo chính sách/version
+    Note over A,R: Save messages per policy/version
     A-->>H: onComplete
 ~~~
 
-Đây là **mô hình khái niệm**, không phải cam kết Spring AI luôn ghi đúng lúc `onComplete`. Có Advisor ghi USER trước khi gọi mô hình, có bước tập hợp ASSISTANT text hoặc cập nhật lịch sử khi hoàn tất; đường lỗi/hủy có thể tạo trạng thái khác. Điều quyết định là **mỗi lần thực thi lại pipeline có thể làm lặp các side effect**.
+This is a **conceptual model**, not a guarantee that Spring AI always writes strictly at `onComplete`. Some Advisors record the USER message before calling the model, aggregate ASSISTANT text, or update history on completion; error/cancel paths can yield different states. The key fact is that **re-executing the pipeline can duplicate side effects**.
 
-### 7.1. Cùng conversation ID, hai subscription
+### 7.1. Same Conversation ID, Two Subscriptions
 
-Giả sử:
+Suppose:
 
 ~~~java
-Flux<String> answer = service.answer("conv-01", "Giải thích Java record.");
+Flux<String> answer = service.answer("conv-01", "Explain Java records.");
 
-// Hai subscriber độc lập:
+// Two independent subscribers:
 answer.subscribe(chunk -> consumeForAudit(chunk));
 answer.subscribe(chunk -> sendToClient(chunk));
 ~~~
 
-Với nguồn lạnh, bạn có thể có hai lần đọc lịch sử và hai lần sinh câu trả lời. Nếu Memory Advisor ghi USER/ASSISTANT trên mỗi lần thực thi, repository có thể chứa thông điệp lặp hoặc thay đổi thứ tự. **Không khẳng định chắc chắn rằng mọi implementation luôn ghi đúng bốn message**: phụ thuộc Advisor, backend, cửa sổ, lỗi và đồng thời.
+With a cold source, you may trigger two history reads and two answer generations. If the Memory Advisor writes USER/ASSISTANT messages on each execution, the repository may contain duplicate messages or altered ordering. **Never assert unconditionally that every implementation writes exactly four messages**: it depends on the Advisor, backend, windowing, errors, and concurrency.
 
-Điểm nguy hiểm hơn là **hai lần xử lý cùng một ID diễn ra song song**. Cả hai có thể đọc cùng lịch sử ban đầu rồi ghi kết quả vào cùng repository; thứ tự câu trả lời, số message và thao tác cập nhật có thể không còn phản ánh đúng một lượt do người dùng tạo ra.
+Even more dangerous is **two executions for the same ID running concurrently**. Both can read the same initial history and then write results back to the same repository; response order, message count, and updates may no longer reflect a single user turn.
 
-### 7.2. MessageWindowChatMemory không chống subscribe lặp
+### 7.2. MessageWindowChatMemory Does Not Prevent Duplicate Subscriptions
 
-`MessageWindowChatMemory.maxMessages(20)` giới hạn cửa sổ theo số message và chính sách giữ nguyên lượt, **không phải bộ lọc dedup theo request ID**. Nếu lịch sử có bản sao, cửa sổ có thể chứa ít thông tin hữu ích hơn. Việc giảm maxMessages để giảm token không sửa được nguyên nhân gọi upstream nhiều lần.
+`MessageWindowChatMemory.maxMessages(20)` bounds the window by message count and turn-preservation rules—**it is not a deduplication filter by request ID**. If history contains duplicates, the window retains less useful context. Shrinking `maxMessages` to cut tokens does not fix the root cause of calling upstream multiple times.
 
-### 7.3. Vector Store cũng có thể bị đọc hoặc ghi nhiều lần
+### 7.3. Vector Store Can Also Be Read or Written Multiple Times
 
-Khi ứng dụng dùng `VectorStoreChatMemoryAdvisor` hoặc pipeline semantic memory riêng, một lượt thực thi lại có thể:
+When an application uses `VectorStoreChatMemoryAdvisor` or a custom semantic memory pipeline, a duplicate execution can:
 
-- gọi EmbeddingModel lại cho câu hỏi hoặc nội dung mới;
-- thực hiện thêm một lần similarity search;
-- tạo Document mới hoặc ghi lại Document có ID khác;
-- tăng chi phí index và có thể đưa các bản ghi trùng vào kết quả truy xuất.
+- invoke `EmbeddingModel` again for the question or new content;
+- run another similarity search;
+- create new Documents or write Documents with different IDs;
+- increase indexing cost and potentially surface duplicate records in retrieval results.
 
-Nếu chức năng tạo semantic memory từ lượt chat được tách thành service có idempotency theo `turnId`, việc thực thi lại có thể được xử lý an toàn hơn. **Đừng dùng `Flux.cache()` như giải pháp duy nhất để chống trùng lâu dài**; cache là cơ chế phân phối tín hiệu trong một vòng đời Publisher, không phải sổ cái giao dịch.
+If creating semantic memory from a chat turn is isolated into a service with idempotency keyed by `turnId`, re-executions can be handled safely. **Do not rely on `Flux.cache()` as your sole long-term deduplication mechanism**; caching only distributes signals within a single Publisher lifecycle, not across a transactional ledger.
 
-### 7.4. Lưu ý phiên bản Spring AI
+### 7.4. Spring AI Version Note
 
-Các ví dụ `ChatMemory.CONVERSATION_ID` và `MessageChatMemoryAdvisor` minh họa API ChatMemory của Spring AI 1.x/2.0. **Từ Spring AI 2.1, ChatMemory và MessageChatMemoryAdvisor được đánh dấu deprecated**, hướng chuyển đổi là **Session Memory** với `SessionService` và Session Advisor. Hãy dùng đúng API của phiên bản dự án; không trộn mã ví dụ 1.x và 2.1 mà không đối chiếu migration guide. **Dù đổi backend memory, quy tắc Reactive Streams vẫn giữ nguyên:** một publisher lạnh được resubscribe vẫn có thể thực hiện lại upstream và các side effect.
+Examples using `ChatMemory.CONVERSATION_ID` and `MessageChatMemoryAdvisor` illustrate the ChatMemory API in Spring AI 1.x/2.0. **Starting in Spring AI 2.1, ChatMemory and MessageChatMemoryAdvisor are marked deprecated**, moving toward **Session Memory** with `SessionService` and Session Advisors. Use the exact API for your project version; do not mix 1.x and 2.1 examples without consulting the migration guide. **Regardless of the memory backend, Reactive Streams rules remain identical:** re-subscribing to a cold publisher can still re-execute upstream and its side effects.
 
-## 8. Retry và repeat cũng có thể làm tăng số subscription
+## 8. Retry and Repeat Can Also Increase Subscription Counts
 
-### 8.1. retry resubscribe khi gặp lỗi
+### 8.1. retry Re-subscribes on Error
 
 ~~~java
 Flux<String> stream = service.answer(conversationId, question)
         .retry(1);
 ~~~
 
-`retry(1)` cho phép **một lần thử lại khi upstream báo lỗi**, tức có thể tạo **tối đa hai lượt subscription vào nguồn** nếu lần đầu thất bại. Với ChatModel, nó có thể dẫn đến hai yêu cầu mạng và hai vòng xử lý memory. Khi lần đầu đã phát một số chunk trước khi lỗi, retry có thể phát lại dữ liệu từ đầu, tạo **nội dung nối ghép không tự nhiên** trên HTTP nếu không xử lý thiết kế giao thức.
+`retry(1)` allows **one retry when upstream signals an error**, which can produce **up to two subscriptions to the source** if the first attempt fails. With `ChatModel`, this can trigger two network requests and two rounds of memory processing. If the first attempt already emitted some chunks before failing, the retry can restart from the beginning, creating **unnaturally spliced content** over HTTP unless handled by protocol design.
 
-Ví dụ:
+Example:
 
 ~~~text
 Subscription 1:
-  "Java record la..." -> lỗi mạng
+  "Java records are..." -> network error
 
 Subscription 2:
-  "Record trong Java..." -> hoàn tất
+  "Records in Java..." -> completes
 
-Subscriber có thể thấy:
-  "Java record la...Record trong Java..."
+Subscriber may see:
+  "Java records are...Records in Java..."
 ~~~
 
-Đó là **hình minh họa rủi ro** của retry sau partial output, không phải kết quả mà model luôn tạo ra.
+This is an **illustration of the risk** of retrying after partial output, not guaranteed output from every model.
 
-**Không đặt retry tràn lan quanh `stream().content()`**. Trước khi retry, phải kiểm tra:
+**Do not wrap `stream().content()` indiscriminately with retry.** Before retrying, check:
 
-1. Lỗi có thực sự tạm thời và có khả năng retry không?
-2. Đã có chunk được gửi cho người dùng chưa?
-3. Provider có idempotency hoặc request ID cho phép đối chiếu không?
-4. Bộ nhớ/VectorStore có thể đã được cập nhật chưa?
-5. Tổng deadline, giới hạn lượt thử và chi phí tối đa là bao nhiêu?
+1. Is the error genuinely transient and retryable?
+2. Have any chunks already been sent to the user?
+3. Does the provider support idempotency or request ID reconciliation?
+4. Could memory or the Vector Store already have been updated?
+5. What are the total deadline, retry cap, and maximum cost?
 
-Khi cần retry có backoff, Reactor có `retryWhen(Retry.backoff(...))`; **backoff không tự bảo đảm idempotency**.
+When backoff is needed, Reactor provides `retryWhen(Retry.backoff(...))`; **backoff does not automatically ensure idempotency**.
 
-### 8.2. repeat resubscribe sau khi hoàn tất
+### 8.2. repeat Re-subscribes After Completion
 
 ~~~java
 Flux<String> repeated = service.answer(conversationId, question)
         .repeat(1);
 ~~~
 
-Với nguồn lạnh, `repeat(1)` có thể **chạy lại một lượt sau khi hoàn tất bình thường**. Nó không chỉ phát lại dữ liệu đã có trong bộ nhớ. Khi source là gọi ChatModel, bạn có thể vô tình phát sinh thêm một request mới cùng câu hỏi.
+With a cold source, `repeat(1)` can **re-run the source again after normal completion**. It does not merely replay previously buffered data. When backed by a `ChatModel` call, you may accidentally issue an extra request with the same question.
 
-### 8.3. timeout và cancellation
+### 8.3. Timeout and Cancellation
 
 ~~~java
 Flux<String> bounded = service.answer(conversationId, question)
         .timeout(java.time.Duration.ofSeconds(45));
 ~~~
 
-Nếu không có tín hiệu trong khoảng thời gian timeout theo cách operator áp dụng, pipeline có thể báo lỗi và hủy upstream. Tuy vậy, **hủy subscription không cam kết nhà cung cấp đã ngừng tính phí hoặc mọi side effect đã được hoàn tác**. Một số thao tác đã gửi đi hoặc đã lưu có thể không thể đảo ngược.
+If no signal arrives within the timeout window as configured on the operator, the pipeline can emit an error and cancel upstream. Still, **cancelling a subscription does not guarantee the provider stopped billing or that all side effects were rolled back**. Dispatched calls or persisted records may be irreversible.
 
-Vì vậy, phải có **trạng thái lượt** như `STARTED`, `STREAMING`, `COMPLETED`, `FAILED`, `CANCELLED` nếu nghiệp vụ cần đối chiếu chính xác.
+Therefore, maintain **turn states** such as `STARTED`, `STREAMING`, `COMPLETED`, `FAILED`, and `CANCELLED` if the business logic requires accurate reconciliation.
 
-## 9. share() và cache() có giải quyết được không?
+## 9. Do share() and cache() Solve This?
 
-### 9.1. share() — dùng chung khi nguồn đang phát
+### 9.1. share() — Sharing an Active Stream
 
 ~~~java
 Flux<String> shared = service.answer(conversationId, question)
         .share();
 ~~~
 
-Khi nhiều subscriber cùng tham gia **một nguồn đang hoạt động**, `share()` có thể khiến họ nhận chung dữ liệu từ một upstream. Nhưng:
+When multiple subscribers join **an active source simultaneously**, `share()` lets them receive data from one upstream execution. However:
 
-- subscriber đến muộn có thể **bỏ lỡ các chunk đầu**;
-- sau khi tất cả subscriber rời đi, có thể hủy upstream;
-- sau khi stream kết thúc hoặc bị hủy hết, một subscriber mới có thể **kích hoạt nguồn mới**, tùy lifecycle;
-- chia sẻ phản hồi AI cho nhiều người dùng đặt ra câu hỏi **ai có quyền nhận các chunk ấy**.
+- late subscribers may **miss initial chunks**;
+- once all subscribers leave, upstream may be cancelled;
+- after the stream finishes or cancels completely, a new subscriber may **trigger a fresh upstream execution**, depending on lifecycle;
+- sharing an AI response across multiple users raises **authorization questions about who may see those chunks**.
 
-`share()` hữu ích cho bài toán fan-out chủ động, **không phải thay thế mặc định cho việc trả một HTTP response cho một người dùng**.
+`share()` is useful for intentional fan-out scenarios, **not as a default replacement for serving one HTTP response to one user**.
 
-### 9.2. cache() — phát lại kết quả đã nhận
+### 9.2. cache() — Replaying Received Results
 
 ~~~java
 Flux<String> cached = service.answer(conversationId, question)
         .cache();
 ~~~
 
-Sau khi bắt đầu tiêu thụ nguồn, `cache()` có thể giữ các item và tín hiệu hoàn tất/lỗi để phát lại cho subscriber đến sau. Nó có thể giúp **không gọi lại upstream** trong vòng đời của đúng **instance Flux** đó.
+Once consumption begins, `cache()` retains emitted items and completion/error signals to replay to later subscribers. It can prevent **re-calling upstream** within the lifetime of that exact **`Flux` instance**.
 
-Tuy nhiên:
+However:
 
-- `cache()` **lưu nội dung response trong bộ nhớ**; với stream dài hoặc lượng người dùng lớn có nguy cơ tăng RAM.
-- Cache có thể giữ cả **error signal**; một kết quả lỗi đã cache không tự được thử lại.
-- Cache sai phạm vi có thể khiến người dùng hoặc tenant khác **nhìn thấy nội dung không thuộc quyền**.
-- Nếu mỗi HTTP request tạo một `Flux` mới thì mỗi request vẫn có cache riêng, không có chống trùng xuyên request.
-- Cache không thay thế chính sách **idempotency** cho việc lưu ChatMemory, gửi công cụ hoặc ghi Vector Store.
+- `cache()` **stores response content in memory**; long streams or high concurrency risk RAM growth.
+- Cache can retain an **error signal**; a cached failure will not automatically retry.
+- Mis-scoped caching can expose **unauthorized content to other users or tenants**.
+- If every HTTP request constructs a new `Flux`, each request has its own cache, providing no cross-request deduplication.
+- Caching does not replace an **idempotency** policy for ChatMemory writes, tool invocations, or Vector Store updates.
 
-Muốn đặt giới hạn lưu trữ, hãy tìm hiểu overload `cache` với history/TTL và các quy tắc eviction, nhưng cần xác định mục tiêu của sản phẩm và đánh giá tác động lên streaming real-time.
+To bound retention, inspect `cache` overloads with history/TTL and eviction rules, but define your product goals clearly and evaluate the impact on real-time streaming.
 
-### 9.3. So sánh nhanh các operator
+### 9.3. Quick Operator Comparison
 
-| Operator | Ảnh hưởng thường gặp | Có tự bảo đảm một lượt chat duy nhất không? |
+| Operator | Typical Effect | Guarantees a Single Chat Turn Alone? |
 |---|---|---|
-| `defer(...)` | Hoãn tạo nguồn tới lúc subscribe, chạy factory cho mỗi subscriber | Không |
-| `doOnSubscribe(...)` | Quan sát subscription | Không; không tạo subscriber mới |
-| `doOnNext(...)` | Quan sát hoặc biến đổi side-effect trên item | Không; cần tránh I/O nặng |
-| `doFinally(...)` | Quan sát complete/error/cancel | Không |
-| `retry(n)` | Đăng ký lại khi lỗi | **Không**; có thể gọi model nhiều lần |
-| `repeat(n)` | Đăng ký lại sau completion | **Không**; có thể gọi model nhiều lần |
-| `share()` | Chia sẻ upstream đang hoạt động | Không; không bảo toàn mọi chunk cho subscriber muộn |
-| `cache()` | Giữ và phát lại item/signal trên cùng instance | Không; chỉ giải quyết một số trường hợp phát lại trong vòng đời Publisher |
+| `defer(...)` | Defers source creation until subscribe; runs factory per subscriber | No |
+| `doOnSubscribe(...)` | Observes subscription | No; creates no new subscriber |
+| `doOnNext(...)` | Observes or applies side effects per item | No; avoid heavy I/O |
+| `doFinally(...)` | Observes complete/error/cancel | No |
+| `retry(n)` | Re-subscribes on error | **No**; can invoke model multiple times |
+| `repeat(n)` | Re-subscribes after completion | **No**; can invoke model multiple times |
+| `share()` | Shares an active upstream | No; does not preserve earlier chunks for latecomers |
+| `cache()` | Retains and replays items/signals on the same instance | No; only handles replay within one Publisher's lifetime |
 
-## 10. WebFlux controller: tránh subscribe thủ công
+## 10. WebFlux Controller: Avoid Manual Subscribing
 
-Một ví dụ controller phù hợp:
+An appropriate controller example:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -553,7 +553,7 @@ public class ChatStreamController {
 }
 ~~~
 
-`ConversationAccessService` là **dịch vụ ứng dụng tự thiết kế** để kiểm tra quyền và ghi metric, không phải Spring AI API:
+`ConversationAccessService` is a **custom application service** for authorization and metrics, not a Spring AI API:
 
 ~~~java
 public interface ConversationAccessService {
@@ -567,26 +567,26 @@ public interface ConversationAccessService {
 }
 ~~~
 
-**Giới hạn ví dụ:** kiểm tra quyền ở controller xảy ra trước khi trả Publisher; nếu quyền có thể thay đổi trong lúc stream chờ được subscribe hoặc đang phát, ứng dụng cần chính sách phiên/lease, kiểm tra lại tại thời điểm phù hợp và xử lý kết quả đến muộn. Nếu `requireWriteAccess` dùng JDBC hoặc I/O blocking trong một hệ WebFlux thuần reactive, phải chuyển tác vụ blocking sang **boundedElastic** hoặc xây API xác thực/DB reactive phù hợp; không được block event-loop.
+**Example limitations:** controller authorization runs before returning the Publisher; if permissions can change while the stream awaits subscription or is emitting, the application needs a session/lease policy, re-checks at appropriate points, and handling for late emissions. If `requireWriteAccess` uses JDBC or blocking I/O in a pure reactive WebFlux stack, offload blocking work to **boundedElastic** or build a reactive auth/DB layer; never block the event loop.
 
-Trong thực tế, **GET** có thể không phù hợp để tạo một lượt hội thoại có tác dụng ghi bộ nhớ. Sản phẩm có thể dùng **POST** streaming với request body, SSE hoặc một giao thức tương ứng; ví dụ GET nhằm làm rõ quyền sở hữu subscription, không phải hợp đồng REST bắt buộc.
+In practice, **GET** may be inappropriate for creating a conversation turn that mutates memory. Products may use **POST** streaming with a request body, SSE, or an equivalent protocol; the GET example illustrates subscription ownership, not a mandatory REST contract.
 
-### 10.1. Tại sao không gọi subscribe trong controller?
+### 10.1. Why Not Call subscribe in a Controller?
 
-WebFlux là consumer cuối của `Flux`. Khi controller tự subscribe, nó tạo thêm một consumer **ngoài** pipeline do HTTP framework kiểm soát. Consumer này có thể tiếp tục chạy ngay cả khi kết nối HTTP bị hủy, làm tăng chi phí và gây lệch trạng thái.
+WebFlux is the final consumer of the `Flux`. When a controller calls subscribe itself, it spawns an extra consumer **outside** the pipeline controlled by the HTTP framework. That consumer can keep running even after the HTTP connection drops, inflating costs and causing state drift.
 
-Muốn thực hiện một tác vụ audit riêng, hãy dùng **event service/outbox** có hợp đồng rõ ràng hoặc operator tích hợp trên luồng chính, không âm thầm mở subscription thứ hai tới cùng một source AI.
+To perform separate auditing work, use an **event service/outbox** with an explicit contract or an inline operator on the primary stream—never silently open a second subscription to the same AI source.
 
-### 10.2. Nếu cần trả nội dung cho UI và ghi transcript?
+### 10.2. What If You Need Both UI Streaming and Transcript Saving?
 
-Không phải ghi transcript bằng:
+Do not save transcripts via:
 
 ~~~java
-answer.subscribe(transcriptStore::appendChunk); // subscriber phụ
+answer.subscribe(transcriptStore::appendChunk); // extra subscriber
 return answer;
 ~~~
 
-Thay vào đó, nếu được phép và có chiến lược khôi phục khi lỗi, đưa logic ghi vào **một pipeline**:
+Instead, when permitted and backed by an error recovery strategy, keep persistence inside **one pipeline**:
 
 ~~~java
 return answer
@@ -597,13 +597,13 @@ return answer
         .doOnCancel(() -> transcriptStore.markCancelled(conversationId));
 ~~~
 
-`transcriptBuffer` và `transcriptStore` là thành phần ứng dụng minh họa. **Không sử dụng nguyên đoạn này cho production** nếu chưa có buffer độc lập từng subscription, giới hạn dung lượng, kiểm soát concurrent access, quyền lưu và xử lý các lệnh ghi blocking. Các operator `doOn...` chạy trên đường tín hiệu và tác vụ DB đồng bộ có thể chặn luồng; một thiết kế production thường cần **pipeline ghi bất đồng bộ có backpressure, outbox hoặc consumer sự kiện riêng**.
+`transcriptBuffer` and `transcriptStore` are illustrative application components. **Do not use this snippet verbatim in production** without per-subscription isolated buffers, size limits, concurrency controls, storage authorization, and non-blocking write handling. `doOn...` operators run on the signal path, and synchronous DB calls can stall the stream; production designs typically require an **asynchronous backpressure-aware write pipeline, outbox, or dedicated event consumer**.
 
-Điểm quan trọng là **không tạo thêm subscription tới chính lời gọi mô hình**. Nếu cần lưu từng chunk, thiết kế sự kiện có `turnId` và số thứ tự thay vì sử dụng một `StringBuilder` chung cho nhiều request.
+The essential rule is **never create a second subscription to the model call itself**. If saving individual chunks, emit events carrying `turnId` and a sequence number instead of sharing a single `StringBuilder` across requests.
 
-## 11. Dùng Flux.defer để tách trạng thái từng lượt thực thi
+## 11. Using Flux.defer to Isolate Per-Execution State
 
-Một lỗi khác là đặt biến mutable ở ngoài Publisher rồi dùng lại qua nhiều subscription:
+Another common mistake is placing a mutable variable outside the Publisher and reusing it across multiple subscriptions:
 
 ~~~java
 StringBuilder buffer = new StringBuilder();
@@ -612,9 +612,9 @@ Flux<String> answer = service.answer(conversationId, question)
         .doOnNext(buffer::append);
 ~~~
 
-Nếu `answer` có hai subscriber, **cả hai cùng ghi một buffer**. Nội dung có thể lặp, xen kẽ hoặc sai thứ tự; `StringBuilder` cũng không an toàn cho ghi đồng thời.
+If `answer` gets two subscribers, **both write into the same buffer**. Content may repeat, interleave, or scramble; `StringBuilder` is also not thread-safe for concurrent writes.
 
-Để có **buffer riêng mỗi subscription**, tạo nó bên trong `Flux.defer`:
+To create a **separate buffer per subscription**, instantiate it inside `Flux.defer`:
 
 ~~~java
 Flux<String> answer = Flux.defer(() -> {
@@ -628,18 +628,18 @@ Flux<String> answer = Flux.defer(() -> {
 });
 ~~~
 
-Điều này tạo **state riêng cho mỗi subscription**, nhưng cũng có nghĩa **mỗi subscriber gọi service.answer riêng**, vẫn có thể tạo nhiều lượt gọi mô hình. `defer` giải quyết vấn đề **state sharing**, không tự giải quyết vấn đề **duplicate execution**.
+This creates **isolated state per subscription**, though it also means **each subscriber calls `service.answer` independently**, which can still trigger multiple model calls. `defer` solves **state sharing**, not **duplicate execution**.
 
-### 11.1. Thời điểm cấp turn ID
+### 11.1. When to Assign a Turn ID
 
-Một cách thiết kế hợp lý:
+A clean design pattern:
 
-- **conversation ID** được sinh/quản lý cho toàn bộ cuộc hội thoại.
-- **turn ID** được sinh một lần khi server tiếp nhận **lượt logic của người dùng**.
-- **attempt ID** có thể sinh riêng cho mỗi lần thử thực thi mô hình.
-- Mỗi lần retry/resubscribe cần được gắn lại với cùng turn ID nếu đó là thử lại của cùng một lượt.
+- **conversation ID** is generated/managed for the whole conversation.
+- **turn ID** is generated once when the server accepts a **logical user turn**.
+- **attempt ID** can be generated per model execution attempt.
+- Each retry/resubscribe must stay bound to the same turn ID when retrying that same turn.
 
-Ví dụ metadata nghiệp vụ:
+Business metadata example:
 
 ~~~text
 conversationId = conv-714
@@ -648,24 +648,24 @@ attemptId      = attempt-01
 status         = STREAMING
 ~~~
 
-Với idempotency key do client gửi, máy chủ phải xác thực ngữ cảnh sở hữu và ánh xạ key tới đúng user/tenant/turn. Đừng dùng riêng một mã ngẫu nhiên trong `Flux.defer` để suy ra rằng hai lần subscribe thuộc hai lượt khác nhau; nó chỉ định danh **execution attempt**.
+With client-supplied idempotency keys, the server must verify ownership context and bind the key to the right user/tenant/turn. Do not use a random ID generated inside `Flux.defer` to assume two subscriptions belong to different turns; it only identifies an **execution attempt**.
 
-## 12. Tính nhất quán khi nhiều lần subscribe
+## 12. Consistency Under Multiple Subscriptions
 
-Giả sử memory repository ban đầu có:
-
-~~~text
-U1: Tôi đang học Spring AI.
-A1: Tôi sẽ giúp bạn.
-~~~
-
-Người dùng thực hiện một lượt:
+Suppose the memory repository initially holds:
 
 ~~~text
-U2: Giải thích streaming.
+U1: I am learning Spring AI.
+A1: I will help you.
 ~~~
 
-Nếu ứng dụng tạo **hai subscription** dùng cùng conversation ID, sơ đồ có thể:
+The user submits one turn:
+
+~~~text
+U2: Explain streaming.
+~~~
+
+If the application creates **two subscriptions** using the same conversation ID, the flow may look like:
 
 ~~~mermaid
 sequenceDiagram
@@ -674,80 +674,80 @@ sequenceDiagram
     participant M as Memory Repository
     participant L as ChatModel
     par Attempt A
-        S1->>M: Đọc lịch sử
+        S1->>M: Read history
         M-->>S1: U1, A1
         S1->>L: U2 + history
     and Attempt B
-        S2->>M: Đọc lịch sử
+        S2->>M: Read history
         M-->>S2: U1, A1
         S2->>L: U2 + history
     end
     L-->>S2: A2-B
-    S2->>M: Cập nhật lịch sử
+    S2->>M: Update history
     L-->>S1: A2-A
-    S1->>M: Cập nhật lịch sử
+    S1->>M: Update history
 ~~~
 
-Kết quả cuối có thể phụ thuộc implementation: ghi nối thêm, ghi thay danh sách, cắt window theo lượt hoặc tranh chấp cập nhật. **Không thể suy ra chỉ từ `Flux` rằng lịch sử cuối sẽ là U2/A2-A và U2/A2-B theo thứ tự nào**.
+The final state depends on implementation details: append-only writes, list replacement, turn-based window trimming, or write contention. **You cannot deduce from `Flux` alone whether the final history will contain U2/A2-A and U2/A2-B in a specific order**.
 
-### 12.1. Những bất biến nên bảo vệ
+### 12.1. Invariants to Protect
 
-Trong ứng dụng có yêu cầu tính đúng đắn cao, nên xác định:
+In applications requiring strong correctness, define:
 
-1. Một **turnId** chỉ có một phản hồi được công nhận là kết quả cuối chính thức.
-2. Những lần thử lại không âm thầm làm nhân đôi cặp USER–ASSISTANT.
-3. Các chunk thuộc cùng một attempt có số thứ tự nếu được lưu.
-4. Khi stream lỗi/hủy, dữ liệu chỉ được đánh dấu completed sau khi đạt điều kiện hợp lệ.
-5. Quyền với conversation ID được kiểm tra trước mọi thao tác đọc/ghi.
-6. Trạng thái tool calls và kết quả bên ngoài có idempotency riêng nếu có hiệu ứng thực.
+1. One **turnId** has at most one recognized official final response.
+2. Retries never silently duplicate USER–ASSISTANT pairs.
+3. Chunks belonging to the same attempt carry sequence numbers if persisted.
+4. When a stream fails or cancels, records are only marked completed after meeting valid completion criteria.
+5. Authorization for the conversation ID is checked before every read/write operation.
+6. Tool call states and external side effects have their own idempotency if they mutate real state.
 
-### 12.2. Không dùng ChatMemory làm sổ cái
+### 12.2. Do Not Use ChatMemory as a Ledger
 
-`ChatMemory` và `MessageWindowChatMemory` được thiết kế cho **ngữ cảnh mô hình**, không phải nguồn duy nhất để chứng minh số lần gửi yêu cầu hoặc số lần tính phí. Nếu cần audit và chống trùng, dùng registry `turnId`/attempt với trạng thái rõ ràng, lưu transcript hoàn chỉnh theo chính sách và liên kết tới ChatMemory qua conversation ID.
+`ChatMemory` and `MessageWindowChatMemory` are designed for **model context**, not as the sole source of truth for request counts or billing charges. For auditing and deduplication, use a `turnId`/attempt registry with explicit states, store complete transcripts per policy, and link to `ChatMemory` via conversation ID.
 
-### 12.3. Nhiều instance vẫn cần điều phối
+### 12.3. Multiple Instances Still Require Coordination
 
-Ngay cả khi dùng JDBC/Redis làm repository chung, hai HTTP request đồng thời có thể cùng đọc lịch sử rồi cùng cập nhật. Shared backend không tự tạo transaction nguyên tử bao trùm **đọc memory → gọi ChatModel → ghi response**. Nếu cần thứ tự tuyệt đối, hãy xét hàng đợi/khóa theo conversation ID, optimistic version hoặc cơ chế điều phối workflow có timeout và khôi phục.
+Even with a shared JDBC/Redis repository, two concurrent HTTP requests can read the same history and update concurrently. A shared backend does not automatically create an atomic transaction spanning **read memory → call ChatModel → write response**. If strict turn ordering is needed, consider per-conversation queues/locks, optimistic versioning, or workflow coordination with timeouts and recovery.
 
-## 13. Backpressure, cancel và chi phí
+## 13. Backpressure, Cancellation, and Cost
 
-Reactor hỗ trợ **backpressure**, nhưng không nên giả định mọi provider LLM hoặc kết nối mạng có thể tạm dừng hoàn toàn quá trình sinh khi downstream giảm demand. Cơ chế của adapter/model/provider quyết định việc điều tiết thực tế.
+Reactor supports **backpressure**, but do not assume every LLM provider or network link can smoothly pause token generation when downstream reduces demand. Adapter, model, and provider mechanics dictate actual throttling.
 
-Nếu người dùng đóng tab:
+If the user closes the browser tab:
 
 ~~~text
 Client disconnect
-  → HTTP subscription bị cancel (khi framework truyền tín hiệu)
-  → có thể hủy upstream
-  → có thể không có AssistantMessage hoàn chỉnh
-  → chi phí đã phát sinh không tự mất đi
+  → HTTP subscription cancelled (when framework propagates signal)
+  → may cancel upstream
+  → may leave no complete AssistantMessage
+  → incurred charges do not vanish automatically
 ~~~
 
-`cancel` **không phải** `onComplete`. Nếu bạn chỉ lưu transcript hoàn chỉnh khi `doOnComplete`, kết nối bị hủy sẽ không có bản hoàn chỉnh. Nếu ghi từng chunk, bạn cần trạng thái **PARTIAL/CANCELLED** và chính sách có hiển thị nội dung dở dang cho người dùng hay không.
+`cancel` is **not** `onComplete`. If you only save complete transcripts in `doOnComplete`, a cancelled connection leaves no complete record. If persisting chunk-by-chunk, you need **PARTIAL/CANCELLED** states and a policy on whether to display incomplete text to the user.
 
-### 13.1. Metric khuyến nghị
+### 13.1. Recommended Metrics
 
-| Metric | Giá trị cần hiểu |
+| Metric | What to understand |
 |---|---|
-| Số request logic | Bao nhiêu lượt người dùng thực sự yêu cầu |
-| Số subscription | Bao nhiêu lần Publisher được đăng ký |
-| Số attempt gọi model | Bao nhiêu lần thực sự gửi yêu cầu tới provider |
-| Số lần memory read/write | Có side effect lặp ngoài thiết kế không |
-| Số complete/error/cancel | Phân biệt kết quả từng attempt |
-| Time to first chunk | Độ trễ đến dữ liệu đầu tiên |
-| Tổng thời gian stream | Độ trễ toàn lượt |
-| Token/cost từ provider | Chi phí thật nếu provider cung cấp usage đáng tin |
-| Kết quả dedup theo turnId | Có loại được retry trùng hay không |
+| Logical request count | How many turns the user actually requested |
+| Subscription count | How many times the Publisher was subscribed to |
+| Model attempt count | How many requests were actually sent to the provider |
+| Memory read/write count | Whether unintended duplicate side effects occurred |
+| Complete/error/cancel counts | Classify outcomes per attempt |
+| Time to first chunk | Latency to the first piece of data |
+| Total stream duration | End-to-end turn latency |
+| Provider tokens/cost | Actual cost if provider supplies reliable usage |
+| Deduplication hits by turnId | Whether duplicate retries were caught |
 
-Đừng coi `onNext` count là token count: một chunk có thể gồm nhiều ký tự/token, một số chunk có thể chứa metadata hoặc phản hồi rỗng.
+Do not treat `onNext` count as token count: one chunk can contain many characters/tokens, and some chunks carry metadata or empty text.
 
-### 13.2. Quyền riêng tư khi log streaming
+### 13.2. Privacy When Logging Streaming
 
-Log `conversationId`, `userId`, prompt và content có thể tiết lộ dữ liệu. Hãy dùng correlation ID không nhạy cảm, metric tổng hợp và chính sách truy cập log. Không log raw chunk chỉ để đếm lượt subscribe; `doOnSubscribe` và counter là đủ.
+Logging `conversationId`, `userId`, prompts, and content can expose sensitive data. Use non-sensitive correlation IDs, aggregate metrics, and strict log access policies. Never log raw chunks just to count subscriptions; `doOnSubscribe` and a counter suffice.
 
-## 14. Kiểm thử đơn vị bằng StepVerifier
+## 14. Unit Testing with StepVerifier
 
-`reactor-test` cung cấp `StepVerifier`, cho phép kiểm tra Publisher bằng tín hiệu xác định mà không cần gọi mô hình có phí. Ví dụ JUnit 5 và AssertJ:
+`reactor-test` provides `StepVerifier`, letting you verify Publisher behavior with deterministic signals without calling paid models. JUnit 5 and AssertJ example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -786,9 +786,9 @@ class FluxSubscriptionTest {
 }
 ~~~
 
-Test này chứng minh **hai subscription thực thi factory hai lần** đối với nguồn `Flux.defer`. Nó chưa chứng minh một ChatClient cụ thể gọi nhà cung cấp bao nhiêu lần; cần thêm integration test ở tầng ChatModel/Advisor để kiểm chứng hành vi đó.
+This test proves **two subscriptions invoke the factory twice** for a `Flux.defer` source. It does not prove how many times a specific `ChatClient` invokes a provider; add integration tests at the `ChatModel`/Advisor layer to verify that behavior.
 
-### 14.1. Kiểm tra cache sau khi hoàn tất
+### 14.1. Testing Cache After Completion
 
 ~~~java
 @Test
@@ -812,9 +812,9 @@ void cacheReplaysWithoutSecondSourceSubscription() {
 }
 ~~~
 
-Đây là phép thử **cơ chế cache với dữ liệu ngắn, cố định**. Trong sản phẩm, cache toàn bộ nội dung AI có thể giữ dữ liệu nhạy cảm trong RAM và không tự bảo đảm chống trùng giữa các HTTP request khác nhau.
+This tests the **caching mechanism with short, fixed data**. In production, caching full AI output keeps potentially sensitive data in RAM and does not prevent duplicate calls across separate HTTP requests.
 
-### 14.2. Kiểm tra cancellation
+### 14.2. Testing Cancellation
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -837,9 +837,9 @@ void doFinallyObservesCancellation() {
 }
 ~~~
 
-`Flux.never()` không phát item hay hoàn tất, nên test quyết định hủy subscription một cách chủ động. **Không dùng timer để đoán khi nào model trả chunk** trong unit test của semantics cancel.
+`Flux.never()` emits neither items nor completion, so the test explicitly triggers cancellation. **Do not rely on timers to guess when a model emits chunks** in unit tests of cancellation semantics.
 
-### 14.3. Test retry thực thi nguồn nhiều lần
+### 14.3. Testing That Retry Re-executes the Source
 
 ~~~java
 @Test
@@ -862,68 +862,68 @@ void retryResubscribesOnError() {
 }
 ~~~
 
-Test cho thấy `retry(1)` có thể đăng ký lại upstream. Trong ứng dụng AI, hãy gắn **attemptId** và chỉ retry khi nghiệp vụ cho phép; không giả định hai lần gọi mô hình hoặc tool luôn an toàn.
+This test shows `retry(1)` can re-subscribe upstream. In AI applications, attach an **`attemptId`** and only retry when business rules permit; never assume calling the model or tools twice is safe.
 
-**Ghi chú về dependency:** các đoạn test dùng JUnit Jupiter, AssertJ và `reactor-test`. Thêm dependency `reactor-test` ở scope test khi dự án chưa có. Các phép thử không cần gọi ChatModel.
+**Dependency note:** these test snippets use JUnit Jupiter, AssertJ, and `reactor-test`. Add `reactor-test` in test scope if your project lacks it. These tests do not require calling a `ChatModel`.
 
-## 15. Kiểm thử tích hợp với ChatClient và Memory Advisor
+## 15. Integration Testing with ChatClient and Memory Advisor
 
-Sau unit test Reactor, tạo một **ChatModel giả lập** có thể đếm số lần thực thi stream và phát dữ liệu xác định. Đăng ký **MessageChatMemoryAdvisor** với `MessageWindowChatMemory` và repository test. Không gửi request thật tới provider nếu chỉ muốn kiểm tra lifecycle.
+After Reactor unit tests, create a **fake `ChatModel`** that counts stream executions and emits deterministic chunks. Register **`MessageChatMemoryAdvisor`** with `MessageWindowChatMemory` and a test repository. Avoid hitting live providers solely to test lifecycle behavior.
 
-### 15.1. Các tình huống cần bao phủ
+### 15.1. Scenarios to Cover
 
-| Ca kiểm thử | Thao tác | Điều cần quan sát |
+| Test Case | Action | What to Observe |
 |---|---|---|
-| Assembly | Chỉ tạo `Flux`, chưa subscribe | Số lần model execution, repository read/write thực tế |
-| Một subscription | Một subscriber tiêu thụ hết | Số lần gọi model và trạng thái lưu |
-| Hai subscription | Subscribe lần lượt cùng Flux lạnh | Có lần thực thi thứ hai hay không; không đoán từ tên class |
-| Hai subscription đồng thời | Cùng conversation ID | Sự thay đổi thứ tự, side effect và race |
-| Log đúng bằng operator | `doOnNext/doFinally` rồi trả Flux | Không có subscriber phụ |
-| Controller tự subscribe | Một subscriber phụ + HTTP subscriber | Phát hiện lời gọi lặp và ngăn anti-pattern |
-| Retry trên lỗi trước chunk | `retry(1)` | Có thêm attempt và chính sách dedup |
-| Retry sau khi phát chunk | Phát partial rồi lỗi | Không gửi câu trả lời ghép sai ngoài chủ đích |
-| Client cancel | Hủy ở chunk đầu | Không tuyên bố đã hoàn tất, xử lý partial |
-| Cache một instance | Subscribe hai lần sau complete | Đánh giá phát lại, retention, bảo mật |
-| Hai tenant khác nhau | Cố tình dùng ID không thuộc quyền | Bị từ chối trước memory retrieval |
+| Assembly | Only build `Flux`, do not subscribe | Actual model executions and repository reads/writes |
+| Single subscription | One subscriber consumes fully | Model call count and saved state |
+| Two subscriptions | Sequentially subscribe to same cold Flux | Whether a second execution happens; do not guess from class names |
+| Two concurrent subscriptions | Same conversation ID | Order changes, side effects, and races |
+| Proper logging via operators | `doOnNext/doFinally` then return Flux | No extra subscriber |
+| Controller manual subscribe | Extra subscriber + HTTP subscriber | Catch duplicate calls and block the anti-pattern |
+| Retry on error before chunks | `retry(1)` | Extra attempt and deduplication policy |
+| Retry after partial chunks | Emit partial then error | Do not send accidentally spliced answers |
+| Client cancel | Cancel on first chunk | Do not mark completed; handle partial |
+| Cache single instance | Subscribe twice after complete | Evaluate replay, retention, security |
+| Two distinct tenants | Deliberately supply unauthorized ID | Rejected before memory retrieval |
 
-**Không đặt kỳ vọng cứng** “một request luôn có chính xác một lệnh add”: Advisor, repository và phiên bản Spring AI có thể chia logic ghi thành nhiều thao tác. Hãy dùng **baseline với một subscription**, sau đó so sánh trước/sau khi thêm subscriber thứ hai.
+**Do not set rigid assertions** like "one request always performs exactly one `add` call": Advisors, repositories, and Spring AI versions may split writes across multiple operations. Establish a **single-subscription baseline**, then compare before and after adding a second subscriber.
 
-### 15.2. Instrument repository hoặc model
+### 15.2. Instrumenting the Repository or Model
 
-Bạn có thể bọc ChatMemory hoặc một ChatModel fake để đếm `get/add/stream`. Nếu kiểm thử chỉ muốn đếm lệnh ở repository, hãy đảm bảo hành động **đọc lại kết quả để assert** không vô tình làm tăng biến đếm. Dùng bộ đếm theo **conversationId và turnId**, không dùng tổng số request chung khi các test chạy song song.
+You can wrap `ChatMemory` or a fake `ChatModel` to count `get`/`add`/`stream`. When counting repository operations in tests, ensure that **reading back results for assertions** does not accidentally increment your counters. Track counters by **`conversationId` and `turnId`**, not global totals when tests run in parallel.
 
-### 15.3. Kiểm tra StreamAdvisor thực sự chạy
+### 15.3. Verifying That StreamAdvisor Actually Runs
 
-Lưu ý Spring AI có hai nhánh:
+Note that Spring AI has two paths:
 
-- `CallAdvisor.adviseCall(..., CallAdvisorChain)` cho `call()`;
-- `StreamAdvisor.adviseStream(..., StreamAdvisorChain)` cho `stream()`.
+- `CallAdvisor.adviseCall(..., CallAdvisorChain)` for `call()`;
+- `StreamAdvisor.adviseStream(..., StreamAdvisorChain)` for `stream()`.
 
-Một Advisor chỉ triển khai **CallAdvisor** không tự động quan sát mọi stream. Nếu muốn đo lifecycle streaming, hãy dùng **StreamAdvisor** hoặc observability phù hợp và gắn đúng vào ChatClient.
+An Advisor implementing only **`CallAdvisor`** does not automatically observe streams. To instrument streaming lifecycles, implement **`StreamAdvisor`** or use appropriate observability and register it on `ChatClient`.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| Model bị gọi hai lần dù người dùng chỉ gửi một lượt | Có `subscribe()` thủ công và WebFlux lại subscribe | Trả một Flux duy nhất, chỉ quan sát bằng operator |
-| Log và UI nhận văn bản khác nhau | Hai cold subscriptions độc lập | Không tạo subscriber phụ; gắn log trên luồng UI |
-| Lịch sử USER/ASSISTANT xuất hiện hai lần | Retry/resubscribe, đăng ký Memory Advisor trùng hoặc ghi thủ công | Tách nguyên nhân, thêm turnId/idempotency |
-| Prompt dài hơn bình thường | Lịch sử hoặc vector memory bị đọc/chèn lặp | Kiểm tra subscription và Advisor chain |
-| Timeout nhưng provider vẫn tính phí | Hủy stream không đảo ngược công việc đã bắt đầu | Theo dõi usage thực tế, deadline và chính sách cancel |
-| Không ghi AssistantMessage khi client disconnect | Luồng bị cancel trước khi hoàn tất | Thiết kế trạng thái partial/cancel; kiểm tra Advisor/version |
-| `retry` tạo câu trả lời bị ghép nối | Partial output đã phát trước lỗi | Retry trước khi phát hoặc protocol có attempt/replace rõ ràng |
-| `cache` gây tăng bộ nhớ | Giữ các chunk không giới hạn | Không cache tùy tiện, đặt scope và giới hạn |
-| `share()` làm client mới thiếu đoạn đầu | Subscriber đến muộn trong hot stream | Dùng replay có chính sách nếu fan-out thực sự cần |
-| Viết log nặng làm stream chậm | I/O blocking trong `doOnNext` | Dùng metric nhẹ, xử lý blocking trên scheduler/hệ sự kiện riêng |
-| Count subscription không giống count token | Một chunk không phải một token | Dùng thông tin usage từ provider |
-| Hai request ghi cùng ID mất thứ tự | Repository dùng chung không tự điều phối turn | Serial hóa theo conversation ID hoặc version/queue |
-| Người dùng khác nhận content cache | Cache chia sẻ sai phạm vi | Cache theo actor/tenant, kiểm tra quyền, tránh chia sẻ bí mật |
+| Model called twice for a single user turn | Manual `subscribe()` plus WebFlux subscribing | Return a single Flux and observe only via operators |
+| Logger and UI see different text | Two independent cold subscriptions | Remove extra subscriber; attach logging on UI stream |
+| USER/ASSISTANT history appears twice | Retry/resubscribe, duplicate Memory Advisor registration, or manual writes | Isolate cause; add turnId/idempotency |
+| Prompt longer than expected | History or vector memory read/inserted twice | Inspect subscriptions and Advisor chain |
+| Timeout occurs yet provider still bills | Stream cancel does not undo started work | Monitor actual usage, deadlines, and cancel policy |
+| No `AssistantMessage` saved on client disconnect | Stream cancelled before completion | Design partial/cancel states; check Advisor/version |
+| `retry` produces spliced response | Partial output already emitted before error | Retry only before emission or use explicit attempt/replace protocol |
+| `cache` increases memory usage | Unbounded chunk retention | Avoid casual caching; enforce scopes and limits |
+| `share()` drops beginning for new clients | Late subscriber joins a hot stream | Use bounded replay if fan-out is truly needed |
+| Heavy logging slows streaming | Blocking I/O inside `doOnNext` | Use lightweight metrics; offload blocking to scheduler/event system |
+| Subscription/chunk count mismatches token count | A chunk is not a token | Use usage metadata from provider |
+| Two requests writing same ID lose order | Shared repository does not coordinate turns | Serialize per conversation ID or use versioning/queues |
+| Another user receives cached content | Mis-scoped cache sharing | Scope cache by actor/tenant, enforce auth, never share secrets |
 
-## 17. Bài thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Dự đoán số lần chạy
+### Exercise 1 — Predict Execution Counts
 
-Cho:
+Given:
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -934,13 +934,13 @@ stream.subscribe(System.out::println);
 stream.subscribe(System.out::println);
 ~~~
 
-Hãy dự đoán các giá trị được in và số cuối của counter. Giải thích điều gì thay đổi nếu thay `Flux.defer` bằng `Flux.just(counter.incrementAndGet())`.
+Predict the printed values and the final value of `counter`. Explain what changes if `Flux.defer` is replaced by `Flux.just(counter.incrementAndGet())`.
 
-**Tiêu chí đạt:** phân biệt được tính toán **eager** ở assembly với thực thi **lazy** khi subscription.
+**Pass criteria:** distinguish **eager** computation at assembly from **lazy** execution upon subscription.
 
-### Bài 2 — Phát hiện subscription phụ
+### Exercise 2 — Detect an Extra Subscription
 
-Cho controller:
+Given the controller:
 
 ~~~java
 Flux<String> answer = service.answer(id, question);
@@ -948,68 +948,68 @@ answer.subscribe(log::info);
 return answer;
 ~~~
 
-Hãy sửa để vẫn có metric thời gian, số chunk và lỗi nhưng **không tạo subscriber thứ hai**. Không ghi nguyên nội dung người dùng vào log.
+Refactor it to still collect timing, chunk count, and error metrics **without creating a second subscriber**. Do not log raw user content.
 
-**Tiêu chí đạt:** dùng `doOnSubscribe`, `doOnNext`, `doOnError` và `doFinally`; một consumer HTTP duy nhất.
+**Pass criteria:** use `doOnSubscribe`, `doOnNext`, `doOnError`, and `doFinally`; a single HTTP consumer.
 
-### Bài 3 — So sánh retry và cache
+### Exercise 3 — Compare retry and cache
 
-Viết test `StepVerifier` cho `Flux.defer` có đếm số lần chạy. Thử `retry(1)` khi lỗi lần đầu và `cache()` sau khi source hoàn tất, rồi so sánh counter.
+Write a `StepVerifier` test for `Flux.defer` that counts executions. Try `retry(1)` when the first attempt errors and `cache()` after source completion, then compare the counters.
 
-**Tiêu chí đạt:** hiểu rằng retry có thể **thực thi lại nguồn**, còn cache phát lại trên **cùng instance** mà không đồng nghĩa chống trùng xuyên HTTP requests.
+**Pass criteria:** understand that retry can **re-execute the source**, while cache replays on the **same instance** without providing cross-HTTP-request deduplication.
 
-### Bài 4 — Cancellation
+### Exercise 4 — Cancellation
 
-Dùng `Flux.never()` kết hợp `doFinally` và `StepVerifier.thenCancel()`. Sau đó thiết kế một stream test phát hai chunk rồi bị hủy, mô tả trạng thái transcript cần lưu.
+Combine `Flux.never()` with `doFinally` and `StepVerifier.thenCancel()`. Then design a test stream emitting two chunks before cancelling, and describe the transcript status to persist.
 
-**Tiêu chí đạt:** phân biệt `CANCELLED` với `COMPLETED`, không tự ghi một AssistantMessage hoàn chỉnh khi chưa có dữ liệu đầy đủ.
+**Pass criteria:** distinguish `CANCELLED` from `COMPLETED`, avoiding saving a complete `AssistantMessage` when data is incomplete.
 
-### Bài 5 — ChatMemory với hai subscription
+### Exercise 5 — ChatMemory Under Two Subscriptions
 
-Tạo ChatClient streaming bằng ChatModel giả lập, gắn **MessageChatMemoryAdvisor** với repository RAM. Gửi một lượt bằng một Flux và đăng ký hai lần; đếm số lần gọi model, `get/add` và message còn trong window.
+Build a streaming `ChatClient` using a fake `ChatModel` and attach **`MessageChatMemoryAdvisor`** with an in-memory repository. Create one Flux for a turn and subscribe to it twice; count model calls, `get`/`add` operations, and remaining messages in the window.
 
-**Tiêu chí đạt:** nêu được hành vi **quan sát được ở phiên bản đang chạy**, thay vì dự đoán cứng số message; xác định điểm nào gây lặp.
+**Pass criteria:** report the **observed behavior in your running version** instead of hardcoding message count assumptions; pinpoint what caused duplication.
 
-### Bài 6 — Thiết kế chống trùng xuyên request
+### Exercise 6 — Cross-Request Deduplication Design
 
-Một người dùng nhấn “Gửi” hai lần vì mạng chậm. Thiết kế `turnId` và idempotency key để server không tự coi đây là hai lượt hợp lệ. Đề xuất cách ghi trạng thái `STARTED/COMPLETED/FAILED` và thời điểm cho phép retry.
+A user clicks "Send" twice because of a slow network. Design a `turnId` and idempotency key so the server does not treat this as two distinct valid turns. Propose how to record `STARTED/COMPLETED/FAILED` statuses and when retries are permitted.
 
-**Tiêu chí đạt:** phân biệt một **logical turn** với một hay nhiều **execution attempt**, có kiểm tra tenant/user và kế hoạch phục hồi lỗi.
+**Pass criteria:** distinguish a **logical turn** from one or more **execution attempts**, incorporating tenant/user checks and failure recovery.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Tạo đối tượng `Flux` có đồng nghĩa đã gửi request tới ChatModel không?
-2. Phân biệt `assembly` và `subscription` bằng một ví dụ có side effect.
-3. Vì sao `Flux.defer` phù hợp để mô tả sự khác biệt đó?
-4. Hai subscriber vào cold Flux thường tác động thế nào tới upstream?
-5. Vì sao kết quả hai lần gọi cùng prompt có thể khác nhau?
-6. Nếu controller tự gọi `subscribe()` rồi trả Flux, có thể có bao nhiêu subscriber?
-7. `doOnNext` có tạo một subscriber khác không?
-8. `doFinally` quan sát những tín hiệu kết thúc nào?
-9. Vì sao `onComplete` khác `cancel` với memory và transcript?
-10. `retry(1)` có thể dẫn đến bao nhiêu lần subscribe vào nguồn nếu lần đầu lỗi?
-11. Vì sao retry sau partial output cần chính sách đặc biệt?
-12. `share()` và `cache()` khác nhau về cách phục vụ subscriber đến muộn?
-13. Vì sao cache trên một instance Flux không thay thế idempotency xuyên request?
-14. Nếu hai subscription dùng cùng conversation ID, tại sao lịch sử có thể sai thứ tự?
-15. MessageWindowChatMemory có tự khử trùng theo turnId không?
-16. Chỉ đếm `onNext` có đo được token hay chi phí mô hình không?
-17. Khi ChatClient có VectorStore Advisor, việc subscribe lặp ảnh hưởng gì tới embedding/search?
-18. Một StreamAdvisor khác CallAdvisor ở interface và kiểu kết quả nào?
-19. Cần bảo vệ user/tenant ra sao khi chia sẻ hoặc cache một stream AI?
-20. Tại sao cần test cả complete, error, cancel và hai subscriptions?
+1. Does creating a `Flux` object mean a request has already been sent to `ChatModel`?
+2. Distinguish `assembly` and `subscription` using an example with a side effect.
+3. Why is `Flux.defer` well-suited to demonstrate that distinction?
+4. How do two subscribers on a cold Flux typically affect upstream?
+5. Why can two invocations of the same prompt yield different outputs?
+6. If a controller calls `subscribe()` itself and then returns the Flux, how many subscribers may occur?
+7. Does `doOnNext` create another subscriber?
+8. Which terminal signals does `doFinally` observe?
+9. Why does `onComplete` differ from `cancel` for memory and transcripts?
+10. How many source subscriptions can `retry(1)` trigger if the first attempt fails?
+11. Why does retrying after partial output require a special policy?
+12. How do `share()` and `cache()` differ in serving late subscribers?
+13. Why does caching on a single Flux instance not replace cross-request idempotency?
+14. If two subscriptions share the same conversation ID, why can history become out of order?
+15. Does `MessageWindowChatMemory` deduplicate automatically by `turnId`?
+16. Does counting `onNext` events measure token count or model cost?
+17. When `ChatClient` uses a VectorStore Advisor, how does duplicate subscription affect embeddings/search?
+18. How does a `StreamAdvisor` differ from a `CallAdvisor` in interface and return type?
+19. How must user/tenant boundaries be protected when sharing or caching an AI stream?
+20. Why must tests cover complete, error, cancel, and dual subscriptions?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Flux là một Publisher mô tả luồng dữ liệu, không phải một lần thực thi đã được “đóng gói” cố định.** Với **cold Flux**, công việc downstream thường bắt đầu khi có subscription; đăng ký lại có thể chạy lại lời gọi ChatModel và các Advisor. `retry` hoặc `repeat` cũng có thể tạo thêm subscription, còn `share` và `cache` thay đổi cách chia sẻ/phát lại nhưng không tự cung cấp tính đúng đắn nghiệp vụ.
+**A `Flux` is a Publisher describing a data stream, not a pre-packaged, once-executed result.** With a **cold Flux**, downstream work generally starts upon subscription; re-subscribing can re-run the `ChatModel` call and Advisors. `retry` or `repeat` can also generate extra subscriptions, while `share` and `cache` alter sharing/replay mechanics without guaranteeing business-level correctness on their own.
 
-Khi tích hợp **ChatClient streaming** với **ChatMemory** và **Vector Store**, hãy để **một subscriber chính** điều khiển pipeline, quan sát bằng `doOn...` thay vì tạo subscriber phụ, phân biệt `onComplete`/`onError`/`cancel`, và theo dõi **conversationId → turnId → attemptId** nếu cần chống trùng. Với dữ liệu nhạy cảm, phải kiểm tra quyền trước mọi lần truy xuất/lưu và tránh log nội dung hội thoại. Những quyết định này giúp kiểm soát chi phí, tránh ghi nhớ lặp và giữ lịch sử nhất quán khi dùng streaming.
+When integrating **`ChatClient` streaming** with **`ChatMemory`** and a **Vector Store**, let **a single primary subscriber** drive the pipeline, observe using `doOn...` rather than spawning extra subscribers, distinguish `onComplete`/`onError`/`cancel`, and track **conversationId → turnId → attemptId** when deduplication is required. For sensitive data, enforce authorization before every retrieval/write and avoid logging conversation contents. These practices control costs, prevent duplicate memories, and keep history consistent under streaming.
 
-### Tài liệu tham khảo
+### References
 
-- [Project Reactor — Hot Versus Cold](https://projectreactor.io/docs/core/release/reference/advancedFeatures/reactor-hotCold.html): cold/hot Publisher, `defer`, `share` và cơ chế subscription.
-- [Project Reactor — Reactor Core Features](https://projectreactor.io/docs/core/release/reference/coreFeatures.html): tín hiệu reactive, backpressure và vòng đời Publisher.
-- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `stream().content()`, Advisor và cấu hình streaming.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): StreamAdvisor, StreamAdvisorChain, `nextStream`, chuỗi xử lý.
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): MessageChatMemoryAdvisor, giới hạn cửa sổ và phân biệt memory/history.
-- [Reactor Test — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): kiểm thử Publisher, lỗi, hoàn tất và hủy.
+- [Project Reactor — Hot Versus Cold](https://projectreactor.io/docs/core/release/reference/advancedFeatures/reactor-hotCold.html): cold/hot Publishers, `defer`, `share`, and subscription mechanics.
+- [Project Reactor — Reactor Core Features](https://projectreactor.io/docs/core/release/reference/coreFeatures.html): reactive signals, backpressure, and Publisher lifecycle.
+- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `stream().content()`, Advisors, and streaming configuration.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `StreamAdvisor`, `StreamAdvisorChain`, `nextStream`, and processing chains.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `MessageChatMemoryAdvisor`, window limits, and distinguishing memory/history.
+- [Reactor Test — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): testing Publishers, errors, completion, and cancellation.

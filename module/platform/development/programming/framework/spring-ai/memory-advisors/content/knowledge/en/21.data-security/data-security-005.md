@@ -1,27 +1,27 @@
-# Lọc hoặc che dữ liệu nhạy cảm trước khi lưu và ghi log
+# Filtering or Masking Sensitive Data Before Storage and Logging
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Learning Objectives and Context
 
-Giả sử một trợ lý học Java có `ChatClient` và `MessageChatMemoryAdvisor`. Người dùng vô tình gửi lời nhắn: “Hãy giải thích Spring Security. Email giả của tôi là student@example.invalid; token thử nghiệm là Bearer DEMO_TOKEN_123.”
+Suppose a Java learning assistant uses `ChatClient` and `MessageChatMemoryAdvisor`. A user accidentally sends the message: "Explain Spring Security. My mock email is student@example.invalid; test token is Bearer DEMO_TOKEN_123."
 
-Một lời nhắn có thể đi qua nhiều nơi: HTTP request, lịch sử `ChatMemoryRepository`, prompt gửi đến mô hình, kết quả công cụ, Vector Store, logs, traces, cache và backup. Nếu một bản sao vẫn chứa dữ liệu nhạy cảm thì việc che chuỗi ở giao diện không giải quyết được rủi ro.
+A single message can pass through many places: the HTTP request, `ChatMemoryRepository` history, prompts sent to the model, tool outputs, Vector Store, logs, traces, caches, and backups. If any copy still contains sensitive data, masking strings only in the UI fails to resolve the risk.
 
-Bài thuộc chương **Bảo mật dữ liệu** của module **SPRING_AI_MEMORY_ADVISORS**. Đề bài trực tiếp là **lọc hoặc che dữ liệu nhạy cảm trước khi lưu và ghi log**, gắn với quản lý ngữ cảnh hội thoại thông qua `ChatMemory`, `ChatMemoryRepository`, Advisor, `ChatClient` và bộ nhớ ngữ nghĩa từ Vector Store.
+This lesson belongs to the **Data Security** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The direct focus is **filtering or masking sensitive data before storage and logging**, tied to managing conversational context via `ChatMemory`, `ChatMemoryRepository`, Advisors, `ChatClient`, and semantic memory in a Vector Store.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại PII, credential, bí mật nghiệp vụ và thông tin không cần thiết.
-2. Phân biệt redaction, masking, tokenization, encryption và giảm dữ liệu.
-3. Xác định **ba ranh giới độc lập**: trước model, trước storage và trước logging/tracing.
-4. Viết bộ lọc Java minh họa cho email/credential dạng văn bản.
-5. Kiểm soát `ChatMemoryRepository.saveAll(...)` để assistant output cũng được xét trước khi lưu.
-6. Cấu hình Spring AI Observability an toàn và log các sự kiện hữu ích mà không có raw prompt/completion.
-7. Bảo vệ tool outputs, tài liệu RAG, metadata và streaming.
-8. Kiểm tra quyền theo conversation ID, retention, xóa dữ liệu và kiểm thử false positive/false negative.
+1. Classify PII, credentials, business secrets, and unnecessary information.
+2. Distinguish redaction, masking, tokenization, encryption, and data minimization.
+3. Identify **three independent boundaries**: before the model, before storage, and before logging/tracing.
+4. Write an illustrative Java filter for text-based emails and credentials.
+5. Guard `ChatMemoryRepository.saveAll(...)` so assistant output is also inspected before persistence.
+6. Configure Spring AI Observability safely and log useful events without raw prompts or completions.
+7. Protect tool outputs, RAG documents, metadata, and streaming.
+8. Enforce authorization per conversation ID, retention, data deletion, and test for false positives and false negatives.
 
-> **Phiên bản:** Ví dụ chính dùng API Chat Memory truyền thống của Spring AI 1.x/2.1.x. Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` được đánh dấu deprecated, hướng chuyển sang **Session Memory**. `VectorStoreChatMemoryAdvisor` không thuộc nhóm deprecated đó. Nguyên tắc bảo mật không phụ thuộc lựa chọn hệ memory.
+> **Version:** Main examples use the traditional Chat Memory API from Spring AI 1.x/2.1.x. As of **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are marked deprecated in favor of **Session Memory**. `VectorStoreChatMemoryAdvisor` is not part of that deprecation. The security principles do not depend on which memory system is chosen.
 
-## 2. Bản đồ nơi dữ liệu có thể bị sao chép
+## 2. Map of Where Data Can Be Copied
 
 ~~~mermaid
 flowchart TD
@@ -41,44 +41,44 @@ flowchart TD
     TRACE --> LOG
 ~~~
 
-| Điểm xử lý | Có thể chứa | Rủi ro cần kiểm soát |
+| Processing point | May contain | Risk to control |
 |---|---|---|
-| Request | Body, query string, Authorization header | Proxy hoặc filter ghi log thông tin gốc |
-| `ChatClient` và Advisors | User/system prompt, history, completion | Prompt được gửi tới provider hoặc bị log |
-| `ChatMemoryRepository` | User/assistant messages và metadata | Dữ liệu được lưu dài hơn cần thiết |
-| Session event log | Sự kiện hội thoại, tool calls/responses | Context view đã che nhưng event gốc còn raw |
-| Tool calling | Arguments, JSON result, exception | Secret/PII bị trả lại cho mô hình |
-| Vector Store | Chunk, metadata, embedding, query results | Nhúng dữ liệu nhạy cảm hoặc truy vấn chéo tenant |
-| Logs/traces/APM | Exception, prompt nếu bật, span attributes | Tập trung dữ liệu riêng tư vào hệ thống telemetry |
-| Cache/backup/export | Bản sao lịch sử cũ | Yêu cầu xóa không được áp dụng đầy đủ |
+| Request | Body, query string, Authorization header | Proxy or filter logs raw payload |
+| `ChatClient` and Advisors | User/system prompt, history, completion | Prompt sent to provider or logged |
+| `ChatMemoryRepository` | User/assistant messages and metadata | Data retained longer than needed |
+| Session event log | Conversation events, tool calls/responses | Context view masked while raw event stays intact |
+| Tool calling | Arguments, JSON result, exceptions | Secrets/PII fed back to model |
+| Vector Store | Chunks, metadata, embeddings, query results | Embedding sensitive data or cross-tenant queries |
+| Logs/traces/APM | Exceptions, prompts if enabled, span attributes | Concentrating private data in telemetry systems |
+| Cache/backup/export | Old history copies | Deletion requests not propagated completely |
 
-**Điểm quan trọng:** dữ liệu nhạy cảm không chỉ có trong `UserMessage.getText()`. Nó có thể nằm ở `AssistantMessage`, `SystemMessage`, tool call arguments, metadata, ảnh/âm thanh, URL, tên tệp và stack trace.
+**Key point:** sensitive data does not exist only in `UserMessage.getText()`. It can reside in `AssistantMessage`, `SystemMessage`, tool call arguments, metadata, images/audio, URLs, filenames, and stack traces.
 
-## 3. Phân loại dữ liệu và lựa chọn cách xử lý
+## 3. Data Classification and Handling Choices
 
-| Loại | Ví dụ giả lập | Hành động gợi ý |
+| Category | Synthetic example | Suggested action |
 |---|---|---|
-| Credential | Password, API key, Bearer token, cookie | Không gửi model/log; loại bỏ hoặc từ chối |
-| PII trực tiếp | Email, điện thoại, địa chỉ, giấy tờ | Redact/tokenize theo mục đích |
-| PII gián tiếp | Lịch trình hiếm, vị trí, chức danh, tổ hợp đặc điểm | Đánh giá tái nhận dạng; regex không đủ |
-| Tài chính/sức khỏe | Số tài khoản, tình trạng y tế | Chính sách chặt hơn về quyền, thời hạn và xử lý |
-| Bí mật tổ chức | Tài liệu khách hàng, mã nội bộ, URL có khóa | Kiểm tra quyền nguồn; minimization |
-| Nội dung kỹ thuật | Java API, version, mã lỗi | Tránh che nhầm dẫn đến trả lời sai |
-| Dữ liệu công khai hợp lệ | Tài liệu lập trình đã cho phép dùng | Lưu/truy xuất theo thời hạn phù hợp |
+| Credentials | Passwords, API keys, Bearer tokens, cookies | Never send to model/logs; strip or reject |
+| Direct PII | Email, phone, address, government IDs | Redact/tokenize according to purpose |
+| Indirect PII | Rare schedules, locations, job titles, identifying combinations | Assess re-identification risk; regex is insufficient |
+| Financial/health | Account numbers, medical conditions | Stricter policies for access, retention, and handling |
+| Organizational secrets | Customer docs, internal codes, signed URLs | Verify source permissions; minimize data |
+| Technical content | Java APIs, versions, error codes | Avoid over-masking that breaks answers |
+| Valid public data | Approved programming documentation | Store/retrieve within suitable retention |
 
-Các kỹ thuật thường gặp:
+Common techniques:
 
-- **Data minimization:** không thu thập hoặc không chuyển trường không cần thiết; nên ưu tiên trước mọi thuật toán.
-- **Redaction:** loại bỏ giá trị, chẳng hạn thay email bằng `[EMAIL_REDACTED]`.
-- **Masking:** giữ một phần được phép; có thể vẫn cho phép nhận diện.
-- **Tokenization/pseudonymization:** dùng token đại diện và lưu ánh xạ ở một kho an toàn, có thể truy ngược; không phải ẩn danh tuyệt đối.
-- **Encryption:** bảo vệ dữ liệu khi lưu/truyền, nhưng văn bản khi giải mã vẫn là dữ liệu nhạy cảm; không thay thế lọc trước logging/model.
-- **Anonymization:** giảm khả năng tái nhận dạng theo tiêu chuẩn phù hợp; không tự đạt được chỉ nhờ thay email bằng ID ổn định.
+- **Data minimization:** never collect or forward unnecessary fields; prioritize this before any algorithm.
+- **Redaction:** remove values, e.g., replacing an email with `[EMAIL_REDACTED]`.
+- **Masking:** keep a permitted partial form; may still allow recognition.
+- **Tokenization/pseudonymization:** use a surrogate token with mappings kept in a secure vault, reversible; not true anonymization.
+- **Encryption:** protects data at rest and in transit, yet decrypted text remains sensitive; does not replace filtering before logging/model calls.
+- **Anonymization:** reduces re-identification risk to an appropriate standard; not achieved automatically just by replacing email with a stable ID.
 
-Ví dụ:
+Example:
 
 ~~~text
-RAW (toàn bộ là dữ liệu giả):
+RAW (all synthetic data):
 Email: student@example.invalid
 Authorization: Bearer DEMO_TOKEN_123
 
@@ -87,19 +87,19 @@ Email: [EMAIL_REDACTED]
 Authorization: [CREDENTIAL_REDACTED]
 ~~~
 
-Không dùng dữ liệu người thật trong test, demo hoặc ví dụ tài liệu. Đối với credential thực bị chia sẻ nhầm, ngoài việc chặn lưu/log, còn phải có quy trình thu hồi hoặc xoay vòng khóa theo chính sách an toàn.
+Never use real people's data in tests, demos, or documentation examples. For real credentials accidentally shared, in addition to blocking persistence/logging, follow a key revocation or rotation procedure per security policy.
 
-## 4. Ba ranh giới bắt buộc phân biệt
+## 4. Three Mandatory Boundaries to Separate
 
-Một hệ thống thường cần đồng thời:
+A system typically needs all three simultaneously:
 
-1. **Trước khi gọi model/Advisor:** lọc dữ liệu user, RAG và tool mà mô hình **không được phép nhận**.
-2. **Trước khi ghi storage:** kiểm tra nội dung mà memory/session/vector/transcript thực sự lưu, gồm phản hồi assistant.
-3. **Trước khi ghi log/traces:** không log raw prompt/completion, request body, tool payload hoặc thông tin định danh không cần thiết.
+1. **Before calling the model/Advisor:** filter user, RAG, and tool data that the model **must not receive**.
+2. **Before writing to storage:** inspect content that memory/session/vector/transcript stores actually persist, including assistant responses.
+3. **Before writing logs/traces:** never log raw prompts/completions, request bodies, tool payloads, or unnecessary identifiers.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant S as Chat Service
     participant P as SensitiveDataPolicy
     participant C as ChatClient + MemoryAdvisor
@@ -112,7 +112,7 @@ sequenceDiagram
     P-->>S: Safe text
     S->>L: Event + counts, no raw text
     S->>C: Safe text + authorized conversationId
-    C->>M: Prompt đúng chính sách
+    C->>M: Policy-compliant prompt
     M-->>C: Assistant response
     C->>R: saveAll(messages)
     R->>P: Validate/sanitize before storage
@@ -120,16 +120,16 @@ sequenceDiagram
     R-->>C: Storage outcome
     C-->>S: Response
     S->>L: Result status + usage counts
-    S-->>U: Response theo chính sách
+    S-->>U: Policy-compliant response
 ~~~
 
-Nếu chỉ lọc **trước ChatClient**, assistant có thể tái tạo dữ liệu nhạy cảm từ lịch sử hoặc tool. Nếu chỉ lọc **trước repository**, prompt có thể đã được gửi tới provider. Nếu chỉ che **trước log**, database và Vector Store vẫn có thể giữ bản gốc.
+If you filter only **before `ChatClient`**, the assistant may still reproduce sensitive data from history or tools. If you filter only **before the repository**, the prompt has already been sent to the provider. If you mask only **before logging**, the database and Vector Store still hold the raw text.
 
-Các lớp kiểm soát phải có cùng chính sách phân loại nhưng phục vụ những điểm chặn khác nhau.
+All control layers must share the same classification policy while guarding distinct enforcement points.
 
-## 5. Java: bộ lọc văn bản để học nguyên lý
+## 5. Java: A Text Filter to Learn the Principles
 
-Đây là bộ lọc nhỏ cho **email và một vài mẫu credential có nhãn**, không phải bộ DLP sản phẩm. Nó minh họa cách dùng `Pattern`; bạn cần kiểm thử và bổ sung detector có ngữ cảnh cho dữ liệu thật.
+This is a small filter for **emails and a few labeled credential patterns**, not a production DLP suite. It illustrates using `Pattern`; you must test and add context-aware detectors for real data.
 
 ~~~java
 import java.util.regex.Pattern;
@@ -166,7 +166,7 @@ public final class SensitiveTextMasker {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 SensitiveTextMasker masker = new SensitiveTextMasker();
@@ -179,23 +179,23 @@ System.out.println(safe);
 // [EMAIL_REDACTED] Authorization: [CREDENTIAL_REDACTED]
 ~~~
 
-**Không log `text` hoặc raw user request trong ứng dụng thật.** `System.out.println` ở đây chỉ minh họa với dữ liệu giả.
+**Never log `text` or raw user requests in real applications.** `System.out.println` here is solely for illustrating synthetic data.
 
-### 5.1. Các giới hạn bảo mật của regex
+### 5.1. Security Limits of Regex
 
-- Không phát hiện mọi password, token không có nhãn hoặc dữ liệu đã được encode/chia nhỏ.
-- Không đọc dữ liệu trong media, attachment, JSON lồng nhau hoặc metadata.
-- Không nhận biết tất cả số điện thoại, số giấy tờ hay tổ hợp dữ liệu định danh.
-- Có thể che nhầm email ví dụ trong mã nguồn hoặc token ngôn ngữ lập trình.
-- Regex phức tạp với đầu vào rất dài có thể gây tốn CPU; cần giới hạn kích thước.
-- Detector dùng LLM ngoài hệ thống cũng có thể làm lộ văn bản đang quét; cần đánh giá nơi chạy detector.
-- Không thể đảm bảo data minimization chỉ bằng việc che email rồi để các chi tiết khác nguyên vẹn.
+- Misses arbitrary passwords, unlabeled tokens, or encoded/split values.
+- Cannot inspect media, attachments, nested JSON structures, or metadata.
+- Misses many phone formats, government IDs, or quasi-identifying combinations.
+- Can falsely mask example emails in source code or programming language tokens.
+- Complex regexes on very long inputs can consume CPU; enforce size bounds.
+- External LLM-based detectors can themselves leak scanned text; evaluate where detectors execute.
+- Data minimization cannot be achieved merely by masking emails while leaving other identifying details intact.
 
-Trong sản phẩm, kết hợp allowlist field, policy theo mục đích, secret detector, PII detector được kiểm thử, kiểm tra ngữ cảnh và quyết định **từ chối** khi không thể xử lý an toàn.
+In production, combine field allowlists, purpose-based policies, secret detectors, tested PII detectors, context inspection, and **rejection** when data cannot be handled safely.
 
-## 6. Lọc tại ingress trước khi ChatClient chạy
+## 6. Filtering at Ingress Before ChatClient Runs
 
-Ví dụ service dành cho user text, với `ConversationAccess` và `Actor` là những kiểu **do ứng dụng định nghĩa**, không phải lớp Spring AI:
+Example service for user text, where `ConversationAccess` and `Actor` are **application-defined types**, not Spring AI classes:
 
 ~~~java
 import org.slf4j.Logger;
@@ -232,7 +232,7 @@ public final class SafeChatService {
 
         String safeInput = masker.mask(input);
 
-        // Chỉ ghi nhận số liệu; không ghi input hoặc safeInput.
+        // Log only counts; never log input or safeInput.
         log.info("chat_request_received inputChars={} redacted={}",
             safeInput.length(), !safeInput.equals(input));
 
@@ -245,7 +245,7 @@ public final class SafeChatService {
 }
 ~~~
 
-Những type nghiệp vụ giả định:
+Assumed domain types:
 
 ~~~java
 public record Actor(String tenantId, String userId) {}
@@ -255,13 +255,13 @@ public interface ConversationAccess {
 }
 ~~~
 
-Các `public` top-level type trong ví dụ cần đặt ở tệp Java riêng nếu triển khai thật. Bean `SensitiveTextMasker` cũng cần được đăng ký vào Spring context. `ConversationAccess` phải xác minh actor từ Security principal đã được xác thực, không tin `tenantId` do client tự khai.
+In a real codebase, place top-level `public` types in separate Java files. Register the `SensitiveTextMasker` bean in the Spring context as well. `ConversationAccess` must derive the actor from an authenticated Security principal, never trusting a client-declared `tenantId`.
 
-Khi dùng `MessageChatMemoryAdvisor`, ChatClient phải được cấu hình gắn Advisor và `ChatMemory.CONVERSATION_ID` vào mỗi request. **Che user input không có nghĩa câu trả lời assistant hoặc tool output đã an toàn để lưu.** Thực hiện bước kiểm soát ở storage tiếp theo.
+When using `MessageChatMemoryAdvisor`, `ChatClient` must have the Advisor wired and pass `ChatMemory.CONVERSATION_ID` on each request. **Masking user input does not mean the assistant's reply or tool outputs are safe to persist.** Enforce the storage boundary next.
 
-## 7. Lọc hoặc từ chối trước ChatMemoryRepository.saveAll
+## 7. Filtering or Rejecting Before ChatMemoryRepository.saveAll
 
-Giao diện repository truyền thống trong Spring AI có các phương thức:
+The legacy repository interface in Spring AI defines:
 
 ~~~java
 List<String> findConversationIds();
@@ -270,13 +270,13 @@ void saveAll(String conversationId, List<Message> messages);
 void deleteByConversationId(String conversationId);
 ~~~
 
-Một Memory Advisor có thể ghi câu trả lời assistant **trước khi** service nhận được chuỗi kết quả từ `.call().content()`. Do đó gọi `masker.mask(answer)` trong controller sau khi `call()` hoàn tất có thể là **quá muộn** để ngăn lưu bản raw.
+A Memory Advisor can persist the assistant's reply **before** the service receives the string returned by `.call().content()`. Calling `masker.mask(answer)` in the controller after `call()` completes is therefore **too late** to prevent raw persistence.
 
-Một lựa chọn là đặt **decorator** ngay trước repository thực tế.
+One option is wrapping the real repository with a **decorator**.
 
-### 7.1. Decorator chỉ xử lý USER/ASSISTANT text-only
+### 7.1. Decorator Handling Only Text-Only USER/ASSISTANT Messages
 
-Ví dụ dưới đây cố ý **từ chối** metadata, media, tool calls và message type chưa hỗ trợ. Nó nhằm dạy nguyên tắc fail-closed, không phải một implementation đủ cho mọi model và mọi repository.
+The example below intentionally **rejects** metadata, media, tool calls, and unsupported message types. It teaches a fail-closed design, not a complete implementation for every model and repository.
 
 ~~~java
 import java.util.List;
@@ -347,7 +347,7 @@ public final class MaskingChatMemoryRepository
                 .build();
         }
 
-        // SystemMessage/ToolResponseMessage phải có policy riêng.
+        // SystemMessage/ToolResponseMessage must have dedicated policies.
         throw new IllegalArgumentException(
             "Unsupported message type");
     }
@@ -359,15 +359,15 @@ public final class MaskingChatMemoryRepository
 }
 ~~~
 
-Đặc biệt chú ý:
+Pay special attention to:
 
-- `getMetadata()` có thể chứa timestamp hoặc metadata nghiệp vụ hợp lệ. Wrapper demo này **từ chối mọi metadata**; nếu repository tạo timestamp lúc đọc, lần lưu lại có thể bị từ chối. Production cần allowlist theo từng key/type và bảo vệ cả giá trị lồng nhau.
-- System message, tool message, image/audio phải đi qua policy chuyên biệt; đừng sửa lỗi bằng cách cho mọi type chưa nhận biết đi qua nguyên trạng.
-- Việc đổi text cần giữ role và những thông tin kỹ thuật cần thiết. Không tự hủy tool-call IDs hoặc ranh giới tool call/response.
-- Wrapper ở đây không làm sạch **dữ liệu raw đã được lưu trước đó** và không tự ngăn các service khác dùng repository gốc.
-- Nếu sanitizer phát hiện dữ liệu không thể xử lý, **không được ghi nguyên bản chỉ để hoàn thành request**.
+- `getMetadata()` may hold timestamps or valid domain metadata. This demo wrapper **rejects all metadata**; if the repository attaches timestamps on read, re-saving could be rejected. Production needs per-key/type allowlists and protection for nested values.
+- System messages, tool messages, and images/audio must pass through dedicated policies; never fix errors by letting unknown types pass through untouched.
+- Text rewriting must preserve roles and required technical fields. Never corrupt tool-call IDs or tool call/response boundaries.
+- This wrapper does not scrub **raw data already persisted earlier**, nor does it stop other services from calling the underlying repository directly.
+- If the sanitizer encounters unprocessable data, **never persist the raw original just to let the request succeed**.
 
-### 7.2. Gắn repository bảo vệ vào ChatMemory
+### 7.2. Wiring the Guarded Repository into ChatMemory
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -391,20 +391,20 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-`sourceRepository`, `masker` và `chatModel` là các đối tượng đã được cấu hình ở ứng dụng. Cần kiểm tra dependency injection: nếu một ChatClient khác vẫn dùng bean repository chưa bảo vệ, nó có thể ghi dữ liệu raw.
+`sourceRepository`, `masker`, and `chatModel` are application-configured beans. Audit dependency injection: if another `ChatClient` still receives the unguarded repository bean, it can persist raw data.
 
-### 7.3. Khi che trước lưu làm mất thông tin cần thiết
+### 7.3. When Pre-Storage Masking Drops Needed Information
 
-Nếu người dùng hỏi “Tôi đã đăng ký bằng email nào?” mà memory chỉ giữ `[EMAIL_REDACTED]`, mô hình sẽ **không thể tự biết email thật**. Khi nghiệp vụ hợp lệ cần email, hãy lấy từ hệ thống tài khoản đã được xác thực và phân quyền, không cố giữ nguyên PII trong ChatMemory để model nhớ.
+If a user asks "Which email did I register with?" while memory holds `[EMAIL_REDACTED]`, the model **cannot know the real email**. When legitimate business workflows need the email, query the authenticated and authorized account service instead of keeping raw PII in `ChatMemory` for the model to memorize.
 
-Nếu bắt buộc liên kết dữ liệu qua nhiều lượt, cân nhắc mã tham chiếu có kho ánh xạ an toàn; không tự đưa plaintext trở lại prompt nếu mô hình không cần biết.
+If correlation across turns is mandatory, consider reference tokens backed by a secure mapping vault; never put plaintext back into prompts if the model does not need it.
 
-## 8. Logging: mặc định không ghi nội dung chat
+## 8. Logging: Never Log Chat Content by Default
 
-### 8.1. Mẫu logging nguy hiểm
+### 8.1. Dangerous Logging Patterns
 
 ~~~java
-// Không nên dùng trong ứng dụng có dữ liệu nhạy cảm:
+// Avoid in applications handling sensitive data:
 log.info("request={}", request);
 log.debug("prompt={}", prompt);
 log.info("assistant={}", response);
@@ -413,9 +413,9 @@ log.warn("chat failed: " + exception.getMessage());
 log.info("conversationId={}", conversationId);
 ~~~
 
-Dù dùng placeholder SLF4J `{}`, raw object hoặc `toString()` có thể lộ message/metadata. Exception message và stack trace cũng có thể chứa prompt hoặc dữ liệu nội bộ.
+Even with SLF4J `{}` placeholders, raw objects or `toString()` can expose messages/metadata. Exception messages and stack traces can likewise leak prompts or internal data.
 
-Thay bằng event chỉ chứa số liệu và mã lỗi:
+Replace with events containing only metrics and error codes:
 
 ~~~java
 log.info("chat_finished operation={} status={} inputChars={}",
@@ -425,27 +425,27 @@ log.warn("chat_failed operation={} errorCode={}",
     "reply", "MODEL_UNAVAILABLE");
 ~~~
 
-Không log full nội dung, kể cả **sau khi mask**, trừ khi quy trình gỡ lỗi đã được phê duyệt và kiểm soát; detector vẫn có false negatives, còn các chi tiết gián tiếp có thể nhận diện người.
+Never log full content—even **after masking**—unless an approved, access-controlled debugging workflow is active; detectors still have false negatives, and indirect details can identify individuals.
 
-### 8.2. An toàn logging không chỉ là code Java
+### 8.2. Logging Safety Is More Than Java Code
 
-Cần rà soát:
+Audit all of the following:
 
-- HTTP request/response logging và access log của reverse proxy.
-- Tracing/APM agent thu span attributes hoặc lỗi.
-- JDBC/ORM SQL và bind-parameter logging.
-- HTTP client log của model provider.
-- Tool execution logs, job processing, queue, cache.
-- Crash report, error reporting và snapshot.
-- Giao diện quản trị log và quyền export/download.
+- HTTP request/response logging and reverse proxy access logs.
+- Tracing/APM agents capturing span attributes or error details.
+- JDBC/ORM SQL and bind-parameter logging.
+- Model provider HTTP client logging.
+- Tool execution logs, job queues, and caches.
+- Crash reports, error reporting, and snapshots.
+- Log management UIs and export/download permissions.
 
-**Log nên phục vụ quan sát vận hành mà không trở thành bản sao đầy đủ của lịch sử chat.**
+**Logs should support operational observability without becoming a full replica of chat history.**
 
-## 9. Spring AI Observability: không bật prompt/response logging tùy tiện
+## 9. Spring AI Observability: Never Enable Prompt/Response Logging Casually
 
-Spring AI ghi nhận metrics/traces cho ChatClient, ChatModel, tools và Vector Store. Dữ liệu prompt/completion/tool content có thể rất nhạy cảm; theo tài liệu chính thức, những tùy chọn xuất nội dung này **mặc định tắt**.
+Spring AI records metrics/traces for `ChatClient`, `ChatModel`, tools, and Vector Stores. Prompt, completion, and tool content can be highly sensitive; per official documentation, options exporting these payloads are **disabled by default**.
 
-Ví dụ cấu hình rõ ràng:
+Explicit configuration example:
 
 ~~~yaml
 spring:
@@ -467,42 +467,42 @@ spring:
         log-query-response: false
 ~~~
 
-Phân biệt các property:
+Distinguish the properties:
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.ai.chat.client.observations.log-prompt` | Log prompt ở tầng ChatClient |
-| `spring.ai.chat.client.observations.log-completion` | Log completion ở tầng ChatClient |
-| `spring.ai.chat.observations.log-prompt` | Log prompt ở tầng ChatModel |
-| `spring.ai.chat.observations.log-completion` | Log completion ở tầng ChatModel |
-| `spring.ai.chat.observations.include-error-logging` | Cho phép thêm error logging trong observation |
-| `spring.ai.tools.observations.include-content` | Xuất nội dung arguments/results của tool |
-| `spring.ai.vectorstore.observations.log-query-response` | Log nội dung vector search response |
+| `spring.ai.chat.client.observations.log-prompt` | Logs prompts at the `ChatClient` layer |
+| `spring.ai.chat.client.observations.log-completion` | Logs completions at the `ChatClient` layer |
+| `spring.ai.chat.observations.log-prompt` | Logs prompts at the `ChatModel` layer |
+| `spring.ai.chat.observations.log-completion` | Logs completions at the `ChatModel` layer |
+| `spring.ai.chat.observations.include-error-logging` | Enables extra error logging inside observations |
+| `spring.ai.tools.observations.include-content` | Exports tool argument/result contents |
+| `spring.ai.vectorstore.observations.log-query-response` | Logs vector search response contents |
 
-Một số version cũ từng dùng `include-prompt`/`include-completion`, đã được đổi tên. Đảm bảo property đúng với dependency đang chạy; một property viết sai hoặc thuộc phiên bản cũ có thể bị bỏ qua.
+Some older versions used `include-prompt`/`include-completion`, which have since been renamed. Ensure properties match your running dependency version; a misspelled or outdated property can be silently ignored.
 
-**Cấu hình này không tự vô hiệu hóa log của gateway, custom Advisors, tools, JDBC, APM hay ứng dụng.** Các trường trace như conversation ID, query content, query filter và tool metadata cũng có thể nhạy cảm; cần policy cho exporter.
+**These settings do not automatically disable logs from gateways, custom Advisors, tools, JDBC, APM agents, or application code.** Trace fields like conversation IDs, query text, query filters, and tool metadata can also be sensitive; establish exporter policies.
 
-### 9.1. Metrics nên giữ gì?
+### 9.1. What Metrics Should Be Kept?
 
-| Trường gợi ý | Mục đích | Ghi chú |
+| Suggested field | Purpose | Notes |
 |---|---|---|
 | `operation` | chat/retrieve/tool | Low cardinality |
-| `status` | success/failure/cancel | Không gắn raw exception message |
-| `error_code` | Loại lỗi chuẩn hóa | Không chứa prompt |
-| `elapsed_ms` | Độ trễ | Dùng số |
-| `prompt_tokens/completion_tokens` | Chi phí | Theo provider/usage metadata |
-| `message_count` | Độ lớn memory | Không log text |
-| `redaction_count` | Mức xuất hiện dữ liệu cần che | Chỉ số tổng hợp, không tag định danh |
-| `storage_rejected_total` | Lưu trữ bị policy từ chối | Điều tra mà không log secret |
+| `status` | success/failure/cancel | Never attach raw exception messages |
+| `error_code` | Standardized error category | No prompt text |
+| `elapsed_ms` | Latency | Numeric |
+| `prompt_tokens/completion_tokens` | Cost | From provider/usage metadata |
+| `message_count` | Memory size | Never log text |
+| `redaction_count` | Rate of data requiring masking | Aggregate count, no identifying tags |
+| `storage_rejected_total` | Persistence rejected by policy | Investigate without logging secrets |
 
-Không dùng userId hoặc conversation ID raw làm metric labels; số lượng nhãn sẽ tăng mạnh và có thể lộ hoạt động người dùng.
+Never use raw `userId` or `conversationId` as metric labels; cardinality explodes and user activity can be exposed.
 
-## 10. Tool calling và RAG: giảm dữ liệu trước khi model nhìn thấy
+## 10. Tool Calling and RAG: Minimize Data Before the Model Sees It
 
-`MessageChatMemoryAdvisor` mặc định ở ngoài vòng tool calling trong Spring AI 2.1, nên thường chỉ lưu user message và final assistant message, không lưu toàn bộ tool response trung gian. Nhưng **tool result vẫn có thể được gửi tới model trong lượt hiện tại** và xuất hiện ở tool logs.
+In Spring AI 2.1, `MessageChatMemoryAdvisor` runs outside the tool-calling loop by default, so it usually stores only user messages and final assistant messages rather than intermediate tool responses. Still, **tool results are sent to the model in the current turn** and can appear in tool logs.
 
-### 10.1. Thiết kế DTO tool đã được phân quyền
+### 10.1. Designing an Authorized Tool DTO
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -520,7 +520,7 @@ public final class StudentTools {
     }
 
     @Tool(description =
-        "Trả tiến độ học được phép xem, không trả định danh riêng")
+        "Returns authorized study progress without private identifiers")
     public SafeStudent getProgress(String studentRef) {
         var student = students.requireVisible(studentRef);
         return new SafeStudent(
@@ -532,16 +532,16 @@ public final class StudentTools {
 }
 ~~~
 
-`AuthorizedStudentService` là interface/service do ứng dụng tự tạo, có trách nhiệm lấy actor từ Security context và kiểm tra quyền. Không cho model tự quyết định tenant bằng tham số tool; `studentRef` chỉ là khóa tra cứu.
+`AuthorizedStudentService` is an application-built interface/service responsible for obtaining the actor from the Security context and checking permissions. Never let the model pick a tenant via tool arguments; `studentRef` is only a lookup reference.
 
-`progressSummary()` là văn bản tự do nên vẫn phải kiểm tra dữ liệu nhạy cảm. DTO an toàn là **allowlist field và policy trên giá trị**, không chỉ việc đổi tên class.
+Because `progressSummary()` is free-form text, it must still be checked for sensitive data. A safe DTO requires **allowlisting fields and enforcing policies on values**, not merely renaming the class.
 
-### 10.2. Lọc trước khi tạo embedding
+### 10.2. Filter Before Creating Embeddings
 
-Nếu dữ liệu chat hoặc tài liệu RAG đã đi vào `vectorStore.add(...)`, văn bản có thể đã được gửi sang `EmbeddingModel` và lưu thành `Document`/embedding.
+Once chat data or RAG documents enter `vectorStore.add(...)`, text may have already been sent to `EmbeddingModel` and stored as `Document`/embeddings.
 
 ~~~text
-Nguồn dữ liệu
+Data source
    |
    v
 Classify + verify access + minimize
@@ -562,43 +562,43 @@ Similarity search + authorization filter
 Allowed evidence for prompt
 ~~~
 
-Embedding **không phải encryption hay anonymization**. Không coi việc che email **sau retrieval** là đủ khi bản gốc đã được index và lưu. Nếu một nguồn không được phép dùng, loại khỏi tập truy xuất ngay từ metadata filter/authorization trước khi đưa dữ liệu vào prompt.
+Embeddings **are neither encryption nor anonymization**. Never treat masking an email **after retrieval** as sufficient when the raw original was already indexed and stored. If a source is unauthorized, exclude it at the metadata filter/authorization layer before any data enters the prompt.
 
-## 11. Metadata, media, JSON và các message type khác
+## 11. Metadata, Media, JSON, and Other Message Types
 
-Không nên chỉ lọc `UserMessage.getText()` vì các đường dữ liệu khác gồm:
+Do not filter only `UserMessage.getText()`, because other data channels include:
 
-- `UserMessage.getMedia()`: ảnh, âm thanh, attachment.
-- `AssistantMessage.getToolCalls()`: arguments dạng JSON, có thể chứa token hoặc số định danh.
-- `ToolResponseMessage`: dữ liệu do ứng dụng/tool trả về và stack trace.
-- `SystemMessage`: có thể chứa nội dung được ghép từ dữ liệu nghiệp vụ.
-- `Message.getMetadata()`: timestamp, user/tenant ID, file path, URL, header, thuộc tính khác.
-- Custom Advisor context: map chứa dữ liệu ứng dụng truyền qua chain.
+- `UserMessage.getMedia()`: images, audio, attachments.
+- `AssistantMessage.getToolCalls()`: JSON arguments that may contain tokens or IDs.
+- `ToolResponseMessage`: payloads returned by apps/tools and stack traces.
+- `SystemMessage`: may contain text interpolated from business data.
+- `Message.getMetadata()`: timestamps, user/tenant IDs, file paths, URLs, headers, and custom attributes.
+- Custom Advisor context: maps carrying application data through the chain.
 
-Sai:
+Wrong:
 
 ~~~java
 String sanitized = masker.mask(message.toString());
-repository.saveAll(id, List.of(message)); // Vẫn lưu nguyên object gốc!
+repository.saveAll(id, List.of(message)); // Still saves the raw original object!
 ~~~
 
-Nguyên tắc đúng:
+Correct principle:
 
 ~~~text
 Message
- -> Phân loại kiểu Message
- -> Duyệt những trường có thể chứa dữ liệu
- -> Áp policy cho text/metadata/media/tool arguments
- -> Tạo đối tượng mới giữ đúng role và cấu trúc hợp lệ
- -> Kiểm tra lại toàn bộ đối tượng
- -> Mới ghi vào repository
+ -> Dispatch by Message type
+ -> Inspect all fields capable of holding data
+ -> Apply policy to text/metadata/media/tool arguments
+ -> Construct a new object preserving role and valid structure
+ -> Re-validate the full object
+ -> Only then write to repository
 ~~~
 
-Với JSON, nên parse thành DTO/structure, dùng allowlist field trước khi serialize, thay vì áp regex mù trên toàn chuỗi. Nếu chưa hỗ trợ một kiểu dữ liệu, **fail closed** và chuyển qua pipeline được phê duyệt; đừng mặc định cho qua.
+For JSON, parse into DTOs/structures and apply field allowlists before serializing, rather than running blind regexes across raw JSON strings. If a data type is unsupported, **fail closed** and route through an approved pipeline; never pass it through by default.
 
-## 12. Streaming: không che từng chunk rồi nghĩ là an toàn
+## 12. Streaming: Do Not Mask Per Chunk and Assume Safety
 
-Một email có thể được model gửi qua các chunk khác nhau:
+An email can be emitted across multiple model chunks:
 
 ~~~text
 chunk 1: "student"
@@ -606,11 +606,11 @@ chunk 2: "@example"
 chunk 3: ".invalid"
 ~~~
 
-Nếu chạy `masker.mask(chunk)` cho từng chunk độc lập, không chunk nào chứa email hoàn chỉnh, vì vậy các ký tự vẫn có thể lọt vào SSE hoặc log.
+If you run `masker.mask(chunk)` on each chunk independently, no single chunk contains the complete email, so the characters slip straight into SSE or logs.
 
-### 12.1. Hai yêu cầu khác nhau
+### 12.1. Two Distinct Requirements
 
-**Khi mục tiêu là log an toàn:** đừng log **bất kỳ nội dung chunk nào**. Chỉ ghi số chunk, độ trễ, token usage (nếu được cung cấp) và trạng thái nguồn.
+**When the goal is safe logging:** never log **any chunk content**. Log only chunk counts, latency, token usage (if provided), and terminal status.
 
 ~~~java
 Flux<String> safeToObserve = client.prompt()
@@ -623,135 +623,135 @@ Flux<String> safeToObserve = client.prompt()
     .doFinally(signal -> recordTerminalSignal(signal));
 ~~~
 
-`incrementChunkCounter`, `incrementErrorCounter` và `recordTerminalSignal` là callback metrics **do ứng dụng tự định nghĩa**, phải không chặn luồng và không ghi raw response.
+`incrementChunkCounter`, `incrementErrorCounter`, and `recordTerminalSignal` are **application-defined** metric callbacks that must be non-blocking and never log raw responses.
 
-**Khi phải che trước khi gửi cho client:** cần bộ phát hiện có state theo subscription, giữ buffer/look-behind đủ dài và chấp nhận độ trễ để nhận diện mẫu qua ranh giới chunk. Nếu không thể bảo đảm phát hiện an toàn, chọn cách **kiểm tra output hoàn chỉnh trước khi phát**, thay vì streaming raw content.
+**When output must be masked before reaching clients:** you need a per-subscription stateful detector with a look-behind buffer long enough (and accepting slight buffering latency) to catch patterns across chunk boundaries. If safe detection cannot be guaranteed, **inspect the complete output before emitting** rather than streaming raw content.
 
-Dù lựa chọn nào, tránh `collectList()` không giới hạn trên stream dài chỉ để gộp chuỗi, vì có thể tăng RAM và phá trải nghiệm streaming. Kiểm tra backpressure, timeout, giới hạn kích thước buffer và hành vi khi cancel.
+In either case, avoid unbounded `collectList()` on long streams just to concatenate strings, as it spikes memory and degrades streaming UX. Test backpressure, timeouts, buffer limits, and cancellation behavior.
 
-### 12.2. Lỗi/cancel không làm dữ liệu đã phát biến mất
+### 12.2. Errors/Cancellations Do Not Erase Already Emitted Data
 
-Khi HTTP đã phát vài chunk rồi disconnect, provider có thể vẫn chạy, tool có thể đã thực thi và Memory Advisor có thể đã ghi một phần trạng thái. `onComplete`, `onError` và `cancel` là các kết quả khác nhau; **không đồng nhất stream bị hủy với rollback**.
+When HTTP emits a few chunks and disconnects, the provider may keep running, tools may have executed, and the Memory Advisor may have written partial state. `onComplete`, `onError`, and `cancel` are distinct outcomes; **do not equate a canceled stream with a rollback**.
 
-Không lưu mỗi chunk như một `AssistantMessage` hoàn chỉnh trong ChatMemory. Nếu cần bản nháp cho UI, lưu ở kho riêng với trạng thái `PARTIAL/FAILED/CANCELLED`, kiểm soát quyền và TTL.
+Never save each chunk as a complete `AssistantMessage` in `ChatMemory`. If the UI needs drafts, persist them in a separate store with `PARTIAL/FAILED/CANCELLED` states, access controls, and TTLs.
 
-## 13. Tokenization và kho ánh xạ riêng
+## 13. Tokenization and Separate Mapping Vaults
 
-Một số nghiệp vụ cần duy trì quan hệ giữa nhiều lượt nhưng không cần đưa danh tính thật cho LLM.
+Some workflows need continuity across turns without exposing real identities to the LLM.
 
 ~~~text
-Dữ liệu thật: "Phân tích kế hoạch học của student@example.invalid."
-Prompt đã giảm dữ liệu: "Phân tích kế hoạch học của learner-ref-A17."
-Kho ánh xạ riêng: learner-ref-A17 -> hồ sơ đã phân quyền.
+Real data: "Analyze study plan for student@example.invalid."
+Minimized prompt: "Analyze study plan for learner-ref-A17."
+Separate mapping vault: learner-ref-A17 -> authorized profile.
 ~~~
 
-Quy trình nên gồm:
+The workflow should include:
 
-1. Tạo mã đại diện khó đoán, gắn phạm vi tenant, mục đích và thời hạn.
-2. Lưu ánh xạ trong vault/kho đã mã hóa, có kiểm tra quyền và audit truy cập.
-3. Chỉ đưa mã tham chiếu vào prompt và memory khi được phép.
-4. Khi cần tra ngược, xác thực actor và kiểm tra lại quyền tại thời điểm truy vấn.
-5. Xóa hoặc vô hiệu hóa ánh xạ theo retention và yêu cầu nghiệp vụ.
-6. Đánh giá khả năng tái nhận dạng từ những chi tiết khác còn lại trong prompt.
+1. Generate an unguessable surrogate identifier scoped to tenant, purpose, and expiration.
+2. Store the mapping in an encrypted vault/store with access control and audit logging.
+3. Pass only the reference token into prompts and memory when permitted.
+4. When resolving back, authenticate the actor and re-check permissions at query time.
+5. Delete or revoke mappings per retention and business rules.
+6. Assess re-identification risk from other details remaining in the prompt.
 
-Không gọi phép băm SHA-256 thuần email là “ẩn danh”: email có không gian giá trị đoán được, nên dễ bị dò qua từ điển. HMAC, salt theo phạm vi và token ngẫu nhiên có các thuộc tính khác nhau; lựa chọn phải dựa trên threat model và yêu cầu cần tra ngược hay không.
+Never call a plain SHA-256 hash of an email "anonymized": email addresses have a predictable value space and are easy to dictionary-attack. HMACs, scoped salts, and random tokens have different properties; choose based on your threat model and whether reversibility is needed.
 
-**Che dữ liệu khác với xóa quyền truy cập.** Dù dùng token, ứng dụng vẫn phải phân quyền tài nguyên và không được dùng các token đó như mật khẩu hoặc chứng cứ sở hữu.
+**Masking data is not the same as removing access rights.** Even with tokens, the application must authorize resources and never treat such tokens as passwords or proof of ownership.
 
-## 14. Phân quyền, retention và quyền xóa
+## 14. Authorization, Retention, and Right to Deletion
 
-`ChatMemory` và `ChatMemoryRepository` chọn lịch sử theo `conversationId`; chúng không tự xác minh người gửi ID đó có quyền sở hữu. Trước mỗi lần tiếp tục, liệt kê hoặc xóa cần kiểm tra actor và tenant trong lớp ứng dụng.
+`ChatMemory` and `ChatMemoryRepository` select history by `conversationId`; they do not verify whether the caller owns that ID. Before continuing, listing, or deleting, enforce actor and tenant checks in the application layer.
 
 ~~~text
-Security principal đã xác thực
+Authenticated security principal
         |
         v
 Actor(userId, tenantId)
         |
         v
-Kiểm tra owner / grant / trạng thái conversation
+Check owner / grant / conversation status
         |
         v
 Sanitize -> ChatClient/Memory Advisor -> Guarded Storage
 ~~~
 
-Những điểm cần lưu ý:
+Key points:
 
-- Không dùng chung `conversationId = "default"` cho mọi tài khoản.
-- `findConversationIds()` của repository không phải API liệt kê đã phân quyền cho một user.
-- `chatMemory.clear(id)` hoặc `deleteByConversationId(id)` chỉ xóa phạm vi lưu trữ tương ứng, không tự xóa transcript, summary, cache hay Vector Store.
-- Nếu dùng Session Memory, event log cũng có thể chứa bản raw; window/compaction đã che không chứng minh log gốc đã sạch.
-- Khi DELETE đang diễn ra, các stream cũ có thể ghi lại sau xóa nếu không điều phối concurrency. Dùng trạng thái `DELETING` và cơ chế chặn ghi phù hợp.
-- Cần định nghĩa backup retention, thời hạn lưu log và quy trình khôi phục dữ liệu đã bị xóa theo chính sách.
+- Never share `conversationId = "default"` across accounts.
+- `repository.findConversationIds()` is not a user-authorized listing API.
+- `chatMemory.clear(id)` or `deleteByConversationId(id)` deletes only that store's scope, not separate transcripts, summaries, caches, or Vector Stores.
+- When using Session Memory, the event log may still hold raw entries; a masked context view or compaction does not prove the underlying log is clean.
+- While `DELETE` is running, stale streams can write data back afterward unless concurrency is coordinated. Use a `DELETING` state and appropriate write locks/fencing.
+- Define backup retention, log retention, and rules for handling deleted data during restores.
 
-### 14.1. Lập bảng phạm vi xóa
+### 14.1. Deletion Scope Table
 
-| Kho | Cần làm gì? | Rủi ro |
+| Store | What to do | Risk |
 |---|---|---|
-| ChatMemoryRepository | Xóa message của ID đã xác minh quyền | Có thể tồn tại bản sao ở kho khác |
-| SessionRepository | Xử lý session events theo chính sách | Xóa context view không đồng nghĩa xóa event |
-| Transcript database | Xóa/ẩn/xóa định kỳ theo retention | Bản UI có thể giữ thông điệp cũ |
-| Vector Store | Xóa Document/embedding theo source ID hoặc conversation ID | Embedding cũ có thể vẫn được truy xuất |
-| Cache, summary | Vô hiệu hóa/xóa bản sao | Dữ kiện đã che một phần vẫn có thể nhạy cảm |
-| Logs/APM | Retention, redaction và hạn chế quyền xem | Log cũ có thể chứa dữ liệu trước khi bật policy |
-| Backups | Chu kỳ hết hạn và quy tắc restore | Khôi phục backup có thể khôi phục dữ liệu đã xóa |
-| Token vault | Xóa/thu hồi ánh xạ khi cần | Còn khả năng tái nhận dạng |
+| `ChatMemoryRepository` | Delete messages for authorized ID | Copies may exist in other stores |
+| `SessionRepository` | Handle session events per policy | Clearing context view does not mean deleting events |
+| Transcript database | Delete/hide/purge per retention | UI cache may hold stale messages |
+| Vector Store | Delete `Document`/embeddings by source ID or conversation ID | Old embeddings may remain retrievable |
+| Caches, summaries | Invalidate/delete copies | Partially masked facts can still be sensitive |
+| Logs/APM | Retention, redaction, and strict view permissions | Older logs may hold pre-policy data |
+| Backups | Expiration cycles and restore rules | Restoring backups can reintroduce deleted data |
+| Token vault | Delete/revoke mappings when required | Residual re-identification risk |
 
-Không đưa thông tin nhạy cảm vào ticket vận hành khi xử lý yêu cầu xóa. Chỉ dùng mã công việc, trạng thái và thời điểm xử lý đã được phép.
+Never copy sensitive information into operational tickets when processing deletion requests. Use only authorized job IDs, statuses, and timestamps.
 
-## 15. Chi phí, tính nhất quán và chất lượng sau khi che
+## 15. Cost, Consistency, and Quality After Masking
 
-### 15.1. Tính đúng chức năng
+### 15.1. Functional Correctness
 
-Masking có thể làm mất dữ kiện mà model cần. Ví dụ người dùng hỏi email đã đăng ký trong tài khoản: nếu memory chỉ lưu `[EMAIL_REDACTED]`, model **không thể biết email thật**.
+Masking can remove facts the model needs. For example, if a user asks which email is registered to their account while memory stores only `[EMAIL_REDACTED]`, the model **cannot know the real email**.
 
-Đó là hành vi có chủ đích, không phải lỗi Spring AI. Khi cần, ứng dụng phải hỏi dịch vụ tài khoản đã xác thực/ủy quyền, thay vì biến LLM memory thành nguồn sự thật về danh tính.
+That is intentional behavior, not a Spring AI bug. When needed, the application should query the authenticated/authorized account service rather than turning LLM memory into the source of truth for identity.
 
-### 15.2. Chi phí
+### 15.2. Cost
 
-Đánh giá cả chi phí của detector lẫn lợi ích giảm lưu trữ và số token:
+Measure both detector cost and savings in storage and tokens:
 
-- Tần suất dữ liệu phải che, số trường bị từ chối.
-- Độ trễ phân loại và lượng CPU/API cho DLP.
-- Token history được gửi qua ChatClient; token RAG/embedding.
-- Kích thước log, Vector Store, transcript và backup.
-- Mức độ trả lời sai do dữ liệu bị che nhầm.
-- Mức độ rò rỉ còn phát hiện trong các bài kiểm thử canary.
+- Frequency of masked items and rejected fields.
+- Classification latency and CPU/API usage for DLP.
+- History tokens sent via `ChatClient`; RAG/embedding tokens.
+- Sizes of logs, Vector Stores, transcripts, and backups.
+- Answer degradation caused by false-positive masking.
+- Residual leaks caught by canary tests.
 
-Không dùng số chunk hay số ký tự làm phép đo token chính xác; nếu provider hỗ trợ, theo dõi usage thực tế.
+Never use chunk counts or character counts as exact token measurements; track real provider usage metadata where supported.
 
-### 15.3. Tính nhất quán
+### 15.3. Consistency
 
-Nếu một service lọc theo policy phiên bản cũ, service khác lọc theo bản mới, lịch sử có thể chứa hai cách diễn đạt không nhất quán. Để tránh:
+If one service filters under an old policy version while another uses a new policy, history can contain inconsistent representations. To avoid this:
 
-1. Quản lý policy version có thể theo dõi mà không để lộ nội dung.
-2. Dùng cổng xử lý thống nhất cho nhiều service.
-3. Khi cần, tuần tự hóa request cùng conversation ID để tránh lost update.
-4. Kiểm tra dữ liệu trước khi migrate repository hoặc Session Memory.
-5. Rà soát việc các bản ghi **đã lưu trước khi bật policy** còn chứa raw data.
-6. Với dữ kiện cá nhân có thời điểm hiệu lực, không coi bản cũ và bản mới là nguồn sự thật ngang nhau.
+1. Track policy versions without exposing content.
+2. Route multiple services through a unified processing gate.
+3. Serialize requests per conversation ID when necessary to avoid lost updates.
+4. Inspect existing data before migrating repositories or Session Memory.
+5. Audit records **saved prior to enabling the policy** that still hold raw data.
+6. For time-sensitive personal facts, never treat old and new entries as equal sources of truth.
 
-## 16. Kiểm thử lọc và logging bằng dữ liệu giả
+## 16. Testing Filtering and Logging with Synthetic Data
 
-Ma trận kiểm thử tối thiểu:
+Minimum test matrix:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| `student@example.invalid` | Thay bằng `[EMAIL_REDACTED]` |
-| `Bearer DEMO_TOKEN_123` | Thay bằng `[CREDENTIAL_REDACTED]` |
-| `password=DEMO_ONLY` | Thay bằng `[CREDENTIAL_REDACTED]` |
-| `Spring AI 2.1.0` | Giữ nguyên phiên bản kỹ thuật |
-| Message có metadata chứa email | Decorator demo từ chối |
-| Message chứa tool calls/media | Decorator demo từ chối; dùng pipeline chuyên biệt |
-| Assistant trả email giả lập | Kiểm tra trước lưu tại repository |
-| Tool trả JSON có field `apiKey` | Tool chỉ trả DTO đã allowlist |
-| Document RAG chứa email | Lọc trước embedding và kiểm tra truy xuất |
-| Email bị chia thành nhiều stream chunks | Không có raw chunk trong log |
-| User A gửi ID hội thoại của B | Bị từ chối trước khi đọc memory |
-| Chat bị xóa trong lúc đang streaming | Không có stale writer ghi lại memory sau xóa |
-| Log/trace exporter có canary secret | Không có canary trong đầu ra telemetry |
+| `student@example.invalid` | Replaced with `[EMAIL_REDACTED]` |
+| `Bearer DEMO_TOKEN_123` | Replaced with `[CREDENTIAL_REDACTED]` |
+| `password=DEMO_ONLY` | Replaced with `[CREDENTIAL_REDACTED]` |
+| `Spring AI 2.1.0` | Technical version preserved intact |
+| Message with metadata containing email | Demo decorator rejects |
+| Message with tool calls/media | Demo decorator rejects; routed to dedicated pipeline |
+| Assistant outputs synthetic email | Checked before persistence in repository |
+| Tool returns JSON with `apiKey` field | Tool returns only allowlisted DTO |
+| RAG document containing email | Filtered before embedding and checked at retrieval |
+| Email split across multiple stream chunks | Zero raw chunks in logs |
+| User A submits B's conversation ID | Rejected before reading memory |
+| Chat deleted while streaming | No stale writer re-persists memory after deletion |
+| Log/trace exporter with synthetic canary secret | Zero canary appearances in telemetry output |
 
-### 16.1. JUnit cho bộ lọc
+### 16.1. JUnit Test for the Filter
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -783,7 +783,7 @@ class SensitiveTextMaskerTest {
 }
 ~~~
 
-### 16.2. JUnit cho điểm lưu
+### 16.2. JUnit Test for the Storage Gate
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -818,118 +818,115 @@ class MaskingChatMemoryRepositoryTest {
 }
 ~~~
 
-Test này **chỉ chứng minh trường hợp USER text-only, metadata rỗng**. Nó không chứng minh mọi loại `Message`, media, tool, session event hoặc output assistant đều an toàn.
+This test **only proves the text-only `USER` message case with empty metadata**. It does not prove all `Message` types, media, tools, session events, or assistant outputs are safe.
 
-### 16.3. Kiểm thử end-to-end
+### 16.3. End-to-End Testing
 
-Dùng fake ChatModel/EmbeddingModel để không gửi dữ liệu tới provider thật:
+Use fake `ChatModel`/`EmbeddingModel` beans so no data leaves for real providers:
 
-- Kiểm tra raw input không xuất hiện trong memory, vector, access log, tracing exporter và error reporting.
-- Kiểm tra assistant output có canary secret giả được lọc trước khi lưu.
-- Thử input JSON lồng nhau, ký tự Unicode, secret không có nhãn và kích thước rất lớn.
-- Tạo false positive như email mẫu nằm trong Java code; đánh giá sự suy giảm chất lượng trả lời.
-- Thử concurrency, retry, streaming cancel và quyền truy cập chéo tenant.
-- Kiểm tra lỗi lưu trữ không log raw message trong exception.
-- Test hoàn toàn bằng **dữ liệu giả**, không sao chép bí mật khách hàng vào môi trường thử nghiệm.
+- Verify raw input never appears in memory, vector stores, access logs, tracing exporters, or error reports.
+- Verify assistant output carrying a synthetic canary secret is filtered before storage.
+- Test nested JSON inputs, Unicode characters, unlabeled secrets, and very large payloads.
+- Create false positives like sample emails inside Java code; evaluate answer quality degradation.
+- Test concurrency, retries, stream cancellation, and cross-tenant access attempts.
+- Verify storage failures do not log raw messages inside exceptions.
+- Test exclusively with **synthetic data**; never copy customer secrets into test environments.
 
-## 17. Những lỗi triển khai thường gặp
+## 17. Common Implementation Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| Controller đã mask mà DB vẫn chứa email | Assistant output/tool/đường ghi khác đi qua repository | Bảo vệ ở điểm ghi và mọi nguồn nội dung |
-| Logs sạch nhưng trace chứa raw prompt | Observability/APM còn bật xuất nội dung | Tắt các property và rà soát exporter |
-| Regex test pass nhưng vẫn lộ số giấy tờ | Detector thiếu loại dữ liệu và ngữ cảnh | DLP/allowlist, test false negatives |
-| Email bị lộ khi streaming | Che từng chunk độc lập | Không log chunk; nếu cần che output dùng detector có state |
-| Tool DTO vẫn có dữ liệu nhạy cảm | Field văn bản tự do chưa được xét | Kiểm tra cả giá trị DTO, không chỉ tên field |
-| Vector Store còn embedding của dữ liệu cũ | Lọc sau embedding hoặc chỉ xóa ChatMemory | Redact trước ingest, xử lý xóa theo source |
-| Chỉ log dữ liệu masked nhưng vẫn nhận diện được | PII gián tiếp hoặc detector bỏ sót | Data minimization, hạn chế log content |
-| Dùng email hash làm ID và gọi là anonymized | Hash dò được bằng từ điển và liên kết các nguồn | Token/vault/retention phù hợp |
-| Không lưu được message có metadata | Wrapper demo chỉ hỗ trợ text-only | Xây allowlist metadata chuyên biệt, không bypass |
-| Lượt sau quên email | Memory đã cố tình lưu placeholder | Lấy dữ liệu từ account service có quyền |
-| Conversation khác xuất hiện trong RAG | Thiếu kiểm tra actor/tenant trước retrieval | Enforce quyền ở server và filter vector |
-| Xóa chat nhưng câu trả lời cũ quay lại | Stream đang ghi, thiếu điều phối DELETE | DELETING + chặn commit và xử lý retry |
-| Log kích thước tăng vô hạn | Ghi cả JSON response/tool | Sử dụng event schema, giới hạn payload/retention |
-| Sửa policy nhưng dữ liệu cũ vẫn raw | Không rà soát kho đã có | Kế hoạch migrate/redact/delete dữ liệu cũ |
+| Controller masks input, yet DB holds email | Assistant output/tool/another write path hits repository | Guard the write boundary and all content sources |
+| Logs clean, yet traces contain raw prompt | Observability/APM content export still enabled | Disable properties and inspect exporters |
+| Regex tests pass, yet ID numbers leak | Detector lacks data categories and context | DLP/allowlists, test false negatives |
+| Email leaks during streaming | Masking each chunk independently | Never log chunks; use stateful detector if masking output |
+| Tool DTO still holds sensitive data | Unchecked free-form text fields | Inspect DTO values too, not only field names |
+| Vector Store still holds old embeddings | Filtered post-embedding or cleared only `ChatMemory` | Redact before ingest, delete per source |
+| Only masked data logged, yet users identifiable | Indirect PII or missed detector patterns | Data minimization, minimize log content |
+| Hashed email used as ID and called "anonymized" | Hash vulnerable to dictionary lookup and correlation | Proper token/vault/retention controls |
+| Fails to save messages with metadata | Demo wrapper supports text-only | Build dedicated metadata allowlist, never bypass |
+| Next turn forgets email | Memory intentionally stored placeholder | Fetch from authorized account service |
+| Another conversation appears in RAG | Missing actor/tenant check before retrieval | Enforce permissions server-side and filter vector queries |
+| Deleted chat has old reply return | In-flight stream writes back, missing `DELETE` coordination | `DELETING` state + commit fencing + retry handling |
+| Logs grow unboundedly | Logging full JSON responses/tools | Use event schemas, cap payload sizes/retention |
+| Updated policy leaves old data raw | Existing stores not scanned | Migration/redaction/deletion plan for historical records |
 
-## 18. Bài tập thực hành
+## 18. Hands-on Exercises
 
-### Bài A — Sanitize trước ChatClient
+### Exercise A — Sanitize Before ChatClient
 
-Dùng `SafeChatService` với một fake ChatModel. Gửi email giả và credential thử nghiệm. Kiểm tra nội dung model **thực nhận** không chứa giá trị raw; log chỉ có số ký tự/trạng thái.
+Use `SafeChatService` with a fake `ChatModel`. Send a synthetic email and test credential. Verify what the model **actually receives** contains no raw values; logs contain only character counts and statuses.
 
-**Tiêu chí đạt:** phân biệt dữ liệu trong prompt, repository và log.
+**Pass criterion:** distinguish data in prompts, repositories, and logs.
 
-### Bài B — Chặn dữ liệu assistant trước lưu
+### Exercise B — Guard Assistant Output Before Persistence
 
-Đặt `MaskingChatMemoryRepository` dưới `MessageWindowChatMemory`, gắn `MessageChatMemoryAdvisor` vào `ChatClient`, để fake model trả email giả. Đọc lại repository. Thử message có metadata để thấy cổng demo từ chối.
+Wrap `MaskingChatMemoryRepository` underneath `MessageWindowChatMemory`, attach `MessageChatMemoryAdvisor` to `ChatClient`, and have the fake model return a synthetic email. Read back from the repository. Try a message with metadata to observe the demo gate reject it.
 
-**Tiêu chí đạt:** không có bản raw ở cả user và assistant text-only; không bypass khi gặp kiểu unsupported.
+**Pass criterion:** zero raw values in either text-only user or assistant messages; never bypass on unsupported types.
 
-### Bài C — Kiểm toán Spring AI Observability
+### Exercise C — Audit Spring AI Observability
 
-Trong môi trường test, gửi canary `TEST_SECRET_MARKER_001` và dữ liệu `Bearer DEMO_TOKEN_123`. Kiểm tra ChatClient logs, ChatModel logs, tool logs, HTTP access logs, traces và error reporting.
+In a test environment, send canary `TEST_SECRET_MARKER_001` and `Bearer DEMO_TOKEN_123`. Inspect `ChatClient` logs, `ChatModel` logs, tool logs, HTTP access logs, traces, and error reporting.
 
-**Tiêu chí đạt:** không có dữ liệu canary tại các nơi chính sách cấm; biết thuộc tính nào kiểm soát phần logging của Spring AI và phần nào nằm ngoài framework.
+**Pass criterion:** zero canary strings wherever policy forbids them; identify which properties control Spring AI logging and which sit outside the framework.
 
-### Bài D — Tool và RAG
+### Exercise D — Tools and RAG
 
-Xây tool có dữ liệu giả `email`, `apiKey` và `progress`, chỉ trả field đã được phép. Nạp một `Document` có email giả qua pipeline ingestion đã lọc trước embedding.
+Build a tool holding synthetic `email`, `apiKey`, and `progress`, returning only permitted fields. Ingest a `Document` containing a synthetic email through an ingestion pipeline that filters before embedding.
 
-**Tiêu chí đạt:** không có secret trong tool result/embedding input; truy vấn RAG không vượt phạm vi user/tenant.
+**Pass criterion:** zero secrets in tool results or embedding inputs; RAG queries stay within user/tenant scope.
 
-### Bài E — Streaming và quyền xóa
+### Exercise E — Streaming and Deletion Rights
 
-Fake streaming sinh email qua nhiều chunk, có request bị cancel. Bảo đảm log không ghi raw chunk và DELETE đang thực thi không cho phép stream ghi lại dữ liệu đã xóa.
+Have fake streaming emit an email across multiple chunks, with a canceled request too. Ensure logs record no raw chunks and an active `DELETE` blocks streams from writing back deleted data.
 
-**Tiêu chí đạt:** phân biệt log-safe streaming với việc bảo đảm output-safe streaming; nêu được chính sách đối với partial reply.
+**Pass criterion:** distinguish log-safe streaming from output-safe streaming; define policy for partial replies.
 
-### Bài F — Thiết kế token vault
+### Exercise F — Token Vault Design
 
-Dùng identifier giả thay bằng `learner-ref-A17` ở prompt. Vẽ luồng kiểm tra quyền khi tra lại danh tính, TTL, key management và xóa ánh xạ. So sánh với cách hash email trực tiếp.
+Substitute a synthetic identifier with `learner-ref-A17` in prompts. Diagram the authorization check when resolving identity back, TTL, key management, and mapping deletion. Compare against hashing the email directly.
 
-**Tiêu chí đạt:** nêu rõ vì sao pseudonymization không phải anonymization và vì sao account data không cần nằm trong ChatMemory.
+**Pass criterion:** clearly explain why pseudonymization is not anonymization and why account data need not live in `ChatMemory`.
 
-### Câu hỏi tự kiểm tra
+### Self-Assessment Questions
 
-1. Vì sao một regex ở controller không bảo vệ toàn bộ nội dung assistant được lưu?
-2. Che trước khi gửi model khác che trước repository ở đâu?
-3. `ChatMemoryRepository.saveAll(...)` thường được gọi từ lớp nào khi dùng Memory Advisor?
-4. Vì sao logging một object `Message` bằng `toString()` có rủi ro?
-5. Redaction, tokenization và encryption khác nhau ra sao?
-6. Vì sao token có ánh xạ ngược vẫn là dữ liệu cần bảo vệ?
-7. Các Spring AI observation properties nào liên quan prompt/completion và tool result?
-8. Vì sao tắt Spring AI logging chưa đủ khi dùng reverse proxy/APM?
-9. Một email chia thành ba chunk có được mask nếu xử lý riêng từng chunk không?
-10. Loại dữ liệu nhạy cảm nào có thể nằm trong metadata và media?
-11. Vì sao embedding không đồng nghĩa dữ liệu đã ẩn danh?
-12. Khi dùng Vector Store có cần authorization theo tenant trước retrieval không?
-13. Tại sao không nên tự động đưa raw tool response vào memory?
-14. Làm gì khi policy làm model quên thông tin định danh hợp lệ?
-15. Khi xóa hội thoại, những hệ thống nào ngoài ChatMemory cần được xem xét?
-16. Làm thế nào kiểm chứng không có secret trong log mà không dùng dữ liệu thật?
+1. Why does a regex in the controller fail to protect persisted assistant replies?
+2. How does masking before calling the model differ from masking before the repository?
+3. Which layer typically invokes `ChatMemoryRepository.saveAll(...)` when using a Memory Advisor?
+4. Why is logging a `Message` object via `toString()` risky?
+5. How do redaction, tokenization, and encryption differ?
+6. Why is a reversible token still sensitive data requiring protection?
+7. Which Spring AI observation properties govern prompt/completion and tool-result logging?
+8. Why is turning off Spring AI logging insufficient when using reverse proxies or APM agents?
+9. Can an email split across three chunks be masked if each chunk is processed independently?
+10. Which kinds of sensitive data can reside in metadata and media?
+11. Why doesn't generating an embedding make data anonymous?
+12. When using a Vector Store, is tenant authorization required before retrieval?
+13. Why should raw tool responses never be placed into memory automatically?
+14. What should you do when privacy policy makes the model forget valid identifying info?
+15. When deleting a conversation, which systems besides `ChatMemory` must be considered?
+16. How do you verify zero secrets appear in logs without using real user data?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Lọc hoặc che dữ liệu nhạy cảm trước khi lưu và ghi log** là một yêu cầu xuyên suốt vòng đời của cuộc trò chuyện, không phải một phép `String.replace(...)` duy nhất.
+**Filtering or masking sensitive data before storage and logging** is a requirement spanning the entire conversation lifecycle, not a single `String.replace(...)` call.
 
-- **Ingress:** xác thực, kiểm tra quyền, loại dữ liệu không cần thiết trước khi gọi `ChatClient` hoặc đưa vào prompt.
-- **Storage:** bảo vệ `ChatMemoryRepository`, Session Memory, transcript và Vector Store tại điểm ghi; xét cả assistant, tool, metadata và media.
-- **Logging:** mặc định không lưu nội dung prompt/completion, rà soát Spring AI Observability, công cụ, HTTP, APM và lỗi hệ thống.
-- **Lifecycle:** phân quyền theo conversation/tenant, retention, kiểm tra bản sao, xóa an toàn và xử lý dữ liệu đã lưu từ trước.
+- **Ingress:** authenticate, check permissions, and strip unnecessary data before calling `ChatClient` or building prompts.
+- **Storage:** guard `ChatMemoryRepository`, Session Memory, transcripts, and Vector Stores at the write boundary; cover assistant messages, tools, metadata, and media.
+- **Logging:** omit prompt/completion content by default; audit Spring AI Observability, tools, HTTP proxies, APM, and error handling.
+- **Lifecycle:** enforce per-conversation/tenant access control, retention, replica tracking, safe deletion, and remediation of previously stored data.
 
-Trong **SPRING_AI_MEMORY_ADVISORS**, `MessageChatMemoryAdvisor` và `MessageWindowChatMemory` giải quyết quản lý ngữ cảnh; chúng không tự là DLP, không xác thực chủ sở hữu `conversationId` và không thể bảo đảm mọi bản sao đã được xóa. Hãy ưu tiên **ít dữ liệu nhất vẫn đủ cho tác vụ**, giữ các giá trị cần độ chính xác ở hệ thống nguồn đã phân quyền, và làm cho logs hữu ích mà không trở thành bản sao bí mật của lịch sử chat.
+In **SPRING_AI_MEMORY_ADVISORS**, `MessageChatMemoryAdvisor` and `MessageWindowChatMemory` manage context; they are not DLP engines, do not verify who owns `conversationId`, and cannot guarantee every copy is purged. Prefer **the least data needed for the task**, keep authoritative values in access-controlled source systems, and make logs operationally useful without turning them into secret copies of chat history.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, các Advisor và hướng Session Memory.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): logging prompt/completion, tool arguments/result và Vector Store response.
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loop, dữ liệu công cụ và thứ tự Memory Advisor.
-- [Spring AI Reference — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): các Advisor và context trong ChatClient.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): gắn Advisor, truyền conversation ID và gọi model.
-- [Spring AI Reference — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filters, Document và embedding.
-- [Spring Security Reference — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): object-level authorization trong ứng dụng.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi log, validation, redaction và bảo vệ log.
-- [OWASP Insecure Direct Object Reference Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): kiểm tra quyền với từng conversation ID.
-
-
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `ChatMemoryRepository`, Advisors, and Session Memory direction.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): prompt/completion logging, tool arguments/results, and Vector Store responses.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool loops, tool data, and Memory Advisor ordering.
+- [Spring AI Reference — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisors and context in `ChatClient`.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): wiring Advisors, passing conversation IDs, and invoking models.
+- [Spring AI Reference — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filters, `Document`, and embeddings.
+- [Spring Security Reference — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): object-level authorization in applications.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data not to log, validation, redaction, and log protection.
+- [OWASP Insecure Direct Object Reference Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): checking authorization per conversation ID.

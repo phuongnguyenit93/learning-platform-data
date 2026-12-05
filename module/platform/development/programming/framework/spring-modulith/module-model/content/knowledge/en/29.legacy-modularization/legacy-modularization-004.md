@@ -1,27 +1,27 @@
-# Đưa API ra root package từng bước
+# Moving APIs to the Root Package Step by Step
 
-Khi áp dụng Spring Modulith vào một ứng dụng Spring Boot cũ, nhiều module có thể đang gọi trực tiếp service, repository hoặc class nằm sâu trong package của nhau. Nếu lập tức đóng tất cả module và chỉ cho phép truy cập root package, `ApplicationModules.verify()` có thể báo hàng loạt vi phạm. Việc sửa tất cả trong một lần thường quá rủi ro vì các class đó đang được nhiều luồng nghiệp vụ sử dụng.
+When applying Spring Modulith to a legacy Spring Boot application, many modules may be directly calling services, repositories, or classes buried deep inside each other's packages. If you immediately close every module and only allow access to root packages, `ApplicationModules.verify()` may report dozens of violations. Fixing everything in one go is usually too risky because those classes are actively used by multiple business flows.
 
-Spring Modulith hỗ trợ `ApplicationModule.Type.OPEN` để đưa một module legacy vào mô hình trong giai đoạn chuyển đổi. Module mở tạm thời cho phép các module khác tiếp tục truy cập type trong package con. Nhóm có thể lần lượt đưa các hợp đồng cần công bố lên root package, chuyển consumer sang hợp đồng mới, giữ implementation ở package con và cuối cùng đóng module lại để bật kiểm tra boundary đầy đủ.
+Spring Modulith supports `ApplicationModule.Type.OPEN` to bring a legacy module into the model during the transition phase. An open module temporarily allows other modules to keep accessing types in subpackages. The team can promote the contracts that need to be exposed to the root package one by one, migrate consumers to the new contracts, keep implementations in subpackages, and finally close the module to enable full boundary checks.
 
-Bài học này trình bày lộ trình đó theo từng bước, từ khảo sát dependency hiện tại đến khi module chuyển từ `OPEN` sang `CLOSED`.
+This lesson walks through that roadmap step by step, from surveying current dependencies to transitioning a module from `OPEN` to `CLOSED`.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao module legacy có thể cần giai đoạn chuyển đổi ở trạng thái `OPEN`.
-- Bật `@ApplicationModule(type = Type.OPEN)` cho module đang được modularize.
-- Xác định các type bên ngoài đang phụ thuộc vào package con của module.
-- Đưa facade, interface và kiểu dữ liệu hợp đồng cần thiết ra root package.
-- Chuyển consumer từng bước sang API mới mà không phải di chuyển toàn bộ implementation.
-- Giữ service triển khai, repository và adapter trong package con.
-- Đóng module bằng `Type.CLOSED` sau khi các dependency bên ngoài đã đi qua API được công bố.
-- Hiểu giới hạn của verification trong thời gian module còn mở và tránh duy trì trạng thái chuyển tiếp vô thời hạn.
+- Explain why a legacy module may need a transitional phase in the `OPEN` state.
+- Enable `@ApplicationModule(type = Type.OPEN)` on a module being modularized.
+- Identify external types that depend on the module's subpackages.
+- Move required facades, interfaces, and contract data types to the root package.
+- Incrementally migrate consumers to the new API without moving the entire implementation.
+- Keep implementing services, repositories, and adapters in subpackages.
+- Close the module with `Type.CLOSED` once external dependencies go through exposed APIs.
+- Understand the limitations of verification while a module remains open and avoid keeping the transitional state indefinitely.
 
-## Root package là API mặc định
+## The root package as the default API
 
-Giả sử application class nằm trong `com.acme`. Theo quy ước mặc định, mỗi package con trực tiếp là một application module:
+Suppose the application class resides in `com.acme`. By default convention, each direct subpackage is an application module:
 
 ```text
 com.acme
@@ -34,43 +34,43 @@ com.acme
     └── ShippingService.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `com.acme.orders` là base package của module `orders`.
-- Root package `com.acme.orders` là API mặc định mà module khác được phép tham chiếu. Đây là root của module `orders`, không phải application root `com.acme`.
-- Các package con như `com.acme.orders.internal` là implementation nội bộ.
-- `com.acme.shipping` là module tiêu thụ API của `orders`.
+- `com.acme.orders` is the base package of the `orders` module.
+- The root package `com.acme.orders` is the default API that other modules are allowed to reference. This is the root of the `orders` module, not the application root `com.acme`.
+- Subpackages such as `com.acme.orders.internal` are internal implementation details.
+- `com.acme.shipping` is a module consuming `orders`'s API.
 
-Một type trong package con có thể phải khai báo `public` để các class khác trong module sử dụng. Java compiler không biết rằng type đó là internal theo quy tắc Spring Modulith. Spring Modulith bổ sung kiểm tra kiến trúc để ngăn module khác phụ thuộc vào type nội bộ khi module ở trạng thái đóng.
+A type in a subpackage may need to be declared `public` so other classes within the same module can use it. The Java compiler does not know that such a type is internal under Spring Modulith's rules. Spring Modulith adds architectural verification to prevent other modules from depending on internal types when the module is closed.
 
-Ví dụ, `ShippingService` không nên import `JpaOrderRepository` hoặc một service nội bộ của `orders`. Nó nên phụ thuộc vào một hợp đồng nghiệp vụ được công bố ở root package, chẳng hạn `OrderLookup` hoặc `OrderManagement`.
+For example, `ShippingService` should not import `JpaOrderRepository` or an internal service of `orders`. It should depend on a business contract exposed in the root package, such as `OrderLookup` or `OrderManagement`.
 
-## Vì sao cần chuyển đổi theo từng bước?
+## Why migrate step by step?
 
-Một ứng dụng legacy thường có lịch sử package không tuân theo module boundary. Consumer có thể đang sử dụng:
+A legacy application often has a package history that does not follow module boundaries. Consumers may be using:
 
-- Service triển khai trong package `service` hoặc `impl`.
-- Repository hoặc entity trong package `persistence`.
-- Helper trong package `common` hoặc `internal`.
-- DTO được đặt cùng adapter HTTP hoặc database.
-- Các class có tên kỹ thuật nhưng đang được nhiều module dùng như API ngầm.
+- Implementing services in `service` or `impl` packages.
+- Repositories or entities in `persistence` packages.
+- Helpers in `common` or `internal` packages.
+- DTOs placed alongside HTTP or database adapters.
+- Classes with technical names that multiple modules treat as implicit APIs.
 
-Đóng module ngay lập tức sẽ biến tất cả tham chiếu đó thành lỗi kiến trúc cùng lúc. Mỗi tham chiếu cần được hiểu về nghiệp vụ trước khi quyết định đưa type nào ra API, chuyển trách nhiệm hay thay bằng event.
+Closing the module immediately turns all those references into architectural errors at once. Each reference needs to be understood in business terms before deciding which types to expose in the API, where to move responsibilities, or whether to replace calls with events.
 
-Lộ trình chuyển đổi nên có những mốc rõ ràng:
+The migration roadmap should have clear milestones:
 
-1. Đưa module legacy vào mô hình và tạm thời mở module để không buộc sửa mọi consumer cùng lúc.
-2. Lập danh sách các type bên ngoài đang sử dụng trong module.
-3. Chọn hợp đồng nghiệp vụ ổn định và đưa chúng vào root package.
-4. Chuyển từng consumer sang hợp đồng mới.
-5. Kiểm tra không còn dependency ngoài vào package con.
-6. Đóng module và để verification thực thi boundary.
+1. Bring the legacy module into the model and temporarily open it so every consumer does not have to be modified at once.
+2. List the types inside the module that external callers currently use.
+3. Choose stable business contracts and place them in the root package.
+4. Migrate consumers one by one to the new contracts.
+5. Verify that no external dependencies into subpackages remain.
+6. Close the module and let verification enforce boundaries.
 
-Đây là quá trình thay đổi hợp đồng và dependency từng bước. Có thể giữ implementation hiện tại trong lúc chuyển consumer, miễn là API mới trở thành lối vào được kiểm soát.
+This is a process of evolving contracts and dependencies step by step. You can keep existing implementations intact while migrating consumers, as long as the new API becomes the controlled entry point.
 
-## Bước 1: Đưa module legacy vào mô hình ở trạng thái OPEN
+## Step 1: Bring the legacy module into the model as OPEN
 
-Đặt `@ApplicationModule(type = Type.OPEN)` trong `package-info.java` của root package module:
+Place `@ApplicationModule(type = Type.OPEN)` in `package-info.java` of the module's root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -79,7 +79,7 @@ Lộ trình chuyển đổi nên có những mốc rõ ràng:
 package com.acme.orders;
 ```
 
-Với Kotlin hoặc trường hợp dùng type metadata thay cho `package-info.java`:
+For Kotlin or cases using a metadata type instead of `package-info.java`:
 
 ```kotlin
 package com.acme.orders
@@ -92,15 +92,15 @@ import org.springframework.modulith.PackageInfo
 class ModuleMetadata
 ```
 
-Module `OPEN` cho phép các module khác truy cập các type nội bộ của nó. Các type trong package con cũng được đưa vào unnamed named interface, trừ những type được gán rõ ràng vào named interface khác.
+An `OPEN` module allows other modules to access its internal types. Types in subpackages are also included in the unnamed named interface, except for types explicitly assigned to another named interface.
 
-Điều này giúp đưa module legacy vào mô hình mà chưa phải di chuyển toàn bộ API ngay. Nhóm có thể chạy các kiểm tra khác và bắt đầu ghi nhận module dependency trong lúc chuẩn bị chuyển đổi.
+This lets you bring a legacy module into the model without moving every API immediately. The team can run other checks and start tracking module dependencies while preparing the migration.
 
-**Giới hạn quan trọng:** module `OPEN` không thực thi ranh giới nội bộ như module `CLOSED`. Theo API `ApplicationModule.Type`, module mở cũng bị loại khỏi thuật toán phát hiện dependency cycle. Vì vậy, một lần `verify()` thành công trong giai đoạn này không chứng minh module đã được đóng gói đúng. Hãy coi `OPEN` là trạng thái chuyển tiếp có kế hoạch kết thúc.
+**Important limitation:** an `OPEN` module does not enforce internal boundaries like a `CLOSED` module. According to the `ApplicationModule.Type` API, an open module is also excluded from the dependency cycle detection algorithm. Therefore, a passing `verify()` run during this phase does not prove the module is properly encapsulated. Treat `OPEN` as a transitional state with a planned end date.
 
-## Bước 2: Lập danh sách dependency đang đi vào package con
+## Step 2: List dependencies entering subpackages
 
-Trước khi di chuyển type, cần hiểu module khác đang dùng gì và vì sao. Ví dụ cấu trúc legacy:
+Before moving types, you need to understand what other modules are using and why. Example legacy structure:
 
 ```text
 com.acme.orders
@@ -115,29 +115,29 @@ com.acme.orders
     └── OrderResponseMapper.java
 ```
 
-Các module khác có thể đang import trực tiếp nhiều type trong những package này. Phân loại mỗi tham chiếu trước khi quyết định API:
+Other modules may be directly importing many types from these packages. Categorize each reference before deciding on the API:
 
-| Type đang được sử dụng | Nhu cầu của consumer | Hướng xử lý |
+| Type currently used | Consumer need | Recommended handling |
 |---|---|---|
-| `DefaultOrderService` | Tạo hoặc hủy đơn hàng | Công bố interface use case như `OrderManagement` |
-| `OrderRepository` | Đọc dữ liệu đơn hàng | Công bố query API nghiệp vụ, giữ repository nội bộ |
-| `OrderEntity` | Hiển thị trạng thái đơn | Trả về DTO hoặc read model ổn định |
-| `PricingPolicy` | Mở rộng quy tắc tính giá | Xác định đây là API, SPI hay logic nội bộ |
-| `OrderResponseMapper` | Chuyển entity sang HTTP response | Đưa mapper về module sở hữu adapter hoặc công bố dữ liệu cần thiết thay vì mapper |
+| `DefaultOrderService` | Create or cancel orders | Expose a use-case interface such as `OrderManagement` |
+| `OrderRepository` | Read order data | Expose a business query API, keep the repository internal |
+| `OrderEntity` | Display order status | Return a DTO or stable read model |
+| `PricingPolicy` | Extend pricing rules | Determine whether this is an API, SPI, or internal logic |
+| `OrderResponseMapper` | Convert entity to HTTP response | Move the mapper to the adapter-owning module or expose required data instead of the mapper |
 
-Hãy tìm cả dependency trực tiếp và gián tiếp:
+Look for both direct and indirect dependencies:
 
-- Import type từ package con.
-- Constructor injection hoặc field injection của class nội bộ.
-- Generic type, superclass, interface và method signature làm lộ type nội bộ.
-- Event listener hoặc configuration property phụ thuộc vào module legacy.
-- Test fixture dùng trực tiếp repository hoặc entity từ module khác.
+- Imports of types from subpackages.
+- Constructor injection or field injection of internal classes.
+- Generic types, superclasses, interfaces, and method signatures leaking internal types.
+- Event listeners or configuration properties depending on the legacy module.
+- Test fixtures directly using repositories or entities from another module.
 
-Không phải type nào đang được import cũng nên đưa nguyên trạng ra API. Một repository, entity hoặc mapper có thể chỉ đang bị sử dụng vì trước đây chưa có hợp đồng phù hợp.
+Not every type currently being imported should be moved as-is to the API. A repository, entity, or mapper may only be used externally because no proper contract existed previously.
 
-## Bước 3: Đưa facade hoặc interface nghiệp vụ ra root package
+## Step 3: Move facades or business interfaces to the root package
 
-Tạo hợp đồng ở root package thể hiện khả năng mà module cam kết cung cấp. Ví dụ:
+Create contracts in the root package representing the capabilities the module commits to providing. For example:
 
 ```java
 package com.acme.orders;
@@ -152,7 +152,7 @@ public interface OrderManagement {
 }
 ```
 
-Các command, result hoặc value object xuất hiện trong chữ ký API cũng thuộc hợp đồng công khai. Đặt chúng ở root package hoặc một named interface được công bố có chủ đích:
+Commands, results, or value objects appearing in API signatures also belong to the public contract. Place them in the root package or an intentionally exposed named interface:
 
 ```java
 package com.acme.orders;
@@ -162,7 +162,7 @@ import java.util.UUID;
 public record PlaceOrderCommand(UUID customerId) {}
 ```
 
-Implementation cũ có thể tiếp tục nằm trong package con và triển khai interface mới:
+The legacy implementation can remain in its subpackage and implement the new interface:
 
 ```java
 package com.acme.orders.service;
@@ -186,41 +186,41 @@ class DefaultOrderService implements OrderManagement {
 
     @Override
     public UUID placeOrder(PlaceOrderCommand command) {
-        // Giữ lại và tái sử dụng logic legacy phù hợp.
+        // Retain and reuse appropriate legacy logic.
         return repository.save(OrderEntity.from(command)).getId();
     }
 
     @Override
     public void cancelOrder(UUID orderId) {
-        // Điều phối logic hủy đơn hiện có.
+        // Orchestrate existing order cancellation logic.
     }
 }
 ```
 
-Facade hoặc interface ở root package trở thành điểm vào công khai. Implementation có thể được tái cấu trúc sau, từng phần, mà consumer không cần biết class cụ thể.
+The facade or interface in the root package becomes the public entry point. The implementation can be refactored later, piece by piece, without consumers needing to know the concrete class.
 
-### Đừng đưa implementation lên root package
+### Do not move implementations to the root package
 
-Mục tiêu là đưa hợp đồng ra root package, không phải chuyển toàn bộ service, repository và adapter ra đó. Root package nên chứa những type mà module chủ động cam kết cung cấp:
+The goal is to move contracts to the root package, not to move every service, repository, and adapter there. The root package should contain the types the module actively commits to providing:
 
-- Interface mô tả use case hoặc capability.
-- Command, query và result DTO cần cho hợp đồng.
-- Value object ổn định có ý nghĩa với consumer.
-- Event type mà module công bố.
+- Interfaces describing use cases or capabilities.
+- Commands, queries, and result DTOs required for the contract.
+- Stable value objects meaningful to consumers.
+- Event types published by the module.
 
-Các thành phần sau thường nên ở package con:
+The following components should normally stay in subpackages:
 
-- Service triển khai interface.
-- Repository và persistence adapter.
-- JPA entity và mapper database.
-- HTTP controller, client và integration adapter.
-- Helper hoặc utility chỉ phục vụ implementation.
+- Services implementing interfaces.
+- Repositories and persistence adapters.
+- JPA entities and database mappers.
+- HTTP controllers, clients, and integration adapters.
+- Helpers or utilities serving only the implementation.
 
-Nếu API cần công bố thêm một nhóm type nằm trong package con, hãy cân nhắc `@NamedInterface` với tên và mục đích rõ ràng. Không nên mở cả package chỉ vì một type cần được sử dụng.
+If the API needs to expose an additional group of types located in a subpackage, consider `@NamedInterface` with a clear name and purpose. Do not open an entire package just because one type needs to be used.
 
-## Bước 4: Chuyển từng consumer sang API mới
+## Step 4: Migrate consumers one by one to the new API
 
-Trước khi chuyển, consumer có thể inject implementation cụ thể:
+Before migration, a consumer might inject a concrete implementation:
 
 ```java
 package com.acme.shipping;
@@ -239,7 +239,7 @@ class ShippingService {
 }
 ```
 
-Sau khi có API root package, thay dependency bằng interface:
+Once the root-package API exists, replace the dependency with the interface:
 
 ```java
 package com.acme.shipping;
@@ -258,39 +258,39 @@ class ShippingService {
 }
 ```
 
-Consumer không còn phụ thuộc vào package `service` hoặc class triển khai. Spring vẫn inject bean `DefaultOrderService` vì bean đó implement `OrderManagement`.
+The consumer no longer depends on the `service` package or the implementation class. Spring still injects the `DefaultOrderService` bean because that bean implements `OrderManagement`.
 
-Chuyển theo từng consumer giúp pull request nhỏ và dễ review. Với mỗi consumer:
+Migrating consumer by consumer keeps pull requests small and easy to review. For each consumer:
 
-1. Xác định use case thực sự cần từ module legacy.
-2. Thêm hoặc điều chỉnh method trong public interface.
-3. Thay import implementation bằng import API root package.
-4. Bỏ các tham chiếu trực tiếp đến repository, entity hoặc mapper nội bộ.
-5. Cập nhật test để kiểm tra qua hợp đồng công khai.
-6. Chạy model test và test runtime liên quan trong quy trình của dự án.
+1. Identify the use cases genuinely needed from the legacy module.
+2. Add or adjust methods in the public interface.
+3. Replace implementation imports with root-package API imports.
+4. Remove direct references to internal repositories, entities, or mappers.
+5. Update tests to verify through the public contract.
+6. Run model tests and relevant runtime tests per project workflow.
 
-Nếu consumer cần nhiều thao tác dữ liệu, hãy thiết kế một query API hoặc read model phù hợp. Đừng công bố repository chỉ để tránh viết facade.
+If a consumer needs multiple data operations, design an appropriate query API or read model. Do not expose a repository just to avoid writing a facade.
 
-## Bước 5: Xử lý type chưa thể chuyển ngay
+## Step 5: Handle types that cannot be migrated immediately
 
-Không phải dependency legacy nào cũng có thể thay bằng root API ngay. Có một số trường hợp cần lựa chọn riêng:
+Not every legacy dependency can be replaced by a root API right away. Several cases require specific choices:
 
-**Một extension point thực sự là API.** Nếu module cho phép module khác cung cấp chính sách hoặc adapter, đặt SPI trong package riêng và đánh dấu bằng `@NamedInterface("spi")`. Consumer khai báo dependency `orders :: spi`.
+**An extension point that is truly an API.** If a module allows other modules to supply policies or adapters, place the SPI in a dedicated package and mark it with `@NamedInterface("spi")`. Consumers declare the dependency `orders :: spi`.
 
-**Một event là hợp đồng giao tiếp.** Đưa event type vào package `events` và công bố named interface. Producer không cần biết listener thuộc module nào.
+**An event is a communication contract.** Place event types in an `events` package and expose a named interface. The producer does not need to know which modules listen.
 
-**Một type chỉ được dùng để đọc dữ liệu.** Thay entity hoặc repository bằng query service trả về DTO/read model. Consumer không cần biết cách persistence được tổ chức.
+**A type used only for reading data.** Replace the entity or repository with a query service returning DTOs/read models. Consumers do not need to know how persistence is organized.
 
-**Một dependency cần thêm thời gian chuyển đổi.** Giữ module `OPEN` trong thời gian giới hạn, ghi lại consumer còn lại và người phụ trách. Không tạo exclusion rộng hoặc chuyển mọi package con thành API lâu dài chỉ để pipeline xanh.
+**A dependency needing more time to transition.** Keep the module `OPEN` for a bounded period, noting remaining consumers and owners. Do not create broad exclusions or turn all subpackages into permanent APIs just to make the pipeline green.
 
-Ví dụ khai báo named interface cho SPI:
+Example declaring a named interface for an SPI:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.orders.spi;
 ```
 
-Consumer có thể giới hạn dependency:
+The consumer can restrict its dependency:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -299,32 +299,32 @@ Consumer có thể giới hạn dependency:
 package com.acme.shipping;
 ```
 
-Named interface là một lựa chọn công bố có chủ đích. Nó khác với việc để module `OPEN`, trong đó các package con được mở rộng vào unnamed interface.
+A named interface is a deliberate exposure choice. It differs from leaving a module `OPEN`, where subpackages are broadly placed into the unnamed interface.
 
-## Bước 6: Theo dõi tiến độ khi module còn OPEN
+## Step 6: Track progress while the module is OPEN
 
-Trong thời gian module mở, Spring Modulith chưa thể chặn mọi tham chiếu đến package con. Vì vậy, nhóm cần theo dõi migration bằng những bằng chứng khác:
+While a module is open, Spring Modulith cannot yet block all references to subpackages. Therefore, the team must track migration progress using other evidence:
 
-- Tìm import từ module ngoài vào các package con của module đang mở.
-- Review diff để không tạo thêm dependency nội bộ mới.
-- Dùng IntelliJ IDEA hoặc Spring Tools để xem module structure và tham chiếu vi phạm theo mô hình.
-- Duy trì danh sách consumer đã chuyển và consumer còn lại.
-- Viết test cho facade để bảo đảm API mới giữ đúng hành vi legacy.
-- Chọn mốc đóng module và không gia hạn trạng thái `OPEN` nếu không có lý do được review.
+- Search for imports from external modules into subpackages of the open module.
+- Review diffs to ensure no new internal dependencies are introduced.
+- Use IntelliJ IDEA or Spring Tools to inspect the module structure and violating references against the model.
+- Maintain a list of migrated consumers and remaining consumers.
+- Write tests for facades to ensure the new API preserves legacy behavior.
+- Set a target date to close the module and do not extend `OPEN` status without a reviewed reason.
 
-Một bảng theo dõi đơn giản:
+A simple tracking table:
 
-| Consumer | Dependency cũ | API mới | Trạng thái |
+| Consumer | Legacy dependency | New API | Status |
 |---|---|---|---|
-| `shipping` | `orders.service.DefaultOrderService` | `orders.OrderManagement` | Đã chuyển |
-| `billing` | `orders.persistence.OrderRepository` | `orders.OrderLookup` | Đã chuyển |
-| `reporting` | `orders.persistence.OrderEntity` | `orders.OrderSummary` | Đang chuyển |
+| `shipping` | `orders.service.DefaultOrderService` | `orders.OrderManagement` | Migrated |
+| `billing` | `orders.persistence.OrderRepository` | `orders.OrderLookup` | Migrated |
+| `reporting` | `orders.persistence.OrderEntity` | `orders.OrderSummary` | In progress |
 
-Khi các consumer chuyển xong, danh sách package con còn được tham chiếu từ bên ngoài phải rỗng, ngoại trừ named interface được công bố rõ ràng.
+Once consumers finish migrating, the list of subpackages still referenced externally must be empty, except for explicitly exposed named interfaces.
 
-## Bước 7: Đóng module và bật boundary verification
+## Step 7: Close the module and enable boundary verification
 
-Khi consumer không còn phụ thuộc vào implementation package con, chuyển module về `CLOSED`:
+When consumers no longer depend on implementation subpackages, switch the module back to `CLOSED`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -333,9 +333,9 @@ Khi consumer không còn phụ thuộc vào implementation package con, chuyển
 package com.acme.orders;
 ```
 
-`CLOSED` là kiểu module mặc định; nhóm cũng có thể bỏ annotation `type` nếu không cần khai báo metadata khác. Khai báo tường minh giúp người đọc thấy rõ module đã kết thúc giai đoạn mở.
+`CLOSED` is the default module type; the team can also omit the `type` attribute if no other metadata is needed. Declaring it explicitly helps readers clearly see that the module has finished its open phase.
 
-Sau khi đóng, package gốc là API mặc định. Package con chỉ được module khác truy cập nếu được công bố rõ bằng named interface. Những dependency còn sót lại vào `service`, `persistence` hoặc `internal` sẽ bị phát hiện khi chạy:
+Once closed, the root package is the default API. Subpackages can only be accessed by other modules if explicitly exposed via a named interface. Any remaining dependencies on `service`, `persistence`, or `internal` will be caught when running:
 
 ```java
 @Test
@@ -344,7 +344,7 @@ void verifiesModuleBoundaries() {
 }
 ```
 
-Nếu module tiêu thụ đã khai báo `allowedDependencies`, hãy cho phép module `orders` bằng logical identifier của nó:
+If a consuming module declares `allowedDependencies`, allow the `orders` module using its logical identifier:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -353,15 +353,15 @@ Nếu module tiêu thụ đã khai báo `allowedDependencies`, hãy cho phép mo
 package com.acme.shipping;
 ```
 
-Khai báo này cho phép consumer dùng API ở root package `orders`. Nếu consumer chỉ cần một named interface cụ thể, hãy dùng cú pháp `orders :: spi` thay vì mở rộng dependency không cần thiết.
+This declaration allows the consumer to use the API in `orders`'s root package. If the consumer only needs a specific named interface, use the `orders :: spi` syntax instead of broadening the dependency unnecessarily.
 
-Nếu test thất bại, không mở module trở lại một cách tự động. Đọc từng dependency và quyết định đưa hợp đồng lên root, công bố một named interface có chủ đích hoặc chuyển trách nhiệm về module sở hữu.
+If the test fails, do not automatically reopen the module. Inspect each dependency and decide whether to promote a contract to the root, expose an intentional named interface, or move the responsibility to the owning module.
 
-Khi module đã đóng, verification cũng có thể kiểm tra chu trình liên quan đến module theo quy tắc module đóng. Điều này khôi phục mức bảo vệ kiến trúc mà giai đoạn `OPEN` đã nới lỏng.
+Once the module is closed, verification can also check cycles involving the module under closed-module rules. This restores the level of architectural protection relaxed during the `OPEN` phase.
 
-## Ví dụ lộ trình trước và sau
+## Example before-and-after roadmap
 
-**Trước khi chuyển đổi:**
+**Before migration:**
 
 ```text
 com.acme.orders
@@ -377,14 +377,14 @@ com.acme.shipping
 └── ShippingService.java  ---> orders.service.DefaultOrderService
 ```
 
-**Trong giai đoạn chuyển đổi:**
+**During transition:**
 
 ```text
 com.acme.orders                 [OPEN]
-├── OrderManagement.java        # Hợp đồng công khai mới
-├── PlaceOrderCommand.java      # Dữ liệu hợp đồng
+├── OrderManagement.java        # New public contract
+├── PlaceOrderCommand.java      # Contract data
 ├── service
-│   └── DefaultOrderService.java # Implementation cũ
+│   └── DefaultOrderService.java # Legacy implementation
 ├── persistence
 │   ├── OrderRepository.java
 │   └── OrderEntity.java
@@ -395,12 +395,12 @@ com.acme.shipping
 └── ShippingService.java  ---> orders.OrderManagement
 ```
 
-**Sau khi hoàn tất:**
+**After completion:**
 
 ```text
 com.acme.orders                 [CLOSED]
-├── OrderManagement.java        # API công khai
-├── PlaceOrderCommand.java      # API công khai
+├── OrderManagement.java        # Public API
+├── PlaceOrderCommand.java      # Public API
 └── internal
     ├── DefaultOrderService.java
     ├── JpaOrderRepository.java
@@ -410,57 +410,57 @@ com.acme.shipping
 └── ShippingService.java  ---> orders.OrderManagement
 ```
 
-Implementation có thể được di chuyển hoặc đổi tên sau khi consumer đã phụ thuộc vào interface. Không bắt buộc phải tái cấu trúc mọi class nội bộ cùng lúc với việc chuyển API.
+Implementations can be moved or renamed after consumers depend on the interface. It is not necessary to refactor every internal class at the same time as switching the API.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Cách làm | Rủi ro | Cách xử lý |
+| Practice | Risk | Remedy |
 |---|---|---|
-| Đóng tất cả module ngay từ đầu | Hàng loạt vi phạm xuất hiện và khó phân loại | Mở module legacy theo phạm vi rồi chuyển từng consumer |
-| Giữ `Type.OPEN` vô thời hạn | Internal package tiếp tục được truy cập và cycle detection bị giảm phạm vi | Ghi owner, tiến độ và tiêu chí chuyển sang `CLOSED` |
-| Đưa mọi class ra root package | API phình to và implementation bị công bố | Chỉ đưa facade, contract và DTO cần thiết ra root |
-| Chuyển nguyên repository ra root để hết lỗi | Consumer bị ràng buộc với persistence | Công bố query/use case API và giữ repository nội bộ |
-| Chỉ đổi import nhưng vẫn trả entity nội bộ từ API | Boundary vẫn rò rỉ qua method signature | Dùng DTO/value object thuộc hợp đồng công khai |
-| Đánh dấu toàn bộ package con thành named interface | Internal code bị mở lâu dài | Chỉ công bố package cần thiết và đặt tên interface theo mục đích |
-| Nghĩ `verify()` trong giai đoạn OPEN chứng minh module đã kín | Open module không thực thi kiểm tra internal như closed module | Dùng danh sách migration và đóng module để xác minh cuối cùng |
-| Di chuyển implementation và consumer cùng một thay đổi lớn | Khó review và khó xác định lỗi hồi quy | Tạo facade trước, chuyển consumer từng nhóm, refactor implementation sau |
+| Closing all modules from the start | Dozens of violations appear and are hard to triage | Scoped opening of legacy modules, then migrating one consumer at a time |
+| Keeping `Type.OPEN` indefinitely | Internal packages remain accessible and cycle detection coverage stays reduced | Record owners, progress, and criteria for switching to `CLOSED` |
+| Moving every class to the root package | The API bloats and implementations are exposed | Move only facades, contracts, and needed DTOs to the root |
+| Moving the repository directly to the root to silence errors | Consumers remain coupled to persistence | Expose a query/use-case API and keep the repository internal |
+| Changing imports while still returning internal entities from the API | Boundaries still leak via method signatures | Use DTOs/value objects belonging to the public contract |
+| Marking all subpackages as named interfaces | Internal code stays exposed long-term | Expose only necessary packages and name interfaces by purpose |
+| Assuming `verify()` during OPEN proves the module is sealed | Open modules do not enforce internal checks like closed modules | Use a migration checklist and close the module for final verification |
+| Moving implementations and consumers in one giant change | Hard to review and hard to isolate regressions | Create facades first, migrate consumers by group, refactor implementations later |
 
-## Checklist hoàn tất một module migration
+## Checklist for completing a module migration
 
-Trước khi chuyển module từ `OPEN` sang `CLOSED`, hãy xác nhận:
+Before switching a module from `OPEN` to `CLOSED`, confirm:
 
-- [ ] Base package của module đã được xác định rõ.
-- [ ] Các API cần consumer sử dụng đã nằm trong root package.
-- [ ] DTO, command, result và event trong chữ ký API không làm lộ entity hoặc repository nội bộ.
-- [ ] Consumer không còn import implementation từ package con.
-- [ ] Những package con còn được truy cập đã được công bố thành named interface có chủ đích.
-- [ ] Test của facade xác nhận hành vi nghiệp vụ cần giữ lại.
-- [ ] `ApplicationModules.verify()` chạy thành công sau khi module được đóng.
-- [ ] Không còn dependency cycle bị che bởi trạng thái `OPEN`.
-- [ ] Annotation `Type.OPEN` đã được gỡ hoặc đổi thành `Type.CLOSED`.
-- [ ] Tài liệu module và danh sách dependency đã được cập nhật.
+- [ ] The module's base package is clearly identified.
+- [ ] APIs required by consumers live in the root package.
+- [ ] DTOs, commands, results, and events in API signatures do not leak internal entities or repositories.
+- [ ] Consumers no longer import implementations from subpackages.
+- [ ] Any subpackages still accessed externally are exposed as intentional named interfaces.
+- [ ] Facade tests confirm that required business behavior is preserved.
+- [ ] `ApplicationModules.verify()` passes after the module is closed.
+- [ ] No dependency cycles remain hidden by `OPEN` status.
+- [ ] The `Type.OPEN` annotation has been removed or changed to `Type.CLOSED`.
+- [ ] Module documentation and dependency lists are updated.
 
-## Bài tập tự đánh giá
+## Self-assessment exercise
 
-Module `billing` đang ở trạng thái `OPEN`. Các module `orders`, `reporting` và `support` lần lượt import `billing.service.InvoiceService`, `billing.persistence.InvoiceRepository` và `billing.persistence.InvoiceEntity`.
+The `billing` module is currently `OPEN`. The `orders`, `reporting`, and `support` modules respectively import `billing.service.InvoiceService`, `billing.persistence.InvoiceRepository`, and `billing.persistence.InvoiceEntity`.
 
-Nhóm muốn chuyển `billing` sang `CLOSED` mà không thay đổi toàn bộ implementation trong một lần.
+The team wants to transition `billing` to `CLOSED` without rewriting the entire implementation in one shot.
 
-Hãy đề xuất:
+Propose:
 
-1. Những hợp đồng nào nên đưa ra root package để thay thế ba dependency hiện tại?
-2. Vì sao không nên công bố `InvoiceRepository` và `InvoiceEntity` như API mặc định?
-3. Có thể giữ `InvoiceService` làm implementation nội bộ và tạo `InvoiceManagement` facade như thế nào?
-4. Consumer nào nên được chuyển trước và test nào cần cập nhật?
-5. Bằng chứng nào xác nhận đã có thể đổi `Type.OPEN` sang `Type.CLOSED`?
+1. Which contracts should be moved to the root package to replace the three current dependencies?
+2. Why should `InvoiceRepository` and `InvoiceEntity` not be exposed as part of the default API?
+3. How can `InvoiceService` remain an internal implementation while creating an `InvoiceManagement` facade?
+4. Which consumer should be migrated first and which tests need updating?
+5. What evidence confirms it is safe to change `Type.OPEN` to `Type.CLOSED`?
 
-Một hướng giải quyết là công bố `InvoiceManagement` cho use case, `InvoiceLookup` cho truy vấn và `InvoiceSummary` làm read model ở root package. `InvoiceService` và `InvoiceRepository` tiếp tục nằm trong package con; implementation facade gọi service và repository nội bộ. Chuyển `orders`, `reporting`, `support` lần lượt sang các hợp đồng mới, kiểm tra không còn import package con từ module ngoài, rồi đóng `billing` và chạy `ApplicationModules.verify()`.
+One approach is to expose `InvoiceManagement` for use cases, `InvoiceLookup` for queries, and `InvoiceSummary` as a read model in the root package. `InvoiceService` and `InvoiceRepository` stay in subpackages; the facade implementation delegates to the internal service and repository. Migrate `orders`, `reporting`, and `support` one by one to the new contracts, verify that no external imports into subpackages remain, then close `billing` and run `ApplicationModules.verify()`.
 
-## Kết luận
+## Conclusion
 
-Đưa API ra root package là một quá trình chuyển đổi hợp đồng, không phải thao tác di chuyển hàng loạt class. Với module legacy, `Type.OPEN` giúp bắt đầu mô hình hóa mà chưa chặn toàn bộ dependency cũ; nhóm dùng giai đoạn đó để tạo facade, chuyển consumer từng bước và giữ implementation trong package con. Khi không còn tham chiếu ngoài vào internal package, chuyển module sang `CLOSED` và để `ApplicationModules.verify()` thực thi boundary đầy đủ. Hãy đặt thời hạn cho trạng thái mở, vì nó nới lỏng kiểm tra internal và ảnh hưởng đến cycle detection.
+Moving APIs to the root package is a contract transition process, not a bulk class-moving exercise. For legacy modules, `Type.OPEN` lets you start modeling without blocking all legacy dependencies right away; the team uses that phase to build facades, migrate consumers step by step, and keep implementations inside subpackages. Once no external references to internal packages remain, switch the module to `CLOSED` and let `ApplicationModules.verify()` enforce full boundaries. Set a deadline for the open state, since it relaxes internal checks and affects cycle detection.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Open Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.advanced.open)
 - [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

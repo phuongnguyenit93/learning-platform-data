@@ -1,118 +1,118 @@
-# Storage-Attached Indexing và điều kiện tương thích
+# Storage-Attached Indexing and Compatibility Conditions
 
-Trong Apache Cassandra, đường truy vấn thường hiệu quả nhất là tìm dữ liệu bằng **partition key**, sau đó thu hẹp bằng **clustering columns**. Nhưng một ứng dụng Spring Data Cassandra đôi khi còn phải lọc theo `status`, `amount`, ngày đăng ký, nhãn của sản phẩm hoặc vector embedding — những trường không nằm trong khóa chính. Việc tạo một bảng mới cho mọi câu hỏi có thể làm tăng số lượng read model và công sức đồng bộ dữ liệu.
+In Apache Cassandra, the most efficient query path is usually locating data by **partition key**, then narrowing it with **clustering columns**. Yet a Spring Data Cassandra application sometimes also needs to filter by `status`, `amount`, signup date, product tags, or vector embeddings—fields outside the primary key. Creating a brand-new table for every possible question can multiply the number of read models and the effort needed to keep data in sync.
 
-**Storage-Attached Indexing (SAI)** là cơ chế secondary index được tích hợp vào **Apache Cassandra 5.0**, cho phép lập chỉ mục các cột không phải khóa phân vùng và dùng chúng để lọc kết quả bằng CQL. SAI gắn dữ liệu chỉ mục với **memtable và SSTable** ở node lưu dữ liệu, khác với secondary index truyền thống (thường gọi là `2i`). SAI giúp mở rộng các mẫu truy vấn, nhưng **không biến Cassandra thành hệ SQL quan hệ có thể lọc/sắp xếp tùy ý**, không tự bảo đảm độ trễ thấp cho mọi điều kiện, và không thay thế hiểu biết về partition key, paging hay consistency.
+**Storage-Attached Indexing (SAI)** is a secondary index mechanism integrated into **Apache Cassandra 5.0**, allowing non-partition-key columns to be indexed and used to filter results in CQL. SAI attaches index data directly to **memtables and SSTables** on the nodes storing the data, differing from traditional secondary indexes (commonly called `2i`). SAI expands supported query patterns, but it **does not turn Cassandra into a relational SQL system capable of arbitrary filtering and sorting**, does not guarantee low latency for every predicate, and does not replace understanding partition keys, paging, or consistency.
 
-Bài thuộc chương **Chỉ mục và mở rộng** của module **SPRING_DATA_CASSANDRA**. Phạm vi liên quan cả ba tầng: **Cassandra Server** phải hỗ trợ SAI; **Java driver** gửi được CQL và bind giá trị; **Spring Data Cassandra** có thể dùng repository, `CassandraTemplate` hoặc annotation `@SaiIndexed` để tích hợp mapping và quản lý schema.
+This lesson belongs to the **Indexes and Extensions** chapter of the **SPRING_DATA_CASSANDRA** module. The scope spans all three layers: **Cassandra Server** must support SAI; the **Java driver** sends CQL and binds values; and **Spring Data Cassandra** can use repositories, `CassandraTemplate`, or the `@SaiIndexed` annotation to integrate mapping and schema management.
 
-> Ví dụ tập trung vào **Apache Cassandra 5.0** và **Spring Data Cassandra 4.5.x** với Java driver 4.x. Một số nhà cung cấp dịch vụ Cassandra có cơ chế SAI riêng từ trước hoặc khác Apache Cassandra nguồn mở; phải kiểm tra tài liệu và tính năng trên **server/cluster đang kết nối**, không suy diễn từ tên sản phẩm.
+> Examples focus on **Apache Cassandra 5.0** and **Spring Data Cassandra 4.5.x** with Java driver 4.x. Some Cassandra service providers had proprietary SAI mechanisms earlier or differing from open-source Apache Cassandra; verify documentation and capabilities on **the exact server/cluster you connect to**, never inferring from a product name.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **SAI**, mối quan hệ với SSTable/memtable và khác biệt với **primary index**, **2i** và **SASI**.
-2. Chỉ ra mốc hỗ trợ SAI ở **Cassandra Server**, điều kiện client và vai trò của **`@SaiIndexed`** trong Spring Data Cassandra.
-3. Tạo SAI bằng `CREATE INDEX ... USING 'sai'` và kiểm tra index đã **queryable**.
-4. Viết `SELECT` dùng SAI cho **text equality**, **numeric range**, kết hợp `AND` và collection `CONTAINS`.
-5. Phân biệt kiểu dữ liệu và toán tử được hỗ trợ với những trường hợp **không thể áp dụng SAI**, như `LIKE` cho tìm kiếm chuỗi tùy ý hoặc `UPDATE` theo cột chỉ được index.
-6. Dùng `CassandraRepository`, `@Query`, `CassandraTemplate` và `CqlSession` truy vấn cùng schema.
-7. Đánh giá chi phí **index build**, write amplification, độ chọn lọc, query fan-out, paging và các chỉ số vận hành trước khi triển khai production.
-8. Biết khi nào **nên tạo read model riêng** thay vì cố giải quyết mọi access pattern bằng SAI.
+1. Explain **SAI**, its relationship with SSTables/memtables, and how it differs from **primary indexes**, **2i**, and **SASI**.
+2. Identify SAI support milestones on **Cassandra Server**, client requirements, and the role of **`@SaiIndexed`** in Spring Data Cassandra.
+3. Create SAI indexes using `CREATE INDEX ... USING 'sai'` and check when an index is **queryable**.
+4. Write `SELECT` queries using SAI for **text equality**, **numeric ranges**, `AND` combinations, and collection `CONTAINS`.
+5. Distinguish supported data types and operators from cases **where SAI cannot be applied**, such as `LIKE` for arbitrary substring searches or `UPDATE` by an indexed-only column.
+6. Use `CassandraRepository`, `@Query`, `CassandraTemplate`, and `CqlSession` to query the same schema.
+7. Evaluate **index build** costs, write amplification, selectivity, query fan-out, paging, and operational metrics before deploying to production.
+8. Know when to **create a dedicated read model** instead of trying to solve every access pattern with SAI.
 
-## 2. SAI nằm ở đâu trong kiến trúc Cassandra?
+## 2. Where Does SAI Sit in Cassandra's Architecture?
 
-### 2.1. Primary index, 2i và SAI
+### 2.1. Primary Index, 2i, and SAI
 
-| Cơ chế | Nền tảng | Mục đích và giới hạn |
+| Mechanism | Platform | Purpose and Limits |
 |---|---|---|
-| **Primary index / partition routing** | Mọi phiên bản Cassandra | Tìm partition theo partition key, rồi đọc clustering range; thường là đường đọc hiệu quả nhất |
-| **Secondary index truyền thống (2i)** | Có ở Cassandra trước 5.0 | Chỉ mục cục bộ kiểu cũ, có giới hạn đáng kể với một số workload phân tán/cardinality |
-| **SASI (SSTable-Attached Secondary Index)** | Mở rộng/kiểu secondary index riêng trong các môi trường hỗ trợ | Không đồng nghĩa với SAI; khác cú pháp, khả năng và vòng đời |
-| **Storage-Attached Indexing (SAI)** | **Apache Cassandra 5.0** | Chỉ mục theo cột, gắn với memtable/SSTable; phù hợp lọc nhiều loại giá trị, numeric range, collection và vector |
-| **Read model phi chuẩn hóa** | Do ứng dụng thiết kế ở mọi phiên bản | Tối ưu một access pattern cụ thể bằng partition/clustering key; ứng dụng chịu trách nhiệm duy trì dữ liệu |
+| **Primary index / partition routing** | All Cassandra versions | Locates partitions by partition key, then reads clustering ranges; usually the most efficient read path |
+| **Traditional secondary index (2i)** | Present in Cassandra before 5.0 | Legacy local index with significant limits under certain distributed/cardinality workloads |
+| **SASI (SSTable-Attached Secondary Index)** | Separate secondary index extension/type in supporting environments | Not synonymous with SAI; differs in syntax, capabilities, and lifecycle |
+| **Storage-Attached Indexing (SAI)** | **Apache Cassandra 5.0** | Column-level index attached to memtables/SSTables; fits filtering many value types, numeric ranges, collections, and vectors |
+| **Denormalized read model** | Application-designed in any version | Optimizes a specific access pattern via partition/clustering keys; application owns data maintenance |
 
-SAI không làm mất **primary key** của bảng. Row vẫn được lưu theo partition key và clustering key đã khai báo. Chỉ mục giúp Cassandra tìm **những khóa ứng viên** thỏa điều kiện trên một số cột khác.
+SAI does not remove a table's **primary key**. Rows remain stored by the declared partition key and clustering keys. The index simply helps Cassandra locate **candidate keys** matching conditions on other columns.
 
-### 2.2. “Storage-attached” nghĩa là gì?
+### 2.2. What Does "Storage-Attached" Mean?
 
-Khi ứng dụng ghi vào Cassandra, dữ liệu đi qua commit log, **memtable**, rồi được flush thành **SSTable** bất biến. SAI duy trì cấu trúc lập chỉ mục tương ứng cho dữ liệu trong memtable và cho từng SSTable. Khi flush/compaction xảy ra, vòng đời index gắn với vòng đời lưu trữ.
+When the application writes to Cassandra, data flows through the commit log and **memtable**, then flushes into immutable **SSTables**. SAI maintains corresponding index structures for data inside the memtable and for each SSTable. As flushes and compactions occur, the index lifecycle stays tied to the storage lifecycle.
 
 ```mermaid
 flowchart TD
-    A["INSERT/UPDATE qua Java driver"] --> B["Memtable chứa row"]
+    A["INSERT/UPDATE via Java driver"] --> B["Memtable holding row"]
     A --> C["Commit log"]
-    B --> D["SAI memtable index cho cột được index"]
-    B --> E["Flush thành SSTable"]
-    D --> F["Ghi thành phần SAI tương ứng"]
+    B --> D["SAI memtable index for indexed column"]
+    B --> E["Flush to SSTable"]
+    D --> F["Write corresponding SAI component"]
     E --> F
-    G["SELECT WHERE indexed_column = value"] --> H["Coordinator xử lý truy vấn SAI"]
-    H --> I["Index trong memtable và SSTable"]
-    I --> J["Tập primary key / row ứng viên"]
-    J --> K["Đọc/kiểm tra các row phù hợp"]
-    K --> L["Kết quả CQL trả về driver"]
+    G["SELECT WHERE indexed_column = value"] --> H["Coordinator handles SAI query"]
+    H --> I["Indexes in memtable and SSTables"]
+    I --> J["Candidate primary keys / rows"]
+    J --> K["Read/verify matching rows"]
+    K --> L["CQL results returned to driver"]
 ```
 
-Đặc điểm cần hiểu:
+Key characteristics to understand:
 
-- **Index là theo cột**: một bảng có thể có nhiều SAI index, nhưng không có nghĩa một index tùy ý chứa mọi cột.
-- **Write path thay đổi**: ghi/sửa/xóa dữ liệu liên quan cột có index kéo theo công việc duy trì index. SAI tối ưu chi phí so với những giải pháp cũ trong nhiều tình huống, nhưng không phải “index miễn phí”.
-- **Read path vẫn phân tán**: nếu truy vấn chỉ biết `status = 'PAID'` và hàng `PAID` trải trên nhiều partition/node, coordinator có thể phải làm việc với nhiều vùng token. Có index không có nghĩa query luôn đi tới **một node**.
-- **Kết quả vẫn là row Cassandra**: SAI không đổi consistency level, primary key, TTL, tombstone hoặc cách các bảng denormalized đồng bộ với nhau.
+- **Indexes are per column**: a table can have multiple SAI indexes, which does not mean a single arbitrary index spans every column.
+- **Write path changes**: inserting, updating, or deleting data involving indexed columns triggers index maintenance work. SAI optimizes cost over older approaches in many scenarios, but it is not a "free index".
+- **Read path remains distributed**: if a query only supplies `status = 'PAID'` and `PAID` rows span many partitions/nodes, the coordinator may still need to query multiple token ranges. Having an index does not mean a query always hits **a single node**.
+- **Results are still Cassandra rows**: SAI does not alter consistency levels, primary keys, TTLs, tombstones, or how denormalized tables stay synchronized.
 
-### 2.3. SAI là bộ lọc, không phải công cụ tìm kiếm toàn văn
+### 2.3. SAI Is a Filter, Not a Full-Text Search Engine
 
-SAI hỗ trợ điều kiện như `status = 'PAID'`, `amount_cents >= 100000` và `tags CONTAINS 'spring'` đối với collection có index phù hợp. Nó **không phải** một search engine với đầy đủ tính năng phân tích ngôn ngữ, fuzzy matching, relevance ranking, stemming và substring tìm tùy ý.
+SAI supports conditions like `status = 'PAID'`, `amount_cents >= 100000`, and `tags CONTAINS 'spring'` on appropriately indexed collections. It is **not** a search engine offering full linguistic analysis, fuzzy matching, relevance ranking, stemming, and arbitrary substring matching.
 
-Ví dụ `customer_name LIKE '%an%'` không trở thành truy vấn SAI hợp lệ chỉ vì bạn tạo index trên `customer_name`. Nếu cần full-text search nâng cao, phải chọn thiết kế/chức năng thích hợp; SAI chủ yếu phục vụ **lọc theo giá trị** và một số dạng truy vấn khác được Cassandra 5.0 hỗ trợ.
+For instance, `customer_name LIKE '%an%'` does not become a valid SAI query just because you indexed `customer_name`. If you need advanced full-text search, choose an appropriate search design and engine; SAI primarily serves **value-based filtering** and specific query forms supported in Cassandra 5.0.
 
-## 3. Điều kiện tương thích: Server, Driver, Spring Data
+## 3. Compatibility Conditions: Server, Driver, Spring Data
 
-### 3.1. Bảng năng lực theo phiên bản
+### 3.1. Capability Matrix by Layer
 
-| Lớp | Phiên bản/tình huống | Có thể làm gì với SAI? |
+| Layer | Version / Scenario | What Can It Do with SAI? |
 |---|---|---|
-| **Apache Cassandra 3.x / 4.0 / 4.1** nguồn mở | Trước Cassandra 5.0 | **Không có SAI tích hợp như Cassandra 5.0**; `USING 'sai'` không mặc nhiên hợp lệ |
-| **Apache Cassandra 5.0** | Có SAI built-in | Tạo, xây dựng, giám sát và truy vấn SAI bằng CQL; hỗ trợ vector index cho ANN |
-| **Một dịch vụ hoặc distribution Cassandra khác** | Tùy nhà cung cấp | Có thể có SAI hoặc tính năng tương tự với khác biệt về phát hành/cú pháp; phải xác minh độc lập |
-| **Java driver 4.x** | Driver nói chuyện CQL với Server 5.0 | Với **SAI trên scalar/collection thông thường**, không cần một `SaiQuery` API riêng: gửi `CREATE INDEX`/`SELECT` hợp lệ và bind tham số |
-| **Java driver có hỗ trợ vector** | Từ **4.16** có bước đầu hỗ trợ CQL vector; API cải tiến từ **4.17** | Cần nếu ứng dụng muốn bind/đọc `vector<float, N>` qua codec `CqlVector` |
-| **Spring Data Cassandra trước 4.5** | Không có `@SaiIndexed` chuẩn 4.5 | Vẫn có thể gửi CQL trực tiếp tới Server 5.0 qua driver/CqlTemplate nếu tương thích; không được mặc định annotation đã tồn tại |
-| **Spring Data Cassandra 4.5+** | `@SaiIndexed` có từ **4.5** | Có metadata annotation cho **schema generation**; truy vấn vẫn phụ thuộc Server/index thực tế |
+| **Open-source Apache Cassandra 3.x / 4.0 / 4.1** | Before Cassandra 5.0 | **No built-in SAI like Cassandra 5.0**; `USING 'sai'` is not valid by default |
+| **Apache Cassandra 5.0** | Built-in SAI | Create, build, monitor, and query SAI via CQL; supports vector indexes for ANN |
+| **Another Cassandra service or distribution** | Provider dependent | May offer SAI or a similar feature with release/syntax differences; verify independently |
+| **Java driver 4.x** | Driver speaking CQL to Server 5.0 | For **SAI on regular scalars/collections**, no special `SaiQuery` API is needed: send valid `CREATE INDEX`/`SELECT` and bind parameters |
+| **Java driver with vector support** | Initial CQL vector support in **4.16**; improved API from **4.17** | Required if the application binds/reads `vector<float, N>` via the `CqlVector` codec |
+| **Spring Data Cassandra before 4.5** | No standard 4.5 `@SaiIndexed` | Can still send CQL directly to Server 5.0 via driver/`CqlTemplate` if compatible; do not assume the annotation exists |
+| **Spring Data Cassandra 4.5+** | `@SaiIndexed` introduced in **4.5** | Provides metadata annotation for **schema generation**; queries still depend on the actual server/index |
 
-**Phân biệt năng lực client và server:** một dự án nâng Spring Data Cassandra lên 4.5 nhưng vẫn chạy Cassandra 4.1 sẽ **không** tự có SAI. Ngược lại, một client không gắn `@SaiIndexed` vẫn có thể đọc dữ liệu bằng index đã được tạo qua migration CQL trên Cassandra 5.0.
+**Distinguish client and server capabilities:** a project that upgrades Spring Data Cassandra to 4.5 while still running Cassandra 4.1 will **not** magically gain SAI. Conversely, a client without `@SaiIndexed` can still query an index created via CQL migrations on Cassandra 5.0.
 
-### 3.2. Kiểm tra server thật trước khi thử
+### 3.2. Inspect the Actual Server Before Testing
 
-Trên `cqlsh`:
+In `cqlsh`:
 
 ```sql
 SELECT release_version, data_center
 FROM system.local;
 ```
 
-Lệnh này mô tả **node mà phiên cqlsh đang kết nối**; với cluster nhiều node hoặc giai đoạn rolling upgrade, cần xác minh phiên bản và trạng thái của **toàn cluster** theo công cụ vận hành. Không chỉ dựa vào phiên bản Java driver trên máy phát triển.
+This statement describes **the node the cqlsh session connected to**; in multi-node clusters or during rolling upgrades, verify the version and state of **the entire cluster** via operational tools. Never rely solely on the Java driver version on a developer laptop.
 
-Một số điểm cần kiểm tra cùng DBA/SRE:
+Items to verify with your DBA/SRE:
 
-1. Mọi node cần phục vụ SAI đã chạy bản server và cấu hình hỗ trợ.
-2. Schema agreement đã đạt; đang không có rolling upgrade chưa hoàn tất.
-3. Cluster dùng partitioner phù hợp; tài liệu SAI của Cassandra 5.0 nêu **Murmur3Partitioner**.
-4. Có quyền tạo index và tài nguyên xây index (disk, heap/direct memory, I/O).
-5. Nếu dữ liệu đã có sẵn, **index build** đã hoàn thành và index có thể được query.
-6. Kế hoạch backup/restore, node bootstrap, repair, compaction và monitoring đã bao gồm SAI.
+1. Every node serving SAI runs a supporting server version and configuration.
+2. Schema agreement is reached; no incomplete rolling upgrade is in progress.
+3. The cluster uses a compatible partitioner; Cassandra 5.0 SAI documentation specifies **Murmur3Partitioner**.
+4. Index creation permissions and build resources (disk, heap/direct memory, I/O) are available.
+5. If data already exists, the **index build** has completed and the index is queryable.
+6. Backup/restore, node bootstrap, repair, compaction, and monitoring plans include SAI.
 
-### 3.3. Không nhầm 2i với SAI
+### 3.3. Do Not Confuse 2i with SAI
 
-Câu lệnh không ghi `USING 'sai'`:
+A statement omitting `USING 'sai'`:
 
 ```sql
 CREATE INDEX some_status_idx
 ON sdc_sai_lab.orders_by_id (status);
 ```
 
-không thể được mặc định hiểu là một SAI index theo tài liệu Cassandra 5.0. Muốn SAI, viết tường minh:
+cannot be assumed by default to create an SAI index per Cassandra 5.0 documentation. To get SAI, state it explicitly:
 
 ```sql
 CREATE INDEX some_status_sai_idx
@@ -120,13 +120,13 @@ ON sdc_sai_lab.orders_by_id (status)
 USING 'sai';
 ```
 
-Ví dụ thứ nhất chỉ để **phân biệt cú pháp**; không chạy cùng chỉ mục thứ hai trong bài lab. Loại index thực tế, cấu hình và cách tạo mặc định phải được xác minh ở server và schema metadata, không dựa vào tên index chứa chữ “sai”.
+The first example is only to **contrast syntax**; do not run it alongside the second index in the lab. Verify the actual index type, configuration, and default creation behavior via the server and schema metadata, not by seeing "sai" in an index name.
 
-## 4. Thực hành: tạo bảng và SAI index trên Cassandra 5.0
+## 4. Hands-On: Creating Tables and SAI Indexes on Cassandra 5.0
 
-Ta thiết kế bảng để lấy **chi tiết đơn theo `order_id`** bằng primary key, đồng thời thử một số query lọc theo **tenant, trạng thái và khoảng giá trị** bằng SAI.
+We design a table to fetch **order details by `order_id`** using the primary key, while testing filtering queries by **tenant, status, and numeric range** with SAI.
 
-### 4.1. Keyspace và bảng thử
+### 4.1. Keyspace and Test Table
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS sdc_sai_lab
@@ -145,15 +145,15 @@ CREATE TABLE IF NOT EXISTS sdc_sai_lab.orders_by_id (
 );
 ```
 
-Đây là ví dụ **lab một node**, không phải bản mẫu replication cho production. Với nhiều datacenter hãy dùng `NetworkTopologyStrategy` và replication factor thích hợp.
+This is a **single-node lab** example, not a production replication template. For multi-datacenter deployments, use `NetworkTopologyStrategy` with appropriate replication factors.
 
-Phân biệt:
+Distinguish:
 
-- `order_id` là **partition key một cột** và đã được Cassandra dùng để định tuyến; **không tạo SAI** trên cột duy nhất này.
-- `tenant_id`, `status`, `amount_cents`, `created_at` và `tags` là **regular columns**.
-- `tags set<text>` chỉ nên chứa tập giá trị có kích thước hữu hạn; nếu số tag/sự kiện tăng không giới hạn, cần mô hình bảng riêng.
+- `order_id` is a **single-column partition key** already used by Cassandra for routing; **do not create SAI** on this sole column.
+- `tenant_id`, `status`, `amount_cents`, `created_at`, and `tags` are **regular columns**.
+- `tags set<text>` should hold only a bounded set of values; if tag/event counts grow unboundedly, use a separate table model.
 
-### 4.2. Seed dữ liệu nhỏ
+### 4.2. Seed Small Sample Data
 
 ```sql
 INSERT INTO sdc_sai_lab.orders_by_id
@@ -207,9 +207,9 @@ VALUES (
 );
 ```
 
-Sau khi seed, có năm row và **năm partition riêng** vì mỗi `order_id` khác nhau. Mỗi row có `tenant_id`, `status` và `tags` mà ta muốn thử lọc. Bộ dữ liệu nhỏ chỉ chứng minh cú pháp/mapping, **không chứng minh độ trễ của SAI trên hàng triệu row**.
+After seeding, there are five rows and **five distinct partitions** because each `order_id` is unique. Each row includes `tenant_id`, `status`, and `tags` to test filtering. A tiny dataset only proves syntax and mapping; **it does not prove SAI latency across millions of rows**.
 
-### 4.3. Tạo các SAI index cần cho query
+### 4.3. Create the SAI Indexes Needed for Queries
 
 ```sql
 CREATE INDEX IF NOT EXISTS orders_tenant_sai_idx
@@ -225,19 +225,19 @@ ON sdc_sai_lab.orders_by_id (amount_cents)
 USING 'sai';
 ```
 
-Ba chỉ mục trên phục vụ các bộ lọc ví dụ. **Mỗi index được khai báo trên một cột**. Với Cassandra 5.0, SAI có thể phối hợp những điều kiện theo nhiều index, nhưng việc gộp/đọc ứng viên vẫn có chi phí; nhiều index không đồng nghĩa mọi tổ hợp predicate đều nhanh.
+These three indexes serve the example filters. **Each index is declared on a single column.** In Cassandra 5.0, SAI can combine conditions across multiple indexes, yet merging and reading candidates still carries cost; having multiple indexes does not mean every predicate combination is fast.
 
-**Không thêm index chỉ để “phòng khi cần”.** Với production, mô tả rõ mẫu truy vấn, selectivity và ngưỡng tải trước khi quyết định thêm từng index.
+**Do not add indexes "just in case".** In production, document the exact query pattern, selectivity, and load threshold before deciding on each index.
 
-### 4.4. Kiểm tra index trong schema
+### 4.4. Inspect Indexes in the Schema
 
 ```sql
 DESCRIBE TABLE sdc_sai_lab.orders_by_id;
 ```
 
-Phần output `DESCRIBE` cần thể hiện các `CREATE INDEX ... USING 'sai'` tương ứng. Nếu index đã có dữ liệu cần build, **sự tồn tại của DDL chưa đủ** để khẳng định index đã sẵn sàng phục vụ query.
+The `DESCRIBE` output should list the corresponding `CREATE INDEX ... USING 'sai'` statements. If the table already held data requiring a build, **seeing the DDL alone is not enough** to confirm the index is ready to serve queries.
 
-Cassandra 5.0 cung cấp virtual table:
+Cassandra 5.0 provides a virtual table:
 
 ```sql
 SELECT index_name, is_building, is_queryable
@@ -247,14 +247,14 @@ WHERE keyspace_name = 'sdc_sai_lab'
   AND index_name = 'orders_status_sai_idx';
 ```
 
-- `is_building = true`: index đang được xây dựng (chưa nên coi là sẵn sàng).
-- `is_queryable = true`: index có thể phục vụ truy vấn theo trạng thái hệ thống báo cáo.
-- Virtual table cung cấp **thông tin theo node**; cần kiểm tra các node liên quan qua quy trình vận hành.
-- Trên cluster/phiên bản không hỗ trợ virtual table tương ứng, hãy tham khảo tài liệu chính xác của distribution thay vì tự đoán.
+- `is_building = true`: the index is currently building (do not treat it as ready yet).
+- `is_queryable = true`: the index can serve queries according to system state.
+- Virtual tables report **per-node information**; verify across all relevant nodes via operational procedures.
+- On clusters/versions without this virtual table, consult your distribution's exact documentation instead of guessing.
 
-## 5. Truy vấn SAI: text equality, numeric range, AND
+## 5. SAI Queries: Text Equality, Numeric Range, AND
 
-### 5.1. Tìm đơn theo trạng thái
+### 5.1. Finding Orders by Status
 
 ```sql
 SELECT order_id, tenant_id, status, amount_cents, created_at
@@ -263,11 +263,11 @@ WHERE status = 'PAID'
 LIMIT 20;
 ```
 
-Với dữ liệu mẫu, có **ba đơn `PAID`**. Không có `WHERE order_id = ...`; câu query dựa vào SAI index `orders_status_sai_idx` để tìm các row ứng viên.
+With the sample data, there are **three `PAID` orders**. There is no `WHERE order_id = ...`; the query relies on the SAI index `orders_status_sai_idx` to locate candidate rows.
 
-**Không kết luận** rằng SAI “đọc một partition”. Ngay cả khi chỉ cần 20 row, giá trị `PAID` xuất hiện trên nhiều node trong cluster thật nên coordinator có thể phải truy vấn nhiều token range.
+**Do not conclude** that SAI "reads a single partition." Even when only 20 rows are requested, `PAID` values appear across multiple nodes in a real cluster, so the coordinator may query many token ranges.
 
-### 5.2. Tìm theo khoảng giá trị số
+### 5.2. Querying by Numeric Range
 
 ```sql
 SELECT order_id, status, amount_cents
@@ -277,11 +277,11 @@ WHERE amount_cents >= 100000
 LIMIT 20;
 ```
 
-Với dữ liệu mẫu, các đơn giá **150000** và **180000** thỏa điều kiện, còn **200000** không thỏa vì dấu `<` là giới hạn trên loại trừ.
+With the sample data, orders with **150000** and **180000** match, whereas **200000** does not because `<` is an exclusive upper bound.
 
-Numeric range là một trường hợp SAI có ưu thế so với một số loại secondary index trước đây. Tuy vậy, nếu miền giá trị cực rộng và hàng triệu row thỏa điều kiện, query vẫn phải xử lý lượng dữ liệu lớn. Chỉ mục không tự giảm **độ lớn tập kết quả**.
+Numeric ranges are a scenario where SAI offers advantages over earlier secondary index types. Still, if the range is very wide and millions of rows match, the query must still process large volumes of data. An index does not shrink **the size of the matching result set**.
 
-### 5.3. Giao của nhiều điều kiện
+### 5.3. Intersection of Multiple Conditions
 
 ```sql
 SELECT order_id, tenant_id, status, amount_cents
@@ -291,28 +291,28 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Với dữ liệu mẫu, có hai row `PAID` của tenant `1111…`. Các điều kiện này dựa trên hai SAI index `tenant_id` và `status` đã tạo.
+With the sample data, two rows are `PAID` for tenant `1111...`. These conditions rely on the `tenant_id` and `status` SAI indexes created earlier.
 
-**Cần lưu ý:**
+**Keep in mind:**
 
-- `AND` có thể dùng để thu hẹp kết quả nhưng **không có nghĩa server luôn giao đúng từng index một cách miễn phí**. Cassandra có thể tối ưu thứ tự xử lý ứng viên và post-filter một số điều kiện.
-- Một truy vấn có nhiều index có thể tăng CPU/I/O/latency để hợp nhất và lọc row.
-- Cột `status` thường có cardinality thấp: một điều kiện như `status = 'PAID'` có thể khớp rất nhiều partition, làm tăng fan-out.
-- `tenant_id` được index không có nghĩa hệ thống đã có **tenant isolation**. Ứng dụng phải luôn áp dụng phân quyền; đừng cho người dùng tùy ý truyền tenant ID và xem đó là cơ chế bảo mật đủ.
+- `AND` can narrow results, but **it does not mean the server always intersects every index for free**. Cassandra may optimize candidate evaluation order and post-filter certain predicates.
+- Combining multiple indexes in a query can increase CPU/I/O/latency to merge and filter rows.
+- `status` typically has low cardinality: a condition like `status = 'PAID'` can match many partitions, raising fan-out.
+- Having `tenant_id` indexed does not automatically provide **tenant isolation**. The application must always enforce authorization; never let callers supply arbitrary tenant IDs and treat that as sufficient security.
 
-### 5.4. Không dùng LIKE hay CONTAINS trên text tùy ý
+### 5.4. Do Not Use LIKE or Arbitrary Text CONTAINS
 
-SAI trên `status text` hỗ trợ lọc dạng equality, **không** mặc nhiên hỗ trợ:
+SAI on `status text` supports equality filtering; it does **not** automatically support:
 
 ```sql
--- Không phải truy vấn SAI hỗ trợ:
+-- Not an SAI-supported query:
 SELECT * FROM sdc_sai_lab.orders_by_id
 WHERE status LIKE '%AID%';
 ```
 
-`CONTAINS` là toán tử áp dụng cho **collection** trong các ví dụ SAI bên dưới, không phải tìm substring bất kỳ trong một cột `text`. Nếu cần tìm gần đúng theo câu từ, prefix, stemming hoặc full-text scoring, hãy chọn hệ tìm kiếm và mô hình index phù hợp.
+`CONTAINS` is an operator applied to **collections** in the SAI examples below, not arbitrary substring searches inside a `text` column. If you need fuzzy phrase search, prefix matching, stemming, or full-text scoring, choose an appropriate search engine and index model.
 
-### 5.5. LIMIT không tạo thứ tự toàn cục
+### 5.5. LIMIT Does Not Produce Global Ordering
 
 ```sql
 SELECT *
@@ -321,15 +321,15 @@ WHERE status = 'PAID'
 LIMIT 10;
 ```
 
-Câu trên **không cam kết 10 đơn `PAID` mới nhất**, vì `created_at` là regular column và các row trải trên nhiều partition. Muốn danh sách “mới nhất theo tenant/status” có thứ tự và paging đáng tin cậy, xem thiết kế read model ở mục 11.
+This query **does not guarantee the 10 newest `PAID` orders**, because `created_at` is a regular column and rows sit in different partitions. To get an ordered, reliably paginated "newest by tenant/status" list, see the read model design in Section 11.
 
-## 6. SAI trên collection và những giới hạn đặc thù
+## 6. SAI on Collections and Specific Limitations
 
-SAI cũng hỗ trợ các kiểu collection `set`, `list` và `map` theo cú pháp index/toán tử phù hợp.
+SAI also supports `set`, `list`, and `map` collection types using appropriate index and operator syntax.
 
-### 6.1. Index cho set<text>
+### 6.1. Indexing `set<text>`
 
-Với bảng hiện có:
+Using the existing table:
 
 ```sql
 CREATE INDEX IF NOT EXISTS orders_tags_sai_idx
@@ -337,7 +337,7 @@ ON sdc_sai_lab.orders_by_id (tags)
 USING 'sai';
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT order_id, status, tags
@@ -346,13 +346,13 @@ WHERE tags CONTAINS 'spring'
 LIMIT 20;
 ```
 
-Với seed đã nạp, có ba row chứa tag `spring`: các đơn `...0001`, `...0003` và `...0005`.
+With the seeded data, three rows carry the `spring` tag: orders `...0001`, `...0003`, and `...0005`.
 
-**Giới hạn:** `CONTAINS` trên collection không đồng nghĩa `LIKE`/substring trên cột `text`. Không dùng một collection tăng không giới hạn chỉ vì có SAI index: collection lớn có chi phí mutation và đọc riêng.
+**Limit:** `CONTAINS` on a collection is not equivalent to `LIKE`/substring matching on a `text` column. Never let a collection grow unboundedly just because it has an SAI index: large collections incur distinct mutation and read costs.
 
-### 6.2. Map hỗ trợ index theo keys, values và entries
+### 6.2. Maps Support Indexing Keys, Values, and Entries
 
-Một bảng minh họa khác:
+Another illustrative table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_sai_lab.catalog_metadata (
@@ -361,28 +361,28 @@ CREATE TABLE IF NOT EXISTS sdc_sai_lab.catalog_metadata (
 );
 ```
 
-Trong Cassandra 5.0, cú pháp index cho map cần chọn **mức lập chỉ mục** phù hợp với kiểu truy vấn:
+In Cassandra 5.0, map index syntax must select the **indexing granularity** matching the query type:
 
 ```sql
--- Index các key của map:
+-- Index map keys:
 CREATE INDEX IF NOT EXISTS catalog_attrs_keys_sai_idx
 ON sdc_sai_lab.catalog_metadata (KEYS(attrs))
 USING 'sai';
 
--- Index các value của map:
+-- Index map values:
 CREATE INDEX IF NOT EXISTS catalog_attrs_values_sai_idx
 ON sdc_sai_lab.catalog_metadata (VALUES(attrs))
 USING 'sai';
 
--- Index cặp key/value:
+-- Index map key/value entries:
 CREATE INDEX IF NOT EXISTS catalog_attrs_entries_sai_idx
 ON sdc_sai_lab.catalog_metadata (ENTRIES(attrs))
 USING 'sai';
 ```
 
-Những index này được đưa ra để **so sánh tính năng**. Trong production, chỉ tạo index cần thiết cho query đã xác định; mỗi loại index thêm chi phí.
+These indexes are shown to **compare features**. In production, create only the index required by confirmed queries; each index type adds overhead.
 
-Ví dụ:
+Example:
 
 ```sql
 INSERT INTO sdc_sai_lab.catalog_metadata (item_id, attrs)
@@ -404,28 +404,28 @@ FROM sdc_sai_lab.catalog_metadata
 WHERE attrs['color'] = 'blue';
 ```
 
-Ba truy vấn tương ứng với **KEYS**, **VALUES** và **ENTRIES** index. Không suy ra một index trên toàn bộ map luôn đủ cho mọi phép lọc theo key, value và entry.
+These three queries correspond to **KEYS**, **VALUES**, and **ENTRIES** indexes. Never assume a single index over the whole map covers all key, value, and entry filters.
 
-### 6.3. Những kiểu cột cần tránh hoặc không hỗ trợ
+### 6.3. Column Types to Avoid or That Are Unsupported
 
-Theo tài liệu Cassandra 5.0, SAI hỗ trợ nhiều kiểu scalar, collection, vector và một số UDT đã `frozen`. Các giới hạn quan trọng gồm:
+According to Cassandra 5.0 documentation, SAI supports many scalar types, collections, vectors, and certain `frozen` UDTs. Important limitations include:
 
-- **`counter`:** không hỗ trợ làm SAI index.
-- **Non-frozen UDT:** không hỗ trợ như một SAI index thông thường.
-- **Partition key chỉ gồm một cột:** tạo SAI trên chính cột này bị từ chối do đã có primary index.
-- **Một phần composite partition key:** có thể được lập SAI nếu access pattern cần lọc theo riêng phần đó; cần kiểm chứng vì chi phí có thể lớn.
-- **Kiểu/tính năng đặc thù nhà cung cấp:** không suy ra được hỗ trợ từ các ví dụ scalar. Với geospatial hoặc extension khác, phải kiểm tra tài liệu server/distribution cụ thể.
+- **`counter`:** not supported for SAI indexing.
+- **Non-frozen UDTs:** not supported as standard SAI indexes.
+- **Single-column partition key:** creating SAI on that sole column is rejected because a primary index already exists.
+- **Part of a composite partition key:** can be SAI-indexed if an access pattern needs to filter on that component alone; verify thoroughly since cost can be high.
+- **Provider-specific types/features:** do not infer support from scalar examples. For geospatial or other extensions, check documentation for your exact server/distribution.
 
-Cụ thể, bảng `orders_by_id` có `order_id uuid PRIMARY KEY` thì câu:
+Specifically, since `orders_by_id` has `order_id uuid PRIMARY KEY`, the statement:
 
 ```sql
--- Cố ý minh họa lỗi: không tạo SAI trên partition key duy nhất.
+-- Intentionally illustrates an error: do not create SAI on a single-column partition key.
 CREATE INDEX invalid_order_id_sai_idx
 ON sdc_sai_lab.orders_by_id (order_id)
 USING 'sai';
 ```
 
-sẽ bị Cassandra 5.0 từ chối. Cách đúng để lấy row theo ID là:
+will be rejected by Cassandra 5.0. The proper way to fetch a row by ID is:
 
 ```sql
 SELECT *
@@ -433,13 +433,13 @@ FROM sdc_sai_lab.orders_by_id
 WHERE order_id = 00000000-0000-0000-0000-000000000001;
 ```
 
-Đọc theo primary key này **không cần SAI**.
+This primary-key read **needs no SAI**.
 
-## 7. Text index options: phân biệt chữ hoa, Unicode và ASCII
+## 7. Text Index Options: Case Sensitivity, Unicode, and ASCII
 
-Với những cột text như `customer_name` hoặc `country`, SAI có các tùy chọn xử lý chuỗi.
+For text columns like `customer_name` or `country`, SAI provides string-processing options.
 
-Ví dụ bảng riêng:
+Separate table example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_sai_lab.customers_by_id (
@@ -457,23 +457,23 @@ WITH OPTIONS = {
 };
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Tùy chọn | Mặc định theo tài liệu | Khi điều chỉnh |
+| Option | Documented Default | When Adjusted |
 |---|---|---|
-| `case_sensitive` | `true` | `false` để match không phân biệt chữ hoa/chữ thường theo quy tắc SAI |
-| `normalize` | `false` | `true` để chuẩn hóa Unicode theo dạng được hỗ trợ (NFC) |
-| `ascii` | `false` | `true` để chuyển đổi một số ký tự ngoài Basic Latin sang tương đương ASCII nếu có |
+| `case_sensitive` | `true` | `false` for case-insensitive matching per SAI rules |
+| `normalize` | `false` | `true` to apply supported Unicode normalization (NFC) |
+| `ascii` | `false` | `true` to fold certain non-Basic-Latin characters to ASCII equivalents where available |
 
-**Không hiểu `normalize = true` là bỏ toàn bộ dấu tiếng Việt.** Unicode normalization NFC và ASCII folding là hai ý niệm khác nhau. SAI không phải một bộ máy phân tích ngôn ngữ tự nhiên.
+**Do not interpret `normalize = true` as stripping all Vietnamese diacritics.** Unicode NFC normalization and ASCII folding are two different concepts. SAI is not a natural-language processing engine.
 
-Tạo index với option nào thì ứng dụng phải kiểm chứng behavior matching với dữ liệu thật, bao gồm chữ hoa/thường, Unicode tổ hợp, ký tự có dấu và trường hợp đồng âm.
+Whichever options you enable, test matching behavior against real data, including mixed case, composed/decomposed Unicode, accented characters, and homographs.
 
-**Thay đổi index options:** SAI index không hỗ trợ `ALTER INDEX` tùy ý. Muốn đổi option, phải có kế hoạch drop/recreate và chờ rebuild; không làm trên production mà chưa đánh giá thời gian gián đoạn đường truy vấn dùng index.
+**Changing index options:** SAI indexes do not support arbitrary `ALTER INDEX`. To change options, you must plan a drop/recreate and wait for rebuild; never do this in production without assessing downtime on queries relying on the index.
 
-## 8. Spring Data Cassandra: ánh xạ entity và @SaiIndexed
+## 8. Spring Data Cassandra: Entity Mapping and @SaiIndexed
 
-### 8.1. @SaiIndexed có từ Spring Data Cassandra 4.5
+### 8.1. @SaiIndexed Introduced in Spring Data Cassandra 4.5
 
 Annotation:
 
@@ -481,9 +481,9 @@ Annotation:
 import org.springframework.data.cassandra.core.mapping.SaiIndexed;
 ```
 
-JavaDoc Spring Data Cassandra 4.5 định nghĩa `@SaiIndexed` để mô tả index Storage-Attached Indexing cho một property. Annotation này liên quan đến **schema generation/creation**; **không bắt buộc** phải gắn lên mọi entity nếu index đã được tạo bằng migration CQL.
+Spring Data Cassandra 4.5 Javadoc defines `@SaiIndexed` to describe a Storage-Attached Indexing index on a property. This annotation relates to **schema generation/creation**; it is **not mandatory** on entities if indexes are created via CQL migrations.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import java.time.Instant;
@@ -541,38 +541,38 @@ public class OrderById {
 }
 ```
 
-Giả sử `CqlSession`/Spring Boot đã đặt keyspace mặc định là `sdc_sai_lab`. Với `@Table("orders_by_id")`, entity sẽ ánh xạ bảng có tên đó trong keyspace của session.
+Assume `CqlSession`/Spring Boot sets the default keyspace to `sdc_sai_lab`. With `@Table("orders_by_id")`, the entity maps to that table in the session's keyspace.
 
-**Khác biệt quan trọng:**
+**Key differences:**
 
-- `@SaiIndexed("orders_status_sai_idx")` là **metadata khai báo mong muốn**, không phải lời gọi “tự tạo index ngay khi repository chạy”.
-- Index xuất hiện khi schema creation được bật và được framework thực hiện theo cấu hình; nếu ứng dụng quản lý DDL bằng migration, index nên được tạo **bằng CQL migration có kiểm soát**.
-- Ứng dụng có thể truy vấn một SAI index **mà không đặt `@SaiIndexed`**, miễn CQL hợp lệ và index tồn tại/đã queryable.
-- Không bật schema creation ở production chỉ để tiện cho ví dụ. Tạo index trên bảng đang có dữ liệu có thể tốn đáng kể tài nguyên và kéo dài quá trình khởi động ứng dụng.
+- `@SaiIndexed("orders_status_sai_idx")` is **declarative metadata of intent**, not a trigger to "create the index immediately when a repository runs."
+- The index appears when schema creation is enabled and executed by the framework as configured; if the application manages DDL via migrations, create the index via **controlled CQL migrations**.
+- The application can query an SAI index **without `@SaiIndexed`**, as long as the CQL is valid and the index exists and is queryable.
+- Do not enable schema creation in production just for convenience. Building indexes on populated tables can consume substantial resources and stall application startup.
 
-### 8.2. @Indexed, @SASI và @SaiIndexed khác nhau
+### 8.2. How @Indexed, @SASI, and @SaiIndexed Differ
 
-| Annotation | Ý nghĩa chính |
+| Annotation | Primary Meaning |
 |---|---|
-| `@Indexed` | Mô tả kiểu **secondary index truyền thống (2i)** trong mapping Spring Data |
-| `@SASI` | Mô tả SASI index, phù hợp các hệ/phiên bản hỗ trợ SASI |
-| **`@SaiIndexed`** | Mô tả **Storage-Attached Indexing** (Spring Data Cassandra 4.5+) |
-| `@VectorType` | Mô tả **CQL vector data type**, thường cần cho schema generation của cột vector; bản thân không thay thế SAI index |
+| `@Indexed` | Describes a **traditional secondary index (2i)** in Spring Data mapping |
+| `@SASI` | Describes a SASI index for systems/versions supporting SASI |
+| **`@SaiIndexed`** | Describes **Storage-Attached Indexing** (Spring Data Cassandra 4.5+) |
+| `@VectorType` | Describes a **CQL vector data type**, typically needed for vector column schema generation; does not itself replace an SAI index |
 
-Không đổi `@Indexed` thành `@SaiIndexed` như một bước refactor Java thuần túy rồi cho rằng cluster sẽ thay toàn bộ loại index. Đó là **thay đổi schema database** với chi phí build/index lifecycle riêng.
+Do not swap `@Indexed` for `@SaiIndexed` as a purely Java refactoring and expect the cluster to automatically swap index types. That is a **database schema change** with its own build and lifecycle costs.
 
-### 8.3. Lời khuyên về quyền sở hữu schema
+### 8.3. Advice on Schema Ownership
 
-Trong nhóm phát triển, nên chọn rõ một chủ sở hữu:
+Within a development team, establish clear ownership:
 
-1. **Migration scripts/DBA:** CQL `CREATE INDEX` được version hóa, kiểm soát thời điểm rollout và theo dõi index build. Java entity có thể giữ `@SaiIndexed` như tài liệu metadata hoặc bỏ nếu không dùng schema generation.
-2. **Schema generation của Spring Data:** chỉ phù hợp môi trường được quản lý chủ đích, thường là lab/test; phải kiểm soát quyền và thời điểm khởi động.
+1. **Migration scripts / DBA:** versioned CQL `CREATE INDEX` statements, controlled rollout timing, and monitored index builds. Java entities may retain `@SaiIndexed` as metadata documentation or omit it when schema generation is disabled.
+2. **Spring Data schema generation:** suitable only for deliberately managed environments, typically labs/tests; control permissions and startup timing.
 
-Tránh để mọi application instance đồng thời cố tạo lại nhiều index nặng vào lúc scale-out, nhất là trên bảng production có dữ liệu lớn.
+Avoid having every application instance simultaneously attempt to recreate heavy indexes during scale-out, especially on large production tables.
 
-## 9. Truy vấn SAI từ CassandraRepository
+## 9. Querying SAI from CassandraRepository
 
-Sau khi index đã tồn tại, repository dùng **truy vấn CQL bình thường**. Không có yêu cầu phải dùng một “SAI repository” riêng.
+Once the index exists, repositories use **normal CQL queries**. There is no requirement for a special "SAI repository."
 
 ```java
 import java.util.List;
@@ -602,15 +602,15 @@ public interface OrderByIdRepository
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `?0`, `?1` là cú pháp **Spring Data Cassandra repository** để gắn tham số, không phải nối UUID/giá trị trực tiếp vào CQL.
-- `findByTenantAndStatus` cần SAI phù hợp cho `tenant_id` và `status` trong schema bài lab, không phải phương thức tìm theo primary key.
-- `List` materialize các row của query. `LIMIT 20` hạn chế tổng row trả về nhưng **không xếp theo thời gian toàn cục**.
-- Một query thường xuyên trả tập rất lớn có thể cần `Slice`/paging state; dù có SAI index, vẫn phải giới hạn tải.
-- Việc import `@Query` phải là `org.springframework.data.cassandra.repository.Query`, không phải `org.springframework.data.jpa.repository.Query`.
+- `?0`, `?1` are **Spring Data Cassandra repository** parameter-binding syntax, avoiding direct string concatenation of UUIDs/values into CQL.
+- `findByTenantAndStatus` requires suitable SAI indexes on `tenant_id` and `status` in the lab schema; it is not a primary-key lookup.
+- `List` materializes the query rows. `LIMIT 20` caps total returned rows but **does not sort globally by time**.
+- A query that routinely matches large sets may need `Slice`/paging state; even with SAI, load must still be bounded.
+- Make sure `@Query` is imported from `org.springframework.data.cassandra.repository.Query`, not `org.springframework.data.jpa.repository.Query`.
 
-### 9.1. Gọi từ service và validate input
+### 9.1. Calling from a Service and Validating Inputs
 
 ```java
 import java.util.List;
@@ -628,20 +628,20 @@ public class IndexedOrderSearchService {
 
     public List<OrderById> search(UUID tenantId, String status) {
         if (tenantId == null || status == null || status.isBlank()) {
-            throw new IllegalArgumentException("Thieu dieu kien loc");
+            throw new IllegalArgumentException("Missing filter criteria");
         }
 
-        // Kiểm tra quyền truy cập tenantId tại tầng API/security.
+        // Verify tenantId access permissions at the API/security layer.
         return repository.findByTenantAndStatus(tenantId, status);
     }
 }
 ```
 
-**Không xem `WHERE tenant_id = ?` là bảo mật tự động.** Nếu tài khoản dùng chung có quyền đọc toàn bảng, ứng dụng phải xác thực người gọi và bảo đảm giá trị tenant được gắn từ security context đáng tin cậy, không chỉ từ tham số request tự do.
+**Do not treat `WHERE tenant_id = ?` as automatic security.** If a shared DB account has table-wide read rights, the application must authenticate the caller and bind the tenant ID from a trusted security context rather than an unchecked request parameter.
 
-### 9.2. CassandraTemplate dùng cùng index
+### 9.2. CassandraTemplate Using the Same Index
 
-`CassandraTemplate` có thể tạo query với `Criteria`:
+`CassandraTemplate` can build queries with `Criteria`:
 
 ```java
 import java.util.List;
@@ -670,11 +670,11 @@ public class OrderTemplateSearch {
 }
 ```
 
-Spring Data dựa trên mapping để đọc row và ánh xạ entity. **SAI được thực thi ở server** nhờ CQL/DDL; đổi từ repository sang `CassandraTemplate` không làm index biến mất hay tự thêm index vào bảng.
+Spring Data relies on mapping metadata to read rows and instantiate entities. **SAI executes on the server** via CQL/DDL; switching between repositories and `CassandraTemplate` neither removes indexes nor creates them on tables.
 
-### 9.3. Java driver CqlSession trực tiếp
+### 9.3. Direct Java Driver CqlSession
 
-Với câu CQL đặc thù, dùng prepared statement:
+For specialized CQL queries, use prepared statements:
 
 ```java
 import java.util.List;
@@ -708,17 +708,17 @@ public class OrderDriverSearch {
 }
 ```
 
-`all()` ở đây chỉ minh họa với `LIMIT 20`, nên số row tối đa nhỏ. Không sao chép `all()` vào query không giới hạn có thể trả hàng triệu row; thay bằng streaming/paging có điều tiết.
+`all()` is shown here only with `LIMIT 20`, so the maximum row count is small. Do not copy `all()` into unbounded queries that could return millions of rows; use controlled streaming/paging instead.
 
-**Driver 4.x không cần class `SaiStatement` riêng** cho truy vấn text/numeric index. Prepared CQL vẫn đi qua driver thông thường. Nếu query có cột vector mới, cần driver codec/vector API phù hợp như phần tiếp theo.
+**Driver 4.x needs no separate `SaiStatement` class** for text/numeric index queries. Prepared CQL goes through the standard driver. Queries involving vector columns require appropriate driver codecs/vector APIs as covered next.
 
-## 10. SAI và vector search: một nhánh khả năng khác
+## 10. SAI and Vector Search: Another Branch of Capability
 
-Apache Cassandra 5.0 cũng có kiểu **`vector<float, N>`** và khả năng tìm vector gần nhau bằng **ANN (Approximate Nearest Neighbor)** thông qua SAI index phù hợp.
+Apache Cassandra 5.0 also introduces the **`vector<float, N>`** type and nearest-vector search using **ANN (Approximate Nearest Neighbor)** via a matching SAI index.
 
-Đây là **tính năng bổ sung** trên cùng nền tảng SAI, không phải mọi SAI trên `text` đều trở thành “semantic search”.
+This is an **additional capability** built on the same SAI foundation—not every SAI index on `text` becomes "semantic search."
 
-### 10.1. Schema vector ba chiều để minh họa
+### 10.1. Illustrative 3D Vector Schema
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_sai_lab.documents_by_id (
@@ -735,7 +735,7 @@ WITH OPTIONS = {
 };
 ```
 
-Ghi thử:
+Sample writes:
 
 ```sql
 INSERT INTO sdc_sai_lab.documents_by_id
@@ -755,7 +755,7 @@ VALUES (
 );
 ```
 
-Ví dụ ANN:
+ANN example:
 
 ```sql
 SELECT document_id, title
@@ -764,28 +764,28 @@ ORDER BY embedding ANN OF [1.0, 0.0, 0.0]
 LIMIT 2;
 ```
 
-**Điều kiện riêng của nhánh vector:**
+**Requirements specific to the vector branch:**
 
-- Server hỗ trợ `vector<float, 3>`, SAI vector index và `ANN OF` (Apache Cassandra 5.0).
-- Vector truy vấn phải có đúng **số chiều** với schema; phần tử không được null.
-- Với Java driver, nên dùng bản hỗ trợ `CqlVector` (bắt đầu từ 4.16, API thuận tiện hơn từ 4.17) nếu bind/đọc giá trị vector.
-- Spring Data Cassandra 4.5 có `@VectorType(dimensions = ...)` và `@SaiIndexed` cho metadata; việc có annotation không khiến Server 4.1 hỗ trợ vector.
-- ANN là **tìm gần xấp xỉ**, không bảo đảm luôn cho thứ tự nearest neighbor chính xác tuyệt đối trong mọi trạng thái index/tải.
-- Chọn `COSINE`, `DOT_PRODUCT` hay `EUCLIDEAN` phải phù hợp với embedding model và được đánh giá bằng dữ liệu thực.
+- Server supports `vector<float, 3>`, SAI vector indexes, and `ANN OF` (Apache Cassandra 5.0).
+- Query vectors must match the schema's exact **dimensions**; elements cannot be null.
+- In the Java driver, use a version supporting `CqlVector` (starting in 4.16, improved API in 4.17+) to bind/read vector values.
+- Spring Data Cassandra 4.5 offers `@VectorType(dimensions = ...)` and `@SaiIndexed` for metadata; having the annotations does not make Server 4.1 support vectors.
+- ANN is **approximate nearest neighbor search**, not guaranteed to return exact nearest-neighbor order across every index/load state.
+- Choosing `COSINE`, `DOT_PRODUCT`, or `EUCLIDEAN` must match the embedding model and be validated on real data.
 
-Nếu chỉ cần tìm `status = 'PAID'`, **không cần vector**. Nếu cần tìm gần nghĩa của văn bản, SAI text equality không thay cho việc tạo embedding và vector ANN.
+If you only need `status = 'PAID'`, **you do not need vectors**. If you need semantic similarity search, SAI text equality cannot substitute for embeddings and vector ANN.
 
-## 11. Khi nào cần read model riêng thay vì SAI?
+## 11. When Do You Need a Dedicated Read Model Instead of SAI?
 
-SAI mở rộng độ linh hoạt, nhưng một index trên regular column không thay đổi cách Cassandra **sắp xếp row theo clustering columns trong một partition**.
+SAI expands flexibility, but an index on a regular column does not change how Cassandra **orders rows by clustering columns within a partition**.
 
-### 11.1. Ví dụ cần top 20 đơn mới nhất theo tenant
+### 11.1. Example: Top 20 Newest Orders per Tenant
 
-Một yêu cầu:
+Requirement:
 
-> “Hiển thị 20 đơn `PAID` mới nhất của một tenant, có nút tải thêm.”
+> "Show the 20 newest `PAID` orders for a tenant, with a Load More button."
 
-Với bảng `orders_by_id`, một query SAI:
+Against `orders_by_id`, an SAI query:
 
 ```sql
 SELECT order_id, tenant_id, status, amount_cents, created_at
@@ -795,9 +795,9 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-**không bảo đảm “mới nhất”**: `created_at` là regular column, trong khi mỗi `order_id` là một partition khác nhau. Không thể thêm `ORDER BY created_at DESC` tùy ý và kỳ vọng Cassandra sắp xếp toàn cluster theo cột ấy.
+**does not guarantee "newest"**: `created_at` is a regular column, while each `order_id` sits in a separate partition. You cannot arbitrarily add `ORDER BY created_at DESC` and expect Cassandra to sort cluster-wide by that column.
 
-Một read model phù hợp hơn:
+A more suitable read model:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_sai_lab.orders_by_tenant_status_month (
@@ -815,7 +815,7 @@ CREATE TABLE IF NOT EXISTS sdc_sai_lab.orders_by_tenant_status_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT order_id, created_at, amount_cents
@@ -826,82 +826,82 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Đường đọc lúc này có:
+This read path now has:
 
-- **Composite partition key** chứa tenant, status và bucket tháng.
-- **Clustering order** rõ ràng theo `created_at DESC`.
-- `LIMIT 20` áp dụng trong partition đã xác định.
-- Paging state có thể dùng để đọc tiếp lịch sử theo thứ tự của bảng.
+- A **composite partition key** holding tenant, status, and monthly bucket.
+- Explicit **clustering order** by `created_at DESC`.
+- `LIMIT 20` applied inside the targeted partition.
+- Paging state usable to continue reading history in table order.
 
-Đánh đổi: phải quản lý **đồng bộ read models**. Nếu đơn chuyển `CREATED` sang `PAID`, ứng dụng cần ghi vào bucket mới và xử lý row của bucket cũ theo thiết kế nhất quán. Đây là trách nhiệm ứng dụng, không tự được SAI thực hiện.
+Trade-off: you must manage **synchronizing read models**. When an order transitions from `CREATED` to `PAID`, the application must write to the new bucket and handle the old bucket's row per consistency design. That is application responsibility—SAI does not do it automatically.
 
-### 11.2. Tiêu chí lựa chọn
+### 11.2. Selection Criteria
 
-| Nhu cầu | Lựa chọn khởi đầu |
+| Need | Starting Choice |
 |---|---|
-| Tìm đúng một row theo `order_id` | Dùng primary key, **không cần SAI** |
-| Bộ lọc phụ không quá thường xuyên theo `status`/giá trị số | Cân nhắc SAI nếu Server và selectivity phù hợp |
-| Bộ lọc nhiều cột, không cần thứ tự toàn cục | SAI có thể hữu ích; đo cardinality và fan-out |
-| Danh sách mới nhất có SLA chặt và paging theo thời gian | Read model theo partition/clustering key |
-| Truy cập theo tenant bắt buộc và dữ liệu cực lớn | Thiết kế partition-aware read model; SAI chỉ là bổ trợ |
-| Full-text search, fuzzy matching, ranking phức tạp | Hệ/chức năng tìm kiếm chuyên dụng |
-| Vector nearest-neighbor trên embeddings | Cassandra 5.0 + SAI vector index, kiểm tra ANN và model |
-| Viết/xóa row theo regular column | Thường phải tìm khóa trước rồi ghi/xóa **theo primary key**; SAI chủ yếu phục vụ `SELECT` |
+| Fetch exact row by `order_id` | Use primary key, **no SAI needed** |
+| Infrequent secondary filter by `status`/numeric value | Consider SAI if server and selectivity fit |
+| Multi-column filter without global sort requirement | SAI may help; measure cardinality and fan-out |
+| Strict-SLA newest list with chronological paging | Read model by partition/clustering keys |
+| Mandatory tenant-scoped access at massive scale | Partition-aware read model; SAI only supplementary |
+| Full-text search, fuzzy matching, complex ranking | Dedicated search engine/service |
+| Vector nearest-neighbor over embeddings | Cassandra 5.0 + SAI vector index; validate ANN and model |
+| Write/delete rows by regular column | Typically read keys first, then write/delete **by primary key**; SAI primarily serves `SELECT` |
 
-**Không có quy tắc “SAI luôn tốt hơn read model”**. Trong nhiều hệ Cassandra, một read model với đúng partition key vẫn là lựa chọn hiệu quả, dự đoán được độ trễ và chi phí hơn cho hot path.
+**There is no rule that "SAI is always better than a read model."** In many Cassandra systems, a read model with the right partition key remains the higher-efficiency, more predictable latency/cost option for hot paths.
 
-## 12. Khả năng truy vấn không đồng nghĩa khả năng UPDATE/DELETE qua index
+## 12. Queryability Does Not Mean UPDATE/DELETE via Index
 
-SAI phục vụ **`SELECT`**, không cho phép thay primary key bằng predicate index trong `UPDATE` hoặc `DELETE`.
+SAI serves **`SELECT`**, not replacing the primary key with indexed predicates in `UPDATE` or `DELETE`.
 
-Ví dụ **không đúng** với bảng lab:
+**Invalid** examples against the lab table:
 
 ```sql
--- Cố ý minh họa sai: chỉ điều kiện status, không có order_id.
+-- Intentionally invalid: only status condition, no order_id.
 UPDATE sdc_sai_lab.orders_by_id
 SET amount_cents = 0
 WHERE status = 'CANCELLED';
 
--- Cố ý minh họa sai: DELETE theo regular indexed column.
+-- Intentionally invalid: DELETE by regular indexed column.
 DELETE FROM sdc_sai_lab.orders_by_id
 WHERE status = 'CANCELLED';
 ```
 
-Ngay cả khi `status` đã có SAI, các mutation này không được biến thành “cập nhật/xóa toàn bộ row thỏa index” theo cách SQL quan hệ.
+Even with SAI on `status`, these mutations do not turn into relational-style "update/delete all rows matching the index."
 
-Cách xử lý nếu nghiệp vụ buộc phải xử lý nhiều row:
+How to handle business requirements that must modify many rows:
 
-1. Đọc **primary keys** bằng truy vấn SAI có giới hạn/phân trang và quyền phù hợp.
-2. Xử lý tuần tự hoặc theo job/batch có điều tiết.
-3. Ghi/xóa theo **primary key đầy đủ** trên từng row, có kiểm tra cạnh tranh/race.
-4. Thiết kế idempotency, checkpoint và giới hạn concurrency cho job lớn.
+1. Read **primary keys** via bounded/paginated SAI queries with proper authorization.
+2. Process sequentially or via throttled jobs/batches.
+3. Write/delete by **full primary key** on each row, accounting for concurrency races.
+4. Design idempotency, checkpoints, and concurrency limits for large jobs.
 
-Với xử lý quy mô lớn, cân nhắc read model hoặc pipeline dữ liệu chuyên dụng, không gọi `findAllByStatus` rồi gom toàn bộ row vào heap.
+For large-scale processing, consider dedicated read models or data pipelines rather than calling `findAllByStatus` and loading every row onto the heap.
 
-## 13. Chỉ số vận hành và vòng đời index
+## 13. Operational Metrics and Index Lifecycle
 
-### 13.1. Xây index sau khi đã có dữ liệu
+### 13.1. Building an Index on Existing Data
 
-SAI có thể được tạo **trước hoặc sau** khi bảng có dữ liệu. Khi tạo sau, Cassandra phải xây index từ dữ liệu có sẵn. Quá trình này có thể cần CPU, I/O, bộ nhớ và không gian disk đáng kể.
+SAI can be created **before or after** a table holds data. When created afterward, Cassandra must build the index from existing data. This process can consume substantial CPU, I/O, memory, and disk space.
 
-Quy trình triển khai an toàn:
+Safe rollout procedure:
 
-1. Đo bảng hiện có: số SSTable, dung lượng, tốc độ ghi và read latency.
-2. Kiểm tra đủ dung lượng disk/memory và cluster health.
-3. Tạo index trong khung triển khai đã được kiểm soát.
-4. Theo dõi `is_building`, `is_queryable` **trên các node cần thiết**.
-5. Chỉ chuyển traffic dựa trên index khi nó queryable.
-6. Đo read latency, write latency, disk index và query fan-out sau rollout.
-7. Chuẩn bị rollback về read model/endpoint cũ nếu index không đáp ứng SLA.
+1. Measure the existing table: SSTable count, size, write rate, and read latency.
+2. Verify sufficient disk/memory headroom and cluster health.
+3. Create the index within a controlled deployment window.
+4. Monitor `is_building` and `is_queryable` **across the relevant nodes**.
+5. Route traffic relying on the index only once it is queryable.
+6. Measure read latency, write latency, index disk usage, and query fan-out post-rollout.
+7. Prepare a rollback to the previous read model/endpoint if the index fails SLAs.
 
-Đừng thực hiện `DROP INDEX`/`CREATE INDEX` trên production như một phép “sửa nhanh” cho câu query timeout mà chưa đánh giá tác động rebuild.
+Never execute `DROP INDEX`/`CREATE INDEX` in production as a "quick fix" for query timeouts without assessing rebuild impact.
 
-### 13.2. SAI index không ALTER trực tiếp
+### 13.2. SAI Indexes Cannot Be Directly ALTERed
 
-Muốn đổi option của index (ví dụ case sensitivity hoặc similarity function), thường phải:
+To change index options (such as case sensitivity or similarity function), you typically must:
 
 ```sql
--- Chỉ minh họa quy trình thay index trong môi trường được phép.
+-- Illustrates index replacement workflow in a permitted environment only.
 DROP INDEX IF EXISTS sdc_sai_lab.customers_name_sai_idx;
 
 CREATE INDEX customers_name_sai_idx
@@ -913,33 +913,33 @@ WITH OPTIONS = {
 };
 ```
 
-Giữa drop và thời điểm index được rebuild/queryable, truy vấn phụ thuộc index **không được giả định sẽ hoạt động**. Cần staging, lập kế hoạch chuyển traffic và quan sát chỉ số.
+Between dropping and finishing the rebuild/reaching queryable state, queries depending on the index **cannot be assumed to work**. Use staging, plan traffic cutover, and watch metrics.
 
-### 13.3. SAI metrics và tracing
+### 13.3. SAI Metrics and Tracing
 
-Tài liệu Cassandra 5.0 mô tả các virtual tables:
+Cassandra 5.0 documentation describes virtual tables:
 
-- `system_views.indexes`: index state, số SSTable và tình trạng xây dựng.
-- `system_views.sstable_indexes`: metadata theo SSTable/index.
-- `system_views.sstable_index_segments`: metadata theo segment.
+- `system_views.indexes`: index state, SSTable count, and build status.
+- `system_views.sstable_indexes`: per-SSTable/index metadata.
+- `system_views.sstable_index_segments`: per-segment metadata.
 
-Qua **JMX/metrics** có thể quan sát:
+Via **JMX/metrics**, you can observe:
 
-| Metric/nhóm quan sát | Ý nghĩa |
+| Metric / Observation Group | Meaning |
 |---|---|
-| `DiskUsedBytes` | Dung lượng disk index |
-| `TotalIndexBuildsInProgress` | Index đang xây dựng |
-| `TotalQueryableIndexCount` | Số index queryable |
-| `PartitionReads` | Bao nhiêu partition được đọc cho query dùng SAI |
-| `RowsFiltered` | Mức post-filter row |
-| `SSTableIndexesHit` | Lượng thành phần index SSTable đã truy cập |
-| `QueryLatency` | Độ trễ các query SAI |
-| Driver request latency/timeout | Ảnh hưởng tới ứng dụng cuối |
-| Node CPU, direct memory, disk I/O | Tài nguyên nền trong build/query/compaction |
+| `DiskUsedBytes` | Disk space consumed by the index |
+| `TotalIndexBuildsInProgress` | Indexes currently building |
+| `TotalQueryableIndexCount` | Number of queryable indexes |
+| `PartitionReads` | How many partitions were read for SAI queries |
+| `RowsFiltered` | Level of post-filtering on rows |
+| `SSTableIndexesHit` | Number of SSTable index components accessed |
+| `QueryLatency` | Latency of SAI queries |
+| Driver request latency/timeouts | Impact seen by the client application |
+| Node CPU, direct memory, disk I/O | Background resources during builds/queries/compaction |
 
-Tên metric trên đến từ tài liệu **SAI monitoring**, không mặc định là các metric Micrometer đã tự có trong mọi ứng dụng Spring Boot. Cần tích hợp JMX/exporter/monitoring của cluster phù hợp.
+The metric names above come from **SAI monitoring** documentation, not necessarily default Micrometer metrics out of the box in every Spring Boot app. Integrate the appropriate JMX/exporter/monitoring setup for your cluster.
 
-Trên môi trường test:
+In a test environment:
 
 ```sql
 TRACING ON;
@@ -953,44 +953,44 @@ LIMIT 20;
 TRACING OFF;
 ```
 
-Query trace có thể cho biết những thành phần index, segment và số row được post-filter. **Tracing có overhead**, không bật đại trà trên production.
+Query tracing can reveal index components, segments, and post-filtered row counts. **Tracing incurs overhead**; never turn it on broadly in production.
 
-### 13.4. Guardrails và số lượng index
+### 13.4. Guardrails and Index Count
 
-Cassandra 5.0 có các guardrail nhằm tránh tạo số lượng SAI index quá mức; tài liệu FAQ đề cập cấu hình `sai_indexes_per_table_failure_threshold` với giá trị mặc định **10**. Đây là **giới hạn cấu hình**, không phải một định luật mọi cluster chỉ được đúng 10 index.
+Cassandra 5.0 includes guardrails to prevent creating excessive SAI indexes; the FAQ docs mention `sai_indexes_per_table_failure_threshold` with a default of **10**. This is a **configurable threshold**, not a law stating every cluster can only ever hold exactly 10 indexes.
 
-Ngay cả khi có thể tăng ngưỡng, không nên hiểu rằng thêm nhiều index luôn tăng hiệu năng:
+Even if the threshold can be raised, do not assume adding more indexes always improves performance:
 
-- Mỗi index bổ sung công việc trên đường ghi/flush/compaction.
-- Mỗi index có dung lượng và trạng thái xây dựng.
-- Query nhiều predicate có thể phát sinh merge/intersection/post-filter.
-- Cardinality, phân bố dữ liệu và số partition vẫn quyết định chi phí.
+- Every index adds work along the write, flush, and compaction paths.
+- Every index consumes storage and build overhead.
+- Multi-predicate queries can incur merging, intersection, and post-filtering.
+- Cardinality, data distribution, and partition count still govern cost.
 
-**Đánh giá thật bằng workload** quan trọng hơn số lượng index.
+**Real workload evaluation** matters far more than index count.
 
-## 14. Tương tác với paging, consistency và prepared statements
+## 14. Interaction with Paging, Consistency, and Prepared Statements
 
-### 14.1. SAI không tạo thứ tự toàn cluster
+### 14.1. SAI Does Not Create Cluster-Wide Ordering
 
-`SELECT ... WHERE status = ? LIMIT 20` chỉ yêu cầu tối đa 20 row thỏa bộ lọc; nếu query dùng index qua nhiều partition, nó không bảo đảm một thứ tự ổn định theo `created_at`.
+`SELECT ... WHERE status = ? LIMIT 20` only asks for at most 20 matching rows; when an index query spans multiple partitions, it does not guarantee a stable ordering by `created_at`.
 
-Với API “Load more”, dùng **paging state** được cung cấp bởi driver hoặc Spring Data `Slice` khi phương thức truy vấn hỗ trợ, nhưng:
+For "Load more" APIs, use **paging state** provided by the driver or Spring Data `Slice` where the query method supports it, keeping in mind:
 
-- Không có **offset tùy ý** như `OFFSET 100000` kiểu RDBMS.
-- Phải giữ nguyên query shape và bind values giữa các trang.
-- Ghi/xóa đồng thời có thể ảnh hưởng nội dung các trang; paging không phải snapshot bất biến.
-- Page size/fetch size chỉ điều khiển lượng dữ liệu **mỗi lượt fetch**, không giới hạn tổng row.
-- Nếu cần thứ tự cố định theo thời gian, dùng read model với clustering order thích hợp.
+- There is no **arbitrary offset** like RDBMS `OFFSET 100000`.
+- You must preserve the exact query shape and bind values across pages.
+- Concurrent writes/deletes can shift page contents; paging is not an immutable snapshot.
+- Page size/fetch size only controls data **per fetch round trip**, not total rows.
+- If fixed chronological order is required, use a read model with an appropriate clustering order.
 
-### 14.2. Consistency không sửa access pattern
+### 14.2. Consistency Does Not Fix Access Patterns
 
-Giá trị consistency (ví dụ `LOCAL_QUORUM`) quy định điều kiện phản hồi từ replica, **không tạo index mới** và không biến query SAI lọc rộng thành truy vấn trên một partition.
+Consistency settings (such as `LOCAL_QUORUM`) govern replica acknowledgment requirements; they **do not create new indexes** and do not turn a broad SAI filter into a single-partition lookup.
 
-Khi đo hiệu năng, phải giữ consistent consistency settings cùng replication strategy, page size và mức tải; nếu không sẽ khó phân biệt tác động của index.
+When benchmarking, keep consistency settings, replication strategy, page size, and load levels constant; otherwise it becomes hard to isolate the impact of the index.
 
-### 14.3. Prepared CQL và bind marker vẫn cần thiết
+### 14.3. Prepared CQL and Bind Markers Remain Essential
 
-Ví dụ:
+Example:
 
 ```java
 PreparedStatement search = session.prepare("""
@@ -1005,52 +1005,52 @@ var rows = session.execute(
 );
 ```
 
-Đây là một query dùng SAI nhưng vẫn nên **bind parameters** theo kiểu `UUID`/`String` thay vì ghép raw request values vào CQL. Prepared statement giúp tách dữ liệu và cú pháp, **không tự khiến một cột không có index thành indexable**.
+Even for an SAI query, always **bind parameters** as `UUID`/`String` rather than interpolating raw request values into CQL. Prepared statements separate data from syntax; they **do not make an unindexed column indexable**.
 
-## 15. Các lỗi thường gặp và cách điều tra
+## 15. Common Errors and How to Investigate
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `CREATE INDEX ... USING 'sai'` báo không hỗ trợ | Server dưới Cassandra 5.0 hoặc distribution khác | Kiểm tra `release_version`/tài liệu cluster thực |
-| Spring không tìm thấy `@SaiIndexed` | Spring Data Cassandra trước 4.5 | Dùng CQL migration hoặc nâng dependency tương thích |
-| Có `@SaiIndexed` nhưng CQL không thấy index | Không bật schema generation; annotation chỉ là metadata | Chạy migration `CREATE INDEX` có kiểm soát; `DESCRIBE TABLE` |
-| Index tồn tại nhưng query bị từ chối | Index đang build/chưa queryable hoặc query không hợp lệ | Kiểm tra `system_views.indexes`, kiểu và toán tử |
-| Tạo index trên `order_id` bị từ chối | `order_id` là partition key **duy nhất** | Đọc theo `WHERE order_id = ...` bằng primary index |
-| `LIKE '%foo%'` không chạy | SAI text không phải search substring | Dùng tìm kiếm chuyên dụng/thiết kế khác |
-| `CONTAINS` trên cột text không hoạt động | `CONTAINS` là toán tử collection trong ngữ cảnh này | Index/list/set/map với cú pháp đúng hoặc dùng equality trên text |
-| Query SAI theo `status` chậm | Giá trị có cardinality thấp, khớp nhiều node/partition | Thêm ràng buộc hữu ích hoặc thiết kế read model |
-| Nhiều index làm write latency tăng | Thêm index write/flush/compaction overhead | Đo lại workload; bỏ index không dùng theo quy trình |
-| Query SAI trả 20 row nhưng không phải mới nhất | `LIMIT` không sắp xếp toàn cluster | Bảng đọc theo tenant/status/thời gian |
-| `UPDATE WHERE status = ...` bị từ chối | SAI chủ yếu phục vụ SELECT | Đọc primary key trước, ghi theo key |
-| Query lộ dữ liệu tenant khác | Thiếu authorization hoặc filter tenant đáng tin cậy | Kiểm tra bảo mật tầng API, không tin client-provided tenant |
-| Không thể thay option bằng `ALTER INDEX` | SAI index không ALTER trực tiếp | Kế hoạch drop/rebuild/migration |
-| Query ANN/vector không bind được | Driver không có vector codec hoặc sai số chiều | Server 5.0, driver vector 4.16+/4.17+, schema/`@VectorType` phù hợp |
-| Sau index build disk tăng mạnh | Index có chi phí lưu trữ và temporary build | Giám sát `DiskUsedBytes`, SSTable, I/O và dung lượng |
+| `CREATE INDEX ... USING 'sai'` reports unsupported | Server below Cassandra 5.0 or different distribution | Check `release_version` and actual cluster docs |
+| Spring cannot find `@SaiIndexed` | Spring Data Cassandra earlier than 4.5 | Use CQL migrations or upgrade to a compatible version |
+| `@SaiIndexed` present, yet CQL shows no index | Schema generation disabled; annotation is metadata only | Run controlled `CREATE INDEX` migration; check `DESCRIBE TABLE` |
+| Index exists, yet query is rejected | Index still building/not queryable or invalid query | Check `system_views.indexes`, data types, and operators |
+| Creating index on `order_id` is rejected | `order_id` is a **single-column** partition key | Query `WHERE order_id = ...` via the primary index |
+| `LIKE '%foo%'` fails | Text SAI is not substring search | Use dedicated search or another design |
+| `CONTAINS` on a text column fails | `CONTAINS` is a collection operator in this context | Index `list`/`set`/`map` properly or use equality on text |
+| SAI query by `status` is slow | Low-cardinality value matching many nodes/partitions | Add narrowing constraints or design a read model |
+| Multiple indexes slow down writes | Added write/flush/compaction overhead | Re-benchmark workload; drop unused indexes carefully |
+| SAI returns 20 rows, yet not the newest | `LIMIT` does not sort cluster-wide | Use a read table keyed by tenant/status/time |
+| `UPDATE WHERE status = ...` is rejected | SAI primarily serves `SELECT` | Fetch primary keys first, mutate by key |
+| Query leaks another tenant's data | Missing authorization or trusted tenant filter | Enforce API-layer security; never trust client-supplied tenants |
+| Cannot change options via `ALTER INDEX` | SAI indexes do not support direct ALTER | Plan drop/rebuild migration |
+| ANN/vector query fails to bind | Missing driver vector codec or dimension mismatch | Use Server 5.0, driver 4.16+/4.17+, matching schema/`@VectorType` |
+| Disk spikes after index build | Index storage and temporary build files | Monitor `DiskUsedBytes`, SSTables, I/O, and capacity |
 
-### 15.1. Quy trình điều tra theo lớp
+### 15.1. Layered Investigation Workflow
 
-1. **Server:** kiểm tra phiên bản thật, loại cluster/distribution, partitioner, schema agreement.
-2. **Schema:** `DESCRIBE TABLE`; index phải ghi đúng `USING 'sai'` và trỏ tới cột đúng.
-3. **Lifecycle:** queryable/building theo `system_views.indexes` trên node cần thiết.
-4. **CQL:** xác nhận toán tử được hỗ trợ; thử query tương đương với literal trong `cqlsh` trước khi xét mapping Java.
-5. **Spring Data:** kiểm tra version `@SaiIndexed`, `@Table`, `@Column` và repository `@Query`.
-6. **Driver:** kiểm tra codec/bind types, đặc biệt với `vector`/collection/map.
-7. **Hiệu năng:** đo row count, selectivity, number of partitions, index segments, disk I/O, memory và p95/p99.
-8. **Quyết định thiết kế:** nếu query nóng cần order và paging bền vững, đánh giá read model thay vì thêm index vô hạn.
+1. **Server:** verify actual version, cluster/distribution type, partitioner, and schema agreement.
+2. **Schema:** `DESCRIBE TABLE`; the index must explicitly show `USING 'sai'` on the right column.
+3. **Lifecycle:** check building/queryable status via `system_views.indexes` on required nodes.
+4. **CQL:** confirm supported operators; test the equivalent query with literals in `cqlsh` before blaming Java mapping.
+5. **Spring Data:** inspect `@SaiIndexed`, `@Table`, `@Column`, and repository `@Query` versions.
+6. **Driver:** check codecs/bind types, especially for `vector`, collections, and maps.
+7. **Performance:** measure row counts, selectivity, partition counts, index segments, disk I/O, memory, and p95/p99.
+8. **Design decision:** if a hot query needs durable ordering and paging, evaluate a read model instead of endlessly adding indexes.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Chẩn đoán điều kiện phiên bản
+### Exercise 1 — Diagnosing Version Requirements
 
-Ứng dụng dùng Java driver 4.19 và Spring Data Cassandra 4.5, nhưng server là Cassandra **4.1**.
+An application uses Java driver 4.19 and Spring Data Cassandra 4.5, while the server runs Cassandra **4.1**.
 
-**Câu hỏi:** Chỉ cần thêm `@SaiIndexed` vào entity có thể dùng SAI không?
+**Question:** Is simply adding `@SaiIndexed` to an entity enough to use SAI?
 
-**Đáp án:** Không. Cassandra nguồn mở 4.1 không tích hợp SAI như Apache Cassandra 5.0; nâng client không thêm chức năng cho server.
+**Answer:** No. Open-source Cassandra 4.1 does not include built-in SAI like Apache Cassandra 5.0; upgrading client libraries does not add server features.
 
-### Bài 2 — Truy vấn theo status
+### Exercise 2 — Querying by Status
 
-Từ bảng `orders_by_id`, tạo `orders_status_sai_idx`, sau đó chạy:
+From `orders_by_id`, create `orders_status_sai_idx`, then run:
 
 ```sql
 SELECT order_id, status
@@ -1059,112 +1059,112 @@ WHERE status = 'PAID'
 LIMIT 20;
 ```
 
-**Câu hỏi:** Có bao nhiêu row `PAID` trong dữ liệu lab? Query có định tuyến vào một partition cụ thể không?
+**Question:** How many `PAID` rows exist in the lab dataset? Does the query route to a single specific partition?
 
-**Đáp án:** Có ba row. Không: SAI có thể phải tìm trên nhiều partition/token range.
+**Answer:** Three rows. No: SAI may have to search across multiple partitions/token ranges.
 
-### Bài 3 — Numeric range
+### Exercise 3 — Numeric Range
 
-Với index `amount_cents`, viết câu CQL lấy các đơn giá từ **100000 (bao gồm)** đến **200000 (không bao gồm)**. Tại sao đơn giá đúng **200000** không nằm trong kết quả?
+Using `amount_cents`, write CQL to fetch orders from **100000 (inclusive)** up to **200000 (exclusive)**. Why is an order with amount **200000** excluded?
 
-**Đáp án:** Vì dùng `amount_cents < 200000`; dấu `<` loại trừ biên trên.
+**Answer:** Because `amount_cents < 200000` is used; `<` excludes the upper bound.
 
-### Bài 4 — Collection CONTAINS
+### Exercise 4 — Collection CONTAINS
 
-Tạo SAI trên `tags` rồi lấy đơn có tag `'spring'`. Giải thích vì sao `tags CONTAINS 'spring'` khác `status LIKE '%spring%'`.
+Create SAI on `tags` and fetch orders tagged `'spring'`. Explain why `tags CONTAINS 'spring'` differs from `status LIKE '%spring%'`.
 
-**Đáp án:** `CONTAINS` ở đây lọc phần tử của `set<text>`; `LIKE` là kiểu tìm pattern text không được SAI scalar hỗ trợ.
+**Answer:** `CONTAINS` here filters elements of a `set<text>`; `LIKE` is a text pattern match not supported by scalar SAI.
 
-### Bài 5 — Kiểm tra index readiness
+### Exercise 5 — Checking Index Readiness
 
-Viết query dùng `system_views.indexes` theo `keyspace_name`, `table_name` và `index_name` để đọc `is_building`/`is_queryable`. Vì sao không nên chuyển traffic ngay sau khi CQL `CREATE INDEX` trả về nếu cluster đang build?
+Write a query against `system_views.indexes` filtering by `keyspace_name`, `table_name`, and `index_name` to read `is_building`/`is_queryable`. Why should you not route traffic immediately after CQL `CREATE INDEX` returns if the cluster is still building?
 
-**Đáp án:** Index có thể chưa queryable trên các node liên quan; phải xác minh trạng thái hoàn thành theo quy trình rollout.
+**Answer:** The index may not yet be queryable on all relevant nodes; verify completion per rollout procedures.
 
-### Bài 6 — Spring Data @SaiIndexed
+### Exercise 6 — Spring Data @SaiIndexed
 
-Thêm annotation `@SaiIndexed("orders_status_sai_idx")` cho field `status` của `OrderById`. Hãy phân biệt:
+Add `@SaiIndexed("orders_status_sai_idx")` to `status` on `OrderById`. Distinguish between:
 
-1. Metadata Java biểu diễn index.
-2. CQL tạo index thực trên server.
-3. Repository method được bind tham số và dùng index đang có.
+1. Java metadata describing the index.
+2. Actual CQL creating the index on the server.
+3. A repository method binding parameters and using an existing index.
 
-**Gợi ý:** (1) không tự động đồng nghĩa (2) nếu schema generation không chạy; (3) không yêu cầu (1) nếu index được tạo sẵn.
+**Hint:** (1) does not automatically imply (2) if schema generation is off; (3) does not require (1) if the index was already created.
 
-### Bài 7 — UPDATE theo index có hợp lệ không?
+### Exercise 7 — Is UPDATE/DELETE by Index Valid?
 
-Một bạn viết:
+A teammate writes:
 
 ```sql
 DELETE FROM sdc_sai_lab.orders_by_id
 WHERE status = 'CANCELLED';
 ```
 
-**Câu hỏi:** SAI trên `status` có cho phép DELETE như vậy không?
+**Question:** Does SAI on `status` allow a `DELETE` like this?
 
-**Đáp án:** Không. Muốn xóa, phải biết và dùng primary key phù hợp. Nếu cần xử lý hàng loạt, thiết kế job đọc keys có checkpoint rồi mutation theo key.
+**Answer:** No. To delete, you must know and supply the full primary key. For bulk operations, design a checkpointed job reading keys first and mutating by key.
 
-### Bài 8 — SAI hay read model?
+### Exercise 8 — SAI or Read Model?
 
-Yêu cầu một API: “Mỗi tenant hiển thị 20 đơn `PAID` mới nhất với cursor, p95 thấp”. Thiết kế `orders_by_tenant_status_month` với partition key `(tenant_id, status, order_month)` và clustering `created_at DESC`. So sánh với query SAI `WHERE tenant_id = ? AND status = ? LIMIT 20`.
+API requirement: "For each tenant, show the 20 newest `PAID` orders with a cursor and low p95." Design `orders_by_tenant_status_month` with partition key `(tenant_id, status, order_month)` and clustering `created_at DESC`. Compare it with the SAI query `WHERE tenant_id = ? AND status = ? LIMIT 20`.
 
-**Đáp án định hướng:** Read model cung cấp thứ tự trong partition và đường đọc theo access pattern, đổi lại phải quản lý nhiều bản sao dữ liệu. SAI có thể đơn giản hơn cho bộ lọc nhưng không tạo global sort.
+**Guided answer:** The read model delivers per-partition ordering and an access-pattern-aligned read path, in exchange for managing multiple copies of data. SAI is simpler for ad-hoc filtering, yet cannot provide global sorting.
 
-### Bài 9 — Vector index
+### Exercise 9 — Vector Index
 
-Tạo bảng `documents_by_id` có `vector<float, 3>`, SAI index trên `embedding` và thử `ORDER BY embedding ANN OF [1.0, 0.0, 0.0] LIMIT 2`. Nêu ba điều kiện bắt buộc ở server, driver và Spring Data nếu muốn mapping vector từ entity Java.
+Create `documents_by_id` with `vector<float, 3>`, an SAI index on `embedding`, and test `ORDER BY embedding ANN OF [1.0, 0.0, 0.0] LIMIT 2`. List three mandatory requirements across server, driver, and Spring Data if mapping vectors from Java entities.
 
-### Bài 10 — Đo hiệu năng
+### Exercise 10 — Measuring Performance
 
-Một bảng có hàng triệu order, 80% mang `status = 'PAID'`. So sánh hai query:
+A table holds millions of orders, 80% having `status = 'PAID'`. Compare two queries:
 
 - `WHERE status = 'PAID' LIMIT 20`.
 - `WHERE tenant_id = ? AND status = 'PAID' LIMIT 20`.
 
-Đo latency, `PartitionReads`, `RowsFiltered`, bytes và các yêu cầu index/replica. Hãy giải thích tại sao **selectivity của từng predicate** và phân bố dữ liệu quan trọng hơn việc chỉ nhìn `LIMIT`.
+Measure latency, `PartitionReads`, `RowsFiltered`, bytes, and index/replica requests. Explain why **per-predicate selectivity** and data distribution matter more than merely looking at `LIMIT`.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **SAI được tích hợp vào Apache Cassandra nguồn mở từ bản nào?** **5.0**.
-2. **Tên cú pháp tạo index SAI?** `CREATE INDEX ... ON table(column) USING 'sai'`.
-3. **SAI có thay partition key không?** Không; primary key và token placement vẫn theo schema.
-4. **SAI có tự biến Cassandra thành full-text search engine không?** Không. Nó chủ yếu là cơ chế indexing/filtering.
-5. **`@SaiIndexed` xuất hiện từ Spring Data Cassandra bản nào?** **4.5**.
-6. **Có cần `@SaiIndexed` mới được query một index đã tạo bằng migration không?** Không.
-7. **Có được tạo SAI trên partition key duy nhất `order_id` không?** Không; dùng primary index hiện có.
-8. **Có hỗ trợ SAI trên `counter` hoặc non-frozen UDT không?** Không.
-9. **Có thể dùng SAI cho `set<text>` với `CONTAINS` không?** Có, khi tạo index tương ứng.
-10. **SAI text có hỗ trợ `LIKE '%foo%'` không?** Không.
-11. **SAI có thay thế WHERE primary key cho UPDATE/DELETE không?** Không.
-12. **SAI index đang `is_building = true` có nên coi là đã sẵn sàng không?** Không; kiểm tra `is_queryable`.
-13. **Có thể kết hợp nhiều index với `AND` không?** Có, trong giới hạn CQL/SAI; cần đo chi phí query và post-filter.
-14. **`LIMIT 20` trên SAI có cho biết 20 order mới nhất toàn cluster không?** Không.
-15. **Vector ANN trên Cassandra 5.0 cần gì?** Cột vector, SAI vector index, câu `ANN OF` và Java mapping/codec theo stack.
-16. **Lựa chọn đầu tiên cho một API đọc thường xuyên với order/time rõ ràng?** Kiểm tra khả năng thiết kế read model theo partition/clustering key.
-17. **Tại sao không thêm SAI vào mọi cột?** Index tốn CPU, bộ nhớ, disk và công duy trì; còn nhiều access pattern không được tối ưu bằng index.
-18. **Khi nào mới đánh giá một SAI index tốt?** Khi workload thật cho latency/tải phù hợp và index vận hành ổn định, không chỉ vì CQL chạy được.
+1. **In which open-source Apache Cassandra release was SAI integrated?** **5.0**.
+2. **What is the SAI index creation syntax?** `CREATE INDEX ... ON table(column) USING 'sai'`.
+3. **Does SAI replace the partition key?** No; primary keys and token placement remain governed by the schema.
+4. **Does SAI turn Cassandra into a full-text search engine?** No. It is primarily an indexing/filtering mechanism.
+5. **In which Spring Data Cassandra release did `@SaiIndexed` appear?** **4.5**.
+6. **Is `@SaiIndexed` required to query an index created via migration?** No.
+7. **Can you create SAI on a single-column partition key `order_id`?** No; use the existing primary index.
+8. **Is SAI supported on `counter` or non-frozen UDTs?** No.
+9. **Can SAI be used on `set<text>` with `CONTAINS`?** Yes, once the corresponding index is created.
+10. **Does text SAI support `LIKE '%foo%'`?** No.
+11. **Does SAI replace `WHERE` primary key for `UPDATE`/`DELETE`?** No.
+12. **Should an SAI index with `is_building = true` be considered ready?** No; check `is_queryable`.
+13. **Can multiple indexes be combined with `AND`?** Yes, within CQL/SAI limits; measure query and post-filter costs.
+14. **Does `LIMIT 20` with SAI return the 20 newest orders cluster-wide?** No.
+15. **What does vector ANN on Cassandra 5.0 require?** A vector column, an SAI vector index, an `ANN OF` query, and matching Java mapping/codecs across the stack.
+16. **What is the first option to evaluate for a high-frequency API with strict chronological order?** Evaluate designing a read model aligned by partition/clustering keys.
+17. **Why not add SAI to every column?** Indexes cost CPU, memory, disk, and maintenance work; many access patterns are not optimized by indexes anyway.
+18. **When should an SAI index be considered good?** When realistic workloads prove acceptable latency/load and stable operations—not merely because CQL executes without error.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **SAI** là cơ chế secondary index gắn với storage engine, được tích hợp trong **Apache Cassandra 5.0**; nó không thay thế primary key hoặc read model.
-- Dùng `CREATE INDEX ... USING 'sai'` và quan sát `system_views.indexes` để chắc chắn index **đã queryable** trước khi chuyển truy vấn quan trọng.
-- SAI hỗ trợ equality, numeric range, kết hợp điều kiện và indexing collection; **không mặc nhiên hỗ trợ full-text `LIKE`** hoặc mutation `UPDATE/DELETE` dựa trên cột chỉ được index.
-- Java driver 4.x có thể gửi CQL dùng SAI bình thường; **Spring Data Cassandra 4.5** cung cấp `@SaiIndexed` cho metadata/schema generation. Server phải thực sự hỗ trợ SAI.
-- **SAI vector index** phục vụ ANN trên `vector<float, N>` với yêu cầu riêng về server/driver/mapper.
-- Chọn index bằng cách đo **selectivity, phân bố token, fan-out, write cost, SSTable/index metrics và p95/p99**; với query cần thứ tự ổn định và giới hạn partition, read model thường là chiến lược đáng cân nhắc.
+- **SAI** is a storage-engine-attached secondary index integrated into **Apache Cassandra 5.0**; it does not replace primary keys or read models.
+- Use `CREATE INDEX ... USING 'sai'` and monitor `system_views.indexes` to ensure an index **is queryable** before shifting critical queries.
+- SAI supports equality, numeric ranges, combined predicates, and collection indexing; **it does not automatically support full-text `LIKE`** or `UPDATE`/`DELETE` mutations based solely on indexed columns.
+- Java driver 4.x can send CQL using SAI normally; **Spring Data Cassandra 4.5** adds `@SaiIndexed` for metadata/schema generation. The server must actually support SAI.
+- **SAI vector indexes** serve ANN queries on `vector<float, N>` with specific server/driver/mapper prerequisites.
+- Choose indexes by measuring **selectivity, token distribution, fan-out, write cost, SSTable/index metrics, and p95/p99**; for queries needing stable ordering and bounded partitions, read models remain a strategy worth prioritizing.
 
-## Tài liệu tham khảo
+## References
 
-1. [Apache Cassandra 5.0 — Indexing Concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/indexing-concepts.html): primary indexing, 2i và SAI theo phiên bản.
-2. [Apache Cassandra 5.0 — Storage-Attached Indexing Overview](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-overview.html): khái niệm và phạm vi sử dụng.
-3. [Apache Cassandra 5.0 — SAI Concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-concepts.html): memtable/SSTable read/write path và quản lý vòng đời.
-4. [Apache Cassandra 5.0 — SAI Quickstart](https://cassandra.apache.org/doc/stable/cassandra/getting-started/sai-quickstart.html): tạo table, index, dữ liệu mẫu và query.
-5. [Apache Cassandra 5.0 — Working with SAI](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-working-with.html): `CREATE INDEX`, map/collection, query và vector.
-6. [Apache Cassandra 5.0 — SAI FAQ](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-faq.html): toán tử, loại cột, guardrails, partitioner và giới hạn.
-7. [Apache Cassandra 5.0 — CREATE INDEX](https://cassandra.apache.org/doc/stable/cassandra/reference/cql-commands/create-index.html): cú pháp `USING 'sai'` và các loại cột không hỗ trợ.
-8. [Apache Cassandra 5.0 — Monitor SAI Indexes](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/operations/monitoring.html): `system_views.indexes` và JMX metrics.
-9. [Spring Data Cassandra 4.5 — @SaiIndexed JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/SaiIndexed.html): giới thiệu từ bản 4.5, index name và các tùy chọn.
-10. [Spring Data Cassandra 4.5 — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/4.5/object-mapping.html): annotation mapping, index creation và ảnh hưởng schema generation.
-11. [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, tham số và mapping.
-12. [Apache Cassandra Java Driver — Prepared Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): query CQL cố định và bind values an toàn.
-13. [Apache Cassandra 5.0 — Vector Search Quickstart](https://cassandra.apache.org/doc/stable/cassandra/getting-started/vector-search-quickstart.html): SAI vector index và `ANN OF`.
+1. [Apache Cassandra 5.0 — Indexing Concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/indexing-concepts.html): primary indexing, 2i, and SAI across versions.
+2. [Apache Cassandra 5.0 — Storage-Attached Indexing Overview](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-overview.html): concepts and usage scope.
+3. [Apache Cassandra 5.0 — SAI Concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-concepts.html): memtable/SSTable read/write paths and lifecycle management.
+4. [Apache Cassandra 5.0 — SAI Quickstart](https://cassandra.apache.org/doc/stable/cassandra/getting-started/sai-quickstart.html): creating tables, indexes, sample data, and queries.
+5. [Apache Cassandra 5.0 — Working with SAI](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-working-with.html): `CREATE INDEX`, maps/collections, queries, and vectors.
+6. [Apache Cassandra 5.0 — SAI FAQ](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-faq.html): operators, column types, guardrails, partitioner, and limits.
+7. [Apache Cassandra 5.0 — CREATE INDEX](https://cassandra.apache.org/doc/stable/cassandra/reference/cql-commands/create-index.html): `USING 'sai'` syntax and unsupported column types.
+8. [Apache Cassandra 5.0 — Monitor SAI Indexes](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/operations/monitoring.html): `system_views.indexes` and JMX metrics.
+9. [Spring Data Cassandra 4.5 — @SaiIndexed JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/mapping/SaiIndexed.html): introduced in 4.5, index name, and options.
+10. [Spring Data Cassandra 4.5 — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/4.5/object-mapping.html): mapping annotations, index creation, and schema generation impact.
+11. [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, parameters, and mapping.
+12. [Apache Cassandra Java Driver — Prepared Statements](https://apache.github.io/cassandra-java-driver/4.19.0/core/statements/prepared/): fixed CQL queries and safe bind values.
+13. [Apache Cassandra 5.0 — Vector Search Quickstart](https://cassandra.apache.org/doc/stable/cassandra/getting-started/vector-search-quickstart.html): SAI vector indexes and `ANN OF`.

@@ -1,30 +1,30 @@
 # Event destination
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events là cơ chế để các module Spring Modulith giao tiếp qua những sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Publisher công bố một sự kiện mô tả điều đã xảy ra; các listener phù hợp nhận và xử lý sự kiện trong phạm vi trách nhiệm của mình.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events are the mechanism that allows Spring Modulith modules to communicate through business events, reducing direct dependencies and protecting business boundaries. A publisher publishes an event describing what happened; matching listeners receive and process the event within their own area of responsibility.
 
-Khi thiết kế một luồng event, cần xác định rõ **destination**: thành phần nào cần nhận sự kiện, vì sao thành phần đó quan tâm và điều kiện nào quyết định việc xử lý. Với Spring application events bên trong một ứng dụng, publisher thường không chỉ định một địa chỉ nhận cụ thể trong lệnh publishEvent. Spring tìm các listener đã đăng ký có kiểu sự kiện tương thích; một event có thể được giao cho nhiều listener. Vì vậy, destination nội bộ thường là tập hợp listener phù hợp chứ không phải một queue duy nhất.
+When designing an event flow, you need to clearly define the **destination**: which components need to receive the event, why they care about it, and what conditions determine whether it is processed. With Spring application events inside an application, the publisher typically does not specify an explicit target address in the publishEvent call. Spring locates registered listeners with a compatible event type; a single event can be delivered to multiple listeners. Therefore, an internal destination is usually a set of matching listeners rather than a single queue.
 
-## 1. Destination trong mô hình application events
+## 1. Destination in the application events model
 
-Một event biểu diễn một sự thật nghiệp vụ, ví dụ **OrderConfirmed**. Module Order công bố sự kiện khi đơn hàng được xác nhận. Module Inventory có thể nhận để giữ hàng, còn module Notification có thể nhận để gửi thông báo. Publisher không cần biết hai module đó triển khai xử lý như thế nào.
+An event represents a business fact, for example **OrderConfirmed**. The Order module publishes the event when an order is confirmed. The Inventory module can receive it to reserve stock, while the Notification module can receive it to send a notification. The publisher does not need to know how those two modules implement their handling.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Publisher | Công bố event sau khi nghiệp vụ phát sinh sự kiện đã được xác định. |
-| Event type | Mô tả sự kiện và dữ liệu cần thiết cho các bên nhận. |
-| Listener | Đăng ký nhận một hoặc nhiều event type và xử lý trong phạm vi module của mình. |
-| Destination | Listener hoặc nhóm listener phù hợp với event và điều kiện nhận. |
-| Dispatcher | Cơ chế của Spring tìm và gọi các listener đã đăng ký. |
+| Publisher | Publishes the event after the business operation that produced the event has been determined. |
+| Event type | Describes the event and the data required by the receiving parties. |
+| Listener | Subscribes to one or more event types and processes them within its module's scope. |
+| Destination | A listener or group of listeners matching the event and delivery conditions. |
+| Dispatcher | Spring's mechanism for locating and invoking registered listeners. |
 
-Điểm quan trọng là publisher công bố một sự kiện có ý nghĩa nghiệp vụ; publisher không nên tự chọn implementation của module nhận bằng cách gọi trực tiếp service của module đó. Nếu publisher phải biết tên class listener, tên bean hoặc cách cập nhật database của module nhận, các module đã bị ghép nối chặt.
+The key point is that the publisher publishes a meaningful business event; it should not select the receiving module's implementation by directly calling that module's service. If the publisher has to know the listener class name, bean name, or how the receiving module updates its database, the modules have become tightly coupled.
 
-## 2. Spring tìm listener đích như thế nào?
+## 2. How does Spring find target listeners?
 
-Spring đăng ký các phương thức listener trong application context. Khi publisher gọi ApplicationEventPublisher.publishEvent, dispatcher tìm các listener có thể nhận kiểu event được phát. Listener khai báo nhận một kiểu cụ thể có thể nhận instance của kiểu đó và, theo quy tắc phân giải kiểu của Spring, các kiểu con tương thích.
+Spring registers listener methods in the application context. When a publisher calls ApplicationEventPublisher.publishEvent, the dispatcher finds listeners that can accept the published event type. A listener declaring a specific parameter type can receive instances of that type and, according to Spring's type resolution rules, compatible subtypes.
 
-Ví dụ, event **OrderConfirmed** có thể được nhận bởi listener khai báo tham số OrderConfirmed. Nếu một listener nhận kiểu event tổng quát hơn mà OrderConfirmed kế thừa hoặc triển khai, listener đó cũng có thể phù hợp. Do đó, việc chọn event type và quan hệ kế thừa ảnh hưởng trực tiếp đến phạm vi listener được gọi.
+For example, an **OrderConfirmed** event can be received by a listener declaring an OrderConfirmed parameter. If a listener accepts a more general event type that OrderConfirmed extends or implements, that listener may also match. Consequently, the choice of event type and inheritance hierarchy directly affects the scope of listeners invoked.
 
-Một publisher đơn giản:
+A simple publisher:
 
 ~~~java
 public record OrderConfirmed(
@@ -42,7 +42,7 @@ class OrderService {
 
     @Transactional
     public void confirm(UUID orderId) {
-        // Cập nhật trạng thái đơn hàng trong transaction hiện tại.
+        // Update order status in the current transaction.
         // orders.markConfirmed(orderId);
 
         events.publishEvent(
@@ -52,11 +52,11 @@ class OrderService {
 }
 ~~~
 
-Lệnh publishEvent không nhận tham số destination. Spring sử dụng các listener đã đăng ký để xác định nơi giao event. Nếu không có listener phù hợp, event không tự động được đưa vào một hàng đợi bền vững; ứng dụng phải thiết kế cơ chế lưu và giao phù hợp với yêu cầu durability.
+The publishEvent call does not take a destination parameter. Spring uses the registered listeners to determine where to deliver the event. If there is no matching listener, the event is not automatically placed into a durable queue; the application must design storage and delivery mechanisms that match its durability requirements.
 
-## 3. Một event có thể có nhiều destination
+## 3. An event can have multiple destinations
 
-Một event thường mô tả điều đã xảy ra mà nhiều module có thể quan tâm. Ví dụ, khi đơn hàng được xác nhận, Inventory cần giữ hàng và Notification cần gửi thông báo. Hai listener độc lập có thể cùng đăng ký nhận OrderConfirmed:
+An event often describes something that happened which multiple modules care about. For example, when an order is confirmed, Inventory needs to reserve stock and Notification needs to send a notification. Two independent listeners can both subscribe to OrderConfirmed:
 
 ~~~java
 @Component
@@ -86,38 +86,38 @@ class NotifyCustomerOnOrderConfirmed {
 }
 ~~~
 
-Luồng giao sự kiện:
+Event delivery flow:
 
 ~~~mermaid
 flowchart TD
     O[OrderService] -->|publish OrderConfirmed| D[Spring event dispatcher]
     D --> I[Inventory listener]
     D --> N[Notification listener]
-    I --> IR[Giữ hàng]
-    N --> NR[Gửi thông báo]
+    I --> IR[Reserve inventory]
+    N --> NR[Send notification]
 ~~~
 
-Hai listener là hai destination độc lập. Việc Inventory hoàn tất không có nghĩa Notification đã hoàn tất; lỗi của một listener cũng không tự động hoàn tác tác động đã commit ở listener khác. Nếu nghiệp vụ yêu cầu chờ cả hai kết quả, cần một quy trình điều phối hoặc một mô hình trạng thái theo dõi các kết quả, thay vì giả định việc publish đồng nghĩa mọi listener đã hoàn thành.
+The two listeners are two independent destinations. Inventory completing does not mean Notification has completed; a failure in one listener also does not automatically roll back effects already committed by another listener. If the business process requires waiting for both outcomes, you need an orchestration workflow or a state model tracking the outcomes, rather than assuming publishing means all listeners have finished.
 
-## 4. Chọn event type để xác định destination
+## 4. Choosing an event type to determine the destination
 
-Event type là hợp đồng quan trọng nhất để Spring tìm listener. Hãy đặt tên theo sự thật nghiệp vụ đã xảy ra, chẳng hạn **OrderConfirmed**, **PaymentCaptured** hoặc **InventoryReserved**. Một event nên thể hiện một sự kiện rõ ràng, không nên gom nhiều ý nghĩa không liên quan vào một payload tổng quát rồi buộc từng listener tự diễn giải.
+The event type is the most important contract for Spring to locate listeners. Name it after the business fact that occurred, such as **OrderConfirmed**, **PaymentCaptured**, or **InventoryReserved**. An event should represent one clear occurrence, rather than bundling multiple unrelated meanings into a generic payload and forcing each listener to interpret it on its own.
 
-Khi các nhóm listener cần phản ứng với những sự thật khác nhau, hãy phát các event type riêng. Ví dụ:
+When different groups of listeners need to react to different facts, publish separate event types. For example:
 
-| Sự thật nghiệp vụ | Event type gợi ý | Listener có thể quan tâm |
+| Business fact | Suggested event type | Potentially interested listeners |
 | --- | --- | --- |
-| Đơn hàng được xác nhận | OrderConfirmed | Inventory, Notification, Analytics |
-| Thanh toán được ghi nhận | PaymentCaptured | Order, Accounting, Notification |
-| Đơn hàng bị hủy | OrderCancelled | Inventory, Payment, Notification |
+| Order is confirmed | OrderConfirmed | Inventory, Notification, Analytics |
+| Payment is captured | PaymentCaptured | Order, Accounting, Notification |
+| Order is cancelled | OrderCancelled | Inventory, Payment, Notification |
 
-Không nên dùng một event tên OrderChanged cho mọi thay đổi nếu listener cần phân biệt xác nhận, hủy và cập nhật địa chỉ giao hàng. Một event quá chung khiến các module phụ thuộc vào những field và quy tắc phân nhánh không thuộc trách nhiệm của chúng.
+Avoid using a single event named OrderChanged for every change if listeners need to distinguish confirmation, cancellation, and shipping address updates. An overly generic event forces modules to depend on fields and branching rules outside their responsibility.
 
-Event payload nên chứa dữ liệu ổn định và đủ để listener thực hiện công việc. Ưu tiên business identifier như orderId, paymentId hoặc reservationId; tránh đưa toàn bộ entity đang được quản lý bởi module publisher sang module nhận. Listener có thể dùng identifier để gọi API công khai của module sở hữu dữ liệu nếu cần thêm thông tin.
+An event payload should contain stable data that is sufficient for the listener to perform its work. Prefer business identifiers such as orderId, paymentId, or reservationId; avoid passing entire entities managed by the publisher module to the receiving module. A listener can use the identifier to call the public API of the data-owning module if it needs additional details.
 
-## 5. Lọc listener theo điều kiện nghiệp vụ
+## 5. Filtering listeners by business condition
 
-Có trường hợp nhiều listener nhận cùng event type nhưng chỉ xử lý khi một điều kiện phù hợp. Spring hỗ trợ điều kiện cho @EventListener, ví dụ:
+There are cases where multiple listeners receive the same event type but only process it when a certain condition holds. Spring supports conditions on @EventListener, for example:
 
 ~~~java
 @Component
@@ -127,20 +127,20 @@ class PremiumOrderAuditListener {
         condition = "#event.priority() == T(com.example.Priority).HIGH"
     )
     void on(OrderSubmitted event) {
-        // Ghi nhận audit cho đơn hàng ưu tiên cao.
+        // Record audit entry for high-priority orders.
     }
 }
 ~~~
 
-Điều kiện listener nên đơn giản, dễ đọc và dựa trên dữ liệu có sẵn trong event. Nếu điều kiện biểu diễn một nhánh nghiệp vụ quan trọng, thường rõ ràng hơn khi publisher phát event riêng như **HighPriorityOrderSubmitted**. Điều này làm hợp đồng sự kiện minh bạch và giúp kiểm thử destination dễ dàng.
+A listener condition should be simple, readable, and based on data already present in the event. If the condition represents an important business branch, it is often clearer for the publisher to emit a distinct event such as **HighPriorityOrderSubmitted**. This makes the event contract transparent and makes testing destinations straightforward.
 
-Không dùng điều kiện listener để thay thế quyền kiểm tra nghiệp vụ. Ví dụ, listener Inventory vẫn phải xác minh reservation còn hợp lệ trước khi giữ hàng; việc event có field available=true không đảm bảo trạng thái kho chưa thay đổi kể từ lúc publisher tạo event.
+Do not use listener conditions to replace business validation. For example, the Inventory listener must still verify that the reservation is valid before reserving stock; having an available=true field in the event does not guarantee that inventory state has not changed since the publisher created the event.
 
-## 6. Destination và ranh giới module
+## 6. Destinations and module boundaries
 
-Trong Spring Modulith, listener nên nằm trong module sở hữu nghiệp vụ cần xử lý. Order công bố OrderConfirmed; Inventory cung cấp listener và service để giữ hàng; Notification cung cấp listener và service để gửi thông báo. Module Order không cần import service nội bộ của Inventory hoặc Notification.
+In Spring Modulith, a listener should reside in the module that owns the business capability to be executed. Order publishes OrderConfirmed; Inventory provides the listener and service to reserve stock; Notification provides the listener and service to send notifications. The Order module does not need to import internal services of Inventory or Notification.
 
-Một cấu trúc trách nhiệm có thể hình dung như sau:
+A responsibility structure can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
@@ -163,88 +163,88 @@ flowchart LR
     NL --> NS
 ~~~
 
-Event type được dùng chung cần nằm ở package/API mà các module liên quan được phép phụ thuộc theo cấu trúc ứng dụng. Tránh để module nhận import implementation class hoặc repository của module phát. Nếu một event chỉ là chi tiết nội bộ của một module, giữ event và listener trong module đó; không biến mọi event nội bộ thành hợp đồng liên module.
+Shared event types need to live in a package/API that the participating modules are allowed to depend on according to the application structure. Avoid letting a receiving module import implementation classes or repositories of the publishing module. If an event is purely an internal detail of a single module, keep the event and listener within that module; do not turn every internal event into a cross-module contract.
 
-Destination cũng không nên được xác định bằng cách để publisher dò tìm bean hoặc gọi ApplicationContext.getBean theo tên module. Cách đó biến định tuyến thành phụ thuộc runtime khó kiểm tra, khó quan sát và làm mờ ranh giới module. Hãy dùng cơ chế listener được khai báo rõ ràng và API sự kiện có chủ đích.
+A destination should also not be determined by having the publisher look up beans or call ApplicationContext.getBean by module name. That approach turns routing into a runtime dependency that is hard to test, hard to observe, and blurs module boundaries. Use explicitly declared listener mechanisms and intentional event APIs instead.
 
-## 7. Thời điểm giao event và transaction
+## 7. Event delivery timing and transactions
 
-Destination phù hợp còn phụ thuộc thời điểm listener được gọi. @EventListener thông thường được gọi theo cơ chế dispatch của Spring trong luồng phát event. Nếu event được publish trong transaction, listener đồng bộ có thể chạy trước khi transaction commit. Nếu listener thực hiện side effect dựa trên dữ liệu đã commit, cần chọn transactional listener phù hợp.
+Choosing the right destination also depends on when the listener is invoked. A standard @EventListener is invoked by Spring's dispatch mechanism within the event publishing flow. If an event is published inside a transaction, a synchronous listener may run before the transaction commits. If the listener performs side effects based on committed data, you must choose an appropriate transactional listener.
 
-Với @TransactionalEventListener, có thể khai báo phase, chẳng hạn TransactionPhase.AFTER_COMMIT, để listener chỉ xử lý sau khi transaction phát event commit. Nếu transaction rollback, listener ở phase AFTER_COMMIT không được gọi cho transaction đó.
+With @TransactionalEventListener, you can declare a phase, such as TransactionPhase.AFTER_COMMIT, so that the listener only processes after the publishing transaction commits. If the transaction rolls back, an AFTER_COMMIT listener is not invoked for that transaction.
 
-Trong Spring Modulith, @ApplicationModuleListener là lựa chọn tiện dụng cho giao tiếp giữa các module. Annotation này kết hợp xử lý bất đồng bộ với transactional event listener ở phase AFTER_COMMIT và transaction riêng cho phần xử lý listener theo cấu hình của Spring Modulith. Vì listener có thể chạy bất đồng bộ, publisher không nên giả định listener đã hoàn tất khi publishEvent trả về.
+In Spring Modulith, @ApplicationModuleListener is the convenient choice for cross-module communication. This annotation combines asynchronous execution with a transactional event listener in the AFTER_COMMIT phase and a separate transaction for the listener's execution as configured by Spring Modulith. Because the listener can run asynchronously, the publisher should not assume the listener has finished when publishEvent returns.
 
-| Cách khai báo | Thời điểm và đặc tính | Khi phù hợp |
+| Declaration | Timing and characteristics | When appropriate |
 | --- | --- | --- |
-| @EventListener | Dispatch theo luồng xử lý event của Spring; không tự ràng buộc với commit. | Phản ứng đồng bộ không phụ thuộc transaction commit. |
-| @TransactionalEventListener(AFTER_COMMIT) | Xử lý sau khi transaction phát event commit. | Listener cần dữ liệu nghiệp vụ đã commit. |
-| @ApplicationModuleListener | Listener module bất đồng bộ, transactional và sau commit theo cấu hình Spring Modulith. | Giao tiếp giữa các module cần tách luồng xử lý. |
+| @EventListener | Dispatched in Spring's event processing flow; not tied to transaction commit. | Synchronous reactions that do not depend on transaction commit. |
+| @TransactionalEventListener(AFTER_COMMIT) | Executes after the publishing transaction commits. | Listeners that require committed business data. |
+| @ApplicationModuleListener | Asynchronous, transactional, after-commit module listener as configured by Spring Modulith. | Cross-module communication that needs decoupled execution threads. |
 
-Không nên dựa vào thứ tự thực thi giữa nhiều listener bất đồng bộ. Nếu bước B chỉ được phép bắt đầu sau khi bước A thành công, hãy để A phát event kết quả và để B lắng nghe event đó, hoặc dùng một cơ chế điều phối có trạng thái. @Order không biến các listener bất đồng bộ độc lập thành một chuỗi nghiệp vụ có xác nhận hoàn tất.
+Do not rely on execution order across multiple asynchronous listeners. If step B is only allowed to start after step A succeeds, have A publish a result event and have B listen to that event, or use a stateful orchestration mechanism. @Order does not turn independent asynchronous listeners into a confirmed-completion business chain.
 
-## 8. Destination và Event Publication Registry
+## 8. Destinations and the Event Publication Registry
 
-Khi một event có nhiều transactional listener, Spring Modulith Event Publication Registry theo dõi publication riêng cho từng listener. Registry ghi nhận việc giao đến các listener được theo dõi và đánh dấu publication hoàn tất khi listener xử lý thành công. Nếu một listener thất bại, publication tương ứng có thể còn incomplete để ứng dụng recovery hoặc resubmit theo cấu hình.
+When an event has multiple transactional listeners, the Spring Modulith Event Publication Registry tracks a separate publication per listener. The registry records delivery to tracked listeners and marks a publication completed when the listener finishes successfully. If a listener fails, its corresponding publication may remain incomplete so the application can recover or resubmit it according to configuration.
 
-Điều này có nghĩa một event với hai destination có thể có hai publication record độc lập. Record của Inventory có thể completed trong khi record của Notification vẫn incomplete. Khi quan sát backlog, cần xem listener đích và tuổi của từng publication, không chỉ đếm tổng số event đã publish.
+This means one event with two destinations can have two independent publication records. Inventory's record may be completed while Notification's record remains incomplete. When monitoring backlog, inspect the target listener and the age of each publication, rather than only counting total published events.
 
-Registry hỗ trợ theo dõi độ tin cậy của việc giao event; nó không chọn destination thay cho Spring dispatcher và cũng không đảm bảo mọi side effect bên ngoài listener được thực hiện exactly-once. Listener vẫn cần idempotent để chịu được việc giao lại sau lỗi hoặc restart.
+The registry helps track event delivery reliability; it does not choose destinations on behalf of the Spring dispatcher, nor does it guarantee that all side effects outside the listener execute exactly-once. Listeners still need to be idempotent to tolerate redelivery after failures or restarts.
 
-Để recovery có thể hoạt động sau khi tiến trình dừng, cần cấu hình persistent publication repository phù hợp với nền tảng lưu trữ và transaction manager. Store chỉ tồn tại trong bộ nhớ không giữ được publication chưa hoàn tất sau khi process mất. Chi tiết API và cấu hình repository phụ thuộc phiên bản Spring Modulith đang dùng.
+For recovery to work after a process stops, you must configure a persistent publication repository appropriate for your storage platform and transaction manager. An in-memory-only store cannot retain incomplete publications after process loss. Exact repository APIs and configuration depend on the Spring Modulith version in use.
 
-## 9. Destination nội bộ và định tuyến ra hệ thống ngoài
+## 9. Internal destinations and routing to external systems
 
-Destination của application event nội bộ là listener trong application context. Việc định tuyến event sang broker, message topic hoặc hệ thống khác là một bước externalization riêng, có thêm hợp đồng tích hợp và cấu hình adapter.
+The destination of an internal application event is a listener in the application context. Routing an event to a broker, message topic, or another system is a separate externalization step that introduces integration contracts and adapter configuration.
 
-Không nên nhầm việc có nhiều listener nội bộ với việc event đã được phát ra Kafka, AMQP hoặc một hệ thống bên ngoài. Một event có thể chỉ được xử lý trong ứng dụng. Nếu cần gửi ra ngoài, hãy xác định rõ destination tích hợp, định dạng payload, quy tắc versioning, bảo mật và cách retry ở biên externalization. Chỉ công bố những event có ý nghĩa như hợp đồng tích hợp; không phát tán mọi event nội bộ.
+Do not confuse having multiple internal listeners with having published an event to Kafka, AMQP, or an external system. An event may be handled strictly within the application. If it needs to be sent externally, clearly define the integration destination, payload format, versioning rules, security, and retry behavior at the externalization boundary. Only expose events that serve as integration contracts; do not broadcast every internal event.
 
-Nếu một event vừa có listener nội bộ vừa được externalize, hãy xác định riêng từng luồng giao và trách nhiệm vận hành. Event Publication Registry cho transactional listener nội bộ và cơ chế externalization có thể có trạng thái, adapter và chính sách retry khác nhau. Cần tránh hai nơi cùng chịu trách nhiệm retry một thông điệp mà không có quy tắc phối hợp.
+If an event both has internal listeners and is externalized, define each delivery flow and operational responsibility separately. The Event Publication Registry for internal transactional listeners and the externalization mechanism may have different states, adapters, and retry policies. Avoid having two places simultaneously responsible for retrying the same message without coordination rules.
 
-## 10. Kiểm thử event destination
+## 10. Testing event destinations
 
-Kiểm thử destination cần chứng minh đúng listener được gọi, listener không liên quan không bị gọi và ranh giới transaction được tôn trọng. Có thể dùng unit test cho logic handler và integration test để kiểm tra event dispatch, transaction và publication registry trên cấu hình ứng dụng.
+Testing destinations must prove that the right listeners are called, unrelated listeners are not called, and transaction boundaries are respected. You can use unit tests for handler logic and integration tests to verify event dispatch, transactions, and the publication registry against the application configuration.
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Event type cụ thể | Chỉ các listener có kiểu tương thích được gọi. |
-| Nhiều listener phù hợp | Tất cả destination dự kiến đều nhận event. |
-| Điều kiện listener | Listener chỉ xử lý khi điều kiện nghiệp vụ được thỏa mãn. |
-| Event type không có listener | Không có side effect ngoài dự kiến; ứng dụng không giả định event được lưu bền vững. |
-| Transaction commit | Listener AFTER_COMMIT được gọi sau khi transaction commit. |
-| Transaction rollback | Listener AFTER_COMMIT không xử lý event của transaction rollback. |
-| Listener bất đồng bộ | Publisher không giả định listener hoàn tất đồng bộ; test chờ kết quả bằng cơ chế đồng bộ hóa phù hợp. |
-| Một listener thất bại | Publication của listener đó được theo dõi riêng và có thể recovery theo cấu hình. |
-| Event được giao lại | Listener idempotent và không lặp side effect. |
-| Ranh giới module | Module nhận chỉ phụ thuộc vào event contract/API được công khai. |
+| Specific event type | Only listeners with a compatible type are invoked. |
+| Multiple matching listeners | All expected destinations receive the event. |
+| Listener condition | The listener only executes when the business condition is satisfied. |
+| Event type with no listeners | No unexpected side effects; the application does not assume the event is durably persisted. |
+| Transaction commit | The AFTER_COMMIT listener is invoked after the transaction commits. |
+| Transaction rollback | The AFTER_COMMIT listener does not process the event from a rolled-back transaction. |
+| Asynchronous listener | The publisher does not assume synchronous completion; tests wait for results using proper synchronization. |
+| Single listener failure | That listener's publication is tracked individually and can be recovered per configuration. |
+| Event redelivery | The listener is idempotent and does not duplicate side effects. |
+| Module boundaries | The receiving module depends only on the exposed event contract/API. |
 
-Trong test nhiều destination, hãy xác minh độc lập kết quả của từng listener. Không nên chỉ kiểm tra rằng publisher đã gọi publishEvent, vì điều đó chưa chứng minh listener nào đã nhận hoặc hoàn tất xử lý.
+In multi-destination tests, verify each listener's outcome independently. Do not just assert that the publisher called publishEvent, because that does not prove which listeners received or finished processing the event.
 
-## 11. Quan sát và điều tra destination
+## 11. Observing and investigating destinations
 
-Khi một event không tạo ra kết quả mong muốn, cần tìm được event type, event ID, listener dự kiến và trạng thái publication tương ứng. Log của publisher và listener nên dùng correlation ID hoặc business key chung để nối các bước. Với event có nhiều destination, thêm tên module hoặc listener ID vào log để xác định đích nào đã xử lý.
+When an event does not produce the expected outcome, you need to locate the event type, event ID, expected listener, and corresponding publication state. Logs from both publisher and listener should share a correlation ID or business key to connect the steps. For events with multiple destinations, include the module name or listener ID in logs to identify which destination processed it.
 
-Các tín hiệu vận hành hữu ích gồm số publication incomplete theo listener, tuổi của publication lâu nhất, thời gian xử lý listener, tỷ lệ exception theo event type, số lần resubmit và độ trễ từ lúc publish đến lúc hoàn tất. Cảnh báo nên gắn với ngưỡng nghiệp vụ, ví dụ một listener giữ hàng có backlog lâu hơn thời gian cho phép.
+Useful operational signals include the count of incomplete publications per listener, age of the oldest publication, listener processing duration, exception rate by event type, number of resubmissions, and latency from publish to completion. Alerts should tie to business thresholds, such as a stock-reservation listener having a backlog older than the allowed window.
 
-Khi điều tra, hãy kiểm tra theo thứ tự: publisher có phát đúng event type không; listener có được đăng ký trong application context không; kiểu tham số có tương thích không; điều kiện listener có loại event ra không; transaction có commit không; listener có được gọi và ném exception không; publication registry ghi nhận trạng thái gì. Cách lần theo này giúp phân biệt lỗi định tuyến với lỗi xử lý nghiệp vụ.
+When investigating, check in this order: whether the publisher emitted the right event type; whether the listener is registered in the application context; whether the parameter type is compatible; whether a listener condition filtered the event out; whether the transaction committed; whether the listener was invoked and threw an exception; and what state the publication registry recorded. Tracing in this order distinguishes routing issues from business processing errors.
 
-Tránh ghi toàn bộ payload hoặc dữ liệu nhạy cảm vào log. Dùng event ID, business key, listener ID và thông tin lỗi đã được làm sạch để người vận hành tra cứu có kiểm soát.
+Avoid logging full payloads or sensitive data. Use event IDs, business keys, listener IDs, and sanitized error details for controlled operator troubleshooting.
 
-## 12. Checklist thiết kế destination
+## 12. Destination design checklist
 
-- Event mô tả một sự thật nghiệp vụ rõ ràng và có tên ổn định.
-- Publisher công bố event qua ApplicationEventPublisher, không tự tìm hoặc gọi implementation của module nhận.
-- Destination được xác định bởi listener đăng ký với event type tương thích.
-- Nhiều listener được xem là nhiều đích nhận độc lập; không giả định một listener thành công nghĩa là tất cả đã thành công.
-- Listener nằm trong module sở hữu nghiệp vụ cần xử lý.
-- Payload có định danh nghiệp vụ đủ dùng và không làm lộ entity nội bộ không cần thiết.
-- Điều kiện listener đơn giản; nhánh nghiệp vụ quan trọng được biểu đạt bằng event type phù hợp.
-- Listener cần dữ liệu đã commit dùng transactional listener phù hợp, thường là @ApplicationModuleListener hoặc @TransactionalEventListener.
-- Không dựa vào thứ tự giữa các listener bất đồng bộ để điều phối quy trình.
-- Event Publication Registry được cấu hình persistent store khi cần recovery sau restart.
-- Externalization được thiết kế riêng với destination tích hợp và hợp đồng payload rõ ràng.
-- Integration test xác minh từng destination, transaction, lỗi và retry; log có thể lần theo event đến listener.
+- The event describes a clear business fact and has a stable name.
+- The publisher publishes the event via ApplicationEventPublisher without looking up or calling the receiving module's implementation directly.
+- The destination is determined by listeners registered for a compatible event type.
+- Multiple listeners are treated as independent destinations; one listener succeeding does not imply all succeeded.
+- Listeners reside in the module that owns the business capability to be executed.
+- Payloads carry sufficient business identifiers and do not expose unnecessary internal entities.
+- Listener conditions remain simple; significant business branches are expressed via appropriate event types.
+- Listeners requiring committed data use an appropriate transactional listener, typically @ApplicationModuleListener or @TransactionalEventListener.
+- Execution order across asynchronous listeners is not relied upon to orchestrate workflows.
+- The Event Publication Registry is configured with a persistent store when recovery across restarts is needed.
+- Externalization is designed separately with clear integration destinations and payload contracts.
+- Integration tests verify each destination, transaction, failure, and retry; logs allow tracing an event to its listeners.
 
-Thiết kế destination rõ ràng giúp publisher chỉ công bố sự kiện nghiệp vụ, còn mỗi module tự đăng ký listener và xử lý phần việc thuộc trách nhiệm của mình. Kết hợp event type có ý nghĩa, ranh giới module, transaction phù hợp, publication registry và quan sát theo listener sẽ giúp định tuyến application events dễ hiểu và đáng tin cậy.
+Clear destination design lets the publisher simply announce business events while each module registers its own listeners and handles its share of responsibility. Combining meaningful event types, module boundaries, appropriate transactions, the publication registry, and per-listener observability makes application event routing understandable and reliable.

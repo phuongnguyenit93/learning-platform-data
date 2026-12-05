@@ -1,22 +1,22 @@
-# Tắt Config Client đúng phạm vi và chạy ứng dụng độc lập
+# Disabling Config Client in the Right Scope and Running the Application Standalone
 
-## 1. Khi nào cần tắt Config Client?
+## 1. When Do You Need to Disable Config Client?
 
-Trong kiến trúc Spring Cloud Config, một ứng dụng Spring Boot có thể lấy cấu hình từ xa qua Config Server khi khởi động. Tuy nhiên, không phải môi trường nào cũng cần hoặc có thể truy cập Config Server. Một ứng dụng có thể cần chạy độc lập trong các tình huống:
+In a Spring Cloud Config architecture, a Spring Boot application can fetch remote configuration through Config Server at startup. However, not every environment needs or can access Config Server. An application may need to run standalone in the following situations:
 
-- Developer chạy ứng dụng trên máy cá nhân khi không kết nối VPN hoặc mạng nội bộ.
-- Unit test cần khởi động ApplicationContext mà không phụ thuộc Config Server.
-- Môi trường CI chạy kiểm thử với cấu hình giả lập hoặc cấu hình riêng của pipeline.
-- Một dịch vụ cần chạy tạm thời bằng cấu hình được cấp trực tiếp từ môi trường triển khai.
-- Sự cố hạ tầng khiến Config Server không sẵn sàng và nhóm vận hành cần một chế độ chạy dự phòng đã được chuẩn bị.
+- Developers running the application on a personal machine without a VPN or internal network connection.
+- Unit tests needing to start an ApplicationContext without depending on Config Server.
+- CI environments running tests with mocked configuration or pipeline-specific configuration.
+- A service needing to run temporarily using configuration supplied directly by the deployment environment.
+- An infrastructure outage making Config Server unavailable while the operations team needs a prepared fallback operating mode.
 
-Chạy độc lập có nghĩa Config Client không thực hiện việc lấy cấu hình từ Config Server. Khi đó, các giá trị cần thiết phải có sẵn từ file cấu hình cục bộ, biến môi trường, system properties, tham số dòng lệnh hoặc secret manager mà ứng dụng truy cập trực tiếp.
+Running standalone means Config Client does not fetch configuration from Config Server. In that case, required values must be available from local configuration files, environment variables, system properties, command-line arguments, or a secret manager accessed directly by the application.
 
-Không thể chỉ tắt kết nối rồi kỳ vọng ứng dụng vẫn có đủ cấu hình. Trước khi dùng chế độ độc lập, cần xác định các property bắt buộc, nguồn thay thế của chúng và cách kiểm tra ứng dụng khởi động an toàn.
+You cannot simply disable the connection and expect the application to still have sufficient configuration. Before using standalone mode, identify mandatory properties, their replacement sources, and how to verify the application starts safely.
 
-## 2. Tắt Config Client bằng spring.cloud.config.enabled
+## 2. Disabling Config Client with spring.cloud.config.enabled
 
-Thuộc tính chính để bật/tắt Config Client là:
+The primary property to enable/disable Config Client is:
 
 ```yaml
 spring:
@@ -25,27 +25,27 @@ spring:
       enabled: false
 ```
 
-Khi thuộc tính này được đặt thành `false` trong cấu hình mà Config Client đọc được đủ sớm, Config Client sẽ không thực hiện việc lấy cấu hình từ Config Server. Ứng dụng vẫn khởi động bằng các nguồn cấu hình khác.
+When this property is set to `false` in configuration that Config Client reads early enough, Config Client will not fetch configuration from Config Server. The application still starts up using other configuration sources.
 
-Có thể truyền thuộc tính qua biến môi trường:
+You can pass the property via an environment variable:
 
 ```bash
 SPRING_CLOUD_CONFIG_ENABLED=false
 ```
 
-Hoặc tham số dòng lệnh:
+Or a command-line argument:
 
 ```bash
 java -jar order-service.jar --spring.cloud.config.enabled=false
 ```
 
-Biến môi trường và tham số dòng lệnh thường thuận tiện cho CI/container vì không phải sửa file cấu hình đóng gói. Tham số dòng lệnh có độ ưu tiên cao trong Spring Environment, vì vậy có thể dùng để ghi đè giá trị mặc định trong file cấu hình.
+Environment variables and command-line arguments are often convenient for CI/containers because you do not need to modify packaged configuration files. Command-line arguments have high precedence in Spring Environment, so they can override default values in configuration files.
 
-Thuộc tính phải được cung cấp ở phía client. Đặt `spring.cloud.config.enabled=false` trong Git repository mà client chỉ có thể đọc thông qua Config Server sẽ không giải quyết được việc bootstrap: client cần biết có tắt Config Client hay không trước khi gọi server để tải repository đó.
+The property must be supplied on the client side. Putting `spring.cloud.config.enabled=false` inside a Git repository that the client can only read through Config Server will not solve bootstrapping: the client needs to know whether to disable Config Client before calling the server to load that repository.
 
-## 3. Chỉ tắt Config Client trong một profile
+## 3. Disabling Config Client Only in a Single Profile
 
-Thông thường, developer vẫn muốn dùng Config Server ở `staging` và `prod`, nhưng chạy độc lập ở `local`. Có thể đặt thuộc tính trong file profile tương ứng:
+Typically, developers still want to use Config Server in `staging` and `prod`, while running standalone in `local`. You can place the property in the corresponding profile file:
 
 `application-local.yml`:
 
@@ -63,17 +63,17 @@ logging:
     root: DEBUG
 ```
 
-Chạy ứng dụng với profile `local`:
+Run the application with the `local` profile:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=local
 ```
 
-Ở môi trường khác, profile `staging` hoặc `prod` có thể để Config Client hoạt động theo cấu hình triển khai. Hãy bảo đảm chỉ profile dự kiến mới chứa `enabled: false`; không đặt thuộc tính này ở file chung nếu các môi trường khác vẫn cần Config Server.
+In other environments, the `staging` or `prod` profile can leave Config Client active according to the deployment configuration. Ensure only the intended profile contains `enabled: false`; do not place this property in a shared file if other environments still require Config Server.
 
-### Tổ chức import theo profile
+### Organizing imports by profile
 
-Một cách rõ ràng hơn là chỉ khai báo Config Data import trong tài liệu cấu hình được kích hoạt bởi profile dành cho remote config:
+A clearer approach is to declare the Config Data import only inside a configuration document activated by a profile dedicated to remote config:
 
 ```yaml
 spring:
@@ -88,32 +88,32 @@ spring:
     import: "configserver:${CONFIG_SERVER_URI}"
 ```
 
-Khi chạy với profile `cloud-config`, client thực hiện import từ Config Server. Khi chạy profile `local`, tài liệu có điều kiện này không được kích hoạt, vì vậy ứng dụng có thể dùng cấu hình cục bộ mà không cần import remote.
+When running with the `cloud-config` profile, the client performs the import from Config Server. When running with the `local` profile, this conditional document is not activated, so the application can use local configuration without a remote import.
 
-Ví dụ chạy độc lập:
+Example running standalone:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=local
 ```
 
-Ví dụ chạy với cấu hình tập trung:
+Example running with centralized configuration:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=cloud-config,prod
 ```
 
-Khi sử dụng nhiều profile cùng lúc, hãy kiểm tra thứ tự và cách kết hợp các tài liệu cấu hình theo quy tắc Spring Boot. Đặc biệt, không kích hoạt đồng thời profile local và profile remote nếu chính sách của ứng dụng không cho phép cả hai nguồn cùng tham gia.
+When using multiple profiles simultaneously, check the order and combination of configuration documents under Spring Boot rules. In particular, do not activate the local profile and the remote profile simultaneously if the application's policy does not permit both sources to participate together.
 
-## 4. Phân biệt tắt Config Client với optional Config Server import
+## 4. Distinguishing Disabling Config Client from Optional Config Server Import
 
-Hai cấu hình sau giải quyết hai vấn đề khác nhau.
+The following two configurations solve two different problems.
 
-| Cấu hình | Hành vi | Có gọi Config Server không? |
+| Configuration | Behavior | Does it call Config Server? |
 |---|---|---|
-| `spring.cloud.config.enabled=false` | Tắt Config Client. | Không thực hiện lấy cấu hình qua Config Client. |
-| `spring.config.import=optional:configserver:...` | Vẫn thử lấy cấu hình; nếu Config Server không sẵn sàng thì cho phép ứng dụng tiếp tục khởi động. | Có, client vẫn thử kết nối. |
+| `spring.cloud.config.enabled=false` | Disables Config Client. | Does not fetch configuration via Config Client. |
+| `spring.config.import=optional:configserver:...` | Still attempts to fetch configuration; if Config Server is unavailable, allows the application to continue starting up. | Yes, the client still attempts to connect. |
 
-Ví dụ import tùy chọn:
+Optional import example:
 
 ```yaml
 spring:
@@ -121,9 +121,9 @@ spring:
     import: "optional:configserver:http://localhost:8888"
 ```
 
-`optional:` phù hợp khi ứng dụng có thể hoạt động bằng cấu hình dự phòng nếu Config Server tạm thời không truy cập được. Nếu Config Server đang hoạt động, client vẫn có thể lấy cấu hình từ xa. Vì vậy, `optional:` không phải cách tắt Config Client.
+`optional:` is appropriate when the application can operate with fallback configuration if Config Server is temporarily unreachable. If Config Server is running, the client can still fetch remote configuration. Therefore, `optional:` is not a way to disable Config Client.
 
-Ngược lại, nếu yêu cầu ứng dụng phải có cấu hình tập trung mới được khởi động, dùng import bắt buộc:
+Conversely, if the application requires centralized configuration before starting up, use a mandatory import:
 
 ```yaml
 spring:
@@ -131,11 +131,11 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Khi server không truy cập được, quá trình khởi động sẽ thất bại để tránh chạy với cấu hình thiếu. Quyết định dùng import bắt buộc hay tùy chọn phải dựa trên mức độ an toàn của cấu hình dự phòng.
+When the server is unreachable, startup fails to avoid running with incomplete configuration. The decision to use a mandatory or optional import must be based on how safe the fallback configuration is.
 
-## 5. Không nhầm import-check với việc tắt Config Client
+## 5. Do Not Confuse import-check with Disabling Config Client
 
-Spring Cloud Config có thuộc tính:
+Spring Cloud Config has the property:
 
 ```yaml
 spring:
@@ -145,15 +145,15 @@ spring:
         enabled: false
 ```
 
-Thuộc tính `spring.cloud.config.import-check.enabled=false` tắt bước kiểm tra liên quan đến việc khai báo Config Server import. Nó không phải công tắc chung để ngăn Config Client lấy cấu hình. Nếu `spring.config.import` vẫn chứa `configserver:`, client vẫn có thể thực hiện import.
+The `spring.cloud.config.import-check.enabled=false` property disables the validation check related to declaring a Config Server import. It is not a general switch to prevent Config Client from fetching configuration. If `spring.config.import` still contains `configserver:`, the client can still perform the import.
 
-Chỉ dùng import-check khi có lý do cụ thể liên quan đến cách tổ chức bootstrap hoặc tích hợp cấu hình của dự án. Không dùng nó thay cho `spring.cloud.config.enabled=false` khi mục tiêu là chạy độc lập.
+Only use import-check when there is a specific reason related to how the project's bootstrap or configuration integration is structured. Do not use it in place of `spring.cloud.config.enabled=false` when the goal is running standalone.
 
-## 6. Cấu hình local phải đủ để ứng dụng hoạt động
+## 6. Local Configuration Must Be Sufficient for the Application to Operate
 
-Khi tắt Config Client, các property từ Git hoặc backend khác sẽ không được nạp. Vì vậy, ứng dụng cần có cấu hình thay thế cho các thành phần thiết yếu.
+When disabling Config Client, properties from Git or other backends will not be loaded. Therefore, the application needs replacement configuration for essential components.
 
-Ví dụ `application-local.yml`:
+Example `application-local.yml`:
 
 ```yaml
 spring:
@@ -173,9 +173,9 @@ payment:
   provider: sandbox
 ```
 
-Các giá trị mặc định trong ví dụ chỉ dành cho môi trường local. Mật khẩu database vẫn được cấp qua biến môi trường hoặc secret store; không đặt secret production trong file local được commit.
+Default values in the example are strictly for the local environment. The database password is still supplied via an environment variable or secret store; do not put production secrets in committed local files.
 
-Nên kiểm tra cấu hình bằng `@ConfigurationProperties` và validation để phát hiện thiếu giá trị bắt buộc ngay khi khởi động:
+Validate configuration using `@ConfigurationProperties` and validation annotations to catch missing mandatory values right at startup:
 
 ```java
 @Validated
@@ -186,13 +186,13 @@ public record OrdersProperties(
 }
 ```
 
-Nếu ứng dụng không có cấu hình `orders.reservation-timeout` hoặc `orders.max-items-per-request` hợp lệ, validation sẽ giúp lỗi xuất hiện sớm thay vì để dịch vụ chạy với trạng thái không mong muốn.
+If the application lacks valid `orders.reservation-timeout` or `orders.max-items-per-request` configuration, validation surfaces the error early instead of letting the service run in an unexpected state.
 
-Không nên sao chép toàn bộ cấu hình production vào file local. Chỉ cung cấp các giá trị cần cho tác vụ phát triển, dùng sandbox/test endpoint và giới hạn quyền truy cập dữ liệu.
+Do not copy the entire production configuration into local files. Provide only the values needed for development tasks, use sandbox/test endpoints, and restrict data access permissions.
 
-## 7. Tắt Config Client qua môi trường triển khai
+## 7. Disabling Config Client via the Deployment Environment
 
-Trong container, có thể đặt biến môi trường:
+In a container, you can set environment variables:
 
 ```yaml
 services:
@@ -205,15 +205,15 @@ services:
       LOCAL_DB_USER: orders_dev
 ```
 
-Trong Kubernetes, biến môi trường tương ứng có thể được đặt trong Deployment hoặc lấy từ ConfigMap/Secret theo chính sách của cluster. Không đưa mật khẩu hoặc token trực tiếp vào manifest được commit nếu repository không được bảo vệ như secret store.
+In Kubernetes, the corresponding environment variables can be set in the Deployment or sourced from a ConfigMap/Secret per cluster policy. Do not put passwords or tokens directly into committed manifests if the repository is not secured as a secret store.
 
-Nếu cùng một image được dùng cho nhiều môi trường, việc điều khiển bằng biến môi trường hoặc profile giúp tránh phải build image riêng cho local và production. Cần kiểm soát pipeline để không vô tình truyền `SPRING_CLOUD_CONFIG_ENABLED=false` vào production khi dịch vụ bắt buộc dùng cấu hình tập trung.
+If the same image is used across multiple environments, controlling behavior via environment variables or profiles avoids building separate images for local and production. Control pipelines carefully so `SPRING_CLOUD_CONFIG_ENABLED=false` is never accidentally passed to production when a service requires centralized configuration.
 
-## 8. Trường hợp dự án dùng bootstrap legacy
+## 8. When a Project Uses Legacy Bootstrap
 
-Các dự án Spring Cloud Config đời cũ có thể sử dụng bootstrap context với `bootstrap.yml` và dependency `spring-cloud-starter-bootstrap`. Trong mô hình này, Config Client có thể được khởi tạo trước ApplicationContext chính.
+Older Spring Cloud Config projects may use the bootstrap context with `bootstrap.yml` and the `spring-cloud-starter-bootstrap` dependency. In this model, Config Client can be initialized before the main ApplicationContext.
 
-Nếu dự án đang dùng bootstrap legacy, thuộc tính tắt client cần có mặt trong nguồn cấu hình được bootstrap context đọc, chẳng hạn `bootstrap.yml`, biến môi trường hoặc system property:
+If the project uses legacy bootstrap, the property disabling the client must be present in a configuration source read by the bootstrap context, such as `bootstrap.yml`, an environment variable, or a system property:
 
 ```yaml
 spring:
@@ -222,109 +222,109 @@ spring:
       enabled: false
 ```
 
-Không chỉ đặt thuộc tính trong một file mà bootstrap context chưa đọc tới. Nếu property chỉ xuất hiện sau khi Config Client đã bắt đầu lấy cấu hình, nó đến quá muộn để ngăn request ban đầu.
+Do not place the property only in a file that the bootstrap context has not read yet. If the property only appears after Config Client has already started fetching configuration, it arrives too late to prevent the initial request.
 
-`spring.cloud.bootstrap.enabled=false` là một công tắc rộng hơn, có thể tắt bootstrap context và ảnh hưởng đến các bootstrap property source hoặc tích hợp khác. Chỉ dùng khi muốn thay đổi toàn bộ cơ chế bootstrap legacy và đã đánh giá tác động; không coi nó là alias của `spring.cloud.config.enabled=false`.
+`spring.cloud.bootstrap.enabled=false` is a broader switch that can disable the bootstrap context itself and affect other bootstrap property sources or integrations. Use it only when you want to change the entire legacy bootstrap mechanism and have assessed the impact; do not treat it as an alias for `spring.cloud.config.enabled=false`.
 
-Với Spring Boot hỗ trợ Config Data, nên ưu tiên cơ chế `spring.config.import` và tránh trộn bootstrap legacy với Config Data nếu không có yêu cầu tương thích cụ thể.
+With Spring Boot supporting Config Data, prefer the `spring.config.import` mechanism and avoid mixing legacy bootstrap with Config Data unless there is a specific compatibility requirement.
 
-## 9. Tắt Config Client khác với tắt Config Server
+## 9. Disabling Config Client vs. Disabling Config Server
 
-Một ứng dụng có thể chứa Config Client, Config Server hoặc cả hai vai trò. Cần đặt công tắc đúng phía:
+An application can contain Config Client, Config Server, or both roles. Apply the switch on the right side:
 
-| Thành phần | Cách điều khiển | Phạm vi |
+| Component | Control mechanism | Scope |
 |---|---|---|
-| Config Client | `spring.cloud.config.enabled=false` | Ngăn ứng dụng lấy cấu hình từ xa qua Config Client. |
-| Config Server | Dependency `spring-cloud-config-server` và `@EnableConfigServer` | Bật endpoint cung cấp cấu hình cho client khác. |
-| Config Data import | `spring.config.import` có hoặc không có `configserver:` | Khai báo nguồn cấu hình từ xa cho client. |
-| Import check | `spring.cloud.config.import-check.enabled` | Kiểm soát bước kiểm tra import, không phải cơ chế tắt client. |
+| Config Client | `spring.cloud.config.enabled=false` | Prevents the application from fetching remote configuration via Config Client. |
+| Config Server | `spring-cloud-config-server` dependency and `@EnableConfigServer` | Enables endpoints serving configuration to other clients. |
+| Config Data import | `spring.config.import` with or without `configserver:` | Declares remote configuration sources for the client. |
+| Import check | `spring.cloud.config.import-check.enabled` | Controls the import check step, not a mechanism to disable the client. |
 
-Nếu ứng dụng chỉ là client, tắt Config Client không làm Config Server ở hệ thống khác dừng hoạt động. Nếu cùng một tiến trình vừa có `@EnableConfigServer` vừa có chức năng client, cần kiểm tra riêng hai vai trò: tắt client không đồng nghĩa gỡ endpoint server.
+If the application is strictly a client, disabling Config Client does not stop Config Server on another system. If the same process has both `@EnableConfigServer` and client functionality, verify both roles separately: disabling the client does not mean removing the server endpoints.
 
-## 10. Hành vi khi chạy độc lập và những gì thay đổi
+## 10. Behavior When Running Standalone and What Changes
 
-Khi Config Client bị tắt:
+When Config Client is disabled:
 
-- Ứng dụng không lấy các property source mới từ Config Server trong quá trình khởi động.
-- Thay đổi trên Git không tự xuất hiện trong ứng dụng đang chạy.
-- Refresh qua Config Client hoặc Spring Cloud Bus không thể cập nhật các giá trị remote mà client không nạp.
-- Giá trị được dùng đến từ file local, biến môi trường, system properties, tham số dòng lệnh và các nguồn cấu hình còn lại.
-- Các thành phần yêu cầu cấu hình từ xa có thể không hoạt động nếu chưa có nguồn thay thế.
+- The application does not fetch new property sources from Config Server during startup.
+- Changes in Git do not automatically appear in the running application.
+- Refreshes via Config Client or Spring Cloud Bus cannot update remote values that the client did not load.
+- Used values come from local files, environment variables, system properties, command-line arguments, and remaining configuration sources.
+- Components requiring remote configuration may fail to work if no replacement source exists.
 
-Vì vậy, chế độ độc lập thường phù hợp cho phát triển, kiểm thử hoặc tình huống vận hành dự phòng có giới hạn. Nếu chạy production dài hạn mà không dùng Config Server, cần có quy trình quản lý cấu hình thay thế, audit, phân phối secret và phát hành thay đổi tương đương.
+Therefore, standalone mode is typically suited for development, testing, or bounded contingency operations. If running production long-term without Config Server, you need an equivalent process for configuration management, auditing, secret distribution, and change releases.
 
-## 11. Xác minh ứng dụng thực sự chạy độc lập
+## 11. Verifying the Application Truly Runs Standalone
 
-Không chỉ nhìn thấy ứng dụng khởi động thành công. Hãy xác minh Config Client đã ngừng gọi Config Server.
+Do not merely observe that the application started successfully. Verify that Config Client has stopped calling Config Server.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Xác nhận profile thực tế, ví dụ `local`.
-2. Kiểm tra `spring.cloud.config.enabled=false` được nạp từ nguồn cấu hình local hoặc môi trường triển khai.
-3. Kiểm tra không có import `configserver:` đang được kích hoạt ngoài dự kiến.
-4. Khởi động ứng dụng khi Config Server không truy cập được; ứng dụng phải sử dụng được cấu hình local đã chuẩn bị.
-5. Kiểm tra log khởi động để xác nhận không có lần lấy cấu hình từ xa.
-6. Kiểm tra access log/metric của Config Server nếu có quyền, xác nhận không xuất hiện request từ client đó.
-7. Kiểm tra các property bắt buộc đã bind đúng vào `@ConfigurationProperties`.
-8. Thử một luồng nghiệp vụ cơ bản để xác nhận cấu hình local đủ dùng.
+1. Confirm the active profile, for example `local`.
+2. Verify `spring.cloud.config.enabled=false` is loaded from local configuration or the deployment environment.
+3. Verify no `configserver:` import is unexpectedly activated.
+4. Start the application while Config Server is unreachable; the application should run using the prepared local configuration.
+5. Check startup logs to confirm no remote configuration fetch occurred.
+6. Check Config Server access logs/metrics if authorized, confirming no request arrived from that client.
+7. Verify mandatory properties bound properly into `@ConfigurationProperties`.
+8. Exercise a basic business flow to confirm local configuration is sufficient.
 
-Nếu cần xem `Environment` qua Actuator, chỉ expose endpoint trong môi trường kiểm thử được bảo vệ. Endpoint `env` hoặc `configprops` có thể làm lộ dữ liệu nhạy cảm; không bật công khai và không chia sẻ phản hồi chưa lọc.
+If you need to inspect `Environment` via Actuator, expose endpoints only in a protected test environment. The `env` or `configprops` endpoints can reveal sensitive data; do not expose them publicly and do not share unfiltered responses.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to check | Resolution |
 |---|---|---|
-| Ứng dụng vẫn gọi Config Server | `enabled=false` không được nạp đủ sớm, profile local không active hoặc một import khác vẫn được kích hoạt. | Kiểm tra profile, nguồn property và các tài liệu `spring.config.import`. |
-| Ứng dụng khởi động được khi server mất kết nối nhưng vẫn có request remote | Đang dùng `optional:configserver:`. | Dùng `spring.cloud.config.enabled=false` hoặc bỏ import remote khỏi profile độc lập. |
-| Đã đặt `import-check.enabled=false` nhưng client vẫn kết nối | Import check chỉ tắt bước kiểm tra, không tắt Config Client. | Đặt `spring.cloud.config.enabled=false`. |
-| Ứng dụng khởi động nhưng lỗi khi gọi nghiệp vụ | Property vốn đến từ Git không có giá trị thay thế local. | Bổ sung cấu hình local tối thiểu và validation cho khóa bắt buộc. |
-| Local profile hoạt động nhưng CI vẫn gọi server | Pipeline đang kích hoạt profile khác hoặc truyền URI/import riêng. | Kiểm tra biến môi trường và tham số dòng lệnh của job CI. |
-| Legacy bootstrap vẫn gọi server | Thuộc tính disable chỉ nằm trong nguồn cấu hình được nạp sau bootstrap. | Đặt thuộc tính trong bootstrap source hoặc environment/system property được đọc sớm. |
-| Tắt client nhưng endpoint Config Server vẫn chạy | Ứng dụng cũng bật `@EnableConfigServer`; đây là vai trò độc lập. | Nếu muốn dừng server, thay đổi dependency/annotation hoặc cấu hình triển khai của server riêng. |
+| Application still calls Config Server | `enabled=false` was not loaded early enough, local profile is not active, or another import is still activated. | Check profiles, property sources, and `spring.config.import` documents. |
+| Application starts when server is disconnected but still makes remote requests | Using `optional:configserver:`. | Use `spring.cloud.config.enabled=false` or remove the remote import from the standalone profile. |
+| Set `import-check.enabled=false` but client still connects | Import check only disables the validation step, not Config Client. | Set `spring.cloud.config.enabled=false`. |
+| Application starts but fails when handling business requests | Property that originally came from Git has no local replacement value. | Add minimal local configuration and validation for mandatory keys. |
+| Local profile works but CI still calls server | Pipeline activates a different profile or passes a separate URI/import. | Check CI job environment variables and command-line arguments. |
+| Legacy bootstrap still calls server | Disable property is only in a configuration source loaded after bootstrap. | Place the property in a bootstrap source or an early-read environment/system property. |
+| Disabled client but Config Server endpoints still run | Application also enables `@EnableConfigServer`; this is an independent role. | To stop the server, change the server's own dependency/annotation or deployment config. |
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-### Bước 1: Chạy ứng dụng với Config Client
+### Step 1: Run the application with Config Client
 
-Khai báo `spring.config.import: configserver:http://localhost:8888`, khởi động Config Server và client. Ghi nhận một property nhận từ Git.
+Declare `spring.config.import: configserver:http://localhost:8888`, and start Config Server and the client. Note a property received from Git.
 
-**Kết quả cần đạt:** xác nhận client có thể lấy cấu hình tập trung.
+**Expected result:** confirm the client can fetch centralized configuration.
 
-### Bước 2: Tạo profile local
+### Step 2: Create a local profile
 
-Tạo `application-local.yml`, đặt `spring.cloud.config.enabled: false` và cung cấp giá trị local cho các property bắt buộc. Khởi động với profile `local`.
+Create `application-local.yml`, set `spring.cloud.config.enabled: false`, and provide local values for mandatory properties. Start with the `local` profile.
 
-**Kết quả cần đạt:** ứng dụng chạy bằng cấu hình local mà không phụ thuộc Config Server.
+**Expected result:** the application runs using local configuration without depending on Config Server.
 
-### Bước 3: So sánh optional import
+### Step 3: Compare optional import
 
-Đổi sang `optional:configserver:` nhưng không tắt client. Tạm thời làm Config Server không truy cập được và quan sát ứng dụng khởi động. Sau đó bật server lại và quan sát client vẫn lấy cấu hình từ xa.
+Switch to `optional:configserver:` without disabling the client. Temporarily make Config Server unreachable and observe the application starting up. Then start the server again and observe that the client still fetches remote configuration.
 
-**Kết quả cần đạt:** phân biệt được optional import với việc tắt Config Client.
+**Expected result:** distinguish optional import from disabling Config Client.
 
-### Bước 4: Thử điều khiển bằng biến môi trường
+### Step 4: Try controlling via environment variable
 
-Đặt `SPRING_CLOUD_CONFIG_ENABLED=false` khi chạy container hoặc job kiểm thử. Xác nhận profile và giá trị local được nạp như mong muốn.
+Set `SPRING_CLOUD_CONFIG_ENABLED=false` when running a container or test job. Confirm the profile and local values are loaded as expected.
 
-**Kết quả cần đạt:** biết cách tắt client theo từng môi trường mà không sửa image.
+**Expected result:** know how to disable the client per environment without modifying the image.
 
-### Bước 5: Kiểm tra nguồn cấu hình bắt buộc
+### Step 5: Verify mandatory configuration sources
 
-Tắt Config Client rồi cố ý bỏ một property cần thiết. Bổ sung validation để ứng dụng báo lỗi rõ ràng. Sau đó cấp property từ biến môi trường và xác nhận ứng dụng khởi động.
+Disable Config Client and intentionally omit a required property. Add validation so the application reports a clear error. Then supply the property from an environment variable and confirm the application starts.
 
-**Kết quả cần đạt:** hiểu rằng chạy độc lập cần có nguồn thay thế và kiểm tra tính đầy đủ của cấu hình.
+**Expected result:** understand that running standalone requires replacement sources and validation of configuration completeness.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `spring.cloud.config.enabled=false` có tác dụng gì?
-2. Vì sao phải đặt thuộc tính disable ở nguồn cấu hình mà client đọc được trước khi kết nối Config Server?
-3. `optional:configserver:` khác gì với tắt Config Client?
-4. `spring.cloud.config.import-check.enabled=false` có tắt việc lấy cấu hình không?
-5. Có thể chỉ tắt Config Client trong profile `local` như thế nào?
-6. Với dự án bootstrap legacy, cần đặt thuộc tính disable ở đâu?
-7. Vì sao `spring.cloud.bootstrap.enabled=false` có phạm vi rộng hơn?
-8. Khi Config Client tắt, các property source remote và refresh qua Bus thay đổi thế nào?
-9. Cần kiểm tra gì để xác nhận ứng dụng thật sự chạy độc lập?
-10. Vì sao cấu hình local cần validation cho các property bắt buộc?
+1. What does `spring.cloud.config.enabled=false` do?
+2. Why must the disable property be placed in a configuration source the client reads before connecting to Config Server?
+3. How does `optional:configserver:` differ from disabling Config Client?
+4. Does `spring.cloud.config.import-check.enabled=false` disable configuration fetching?
+5. How can Config Client be disabled only in the `local` profile?
+6. For a legacy bootstrap project, where must the disable property be placed?
+7. Why does `spring.cloud.bootstrap.enabled=false` have a broader scope?
+8. When Config Client is disabled, how do remote property sources and refreshes via Bus behave?
+9. What needs to be checked to confirm the application truly runs standalone?
+10. Why does local configuration need validation for mandatory properties?
 
-Khi hoàn thành bài thực hành, người học có thể tắt Config Client theo đúng môi trường, phân biệt việc tắt client với import tùy chọn hoặc tắt import check, chuẩn bị cấu hình thay thế và xác minh ứng dụng Spring Boot có thể chạy độc lập.
+Upon completing the hands-on exercise, learners can disable Config Client for the right environment, distinguish disabling the client from optional imports or disabling import check, prepare replacement configuration, and verify that a Spring Boot application can run standalone.

@@ -1,24 +1,24 @@
-# Lazy association link
+# Lazy Association Links
 
-Trong một REST API, tài nguyên thường có quan hệ với tài nguyên khác. Ví dụ, một đơn hàng (`Order`) thuộc về một khách hàng (`Customer`). Representation của đơn hàng có thể công bố link relation `customer` trỏ tới tài nguyên khách hàng mà không cần nhúng toàn bộ dữ liệu khách hàng vào response.
+In a REST API, resources frequently relate to other resources. For example, an order (`Order`) belongs to a customer (`Customer`). The order representation can expose a `customer` link relation pointing to the customer resource without embedding all customer data into the response.
 
-Khi domain model dùng JPA/Hibernate với association `LAZY`, cần chú ý cách lấy định danh của tài nguyên liên quan để tạo link. Nếu đọc các thuộc tính của đối tượng liên quan, ORM có thể khởi tạo proxy và phát sinh truy vấn bổ sung. Một **lazy association link** là link được tạo từ thông tin định danh của quan hệ trong khi nội dung entity đích vẫn chưa được tải.
+When the domain model uses JPA/Hibernate with `LAZY` associations, pay close attention to how you obtain the related resource's identifier to build the link. If you read properties of the related object, the ORM may initialize the proxy and issue extra queries. A **lazy association link** is a link generated from the relationship's identifier information while the target entity's state remains unloaded.
 
-Spring HATEOAS cung cấp các kiểu `Link`, `EntityLinks`, `WebMvcLinkBuilder` và representation model để công bố quan hệ này. HATEOAS không tự biến mọi association JPA thành link trong controller viết thủ công; assembler hoặc processor cần chủ động tạo link theo hợp đồng API.
+Spring HATEOAS provides `Link`, `EntityLinks`, `WebMvcLinkBuilder`, and representation models to expose these relationships. HATEOAS does not automatically turn every JPA association into links in custom controllers; an assembler or processor must explicitly build links according to the API contract.
 
-## Association, lazy loading và association link
+## Associations, Lazy Loading, and Association Links
 
-Ba khái niệm liên quan nhưng có vai trò khác nhau:
+Three related concepts serve distinct roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| JPA association | Quan hệ giữa các entity trong mô hình persistence | `Order.customer` được ánh xạ bằng `@ManyToOne` |
-| Lazy loading | Trì hoãn tải trạng thái entity liên quan cho tới khi cần truy cập | `Customer` được giữ dưới dạng proxy chưa khởi tạo |
-| Hypermedia association link | Link trong representation cho client điều hướng tới tài nguyên liên quan | `_links.customer.href` trỏ tới `/customers/{id}` |
+| JPA association | Relationship between entities in the persistence model | `Order.customer` mapped with `@ManyToOne` |
+| Lazy loading | Deferring loading a related entity's state until accessed | `Customer` held as an uninitialized proxy |
+| Hypermedia association link | Link in a representation letting clients navigate to a related resource | `_links.customer.href` pointing to `/customers/{id}` |
 
-Lazy loading là chiến lược truy xuất dữ liệu ở server. Association link là một phần của hợp đồng HTTP. Link chỉ cần URI đích và relation; nó không yêu cầu server tải mọi trường của entity đích.
+Lazy loading is a server-side data-retrieval strategy. An association link is part of the HTTP contract. A link only requires the target URI and relation; it does not require the server to load every field of the target entity.
 
-Ví dụ, response đơn hàng có thể chứa:
+For instance, an order response can contain:
 
 ```json
 {
@@ -35,11 +35,11 @@ Ví dụ, response đơn hàng có thể chứa:
 }
 ```
 
-Client có thể theo link `customer` khi cần thông tin khách hàng. Response đơn hàng không cần nhúng tên, địa chỉ hoặc các dữ liệu khác của khách hàng nếu use case hiện tại không cần chúng.
+Clients can follow the `customer` link when they need customer details. The order response does not need to embed the customer's name, address, or other fields if the current use case does not require them.
 
-## Association lazy trong JPA
+## Lazy Associations in JPA
 
-Một entity đơn hàng có thể ánh xạ quan hệ nhiều đơn hàng tới một khách hàng:
+An order entity can map a many-to-one relationship to a customer:
 
 ```java
 import jakarta.persistence.Entity;
@@ -79,17 +79,17 @@ public class Order {
 }
 ```
 
-Với `FetchType.LAZY`, persistence provider có thể trả về một proxy đại diện cho `Customer`. Khi truy cập thuộc tính cần trạng thái thực của khách hàng, Hibernate có thể phát truy vấn để khởi tạo proxy. Vì vậy, đoạn code sau có thể làm phát sinh truy vấn bổ sung:
+With `FetchType.LAZY`, the persistence provider can return a proxy representing `Customer`. When accessing a property that requires the customer's actual state, Hibernate may issue a query to initialize the proxy. Thus, the following code can trigger an extra query:
 
 ```java
 String customerName = order.getCustomer().getName();
 ```
 
-Nếu assembler chỉ cần URI của khách hàng, tải tên khách hàng là không cần thiết. Cần lấy ID của association và dùng ID đó tạo link.
+If the assembler only needs the customer's URI, loading the customer's name is unnecessary. Obtain the association's ID and use that ID to build the link.
 
-## Tạo link từ ID bằng EntityLinks
+## Creating Links from IDs with EntityLinks
 
-`EntityLinks` cho phép tạo link tới collection hoặc item resource dựa trên domain type. Controller expose resource nên khai báo `@ExposesResourceFor` để implementation dựa trên controller mapping biết loại tài nguyên mà controller quản lý:
+`EntityLinks` allows creating links to collection or item resources based on domain type. Controllers exposing resources should declare `@ExposesResourceFor` so mapping-based implementations know which resource type the controller manages:
 
 ```java
 import org.springframework.hateoas.server.ExposesResourceFor;
@@ -111,18 +111,18 @@ class CustomerController {
 }
 ```
 
-Controller đơn hàng cũng cần expose đúng domain type để `EntityLinks` tạo self link:
+The order controller should also expose the right domain type so `EntityLinks` can build self links:
 
 ```java
 @RestController
 @ExposesResourceFor(Order.class)
 @RequestMapping("/orders")
 class OrderController {
-    // Các endpoint collection và item của Order.
+    // Collection and item endpoints for Order.
 }
 ```
 
-Khi đã có `customerId`, assembler có thể tạo link mà không cần tải `Customer`:
+Once `customerId` is available, the assembler can build the link without loading `Customer`:
 
 ```java
 import java.util.UUID;
@@ -130,7 +130,7 @@ import java.util.UUID;
 public record OrderRepresentation(UUID id, String status) {}
 ```
 
-Assembler có thể nhận projection và tạo link như sau:
+The assembler can take a projection and build links as follows:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -169,15 +169,15 @@ class OrderModelAssembler {
 }
 ```
 
-`OrderView` là projection chứa `id`, `status` và `customerId`; `OrderRepresentation` là DTO công bố qua API. Cách làm này giữ assembler độc lập với proxy JPA: assembler chỉ nhận ID của tài nguyên liên quan và tạo link `customer`. Link `self` của đơn hàng và link `customer` đều được xây từ mapping resource đã khai báo.
+`OrderView` is a projection containing `id`, `status`, and `customerId`; `OrderRepresentation` is the DTO published via the API. This keeps the assembler independent of JPA proxies: the assembler simply receives the related resource's ID and generates the `customer` link. Both the order's `self` link and the `customer` link are built from declared resource mappings.
 
-## Cách lấy ID mà không tải entity liên quan
+## Ways to Obtain IDs Without Loading Related Entities
 
-Có một số cách tiếp cận. Hãy ưu tiên cách phù hợp với query và persistence provider của ứng dụng.
+Several approaches exist. Prefer the one that fits your application's queries and persistence provider.
 
-### Cách 1: Dùng projection lấy foreign key
+### Approach 1: Use a projection to fetch the foreign key
 
-Đây thường là cách dễ dự đoán nhất khi API chỉ cần ID của tài nguyên liên quan. Truy vấn chỉ lấy các trường cần thiết và ID quan hệ:
+This is usually the most predictable approach when the API only needs the related resource's ID. The query fetches only the required fields and the relationship ID:
 
 ```java
 import java.util.UUID;
@@ -189,7 +189,7 @@ public record OrderView(
 ) {}
 ```
 
-Ví dụ giả định `OrderView` nằm trong package `com.example.orders`, đúng với tên lớp đầy đủ trong biểu thức JPQL; hãy thay package theo dự án thực tế.
+The example assumes `OrderView` resides in package `com.example.orders`, matching the fully qualified class name in the JPQL expression; adjust the package for your project.
 
 ```java
 import java.util.Optional;
@@ -211,13 +211,13 @@ interface OrderReadRepository extends Repository<Order, UUID> {
 }
 ```
 
-Truy vấn có thể join bảng khách hàng để lấy khóa ngoại, nhưng không hydrate toàn bộ `Customer` entity. Assembler nhận `customerId` dạng scalar và tạo link. Cách này phù hợp cho collection lớn vì có thể lấy ID liên quan trong cùng một truy vấn projection thay vì kích hoạt một truy vấn cho từng association.
+The query may join the customer table to fetch the foreign key, yet does not hydrate the full `Customer` entity. The assembler receives `customerId` as a scalar and creates the link. This fits large collections well because related IDs can be retrieved in one projection query rather than firing a separate query per association.
 
-Với collection, hãy cân nhắc projection tương tự cho mọi phần tử. Như vậy, số truy vấn không tăng theo số đơn hàng chỉ để tạo link khách hàng.
+For collections, consider a similar projection across all elements. That way, query count does not grow with the number of orders just to generate customer links.
 
-### Cách 2: Lấy identifier từ proxy
+### Approach 2: Extract the identifier from a proxy
 
-Nếu service đã có `Order` entity và association được biểu diễn bằng proxy, có thể lấy ID qua `PersistenceUnitUtil`:
+If the service already holds an `Order` entity and the association is represented by a proxy, you can extract the ID via `PersistenceUnitUtil`:
 
 ```java
 import jakarta.persistence.PersistenceUnitUtil;
@@ -261,58 +261,58 @@ class OrderModelAssembler {
 }
 ```
 
-Đây là biến thể assembler dùng proxy để minh họa `PersistenceUnitUtil`; nó là phương án thay thế cho assembler dùng `OrderView` ở phần projection phía trên. Trong ứng dụng, chỉ đăng ký một implementation cho cùng vai trò `OrderModelAssembler`.
+This is a proxy-based assembler variant illustrating `PersistenceUnitUtil`; it is an alternative to the `OrderView`-based assembler in the projection section above. In an application, register only one implementation for the same `OrderModelAssembler` role.
 
-`PersistenceUnitUtil.getIdentifier(...)` trả về ID của entity. Với Hibernate proxy, việc lấy identifier thường không cần khởi tạo toàn bộ target entity. Tuy nhiên, hợp đồng JPA mô tả kết quả ID chứ không cam kết mọi provider đều thực hiện thao tác này mà không phát SQL. Hãy kiểm tra hành vi với provider, kiểu truy cập ID và phiên bản ORM của dự án bằng integration test.
+`PersistenceUnitUtil.getIdentifier(...)` returns the entity's ID. With Hibernate proxies, reading the identifier typically does not require initializing the entire target entity. However, the JPA contract specifies the ID result without guaranteeing that every provider performs this without issuing SQL. Verify behavior for your project's persistence provider, ID access type, and ORM version using integration tests.
 
-Đoạn code chỉ nên chạy khi entity/proxy thuộc persistence unit tương ứng. Nếu association không tồn tại, không tạo link. Nếu API cần hiển thị dữ liệu khách hàng thay vì chỉ liên kết, hãy tải dữ liệu đó một cách có chủ đích qua projection hoặc fetch plan phù hợp.
+This code should only run when the entity/proxy belongs to the corresponding persistence unit. If the association does not exist, do not create a link. If the API needs to display customer data rather than just linking to it, load that data intentionally via a projection or appropriate fetch plan.
 
-### Cách 3: Dùng ID scalar được truy vấn riêng
+### Approach 3: Use a separately queried scalar ID
 
-Một số mô hình domain lưu sẵn ID liên quan trong read model hoặc projection. Khi đó assembler có thể nhận `customerId` trực tiếp. Tránh ánh xạ cùng một cột foreign key thành hai thuộc tính ghi độc lập; nếu cần một thuộc tính ID chỉ đọc song song với association, phải cấu hình mapping nhất quán, ví dụ cột ID phụ có `insertable = false, updatable = false`, và kiểm tra việc đồng bộ sau khi thay đổi association.
+Some domain models store the related ID directly in a read model or projection. The assembler can then receive `customerId` directly. Avoid mapping the same foreign key column to two independent writable properties; if you need a read-only ID property alongside the association, configure the mapping consistently—for example, marking the secondary ID column `insertable = false, updatable = false`—and verify synchronization after modifying the association.
 
-## Phân biệt link tới entity và association resource
+## Distinguishing Links to Entities from Association Resources
 
-Một relation link có thể trỏ thẳng tới item resource của entity liên quan:
+A relation link can point directly to the related entity's item resource:
 
 ```text
 rel="customer"  href="/customers/{customerId}"
 ```
 
-Đây là cách thường dùng trong controller Spring HATEOAS tự xây dựng. Client theo link để lấy representation của khách hàng.
+This is the common pattern in hand-written Spring HATEOAS controllers. Clients follow the link to fetch the customer representation.
 
-Spring Data REST có khái niệm **association resource** riêng. Khi repository export một association, nó có thể công bố sub-resource theo dạng `/orders/{id}/customer`; endpoint association cho phép đọc hoặc thay đổi quan hệ theo các HTTP method mà Spring Data REST hỗ trợ. Đây là hợp đồng của Spring Data REST và khác với việc controller HATEOAS thủ công tạo link trực tiếp tới `/customers/{customerId}`.
+Spring Data REST has its own **association resource** concept. When a repository exports an association, it can publish a sub-resource at `/orders/{id}/customer`; that association endpoint supports reading or modifying the relationship via the HTTP methods Spring Data REST provides. This is a Spring Data REST contract and differs from a custom HATEOAS controller linking directly to `/customers/{customerId}`.
 
-Vì vậy, hãy xác định đích link theo ý nghĩa API:
+Therefore, choose link targets based on API semantics:
 
-| Mục đích | URI đích minh họa | Client dùng để |
+| Purpose | Illustrative target URI | Used by client to |
 | --- | --- | --- |
-| Truy cập entity khách hàng | `/customers/{customerId}` | Đọc representation khách hàng |
-| Truy cập association resource | `/orders/{orderId}/customer` | Đọc hoặc thao tác quan hệ khách hàng của đơn hàng theo hợp đồng Spring Data REST |
+| Access customer entity | `/customers/{customerId}` | Read the customer representation |
+| Access association resource | `/orders/{orderId}/customer` | Read or manipulate the order's customer relationship per Spring Data REST contract |
 
-Không nên đặt relation `customer` tới một URI chỉ trả dữ liệu khác với điều mà client mong đợi. Relation và đích link cần có ngữ nghĩa rõ ràng.
+Do not point the `customer` relation to a URI returning data different from what clients expect. Relations and link targets need clear semantics.
 
-## Tránh N+1 khi tạo association link cho collection
+## Avoiding N+1 Queries When Creating Association Links for Collections
 
-Giả sử một endpoint trả về 100 đơn hàng. Nếu assembler truy cập `order.getCustomer().getName()` cho từng đơn, ORM có thể phát thêm truy vấn để tải từng khách hàng. Đây là dạng N+1: một truy vấn lấy đơn hàng và nhiều truy vấn bổ sung cho association.
+Suppose an endpoint returns 100 orders. If the assembler accesses `order.getCustomer().getName()` for each order, the ORM may fire additional queries to load each customer. This is the N+1 pattern: one query for orders plus many additional queries for associations.
 
-Nếu chỉ cần link `customer`, hãy lấy ID liên quan trong projection và tạo link từ ID. Nếu cần thêm tên khách hàng vào representation, hãy chọn fetch plan có chủ đích:
+If you only need the `customer` link, retrieve the related ID in a projection and build the link from the ID. If you also need the customer's name in the representation, choose an intentional fetch plan:
 
-- Projection chỉ lấy các trường cần thiết từ cả hai bảng.
-- `JOIN FETCH` hoặc `EntityGraph` khi cần entity liên quan trong một use case cụ thể.
-- Batch fetching khi cần tải một nhóm association và provider hỗ trợ cấu hình phù hợp.
+- Projections selecting only the required columns from both tables.
+- `JOIN FETCH` or `EntityGraph` when related entities are needed for a specific use case.
+- Batch fetching when loading a group of associations and the provider supports appropriate configuration.
 
-Không đổi mọi association thành `EAGER` chỉ để tạo link. Eager loading toàn cục có thể tải dữ liệu thừa, tăng kích thước truy vấn và gây vấn đề khi nhiều quan hệ cùng được mở rộng.
+Do not switch every association to `EAGER` just to build links. Global eager loading can pull excess data, bloat queries, and cause problems when multiple relationships are expanded together.
 
-## Transaction và thời điểm tạo representation
+## Transactions and When Representations Are Built
 
-Nếu assembler truy cập proxy, việc đó cần persistence context còn hiệu lực. Sau khi entity detached hoặc persistence context đóng, truy cập trạng thái chưa tải có thể gây `LazyInitializationException` trong Hibernate. Đừng dựa vào Open Session in View để vô tình tải association trong lúc serialize response.
+If an assembler accesses proxies, it needs an active persistence context. After an entity is detached or the persistence context closes, accessing unloaded state can throw `LazyInitializationException` in Hibernate. Do not rely on Open Session in View to accidentally load associations during response serialization.
 
-Một luồng rõ ràng hơn là thực hiện truy vấn và ánh xạ sang DTO/projection trong service có transaction đọc, rồi trả representation đã hoàn chỉnh với link. Khi assembler chỉ làm việc với DTO và ID, việc serialize không phụ thuộc vòng đời proxy hoặc persistence context.
+A cleaner flow runs queries and maps to DTOs/projections inside a read-transactional service, then returns a completed representation with links. When assemblers work solely with DTOs and IDs, serialization does not depend on proxy lifecycles or persistence contexts.
 
-## Kiểm thử association link có thực sự lazy
+## Testing That Association Links Are Truly Lazy
 
-Test cần xác nhận cả hợp đồng HTTP và trạng thái tải association. Với JPA, `PersistenceUnitUtil.isLoaded(entity, "customer")` có thể kiểm tra association đã được nạp hay chưa:
+Tests should verify both the HTTP contract and association load state. With JPA, `PersistenceUnitUtil.isLoaded(entity, "customer")` can check whether an association has been loaded:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -355,11 +355,11 @@ class LazyCustomerLinkTests {
 }
 ```
 
-`EXISTING_ORDER_ID` phải trỏ tới fixture có customer khác null và association được cấu hình lazy. Test dùng transaction để giữ persistence context trong lúc kiểm tra. Nếu assembler dùng projection thay vì entity proxy, hãy kiểm tra query projection chỉ đọc các cột cần thiết và không hydrate `Customer` entity.
+`EXISTING_ORDER_ID` must point to a fixture with a non-null customer and a lazy association. The test uses a transaction to keep the persistence context open during the assertion. If the assembler uses a projection instead of an entity proxy, verify that the projection query selects only the required columns and does not hydrate `Customer` entities.
 
-`isLoaded` kiểm tra trạng thái tải của association; để xác nhận chính xác số câu SQL, có thể dùng Hibernate Statistics, datasource-proxy hoặc SQL statement inspector trong integration test. Ví dụ, đặt bộ đếm SQL trước và sau khi gọi assembler, rồi xác nhận không có truy vấn select bổ sung vào bảng `customers` chỉ để tạo link.
+`isLoaded` inspects association load state; to verify exact SQL statement counts, use Hibernate Statistics, datasource-proxy, or a SQL statement inspector in integration tests. For example, capture SQL counts before and after calling the assembler and assert no extra select statements hit the `customers` table just to build links.
 
-Kiểm thử response HAL để bảo vệ relation và `href`:
+Test HAL responses to protect relations and `href` values:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -376,22 +376,22 @@ mockMvc.perform(get("/orders/{id}", EXISTING_ORDER_ID)
         .value(endsWith("/customers/" + EXISTING_CUSTOMER_ID)));
 ```
 
-Nếu association là optional và không có khách hàng, test nên xác nhận link `customer` không xuất hiện. Không tạo link với ID null hoặc chuỗi URL thiếu định danh.
+If the association is optional and no customer exists, the test should verify that the `customer` link does not appear. Never create links with a null ID or a URL string missing an identifier.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-- **Truy cập thuộc tính không cần thiết:** gọi `getName()` hoặc serialize toàn bộ proxy chỉ để tạo link, khiến association được tải.
-- **Dùng entity làm response trực tiếp:** Jackson có thể đi qua các getter association, kích hoạt lazy loading hoặc tạo vòng tham chiếu.
-- **N+1 query:** mỗi phần tử trong collection phát sinh một truy vấn tải entity liên quan.
-- **Tạo link từ ID không có:** association optional hoặc dữ liệu mới chưa có ID nhưng assembler vẫn tạo URI.
-- **Nhầm entity link với association resource:** client theo link nhưng nhận loại tài nguyên hoặc hành vi khác hợp đồng mong muốn.
-- **Phụ thuộc persistence context khi serialize:** proxy bị truy cập sau khi session đóng và phát sinh `LazyInitializationException`.
-- **Bật EAGER toàn cục:** tải quá nhiều dữ liệu để giải quyết một nhu cầu link nhỏ.
-- **Cho rằng link là phân quyền:** link chỉ mô tả đường điều hướng; endpoint đích vẫn phải xác thực và kiểm tra quyền.
+- **Accessing unnecessary properties:** calling `getName()` or serializing an entire proxy just to build a link, forcing the association to load.
+- **Returning entities directly as responses:** Jackson may traverse association getters, triggering lazy loading or circular references.
+- **N+1 queries:** each item in a collection triggers a query to load its related entity.
+- **Generating links from missing IDs:** an optional association or unsaved record lacks an ID, yet the assembler still emits a URI.
+- **Confusing entity links with association resources:** clients follow a link and receive a different resource type or behavior than the expected contract.
+- **Depending on persistence context during serialization:** proxies are accessed after the session closes and throw `LazyInitializationException`.
+- **Enabling EAGER globally:** loading excessive data to satisfy a small linking need.
+- **Treating links as authorization:** links only describe navigation paths; target endpoints must still authenticate and check permissions.
 
-Lazy association link cho phép representation công bố quan hệ giữa các tài nguyên mà không phải nhúng hoặc tải toàn bộ entity liên quan. Cách ổn định nhất là lấy foreign key bằng projection rồi dùng `EntityLinks` tạo URI; khi làm việc với proxy, lấy identifier cần được kiểm chứng với persistence provider. Kết hợp kiểm thử trạng thái loaded, số câu SQL và response HAL giúp giữ hợp đồng hypermedia rõ ràng mà vẫn kiểm soát được chi phí truy vấn.
+Lazy association links allow representations to expose relationships between resources without embedding or loading full related entities. The most reliable approach is fetching foreign keys via projections and using `EntityLinks` to build URIs; when working with proxies, verify identifier extraction against your persistence provider. Combining load-state tests, SQL counts, and HAL response assertions keeps the hypermedia contract clear while controlling query cost.
 
-## Tài liệu tham khảo
+## References
 
 - [Jakarta Persistence – PersistenceUnitUtil](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/PersistenceUnitUtil.html)
 - [Spring HATEOAS API – EntityLinks](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/EntityLinks.html)

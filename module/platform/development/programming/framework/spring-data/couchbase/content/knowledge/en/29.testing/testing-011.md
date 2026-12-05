@@ -1,26 +1,26 @@
-# StepVerifier cho Repository và Template phản ứng trong Spring Data Couchbase
+# StepVerifier for Reactive Repositories and Templates in Spring Data Couchbase
 
-Trong **Spring Data Couchbase**, một lời gọi `ReactiveCouchbaseRepository.save(entity)` hoặc `ReactiveCouchbaseTemplate.findById(...).one(id)` thường trả về **`Mono<T>`**; các truy vấn nhiều kết quả trả về **`Flux<T>`**. Đó là các publisher: chúng mô tả một luồng bất đồng bộ với các tín hiệu `onSubscribe`, `onNext`, `onError` và `onComplete`. Chỉ tạo publisher trong test **không đủ** để chứng minh lệnh Couchbase đã được thực hiện hoặc dữ liệu đã được ghi.
+In **Spring Data Couchbase**, calling `ReactiveCouchbaseRepository.save(entity)` or `ReactiveCouchbaseTemplate.findById(...).one(id)` typically returns a **`Mono<T>`**, while multi-result queries return a **`Flux<T>`**. These are publishers: they describe an asynchronous stream emitting `onSubscribe`, `onNext`, `onError`, and `onComplete` signals. Merely creating a publisher in a test is **not enough** to prove the Couchbase command executed or that data was persisted.
 
-`StepVerifier` từ thư viện `reactor-test` cho phép **subscribe** vào publisher và xác minh thứ tự tín hiệu, nội dung entity, lỗi, thời gian chờ, backpressure và cancellation. Khi sử dụng đúng, nó giúp phát hiện những lỗi mà test kiểu `assertNotNull(repository.save(entity))` hoàn toàn bỏ qua: publisher không bao giờ được subscribe, thiếu index cho SQL++, sai bucket/scope/collection, `Mono.empty()` không được xử lý, lỗi CAS bị swallow, hoặc auditing dùng sai principal trong một luồng reactive.
+`StepVerifier` from `reactor-test` lets you **subscribe** to a publisher and verify signal order, entity contents, errors, timeouts, backpressure, and cancellation. Used properly, it catches bugs that `assertNotNull(repository.save(entity))` completely misses: publishers never subscribed, missing SQL++ indexes, wrong bucket/scope/collection, unhandled `Mono.empty()`, swallowed CAS conflicts, or auditing reading the wrong principal in a reactive flow.
 
-Bài nằm trong chương **Kiểm thử** của module `SPRING_DATA_COUCHBASE`. Ta sẽ xây dựng phương pháp kiểm thử từ **unit test Reactor operator** đến **integration test thật với Couchbase**, thông qua repository, fluent Template, SQL++, `@Version`/CAS, TTL, transaction, auditing và Reactor Context. Mỗi ví dụ phân biệt phần có thể copy dùng ngay với phần cần fixture/hạ tầng; không coi mock `Mono.just(...)` là bằng chứng database đã được ghi.
+This lesson belongs to the **Testing** chapter of the `SPRING_DATA_COUCHBASE` module. We build our testing strategy from **Reactor operator unit tests** to **real Couchbase integration tests**, covering repositories, the fluent Template, SQL++, `@Version`/CAS, TTL, transactions, auditing, and Reactor Context. Each example distinguishes copy-ready snippets from parts needing fixtures/infrastructure—never treating a mocked `Mono.just(...)` as proof that the database wrote anything.
 
-## 1. Mục tiêu học tập và phạm vi
+## 1. Learning Objectives and Scope
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chính xác các tín hiệu của `Mono` và `Flux`, và tại sao `verify()` là bước kích hoạt test.
-2. Viết `StepVerifier.create(...)` để assert giá trị, số lượng, completion và error.
-3. Kiểm tra repository `save`, `findById`, derived queries và `deleteById` bằng publisher thật.
-4. Kiểm tra fluent `ReactiveCouchbaseTemplate.upsertById/findById/findByQuery`, bao gồm scope/collection và SQL++ consistency.
-5. Viết negative tests cho `Mono.empty()`, optimistic-lock failure, thiếu quyền hoặc Query Index.
-6. Kiểm tra created/modified auditor ở **Reactor subscriber context**.
-7. Dùng `StepVerifier.withVirtualTime(...)` đúng chỗ: các operator điều khiển bằng scheduler, **không phải giả lập network/Couchbase server time**.
-8. Kiểm tra cancellation/backpressure/retry và tránh side effects trong pipeline có thể resubscribe.
-9. Tổ chức Testcontainers/CI, key fixture, SDK KV oracle và ma trận test đáng tin.
+1. Describe the signals of `Mono` and `Flux` accurately, and explain why `verify()` is the step that triggers execution.
+2. Write `StepVerifier.create(...)` assertions for values, counts, completion, and errors.
+3. Test repository `save`, `findById`, derived queries, and `deleteById` using real publishers.
+4. Test fluent `ReactiveCouchbaseTemplate.upsertById/findById/findByQuery`, including scopes/collections and SQL++ consistency.
+5. Write negative tests for `Mono.empty()`, optimistic-lock failures, missing permissions, or missing Query Indexes.
+6. Verify created/modified auditors in the **Reactor subscriber context**.
+7. Use `StepVerifier.withVirtualTime(...)` in the right place: scheduler-driven operators, **never simulating network or Couchbase server time**.
+8. Test cancellation/backpressure/retries while avoiding side effects in pipelines that can resubscribe.
+9. Organize Testcontainers/CI, fixture keys, SDK KV oracles, and a reliable test matrix.
 
-## 2. Reactive signals: những gì thực sự được kiểm tra
+## 2. Reactive Signals: What Is Actually Verified
 
 ```mermaid
 sequenceDiagram
@@ -32,44 +32,44 @@ sequenceDiagram
     P-->>T: onSubscribe(Subscription)
     T->>P: request(n)
     P->>C: KV / SQL++ operation
-    C-->>P: Result, empty hoặc error
-    alt Có dữ liệu
+    C-->>P: Result, empty, or error
+    alt Data present
       P-->>T: onNext(entity)
       P-->>T: onComplete()
-    else Không tìm thấy
-      P-->>T: onComplete() không có onNext
-    else Thao tác lỗi
+    else Not found
+      P-->>T: onComplete() with no onNext
+    else Operation failed
       P-->>T: onError(throwable)
     end
 ```
 
-Theo hợp đồng Reactive Streams:
+Per the Reactive Streams contract:
 
-- `onSubscribe`: subscriber nhận `Subscription`.
-- `onNext(T)`: nhận tối đa số phần tử đã request; một `Mono<T>` phát **0 hoặc 1** giá trị.
-- `onComplete`: luồng kết thúc thành công; một `Mono.empty()` chỉ hoàn tất, **không phát null**.
-- `onError(Throwable)`: kết thúc bằng lỗi, không có `onComplete` sau đó.
-- `cancel()`: subscriber thông báo không muốn tiếp tục; **không phải rollback** cho lệnh Couchbase có thể đã gửi tới server.
+- `onSubscribe`: the subscriber receives a `Subscription`.
+- `onNext(T)`: emits at most the requested number of items; a `Mono<T>` emits **0 or 1** item.
+- `onComplete`: the stream ends successfully; `Mono.empty()` simply completes and **never emits null**.
+- `onError(Throwable)`: terminates with an error, with no subsequent `onComplete`.
+- `cancel()`: the subscriber signals it wants no further items; **this is not a rollback** for Couchbase commands already sent to the server.
 
-Một `Flux<OrderDocument>` không mặc định có thứ tự ổn định theo ID hoặc thời gian. Nếu query SQL++ không có `ORDER BY`, đừng viết test `expectNext(orderA, orderB)` phụ thuộc thứ tự ngẫu nhiên.
+A `Flux<OrderDocument>` has no guaranteed ordering by ID or timestamp by default. If a SQL++ query has no `ORDER BY`, never write `expectNext(orderA, orderB)` relying on incidental order.
 
-## 3. StepVerifier khác assert thông thường như thế nào?
+## 3. How StepVerifier Differs from Regular Assertions
 
-| Cách test | Điều test chứng minh | Giới hạn |
+| Test Approach | What It Proves | Limitation |
 | --- | --- | --- |
-| `assertNotNull(repo.save(order))` | Method trả một object publisher. | Không chứng minh subscription, mutation hay completion. |
-| `StepVerifier.create(repo.save(order)).assertNext(...).verifyComplete()` | Publisher đã được subscribe, phát một entity phù hợp và complete. | Cần SDK oracle để chứng minh đúng collection nếu nghi routing sai. |
-| `StepVerifier.create(repo.findById(id)).verifyComplete()` | Publisher hoàn tất mà không phát phần tử. | Chỉ hợp lý nếu test chủ đích missing key. |
-| `expectErrorMatches(predicate)` | Publisher kết thúc bằng lỗi đạt predicate. | Predicate phải phân loại lỗi chính xác, không chỉ `e != null`. |
-| `expectNextCount(n)` | Đúng `n` phần tử được nhận trong đoạn đang xác minh. | Không kiểm tra field business của từng phần tử. |
-| `thenCancel()` | Subscriber hủy subscription theo script. | Không bảo đảm KV mutation chưa commit. |
-| `withVirtualTime(...)` | Test các operator dùng Reactor scheduler một cách nhanh. | Không tăng tốc timeout network thực hay TTL trên Couchbase Server. |
+| `assertNotNull(repo.save(order))` | The method returned a publisher object. | Does not prove subscription, mutation, or completion. |
+| `StepVerifier.create(repo.save(order)).assertNext(...).verifyComplete()` | The publisher was subscribed, emitted a matching entity, and completed. | Needs an SDK oracle to prove the right collection if routing might be wrong. |
+| `StepVerifier.create(repo.findById(id)).verifyComplete()` | The publisher completed without emitting items. | Only valid when intentionally testing a missing key. |
+| `expectErrorMatches(predicate)` | The publisher terminated with an error matching the predicate. | Predicate must classify the error accurately, not just `e != null`. |
+| `expectNextCount(n)` | Exactly `n` items were received in that verification segment. | Does not verify business fields of individual items. |
+| `thenCancel()` | The subscriber canceled the subscription at that step. | Does not guarantee KV mutations did not commit. |
+| `withVirtualTime(...)` | Fast-tests operators driven by a Reactor scheduler. | Does not speed up real network timeouts or Couchbase Server TTL. |
 
-**Điểm dễ quên:** gọi `expectNext(...)` hoặc `expectComplete()` đơn lẻ **chưa chạy test**. Phải kết thúc bằng `verify()`, `verifyComplete()`, `verifyError()` hoặc phương thức verify tương đương.
+**Common oversight:** calling `expectNext(...)` or `expectComplete()` alone **does not execute the test**. You must terminate with `verify()`, `verifyComplete()`, `verifyError()`, or an equivalent verify method.
 
-## 4. Dependency và tương thích phiên bản
+## 4. Dependencies and Version Compatibility
 
-Ví dụ Gradle trong ứng dụng Spring Boot có BOM quản lý phiên bản:
+Gradle example in a Spring Boot app with BOM version management:
 
 ```groovy
 dependencies {
@@ -78,19 +78,19 @@ dependencies {
     testImplementation("io.projectreactor:reactor-test")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
-    // Khi tích hợp Spring Security với reactive auditing:
+    // When integrating Spring Security with reactive auditing:
     implementation("org.springframework.boot:spring-boot-starter-security")
 
-    // Khi chạy Couchbase thật qua Testcontainers:
+    // When running real Couchbase via Testcontainers:
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
     testImplementation("org.testcontainers:junit-jupiter")
-    // Thêm module Couchbase tương ứng Testcontainers 1.x hoặc 2.x.
+    // Add the Couchbase module matching Testcontainers 1.x or 2.x.
 }
 ```
 
-Trong Testcontainers **2.x**, module Couchbase thường dùng coordinate `org.testcontainers:testcontainers-couchbase`; ở dòng **1.x** tên artifact và package có thể khác. Không trộn mã ví dụ Javadoc của 2.x với dependency 1.x. Cần giữ cùng major version giữa core và các modules Testcontainers.
+In Testcontainers **2.x**, the Couchbase module typically uses coordinates `org.testcontainers:testcontainers-couchbase`; in **1.x**, artifact and package names differ. Never mix 2.x Javadoc snippets with 1.x dependencies. Keep core and Testcontainers modules on the same major version.
 
-Các imports Reactor Test:
+Reactor Test imports:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -99,13 +99,13 @@ import reactor.test.StepVerifier;
 import reactor.test.StepVerifierOptions;
 ```
 
-Với Spring Boot BOM, không cần tự ép phiên bản `reactor-core`, `reactor-test` hay `spring-data-couchbase` nếu không có yêu cầu tương thích cụ thể. Khi nâng Spring Data, kiểm tra Javadoc của release đang **resolve**; fluent API và các callback interfaces có thể khác giữa dòng 4.x, 5.x và 6.x.
+With the Spring Boot BOM, there is no need to override `reactor-core`, `reactor-test`, or `spring-data-couchbase` versions manually unless specific compatibility demands it. When upgrading Spring Data, check the Javadoc for the **resolved** release; fluent APIs and callback interfaces can vary across 4.x, 5.x, and 6.x.
 
-**Không chạy build/Gradle trong tác vụ soạn bài này**; các lệnh và mã test dưới đây là ví dụ cho người học sử dụng trong dự án.
+**No Gradle/build execution was run while authoring this lesson**; commands and test snippets below are examples for learners to adapt in their projects.
 
-## 5. Entity và repository minh họa
+## 5. Illustrative Entity and Repository
 
-Giả sử bucket `shop_test`, scope `commerce` và collection `orders` đã được provision trong test environment.
+Assume bucket `shop_test`, scope `commerce`, and collection `orders` are already provisioned in the test environment.
 
 ```java
 package example.shop.persistence;
@@ -189,15 +189,15 @@ public interface ReactiveOrderRepository
 }
 ```
 
-Cần phân biệt imports: `@Scope` và `@Collection` của Couchbase thuộc `org.springframework.data.couchbase.repository`, không phải Spring bean scope. `@Version` của Couchbase ánh xạ CAS metadata; không tự tăng nó như revision counter.
+Watch the imports: Couchbase's `@Scope` and `@Collection` belong to `org.springframework.data.couchbase.repository`, not Spring bean scoping. Couchbase `@Version` maps CAS metadata; never increment it manually like a revision counter.
 
-Hai derived queries trên thường dùng SQL++ Query Service, nên test cần quyền `query_select` và index phù hợp. `findById` thường đi theo KV path — một phương thức pass không đủ chứng minh finder SQL++ cũng hoạt động.
+The two derived queries above typically use the SQL++ Query Service, so tests need `query_select` permission and matching indexes. `findById` normally takes the KV path—one passing `findById` does not prove SQL++ finders work.
 
-## 6. Chuẩn bị hạ tầng kiểm thử tích hợp
+## 6. Setting Up Integration Test Infrastructure
 
-**Unit test** với mock repository rất tốt cho logic Reactor của service. Nhưng để kiểm chứng mapping, CAS, SQL++, transaction, TTL hoặc behavior của Couchbase, cần một **Couchbase Server test** được provision đúng.
+**Unit tests** with mock repositories are great for Reactor service logic. However, to verify mapping, CAS, SQL++, transactions, TTL, or real Couchbase behavior, you need a properly provisioned **test Couchbase Server**.
 
-Ví dụ setup Testcontainers 2.x:
+Testcontainers 2.x setup example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -225,34 +225,34 @@ class ReactiveCouchbaseIT {
 
     @Test
     void contextLoads() {
-        // Sau khi đã provision scope/collection/index.
+        // After scope/collection/indexes have been provisioned.
     }
 }
 ```
 
-Đây chỉ là **khung hạ tầng**, không phải test hoàn chỉnh với collection và index tự xuất hiện. Cần đặt system property `it.couchbase.image` thành image/version được CI phê duyệt, provision `commerce.orders` và index bằng setup identity trong test. `@ServiceConnection` cần Spring Boot/Testcontainers integration tương thích; không lẫn version imports.
+This is only an **infrastructure skeleton**, not a full test with auto-created collections and indexes. Set system property `it.couchbase.image` to a CI-approved image/version, and provision `commerce.orders` and indexes using a setup identity in tests. `@ServiceConnection` requires compatible Spring Boot/Testcontainers integration; do not mix version imports.
 
-### Hạn chế quyền của tài khoản application
+### Restricting Application Account Privileges
 
-Container thường được bootstrap bằng admin credentials. Nếu ứng dụng khi test sử dụng luôn tài khoản admin, các ca thiếu `query_select` hoặc thiếu quyền collection có thể bị che khuất. Nên có:
+Containers are usually bootstrapped with admin credentials. If the application under test also runs with admin credentials, missing `query_select` or collection-permission bugs can stay hidden. Maintain:
 
-- Setup/admin identity: provision bucket, scope, collection và indexes.
-- Application-under-test identity: chỉ có quyền KV/Query cần thiết.
-- Negative-test identity: cố tình thiếu quyền KV hoặc Query để kiểm tra failure.
-- SDK oracle: đọc raw JSON/CAS bằng account setup tại đúng keyspace.
+- Setup/admin identity: provisions buckets, scopes, collections, and indexes.
+- Application-under-test identity: holds only required KV/Query permissions.
+- Negative-test identity: intentionally lacks KV or Query permissions to test failures.
+- SDK oracle: reads raw JSON/CAS using the setup account in the exact keyspace.
 
-Đây là yêu cầu của integration test, không phải việc `StepVerifier` tự xử lý.
+This is an integration testing requirement, not something `StepVerifier` handles automatically.
 
-## 7. Cấu trúc fixture và isolation
+## 7. Fixture Structure and Isolation
 
-Một test database dùng chung có thể chứa document từ các test trước. Tránh:
+A shared test database can hold documents from previous tests. Avoid:
 
 ```java
-// Không dùng như cleanup trong shared cluster:
+// Do not use as cleanup in a shared cluster:
 repository.deleteAll();
 ```
 
-Dùng key unique theo test:
+Use unique keys per test:
 
 ```java
 String orderId = "it::orders::" + java.util.UUID.randomUUID();
@@ -261,17 +261,17 @@ OrderDocument candidate =
     new OrderDocument(orderId, "tenant-acme", "NEW");
 ```
 
-Khi cleanup, chỉ remove key đã tạo bởi test tại đúng collection, tốt nhất trong `@AfterEach` hoặc lifecycle fixture. Với test intentionally failing, cleanup phải xảy ra cả khi `StepVerifier` assert thất bại. Một hướng là theo dõi IDs rồi dùng SDK setup account để remove idempotently, không xóa toàn bộ collection.
+During cleanup, remove only keys created by the test in the right collection, ideally in `@AfterEach` or a lifecycle fixture. Even for intentionally failing tests, cleanup must run when `StepVerifier` assertions fail. One pattern is tracking IDs and using the SDK setup account to remove them idempotently without wiping the entire collection.
 
-### Fixture phải có tiền điều kiện
+### Fixtures Must Establish Preconditions
 
-Trước test `findById` nên biết key đã được seed. Trước test lỗi CAS phải có hai **bản độc lập** cùng CAS. Trước test SQL++ cần index ONLINE và user đủ Query privilege. Trước test TTL phải có expiry phù hợp, không dùng dữ liệu production.
+Before testing `findById`, confirm the key was seeded. Before testing CAS conflicts, load two **independent instances** sharing the same CAS. Before testing SQL++, ensure indexes are ONLINE and the user has Query privileges. Before testing TTL, configure short test expiry rather than production data.
 
-Có thể dùng publisher theo chuỗi `save(...).flatMap(...)` để seed và verify trong cùng StepVerifier; nhưng nếu repository.save trả entity đã mutate thì phải cân nhắc tránh chia sẻ object đó với concurrent test khác.
+You can chain `save(...).flatMap(...)` to seed and verify inside a single `StepVerifier`; just be mindful if `repository.save` returns a mutated entity so it isn't shared across concurrent tests.
 
-## 8. StepVerifier API cơ bản cho Mono
+## 8. Basic StepVerifier API for Mono
 
-Ví dụ hoàn toàn độc lập với Couchbase:
+Example completely independent of Couchbase:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -308,16 +308,16 @@ class StepVerifierBasicsTest {
 }
 ```
 
-Từ ba test trên:
+From these three tests:
 
-- `Mono.just(value)`: một `onNext(value)`, rồi `onComplete`.
-- `Mono.empty()`: chỉ `onComplete`, không có null.
-- `Mono.error(e)`: `onError(e)` thay vì success completion.
-- `verifyComplete()` và `verify()` đều subscribe/verify; `expectNext(...)` **không** phải thao tác chạy độc lập.
+- `Mono.just(value)`: emits one `onNext(value)`, then `onComplete`.
+- `Mono.empty()`: emits only `onComplete`, never `null`.
+- `Mono.error(e)`: emits `onError(e)` instead of normal completion.
+- Both `verifyComplete()` and `verify()` subscribe and verify; `expectNext(...)` does **not** run on its own.
 
-### Có timeout cho DB test
+### Add Timeouts to DB Tests
 
-Khi test một thao tác Couchbase thật, dùng timeout hữu hạn:
+When testing real Couchbase operations, apply a finite timeout:
 
 ```java
 StepVerifier.create(publisher)
@@ -326,11 +326,11 @@ StepVerifier.create(publisher)
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-`publisher` là biến `Mono<T>`/`Flux<T>` của test. Reactor Test mặc định không bảo đảm mọi verify có timeout ngắn; cần tránh test treo vô hạn khi network/DB lỗi.
+`publisher` is the test's `Mono<T>`/`Flux<T>`. Reactor Test does not guarantee short default timeouts on every verify call; prevent tests from hanging indefinitely on network/DB outages.
 
-## 9. Test repository.save: entity và tín hiệu terminal
+## 9. Testing repository.save: Entity and Terminal Signals
 
-Đây là **thân integration test** với `ReactiveOrderRepository orders` đã inject và collection đã provision:
+This is an **integration test body** with an injected `ReactiveOrderRepository orders` and provisioned collection:
 
 ```java
 String id = "it::save::" + java.util.UUID.randomUUID();
@@ -344,27 +344,27 @@ StepVerifier.create(orders.save(newOrder))
         assertEquals("NEW", saved.getStatus());
         assertEquals("tenant-acme", saved.getTenantId());
 
-        // Không assert CAS == 1, 2, 3: CAS là opaque token.
+        // Never assert CAS == 1, 2, 3: CAS is an opaque token.
         assertTrue(saved.getVersion() != 0L);
     })
     .expectComplete()
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Cần import JUnit assertions và test context. Trường `version` liên kết CAS khi sử dụng `@Version`; test chính xác mapping theo release được resolve. Với một test đơn thuần, nếu auditing bật mà không có actor, created-by có thể trống — không assert field đó ở đây trừ khi fixture đã cung cấp auditor.
+Include JUnit assertion imports and test context setup. The `version` field maps CAS when `@Version` is present; verify exact mapping for your resolved release. In a plain test with auditing enabled without an actor, `createdBy` may be blank—do not assert that field unless the fixture supplies an auditor.
 
-**Không viết:**
+**Do not write:**
 
 ```java
 Mono<OrderDocument> save = orders.save(newOrder);
-assertNotNull(save); // Không chứng minh document được lưu.
+assertNotNull(save); // Does not prove the document was saved.
 ```
 
-Cũng không dùng `save.subscribe()` rời rạc rồi assert ngay vì subscription là bất đồng bộ và lỗi có thể bị bỏ qua. `StepVerifier` quản lý subscription và terminal signal để test có kết quả.
+Nor should you call bare `save.subscribe()` and assert immediately, because subscription is asynchronous and errors can be missed. `StepVerifier` coordinates subscription and terminal signals so tests produce deterministic results.
 
-## 10. Test repository.findById sau khi ghi
+## 10. Testing repository.findById After Writing
 
-Một cách tránh race là **nối write và read trong cùng publisher**:
+One way to avoid races is **chaining write and read in the same publisher**:
 
 ```java
 String id = "it::roundtrip::" + java.util.UUID.randomUUID();
@@ -385,11 +385,11 @@ StepVerifier.create(roundTrip)
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-`flatMap` chỉ subscribe bước `findById` sau khi save publisher phát result, nên không tạo một read chạy song song trước write như `Mono.zip(save, find)`.
+`flatMap` subscribes to `findById` only after the save publisher emits, avoiding a parallel race where read fires before write like `Mono.zip(save, find)`.
 
-**Quan trọng:** test này chứng minh save/read qua cùng repository, **chưa chứng minh keyspace đúng** nếu repository bị cấu hình nhầm sang collection khác mà cả hai operations đều nhắm cùng nơi sai. Phần SDK oracle sau sẽ xử lý giới hạn này.
+**Important:** this proves save/read work through the same repository, **not that the keyspace is right** if the repository is misconfigured to another collection where both operations hit the same wrong target. The SDK oracle section below addresses this gap.
 
-### Test empty vì key không tồn tại
+### Testing Empty on a Missing Key
 
 ```java
 String missingId =
@@ -401,11 +401,11 @@ StepVerifier.create(orders.findById(missingId))
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Không kỳ vọng `null` từ `Mono<OrderDocument>`. Không biến empty thành lỗi nếu repository API hợp đồng trả empty cho missing key. Ở service có thể dùng `switchIfEmpty(Mono.error(...))` để chuyển missing entity thành lỗi nghiệp vụ.
+Never expect `null` from `Mono<OrderDocument>`. Never turn empty into an error if the repository contract returns empty for missing keys. At the service layer, use `switchIfEmpty(Mono.error(...))` to translate missing entities into domain errors.
 
-## 11. Test service chuyển Mono.empty thành lỗi nghiệp vụ
+## 11. Testing Services Translating Mono.empty to a Domain Error
 
-Service ví dụ:
+Example service:
 
 ```java
 package example.shop.application;
@@ -429,7 +429,7 @@ public final class OrderLookupService {
 }
 ```
 
-Exception domain:
+Domain exception:
 
 ```java
 package example.shop.application;
@@ -457,11 +457,11 @@ StepVerifier.create(
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Đây là test fragment, cần `lookupService` đã inject và import exception/domain classes. `expectErrorMatches` nên kiểm tra **loại lỗi có ý nghĩa**, không chỉ `error != null`, vì timeout/hết quyền/connection failure cũng có thể phát lỗi.
+This is a test fragment needing injected `lookupService` and imported domain/exception classes. `expectErrorMatches` should check a **meaningful error type**, not just `error != null`, since timeouts, missing permissions, or connection failures also emit errors.
 
-## 12. Test Flux từ derived query và SQL++ Index
+## 12. Testing Flux from Derived Queries and SQL++ Indexes
 
-Với `ReactiveOrderRepository.findByStatus("NEW")`, kết quả có thể gồm nhiều document và **không có thứ tự ổn định** nếu SQL++ query không chỉ định ORDER BY. Có thể test qua collectList khi tập kết quả đã được giới hạn bởi fixture tenant:
+For `ReactiveOrderRepository.findByStatus("NEW")`, results can contain multiple documents with **no guaranteed order** if the SQL++ query lacks `ORDER BY`. You can test via `collectList` once results are scoped by fixture tenant:
 
 ```java
 String tenant = "it-tenant-" + java.util.UUID.randomUUID();
@@ -499,26 +499,26 @@ StepVerifier.create(result)
     .verify(java.time.Duration.ofSeconds(20));
 ```
 
-**Yêu cầu fixture:** Query Service và index cho tenant/status phải tồn tại. Query Index có thể lag ngay sau KV writes; `thenMany` đảm bảo thứ tự subscription, **không** đảm bảo index đã bắt kịp. Để test deterministic, cấu hình query scan consistency phù hợp (ví dụ `REQUEST_PLUS` trên đường Template/query được hỗ trợ), hoặc có retry polling theo sự nhất quán của Query Service trong test integration. Không dùng sleep 100 ms tùy tiện.
+**Fixture prerequisites:** Query Service and an index for tenant/status must exist. Query indexes can lag right after KV writes; `thenMany` enforces subscription order, **not** index catch-up. For deterministic tests, configure appropriate scan consistency (such as `REQUEST_PLUS` on supported Template/query paths) or bounded consistency polling in integration tests. Never rely on arbitrary 100 ms sleeps.
 
-### Không assert thứ tự ngẫu nhiên
+### Do Not Assert Incidental Ordering
 
-Sai:
+Wrong:
 
 ```java
-// Sai nếu query không có ORDER BY.
+// Wrong if the query has no ORDER BY.
 StepVerifier.create(orders.findByStatus("NEW"))
     .expectNext(a, b)
     .verifyComplete();
 ```
 
-Đúng hơn: query có ORDER BY được kiểm tra rõ, hoặc kiểm tra tập ID/value theo fixture cô lập. Cũng tránh `collectList()` trên một Flux có thể **vô hạn** hoặc cực lớn; nên giới hạn truy vấn/test data.
+Better: assert an explicitly ordered query with `ORDER BY`, or assert the set of IDs/values on an isolated fixture. Also avoid `collectList()` on a potentially **unbounded** or huge `Flux`; keep queries and test datasets bounded.
 
-## 13. ReactiveCouchbaseTemplate: fluent KV upsert và find
+## 13. ReactiveCouchbaseTemplate: Fluent KV Upsert and Find
 
-Spring Data Couchbase cung cấp `ReactiveCouchbaseTemplate`/`ReactiveCouchbaseOperations` để chỉ định domain type và options theo fluent API.
+Spring Data Couchbase provides `ReactiveCouchbaseTemplate`/`ReactiveCouchbaseOperations` to specify domain types and options via a fluent API.
 
-Ví dụ integration test:
+Integration test example:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -546,13 +546,13 @@ StepVerifier.create(writeThenRead)
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Ở đây `reactiveTemplate` là bean đã inject từ test context. `upsertById(...)` là **upsert**, khác với insert-only semantics; nếu cần kiểm tra duplicate key, dùng `insertById(...)` phù hợp và test lỗi duplicate.
+Here `reactiveTemplate` is injected from the test context. `upsertById(...)` has **upsert** (create-or-replace) semantics, unlike insert-only; to enforce duplicate key checks, use `insertById(...)` and test the duplicate error.
 
-**Đặc biệt:** nếu Template có converter/callback wiring tùy chỉnh, auditing có thể khác repository. Vì vậy cần kiểm thử chính Template đang được inject, không lấy test repository.save làm bằng chứng mọi Template đều đã được cấu hình đúng.
+**Notably:** if a Template has custom converter/callback wiring, auditing behavior can differ from repositories. Test the exact Template bean injected in production rather than treating `repository.save` tests as proof all Templates are configured properly.
 
-## 14. Kiểm tra inScope/inCollection của fluent Template
+## 14. Testing inScope/inCollection on the Fluent Template
 
-Với nhiều scopes/collections, dùng override rõ ràng trong test:
+With multiple scopes/collections, use explicit overrides in tests:
 
 ```java
 Mono<OrderDocument> pipeline =
@@ -570,15 +570,15 @@ Mono<OrderDocument> pipeline =
         );
 ```
 
-Theo fluent API ở các dòng Spring Data Couchbase hiện đại, `inScope(...)` chuyển sang bước có thể chọn `inCollection(...)`. Hãy đối chiếu Javadoc của version thực, không lấy một fluent chain của dòng mới rồi áp vào dependency cũ.
+In modern Spring Data Couchbase fluent APIs, `inScope(...)` transitions to a step exposing `inCollection(...)`. Check the Javadoc for your exact version rather than copying a newer fluent chain onto an older dependency.
 
-**Không được nhầm:** `inScope("commerce")` không tự thay bucket đã gắn vào Template. Nếu ứng dụng có multi-bucket, kiểm tra `CouchbaseClientFactory`/Template được tạo cho đúng bucket và thực hiện raw KV oracle để xác nhận.
+**Common mistake:** `inScope("commerce")` does not switch the bucket bound to the Template. In multi-bucket apps, verify `CouchbaseClientFactory`/Template targets the right bucket and confirm with a raw KV oracle.
 
-Test này nên sử dụng **cùng ID tại collection khác** với status khác nhau làm negative case, tránh chỉ nhìn success của một pipeline bị route nhầm.
+This test should seed the **same ID in a different collection** with a different status as a negative control, avoiding false confidence from a misrouted pipeline succeeding on the wrong collection.
 
-## 15. ReactiveCouchbaseTemplate.findByQuery và consistency
+## 15. ReactiveCouchbaseTemplate.findByQuery and Consistency
 
-Template có fluent query operation dùng SQL++:
+The Template exposes a fluent SQL++ query operation:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -598,7 +598,7 @@ Flux<OrderDocument> queried =
         .all();
 ```
 
-`REQUEST_PLUS` đợi index xử lý tới thời điểm truy vấn để hỗ trợ đọc sau ghi khi phù hợp; nó có thể tăng độ trễ và **không** tự tạo index, không cấp quyền `query_select`, cũng không bảo đảm business ordering nếu thiếu ORDER BY.
+`REQUEST_PLUS` waits for indexes up to query time to support read-after-write where appropriate; it can increase latency and **does not** create indexes, grant `query_select` privileges, or guarantee business ordering without `ORDER BY`.
 
 Test:
 
@@ -614,7 +614,7 @@ StepVerifier.create(queried.collectList())
     .verify(java.time.Duration.ofSeconds(20));
 ```
 
-Đây là **test fragment**. Cần fixture đã seed, index, permissions và class imports đúng version. Có thể bổ sung status vào criteria để giới hạn kết quả:
+This is a **test fragment**, requiring seeded fixtures, indexes, permissions, and version-appropriate imports. You can narrow criteria by adding status:
 
 ```java
 Query query = Query.query(
@@ -623,13 +623,13 @@ Query query = Query.query(
 );
 ```
 
-Một số dự án có custom query/Template config làm SQL++ chọn type discriminator riêng; khi test không thấy entity, kiểm tra `_class`, index, tenant filter và scan consistency trước khi đổi `expectNextCount`.
+Some projects configure custom query/Template rules that emit a distinct SQL++ type discriminator; if a test finds nothing, inspect `_class`, indexes, tenant filters, and scan consistency before changing `expectNextCount`.
 
-## 16. SDK KV oracle: xác nhận dữ liệu thực và keyspace
+## 16. SDK KV Oracle: Verifying Real Data and Keyspaces
 
-Một test như `template.upsertById(...).one(order).flatMap(saved -> template.findById(...).one(id))` có thể pass ngay cả khi **hai operation cùng trỏ nhầm collection**. Vì vậy cần một oracle độc lập: Java SDK đọc raw document ở **bucket.scope.collection** đã định nghĩa trong yêu cầu.
+A test like `template.upsertById(...).one(order).flatMap(saved -> template.findById(...).one(id))` can pass even when **both operations point to the wrong collection**. You need an independent oracle: the Java SDK reading the raw document at the exact required **bucket.scope.collection**.
 
-Ví dụ sau khi StepVerifier xác nhận lưu thành công:
+Example after `StepVerifier` confirms the save succeeded:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -646,26 +646,26 @@ assertEquals("NEW", raw.getString("status"));
 assertEquals("tenant-acme", raw.getString("tenantId"));
 ```
 
-Đây là **mảnh integration test** chạy ngoài event loop, sau khi StepVerifier đã complete; `sdkCluster` là Cluster dùng trong test context, `id` là key đã lưu. Việc gọi SDK blocking trong test thread cho mục đích oracle là khác với việc block một event-loop production.
+This **integration test snippet** runs outside the event loop after `StepVerifier` completes; `sdkCluster` comes from the test context and `id` is the saved key. Calling the blocking SDK on the test thread as an oracle is completely different from blocking a production event loop.
 
-### Kiểm tra @Version từ CAS
+### Checking @Version Against CAS
 
-Nếu entity dùng `@Version long`, sau khi materialize từ Spring Data có thể so sánh `entity.getVersion()` với `sdkResult.cas()` ở **cùng document và cùng keyspace**. Tuy nhiên:
+If the entity uses `@Version long`, after materializing via Spring Data you can compare `entity.getVersion()` with `sdkResult.cas()` for the **same document in the same keyspace**. However:
 
-- CAS là opaque metadata; không assert giá trị tăng dần 1, 2, 3.
-- CAS của document trong collection A không so với B dù ID giống nhau.
-- Không tự thêm field JSON `version` rồi dùng nó thay CAS.
-- Mỗi lần raw SDK mutation có thể làm entity Spring Data đã load trở thành stale.
+- CAS is opaque metadata; never assert increments like 1, 2, 3.
+- Do not compare CAS across collection A and collection B even for identical IDs.
+- Never add a JSON `version` field as a substitute for CAS.
+- Any raw SDK mutation makes previously loaded Spring Data entities stale.
 
-### Tại sao cần kiểm tra type discriminator?
+### Why Check Type Discriminators?
 
-Spring Data Couchbase có thể lưu field type metadata như `_class`, hoặc dùng type alias/custom conversions. Raw SDK write không tự có mapping đó. Test một document mới tạo bằng SDK có thể find qua KV nhưng không thỏa type predicate của SQL++ repository finder. Vì vậy oracle nên kiểm tra cả schema JSON quan trọng và read-back qua Spring Data.
+Spring Data Couchbase may write type metadata such as `_class`, or use type aliases and custom conversions. Raw SDK writes omit that mapping automatically. A document created via raw SDK might be readable by KV yet skipped by a SQL++ repository finder's type predicate. Therefore the oracle should verify both critical JSON fields and Spring Data read-back.
 
-## 17. Test insert-only, duplicate key và kết quả Mono.error
+## 17. Testing Insert-Only, Duplicate Keys, and Mono.error Outcomes
 
-`ReactiveCouchbaseTemplate.upsertById(...)` có semantics create-or-replace. Nếu nghiệp vụ yêu cầu **không ghi đè** document hiện có, kiểm tra `insertById(...)` và duplicate key.
+`ReactiveCouchbaseTemplate.upsertById(...)` uses create-or-replace semantics. When business rules forbid **overwriting** an existing document, test `insertById(...)` and duplicate key errors.
 
-Ví dụ integration test fragment:
+Integration test fragment:
 
 ```java
 String id = "it::unique::" + java.util.UUID.randomUUID();
@@ -698,13 +698,13 @@ StepVerifier.create(
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-`isDocumentAlreadyExists(Throwable)` là **helper của test**, không phải API có sẵn của Reactor/Spring Data. Nên kiểm tra exception/cause chain theo version Spring Data/Couchbase Java SDK đang dùng; đừng viết `error != null` hoặc chỉ tìm substring “already exists”.
+`isDocumentAlreadyExists(Throwable)` is a **test helper**, not a built-in Reactor/Spring Data API. Inspect the exception/cause chain for your Spring Data and Couchbase Java SDK versions; never check only `error != null` or grep for `"already exists"`.
 
-Sau negative insert, dùng SDK oracle xác nhận raw JSON/CAS không bị duplicate attempt ghi đè. Exception translation giữa SDK và Spring Data có thể khiến top-level exception khác lớp SDK nguyên thủy.
+After the negative insert, use the SDK oracle to confirm raw JSON/CAS was not overwritten by the duplicate attempt. Cross-layer exception translation may wrap the underlying SDK class in a different top-level Spring exception.
 
-## 18. Test removeById và Mono<Void>
+## 18. Testing removeById and Mono<Void>
 
-Một `Mono<Void>` thành công **không phát onNext**. Kiểm tra terminal completion bằng `verifyComplete()` hoặc `expectComplete().verify(timeout)`:
+A successful `Mono<Void>` **emits no `onNext`**. Verify terminal completion with `verifyComplete()` or `expectComplete().verify(timeout)`:
 
 ```java
 String id = "it::delete::" + java.util.UUID.randomUUID();
@@ -725,7 +725,7 @@ StepVerifier.create(orders.findById(id))
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Hai StepVerifier khác nhau được subscribe theo thứ tự chương trình; script đầu đã complete trước script thứ hai. Nếu muốn thể hiện một pipeline duy nhất:
+These two `StepVerifier` blocks subscribe sequentially in program order; the first completes before the second starts. To express it as a single pipeline:
 
 ```java
 Mono<Boolean> deleted =
@@ -741,26 +741,26 @@ StepVerifier.create(deleted)
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-**Lưu ý:** một số delete-by-ID APIs hoàn thành cả khi document không tồn tại; đừng mặc định `Mono<Void>` complete chứng minh document **đã tồn tại** trước đó. Nếu cần nghiệp vụ kiểm tra tồn tại, hãy load trước hoặc dùng một delete operation có expected semantics, rồi assert server state sau.
+**Note:** some delete-by-ID APIs succeed even when the document does not exist; never assume `Mono<Void>` completion proves the document **existed** beforehand. If existence is a business precondition, load first or use an expected-semantics delete operation, then assert server state afterward.
 
-Với TTL expiry hoặc xóa trực tiếp SDK/SQL++, Spring callbacks không tự có event domain tương đương; đây là test persistence, không phải audit trail.
+On TTL expiry or direct SDK/SQL++ deletes, Spring domain callbacks do not fire automatically; this tests persistence, not an audit log.
 
-## 19. Phân loại lỗi trong StepVerifier thay vì “bất kỳ lỗi nào cũng pass”
+## 19. Classifying Errors in StepVerifier Instead of “Any Error Passes”
 
-Một lỗi Couchbase có thể xuất hiện trực tiếp từ SDK hoặc được Spring Data translate thành `DataAccessException`. Các tình huống:
+A Couchbase error can surface directly from the SDK or be translated by Spring Data into a `DataAccessException`. Scenarios:
 
-| Trường hợp | Lỗi về mặt ý nghĩa | Assertion cần phân biệt |
+| Case | Semantic Meaning | Assertion to Distinguish |
 | --- | --- | --- |
-| Read key không tồn tại | `Mono.empty()` với repository `findById` phổ biến | `verifyComplete()` mà không `expectNext`. |
-| Insert key trùng | Duplicate-document/write conflict | Error class/cause đúng version; không phải timeout. |
-| Save entity stale CAS | Optimistic locking conflict | `OptimisticLockingFailureException` hoặc cause SDK CAS mismatch theo release. |
-| Thiếu quyền Query | Authorization/permission failure | Không chấp nhận “không có index” thay cho permission. |
-| Thiếu index | Query planning/index failure | Fixture query và user permissions đã xác minh trước. |
-| Bucket/scope/collection sai | Keyspace not found/routing failure | Không mặc định là empty business result. |
-| Service timeout | Network/timeout/ambiguous outcome | Không suy mutation chắc chắn chưa commit. |
-| Converter lỗi | Mapping/serialization failure | Đọc raw JSON và kiểm tra schema/alias. |
+| Read non-existent key | `Mono.empty()` for standard repository `findById` | `verifyComplete()` without `expectNext`. |
+| Duplicate key insert | Duplicate-document / write conflict | Exact error class/cause for version; not timeout. |
+| Save entity with stale CAS | Optimistic locking conflict | `OptimisticLockingFailureException` or SDK CAS mismatch cause per release. |
+| Missing Query privilege | Authorization/permission failure | Never accept “missing index” in place of permission error. |
+| Missing index | Query planning/index failure | Query fixtures and user permissions verified beforehand. |
+| Wrong bucket/scope/collection | Keyspace not found / routing failure | Never treat as an empty business result. |
+| Service timeout | Network/timeout/ambiguous outcome | Never assume mutation definitely did not commit. |
+| Converter failure | Mapping/serialization failure | Read raw JSON and inspect schema/aliases. |
 
-Mẫu assertion:
+Assertion pattern:
 
 ```java
 StepVerifier.create(service.confirm(orderId))
@@ -773,23 +773,23 @@ StepVerifier.create(service.confirm(orderId))
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Hai biến `service` và `orderId` đến từ test fixture; `isOptimisticLockingFailure` là helper nội bộ kiểm tra class/cause chain theo dependency version. Trong Java tests có thể kiểm tra `org.springframework.dao.OptimisticLockingFailureException` nếu repository đó translate thành kiểu này; phải xác minh bằng test thực, không ép mọi phiên bản vào một wrapper.
+`service` and `orderId` come from the test fixture; `isOptimisticLockingFailure` is an internal helper checking the class/cause chain for your dependency version. In Java tests you can check `org.springframework.dao.OptimisticLockingFailureException` when that repository translates to it; verify against real tests rather than hardcoding a wrapper assumption.
 
-**Không làm:**
+**Never write:**
 
 ```java
 StepVerifier.create(publisher)
     .expectError()
-    .verify(); // Quá yếu cho test quyền/CAS.
+    .verify(); // Too weak for permission/CAS tests.
 ```
 
-Test này có thể PASS do bất kỳ lỗi nào, kể cả “Couchbase server chưa start”.
+That test will PASS on any error—even “Couchbase Server isn't running”.
 
-## 20. @Version và optimistic locking: test hai writer độc lập
+## 20. @Version and Optimistic Locking: Testing Two Independent Writers
 
-Một lỗi concurrency nguy hiểm: A và B cùng đọc entity, B save sau A và vô tình overwrite dữ liệu A. Với `@Version`, CAS từ document được dùng để phát hiện stale save theo semantics Spring Data.
+A dangerous concurrency bug: A and B read the same entity, B saves after A, and accidentally overwrites A's changes. With `@Version`, document CAS detects stale saves per Spring Data semantics.
 
-Thiết kế test:
+Test design:
 
 ```mermaid
 sequenceDiagram
@@ -799,7 +799,7 @@ sequenceDiagram
 
     T->>R: findById(id) -> A
     T->>R: findById(id) -> B
-    R->>C: GET lần 1 & lần 2 (CAS=X)
+    R->>C: GET #1 & #2 (CAS=X)
     T->>R: save(A, status=CONFIRMED, CAS=X)
     R->>C: Conditional mutation
     C-->>R: Success, CAS=Y
@@ -809,7 +809,7 @@ sequenceDiagram
     R-->>T: onError(...)
 ```
 
-Dùng **hai bản entity độc lập** từ hai lượt đọc:
+Use **two independent entity instances** from two reads:
 
 ```java
 Mono<OrderDocument> staleWriteScenario =
@@ -834,15 +834,15 @@ StepVerifier.create(staleWriteScenario)
     .verify(java.time.Duration.ofSeconds(15));
 ```
 
-Đây là **một method test minh họa**, cần `id` đã seed, repository, matcher phù hợp và JUnit imports. Muốn rõ ràng hơn, bước đầu của test có thể đọc hai snapshot tuần tự rồi kiểm tra CAS bằng SDK oracle; không dùng cùng object reference cho A/B. Cần xác nhận final state là `CONFIRMED` và không bị stale B overwrite.
+This is an **illustrative test method**, needing a seeded `id`, repository, matching predicate, and JUnit imports. For greater clarity, you can read two snapshots sequentially first and verify CAS via the SDK oracle; never share the same object reference for A and B. Also confirm final server state stays `CONFIRMED` and was not overwritten by stale B.
 
-### Tránh lỗi do JSON writer khác
+### Avoid Bypasses by Other JSON Writers
 
-Nếu một SDK direct writer gọi `collection.upsert(id, json)` không kèm CAS, điều đó có thể phá optimistic locking convention của application, dù Spring Data entity có `@Version`. Test kết hợp SDK writer và repository stale save sẽ phát hiện hậu quả.
+If a direct SDK writer calls `collection.upsert(id, json)` without CAS, it can bypass the application's optimistic locking convention even though the Spring Data entity declares `@Version`. Combining an SDK writer with a stale repository save exposes that risk.
 
-## 21. Reactive auditing với StepVerifier và Reactor Context
+## 21. Reactive Auditing with StepVerifier and Reactor Context
 
-Bật reactive auditing:
+Enable reactive auditing:
 
 ```java
 package example.shop.config;
@@ -860,7 +860,7 @@ public class ReactiveAuditConfig {
 }
 ```
 
-Nguồn actor:
+Actor source:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -884,7 +884,7 @@ ReactiveAuditorAware<String> securityReactiveAuditor() {
 }
 ```
 
-DateTimeProvider có thể dùng `Clock.systemUTC()`:
+`DateTimeProvider` can use `Clock.systemUTC()`:
 
 ```java
 @Bean("auditClockProvider")
@@ -895,9 +895,9 @@ org.springframework.data.auditing.DateTimeProvider auditClockProvider() {
 }
 ```
 
-Đây là các **mảnh method cấu hình**, cần đặt trong `@Configuration` được Spring scan; Spring Security phải thực sự tạo authenticated principal ở entrypoint. Không biến `AuditorAware` thành cơ chế authentication/authorization.
+These are **configuration method snippets** to place inside a Spring-scanned `@Configuration`; Spring Security must create an authenticated principal at entrypoints. Never turn `AuditorAware` into an authentication/authorization mechanism.
 
-### StepVerifier gắn principal vào subscriber
+### StepVerifier Attaching a Principal to the Subscriber
 
 ```java
 import java.util.List;
@@ -927,9 +927,9 @@ StepVerifier.create(saved)
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Ctor 3 tham số của `UsernamePasswordAuthenticationToken` có thể tạo authenticated token cho test. Đoạn test kiểm tra auditor; **không chứng minh HTTP security filters và tenant authorization**. Những thứ đó cần security test riêng ở API layer.
+The 3-argument `UsernamePasswordAuthenticationToken` constructor creates an authenticated token for tests. This verifies the auditor, **not HTTP security filters or tenant authorization**—those need dedicated API-layer security tests.
 
-### Test hai principals đồng thời
+### Testing Two Principals Concurrently
 
 ```java
 Mono<OrderDocument> left =
@@ -957,11 +957,11 @@ StepVerifier.create(Mono.zip(left, right))
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-Cần tạo hai ID và two authenticated tokens độc lập. Nếu auditor dựa vào singleton mutable `currentUser`, test concurrent có thể phát hiện identity bị trộn. Không suy từ thread của `publishOn` rằng Reactor context có cùng đặc tính với ThreadLocal.
+Generate two independent IDs and two independent authenticated tokens. If an auditor relies on a mutable singleton `currentUser`, concurrent tests reveal mixed-up identities. Never infer from `publishOn` threads that Reactor Context shares `ThreadLocal` behavior.
 
-## 22. StepVerifierOptions, scenarioName, as và timeout
+## 22. StepVerifierOptions, scenarioName, as, and Timeouts
 
-Test integration có nhiều bước sẽ khó debug nếu chỉ báo “expected onNext”. Có thể đặt tên scenario:
+Multi-step integration tests are hard to debug if they report only “expected onNext”. Name the scenario:
 
 ```java
 StepVerifierOptions options = StepVerifierOptions.create()
@@ -978,23 +978,23 @@ StepVerifier.create(orders.findById(id), options)
     .verify(java.time.Duration.ofSeconds(10));
 ```
 
-`as(String)` dùng đặt nhãn cho expectation trước nó; không làm thay đổi publisher hay DB. Tên scenario giúp định vị failure, nhưng assertion ném bên trong `assertNext` không phải lúc nào cũng được StepVerifier gắn nhãn vào thông điệp JUnit; nên viết assertion message có ý nghĩa.
+`as(String)` labels the preceding expectation without altering the publisher or DB. Scenario names locate failures quickly, though assertions thrown inside `assertNext` are not always wrapped with the `as` label in JUnit output—write clear assertion messages too.
 
-### Timeout cho test suite
+### Test Suite Timeouts
 
-`StepVerifier.verify()` có thể **không có giới hạn thời gian mặc định**, tùy cấu hình. Sử dụng:
+`StepVerifier.verify()` may have **no default time limit**, depending on configuration. Use:
 
-- `verify(Duration.ofSeconds(...))` ở mỗi integration test.
-- Hoặc `StepVerifier.setDefaultTimeout(...)` ở setup suite (cẩn thận tác động toàn cục cho các test chạy song song).
-- Kết hợp timeout SDK/QueryOptions phù hợp và test runner deadline.
+- `verify(Duration.ofSeconds(...))` on every integration test.
+- Or `StepVerifier.setDefaultTimeout(...)` in suite setup (mindful of global impact on parallel tests).
+- Combine with appropriate SDK/`QueryOptions` timeouts and test runner deadlines.
 
-Nếu test treo vì Couchbase không chạy, đừng tăng timeout vô hạn; kiểm tra readiness, connection configuration và log.
+If a test hangs because Couchbase isn't running, never raise timeouts blindly; inspect readiness, connection settings, and logs.
 
-## 23. withVirtualTime: đúng cho operator thời gian
+## 23. withVirtualTime: Right for Time Operators
 
-Reactor có `StepVerifier.withVirtualTime(Supplier<Publisher<T>>)` để kiểm tra một pipeline có `delay`/`interval`/`timeout` sử dụng Reactor scheduler mà không phải chờ thời gian thực.
+Reactor provides `StepVerifier.withVirtualTime(Supplier<Publisher<T>>)` to test pipelines using `delay`/`interval`/`timeout` on Reactor schedulers without waiting in wall-clock time.
 
-Ví dụ unit test:
+Unit test example:
 
 ```java
 import java.time.Duration;
@@ -1010,11 +1010,11 @@ StepVerifier.withVirtualTime(
     .verifyComplete();
 ```
 
-Phải tạo publisher **bên trong Supplier**, vì virtual scheduler cần được cài đặt trước khi các time-based operators được tạo.
+Construct the publisher **inside the `Supplier`**, because the virtual scheduler must be installed before time-based operators are created.
 
-### Test retry backoff với virtual time
+### Testing Retry Backoff with Virtual Time
 
-Giả sử một service wrapper có retry backoff trên một nguồn giả lập:
+Suppose a service wrapper retries with backoff over a synthetic source:
 
 ```java
 import java.time.Duration;
@@ -1048,15 +1048,15 @@ StepVerifier.withVirtualTime(() ->
 assertEquals(3, attempts.get());
 ```
 
-Đây là test unit Reactor retry: nó **không** mở Couchbase connection và không chứng minh SDK transaction retry, server timeout hay CAS recovery. Loại `Retry.fixedDelay` ở đây cần import và Reactor version phù hợp; khi test random jitter/backoff phải kiểm soát scheduler hoặc xem mức dao động.
+This is a Reactor retry unit test: it **does not** open a Couchbase connection and does not prove SDK transaction retries, server timeouts, or CAS recovery. `Retry.fixedDelay` requires appropriate Reactor imports/versions; when testing random jitter/backoff, control the scheduler or bound variance.
 
-### Vấn đề với timeout
+### Watch Out for Timeouts
 
-Nếu code dùng `timeout(Duration)` (Reactor operator), virtual time có thể đẩy clock vượt ngưỡng nhanh. Nếu nó dùng **SDK network timeout** do Couchbase SDK quản lý, virtual time của Reactor không chắc điều khiển được timeout bên trong SDK. Phải test network timeout thật bằng fault injection/integration environment.
+If code uses Reactor's `timeout(Duration)` operator, virtual time advances that clock cleanly. If it relies on **SDK network timeouts** managed inside the Couchbase SDK, Reactor virtual time may not control internal SDK timers. Test real network timeouts via fault-injection/integration environments.
 
-## 24. Không dùng virtual time để giả lập Couchbase TTL hoặc commit time
+## 24. Do Not Use Virtual Time to Simulate Couchbase TTL or Commit Time
 
-Sai lầm:
+Mistake:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -1068,28 +1068,28 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Ví dụ này thậm chí có kỳ vọng sai nếu document tồn tại: sẽ phát `onNext` sau delay; không thể `verifyComplete()` mà không expectNext. Và dù advance Reactor scheduler hai giờ, **đồng hồ Couchbase Server không tự nhảy hai giờ** để TTL hết hạn.
+This snippet even has the wrong expectation if the document exists: it emits `onNext` after the delay and cannot `verifyComplete()` without expecting `onNext`. Moreover, advancing Reactor's scheduler by two hours **does not jump Couchbase Server's clock by two hours** to expire TTL.
 
-Đúng hướng:
+Right separation:
 
-- **Operator time** (delay, interval, retryWhen backoff): virtual time với test Publisher không gọi network.
-- **Couchbase TTL**: integration test với expiry ngắn do Server quản lý, kiểm tra server state bằng retry polling có hạn, không kỳ vọng xóa vật lý tức thì tại đúng millisecond.
-- **Business clock**: inject Java `Clock.fixed(...)` nếu muốn test createdAt/modifiedAt.
-- **Transaction commit**: test bằng transaction API và database oracle; không thể thay server commit bằng `thenAwait(...)`.
+- **Operator time** (`delay`, `interval`, `retryWhen` backoff): virtual time on non-network test publishers.
+- **Couchbase TTL**: integration tests with short Server-managed expiry, checking state with bounded retry polling—never expecting exact-millisecond physical deletion.
+- **Business clocks**: inject Java `Clock.fixed(...)` to test `createdAt`/`modifiedAt`.
+- **Transaction commits**: test with transaction APIs and database oracles; `thenAwait(...)` cannot simulate server commits.
 
-### Các loại thời gian không đồng nghĩa
+### Clocks That Are Not Interchangeable
 
-| Đồng hồ | Tác động của virtual time |
+| Clock | Effect of Virtual Time |
 | --- | --- |
-| Reactor scheduler time | Có thể điều khiển khi operators dùng scheduler tương ứng. |
-| Java `Clock` của ứng dụng | Không tự bị thay đổi; dùng dependency injection riêng. |
-| Couchbase Server TTL/expiry time | Không thay đổi. |
-| Couchbase SDK network timeout | Không mặc định bị điều khiển. |
-| Cluster transaction commit/unstaging | Không bị ảo hóa bởi StepVerifier. |
+| Reactor scheduler time | Controlled when operators use the matching scheduler. |
+| Application Java `Clock` | Unchanged automatically; inject separately. |
+| Couchbase Server TTL/expiry time | Unchanged. |
+| Couchbase SDK network timeouts | Not controlled by default. |
+| Cluster transaction commit/unstaging | Not virtualized by `StepVerifier`. |
 
-## 25. request(n), backpressure và thenCancel
+## 25. request(n), Backpressure, and thenCancel
 
-Với `Flux<T>`, có thể kiểm tra luồng phản ứng trước demand:
+With `Flux<T>`, you can test reactive behavior under explicit demand:
 
 ```java
 StepVerifier.create(
@@ -1105,22 +1105,22 @@ StepVerifier.create(
     .verify(java.time.Duration.ofSeconds(5));
 ```
 
-`StepVerifier.create(publisher, 0)` bắt đầu với request = 0 và dùng `thenRequest(n)` cho demand. Test trên xác minh được cách **Flux operator** tôn trọng downstream demand.
+`StepVerifier.create(publisher, 0)` starts with zero demand and issues demand via `thenRequest(n)`. This verifies how a **`Flux` operator** respects downstream demand.
 
-Nhưng với `ReactiveCouchbaseRepository.findAll()` hoặc SQL++ query:
+However, with `ReactiveCouchbaseRepository.findAll()` or SQL++ queries:
 
-- Có thể có prefetch/buffering từ Spring Data/SDK.
-- `thenCancel()` không chứng minh server không còn thực thi query.
-- `take(1)` hoặc cancellation không đảm bảo không có network bytes hoặc work đã được thực hiện trước.
-- Với writes, cancellation **không tự rollback** lệnh KV đã gửi.
+- Spring Data/SDK may perform prefetching/buffering.
+- `thenCancel()` does not prove the server stopped executing the query.
+- `take(1)` or cancellation does not guarantee zero network bytes or server work happened beforehand.
+- For writes, cancellation **never rolls back** a KV command already dispatched.
 
-Nếu yêu cầu performance/backpressure chặt chẽ, nên có benchmark/metrics và test integration đo resource behavior; StepVerifier chỉ xác minh contract tín hiệu publisher ở subscriber boundary.
+Where strict performance/backpressure matters, measure resource behavior via benchmarks/metrics and integration tests; `StepVerifier` verifies publisher signal contracts at the subscriber boundary.
 
-## 26. TestPublisher và PublisherProbe cho unit test service
+## 26. TestPublisher and PublisherProbe for Service Unit Tests
 
-Khi test **business service có repository được mock**, có thể dùng `reactor-test` để điều khiển các nhánh nguồn; không cần Couchbase thật. Đây là loại test bổ sung, **không thay thế integration tests**.
+When testing a **business service with mocked repositories**, `reactor-test` lets you drive upstream signals without real Couchbase. This is supplementary and **never replaces integration tests**.
 
-### TestPublisher tạo signal thủ công
+### TestPublisher Emits Signals Manually
 
 ```java
 import reactor.test.publisher.TestPublisher;
@@ -1137,11 +1137,11 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Tùy version Reactor, test cần bảo đảm source đã có subscriber trước khi phát next; StepVerifier `then(...)` thực hiện sau subscription. `TestPublisher.createNonCompliant(...)` có thể cố ý vi phạm Reactive Streams nhằm kiểm thử operator biên, nhưng không dùng nó để mô phỏng Couchbase SDK nếu nhu cầu chỉ là lỗi nghiệp vụ.
+Depending on Reactor version, ensure the source is subscribed before emitting `next`; `StepVerifier`'s `then(...)` runs post-subscription. `TestPublisher.createNonCompliant(...)` can intentionally violate Reactive Streams to test edge-case operators, but never use it to mimic Couchbase SDK failures when testing ordinary business errors.
 
-### PublisherProbe kiểm tra nhánh fallback
+### PublisherProbe Checks Fallback Branches
 
-Một service dùng `switchIfEmpty`:
+A service using `switchIfEmpty`:
 
 ```java
 public Mono<String> getOrFallback(
@@ -1152,7 +1152,7 @@ public Mono<String> getOrFallback(
 }
 ```
 
-Test nhánh fallback:
+Testing the fallback branch:
 
 ```java
 import reactor.test.publisher.PublisherProbe;
@@ -1171,11 +1171,11 @@ fallback.assertWasRequested();
 fallback.assertWasNotCancelled();
 ```
 
-`PublisherProbe` chứng minh nhánh publisher được sử dụng, hữu ích khi test service dùng cache → repository fallback, hoặc command → alternate path. Nó không chứng minh một fallback “repository” thật đã gọi Couchbase nếu đó chỉ là mock Mono.
+`PublisherProbe` proves which publisher branch was subscribed, useful for cache → repository fallbacks or command → alternate paths. It does not prove a real “repository” fallback called Couchbase if it was just a mocked `Mono`.
 
-## 27. Kiểm tra Reactor Context không đồng nghĩa kiểm tra ThreadLocal
+## 27. Testing Reactor Context Is Not Testing ThreadLocal
 
-Một service sử dụng Reactor Context để truyền trace ID hoặc principal:
+A service using Reactor Context to propagate a trace ID or principal:
 
 ```java
 Mono<String> actor =
@@ -1192,20 +1192,20 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-`Mono.deferContextual(...)` lấy dữ liệu tại subscription theo context downstream. Với Spring Security nên dùng `ReactiveSecurityContextHolder`, không tự coi key `actorId` do user input đặt là identity đã xác thực.
+`Mono.deferContextual(...)` reads downstream context at subscription time. With Spring Security, use `ReactiveSecurityContextHolder` rather than trusting a user-supplied `actorId` key as an authenticated identity.
 
-Đừng làm:
+Never do this:
 
 ```java
-// Không an toàn cho nhiều concurrent subscribers:
+// Unsafe for multiple concurrent subscribers:
 private static String currentActor;
 ```
 
-Một singleton mutable actor có thể khiến test đồng thời ghi sai metadata; ThreadLocal cũng không có cùng propagation semantics với Reactor Context khi scheduler thay đổi.
+A mutable singleton actor causes concurrent tests to stamp wrong metadata; `ThreadLocal` also lacks Reactor Context's propagation semantics across scheduler switches.
 
-## 28. Retry và idempotency: StepVerifier không làm mutation exactly once
+## 28. Retries and Idempotency: StepVerifier Does Not Make Mutations Exactly-Once
 
-Mẫu retry:
+Retry pattern:
 
 ```java
 Mono<OrderDocument> command =
@@ -1223,70 +1223,70 @@ Mono<OrderDocument> command =
     );
 ```
 
-Đây là một **method service fragment**, cần `requireCanConfirm` và matcher error đúng version. `Mono.defer(...)` giúp **mỗi retry load lại** current document/CAS. Chỉ retry lỗi mà domain cho phép; sau khi reload, business state có thể đã được xác nhận bởi command khác — khi đó cần policy duplicate/invalid transition rõ ràng.
+This is a **service method fragment** needing `requireCanConfirm` and a version-appropriate error matcher. `Mono.defer(...)` ensures **each retry reloads** the latest document/CAS. Retry only domain-permitted errors; after reloading, another command may already have confirmed the order—requiring explicit duplicate/invalid-transition handling.
 
-Không đưa payment/email/broker message vào phần được retry. Publisher có thể resubscribe; một timeout có thể là ambiguous outcome dù server đã commit. Nếu cần giao event bền vững, cân nhắc transactional outbox và command ID idempotent.
+Never place payment charges, emails, or broker messages inside the retried section. Publishers can resubscribe, and a timeout can be an ambiguous outcome after the server committed. For reliable event delivery, use a transactional outbox and idempotent command IDs.
 
-### Test retry ở hai mức
+### Test Retries at Two Levels
 
-- Unit: dùng `TestPublisher` hoặc `Mono.defer` với counter và `withVirtualTime` cho backoff.
-- Integration: tạo CAS conflict thật, assert raw server state và eventual result; không dùng virtual time để giả xung đột KV.
+- Unit: use `TestPublisher` or `Mono.defer` with a counter and `withVirtualTime` for backoff.
+- Integration: trigger real CAS conflicts, assert raw server state and eventual result; never use virtual time to fake KV contention.
 
-**Không chỉ assert `expectNextCount(1)`** rồi cho rằng command đã chạy đúng một lần. Nó chỉ nói về số `onNext` tới subscriber, không phải số attempts gửi tới server.
+**Never assert `expectNextCount(1)` alone** and conclude the command executed once against the database. That counts `onNext` emissions to the subscriber, not attempts sent to the server.
 
-## 29. TTL/expiry: kiểm thử với StepVerifier nhưng oracle là server
+## 29. TTL/Expiry: Test with StepVerifier Using the Server as Oracle
 
-Giả sử một document có TTL vài giây theo policy test và được lưu qua một Template/entity operation hỗ trợ expiry. Kiểm thử:
+Suppose a document has a short test-policy TTL and is saved through an expiry-supporting Template/entity operation. Test steps:
 
-1. Gieo document với ID test unique và expiry tường minh theo SDK/Template API version.
-2. `StepVerifier` cho lệnh write trả success.
-3. SDK KV GET xác nhận document tồn tại ngay sau write.
-4. Theo deadline hữu hạn, dùng polling/retry để chờ document được server xem là expired.
-5. Assert `findById` eventually trả `Mono.empty()` (hoặc SDK NotFound) tại keyspace đúng.
-6. Cleanup fixture nếu còn; không dùng production collection.
+1. Seed the document with a unique test ID and explicit expiry per your SDK/Template API version.
+2. Verify via `StepVerifier` that the write succeeded.
+3. Verify immediately via SDK KV GET that the document exists.
+4. Under a finite deadline, poll/retry until the server considers the document expired.
+5. Assert `findById` eventually returns `Mono.empty()` (or SDK NotFound) in the right keyspace.
+6. Clean up remaining fixtures if needed; never use a production collection.
 
-Không dùng `Thread.sleep(5000)` không kiểm soát rồi assert ngay; clock server, scheduling và việc physical cleanup không hứa chính xác từng millisecond. Một polling utility trong integration test cần timeout cao hơn TTL dự kiến và phân loại server timeout vs expired.
+Never run an uncontrolled `Thread.sleep(5000)` and assert once; server clocks, scheduling, and physical cleanup make no millisecond guarantees. Polling helpers in integration tests need timeouts generously longer than expected TTL and must distinguish server timeouts from expiration.
 
-**Kiểm tra preserveExpiry:** thao tác replace/upsert/mutateIn có options khác nhau, nên test riêng khi business yêu cầu giữ TTL. Không suy `lastModifiedAt` là server expiry time.
+**Verify `preserveExpiry`:** `replace`/`upsert`/`mutateIn` carry different options, so test updates explicitly when business rules require keeping original TTL. Never mistake `lastModifiedAt` for server expiry time.
 
-## 30. Transaction reactive: StepVerifier phải quan sát commit, không chỉ onNext
+## 30. Reactive Transactions: StepVerifier Must Observe Commit, Not Just onNext
 
-Khi một workflow ghi **order** và **outbox event** trong cùng transaction Couchbase, cần phân biệt:
+When a workflow writes an **order** and an **outbox event** in one Couchbase transaction, distinguish:
 
-- Publisher phát entity.
-- Transaction đã đạt commit point.
-- Document đã unstaging và non-transactional readers nhìn thấy.
-- Event đã được broker/consumer xử lý.
+- The publisher emitting an entity.
+- The transaction reaching its commit point.
+- Documents finishing unstaging so non-transactional readers see them.
+- The broker/consumer processing the event.
 
-Một `StepVerifier.create(transactionalService.confirm(...)).expectNext(...).verifyComplete()` chỉ chứng minh **hợp đồng publisher của method**. Nếu method thực sự trả kết quả sau commit theo transaction API, nó là một kiểm tra hữu ích; nhưng **vẫn cần SDK oracle** để xác minh dữ liệu order và outbox cùng tồn tại.
+A `StepVerifier.create(transactionalService.confirm(...)).expectNext(...).verifyComplete()` proves only the **method's publisher contract**. If the method legitimately emits after commit per the transaction API, it is a useful check, yet **you still need an SDK oracle** verifying both order and outbox coexist.
 
-### Ma trận transaction
+### Transaction Matrix
 
-| Kịch bản | Test Spring/Reactor | Oracle Couchbase |
+| Scenario | Spring/Reactor Test | Couchbase Oracle |
 | --- | --- | --- |
-| Commit success | Publisher complete theo contract service | Order và outbox có trạng thái mong đợi. |
-| Lỗi trước commit | Publisher error có phân loại đúng | Không có partial mutation. |
-| CAS conflict/transaction retry | Có thể retry theo policy, không publish side effect trước commit | Invariants không bị phá. |
-| Transaction commit ambiguous | Không đánh đồng lỗi với rollback chắc chắn | Reconcile theo commandId/outboxId ổn định. |
-| Unstaging chưa hoàn tất | Không suy mọi KV reader đã thấy tức thời | Poll/read phù hợp protocol và timeout. |
-| Reactive publisher không subscribe | Không có bằng chứng transaction đã chạy | Kiểm tra riêng bằng oracle nếu cần. |
+| Commit success | Publisher completes per service contract | Both order and outbox reflect committed state. |
+| Pre-commit failure | Publisher emits properly classified error | Zero partial mutations exist. |
+| CAS conflict / tx retry | May retry per policy without pre-commit side effects | Invariants stay intact. |
+| Ambiguous tx commit | Never equate error with guaranteed rollback | Reconcile via stable `commandId`/`outboxId`. |
+| Unstaging pending | Never assume all KV readers see changes instantly | Poll/read per protocol and timeout. |
+| Unsubscribed reactive publisher | Zero proof the transaction ran | Verify separately with an oracle if needed. |
 
-### Không dùng doOnNext để gửi message “sau commit”
+### Never Use doOnNext to Send Messages “After Commit”
 
 ```java
 Mono<OrderDocument> pipeline =
     transactionalService.confirm(orderId)
         .doOnNext(saved -> {
-            // Tránh gửi broker/payment ở đây nếu
-            // cần bảo đảm atomicity và durability.
+            // Avoid sending broker/payment requests here if
+            // atomicity and durability are required.
         });
 ```
 
-`doOnNext` chạy khi operator nhận `onNext`, không tự được nâng thành transaction post-commit hook. Nếu publisher bị resubscribe, operator có thể chạy lại. Khi cần event bền vững, ghi outbox trong **cùng transaction** và dispatch bằng worker có idempotency.
+`doOnNext` runs when an operator receives `onNext`, and is not promoted into a transaction post-commit hook. If the publisher is resubscribed, it can run again. For durable events, write an outbox inside the **same transaction** and dispatch via an idempotent worker.
 
-## 31. Kiểm thử cancel() có thể không rollback một lệnh ghi
+## 31. Testing cancel() May Not Roll Back a Write
 
-Một test dạng:
+A test like:
 
 ```java
 StepVerifier.create(
@@ -1300,22 +1300,22 @@ StepVerifier.create(
     .verify(java.time.Duration.ofSeconds(5));
 ```
 
-xác nhận subscriber cancel sau subscription, **không chứng minh document chưa được ghi**. Một operation có thể bắt đầu trước cancellation, hoặc SDK đã gửi request. Ngược lại, nếu cancel trước khi có demand, việc không mutate có thể chỉ là chi tiết implementation đang dùng.
+verifies the subscriber canceled after subscribing, **not that the document wasn't written**. An operation may start before cancellation, or the SDK may already have dispatched the request. Conversely, if canceling before demand avoids a write, that can merely be an implementation detail.
 
-Không dùng test cancellation như test rollback giao dịch. Với command cần xác nhận kết quả, hãy dùng idempotency key, kiểm tra server state và transaction semantics.
+Never use cancellation tests as database transaction rollback tests. For commands needing guaranteed outcome verification, use idempotency keys, inspect server state, and rely on transaction semantics.
 
-### Test cancel ở đâu hữu ích?
+### Where Are Cancel Tests Useful?
 
-- Một `Flux` query dài có thể dừng phát phần tử downstream khi subscriber cancel.
-- Service chuyển đổi `Flux` cần cleanup resources.
-- Operator `take(n)` cần không tạo nhiều side effects không mong muốn.
-- PublisherProbe có thể xác nhận source đã bị cancel.
+- A long-running query `Flux` stops emitting downstream items when the subscriber cancels.
+- Services transforming a `Flux` release local resources cleanly.
+- `take(n)` operators avoid triggering unwanted downstream side effects.
+- `PublisherProbe` confirms an upstream source was canceled.
 
-Nhưng không suy ra số network requests/CPU work server từ `StepVerifier.thenCancel()` mà không có metrics/trace.
+However, never infer server network/CPU work stopped immediately from `StepVerifier.thenCancel()` without metrics/tracing.
 
-## 32. Dùng verifyThenAssertThat và dropped/discarded signals
+## 32. Using verifyThenAssertThat and Dropped/Discarded Signals
 
-Reactor Test hỗ trợ một số assertion sau khi verification:
+Reactor Test supports post-verification assertions:
 
 ```java
 StepVerifier.create(
@@ -1327,128 +1327,128 @@ StepVerifier.create(
     .verifyThenAssertThat();
 ```
 
-Phương thức `verifyThenAssertThat()` giúp lấy `StepVerifier.Assertions` cho những kiểm tra hậu điều kiện như discarded/dropped elements theo khả năng operator và hooks. **Không mặc định mọi `take(1)` luôn tạo một discarded element**: điều này phụ thuộc upstream fusion/prefetch/timing. Nếu cần assertion deterministic, test operator với publisher kiểm soát được.
+`verifyThenAssertThat()` returns `StepVerifier.Assertions` for post-checks like discarded or dropped elements depending on operator support and hooks. **Do not assume every `take(1)` always emits a discarded element**: that depends on upstream fusion, prefetch, and timing. When deterministic operator assertions are needed, test against controlled publishers.
 
-Trong integration tests Couchbase, thứ hữu ích hơn là **SDK oracle, error classification và no-unexpected-mutation**. Không biến dropped/discarded signal thành một thước đo chính xác số query server đã chạy.
+In Couchbase integration tests, **SDK oracles, error classification, and no-unexpected-mutation checks** are far more valuable. Never treat dropped/discarded signals as an exact count of server queries executed.
 
-## 33. Những anti-pattern dễ tạo test false positive
+## 33. Anti-Patterns That Create False Positives
 
-| Anti-pattern | Vì sao sai | Thay thế |
+| Anti-Pattern | Why It Is Wrong | Alternative |
 | --- | --- | --- |
-| `assertNotNull(repo.save(order))` | Chỉ kiểm tra publisher object, chưa subscribe. | `StepVerifier...verifyComplete()` và raw KV oracle. |
-| `repo.save(order).subscribe(); assert...` | Không đợi completion, error có thể bị bỏ qua. | StepVerifier quản lý subscription/termination. |
-| `expectError()` cho test CAS/RBAC | Bất kỳ lỗi nào cũng PASS. | `expectErrorMatches`/`expectErrorSatisfies` có phân loại. |
-| `expectNext(a,b)` cho SQL++ không ORDER BY | Thứ tự không được bảo đảm. | Assert set IDs hoặc thêm sort/query order. |
-| `expectNextCount(1)` là “exactly once DB write” | Count là số onNext, không phải số attempts. | CommandId + server oracle + logs/test retry. |
-| `withVirtualTime(repo.findById(id))` | Publisher tạo trước scheduler, DB I/O không được ảo hóa. | Virtual time cho pure Reactor time logic; integration thật cho Couchbase. |
-| `Mono.zip(save, findById)` để read-after-write | Hai nhánh có thể subscribe đồng thời. | `save.flatMap(saved -> findById(...))`. |
-| `Thread.sleep(500)` chờ index | Tùy CI/server load, dễ flaky. | `REQUEST_PLUS` hoặc polling có deadline theo semantics. |
-| Test repository.save/find cùng Template sai | Cùng sai route vẫn PASS. | SDK đọc đúng bucket.scope.collection. |
-| Dùng admin credential cho mọi test | Che lỗi RBAC và Query roles. | App limited account + setup admin riêng. |
-| Dùng static mutable actor | Trộn principal khi concurrent subscribers. | Reactor Context/ReactiveSecurityContextHolder. |
-| Test `Mono<Void>` bằng `expectNext(null)` | Reactor cấm null onNext. | `verifyComplete()` không có expectNext. |
-| `verifyComplete()` không timeout ở integration | Test có thể treo. | `expectComplete().verify(Duration)`. |
-| Retry mọi lỗi | Có thể retry permission/validation, duplicate side effect. | Filter lỗi transient/CAS, backoff, idempotency. |
-| Clean up bằng `deleteAll()` | Có thể xóa dữ liệu test khác hoặc production. | Test key prefix + cleanup từng key. |
-| Mock repository rồi kết luận auditing/Index đúng | Mock không chạy converter, SDK hay Query. | Testcontainers/Couchbase integration. |
+| `assertNotNull(repo.save(order))` | Only checks a publisher object was returned, never subscribed. | `StepVerifier...verifyComplete()` plus raw KV oracle. |
+| `repo.save(order).subscribe(); assert...` | Does not await completion; errors can go unnoticed. | `StepVerifier` manages subscription/termination. |
+| `expectError()` for CAS/RBAC tests | Any error passes. | `expectErrorMatches`/`expectErrorSatisfies` with classification. |
+| `expectNext(a,b)` on SQL++ without `ORDER BY` | Ordering is unguaranteed. | Assert ID sets or add explicit sort/order. |
+| `expectNextCount(1)` as “exactly once DB write” | Counts `onNext`, not server attempts. | `CommandId` + server oracle + retry logs/tests. |
+| `withVirtualTime(repo.findById(id))` | Publisher created before scheduler; DB I/O isn't virtualized. | Virtual time for pure Reactor time logic; real integration for Couchbase. |
+| `Mono.zip(save, findById)` for read-after-write | Both branches subscribe concurrently. | `save.flatMap(saved -> findById(...))`. |
+| `Thread.sleep(500)` waiting for index | Flaky across CI/server loads. | `REQUEST_PLUS` or deadline polling per semantics. |
+| Testing `repository.save`/`find` on same wrong Template | Both hit the same wrong route and pass. | SDK reads the exact `bucket.scope.collection`. |
+| Running all tests with admin credentials | Masks RBAC and Query-role bugs. | Limited app account + separate setup admin. |
+| Using static mutable actor | Mixes principals across concurrent subscribers. | Reactor Context / `ReactiveSecurityContextHolder`. |
+| Testing `Mono<Void>` with `expectNext(null)` | Reactor forbids null `onNext` values. | `verifyComplete()` with no `expectNext`. |
+| `verifyComplete()` without timeout in integration | Tests can hang indefinitely. | `expectComplete().verify(Duration)`. |
+| Retrying every error | Retries permission/validation errors and duplicates side effects. | Filter transient/CAS errors, add backoff and idempotency. |
+| Cleaning up with `deleteAll()` | Can wipe other tests' or production data. | Test key prefix + key-scoped cleanup. |
+| Mocking repository and claiming auditing/indexes work | Mocks never run converters, SDK, or Query. | Testcontainers/Couchbase integration. |
 
-## 34. Ma trận kiểm thử Repository và Template
+## 34. Repository and Template Test Matrix
 
-| Mã | Target | Kịch bản | Assertion chính |
+| ID | Target | Scenario | Primary Assertion |
 | --- | --- | --- | --- |
-| SV01 | Pure Mono | 1 value rồi complete | `expectNext, verifyComplete`. |
-| SV02 | Pure Mono | Empty | Không có onNext, complete. |
-| SV03 | Pure Mono | Error | Error class/predicate đúng. |
-| SV04 | Repository | Save entity mới | Một saved entity, CAS tồn tại theo mapping. |
-| SV05 | Repository | Find existing by ID | Một entity chính xác và complete. |
+| SV01 | Pure `Mono` | 1 value then complete | `expectNext`, `verifyComplete`. |
+| SV02 | Pure `Mono` | Empty | No `onNext`, completes. |
+| SV03 | Pure `Mono` | Error | Exact error class/predicate. |
+| SV04 | Repository | Save new entity | One saved entity, CAS populated per mapping. |
+| SV05 | Repository | Find existing by ID | Exact entity and completion. |
 | SV06 | Repository | Find missing ID | Empty completion. |
-| SV07 | Repository | Delete by ID | `Mono<Void>` complete, raw key không còn. |
-| SV08 | Repository Query | Finder by tenant/status | Flux rows đúng, không dựa thứ tự ngẫu nhiên. |
-| SV09 | Repository Query | Query role/index thiếu | Đúng loại error, không chấp nhận timeout. |
-| SV10 | Template KV | `upsertById(...).one(entity)` | Entity persist và mapped đúng. |
-| SV11 | Template KV | `findById(...).one(id)` | Đúng keyspace và version. |
-| SV12 | Template KV | Insert duplicate | Duplicate error, raw data không đổi. |
-| SV13 | Template SQL++ | Query filter + REQUEST_PLUS | Rows đúng và index ready. |
-| SV14 | Template routing | inScope/inCollection đúng | SDK oracle đúng bucket.scope.collection. |
-| SV15 | Both | Custom converter/type alias | Raw JSON và materialization tương thích. |
-| SV16 | Both | @Version stale CAS | Một writer conflict, no lost update. |
-| SV17 | Reactive auditing | Alice create, Bob update | created fields giữ, modified fields đổi. |
-| SV18 | Reactor Context | Hai principals concurrent | Không trộn actor. |
-| SV19 | Reactive operators | withVirtualTime retry/delay | Không chờ network thật. |
-| SV20 | Flux | Request(1), cancellation | Respect downstream demand, signal expected. |
-| SV21 | Service branch | PublisherProbe fallback | Đúng branch được subscribed. |
-| SV22 | TTL | Document eventually expires | Server oracle, không dùng virtual clock. |
-| SV23 | Transaction | Commit order+outbox | Atomic business state trong server. |
-| SV24 | Transaction | Rollback/failure | Không partial mutation. |
-| SV25 | Retry | CAS reload/revalidate | Bounded attempts, no external side effect. |
-| SV26 | SDK direct | Raw JSON upsert | Spring Data callbacks không tự chạy. |
-| SV27 | Infra | Wrong credential/keyspace | Error được phân loại chính xác. |
-| SV28 | CI | Unsupported version/config | Test fail có diagnostics version. |
+| SV07 | Repository | Delete by ID | `Mono<Void>` completes, raw key gone. |
+| SV08 | Repository Query | Finder by tenant/status | Right `Flux` rows without assuming incidental order. |
+| SV09 | Repository Query | Missing query role/index | Exact error class; never accept timeout. |
+| SV10 | Template KV | `upsertById(...).one(entity)` | Entity persisted and mapped properly. |
+| SV11 | Template KV | `findById(...).one(id)` | Exact keyspace and version. |
+| SV12 | Template KV | Duplicate insert | Duplicate error, raw data unchanged. |
+| SV13 | Template SQL++ | Query filter + `REQUEST_PLUS` | Matching rows and index ready. |
+| SV14 | Template routing | Exact `inScope`/`inCollection` | SDK oracle confirms `bucket.scope.collection`. |
+| SV15 | Both | Custom converter/type alias | Raw JSON and materialization compatible. |
+| SV16 | Both | `@Version` stale CAS | One writer conflicts, no lost update. |
+| SV17 | Reactive auditing | Alice creates, Bob updates | Created fields preserved, modified fields updated. |
+| SV18 | Reactor Context | Two concurrent principals | No actor mixing. |
+| SV19 | Reactive operators | `withVirtualTime` retry/delay | Does not wait real wall-clock time. |
+| SV20 | `Flux` | `Request(1)`, cancellation | Respects downstream demand, expected signals. |
+| SV21 | Service branch | `PublisherProbe` fallback | Exact branch subscribed. |
+| SV22 | TTL | Document eventually expires | Server oracle, never virtual clock. |
+| SV23 | Transaction | Commit order + outbox | Atomic business state on server. |
+| SV24 | Transaction | Rollback/failure | Zero partial mutations. |
+| SV25 | Retry | CAS reload/revalidate | Bounded attempts, zero external side effects. |
+| SV26 | Direct SDK | Raw JSON upsert | Spring Data callbacks do not run automatically. |
+| SV27 | Infra | Wrong credentials/keyspace | Error accurately classified. |
+| SV28 | CI | Unsupported version/config | Test fails with version diagnostics. |
 
-## 35. Lỗi hay gặp và quy trình chẩn đoán
+## 35. Common Errors and Diagnostic Workflow
 
-### Lỗi A: StepVerifier timeout ở repo.findById
+### Error A: StepVerifier Times Out on repo.findById
 
-Kiểm tra:
+Check:
 
-1. Test đã provision bucket, scope, collection chưa?
-2. SDK Cluster đã ready/connection string/TLS đúng chưa?
-3. Test đang dùng `@ServiceConnection` và property bucket tương thích version chưa?
-4. Credentials có quyền KV read không?
-5. Timeout là của StepVerifier hay SDK request?
-6. Có operator `publishOn/subscribeOn` hoặc `block()` gây deadlock không?
-7. Có một publisher không phát terminal event do service logic không?
+1. Did the test provision the bucket, scope, and collection?
+2. Is the SDK `Cluster` ready, with valid connection string/TLS?
+3. Are `@ServiceConnection` and bucket properties compatible with your version?
+4. Do credentials have KV read permissions?
+5. Is the timeout from `StepVerifier` or the SDK request?
+6. Is a `publishOn`/`subscribeOn` operator or `block()` causing a deadlock?
+7. Did service logic return a publisher that never emits a terminal signal?
 
-Đừng tự tăng verify timeout từ 10 giây lên 10 phút mà không kiểm tra root cause.
+Never raise `verify` timeout from 10 seconds to 10 minutes without identifying the root cause.
 
-### Lỗi B: findById OK, findByStatus fail
+### Error B: findById OK, findByStatus Fails
 
-Một `findById` thường dùng KV, trong khi derived finder dùng SQL++. Kiểm tra:
+`findById` normally uses KV, whereas derived finders use SQL++. Check:
 
-- Query Service đã có chưa?
-- Role `query_select` ở đúng collection?
-- Index ONLINE?
-- Query SQL++ có type filter phù hợp với `_class`?
-- SQL++ scan consistency/index lag?
-- Tenant filter có đúng không?
+- Is Query Service enabled?
+- Does the account hold `query_select` on that exact collection?
+- Is the index ONLINE?
+- Does the SQL++ query include a type filter matching `_class`?
+- Is SQL++ scan consistency / index lag involved?
+- Is the tenant filter correct?
 
-Dùng raw SDK GET và SQL++ EXPLAIN với setup identity để phân loại index vs permission vs mapping.
+Use a raw SDK GET and SQL++ `EXPLAIN` with the setup identity to isolate index vs permission vs mapping failures.
 
-### Lỗi C: test save hoàn tất nhưng raw SDK không thấy
+### Error C: Save Test Completes, Raw SDK Does Not See It
 
-- Có thể repo và oracle trỏ khác bucket/scope/collection.
-- Test container boot property bucket bị override.
-- App account dùng collection khác do annotation/template route.
-- SDK oracle được gọi trước StepVerifier terminal? Phải đợi verify.
-- Với transaction, commit/unstaging chưa hoàn tất theo protocol.
-- Với TTL ngắn, document có thể đã expired khi đọc.
+- Repository and oracle may target different buckets/scopes/collections.
+- Boot test-container bucket properties may have been overridden.
+- App account may route to another collection via annotation/template routing.
+- Was the SDK oracle called before `StepVerifier` terminated? Always await verify first.
+- In transactions, commit/unstaging may still be completing per protocol.
+- With short TTLs, the document may already have expired before reading.
 
-Không sửa bằng cách thêm sleep trước khi xác minh keyspace.
+Never add sleeps before verifying the keyspace first.
 
-### Lỗi D: StepVerifier expected error nhưng nhận onNext
+### Error D: StepVerifier Expected Error, Received onNext
 
-- Domain service đã xử lý lỗi bằng `onErrorResume`.
-- Operation chỉ là upsert nên không lỗi duplicate.
-- CAS version bị mất/reset khi dựng entity mới.
-- Credential admin không chịu restriction như expected.
-- Test dùng query/collection khác nên không chạm conflict thực.
+- The domain service handled the error via `onErrorResume`.
+- The operation was an `upsert`, so duplicates did not error.
+- The CAS version was lost/reset when constructing a fresh entity.
+- Admin credentials bypassed expected permission restrictions.
+- The test queried a different collection and missed the real conflict.
 
-Sửa tiền điều kiện và test oracle thay vì làm predicate `expectErrorMatches` quá rộng.
+Fix preconditions and test oracles instead of broadening `expectErrorMatches`.
 
-### Lỗi E: virtual time test bị treo
+### Error E: Virtual Time Test Hangs
 
-- Publisher được tạo trước khi `withVirtualTime` setup scheduler.
-- Operator dùng scheduler custom không bị thay bằng virtual scheduler.
-- Quên `thenAwait` để advance time.
-- Test gọi DB I/O thật trong virtual-time scenario.
-- Một infinite Flux hoặc synchronous loop giữ thread.
-- Operator cần demand nhưng StepVerifier không `thenRequest(n)`.
+- The publisher was created before `withVirtualTime` installed its scheduler.
+- An operator uses a custom scheduler not replaced by the virtual scheduler.
+- Forgot `thenAwait` to advance time.
+- The test triggered real DB I/O inside a virtual-time scenario.
+- An infinite `Flux` or synchronous loop held the thread.
+- An operator required demand while `StepVerifier` didn't call `thenRequest(n)`.
 
-Phân tách time-based pure Reactor unit test và Couchbase integration test.
+Keep time-based pure Reactor unit tests separate from Couchbase integration tests.
 
-## 36. Quy trình CI/Testcontainers để test đáng tin
+## 36. CI/Testcontainers Workflow for Reliable Tests
 
-Một pipeline hợp lý:
+A sensible pipeline:
 
 ```mermaid
 flowchart TD
@@ -1463,185 +1463,180 @@ flowchart TD
     I --> J["Compatibility matrix / staging smoke"]
 ```
 
-### Phân tầng kiểm thử
+### Layering Tests
 
-**Mỗi pull request:**
+**Every pull request:**
 
-- Unit test business service dùng fake publisher/PublisherProbe/TestPublisher.
-- Context test cho Reactor auditing config, mapping và repositories.
-- Một Testcontainers integration suite: save, find, missing, Query, Template, CAS.
-- Timeout hữu hạn, key unique, cleanup.
-- RBAC positive/negative nếu ứng dụng yêu cầu bảo vệ Query/KV riêng.
+- Business service unit tests using fake publishers/`PublisherProbe`/`TestPublisher`.
+- Context tests for Reactor auditing config, mappings, and repositories.
+- A Testcontainers integration suite: save, find, missing, Query, Template, CAS.
+- Finite timeouts, unique keys, cleanup.
+- Positive/negative RBAC checks if the app enforces distinct Query/KV permissions.
 
-**Nightly/trước release:**
+**Nightly / pre-release:**
 
-- Server/SDK/Spring Data candidate version matrix.
-- TLS và credential rotation.
-- Multi-bucket, multi-scope/collection routing.
-- TTL, failover/timeout và transaction ambiguous failure injection.
+- Candidate Server/SDK/Spring Data version matrix.
+- TLS and credential rotation.
+- Multi-bucket and multi-scope/collection routing.
+- TTL, failover/timeout, and ambiguous transaction fault injection.
 - Query index readiness/load/performance.
-- Test concurrent principals và high-volume Flux streaming.
+- Concurrent principals and high-volume `Flux` streaming tests.
 
-### Kiểm soát flakiness
+### Controlling Flakiness
 
-- Đợi service/index ready bằng điều kiện thực, không sleep cố định.
-- Nếu cần eventual consistency, dùng consistency hoặc retry polling có giới hạn; không retry lỗi authentication.
-- Khi assert SQL++ list, kiểm tra tập kết quả hoặc ORDER BY tường minh.
-- Không dùng thời điểm `Instant.now()` hai lần rồi assert exact equality.
-- Ghi version fingerprint: JDK, Boot, Spring Data, SDK, Server, Testcontainers, cluster settings, index manifest.
-- Không để test Integration bị skip vì thiếu Docker nhưng pipeline vẫn báo “đã kiểm chứng Couchbase” như một PASS.
+- Wait for service/index readiness on real conditions, never fixed sleeps.
+- When eventual consistency applies, use explicit scan consistency or bounded polling; never retry authentication failures.
+- When asserting SQL++ lists, verify sets or explicit `ORDER BY`.
+- Never call `Instant.now()` twice and assert exact equality.
+- Record a version fingerprint: JDK, Boot, Spring Data, SDK, Server, Testcontainers, cluster settings, index manifest.
+- Never let a pipeline report “Couchbase verified” as PASS when integration tests were skipped due to missing Docker.
 
-## 37. Checklist code review
+## 37. Code Review Checklist
 
-- [ ] Đã thêm `reactor-test` đúng BOM và version Reactor.
-- [ ] Dùng `StepVerifier.create(publisher)` thay cho chỉ kiểm tra publisher non-null.
-- [ ] Mỗi script có terminal expectation và `verify()/verifyComplete()`.
-- [ ] Test Couchbase thật có timeout hữu hạn.
-- [ ] Phân biệt `Mono.empty()`, `Mono<Void>` và `Mono.error(...)`.
-- [ ] `expectErrorMatches` kiểm tra đúng loại lỗi, không catch-all.
-- [ ] Test save được nối với read bằng `flatMap`, không tạo race.
-- [ ] Derived query/SQL++ có Query Service, quyền và index.
-- [ ] Không assert thứ tự Flux khi query không ORDER BY.
-- [ ] Template API được test qua đúng entity class, scope và collection.
-- [ ] Custom Template có converter/callback wiring phù hợp.
-- [ ] Testcontainers image và modules được pin/managed theo version tương thích.
-- [ ] Provision keyspace/index thật, không mặc định Testcontainers chỉ tạo bucket là đủ.
-- [ ] Test không dùng admin credential để che lỗi RBAC.
-- [ ] SDK KV oracle xác minh đúng bucket.scope.collection và raw JSON.
-- [ ] Test `@Version` dùng CAS, không cộng 1 như revision.
-- [ ] Stale CAS negative test kiểm tra server không bị overwrite.
-- [ ] Reactive auditing test actor tại subscriber context.
-- [ ] Hai concurrent publishers không trộn principals.
-- [ ] Không dựa ThreadLocal/singleton mutable làm auditor.
-- [ ] `withVirtualTime` chỉ cho time operators phù hợp.
-- [ ] Không coi virtual time là Couchbase Server clock hoặc TTL.
-- [ ] Cancellation không bị diễn giải là rollback DB.
-- [ ] Retry lỗi CAS có reload/revalidate, command ID stable khi cần.
-- [ ] Không gửi external side effect từ mapping callback/retry.
-- [ ] Transaction tests có commit/rollback và server oracle.
-- [ ] Query result được kiểm tra với consistency đúng.
-- [ ] Tests dùng unique IDs và cleanup từng key, không `deleteAll()` shared cluster.
-- [ ] Timeout/flakiness có diagnostics và phân loại nguyên nhân.
-- [ ] Đã đối chiếu API Fluent Template, annotations và exception translation với dependency version.
+- [ ] Added `reactor-test` matching the BOM and Reactor version.
+- [ ] Used `StepVerifier.create(publisher)` instead of merely checking publisher non-null.
+- [ ] Every script ends with terminal expectations and `verify()`/`verifyComplete()`.
+- [ ] Real Couchbase tests specify finite timeouts.
+- [ ] Distinguished `Mono.empty()`, `Mono<Void>`, and `Mono.error(...)`.
+- [ ] `expectErrorMatches` checks exact error types, never catch-all.
+- [ ] Save-then-read tests chain with `flatMap` rather than racing.
+- [ ] Derived queries/SQL++ have Query Service, permissions, and indexes.
+- [ ] Never assert `Flux` ordering when queries omit `ORDER BY`.
+- [ ] Template API tested with the right entity class, scope, and collection.
+- [ ] Custom Templates have matching converter/callback wiring.
+- [ ] Testcontainers images and modules pinned/aligned to compatible versions.
+- [ ] Keyspaces/indexes provisioned explicitly rather than assuming `withBucket` suffices.
+- [ ] Tests do not run as admin everywhere and mask RBAC bugs.
+- [ ] SDK KV oracle verifies exact `bucket.scope.collection` and raw JSON.
+- [ ] `@Version` tests check CAS without incrementing by 1 like a revision counter.
+- [ ] Stale CAS negative tests verify server state was not overwritten.
+- [ ] Reactive auditing tests actors via the subscriber context.
+- [ ] Two concurrent publishers never mix principals.
+- [ ] Never rely on `ThreadLocal` or mutable singletons as auditors.
+- [ ] `withVirtualTime` used strictly for compatible time operators.
+- [ ] Never treat virtual time as Couchbase Server clock or TTL.
+- [ ] Cancellation never interpreted as DB rollback.
+- [ ] CAS retries reload/revalidate with stable command IDs where needed.
+- [ ] Never trigger external side effects inside mapping callbacks or retries.
+- [ ] Transaction tests verify commit/rollback with server oracles.
+- [ ] Query results tested with explicit scan consistency.
+- [ ] Tests use unique IDs and key-scoped cleanup, never `deleteAll()` on shared clusters.
+- [ ] Timeouts/flakiness capture diagnostics and classify root causes.
+- [ ] Verified fluent Template APIs, annotations, and exception translation against your dependency versions.
 
-## 38. Câu hỏi vận dụng
+## 38. Applied Questions
 
-**Câu 1.** `assertNotNull(repository.save(order))` chứng minh Couchbase đã ghi document chưa?
+**Question 1.** Does `assertNotNull(repository.save(order))` prove Couchbase persisted the document?
 
-**Đáp án:** Chưa. Nó chỉ chứng minh method trả publisher. Cần subscription/terminal signal qua StepVerifier và raw KV oracle khi cần kiểm tra persistence.
+**Answer:** No. It proves only that the method returned a publisher. You need subscription and terminal verification via `StepVerifier` plus a raw KV oracle to verify persistence.
 
-**Câu 2.** Vì sao `StepVerifier.verifyComplete()` rất quan trọng?
+**Question 2.** Why is `StepVerifier.verifyComplete()` essential?
 
-**Đáp án:** Nó vừa kích hoạt subscription vừa xác minh publisher hoàn tất thành công theo script đã khai báo; không gọi verify thì script expectation chưa chạy.
+**Answer:** It both triggers subscription and verifies the publisher completed cleanly per your declared expectations; without calling `verify*`, none of the expectations execute.
 
-**Câu 3.** `repository.findById(missingKey)` thường phát gì?
+**Question 3.** What does `repository.findById(missingKey)` typically emit?
 
-**Đáp án:** `Mono.empty()`, tức không có onNext và kết thúc onComplete. Service có thể chuyển sang domain error bằng `switchIfEmpty`.
+**Answer:** `Mono.empty()`, meaning zero `onNext` signals followed by `onComplete`. Services can convert it into a domain error with `switchIfEmpty`.
 
-**Câu 4.** `Mono<Void>` thành công có cần `expectNext(null)` không?
+**Question 4.** Should a successful `Mono<Void>` use `expectNext(null)`?
 
-**Đáp án:** Không. Reactive Streams không phát null element; dùng completion expectation.
+**Answer:** No. Reactive Streams forbids emitting null elements; use a completion expectation.
 
-**Câu 5.** Có nên dùng `expectNext(a,b)` cho SQL++ query thiếu ORDER BY?
+**Question 5.** Should `expectNext(a,b)` be used for a SQL++ query lacking `ORDER BY`?
 
-**Đáp án:** Không. Thứ tự không được bảo đảm; nên assert tập ID hoặc thêm sort/order rõ.
+**Answer:** No. Ordering is not guaranteed; assert an ID set or add explicit sorting.
 
-**Câu 6.** Vì sao `Mono.zip(save, findById)` có thể tạo test flaky?
+**Question 6.** Why can `Mono.zip(save, findById)` produce flaky tests?
 
-**Đáp án:** Hai nhánh được subscribe đồng thời, find có thể chạy trước save. Dùng `save.flatMap(saved -> findById(...))`.
+**Answer:** Both branches subscribe concurrently, so `find` can execute before `save`. Use `save.flatMap(saved -> findById(...))`.
 
-**Câu 7.** Một Testcontainers test `findById` pass có chứng minh SQL++ finder hoạt động không?
+**Question 7.** Does a passing Testcontainers `findById` test prove SQL++ finders work?
 
-**Đáp án:** Không. KV và Query Service có quyền/index và consistency khác nhau.
+**Answer:** No. KV and Query Service have separate permissions, indexes, and consistency rules.
 
-**Câu 8.** `StepVerifier.withVirtualTime` có làm Couchbase TTL 60 phút hết hạn tức thì không?
+**Question 8.** Does `StepVerifier.withVirtualTime` make a 60-minute Couchbase TTL expire immediately?
 
-**Đáp án:** Không. Nó chỉ kiểm soát Reactor scheduler time ở các operators tương thích, không thay đồng hồ Couchbase Server.
+**Answer:** No. It only drives Reactor scheduler time for compatible operators, not Couchbase Server's clock.
 
-**Câu 9.** StepVerifier `thenCancel()` có rollback một lệnh write đã gửi không?
+**Question 9.** Does `StepVerifier` `thenCancel()` roll back an already-sent write command?
 
-**Đáp án:** Không có bảo đảm như vậy. Cancellation là tín hiệu subscriber, không phải transaction rollback.
+**Answer:** No such guarantee exists. Cancellation is a subscriber signal, not a transaction rollback.
 
-**Câu 10.** Vì sao `expectError()` quá yếu cho test RBAC/CAS?
+**Question 10.** Why is `expectError()` too weak for RBAC/CAS tests?
 
-**Đáp án:** Mọi lỗi, kể cả cluster down, đều thỏa. Test phải phân loại đúng authorization hoặc optimistic-lock conflict.
+**Answer:** Any error—including cluster down—satisfies it. Tests must classify authorization or optimistic-locking conflicts explicitly.
 
-**Câu 11.** `@Version` trong Couchbase có phải revision tăng 1 không?
+**Question 11.** Is `@Version` in Couchbase a +1 revision counter?
 
-**Đáp án:** Không. Nó ánh xạ CAS opaque token của server; test stale update bằng hai writer.
+**Answer:** No. It maps the server's opaque CAS token; test stale updates using two independent writers.
 
-**Câu 12.** Nếu repository save/find cùng trỏ nhầm collection, làm thế nào phát hiện?
+**Question 12.** If `repository.save` and `find` both target the wrong collection, how do you catch it?
 
-**Đáp án:** SDK oracle đọc tại exact bucket.scope.collection kỳ vọng và có thể gieo cùng ID ở collection khác để kiểm tra routing.
+**Answer:** Use an SDK oracle reading the exact expected `bucket.scope.collection`, and optionally seed the same ID in another collection to verify routing.
 
-**Câu 13.** Virtual time test retry đã pass có bảo đảm retry Couchbase transaction đúng không?
+**Question 13.** Does a passing virtual-time retry test guarantee Couchbase transaction retries work?
 
-**Đáp án:** Không. Nó chỉ test operator retry/backoff ở mức Reactor; transaction protocol và server outcomes cần integration/failure-injection tests.
+**Answer:** No. It tests only Reactor-level operator retry/backoff; transaction protocols and server outcomes require integration/fault-injection tests.
 
-**Câu 14.** Reactive auditing lấy actor ở đâu để không trộn requests?
+**Question 14.** Where should reactive auditing obtain the actor to avoid mixing requests?
 
-**Đáp án:** Từ Reactor subscriber context, chẳng hạn `ReactiveSecurityContextHolder`, không từ static mutable actor hay ThreadLocal tùy tiện.
+**Answer:** From the Reactor subscriber context, such as `ReactiveSecurityContextHolder`, never from a mutable static field or arbitrary `ThreadLocal`.
 
-**Câu 15.** Khi nào nên dùng `PublisherProbe`?
+**Question 15.** When should `PublisherProbe` be used?
 
-**Đáp án:** Khi cần chứng minh một nhánh publisher được subscribe/requested/cancelled, ví dụ fallback khi một Mono.empty được trả về.
+**Answer:** When proving a publisher branch was subscribed/requested/canceled—for example, a fallback triggered when `Mono.empty()` is returned.
 
-## 39. Bài thực hành có đáp án định hướng
+## 39. Practice Exercise with Guided Answers
 
-Xây mini project với:
+Build a mini project with:
 
 ```text
 shop_test.commerce.orders
 Spring Data ReactiveCouchbaseRepository
 ReactiveCouchbaseTemplate
-Couchbase Testcontainers (phiên bản đã pin)
+Couchbase Testcontainers (pinned version)
 Query Service + index for tenantId/status
 Reactor Test StepVerifier
 ```
 
-**Bài A — CRUD.** Viết StepVerifier cho save → findById → delete → find missing. Mỗi operation có timeout, ID riêng. Đọc raw SDK ở bước save và sau delete.
+**Exercise A — CRUD.** Write `StepVerifier` tests for save → findById → delete → find missing. Give each operation a timeout and unique ID. Inspect raw SDK at save and after delete.
 
-**Bài B — SQL++ consistency.** Tạo hai order NEW cùng test tenant, rồi chạy repository derived query và Template `findByQuery(...).consistentWith(REQUEST_PLUS).matching(...).all()`. Assert tập IDs không phụ thuộc thứ tự. Thử thiếu index/query permission để thấy đúng lỗi.
+**Exercise B — SQL++ consistency.** Create two `NEW` orders for the same test tenant, then run both the repository derived query and Template `findByQuery(...).consistentWith(REQUEST_PLUS).matching(...).all()`. Assert the ID set regardless of order. Try removing the index or query permission to observe the exact error.
 
-**Bài C — CAS.** Hai snapshots cùng CAS; writer A thay status thành CONFIRMED, writer B save stale CANCELLED. Assert lỗi optimistic locking và raw JSON vẫn CONFIRMED.
+**Exercise C — CAS.** Load two snapshots sharing CAS; writer A updates status to `CONFIRMED`, writer B saves stale `CANCELLED`. Assert the optimistic locking error and verify raw JSON stays `CONFIRMED`.
 
-**Bài D — Reactive actor.** Gắn `ReactiveSecurityContextHolder.withAuthentication(...)` cho publisher Alice và Bob chạy đồng thời. Assert createdBy đúng với từng order. Không dùng global mutable identity.
+**Exercise D — Reactive actor.** Attach `ReactiveSecurityContextHolder.withAuthentication(...)` for concurrent Alice and Bob publishers. Assert `createdBy` matches each order. Never use a global mutable identity.
 
-**Bài E — Virtual time.** Dùng `Mono.defer` tạo nguồn lỗi hai lần, `retryWhen(Retry.fixedDelay(...))` và `StepVerifier.withVirtualTime` để xác minh đúng ba attempts mà không chờ 10 giây thật. Sau đó giải thích vì sao không dùng kỹ thuật này để đợi Couchbase TTL.
+**Exercise E — Virtual time.** Use `Mono.defer` to create a source failing twice, `retryWhen(Retry.fixedDelay(...))`, and `StepVerifier.withVirtualTime` to verify three attempts without waiting 10 real seconds. Then explain why this technique cannot wait out Couchbase TTL.
 
-**Bài F — Template routing.** Gieo cùng document ID ở `commerce.orders` và một collection test khác, dùng fluent `inScope/inCollection` rồi SDK oracle để xác minh chọn keyspace đúng.
+**Exercise F — Template routing.** Seed the same document ID in `commerce.orders` and another test collection, use fluent `inScope/inCollection`, and verify keyspace selection with the SDK oracle.
 
-**Bài G — Fault injection.** Simulate server unavailable/credentials thiếu quyền và xác minh StepVerifier chỉ pass khi nhận đúng error class/semantics. Không để một TimeoutException được coi là CAS mismatch.
+**Exercise G — Fault injection.** Simulate server unavailable or missing credentials and verify `StepVerifier` passes only on the right error class/semantics. Never accept a `TimeoutException` as a CAS mismatch.
 
-**Tiêu chí hoàn thành:** mỗi test có **preconditions**, publisher thực, terminal assertion, timeout, cleanup và SDK/DB oracle khi test persistence; mỗi failure được phân loại, không dùng test “có bất kỳ exception nào cũng đạt”.
+**Completion criteria:** every test defines **preconditions**, real publishers, terminal assertions, timeouts, cleanup, and an SDK/DB oracle when testing persistence; every failure is classified without using “any exception passes”.
 
-## 40. Kết luận
+## 40. Conclusion
 
-`StepVerifier` là công cụ phù hợp để kiểm thử **hợp đồng tín hiệu bất đồng bộ** của `Mono`/`Flux` trong Spring Data Couchbase: subscription, onNext, empty completion, error, demand và cancellation. Với repository và `ReactiveCouchbaseTemplate`, cần xây publisher từ operation thật, trigger verification, kiểm tra field/domain state và dùng **Java SDK KV oracle ở đúng bucket.scope.collection** khi muốn chứng minh dữ liệu đã persist vào nơi mong đợi.
+`StepVerifier` is the right tool for testing the **asynchronous signal contract** of `Mono`/`Flux` in Spring Data Couchbase: subscription, `onNext`, empty completion, errors, demand, and cancellation. For repositories and `ReactiveCouchbaseTemplate`, build publishers from real operations, trigger verification, inspect domain fields, and use a **Java SDK KV oracle at the exact `bucket.scope.collection`** whenever proving data persisted to the intended location.
 
-Những test SQL++ cần tách quyền Query, index và consistency khỏi KV read/write. Những test CAS cần hai writer độc lập và raw final state; auditing reactive cần subscriber context đúng principal; TTL và transaction cần kiểm chứng trên Couchbase Server. **Virtual time chỉ dành cho Reactor time operators phù hợp — không phải công cụ tua đồng hồ Couchbase.**
+SQL++ tests must separate Query permissions, indexes, and consistency from KV reads/writes. CAS tests require two independent writers and raw final-state checks; reactive auditing requires the right principal in subscriber context; TTL and transactions require verification against Couchbase Server. **Virtual time is strictly for compatible Reactor time operators—never a tool to fast-forward Couchbase's clock.**
 
-Một bộ test tốt không chỉ “xanh” vì mock trả `Mono.just(entity)`: nó kiểm tra được **những điều kiện biên thực sự**, phát hiện timeout/quyền/route/CAS sai đúng loại lỗi, và không che giấu subscription hay commit chưa xảy ra.
+A strong test suite is not “green” because a mock returned `Mono.just(entity)`: it exercises **real boundaries**, classifies timeouts/permissions/routing/CAS errors accurately, and never hides missing subscriptions or uncommitted writes.
 
-## Tài liệu tham khảo
+## References
 
-1. [Project Reactor — Testing Reference](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, time manipulation, TestPublisher, PublisherProbe và cách đặt timeout.
-2. [Project Reactor — StepVerifier Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): các phương thức `create`, `assertNext`, `verify`, `withVirtualTime`, `thenCancel`.
-3. [Project Reactor — Context Reference](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): `contextWrite`/`deferContextual` theo subscriber.
-4. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent operations của Template và Query consistency.
-5. [Spring Data Couchbase — ReactiveCouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): fluent KV/query operations và các overload tương ứng.
-6. [Spring Data Couchbase — ReactiveFindByQueryOperation Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveFindByQueryOperation.FindByQueryWithQuery.html): `matching(Query)` và fluent query options.
-7. [Spring Data Couchbase — QueryCriteria Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/QueryCriteria.html): `where`, `is`, `and` và typed criteria.
-8. [Spring Data Couchbase — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Version`, CAS và auditing.
-9. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): query derivation, KV/query methods và repository contracts.
-10. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): reactive callbacks và lifecycle.
-11. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): created/modified metadata và `ReactiveAuditorAware`.
-12. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): raw KV get, CAS, expiry và timeout semantics.
-13. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): Query Service, index và scan consistency.
-14. [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, bucket setup và integration testing.
-15. [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, ConnectionDetails và test context integration.
-
-
-
-
-
+1. [Project Reactor — Testing Reference](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier`, time manipulation, `TestPublisher`, `PublisherProbe`, and timeouts.
+2. [Project Reactor — StepVerifier Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): `create`, `assertNext`, `verify`, `withVirtualTime`, `thenCancel`.
+3. [Project Reactor — Context Reference](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): subscriber-driven `contextWrite`/`deferContextual`.
+4. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): fluent Template operations and Query consistency.
+5. [Spring Data Couchbase — ReactiveCouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): fluent KV/query operations and overloads.
+6. [Spring Data Couchbase — ReactiveFindByQueryOperation Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveFindByQueryOperation.FindByQueryWithQuery.html): `matching(Query)` and fluent query options.
+7. [Spring Data Couchbase — QueryCriteria Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/query/QueryCriteria.html): `where`, `is`, `and`, and typed criteria.
+8. [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Version`, CAS, and auditing.
+9. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): query derivation, KV/query methods, and repository contracts.
+10. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): reactive callbacks and lifecycles.
+11. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): created/modified metadata and `ReactiveAuditorAware`.
+12. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): raw KV get, CAS, expiry, and timeout semantics.
+13. [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): Query Service, indexes, and scan consistency.
+14. [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer`, bucket setup, and integration testing.
+15. [Spring Boot — Testing with Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, `ConnectionDetails`, and test context integration.

@@ -1,83 +1,83 @@
-# Phân quyền JobRepository
+# JobRepository Authorization
 
-## 1. Tình huống: một quyền database sai có thể phá cả batch
+## 1. The Scenario: One Wrong Database Permission Can Break an Entire Batch
 
-Một doanh nghiệp chạy Spring Batch xử lý 50 triệu giao dịch mỗi đêm bằng **remote partitioning**. Manager tạo `JobExecution`, chia 80 partitions; nhiều worker Pods kết nối tới cùng **JDBC JobRepository** để cập nhật trạng thái, checkpoint và lỗi. Một nhóm vận hành cần xem tiến độ, nên được cấp tài khoản PostgreSQL có quyền `SELECT, INSERT, UPDATE, DELETE` trên toàn bộ database. Sau đó một công cụ hỗ trợ vô tình cập nhật `BATCH_STEP_EXECUTION.STATUS` từ `STARTED` thành `COMPLETED` để “gỡ kẹt” một partition.
+An enterprise runs Spring Batch to process 50 million transactions nightly using **remote partitioning**. The manager creates a `JobExecution` and splits work into 80 partitions; multiple worker Pods connect to the same **JDBC JobRepository** to update statuses, checkpoints, and errors. An operations team needs to monitor progress, so they are granted a PostgreSQL account with `SELECT, INSERT, UPDATE, DELETE` on the entire database. Later, a support tool accidentally updates `BATCH_STEP_EXECUTION.STATUS` from `STARTED` to `COMPLETED` to "unstick" a partition.
 
-Dashboard chuyển màu xanh, nhưng worker thực tế chưa ghi đủ business records. Lần restart sau đọc metadata đã bị sửa và có thể bỏ qua work cần thiết. Vấn đề không còn là bảo mật đơn thuần: **quyền sửa metadata quá rộng đã làm hỏng restartability và tính đúng dữ liệu**.
+The dashboard turns green, yet the worker never finished writing all business records. A subsequent restart reads the altered metadata and may skip required work. The problem is no longer purely security: **overly broad metadata modification rights broke restartability and data correctness**.
 
-Một tình huống khác: chỉ cấp `SELECT` cho worker remote partitioning vì nghĩ “worker chỉ thực hiện tính toán”. Worker đọc source, commit business sink nhưng không thể `UPDATE BATCH_STEP_EXECUTION` hoặc lưu `ExecutionContext`. JobRepository bị từ chối ghi; manager không xác định được kết quả, replay có thể xảy ra.
+Another scenario: granting only `SELECT` to remote partitioning workers under the assumption that "workers only compute." The worker reads the source and commits the business sink, yet fails to `UPDATE BATCH_STEP_EXECUTION` or persist `ExecutionContext`. JobRepository rejects writes; the manager cannot determine the outcome, and replays can occur.
 
-**Phân quyền JobRepository** nghĩa là kiểm soát **ai có thể kết nối, đọc, tạo, cập nhật, vận hành, xuất hoặc xóa metadata Spring Batch** ở cả tầng database lẫn tầng API. Các quyền này ảnh hưởng trực tiếp đến:
+**JobRepository authorization** means controlling **who can connect to, read, create, update, operate, export, or delete Spring Batch metadata** at both the database layer and the API layer. These permissions directly govern:
 
-- `JobInstance` và `JobExecution` được tạo đúng, không chạy trùng;
-- `StepExecution`/`ExecutionContext` phản ánh checkpoint và restart;
-- manager/worker phân tán cập nhật metadata nhất quán;
-- nhân viên vận hành chỉ được xem/điều khiển đúng jobs;
-- dữ liệu nhạy cảm trong `JobParameters`/error context không bị lộ;
-- schema migration, cleanup, backup và incident recovery được thực hiện có kiểm soát.
+- `JobInstance` and `JobExecution` being created cleanly without duplicate runs;
+- `StepExecution`/`ExecutionContext` accurately reflecting checkpoints and restarts;
+- distributed manager/workers updating metadata consistently;
+- operators only viewing/controlling authorized jobs;
+- sensitive data in `JobParameters`/error contexts not leaking;
+- schema migrations, cleanup, backups, and incident recovery happening under control.
 
-Bài thuộc chương **Bảo mật**, module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời đo bottleneck, bảo đảm thread safety, retry/restart và vận hành job phù hợp tài nguyên thực tế. Phân quyền đúng là nền tảng để vừa **scale an toàn** vừa giữ **khả năng phục hồi**.
+This lesson belongs to the **Security** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed processing while measuring bottlenecks, ensuring thread safety, handling retries/restarts, and operating jobs within real resource constraints. Proper authorization is the foundation for both **scaling safely** and preserving **recoverability**.
 
-> **Nguyên tắc trung tâm:** phân biệt **quyền SQL của service account** với **quyền nghiệp vụ của người gọi API**. JDBC `JobRepository` mặc định không phải hệ thống RBAC cho từng người dùng/tenant; nó tin cậy DataSource đã cấu hình. Đừng dùng tài khoản DB có quyền DDL/superuser cho runtime, và đừng mở `JobOperator` hay các bảng `BATCH_*` trực tiếp cho mọi người vận hành.
+> **Core principle:** distinguish **service account SQL permissions** from **API caller business permissions**. By default, JDBC `JobRepository` is not a per-user/per-tenant RBAC system; it trusts the configured DataSource. Never use a DB account with DDL/superuser privileges at runtime, and never expose `JobOperator` or `BATCH_*` tables directly to every operator.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả dữ liệu và mức nhạy cảm của `JobRepository`, `JobExplorer`, `JobOperator`.
-2. Thiết kế vai trò database **schema owner/migration**, **batch runtime**, **read-only observer**, **cleanup** và **break-glass**.
-3. Cấu hình **PostgreSQL GRANT/REVOKE cho schema, tables và sequences**, không nhầm quyền `USAGE` schema với `USAGE` sequence.
-4. Cấu hình Spring Batch 5.x JDBC repository dùng DataSource/quyền riêng và `tablePrefix` trỏ đúng schema.
-5. Biết khi nào **remote partitioning worker** cần quyền ghi metadata, trong khi **remote chunking worker** có thể không cần repository trực tiếp tùy topology.
-6. Dùng Spring Security bảo vệ API `start`, `stop`, `restart` và truy vấn metadata theo phạm vi công việc.
-7. Chặn lộ `JobParameters`, `ExecutionContext`, `EXIT_MESSAGE`, logs, backup và dashboard.
-8. Kiểm thử positive/negative permissions, restart, failover, rolling update, connection pool và incident recovery.
+1. Describe the data stored in and sensitivity levels of `JobRepository`, `JobExplorer`, and `JobOperator`.
+2. Design database roles for **schema owner/migration**, **batch runtime**, **read-only observer**, **cleanup**, and **break-glass**.
+3. Configure **PostgreSQL GRANT/REVOKE on schemas, tables, and sequences**, without confusing schema `USAGE` with sequence `USAGE`.
+4. Configure Spring Batch 5.x JDBC repositories to use a dedicated DataSource/permissions and `tablePrefix` targeting the right schema.
+5. Know when **remote partitioning workers** need metadata write permissions, while **remote chunking workers** may not need direct repository access depending on topology.
+6. Use Spring Security to protect `start`, `stop`, `restart`, and metadata query APIs by job scope.
+7. Prevent leaks through `JobParameters`, `ExecutionContext`, `EXIT_MESSAGE`, logs, backups, and dashboards.
+8. Test positive/negative permissions, restarts, failovers, rolling updates, connection pools, and incident recovery.
 
-## 2. JobRepository thực sự chứa những gì?
+## 2. What Does JobRepository Actually Store?
 
-Trong **Spring Batch JDBC JobRepository**, framework lưu metadata của các job/step, phiên thực thi, tham số và state cần thiết cho restart. Bảng cơ bản thường có tiền tố `BATCH_`; có thể đặt prefix/schema khác theo cấu hình.
+In **Spring Batch JDBC JobRepository**, the framework stores metadata for jobs/steps, execution instances, parameters, and state required for restarts. Base tables typically carry the `BATCH_` prefix; custom prefixes/schemas can be configured.
 
-| Bảng/đối tượng | Nội dung | Vì sao cần bảo vệ? |
+| Table / Object | Contents | Why Protect It? |
 | --- | --- | --- |
-| `BATCH_JOB_INSTANCE` | `JOB_NAME`, `JOB_KEY`, identity của logical job | Sửa/xóa làm sai định danh và restart |
-| `BATCH_JOB_EXECUTION` | Status, thời gian, `EXIT_MESSAGE`, version | Có thể che failure hoặc giả success |
-| `BATCH_JOB_EXECUTION_PARAMS` | Tên, kiểu, **giá trị JobParameters** | Dễ chứa IDs, đường dẫn, thậm chí secrets nếu app thiết kế sai |
-| `BATCH_STEP_EXECUTION` | `STEP_NAME`, counters, checkpoint status, optimistic-lock `VERSION` | Quyết định step/partition nào cần chạy lại |
-| `BATCH_JOB_EXECUTION_CONTEXT` | Serialized job-level `ExecutionContext` | Có thể chứa snapshot ID, cursor, dữ liệu nhạy cảm |
-| `BATCH_STEP_EXECUTION_CONTEXT` | Serialized step-level `ExecutionContext` | Ảnh hưởng trực tiếp reader restart |
-| Sequence/ID generator | Cấp khóa cho JobInstance, JobExecution, StepExecution | Thiếu quyền sẽ fail tạo execution |
+| `BATCH_JOB_INSTANCE` | `JOB_NAME`, `JOB_KEY`, logical job identity | Altering/deleting breaks identification and restarts |
+| `BATCH_JOB_EXECUTION` | Status, timestamps, `EXIT_MESSAGE`, version | Can mask failures or forge success |
+| `BATCH_JOB_EXECUTION_PARAMS` | Parameter names, types, **JobParameters values** | Easily holds IDs, paths, or even secrets if misdesigned |
+| `BATCH_STEP_EXECUTION` | `STEP_NAME`, counters, checkpoint status, optimistic-lock `VERSION` | Determines which steps/partitions must rerun |
+| `BATCH_JOB_EXECUTION_CONTEXT` | Serialized job-level `ExecutionContext` | May hold snapshot IDs, cursors, sensitive data |
+| `BATCH_STEP_EXECUTION_CONTEXT` | Serialized step-level `ExecutionContext` | Directly affects reader restarts |
+| Sequence/ID generators | Issue keys for JobInstance, JobExecution, StepExecution | Missing permissions fail execution creation |
 
-### 2.1. Metadata không phải “dữ liệu công khai”
+### 2.1. Metadata Is Not "Public Data"
 
-Ngay cả khi không lưu bản ghi nghiệp vụ đầy đủ, `BATCH_JOB_EXECUTION_PARAMS.PARAMETER_VALUE` có thể chứa:
+Even without storing full business records, `BATCH_JOB_EXECUTION_PARAMS.PARAMETER_VALUE` can hold:
 
 ```text
 manifestId      = internal-finance-snapshot-2026-11
-customerId      = ACCT-0042                 # không nên dùng raw ID nếu nhạy cảm
+customerId      = ACCT-0042                 # avoid raw IDs if sensitive
 sourceFile      = /private/customer-X/payments.csv
-apiToken        = ...                       # TUYỆT ĐỐI không lưu
+apiToken        = ...                       # NEVER store
 ```
 
-`BATCH_STEP_EXECUTION.EXIT_MESSAGE` có thể chứa một phần stack trace, SQL error, đường dẫn file hoặc payload validation. Serialized `ExecutionContext` có thể chứa các khóa checkpoint do lập trình viên tự thêm. Vì vậy **`SELECT` trên toàn bộ `BATCH_*` không nhất thiết là quyền “xem trạng thái đơn thuần”**.
+`BATCH_STEP_EXECUTION.EXIT_MESSAGE` may contain partial stack traces, SQL errors, file paths, or validation payloads. Serialized `ExecutionContext` may contain custom checkpoint keys added by developers. Hence, **`SELECT` on all `BATCH_*` tables is not merely "view status."**
 
-### 2.2. JobRepository dùng optimistic locking, không dùng authorization
+### 2.2. JobRepository Uses Optimistic Locking, Not Authorization
 
-Các hàng như `BATCH_JOB_EXECUTION` và `BATCH_STEP_EXECUTION` có `VERSION`; Spring Batch cập nhật với **optimistic locking** để phát hiện thay đổi đồng thời không tương thích. Cơ chế này bảo vệ một phần tính nhất quán khi nhiều worker/manager cập nhật metadata, nhưng **không biết SQL connection thuộc nhân viên nào hoặc tenant nào**.
+Rows such as `BATCH_JOB_EXECUTION` and `BATCH_STEP_EXECUTION` have a `VERSION` column; Spring Batch updates them using **optimistic locking** to detect incompatible concurrent modifications. This partially protects consistency when multiple workers/managers update metadata, yet **it has no idea which employee or tenant owns a SQL connection**.
 
 ```text
 Optimistic locking:
-  "Hai cập nhật cùng version có xung đột không?"
+  "Do two updates against the same version conflict?"
 
 Authorization:
-  "Chủ thể này có được phép đọc/sửa job này không?"
+  "Is this principal allowed to read/modify this job?"
 
-Hai câu hỏi hoàn toàn khác nhau.
+Two completely different questions.
 ```
 
-Đừng coi `VERSION` hoặc constraint database là hàng rào chống người có quyền `UPDATE` trực tiếp vào mọi hàng metadata.
+Never treat `VERSION` or database constraints as a defense against someone holding direct `UPDATE` rights across all metadata rows.
 
-### 2.3. Nguồn sự thật có nhiều lớp
+### 2.3. Sources of Truth Have Multiple Layers
 
 ```mermaid
 flowchart LR
@@ -96,77 +96,77 @@ flowchart LR
     APP -->|"checkpoint / status"| JR
 ```
 
-JobRepository là **nguồn sự thật về Spring Batch lifecycle**, còn business database là nguồn sự thật về **side effect đã commit**. Một `COMPLETED` bị ghi giả vào metadata không làm business sink đầy đủ. Một DB COMMIT thành công nhưng checkpoint metadata thất bại cũng không có nghĩa job đã an toàn restart.
+JobRepository is the **source of truth for the Spring Batch lifecycle**, while the business database is the source of truth for **committed side effects**. A forged `COMPLETED` status written to metadata does not make the business sink complete. A successful DB COMMIT whose metadata checkpoint fails also does not mean the job is restart-safe.
 
-## 3. Mô hình đe dọa: mất quyền, thừa quyền và nội gián
+## 3. Threat Model: Missing Permissions, Excessive Permissions, and Insiders
 
-| Tình huống | Hậu quả | Kiểm soát cốt lõi |
+| Scenario | Consequence | Core Control |
 | --- | --- | --- |
-| Service worker dùng DB superuser | Một bug có thể drop schema, xóa bảng | Runtime role không có `CREATE`/`DROP`/owner |
-| Analyst được `UPDATE BATCH_STEP_EXECUTION` | Giả completion, phá restart | Chỉ read-only sanitized view/API |
-| API `restart` không có authorization | Người khác rerun data, tốn tài nguyên/duplicate | AuthN + AuthZ theo job/tenant/scope |
-| Worker thiếu `USAGE` sequence | `permission denied for sequence` khi tạo ID | GRANT sequence phù hợp version |
-| Mất `SELECT` trên context table | `JobExplorer`/restart load state thất bại | Đủ quyền cần thiết, test lifecycle |
-| `JobParameters` chứa password | Exfiltration qua SQL backup/dashboard | Data minimization + secrets manager |
-| Shared DB login của nhiều services | Khó audit/rotate và định phạm vi | Unique login identity, role groups |
-| `DELETE/TRUNCATE` được mở cho runtime | Xóa audit/restart history | Cleanup role riêng, approval |
-| DDL auto-init khi boot production | Runtime tạo/sửa bảng ngoài kiểm soát | Migration riêng và schema-init disabled |
-| Manager/worker dùng repo khác | Worker completed nhưng manager không thấy | Cùng metadata store/namespace theo topology |
-| Dashboard truy trực tiếp context/raw params | PII, tenant ID, error payload bị lộ | Sanitized DTO/view + RBAC |
-| Mạng/DB credential bị lộ | Truy cập/chỉnh metadata từ nơi không tin cậy | TLS, NetworkPolicy, rotation, least privilege |
-| Hai managers cùng launch cùng logical snapshot | Race, execution conflict/replay | Job identity, scheduler ownership, audit |
-| Backup/replica mở rộng quyền | Metadata lộ ngoài production | Encryption, RBAC, retention cho bản sao |
+| Worker service uses DB superuser | A bug can drop schemas or delete tables | Runtime role lacks `CREATE`/`DROP`/ownership |
+| Analyst granted `UPDATE BATCH_STEP_EXECUTION` | Fakes completion, breaks restarts | Read-only sanitized view/API only |
+| `restart` API lacks authorization | Others rerun data, waste resources/duplicate | AuthN + AuthZ by job/tenant/scope |
+| Worker lacks sequence `USAGE` | `permission denied for sequence` on ID creation | Grant sequence permissions matching version |
+| Missing `SELECT` on context tables | `JobExplorer`/restart fails to load state | Grant exact needed rights, test full lifecycle |
+| `JobParameters` contains password | Exfiltration via SQL backups/dashboards | Data minimization + secrets manager |
+| Shared DB login across multiple services | Hard to audit/rotate and scope | Unique login identities, role groups |
+| `DELETE/TRUNCATE` open to runtime | Deletes audit/restart history | Separate cleanup role with approval |
+| DDL auto-init enabled at production boot | Runtime alters/creates tables uncontrollably | Separate migrations and schema-init disabled |
+| Manager/worker point to different repos | Worker completes yet manager never sees it | Shared metadata store/namespace per topology |
+| Dashboard queries raw context/params directly | PII, tenant IDs, error payloads exposed | Sanitized DTOs/views + RBAC |
+| Network/DB credentials leaked | Metadata accessed/altered from untrusted origin | TLS, NetworkPolicy, rotation, least privilege |
+| Two managers launch same logical snapshot | Race conditions, execution conflicts/replays | Job identity, scheduler ownership, audit |
+| Backups/replicas grant overly broad access | Metadata exposed outside production | Encryption, RBAC, retention on copies |
 
-**Threat model cần bao gồm cả khả năng truy cập SQL trực tiếp lẫn API gián tiếp.** Một `@PreAuthorize` ở REST controller không ngăn kẻ có DB credential chạy `UPDATE` trên repository; ngược lại, GRANT chỉ biết service account nên không phân biệt hai nhân viên dùng cùng API.
+**The threat model must cover both direct SQL access and indirect API access.** A `@PreAuthorize` on a REST controller cannot stop someone holding DB credentials from running `UPDATE` directly on the repository; conversely, DB GRANTs only identify the service account and cannot distinguish two employees calling the same API.
 
-## 4. Hai tầng phân quyền phải áp dụng đồng thời
+## 4. Two Authorization Layers Must Be Enforced Simultaneously
 
-### 4.1. Tầng database: “process được phép làm gì với metadata?”
+### 4.1. Database Layer: "What May the Process Do with Metadata?"
 
-Database grants xác định kết nối JDBC nào được `SELECT`, `INSERT`, `UPDATE`, cấp sequence, và ai có quyền DDL hoặc cleanup.
+Database grants govern which JDBC connection may `SELECT`, `INSERT`, `UPDATE`, draw from sequences, and who holds DDL or cleanup rights.
 
-Ví dụ:
+Example:
 
 ```text
 batch_schema_owner / migration:
-  CREATE/ALTER/DROP theo change process, không dùng cho JVM thường ngày
+  CREATE/ALTER/DROP per change process, never used by routine JVMs
 
 batch_runtime:
-  USAGE schema
-  SELECT/INSERT/UPDATE metadata tables
-  USAGE necessary sequences
-  KHÔNG DELETE/TRUNCATE/CREATE/ALTER/DROP
+  USAGE on schema
+  SELECT/INSERT/UPDATE on metadata tables
+  USAGE on required sequences
+  NO DELETE/TRUNCATE/CREATE/ALTER/DROP
 
 batch_observer:
-  SELECT (chỉ dành cho người/service đã được phép thấy raw metadata)
-  KHÔNG UPDATE/INSERT/DELETE
+  SELECT (only for people/services authorized to see raw metadata)
+  NO UPDATE/INSERT/DELETE
 
 batch_dashboard:
-  chỉ SELECT sanitized view, hoặc không có SQL access
-  truy qua API đã authorize
+  SELECT only sanitized views, or zero direct SQL access
+  accesses via authorized API
 
 batch_cleanup:
-  quyền DELETE có kiểm soát, chỉ chạy maintenance
+  controlled DELETE rights, runs during maintenance only
 ```
 
-Các quyền **phải được điều chỉnh theo database vendor, Spring Batch version, DAO và cấu hình thực tế**. Đây là baseline PostgreSQL/JDBC, không phải danh sách bắt buộc giống nhau ở mọi sản phẩm JobRepository.
+Permissions **must be tailored to the database vendor, Spring Batch version, DAOs, and actual configuration**. This is a PostgreSQL/JDBC baseline, not a uniform mandatory list across all JobRepository implementations.
 
-### 4.2. Tầng ứng dụng: “người dùng được phép vận hành job nào?”
+### 4.2. Application Layer: "Which Jobs May the User Operate?"
 
-| Quyền nghiệp vụ | Ví dụ thao tác | Không nên mặc định kèm |
+| Business Permission | Example Operations | Should NOT Include by Default |
 | --- | --- | --- |
-| `BATCH_VIEW` | Xem trạng thái/counters đã lọc | Xem serialized ExecutionContext |
-| `BATCH_LAUNCH` | Chạy job được cấp quyền | Chạy mọi job với tham số tùy ý |
-| `BATCH_STOP` | Yêu cầu dừng execution đúng scope | Kill DB/session hoặc phá metadata |
-| `BATCH_RESTART` | Restart failed execution được phép | Tạo JobInstance mới ngoài scope |
-| `BATCH_RECOVER` | Xử lý trạng thái stale theo runbook | Sửa `BATCH_*` tùy tiện |
-| `BATCH_ADMIN` | Quản lý cấu hình vận hành theo policy | DB superuser hoặc quyền xem toàn PII |
-| `BATCH_AUDIT` | Xem audit trail theo quyền | Xem tất cả secrets/raw payload |
-| `BATCH_SCHEMA_MIGRATE` | Thực hiện migration có approval | Quyền runtime lâu dài |
+| `BATCH_VIEW` | View filtered statuses/counters | View serialized ExecutionContext |
+| `BATCH_LAUNCH` | Launch authorized jobs | Launch any job with arbitrary parameters |
+| `BATCH_STOP` | Request stop on in-scope executions | Kill DB sessions or corrupt metadata |
+| `BATCH_RESTART` | Restart authorized failed executions | Create new JobInstances outside scope |
+| `BATCH_RECOVER` | Handle stale state per runbook | Arbitrarily edit `BATCH_*` tables |
+| `BATCH_ADMIN` | Manage operational config per policy | DB superuser or unrestricted PII access |
+| `BATCH_AUDIT` | View audit trail per authorization | View all secrets/raw payloads |
+| `BATCH_SCHEMA_MIGRATE` | Run approved migrations | Long-lived runtime privileges |
 
-Một người có `BATCH_RESTART` trong **job A** không nhất thiết được restart job B của tenant khác. **Execution ID không phải chứng chỉ quyền truy cập**; phải tra trusted job/tenant ownership trước khi thực hiện command.
+Someone holding `BATCH_RESTART` for **job A** is not automatically allowed to restart job B of another tenant. **An execution ID is not an authorization token**; verify trusted job/tenant ownership before executing any command.
 
-## 5. Kiến trúc vai trò tách biệt
+## 5. Separated-Role Architecture
 
 ```mermaid
 flowchart TB
@@ -188,32 +188,32 @@ flowchart TB
     W -->|"business permissions"| BIZ
 ```
 
-### 5.1. Vai trò và danh tính không giống nhau
+### 5.1. Roles and Identities Are Not the Same
 
-Với PostgreSQL, có thể cấp **group roles không LOGIN**:
+In PostgreSQL, you can define **NOLOGIN group roles**:
 
 ```text
-batch_runtime   (NOLOGIN) = tập quyền DML cần thiết
-batch_observer  (NOLOGIN) = tập quyền đọc có kiểm soát
+batch_runtime   (NOLOGIN) = required DML permission set
+batch_observer  (NOLOGIN) = controlled read-only set
 
 manager_svc_login  -> member of batch_runtime
-worker_svc_login   -> member of batch_runtime (nếu worker dùng JobRepository)
-ops_api_login      -> member of batch_observer (nếu cần raw JobExplorer)
+worker_svc_login   -> member of batch_runtime (if worker uses JobRepository)
+ops_api_login      -> member of batch_observer (if raw JobExplorer is needed)
 ```
 
-**Mỗi process có login riêng** để audit/rotate tốt hơn, dù có thể kế thừa một tập quyền runtime giống nhau. Không chia sẻ cùng một credential DBA giữa CI/CD, manager, workers và dashboard.
+**Each process gets its own login** for cleaner auditing and rotation, even when inheriting a common runtime permission set. Never share a single DBA credential across CI/CD, managers, workers, and dashboards.
 
-### 5.2. Chọn phạm vi theo môi trường
+### 5.2. Scoping by Environment
 
-- Development: schema/test database riêng, dữ liệu synthetic.
-- Staging: schema riêng, roles gần production, kiểm thử denial/recovery.
-- Production: quyền tối thiểu, provisioning/migration riêng, audit.
-- Multi-tenant: cân nhắc **tách repository theo trust boundary** nếu yêu cầu cô lập metadata cao; chỉ đặt `tenantId` vào JobParameters không tạo DB isolation.
-- Disaster recovery: read replica/backup có quyền và consistency rõ; **writer JobRepository** cần endpoint có khả năng ghi và nhất quán theo yêu cầu framework.
+- Development: dedicated schema/test database, synthetic data.
+- Staging: dedicated schema, production-like roles, denial/recovery testing.
+- Production: least privilege, separated provisioning/migration, auditing.
+- Multi-tenant: consider **separating repositories by trust boundary** when strict metadata isolation is required; putting `tenantId` in JobParameters alone does not create DB isolation.
+- Disaster recovery: read replicas/backups with clear permissions and consistency; **JobRepository writers** require a writable endpoint matching framework consistency guarantees.
 
-## 6. PostgreSQL: tách schema JobRepository
+## 6. PostgreSQL: Isolating the JobRepository Schema
 
-Một phương án khả thi là đặt toàn bộ metadata trong schema riêng `batch_meta` bên trong database `batchdb`.
+A practical approach is placing all metadata inside a dedicated `batch_meta` schema within database `batchdb`.
 
 ```text
 database: batchdb
@@ -225,145 +225,145 @@ batch_meta.batch_job_execution_params
 batch_meta.batch_step_execution
 batch_meta.batch_job_execution_context
 batch_meta.batch_step_execution_context
-batch_meta.batch_job_seq                    # ví dụ Spring Batch 5.2
+batch_meta.batch_job_seq                    # Spring Batch 5.2 example
 batch_meta.batch_job_execution_seq
 batch_meta.batch_step_execution_seq
 ```
 
-PostgreSQL gấp tên identifier **không đặt dấu ngoặc kép** về chữ thường; vì vậy DDL `CREATE TABLE BATCH_JOB_EXECUTION` thường tạo tên catalog `batch_job_execution`. Đừng trộn object có tên **được quote chữ hoa** với object không quote mà chưa kiểm tra schema thật.
+PostgreSQL folds **unquoted** identifiers to lowercase; hence `CREATE TABLE BATCH_JOB_EXECUTION` typically creates catalog name `batch_job_execution`. Never mix **double-quoted uppercase** object names with unquoted objects without verifying the actual schema.
 
-### 6.1. Vì sao schema riêng giúp giảm quyền?
+### 6.1. Why Does a Separate Schema Reduce Privileges?
 
-- Có thể `GRANT ON ALL TABLES IN SCHEMA batch_meta` nếu schema chỉ chứa Batch metadata.
-- Runtime không cần quyền DDL trong `public` hay business schema.
-- Dễ đặt `tablePrefix="batch_meta.BATCH_"` để ứng dụng truy đúng bảng.
-- Dễ phân quyền backup/monitoring và schema migration.
-- Giảm rủi ro do `search_path` trỏ tới schema do role khác có thể `CREATE` object.
+- Allows `GRANT ON ALL TABLES IN SCHEMA batch_meta` when the schema contains only Batch metadata.
+- Runtime needs zero DDL rights in `public` or business schemas.
+- Easy to set `tablePrefix="batch_meta.BATCH_"` so the application targets the exact tables.
+- Simplifies permissioning for backups/monitoring and schema migrations.
+- Reduces risk from `search_path` resolving to schemas where another role can `CREATE` objects.
 
-**Không coi schema riêng là ranh giới bảo mật tuyệt đối giữa tenants nếu tất cả dùng cùng SQL role có SELECT mọi bảng.** Quyền phải tiếp tục được giới hạn theo login và truy cập API.
+**Do not treat a separate schema as an absolute tenant security boundary if everyone shares the same SQL role with SELECT across all tables.** Access must still be restricted by login and API authorization.
 
-### 6.2. Khởi tạo schema bằng migration identity
+### 6.2. Initializing the Schema with a Migration Identity
 
-Ví dụ DBA đã tạo `batch_schema_owner` với `NOLOGIN` và migration pipeline có quyền vận hành theo quy trình riêng:
+Suppose the DBA pre-created `batch_schema_owner` with `NOLOGIN` and the migration pipeline operates under its own controlled process:
 
 ```sql
--- Chạy bởi principal có quyền tạo schema và gán owner.
--- CHỈ minh họa, không dùng runtime service account.
+-- Run by a principal authorized to create schemas and assign owners.
+-- ILLUSTRATIVE ONLY; never use a runtime service account.
 CREATE SCHEMA batch_meta AUTHORIZATION batch_schema_owner;
 
--- Migration service triển khai schema-postgresql.sql đúng phiên bản
--- Spring Batch trong schema batch_meta, ví dụ bằng:
+-- Migration service deploys schema-postgresql.sql matching the exact
+-- Spring Batch version inside schema batch_meta, e.g. via:
 --   SET ROLE batch_schema_owner;
 --   SET search_path TO batch_meta;
 --   [execute reviewed schema-postgresql.sql using migration tool]
 --   RESET ROLE;
 --
--- Không copy [execute ...] như một SQL statement thực.
+-- Do not copy [execute ...] as a literal SQL statement.
 ```
 
-**Quan trọng:** lệnh trên **không tự sinh các bảng Spring Batch**. Phải chạy **DDL chính thức của đúng Spring Batch version/vendor**, có kiểm soát migration, check constraints và indexes. Không cho JVM production tự quyết định khi nào drop/create metadata.
+**Important:** the commands above **do not generate Spring Batch tables automatically**. You must run the **official DDL for your exact Spring Batch version/vendor**, with controlled migrations, check constraints, and indexes. Never let production JVMs decide on their own when to drop/create metadata.
 
-### 6.3. Version 5.2 và 6.1: tên sequence có thể khác
+### 6.3. Versions 5.2 and 6.1: Sequence Names May Differ
 
-| Nguồn tham khảo | Sequence định danh JobInstance | Khác |
+| Reference Source | JobInstance ID Sequence | Others |
 | --- | --- | --- |
 | Spring Batch 5.2 schema appendix | `BATCH_JOB_SEQ` | `BATCH_JOB_EXECUTION_SEQ`, `BATCH_STEP_EXECUTION_SEQ` |
 | Spring Batch 6.1 schema appendix | `BATCH_JOB_INSTANCE_SEQ` | `BATCH_JOB_EXECUTION_SEQ`, `BATCH_STEP_EXECUTION_SEQ` |
 
-**Không đoán tên sequence theo thói quen.** Đọc metadata schema/migration **của artifact Spring Batch thực tế** và kiểm tra catalog DB. Nếu migrate 5→6, schema/DAO/sequence mapping phải nhất quán; `GRANT` trên sequence không tồn tại không khắc phục lỗi thiếu migration.
+**Never guess sequence names from habit.** Inspect the schema/migration DDL **in your actual Spring Batch artifact** and check the DB catalog. When migrating 5→6, schema/DAO/sequence mappings must stay aligned; granting privileges on a nonexistent sequence will not fix a missing migration.
 
-## 7. PostgreSQL: quyền runtime và observer
+## 7. PostgreSQL: Runtime and Observer Permissions
 
-**Giả định của ví dụ:** schema `batch_meta` **chỉ chứa Spring Batch metadata**, các bảng và sequences đã tồn tại do migration. Các roles `batch_runtime` và `batch_observer` là group roles đã được tạo trước. Chạy GRANT/REVOKE bằng owner/DBA có quyền tương ứng; **không** chạy bằng service account. Đây là template để review, không phải script áp dụng mù quáng vào shared database.
+**Example assumptions:** schema `batch_meta` **contains only Spring Batch metadata**, and tables/sequences already exist from migrations. Roles `batch_runtime` and `batch_observer` are pre-created group roles. Execute GRANT/REVOKE as an authorized owner/DBA; **never** run these as a service account. This is a template to review, not a script to run blindly on a shared database.
 
-### 7.1. Quyền schema, tables, sequences là ba lớp khác nhau
+### 7.1. Schema, Table, and Sequence Permissions Are Three Distinct Layers
 
 ```sql
--- 1. Chặn truy cập thừa qua PUBLIC trên schema riêng:
+-- 1. Revoke excess access via PUBLIC on the dedicated schema:
 REVOKE ALL ON SCHEMA batch_meta FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA batch_meta FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA batch_meta FROM PUBLIC;
 
--- 2. Cho runtime/observer nhìn thấy object names trong schema:
+-- 2. Allow runtime/observer to see object names in the schema:
 GRANT USAGE ON SCHEMA batch_meta
     TO batch_runtime, batch_observer;
 
--- 3. Runtime DML: đọc, tạo và cập nhật metadata;
---    không cấp DELETE, TRUNCATE, TRIGGER, CREATE hay quyền owner.
+-- 3. Runtime DML: read, insert, and update metadata;
+--    do not grant DELETE, TRUNCATE, TRIGGER, CREATE, or ownership.
 GRANT SELECT, INSERT, UPDATE
     ON ALL TABLES IN SCHEMA batch_meta
     TO batch_runtime;
 
--- 4. Cấp nextval() cho runtime trên các sequences đã tạo.
+-- 4. Grant nextval() to runtime on already-created sequences.
 GRANT USAGE
     ON ALL SEQUENCES IN SCHEMA batch_meta
     TO batch_runtime;
 
--- 5. Observer kỹ thuật đọc metadata thô.
---    Chỉ dùng cho principal đã được phép thấy JobParameters/Context!
+-- 5. Technical observer reading raw metadata.
+--    Only for principals authorized to view JobParameters/Context!
 GRANT SELECT
     ON ALL TABLES IN SCHEMA batch_meta
     TO batch_observer;
 ```
 
-**Phân tích từng nhóm:**
+**Breakdown of each group:**
 
-- `USAGE ON SCHEMA` cho phép tham chiếu object trong schema; **không cấp quyền SELECT table**.
-- `SELECT, INSERT, UPDATE ON TABLE` cho phép thao tác metadata nhưng không cấp quyền thay cấu trúc table.
-- `USAGE ON SEQUENCE` trên PostgreSQL cho phép gọi `nextval()` theo quyền tương ứng, phục vụ cấp ID; nó **khác** `USAGE ON SCHEMA`.
-- `USAGE ON SEQUENCES` ở đây **không cấp cho observer**, vì dashboard thường không cần cấp ID mới.
-- `REVOKE ... FROM PUBLIC` không lấy đi quyền owner/superuser hoặc quyền đã cấp qua role khác. Muốn least privilege phải **audit mọi đường kế thừa quyền**.
-- `ON ALL TABLES/SEQUENCES IN SCHEMA` chỉ ảnh hưởng **objects hiện có**; DDL tạo object mới cần được cấp quyền sau migration hoặc quản lý default privileges.
-- Trong schema có thêm business/audit tables, **không** dùng `ALL TABLES`; liệt kê riêng đúng sáu bảng metadata.
+- `USAGE ON SCHEMA` allows referencing objects inside the schema; **it does not grant SELECT on tables**.
+- `SELECT, INSERT, UPDATE ON TABLE` allows metadata operations without permitting table structure changes.
+- `USAGE ON SEQUENCE` in PostgreSQL permits calling `nextval()` (and `currval()`) for ID generation; it is **distinct from** `USAGE ON SCHEMA`.
+- `USAGE ON SEQUENCES` is **omitted for observer**, since dashboards normally never allocate new IDs.
+- `REVOKE ... FROM PUBLIC` does not strip owner/superuser rights or privileges inherited via other roles. True least privilege requires **auditing every inheritance path**.
+- `ON ALL TABLES/SEQUENCES IN SCHEMA` applies only to **existing objects**; new objects added by DDL need grants after migration or managed default privileges.
+- If the schema also holds business/audit tables, **do not** use `ALL TABLES`; explicitly list only the six metadata tables.
 
-### 7.2. Quyền cần cho runtime không nhất thiết có DELETE
+### 7.2. Runtime Does Not Necessarily Need DELETE
 
-Spring Batch JDBC repository thông thường tạo và cập nhật metadata để phục vụ lifecycle. **Xóa lịch sử/cắt retention** nên là công việc riêng có approval, backup và kiểm tra JobInstance không còn cần restart.
+Standard Spring Batch JDBC repositories insert and update metadata to drive lifecycle state. **History deletion / retention pruning** should be a separate job with approval, backups, and verification that affected JobInstances no longer require restarting.
 
-Vì vậy role runtime nên thử trước với:
+Therefore, start testing the runtime role with:
 
 ```text
-SELECT + INSERT + UPDATE trên metadata
-USAGE trên schema và ID sequences
-KHÔNG DELETE / TRUNCATE / CREATE / DROP
+SELECT + INSERT + UPDATE on metadata
+USAGE on schema and ID sequences
+NO DELETE / TRUNCATE / CREATE / DROP
 ```
 
-Nếu custom DAO hoặc vendor schema cần quyền khác, phải thu thập bằng chứng từ integration test rồi cấp **đúng object/operation**, không chữa lỗi bằng `GRANT ALL PRIVILEGES ON DATABASE`.
+If custom DAOs or vendor schemas require additional rights, gather evidence from integration tests and grant **the exact object/operation**, never fixing errors with `GRANT ALL PRIVILEGES ON DATABASE`.
 
-### 7.3. Không cấp mọi quyền chỉ vì worker bị `permission denied`
+### 7.3. Never Grant Everything Because a Worker Hit `permission denied`
 
-Một lỗi thường gặp:
+A common error:
 
 ```text
 ERROR: permission denied for sequence batch_job_seq
 ```
 
-Cách xử lý đúng: xác minh role runtime, schema và đúng ID generator của phiên bản, rồi grant `USAGE` cho **sequence cần thiết**. Cách sai: đổi JDBC user thành `postgres`/superuser hoặc cấp `GRANT ALL ON DATABASE`.
+Correct fix: verify the runtime role, schema, and exact ID generator for your version, then grant `USAGE` on **the required sequence**. Wrong fix: switching the JDBC user to `postgres`/superuser or running `GRANT ALL ON DATABASE`.
 
-Tương tự, nếu worker remote partitioning thiếu `UPDATE` trên `BATCH_STEP_EXECUTION`, phải xử lý quyền metadata tối thiểu và topology, **không** thêm `ALTER TABLE`/`DROP TABLE`.
+Similarly, if a remote partitioning worker lacks `UPDATE` on `BATCH_STEP_EXECUTION`, fix the minimal metadata privileges and topology—**never** add `ALTER TABLE`/`DROP TABLE`.
 
-### 7.4. Grant theo đúng nhóm login
+### 7.4. Granting to the Right Login Groups
 
 ```sql
--- Login roles phải đã được provision với credential/identity an toàn
--- bởi platform. Không tạo password literal trong script.
+-- Login roles must already be provisioned with secure credentials/identities
+-- by the platform. Never put literal passwords in scripts.
 GRANT batch_runtime TO batch_manager_login;
 GRANT batch_runtime TO batch_worker_login;
 GRANT batch_observer TO batch_ops_api_login;
 ```
 
-PostgreSQL role membership/inheritance có thay đổi chi tiết giữa versions; xác minh runtime login thực sự **kế thừa quyền** hoặc chuyển role đúng cách. Không cấp `batch_schema_owner` cho runtime.
+PostgreSQL role membership/inheritance details vary slightly across versions; verify that runtime logins actually **inherit permissions** or switch roles properly. Never grant `batch_schema_owner` to runtime.
 
-**Tách login giúp audit:** có thể biết thao tác đến từ manager, worker hoặc Ops API. Nếu tất cả login cùng nằm trong `batch_runtime` thì **SQL privileges vẫn như nhau**; muốn hạn chế worker không launch job bằng quyền SQL đơn thuần, cần kiến trúc tách capability và application authorization hoặc custom database API được thiết kế riêng.
+**Separating logins helps auditing:** you can tell whether an operation came from the manager, worker, or Ops API. While logins inside `batch_runtime` share **the same SQL privileges**, preventing a worker from launching jobs purely at the SQL level requires an architecture separating capabilities and application authorization or a custom database API.
 
-## 8. Kiểm tra grants: đừng dựa vào suy đoán
+## 8. Auditing Grants: Never Rely on Guesswork
 
-Một nhóm vận hành nên có **permission inventory** tại thời điểm deployment và sau schema migration.
+An operations team should maintain a **permission inventory** at deployment time and after every schema migration.
 
-### 8.1. Query kiểm chứng quyền
+### 8.1. Privilege Verification Query
 
 ```sql
--- Chạy bằng quyền có thể truy vấn pg_catalog.
+-- Run with a role permitted to query pg_catalog.
 SELECT
     has_schema_privilege(
         'batch_manager_login', 'batch_meta', 'USAGE')
@@ -395,9 +395,9 @@ SELECT
         AS observer_can_change_context;
 ```
 
-Kỳ vọng theo baseline: runtime có schema/SELECT/INSERT/UPDATE; không DELETE; observer không UPDATE context. Đây là **kiểm tra metadata quyền**, không phải integration test chạy job thật.
+Baseline expectation: runtime has schema/SELECT/INSERT/UPDATE; no DELETE; observer cannot UPDATE context. This is a **privilege metadata check**, not a real job integration test.
 
-### 8.2. Kiểm tra sequences đúng phiên bản
+### 8.2. Verifying Version-Accurate Sequences
 
 ```sql
 SELECT
@@ -408,7 +408,7 @@ WHERE schemaname = 'batch_meta'
 ORDER BY sequencename;
 ```
 
-Sau khi xác định tên thật (ví dụ `batch_job_seq` ở Spring Batch 5.2):
+After confirming the real name (e.g., `batch_job_seq` in Spring Batch 5.2):
 
 ```sql
 SELECT has_sequence_privilege(
@@ -418,17 +418,17 @@ SELECT has_sequence_privilege(
 ) AS manager_can_nextval;
 ```
 
-**Nếu tên sequence khác phiên bản**, query này cần đổi đúng tên; không thay sequence name trong Spring Batch tùy tiện rồi bỏ qua migration/compatibility. `pg_sequences` không nhất thiết cho thấy giá trị sequence hiện tại nếu thiếu quyền; chỉ cần tên là đủ để kiểm tra grants.
+**If sequence names differ across versions**, update this query with the exact name; never rename Spring Batch sequences arbitrarily and ignore migration/compatibility. `pg_sequences` may not display current sequence values without privileges; names alone suffice for checking grants.
 
-### 8.3. Negative tests trong database tạm
+### 8.3. Negative Tests in a Temporary Database
 
-Chạy bằng **đúng principal runtime** ở staging/test DB:
+Execute as **the actual runtime principal** in a staging/test DB:
 
 ```text
 Allowed:
   SELECT execution metadata
-  INSERT/UPDATE thông qua JobRepository API
-  nextval() qua ID generation khi launch job
+  INSERT/UPDATE via JobRepository API
+  nextval() via ID generation when launching a job
 
 Denied:
   DELETE FROM batch_meta.batch_job_execution ...
@@ -438,13 +438,13 @@ Denied:
   CREATE TABLE batch_meta.arbitrary_table ...
 ```
 
-**Không thực hiện các câu destructive SQL này trên production** chỉ để thử permission. Test bằng isolated database và role thực tế; riêng `DELETE` phải được gói rollback và test fixture an toàn. PostgreSQL object owner/superuser có quyền đặc biệt nên kết quả thử bằng DBA account không chứng minh quyền runtime.
+**Never execute destructive SQL statements like these in production** just to test permissions. Test in an isolated database using the actual role; wrap any `DELETE` tests in rollbacks on safe fixtures. PostgreSQL object owners/superusers bypass normal grants, so testing as a DBA account does not prove runtime permissions work.
 
-## 9. DDL/migration và runtime phải là hai vòng đời khác nhau
+## 9. DDL/Migration and Runtime Must Be Separate Lifecycles
 
-### 9.1. Không để JVM tự nâng quyền để “tạo bảng nếu thiếu”
+### 9.1. Do Not Let the JVM Self-Elevate to "Create Missing Tables"
 
-Một deployment thường gặp:
+A common deployment setting:
 
 ```yaml
 spring:
@@ -453,47 +453,47 @@ spring:
       initialize-schema: never
 ```
 
-Đây là **ví dụ Spring Boot property** để tránh tự khởi tạo schema ở ứng dụng production (tùy Boot auto-configuration/version). Migration tool (Flyway/Liquibase/DBA pipeline) tạo/upgrade `BATCH_*` theo artifact version.
+This is a **Spring Boot property example** to prevent automatic schema initialization in production apps (depending on Boot auto-configuration/version). Migration tools (Flyway/Liquibase/DBA pipelines) create/upgrade `BATCH_*` according to the artifact version.
 
-**Lưu ý:** khi bạn dùng `@EnableBatchProcessing` hoặc tự tạo DataSource/JobRepository, auto-configuration của Spring Boot có thể backing off; phải kiểm tra thực tế bean/config đang kích hoạt. `initialize-schema: never` **không** tự ngăn một init script custom khác đã được ứng dụng bật.
+**Note:** if you use `@EnableBatchProcessing` or manually define DataSource/JobRepository beans, Spring Boot auto-configuration may back off; verify which beans/configs are actually active. `initialize-schema: never` **does not** automatically disable custom init scripts enabled elsewhere in the application.
 
-### 9.2. Chu trình migration an toàn
+### 9.2. Safe Migration Cycle
 
-1. Ghi lại Spring Batch/Boot/JDBC driver version, metadata schema version và prefix.
-2. Chuẩn bị DDL từ đúng artifact hoặc migration đã được review.
-3. Backup metadata theo runbook, xác định job đang chạy và downtime/compatibility.
-4. Quiesce/pause new job launches khi migration không online-safe.
-5. Chạy migration bằng **dedicated migration identity**, không dùng manager runtime.
-6. Kiểm tra tables/sequences/indexes/constraints và update grants cho objects mới.
-7. Chạy smoke test `start → step update → fail/restart → complete` bằng runtime identity.
-8. Xác minh `JobExplorer` có thể đọc context và `JobOperator` điều khiển đúng quyền.
-9. Đo `JobRepository` lock contention, SQL latency và connection pool dưới tải phân tán.
-10. Chỉ cho phép rollout workers khi version metadata/message DTO tương thích.
+1. Record Spring Batch/Boot/JDBC driver versions, metadata schema version, and prefix.
+2. Prepare DDL from the exact artifact or reviewed migration scripts.
+3. Back up metadata per runbook; check running jobs and downtime/compatibility.
+4. Quiesce/pause new job launches if the migration is not online-safe.
+5. Execute migrations using a **dedicated migration identity**, never the manager runtime account.
+6. Verify tables/sequences/indexes/constraints and apply grants to new objects.
+7. Run a smoke test `start → step update → fail/restart → complete` using the runtime identity.
+8. Verify `JobExplorer` reads context properly and `JobOperator` enforces authorization.
+9. Measure `JobRepository` lock contention, SQL latency, and connection pools under distributed load.
+10. Roll out workers only once metadata/message DTO versions are compatible.
 
-**Không thu hồi quyền runtime giữa lúc job đang checkpoint** mà không có maintenance plan. Một `permission denied` giữa chunk có thể để business sink và metadata không đồng bộ, gây replay khi restart.
+**Never revoke runtime privileges while a job is actively checkpointing** without a maintenance plan. A `permission denied` mid-chunk can leave the business sink and metadata out of sync, causing replays on restart.
 
-### 9.3. Object mới sau migration không tự thừa hưởng GRANT cũ
+### 9.3. Post-Migration Objects Do Not Inherit Old GRANTs Automatically
 
-PostgreSQL `GRANT ON ALL TABLES IN SCHEMA` tác động lên **các bảng tồn tại tại thời điểm grant**. DDL tạo bảng/sequence mới sau đó có thể cần `ALTER DEFAULT PRIVILEGES` **cho đúng role tạo object**, hoặc reapply grants có kiểm soát.
+PostgreSQL `GRANT ON ALL TABLES IN SCHEMA` applies to **tables existing at the time of the grant**. Subsequent DDL creating new tables/sequences may require `ALTER DEFAULT PRIVILEGES` **for the exact object-creating role**, or controlled reapplication of grants.
 
-Đừng viết một lệnh `ALTER DEFAULT PRIVILEGES` chung rồi tưởng mọi migration identity đều được bao phủ: default privileges phụ thuộc role tạo object, schema và quyền thực tế. CI nên **kiểm tra grants sau mỗi migration**.
+Do not write a single generic `ALTER DEFAULT PRIVILEGES` statement assuming every migration identity is covered: default privileges are scoped to the creator role, schema, and effective rights. CI should **verify grants after every migration**.
 
-### 9.4. Chỉ cleanup khi đã hiểu retention/restart
+### 9.4. Clean Up Only After Understanding Retention and Restarts
 
-Xóa `BATCH_*` có thể làm mất:
+Deleting `BATCH_*` rows can destroy:
 
-- checkpoint để restart một failed JobInstance;
-- chứng cứ execution đã chạy để ngăn duplicate launch;
-- lịch sử sự cố/audit vận hành;
-- khả năng đối chiếu với business sink.
+- checkpoints needed to restart a failed JobInstance;
+- evidence of prior executions preventing duplicate launches;
+- incident/operational audit history;
+- reconciliation traceability against the business sink.
 
-Cleanup phải có **retention policy, backup, thứ tự khóa ngoại và phê duyệt**, chạy bằng role riêng chỉ khi job đã đạt điều kiện archive. Không cấp `DELETE` cho tất cả workers để họ “tự cleanup”.
+Cleanup requires a **retention policy, backups, foreign-key ordering, and approval**, executed under a dedicated role only once jobs meet archival criteria. Never grant `DELETE` to all workers to "clean up after themselves."
 
-## 10. Spring Batch 5.x: cấu hình JobRepository DataSource riêng
+## 10. Spring Batch 5.x: Configuring a Dedicated JobRepository DataSource
 
-Trong Spring Batch **5.2.x**, có thể sử dụng `@EnableBatchProcessing` để chỉ định DataSource/transaction manager của repository và prefix cho bảng.
+In Spring Batch **5.2.x**, `@EnableBatchProcessing` can specify the repository's DataSource/transaction manager and table prefix.
 
-### 10.1. Java configuration minh họa
+### 10.1. Illustrative Java Configuration
 
 ```java
 import javax.sql.DataSource;
@@ -529,9 +529,9 @@ public class BatchRepositoryConfiguration {
 }
 ```
 
-Đây là cấu hình **cho Spring Batch 5.2 + Spring Boot/Hikari ở môi trường có đúng dependencies**. Trong Spring Batch 6.x, `@EnableJdbcJobRepository` là cơ chế cấu hình JDBC cụ thể; không copy nguyên API ví dụ 5.2 sang 6.x mà không đối chiếu. Nếu đã extends `DefaultBatchConfiguration` thì không dùng chồng `@EnableBatchProcessing`; chọn một phương thức cấu hình.
+This configuration targets **Spring Batch 5.2 + Spring Boot/Hikari with the appropriate dependencies**. In Spring Batch 6.x, `@EnableJdbcJobRepository` is the dedicated JDBC configuration mechanism; do not copy 5.2 APIs straight into 6.x without checking. If already extending `DefaultBatchConfiguration`, do not combine it with `@EnableBatchProcessing`; pick one configuration approach.
 
-### 10.2. Property layout tránh secrets trong source
+### 10.2. Property Layout Keeping Secrets Out of Source
 
 ```yaml
 app:
@@ -547,26 +547,26 @@ spring:
       initialize-schema: never
 ```
 
-Runtime secret `app.batch.datasource.password` được inject từ **Secret Manager/Kubernetes Secret/Workload Identity** theo cơ chế hạ tầng; không ghi password thật trong YAML hoặc `JobParameters`. URL trên là **địa chỉ minh họa**, chưa có CA/truststore/hostname hoàn chỉnh cho mọi môi trường.
+The runtime secret `app.batch.datasource.password` is injected via **Secret Manager/Kubernetes Secret/Workload Identity** per infrastructure standards; never write real passwords in YAML or `JobParameters`. The URL above is an **illustrative address** lacking full CA/truststore/hostname setup for every environment.
 
-**Tại sao `tablePrefix = "batch_meta.BATCH_"`?** Framework xây tên bảng từ prefix + tên logic, ví dụ `batch_meta.BATCH_STEP_EXECUTION`. Schema `batch_meta` phải thực sự chứa các bảng đúng tên, sequences đúng version, và runtime login có `USAGE` schema cùng DML grants.
+**Why `tablePrefix = "batch_meta.BATCH_"`?** The framework builds table names from prefix + logical name, e.g., `batch_meta.BATCH_STEP_EXECUTION`. Schema `batch_meta` must actually contain tables with exact names, version-matched sequences, and runtime login `USAGE` + DML grants.
 
-### 10.3. Những bẫy cấu hình thường gặp
+### 10.3. Common Configuration Pitfalls
 
-- Cấu hình một `DataSource` cho business DB nhưng `JobRepository` lại tự dùng default `dataSource` khác.
-- Spring Boot/JDBC connection ở môi trường này dùng role khác môi trường test.
-- `JobExplorer` trỏ schema/prefix khác `JobRepository`, khiến monitoring/restart sai.
-- Worker remote dùng primary metadata DB khác manager hoặc chỉ trỏ read replica.
-- DBA chạy DDL dưới schema `public` trong khi code dùng `batch_meta.BATCH_`.
-- `BATCH_JOB_SEQ`/`BATCH_JOB_INSTANCE_SEQ` sai tên so với version hiện hành.
-- Hikari pool connections của mọi workers nhân lên vượt `max_connections`.
-- `sslmode=verify-full` bị thay bằng `disable` để “sửa lỗi” truststore.
-- Property binding Hikari `jdbc-url` bị nhầm với `url` trong custom DataSource.
-- Runtime identity có quyền DDL do DB migration setup tạm thời bị để nguyên.
+- Configuring a `DataSource` for the business DB while `JobRepository` silently uses another default `dataSource`.
+- Spring Boot/JDBC connection in one environment using a different role than the test environment.
+- `JobExplorer` pointing to a different schema/prefix than `JobRepository`, breaking monitoring/restarts.
+- Remote workers using a different primary metadata DB than the manager or hitting a read replica.
+- DBA running DDL in schema `public` while code expects `batch_meta.BATCH_`.
+- `BATCH_JOB_SEQ`/`BATCH_JOB_INSTANCE_SEQ` mismatched against the current version.
+- Hikari pool connections across all workers multiplying past `max_connections`.
+- Replacing `sslmode=verify-full` with `disable` to "fix" truststore errors.
+- Confusing Hikari's `jdbc-url` property with `url` in custom DataSources.
+- Leaving temporary DDL privileges on the runtime identity after initial DB migration setup.
 
-## 11. Tách business DataSource khỏi metadata DataSource
+## 11. Separating the Business DataSource from the Metadata DataSource
 
-Trong một job ETL, có thể cần:
+In an ETL job, you may need:
 
 ```text
 metadataDb:
@@ -580,13 +580,13 @@ sourceDb:
 
 sinkDb:
   account = batch_sink_writer
-  rights  = đúng tables/procedures cần write
+  rights  = exact tables/procedures needing writes
   purpose = idempotent business effect
 ```
 
-Một tài khoản `batch_runtime` có quyền `INSERT/UPDATE BATCH_*` **không nên** mặc nhiên có quyền `UPDATE payment_transactions`. Ngược lại business writer không cần quyền sửa `BATCH_STEP_EXECUTION` nếu framework dùng một metadata connection riêng.
+A `batch_runtime` account allowed to `INSERT/UPDATE BATCH_*` **should not** automatically hold `UPDATE payment_transactions`. Conversely, a business writer needs no permission to modify `BATCH_STEP_EXECUTION` when the framework uses a dedicated metadata connection.
 
-### 11.1. Transaction boundaries không tự hợp nhất
+### 11.1. Transaction Boundaries Do Not Merge Automatically
 
 ```mermaid
 sequenceDiagram
@@ -597,18 +597,18 @@ sequenceDiagram
     S-->>W: COMMIT success
     Note over W,R: Network interruption / worker crash
     W--xR: update StepExecution / ExecutionContext fails
-    Note over W: Retry cùng logical chunk có thể xảy ra
+    Note over W: Retry of same logical chunk may occur
 ```
 
-Tách DataSources giúp least privilege, nhưng **không tự tạo một distributed atomic transaction**. Khi business sink đã COMMIT mà metadata chưa update, restart có thể replay. Cần **idempotent writer/ledger**, stable IDs và reconciliation.
+Separating DataSources enforces least privilege, yet **does not automatically create a distributed atomic transaction**. When the business sink commits before metadata updates, restarts may replay. You need **idempotent writers/ledgers**, stable IDs, and reconciliation.
 
-### 11.2. Không dùng quyền DB để “đảm bảo exactly-once”
+### 11.2. Never Rely on DB Permissions to "Guarantee Exactly-Once"
 
-Một role chỉ có `INSERT/UPDATE` trên metadata không ngăn worker ghi trùng business rows nếu sink không có unique key/version logic. Bảo mật DB và idempotency phục vụ hai mục tiêu độc lập.
+A role holding only `INSERT/UPDATE` on metadata will not prevent a worker from writing duplicate business rows if the sink lacks unique keys/versioning logic. DB security and idempotency serve two independent goals.
 
-## 12. Remote partitioning: worker thường phải ghi JobRepository
+## 12. Remote Partitioning: Workers Usually Must Write to JobRepository
 
-Trong remote partitioning Spring Batch Integration, manager tạo partition `StepExecution`; worker thực thi step tương ứng, cập nhật trạng thái và `ExecutionContext` vào JobRepository theo topology.
+In Spring Batch Integration remote partitioning, the manager creates partition `StepExecution`s; workers execute their corresponding steps and update status and `ExecutionContext` in JobRepository depending on topology.
 
 ```mermaid
 flowchart LR
@@ -629,67 +629,67 @@ flowchart LR
     W2 --> S
 ```
 
-Nếu worker có thể cập nhật `StepExecution`, cấp ID/context tùy flow, thực tế thường cần **metadata runtime rights**, không chỉ `SELECT`. Điều kiện cụ thể phụ thuộc worker execution implementation và database vendor.
+If workers update `StepExecution`, allocate IDs/contexts depending on flow, they generally require **metadata runtime rights**, not just `SELECT`. Exact requirements depend on the worker execution implementation and database vendor.
 
-### 12.1. Có thể cấp worker quyền SELECT trên repository và không UPDATE không?
+### 12.1. Can Workers Be Given Only SELECT on Repository Without UPDATE?
 
-**Không theo mặc định đối với worker trực tiếp chạy một Step dùng JDBC JobRepository.** Bảo vệ đúng thường là:
+**Not by default for workers directly running a Step against JDBC JobRepository.** Standard protection typically involves:
 
-1. Dùng **distinct worker login** với group role runtime đủ DML tối thiểu.
-2. Mạng chỉ cho worker kết nối repository từ namespace/workload identity được phép.
-3. Không expose SQL credentials tới end users.
-4. Giữ quyền **JobOperator điều khiển job** chỉ ở manager/control service API.
-5. Dùng audit/alert nếu worker identity thực hiện thao tác SQL bất thường.
-6. Nếu cần DB-level hạn chế cập nhật **đúng StepExecution của worker**, phải thiết kế thêm stored procedures/RLS/custom DAO và **integration test toàn bộ restart/concurrency semantics**; stock JDBC JobRepository không tự sinh row-level ACL cho từng worker.
+1. Using a **distinct worker login** bound to a runtime group role with minimal DML.
+2. Network policies allowing workers to reach the repository only from authorized namespaces/workload identities.
+3. Never exposing SQL credentials to end users.
+4. Keeping **JobOperator control actions** restricted to the manager/control service API.
+5. Auditing/alerting if a worker identity performs unexpected SQL operations.
+6. If DB-level enforcement restricting updates to **only that worker's StepExecution** is needed, you must design stored procedures/RLS/custom DAOs and **integration-test all restart/concurrency semantics**; stock JDBC JobRepository does not generate per-worker row-level ACLs.
 
-**Không đơn giản áp RLS theo `tenantId` vào bảng framework** khi truy vấn DAO không truyền tenant scope; có thể làm các SQL SELECT/UPDATE metadata bị ẩn và phá lifecycle.
+**Never naively enable RLS by `tenantId` on framework tables** when framework DAOs do not pass tenant scope; metadata SELECT/UPDATE queries can silently hide rows and break lifecycle state.
 
-### 12.2. Shared JobRepository phải nhất quán
+### 12.2. A Shared JobRepository Must Be Consistent
 
-- Manager/remote partition workers cần thấy cùng logical metadata DB/schema.
-- Metadata writes không được route vào replica read-only.
-- `JobExplorer` của manager không nên chỉ đọc replica lagging rồi coi status là chưa có.
-- `StepExecution.VERSION` có optimistic locking nhưng không thay thế ownership/fencing bên ngoài.
-- Nếu worker cũ vẫn sống sau lease timeout và worker mới chạy cùng partition, cần quiescence/fencing/business sink guard.
+- Manager and remote partition workers must see the same logical metadata DB/schema.
+- Metadata writes must never route to a read-only replica.
+- Manager's `JobExplorer` must not read a lagging replica and mistake status as missing.
+- `StepExecution.VERSION` provides optimistic locking but does not replace external ownership/fencing.
+- If an old worker stays alive after a lease timeout while a new worker runs the same partition, you need quiescence/fencing/business sink guards.
 
-### 12.3. Phân quyền SQL không quyết định work scheduling
+### 12.3. SQL Permissions Do Not Govern Work Scheduling
 
-Việc worker có quyền ghi `BATCH_STEP_EXECUTION` không có nghĩa nó được quyền xử lý mọi partition. Manager/transport handler phải xác thực request, mapping `JobInstanceId + StepExecutionId + workerStepName` và không cho client tùy ý sửa StepExecution của job khác. **Broker credential/ACL** và **message validation** là lớp bổ sung.
+A worker's ability to write `BATCH_STEP_EXECUTION` does not mean it should be allowed to process every partition. Manager/transport handlers must validate requests, verify `JobInstanceId + StepExecutionId + workerStepName` mappings, and prevent arbitrary modification of another job's StepExecutions. **Broker credentials/ACLs** and **message validation** form an additional defense layer.
 
-## 13. Remote chunking: quyền repository của worker tùy topology
+## 13. Remote Chunking: Worker Repository Permissions Depend on Topology
 
-Trong remote chunking, manager `ItemReader` đóng gói `ChunkRequest` gửi qua broker; worker `ItemProcessor/ItemWriter` và trả `ChunkResponse`. Ở mô hình thông thường, **manager** quản lý `StepExecution`/checkpoint, còn worker **không cần trực tiếp sửa JobRepository** chỉ để xử lý chunk.
+In remote chunking, the manager's `ItemReader` packages `ChunkRequest` messages over the broker; workers run `ItemProcessor/ItemWriter` and return `ChunkResponse`. In the typical setup, the **manager** owns `StepExecution`/checkpoints, while workers **do not need to modify JobRepository directly** solely to process chunks.
 
-| Thành phần | Metadata access điển hình | Cần kiểm tra |
+| Component | Typical Metadata Access | What to Verify |
 | --- | --- | --- |
-| Remote chunking manager | Read/write JobRepository, StepExecution/JobExecution | DML và sequence grant |
-| Remote chunking worker | Có thể **không có** JobRepository connection | Worker's writer transaction/transport protocol |
-| Remote partitioning manager | Read/write metadata & create partitions | Repository primary, JobExplorer |
-| Remote partitioning worker | Read/write StepExecution/ExecutionContext theo model | DML, prefix, connection pool |
-| Read-only dashboard | JobExplorer/sanitized API | Không có raw edit |
-| Control plane | JobOperator operations theo RBAC | Chỉ job scope được cấp |
+| Remote chunking manager | Read/write JobRepository, StepExecution/JobExecution | DML and sequence grants |
+| Remote chunking worker | May have **no** JobRepository connection | Worker writer transaction/transport protocol |
+| Remote partitioning manager | Read/write metadata & create partitions | Primary repository, JobExplorer |
+| Remote partitioning worker | Read/write StepExecution/ExecutionContext per model | DML, prefix, connection pool |
+| Read-only dashboard | JobExplorer/sanitized API | No raw edits |
+| Control plane | JobOperator operations per RBAC | Scoped strictly to granted jobs |
 
-**Không cấp batch_runtime cho remote chunking worker chỉ vì tên “worker”.** Xem kiến trúc thật. Nếu worker còn chạy một Job/Step riêng, có `JobRepository` bean được sử dụng, hoặc custom ack state trong repository, cần cấp quyền tương ứng sau khi test.
+**Do not grant `batch_runtime` to a remote chunking worker just because it is named "worker."** Inspect the actual architecture. If the worker also runs its own Job/Step, injects a used `JobRepository` bean, or persists custom ack state in the repository, grant corresponding permissions after testing.
 
-### 13.1. Broker ACL cũng là permission boundary
+### 13.1. Broker ACLs Are Also a Permission Boundary
 
-Với remote chunking qua RabbitMQ/Kafka/JMS, worker cần quyền broker **consume đúng request**, **publish đúng reply**, và permissions phù hợp tới DLQ/retry khi áp dụng. Không dùng broker admin credential cho workers. Nhưng broker ACL **không bảo vệ** metadata DB nếu worker vẫn có JDBC credential quá rộng.
+With remote chunking over RabbitMQ/Kafka/JMS, workers need broker rights to **consume the right requests**, **publish the right replies**, and access DLQs/retries where applicable. Never give workers broker admin credentials. However, broker ACLs **do not protect** the metadata DB if a worker still holds overly broad JDBC credentials.
 
-## 14. JobExplorer: read-only không có nghĩa được lộ mọi field
+## 14. JobExplorer: Read-Only Does Not Mean Exposing Every Field
 
-Spring Batch `JobExplorer` được thiết kế để đọc metadata như JobInstances, JobExecutions và StepExecutions. Nó không cung cấp tính năng mutate lifecycle giống `JobRepository`; tuy nhiên nó có thể **đọc toàn bộ JobParameters/ExecutionContext/exit descriptions**.
+Spring Batch `JobExplorer` is designed to read metadata such as JobInstances, JobExecutions, and StepExecutions. It offers no lifecycle mutation methods like `JobRepository`; however, it can **read full JobParameters, ExecutionContext, and exit descriptions**.
 
-### 14.1. Ba cách cung cấp dữ liệu giám sát
+### 14.1. Three Approaches to Serving Monitoring Data
 
-| Cách | Ưu điểm | Rủi ro/giới hạn |
+| Approach | Pros | Risks / Limitations |
 | --- | --- | --- |
-| Raw SQL account `SELECT BATCH_*` | Điều tra sâu, ít code | Lộ context/params/stack trace |
-| `JobExplorer` trong Operations service | API framework ổn định hơn SQL thủ công | Trả domain object nguyên vẹn dễ lộ dữ liệu |
-| **Sanitized reporting API/view** | Allowlist đúng fields, dễ RBAC | Cần code và test security riêng |
+| Raw SQL account `SELECT BATCH_*` | Deep debugging, minimal code | Exposes contexts/params/stack traces |
+| `JobExplorer` in Operations service | More stable framework API than raw SQL | Returning raw domain objects easily leaks data |
+| **Sanitized reporting API/view** | Exact field allowlist, easy RBAC | Requires dedicated code and security tests |
 
-**Khuyến nghị cho dashboard rộng:** không cho truy toàn bảng `BATCH_*` và không serialize trực tiếp `JobExecution`/`ExecutionContext` vào JSON response. Tạo **DTO chỉ chứa fields an toàn**.
+**Recommendation for broad dashboards:** never allow unrestricted `BATCH_*` queries and never serialize `JobExecution`/`ExecutionContext` directly into JSON responses. Create **DTOs exposing only safe fields**.
 
-### 14.2. Ví dụ DTO trạng thái an toàn
+### 14.2. Example Safe Status DTO
 
 ```java
 record JobExecutionSummary(
@@ -701,22 +701,22 @@ record JobExecutionSummary(
         long processedCount) {}
 ```
 
-DTO chỉ là ví dụ. `jobType` nên là tên allowlisted; nếu `jobName` chứa tenant/customer ID, không trả nguyên nó. `processedCount` là counter kỹ thuật, không đương nhiên bằng unique business records sau retries.
+This DTO is illustrative. `jobType` should come from an allowlisted name; if `jobName` embeds tenant/customer IDs, do not return it verbatim. `processedCount` is a technical counter, not necessarily equal to unique business records after retries.
 
-Tránh trả:
+Avoid returning:
 
-- `JobParameters.toString()` và toàn bộ identifying/non-identifying parameter values;
-- `ExecutionContext` serialized map;
-- `EXIT_MESSAGE` chưa sanitize;
+- `JobParameters.toString()` or raw identifying/non-identifying parameter values;
+- serialized `ExecutionContext` maps;
+- unsanitized `EXIT_MESSAGE`;
 - raw file paths/tenant IDs/credential references;
-- toàn bộ `StepExecution` domain graph hoặc custom attributes do user nhập.
+- full `StepExecution` domain graphs or arbitrary user-supplied attributes.
 
-### 14.3. Reporting view nếu cần SQL riêng
+### 14.3. Reporting Views When Dedicated SQL Access Is Needed
 
-Giả sử DBA tạo thêm **schema báo cáo riêng** `batch_reporting` và một view do principal có đủ `SELECT` underlying metadata quản lý:
+Suppose a DBA creates a **separate reporting schema** `batch_reporting` with a view owned by a principal holding `SELECT` on the underlying metadata:
 
 ```sql
--- Chạy qua migration/DBA theo policy, không chạy bằng dashboard role.
+-- Run via migration/DBA per policy, never as the dashboard role.
 CREATE SCHEMA batch_reporting AUTHORIZATION batch_schema_owner;
 
 CREATE VIEW batch_reporting.job_execution_summary AS
@@ -730,41 +730,41 @@ FROM batch_meta.BATCH_JOB_EXECUTION je
 JOIN batch_meta.BATCH_JOB_INSTANCE ji
   ON ji.JOB_INSTANCE_ID = je.JOB_INSTANCE_ID;
 
--- Dashboard chỉ được tham chiếu view và schema reporting:
+-- Dashboard can only reference the reporting view and schema:
 GRANT USAGE ON SCHEMA batch_reporting TO batch_dashboard;
 GRANT SELECT
     ON batch_reporting.job_execution_summary TO batch_dashboard;
 ```
 
-**Điều kiện của ví dụ:** `batch_schema_owner` sở hữu view và có quyền đọc hai bảng underlying. `batch_dashboard` **không có** grant trên `batch_meta`. PostgreSQL view thông thường sử dụng quyền của view owner khi truy underlying tables; security invoker view và RLS có semantics khác theo version/config.
+**Conditions of this example:** `batch_schema_owner` owns the view and holds read rights on both underlying tables. `batch_dashboard` **has no** grants on `batch_meta`. Standard PostgreSQL views execute using the view owner's privileges against underlying tables; `security_invoker` views and RLS carry different semantics depending on version/config.
 
-**View này chưa lọc theo tenant** và vẫn hiển thị job name có thể nhạy cảm! Với multi-tenant, cần thêm trusted ownership mapping và row filtering hoặc cung cấp **API có authorization theo principal**, không chỉ một view tổng hợp dùng chung.
+**This view does not filter by tenant** and still displays potentially sensitive job names! For multi-tenant systems, add trusted ownership mapping and row filtering, or provide an **API enforcing per-principal authorization** instead of a single shared summary view.
 
-## 15. JobOperator: ai được start/stop/restart?
+## 15. JobOperator: Who Can Start, Stop, or Restart?
 
-`JobOperator` phối hợp với `JobRepository`, `JobExplorer`, `JobLauncher` và job registry để hỗ trợ thao tác vận hành như `start`, `stop`, `restart` và truy vấn. **Framework không tự quyết định người dùng nào được phép gọi mỗi thao tác cho mỗi job**. Phải dựng security boundary trong control-plane application.
+`JobOperator` coordinates with `JobRepository`, `JobExplorer`, `JobLauncher`, and the job registry to support operational actions such as `start`, `stop`, `restart`, and queries. **The framework does not decide which user can invoke which operation on which job.** You must build that security boundary in the control-plane application.
 
-### 15.1. Nguyên tắc API
+### 15.1. API Security Principles
 
-- Authentication: xác định user/service caller hợp lệ.
-- Authorization: kiểm tra **hành động + job type + tenant/owner scope + environment**.
-- Validation: chỉ nhận job names và parameter keys thuộc allowlist; không nhận class/script/SQL tùy ý.
-- Rate limit/admission: tránh user launch hàng trăm job cùng lúc.
-- Idempotency: chống nhấn nút launch/restart hai lần.
-- Audit: ai thao tác, trên execution nào, kết quả và lý do.
-- Response: không trả `JobParameters`/serialized contexts/raw error nếu chưa được phép.
-- Network: control API không expose công khai theo mặc định, cần TLS.
-- Async propagation: không giả định thread worker tự kế thừa Spring Security context của HTTP caller.
+- Authentication: verify a valid user/service caller.
+- Authorization: check **action + job type + tenant/owner scope + environment**.
+- Validation: accept only allowlisted job names and parameter keys; never accept arbitrary classes/scripts/SQL.
+- Rate limiting/admission: prevent a user from launching hundreds of jobs concurrently.
+- Idempotency: guard against double-clicking launch/restart buttons.
+- Audit: record who acted, on which execution, the outcome, and reason.
+- Response: never return `JobParameters`/serialized contexts/raw errors unless authorized.
+- Network: never expose the control API publicly by default; require TLS.
+- Async propagation: never assume worker threads automatically inherit the HTTP caller's Spring Security context.
 
-### 15.2. Spring Security method security
+### 15.2. Spring Security Method Security
 
-Spring Security hỗ trợ `@EnableMethodSecurity` và `@PreAuthorize`. Ví dụ Spring Batch **5.x** (cần các dependencies và imports tương ứng):
+Spring Security supports `@EnableMethodSecurity` and `@PreAuthorize`. Spring Batch **5.x** example (requires corresponding dependencies and imports):
 
 ```java
 @Configuration
 @EnableMethodSecurity
 class BatchControlSecurityConfiguration {
-    // Authentication/HTTP SecurityFilterChain được cấu hình riêng.
+    // Authentication/HTTP SecurityFilterChain configured separately.
 }
 
 @Service
@@ -793,83 +793,83 @@ public class SafeBatchOperations {
 
         String jobName = existing.getJobInstance().getJobName();
 
-        // Cần scope authorization ngoài authority BATCH_RESTART.
+        // Scope authorization is needed beyond the BATCH_RESTART authority.
         Authentication caller = SecurityContextHolder
                 .getContext().getAuthentication();
         accessPolicy.requireRestartAccess(caller, jobName, executionId);
 
-        // JobOperator sẽ kiểm tra điều kiện restart của framework.
+        // JobOperator checks the framework's restart preconditions.
         return jobOperator.restart(executionId);
     }
 }
 ```
 
-Trong ví dụ, `BatchAccessPolicy` là **interface/bean ứng dụng tự triển khai**, không phải class Spring Batch. Nó phải tra mapping người dùng → job/tenant/scope từ **trusted policy store**, không tin một `tenantId` do client tự gửi. Lỗi unauthorized nên trả response không làm lộ sự tồn tại của job ngoài scope theo policy.
+In this example, `BatchAccessPolicy` is an **application-implemented interface/bean**, not a Spring Batch class. It must resolve user → job/tenant/scope mappings from a **trusted policy store**, never trusting a client-supplied `tenantId`. Unauthorized responses should avoid leaking the existence of out-of-scope jobs per policy.
 
-**Giới hạn security:** `@PreAuthorize` hoạt động khi method được gọi qua Spring proxy đúng cách. **Self-invocation** trong cùng object hoặc lời gọi trực tiếp ngoài Spring container có thể không đi qua interceptor. Bảo vệ ở API ingress và service boundary; không chỉ đặt annotation lên một method mà mọi caller có thể bypass.
+**Security limitation:** `@PreAuthorize` applies only when the method is invoked through a proper Spring proxy. **Self-invocation** within the same object or direct calls outside the Spring container bypass the interceptor. Protect both the API ingress and service boundaries; never rely solely on annotations placed on a bypassable method.
 
-### 15.3. Không tự mở quyền thông qua JobOperator raw
+### 15.3. Never Expose Raw JobOperator Directly
 
 ```text
 Anti-pattern:
-GET  /jobs/{executionId} -> serialize JobExecution nguyên vẹn
+GET  /jobs/{executionId} -> serialize JobExecution verbatim
 POST /jobs/{executionId}/restart -> jobOperator.restart(id)
-                               (không authenticate/authorize)
-POST /jobs/start?jobName=...&params=... -> tự do chọn mọi job
+                               (no authentication/authorization)
+POST /jobs/start?jobName=...&params=... -> freely pick any job
 ```
 
-Điều đúng hơn:
+Better pattern:
 
 ```text
 Authenticated caller
-  -> xác minh role và resource scope
+  -> verify role and resource scope
   -> validate jobName/allowed parameters
-  -> qua command service có audit và idempotency
+  -> pass through audited, idempotent command service
   -> JobOperator/JobLauncher
-  -> trả sanitized response
+  -> return sanitized response
 ```
 
-**Đừng dùng một secret URL hoặc execution ID khó đoán như cơ chế authorization**. Execution IDs thường tăng/tra được; quyền phải được kiểm tra tại server.
+**Never treat a secret URL or hard-to-guess execution ID as an authorization mechanism.** Execution IDs are typically sequential or discoverable; authorization must be enforced server-side.
 
-### 15.4. Stop không phải kill database transaction
+### 15.4. Stop Does Not Kill a Database Transaction
 
-`JobOperator.stop` thường yêu cầu job dừng có kiểm soát; worker đang commit hoặc không kiểm tra stop signal có thể chưa dừng ngay. Cấp `BATCH_STOP` là quyền vận hành nguy hiểm, cần runbook để tránh đẩy job vào trạng thái metadata và sink không đồng bộ.
+`JobOperator.stop` generally requests a cooperative stop; a worker mid-commit or not polling stop signals may not halt immediately. Granting `BATCH_STOP` is a sensitive operational privilege requiring a runbook to avoid leaving metadata and sinks out of sync.
 
-Đối với một JobExecution `STARTED` sau kill -9, phải xác minh process cũ không còn ghi, business sink đã commit gì và procedure recovery theo Spring Batch version. Không dùng SQL `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED'` như command public để “sửa nhanh”.
+For a `JobExecution` stuck `STARTED` after `kill -9`, verify the old process is no longer writing, inspect what the business sink committed, and follow the Spring Batch recovery procedure for your version. Never treat `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED'` as a routine "quick fix."
 
-## 16. Phân quyền theo job, team và tenant
+## 16. Authorization by Job, Team, and Tenant
 
-### 16.1. Một shared JobRepository không tự cô lập tenant
+### 16.1. One Shared JobRepository Does Not Isolate Tenants Automatically
 
-Nếu manager chạy hai jobs:
+If the manager runs two jobs:
 
 ```text
 job = invoice-import, tenant=A
 job = invoice-import, tenant=B
 ```
 
-`JobRepository` mặc định không gắn policy row-level “A không nhìn thấy JobExecution của B”. Nếu cả hai teams có tài khoản SQL `SELECT` toàn schema thì đều có thể xem params/context của nhau.
+`JobRepository` has no built-in row-level policy stating "A cannot see B's JobExecutions." If both teams hold SQL accounts with schema-wide `SELECT`, each can inspect the other's params and contexts.
 
-**Kiến trúc tùy trust boundary:**
+**Architecture choices based on trust boundaries:**
 
-1. **Repository riêng theo môi trường/tenant** nếu yêu cầu cách ly cứng và chi phí vận hành cho phép.
-2. **Control API có authorization + sanitized response** dùng chung repository, không cấp raw DB access cho tenant users.
-3. Trusted mapping từ execution ID/manifest ID tới owner/tenant; không dựa trên chuỗi tùy ý do caller truyền.
-4. Nếu buộc dùng RLS/views để lọc tại DB, phải thiết kế DAO/query path tương thích và test **đủ start/restart/recovery**, không áp RLS trực tiếp lên framework tables mà không có context.
-5. Business DataSource/credentials phải có tenant isolation riêng; JobRepository ACL không bảo vệ business sink.
+1. **Separate repositories per environment/tenant** when strict isolation is required and operational cost permits.
+2. **Authorized Control API + sanitized responses** over a shared repository, granting zero raw DB access to tenant users.
+3. Trusted mapping from execution ID / manifest ID to owner/tenant; never trust arbitrary caller strings.
+4. If forced to use RLS/views for DB-level filtering, design compatible DAO/query paths and test **full start/restart/recovery**—never attach RLS straight onto framework tables without context.
+5. Business DataSources/credentials must enforce their own tenant isolation; JobRepository ACLs do not protect business sinks.
 
-### 16.2. Quản trị viên operations không nhất thiết là superuser
+### 16.2. Operations Admins Do Not Need to Be Superusers
 
-Người hỗ trợ chỉ cần xem `jobName`, `status`, duration, counters, an toàn theo scope. Quyền `BATCH_ADMIN` ở ứng dụng **không có nghĩa** role đó được `ALTER TABLE` hoặc `DROP SCHEMA` tại PostgreSQL.
+Support staff only need to inspect `jobName`, `status`, duration, and counters within their authorized scope. Holding `BATCH_ADMIN` in the application **never implies** permission to `ALTER TABLE` or `DROP SCHEMA` in PostgreSQL.
 
-**Áp nguyên tắc hai người/phê duyệt** cho các hành động rủi ro cao: phá metadata, cleanup, backfill dữ liệu lớn hoặc reprocess ngoài snapshot.
+**Enforce two-person/approval controls** for high-risk actions: modifying metadata, cleanup, large data backfills, or reprocessing outside approved snapshots.
 
-## 17. JobParameters và ExecutionContext phải được tối thiểu hóa
+## 17. JobParameters and ExecutionContext Must Be Minimized
 
-### 17.1. Anti-pattern dễ gặp
+### 17.1. Common Anti-Pattern
 
 ```java
-// KHÔNG AN TOÀN: các values này có thể persist xuống JobRepository.
+// UNSAFE: these values can be persisted into JobRepository.
 JobParameters params = new JobParametersBuilder()
         .addString("customerEmail", customerEmail)
         .addString("apiToken", apiToken)
@@ -877,9 +877,9 @@ JobParameters params = new JobParametersBuilder()
         .toJobParameters();
 ```
 
-`identifying=false` **không** khiến parameter được bảo mật hoặc không persist; nó chỉ ảnh hưởng cách tạo identity `JobInstance`. `ExecutionContext` cũng có thể được serialize xuống DB/backup; đừng đặt credential hoặc full DTO vào context để “tiện restart”.
+`identifying=false` **does not** make a parameter secret or skip persistence; it only affects `JobInstance` identity calculation. `ExecutionContext` is also serialized into the DB and backups; never store credentials or full DTOs in context for "restart convenience."
 
-### 17.2. Thay bằng opaque reference
+### 17.2. Replace with Opaque References
 
 ```java
 JobParameters params = new JobParametersBuilder()
@@ -888,110 +888,110 @@ JobParameters params = new JobParametersBuilder()
         .toJobParameters();
 ```
 
-`manifestId` phải là mã không chứa raw PII/tenant name theo data classification, trỏ tới manifest trong kho có authentication/authorization riêng. Chỉ vì một người biết `manifestId` không có nghĩa người đó được quyền đọc dữ liệu business.
+`manifestId` should be an identifier free of raw PII/tenant names per data classification, pointing to a manifest in a store with its own authentication/authorization. Knowing a `manifestId` alone does not entitle someone to read the underlying business data.
 
-### 17.3. Partition names và error description
+### 17.3. Partition Names and Error Descriptions
 
 ```text
-Không nên:
+Avoid:
 paymentWorker:customerEmail=somebody@example.invalid
 paymentWorker:/secure/acme/account-123.csv
 
-Nên:
+Prefer:
 paymentWorker:partition-000021
 ```
 
-Tên partition xuất hiện ở `BATCH_STEP_EXECUTION.STEP_NAME` và có thể được dùng trong Micrometer metric tags. `EXIT_MESSAGE` có thể chứa stack trace cùng input values từ exception. Dùng safe error categories, log IDs opaque và quyền truy cập audit riêng.
+Partition names appear in `BATCH_STEP_EXECUTION.STEP_NAME` and may end up in Micrometer metric tags. `EXIT_MESSAGE` may capture stack traces along with input values from exceptions. Use safe error categories, log opaque IDs, and enforce separate audit access controls.
 
-**Phân quyền chỉ là lớp thứ hai**: nếu không persist dữ liệu nhạy cảm ngay từ đầu, thiệt hại khi observer/backup bị lộ sẽ nhỏ hơn.
+**Authorization is only the second line of defense**: if sensitive data is never persisted in the first place, exposure from a compromised observer or backup stays minimal.
 
-## 18. TLS, secrets và network boundary
+## 18. TLS, Secrets, and Network Boundaries
 
-### 18.1. Kết nối JobRepository không nên gửi plaintext
+### 18.1. JobRepository Connections Must Not Use Plaintext
 
-Ví dụ PostgreSQL JDBC URL (địa chỉ giả lập):
+Example PostgreSQL JDBC URL (illustrative address):
 
 ```text
 jdbc:postgresql://jobrepo-db.batch-platform.svc.cluster.local:5432/batchdb?sslmode=verify-full
 ```
 
-`verify-full` yêu cầu kết nối TLS và kiểm tra certificate/hostname theo PostgreSQL JDBC driver. **Phải** cấu hình trust chain/CA và certificate SAN đúng endpoint. Đừng đổi thành `sslmode=disable` để vượt lỗi certificate trong production.
+`verify-full` requires TLS and verifies both certificate trust and hostname per the PostgreSQL JDBC driver. You **must** configure the trust chain/CA and certificate SAN matching the endpoint. Never switch to `sslmode=disable` to bypass certificate errors in production.
 
-### 18.2. Quản lý credential theo workload
+### 18.2. Workload-Scoped Credential Management
 
-- Manager, remote partition workers, Ops API có **DB login identity riêng**.
-- Credential cấp từ secret manager/managed DB identity, không commit vào repository/Git.
-- Kubernetes `Secret` chỉ mã hóa Base64 trong manifest, không tự là secret management hoàn chỉnh; cần RBAC, encryption at rest và hạn chế quyền `get/list secrets`.
-- Rotate credentials có kế hoạch vì JDBC pools đang giữ connections cũ.
-- Không đặt password/token trong `JobParameters`, `ExecutionContext`, logs hoặc Actuator `/env`.
-- Đặt credential scope theo database/schema và sử dụng connection pool quota.
-- Khi một worker Pod bị compromise, rotate/revoke **đúng login** thay vì ảnh hưởng toàn cluster.
+- Manager, remote partition workers, and Ops API have **distinct DB login identities**.
+- Credentials come from a secret manager/managed DB identity, never committed to Git.
+- Kubernetes `Secret`s are merely Base64-encoded in manifests, not complete secret management on their own; combine RBAC, encryption at rest, and restricted `get/list secrets` permissions.
+- Plan credential rotation carefully since JDBC pools retain existing connections.
+- Never place passwords/tokens in `JobParameters`, `ExecutionContext`, logs, or Actuator `/env`.
+- Scope credentials to the database/schema and enforce connection pool quotas.
+- If a worker Pod is compromised, rotate/revoke **that exact login** without disrupting the entire cluster.
 
-### 18.3. NetworkPolicy và DB firewall
+### 18.3. NetworkPolicy and DB Firewalls
 
-Với Kubernetes:
+In Kubernetes:
 
 ```text
 Manager Pod -> JobRepository DB: TCP 5432
-Worker Pod  -> JobRepository DB: TCP 5432 nếu remote partitioning cần
-Ops API     -> reporting view/API backend theo policy
-User browser: KHÔNG được kết nối trực tiếp tới DB port
+Worker Pod  -> JobRepository DB: TCP 5432 if remote partitioning requires
+Ops API     -> reporting view/API backend per policy
+User browser: NEVER allowed direct connection to DB port
 ```
 
-Cấu hình NetworkPolicy egress chỉ cho đúng destinations (cộng DNS nếu cần), DB firewall/security group và TLS auth. Core Kubernetes NetworkPolicy thường lọc theo Pod/IP/namespace labels, **không tự hiểu FQDN**; nếu muốn FQDN policy, cần kiểm tra khả năng CNI đang dùng.
+Configure egress NetworkPolicies strictly for intended destinations (plus DNS if needed), DB firewalls/security groups, and TLS auth. Core Kubernetes NetworkPolicies filter by Pod/IP/namespace labels and **do not natively understand FQDNs**; if FQDN policies are needed, verify your CNI's capabilities.
 
-**Chỉ có network isolation không thay database authorization.** Một worker bị compromise vẫn có thể dùng credential được cấp, nên DB grants phải giới hạn tác động.
+**Network isolation alone does not replace database authorization.** A compromised worker can still abuse its granted credentials, so DB grants must bound blast radius.
 
-## 19. Bảo vệ JobRepository khỏi lạm dụng tải và lock contention
+## 19. Protecting JobRepository from Load Abuse and Lock Contention
 
-Quyền tối thiểu không chỉ ngăn sửa trái phép mà còn giảm **blast radius** của một worker bị lỗi.
+Least privilege not only blocks unauthorized edits but also shrinks the **blast radius** of a misbehaving worker.
 
-### 19.1. JobRepository là shared resource
+### 19.1. JobRepository Is a Shared Resource
 
-Khi scale lên 100 workers, mỗi worker có pool 10 connections:
+Scaling to 100 workers, each with a 10-connection pool:
 
 ```text
-100 workers × 10 connections/worker = 1.000 connections
+100 workers × 10 connections/worker = 1,000 connections
 + manager/control-plane connections
 ```
 
-Nếu PostgreSQL chỉ có khoảng 200 connections available cho toàn dịch vụ, system có thể nghẽn trước khi tăng throughput. Đây là ví dụ capacity, **không** phải giới hạn cứng. Đặt pool size theo **tổng số Pods × số DataSources × concurrency**, không chỉ cấu hình của một Pod.
+If PostgreSQL only has roughly 200 connections available for the service, the system saturates before throughput scales. This is a capacity illustration, **not** a hard limit. Size pools by **total Pods × DataSources × concurrency**, not a single Pod's config.
 
-### 19.2. Những hành vi cần rate-limit
+### 19.2. Behaviors Requiring Rate Limits
 
-- Tạo vô số JobInstances mới vì identifying `run.id` thay đổi liên tục.
-- Launch/restart cùng batch snapshot lặp lại.
-- Gọi `JobExplorer.findRunningJobExecutions` quá dày từ nhiều dashboards.
-- Quét `BATCH_*` toàn bảng mỗi giây khi repository đã lớn.
-- Ghi `ExecutionContext` rất lớn ở mỗi chunk.
-- Dùng partition count khổng lồ gây bão `StepExecution` insert/update.
-- Một user được phép `stop`/`restart` hàng nghìn job ngoài capacity.
+- Creating endless new JobInstances because an identifying `run.id` changes continuously.
+- Repeatedly launching/restarting the same batch snapshot.
+- Polling `JobExplorer.findRunningJobExecutions` too aggressively across many dashboards.
+- Full-table scans on `BATCH_*` every second once the repository grows large.
+- Persisting huge `ExecutionContext` payloads on every chunk.
+- Setting massive partition counts causing `StepExecution` insert/update storms.
+- Allowing a user to `stop`/`restart` thousands of jobs beyond capacity.
 
-Đây là nơi **application RBAC + rate limits/admission + quota** hỗ trợ trực tiếp cho throughput/restartability.
+Here, **application RBAC + rate limits/admission + quotas** directly reinforce throughput and restartability.
 
-### 19.3. Backup và restore không phải chỉ copy data
+### 19.3. Backups and Restores Are More Than Copying Data
 
-JobRepository backup cần đồng bộ hợp lý với business sink và source manifest để tránh rollback metadata về thời điểm cũ trong khi business effects mới đã commit. Sau restore, có thể phải replay; idempotent writer và reconciliation là bắt buộc.
+JobRepository backups must stay reasonably aligned with the business sink and source manifests to avoid rolling metadata back to an older point while newer business effects are already committed. After a restore, replays may occur; idempotent writers and reconciliation are mandatory.
 
-Backup account/read replica có thể đọc `JobParameters`/contexts nhạy cảm. Backup files cần encryption, access controls, retention và access audit tương đương metadata production.
+Backup accounts/read replicas can read sensitive `JobParameters`/contexts. Backup files require encryption, access controls, retention limits, and access audits matching production metadata.
 
-## 20. Audit: ai đã start, stop, restart hoặc đổi quyền?
+## 20. Auditing: Who Started, Stopped, Restarted, or Altered Permissions?
 
-### 20.1. Tách audit ứng dụng và audit DB
+### 20.1. Separating Application Audit and DB Audit
 
-| Lớp | Cần ghi | Không nên ghi |
+| Layer | Must Record | Should NOT Record |
 | --- | --- | --- |
 | Control API audit | Caller ID/role, action, job type, execution ref, outcome, timestamp | Raw JobParameters, credentials |
-| DB audit | DB login, nguồn kết nối, action DDL/DML bất thường, correlation | Parameter values nhạy cảm nếu audit capture bind |
-| Security audit | GRANT/REVOKE, secret rotation, denied access | Secret content |
-| Batch lifecycle | JobInstance/JobExecution/StepExecution status, checkpoint metadata | Raw business item trong logs |
-| Incident tracking | Lý do recover/cleanup, approval ID và bằng chứng | Screenshot có PII chưa được mask |
+| DB audit | DB login, connection source, unusual DDL/DML, correlation | Sensitive bind parameter values if captured |
+| Security audit | GRANT/REVOKE, secret rotation, denied accesses | Secret values |
+| Batch lifecycle | JobInstance/JobExecution/StepExecution statuses, checkpoint metadata | Raw business items in logs |
+| Incident tracking | Recovery/cleanup rationale, approval ID, and evidence | Screenshots containing unmasked PII |
 
-**DB audit không thể suy ra end user** nếu mọi request đều dùng cùng `ops_api_login`. Ứng dụng phải ghi caller/permission decision trong trusted audit store riêng; khi cần tương quan, dùng request/correlation ID không nhạy cảm.
+**DB audits cannot identify end users** if every request flows through the same `ops_api_login`. The application must log caller/permission decisions to a separate trusted audit store; correlate via non-sensitive request/correlation IDs.
 
-### 20.2. Không log SQL bind values để điều tra phân quyền
+### 20.2. Do Not Log SQL Bind Values When Troubleshooting Permissions
 
-Khi debug `permission denied`, có thể log:
+When debugging `permission denied`, you may log:
 
 ```text
 db_role=batch_worker_login
@@ -1002,48 +1002,48 @@ job_type=invoice_import
 outcome=denied
 ```
 
-Tránh in toàn bộ SQL cùng `JobParameters`, `ExecutionContext` hoặc full exception message có payload. Dữ liệu từ JobRepository có thể chứa cả secrets nếu ứng dụng cũ đã sai thiết kế; điều tra nên dựa trên object/permission và logs đã sanitize.
+Avoid printing full SQL statements with `JobParameters`, `ExecutionContext`, or full exception messages carrying payloads. Legacy JobRepository rows might even contain secrets from earlier misdesigns; troubleshoot using object/permission names and sanitized logs.
 
-## 21. Kiểm thử phân quyền từ đầu đến cuối
+## 21. End-to-End Authorization Testing
 
-### 21.1. Ma trận test chính
+### 21.1. Core Test Matrix
 
-| Test ID | Principal | Kịch bản | Kỳ vọng |
+| Test ID | Principal | Scenario | Expected Result |
 | --- | --- | --- | --- |
-| P01 | Migration | Tạo bảng/sequences mới trong schema test | Cho phép theo pipeline |
-| P02 | Runtime manager | `start` job mới | Tạo JobInstance/JobExecution thành công |
-| P03 | Runtime manager | Update step status/counters | `UPDATE` và optimistic locking hoạt động |
-| P04 | Runtime manager | Save/load ExecutionContext | Checkpoint restart đúng |
-| P05 | Runtime worker partition | Update StepExecution của partition | Cho phép khi topology cần |
-| P06 | Remote chunking worker không dùng repo | Chạy chunk không có JDBC credentials | Không yêu cầu quyền DB dư |
-| P07 | Runtime | Attempt `DROP TABLE` | Bị chặn |
-| P08 | Runtime | Attempt `DELETE` metadata | Bị chặn |
-| P09 | Runtime | Attempt `TRUNCATE` metadata | Bị chặn |
-| P10 | Runtime | Cấp ID bằng sequence | Không bị `permission denied for sequence` |
-| P11 | Observer | Đọc allowed summary | Cho phép |
-| P12 | Observer | `UPDATE` status/context | Bị chặn |
-| P13 | Dashboard user | Xin raw `ExecutionContext` | 403/filtered theo policy |
-| P14 | Viewer | Gọi `restart` | 403, không có new execution |
-| P15 | Operator đúng scope | Restart failed execution | Đúng JobInstance và audit |
-| P16 | Operator tenant A | Restart tenant B job | 403/404 generic theo policy |
-| P17 | Unknown execution ID | Restart/stop | Không lộ metadata ngoài scope |
-| P18 | Service worker | Mất DB connection | Có retry/fail rõ, không fake success |
-| P19 | Staging DBA | Reapply grants sau migration | Runtime vẫn chạy, observer vẫn read-only |
-| P20 | Worker compromised identity | Thử DDL và cross-schema write | Không có quyền |
-| P21 | 20 concurrent workers | Cập nhật StepExecutions | Không lỗi grants, vẫn đúng optimistic locking |
-| P22 | Credential rotated | Pool reconnect và continue | Không rò credential/log raw |
-| P23 | Schema prefix sai | Launch test | Fail rõ, không tạo bảng ở `public` |
-| P24 | JobRepository failover | Worker continue/recover theo policy | Không hỏng metadata/restart |
-| P25 | Backup/reporting user | Truy bảng params raw | Denied nếu chỉ được phép view |
-| P26 | Read-only replica | Query status | Không route write JobRepository vào replica |
-| P27 | Stop khi chunk commit | Operator action theo policy | Không phá transaction correctness |
-| P28 | Metadata DB restore rehearsal | Reconcile source/sink | Không mất/nhân side effects |
+| P01 | Migration | Create new tables/sequences in test schema | Permitted per pipeline |
+| P02 | Runtime manager | `start` new job | Creates JobInstance/JobExecution cleanly |
+| P03 | Runtime manager | Update step status/counters | `UPDATE` and optimistic locking succeed |
+| P04 | Runtime manager | Save/load ExecutionContext | Checkpoint restart works |
+| P05 | Runtime partition worker | Update partition StepExecution | Permitted when topology requires |
+| P06 | Repo-less remote chunking worker | Run chunk without JDBC credentials | Requires no excess DB permissions |
+| P07 | Runtime | Attempt `DROP TABLE` | Blocked |
+| P08 | Runtime | Attempt `DELETE` metadata | Blocked |
+| P09 | Runtime | Attempt `TRUNCATE` metadata | Blocked |
+| P10 | Runtime | Allocate ID via sequence | No `permission denied for sequence` |
+| P11 | Observer | Read allowed summary | Permitted |
+| P12 | Observer | `UPDATE` status/context | Blocked |
+| P13 | Dashboard user | Request raw `ExecutionContext` | 403/filtered per policy |
+| P14 | Viewer | Call `restart` | 403, no new execution created |
+| P15 | In-scope operator | Restart failed execution | Targets right JobInstance and audited |
+| P16 | Tenant A operator | Restart tenant B job | Generic 403/404 per policy |
+| P17 | Unknown execution ID | Restart/stop | Leaks no out-of-scope metadata |
+| P18 | Worker service | Lose DB connection | Clear retry/failure, no fake success |
+| P19 | Staging DBA | Reapply grants post-migration | Runtime keeps working, observer stays read-only |
+| P20 | Compromised worker identity | Attempt DDL and cross-schema writes | Permission denied |
+| P21 | 20 concurrent workers | Update StepExecutions | No grant errors, optimistic locking holds |
+| P22 | Rotated credential | Pool reconnects and continues | No raw credentials leaked in logs |
+| P23 | Wrong schema prefix | Launch test | Fails clearly; creates no tables in `public` |
+| P24 | JobRepository failover | Worker continues/recovers per policy | Metadata/restartability intact |
+| P25 | Backup/reporting user | Query raw params table | Denied if restricted to views |
+| P26 | Read-only replica | Status query | Never routes JobRepository writes to replica |
+| P27 | Stop during chunk commit | Operator action per policy | Transaction correctness preserved |
+| P28 | Metadata DB restore drill | Reconcile source/sink | No missing/duplicate side effects |
 
-### 21.2. Phải chạy bằng đúng DB login
+### 21.2. Tests Must Run Under the Exact DB Login
 
-Một test chạy PostgreSQL user `postgres` rồi kiểm tra JobRepository start/restart **không chứng minh** grants của `batch_worker_login` hoạt động. Integration test phải khởi chạy manager/worker với **cùng loại identity/role và property binding** như production (trong database test riêng).
+A test running as PostgreSQL user `postgres` to verify JobRepository start/restart **does not prove** `batch_worker_login` grants work. Integration tests must launch manager/workers using **the same identity/role pattern and property bindings** as production (in an isolated test database).
 
-### 21.3. Test một lần restart đầy đủ
+### 21.3. Full Restart Test Contract
 
 ```text
 Given:
@@ -1069,274 +1069,274 @@ Then:
   audit records restart caller and result
 ```
 
-**Đây là test contract**, không phải kiểm thử đã chạy. Nếu source/sink/JobRepository dùng transaction managers khác nhau, test phải bao gồm crash **sau sink COMMIT nhưng trước metadata update** để kiểm chứng idempotency.
+**This is a test contract**, not an assertion that it was already executed. If source/sink/JobRepository use different transaction managers, tests must include crashes **after sink COMMIT but before metadata update** to prove idempotency.
 
-### 21.4. Negative SQL assertions không gây hại
+### 21.4. Harmless Negative SQL Assertions
 
-Ở CI, có thể truy `has_table_privilege`/`has_sequence_privilege` và chạy denied statements **trong isolated DB**. Không thử `DROP/DELETE/TRUNCATE` trên repository đang chứa production JobInstances. Sau test, xác minh schema còn nguyên và không có metadata bị sửa.
+In CI, query `has_table_privilege`/`has_sequence_privilege` and execute denied statements **inside an isolated DB**. Never test `DROP/DELETE/TRUNCATE` against a repository holding production JobInstances. Afterward, verify the schema remains intact and no metadata changed.
 
-### 21.5. Không chỉ test “người dùng có quyền”
+### 21.5. Do Not Test Only "Authorized Users"
 
-Có thể API luôn trả 200 cho người đúng role nhưng **bỏ qua phân quyền theo job**. Bắt buộc test:
+An API might return 200 for the right role while **skipping per-job authorization**. Mandatory checks:
 
-- User A không thể xem/stop/restart job B.
-- Client sửa `executionId` trong URL không vượt scope.
-- Một người mất quyền trong lúc session/token còn sống được áp policy thích hợp.
-- Background schedulers/service accounts dùng quyền riêng, không kế thừa admin của user đã launch.
-- Sửa message broker request để trỏ StepExecution khác bị reject theo protocol.
-- Query/exception/trace không lộ parameters/contexts khi denied.
+- User A cannot view/stop/restart job B.
+- Modifying `executionId` in a URL cannot escape scope.
+- A user whose permissions are revoked mid-session/mid-token is handled per policy.
+- Background schedulers/service accounts use their own permissions, never inheriting the launching user's admin rights.
+- Tampering with broker request messages to target another StepExecution is rejected by protocol.
+- Queries/exceptions/traces expose no parameters/contexts when denied.
 
-## 22. Runbook: `permission denied` khi job đang chạy
+## 22. Runbook: `permission denied` While a Job Is Running
 
-### Bước 1 — Thu thập ngữ cảnh tối thiểu
+### Step 1 — Gather Minimal Context
 
-Ghi `jobName` an toàn, JobInstanceId, JobExecutionId, StepExecutionId, process role, actual DataSource, SQLSTATE (PostgreSQL thiếu privilege thường `42501`), schema/table/sequence name; tránh log raw payload và credential.
+Record safe `jobName`, JobInstanceId, JobExecutionId, StepExecutionId, process role, actual DataSource, SQLSTATE (PostgreSQL missing privilege is typically `42501`), and schema/table/sequence name; avoid logging raw payloads or credentials.
 
-### Bước 2 — Phân biệt lỗi auth và lỗi quyền
+### Step 2 — Distinguish Auth Failures from Permission Failures
 
-- `password authentication failed`: sai credential/rotation/trust.
-- `permission denied for schema`: thiếu `USAGE` schema.
-- `permission denied for relation`: thiếu table privilege phù hợp.
-- `permission denied for sequence`: thiếu `USAGE` trên ID sequence.
-- `relation does not exist`: sai prefix/search path, thiếu migration hoặc object name khác; **không tự kết luận thiếu SELECT**.
-- `read-only transaction`: kết nối bị route tới replica hoặc readonly session.
-- Optimistic lock exception: xung đột VERSION, **không** đơn thuần là permission denied.
+- `password authentication failed`: wrong credential/rotation/trust.
+- `permission denied for schema`: missing schema `USAGE`.
+- `permission denied for relation`: missing table privilege.
+- `permission denied for sequence`: missing `USAGE` on ID sequence.
+- `relation does not exist`: wrong prefix/search path, missing migration, or different object name; **never assume it means missing SELECT**.
+- `read-only transaction`: connection routed to replica or read-only session.
+- Optimistic lock exception: `VERSION` conflict, **not** a simple permission denied.
 
-### Bước 3 — Xác định principal thật
+### Step 3 — Identify the Actual Principal
 
-Trong database test/điều tra có quyền:
+In an authorized investigation/test database:
 
 ```sql
 SELECT current_user, session_user, current_database(), current_schema();
 ```
 
-Với connection pool và `SET ROLE`, `current_user` có thể khác `session_user`. Kiểm tra group role inheritance, secrets injection và URL của worker/manager; không dựa vào tên environment variable.
+With connection pooling and `SET ROLE`, `current_user` can differ from `session_user`. Inspect group role inheritance, secret injection, and worker/manager URLs; never rely solely on environment variable names.
 
-### Bước 4 — So schema đúng version
+### Step 4 — Match Schema Against Version
 
-Kiểm tra tiền tố `BATCH_`, schema `batch_meta`, danh sách tables/sequences. Với Spring Batch 5.2 có thể là `BATCH_JOB_SEQ`; với 6.1 tài liệu mô tả `BATCH_JOB_INSTANCE_SEQ`. Xác minh bản deploy thay vì grant nhầm object.
+Check `BATCH_` prefix, `batch_meta` schema, and table/sequence lists. Spring Batch 5.2 may use `BATCH_JOB_SEQ`; 6.1 docs specify `BATCH_JOB_INSTANCE_SEQ`. Verify the deployed artifact version before granting on the wrong object.
 
-### Bước 5 — Đánh giá transaction outcome
+### Step 5 — Assess Transaction Outcomes
 
-Nếu worker đã commit business DB nhưng fail checkpoint, **không retry mù**. Đối soát sink ledger và liệu job metadata còn `STARTED`/`FAILED` trước khi rerun.
+If a worker committed to the business DB yet failed checkpointing, **do not blindly retry**. Reconcile the sink ledger and whether job metadata remains `STARTED`/`FAILED` before rerunning.
 
-### Bước 6 — Sửa quyền có kiểm soát
+### Step 6 — Apply Controlled Permission Fixes
 
-Chỉ bổ sung quyền thật sự thiếu trên đúng object/schema/role bằng migration/DBA approved path; không cấp superuser hoặc `ALL PRIVILEGES`. Ghi audit change và rollback plan.
+Grant only the exact missing privilege on the exact object/schema/role via an approved migration/DBA path; never grant superuser or `ALL PRIVILEGES`. Log the audit change and rollback plan.
 
-### Bước 7 — Khôi phục theo đúng JobInstance
+### Step 7 — Recover Under the Right JobInstance
 
-Quiesce/fence worker cũ nếu cần; dùng supported Spring Batch recovery/restart procedure theo version và giữ input snapshot/partition mapping. Không sửa status `BATCH_*` trực tiếp như cách sửa lỗi mặc định.
+Quiesce/fence old workers if necessary; use the Spring Batch recovery/restart procedure supported for your version while keeping input snapshots/partition mappings intact. Never directly edit `BATCH_*` status as a default fix.
 
-### Bước 8 — Đối soát rồi mới công bố
+### Step 8 — Reconcile Before Declaring Success
 
-Kiểm tra expected partitions, read/write counts, business sink unique records, totals/checksum và external side effects. Quyền đã sửa không có nghĩa job đã tự động hoàn tất đúng.
+Verify expected partitions, read/write counts, unique business sink records, totals/checksums, and external side effects. Fixing permissions does not mean the job automatically finished cleanly.
 
-### Bước 9 — Bổ sung regression test
+### Step 9 — Add a Regression Test
 
-Lưu testcase `permission denied` và cập nhật schema grants/migration review để lỗi không lặp lại trên một worker generation khác.
+Save the `permission denied` test case and update schema grants/migration reviews so the failure never recurs on a future worker generation.
 
-## 23. Runbook: nghi ngờ JobRepository bị truy cập trái phép
+## 23. Runbook: Suspected Unauthorized JobRepository Access
 
-1. **Khoanh vùng:** principal, network source, bảng/sequence, SQL operations, khoảng thời gian và incident scope.
-2. **Giới hạn quyền:** revoke/disable compromised credential theo IR policy; cân nhắc job availability và thay thế identity đúng cách.
-3. **Giữ bằng chứng:** DB audit, WAL/backup snapshots, application audit; không phát tán full contexts trên chat.
-4. **Kiểm tra thay đổi metadata:** status, VERSION, ExitStatus, execution parameters, context, sequence usage, unexpected cleanup.
-5. **Đối soát business state:** expected manifest/source với actual sink; kiểm tra double processing, skipped partitions, external effects.
-6. **Quiesce/fence active workers** trước khi phục hồi metadata để tránh hai generations ghi đè.
-7. **Restore có kiểm soát:** không tự copy bảng `BATCH_*` từ backup cũ lên DB đang có jobs chạy mà chưa tính consistency với sink.
-8. **Rotate secrets, giảm grants**, audit các bản sao/backups và dashboard đã có quyền đọc.
-9. **Verify end-to-end:** safe start/stop/restart tests, grants negative assertions, business reconciliation.
-10. **Postmortem:** bổ sung detection cho DDL/Delete, unauthorized JobOperator actions, abnormal launches và changes trong RBAC.
+1. **Scope:** identify principal, network origin, tables/sequences, SQL operations, timeframe, and incident blast radius.
+2. **Contain:** revoke/disable compromised credentials per IR policy; weigh job availability and replace identities cleanly.
+3. **Preserve evidence:** DB audits, WAL/backup snapshots, application audits; never paste full contexts into chat.
+4. **Inspect metadata changes:** statuses, VERSION, ExitStatus, execution parameters, contexts, sequence usage, unexpected cleanups.
+5. **Reconcile business state:** expected manifest/source vs. actual sink; check for double processing, skipped partitions, external effects.
+6. **Quiesce/fence active workers** before repairing metadata so two generations do not overwrite each other.
+7. **Controlled restore:** never overwrite `BATCH_*` tables from an old backup into a live DB without accounting for sink consistency.
+8. **Rotate secrets, tighten grants**, audit replicas/backups and dashboards that had read access.
+9. **Verify end-to-end:** safe start/stop/restart tests, negative grant assertions, business reconciliation.
+10. **Postmortem:** add detection for DDL/DELETE, unauthorized JobOperator actions, abnormal launches, and RBAC changes.
 
-**Quan trọng:** Khôi phục metadata từ backup có thể khiến framework “quên” những commits business xảy ra sau thời điểm backup. Idempotency/reconciliation là phần bắt buộc của DR, không được coi chỉ cần restore DB là xong.
+**Important:** restoring metadata from backup can make the framework "forget" business commits made after the backup timestamp. Idempotency/reconciliation is a mandatory part of DR; never treat DB restore alone as complete recovery.
 
-## 24. Case study: ba vai trò, 16 workers và shared JobRepository
+## 24. Case Study: Three Roles, 16 Workers, and a Shared JobRepository
 
-### 24.1. Thiết kế ban đầu
+### 24.1. Initial Design
 
-Một đội xử lý đơn hàng có:
+An order-processing team ran:
 
-- Một Spring Batch manager chạy remote partitioning.
-- 16 worker JVMs trên Kubernetes.
-- PostgreSQL lưu chung JobRepository + business tables trong cùng database/schema.
-- Control API dùng `JobOperator` không có authorization theo tenant.
-- Dashboard truy `SELECT * FROM BATCH_JOB_EXECUTION_PARAMS`.
-- Mỗi Pod sử dụng PostgreSQL admin login “cho tiện migration”.
+- One Spring Batch manager running remote partitioning.
+- 16 worker JVMs on Kubernetes.
+- PostgreSQL storing JobRepository + business tables in the same database/schema.
+- Control API calling `JobOperator` without per-tenant authorization.
+- Dashboard running `SELECT * FROM BATCH_JOB_EXECUTION_PARAMS`.
+- Every Pod using a PostgreSQL admin login "to simplify migrations."
 
-Khi có yêu cầu hỗ trợ, nhân viên có `BATCH_VIEW` nhìn thấy source file path chứa ID khách hàng; một thao tác recovery tự cập nhật `STATUS='COMPLETED'` mà không kiểm chứng sink. Sau rolling deploy, một số workers có schema grants khác nên thất bại khi lưu checkpoint.
+During a support ticket, staff holding `BATCH_VIEW` saw source file paths containing customer IDs; one recovery action manually set `STATUS='COMPLETED'` without checking the sink. After a rolling deploy, some workers had mismatched schema grants and failed saving checkpoints.
 
-### 24.2. Cách cải thiện
+### 24.2. Remediation Plan
 
-1. Tạo schema `batch_meta` và lưu đúng sáu bảng metadata cùng sequences của Spring Batch version.
-2. Dùng migration identity/schema owner riêng, không đưa credentials DDL vào runtime.
-3. Manager và remote partition workers dùng **login riêng** được cấp group role `batch_runtime` có DML tối thiểu.
-4. Read-only operations service có `batch_observer` hoặc chỉ truy sanitized reporting view, **không** cấp SQL trực tiếp cho end users.
-5. Control API dùng Spring Security, bảo vệ `start`/`stop`/`restart` theo job/tenant scope và ghi audit caller.
-6. JobParameters chỉ giữ `manifestId` opaque; ExecutionContext giữ offset/range/key logic cần restart.
-7. Không dùng DB superuser trong pods; secrets từ platform; kết nối TLS và NetworkPolicy.
-8. Config `@EnableBatchProcessing` trỏ đúng `batch_meta.BATCH_` với DataSource/TransactionManager metadata.
-9. Test remote partition worker ghi checkpoint, manager đọc summary, observer không update và runtime không DDL/DELETE.
-10. Khi worker fail sau business COMMIT, idempotent writer bảo đảm replay không nhân đôi.
-11. Khi migrate schema/upgrade Spring Batch, CI kiểm tra bảng/sequences/GRANT và rolling compatibility.
-12. Đo total DB connections, metadata update latency và partition makespan trước/sau khi scale.
+1. Create schema `batch_meta` holding strictly the six metadata tables and sequences for the Spring Batch version.
+2. Separate the migration identity/schema owner; remove DDL credentials from runtime.
+3. Give the manager and remote partition workers **separate logins** inheriting group role `batch_runtime` with minimal DML.
+4. Give the read-only operations service `batch_observer` or restrict it to sanitized reporting views—**never** grant direct SQL to end users.
+5. Add Spring Security to the Control API, guarding `start`/`stop`/`restart` by job/tenant scope and auditing callers.
+6. Keep only opaque `manifestId` in JobParameters; store logical offsets/ranges/keys needed for restarts in ExecutionContext.
+7. Remove DB superusers from pods; inject secrets via platform; enforce TLS and NetworkPolicies.
+8. Configure `@EnableBatchProcessing` pointing to `batch_meta.BATCH_` with the metadata DataSource/TransactionManager.
+9. Test remote partition workers writing checkpoints, manager reading summaries, observer blocked from updates, and runtime blocked from DDL/DELETE.
+10. When a worker fails after business COMMIT, idempotent writers ensure replays do not duplicate data.
+11. During schema migrations or Spring Batch upgrades, CI checks tables/sequences/GRANTs and rolling compatibility.
+12. Measure total DB connections, metadata update latency, and partition makespan before and after scaling.
 
-### 24.3. Chỉ số thành công
+### 24.3. Success Indicators
 
-| Chỉ số | Mục tiêu minh họa |
+| Indicator | Illustrative Target |
 | --- | --- |
-| Runtime DB DDL permission | Không |
-| Runtime metadata DML | Chỉ các thao tác cần thiết |
-| Observer write permission | Không |
-| API unauthorized restart | Bị từ chối, không tạo JobExecution |
-| Cross-tenant metadata visibility | Không qua public dashboard |
-| Worker restart after failure | Resume đúng logical partition |
-| Source/sink reconciliation | Expected IDs/total = actual |
-| Credential shared between worker and DBA | Không |
-| Migration grants regression | Được CI phát hiện |
-| JobRepository DB connection budget | Trong capacity đã benchmark |
+| Runtime DB DDL permission | None |
+| Runtime metadata DML | Only required operations |
+| Observer write permission | None |
+| Unauthorized API restart | Rejected, creates no JobExecution |
+| Cross-tenant metadata visibility | None via public dashboard |
+| Worker restart after failure | Resumes exact logical partition |
+| Source/sink reconciliation | Expected IDs/totals = actual |
+| Shared credential between worker and DBA | None |
+| Migration grants regression | Caught by CI |
+| JobRepository DB connection budget | Within benchmarked capacity |
 
-**Đây là case study minh họa**, không phải báo cáo triển khai/benchmark đã chạy.
+**This is an illustrative case study**, not a report of a deployed benchmark.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common Misconceptions
 
-| Nhận định | Thực tế |
+| Claim | Reality |
 | --- | --- |
-| “JobRepository chỉ có metadata nên ai đọc cũng được.” | Params, context, exit messages có thể chứa dữ liệu nhạy cảm. |
-| “Spring Batch JobRepository có RBAC theo user mặc định.” | JDBC repository dùng database account; app phải áp authorization riêng. |
-| “Chỉ cần `@PreAuthorize` là DB đã an toàn.” | SQL credential còn có thể bị dùng trực tiếp nếu lộ. |
-| “Dùng DB GRANT là đã kiểm soát user nào được restart job.” | DB thấy service login; cần app RBAC theo caller/job. |
-| “Runtime cần quyền CREATE/ALTER để boot được.” | DDL nên do migration role; runtime DML tối thiểu. |
-| “GRANT ALL ON DATABASE là cách nhanh nhất chữa thiếu quyền.” | Quá rộng, không sửa đúng schema/sequence mapping. |
-| “`USAGE ON SCHEMA` cũng cho nextval.” | Sequence cần quyền riêng. |
-| “`SELECT ON TABLE` tự bao gồm nextval sequence.” | Không. |
-| “GRANT ON ALL TABLES tự áp cho bảng tạo tương lai.” | Chỉ objects đang tồn tại; cần policy default privileges/regrant. |
-| “Chỉ cần cấp SELECT cho remote partitioning worker.” | Worker thường ghi StepExecution/checkpoint trong JDBC repository. |
-| “Mọi remote chunking worker đều phải có JDBC repository credential.” | Không; tùy topology, nhiều worker chỉ xử lý chunk từ broker. |
-| “JobExplorer read-only nên dashboard được xem toàn bộ output.” | JobExplorer có thể đọc params/context raw; phải sanitize và authorize. |
-| “Execution ID là bí mật đủ để cấp quyền restart.” | ID không phải authorization token. |
-| “Role BATCH_ADMIN nghĩa DB superuser.” | App role và DB role là hai lớp khác nhau. |
-| “RLS theo tenant có thể bật trực tiếp trên BATCH_* mà không test.” | Có thể phá framework DAO và restart semantics. |
-| “`identifying=false` bảo vệ JobParameter.” | Không; parameter vẫn có thể persist. |
-| “ExecutionContext chỉ giữ trong memory.” | Nó được persist để restart, có thể nằm trong backups. |
-| “Optimistic locking VERSION kiểm soát user permissions.” | VERSION phát hiện conflict, không authorize. |
-| “DB grant đúng thì không có duplicate khi mất reply.” | Cần business idempotency và reconciliation. |
-| “Worker IP là ID tốt để phân quyền partition.” | Pod IP đổi, không ổn định qua retry/restart. |
-| “DB read replica có thể làm primary repository write.” | Replica thường read-only, consistency có thể lag. |
-| “Stop request phải giết ngay worker.” | Stop có lifecycle/transaction semantics, không tương đương kill. |
-| “Đã có backup là restore metadata luôn an toàn.” | Metadata và business sink có thể lệch thời điểm. |
-| “Scale thêm 100 workers không ảnh hưởng repository.” | Pool/lock/sequence/checkpoint writes có shared bottlenecks. |
-| “Operator cần full JobParameters để điều tra.” | Thường có thể dùng allowlisted summary và restricted audit. |
-| “Nếu role thử bằng postgres thành công thì runtime role cũng đủ quyền.” | Superuser bypass grants; phải thử bằng đúng login. |
+| "JobRepository only holds metadata so anyone can read it." | Params, contexts, and exit messages can contain sensitive data. |
+| "Spring Batch JobRepository enforces per-user RBAC by default." | JDBC repositories use the DB account; the app must enforce separate authorization. |
+| "`@PreAuthorize` alone keeps the DB safe." | SQL credentials can still be used directly if leaked. |
+| "DB GRANTs control which user can restart a job." | The DB sees a service login; app RBAC is needed per caller/job. |
+| "Runtime needs CREATE/ALTER rights to boot." | DDL belongs to the migration role; runtime needs minimal DML. |
+| "`GRANT ALL ON DATABASE` is the fastest fix for missing permissions." | Overly broad and doesn't fix schema/sequence mapping bugs. |
+| "`USAGE ON SCHEMA` also grants sequence nextval." | Sequences require their own privilege. |
+| "`SELECT ON TABLE` includes sequence nextval." | No. |
+| "`GRANT ON ALL TABLES` applies to future tables." | Applies only to existing objects; use default privileges or re-granting policies. |
+| "Remote partitioning workers only need SELECT." | Workers typically write StepExecution/checkpoints to the JDBC repository. |
+| "Every remote chunking worker needs JDBC repository credentials." | No; depending on topology, many workers only process chunks from the broker. |
+| "JobExplorer is read-only so dashboards can expose all outputs." | JobExplorer reads raw params/contexts; sanitize and authorize outputs. |
+| "An Execution ID is secret enough to authorize restarts." | IDs are not authorization tokens. |
+| "Role BATCH_ADMIN means DB superuser." | App roles and DB roles are two separate layers. |
+| "Tenant RLS can be enabled straight on BATCH_* without testing." | Can break framework DAOs and restart semantics. |
+| "`identifying=false` protects a JobParameter." | No; the parameter is still persisted. |
+| "ExecutionContext stays only in memory." | It is persisted for restarts and can appear in backups. |
+| "Optimistic locking VERSION enforces user permissions." | VERSION detects concurrency conflicts, not authorization. |
+| "Proper DB grants prevent duplicates on lost replies." | You still need business idempotency and reconciliation. |
+| "Worker IP is a good ID for partition authorization." | Pod IPs change and are unstable across retries/restarts. |
+| "A DB read replica can serve primary repository writes." | Replicas are typically read-only and lag in consistency. |
+| "A Stop request must kill workers immediately." | Stop follows lifecycle/transaction semantics, unlike kill. |
+| "Having backups makes metadata restores always safe." | Metadata and business sink timestamps can diverge. |
+| "Adding 100 workers has no effect on the repository." | Pools, locks, sequences, and checkpoint writes create shared bottlenecks. |
+| "Operators need full JobParameters to investigate." | Allowlisted summaries and restricted audits usually suffice. |
+| "If it works as user postgres, runtime has enough rights." | Superusers bypass grants; always test with the actual login. |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**Câu 1.** Một worker remote partitioning có `SELECT` trên tất cả `BATCH_*` nhưng thiếu `UPDATE`. Điều gì xảy ra?
+**Question 1.** A remote partitioning worker has `SELECT` on all `BATCH_*` tables but lacks `UPDATE`. What happens?
 
-*Gợi ý:* Worker có thể đọc metadata nhưng fail persist StepExecution/ExecutionContext; manager/restart có thể sai. Test bằng runtime login, cấp quyền cần thiết, không cấp superuser.
+*Hint:* The worker can read metadata yet fails to persist StepExecution/ExecutionContext; manager coordination and restarts break. Test using the runtime login and grant only needed privileges, never superuser.
 
-**Câu 2.** User có authority `BATCH_RESTART` nhưng chỉ thuộc tenant A. User sửa `executionId` sang job B. Có đủ để được restart không?
+**Question 2.** A user holds `BATCH_RESTART` authority but belongs only to tenant A. The user changes `executionId` to target job B. Is that enough to allow the restart?
 
-*Gợi ý:* Không. API phải kiểm tra **resource scope/ownership** sau authentication, không chỉ role chung.
+*Hint:* No. The API must verify **resource scope/ownership** after authentication, not just a generic role.
 
-**Câu 3.** `GRANT USAGE ON SCHEMA batch_meta` đã có, nhưng launch thất bại `permission denied for sequence batch_job_seq`. Cần kiểm tra gì?
+**Question 3.** `GRANT USAGE ON SCHEMA batch_meta` is present, yet job launch fails with `permission denied for sequence batch_job_seq`. What should you check?
 
-*Gợi ý:* `USAGE ON SEQUENCE`, đúng object name/role/version và inheritance; schema usage không đủ.
+*Hint:* `USAGE ON SEQUENCE`, exact object name/role/version, and role inheritance; schema usage alone is insufficient.
 
-**Câu 4.** Có nên cấp `DELETE` cho `batch_runtime` để jobs tự xóa lịch sử cũ?
+**Question 4.** Should `DELETE` be granted to `batch_runtime` so jobs can delete their own old history?
 
-*Gợi ý:* Không theo mặc định. Cleanup là tác vụ maintenance riêng có policy/retention, vì metadata cần cho restart/audit.
+*Hint:* Not by default. Cleanup is a separate maintenance task governed by retention policies, because metadata is needed for restarts and audits.
 
-**Câu 5.** Vì sao `JobExplorer` có thể rò dữ liệu dù chỉ đọc?
+**Question 5.** Why can `JobExplorer` leak sensitive data despite being read-only?
 
-*Gợi ý:* Params/context/exit descriptions có thể chứa ID/PII/secrets nếu app thiết kế sai.
+*Hint:* Params, contexts, and exit descriptions may contain IDs, PII, or secrets if the application was poorly designed.
 
-**Câu 6.** Spring Batch 5.2 và 6.1 có thể dùng tên sequence JobInstance khác nhau. Điều cần làm trước khi GRANT/migration?
+**Question 6.** Spring Batch 5.2 and 6.1 can use different JobInstance sequence names. What must be done before running GRANTs/migrations?
 
-*Gợi ý:* Xác minh DDL/metadata trong đúng artifact version và catalog DB, không đoán tên.
+*Hint:* Verify the DDL/metadata in the exact artifact version and DB catalog instead of guessing names.
 
-**Câu 7.** Một worker COMMIT vào sink nhưng không lưu được StepExecution vì role bị REVOKE giữa job. Có thể restart vô điều kiện không?
+**Question 7.** A worker committed to the sink yet failed to save StepExecution because its role was REVOKED mid-job. Can it be restarted unconditionally?
 
-*Gợi ý:* Chưa. Cần đối soát sink, giữ snapshot/partition mapping và idempotency trước khi re-drive.
+*Hint:* Not yet. Reconcile the sink, preserve snapshot/partition mappings, and verify idempotency before re-driving.
 
-**Câu 8.** Đặt `JobParameters.identifying=false` cho password có ngăn lưu password trong JobRepository không?
+**Question 8.** Does setting `JobParameters.identifying=false` on a password prevent storing it in JobRepository?
 
-*Gợi ý:* Không. Không đưa credential vào JobParameters; dùng secrets management.
+*Hint:* No. Never put credentials in JobParameters; use secrets management.
 
-**Câu 9.** Vì sao dashboard nên dùng sanitized DTO thay vì trả nguyên `JobExecution`?
+**Question 9.** Why should dashboards return sanitized DTOs instead of raw `JobExecution` objects?
 
-*Gợi ý:* Domain object chứa metadata/params/context và details có thể nhạy cảm; cần field allowlist và auth scope.
+*Hint:* Domain objects contain metadata, params, contexts, and potentially sensitive details; enforce field allowlists and auth scoping.
 
-**Câu 10.** Có 20 workers, mỗi worker hai pools 10 connections, manager 15 connections. Repository DB có ít hơn 200 connections available. Rủi ro?
+**Question 10.** There are 20 workers, each with two 10-connection pools, plus a manager with 15 connections. The repository DB has under 200 connections available. What is the risk?
 
-*Gợi ý:* Chỉ riêng workers có thể cần 20 × 2 × 10 = 400 connections nếu cả hai pools trỏ repository; phải budget đúng per-DataSource và toàn cluster, không đoán qua Pod count.
+*Hint:* Workers alone could demand 20 × 2 × 10 = 400 connections if both pools point to the repository; budget per DataSource and cluster-wide rather than guessing from Pod count.
 
-## 27. Checklist production
+## 27. Production Checklist
 
-- [ ] Đã xác định loại JobRepository (JDBC hay implementation khác), database vendor và Spring Batch version.
-- [ ] Có threat model cho bảng params, contexts, exit messages, user API, backups và raw SQL access.
-- [ ] Schema metadata tách khỏi business schema khi phù hợp.
-- [ ] Metadata schema/migrations đúng artifact version; tên sequences được xác minh.
-- [ ] Runtime role chỉ có `USAGE` schema, DML tables và sequence privileges thật sự cần.
-- [ ] Runtime không có DDL/owner/superuser, `DELETE`/`TRUNCATE` theo mặc định.
-- [ ] Migration/owner role tách khỏi runtime login và chỉ dùng trong approved pipeline.
-- [ ] Cleanup/retention dùng role và runbook riêng, có backup/approval.
-- [ ] Observer/read-only dashboard không có metadata `UPDATE`.
-- [ ] Raw observer access chỉ cấp khi đã chấp nhận rủi ro params/context; public dashboard dùng sanitized API/view.
-- [ ] Role membership/inheritance và PUBLIC grants được kiểm tra trong PostgreSQL.
-- [ ] Grant trên schema, tables, sequences được kiểm tra riêng, không nhầm `USAGE`.
-- [ ] Migration mới phải rà soát/regrant quyền trên objects mới.
-- [ ] Spring Batch `tablePrefix`, DataSource/TransactionManager và DB schema khớp.
-- [ ] Spring Boot schema auto-init production disabled hoặc kiểm soát đúng path.
-- [ ] Manager và worker login identities riêng để audit/rotate.
-- [ ] Remote partitioning worker có đủ quyền checkpoint/update metadata.
-- [ ] Remote chunking worker không giữ repository credential nếu topology không cần.
-- [ ] JobRepository writer dùng primary/consistent metadata store, không dùng stale replica.
-- [ ] Business source/sink DataSources có quyền riêng, không gộp với schema owner.
-- [ ] Không coi DB GRANT là authorization theo end user/tenant.
-- [ ] Control API đã có authentication, authorization theo job/tenant/action và audit.
-- [ ] `@EnableMethodSecurity` hoạt động trên Spring-managed entry points; không bypass bằng self-invocation.
-- [ ] `start`/`stop`/`restart` được validate, rate-limit và kiểm tra đúng JobInstance.
-- [ ] Execution ID, manifest ID, trace ID không được xem là credential.
-- [ ] `JobParameters` không chứa raw PII, password, API keys hoặc path nhạy cảm.
-- [ ] `ExecutionContext` chỉ lưu checkpoint/reference cần thiết, không serialize DTO/secrets.
-- [ ] Tên partition/step an toàn; không dùng raw tenant/customer ID.
-- [ ] Exit descriptions/logs/traces được sanitize, không xuất SQL bind values.
-- [ ] Database TLS verify hostname/trust chain; secrets không nằm trong Git/JobParameters.
-- [ ] Kubernetes NetworkPolicy/DB firewall chặn traffic không cần thiết.
-- [ ] Actuator `/env`/`/heapdump`/`/logfile` và DB backup access được bảo vệ.
-- [ ] Có budget tổng DB connections/locks/metadata updates khi scale remote workers.
-- [ ] Có negative tests: runtime `DELETE/TRUNCATE/DDL` denied, observer `UPDATE` denied.
-- [ ] Có positive tests: launch/create ID, update StepExecution, load/save context, restart.
-- [ ] Có test unauthorized restart/cross-tenant execution ID tampering.
-- [ ] Có test worker fail sau sink COMMIT nhưng trước metadata update; writer idempotent.
-- [ ] Có runbook stale `STARTED`, quiesce/fence worker cũ và supported recovery.
-- [ ] Không sửa `BATCH_*` trực tiếp để giả completion.
-- [ ] Có data reconciliation source vs sink trước khi publish business output.
-- [ ] Có DB audit cho grants, DDL/DELETE, abnormal metadata modifications và access.
-- [ ] Có quy trình rotate/revoke credential và restore metadata cùng business state.
-- [ ] Staging/production privilege parity được kiểm tra sau migrations và rolling update.
+- [ ] Identified JobRepository type (JDBC or other implementation), database vendor, and Spring Batch version.
+- [ ] Threat model covers params tables, contexts, exit messages, user APIs, backups, and raw SQL access.
+- [ ] Metadata schema separated from business schemas where appropriate.
+- [ ] Metadata schema/migrations match the exact artifact version; sequence names verified.
+- [ ] Runtime role has only required schema `USAGE`, table DML, and sequence privileges.
+- [ ] Runtime lacks DDL/owner/superuser, `DELETE`, and `TRUNCATE` by default.
+- [ ] Migration/owner role separated from runtime logins and restricted to approved pipelines.
+- [ ] Cleanup/retention uses a dedicated role and runbook with backups and approvals.
+- [ ] Observers/read-only dashboards have no `UPDATE` on metadata.
+- [ ] Raw observer access granted only with explicit acceptance of params/context risks; broad dashboards use sanitized APIs/views.
+- [ ] Role membership/inheritance and PUBLIC grants audited in PostgreSQL.
+- [ ] Schema, table, and sequence grants verified separately without confusing `USAGE`.
+- [ ] Post-migration processes review/reapply grants on new objects.
+- [ ] Spring Batch `tablePrefix`, DataSource/TransactionManager, and DB schema align.
+- [ ] Production Spring Boot schema auto-init disabled or strictly controlled.
+- [ ] Manager and workers use separate login identities for auditing and rotation.
+- [ ] Remote partitioning workers hold sufficient privileges to checkpoint/update metadata.
+- [ ] Remote chunking workers hold no repository credentials when topology does not need them.
+- [ ] JobRepository writers connect to a primary/consistent metadata store, never a stale replica.
+- [ ] Business source/sink DataSources use separate permissions, never merged with schema owner.
+- [ ] DB GRANTs are never treated as end-user/tenant authorization.
+- [ ] Control API enforces authentication, per-job/tenant/action authorization, and auditing.
+- [ ] `@EnableMethodSecurity` operates on Spring-managed entry points; not bypassed via self-invocation.
+- [ ] `start`/`stop`/`restart` validated, rate-limited, and verified against the exact JobInstance.
+- [ ] Execution IDs, manifest IDs, and trace IDs are never treated as credentials.
+- [ ] `JobParameters` contain no raw PII, passwords, API keys, or sensitive paths.
+- [ ] `ExecutionContext` stores only needed checkpoints/references, never serialized DTOs/secrets.
+- [ ] Partition/step names are safe; never embed raw tenant/customer IDs.
+- [ ] Exit descriptions/logs/traces sanitized, printing no SQL bind values.
+- [ ] Database TLS verifies hostname/trust chain; secrets absent from Git and `JobParameters`.
+- [ ] Kubernetes NetworkPolicy/DB firewall blocks unneeded traffic.
+- [ ] Actuator `/env`/`/heapdump`/`/logfile` and DB backups protected.
+- [ ] Budgeted total DB connections, locks, and metadata updates when scaling remote workers.
+- [ ] Negative tests verify runtime `DELETE/TRUNCATE/DDL` denied and observer `UPDATE` denied.
+- [ ] Positive tests verify launch/ID generation, StepExecution updates, context save/load, and restarts.
+- [ ] Tested unauthorized restarts and cross-tenant execution ID tampering.
+- [ ] Tested worker failure after sink COMMIT before metadata update; writers are idempotent.
+- [ ] Runbook ready for stale `STARTED`, quiescing/fencing old workers, and supported recovery.
+- [ ] Never directly edit `BATCH_*` tables to fake completion.
+- [ ] Source vs. sink data reconciliation completed before publishing business outputs.
+- [ ] DB audits capture grants, DDL/DELETE, abnormal metadata modifications, and access.
+- [ ] Procedures ready for credential rotation/revocation and restoring metadata alongside business state.
+- [ ] Staging/production privilege parity checked after migrations and rolling updates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html): JDBC repository, table prefix, transaction/isolation settings.
-- [Spring Batch 5.2 — Java Configuration](https://docs.spring.io/spring-batch/reference/5.2/job/java-config.html): `@EnableBatchProcessing`, `dataSourceRef` và `transactionManagerRef`.
-- [Spring Batch 6.1 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): `@EnableJdbcJobRepository` và prefix/schema options.
-- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html): tables/columns và `BATCH_JOB_SEQ`.
-- [Spring Batch 6.1 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `ExecutionContext`, optimistic locking và `BATCH_JOB_INSTANCE_SEQ`.
+- [Spring Batch 5.2 — Java Configuration](https://docs.spring.io/spring-batch/reference/5.2/job/java-config.html): `@EnableBatchProcessing`, `dataSourceRef`, and `transactionManagerRef`.
+- [Spring Batch 6.1 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): `@EnableJdbcJobRepository` and prefix/schema options.
+- [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html): tables/columns and `BATCH_JOB_SEQ`.
+- [Spring Batch 6.1 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `ExecutionContext`, optimistic locking, and `BATCH_JOB_INSTANCE_SEQ`.
 - [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator`, `start`/`stop`/`restart`.
-- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote partitioning/remote chunking và metadata concerns.
-- [Spring Batch Integration — Externalizing Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): remote worker access và request/reply.
-- [Spring Batch — Restarting Jobs](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ExecutionContext`, checkpoint và restart behavior.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize` và authorization.
+- [Spring Batch — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): remote partitioning/remote chunking and metadata concerns.
+- [Spring Batch Integration — Externalizing Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html): remote worker access and request/reply.
+- [Spring Batch — Restarting Jobs](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ExecutionContext`, checkpoints, and restart behavior.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, and authorization.
 - [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): HTTP route authorization.
-- [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html): quyền schema/table/sequence.
-- [PostgreSQL — REVOKE](https://www.postgresql.org/docs/current/sql-revoke.html): thu hồi quyền và PUBLIC.
+- [PostgreSQL — GRANT](https://www.postgresql.org/docs/current/sql-grant.html): schema/table/sequence privileges.
+- [PostgreSQL — REVOKE](https://www.postgresql.org/docs/current/sql-revoke.html): revoking privileges and PUBLIC.
 - [PostgreSQL — Role Membership](https://www.postgresql.org/docs/current/role-membership.html): inheritance/group roles.
-- [PostgreSQL — Default Privileges](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html): object mới sau migration.
-- [PostgreSQL — Information Functions](https://www.postgresql.org/docs/current/functions-info.html): `has_table_privilege` và `has_sequence_privilege`.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure/authorization, tránh lộ metadata/config.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny by default và checks.
+- [PostgreSQL — Default Privileges](https://www.postgresql.org/docs/current/sql-alterdefaultprivileges.html): post-migration new objects.
+- [PostgreSQL — Information Functions](https://www.postgresql.org/docs/current/functions-info.html): `has_table_privilege` and `has_sequence_privilege`.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure/authorization, avoiding metadata/config leaks.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny by default, and checks.
 - [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycle/rotation.
 
-**Điểm cần nhớ:** **JobRepository là một phần của hệ thống điều khiển và khôi phục Spring Batch, không phải bảng log vô hại**. Hãy tách **migration owner, runtime DML, read-only reporting và application RBAC**, cấp đúng **schema/table/sequence permissions**, bảo vệ `JobParameters`/`ExecutionContext`, kiểm tra worker topology trước khi cấp quyền, và test **start–fail–restart** bằng chính service identities. Với workload phân tán, kết quả cuối chỉ đáng tin khi **metadata được cập nhật hợp lệ, quyền truy cập đúng phạm vi, và business sink được đối soát không mất/trùng dữ liệu**.
+**Key takeaway:** **JobRepository is part of Spring Batch's control and recovery system, not a harmless log table.** Separate **migration ownership, runtime DML, read-only reporting, and application RBAC**, grant exact **schema/table/sequence permissions**, protect `JobParameters`/`ExecutionContext`, inspect worker topology before granting rights, and test **start–fail–restart** using the actual service identities. For distributed workloads, final results are trustworthy only when **metadata is updated legitimately, access permissions are properly scoped, and the business sink is reconciled with zero missing or duplicate data**.

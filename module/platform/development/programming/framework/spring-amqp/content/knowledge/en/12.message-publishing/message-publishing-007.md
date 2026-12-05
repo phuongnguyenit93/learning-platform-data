@@ -1,27 +1,27 @@
-# Gửi nhiều thông điệp trong cùng phạm vi channel với Spring AMQP
+# Publishing Multiple Messages in the Same Channel Scope with Spring AMQP
 
-Khi cần phát liên tiếp hàng chục hoặc hàng trăm event bằng `RabbitTemplate`, một vấn đề không dễ thấy là **mỗi lần gọi publish thông thường có thể lấy một channel khác nhau** từ `CachingConnectionFactory`. Điều đó thường hoàn toàn phù hợp, nhưng nếu bạn muốn gửi một nhóm message trên cùng AMQP channel và chờ broker xác nhận cả nhóm, cần một phạm vi thực thi rõ ràng. Spring AMQP cung cấp `RabbitTemplate.invoke(...)` với `OperationsCallback` để thực hiện điều đó.
+When you need to emit dozens or hundreds of events sequentially using `RabbitTemplate`, a subtle detail is that **each ordinary publish call may borrow a different channel** from `CachingConnectionFactory`. That is normally fine, but if you want to send a group of messages on the same AMQP channel and wait for the broker to confirm the whole group, you need an explicit execution scope. Spring AMQP provides `RabbitTemplate.invoke(...)` with `OperationsCallback` for this purpose.
 
-Bài học thuộc chương **Gửi thông điệp** của module **SPRING_AMQP**: tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; thực hành định tuyến, xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống xử lý bất đồng bộ đáng tin cậy. Trọng tâm ở đây là **gửi nhiều message trong cùng phạm vi channel**, kết hợp publisher confirms đúng cách và hiểu giới hạn của phương pháp.
+This lesson belongs to the **Message Publishing** chapter of the **SPRING_AMQP** module: integrating RabbitMQ using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; practicing routing, delivery confirmations, retries, dead-lettering, transactions, and observability for reliable asynchronous processing. The focus here is **sending multiple messages within the same channel scope**, combining publisher confirms properly, and understanding the boundaries of this approach.
 
-## 1. Bạn sẽ học được gì?
+## 1. What will you learn?
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt AMQP **connection**, **channel**, **lệnh publish** và **phạm vi callback** của `RabbitTemplate`.
-2. Giải thích sự khác biệt giữa nhiều lời gọi `convertAndSend(...)` thông thường và nhiều lời gọi trong `invoke(OperationsCallback)`.
-3. Viết publisher gửi một nhóm message trên cùng channel và đợi xác nhận bằng `waitForConfirms(...)` hoặc `waitForConfirmsOrDie(...)`.
-4. Nhận diện tín hiệu publisher confirm, publisher return và lỗi channel mà không nhầm chúng với consumer acknowledgement.
-5. Phân biệt **cùng channel**, **batch publishing**, **giao dịch** và **bảo đảm xử lý đúng một lần**.
-6. Tránh lỗi đa luồng, giữ channel quá lâu, tái gửi trùng và nghẽn channel cache; biết cách kiểm thử với RabbitMQ thật.
+1. Distinguish an AMQP **connection**, **channel**, **publish command**, and **`RabbitTemplate` callback scope**.
+2. Explain the difference between multiple standalone `convertAndSend(...)` calls and multiple calls inside `invoke(OperationsCallback)`.
+3. Write a publisher that sends a group of messages on the same channel and waits for confirmation via `waitForConfirms(...)` or `waitForConfirmsOrDie(...)`.
+4. Recognize publisher confirms, publisher returns, and channel errors without confusing them with consumer acknowledgements.
+5. Distinguish **same channel**, **batch publishing**, **transactions**, and **exactly-once processing guarantees**.
+6. Avoid multithreading mistakes, holding channels too long, duplicate resends, and channel cache exhaustion; and know how to test against real RabbitMQ.
 
-## 2. Mô hình connection → channel → nhiều lần publish
+## 2. The connection → channel → multiple publishes model
 
-AMQP 0-9-1 cho phép một TCP/AMQP connection chứa nhiều channel logic. Một ứng dụng Spring thường sử dụng `CachingConnectionFactory` để cấp, cache và tái sử dụng channel cho `RabbitTemplate` cũng như listener containers.
+AMQP 0-9-1 allows a single TCP/AMQP connection to multiplex multiple logical channels. A Spring application typically uses `CachingConnectionFactory` to allocate, cache, and reuse channels for `RabbitTemplate` as well as listener containers.
 
 ~~~mermaid
 flowchart LR
-    APP["Service Java"] --> RT["RabbitTemplate"]
+    APP["Java Service"] --> RT["RabbitTemplate"]
     RT --> CF["CachingConnectionFactory"]
     CF --> CON["AMQP connection<br/>TCP/TLS"]
     CON --> CH1["Channel #1"]
@@ -33,14 +33,14 @@ flowchart LR
     Q --> L["@RabbitListener"]
 ~~~
 
-| Đơn vị | Có vai trò gì? | Điều không thể suy ra |
+| Unit | What is its role? | What cannot be inferred |
 |---|---|---|
-| **Connection** | Phiên mạng/AMQP giữa client và broker | Một connection không chỉ có một channel |
-| **Channel** | Luồng giao thức logic để publish, consume và nhận confirms | Một channel không đồng nghĩa một queue hay một transaction |
-| **Publish** | Gửi một message tới exchange với routing key | Không có nghĩa listener đã xử lý |
-| **Phạm vi `invoke`** | Giữ các thao tác dùng cùng dedicated channel trong callback | Không tự gộp các message thành một message hay một commit |
+| **Connection** | Network/AMQP session between client and broker | A connection does not hold only one channel |
+| **Channel** | Logical protocol stream for publishing, consuming, and receiving confirms | A channel does not mean one queue or one transaction |
+| **Publish** | Sends one message to an exchange with a routing key | Does not mean a listener has processed it |
+| **`invoke` scope** | Keeps operations using the same dedicated channel inside the callback | Does not merge messages into one message or one commit |
 
-Ví dụ:
+Example:
 
 ~~~java
 rabbitTemplate.convertAndSend("orders.events", "order.created", "A");
@@ -48,13 +48,13 @@ rabbitTemplate.convertAndSend("orders.events", "order.created", "B");
 rabbitTemplate.convertAndSend("orders.events", "order.created", "C");
 ~~~
 
-Ba lời gọi trên **có thể** dùng cùng channel nếu channel được trả về cache và được lấy lại, nhưng **không có cam kết** đó, nhất là khi ứng dụng có nhiều thread publish song song. Mỗi thao tác được framework quản lý phạm vi lấy/trả channel riêng.
+These three calls **might** reuse the same channel if a channel is returned to the cache and checked out again, but there is **no guarantee**, especially when multiple threads publish concurrently. Each operation has its own framework-managed channel borrow/return lifecycle.
 
-Điều này thường không phải lỗi: các lời gọi độc lập không nhất thiết cần biết channel ID. Nhưng nếu bạn muốn chờ confirms cho **tất cả message của một nhóm trên chính channel đang publish**, cần thiết lập phạm vi thích hợp.
+Usually this is not a bug: independent calls do not need to know the channel ID. However, if you want to wait for confirms for **all messages in a group on the exact channel that published them**, you must establish an explicit scope.
 
-## 3. RabbitTemplate.invoke(...): phạm vi channel có kiểm soát
+## 3. RabbitTemplate.invoke(...): a controlled channel scope
 
-Từ Spring AMQP 2.0, `RabbitTemplate` cung cấp phương thức `invoke`, nhận một `RabbitOperations.OperationsCallback<T>`. Callback được truyền một đối tượng `RabbitOperations`; những lời gọi thực hiện **trên đối tượng đó, trong cùng thread và trong callback** sử dụng **cùng dedicated channel**.
+Since Spring AMQP 2.0, `RabbitTemplate` provides the `invoke` method, accepting a `RabbitOperations.OperationsCallback<T>`. The callback receives a `RabbitOperations` instance; calls made **on that instance, on the same thread, inside the callback** share **the same dedicated channel**.
 
 ~~~mermaid
 sequenceDiagram
@@ -63,7 +63,7 @@ sequenceDiagram
     participant CH as Dedicated channel
     participant B as RabbitMQ broker
     S->>T: invoke(operations -> ...)
-    T->>CH: Mở / nhận channel cho scope
+    T->>CH: Open / acquire channel for scope
     S->>T: operations.convertAndSend(M1)
     T->>CH: basic.publish(M1)
     CH->>B: Publish M1
@@ -73,12 +73,12 @@ sequenceDiagram
     S->>T: operations.waitForConfirmsOrDie(timeout)
     T->>CH: Wait publisher confirms
     B-->>CH: Publisher ack/nack
-    CH-->>T: Kết quả hoặc lỗi timeout
-    T-->>S: Kết thúc invoke
-    Note over T,CH: Scope kết thúc, channel được xử lý theo lifecycle framework
+    CH-->>T: Result or timeout error
+    T-->>S: End invoke
+    Note over T,CH: Scope ends; channel handled per framework lifecycle
 ~~~
 
-Giao diện callback có dạng:
+The callback interface looks like:
 
 ~~~java
 @FunctionalInterface
@@ -87,7 +87,7 @@ public interface OperationsCallback<T> {
 }
 ~~~
 
-Đây là **mô tả chữ ký** để hiểu API, không phải interface cần khai báo lại trong dự án. Khi sử dụng:
+This is an **illustrative signature** to explain the API, not an interface to redeclare in your project. In usage:
 
 ~~~java
 Boolean result = rabbitTemplate.invoke(operations -> {
@@ -97,15 +97,15 @@ Boolean result = rabbitTemplate.invoke(operations -> {
 });
 ~~~
 
-Hai thao tác `convertAndSend` được thực hiện trên cùng channel trong scope này. Đối với `RabbitTemplate` thông thường, sau mỗi operation riêng lẻ channel có thể được trả về cache. Còn `invoke` dành một channel chuyên dụng trong thời gian callback; khi scope kết thúc, framework đóng channel chuyên dụng theo cơ chế của nó, ngoại trừ trường hợp `PublisherCallbackChannel` có thể được trả về cache sau khi nhận đủ confirms theo phiên bản/cấu hình. **Không giả định channel chắc chắn còn giữ nguyên cho lần `invoke` kế tiếp.**
+Both `convertAndSend` operations execute on the same channel within this scope. With ordinary `RabbitTemplate` calls, the channel may return to the cache after each individual operation. By contrast, `invoke` dedicates a channel for the duration of the callback; when the scope ends, the framework closes the dedicated channel per its lifecycle rules, except that a `PublisherCallbackChannel` may be returned to the cache once all confirms arrive depending on version and configuration. **Do not assume the exact same channel persists into the next `invoke` call.**
 
-Điểm cần nhớ: `invoke` có nghĩa **nhiều thao tác trong một scope sử dụng chung channel**; không có nghĩa `RabbitTemplate` sẽ giữ một channel riêng cố định cho cả vòng đời bean.
+Key takeaway: `invoke` means **multiple operations in one scope share a channel**; it does not mean `RabbitTemplate` pins one exclusive channel for the entire lifetime of the bean.
 
-## 4. Ví dụ hoàn chỉnh: gửi một nhóm event
+## 4. Complete example: publishing a group of events
 
-Giả sử publisher phát các event đơn hàng vào direct exchange `orders.events` với routing key `order.created`. Để tập trung vào channel, ví dụ gửi **String** (định dạng text); nếu muốn gửi DTO JSON, hãy cấu hình `MessageConverter` JSON phù hợp phiên bản Spring AMQP.
+Suppose a publisher emits order events to direct exchange `orders.events` with routing key `order.created`. To focus on the channel, the example sends a **String** (text format); to send JSON DTOs, configure a JSON `MessageConverter` appropriate for your Spring AMQP version.
 
-### 4.1. Khai báo topology dùng trong bài thực hành
+### 4.1. Declaring the topology used in the lab
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -139,9 +139,9 @@ public class OrderRoutingConfiguration {
 }
 ~~~
 
-Khi có `RabbitAdmin` hoạt động và quyền cấu hình phù hợp, Spring có thể khai báo exchange, queue và binding cho broker. Nếu topology do hạ tầng quản lý, không nên tạo thêm định nghĩa trùng nhưng khác properties. Đảm bảo producer và consumer dùng cùng virtual host.
+With an active `RabbitAdmin` and proper permissions, Spring can declare the exchange, queue, and binding on the broker. If topology is managed by infrastructure, do not create duplicate definitions with differing properties. Ensure producer and consumer share the same virtual host.
 
-### 4.2. Gửi nhiều message trong scope
+### 4.2. Sending multiple messages in scope
 
 ~~~java
 import java.util.List;
@@ -176,17 +176,17 @@ public class OrderBatchPublisher {
 }
 ~~~
 
-Đọc ví dụ theo thứ tự:
+Reading the example step by step:
 
-1. `invoke` bắt đầu một scope với channel chuyên dụng.
-2. Các lời gọi `operations.convertAndSend(...)` cùng nằm trong callback và chạy trên thread gọi.
-3. `RabbitTemplate` sử dụng message converter để chuyển String thành body bytes và gửi từng message đến exchange.
-4. `return orderIds.size()` chỉ trả số lần **đã gọi publish**, **không chứng minh** broker đã accept hay consumer đã xử lý.
-5. Callback hoàn tất và framework giải phóng channel theo lifecycle tương ứng.
+1. `invoke` begins a scope with a dedicated channel.
+2. All `operations.convertAndSend(...)` calls stay inside the callback and run on the calling thread.
+3. `RabbitTemplate` uses the message converter to turn each String into body bytes and publishes each message to the exchange.
+4. `return orderIds.size()` only returns how many times **publish was invoked**; it **does not prove** the broker accepted them or a consumer processed them.
+5. The callback finishes and the framework releases the channel according to its lifecycle.
 
-Đây là **nhiều lệnh publish AMQP**, không phải một message chứa cả List. Nếu business yêu cầu gửi một JSON array như một message duy nhất, đó là cách thiết kế payload khác.
+These are **multiple separate AMQP publish commands**, not one message holding an entire `List`. If business logic wants a single JSON array message, that is a different payload design.
 
-### 4.3. Consumer nhận event
+### 4.3. Consumer receiving the events
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -197,27 +197,27 @@ public class OrderCreatedListener {
 
     @RabbitListener(queues = "orders.created.q")
     public void onOrderCreated(String body) {
-        // Xử lý nghiệp vụ an toàn khi message có thể được giao lại.
+        // Handle business logic safely when the message may be redelivered.
         System.out.println("Received " + body);
     }
 }
 ~~~
 
-Việc listener nhận String phù hợp với payload text của ví dụ. `@RabbitListener` không sử dụng channel của publisher; consumer có channel riêng do listener container quản lý. **Cùng channel giữa các lệnh publish không đồng nghĩa publisher và consumer dùng chung channel.**
+Having the listener accept `String` matches the example's text payload. `@RabbitListener` does not use the publisher's channel; consumers have their own channels managed by the listener container. **Sharing a channel across publish commands does not mean publisher and consumer share a channel.**
 
-## 5. Gửi cả nhóm rồi đợi publisher confirms
+## 5. Publishing a group and then waiting for publisher confirms
 
-Trường hợp sử dụng `invoke` rất quan trọng là **chờ tất cả publisher confirms** sau khi gửi một nhóm message. Để sử dụng `waitForConfirms(...)` và `waitForConfirmsOrDie(...)`, connection factory phải được bật publisher confirms và hai lời gọi phải nằm **trong scope `invoke`**.
+A crucial use case for `invoke` is **waiting for all publisher confirms** after sending a group of messages. To use `waitForConfirms(...)` and `waitForConfirmsOrDie(...)`, the connection factory must have publisher confirms enabled and both calls must occur **inside the `invoke` scope**.
 
-Trong các phiên bản Spring Boot hỗ trợ cấu hình tương ứng:
+In Spring Boot versions supporting the corresponding property:
 
 ~~~properties
 spring.rabbitmq.publisher-confirm-type=simple
 ~~~
 
-`ConfirmType.SIMPLE` là chế độ thuận tiện cho việc chờ confirms theo nhóm mà không cần hạ tầng tương quan mỗi message. Spring AMQP cũng có `ConfirmType.CORRELATED` để theo dõi confirms theo `CorrelationData`. Chọn cấu hình theo mục tiêu của publisher và xem tài liệu **đúng Spring Boot/Spring AMQP version**.
+`ConfirmType.SIMPLE` is convenient for waiting on group confirms without per-message correlation infrastructure. Spring AMQP also offers `ConfirmType.CORRELATED` to track confirms with `CorrelationData`. Choose the setting matching your publisher's goal and check documentation for your **exact Spring Boot/Spring AMQP version**.
 
-### 5.1. waitForConfirms(timeout): trả kết quả boolean
+### 5.1. waitForConfirms(timeout): returns a boolean result
 
 ~~~java
 import java.util.List;
@@ -256,11 +256,11 @@ public class ConfirmedOrderPublisher {
 }
 ~~~
 
-Ở mức nhóm, `waitForConfirms(10_000)` chờ các publish đang chờ confirm trên **dedicated channel của scope** với timeout tính bằng mili giây. Nó trả `true` khi các publisher confirmations tương ứng đều là ack; có thể trả `false` nếu có nack và ném exception khi timeout/lỗi channel tùy tình huống.
+At the group level, `waitForConfirms(10_000)` waits for pending confirms on **the scope's dedicated channel** with a millisecond timeout. It returns `true` when all pending publisher confirmations are acks; it can return `false` on nacks and throw exceptions on timeout/channel errors depending on circumstances.
 
-`allAcked = true` không có nghĩa tất cả message đã tới queue **dự kiến** hoặc `@RabbitListener` đã chạy; cần xem **publisher returns** để phát hiện các publish không route được, và xử lý outcome nghiệp vụ riêng.
+`allAcked = true` does not mean every message reached the **intended** queue or that `@RabbitListener` ran; you still need **publisher returns** to detect unroutable publishes, and separate handling for business outcomes.
 
-### 5.2. waitForConfirmsOrDie(timeout): báo lỗi nếu confirm không đạt
+### 5.2. waitForConfirmsOrDie(timeout): throws if confirms fail
 
 ~~~java
 public void publishAndRequireConfirms(
@@ -278,22 +278,22 @@ public void publishAndRequireConfirms(
 }
 ~~~
 
-`waitForConfirmsOrDie` phù hợp khi bạn muốn scope thất bại bằng exception nếu broker nack hoặc quá thời gian đợi. Đây là **lỗi kết quả publish ở cấp nhóm**, không tự chỉ ra ID nào đã được broker nhận thành công. Nếu kết quả không chắc chắn, việc gửi lại cả nhóm có thể tạo **message trùng**. Ví dụ production cần outbox hoặc danh sách trạng thái publish cùng khóa idempotency để quyết định retry.
+`waitForConfirmsOrDie` fits when you want the scope to fail with an exception if the broker nacks or the wait times out. This is a **group-level publish outcome failure** and does not indicate which specific IDs the broker accepted. When the outcome is uncertain, resending the entire group can produce **duplicate messages**. Production code needs an outbox or per-event publish state with idempotency keys to decide retries safely.
 
-**Không gọi**:
+**Do not call:**
 
 ~~~java
-// SAI: waitForConfirms ngoài một scope invoke thích hợp.
+// WRONG: waitForConfirms outside a proper invoke scope.
 rabbitTemplate.convertAndSend(
         "orders.events", "order.created", "OrderCreated:O-1001");
 rabbitTemplate.waitForConfirmsOrDie(10_000);
 ~~~
 
-Do channel có thể được trả về cache sau lời gọi gửi bình thường, `waitForConfirmsOrDie` không có dedicated channel của scope để chờ. Spring AMQP quy định các API chờ confirm trên template phải được gọi trong `invoke`.
+Because the channel may have been returned to the cache after the standalone send call, `waitForConfirmsOrDie` has no scoped dedicated channel to wait on. Spring AMQP requires template-level confirm-waiting methods to be called inside `invoke`.
 
-## 6. Scope là một channel, không phải một transaction nguyên tử
+## 6. A scope is one channel, not an atomic transaction
 
-Đây là điểm quan trọng nhất về độ tin cậy. Giả sử bạn gửi M1, M2, M3 trong `invoke`:
+This is the most important reliability point. Suppose you send M1, M2, and M3 inside `invoke`:
 
 ~~~text
 Channel A:
@@ -303,38 +303,38 @@ Channel A:
     waitForConfirms(...)
 ~~~
 
-Broker có thể đã nhận M1 và M2 rồi channel bị lỗi trước khi M3 được xác nhận. **Việc dùng cùng channel không tạo một đơn vị atomic commit cho ba publish**; không có cơ chế tự rollback M1/M2 nếu M3 gặp lỗi.
+The broker may have already accepted M1 and M2 before the channel fails prior to confirming M3. **Sharing the same channel does not create an atomic commit unit for those three publishes**; there is no automatic rollback of M1/M2 if M3 fails.
 
-| Cơ chế | Cam kết chính | Không tự bảo đảm |
+| Mechanism | Primary guarantee | What it does NOT guarantee |
 |---|---|---|
-| `RabbitTemplate.invoke` | Các thao tác trong callback cùng thread dùng chung channel | Atomicity, tính đúng một lần |
-| Publisher confirms | Broker thông báo kết quả xử lý publish ở cấp channel | Consumer hoàn tất, publish chắc chắn vào queue mục tiêu |
-| Publisher returns | Message có thể được trả về nếu không route được khi `mandatory=true` | Consumer xử lý thành công |
-| AMQP channel transaction | `txSelect/txCommit/txRollback` cho các operation hỗ trợ trong transaction | Một giao dịch phân tán ACID giữa RabbitMQ và database |
-| Consumer acknowledgement | Consumer báo kết quả xử lý một delivery với broker | Producer biết trạng thái business end-to-end |
-| Transactional outbox | Lưu ý định phát event cùng transaction database nghiệp vụ | Broker/consumer tự chống trùng nếu không có idempotency |
+| `RabbitTemplate.invoke` | Operations inside the callback on the same thread share a channel | Atomicity, exactly-once |
+| Publisher confirms | Broker reports channel-level publish outcomes | Consumer completion, guaranteed arrival in intended queue |
+| Publisher returns | Unroutable messages can be returned when `mandatory=true` | Consumer processing success |
+| AMQP channel transaction | `txSelect/txCommit/txRollback` for supported operations in a transaction | Distributed ACID transaction across RabbitMQ and a database |
+| Consumer acknowledgement | Consumer reports delivery processing outcome to broker | End-to-end business status known to producer |
+| Transactional outbox | Records event intent in the same DB transaction as business state | Automatic broker/consumer deduplication without idempotency |
 
-Không thể dùng publisher confirms và channel transactions **đồng thời trên cùng một channel**, vì đó là hai chế độ điều khiển khác nhau của AMQP. Nếu yêu cầu một nhóm publish có giao dịch AMQP, phải tìm hiểu `channelTransacted` hoặc quản lý transaction riêng đúng cách; nếu yêu cầu atomicity giữa database và RabbitMQ, thường cần outbox hay một cơ chế điều phối phù hợp.
+You cannot use publisher confirms and channel transactions **simultaneously on the same channel**, because those are two mutually exclusive AMQP control modes. If a group of publishes requires AMQP transactions, look into `channelTransacted` or dedicated transaction management; if you need atomicity between a database and RabbitMQ, you generally need an outbox or a suitable orchestration pattern.
 
-### Khi code đã nằm trong transaction của listener
+### When code is already inside a listener transaction
 
-Spring AMQP có thể giữ một **transactional channel** gắn với listener container thread khi dùng template và container được cấu hình transacted. Lúc đó các thao tác phù hợp có thể vốn đã nằm trong cùng transactional context, không cần dùng thêm `invoke` chỉ để lấy cùng channel. Đây là trường hợp đặc biệt cần đọc rõ hướng dẫn transaction theo phiên bản.
+Spring AMQP can bind a **transactional channel** to the listener container thread when both the template and container are configured as transacted. In that case, eligible operations may already run inside the same transactional context without needing `invoke` just to share a channel. This is a special case—consult the transaction guide for your exact version.
 
-Không bọc `invoke` và `@Transactional` một cách máy móc rồi mặc định nhóm publish vừa có confirms vừa được commit atomically. Phải chọn rõ **mục tiêu**: đảm bảo publish được broker xác nhận, hay đưa publish vào một giao dịch AMQP cục bộ.
+Do not mechanically wrap `invoke` and `@Transactional` together and assume the publish group simultaneously gets confirms and atomic commits. Choose an explicit **goal**: either ensure publishes are confirmed by the broker, or place publishes inside a local AMQP transaction.
 
-## 7. Publisher confirm khác publisher return và lỗi exchange
+## 7. Publisher confirms differ from publisher returns and exchange errors
 
-Một nhóm message đã được broker **ack** vẫn có thể chứa message không định tuyến được. Ví dụ, cùng direct exchange `orders.events`:
+A group of messages **acked** by the broker can still include unroutable messages. For instance, using direct exchange `orders.events`:
 
-- M1 có routing key `order.created` khớp binding.
-- M2 có routing key `order.unknown` không khớp binding.
-- M3 có routing key `order.created` khớp binding.
+- M1 has routing key `order.created`, matching a binding.
+- M2 has routing key `order.unknown`, matching no binding.
+- M3 has routing key `order.created`, matching a binding.
 
-Nếu `mandatory=false`, M2 có thể bị drop mà publisher vẫn nhận confirm ack cho publish tương ứng. Nếu `mandatory=true` và publisher returns được bật, broker có thể trả M2 với `basic.return` / `312 NO_ROUTE` trong khi confirm vẫn ack. Vì thế `waitForConfirmsOrDie` không thay vai trò **returns**.
+If `mandatory=false`, M2 can be dropped while the publisher still receives a confirm ack for that publish. If `mandatory=true` and publisher returns are enabled, the broker can return M2 via `basic.return` / `312 NO_ROUTE` while the confirm still acks. Thus `waitForConfirmsOrDie` does not replace **returns**.
 
-### 7.1. Bật returns nếu cần phát hiện unroutable
+### 7.1. Enable returns if you need to detect unroutable messages
 
-Với Spring Boot version hỗ trợ các properties:
+For Spring Boot versions supporting these properties:
 
 ~~~properties
 spring.rabbitmq.publisher-confirm-type=simple
@@ -342,12 +342,12 @@ spring.rabbitmq.publisher-returns=true
 spring.rabbitmq.template.mandatory=true
 ~~~
 
-Để quan sát, đăng ký `ReturnsCallback` **trên chính `RabbitTemplate` dùng publish**:
+To observe them, register a `ReturnsCallback` **on the exact `RabbitTemplate` used for publishing**:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
-// Cấu hình tập trung trong bean/template của ứng dụng:
+// Centralized configuration on the application's template bean:
 rabbitTemplate.setReturnsCallback(returned -> {
     System.err.printf(
             "NO_ROUTE? reply=%d reason=%s exchange=%s key=%s%n",
@@ -359,19 +359,19 @@ rabbitTemplate.setReturnsCallback(returned -> {
 });
 ~~~
 
-Trong snippet này, `rabbitTemplate` là bean đã cấu hình và đoạn code phải đặt ở nơi ứng dụng **sở hữu callback**. `RabbitTemplate` chỉ hỗ trợ một returns callback chính; nhiều component không nên tự ghi đè nhau. Ngoài ra, `mandatory` và `publisher-returns` cần thực sự được bật, và nếu tự tạo template/factory thì phải cấu hình trực tiếp thay vì kỳ vọng mọi property Boot tự áp dụng.
+In this snippet, `rabbitTemplate` is the configured bean and the registration belongs where the application **owns the callback**. `RabbitTemplate` supports only one primary returns callback; multiple components should not overwrite each other. Also verify `mandatory` and `publisher-returns` are genuinely enabled, and if you construct the template/factory manually, configure them directly rather than assuming Boot properties auto-apply.
 
-### 7.2. Exchange không tồn tại
+### 7.2. Missing exchange
 
-Nếu bất kỳ publish nào gửi đến exchange không tồn tại, broker có thể đóng channel với lỗi `404 NOT_FOUND`. Điều này khác với `basic.return NO_ROUTE`. Khi một channel đóng lúc đang chờ confirms, toàn bộ scope có thể thất bại hoặc không xác định rõ message nào đã được broker nhận.
+If any publish targets a non-existent exchange, the broker can close the channel with `404 NOT_FOUND`. This differs from `basic.return NO_ROUTE`. When a channel closes while waiting for confirms, the entire scope can fail or leave uncertainty about which messages the broker accepted.
 
-Hệ thống cần log exception/channel shutdown, đánh dấu trạng thái nhóm là **không chắc chắn** nếu thích hợp và dùng idempotency nếu retry. Đừng xem việc không thấy một callback return là bằng chứng các message đã được route vào queue.
+Log the exception/channel shutdown, mark the group state as **uncertain** if appropriate, and rely on idempotency for retries. Never treat the absence of a return callback as proof that messages were routed to a queue.
 
-## 8. Khi cần xác nhận từng message: CORRELATED thay cho kết quả cả nhóm
+## 8. When you need per-message confirmation: CORRELATED instead of group outcome
 
-`waitForConfirms` trả một kết quả tổng hợp của các publish đang chờ trên channel. Khi cần biết **message ID nào ack/nack, message nào return**, `ConfirmType.CORRELATED` cùng `CorrelationData` thường phù hợp hơn.
+`waitForConfirms` returns an aggregate outcome for pending publishes on the channel. When you need to know **which specific message ID acked/nacked and which returned**, `ConfirmType.CORRELATED` with `CorrelationData` is usually a better fit.
 
-Ví dụ gửi từng message với correlation ID:
+Example of sending individual messages with correlation IDs:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -384,17 +384,17 @@ rabbitTemplate.convertAndSend(
         correlation
 );
 
-// Với connection factory có ConfirmType.CORRELATED,
-// có thể theo dõi correlation.getFuture() theo API đúng phiên bản.
+// With a ConfirmType.CORRELATED connection factory,
+// you can inspect correlation.getFuture() per your version's API.
 ~~~
 
-Với `ConfirmType.CORRELATED`, bạn có thể đăng ký `ConfirmCallback` hoặc theo dõi `CorrelationData.getFuture()` theo API của phiên bản Spring AMQP sử dụng. Nếu `publisherReturns` và `mandatory` được bật, `CorrelationData` còn có thể giúp đối chiếu returned message trong những phiên bản hỗ trợ.
+With `ConfirmType.CORRELATED`, you can register a `ConfirmCallback` or observe `CorrelationData.getFuture()` per your Spring AMQP version's API. When `publisherReturns` and `mandatory` are enabled, `CorrelationData` can also help correlate returned messages in supported versions.
 
-**Không chọn cấu hình `SIMPLE` và `CORRELATED` như thể hai công tắc độc lập trên cùng connection factory.** Chúng là các lựa chọn `ConfirmType`, phù hợp với hai cách xử lý confirms khác nhau. Khi cần kết quả **theo nhóm**, scoped `invoke` cùng `waitForConfirmsOrDie` đơn giản hơn; khi cần trạng thái **từng event**, dùng correlation ID/future/outbox.
+**Do not treat `SIMPLE` and `CORRELATED` as two independent switches on the same connection factory.** They are `ConfirmType` choices corresponding to two distinct confirm-handling models. When you want a **group-level** result, scoped `invoke` with `waitForConfirmsOrDie` is simpler; when you need **per-event** status, use correlation IDs/futures/outbox.
 
-### Callback của từng confirm trong invoke
+### Per-confirm callbacks inside invoke
 
-Spring AMQP còn có overload:
+Spring AMQP also offers this overload:
 
 ~~~java
 <T> T invoke(
@@ -404,7 +404,7 @@ Spring AMQP còn có overload:
 );
 ~~~
 
-Đây là **chữ ký API dạng minh họa**. Hai callback ở overload này là `com.rabbitmq.client.ConfirmCallback` của RabbitMQ Java client, nhận **delivery tag và cờ multiple** theo channel, **khác** `RabbitTemplate.ConfirmCallback` nhận `CorrelationData`.
+This is an **illustrative API signature**. Both callbacks in this overload are RabbitMQ Java client `com.rabbitmq.client.ConfirmCallback` instances receiving **channel-scoped delivery tag and `multiple` flag**, which **differs** from `RabbitTemplate.ConfirmCallback` receiving `CorrelationData`.
 
 ~~~java
 rabbitTemplate.invoke(operations -> {
@@ -419,11 +419,11 @@ rabbitTemplate.invoke(operations -> {
 });
 ~~~
 
-Delivery tag trong confirms có **phạm vi channel**, không phải message ID nghiệp vụ toàn cục. `multiple=true` cho biết confirm có thể bao phủ nhiều sequence numbers; đừng suy mỗi callback tương ứng đúng một message theo thứ tự log.
+The delivery tag in confirms is **channel-scoped**, not a global business message ID. `multiple=true` means a confirm can cover multiple sequence numbers; do not assume a 1-to-1 correspondence between each callback invocation and log order.
 
-## 9. ChannelCallback và RabbitTemplate.execute(...): tầng API thấp hơn
+## 9. ChannelCallback and RabbitTemplate.execute(...): lower-level API
 
-Nếu cần thao tác trực tiếp với `com.rabbitmq.client.Channel`, `RabbitTemplate.execute(ChannelCallback<T>)` cho phép dùng **cùng channel trong một callback**:
+If you need direct access to `com.rabbitmq.client.Channel`, `RabbitTemplate.execute(ChannelCallback<T>)` lets you use **the same channel within a callback**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -441,54 +441,54 @@ rabbitTemplate.execute((ChannelCallback<Void>) channel -> {
 });
 ~~~
 
-Đoạn này có **hai lệnh `basic.publish` trực tiếp**, không đi qua `MessageConverter` của `RabbitTemplate`. Vì truyền `null` cho AMQP BasicProperties, đoạn ví dụ cũng không chủ động đặt content type, delivery mode, messageId hay headers. Trước khi áp dụng production, phải tự quản lý metadata tương ứng.
+This snippet issues **two direct `basic.publish` commands**, bypassing `RabbitTemplate`'s `MessageConverter`. Passing `null` for AMQP `BasicProperties` also omits content type, delivery mode, `messageId`, and headers. Before using this in production, manage the corresponding metadata explicitly.
 
-| Tiêu chí | `RabbitTemplate.invoke` | `RabbitTemplate.execute(ChannelCallback)` |
+| Criterion | `RabbitTemplate.invoke` | `RabbitTemplate.execute(ChannelCallback)` |
 |---|---|---|
-| Cấp API | `RabbitOperations` và các thao tác template | RabbitMQ Java client `Channel` |
-| Cùng channel trong callback | Có | Có |
-| `convertAndSend` / converter | Dùng được trực tiếp trên đối tượng `operations` | Phải tự serialize bytes khi gọi `basicPublish` |
-| `waitForConfirms` cấp template | Được thiết kế cho scope `invoke` | Nếu cần low-level confirm phải quản lý đúng cơ chế channel |
-| Phù hợp | Nhiều thao tác Spring AMQP và chờ confirms | Trường hợp cần API `Channel` mà abstraction chưa cung cấp |
-| Rủi ro | Hiểu sai scope/confirm/transaction | Quên metadata, tự quản lý confirm/transaction và lỗi channel |
+| API level | `RabbitOperations` and template operations | RabbitMQ Java client `Channel` |
+| Same channel inside callback | Yes | Yes |
+| `convertAndSend` / converter | Available directly on `operations` | Must serialize bytes manually for `basicPublish` |
+| Template-level `waitForConfirms` | Designed for `invoke` scope | Low-level confirms require managing channel mechanics directly |
+| Best suited for | Multiple Spring AMQP operations + waiting for confirms | Cases needing `Channel` APIs not exposed by abstractions |
+| Risk | Misinterpreting scope/confirms/transactions | Forgetting metadata, manual confirm/transaction handling, and channel errors |
 
-Không tự gọi `channel.close()` bên trong callback của template, vì framework quản lý lifecycle channel. Không lưu channel nhận được để sử dụng ngoài callback hoặc giao cho thread khác.
+Do not call `channel.close()` inside a template callback, as the framework owns the channel lifecycle. Do not leak or retain the channel reference outside the callback or pass it to another thread.
 
-## 10. Một scope không phải một batch vật lý
+## 10. A scope is not a physical batch
 
-Trong bài này, **nhóm message** nghĩa là nhiều lệnh publish liên tiếp trong một callback `invoke`. Điều đó khác với:
+In this lesson, a **group of messages** means multiple sequential publish calls inside an `invoke` callback. That differs from:
 
-- **Một message có body là JSON array** chứa nhiều bản ghi.
-- **BatchingRabbitTemplate** hoặc batching strategy ghép nhiều payload theo định dạng batch của framework.
-- **RabbitMQ Streams** với mô hình producer/confirmation khác AMQP 0-9-1 queue thông thường.
-- **AMQP transaction** gom các thao tác theo chế độ `txSelect/txCommit`.
+- **A single message whose body is a JSON array** holding multiple records.
+- **`BatchingRabbitTemplate`** or a batching strategy combining payloads into a framework batch format.
+- **RabbitMQ Streams**, which have a different producer/confirmation model from standard AMQP 0-9-1 queues.
+- **AMQP transactions** grouping operations under `txSelect/txCommit`.
 
-| Phương án | Đơn vị gửi tới broker | Consumer thường nhìn thấy gì? | Trường hợp phù hợp |
+| Approach | Unit sent to broker | What consumers typically see | Suitable scenario |
 |---|---|---|---|
-| `invoke` + N `convertAndSend` | N message AMQP riêng | N delivery riêng nếu được route/tiêu thụ | Cần cùng channel, xác nhận nhóm |
-| `convertAndSend` một List qua JSON | Một message với body là JSON array | Một delivery chứa N phần tử logic | Consumer có nghiệp vụ xử lý cả nhóm |
-| Framework batching | Batch envelope/định dạng riêng tùy strategy | Có thể cần de-batch ở consumer | Tối ưu throughput khi hai phía thống nhất format |
-| Local AMQP transaction | Các thao tác được bao trong transaction cấp channel | Message được commit theo transaction | Cần transaction tại broker và chấp nhận chi phí |
+| `invoke` + N `convertAndSend` | N separate AMQP messages | N separate deliveries when routed/consumed | Need same channel and group confirmation |
+| `convertAndSend` a List as JSON | One message with a JSON array body | One delivery containing N logical elements | Consumer business logic processes the whole group |
+| Framework batching | Batch envelope/custom format per strategy | May require consumer de-batching | Throughput optimization when both sides agree on format |
+| Local AMQP transaction | Operations wrapped in channel transaction | Messages committed per transaction | Need broker transaction and accept the overhead |
 
-Không gọi `invoke` là “bulk API gửi 100 message trong một network frame” hoặc “batch commit”. Các lệnh publish vẫn tồn tại riêng, publisher confirms vẫn gắn với channel/sequence numbers và routing vẫn được broker thực hiện cho từng message.
+Do not describe `invoke` as a "bulk API sending 100 messages in one network frame" or a "batch commit." Individual publish calls remain separate, publisher confirms remain tied to channel sequence numbers, and routing is performed per message by the broker.
 
-## 11. Thứ tự message và ranh giới thread
+## 11. Message ordering and thread boundaries
 
-Các thao tác trong một callback `invoke` diễn ra **trên cùng thread** và cùng channel, nên thứ tự gửi lệnh được duy trì trong phạm vi callback. Nhưng không có bảo đảm tổng quát rằng **mọi consumer trên mọi queue xử lý xong theo thứ tự đó**.
+Operations inside an `invoke` callback execute **on the same thread** and the same channel, so publish command order is preserved within the callback. However, there is no blanket guarantee that **all consumers across all queues finish processing in that order**.
 
-Ví dụ khó:
+Tricky example:
 
 ~~~text
 Thread A: invoke(...publish M1, M2...)
 Thread B: invoke(...publish M3, M4...)
 ~~~
 
-Thread A và B có thể sử dụng **hai dedicated channels khác nhau**. `invoke` của mỗi thread không áp đặt thứ tự chung giữa hai scope. Khi nhiều consumer, retry/requeue, priority hay các queue khác nhau tham gia, thứ tự xử lý có thể khác thứ tự producer tạo event.
+Threads A and B may use **two different dedicated channels**. Each thread's `invoke` imposes no cross-scope ordering between them. Once multiple consumers, retries/requeues, priorities, or multiple queues are involved, processing order can diverge from event creation order.
 
-### Không chuyển công việc sang thread khác trong callback
+### Do not offload work to another thread inside the callback
 
 ~~~java
-// SAI: không bảo đảm runnable trên executor tiếp tục cùng scope/channel.
+// WRONG: no guarantee a runnable on an executor stays in the same scope/channel.
 rabbitTemplate.invoke(operations -> {
     executor.execute(() ->
             operations.convertAndSend(
@@ -499,23 +499,23 @@ rabbitTemplate.invoke(operations -> {
 });
 ~~~
 
-Ví dụ trên chỉ minh họa **anti-pattern**, không phải code cần sử dụng. Callback của `invoke` gắn với thread; runnable chạy sau đó có thể ngoài scope, dùng channel khác, hoặc gây race. Không chuyển `operations`/channel sang `CompletableFuture`, thread pool hay giữ làm field.
+The snippet above illustrates an **anti-pattern**, not code to copy. An `invoke` callback is thread-bound; a deferred runnable may execute outside the scope, on another channel, or cause races. Never pass `operations` or a channel into a `CompletableFuture`, thread pool, or instance field.
 
-Nếu cần thứ tự nghiêm ngặt khi nhiều thread cùng publish tới một queue, phải thiết kế serialization hoặc áp giới hạn publisher channel phù hợp. Spring AMQP có hướng dẫn sử dụng **publisher connection factory riêng, channel cache size 1 và channel checkout timeout dương** cho một số bài toán strict ordering đa luồng; đánh đổi là throughput thấp hơn và nguy cơ nghẽn. Đừng cấu hình toàn bộ consumer dùng chung một channel chỉ để ép thứ tự publisher.
+If strict ordering is required when multiple threads publish to one queue, serialize at the publisher or apply appropriate publisher channel constraints. Spring AMQP documents using a **separate publisher connection factory, channel cache size 1, and positive channel checkout timeout** for certain strict multithreaded ordering problems; the trade-off is lower throughput and contention risk. Do not force the entire application's consumers onto a single channel just to constrain publisher ordering.
 
-## 12. Channel cache, timeout và thời gian giữ scope
+## 12. Channel cache, timeouts, and scope duration
 
-`invoke` chiếm một channel cho đến khi callback hoàn tất. Vì vậy callback quá dài có thể làm tăng số channel đang được sử dụng, gây chờ đợi hoặc lỗi timeout nếu channel checkout được giới hạn.
+`invoke` holds a channel until the callback completes. Therefore, overly long callbacks increase active channel usage and can cause waiting or timeout errors when channel checkouts are bounded.
 
-| Thiết lập | Điều cần hiểu |
+| Setting | What to understand |
 |---|---|
-| `spring.rabbitmq.cache.channel.size` | Số channel nhàn rỗi được cache; **không luôn là hard limit** nếu checkout timeout = 0 |
-| `spring.rabbitmq.cache.channel.checkout-timeout` | Nếu dương, cache size có thể đóng vai trò giới hạn channel và người gọi chờ channel khả dụng |
-| `spring.rabbitmq.publisher-confirm-type` | Chọn chế độ confirms (`simple`, `correlated`...) |
-| `waitForConfirmsOrDie(timeout)` | Timeout chờ broker xác nhận nhóm publisher sequence đang chờ trên channel |
-| `spring.rabbitmq.requested-heartbeat` | Phát hiện peer connection không còn phản hồi; **không** phải timeout cho từng publish |
+| `spring.rabbitmq.cache.channel.size` | Number of idle channels cached; **not always a hard limit** when checkout timeout = 0 |
+| `spring.rabbitmq.cache.channel.checkout-timeout` | When positive, cache size acts as a channel limit and callers wait for an available channel |
+| `spring.rabbitmq.publisher-confirm-type` | Selects confirm mode (`simple`, `correlated`, etc.) |
+| `waitForConfirmsOrDie(timeout)` | Timeout waiting for the broker to confirm pending publisher sequences on the channel |
+| `spring.rabbitmq.requested-heartbeat` | Detects unresponsive peer connections; **not** a per-publish timeout |
 
-Ví dụ Spring Boot cho phòng lab:
+Spring Boot lab example:
 
 ~~~yaml
 spring:
@@ -527,13 +527,13 @@ spring:
         checkout-timeout: 2s
 ~~~
 
-Giá trị 20 channel và 2 giây chỉ là minh họa. Với `checkout-timeout` dương, số channel có thể bị giới hạn và các scope đồng thời cần cạnh tranh tài nguyên. Không đặt `size=1` cùng nhiều publisher/consumer trong production nếu chưa đánh giá đủ nhu cầu, đặc biệt khi dùng chung connection factory.
+20 channels and 2 seconds are only illustrative. With a positive `checkout-timeout`, channels become bounded and concurrent scopes contend for them. Do not set `size=1` with many publishers/consumers in production without thorough capacity evaluation, especially when sharing a connection factory.
 
-**Thực hành tốt:** giữ callback ngắn, chỉ làm các thao tác publish và xác nhận cần thiết. Tránh gọi API ngoài, truy vấn database chậm hoặc `Thread.sleep(...)` trong `invoke`. Nếu nhóm có hàng chục nghìn message, hãy chia thành các nhóm có giới hạn để tránh giữ channel quá lâu, timeout lớn và khó xác định partial success khi lỗi.
+**Best practice:** keep callbacks short, containing only necessary publishes and confirm waits. Avoid external API calls, slow DB queries, or `Thread.sleep(...)` inside `invoke`. For tens of thousands of messages, split work into bounded chunks to avoid holding channels too long, huge timeouts, and messy partial failures.
 
-## 13. Thiết kế retry an toàn khi một nhóm bị lỗi
+## 13. Designing safe retries when a group fails
 
-Giả sử nhóm gồm 3 event có `eventId` cố định:
+Suppose a group has 3 events with fixed `eventId`s:
 
 ~~~text
 E1: evt-101
@@ -541,36 +541,36 @@ E2: evt-102
 E3: evt-103
 ~~~
 
-Producer publish E1 và E2; trước khi nhận confirms cho tất cả, connection đứt. Những trạng thái có thể xảy ra:
+The producer publishes E1 and E2; before all confirms arrive, the connection drops. Possible states:
 
-| E1 | E2 | E3 | Producer có thể biết chắc điều gì? |
+| E1 | E2 | E3 | What can the producer know for sure? |
 |---|---|---|---|
-| Broker đã nhận | Broker đã nhận | Chưa gửi | Nếu không có confirms tương ứng, kết quả publisher chỉ biết **không chắc chắn** |
-| Broker đã nhận | Chưa nhận | Chưa gửi | Không thể suy toàn bộ nhóm đã thất bại |
-| Chưa nhận | Chưa nhận | Chưa nhận | Có thể retry nhưng không được chỉ suy ra từ lỗi connection |
+| Accepted by broker | Accepted by broker | Not sent | Without matching confirms, publisher state is **uncertain** |
+| Accepted by broker | Not accepted | Not sent | Cannot assume the entire group failed |
+| Not accepted | Not accepted | Not accepted | Safe to retry, but cannot deduce this solely from connection loss |
 
-Vì vậy, **retry lại toàn bộ nhóm** khi timeout/exception có thể dẫn đến event trùng. Các nguyên tắc quan trọng:
+Consequently, **retrying the whole group** on timeout/exception can produce duplicate events. Key principles:
 
-1. Định danh sự kiện bằng **event ID ổn định**; retry giữ nguyên ID của logical event.
-2. Với nghiệp vụ quan trọng, lưu trạng thái tạo event trong **transactional outbox** hoặc cơ chế đáng tin cậy tương tự.
-3. Phân biệt lỗi kết nối tạm thời với lỗi routing cố định (`NO_ROUTE`, exchange thiếu) và lỗi dữ liệu.
-4. Consumer thiết kế **idempotent** theo event ID, tránh xử lý thanh toán/hóa đơn nhiều lần.
-5. Đo tần suất nhóm timeout, publisher nack, returns và số message trong DLQ; không chỉ đo `convertAndSend` không ném exception.
-6. Không nghĩ một `waitForConfirmsOrDie` thành công là transaction giữa RabbitMQ và database.
+1. Identify events with **stable event IDs**; retries keep the same logical event ID.
+2. For critical workflows, store event creation state in a **transactional outbox** or equivalent reliable mechanism.
+3. Separate transient connection errors from permanent routing errors (`NO_ROUTE`, missing exchange) and data errors.
+4. Design consumers to be **idempotent** by event ID, preventing duplicate payments or invoices.
+5. Track group timeout frequency, publisher nacks, returns, and DLQ counts—not merely whether `convertAndSend` returned without throwing.
+6. Never assume a successful `waitForConfirmsOrDie` is a transaction between RabbitMQ and a database.
 
-Một quy trình outbox thường là lưu event và dữ liệu nghiệp vụ trong một transaction database, sau đó worker đọc outbox, publish với ID ổn định, xác nhận, rồi đánh dấu đã phát. Khi xác nhận mất nhưng broker đã nhận, worker có thể gửi lại; consumer vẫn phải xử lý trùng an toàn.
+A typical outbox flow stores the event alongside business data in one DB transaction, after which a worker reads the outbox, publishes with stable IDs, confirms, and marks the events sent. If a confirm is lost after the broker accepted the message, the worker may resend; the consumer still handles duplicates safely.
 
-## 14. Quan sát channel và nhóm publish
+## 14. Observing channels and publish groups
 
-Một nhóm xuất bản nên có:
+A published group should record:
 
-- **batchId** do ứng dụng đặt để liên hệ một lần chạy `invoke`.
-- **eventId** riêng cho từng logical event; không dùng channel number/delivery tag làm business ID.
-- **exchange**, **routing key**, **virtual host** và số message gửi.
-- Thời gian bắt đầu/kết thúc scope; thời gian đợi confirms; `ack/nack/timeout` của nhóm.
-- Số message trả về vì `NO_ROUTE`, lỗi channel/connection và lần retry.
+- Application-assigned **`batchId`** correlating a single `invoke` execution.
+- Distinct **`eventId`** per logical event; do not use channel numbers or delivery tags as business IDs.
+- **`exchange`**, **`routing key`**, **`virtual host`**, and message count sent.
+- Scope start/end timestamps, confirm wait duration, and group `ack/nack/timeout` outcome.
+- Returned message counts (`NO_ROUTE`), channel/connection errors, and retry attempts.
 
-Ví dụ log **minh họa**:
+**Illustrative** log example:
 
 ~~~text
 publish.scope.start batchId=batch-2026-01 count=3 exchange=orders.events
@@ -579,127 +579,127 @@ publish.scope.start batchId=batch-2026-02 count=3 exchange=orders.events
 publish.scope.failed batchId=batch-2026-02 reason=confirm-timeout
 ~~~
 
-Không log toàn bộ body/headers khi chúng có dữ liệu cá nhân hoặc bí mật. Với RabbitMQ Management UI, theo dõi số connections/channels, channel churn, publish/confirm rates, queue depth và consumer ack rates; đừng suy channel “đang mở” đồng nghĩa nó đang publish thành công.
+Do not log full bodies or headers if they contain personal data or secrets. In the RabbitMQ Management UI, monitor connection/channel counts, channel churn, publish/confirm rates, queue depth, and consumer ack rates; never assume an "open" channel is publishing successfully.
 
-### Dấu hiệu quá tải scope
+### Signs of scope overload
 
-- Channel count tăng mạnh theo concurrency.
-- Người gọi bị `AmqpTimeoutException` khi checkout channel với cache giới hạn.
-- Thời gian chờ confirm tăng khi broker chậm hoặc chịu resource alarms.
-- Publisher retry liên tục và làm tăng traffic, kéo theo backlog/consumer delay.
+- Channel count spikes with concurrency.
+- Callers hit `AmqpTimeoutException` checking out channels from a bounded cache.
+- Confirm wait times climb when the broker slows down or hits resource alarms.
+- Continuous publisher retries amplify traffic, worsening backlog and consumer lag.
 
-Hướng xử lý cần có số liệu: giới hạn số nhóm chạy đồng thời, cân chỉnh channel cache/executor, giảm kích thước nhóm, xử lý bottleneck ở broker/queue/consumer. **Chỉ tăng timeout** không giải quyết backlog tăng mãi.
+Remediation should be data-driven: bound concurrent scopes, tune channel cache and executors, reduce group size, and fix bottlenecks in the broker, queue, or consumer. **Merely raising timeouts** does not cure a growing backlog.
 
-## 15. Kịch bản kiểm thử thực hành
+## 15. Hands-on test scenarios
 
-### Bước chuẩn bị
+### Preparation
 
-1. Dùng RabbitMQ test và topology `orders.events` → `orders.created.q` của mục 4.
-2. Cấu hình publisher confirms dạng `simple`.
-3. Đảm bảo một consumer `@RabbitListener` đọc message text hoặc tạm dừng listener nếu cần quan sát queue.
-4. Thêm event ID hoặc batchId vào log và dùng tên message test riêng để tránh trùng dữ liệu thật.
+1. Use a test RabbitMQ broker and the `orders.events` → `orders.created.q` topology from Section 4.
+2. Configure publisher confirms as `simple`.
+3. Ensure a `@RabbitListener` consumer reads text messages, or pause the listener when inspecting queues.
+4. Add `eventId` or `batchId` to logs and use distinct test message names to avoid colliding with real data.
 
-### Phép thử A — Hai lời gọi cùng channel
+### Test A — Two calls on the same channel
 
-Gửi M1 và M2 trong một `invoke`, thêm `waitForConfirmsOrDie` rồi quan sát logs. Kết quả mong đợi là không ném exception nếu broker xác nhận cả hai. Để chứng minh cùng channel, có thể dùng overload `invoke` nhận ack/nack callbacks và quan sát publisher sequence tags trong **scope**; không cần dựa vào channel number không ổn định giữa các scope.
+Send M1 and M2 inside one `invoke`, add `waitForConfirmsOrDie`, and check logs. Expected result: no exception thrown if the broker confirms both. To prove same-channel execution, use the `invoke` overload taking ack/nack callbacks and inspect publisher sequence tags within the **scope**; do not rely on channel numbers staying identical across separate scopes.
 
-### Phép thử B — Không dùng invoke
+### Test B — Without invoke
 
-Gọi `convertAndSend` ba lần trực tiếp rồi thử dùng `RabbitTemplate.waitForConfirmsOrDie` ngoài callback. Hãy giải thích vì sao API này yêu cầu dedicated scope. Không triển khai anti-pattern vào code thật.
+Call `convertAndSend` three times directly, then attempt `RabbitTemplate.waitForConfirmsOrDie` outside a callback. Explain why this API requires a dedicated scope. Do not ship this anti-pattern in real code.
 
-### Phép thử C — Routing sai
+### Test C — Wrong routing key
 
-Đổi routing key từ `order.created` sang `order.unknown`. Với direct exchange chỉ có binding đầu tiên, nếu `mandatory=true` và publisher returns được bật thì nhận `NO_ROUTE`. Publisher confirms của nhóm vẫn có thể ack. Đây là minh chứng **confirm không tương đương routed-to-expected-queue**.
+Change the routing key from `order.created` to `order.unknown`. With a direct exchange having only the first binding, enabling `mandatory=true` and publisher returns delivers `NO_ROUTE`. Group publisher confirms may still ack. This demonstrates **confirm does not equal routed-to-expected-queue**.
 
-### Phép thử D — Exchange thiếu
+### Test D — Missing exchange
 
-Publish một message tới `orders.missing` chưa được khai báo trong vhost test. Quan sát lỗi `404 NOT_FOUND`/channel shutdown và kết quả của scope, đồng thời kiểm tra khả năng khôi phục. Đừng chạy trên broker dùng chung nếu không kiểm soát topology.
+Publish a message to an undeclared `orders.missing` exchange in the test vhost. Observe the `404 NOT_FOUND` error / channel shutdown and the scope's outcome, as well as recovery behavior. Do not run this on a shared broker without topology control.
 
-### Phép thử E — Mất connection khi đang chờ confirm
+### Test E — Connection loss while waiting for confirms
 
-Chạy riêng môi trường test; mô phỏng gián đoạn kết nối sau khi gửi một vài event nhưng trước khi kết quả nhóm được biết đầy đủ. Kiểm tra producer lưu trạng thái **không chắc chắn** và consumer không xử lý trùng khi retry.
+Run in an isolated test environment; simulate a connection drop after sending a few events but before the group outcome is fully known. Verify the producer records an **uncertain** state and the consumer avoids duplicate side effects upon retry.
 
-### Phép thử F — Scope chạy đồng thời
+### Test F — Concurrent scopes
 
-Cho hai thread gọi `invoke` cùng lúc, mỗi thread có batchId riêng. Quan sát channel usage và thứ tự message. Nêu vì sao hai scope không tạo thứ tự publish chung. Tăng concurrency chỉ khi broker, application executor và channel cache chịu được tải.
+Have two threads invoke `invoke` simultaneously, each with its own `batchId`. Observe channel usage and message order. Explain why two scopes do not establish a shared publish order. Increase concurrency only if the broker, application executor, and channel cache handle the load.
 
-### Ma trận kết quả cần ghi
+### Result matrix to record
 
-| Thử nghiệm | Cùng channel trong một scope | Publisher confirm | Điều phải xác minh thêm |
+| Test | Same channel within scope | Publisher confirm | Additional verification needed |
 |---|---|---|---|
-| A: `invoke` hai message | Có | Ack nhóm nếu broker xác nhận | Queue nhận và consumer xử lý riêng |
-| B: Gửi độc lập | Không bảo đảm | Chờ confirm trên template ngoài scope không hợp lệ | Dùng correlated confirms nếu cần theo event |
-| C: Routing sai | Có thể có | Vẫn có thể ack | Publisher return và binding |
-| D: Exchange thiếu | Scope có thể lỗi vì channel đóng | Có thể thiếu confirm/exception | Lỗi channel 404 |
-| E: Mất kết nối | Scope không hoàn tất bình thường | Kết quả có thể không rõ | Idempotency và outbox |
-| F: Hai scope đa luồng | Mỗi scope có channel riêng | Kết quả từng scope | Không suy thứ tự toàn cục |
+| A: `invoke` two messages | Yes | Group ack if broker confirms | Queue receipt and consumer processing separately |
+| B: Standalone sends | Not guaranteed | Waiting for confirms on template outside scope is invalid | Use correlated confirms if per-event tracking is needed |
+| C: Wrong routing | Possibly | May still ack | Publisher return and bindings |
+| D: Missing exchange | Scope may fail due to channel close | May lack confirm / throw exception | Channel 404 error |
+| E: Disconnect | Scope does not finish normally | Outcome may be unknown | Idempotency and outbox |
+| F: Two concurrent scopes | Each scope gets its own channel | Per-scope result | Do not infer global ordering |
 
-## 16. Bài tập tư duy và lời giải gợi ý
+## 16. Thought exercises and suggested answers
 
-### Bài 1 — invoke có phải transaction?
+### Exercise 1 — Is invoke a transaction?
 
-Một developer nói: “Ba `convertAndSend` trong cùng `invoke` sẽ hoặc cùng thành công, hoặc cùng thất bại.” Nhận định đúng hay sai?
+A developer says: "Three `convertAndSend` calls inside one `invoke` will either all succeed or all fail." Is that statement true or false?
 
-**Gợi ý:** sai. Các message vẫn là các publish riêng; cùng channel không tạo atomic commit/rollback. Một phần message có thể đã được broker nhận trước khi phần còn lại lỗi.
+**Hint:** false. The messages remain separate publishes; sharing a channel does not create atomic commit/rollback. Some messages may already be accepted by the broker before the rest fail.
 
-### Bài 2 — Nên chờ confirm ở đâu?
+### Exercise 2 — Where should you wait for confirms?
 
-Bạn muốn chờ xác nhận cả 20 event trên cùng channel. Nên gọi `waitForConfirmsOrDie` sau callback hay bên trong callback?
+You want to wait for confirmation of all 20 events on the same channel. Should you call `waitForConfirmsOrDie` after the callback or inside the callback?
 
-**Đáp án:** bên trong callback `invoke`, sau khi gửi hết event. Phương thức trên template yêu cầu dedicated channel scope.
+**Answer:** inside the `invoke` callback, after sending all events. The template method requires a dedicated channel scope.
 
-### Bài 3 — Ack nhưng message không đến queue
+### Exercise 3 — Acked, yet a message never reached the queue
 
-Broker confirm ack tất cả publish nhưng consumer không nhận một event vì routing key sai. Có mâu thuẫn không?
+The broker confirms ack for all publishes, yet the consumer missed one event due to a wrong routing key. Is that a contradiction?
 
-**Gợi ý:** không. Ack của publisher xác nhận broker xử lý publish, message có thể không route được. Bật `mandatory=true`, returns và kiểm tra `NO_ROUTE`.
+**Hint:** no. Publisher ack confirms the broker handled the publish; the message can still be unroutable. Enable `mandatory=true`, returns, and monitor `NO_ROUTE`.
 
-### Bài 4 — Chạy async trong invoke
+### Exercise 4 — Running async inside invoke
 
-Một developer tạo `CompletableFuture.runAsync` bên trong `invoke`, dùng biến `operations` ở future để publish. Rủi ro gì?
+A developer calls `CompletableFuture.runAsync` inside `invoke`, publishing through the `operations` variable from inside the future. What is the risk?
 
-**Gợi ý:** scope gắn với thread; future có thể chạy ngoài scope và không dùng cùng channel, gây vấn đề thứ tự/lifecycle. Giữ thao tác publish đồng bộ trong callback hoặc thiết kế riêng từng scope cho worker.
+**Hint:** the scope is thread-bound; the future may run outside the scope and not share the channel, causing ordering/lifecycle bugs. Keep publish calls synchronous inside the callback or give each worker its own scope.
 
-### Bài 5 — Kết quả theo nhóm hay theo event?
+### Exercise 5 — Group outcome vs per-event outcome?
 
-Một ứng dụng muốn biết event `evt-302` thất bại trong 500 event và chỉ retry đúng event đó. Dùng `waitForConfirmsOrDie` theo nhóm đã đủ chưa?
+An application wants to know that event `evt-302` failed out of 500 events and retry only that event. Is group `waitForConfirmsOrDie` sufficient?
 
-**Gợi ý:** chưa. Kết quả nhóm không cung cấp ánh xạ từng event. Dùng `ConfirmType.CORRELATED`, `CorrelationData` có ID ổn định hoặc quản lý publish state/outbox ở mức từng event.
+**Hint:** no. A group outcome provides no per-event mapping. Use `ConfirmType.CORRELATED`, `CorrelationData` with stable IDs, or per-event publish state/outbox tracking.
 
-### Bài 6 — Tối ưu tài nguyên
+### Exercise 6 — Resource optimization
 
-Publisher có 50 thread, mỗi thread giữ một scope `invoke` 30 giây để gọi API bên ngoài. Hệ quả gì?
+A publisher has 50 threads, each holding an `invoke` scope for 30 seconds while calling an external API. What happens?
 
-**Gợi ý:** scope giữ channel lâu, có thể cạn channel khi cache bị giới hạn và làm tăng latency. Đưa I/O ngoài scope, chia nhóm vừa phải và theo dõi số channel, timeout và confirms.
+**Hint:** scopes pin channels for a long time, risking channel exhaustion when the cache is bounded and driving up latency. Move I/O outside the scope, size groups moderately, and monitor channels, timeouts, and confirms.
 
-### Bài 7 — Đảm bảo thứ tự khi nhiều thread
+### Exercise 7 — Ensuring order across multiple threads
 
-Nếu hai thread cùng gửi tới một queue và thứ tự là yêu cầu nghiệp vụ, chỉ bọc từng thread trong `invoke` có đủ không?
+If two threads send to the same queue and ordering is a business requirement, is wrapping each thread in `invoke` enough?
 
-**Gợi ý:** không. Hai scope không dùng chung channel nên không có thứ tự liên thread. Cân nhắc serialization ở publisher hoặc cơ chế bounded channel trên dedicated publisher connection theo tài liệu; vẫn cần xét consumer concurrency/requeue.
+**Hint:** no. Two scopes do not share a channel, so there is no cross-thread ordering. Consider serializing on the publisher or using bounded channels on a dedicated publisher connection per documentation; you must also consider consumer concurrency/requeues.
 
-## 17. Checklist áp dụng vào dự án
+## 17. Project adoption checklist
 
-- [ ] Xác nhận `RabbitTemplate.invoke(OperationsCallback)` có trong phiên bản Spring AMQP đang dùng (API từ 2.0).
-- [ ] Gửi trên đối tượng `operations` được cấp trong callback; không giữ đối tượng này ngoài scope hoặc chuyển qua thread khác.
-- [ ] Phân biệt `RabbitTemplate.invoke` với `execute(ChannelCallback)` và batching payload/framework.
-- [ ] Bật publisher confirms và chọn `ConfirmType.SIMPLE` cho chờ confirm theo nhóm, hoặc `CORRELATED` cho theo dõi từng event khi phù hợp.
-- [ ] Gọi `waitForConfirms` hoặc `waitForConfirmsOrDie` **trong scope `invoke`**.
-- [ ] Nếu cần phát hiện unroutable, bật mandatory + publisher returns, quan sát `NO_ROUTE` riêng với confirm ack.
-- [ ] Xử lý exchange thiếu/channel close và kết quả không chắc chắn; không retry toàn nhóm một cách mù quáng.
-- [ ] Không coi cùng channel là transaction nguyên tử, publisher ack là consumer ack hay confirms là exactly-once.
-- [ ] Gắn eventId/batchId, giữ ID ổn định qua retry và triển khai idempotency tại consumer.
-- [ ] Giữ scope ngắn, giới hạn số message/batch và số scope đồng thời; theo dõi channel cache/checkout timeout.
-- [ ] Xem xét thứ tự giữa nhiều thread, nhiều channel và nhiều consumer nếu nghiệp vụ có yêu cầu ordering.
-- [ ] Thử với RabbitMQ test: publish đúng, NO_ROUTE, exchange thiếu, broker reconnect, nack/timeout và consumer redelivery.
+- [ ] Verify `RabbitTemplate.invoke(OperationsCallback)` is available in your Spring AMQP version (API since 2.0).
+- [ ] Publish using the `operations` instance passed to the callback; never retain it outside the scope or hand it to another thread.
+- [ ] Distinguish `RabbitTemplate.invoke` from `execute(ChannelCallback)` and payload/framework batching.
+- [ ] Enable publisher confirms and choose `ConfirmType.SIMPLE` for group waiting or `CORRELATED` for per-event tracking where appropriate.
+- [ ] Call `waitForConfirms` or `waitForConfirmsOrDie` **inside the `invoke` scope**.
+- [ ] If unroutable detection is required, enable mandatory + publisher returns and monitor `NO_ROUTE` separately from confirm acks.
+- [ ] Handle missing exchanges/channel closures and uncertain outcomes; never blindly retry entire groups.
+- [ ] Never equate same-channel with an atomic transaction, publisher ack with consumer ack, or confirms with exactly-once.
+- [ ] Attach `eventId`/`batchId`, keep IDs stable across retries, and implement consumer idempotency.
+- [ ] Keep scopes short, bound messages/batch and concurrent scopes, and monitor channel cache/checkout timeouts.
+- [ ] Account for ordering across multiple threads, channels, and consumers if business logic requires ordering.
+- [ ] Test against real RabbitMQ: valid publish, `NO_ROUTE`, missing exchange, broker reconnect, nack/timeout, and consumer redelivery.
 
-## 18. Nguồn tài liệu để đối chiếu phiên bản
+## 18. Reference sources for version verification
 
-- [Spring AMQP Reference — AmqpTemplate, Scoped Operations](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `invoke`, `waitForConfirms`, `waitForConfirmsOrDie`, callbacks theo channel và giới hạn đa luồng.
-- [Spring AMQP 3.2 — Scoped Operations](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html): tài liệu nhánh 3.2 cho dự án dùng Spring AMQP 3.x.
-- [Spring AMQP Reference — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, channel cache và publisher connection.
-- [Spring AMQP API — RabbitTemplate / RabbitOperations](https://docs.spring.io/spring-amqp/api/): chữ ký `invoke`, `OperationsCallback`, xác nhận publisher theo đúng version.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): phân biệt `basic.ack` từ broker và acknowledgement của consumer.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): kênh logic, vòng đời, lỗi channel và giới hạn.
+- [Spring AMQP Reference — AmqpTemplate, Scoped Operations](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `invoke`, `waitForConfirms`, `waitForConfirmsOrDie`, channel callbacks, and multithreading limits.
+- [Spring AMQP 3.2 — Scoped Operations](https://docs.spring.io/spring-amqp/reference/3.2/amqp/template.html): 3.2 branch docs for Spring AMQP 3.x projects.
+- [Spring AMQP Reference — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, channel cache, and publisher connections.
+- [Spring AMQP API — RabbitTemplate / RabbitOperations](https://docs.spring.io/spring-amqp/api/): signatures for `invoke`, `OperationsCallback`, and publisher confirms per version.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): distinguishing broker `basic.ack` from consumer acknowledgements.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): logical channels, lifecycle, channel errors, and limits.
 
-**Ghi nhớ:** `RabbitTemplate.invoke(...)` giúp **nhiều thao tác publish trong một callback cùng thread dùng một dedicated channel**, phù hợp khi cần chờ publisher confirms cho cả nhóm. Nhưng channel chung **không tự tạo transaction**, **không bảo đảm message đến queue mong đợi** và **không loại bỏ nguy cơ xử lý trùng**. Kết hợp confirms, returns, logging, retry có trạng thái và consumer idempotent mới giúp luồng publish Spring AMQP vận hành có thể kiểm chứng.
+**Key takeaway:** `RabbitTemplate.invoke(...)` lets **multiple publish operations inside a single same-thread callback share a dedicated channel**, making it well suited when waiting for publisher confirms across a group. However, sharing a channel **does not create a transaction**, **does not guarantee messages reach the expected queue**, and **does not eliminate duplicate-processing risks**. Only by combining confirms, returns, logging, stateful retries, and idempotent consumers can a Spring AMQP publishing flow operate reliably and verifiably.

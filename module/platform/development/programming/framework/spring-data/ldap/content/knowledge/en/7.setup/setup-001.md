@@ -1,112 +1,112 @@
-# Chọn phiên bản Spring Boot, Spring Data LDAP và Spring LDAP tương thích
+# Choosing Compatible Spring Boot, Spring Data LDAP, and Spring LDAP Versions
 
-> **Chương:** Khởi tạo  
-> **Phạm vi:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP bằng repository Spring Data LDAP, ánh xạ entry phân cấp thành đối tượng Java và dùng Spring LDAP khi cần thao tác ở mức thấp hơn.
+> **Chapter:** Setup  
+> **Scope:** SPRING_DATA_LDAP — accessing an LDAP directory service with Spring Data LDAP repositories, mapping hierarchical entries to Java objects, and using Spring LDAP when lower-level operations are needed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vai trò của **Spring Boot**, **Spring Data LDAP** và **Spring LDAP** trong ứng dụng Java.
-2. Chọn một bộ phiên bản tương thích dựa vào **Spring Boot dependency management/BOM**, thay vì ghép thủ công các phiên bản độc lập.
-3. Cấu hình Maven hoặc Gradle để sử dụng `spring-boot-starter-data-ldap` và kiểm tra phiên bản thực sự được tải.
-4. Nhận biết rủi ro khi trộn các **major version**, chuẩn bị môi trường LDAP và phân biệt lỗi dependency với lỗi kết nối, bind hoặc schema.
+1. Distinguish the roles of **Spring Boot**, **Spring Data LDAP**, and **Spring LDAP** in a Java application.
+2. Choose a compatible version set based on the **Spring Boot dependency management/BOM**, instead of manually combining independent versions.
+3. Configure Maven or Gradle to use `spring-boot-starter-data-ldap` and verify the versions actually resolved.
+4. Recognize the risks of mixing **major versions**, prepare an LDAP environment, and distinguish dependency errors from connection, bind, or schema errors.
 
-## 1. Ba thành phần phối hợp như thế nào?
+## 1. How Do the Three Components Work Together?
 
-LDAP (Lightweight Directory Access Protocol) cho phép truy cập cây entry trong directory như OpenLDAP hoặc Active Directory. Mỗi entry được xác định bởi **DN** (*Distinguished Name*), chứa thuộc tính và được ràng buộc bởi `objectClass` cùng schema. Một ứng dụng thường cần tìm tài khoản theo `uid` hoặc `mail`, đọc DN, thay đổi thuộc tính và kiểm soát quyền truy cập.
+LDAP (Lightweight Directory Access Protocol) provides access to an entry tree in a directory such as OpenLDAP or Active Directory. Each entry is identified by a **DN** (*Distinguished Name*), contains attributes, and is constrained by `objectClass` and a schema. An application commonly needs to look up accounts by `uid` or `mail`, read DNs, modify attributes, and control access permissions.
 
-| Thành phần | Trách nhiệm chính | API/khả năng thường gặp |
+| Component | Primary Responsibility | Common APIs / Capabilities |
 | --- | --- | --- |
-| **Spring Boot** | Khởi động ứng dụng, tự cấu hình `ContextSource`, `LdapTemplate` và repository khi có dependency phù hợp; quản lý phiên bản thư viện qua BOM | `spring-boot-starter-data-ldap`, `spring.ldap.*` |
-| **Spring Data LDAP** | Ánh xạ LDAP entry thành đối tượng Java và cung cấp mô hình repository để tìm kiếm, lưu, cập nhật, xóa | `@Entry`, `@Id`, `@Attribute`, `LdapRepository` |
-| **Spring LDAP** | Cung cấp lớp thao tác LDAP ở mức thấp: kết nối/bind, tìm kiếm theo filter, đọc/ghi entry, xử lý DN | `LdapTemplate`, `LdapContextSource`, `LdapQuery` |
+| **Spring Boot** | Bootstraps the application, auto-configures `ContextSource`, `LdapTemplate`, and repositories when matching dependencies are present; manages library versions via BOM | `spring-boot-starter-data-ldap`, `spring.ldap.*` |
+| **Spring Data LDAP** | Maps LDAP entries to Java objects and provides the repository model for searching, saving, updating, and deleting | `@Entry`, `@Id`, `@Attribute`, `LdapRepository` |
+| **Spring LDAP** | Provides the lower-level LDAP operations layer: connecting/binding, searching by filter, reading/writing entries, handling DNs | `LdapTemplate`, `LdapContextSource`, `LdapQuery` |
 
-Luồng phụ thuộc điển hình:
+Typical dependency flow:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] --> B["Spring Data LDAP: repository và ánh xạ entry"]
+    A["Spring Boot Application"] --> B["Spring Data LDAP: repositories and entry mapping"]
     B --> C["Spring LDAP: LdapTemplate / ContextSource"]
     C --> D["LDAP directory: DN, objectClass, schema"]
-    E["Spring Boot BOM / dependency management"] -. "chọn phiên bản" .-> B
-    E -. "chọn phiên bản" .-> C
+    E["Spring Boot BOM / dependency management"] -. "selects version" .-> B
+    E -. "selects version" .-> C
 ```
 
-**Điểm cốt lõi:** Spring Data LDAP dựa trên các cơ chế của Spring LDAP; Spring Boot lựa chọn phiên bản tương ứng cho cả hai. Phiên bản **LDAP server** và phiên bản **thư viện Spring LDAP** là hai khái niệm khác nhau: server phải hỗ trợ giao thức, schema, phương thức bảo mật cần dùng, nhưng không cần có “cùng số phiên bản” với thư viện Java.
+**Key takeaway:** Spring Data LDAP builds on top of Spring LDAP's mechanisms; Spring Boot selects matching versions for both. The **LDAP server** version and the **Spring LDAP library** version are two separate concepts: the server must support the protocol, schema, and security mechanisms you need, but it does not need to have the "same version number" as the Java library.
 
-## 2. Vì sao không nên tự chọn ba phiên bản một cách độc lập?
+## 2. Why Shouldn't You Pick the Three Versions Independently?
 
-Mỗi nhánh Spring Boot được kiểm thử và phát hành với một tập phiên bản Spring Framework, Spring Data và Spring LDAP. Nếu bạn thêm `spring-data-ldap:4.x` vào dự án vẫn dùng Spring Boot 3.5 và Spring Framework 6.x, ứng dụng có thể gặp lỗi class/method không tồn tại do khác API nền tảng. Tương tự, việc ép riêng `spring-ldap-core` sang một major version khác có thể làm mất tính nhất quán của dependency tree.
+Each Spring Boot branch is tested and released with a specific set of Spring Framework, Spring Data, and Spring LDAP versions. If you add `spring-data-ldap:4.x` to a project still running Spring Boot 3.5 and Spring Framework 6.x, the application may encounter missing class/method errors due to underlying API differences. Likewise, forcing `spring-ldap-core` onto a different major version can break the consistency of the dependency tree.
 
-Quy tắc thực hành:
+Practical rules:
 
-- **Chọn phiên bản Spring Boot trước**, xét yêu cầu Java, thời gian bảo trì, plugin build và khả năng nâng cấp của dự án.
-- Sử dụng **Spring Boot parent/BOM** để quản lý các dependency thuộc Spring Data và Spring LDAP. Khai báo starter **không gắn phiên bản riêng**.
-- Khi cần xác minh bộ phiên bản, xem trang **Managed Dependency Coordinates** đúng nhánh Spring Boot và đầu ra dependency tree của chính dự án.
-- Chỉ override BOM khi có yêu cầu cụ thể, đã đọc release notes và đã chạy kiểm thử tương thích. Ưu tiên nâng patch release của toàn nhánh Boot trước khi cân nhắc override từng thư viện.
+- **Choose the Spring Boot version first**, considering Java requirements, maintenance window, build plugins, and the project's upgrade readiness.
+- Use the **Spring Boot parent/BOM** to manage Spring Data and Spring LDAP dependencies. Declare starters **without specifying an explicit version**.
+- When you need to verify the version set, check the **Managed Dependency Coordinates** page for your exact Spring Boot branch and your project's dependency tree output.
+- Override the BOM only when you have a specific requirement, have read the release notes, and have run compatibility tests. Prefer upgrading to a patch release within the same Boot branch before considering overriding individual libraries.
 
-### Bảng tham chiếu bộ phiên bản
+### Version Set Reference Table
 
-Ví dụ các bộ phiên bản được công bố trong tài liệu quản lý dependency của Spring Boot tại thời điểm biên soạn (**26/11/2026**):
+Examples of version sets published in Spring Boot's dependency management documentation at the time of writing (**26/11/2026**):
 
-| Spring Boot | `org.springframework.data:spring-data-ldap` | `org.springframework.ldap:spring-ldap-core` | Ý nghĩa |
+| Spring Boot | `org.springframework.data:spring-data-ldap` | `org.springframework.ldap:spring-ldap-core` | Notes |
 | --- | --- | --- | --- |
-| **4.2.0** | **4.2.0** | **4.2.0** | Ví dụ cho dự án mới sử dụng nhánh Boot 4.2 |
-| **4.1.3** | **4.1.3** | **4.1.3** | Một bộ đồng bộ khác thuộc Boot 4.x |
-| **3.5.16** | **3.5.13** | **3.3.8** | Ví dụ cho ứng dụng tiếp tục dùng Boot 3.5 |
+| **4.2.0** | **4.2.0** | **4.2.0** | Example for a new project using the Boot 4.2 branch |
+| **4.1.3** | **4.1.3** | **4.1.3** | Another aligned set on Boot 4.x |
+| **3.5.16** | **3.5.13** | **3.3.8** | Example for an application staying on Boot 3.5 |
 
-Các số trên là **ảnh chụp tại những bản vá cụ thể**, không phải quy tắc “mọi artifact luôn cùng version”. Chẳng hạn, với Boot 3.5.16, ba artifact có ba số phiên bản khác nhau và vẫn thuộc bộ được Boot quản lý. Khi đọc bài vào thời điểm khác, hãy tra lại đúng trang dependency của bản Boot bạn định cài.
+The numbers above are **snapshots at specific patch releases**, not a rule that "every artifact always has the same version." For instance, with Boot 3.5.16, the three artifacts have three different version numbers yet still belong to the Boot-managed set. When reading this lesson at another time, look up the exact dependency page for the Boot version you plan to install.
 
-Tài liệu đối chiếu: [Boot 4.2](https://docs.spring.io/spring-boot/4.2/appendix/dependency-versions/coordinates.html), [Boot 4.1](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html), [Boot 3.5](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html).
+Reference documentation: [Boot 4.2](https://docs.spring.io/spring-boot/4.2/appendix/dependency-versions/coordinates.html), [Boot 4.1](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html), [Boot 3.5](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html).
 
-### Phân biệt “hợp major version” và “được BOM quản lý”
+### Distinguishing "Major Version Alignment" from "Managed by the BOM"
 
-Một quy tắc gần đúng là:
+A rough rule of thumb is:
 
 - **Boot 3.5.x → Spring Data LDAP 3.5.x → Spring LDAP 3.3.x**.
 - **Boot 4.1.x → Spring Data LDAP 4.1.x → Spring LDAP 4.1.x**.
 - **Boot 4.2.x → Spring Data LDAP 4.2.x → Spring LDAP 4.2.x**.
 
-Tuy nhiên, chỉ dựa trên số major/minor là chưa đủ để kết luận mọi tổ hợp patch đều đã được kiểm thử. **Nguồn xác nhận cuối cùng là BOM của đúng bản Boot và dependency tree đã resolve**, không phải suy đoán từ tên phiên bản.
+However, relying solely on major/minor numbers is not enough to conclude that every patch combination has been tested together. **The final source of truth is the BOM for your exact Boot version and the resolved dependency tree**, not guessing from version names.
 
-## 3. Quy trình chọn phiên bản cho dự án
+## 3. Process for Selecting Versions for a Project
 
-### Bước 1 — Xác định nền tảng hiện có
+### Step 1 — Identify the Existing Platform
 
-Hãy kiểm tra JDK, phiên bản Spring Boot hiện tại, hệ thống build (Maven/Gradle), các library Spring khác và yêu cầu triển khai. Spring Boot **4.2.0 yêu cầu tối thiểu Java 17**; ví dụ dưới đây sử dụng **Java 21** như lựa chọn dự án, không phải mức tối thiểu bắt buộc.
+Check your JDK, current Spring Boot version, build tool (Maven/Gradle), other Spring libraries, and deployment requirements. Spring Boot **4.2.0 requires Java 17 at minimum**; the example below uses **Java 21** as a project choice, not as a mandatory minimum.
 
-Nếu dự án đang vận hành ổn định trên Boot 3.5, bạn có thể thêm Spring Data LDAP cùng nhánh mà chưa cần nâng cấp toàn bộ ứng dụng sang Boot 4. Việc chuyển major version cần đánh giá thay đổi của Spring Framework, Spring Security, API và các thư viện liên quan.
+If a project is running stably on Boot 3.5, you can add Spring Data LDAP from the same branch without upgrading the entire application to Boot 4 yet. A major version migration requires evaluating changes across Spring Framework, Spring Security, APIs, and related libraries.
 
-### Bước 2 — Xác định mức API LDAP cần dùng
+### Step 2 — Determine the Required LDAP API Level
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 | --- | --- |
-| Ánh xạ entry thành đối tượng Java, CRUD bằng repository, tìm kiếm theo thuộc tính | Sử dụng `spring-boot-starter-data-ldap` |
-| Cần query/filter phức tạp, thao tác DN hoặc API LDAP trực tiếp | Dùng `LdapTemplate` của Spring LDAP (starter Data LDAP cũng cung cấp nền tảng này) |
-| Chỉ truy cập LDAP bằng Spring LDAP, không dùng repository | Có thể dùng dependency Spring LDAP tương ứng và cấu hình thích hợp; xem starter hỗ trợ của nhánh Boot đã chọn |
-| Cần xác thực người dùng với LDAP qua Spring Security | Xem thêm dependency và cấu hình **Spring Security LDAP** phù hợp; chức năng này khác với repository dữ liệu |
+| Mapping entries to Java objects, repository CRUD, attribute-based queries | Use `spring-boot-starter-data-ldap` |
+| Complex queries/filters, DN manipulation, or direct LDAP APIs | Use Spring LDAP's `LdapTemplate` (the Data LDAP starter also provides this foundation) |
+| Accessing LDAP only with Spring LDAP, without repositories | You can use the corresponding Spring LDAP dependency and appropriate configuration; check the starter support for your chosen Boot branch |
+| Authenticating users against LDAP via Spring Security | Also check the appropriate **Spring Security LDAP** dependency and configuration; this capability is separate from data repositories |
 
-`spring-boot-starter-data-ldap` là lựa chọn thông thường cho phạm vi bài học này vì người học sẽ thực hành cả **repository**, **mapping entry** và có thể gọi **`LdapTemplate`** khi cần.
+`spring-boot-starter-data-ldap` is the standard choice for the scope of this course because learners will practice **repositories**, **entry mapping**, and calling **`LdapTemplate`** when needed.
 
-### Bước 3 — Tra BOM, không đoán bản thư viện
+### Step 3 — Look Up the BOM, Don't Guess Library Versions
 
-Sau khi chọn Boot 4.2.0, tra trong trang Managed Dependency Coordinates của bản này các tọa độ:
+After selecting Boot 4.2.0, look up the following coordinates on that version's Managed Dependency Coordinates page:
 
 - `org.springframework.data:spring-data-ldap`
 - `org.springframework.data:spring-data-commons`
 - `org.springframework.ldap:spring-ldap-core`
-- `org.springframework.ldap:spring-ldap-odm` (nếu có sử dụng)
+- `org.springframework.ldap:spring-ldap-odm` (if used)
 
-Đừng tự khai báo cả bốn chỉ vì chúng có mặt trong BOM. Starter sẽ kéo vào các module cần thiết thông qua phụ thuộc chuyển tiếp.
+Do not declare all four manually just because they appear in the BOM. The starter pulls in the required modules through transitive dependencies.
 
-### Bước 4 — Xác minh trong dự án thật
+### Step 4 — Verify in the Actual Project
 
-Chạy lệnh xem dependency đã resolve và đối chiếu với BOM. Nếu có conflict hoặc phiên bản ngoài dự kiến, kiểm tra dependency trực tiếp, BOM khác, plugin quản lý dependency và các version override.
+Run the command to inspect resolved dependencies and cross-check them against the BOM. If there is a conflict or an unexpected version, inspect direct dependencies, other BOMs, dependency management plugins, and version overrides.
 
-## 4. Ví dụ Maven: để Spring Boot chọn phiên bản
+## 4. Maven Example: Let Spring Boot Choose the Versions
 
-Mẫu sau tạo dự án **Spring Boot 4.2.0 + Java 21** dùng Spring Data LDAP. Phiên bản của Spring Data LDAP và Spring LDAP được quản lý bằng `spring-boot-starter-parent`.
+The following template creates a **Spring Boot 4.2.0 + Java 21** project using Spring Data LDAP. The versions of Spring Data LDAP and Spring LDAP are managed by `spring-boot-starter-parent`.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -153,27 +153,27 @@ Mẫu sau tạo dự án **Spring Boot 4.2.0 + Java 21** dùng Spring Data LDAP.
 </project>
 ```
 
-**Vì sao không có `<version>` ở starter?** Parent của Spring Boot đã cung cấp cơ chế quản lý các phiên bản liên quan. Thêm phiên bản riêng cho `spring-data-ldap` hay `spring-ldap-core` vào đây sẽ làm mất lợi ích của việc đồng bộ dependency.
+**Why is there no `<version>` on the starter?** The Spring Boot parent already provides version management for related dependencies. Adding explicit versions for `spring-data-ldap` or `spring-ldap-core` here would defeat the benefit of synchronized dependency management.
 
-Nếu dự án không thể kế thừa `spring-boot-starter-parent`, có thể import `spring-boot-dependencies` BOM vào `<dependencyManagement>` của Maven; khi đó plugin build cần được cấu hình riêng. Đừng vừa dùng parent vừa import BOM một lần nữa nếu không có lý do.
+If the project cannot inherit from `spring-boot-starter-parent`, you can import the `spring-boot-dependencies` BOM into Maven's `<dependencyManagement>`; in that case, the build plugin must be configured separately. Do not both inherit the parent and import the BOM again without a reason.
 
-### Kiểm tra Maven
+### Verifying with Maven
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.data:spring-data-ldap,org.springframework.ldap:spring-ldap-core
 ```
 
-Với POM ví dụ, bạn cần nhìn thấy `spring-data-ldap:4.2.0` và `spring-ldap-core:4.2.0` trong cây dependency. Nếu bản vá của Boot thay đổi, **kết quả cần khớp BOM của bản Boot đang chạy**, không nhất thiết là 4.2.0.
+With the example POM, you should see `spring-data-ldap:4.2.0` and `spring-ldap-core:4.2.0` in the dependency tree. If the Boot patch version changes, **the output should match the BOM of the Boot version in use**, not necessarily 4.2.0.
 
-Khi muốn xem toàn bộ các module liên quan:
+When you want to inspect all related modules:
 
 ```bash
 mvn dependency:tree
 ```
 
-## 5. Ví dụ Gradle: cùng nguyên tắc, khác cú pháp
+## 5. Gradle Example: Same Principles, Different Syntax
 
-`build.gradle` (Groovy DSL), giả định dùng Gradle đáp ứng yêu cầu của Spring Boot 4.2:
+`build.gradle` (Groovy DSL), assuming a Gradle version that meets Spring Boot 4.2's requirements:
 
 ```groovy
 plugins {
@@ -198,9 +198,9 @@ dependencies {
 }
 ```
 
-Plugin Spring Boot kết hợp với plugin dependency management sử dụng BOM tương ứng. Một cách khác là sử dụng khả năng `platform(...)` của Gradle để import BOM; trong cả hai cách, cần quản lý phiên bản tập trung và tránh khai báo lại version cho Spring Data LDAP/Spring LDAP.
+The Spring Boot plugin combined with the dependency management plugin applies the corresponding BOM. Another option is to use Gradle's `platform(...)` capability to import the BOM; in either approach, manage versions centrally and avoid re-declaring versions for Spring Data LDAP/Spring LDAP.
 
-Kiểm tra dependency resolution:
+Verify dependency resolution:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -208,11 +208,11 @@ Kiểm tra dependency resolution:
 ./gradlew dependencyInsight --dependency spring-ldap-core --configuration runtimeClasspath
 ```
 
-Trên Windows, có thể chạy `gradlew.bat` thay `./gradlew`. `dependencyInsight` hữu ích khi cần tìm nguyên nhân một bản thư viện được chọn hoặc bị thay thế bởi version constraint khác.
+On Windows, you can run `gradlew.bat` instead of `./gradlew`. `dependencyInsight` is useful when you need to find out why a particular library version was selected or replaced by another version constraint.
 
-## 6. Kiểm tra kết nối LDAP sau khi chọn dependency
+## 6. Checking LDAP Connectivity After Choosing Dependencies
 
-Chọn đúng phiên bản **chưa đủ để ứng dụng kết nối được directory**. Bạn còn cần URL, tài khoản bind (nếu directory yêu cầu), DN gốc, schema và quyền truy cập. Ví dụ cấu hình phát triển cho một directory riêng:
+Picking the right versions **is not enough for the application to connect to a directory**. You also need the URL, bind account (if required by the directory), base DN, schema, and access permissions. Example development configuration for a private directory:
 
 ```yaml
 spring:
@@ -223,19 +223,19 @@ spring:
     password: "change-me-for-local-development-only"
 ```
 
-Mẫu này chỉ minh họa tên property; `localhost:389` phải được thay bằng LDAP server thực tế. Không đưa mật khẩu vào repository hoặc file cấu hình production. Có thể dùng biến môi trường hoặc secret manager để cấp thông tin bind.
+This sample only illustrates property names; `localhost:389` must be replaced with the actual LDAP server. Never commit passwords into a repository or production configuration files. You can use environment variables or a secret manager to supply bind credentials.
 
-Trong môi trường thật, dùng **LDAPS hoặc StartTLS** theo khả năng của directory, xác thực chứng chỉ máy chủ và cấp quyền tối thiểu cho tài khoản bind. Số phiên bản Java/Spring không thay thế được kiểm tra TLS, phân quyền hoặc quy tắc schema.
+In real environments, use **LDAPS or StartTLS** according to the directory's capabilities, verify the server certificate, and grant least-privilege permissions to the bind account. Java/Spring version numbers do not substitute for TLS, authorization, or schema validation.
 
-Khi dùng Spring Boot và starter phù hợp, Boot có thể tự cấu hình `LdapContextSource` và `LdapTemplate`, đồng thời tìm các repository trong các package được scan. Các khái niệm sau là trọng tâm của những bài thực hành tiếp theo:
+When using Spring Boot and the appropriate starter, Boot can auto-configure `LdapContextSource` and `LdapTemplate`, as well as scan packages for repositories. The following concepts are central to upcoming hands-on lessons:
 
-- **DN** xác định vị trí duy nhất của entry trong cây, ví dụ `uid=linh,ou=people,dc=example,dc=org`.
-- **`objectClass` và schema** xác định các thuộc tính hợp lệ/bắt buộc; lỗi schema không phải lỗi không tương thích dependency.
-- **Filter** phải được xây dựng hoặc escape an toàn thay vì ghép trực tiếp input người dùng vào chuỗi LDAP.
+- **DN** uniquely identifies an entry's location in the tree, for example `uid=linh,ou=people,dc=example,dc=org`.
+- **`objectClass` and schema** define valid/required attributes; schema errors are not dependency incompatibility errors.
+- **Filters** must be built or escaped safely rather than concatenating user input directly into an LDAP string.
 
-### Thử nhanh mà không phụ thuộc directory doanh nghiệp
+### Quick Testing Without Depending on a Corporate Directory
 
-Khi cần kiểm thử cô lập, Spring Boot hỗ trợ LDAP nhúng UnboundID. Thêm dependency sau vào Maven:
+When isolated testing is needed, Spring Boot supports embedded UnboundID LDAP. Add the following dependency in Maven:
 
 ```xml
 <dependency>
@@ -245,7 +245,7 @@ Khi cần kiểm thử cô lập, Spring Boot hỗ trợ LDAP nhúng UnboundID. 
 </dependency>
 ```
 
-Rồi cấu hình profile kiểm thử với DN gốc, ví dụ:
+Then configure a test profile with a base DN, for example:
 
 ```yaml
 spring:
@@ -254,57 +254,56 @@ spring:
       base-dn: "dc=example,dc=org"
 ```
 
-Thêm dữ liệu LDIF kiểm thử và `spring.ldap.embedded.ldif` khi test cần entry mẫu. Nếu muốn chạy server nhúng trong test, tránh giữ cấu hình URL LDAP thật ở cùng profile vì có thể khiến ứng dụng kết nối sai server. Kiểm thử CRUD còn phải bảo đảm entry mẫu phù hợp schema và test account có quyền ghi.
+Add test LDIF data and `spring.ldap.embedded.ldif` when tests need sample entries. If you want to run the embedded server in tests, avoid keeping a real LDAP URL configuration in the same profile, as that can cause the application to connect to the wrong server. CRUD tests must also ensure sample entries conform to the schema and the test account has write permissions.
 
-## 7. Nhận diện đúng loại lỗi trước khi đổi phiên bản
+## 7. Identify the Right Error Type Before Changing Versions
 
-| Triệu chứng | Nguyên nhân nên kiểm tra trước | Cách chẩn đoán |
+| Symptom | Cause to Check First | How to Diagnose |
 | --- | --- | --- |
-| `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi tạo bean do API Spring | Trộn major version hoặc dependency bị override | Xem `dependency:tree` / `dependencyInsight` và đối chiếu BOM |
-| Không tạo được repository hoặc không tìm thấy `LdapRepository` | Thiếu starter, sai package scan, cấu hình repository | Kiểm tra starter, `@EnableLdapRepositories` nếu cần |
-| `CommunicationException`, kết nối bị từ chối hoặc timeout | URL/port, DNS, firewall, server chưa chạy, TLS | Kiểm tra endpoint, cổng và chứng chỉ |
-| `AuthenticationException` khi bind | Sai DN/mật khẩu, cơ chế bind hoặc quyền | Kiểm tra tài khoản và cấu hình directory |
-| `NameNotFoundException` hoặc kết quả tìm kiếm rỗng | Sai base DN, search base, filter hoặc cây entry | Kiểm tra DN đầy đủ và phạm vi tìm kiếm |
-| Lỗi `objectClass`/schema hoặc không lưu được entry | Thiếu thuộc tính bắt buộc, vi phạm schema/quyền | Kiểm tra LDIF, schema và ACL của directory |
+| `NoSuchMethodError`, `ClassNotFoundException`, or bean creation failure due to Spring APIs | Mixing major versions or overridden dependencies | Check `dependency:tree` / `dependencyInsight` and compare against the BOM |
+| Cannot create repository or `LdapRepository` not found | Missing starter, wrong package scan, repository configuration | Check the starter and `@EnableLdapRepositories` if needed |
+| `CommunicationException`, connection refused, or timeout | URL/port, DNS, firewall, server not running, TLS | Verify endpoint, port, and certificates |
+| `AuthenticationException` on bind | Wrong DN/password, bind mechanism, or permissions | Check account credentials and directory configuration |
+| `NameNotFoundException` or empty search results | Wrong base DN, search base, filter, or entry tree | Verify the full DN and search scope |
+| `objectClass`/schema error or failure to save entry | Missing required attribute, schema/permission violation | Check LDIF, schema, and directory ACLs |
 
-Một lỗi LDAP như “không tìm thấy DN” thường được xử lý bằng cách sửa cấu hình hoặc dữ liệu. **Không tự nâng Spring LDAP** nếu dependency tree đã khớp BOM mà lỗi thực sự là kết nối, tài khoản hoặc schema.
+An LDAP error such as "DN not found" is usually fixed by correcting configuration or data. **Do not upgrade Spring LDAP on your own** if the dependency tree already matches the BOM and the real problem is connection, credentials, or schema.
 
-## 8. Tình huống ra quyết định
+## 8. Decision Scenarios
 
-**Tình huống A — Ứng dụng đang chạy Boot 3.5.16, cần thêm repository LDAP.**  
-Giữ parent/BOM của Boot 3.5.16, thêm `spring-boot-starter-data-ldap` không có version. Khi kiểm tra cây dependency, dự kiến nhận Spring Data LDAP 3.5.13 và Spring LDAP 3.3.8. Không thêm thẳng Spring Data LDAP 4.2 chỉ vì đó là phiên bản mới hơn.
+**Scenario A — Application currently runs on Boot 3.5.16 and needs LDAP repositories added.**  
+Keep the Boot 3.5.16 parent/BOM and add `spring-boot-starter-data-ldap` without a version. When checking the dependency tree, expect Spring Data LDAP 3.5.13 and Spring LDAP 3.3.8. Do not directly add Spring Data LDAP 4.2 just because it is newer.
 
-**Tình huống B — Dự án mới với Java 21, nhóm chọn Boot 4.2.0.**  
-Dùng starter tương ứng từ BOM Boot 4.2.0. Sau khi resolve, xác nhận Spring Data LDAP 4.2.0 và Spring LDAP 4.2.0. Tiếp theo mới cấu hình LDAP server, ánh xạ entry và repository.
+**Scenario B — New project with Java 21; the team chooses Boot 4.2.0.**  
+Use the matching starter from the Boot 4.2.0 BOM. After resolution, confirm Spring Data LDAP 4.2.0 and Spring LDAP 4.2.0. Only then proceed to configure the LDAP server, entry mapping, and repositories.
 
-**Tình huống C — Cần sửa lỗi bảo mật được khắc phục trong phiên bản Spring LDAP mới.**  
-Kiểm tra trước xem bản vá Spring Boot cùng nhánh đã quản lý phiên bản đã sửa hay chưa. Nếu phải override trực tiếp, đọc release notes và kiểm tra toàn bộ API liên quan, dependency tree, kiểm thử tích hợp với directory và TLS trước khi triển khai. Không suy từ một số version đơn lẻ rằng cả bộ sẽ tương thích.
+**Scenario C — Need a security fix resolved in a newer Spring LDAP version.**  
+First check whether a Spring Boot patch release on the same branch already manages the fixed version. If you must override directly, read the release notes and verify all related APIs, the dependency tree, integration tests with the directory, and TLS before deploying. Do not assume from a single version number that the whole set is compatible.
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Với dự án dùng Spring Boot 3.5.16, bạn có nên đặt `spring-data-ldap:4.2.0` bằng tay không? Vì sao?
-2. Trong Maven, lệnh nào cho biết `spring-ldap-core` được resolve thành phiên bản nào?
-3. Nếu dependency tree khớp BOM nhưng ứng dụng báo `AuthenticationException`, bạn sẽ kiểm tra điều gì trước?
-4. Khi chọn Boot 4.2.0 và Java 21, vì sao `spring-boot-starter-data-ldap` không cần khai báo version?
+1. For a project using Spring Boot 3.5.16, should you manually set `spring-data-ldap:4.2.0`? Why or why not?
+2. In Maven, which command shows which version `spring-ldap-core` resolves to?
+3. If the dependency tree matches the BOM but the application throws `AuthenticationException`, what should you check first?
+4. When choosing Boot 4.2.0 and Java 21, why doesn't `spring-boot-starter-data-ldap` need a declared version?
 
-**Gợi ý đáp án:** (1) Không, hãy để BOM Boot 3.5 quyết định vì trộn major version dễ gây xung đột API. (2) Dùng `mvn dependency:tree`, có thể lọc theo `spring-ldap-core`. (3) Kiểm tra bind DN, mật khẩu, cơ chế xác thực, tài khoản và directory; đây chưa phải bằng chứng lỗi version. (4) Parent/BOM Boot quản lý version của starter cùng các dependency Spring Data/Spring LDAP.
+**Suggested Answers:** (1) No; let the Boot 3.5 BOM decide because mixing major versions easily causes API conflicts. (2) Use `mvn dependency:tree`, optionally filtered by `spring-ldap-core`. (3) Check the bind DN, password, authentication mechanism, account, and directory; this is not evidence of a version mismatch. (4) The Boot parent/BOM manages the starter version along with the Spring Data/Spring LDAP dependencies.
 
-## 10. Checklist trước khi bắt đầu viết repository
+## 10. Checklist Before Writing Repositories
 
-- [ ] Đã chọn một **phiên bản Spring Boot cụ thể** phù hợp JDK và build tool.
-- [ ] Đã dùng `spring-boot-starter-data-ldap` và cấu hình parent/BOM hợp lệ.
-- [ ] Không gắn version thủ công cho Spring Data LDAP/Spring LDAP nếu chưa có lý do được kiểm chứng.
-- [ ] Đã kiểm tra dependency tree và đối chiếu phiên bản với **Managed Dependency Coordinates**.
-- [ ] Đã xác định LDAP server, base DN, `objectClass`, schema, quyền bind và phương thức kết nối bảo mật.
-- [ ] Đã chuẩn bị directory test hoặc LDAP nhúng để chạy kiểm thử độc lập.
+- [ ] Selected a **specific Spring Boot version** compatible with your JDK and build tool.
+- [ ] Used `spring-boot-starter-data-ldap` and configured a valid parent/BOM.
+- [ ] Did not manually pin versions for Spring Data LDAP/Spring LDAP without a verified reason.
+- [ ] Checked the dependency tree and cross-referenced versions against **Managed Dependency Coordinates**.
+- [ ] Identified the LDAP server, base DN, `objectClass`, schema, bind permissions, and secure connection method.
+- [ ] Prepared a test directory or embedded LDAP for independent testing.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Spring Boot 4.2 — LDAP, auto-configuration, repository và embedded LDAP](https://docs.spring.io/spring-boot/4.2/reference/data/nosql.html)
+- [Spring Boot 4.2 — LDAP, auto-configuration, repositories, and embedded LDAP](https://docs.spring.io/spring-boot/4.2/reference/data/nosql.html)
 - [Spring Boot 4.2 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.2/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.1 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.1/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 3.5 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html)
 - [Spring Data LDAP — Dependency Management with Spring Boot](https://docs.spring.io/spring-data/ldap/reference/data-commons/dependencies.html)
 - [Spring LDAP — Getting Spring LDAP](https://docs.spring.io/spring-ldap/reference/getting-spring-ldap.html)
-

@@ -1,27 +1,27 @@
-# Ẩn action không được phép
+# Hiding Unauthorized Actions
 
-Một representation hypermedia nên công bố những link và affordance phù hợp với người dùng hiện tại. Nếu người dùng không có quyền hủy đơn hàng, representation của đơn hàng không nên quảng bá action `cancel`. Nếu người dùng có quyền, server có thể thêm link hoặc affordance để client khám phá thao tác đó.
+A hypermedia representation should advertise only the links and affordances appropriate for the current user. If the user does not have permission to cancel an order, the order representation should not advertise the `cancel` action. If the user does have permission, the server can add the link or affordance so the client can discover that operation.
 
-Spring HATEOAS cho phép xây dựng representation theo điều kiện: chỉ thêm link khi chính sách phân quyền cho phép. Tuy nhiên, việc ẩn link chỉ điều khiển khả năng khám phá của client. Endpoint thực hiện thao tác vẫn phải kiểm tra quyền ở phía server, vì client có thể lưu URI cũ, tự tạo request hoặc gọi API bằng một công cụ khác.
+Spring HATEOAS lets you build representations conditionally: only add a link when the authorization policy allows it. However, hiding a link only controls client discoverability. The endpoint that executes the operation must still check permissions on the server side, because a client can save an old URI, craft a request manually, or call the API using another tool.
 
-Bài học này trình bày cách kết hợp Spring HATEOAS với Spring Security để công bố action theo quyền, vai trò, chủ sở hữu và trạng thái nghiệp vụ; đồng thời bảo vệ endpoint và tránh rò rỉ representation cá nhân hóa qua cache.
+This lesson explains how to combine Spring HATEOAS with Spring Security to advertise actions based on permission, role, owner, and business state; while also protecting endpoints and preventing personalized representations from leaking through caches.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao link và affordance cần phản ánh quyền hiện tại.
-- Ẩn link hoặc affordance khi người dùng không được phép thực hiện action.
-- Tách chính sách authorization khỏi logic tạo representation.
-- Kết hợp Spring HATEOAS với `Authentication` và Spring Security method security.
-- Kiểm tra cả quyền theo authority, quyền sở hữu và trạng thái domain.
-- Bảo vệ endpoint ngay cả khi client tự gọi URI của action.
-- Kiểm thử link được công bố và request bị từ chối.
-- Thiết kế cache phù hợp với representation có link phụ thuộc người dùng.
+- Explain why links and affordances need to reflect current permissions.
+- Hide links or affordances when the user is not permitted to perform an action.
+- Separate authorization policy from representation-building logic.
+- Combine Spring HATEOAS with `Authentication` and Spring Security method security.
+- Check permissions across authority, ownership, and domain state.
+- Protect endpoints even when clients call action URIs directly.
+- Test advertised links and rejected requests.
+- Design caching appropriately for representations with user-dependent links.
 
-## Vì sao cần ẩn action không được phép?
+## Why hide unauthorized actions?
 
-Giả sử API trả về đơn hàng:
+Suppose an API returns an order:
 
 ```json
 {
@@ -35,66 +35,66 @@ Giả sử API trả về đơn hàng:
 }
 ```
 
-Nếu người dùng hiện tại không được phép hủy đơn hàng, link `cancel` khiến client hiểu rằng thao tác này đang được cung cấp. Client có thể hiển thị nút hủy hoặc tự động đưa thao tác vào luồng công việc.
+If the current user is not permitted to cancel the order, the `cancel` link leads the client to believe this operation is available. The client might display a cancel button or automatically include the operation in a workflow.
 
-Server nên tạo representation phù hợp với quyền của principal:
+The server should build representations tailored to the principal's permissions:
 
-- Người có quyền hủy thấy link hoặc affordance `cancel`.
-- Người không có quyền hủy vẫn thấy các link mà họ được phép sử dụng, chẳng hạn `self` và `customer`.
-- Nếu trạng thái đơn hàng không còn cho phép hủy, action `cancel` cũng không được công bố, kể cả người dùng có authority tương ứng.
+- Users with cancellation permission see the `cancel` link or affordance.
+- Users without cancellation permission still see the links they are permitted to use, such as `self` and `customer`.
+- If the order state no longer allows cancellation, the `cancel` action is also omitted, even if the user holds the corresponding authority.
 
-Việc công bố action theo quyền giúp client không phải tự suy luận từ role, trạng thái hoặc quy tắc nội bộ của server. Client có thể điều hướng dựa trên những khả năng mà representation thực sự cung cấp.
+Advertising actions by permission prevents the client from having to infer capabilities from roles, states, or internal server rules. The client can navigate based on the capabilities the representation actually provides.
 
-## Link không phải ranh giới bảo mật
+## Links are not a security boundary
 
-Không có link trong response không đồng nghĩa endpoint đã được bảo vệ. Một client có thể:
+The absence of a link in a response does not mean the endpoint is protected. A client can:
 
-- Gọi URI action đã lưu từ response trước đó.
-- Tự đoán hoặc tự tạo URI từ tài liệu API.
-- Gửi request trực tiếp bằng HTTP client, browser hoặc công cụ khác.
-- Tiếp tục dùng representation cũ sau khi quyền hoặc trạng thái domain đã thay đổi.
+- Call an action URI saved from an earlier response.
+- Guess or construct a URI from API documentation.
+- Send a request directly using an HTTP client, browser, or other tool.
+- Continue using a stale representation after permissions or domain state have changed.
 
-Vì vậy, cần hai lớp quyết định độc lập:
+Therefore, two independent decision layers are needed:
 
-1. **Presentation:** chỉ công bố link hoặc affordance khi action được phép ở thời điểm tạo representation.
-2. **Enforcement:** kiểm tra authorization lại khi request thực sự gọi endpoint hoặc application service.
+1. **Presentation:** only advertise a link or affordance when the action is permitted at the time the representation is created.
+2. **Enforcement:** re-check authorization when a request actually invokes the endpoint or application service.
 
 ```mermaid
 flowchart TD
-    A["Request đọc resource"] --> B["Tải resource và principal"]
+    A["Request to read resource"] --> B["Load resource and principal"]
     B --> C["Authorization policy"]
-    C --> D{"Được phép thực hiện action?"}
-    D -->|"Có"| E["Thêm link / affordance"]
-    D -->|"Không"| F["Không công bố action"]
-    E --> G["Trả representation"]
+    C --> D{"Allowed to perform action?"}
+    D -->|"Yes"| E["Add link / affordance"]
+    D -->|"No"| F["Do not advertise action"]
+    E --> G["Return representation"]
     F --> G
-    H["Client gọi action endpoint"] --> I["Kiểm tra authorization phía server"]
-    I --> J{"Được phép tại thời điểm gọi?"}
-    J -->|"Có"| K["Thực hiện nghiệp vụ"]
-    J -->|"Không"| L["Từ chối request"]
+    H["Client calls action endpoint"] --> I["Server-side authorization check"]
+    I --> J{"Allowed at invocation time?"}
+    J -->|"Yes"| K["Execute business logic"]
+    J -->|"No"| L["Reject request"]
 ```
 
-Nếu client gọi một endpoint không được công bố trong representation, server vẫn phải trả kết quả theo chính sách bảo mật, thường là `403 Forbidden` hoặc `404 Not Found` tùy yêu cầu không tiết lộ sự tồn tại của resource.
+If a client calls an endpoint that was not advertised in the representation, the server must still return a response according to its security policy, typically `403 Forbidden` or `404 Not Found` depending on whether the existence of the resource must not be disclosed.
 
-## Những yếu tố quyết định một action có khả dụng
+## Factors that determine whether an action is available
 
-Không nên chỉ kiểm tra role hoặc authority rồi mặc định action luôn khả dụng. Một quyết định thực tế có thể phụ thuộc nhiều yếu tố:
+Do not check only a role or authority and assume the action is always available. A real-world decision can depend on multiple factors:
 
-| Yếu tố | Ví dụ |
+| Factor | Example |
 |---|---|
-| Authentication | Request có principal đã đăng nhập hay là anonymous? |
-| Authority | Principal có `ORDER_CANCEL` hay không? |
-| Ownership | Đơn hàng có thuộc về người dùng hiện tại không? |
-| Domain state | Đơn hàng đang `DRAFT` hoặc `SUBMITTED`, hay đã `SHIPPED`? |
-| Tenant hoặc phạm vi | Resource có thuộc tenant mà principal đang truy cập không? |
-| Điều kiện thời gian | Cửa sổ hủy đơn đã đóng chưa? |
-| Quy tắc nghiệp vụ | Đơn hàng có giao dịch thanh toán hoặc tranh chấp đang xử lý không? |
+| Authentication | Does the request have a logged-in principal or is it anonymous? |
+| Authority | Does the principal have `ORDER_CANCEL`? |
+| Ownership | Does the order belong to the current user? |
+| Domain state | Is the order `DRAFT` or `SUBMITTED`, or already `SHIPPED`? |
+| Tenant or scope | Does the resource belong to the tenant the principal is accessing? |
+| Time condition | Has the cancellation window closed? |
+| Business rules | Does the order have an in-progress payment transaction or dispute? |
 
-Một action chỉ nên được công bố khi tất cả điều kiện cần thiết đều đúng. Chính sách này cần được đặt ở một thành phần có thể tái sử dụng, để controller, assembler và application service dùng cùng một quy tắc.
+An action should only be advertised when all required conditions are true. This policy should live in a reusable component so controllers, assemblers, and application services use the exact same rules.
 
-## Mô hình ví dụ
+## Example model
 
-Giả sử hệ thống có đơn hàng và action hủy. Principal ứng dụng chứa mã người dùng; authority `ORDER_CANCEL` cho biết người dùng có quyền thực hiện thao tác hủy nói chung.
+Suppose the system has orders and a cancel action. The application principal holds a user ID; the `ORDER_CANCEL` authority indicates that the user is generally allowed to perform cancellations.
 
 ```java
 import java.util.UUID;
@@ -103,7 +103,7 @@ public record AppPrincipal(UUID userId) {
 }
 ```
 
-Domain model xác định trạng thái nào còn có thể hủy:
+The domain model defines which states are still cancellable:
 
 ```java
 import java.util.UUID;
@@ -135,11 +135,11 @@ record Order(UUID id, UUID ownerId, OrderStatus status) {
 }
 ```
 
-Trong ứng dụng thật, entity có thể là JPA entity và việc đổi trạng thái sẽ được lưu trong transaction. Ví dụ record ở đây làm rõ điều kiện nghiệp vụ: quyền hủy của người dùng không thể làm một đơn hàng đã giao trở thành có thể hủy.
+In a real application, the entity might be a JPA entity and the state transition would be persisted inside a transaction. The record example here clarifies the business condition: a user's cancellation permission cannot make an already shipped order cancellable.
 
-## Tập trung chính sách authorization
+## Centralizing authorization policy
 
-Tạo một policy service để quyết định người dùng có thể hủy đơn hàng hay không. Service kiểm tra authentication, authority, owner và trạng thái domain:
+Create a policy service to decide whether a user can cancel an order. The service checks authentication, authority, owner, and domain state:
 
 ```java
 import java.util.UUID;
@@ -192,11 +192,11 @@ public class OrderAuthorization {
 }
 ```
 
-`AnonymousAuthenticationToken` cần được loại trừ rõ ràng: trong Spring Security, anonymous authentication có thể trả `true` từ `isAuthenticated()`. Chỉ kiểm tra boolean đó không đủ để xác định principal là người dùng đã đăng nhập.
+`AnonymousAuthenticationToken` must be excluded explicitly: in Spring Security, an anonymous authentication can return `true` from `isAuthenticated()`. Checking that boolean alone is not enough to confirm the principal is a logged-in user.
 
-`AppPrincipal` là principal tùy chỉnh của ví dụ. Nếu ứng dụng dùng `UserDetails`, JWT claim hoặc một kiểu principal khác, hãy chuyển đổi principal sang user ID theo cơ chế xác thực của ứng dụng. Không nên so sánh owner với username hiển thị nếu username có thể thay đổi.
+`AppPrincipal` is this example's custom principal. If your application uses `UserDetails`, JWT claims, or another principal type, extract the user ID according to your authentication mechanism. Avoid comparing ownership against a display username if usernames can change.
 
-Repository có thể là Spring Data repository hoặc abstraction của application:
+The repository can be a Spring Data repository or an application abstraction:
 
 ```java
 import java.util.Optional;
@@ -208,11 +208,11 @@ interface OrderRepository {
 }
 ```
 
-`canCancel(authentication, order)` dùng khi controller đã tải resource. Overload nhận `orderId` dùng ở ranh giới thực thi khi cần tải resource để đánh giá policy.
+`canCancel(authentication, order)` is used when the controller has already loaded the resource. The overload accepting `orderId` is used at the execution boundary when the resource needs to be loaded to evaluate the policy.
 
-## Chỉ thêm link khi policy cho phép
+## Adding links only when policy allows
 
-Trong controller, tải đơn hàng, tạo representation cơ bản và thêm các link điều hướng. Chỉ thêm relation `cancel` khi policy xác nhận action khả dụng:
+In the controller, load the order, build the base representation, and add navigation links. Only add the `cancel` relation when the policy confirms the action is available:
 
 ```java
 import java.util.UUID;
@@ -283,7 +283,7 @@ class OrderController {
 }
 ```
 
-Trong response HAL, người có quyền có thể nhận:
+In the HAL response, an authorized user might receive:
 
 ```json
 {
@@ -296,7 +296,7 @@ Trong response HAL, người có quyền có thể nhận:
 }
 ```
 
-Người không có quyền nhận representation không có relation `cancel`:
+An unauthorized user receives a representation without the `cancel` relation:
 
 ```json
 {
@@ -308,24 +308,24 @@ Người không có quyền nhận representation không có relation `cancel`:
 }
 ```
 
-Hai response cùng mô tả một resource nhưng công bố khả năng khác nhau theo principal và trạng thái tại thời điểm đọc. Controller vẫn trả các link mà người dùng được phép sử dụng.
+Both responses describe the same resource, yet advertise different capabilities depending on the principal and state at read time. The controller still returns the links the user is permitted to use.
 
-### Link HAL và affordance
+### HAL links and affordances
 
-Ví dụ trên thêm một link relation `cancel`. Với HAL thuần, link cung cấp relation và URI; bản thân HAL link không mô tả đầy đủ HTTP method hay input schema của thao tác. Nếu client cần khám phá cách gửi request, hãy công bố affordance bằng một media type hỗ trợ mô tả action, chẳng hạn HAL-FORMS.
+The example above adds a `cancel` link relation. In plain HAL, a link provides the relation and URI; a HAL link by itself does not fully describe the HTTP method or input schema of the operation. If the client needs to discover how to send the request, advertise an affordance using a media type that supports action descriptions, such as HAL-FORMS.
 
-Nguyên tắc áp dụng cho cả link lẫn affordance:
+The same principles apply to both links and affordances:
 
-- Chỉ thêm affordance `cancel` khi policy cho phép.
-- Không công bố template nhập dữ liệu hoặc phương thức thực hiện action cho principal không đủ quyền.
-- Nếu policy thay đổi, representation mới phải phản ánh khả năng mới.
-- Không coi việc client không thấy affordance là bằng chứng endpoint đã được bảo vệ.
+- Only add the `cancel` affordance when the policy allows it.
+- Do not expose input templates or action methods to a principal lacking sufficient permissions.
+- If the policy changes, new representations must reflect the updated capabilities.
+- Do not treat the client not seeing an affordance as proof that the endpoint is protected.
 
-Không nên thêm link rồi đánh dấu một thuộc tính tự đặt như `disabled: true` nếu media type và client contract không định nghĩa semantics đó. Nếu action không khả dụng, bỏ link/affordance là cách thể hiện rõ ràng hơn.
+Avoid adding a link and marking it with a custom property such as `disabled: true` if the media type and client contract do not define those semantics. When an action is unavailable, omitting the link/affordance is a clearer expression.
 
-## Bảo vệ endpoint thực thi
+## Protecting the execution endpoint
 
-Controller không phải ranh giới duy nhất của ứng dụng. Một service có thể được gọi từ controller khác, message listener, scheduled job hoặc thành phần nội bộ. Vì vậy, đặt kiểm tra method security ở application service thực hiện command:
+The controller is not the application's only boundary. A service may be called from another controller, a message listener, a scheduled job, or an internal component. Therefore, place method security checks on the application service executing the command:
 
 ```java
 import java.util.UUID;
@@ -350,13 +350,13 @@ public class OrderCommandService {
         Order order = orders.findById(orderId)
             .orElseThrow(() -> new OrderNotFoundException(orderId));
 
-        // Domain model kiểm tra trạng thái lần nữa trong transaction.
+        // Domain model checks state again inside the transaction.
         orders.save(order.cancel());
     }
 }
 ```
 
-Bật method security trong cấu hình:
+Enable method security in configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -368,58 +368,58 @@ class MethodSecurityConfiguration {
 }
 ```
 
-`@PreAuthorize` gọi lại policy ở thời điểm thực thi command. `@P("orderId")` đặt tên tham số rõ ràng cho biểu thức SpEL; cách khác là bật lưu tên tham số trong bytecode bằng compiler option `-parameters` và dùng tên tham số được Spring Security nhận diện.
+`@PreAuthorize` calls the policy again at command execution time. `@P("orderId")` explicitly names the parameter for the SpEL expression; an alternative is to retain parameter names in bytecode using the `-parameters` compiler option and use parameter names recognized by Spring Security.
 
-Kiểm tra trong method security cần chạy qua Spring proxy. Tránh gọi method được bảo vệ từ một method khác trong cùng instance nếu kỳ vọng interceptor được kích hoạt; self-invocation không đi qua proxy. Các đường gọi khác của application service cũng phải đi qua bean được bảo vệ.
+Method security checks must run through the Spring proxy. Avoid calling a protected method from another method in the same instance if you expect the interceptor to trigger; self-invocation bypasses the proxy. Other call paths into the application service must also go through the protected bean.
 
-Trong ví dụ, domain method `order.cancel()` tiếp tục kiểm tra trạng thái trước khi thay đổi. Điều này bảo vệ invariant nếu trạng thái thay đổi giữa lúc policy được đánh giá và lúc transaction cập nhật. Với hệ thống đồng thời cao, cần thêm cơ chế locking hoặc optimistic versioning phù hợp để xử lý xung đột cập nhật.
+In the example, the domain method `order.cancel()` continues to verify the state before mutating. This protects invariants if the state changes between policy evaluation and transaction update. In high-concurrency systems, add appropriate locking or optimistic versioning to handle update conflicts.
 
-## Quyền theo vai trò và quyền theo resource
+## Role-based permissions vs. resource-based permissions
 
-Role hoặc authority là một phần của policy, nhưng thường không đủ để quyết định action trên một resource cụ thể:
+A role or authority is part of the policy, but is usually insufficient to decide an action on a specific resource:
 
 ```java
 boolean hasCancelAuthority = authentication.getAuthorities().stream()
     .anyMatch(a -> a.getAuthority().equals("ORDER_CANCEL"));
 ```
 
-Kiểm tra trên chỉ trả lời principal có quyền hủy nói chung. Nó không trả lời:
+This check only answers whether the principal has cancellation permission in general. It does not answer:
 
-- Đơn hàng có thuộc người dùng này không?
-- Đơn hàng đã giao hoặc đã thanh toán chưa?
-- Đơn hàng có thuộc tenant hiện tại không?
-- Yêu cầu hủy có nằm trong khoảng thời gian cho phép không?
+- Does this order belong to this user?
+- Has the order already been shipped or paid?
+- Does the order belong to the current tenant?
+- Is the cancellation request within the allowed time window?
 
-Có thể dùng `hasRole("ADMIN")` hoặc `hasAuthority("ORDER_CANCEL")` cho các quy tắc đơn giản, nhưng policy thực tế nên xét resource và ngữ cảnh. Tránh nhân bản điều kiện trong nhiều controller vì các endpoint có thể dần đưa ra quyết định khác nhau.
+You can use `hasRole("ADMIN")` or `hasAuthority("ORDER_CANCEL")` for simple rules, but real policies should inspect the resource and context. Avoid duplicating conditions across multiple controllers because endpoints can gradually drift into inconsistent decisions.
 
-## Không để lộ thông tin qua representation
+## Avoiding information leakage through representations
 
-Ẩn link action là một phần của thiết kế an toàn. Representation cũng cần tránh làm lộ thông tin mà principal không được phép xem:
+Hiding action links is one part of secure design. Representations must also avoid exposing information the principal is not allowed to see:
 
-- Không đưa dữ liệu nhạy cảm vào payload rồi chỉ ẩn link thao tác.
-- Không trả danh sách link tới resource mà người dùng không được quyền truy cập.
-- Không dùng tên relation hoặc URI chứa thông tin bí mật, token hay dữ liệu xác thực.
-- Không dựa vào việc URI khó đoán để thay thế authorization.
-- Không tiết lộ chi tiết policy nội bộ trong error response cho client không tin cậy.
+- Do not include sensitive data in the payload and merely hide action links.
+- Do not return a list of links to resources the user does not have permission to access.
+- Do not use relation names or URIs containing secrets, tokens, or credentials.
+- Do not rely on hard-to-guess URIs as a substitute for authorization.
+- Do not expose internal policy details in error responses to untrusted clients.
 
-Nếu người dùng không được quyền đọc resource, hãy áp dụng chính sách đọc resource ngay ở endpoint GET. Không tạo representation một phần có dữ liệu nhạy cảm chỉ vì action bị ẩn.
+If a user does not have permission to read a resource, enforce the resource read policy right at the GET endpoint. Do not build a partial representation containing sensitive data just because actions are hidden.
 
-### Xử lý trạng thái thay đổi
+### Handling state changes
 
-Một representation có thể đã cũ ngay sau khi được trả về:
+A representation can become stale immediately after it is returned:
 
-1. Người dùng nhận link `cancel` khi đơn hàng còn `SUBMITTED`.
-2. Một tiến trình khác chuyển đơn hàng sang `SHIPPED`.
-3. Client gọi link `cancel` đã lưu.
-4. Server đánh giá policy và trạng thái mới, sau đó từ chối thao tác.
+1. The user receives the `cancel` link while the order is still `SUBMITTED`.
+2. Another process transitions the order to `SHIPPED`.
+3. The client calls the saved `cancel` link.
+4. The server evaluates the policy and the new state, then rejects the operation.
 
-Đây là hành vi cần thiết. Link mô tả khả năng tại thời điểm representation được tạo, không phải giấy phép vĩnh viễn. Server phải kiểm tra lại ở request thực thi và trả lỗi HTTP phù hợp.
+This is the expected behavior. Links describe capabilities at the time the representation was created, not a permanent grant. The server must re-check at execution request time and return an appropriate HTTP error.
 
-## Cache cho representation phụ thuộc người dùng
+## Caching user-dependent representations
 
-Khi link thay đổi theo quyền, representation của cùng một URI có thể khác nhau giữa hai principal. Ví dụ, người sở hữu đơn hàng thấy link `cancel`, còn người khác không thấy. Nếu shared cache lưu response của người sở hữu rồi trả cho người khác, cache có thể làm lộ action hoặc thậm chí dữ liệu cá nhân hóa.
+When links vary by permission, the representation of the same URI can differ between two principals. For example, the order owner sees the `cancel` link, while another user does not. If a shared cache stores the owner's response and serves it to someone else, the cache can leak actions or even personalized data.
 
-Đối với representation nhạy cảm hoặc được cá nhân hóa, có thể tắt lưu cache:
+For sensitive or personalized representations, you can disable caching:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -430,13 +430,13 @@ return ResponseEntity.ok()
     .body(model);
 ```
 
-Nếu có nhu cầu cache, hãy thiết kế cache key và chính sách cache theo danh tính/authorization context một cách rõ ràng. `Vary: Authorization` có thể tham gia vào lựa chọn representation của cache, nhưng không tự thay thế chính sách `private` hoặc `no-store`; cần bảo đảm shared cache không tái sử dụng response cá nhân hóa giữa các người dùng.
+If caching is needed, design cache keys and cache policies explicitly around identity/authorization context. `Vary: Authorization` can participate in cache representation selection, but does not by itself replace `private` or `no-store` policies; ensure shared caches do not reuse personalized responses across users.
 
-Không dùng ETag chỉ dựa trên dữ liệu domain nếu nội dung representation còn phụ thuộc principal. Validator phải phản ánh cả các khác biệt làm thay đổi representation được gửi cho người dùng.
+Do not use an ETag based solely on domain data if the representation content also depends on the principal. The validator must reflect all differences that alter the representation sent to the user.
 
-## Kiểm thử chính sách và link được công bố
+## Testing policies and advertised links
 
-Nên kiểm thử riêng policy và representation. Policy test xác nhận authority, owner và domain state phối hợp đúng:
+Test the policy and the representation separately. Policy tests verify that authority, owner, and domain state work together properly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -529,9 +529,9 @@ class OrderAuthorizationTest {
 }
 ```
 
-Test trên gọi overload nhận `Order` đã tải sẵn nên không dùng repository mock. Nếu kiểm thử overload nhận ID, hãy stub repository và xác nhận cả trường hợp resource không tồn tại. Có thể tách policy thuần thành thành phần chỉ nhận principal và resource nếu không muốn test phải dựng repository.
+The tests above call the overload accepting a preloaded `Order`, so they do not use the repository mock. If testing the ID overload, stub the repository and verify the missing-resource case as well. You can extract pure policy logic into a component accepting only the principal and resource if you do not want tests to set up a repository.
 
-Với controller, kiểm thử representation ở cả hai trạng thái:
+For the controller, test the representation in both states:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -573,10 +573,10 @@ mockMvc.perform(get("/orders/{orderId}", orderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Đây là mẫu kiểm thử; `ownerWithCancelAuthority` và `userWithoutCancelAuthority` là `Authentication` fixture được dựng với principal và authorities tương ứng. Cần cấu hình MockMvc với Spring Security filter chain để request đi qua cùng cơ chế xác thực như ứng dụng thật.
-Trong test controller, stub `OrderRepository.findById(orderId)` để trả về đơn hàng `SUBMITTED`; như vậy cả hai request đọc cùng resource và chỉ khác quyền của principal.
+This is a test pattern; `ownerWithCancelAuthority` and `userWithoutCancelAuthority` are `Authentication` fixtures constructed with the corresponding principal and authorities. Configure MockMvc with the Spring Security filter chain so requests pass through the same authentication mechanism as the real application.
+In controller tests, stub `OrderRepository.findById(orderId)` to return a `SUBMITTED` order; that way both requests read the same resource and differ only in the principal's permissions.
 
-Cuối cùng, kiểm thử endpoint thực thi:
+Finally, test the execution endpoint:
 
 ```java
 mockMvc.perform(post("/orders/{orderId}/cancellations", orderId)
@@ -584,27 +584,27 @@ mockMvc.perform(post("/orders/{orderId}/cancellations", orderId)
     .andExpect(status().isForbidden());
 ```
 
-Nếu hệ thống cố ý trả `404 Not Found` để không tiết lộ resource, hãy kiểm thử đúng chính sách đó. Không chỉ xác nhận link bị ẩn; phải xác nhận request trực tiếp tới action cũng bị từ chối.
+If the system intentionally returns `404 Not Found` to avoid disclosing the resource, test for that exact policy. Do not only assert that the link is hidden; you must verify that direct requests to the action are also rejected.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Nghĩ ẩn link là đủ bảo mật | Client vẫn có thể gọi URI trực tiếp | Bảo vệ endpoint và application service |
-| Chỉ kiểm tra role | Người dùng có quyền chung có thể thao tác resource của người khác | Kiểm tra ownership, tenant và domain state |
-| Lặp logic authorization trong nhiều controller | Các representation có thể công bố action không nhất quán | Tập trung policy trong authorization service |
-| Chỉ kiểm tra quyền khi GET resource | Quyền hoặc trạng thái có thể đổi trước khi action được gọi | Kiểm tra lại khi thực thi command |
-| Coi `isAuthenticated()` đủ để loại anonymous | Anonymous token có thể được đánh dấu authenticated | Loại `AnonymousAuthenticationToken` hoặc dùng cơ chế nhận diện principal phù hợp |
-| Công bố affordance cho mọi người rồi chỉ từ chối POST | Client được quảng bá một action không khả dụng | Chỉ thêm link/affordance khi policy cho phép |
-| Cache response theo URI nhưng bỏ qua principal | Link và dữ liệu của người dùng này có thể lộ cho người khác | Dùng `private`/`no-store` hoặc cache key theo authorization context |
-| Dùng ETag chỉ theo domain data | Cache có thể coi hai representation cá nhân hóa là giống nhau | Tính validator theo representation thực tế |
-| Tin vào link cũ | Client có thể gọi action sau khi trạng thái đã đổi | Kiểm tra lại policy và invariant trong transaction |
+| Assuming hiding links is sufficient security | Clients can still call URIs directly | Protect endpoints and application services |
+| Checking only a role | Users with broad permissions can act on others' resources | Check ownership, tenant, and domain state |
+| Duplicating authorization logic across controllers | Representations may advertise actions inconsistently | Centralize policy in an authorization service |
+| Checking permissions only when GETting the resource | Permissions or state may change before the action is called | Re-check when executing the command |
+| Treating `isAuthenticated()` as enough to exclude anonymous | Anonymous tokens can be marked authenticated | Exclude `AnonymousAuthenticationToken` or use an appropriate principal check |
+| Advertising affordances to everyone and only rejecting POST | Clients are advertised an unavailable action | Add links/affordances only when policy permits |
+| Caching responses by URI while ignoring the principal | One user's links and data can leak to another | Use `private`/`no-store` or cache keys scoped by authorization context |
+| Using an ETag based only on domain data | Caches may treat two personalized representations as identical | Compute validators from the actual representation |
+| Trusting stale links | Clients can invoke an action after the state has changed | Re-check policy and invariants inside the transaction |
 
-## Ghi nhớ
+## Key takeaways
 
-Representation hypermedia nên chỉ công bố link hoặc affordance mà principal hiện tại có thể sử dụng. Quyết định đó cần xét authentication, authority, ownership, tenant và trạng thái domain; nên tập trung trong một policy service để dùng nhất quán. Spring HATEOAS hỗ trợ thêm link có điều kiện bằng cách chỉ gọi `model.add(...)` khi policy cho phép. Nhưng link chỉ mô tả khả năng tại thời điểm response được tạo. Spring Security method security và domain invariant phải bảo vệ request thực thi, kể cả khi client gọi URI trực tiếp hoặc dùng link cũ. Cuối cùng, representation phụ thuộc người dùng cần chính sách cache phù hợp để tránh dùng chéo response giữa các principal.
+A hypermedia representation should advertise only the links or affordances that the current principal can use. That decision needs to evaluate authentication, authority, ownership, tenant, and domain state, and should be centralized in a policy service for consistency. Spring HATEOAS supports conditional link generation by calling `model.add(...)` only when the policy allows. However, links only describe capabilities at the time the response is created. Spring Security method security and domain invariants must protect execution requests, even when clients call URIs directly or use stale links. Finally, user-dependent representations require appropriate cache policies to prevent responses from being shared across principals.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring Security – Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)

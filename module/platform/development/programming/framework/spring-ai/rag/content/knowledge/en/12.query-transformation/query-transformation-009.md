@@ -1,294 +1,294 @@
-# So sánh truy xuất từ câu hỏi gốc với câu hỏi đã biến đổi
+# Comparing Retrieval from Original vs. Transformed Queries
 
-Trong ứng dụng **SPRING_AI_RAG**, query transformation có thể chuẩn hóa cách viết, làm rõ tham chiếu hội thoại, mở rộng từ đồng nghĩa hoặc phân rã một câu hỏi phức tạp thành nhiều truy vấn. Những thay đổi này chỉ có giá trị khi giúp hệ thống tìm được bằng chứng phù hợp hơn mà vẫn trả lời đúng mục đích ban đầu. Vì vậy, cần đo trực tiếp tác động của truy vấn đã biến đổi so với câu hỏi gốc trên cùng một tập tài liệu.
+In a **SPRING_AI_RAG** application, query transformation can standardize phrasing, clarify conversational references, expand synonyms, or decompose a complex question into multiple queries. These modifications only have value when they help the system find better-matched evidence while still answering the original intent. Therefore, you must directly measure the impact of the transformed query against the original query on the same document set.
 
-Một phép so sánh đáng tin cậy phải giữ cố định các yếu tố khác như chỉ mục, embedding model, bộ lọc, metric, top-k và cách đánh giá. Nếu đồng thời thay đổi query, chunking, embedding hoặc reranker, sẽ không thể xác định phần cải thiện đến từ biến đổi truy vấn hay từ thay đổi khác.
+A reliable comparison must hold all other factors constant: index, embedding model, filters, metrics, top-k, and evaluation method. If you change queries, chunking, embeddings, or rerankers simultaneously, it becomes impossible to tell whether improvements came from query transformation or from another change.
 
-Bài học này hướng dẫn xây dựng benchmark theo cặp giữa câu hỏi gốc và câu hỏi đã biến đổi, đọc các chỉ số retrieval, kiểm tra ảnh hưởng đến câu trả lời cuối cùng và quyết định khi nào nên dùng transformation trong pipeline Spring AI.
+This lesson explains how to build a paired benchmark between original and transformed queries, interpret retrieval metrics, inspect effects on the final answer, and decide when to use transformation in a Spring AI pipeline.
 
-## 1. Mục tiêu của phép so sánh
+## 1. Goal of the Comparison
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
-“Còn production thì thời hạn lưu log là bao lâu?”
+“And in production, what is the log retention period?”
 
-Trong hội thoại trước, người dùng đã nói về hệ thống thanh toán. Truy vấn viết lại có thể là:
+Earlier in the conversation, the user discussed the payment system. A rewritten query might be:
 
-“Thời hạn lưu nhật ký của hệ thống thanh toán trong môi trường production là bao lâu?”
+“What is the log retention period of the payment system in the production environment?”
 
-Câu viết lại bổ sung ngữ cảnh đã được xác nhận và có thể giúp retrieval tìm tài liệu cụ thể hơn. Nhưng cũng có rủi ro: nếu hội thoại trước có nhiều hệ thống hoặc người dùng đã đổi chủ đề, việc thêm “hệ thống thanh toán” có thể làm sai phạm vi.
+The rewritten sentence incorporates confirmed context and can help retrieval find more specific documents. However, there is also a risk: if the earlier conversation covered multiple systems or the user changed topics, adding “payment system” could narrow or shift the scope incorrectly.
 
-Benchmark cần trả lời các câu hỏi:
+A benchmark must answer these questions:
 
-- Truy vấn đã biến đổi có tìm được nhiều bằng chứng đúng hơn không?
-- Các bằng chứng quan trọng có được xếp ở vị trí cao hơn không?
-- Có tăng kết quả nhiễu, sai đối tượng, sai phiên bản hoặc sai phạm vi không?
-- Với câu hỏi vốn đã rõ, transformation có làm giảm chất lượng không?
-- Câu trả lời cuối cùng có chính xác, đầy đủ và dẫn nguồn tốt hơn không?
-- Mức cải thiện có xứng đáng với độ trễ, token và chi phí phát sinh không?
+- Does the transformed query retrieve more correct evidence?
+- Is key evidence ranked higher?
+- Does noise, wrong-entity, wrong-version, or wrong-scope retrieval increase?
+- For already-clear questions, does transformation degrade quality?
+- Is the final answer more accurate, complete, and better cited?
+- Does the improvement justify the added latency, tokens, and cost?
 
-Không nên mặc định truy vấn đã biến đổi tốt hơn câu gốc. Câu gốc là baseline phản ánh đúng đầu vào của người dùng; transformation là một chiến lược cần được chứng minh bằng dữ liệu.
+Never assume by default that a transformed query outperforms the original question. The original question is the baseline reflecting the user's actual input; transformation is a strategy that must be proven with data.
 
-## 2. Thiết kế so sánh theo cặp
+## 2. Designing a Paired Comparison
 
-Với mỗi câu hỏi trong tập đánh giá, chạy retrieval ít nhất hai lần:
+For each question in the evaluation set, run retrieval at least twice:
 
-- **A — Original query:** sử dụng câu hỏi gốc sau các bước xử lý hình thức bắt buộc, không dùng rewriting hoặc expansion đang được đánh giá.
-- **B — Transformed query:** sử dụng truy vấn đã qua kỹ thuật biến đổi cần thử, chẳng hạn query rewriting.
+- **A — Original query:** uses the original question after mandatory surface-form handling, without the rewriting or expansion being evaluated.
+- **B — Transformed query:** uses the query produced by the transformation technique under test, such as query rewriting.
 
-Hai lần chạy phải dùng cùng tập chunk, cùng phiên bản chỉ mục và cùng cấu hình retrieval. Khi so sánh riêng rewriting, không đưa thêm nhiều truy vấn expansion vào nhánh B. Nếu muốn đánh giá expansion, hãy tạo một thí nghiệm riêng vì số lượng truy vấn và cách hợp nhất kết quả cũng ảnh hưởng đến retrieval.
+Both runs must use the exact same chunk set, index version, and retrieval configuration. When evaluating rewriting alone, do not add multi-query expansion to branch B. If you want to evaluate expansion, create a separate experiment because query count and result-merging logic also affect retrieval.
 
-Có thể biểu diễn benchmark:
+The benchmark can be represented as:
 
 ```mermaid
 flowchart TD
-    A["Tập câu hỏi và bằng chứng chuẩn"] --> B["Giữ nguyên câu hỏi gốc"]
-    A --> C["Biến đổi câu hỏi"]
+    A["Question set and ground-truth evidence"] --> B["Keep original question"]
+    A --> C["Transform question"]
     B --> D["Retrieval A"]
     C --> E["Retrieval B"]
-    D --> F["Đánh giá cùng bộ bằng chứng chuẩn"]
+    D --> F["Evaluate against same ground-truth evidence"]
     E --> F
-    F --> G["So sánh chỉ số theo từng câu hỏi"]
-    G --> H["Đánh giá answer và chi phí nếu cần"]
+    F --> G["Compare metrics per question"]
+    G --> H["Evaluate answer and cost if needed"]
 ```
 
-So sánh theo cặp giúp giảm ảnh hưởng của độ khó khác nhau giữa các câu hỏi. Mỗi câu hỏi có kết quả A và B tương ứng, do đó có thể quan sát transformation đã cải thiện hoặc làm giảm kết quả ở chính câu hỏi đó.
+Paired comparison reduces the impact of varying question difficulty. Each question has corresponding A and B results, allowing you to observe where transformation improved or degraded retrieval on that exact question.
 
-### 2.1. Giữ cố định những yếu tố nào?
+### 2.1. Which Factors Should Be Held Constant?
 
-| Yếu tố | Cách kiểm soát |
+| Factor | How to Control |
 |---|---|
-| Corpus và tài liệu nguồn | Dùng cùng snapshot tài liệu |
-| Chunking | Cùng chunk ID, kích thước, overlap và metadata |
-| Embedding model | Cùng mô hình và phiên bản |
-| Embedding profile | Cùng chuẩn hóa và cách tạo vector |
-| Vector store/index | Cùng collection, index generation và metric |
-| Metadata filter | Cùng tenant, quyền, phiên bản và phạm vi |
-| Top-k | Dùng cùng giá trị trong lượt so sánh |
-| Similarity threshold | Dùng cùng ngưỡng và cùng quy ước score |
-| Reranker | Tắt ở cả hai nhánh hoặc dùng cùng cấu hình ở cả hai |
-| Post-retrieval | Cùng deduplication, context selection và giới hạn |
-| Bộ nhãn chuẩn | Cùng tập chunk hoặc bằng chứng được chấp nhận |
-| Cách đo | Cùng công thức và cùng quy tắc xử lý kết quả rỗng |
+| Corpus and source documents | Use the same document snapshot |
+| Chunking | Same chunk IDs, size, overlap, and metadata |
+| Embedding model | Same model and version |
+| Embedding profile | Same normalization and vector generation method |
+| Vector store/index | Same collection, index generation, and metric |
+| Metadata filters | Same tenant, permissions, version, and scope |
+| Top-k | Use the exact same value in the comparison |
+| Similarity threshold | Use the exact same threshold and score convention |
+| Reranker | Disabled on both branches or identical configuration on both |
+| Post-retrieval | Same deduplication, context selection, and limits |
+| Ground-truth labels | Same set of accepted chunks or evidence |
+| Measurement | Same formulas and rules for handling empty results |
 
-Nếu mục tiêu là đo tác động của rewriting lên vector retrieval, có thể tắt reranker để thấy rõ tác động của query lên bước tìm kiếm ban đầu. Sau đó chạy một benchmark khác có reranker giống nhau ở cả hai nhánh để đánh giá pipeline hoàn chỉnh.
+If the goal is measuring rewriting's impact on vector retrieval, you can disable the reranker to isolate query impact on initial search. Then run a second benchmark with the exact same reranker enabled in both branches to evaluate the full pipeline.
 
-### 2.2. Lưu lại đầu ra transformation
+### 2.2. Saving Transformation Outputs
 
-Không chỉ lưu truy vấn cuối cùng. Mỗi mẫu nên có:
+Do not store only the final query. Each sample should retain:
 
-- Câu hỏi gốc.
-- Ngữ cảnh hội thoại được phép sử dụng.
-- Truy vấn đã chuẩn hóa.
-- Truy vấn sau rewriting.
-- Loại transformation và phiên bản transformer.
-- Lý do biến đổi hoặc trạng thái giữ nguyên/yêu cầu làm rõ.
-- Các trường ý định trước và sau biến đổi.
+- Original question.
+- Permitted conversation context used.
+- Normalized query.
+- Rewritten query.
+- Transformation type and transformer version.
+- Transformation reason or unchanged/clarification-required status.
+- Intent fields before and after transformation.
 
-Lưu truy vấn đã biến đổi giúp tái lập benchmark. Nếu mỗi lần chạy lại gọi một chat model để rewrite, kết quả có thể thay đổi do model, prompt hoặc tính ngẫu nhiên. Khi đánh giá retrieval, hãy cố định đầu ra transformation của từng mẫu. Nếu muốn đánh giá độ ổn định của transformer, chạy lặp riêng và đo mức thay đổi giữa các lần.
+Saving transformed queries makes the benchmark reproducible. Calling a chat model to rewrite on every benchmark run can cause outputs to vary due to model updates, prompts, or nondeterminism. When evaluating retrieval, freeze the transformation output per sample. If you want to measure transformer stability, run repeated trials separately and measure variance across runs.
 
-## 3. Xây dựng tập đánh giá và bằng chứng chuẩn
+## 3. Building the Evaluation Dataset and Ground-Truth Evidence
 
-Chất lượng phép so sánh phụ thuộc vào tập câu hỏi và nhãn bằng chứng. Một tập chỉ có những câu hỏi dễ, rõ ràng và luôn có đáp án sẽ không thể hiện được rủi ro của query transformation.
+Comparison quality depends on the question set and evidence labels. A dataset containing only easy, unambiguous, always-answerable questions will fail to reveal query transformation risks.
 
-### 3.1. Mỗi câu hỏi cần có nhãn gì?
+### 3.1. What Labels Should Each Question Have?
 
-Một bản ghi đánh giá nên lưu:
+An evaluation record should store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `question_id` | ID ổn định của câu hỏi |
-| `original_query` | Câu hỏi nguyên bản |
-| `conversation_context` | Phần ngữ cảnh cần để hiểu câu hỏi phụ thuộc hội thoại |
-| `transformed_query` | Truy vấn được biến đổi |
-| `intent_label` | Loại yêu cầu như hỏi thông tin, so sánh, xác minh hoặc liệt kê |
-| `required_constraints` | Phủ định, số liệu, thời gian, phiên bản, môi trường và điều kiện |
-| `gold_evidence_ids` | Các chunk có thể hỗ trợ câu trả lời |
-| `required_facets` | Các khía cạnh phải được tìm thấy cho câu hỏi nhiều phần |
-| `answerable` | Có đủ bằng chứng trong corpus hay không |
-| `expected_scope` | Tenant, sản phẩm, loại tài liệu hoặc phạm vi được phép |
-| `reference_answer` | Đáp án chuẩn hoặc tiêu chí đánh giá |
+| `question_id` | Stable identifier for the question |
+| `original_query` | Verbatim original question |
+| `conversation_context` | Context slice needed to understand history-dependent questions |
+| `transformed_query` | Transformed query |
+| `intent_label` | Request type such as lookup, comparison, verification, or listing |
+| `required_constraints` | Negations, numbers, time, versions, environment, and conditions |
+| `gold_evidence_ids` | Chunks capable of supporting the answer |
+| `required_facets` | Facets that must be retrieved for multi-part questions |
+| `answerable` | Whether sufficient evidence exists in the corpus |
+| `expected_scope` | Permitted tenant, product, document type, or scope |
+| `reference_answer` | Reference answer or evaluation criteria |
 
-Nhãn bằng chứng nên do người hiểu miền nghiệp vụ xác nhận. Có thể có nhiều chunk thay thế cùng hỗ trợ một nhận định; không nhất thiết chỉ có một ID duy nhất được xem là đúng.
+Evidence labels should be verified by domain experts. Multiple alternative chunks may support the same claim; it is not necessary for only one ID to be considered valid.
 
-### 3.2. Bao gồm nhiều loại câu hỏi
+### 3.2. Including Diverse Question Types
 
-Tập benchmark nên có các nhóm:
+The benchmark dataset should cover these categories:
 
-- **Câu hỏi rõ ràng:** đủ đối tượng và phạm vi, không cần viết lại.
-- **Câu hỏi phụ thuộc hội thoại:** dùng “nó”, “còn trường hợp kia”, “phiên bản đó”.
-- **Câu hỏi có từ viết tắt hoặc lỗi gõ:** transformation có thể chuẩn hóa cách diễn đạt.
-- **Câu hỏi dùng thuật ngữ khác tài liệu:** cần đồng nghĩa hoặc diễn đạt tương đương.
-- **Câu hỏi nhiều điều kiện:** có phủ định, ngoại lệ, số liệu, đơn vị hoặc mốc thời gian.
-- **Câu hỏi nhiều phần:** cần tìm bằng chứng từ nhiều mục hoặc nhiều tài liệu.
-- **Câu hỏi mơ hồ:** cần làm rõ thay vì tự đoán.
-- **Câu hỏi không có đáp án trong kho:** cần nhận biết thiếu bằng chứng.
-- **Câu hỏi có tài liệu gần nghĩa nhưng sai phạm vi:** khác tenant, môi trường, đối tượng hoặc phiên bản.
+- **Clear questions:** complete entity and scope, requiring no rewriting.
+- **Conversation-dependent questions:** using “it”, “the other case”, “that version”.
+- **Questions with abbreviations or typos:** transformation can standardize phrasing.
+- **Questions using different terminology from docs:** needing synonyms or equivalent phrasing.
+- **Multi-condition questions:** containing negations, exceptions, numbers, units, or timestamps.
+- **Multi-part questions:** requiring evidence from multiple sections or documents.
+- **Ambiguous questions:** needing clarification instead of guessing.
+- **Unanswerable questions in the store:** requiring detection of missing evidence.
+- **Questions with semantically close but out-of-scope docs:** different tenant, environment, entity, or version.
 
-Nên phân nhóm kết quả theo loại câu hỏi. Query rewriting có thể rất hữu ích cho câu hỏi phụ thuộc hội thoại nhưng không cần thiết với câu hỏi đã rõ. Một điểm trung bình trên toàn tập có thể che khuất hai xu hướng trái ngược này.
+Break down results by question category. Query rewriting may greatly benefit conversation-dependent questions while being unnecessary for clear questions. A single dataset-wide average can mask these two opposing trends.
 
-### 3.3. Xác định bằng chứng chuẩn cho câu hỏi nhiều phần
+### 3.3. Defining Ground-Truth Evidence for Multi-Part Questions
 
-Ví dụ câu hỏi “So sánh thời hạn lưu log của production và staging, đồng thời nêu ngoại lệ cho dữ liệu khách hàng” có ba khía cạnh:
+For example, “Compare log retention periods for production and staging, and state exceptions for customer data” has three facets:
 
-1. Thời hạn lưu log production.
-2. Thời hạn lưu log staging.
-3. Ngoại lệ đối với dữ liệu khách hàng.
+1. Production log retention period.
+2. Staging log retention period.
+3. Exceptions for customer data.
 
-Có thể gán một tập chunk bằng chứng cho từng khía cạnh. Khi đánh giá, ngoài việc có ít nhất một chunk đúng trong top-k, cần kiểm tra tỷ lệ khía cạnh được phủ. Một truy vấn đã biến đổi tìm được tài liệu production nhưng bỏ sót staging và ngoại lệ vẫn chưa đáp ứng đầy đủ câu hỏi.
+You can assign a set of evidence chunks to each facet. During evaluation, in addition to having at least one relevant chunk in top-k, check the proportion of facets covered. A transformed query that finds production documents while missing staging and exceptions still fails to satisfy the full question.
 
-## 4. Các chỉ số đánh giá retrieval
+## 4. Retrieval Evaluation Metrics
 
-Không có một chỉ số đơn lẻ phản ánh toàn bộ chất lượng. Cần đo khả năng tìm thấy bằng chứng, tỷ lệ kết quả hữu ích và thứ tự xuất hiện.
+No single metric captures full quality. Measure evidence recall, proportion of useful results, and ranking position.
 
 ### 4.1. Recall@k
 
-Recall@k đo tỷ lệ bằng chứng chuẩn được tìm thấy trong top-k:
+Recall@k measures the fraction of ground-truth evidence found in the top-k:
 
 ```text
-Recall@k = số bằng chứng chuẩn xuất hiện trong top-k
-           / tổng số bằng chứng chuẩn
+Recall@k = count of ground-truth evidence items in top-k
+           / total ground-truth evidence items
 ```
 
-Ví dụ, một câu hỏi có 4 chunk được gán là bằng chứng chấp nhận được. Nếu top-5 tìm thấy 3 chunk thì Recall@5 là 3/4 = 0,75.
+For example, a question has 4 chunks labeled as acceptable evidence. If top-5 retrieves 3 of those chunks, Recall@5 is 3/4 = 0.75.
 
-Với câu hỏi có nhiều tập bằng chứng thay thế, cần xác định công thức phù hợp: đo tỷ lệ chunk chuẩn được tìm thấy, hoặc đo tỷ lệ câu hỏi có ít nhất một bằng chứng đủ để trả lời. Không trộn hai cách tính trong cùng một báo cáo.
+For questions with multiple alternative evidence sets, define the appropriate formula clearly: either fraction of gold chunks found, or fraction of questions with at least one sufficient evidence set. Never mix both calculations in the same report.
 
 ### 4.2. Precision@k
 
-Precision@k đo tỷ lệ kết quả trong top-k được đánh giá là liên quan:
+Precision@k measures the fraction of top-k results judged relevant:
 
 ```text
-Precision@k = số kết quả liên quan trong top-k
-              / số kết quả thực tế được trả về
+Precision@k = count of relevant results in top-k
+              / actual number of returned results
 ```
 
-Nếu hệ thống chỉ trả 3 kết quả và cả 3 đều liên quan, Precision@5 theo mẫu số số kết quả thực tế là 1,0. Một số benchmark định nghĩa mẫu số luôn là k; cần chọn và ghi rõ quy ước. Khi top-k có thể trả ít hơn k kết quả do threshold, báo cáo nên nêu rõ cách tính để so sánh công bằng.
+If the system returns only 3 results and all 3 are relevant, Precision@5 using actual returned count as the denominator is 1.0. Some benchmarks fix the denominator as k; choose a convention and state it explicitly. When top-k may return fewer than k results due to a threshold, state the calculation method for fair comparison.
 
 ### 4.3. MRR
 
-Mean Reciprocal Rank (MRR) đánh giá vị trí của kết quả đúng đầu tiên:
+Mean Reciprocal Rank (MRR) evaluates the position of the first correct result:
 
 ```text
-Reciprocal Rank = 1 / rank của kết quả đúng đầu tiên
-MRR = trung bình Reciprocal Rank trên các câu hỏi
+Reciprocal Rank = 1 / rank of the first correct result
+MRR = mean Reciprocal Rank across questions
 ```
 
-Nếu bằng chứng đầu tiên xuất hiện ở vị trí 1, reciprocal rank bằng 1. Nếu ở vị trí 4, giá trị bằng 0,25. MRR hữu ích khi ứng dụng thường cần một đoạn trả lời trực tiếp, nhưng không mô tả đầy đủ mức độ bao phủ nhiều bằng chứng.
+If the first evidence item appears at rank 1, reciprocal rank is 1. If at rank 4, it is 0.25. MRR is useful when applications typically need one direct passage, though it does not fully reflect coverage of multiple pieces of evidence.
 
 ### 4.4. nDCG
 
-Normalized Discounted Cumulative Gain (nDCG) đánh giá chất lượng xếp hạng, có thể dùng mức độ liên quan theo nhiều cấp. Kết quả liên quan cao ở vị trí đầu đóng góp nhiều hơn kết quả ở vị trí thấp.
+Normalized Discounted Cumulative Gain (nDCG) evaluates ranking quality and supports graded relevance levels. Highly relevant results near the top contribute more than results lower down.
 
-nDCG phù hợp khi chunk có mức độ hữu ích khác nhau, chẳng hạn:
+nDCG is suitable when chunks vary in usefulness, such as:
 
-- 3: trực tiếp hỗ trợ kết luận.
-- 2: chứa điều kiện hoặc bằng chứng bổ sung quan trọng.
-- 1: liên quan chủ đề nhưng chỉ hỗ trợ gián tiếp.
-- 0: không liên quan hoặc sai phạm vi.
+- 3: directly supports the conclusion.
+- 2: contains conditions or important supporting evidence.
+- 1: topically related but only indirectly helpful.
+- 0: irrelevant or wrong scope.
 
-Cần thống nhất hướng dẫn gán nhãn giữa những người đánh giá. Không gán relevance cao chỉ vì đoạn có nhiều từ khóa giống câu hỏi.
+Align labeling guidelines among evaluators. Never assign high relevance merely because a passage shares many keywords with the question.
 
-### 4.5. Evidence coverage và scope error
+### 4.5. Evidence Coverage and Scope Error
 
-Với câu hỏi nhiều phần, bổ sung các chỉ số:
+For multi-part questions, add these metrics:
 
-- **Facet coverage:** tỷ lệ khía cạnh bắt buộc có bằng chứng trong tập kết quả.
-- **Answerable question hit rate:** tỷ lệ câu hỏi có thể trả lời mà retrieval tìm được ít nhất một tập bằng chứng đủ.
-- **Wrong-scope rate:** tỷ lệ kết quả sai đối tượng, tenant, môi trường hoặc phiên bản.
-- **Stale evidence rate:** tỷ lệ kết quả từ tài liệu đã hết hiệu lực.
-- **No-answer retrieval behavior:** tỷ lệ câu hỏi không có đáp án nhưng vẫn tạo ra tập kết quả dễ gây hiểu nhầm.
+- **Facet coverage:** fraction of mandatory facets with evidence in the result set.
+- **Answerable question hit rate:** fraction of answerable questions where retrieval finds at least one sufficient evidence set.
+- **Wrong-scope rate:** fraction of results with the wrong entity, tenant, environment, or version.
+- **Stale evidence rate:** fraction of results from expired documents.
+- **No-answer retrieval behavior:** fraction of unanswerable questions that still yield misleading result sets.
 
-Các chỉ số này giúp phát hiện trường hợp truy vấn đã biến đổi làm tăng điểm liên quan tổng quát nhưng giảm tính chính xác theo phạm vi.
+These metrics catch cases where a transformed query boosts general relevance scores while harming scope precision.
 
-## 5. Đo mức thay đổi giữa hai nhánh
+## 5. Measuring Change Between Both Branches
 
-Với mỗi câu hỏi, tính chỉ số cho nhánh A và nhánh B, sau đó lấy chênh lệch:
+For each question, compute the metric for branch A and branch B, then take the difference:
 
 ```text
 Delta(metric) = metric(transformed) - metric(original)
 ```
 
-Ví dụ:
+For example:
 
-| Câu hỏi | Recall@5 gốc | Recall@5 biến đổi | Delta |
+| Question | Original Recall@5 | Transformed Recall@5 | Delta |
 |---|---:|---:|---:|
-| Q-001 | 0,50 | 1,00 | +0,50 |
-| Q-002 | 1,00 | 1,00 | 0,00 |
-| Q-003 | 0,75 | 0,50 | -0,25 |
-| Q-004 | 0,00 | 0,50 | +0,50 |
+| Q-001 | 0.50 | 1.00 | +0.50 |
+| Q-002 | 1.00 | 1.00 | 0.00 |
+| Q-003 | 0.75 | 0.50 | -0.25 |
+| Q-004 | 0.00 | 0.50 | +0.50 |
 
-Bảng này cho thấy transformation có thể giúp một số câu hỏi và làm giảm chất lượng ở câu hỏi khác. Cần xem từng trường hợp giảm, nhất là khi nguyên nhân liên quan đến mất phủ định, điều kiện, đối tượng hoặc phiên bản.
+This table shows transformation can help some questions while degrading others. Inspect every regression case, especially when the root cause involves dropped negations, conditions, entities, or versions.
 
-Báo cáo nên có:
+Reports should include:
 
-- Điểm trung bình và trung vị của từng nhánh.
-- Delta trung bình và phân bố delta theo câu hỏi.
-- Tỷ lệ câu hỏi cải thiện, không đổi và suy giảm.
-- Kết quả theo từng nhóm câu hỏi.
-- Số trường hợp lỗi nghiêm trọng do sai phạm vi hoặc thay đổi ý định.
-- Khoảng tin cậy nếu tập đủ lớn và cách lấy mẫu phù hợp.
+- Mean and median scores for each branch.
+- Mean delta and per-question delta distribution.
+- Percentages of questions improved, unchanged, and degraded.
+- Results broken down by question category.
+- Count of critical errors caused by wrong scope or altered intent.
+- Confidence intervals if dataset size and sampling methodology support them.
 
-Khi so sánh thống kê, ưu tiên phương pháp paired vì hai kết quả đến từ cùng câu hỏi. Có thể dùng bootstrap theo đơn vị câu hỏi để ước lượng khoảng tin cậy cho delta. Không coi các chunk trong cùng một câu hỏi là những quan sát độc lập nếu chúng phụ thuộc cùng truy vấn.
+When comparing statistically, prefer paired methods because both results come from the same question. You can use per-question bootstrapping to estimate confidence intervals for the delta. Do not treat chunks within the same question as independent observations since they depend on the same query.
 
-## 6. Đánh giá bảo toàn ý định trước khi đánh giá retrieval
+## 6. Evaluating Intent Preservation Before Evaluating Retrieval
 
-Một truy vấn viết lại có thể cải thiện Recall@k nhưng vẫn sai nếu nó tìm được tài liệu cho một ý định đã bị thay đổi. Vì vậy, benchmark nên có một cổng đánh giá semantic preservation trước hoặc song song với retrieval.
+A rewritten query may raise Recall@k and still be wrong if it retrieves documents for an altered intent. Therefore, the benchmark should include a semantic preservation gate before or alongside retrieval evaluation.
 
-Kiểm tra các trường:
+Check these fields:
 
-| Trường ý nghĩa | Điều cần so sánh |
+| Semantic Field | What to Compare |
 |---|---|
-| Intent | Hỏi, so sánh, xác minh, liệt kê hay giải thích |
-| Entity | Đúng sản phẩm, loại dữ liệu, hệ thống hoặc đối tượng |
-| Polarity | Phủ định/khẳng định |
-| Condition | Điều kiện và ngoại lệ |
-| Scope | Tenant, môi trường, nhóm người dùng và phạm vi tài liệu |
-| Temporal | Ngày, khoảng thời gian, quan hệ trước/sau |
-| Numeric | Số, đơn vị, giới hạn và toán tử |
-| Version | Phiên bản phần mềm hoặc tài liệu |
-| Output requirement | Bảng, danh sách, câu trả lời ngắn hoặc định dạng khác |
+| Intent | Inquiry, comparison, verification, listing, or explanation |
+| Entity | Correct product, data type, system, or subject |
+| Polarity | Negation/affirmation |
+| Condition | Conditions and exceptions |
+| Scope | Tenant, environment, user group, and document scope |
+| Temporal | Dates, time intervals, before/after relations |
+| Numeric | Numbers, units, bounds, and operators |
+| Version | Software or document version |
+| Output requirement | Table, list, brief answer, or other format |
 
-Có thể tính tỷ lệ bảo toàn theo từng trường. Tuy nhiên, các lỗi nghiêm trọng như đổi tenant, bỏ phủ định hoặc thay đổi giới hạn phải được báo riêng và có thể được xem là điều kiện loại truy vấn đã biến đổi khỏi benchmark sử dụng.
+You can compute preservation rates per field. However, critical errors such as changing the tenant, dropping negations, or altering limits must be reported separately and can be treated as disqualifying criteria for that transformed query in benchmark acceptance.
 
-Một mô hình rewriting không nên được thưởng chỉ vì nó tìm được nhiều kết quả hơn sau khi vô tình mở rộng phạm vi. Retrieval quality và intent preservation là hai điều kiện cùng cần đạt.
+A rewriting model must never be rewarded merely for retrieving more results after accidentally broadening scope. Retrieval quality and intent preservation are both mandatory criteria.
 
-## 7. Đánh giá câu trả lời cuối cùng
+## 7. Evaluating the Final Answer
 
-Retrieval là một phần của pipeline. Để xác định transformation có cải thiện trải nghiệm thực tế, cần chạy thêm một đánh giá end-to-end.
+Retrieval is only part of the pipeline. To determine whether transformation improves the real user experience, run an end-to-end evaluation.
 
-Với mỗi câu hỏi, dùng kết quả retrieval tương ứng của A và B, sau đó giữ nguyên:
+For each question, use the respective retrieval results of A and B while keeping constant:
 
-- Chat model và phiên bản.
-- System prompt và template.
-- Cách sắp xếp bằng chứng.
-- Ngân sách context và chính sách cắt/nén.
-- Cơ chế citation mapping và validation.
-- Tham số generation, bao gồm temperature nếu có.
-- Chính sách từ chối khi thiếu bằng chứng.
+- Chat model and version.
+- System prompt and template.
+- Evidence ordering strategy.
+- Context budget and truncation/compression policy.
+- Citation mapping and validation mechanism.
+- Generation parameters, including temperature if set.
+- Refusal policy when evidence is insufficient.
 
-Đo các tiêu chí:
+Measure these criteria:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation Question |
 |---|---|
-| Correctness | Câu trả lời có đúng theo đáp án chuẩn không? |
-| Groundedness | Các nhận định có được bằng chứng hỗ trợ không? |
-| Completeness | Có đủ các khía cạnh, điều kiện và ngoại lệ không? |
-| Citation accuracy | Trích dẫn có đúng nguồn và hỗ trợ nhận định không? |
-| Abstention quality | Có từ chối đúng khi không đủ bằng chứng không? |
-| User task success | Câu trả lời có đáp ứng loại yêu cầu và định dạng mong muốn không? |
+| Correctness | Does the answer match the reference answer? |
+| Groundedness | Are claims supported by the evidence? |
+| Completeness | Are all facets, conditions, and exceptions included? |
+| Citation accuracy | Do citations point to valid sources and support the claims? |
+| Abstention quality | Does the model properly abstain when evidence is insufficient? |
+| User task success | Does the answer satisfy the requested type and format? |
 
-Nếu nhánh B có Recall@k cao hơn nhưng answer correctness thấp hơn, cần xem lại việc chọn context, thứ tự chunk, nguồn mâu thuẫn hoặc prompt. Nếu retrieval không đổi nhưng câu trả lời đổi, có thể có biến số generation chưa được giữ cố định.
+If branch B has higher Recall@k yet lower answer correctness, examine context selection, chunk ordering, conflicting sources, or prompts. If retrieval did not change yet the answer changed, an unfixed generation variable may exist.
 
-Đối với câu hỏi không có đáp án, đánh giá xem cả hai nhánh có nhận biết thiếu bằng chứng hay không. Không thưởng cho câu trả lời đoán đúng tình cờ nếu không có nguồn hỗ trợ.
+For unanswerable questions, verify whether both branches recognize the lack of evidence. Never reward an answer that guesses right by accident without supporting sources.
 
-## 8. Ví dụ benchmark bằng Java và Spring AI
+## 8. Benchmark Example in Java and Spring AI
 
-Spring AI cung cấp `VectorStore` và `SearchRequest` để truy vấn tài liệu. Có thể dùng cùng một hàm retrieval cho hai chuỗi truy vấn nhằm giảm khác biệt trong cách cấu hình.
+Spring AI provides `VectorStore` and `SearchRequest` for querying documents. You can use the exact same retrieval function for both query strings to minimize configuration differences.
 
-### 8.1. Định nghĩa mẫu benchmark
+### 8.1. Defining Benchmark Models
 
-Các record dưới đây do ứng dụng định nghĩa:
+The records below are application-defined:
 
 ```java
 public record RetrievalCase(
@@ -308,9 +308,9 @@ public record RetrievalRun(
 }
 ```
 
-`goldChunkIds` chứa các chunk được người đánh giá xác nhận. `requiredFacets` cho phép kiểm tra câu hỏi nhiều phần, ví dụ mỗi khía cạnh cần một hoặc nhiều chunk hỗ trợ.
+`goldChunkIds` holds chunks confirmed by evaluators. `requiredFacets` supports evaluating multi-part questions, where each facet needs one or more supporting chunks.
 
-### 8.2. Chạy hai truy vấn với cấu hình giống nhau
+### 8.2. Running Both Queries with Identical Configuration
 
 ```java
 public RetrievalRun retrieve(
@@ -340,7 +340,7 @@ public RetrievalRun retrieve(
 }
 ```
 
-Chạy baseline và transformed:
+Running baseline and transformed:
 
 ```java
 RetrievalRun originalRun = retrieve(
@@ -356,11 +356,11 @@ RetrievalRun transformedRun = retrieve(
         vectorStore);
 ```
 
-Ví dụ trên cố ý giữ top-k như nhau. Nếu hệ thống cần filter, metric hoặc threshold, hãy bổ sung cùng một cấu hình vào cả hai nhánh. Tên phương thức và cách biểu diễn filter/score có thể thay đổi theo phiên bản Spring AI và vector store.
+The example above intentionally keeps `topK` identical. If your system requires filters, metrics, or thresholds, apply the exact same configuration to both branches. Method names and how filters/scores are represented may vary across Spring AI versions and vector stores.
 
-Trong benchmark thực tế, không nên gọi hai nhánh theo thứ tự cố định nếu hệ thống chịu ảnh hưởng tải hoặc cache. Có thể đảo thứ tự theo mẫu hoặc chạy trong điều kiện tải được kiểm soát, ghi nhận cache state và độ trễ. Nếu cần so sánh chính xác, lưu kết quả thô và cấu hình của mỗi lần chạy.
+In production benchmarks, do not call both branches in a fixed order if the system is sensitive to load or caching. Alternate execution order per sample or run under controlled load while recording cache state and latency. For exact comparisons, persist raw results and configuration for every run.
 
-### 8.3. Tính Recall@k minh họa
+### 8.3. Illustrative Recall@k Calculation
 
 ```java
 static double recallAtK(
@@ -385,117 +385,117 @@ static double recallAtK(
 }
 ```
 
-Hàm minh họa giả định mỗi câu hỏi có một tập ID chunk chuẩn và ID của `Document` ổn định. Nếu nhiều nhóm chunk thay thế có thể trả lời cùng câu hỏi, cần điều chỉnh hàm đánh giá theo nhãn thay thế thay vì coi mọi chunk chuẩn là bắt buộc.
+This illustrative function assumes each question has a single set of gold chunk IDs and stable `Document` IDs. If multiple alternative chunk sets can answer the same question, adapt the evaluation function for alternative label sets rather than treating every gold chunk as mandatory.
 
-### 8.4. Lưu kết quả có thể tái lập
+### 8.4. Saving Reproducible Results
 
-Mỗi lần chạy nên lưu:
+Each run should persist:
 
 - Benchmark run ID.
-- Question ID và variant.
-- Query text hoặc tham chiếu an toàn đến query.
-- Retriever configuration và index generation.
-- Danh sách document/chunk ID theo thứ tự.
-- Score và metric nếu adapter cung cấp.
-- Latency, số kết quả và lỗi.
-- Phiên bản transformer, embedding model và vector store.
+- Question ID and variant.
+- Query text or a secure reference to the query.
+- Retriever configuration and index generation.
+- Ordered list of document/chunk IDs.
+- Scores and metric if provided by the adapter.
+- Latency, result count, and errors.
+- Transformer, embedding model, and vector store versions.
 
-Các ví dụ trên minh họa cách tổ chức benchmark, không phải bộ mã hoàn chỉnh cho mọi adapter. API lấy score, filter expression và SearchRequest cần đối chiếu với phiên bản Spring AI cụ thể. Nếu vector store trả score theo quy ước riêng, lưu cả tên metric và chiều xếp hạng để tránh diễn giải nhầm.
+The examples above illustrate benchmark organization rather than complete code for every adapter. Score extraction APIs, filter expressions, and `SearchRequest` must be checked against your specific Spring AI version. If a vector store returns scores under its own convention, record both the metric name and ranking direction to avoid misinterpretation.
 
-## 9. Kiểm soát sai lệch trong benchmark
+## 9. Controlling Bias in Benchmarks
 
-Một benchmark tốt cần hạn chế các yếu tố làm kết quả không công bằng.
+A sound benchmark must minimize factors that skew comparisons unfairly.
 
-### 9.1. Tránh rò rỉ tập đánh giá
+### 9.1. Avoiding Evaluation Set Leakage
 
-Không dùng cùng các câu hỏi kiểm thử để liên tục điều chỉnh prompt rewriting rồi báo cáo chính tập đó như kết quả cuối cùng. Chia dữ liệu thành:
+Do not repeatedly tune rewriting prompts against the same test questions and then report results on that exact set as final performance. Split data into:
 
-- **Development set:** dùng để thiết kế và điều chỉnh transformation.
-- **Validation set:** dùng để chọn cấu hình.
-- **Test set:** giữ riêng để đánh giá cuối cùng.
+- **Development set:** used to design and refine transformations.
+- **Validation set:** used to select configurations.
+- **Test set:** held out strictly for final evaluation.
 
-Khi tài liệu thay đổi, ghi rõ snapshot corpus. Không để nhãn bằng chứng được tạo từ một phiên bản nhưng retrieval chạy trên một snapshot khác mà không ghi nhận.
+When documents change, record the corpus snapshot. Never evaluate retrieval on a newer snapshot against evidence labels created from an older version without tracking the change.
 
-### 9.2. Tránh thay đổi nhiều biến cùng lúc
+### 9.2. Avoiding Changing Multiple Variables at Once
 
-Nếu nhánh B dùng query rewrite, top-k lớn hơn và reranker mới, không thể kết luận cải thiện đến từ rewrite. Hãy tách thí nghiệm:
+If branch B uses query rewriting, a larger top-k, and a new reranker, you cannot attribute gains to rewriting. Isolate experiments:
 
-1. Original query so với normalized query.
-2. Normalized query so với rewritten query.
-3. Rewritten query đơn lẻ so với query expansion.
-4. Có và không có reranker, với query đã cố định.
+1. Original query vs. normalized query.
+2. Normalized query vs. rewritten query.
+3. Single rewritten query vs. query expansion.
+4. With and without reranker, holding queries fixed.
 
-Cách tách này cho biết mỗi kỹ thuật đóng góp bao nhiêu và chi phí đi kèm.
+This isolation reveals each technique's individual contribution and associated cost.
 
-### 9.3. Kiểm soát tính ngẫu nhiên và cache
+### 9.3. Controlling Nondeterminism and Caching
 
-Chat model dùng để viết lại có thể tạo kết quả khác nhau giữa các lần. Lưu output rewriting và model/prompt version. Khi đánh giá retrieval, sử dụng chính output đã lưu.
+Chat models used for rewriting can produce varying outputs across runs. Save rewriting outputs along with model/prompt versions. When evaluating retrieval, reuse the saved outputs.
 
-Cache cũng có thể làm thay đổi độ trễ. Nếu đo latency, quyết định rõ đo cold cache hay warm cache và áp dụng cùng quy tắc cho cả hai nhánh. Không so sánh một nhánh có cache với nhánh còn lại không có cache.
+Caching can also skew latency. If measuring latency, decide explicitly between cold-cache and warm-cache testing and apply the same rule to both branches. Never compare one cached branch against an uncached branch.
 
-### 9.4. Đánh giá theo nhóm, không chỉ điểm trung bình
+### 9.4. Evaluating by Subgroups, Not Just Averages
 
-Báo cáo kết quả theo loại câu hỏi, ngôn ngữ, độ dài, mức mơ hồ, số điều kiện và khả năng trả lời. Một transformation có thể cải thiện truy vấn ngắn phụ thuộc hội thoại nhưng làm giảm truy vấn kỹ thuật chứa mã định danh.
+Report results by question type, language, length, ambiguity level, condition count, and answerability. A transformation may improve short conversation-dependent queries while hurting technical queries containing identifiers.
 
-Cần xem xét riêng các trường hợp:
+Inspect these cases individually:
 
-- Mất phủ định hoặc thay đổi điều kiện.
-- Thay đổi con số, ngày tháng hoặc phiên bản.
-- Thêm đối tượng không được xác nhận.
-- Truy xuất tài liệu sai tenant hoặc quyền.
-- Câu hỏi không có đáp án nhưng transformation tạo ra tiền đề giả.
+- Dropped negations or altered conditions.
+- Altered numbers, dates, or versions.
+- Added unconfirmed entities.
+- Retrieving documents from the wrong tenant or permission scope.
+- Unanswerable questions where transformation fabricates a false premise.
 
-Một lỗi bảo mật hoặc thay đổi ý định nghiêm trọng không nên bị che khuất bởi điểm Recall@k trung bình tăng.
+A severe security error or intent shift must never be hidden behind a higher average Recall@k.
 
-## 10. Đọc kết quả và quyết định có bật transformation
+## 10. Reading Results and Deciding Whether to Enable Transformation
 
-Có thể phân loại kết quả:
+Results can be categorized as follows:
 
-| Kết quả quan sát | Diễn giải | Quyết định gợi ý |
+| Observed Result | Interpretation | Suggested Decision |
 |---|---|---|
-| Recall, ranking và answer quality đều tăng; không có lỗi ý định | Transformation có lợi trên nhóm này | Có thể bật cho nhóm câu hỏi tương ứng |
-| Recall tăng nhưng Precision giảm mạnh | Tìm được thêm bằng chứng nhưng nhiều nhiễu | Điều chỉnh rewrite, filter hoặc post-retrieval |
-| Retrieval tốt hơn nhưng answer quality không tăng | Context hoặc generation chưa tận dụng bằng chứng | Kiểm tra context assembly, prompt và citation |
-| Chỉ câu hỏi phụ thuộc hội thoại được cải thiện | Lợi ích có điều kiện theo loại câu hỏi | Chỉ rewrite khi phát hiện tham chiếu cần giải quyết |
-| Câu hỏi rõ bị suy giảm | Transformation không cần thiết hoặc làm lệch truy vấn | Giữ nguyên câu gốc với nhóm này |
-| Có lỗi phủ định, phạm vi hoặc quyền | Rủi ro nghiêm trọng | Không chấp nhận nhánh biến đổi gây lỗi |
-| Chất lượng tương đương nhưng độ trễ/chi phí tăng | Lợi ích không bù chi phí | Giữ baseline hoặc dùng có điều kiện |
+| Recall, ranking, and answer quality all rise; zero intent errors | Transformation helps this category | Enable for the corresponding question group |
+| Recall rises while Precision drops sharply | Finds more evidence alongside heavy noise | Tune rewriting, filters, or post-retrieval |
+| Retrieval improves yet answer quality stays flat | Context or generation fails to leverage evidence | Inspect context assembly, prompts, and citations |
+| Only conversation-dependent questions improve | Benefit is conditional on question type | Rewrite only when unresolved references are detected |
+| Clear questions degrade | Transformation is unnecessary or distorts queries | Keep original queries for this group |
+| Negation, scope, or permission errors occur | Severe risk | Reject the faulty transformation branch |
+| Quality unchanged while latency/cost rises | Gains do not justify cost | Keep baseline or gate conditionally |
 
-Không nhất thiết phải bật transformation cho mọi request. Có thể dùng bộ phân loại nhẹ hoặc quy tắc xác định để phát hiện câu hỏi phụ thuộc hội thoại, lỗi định dạng hoặc nhiều khía cạnh. Với câu hỏi đã rõ, gửi nguyên văn thường tiết kiệm hơn và tránh nguy cơ biến đổi không cần thiết.
+Transformation does not need to run for every request. Use a lightweight classifier or deterministic rules to detect conversation-dependent questions, formatting flaws, or multi-facet queries. For already-clear questions, sending verbatim queries is usually cheaper and avoids needless distortion risk.
 
-## 11. Theo dõi sau khi triển khai
+## 11. Post-Deployment Monitoring
 
-Chất lượng benchmark ngoại tuyến có thể khác với dữ liệu thực tế. Sau khi triển khai, cần theo dõi các chỉ số vận hành và định kỳ lấy mẫu để đánh giá chất lượng.
+Offline benchmark quality can differ from production traffic. After deployment, monitor operational metrics and periodically sample traffic for quality evaluation.
 
-Nên theo dõi:
+Monitor:
 
-- Tỷ lệ request được rewrite, normalize, expand hoặc giữ nguyên.
-- Tỷ lệ transformation bị từ chối do thay đổi intent.
-- Tỷ lệ người dùng phải sửa lại câu hỏi hoặc hỏi lại.
-- Phân bố số chunk, score, Recall@k trên tập đánh giá định kỳ.
-- Tỷ lệ câu trả lời có citation hợp lệ.
-- Tỷ lệ thiếu bằng chứng và từ chối.
-- Latency, token và chi phí phát sinh do transformation.
-- Lỗi theo nhóm câu hỏi, ngôn ngữ và miền nghiệp vụ.
+- Proportion of requests rewritten, normalized, expanded, or kept unchanged.
+- Proportion of transformations rejected due to intent drift.
+- Rate at which users rephrase or repeat questions.
+- Chunk count, score distributions, and Recall@k on periodic evaluation sets.
+- Rate of answers with valid citations.
+- Rate of insufficient evidence and abstentions.
+- Latency, tokens, and cost introduced by transformation.
+- Errors by question group, language, and business domain.
 
-Không cần lưu toàn bộ nội dung câu hỏi hoặc tài liệu nhạy cảm trong telemetry. Có thể dùng ID, hash hoặc bản ghi đã che dữ liệu, cùng chính sách quyền truy cập và thời hạn lưu phù hợp.
+Do not log full sensitive question text or document content in telemetry. Use IDs, hashes, or masked records alongside appropriate access controls and retention policies.
 
-Khi thay chat model, prompt, từ điển thuật ngữ, embedding model hoặc corpus, cần chạy lại benchmark. Kết quả cũ không bảo đảm transformer vẫn hoạt động tốt với dữ liệu và phân phối câu hỏi mới.
+Whenever you change the chat model, prompt, terminology glossary, embedding model, or corpus, re-run the benchmark. Past results do not guarantee the transformer still behaves well on new data and query distributions.
 
-## 12. Checklist benchmark truy xuất từ câu hỏi gốc và câu hỏi đã biến đổi
+## 12. Checklist for Benchmarking Original vs. Transformed Query Retrieval
 
-- [ ] Có tập câu hỏi đại diện gồm câu hỏi rõ, mơ hồ, phụ thuộc hội thoại và không có đáp án.
-- [ ] Mỗi câu hỏi có nhãn bằng chứng chuẩn và các khía cạnh bắt buộc.
-- [ ] Đầu ra transformation được lưu để tái lập.
-- [ ] Hai nhánh dùng cùng corpus, index, embedding, filter, metric và top-k.
-- [ ] Reranker và post-retrieval được giữ giống nhau hoặc đánh giá riêng.
-- [ ] Có Recall@k, Precision@k, MRR và nDCG theo quy ước đã ghi.
-- [ ] Có đo facet coverage, wrong-scope rate và stale evidence rate.
-- [ ] Có kiểm tra bảo toàn intent, phủ định, số liệu và điều kiện.
-- [ ] Có đánh giá answer correctness, groundedness, completeness và citation accuracy.
-- [ ] Có đo latency, token và chi phí cho từng nhánh.
-- [ ] Kết quả được phân tích theo nhóm câu hỏi và theo cặp.
-- [ ] Test set được giữ riêng và benchmark có thể tái lập.
-- [ ] Không có lỗi nghiêm trọng về tenant, quyền truy cập hoặc thay đổi ý định.
+- [ ] A representative question set includes clear, ambiguous, conversation-dependent, and unanswerable questions.
+- [ ] Every question has ground-truth evidence labels and required facets.
+- [ ] Transformation outputs are persisted for reproducibility.
+- [ ] Both branches use identical corpus, index, embeddings, filters, metrics, and top-k.
+- [ ] Reranker and post-retrieval settings are held identical or evaluated separately.
+- [ ] Recall@k, Precision@k, MRR, and nDCG are computed under documented conventions.
+- [ ] Facet coverage, wrong-scope rate, and stale evidence rate are measured.
+- [ ] Preservation of intent, negations, numbers, and conditions is verified.
+- [ ] Answer correctness, groundedness, completeness, and citation accuracy are evaluated.
+- [ ] Latency, tokens, and cost are measured per branch.
+- [ ] Results are analyzed both by question category and in pairs.
+- [ ] Test sets are kept strictly held out and benchmarks are reproducible.
+- [ ] Zero critical errors occur regarding tenant, access rights, or intent drift.
 
-So sánh truy xuất từ câu hỏi gốc với câu hỏi đã biến đổi giúp xác định liệu query transformation có thực sự cải thiện chất lượng bằng chứng. Khi benchmark theo cặp, giữ cố định các yếu tố khác, kiểm tra ý định và đánh giá cả câu trả lời cuối cùng, nhóm phát triển có thể quyết định dùng transformation ở đúng nơi nó tạo lợi ích, đồng thời kiểm soát chi phí và tránh thay đổi ý nghĩa câu hỏi của người dùng.
+Comparing retrieval from original versus transformed queries determines whether query transformation genuinely improves evidence quality. By benchmarking in pairs, holding other factors constant, checking intent preservation, and evaluating final answers, development teams can apply transformation precisely where it adds value while controlling costs and avoiding changing the user's question meaning.

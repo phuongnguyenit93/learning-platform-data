@@ -1,14 +1,14 @@
-# Biểu diễn module graph và quan hệ phụ thuộc
+# Representing the Module Graph and Dependency Relationships
 
-Một modular monolith có thể chứa nhiều application module trong cùng một tiến trình, nhưng mỗi module vẫn cần ranh giới và hợp đồng rõ ràng. Khi số lượng module tăng, việc đọc package tree hoặc lần theo từng import không còn đủ để hiểu toàn bộ cấu trúc. Spring Modulith cung cấp `ApplicationModules` để tạo mô hình module từ code và `Documenter` để biểu diễn mô hình đó thành sơ đồ cùng tài liệu có thể đưa vào tài liệu phát triển.
+A modular monolith can contain many application modules within the same process, yet each module still needs clear boundaries and contracts. As the number of modules grows, reading the package tree or tracing individual imports is no longer enough to understand the whole structure. Spring Modulith provides `ApplicationModules` to build a module model from code and `Documenter` to render that model into diagrams and documentation that can be included in developer documentation.
 
-Module graph cho biết module nào phụ thuộc module nào và quan hệ thuộc loại nào. Nó là góc nhìn kiến trúc tĩnh được suy ra từ package, kiểu Java và metadata. Graph không phải call graph của runtime, không thể hiện thứ tự các phương thức được gọi trong một request và cũng không chứng minh một nhánh nghiệp vụ đã chạy.
+The module graph shows which modules depend on which other modules and what kind of relationship exists. It is a static architectural view inferred from packages, Java types, and metadata. The graph is not a runtime call graph, does not show the order in which methods are called during a request, and does not prove that a business branch actually executed.
 
-## 1. Tạo module model làm nguồn dữ liệu cho graph
+## 1. Creating the Module Model as the Data Source for the Graph
 
-Spring Modulith thường phát hiện application module từ các package con trực tiếp của package chứa lớp Spring Boot application. Annotation như `@ApplicationModule`, `@NamedInterface`, named interface và `allowedDependencies` bổ sung thông tin về ranh giới cũng như hợp đồng giữa các module.
+Spring Modulith typically discovers application modules from direct subpackages of the package containing the Spring Boot application class. Annotations such as `@ApplicationModule`, `@NamedInterface`, named interfaces, and `allowedDependencies` add information about boundaries and contracts between modules.
 
-Ví dụ một ứng dụng bán hàng:
+Example of a sales application:
 
 ```text
 com.acme.shop
@@ -24,7 +24,7 @@ com.acme.shop
     └── InventoryManagement.java
 ```
 
-Tạo mô hình bằng `ApplicationModules.of(...)`:
+Create the model using `ApplicationModules.of(...)`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -32,18 +32,18 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Nếu muốn chỉ tạo tài liệu cho một cấu trúc đã vượt qua các quy tắc kiến trúc, có thể xác minh ngay khi tạo mô hình:
+If you only want to generate documentation for a structure that passes architectural rules, you can verify immediately when creating the model:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class)
         .verify();
 ```
 
-`ApplicationModules` là tập hợp các `ApplicationModule` đã được Spring Modulith nhận diện. Mô hình này là đầu vào chung cho việc xem module, truy vấn dependency và tạo tài liệu. Nếu package chưa được nhận diện đúng, sơ đồ tạo ra cũng sẽ thiếu hoặc thể hiện sai module; vì vậy cần kiểm tra cấu trúc và metadata trước khi dùng graph làm tài liệu kiến trúc.
+`ApplicationModules` is the collection of `ApplicationModule` instances recognized by Spring Modulith. This model serves as the shared input for inspecting modules, querying dependencies, and generating documentation. If a package is not detected properly, the resulting diagrams will also miss or misrepresent modules; therefore, verify the structure and metadata before using the graph as architecture documentation.
 
-## 2. Đọc hướng mũi tên trong module graph
+## 2. Reading Arrow Directions in the Module Graph
 
-Trong dependency graph, mũi tên đi từ module nguồn tới module đích mà module nguồn phụ thuộc. Ví dụ:
+In a dependency graph, an arrow points from the source module to the target module that the source module depends on. For example:
 
 ```text
 orders ─────> catalog
@@ -51,28 +51,28 @@ orders ─────> customers
 inventory ──> orders
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `orders` tham chiếu API hoặc type được công khai bởi `catalog`.
-- `orders` phụ thuộc hợp đồng được công khai bởi `customers`.
-- `inventory` tham chiếu một hợp đồng thuộc `orders`; nếu hợp đồng đó là event, quan hệ có thể là listener dependency.
+- `orders` references an API or type exposed by `catalog`.
+- `orders` depends on a contract exposed by `customers`.
+- `inventory` references a contract belonging to `orders`; if that contract is an event, the relationship may be a listener dependency.
 
-Đừng diễn giải mũi tên thành thứ tự gọi hàm. Ví dụ, nếu `inventory` lắng nghe event `OrderPlaced` được công khai bởi `orders`, hướng phụ thuộc tĩnh là `inventory -> orders`, vì listener phải biết kiểu event. Hướng truyền event khi chạy là `orders -> inventory listener`, vì `orders` phát và `inventory` nhận.
+Do not interpret arrows as method call order. For example, if `inventory` listens to the `OrderPlaced` event exposed by `orders`, the static dependency direction is `inventory -> orders`, because the listener must know the event type. The runtime event delivery direction is `orders -> inventory listener`, because `orders` publishes and `inventory` receives.
 
-## 3. Các loại quan hệ được biểu diễn
+## 3. Types of Relationships Represented
 
-Spring Modulith phân loại dependency giữa module thành các `DependencyType`:
+Spring Modulith classifies inter-module dependencies into `DependencyType` values:
 
-| Dependency type | Ý nghĩa trên graph |
+| Dependency type | Meaning on the graph |
 |---|---|
-| `USES_COMPONENT` | Module nguồn sử dụng component của module đích; module đích cần được bootstrap để module nguồn chạy được |
-| `EVENT_LISTENER` | Module nguồn khai báo listener cho event được module đích công khai; module đích không cần bootstrap chỉ để chạy module nguồn |
-| `ENTITY` | Module nguồn tham chiếu entity thuộc module đích |
-| `DEFAULT` | Quan hệ phụ thuộc chưa được phân loại thành một loại chuyên biệt hơn |
+| `USES_COMPONENT` | The source module uses a component of the target module; the target module must be bootstrapped for the source module to run |
+| `EVENT_LISTENER` | The source module declares a listener for an event exposed by the target module; the target module does not need to be bootstrapped just to run the source module |
+| `ENTITY` | The source module references an entity belonging to the target module |
+| `DEFAULT` | A dependency relationship not classified into a more specific type |
 
-Một cặp module có thể có nhiều quan hệ. Chẳng hạn `inventory` vừa sử dụng component của `orders`, vừa lắng nghe event do `orders` công khai. Khi nhìn graph, hãy đọc nhãn quan hệ thay vì gộp tất cả thành một mũi tên không phân biệt.
+A pair of modules can have multiple relationships. For instance, `inventory` may both use a component from `orders` and listen to an event published by `orders`. When reading the graph, read the relationship labels instead of collapsing everything into an undifferentiated arrow.
 
-Có thể truy vấn dependency record trực tiếp từ module model:
+You can query dependency records directly from the module model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -93,13 +93,13 @@ orders.getDirectDependencies(modules).stream()
                 dependency.getTargetType().getName()));
 ```
 
-Module nguồn trong ví dụ là `orders`, vì ta đang truy vấn `orders.getDirectDependencies(...)`. `getSourceType()` cho biết kiểu Java nguồn tạo ra quan hệ, `getTargetType()` cho biết kiểu được tham chiếu và `getTargetModule()` xác định module chứa kiểu đích. Các thông tin này giúp truy ngược một cạnh trong graph về source code cụ thể.
+The source module in the example is `orders`, because we are querying `orders.getDirectDependencies(...)`. `getSourceType()` indicates the source Java type creating the relationship, `getTargetType()` indicates the referenced type, and `getTargetModule()` identifies the module containing the target type. This information helps trace an edge in the graph back to specific source code.
 
-`getDirectDependencies()` chỉ trả về quan hệ trực tiếp. `getAllDependencies()` bao gồm cả quan hệ bắc cầu. Khi muốn giải thích một cạnh được vẽ giữa hai module, hãy bắt đầu với dependency trực tiếp để không gán nhầm quan hệ của module trung gian cho module nguồn.
+`getDirectDependencies()` returns only direct relationships. `getAllDependencies()` includes transitive relationships as well. When explaining an edge drawn between two modules, start with direct dependencies so you do not misattribute an intermediate module's relationship to the source module.
 
-## 4. Sinh component diagram bằng Documenter
+## 4. Generating Component Diagrams with Documenter
 
-Spring Modulith cung cấp `Documenter` trong artifact `spring-modulith-docs`. Artifact này thường được thêm ở test scope vì việc sinh sơ đồ và tài liệu là một phần của quy trình kiểm tra hoặc build.
+Spring Modulith provides `Documenter` in the `spring-modulith-docs` artifact. This artifact is typically added in test scope because generating diagrams and documentation is part of the test or build process.
 
 Gradle:
 
@@ -119,9 +119,9 @@ Maven:
 </dependency>
 ```
 
-Nếu dự án đã import Spring Modulith BOM, không cần khai báo version riêng cho artifact này.
+If the project already imports the Spring Modulith BOM, no separate version declaration is needed for this artifact.
 
-Tạo component diagram cho toàn bộ ứng dụng và diagram riêng cho từng module:
+Create component diagrams for the whole application and individual diagrams for each module:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -143,34 +143,34 @@ class ModuleDocumentationTests {
 }
 ```
 
-`writeModulesAsPlantUml()` tạo sơ đồ tổng quan chứa các module và quan hệ giữa chúng. `writeIndividualModulesAsPlantUml()` tạo thêm sơ đồ theo từng module, tập trung vào module đó và những module mà nó phụ thuộc. Sơ đồ được ghi dưới dạng PlantUML để có thể đưa vào Asciidoctor hoặc render thành hình ảnh bằng công cụ PlantUML.
+`writeModulesAsPlantUml()` creates an overview diagram containing the modules and relationships between them. `writeIndividualModulesAsPlantUml()` generates additional per-module diagrams focusing on each module and the modules it depends on. Diagrams are written in PlantUML format so they can be included in Asciidoctor or rendered into images by PlantUML tools.
 
-Muốn tạo toàn bộ sơ đồ và module canvas trong một lời gọi, dùng:
+To generate all diagrams and module canvases in a single call, use:
 
 ```java
 new Documenter(modules)
         .writeDocumentation();
 ```
 
-`writeDocumentation()` tạo overview component diagram, component diagram cho từng module, Application Module Canvas và tài liệu tổng hợp `all-docs.adoc`. Nếu trước đó chỉ gọi riêng các phương thức sinh diagram hoặc canvas, có thể tạo file tổng hợp sau bằng:
+`writeDocumentation()` generates the overview component diagram, individual module component diagrams, Application Module Canvases, and the aggregating document `all-docs.adoc`. If you previously called only individual diagram or canvas methods, you can create the aggregating file afterward with:
 
 ```java
 new Documenter(modules)
         .writeAggregatingDocument();
 ```
 
-File tổng hợp liên kết tới các component diagram và canvas đã được tạo. Nếu chưa có các tài liệu đó, lời gọi này không tạo ra nội dung tổng hợp.
+The aggregating file links to the component diagrams and canvases that have been generated. If those documents do not exist yet, this call does not generate aggregated content.
 
-## 5. Chọn C4 hoặc UML và điều chỉnh phạm vi graph
+## 5. Choosing C4 or UML and Adjusting Graph Scope
 
-`Documenter.DiagramOptions` điều chỉnh cách biểu diễn module graph. Spring Modulith hỗ trợ hai kiểu chính:
+`Documenter.DiagramOptions` controls how the module graph is rendered. Spring Modulith supports two main styles:
 
-| Kiểu | Khi phù hợp |
+| Style | When suitable |
 |---|---|
-| `DiagramStyle.C4` | Sơ đồ component theo cách trình bày C4, phù hợp để trao đổi ranh giới module ở mức kiến trúc |
-| `DiagramStyle.UML` | UML component diagram truyền thống, phù hợp khi nhóm quen đọc ký hiệu UML |
+| `DiagramStyle.C4` | Component diagrams in C4 notation, suited for discussing module boundaries at the architectural level |
+| `DiagramStyle.UML` | Traditional UML component diagrams, suited when the team is accustomed to reading UML notation |
 
-Nên chọn kiểu tường minh để kết quả tài liệu ổn định giữa các phiên bản hoặc môi trường build:
+Choose the style explicitly so documentation output stays consistent across versions or build environments:
 
 ```java
 import org.springframework.modulith.docs.Documenter.DiagramOptions;
@@ -184,7 +184,7 @@ new Documenter(modules)
         .writeIndividualModulesAsPlantUml(diagramOptions);
 ```
 
-Ngoài kiểu sơ đồ, có thể điều chỉnh những quan hệ được vẽ:
+In addition to diagram style, you can control which relationships are drawn:
 
 ```java
 import org.springframework.modulith.core.DependencyDepth;
@@ -199,43 +199,43 @@ DiagramOptions diagramOptions = DiagramOptions.defaults()
                 DependencyType.ENTITY);
 ```
 
-Các tùy chọn quan trọng:
+Key options:
 
-- `withDependencyTypes(...)` chọn loại quan hệ được đưa vào sơ đồ. Có thể bỏ một loại nếu sơ đồ đang tập trung vào một câu hỏi kiến trúc cụ thể.
-- `withDependencyDepth(...)` điều chỉnh phạm vi module liên quan trong sơ đồ module riêng. `IMMEDIATE` chỉ đưa các phụ thuộc trực tiếp; `ALL` mở rộng tới các phụ thuộc bắc cầu; `NONE` không mở rộng dependency.
-- `withExclusions(...)` loại module khỏi sơ đồ theo predicate.
-- `withElementsWithoutRelationships(...)` quyết định có giữ module không có quan hệ với module khác trong sơ đồ hay không.
-- `withTargetFileName(...)` đặt tên file đầu ra. Khi sinh diagram riêng cho nhiều module, tên file cần có placeholder `%s` để thay bằng tên module.
+- `withDependencyTypes(...)` selects which relationship types are included in the diagram. You can omit a type if the diagram focuses on a specific architectural question.
+- `withDependencyDepth(...)` adjusts the scope of related modules in individual module diagrams. `IMMEDIATE` includes only direct dependencies; `ALL` expands to transitive dependencies; `NONE` does not expand dependencies.
+- `withExclusions(...)` excludes modules from the diagram based on a predicate.
+- `withElementsWithoutRelationships(...)` determines whether modules with no relationships to other modules are kept in the diagram.
+- `withTargetFileName(...)` sets the output file name. When generating individual diagrams for multiple modules, the file name needs a `%s` placeholder to substitute the module name.
 
-Không nên lọc dependency type chỉ để sơ đồ gọn hơn nếu người đọc cần nhìn toàn bộ quan hệ. Hãy ghi rõ phạm vi lọc trong tên hoặc chú thích của tài liệu, để người xem không hiểu nhầm graph rút gọn là toàn bộ dependency model.
+Do not filter out dependency types just to make a diagram look cleaner if readers need to see all relationships. Clearly note the filtering scope in the document title or caption so viewers do not mistake a reduced graph for the full dependency model.
 
-## 6. Đọc Application Module Canvas
+## 6. Reading the Application Module Canvas
 
-Component diagram cho biết module và quan hệ giữa chúng. Application Module Canvas bổ sung một bảng thông tin về từng module. Dùng `writeModuleCanvases()` để sinh canvas cho tất cả module:
+Component diagrams show modules and the relationships between them. The Application Module Canvas adds an information table about each module. Use `writeModuleCanvases()` to generate canvases for all modules:
 
 ```java
 new Documenter(modules)
         .writeModuleCanvases();
 ```
 
-Canvas có thể bao gồm:
+A canvas can include:
 
-| Phần | Thông tin |
+| Section | Information |
 |---|---|
-| Base package | Package gốc của application module |
-| Spring components | Bean được expose, nhóm theo stereotype như service, repository hoặc component |
-| Aggregate roots | Entity có repository hoặc được đánh dấu aggregate bằng jMolecules |
-| Published events | Event do module phát, nếu event được nhận diện bằng metadata jMolecules tương ứng |
-| Events listened to | Event mà listener của module đăng ký xử lý |
-| Configuration properties | Các property được phát hiện từ metadata cấu hình Spring Boot |
+| Base package | Root package of the application module |
+| Spring components | Exposed beans, grouped by stereotype such as service, repository, or component |
+| Aggregate roots | Entities with repositories or marked as aggregates using jMolecules |
+| Published events | Events published by the module, if recognized via corresponding jMolecules metadata |
+| Events listened to | Events that the module's listeners register to handle |
+| Configuration properties | Properties discovered from Spring Boot configuration metadata |
 
-Việc phát hiện một số mục phụ thuộc metadata bổ sung:
+Detection of certain items depends on additional metadata:
 
-- Event được module phát cần được đánh dấu bằng jMolecules `@DomainEvent` hoặc implement interface `DomainEvent` để được nhận diện trong phần published events.
-- Listener được suy ra từ phương thức dùng `@EventListener`, `@TransactionalEventListener`, jMolecules `@DomainEventHandler` hoặc bean implement `ApplicationListener`.
-- Configuration properties cần artifact `spring-boot-configuration-processor` để trích xuất metadata.
+- Events published by a module need to be annotated with jMolecules `@DomainEvent` or implement the `DomainEvent` interface to be recognized in the published events section.
+- Listeners are inferred from methods using `@EventListener`, `@TransactionalEventListener`, jMolecules `@DomainEventHandler`, or beans implementing `ApplicationListener`.
+- Configuration properties require the `spring-boot-configuration-processor` artifact to extract metadata.
 
-Canvas mặc định tập trung vào các thành phần được expose. Để hiển thị cả thành phần nội bộ, có thể dùng `CanvasOptions.revealInternals()`:
+By default, the canvas focuses on exposed components. To display internal components as well, you can use `CanvasOptions.revealInternals()`:
 
 ```java
 import org.springframework.modulith.docs.Documenter.CanvasOptions;
@@ -247,20 +247,20 @@ new Documenter(modules)
         .writeModuleCanvases(canvasOptions);
 ```
 
-Chỉ bật `revealInternals()` khi tài liệu cần phục vụ phân tích nội bộ. Với tài liệu hợp đồng module dành cho nhóm tiêu thụ module, nên giữ canvas mặc định để tránh làm lộ chi tiết triển khai không thuộc API công khai.
+Enable `revealInternals()` only when documentation is meant for internal analysis. For module contract documentation aimed at module consumers, keep the default canvas to avoid exposing implementation details that do not belong to the public API.
 
-`CanvasOptions.withApiBase(...)` có thể đặt base URL của Javadoc để các type trong canvas được tạo liên kết tới API documentation. `groupingBy(...)` cho phép định nghĩa nhóm bean tùy chỉnh; `withoutDefaultGroupings()` tạo options không đăng ký các nhóm mặc định của Spring và jMolecules.
+`CanvasOptions.withApiBase(...)` can set the Javadoc base URL so types in the canvas link to API documentation. `groupingBy(...)` lets you define custom bean groupings; `withoutDefaultGroupings()` creates options without registering the default Spring and jMolecules groupings.
 
-## 7. Quản lý thư mục tài liệu sinh ra
+## 7. Managing the Generated Documentation Folder
 
-Theo mặc định, `Documenter` ghi tài liệu vào thư mục `spring-modulith-docs` trong build directory của build tool:
+By default, `Documenter` writes documentation to the `spring-modulith-docs` folder inside the build tool's build directory:
 
-| Build tool | Thư mục thường dùng |
+| Build tool | Common directory |
 |---|---|
 | Gradle | `build/spring-modulith-docs` |
 | Maven | `target/spring-modulith-docs` |
 
-Có thể đổi thư mục bằng `Documenter.Options`:
+You can change the directory using `Documenter.Options`:
 
 ```java
 import org.springframework.modulith.docs.Documenter;
@@ -273,22 +273,22 @@ new Documenter(modules, documenterOptions)
         .writeAggregatingDocument();
 ```
 
-Lưu ý: `withOutputFolder(...)` tạo thư mục nếu chưa tồn tại và mặc định xóa nội dung thư mục đích trước khi ghi tài liệu mới. Hãy chọn một thư mục riêng dành cho generated artifacts, không trỏ vào thư mục chứa tài liệu viết tay hoặc file cần giữ lại. Nếu muốn giữ nội dung cũ trong output folder, `Documenter.Options.withoutClean()` tắt bước dọn thư mục trước khi ghi.
+Note: `withOutputFolder(...)` creates the directory if it does not exist and, by default, cleans the target directory contents before writing new documentation. Choose a dedicated directory for generated artifacts, and do not point it at a folder containing hand-written docs or files you want to preserve. If you want to keep existing contents in the output folder, `Documenter.Options.withoutClean()` disables the pre-write cleanup step.
 
-Nên sinh tài liệu trong test hoặc một task build riêng. Không cần commit mọi file trung gian nếu nhóm đã có quy trình tái tạo tài liệu trong CI; điều quan trọng là output có thể được sinh lặp lại từ cùng một module model và phiên bản code.
+Generate documentation in tests or a dedicated build task. There is no need to commit every intermediate file if the team already has a process to regenerate documentation in CI; what matters is that output can be reproducibly generated from the same module model and code version.
 
-## 8. Dùng graph để rà soát kiến trúc
+## 8. Using the Graph for Architecture Reviews
 
-Khi review một module graph, hãy đặt các câu hỏi cụ thể thay vì chỉ nhìn số lượng mũi tên:
+When reviewing a module graph, ask concrete questions instead of just counting arrows:
 
-1. **Module nào có nhiều phụ thuộc trực tiếp?** Kiểm tra module đó có đang ôm quá nhiều trách nhiệm hoặc cần tách hợp đồng không.
-2. **Có module nào phụ thuộc ngược vào module điều phối?** Xem quan hệ có thể chuyển sang event contract hoặc abstraction do bên tiêu thụ sở hữu không.
-3. **Có nhiều `EVENT_LISTENER` không?** Đảm bảo event contract được công khai và hướng dependency không bị nhầm với luồng event runtime.
-4. **Có module cô lập không có quan hệ?** Xác nhận module đó thực sự độc lập hoặc có thể bị bỏ sót khỏi phạm vi phát hiện.
-5. **Có quan hệ `ENTITY` giữa các module?** Đánh giá mức độ chia sẻ mô hình dữ liệu và quyền sở hữu entity.
-6. **Graph overview quá dày?** Dùng diagram riêng theo module hoặc lọc loại quan hệ với chú thích phạm vi rõ ràng.
+1. **Which module has many direct dependencies?** Check whether that module is taking on too many responsibilities or needs its contracts split.
+2. **Does any module depend back on an orchestrating module?** Check if the relationship can be shifted to an event contract or an abstraction owned by the consumer.
+3. **Are there many `EVENT_LISTENER` relationships?** Ensure event contracts are public and dependency direction is not confused with runtime event flow.
+4. **Are there isolated modules with no relationships?** Confirm whether the module is genuinely independent or accidentally excluded from detection scope.
+5. **Are there `ENTITY` relationships between modules?** Evaluate the degree of data model sharing and entity ownership.
+6. **Is the overview graph too dense?** Use per-module diagrams or filter relationship types with explicit scope notes.
 
-Ví dụ graph tổng quan:
+Example overview graph:
 
 ```text
              ┌───────────┐
@@ -302,11 +302,11 @@ Ví dụ graph tổng quan:
                                       └────────> orders
 ```
 
-Sơ đồ trên chỉ minh họa cách đọc quan hệ; module graph thật phải được sinh từ code và metadata của ứng dụng. Khi phát hiện một cạnh bất thường, truy vấn dependency record để xem `sourceType`, `targetType` và `DependencyType`, rồi mở source code để tìm nguyên nhân.
+The diagram above only illustrates how to read relationships; real module graphs must be generated from the application's code and metadata. When spotting an unexpected edge, query the dependency record to inspect `sourceType`, `targetType`, and `DependencyType`, then open the source code to find the root cause.
 
-## 9. Kết hợp graph, canvas và verification
+## 9. Combining Graph, Canvas, and Verification
 
-Một quy trình tài liệu hóa hiệu quả có thể gom xác minh và sinh tài liệu trong cùng architecture test:
+An effective documentation workflow can combine verification and documentation generation in the same architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -333,40 +333,40 @@ class ModuleDocumentationTests {
 }
 ```
 
-Thứ tự này có ý nghĩa: `verify()` xác nhận cấu trúc module trước; chỉ khi verification thành công, `Documenter` mới sinh sơ đồ và canvas từ mô hình đó. Nếu dependency graph chứa một quan hệ ngoài ý muốn, sửa code hoặc metadata rồi chạy lại kiểm tra và sinh tài liệu.
+This order is intentional: `verify()` validates the module structure first; only when verification passes does `Documenter` generate diagrams and canvases from that model. If the dependency graph contains an unintended relationship, fix the code or metadata and re-run verification and documentation generation.
 
-Tài liệu được sinh không thay thế mô tả kiến trúc có chủ đích. Hãy bổ sung phần giải thích cho các quyết định quan trọng như lý do module phụ thuộc, trách nhiệm của event listener, hợp đồng named interface và những giới hạn được chấp nhận. Sơ đồ cho biết cấu trúc; tài liệu của nhóm giải thích lý do cấu trúc đó tồn tại.
+Generated documentation does not replace intentional architectural narrative. Supplement it with explanations of key decisions such as why a module depends on another, the responsibilities of event listeners, named interface contracts, and accepted trade-offs. Diagrams show the structure; team documentation explains why that structure exists.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Module graph là runtime call graph | Graph biểu diễn quan hệ phụ thuộc tĩnh suy ra từ code và metadata |
-| Mũi tên luôn chỉ nơi nhận event | Mũi tên dependency đi từ module listener tới module công khai event contract; runtime event đi theo chiều publisher tới listener |
-| Mỗi cặp module chỉ có một quan hệ | Một cặp có thể có nhiều dependency record với loại khác nhau |
-| Sơ đồ tổng quan và sơ đồ module riêng có cùng phạm vi | Sơ đồ riêng có thể chỉ bao gồm module đang xét và các dependency theo `DependencyDepth` |
-| Canvas mặc định hiển thị mọi internal type | Canvas mặc định ẩn internal; `revealInternals()` mới đưa chúng vào |
-| Sinh PlantUML đồng nghĩa đã render PNG/SVG | `Documenter` sinh source PlantUML và Asciidoctor snippets; việc render hình ảnh là bước riêng của công cụ tài liệu |
-| Output folder là nơi lưu tài liệu viết tay | `Documenter.Options.withOutputFolder()` mặc định dọn thư mục đích trước khi ghi; dùng thư mục generated riêng |
-| Graph đẹp nghĩa là kiến trúc hợp lệ | Cần `ApplicationModules.verify()` để kiểm tra quy tắc, sau đó mới dùng graph làm tài liệu |
+| The module graph is a runtime call graph | The graph represents static dependency relationships inferred from code and metadata |
+| Arrows always point to the event receiver | Dependency arrows point from the listener module to the module exposing the event contract; runtime events flow from publisher to listener |
+| Each pair of modules has only one relationship | A pair can have multiple dependency records with different types |
+| The overview diagram and individual diagrams have the same scope | Individual diagrams may include only the target module and its dependencies according to `DependencyDepth` |
+| The canvas shows all internal types by default | The canvas hides internals by default; `revealInternals()` includes them |
+| Generating PlantUML means PNG/SVG images are already rendered | `Documenter` generates PlantUML sources and Asciidoctor snippets; image rendering is a separate documentation tool step |
+| The output folder is where hand-written docs belong | `Documenter.Options.withOutputFolder()` cleans the target folder before writing by default; use a dedicated generated folder |
+| A clean-looking graph means the architecture is valid | `ApplicationModules.verify()` is needed to check rules before using the graph as documentation |
 
-## 11. Checklist tạo module graph và tài liệu
+## 11. Checklist for Generating Module Graphs and Documentation
 
-- [ ] Đã tạo `ApplicationModules` từ đúng lớp Spring Boot application.
-- [ ] Đã xác nhận module được phát hiện đúng theo package và metadata.
-- [ ] Đã chạy `verify()` trước khi sinh tài liệu kiến trúc.
-- [ ] Đã thêm `spring-modulith-docs` ở test scope.
-- [ ] Đã chọn rõ C4 hoặc UML cho component diagram.
-- [ ] Đã chọn dependency type và dependency depth phù hợp với mục tiêu sơ đồ.
-- [ ] Đã phân biệt dependency direction với runtime event flow.
-- [ ] Đã sinh module overview, individual diagrams và module canvases khi cần.
-- [ ] Đã quyết định có cần `revealInternals()` hay chỉ công khai API trong canvas.
-- [ ] Đã cấu hình output folder riêng cho generated artifacts.
-- [ ] Đã đọc graph và giải thích các quan hệ bất thường trong tài liệu kiến trúc.
+- [ ] Created `ApplicationModules` from the correct Spring Boot application class.
+- [ ] Confirmed modules are discovered accurately by package and metadata.
+- [ ] Ran `verify()` before generating architecture documentation.
+- [ ] Added `spring-modulith-docs` in test scope.
+- [ ] Explicitly selected C4 or UML for component diagrams.
+- [ ] Selected dependency types and dependency depth matching the diagram's goal.
+- [ ] Distinguished dependency direction from runtime event flow.
+- [ ] Generated module overview, individual diagrams, and module canvases as needed.
+- [ ] Decided whether `revealInternals()` is needed or only public APIs should appear in the canvas.
+- [ ] Configured a dedicated output folder for generated artifacts.
+- [ ] Reviewed the graph and explained unusual relationships in architecture documentation.
 
-`ApplicationModules` cung cấp một mô hình module có thể truy vấn và xác minh; `Documenter` biến mô hình đó thành component diagram và module canvas. Khi đọc đúng hướng phụ thuộc, phân biệt các loại quan hệ và quản lý output rõ ràng, nhóm có thể duy trì tài liệu kiến trúc gần với code và phát hiện sớm những thay đổi làm lệch ranh giới module.
+`ApplicationModules` provides a queryable and verifiable module model; `Documenter` turns that model into component diagrams and module canvases. By reading dependency directions properly, distinguishing relationship types, and managing outputs cleanly, teams can keep architecture documentation close to code and detect boundary drift early.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Documenter API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/docs/Documenter.html)

@@ -1,44 +1,44 @@
-# Đọc Secret từ volume được gắn vào container
+# Reading Secrets from a Volume Mounted into a Container
 
-Trong chương **Secret** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn đưa thông tin nhạy cảm vào ứng dụng Spring qua tệp trong container. Kubernetes gắn Secret thành volume; ứng dụng đọc tệp hoặc để Spring Boot ánh xạ tệp thành thuộc tính cấu hình.
+In the **Secret** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson shows how to bring sensitive information into a Spring application via files inside the container. Kubernetes mounts a Secret as a volume; the application reads the files or lets Spring Boot map those files to configuration properties.
 
-Tình huống xuyên suốt là một dịch vụ Spring Boot cần token để gọi đối tác. Token được cấp khi triển khai, không nằm trong mã nguồn hoặc image. Ta dùng thêm một mã phiên bản công khai để quan sát quá trình đổi token mà không in token ra màn hình.
+The running scenario is a Spring Boot service that needs a token to call a partner. The token is supplied at deployment time and is not in the source code or image. We also use a public version identifier to observe the token change process without printing the token to the screen.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Khai báo Secret volume và ánh xạ từng key sang đường dẫn ứng dụng cần.
-- Dùng `configtree:` để bind nội dung tệp vào `@ConfigurationProperties`.
-- Phối hợp quyền tệp với UID/GID của tiến trình Java.
-- Phân biệt cập nhật tệp trên volume, cập nhật cấu hình Spring và thay đổi credential mà client đang sử dụng.
-- Xác định khi nào cần quyền Kubernetes API hoặc Configuration Watcher.
+- Declare a Secret volume and map each key to the path the application needs.
+- Use `configtree:` to bind file contents into `@ConfigurationProperties`.
+- Coordinate file permissions with the Java process UID/GID.
+- Distinguish between updating files on a volume, updating Spring configuration, and changing the credentials the client actively uses.
+- Determine when Kubernetes API permissions or Configuration Watcher are needed.
 
-## 1. Secret đi từ Kubernetes đến Spring như thế nào?
+## 1. How a Secret Moves from Kubernetes to Spring
 
 ```mermaid
 flowchart LR
-    S["Secret trong namespace"] --> K["kubelet"]
-    K --> V["Secret volume trong Pod"]
-    V --> F["Tệp trong container"]
+    S["Secret in namespace"] --> K["kubelet"]
+    K --> V["Secret volume in Pod"]
+    V --> F["Files in container"]
     F --> B["Spring Boot configtree"]
-    B --> P["Bean cấu hình"]
-    P --> C["Client gọi đối tác"]
+    B --> P["Configuration bean"]
+    P --> C["Client calling partner"]
 ```
 
-Trong luồng này, kubelet thực hiện việc đưa dữ liệu Secret tới volume. Tiến trình Java chỉ cần quyền đọc tệp tương ứng; không cần tự gọi API lấy Secret. Spring Cloud Kubernetes cũng khuyến nghị chia sẻ Secret bằng volume khi cách triển khai cho phép. [Tham chiếu Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+In this flow, kubelet handles delivering Secret data to the volume. The Java process only needs read permission on the corresponding files; it does not need to call the API to fetch the Secret itself. Spring Cloud Kubernetes also recommends sharing Secrets via volumes when the deployment model allows it. [Secrets PropertySource reference](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Ba khái niệm thường bị nhầm:
+Three concepts are often confused:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in Example |
 | --- | --- |
-| `volumes[].secret.secretName` | Chọn đối tượng Secret cùng namespace với Pod |
-| `volumeMounts[].mountPath` | Chọn nơi container nhìn thấy dữ liệu |
-| `spring.config.import` | Chỉ dẫn Spring Boot nạp cấu hình từ đường dẫn đã mount |
+| `volumes[].secret.secretName` | Selects the Secret object in the same namespace as the Pod |
+| `volumeMounts[].mountPath` | Chooses where the container sees the data |
+| `spring.config.import` | Instructs Spring Boot to load configuration from the mounted path |
 
-Một thư mục đã xuất hiện trong container chưa đủ để Spring tự biết thuộc tính nào nằm trong đó. Ngược lại, khai báo `configtree:` không tạo volume; Kubernetes vẫn cần cấu hình mount.
+A directory appearing in the container is not enough for Spring to automatically know which properties live inside it. Conversely, declaring `configtree:` does not create a volume; Kubernetes still needs the mount configuration.
 
-## 2. Phạm vi và điều kiện thực hành
+## 2. Scope and Practice Prerequisites
 
-Mẫu Java dưới đây dùng Java 17 trở lên và Spring Boot 3.x. Project cần ba starter, với version được quản lý bởi parent/BOM Spring Boot của project:
+The Java sample below uses Java 17 or higher and Spring Boot 3.x. The project needs three starters, with versions managed by the project's Spring Boot parent/BOM:
 
 ```xml
 <dependencies>
@@ -57,15 +57,15 @@ Mẫu Java dưới đây dùng Java 17 trở lên và Spring Boot 3.x. Project c
 </dependencies>
 ```
 
-Đây là ví dụ đọc volume bằng khả năng có sẵn của Spring Boot, nên không cần thêm starter Spring Cloud Kubernetes chỉ để nạp Secret. Khi ghép vào project có Spring Cloud, tiếp tục dùng bộ version Boot/Cloud tương thích mà project đã chọn.
+This example reads volumes using Spring Boot's built-in capability, so no Spring Cloud Kubernetes starter is needed just to load the Secret. When integrating into a project that uses Spring Cloud, continue using the compatible Boot/Cloud version set already chosen by the project.
 
-Bạn cần có cluster Kubernetes chạy Linux container, `kubectl` trỏ đúng môi trường lab và quyền tạo Namespace, Secret, ServiceAccount, Deployment. Quyền của người triển khai khác với quyền của ServiceAccount mà ứng dụng sử dụng.
+You need a Kubernetes cluster running Linux containers, `kubectl` pointing to the lab environment, and permission to create Namespaces, Secrets, ServiceAccounts, and Deployments. The deployer's permissions differ from the permissions of the ServiceAccount used by the application.
 
-Các tên tệp trong phần thực hành là những tệp người học sẽ tạo khi triển khai ví dụ. Image `registry.example.com/training/partner-service:secret-volume-v1` là địa chỉ minh họa, phải thay bằng image thực chứa ứng dụng bên dưới và có thể chạy với UID 10001.
+The filenames in the hands-on section are files the learner will create when deploying the example. The image `registry.example.com/training/partner-service:secret-volume-v1` is an illustrative address and must be replaced with an actual image containing the application below that can run as UID 10001.
 
-## 3. Tạo Secret và thiết kế tên tệp
+## 3. Creating the Secret and Designing Filenames
 
-Tạo `namespace.yaml`:
+Create `namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -74,7 +74,7 @@ metadata:
   name: secret-volume-lab
 ```
 
-Tạo `partner-secret.yaml`:
+Create `partner-secret.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -88,20 +88,20 @@ stringData:
   credential-version: "v1"
 ```
 
-Token trên hoàn toàn giả, chỉ dùng cho lab. Với credential thực, dùng quy trình cấp phát Secret được tổ chức chấp thuận thay vì đưa giá trị vào repository hoặc lịch sử lệnh.
+The token above is completely dummy data, for lab use only. For real credentials, use an organization-approved Secret provisioning process instead of putting values in repositories or command history.
 
-Ta chủ động tách tên key lưu trữ khỏi tên thuộc tính Spring:
+We deliberately decouple storage key names from Spring property names:
 
-| Key trong Secret | Tệp dự kiến trong container | Thuộc tính Spring |
+| Key in Secret | Expected File in Container | Spring Property |
 | --- | --- | --- |
 | `api-token` | `/etc/partner-secrets/app.partner.token` | `app.partner.token` |
 | `credential-version` | `/etc/partner-secrets/app.partner.credential-version` | `app.partner.credential-version` |
 
-Cột đường dẫn sẽ được hiện thực bằng `items[].path` trong Deployment. `credential-version` là nhãn công khai của bộ credential, không phải token và không được dùng làm bằng chứng rằng đối tác đã chấp nhận token.
+The path column will be realized via `items[].path` in the Deployment. `credential-version` is a public label for the credential set, not a token, and must not be used as proof that the partner accepted the token.
 
-## 4. Gắn volume vào container
+## 4. Mounting the Volume into the Container
 
-Tạo `deployment.yaml`:
+Create `deployment.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -183,33 +183,33 @@ spec:
                 path: app.partner.credential-version
 ```
 
-Các quyết định trong manifest:
+Design decisions in the manifest:
 
-- `name: partner-secret-volume` nối khai báo volume với mount; tên này không phải tên Secret.
-- `items` chỉ chiếu hai key cần dùng và đổi tên tệp theo hợp đồng cấu hình của ứng dụng.
-- `optional: false` thể hiện Secret là bắt buộc. Thiếu Secret hoặc một key được liệt kê sẽ khiến volume không được thiết lập thành công.
-- `readOnly: true` thể hiện ứng dụng chỉ tiêu thụ dữ liệu.
-- Mount cả thư mục chuyên dụng giúp tránh che mất các tệp khác trong image và không cần `subPath`.
+- `name: partner-secret-volume` links the volume declaration to the mount; this name is not the Secret name.
+- `items` projects only the two needed keys and renames the files according to the application's configuration contract.
+- `optional: false` expresses that the Secret is required. A missing Secret or a missing listed key will prevent the volume from being set up successfully.
+- `readOnly: true` expresses that the application only consumes the data.
+- Mounting a dedicated directory avoids shadowing other files in the image and avoids needing `subPath`.
 
-Kubernetes hỗ trợ đặt quyền cho toàn bộ Secret volume bằng `defaultMode`, hoặc cho từng phần tử trong `items`. [Hướng dẫn chiếu key và quyền truy cập](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+Kubernetes supports setting permissions for the entire Secret volume via `defaultMode`, or per entry in `items`. [Guide to projecting keys and access permissions](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-### Quyền đọc của tiến trình Java
+### Read Permissions of the Java Process
 
-`288` ở trên là số thập phân tương đương `0440` theo bát phân: chủ sở hữu và nhóm được đọc. Dùng số thập phân giúp tránh nhầm cách biểu diễn số khi manifest đi qua công cụ chuyển đổi JSON/YAML.
+`288` above is the decimal equivalent of octal `0440`: owner and group have read access. Using decimal avoids numeric representation confusion when manifests pass through JSON/YAML conversion tools.
 
-`runAsUser` và `runAsGroup` xác định tài khoản chạy ứng dụng; `fsGroup` hỗ trợ quyền truy cập volume thông qua nhóm. Trên môi trường lab Linux này, nhóm 10001 phải đọc được tệp Secret. Luôn kiểm tra quyền thực trong container sau khi admission policy và runtime áp dụng. [Security context và quyền volume](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
+`runAsUser` and `runAsGroup` specify the account running the application; `fsGroup` grants volume access through the group. In this Linux lab environment, group 10001 must be able to read the Secret files. Always verify actual permissions inside the container after admission policies and the runtime apply. [Security context and volume permissions](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
 
-Đừng đổi thành `0400` rồi mặc định rằng tiến trình non-root sẽ đọc được: nếu tệp thuộc root và chỉ owner có quyền đọc, UID 10001 có thể nhận `Permission denied`. Cũng không cần chạy ứng dụng bằng root để né lỗi quyền.
+Do not change this to `0400` and assume a non-root process can read it: if the file is owned by root and only the owner has read permission, UID 10001 can receive `Permission denied`. Nor should you run the application as root to bypass permission errors.
 
-### Vì sao không có Role hoặc RoleBinding?
+### Why Is There No Role or RoleBinding?
 
-Ví dụ chỉ dùng tệp đã được Kubernetes mount, nên không cấp quyền `get/list/watch` Secret cho ServiceAccount của ứng dụng. `automountServiceAccountToken: false` phù hợp với ví dụ không gọi Kubernetes API này.
+The example only uses files mounted by Kubernetes, so no `get/list/watch` Secret permissions are granted to the application's ServiceAccount. `automountServiceAccountToken: false` fits this example that does not call the Kubernetes API.
 
-Khi tích hợp thêm DiscoveryClient, nạp ConfigMap/Secret qua API, hoặc tính năng Spring Cloud Kubernetes khác có gọi API, hãy thiết kế riêng thông tin xác thực và RBAC cho các thao tác đó. Khả năng đọc volume không chứng minh những tính năng ấy đã có đủ quyền hoạt động.
+When adding DiscoveryClient, loading ConfigMap/Secret via API, or other Spring Cloud Kubernetes features that call the API, design credentials and RBAC separately for those operations. Being able to read a volume does not prove those features have sufficient permissions to operate.
 
-## 5. Nạp các tệp bằng Spring Boot configtree
+## 5. Loading Files with Spring Boot `configtree`
 
-Đặt cấu hình sau trong `application.yaml` của ứng dụng:
+Place the following configuration in the application's `application.yaml`:
 
 ```yaml
 spring:
@@ -230,13 +230,13 @@ management:
       show-details: never
 ```
 
-Với `configtree:`, tên tệp và thư mục tạo tên thuộc tính; nội dung tệp tạo giá trị. Vì vậy, tệp `app.partner.token` được sử dụng như thuộc tính `app.partner.token`. Một tệp chứa trọn cấu hình YAML cần import dạng `file:`, thay vì coi toàn bộ YAML đó là giá trị của một key configtree. [Spring Boot: configuration trees](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtrees).
+With `configtree:`, file and directory names form the property name; file contents form the value. Thus, the file `app.partner.token` is used as property `app.partner.token`. A file containing a complete YAML configuration should be imported with `file:`, rather than treating the entire YAML as the value of a single configtree key. [Spring Boot: configuration trees](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtrees).
 
-Ví dụ dùng import bắt buộc. `optional:configtree:/etc/partner-secrets/` chỉ thích hợp khi ứng dụng có thiết kế chấp nhận thiếu thư mục; nó không thay thế việc kiểm tra các thuộc tính bắt buộc.
+The example uses a mandatory import. `optional:configtree:/etc/partner-secrets/` is only suitable when the application is designed to tolerate a missing directory; it does not replace validating required properties.
 
-### Bind và kiểm tra giá trị khi khởi động
+### Binding and Validating Values at Startup
 
-Tạo `PartnerProperties.java`:
+Create `PartnerProperties.java`:
 
 ```java
 package com.example.partner;
@@ -259,7 +259,7 @@ public record PartnerProperties(
 }
 ```
 
-Đăng ký bean cấu hình trong `PartnerApplication.java`:
+Register the configuration bean in `PartnerApplication.java`:
 
 ```java
 package com.example.partner;
@@ -278,9 +278,9 @@ public class PartnerApplication {
 }
 ```
 
-Các ràng buộc `@NotBlank` giúp ứng dụng dừng khởi động khi thiếu token hoặc mã phiên bản. Phương thức `toString()` được ghi đè vì phiên bản mặc định của record sẽ chứa cả trường token; dù vậy, ứng dụng vẫn phải tránh ghi log token qua accessor hoặc HTTP client.
+The `@NotBlank` constraints stop application startup if the token or version identifier is missing. `toString()` is overridden because the default record implementation would include the token field; even so, the application must avoid logging the token via its accessor or HTTP client.
 
-Thêm một endpoint chỉ dành cho lab để quan sát giá trị đã bind, trong `CredentialVersionController.java`:
+Add a lab-only endpoint to observe the bound value, in `CredentialVersionController.java`:
 
 ```java
 package com.example.partner;
@@ -305,21 +305,21 @@ public class CredentialVersionController {
 }
 ```
 
-Endpoint chỉ trả mã phiên bản công khai. Đối với luồng nghiệp vụ, client gọi đối tác sẽ nhận token từ bean này để thiết lập cơ chế xác thực mà API đối tác yêu cầu. Không bổ sung endpoint trả token để thử xem Secret đã được nạp hay chưa.
+The endpoint returns only the public version identifier. For the business flow, the client calling the partner obtains the token from this bean to set up the authentication mechanism required by the partner API. Do not add an endpoint that returns the token to test whether the Secret was loaded.
 
-Health probes trong mẫu cho kubelet biết ứng dụng có chạy và sẵn sàng phục vụ theo trạng thái Spring Boot. Chúng chưa kiểm tra token có hợp lệ ở hệ thống đối tác. Một phép kiểm tra xác thực thật cần được thiết kế riêng; tránh gắn sự cố của đối tác vào liveness khiến Pod khởi động lại liên tục. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+The health probes in the sample tell kubelet whether the application is running and ready to serve according to Spring Boot's state. They do not verify whether the token is valid at the partner system. A real authentication check must be designed separately; avoid tying partner outages to liveness so the Pod does not restart continuously. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-### Chọn một đường nạp cấu hình rõ ràng
+### Choosing One Clear Configuration Loading Path
 
-Bài này chỉ import `configtree:`, không đồng thời thêm `kubernetes:` để đọc lại cùng Secret. Nếu project đã có các starter và import Kubernetes, hãy kiểm tra cấu hình hiện hữu trước khi ghép mẫu.
+This lesson imports only `configtree:`, without simultaneously adding `kubernetes:` to reload the same Secret. If a project already has Kubernetes starters and imports, inspect existing configuration before combining examples.
 
-Các ví dụ cũ có thể sử dụng `spring.cloud.kubernetes.secrets.paths` và cơ chế bootstrap. Không mặc định áp dụng những thuộc tính đó cho mọi phiên bản. Dùng tài liệu đúng release của project; với bài này, hợp đồng cần duy trì là đường dẫn mount và import configtree của Spring Boot.
+Older examples may use `spring.cloud.kubernetes.secrets.paths` and the bootstrap mechanism. Do not assume those properties apply to every version. Consult documentation for your project's exact release; for this lesson, the contract to maintain is the mount path and Spring Boot's `configtree` import.
 
-Nếu đồng thời đặt token qua biến môi trường hoặc tham số JVM, ứng dụng có thể chọn nguồn có độ ưu tiên cao hơn. Khi đó, file đúng nhưng credential ứng dụng sử dụng vẫn khác với điều bạn dự kiến.
+If you also pass the token via environment variables or JVM arguments, the application may choose the higher-precedence source. In that case, the file is right, yet the credential the application uses differs from what you expected.
 
-## 6. Triển khai và kiểm tra mà không in token
+## 6. Deploying and Verifying Without Printing the Token
 
-Sau khi build và cung cấp image thực, chạy các lệnh sau trong môi trường lab:
+After building and providing the actual image, run the following commands in the lab environment:
 
 ```shell
 kubectl apply -f namespace.yaml
@@ -329,9 +329,9 @@ kubectl -n secret-volume-lab rollout status deployment/partner-service --timeout
 kubectl -n secret-volume-lab get pods -l app=partner-service
 ```
 
-Đây là các bước thực hành để người học chạy trên cluster của mình. Thời gian khởi động còn phụ thuộc khả năng kéo image và tài nguyên cluster.
+These are hands-on steps for learners to run on their own cluster. Startup time also depends on image pull speed and cluster resources.
 
-Nếu image có các tiện ích kiểm tra tương ứng:
+If the image includes the corresponding inspection utilities:
 
 ```shell
 kubectl -n secret-volume-lab exec deployment/partner-service -c app -- id
@@ -341,37 +341,37 @@ kubectl -n secret-volume-lab exec deployment/partner-service -c app -- test -s /
 kubectl -n secret-volume-lab exec deployment/partner-service -c app -- cat /etc/partner-secrets/app.partner.credential-version
 ```
 
-`test -r` kiểm tra quyền đọc, `test -s` kiểm tra tệp không rỗng; thành công được thể hiện bằng exit code 0, không có nội dung token. Mã phiên bản đọc được ở bước cuối dự kiến là `v1`.
+`test -r` checks read permission and `test -s` checks that the file is non-empty; success is indicated by exit code 0 without printing token contents. The version identifier read in the final step is expected to be `v1`.
 
-`ls -lnL` giúp quan sát UID/GID và quyền của tệp đích khi mount có liên kết tượng trưng. Không chỉnh sửa cấu trúc liên kết do kubelet quản lý. Nếu image tối giản không có `ls`, `test` hoặc `cat`, lỗi không tìm thấy chương trình không phải lỗi Secret; dùng công cụ chẩn đoán được cho phép hoặc xác minh qua ứng dụng.
+`ls -lnL` lets you inspect the UID/GID and permissions of the target file when the mount uses symbolic links. Do not alter the symlink structure managed by kubelet. If a minimal image lacks `ls`, `test`, or `cat`, a command-not-found error is not a Secret error; use authorized diagnostic tools or verify through the application.
 
-Mở một terminal riêng:
+Open a separate terminal:
 
 ```shell
 kubectl -n secret-volume-lab port-forward deployment/partner-service 8080:8080
 ```
 
-Từ terminal khác, gọi:
+From another terminal, call:
 
 ```shell
 curl http://localhost:8080/lab/credential-version
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```json
 {"boundVersion":"v1"}
 ```
 
-Bằng chứng này xác nhận luồng ánh xạ mã phiên bản từ Secret tới bean. Nó không phải phép thử gọi đối tác thành công, và không yêu cầu xuất token ra terminal.
+This evidence confirms the mapping flow of the version identifier from the Secret to the bean. It is not a test of a successful partner call, and it does not require outputting the token to the terminal.
 
-## 7. Cập nhật Secret: tệp mới chưa có nghĩa bean mới
+## 7. Updating the Secret: A New File Does Not Mean a New Bean
 
-Kubernetes cập nhật Secret volume theo cơ chế nhất quán cuối cùng. Không có cam kết mọi Pod nhìn thấy thay đổi ngay khi `kubectl apply` trả về. Đặc biệt, mount Secret bằng `subPath` không nhận cập nhật tự động theo cách mount thư mục thông thường. [Kubernetes: cập nhật Secret volume](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+Kubernetes updates Secret volumes with eventual consistency. There is no guarantee that every Pod sees the change the instant `kubectl apply` returns. In particular, mounting a Secret via `subPath` does not receive automatic updates the way regular directory mounts do. [Kubernetes: updating Secret volumes](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-### Quan sát hai lớp cập nhật
+### Observing the Two Update Layers
 
-Đổi hai giá trị trong bản lab `partner-secret.yaml`:
+Change the two values in the lab `partner-secret.yaml`:
 
 ```yaml
 stringData:
@@ -379,45 +379,45 @@ stringData:
   credential-version: "v2"
 ```
 
-Đây là phần thay thế `stringData` của manifest đầy đủ ở phần 3, không phải manifest độc lập. Giữ nguyên tên Secret và namespace, rồi áp dụng lại:
+This replaces the `stringData` section of the full manifest in section 3, not a standalone manifest. Keep the same Secret name and namespace, then reapply:
 
 ```shell
 kubectl apply -f partner-secret.yaml
 kubectl -n secret-volume-lab exec deployment/partner-service -c app -- cat /etc/partner-secrets/app.partner.credential-version
 ```
 
-Đọc lại mã phiên bản cho đến khi thấy `v2`; không suy ra thất bại chỉ từ một lần đọc còn `v1`. Sau đó gọi lại endpoint của Pod đang chạy.
+Re-read the version identifier until you see `v2`; do not conclude failure from a single read that still shows `v1`. Then call the running Pod's endpoint again.
 
-Với đúng mẫu ứng dụng trên, không có cơ chế refresh bổ sung:
+With this exact application sample and no additional refresh mechanism:
 
-| Điểm quan sát | Sau khi tệp đã nhận cập nhật |
+| Observation Point | After the File Has Received the Update |
 | --- | --- |
-| Tệp `app.partner.credential-version` | `v2` |
-| Endpoint trả giá trị từ record đã bind | Vẫn `v1` |
-| Client đã lưu token trong bộ nhớ từ lúc khởi tạo | Có thể vẫn dùng token cũ |
+| File `app.partner.credential-version` | `v2` |
+| Endpoint returning value from the bound record | Still `v1` |
+| Client storing token in memory since initialization | May still use the old token |
 
-Record cấu hình trong mẫu được tạo khi ứng dụng khởi động. Việc thay đổi tệp không tự tạo lại record hoặc client phụ thuộc vào record đó.
+The configuration record in the sample is created at application startup. Modifying the file does not automatically recreate the record or clients depending on that record.
 
-Đối với ví dụ này, dùng rollout để ứng dụng nạp lại cấu hình:
+For this example, use a rollout so the application reloads configuration:
 
 ```shell
 kubectl -n secret-volume-lab rollout restart deployment/partner-service
 kubectl -n secret-volume-lab rollout status deployment/partner-service --timeout=180s
 ```
 
-Khi Pod cũ bị thay thế, phiên port-forward có thể kết thúc. Mở lại port-forward và gọi endpoint để kiểm tra `boundVersion` đã thành `v2`.
+When the old Pod is replaced, the port-forward session may terminate. Reopen port-forward and call the endpoint to verify `boundVersion` has become `v2`.
 
-### Nếu cần thay đổi mà không rollout
+### If Changes Are Needed Without a Rollout
 
-Spring Cloud Kubernetes Configuration Watcher có thể hỗ trợ kích hoạt refresh trong một thiết kế phù hợp. Cần cấu hình việc theo dõi Secret, RBAC của watcher, tuyến gửi sự kiện và độ trễ đủ để volume nhận dữ liệu. Khả năng refresh bean/client còn phải được kiểm tra riêng; không thể chỉ thêm `@RefreshScope` rồi coi toàn bộ luồng đổi credential đã hoàn tất. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Spring Cloud Kubernetes Configuration Watcher can help trigger refreshes in an appropriate design. You must configure Secret watching, watcher RBAC, the event delivery route, and enough delay for the volume to receive data. Refreshability of beans/clients must also be verified separately; you cannot just add `@RefreshScope` and consider the entire credential-swap flow complete. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Trong triển khai thực, hãy lập kế hoạch khoảng giao nhau khi credential cũ và mới đều còn hợp lệ, nếu đối tác hỗ trợ. Xác nhận các instance đã dùng credential mới trước khi thu hồi credential cũ. `maxUnavailable: 0` hỗ trợ rollout giữ Pod sẵn sàng nhưng không tự tạo ra khoảng giao nhau về hiệu lực token.
+In real deployments, plan an overlap window when both old and new credentials remain valid, if the partner supports it. Confirm instances are already using the new credential before revoking the old one. `maxUnavailable: 0` helps keep Pods available during rollout, but does not by itself create a token validity overlap window.
 
-## 8. Đọc trực tiếp tệp khi thư viện cần đường dẫn hoặc byte
+## 8. Reading the File Directly When a Library Needs a Path or Bytes
 
-Không phải mọi giá trị đều nên trở thành thuộc tính Spring. Một thư viện TLS có thể nhận đường dẫn chứng chỉ hoặc khóa riêng; một client khác có thể cần byte của credential.
+Not every value should become a Spring property. A TLS library may accept a certificate or private key path; another client may need the raw credential bytes.
 
-Ví dụ đọc trực tiếp tệp token:
+Example reading the token file directly:
 
 ```java
 package com.example.partner;
@@ -441,49 +441,49 @@ public final class PartnerTokenFileReader {
 }
 ```
 
-Đoạn này giữ nguyên nội dung văn bản. Đối với dữ liệu nhị phân, dùng `Files.readAllBytes`. Đừng tự động `trim()` mọi Secret: khoảng trắng hoặc xuống dòng có thể là một phần dữ liệu, tùy loại credential và hợp đồng với bên cấp.
+This snippet preserves text content verbatim. For binary data, use `Files.readAllBytes`. Do not automatically `trim()` every Secret: whitespace or newlines may be part of the data, depending on the credential type and the issuer's contract.
 
-Mỗi lần gọi phương thức là một lần mở lại đường dẫn. Nếu chỉ gọi khi tạo client rồi client lưu token trong bộ nhớ, ứng dụng vẫn giữ credential đó cho đến khi có thao tác thay thế. Đọc trực tiếp tệp không tự giải quyết cache, vòng đời client hoặc connection pool.
+Each call to the method reopens the path. If it is only called when constructing a client and the client keeps the token in memory, the application still retains that credential until a replacement action occurs. Reading the file directly does not automatically solve caching, client lifecycle, or connection pools.
 
-Khi credential gồm nhiều phần cần khớp nhau, hãy thiết kế cách đọc và chuyển đổi bộ giá trị nhất quán, tránh cập nhật riêng từng trường mà client đang dùng. Phần này là trách nhiệm của ứng dụng, độc lập với việc Kubernetes đã đưa tệp mới vào container.
+When a credential consists of multiple parts that must match, design consistent reading and switching of the value set, avoiding updating individual fields independently while the client is using them. This is the application's responsibility, independent of Kubernetes having delivered the new files into the container.
 
-## 9. Chẩn đoán theo điểm đứt của luồng dữ liệu
+## 9. Diagnosing by Where the Data Flow Breaks
 
-| Hiện tượng | Điểm cần kiểm tra | Cách xử lý |
+| Symptom | What to Check | How to Resolve |
 | --- | --- | --- |
-| Pod ở `ContainerCreating`, có sự kiện `FailedMount` | Secret, namespace và key trong `items` | Đối chiếu chính xác tên; tạo đủ tài nguyên bắt buộc |
-| Container có thư mục nhưng thiếu tệp mong đợi | `items[].path`, `mountPath`, tên volume | Dùng bảng ánh xạ ở phần 3 để đối chiếu |
-| Java báo `AccessDeniedException` | UID/GID, mode và quyền thư mục cha | Kiểm tra bằng đúng tài khoản chạy ứng dụng; sửa security context phù hợp |
-| Boot báo không tìm thấy vị trí cấu hình | `spring.config.import` và mount thực | Kiểm tra đường dẫn tuyệt đối, thư mục và dấu `/` cuối import |
-| Binding báo thiếu `app.partner.token` | Tên tệp sau ánh xạ, nội dung và prefix | Đối chiếu `app.partner.token` với `@ConfigurationProperties` |
-| File đã đổi, bean vẫn cũ | Vòng đời bean/client | Rollout hoặc triển khai cơ chế refresh đã kiểm chứng |
-| Mount không cập nhật như dự kiến | `subPath`, Secret bất biến, độ trễ lan truyền | Xem kiểu mount và chiến lược thay thế; không chờ cập nhật in-place cho Secret bất biến |
-| File đúng nhưng ứng dụng dùng giá trị khác | Nguồn cấu hình có độ ưu tiên cao hơn | Kiểm tra biến môi trường, JVM và các import trùng thuộc tính |
+| Pod stuck in `ContainerCreating` with `FailedMount` event | Secret, namespace, and keys in `items` | Verify exact names; create all required resources |
+| Container has directory but is missing expected file | `items[].path`, `mountPath`, volume name | Use the mapping table in section 3 to cross-check |
+| Java throws `AccessDeniedException` | UID/GID, mode, and parent directory permissions | Check as the exact user running the app; adjust security context accordingly |
+| Boot reports configuration location not found | `spring.config.import` and actual mount | Check absolute path, directory, and trailing `/` in import |
+| Binding reports missing `app.partner.token` | Mapped filename, content, and prefix | Cross-check `app.partner.token` against `@ConfigurationProperties` |
+| File changed, bean still old | Bean/client lifecycle | Rollout or implement a verified refresh mechanism |
+| Mount does not update as expected | `subPath`, immutable Secret, propagation delay | Check mount type and replacement strategy; do not expect in-place updates for immutable Secrets |
+| File is right but application uses a different value | Higher-precedence configuration source | Check environment variables, JVM properties, and overlapping imports |
 
-Các lệnh thường dùng:
+Common commands:
 
 ```shell
-kubectl -n secret-volume-lab describe pod <ten-pod>
+kubectl -n secret-volume-lab describe pod <pod-name>
 kubectl -n secret-volume-lab get events --sort-by=.lastTimestamp
-kubectl -n secret-volume-lab logs <ten-pod> -c app
+kubectl -n secret-volume-lab logs <pod-name> -c app
 ```
 
-Thay `<ten-pod>` bằng tên thực. Khi xem log lỗi, tránh bật chế độ debug có thể in toàn bộ cấu hình hoặc header xác thực. Cũng không dùng `kubectl get secret ... -o yaml` như bước mặc định để chứng minh mount hoạt động, vì thao tác đó xuất dữ liệu Secret dưới dạng có thể giải mã.
+Replace `<pod-name>` with the actual Pod name. When viewing error logs, avoid enabling debug modes that could print full configuration or authorization headers. Also do not use `kubectl get secret ... -o yaml` as a default step to prove a mount works, as that outputs Secret data in decodable form.
 
-## 10. Giới hạn bảo vệ và lựa chọn tính năng cần dùng
+## 10. Protection Limits and Choosing the Features You Need
 
-Volume giúp phân phối credential mà không đóng gói nó trong image. Tuy nhiên, tiến trình có quyền đọc tệp vẫn đọc được giá trị thật. Base64 trong đối tượng Secret không phải mã hóa bảo mật; cần bảo vệ quyền truy cập, chính sách mã hóa dữ liệu lưu trữ và các đường xuất dữ liệu. [Thực hành bảo vệ Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+Volumes help distribute credentials without packaging them inside images. However, a process with file read permissions still reads the real value. Base64 in the Secret object is not security encryption; access permissions, encryption-at-rest policies, and data output paths must still be protected. [Kubernetes Secrets good practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Trong ví dụ, chỉ container `app` được khai báo mount. Khi bổ sung sidecar, chỉ chia sẻ volume nếu sidecar thực sự cần credential. Không sao chép Secret sang thư mục log, thư mục làm việc dùng chung hoặc lớp image để tiện xử lý.
+In the example, only the `app` container declares the mount. When adding a sidecar, share the volume only if the sidecar genuinely needs the credential. Do not copy Secrets to log directories, shared working directories, or image layers for convenience.
 
-Lựa chọn cơ chế theo nhu cầu:
+Choosing a mechanism based on need:
 
-| Nhu cầu | Cách áp dụng |
+| Need | Approach to Apply |
 | --- | --- |
-| Nạp credential thành thuộc tính khi khởi động | Secret volume và Spring Boot configtree |
-| Thư viện yêu cầu đường dẫn khóa/chứng chỉ | Secret volume và truyền đường dẫn cho thư viện |
-| Credential thay đổi ít, chấp nhận thay Pod | Volume và rollout có kiểm soát |
-| Cần thay đổi trong tiến trình đang chạy | Thiết kế refresh/reload, vòng đời client và kiểm chứng rotation |
-| Cần truy vấn Secret qua Kubernetes API | Đánh giá tính năng Spring Cloud Kubernetes phù hợp và RBAC tương ứng |
+| Load credentials as properties at startup | Secret volume and Spring Boot `configtree` |
+| Library requires key/certificate file path | Secret volume and pass the path to the library |
+| Credentials change infrequently, Pod replacement acceptable | Volume and controlled rollout |
+| Need changes inside a running process | Design refresh/reload, client lifecycle, and rotation verification |
+| Need to query Secrets via Kubernetes API | Evaluate the appropriate Spring Cloud Kubernetes feature and corresponding RBAC |
 
-Một cấu hình triển khai hoàn chỉnh cần có bằng chứng cho cả ba việc: container đọc được đúng tệp; Spring/client tiêu thụ đúng dữ liệu; quy trình đổi credential đưa tất cả instance sang giá trị mới. Chỉ kiểm tra Pod ở trạng thái `Running` chưa chứng minh được ba điều đó.
+A complete deployment configuration needs evidence for all three things: the container can read the right files; Spring/the client consumes the right data; and the credential-change procedure moves all instances to the new value. Simply checking that the Pod is `Running` does not prove those three things.

@@ -1,32 +1,32 @@
-# Kết hợp điều kiện so sánh, logic và kiểm tra giá trị null
+# Combining Comparison, Logical, and Null-Check Conditions
 
-Spring Data KeyValue cho phép mô tả truy vấn bằng **Query** và **Criteria**. Criteria xác định điều kiện trên thuộc tính của entity, chẳng hạn bằng, lớn hơn, nhỏ hơn hoặc bằng null. Nhiều điều kiện có thể được kết hợp bằng logic AND hoặc OR. Sau đó, **KeyValueTemplate** nhận Query và kiểu entity để yêu cầu adapter tìm các bản ghi phù hợp.
+Spring Data KeyValue allows describing queries using **Query** and **Criteria**. Criteria defines conditions on entity properties, such as equals, greater than, less than, or equals null. Multiple conditions can be combined with AND or OR logic. Then, **KeyValueTemplate** takes the Query and entity type and asks the adapter to find matching records.
 
-Cách viết truy vấn có thể thống nhất giữa các adapter, nhưng khả năng thực thi và chi phí của từng toán tử phụ thuộc adapter và query engine. Với MapKeyValueAdapter, việc tìm kiếm có thể cần duyệt các object trong bộ nhớ; không nên mặc định truy vấn có hiệu năng như database có index.
+The query syntax can stay consistent across adapters, but the execution capability and cost of each operator depend on the adapter and query engine. With MapKeyValueAdapter, searching may need to iterate over objects in memory; do not assume queries have the performance of an indexed database.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Query và Criteria trong Spring Data KeyValue.
-- Viết điều kiện so sánh bằng, lớn hơn, nhỏ hơn và khoảng giá trị.
-- Kết hợp nhiều điều kiện bằng AND và OR.
-- Kiểm tra thuộc tính có giá trị null hoặc khác null.
-- Truyền Query vào KeyValueTemplate để tìm entity.
-- Nhận biết ảnh hưởng của kiểu dữ liệu, null và khả năng của adapter đến kết quả truy vấn.
+- Distinguish Query and Criteria in Spring Data KeyValue.
+- Write equality, greater-than, less-than, and range comparison conditions.
+- Combine multiple conditions with AND and OR.
+- Check whether a property is null or non-null.
+- Pass a Query to KeyValueTemplate to find entities.
+- Recognize how data types, null values, and adapter capabilities affect query results.
 
-## 1. Query và Criteria có vai trò gì?
+## 1. What Are the Roles of Query and Criteria?
 
-Hai lớp chính trong truy vấn KeyValue là:
+The two core classes in KeyValue querying are:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Criteria** | Mô tả điều kiện trên một hoặc nhiều thuộc tính entity. |
-| **Query** | Đóng gói Criteria và các thông tin truy vấn để truyền tới template. |
-| **KeyValueTemplate** | Nhận Query, kiểu entity và ủy quyền việc thực thi cho adapter. |
-| **KeyValueAdapter** | Thực hiện tìm kiếm theo khả năng truy vấn mà implementation hỗ trợ. |
+| **Criteria** | Describes conditions on one or more entity properties. |
+| **Query** | Encapsulates Criteria and query metadata to pass to the template. |
+| **KeyValueTemplate** | Accepts the Query and entity type and delegates execution to the adapter. |
+| **KeyValueAdapter** | Performs searches according to the query capabilities supported by its implementation. |
 
-Ví dụ, entity Product:
+For example, the Product entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -83,11 +83,11 @@ public class Product {
 }
 ~~~
 
-Entity được ánh xạ vào keyspace **products**. Các điều kiện như price, status và description là điều kiện trên thuộc tính value. Truy vấn theo các thuộc tính này khác với `findById`, vốn tra cứu trực tiếp theo key.
+The entity is mapped to the **products** keyspace. Conditions on price, status, and description target value properties. Querying by these properties differs from `findById`, which looks up directly by key.
 
-## 2. Tạo truy vấn đơn giản
+## 2. Creating a Simple Query
 
-Criteria bắt đầu bằng tên thuộc tính:
+Criteria starts with a property name:
 
 ~~~java
 import org.springframework.data.keyvalue.core.query.Criteria;
@@ -98,7 +98,7 @@ Query query = new Query(
 );
 ~~~
 
-Đọc kết quả bằng template:
+Reading results via the template:
 
 ~~~java
 import java.util.List;
@@ -109,32 +109,32 @@ List<Product> products =
     operations.find(query, Product.class);
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `Criteria.where("status")` chọn thuộc tính cần kiểm tra.
-- `.is("ACTIVE")` đặt điều kiện bằng.
-- `new Query(...)` đóng gói điều kiện.
-- `find(query, Product.class)` yêu cầu tìm các Product phù hợp.
+- `Criteria.where("status")` selects the property to check.
+- `.is("ACTIVE")` sets the equality condition.
+- `new Query(...)` wraps the condition.
+- `find(query, Product.class)` requests matching Products.
 
-Kiểu entity `Product.class` cung cấp metadata để template xác định keyspace. Query xác định điều kiện trên value của các entity trong keyspace đó.
+The entity type `Product.class` supplies metadata so the template can determine the keyspace. The Query specifies conditions on the values of entities within that keyspace.
 
-## 3. Các toán tử so sánh
+## 3. Comparison Operators
 
-Criteria hỗ trợ các toán tử so sánh thường dùng. Các ví dụ sau minh họa điều kiện trên thuộc tính price kiểu BigDecimal:
+Criteria supports common comparison operators. The following examples illustrate conditions on the BigDecimal property price:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| `is(value)` | Bằng giá trị | `is(new BigDecimal("100"))` |
-| `isNot(value)` | Khác giá trị | `isNot(new BigDecimal("100"))` |
-| `gt(value)` | Lớn hơn | `gt(new BigDecimal("100"))` |
-| `gte(value)` | Lớn hơn hoặc bằng | `gte(new BigDecimal("100"))` |
-| `lt(value)` | Nhỏ hơn | `lt(new BigDecimal("500"))` |
-| `lte(value)` | Nhỏ hơn hoặc bằng | `lte(new BigDecimal("500"))` |
-| `between(from, to)` | Nằm trong khoảng | `between(min, max)` |
-| `in(values)` | Thuộc một tập giá trị | `in("ACTIVE", "PENDING")` |
-| `notIn(values)` | Không thuộc tập giá trị | `notIn("DELETED", "BLOCKED")` |
+| `is(value)` | Equal to value | `is(new BigDecimal("100"))` |
+| `isNot(value)` | Not equal to value | `isNot(new BigDecimal("100"))` |
+| `gt(value)` | Greater than | `gt(new BigDecimal("100"))` |
+| `gte(value)` | Greater than or equal to | `gte(new BigDecimal("100"))` |
+| `lt(value)` | Less than | `lt(new BigDecimal("500"))` |
+| `lte(value)` | Less than or equal to | `lte(new BigDecimal("500"))` |
+| `between(from, to)` | Within range | `between(min, max)` |
+| `in(values)` | In a set of values | `in("ACTIVE", "PENDING")` |
+| `notIn(values)` | Not in a set of values | `notIn("DELETED", "BLOCKED")` |
 
-Ví dụ tìm sản phẩm có giá từ 100.000 trở lên:
+Example finding products priced at 100,000 or higher:
 
 ~~~java
 Query query = new Query(
@@ -145,7 +145,7 @@ List<Product> result =
     operations.find(query, Product.class);
 ~~~
 
-Tìm sản phẩm trong khoảng giá:
+Finding products within a price range:
 
 ~~~java
 Query query = new Query(
@@ -156,11 +156,11 @@ Query query = new Query(
 );
 ~~~
 
-Khi so sánh số tiền, nên dùng BigDecimal nhất quán cho cả field và giá trị truy vấn. Tránh so sánh một thuộc tính BigDecimal với giá trị String hoặc Double vì kiểu dữ liệu không tương thích có thể làm truy vấn sai hoặc không được adapter hỗ trợ.
+When comparing monetary amounts, use BigDecimal consistently for both the field and the query value. Avoid comparing a BigDecimal property with a String or Double value, because incompatible types can produce wrong query results or fail on the adapter.
 
-## 4. Kết hợp điều kiện bằng AND
+## 4. Combining Conditions with AND
 
-AND yêu cầu mọi điều kiện trong nhóm đều đúng. Có thể nối các điều kiện bằng `.and("property")`:
+AND requires every condition in the group to be true. You can chain conditions with `.and("property")`:
 
 ~~~java
 Query query = new Query(
@@ -169,7 +169,7 @@ Query query = new Query(
 );
 ~~~
 
-Điều kiện này tương đương:
+This condition is equivalent to:
 
 ~~~text
 status = "ACTIVE"
@@ -177,23 +177,23 @@ AND
 price >= 100000
 ~~~
 
-Một sản phẩm chỉ phù hợp khi vừa có trạng thái ACTIVE vừa có giá lớn hơn hoặc bằng 100.000.
+A product matches only if it has status ACTIVE and price greater than or equal to 100,000.
 
-Có thể thêm điều kiện trên nhiều thuộc tính:
+You can add conditions across multiple properties:
 
 ~~~java
 Query query = new Query(
     Criteria.where("status").is("ACTIVE")
         .and("price").gte(new BigDecimal("100000"))
-        .and("name").is("Bàn phím cơ")
+        .and("name").is("Mechanical keyboard")
 );
 ~~~
 
-Khi đọc truy vấn, hãy xác định rõ mỗi điều kiện đang áp dụng lên thuộc tính nào. Lỗi thường gặp là nối điều kiện sai field hoặc dùng nhầm tên thuộc tính lưu trữ thay cho tên thuộc tính Java mà query engine ánh xạ.
+When reading a query, verify clearly which property each condition applies to. A common mistake is chaining conditions on the wrong field or mistakenly using a storage attribute name instead of the Java property name mapped by the query engine.
 
-## 5. Kết hợp điều kiện bằng OR
+## 5. Combining Conditions with OR
 
-OR cho phép một trong các điều kiện thỏa mãn. Ví dụ tìm sản phẩm có trạng thái ACTIVE hoặc PENDING:
+OR allows either condition to be satisfied. For example, finding products with status ACTIVE or PENDING:
 
 ~~~java
 Query query = new Query(
@@ -202,7 +202,7 @@ Query query = new Query(
 );
 ~~~
 
-Điều kiện logic:
+Logical condition:
 
 ~~~text
 status = "ACTIVE"
@@ -210,18 +210,18 @@ OR
 status = "PENDING"
 ~~~
 
-AND và OR thể hiện hai yêu cầu khác nhau:
+AND and OR express two different requirements:
 
-| Logic | Kết quả phù hợp khi |
+| Logic | Matches When |
 |---|---|
-| AND | Tất cả điều kiện đều đúng |
-| OR | Có ít nhất một điều kiện đúng |
+| AND | All conditions are true |
+| OR | At least one condition is true |
 
-Khi truy vấn có nhiều nhóm điều kiện kết hợp, hãy kiểm tra cách Criteria biểu diễn nhóm và thứ tự đánh giá mà query engine hỗ trợ. Không nên giả định một chuỗi nối AND/OR bất kỳ tự động có đúng ngoặc logic mà nghiệp vụ mong muốn. Với biểu thức phức tạp, hãy chia truy vấn thành các nhóm rõ ràng và kiểm chứng bằng dữ liệu mẫu.
+When a query combines multiple condition groups, check how Criteria represents grouping and the evaluation order supported by the query engine. Do not assume an arbitrary chain of AND/OR calls automatically has the logical grouping your business rule intends. For complex expressions, split the query into clear groups and verify them with sample data.
 
-## 6. Kiểm tra giá trị null
+## 6. Checking for Null Values
 
-Một thuộc tính có thể không có giá trị. Với thuộc tính String `description`, có thể tạo điều kiện kiểm tra null:
+A property may have no value. For the String property `description`, you can create a condition checking for null:
 
 ~~~java
 Query query = new Query(
@@ -229,7 +229,7 @@ Query query = new Query(
 );
 ~~~
 
-Để tìm thuộc tính khác null:
+To find non-null properties:
 
 ~~~java
 Query query = new Query(
@@ -237,17 +237,17 @@ Query query = new Query(
 );
 ~~~
 
-Các ví dụ này kiểm tra giá trị của thuộc tính theo khả năng Criteria và query engine đang sử dụng. Cần phân biệt:
+These examples check the property's value within the capabilities of the Criteria and query engine in use. Distinguish carefully between:
 
-- **Null:** thuộc tính có giá trị null.
-- **Không null:** thuộc tính có một giá trị khác null.
-- **Không tồn tại:** cấu trúc dữ liệu không có thuộc tính hoặc field đó.
+- **Null:** the property has a null value.
+- **Non-null:** the property has a value other than null.
+- **Missing:** the data structure does not contain that property or field.
 
-Với entity Java thông thường, thuộc tính được khai báo trong lớp và có thể mang giá trị null. Khái niệm field không tồn tại thường chỉ có ý nghĩa khi adapter lưu cấu trúc động như Map hoặc document. Không nên mặc định null và missing được xem là cùng một trạng thái ở mọi adapter.
+For standard Java entities, properties are declared on the class and can hold a null value. The concept of a missing field usually only matters when an adapter stores dynamic structures such as a Map or document. Do not assume null and missing are treated as the same state across every adapter.
 
-Nếu ứng dụng cần phân biệt null với missing, hãy kiểm tra toán tử tồn tại và semantics mà adapter hỗ trợ. Với MapKeyValueAdapter lưu object Java, hãy kiểm tra cách mapping xử lý thuộc tính null trước khi dựa vào khác biệt này trong nghiệp vụ.
+If the application needs to distinguish null from missing, check the existence operators and semantics supported by the adapter. With MapKeyValueAdapter storing Java objects, verify how mapping handles null properties before relying on this distinction in business logic.
 
-### Ví dụ tìm sản phẩm chưa có mô tả
+### Example: Finding Products Without a Description
 
 ~~~java
 Query query = new Query(
@@ -258,7 +258,7 @@ List<Product> productsWithoutDescription =
     operations.find(query, Product.class);
 ~~~
 
-Ví dụ tìm sản phẩm đã có mô tả:
+Example finding products that have a description:
 
 ~~~java
 Query query = new Query(
@@ -269,11 +269,11 @@ List<Product> productsWithDescription =
     operations.find(query, Product.class);
 ~~~
 
-Không nên dùng chuỗi rỗng `""` thay cho null nếu nghiệp vụ phân biệt hai trạng thái. Chuỗi rỗng vẫn là một giá trị String; null biểu thị không có giá trị tham chiếu.
+Do not use an empty string `""` in place of null if business logic distinguishes the two states. An empty string is still a String value; null indicates the absence of a referenced value.
 
-## 7. Kết hợp điều kiện so sánh, logic và null
+## 7. Combining Comparison, Logical, and Null Conditions
 
-Giả sử yêu cầu nghiệp vụ là tìm các sản phẩm đang hoạt động, giá ít nhất 100.000 và có mô tả:
+Suppose the business requirement is to find active products priced at least 100,000 that have a description:
 
 ~~~java
 Query query = new Query(
@@ -286,7 +286,7 @@ List<Product> products =
     operations.find(query, Product.class);
 ~~~
 
-Điều kiện có thể đọc như sau:
+The condition can be read as:
 
 ~~~text
 status = "ACTIVE"
@@ -294,7 +294,7 @@ AND price >= 100000
 AND description IS NOT NULL
 ~~~
 
-Một truy vấn khác cần tìm sản phẩm thuộc một trong hai trạng thái:
+Another query needs to find products in one of two statuses:
 
 ~~~java
 Query query = new Query(
@@ -303,7 +303,7 @@ Query query = new Query(
 );
 ~~~
 
-Có thể tiếp tục kết hợp điều kiện nếu API Criteria và adapter hỗ trợ biểu thức mong muốn. Với yêu cầu logic dạng:
+You can keep combining conditions if the Criteria API and adapter support the desired expression. For a logical requirement such as:
 
 ~~~text
 (status = "ACTIVE" OR status = "PENDING")
@@ -311,11 +311,11 @@ AND price >= 100000
 AND description IS NOT NULL
 ~~~
 
-hãy biểu diễn rõ nhóm OR và nhóm AND theo API của phiên bản Spring Data đang dùng. Nếu không chắc về cách nhóm, tách thành truy vấn đơn giản, hoặc viết kiểm thử xác nhận kết quả thay vì dựa vào thứ tự nối chuỗi.
+explicitly express the OR group and AND group according to the API of your Spring Data version. If unsure about grouping, split into simpler queries or write tests to verify the results instead of relying on chaining order.
 
-## 8. Thực thi truy vấn qua KeyValueTemplate
+## 8. Executing Queries via KeyValueTemplate
 
-Một service có thể đóng gói truy vấn để controller hoặc lớp nghiệp vụ không phải tự xây Criteria:
+A service can encapsulate queries so controllers or business layers do not have to build Criteria themselves:
 
 ~~~java
 import java.math.BigDecimal;
@@ -347,52 +347,51 @@ public class ProductSearchService {
 }
 ~~~
 
-Luồng thực thi:
+Execution flow:
 
 ~~~mermaid
 flowchart TD
-    A["Service tạo Criteria"] --> B["Đóng gói thành Query"]
+    A["Service creates Criteria"] --> B["Wrap into Query"]
     B --> C["KeyValueTemplate.find(query, Product.class)"]
-    C --> D["Đọc metadata Product"]
-    D --> E["Xác định keyspace products"]
-    E --> F["Ủy quyền query cho adapter"]
-    F --> G["Trả về danh sách Product phù hợp"]
+    C --> D["Read Product metadata"]
+    D --> E["Resolve keyspace products"]
+    E --> F["Delegate query to adapter"]
+    F --> G["Return matching Product list"]
 ~~~
 
-Template chịu trách nhiệm kết nối query với keyspace và kiểu entity. Adapter chịu trách nhiệm thực hiện điều kiện theo khả năng implementation của nó.
+The template is responsible for connecting the query with the keyspace and entity type. The adapter is responsible for executing the conditions according to its implementation capabilities.
 
-## 9. Kiểu dữ liệu và giới hạn của adapter
+## 9. Data Types and Adapter Limitations
 
-Một truy vấn có thể đúng về cú pháp nhưng không cho kết quả như mong đợi nếu kiểu dữ liệu hoặc semantics không phù hợp.
+A query can be syntactically valid yet fail to return the expected results if the data types or semantics do not match.
 
-**So sánh khác kiểu.** Field price là BigDecimal nhưng Criteria nhận String. Hãy truyền giá trị đúng kiểu.
+**Mismatched type comparison.** The price field is BigDecimal, but Criteria receives a String. Pass a value of the matching type.
 
-**Tên thuộc tính sai.** Criteria dùng tên thuộc tính entity. Kiểm tra field và metadata mapping trước khi chạy query.
+**Wrong property name.** Criteria uses entity property names. Check the field and mapping metadata before running the query.
 
-**Null và missing bị nhầm.** Null là một giá trị; missing có thể là trạng thái riêng ở một số cấu trúc động. Adapter có thể xử lý hai trường hợp khác nhau.
+**Confusing null and missing.** Null is a value; missing can be a separate state in certain dynamic structures. Adapters may handle the two cases differently.
 
-**Giả định mọi adapter hỗ trợ mọi toán tử.** Adapter và query engine có thể hỗ trợ tập toán tử khác nhau. Xác minh các toán tử so sánh, logic và null trên implementation thực tế.
+**Assuming all adapters support all operators.** Adapters and query engines may support different operator sets. Verify comparison, logical, and null operators on the actual implementation.
 
-**Giả định truy vấn luôn dùng index.** Map adapter có thể duyệt các object trong bộ nhớ để đánh giá Criteria. Chi phí phụ thuộc số entity và cách query engine thực thi.
+**Assuming queries always use indexes.** The Map adapter may iterate through objects in memory to evaluate Criteria. Cost depends on the number of entities and how the query engine executes.
 
-**Kết hợp logic không rõ ngoặc.** Khi truy vấn có AND và OR, cần kiểm tra nhóm điều kiện để kết quả không vượt khỏi phạm vi nghiệp vụ.
+**Unclear logical grouping.** When a query mixes AND and OR, verify condition grouping so results do not exceed the intended business scope.
 
-Khi chuyển từ Map adapter sang adapter khác, hãy chạy lại các kiểm thử truy vấn quan trọng. Cùng một Criteria không đảm bảo mọi adapter có cùng semantics cho null, kiểu dữ liệu hoặc toán tử mở rộng.
+When switching from the Map adapter to another adapter, re-run key query tests. Using the same Criteria does not guarantee every adapter has identical semantics for null, data types, or extended operators.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Criteria và Query đảm nhiệm vai trò gì trong Spring Data KeyValue?
-2. Điều kiện `gte(100000)` khác `gt(100000)` như thế nào?
-3. Khi nào nên kết hợp hai điều kiện bằng AND và khi nào dùng OR?
-4. `is(null)` và `isNot(null)` biểu đạt điều gì?
-5. Null khác chuỗi rỗng như thế nào?
-6. Vì sao không nên mặc định null và missing có cùng semantics ở mọi adapter?
-7. Tại sao cần kiểm tra cách nhóm điều kiện khi kết hợp AND và OR?
-8. Vì sao truy vấn trên Map adapter có thể cần duyệt nhiều entity trong bộ nhớ?
+1. What roles do Criteria and Query play in Spring Data KeyValue?
+2. How does `gte(100000)` differ from `gt(100000)`?
+3. When should two conditions be combined with AND versus OR?
+4. What do `is(null)` and `isNot(null)` express?
+5. How does null differ from an empty string?
+6. Why should you not assume null and missing share the same semantics across every adapter?
+7. Why is it important to verify condition grouping when combining AND and OR?
+8. Why might a query on the Map adapter have to scan many entities in memory?
 
-**Gợi ý trả lời:** Criteria mô tả điều kiện, Query đóng gói điều kiện; gte bao gồm giá trị biên còn gt thì không; AND yêu cầu tất cả điều kiện đúng còn OR chỉ cần một điều kiện đúng; is(null) kiểm tra null và isNot(null) kiểm tra khác null; chuỗi rỗng là một giá trị String; missing phụ thuộc cấu trúc lưu trữ và adapter; nhóm logic phải khớp ngoặc nghiệp vụ; Map adapter có thể phải duyệt các object để đánh giá query.
+**Answer hints:** Criteria describes conditions, Query wraps conditions; gte includes the boundary value while gt does not; AND requires all conditions to be true whereas OR requires only one; is(null) checks for null and isNot(null) checks for non-null; an empty string is a String value; missing depends on storage structure and adapter; logical grouping must match business precedence; the Map adapter may have to scan objects to evaluate queries.
 
-## Kết luận
+## Conclusion
 
-Spring Data KeyValue dùng Criteria để mô tả điều kiện và Query để đóng gói truy vấn gửi tới KeyValueTemplate. Có thể kết hợp điều kiện so sánh, AND, OR và kiểm tra null để diễn đạt nhu cầu tìm kiếm trên entity. Hãy dùng đúng tên thuộc tính và kiểu dữ liệu, phân biệt null với missing, xác minh cách nhóm logic và kiểm tra tập toán tử mà adapter hỗ trợ trước khi dựa vào truy vấn trong nghiệp vụ.
-
+Spring Data KeyValue uses Criteria to describe conditions and Query to wrap queries sent to KeyValueTemplate. You can combine comparisons, AND, OR, and null checks to express search requirements on entities. Use exact property names and data types, distinguish null from missing, verify logical grouping, and check the operator set supported by your adapter before relying on a query in production logic.

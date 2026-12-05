@@ -1,91 +1,91 @@
-# Giới hạn số scenario trong một test class
+# Limiting the Number of Scenarios in a Test Class
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **scenario nghiệp vụ**, một lần gọi **Spring Modulith `Scenario` DSL**, một **JUnit test invocation** và một **Spring `ApplicationContext`**. Các đơn vị này không có tỷ lệ 1:1.
-2. Giải thích vì sao một lớp `@ApplicationModuleTest` chứa quá nhiều scenario có thể chậm, khó chẩn đoán, phụ thuộc trạng thái và thiếu tin cậy dù context chỉ bootstrap một lần.
-3. Chọn cách chia lớp theo **hợp đồng nghiệp vụ, fixture, transaction, timeout, bootstrap mode** thay vì một ngưỡng số test method tùy tiện.
-4. Viết Java/JUnit dùng **service thật của module `orders`**, `@MockitoBean` tại public API module ngoài, và `Scenario.stimulate(...).andWaitForEventOfType(...)` để xác minh event.
-5. Biết khi nào cần **`@ParameterizedTest`** cho những biến thể input đơn giản, và khi nào phải giữ scenario bất đồng bộ thành các test riêng.
-6. Cô lập correlation ID, repository state và Mockito stubs giữa các lần chạy; tránh rò state do vòng đời `PER_CLASS` của `@ApplicationModuleTest` trong Spring Modulith 1.4.
-7. Nhận diện chi phí **nhiều lần chờ event timeout**, database cleanup, `@DirtiesContext` và một test method chứa chuỗi dài nhiều hành vi.
-8. Đo **thời gian mỗi test invocation**, context cache misses và số lần chờ/cleanup trước khi điều chỉnh kích thước lớp test.
-9. Giữ architecture quality gate `ApplicationModules.verify()`, các integration test DB/event thật và độ phủ các nhánh quan trọng khi chia lại test class.
+1. Distinguish a **business scenario**, a **Spring Modulith `Scenario` DSL call**, a **JUnit test invocation**, and a **Spring `ApplicationContext`**. These units do not have a 1:1 ratio.
+2. Explain why an `@ApplicationModuleTest` class packed with too many scenarios can become slow, hard to diagnose, stateful, and unreliable even if the context bootstraps only once.
+3. Split test classes by **business contract, fixture, transaction, timeout, and bootstrap mode** rather than an arbitrary test-method count limit.
+4. Write Java/JUnit tests using the **real `orders` module service**, `@MockitoBean` at an external module's public API, and `Scenario.stimulate(...).andWaitForEventOfType(...)` to verify events.
+5. Know when to use **`@ParameterizedTest`** for simple input variants and when to keep asynchronous scenarios as separate tests.
+6. Isolate correlation IDs, repository state, and Mockito stubs across runs; avoid state leaks caused by `@ApplicationModuleTest`'s `PER_CLASS` lifecycle in Spring Modulith 1.4.
+7. Recognize the costs of **multiple event wait timeouts**, database cleanup, `@DirtiesContext`, and a single test method chaining many behaviors.
+8. Measure **per-test invocation duration**, context cache misses, and wait/cleanup counts before resizing test classes.
+9. Preserve the `ApplicationModules.verify()` architectural quality gate, real DB/event integration tests, and key branch coverage when reorganizing test classes.
 
-Bài thuộc chương **Performance tests** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới kiến trúc qua `ApplicationModules`, quy tắc phụ thuộc, `@ApplicationModuleTest`, sự kiện, database và tích hợp, cùng quality gate CI chống hồi quy. Trọng tâm duy nhất ở đây là **giới hạn hợp lý số scenario trong từng test class**. Các chủ đề context caching, container hoặc migration chỉ xuất hiện khi chúng giải thích quyết định **nên gộp hay tách** các scenario.
+This lesson belongs to the **Performance tests** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track: building skills to verify architectural boundaries through `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, events, databases, and integrations, along with regression-preventing CI quality gates. The sole focus here is **sensibly limiting the number of scenarios per test class**. Context caching, containers, or migrations appear only insofar as they explain decisions on whether to **merge or split** scenarios.
 
-> **Môi trường ví dụ:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring Data JPA, H2, JUnit Jupiter 5 và Mockito. Với Boot 4 hoặc Modulith 2.x, kiểm tra lại BOM và API hiện hành. Đây là bài thiết kế test; không có một giới hạn số scenario cố định do Spring Modulith áp đặt.
+> **Example environment:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring Data JPA, H2, JUnit Jupiter 5, and Mockito. For Boot 4 or Modulith 2.x, re-check the current BOM and APIs. This is a test-design lesson; Spring Modulith does not enforce a fixed scenario count limit.
 
-## 1. Một test class nên chứa bao nhiêu scenario?
+## 1. How Many Scenarios Should a Test Class Contain?
 
-Không có quy tắc “`@ApplicationModuleTest` chỉ được chứa tối đa 5, 8 hoặc 10 test methods”. **Giới hạn là một quyết định kỹ thuật của đội**, dựa trên mức cô lập, chi phí, tính đọc được và khả năng chẩn đoán khi một kịch bản thất bại.
+There is no rule stating “an `@ApplicationModuleTest` may hold at most 5, 8, or 10 test methods.” **Limits are a team engineering decision** based on isolation, cost, readability, and diagnosability when a scenario fails.
 
-Hãy phân biệt bốn đơn vị:
+Distinguish four units:
 
-| Thuật ngữ | Ví dụ | Có tương ứng một context mới không? |
+| Term | Example | Does it correspond to a new context? |
 | --- | --- | --- |
-| **Scenario nghiệp vụ** | Đủ hàng, hết hàng, dữ liệu không hợp lệ | Không |
-| **JUnit test invocation** | Một `@Test` hoặc một hàng dữ liệu của `@ParameterizedTest` | Không nhất thiết |
-| **Modulith `Scenario` DSL** | `scenario.stimulate(...).andWaitForEventOfType(...)` | Không; nó điều khiển stimulus và chờ outcome |
-| **Spring `ApplicationContext`** | Context `orders` ở `STANDALONE`, cùng profile/mocks | Có thể được nhiều class cùng reuse |
+| **Business scenario** | In stock, out of stock, invalid input | No |
+| **JUnit test invocation** | One `@Test` or one data row of `@ParameterizedTest` | Not necessarily |
+| **Modulith `Scenario` DSL** | `scenario.stimulate(...).andWaitForEventOfType(...)` | No; it drives a stimulus and awaits an outcome |
+| **Spring `ApplicationContext`** | `orders` context in `STANDALONE`, same profile/mocks | Can be reused across multiple classes |
 
-Một `@ParameterizedTest` với bảy `@CsvSource` rows nhìn như **một method** nhưng chạy **bảy invocations**. Ngược lại, hai lớp JUnit có cùng context configuration thường **có thể dùng chung một cached context** trong cùng JVM. Vì vậy **đếm dòng `@Test` không phản ánh chi phí thật**.
+One `@ParameterizedTest` with seven `@CsvSource` rows looks like **one method** yet executes **seven invocations**. Conversely, two JUnit classes with identical context configurations can usually **share a single cached context** in the same JVM. Thus, **counting `@Test` annotations does not reflect true cost**.
 
-### Một quy ước khởi đầu có thể review
+### A Reviewable Starting Heuristic
 
-Thay vì luật cứng, nhóm có thể bắt đầu bằng những câu hỏi:
+Instead of rigid rules, the team can start with these questions:
 
-- Lớp này có **một hợp đồng nghiệp vụ chính** để mô tả không?
-- Mỗi scenario có **stimulus → outcome → cleanup độc lập** không?
-- Có cần quá nhiều `if`, switch, biến mutable hoặc lệnh reset giữa scenario không?
-- Có kịch bản nào yêu cầu **DB, async timeout hoặc bootstrap mode khác** không?
-- Khi một test đỏ, tên lớp/phương thức có nói ngay **invariant nào bị phá vỡ** không?
+- Does this class describe **one primary business contract**?
+- Does each scenario have **independent stimulus → outcome → cleanup**?
+- Does the class require excessive `if` branches, switches, mutable fields, or resets between scenarios?
+- Does any scenario require a **different DB, async timeout, or bootstrap mode**?
+- When a test turns red, do the class and method names immediately reveal **which invariant broke**?
 
-**Gợi ý mang tính heuristic, không phải giới hạn framework:** một lớp tích hợp event có thể giữ một vài scenario cùng mục tiêu (ví dụ 2–5) nếu chúng độc lập và có chi phí tương đồng. Lớp có 12 scenario đơn giản, deterministic vẫn có thể tốt hơn một lớp ba scenario nhưng mỗi cái chờ timeout dài và sửa shared DB state.
+**Heuristic guidance, not a framework limit:** an event-integration test class can hold a handful of scenarios sharing a goal (e.g., 2–5) if they are independent and similarly priced. A class with 12 simple, deterministic scenarios can still be healthier than one with three scenarios that each await long timeouts and mutate shared DB state.
 
-### Hai cách tổ chức cho cùng ba hợp đồng
+### Two Ways to Organize the Same Three Contracts
 
 ```text
-Khó bảo trì:
+Hard to maintain:
 OrdersEverythingIntegrationTests
-  - đặt hàng thành công
-  - hết hàng
+  - successful order
+  - out of stock
   - validation
-  - lỗi database
-  - listener gửi thông báo
+  - database failure
+  - notification listener
   - retry
-  - bảo mật web
+  - web security
   - ...
 
-Dễ xác định phạm vi:
-OrdersAcceptedScenariosTests     -> event OrderSubmitted + persisted row
-OrdersRejectedScenariosTests     -> event OrderRejected + no persisted row
-OrdersInputValidationTests       -> validation đồng bộ, nhiều biến thể nhỏ
-OrdersDatabaseRollbackTests      -> rollback thật, khi tính năng yêu cầu
-NotificationListenerTests        -> consumer ở module notifications
+Clear scope:
+OrdersAcceptedScenariosTests     -> OrderSubmitted event + persisted row
+OrdersRejectedScenariosTests     -> OrderRejected event + no persisted row
+OrdersInputValidationTests       -> synchronous validation, many small variants
+OrdersDatabaseRollbackTests      -> real rollback, when feature requires it
+NotificationListenerTests        -> consumer in the notifications module
 ```
 
-Các tên trong phần dưới tương ứng với **ba lớp test đầu tiên**; những tên rollback/listener chỉ minh họa **nhóm hợp đồng cần tách** khi ứng dụng có chức năng đó, không phải các file cần tạo thêm trong bài mẫu.
+The names used below correspond to the **first three test classes**; the rollback and listener names merely illustrate **contract groups worth separating** when an application includes those features, not extra files you must create in the sample code.
 
-## 2. Vì sao lớp có quá nhiều scenario vẫn chậm dù cache context tốt?
+## 2. Why Does a Scenario-Heavy Class Stay Slow Even with Good Context Caching?
 
-Một lớp test có nhiều methods dùng cùng `@ApplicationModuleTest` có thể chỉ tạo **một** Spring context. Nhưng context reuse không loại được mọi chi phí **trên mỗi scenario**.
+A test class with many methods under the same `@ApplicationModuleTest` may create **only one** Spring context. However, context reuse cannot eliminate **per-scenario** costs.
 
 ```mermaid
 flowchart TB
-    C["Một cached ApplicationContext orders"] --> T1["Scenario A: transaction + event wait + cleanup"]
+    C["One cached orders ApplicationContext"] --> T1["Scenario A: transaction + event wait + cleanup"]
     C --> T2["Scenario B: transaction + event wait + cleanup"]
     C --> T3["Scenario C: input validation"]
     C --> T4["Scenario D: DB rollback"]
-    T1 --> R["Chi phí test suite"]
+    T1 --> R["Test suite cost"]
     T2 --> R
     T3 --> R
     T4 --> R
 ```
 
-Phân rã thời gian để chẩn đoán:
+Decompose runtime for diagnosis:
 
 \[
 T_{\mathrm{suite}}
@@ -97,31 +97,31 @@ T_{\mathrm{suite}}
   + T_{\mathrm{cleanup}}\right)
 \]
 
-Đây là **mô hình tương đối**, không phải công thức đo chính xác mọi trường hợp. Dù cold context bằng 1, lớp chứa nhiều scenario có wait/DB fixture tốn kém vẫn có thể chiếm phần lớn runtime.
+This is a **relative model**, not an exact formula for every situation. Even with cold contexts equal to 1, a class containing many scenarios with expensive waits or DB fixtures can still dominate runtime.
 
-| Kiểu scenario | Chi phí có thể nổi bật | Nên đặt chung với loại nào? |
+| Scenario type | Prominent potential cost | What should it live alongside? |
 | --- | --- | --- |
-| Validation đồng bộ | Gọi service và assertion rất ngắn | Các biến thể validation có chung fixture |
-| Publish event đồng bộ | Transaction, event collector, state query | Các scenario có cùng event contract |
-| Chờ listener bất đồng bộ | Scheduler/transaction, polling/timeout | Các scenario có cùng timeout và resource lifecycle |
-| Giao dịch DB/rollback | Seed, commit/rollback, cleanup | Các test cùng database semantics |
-| Integration module ngoài | Nhiều bean/containers/clients thật | Nhóm test cùng bootstrap scope |
-| HTTP/security | Filters, MVC mapping, principal/CSRF | Nhóm web tests, không nhét vào lớp JPA-only |
+| Synchronous validation | Very brief service call and assertion | Validation variants sharing a fixture |
+| Synchronous event publication | Transaction, event collector, state query | Scenarios sharing the same event contract |
+| Asynchronous listener wait | Scheduler/transaction, polling/timeout | Scenarios sharing timeout and resource lifecycles |
+| DB transaction/rollback | Seeding, commit/rollback, cleanup | Tests with matching database semantics |
+| External-module integration | Many real beans/containers/clients | Test groups sharing bootstrap scope |
+| HTTP/security | Filters, MVC mappings, principals/CSRF | Web test groups, not stuffed into JPA-only classes |
 
-Nếu năm scenario không nhận được event và mỗi scenario có timeout 5 giây, riêng chờ thất bại **có thể** đóng góp gần \(5 \times 5 = 25\) giây khi chạy tuần tự. Chia class **không tự xóa 25 giây này**; cần sửa event correlation, timeout, hoặc giảm các phép thử trùng hợp đồng.
+If five scenarios fail to receive an event and each has a 5-second timeout, failed waits alone **can** add nearly \(5 \times 5 = 25\) seconds when executed sequentially. Splitting classes **will not magically erase those 25 seconds**; you need to fix event correlation, timeouts, or duplicate contract checks.
 
-### Phân biệt tối ưu hiệu năng với xóa coverage
+### Distinguish Performance Optimization from Deleting Coverage
 
-Giảm 15 scenario xuống hai bằng cách xóa nhánh hết hàng, rollback hoặc retry sẽ làm suite nhanh hơn nhưng **giảm khả năng bắt hồi quy**. Mục tiêu đúng là:
+Trimming 15 scenarios down to two by deleting out-of-stock, rollback, or retry cases makes the suite faster while **eroding regression detection**. The proper goal is:
 
-- Tránh **kịch bản trùng invariant** và những wait không tạo thêm bằng chứng.
-- Tách test có **setup hoặc hợp đồng khác nhau**.
-- Dùng test nhẹ cho input variants, test nặng cho **đường đi thật** cần DB/event.
-- Đảm bảo các nhánh thành công, lỗi nghiệp vụ và transaction vẫn có **ít nhất một bằng chứng rõ ràng**.
+- Eliminate **duplicate-invariant scenarios** and waits that produce no extra evidence.
+- Separate tests with **different setups or contracts**.
+- Use lightweight tests for input variants and heavier tests for **real paths** needing DB/events.
+- Ensure success, business failure, and transaction branches each retain **at least one clear piece of evidence**.
 
-## 3. Ví dụ ứng dụng để giữ scenario có nghĩa và độc lập
+## 3. Sample Application Keeping Scenarios Meaningful and Independent
 
-Demo chỉ gồm **`orders` và `inventory`**. Module `orders` dùng API công khai `inventory.StockAvailability`; khi đặt đơn, service orders thật publish một trong hai event: `OrderSubmitted` hoặc `OrderRejected`.
+The demo consists solely of **`orders` and `inventory`**. The `orders` module uses `inventory.StockAvailability`'s public API; when placing an order, the real `orders` service publishes one of two events: `OrderSubmitted` or `OrderRejected`.
 
 ```text
 src/main/java/com/acme/store/
@@ -146,14 +146,14 @@ src/test/java/com/acme/store/
     └── OrdersInputValidationTests.java
 ```
 
-Trong module test `orders` dùng `STANDALONE`:
+In an `orders` module test using `STANDALONE`:
 
-- `DefaultOrderApplication`, JPA repository/entity là **bean thật**.
-- `StockAvailability` là **Mockito bean ở public API module inventory**, nên không cần bootstrap `DemoStockAvailability`.
-- H2 đóng vai database test, cung cấp transaction manager cho JPA và Modulith `Scenario`.
-- Event nằm ở API của module `orders` để caller/consumer khác có thể nhận theo rule module nếu cần.
+- `DefaultOrderApplication`, JPA repository, and entity are **real beans**.
+- `StockAvailability` is a **Mockito bean at `inventory`'s public API**, so `DemoStockAvailability` does not need to bootstrap.
+- H2 acts as the test database, supplying a transaction manager for JPA and Modulith's `Scenario`.
+- Events belong to `orders`'s API so external callers/consumers can subscribe under module rules if needed.
 
-### 3.1. Spring Boot và dependency
+### 3.1. Spring Boot and Dependencies
 
 ```java
 // src/main/java/com/acme/store/StoreApplication.java
@@ -170,7 +170,7 @@ public class StoreApplication {
 }
 ```
 
-Gradle Groovy DSL — giả định BOM Spring Boot/Spring Modulith tương thích:
+Gradle Groovy DSL — assuming compatible Spring Boot/Spring Modulith BOMs:
 
 ```groovy
 dependencies {
@@ -183,9 +183,9 @@ dependencies {
 }
 ```
 
-Test ví dụ dùng Hibernate sinh schema **chỉ trong profile test**. Không dùng kết quả H2 làm bằng chứng cho migration PostgreSQL ở production; các bài DB integration riêng phải bảo vệ điều đó.
+The sample tests let Hibernate generate the schema **only in the test profile**. Never treat H2 results as proof of production PostgreSQL migrations; dedicated DB integration tests must protect that.
 
-### 3.2. API inventory
+### 3.2. `inventory` API
 
 ```java
 // src/main/java/com/acme/store/inventory/StockAvailability.java
@@ -212,9 +212,9 @@ class DemoStockAvailability implements StockAvailability {
 }
 ```
 
-**Chú ý:** Controller/service của `orders` tuyệt đối không import `DemoStockAvailability` từ `inventory.internal`. Trong module test, chỉ mock **`StockAvailability`**.
+**Note:** Controllers/services in `orders` must never import `DemoStockAvailability` from `inventory.internal`. In module tests, mock only **`StockAvailability`**.
 
-### 3.3. Application API và hai event độc lập
+### 3.3. Application API and Two Independent Events
 
 ```java
 // src/main/java/com/acme/store/orders/OrderApplication.java
@@ -243,9 +243,9 @@ public record OrderRejected(
 }
 ```
 
-`correlationId` là khóa cho **một stimulus và outcome của chính nó**. Nhờ đó, khi event collector hoặc listener xử lý nhiều event trong cùng context, test không chấp nhận nhầm một event cũ có cùng type nhưng thuộc request khác.
+`correlationId` keys **one stimulus and its own outcome**. Thus, when the event collector or listeners process multiple events in the same context, a test will not mistakenly match an earlier event of the same type from another request.
 
-### 3.4. JPA entity và repository thật của orders
+### 3.4. Real JPA Entity and Repository in `orders`
 
 ```java
 // src/main/java/com/acme/store/orders/internal/PurchaseOrder.java
@@ -300,7 +300,7 @@ interface PurchaseOrderRepository
 }
 ```
 
-### 3.5. Service thật: validate, chọn nhánh, persist và phát event
+### 3.5. Real Service: Validate, Branch, Persist, and Publish Event
 
 ```java
 // src/main/java/com/acme/store/orders/internal/
@@ -359,13 +359,13 @@ class DefaultOrderApplication implements OrderApplication {
 }
 ```
 
-**Đọc đúng ngữ nghĩa:** Đây là demo hẹp về cách tổ chức scenario. `OrderRejected` là event nghiệp vụ được publish trong một transaction **kết thúc bình thường**; không có rollback trong nhánh hết hàng vì method trả về `void`. Nếu ứng dụng thật chọn throw exception/rollback thì phải thiết kế lại invariant/event policy tương ứng.
+**Read the semantics carefully:** This is a focused demo on structuring scenarios. `OrderRejected` is a business event published inside a transaction that **completes normally**; there is no rollback on the out-of-stock branch because the method returns `void`. If a real application throws an exception and rolls back instead, design the invariant and event policy accordingly.
 
-Không có `@ApplicationModuleListener` bất đồng bộ trong demo. `Scenario` sẽ quan sát **event được publish** bởi service; bài kiểm tra một consumer async khác module cần có **test riêng cho module đó**, không suy ra listener đã xử lý chỉ từ việc event xuất hiện.
+There is no asynchronous `@ApplicationModuleListener` in the demo. `Scenario` observes **the event published** by the service; testing an async consumer in another module requires **a dedicated test for that module**, rather than inferring listener execution merely from event publication.
 
-## 4. Một scenario thành công: kiểm chứng event và row cùng correlation ID
+## 4. A Successful Scenario: Verifying Both Event and Row via Correlation ID
 
-Với lớp `OrdersAcceptedScenariosTests`, mọi method phải kiểm tra **cùng hợp đồng**: tồn kho đủ thì service thật lưu một đơn và publish `OrderSubmitted` có payload đúng.
+In `OrdersAcceptedScenariosTests`, every method verifies **the same contract**: when stock is sufficient, the real service saves an order and publishes `OrderSubmitted` with the matching payload.
 
 ```java
 // src/test/java/com/acme/store/orders/
@@ -404,7 +404,7 @@ class OrdersAcceptedScenariosTests {
     @Autowired
     JdbcTemplate jdbc;
 
-    // Cổng công khai của inventory: KHÔNG mock orders.
+    // Public port of inventory: DO NOT mock orders.
     @MockitoBean
     StockAvailability stock;
 
@@ -451,25 +451,25 @@ class OrdersAcceptedScenariosTests {
 }
 ```
 
-Test này có **một stimulus**, **một kỳ vọng event có correlation ID**, **một kiểm tra trạng thái DB** và cleanup đúng row. Nó không phụ thuộc lớp test nào chạy trước/sau.
+This test has **one stimulus**, **one event expectation keyed by correlation ID**, **one DB state check**, and targeted row cleanup. It does not depend on which test class runs before or after it.
 
-**Vì sao `Scenario.stimulate(...)` thay vì tự gọi service rồi `Thread.sleep`?** Spring Modulith `Scenario` chạy stimulus trong một transaction được nó quản lý để hỗ trợ transactional event listeners, đồng thời cho phép chờ outcome có điều kiện. `Thread.sleep` đoán thời gian chờ và tạo test dễ flaky; `Scenario`/polling theo predicate cho biết chính xác trạng thái cần đợi.
+**Why `Scenario.stimulate(...)` instead of calling the service and `Thread.sleep`?** Spring Modulith's `Scenario` runs the stimulus inside a transaction it manages to support transactional event listeners while letting you wait conditionally on outcomes. `Thread.sleep` guesses wait durations and breeds flaky tests; `Scenario` predicate polling checks the exact state awaited.
 
-### Một chi tiết transaction không được bỏ qua
+### A Transaction Detail You Must Not Miss
 
-Theo tài liệu Spring Modulith 1.4, `Scenario` thực hiện stimulus trong **transaction mới**, dù test đang nằm trong transaction khác. Ghi dữ liệu của stimulus **không tự rollback theo test-managed transaction**. Vì vậy:
+Per Spring Modulith 1.4 documentation, `Scenario` executes its stimulus in a **new transaction**, even when the test itself runs inside another transaction. Writes performed by the stimulus **do not automatically roll back with a test-managed transaction**. Therefore:
 
-- Không giả định gắn `@Transactional` lên lớp test sẽ dọn row do `Scenario` tạo.
-- `@AfterEach` cleanup theo `correlationId` là **một phần bắt buộc** của ví dụ này.
-- Nếu use case ghi nhiều bảng/outbox hoặc listener async ghi tiếp, cần cleanup toàn bộ side effects sau khi **đã đợi outcome cuối cùng**.
+- Do not assume putting `@Transactional` on the test class cleans up rows written by `Scenario`.
+- `@AfterEach` cleanup keyed by `correlationId` is a **mandatory part** of this example.
+- If a use case writes to multiple tables/outboxes or async listeners persist additional state, clean up all side effects after **awaiting the final outcome**.
 
-`Scenario` được dùng để kiểm tra hành vi event; nó **không thay thế** xác minh transaction boundary hoặc database cleanup.
+`Scenario` verifies event-driven behavior; it **does not replace** transaction-boundary verification or database cleanup.
 
-## 5. Tách scenario từ chối và gom biến thể validation đúng cách
+## 5. Splitting Rejection Scenarios and Grouping Validation Variants Properly
 
-Scenario hết hàng có **invariant khác**: publish `OrderRejected`, **không tạo row**. Nó được tách lớp để tên failure nói rõ nhánh đang bị hỏng, dù hai lớp vẫn có thể chia sẻ Spring context.
+The out-of-stock scenario has a **different invariant**: publish `OrderRejected` and **create no row**. It lives in its own class so failure names immediately identify the broken branch, even while both classes can share a Spring context.
 
-### 5.1. Lớp test `OrderRejected` độc lập
+### 5.1. Standalone `OrderRejected` Test Class
 
 ```java
 // src/test/java/com/acme/store/orders/
@@ -555,13 +555,13 @@ class OrdersRejectedScenariosTests {
 }
 ```
 
-Giữ `@MockitoBean StockAvailability stock` **cùng tên field** ở hai lớp. Spring Framework 6.2 có thể dùng tên field làm fallback qualifier cho bean override; đổi `stock` thành `inventory` vô cớ có thể làm khác `contextCustomizers` và giảm cơ hội cache reuse.
+Keep `@MockitoBean StockAvailability stock` with **the same field name** across both classes. Spring Framework 6.2 can use the field name as a fallback qualifier for bean overrides; arbitrarily renaming `stock` to `inventory` can alter `contextCustomizers` and hurt cache reuse.
 
-**Đừng hiểu việc tách hai lớp làm hai context bắt buộc.** Hai lớp cùng module, `STANDALONE`, `webEnvironment = NONE`, `@TestPropertySource` và bean override tương đương **có thể chia sẻ cùng cached `ApplicationContext` trong một JVM**.
+**Do not assume splitting into two classes forces two contexts.** Two classes sharing the same module, `STANDALONE` mode, `webEnvironment = NONE`, `@TestPropertySource`, and equivalent bean overrides **can share the same cached `ApplicationContext` within one JVM**.
 
-### 5.2. Validation đồng bộ: `@ParameterizedTest` cho biến thể cùng invariant
+### 5.2. Synchronous Validation: `@ParameterizedTest` for Variants of One Invariant
 
-Những input `sku` rỗng hoặc `quantity` không dương đều thuộc một hợp đồng: **từ chối trước khi gọi inventory**, không ghi DB và không phát event thành công.
+Blank `sku` or non-positive `quantity` inputs share a single contract: **reject before calling `inventory`**, write nothing to the DB, and publish no success event.
 
 ```java
 // src/test/java/com/acme/store/orders/
@@ -628,25 +628,25 @@ class OrdersInputValidationTests {
 }
 ```
 
-Ba dòng `@CsvSource` vẫn tạo **ba JUnit invocations**. Tham số hóa giảm code lặp và làm rõ dữ liệu thay đổi, **không biến ba lượt chạy thành một lượt**. Vì validation không cần chờ event, không dùng `Scenario` DSL cho phần này: việc thêm event wait không tạo thêm bằng chứng.
+Three `@CsvSource` rows still produce **three JUnit invocations**. Parameterization eliminates boilerplate and clarifies varying inputs; **it does not turn three executions into one**. Because validation does not wait on events, omit the `Scenario` DSL here: adding an event wait yields no extra evidence.
 
-**Không gộp** validation cùng một method kích hoạt ba lần `Scenario.stimulate(...)` rồi đếm tổng số outcomes. Khi fail giữa chừng, rất khó chỉ ra input nào gây lỗi và state nào đã được commit.
+**Do not collapse** validation into a single method calling `Scenario.stimulate(...)` three times and counting aggregate outcomes. When a mid-test failure happens, pinpointing which input failed and which state already committed becomes unnecessarily hard.
 
-## 6. Cẩn trọng với trạng thái khi lớp test có nhiều scenario
+## 6. Watch Out for State When a Test Class Has Multiple Scenarios
 
-Một lỗi khó thấy trong Spring Modulith 1.4: `@ApplicationModuleTest` được meta-annotate với **JUnit `@TestInstance(PER_CLASS)`**. Điều này giúp JUnit dùng cùng một test instance cho những method trong một lớp, trái với kỳ vọng mặc định `PER_METHOD` mà nhiều người quen thuộc.
+A subtle pitfall in Spring Modulith 1.4: `@ApplicationModuleTest` is meta-annotated with **JUnit `@TestInstance(PER_CLASS)`**. This tells JUnit to reuse a single test class instance across its methods, unlike the default `PER_METHOD` lifecycle many developers expect.
 
-**Hậu quả:** field instance mutable có thể sống xuyên nhiều method:
+**Consequence:** mutable instance fields can persist across methods:
 
 ```java
-// ANTI-PATTERN: chỉ sinh một ID cho mọi test invocation.
+// ANTI-PATTERN: generates only one ID for every test invocation.
 private final String correlationId =
         UUID.randomUUID().toString();
 ```
 
-Nếu lớp có 10 scenario cùng insert một `correlationId` và database có unique constraint, test thứ hai có thể fail do row cũ; với event-based test, một event cũ có thể bị matcher quá rộng bắt nhầm. Lỗi còn phụ thuộc **thứ tự chạy** và cleanup.
+If a class has 10 scenarios inserting the same `correlationId` into a table with a unique constraint, the second test fails due to the leftover row; in event-based tests, an overly broad matcher can accidentally pick up an earlier event. Failures then depend on **execution order** and cleanup.
 
-### Quy tắc dùng state an toàn
+### Safe State-Handling Pattern
 
 ```java
 private String correlationId;
@@ -664,49 +664,49 @@ void cleanFixture() {
 }
 ```
 
-Đây chính là mẫu trong hai lớp scenario ở mục 4–5. Nhờ vậy ID mới được tạo **trước từng invocation**, kể cả khi class instance được giữ lại.
+This is the exact pattern used in sections 4–5. A fresh ID is allocated **before every invocation**, even while the class instance is reused.
 
-Các lưu ý thêm:
+Additional notes:
 
-- Mockito bean override thường được Spring reset giữa các test methods theo chính sách mặc định. Tuy vậy, **custom singleton state, static map, DB row, file hoặc message backlog không tự reset** cùng mock.
-- Không lưu `Scenario`, `PublishedEvents` hay event matching result vào field rồi dùng lại cho method sau. Truyền `Scenario` qua **tham số method** của `@ApplicationModuleTest`.
-- Không dùng `@TestMethodOrder` để hợp thức hóa sự phụ thuộc dữ liệu A → B. Một integration flow nhiều bước có thể có test chuyên biệt, nhưng nếu mỗi bước là hợp đồng riêng thì chuẩn bị fixture độc lập.
-- Nếu test chạy song song trong cùng `PER_CLASS` instance, field mutable `correlationId` có thể bị ghi đè. **Mẫu này giả định execution tuần tự**; nếu bật concurrent test methods, chuyển ID thành biến cục bộ và quản lý cleanup theo invocation bằng cơ chế thread-safe.
-- Đừng dùng `@DirtiesContext` sau từng method như cách sửa một biến field sai. Nó khởi tạo lại context tốn kém và không sửa tận gốc thiết kế fixture.
+- Mockito bean overrides are normally reset by Spring between test methods under default policy. However, **custom singleton state, static maps, DB rows, files, or message backlogs do not reset automatically** alongside mocks.
+- Do not store `Scenario`, `PublishedEvents`, or event matching results in fields for reuse in another method. Pass `Scenario` as a **method parameter** in `@ApplicationModuleTest`.
+- Do not use `@TestMethodOrder` to legitimize data dependencies A → B. A multi-step integration flow may have a dedicated test, but whenever each step is its own contract, prepare independent fixtures.
+- If tests execute in parallel on the same `PER_CLASS` instance, a mutable `correlationId` field can be overwritten. **This pattern assumes sequential execution**; if concurrent test methods are enabled, make the ID a local variable and manage per-invocation cleanup in a thread-safe way.
+- Never slap `@DirtiesContext` after every method as a workaround for a buggy field variable. That triggers expensive context rebuilds without fixing fixture design.
 
-**Phân biệt hai vòng đời:** JUnit `PER_CLASS` quyết định **test object** tồn tại bao lâu; Spring TestContext cache quyết định **`ApplicationContext`** được chia sẻ bao lâu. Chúng là hai cơ chế riêng biệt.
+**Keep two lifecycles distinct:** JUnit `PER_CLASS` governs how long **the test object** lives; the Spring TestContext cache governs how long **the `ApplicationContext`** is shared. They are two separate mechanisms.
 
-## 7. Khi nào phải tách một lớp scenario lớn?
+## 7. When Should You Split a Large Scenario Class?
 
-Hãy tách theo **ranh giới bằng chứng** và **chi phí setup**, không tách cơ học theo mỗi năm test methods.
+Split along **evidence boundaries** and **setup cost**, not mechanically every five test methods.
 
-### 7.1. Những dấu hiệu nên tách
+### 7.1. Signals That Warrant Splitting
 
-| Tín hiệu | Vì sao là vấn đề | Cách tách phù hợp |
+| Signal | Why it is a problem | Appropriate split |
 | --- | --- | --- |
-| Một method chạy ba stimulus và ba event wait liên tiếp | Failure giữa chừng khó chẩn đoán, state dở dang | Một stimulus/outcome chính mỗi method |
-| Một lớp vừa test validation, vừa chờ async delivery | Timeout và chi phí khác nhau | Validation parameterized riêng, async scenario riêng |
-| Các methods cần `STANDALONE` và `DIRECT_DEPENDENCIES` khác nhau | Bootstrap contract khác, dễ import/mock sai | Hai lớp/configuration rõ mục tiêu |
-| Một nhóm cần JPA/Testcontainers thật, nhóm khác không | Infrastructure đắt cho cả lớp | Nhóm DB integration riêng |
-| Methods phải thay `@ActiveProfiles`/test properties qua test | Context không thể cấu hình an toàn theo từng method | Tách lớp theo profile/property |
-| Quá nhiều `@BeforeEach` với `if (testName...)` | Setup bí mật, phụ thuộc tên test | Fixture builder hoặc lớp khác |
-| `@DirtiesContext` chỉ dùng cho một kịch bản | Context của các test khác bị invalidate | Tách destructive scenario, dùng state cleanup nếu được |
-| Nhiều event matcher không có correlation key | Có thể nhận event từ scenario khác | ID riêng, predicate rõ ràng, tách consumer test |
-| Độ biến thiên runtime cao vì external service | Test ổn định bị kéo theo timeout bên ngoài | Tách slow integration nhóm có resource policy riêng |
+| One method runs three sequential stimuli and three event waits | Mid-test failures are hard to diagnose; partial state left behind | One primary stimulus/outcome per method |
+| One class mixes input validation and async delivery waits | Different timeouts and costs | Parameterized validation class + separate async scenario class |
+| Methods need different `STANDALONE` vs `DIRECT_DEPENDENCIES` | Differing bootstrap contracts; easy to misconfigure imports/mocks | Two classes with explicit configurations |
+| One subset needs real JPA/Testcontainers while another does not | Expensive infrastructure imposed on the whole class | Separate DB integration group |
+| Methods must vary `@ActiveProfiles` or test properties across tests | Context cannot be safely reconfigured per method | Split classes by profile/property |
+| Bloated `@BeforeEach` branching on `if (testName...)` | Hidden setup coupled to test names | Fixture builders or separate classes |
+| `@DirtiesContext` needed for only one scenario | Invalidates context for unrelated tests | Isolate destructive scenario; prefer state cleanup when safe |
+| Multiple event matchers lacking correlation keys | Risk of matching events from other scenarios | Unique IDs, explicit predicates, separate consumer tests |
+| High runtime variance due to an external service | Stable tests get dragged down by external timeouts | Separate slow integration group with its own resource policy |
 
-### 7.2. Những dấu hiệu **không** đủ để tách
+### 7.2. Signals That Are **Not** Enough to Split
 
-- Lớp có sáu phương thức thay vì năm.
-- Lớp có hai scenario cùng fixture/transaction và cả hai chạy nhanh, độc lập.
-- Nhóm muốn giảm số dòng code nhưng thực tế chỉ đổi tên class, không thay setup.
-- Muốn làm test suite “nhanh hơn” mà không đo context misses, wait time hoặc per-test fixture.
+- The class has six methods instead of five.
+- Two scenarios share the same fixture/transaction and both run fast and independently.
+- The team wants shorter files, yet ends up renaming classes without changing setups.
+- Someone wants a “faster” test suite without measuring context misses, wait times, or per-test fixtures.
 
-**Tách class không đồng nghĩa giảm số scenario hay thời gian test.** Nhiều class với context khác nhau còn có thể khiến startup chậm hơn. Trước khi tách, luôn so **các yếu tố cấu hình thật sự khác nhau**.
+**Splitting classes does not automatically reduce scenarios or suite duration.** More classes with divergent contexts can even slow startup down. Before splitting, always compare **genuinely distinct configuration factors**.
 
-### 7.3. Anti-pattern: một method chạy chuỗi dài
+### 7.3. Anti-Pattern: One Method Chaining a Long Sequence
 
 ```java
-// PSEUDOCODE — không phải API gọi hoàn chỉnh.
+// PSEUDOCODE — not a complete compilable API call.
 @Test
 void everyOrderFlowInOneTest() {
     // Publish OrderSubmitted; wait; commit.
@@ -717,28 +717,28 @@ void everyOrderFlowInOneTest() {
 }
 ```
 
-Khi `PaymentAuthorized` không tới, test duy nhất sẽ fail và có thể **không thực hiện assertion/cleanup riêng** cho những flow trước. Một test khổng lồ **không tốt hơn** ba test độc lập chỉ vì nó khai báo một `@Test`.
+When `PaymentAuthorized` never arrives, that single test fails and may **skip assertions and isolated cleanup** for earlier flows. One giant test **is not better** than three independent tests just because it has a single `@Test` annotation.
 
-Kết cấu tốt cho mỗi scenario:
+Good structure for each scenario:
 
 ```text
-Given: fixture riêng, input/correlation ID mới
-When:  một stimulus có ý nghĩa nghiệp vụ
-Then:  một outcome chính + assertions liên quan
-After: cleanup đúng scope, không phụ thuộc lớp khác
+Given: isolated fixture, fresh input/correlation ID
+When:  one meaningful business stimulus
+Then:  one primary outcome + related assertions
+After: properly scoped cleanup, independent of other classes
 ```
 
-## 8. Tách lớp nhưng giữ context cache và module rule đúng
+## 8. Splitting Classes While Keeping Context Caching and Module Rules Intact
 
-Spring TestContext dùng **khóa cấu hình** để quyết định cache reuse. Nếu hai lớp cùng:
+Spring TestContext uses a **configuration key** to decide cache reuse. If two classes share:
 
 - Module `orders`, `mode = STANDALONE`.
 - `webEnvironment = NONE`.
-- `@TestPropertySource` có **cùng** tập property.
-- `@MockitoBean StockAvailability stock` cùng kiểu, fallback qualifier và reset policy.
-- Boot configuration, active profiles, imports và context customizers tương đương.
+- `@TestPropertySource` with the **exact same** property set.
+- `@MockitoBean StockAvailability stock` with identical type, fallback qualifier, and reset policy.
+- Equivalent Boot configuration, active profiles, imports, and context customizers.
 
-... thì chúng **có thể tái sử dụng** một `ApplicationContext` trong cùng JVM. Bởi vậy chia `OrdersAcceptedScenariosTests`, `OrdersRejectedScenariosTests` và `OrdersInputValidationTests` không tự tạo ba cold boot.
+...then they **can reuse** a single `ApplicationContext` within the same JVM. Splitting into `OrdersAcceptedScenariosTests`, `OrdersRejectedScenariosTests`, and `OrdersInputValidationTests` does not automatically cause three cold boots.
 
 ```mermaid
 flowchart LR
@@ -750,34 +750,34 @@ flowchart LR
     C --> M["Mock public inventory.StockAvailability"]
 ```
 
-### Những cách tách **sai** gây tốn hơn
+### **Wrong** Ways to Split That Cost More
 
 ```java
-// Lớp A:
+// Class A:
 @MockitoBean
 StockAvailability stock;
 
-// Lớp B:
+// Class B:
 @MockitoBean
 StockAvailability inventory;
 ```
 
-Tuy cùng type nhưng **fallback qualifier theo tên field** có thể làm bean override configuration khác nhau ở Spring Framework 6.2.
+Despite identical types, **field-name fallback qualifiers** can alter bean override configurations in Spring Framework 6.2.
 
 ```java
-// Lớp A:
+// Class A:
 @ApplicationModuleTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 
-// Lớp B:
-@ApplicationModuleTest // mặc định WebEnvironment.MOCK
+// Class B:
+@ApplicationModuleTest // defaults to WebEnvironment.MOCK
 ```
 
-Hai lớp này có mục tiêu bootstrap khác, nên không nên kỳ vọng chung context. Tương tự, thêm một `@TestPropertySource`, `@ActiveProfiles`, `@Import` hoặc `@DirtiesContext` riêng có thể làm cache miss/invalidation.
+These two classes have different bootstrap goals, so do not expect a shared context. Likewise, adding an extra `@TestPropertySource`, `@ActiveProfiles`, `@Import`, or `@DirtiesContext` triggers cache misses or invalidations.
 
-**Không ép chia sẻ nếu hợp đồng thực sự khác.** Một lớp cần Testcontainers thật và một lớp cần mock inventory là **hai nhóm test chính đáng**, dù tạo hai context. Nếu chỉ khác tên field mock hoặc property dư thừa, hãy chuẩn hóa.
+**Do not force sharing when contracts truly differ.** One class requiring real Testcontainers and another mocking `inventory` are **two legitimate test groups**, even though they create two contexts. When only a mock field name or redundant property differs, standardize it.
 
-### Vẫn cần kiến trúc tĩnh độc lập
+### Static Architecture Checks Remain Essential
 
 ```java
 // src/test/java/com/acme/store/ModuleArchitectureTests.java
@@ -795,36 +795,36 @@ class ModuleArchitectureTests {
 }
 ```
 
-`@ApplicationModuleTest` ở Spring Modulith 1.4 có `verifyAutomatically = true` mặc định. Vẫn nên giữ JUnit `verify()` riêng trong CI để kiểm chứng cấu trúc khi test selection chỉ chạy validation/web slice mà bỏ qua module integration class.
+`@ApplicationModuleTest` in Spring Modulith 1.4 sets `verifyAutomatically = true` by default. Still keep a standalone `verify()` JUnit test in CI so structure is checked even when test selection runs only validation or web slices and skips module integration classes.
 
-Đừng dùng việc tách các test theo scenario như một cơ hội **mock `OrderApplication` thật hoặc tắt module verification**. Thay đổi cấu trúc test chỉ hợp lệ khi bằng chứng kiến trúc và nghiệp vụ không bị suy giảm.
+Never use scenario-based splitting as an excuse to **mock the real `OrderApplication` or disable module verification**. Test restructuring is only valid when architectural and business evidence remain undiminished.
 
-## 9. Đo hiệu quả giới hạn scenario bằng số liệu phù hợp
+## 9. Measuring the Effect of Scenario Limits with the Right Metrics
 
-### 9.1. Đặt baseline theo nhóm test, không theo số phương thức
+### 9.1. Baseline by Test Group, Not Method Count
 
-Theo dõi ít nhất:
+Track at minimum:
 
-| Metric | Câu hỏi nó trả lời | Không được suy ra |
+| Metric | Question it answers | What you must not infer |
 | --- | --- | --- |
-| JUnit invocations | Bao nhiêu scenario/test rows thực thi? | Không tự chỉ ra số context |
-| Per-test duration | Kịch bản nào chiếm runtime? | Không phải cold startup của context |
-| Event wait / timeout count | Có bao nhiêu outcome phải chờ? | Không tự chứng minh listener đúng |
-| DB inserts/cleanup | Fixture nặng đến đâu? | Không chứng minh transaction commit |
-| Context cache `hitCount`/`missCount` | Có reuse hay bootstrap thêm context? | Một hit không tương ứng đúng một JUnit class |
-| Container/database startup | Hạ tầng chạy bao nhiêu lần? | Không suy từ số test methods |
-| Failures/flakiness | Scenario nào dễ fail khi chạy chung/đổi thứ tự? | Không được xóa scenario để làm “xanh” |
+| JUnit invocations | How many scenarios/test rows ran? | Does not tell you context count |
+| Per-test duration | Which scenarios dominate runtime? | Not the cold context startup |
+| Event wait / timeout count | How many outcomes were awaited? | Does not prove listener correctness alone |
+| DB inserts/cleanup | How heavy are the fixtures? | Does not prove transaction commit |
+| Context cache `hitCount`/`missCount` | Was a context reused or bootstrapped? | One hit does not equal one JUnit class |
+| Container/database startups | How often did infrastructure boot? | Cannot be inferred from test method count |
+| Failures/flakiness | Which scenarios fail when run together or reordered? | Never delete scenarios just to turn green |
 
-### 9.2. Chạy theo nhóm trong cùng JVM
+### 9.2. Run the Group in the Same JVM
 
-Bật logging test:
+Enable test logging:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Gradle minh họa:
+Illustrative Gradle command:
 
 ```bash
 ./gradlew test \
@@ -834,93 +834,93 @@ Gradle minh họa:
   --rerun-tasks --no-build-cache
 ```
 
-Đọc JUnit/Gradle test report để xem **tổng số invocations và thời gian từng method**, rồi dùng cache log để xác định chúng có dùng lại Spring context không. `--rerun-tasks` tránh task được bỏ qua vì up-to-date; `--no-build-cache` tránh khôi phục Gradle outputs, **không tắt** Spring TestContext cache trong test JVM.
+Inspect JUnit/Gradle test reports for **total invocations and per-method durations**, then examine cache logs to verify whether they reused the Spring context. `--rerun-tasks` prevents skipping up-to-date tasks; `--no-build-cache` prevents restoring Gradle outputs without **disabling** the Spring TestContext cache inside the test JVM.
 
-### 9.3. Thí nghiệm có đối chứng
+### 9.3. Controlled Experiments
 
-| Lượt | Thay đổi | Điều kiện cần giữ | Kết quả cần ghi |
+| Run | Change | Condition to hold constant | Results to record |
 | --- | --- | --- | --- |
-| A | Một lớp khổng lồ với cùng test invocations | Logic và assertions tương đương | Per-method duration, cache misses, tổng suite time |
-| B | Chia theo accepted/rejected/validation như bài | **Không xóa** scenario/coverage | So số context, tổng thời gian và độ rõ failure |
-| C | Đổi field mock ở một lớp | Hành vi test tương đương | Có tạo thêm context không? |
-| D | Gom input variants bằng `@CsvSource` | Cùng tập input cases | Invocations vẫn tương ứng số rows |
-| E | Bỏ `@DirtiesContext` không cần thiết | Fixture được cleanup đúng | Cold boots và tính cô lập |
-| F | Tách riêng async consumer tests | Giữ subscriber/event coverage | Timeout/flakiness của nhóm async |
+| A | One giant class with the same test invocations | Equivalent logic and assertions | Per-method durations, cache misses, total suite time |
+| B | Split into accepted/rejected/validation as in lesson | **Do not drop** scenarios or coverage | Context count, total time, failure clarity |
+| C | Rename mock field in one class | Equivalent test behavior | Did an extra context get created? |
+| D | Group input variants using `@CsvSource` | Same input case set | Invocations still equal row count |
+| E | Remove unnecessary `@DirtiesContext` | Proper fixture cleanup | Cold boots and isolation |
+| F | Separate async consumer tests | Keep subscriber/event coverage | Timeout/flakiness of async group |
 
-**Không bịa baseline** như “mỗi lớp tối đa 3 giây” hoặc `assertThat(elapsedMs).isLessThan(500)` trong JUnit. CI runner có CPU, I/O, JIT, Docker và scheduling thay đổi. Dùng nhiều lượt đo trong môi trường gần tương đương, báo cáo phương sai/percentiles và phân tích nguyên nhân hồi quy.
+**Never invent arbitrary baselines** such as “max 3 seconds per class” or `assertThat(elapsedMs).isLessThan(500)` in JUnit. CI runners vary in CPU, I/O, JIT, Docker, and scheduling. Take multiple measurements in comparable environments, report variance/percentiles, and investigate regression root causes.
 
-Một lớp có ít scenario **không phải bằng chứng performance đã tốt** nếu nó buộc phải tạo database/container mới mỗi lần. Ngược lại, lớp có nhiều validation rows đơn giản có thể được giữ nguyên khi mọi lượt chạy vẫn nhanh và dễ đọc.
+A class with few scenarios **is not proof of good performance** if it forces a fresh database/container each time. Conversely, a class with many straightforward validation rows can stay together as long as runs remain fast and readable.
 
-## 10. Checklist, bài thực hành và tiêu chí nghiệm thu
+## 10. Checklist, Hands-On Exercise, and Acceptance Criteria
 
-### Checklist trước khi gộp hoặc tách scenario
+### Checklist Before Merging or Splitting Scenarios
 
-- [ ] Mỗi scenario kiểm chứng **một invariant chính** hay đang gom nhiều workflow độc lập vào một `@Test`?
-- [ ] Tên test báo rõ **stimulus và outcome**, không chỉ `testHappyPath`/`testAll`?
-- [ ] Các scenario trong lớp dùng **cùng bootstrap mode, profile, mock boundary, database/event policy**?
-- [ ] Biến thể dữ liệu đồng bộ có thể dùng `@ParameterizedTest` mà vẫn giữ số invocations rõ ràng?
-- [ ] `Scenario` DSL chỉ dùng khi cần **transactional stimulus và outcome event/state**, không thêm wait vô ích?
-- [ ] Mọi event wait dùng predicate/correlation ID để không nhận nhầm event của scenario khác?
-- [ ] `@BeforeEach` tạo state mới và cleanup sau mỗi invocation, đặc biệt vì `@ApplicationModuleTest` 1.4 dùng `PER_CLASS`?
-- [ ] Không có field mutable/shared singleton khiến test phụ thuộc thứ tự hoặc race khi parallel execution?
-- [ ] Không dùng `@DirtiesContext` chỉ để che fixture rò dữ liệu?
-- [ ] Việc tách lớp không làm khác `@MockitoBean` field/qualifier, properties/imports ngoài chủ đích?
-- [ ] Các lỗi DB/rollback, async listener/retry, HTTP/security còn được kiểm chứng ở nhóm test phù hợp?
-- [ ] Architecture gate `ApplicationModules.verify()` và các module integration tests vẫn thuộc CI required checks?
-- [ ] Có per-test durations, cache hit/miss và thống kê timeout để chứng minh lợi ích thay đổi?
+- [ ] Does each scenario verify **one primary invariant**, rather than bundling unrelated workflows into one `@Test`?
+- [ ] Do test names clearly state **stimulus and outcome**, not generic names like `testHappyPath`/`testAll`?
+- [ ] Do scenarios within a class share **the same bootstrap mode, profile, mock boundary, and DB/event policy**?
+- [ ] Are synchronous input variants grouped cleanly with `@ParameterizedTest` while keeping invocation counts explicit?
+- [ ] Is the `Scenario` DSL used only when **transactional stimuli and outcome events/state** are needed, without pointless waits?
+- [ ] Do all event waits filter by predicate/correlation ID to avoid matching events from other scenarios?
+- [ ] Does `@BeforeEach` allocate fresh state and `@AfterEach` clean up after every invocation, especially since `@ApplicationModuleTest` 1.4 uses `PER_CLASS`?
+- [ ] Are there no mutable fields or shared singletons causing order-dependent behavior or parallel race conditions?
+- [ ] Is `@DirtiesContext` avoided when merely masking leaky fixtures?
+- [ ] Did class splits avoid inadvertently changing `@MockitoBean` field names/qualifiers, properties, or imports?
+- [ ] Are DB/rollback failures, async listeners/retries, and HTTP/security still verified in appropriate test groups?
+- [ ] Are the `ApplicationModules.verify()` architecture gate and module integration tests still enforced as required CI checks?
+- [ ] Do you have per-test durations, cache hit/miss counts, and timeout stats demonstrating the benefit?
 
-### Bài thực hành có kiểm chứng
+### Verified Hands-On Exercise
 
-1. Tạo project mẫu `orders`/`inventory` ở mục 3, dùng H2 test-only; đảm bảo `OrderApplication` và JPA repository của `orders` là **bean thật**.
-2. Tạo ba lớp JUnit ở mục 4–5. Xác nhận event `OrderSubmitted` đúng `correlationId`, `sku`, `quantity` và một row; event `OrderRejected` đúng reason và không có row; validation không gọi inventory.
-3. Chạy từng lớp **độc lập**, sau đó chạy tất cả cùng một test task. Kết quả phải không phụ thuộc thứ tự test class.
-4. Trên một nhánh thí nghiệm, đổi `correlationId` được tạo ở `@BeforeEach` thành một `final` field và thêm scenario ghi row thứ hai. Quan sát nguy cơ trùng unique key/dirty state trong `PER_CLASS`; khôi phục sau khi kiểm chứng.
-5. Tạo một `@Test` lớn gọi hai stimulus liên tiếp, cố tình làm scenario thứ hai timeout. So sánh chẩn đoán lỗi với hai test methods độc lập; không giữ lại test lỗi.
-6. Thêm `@TestPropertySource` chỉ ở một lớp hoặc đổi tên field mock `stock` → `inventory`; đọc cache logs để nhận diện context mới. Khôi phục cấu hình thống nhất nếu khác biệt không cần thiết.
-7. Chuyển vài biến thể validation sang `@ParameterizedTest`; ghi rõ **số invocations không giảm**, chỉ code lặp giảm.
-8. Nếu dự án có consumer `@ApplicationModuleListener` bất đồng bộ, đưa test subscriber sang **module owner của listener**, dùng `Scenario.publish(...)` và wait outcome có correlation ID; cleanup dữ liệu đã commit trước khi kết thúc.
-9. Ghi báo cáo trước/sau: số scenarios, số JUnit invocations, context misses, thời gian từng nhóm, failure clarity, DB cleanup và độ phủ các invariants.
-10. Chạy `ApplicationModules.of(StoreApplication.class).verify()` cùng mọi required test suite trong CI; không dùng test selection chỉ chạy lớp nhanh mà bỏ qua transaction/event integration cần thiết.
+1. Create the `orders`/`inventory` sample project from section 3 with test-only H2; ensure `OrderApplication` and `orders`'s JPA repository are **real beans**.
+2. Create the three JUnit classes from sections 4–5. Verify `OrderSubmitted` carries the expected `correlationId`, `sku`, `quantity`, and creates one row; `OrderRejected` carries the expected reason and creates no row; validation never invokes `inventory`.
+3. Run each class **independently**, then run all three in a single test task. Results must not depend on test class order.
+4. On an experimental branch, change the `@BeforeEach`-generated `correlationId` into a `final` field and add a second row-writing scenario. Observe the unique-constraint/dirty-state failure under `PER_CLASS`; revert afterward.
+5. Create a large `@Test` calling two sequential stimuli and intentionally make the second scenario time out. Contrast diagnostic clarity against two independent test methods; discard the flawed test.
+6. Add `@TestPropertySource` to only one class or rename the mock field `stock` → `inventory`; read cache logs to spot the extra context. Restore uniform configuration if the difference is unneeded.
+7. Convert several validation cases to `@ParameterizedTest`; note explicitly that **invocation count does not drop**, only code duplication does.
+8. If your project includes an async `@ApplicationModuleListener` consumer, place the subscriber test in the **listener's owning module**, use `Scenario.publish(...)`, and await outcomes by correlation ID; clean up committed data afterward.
+9. Record a before/after report: scenario count, JUnit invocations, context misses, per-group durations, failure clarity, DB cleanup, and invariant coverage.
+10. Run `ApplicationModules.of(StoreApplication.class).verify()` alongside every required CI suite; never use test selection to run only fast classes while skipping essential transaction/event integration tests.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Trục | Bằng chứng tối thiểu |
+| Axis | Minimum evidence |
 | --- | --- |
-| **Scenario boundaries** | Một stimulus/outcome chính mỗi method, nhánh accepted/rejected/validation rõ ràng |
-| **Isolation** | Correlation ID mới, cleanup đúng row, chạy riêng hoặc chung đều xanh |
-| **Module integration** | Service/repository thật trong `orders`, chỉ mock public API ngoài module |
-| **Event contract** | Payload được match theo correlation ID, không nhận event cũ |
-| **Performance** | Biết tách cold context khỏi per-scenario setup/wait/cleanup |
-| **Context reuse** | Hai/ba lớp cấu hình giống nhau có thể reuse theo cache logs |
-| **Architecture** | `ApplicationModules.verify()` xanh; không vô hiệu verification |
-| **CI** | Không bỏ sót DB/async/HTTP/security group khi chúng là hợp đồng cần bảo vệ |
+| **Scenario boundaries** | One primary stimulus/outcome per method; accepted/rejected/validation branches clearly separated |
+| **Isolation** | Fresh correlation ID, targeted row cleanup; passes alone or in any order |
+| **Module integration** | Real service/repository in `orders`; only external-module public API mocked |
+| **Event contract** | Payloads matched by correlation ID, never picking up stale events |
+| **Performance** | Cold context cost clearly separated from per-scenario setup/wait/cleanup |
+| **Context reuse** | Two or three identically configured classes reuse the context per cache logs |
+| **Architecture** | `ApplicationModules.verify()` passes; verification never disabled |
+| **CI** | DB/async/HTTP/security groups preserved whenever they protect real contracts |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@ParameterizedTest` có năm CSV rows là một hay năm JUnit invocations?
-2. Vì sao tách một lớp 20 methods thành bốn lớp không tự bảo đảm test suite nhanh hơn?
-3. Chi phí một `Scenario.andWaitForEventOfType(...)` timeout thường phát sinh **ở giai đoạn nào**, và có cần context mới không?
-4. Khác biệt giữa **JUnit `PER_CLASS`** và **Spring TestContext cache** là gì?
-5. Vì sao `final String correlationId = UUID.randomUUID().toString()` có thể gây rò state giữa methods trong Modulith 1.4?
-6. Tại sao `Scenario.stimulate(...)` không tự rollback dữ liệu JPA đã commit khi kết thúc một test `@Transactional`?
-7. Vì sao nên match `OrderSubmitted` theo correlation ID thay vì chỉ event type?
-8. Biến thể invalid input nào hợp để gom `@CsvSource`, và vì sao không cần event wait?
-9. Hai lớp cùng module nhưng `@MockitoBean` khác tên field có thể ảnh hưởng cache như thế nào?
-10. Khi nào cần tách test subscriber `@ApplicationModuleListener` sang module khác?
-11. Bằng chứng nào cho thấy thay đổi số scenario/class giúp ích mà **không giảm coverage**?
-12. Những quality gates nào phải còn lại sau khi refactor test suite?
+1. Is a `@ParameterizedTest` with five CSV rows one or five JUnit invocations?
+2. Why doesn't splitting a 20-method class into four classes automatically make the test suite faster?
+3. **In which phase** does a `Scenario.andWaitForEventOfType(...)` timeout cost arise, and does it require a new context?
+4. What is the difference between **JUnit `PER_CLASS`** and the **Spring TestContext cache**?
+5. Why can `final String correlationId = UUID.randomUUID().toString()` leak state between methods in Modulith 1.4?
+6. Why doesn't `Scenario.stimulate(...)` automatically roll back committed JPA data at the end of an `@Transactional` test?
+7. Why should `OrderSubmitted` be matched by correlation ID rather than event type alone?
+8. Which invalid input variants belong in `@CsvSource`, and why do they need no event wait?
+9. How can two classes in the same module with different `@MockitoBean` field names affect caching?
+10. When should an `@ApplicationModuleListener` subscriber test live in another module?
+11. What evidence proves a change in scenario/class count helped **without reducing coverage**?
+12. Which quality gates must remain intact after refactoring the test suite?
 
-## Tổng kết
+## Summary
 
-**Giới hạn số scenario trong một test class** là giữ cho từng lớp có **một nhóm hợp đồng nhất quán, setup hợp lý và các test invocations độc lập** — không phải tuân thủ một giới hạn magic number. Với Spring Modulith, một class có nhiều methods vẫn có thể dùng một cached context; nhiều class cùng configuration cũng có thể share context. Chi phí chính của scenario event/database thường nằm ở **transaction, chờ outcome, fixture và cleanup cho mỗi invocation**. Dùng `Scenario` DSL khi cần event/state outcome, `@ParameterizedTest` cho input variants đồng bộ, và tách lớp khi khác invariant hoặc infrastructure/timeout. Đặc biệt, `@ApplicationModuleTest` 1.4 dùng JUnit `PER_CLASS`, nên state mutable phải được reset **mỗi method**, event phải match theo correlation ID và dữ liệu của `Scenario` phải được cleanup vì stimulus chạy transaction riêng. Đo per-test duration, context misses và độ rõ failures trước/sau, đồng thời giữ `ApplicationModules.verify()` và các database/event integration tests cần thiết trong CI.
+**Limiting the number of scenarios in a test class** means giving each class **one cohesive set of contracts, sensible setup, and independent test invocations** — not obeying a magic number cap. In Spring Modulith, a single class with multiple methods can reuse one cached context, and multiple classes sharing a configuration can also share that context. The dominant cost of event/database scenarios usually lies in **transactions, outcome waits, fixtures, and per-invocation cleanup**. Use the `Scenario` DSL when verifying event/state outcomes, `@ParameterizedTest` for synchronous input variants, and split classes when invariants, infrastructure, or timeouts diverge. Crucially, `@ApplicationModuleTest` 1.4 uses JUnit `PER_CLASS`, so mutable state must reset **per method**, events must correlate by ID, and data written by `Scenario` must be cleaned up explicitly because stimuli run in their own transactions. Measure per-test durations, context misses, and failure clarity before and after, while keeping `ApplicationModules.verify()` and essential database/event integration tests in CI.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith 1.4 — Integration Testing Application Modules và Scenario DSL](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
+- [Spring Modulith 1.4 — Integration Testing Application Modules and the Scenario DSL](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
 - [Spring Modulith 1.4 — `@ApplicationModuleTest` API (`PER_CLASS`, `verifyAutomatically`)](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Modulith 1.4 — `Scenario` API](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.html)
 - [Spring Modulith 1.4 — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/1.4/verification.html)
 - [Spring Framework 6.2 — TestContext Caching](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/ctx-management/caching.html)
-- [Spring Framework 6.2 — `@MockitoBean` và bean overrides](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html)
+- [Spring Framework 6.2 — `@MockitoBean` and bean overrides](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html)
 - [JUnit 5 — Parameterized Tests](https://docs.junit.org/5.12.2/user-guide/#writing-tests-parameterized-tests)
 - [JUnit 5 — Test Instance Lifecycle](https://docs.junit.org/5.12.2/user-guide/#writing-tests-test-instance-lifecycle)

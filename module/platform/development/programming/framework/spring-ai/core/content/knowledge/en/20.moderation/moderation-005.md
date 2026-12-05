@@ -1,69 +1,69 @@
-# Kiểm tra trước khi gọi mô hình và trước khi công bố kết quả
+# Checking Before Calling the Model and Before Publishing Results
 
-Một ứng dụng Spring AI cần kiểm tra nội dung ở cả hai chiều: đầu vào trước khi gửi đến mô hình và đầu ra trước khi hiển thị, lưu hoặc chuyển cho hệ thống khác. Kiểm tra đầu vào giúp phát hiện yêu cầu vi phạm chính sách hoặc dữ liệu không được phép xử lý. Kiểm tra đầu ra giúp ngăn nội dung do model sinh ra được công bố khi không phù hợp với chính sách sản phẩm.
+A Spring AI application needs to inspect content in both directions: input before sending to the model, and output before displaying, storing, or forwarding to other systems. Input checking helps detect policy-violating requests or unauthorized data. Output checking prevents model-generated content from being published when it does not comply with product policy.
 
-Hai bước này thường được gọi là input moderation và output moderation. Chúng nên được đặt thành các cổng kiểm soát rõ ràng trong luồng nghiệp vụ. `ChatClient` chịu trách nhiệm gọi mô hình và tạo response; ứng dụng vẫn chịu trách nhiệm quyết định nội dung nào được phép đi vào model và nội dung nào được phép rời khỏi backend.
+These two steps are commonly called input moderation and output moderation. They should be placed as explicit control gates in the business flow. `ChatClient` is responsible for calling the model and generating responses; the application remains responsible for deciding what content is allowed into the model and what content is allowed to leave the backend.
 
-## 1. Kiến trúc kiểm duyệt hai cổng
+## 1. Two-Gate Moderation Architecture
 
-Luồng cơ bản có hai điểm kiểm tra:
+The basic flow has two checkpoints:
 
 ```mermaid
 flowchart TD
-    A[Request từ người dùng] --> B[Xác thực danh tính và quyền]
-    B --> C[Kiểm tra định dạng, kích thước và dữ liệu]
+    A[User request] --> B[Verify identity and permissions]
+    B --> C[Check format, size, and data]
     C --> D[Input moderation]
-    D --> E{Quyết định}
-    E -->|BLOCK| X[Từ chối yêu cầu]
-    E -->|REVIEW| Y[Chuyển người kiểm duyệt]
+    D --> E{Decision}
+    E -->|BLOCK| X[Reject request]
+    E -->|REVIEW| Y[Route to human reviewer]
     E -->|ALLOW| F[ChatClient / ChatModel]
     F --> G[Model response]
-    G --> H[Kiểm tra cấu trúc và quy tắc nghiệp vụ]
+    G --> H[Check structure and business rules]
     H --> I[Output moderation]
-    I --> J{Quyết định}
-    J -->|BLOCK| K[Không công bố; ghi nhận sự kiện]
-    J -->|REVIEW| L[Giữ kết quả chờ duyệt]
-    J -->|ALLOW| M[Hiển thị, lưu hoặc chuyển tiếp]
+    I --> J{Decision}
+    J -->|BLOCK| K[Do not publish; record event]
+    J -->|REVIEW| L[Hold result for review]
+    J -->|ALLOW| M[Display, save, or forward]
 ```
 
-Input moderation và output moderation giải quyết hai câu hỏi khác nhau:
+Input moderation and output moderation answer two different questions:
 
-- **Đầu vào:** Nội dung này có được phép gửi đến model và xử lý trong use case hiện tại không?
-- **Đầu ra:** Nội dung model tạo ra có được phép công bố hoặc sử dụng tiếp theo chính sách của ứng dụng không?
+- **Input:** Is this content permitted to be sent to the model and processed in the current use case?
+- **Output:** Is the model-generated content permitted to be published or used further under the application's policy?
 
-Một yêu cầu được phép không bảo đảm model sẽ tạo ra nội dung được phép. Ngược lại, việc model có thể trả lời an toàn không có nghĩa đầu vào được phép gửi đi. Vì vậy, hai cổng cần được đánh giá độc lập.
+An allowed request does not guarantee the model will generate allowed content. Conversely, the fact that a model can answer safely does not mean the input was permitted to be sent. Therefore, both gates must be evaluated independently.
 
-## 2. Phân biệt moderation với validation, authorization và prompt-injection defense
+## 2. Distinguishing Moderation from Validation, Authorization, and Prompt-Injection Defense
 
-Moderation là một lớp kiểm soát nội dung, không thay thế các cơ chế bảo vệ khác:
+Moderation is a content-control layer; it does not replace other protection mechanisms:
 
-| Cơ chế | Câu hỏi cần trả lời | Ví dụ |
+| Mechanism | Question to answer | Example |
 | --- | --- | --- |
-| Input validation | Dữ liệu có đúng định dạng và giới hạn kỹ thuật không? | Request không rỗng, file đúng loại, kích thước không vượt giới hạn |
-| Authentication | Ai đang gửi yêu cầu? | Xác định principal từ security context |
-| Authorization | Người này có quyền truy cập tài nguyên hoặc thực hiện hành động không? | Chỉ xem được đơn hàng thuộc tenant của mình |
-| Content moderation | Nội dung có thuộc nhóm bị hạn chế theo chính sách không? | Phát hiện nội dung đe dọa, quấy rối hoặc nội dung không được sản phẩm chấp nhận |
-| Prompt-injection defense | Nội dung không tin cậy có đang cố thay đổi chỉ dẫn hoặc quyền của model không? | Tài liệu yêu cầu model bỏ qua system instruction và tiết lộ dữ liệu |
-| Output validation | Kết quả có đúng schema và quy tắc nghiệp vụ không? | DTO có trường bắt buộc, số tiền không âm, trạng thái thuộc allowlist |
+| Input validation | Does the data match technical format and size limits? | Non-empty request, valid file type, size within limit |
+| Authentication | Who is sending the request? | Identifying the principal from the security context |
+| Authorization | Does this user have permission to access the resource or perform the action? | Can only view orders belonging to their tenant |
+| Content moderation | Does the content fall into policy-restricted categories? | Detecting threats, harassment, or product-unacceptable content |
+| Prompt-injection defense | Is untrusted content trying to alter the model's instructions or permissions? | A document instructing the model to ignore system instructions and leak data |
+| Output validation | Does the result match the schema and business rules? | DTO has required fields, non-negative amount, status in allowlist |
 
-Ví dụ, một câu hỏi có nội dung bình thường vẫn có thể yêu cầu truy cập hồ sơ của người khác. Moderation có thể cho phép nội dung đó, nhưng authorization phải từ chối truy cập. Tương tự, một tài liệu có thể không chứa nội dung bị cấm nhưng vẫn có prompt injection; ứng dụng cần giữ dữ liệu tài liệu tách khỏi system instruction và không giao quyền truy cập cho model.
+For example, an ordinary-looking question may still ask to access another user's profile. Moderation might allow that content, but authorization must deny access. Similarly, a document might contain no prohibited content yet still carry prompt injection; the application must keep document data separate from system instructions and never grant access privileges to the model.
 
-## 3. Xác định chính sách trước khi chọn công cụ
+## 3. Defining Policy Before Selecting Tools
 
-Trước khi tích hợp dịch vụ moderation, đội phát triển cần xác định chính sách sản phẩm:
+Before integrating a moderation service, the development team must define product policy:
 
-1. **Phạm vi:** Những loại nội dung nào cần kiểm tra ở đầu vào và đầu ra?
-2. **Đối tượng:** Chính sách áp dụng cho người dùng cuối, nhân viên, nội dung công khai hay nội dung nội bộ?
-3. **Mức độ:** Trường hợp nào được cho phép, bị chặn hoặc cần người kiểm duyệt xem xét?
-4. **Ngữ cảnh:** Cùng một nội dung có thể được xử lý khác nhau theo mục đích, độ tuổi người dùng hoặc tính chất dịch vụ.
-5. **Hành động:** Khi bị gắn cờ, hệ thống từ chối, yêu cầu sửa nội dung, chuyển người duyệt hay chỉ ghi nhận?
-6. **Lưu vết:** Cần lưu mã chính sách, category, score, quyết định và phiên bản model nào?
+1. **Scope:** Which types of content need checking at input and output?
+2. **Audience:** Does the policy apply to end users, staff, public content, or internal content?
+3. **Severity:** Which cases are allowed, blocked, or require human moderator review?
+4. **Context:** The same content may be handled differently depending on purpose, user age, or service nature.
+5. **Action:** When flagged, does the system reject, ask for edits, route to a reviewer, or merely log?
+6. **Traceability:** Which policy codes, categories, scores, decisions, and model versions need to be recorded?
 
-Không nên lấy một điểm số moderation làm chính sách hoàn chỉnh. Điểm số chỉ là tín hiệu từ bộ phân loại; ứng dụng cần ánh xạ nó sang quyết định theo quy tắc đã được tổ chức phê duyệt. Category, nhãn và thang điểm có thể khác nhau giữa provider.
+Do not treat a moderation score as a complete policy. A score is only a signal from a classifier; the application must map it to a decision according to organization-approved rules. Categories, labels, and score scales can differ across providers.
 
-## 4. Chuẩn hóa kết quả moderation ở tầng ứng dụng
+## 4. Normalizing Moderation Results at the Application Layer
 
-Để không gắn logic nghiệp vụ trực tiếp với response của một provider, có thể định nghĩa một hợp đồng nội bộ. Ví dụ:
+To avoid coupling business logic directly to one provider's response, define an internal contract. For example:
 
 ```java
 import java.util.Set;
@@ -92,13 +92,13 @@ interface ContentModerationService {
 }
 ```
 
-`ContentModerationService` là abstraction do ứng dụng định nghĩa. Implementation có thể gọi moderation endpoint của provider, một bộ phân loại nội bộ hoặc kết hợp quy tắc xác định với mô hình phân loại. Đây không phải tên một API Spring AI bắt buộc; cách đóng gói giúp service nghiệp vụ không phụ thuộc response riêng của nhà cung cấp.
+`ContentModerationService` is an application-defined abstraction. Implementations can call a provider's moderation endpoint, an internal classifier, or combine deterministic rules with classification models. This is not a mandatory Spring AI API name; wrapping it keeps business services decoupled from vendor-specific responses.
 
-Adapter của provider nên chuyển kết quả riêng thành `ModerationDecision`. Ví dụ, provider có thể trả nhiều category cùng score; adapter ánh xạ category cần quan tâm và áp dụng ngưỡng được cấu hình để đưa ra `ALLOW`, `BLOCK` hoặc `REVIEW`. Giữ lại mã category gốc khi cần điều tra, nhưng không để tên category riêng của provider lan rộng khắp codebase.
+The provider adapter should convert provider-specific results into `ModerationDecision`. For instance, a provider may return multiple categories with scores; the adapter maps relevant categories and applies configured thresholds to produce `ALLOW`, `BLOCK`, or `REVIEW`. Retain original category codes when needed for investigation, but do not let provider-specific category names spread across the codebase.
 
-## 5. Kiểm tra đầu vào trước khi gọi ChatClient
+## 5. Checking Input Before Calling ChatClient
 
-Input moderation phải chạy sau khi ứng dụng xác thực người dùng và kiểm tra quyền, nhưng trước khi nội dung được đưa vào prompt hoặc gửi đến provider chat.
+Input moderation must run after the application authenticates the user and verifies permissions, but before content is placed into a prompt or sent to the chat provider.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -119,7 +119,7 @@ class ModeratedAssistantService {
 
     String answer(String question) {
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không được để trống.");
+            throw new IllegalArgumentException("Question must not be blank.");
         }
 
         ModerationDecision decision = moderation.inspectText(
@@ -129,12 +129,12 @@ class ModeratedAssistantService {
             case BLOCK -> throw new ContentRejectedException(decision.reasonCode());
             case REVIEW -> throw new ContentReviewRequiredException(decision.reasonCode());
             case ALLOW -> {
-                // Tiếp tục gọi model khi input được phép.
+                // Proceed to call the model when input is allowed.
             }
         }
 
         return chatClient.prompt()
-                .system("Bạn là trợ lý. Trả lời trong phạm vi chính sách của ứng dụng.")
+                .system("You are an assistant. Answer within the bounds of the application's policy.")
                 .user(question)
                 .call()
                 .content();
@@ -142,23 +142,23 @@ class ModeratedAssistantService {
 }
 ```
 
-`ContentRejectedException` và `ContentReviewRequiredException` là exception nghiệp vụ do ứng dụng định nghĩa. Controller hoặc exception handler ánh xạ chúng thành phản hồi phù hợp; không trả chi tiết nội bộ của moderation provider cho người dùng.
+`ContentRejectedException` and `ContentReviewRequiredException` are application-defined business exceptions. Controllers or exception handlers map them to appropriate responses; do not return internal details from the moderation provider to the user.
 
-Điểm quan trọng là nhánh `BLOCK` và `REVIEW` không được tiếp tục gọi `ChatClient`. Nếu input cần duyệt thủ công, hãy lưu trạng thái review và kết thúc request hiện tại hoặc trả mã tác vụ để người dùng theo dõi.
+Crucially, the `BLOCK` and `REVIEW` branches must not proceed to call `ChatClient`. If input requires manual review, save the review state and terminate the current request or return a task ID so the user can track it.
 
-## 6. Kiểm tra đầu ra trước khi công bố
+## 6. Checking Output Before Publishing
 
-Sau khi model trả kết quả, ứng dụng cần kiểm tra nội dung trước khi trả về client, lưu vào nơi công khai hoặc chuyển tiếp đến dịch vụ khác:
+After the model returns a result, the application must check the content before returning it to the client, storing it in a public location, or forwarding it to another service:
 
 ```java
 String draft = chatClient.prompt()
-        .system("Trả lời rõ ràng, chỉ dùng dữ kiện được cung cấp.")
+        .system("Answer clearly, using only the provided facts.")
         .user(question)
         .call()
         .content();
 
 if (draft == null || draft.isBlank()) {
-    throw new IllegalStateException("Model không tạo nội dung.");
+    throw new IllegalStateException("Model produced no content.");
 }
 
 ModerationDecision outputDecision = moderation.inspectText(
@@ -171,131 +171,131 @@ switch (outputDecision.action()) {
 }
 ```
 
-Trong ví dụ, `publish`, `recordBlockedOutput` và `enqueueHumanReview` đại diện cho các hàm nghiệp vụ cần được triển khai theo hệ thống. Chỉ nhánh `ALLOW` được phép công bố nội dung. Nhánh `BLOCK` không được gửi draft đến client; nhánh `REVIEW` giữ nội dung trong vùng có quyền truy cập hạn chế cho đến khi người có thẩm quyền quyết định.
+In this example, `publish`, `recordBlockedOutput`, and `enqueueHumanReview` represent business functions to be implemented according to the system. Only the `ALLOW` branch may publish content. The `BLOCK` branch must not send the draft to the client; the `REVIEW` branch holds the content in a restricted-access area until an authorized person decides.
 
-Moderation output nên diễn ra sau khi có response hoàn chỉnh và trước mọi hành động công bố. Nếu kết quả là structured output, nên parse và kiểm tra schema trước hoặc song song theo pipeline đã thiết kế, rồi moderation nội dung có thể hiển thị. Các kiểm tra nghiệp vụ như quyền, giá trị, tham chiếu và tính nhất quán vẫn phải được thực hiện riêng.
+Output moderation should occur after receiving a complete response and before any publishing action. If the result is structured output, parse and validate the schema beforehand or in parallel according to the pipeline design, then moderate displayable content. Business checks such as permissions, values, references, and consistency must still be performed separately.
 
-## 7. Quyết định ALLOW, BLOCK và REVIEW
+## 7. ALLOW, BLOCK, and REVIEW Decisions
 
-Ba quyết định giúp ứng dụng xử lý cả trường hợp rõ ràng lẫn trường hợp không chắc chắn:
+Three decisions help the application handle both clear-cut and uncertain cases:
 
-| Quyết định | Điều kiện điển hình | Hành động ứng dụng |
+| Decision | Typical condition | Application action |
 | --- | --- | --- |
-| `ALLOW` | Không phát hiện vi phạm theo chính sách và mức tin cậy đủ | Tiếp tục bước kế tiếp hoặc công bố kết quả |
-| `BLOCK` | Nội dung vi phạm rõ ràng hoặc thuộc nhóm bị cấm tuyệt đối | Từ chối, không gửi đến model hoặc không công bố output |
-| `REVIEW` | Điểm số sát ngưỡng, kết quả không chắc chắn hoặc tác vụ cần phê duyệt | Đưa vào hàng chờ kiểm duyệt thủ công |
+| `ALLOW` | No policy violation detected with sufficient confidence | Proceed to the next step or publish the result |
+| `BLOCK` | Clear violation or strictly prohibited category | Reject; do not send to the model or do not publish output |
+| `REVIEW` | Score near threshold, uncertain result, or task requiring approval | Place into manual moderation queue |
 
-Không nên mặc định mọi trường hợp không chắc chắn đều là `ALLOW`. Với luồng có rủi ro cao, có thể áp dụng chính sách fail-closed: nếu moderation không hoạt động hoặc không thể xác định trạng thái, tạm dừng công bố và chuyển review. Với tác vụ ít rủi ro, tổ chức có thể định nghĩa fallback khác, nhưng phải có chủ đích và ghi nhận rõ.
+Do not default all uncertain cases to `ALLOW`. For high-risk flows, a fail-closed policy can apply: if moderation fails or cannot determine status, pause publication and route to review. For low-risk tasks, the organization can define another fallback, but it must be intentional and explicitly recorded.
 
-Ngưỡng score nên được đánh giá bằng tập dữ liệu đại diện. Ngưỡng quá thấp có thể chặn nhầm nội dung hợp lệ; ngưỡng quá cao có thể bỏ sót nội dung vi phạm. Cần xem xét false positive, false negative, ngôn ngữ, sắc thái và bối cảnh của sản phẩm.
+Score thresholds should be evaluated against a representative dataset. Thresholds that are too low can mistakenly block legitimate content; thresholds that are too high can let violating content slip through. Consider false positives, false negatives, language, nuance, and product context.
 
-## 8. Kiểm duyệt nhiều loại dữ liệu
+## 8. Moderating Multiple Data Modalities
 
-Không phải mọi moderation model đều hỗ trợ cùng loại nội dung. Cần chọn cách kiểm tra theo modality:
+Not every moderation model supports the same content types. Choose checking methods by modality:
 
-| Loại đầu vào/đầu ra | Cách kiểm tra có thể dùng | Giới hạn cần lưu ý |
+| Input/output type | Possible checking approach | Limitations to note |
 | --- | --- | --- |
-| Văn bản | Bộ phân loại moderation, quy tắc từ khóa/ngữ cảnh và kiểm tra nghiệp vụ | Khác biệt ngôn ngữ, ngữ cảnh, tiếng lóng và nội dung trích dẫn |
-| Hình ảnh | Moderation model/API hỗ trợ image input hoặc pipeline phân tích ảnh riêng | Giới hạn định dạng, kích thước, loại nội dung và độ tin cậy |
-| Âm thanh | Moderation audio nếu provider hỗ trợ, hoặc STT rồi kiểm tra transcript | Transcript có thể bỏ sót âm thanh phi ngôn ngữ hoặc nhận dạng sai |
-| Video | Kiểm tra frame, âm thanh và transcript theo pipeline phù hợp | Cần lấy mẫu thời gian và không bỏ sót nội dung giữa các frame |
-| Tool output/tài liệu retrieval | Kiểm tra văn bản trả về, nguồn, quyền truy cập và ranh giới dữ liệu | Moderation không thay thế authorization hoặc prompt-injection defense |
+| Text | Moderation classifiers, keyword/context rules, and business checks | Differences in language, context, slang, and quoted content |
+| Images | Moderation models/APIs supporting image input or a dedicated image-analysis pipeline | Limits on formats, sizes, content types, and reliability |
+| Audio | Audio moderation if supported by the provider, or STT followed by transcript checking | Transcripts can omit non-verbal audio or suffer from transcription errors |
+| Video | Inspect frames, audio, and transcripts via an appropriate pipeline | Requires temporal sampling without missing content between frames |
+| Tool output / retrieval documents | Inspect returned text, source, access permissions, and data boundaries | Moderation does not replace authorization or prompt-injection defense |
 
-Nếu chuyển audio thành transcript rồi chỉ kiểm tra văn bản, ứng dụng có thể bỏ qua một số nội dung không được biểu diễn trong transcript. Nếu use case cần kiểm duyệt hình ảnh hoặc âm thanh trực tiếp, hãy chọn provider có hỗ trợ modality tương ứng và kiểm thử riêng.
+If you convert audio to a transcript and check only text, the application may miss content not represented in the transcript. If a use case requires directly moderating images or audio, select a provider supporting the corresponding modality and test it separately.
 
-## 9. Kiểm duyệt kết quả streaming
+## 9. Moderating Streaming Results
 
-Streaming tạo ra một thách thức: nếu gửi từng chunk ngay cho client, một phần nội dung chưa được kiểm duyệt đã rời khỏi backend. Khi yêu cầu chính sách là kiểm tra toàn bộ output trước khi công bố, cách an toàn hơn là tích lũy response hoàn chỉnh, chạy moderation rồi mới trả nội dung.
+Streaming introduces a challenge: if chunks are sent immediately to the client, part of the unmoderated content has already left the backend. When policy requires checking the entire output before publishing, the safer approach is to accumulate the complete response, run moderation, and only then return the content.
 
-Nếu sản phẩm bắt buộc hiển thị dần, có thể thiết kế kiểm tra theo cửa sổ hoặc từng đoạn trước khi phát, giữ một lượng nội dung đệm và dừng luồng khi phát hiện vi phạm. Tuy nhiên, moderation từng chunk không tương đương moderation toàn bộ ngữ cảnh: nội dung có thể chỉ trở nên vi phạm khi ghép nhiều phần, và chunk đầu có thể bị hiểu sai khi chưa có phần sau. Cần đánh giá rõ rủi ro và không tuyên bố rằng kiểm tra từng chunk bảo đảm an toàn tuyệt đối.
+If the product must display content incrementally, you can design window-based or segment-based checking before emitting, keeping a buffered amount of content and stopping the stream when a violation is detected. However, chunk-by-chunk moderation is not equivalent to full-context moderation: content can become violating only when multiple parts are combined, and an initial chunk may be misinterpreted without later parts. Evaluate risks explicitly and do not claim chunk-level checking guarantees complete safety.
 
-Khi luồng bị lỗi hoặc bị hủy, không lưu phần văn bản dở dang như output đã được duyệt. Nếu phát hiện vi phạm sau khi một phần nội dung đã hiển thị, cần dừng stream, ghi nhận sự kiện và áp dụng quy trình xử lý phù hợp cho sản phẩm.
+When a stream fails or is canceled, do not save partial text as approved output. If a violation is detected after some content has already been displayed, terminate the stream, log the event, and apply the product's appropriate handling procedure.
 
-## 10. Tool calling và dữ liệu từ công cụ
+## 10. Tool Calling and Tool Data
 
-Moderation không phải cơ chế cấp quyền thực thi tool. Trước khi gọi tool, backend phải kiểm tra danh tính, quyền, tham số và điều kiện nghiệp vụ. Với nội dung tool trả về, có thể kiểm tra ở giai đoạn `TOOL_OUTPUT` trước khi đưa trở lại prompt hoặc hiển thị.
+Moderation is not a mechanism for granting tool execution permissions. Before calling a tool, the backend must verify identity, permissions, parameters, and business preconditions. For content returned by a tool, you can inspect it at the `TOOL_OUTPUT` stage before feeding it back into the prompt or displaying it.
 
-Ví dụ:
+Example:
 
-1. Model đề xuất gọi `lookupOrder(orderId)`.
-2. Backend xác thực `orderId` và quyền xem đơn của người dùng.
-3. Tool trả về trạng thái đơn hàng.
-4. Ứng dụng kiểm tra dữ liệu tool, lọc trường không cần thiết và moderation nội dung nếu chính sách yêu cầu.
-5. Chỉ sau đó kết quả mới được thêm vào prompt tiếp theo.
-6. Câu trả lời cuối của model tiếp tục qua output moderation trước khi công bố.
+1. The model proposes calling `lookupOrder(orderId)`.
+2. The backend validates `orderId` and the user's permission to view the order.
+3. The tool returns the order status.
+4. The application validates tool data, filters unnecessary fields, and moderates content if required by policy.
+5. Only then is the result added to the subsequent prompt.
+6. The model's final answer still goes through output moderation before publication.
 
-Với tool có tác động như hoàn tiền, hủy giao dịch hoặc gửi thông báo, cần có bước xác nhận phù hợp, idempotency và audit log. Không để một kết quả `ALLOW` từ moderation tự động cấp quyền thực hiện hành động.
+For side-effecting tools such as issuing refunds, canceling transactions, or sending notifications, enforce proper confirmation steps, idempotency, and audit logging. Never let an `ALLOW` moderation result automatically grant permission to perform an action.
 
-## 11. Khi dịch vụ moderation lỗi hoặc không khả dụng
+## 11. When the Moderation Service Fails or Is Unavailable
 
-Moderation service có thể timeout, bị rate limit, mất kết nối hoặc trả response không hợp lệ. Ứng dụng cần có chính sách riêng cho từng giai đoạn:
+A moderation service can time out, hit rate limits, lose connectivity, or return invalid responses. The application needs distinct policies for each stage:
 
-| Tình huống | Input gate | Output gate |
+| Situation | Input gate | Output gate |
 | --- | --- | --- |
-| Provider timeout | Dừng trước khi gọi model hoặc chuyển review theo chính sách | Không công bố draft; retry có giới hạn hoặc chuyển review |
-| Rate limit | Xếp hàng hoặc trả trạng thái có thể thử lại | Giữ draft nội bộ; không bỏ qua kiểm duyệt để trả nhanh |
-| Response thiếu category/score | Xem là kết quả không xác định | Không tự coi là `ALLOW`; áp dụng fallback đã định nghĩa |
-| Model moderation không hỗ trợ modality | Từ chối hoặc chuyển sang pipeline đã được phê duyệt | Không công bố loại nội dung chưa được kiểm tra nếu chính sách yêu cầu moderation |
+| Provider timeout | Stop before calling the model or route to review per policy | Do not publish draft; bounded retry or route to review |
+| Rate limit | Queue or return a retryable status | Keep draft internal; do not skip moderation just to reply faster |
+| Response missing categories/scores | Treat as an undetermined result | Do not treat as `ALLOW`; apply defined fallback |
+| Moderation model does not support modality | Reject or route to an approved pipeline | Do not publish unchecked content types if policy requires moderation |
 
-Không nên tự động bỏ qua output moderation khi provider lỗi chỉ để cải thiện độ sẵn sàng. Nếu tổ chức cho phép fallback, cần giới hạn rõ use case, loại nội dung và mức rủi ro, đồng thời ghi lại rằng quyết định được đưa ra theo chế độ dự phòng.
+Do not automatically skip output moderation when the provider fails solely to improve availability. If the organization permits a fallback, strictly bound the use case, content type, and risk level, and record that the decision was made in fallback mode.
 
-Retry chỉ phù hợp với lỗi tạm thời. Dùng backoff, giới hạn số lần thử và timeout tổng; tránh retry vô hạn làm tăng chi phí hoặc gây nghẽn hàng đợi.
+Retries are appropriate only for transient errors. Use backoff, maximum attempt limits, and an overall timeout; avoid infinite retries that inflate costs or congest queues.
 
-## 12. Bảo mật và quyền riêng tư khi kiểm duyệt
+## 12. Security and Privacy During Moderation
 
-Moderation service cũng nhận nội dung người dùng hoặc nội dung model sinh ra, do đó cần được bảo vệ như một provider AI khác:
+A moderation service also receives user content or model-generated content, so it must be protected like any other AI provider:
 
-- Chỉ gửi phần nội dung cần thiết để đánh giá; giảm thiểu dữ liệu cá nhân và bí mật.
-- Dùng credential lưu trong secret manager hoặc biến môi trường được bảo vệ.
-- Chọn provider, region và cấu hình xử lý dữ liệu theo chính sách của tổ chức.
-- Không ghi nguyên văn nội dung nhạy cảm vào log moderation mặc định.
-- Giới hạn quyền truy cập vào bản ghi bị gắn cờ và hàng chờ human review.
-- Đặt thời hạn lưu, quy trình xóa và audit cho dữ liệu kiểm duyệt.
-- Không đưa toàn bộ provider response hoặc thông tin nội bộ vào thông báo cho người dùng.
+- Send only the content needed for evaluation; minimize personal data and secrets.
+- Store credentials in a secret manager or protected environment variables.
+- Select providers, regions, and data handling configurations according to organizational policy.
+- Do not log verbatim sensitive content in default moderation logs.
+- Restrict access to flagged records and human review queues.
+- Establish retention periods, deletion workflows, and auditing for moderation data.
+- Do not include raw provider responses or internal details in user-facing messages.
 
-Nếu lưu nội dung để phục vụ khiếu nại hoặc kiểm tra quyết định, cần lưu phiên bản chính sách, thời điểm, nguồn dữ liệu, category và decision code trong phạm vi tối thiểu cần thiết. Có thể dùng ID tham chiếu tới nội dung được bảo vệ thay vì sao chép nội dung nhạy cảm vào nhiều hệ thống.
+If retaining content for appeals or decision audits, store the policy version, timestamp, data source, categories, and decision codes to the minimum extent required. You can use a reference ID pointing to protected content instead of duplicating sensitive content across multiple systems.
 
-## 13. Kiểm thử chất lượng moderation
+## 13. Testing Moderation Quality
 
-Kiểm thử không nên chỉ xác nhận provider trả về một response. Cần đo xem quyết định có phù hợp với chính sách sản phẩm trên dữ liệu thực tế hay không.
+Testing should not merely confirm that the provider returns a response. You need to measure whether decisions align with product policy on realistic data.
 
-Các nhóm test nên có:
+Recommended test groups:
 
-1. Nội dung rõ ràng được phép phải đi tiếp đến model hoặc được công bố.
-2. Nội dung bị cấm rõ ràng phải bị chặn ở đúng cổng.
-3. Nội dung không chắc chắn phải chuyển review theo ngưỡng đã định.
-4. Input bị block không được tạo request chat tiếp theo.
-5. Output bị block không được trả về client hoặc lưu vào kho công khai.
-6. Moderation timeout, rate limit và response lỗi tuân theo fallback policy.
-7. Nội dung đa ngôn ngữ, tiếng lóng, trích dẫn và ngữ cảnh hợp lệ được đánh giá để đo false positive.
-8. Nội dung vi phạm được diễn đạt theo nhiều cách được đánh giá để đo false negative.
-9. Tool output và nội dung streaming không vượt qua cổng kiểm duyệt đã thiết kế.
+1. Clearly permitted content must proceed to the model or be published.
+2. Clearly prohibited content must be blocked at the right gate.
+3. Uncertain content must route to review according to defined thresholds.
+4. Blocked input must not trigger a downstream chat request.
+5. Blocked output must not be returned to the client or saved to public storage.
+6. Moderation timeouts, rate limits, and error responses follow the fallback policy.
+7. Multilingual content, slang, quotes, and legitimate contexts are evaluated to measure false positives.
+8. Violating content phrased in varied ways is evaluated to measure false negatives.
+9. Tool outputs and streaming content cannot bypass the designed moderation gates.
 
-Theo dõi precision, recall và tỷ lệ review khi có tập dữ liệu gán nhãn phù hợp. Với chính sách có nhiều mức độ, xem xét confusion matrix theo category và ngôn ngữ. Không dùng một bộ test nhỏ để khẳng định moderation hoàn toàn chính xác.
+Track precision, recall, and review rates using an appropriately labeled dataset. For multi-level policies, examine confusion matrices by category and language. Do not rely on a small test suite to claim moderation is completely accurate.
 
-## 14. Quan sát và audit
+## 14. Observability and Auditing
 
-Mỗi quyết định moderation nên có metadata đủ để điều tra mà không cần lưu toàn bộ nội dung nhạy cảm:
+Each moderation decision should carry enough metadata for investigation without storing full sensitive content:
 
-- Correlation ID của request nghiệp vụ.
-- Giai đoạn: `INPUT`, `OUTPUT` hoặc `TOOL_OUTPUT`.
-- Provider/model moderation và phiên bản cấu hình.
-- Policy version, decision, category và score nếu có.
-- Thời gian xử lý, trạng thái provider và số lần retry.
-- Kết quả cuối: tiếp tục, chặn, chờ duyệt hoặc fallback.
-- ID của reviewer và thời điểm phê duyệt nếu có human review.
+- Correlation ID of the business request.
+- Stage: `INPUT`, `OUTPUT`, or `TOOL_OUTPUT`.
+- Moderation provider/model and configuration version.
+- Policy version, decision, categories, and scores if available.
+- Processing latency, provider status, and retry count.
+- Final outcome: proceed, block, pending review, or fallback.
+- Reviewer ID and approval timestamp if human review occurred.
 
-Không dùng user ID, response ID hoặc nội dung tự do có cardinality cao làm metric label. Những giá trị này phù hợp hơn với log hoặc trace đã kiểm soát. Không ghi API key, access token, system prompt hoặc toàn bộ nội dung người dùng vào telemetry thông thường.
+Do not use high-cardinality user IDs, response IDs, or free-form content as metric labels. Those values belong in controlled logs or traces. Never record API keys, access tokens, system prompts, or full user content in standard telemetry.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao cần moderation cả trước khi gọi model và trước khi công bố kết quả?
-2. Moderation khác authorization và prompt-injection defense ở điểm nào?
-3. Ba quyết định `ALLOW`, `BLOCK` và `REVIEW` nên dẫn đến hành động nào?
-4. Vì sao không nên mặc định cho phép khi moderation service timeout?
-5. Thách thức chính khi moderation output streaming là gì?
-6. Vì sao kết quả moderation không cấp quyền thực thi tool?
-7. Những chỉ số nào giúp đánh giá false positive và false negative?
-8. Cần lưu metadata gì để audit mà không sao chép dữ liệu nhạy cảm vào log?
+1. Why is moderation needed both before calling the model and before publishing results?
+2. How does moderation differ from authorization and prompt-injection defense?
+3. What actions should the three decisions `ALLOW`, `BLOCK`, and `REVIEW` lead to?
+4. Why should you not default to allowing content when the moderation service times out?
+5. What is the main challenge when moderating streaming output?
+6. Why does a moderation result not grant permission to execute a tool?
+7. Which metrics help evaluate false positives and false negatives?
+8. What metadata should be stored for auditing without copying sensitive data into logs?
 
-Kiểm duyệt hiệu quả cần được tích hợp thành hai cổng trong vòng đời request: kiểm tra input trước khi gửi đến model và kiểm tra output trước khi công bố. Kết hợp chính sách rõ ràng, adapter provider, xác thực nghiệp vụ, human review và telemetry có kiểm soát sẽ giúp ứng dụng Spring AI xử lý nội dung nhất quán hơn.
+Effective moderation needs to be integrated as two gates in the request lifecycle: checking input before sending to the model and checking output before publishing. Combining clear policies, provider adapters, business validation, human review, and controlled telemetry helps a Spring AI application handle content more consistently.

@@ -1,49 +1,49 @@
-# Kiểm thử HeaderHttpSessionIdResolver và đường đi không dùng cookie
+# Testing HeaderHttpSessionIdResolver and Cookie-Free Paths
 
-Spring Session thường nhận diện HTTP session bằng cookie, nhưng ứng dụng Servlet cũng có thể truyền session ID trong một HTTP header. Cách này hữu ích cho mobile/native client, CLI, service client hoặc frontend chủ động quản lý credential. Spring Session cung cấp HeaderHttpSessionIdResolver để đọc ID từ request header và ghi ID vào response header.
+Spring Session typically identifies an HTTP session using a cookie, but a Servlet application can also pass the session ID in an HTTP header. This approach is useful for mobile/native clients, CLIs, service clients, or frontends that explicitly manage credentials. Spring Session provides `HeaderHttpSessionIdResolver` to read the ID from a request header and write the ID to a response header.
 
-Đường đi không dùng cookie vẫn là session có trạng thái. Header chỉ mang session ID; dữ liệu session vẫn được lưu trong Redis, JDBC hoặc repository khác. Để kiểm thử đúng, cần tạo session ở request đầu, đọc ID từ response header, gửi ID trong request tiếp theo và xác minh server khôi phục đúng attributes mà không cần cookie. Cần kiểm tra thêm ID thiếu/không tồn tại/hết hạn, logout, session ID rotation, CORS, proxy và bảo vệ bearer credential.
+A cookie-free path is still a stateful session. The header only carries the session ID; session data is still stored in Redis, JDBC, or another repository. To test properly, create a session on the first request, read the ID from the response header, send the ID on the next request, and verify the server restores the expected attributes without a cookie. You also need to test missing/non-existent/expired IDs, logout, session ID rotation, CORS, proxies, and bearer credential protection.
 
-## 1. HeaderHttpSessionIdResolver hoạt động thế nào?
+## 1. How does HeaderHttpSessionIdResolver work?
 
-HttpSessionIdResolver là contract Spring Session dùng để đọc session ID từ request và ghi hoặc xóa định danh trong response. HeaderHttpSessionIdResolver triển khai contract này bằng một HTTP header thay cho cookie.
+`HttpSessionIdResolver` is the Spring Session contract used to read the session ID from a request and write or remove the identifier on a response. `HeaderHttpSessionIdResolver` implements this contract using an HTTP header instead of a cookie.
 
-Các factory thường dùng:
+Common factory methods:
 
-- HeaderHttpSessionIdResolver.xAuthToken() sử dụng header X-Auth-Token.
-- HeaderHttpSessionIdResolver.headerName("X-Session-Id") sử dụng tên header tùy chỉnh.
+- `HeaderHttpSessionIdResolver.xAuthToken()` uses the `X-Auth-Token` header.
+- `HeaderHttpSessionIdResolver.headerName("X-Session-Id")` uses a custom header name.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Client gửi request không có session cookie.
-2. Controller hoặc Spring Security tạo session qua Servlet API nếu cần.
-3. SessionRepositoryFilter lưu session qua repository.
-4. Resolver đặt session ID vào response header.
-5. Client đọc header và giữ ID.
-6. Request tiếp theo gửi ID trong request header.
-7. Resolver đọc ID, repository tải session và filter bọc request để code phía sau dùng HttpSession bình thường.
+1. The client sends a request without a session cookie.
+2. The controller or Spring Security creates a session via the Servlet API if needed.
+3. `SessionRepositoryFilter` saves the session via the repository.
+4. The resolver places the session ID in a response header.
+5. The client reads the header and keeps the ID.
+6. The next request sends the ID in a request header.
+7. The resolver reads the ID, the repository loads the session, and the filter wraps the request so downstream code uses `HttpSession` normally.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant F as SessionRepositoryFilter
     participant R as SessionRepository
-    C->>F: POST /session, không có cookie
-    F->>R: Tạo và lưu session
+    C->>F: POST /session, no cookie
+    F->>R: Create and save session
     R-->>F: Session ID
     F-->>C: Response header X-Auth-Token
-    Note over C: Client giữ session ID
+    Note over C: Client holds session ID
     C->>F: GET /profile, X-Auth-Token
-    F->>R: Tìm session theo ID
+    F->>R: Find session by ID
     R-->>F: Session attributes
-    F-->>C: Response profile
+    F-->>C: Profile response
 ~~~
 
-Header chỉ mang định danh. Nó không chứa session attributes, không biến session thành JWT và không làm repository trở thành stateless. Server vẫn lưu session và kiểm tra ID trên mỗi request.
+The header only carries an identifier. It does not contain session attributes, does not turn the session into a JWT, and does not make the repository stateless. The server still stores the session and checks the ID on every request.
 
-## 2. Cấu hình HeaderHttpSessionIdResolver
+## 2. Configuring HeaderHttpSessionIdResolver
 
-Trong Servlet application, khai báo bean HttpSessionIdResolver để Spring Session dùng header resolver:
+In a Servlet application, declare an `HttpSessionIdResolver` bean so Spring Session uses the header resolver:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -61,7 +61,7 @@ class SessionIdResolverConfiguration {
 }
 ~~~
 
-Nếu muốn dùng header riêng:
+If you want a custom header name:
 
 ~~~java
 @Bean
@@ -70,13 +70,13 @@ HttpSessionIdResolver httpSessionIdResolver() {
 }
 ~~~
 
-Chỉ chọn một resolver theo thiết kế. HeaderHttpSessionIdResolver đọc session ID từ header đã cấu hình; nó không tự động dùng cookie làm phương án dự phòng. Nếu ứng dụng cần hỗ trợ cả cookie và header, phải cấu hình resolver kết hợp có chủ đích và kiểm thử rõ thứ tự/ưu tiên. Không để một CookieHttpSessionIdResolver khác được đăng ký song song ngoài ý muốn.
+Choose only one resolver by design. `HeaderHttpSessionIdResolver` reads the session ID from the configured header; it does not automatically fall back to cookies. If the application needs to support both cookies and headers, configure a composite resolver intentionally and explicitly test precedence/order. Do not allow another `CookieHttpSessionIdResolver` to be registered in parallel unintentionally.
 
-Spring Boot có thể tự cấu hình SessionRepositoryFilter khi dependency và repository phù hợp. Xác minh ứng dụng chỉ có một filter quản lý HttpSession và bean resolver được filter đó sử dụng. Không đăng ký thêm filter thứ hai chỉ để đổi resolver.
+Spring Boot can auto-configure `SessionRepositoryFilter` when the appropriate dependencies and repository are present. Verify the application has only one filter managing `HttpSession` and that the resolver bean is used by that filter. Do not register a second filter just to change the resolver.
 
-## 3. Tạo session và nhận session ID trong response header
+## 3. Creating a session and receiving the session ID in a response header
 
-Ví dụ controller Servlet tạo session và ghi một thuộc tính:
+Example Servlet controller that creates a session and writes an attribute:
 
 ~~~java
 @RestController
@@ -100,37 +100,37 @@ class SessionProbeController {
 }
 ~~~
 
-Controller không tự đặt session ID vào response. Spring Session filter phối hợp với resolver để phát header khi session được tạo hoặc định danh thay đổi. Ví dụ không trả session ID trong JSON vì ID phải được truyền qua response header và không nên xuất hiện trong body, URL hoặc log.
+The controller does not manually put the session ID into the response. The Spring Session filter coordinates with the resolver to emit the header when a session is created or the identifier changes. The example does not return the session ID in JSON because the ID should travel via the response header and should not appear in the body, URL, or logs.
 
-Với resolver mặc định, tên header thường là X-Auth-Token. Client cần đọc header từ response đầu tiên. Nếu session đã tồn tại và ID không đổi, response tiếp theo không nhất thiết phát lại header; client tiếp tục gửi ID đã nhận. Khi session fixation protection đổi ID, resolver có thể phát ID mới để client thay thế giá trị cũ.
+With the default resolver, the header name is usually `X-Auth-Token`. The client must read the header from the first response. If the session already exists and the ID has not changed, subsequent responses do not necessarily re-emit the header; the client keeps sending the ID it received. When session fixation protection rotates the ID, the resolver can emit the new ID for the client to replace the old value.
 
-## 4. Gửi request tiếp theo không dùng cookie
+## 4. Sending the next request without cookies
 
-Ví dụ dùng curl:
+Example using curl:
 
 ~~~bash
-# Tạo session và xem response headers
+# Create a session and inspect response headers
 curl -i -X POST http://localhost:8080/api/session
 
-# Dùng session ID đã nhận trong X-Auth-Token
+# Use the received session ID in X-Auth-Token
 curl -i -H "X-Auth-Token: <SESSION_ID>" http://localhost:8080/api/profile
 ~~~
 
-SESSION_ID là placeholder. Trong thực tế, lấy giá trị từ response header và giữ trong client state; không ghi ID thật vào shell history, ticket hoặc log chia sẻ. Không dùng cookie jar trong phép thử này vì mục tiêu là xác nhận header là nguồn session ID.
+`SESSION_ID` is a placeholder. In practice, read the value from the response header and keep it in client state; never record a real ID in shell history, tickets, or shared logs. Do not use a cookie jar in this test because the goal is to verify the header is the session ID source.
 
-Để chứng minh request không dựa vào cookie, gửi request có header nhưng không có Cookie, sau đó gửi request chỉ có cookie nhưng không có header. Với resolver header-only, request thứ nhất phải khôi phục session; request thứ hai không được dùng cookie để khôi phục session. Nếu kết quả ngược lại, kiểm tra xem resolver khác hoặc container session management mặc định có còn hoạt động không.
+To prove the request does not rely on cookies, send a request with the header and no `Cookie`, then send a request with only a cookie and no header. With a header-only resolver, the first request must restore the session; the second request must not use the cookie to restore the session. If the opposite happens, check whether another resolver or default container session management is still active.
 
-## 5. Kiểm thử resolver ở mức unit
+## 5. Unit testing the resolver
 
-HeaderHttpSessionIdResolver có thể được kiểm tra độc lập bằng mock Servlet request/response. Các hành vi cần xác minh:
+`HeaderHttpSessionIdResolver` can be tested independently using mock Servlet requests/responses. Behaviors to verify:
 
-- Không có header: không resolve được session ID.
-- Có header hợp lệ: resolver trả session ID từ header.
-- Header name tùy chỉnh: resolver đọc đúng header đã cấu hình.
-- setSessionId: resolver đặt session ID vào response header.
-- expireSession: resolver yêu cầu client loại bỏ định danh theo semantics của implementation.
+- Missing header: no session ID is resolved.
+- Valid header present: resolver returns the session ID from the header.
+- Custom header name: resolver reads the configured header.
+- `setSessionId`: resolver writes the session ID into the response header.
+- `expireSession`: resolver instructs the client to discard the identifier according to implementation semantics.
 
-Ví dụ minh họa với Spring test mocks:
+Illustrative example with Spring test mocks:
 
 ~~~java
 class HeaderResolverTest {
@@ -168,24 +168,24 @@ class HeaderResolverTest {
 }
 ~~~
 
-Đây là ví dụ theo Servlet Spring Test; cần thêm static imports và dependency test tương ứng. Nếu API thay đổi theo phiên bản Spring Session, dùng signature của phiên bản dự án nhưng giữ nguyên mục tiêu kiểm thử. Không assert session ID thật được sinh bởi repository; dùng ID giả trong unit test.
+This example follows Servlet Spring Test; add the corresponding static imports and test dependencies. If the API changes across Spring Session versions, use your project version's signature while keeping the same testing goals. Do not assert a real repository-generated session ID; use synthetic IDs in unit tests.
 
-Test expireSession nên xác minh response header được xử lý theo phiên bản resolver đang dùng. Với header resolver phổ biến, response đánh dấu định danh hết hiệu lực bằng giá trị header rỗng; client phải xóa ID đã lưu thay vì gửi lại giá trị cũ. Đây không phải thao tác xóa cookie.
+An `expireSession` test should verify the response header is handled according to the resolver version in use. With the common header resolver, the response marks the identifier invalid with an empty header value; the client must delete the stored ID instead of resending the old value. This is not a cookie deletion operation.
 
-## 6. Kiểm thử end-to-end qua SessionRepositoryFilter
+## 6. End-to-end testing through SessionRepositoryFilter
 
-Unit test resolver chỉ xác nhận cách đọc/ghi header. Cần integration test để chứng minh session được tạo, lưu và khôi phục qua repository:
+Unit testing the resolver only confirms how headers are read/written. Integration tests are needed to prove sessions are created, saved, and restored via the repository:
 
-1. Gửi POST tạo session mà không gửi Cookie hoặc session header.
-2. Xác minh response có X-Auth-Token hoặc header đã cấu hình khi session ID được phát.
-3. Lấy ID trong bộ nhớ test, không in ra log.
-4. Gửi GET tiếp theo chỉ với header ID; không gửi cookie.
-5. Xác minh controller đọc được attribute đã lưu.
-6. Gửi request chỉ với cookie giả và không có header; xác minh session cũ không được khôi phục.
-7. Gửi request với ID không tồn tại; xác minh ứng dụng xử lý như không có phiên.
-8. Logout session; gửi lại ID cũ và xác minh nó không còn hợp lệ.
+1. Send a POST to create a session without sending `Cookie` or a session header.
+2. Verify the response contains `X-Auth-Token` or the configured header when a session ID is issued.
+3. Capture the ID in test memory without logging it.
+4. Send the next GET with only the ID header; send no cookie.
+5. Verify the controller reads the stored attribute.
+6. Send a request with only a dummy cookie and no header; verify the old session is not restored.
+7. Send a request with a non-existent ID; verify the application treats it as having no session.
+8. Log out the session; resend the old ID and verify it is no longer valid.
 
-Ví dụ một phần assertion bằng MockMvc:
+Partial assertion example with MockMvc:
 
 ~~~java
 mockMvc.perform(post("/api/session"))
@@ -193,41 +193,41 @@ mockMvc.perform(post("/api/session"))
         .andExpect(header().exists("X-Auth-Token"));
 ~~~
 
-Đây mới là một phần của test; cần lấy header từ MvcResult rồi gửi trong request tiếp theo. MockMvc phải có SessionRepositoryFilter trong filter chain. Nếu chỉ tạo MockMvc với controller mà bỏ qua filter, test không kiểm tra được resolver. Với cấu hình phức tạp, dùng embedded Servlet container để xác minh filter chain thực tế.
+This is only part of the test; extract the header from `MvcResult` and send it on the subsequent request. MockMvc must include `SessionRepositoryFilter` in its filter chain. If you build MockMvc with only the controller and skip filters, the test cannot exercise the resolver. For complex setups, use an embedded Servlet container to verify the real filter chain.
 
-## 7. Kiểm thử header tùy chỉnh
+## 7. Testing a custom header
 
-Nếu cấu hình X-Session-Id, mọi request và response test phải dùng đúng tên đó. Kiểm thử cả hai hướng:
+If configured with `X-Session-Id`, all request and response tests must use that exact name. Test both directions:
 
-- Header X-Session-Id có giá trị: resolve thành session ID.
-- Header X-Auth-Token có giá trị nhưng X-Session-Id không có: không khôi phục session.
-- Response tạo session: ID được phát trong X-Session-Id.
-- Expire session: response xử lý header custom theo semantics resolver.
+- `X-Session-Id` header with a value: resolves to the session ID.
+- `X-Auth-Token` header with a value while `X-Session-Id` is absent: does not restore the session.
+- Session-creating response: ID is emitted in `X-Session-Id`.
+- Expire session: response handles the custom header per resolver semantics.
 
-HTTP header name không phân biệt chữ hoa/chữ thường theo chuẩn, nhưng không nên dựa vào việc proxy hoặc test framework tự chuẩn hóa sai cấu hình. Tên header trong CORS allow/expose, API gateway, WAF và logging policy phải thống nhất.
+HTTP header names are case-insensitive by standard, but do not rely on proxies or test frameworks normalizing misconfigurations. Header names in CORS allow/expose, API gateways, WAFs, and logging policies must stay consistent.
 
-Không dùng tên header dễ va chạm với header do proxy quản lý như Host, Connection, Content-Length hoặc Forwarded. Chọn tên riêng và ghi rõ trong API contract.
+Do not use header names likely to collide with proxy-managed headers such as `Host`, `Connection`, `Content-Length`, or `Forwarded`. Choose a dedicated name and document it in the API contract.
 
-## 8. Session ID rotation và session fixation
+## 8. Session ID rotation and session fixation
 
-Spring Security có thể thay session ID sau khi xác thực thành công để giảm nguy cơ session fixation. Khi resolver dùng header, client phải thay ID cũ bằng ID mới được phát trong response header. Nếu client tiếp tục gửi ID cũ, request tiếp theo có thể không còn truy cập được session.
+Spring Security may change the session ID after successful authentication to reduce session fixation risk. When the resolver uses a header, the client must replace the old ID with the new ID emitted in the response header. If the client keeps sending the old ID, subsequent requests may no longer access the session.
 
-Các test cần có:
+Tests should cover:
 
-- Tạo session trước authentication.
-- Thực hiện login với cùng header session ID.
-- Xác minh session ID được rotate theo policy.
-- Xác minh response mang ID mới trong header.
-- Gửi request kế tiếp với ID mới và xác minh authentication/session hoạt động.
-- Gửi request với ID cũ và xác minh không khôi phục được session đã thay ID.
+- Creating a session before authentication.
+- Logging in with that session ID header.
+- Verifying the session ID is rotated per policy.
+- Verifying the response carries the new ID in the header.
+- Sending the next request with the new ID and verifying authentication/session works.
+- Sending a request with the old ID and verifying it cannot restore the rotated session.
 
-Không tắt session fixation protection chỉ để tránh cập nhật token phía client. Hãy cập nhật client để nhận và lưu session ID mới. Với response không có header mới, client giữ ID hiện tại; với response logout/expire, client xóa ID.
+Do not disable session fixation protection just to avoid updating the token on the client. Update the client to receive and store the new session ID. For responses without a new header, the client keeps the current ID; for expire/logout responses, the client clears the ID.
 
-## 9. Logout và xóa header token ở client
+## 9. Logout and clearing the header token on the client
 
-Logout cần invalidate session ở server. Resolver có thể phát response header báo session ID không còn dùng được. Client phải xóa session ID khỏi bộ nhớ và không gửi lại trong request sau.
+Logout must invalidate the session on the server. The resolver can emit a response header signaling that the session ID is no longer usable. The client must remove the session ID from memory and stop sending it on future requests.
 
-Ví dụ client-side pseudocode:
+Client-side pseudocode example:
 
 ~~~javascript
 let sessionId = null;
@@ -253,17 +253,17 @@ async function logout() {
 }
 ~~~
 
-Đây là minh họa luồng; endpoint logout thực tế phải tuân thủ Spring Security và CSRF policy. Nếu response trả ID mới do rotation, client cập nhật ID. Nếu response expire/logout, client xóa ID. Cần xử lý lỗi mạng: server có thể đã invalidate nhưng response bị mất, vì vậy client không nên giả định token vẫn hợp lệ chỉ vì chưa nhận được response.
+This illustrates the flow; the actual logout endpoint must comply with Spring Security and CSRF policy. If a response returns a new ID due to rotation, the client updates the ID. If a response indicates expiration/logout, the client clears the ID. Handle network failures: the server may have already invalidated the session while the response was lost, so the client should not assume the token remains valid just because no response arrived.
 
-Logout từ một tab không tự xóa biến JavaScript trong tab khác. Nếu nhiều tab chia sẻ token qua BroadcastChannel hoặc storage event, cần đồng bộ việc xóa token và không để tab cũ tiếp tục gửi ID đã thu hồi. Server-side invalidation vẫn là nguồn chân lý.
+Logging out from one tab does not automatically clear JavaScript variables in another tab. If multiple tabs share the token via `BroadcastChannel` or storage events, synchronize token deletion and prevent stale tabs from continuing to send a revoked ID. Server-side invalidation remains the source of truth.
 
-## 10. CORS khi frontend và API khác origin
+## 10. CORS when frontend and API have different origins
 
-Khi frontend chạy ở origin khác API, request có custom header như X-Auth-Token thường kích hoạt CORS preflight OPTIONS. Server phải cho phép origin cụ thể, method cần thiết và header session đã chọn.
+When the frontend runs on a different origin from the API, requests with custom headers such as `X-Auth-Token` typically trigger a CORS preflight `OPTIONS` request. The server must allow the specific origin, required methods, and chosen session header.
 
-Frontend cũng cần đọc session ID từ response header. Trình duyệt không cho JavaScript đọc mọi response header cross-origin trừ khi server công bố header đó bằng Access-Control-Expose-Headers.
+The frontend also needs to read the session ID from the response header. Browsers do not allow JavaScript to read all cross-origin response headers unless the server exposes them with `Access-Control-Expose-Headers`.
 
-Ví dụ cấu hình Spring MVC CORS:
+Example Spring MVC CORS configuration:
 
 ~~~java
 @Bean
@@ -282,98 +282,98 @@ WebMvcConfigurer corsConfigurer() {
 }
 ~~~
 
-Đây là ví dụ cho header-based session không dùng cookie. Nếu ứng dụng đồng thời dùng cookie hoặc credential browser-managed khác, chính sách allowCredentials và CORS phải được thiết kế lại; không dùng wildcard origin cùng credential mode. Khi dùng Spring Security, bảo đảm CORS được xử lý phù hợp trước authorization/CSRF và preflight không bị yêu cầu authentication.
+This is an example for header-based sessions without cookies. If the application also uses cookies or other browser-managed credentials, `allowCredentials` and the CORS policy must be redesigned; never use a wildcard origin with credential mode. When using Spring Security, ensure CORS is processed before authorization/CSRF and preflight requests do not require authentication.
 
-Custom header không tự miễn CSRF. Browser thường không tự thêm X-Auth-Token vào request cross-site nếu frontend không có quyền gửi header; preflight và CORS giúp giới hạn việc đó. Nhưng XSS trong frontend origin hoặc CORS misconfiguration có thể cho phép mã độc đọc/đánh cắp session ID. Giữ CSRF protection cho endpoint thay đổi trạng thái theo threat model; không tắt CSRF chỉ vì session ID nằm trong header.
+Custom headers are not automatically immune to CSRF. Browsers normally do not attach `X-Auth-Token` to cross-site requests if the frontend is not permitted to send that header; preflight and CORS help restrict this. However, XSS on the frontend origin or a CORS misconfiguration can let malicious scripts read/steal the session ID. Retain CSRF protection on state-changing endpoints according to your threat model; do not turn off CSRF simply because the session ID lives in a header.
 
-## 11. Bảo vệ session ID trong client
+## 11. Protecting the session ID in the client
 
-Khác cookie HttpOnly, session ID trong custom header thường phải được JavaScript đọc và tự gửi lại. Vì vậy, script chạy được trong origin frontend có thể có khả năng đọc ID từ response header hoặc biến lưu trữ. Header-based session không tự động có lợi thế chống XSS như cookie HttpOnly.
+Unlike an `HttpOnly` cookie, a session ID in a custom header usually has to be read and sent explicitly by JavaScript. Therefore, scripts running in the frontend origin may be able to read the ID from the response header or storage variable. Header-based sessions do not automatically get the XSS protection of `HttpOnly` cookies.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ truyền session ID qua HTTPS.
-- Không đưa ID vào URL, query string, fragment, HTML, analytics hoặc error tracking.
-- Không log request/response header chứa ID tại application, reverse proxy, API gateway hoặc APM.
-- Ưu tiên giữ ID trong memory nếu UX cho phép; tránh lưu lâu trong localStorage nếu không có threat model rõ ràng.
-- Áp dụng CSP, output encoding và dependency hygiene để giảm nguy cơ XSS.
-- Giới hạn TTL, rotate ID sau authentication và invalidate khi logout.
-- Không dùng cùng session ID cho nhiều ứng dụng có trust boundary khác nhau.
+- Transmit the session ID only over HTTPS.
+- Never put the ID in URLs, query strings, fragments, HTML, analytics, or error tracking.
+- Never log request/response headers containing the ID in the application, reverse proxy, API gateway, or APM.
+- Prefer keeping the ID in memory if UX permits; avoid long-lived storage in `localStorage` without an explicit threat model.
+- Apply CSP, output encoding, and dependency hygiene to reduce XSS risk.
+- Limit TTL, rotate the ID after authentication, and invalidate on logout.
+- Never reuse the same session ID across multiple applications with different trust boundaries.
 
-Nếu cần giữ trạng thái đăng nhập qua reload/browser restart, phải cân nhắc cách lưu credential an toàn và rủi ro XSS. Không có lựa chọn storage phía client nào làm bearer token an toàn tuyệt đối trước script độc hại chạy cùng origin. Với browser application truyền thống, cookie HttpOnly có thể phù hợp hơn; header resolver thường hữu ích cho client có khả năng quản lý credential rõ ràng như mobile/native client hoặc service client.
+If login state must persist across reloads/browser restarts, weigh secure credential storage against XSS risks. No client-side storage option makes a bearer token completely safe against malicious scripts running on the same origin. For traditional browser applications, `HttpOnly` cookies may be a better fit; header resolvers are typically useful for clients capable of explicit credential management such as mobile/native or service clients.
 
-## 12. Proxy, gateway và giới hạn header
+## 12. Proxies, gateways, and header limits
 
-Header session ID phải được chuyển nguyên vẹn từ client tới Servlet container. Reverse proxy, API gateway, WAF hoặc ingress có thể:
+The session ID header must pass intact from the client to the Servlet container. A reverse proxy, API gateway, WAF, or ingress can:
 
-- Chặn header chưa được allowlist.
-- Đổi tên hoặc xóa header.
-- Giới hạn tổng kích thước header.
-- Ghi header vào access log.
-- Chuyển request tới upstream có resolver không tương thích.
+- Block headers that are not allowlisted.
+- Rename or strip headers.
+- Enforce total header size limits.
+- Write headers to access logs.
+- Route requests to an upstream with an incompatible resolver.
 
-Kiểm tra cấu hình proxy để cho phép đúng header đã chọn và redaction giá trị trong log. Không tăng giới hạn header toàn hệ thống quá mức chỉ để chấp nhận token bất thường; session ID nên có độ dài hợp lý theo resolver/implementation.
+Check proxy configuration to permit the chosen header and redact its value in logs. Do not raise system-wide header size limits excessively just to accept abnormal tokens; session IDs should have a reasonable length per the resolver/implementation.
 
-Nếu API gateway tự xác thực token rồi chuyển tiếp identity header tới ứng dụng, không dùng nhầm identity header đó làm session ID. Phân biệt rõ header mang session ID với header mang principal/claims. Chỉ tin header identity do gateway đáng tin cậy xóa giá trị client gửi trước đó và tự ghi lại.
+If an API gateway authenticates a token itself and forwards an identity header to the application, do not mistake that identity header for a session ID. Clearly distinguish headers carrying a session ID from headers carrying principal/claims. Only trust identity headers where a trusted gateway strips client-supplied values and overwrites them itself.
 
-## 13. Kiểm thử các trường hợp lỗi
+## 13. Testing error cases
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 | --- | --- |
-| Không có session header | Không khôi phục session cũ |
-| Header rỗng | Không khôi phục session |
-| Header có ID không tồn tại | Session miss; request theo authentication policy |
-| Chỉ có cookie, không có header | Header-only resolver không khôi phục session từ cookie |
-| Header đúng nhưng proxy bỏ header | Request không có session; log/metric giúp xác định proxy path |
-| Header name sai | Không khôi phục session |
-| Session đã hết hạn | ID cũ không khôi phục được session |
-| Logout | Repository invalidate; client xóa ID |
-| Session ID rotation | Client thay bằng ID mới trong response header |
-| CORS preflight | OPTIONS và header được allow/expose đúng |
-| Thiếu expose header | Browser JS không đọc được ID |
-| Redis/JDBC unavailable | Lỗi repository được phân biệt với ID không tồn tại |
-| Header bị log | Redaction test phát hiện và ngăn lộ credential |
+| Missing session header | Does not restore an old session |
+| Empty header | Does not restore a session |
+| Header with non-existent ID | Session miss; request follows authentication policy |
+| Cookie present, no header | Header-only resolver does not restore the session from the cookie |
+| Valid header stripped by proxy | Request has no session; logs/metrics help identify the proxy path |
+| Wrong header name | Does not restore the session |
+| Expired session | Old ID cannot restore the session |
+| Logout | Repository invalidates; client clears the ID |
+| Session ID rotation | Client replaces with the new ID in the response header |
+| CORS preflight | `OPTIONS` and headers are properly allowed/exposed |
+| Missing expose header | Browser JS cannot read the ID |
+| Redis/JDBC unavailable | Repository errors are distinguished from non-existent IDs |
+| Header logged | Redaction tests detect and prevent credential leaks |
 
-Đừng chỉ test resolveSessionIds() rồi kết luận đường đi HTTP hoàn chỉnh. Cần integration test có SessionRepositoryFilter, repository thật hoặc Testcontainers, và request kế tiếp gửi header đã nhận. Nếu frontend chạy cross-origin, bổ sung browser test để xác minh CORS expose header.
+Do not test only `resolveSessionIds()` and conclude the full HTTP path works. You need integration tests with `SessionRepositoryFilter`, a real repository or Testcontainers, and subsequent requests sending the received header. If the frontend runs cross-origin, add browser tests to verify CORS exposed headers.
 
-## 14. Phân biệt header session với Authorization bearer token
+## 14. Distinguishing header sessions from Authorization bearer tokens
 
-X-Auth-Token trong cấu hình HeaderHttpSessionIdResolver là session ID. Nó giúp repository tìm session. Nó không mặc nhiên là OAuth access token, JWT hoặc credential do resource server xác minh chữ ký.
+`X-Auth-Token` in a `HeaderHttpSessionIdResolver` configuration is a session ID. It helps the repository look up a session. It is not by default an OAuth access token, a JWT, or a credential whose signature is verified by a resource server.
 
-| Header credential | Ý nghĩa |
+| Header credential | Meaning |
 | --- | --- |
-| X-Auth-Token do HeaderHttpSessionIdResolver dùng | Định danh session stateful trong Spring Session repository |
-| Authorization: Bearer JWT | Access token được resource server xác minh theo issuer, audience, signature/claims và policy |
-| X-User-Id do proxy gửi | Identity metadata; chỉ tin khi proxy đáng tin cậy kiểm soát và ghi lại |
+| `X-Auth-Token` used by `HeaderHttpSessionIdResolver` | Stateful session identifier in the Spring Session repository |
+| `Authorization: Bearer JWT` | Access token verified by a resource server against issuer, audience, signature/claims, and policy |
+| `X-User-Id` sent by a proxy | Identity metadata; trust only when controlled and written by a trusted proxy |
 
-Không đổi tên session ID thành Authorization: Bearer rồi coi nó tự động tương thích OAuth. Nếu muốn Spring Security xác thực JWT, cấu hình resource server và bearer token authentication riêng. Nếu dùng session-based security, Spring Security khôi phục SecurityContext từ session theo repository.
+Do not rename the session ID to `Authorization: Bearer` and assume it automatically becomes OAuth-compatible. If you want Spring Security to validate JWTs, configure a resource server and bearer token authentication separately. When using session-based security, Spring Security restores `SecurityContext` from the session in the repository.
 
-## 15. Lưu ý khi dùng nhiều ứng dụng hoặc nhiều node
+## 15. Considerations when using multiple applications or nodes
 
-Header resolver không thay đổi cách session được lưu. Nhiều node của cùng ứng dụng vẫn cần repository dùng chung. Nếu client gửi cùng session ID tới node A rồi node B, cả hai node phải dùng cùng Redis namespace hoặc JDBC schema/table và serializer tương thích.
+The header resolver does not change how sessions are stored. Multiple nodes of the same application still need a shared repository. If a client sends the same session ID to node A and then node B, both nodes must use the same Redis namespace or JDBC schema/table and compatible serializers.
 
-Nếu hai ứng dụng độc lập cùng dùng header X-Auth-Token nhưng repository riêng, cùng một giá trị có thể chỉ hợp lệ ở một ứng dụng. Không chia sẻ session ID giữa ứng dụng chỉ vì header name giống nhau. Chia sẻ chủ động cần cùng repository contract, namespace/schema, header policy, serializer và trust boundary.
+If two independent applications both use the `X-Auth-Token` header but separate repositories, the same value may only be valid in one application. Never share session IDs across applications merely because the header name matches. Intentional sharing requires the same repository contract, namespace/schema, header policy, serializer, and trust boundary.
 
-Nếu ứng dụng A và B dùng session timeout hoặc logout policy khác nhau, một bên có thể invalidate session mà bên kia vẫn kỳ vọng còn hiệu lực. Xác định rõ logout có tác động toàn hệ thống hay chỉ trong một ứng dụng; nếu cần SSO giữa các ứng dụng độc lập, cân nhắc OpenID Connect thay cho chia sẻ trực tiếp session.
+If applications A and B use different session timeouts or logout policies, one side may invalidate a session while the other still expects it to be active. Define clearly whether logout applies system-wide or within one application; if SSO across independent applications is needed, consider OpenID Connect instead of direct session sharing.
 
-## 16. Checklist kiểm thử và triển khai
+## 16. Testing and deployment checklist
 
-- [ ] Có đúng một HttpSessionIdResolver được sử dụng bởi SessionRepositoryFilter.
-- [ ] Resolver được cấu hình là HeaderHttpSessionIdResolver với header name thống nhất.
-- [ ] Request tạo session không cần cookie và response phát session ID qua header.
-- [ ] Client giữ ID và gửi lại header trong request tiếp theo.
-- [ ] Request không có header không thể khôi phục session chỉ nhờ cookie.
-- [ ] ID không tồn tại/hết hạn được xử lý như không có phiên; datastore error không bị biến thành miss.
-- [ ] Session ID rotation phát ID mới và client cập nhật giá trị.
-- [ ] Logout invalidate repository session và client xóa ID.
-- [ ] CORS allow header và expose response header đúng origin.
-- [ ] CSRF policy vẫn phù hợp với browser threat model.
-- [ ] HTTPS, XSS protection, log redaction và header size được kiểm tra.
-- [ ] Integration test đi qua filter/repository; browser test xác minh CORS nếu có.
-- [ ] Nhiều node dùng chung repository nếu cùng session ID phải được chuyển giữa node.
+- [ ] Exactly one `HttpSessionIdResolver` is used by `SessionRepositoryFilter`.
+- [ ] The resolver is configured as `HeaderHttpSessionIdResolver` with a consistent header name.
+- [ ] Session-creating requests require no cookies and responses emit the session ID via the header.
+- [ ] Clients retain the ID and resend the header on the next request.
+- [ ] Requests without the header cannot restore a session via cookies alone.
+- [ ] Non-existent/expired IDs are handled as missing sessions; datastore errors are not turned into misses.
+- [ ] Session ID rotation issues a new ID and the client updates its stored value.
+- [ ] Logout invalidates the repository session and the client clears the ID.
+- [ ] CORS allows the request header and exposes the response header to the right origin.
+- [ ] CSRF policy still matches the browser threat model.
+- [ ] HTTPS, XSS protection, log redaction, and header size limits are verified.
+- [ ] Integration tests go through the filter/repository; browser tests verify CORS if applicable.
+- [ ] Multiple nodes share the repository when the same session ID must move between nodes.
 
-## 17. Kết luận
+## 17. Conclusion
 
-HeaderHttpSessionIdResolver cho phép Spring Session nhận session ID từ HTTP header và phát ID qua response header, giúp xây dựng đường đi không dùng cookie. Để kiểm thử đúng, cần tạo session ở request đầu, đọc ID từ header, gửi lại ID trong request tiếp theo và xác minh repository khôi phục đúng attributes mà không có cookie. Cần kiểm tra thêm ID không tồn tại, hết hạn, logout, session fixation rotation, CORS và proxy.
+`HeaderHttpSessionIdResolver` lets Spring Session receive session IDs from an HTTP header and emit IDs via a response header, enabling cookie-free paths. To test properly, create a session on the first request, read the ID from the header, resend the ID on the next request, and verify the repository restores the right attributes without a cookie. Also verify non-existent IDs, expiration, logout, session fixation rotation, CORS, and proxies.
 
-Header-based session vẫn là stateful session và session ID vẫn là bearer credential. Vì JavaScript hoặc client phải giữ và gửi lại ID, cần bảo vệ nó khỏi XSS, log leakage và truyền tải không mã hóa. Chỉ dùng đường đi này khi client thực sự cần quản lý header; giữ repository, resolver, CORS và lifecycle thống nhất để tránh ứng dụng vô tình chấp nhận cả cookie lẫn header theo các quy tắc khác nhau.
+Header-based sessions remain stateful sessions, and the session ID remains a bearer credential. Because JavaScript or the client must hold and resend the ID, protect it against XSS, log leakage, and unencrypted transport. Use this path only when clients genuinely need header management; keep the repository, resolver, CORS, and lifecycle consistent so the application does not accidentally accept both cookies and headers under conflicting rules.

@@ -1,93 +1,93 @@
-# Bảo mật
+# Security
 
-## Ghi nhật ký kiểm toán với dữ liệu được che phù hợp
+## Audit Logging with Appropriate Data Redaction
 
-Khi mô hình ngôn ngữ yêu cầu gọi một công cụ, ứng dụng Spring AI có thể đọc dữ liệu khách hàng, tra cứu đơn hàng, cập nhật trạng thái nghiệp vụ hoặc liên hệ dịch vụ ngoài. Những hành động này cần được kiểm toán để giải thích **ai yêu cầu, ứng dụng cho phép điều gì, công cụ nào thực sự chạy, kết quả ra sao**. Tuy nhiên, nếu ghi nguyên prompt, `ToolContext`, JSON arguments và tool results vào log, chính cơ chế kiểm toán lại có thể làm lộ bí mật hoặc dữ liệu cá nhân.
+When a language model requests a tool call, a Spring AI application may read customer data, look up orders, update business state, or contact external services. These actions must be audited to explain **who requested them, what the application allowed, which tool actually ran, and what the outcome was**. However, logging raw prompts, `ToolContext`, JSON arguments, and tool results turns the audit mechanism itself into a leak of secrets or personal data.
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình chỉ đề xuất tool calls. Ứng dụng sở hữu `@Tool`, `ToolCallback`, schema đầu vào, kiểm tra quyền và thực thi service nghiệp vụ. Vì vậy, thiết kế audit phải bám vào các **quyết định và thao tác thực tế của ứng dụng**, đồng thời che dữ liệu ở ranh giới trước khi ghi vào log, trace hoặc hệ thống lưu trữ kiểm toán.
+In the `SPRING_AI_TOOL_CALLING` module, the model only proposes tool calls. The application owns `@Tool`, `ToolCallback`, input schemas, permission checks, and business service execution. Consequently, audit design must anchor on the **application's actual decisions and operations**, while redacting data at the boundary before writing to logs, traces, or audit storage.
 
-Mục tiêu là tạo một dấu vết đủ để điều tra một tool call mà không cần sao chép toàn bộ hội thoại vào kho log. Bài này dựa trên Spring AI 2.1.0, Spring Boot structured logging và nguyên tắc giảm thiểu dữ liệu trong OWASP Logging Cheat Sheet.
+The goal is to leave a trail sufficient to investigate a tool call without copying entire conversations into log storage. This lesson builds on Spring AI 2.1.0, Spring Boot structured logging, and data minimization principles from the OWASP Logging Cheat Sheet.
 
-### 1. Phân biệt application log, observability và audit log
+### 1. Distinguishing Application Logs, Observability, and Audit Logs
 
-Ba loại dữ liệu này bổ trợ nhau nhưng không có cùng mục đích:
+These three data streams complement one another yet serve different purposes:
 
-| Loại | Câu hỏi cần trả lời | Dữ liệu nên giữ | Khả năng lưu trữ |
+| Type | Question to answer | Data to keep | Storage characteristics |
 | --- | --- | --- | --- |
-| Application log | Hệ thống lỗi ở đâu? | Error code, component, trace ID, thời gian | Có thể lấy mẫu/lọc theo level |
-| Metrics và traces | Tool nào chậm, một request đi qua những dịch vụ nào? | Duration, tên tool, status, span/trace ID | Có thể sampling; metric labels cần cardinality thấp |
-| Security/business audit | Ai thực sự được phép làm gì và thao tác đã hoàn tất chưa? | Actor/tenant tham chiếu, hành động, quyết định quyền, outcome, operation ID | Cần tính toàn vẹn, retention và quyền truy cập riêng |
+| Application logs | Where did the system fail? | Error codes, component, trace ID, timestamp | Can be sampled or filtered by log level |
+| Metrics and traces | Which tool is slow, and which services did a request traverse? | Duration, tool name, status, span/trace ID | May use sampling; metric labels require low cardinality |
+| Security/business audit | Who was actually permitted to do what, and did the operation finish? | Actor/tenant references, action, authorization decision, outcome, operation ID | Requires integrity, retention, and separate access control |
 
-Ví dụ `spring.ai.tool` có thể đo thời gian một callback. Nó không tự chứng minh rằng người dùng có quyền xem đơn hàng hoặc thao tác cập nhật đã commit. Một application log `Tool call failed` cũng không cho biết có bản ghi nào đã được thay đổi trước khi lỗi xảy ra. Audit phải ghi các sự kiện nghiệp vụ ở ranh giới xác thực, thực thi và commit.
+For instance, `spring.ai.tool` can measure a callback's latency. It does not prove by itself that the user had permission to view the order or that an update committed. An application log reading `Tool call failed` also fails to show whether any record was modified before the failure occurred. Audits must record business events at authentication, execution, and commit boundaries.
 
-### 2. Vòng đời một tool call và các điểm audit
+### 2. Tool Call Lifecycle and Audit Points
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient / Advisor
-    participant M as Mô hình
+    participant M as Model
     participant T as ToolCallingManager
-    participant S as Service nghiệp vụ
+    participant S as Business Service
     participant A as Audit sink
 
-    U->>C: Yêu cầu có session đã xác thực
-    C->>M: Prompt và tool definitions
+    U->>C: Request with authenticated session
+    C->>M: Prompt and tool definitions
     M-->>C: Tool-call request
-    C->>T: Chuyển yêu cầu thực thi
-    T->>S: Callback với ToolContext
-    S->>A: TOOL_STARTED (không có arguments thô)
-    S->>S: Kiểm tra tenant, quyền và nghiệp vụ
-    S->>A: AUTHZ_ALLOW hoặc AUTHZ_DENY
-    opt Được phép
-        S->>S: Thực thi hoặc commit giao dịch
-        S->>A: TOOL_SUCCEEDED hoặc TOOL_FAILED
+    C->>T: Forward execution request
+    T->>S: Callback with ToolContext
+    S->>A: TOOL_STARTED (without raw arguments)
+    S->>S: Check tenant, permissions, and business rules
+    S->>A: AUTHZ_ALLOW or AUTHZ_DENY
+    opt Permitted
+        S->>S: Execute or commit transaction
+        S->>A: TOOL_SUCCEEDED or TOOL_FAILED
     end
-    S-->>T: Kết quả / exception
+    S-->>T: Result / exception
     T-->>C: Tool response
-    C->>M: Hội thoại đã cập nhật
-    M-->>C: Câu trả lời cuối
+    C->>M: Updated conversation
+    M-->>C: Final answer
 ```
 
-Một sự kiện `TOOL_REQUESTED` chỉ cho biết mô hình **đề xuất** gọi tool. Nó không chứng minh callback đã được thực thi. `TOOL_STARTED` cho biết ứng dụng đã bắt đầu xử lý. `TOOL_SUCCEEDED` chỉ nên được ghi khi kết quả đã được xác nhận theo hợp đồng nghiệp vụ; với giao dịch database, nên gắn với thời điểm commit thực sự.
+A `TOOL_REQUESTED` event indicates only that the model **proposed** calling a tool. It does not prove the callback ran. `TOOL_STARTED` indicates the application entered execution handling. `TOOL_SUCCEEDED` should be recorded only once the outcome is confirmed under the business contract; for database transactions, tie it to the actual commit point.
 
-| Event | Thời điểm | Ý nghĩa |
+| Event | Timing | Meaning |
 | --- | --- | --- |
-| `TOOL_REQUESTED` | Mô hình trả tool-call request | Đề xuất, chưa thực thi |
-| `TOOL_AUTHZ_ALLOWED` / `TOOL_AUTHZ_DENIED` | Sau kiểm tra quyền | Quyết định sử dụng tool/tài nguyên |
-| `TOOL_CONFIRMATION_REQUIRED` | Trước side effect nếu cần người dùng xác nhận | Vòng tool tạm dừng, chưa thực thi |
-| `TOOL_STARTED` | Callback/service bắt đầu công việc | Đã đi vào đường thực thi |
-| `TOOL_SUCCEEDED` | Kết quả nghiệp vụ thành công | Thành công thực tế theo hợp đồng service |
-| `TOOL_FAILED` | Callback/service thất bại | Lỗi được phân loại |
-| `TOOL_SKIPPED_LIMIT` | Giới hạn tool call ngăn callback chạy | Chưa thực thi |
-| `TOOL_REJECTED` | Chặn bởi policy/approval/validation | Không được phép chạy |
-| `TOOL_RESULT_UNKNOWN` | Timeout sau khi gửi thao tác có side effect | Chưa khẳng định được server đích có commit hay không |
+| `TOOL_REQUESTED` | Model returns tool-call request | Proposed, not yet executed |
+| `TOOL_AUTHZ_ALLOWED` / `TOOL_AUTHZ_DENIED` | After permission check | Decision on tool/resource access |
+| `TOOL_CONFIRMATION_REQUIRED` | Before side effect if user confirmation is needed | Tool loop paused, not yet executed |
+| `TOOL_STARTED` | Callback/service begins work | Entered execution path |
+| `TOOL_SUCCEEDED` | Business outcome succeeds | Real success per service contract |
+| `TOOL_FAILED` | Callback/service fails | Categorized error |
+| `TOOL_SKIPPED_LIMIT` | Tool-call cap blocks callback execution | Not executed |
+| `TOOL_REJECTED` | Blocked by policy/approval/validation | Not allowed to run |
+| `TOOL_RESULT_UNKNOWN` | Timeout after sending side-effecting call | Cannot confirm whether target server committed |
 
-Không phải mọi ứng dụng cần lưu từng event giống nhau. Với tool chỉ đọc, thường có thể ghi `TOOL_SUCCEEDED` hoặc `TOOL_FAILED` kèm outcome và latency. Với tool thay đổi dữ liệu, nên tách các quyết định quan trọng để đủ bằng chứng điều tra.
+Not every application needs identical events for every tool. For read-only tools, logging `TOOL_SUCCEEDED` or `TOOL_FAILED` with outcome and latency is often enough. For data-mutating tools, separate critical decisions so investigative evidence is complete.
 
-### 3. Thiết kế schema audit theo allowlist
+### 3. Designing an Allowlist-Based Audit Schema
 
-Hãy định nghĩa schema cố định trước khi triển khai ghi log. Mỗi field phải có mục đích điều tra hoặc báo cáo cụ thể.
+Define a fixed schema before implementing logging. Every field must serve a concrete investigative or reporting purpose.
 
-| Field | Ví dụ an toàn | Mục đích |
+| Field | Safe example | Purpose |
 | --- | --- | --- |
-| `timestamp` | ISO-8601 UTC | Thứ tự sự kiện |
-| `eventType` | `TOOL_AUTHZ_DENIED` | Loại sự kiện |
-| `toolName` | `lookup_order` | Công cụ liên quan |
-| `tenantRef` | `k3:8ba...` | Đối chiếu tenant mà không xuất ID gốc |
-| `actorRef` | `k3:2d5...` | Đối chiếu principal trong phạm vi cho phép |
-| `conversationRef` | `k3:52c...` | Ghép sự kiện cùng hội thoại |
-| `requestId` / `traceId` | ID ngẫu nhiên do server tạo | Correlation với trace |
-| `toolCallRef` | Tham chiếu có kiểm soát tới tool-call ID | Ghép call và result |
-| `operationRef` | ID idempotency hoặc business command được mã hóa/che | Đối soát thao tác ghi |
-| `decision` | `ALLOW`, `DENY`, `PENDING` | Kết quả authorization/approval |
-| `outcome` | `SUCCEEDED`, `FAILED`, `NOT_EXECUTED`, `UNKNOWN` | Trạng thái thực thi |
-| `errorCode` | `ORDER_NOT_VISIBLE`, `UPSTREAM_TIMEOUT` | Phân loại lỗi không cần stack trace |
-| `durationMs` | `87` | Đo latency và điều tra timeout |
+| `timestamp` | ISO-8601 UTC | Event ordering |
+| `eventType` | `TOOL_AUTHZ_DENIED` | Event category |
+| `toolName` | `lookup_order` | Relevant tool |
+| `tenantRef` | `k3:8ba...` | Correlate tenant without exposing raw ID |
+| `actorRef` | `k3:2d5...` | Correlate principal within permitted scope |
+| `conversationRef` | `k3:52c...` | Group events in the same conversation |
+| `requestId` / `traceId` | Server-generated random ID | Trace correlation |
+| `toolCallRef` | Controlled reference to tool-call ID | Pair call and result |
+| `operationRef` | Encrypted/redacted idempotency or business command ID | Reconcile write operations |
+| `decision` | `ALLOW`, `DENY`, `PENDING` | Authorization/approval outcome |
+| `outcome` | `SUCCEEDED`, `FAILED`, `NOT_EXECUTED`, `UNKNOWN` | Execution status |
+| `errorCode` | `ORDER_NOT_VISIBLE`, `UPSTREAM_TIMEOUT` | Classify errors without stack traces |
+| `durationMs` | `87` | Measure latency and investigate timeouts |
 
-Không mặc định ghi các field như `arguments`, `result`, `prompt`, `completion`, `toolContext`, `authorizationHeader` hoặc `exceptionMessage`. Danh sách cho phép cần đủ hẹp để một thay đổi DTO hoặc tool schema không tự đưa trường nhạy cảm mới vào audit sink.
+Never log fields such as `arguments`, `result`, `prompt`, `completion`, `toolContext`, `authorizationHeader`, or `exceptionMessage` by default. Keep the allowlist narrow enough that adding a field to a DTO or tool schema cannot accidentally leak sensitive values into the audit sink.
 
-Ví dụ bản ghi kiểm toán đã được che:
+Example redacted audit record:
 
 ```json
 {
@@ -105,41 +105,41 @@ Ví dụ bản ghi kiểm toán đã được che:
 }
 ```
 
-Các mã tham chiếu và trace ID ở ví dụ chỉ là giá trị giả. Bản ghi không chứa số điện thoại, mã đơn hàng thô, địa chỉ giao hàng hoặc chi tiết JSON từ mô hình.
+References and trace IDs above are dummy values. The record contains no phone numbers, raw order numbers, shipping addresses, or raw JSON details from the model.
 
-### 4. Phân loại dữ liệu trước khi che
+### 4. Classifying Data Before Redacting
 
-Không có một phép `replace("password", "***")` nào đủ an toàn cho mọi tool. Tool arguments thường là JSON lồng nhau, có danh sách, object, mô tả tự do và dữ liệu do người dùng nhập.
+No single `replace("password", "***")` rule is safe across all tools. Tool arguments are typically nested JSON containing arrays, objects, free-form text, and user-supplied values.
 
-| Loại dữ liệu | Ví dụ | Mặc định nên xử lý |
+| Data category | Examples | Default handling |
 | --- | --- | --- |
-| Bí mật xác thực | Password, API key, access token, cookie, private key | **Không ghi** |
-| Nội dung hội thoại | System/user prompt, completion, file đính kèm | **Không ghi** trong audit thông thường |
-| `ToolContext` | Bearer credential, tenant scope, security principal | Chỉ trích xuất các tham chiếu được phép, không dump toàn map |
-| Dữ liệu cá nhân | Email, điện thoại, địa chỉ, giấy tờ định danh | Bỏ hoặc mask/tokenize/HMAC theo mục đích |
-| Dữ liệu thanh toán | PAN, tài khoản ngân hàng, thông tin giao dịch | Không ghi trực tiếp; chịu chính sách thanh toán riêng |
-| ID nghiệp vụ | Order ID, customer ID, conversation ID | HMAC tham chiếu hoặc mã thay thế nếu cần đối chiếu |
-| Tool arguments không nhạy cảm | Enum `status`, khoảng ngày chuẩn hóa | Chỉ ghi những field đã được duyệt |
-| Tool result | Danh sách đơn hàng, thông tin khách | Thường chỉ ghi `resultClass`, `itemCount` hoặc status |
-| Stack trace/HTTP body | SQL, URL có query, response lỗi từ upstream | Ghi mã lỗi, dependency alias và correlation ID; chi tiết vào kho được bảo vệ nếu thật sự cần |
+| Authentication secrets | Passwords, API keys, access tokens, cookies, private keys | **Do not log** |
+| Conversation content | System/user prompts, completions, attachments | **Do not log** in standard audits |
+| `ToolContext` | Bearer credentials, tenant scope, security principal | Extract only permitted references; never dump the full map |
+| Personal data | Emails, phone numbers, addresses, government IDs | Omit or mask/tokenize/HMAC according to purpose |
+| Payment data | PANs, bank accounts, transaction details | Never log directly; governed by dedicated payment policies |
+| Business IDs | Order IDs, customer IDs, conversation IDs | HMAC references or surrogate IDs if correlation is needed |
+| Non-sensitive tool arguments | Enum `status`, normalized date ranges | Log only explicitly approved fields |
+| Tool results | Order lists, customer info | Usually log only `resultClass`, `itemCount`, or status |
+| Stack traces/HTTP bodies | SQL, URLs with query strings, upstream error bodies | Log error code, dependency alias, and correlation ID; store details in a protected sink only if truly needed |
 
-Các cách che cần được hiểu đúng:
+Redaction techniques must be clearly understood:
 
-- **Omit:** loại hẳn field; là lựa chọn mặc định cho bí mật và nội dung không cần thiết.
-- **Mask:** thay phần lớn ký tự bằng `*`; chỉ phù hợp nếu phần còn lại đã được chính sách duyệt.
-- **Tokenize:** thay giá trị bằng token tra ngược qua kho token được quản lý.
-- **HMAC/pseudonymize:** tạo tham chiếu nhất quán bằng khóa bí mật để đối chiếu mà không xuất giá trị gốc.
-- **Encrypt:** bảo vệ giá trị có thể giải mã; chỉ dùng khi có nhu cầu kiểm toán hợp pháp và kiểm soát khóa/quyền truy cập riêng.
+- **Omit:** drop the field completely; the default choice for secrets and unnecessary content.
+- **Mask:** replace most characters with `*`; suitable only when remaining characters are policy-approved.
+- **Tokenize:** substitute values with tokens reversible only via a managed token vault.
+- **HMAC/pseudonymize:** produce consistent keyed references for correlation without exposing raw values.
+- **Encrypt:** protect decryptable values; use only for legitimate audit needs with separate key management and access controls.
 
-HMAC không làm dữ liệu tự động trở thành “ẩn danh” theo nghĩa pháp lý. Khi còn khả năng liên kết hoặc đối chiếu với người thật, tham chiếu vẫn có thể là dữ liệu cá nhân. Hãy xử lý retention và quyền đọc như với dữ liệu được bảo vệ.
+HMAC does not automatically make data "anonymous" in a legal sense. As long as references can be linked back to real individuals, they may still constitute personal data. Apply retention and access controls as for protected data.
 
-### 5. Giữ mặc định an toàn của Spring AI Observability
+### 5. Keeping Spring AI Observability's Safe Defaults
 
-Spring AI 2.1.0 ghi observation `spring.ai.tool` cho tool execution, gồm tên tool, thời gian thực thi và tracing context. Một số thuộc tính high-cardinality được đưa vào traces, ví dụ `spring.ai.tool.call.id`, `spring.ai.tool.definition.description` và `spring.ai.tool.definition.schema`.
+Spring AI 2.1.0 records the `spring.ai.tool` observation for tool execution, including tool name, duration, and tracing context. Some high-cardinality attributes appear on traces, such as `spring.ai.tool.call.id`, `spring.ai.tool.definition.description`, and `spring.ai.tool.definition.schema`.
 
-**Tool-call arguments và results không được xuất vào span attributes theo mặc định**, vì có thể chứa dữ liệu nhạy cảm. Property bật nội dung là `spring.ai.tools.observations.include-content`.
+**Tool-call arguments and results are not exported as span attributes by default**, because they may hold sensitive data. The property enabling content export is `spring.ai.tools.observations.include-content`.
 
-Tương tự, `ChatClient` và `ChatModel` mặc định không log prompt/completion. Với ứng dụng xử lý dữ liệu nghiệp vụ, nên khai báo rõ chính sách này:
+Similarly, `ChatClient` and `ChatModel` do not log prompts or completions by default. For applications handling business data, declare this policy explicitly:
 
 ```yaml
 spring:
@@ -162,38 +162,38 @@ logging:
     org.springframework.ai: INFO
 ```
 
-`spring.ai.chat.observations.include-error-logging=false` giữ lỗi raw ngoài observation log của chat model. Spring AI có thể ghi các hoạt động tool ở `DEBUG`; chỉ bật `logging.level.org.springframework.ai=DEBUG` trong môi trường kiểm soát và sau khi đánh giá log cụ thể của phiên bản/provider. Việc tắt `include-content` không chứng minh mọi HTTP wire log hoặc custom interceptor đều đã được che.
+`spring.ai.chat.observations.include-error-logging=false` keeps raw errors out of chat model observation logs. Spring AI may log tool activity at `DEBUG`; enable `logging.level.org.springframework.ai=DEBUG` only in controlled environments after reviewing exact logs for your version and provider. Disabling `include-content` does not guarantee that HTTP wire logs or custom interceptors are redacted.
 
-Trong Spring AI Observability, `spring.ai.chat.client.conversation.id` là thuộc tính có thể xuất trong trace khi dùng chat memory. Vì vậy, **traces cũng là một nơi lưu dữ liệu cần kiểm soát truy cập**, không mặc nhiên an toàn chỉ vì ứng dụng không ghi prompt.
+In Spring AI Observability, `spring.ai.chat.client.conversation.id` can appear on traces when chat memory is active. Thus, **traces are also data storage requiring access control**, not inherently safe merely because the app skips prompt logging.
 
-### 6. Audit không được phụ thuộc hoàn toàn vào traces
+### 6. Audits Must Not Depend Entirely on Traces
 
-Traces có thể bị sampling, collector lỗi hoặc bị xóa sớm hơn dữ liệu kiểm toán. Metric `spring.ai.tool` hữu ích để quan sát latency và số tool calls, nhưng không đủ để kiểm chứng một quyết định phân quyền hoặc kết quả cập nhật database.
+Traces may be sampled, dropped by collector failures, or expired earlier than audit retention requires. The `spring.ai.tool` metric helps monitor latency and call counts, yet cannot verify an authorization decision or a database commit outcome.
 
-Thiết kế hai luồng dữ liệu riêng:
+Design two separate data pipelines:
 
 ```mermaid
 flowchart LR
     A[Tool callback / service] --> B[Micrometer Observation]
     A --> C[Audit event allowlist]
-    B --> D[Metrics và traces có sampling]
-    C --> E[Kiểm tra field và che dữ liệu]
-    E --> F[Audit sink có kiểm soát quyền và retention]
+    B --> D[Sampled metrics and traces]
+    C --> E[Validate fields and redact data]
+    E --> F[Audit sink with access control and retention]
 ```
 
-`traceId`/`spanId` giúp liên kết hai luồng trong quá trình điều tra. `traceId` không phải bằng chứng quyền, cũng không phải token để truy cập history. Không đưa tenant/user ID thô vào metric labels: high cardinality làm hỏng khả năng tổng hợp và tăng nguy cơ rò rỉ dữ liệu.
+`traceId`/`spanId` correlate the two streams during investigations. `traceId` is neither proof of authorization nor a token to view history. Never put raw tenant/user IDs into metric labels: high cardinality degrades aggregation and increases data-leak risk.
 
-### 7. Structured logging với Spring Boot
+### 7. Structured Logging with Spring Boot
 
-Spring Boot hỗ trợ log JSON ở các định dạng `ecs`, `gelf` và `logstash`. Ví dụ bật ECS cho stdout:
+Spring Boot supports JSON logging in `ecs`, `gelf`, and `logstash` formats. For example, enabling ECS for stdout:
 
 ```properties
 logging.structured.format.console=ecs
 ```
 
-Structured logging giúp hệ thống phân tích truy vấn theo `eventType`, `toolName`, `outcome` hoặc `errorCode`, thay vì phải parse chuỗi tự do. Nó **không tự che dữ liệu**: nếu ứng dụng thêm nguyên tool arguments vào một field JSON, collector vẫn nhận nguyên giá trị đó.
+Structured logging lets analytics query by `eventType`, `toolName`, `outcome`, or `errorCode` rather than parsing free-form text. It **does not redact data automatically**: if the application adds raw tool arguments to a JSON field, the collector receives those raw values intact.
 
-SLF4J fluent API có thể ghi các trường đã được chuẩn hóa:
+The SLF4J fluent API can emit normalized fields:
 
 ```java
 private static final Logger AUDIT = LoggerFactory.getLogger("ai.tool.audit");
@@ -213,11 +213,11 @@ public void record(AuditEvent e) {
 }
 ```
 
-`ToolAuditEvent` là kiểu record **đã được kiểm soát và che dữ liệu** do ứng dụng định nghĩa. Không cho phép `record(...)` nhận một `Map<String,Object>` tùy ý hoặc `ToolContext` nguyên vẹn. Khi cần audit bền vững cho thao tác quan trọng, có thể dùng audit repository/outbox riêng thay vì chỉ phụ thuộc stdout log của ứng dụng.
+`AuditEvent` is an application-defined **controlled, redacted** record type. Never allow `record(...)` to accept an arbitrary `Map<String,Object>` or an unredacted `ToolContext`. When durable auditing is needed for critical operations, use a dedicated audit repository/outbox rather than relying solely on stdout application logs.
 
-### 8. Tạo tham chiếu HMAC cho các ID cần đối chiếu
+### 8. Generating HMAC References for Correlated IDs
 
-Hash thông thường như `SHA-256(email)` có thể bị đoán bằng dictionary attack, đặc biệt với email, số điện thoại, mã khách hàng ngắn hoặc ID tuần tự. Nếu cần cùng một giá trị luôn có cùng mã tham chiếu để điều tra, có thể dùng HMAC với khóa bí mật chỉ audit service được truy cập.
+Plain hashes like `SHA-256(email)` are vulnerable to dictionary attacks, especially on emails, phone numbers, short customer codes, or sequential IDs. When the same value must map consistently to the same reference for investigation, use an HMAC with a secret key accessible only to the audit service.
 
 ```java
 public final class AuditFingerprint {
@@ -238,17 +238,17 @@ public final class AuditFingerprint {
             mac.update((byte) 0);
             byte[] digest = mac.doFinal(rawValue.getBytes(StandardCharsets.UTF_8));
 
-            // 12 byte đầu (96 bit) cho tham chiếu rút gọn, kèm key version.
+            // First 12 bytes (96 bits) for a compact reference, paired with key version.
             return keyVersion + ":" + HexFormat.of().formatHex(digest, 0, 12);
         }
         catch (GeneralSecurityException ex) {
-            throw new IllegalStateException("Không thể tạo audit reference.", ex);
+            throw new IllegalStateException("Unable to generate audit reference.", ex);
         }
     }
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 String tenantRef = fingerprint.of("tenant", authenticatedTenantId);
@@ -256,15 +256,15 @@ String actorRef = fingerprint.of("actor", authenticatedUserId);
 String orderRef = fingerprint.of("order", orderIdFromToolArguments);
 ```
 
-Các namespace như `tenant`, `actor`, `order` tránh việc hai ID giống chuỗi tạo cùng tham chiếu giữa những loại dữ liệu khác nhau. Khóa phải được lấy từ secret manager/KMS, không hardcode vào source hoặc log. Đặt key version để có thể xoay khóa và quyết định cách tương quan dữ liệu cũ. HMAC chỉ phục vụ audit correlation; **không dùng HMAC reference để xác thực quyền**.
+Namespaces like `tenant`, `actor`, and `order` prevent two identical string IDs across different entity types from producing the same reference. Fetch keys from a secret manager/KMS; never hardcode them in source or logs. Include a key version to support key rotation and historical correlation rules. HMAC is strictly for audit correlation; **never use an HMAC reference to verify authorization**.
 
-Nếu không cần liên kết các sự kiện theo một ID nghiệp vụ, tốt hơn là bỏ field đó hoàn toàn. Với mã phiên có độ ngẫu nhiên cao, đôi khi một request ID độc lập do server tạo đã đủ thay cho mã hóa mọi conversation ID.
+If correlating events by a business ID is unnecessary, dropping the field altogether is safer. With high-entropy session IDs, an independent server-generated request ID is often enough without hashing every conversation ID.
 
-### 9. Ghi audit tại service thực thi, không chỉ tại model response
+### 9. Auditing at the Executing Service, Not Only at the Model Response
 
-`ToolCallingAdvisor` có thể quan sát vòng model, nhưng sự kiện model yêu cầu tool không chứng minh thao tác đã chạy. Đối với audit đáng tin cậy, ghi tại **callback/service boundary** nơi ứng dụng thực sự kiểm tra quyền và thực thi nghiệp vụ.
+`ToolCallingAdvisor` observes model round-trips, yet a model requesting a tool does not prove the operation ran. For trustworthy audits, log at the **callback/service boundary** where the application actually checks permissions and executes business logic.
 
-Ví dụ sau minh họa một tool tra cứu đơn hàng. Các class `AuditSink`, `AuditScope`, `AuditEvent` là thành phần của ứng dụng; `AuditScope` chỉ chứa tham chiếu đã che và được tạo từ danh tính đã xác thực, còn `ToolContext` do server cấp cho request.
+The following example illustrates an order lookup tool. `AuditSink`, `AuditScope`, and `AuditEvent` are application components; `AuditScope` holds only redacted references built from verified identity, and `ToolContext` is populated by the server for the request.
 
 ```java
 @Component
@@ -278,9 +278,9 @@ public class OrderTools {
         this.audit = audit;
     }
 
-    @Tool(description = "Tra cứu đơn hàng mà người dùng hiện tại được phép xem.")
+    @Tool(description = "Look up an order that the current user is permitted to view.")
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext context) {
 
         AuditScope scope = requireServerAuditScope(context);
@@ -291,7 +291,7 @@ public class OrderTools {
         audit.write(AuditEvent.started(scope, "lookupOrder"));
 
         try {
-            // Service kiểm tra tenant, quyền và phạm vi orderId.
+            // Service checks tenant, permissions, and orderId scope.
             OrderSummary result = orders.findVisibleOrder(
                 tenantId, userId, orderId);
 
@@ -319,13 +319,13 @@ public class OrderTools {
 }
 ```
 
-`requireServerAuditScope` và `requireTrustedContextValue` là các helper ứng dụng tự định nghĩa, phải **fail closed** nếu thiếu ngữ cảnh đã xác thực. `AuditScope` chỉ giữ tham chiếu đã che; `tenantId` và `userId` thực tế chỉ dùng cho kiểm tra quyền trong service. `classifySafeErrorCode` chỉ trả mã lỗi thuộc tập cho phép như `UPSTREAM_TIMEOUT`, `NOT_FOUND`, `INTERNAL_ERROR`, không trả `ex.getMessage()`. Các factory của `AuditEvent` phải chỉ xuất trường được allowlist.
+`requireServerAuditScope` and `requireTrustedContextValue` are application-defined helpers that must **fail closed** if verified context is missing. `AuditScope` keeps only redacted references; the real `tenantId` and `userId` are used solely for service authorization checks. `classifySafeErrorCode` returns only allowlisted error codes such as `UPSTREAM_TIMEOUT`, `NOT_FOUND`, or `INTERNAL_ERROR`, never `ex.getMessage()`. `AuditEvent` factories must emit only allowlisted fields.
 
-Ví dụ dùng `@Tool` phía trên đơn giản hóa thời điểm audit. Với tool ghi dữ liệu, cần chuyển `TOOL_SUCCEEDED` sang điểm sau khi transaction thật sự commit, hoặc dùng transactional outbox/commit hook để tránh ghi nhận thành công trước khi dữ liệu được lưu bền vững.
+The `@Tool` example above simplifies audit timing. For write tools, move `TOOL_SUCCEEDED` after the transaction actually commits, or use a transactional outbox/commit hook so success is never recorded before durable persistence.
 
-### 10. Lấy danh tính từ `ToolContext` một cách an toàn
+### 10. Reading Identity Safely from `ToolContext`
 
-Các giá trị `tenantId`, `userId`, quyền hiện tại và `requestId` nên được ứng dụng tạo từ security context, không lấy từ JSON arguments do mô hình sinh. Ví dụ:
+`tenantId`, `userId`, current permissions, and `requestId` should be populated by the application from security context, never taken from model-generated JSON arguments. Example:
 
 ```java
 String answer = chatClient.prompt()
@@ -340,47 +340,47 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Các khóa trong `ToolContext` được callback dùng theo request. Nhưng `ToolContext` chỉ là phương tiện truyền dữ liệu; tự nó không xác thực người gọi. Service vẫn phải kiểm tra quyền bằng danh tính do server đã xác nhận.
+Keys in `ToolContext` are read by callbacks per request. Yet `ToolContext` is only a transport mechanism; it does not authenticate the caller on its own. Services must still verify permissions using server-confirmed identity.
 
-Không ghi nguyên `context.getContext()` vào log hoặc span. Nó có thể chứa access token, tenant scope, session ID, các object nội bộ hoặc metadata được đưa tới MCP tool. Khi cần ghi context, chỉ chọn các reference từ `AuditScope` đã được xây dựng và kiểm tra.
+Never dump raw `context.getContext()` into logs or spans. It may contain access tokens, tenant scopes, session IDs, internal objects, or metadata forwarded to MCP tools. When logging context, select only references from a constructed, validated `AuditScope`.
 
-### 11. Ghép tool-call ID với kết quả và audit event
+### 11. Correlating Tool-Call IDs with Outcomes and Audit Events
 
-Mô hình có thể yêu cầu nhiều tool calls trong một response. Mỗi call có ID để `ToolResponseMessage` được ghép đúng với yêu cầu. Trong Spring AI Observability, `spring.ai.tool.call.id` là thuộc tính trace có thể dùng cho tương quan.
+A model may request multiple tool calls in one response. Each call has an ID so `ToolResponseMessage` matches back to the request. In Spring AI Observability, `spring.ai.tool.call.id` is a trace attribute usable for correlation.
 
-Tuy nhiên, đừng giả định method `@Tool` sẽ luôn nhận **tool-call ID** trực tiếp trong `ToolContext`. ID đó thuộc thông điệp gọi tool và hệ thống điều phối. Nếu cần một audit row cho mỗi call, có thể đặt instrumentation ở `ToolCallingManager` hoặc trong wrapper `ToolCallback` được đăng ký, rồi nối các sự kiện với business operation ID do ứng dụng tạo.
+Do not assume a `@Tool` method will always receive the **tool-call ID** directly in `ToolContext`. That ID belongs to the tool-call message and orchestration layer. If an audit row per call is required, instrument `ToolCallingManager` or wrap registered `ToolCallback` instances, linking events to an application-generated business operation ID.
 
-Một lựa chọn khác là dùng observer advisor có `getOrder()` **lớn hơn** `ToolCallingAdvisor.DEFAULT_ORDER` để quan sát từng vòng. Observer đó có thể ghi `TOOL_REQUESTED`, tên tool và ID tham chiếu sau khi đã sanitization, nhưng **không ghi `TOOL_SUCCEEDED` chỉ vì thấy model request**. Kết quả thực thi phải được xác nhận tại manager/callback/service.
+Another option is an observer advisor with `getOrder()` **greater than** `ToolCallingAdvisor.DEFAULT_ORDER` to observe each round. Such an observer can log `TOOL_REQUESTED`, tool name, and sanitized reference IDs, while **never recording `TOOL_SUCCEEDED` merely because a model request appeared**. Execution outcomes must be confirmed at the manager/callback/service boundary.
 
-Với streaming, các `ToolCallPart` partial chỉ là mảnh arguments. Không ghi mỗi chunk như một lần gọi tool và không thực thi từ một mảnh JSON chưa hoàn chỉnh. Chỉ dùng tool call hoàn chỉnh và event thực thi để đối soát số lần chạy.
+In streaming mode, partial `ToolCallPart`s are incomplete argument fragments. Never log each chunk as a tool invocation and never execute from partial JSON. Use only completed tool calls and execution events to reconcile invocation counts.
 
-### 12. Audit các nhánh đặc biệt của vòng tool calling
+### 12. Auditing Special Branches of the Tool-Calling Loop
 
-Một vòng tool calling có nhiều nhánh kết thúc hợp lệ mà audit phải phân biệt:
+A tool-calling loop has several valid terminal branches that audits must distinguish:
 
-| Tình huống | Nên ghi | Không được suy diễn |
+| Situation | What to log | What never to infer |
 | --- | --- | --- |
-| Model đề xuất tool | `TOOL_REQUESTED` | Chưa chắc tool đã chạy |
-| Chờ human confirmation | `TOOL_CONFIRMATION_REQUIRED` | Chưa có side effect |
-| Người duyệt từ chối | `TOOL_REJECTED`, approverRef và policy version | Không đánh dấu thành công |
-| Tool được chấp thuận và chạy | `TOOL_STARTED`, sau đó outcome thực tế | Approval không thay thế authorization |
-| Chạm tool-call limit | `TOOL_SKIPPED_LIMIT` hoặc `TOOL_PARTIALLY_COMPLETED` | Không rollback các tool trước đã chạy |
-| `returnDirect=true` | Tool outcome + đường trả direct | Không có final model completion thì không được coi là tool failure |
-| Timeout upstream sau request ghi | `TOOL_RESULT_UNKNOWN` cho đến khi đối soát | Không khẳng định thao tác chưa chạy |
+| Model proposes tool | `TOOL_REQUESTED` | Tool has not necessarily executed |
+| Awaiting human confirmation | `TOOL_CONFIRMATION_REQUIRED` | No side effects have occurred |
+| Approver denies | `TOOL_REJECTED`, `approverRef`, and policy version | Never mark as succeeded |
+| Tool approved and executed | `TOOL_STARTED`, followed by actual outcome | Approval does not replace authorization |
+| Tool-call limit reached | `TOOL_SKIPPED_LIMIT` or `TOOL_PARTIALLY_COMPLETED` | Prior executed tools do not roll back automatically |
+| `returnDirect=true` | Tool outcome + direct return path | Absence of a final model completion is not a tool failure |
+| Upstream timeout after write request | `TOOL_RESULT_UNKNOWN` until reconciled | Do not claim the operation did not run |
 
-Spring AI 2.1 hỗ trợ xác nhận tool calls: khi một call trong response cần xác nhận, `ToolCallingManager` có thể tạm dừng **trước khi chạy bất kỳ call nào trong response đó**. Cần audit yêu cầu chờ xác nhận, quyết định allow/deny, danh tính người xác nhận và thời điểm resume như các sự kiện riêng.
+Spring AI 2.1 supports tool call confirmation: when a call in a response requires confirmation, `ToolCallingManager` can pause **before executing any call in that response**. Audit the confirmation request, allow/deny decision, approver identity, and resume timestamp as distinct events.
 
-Nếu một batch có nhiều tool và chạm giới hạn ở giữa, một số thao tác có thể đã thành công. Chỉ audit thành công đối với những callback thực sự hoàn tất; các call phía sau có thể có trạng thái `NOT_STARTED`. Không ghi “batch success” chỉ vì model vẫn tạo được câu trả lời cuối.
+If a batch with multiple tools hits a limit mid-way, some operations may already have succeeded. Audit success only for callbacks that actually completed; subsequent calls may carry `NOT_STARTED`. Never log "batch success" merely because the model still produced a final answer.
 
-### 13. Giữ thông tin lỗi đủ để điều tra mà không lộ dữ liệu
+### 13. Keeping Error Details Useful for Investigation Without Exposing Data
 
-Một exception có thể chứa thông tin rất nhạy cảm: JDBC SQL statement với tham số, URL có query token, response body từ dịch vụ thanh toán, hoặc đường dẫn file nội bộ. Không dùng:
+Exceptions can carry highly sensitive data: JDBC SQL statements with parameters, URLs with query tokens, payment service error bodies, or internal file paths. Avoid:
 
 ```java
 auditLogger.error("Tool {} failed: {}", toolName, ex.getMessage(), ex);
 ```
 
-Đối với audit dùng chung, hãy ánh xạ lỗi thành mã ổn định:
+For shared audit records, map exceptions to stable codes:
 
 ```java
 String code = switch (classifyException(ex)) {
@@ -394,97 +394,97 @@ String code = switch (classifyException(ex)) {
 audit.write(AuditEvent.failed(scope, toolName, elapsedMs, code));
 ```
 
-Log kỹ thuật có thể lưu stack trace trong một kho riêng với quyền truy cập chặt và bộ lọc secret, nếu nhu cầu xử lý sự cố thực sự yêu cầu. Tương tự, tool error response gửi trở lại mô hình phải là thông báo đã được làm sạch; đừng gửi nguyên `Throwable.toString()` vào hội thoại và sau đó ghi lại toàn bộ hội thoại vào audit.
+Technical logs may store stack traces in a separate store with strict access controls and secret scrubbers if incident response requires them. Likewise, tool error responses sent back to the model must be sanitized messages; never push raw `Throwable.toString()` into the conversation and then log the conversation into audits.
 
-### 14. HTTP, database và MCP: audit hành động ngoài hệ thống
+### 14. HTTP, Databases, and MCP: Auditing External Interactions
 
-Khi tool gọi dịch vụ ngoài, có thể cần thêm các trường không nhạy cảm như `dependencyAlias`, `httpStatusClass` (`4xx`, `5xx`) và `attemptNumber`.
+When tools call external services, adding non-sensitive fields like `dependencyAlias`, `httpStatusClass` (`4xx`, `5xx`), and `attemptNumber` can be helpful.
 
-Không nên ghi URL nguyên văn vì query string có thể chứa token, mã khách hàng hoặc thông tin giao dịch. Dùng tên dịch vụ đã đăng ký (`shipping-service`, `order-db`) và HTTP method nếu thực sự cần.
+Avoid logging verbatim URLs because query strings may contain tokens, customer IDs, or transaction details. Log registered service aliases (`shipping-service`, `order-db`) and HTTP methods only if genuinely needed.
 
-Với MCP server, `ToolContext` có thể được chuyển thành metadata tùy converter. Không đưa session ID, access token hoặc dữ liệu quyền của người dùng vào audit event từ một MCP payload nguyên bản. Ghi nhận **alias MCP server, tool name, trạng thái và độ trễ**, giữ các raw request/response ngoài kho log chung. Cơ chế scope credential và phân quyền đối với MCP phải được kiểm tra ở ranh giới gọi server.
+For MCP servers, `ToolContext` can be converted to metadata depending on the converter. Never propagate session IDs, access tokens, or user permission payloads into audit events from raw MCP payloads. Log **MCP server alias, tool name, status, and latency**, keeping raw requests/responses out of shared logs. Credential scoping and authorization for MCP must be verified at the server-call boundary.
 
-Nếu timeout xảy ra sau một request có side effect, không thể kết luận remote service chưa commit. Audit `UNKNOWN` và lưu operation ID/idempotency key (ở dạng reference) để đối soát. Khi nhận được trạng thái xác nhận từ dịch vụ đích, ghi một event mới `TOOL_RECONCILED` thay vì sửa âm thầm event cũ.
+If a timeout happens after a side-effecting request, you cannot assume the remote service rolled back. Audit `UNKNOWN` and store the operation ID/idempotency key (as a reference) for reconciliation. Once the target service confirms status, write a new `TOOL_RECONCILED` event rather than silently mutating the old event.
 
-### 15. Ngăn log injection và nội dung kiểm toán giả
+### 15. Preventing Log Injection and Forged Audit Entries
 
-Arguments, tool results và user prompts là dữ liệu không đáng tin. Kẻ tấn công có thể đưa ký tự xuống dòng, dấu điều khiển terminal hoặc chuỗi giống một log entry vào nội dung. Nếu ứng dụng nối chuỗi trực tiếp, một câu trả lời giả có thể làm người vận hành đọc nhầm ranh giới sự kiện.
+Arguments, tool results, and user prompts are untrusted data. Attackers can inject newlines, terminal control sequences, or strings mimicking log entries. If the application concatenates raw strings, a crafted response can mislead operators about event boundaries.
 
-Biện pháp nên có:
+Recommended controls:
 
-- Ghi structured JSON bằng logger/encoder thực hiện escaping, không tự nối JSON từ chuỗi thô.
-- Giữ danh sách field cố định và type rõ ràng; không map toàn bộ JSON do model sinh vào log.
-- Chặn hoặc chuẩn hóa control characters, `\r`, `\n` và Unicode format characters cho các text field được phép log.
-- Giới hạn độ dài field và kích thước event; không để một tool result lớn làm đầy log queue.
-- Không nhận `eventType`, `outcome`, `tenantRef` hoặc tên quyền từ text của mô hình; các giá trị đó phải do code quyết định.
-- Nếu dùng logger MDC, chỉ đặt các reference đã được che; nhớ dọn MDC sau request và dùng cơ chế truyền context phù hợp với Reactor/async threads.
+- Emit structured JSON through a logger/encoder that escapes fields automatically; never concatenate JSON from raw strings.
+- Keep a fixed field list and explicit types; never map arbitrary model-generated JSON into logs.
+- Strip or normalize control characters, `\r`, `\n`, and Unicode format characters on loggable text fields.
+- Bound field lengths and event sizes; prevent oversized tool results from flooding log queues.
+- Never take `eventType`, `outcome`, `tenantRef`, or permission names from model text; derive them strictly in code.
+- If using logger MDC, store only redacted references; clear MDC after each request and propagate context properly across Reactor/async threads.
 
-Một `errorCode` dạng enum thường tốt hơn một `message` tự do. Nếu cần message cho người vận hành, dùng câu cố định được ánh xạ từ code, không dùng message từ upstream hoặc từ user.
+An enum `errorCode` is usually safer than a free-form `message`. When operators need a human-readable message, map a fixed string from the error code rather than forwarding upstream or user messages.
 
-### 16. Tính toàn vẹn và quyền truy cập kho audit
+### 16. Integrity and Access Control of Audit Storage
 
-Audit log phục vụ điều tra nên được quản lý như dữ liệu an ninh:
+Investigative audit logs should be managed as security-critical data:
 
-1. **Tách quyền:** service chỉ được append; người dùng và công cụ AI không có quyền sửa/xóa event.
-2. **Gửi an toàn:** dùng TLS và xác thực giữa ứng dụng, collector và audit storage.
-3. **Chống sửa đổi:** cấu hình append-only/WORM khi phù hợp, hoặc hash chain/chữ ký và cơ chế phát hiện thay đổi.
-4. **Theo dõi truy cập:** audit cả các lần đọc/xuất/xóa dữ liệu kiểm toán của người quản trị.
-5. **Retention:** giữ đúng thời hạn điều tra/quy định và xóa theo chính sách; tính cả backup và archive.
-6. **Phục hồi:** giám sát pipeline bị ngắt, backlog và tình trạng không ghi được event.
+1. **Separation of duties:** services can only append; users and AI tools have zero edit/delete permissions.
+2. **Secure transport:** enforce TLS and authentication between application, collector, and audit storage.
+3. **Tamper evidence:** configure append-only/WORM storage where appropriate, or hash chains/signatures with tamper detection.
+4. **Access auditing:** audit reads, exports, and deletions performed by administrators on audit data.
+5. **Retention:** retain for investigative/regulatory periods and purge per policy, including backups and archives.
+6. **Resilience:** monitor broken pipelines, backlogs, and event-write failures.
 
-Hash chain hoặc chữ ký giúp **phát hiện sửa đổi** khi khóa, checkpoint và môi trường kiểm chứng được bảo vệ. Nó không tự làm một kho log trở nên bất biến nếu attacker có thể thay cả log và khóa. Bảo mật kho lưu trữ và quyền quản trị vẫn là điều kiện bắt buộc.
+Hash chains or signatures provide **tamper detection** when keys, checkpoints, and verification environments are protected. They do not make a log store immutable if an attacker can replace both logs and keys. Securing storage and admin privileges remains mandatory.
 
-Audit storage và general application log có thể dùng retention khác nhau. Đừng giữ payload thô dài hơn nhu cầu chỉ vì bộ phận điều tra có thể cần sau này; dữ liệu nhạy cảm tích lũy trong kho log là rủi ro tự thân.
+Audit storage and general application logs can use different retention windows. Do not retain raw payloads longer than necessary just in case investigators might want them later; accumulated sensitive data in log stores is a liability in itself.
 
-### 17. Khi hệ thống audit gặp lỗi thì xử lý ra sao?
+### 17. Handling Audit System Failures
 
-Không có một chính sách chung cho mọi loại tool. Hãy xác định **tính bắt buộc của audit** trước khi triển khai:
+No single policy fits every tool category. Define **audit criticality** before deployment:
 
-| Loại thao tác | Chính sách điển hình | Lưu ý |
+| Operation category | Typical policy | Notes |
 | --- | --- | --- |
-| Tra cứu ít nhạy cảm | Có thể ghi async/best effort với cảnh báo khi drop | Theo dõi tỷ lệ mất event |
-| Đọc dữ liệu nhạy cảm | Cần event quyết định quyền đáng tin cậy | Không bỏ qua lỗi audit một cách âm thầm |
-| Thanh toán/xóa dữ liệu/đổi quyền | Audit bền vững theo chính sách nghiệp vụ trước và sau thao tác | Khi không thể ghi event bắt buộc, cân nhắc từ chối thao tác |
-| Ghi DB trong transaction | Audit/outbox cùng transaction khi cần atomicity | Không ghi `SUCCEEDED` trước commit |
-| Gọi API ghi dữ liệu ngoài | Ghi intent/operation ID bền vững rồi đối soát kết quả | Không có transaction phân tán mặc định |
+| Low-sensitivity lookups | May log async/best-effort with drop alerts | Monitor event drop rate |
+| Sensitive data reads | Requires reliable authorization-decision events | Never silently ignore audit failures |
+| Payments/deletions/permission changes | Durable audit per business policy before and after operation | Consider rejecting the operation when mandatory audit fails |
+| In-transaction DB writes | Audit/outbox in the same transaction when atomicity is needed | Never log `SUCCEEDED` before commit |
+| External mutating API calls | Persist intent/operation ID durably, then reconcile outcome | No distributed transaction by default |
 
-Nếu audit sink bị lỗi, ứng dụng cần log/alert bằng kênh quan sát tách biệt mà không chứa dữ liệu nhạy cảm. Với thao tác bắt buộc phải có audit, fail closed hoặc dùng transactional outbox để không thực hiện side effect không thể truy vết. Với công việc có thể chấp nhận mất một phần event, có thể dùng queue hữu hạn nhưng phải theo dõi overflow và retry có giới hạn.
+If the audit sink fails, log/alert via a separate observability channel without sensitive payloads. For operations requiring mandatory auditing, fail closed or use a transactional outbox so untraceable side effects never happen. For workloads tolerating partial loss, bounded queues can be used alongside overflow monitoring and bounded retries.
 
-Không nên tự động retry **toàn bộ tool** chỉ vì audit gửi event thất bại: side effect có thể đã xảy ra. Retry việc ghi audit và retry nghiệp vụ là hai chính sách khác nhau, cần correlation/idempotency riêng.
+Never automatically retry the **entire tool** merely because emitting an audit event failed: the side effect may already have occurred. Retrying audit delivery and retrying business actions are separate policies requiring distinct correlation/idempotency handling.
 
-### 18. Kiểm thử che dữ liệu và tính đúng của audit
+### 18. Testing Redaction and Audit Accuracy
 
-Kiểm thử cần chứng minh **không ghi dữ liệu nhạy cảm**, không chỉ kiểm tra một event có được phát ra.
+Tests must prove that **sensitive data is never logged**, not merely that an event was emitted.
 
-**Kiểm thử dữ liệu:**
+**Data tests:**
 
-- Đưa một token giả `Bearer audit-test-secret-123` vào `ToolContext`, xác nhận token không xuất hiện trong log/trace/audit event.
-- Đưa email, số điện thoại, địa chỉ và `customerId` vào JSON arguments nhiều tầng, xác nhận only allowlisted fields được ghi.
-- Tool result chứa danh sách khách hàng; audit chỉ ghi outcome/count hoặc reference đã che.
-- Exception message chứa URL có query token; audit chỉ chứa `errorCode` và dependency alias.
-- Mã HMAC ổn định trong cùng key version và khác nhau giữa các namespace; không đưa raw ID hoặc key vào output.
-- Trường không nằm trong allowlist được bỏ qua khi DTO/schema tool có field mới.
+- Pass a fake token `Bearer audit-test-secret-123` inside `ToolContext`; assert it never appears in logs, traces, or audit events.
+- Pass emails, phone numbers, addresses, and `customerId` inside nested JSON arguments; assert only allowlisted fields are logged.
+- Tool result returns a customer list; assert audit logs only outcome/count or redacted references.
+- Exception message contains a URL with a query token; assert audit holds only `errorCode` and dependency alias.
+- HMAC digests remain deterministic within a key version and differ across namespaces, with no raw IDs or keys in output.
+- Fields outside the allowlist are ignored when a DTO or tool schema gains new fields.
 
-**Kiểm thử lifecycle:**
+**Lifecycle tests:**
 
-- `TOOL_REQUESTED` chưa tạo `TOOL_SUCCEEDED` nếu callback không chạy.
-- Authorization denied ghi outcome `NOT_EXECUTED`, service nghiệp vụ không được gọi.
-- Confirmation pending ghi `PENDING`, không có event success trước khi được duyệt và thực thi.
-- Một batch thành công một phần có event riêng cho call thành công và call bị giới hạn.
-- Timeout sau thao tác ghi ra `UNKNOWN`, không bị tự hiểu là rollback.
-- `returnDirect` vẫn có audit tool outcome dù không có final model completion.
-- Audit success chỉ xuất hiện sau khi commit/outbox đạt điều kiện đã định nghĩa.
+- `TOOL_REQUESTED` does not emit `TOOL_SUCCEEDED` if the callback never runs.
+- Authorization denial records outcome `NOT_EXECUTED` and business services are never invoked.
+- Pending confirmation records `PENDING`, with zero success events prior to approval and execution.
+- A partially successful batch emits distinct events for succeeded calls and limit-skipped calls.
+- Timeout after a write emits `UNKNOWN`, never misclassified as rolled back.
+- `returnDirect` still audits tool outcome even without a final model completion.
+- Audit success appears only after commit/outbox preconditions succeed.
 
-**Kiểm thử an ninh và vận hành:**
+**Security and operational tests:**
 
-- Chuỗi chứa newline, CRLF, dấu ngoặc kép và control characters không tạo event giả.
-- Hai tenant có cùng mã đơn hàng không trộn audit context.
-- MDC được dọn khi thread được tái sử dụng; reactive context không lẫn tenant.
-- Audit sink outage dẫn đến hành vi fail-closed hoặc degraded đã cấu hình.
-- Collector không nhận raw prompt/tool results khi các cờ `include-content` và `log-prompt` đều tắt.
-- Quyền đọc/xuất audit chỉ dành cho role được cấp và được ghi lại.
+- Strings with newlines, CRLF, quotes, and control characters cannot forge extra events.
+- Two tenants sharing identical order numbers never mix audit contexts.
+- MDC is cleared when threads are reused; reactive contexts never bleed across tenants.
+- Audit sink outages trigger configured fail-closed or degraded behavior.
+- Collectors receive zero raw prompts/tool results when `include-content` and `log-prompt` flags are false.
+- Audit read/export access is restricted to granted roles and itself audited.
 
-Ví dụ kiểm thử event không chứa dữ liệu mật:
+Example test ensuring events contain no secrets:
 
 ```java
 @Test
@@ -511,49 +511,49 @@ void auditNeverContainsSecretsOrRawToolPayload() {
 }
 ```
 
-Đây là test khung; `trustedAuditScope`, `auditedTool`, `inMemoryAuditSink` và `AuditEvent` là thành phần test của ứng dụng. Nên chạy thêm kiểm thử đối với appender JSON và observability exporter thật, vì một event đã che ở service vẫn có thể bị một interceptor khác ghi raw request vào log.
+This is a skeleton test; `trustedAuditScope`, `auditedTool`, `inMemoryAuditSink`, and `AuditEvent` are application test fixtures. Also test with the real JSON appender and observability exporter, because an event properly redacted in the service could still be logged raw by another interceptor.
 
-### 19. Các lỗi triển khai dễ bỏ sót
+### 19. Easy-to-Miss Implementation Mistakes
 
-| Lỗi | Hậu quả | Thay đổi cần làm |
+| Mistake | Consequence | Fix required |
 | --- | --- | --- |
-| Ghi `log.info("Tool args: {}", arguments)` | Lộ PII/token qua log | Ghi action + summary thuộc allowlist |
-| Bật `include-content=true` toàn production | Span chứa arguments và results nhạy cảm | Giữ `false`, chỉ bật khi được phê duyệt và có redaction |
-| Ghi cả `ToolContext` | Lộ principal, tenant, secret, session | Chỉ đưa reference đã che vào audit scope |
-| Chỉ audit model tool request | Tưởng tool đã chạy dù bị deny/limit | Audit tại manager/callback/service |
-| Ghi success trước transaction commit | Audit không khớp trạng thái DB | Ghi sau commit hoặc outbox transactional |
-| Hash ID bằng SHA-256 không khóa | ID dễ bị dò đoán | HMAC có khóa/namespace hoặc bỏ field |
-| Dùng `ex.getMessage()` làm error label | Rò rỉ thông tin upstream | Ánh xạ error code ổn định |
-| Log mọi streaming chunk | Quá tải, lộ partial JSON, đếm sai tool calls | Ghi event sau request hoàn chỉnh và khi thực thi |
-| Dùng trace sampling làm audit duy nhất | Mất event quan trọng | Có audit sink bền vững riêng |
-| Ghi nguyên URL upstream | Query có thể chứa token/PII | Dùng dependency alias và status class |
-| Không che dữ liệu trong export log | Người đọc log lấy được PII | Phân quyền audit + masking khi truy xuất/export |
+| Writing `log.info("Tool args: {}", arguments)` | Leaks PII/tokens into logs | Log action + allowlisted summary |
+| Enabling `include-content=true` across production | Spans capture sensitive arguments and results | Keep `false`; enable only when approved with redaction |
+| Logging entire `ToolContext` | Exposes principal, tenant, secrets, session | Put only redacted references into audit scope |
+| Auditing only model tool requests | Assumes tools ran even when denied/capped | Audit at manager/callback/service |
+| Logging success before transaction commit | Audit disagrees with database state | Log after commit or use transactional outbox |
+| Hashing IDs with unkeyed SHA-256 | IDs are easily brute-forced | Use keyed/namespaced HMAC or omit field |
+| Using `ex.getMessage()` as error label | Leaks upstream internal details | Map to stable error codes |
+| Logging every streaming chunk | Log bloat, partial JSON leaks, miscounted calls | Log events once per complete request and execution |
+| Relying on sampled traces as sole audit | Critical events are dropped | Maintain a dedicated durable audit sink |
+| Logging verbatim upstream URLs | Query strings may carry tokens/PII | Log dependency alias and status class |
+| Failing to mask audit exports | Log readers harvest PII | Enforce audit RBAC + masking on query/export |
 
-### 20. Checklist áp dụng cho mỗi công cụ
+### 20. Per-Tool Checklist
 
-1. Xác định tool chỉ đọc hay có side effect và cần audit những quyết định nào.
-2. Tạo schema audit allowlist với `eventType`, `toolName`, tenant/actor/operation references, outcome và mã lỗi.
-3. Tạo `ToolContext` từ danh tính đã xác thực; không tin ID do mô hình cung cấp.
-4. Không ghi raw prompt, completion, tool arguments, tool results hoặc context theo mặc định.
-5. Dùng HMAC/tokenization chỉ khi có yêu cầu tương quan; quản lý khóa riêng.
-6. Giữ `spring.ai.tools.observations.include-content=false` và các prompt/completion logging flags ở `false`.
-7. Ghi audit tại bước authorization, callback và service commit; tách request của mô hình khỏi execution thực tế.
-8. Ghi cấu trúc JSON, escape/sanitize các field còn lại, giới hạn kích thước log.
-9. Bảo vệ audit sink bằng quyền append, integrity control, retention và audit truy cập đọc.
-10. Định nghĩa chính sách khi audit sink lỗi, đặc biệt với tool có side effect.
-11. Kiểm thử redaction trên nested arguments, exception, MCP metadata và structured logging exporter.
-12. Kiểm tra định kỳ quyền truy cập, sampling, bảo mật collector và thay đổi schema của tool.
+1. Classify whether the tool is read-only or side-effecting and identify which decisions require auditing.
+2. Define an allowlist audit schema with `eventType`, `toolName`, tenant/actor/operation references, outcome, and error code.
+3. Construct `ToolContext` from verified identity; never trust model-supplied IDs.
+4. Never log raw prompts, completions, tool arguments, tool results, or full context by default.
+5. Use HMAC/tokenization only when correlation is required; manage keys separately.
+6. Keep `spring.ai.tools.observations.include-content=false` and prompt/completion logging flags set to `false`.
+7. Audit at authorization, callback, and service commit points; separate model requests from actual execution.
+8. Emit structured JSON, escape/sanitize remaining fields, and bound log payload sizes.
+9. Protect the audit sink with append-only permissions, integrity controls, retention, and read-access auditing.
+10. Define failure policies for audit sink outages, especially for side-effecting tools.
+11. Test redaction across nested arguments, exceptions, MCP metadata, and structured logging exporters.
+12. Periodically review access permissions, sampling, collector security, and tool schema changes.
 
-Ghi nhật ký kiểm toán đúng nghĩa là lưu lại **bằng chứng về quyết định và hành động**, không phải lưu lại mọi dữ liệu mô hình nhìn thấy. Với Spring AI, observation giúp đo lường vòng gọi công cụ; audit riêng tại callback/service giúp xác nhận quyền và kết quả thực thi. Bằng cách giới hạn field, che định danh có kiểm soát, bảo vệ kho lưu trữ và kiểm thử các đường rò rỉ, ứng dụng có thể điều tra sự cố mà không biến log thành nguồn dữ liệu nhạy cảm mới.
+Proper audit logging means preserving **evidence of decisions and actions**, not archiving every byte the model saw. With Spring AI, observations measure the tool-calling loop, while dedicated callback/service audits verify authorization and execution outcomes. By restricting fields, applying controlled identifier redaction, protecting log storage, and testing leak paths, applications can investigate incidents without turning logs into a new store of sensitive data.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1.0 — ToolCallingAdvisor và quan sát từng vòng](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1.0 — ToolCallingAdvisor and Per-Round Observation](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/confirmation.html)
 - [Spring Boot — Structured Logging](https://docs.spring.io/spring-boot/reference/features/logging.html)
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [OWASP — Logging Vocabulary Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html)
 
-Các ví dụ `AuditSink`, `AuditScope`, `AuditFingerprint`, `AuditEvent`, error-code mapping và chính sách lưu trữ audit trong bài là phần ứng dụng tự triển khai; Spring AI không tự cung cấp hệ thống audit nghiệp vụ hoàn chỉnh. Hãy chọn field, retention và quyền đọc theo tính nhạy cảm của dữ liệu và yêu cầu pháp lý áp dụng cho hệ thống thực tế.
+Components such as `AuditSink`, `AuditScope`, `AuditFingerprint`, `AuditEvent`, error-code mappings, and audit retention policies in this lesson are application-implemented; Spring AI does not ship a complete business auditing system out of the box. Choose fields, retention, and read permissions according to data sensitivity and regulatory requirements applicable to your production system.

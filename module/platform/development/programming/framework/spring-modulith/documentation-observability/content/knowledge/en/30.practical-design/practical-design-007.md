@@ -1,42 +1,42 @@
-# Thiết kế dashboard theo luồng nghiệp vụ
+# Designing Dashboards Around Business Flows
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Một dashboard tốt cho ứng dụng **Spring Modulith** cần trả lời được câu hỏi nghiệp vụ: *“Đơn hàng đã đi đến bước nào, đang chậm ở đâu và lỗi thuộc phần nào?”* Nếu chỉ xếp các biểu đồ CPU, số request và số exception cạnh nhau, đội vận hành rất khó nhận ra một luồng trải qua nhiều application module đang bị kẹt.
+A good dashboard for a **Spring Modulith** application must answer the business question: *"Which step has the order reached, where is it slowing down, and which part owns the failure?"* Simply placing CPU charts, request counts, and exception counts side by side makes it very hard for operations teams to tell when a multi-module flow is stuck.
 
-Bài **Thiết kế dashboard theo luồng nghiệp vụ** thuộc chương **Thiết kế thực tế**, trong phạm vi **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Bài kết hợp **module graph**, tài liệu kiến trúc, **Spring Boot Actuator**, **event metrics**, **distributed tracing** và **context propagation** để quan sát một quy trình nghiệp vụ đi qua nhiều module trong cùng ứng dụng Spring Boot, rồi có thể tiếp tục qua message broker.
+The lesson **Designing Dashboards Around Business Flows** belongs to the **Practical Design** chapter within **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. It combines the **module graph**, architecture documentation, **Spring Boot Actuator**, **event metrics**, **distributed tracing**, and **context propagation** to observe a business workflow traversing multiple modules inside one Spring Boot application and potentially continuing across a message broker.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phác thảo luồng nghiệp vụ và ánh xạ từng bước sang application module, event, transaction và hệ thống ngoài.
-2. Phân biệt chỉ số kết quả nghiệp vụ (business KPI), chỉ số vận hành (SLI), metric của application event và trạng thái giao nhận message.
-3. Thiết kế dashboard theo các câu hỏi: **bao nhiêu**, **đến đâu**, **mất bao lâu**, **lỗi ở đâu**, **còn tồn đọng gì**.
-4. Xây dựng metric có tên, đơn vị và nhãn nhất quán; tránh độ phân biệt nhãn (cardinality) quá cao.
-5. Sử dụng traces/logs để điều tra chi tiết mà không kỳ vọng một trace luôn tồn tại xuyên suốt mọi lần retry.
-6. Đặt cảnh báo và kiểm thử dashboard dựa trên bằng chứng runtime, đồng thời đối chiếu với ranh giới module được tài liệu hóa.
+1. Sketch a business flow and map each step to application modules, events, transactions, and external systems.
+2. Distinguish business outcome metrics (business KPIs), operational indicators (SLIs), application event metrics, and message delivery status.
+3. Design dashboards around key questions: **how many**, **how far**, **how long**, **where did it fail**, and **what is still pending**.
+4. Build metrics with consistent names, units, and tags while avoiding excessive label cardinality.
+5. Use traces/logs for deep investigation without assuming a single trace always survives every retry.
+6. Set alerts and test dashboards against runtime evidence, while reconciling with documented module boundaries.
 
-> **Phạm vi ví dụ:** ứng dụng bán hàng gồm ba module `orders`, `payments`, `shipping`, có thể dùng Kafka để externalize một phần event. Các tên metric bắt đầu bằng `shop.flow.*` trong bài là **metric do ứng dụng tự định nghĩa**, không phải metric mặc định của Spring Modulith. Cấu hình Actuator, tracing và cách xuất metric phải phù hợp với phiên bản Spring Boot, Spring Modulith và registry thực tế.
+> **Example scope:** a commerce application with three modules—`orders`, `payments`, and `shipping`—optionally using Kafka to externalize part of its events. Metric names starting with `shop.flow.*` in this lesson are **application-defined metrics**, not default Spring Modulith metrics. Actuator, tracing, and metric export configurations must match your actual Spring Boot, Spring Modulith, and registry versions.
 
-## 1. Bắt đầu từ luồng nghiệp vụ, không bắt đầu từ biểu đồ
+## 1. Start from the Business Flow, Not from Charts
 
-Giả sử khách hàng tạo đơn hàng. Quy trình mong muốn:
+Suppose a customer places an order. The expected workflow:
 
-1. Module **orders** ghi nhận đơn hợp lệ, sau đó phát `OrderPlaced`.
-2. Module **payments** nhận event, thử thu tiền; khi thành công thì phát `PaymentCaptured`, khi thất bại ghi nhận kết quả phù hợp.
-3. Module **shipping** nhận `PaymentCaptured` rồi tạo yêu cầu giao hàng.
-4. Khi cần tích hợp đối tác giao vận, một integration event như `ShipmentRequested` được **externalize** ra broker.
-5. Hệ thống nhận xác nhận giao vận và cập nhật trạng thái **shipment_ready** trong nghiệp vụ.
+1. The **orders** module records a valid order, then publishes `OrderPlaced`.
+2. The **payments** module receives the event and attempts to capture payment; on success it publishes `PaymentCaptured`, and on failure it records the appropriate outcome.
+3. The **shipping** module receives `PaymentCaptured` and creates a shipment request.
+4. When integrating with a shipping carrier, an integration event such as `ShipmentRequested` is **externalized** to a broker.
+5. The system receives shipping confirmation and updates the business status to **shipment_ready**.
 
-Mục tiêu chính của dashboard: trả lời *với những đơn đã được chấp nhận, bao nhiêu đơn tiến được đến mỗi mốc, thời gian chờ bao lâu và mốc nào phát sinh nhiều lỗi?*
+The dashboard's primary goal is to answer: *of the orders accepted, how many reached each milestone, how long did they wait, and which milestone produces the most failures?*
 
 ~~~mermaid
 flowchart LR
-    C["HTTP<br/>Đặt hàng"] --> O["orders<br/>order_accepted"]
+    C["HTTP<br/>Place order"] --> O["orders<br/>order_accepted"]
     O -->|"OrderPlaced"| P["payments<br/>payment_captured"]
     P -->|"PaymentCaptured"| S["shipping<br/>shipment_requested"]
     S -->|"ShipmentRequested"| B[("Message broker")]
-    B --> G["Đối tác giao vận"]
-    G -->|"Trả kết quả"| R["shipping<br/>shipment_ready"]
+    B --> G["Shipping partner"]
+    G -->|"Returns result"| R["shipping<br/>shipment_ready"]
 
     O -. "eventId / orderId" .-> M[("Metrics + logs")]
     P -. "eventId / orderId" .-> M
@@ -44,115 +44,115 @@ flowchart LR
     R -. "eventId / orderId" .-> M
 ~~~
 
-Sơ đồ là **luồng logic**. Nó không khẳng định tất cả event xử lý cùng transaction hoặc cùng trace. Với Spring Modulith, listener sử dụng `@ApplicationModuleListener` thường xử lý sau commit, bất đồng bộ và trong transaction riêng. Khi đi sang broker, luồng vượt qua ranh giới tiến trình. Mỗi ranh giới này ảnh hưởng đến cách đo độ trễ và liên kết telemetry.
+This diagram is a **logical flow**. It does not assert that all events execute in the same transaction or the same trace. In Spring Modulith, listeners using `@ApplicationModuleListener` typically execute post-commit, asynchronously, and in their own transaction. Once crossing to a broker, the flow leaves the process boundary. Every boundary affects how latency is measured and how telemetry correlates.
 
-### 1.1. Bảng ánh xạ nghiệp vụ sang module
+### 1.1. Business-to-Module Mapping Table
 
-| Bước nghiệp vụ | Module / thành phần sở hữu | Tín hiệu thành công | Tình huống cần thấy trên dashboard |
+| Business Step | Owning Module / Component | Success Signal | What the Dashboard Must Reveal |
 |---|---|---|---|
-| Chấp nhận đơn | `orders` | Trạng thái `order_accepted` được lưu | Tỷ lệ từ chối, lỗi ghi dữ liệu, số đơn đầu vào |
-| Thu tiền | `payments` | Trạng thái `payment_captured` được lưu | Tỷ lệ lỗi thanh toán, retry, thời gian xử lý |
-| Yêu cầu giao hàng | `shipping` | Trạng thái `shipment_requested` được lưu | Event tồn đọng, gửi broker lỗi, trễ sau thanh toán |
-| Đối tác nhận yêu cầu | Broker / consumer ngoài ứng dụng | Broker acknowledgment hoặc consumer confirmation, tùy hợp đồng | Producer failures, consumer lag, message bị giao lại |
-| Sẵn sàng giao | `shipping` | Trạng thái `shipment_ready` được lưu | Số đơn quá hạn, thời gian đầu-cuối, tỷ lệ hoàn tất |
+| Order acceptance | `orders` | `order_accepted` state persisted | Rejection rate, persistence errors, incoming order volume |
+| Payment capture | `payments` | `payment_captured` state persisted | Payment failure rate, retries, processing duration |
+| Shipment request | `shipping` | `shipment_requested` state persisted | Event backlog, broker send errors, post-payment lag |
+| Partner receives request | Broker / external consumer | Broker acknowledgment or consumer confirmation, per contract | Producer failures, consumer lag, redelivered messages |
+| Ready to ship | `shipping` | `shipment_ready` state persisted | Overdue orders, end-to-end duration, completion rate |
 
-**Người sở hữu kết quả nghiệp vụ** phải được định nghĩa rõ. Ví dụ, broker xác nhận đã nhận message **không đồng nghĩa** đối tác đã tạo vận đơn. Nếu dashboard gọi trạng thái Kafka acknowledgment là “Giao hàng thành công”, dashboard sẽ gây hiểu nhầm dù mọi metric đều chính xác về kỹ thuật.
+**Business outcome ownership** must be defined explicitly. For example, a broker acknowledging receipt of a message does **not** mean the carrier created a shipping label. Calling Kafka acknowledgment status "Shipment Succeeded" on a dashboard will mislead operators even when every technical metric is accurate.
 
-### 1.2. Module graph là bản đồ, trace là hành trình thực tế
+### 1.2. The Module Graph Is the Map; Traces Are Actual Journeys
 
-Spring Modulith có thể phân tích các application module và giúp sinh tài liệu bằng `Documenter`; khi có hỗ trợ Actuator, endpoint `/actuator/modulith` có thể cho biết các module mà ứng dụng nhận diện ở runtime.
+Spring Modulith analyzes application modules and generates documentation via `Documenter`; with Actuator support, `/actuator/modulith` can expose the modules the application recognizes at runtime.
 
-Dùng module graph để xác minh:
+Use the module graph to verify:
 
-- Module nào sở hữu public API và domain event.
-- Phụ thuộc giữa `orders`, `payments` và `shipping` có hợp lệ không.
-- Một lời gọi trực tiếp xuyên module có thực sự cần thiết, hay nên dùng event.
-- Những tên module nào nên xuất hiện trong metric và trace.
+- Which module owns which public APIs and domain events.
+- Whether dependencies among `orders`, `payments`, and `shipping` are valid.
+- Whether a direct cross-module call is truly needed or should instead be an event.
+- Which module names should appear in metrics and traces.
 
-Dùng runtime telemetry để xác minh **một giao dịch cụ thể có thật sự đi qua các bước đã mô tả hay không**. Graph không chứng minh một event đã được phát; trace bị sample thiếu cũng không chứng minh module không chạy.
+Use runtime telemetry to verify **whether a specific transaction actually walked through the described steps**. The graph does not prove an event was emitted; a trace dropped by sampling does not prove a module didn't run.
 
-## 2. Chọn câu hỏi và KPI trước khi đặt tên metric
+## 2. Choose Questions and KPIs Before Naming Metrics
 
-Dashboard nên đi từ câu hỏi của người dùng tới dữ liệu có thể đo. Một thiết kế tham khảo:
+Dashboards should flow from user questions to measurable data. A reference design:
 
-| Câu hỏi | Chỉ số | Nguồn dữ liệu ưu tiên |
+| Question | Indicator | Preferred Data Source |
 |---|---|---|
-| Trong một giờ có bao nhiêu đơn được chấp nhận? | `orders_accepted` | State transition bền vững hoặc business counter |
-| Bao nhiêu đơn hoàn tất đến `shipment_ready`? | `shipments_ready` | Trạng thái nghiệp vụ đã commit |
-| Bao nhiêu đơn còn chờ bước thanh toán hoặc giao vận? | `pending_count` | Query vào durable state hoặc read model |
-| Đơn đang chờ lâu nhất bao lâu? | `oldest_pending_seconds` | Timestamp của trạng thái đang chờ |
-| 95% lượt xử lý thanh toán mất dưới bao lâu? | `payment_step_p95` | Micrometer Timer histogram theo lượt xử lý |
-| Có bao nhiêu lần gọi dịch vụ thanh toán thất bại? | `payment_attempt_failures` | Counter theo **attempt**, gắn loại lỗi |
-| Có bao nhiêu publication chờ gửi lại? | `publication_backlog` | Event Publication Registry nếu được dùng |
-| Luồng bị đứt trace ở bước nào? | Trace/span và log theo correlation | Tracing backend, log tập trung |
+| How many orders were accepted in an hour? | `orders_accepted` | Durable state transitions or business counter |
+| How many orders reached `shipment_ready`? | `shipments_ready` | Committed business state |
+| How many orders are waiting on payment or shipping? | `pending_count` | Query over durable state or read model |
+| How long has the oldest pending order been waiting? | `oldest_pending_seconds` | Timestamp of the pending state |
+| Under what duration do 95% of payment attempts complete? | `payment_step_p95` | Micrometer Timer histogram per attempt |
+| How many calls to the payment service failed? | `payment_attempt_failures` | Counter per **attempt**, tagged with error category |
+| How many publications are waiting to be retried? | `publication_backlog` | Event Publication Registry if enabled |
+| At which step did trace continuity break? | Traces/spans and correlated logs | Tracing backend, centralized logs |
 
-**Hai kiểu tỷ lệ rất dễ nhầm:**
+**Two ratios commonly confused:**
 
-- **Tỷ lệ thành công trên lượt thử (attempt success ratio):** số lần gọi thành công / tổng số lần thử trong cùng cửa sổ thời gian. Đo chất lượng thành phần kỹ thuật, có thể bị ảnh hưởng bởi retry.
-- **Tỷ lệ hoàn tất đơn hàng theo cohort:** số đơn của **cùng một nhóm đã được chấp nhận** và đạt trạng thái đích / số đơn trong nhóm đó. Đo kết quả nghiệp vụ, đòi hỏi liên kết ID và mốc thời gian trong dữ liệu bền vững.
+- **Attempt success ratio:** successful calls / total attempts in the same time window. Measures technical component health and can be skewed by retries.
+- **Cohort order completion rate:** orders from **the same accepted cohort** that reached the target state / total orders in that cohort. Measures business outcomes and requires correlating IDs and timestamps in durable storage.
 
-Không lấy số `shipment_ready` trong 5 phút gần nhất chia cho số `order_accepted` cùng 5 phút rồi gọi đó là conversion rate, vì các đơn hoàn thành có thể đến từ cửa sổ trước. Với pipeline bất đồng bộ, cách tính ấy có thể lớn hơn 100% hoặc giảm đột ngột dù hệ thống vẫn bình thường.
+Never divide `shipment_ready` over the last 5 minutes by `order_accepted` over the same 5 minutes and call it conversion rate, because completed orders may originate from earlier windows. In asynchronous pipelines, that calculation can exceed 100% or drop abruptly even when the system is healthy.
 
-## 3. Chuẩn hóa ID và ranh giới quan sát
+## 3. Standardize IDs and Observation Boundaries
 
-Một event nên có **eventId** cố định, **orderId** để liên kết dữ liệu nghiệp vụ và **occurredAt** để xác định khi nào sự kiện phát sinh. Khi retry cùng một event, giữ nguyên eventId; nếu xử lý thành công nhiều lần về mặt kỹ thuật, trạng thái nghiệp vụ vẫn phải được cập nhật **idempotent**.
+Each event should carry a fixed **`eventId`**, an **`orderId`** to link business records, and **`occurredAt`** to establish when the event originated. When retrying the same event, keep the same `eventId`; even if processed successfully multiple times technically, business state updates must remain **idempotent**.
 
-Các mã có mục đích khác nhau:
+Different identifiers serve different purposes:
 
-| Giá trị | Dùng để | Nơi lưu/quan sát |
+| Value | Purpose | Where Stored / Observed |
 |---|---|---|
-| `orderId` | Tra cứu một đơn cụ thể | Database nghiệp vụ; log/trace có kiểm soát |
-| `eventId` | Khử trùng lặp, theo dõi một sự kiện qua retry | Event payload, publication registry, logs |
-| `correlationId` | Liên kết các bước của quy trình dài | Payload/header hợp đồng tích hợp và logs |
-| `traceId` | Liên kết span của một hoặc một nhóm lần thực thi | Tracing backend, MDC/log đã cấu hình |
-| `module`, `step`, `outcome` | Phân nhóm đo lường | Metric tags có tập giá trị hữu hạn |
+| `orderId` | Look up a specific order | Business database; controlled logs/traces |
+| `eventId` | Deduplication, tracking an event across retries | Event payload, publication registry, logs |
+| `correlationId` | Linking steps of a long-running workflow | Integration contract payloads/headers and logs |
+| `traceId` | Linking spans of one or a group of executions | Tracing backend, configured MDC/logs |
+| `module`, `step`, `outcome` | Grouping measurements | Bounded-value metric tags |
 
-Đặt **orderId/eventId/traceId** lên nhãn Prometheus là một lỗi thiết kế thường gặp: mỗi ID có thể tạo một chuỗi thời gian mới. Giữ các giá trị nhận diện cao này trong logs, spans hoặc dữ liệu truy vấn; metric nên nhóm bằng tên module, loại bước, kết quả và loại lỗi với số lượng giá trị nhỏ.
+Putting **`orderId`/`eventId`/`traceId`** into Prometheus labels is a classic design mistake: each ID can create a new time series. Keep high-cardinality identifiers in logs, spans, or queryable stores; metrics should group by module name, step type, outcome, and error category with small value sets.
 
-Không đưa toàn bộ payload thanh toán, token, số thẻ hoặc thông tin định danh cá nhân vào trace/log. Các truy vấn drill-down phải tôn trọng quyền truy cập và chính sách giữ dữ liệu.
+Never put full payment payloads, tokens, card numbers, or personally identifiable information into traces or logs. Drill-down queries must respect access controls and data retention policies.
 
-## 4. Thiết kế mô hình đo lường theo bước nghiệp vụ
+## 4. Design a Measurement Model by Business Step
 
-Một quy ước tự định nghĩa có thể dùng những metric sau. Đặt tên nhất quán giúp dễ lọc theo module, kết quả và stage.
+A custom convention can define the following metrics. Consistent naming makes filtering by module, outcome, and stage straightforward.
 
-| Micrometer meter | Kiểu | Tags chính | Ý nghĩa |
+| Micrometer Meter | Type | Primary Tags | Meaning |
 |---|---|---|---|
-| `shop.flow.transition` | Counter | `flow`, `step`, `module`, `result` | Số lần hệ thống ghi nhận **chuyển trạng thái** nghiệp vụ |
-| `shop.flow.step.attempt` | Counter | `flow`, `step`, `module`, `outcome` | Số lượt thực thi, tính cả retry |
-| `shop.flow.step.duration` | Timer | `flow`, `step`, `module` | Thời gian chạy một lượt xử lý của một bước |
-| `shop.flow.end.to.end` | Timer hoặc số đo từ durable state | `flow`, `outcome` | Từ lúc nhận đơn đến mốc hoàn tất |
-| `shop.flow.pending` | Gauge | `flow`, `step` | Số đối tượng còn đợi ở mỗi bước |
-| `shop.flow.oldest.pending.age.seconds` | Gauge | `flow`, `step` | Tuổi tồn đọng cao nhất, đơn vị giây |
-| `shop.flow.publication.pending` | Gauge nếu tự triển khai | `event_type`, `state` | Các publication trong registry chưa hoàn tất |
+| `shop.flow.transition` | Counter | `flow`, `step`, `module`, `result` | Count of recorded **business state transitions** |
+| `shop.flow.step.attempt` | Counter | `flow`, `step`, `module`, `outcome` | Execution attempts, including retries |
+| `shop.flow.step.duration` | Timer | `flow`, `step`, `module` | Execution duration of one step attempt |
+| `shop.flow.end.to.end` | Timer or durable-state measurement | `flow`, `outcome` | From order acceptance to completion milestone |
+| `shop.flow.pending` | Gauge | `flow`, `step` | Count of items waiting at each step |
+| `shop.flow.oldest.pending.age.seconds` | Gauge | `flow`, `step` | Age of oldest pending item, in seconds |
+| `shop.flow.publication.pending` | Gauge if custom-implemented | `event_type`, `state` | Incomplete publications in the registry |
 
-Các meter bắt đầu bằng `shop.flow.*` **đều là thiết kế đề xuất**. Spring Modulith có các metric riêng cho application event, ví dụ `module.events.published` ở những phiên bản và cấu hình observability hỗ trợ. Metric publish nội bộ đó không thay thế `shop.flow.transition` và **không chứng minh message đã tới broker**.
+All meters prefixed with `shop.flow.*` are **proposed custom designs**. Spring Modulith provides its own metrics for application events, such as `module.events.published` in supported versions and observability setups. That internal publication metric does not replace `shop.flow.transition` and **does not prove a message reached the broker**.
 
-### 4.1. Counter cho state transition và attempt
+### 4.1. Counters for State Transitions vs. Attempts
 
-Nếu có 100 đơn được chấp nhận, 95 đơn đã thu tiền và 3 lần retry thanh toán, kết quả có thể là:
+If 100 orders are accepted, 95 payments are captured, and 3 payment retries occur, the counts look like:
 
 - `order_accepted`: 100 business transitions.
 - `payment_captured`: 95 business transitions.
-- `payment_capture`: 98 hoặc nhiều hơn technical attempts, tùy số lần lỗi/thử lại.
+- `payment_capture`: 98 or more technical attempts, depending on failures/retries.
 
-Dùng một metric duy nhất cho cả hai ý nghĩa sẽ gây đếm trùng. Đối với business transition, cập nhật nên gắn với việc chuyển trạng thái thành công **đúng một lần** về mặt dữ liệu; đối với attempt, mỗi lần gọi ra payment gateway là một lượt riêng.
+Using a single metric for both meanings causes double-counting. For business transitions, increment only when the state changes **exactly once** in data; for attempts, every outbound call to the payment gateway is a separate execution.
 
-Metric counter vẫn là telemetry trong bộ nhớ rồi được scrape/export: crash hoặc mất kết nối có thể làm thiếu một số mẫu. Nếu cần báo cáo chính xác phục vụ đối soát tài chính, hãy tính từ database/ledger bền vững, còn metrics dùng để quan sát xu hướng và cảnh báo.
+Metric counters remain in-memory telemetry exported/scraped periodically: crashes or disconnects can drop samples. When exact figures are needed for financial reconciliation, compute them from durable databases/ledgers, and use metrics for trends and alerting.
 
-### 4.2. Thời gian xử lý khác thời gian chờ
+### 4.2. Execution Time vs. Waiting Time
 
-Thời gian gọi payment gateway thường tính bằng vài trăm mili giây, trong khi thời gian từ `payment_captured` đến `shipment_ready` có thể kéo dài hàng phút vì hàng đợi hoặc đối tác.
+Calling a payment gateway usually takes a few hundred milliseconds, whereas moving from `payment_captured` to `shipment_ready` can take minutes due to queues or partners.
 
-Bởi vậy cần tối thiểu hai góc nhìn:
+Therefore, at least two views are needed:
 
-1. **Step execution duration**: thời gian một handler thực sự chạy. Dùng Timer để đo và xây dựng p50/p95/p99.
-2. **Queue/waiting age và end-to-end latency**: tính từ các timestamp nghiệp vụ đã lưu. Dữ liệu này tiếp tục có ý nghĩa sau restart và qua những lần retry.
+1. **Step execution duration**: how long a handler actually runs. Use a Timer to measure and compute p50/p95/p99.
+2. **Queue/waiting age and end-to-end latency**: derived from persisted business timestamps. This data remains meaningful across restarts and retries.
 
-Không đo toàn bộ thời gian chờ hàng giờ bằng cách giữ một HTTP span hoặc transaction mở. Với luồng bất đồng bộ, nên dựa vào durable timestamps và correlation IDs.
+Never measure multi-hour wait times by keeping an HTTP span or transaction open. For asynchronous flows, rely on durable timestamps and correlation IDs.
 
-## 5. Minh họa Java: tạo custom metrics bằng Micrometer
+## 5. Java Example: Creating Custom Metrics with Micrometer
 
-Ví dụ dùng MeterRegistry và các giá trị `enum` để không phát sinh nhãn tùy ý từ ID người dùng:
+Example using `MeterRegistry` and `enum` values so user-supplied IDs never generate arbitrary labels:
 
 ~~~java
 package com.example.shop.observability;
@@ -190,7 +190,7 @@ public class CheckoutMetrics {
         this.registry = registry;
     }
 
-    /** Ghi khi một trạng thái đã được chuyển thành công. */
+    /** Record when a state transition succeeded. */
     public void transitionSucceeded(FlowStep step) {
         Counter.builder("shop.flow.transition")
             .description("Durable business transitions observed by this process")
@@ -202,7 +202,7 @@ public class CheckoutMetrics {
             .increment();
     }
 
-    /** Ghi cho từng lần thực thi, bao gồm cả các lần retry. */
+    /** Record every execution attempt, including retries. */
     public void recordAttempt(
             FlowStep step, boolean success, Duration elapsed) {
 
@@ -226,26 +226,26 @@ public class CheckoutMetrics {
 }
 ~~~
 
-Đây là **mã minh họa phần instrumentation**, chưa phải toàn bộ ứng dụng: cần import, package/API công khai và chính sách visibility phù hợp cho caller. Nếu các module khác phải dùng `CheckoutMetrics`, đặt hợp đồng đo lường trong một module quan sát được công bố hợp lệ hoặc gọi telemetry trong từng module theo thiết kế module graph; không để mã đo lường tạo dependency vòng.
+This is **illustrative instrumentation code**, not a full application: you still need proper imports, public packages/APIs, and visibility rules for callers. If other modules need `CheckoutMetrics`, expose the measurement contract in a valid observable module or record telemetry inside each module per your module graph—never let instrumentation code create cyclic dependencies.
 
-Ví dụ ở tầng nghiệp vụ:
+Example at the business layer:
 
 ~~~java
-// Ví dụ giả định repository cung cấp thao tác chuyển trạng thái có điều kiện.
-// changed=true chỉ khi bản ghi thật sự chuyển sang PAYMENT_CAPTURED.
+// Example assuming repository provides a conditional state transition.
+// changed=true only when the record actually transitions to PAYMENT_CAPTURED.
 boolean changed = orders.markPaymentCapturedIfPending(orderId);
 if (changed) {
     checkoutMetrics.transitionSucceeded(CheckoutMetrics.FlowStep.PAYMENT_CAPTURED);
 }
 ~~~
 
-**Lưu ý về transaction:** đoạn code trên minh họa thời điểm đo theo **kết quả state transition**. Nếu method còn đang trong transaction có thể rollback sau khi tăng counter, metric và database có thể lệch. Với yêu cầu chặt chẽ, hãy đo sau commit, phát tín hiệu từ transaction thành công hoặc tính KPI chính xác từ durable state. Đo sau commit cũng không đảm bảo tuyệt đối metric không mất khi process chết ngay sau commit.
+**Transaction note:** the snippet above illustrates recording upon the **state transition result**. If the method is inside a transaction that can roll back after incrementing the counter, metrics and database state can diverge. For strict accuracy, record after commit, emit from successful transaction completion, or compute KPIs directly from durable state. Even recording post-commit does not guarantee zero metric loss if the process crashes immediately after committing.
 
-Việc thống nhất quy tắc ghi metric quan trọng hơn việc dùng cùng tên class. Hãy xác định rõ mỗi metric phản ánh **attempt** hay **state transition đã commit** và kiểm tra tác động của retry.
+Agreeing on the recording rule matters more than sharing a class name. Clearly specify whether each metric reflects an **attempt** or a **committed state transition**, and test the effect of retries.
 
-## 6. Cấu hình Actuator, Prometheus và tracing
+## 6. Configure Actuator, Prometheus, and Tracing
 
-Một cấu hình Gradle Groovy DSL minh họa các dependency có liên quan:
+An illustrative Gradle Groovy DSL configuration showing relevant dependencies:
 
 ~~~groovy
 dependencies {
@@ -255,9 +255,9 @@ dependencies {
 }
 ~~~
 
-Phiên bản nên được quản lý bởi Spring Boot/Spring Modulith BOM phù hợp. Nếu cần gửi trace tới backend, bổ sung tracing bridge, exporter và cấu hình endpoint theo phiên bản đang dùng; starter Insight không tự dựng collector.
+Versions should be managed by compatible Spring Boot/Spring Modulith BOMs. To ship traces to a backend, add a tracing bridge, exporter, and endpoint configuration matching your version; the Insight starter does not stand up a collector on its own.
 
-Ví dụ chỉ dành cho môi trường kiểm thử có bảo vệ:
+Example strictly for a protected test environment:
 
 ~~~yaml
 spring:
@@ -274,9 +274,9 @@ management:
       probability: 1.0
 ~~~
 
-Trong production, chỉ expose những endpoint được yêu cầu và bảo vệ bằng network policy, authentication/authorization. `/actuator/modulith` chỉ tồn tại nếu Spring Modulith Actuator endpoint thực sự được đăng ký; khai báo trong danh sách `include` không tự tạo endpoint.
+In production, expose only required endpoints and protect them via network policies and authentication/authorization. `/actuator/modulith` exists only if the Spring Modulith Actuator endpoint is actually registered; listing it in `include` does not create the endpoint by itself.
 
-Để kiểm chứng khi ứng dụng đã chạy:
+To verify once the application is running:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -285,21 +285,21 @@ curl -i http://localhost:8080/actuator/metrics
 curl -i http://localhost:8080/actuator/prometheus
 ~~~
 
-**Ba kiểm tra khác nhau:**
+**Three distinct checks:**
 
-- `/actuator/modulith`: mô hình application module được nhận diện.
-- `/actuator/metrics`: các meter có trong registry lúc chạy.
-- `/actuator/prometheus`: dữ liệu xuất theo định dạng Prometheus; cần Prometheus registry và quyền truy cập phù hợp.
+- `/actuator/modulith`: discovered application module model.
+- `/actuator/metrics`: meters registered at runtime.
+- `/actuator/prometheus`: data exported in Prometheus format; requires the Prometheus registry and proper access permissions.
 
-Nếu chỉ thấy application module nhưng không có business metric, hãy kích hoạt workload tạo state transition và xác minh `CheckoutMetrics` được gọi thật. Nếu có metrics nhưng không có trace, kiểm tra instrumentation, sampling, tracing bridge, exporter và collector. Không coi một endpoint HTTP 401/403 là bằng chứng ứng dụng thiếu Actuator.
+If you see application modules but no business metrics, trigger a workload that causes state transitions and verify `CheckoutMetrics` is actually invoked. If metrics appear without traces, check instrumentation, sampling, tracing bridge, exporter, and collector. Never treat HTTP 401/403 on an endpoint as proof that the application lacks Actuator.
 
-## 7. Chuyển từ metric sang câu truy vấn dashboard
+## 7. Translate Metrics into Dashboard Queries
 
-Giả sử sử dụng Prometheus và Grafana. Với MeterRegistry Prometheus, các tên dạng `shop.flow.*` thường được chuẩn hóa sang snake_case; counter `shop.flow.transition` hiển thị như `shop_flow_transition_total`, timer `shop.flow.step.duration` xuất thành các series thời gian với hậu tố `_seconds`. Cần **kiểm tra tên thực tế từ `/actuator/prometheus`**, vì naming conventions và phiên bản registry có thể khác.
+Assume Prometheus and Grafana are used. With Micrometer's Prometheus `MeterRegistry`, names like `shop.flow.*` are typically normalized to snake_case: counter `shop.flow.transition` appears as `shop_flow_transition_total`, and timer `shop.flow.step.duration` exports duration series with a `_seconds` suffix. Always **verify exact names on `/actuator/prometheus`**, as naming conventions and registry versions can vary.
 
-Các query bên dưới là ví dụ minh họa và cần sửa theo series thực tế.
+The queries below are illustrative examples and must be adapted to your actual series.
 
-### 7.1. Số đơn được chấp nhận trong một giờ
+### 7.1. Orders Accepted in One Hour
 
 ~~~promql
 sum(
@@ -313,9 +313,9 @@ sum(
 )
 ~~~
 
-Đây là **số transition được metric ghi nhận** trong cửa sổ, không phải truy vấn kế toán đảm bảo chính xác tuyệt đối nếu process restart hoặc exporter mất dữ liệu.
+This represents **metric-recorded transitions** within the window, not an exact accounting audit if processes restart or exporters drop data.
 
-### 7.2. Số lần thử thanh toán lỗi trong năm phút
+### 7.2. Failed Payment Attempts in Five Minutes
 
 ~~~promql
 sum(
@@ -329,9 +329,9 @@ sum(
 )
 ~~~
 
-Trên cùng một dashboard, thêm panel số lần thử thành công để phân biệt hệ thống hoàn toàn dừng gọi gateway với hệ thống vẫn gọi nhưng bị lỗi nhiều.
+On the same dashboard, add a panel for successful attempts so operators can tell a system that stopped calling the gateway apart from one calling it repeatedly with high failures.
 
-### 7.3. Tỷ lệ lỗi payment gateway theo lượt thử
+### 7.3. Payment Gateway Failure Ratio per Attempt
 
 ~~~promql
 sum(rate(shop_flow_step_attempt_total{
@@ -346,9 +346,9 @@ clamp_min(
 )
 ~~~
 
-Đây là **failure ratio theo attempt**; nếu một đơn lỗi hai lần rồi thành công ở lần thứ ba, sẽ có hai failed attempts nhưng cuối cùng đơn vẫn hoàn thành. Không diễn giải tỷ lệ này như conversion rate của đơn hàng.
+This is an **attempt failure ratio**; if an order fails twice and succeeds on the third try, there are two failed attempts even though the order ultimately completes. Do not interpret this ratio as order conversion rate.
 
-### 7.4. p95 thời gian xử lý một lượt thanh toán
+### 7.4. p95 Duration of a Payment Attempt
 
 ~~~promql
 histogram_quantile(
@@ -364,11 +364,11 @@ histogram_quantile(
 )
 ~~~
 
-Query cần **histogram bucket** được bật, ví dụ qua `publishPercentileHistogram()` của Timer minh họa. Nếu registry không xuất `_bucket`, phải kiểm tra cấu hình histogram thực tế thay vì suy ra không có request nào. Thời gian p95 trong query tính bằng **giây**, là thời gian một attempt chứ không phải toàn bộ thời gian từ khi đơn được nhận tới lúc hoàn tất.
+This query requires **histogram buckets** to be enabled, e.g., via `publishPercentileHistogram()` on the example Timer. If the registry does not export `_bucket` series, check actual histogram configuration rather than assuming zero requests occurred. The p95 in this query is in **seconds** and measures one attempt, not the total time from order receipt to completion.
 
-### 7.5. Backlog theo bước và tuổi đơn chờ lâu nhất
+### 7.5. Backlog per Step and Oldest Pending Order Age
 
-Nếu ứng dụng tự cung cấp gauge từ database/read model, có thể dùng:
+If the application exposes gauges backed by a database/read model, you can query:
 
 ~~~promql
 sum by (step) (
@@ -382,129 +382,129 @@ max by (step) (
 )
 ~~~
 
-Hai tên trên là tên Prometheus minh họa cho gauge do hệ thống triển khai. Nếu dữ liệu trạng thái nằm trên nhiều replica cùng nhìn **chung một database**, không được `sum` một gauge toàn hệ thống lặp lại trên mỗi replica, vì sẽ đếm trùng. Khi đó cần chọn một nguồn xuất duy nhất hoặc tổng hợp theo cách phù hợp với semantics của gauge.
+These two names are illustrative Prometheus names for application-provided gauges. If state lives in **one shared database** queried by multiple replicas, do not `sum` a system-wide gauge duplicated across every replica, or you will double-count. Either emit from a single elected source or aggregate according to the gauge's true semantics.
 
-Một backlog tăng mà attempt rate vẫn ổn định có thể báo hiệu năng lực xử lý nhỏ hơn đầu vào; một backlog tăng đồng thời externalization failure tăng có thể là lỗi broker; một backlog lớn chỉ ở trạng thái `shipment_ready` có thể đến từ hệ thống giao vận chậm.
+A rising backlog with steady attempt rates suggests processing capacity is below inflow; a rising backlog alongside rising externalization failures points to a broker issue; a large backlog solely at `shipment_ready` points to a slow shipping partner.
 
-## 8. Bố cục dashboard theo hành trình
+## 8. Journey-Oriented Dashboard Layout
 
-Dashboard nên có nhiều mức nhìn, từ kết quả nghiệp vụ tới điểm nghẽn kỹ thuật.
+A dashboard should offer layered views, from business outcomes down to technical bottlenecks.
 
-### 8.1. Lớp 1 — Tình trạng chung
+### 8.1. Layer 1 — Overall Health
 
-Ở phần đầu trang nên có những panel đọc được trong vài giây:
+At the top of the page, place panels readable in seconds:
 
-| Panel | Câu hỏi | Cách thể hiện |
+| Panel | Question | How to Present |
 |---|---|---|
-| Đơn đã chấp nhận | Đầu vào quy trình bao nhiêu? | Single stat + xu hướng theo giờ |
-| Đơn hoàn tất theo cohort | Nhóm đơn gần đây hoàn tất đến đâu? | Tỷ lệ từ durable state, có độ trễ theo tuổi cohort |
-| Đơn tồn đọng | Có bao nhiêu đơn cần xử lý tiếp? | Stat + phân bổ theo bước |
-| Đơn tồn lâu nhất | Có đơn nào vượt thời gian cho phép? | Thời gian lớn nhất + mốc kỳ vọng |
-| Lỗi xử lý hiện tại | Payment/shipping đang lỗi nhiều không? | Failure ratio theo attempt |
-| Độ trễ đầu-cuối | Khách hàng thực sự chờ bao lâu? | p50/p95 từ timestamp nghiệp vụ |
+| Orders accepted | What is workflow inflow? | Single stat + hourly trend |
+| Cohort completion | How far have recent orders progressed? | Ratio from durable state, lagged by cohort age |
+| Pending orders | How many orders need follow-up processing? | Stat + breakdown by step |
+| Oldest pending order | Are any orders past acceptable wait time? | Max age + expected threshold |
+| Current processing errors | Are payments/shipping failing heavily? | Attempt failure ratio |
+| End-to-end latency | How long do customers actually wait? | p50/p95 from business timestamps |
 
-Không nhồi mọi panel vào một màn hình. Với cửa sổ 5 phút, hiển thị trạng thái hệ thống gần thực; với cửa sổ 24 giờ, hiển thị xu hướng; với conversion theo cohort, ghi rõ **cohort bắt đầu khi nào** và những đơn chưa đủ thời gian hoàn tất.
+Do not cram every panel onto one screen. Use a 5-minute window for near-real-time status and a 24-hour window for trends; for cohort conversion, explicitly state **when the cohort started** and distinguish orders that have not yet had enough time to finish.
 
-### 8.2. Lớp 2 — Funnel có tính đến thời gian chờ
+### 8.2. Layer 2 — Time-Aware Funnel
 
-Ví dụ dữ liệu một cohort được nhận trong một giờ:
+Example data for a cohort received within one hour:
 
-| Mốc | Số đơn của cùng cohort | Diễn giải |
+| Milestone | Orders in Same Cohort | Interpretation |
 |---|---:|---|
-| `order_accepted` | 1.000 | Tập ban đầu |
-| `payment_captured` | 940 | 60 đơn chưa thu tiền hoặc bị từ chối |
-| `shipment_requested` | 925 | 15 đơn đã thu tiền nhưng chưa tạo yêu cầu giao |
-| `shipment_ready` | 900 | 25 đơn đã yêu cầu nhưng còn chờ xác nhận |
+| `order_accepted` | 1,000 | Initial cohort |
+| `payment_captured` | 940 | 60 not yet captured or declined |
+| `shipment_requested` | 925 | 15 paid but shipment not yet requested |
+| `shipment_ready` | 900 | 25 requested and awaiting carrier confirmation |
 
-Số liệu ở bảng là **giả định minh họa**, không phải dữ liệu dự án. Nếu cohort chưa đủ tuổi, phần `shipment_ready` thấp có thể chỉ là **đơn đang trong thời gian chờ hợp lệ**. Nên đặt thêm chỉ số *pending within SLO* và *pending overdue* cho từng mốc.
+Numbers in the table are **illustrative assumptions**, not live project data. If a cohort is young, a low `shipment_ready` count may simply reflect **orders within normal waiting time**. Split each milestone into *pending within SLO* and *pending overdue*.
 
-Funnel giúp nhìn thấy bước rơi nhiều; trace và logs dùng để chẩn đoán **vì sao**. Funnel không nên thay thế state machine chính thức của nghiệp vụ, nhất là khi có nhánh hoàn tiền, hủy đơn hoặc giao hàng thất bại.
+Funnels highlight where drop-off occurs; traces and logs diagnose **why**. Funnels should not replace the official business state machine, especially when refunds, cancellations, or failed deliveries exist.
 
-### 8.3. Lớp 3 — Thời gian, retry và publication
+### 8.3. Layer 3 — Timing, Retries, and Publications
 
-Nhóm các panel theo module hoặc nghiệp vụ thay vì trộn các số không cùng đơn vị:
+Group panels by module or business capability instead of mixing metrics with incompatible units:
 
-- **Payments:** throughput theo attempts, tỷ lệ lỗi, p95 gateway duration, số đơn chờ thu tiền quá hạn.
-- **Shipping:** số event `PaymentCaptured` đã nhận, số `ShipmentRequested`, backlog, số lần giao lại và độ trễ sang trạng thái `shipment_ready`.
-- **Broker/externalization:** publish acknowledgments, failure rate, consumer lag và publication pending/failed nếu dùng Event Publication Registry.
-- **Trace quality:** có span qua module boundary không, các trace bị thiếu context ở đâu, exporter có gửi được không.
+- **Payments:** attempt throughput, error ratio, p95 gateway duration, overdue pending payments.
+- **Shipping:** `PaymentCaptured` events received, `ShipmentRequested` count, backlog, redelivery count, and lag to `shipment_ready`.
+- **Broker/externalization:** publish acknowledgments, failure rate, consumer lag, and pending/failed publications if using the Event Publication Registry.
+- **Trace quality:** whether spans cross module boundaries, where traces lose context, and whether exporters succeed.
 
-Đừng gộp **application events published**, **Kafka records published** và **consumer processing completed** thành một metric “event success”. Ba số này phản ánh các thời điểm và bảo đảm khác nhau.
+Never merge **application events published**, **Kafka records published**, and **consumer processing completed** into a single "event success" metric. Those three figures reflect different points in time and different guarantees.
 
-### 8.4. Lớp 4 — Drill-down theo transaction cụ thể
+### 8.4. Layer 4 — Drill-Down to Specific Transactions
 
-Khi một panel báo lỗi, người trực vận hành cần nhấp hoặc lọc theo thông tin đã được phép truy cập để đi đến:
+When a panel signals an issue, on-call responders must be able to click or filter using authorized fields to reach:
 
-1. Danh sách các đơn tồn đọng hoặc lỗi trong cửa sổ thời gian.
-2. Log tập trung với `orderId`, `eventId` hoặc `correlationId` đã được kiểm soát.
-3. Một trace có span của HTTP request, module entry và handler tương ứng.
-4. Tình trạng message ở broker và publication registry nếu sự cố liên quan đến externalization.
-5. Hành động phục hồi: retry có kiểm soát, bù trừ hoặc hỗ trợ thủ công theo quy trình.
+1. Lists of overdue or failed orders in the time window.
+2. Centralized logs filtered by controlled `orderId`, `eventId`, or `correlationId`.
+3. A trace showing the HTTP request, module entry, and corresponding handler spans.
+4. Broker message state and publication registry state if externalization is involved.
+5. Recovery actions: controlled retries, compensation, or manual support per runbook.
 
-Một dashboard chỉ có tổng số lỗi nhưng không hỗ trợ liên hệ đến các sự kiện cụ thể sẽ mất phần lớn giá trị khi xử lý sự cố.
+A dashboard showing only total error counts without links to specific events loses most of its incident-response value.
 
-## 9. Liên kết module graph với observability
+## 9. Connect the Module Graph to Observability
 
-Cách tổ chức của Spring Modulith rất phù hợp để tạo bản đồ định vị sự cố:
+Spring Modulith's structure works naturally as an incident-localization map:
 
 ~~~mermaid
 flowchart TB
-    subgraph Static["Bằng chứng kiến trúc"]
+    subgraph Static["Architectural Evidence"]
         SRC["ApplicationModules + Documenter"]
         ACT["Actuator /actuator/modulith"]
     end
-    subgraph Runtime["Bằng chứng runtime"]
+    subgraph Runtime["Runtime Evidence"]
         EVT["Application event metrics"]
         BIZ["Custom business metrics"]
         TR["Spans + structured logs"]
         REG["Publication registry / broker state"]
     end
-    SRC --> MAP["Bản đồ module + luồng nghiệp vụ"]
+    SRC --> MAP["Module + business flow map"]
     ACT --> MAP
-    EVT --> BOARD["Dashboard / cảnh báo"]
+    EVT --> BOARD["Dashboards / alerts"]
     BIZ --> BOARD
     TR --> BOARD
     REG --> BOARD
-    MAP -. "đối chiếu module, event và owner" .-> BOARD
+    MAP -. "reconcile modules, events, and owners" .-> BOARD
 ~~~
 
-Trong thực hành, hãy lưu một bản **module graph baseline** (được sinh từ version đang triển khai) và đối chiếu sau mỗi lần sửa kiến trúc. Nếu thêm dependency trực tiếp từ shipping tới implementation nội bộ của payments, dashboard vẫn có thể “xanh” dù ranh giới module đã bị phá. Các kiểm thử `ApplicationModules.verify()` và tài liệu module graph giúp phát hiện khía cạnh kiến trúc mà runtime metric không bao phủ.
+In practice, store a **baseline module graph** (generated from the deployed version) and diff it on every architectural change. If a direct dependency is added from `shipping` into `payments` internals, the dashboard can still look "green" even though module boundaries were broken. `ApplicationModules.verify()` tests and module graph documentation catch architectural issues that runtime metrics do not cover.
 
-Với Insight starter và cấu hình observability tương ứng, trace có thể chứa thông tin module entry. Tên và cấu trúc thuộc tính span tùy phiên bản; hãy xem các span thực tế trước khi xây filter cứng cho `module.identifier`, `module.name` hoặc `module.method`. Metric/trace giúp biết **luồng có chạy**, còn module graph giúp biết **luồng có phù hợp thiết kế hay không**.
+With the Insight starter and matching observability setup, traces can carry module-entry attributes. Exact span names and attribute keys depend on version; inspect real spans before hardcoding filters for `module.identifier`, `module.name`, or `module.method`. Metrics/traces tell you **whether a flow ran**; the module graph tells you **whether the flow matches the design**.
 
-### 9.1. Ranh giới trace khi xử lý bất đồng bộ
+### 9.1. Trace Boundaries During Asynchronous Execution
 
-Giả sử orders phát event trong transaction T1, listener payments chạy sau commit trên một executor khác:
+Suppose `orders` emits an event inside transaction T1, and the `payments` listener runs post-commit on another executor:
 
-- T1 đã commit thì listener lỗi không tự rollback T1.
-- Current span là context theo thread; nếu executor không propagate, listener có thể bắt đầu trace riêng.
-- Context propagation có thể dùng task decorator hoặc cơ chế được phiên bản Spring Boot/Framework hỗ trợ; phải kiểm tra executor thực tế.
-- Khi sự kiện externalize qua Kafka, producer/consumer cần observation và cơ chế inject/extract trace headers tương thích.
-- Khi publication được replay sau restart, trace của request cũ có thể đã đóng; một trace mới là điều hợp lệ.
+- Once T1 commits, a listener failure does not automatically roll back T1.
+- The current span is thread-bound context; if the executor does not propagate it, the listener can start a separate trace.
+- Context propagation can use a task decorator or mechanisms supported by your Spring Boot/Framework version; test the actual executor.
+- When events externalize over Kafka, producer and consumer need compatible observation and trace header injection/extraction.
+- When a publication is replayed after restart, the original request's trace may already be closed; starting a new trace is valid.
 
-Vì vậy hãy dùng **`eventId` và `correlationId`** để nối các lần xử lý nghiệp vụ qua thời gian. `traceId` phục vụ phân tích lần thực thi, không phải khóa duy nhất của toàn bộ quy trình.
+Therefore, use **`eventId` and `correlationId`** to connect business executions across time. `traceId` serves per-execution analysis, not as the sole identifier for the entire multi-hour workflow.
 
-## 10. Đặt SLI, SLO và cảnh báo có ý nghĩa
+## 10. Define Meaningful SLIs, SLOs, and Alerts
 
-**SLI (Service Level Indicator)** là đại lượng đo được. **SLO (Service Level Objective)** là mục tiêu cho đại lượng ấy trong một cửa sổ thời gian. Ví dụ:
+An **SLI (Service Level Indicator)** is a measurable quantity. An **SLO (Service Level Objective)** is the target for that quantity over a time window. Example:
 
-| SLI | SLO minh họa | Nguồn |
+| SLI | Illustrative SLO | Source |
 |---|---|---|
-| Tỷ lệ thu tiền thành công theo attempt | ≥ 99% trong 30 phút, nếu lỗi do hệ thống | `shop.flow.step.attempt` có phân loại lỗi |
-| p95 xử lý payment attempt | Dưới 2 giây trong 15 phút | Timer histogram |
-| Số đơn chờ shipping quá hạn | 0 đơn quá 15 phút trong môi trường thử | Durable pending state |
-| Tuổi publication cần retry | Dưới 5 phút | Event Publication Registry |
-| Tỷ lệ hoàn tất theo cohort | ≥ 98% sau 1 ngày | Cohort truy vấn từ database/read model |
+| Payment attempt success rate | ≥ 99% over 30 minutes, for system errors | `shop.flow.step.attempt` with error classification |
+| p95 payment attempt duration | Under 2 seconds over 15 minutes | Timer histogram |
+| Overdue orders waiting for shipping | 0 orders over 15 minutes in test env | Durable pending state |
+| Age of publications awaiting retry | Under 5 minutes | Event Publication Registry |
+| Cohort completion rate | ≥ 98% after 1 day | Cohort query from database/read model |
 
-Các ngưỡng trong bảng chỉ là **giả định để học thiết kế**, không phải chuẩn bắt buộc của Spring Modulith. Trong production cần dựa trên yêu cầu nghiệp vụ, mùa vụ lưu lượng, lịch vận hành đối tác và khả năng dữ liệu đến trễ.
+Thresholds in the table are **assumptions for learning design**, not mandatory Spring Modulith standards. In production, base them on business requirements, seasonal traffic, partner schedules, and delayed data arrival.
 
-Đối với payment gateway, phải phân biệt lỗi kỹ thuật (`timeout`, `connection_error`) với từ chối thanh toán hợp lệ (`declined`). Nếu gộp hai loại này, hệ thống có thể phát cảnh báo sai khi khách hàng nhập thông tin thanh toán không hợp lệ.
+For the payment gateway, separate technical errors (`timeout`, `connection_error`) from valid payment rejections (`declined`). Mixing them causes false alerts when customers enter invalid card details.
 
-**Gợi ý tổ chức cảnh báo:** cảnh báo ưu tiên dựa trên kết quả khách hàng bị ảnh hưởng (đơn chờ quá hạn) và một số chỉ báo sớm (tỷ lệ lỗi gateway, publication backlog), sau đó liên kết panel kỹ thuật để điều tra. Tránh alert riêng cho mỗi meter, vì một sự cố broker có thể khiến hàng chục alert báo động đồng thời.
+**Alert organization tip:** prioritize alerts based on customer-impacting outcomes (overdue orders) plus a few early indicators (gateway error ratio, publication backlog), linking technical panels for investigation. Avoid one alert per meter, or a broker outage will trigger dozens of simultaneous pages.
 
-### 10.1. Cảnh báo ví dụ theo pending age
+### 10.1. Example Alert on Pending Age
 
-Với gauge `shop_flow_oldest_pending_age_seconds` được xuất đúng semantics, một biểu thức giả định:
+With `shop_flow_oldest_pending_age_seconds` exported with clean semantics, a hypothetical expression:
 
 ~~~promql
 max(
@@ -515,85 +515,85 @@ max(
 ) > 900
 ~~~
 
-Điều này tương đương **tuổi chờ lớn nhất trên 15 phút**. Trong cấu hình alert rule, có thể kết hợp `for:` và điều kiện tối thiểu lưu lượng để giảm nhiễu. Nếu gauge mất dữ liệu, biểu thức có thể không trả series; cần một cảnh báo riêng cho mất scrape/telemetry, không coi “không có số liệu” là “không có pending”.
+This corresponds to **maximum wait age exceeding 15 minutes**. In alert rules, combine `for:` clauses and minimum traffic guards to reduce noise. If the gauge stops reporting, the expression may return no series; create a separate alert for scrape/telemetry loss rather than treating "no data" as "zero pending."
 
-## 11. Kịch bản kiểm chứng dashboard
+## 11. Dashboard Verification Scenarios
 
-Kiểm thử một dashboard cần cả **độ đúng dữ liệu** và **hành vi điều tra**. Trước khi test, chuẩn bị bộ dữ liệu đơn hàng thử có timestamp rõ ràng, tracing backend/metric registry và message broker nếu luồng có externalization.
+Testing a dashboard requires both **data accuracy** and **investigative usability**. Before testing, prepare test orders with explicit timestamps, a tracing backend/metric registry, and a message broker if the flow uses externalization.
 
-| Mã | Hành động | Kết quả cần xác nhận |
+| Code | Action | Expected Verification |
 |---|---|---|
-| D1 | Một đơn đi qua mọi bước, không lỗi | Bốn mốc có trạng thái đúng; metrics tương ứng xuất hiện; end-to-end duration được xác định |
-| D2 | Payment timeout một lần rồi retry thành công | Attempt counter tăng cho lỗi và thành công; business `payment_captured` chỉ ghi nhận một trạng thái |
-| D3 | Đơn bị từ chối thanh toán hợp lệ | Dashboard phân loại thành business rejection, không mặc định là lỗi hạ tầng |
-| D4 | Transaction orders rollback | Không có business `order_accepted` đã commit hoặc message after-commit tương ứng |
-| D5 | Broker tạm không thể kết nối | Publication pending/failure và producer error có thể điều tra, không đánh dấu shipment hoàn tất |
-| D6 | Broker khôi phục và gửi lại cùng `eventId` | Consumer idempotent, dashboard không đếm trùng business transition |
-| D7 | Listener bất đồng bộ chạy không có context propagation | Trace có thể tách; vẫn liên kết được logs qua eventId/correlationId |
-| D8 | Bật propagation và instrument broker | Kiểm tra trace/span linkage bằng message thực; không chỉ bằng cấu hình |
-| D9 | Restart ứng dụng, rồi replay publication tồn đọng | Có trace mới nhưng event/correlation ID vẫn giúp điều tra; pending giảm khi xử lý xong |
-| D10 | Thay đổi cấu trúc module trái quy tắc | `ApplicationModules.verify()` hoặc kiểm tra kiến trúc phát hiện; dashboard runtime không được xem là thay thế |
-| D11 | Tạo 100 đơn thuộc một cohort, trong đó có đơn trễ | Funnel cohort và chỉ số quá hạn phản ánh đúng nhóm, không trộn với đơn ở cửa sổ khác |
-| D12 | Tắt scrape metric hoặc collector | Dashboard hiển thị mất dữ liệu/unknown, không diễn giải là 0 lỗi hoặc 100% thành công |
+| D1 | One order completes all steps without errors | All four milestones show correct states; matching metrics appear; end-to-end duration is determined |
+| D2 | Payment times out once then succeeds on retry | Attempt counter increments for failure and success; business `payment_captured` records only one transition |
+| D3 | Order is validly declined for payment | Dashboard classifies as business rejection, not default infra error |
+| D4 | `orders` transaction rolls back | No committed `order_accepted` or post-commit message appears |
+| D5 | Broker temporarily unreachable | Pending/failed publications and producer errors are investigable; shipment is not marked complete |
+| D6 | Broker recovers and redelivers same `eventId` | Consumer is idempotent; dashboard does not double-count business transitions |
+| D7 | Async listener runs without context propagation | Traces may split; logs still correlate via `eventId`/`correlationId` |
+| D8 | Enable propagation and instrument broker | Verify trace/span linkage with real messages, not just config review |
+| D9 | Restart app, then replay pending publication | New trace created, yet event/correlation ID still links investigation; pending drops on completion |
+| D10 | Violate module boundaries in code | `ApplicationModules.verify()` or architecture check catches it; runtime dashboard is not treated as a substitute |
+| D11 | Create 100 orders in one cohort including delayed ones | Cohort funnel and overdue metrics reflect that exact group without mixing other windows |
+| D12 | Disable metric scraping or collector | Dashboard displays missing data / unknown rather than 0 errors or 100% success |
 
-Đối với dashboard dùng Prometheus, kiểm tra cả tên series thật, nhãn, đơn vị, kiểu counter/gauge và scrape interval. Một số query vẫn trả kết quả hợp lệ về cú pháp nhưng sai về ý nghĩa nếu metric đã được đổi tên hoặc bị nhân bản trên nhiều replica.
+For Prometheus dashboards, verify actual series names, labels, units, counter/gauge types, and scrape intervals. Queries can remain syntactically valid while returning wrong semantics if metrics were renamed or duplicated across replicas.
 
-### 11.1. Cách đánh giá một trường hợp thành công
+### 11.1. How to Validate a Successful Case
 
-Khi hoàn tất một đơn thử, hãy có **bốn loại bằng chứng**:
+When a test order finishes, gather **four types of evidence**:
 
-1. **Durable state:** order được chấp nhận, payment captured và shipment ready đúng một lần.
-2. **Application telemetry:** business counters/timers được ghi nhận; event metrics của Modulith chỉ phản ánh hoạt động phát event khi instrumentation hỗ trợ.
-3. **Tracing/logs:** xác định được các module/handler chính, độ trễ và mối liên kết qua thread/broker.
-4. **Module architecture:** các dependency giữa modules phù hợp với đồ thị kiến trúc và bài test cấu trúc.
+1. **Durable state:** order accepted, payment captured, and shipment ready exactly once.
+2. **Application telemetry:** business counters/timers recorded; Modulith event metrics reflect event publication where instrumentation is enabled.
+3. **Tracing/logs:** main modules/handlers, latencies, and thread/broker links are visible.
+4. **Module architecture:** inter-module dependencies match the architecture graph and structural tests.
 
-Nếu chỉ xem dashboard “xanh” mà bỏ qua durable state, việc giao nhận trùng, retry và báo cáo sai conversion có thể không được phát hiện.
+Looking only at a "green" dashboard while ignoring durable state can hide duplicate deliveries, excessive retries, and inaccurate conversion reporting.
 
-## 12. Ví dụ điều tra một sự cố thực tế
+## 12. Real Incident Investigation Walkthrough
 
-Trong 30 phút gần nhất, dashboard cho biết:
+Over the last 30 minutes, the dashboard reports:
 
-- `order_accepted` ổn định.
-- `payment_capture` có p95 thấp, failure ratio gần như không đổi.
-- `shipment_requested` vẫn tăng.
-- `shipment_ready` tăng chậm và `oldest_pending_age_seconds` vượt ngưỡng.
-- Kafka producer errors bằng 0, nhưng consumer lag tăng.
+- `order_accepted` is steady.
+- `payment_capture` has low p95 and nearly unchanged failure ratio.
+- `shipment_requested` keeps climbing.
+- `shipment_ready` grows slowly and `oldest_pending_age_seconds` crosses its threshold.
+- Kafka producer errors are 0, while consumer lag is rising.
 
-Trình tự điều tra hợp lý:
+Logical investigation sequence:
 
-1. Khoanh vùng bottleneck **sau khi đã gửi yêu cầu giao hàng**; tránh kết luận module orders lỗi chỉ vì khách hàng thấy trạng thái đơn bị chậm.
-2. Kiểm tra trạng thái publication registry để biết bên phát đã giao event thành công hay còn phải resubmit.
-3. Xem consumer lag, error logs, eventId và các trường hợp retry/duplicate của consumer hoặc đối tác.
-4. Mở trace của các lần xử lý gần đây; khi không còn trace gốc do asynchronous retry, dùng correlationId và durable timestamps.
-5. Kiểm tra số đối tượng pending quá hạn theo cohort/đơn, sau đó lập hành động giảm tồn đọng, xử lý poison message hoặc khôi phục consumer.
-6. Sau khi xử lý, xác nhận pending giảm, end-to-end latency cải thiện và business state được cập nhật; không chỉ xác nhận Kafka lag về 0.
+1. Isolate the bottleneck **after shipment was requested**; avoid blaming `orders` just because customers see delayed order status.
+2. Inspect the publication registry to confirm whether the publisher delivered events cleanly or still needs resubmission.
+3. Check consumer lag, error logs, `eventId`s, and consumer/partner retry or duplicate behavior.
+4. Open traces of recent executions; when original traces are unavailable due to async retries, use `correlationId` and durable timestamps.
+5. Check overdue pending items by cohort/order, then execute remediation to drain backlog, handle poison messages, or recover consumers.
+6. After remediation, verify pending counts drop, end-to-end latency recovers, and business state updates—not merely that Kafka lag returned to 0.
 
-Tình huống minh họa này cho thấy dashboard theo luồng nghiệp vụ có thể dẫn người vận hành từ **mức độ ảnh hưởng tới đơn hàng** đến **một ranh giới kỹ thuật cụ thể** bằng cách kết hợp metric, trace, registry và trạng thái bền vững.
+This walkthrough demonstrates how a flow-oriented dashboard guides operators from **customer order impact** to **a concrete technical boundary** by combining metrics, traces, registries, and durable state.
 
-## 13. Checklist thiết kế và bài tập áp dụng
+## 13. Design Checklist and Applied Exercise
 
-Trước khi công bố dashboard, hãy tự kiểm tra:
+Before publishing the dashboard, check:
 
-- Có xác định owner của từng mốc nghiệp vụ và ý nghĩa “thành công” không?
-- Có phân biệt `attempt`, business transition, application event publication và broker acknowledgment không?
-- Có phân biệt conversion theo cohort với tỷ lệ xử lý trong cửa sổ thời gian không?
-- Các metric có đơn vị rõ ràng, nhãn hữu hạn và cách tổng hợp đúng trong triển khai nhiều replica không?
-- Có dashboard pending/oldest age để thấy các trường hợp *không xảy ra bước tiếp theo* không?
-- Có liên kết tới log/trace theo ID hợp lệ, kể cả lúc retry sau restart không?
-- Có kiểm tra ranh giới module bằng graph và architecture test, ngoài runtime telemetry không?
-- Alert có phản ánh tác động tới khách hàng và mục tiêu SLO không?
-- Tài nguyên Actuator, metric exporter và log truy vết đã được bảo vệ không?
+- Are owners and the exact meaning of "success" defined for every business milestone?
+- Are `attempt`, business transition, application event publication, and broker acknowledgment kept distinct?
+- Is cohort conversion distinguished from fixed-window processing ratios?
+- Do metrics have clear units, bounded tags, and correct aggregation across multiple replicas?
+- Are pending/oldest-age panels included to catch cases where *the next step never happens*?
+- Do valid correlation IDs link to logs/traces, including post-restart retries?
+- Are module boundaries verified via graphs and architecture tests in addition to runtime telemetry?
+- Do alerts reflect customer impact and SLO targets?
+- Are Actuator endpoints, metric exporters, and diagnostic logs access-controlled?
 
-**Bài tập:** dựng dashboard cho quy trình `orders → payments → shipping` từ một ứng dụng Spring Modulith. Tạo các business metrics theo thiết kế ở mục 4, thêm một panel Actuator/kiến trúc tham chiếu module graph, một funnel có cohort, các panel attempt failure, p95 và pending age. Tiếp theo tạo ba kịch bản: **thành công**, **payment retry**, **broker/consumer bị chậm**. Với mỗi kịch bản, thu dữ liệu từ database, Actuator/Prometheus, trace và log; giải thích mỗi panel đo điều gì, đơn vị nào và vì sao nó cho phép xác định bottleneck.
+**Exercise:** Build a dashboard for the `orders → payments → shipping` workflow from a Spring Modulith application. Implement business metrics following Section 4, add an Actuator/architecture panel referencing the module graph, a cohort-aware funnel, attempt failure panels, p95, and pending age. Then run three scenarios: **success**, **payment retry**, and **slow broker/consumer**. For each scenario, collect evidence from the database, Actuator/Prometheus, traces, and logs; explain what each panel measures, its unit, and why it pinpoints the bottleneck.
 
-**Sản phẩm nghiệm thu:** một ảnh hoặc cấu hình dashboard, bảng định nghĩa KPI/SLI/SLO, module graph, bộ query đã xác minh tên series thật, và ba bản ghi điều tra có mã tương quan đã được ẩn danh. Kết luận phải dựa trên trạng thái nghiệp vụ và bằng chứng runtime, không chỉ dựa vào việc ứng dụng đã bật observability dependency.
+**Acceptance deliverables:** a screenshot or dashboard configuration, KPI/SLI/SLO definition table, module graph, queries verified against real series names, and three anonymized investigation logs carrying correlation IDs. Conclusions must rely on durable business state and runtime evidence, not merely on having observability dependencies on the classpath.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): sinh tài liệu ranh giới và sơ đồ ứng dụng.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, module observability và event metrics.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, event publication registry và externalization.
-- [Spring Boot — Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure và kiểm soát truy cập.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): metrics, tracing và context propagation.
-- [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): Counter, Timer, Gauge, tags và registry.
-- [Prometheus — Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/): lựa chọn window, rate, increase và nhãn.
+- [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): generating boundary documentation and application diagrams.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, module observability, and event metrics.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): listeners, event publication registry, and externalization.
+- [Spring Boot — Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure and access control.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): metrics, tracing, and context propagation.
+- [Micrometer — Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): Counter, Timer, Gauge, tags, and registries.
+- [Prometheus — Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/): choosing windows, `rate`, `increase`, and labels.

@@ -1,171 +1,171 @@
-# Tìm kiếm vector, truy vấn ANN và yêu cầu phiên bản
+# Vector Search, ANN Queries, and Version Requirements
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi ứng dụng cần tìm sản phẩm **tương tự về ngữ nghĩa**, đoạn văn có nội dung gần giống câu hỏi hoặc tài liệu liên quan đến một ảnh, truy vấn bằng từ khóa chính xác không phải lúc nào cũng đủ. Một hướng tiếp cận là biến nội dung thành **embedding** — một vector số biểu diễn đặc trưng — rồi tìm các vector gần với vector của yêu cầu.
+When an application needs to find **semantically similar** products, text passages closely matching a question, or documents related to an image, exact-keyword queries are not always enough. One approach is to turn content into an **embedding**—a numeric vector representing features—and then find vectors close to the request vector.
 
-Apache Cassandra có những khả năng mở rộng cho bài toán này trong **các phiên bản và bản phân phối hỗ trợ vector search**. Trong hệ sinh thái Cassandra hiện đại, cần hiểu kiểu CQL `vector<float, N>`, **Storage-Attached Index (SAI)** và cú pháp **Approximate Nearest Neighbor (ANN)**. Nhưng một ứng dụng dùng Spring Data Cassandra **không tự có tính năng ANN chỉ nhờ thêm một dependency**; khả năng thực tế phụ thuộc phiên bản máy chủ, driver, Spring Data và cách triển khai chỉ mục.
+Apache Cassandra includes extension capabilities for this problem in **versions and distributions that support vector search**. In the modern Cassandra ecosystem, you must understand the CQL type `vector<float, N>`, **Storage-Attached Index (SAI)**, and **Approximate Nearest Neighbor (ANN)** syntax. However, a Spring Data Cassandra application **does not gain ANN capabilities merely by adding a dependency**; actual availability depends on server version, driver, Spring Data, and how the index is deployed.
 
-Bài học thuộc chương **Chỉ mục và mở rộng** của module `SPRING_DATA_CASSANDRA`. Ngoài câu truy vấn CQL, chúng ta sẽ liên hệ tới entity mapping, repository, `CassandraTemplate`, mô hình bảng theo truy vấn, partition key, consistency, paging và tối ưu hiệu năng trong cơ sở dữ liệu phân tán.
+This lesson belongs to the **Indexes and Extensions** chapter of the `SPRING_DATA_CASSANDRA` module. Beyond CQL queries, we connect them to entity mapping, repositories, `CassandraTemplate`, query-driven table modeling, partition keys, consistency, paging, and performance optimization in a distributed database.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích embedding, similarity, top-K và sự khác nhau giữa tìm kiếm vector **chính xác** với **ANN gần đúng**.
-- Phân biệt vector CQL, chỉ mục SAI và câu truy vấn `ORDER BY ... ANN OF ... LIMIT ...`.
-- Nhận biết **yêu cầu phiên bản Cassandra** và lý do phải kiểm tra tương thích Java Driver/Spring Data Cassandra.
-- Thiết kế đường lưu embedding, sinh truy vấn, cập nhật chỉ mục và đọc chi tiết bản ghi.
-- Phân biệt **giới hạn theo tenant/partition** với tìm kiếm toàn bộ không gian vector, tránh sai bảo mật và hot partition.
-- Kiểm tra dimension, kiểu số, phiên bản embedding model và các yêu cầu về chất lượng, độ trễ, consistency.
-- Đánh giá khi nào vector index của Cassandra đủ dùng và khi nào cần một kiến trúc tìm kiếm chuyên dụng khác.
+- Explain embeddings, similarity, top-K, and the difference between **exact** vector search and **approximate ANN**.
+- Distinguish CQL vectors, SAI indexes, and `ORDER BY ... ANN OF ... LIMIT ...` queries.
+- Recognize **Cassandra version requirements** and why Java Driver/Spring Data Cassandra compatibility must be verified.
+- Design pipelines for storing embeddings, issuing queries, updating indexes, and reading full records.
+- Distinguish **tenant/partition scoping** from global vector-space searches to avoid security flaws and hot partitions.
+- Verify dimensions, numeric types, embedding model versions, and quality, latency, and consistency requirements.
+- Evaluate when Cassandra's vector index is sufficient and when a dedicated search architecture is needed.
 
-## 1. Từ tìm kiếm từ khóa đến tìm kiếm vector
+## 1. From Keyword Search to Vector Search
 
-Một ứng dụng bán hàng có thể lưu:
-
-```text
-Sản phẩm A: "Giày chạy bộ nhẹ, thoáng khí"
-Sản phẩm B: "Giày thể thao dành cho chạy đường dài"
-Sản phẩm C: "Ấm điện dung tích 1,5 lít"
-```
-
-Nếu người dùng tìm “giày chạy marathon”, hai sản phẩm A và B có thể liên quan về ngữ nghĩa ngay cả khi không trùng chính xác mọi từ khóa. Hệ thống embedding có thể chuyển văn bản thành các vector số và sử dụng độ tương tự vector để tạo danh sách ứng viên.
-
-Ví dụ với vector **3 chiều chỉ để minh họa**:
+An e-commerce application might store:
 
 ```text
-embedding("giày chạy marathon") -> [ 0.12, -0.05, 0.31 ]
-embedding("giày chạy bộ nhẹ")   -> [ 0.11, -0.06, 0.30 ]
-embedding("ấm điện")            -> [-0.44,  0.19, 0.07 ]
+Product A: "Lightweight, breathable running shoes"
+Product B: "Athletic shoes built for long-distance running"
+Product C: "Electric kettle 1.5 liter capacity"
 ```
 
-Vector ở ví dụ không được tạo bằng mô hình thật, không chứng minh sản phẩm nào gần hơn theo metric cụ thể. Các embedding production thường có số chiều lớn hơn và được sinh bởi một mô hình bên ngoài Cassandra.
+If a user searches for "marathon running shoes", Products A and B may be semantically relevant even without matching every exact keyword. An embedding system converts text into numeric vectors and uses vector similarity to generate a candidate list.
 
-### Bốn khái niệm cốt lõi
+Example with **3-dimensional vectors for illustration only**:
 
-| Khái niệm | Ý nghĩa |
+```text
+embedding("marathon running shoes")     -> [ 0.12, -0.05, 0.31 ]
+embedding("lightweight running shoes")  -> [ 0.11, -0.06, 0.30 ]
+embedding("electric kettle")            -> [-0.44,  0.19, 0.07 ]
+```
+
+The vectors in this example are not produced by a real model and do not prove which product is closer under any specific metric. Production embeddings typically have far higher dimensions and are generated by a model outside Cassandra.
+
+### Four Core Concepts
+
+| Concept | Meaning |
 | --- | --- |
-| **Embedding** | Một dãy số thực biểu diễn nội dung trong không gian đặc trưng. |
-| **Dimension** | Số phần tử của vector, ví dụ 3, 384, 768 hoặc một kích thước khác do model quy định. |
-| **Similarity/distance** | Phương pháp đánh giá hai vector gần nhau đến đâu, ví dụ cosine, dot product hoặc Euclidean theo khả năng hệ thống. |
-| **Top-K nearest neighbors** | Chọn K bản ghi có vector được đánh giá gần nhất với vector truy vấn. |
+| **Embedding** | A sequence of floating-point numbers representing content in a feature space. |
+| **Dimension** | The number of elements in a vector, e.g., 3, 384, 768, or another size dictated by the model. |
+| **Similarity/distance** | The method for measuring how close two vectors are, such as cosine, dot product, or Euclidean depending on system capabilities. |
+| **Top-K nearest neighbors** | Selecting the K records whose vectors rank closest to the query vector. |
 
-ANN là viết tắt của **Approximate Nearest Neighbor**: dùng cấu trúc chỉ mục/thuật toán để tìm **ứng viên gần nhất một cách xấp xỉ** thay vì buộc tính khoảng cách chính xác tới mọi vector.
+ANN stands for **Approximate Nearest Neighbor**: using an index structure/algorithm to locate **approximately nearest candidates** instead of computing exact distances against every vector.
 
-**Tìm kiếm vector không đồng nghĩa tìm kiếm văn bản đầy đủ**. Một ứng dụng thường cần thêm bộ lọc nghiệp vụ, từ khóa, quyền truy cập và bước xếp hạng lại (*reranking*).
+**Vector search does not equal full-text search.** Applications typically still need business filters, keyword matching, access control, and a *reranking* step.
 
-## 2. Tìm kiếm chính xác và ANN khác nhau thế nào?
+## 2. How Do Exact Search and ANN Differ?
 
-Giả sử một bảng có một triệu embedding. Để tìm chính xác 10 vector gần nhất theo một metric, cách đơn giản về mặt lý thuyết là:
+Suppose a table holds one million embeddings. To find the exact 10 nearest vectors under a metric, the conceptually simple method is:
 
-1. Đọc mọi vector ứng viên hợp lệ.
-2. Tính độ tương tự với vector truy vấn.
-3. Sắp xếp tất cả theo điểm.
-4. Giữ 10 hàng đầu.
+1. Read every valid candidate vector.
+2. Compute similarity against the query vector.
+3. Sort all candidates by score.
+4. Keep the top 10 rows.
 
-Cách đó có thể quá tốn CPU, I/O và băng thông, nhất là khi dữ liệu lớn và yêu cầu trả lời nhanh. Một **ANN index** tổ chức dữ liệu để hạn chế lượng ứng viên phải xét.
+That approach can be far too expensive in CPU, I/O, and bandwidth, especially with large datasets and tight latency budgets. An **ANN index** organizes data to narrow the candidate pool examined.
 
-| Tiêu chí | Tìm kiếm chính xác (exact) | ANN |
+| Criterion | Exact Search | ANN |
 | --- | --- | --- |
-| Mục tiêu | Tìm đúng top-K theo metric trong tập được xét. | Tìm những kết quả gần top-K với chi phí thấp hơn. |
-| Chi phí | Có thể cao khi phải so mọi vector. | Thường giảm công việc nhờ chỉ mục/thuật toán. |
-| Độ chính xác tập kết quả | Có thể tạo ground truth để đối chiếu. | Có thể bỏ sót một số hàng thuộc top-K chính xác. |
-| Chỉ số quan trọng | Thời gian và tài nguyên tìm đủ kết quả. | Recall@K, p95/p99 latency, tài nguyên, độ ổn định. |
-| Tính phù hợp | Tập nhỏ, batch/offline, đánh giá chất lượng. | Search tương tác hoặc truy vấn vector ở quy mô lớn. |
+| Goal | Find the exact top-K under a metric across the target set. | Find near-top-K results at lower cost. |
+| Cost | Can be high when comparing every vector. | Typically reduces work via index/algorithmic pruning. |
+| Result set accuracy | Provides ground truth for evaluation. | May miss some rows from the exact top-K. |
+| Key metrics | Time and resources to exhaustively evaluate results. | Recall@K, p95/p99 latency, resources, stability. |
+| Suitability | Small datasets, batch/offline, quality benchmarking. | Interactive search or large-scale vector queries. |
 
-ANN không bảo đảm cùng một tập kết quả trong mọi lần thực hiện dưới mọi trạng thái cụm. **Kết quả gần đúng** là tính chất của phương pháp tìm kiếm, không phải lỗi tự thân.
+ANN does not guarantee the exact same result set on every run under all cluster states. **Approximate results** are an inherent property of the search method, not a bug by itself.
 
-### Recall@K là gì?
+### What Is Recall@K?
 
-Nếu top-10 chính xác chứa 10 kết quả, còn ANN trả 10 kết quả nhưng chỉ 8 trong số đó nằm trong top-10 chính xác, thì:
+If exact top-10 contains 10 results, and ANN returns 10 results of which 8 appear in the exact top-10, then:
 
 \[
 \operatorname{Recall@10}=\frac{8}{10}=0.8
 \]
 
-Ở đây, recall được tính với **cùng tập dữ liệu, cùng metric và cùng bộ lọc**. Không thể so recall giữa hai embedding model khác nhau rồi kết luận đơn giản rằng chỉ mục nào “đúng hơn”.
+Here, recall is measured against the **exact same dataset, metric, and filters**. You cannot compare recall across two different embedding models and simply conclude one index is "more accurate."
 
-## 3. Yêu cầu phiên bản: kiểm tra từ server đến Spring Data
+## 3. Version Requirements: Checking from Server to Spring Data
 
-Đây là phần quan trọng nhất trước khi viết code.
+This is the most critical check before writing code.
 
-**Apache Cassandra 5.0** là mốc của dòng Cassandra mã nguồn mở có hỗ trợ kiểu dữ liệu vector và khả năng truy vấn ANN gắn với những tính năng chỉ mục phù hợp. Các hệ thống **Cassandra 4.x thông thường** không thể chạy nguyên các ví dụ `vector<float, N>` và `ANN OF` chỉ bằng cách nâng cấp Spring Data Cassandra.
+**Apache Cassandra 5.0** is the open-source Cassandra milestone that introduces the vector data type and ANN query capabilities tied to appropriate indexing features. Standard **Cassandra 4.x** systems cannot run `vector<float, N>` and `ANN OF` examples just by upgrading Spring Data Cassandra.
 
-Tuy nhiên, không nên đánh đồng mọi hệ thống có tên “Cassandra”:
+However, do not treat every system carrying the "Cassandra" name as identical:
 
-- Apache Cassandra mã nguồn mở.
-- Các bản phân phối thương mại/được quản lý và dịch vụ cloud tương thích CQL.
-- Các phiên bản có backport hoặc extension riêng.
-- Những phiên bản Java Driver và Spring Data hỗ trợ tập tính năng CQL khác nhau.
+- Open-source Apache Cassandra.
+- Commercial/managed distributions and CQL-compatible cloud services.
+- Releases with backports or proprietary extensions.
+- Java Driver and Spring Data versions supporting different CQL feature sets.
 
-### Ma trận kiểm tra trước khi triển khai
+### Pre-Deployment Verification Matrix
 
-| Tầng | Câu hỏi bắt buộc | Rủi ro nếu bỏ qua |
+| Layer | Mandatory Question | Risk If Skipped |
 | --- | --- | --- |
-| **Cassandra server** | Phiên bản máy chủ thực có hỗ trợ `vector<float, N>` và ANN không? | `CREATE TABLE` hoặc `SELECT ... ANN OF` bị từ chối. |
-| **Vector index** | Bản triển khai có hỗ trợ SAI/vector index đúng loại không? | Có cột vector nhưng không thể tìm ANN như dự kiến. |
-| **CQL syntax** | Cú pháp `CREATE INDEX`, `ANN OF` và tùy chọn metric được phiên bản này chấp nhận? | Lỗi parser hoặc cấu hình chỉ mục sai. |
-| **Java Driver** | Driver có hiểu CQL vector type và codec tương ứng không? | Không bind/read được vector hoặc metadata không nhận dạng kiểu. |
-| **Spring Data Cassandra** | Mapping/conversion có hỗ trợ kiểu Java vector định dùng không? | Entity/repository khởi động được nhưng truy vấn/ghi lỗi lúc thực thi. |
-| **Spring Boot dependency set** | Starter và driver có đồng bộ phiên bản không? | Xung đột transitive dependency và lỗi runtime. |
-| **Thực tế vận hành** | Index build, giới hạn dimension, metric, query filter, cluster health ra sao? | Query chạy nhưng kết quả hoặc độ trễ không đạt yêu cầu. |
+| **Cassandra server** | Does the actual server version support `vector<float, N>` and ANN? | `CREATE TABLE` or `SELECT ... ANN OF` is rejected. |
+| **Vector index** | Does the deployment support the right SAI/vector index type? | Vector column exists, yet ANN searches fail as expected. |
+| **CQL syntax** | Are `CREATE INDEX`, `ANN OF`, and metric options accepted by this version? | Parser errors or misconfigured indexes. |
+| **Java Driver** | Does the driver understand the CQL vector type and matching codec? | Unable to bind/read vectors, or metadata misses the type. |
+| **Spring Data Cassandra** | Does mapping/conversion support the chosen Java vector type? | Entity/repository boots, yet fails at query/write time. |
+| **Spring Boot dependency set** | Are starter and driver versions aligned? | Transitive dependency conflicts and runtime errors. |
+| **Operational reality** | How do index builds, dimension limits, metrics, query filters, and cluster health behave? | Queries run, yet results or latency miss requirements. |
 
-**Không tự suy luận:** “Spring Boot mới” đồng nghĩa “Cassandra server hỗ trợ vector”; hoặc “Cassandra 5.x” đồng nghĩa mọi tính năng của một dịch vụ cloud dùng cú pháp giống hệt nhau.
+**Never assume:** "modern Spring Boot" means "the Cassandra server supports vectors"; or "Cassandra 5.x" means every cloud service uses identical syntax across all features.
 
-Nếu dự án đang ở Cassandra 4.x và chưa có extension tương đương, các lựa chọn thường là **nâng cấp/di chuyển cluster** theo quy trình có kiểm soát hoặc **dùng hệ thống vector search khác**, thay vì chỉ thêm annotation vào entity.
+If a project is on Cassandra 4.x without equivalent extensions, the realistic options are **upgrading/migrating the cluster** through a controlled process or **using a separate vector search system**, rather than just adding annotations to entities.
 
-### Gợi ý kiểm tra tương thích
+### Compatibility Verification Tips
 
-1. Xác định version server và bản phân phối đang chạy, không chỉ version khai báo trong tài liệu dự án.
-2. Đọc tài liệu CQL/SAI/ANN của **chính version ấy**.
-3. Thử tạo bảng vector **trong môi trường test**, không thử nghiệm DDL trước trên production.
-4. Thử tạo chỉ mục, nạp vài vector và thực thi một query `ANN OF`.
-5. Chạy tích hợp với **đúng Java Driver và Spring Data** của ứng dụng.
-6. Xác định các khác biệt cú pháp hoặc giới hạn và khóa chúng trong bộ test/ma trận hỗ trợ.
+1. Identify the running server version and distribution, not just what project docs claim.
+2. Read CQL/SAI/ANN documentation for **that exact version**.
+3. Test creating a vector table **in a test environment**, never experimenting with DDL in production first.
+4. Test creating the index, inserting a few vectors, and executing an `ANN OF` query.
+5. Run integration tests with the application's **exact Java Driver and Spring Data** versions.
+6. Document syntax differences or limits and lock them into tests and your support matrix.
 
-## 4. Vector CQL: vector<float, N> là gì?
+## 4. CQL Vectors: What Is vector<float, N>?
 
-Trong hệ thống hỗ trợ kiểu vector Cassandra, cú pháp minh họa:
+In Cassandra systems supporting vector types, illustrative syntax is:
 
 ```sql
 embedding vector<float, 3>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `vector` là một kiểu giá trị chứa các phần tử số.
-- `float` là kiểu phần tử trong trường hợp minh họa.
-- `3` là **số chiều cố định** của vector trong schema.
-- Mọi giá trị đưa vào cột phải tuân thủ kiểu và kích thước mà schema yêu cầu.
+- `vector` is a value type holding numeric components.
+- `float` is the element type in this illustration.
+- `3` is the **fixed dimensionality** of the vector in the schema.
+- Every value written to the column must match the type and dimension declared in the schema.
 
-Đoạn sau chỉ là giá trị vector trong CQL:
+The following is a vector literal in CQL:
 
 ```sql
 [0.12, -0.05, 0.31]
 ```
 
-Đừng nhầm vector với `list<float>`. Chúng không nhất thiết có cùng codec, cùng ngữ nghĩa kích thước và khả năng lập chỉ mục ANN. Một cột `list<float>` được dùng để lưu danh sách số **không tự biến thành vector index**.
+Do not confuse `vector` with `list<float>`. They do not necessarily share codecs, fixed-dimension semantics, or ANN indexability. A `list<float>` column storing a list of numbers **does not automatically become a vector index**.
 
-### Dimension do embedding model quyết định
+### Dimensions Are Dictated by the Embedding Model
 
-Nếu model tạo 768 giá trị thì schema cần dimension tương ứng; không thể nhét 768 số vào cột `vector<float, 3>`. Cũng không nên tùy tiện lấy ba phần tử đầu của vector 768 chiều để “ép kiểu cho vừa”, vì điều đó làm thay đổi đặc trưng và chất lượng tìm kiếm.
+If a model outputs 768 values, the schema needs a matching dimension; you cannot stuff 768 numbers into `vector<float, 3>`. Nor should you arbitrarily slice the first three elements of a 768-dimensional vector to "make it fit," as that destroys features and search quality.
 
-Ví dụ:
+Example:
 
 ```text
-Model A -> vector 384 chiều
-Model B -> vector 768 chiều
+Model A -> 384-dimensional vector
+Model B -> 768-dimensional vector
 
-Schema dùng:
+Schema uses:
   embedding vector<float, 384>
 
-=> Vector của Model B không tương thích dimension.
+=> Model B's vector has an incompatible dimension.
 ```
 
-Với production, chọn dimension phải đi cùng kế hoạch model và ước lượng kích thước bảng/chỉ mục. Không tăng dimension chỉ vì “nhiều chiều chắc chắn tốt hơn”; độ chính xác thực tế phụ thuộc model, metric, tập dữ liệu và tài nguyên.
+In production, choosing dimensionality must align with your model plan and table/index storage estimates. Do not increase dimensions just because "more dimensions must be better"; real accuracy depends on the model, metric, dataset, and resources.
 
-## 5. Một bảng CQL tối giản để học ANN
+## 5. A Minimal CQL Table for Learning ANN
 
-Trước tiên, sử dụng ví dụ **catalog đơn giản trong một môi trường không có phân tách tenant**. Việc bảo vệ dữ liệu nhiều tenant sẽ được giải quyết riêng ở các phần sau.
+First, use a **simple catalog example without tenant separation**. Multi-tenant data protection is addressed explicitly in later sections.
 
 ```sql
 CREATE TABLE catalog_items_by_id (
@@ -177,23 +177,23 @@ CREATE TABLE catalog_items_by_id (
 );
 ```
 
-Ở đây:
+Here:
 
-- `item_id` định danh một hàng.
-- `title` và `category` là metadata hiển thị.
-- `embedding_model` ghi lại phiên bản hoặc định danh model dùng để tạo vector.
-- `embedding` chứa vector có ba phần tử.
+- `item_id` identifies each row.
+- `title` and `category` are display metadata.
+- `embedding_model` records the model version or identifier used to generate the vector.
+- `embedding` stores a three-element vector.
 
-Đây là một **bảng minh họa cách lưu dữ liệu và index**, không phải cấu trúc production tối ưu cho mọi truy vấn. Khóa đơn `item_id` giúp tra cứu sản phẩm theo ID; khả năng ANN sẽ đến từ **chỉ mục trên cột embedding**, không phải từ việc `embedding` nằm trong primary key.
+This is an **illustrative table showing data and index storage**, not an optimal production schema for all queries. The single key `item_id` handles product lookup by ID; ANN capability comes from **the index on the embedding column**, not from placing `embedding` in the primary key.
 
-### Ghi dữ liệu mẫu
+### Writing Sample Data
 
 ```sql
 INSERT INTO catalog_items_by_id (
     item_id, title, category, embedding_model, embedding
 ) VALUES (
     11111111-1111-4111-8111-111111111111,
-    'Giày chạy bộ nhẹ', 'SHOES', 'demo-embedding-v1',
+    'Lightweight running shoes', 'SHOES', 'demo-embedding-v1',
     [0.12, -0.05, 0.31]
 );
 
@@ -201,7 +201,7 @@ INSERT INTO catalog_items_by_id (
     item_id, title, category, embedding_model, embedding
 ) VALUES (
     22222222-2222-4222-8222-222222222222,
-    'Giày thể thao đường dài', 'SHOES', 'demo-embedding-v1',
+    'Long-distance athletic shoes', 'SHOES', 'demo-embedding-v1',
     [0.11, -0.06, 0.30]
 );
 
@@ -209,18 +209,18 @@ INSERT INTO catalog_items_by_id (
     item_id, title, category, embedding_model, embedding
 ) VALUES (
     33333333-3333-4333-8333-333333333333,
-    'Ấm đun nước điện', 'KITCHEN', 'demo-embedding-v1',
+    'Electric water kettle', 'KITCHEN', 'demo-embedding-v1',
     [-0.44, 0.19, 0.07]
 );
 ```
 
-Các vector dùng để diễn giải cú pháp, **không phải embedding đã được xác minh bằng model thật**. Ở production, ứng dụng cần sinh embedding bằng cùng model/tiền xử lý đã được lựa chọn.
+These vectors illustrate syntax—they are **not embeddings validated by a real model**. In production, the application must generate embeddings using the exact chosen model and preprocessing pipeline.
 
-## 6. Storage-Attached Index (SAI) và cột vector
+## 6. Storage-Attached Index (SAI) and Vector Columns
 
-SAI là một cơ chế chỉ mục trong Apache Cassandra được thiết kế để mở rộng những đường truy vấn theo điều kiện phù hợp. Với triển khai Cassandra hỗ trợ vector search/ANN, **vector index dựa trên SAI** cho phép tìm các ứng viên gần vector truy vấn.
+SAI is an indexing mechanism in Apache Cassandra designed to expand access paths for supported predicates. In Cassandra deployments supporting vector search/ANN, **SAI-based vector indexes** allow finding candidates near a query vector.
 
-Ví dụ CQL thường gặp ở Cassandra 5.x:
+Common CQL syntax in Cassandra 5.x:
 
 ```sql
 CREATE CUSTOM INDEX catalog_items_embedding_sai
@@ -228,28 +228,28 @@ ON catalog_items_by_id (embedding)
 USING 'StorageAttachedIndex';
 ```
 
-**Điều kiện quan trọng:** Cú pháp trên cần được đối chiếu với phiên bản/bản phân phối Cassandra thực. Một số hệ thống có cách khai báo `USING 'sai'` hoặc tên index implementation khác, và những tùy chọn cho vector similarity có thể khác nhau. Không copy lệnh index từ sản phẩm khác vào cluster mà chưa thử nghiệm.
+**Important condition:** check this syntax against your actual Cassandra version/distribution. Some systems use `USING 'sai'` or a different index implementation name, and vector similarity options can differ. Never copy index DDL from another product onto your cluster without testing.
 
-### Vector column và index là hai việc khác nhau
+### Vector Column and Index Are Two Separate Things
 
-| Bước | Tác dụng | Chưa bảo đảm |
+| Step | Effect | Not Yet Guaranteed |
 | --- | --- | --- |
-| `CREATE TABLE ... vector<float,3>` | Có nơi lưu vector. | Truy vấn nearest-neighbor hiệu quả. |
-| `CREATE ... INDEX ... embedding` | Khai báo chỉ mục phù hợp theo khả năng server. | Index đã hoàn tất xây dựng ở các node cần phục vụ. |
-| Nạp dữ liệu | Có các vector để truy vấn. | Embedding đúng model, cùng không gian và chất lượng. |
-| Truy vấn ANN | Yêu cầu tìm top-K gần nhất. | Kết quả là exact top-K hoặc đáp ứng SLA. |
+| `CREATE TABLE ... vector<float,3>` | Creates storage for vectors. | Efficient nearest-neighbor queries. |
+| `CREATE ... INDEX ... embedding` | Declares an index per server capabilities. | That the index finished building on serving nodes. |
+| Load data | Populates vectors to query. | Embeddings from the right model, space, and quality. |
+| ANN query | Requests approximate top-K nearest neighbors. | Exact top-K results or meeting SLAs. |
 
-**Schema agreement không đồng nghĩa index đã sẵn sàng cho toàn bộ dữ liệu.** Với bảng đã có nhiều hàng, xây dựng chỉ mục có thể cần thời gian và tài nguyên. Quy trình triển khai phải xác nhận tình trạng index build/availability theo tài liệu và công cụ của phiên bản đang dùng.
+**Schema agreement does not mean the index is ready for all data.** On tables already holding many rows, building an index takes time and resources. Deployment procedures must verify index build/availability status using your version's docs and tooling.
 
-### Không coi SAI là công cụ chữa mọi truy vấn
+### Do Not Treat SAI as a Cure-All for Every Query
 
-SAI có các trường hợp sử dụng và giới hạn riêng. Chọn thêm index không miễn phí: hệ thống cần duy trì dữ liệu chỉ mục trong quá trình ghi, cập nhật và compaction; mức ảnh hưởng phụ thuộc workload và cấu hình.
+SAI has specific use cases and limits. Adding an index is not free: the system must maintain index structures during writes, updates, and compaction; impact depends on workload and configuration.
 
-Nếu một màn hình vốn có thể đọc hiệu quả bằng **đầy đủ partition key**, hãy cân nhắc dùng truy vấn theo khóa trước khi đặt index chỉ vì muốn viết `WHERE` linh hoạt hơn.
+If a screen can already read efficiently using a **full partition key**, favor key-based queries before adding an index solely for more flexible `WHERE` clauses.
 
-## 7. Cú pháp ANN OF và LIMIT
+## 7. ANN OF and LIMIT Syntax
 
-Với bảng và index được hỗ trợ, một truy vấn vector minh họa:
+With a supported table and index, an illustrative vector query is:
 
 ```sql
 SELECT item_id, title, category
@@ -258,103 +258,103 @@ ORDER BY embedding ANN OF [0.10, -0.08, 0.30]
 LIMIT 5;
 ```
 
-Đọc câu lệnh:
+Reading the statement:
 
-1. `embedding` là **cột vector thật của bảng** đã được lập index ANN thích hợp.
-2. `ANN OF [0.10, -0.08, 0.30]` cung cấp vector truy vấn.
-3. `ORDER BY ... ANN OF ...` yêu cầu **xếp hạng theo độ gần vector**, không phải sắp xếp CQL thông thường theo clustering column.
-4. `LIMIT 5` đặt số lượng kết quả top-K muốn lấy.
-5. `SELECT item_id, title, category` không lấy toàn bộ vector ra mạng khi chỉ cần hiển thị kết quả.
+1. `embedding` is a **real vector column in the table** with an appropriate ANN index.
+2. `ANN OF [0.10, -0.08, 0.30]` supplies the query vector.
+3. `ORDER BY ... ANN OF ...` requests **ranking by vector proximity**, not standard CQL ordering by clustering columns.
+4. `LIMIT 5` specifies the top-K result count desired.
+5. `SELECT item_id, title, category` avoids pulling the entire vector over the network when only display fields are needed.
 
-**Đừng hiểu nhầm:** Cú pháp ANN là tính năng CQL chuyên biệt trên phiên bản có hỗ trợ vector search. Nó không có nghĩa Cassandra nay hỗ trợ `ORDER BY` tùy ý trên tất cả regular columns hoặc sắp mọi hàng của mọi bảng theo bất kỳ biểu thức Java nào.
+**Do not misunderstand:** ANN syntax is a specialized CQL feature in vector-search-capable versions. It does not mean Cassandra now supports arbitrary `ORDER BY` on all regular columns or sorting any table's rows by arbitrary Java expressions.
 
-### Vì sao LIMIT đặc biệt quan trọng?
+### Why Is LIMIT Especially Important?
 
-Truy vấn nearest-neighbor thường cần **K kết quả tốt nhất**, ví dụ 5, 10 hoặc 20. ANN index được dùng để đưa ra một tập ứng viên có giới hạn, vì thế yêu cầu top-K cần được xác định rõ.
+Nearest-neighbor queries typically want the **best K results**, such as 5, 10, or 20. An ANN index produces a bounded candidate set, so the top-K requirement must be explicit.
 
-Một số phiên bản triển khai **bắt buộc** ANN query kèm giới hạn thích hợp và có thể có giới hạn tối đa cho K. Đừng viết API cho phép client truyền `limit` hàng triệu rồi kỳ vọng index sẽ trả vô hạn kết quả với chi phí nhỏ.
+Some implementations **require** ANN queries to carry an appropriate limit and enforce a maximum bound on K. Never write an API letting clients pass a `limit` of millions and expect the index to return unbounded results cheaply.
 
-### Các phép thử cần làm với câu CQL
+### Checks to Run on the CQL Statement
 
-Trước khi tích hợp Spring Data, hãy kiểm tra trong môi trường test:
+Before integrating Spring Data, verify in a test environment:
 
-- Vector query có **đúng ba phần tử** như schema.
-- Index trên `embedding` được hệ thống nhận diện và đã sẵn sàng.
-- Câu `ORDER BY ... ANN OF ...` được parser của phiên bản Cassandra chấp nhận.
-- `LIMIT` đáp ứng giới hạn kỹ thuật và giới hạn sản phẩm.
-- Kết quả trả có các cột cần hiển thị và thứ tự phù hợp với mục đích.
-- Khi thay data hoặc index, chất lượng/latency thay đổi ra sao.
+- The query vector has **exactly three elements**, matching the schema.
+- The index on `embedding` is recognized by the system and ready.
+- `ORDER BY ... ANN OF ...` is accepted by your Cassandra version's parser.
+- `LIMIT` respects both technical and product limits.
+- Returned rows contain the required display columns in an order suited to the goal.
+- How quality and latency shift as data or index settings change.
 
-Không lấy một bộ ba vector đồ chơi làm bằng chứng sản phẩm có tìm kiếm ngữ nghĩa chất lượng tốt.
+Never treat a trio of toy vectors as proof that a product delivers high-quality semantic search.
 
-## 8. ANN không tự tạo similarity score chuẩn hóa cho API
+## 8. ANN Does Not Automatically Return Normalized Similarity Scores for APIs
 
-Một truy vấn `ORDER BY embedding ANN OF ...` được hiểu là yêu cầu **xếp hạng gần nhất**. Không nên mặc định kết quả CQL có sẵn một cột tên `score` hay có thể so trực tiếp “0,8” giữa hai embedding model.
+An `ORDER BY embedding ANN OF ...` query represents a request for **nearest-neighbor ranking**. Do not assume CQL results automatically include a `score` column or that a score like "0.8" can be compared directly across two embedding models.
 
-Nếu ứng dụng cần điểm hiển thị hoặc reranking:
+If the application needs displayed scores or reranking:
 
-1. Xác định metric được index sử dụng và tùy chọn của phiên bản server.
-2. Kiểm tra những hàm tính similarity được CQL hỗ trợ ở phiên bản đó; không tự bịa cú pháp.
-3. Nếu cần, lấy vector của một số ứng viên rồi tính điểm bằng cùng metric ở tầng ứng dụng.
-4. Quy định ý nghĩa điểm và cách chuẩn hóa trước khi hiển thị cho người dùng.
+1. Check the metric used by the index and server version options.
+2. Check which similarity functions CQL supports in that version; never invent syntax.
+3. If needed, fetch vectors for a small set of candidates and compute scores with the same metric in the application layer.
+4. Define score semantics and normalization rules before displaying them to users.
 
-### Cosine, dot product và Euclidean
+### Cosine, Dot Product, and Euclidean
 
-| Metric | Ý tưởng | Lưu ý thiết kế |
+| Metric | Idea | Design Notes |
 | --- | --- | --- |
-| **Cosine similarity** | Quan tâm hướng tương đối giữa các vector. | Vector không có độ lớn hữu ích hoặc vector toàn 0 cần được xử lý cẩn thận. |
-| **Dot product** | Tích vô hướng, chịu ảnh hưởng hướng và độ lớn. | Việc chuẩn hóa vector có thể thay đổi ý nghĩa xếp hạng. |
-| **Euclidean distance** | Khoảng cách theo hình học trong không gian vector. | Nhỏ hơn nghĩa là gần hơn; scale các chiều ảnh hưởng kết quả. |
+| **Cosine similarity** | Focuses on relative angle/direction between vectors. | Vectors without meaningful magnitude or all-zero vectors require careful handling. |
+| **Dot product** | Inner product, affected by both direction and magnitude. | Normalizing vectors can change ranking semantics. |
+| **Euclidean distance** | Geometric distance in vector space. | Smaller means closer; feature scaling across dimensions affects results. |
 
-**Không khẳng định cả ba metric đều được chọn tự do trong mọi phiên bản Cassandra.** Danh sách metric và cách cấu hình index phải theo đúng server đang chạy. Điểm số từ hai metric khác nhau không thể dùng thay nhau mà không có phép chuyển đổi/định nghĩa phù hợp.
+**Do not assert that all three metrics are freely selectable in every Cassandra version.** Available metrics and index options must match the running server. Scores from two different metrics cannot be swapped without proper transformation and definition.
 
-## 9. Embedding được tạo ở đâu?
+## 9. Where Are Embeddings Generated?
 
-Cassandra lưu và tìm vector; nó **không tự hiểu câu tiếng Việt** hoặc tự gọi một mô hình AI khi bạn `INSERT` text vào bảng thông thường.
+Cassandra stores and searches vectors; it **does not understand natural language sentences** or call an AI model automatically when you `INSERT` text into a regular table.
 
-Luồng ghi thường là:
+Typical write flow:
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu sản phẩm / tài liệu"] --> B["Tiền xử lý nội dung"]
+    A["Product / document data"] --> B["Content preprocessing"]
     B --> C["Embedding model v1"]
-    C --> D["Kiểm tra dimension và giá trị"]
-    D --> E["Ghi dữ liệu + embedding + model version"]
-    E --> F["Cassandra bảng vector / SAI"]
+    C --> D["Validate dimension and values"]
+    D --> E["Write data + embedding + model version"]
+    E --> F["Cassandra vector table / SAI"]
 ```
 
-Luồng truy vấn:
+Query flow:
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi của người dùng"] --> B["Tiền xử lý theo cùng quy tắc"]
-    B --> C["Embedding model tương thích"]
-    C --> D["Kiểm tra dimension"]
+    A["User query"] --> B["Preprocess with identical rules"]
+    B --> C["Compatible embedding model"]
+    C --> D["Validate dimension"]
     D --> E["ANN OF query vector + LIMIT K"]
-    E --> F["Ứng viên từ Cassandra"]
-    F --> G["Áp quyền, metadata, reranking nếu cần"]
-    G --> H["Trả kết quả cho người dùng"]
+    E --> F["Candidates from Cassandra"]
+    F --> G["Apply auth, metadata, reranking if needed"]
+    G --> H["Return results to user"]
 ```
 
-Các bước kiểm tra quyền ở sơ đồ chỉ là minh họa tổng thể; **ủy quyền dữ liệu phải được áp dụng trong đường truy vấn đủ an toàn**, không được chỉ lấy toàn bộ hàng không được phép rồi che bằng một bước lọc trên response.
+The authorization steps in the diagram are high-level illustrations; **data authorization must be enforced in a sufficiently secure query path**, never by fetching unauthorized rows across tenants and hiding them via response filtering.
 
-### Bắt buộc thống nhất model và preprocessing
+### Mandatory Consistency of Model and Preprocessing
 
-| Thành phần | Khi ghi | Khi tìm |
+| Component | On Write | On Query |
 | --- | --- | --- |
-| Embedding model | Tạo vector sản phẩm bằng model đã chọn. | Tạo query vector cùng không gian embedding. |
-| Dimension | Đúng kích thước cột CQL. | Phải trùng dimension của cột/index. |
-| Normalization | Quy tắc được xác định trước. | Áp dụng tương thích với dữ liệu đã lưu. |
-| Ngôn ngữ và tiền xử lý | Quy tắc text cleaning/tokenization thích hợp. | Không tự đổi chuẩn khiến query và data lệch nhau. |
-| Model version | Ghi metadata để biết nguồn vector. | Truy vấn vào tập vector cùng phiên bản thích hợp. |
+| Embedding model | Generate item vectors with the chosen model. | Generate query vector in the same embedding space. |
+| Dimension | Matches CQL column size. | Must match column/index dimension. |
+| Normalization | Predefined rule. | Apply compatibly with stored data. |
+| Language & preprocessing | Appropriate text cleaning/tokenization rules. | Do not silently change rules, drifting query from data. |
+| Model version | Store metadata identifying vector provenance. | Query vectors belonging to the matching version. |
 
-Ngay cả khi hai model khác nhau đều cho vector 768 chiều, **chúng không mặc nhiên cùng hệ tọa độ/ngữ nghĩa**. Trộn embedding của model A và query vector model B trong một index có thể trả kết quả chất lượng kém mà không tạo lỗi CQL nào.
+Even if two models both output 768-dimensional vectors, **they do not automatically share the same coordinate/semantic space**. Mixing model A embeddings and model B query vectors in a single index can degrade result quality without raising any CQL error.
 
-## 10. Kiểm tra dữ liệu vector trước khi ghi
+## 10. Validating Vector Data Before Writing
 
-Một API nhận embedding từ dịch vụ AI nên validate kỹ trước khi gọi repository hoặc driver.
+An API receiving embeddings from an AI service should validate carefully before calling a repository or driver.
 
-Ví dụ Java minh họa cho một vector đã được tạo sẵn:
+Illustrative Java validation for an already-generated vector:
 
 ```java
 public final class EmbeddingValidator {
@@ -384,21 +384,21 @@ public final class EmbeddingValidator {
 }
 ```
 
-Việc từ chối vector toàn 0 ở đây là **chính sách minh họa khi sử dụng các metric như cosine**, không phải tuyên bố Cassandra luôn từ chối mọi vector 0 ở mọi cấu hình.
+Rejecting all-zero vectors here is an **illustrative policy when using metrics like cosine**, not a claim that Cassandra rejects zero vectors under every configuration.
 
-Ngoài dimension và số hữu hạn, hãy kiểm tra:
+Beyond dimension and finite values, check:
 
-- Tính tương thích của model version.
-- Giới hạn kích thước input và chi phí embedding.
-- Dữ liệu nhạy cảm có được phép gửi đến dịch vụ embedding bên ngoài không.
-- Chính sách retry/throttle khi gọi model.
-- Quy tắc cập nhật vector khi nội dung gốc đổi.
+- Model version compatibility.
+- Input size limits and embedding generation cost.
+- Whether sensitive data is permitted to be sent to an external embedding service.
+- Retry/throttling policies when calling the model.
+- Rules for refreshing vectors when source content changes.
 
-Embedding có thể tiết lộ thông tin về nguồn dữ liệu; không xem nó là dữ liệu đã được ẩn danh chỉ vì chuyển thành các số thực.
+Embeddings can leak information about their source text; never treat them as anonymized data simply because they were converted into floating-point numbers.
 
-## 11. Spring Data Cassandra: nơi mapping kết thúc và driver bắt đầu
+## 11. Spring Data Cassandra: Where Mapping Ends and the Driver Begins
 
-Ở một ứng dụng Spring, luồng logic có thể được mô tả:
+In a Spring application, the logical flow can be drawn as:
 
 ```mermaid
 flowchart LR
@@ -409,17 +409,17 @@ flowchart LR
     A --> D
 ```
 
-Ba tầng có trách nhiệm riêng:
+Three layers hold distinct responsibilities:
 
-1. **Cassandra server:** lưu kiểu vector, duy trì index và thực thi ANN query.
-2. **Java Driver:** hiểu CQL, codec của kiểu vector, bind tham số và đọc kết quả.
-3. **Spring Data Cassandra:** ánh xạ entity/property, chọn bảng và chạy repository/template query.
+1. **Cassandra server:** stores the vector type, maintains the index, and executes ANN queries.
+2. **Java Driver:** understands CQL, vector codecs, parameter binding, and reading results.
+3. **Spring Data Cassandra:** maps entities/properties, selects tables, and runs repository/template queries.
 
-Chỉ khi cả ba tầng **đều hỗ trợ cùng kiểu dữ liệu/cú pháp cần dùng**, đường truy cập mới hoạt động trơn tru.
+Only when all three layers **support the exact data types and syntax required** will the access path run smoothly.
 
-### Có thể khai báo @Column cho embedding không?
+### Can You Declare @Column for an Embedding?
 
-Có thể mô tả ý định mapping như sau:
+You can express mapping intent like this:
 
 ```java
 import java.util.UUID;
@@ -442,31 +442,31 @@ public class CatalogItem {
     @Column("embedding_model")
     private String embeddingModel;
 
-    // Thuộc tính vector: chọn kiểu Java/codec tương thích với
-    // Cassandra Java Driver + Spring Data phiên bản thực tế.
-    // Ví dụ ở driver có hỗ trợ vector: CqlVector<Float>.
+    // Vector property: choose a Java type/codec compatible with
+    // your actual Cassandra Java Driver + Spring Data versions.
+    // For example, in drivers with vector support: CqlVector<Float>.
     // private CqlVector<Float> embedding;
 
-    // Constructor và accessor theo dự án.
+    // Constructors and accessors per project conventions.
 }
 ```
 
-Đây là **khung entity để giải thích trách nhiệm mapping**, không phải class đã hoàn chỉnh cho production. Để thực sự ghi/đọc cột `embedding`, cần bổ sung kiểu Java vector và converter/codec được **phiên bản đang dùng hỗ trợ**. Thêm `@Column("embedding")` vào một `float[]` không bảo đảm Spring Data tự biến nó thành CQL `vector<float, N>` trong mọi phiên bản.
+This is an **entity skeleton explaining mapping responsibilities**, not a production-ready class. To actually read/write `embedding`, add a Java vector type and converter/codec supported by **your running versions**. Putting `@Column("embedding")` on a `float[]` does not guarantee Spring Data automatically converts it to CQL `vector<float, N>` across all versions.
 
-### Những kiểu Java dễ gây hiểu nhầm
+### Java Types That Easily Cause Confusion
 
-| Cách khai báo | Vấn đề |
+| Declaration | Issue |
 | --- | --- |
-| `List<Float>` | Có thể được hiểu là CQL collection, không tự là vector type. |
-| `float[]` | Không bảo đảm codec/mapping Spring Data đã hỗ trợ cho vector CQL. |
-| `ByteBuffer` | Phù hợp với blob, không phải tự động thay thế vector index. |
-| Kiểu vector chuyên dụng của driver | Phù hợp hơn khi driver hỗ trợ, nhưng vẫn phải kiểm tra Spring Data conversions. |
+| `List<Float>` | May be interpreted as a CQL collection, not a vector type. |
+| `float[]` | Does not guarantee Spring Data codec/mapping support for CQL vectors. |
+| `ByteBuffer` | Fits `blob`, does not automatically work as a vector index. |
+| Driver-specific vector type | Better fit when the driver supports it, though Spring Data conversions still require checking. |
 
-Không nên viết một custom converter “chuyển vector thành text” rồi hy vọng ANN index vẫn hoạt động trên text. Index vector cần **đúng kiểu vector CQL** mà server hỗ trợ.
+Do not write a custom converter that "serializes a vector into text" and hope an ANN index works on text. A vector index requires the **exact CQL vector type** supported by the server.
 
-## 12. @Query và tham số ANN: tách cú pháp CQL khỏi giá trị
+## 12. @Query and ANN Parameters: Separating CQL Syntax from Values
 
-Khi repository/module của phiên bản hỗ trợ cú pháp ANN, câu truy vấn cần diễn đạt:
+When your repository/module version supports ANN syntax, the query needs to express:
 
 ```sql
 SELECT item_id, title, category
@@ -475,12 +475,12 @@ ORDER BY embedding ANN OF ?
 LIMIT ?;
 ```
 
-Đây là **mẫu câu CQL có bind marker**; hãy xác nhận phiên bản driver/server hỗ trợ bind marker ở vị trí vector và giới hạn như mong muốn. Không nối danh sách float do client gửi vào văn bản CQL theo cách thủ công.
+This is a **CQL template with bind markers**; confirm your driver/server version supports bind markers in the vector and limit positions as intended. Never manually concatenate client-sent float lists into CQL strings.
 
-Ở tầng Spring Data, một khai báo `@Query` *theo ý định* có thể là:
+At the Spring Data layer, an *intended* `@Query` declaration might look like:
 
 ```java
-// Sơ đồ thiết kế repository; cần kiểm tra API/codec phiên bản.
+// Repository design sketch; verify API/codec for your version.
 //
 // @Query("""
 //     SELECT item_id, title, category
@@ -491,19 +491,19 @@ LIMIT ?;
 // List<CatalogSearchHit> nearest(CompatibleVector vector, int limit);
 ```
 
-Vì `CompatibleVector` là tên **đại diện** cho kiểu Java được driver và Spring Data hỗ trợ, ví dụ này **không phải code có thể compile nguyên vẹn**. Các điểm cần lựa chọn khi hiện thực:
+Because `CompatibleVector` is a **placeholder name** for whichever Java type your driver and Spring Data support, this example is **not verbatim compilable code**. Implementation decisions required:
 
-- Kiểu Java vector chính xác do driver đang dùng hỗ trợ.
-- Cách Spring Data bind kiểu đó vào CQL.
-- Kiểu kết quả: entity đầy đủ, projection hoặc DTO.
-- Việc chọn `item_id/title/category` mà bỏ `embedding` có thể tạo **partial entity**; không dùng partial entity để ghi ngược.
-- Khả năng hỗ trợ ANN syntax trong repository parser của Spring Data; có thể cần gọi driver trực tiếp.
+- Exact Java vector type supported by the driver in use.
+- How Spring Data binds that type into CQL.
+- Return type: full entity, projection, or DTO.
+- Selecting `item_id/title/category` without `embedding` can yield a **partial entity**; never use partial entities for write-backs.
+- Whether Spring Data's repository parser supports ANN syntax; calling the driver directly may be necessary.
 
-**Không nên ngụy tạo khả năng hỗ trợ từ annotation.** Nếu Spring Data Cassandra phiên bản hiện tại chưa hiểu kiểu vector mong muốn, hãy dùng adapter nhỏ dựa trên `CqlSession` với Java Driver có codec tương thích, rồi ánh xạ các cột trả về sang DTO.
+**Do not fake support with annotations.** If your current Spring Data Cassandra version does not yet understand the desired vector type, build a small adapter around `CqlSession` with a codec-compatible Java Driver and map returned columns to DTOs.
 
-## 13. Dùng CqlSession khi cần tính năng CQL mới
+## 13. Using CqlSession When Newer CQL Features Are Needed
 
-Một lợi ích của Spring Boot là các tầng dữ liệu có thể dùng **CqlSession do Spring quản lý**. Khi ANN là tính năng mới hơn lớp repository/mapping, service có thể đi trực tiếp qua session được inject:
+One benefit of Spring Boot is that data layers can inject the **Spring-managed `CqlSession`**. When ANN is newer than the repository/mapping layer, a service can go directly through the injected session:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -526,64 +526,64 @@ public final class VectorSearchCqlGateway {
             """);
     }
 
-    // Phương thức query thực tế cần:
-    // - kiểu Java vector được codec của driver hỗ trợ;
+    // Actual query method needs:
+    // - a Java vector type supported by the driver's codec;
     // - bind(vector, boundedLimit);
     // - session.execute(bound);
-    // - ánh xạ các Row thành SearchHit DTO.
+    // - mapping Rows to SearchHit DTOs.
 }
 ```
 
-Đây là **khung gateway có thể tổ chức trong dự án**, nhưng chưa có method thực thi vì phần codec vector phụ thuộc driver/version. Phần constructor sẽ prepare câu CQL ngay khi Spring tạo bean; điều đó yêu cầu bảng và index/schema liên quan đã sẵn sàng, nên cần phối hợp migration trước khi deploy.
+This is a **gateway skeleton showing project structure**, without an execution method because vector codecs depend on driver/version. The constructor prepares the CQL statement when Spring instantiates the bean; that requires the related table and index/schema to already exist, so coordinate migrations before deployment.
 
-### Vì sao dùng chung CqlSession?
+### Why Share CqlSession?
 
-- Session điều phối pool kết nối, metadata, load balancing và các tài nguyên driver.
-- Prepared statement có thể tái sử dụng giữa nhiều request.
-- Mỗi request cần **bound statement riêng**, với query vector và giới hạn được bind.
-- Không mở/đóng session mỗi lần search.
-- Service ANN và repository CRUD có thể dùng cùng cấu hình cluster/keyspace một cách có chủ đích.
+- The session manages connection pools, metadata, load balancing, and driver resources.
+- Prepared statements can be reused across requests.
+- Each request creates its **own bound statement** with the query vector and limit bound.
+- Do not open and close a session per search.
+- ANN services and CRUD repositories can intentionally share the same cluster/keyspace configuration.
 
-Đừng đặt query vector hiện tại vào một biến mutable của Spring singleton rồi thay đổi nó trên mỗi HTTP request. Dữ liệu request phải được giữ trong scope riêng, tránh lẫn thông tin của người dùng.
+Never store the current query vector in a mutable field on a Spring singleton and mutate it per HTTP request. Request data must stay request-scoped to prevent cross-user data leakage.
 
-## 14. Quy trình tìm kiếm thực tế: truy xuất, xác minh, xếp hạng lại
+## 14. Real-World Search Workflow: Retrieve, Verify, Rerank
 
-Một hệ thống tìm kiếm ngữ nghĩa thường không chỉ thực hiện một câu ANN:
+A semantic search system rarely runs just a bare ANN statement:
 
 ```text
 Input:
-  text = "giày chạy bền"
+  text = "durable running shoes"
   tenant = T1
   limit = 10
 
-Bước 1: Kiểm tra quyền, scope, giới hạn input.
-Bước 2: Sinh query embedding bằng model tương thích.
-Bước 3: Kiểm tra dimension / non-finite values.
-Bước 4: Truy vấn ANN trong tập dữ liệu được phép.
-Bước 5: Nhận top-K hoặc một tập ứng viên lớn hơn.
-Bước 6: Xác minh metadata và rerank nếu cần.
-Bước 7: Trả tối đa 10 kết quả với contract ổn định.
+Step 1: Check permissions, scope, and input limits.
+Step 2: Generate query embedding using a compatible model.
+Step 3: Validate dimensions / non-finite values.
+Step 4: Query ANN within the permitted dataset.
+Step 5: Receive top-K or a larger candidate set.
+Step 6: Verify metadata and rerank if needed.
+Step 7: Return up to 10 results with a stable contract.
 ```
 
-Một biến thể retrieval có thể lấy 50 ứng viên ANN rồi rerank để trả 10 kết quả cuối. Nhưng **lấy nhiều ứng viên không thay thế điều kiện ủy quyền hoặc không gian dữ liệu phù hợp**. Reranking chỉ xử lý chất lượng thứ tự ứng viên được phép; nó không sửa mọi lỗi thiết kế partition, model mismatch hoặc index chưa sẵn sàng.
+A retrieval variant may fetch 50 ANN candidates and rerank them to return 10 final results. However, **fetching more candidates does not replace authorization rules or proper data scoping**. Reranking only improves candidate ordering among permitted records; it cannot fix bad partition design, model mismatches, or unbuilt indexes.
 
-### Tìm kiếm vector và tìm kiếm từ khóa có thể bổ sung nhau
+### Vector Search and Keyword Search Complement Each Other
 
-| Nhu cầu | Kỹ thuật nên cân nhắc |
+| Need | Technique to Consider |
 | --- | --- |
-| Tìm theo mã SKU chính xác | Truy vấn theo khóa/bảng được thiết kế cho SKU. |
-| Tìm “sản phẩm tương tự về mô tả” | Embedding + ANN index. |
-| Truy vấn có cả từ khóa và độ gần | Hybrid retrieval và logic hợp nhất/rerank nếu hệ thống hỗ trợ. |
-| Lọc theo quyền hoặc tenant | Ràng buộc bắt buộc ở đường dữ liệu, không để hậu lọc không an toàn. |
-| Lọc phạm vi giá, hàng tồn kho | Bảng/SAI hoặc cơ chế lọc phù hợp; kiểm tra giới hạn kết hợp với ANN. |
+| Exact SKU lookup | Key-based query / table designed for SKUs. |
+| "Products with similar descriptions" | Embeddings + ANN index. |
+| Queries combining keywords and proximity | Hybrid retrieval and merge/rerank logic if supported. |
+| Permission or tenant filtering | Mandatory constraint in the data path, not unsafe post-filtering. |
+| Price range, inventory filters | Table/SAI or suitable filtering mechanisms; check limits when combined with ANN. |
 
-Không nên buộc mọi kiểu truy vấn thành một ANN search. Khi có khóa chính xác, việc tìm theo partition key thường đơn giản và dễ dự đoán hơn.
+Do not force every query type into an ANN search. When an exact key exists, querying by partition key is usually simpler and more predictable.
 
-## 15. Multi-tenant: giới hạn dữ liệu trước khi trả kết quả
+## 15. Multi-Tenant: Restricting Data Before Returning Results
 
-Đây là phần có tác động trực tiếp đến bảo mật.
+This section directly impacts security.
 
-Ví dụ bảng minh họa ở phần trước không có ranh giới tenant. Nếu ứng dụng thực lưu sản phẩm của nhiều tenant trong một bảng và chạy:
+The earlier table lacked tenant boundaries. If a real application stores products for multiple tenants in one table and runs:
 
 ```sql
 SELECT item_id, title
@@ -592,27 +592,27 @@ ORDER BY embedding ANN OF [0.10, -0.08, 0.30]
 LIMIT 10;
 ```
 
-thì truy vấn **không mang điều kiện tenant**; kết quả không được coi là chỉ thuộc tenant hiện tại. Nếu sau đó service chỉ lọc những hàng khác tenant khỏi response, bạn có thể gặp đồng thời:
+that query **carries no tenant restriction**; results cannot be assumed to belong solely to the current tenant. If the service merely strips other tenants' rows from the response afterward, you risk both:
 
-- Ứng viên của tenant khác đã được truy xuất/xử lý ngoài phạm vi mong muốn.
-- Sau hậu lọc, chỉ còn một hoặc không có kết quả, dù tenant hiện tại có hàng phù hợp.
-- Một sai sót ở code hậu lọc có thể làm lộ metadata giữa khách hàng.
+- Retrieving and processing other tenants' candidates outside intended bounds.
+- Returning one or zero results after post-filtering, even when the current tenant has matching items.
+- Any bug in post-filtering logic leaking metadata across customers.
 
-### Các phương án thiết kế cần xem xét
+### Design Options to Consider
 
-1. **Ràng buộc tenant trong query được server hỗ trợ** và index/partition thích hợp, xác minh hỗ trợ filter kết hợp ANN ở phiên bản cụ thể.
-2. **Tổ chức bảng hoặc keyspace theo phạm vi dữ liệu** nếu bài toán cách ly và quy mô yêu cầu, cùng với kiểm soát quyền thực.
-3. **Tách hệ thống tìm kiếm hoặc index theo tenant** khi kỹ thuật/chi phí phù hợp.
-4. Đặt lớp kiểm tra quyền độc lập ở phía service; không để câu truy vấn không có scope là tuyến mặc định chỉ vì có bước lọc trên response.
+1. **Server-supported tenant constraints in the query** paired with suitable indexes/partitions; verify combined filter + ANN support on your exact version.
+2. **Partitioning tables or keyspaces by data scope** when isolation and scale require it, paired with real privilege controls.
+3. **Separating search systems or indexes per tenant** when technical and cost models justify it.
+4. Placing an independent authorization check in the service layer; never leave an unscoped query as the default path just because response filtering exists.
 
-**Không khẳng định** rằng bất kỳ câu `WHERE tenant_id = ? ORDER BY embedding ANN OF ?` đều chạy trên mọi Cassandra 5.x hoặc mọi dịch vụ tương thích. Sự hỗ trợ kết hợp filter/index, vị trí tenant trong primary key và các giới hạn CQL phải được kiểm tra bằng query và integration test thật.
+**Do not assert** that every `WHERE tenant_id = ? ORDER BY embedding ANN OF ?` runs on every Cassandra 5.x or compatible service. Combined filter/index support, `tenant_id` placement in the primary key, and CQL limits must be verified with real queries and integration tests.
 
-### Partition key và hot partition vẫn là vấn đề
+### Partition Keys and Hot Partitions Remain an Issue
 
-Nếu chọn bảng:
+If you choose a table:
 
 ```sql
--- Schema ý tưởng, chỉ minh họa cách đặt tenant vào khóa.
+-- Conceptual schema illustrating placing tenant in the key.
 CREATE TABLE catalog_vectors_by_tenant (
     tenant_id uuid,
     item_id uuid,
@@ -622,175 +622,175 @@ CREATE TABLE catalog_vectors_by_tenant (
 );
 ```
 
-thì mỗi tenant tương ứng một partition logic. Điều đó có thể phù hợp với tenant nhỏ nhưng **không tự an toàn khi tenant có hàng triệu sản phẩm hoặc tải tìm kiếm rất cao**. Cần đánh giá bucket/shard và khả năng truy vấn ANN theo partition, fan-out giữa các shard, rồi merge/rerank đúng cách.
+then each tenant maps to one logical partition. That may work for small tenants, yet **is not automatically safe when a tenant has millions of products or very high search traffic**. Evaluate bucketing/sharding, per-partition ANN querying, cross-shard fan-out, and proper merge/reranking.
 
-Không thay đổi partition key theo cảm tính chỉ để dùng ANN. Thiết kế phải bắt đầu từ **mẫu truy vấn, isolation, cardinality và workload**, sau đó mới quyết định bảng/index.
+Never change partition keys by gut instinct just to use ANN. Design must start from **access patterns, isolation, cardinality, and workload**, and only then decide on tables and indexes.
 
-## 16. ANN và dữ liệu phân tán: kết quả phụ thuộc điều kiện vận hành
+## 16. ANN and Distributed Data: Results Depend on Operational State
 
-Cassandra có replication và consistency level. Đọc một bảng theo khóa chính đã có những đánh đổi về khả dụng/nhất quán; tìm kiếm ANN còn liên quan đến **trạng thái và cập nhật của chỉ mục**.
+Cassandra has replication and consistency levels. Reading a table by primary key already carries availability/consistency trade-offs; ANN search also involves **index state and updates**.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Ghi vector thành công:** thao tác ghi CQL được xác nhận theo consistency level.
-- **Index nhận dữ liệu:** cơ chế index của các node cần cập nhật trạng thái phục vụ tìm kiếm.
-- **ANN query thành công:** query đã chạy với index được hệ thống hỗ trợ.
-- **Chất lượng kết quả ổn định:** các ứng viên trả về đáp ứng recall/latency được đánh giá theo workload.
+- **Vector write succeeded:** the CQL write was acknowledged per the consistency level.
+- **Index ingested the data:** node index mechanisms must update search-serving state.
+- **ANN query succeeded:** the query ran against a system-supported index.
+- **Stable result quality:** returned candidates meet workload-validated recall and latency.
 
-Không mặc định ba bước sau xảy ra đồng thời chỉ vì `repository.save(...)` đã trả thành công.
+Do not assume the latter three steps happen instantaneously just because `repository.save(...)` returned cleanly.
 
-### Tình huống đổi embedding cho một sản phẩm
+### Scenario: Updating a Product's Embedding
 
 ```text
-T0: item I có embedding từ model v1
-T1: hệ thống sinh embedding mới
-T2: UPDATE embedding/model_version cho item I
-T3: yêu cầu ANN search đồng thời với thay đổi
-T4: các lần tìm sau sử dụng trạng thái dữ liệu/index theo cách server quản lý
+T0: item I has an embedding from model v1
+T1: system generates a new embedding
+T2: UPDATE embedding/model_version for item I
+T3: ANN search runs concurrently with the update
+T4: subsequent searches reflect data/index state per server management
 ```
 
-Ứng dụng phải xác định kỳ vọng về **độ tươi kết quả**. Với đề xuất sản phẩm, trễ nhỏ có thể chấp nhận; với quyết định có tác động lớn, cần kiểm thử yêu cầu mới và kiến trúc thích hợp.
+The application must define **freshness expectations**. For product recommendations, brief lag may be acceptable; for high-impact decisions, test freshness requirements and choose an architecture accordingly.
 
-### Consistency level không bảo đảm exact top-K
+### Consistency Level Does Not Guarantee Exact Top-K
 
-Một request dùng `LOCAL_QUORUM` vẫn là **ANN** nếu câu CQL dùng thuật toán ANN. Consistency level là quy tắc nhận phản hồi replica, không biến thuật toán nearest-neighbor gần đúng thành tìm kiếm chính xác.
+A request using `LOCAL_QUORUM` is still **ANN** if the CQL uses the ANN algorithm. Consistency level governs replica responses—it does not turn an approximate nearest-neighbor algorithm into an exact search.
 
-Tương tự, `paging state` không có nghĩa “trang 2 của top-K toàn cục chính xác” khi dữ liệu/index đang thay đổi. Phải kiểm tra cách phiên bản ANN thực hiện giới hạn, phân trang và sắp kết quả; không áp dụng trực giác phân trang theo clustering cho ANN một cách máy móc.
+Similarly, `paging state` does not mean "page 2 of exact global top-K" while data and indexes are changing. Verify how your ANN version handles limits, pagination, and result ordering; never mechanically apply clustering-based paging intuition to ANN.
 
-## 17. Khi model embedding thay đổi
+## 17. When the Embedding Model Changes
 
-Giả sử hệ thống đang dùng model `embed-v1` và muốn nâng sang `embed-v2`.
+Suppose a system uses `embed-v1` and wants to upgrade to `embed-v2`.
 
-**Không cập nhật mỗi query model rồi giữ nguyên vector cũ mà không thử nghiệm.** Hai model khác nhau có thể dùng cùng dimension nhưng khác không gian đặc trưng.
+**Never update only the query model while leaving old vectors in place without testing.** Two models can share the exact same dimension while using different feature spaces.
 
-Một kế hoạch chuyển đổi có thể gồm:
+A transition plan may include:
 
-1. Chọn model mới và xác định dimension/metric/tiền xử lý.
-2. Tạo bảng/cột/index mới hoặc cấu trúc song song phù hợp với khả năng schema và SLA.
-3. Backfill embedding mới từ nguồn nội dung chuẩn.
-4. Duy trì luồng ghi cho các bản ghi mới và cập nhật trong thời gian chuyển tiếp.
-5. Đánh giá recall@K, chất lượng nghiệp vụ và p95/p99 latency trên tập query đại diện.
-6. Chuyển lưu lượng từng phần, theo dõi và giữ đường rollback khi có thể.
-7. Xóa cấu trúc cũ chỉ sau khi xác nhận dữ liệu và các service đều đã chuyển.
+1. Select the new model and finalize dimension, metric, and preprocessing.
+2. Create a new table, column, index, or parallel structure fitting schema capabilities and SLAs.
+3. Backfill new embeddings from the canonical content source.
+4. Maintain write flows for new and updated records during the transition.
+5. Evaluate recall@K, business quality, and p95/p99 latency on representative queries.
+6. Shift traffic gradually, monitor, and retain a rollback path where feasible.
+7. Remove old structures only after confirming data and all services have migrated.
 
-### Vì sao dùng hai cột hoặc hai bảng?
+### Why Use Two Columns or Two Tables?
 
-Nếu model mới đổi dimension, schema CQL `vector<float, N>` cũ không thể tự chứa vector với dimension khác. Ngay cả khi dimension không đổi, việc lưu trộn vector v1/v2 trong cùng một chỉ mục có thể làm chất lượng ranking suy giảm.
+If the new model changes dimensionality, the old `vector<float, N>` CQL schema cannot hold vectors of a different dimension. Even when dimension stays constant, mixing v1 and v2 vectors in one index can degrade ranking quality.
 
-Tách không gian embedding theo phiên bản giúp:
+Separating embedding spaces by version helps:
 
-- Không trộn vector khác model trong cùng truy vấn.
-- So sánh kết quả A/B.
-- Backfill có checkpoint.
-- Chuyển đổi/rollback với điều kiện rõ ràng.
+- Avoid mixing vectors from different models in one query.
+- Compare A/B results.
+- Run checkpointed backfills.
+- Cut over and roll back under clear criteria.
 
-Thiết kế cụ thể nên xét kích thước bảng, chi phí duy trì hai chỉ mục và quy trình đồng bộ dữ liệu.
+Concrete design should weigh table size, cost of maintaining two indexes, and data sync workflows.
 
-## 18. Đánh giá chất lượng và hiệu năng ANN
+## 18. Evaluating ANN Quality and Performance
 
-Không nên chỉ kiểm tra “query trả 10 hàng trong 20 ms trên ba bản ghi mẫu” rồi kết luận đã đủ cho production.
+Never test "the query returns 10 rows in 20 ms on three sample records" and conclude it is ready for production.
 
-### Những chỉ số cần theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| **Recall@K** | ANN tìm được bao nhiêu kết quả thuộc top-K exact trên tập mẫu? |
-| **Precision/chất lượng nghiệp vụ** | Các kết quả có thật sự hữu ích với người dùng không? |
-| **p50/p95/p99 latency** | Thời gian truy vấn dưới tải thật, kể cả đuôi chậm, ra sao? |
-| **Throughput** | Bao nhiêu QPS đồng thời trước khi độ trễ tăng mạnh? |
-| **Index size** | Chỉ mục chiếm bao nhiêu tài nguyên lưu trữ/bộ nhớ? |
-| **Write amplification** | Thêm/sửa vector ảnh hưởng tốc độ ghi như thế nào? |
-| **Index build/rebuild time** | Khi deploy migration hoặc khôi phục node, mất bao lâu để index sẵn sàng? |
-| **Freshness** | Sau cập nhật dữ liệu, khi nào query có thể quan sát kết quả mong muốn? |
-| **Tenant fairness** | Tenant lớn có ảnh hưởng độ trễ của tenant nhỏ không? |
+| **Recall@K** | How many results from exact top-K does ANN recover on a sample set? |
+| **Precision / business quality** | Are results genuinely useful to users? |
+| **p50/p95/p99 latency** | How does query latency behave under real load, including tail latency? |
+| **Throughput** | How many concurrent QPS before latency spikes? |
+| **Index size** | How much storage and memory does the index consume? |
+| **Write amplification** | How much does adding/updating vectors slow writes? |
+| **Index build/rebuild time** | During migrations or node recovery, how long until the index is ready? |
+| **Freshness** | After updating data, when do queries observe expected results? |
+| **Tenant fairness** | Do large tenants degrade latency for small tenants? |
 
-Đối với vector search, tối ưu thường là bài toán **đa mục tiêu**: giảm latency có thể làm thay đổi recall; tăng K có thể tăng chi phí; thêm filter có thể làm tập ứng viên nhỏ hoặc khó tìm hơn.
+For vector search, optimization is usually **multi-objective**: lowering latency can impact recall; raising K can increase cost; adding filters can shrink or complicate candidate search.
 
-### Bộ dữ liệu kiểm thử phải đại diện
+### Test Datasets Must Be Representative
 
-Ít nhất nên có:
+At minimum include:
 
-- Nhiều vector thuộc các nhóm nội dung gần nhau.
-- Một số vector gần như trùng hoặc rất gần nhau.
-- Nhiều vector không liên quan.
-- Tập query phổ biến, query dài/ngắn, query tiếng Việt.
-- Dữ liệu nhiều tenant nếu sản phẩm là multi-tenant.
-- Kịch bản thêm/sửa/xóa vector khi đang truy vấn.
-- Các partition hoặc nhóm dữ liệu có mức truy cập không đều.
+- Multiple vectors belonging to closely related content clusters.
+- Some duplicate or near-duplicate vectors.
+- Many unrelated vectors.
+- Common queries, long/short queries, and Vietnamese queries.
+- Multi-tenant data if the product is multi-tenant.
+- Concurrent inserts/updates/deletes while queries execute.
+- Skewed partitions or data groups with uneven access traffic.
 
-Khi đo recall, so với **baseline exact trên cùng tập dữ liệu/metric**, không dùng nhãn đánh giá cảm tính thay cho mọi phép kiểm chứng.
+When measuring recall, compare against an **exact baseline on the same dataset and metric**, never substituting subjective labels for verification.
 
-## 19. Giới hạn liên quan paging và top-K
+## 19. Limits Related to Paging and Top-K
 
-Repository thông thường có thể dùng `Slice`, `Pageable` hoặc `CassandraPageRequest` cho những câu query được Spring Data Cassandra hỗ trợ. Nhưng một truy vấn ANN với `ORDER BY ... ANN OF ... LIMIT K` có **ngữ nghĩa top-K chuyên biệt**.
+Standard repositories can use `Slice`, `Pageable`, or `CassandraPageRequest` for Spring Data Cassandra-supported queries. However, an ANN query with `ORDER BY ... ANN OF ... LIMIT K` carries **specialized top-K semantics**.
 
-Không được mặc định rằng:
+Do not assume that:
 
 ```java
 PageRequest.of(5, 20)
 ```
 
-sẽ nhảy đến “20 kết quả gần nhất thứ 101–120” theo một thứ tự ANN ổn định như offset. Những câu hỏi cần kiểm tra:
+jumps to "the 101st–120th nearest results" in a stable ANN order like SQL offset. Questions to verify:
 
-1. Phiên bản Cassandra có hỗ trợ paging cho ANN query theo cách sản phẩm yêu cầu không?
-2. Paging state có giữ nguyên ngữ cảnh top-K, filter và thứ tự kết quả không?
-3. ANN có thể bỏ qua hoặc thay đổi thứ tự ứng viên khi index/data thay đổi giữa các lần gọi không?
-4. K của `LIMIT` được hiểu là tổng số ứng viên hay số mỗi trang?
-5. Có giới hạn kỹ thuật riêng cho ANN result count/oversampling không?
+1. Does your Cassandra version support paging for ANN queries in the way the product requires?
+2. Does paging state preserve top-K context, filters, and result order?
+3. Can ANN skip or reorder candidates if indexes/data mutate between calls?
+4. Is `LIMIT K` interpreted as total candidates or per-page size?
+5. Are there specific technical caps on ANN result counts or oversampling?
 
-Nếu UI chỉ cần 10 kết quả gợi ý, giải pháp đơn giản thường là **một query top-10**. Nếu cần cuộn hàng trăm kết quả, hãy kiểm tra khả năng phân trang ANN thực tế hoặc thiết kế retrieval/candidate storage riêng; không tự suy ra từ API repository của truy vấn theo partition.
+If the UI only needs 10 suggested results, the simplest solution is usually **a single top-10 query**. If users must scroll through hundreds of results, verify actual ANN paging behavior or design dedicated retrieval/candidate storage—never assume partition-query repository paging applies identically.
 
-## 20. Trường hợp nào không nên dùng ANN của Cassandra?
+## 20. When Should You Not Use Cassandra ANN?
 
-ANN có thể hữu ích khi ứng dụng đã lưu dữ liệu trong Cassandra và mong muốn tìm tương tự vector **trên phiên bản có hỗ trợ**. Tuy nhiên, không nên mặc định nó tối ưu cho mọi workload.
+ANN can be helpful when data already lives in Cassandra and you need vector similarity **on a supporting version**. Still, do not assume it is optimal for every workload.
 
-| Nhu cầu | Hướng nên cân nhắc |
+| Need | Direction to Consider |
 | --- | --- |
-| Tìm một bản ghi bằng UUID hoặc mã nghiệp vụ | Truy vấn theo primary key/bảng tra cứu, không cần ANN. |
-| Liệt kê theo tenant/ngày, sắp theo thời gian | Bảng query-driven với clustering order. |
-| Tìm kiếm ngữ nghĩa top-K trên tập dữ liệu được quản lý bởi Cassandra | Vector column + SAI/ANN nếu version/workload phù hợp. |
-| Full-text phức tạp, highlight, stemming, nhiều toán tử văn bản | Hệ thống tìm kiếm văn bản chuyên dụng hoặc khả năng được chứng minh tương đương. |
-| Hybrid/vector retrieval quy mô rất lớn với tuning riêng | Đánh giá thêm vector engine/search platform chuyên dụng. |
-| Bắt buộc exact nearest neighbors cho mọi query | Một chiến lược exact search phù hợp với quy mô; ANN gần đúng không đủ hợp đồng. |
-| Cách ly tenant cực chặt, index theo phạm vi quyền đa dạng | Thiết kế isolation/query filtering đã được kiểm chứng, có thể cần hệ thống riêng. |
+| Look up a record by UUID or business code | Primary-key query / lookup table; no ANN needed. |
+| List by tenant/day sorted by time | Query-driven table with clustering order. |
+| Top-K semantic search over Cassandra-managed data | Vector column + SAI/ANN if version and workload fit. |
+| Complex full-text, highlighting, stemming, many text operators | Dedicated text search engine or proven equivalent capability. |
+| Massive-scale hybrid/vector retrieval with specialized tuning | Also evaluate dedicated vector engines/search platforms. |
+| Mandatory exact nearest neighbors for every query | An exact-search strategy suited to scale; approximate ANN fails the contract. |
+| Extremely strict tenant isolation with diverse permission scopes | Verified isolation/query-filtering design, potentially a separate system. |
 
-Chọn công nghệ cần dựa trên **SLA, dữ liệu, tính đúng, bảo mật và chi phí**, không chỉ dựa trên sự tiện lợi của một câu `ORDER BY ANN OF`.
+Technology choices must rest on **SLAs, data, correctness, security, and cost**, not merely the convenience of an `ORDER BY ANN OF` clause.
 
-## 21. Các lỗi thường gặp và cách chẩn đoán
+## 21. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| CQL không nhận `vector<float, N>` | Cassandra server/bản phân phối chưa hỗ trợ kiểu vector. | Xác định version thực; không chỉ nâng Spring dependency. |
-| `CREATE ... INDEX ... StorageAttachedIndex` thất bại | SAI/vector index không được hỗ trợ hoặc cú pháp/tùy chọn không đúng. | Kiểm tra tài liệu và khả năng index của server phiên bản đang chạy. |
-| ANN query báo lỗi parser ở `ANN OF` | Phiên bản CQL không hỗ trợ hoặc cách viết không đúng. | Thử query tối giản trên môi trường tương thích. |
-| Vector lưu được nhưng ANN không hoạt động | Chưa tạo index thích hợp hoặc index chưa sẵn sàng. | Kiểm tra index definition, build status và logs. |
-| Lỗi dimension | Query/data vector không khớp `vector<float, N>`. | Validate chiều dài trước khi bind/ghi. |
-| Lỗi codec Java | Driver/Spring Data không hiểu kiểu vector của ứng dụng. | Kiểm tra version driver và mapping; dùng adapter/codec phù hợp. |
-| Kết quả ngữ nghĩa kém | Model/preprocessing/metric không tương thích hoặc recall thấp. | Test query mẫu, model version, normalization và recall@K. |
-| Kết quả có dữ liệu tenant khác | Query không giới hạn scope hoặc kiểm tra quyền sai. | Chặn ở đường truy vấn, review thiết kế bảo mật. |
-| Kết quả khác nhau sau update | Data/index/replica state biến động, bản chất ANN gần đúng. | Kiểm tra consistency, freshness và cách đánh giá top-K. |
-| Truy vấn chậm với K lớn | Tập dữ liệu lớn, filter phức tạp, index/tài nguyên chưa phù hợp. | Giới hạn K, benchmark, đánh giá phân vùng/index. |
-| Sau đổi model, kết quả không hợp lý | Trộn embedding từ hai không gian model. | Tách version và backfill có kiểm soát. |
-| Quá tải khi tạo index trên bảng lớn | Build index tốn I/O/CPU và ảnh hưởng workload. | Lập kế hoạch rollout, giám sát và giới hạn tải. |
+| CQL does not recognize `vector<float, N>` | Cassandra server/distribution does not support vector type. | Check actual version; upgrading Spring dependencies alone won't help. |
+| `CREATE ... INDEX ... StorageAttachedIndex` fails | SAI/vector index unsupported or wrong syntax/options. | Check docs and index support for the running server version. |
+| ANN query raises parser error at `ANN OF` | CQL version does not support it or invalid syntax. | Test a minimal query on a compatible environment. |
+| Vectors save, yet ANN does not work | Missing index or index not ready yet. | Check index definition, build status, and logs. |
+| Dimension error | Query/data vector does not match `vector<float, N>`. | Validate length before binding or writing. |
+| Java codec error | Driver/Spring Data does not understand the app's vector type. | Check driver version and mapping; use matching adapter/codec. |
+| Poor semantic results | Incompatible model/preprocessing/metric or low recall. | Test sample queries, model versions, normalization, and recall@K. |
+| Results contain another tenant's data | Unscoped query or flawed permission check. | Enforce scope in the query path; review security design. |
+| Results differ after updates | Changing data/index/replica state, plus ANN approximation. | Check consistency, freshness, and top-K evaluation. |
+| Slow queries with large K | Large dataset, complex filters, insufficient index/resources. | Cap K, benchmark, evaluate partitioning and indexes. |
+| Nonsensical results after model upgrade | Mixed embeddings from two model spaces. | Separate versions and run controlled backfills. |
+| Overload when creating index on large table | Index build consumes heavy I/O/CPU and impacts workload. | Plan rollout, monitor, and throttle load. |
 
-### Trình tự debug gợi ý
+### Suggested Debugging Sequence
 
-1. **Server capability:** version Cassandra/bản phân phối hỗ trợ vector, SAI, ANN?
-2. **Schema CQL:** cột vector đúng dimension, index đúng kiểu, trạng thái build?
-3. **Data contract:** embedding được sinh bằng model nào, có trùng dimension/metric?
-4. **Driver/Spring Data:** vector codec có hoạt động? Có thể prepare và bind đúng giá trị?
-5. **Query semantics:** `ANN OF` đúng cú pháp, LIMIT hợp lệ, filter có được hỗ trợ?
-6. **Scope/security:** tenant và quyền truy cập có được bảo đảm ở backend?
-7. **Quality:** recall/precision với tập query đại diện?
-8. **Performance:** latency, memory, index build, update rate, hot partition và topology?
+1. **Server capability:** does the Cassandra version/distribution support vectors, SAI, and ANN?
+2. **CQL schema:** right vector dimension, right index type, build status?
+3. **Data contract:** which model generated the embeddings; do dimension and metric match?
+4. **Driver/Spring Data:** does the vector codec work; can statements be prepared and bound properly?
+5. **Query semantics:** valid `ANN OF` syntax, valid LIMIT, supported filters?
+6. **Scope/security:** are tenant and access checks enforced on the backend?
+7. **Quality:** recall/precision on representative queries?
+8. **Performance:** latency, memory, index builds, update rates, hot partitions, and topology?
 
-Nếu query trả lỗi ngay ở `CREATE TABLE`, đừng bắt đầu bằng tối ưu `CassandraRepository`; vấn đề đầu tiên thường là **khả năng của server/CQL**.
+If `CREATE TABLE` itself fails, do not start by tuning `CassandraRepository`; the root cause is usually **server/CQL capability**.
 
-## 22. Bài tập thực hành theo từng giai đoạn
+## 22. Staged Practice Exercises
 
-### Bài 1 — Phân biệt version
+### Exercise 1 — Distinguishing Versions
 
-Ứng dụng dùng Spring Data Cassandra mới nhưng server vẫn là Apache Cassandra 4.1. Lập trình viên viết:
+An application uses modern Spring Data Cassandra, while the server runs Apache Cassandra 4.1. A developer writes:
 
 ```sql
 CREATE TABLE demo_vectors (
@@ -799,68 +799,68 @@ CREATE TABLE demo_vectors (
 );
 ```
 
-**Câu hỏi:** Chỉ nâng dependency Java có làm schema này chạy được không?
+**Question:** Will upgrading Java dependencies alone make this schema run?
 
-**Gợi ý:** Không. Hỗ trợ kiểu vector là tính năng của server CQL/bản phân phối. Phải xác minh version máy chủ, cách triển khai và kế hoạch nâng cấp hoặc giải pháp khác.
+**Hint:** No. Vector type support is a server CQL/distribution feature. Verify server version, deployment options, and upgrade plans or alternatives.
 
-### Bài 2 — Phân biệt vector và list
+### Exercise 2 — Distinguishing vector and list
 
-Một bảng đang lưu `embedding list<float>`. Team muốn chạy `ORDER BY embedding ANN OF [...]`. Có thể chỉ thêm repository method không?
+A table currently stores `embedding list<float>`. The team wants to run `ORDER BY embedding ANN OF [...]`. Is adding a repository method enough?
 
-**Gợi ý:** Không. Cần cột vector đúng kiểu và index ANN thích hợp trên server hỗ trợ. `list<float>` không mặc nhiên là vector CQL.
+**Hint:** No. You need a properly typed vector column and an ANN index on a supporting server. `list<float>` is not automatically a CQL vector.
 
-### Bài 3 — Dimension
+### Exercise 3 — Dimensions
 
-Schema có `vector<float, 384>` nhưng query embedding trả 768 phần tử. Nên xử lý ra sao?
+The schema declares `vector<float, 384>`, yet the embedding service returns 768 elements. How should you handle this?
 
-**Gợi ý:** Từ chối hoặc điều phối đến schema/index dành cho model tương ứng. Không cắt ngẫu nhiên 384 phần tử, không tự ghi sai chiều.
+**Hint:** Reject it or route to the schema/index built for that model. Never truncate to 384 elements arbitrarily or write mismatched dimensions.
 
-### Bài 4 — Top-K
+### Exercise 4 — Top-K
 
-Ứng dụng yêu cầu 10 kết quả gợi ý nhưng dùng `LIMIT 100000` vì “lấy nhiều chắc đầy đủ”. Rủi ro nào cần xét?
+The application needs 10 recommendations, yet uses `LIMIT 100000` thinking "fetching more ensures completeness." What risks arise?
 
-**Gợi ý:** Chi phí ANN có thể tăng đáng kể và vượt giới hạn của phiên bản. Nên đặt K theo nhu cầu, đo recall/latency và dùng reranking hợp lý.
+**Hint:** ANN cost can rise dramatically and exceed version limits. Set K to actual need, measure recall/latency, and apply sensible reranking.
 
-### Bài 5 — Bảo mật đa tenant
+### Exercise 5 — Multi-Tenant Security
 
-Team chạy ANN trên dữ liệu chung của mọi tenant rồi lọc `tenantId` ở Java trước khi trả response. Cách này đã đủ an toàn và bảo đảm top-10 của tenant chưa?
+A team runs ANN across shared data for all tenants and filters `tenantId` in Java before returning responses. Is this safe and guaranteed to return the tenant's top-10?
 
-**Gợi ý:** Không. Scope cần được ràng buộc ở đường truy vấn/kiến trúc lưu trữ phù hợp; hậu lọc có thể mất ứng viên đúng và tạo nguy cơ lộ dữ liệu nếu có lỗi.
+**Hint:** No. Scope must be constrained in the query path and storage architecture; post-filtering can drop valid candidates and risk data exposure on bugs.
 
-### Bài 6 — Cùng dimension, khác model
+### Exercise 6 — Same Dimension, Different Models
 
-Model v1 và v2 đều có 768 chiều. Có nên trộn toàn bộ embedding của hai model vào một index và search bằng v2 ngay?
+Model v1 and v2 both output 768 dimensions. Should you mix embeddings from both models into one index and immediately query with v2?
 
-**Gợi ý:** Không tự mặc định. Hai model có thể có không gian biểu diễn khác nhau; cần benchmark, versioning và kế hoạch migration/backfill.
+**Hint:** Never assume compatibility. Two models can inhabit different vector spaces; benchmark, version, and plan migration/backfill.
 
-### Bài 7 — Recall
+### Exercise 7 — Recall
 
-ANN trả 10 hàng, trong đó 7 hàng trùng với exact top-10 trên cùng tập dữ liệu/metric. Recall@10 là bao nhiêu?
+ANN returns 10 rows, of which 7 match exact top-10 on the same dataset and metric. What is Recall@10?
 
-**Gợi ý:** `7/10 = 0,7` hay 70%. Một con số đơn lẻ chưa đủ; đo trên nhiều truy vấn đại diện và cùng điều kiện filter.
+**Hint:** `7/10 = 0.7` or 70%. A single number is insufficient; measure across representative queries with identical filter conditions.
 
-### Bài 8 — Index readiness
+### Exercise 8 — Index Readiness
 
-Một job đã tạo index trên bảng có hàng triệu vector và schema agreement đạt. Có thể kết luận index đã hoàn tất và mở traffic production ngay không?
+A job creates an index on a table with millions of vectors and schema agreement completes. Can you conclude the index is finished and open production traffic immediately?
 
-**Gợi ý:** Không. Cần xác minh trạng thái xây dựng/khả dụng của chỉ mục, query thực và tải ảnh hưởng, ngoài trạng thái schema agreement.
+**Hint:** No. Verify index build/availability status, test live queries, and evaluate load impact beyond metadata schema agreement.
 
-### Bài 9 — Paging
+### Exercise 9 — Paging
 
-Client muốn nhảy trực tiếp đến “trang 1000 của ANN result” bằng `PageRequest.of(999, 20)`. Vì sao cần xem lại yêu cầu?
+A client wants to jump directly to "page 1000 of ANN results" using `PageRequest.of(999, 20)`. Why must this requirement be revisited?
 
-**Gợi ý:** ANN top-K và Cassandra paging không giống OFFSET ngẫu nhiên; cần kiểm tra khả năng paging ANN của version cụ thể và thiết kế giao diện/cursor phù hợp.
+**Hint:** ANN top-K and Cassandra paging are not random OFFSET pagination; verify your version's ANN paging capabilities and design suitable UI/cursors.
 
-### Bài 10 — Phân biệt lớp lỗi
+### Exercise 10 — Isolating Error Layers
 
-Một repository không bind được kiểu Java embedding nhưng CQL literal ANN chạy trong công cụ quản trị. Cần điều tra tầng nào trước?
+A repository cannot bind a Java embedding type, whereas literal ANN CQL runs in an admin tool. Which layer should you investigate first?
 
-**Gợi ý:** Java Driver codec và Spring Data mapping/conversion. Khả năng CQL ở server không tự chứng minh tầng Java hỗ trợ kiểu vector.
+**Hint:** Java Driver codecs and Spring Data mapping/conversion. CQL working on the server does not prove the Java layer supports the vector type.
 
-## Tổng kết
+## Summary
 
-**Tìm kiếm vector** dùng embedding để biểu diễn nội dung, còn **ANN** tìm top-K vector tương tự một cách gần đúng nhờ cấu trúc chỉ mục. Trong các môi trường Apache Cassandra **5.x có hỗ trợ tính năng tương ứng**, cột `vector<float, N>`, vector index dựa trên **SAI** và truy vấn `ORDER BY embedding ANN OF ... LIMIT K` tạo một đường truy xuất ngữ nghĩa mới bên cạnh truy vấn theo partition key.
+**Vector search** uses embeddings to represent content, while **ANN** finds approximate top-K similar vectors using index structures. In Apache Cassandra **5.x environments supporting the feature**, `vector<float, N>` columns, **SAI**-based vector indexes, and `ORDER BY embedding ANN OF ... LIMIT K` queries add a semantic retrieval path alongside partition-key lookups.
 
-Điều quan trọng nhất trước khi dùng từ Spring Data Cassandra là **xác minh khả năng của server, CQL/index, Java Driver và mapping Spring Data theo đúng phiên bản**, rồi kiểm thử chất lượng/tải. Embedding phải có dimension, model, normalization và metric tương thích; dữ liệu phải được giới hạn theo tenant/quyền ở đường truy cập an toàn; chỉ mục phải sẵn sàng trước rollout.
+The most important rule before adopting it from Spring Data Cassandra is **verifying server, CQL/index, Java Driver, and Spring Data mapping capabilities for your exact versions**, followed by quality and load testing. Embeddings must match in dimension, model, normalization, and metric; data must be scoped safely by tenant/permissions in the query path; and indexes must be ready before rollout.
 
-ANN **không thay thế** thiết kế bảng theo truy vấn, primary key, consistency, paging hoặc kiểm soát hiệu năng. Hãy coi nó là một khả năng tìm kiếm chuyên biệt, được lựa chọn và vận hành bằng benchmark, monitoring và quy trình migration rõ ràng — không phải một tính năng tự động xuất hiện khi viết thêm `@Query` hay repository method.
+ANN **does not replace** query-driven table design, primary keys, consistency, paging, or performance control. Treat it as a specialized search capability chosen and operated through benchmarks, monitoring, and clear migration workflows—not a feature that magically appears by adding another `@Query` or repository method.

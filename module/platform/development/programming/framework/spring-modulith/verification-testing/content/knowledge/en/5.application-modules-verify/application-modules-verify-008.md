@@ -1,10 +1,10 @@
-# `ApplicationModules.verify()` trả về hay ném lỗi khi có vi phạm?
+# Does `ApplicationModules.verify()` Return a Value or Throw an Exception on Violations?
 
-## 1. Câu trả lời trực tiếp
+## 1. Direct Answer
 
-**Khi phát hiện vi phạm kiến trúc module, `ApplicationModules.verify()` ném ngoại lệ (exception).** Đây là cách báo thất bại của phép kiểm chứng. Phương thức không cung cấp một kết quả `boolean` kiểu `true` hoặc `false` để lập trình viên tự so sánh trong câu lệnh `if`.
+**When a module architecture violation is detected, `ApplicationModules.verify()` throws an exception.** This is how verification signals failure. The method does not return a `boolean` (`true` or `false`) for developers to check in an `if` statement.
 
-Nếu không phát hiện vi phạm, lời gọi **kết thúc bình thường**. Nếu phát hiện vi phạm, luồng thực thi bị ngắt bởi ngoại lệ; khi lời gọi nằm trong một bài test JUnit và ngoại lệ không bị chặn lại, **JUnit đánh dấu test thất bại**. Nhờ đó, bước test của Maven/Gradle và quality gate trong CI có thể ngăn hợp nhất thay đổi trái quy tắc kiến trúc.
+If no violations are detected, the call **completes normally**. If a violation is detected, execution is interrupted by an exception; when the call is inside a JUnit test and the exception is not swallowed, **JUnit marks the test as failed**. As a result, Maven/Gradle's test step and CI quality gates can block changes that violate architectural rules from being merged.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -17,18 +17,18 @@ class ModuleArchitectureTests {
         ApplicationModules modules =
                 ApplicationModules.of(ShopApplication.class);
 
-        modules.verify(); // Bình thường => test đạt; ném exception => test thất bại.
+        modules.verify(); // Normal => test passes; throws exception => test fails.
     }
 }
 ```
 
-Không cần viết `assertTrue(modules.verify())` hoặc tự kiểm tra `if (modules.verify())`. `verify()` được sử dụng theo **ngữ nghĩa xác nhận một điều kiện kiến trúc**, tương tự một assertion trong kiểm thử.
+There is no need to write `assertTrue(modules.verify())` or manually check `if (modules.verify())`. `verify()` is used with **assertion-like semantics for verifying an architectural condition**, similar to a test assertion.
 
-Bài này thuộc chương **ApplicationModules.verify** trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu là hiểu đúng tín hiệu lỗi kiến trúc để kết hợp với `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và các required check trong CI nhằm ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **ApplicationModules.verify** chapter in the `SPRING_MODULITH_VERIFICATION_TESTING` unit. The goal is to properly understand architecture failure signals so they can be combined with `@ApplicationModuleTest`, event testing, database testing, integration testing, and required CI checks to prevent invalid dependencies and regressions.
 
-## 2. `verify()` đang kiểm chứng điều gì?
+## 2. What Is `verify()` Checking?
 
-Giả sử ứng dụng có ba module nghiệp vụ:
+Suppose the application has three business modules:
 
 ```text
 com.example.shop
@@ -44,54 +44,54 @@ com.example.shop
     └── PaymentService.java
 ```
 
-Theo cách nhận diện mặc định, những package con trực tiếp dưới package gốc của ứng dụng là các application module. `ApplicationModules.of(ShopApplication.class)` xây dựng mô hình những module được phát hiện cùng các quan hệ phụ thuộc tĩnh giữa các kiểu của chúng. `verify()` kiểm tra mô hình này với các quy tắc kiến trúc, điển hình gồm:
+With default detection, direct subpackages under the application's root package are application modules. `ApplicationModules.of(ShopApplication.class)` builds a model of the discovered modules along with static dependency relationships between their types. `verify()` checks this model against architectural rules, typically including:
 
-| Nhóm quy tắc | Ví dụ vi phạm | Ý nghĩa |
+| Rule group | Example violation | Meaning |
 | --- | --- | --- |
-| Không có vòng phụ thuộc giữa module | `ordering → payment → ordering` | Phụ thuộc hai chiều làm mờ trách nhiệm và tăng coupling. |
-| Không truy cập API nội bộ của module khác | `ordering.OrderService` tham chiếu `catalog.internal.ProductJpaRepository` | Module nguồn vượt qua giao diện mà `catalog` công khai. |
-| Tuân thủ giới hạn phụ thuộc đã khai báo | `ordering` chỉ cho phép `catalog` nhưng lại dùng `payment.PaymentService` | Mã nguồn đi sai hướng phụ thuộc cho phép. |
+| No dependency cycles between modules | `ordering → payment → ordering` | Bidirectional dependencies blur responsibilities and increase coupling. |
+| No access to internal APIs of other modules | `ordering.OrderService` references `catalog.internal.ProductJpaRepository` | Source module crosses the interface published by `catalog`. |
+| Comply with declared dependency restrictions | `ordering` allows only `catalog` yet uses `payment.PaymentService` | Code moves in a disallowed dependency direction. |
 
-Những quy tắc bổ sung có thể xuất hiện khi dự án tích hợp công cụ kiểm tra kiến trúc khác hoặc có cấu hình riêng. Bài học tập trung vào **cách `verify()` thông báo kết quả**, áp dụng cho các loại vi phạm được bộ kiểm chứng nhận diện.
+Additional rules may apply when the project integrates other architecture verification tools or custom configurations. This lesson focuses on **how `verify()` communicates results**, applying to violations detected by the verifier.
 
-Lưu ý: `verify()` kiểm tra các **quan hệ phụ thuộc tĩnh**. Nó không khởi chạy thao tác đặt hàng, gửi event thật hoặc truy vấn bảng dữ liệu để kết luận nghiệp vụ đúng.
+Note: `verify()` checks **static dependency relationships**. It does not execute an order flow, send real events, or query database tables to conclude business correctness.
 
-## 3. Hai nhánh kết quả: kết thúc bình thường hoặc ném ngoại lệ
+## 3. Two Result Branches: Normal Completion or Throwing an Exception
 
-Có thể hình dung luồng thực thi:
+You can picture the execution flow as follows:
 
 ```mermaid
 flowchart TD
-    START["JUnit gọi modules.verify()"] --> CHECK["Spring Modulith kiểm chứng kiến trúc"]
-    CHECK --> DECIDE{"Có vi phạm được phát hiện?"}
-    DECIDE -->|"Không"| RETURN["Lời gọi kết thúc bình thường"]
-    RETURN --> GREEN["JUnit test đạt nếu không có lỗi khác"]
-    DECIDE -->|"Có"| THROW["Ném ngoại lệ mô tả vi phạm"]
-    THROW --> RED["JUnit test thất bại nếu ngoại lệ không bị nuốt"]
-    RED --> CI["Job test / CI thất bại"]
+    START["JUnit calls modules.verify()"] --> CHECK["Spring Modulith verifies architecture"]
+    CHECK --> DECIDE{"Violations detected?"}
+    DECIDE -->|"No"| RETURN["Call completes normally"]
+    RETURN --> GREEN["JUnit test passes if no other errors occur"]
+    DECIDE -->|"Yes"| THROW["Throws exception describing violations"]
+    THROW --> RED["JUnit test fails if exception is not swallowed"]
+    RED --> CI["Test / CI job fails"]
 ```
 
-Từ sơ đồ, có ba điều quan trọng:
+Three important points follow from this diagram:
 
-1. **Không có một giá trị trả về mang nghĩa `false`.** Không cần ép kiểu hay lưu một biến `valid = ...` để biết kết quả.
-2. **Bài test JUnit không cần một assertion bổ sung** sau `verify()`. Nếu lời gọi ném ngoại lệ, framework kiểm thử đã coi đó là thất bại.
-3. **Nếu mã kiểm thử bắt rồi bỏ qua ngoại lệ**, JUnit có thể thấy bài test kết thúc bình thường và báo thành công giả, cho dù đã phát hiện lỗi kiến trúc.
+1. **There is no return value meaning `false`.** There is no need to cast or store a `valid = ...` variable to check the outcome.
+2. **The JUnit test needs no extra assertion** after `verify()`. If the call throws an exception, the test framework already treats it as a failure.
+3. **If test code catches and ignores the exception**, JUnit will see the test finish normally and report a false pass, even though architectural errors were detected.
 
-Cách hiểu này cũng áp dụng khi gọi `verify()` trong công cụ kiểm tra kiến trúc tự viết: muốn quá trình build biết về vi phạm, phải để ngoại lệ truyền ra ngoài hoặc chủ động biến nó thành lỗi của quy trình.
+This understanding also applies when invoking `verify()` in a custom architecture checking tool: for the build process to know about violations, the exception must propagate out or be explicitly converted into a build error.
 
-### `verify()` có trả về đối tượng báo cáo không?
+### Does `verify()` Return a Report Object?
 
-Hãy phân biệt **kết thúc hàm** với **trả về kết quả để xét điều kiện**. API `verify()` thông dụng của Spring Modulith được dùng như một lệnh kiểm chứng: gọi và quan sát **thành công hoặc ngoại lệ**, không phải API trả `boolean` hoặc một danh sách lỗi để duyệt bằng vòng lặp.
+Distinguish **completing a method** from **returning a result for conditional branching**. Spring Modulith's standard `verify()` API is used as a verification command: call it and observe **success or an exception**, not as an API returning a `boolean` or a list of errors to iterate over.
 
-Nếu cần trình bày báo cáo vi phạm theo cấu trúc riêng, hãy xem API phát hiện vi phạm và cơ chế báo lỗi **phù hợp phiên bản Spring Modulith mà dự án đang dùng**. Đừng suy đoán một kiểu trả về từ tên `verify()`. Với quality gate thông thường, lời gọi trực tiếp như đoạn JUnit trên là đủ.
+If you need to format violation reports in a custom structure, consult the violation-detection APIs and error-reporting mechanisms **appropriate for the Spring Modulith version your project uses**. Do not guess a return type from the name `verify()`. For standard quality gates, a direct call like the JUnit snippet above is sufficient.
 
-### Ngoại lệ cụ thể thuộc kiểu nào?
+### Which Exception Type Specifically?
 
-Tên lớp ngoại lệ, cách gộp nhiều vi phạm và định dạng thông báo có thể thay đổi theo phiên bản thư viện hoặc quy tắc kiểm chứng được tích hợp. Điều quan trọng đối với bài test kiến trúc là **có ngoại lệ thoát ra ngoài khi vi phạm**. Không nên viết test phụ thuộc vào việc thông báo lỗi phải chứa một câu cố định hoặc chỉ có đúng một dòng báo lỗi.
+The exception class name, how multiple violations are aggregated, and the message format can vary across library versions or integrated verification rules. What matters for an architecture test is that **an exception escapes on violation**. Do not write tests that depend on the error message containing a fixed sentence or having an exact single line of output.
 
-## 4. Ví dụ 1: truy cập package nội bộ làm `verify()` thất bại
+## 4. Example 1: Internal Package Access Causes `verify()` to Fail
 
-Giả sử `catalog` công bố hợp đồng tại package gốc:
+Suppose `catalog` publishes a contract in its root package:
 
 ```java
 // com/example/shop/catalog/ProductCatalog.java
@@ -102,7 +102,7 @@ public interface ProductCatalog {
 }
 ```
 
-Repository là chi tiết triển khai nội bộ:
+The repository is an internal implementation detail:
 
 ```java
 // com/example/shop/catalog/internal/ProductJpaRepository.java
@@ -115,7 +115,7 @@ public interface ProductJpaRepository
 }
 ```
 
-Trong ví dụ, `ProductEntity` được định nghĩa ở cùng package nội bộ. Giả sử `ordering` dùng repository đó trực tiếp:
+In the example, `ProductEntity` is defined in the same internal package. Suppose `ordering` uses that repository directly:
 
 ```java
 // com/example/shop/ordering/OrderService.java
@@ -137,16 +137,16 @@ public class OrderService {
 }
 ```
 
-Ở cấp độ Java, `ProductJpaRepository` có thể được tham chiếu vì interface được khai báo `public`. Tuy nhiên, ở cấp **application module**:
+At the Java level, `ProductJpaRepository` can be referenced because the interface is declared `public`. However, at the **application module** level:
 
-- Kiểu nguồn `ordering.OrderService` thuộc module `ordering`.
-- Kiểu đích `catalog.internal.ProductJpaRepository` thuộc package con của module `catalog`.
-- Package con đó không nằm trong API được xuất bản theo cấu hình mặc định.
-- Phụ thuộc trực tiếp từ `ordering` đến chi tiết nội bộ của `catalog` vi phạm ranh giới module.
+- Source type `ordering.OrderService` belongs to the `ordering` module.
+- Target type `catalog.internal.ProductJpaRepository` belongs to a subpackage of the `catalog` module.
+- That subpackage is not part of the published API under default configuration.
+- A direct dependency from `ordering` to `catalog`'s internal detail violates module boundaries.
 
-Khi chạy `modules.verify()` trên ứng dụng, Spring Modulith phát hiện quan hệ tĩnh sai và **ném ngoại lệ**; bài test JUnit thông thường thất bại.
+When running `modules.verify()` on the application, Spring Modulith detects the invalid static relationship and **throws an exception**; the standard JUnit test fails.
 
-**Minh họa nội dung báo lỗi** (không phải thông báo nguyên văn hoặc cam kết về định dạng):
+**Illustration of error report content** (not verbatim output or a format guarantee):
 
 ```text
 Architecture verification failed
@@ -157,11 +157,11 @@ Architecture verification failed
   Problem:       target type is not part of published module API
 ```
 
-Thông tin hữu ích để sửa gồm **module/kiểu nguồn, module/kiểu đích và quy tắc bị vi phạm**. Khi đọc output thực tế, hãy dùng dữ liệu mà phiên bản thư viện của bạn cung cấp, không đối chiếu từng ký tự với ví dụ này.
+Useful information for fixing includes **source module/type, target module/type, and violated rule**. When reading actual output, rely on the details provided by your library version rather than comparing character-for-character against this example.
 
-### Sửa đúng ranh giới
+### Fixing the Boundary Properly
 
-`ordering` nên sử dụng interface `catalog.ProductCatalog`:
+`ordering` should use the `catalog.ProductCatalog` interface:
 
 ```java
 package com.example.shop.ordering;
@@ -182,32 +182,32 @@ public class OrderService {
 }
 ```
 
-`catalog.internal` tự triển khai `ProductCatalog` và có thể tiếp tục dùng repository ở bên trong module. Khi đó, cạnh liên module `ordering → catalog` vẫn tồn tại nhưng hướng tới **API công khai**. Nếu không còn vi phạm kiến trúc khác, `verify()` có thể kết thúc bình thường.
+`catalog.internal` implements `ProductCatalog` itself and can continue using the repository inside the module. Then the inter-module edge `ordering → catalog` still exists, but points to the **public API**. If no other architectural violations remain, `verify()` can complete normally.
 
-Một lỗi cần tránh là chuyển repository/entity lên package gốc chỉ để test không còn ngoại lệ. Điều này làm mở rộng API công khai và tăng coupling thay vì giải quyết nguyên nhân thiết kế.
+A pitfall to avoid is moving repositories/entities up to the root package just so the test stops throwing an exception. That widens the public API and increases coupling instead of addressing the design cause.
 
-## 5. Ví dụ 2: vòng phụ thuộc cũng gây ngoại lệ
+## 5. Example 2: Dependency Cycles Also Throw an Exception
 
-Xét hai module:
+Consider two modules:
 
-- `ordering.OrderService` sử dụng `payment.PaymentService`.
-- `payment.PaymentService` sử dụng `ordering.OrderLookup`.
+- `ordering.OrderService` uses `payment.PaymentService`.
+- `payment.PaymentService` uses `ordering.OrderLookup`.
 
 ```mermaid
 flowchart LR
-    O["ordering"] -->|"OrderService dùng PaymentService"| P["payment"]
-    P -->|"PaymentService dùng OrderLookup"| O
+    O["ordering"] -->|"OrderService uses PaymentService"| P["payment"]
+    P -->|"PaymentService uses OrderLookup"| O
 ```
 
-Dù `PaymentService` và `OrderLookup` đều thuộc API công khai theo cấu trúc package, đồ thị đã có chu trình `ordering → payment → ordering`. Vì vậy, `verify()` vẫn có thể **ném ngoại lệ do vi phạm chu kỳ**.
+Even though `PaymentService` and `OrderLookup` both belong to public APIs according to package structure, the graph now has a cycle `ordering → payment → ordering`. Consequently, `verify()` can still **throw an exception due to a cycle violation**.
 
-Đặc điểm cần nhớ: lỗi kiến trúc **không nhất thiết là lỗi biên dịch Java hay lỗi Spring khởi tạo bean**. Hai module có thể được ứng dụng sử dụng bình thường trong một số luồng runtime nhưng vẫn phụ thuộc vòng ở mức kiểu Java. Ngược lại, hai bean trong cùng một module có thể tạo vòng constructor tại runtime mà không tạo chu kỳ **giữa application module**.
+Key characteristic to remember: an architectural error **is not necessarily a Java compilation error or a Spring bean startup error**. Two modules might work fine in certain runtime flows while still having a cyclic dependency at the Java type level. Conversely, two beans in the same module can form a runtime constructor cycle without creating a cycle **between application modules**.
 
-Khi xử lý vòng, hãy xác định những cạnh tĩnh tạo ra đường đi khép kín rồi thiết kế lại trách nhiệm: đảo chiều phụ thuộc bằng port/interface phù hợp, điều phối ở module sở hữu nghiệp vụ hoặc giao tiếp qua sự kiện khi đúng với yêu cầu. Thêm quyền `allowedDependencies` không có tác dụng xóa luật kiểm tra chu kỳ.
+When resolving a cycle, identify the static edges forming the closed path and redesign responsibilities: invert the dependency via an appropriate port/interface, coordinate in the business-owning module, or communicate via events when aligned with requirements. Adding `allowedDependencies` does not disable cycle checking.
 
-## 6. Ví dụ 3: vi phạm `allowedDependencies`
+## 6. Example 3: Violating `allowedDependencies`
 
-Đội phát triển muốn `ordering` chỉ gọi `catalog`. Trong `ordering/package-info.java`:
+The team wants `ordering` to call only `catalog`. In `ordering/package-info.java`:
 
 ```java
 @ApplicationModule(allowedDependencies = "catalog")
@@ -216,15 +216,15 @@ package com.example.shop.ordering;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Nếu `ordering.OrderService` tham chiếu `payment.PaymentService`, quan hệ `ordering → payment` vi phạm danh sách cho phép. `PaymentService` có thể là API công khai của `payment`, nhưng module `payment` không nằm trong `allowedDependencies` của `ordering`.
+If `ordering.OrderService` references `payment.PaymentService`, the `ordering → payment` relationship violates the allowed list. `PaymentService` may be `payment`'s public API, yet the `payment` module is not in `ordering`'s `allowedDependencies`.
 
-Khi gọi `verify()`, test sẽ thất bại nếu quan hệ vi phạm được phát hiện. Cách sửa không phải luôn thêm `payment` vào danh sách: cần xác định hướng phụ thuộc mới có thực sự là một quyết định kiến trúc được chấp nhận hay không. Có thể phải chuyển trách nhiệm, dùng hợp đồng phù hợp hoặc dùng event.
+When `verify()` is called, the test will fail if the violating relationship is detected. The fix is not always adding `payment` to the list: you must evaluate whether the new dependency direction is truly an accepted architectural decision. You may need to relocate responsibilities, use an appropriate contract, or use events.
 
-Named interface cũng có thể được kiểm chứng trong các giới hạn này. Ví dụ `allowedDependencies = "payment::spi"` chỉ cho phép phạm vi named interface `spi` của module `payment`; nó không đồng nghĩa cho phép dùng mọi kiểu ở API mặc định hay các package nội bộ của `payment`.
+Named interfaces can also be verified within these restrictions. For example, `allowedDependencies = "payment::spi"` allows only the scope of the `spi` named interface of the `payment` module; it does not mean allowing every type in `payment`'s default API or internal packages.
 
-## 7. JUnit chuyển ngoại lệ thành kết quả test như thế nào?
+## 7. How Does JUnit Turn the Exception into a Test Result?
 
-Một bài test kiến trúc **đúng** không cần `assertEquals`, `assertTrue` hoặc `assertThrows`:
+A **correct** architecture test needs no `assertEquals`, `assertTrue`, or `assertThrows`:
 
 ```java
 package com.example.shop;
@@ -241,19 +241,19 @@ class ModuleArchitectureTests {
 }
 ```
 
-Khi chạy bài này:
+When running this test:
 
-| Tình trạng kiến trúc | Hành vi của `verify()` | JUnit ghi nhận |
+| Architectural state | Behavior of `verify()` | JUnit records |
 | --- | --- | --- |
-| Không phát hiện vi phạm | Kết thúc bình thường | **Passed** nếu test không có lỗi khác |
-| Có vòng phụ thuộc liên module | Ném ngoại lệ | **Failed** |
-| Truy cập API nội bộ module khác | Ném ngoại lệ | **Failed** |
-| Phụ thuộc ngoài `allowedDependencies` | Ném ngoại lệ | **Failed** |
-| Test tự bắt rồi bỏ qua ngoại lệ | Ngoại lệ bị nuốt trong test | **Có thể bị báo Passed giả** |
+| No violations detected | Completes normally | **Passed** if the test has no other errors |
+| Inter-module dependency cycle present | Throws exception | **Failed** |
+| Accesses internal API of another module | Throws exception | **Failed** |
+| Dependency outside `allowedDependencies` | Throws exception | **Failed** |
+| Test catches and ignores the exception | Exception swallowed inside test | **May falsely report Passed** |
 
-JUnit xem ngoại lệ không được xử lý là kết quả thất bại của test. Vì thế không cần viết một assertion khẳng định hàm “trả về `true`”.
+JUnit treats an unhandled exception as test failure. Hence, there is no need to write an assertion checking that the method "returns `true`".
 
-Nếu muốn làm rõ ý định trong code, có thể dùng `assertDoesNotThrow` với một `Executable`, nhưng đó là **lựa chọn diễn đạt**, không phải yêu cầu để JUnit phát hiện lỗi:
+If you want to make the intent explicit in code, you can use `assertDoesNotThrow` with an `Executable`, though that is a **stylistic choice**, not a requirement for JUnit to detect errors:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -265,11 +265,11 @@ void architecturePassesVerification() {
 }
 ```
 
-Với bài test kiến trúc thông thường, cách gọi trực tiếp `modules.verify()` đơn giản hơn và vẫn bảo đảm JUnit báo lỗi chính xác.
+For standard architecture tests, calling `modules.verify()` directly is simpler and still ensures JUnit reports failures accurately.
 
-### Sai lầm: bắt rồi bỏ qua ngoại lệ
+### Mistake: Catching and Ignoring the Exception
 
-Đây là ví dụ **không nên dùng** cho quality gate:
+This is an example you **should not use** for a quality gate:
 
 ```java
 @Test
@@ -280,131 +280,131 @@ void incorrectlyIgnoresViolations() {
         modules.verify();
     } catch (RuntimeException exception) {
         System.err.println(exception.getMessage());
-        // Sai: không ném lại, test kết thúc bình thường.
+        // Wrong: does not rethrow, test finishes normally.
     }
 }
 ```
 
-Nếu `verify()` ném ngoại lệ thuộc nhóm được `catch` bắt, đoạn test vẫn có thể kết thúc thành công. CI có thể báo xanh dù ranh giới module đang sai. Logging **không thay thế** việc báo thất bại của test.
+If `verify()` throws an exception matched by the `catch` block, the test can still finish successfully. CI could report green even though module boundaries are broken. Logging **does not replace** failing the test.
 
-Giải pháp được khuyến nghị: **không bắt ngoại lệ** trong bài test kiến trúc. Nếu thực sự cần thêm ngữ cảnh bằng logging, phải **ném lại ngoại lệ** hoặc chủ động làm test thất bại.
+Recommended practice: **do not catch exceptions** in architecture tests. If you truly need extra context via logging, you must **rethrow the exception** or explicitly fail the test.
 
-### Khi nào `assertThrows` có ý nghĩa?
+### When Does `assertThrows` Make Sense?
 
-`assertThrows` thích hợp cho một **bài test riêng** nhằm kiểm tra rằng một fixture kiến trúc cố tình sai được phát hiện. Khi đó, test được thiết kế để **mong đợi ngoại lệ**.
+`assertThrows` is appropriate in a **separate test** verifying that an intentionally broken architectural fixture is detected. In that case, the test is designed to **expect an exception**.
 
-Tuy nhiên, không đặt `assertThrows` quanh `verify()` của **ứng dụng thực tế** rồi xem đó là quality gate. Làm thế sẽ đảo ngược ý nghĩa: ứng dụng đang có vi phạm lại khiến test đạt vì ngoại lệ đúng như test mong đợi. Bài kiểm chứng kiến trúc của ứng dụng cần yêu cầu **không có vi phạm**.
+However, do not wrap `verify()` of the **real application** with `assertThrows` and treat it as a quality gate. Doing so inverts the meaning: an application with violations would pass the test because the exception matches what the test expected. The application's architecture verification test must require **zero violations**.
 
-## 8. Nếu có nhiều vi phạm, chuyện gì xảy ra?
+## 8. What Happens When There Are Multiple Violations?
 
-Một đồ thị module có thể đồng thời chứa:
+A module graph can simultaneously contain:
 
-- `ordering` truy cập `catalog.internal.ProductJpaRepository`.
-- `ordering` phụ thuộc `payment` trái `allowedDependencies`.
-- `payment` lại phụ thuộc `ordering` và tạo chu kỳ.
+- `ordering` accessing `catalog.internal.ProductJpaRepository`.
+- `ordering` depending on `payment` against `allowedDependencies`.
+- `payment` depending back on `ordering`, forming a cycle.
 
-`verify()` có thể phát hiện và báo một hoặc nhiều vấn đề theo cách tổng hợp của phiên bản/thành phần kiểm chứng đang dùng. Người dùng **không nên giả định** mỗi lần chạy chỉ có đúng một vi phạm, cũng không nên phụ thuộc vào thứ tự câu lỗi.
+`verify()` can detect and report one or more issues according to the aggregation behavior of the version/verification component in use. Users **should not assume** each run reports only a single violation, nor depend on the order of error statements.
 
-Khi đọc báo cáo:
+When reading the report:
 
-1. Xác định các **module nguồn/đích** và **kiểu Java** gây mỗi quan hệ.
-2. Phân loại theo luật: **vòng phụ thuộc**, **truy cập package nội bộ** hay **ngoài danh sách được phép**.
-3. Ưu tiên sửa tại **ranh giới và trách nhiệm nghiệp vụ**, không mở hàng loạt package hoặc sửa cấu hình chỉ để làm test qua.
-4. Chạy lại `verify()` sau khi thay đổi; tiếp tục xử lý các vi phạm còn lại nếu có.
-5. Chạy test hành vi liên quan vì thay đổi quan hệ phụ thuộc có thể ảnh hưởng wiring, transaction hoặc event.
+1. Identify the **source/target modules** and **Java types** causing each relationship.
+2. Classify by rule: **dependency cycle**, **internal package access**, or **outside allowed list**.
+3. Prioritize fixing at **boundaries and business responsibilities**, rather than opening packages wholesale or changing config just to pass the test.
+4. Re-run `verify()` after changes; continue resolving any remaining violations.
+5. Run related behavioral tests because changing dependency relationships can affect wiring, transactions, or events.
 
-Đừng kiểm tra độ đúng bằng cách so sánh toàn bộ `exception.getMessage()` với một chuỗi cố định. Thông báo hữu ích cho con người nhưng định dạng và mức chi tiết có thể thay đổi.
+Do not verify correctness by comparing the entire `exception.getMessage()` against a hardcoded string. The message is helpful for humans, but its formatting and level of detail can change.
 
-## 9. Không nhầm `verify()` với `@ApplicationModuleTest`
+## 9. Do Not Confuse `verify()` with `@ApplicationModuleTest`
 
-Điều `verify()` xác nhận là **tuân thủ kiến trúc module**, không phải nghiệp vụ chạy thành công. Bài test `@ApplicationModuleTest` kiểm tra hành vi một module trong ngữ cảnh Spring thích hợp; các bài test sự kiện, database và tích hợp xác nhận những mặt khác của hệ thống.
+What `verify()` confirms is **compliance with module architecture**, not that business logic runs successfully. `@ApplicationModuleTest` tests verify a single module's behavior in an appropriate Spring context; event, database, and integration tests verify other aspects of the system.
 
-| Phép kiểm tra | Khi không đạt thường có biểu hiện gì? | Vấn đề được phát hiện |
+| Check | How does failure usually manifest? | Issue detected |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Ném ngoại lệ tại lời gọi kiểm chứng | Vòng phụ thuộc, API nội bộ bị truy cập, sai hướng phụ thuộc |
-| `@ApplicationModuleTest` | Assertion thất bại, context/wiring lỗi hoặc exception nghiệp vụ | Bean hoặc logic trong phạm vi module không vận hành đúng |
-| Kiểm thử sự kiện | Test scenario/assertion thất bại, thiếu event hay listener sai | Event không được phát/tiêu thụ đúng kỳ vọng |
-| Kiểm thử database | Query/assertion/transaction thất bại | Mapping, repository, transaction hoặc dữ liệu sai |
-| Integration/contract test | Phản hồi sai, timeout, lỗi hợp đồng hoặc kết quả không như mong đợi | Tương tác với module, dịch vụ hay hạ tầng bên ngoài sai |
+| `ApplicationModules.verify()` | Throws exception at verification call | Dependency cycles, internal API access, invalid dependency direction |
+| `@ApplicationModuleTest` | Assertion failure, context/wiring error, or business exception | Beans or logic within module scope fail to operate properly |
+| Event testing | Scenario/assertion failure, missing event, or faulty listener | Events are not published/consumed as expected |
+| Database testing | Query/assertion/transaction failure | Incorrect mappings, repositories, transactions, or data |
+| Integration/contract test | Wrong response, timeout, contract error, or unexpected outcome | Incorrect interaction with external modules, services, or infrastructure |
 
-Một ứng dụng có thể **đạt `verify()` nhưng kiểm thử sự kiện thất bại**, vì cách tổ chức dependency đúng không đảm bảo event được gửi đúng lúc hoặc listener có logic đúng. Ngược lại, toàn bộ integration test có thể đạt nhưng mã nguồn vẫn đang truy cập một repository nội bộ trái thiết kế.
+An application can **pass `verify()` yet fail event tests**, because proper dependency organization does not guarantee events are sent at the right time or listeners have correct logic. Conversely, all integration tests can pass while the source code still accesses an internal repository against design.
 
-`verify()` cũng không bảo đảm phát hiện mọi coupling động: URL HTTP ở dạng chuỗi, reflection, shared database hoặc message broker không nhất thiết tạo cạnh phụ thuộc kiểu Java. Cần review kiến trúc và kiểm thử tích hợp bổ sung.
+`verify()` also does not guarantee detecting all dynamic coupling: HTTP URLs as strings, reflection, shared databases, or message brokers do not necessarily create Java type dependency edges. Architecture reviews and supplementary integration tests are required.
 
-## 10. Quality gate trong CI hoạt động nhờ tín hiệu lỗi nào?
+## 10. Which Failure Signal Drives the CI Quality Gate?
 
-Đặt `ModuleArchitectureTests` trong bộ test thông thường của dự án:
+Place `ModuleArchitectureTests` in the project's standard test suite:
 
 ```bash
 # Maven Wrapper
 ./mvnw test
 
-# Hoặc Gradle Wrapper
+# Or Gradle Wrapper
 ./gradlew test
 ```
 
-Chuỗi kết quả khi có vi phạm:
+Chain of outcomes when a violation exists:
 
 ```mermaid
 flowchart LR
-    CHANGE["Thay đổi trong pull request"] --> BUILD["Maven / Gradle chạy test"]
-    BUILD --> VERIFY["JUnit gọi verify()"]
+    CHANGE["Change in pull request"] --> BUILD["Maven / Gradle runs tests"]
+    BUILD --> VERIFY["JUnit calls verify()"]
     VERIFY -->|"Exception"| FAILED["JUnit test FAILED"]
-    FAILED --> JOB["CI job thất bại"]
-    JOB --> BLOCK["Required check chặn merge"]
-    VERIFY -->|"Không vi phạm"| REST["Chạy tiếp test module / event / DB / tích hợp"]
-    REST -->|"Tất cả đạt"| OK["Đủ điều kiện merge"]
-    REST -->|"Có lỗi"| JOB
+    FAILED --> JOB["CI job fails"]
+    JOB --> BLOCK["Required check blocks merge"]
+    VERIFY -->|"No violations"| REST["Continue running module / event / DB / integration tests"]
+    REST -->|"All pass"| OK["Eligible to merge"]
+    REST -->|"Errors"| JOB
 ```
 
-Để việc kiểm chứng thật sự ngăn hồi quy:
+For verification to genuinely prevent regressions:
 
-- Bài test phải **được khám phá và chạy** bởi lệnh test trên CI.
-- Ngoại lệ từ `verify()` phải **được phép làm test thất bại**, không bị nuốt trong `try/catch`.
-- CI phải **coi job test là điều kiện bắt buộc** trên nhánh bảo vệ.
-- Các bài test hành vi/tích hợp liên quan cũng phải chạy, để refactor sửa dependency không làm hỏng nghiệp vụ.
+- The test must **be discovered and executed** by the test command on CI.
+- Exceptions from `verify()` must **be allowed to fail the test**, not swallowed in `try/catch`.
+- CI must **treat the test job as a required condition** on protected branches.
+- Related behavioral/integration tests must also run, so dependency-fixing refactors do not break business logic.
 
-Không cần chủ động gọi `System.exit(1)` trong test hoặc kiểm tra một boolean trả về. JUnit và công cụ build đã có cơ chế chuyển thất bại của test thành kết quả job lỗi.
+There is no need to manually call `System.exit(1)` in a test or check a returned boolean. JUnit and build tools already translate test failures into failed job outcomes.
 
-## 11. Tự thực hành: dự đoán test xanh hay đỏ
+## 11. Practice: Predict Green or Red Tests
 
-Giả sử ứng dụng có các module `catalog`, `ordering`, `payment`; `ordering` khai báo `allowedDependencies = "catalog"`. `ProductCatalog` thuộc package gốc `catalog`, còn `ProductJpaRepository` thuộc `catalog.internal`.
+Suppose the application has modules `catalog`, `ordering`, and `payment`; `ordering` declares `allowedDependencies = "catalog"`. `ProductCatalog` is in the `catalog` root package, while `ProductJpaRepository` is in `catalog.internal`.
 
-| Tình huống | `verify()` có thể ném lỗi? | Lý do |
+| Scenario | Can `verify()` throw an error? | Reason |
 | --- | --- | --- |
-| `ordering` dùng `catalog.ProductCatalog` và không có lỗi khác | Không vì quan hệ này | API công khai, module đích được phép. |
-| `ordering` dùng `catalog.internal.ProductJpaRepository` | **Có** | Truy cập API chưa được xuất bản của `catalog`. |
-| `ordering` dùng `payment.PaymentService` | **Có** | `payment` nằm ngoài `allowedDependencies`. |
-| `ordering → catalog → ordering` | **Có** | Chu kỳ application module, dù các kiểu đều công khai. |
-| `catalog.internal` dùng repository của chính `catalog` | Không vì quan hệ này | Không phải phụ thuộc liên module. |
-| `modules.verify()` ném lỗi nhưng test `catch` rồi bỏ qua | Vẫn ném lỗi bên trong | **JUnit có thể báo Passed giả** vì lỗi không thoát ra ngoài. |
+| `ordering` uses `catalog.ProductCatalog` with no other errors | Not for this relationship | Public API, allowed target module. |
+| `ordering` uses `catalog.internal.ProductJpaRepository` | **Yes** | Accesses an unpublished API of `catalog`. |
+| `ordering` uses `payment.PaymentService` | **Yes** | `payment` is outside `allowedDependencies`. |
+| `ordering → catalog → ordering` | **Yes** | Application module cycle, even though types are public. |
+| `catalog.internal` uses `catalog`'s own repository | Not for this relationship | Not an inter-module dependency. |
+| `modules.verify()` throws an error, but the test catches and ignores it | Still throws internally | **JUnit may falsely report Passed** because the error never escapes. |
 
-**Câu hỏi 1:** Có thể viết `boolean valid = modules.verify();` để xử lý sai kiến trúc theo `if (valid)` không?
+**Question 1:** Can you write `boolean valid = modules.verify();` to handle architectural errors with `if (valid)`?
 
-**Đáp án:** Không. `verify()` không phải API trả về giá trị boolean báo hợp lệ. Cách dùng là gọi phép kiểm chứng và để ngoại lệ báo thất bại.
+**Answer:** No. `verify()` is not an API returning a boolean validity flag. The proper usage is to call the verification and let the exception signal failure.
 
-**Câu hỏi 2:** Không viết `assertTrue` thì JUnit làm sao biết test `verify()` thất bại?
+**Question 2:** Without writing `assertTrue`, how does JUnit know the `verify()` test failed?
 
-**Đáp án:** JUnit tự đánh dấu test thất bại khi có ngoại lệ không được xử lý thoát khỏi phương thức test.
+**Answer:** JUnit automatically marks a test as failed when an unhandled exception escapes the test method.
 
-**Câu hỏi 3:** Có nên bọc `verify()` bằng `assertThrows` trong bài test kiểm chứng kiến trúc của ứng dụng đang phát triển không?
+**Question 3:** Should you wrap `verify()` with `assertThrows` in the architecture verification test of the application under development?
 
-**Đáp án:** Không. `assertThrows` chấp nhận ngoại lệ như kết quả mong muốn, khiến vi phạm có thể biến thành test đạt. Chỉ dùng trong test fixture riêng cố tình có kiến trúc sai để kiểm tra cơ chế phát hiện.
+**Answer:** No. `assertThrows` accepts the exception as the expected outcome, turning violations into passing tests. Only use it in a dedicated test fixture intentionally having a broken architecture to test the detection mechanism.
 
-**Câu hỏi 4:** `verify()` đạt đã đủ để khẳng định logic đặt hàng, thanh toán và event đúng chưa?
+**Question 4:** Is `verify()` passing sufficient to confirm ordering, payment, and event logic are correct?
 
-**Đáp án:** Chưa. Cần `@ApplicationModuleTest`, unit test, kiểm thử sự kiện, database và tích hợp tùy yêu cầu.
+**Answer:** Not yet. `@ApplicationModuleTest`, unit tests, event tests, database tests, and integration tests are required as needed.
 
-**Câu hỏi 5:** Nếu CI vẫn xanh khi có vi phạm kiến trúc, nên kiểm tra gì?
+**Question 5:** If CI stays green when an architectural violation exists, what should you check?
 
-**Đáp án:** Kiểm tra bài JUnit có được CI chạy hay không, ngoại lệ có bị `catch` rồi bỏ qua không, job có bắt buộc phải đạt trước khi merge không, và cấu hình nhận diện module/luật kiểm chứng có đúng phạm vi mong đợi không.
+**Answer:** Check whether the JUnit test is actually being executed by CI, whether the exception is caught and ignored, whether the job is required to pass before merging, and whether module detection/verification rules match the intended scope.
 
-## 12. Ghi nhớ cho người viết và người review test
+**Takeaway for Test Authors and Reviewers:**
 
-- **`verify()` kết thúc bình thường** khi không phát hiện vi phạm; **ném ngoại lệ** khi có vi phạm kiến trúc.
-- **Không dùng `if (verify())` hay `assertTrue(verify())`** như thể phương thức trả `boolean`.
-- **Đừng nuốt ngoại lệ**; JUnit cần nhìn thấy lỗi để đánh dấu test thất bại.
-- **Đọc quan hệ gây lỗi**, không hardcode thông báo hoặc giả định thứ tự vi phạm.
-- **Đưa bài test vào required CI check** và kết hợp test hành vi, sự kiện, dữ liệu, tích hợp.
+- **`verify()` completes normally** when no violations are detected; it **throws an exception** when an architectural violation exists.
+- **Do not use `if (verify())` or `assertTrue(verify())`** as if the method returned a `boolean`.
+- **Do not swallow exceptions**; JUnit needs to see the error to mark the test as failed.
+- **Read the offending relationships**, without hardcoding messages or assuming violation ordering.
+- **Put the test into required CI checks** and combine behavioral, event, data, and integration tests.
 
-Với cách sử dụng đó, `ApplicationModules.verify()` trở thành một **quality gate kiểm chứng kiến trúc**: phụ thuộc sai ranh giới không chỉ được chỉ ra trong lúc phát triển mà còn khiến pull request thất bại nếu CI được cấu hình chặt chẽ. Các bài `@ApplicationModuleTest` và kiểm thử event/database/integration bổ sung lớp bảo vệ cần thiết để thay đổi đúng kiến trúc cũng vận hành đúng nghiệp vụ.
+Used this way, `ApplicationModules.verify()` becomes an **architecture verification quality gate**: boundary-violating dependencies are not only flagged during development, but also fail pull requests when CI is strictly configured. `@ApplicationModuleTest` and event/database/integration tests add the necessary protective layer so architecturally sound changes also work properly in business behavior.

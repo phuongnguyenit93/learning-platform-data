@@ -1,43 +1,43 @@
-# Kiểm tra @PreAuthorize với vai trò, authority và tham số phương thức
+# Testing @PreAuthorize with Roles, Authorities, and Method Parameters
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Trong chương **Bảo mật phương thức** của module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng thư viện spring-security-test trên ứng dụng Servlet và Reactive. Bài này tập trung vào **viết và kiểm thử biểu thức @PreAuthorize** dựa trên ba loại thông tin: vai trò (*role*), quyền cụ thể (*authority*) và tham số của phương thức.
+In the **Method Security** chapter of the **SPRING_SECURITY_TESTING** module, we verify authentication, authorization, and HTTP protection using the `spring-security-test` library on Servlet and Reactive applications. This lesson focuses on **writing and testing `@PreAuthorize` expressions** based on three kinds of information: roles, specific authorities, and method parameters.
 
-Giả sử hệ thống quản lý tài liệu có các yêu cầu:
+Suppose a document management system has these requirements:
 
-1. Chỉ quản trị viên được xóa tài liệu.
-2. Người có quyền document:read mới được xem thông tin tài liệu.
-3. Người có document:read cũng chỉ được xem **tài liệu thuộc quyền sở hữu của mình**.
+1. Only administrators can delete documents.
+2. Users with the `document:read` authority can view document information.
+3. A user with `document:read` can only view **documents they own**.
 
-Yêu cầu thứ ba quan trọng nhất: một tài khoản có quyền đọc không có nghĩa được đọc tài liệu của mọi người. Muốn chứng minh kiểm soát truy cập đúng, cần kiểm thử **cùng một tài khoản, cùng một authority, nhưng thay đổi tham số tài liệu** và quan sát được cả kết quả cho phép lẫn từ chối.
+The third requirement is the most important: having read permission does not mean being allowed to read everyone else's documents. To prove access control works properly, you must test **the same account with the same authority while varying the document parameter**, observing both allowed and denied results.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-- Phân biệt hasRole, hasAuthority, hasAnyRole và hasAnyAuthority; hiểu quy ước tiền tố ROLE_ và SCOPE_.
-- Lấy tên tham số trong SpEL qua #documentId, kiểm tra biến authentication và gọi policy bean.
-- Viết test @WithMockUser chứng minh quyền role, authority và quyền theo đối tượng.
-- Kiểm tra mã HTTP bằng MockMvc, JWT/OAuth2/OIDC giả lập; hiểu nguyên nhân kết quả 401, 403, 200.
-- Chuyển nguyên tắc sang WebFlux với @EnableReactiveMethodSecurity và WebTestClient.
-- Phát hiện test dương tính giả do sai username, thiếu tên tham số, mock service hoặc chặn sớm ở HTTP filter.
+- Distinguish `hasRole`, `hasAuthority`, `hasAnyRole`, and `hasAnyAuthority`; understand the `ROLE_` and `SCOPE_` prefix conventions.
+- Read parameter names in SpEL via `#documentId`, inspect the `authentication` variable, and invoke a policy bean.
+- Write `@WithMockUser` tests proving role, authority, and object-level ownership rules.
+- Verify HTTP status codes with MockMvc and mock JWT/OAuth2/OIDC; understand why 401, 403, or 200 is returned.
+- Apply the same principles to WebFlux with `@EnableReactiveMethodSecurity` and `WebTestClient`.
+- Spot false-positive tests caused by wrong usernames, missing parameter names, mocked services, or early blocks in HTTP filters.
 
-> **Phiên bản:** Ví dụ chính dùng Spring Security 6.x, Spring Boot 3.x, JUnit 5 và spring-security-test. Với Spring Security 7.x, nguyên tắc @EnableMethodSecurity và biểu thức @PreAuthorize vẫn phù hợp, nhưng import Spring Boot test auto-configuration có thể khác khi dùng Boot 4.x. Với ứng dụng đời cũ Spring Security 5.x, hãy kiểm tra API có sẵn trước khi dùng cấu hình ví dụ.
+> **Versions:** The main examples use Spring Security 6.x, Spring Boot 3.x, JUnit 5, and `spring-security-test`. With Spring Security 7.x, the `@EnableMethodSecurity` principle and `@PreAuthorize` expressions still apply, though Spring Boot test auto-configuration imports may differ when using Boot 4.x. For legacy Spring Security 5.x applications, check the available APIs before applying the example configurations.
 
-## 2. @PreAuthorize thực sự đánh giá điều gì?
+## 2. What Does `@PreAuthorize` Actually Evaluate?
 
-@PreAuthorize là annotation khai báo điều kiện **phải đúng trước khi thực thi thân phương thức**. Khi một bean do Spring quản lý được gọi qua cơ chế method-security interceptor, Spring Security đánh giá biểu thức trước khi cho phép phương thức chạy.
+`@PreAuthorize` is an annotation declaring a condition **that must be true before the method body executes**. When a Spring-managed bean is invoked through the method-security interceptor mechanism, Spring Security evaluates the expression before allowing the method to run.
 
 ~~~mermaid
 flowchart TD
-    A["Controller / bean khác / test"] --> B["Spring proxy của service"]
+    A["Controller / another bean / test"] --> B["Spring proxy of service"]
     B --> C["Method-security interceptor"]
-    C --> D["Lấy Authentication và các tham số phương thức"]
-    D --> E{"SpEL @PreAuthorize trả true?"}
-    E -- "Đúng" --> F["Chạy phương thức nghiệp vụ"]
-    E -- "Sai" --> G["Từ chối truy cập: AccessDeniedException"]
+    C --> D["Read Authentication and method parameters"]
+    D --> E{"Does @PreAuthorize SpEL return true?"}
+    E -- "True" --> F["Execute business method"]
+    E -- "False" --> G["Deny access: AccessDeniedException"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @PreAuthorize("hasAuthority('document:read')")
@@ -46,23 +46,23 @@ public String summary() {
 }
 ~~~
 
-Điều kiện này kiểm tra tập GrantedAuthority của Authentication hiện tại có chứa chính xác document:read hay không. Nó **không tự kiểm tra** tài liệu nào được truy cập, trừ khi biểu thức cũng nhận biết tham số/phạm vi đối tượng.
+This condition checks whether the current `Authentication`'s `GrantedAuthority` collection contains the exact string `document:read`. It **does not automatically check** which document is being accessed unless the expression also inspects parameters or object scope.
 
-Điều kiện chỉ được đánh giá nếu đã bật method security và lời gọi đi qua bean được Spring áp interceptor. Tạo new DocumentService() rồi gọi method hoặc gọi nội bộ this.securedMethod() trong cùng target có thể bỏ qua proxy ở chế độ AOP thông thường. Vì vậy các test bên dưới luôn inject bean từ Spring application context.
+The condition is only evaluated if method security is enabled and the call passes through a bean to which Spring has applied the interceptor. Calling `new DocumentService()` or making an internal `this.securedMethod()` call within the same target can bypass the proxy in normal AOP mode. Therefore, the tests below always inject the bean from the Spring application context.
 
-## 3. Phân biệt role và authority
+## 3. Distinguishing Roles and Authorities
 
-Trong Spring Security, Authentication có một tập GrantedAuthority, ví dụ ROLE_ADMIN, document:read, SCOPE_documents.read. **Role thường là một quy ước trên authority**, không phải một kiểu quyền độc lập mà @PreAuthorize tự đi tìm từ database.
+In Spring Security, `Authentication` holds a collection of `GrantedAuthority` instances, such as `ROLE_ADMIN`, `document:read`, or `SCOPE_documents.read`. **A role is typically a convention on top of an authority**, not an independent permission type that `@PreAuthorize` looks up from a database on its own.
 
-| Biểu thức | Authority được kiểm tra theo mặc định | @WithMockUser minh họa |
+| Expression | Authority checked by default | Illustrative `@WithMockUser` |
 |---|---|---|
-| hasRole('ADMIN') | ROLE_ADMIN | roles = "ADMIN" |
-| hasAnyRole('ADMIN', 'AUDITOR') | ROLE_ADMIN **hoặc** ROLE_AUDITOR | roles = "AUDITOR" |
-| hasAuthority('document:read') | document:read, so khớp chính xác | authorities = "document:read" |
-| hasAnyAuthority('document:read', 'document:write') | Một trong hai chuỗi authority chính xác | authorities = "document:write" |
-| hasAuthority('SCOPE_documents.read') | SCOPE_documents.read | authorities = "SCOPE_documents.read" |
+| `hasRole('ADMIN')` | `ROLE_ADMIN` | `roles = "ADMIN"` |
+| `hasAnyRole('ADMIN', 'AUDITOR')` | `ROLE_ADMIN` **or** `ROLE_AUDITOR` | `roles = "AUDITOR"` |
+| `hasAuthority('document:read')` | `document:read`, exact match | `authorities = "document:read"` |
+| `hasAnyAuthority('document:read', 'document:write')` | Either of the two exact authority strings | `authorities = "document:write"` |
+| `hasAuthority('SCOPE_documents.read')` | `SCOPE_documents.read` | `authorities = "SCOPE_documents.read"` |
 
-Ví dụ hai policy khác nhau:
+Example of two different policies:
 
 ~~~java
 @PreAuthorize("hasRole('ADMIN')")
@@ -76,19 +76,19 @@ public String readSummary() {
 }
 ~~~
 
-Các điểm dễ nhầm:
+Common points of confusion:
 
-- @WithMockUser(roles = "ADMIN") mặc định cấp ROLE_ADMIN. Không viết roles = "ROLE_ADMIN" để cố gắng tự thêm tiền tố.
-- hasAuthority('ADMIN') **không tương đương** hasRole('ADMIN') khi authority của user là ROLE_ADMIN.
-- hasAuthority('document:read') không tự chấp nhận ROLE_ADMIN. Nếu quản trị viên cũng cần được đọc, phải cấp authority phù hợp hoặc viết policy được thiết kế rõ ràng.
-- Nếu muốn mock đồng thời ROLE_ADMIN và document:read, dùng @WithMockUser(authorities = {"ROLE_ADMIN", "document:read"}); thuộc tính roles và authorities của @WithMockUser không được dùng cùng lúc với giá trị khác rỗng.
-- JWT resource server thường chuyển claim scope/scp thành authority có tiền tố SCOPE_, chẳng hạn SCOPE_documents.read, qua converter mặc định. Với custom converter, authority thực tế có thể khác. Test phải phản ánh cách chuyển đổi đang dùng.
+- `@WithMockUser(roles = "ADMIN")` grants `ROLE_ADMIN` by default. Do not write `roles = "ROLE_ADMIN"` trying to add the prefix manually.
+- `hasAuthority('ADMIN')` **is not equivalent** to `hasRole('ADMIN')` when the user's authority is `ROLE_ADMIN`.
+- `hasAuthority('document:read')` does not automatically accept `ROLE_ADMIN`. If administrators must also be able to read, grant the appropriate authority or write an explicitly designed policy.
+- If you want to mock both `ROLE_ADMIN` and `document:read` simultaneously, use `@WithMockUser(authorities = {"ROLE_ADMIN", "document:read"})`; the `roles` and `authorities` attributes of `@WithMockUser` cannot both have non-empty values at the same time.
+- A JWT resource server typically converts `scope`/`scp` claims into authorities prefixed with `SCOPE_`, such as `SCOPE_documents.read`, via the default converter. With a custom converter, the actual authorities may differ. Tests must reflect the conversion in use.
 
-**Lưu ý cấu hình nâng cao:** Tiền tố ROLE_ mặc định có thể được tùy biến, vì thế bảng trên mô tả cấu hình phổ biến; hãy kiểm tra cấu hình GrantedAuthorityDefaults hoặc cơ chế role prefix khi dự án có tùy biến.
+**Advanced configuration note:** The default `ROLE_` prefix can be customized, so the table above describes the common default configuration; check `GrantedAuthorityDefaults` or any role prefix configuration if your project customizes it.
 
-## 4. Sử dụng tham số phương thức trong SpEL
+## 4. Using Method Parameters in SpEL
 
-@PreAuthorize có thể đọc tham số theo tên, ví dụ #documentId, và có thể truy cập authentication, principal hoặc gọi Spring bean khác trong biểu thức.
+`@PreAuthorize` can read parameters by name, such as `#documentId`, and can access `authentication`, `principal`, or invoke another Spring bean inside the expression.
 
 ~~~java
 @PreAuthorize("hasAuthority('document:read') and #documentId != null")
@@ -97,25 +97,25 @@ public String read(String documentId) {
 }
 ~~~
 
-Biểu thức trên chỉ kiểm tra có quyền đọc và documentId không null. Nó **chưa chứng minh người dùng được xem tài liệu đó**. Đặc biệt, không an toàn nếu tin hoàn toàn vào ownerId, tenantId hoặc username do client truyền:
+The expression above only checks that the caller has read permission and `documentId` is non-null. It **does not yet prove the user is allowed to view that document**. In particular, it is unsafe to blindly trust an `ownerId`, `tenantId`, or username passed by the client:
 
 ~~~java
-// KHÔNG đủ để xác thực quyền sở hữu nếu ownerName do client tự chọn.
+// NOT sufficient to verify ownership if ownerName is chosen by the client.
 @PreAuthorize("#ownerName == authentication.name")
 public String readClaimedDocument(String documentId, String ownerName) {
     return "DOCUMENT-" + documentId;
 }
 ~~~
 
-Client có thể gửi ownerName trùng tài khoản của mình trong khi documentId lại thuộc người khác. Muốn kiểm tra quyền sở hữu, chính sách cần tra cứu từ **nguồn dữ liệu đáng tin cậy** trên server theo documentId.
+A client can pass an `ownerName` matching their own account while passing a `documentId` belonging to someone else. To enforce ownership, the policy must look up the owner from a **trusted server-side data source** using `documentId`.
 
-### Spring tìm tên tham số từ đâu?
+### Where Does Spring Find Parameter Names?
 
-Để đánh giá #documentId, Spring Security phải biết tên của argument. Những cách phổ biến:
+To evaluate `#documentId`, Spring Security must know the argument's name. Common approaches:
 
-- Dùng @P("documentId") của Spring Security để đặt tên tham số tường minh.
-- Biên dịch Java với tùy chọn -parameters để tên tham số có trong metadata của bytecode.
-- Dùng cơ chế nhận diện tên tham số được Spring Security hỗ trợ trong dự án, ví dụ một số annotation @Param tương thích.
+- Use Spring Security's `@P("documentId")` to declare the parameter name explicitly.
+- Compile Java with the `-parameters` flag so parameter names are present in bytecode metadata.
+- Use a parameter-name resolution mechanism supported by Spring Security in the project, such as compatible `@Param` annotations.
 
 ~~~java
 import org.springframework.security.access.method.P;
@@ -127,28 +127,28 @@ public String read(@P("documentId") String documentId) {
 }
 ~~~
 
-Trong biểu thức phương thức cũng có thể tham chiếu argument theo vị trí qua #p0 hoặc #a0 khi thích hợp. Tuy vậy, tên có ý nghĩa và @P thường giúp code dễ đọc hơn, nhất là khi method nhận nhiều tham số. Nếu #documentId đột ngột là null hoặc expression không đánh giá đúng sau khi build, hãy kiểm tra -parameters và annotation tên tham số trước khi thay đổi dữ liệu test.
+In method expressions you can also reference arguments positionally via `#p0` or `#a0` when appropriate. However, meaningful names and `@P` usually make code much easier to read, especially when a method accepts multiple parameters. If `#documentId` unexpectedly evaluates to `null` or an expression fails to evaluate properly after a build, check `-parameters` and parameter-name annotations before changing test data.
 
-Một số biểu thức kết hợp:
+Several combined expressions:
 
 ~~~java
-// Cần cả hai điều kiện.
+// Both conditions required.
 @PreAuthorize("hasRole('ADMIN') and hasAuthority('document:delete')")
 
-// Chỉ cần một trong hai loại quyền.
+// Only one of the two permissions required.
 @PreAuthorize("hasRole('ADMIN') or hasAuthority('document:read')")
 
-// Dựa vào đối tượng trả lời từ một policy bean.
+// Rely on the answer returned by a policy bean.
 @PreAuthorize("@documentAccess.canRead(authentication, #documentId)")
 ~~~
 
-Điều kiện and/or phải phản ánh đúng nghiệp vụ. Không dùng or để vô tình cho phép người có role rộng bỏ qua điều kiện sở hữu nếu đó không phải chủ đích. Khi logic phức tạp hoặc cần truy cập database, nên chuyển nó vào policy bean có thể kiểm thử riêng.
+`and`/`or` conditions must accurately reflect business rules. Do not use `or` in a way that accidentally lets a broad role bypass ownership checks unless that is genuinely intended. When logic is complex or requires database access, move it into a policy bean that can be tested independently.
 
-## 5. Xây dựng ví dụ Servlet tự chứa: role + authority + sở hữu tài liệu
+## 5. Building a Self-Contained Servlet Example: Role + Authority + Document Ownership
 
-### 5.1. Dependency và bật method security
+### 5.1. Dependencies and Enabling Method Security
 
-Dự án Spring Boot Servlet cần web starter, security starter, JUnit test starter và spring-security-test. Ví dụ khai báo Maven khi dùng Spring Boot BOM:
+A Spring Boot Servlet project needs the web starter, security starter, JUnit test starter, and `spring-security-test`. Maven example using the Spring Boot BOM:
 
 ~~~xml
 <dependencies>
@@ -173,7 +173,7 @@ Dự án Spring Boot Servlet cần web starter, security starter, JUnit test sta
 </dependencies>
 ~~~
 
-Không gắn version spring-security-test riêng nếu BOM đã quản lý các module Spring Security. Bật method security trong class được Spring nạp:
+Do not specify a separate `spring-security-test` version if the BOM already manages Spring Security modules. Enable method security in a configuration class loaded by Spring:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -185,11 +185,11 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-@EnableMethodSecurity bật hỗ trợ @PreAuthorize mặc định trên Spring Security hiện đại. Điều này khác với @EnableGlobalMethodSecurity(prePostEnabled = true) từng dùng trong dự án Spring Security đời cũ. Không cần kích hoạt securedEnabled hoặc jsr250Enabled chỉ để dùng @PreAuthorize.
+`@EnableMethodSecurity` enables `@PreAuthorize` support by default in modern Spring Security. This differs from `@EnableGlobalMethodSecurity(prePostEnabled = true)` used in older Spring Security projects. There is no need to enable `securedEnabled` or `jsr250Enabled` just to use `@PreAuthorize`.
 
-### 5.2. Policy bean tra cứu chủ sở hữu từ phía server
+### 5.2. Policy Bean Looking Up Ownership Server-Side
 
-Để bài thực hành chạy độc lập database, ta dùng Map chứa dữ liệu mô phỏng lưu **trong server**. Đây là dữ liệu giả lập cố định cho bài học; ứng dụng thật phải thay Map bằng repository có kiểm tra tenant/quyền phù hợp.
+To keep the exercise database-independent, we use a `Map` holding simulated **server-side** data. This is fixed mock data for the lesson; a real application must replace the `Map` with a repository that performs appropriate tenant/permission checks.
 
 ~~~java
 // DocumentAccess.java
@@ -213,9 +213,9 @@ public class DocumentAccess {
 }
 ~~~
 
-Nếu documentId không tồn tại, owner là null và policy từ chối; tránh mặc định trả true cho giá trị không biết. Map chỉ giúp minh họa logic, không phải mô hình phân quyền sản xuất. Với repository thật, nên xem xét ranh giới tenant, trạng thái tài liệu và xử lý bản ghi không tồn tại.
+If `documentId` does not exist, `owner` is `null` and the policy denies access; avoid returning `true` by default for unknown values. The `Map` merely illustrates the logic and is not a production authorization model. With a real repository, consider tenant boundaries, document state, and missing-record handling.
 
-### 5.3. Service chứa ba chính sách
+### 5.3. Service Containing Three Policies
 
 ~~~java
 // DocumentService.java
@@ -246,13 +246,13 @@ public class DocumentService {
 }
 ~~~
 
-Với readOwn, có **hai cổng**: người gọi phải có authority document:read và documentId phải thuộc người có Authentication hiện tại. @P giúp biểu thức đọc được tên tham số mà không phụ thuộc vào tùy chọn biên dịch.
+For `readOwn`, there are **two gates**: the caller must hold the `document:read` authority, and `documentId` must belong to the current `Authentication` user. `@P` lets the expression resolve the parameter name without relying on compiler flags.
 
-Ở ứng dụng thật, @PreAuthorize cần được gắn lên phương thức public của **Spring bean được gọi qua proxy**. Logic này chỉ để mô tả kiểm soát quyền; bản thực tế nên có repository, nghiệp vụ đọc/xóa, kiểm thử không bị thực thi khi bị từ chối và các xử lý lỗi phù hợp.
+In a real application, `@PreAuthorize` should be placed on public methods of **a Spring bean called through a proxy**. This logic only illustrates access control; a real implementation should include repositories, actual read/delete logic, tests proving no execution occurs upon denial, and proper error handling.
 
-## 6. Test service trực tiếp bằng @WithMockUser
+## 6. Testing the Service Directly with `@WithMockUser`
 
-Test này rất quan trọng vì nó tách kết quả @PreAuthorize khỏi chuyện filter HTTP có chặn request trước khi vào service hay không. @SpringBootTest nạp Spring context; test inject DocumentService thay vì tạo bằng new.
+This test is crucial because it isolates the `@PreAuthorize` outcome from whether an HTTP filter blocks the request before reaching the service. `@SpringBootTest` loads the Spring context; the test injects `DocumentService` instead of instantiating it with `new`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -340,30 +340,30 @@ class DocumentMethodSecurityTest {
 }
 ~~~
 
-Các phép thử biểu diễn **những trục độc lập của authorization**. Ví dụ cùng một Alice có document:read: readOwn("doc-1") thành công nhưng readOwn("doc-2") bị từ chối. Nhờ đó test phát hiện được lỗi biểu thức chỉ kiểm tra authority mà bỏ qua documentId.
+These tests exercise **independent axes of authorization**. For instance, the same Alice with `document:read` succeeds on `readOwn("doc-1")` but is denied on `readOwn("doc-2")`. This catches expression bugs that only check the authority and ignore `documentId`.
 
-Cẩn thận với giá trị mặc định của @WithMockUser: nếu không khai báo username, username mặc định thường là "user". Trong ví dụ chủ sở hữu là alice/bob, nên một test thiếu username có thể bị từ chối dù authority đúng, dẫn đến suy luận sai về chính sách.
+Watch out for `@WithMockUser` defaults: if `username` is omitted, the default username is usually `"user"`. In our ownership example where owners are `alice`/`bob`, a test missing `username` will be denied even with the right authority, leading to wrong conclusions about the policy.
 
-**Với @PreAuthorize**, lời gọi bị từ chối thường ném AccessDeniedException hoặc lớp con phù hợp, trước khi nghiệp vụ chạy. Ở tầng Java method không có HTTP status 401/403. Nếu test không nạp Spring bean thật hoặc lời gọi bỏ qua interceptor, test thiếu quyền có thể thành công một cách nguy hiểm. Khi cần kiểm tra tác dụng phụ, dùng fake repository hoặc spy của dependency bên dưới service để chứng minh không có ghi dữ liệu sau quyết định từ chối.
+**With `@PreAuthorize`**, a denied call normally throws `AccessDeniedException` (or an appropriate subclass) before business logic executes. At the Java method layer there is no HTTP 401/403 status. If a test does not load the real Spring bean or bypasses the interceptor, an unauthorized test can dangerously pass. When you need to verify side effects, use a fake repository or spy on a downstream dependency to prove no write occurred after denial.
 
-### Bảng đối chiếu các ca quyết định
+### Decision Case Comparison Table
 
-| Principal | GrantedAuthority | Gọi phương thức | Kết quả |
+| Principal | GrantedAuthority | Method call | Outcome |
 |---|---|---|---|
-| admin | ROLE_ADMIN | delete("doc-1") | Được phép |
-| alice | ROLE_USER | delete("doc-1") | Từ chối |
-| alice | document:read | summary() | Được phép |
-| admin | ROLE_ADMIN | summary() | Từ chối do thiếu document:read |
-| alice | document:read | readOwn("doc-1") | Được phép |
-| alice | document:read | readOwn("doc-2") | Từ chối vì sai chủ sở hữu |
-| bob | document:read | readOwn("doc-1") | Từ chối vì sai chủ sở hữu |
-| alice | document:write | readOwn("doc-1") | Từ chối vì thiếu document:read |
+| `admin` | `ROLE_ADMIN` | `delete("doc-1")` | Allowed |
+| `alice` | `ROLE_USER` | `delete("doc-1")` | Denied |
+| `alice` | `document:read` | `summary()` | Allowed |
+| `admin` | `ROLE_ADMIN` | `summary()` | Denied due to missing `document:read` |
+| `alice` | `document:read` | `readOwn("doc-1")` | Allowed |
+| `alice` | `document:read` | `readOwn("doc-2")` | Denied due to wrong owner |
+| `bob` | `document:read` | `readOwn("doc-1")` | Denied due to wrong owner |
+| `alice` | `document:write` | `readOwn("doc-1")` | Denied due to missing `document:read` |
 
-Một test chỉ kiểm tra kết quả được phép chưa đủ: nếu @EnableMethodSecurity bị bỏ quên, nhiều test “happy path” vẫn xanh. Luôn duy trì ít nhất một negative test ở tầng method, tốt nhất có cả tình huống quyền đúng nhưng tài liệu sai.
+Tests that only verify allowed outcomes are insufficient: if `@EnableMethodSecurity` is forgotten, many "happy path" tests still stay green. Always keep at least one negative test at the method layer, ideally including both wrong-authority and right-authority/wrong-document cases.
 
-## 7. MockMvc: kiểm chứng @PreAuthorize qua HTTP Servlet
+## 7. MockMvc: Verifying `@PreAuthorize` Over HTTP Servlet
 
-Để từ HTTP tới service, tạo controller inject DocumentService:
+To route from HTTP to the service, create a controller injecting `DocumentService`:
 
 ~~~java
 // DocumentController.java
@@ -400,7 +400,7 @@ public class DocumentController {
 }
 ~~~
 
-Cấu hình HTTP sau **cố ý cho request vào controller để quan sát method security**. HTTP Basic cung cấp entry point phù hợp cho trường hợp không xác thực. Trong hệ thống thật, hãy định nghĩa policy HTTP theo nhu cầu và không dùng permitAll() toàn cục như một mặc định an toàn.
+The HTTP configuration below **intentionally lets requests enter the controller so method security can be observed**. HTTP Basic provides a clear entry point for unauthenticated callers. In a real system, define HTTP policies to fit your needs and do not use global `permitAll()` as a safe default.
 
 ~~~java
 // DemoHttpSecurityConfig.java
@@ -423,7 +423,7 @@ public class DemoHttpSecurityConfig {
 }
 ~~~
 
-Test HTTP với Spring Boot 3.x:
+HTTP tests with Spring Boot 3.x:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -497,13 +497,13 @@ class DocumentHttpSecurityTest {
 }
 ~~~
 
-**Vì sao có 401, 403 và 200?** Với đúng HTTP Basic filter chain trong ví dụ, người chưa xác thực bị chặn ở phương thức và HTTP entry point chuyển thành 401; người đã xác thực nhưng thiếu quyền nhận 403; người đủ điều kiện nhận 200. Kết quả HTTP có thể khác nếu ứng dụng dùng form login (ví dụ redirect), Bearer authentication, exception handling tùy chỉnh hoặc URL rule chặn request trước khi vào method.
+**Why 401, 403, and 200?** With the exact HTTP Basic filter chain in this example, an unauthenticated caller is blocked at the method and the HTTP entry point translates it to 401; an authenticated caller lacking permission receives 403; a qualified caller receives 200. HTTP results can differ if the application uses form login (e.g., redirect), Bearer authentication, custom exception handling, or URL rules blocking requests before reaching the method.
 
-Đối với DELETE, nếu thiếu csrf() thì CSRF filter của Servlet có thể trả 403 trước khi @PreAuthorize được đánh giá; test như vậy không chứng minh quyền xóa đã được cấu hình đúng. Tương tự, nếu @WebMvcTest thay service bằng mock, 200/403 của controller có thể không kiểm tra policy thật. Dùng @SpringBootTest với bean service thật cho bài toán này. Khi tự tạo MockMvc từ WebApplicationContext, tích hợp .apply(springSecurity()) để đưa security filter chain vào test.
+For `DELETE`, omitting `csrf()` causes Servlet's CSRF filter to return 403 before `@PreAuthorize` is ever evaluated; such a test does not prove delete authorization is configured properly. Similarly, if `@WebMvcTest` replaces the service with a mock, the controller's 200/403 responses do not test the real policy. Use `@SpringBootTest` with the real service bean for this scenario. When building `MockMvc` manually from `WebApplicationContext`, integrate `.apply(springSecurity())` to include the security filter chain in tests.
 
-## 8. JWT, OAuth2/OIDC giả lập: authority phải khớp chính sách
+## 8. Mock JWT and OAuth2/OIDC: Authorities Must Match the Policy
 
-Trong Servlet resource server, spring-security-test cung cấp request post-processor jwt() để mô phỏng Authentication dựa trên Jwt. Khi ứng dụng thật dùng converter biến scope thành SCOPE_documents.read, chính sách nên kiểm tra đúng authority mà converter tạo:
+In a Servlet resource server, `spring-security-test` provides the `jwt()` request post-processor to simulate `Authentication` based on a `Jwt`. When the real application uses a converter that turns scopes into `SCOPE_documents.read`, the policy should check the exact authority produced by the converter:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_documents.read')")
@@ -512,28 +512,28 @@ public String readByScope() {
 }
 ~~~
 
-Trong MockMvc, có thể dùng:
+In MockMvc, you can use:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
-// Bên trong một test MockMvc tại endpoint gọi readByScope():
+// Inside a MockMvc test on an endpoint calling readByScope():
 mvc.perform(get("/documents/scope")
         .with(jwt().authorities(
             new SimpleGrantedAuthority("SCOPE_documents.read"))))
     .andExpect(status().isOk());
 ~~~
 
-Đoạn minh họa cuối yêu cầu một endpoint /documents/scope thực sự gọi readByScope(); cần thêm endpoint đó vào controller nếu muốn chạy. Nó dùng **policy scope riêng**, không thay thế policy document:read trên readOwn. Nếu test cần giữ nguyên readOwn, có thể truyền jwt().authorities(new SimpleGrantedAuthority("document:read")), nhưng khi đó đang mock đúng custom authority và không thử converter scope thật.
+The final snippet assumes a `/documents/scope` endpoint that actually invokes `readByScope()`; add that endpoint to the controller if you want to run it. It uses a **separate scope-based policy**, not replacing the `document:read` policy on `readOwn`. If a test needs to hit `readOwn` as-is, you can pass `jwt().authorities(new SimpleGrantedAuthority("document:read"))`, though in that case you are mocking that custom authority directly and not exercising a real scope converter.
 
-Với OAuth2 Login hoặc OIDC Login, Spring Security Test có oauth2Login() và oidcLogin() trên MockMvc; trên WebFlux có mockOAuth2Login() và mockOidcLogin(). Các helper tạo trạng thái đăng nhập giả lập để kiểm tra authorization, nhưng **không xác minh** chữ ký JWT, issuer, audience, luồng redirect/code exchange hay identity provider thực tế. Muốn chứng minh quá trình chuyển claims và scopes thành authorities đúng, phải có test riêng cho converter/decoder hoặc integration test theo cấu hình xác thực đang chạy.
+For OAuth2 Login or OIDC Login, Spring Security Test provides `oauth2Login()` and `oidcLogin()` on MockMvc, and `mockOAuth2Login()` and `mockOidcLogin()` on WebFlux. These helpers establish mock logged-in states to test authorization, but **do not verify** JWT signatures, issuer, audience, redirect/code exchange flows, or a real identity provider. To prove claims and scopes convert into the expected authorities, write separate tests for your converter/decoder or integration tests matching your active authentication setup.
 
-## 9. WebFlux: @PreAuthorize trên publisher và WebTestClient
+## 9. WebFlux: `@PreAuthorize` on Publishers and `WebTestClient`
 
-WebFlux sử dụng @EnableReactiveMethodSecurity, security context được truyền qua Reactor Context. Phương thức được bảo vệ thường trả Publisher như Mono hoặc Flux, và test phải subscribe để quan sát quyết định.
+WebFlux uses `@EnableReactiveMethodSecurity`, with the security context propagated through Reactor Context. Protected methods usually return a `Publisher` such as `Mono` or `Flux`, and tests must subscribe to observe the decision.
 
-Ví dụ một **ứng dụng WebFlux riêng** (dùng spring-boot-starter-webflux thay vì spring-boot-starter-web):
+Example of a **separate WebFlux application** (using `spring-boot-starter-webflux` instead of `spring-boot-starter-web`):
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -545,7 +545,7 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-Service Reactive tối thiểu:
+Minimal Reactive service:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -562,7 +562,7 @@ public class ReactiveDocumentService {
 }
 ~~~
 
-Controller Reactive inject bean thật:
+Reactive controller injecting the real bean:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -585,7 +585,7 @@ public class ReactiveDocumentController {
 }
 ~~~
 
-Để cô lập method authorization, WebFlux HTTP security có thể được cấu hình (cho mục đích thực hành) cho phép request đi tới controller:
+To isolate method authorization, WebFlux HTTP security can be configured (for exercise purposes) to let requests reach the controller:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -605,7 +605,7 @@ public class DemoReactiveHttpConfig {
 }
 ~~~
 
-Test WebTestClient với spring-security-test:
+`WebTestClient` test with `spring-security-test`:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
@@ -656,37 +656,36 @@ class ReactiveDocumentHttpSecurityTest {
 }
 ~~~
 
-Test này dựa trên một WebFlux application context thực sự nạp ReactiveSecurityConfig, DemoReactiveHttpConfig, service và controller nêu trên. Nếu dự án cùng có Servlet và WebFlux dependency, cần xác định Spring Boot đang chạy web application type nào. Test riêng cho method trả Mono có thể dùng StepVerifier để subscribe và kiểm tra lỗi/giá trị trong Reactor Context được tạo bởi test security. Chỉ tạo Mono mà không subscribe không đủ để kết luận @PreAuthorize đã hoạt động.
+This test relies on a WebFlux application context actually loading `ReactiveSecurityConfig`, `DemoReactiveHttpConfig`, the service, and the controller above. If a project includes both Servlet and WebFlux dependencies, verify which web application type Spring Boot starts. Direct unit/integration tests for a `Mono`-returning method can use `StepVerifier` to subscribe and assert errors or values within the Reactor Context populated by test security. Simply creating a `Mono` without subscribing is not enough to conclude `@PreAuthorize` worked.
 
-Đối với **tham số phương thức trên Reactive**, vẫn cần dùng #documentId đúng tên hoặc @P; nếu chính sách có tra cứu dữ liệu bất đồng bộ, hãy thiết kế authorization policy tương thích Reactive thay vì gọi repository blocking ngay trong thread xử lý Reactor. Kiểm thử phải bao gồm đúng authority/sai authority và cùng authority nhưng khác documentId, tương tự Servlet.
+For **method parameters in Reactive**, you still need properly named `#documentId` or `@P`; if the policy performs asynchronous data lookups, design a Reactive-compatible authorization policy rather than calling blocking repositories directly on Reactor processing threads. Tests must cover right authority/wrong authority as well as same authority with different `documentId` values, just like Servlet.
 
-## 10. Gỡ lỗi biểu thức và những phép thử dễ gây hiểu nhầm
+## 10. Debugging Expressions and Misleading Tests
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm chứng |
+| Symptom | Possible cause | How to verify |
 |---|---|---|
-| Có @PreAuthorize nhưng method luôn chạy | Chưa bật @EnableMethodSecurity, bean không do Spring quản lý hoặc self-invocation bỏ qua proxy | Inject bean từ context, gọi qua đường thực tế và có negative test. |
-| @WithMockUser(roles = "ADMIN") bị từ chối bởi hasAuthority('ADMIN') | Authority cấp là ROLE_ADMIN | Dùng hasRole('ADMIN') hoặc kiểm tra đúng authority ROLE_ADMIN. |
-| User có document:read vẫn không đọc được doc-1 | Username test mặc định "user", trong khi chủ sở hữu là alice | Đặt username = "alice", kiểm tra data policy. |
-| Quyền sở hữu không thay đổi khi đổi documentId | Biểu thức bỏ qua tham số hoặc policy tin vào ownerName do client gửi | Kiểm tra cùng user/cùng authority với doc-1 và doc-2. |
-| #documentId là null hoặc biểu thức lỗi | Tên tham số không được giữ trong bytecode, nhầm tên hoặc thiếu @P | Thêm @P("documentId") hoặc bật -parameters. |
-| Test HTTP trả 403 dù method cho phép | URL rule hoặc CSRF filter chặn trước khi vào service | Kiểm tra filter chain, gửi csrf() khi phù hợp và test trực tiếp service. |
-| Test HTTP trả 302 thay vì 401 | HTTP entry point cấu hình form login | Đối chiếu cấu hình; status 401 phụ thuộc HTTP Basic/Bearer và handler. |
-| Test chỉ có 200 dù mất @EnableMethodSecurity | Happy-path không chứng minh interceptor đã chạy | Thêm test sai authority và sai ownership ở tầng service. |
-| jwt() cấp SCOPE_documents.read nhưng policy đòi document:read | Convention authority không khớp | Dùng converter/chính sách đúng hoặc tạo authority giả lập đúng mục tiêu test. |
-| @WebMvcTest vẫn xanh dù service thiếu bảo mật | Service thật bị thay mock trong test slice | Dùng Spring context nạp bean service có method security. |
-| WebFlux test không quan sát lỗi quyền | Mono chưa được subscribe hoặc Reactive SecurityContext không được truyền đúng | Dùng WebTestClient với springSecurity()/mockUser() hoặc StepVerifier kèm context phù hợp. |
+| `@PreAuthorize` is present, yet the method always runs | `@EnableMethodSecurity` not enabled, bean not Spring-managed, or self-invocation bypasses proxy | Inject bean from context, invoke via real path, and include negative tests. |
+| `@WithMockUser(roles = "ADMIN")` is denied by `hasAuthority('ADMIN')` | Granted authority is `ROLE_ADMIN` | Use `hasRole('ADMIN')` or check the exact `ROLE_ADMIN` authority. |
+| User with `document:read` still cannot read `doc-1` | Default test username is `"user"`, while the owner is `alice` | Set `username = "alice"` and verify the data policy. |
+| Ownership check does not vary when `documentId` changes | Expression ignores the parameter or trusts a client-supplied `ownerName` | Test the same user/authority against both `doc-1` and `doc-2`. |
+| `#documentId` is null or expression fails | Parameter names not retained in bytecode, typo in name, or missing `@P` | Add `@P("documentId")` or enable `-parameters`. |
+| HTTP test returns 403 even when the method allows access | URL rule or CSRF filter blocks before entering the service | Inspect the filter chain, send `csrf()` when appropriate, and test the service directly. |
+| HTTP test returns 302 instead of 401 | HTTP entry point configures form login | Check configuration; 401 depends on HTTP Basic/Bearer and handler setup. |
+| Tests still pass with 200 even after removing `@EnableMethodSecurity` | Happy-path tests do not prove the interceptor ran | Add wrong-authority and wrong-ownership tests at the service layer. |
+| `jwt()` grants `SCOPE_documents.read` while policy demands `document:read` | Authority conventions mismatch | Align converter/policy or mock the authority matching the test objective. |
+| `@WebMvcTest` stays green even though the service lacks security | Real service replaced by a mock in the slice test | Use a Spring context that loads the service bean with method security. |
+| WebFlux test shows no authorization error | `Mono` was not subscribed to, or Reactive `SecurityContext` was not propagated properly | Use `WebTestClient` with `springSecurity()`/`mockUser()`, or `StepVerifier` with the right reactive context. |
 
-**Không dùng duy nhất kết quả HTTP 403 để khẳng định method security đúng.** Filter URL, CSRF, handler hoặc validation có thể tạo ra lỗi trước khi method interceptor được chạy. Tập hợp bằng chứng nên có test trực tiếp bean thật và test request HTTP qua controller thực tế.
+**Do not rely solely on HTTP 403 to conclude method security is working.** URL filters, CSRF, handlers, or validation can produce errors before the method interceptor ever runs. Your evidence should include both direct tests on the real bean and HTTP request tests through the real controller.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Cài @EnableMethodSecurity, DocumentService và DocumentAccess. Viết test xác nhận ROLE_ADMIN được phép xóa, ROLE_USER bị từ chối. Thử thay hasRole('ADMIN') bằng hasAuthority('ADMIN') và giải thích vì sao kết quả khác.
-2. Với summary(), thử @WithMockUser(authorities = "document:read") và @WithMockUser(roles = "ADMIN"); giải thích sự khác biệt giữa role và authority.
-3. Với readOwn(documentId), dùng Alice và authority document:read. Chứng minh doc-1 thành công nhưng doc-2 bị từ chối. Sau đó đổi Alice thành Bob, giữ nguyên documentId, xác minh kết quả.
-4. Gỡ @P("documentId") và biên dịch bằng/tắt -parameters trong một nhánh thử nghiệm để quan sát biểu thức nhận tên tham số như thế nào; khôi phục cấu hình sau khi hiểu kết quả.
-5. Tạo MockMvc test cho 200/403/401 theo cấu hình HTTP Basic. Với DELETE, gửi csrf() hợp lệ để đo riêng quyết định @PreAuthorize.
-6. Trên WebFlux, dùng @EnableReactiveMethodSecurity, ReactiveDocumentService và WebTestClient để so sánh document:read với document:write. Mở rộng policy theo documentId và kiểm tra thêm cùng authority với hai tài liệu khác chủ sở hữu.
-7. Với một endpoint dùng JWT/OIDC, mô phỏng authorities bằng helper của spring-security-test, rồi kiểm thử riêng converter hoặc token validation thực tế của dự án.
+1. Set up `@EnableMethodSecurity`, `DocumentService`, and `DocumentAccess`. Write tests confirming `ROLE_ADMIN` can delete while `ROLE_USER` is denied. Try replacing `hasRole('ADMIN')` with `hasAuthority('ADMIN')` and explain why the result differs.
+2. On `summary()`, test `@WithMockUser(authorities = "document:read")` and `@WithMockUser(roles = "ADMIN")`; explain the difference between a role and an authority.
+3. On `readOwn(documentId)`, test with Alice and the `document:read` authority. Prove `doc-1` succeeds while `doc-2` is denied. Then switch Alice to Bob while keeping `documentId` unchanged and verify the outcome.
+4. Remove `@P("documentId")` and compile with and without `-parameters` in an experimental branch to observe how the expression resolves parameter names; restore the configuration once you understand the behavior.
+5. Write MockMvc tests for 200/403/401 under the HTTP Basic configuration. For `DELETE`, send a valid `csrf()` token to isolate the `@PreAuthorize` decision.
+6. On WebFlux, use `@EnableReactiveMethodSecurity`, `ReactiveDocumentService`, and `WebTestClient` to compare `document:read` against `document:write`. Extend the policy with `documentId` and also test the same authority against two documents with different owners.
+7. On an endpoint using JWT/OIDC, mock authorities with `spring-security-test` helpers, then test your project's actual converter or token validation separately.
 
-**Tiêu chí hoàn thành:** test phải chứng minh vai trò, authority và tham số được đánh giá đúng trên **bean Spring thật**; cả lời gọi đủ điều kiện lẫn lời gọi thiếu quyền hoặc không sở hữu đối tượng đều được kiểm chứng. Khi có HTTP, phản hồi phải phản ánh đúng filter chain của ứng dụng, không che khuất việc @PreAuthorize có thật sự chạy hay không.
-
+**Completion criteria:** Tests must prove that roles, authorities, and parameters are evaluated accurately on the **real Spring bean**; both qualified calls and calls lacking permission or object ownership must be verified. When HTTP is involved, responses must reflect the application's actual filter chain without masking whether `@PreAuthorize` truly executed.

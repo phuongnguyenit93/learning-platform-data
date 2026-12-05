@@ -1,55 +1,55 @@
-# Mock repository làm mất bằng chứng persistence
+# Mocking Repositories Destroys Persistence Evidence
 
-## 1. Test xanh khi `save()` đã được gọi, nhưng database vẫn có thể trống
+## 1. Test Passes When `save()` Was Called, Yet the Database May Still Be Empty
 
-Hãy xem một assertion rất phổ biến:
+Look at a very common assertion:
 
 ~~~java
 verify(orderRepository).save(any(OrderEntity.class));
 ~~~
 
-Nếu `orderRepository` là **Mockito mock**, assertion chỉ chứng minh `OrderService` đã gọi một method tên `save` trên mock với argument phù hợp. Nó **không chứng minh**:
+If `orderRepository` is a **Mockito mock**, the assertion proves only that `OrderService` called a method named `save` on a mock with a matching argument. It **does not prove** that:
 
-- JPA provider đã được gọi.
-- Hibernate đã sinh một câu `INSERT` hợp lệ.
-- Bảng, column, quan hệ và converter được ánh xạ đúng.
-- Giá trị được ghi xuống database, không chỉ nằm trong persistence context.
-- Unique constraint hoặc foreign key của database hoạt động.
-- Transaction đã commit, thay vì rollback khi kết thúc test.
-- Một truy vấn mới có thể đọc lại đúng dữ liệu.
-- Sự kiện được phát sau nghiệp vụ có tương ứng với dữ liệu bền vững.
+- The JPA provider was invoked.
+- Hibernate generated a valid `INSERT` statement.
+- Tables, columns, relationships, and converters are mapped properly.
+- Values were written to the database rather than sitting only in the persistence context.
+- Database unique constraints or foreign keys work.
+- The transaction committed instead of rolling back when the test ended.
+- A fresh query can read back the right data.
+- Events emitted after business logic match durable data.
 
-Những điều này chỉ có thể được kiểm chứng bằng **repository implementation và persistence infrastructure thật** ở một tầng test thích hợp.
+Those things can be verified only with a **real repository implementation and persistence infrastructure** at an appropriate test layer.
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu là rèn kỹ năng kiểm chứng ranh giới kiến trúc ứng dụng Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc giữa module; thực hành `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu và kiểm thử tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Bài thuộc chương **Mock và spy**, với chủ đề cụ thể **“Mock repository làm mất bằng chứng persistence”**.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** course, the goal is developing skills to verify Spring Modulith architectural boundaries with `ApplicationModules` and inter-module dependency rules; practicing `@ApplicationModuleTest`, events, databases, and integration testing; and combining CI quality gates to prevent invalid dependencies and regressions. This lesson belongs to the **Mocks and Spies** chapter, specifically addressing **"Mocking Repositories Destroys Persistence Evidence."**
 
-**Thông điệp trọng tâm:** Mock repository **không sai trong mọi hoàn cảnh**. Nó có thể rất hợp lý ở **unit test** chỉ kiểm tra orchestration. Nó trở thành vấn đề khi bài test tuyên bố đã kiểm chứng **persistence, transaction, JPA mapping hoặc database constraints**, trong khi đường đi tới database đã bị thay bằng mock.
+**Core message:** Mocking a repository is **not wrong in every situation**. It can make perfect sense in a **unit test** checking only orchestration. It becomes a problem when a test claims to verify **persistence, transactions, JPA mappings, or database constraints**, while the path to the database has been replaced with a mock.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt bằng chứng về **lời gọi `save`**, **trạng thái managed entity**, **flush**, **commit** và **dữ liệu đọc lại**.
-2. Chọn khi nào `@Mock OrderRepository` là đủ, và khi nào phải giữ `OrderRepository` thật.
-3. Viết `@ApplicationModuleTest(STANDALONE)` cho module `orders`, chỉ mock API của module ngoài.
-4. Dùng `@DataJpaTest` để kiểm tra JPA mapping, constraint và query với database thử nghiệm.
-5. Viết test commit/rollback qua Spring-managed service, tránh cái bẫy `@Transactional` trên chính test.
-6. Phân biệt `save()`, `saveAndFlush()`, `EntityManager.flush()`, `clear()` và transaction completion.
-7. Kiểm chứng sự kiện bằng `PublishedEvents` mà không suy ra listener đã completed.
-8. Bảo vệ module boundary bằng `ApplicationModules.verify()` và phối hợp các tầng test trong CI.
+1. Distinguish evidence for **`save` invocation**, **managed entity state**, **flush**, **commit**, and **read-back data**.
+2. Choose when `@Mock OrderRepository` suffices and when the real `OrderRepository` must stay.
+3. Write `@ApplicationModuleTest(STANDALONE)` for `orders`, mocking only cross-module APIs.
+4. Use `@DataJpaTest` to verify JPA mappings, constraints, and queries against a test database.
+5. Write commit/rollback tests via Spring-managed services, avoiding the `@Transactional`-on-test trap.
+6. Distinguish `save()`, `saveAndFlush()`, `EntityManager.flush()`, `clear()`, and transaction completion.
+7. Verify events with `PublishedEvents` without inferring listeners completed.
+8. Protect module boundaries with `ApplicationModules.verify()` and coordinate test layers in CI.
 
-## 2. “Đã lưu” là một chuỗi trạng thái, không phải một Boolean
+## 2. "Saved" Is a Sequence of States, Not a Boolean
 
-Câu “order đã được lưu” cần được làm rõ:
+The phrase "the order was saved" needs precision:
 
-| Tầng bằng chứng | Câu hỏi cần trả lời | Phương pháp phù hợp |
+| Evidence layer | Question to answer | Appropriate method |
 | --- | --- | --- |
-| **Invocation** | Code có gọi `save(entity)` không? | Mockito `verify(repository).save(...)`. |
-| **State trong persistence context** | Entity đã managed hoặc được Hibernate theo dõi chưa? | JPA test với `EntityManager`, kiểm tra trạng thái trong transaction. |
-| **Flush** | Các thay đổi đã được đồng bộ với database qua SQL chưa? | `saveAndFlush`, `EntityManager.flush()`, SQL/constraint assertions. |
-| **Commit** | Transaction chứa thay đổi đã hoàn tất thành công chưa? | Service Spring-managed, transaction thật, test không giữ outer rollback transaction. |
-| **Read-back** | Một truy vấn khác có đọc được row/field đúng không? | Real repository hoặc JDBC với transaction/persistence context độc lập. |
-| **Durability/failure recovery** | Sau restart, concurrency và lỗi kết nối, dữ liệu có đáp ứng hợp đồng không? | Integration/system test với database phù hợp và kịch bản failure. |
+| **Invocation** | Did the code call `save(entity)`? | Mockito `verify(repository).save(...)`. |
+| **State in persistence context** | Is the entity managed or tracked by Hibernate? | JPA test with `EntityManager`, checking state in transaction. |
+| **Flush** | Were changes synchronized to the database via SQL? | `saveAndFlush`, `EntityManager.flush()`, SQL/constraint assertions. |
+| **Commit** | Did the transaction holding the changes complete successfully? | Spring-managed service, real transaction, test holds no outer rollback transaction. |
+| **Read-back** | Can a separate query read back the exact row/fields? | Real repository or JDBC in an independent transaction/persistence context. |
+| **Durability/failure recovery** | Across restarts, concurrency, and connection failures, does data satisfy the contract? | Integration/system tests with a suitable database and failure scenarios. |
 
-Một lời gọi `save` không tương đương `flush`; `flush` không tương đương `commit`; và `commit` ở database test in-memory cũng chưa chứng minh đầy đủ mọi đặc tính của database production.
+A `save` call does not equal `flush`; `flush` does not equal `commit`; and a `commit` on an in-memory test database still does not prove every characteristic of a production database.
 
 ~~~mermaid
 flowchart TD
@@ -63,28 +63,28 @@ flowchart TD
     M["Mockito mock repository"] -. "Stops here" .-> B
 ~~~
 
-Sơ đồ khái quát một transaction JPA thông thường. Tùy ID generation, cascade và provider, SQL có thể được thực thi ở các thời điểm khác nhau. Không dựa vào một thời điểm SQL cố định nếu chưa đặc tả cách sinh ID và flush mode.
+This diagram outlines a typical JPA transaction. Depending on ID generation, cascades, and providers, SQL may execute at different times. Do not rely on a fixed SQL timing unless ID generation and flush mode are explicitly specified.
 
-## 3. Ranh giới kiểm thử xác định repository nào được mock
+## 3. Test Boundaries Determine Which Repositories Are Mocked
 
-Một dependency có thể đóng vai trò khác nhau tùy **phạm vi test**:
+A dependency plays different roles depending on **test scope**:
 
-| Tầng kiểm thử | System under test | Repository của chính module |
+| Test layer | System under test | The module's own repository |
 | --- | --- | --- |
-| **Unit test service** | Một object `OrderService`, không Spring. | **Có thể mock** để điều khiển/quan sát orchestration; không khẳng định database. |
-| **Unit test domain policy** | `OrderPolicy` thuần Java. | Thường không cần repository. |
-| **JPA slice** | Entity mapping, repository queries, database constraints. | **Giữ thật** bằng `@DataJpaTest`. |
-| **Spring Modulith module test** | Hành vi module `orders`, transaction, database và event. | **Giữ thật** nếu mục tiêu có persistence. |
-| **Tích hợp nhiều module** | `orders` phối hợp `customers`/module khác. | Giữ thật những repository liên quan đến hợp đồng cần kiểm tra. |
-| **Application/system test** | Toàn ứng dụng qua API/broker. | Dùng persistence infrastructure thật hoặc test environment đại diện. |
+| **Service unit test** | A single `OrderService` object, no Spring. | **Can be mocked** to control/observe orchestration; makes no database claims. |
+| **Domain policy unit test** | Plain Java `OrderPolicy`. | Usually needs no repository. |
+| **JPA slice** | Entity mappings, repository queries, database constraints. | **Keep real** via `@DataJpaTest`. |
+| **Spring Modulith module test** | `orders` module behavior, transactions, database, and events. | **Keep real** when persistence is part of the goal. |
+| **Multi-module integration** | `orders` collaborating with `customers`/other modules. | Keep real repositories involved in the contract under test. |
+| **Application/system test** | Full application via API/broker. | Use real persistence infrastructure or a representative test environment. |
 
-**Ranh giới cần mock ở module test thường là public API của module khác hoặc một I/O port ngoài hệ thống**, không phải repository thuộc chính module đang bảo vệ.
+**The boundary to mock in a module test is normally another module's public API or an external I/O port**, not the repository of the module you are protecting.
 
-Trong ví dụ sau, module `orders` dùng `customers.api.CustomerEligibility` để xác minh khách hàng. `CustomerEligibility` có thể được mock khi test riêng `orders`; `orders.internal.OrderRepository` phải thật để test có thể kiểm chứng dữ liệu.
+In the example below, `orders` uses `customers.api.CustomerEligibility` to verify customers. `CustomerEligibility` can be mocked when testing `orders` in isolation; `orders.internal.OrderRepository` must be real so the test can verify data.
 
-## 4. Ví dụ xuyên suốt: module orders và customers
+## 4. Running Example: The orders and customers Modules
 
-Giả sử Spring Boot application root package là `com.example.shop`:
+Suppose the Spring Boot application root package is `com.example.shop`:
 
 ~~~text
 com.example.shop
@@ -109,29 +109,29 @@ com.example.shop
         └── OrderRepository.java
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-1. Khách hàng phải được xác minh bởi public API `customers.api.CustomerEligibility`.
-2. `orders` chỉ chấp nhận amount dương và `clientReference` không rỗng.
-3. Mỗi `clientReference` phải **duy nhất** theo hợp đồng của ví dụ.
-4. Khi đủ điều kiện, lưu `OrderEntity` với `OrderStatus.ACCEPTED`.
-5. Phát `OrderPlaced` chứa `orderId`, `customerId`, amount và `eventId`.
-6. Nếu lỗi phát sinh trước commit, transaction của module `orders` phải rollback.
+1. Customers must be verified by public API `customers.api.CustomerEligibility`.
+2. `orders` accepts only positive amounts and non-blank `clientReference`.
+3. Each `clientReference` must be **unique** per the example contract.
+4. When eligible, save `OrderEntity` with `OrderStatus.ACCEPTED`.
+5. Publish `OrderPlaced` containing `orderId`, `customerId`, amount, and `eventId`.
+6. If an error occurs before commit, the `orders` module transaction must roll back.
 
 ~~~mermaid
 flowchart LR
-    T["@ApplicationModuleTest orders"] --> S["orders.OrderService (THẬT)"]
+    T["@ApplicationModuleTest orders"] --> S["orders.OrderService (REAL)"]
     S --> C["customers.api.CustomerEligibility (MOCK)"]
-    S --> R["orders.internal.OrderRepository (THẬT)"]
-    S --> P["ApplicationEventPublisher (THẬT)"]
+    S --> R["orders.internal.OrderRepository (REAL)"]
+    S --> P["ApplicationEventPublisher (REAL)"]
     R --> DB[("Test database")]
     P --> EV["PublishedEvents"]
-    R2["customers.internal.CustomerRepository"] -. "Không nạp ở STANDALONE" .-> C
+    R2["customers.internal.CustomerRepository"] -. "Not loaded in STANDALONE" .-> C
 ~~~
 
-Mục tiêu của sơ đồ là **không cần khởi động implementation của `customers` nhưng vẫn kiểm tra persistence của `orders` thật**.
+The diagram's aim is **verifying real `orders` persistence without starting `customers`'s implementation**.
 
-### 4.1. Public API và named interface của customers
+### 4.1. Public API and Named Interface of customers
 
 File `customers/api/CustomerEligibility.java`:
 
@@ -161,9 +161,9 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-Với module detection mặc định theo package con trực tiếp, `orders` chỉ nên import `customers.api`. Không inject `customers.internal.CustomerRepository` vào `orders` để thuận tiện cho test; đó là vi phạm ranh giới và không được hợp thức hóa bằng Mockito.
+Under default module detection by direct subpackages, `orders` should import only `customers.api`. Never inject `customers.internal.CustomerRepository` into `orders` for testing convenience; that violates the boundary and is not legitimized by Mockito.
 
-## 5. Entity và repository có những bất biến persistence thật
+## 5. Entities and Repositories Have Real Persistence Invariants
 
 File `orders/internal/OrderStatus.java`:
 
@@ -218,7 +218,7 @@ public class OrderEntity {
     @Column(name = "status", nullable = false)
     private OrderStatus status;
 
-    protected OrderEntity() {} // Constructor dành cho JPA.
+    protected OrderEntity() {} // Constructor for JPA.
 
     public OrderEntity(UUID id,
                        UUID customerId,
@@ -257,20 +257,20 @@ public interface OrderRepository
 }
 ~~~
 
-Trong mẫu này, có nhiều thứ chỉ database/JPA thực mới giúp kiểm tra được:
+In this sample, many things can be verified only by a real database/JPA provider:
 
-- `@Table(name = "shop_orders")` và tên các column.
-- `@Enumerated(EnumType.STRING)` có ghi `ACCEPTED` đúng cách không.
-- `BigDecimal` với `precision=19, scale=2` có giữ giá trị như mong đợi không.
-- `nullable=false` có được thực thi trong schema đang chạy không.
-- Unique constraint `uk_shop_orders_client_reference` có thực sự tồn tại không.
-- `findByClientReference(...)` có tạo truy vấn chính xác không.
+- `@Table(name = "shop_orders")` and column names.
+- Whether `@Enumerated(EnumType.STRING)` stores `ACCEPTED` properly.
+- Whether `BigDecimal` with `precision=19, scale=2` preserves values as expected.
+- Whether `nullable=false` is enforced in the running schema.
+- Whether unique constraint `uk_shop_orders_client_reference` actually exists.
+- Whether `findByClientReference(...)` generates an accurate query.
 
-**Mock `OrderRepository` không thực thi bất kỳ kiểm tra nào trong danh sách này.**
+**Mocking `OrderRepository` performs none of these checks.**
 
-> Giới hạn của mã mẫu: trong production cần khai báo migration Flyway/Liquibase, quy tắc tiền tệ, index, tenancy, concurrency, timezone, audit và versioning tương ứng. Annotation `@UniqueConstraint` chỉ phát sinh DDL tự động nếu schema generation được bật; nếu production dùng migration, test phải chạy migration ấy để chứng minh constraint thật tồn tại.
+> Sample code scope: production needs Flyway/Liquibase migrations, currency rules, indexes, tenancy, concurrency, timezones, auditing, and versioning as required. `@UniqueConstraint` only generates DDL automatically when schema generation is enabled; if production uses migrations, tests must run those migrations to prove real constraints exist.
 
-## 6. Service dùng transaction và phát event thật
+## 6. Service Using Real Transactions and Event Publication
 
 File `orders/events/OrderPlaced.java`:
 
@@ -362,7 +362,7 @@ public class OrderService {
         createOrderAndPublish(
                 orderId, customerId, clientReference, total);
 
-        // Chỉ dành cho minh họa rollback trong test.
+        // Solely for demonstrating rollback in tests.
         throw new IllegalStateException("Simulated failure");
     }
 
@@ -396,19 +396,19 @@ public class OrderService {
 }
 ~~~
 
-`OrderService` là **system under test**. `CustomerEligibility` là collaborator ngoài module. `OrderRepository` và publisher là hạ tầng thật của module `orders`.
+`OrderService` is the **system under test**. `CustomerEligibility` is the cross-module collaborator. `OrderRepository` and the publisher are real infrastructure of the `orders` module.
 
-Lưu ý:
+Notes:
 
-1. Hai public methods được gọi **qua Spring bean/proxy** trong module test. Helper private `createOrderAndPublish` thực thi bên trong transaction đã mở. Không gọi tự tham chiếu một method `@Transactional` khác trên `this` rồi kỳ vọng một proxy transaction mới.
-2. `orders.save(...)` có thể chưa flush SQL ngay; khi method `place` trả về thành công qua proxy, transaction thường đã commit.
-3. Một unchecked exception trong `placeAndFail` khiến transaction nguồn rollback theo cấu hình mặc định của Spring.
-4. `publisher.publishEvent` xảy ra **trong** transaction nguồn; thấy event được phát chưa có nghĩa một listener sau commit đã xử lý.
-5. `placeAndFail` là ví dụ sư phạm. Trong production hãy test kịch bản lỗi thực hoặc fixture, không tạo API public cố ý ném exception.
+1. Both public methods are called **through the Spring bean/proxy** in module tests. The private `createOrderAndPublish` helper runs inside the already-open transaction. Do not self-invoke another `@Transactional` method on `this` expecting a new proxy transaction.
+2. `orders.save(...)` may not flush SQL immediately; when `place` returns successfully through the proxy, the transaction normally has committed.
+3. An unchecked exception in `placeAndFail` causes the source transaction to roll back per Spring's default configuration.
+4. `publisher.publishEvent` runs **inside** the source transaction; observing the published event does not mean a post-commit listener processed it.
+5. `placeAndFail` is a pedagogical example. In production, test real failure scenarios or use fixtures rather than adding a public API that intentionally throws.
 
-## 7. Anti-pattern: module test mock repository rồi tuyên bố đã kiểm tra lưu dữ liệu
+## 7. Anti-Pattern: Module Test Mocks the Repository and Claims to Verify Persistence
 
-Đây là test **chống-pattern**:
+Here is an **anti-pattern** test:
 
 ~~~java
 @ApplicationModuleTest
@@ -418,7 +418,7 @@ class MisleadingOrderPersistenceTests {
 
     @MockitoBean CustomerEligibility customers;
 
-    // Sai mục tiêu: thay chính repository cần kiểm chứng.
+    // Wrong target: replacing the very repository under verification.
     @MockitoBean OrderRepository repository;
 
     @Test
@@ -438,42 +438,42 @@ class MisleadingOrderPersistenceTests {
 }
 ~~~
 
-Test có thể xanh ngay cả khi:
+This test can pass even when:
 
-- Table `shop_orders` không tồn tại.
-- Mapping `client_reference` sai.
-- Unique constraint đã bị xóa khỏi migration.
-- Entity dùng sai column type.
-- Transaction không commit.
-- Database không có row nào với `orderId` đó.
+- The `shop_orders` table does not exist.
+- The `client_reference` mapping is broken.
+- The unique constraint was dropped from migrations.
+- The entity uses the wrong column type.
+- The transaction never commits.
+- The database contains no row for that `orderId`.
 
-`@MockitoBean OrderRepository` thay bean repository bằng Mockito mock trong Spring Test context. Khi `OrderService` gọi `save`, mock ghi nhận invocation, **không chạy JPA implementation**. Bài test chỉ đo orchestration, nhưng tên `storesOrder` đưa ra kết luận quá rộng.
+`@MockitoBean OrderRepository` replaces the repository bean with a Mockito mock in the Spring Test context. When `OrderService` calls `save`, the mock records an invocation **without running any JPA implementation**. The test measures only orchestration, yet the name `storesOrder` makes an overly broad claim.
 
-### 7.1. Verify save không chứng minh tham số thật đúng nếu dùng any()
+### 7.1. Verifying save Does Not Prove Exact Arguments When Using any()
 
 ~~~java
 verify(repository).save(any(OrderEntity.class));
 ~~~
 
-Câu này cũng không khẳng định `OrderEntity` có đúng `customerId`, `clientReference`, `total` hay `status`.
+This line also fails to assert whether `OrderEntity` carries the right `customerId`, `clientReference`, `total`, or `status`.
 
-Để test riêng orchestration, có thể dùng `ArgumentCaptor<OrderEntity>` và assert các trường; nhưng dù payload đúng, **vẫn không có bằng chứng persistence**. Một database test khác vẫn là bắt buộc nếu tính bền vững dữ liệu là hợp đồng.
+To test orchestration alone, you can use `ArgumentCaptor<OrderEntity>` and assert fields; yet even with accurate payloads, there is **still no persistence evidence**. Another database test remains mandatory when data durability is contractual.
 
-### 7.2. Nút thắt: test dừng trước JPA
+### 7.2. The Bottleneck: The Test Stops Short of JPA
 
 ~~~mermaid
 flowchart LR
-    S["OrderService thật"] --> M["OrderRepository Mockito mock"]
+    S["Real OrderService"] --> M["OrderRepository Mockito mock"]
     M --> V["verify(save) PASS"]
-    D[("Real database")] -. "Không có lời gọi" .-> M
-    C["JPA mapping/constraints"] -. "Không được chạy" .-> M
+    D[("Real database")] -. "No calls reach DB" .-> M
+    C["JPA mappings/constraints"] -. "Never executed" .-> M
 ~~~
 
-Thêm nhiều `verifyNoMoreInteractions`, `InOrder` hay `times(1)` **không mở lại đường đi từ mock tới database**.
+Adding more `verifyNoMoreInteractions`, `InOrder`, or `times(1)` **does not reopen the path from the mock to the database**.
 
-## 8. Trường hợp đúng để mock repository: unit test orchestration
+## 8. When Mocking a Repository Is Right: Orchestration Unit Tests
 
-Trong một unit test **không khởi động Spring**, repository là port của class `OrderService`. Mock cho phép điều khiển phản hồi và kiểm tra dữ liệu được truyền đi nhanh chóng.
+In a unit test **without starting Spring**, the repository is a port of the `OrderService` class. Mocking lets you control responses and inspect passed data quickly.
 
 ~~~java
 package com.example.shop.orders;
@@ -539,11 +539,11 @@ class OrderServiceUnitTests {
 }
 ~~~
 
-**Kết luận hợp lệ từ unit test này:** service tạo entity với dữ liệu đúng, yêu cầu repository lưu nó và yêu cầu publisher phát sự kiện. **Không hợp lệ:** “row đã được lưu/commit trong database” hoặc “listener `AFTER_COMMIT` đã chạy”.
+**Valid conclusion from this unit test:** the service constructs an entity with accurate data, asks the repository to save it, and asks the publisher to emit an event. **Invalid:** "the row was saved/committed in the database" or "the `AFTER_COMMIT` listener ran."
 
-`@Transactional` của service **không mở transaction** trong unit test vì service được tạo bằng `new`, không qua Spring proxy. Test dùng Mockito `@Mock`, không dùng Spring Test bean override.
+The service's `@Transactional` **does not open a transaction** in a unit test because the service was instantiated with `new`, not through a Spring proxy. The test uses Mockito `@Mock`, not Spring Test bean overrides.
 
-### 8.1. Test negative path trong unit test
+### 8.1. Testing the Negative Path in Unit Tests
 
 ~~~java
 @Test
@@ -567,11 +567,11 @@ void rejectedCustomerDoesNotRequestPersistence() {
 }
 ~~~
 
-Đoạn này nằm trong `OrderServiceUnitTests`, cần static imports `assertThatThrownBy` và `verifyNoInteractions`. Nó bảo vệ hợp đồng **không yêu cầu lưu/phát** khi khách bị từ chối. Nhưng vẫn chỉ là bằng chứng về method invocations trên mocks.
+This snippet belongs in `OrderServiceUnitTests`, needing static imports `assertThatThrownBy` and `verifyNoInteractions`. It protects the contract **do not request save/publish** when the customer is rejected. Still, it remains evidence only of method invocations on mocks.
 
-## 9. Module test đúng: giữ JPA repository thật, mock API ngoài module
+## 9. Right Module Test: Keep the JPA Repository Real, Mock Cross-Module APIs
 
-Trong `@ApplicationModuleTest`, bootstrap mode mặc định là `STANDALONE`: chỉ nạp module chứa test. Implementation của `CustomerEligibility` ở `customers` có thể không được nạp; dùng `@MockitoBean` để cung cấp public collaborator giả. **Không khai báo `@MockitoBean OrderRepository`**.
+In `@ApplicationModuleTest`, the default bootstrap mode is `STANDALONE`: only the module containing the test is loaded. The `CustomerEligibility` implementation in `customers` may not be loaded; use `@MockitoBean` to supply a fake public collaborator. **Never declare `@MockitoBean OrderRepository`**.
 
 ~~~java
 package com.example.shop.orders;
@@ -598,10 +598,10 @@ class OrderModulePersistenceTests {
 
     @Autowired OrderService service;
 
-    // Bean của Spring Data JPA thật.
+    // Real Spring Data JPA bean.
     @Autowired OrderRepository repository;
 
-    // Chỉ thay public collaborator ngoài module orders.
+    // Replace only the public collaborator outside the orders module.
     @MockitoBean CustomerEligibility customers;
 
     @Test
@@ -619,7 +619,7 @@ class OrderModulePersistenceTests {
 
         verify(customers).canPlaceOrder(customerId);
 
-        // Truy vấn repository thật, không verify save trên mock.
+        // Query the real repository, rather than verifying save on a mock.
         assertThat(repository.findById(orderId))
                 .get()
                 .satisfies(order -> {
@@ -636,7 +636,7 @@ class OrderModulePersistenceTests {
         assertThat(repository.findByClientReference(reference))
                 .isPresent();
 
-        // Publisher thật; sự kiện được quan sát trong module test.
+        // Real publisher; event is observed in the module test.
         assertThat(events.ofType(OrderPlaced.class)
                 .matching(OrderPlaced::orderId, orderId))
                 .singleElement()
@@ -650,35 +650,35 @@ class OrderModulePersistenceTests {
 }
 ~~~
 
-Test sử dụng Spring Test context, `OrderService` thật, Spring Data JPA repository thật và `ApplicationEventPublisher` thật. Nó kiểm chứng **dữ liệu đọc lại** cộng với một `OrderPlaced` có payload đúng, thay vì chỉ kiểm tra lời gọi `save`.
+The test uses a Spring Test context, real `OrderService`, real Spring Data JPA repository, and real `ApplicationEventPublisher`. It verifies **read-back data** plus an `OrderPlaced` with accurate payload instead of merely checking a `save` call.
 
-Điều kiện chạy: module test starter, Spring Data JPA, datasource, transaction manager và schema `shop_orders` phải được cấu hình. Với Spring Framework 6.2+ (ví dụ Spring Boot 3.4+), `@MockitoBean` là annotation tương ứng; Boot cũ có thể cần `@MockBean` theo phiên bản.
+Execution prerequisites: module test starter, Spring Data JPA, datasource, transaction manager, and `shop_orders` schema must be configured. With Spring Framework 6.2+ (such as Spring Boot 3.4+), `@MockitoBean` is the matching annotation; older Boot versions may need `@MockBean` per version.
 
-### 9.1. Tại sao không mock event publisher?
+### 9.1. Why Not Mock the Event Publisher?
 
-Nếu module test muốn kiểm tra event thực, đừng thay `ApplicationEventPublisher` bằng Mockito mock. `PublishedEvents` quan sát việc Spring phát event, còn `verify(mockPublisher).publishEvent(...)` chỉ chứng minh lời gọi Java.
+If a module test wants to verify real events, do not replace `ApplicationEventPublisher` with a Mockito mock. `PublishedEvents` observes Spring's event emission, whereas `verify(mockPublisher).publishEvent(...)` proves only a Java call.
 
-**Nhưng `PublishedEvents` cũng có giới hạn:** nó không tự chứng minh transaction đã commit, listener module ngoài đã chạy, hay Event Publication Registry đã hoàn tất một publication. Bài test producer và listener/registry integration test bảo vệ những tầng khác nhau.
+**Yet `PublishedEvents` also has limits:** it does not by itself prove the transaction committed, that external module listeners ran, or that the Event Publication Registry completed a publication. Producer tests and listener/registry integration tests protect different layers.
 
-## 10. Phân biệt kết quả đọc trong cùng transaction và đọc sau commit
+## 10. Distinguishing Same-Transaction Reads from Post-Commit Reads
 
-JPA có **first-level cache/persistence context**. Nếu một test đang ở cùng transaction và `EntityManager`, `findById(id)` có thể trả entity **đang managed** mà không cần truy vấn database mới. Một assertion như:
+JPA maintains a **first-level cache/persistence context**. If a test stays inside the same transaction and `EntityManager`, `findById(id)` can return a **managed entity** without issuing a fresh database query. An assertion like:
 
 ~~~java
 repository.save(entity);
 assertThat(repository.findById(id)).isPresent();
 ~~~
 
-chưa chắc chứng minh SQL đã flush, càng chưa chắc chứng minh transaction đã commit.
+does not necessarily prove SQL flushed, much less that the transaction committed.
 
-Để tăng sức mạnh bằng chứng, có thể:
+To strengthen evidence, you can:
 
-1. `flush()` những thay đổi để database thực thi SQL/constraints.
-2. `clear()` persistence context trước khi query lại, tránh trả entity từ first-level cache.
-3. Kết thúc transaction thành công rồi đọc từ **transaction khác** nếu muốn chứng minh commit.
-4. Khi cần khẳng định SQL/schema thực, kiểm tra bằng JDBC hoặc database test chuyên biệt, không chỉ dùng object state.
+1. `flush()` changes so the database executes SQL/constraints.
+2. `clear()` the persistence context before re-querying, preventing returns from the first-level cache.
+3. End the transaction successfully and read from **another transaction** when proving commit.
+4. When real SQL/schema guarantees matter, verify via JDBC or dedicated database tests rather than relying solely on object state.
 
-### 10.1. @DataJpaTest: ép flush, clear rồi đọc lại
+### 10.1. @DataJpaTest: Force Flush, Clear, Then Read Back
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -723,49 +723,49 @@ class OrderRepositoryJpaTests {
 }
 ~~~
 
-`flush` buộc Hibernate đồng bộ SQL tới DB trong transaction hiện tại; `clear` buộc JPA tải lại thay vì trả entity managed cũ.
+`flush` forces Hibernate to synchronize SQL to the DB within the active transaction; `clear` forces JPA to reload rather than returning the stale managed entity.
 
-**Quan trọng:** `@DataJpaTest` mặc định transactional và **rollback sau mỗi test**. Test này chứng minh SQL/mapping/read-back **trong transaction**, không chứng minh row còn tồn tại sau khi test kết thúc.
+**Important:** `@DataJpaTest` is transactional by default and **rolls back after each test**. This test proves SQL/mapping/read-back **within the transaction**, not that the row survives after the test ends.
 
-### 10.2. @DataJpaTest không kiểm tra toàn bộ module
+### 10.2. @DataJpaTest Does Not Test the Whole Module
 
-JPA slice test chủ yếu kiểm tra entity, repository, query và persistence configuration. Nó **không thay thế** `@ApplicationModuleTest` cần chạy `OrderService`, transaction business và Spring events. Hai loại test bổ sung cho nhau.
+JPA slice tests focus on entities, repositories, queries, and persistence config. They **do not replace** `@ApplicationModuleTest`, which runs `OrderService`, business transactions, and Spring events. Both layers complement each other.
 
-## 11. save(), saveAndFlush() và commit: bảng sự thật
+## 11. save(), saveAndFlush(), and Commit: Truth Table
 
-| Thao tác | Có thể làm gì? | Không mặc nhiên chứng minh |
+| Operation | What can it do? | What it does NOT automatically prove |
 | --- | --- | --- |
-| `repository.save(entity)` | Đưa entity vào trạng thái được quản lý/thực hiện persist hoặc merge theo Spring Data. | SQL đã gửi, constraint đã kiểm tra, commit. |
-| `repository.saveAndFlush(entity)` | Save rồi yêu cầu flush persistence context. | Transaction đã commit, dữ liệu sẽ sống sau rollback. |
-| `entityManager.flush()` | Đồng bộ pending changes thành SQL trong transaction. | Commit thành công hoặc side effect ngoài DB đã hoàn tất. |
-| `entityManager.clear()` | Loại managed entities khỏi persistence context. | Commit; nó chỉ giúp lần đọc sau không dựa vào cache cấp một. |
-| `TransactionTemplate.execute(...)` trả thành công | Transaction do template quản lý đã kết thúc theo propagation/cấu hình. | Mọi external side effect chắc chắn thành công. |
-| Lời gọi method `@Transactional` qua proxy trả thành công | Với transaction do method mở, commit thường hoàn tất trước khi trả về. | Mọi listener async hoặc broker đã completed. |
-| `verify(mockRepo).save(...)` | Một invocation phù hợp đã xảy ra. | **Bất kỳ** đặc tính JPA/database kể trên. |
+| `repository.save(entity)` | Makes the entity managed/performs persist or merge per Spring Data. | SQL was sent, constraints checked, or committed. |
+| `repository.saveAndFlush(entity)` | Saves then requests flushing the persistence context. | Transaction committed or data survives rollback. |
+| `entityManager.flush()` | Synchronizes pending changes as SQL in the transaction. | Commit succeeded or non-DB side effects completed. |
+| `entityManager.clear()` | Detaches managed entities from the persistence context. | Commit; it only prevents the next read from hitting the first-level cache. |
+| `TransactionTemplate.execute(...)` succeeds | The template-managed transaction finished per propagation/config. | Every external side effect necessarily succeeded. |
+| Calling an `@Transactional` method via proxy succeeds | For a transaction opened by the method, commit normally completes before returning. | Async listeners or brokers completed. |
+| `verify(mockRepo).save(...)` | A matching invocation occurred. | **Any** of the JPA/database properties above. |
 
-### 11.1. Khi nào constraint lỗi xuất hiện?
+### 11.1. When Do Constraint Violations Appear?
 
-Với unique constraint, lỗi có thể xuất hiện **khi flush hoặc commit**, không nhất thiết tại `save`. Bởi vậy đoạn này chưa đủ:
+With unique constraints, errors may surface **at flush or commit**, not necessarily at `save`. Hence this is insufficient:
 
 ~~~java
 repository.save(first);
 repository.save(second);
-// Không có assert hoặc flush: chưa biết constraint được kiểm tra.
+// No assertions or flush: unknown whether the constraint was checked.
 ~~~
 
-Hãy dùng repository thật, schema thật, ép flush khi cần và assert exception hoặc outcome **trong transaction phù hợp**. Tránh lấy `save` không ném lỗi làm bằng chứng DB đã chấp nhận dữ liệu.
+Use a real repository, real schema, force flush when needed, and assert the exception or outcome **in an appropriate transaction**. Never treat a non-throwing `save` as proof the DB accepted the data.
 
-## 12. Unique constraint: mock repository dễ bỏ lọt hồi quy
+## 12. Unique Constraints: Mock Repositories Easily Miss Regressions
 
-Giả sử hợp đồng yêu cầu không có hai order có cùng `clientReference`. Lỗi trong production migration vô tình xóa unique index. Một test Mockito:
+Suppose the contract mandates no two orders share the same `clientReference`. A bug in a production migration accidentally drops the unique index. A Mockito test:
 
 ~~~java
 verify(repository, times(2)).save(any(OrderEntity.class));
 ~~~
 
-không thể phát hiện chuyện đó. Mock **không có index** để thực thi và cũng không phản hồi như database.
+cannot detect that regression. The mock **has no index** to enforce and does not behave like a database.
 
-### 12.1. JPA test phát hiện duplicate khi flush
+### 12.1. JPA Test Catching Duplicates on Flush
 
 ~~~java
 @Test
@@ -785,13 +785,13 @@ void databaseRejectsDuplicateClientReference() {
 }
 ~~~
 
-Đây là method bổ sung trong `OrderRepositoryJpaTests`, cần static import `assertThatThrownBy`. Spring Data thường chuyển exception ràng buộc DB thành `DataIntegrityViolationException`; loại exception cụ thể có thể phụ thuộc JPA provider, dialect và vị trí lỗi (flush/commit). Nếu test chạy với database khác production, hãy hiệu chỉnh assertion theo contract thực và verify schema/migration, thay vì bắt một implementation detail của vendor.
+This is an additional method in `OrderRepositoryJpaTests`, needing static import `assertThatThrownBy`. Spring Data typically translates DB constraint errors into `DataIntegrityViolationException`; the exact exception type can depend on JPA provider, dialect, and failure point (flush/commit). If tests run against a database different from production, calibrate assertions to the real contract and verify schemas/migrations rather than pinning to vendor implementation details.
 
-**Không tiếp tục truy vấn với cùng `EntityManager` sau constraint violation** trong test này; JPA transaction có thể đã bị đánh dấu rollback-only. Để test logic recovery, dùng transaction riêng và boundary rõ ràng.
+**Do not continue querying with the same `EntityManager` after a constraint violation** in this test; the JPA transaction may already be marked rollback-only. To test recovery logic, use a separate transaction and clear boundaries.
 
-### 12.2. Rủi ro của check-then-insert
+### 12.2. Risks of Check-Then-Insert
 
-Một service có thể kiểm tra:
+A service may check:
 
 ~~~java
 if (repository.findByClientReference(reference).isPresent()) {
@@ -800,13 +800,13 @@ if (repository.findByClientReference(reference).isPresent()) {
 repository.save(entity);
 ~~~
 
-Nhưng dưới concurrency, hai transaction đều có thể đọc “chưa tồn tại” trước khi cùng insert. Vì vậy database unique constraint/transaction isolation vẫn quan trọng; mock repository có thể được stub để trả empty cho cả hai và không phát hiện race.
+Yet under concurrency, two transactions can both read "not present" before both insert. Thus database unique constraints and transaction isolation remain essential; a mock repository can be stubbed to return empty to both and completely miss the race.
 
-Nếu cần chính sách trả lỗi nghiệp vụ rõ ràng, đặt chuyển đổi exception ở transaction boundary thích hợp và kiểm tra bằng integration test trên database tương ứng. **Đừng dựa vào mock `findBy...` để chứng minh không trùng dữ liệu trong hệ thống nhiều request đồng thời.**
+If you need explicit business error mapping, translate exceptions at the right transaction boundary and test against a matching database. **Never rely on mocked `findBy...` to prove duplicate prevention under concurrent requests.**
 
-## 13. Rollback: verify(save) vẫn có thể PASS dù row không được commit
+## 13. Rollback: verify(save) Can Still PASS Even When the Row Never Commits
 
-Trong `OrderService.placeAndFail`, thứ tự là:
+In `OrderService.placeAndFail`, the sequence is:
 
 ~~~text
 transaction BEGIN
@@ -816,18 +816,18 @@ transaction BEGIN
 transaction ROLLBACK
 ~~~
 
-Ở unit test:
+In a unit test:
 
 ~~~java
 var service = new OrderService(customers, repository, publisher);
 service.placeAndFail(orderId, customerId, reference, amount);
 ~~~
 
-vì `repository` là mock và không có Spring transaction proxy, `verify(repository).save(...)` vẫn pass, nhưng test **không có khái niệm database rollback**.
+because `repository` is a mock and there is no Spring transaction proxy, `verify(repository).save(...)` still passes, yet the test **has no concept of database rollback**.
 
-### 13.1. Module test kiểm tra rollback của database thật
+### 13.1. Module Test Verifying Real Database Rollback
 
-Thêm method vào `OrderModulePersistenceTests`:
+Add a method to `OrderModulePersistenceTests`:
 
 ~~~java
 @Test
@@ -847,33 +847,33 @@ void failureAfterSaveRollsBackOrder(
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Simulated failure");
 
-    // Lời gọi save đã diễn ra, nhưng transaction rollback.
+    // save was called, yet the transaction rolled back.
     assertThat(repository.existsById(orderId)).isFalse();
     assertThat(repository.findByClientReference(reference))
             .isEmpty();
 
-    // PublishedEvents có thể đã quan sát OrderPlaced,
-    // vì publishEvent được gọi TRƯỚC exception.
-    // Đừng assert events rỗng chỉ vì transaction rollback.
+    // PublishedEvents may still have observed OrderPlaced,
+    // because publishEvent ran BEFORE the exception.
+    // Do not assert events is empty solely due to rollback.
 }
 ~~~
 
-Thêm import `assertThatThrownBy`. Trong test này, tham số `events` không được dùng trực tiếp; có thể bỏ nếu không cần quan sát sự kiện. Đây là phép kiểm tra **rollback thật** khi `OrderService` được Spring quản lý, có transaction manager, repository thật và **không có outer transaction của test**.
+Add import `assertThatThrownBy`. In this test, the `events` parameter is unused directly; you may remove it if not observing events. This checks **real rollback** when `OrderService` is Spring-managed, backed by a transaction manager and real repository, with **no outer test transaction**.
 
-### 13.2. Rollback không xóa sự thật “publisher đã được gọi”
+### 13.2. Rollback Does Not Erase the Fact That "Publisher Was Called"
 
-Một `PublishedEvents` trong module test có thể ghi nhận event phát **trước khi transaction rollback**. Ngược lại, `@TransactionalEventListener(AFTER_COMMIT)` không chạy nếu transaction nguồn rollback. Test cần phân biệt:
+`PublishedEvents` in a module test may record an event published **before transaction rollback**. Conversely, `@TransactionalEventListener(AFTER_COMMIT)` does not execute if the source transaction rolls back. Tests must distinguish:
 
-1. **Publisher invocation:** có gọi `publishEvent` không?
-2. **DB outcome:** commit hay rollback?
-3. **Listener phase:** `AFTER_COMMIT` có thực thi?
-4. **Business side effect:** module nhận có ghi/email/charge không?
+1. **Publisher invocation:** was `publishEvent` called?
+2. **DB outcome:** commit or rollback?
+3. **Listener phase:** did `AFTER_COMMIT` execute?
+4. **Business side effect:** did the receiving module write/email/charge?
 
-Đừng dùng một `verify(save)` hay một `PublishedEvents` assertion để suy ra cả bốn.
+Do not use a single `verify(save)` or `PublishedEvents` assertion to infer all four.
 
-## 14. @Transactional trên test: bẫy “đã lưu” nhưng chưa commit
+## 14. @Transactional on Tests: The "Saved" Yet Uncommitted Trap
 
-Giả sử bạn viết:
+Suppose you write:
 
 ~~~java
 @ApplicationModuleTest
@@ -891,21 +891,21 @@ class TransactionalOrderTests {
 }
 ~~~
 
-Đây là **snippet minh họa** (cần field/fixture đầy đủ), không phải test commit hợp lệ. Spring Test thường mở transaction bao ngoài test và **rollback khi test kết thúc**. `OrderService.place` có thể tham gia cùng transaction; lúc `existsById` chạy, row/managed entity có thể nhìn thấy nhưng **chưa commit**.
+This is an **illustrative snippet** (needing full fields/fixtures), not a valid commit test. Spring Test normally opens a transaction around the test and **rolls back when the test ends**. `OrderService.place` may join that same transaction; when `existsById` runs, the row/managed entity is visible yet **uncommitted**.
 
-### 14.1. Test muốn chứng minh commit cần gì?
+### 14.1. What Does a Test Need to Prove Commit?
 
-- Không để `@Transactional` test bao ngoài vô thức.
-- Gọi public `@Transactional` method qua **Spring-managed proxy**.
-- Để transaction service **hoàn tất trước khi truy vấn xác nhận**.
-- Khi cần tách bạch, đọc từ transaction mới hoặc connection độc lập.
-- Có test đối chứng rollback dùng cùng datasource/schema.
+- Do not blindly wrap the test in an outer `@Transactional`.
+- Call public `@Transactional` methods through the **Spring-managed proxy**.
+- Let the service transaction **complete before running verification queries**.
+- When isolation is needed, read from a new transaction or independent connection.
+- Include a rollback control test using the same datasource/schema.
 
-Trong `OrderModulePersistenceTests` ở mục 9, ta cố ý **không thêm `@Transactional` lên class hoặc method test**. Sau khi `service.place` trả thành công, transaction do service mở thường đã commit; repository query phía sau là một lời gọi mới.
+In `OrderModulePersistenceTests` in Section 9, we deliberately **did not add `@Transactional` to the test class or method**. Once `service.place` returns normally, the transaction opened by the service has usually committed; the repository query afterward executes as a fresh call.
 
-### 14.2. TransactionTemplate giúp kiểm soát ranh giới rõ ràng
+### 14.2. TransactionTemplate Clarifies Boundaries
 
-Một mẫu để kiểm tra persistence độc lập:
+A pattern for verifying persistence independently:
 
 ~~~java
 @Autowired TransactionTemplate tx;
@@ -921,7 +921,7 @@ void committedEntityIsVisibleFromSeparateRead() {
                     id, UUID.randomUUID(), reference,
                     new BigDecimal("10.00"))));
 
-    // Transaction ghi đã kết thúc thành công.
+    // Write transaction finished successfully.
     Boolean present = tx.execute(status ->
             repository.existsById(id));
 
@@ -929,17 +929,17 @@ void committedEntityIsVisibleFromSeparateRead() {
 }
 ~~~
 
-Đây là snippet của một Spring/JPA integration test có `TransactionTemplate` bean, không đặt trong một outer `@Transactional` test. Nếu thực sự có outer transaction, propagation `REQUIRED` mặc định của template sẽ **join** giao tác đó, không tạo một commit riêng. Cấu hình transaction manager/propagation rõ ràng là điều kiện để kết luận đúng.
+This is a snippet from a Spring/JPA integration test with a `TransactionTemplate` bean, not placed inside an outer `@Transactional` test. If an outer transaction actually exists, the template's default `REQUIRED` propagation **joins** that transaction instead of creating a separate commit. Explicit transaction manager/propagation configuration is required to draw valid conclusions.
 
-### 14.3. TestTransaction và @Commit phải dùng có chủ đích
+### 14.3. TestTransaction and @Commit Must Be Used Intentionally
 
-Trong Spring Test, `TestTransaction` cho phép điều khiển kết thúc transaction do test quản lý; `@Commit` hoặc `@Rollback(false)` thay đổi hành vi mặc định. Dùng chúng khi cần kiểm tra mốc commit cụ thể, nhưng phải dọn dữ liệu test và tránh làm các test khác phụ thuộc state còn lại.
+In Spring Test, `TestTransaction` lets you control the end of a test-managed transaction; `@Commit` or `@Rollback(false)` alters default behavior. Use them when checking specific commit boundaries, while cleaning up test data and avoiding cross-test state dependencies.
 
-`@DataJpaTest` thường rollback để cô lập test; điều đó **tốt cho JPA slice**, nhưng không nên nhầm một assertion trong transaction đó với bằng chứng durable commit.
+`@DataJpaTest` normally rolls back to isolate tests; that is **great for JPA slices**, yet never mistake an assertion inside that transaction for proof of a durable commit.
 
-## 15. Nhánh từ chối: không lưu, không phát event
+## 15. Rejection Branch: No Save, No Event
 
-Một bài test âm tính có thể viết hoàn toàn trong module context, chỉ mock public API ngoài module:
+A negative test can live entirely inside the module context, mocking only the cross-module public API:
 
 ~~~java
 @Test
@@ -966,9 +966,9 @@ void rejectedCustomerCreatesNoOrderAndNoEvent(
 }
 ~~~
 
-Đây là method bổ sung vào `OrderModulePersistenceTests`, cần import `assertThatThrownBy`. Với service ví dụ, nhánh từ chối được kiểm tra **trước** `repository.save` và `publisher.publishEvent`, nên cả row và event phải vắng mặt. Điều đó **không** tạo thành quy tắc chung “transaction rollback thì `PublishedEvents` luôn rỗng”: nếu code đã phát event trước lỗi, bộ quan sát vẫn có thể thấy event.
+This method adds to `OrderModulePersistenceTests` and needs `assertThatThrownBy`. In the example service, the rejection check runs **before** `repository.save` and `publisher.publishEvent`, so both the row and event must be absent. That does **not** establish a universal rule that "when a transaction rolls back, `PublishedEvents` is always empty": if code already published before failing, the observer may still see the event.
 
-### 15.1. Dữ liệu invalid không được chạm collaborator
+### 15.1. Invalid Data Must Not Touch Collaborators
 
 ~~~java
 @Test
@@ -988,11 +988,11 @@ void invalidAmountDoesNotUseExternalModuleOrDb(
 }
 ~~~
 
-Thêm `verifyNoInteractions` và `assertThatThrownBy` static imports. Phép kiểm tra interaction bảo vệ không gọi module ngoài khi input sai, trong khi repository thật chứng minh hậu quả persistence tương ứng.
+Add static imports `verifyNoInteractions` and `assertThatThrownBy`. The interaction check prevents calling the external module on invalid input, while the real repository confirms the corresponding persistence result.
 
-## 16. Mapping SQL và migration không được mock xác nhận thay
+## 16. SQL Mappings and Migrations Cannot Be Verified by Mocks
 
-Annotation trên entity:
+Entity annotations:
 
 ~~~java
 @Column(name = "client_reference",
@@ -1000,9 +1000,9 @@ Annotation trên entity:
 private String clientReference;
 ~~~
 
-không tự bảo đảm production schema có đúng column/index/constraint. Nếu dự án quản lý schema bằng Flyway hoặc Liquibase, annotations có thể lệch migration mà test mock vẫn xanh.
+do not guarantee the production schema has matching columns/indexes/constraints. When a project manages schemas with Flyway or Liquibase, annotations can drift from migrations while mocked tests stay green.
 
-Ví dụ DDL PostgreSQL **minh họa** tương ứng với entity:
+**Illustrative** PostgreSQL DDL matching the entity:
 
 ~~~sql
 CREATE TABLE shop_orders (
@@ -1016,11 +1016,11 @@ CREATE TABLE shop_orders (
 );
 ~~~
 
-Đây là đoạn SQL giải thích contract, không phải migration đã được tạo trong workspace. Cần điều chỉnh theo database/tenant/migration thật. `@UniqueConstraint` chỉ ảnh hưởng DDL tự tạo khi schema generation được kích hoạt.
+This SQL explains the contract; it is not a migration created in the workspace. Adjust it for your real database/tenant/migrations. `@UniqueConstraint` affects generated DDL only when schema generation is enabled.
 
-### 16.1. DDL generation có thể che migration lỗi
+### 16.1. DDL Generation Can Hide Broken Migrations
 
-Test chạy với:
+Tests running with:
 
 ~~~yaml
 spring:
@@ -1029,7 +1029,7 @@ spring:
       ddl-auto: create-drop
 ~~~
 
-có thể tạo schema từ entity annotations, nên vẫn pass dù migration production bị thiếu unique index. Với integration stage bảo vệ migrations, nên **chạy migrations thật** và cân nhắc:
+can generate schemas from entity annotations and pass even if a production migration lacks a unique index. For integration stages guarding migrations, **run real migrations** and consider:
 
 ~~~yaml
 spring:
@@ -1040,30 +1040,30 @@ spring:
     enabled: true
 ~~~
 
-Cấu hình chỉ mang tính minh họa, phải phù hợp datasource và migration tool thực tế. `validate` không kiểm tra mọi constraint/index; test unique, nullability, precision và foreign key riêng nếu là yêu cầu quan trọng.
+This config is purely illustrative and must match your real datasource and migration tool. `validate` does not check every constraint/index; test uniqueness, nullability, precision, and foreign keys explicitly when critical.
 
-### 16.2. SQL log không chứng minh commit
+### 16.2. SQL Logs Do Not Prove Commit
 
-Một dòng log `insert into shop_orders...` chứng minh SQL đã được tạo/gửi tại một thời điểm, không chứng minh transaction commit. Nếu Hibernate flush rồi rollback, SQL vẫn có thể xuất hiện. Test cần kiểm tra trạng thái **sau transaction boundary**; bật SQL log chỉ để phân tích khi cần.
+An `insert into shop_orders...` log line proves SQL was generated/sent at some point, not that the transaction committed. If Hibernate flushes and then rolls back, SQL can still appear in logs. Tests must inspect state **past the transaction boundary**; enable SQL logs only as a diagnostic aid.
 
-## 17. Database thử nghiệm nên đại diện được cho production
+## 17. Test Databases Should Be Representative of Production
 
-`@DataJpaTest` với H2 hữu ích và nhanh, nhưng có khác biệt so với PostgreSQL/MySQL/Oracle:
+`@DataJpaTest` with H2 is convenient and fast, yet differs from PostgreSQL/MySQL/Oracle:
 
-| Khác biệt | Rủi ro |
+| Difference | Risk |
 | --- | --- |
-| `UUID`, `JSONB`, native enum, array | Entity/query pass trong H2 nhưng fail trên production DB. |
-| Collation/case sensitivity, unique constraints | Hai chuỗi được coi là trùng/khác khác nhau. |
-| Numeric scale/rounding | Giá trị `BigDecimal` không được lưu như kỳ vọng. |
-| Native SQL và dialect | Query sai cú pháp hoặc functions không tương thích. |
-| Isolation, locks và deadlocks | Race condition chỉ xuất hiện với DB thực. |
-| Triggers, generated columns, migrations | Schema tự tạo không có hành vi production. |
+| `UUID`, `JSONB`, native enums, arrays | Entities/queries pass in H2 yet fail on production DB. |
+| Collation/case sensitivity, unique constraints | Two strings compare as duplicate/distinct differently. |
+| Numeric scale/rounding | `BigDecimal` values are not stored as expected. |
+| Native SQL and dialects | Syntax errors or incompatible functions. |
+| Isolation, locks, and deadlocks | Race conditions appear only against real DBs. |
+| Triggers, generated columns, migrations | Auto-generated schemas lack production behavior. |
 
-H2 có thể đủ cho smoke/JPA mapping cơ bản. Nếu test nhằm bảo vệ schema, native query, unique constraint, locking hoặc transaction semantics, nên có integration test với database gần production.
+H2 can suffice for basic smoke/JPA mappings. When tests protect schemas, native queries, unique constraints, locking, or transaction semantics, include integration tests on a production-representative database.
 
-### 17.1. Ví dụ Testcontainers dành cho module test
+### 17.1. Testcontainers Example for Module Tests
 
-Trong Spring Boot 3.1+ có hỗ trợ `@ServiceConnection`, có thể dùng:
+In Spring Boot 3.1+ with `@ServiceConnection` support, you can use:
 
 ~~~java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -1088,20 +1088,20 @@ class OrderPostgresModuleTests {
 
     @Test
     void persistsUsingRealPostgres() {
-        // Stub public CustomerEligibility; gọi service.place(...).
-        // Đọc lại bằng real repository/JDBC sau transaction commit.
-        // Assert schema và constraint của PostgreSQL thực.
+        // Stub public CustomerEligibility; call service.place(...).
+        // Read back via real repository/JDBC after transaction commit.
+        // Assert real PostgreSQL schema and constraints.
     }
 }
 ~~~
 
-Đây là **test skeleton**, không phải class tự chạy nếu chưa bổ sung imports, fixtures, module Testcontainers, datasource và schema/migrations. Chọn image version phù hợp production. Với Boot cũ không có `@ServiceConnection`, dùng `@DynamicPropertySource` hoặc cấu hình datasource tương thích.
+This is a **test skeleton**, not a runnable class without adding imports, fixtures, Testcontainers modules, datasource, and schema/migrations. Match the image version to production. For older Boot without `@ServiceConnection`, use `@DynamicPropertySource` or compatible datasource configuration.
 
-**Không cần Testcontainers trong mọi unit test.** Domain rules thuần vẫn nên chạy nhanh; chọn database thật khi đặc tính vendor ảnh hưởng hợp đồng.
+**Testcontainers is unnecessary in every unit test.** Pure domain rules should still run fast; pick a real database when vendor behavior affects the contract.
 
-## 18. Read-back bằng JDBC tránh phụ thuộc JPA first-level cache
+## 18. JDBC Read-Back Avoids JPA First-Level Cache Dependency
 
-Nếu một test đọc `repository.findById` trong **cùng persistence context**, JPA có thể trả entity managed, chưa cần query DB. Một phép đối chứng sau khi transaction ghi đã commit là `JdbcTemplate`:
+If a test calls `repository.findById` within the **same persistence context**, JPA can return a managed entity without querying the DB. One cross-check after the write transaction commits is `JdbcTemplate`:
 
 ~~~java
 @Autowired JdbcTemplate jdbc;
@@ -1125,31 +1125,31 @@ void committedOrderIsVisibleInSqlQuery() {
 }
 ~~~
 
-Snippet thuộc module test có datasource và `JdbcTemplate` phù hợp, không đặt trong outer transaction tự rollback. Binding `UUID` có thể cần thích ứng với driver/dialect. Truy vấn JDBC thực hiện SQL, không lấy entity từ JPA first-level cache.
+This snippet belongs to a module test with a datasource and `JdbcTemplate`, outside an auto-rollback outer transaction. `UUID` binding may need driver/dialect adaptation. The JDBC query executes SQL rather than returning an entity from JPA's first-level cache.
 
-**Quan trọng:** Nếu JDBC query ở **cùng transaction chưa commit**, nó vẫn có thể thấy dữ liệu pending. Sức mạnh bằng chứng phụ thuộc **thời điểm đọc và transaction isolation**, không phải chỉ thay `findById` bằng `SELECT`.
+**Important:** if the JDBC query runs inside the **same uncommitted transaction**, it can still see pending data. Evidence strength depends on **read timing and transaction isolation**, not merely swapping `findById` for `SELECT`.
 
-## 19. Query, converter và lazy loading cũng không xuất hiện trong mock
+## 19. Queries, Converters, and Lazy Loading Also Vanish in Mocks
 
-Một repository thật còn có thể gặp:
+A real repository can also hit:
 
-- Derived query `findByClientReference` sai property hoặc mapping.
-- `@OneToMany`/`@ManyToOne` cascade/orphan removal không như mong đợi.
-- `LazyInitializationException` khi truy cập association sau transaction.
-- Projection/DTO không map đúng alias và kiểu dữ liệu.
-- Native query sai dialect hoặc case sensitivity.
-- Performance N+1, lock và isolation issue.
+- Derived query `findByClientReference` using the wrong property or mapping.
+- `@OneToMany`/`@ManyToOne` cascade/orphan removal behaving unexpectedly.
+- `LazyInitializationException` when accessing associations outside transactions.
+- Projections/DTOs failing to map aliases and data types.
+- Native queries using the wrong dialect or case sensitivity.
+- N+1 queries, locks, and isolation issues.
 
-Nếu test chỉ viết:
+If a test merely writes:
 
 ~~~java
 when(repository.findByClientReference(reference))
         .thenReturn(Optional.of(expectedOrder));
 ~~~
 
-thì nó trả object do test cung cấp, không thực thi query derivation/SQL/converter.
+it returns the test-supplied object without executing query derivation, SQL, or converters.
 
-### 19.1. JPA slice kiểm tra query thật
+### 19.1. JPA Slice Verifying Real Queries
 
 ~~~java
 @Test
@@ -1169,11 +1169,11 @@ void queriesPersistedOrderByClientReference() {
 }
 ~~~
 
-Đây là method của `OrderRepositoryJpaTests` mục 10. Repository và EntityManager là real beans; test sẽ chạy query thật, không trả trước giá trị `Optional` được stub.
+This is a method of `OrderRepositoryJpaTests` from Section 10. Repository and `EntityManager` are real beans; the test executes a real query instead of returning a stubbed `Optional`.
 
-## 20. @MockitoSpyBean trên repository cũng chưa phải lựa chọn tốt
+## 20. @MockitoSpyBean on a Repository Is Rarely a Good Choice Either
 
-`@MockitoBean OrderRepository` thay real repository bằng mock, nên không có persistence. Nhưng `@MockitoSpyBean OrderRepository` cũng thường **không cần thiết** khi mục tiêu là persistence.
+`@MockitoBean OrderRepository` replaces the real repository with a mock, eliminating persistence. Yet `@MockitoSpyBean OrderRepository` is also generally **unnecessary** when persistence is the goal.
 
 ~~~java
 @ApplicationModuleTest
@@ -1182,55 +1182,55 @@ class OrdersWithSpyRepository {
 }
 ~~~
 
-Spy wrap một bean thật; method chưa stub thường thực thi real JPA operations. Điều đó có thể gây side effect **ngay ở bước stubbing**:
+A spy wraps a real bean; unstubbed methods usually run real JPA operations. That can cause side effects **during stubbing**:
 
 ~~~java
 when(repository.findByClientReference(reference))
         .thenReturn(Optional.empty());
 ~~~
 
-Trên spy, real query có thể chạy khi biểu thức `when(spy.method())` được đánh giá. `doReturn(...).when(spy).method(...)` tránh gọi real method lúc setup trong trường hợp spy thông thường, nhưng đồng thời **chặn chính truy vấn** mà bạn cần kiểm chứng. Spring Data repository còn được quản lý qua proxies/transaction advice, khiến stubbing spy phức tạp.
+On a spy, a real query can execute when `when(spy.method())` is evaluated. `doReturn(...).when(spy).method(...)` avoids running the real method during setup on a plain spy, yet simultaneously **blocks the very query** you need to verify. Spring Data repositories are also backed by proxies/transaction advice, making spy stubbing complex.
 
-**Khuyến nghị:** Trong persistence test, dùng repository thật **không spy**, query row và constraint trực tiếp. Trong unit orchestration test, dùng `@Mock` theo đúng scope. Đừng chuyển qua spy chỉ để có `verify(repository.save)` cùng với Spring context.
+**Recommendation:** in persistence tests, use the real repository **without spying**, querying rows and constraints directly. In orchestration unit tests, use `@Mock` within proper scope. Do not switch to a spy just to get `verify(repository.save)` inside a Spring context.
 
-## 21. Sự kiện và persistence là hai loại bằng chứng độc lập
+## 21. Events and Persistence Are Two Independent Kinds of Evidence
 
-`OrderService.place` làm hai việc: yêu cầu lưu order và phát `OrderPlaced`. Với unit test, mock repository/publisher chỉ xác nhận **hai lời gọi**. Với module test, cần:
+`OrderService.place` does two things: requests saving an order and publishes `OrderPlaced`. In unit tests, mocking repository/publisher confirms only **two calls**. In module tests, you need:
 
-1. Query repository/JDBC thật để biết dữ liệu đã lưu theo contract.
-2. Dùng `PublishedEvents` để biết sự kiện đã được phát qua Spring infrastructure.
-3. Test transaction commit/rollback riêng nếu sự kiện gắn với transaction nguồn.
-4. Test listener `AFTER_COMMIT` riêng nếu side effect của module nhận là mục tiêu.
+1. Query the real repository/JDBC to know data persisted per contract.
+2. Use `PublishedEvents` to know the event was emitted through Spring infrastructure.
+3. Test transaction commit/rollback separately when events bind to the source transaction.
+4. Test `AFTER_COMMIT` listeners separately when receiving-module side effects are the goal.
 
-**Event được phát trong transaction trước rollback** vẫn có thể được `PublishedEvents` quan sát. Nó không chứng minh row đã commit. Ngược lại, row order commit không chứng minh listener khác đã xử lý hoặc Event Publication Registry đã hoàn tất publication theo target.
+**An event published inside a transaction before rollback** can still be observed by `PublishedEvents`. It does not prove the row committed. Conversely, a committed order row does not prove another listener ran or that the Event Publication Registry completed per-target publications.
 
-### 21.1. Test AFTER_COMMIT cần positive/negative control
+### 21.1. AFTER_COMMIT Tests Need Positive/Negative Controls
 
-Khi hợp đồng yêu cầu “chỉ xử lý order sau commit”, nên có:
+When the contract requires "process orders only after commit," include:
 
-- **Commit case:** gọi Spring-managed service, order có row committed; listener `AFTER_COMMIT` nhận event.
-- **Rollback case:** phát event rồi ném exception; row không commit; listener `AFTER_COMMIT` không nhận.
-- **Positive control:** bảo đảm listener có đăng ký và thực sự chạy ở case commit; nếu chỉ kiểm tra rollback âm tính, test vẫn có thể pass khi listener hoàn toàn vắng mặt.
+- **Commit case:** call the Spring-managed service, order row commits; `AFTER_COMMIT` listener receives the event.
+- **Rollback case:** publish event then throw; row does not commit; `AFTER_COMMIT` listener does not receive it.
+- **Positive control:** prove the listener is registered and genuinely runs in the commit case; testing only negative rollback can pass when the listener is completely absent.
 
-Với `@ApplicationModuleListener` async, dùng `Scenario`/Awaitility và side-effect/registry assertions. `verify(mockRepository).save` không bao phủ bất kỳ một phần nào của listener completion.
+For async `@ApplicationModuleListener`, use `Scenario`/Awaitility and side-effect/registry assertions. `verify(mockRepository).save` covers zero percent of listener completion.
 
-## 22. Mock collaborator ngoài module, không mock repository nội bộ
+## 22. Mock Cross-Module Collaborators, Never Internal Repositories
 
-Trong module test `orders`, dependency công khai:
+In the `orders` module test, the public dependency:
 
 ~~~java
 import com.example.shop.customers.api.CustomerEligibility;
 ~~~
 
-được thay bằng:
+is replaced with:
 
 ~~~java
 @MockitoBean CustomerEligibility customers;
 ~~~
 
-Đây là lựa chọn phù hợp vì `@ApplicationModuleTest(STANDALONE)` không nạp implementation thật ở `customers`. Trong Spring Framework 6.2+, `@MockitoBean` mặc định dùng **REPLACE_OR_CREATE** nên có thể tạo bean mock cho collaborator vắng mặt. Đừng dùng `enforceOverride = true` nếu mục tiêu là tạo mock khi không có bean thật.
+This fits because `@ApplicationModuleTest(STANDALONE)` does not load `customers`'s real implementation. In Spring Framework 6.2+, `@MockitoBean` defaults to **REPLACE_OR_CREATE**, allowing mock bean creation for absent collaborators. Do not use `enforceOverride = true` when the goal is creating a mock without a real bean.
 
-Khi muốn kiểm tra hai module tích hợp thật, chọn:
+When testing real integration between both modules, choose:
 
 ~~~java
 @ApplicationModuleTest(
@@ -1256,13 +1256,13 @@ class OrdersWithRealCustomersTests {
 }
 ~~~
 
-`CustomerFixture` là **test fixture giả định cần triển khai**, không phải API có sẵn của Spring Modulith. Trong integration test này không mock `CustomerEligibility`, vì cần kiểm tra bean thật/wiring/contract giữa hai module. Việc `OrderRepository` vẫn chạy thật tiếp tục bảo vệ persistence.
+`CustomerFixture` is a **hypothetical test fixture you must implement**, not a built-in Spring Modulith API. In this integration test, do not mock `CustomerEligibility`, because you need to verify real beans, wiring, and cross-module contracts. Keeping `OrderRepository` real continues protecting persistence.
 
-### 22.1. Mock repository của module khác không chữa dependency sai
+### 22.1. Mocking Another Module's Repository Does Not Cure Invalid Dependencies
 
-Nếu `orders` inject thẳng `customers.internal.CustomerRepository`, rồi test khai báo `@MockitoBean CustomerRepository` để context khởi động, sự phụ thuộc trái luật vẫn tồn tại. Sửa kiến trúc bằng public/named interface `customers :: api`, sau đó chạy `ApplicationModules.verify()`.
+If `orders` directly injects `customers.internal.CustomerRepository` and a test declares `@MockitoBean CustomerRepository` so the context starts, the illegal dependency still exists. Fix the architecture with the `customers :: api` public/named interface, then run `ApplicationModules.verify()`.
 
-## 23. ApplicationModules.verify() bảo vệ một loại lỗi khác
+## 23. ApplicationModules.verify() Protects a Different Class of Bugs
 
 ~~~java
 package com.example.shop;
@@ -1279,25 +1279,25 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`ApplicationModules.verify()` kiểm tra module dependency graph, API không được công bố, vòng phụ thuộc và `allowedDependencies` theo Spring Modulith. Nó **không thực thi JPA SQL hoặc kiểm tra transaction commit**.
+`ApplicationModules.verify()` inspects the module dependency graph, unexposed APIs, dependency cycles, and `allowedDependencies` per Spring Modulith. It **does not run JPA SQL or verify transaction commits**.
 
-Hai dạng hồi quy cần được kiểm tra độc lập:
+Two regressions must be checked independently:
 
-- **Kiến trúc đúng, persistence sai:** không import trái luật, nhưng migration thiếu unique index.
-- **Persistence đúng, kiến trúc sai:** order lưu được, nhưng `orders` truy cập repository nội bộ của `customers`.
+- **Valid architecture, broken persistence:** no illegal imports, yet a migration lacks a unique index.
+- **Valid persistence, broken architecture:** the order persists, yet `orders` accesses `customers`'s internal repository.
 
-Không thể thay persistence test bằng architecture test, cũng không thể thay architecture test bằng một repository query thành công.
+Neither can persistence tests replace architecture tests, nor can architecture tests replace a real repository query.
 
-## 24. Concurrency và idempotency: mock save không phát hiện race
+## 24. Concurrency and Idempotency: Mock save Misses Races
 
-Giả sử client gửi hai lệnh gần đồng thời:
+Suppose clients send two nearly simultaneous commands:
 
 ~~~text
 Request A: orderId=1, clientReference=R
 Request B: orderId=2, clientReference=R
 ~~~
 
-Nếu `OrderRepository` là mock, hai invocation `save` có thể đều được ghi nhận mà không có database constraint từ chối bản ghi trùng. Ngay cả một implementation có `findByClientReference` rồi `save` vẫn có race:
+If `OrderRepository` is a mock, both `save` invocations can be recorded with no database constraint rejecting duplicates. Even an implementation doing `findByClientReference` then `save` still has a race:
 
 ~~~text
 Transaction A: SELECT R -> absent
@@ -1306,34 +1306,34 @@ Transaction A: INSERT R -> commit
 Transaction B: INSERT R -> unique violation
 ~~~
 
-### 24.1. Nhiều tầng bảo vệ idempotency
+### 24.1. Multiple Layers Protecting Idempotency
 
-Một use case production cần cân nhắc:
+A production use case should consider:
 
-1. Dùng `clientReference` hoặc `idempotencyKey` ổn định theo logical request.
-2. Có unique constraint ở database, không chỉ check-then-insert.
-3. Xác định hành vi khi key đã tồn tại: trả cùng kết quả hay báo duplicate.
-4. Khi exception xuất hiện tại flush/commit, chuyển đổi ở đúng transaction boundary.
-5. Nếu phát event, có event ID/business key ổn định khi replay.
-6. Consumer có idempotency marker riêng cho side effect ngoài module.
+1. Using a stable `clientReference` or `idempotencyKey` per logical request.
+2. Enforcing a unique constraint in the database, not just check-then-insert.
+3. Defining behavior when the key exists: return the same result or report duplicate.
+4. Translating flush/commit exceptions at the right transaction boundary.
+5. Keeping event IDs/business keys stable on replay if events are emitted.
+6. Having consumer-side idempotency markers for cross-module side effects.
 
-**`OrderService` của bài chưa triển khai idempotent retry hoàn chỉnh**; nó chỉ có unique constraint ở persistence để minh họa điểm mấu chốt. Không kết luận “retry an toàn” từ việc một `save` được gọi một lần trong test.
+**This lesson's `OrderService` does not implement full idempotent retries**; it only includes a persistence unique constraint to illustrate the core issue. Never conclude "retries are safe" from `save` being called once in a test.
 
-### 24.2. Kịch bản concurrency test với database thật
+### 24.2. Concurrency Test Scenario with a Real Database
 
-Một integration test có giá trị nên:
+A valuable integration test should:
 
-- Khởi tạo **hai transaction độc lập** và hai request có cùng `clientReference`.
-- Đồng bộ các điểm bắt đầu nhằm tạo race có kiểm soát.
-- Chờ cả hai transaction hoàn tất hoặc rollback.
-- Query database sau đó: chỉ **một** row có `clientReference` ấy.
-- Kiểm tra kết quả bên thua phù hợp contract (exception/response/retry).
+- Start **two independent transactions** and two requests with the same `clientReference`.
+- Synchronize starting points to create a controlled race.
+- Wait for both transactions to finish or roll back.
+- Query the database afterward: only **one** row has that `clientReference`.
+- Verify the losing side's outcome matches the contract (exception/response/retry).
 
-Phải quản lý executor, datasource pool, timeout và cleanup để tránh flaky. Dùng database tương ứng production khi concurrency/isolation là nội dung cần bảo vệ. Mockito `times(2)` chỉ đếm invocation, không có SQL locks hay unique constraint.
+Manage executors, datasource pools, timeouts, and cleanup to avoid flakiness. Use a production-matching database when concurrency/isolation is under protection. Mockito `times(2)` counts invocations; it has no SQL locks or unique constraints.
 
-## 25. Fake in-memory repository không phải kiểm thử JPA
+## 25. In-Memory Fake Repositories Are Not JPA Tests
 
-Một fake đơn giản:
+A simple fake:
 
 ~~~java
 class InMemoryOrderStore {
@@ -1351,85 +1351,85 @@ class InMemoryOrderStore {
 }
 ~~~
 
-là công cụ tốt khi test domain/service nhanh thông qua một abstraction thích hợp. Nhưng fake không có JPA dirty checking, SQL transaction, migration, schema constraint, lock hoặc database dialect.
+is a great tool for fast domain/service testing behind an appropriate abstraction. Yet fakes have no JPA dirty checking, SQL transactions, migrations, schema constraints, locks, or database dialects.
 
-| Dependency | Unit test orchestration | Module persistence test | Integration/contract test |
+| Dependency | Orchestration unit test | Module persistence test | Integration/contract test |
 | --- | --- | --- | --- |
-| `customers.api.CustomerEligibility` | Mock/stub. | `@MockitoBean` khi chỉ test `orders`. | Implementation thật, dữ liệu khách hàng thật. |
-| `orders.internal.OrderRepository` | Có thể `@Mock`/fake theo abstraction. | **Spring Data JPA repository thật.** | Repository thật + database/migrations phù hợp production. |
-| `ApplicationEventPublisher` | Có thể mock để kiểm tra request phát. | **Publisher thật + `PublishedEvents`.** | Listener/registry/transport thật theo phạm vi. |
-| Email/payment HTTP gateway | Mock public I/O port. | Mock/fake I/O khi chưa test adapter. | Fake server/provider sandbox và protocol assertions. |
-| Domain validation/pricing | Ưu tiên real logic. | Real logic. | Real behavior và integration invariants. |
+| `customers.api.CustomerEligibility` | Mock/stub. | `@MockitoBean` when testing `orders` alone. | Real implementation, real customer data. |
+| `orders.internal.OrderRepository` | Can `@Mock`/fake per abstraction. | **Real Spring Data JPA repository.** | Real repository + production-matching database/migrations. |
+| `ApplicationEventPublisher` | Can mock to verify publish requests. | **Real publisher + `PublishedEvents`.** | Real listeners/registry/transport per scope. |
+| Email/payment HTTP gateway | Mock public I/O port. | Mock/fake I/O when not testing adapter. | Fake server/provider sandbox and protocol assertions. |
+| Domain validation/pricing | Prefer real logic. | Real logic. | Real behavior and integration invariants. |
 
-Một fake có state giúp test các quy tắc nghiệp vụ mà không cần DB, nhưng **không đổi tên fake thành “repository integration test”** khi chưa đi qua JPA.
+Stateful fakes help test business rules without a DB, yet **do not rename a fake to "repository integration test"** when JPA was never exercised.
 
-## 26. Ma trận quality gate trong CI
+## 26. CI Quality Gate Matrix
 
-| Gate | Mục tiêu | Phương tiện | Không được suy ra |
+| Gate | Objective | Mechanism | Must NOT be inferred |
 | --- | --- | --- | --- |
-| **Unit orchestration** | Entity được chuẩn bị đúng; `save`/publish được yêu cầu đúng nhánh. | Mockito `@Mock`, captor/`verify`. | DB đã commit. |
-| **JPA slice** | Mapping, query, numeric, constraint. | `@DataJpaTest`, repository thật, flush/clear. | Whole module/event flow đúng. |
-| **Module happy path** | Order lưu và event được phát. | `@ApplicationModuleTest`, JPA thật, `PublishedEvents`. | Listener ngoài module completed. |
-| **Module rejection** | Customer bị từ chối thì không lưu/phát. | Mock public customers API, DB/event assertions. | Provider thật tuân thủ contract. |
-| **Rollback** | Runtime failure làm transaction không commit. | Spring-managed service + database thật. | Event chưa từng được phát. |
-| **AFTER_COMMIT** | Listener chạy sau commit, không chạy sau rollback. | Test phase có positive/negative control. | External side effect exactly-once. |
-| **Migration/schema** | Columns/indexes/constraints theo production. | Flyway/Liquibase thật, validate và integration assertions. | Mọi DB failure mode đã được bao phủ. |
-| **DB dialect/concurrency** | Lock, unique, native query, isolation. | Testcontainers hoặc DB gần production. | Không có bất kỳ race nào ngoài kịch bản test. |
-| **Provider contract** | `customers` trả kết quả đúng dữ liệu. | Module test phía `customers`. | `orders` tự động phối hợp đúng. |
-| **Wiring** | `orders` và `customers` thật làm việc được. | `DIRECT_DEPENDENCIES`/integration test. | Broker/transport đã nhận. |
-| **Architecture** | Không import internal, không cycle, đúng `allowedDependencies`. | `ApplicationModules.verify()`. | SQL/commit đúng. |
-| **Retry/idempotency** | Không duplicate row/effect khi replay. | Unique constraint + concurrency/integration. | Exactly-once toàn hệ thống tuyệt đối. |
+| **Unit orchestration** | Entity prepared properly; `save`/publish requested on right branches. | Mockito `@Mock`, captor/`verify`. | DB committed. |
+| **JPA slice** | Mappings, queries, numeric scale, constraints. | `@DataJpaTest`, real repository, flush/clear. | Entire module/event flow works. |
+| **Module happy path** | Order saved and event published. | `@ApplicationModuleTest`, real JPA, `PublishedEvents`. | Cross-module listeners completed. |
+| **Module rejection** | Rejected customer causes no save/publish. | Mock public customers API, DB/event assertions. | Real provider obeys contract. |
+| **Rollback** | Runtime failure prevents transaction commit. | Spring-managed service + real database. | Event was never published. |
+| **AFTER_COMMIT** | Listener runs after commit, skipped after rollback. | Phased test with positive/negative controls. | External side effects are exactly-once. |
+| **Migration/schema** | Columns/indexes/constraints match production. | Real Flyway/Liquibase, validate, and integration assertions. | All DB failure modes are covered. |
+| **DB dialect/concurrency** | Locks, uniqueness, native queries, isolation. | Testcontainers or production-like DB. | Zero races outside test scenarios. |
+| **Provider contract** | `customers` returns data-accurate decisions. | `customers` module tests. | `orders` automatically integrates cleanly. |
+| **Wiring** | Real `orders` and `customers` work together. | `DIRECT_DEPENDENCIES`/integration tests. | Brokers/transports received events. |
+| **Architecture** | No internal imports, cycles, right `allowedDependencies`. | `ApplicationModules.verify()`. | SQL/commits are right. |
+| **Retry/idempotency** | No duplicate rows/effects on replay. | Unique constraints + concurrency/integration tests. | Absolute system-wide exactly-once. |
 
-CI có thể tách **PR fast gate** (unit, architecture, JPA/module tests nhanh) với **persistence/integration gate** (migrations, Testcontainers, listener, broker, concurrency) để cân bằng thời gian và độ bao phủ. Những gate quan trọng với contract hoặc rủi ro production phải tự động chạy khi thay đổi liên quan, không chỉ dựa vào test mock repository xanh.
+CI can separate a **PR fast gate** (fast unit, architecture, JPA/module tests) from a **persistence/integration gate** (migrations, Testcontainers, listeners, brokers, concurrency) to balance speed and coverage. Gates critical to contracts or production risks must run automatically on relevant changes rather than relying on green mocked-repository tests.
 
-## 27. Anti-pattern: bảng đối chiếu
+## 27. Anti-Patterns: Comparison Table
 
-| Anti-pattern | Vì sao sai? | Thay bằng |
+| Anti-pattern | Why is it wrong? | Replace with |
 | --- | --- | --- |
-| Mock repository rồi đặt test tên `storesOrder`. | Chỉ có invocation. | Unit test đặt tên đúng hoặc module test real repository. |
-| `verify(save(any()))` là assertion duy nhất. | Không bảo vệ fields, SQL và commit. | Captor cho unit; DB read-back cho persistence. |
-| `thenReturn(entity)` rồi assert entity đó. | Test tự chứng minh dữ liệu đã stub. | Real save/flush/read query. |
-| `findById` trong cùng transaction rồi nói đã commit. | First-level cache có thể trả entity chưa commit. | Clear, hoặc đọc sau transaction commit. |
-| Coi `saveAndFlush` là commit. | Flush có thể bị rollback. | Kiểm tra transaction boundary riêng. |
-| `@DataJpaTest` tự rollback nhưng tên test nói `persistsAfterCommit`. | Mục tiêu và setup mâu thuẫn. | Slice test cho mapping, integration test cho commit. |
-| Test H2 pass nên khẳng định PostgreSQL constraint đúng. | DB dialect/schema khác. | Migration + DB production-like. |
-| Check-then-insert không cần unique constraint. | Hai transaction cùng thấy chưa tồn tại. | DB unique key và concurrent test. |
-| Spy repository để xác nhận JPA. | Real query có thể chạy trong stubbing/AOP phức tạp. | Repository thật không spy, assert state. |
-| Mock publisher trong test cần `PublishedEvents`. | Đường Spring event bị thay. | Publisher thật. |
-| Có event thì nói order commit. | Event có thể phát trước rollback. | Assert DB commit và listener phase. |
-| Mock `customers.internal` để context khởi động. | Che dependency sai boundary. | Public API + `ApplicationModules.verify()`. |
-| Gọi `Mockito.reset` để dọn DB. | Reset không xóa row/cache/broker. | Fixture/transaction cleanup thật. |
+| Mocking repository and naming test `storesOrder`. | Only tests invocation. | Honestly named unit test or real-repository module test. |
+| `verify(save(any()))` as the sole assertion. | Fails to protect fields, SQL, and commit. | Captor in unit tests; DB read-back for persistence. |
+| `thenReturn(entity)` then asserting that same entity. | Test proves only its own stubbed data. | Real save/flush/read query. |
+| `findById` in the same transaction and claiming commit. | First-level cache can return uncommitted entities. | Clear, or read after transaction commit. |
+| Treating `saveAndFlush` as commit. | Flushes can still roll back. | Verify across transaction boundaries. |
+| `@DataJpaTest` auto-rolls back yet test says `persistsAfterCommit`. | Goal contradicts setup. | Slice tests for mapping, integration tests for commit. |
+| H2 test passes so claiming PostgreSQL constraints work. | Different DB dialects/schemas. | Migrations + production-like DB. |
+| Check-then-insert without unique constraints. | Two transactions both read absent. | DB unique key and concurrent tests. |
+| Spying repository to confirm JPA. | Real queries can run during complex stubbing/AOP. | Unspied real repository, assert state. |
+| Mocking publisher in tests expecting `PublishedEvents`. | Replaces the Spring event pipeline. | Real publisher. |
+| Event observed so claiming order committed. | Event may emit before rollback. | Assert DB commit and listener phases. |
+| Mocking `customers.internal` so context boots. | Hides cross-boundary dependency. | Public API + `ApplicationModules.verify()`. |
+| Calling `Mockito.reset` to clean the DB. | Reset does not remove rows/caches/brokers. | Real fixture/transaction cleanup. |
 
-## 28. Debug khi test xanh nhưng production không có row
+## 28. Debugging When Tests Pass Yet Production Has No Row
 
-Thay vì thêm `verify`, hãy hỏi theo trình tự:
+Instead of adding more `verify` calls, check in order:
 
-1. Repository có bị thay bằng `@Mock`, `@MockitoBean`, `@MockBean` hoặc test configuration không?
-2. Service có được gọi qua Spring proxy hay bằng `new` khiến `@Transactional` không hoạt động?
-3. Có datasource và transaction manager đúng không? Multi-datasource/tenant schema có làm truy vấn sai DB không?
-4. Có outer test `@Transactional` tự rollback hay `@DataJpaTest` transaction không?
-5. `save` đã flush/commit chưa? Exception có xuất hiện ở commit?
-6. Entity mapping có khớp migration thực không? Enum, converter, UUID, precision, index?
-7. Test có đọc trong cùng persistence context hoặc cùng transaction chưa commit không?
-8. Database production có isolation/locking/collation khác H2 không?
-9. Có unique/foreign-key exception bị service catch hoặc chuyển đổi không?
-10. Listener async hoặc Registry có side effect/transaction riêng khiến trạng thái quan sát khác không?
-11. Có dùng repository nội bộ sai module khiến dữ liệu nằm ở nơi không mong đợi không?
+1. Was the repository replaced by `@Mock`, `@MockitoBean`, `@MockBean`, or test configuration?
+2. Was the service invoked through a Spring proxy or via `new` where `@Transactional` is inactive?
+3. Are the right datasource and transaction manager configured? Could multi-datasource/tenant schemas query the wrong DB?
+4. Is there an auto-rolling-back outer `@Transactional` on the test or `@DataJpaTest` transaction?
+5. Did `save` flush/commit? Did an exception occur at commit time?
+6. Do entity mappings match real migrations (enums, converters, UUIDs, precision, indexes)?
+7. Is the test reading inside the same persistence context or uncommitted transaction?
+8. Does production have different isolation/locking/collation from H2?
+9. Did the service catch or swallow a unique/foreign-key exception?
+10. Do async listeners or the Registry have separate transactions/side effects altering observed state?
+11. Was an internal repository from the wrong module used, writing data somewhere unexpected?
 
-Một bài test tái hiện nhỏ với **repository thật, schema thật, flush/commit rõ và read-back sau commit** thường hữu ích hơn nhiều assertion chỉ đếm lời gọi mock.
+A small reproducer test with **real repository, real schema, explicit flush/commit, and post-commit read-back** usually reveals far more than assertions counting mock calls.
 
-## 29. Bài tập: checkout và payment intent
+## 29. Exercise: Checkout and Payment Intent
 
-Một Spring Modulith app có:
+A Spring Modulith app has:
 
-- Module `checkout` tạo `CheckoutEntity` và phát `CheckoutRequested`.
-- Module `payments` công bố public API `PaymentAuthorization`.
+- `checkout` module creates `CheckoutEntity` and publishes `CheckoutRequested`.
+- `payments` module exposes public API `PaymentAuthorization`.
 - `CheckoutRepository` extends `JpaRepository`.
-- Cột `idempotency_key` phải unique; amount là `NUMERIC(19,2)`.
-- Nếu payment bị từ chối hoặc provider lỗi, checkout không được commit.
-- Sau commit, listener tạo payment intent.
+- Column `idempotency_key` must be unique; amount is `NUMERIC(19,2)`.
+- If payment is declined or the provider fails, checkout must not commit.
+- After commit, a listener creates a payment intent.
 
-Team hiện có:
+The team currently has:
 
 ~~~java
 @ApplicationModuleTest
@@ -1448,77 +1448,76 @@ class CheckoutTests {
 }
 ~~~
 
-Đây là **snippet tình huống**, chưa đầy đủ các lớp/fixtures nên không phải test compile nguyên trạng.
+This is a **scenario snippet**, missing full classes/fixtures and not intended to compile verbatim.
 
-### Câu hỏi
+### Questions
 
-1. Test trên thật sự chứng minh điều gì? Tên `persistenceWorks` sai ở đâu?
-2. Muốn kiểm tra JPA mapping và unique constraint, nên viết test nào?
-3. `@DataJpaTest` + `saveAndFlush` còn thiếu bằng chứng gì?
-4. Muốn chắc chắn row tồn tại sau commit, cần tổ chức transaction như thế nào?
-5. Khi service gọi `save` rồi ném unchecked exception, mock và real DB có thể cho kết quả trái ngược ra sao?
-6. Trong `@ApplicationModuleTest(STANDALONE)`, mock `PaymentAuthorization` hay `CheckoutRepository` khi mục tiêu là DB của checkout?
-7. `PublishedEvents` thấy `CheckoutRequested` trước rollback có chứng minh listener `AFTER_COMMIT` chạy không?
-8. Nếu H2 pass nhưng production PostgreSQL báo duplicate-key violation, nên thêm gì?
-9. `@MockitoSpyBean CheckoutRepository` có tự làm bằng chứng persistence mạnh hơn không?
-10. Nếu `checkout` import `payments.internal.PaymentRepository`, gate nào phát hiện?
-11. Hai request có cùng idempotency key đến đồng thời; vì sao `findBy...` rồi `save` không đủ?
-12. Pipeline CI cần phân biệt những tầng bằng chứng nào?
+1. What does this test actually prove? Where is the name `persistenceWorks` wrong?
+2. To verify JPA mappings and unique constraints, what test should you write?
+3. What evidence is still missing from `@DataJpaTest` + `saveAndFlush`?
+4. To be sure a row exists after commit, how must transactions be structured?
+5. When the service calls `save` and then throws an unchecked exception, how do a mock and a real DB disagree?
+6. In `@ApplicationModuleTest(STANDALONE)`, should you mock `PaymentAuthorization` or `CheckoutRepository` when checkout's DB is the goal?
+7. Does `PublishedEvents` observing `CheckoutRequested` before rollback prove the `AFTER_COMMIT` listener ran?
+8. If H2 passes yet production PostgreSQL raises a duplicate-key violation, what should be added?
+9. Does `@MockitoSpyBean CheckoutRepository` automatically provide stronger persistence evidence?
+10. If `checkout` imports `payments.internal.PaymentRepository`, which gate catches it?
+11. Two requests with the same idempotency key arrive concurrently; why is `findBy...` then `save` not enough?
+12. Which evidence layers must the CI pipeline distinguish?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Chỉ chứng minh service gọi **mock repository.save** với một `CheckoutEntity`. Không có JPA/database commit.
-2. JPA slice hoặc integration test có repository/schema thật, flush/query/constraint assertions; migration test nếu schema production quan trọng.
-3. Flush chưa commit, và `@DataJpaTest` thường rollback cuối test.
-4. Gọi Spring-managed transactional service không nằm trong outer test rollback transaction; chờ commit rồi đọc ở transaction/connection phù hợp.
-5. Mockito vẫn ghi nhận invocation; real database rollback có thể không giữ row.
-6. Mock **public API ngoài module** `PaymentAuthorization`, giữ `CheckoutRepository` thật.
-7. Không. Phải test transaction và listener sau commit với positive control.
-8. Integration test PostgreSQL/Testcontainers chạy migrations thật và kiểm tra unique/transaction behavior.
-9. Không. Spy có thể gây side effect khi stubbing và vẫn không thay state assertions.
-10. `ApplicationModules.of(...).verify()` bảo vệ named interface/`allowedDependencies`.
-11. Cả hai transaction có thể cùng thấy key chưa tồn tại; DB unique constraint và xử lý duplicate/idempotency là bắt buộc theo contract.
-12. Unit, architecture, JPA, module persistence/rollback, production-like DB/migrations, event listener/registry và wire integration.
+1. It proves only that the service called **mock `repository.save`** with a `CheckoutEntity`. No JPA or database commit happened.
+2. A JPA slice or integration test with a real repository/schema and flush/query/constraint assertions; migration tests if production schema matters.
+3. Flush is not commit, and `@DataJpaTest` normally rolls back at the end of the test.
+4. Call the Spring-managed transactional service outside any outer test rollback transaction; wait for commit, then read in a fresh transaction/connection.
+5. Mockito still records the invocation; a real database rollback leaves no row persisted.
+6. Mock the **cross-module public API** `PaymentAuthorization`, keeping `CheckoutRepository` real.
+7. No. Test transactions and post-commit listeners with a positive control.
+8. A PostgreSQL/Testcontainers integration test running real migrations and verifying uniqueness/transaction behavior.
+9. No. Spies can trigger side effects during stubbing and still do not replace state assertions.
+10. `ApplicationModules.of(...).verify()` protects named interfaces/`allowedDependencies`.
+11. Both transactions can simultaneously see the key as absent; a DB unique constraint and duplicate/idempotency handling are required by contract.
+12. Unit, architecture, JPA, module persistence/rollback, production-like DB/migrations, event listener/registry, and wire integration.
 
-## 30. Checklist trước khi mock repository
+## 30. Checklist Before Mocking a Repository
 
-- [ ] Xác định rõ mục tiêu là **method invocation** hay **database state**.
-- [ ] Test mock repository được đặt tên trung thực là unit/orchestration test.
-- [ ] Biết `ArgumentCaptor` chỉ chứng minh entity được truyền vào mock đúng fields.
-- [ ] Không dùng `@MockitoBean` thay repository nếu cần kiểm chứng JPA mapping/commit.
-- [ ] `@ApplicationModuleTest` giữ service, repository, transaction manager và publisher thật khi mục tiêu có database/event.
-- [ ] Mock public API của module ngoài, không mock internal repository của module khác để chữa wiring.
-- [ ] Kiểm tra table/columns, enum, precision, null/unique/foreign-key constraints bằng DB thật.
-- [ ] Phân biệt `save`, `flush`, `clear`, `commit` và `read-back`.
-- [ ] Hiểu `@DataJpaTest` rollback mặc định, không lấy nó làm bằng chứng durable commit.
-- [ ] Hiểu `@Transactional` trên test có thể bao ngoài transaction service.
-- [ ] Khi cần commit, gọi service qua Spring proxy và đọc sau transaction hoàn tất.
-- [ ] Có migration/schema test thật nếu production không sinh DDL từ annotations.
-- [ ] Với native query/locking, test trên DB phù hợp production.
-- [ ] Unique constraint ở DB chặn race, không chỉ kiểm tra tồn tại tại service.
-- [ ] Happy path, rejection và rollback có assertions database riêng.
-- [ ] `PublishedEvents` chỉ chứng minh event được phát, không tự chứng minh commit/listener completion.
-- [ ] AFTER_COMMIT tests có cả commit positive và rollback negative control.
-- [ ] Event Registry và consumer idempotency có integration tests nếu cần reliability.
-- [ ] Không spy repository chỉ để verify lời gọi trong persistence test.
-- [ ] Không dùng Mockito reset như cách dọn DB/cache/broker.
-- [ ] Context/datasource/test fixture không làm test phụ thuộc trạng thái test trước.
-- [ ] `ApplicationModules.verify()` là architecture gate độc lập.
-- [ ] CI kết hợp unit, JPA, module, migration và integration tests theo rủi ro.
+- [ ] Clearly identified whether the goal is **method invocation** or **database state**.
+- [ ] Tests mocking repositories are named honestly as unit/orchestration tests.
+- [ ] Understood `ArgumentCaptor` proves only that an entity with expected fields was passed to the mock.
+- [ ] Never use `@MockitoBean` to replace a repository when JPA mappings/commits need verification.
+- [ ] `@ApplicationModuleTest` keeps services, repositories, transaction manager, and publishers real when databases/events are in scope.
+- [ ] Mock cross-module public APIs; never mock another module's internal repository to patch wiring.
+- [ ] Verify tables/columns, enums, precision, null/unique/foreign-key constraints against a real DB.
+- [ ] Distinguish `save`, `flush`, `clear`, `commit`, and `read-back`.
+- [ ] Understand `@DataJpaTest` rolls back by default and do not treat it as proof of a durable commit.
+- [ ] Understand `@Transactional` on a test can enclose the service transaction.
+- [ ] When commit is required, call the service via a Spring proxy and read after transaction completion.
+- [ ] Have real migration/schema tests if production does not generate DDL from annotations.
+- [ ] For native queries/locking, test on a production-representative DB.
+- [ ] Enforce DB unique constraints to stop races rather than relying solely on service-level existence checks.
+- [ ] Happy paths, rejections, and rollbacks have explicit database assertions.
+- [ ] `PublishedEvents` proves event emission only, not commits or listener completion.
+- [ ] `AFTER_COMMIT` tests include both commit positive controls and rollback negative controls.
+- [ ] Event Registry and consumer idempotency have integration tests when reliability is required.
+- [ ] Do not spy on repositories just to verify calls in persistence tests.
+- [ ] Never use Mockito resets as DB/cache/broker cleanup.
+- [ ] Contexts/datasources/test fixtures never leave tests dependent on prior test state.
+- [ ] `ApplicationModules.verify()` acts as an independent architecture gate.
+- [ ] CI combines unit, JPA, module, migration, and integration tests proportional to risk.
 
-**Kết luận:** `verify(mockRepository).save(entity)` có giá trị khi kiểm tra **một lời gọi của unit**, nhưng không chứng minh JPA đã lưu, SQL hợp lệ, constraint được thực thi, transaction commit hoặc dữ liệu đọc lại được. Trong Spring Modulith, hãy giữ repository của module đang test **chạy thật** trong `@ApplicationModuleTest`; kiểm tra mapping/query/constraint bằng `@DataJpaTest`; chứng minh commit/rollback với transaction rõ và database đại diện production khi cần. Mock đúng API ngoài module, dùng `PublishedEvents` cho việc phát event, và giữ `ApplicationModules.verify()` làm quality gate độc lập. Mỗi bài test nên đưa ra **đúng bằng chứng** mà mục tiêu nghiệp vụ yêu cầu.
+**Conclusion:** `verify(mockRepository).save(entity)` is valuable when checking **a unit's method call**, yet proves neither that JPA persisted, SQL is valid, constraints are enforced, the transaction committed, nor that data can be read back. In Spring Modulith, keep the tested module's repositories **running for real** inside `@ApplicationModuleTest`; verify mappings/queries/constraints with `@DataJpaTest`; and prove commit/rollback with explicit transactions and production-representative databases where needed. Mock only cross-module APIs, use `PublishedEvents` for event publication, and keep `ApplicationModules.verify()` as an independent quality gate. Every test should deliver the **exact evidence** its business objective demands.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, module dependency mocks và `PublishedEvents`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): public module API, named interface và dependency verification.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listener, publication registry và recovery.
-- [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): entity state, `persist`, `merge` và repository save.
-- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): JPA slice tests và Spring Test context.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction proxy, propagation và rollback.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, module dependency mocks, and `PublishedEvents`.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): public module APIs, named interfaces, and dependency verification.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, publication registry, and recovery.
+- [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): entity state, `persist`, `merge`, and repository save.
+- [Spring Boot — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): JPA slice tests and Spring Test contexts.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): transaction proxies, propagation, and rollback.
 - [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): test bean overrides.
-- [Testcontainers — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): real database trong integration tests.
-- [Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `verify`, `ArgumentCaptor`, `times` và mock semantics.
+- [Testcontainers — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): real databases in integration tests.
+- [Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `verify`, `ArgumentCaptor`, `times`, and mock semantics.
 
-> Ghi chú tương thích: Các ví dụ giả định Java 17+, Spring Framework 6.2+, Spring Modulith, Spring Data JPA, JUnit 5 và datasource được cấu hình phù hợp. Điều chỉnh migrations, database drivers, Testcontainers và transaction settings theo phiên bản thực tế. Theo quy trình STEP_4, bài mới được biên soạn, chưa chạy Gradle hoặc vòng Content QA chuyên môn.
-
+> Compatibility note: examples assume Java 17+, Spring Framework 6.2+, Spring Modulith, Spring Data JPA, JUnit 5, and appropriately configured datasources. Adjust migrations, database drivers, Testcontainers, and transaction settings to your actual versions. Per the STEP_4 workflow, this lesson was newly authored and has not yet undergone Gradle execution or specialist Content QA.

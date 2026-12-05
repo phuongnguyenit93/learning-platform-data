@@ -1,62 +1,62 @@
-# Tài nguyên và biểu diễn trong Spring HATEOAS
+# Resources and Representations in Spring HATEOAS
 
-Trong một API REST, tài nguyên là khái niệm nghiệp vụ mà client có thể tham chiếu qua URI; biểu diễn là dữ liệu mô tả trạng thái hiện tại của tài nguyên được gửi qua HTTP. Spring HATEOAS giúp ghép dữ liệu biểu diễn với các liên kết hypermedia, để client có thể khám phá tài nguyên liên quan và những thao tác mà API đang công bố.
+In a REST API, a resource is a domain concept that clients can reference via a URI; a representation is the data describing the current state of that resource sent over HTTP. Spring HATEOAS helps pair representation data with hypermedia links so clients can discover related resources and the operations the API advertises.
 
-Bài học này đặt nền tảng cho việc thiết kế tài nguyên và cấu trúc response bằng Spring HATEOAS. Ví dụ xuyên suốt sử dụng tài nguyên đơn hàng, nhưng cách tổ chức có thể áp dụng cho khách hàng, sản phẩm, hồ sơ hoặc quy trình nghiệp vụ khác.
+This lesson lays the foundation for designing resources and response structures with Spring HATEOAS. The running examples use an order resource, but the same organization applies to customers, products, records, or other business workflows.
 
-## 1. Phân biệt tài nguyên, biểu diễn và mô hình miền
+## 1. Distinguishing resources, representations, and domain models
 
-Ba khái niệm này liên quan chặt chẽ nhưng không đồng nghĩa:
+These three concepts are closely related but not synonymous:
 
-- **Tài nguyên (resource)** là đối tượng hoặc khái niệm có ý nghĩa trong miền nghiệp vụ, được nhận diện qua một URI. Ví dụ: đơn hàng có URI **/orders/ORD-42**.
-- **Biểu diễn (representation)** là cách API truyền trạng thái của tài nguyên tại một thời điểm và theo một định dạng cụ thể. Một đơn hàng có thể được biểu diễn bằng JSON chứa mã đơn, trạng thái và tổng tiền.
-- **Mô hình miền (domain model)** là cấu trúc mà ứng dụng dùng để thực thi quy tắc nghiệp vụ. Nó có thể gồm trạng thái nội bộ, quan hệ ORM, phương thức và dữ liệu mà client không cần biết.
+- **Resource** is an object or concept meaningful in the business domain, identified by a URI. For example: an order has the URI **/orders/ORD-42**.
+- **Representation** is how the API transmits the state of a resource at a point in time and in a specific format. An order may be represented as JSON containing the order code, status, and total amount.
+- **Domain model** is the structure the application uses to enforce business rules. It may include internal state, ORM relationships, methods, and data that the client does not need to know.
 
-Một tài nguyên có thể có nhiều biểu diễn. Chẳng hạn, cùng một đơn hàng có thể được trả về dưới dạng HAL JSON cho ứng dụng web hoặc một định dạng khác cho hệ thống tích hợp. Ngược lại, một biểu diễn cũng có thể tổng hợp thông tin từ nhiều đối tượng miền. Vì vậy, không nên mặc định mỗi entity trong cơ sở dữ liệu tương ứng với đúng một tài nguyên công khai.
+A single resource can have multiple representations. For instance, the same order can be returned as HAL JSON for a web application or another format for an integration system. Conversely, a representation can aggregate information from multiple domain objects. Therefore, do not assume every database entity corresponds to exactly one public resource.
 
-Ví dụ, đơn hàng trong hệ thống có thể chứa thông tin thanh toán, địa chỉ giao hàng, lịch sử thay đổi và các tham chiếu nội bộ. API danh sách đơn hàng có thể chỉ cần trả về mã đơn, trạng thái và tổng tiền. Khi client mở một đơn hàng, API mới cung cấp thêm các liên kết đến khách hàng, chi tiết giao hàng hoặc thao tác hủy nếu thao tác đó còn hợp lệ.
+For example, an order in the system might hold payment details, shipping address, change history, and internal references. An order list API might only need to return the order ID, status, and total. Only when a client opens a specific order does the API provide additional links to the customer, shipping details, or the cancel action if that action is still valid.
 
-URI nhận diện tài nguyên; nội dung response mô tả trạng thái; các liên kết chỉ ra những quan hệ hoặc đường đi tiếp theo mà client có thể khám phá.
+The URI identifies the resource; the response body describes its state; the links point to relationships or next paths that the client can discover.
 
-## 2. Thiết kế ranh giới tài nguyên
+## 2. Designing resource boundaries
 
-Khi thiết kế API, hãy bắt đầu từ các khái niệm và quan hệ nghiệp vụ mà client cần thao tác, sau đó mới quyết định cách ánh xạ chúng thành endpoint.
+When designing an API, start from the business concepts and relationships clients need to work with, and then decide how to map them to endpoints.
 
-Với miền đơn hàng, một thiết kế cơ bản có thể gồm:
+For the order domain, a basic design might include:
 
-| Tài nguyên | URI ví dụ | Ý nghĩa |
+| Resource | Example URI | Meaning |
 |---|---|---|
-| Tập hợp đơn hàng | **/orders** | Tìm và duyệt các đơn hàng |
-| Một đơn hàng | **/orders/ORD-42** | Xem trạng thái của một đơn hàng |
-| Khách hàng | **/customers/CUS-7** | Xem thông tin khách hàng |
-| Các mục hàng của đơn | **/orders/ORD-42/items** | Xem các dòng hàng thuộc đơn hàng |
+| Order collection | **/orders** | Search and browse orders |
+| Single order | **/orders/ORD-42** | View the state of a single order |
+| Customer | **/customers/CUS-7** | View customer information |
+| Order items | **/orders/ORD-42/items** | View line items belonging to the order |
 
-Tên tài nguyên thường là danh từ và phản ánh ngôn ngữ nghiệp vụ. URI nên ổn định trong suốt vòng đời API; client không nên phải suy ra URI tiếp theo bằng cách nối chuỗi từ URI hiện tại.
+Resource names are typically nouns reflecting the business language. URIs should remain stable throughout the API's lifecycle; clients should not have to derive the next URI by concatenating strings onto the current URI.
 
-Một số nguyên tắc thực tế:
+Several practical principles:
 
-1. **Chọn ranh giới theo nghiệp vụ.** Một tài nguyên nên có danh tính và ý nghĩa rõ ràng đối với client. Không đưa mọi bảng dữ liệu nội bộ thành endpoint công khai.
-2. **Phân biệt tài nguyên đơn và tập hợp.** **/orders** đại diện tập hợp; **/orders/ORD-42** đại diện một đơn hàng. Hai response có thể dùng các mô hình Spring HATEOAS khác nhau.
-3. **Biểu diễn quan hệ bằng liên kết.** Một đơn hàng có thể cung cấp liên kết đến khách hàng hoặc các mục hàng thay vì buộc client biết trước cấu trúc URL.
-4. **Giữ dữ liệu công khai có chủ đích.** Chỉ trả về trường cần cho use case. Tránh để cấu trúc entity, tên cột hoặc quan hệ ORM quyết định hợp đồng API.
-5. **Tách thao tác khỏi trạng thái.** Trạng thái của đơn hàng là dữ liệu; khả năng hủy đơn là một hành động có thể thay đổi theo trạng thái và quyền của người gọi.
+1. **Choose boundaries by domain semantics.** A resource should have a clear identity and meaning to the client. Do not expose every internal database table as a public endpoint.
+2. **Distinguish single resources from collections.** **/orders** represents the collection; **/orders/ORD-42** represents one order. The two responses can use different Spring HATEOAS models.
+3. **Express relationships with links.** An order can provide links to its customer or line items instead of forcing the client to know the URL structure in advance.
+4. **Keep exposed data intentional.** Only return fields needed for the use case. Avoid letting entity structure, column names, or ORM relationships dictate the API contract.
+5. **Separate actions from state.** An order's status is data; the ability to cancel an order is an action that can vary depending on state and caller permissions.
 
-Không phải mọi quan hệ đều cần nhúng toàn bộ dữ liệu vào response. Nếu dữ liệu liên quan lớn, thay đổi độc lập hoặc được nhiều tài nguyên dùng chung, một liên kết đến tài nguyên riêng thường giúp response gọn và giảm phụ thuộc giữa các phần của API.
+Not every relationship needs its full data embedded into the response. If related data is large, changes independently, or is shared by multiple resources, a link to a separate resource generally keeps responses concise and reduces coupling between parts of the API.
 
-## 3. Các kiểu mô hình trong Spring HATEOAS
+## 3. Model types in Spring HATEOAS
 
-Spring HATEOAS cung cấp các lớp mô hình để ghép nội dung với liên kết. Chúng là lớp biểu diễn cho API, không phải entity lưu trữ của JPA.
+Spring HATEOAS provides model classes to combine content with links. They form the representation layer for the API, not JPA persistence entities.
 
-| Kiểu | Dùng khi nào | Nội dung chính |
+| Type | When to use | Primary contents |
 |---|---|---|
-| **RepresentationModel<T>** | Cần định nghĩa một kiểu biểu diễn riêng có liên kết | Lớp cơ sở để thêm và quản lý các **Link** |
-| **EntityModel<T>** | Trả về một tài nguyên cùng nội dung DTO | Một đối tượng nội dung được bọc trong mô hình có liên kết |
-| **CollectionModel<T>** | Trả về tập hợp tài nguyên | Nhiều mô hình phần tử, có thể kèm liên kết cho tập hợp |
-| **PagedModel<T>** | Trả về kết quả phân trang | Tập hợp phần tử cùng metadata và liên kết điều hướng trang |
+| **RepresentationModel<T>** | When defining a custom representation type with links | Base class for adding and managing **Link** instances |
+| **EntityModel<T>** | Returning a single resource along with a DTO payload | A single content object wrapped in a model with links |
+| **CollectionModel<T>** | Returning a collection of resources | Multiple element models, optionally accompanied by collection-level links |
+| **PagedModel<T>** | Returning paginated results | Collection of elements along with pagination metadata and navigation links |
 
 ### 3.1. RepresentationModel
 
-Khi cần một kiểu biểu diễn chuyên biệt, có thể kế thừa **RepresentationModel**:
+When you need a dedicated representation type, you can extend **RepresentationModel**:
 
 ~~~java
 public class OrderView extends RepresentationModel<OrderView> {
@@ -65,17 +65,17 @@ public class OrderView extends RepresentationModel<OrderView> {
     private String status;
     private BigDecimal total;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ~~~
 
-Lớp này có thể chứa các trường mà API muốn công bố và nhận thêm liên kết bằng phương thức **add**. Kiểu generic tự tham chiếu giúp các phương thức thao tác liên kết trả về đúng kiểu mô hình.
+This class can hold the fields the API intends to expose and accept additional links via the **add** method. The self-referential generic type ensures link-manipulation methods return the exact model type.
 
-Tuy nhiên, không cần tạo lớp con cho mọi response. Nếu chỉ cần bọc một DTO có sẵn và gắn liên kết, **EntityModel<T>** thường ngắn gọn hơn.
+However, you do not need to create a subclass for every response. If you only need to wrap an existing DTO and attach links, **EntityModel<T>** is usually more concise.
 
 ### 3.2. EntityModel
 
-**EntityModel<T>** biểu diễn một tài nguyên đơn. Ví dụ, nội dung đơn hàng được giữ trong DTO **OrderRepresentation**, còn các liên kết được gắn ở lớp bao:
+**EntityModel<T>** represents a single resource. For example, the order payload is kept in the **OrderRepresentation** DTO, while links are attached on the wrapper:
 
 ~~~java
 OrderRepresentation body =
@@ -84,7 +84,7 @@ OrderRepresentation body =
 EntityModel<OrderRepresentation> model = EntityModel.of(body);
 ~~~
 
-Sau đó có thể thêm liên kết:
+Links can then be added:
 
 ~~~java
 model.add(linkTo(methodOn(OrderController.class)
@@ -92,30 +92,30 @@ model.add(linkTo(methodOn(OrderController.class)
         .withSelfRel());
 ~~~
 
-**self** là quan hệ chuẩn để chỉ liên kết đến chính tài nguyên đang được biểu diễn. Việc đặt liên kết bên cạnh nội dung giúp client nhận biết cả dữ liệu lẫn vị trí của tài nguyên trong API.
+**self** is the standard relation indicating a link to the resource currently being represented. Placing links alongside the payload allows the client to see both the data and the resource's location in the API.
 
-### 3.3. CollectionModel và PagedModel
+### 3.3. CollectionModel and PagedModel
 
-**CollectionModel<T>** phù hợp khi endpoint trả về một tập hợp. Ngoài các phần tử, mô hình tập hợp có thể có liên kết **self**, liên kết đến tài nguyên liên quan hoặc liên kết điều hướng.
+**CollectionModel<T>** fits when an endpoint returns a collection. Beyond the elements, the collection model can carry a **self** link, links to related resources, or navigation links.
 
 ~~~java
 CollectionModel<EntityModel<OrderRepresentation>> result =
     assembler.toCollectionModel(orders);
 ~~~
 
-Với danh sách lớn, phân trang giúp giới hạn lượng dữ liệu mỗi response và cho client biết cách đi đến trang trước, trang tiếp theo hoặc trang đầu/cuối. **PagedModel<T>** bổ sung metadata phân trang cho một tập hợp. Các liên kết điều hướng nên được tạo từ thông tin phân trang thực tế, thay vì yêu cầu client tự tính URL.
+For large lists, pagination limits the payload size per response and tells clients how to navigate to the previous, next, or first/last pages. **PagedModel<T>** adds pagination metadata to a collection. Navigation links should be generated from actual pagination metadata rather than requiring clients to compute URLs themselves.
 
-Hãy chọn kiểu mô hình theo hình dạng response: một tài nguyên, một tập hợp hay một tập hợp có phân trang. Không nên trả về một mảng DTO thuần nếu mục tiêu của endpoint là cung cấp tài nguyên có khả năng điều hướng hypermedia.
+Choose the model type according to the response shape: a single resource, a collection, or a paginated collection. Do not return a plain array of DTOs if the endpoint's goal is to provide hypermedia-navigable resources.
 
-## 4. Tách DTO khỏi entity và tạo mô hình biểu diễn
+## 4. Separating DTOs from entities and building representation models
 
-Một API bền vững thường có ba lớp trách nhiệm:
+A maintainable API typically separates three layers of responsibility:
 
-- **Entity hoặc domain object** giữ trạng thái và quy tắc nghiệp vụ.
-- **DTO/representation** xác định dữ liệu công khai mà client được nhận.
-- **Assembler** chuyển domain object thành representation và gắn các liên kết phù hợp.
+- **Entity or domain object** holds state and business rules.
+- **DTO/representation** defines the public data the client receives.
+- **Assembler** converts domain objects into representations and attaches the appropriate links.
 
-Ví dụ DTO có thể dùng Java record:
+An example DTO can use a Java record:
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -131,9 +131,9 @@ public record OrderRepresentation(
 ) {}
 ~~~
 
-**@Relation** cung cấp tên quan hệ cho phần tử và tập hợp khi Spring HATEOAS tạo biểu diễn HAL. Nhờ đó, tên quan hệ trong **_embedded** có thể được định nghĩa rõ ràng theo ngôn ngữ API.
+**@Relation** supplies relation names for the item and collection when Spring HATEOAS builds HAL representations. This allows relation names inside **_embedded** to be defined explicitly in the API's vocabulary.
 
-Assembler chịu trách nhiệm chuyển đổi và gắn liên kết:
+The assembler is responsible for conversion and attaching links:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -178,11 +178,11 @@ public class OrderModelAssembler
 }
 ~~~
 
-Trong ví dụ, **Order** là mô hình miền; **OrderRepresentation** là hợp đồng dữ liệu công khai; **OrderModelAssembler** là nơi kết hợp nội dung và liên kết. Phương thức **toModel** chỉ trả về liên kết **cancel** khi quy tắc nghiệp vụ cho phép hủy.
+In this example, **Order** is the domain model; **OrderRepresentation** is the public data contract; **OrderModelAssembler** is where content and links are combined. The **toModel** method only includes the **cancel** link when business rules allow cancellation.
 
-**RepresentationModelAssembler<T, D>** chuẩn hóa cách chuyển một đối tượng nguồn thành mô hình biểu diễn. Ngoài **toModel**, assembler còn cung cấp **toCollectionModel** để chuyển một tập hợp đối tượng nguồn thành **CollectionModel<D>**. Cách này tránh lặp logic tạo DTO và liên kết ở nhiều controller.
+**RepresentationModelAssembler<T, D>** standardizes converting a source object into a representation model. Besides **toModel**, the assembler provides **toCollectionModel** to convert a collection of source objects into **CollectionModel<D>**. This avoids duplicating DTO-creation and link-building logic across controllers.
 
-Các import và tên kiểu trong ví dụ giả định ứng dụng đã thêm Spring HATEOAS. Với Spring Boot, có thể dùng dependency do Spring Boot quản lý phiên bản:
+Imports and type names in the example assume the application has added Spring HATEOAS. With Spring Boot, you can use the dependency whose version is managed by Spring Boot:
 
 ~~~xml
 <dependency>
@@ -191,16 +191,16 @@ Các import và tên kiểu trong ví dụ giả định ứng dụng đã thêm
 </dependency>
 ~~~
 
-Không nên trả trực tiếp JPA entity chỉ để tiết kiệm một lớp chuyển đổi. Entity có thể chứa trường nội bộ, quan hệ lazy, vòng tham chiếu hoặc chi tiết persistence không thuộc hợp đồng API. DTO giúp kiểm soát dữ liệu công khai và cho phép thay đổi mô hình lưu trữ mà không bắt client thay đổi theo.
+Do not return JPA entities directly just to save one conversion layer. Entities may contain internal fields, lazy relationships, circular references, or persistence details that do not belong in the API contract. DTOs keep public data controlled and allow changing the storage model without forcing clients to change.
 
-## 5. Xây dựng liên kết bằng ánh xạ controller
+## 5. Building links using controller mappings
 
-Spring HATEOAS tích hợp với Spring MVC qua **WebMvcLinkBuilder**. Hai hàm thường dùng là:
+Spring HATEOAS integrates with Spring MVC via **WebMvcLinkBuilder**. Two commonly used methods are:
 
-- **linkTo(...)** tạo link builder từ thông tin ánh xạ controller hoặc một URI.
-- **methodOn(...)** tạo lời gọi controller giả lập để Spring HATEOAS đọc metadata ánh xạ, từ đó xây dựng URI tương ứng. Lời gọi này không thực thi logic nghiệp vụ của controller.
+- **linkTo(...)** creates a link builder from controller mapping metadata or a URI.
+- **methodOn(...)** creates a simulated controller invocation so Spring HATEOAS can inspect mapping metadata and build the corresponding URI. This call does not execute the controller's business logic.
 
-Controller có thể trả về các mô hình đã được assembler chuẩn bị:
+The controller can return models prepared by the assembler:
 
 ~~~java
 import org.springframework.hateoas.CollectionModel;
@@ -244,15 +244,15 @@ public class OrderController {
 }
 ~~~
 
-Đây là ví dụ cấu trúc; **Order**, **OrderService** và quy tắc xử lý lỗi thuộc phần nghiệp vụ của ứng dụng. Điểm quan trọng là controller trả về kiểu mô hình HATEOAS và assembler tập trung logic tạo biểu diễn.
+This is a structural example; **Order**, **OrderService**, and error-handling rules belong to the application's business layer. The key point is that the controller returns HATEOAS model types while the assembler centralizes representation-building logic.
 
-Việc tạo link dựa trên phương thức controller giúp tránh lặp chuỗi URI trong nhiều nơi. Nếu mapping thay đổi, link được tạo từ metadata mapping sẽ đi theo cấu hình mới. Dù vậy, quan hệ link như **orders** hoặc **cancel** vẫn là một phần hợp đồng công khai; cần đặt tên có ý nghĩa và giữ ổn định để client có thể dựa vào chúng.
+Building links from controller methods avoids repeating URI strings in multiple places. If mappings change, links generated from mapping metadata automatically follow the new configuration. Even so, link relations like **orders** or **cancel** remain part of the public contract; name them meaningfully and keep them stable so clients can rely on them.
 
-## 6. Biểu diễn HAL trong JSON
+## 6. HAL representation in JSON
 
-HAL (Hypertext Application Language) là định dạng hypermedia mà Spring HATEOAS hỗ trợ. Trong HAL JSON, các liên kết được đặt dưới **_links**; các tài nguyên được nhúng nằm dưới **_embedded**.
+HAL (Hypertext Application Language) is a hypermedia format supported by Spring HATEOAS. In HAL JSON, links are placed under **_links**; embedded resources reside under **_embedded**.
 
-Một biểu diễn đơn hàng minh họa có thể như sau:
+An illustrative order representation might look like:
 
 ~~~json
 {
@@ -273,9 +273,9 @@ Một biểu diễn đơn hàng minh họa có thể như sau:
 }
 ~~~
 
-**self** cho biết URI của đơn hàng hiện tại. **orders** dẫn đến tập hợp đơn hàng. **cancel** công bố một đường dẫn hành động đang khả dụng theo trạng thái và chính sách truy cập tại thời điểm response được tạo.
+**self** indicates the URI of the current order. **orders** leads to the order collection. **cancel** advertises an action path currently available given the state and access policy at the time the response was generated.
 
-Response tập hợp có thể chứa các phần tử được nhúng:
+A collection response can contain embedded elements:
 
 ~~~json
 {
@@ -301,46 +301,46 @@ Response tập hợp có thể chứa các phần tử được nhúng:
 }
 ~~~
 
-Tên quan hệ trong **_embedded** phụ thuộc cấu hình relation provider hoặc metadata như **@Relation**. Vì vậy, nếu client cần dựa vào tên quan hệ, hãy công bố tên đó có chủ đích và kiểm thử nó như một phần hợp đồng API.
+Relation names inside **_embedded** depend on relation provider configuration or metadata such as **@Relation**. Therefore, if clients need to rely on those relation names, declare them intentionally and test them as part of the API contract.
 
-Trong ứng dụng Spring Boot có **spring-boot-starter-hateoas**, Spring HATEOAS cung cấp tích hợp chuyển đổi mô hình sang HAL. Client có thể yêu cầu media type **application/hal+json** qua content negotiation. Nếu API cần công bố rõ định dạng, controller có thể khai báo **produces = "application/hal+json"** cho endpoint tương ứng.
+In a Spring Boot application with **spring-boot-starter-hateoas**, Spring HATEOAS provides built-in integration for converting models to HAL. Clients can request the **application/hal+json** media type via content negotiation. If the API needs to declare the format explicitly, the controller can specify **produces = "application/hal+json"** on the corresponding endpoint.
 
-HAL giúp client tìm liên kết theo quan hệ thay vì phải biết cấu trúc URL của mọi endpoint. Tuy nhiên, HAL cơ bản chủ yếu mô tả liên kết và đích của liên kết; một đối tượng link thông thường không tự mô tả đầy đủ HTTP method, schema của request body hay các trường nhập liệu. Nếu client cần khám phá biểu mẫu hoặc chi tiết thao tác, hãy tìm hiểu affordance của Spring HATEOAS và định dạng hỗ trợ affordance như HAL-FORMS.
+HAL helps clients look up links by relation instead of having to know the URL structure of every endpoint. However, basic HAL primarily describes links and link targets; a regular link object does not fully describe the HTTP method, request body schema, or input fields. If clients need to discover forms or operation details, explore Spring HATEOAS affordances and affordance-capable formats such as HAL-FORMS.
 
-## 7. Liên kết phản ánh hành động khả dụng
+## 7. Links reflect available actions
 
-Một đặc điểm quan trọng của hypermedia là tập liên kết có thể thay đổi theo trạng thái tài nguyên và quyền của người gọi.
+An important characteristic of hypermedia is that the set of links can vary depending on resource state and caller permissions.
 
-Ví dụ, một đơn hàng đang xử lý có thể được hủy; đơn hàng đã giao thì không. Assembler nên áp dụng quy tắc nghiệp vụ để quyết định có đưa liên kết **cancel** vào biểu diễn hay không. Client quan sát liên kết để biết API đang công bố hành động đó.
+For example, a processing order can be canceled; a delivered order cannot. The assembler should apply business rules to decide whether to include the **cancel** link in the representation. The client inspects the links to know whether the API is advertising that action.
 
-Cách làm này có một số lợi ích:
+This approach provides several benefits:
 
-- Client không phải tự tái hiện toàn bộ quy tắc chuyển trạng thái của máy chủ.
-- Khi một hành động không khả dụng, API có thể không công bố liên kết tương ứng.
-- Khi quy tắc thay đổi, máy chủ có thể điều chỉnh các liên kết mà không yêu cầu client ghép URL theo cấu trúc endpoint cũ.
+- Clients do not have to replicate all of the server's state transition rules.
+- When an action is unavailable, the API can omit the corresponding link.
+- When rules change, the server can adjust links without requiring clients to construct URLs against old endpoint structures.
 
-Dù vậy, liên kết không thay thế kiểm tra quyền và kiểm tra trạng thái ở phía máy chủ. Client có thể giữ response cũ, tự tạo request hoặc gửi request sau khi trạng thái đã thay đổi. Endpoint thực thi hành động vẫn phải xác thực, phân quyền và kiểm tra điều kiện nghiệp vụ trước khi thay đổi dữ liệu.
+Even so, links do not replace server-side permission and state checks. A client might hold a stale response, craft requests manually, or send a request after the state has already changed. The action-executing endpoint must still authenticate, authorize, and validate business conditions before mutating data.
 
-Cũng cần phân biệt ý nghĩa của relation với HTTP method. Relation **cancel** mô tả quan hệ hoặc khả năng nghiệp vụ được công bố; nó không tự khẳng định request phải dùng **POST**, **PATCH** hay **DELETE**. Với HAL cơ bản, client cần biết semantics của thao tác từ hợp đồng API hoặc tài liệu đi kèm. Muốn mô tả thao tác có cấu trúc hơn, hãy dùng affordance phù hợp thay vì suy luận method từ tên relation.
+It is also important to distinguish relation semantics from HTTP methods. The **cancel** relation describes a published relationship or business capability; it does not by itself declare whether the request must use **POST**, **PATCH**, or **DELETE**. With basic HAL, clients must know the operation's semantics from the API contract or accompanying documentation. To describe operations in a structured manner, use proper affordances rather than inferring HTTP methods from relation names.
 
-## 8. Giữ hợp đồng biểu diễn có khả năng tiến hóa
+## 8. Keeping the representation contract evolvable
 
-HATEOAS hỗ trợ client khám phá API, nhưng không tự động làm cho mọi thay đổi đều tương thích ngược. Cần quản lý cả dữ liệu lẫn relation như hợp đồng công khai.
+HATEOAS helps clients discover an API, but it does not automatically make every change backward-compatible. Both data and relations must be managed as a public contract.
 
-- **Giữ relation ổn định.** Tên **self**, **orders**, **customer** hoặc **cancel** nên phản ánh ý nghĩa nghiệp vụ, không phải tên method Java hay tên route nội bộ.
-- **Không bắt client ghép URI.** Hãy cung cấp link cho quan hệ mà client cần đi tiếp. Client nên theo link từ response thay vì nối **/orders/** với mã đơn.
-- **Thêm thông tin theo hướng tương thích.** Thêm trường hoặc link mới thường dễ tương thích hơn đổi tên hoặc xóa trường/link đang được client sử dụng.
-- **Xử lý link tùy chọn.** Client cần hiểu rằng một link có thể không xuất hiện do trạng thái, quyền truy cập hoặc chính sách tại thời điểm truy vấn.
-- **Không coi link là quyền thực thi.** Máy chủ phải kiểm tra lại mọi điều kiện khi nhận request.
-- **Kiểm soát dữ liệu nhúng.** Chỉ nhúng phần dữ liệu cần thiết; nếu một tài nguyên có vòng đời hoặc quyền truy cập riêng, cân nhắc cung cấp link đến tài nguyên đó.
+- **Keep relations stable.** Names like **self**, **orders**, **customer**, or **cancel** should reflect business meaning rather than Java method names or internal route names.
+- **Do not force clients to construct URIs.** Provide links for the relations clients need to traverse next. Clients should follow links from responses instead of appending an order ID to **/orders/**.
+- **Make additive changes for compatibility.** Adding new fields or links is generally easier to keep compatible than renaming or removing fields/links already used by clients.
+- **Handle optional links.** Clients must understand that a link may be absent due to state, access permissions, or policies at query time.
+- **Do not treat a link as authorization.** The server must re-check every condition upon receiving a request.
+- **Control embedded data.** Only embed what is needed; if a related resource has its own lifecycle or access rules, consider linking to it instead.
 
-Ví dụ, nếu API đổi đường dẫn chi tiết từ **/orders/{id}** sang một cấu trúc khác, client tuân theo relation **self** có thể tiếp tục khám phá URI mới từ response. Client phụ thuộc vào chuỗi URL cũ sẽ phải cập nhật. Đó là giá trị thực tế của việc để server công bố các đường đi qua hypermedia.
+For example, if the API changes the detail path from **/orders/{id}** to another structure, clients following the **self** relation can continue discovering the new URI from responses. Clients relying on hardcoded old URL strings will have to update. That is the practical value of having the server publish paths via hypermedia.
 
-## 9. Kiểm thử nội dung và liên kết
+## 9. Testing content and links
 
-Kiểm thử endpoint HATEOAS nên xác nhận cả dữ liệu lẫn cấu trúc liên kết. Chỉ kiểm tra status HTTP hoặc một vài trường DTO là chưa đủ để bảo vệ hợp đồng hypermedia.
+Testing HATEOAS endpoints should verify both payload data and link structure. Checking only HTTP status codes or a few DTO fields is not enough to protect the hypermedia contract.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -353,7 +353,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ~~~
 
-Với đơn hàng không thể hủy, kiểm tra rằng liên kết **cancel** không được công bố:
+For an order that cannot be canceled, verify that the **cancel** link is not published:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", deliveredOrderId)
@@ -363,32 +363,31 @@ mockMvc.perform(get("/orders/{id}", deliveredOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Với endpoint tập hợp, kiểm tra liên kết **self**, cấu trúc **_embedded** và relation đã chọn cho phần tử. Nếu dùng phân trang, kiểm tra metadata và các liên kết điều hướng trong những trường hợp có trang trước hoặc trang tiếp theo.
+For collection endpoints, verify the **self** link, the **_embedded** structure, and the chosen relation for elements. When pagination is used, verify pagination metadata and navigation links in scenarios with previous or next pages.
 
-Nên ưu tiên kiểm tra sự tồn tại và ý nghĩa của relation thay vì cố định toàn bộ URL tuyệt đối trong mọi test. Host, context path hoặc cấu hình proxy có thể làm thay đổi phần đầu của URL. Khi cần xác minh URI cụ thể, hãy kiểm tra phần đường dẫn theo cấu hình test phù hợp.
+Prefer verifying the presence and meaning of relations rather than pinning full absolute URLs in every test. Host, context path, or proxy settings can alter the URL prefix. When a specific URI must be verified, assert the path portion according to the appropriate test configuration.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả thẳng JPA entity | Lộ dữ liệu nội bộ, dễ gặp vấn đề lazy loading và vòng tham chiếu | Tạo DTO/representation riêng |
-| Tự nối chuỗi URL | Client và server phụ thuộc vào cấu trúc route | Tạo link từ controller mapping hoặc URI builder |
-| Chỉ gắn link cho tài nguyên đơn | Client khó quay lại tập hợp hoặc khám phá quan hệ | Cân nhắc link **self** cho cả tài nguyên và tập hợp, cùng các link liên quan |
-| Công bố mọi hành động ở mọi trạng thái | Client thấy hành động không còn hợp lệ | Chỉ đưa link khi quy tắc nghiệp vụ và quyền cho phép |
-| Dùng tên method làm relation | Hợp đồng API phụ thuộc cách đặt tên mã nguồn | Dùng relation ổn định theo ngôn ngữ nghiệp vụ |
-| Nghĩ link HAL đã mô tả HTTP method và request body | Client có thể gọi thao tác sai cách | Dùng hợp đồng hoặc affordance phù hợp để mô tả thao tác |
+| Returning JPA entities directly | Exposes internal data, prone to lazy-loading issues and circular references | Create dedicated DTOs/representations |
+| Concatenating URL strings manually | Client and server become coupled to route structure | Build links from controller mappings or a URI builder |
+| Only attaching links to single resources | Hard for clients to return to collections or discover relationships | Consider **self** links for both resources and collections, plus related links |
+| Advertising every action in every state | Clients see actions that are no longer valid | Include links only when business rules and permissions allow |
+| Using method names as relations | API contract becomes coupled to source-code naming | Use stable relations based on domain language |
+| Assuming HAL links already describe HTTP methods and request bodies | Clients may invoke operations incorrectly | Use an appropriate contract or affordances to describe operations |
 
-## 11. Quy trình áp dụng
+## 11. Implementation workflow
 
-Khi thêm một tài nguyên mới vào API Spring HATEOAS, có thể đi theo trình tự sau:
+When adding a new resource to a Spring HATEOAS API, you can follow this sequence:
 
-1. Xác định khái niệm nghiệp vụ, danh tính và URI của tài nguyên.
-2. Chọn dữ liệu công khai cần có trong representation; không lấy toàn bộ entity làm response mặc định.
-3. Chọn **EntityModel**, **CollectionModel** hoặc **PagedModel** theo hình dạng response.
-4. Viết assembler để chuyển đổi dữ liệu và tạo các liên kết bằng controller mapping.
-5. Quyết định relation nào luôn có và relation nào phụ thuộc trạng thái hoặc quyền.
-6. Xác định media type mà API công bố, chẳng hạn HAL JSON.
-7. Kiểm thử trường dữ liệu, relation, cấu trúc **_embedded** và trường hợp hành động không khả dụng.
+1. Identify the business concept, identity, and URI of the resource.
+2. Select the public fields needed in the representation; do not expose the entire entity by default.
+3. Choose **EntityModel**, **CollectionModel**, or **PagedModel** based on the response shape.
+4. Write an assembler to transform data and generate links using controller mappings.
+5. Decide which relations are always present and which depend on state or permissions.
+6. Define the media type advertised by the API, such as HAL JSON.
+7. Test data fields, relations, **_embedded** structures, and cases where actions are unavailable.
 
-Khi thực hiện nhất quán, mỗi response trở thành một điểm khám phá của API: client đọc biểu diễn để hiểu trạng thái tài nguyên, theo các liên kết để tìm tài nguyên liên quan và nhận biết những hành động mà máy chủ đang công bố. Đây là nền tảng để các bài tiếp theo đi sâu vào xây dựng link, tích hợp controller, HAL và kiểm thử khả năng tiến hóa của hợp đồng REST.
-
+When applied consistently, each response becomes an entry point for API discovery: clients read the representation to understand resource state, follow links to locate related resources, and recognize the actions currently advertised by the server. This provides the foundation for subsequent lessons that dive deeper into link building, controller integration, HAL, and testing REST contract evolution.

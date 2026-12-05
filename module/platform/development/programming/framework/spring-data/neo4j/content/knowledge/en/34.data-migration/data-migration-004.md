@@ -1,63 +1,63 @@
-# Đổi label, property hoặc relationship type theo giai đoạn
+# Changing Labels, Properties, or Relationship Types in Phases
 
-Đổi tên label, property hoặc relationship type trong Neo4j là thay đổi cấu trúc dữ liệu mà nhiều phiên bản ứng dụng có thể cùng sử dụng. Nếu đổi mapping trong code rồi xóa cấu trúc cũ ngay, phiên bản ứng dụng đang chạy hoặc tác vụ nền chưa được nâng cấp có thể không đọc được graph. Cách an toàn là triển khai migration theo giai đoạn: mở rộng cấu trúc mới, đồng bộ dữ liệu, chuyển ứng dụng sang cấu trúc mới, xác minh rồi mới loại bỏ cấu trúc cũ.
+Renaming a label, property, or relationship type in Neo4j is a data-structure change that multiple application versions may interact with simultaneously. If you update the mapping in code and immediately delete the old structure, running application instances or background jobs that have not yet been upgraded may fail to read the graph. The safe approach is to roll out the migration in phases: expand with the new structure, synchronize data, switch the application to the new structure, verify, and only then remove the old structure.
 
-Trong module `SPRING_DATA_NEO4J`, mapping được khai báo qua `@Node`, `@Property` và `@Relationship`. Những annotation này mô tả cách SDN đọc/ghi graph; chúng không tự đổi dữ liệu đã tồn tại trong database. Vì vậy, migration cần phối hợp Cypher, phiên bản ứng dụng, repository/query và kế hoạch rollback.
+In the `SPRING_DATA_NEO4J` module, mappings are declared via `@Node`, `@Property`, and `@Relationship`. These annotations describe how SDN reads and writes the graph; they do not automatically alter data already stored in the database. Therefore, migrations must coordinate Cypher scripts, application versions, repositories/queries, and a rollback plan.
 
-## 1. Vì sao phải migration theo giai đoạn?
+## 1. Why Must Migrations Run in Phases?
 
-Giả sử hệ thống đang có:
+Suppose the system currently has:
 
-- Label `LegacyPerson`, muốn đổi thành `Person`.
-- Property `name`, muốn đổi thành `fullName`.
-- Relationship type `FRIEND_OF`, muốn đổi thành `KNOWS`.
+- Label `LegacyPerson`, to be renamed to `Person`.
+- Property `name`, to be renamed to `fullName`.
+- Relationship type `FRIEND_OF`, to be renamed to `KNOWS`.
 
-Đây là ba thay đổi khác nhau về mặt graph:
+These are three distinct graph changes:
 
-| Thành phần | Cấu trúc cũ | Cấu trúc mới | Cách chuyển đổi |
+| Element | Old Structure | New Structure | Transformation Approach |
 |---|---|---|---|
-| Label | `:LegacyPerson` | `:Person` | Thêm label mới, sau đó gỡ label cũ |
-| Property | `name` | `fullName` | Sao chép giá trị sang property mới, sau đó xóa property cũ |
-| Relationship type | `:FRIEND_OF` | `:KNOWS` | Tạo relationship mới với cùng endpoints/properties, sau đó xóa relationship cũ |
+| Label | `:LegacyPerson` | `:Person` | Add the new label, then remove the old label |
+| Property | `name` | `fullName` | Copy values to the new property, then remove the old property |
+| Relationship type | `:FRIEND_OF` | `:KNOWS` | Create a new relationship with the same endpoints/properties, then delete the old relationship |
 
-Neo4j không cung cấp một thao tác rename tổng quát cho property hoặc relationship type. Đổi mapping annotation trong Java cũng không tự di chuyển dữ liệu. Cần thực hiện migration trên graph và giữ khả năng tương thích trong thời gian các instance ứng dụng được triển khai dần.
+Neo4j does not provide a single generic rename operation for properties or relationship types. Changing mapping annotations in Java also does not automatically move data. You must run migrations on the graph and maintain compatibility while application instances are rolled out gradually.
 
-Một migration trực tiếp có thể gây lỗi như sau:
+A direct one-shot migration can cause errors such as:
 
-1. Ứng dụng cũ vẫn truy vấn `:LegacyPerson`.
-2. Migration xóa label `LegacyPerson` trước khi mọi instance được nâng cấp.
-3. Request đi vào instance cũ không còn tìm thấy node.
+1. The old application still queries `:LegacyPerson`.
+2. The migration deletes the `LegacyPerson` label before all instances are upgraded.
+3. Requests routed to old instances can no longer find nodes.
 
-Với property và relationship type, hậu quả tương tự: code cũ đọc `name` hoặc `FRIEND_OF`, trong khi migration đã xóa chúng. Hãy dùng chiến lược *expand–migrate–contract* để tránh khoảng thời gian graph và code không tương thích.
+For properties and relationship types, the consequences are similar: old code reads `name` or `FRIEND_OF`, while the migration has already deleted them. Use the *expand–migrate–contract* strategy to avoid an incompatibility window between the graph and the code.
 
-## 2. Chiến lược expand–migrate–contract
+## 2. The Expand–Migrate–Contract Strategy
 
-Một quy trình điển hình gồm sáu giai đoạn:
+A typical workflow consists of six phases:
 
 ```mermaid
 flowchart TD
-    A[0. Khảo sát cấu trúc và consumer] --> B[1. Expand: thêm label/property/relationship mới]
-    B --> C[2. Deploy app tương thích: đọc hai dạng, ghi hai dạng]
-    C --> D[3. Backfill dữ liệu cũ theo batch]
-    D --> E[4. Validate dữ liệu và chuyển read path sang dạng mới]
-    E --> F[5. Ngừng ghi dạng cũ, chờ hết phiên bản cũ]
-    F --> G[6. Contract: xóa label/property/relationship cũ]
+    A[0. Audit structures and consumers] --> B[1. Expand: add new label/property/relationship]
+    B --> C[2. Deploy compatible app: dual-read, dual-write]
+    C --> D[3. Backfill legacy data in batches]
+    D --> E[4. Validate data and switch read path to new form]
+    E --> F[5. Stop writing old form, wait for old versions to drain]
+    F --> G[6. Contract: remove old label/property/relationship]
 ```
 
-| Giai đoạn | Mục tiêu | Điều kiện để đi tiếp |
+| Phase | Goal | Gate to Proceed |
 |---|---|---|
-| Khảo sát | Tìm mọi reader, writer, query, index, constraint và job dùng cấu trúc cũ | Có danh sách consumer và tiêu chí kiểm chứng |
-| Expand | Cho phép graph chứa đồng thời cấu trúc cũ và mới | Code cũ vẫn hoạt động |
-| Compatibility release | Đọc được cả hai dạng và dual-write trong giai đoạn chuyển tiếp | Tất cả writer đang hoạt động đã được nâng cấp |
-| Backfill | Chuyển dữ liệu đã tồn tại | Có thể chạy lại mà không tạo sai lệch hoặc duplicate |
-| Cutover | Đọc và ghi theo cấu trúc mới | Kiểm tra dữ liệu đạt yêu cầu, không còn writer cũ |
-| Contract | Xóa cấu trúc cũ và dọn migration metadata | Có thời gian quan sát/rollback phù hợp và đã xác nhận không còn consumer cũ |
+| Audit | Find every reader, writer, query, index, constraint, and job using the old structure | Have a consumer inventory and verification criteria |
+| Expand | Allow the graph to hold both old and new structures simultaneously | Old code still continues to work |
+| Compatibility release | Read both forms and dual-write during the transition | All active writers have been upgraded |
+| Backfill | Migrate existing data | Re-runnable without creating drift or duplicates |
+| Cutover | Read and write using the new structure | Data validation passes, no old writers remain |
+| Contract | Delete old structures and clean up migration metadata | Appropriate observation/rollback window has passed and zero old consumers remain |
 
-Không nên bắt đầu contract chỉ vì một lần backfill báo thành công. Hãy kiểm tra cả ứng dụng, worker nền, báo cáo, script vận hành, tích hợp ngoài và tác vụ ETL có thể vẫn dùng cấu trúc cũ.
+Do not start the contract phase just because a backfill run reported success. Check applications, background workers, reports, operational scripts, external integrations, and ETL jobs that may still use the old structure.
 
-## 3. Chuẩn bị mapping trong Spring Data Neo4j
+## 3. Preparing Mappings in Spring Data Neo4j
 
-SDN dùng annotation để ánh xạ domain type sang graph. Ví dụ trước migration:
+SDN uses annotations to map domain types to the graph. Example before migration:
 
 ```java
 import java.util.List;
@@ -79,7 +79,7 @@ public class Person {
 }
 ```
 
-Sau khi chuyển sang cấu trúc mới, mapping đích có thể là:
+After moving to the new structure, the target mapping might be:
 
 ```java
 import java.util.List;
@@ -103,13 +103,13 @@ public class Person {
 }
 ```
 
-`@Property("fullName")` ánh xạ field Java `name` vào property graph `fullName`; nó không sao chép `name` cũ sang `fullName`. Tương tự, `@Node("Person")` và `@Relationship(type = "KNOWS")` mô tả mapping mới, không tự thêm label mới hoặc chuyển các relationship cũ.
+`@Property("fullName")` maps the Java field `name` to the graph property `fullName`; it does not copy the old `name` to `fullName`. Likewise, `@Node("Person")` and `@Relationship(type = "KNOWS")` describe the new mapping; they do not automatically add the new label or convert existing relationships.
 
-Trong giai đoạn tương thích, một field mapping đơn lẻ không tự động dual-read/dual-write hai tên property hoặc hai relationship type. Hãy dùng custom Cypher, DTO/read model hoặc lớp chuyển tiếp trong service để hỗ trợ cả hai cấu trúc. Khi migration hoàn tất, chuyển entity mapping sang annotation đích và loại bỏ code tương thích.
+During the compatibility phase, a single field mapping does not automatically dual-read/dual-write two property names or two relationship types. Use custom Cypher, a DTO/read model, or a transition layer in the service to support both structures. Once the migration completes, switch entity mappings to the target annotations and remove the compatibility code.
 
-## 4. Giai đoạn expand cho label
+## 4. The Expand Phase for Labels
 
-Label có thể được thêm vào node mà không cần xóa label cũ. Ví dụ thêm `Person` cho mọi node đang có `LegacyPerson`:
+Labels can be added to nodes without removing old labels. For example, adding `Person` to every node that currently has `LegacyPerson`:
 
 ```cypher
 MATCH (p:LegacyPerson)
@@ -117,7 +117,7 @@ WHERE NOT p:Person
 SET p:Person;
 ```
 
-Đây là thao tác idempotent: chạy lại không thêm một label trùng vì label là tập hợp trên node. Với graph lớn, thực hiện theo batch:
+This operation is idempotent: re-running does not add a duplicate label because labels form a set on a node. For large graphs, execute in batches:
 
 ```cypher
 MATCH (p:LegacyPerson)
@@ -128,26 +128,26 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-`CALL { ... } IN TRANSACTIONS` chia công việc thành các transaction nhỏ để giảm lượng dữ liệu và lock trong mỗi transaction. Query dạng này phải được chạy ngoài một explicit transaction bao quanh; không bọc nó trong một phương thức `@Transactional` đang dùng cùng transaction. Có thể chạy qua một session/command autocommit hoặc chia batch ở tầng ứng dụng.
+`CALL { ... } IN TRANSACTIONS` splits the work into small transactions to reduce data volume and locking in each transaction. This style of query must run outside any enclosing explicit transaction; do not wrap it inside a `@Transactional` method sharing the same transaction. You can execute it via an autocommit session/command or handle batching at the application layer.
 
-Trong thời gian chuyển tiếp, node có cả hai label:
+During the transition, nodes carry both labels:
 
 ```cypher
 (:LegacyPerson:Person {id: 'P-100', name: 'An'})
 ```
 
-Ứng dụng cũ vẫn có thể tìm `LegacyPerson`; ứng dụng mới có thể tìm `Person`. Với instance mới tạo node trong giai đoạn tương thích, cần bảo đảm node cũng có label cũ nếu consumer cũ vẫn cần đọc nó. Có thể dual-write label bằng một lệnh Cypher sau khi tạo node:
+Old application versions can still find `LegacyPerson`; new application versions can find `Person`. When new instances create nodes during the compatibility phase, ensure the nodes also receive the old label if old consumers still need to read them. You can dual-write the label with a Cypher statement after node creation:
 
 ```cypher
 MATCH (p:Person {id: $id})
 SET p:LegacyPerson;
 ```
 
-Chỉ ngừng thêm label cũ sau khi mọi instance và consumer cũ đã được nâng cấp. Trước khi chuyển mapping chính thức sang `@Node("Person")`, hãy xác minh các node hiện có đã mang label mới.
+Stop adding the old label only after all old instances and consumers have been upgraded. Before switching the primary mapping to `@Node("Person")`, verify that existing nodes already carry the new label.
 
-### Đọc tương thích trong giai đoạn chuyển tiếp
+### Compatible Reads During the Transition
 
-Nếu có node mới và node cũ chưa backfill, một query có thể đọc cả hai label:
+If there are both new nodes and unbackfilled old nodes, a query can read both labels:
 
 ```cypher
 MATCH (p)
@@ -155,15 +155,15 @@ WHERE p:LegacyPerson OR p:Person
 RETURN p;
 ```
 
-Khi cả hai label cùng có trên một node, điều kiện `OR` vẫn chỉ trả một row cho node đó trong pattern này. Tuy nhiên, tránh viết hai nhánh `MATCH` rồi `UNION ALL` mà không loại trùng, vì một node mang cả hai label có thể xuất hiện hai lần.
+When both labels exist on the same node, the `OR` predicate still returns only one row for that node in this pattern. However, avoid writing two `MATCH` branches joined by `UNION ALL` without deduplication, because a node carrying both labels would appear twice.
 
-## 5. Giai đoạn expand và backfill cho property
+## 5. The Expand and Backfill Phase for Properties
 
-Đổi property `name` thành `fullName` cần giữ giá trị cũ trong khi ứng dụng mới bắt đầu dùng tên mới.
+Renaming property `name` to `fullName` requires preserving old values while the new application starts using the new name.
 
-### Sao chép dữ liệu cũ
+### Copying Legacy Data
 
-Với graph nhỏ, có thể backfill trực tiếp:
+For small graphs, you can backfill directly:
 
 ```cypher
 MATCH (p:Person)
@@ -172,9 +172,9 @@ WHERE p.name IS NOT NULL
 SET p.fullName = p.name;
 ```
 
-Điều kiện `p.fullName IS NULL` giúp migration có thể chạy lại mà không ghi đè giá trị mới đã được ứng dụng dual-write. Nếu hai property có quy tắc chuẩn hóa khác nhau, hãy chuyển đổi giá trị theo quy tắc domain đã thống nhất thay vì sao chép mù quáng.
+The `p.fullName IS NULL` condition allows the migration to be re-run without overwriting new values already written via application dual-writes. If the two properties follow different normalization rules, transform values according to the agreed domain rules instead of copying blindly.
 
-Với graph lớn, backfill theo batch:
+For large graphs, backfill in batches:
 
 ```cypher
 MATCH (p:Person)
@@ -186,9 +186,9 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-### Dual-write trong application release
+### Dual-Write in the Application Release
 
-Trong compatibility release, mọi writer cần ghi đồng thời cả property cũ và mới. Ví dụ một lệnh Cypher cập nhật hồ sơ:
+In the compatibility release, all writers must simultaneously write both the old and new properties. For example, a Cypher statement updating a profile:
 
 ```cypher
 MATCH (p:Person {id: $id})
@@ -196,47 +196,47 @@ SET p.name = $name,
     p.fullName = $name;
 ```
 
-Reader có thể ưu tiên giá trị mới và fallback về cũ:
+Readers can prefer the new value and fall back to the old one:
 
 ```cypher
 MATCH (p:Person {id: $id})
 RETURN coalesce(p.fullName, p.name) AS displayName;
 ```
 
-`coalesce()` trả về giá trị đầu tiên khác `null`. Đây là cách đọc tương thích trong giai đoạn backfill; sau khi xác minh tất cả node có `fullName`, chuyển read path sang property mới.
+`coalesce()` returns the first non-`null` value. This is a compatible read pattern during the backfill phase; after verifying that all nodes have `fullName`, switch the read path to the new property.
 
-### Mapping cuối cùng trong entity
+### Final Mapping in the Entity
 
-Khi tất cả writer đã ghi property mới và dữ liệu cũ đã được chuyển, entity có thể dùng:
+Once all writers write the new property and legacy data has been migrated, the entity can use:
 
 ```java
 @Property("fullName")
 private String name;
 ```
 
-Field Java vẫn là `name`, nhưng SDN đọc/ghi property `fullName`. Nếu API Java cũng cần đổi tên thành `fullName`, có thể đổi tên field và accessor riêng trong cùng release; migration graph vẫn là một việc độc lập.
+The Java field remains `name`, while SDN reads/writes the `fullName` property. If the Java API also needs to rename the field to `fullName`, you can rename the field and accessors separately within the same release; the graph migration remains an independent concern.
 
-## 6. Giai đoạn expand và backfill cho relationship type
+## 6. The Expand and Backfill Phase for Relationship Types
 
-Khác với label và property, relationship type không thể đổi trực tiếp trên một relationship hiện hữu. Cần tạo relationship mới cùng chiều, cùng endpoints và sao chép các property cần giữ.
+Unlike labels and properties, a relationship type cannot be changed directly on an existing relationship. You need to create a new relationship with the same direction and endpoints and copy the properties to preserve.
 
-Giả sử graph có:
+Suppose the graph has:
 
 ```cypher
 (a:Person)-[r:FRIEND_OF {since: date('2020-01-01')}]->(b:Person)
 ```
 
-và muốn chuyển thành:
+and you want to migrate it to:
 
 ```cypher
 (a:Person)-[r:KNOWS {since: date('2020-01-01')}]->(b:Person)
 ```
 
-### Bảo toàn các relationship song song
+### Preserving Parallel Relationships
 
-Nếu giữa hai node có thể tồn tại nhiều relationship cùng type, không dùng `MERGE (a)-[:KNOWS]->(b)` đơn thuần để nhận diện relationship cũ. Cách đó có thể gộp các cạnh vốn là các sự kiện riêng biệt. Mỗi relationship cần một khóa ổn định để migration nhận diện đúng cạnh tương ứng.
+If multiple relationships of the same type can exist between two nodes, do not rely on a plain `MERGE (a)-[:KNOWS]->(b)` to identify the old relationship. Doing so would collapse edges that represent distinct events. Every relationship needs a stable key so the migration can identify the corresponding edge accurately.
 
-Ưu tiên dùng business key đã có trên relationship. Nếu chưa có, trong lúc relationship cũ còn tồn tại có thể gán một khóa migration tạm từ `elementId(r)`:
+Prefer using an existing business key on the relationship. If none exists, while the old relationships are still present you can assign a temporary migration key derived from `elementId(r)`:
 
 ```cypher
 MATCH ()-[r:FRIEND_OF]->()
@@ -244,9 +244,9 @@ WHERE r._migrationKey IS NULL
 SET r._migrationKey = elementId(r);
 ```
 
-Khóa này chỉ dùng để nối cặp relationship trong quá trình migration, không phải business ID hoặc định danh lâu dài. Giữ relationship cũ cho đến khi bản sao mới đã được xác minh.
+This key is used solely to pair relationships during the migration, not as a business ID or permanent identifier. Keep the old relationships until the new copies have been verified.
 
-### Tạo relationship mới theo batch
+### Creating New Relationships in Batches
 
 ```cypher
 MATCH (a:Person)-[old:FRIEND_OF]->(b:Person)
@@ -257,13 +257,13 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-`MERGE` sử dụng endpoints, type mới và `_migrationKey` để tìm hoặc tạo đúng bản sao. `SET new = properties(old)` sao chép property từ relationship cũ sang relationship mới. Vì relationship cũ vẫn còn, migration có thể chạy lại; cùng một migration key sẽ tìm lại bản sao đã tạo thay vì tạo thêm một cạnh.
+`MERGE` uses the endpoints, new type, and `_migrationKey` to locate or create the exact copy. `SET new = properties(old)` copies properties from the old relationship to the new one. Because the old relationship still exists, the migration can be re-run; the same migration key matches the already-created copy instead of creating an extra edge.
 
-Nếu relationship có business key riêng, dùng key đó thay cho `_migrationKey`. Nếu nghiệp vụ cho phép nhiều relationship giống hệt nhau giữa cùng endpoints và không có key, hãy bổ sung định danh migration trước khi copy; chỉ so sánh cặp endpoints là không đủ để bảo toàn số lượng cạnh.
+If the relationship has its own business key, use that key instead of `_migrationKey`. If the domain allows multiple identical relationships between the same endpoints without a key, add a migration identifier before copying; comparing only endpoint pairs is not enough to preserve edge multiplicity.
 
-### Dual-write và dual-read relationship
+### Dual-Write and Dual-Read for Relationships
 
-Trong thời gian compatibility release, writer cần tạo cả `FRIEND_OF` và `KNOWS`, với cùng endpoints, key và property nghiệp vụ. Reader có thể chấp nhận cả hai type:
+During the compatibility release, writers must create both `FRIEND_OF` and `KNOWS` with the same endpoints, keys, and business properties. Readers can accept both types:
 
 ```cypher
 MATCH (a:Person)-[r:FRIEND_OF|KNOWS]->(b:Person)
@@ -271,23 +271,23 @@ WHERE a.id = $personId
 RETURN a, r, b;
 ```
 
-Không dùng `UNION ALL` giữa hai truy vấn nếu chưa loại trùng; cùng một quan hệ logic có thể xuất hiện ở cả hai type trong giai đoạn dual-write. Nếu dùng SDN entity mapping với `@Relationship(type = "KNOWS")`, mapping đó chỉ mô tả type mới. Để đọc cả hai type trong thời gian chuyển tiếp, dùng custom Cypher/read model hoặc một mapping tương thích được thiết kế rõ ràng.
+Do not use `UNION ALL` between two queries without deduplication; the same logical relationship may exist under both types during the dual-write phase. If using SDN entity mapping with `@Relationship(type = "KNOWS")`, that mapping describes only the new type. To read both types during the transition, use custom Cypher/read models or a deliberately designed compatibility mapping.
 
-## 7. Chuyển ứng dụng sang cấu trúc mới
+## 7. Switching the Application to the New Structure
 
-Khi backfill đã hoàn tất và mọi writer đã được nâng cấp, chuyển read path sang cấu trúc mới. Với ví dụ hiện tại:
+Once backfilling is complete and all writers have been upgraded, switch the read path to the new structure. In the current example:
 
-- Label: query và mapping mới dùng `Person`.
-- Property: đọc `fullName`, ghi `fullName`.
-- Relationship: đọc và ghi `KNOWS`.
+- Label: new queries and mappings use `Person`.
+- Property: read `fullName`, write `fullName`.
+- Relationship: read and write `KNOWS`.
 
-Trước khi contract, triển khai một release ngừng ghi label/property/relationship cũ nhưng chưa xóa dữ liệu cũ. Giữ khoảng quan sát để phát hiện query hoặc consumer nào vẫn đọc cấu trúc cũ.
+Before contracting, deploy a release that stops writing the old label/property/relationship without deleting the old data yet. Maintain an observation period to detect any queries or consumers still reading the old structure.
 
-Không nên đồng thời đổi tất cả mapping và xóa dữ liệu cũ trong cùng một release lớn nếu hệ thống có nhiều instance hoặc nhiều consumer. Tách cutover khỏi contract giúp có thời gian rollback ứng dụng trong khi dữ liệu cũ vẫn còn.
+Do not simultaneously change all mappings and delete old data in a single big-bang release if the system has multiple instances or multiple consumers. Separating cutover from contract gives you a window to roll back the application while the old data still exists.
 
-### Index và constraint cho cấu trúc mới
+### Indexes and Constraints for the New Structure
 
-Nếu query mới lọc theo label/property mới, tạo index hoặc constraint cần thiết trước khi chuyển traffic:
+If new queries filter on the new label/property, create the necessary indexes or constraints before shifting traffic:
 
 ```cypher
 CREATE RANGE INDEX person_full_name_idx IF NOT EXISTS
@@ -295,7 +295,7 @@ FOR (p:Person)
 ON (p.fullName);
 ```
 
-Nếu `id` là business key, tạo uniqueness constraint trên label mới sau khi đã kiểm tra dữ liệu không có duplicate:
+If `id` is the business key, create a uniqueness constraint on the new label after verifying the data contains no duplicates:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -303,13 +303,13 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ```
 
-Index/constraint mới cần ở trạng thái sẵn sàng trước cutover. Kiểm tra bằng `SHOW INDEXES` và `SHOW CONSTRAINTS`; dùng `PROFILE` với query đại diện để xác nhận query planner sử dụng index phù hợp.
+New indexes/constraints must be ready before cutover. Inspect them with `SHOW INDEXES` and `SHOW CONSTRAINTS`; use `PROFILE` with representative queries to confirm the query planner uses the appropriate index.
 
-## 8. Kiểm tra dữ liệu trước khi contract
+## 8. Validating Data Before Contracting
 
-Không chỉ kiểm tra rằng câu migration chạy không lỗi. Hãy xác minh dữ liệu theo từng loại thay đổi.
+Do not just verify that the migration statement ran without errors. Verify the data for each type of change.
 
-### Kiểm tra label mới đã phủ hết node cũ
+### Verify the New Label Covers All Old Nodes
 
 ```cypher
 MATCH (p:LegacyPerson)
@@ -317,9 +317,9 @@ WHERE NOT p:Person
 RETURN count(p) AS missingNewLabel;
 ```
 
-Kết quả cần là `0` trước khi gỡ label cũ. Nếu có node mới chỉ mang `Person`, điều đó không ảnh hưởng truy vấn này vì nó chỉ kiểm tra các node còn label cũ.
+The result must be `0` before removing the old label. If there are new nodes carrying only `Person`, they do not affect this query because it only checks nodes still carrying the old label.
 
-### Kiểm tra property đã được backfill và đồng nhất
+### Verify Properties Are Backfilled and Consistent
 
 ```cypher
 MATCH (p:Person)
@@ -328,7 +328,7 @@ WHERE p.name IS NOT NULL
 RETURN count(p) AS missingFullName;
 ```
 
-Kiểm tra giá trị khác nhau:
+Check for differing values:
 
 ```cypher
 MATCH (p:Person)
@@ -338,9 +338,9 @@ WHERE p.name IS NOT NULL
 RETURN count(p) AS mismatchedNames;
 ```
 
-Nếu migration có chuẩn hóa dữ liệu, hãy so sánh theo cùng quy tắc chuẩn hóa thay vì đòi hỏi hai chuỗi thô giống nhau.
+If the migration normalized data, compare using the same normalization rule rather than requiring the raw strings to be identical.
 
-### Kiểm tra relationship đã được copy
+### Verify Relationships Were Copied
 
 ```cypher
 MATCH ()-[old:FRIEND_OF]->()
@@ -350,7 +350,7 @@ WHERE NOT EXISTS {
 RETURN count(old) AS missingNewRelationships;
 ```
 
-Kết quả cần là `0`. Có thể đối chiếu thêm tổng số relationship theo type:
+The result must be `0`. You can also cross-check total counts by type:
 
 ```cypher
 MATCH ()-[r:FRIEND_OF]->()
@@ -360,19 +360,19 @@ MATCH ()-[r:KNOWS]->()
 RETURN count(r) AS newCount;
 ```
 
-Hai tổng số bằng nhau là tín hiệu hữu ích nhưng không đủ để chứng minh các cạnh tương ứng đúng endpoints và property. Kiểm tra bằng migration key, direction, source/target và các property nghiệp vụ quan trọng.
+Equal totals are a useful signal, though insufficient on their own to prove corresponding edges match in endpoints and properties. Verify by migration key, direction, source/target, and critical business properties.
 
-## 9. Giai đoạn contract: loại bỏ cấu trúc cũ
+## 9. The Contract Phase: Removing Old Structures
 
-Chỉ contract sau khi:
+Contract only after:
 
-- Tất cả application instance và background worker đã dùng cấu trúc mới.
-- Không còn reader/writer hoặc integration phụ thuộc cấu trúc cũ.
-- Backfill và validation đều đạt tiêu chí.
-- Index/constraint mới đã sẵn sàng.
-- Hết thời gian quan sát và rollback theo kế hoạch vận hành.
+- All application instances and background workers use the new structure.
+- No readers/writers or integrations remain dependent on the old structure.
+- Backfill and validation pass all criteria.
+- New indexes/constraints are ready.
+- The observation and rollback window defined by the operations plan has elapsed.
 
-### Xóa property cũ
+### Removing Old Properties
 
 ```cypher
 MATCH (p:Person)
@@ -380,23 +380,23 @@ WHERE p.name IS NOT NULL
 REMOVE p.name;
 ```
 
-### Gỡ label cũ
+### Removing Old Labels
 
 ```cypher
 MATCH (p:LegacyPerson)
 REMOVE p:LegacyPerson;
 ```
 
-### Xóa relationship type cũ
+### Deleting Old Relationship Types
 
 ```cypher
 MATCH ()-[r:FRIEND_OF]->()
 DELETE r;
 ```
 
-Với graph lớn, chạy các thao tác contract theo batch bằng `CALL { ... } IN TRANSACTIONS OF 1000 ROWS`, giống giai đoạn backfill. Không xóa relationship cũ trước khi đã xác nhận relationship mới có đủ endpoints và property.
+For large graphs, run contract operations in batches using `CALL { ... } IN TRANSACTIONS OF 1000 ROWS`, just like the backfill phase. Do not delete old relationships before confirming the new relationships have complete endpoints and properties.
 
-Sau khi xóa các cấu trúc cũ, có thể xóa `_migrationKey` tạm trên relationship mới nếu ứng dụng không cần nó:
+After removing the old structures, you can remove the temporary `_migrationKey` on the new relationships if the application does not need it:
 
 ```cypher
 MATCH ()-[r:KNOWS]->()
@@ -404,67 +404,67 @@ WHERE r._migrationKey IS NOT NULL
 REMOVE r._migrationKey;
 ```
 
-Giữ lại migration metadata nếu nó phục vụ audit hoặc đối chiếu; nếu xóa, hãy ghi lại kết quả kiểm chứng trước khi dọn.
+Keep migration metadata if it serves auditing or reconciliation; if deleting it, record verification results before cleaning up.
 
-## 10. Batch migration, checkpoint và khả năng chạy lại
+## 10. Batch Migrations, Checkpoints, and Re-Runnability
 
-Migration trên graph lớn cần có khả năng tiếp tục sau timeout hoặc lỗi giữa chừng. Một batch nên có các đặc điểm:
+Migrations on large graphs must be able to resume after a timeout or mid-run failure. A batch should have these characteristics:
 
-1. Xử lý số node/relationship giới hạn.
-2. Chỉ chọn dữ liệu chưa chuyển đổi.
-3. Ghi nhận số phần tử đã xử lý và số lỗi.
-4. Có thể chạy lại mà không tạo duplicate hoặc ghi đè dữ liệu mới.
-5. Có truy vấn kiểm tra sau mỗi batch hoặc mỗi giai đoạn.
+1. Processes a bounded number of nodes/relationships.
+2. Selects only un-migrated data.
+3. Records processed counts and error counts.
+4. Can be re-run without creating duplicates or overwriting newer data.
+5. Has verification queries after each batch or phase.
 
-Ví dụ property backfill có điều kiện `fullName IS NULL`, do đó có thể chạy lại. Ví dụ relationship copy dùng `_migrationKey` trong `MERGE`, do đó lần chạy sau tìm lại relationship đã tạo. Với migration phức tạp hơn, có thể lưu checkpoint theo ID hoặc một node metadata migration, nhưng phải bảo đảm cập nhật checkpoint và batch dữ liệu theo quy tắc nhất quán.
+The property backfill example checks `fullName IS NULL`, making it re-runnable. The relationship copy example uses `_migrationKey` inside `MERGE`, so subsequent runs match the already-created relationship. For more complex migrations, you can store checkpoints by ID or on a migration metadata node, provided checkpoints and data batches are updated consistently.
 
-`IN TRANSACTIONS` chỉ dùng cho implicit transaction. Nếu gọi migration qua một service đang có `@Transactional`, hãy bỏ transaction bao ngoài cho query này hoặc tự chia batch thành nhiều lần gọi, mỗi lần là một transaction độc lập. Không tạo một transaction khổng lồ cho toàn bộ graph chỉ để đơn giản hóa code.
+`IN TRANSACTIONS` only works in implicit transactions. If calling a migration through a service annotated with `@Transactional`, remove the enclosing transaction for that query or split batches into separate calls, each running in an independent transaction. Never create one giant transaction for the entire graph simply to simplify the code.
 
-## 11. Rollback và tương thích ngược
+## 11. Rollback and Backward Compatibility
 
-Trước contract, rollback thường là chuyển ứng dụng về phiên bản trước vì cả dữ liệu cũ và mới vẫn còn. Tuy nhiên, nếu phiên bản mới đã ghi giá trị khác nhau vào hai property hoặc hai relationship type, chỉ đổi lại application binary không đảm bảo dữ liệu cũ phản ánh đúng thay đổi mới.
+Before the contract phase, rollback usually means reverting the application to the previous version because both old and new data still exist. However, if the new version wrote different values to the two properties or relationship types, simply rolling back the application binary will not guarantee old data reflects new updates accurately.
 
-Vì vậy, trong compatibility window:
+Therefore, during the compatibility window:
 
-- Dual-write cần giữ hai dạng đồng bộ.
-- Nếu có xử lý bất đồng bộ, cần retry và kiểm tra trạng thái đồng bộ.
-- Không cho phép hai phiên bản ghi hai giá trị khác nhau mà không có quy tắc giải quyết xung đột.
-- Giữ dữ liệu cũ cho đến khi hết thời gian rollback.
-- Ghi lại checkpoint, số lượng và kết quả validation để có thể tiếp tục hoặc đảo ngược có kiểm soát.
+- Dual-writes must keep both representations synchronized.
+- If asynchronous processing is involved, implement retries and sync status checks.
+- Do not allow two versions to write conflicting values without a conflict-resolution rule.
+- Retain old data until the rollback window closes.
+- Log checkpoints, counts, and validation results so you can resume or reverse in a controlled manner.
 
-Sau contract, rollback có thể cần migration ngược để tái tạo property, label hoặc relationship cũ từ cấu trúc mới. Đừng giả định `git revert` sẽ khôi phục dữ liệu graph đã bị xóa.
+After the contract phase, rollback may require a reverse migration to reconstruct the old property, label, or relationship from the new structure. Do not assume `git revert` will restore deleted graph data.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Instance cũ không tìm thấy node sau deploy | Label cũ bị xóa quá sớm | Giữ label cũ trong compatibility window |
-| Property mới bị null | Chỉ đổi `@Property`, chưa backfill dữ liệu | Sao chép property bằng Cypher theo batch |
-| Giá trị mới bị ghi đè bằng dữ liệu cũ | Backfill không kiểm tra property đích hoặc writer cũ còn hoạt động | Dual-write trước backfill và chỉ backfill khi property mới chưa có |
-| Relationship bị nhân đôi | Migration dùng `CREATE` mà không có migration key | Dùng business key hoặc key tạm để `MERGE` idempotent |
-| Mất relationship song song | Chỉ MERGE theo endpoints và type | Dùng khóa riêng cho từng relationship để bảo toàn multiplicity |
-| Relationship mới thiếu property | Chỉ copy endpoints, không copy `properties(old)` | Sao chép và kiểm tra các property nghiệp vụ |
-| Query SDN không đọc relationship mới | `@Relationship(type = ...)` vẫn dùng type cũ | Cập nhật mapping và query tương thích theo giai đoạn |
-| Batch migration chạy lỗi trong `@Transactional` | `IN TRANSACTIONS` không được lồng trong explicit transaction | Chạy ở implicit transaction hoặc chia batch qua ứng dụng |
-| Index chưa được dùng sau cutover | Index chưa ONLINE hoặc query không khớp index | Kiểm tra `SHOW INDEXES`, `PROFILE` và predicate |
-| Không thể rollback ứng dụng sau contract | Cấu trúc cũ đã bị xóa | Chỉ contract sau thời gian quan sát; chuẩn bị migration ngược nếu cần |
+| Old instances cannot find nodes after deployment | Old label was removed too early | Keep the old label during the compatibility window |
+| New property is null | Only `@Property` changed, data was not backfilled | Copy properties with batched Cypher |
+| New values overwritten by legacy data | Backfill did not check target property or old writers are still active | Dual-write before backfill and only backfill when the new property is missing |
+| Relationships duplicated | Migration used `CREATE` without a migration key | Use a business key or temporary key for idempotent `MERGE` |
+| Lost parallel relationships | Merged solely on endpoints and type | Use a per-relationship key to preserve multiplicity |
+| New relationships missing properties | Copied only endpoints, omitted `properties(old)` | Copy and verify business properties |
+| SDN queries fail to read new relationships | `@Relationship(type = ...)` still uses the old type | Update mappings and compatible queries in phases |
+| Batch migration fails inside `@Transactional` | `IN TRANSACTIONS` cannot be nested inside an explicit transaction | Run in an implicit transaction or batch from the application |
+| Index unused after cutover | Index is not `ONLINE` yet or query does not match index | Check `SHOW INDEXES`, `PROFILE`, and predicates |
+| Cannot roll back application after contract | Old structures were already deleted | Contract only after the observation window; prepare reverse migrations if needed |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao đổi `@Node`, `@Property` hoặc `@Relationship` không tự migration graph đã tồn tại?
-2. Ba giai đoạn expand, migrate và contract khác nhau như thế nào?
-3. Vì sao nên dual-write trước hoặc trong lúc backfill dữ liệu cũ?
-4. Làm thế nào để thêm label mới mà instance cũ vẫn đọc được node?
-5. Vì sao điều kiện `newProperty IS NULL` giúp property backfill chạy lại an toàn?
-6. Relationship type khác property ở điểm nào khiến migration phải tạo cạnh mới?
-7. Vì sao cần migration key để copy các relationship song song?
-8. `CALL { ... } IN TRANSACTIONS` có thể chạy bên trong một explicit `@Transactional` hay không?
-9. Cần kiểm tra những gì trước khi xóa label, property hoặc relationship type cũ?
-10. Vì sao rollback sau contract có thể cần migration dữ liệu ngược?
+1. Why does changing `@Node`, `@Property`, or `@Relationship` not automatically migrate an existing graph?
+2. How do the three phases—expand, migrate, and contract—differ?
+3. Why should dual-writing happen before or during legacy data backfill?
+4. How can a new label be added so old instances can still read the nodes?
+5. Why does the `newProperty IS NULL` condition help make property backfills safe to re-run?
+6. How do relationship types differ from properties such that migrations must create new edges?
+7. Why is a migration key needed when copying parallel relationships?
+8. Can `CALL { ... } IN TRANSACTIONS` run inside an explicit `@Transactional`?
+9. What must be verified before deleting old labels, properties, or relationship types?
+10. Why might rolling back after the contract phase require a reverse data migration?
 
-Hãy xem việc đổi label, property hoặc relationship type là một thay đổi hợp đồng dữ liệu giữa graph và mọi consumer. Mở rộng graph trước, triển khai code đọc/ghi tương thích, backfill theo batch có thể chạy lại, xác minh dữ liệu và index, chuyển hẳn sang mapping mới rồi mới xóa cấu trúc cũ. Cách làm này giúp Spring Data Neo4j và Neo4j graph cùng chuyển đổi có kiểm soát trong khi hệ thống vẫn phục vụ request.
+Treat changing a label, property, or relationship type as a data contract change between the graph and all its consumers. Expand the graph first, deploy compatible read/write code, backfill in re-runnable batches, validate data and indexes, fully switch to the new mapping, and only then remove old structures. This approach lets Spring Data Neo4j and the Neo4j graph evolve under control while the system continues serving live requests.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — SET labels and properties](https://neo4j.com/docs/cypher-manual/current/clauses/set/)
 - [Neo4j Cypher Manual — REMOVE labels and properties](https://neo4j.com/docs/cypher-manual/current/clauses/remove/)

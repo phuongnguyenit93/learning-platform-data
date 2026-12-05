@@ -1,29 +1,29 @@
-# Chỉ bật rule phù hợp với mô hình ứng dụng
+# Enable Only Rules Matching the Application Model
 
-Spring Modulith kiểm tra ranh giới giữa các Application Module, nhưng một ứng dụng còn có thể cần những quy tắc kiến trúc bên trong từng module. Ví dụ, nhóm có thể tổ chức code theo Layered Architecture, Hexagonal Architecture hoặc Onion Architecture. Mỗi mô hình có hướng phụ thuộc và cách nhận diện thành phần khác nhau; bật đồng thời mọi bộ rule có sẵn có thể tạo ra những ràng buộc mâu thuẫn với thiết kế thực tế.
+Spring Modulith checks boundaries between Application Modules, but an application may also need architecture rules inside each module. For example, a team might organize code according to Layered Architecture, Hexagonal Architecture, or Onion Architecture. Each model has different dependency directions and component identification mechanisms; enabling every available rule set simultaneously can impose constraints that conflict with the actual design.
 
-Nguyên tắc là chọn **rule mô tả đúng kiến trúc mà ứng dụng đang áp dụng**. Giữ verification cốt lõi của Spring Modulith để bảo vệ module boundary, sau đó thêm jMolecules hoặc ArchUnit cho các quy tắc nội bộ cần thiết. Bài học này giúp phân biệt các lớp kiểm tra, chọn bộ rule theo mô hình và giới hạn phạm vi để tránh áp đặt kiến trúc không phù hợp.
+The principle is to choose **rules that accurately describe the architecture the application uses**. Keep Spring Modulith's core verification to protect module boundaries, then add jMolecules or ArchUnit for the needed internal rules. This lesson helps distinguish verification layers, choose rule sets according to the model, and limit scope to avoid imposing an unsuitable architecture.
 
-## 1. Tách module verification khỏi architecture-style verification
+## 1. Separate module verification from architecture-style verification
 
-Spring Modulith và jMolecules giải quyết hai phạm vi có liên quan nhưng khác nhau.
+Spring Modulith and jMolecules address two related yet distinct scopes.
 
-**Spring Modulith** kiểm tra cấu trúc ở cấp Application Module:
+**Spring Modulith** checks structure at the Application Module level:
 
-- Dependency graph giữa các module không có chu trình.
-- Module chỉ tham chiếu type thuộc API package hoặc Named Interface được công bố.
-- Nếu module khai báo **allowedDependencies**, dependency thực tế phải nằm trong allowlist.
+- The dependency graph between modules has no cycles.
+- Modules only reference types belonging to an exposed API package or Named Interface.
+- If a module declares **allowedDependencies**, actual dependencies must be in the allowlist.
 
-**Architecture-style rules** kiểm tra cách tổ chức type và dependency bên trong phạm vi code được phân tích, ví dụ:
+**Architecture-style rules** check how types and dependencies are organized within the analyzed code scope, for example:
 
-- Controller/interface layer chỉ gọi application layer.
-- Domain code không phụ thuộc adapter hoặc framework infrastructure.
-- Port và adapter tuân thủ vai trò của Hexagonal Architecture.
-- Các ring của Onion Architecture chỉ tham chiếu theo hướng cho phép.
+- Controller/interface layer only calls the application layer.
+- Domain code does not depend on adapters or infrastructure frameworks.
+- Ports and adapters adhere to Hexagonal Architecture roles.
+- Rings of Onion Architecture only reference in permitted directions.
 
-Vì vậy, một ứng dụng có thể vượt qua **ApplicationModules.verify()** nhưng vẫn vi phạm Layered hoặc Hexagonal Architecture. Ngược lại, một bộ rule nội bộ có thể PASS trong khi dependency graph giữa Application Module vẫn có chu trình hoặc truy cập package nội bộ.
+Therefore, an application can pass **ApplicationModules.verify()** yet still violate Layered or Hexagonal Architecture. Conversely, an internal rule set can PASS while the dependency graph between Application Modules still contains cycles or accesses internal packages.
 
-Hãy giữ hai lớp kiểm tra riêng trong cách thiết kế test:
+Keep the two verification layers separate in your test design:
 
 ~~~text
 ApplicationModules.verify()
@@ -39,23 +39,23 @@ ApplicationModules.verify()
               +-- Team-specific ArchRules
 ~~~
 
-## 2. Xác định mô hình kiến trúc đang được dùng
+## 2. Identify the architectural model currently in use
 
-Trước khi thêm rule, hãy mô tả kiến trúc thực tế của codebase. Không nên chọn rule chỉ vì tên mô hình phổ biến hoặc vì thư viện có sẵn một phương thức kiểm tra.
+Before adding rules, describe the actual architecture of the codebase. Do not choose a rule simply because a model name is popular or because the library happens to provide a check method.
 
-| Dấu hiệu trong ứng dụng | Mô hình có thể phù hợp | Điều cần kiểm tra |
+| Indicators in the application | Suitable model | What to check |
 |---|---|---|
-| Code được phân thành interface, application, domain và infrastructure layer | Layered Architecture | Hướng phụ thuộc giữa các layer |
-| Use case ở trung tâm, giao tiếp qua port; adapter kết nối HTTP, database hoặc hệ thống ngoài | Hexagonal Architecture | Adapter, port và application code tham chiếu đúng vai trò |
-| Domain model ở trung tâm, application/service ring bao quanh và infrastructure ở vòng ngoài | Onion Architecture | Dependency hướng vào trong theo các ring |
-| Dùng aggregate, entity, value object, repository và domain event theo DDD | DDD building blocks | Quan hệ và cách sử dụng các khái niệm domain |
-| Có quy ước riêng ngoài các mô hình trên | Custom architecture | Các package/type nào được phép phụ thuộc nhau |
+| Code is split into interface, application, domain, and infrastructure layers | Layered Architecture | Dependency direction between layers |
+| Use cases at the center, communicating via ports; adapters connect HTTP, database, or external systems | Hexagonal Architecture | Adapters, ports, and application code reference the right roles |
+| Domain model at the center, surrounded by application/service ring, and infrastructure in the outer ring | Onion Architecture | Dependencies point inward across rings |
+| Uses aggregate, entity, value object, repository, and domain event per DDD | DDD building blocks | Relationships and usage of domain concepts |
+| Has custom conventions outside the models above | Custom architecture | Which packages/types are allowed to depend on each other |
 
-Một ứng dụng modular monolith vẫn có thể dùng một trong các mô hình trên bên trong từng module. Module boundary trả lời câu hỏi phần nghiệp vụ nào sở hữu type; architecture-style rule trả lời các type bên trong phần đó được phép phụ thuộc theo hướng nào.
+A modular monolith application can still use one of the models above inside each module. Module boundaries answer which business area owns a type; architecture-style rules answer in which direction types within that area are allowed to depend on each other.
 
-Nếu ứng dụng đang ở giai đoạn chuyển đổi, hãy chọn một phạm vi nhỏ đã tuân thủ mô hình trước. Đừng áp rule nghiêm ngặt lên toàn bộ codebase legacy khi phần lớn package chưa được gắn metadata hoặc chưa có ranh giới ổn định.
+If the application is in a transition phase, pick a small scope that already conforms to the model first. Do not apply strict rules to the entire legacy codebase when most packages lack metadata or stable boundaries.
 
-Spring Modulith có tích hợp tùy chọn với jMolecules ArchUnit. Khi thư viện tương ứng có trên classpath, Spring Modulith tự động chạy các verification DDD và kiến trúc mà tích hợp cung cấp. Ví dụ dependency Maven:
+Spring Modulith has an optional integration with jMolecules ArchUnit. When the corresponding library is on the classpath, Spring Modulith automatically runs the DDD and architectural verifications provided by the integration. Maven dependency example:
 
 ~~~xml
 <dependency>
@@ -65,20 +65,20 @@ Spring Modulith có tích hợp tùy chọn với jMolecules ArchUnit. Khi thư 
 </dependency>
 ~~~
 
-Quản lý version bằng dependency management hoặc khai báo version phù hợp với Spring Modulith và jMolecules của dự án. Nếu chỉ viết custom ArchRule, cần có ArchUnit trên test compile classpath.
+Manage versions via dependency management or declare a version compatible with your project's Spring Modulith and jMolecules versions. If only writing custom ArchRules, ArchUnit is needed on the test compile classpath.
 
-## 3. Layered Architecture: chọn rule khi ứng dụng thực sự có các layer
+## 3. Layered Architecture: choose rules when the application truly has layers
 
-Layered Architecture phù hợp khi ứng dụng phân chia trách nhiệm thành các tầng có thứ tự rõ ràng. jMolecules cung cấp các annotation để đánh dấu layer:
+Layered Architecture is suitable when an application separates responsibilities into clearly ordered layers. jMolecules provides annotations to mark layers:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| **@InterfaceLayer** | Giao tiếp với bên ngoài, ví dụ web hoặc API |
-| **@ApplicationLayer** | Điều phối use case |
-| **@DomainLayer** | Quy tắc và mô hình nghiệp vụ |
-| **@InfrastructureLayer** | Chi tiết kỹ thuật như persistence hoặc tích hợp |
+| **@InterfaceLayer** | External communication, such as web or API |
+| **@ApplicationLayer** | Use case orchestration |
+| **@DomainLayer** | Business rules and domain model |
+| **@InfrastructureLayer** | Technical details such as persistence or integration |
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.jmolecules.architecture.layered.InterfaceLayer;
@@ -118,7 +118,7 @@ class JpaOrderRepository {
 }
 ~~~
 
-Sau khi type được gắn đúng stereotype, có thể dùng rule Layered của jMolecules:
+Once types are properly annotated with stereotypes, you can use jMolecules' Layered rule:
 
 ~~~java
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
@@ -126,38 +126,38 @@ import org.jmolecules.archunit.JMoleculesArchitectureRules;
 var layered = JMoleculesArchitectureRules.ensureLayering();
 ~~~
 
-**ensureLayering()** cho phép một layer truy cập các layer thấp hơn theo mô hình Layered Architecture của jMolecules. Nếu ứng dụng yêu cầu quy tắc nghiêm ngặt hơn, **ensureLayeringStrict()** chỉ cho phép truy cập layer kế tiếp theo thứ tự.
+**ensureLayering()** allows a layer to access lower layers according to jMolecules' Layered Architecture model. If the application requires stricter rules, **ensureLayeringStrict()** allows access only to the immediately adjacent layer in order.
 
 ~~~java
 var layeredStrict = JMoleculesArchitectureRules.ensureLayeringStrict();
 ~~~
 
-Chọn mức strict dựa trên cấu trúc thực tế. Nếu ứng dụng chủ đích cho application layer truy cập trực tiếp repository/infrastructure, rule strict có thể báo lỗi dù đó là lựa chọn đã được thiết kế. Nếu muốn buộc mọi lời gọi đi qua tầng liền kề, strict phù hợp hơn.
+Choose the strict level based on actual structure. If the application intentionally lets the application layer directly access repositories/infrastructure, the strict rule may report errors even though it was an intentional design choice. If you want to force every call to pass through the adjacent layer, strict is more appropriate.
 
-## 4. Hexagonal Architecture: chọn rule khi port và adapter là ranh giới chính
+## 4. Hexagonal Architecture: choose rules when ports and adapters are the primary boundary
 
-Hexagonal Architecture phù hợp khi use case không phụ thuộc trực tiếp vào cách giao tiếp hoặc lưu trữ. Application code định nghĩa port; adapter hiện thực hoặc gọi các port đó ở ranh giới bên ngoài.
+Hexagonal Architecture is suitable when use cases do not directly depend on communication or storage mechanisms. Application code defines ports; adapters implement or call those ports at the outer boundary.
 
-Các stereotype thường dùng:
+Commonly used stereotypes:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| **@Application** | Logic ứng dụng/use case |
-| **@Port** | Hợp đồng giao tiếp |
-| **@PrimaryPort** | Port được actor bên ngoài gọi vào |
-| **@SecondaryPort** | Port mà application code dùng để gọi ra ngoài |
-| **@Adapter** | Adapter ở ranh giới |
-| **@PrimaryAdapter** | Adapter nhận yêu cầu từ actor, ví dụ REST controller |
-| **@SecondaryAdapter** | Adapter kết nối hệ thống ngoài, ví dụ database hoặc payment gateway |
+| **@Application** | Application/use case logic |
+| **@Port** | Communication contract |
+| **@PrimaryPort** | Port called by external actors |
+| **@SecondaryPort** | Port used by application code to call outward |
+| **@Adapter** | Adapter at the boundary |
+| **@PrimaryAdapter** | Adapter receiving requests from actors, e.g., REST controller |
+| **@SecondaryAdapter** | Adapter connecting to external systems, e.g., database or payment gateway |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import org.jmolecules.architecture.hexagonal.Application;
 
 @Application
 class PlaceOrderUseCase {
-    // Điều phối nghiệp vụ đặt hàng.
+    // Orchestrate the order placement business logic.
 }
 ~~~
 
@@ -185,7 +185,7 @@ class InventoryHttpAdapter implements InventoryPort {
 }
 ~~~
 
-Rule Hexagonal của jMolecules:
+jMolecules Hexagonal rule:
 
 ~~~java
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
@@ -193,7 +193,7 @@ import org.jmolecules.archunit.JMoleculesArchitectureRules;
 var hexagonal = JMoleculesArchitectureRules.ensureHexagonal();
 ~~~
 
-Với jMolecules mới, có thể cấu hình mức kiểm tra qua **HexagonalVerificationOptions**:
+With newer jMolecules versions, verification depth can be configured via **HexagonalVerificationOptions**:
 
 ~~~java
 import org.jmolecules.archunit.HexagonalVerificationOptions;
@@ -206,20 +206,20 @@ var hexagonalStrict = JMoleculesArchitectureRules.ensureHexagonal(
 );
 ~~~
 
-Rule này phù hợp khi ứng dụng thực sự định nghĩa port, adapter và application code theo Hexagonal Architecture. Nếu codebase chỉ dùng service/repository theo kiểu layered và không phân biệt primary/secondary port, việc bật Hexagonal strict có thể buộc nhóm thêm stereotype không phản ánh thiết kế.
+This rule fits when the application genuinely defines ports, adapters, and application code following Hexagonal Architecture. If the codebase simply uses services/repositories in a layered style without distinguishing primary/secondary ports, enabling strict Hexagonal checks may force the team to add stereotypes that do not reflect the design.
 
-## 5. Onion Architecture: chọn rule khi ứng dụng tổ chức theo các ring
+## 5. Onion Architecture: choose rules when the application is organized into rings
 
-Onion Architecture đặt domain ở trung tâm và tổ chức các trách nhiệm xung quanh theo các ring. Các dependency nên hướng về phía trong; infrastructure nằm ở vòng ngoài và không nên trở thành điều kiện để domain model hoạt động.
+Onion Architecture places the domain at the center and organizes responsibilities around it in rings. Dependencies should point inward; infrastructure sits in the outer ring and should not be a prerequisite for the domain model to function.
 
-jMolecules cung cấp hai biến thể rule:
+jMolecules provides two rule variants:
 
-- **ensureOnionSimple()** cho cách mô hình hóa Onion đơn giản.
-- **ensureOnionClassical()** cho cấu trúc Onion cổ điển với các ring chi tiết hơn.
+- **ensureOnionSimple()** for a simplified Onion modeling approach.
+- **ensureOnionClassical()** for classical Onion structure with finer-grained rings.
 
-Các ring được nhận diện qua stereotype tương ứng. Biến thể đơn giản dùng **@DomainRing**, **@ApplicationRing** và **@InfrastructureRing**; biến thể cổ điển dùng các annotation như **@DomainModelRing**, **@DomainServiceRing**, **@ApplicationServiceRing** và ring infrastructure cổ điển. Chỉ đánh dấu type theo đúng vai trò của nó trong thiết kế hiện tại.
+Rings are recognized via their respective stereotypes. The simple variant uses **@DomainRing**, **@ApplicationRing**, and **@InfrastructureRing**; the classical variant uses annotations such as **@DomainModelRing**, **@DomainServiceRing**, **@ApplicationServiceRing**, and the classical infrastructure ring. Only annotate types according to their actual roles in the current design.
 
-Ví dụ dùng rule đơn giản:
+Example using the simple rule:
 
 ~~~java
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
@@ -227,19 +227,19 @@ import org.jmolecules.archunit.JMoleculesArchitectureRules;
 var onion = JMoleculesArchitectureRules.ensureOnionSimple();
 ~~~
 
-Nếu codebase sử dụng các ring cổ điển như domain model, domain service, application service và infrastructure, có thể chọn:
+If the codebase uses classical rings such as domain model, domain service, application service, and infrastructure, you can choose:
 
 ~~~java
 var onionClassical = JMoleculesArchitectureRules.ensureOnionClassical();
 ~~~
 
-Các rule này dựa vào stereotype/annotation của jMolecules để nhận diện ring. Hãy kiểm tra type đã được đánh dấu đúng trước khi bật rule; nếu không, kết quả có thể không phản ánh cấu trúc mà nhóm muốn bảo vệ.
+These rules rely on jMolecules stereotypes/annotations to identify rings. Verify that types are properly annotated before enabling the rule; otherwise, results may not reflect the structure the team aims to protect.
 
-## 6. DDD rules không đồng nghĩa với một architecture style
+## 6. DDD rules do not equal an architecture style
 
-Domain-Driven Design cung cấp ngôn ngữ và building blocks như aggregate, entity, value object, repository, domain event và domain service. DDD không bắt buộc ứng dụng phải dùng Layered, Hexagonal hay Onion Architecture.
+Domain-Driven Design provides vocabulary and building blocks such as aggregate, entity, value object, repository, domain event, and domain service. DDD does not mandate whether an application uses Layered, Hexagonal, or Onion Architecture.
 
-jMolecules cung cấp **JMoleculesDddRules** để kiểm tra tính nhất quán của các khái niệm DDD được biểu diễn bằng annotation hoặc type:
+jMolecules provides **JMoleculesDddRules** to check the consistency of DDD concepts expressed via annotations or types:
 
 ~~~java
 import org.jmolecules.archunit.JMoleculesDddRules;
@@ -247,15 +247,15 @@ import org.jmolecules.archunit.JMoleculesDddRules;
 var dddRules = JMoleculesDddRules.all();
 ~~~
 
-Chọn DDD rules khi ứng dụng thực sự sử dụng stereotype hoặc abstraction DDD và nhóm muốn kiểm tra cách chúng được kết hợp. Có thể dùng DDD rules cùng một architecture style phù hợp, nhưng không nên coi chúng là bằng chứng rằng ứng dụng đã tuân thủ Hexagonal hoặc Onion.
+Choose DDD rules when the application actually uses DDD stereotypes or abstractions and the team wants to verify how they are combined. You can use DDD rules alongside an appropriate architecture style, but do not treat them as proof that the application complies with Hexagonal or Onion.
 
-Ví dụ, một module có aggregate và value object vẫn có thể được tổ chức theo layered architecture. Một module khác có thể dùng port/adapter. Điều quan trọng là mỗi rule phải được áp dụng đúng phạm vi và đúng cách nhóm mô hình hóa.
+For example, a module with aggregates and value objects can still be organized using layered architecture. Another module might use ports/adapters. What matters is applying each rule to the right scope and matching how the team models the system.
 
-## 7. Tự định nghĩa ArchRule cho quy ước riêng
+## 7. Define custom ArchRules for project-specific conventions
 
-Nếu ứng dụng không theo trọn vẹn một mô hình chuẩn, hãy chỉ kiểm tra những nguyên tắc cụ thể thực sự cần thiết bằng ArchUnit.
+If the application does not strictly follow a standard model, verify only the specific principles actually needed using ArchUnit.
 
-Ví dụ, domain package không được phụ thuộc trực tiếp vào adapter:
+For example, the domain package must not depend directly on adapters:
 
 ~~~java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -266,10 +266,10 @@ ArchRule domainMustNotDependOnAdapters = noClasses()
     .that().resideInAPackage("..domain..")
     .should().dependOnClassesThat()
     .resideInAnyPackage("..adapter..")
-    .because("domain logic phải độc lập với adapter bên ngoài");
+    .because("domain logic must be independent of external adapters");
 ~~~
 
-Hoặc chỉ cấm module orders phụ thuộc vào package web của inventory:
+Or simply forbid the orders module from depending on inventory's web package:
 
 ~~~java
 ArchRule ordersMustNotDependOnInventoryWeb = noClasses()
@@ -278,20 +278,20 @@ ArchRule ordersMustNotDependOnInventoryWeb = noClasses()
     .resideInAnyPackage("..inventory.web..");
 ~~~
 
-Custom rule phù hợp khi:
+Custom rules are suitable when:
 
-- Kiến trúc thực tế là biến thể riêng, không khớp hoàn toàn Layered/Hexagonal/Onion.
-- Chỉ một số module áp dụng một quy ước nhất định.
-- Nhóm muốn kiểm tra một dependency cụ thể mà không gắn stereotype toàn bộ codebase.
-- Rule chuẩn quá nghiêm hoặc quá rộng so với phạm vi cần bảo vệ.
+- The actual architecture is a custom variant that does not completely match Layered/Hexagonal/Onion.
+- Only certain modules follow a particular convention.
+- The team wants to verify a specific dependency without annotating stereotypes across the entire codebase.
+- Standard rules are too strict or too broad for the scope needing protection.
 
-Matcher nên giới hạn theo package và trách nhiệm rõ ràng. Tránh rule kiểu **..service..** hoặc **..common..** nếu các package cùng tên ở nhiều bounded context có ý nghĩa khác nhau.
+Matchers should be scoped to clear packages and responsibilities. Avoid rules like **..service..** or **..common..** if identically named packages across multiple bounded contexts carry different meanings.
 
-## 8. Đăng ký đúng tập rule trong VerificationOptions
+## 8. Register the right rule set in VerificationOptions
 
-Sau khi chọn rule, có thể truyền nó vào Spring Modulith bằng **VerificationOptions**.
+After choosing a rule, you can pass it to Spring Modulith using **VerificationOptions**.
 
-Nếu muốn thêm rule riêng và giữ các additional verifications mặc định:
+If you want to add a custom rule while keeping the default additional verifications:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -303,7 +303,7 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ~~~
 
-Nếu muốn thay thế tập additional verifications mặc định bằng chính xác những rule đã chọn:
+If you want to replace the default additional verifications set with the exact rules chosen:
 
 ~~~java
 var options = VerificationOptions.defaults()
@@ -315,54 +315,54 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(ShopApplication.class).verify(options);
 ~~~
 
-Hai phương thức có ngữ nghĩa khác nhau:
+The two methods have different semantics:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| **andAdditionalVerifications(rule)** | Giữ các additional verifications mặc định và thêm rule mới |
-| **withAdditionalVerifications(rule)** | Thay tập additional verifications mặc định bằng tập rule được truyền vào |
-| **withoutAdditionalVerifications()** | Tắt các additional verifications mặc định |
+| **andAdditionalVerifications(rule)** | Keeps the default additional verifications and adds new rules |
+| **withAdditionalVerifications(rule)** | Replaces the default additional verifications with the passed-in rule set |
+| **withoutAdditionalVerifications()** | Disables the default additional verifications |
 
-Các quy tắc cốt lõi của Spring Modulith vẫn được chạy. Nếu jMolecules đã có trên classpath và Spring Modulith tự động đăng ký kiểm tra bổ sung, hãy quyết định rõ có muốn giữ các kiểm tra đó hay thay bằng tập rule được chọn. Không dùng **withAdditionalVerifications()** chỉ vì muốn thêm một rule; trong trường hợp đó, dùng **andAdditionalVerifications()**.
+Spring Modulith's core rules still run. If jMolecules is on the classpath and Spring Modulith automatically registers additional checks, decide explicitly whether to keep those checks or replace them with the selected rule set. Do not use **withAdditionalVerifications()** merely to add a rule; in that case, use **andAdditionalVerifications()**.
 
-## 9. Không bật Layered, Hexagonal và Onion chỉ vì đều có sẵn
+## 9. Do not enable Layered, Hexagonal, and Onion just because they are available
 
-Mỗi architecture style mô tả một cách tổ chức và hướng dependency khác nhau:
+Each architecture style describes a different organizational approach and dependency direction:
 
-| Bộ rule | Khi nào phù hợp | Rủi ro khi áp dụng sai |
+| Rule set | When appropriate | Risk if misapplied |
 |---|---|---|
-| Layered | Code có các tầng interface, application, domain, infrastructure rõ ràng | Có thể cấm đường phụ thuộc mà ứng dụng đang chủ đích dùng |
-| Hexagonal | Application code giao tiếp qua port và adapter | Có thể yêu cầu stereotype port/adapter không phản ánh codebase |
-| Onion | Domain nằm trong các ring và dependency hướng vào trong | Có thể không phù hợp với cấu trúc layer hoặc adapter hiện tại |
-| DDD rules | Dự án dùng DDD building blocks và stereotype tương ứng | Có thể báo lỗi nếu annotation không phản ánh cách mô hình hóa thực tế |
-| Custom ArchRule | Có một quy ước cụ thể của dự án | Rule quá rộng có thể cấm dependency hợp lệ |
+| Layered | Code has clear interface, application, domain, infrastructure layers | May forbid dependency paths the application intentionally uses |
+| Hexagonal | Application code communicates via ports and adapters | May require port/adapter stereotypes not reflected in the codebase |
+| Onion | Domain sits in rings and dependencies point inward | May not fit the current layer or adapter structure |
+| DDD rules | Project uses DDD building blocks and corresponding stereotypes | May report errors if annotations do not reflect actual modeling |
+| Custom ArchRule | Project has a specific convention | Overly broad rules may forbid valid dependencies |
 
-Không nên bật cả ba style rule trên cùng một package chỉ để “kiểm tra kỹ hơn”. Chúng có thể áp đặt những kỳ vọng khác nhau về layer, port, adapter và ring. Nếu ứng dụng có kiến trúc hỗn hợp, hãy tách phạm vi:
+Do not enable all three style rules on the same package just to "check more thoroughly." They can impose differing expectations on layers, ports, adapters, and rings. If the application has a mixed architecture, separate the scopes:
 
-- Dùng rule Layered cho package hoặc module thực sự theo layered.
-- Dùng rule Hexagonal cho bounded context được tổ chức theo port/adapter.
-- Dùng rule Onion cho vùng domain được tổ chức theo ring.
-- Dùng custom ArchRule cho phần còn lại hoặc cho quy ước xuyên suốt.
+- Use Layered rules for packages or modules that genuinely follow layered design.
+- Use Hexagonal rules for bounded contexts organized around ports/adapters.
+- Use Onion rules for domain areas organized by rings.
+- Use custom ArchRules for the remainder or for cross-cutting conventions.
 
-Nếu thư viện rule hỗ trợ scope, cấu hình scope theo package hoặc architectural unit thay vì chạy một rule toàn cục lên mọi type.
+If the rule library supports scoping, configure scope by package or architectural unit rather than running a single global rule across all types.
 
-## 10. Chọn rule theo mức trưởng thành của codebase
+## 10. Choose rules based on codebase maturity
 
-Không phải ứng dụng nào cũng sẵn sàng cho strict verification ngay từ đầu.
+Not every application is ready for strict verification right away.
 
-| Trạng thái codebase | Cách bắt đầu |
+| Codebase state | How to start |
 |---|---|
-| Chưa có layer/stereotype rõ | Chỉ chạy Spring Modulith core rules; xác định boundary trước |
-| Đã có package layer nhưng metadata chưa đầy đủ | Bổ sung stereotype theo từng vùng, chạy rule ở phạm vi nhỏ |
-| Đã thống nhất Layered hoặc Hexagonal | Chạy rule tương ứng; chọn strictness phù hợp |
-| Có legacy code và module mới | Bảo vệ module mới bằng rule rõ; không áp global rule chưa thể tuân thủ |
-| Kiến trúc ổn định và được ghi nhận | Đưa rule phù hợp vào CI và xem vi phạm là lỗi cần xử lý |
+| No clear layers/stereotypes yet | Run only Spring Modulith core rules; establish boundaries first |
+| Layer packages exist but metadata is incomplete | Add stereotypes per area and run rules on a small scope |
+| Standardized on Layered or Hexagonal | Run the corresponding rule; choose an appropriate strictness |
+| Mixed legacy code and new modules | Protect new modules with clear rules; avoid global rules that cannot yet be satisfied |
+| Stable and documented architecture | Include appropriate rules in CI and treat violations as errors to fix |
 
-Một cách triển khai an toàn là bật rule ở một bounded context, xử lý vi phạm, rồi mở rộng phạm vi khi các package còn lại đã được tổ chức tương ứng. Điều này giúp rule trở thành mô tả thực tế của kiến trúc thay vì danh sách mong muốn không khớp với code.
+A safe rollout approach is enabling the rule in a single bounded context, resolving violations, and expanding scope once remaining packages are organized accordingly. This keeps rules an accurate reflection of the architecture rather than a wishlist misaligned with the code.
 
-## 11. Kiểm tra rule có đang kiểm tra đúng phạm vi không
+## 11. Verify that rules check the right scope
 
-Sau khi đăng ký verification, giữ architecture test:
+After registering verifications, keep the architecture test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -381,33 +381,33 @@ class ArchitectureTests {
 }
 ~~~
 
-Khi rule thất bại, đọc vi phạm và kiểm tra:
+When a rule fails, read the violation and check:
 
-1. Type nguồn và type đích có thuộc đúng package scope không?
-2. Các stereotype/annotation có mô tả đúng vai trò thực tế không?
-3. Rule có đang áp một mô hình kiến trúc khác với mô hình của package đó không?
-4. Dependency có thật sự sai hay chỉ là ngoại lệ cần biểu diễn bằng port, interface hoặc một rule khác?
-5. Có thể thu hẹp scope để rule chỉ kiểm tra đúng bounded context không?
+1. Do the source and target types belong to the intended package scope?
+2. Do the stereotypes/annotations accurately describe their real roles?
+3. Is the rule enforcing a different architectural model from that package's model?
+4. Is the dependency truly wrong, or an exception that needs to be expressed via a port, interface, or another rule?
+5. Can the scope be narrowed so the rule checks only the intended bounded context?
 
-Đừng xóa rule hoặc tắt toàn bộ additional verification chỉ để làm test PASS. Nếu rule không phù hợp, thay nó bằng rule mô tả chính xác hơn và ghi rõ lý do.
+Do not delete rules or disable all additional verifications just to make tests PASS. If a rule is unsuitable, replace it with one that describes the architecture more accurately and document the reason.
 
-## 12. Checklist trước khi bật additional architecture rule
+## 12. Checklist before enabling an additional architecture rule
 
-- [ ] Đã xác định mô hình thực tế của package/module được kiểm tra.
-- [ ] Đã phân biệt module boundary với layer, port, adapter hoặc ring bên trong module.
-- [ ] Chỉ chọn Layered, Hexagonal hoặc Onion khi codebase có cấu trúc tương ứng.
-- [ ] Đã đánh dấu stereotype để jMolecules nhận diện đúng thành phần.
-- [ ] Đã quyết định có giữ DDD verification tự động theo classpath hay không.
-- [ ] Đã dùng **andAdditionalVerifications()** để append hoặc **withAdditionalVerifications()** để replace đúng chủ đích.
-- [ ] Custom ArchRule có scope rõ và thông điệp vi phạm dễ hiểu.
-- [ ] Đã chạy **ApplicationModules.verify(options)** cùng các test hành vi cần thiết.
-- [ ] Rule được đưa vào CI ở phạm vi mà nhóm có thể duy trì.
+- [ ] Identified the actual model of the checked packages/modules.
+- [ ] Distinguished module boundaries from internal layers, ports, adapters, or rings within modules.
+- [ ] Selected Layered, Hexagonal, or Onion only when the codebase has the corresponding structure.
+- [ ] Annotated stereotypes so jMolecules identifies components accurately.
+- [ ] Decided whether to retain classpath-based automatic DDD verification.
+- [ ] Used **andAdditionalVerifications()** to append or **withAdditionalVerifications()** to replace intentionally.
+- [ ] Custom ArchRules have clear scope and understandable violation messages.
+- [ ] Executed **ApplicationModules.verify(options)** alongside necessary behavioral tests.
+- [ ] Included rules in CI at a scope the team can maintain.
 
-Chỉ bật rule phù hợp với mô hình ứng dụng giúp verification bảo vệ đúng kiến trúc mà nhóm đang xây dựng. Spring Modulith giữ các module độc lập và kiểm soát API liên module; jMolecules và ArchUnit bổ sung các ràng buộc về DDD, layer, port, adapter, ring hoặc quy ước riêng. Khi chọn đúng phạm vi và đúng rule, kết quả kiểm tra trở thành một hợp đồng kiến trúc rõ ràng, có thể duy trì qua các lần thay đổi.
+Enabling only rules that match the application model ensures verification protects the architecture the team is actually building. Spring Modulith keeps modules independent and controls cross-module APIs; jMolecules and ArchUnit add constraints for DDD, layers, ports, adapters, rings, or custom conventions. When the right scope and rules are chosen, verification results become a clear architectural contract maintainable across changes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): các quy tắc module cốt lõi, tích hợp jMolecules và cấu hình additional verifications.
-- [jMolecules ArchUnit — README](https://github.com/xmolecules/jmolecules-integrations/tree/main/jmolecules-archunit): cách dùng DDD và architecture rules trong ArchUnit.
-- [JMoleculesArchitectureRules source](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesArchitectureRules.java): các rule Layered, Hexagonal và Onion cùng options tương ứng.
-- [ArchUnit User Guide](https://www.archunit.org/userguide/html/000_Index.html): cách viết và đánh giá custom ArchRule.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): core module rules, jMolecules integration, and configuring additional verifications.
+- [jMolecules ArchUnit — README](https://github.com/xmolecules/jmolecules-integrations/tree/main/jmolecules-archunit): using DDD and architecture rules in ArchUnit.
+- [JMoleculesArchitectureRules source](https://github.com/xmolecules/jmolecules-integrations/blob/main/jmolecules-archunit/src/main/java/org/jmolecules/archunit/JMoleculesArchitectureRules.java): Layered, Hexagonal, and Onion rules with their corresponding options.
+- [ArchUnit User Guide](https://www.archunit.org/userguide/html/000_Index.html): writing and evaluating custom ArchRules.

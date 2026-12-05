@@ -1,172 +1,172 @@
-# Đăng ký metric chất lượng bằng instrumentation riêng khi cần
+# Registering Quality Metrics with Custom Instrumentation When Needed
 
-Spring AI và hệ sinh thái Micrometer giúp quan sát hoạt động của model, ChatClient, tool và các thành phần dữ liệu. Những tín hiệu như số request, độ trễ, token usage và lỗi kỹ thuật cho biết pipeline đang vận hành ra sao. Nhưng một request hoàn tất thành công về mặt kỹ thuật chưa chắc đã trả lời đúng câu hỏi, truy xuất đúng nguồn hoặc gọi đúng tool. Để đo các thuộc tính đó, ứng dụng thường cần **custom quality instrumentation** gắn với kết quả đánh giá của chính sản phẩm.
+Spring AI and the Micrometer ecosystem provide observability into models, `ChatClient`, tools, and data components. Signals such as request count, latency, token usage, and technical errors show how the pipeline operates. Yet a request that succeeds technically does not guarantee it answered the question accurately, retrieved the right sources, or called the right tool. To measure those attributes, an application often needs **custom quality instrumentation** tied to the product's own evaluation results.
 
-Custom instrumentation phải bắt đầu từ hợp đồng đo lường rõ ràng: metric đang đếm đơn vị nào, ai tạo verdict, score có miền giá trị nào, trạng thái nào không được tính là kết quả, và dữ liệu được tổng hợp theo nhóm nào. Nếu không xác định các điểm này, một dashboard có thể báo relevance cao dù nhiều ca chưa được chấm, hoặc báo tool accuracy thấp chỉ vì evaluator timeout.
+Custom instrumentation must start from a clear measurement contract: which unit the metric counts, who produces the verdict, what range a score spans, which states must not count as results, and along which dimensions data is aggregated. Without defining those points, a dashboard can report high relevance even when many cases went ungraded, or report low tool accuracy merely because an evaluator timed out.
 
-Bài học thuộc chương **Thiết kế metric** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **Metric Design** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance and fact-checking criteria, and RAG or tool-calling tests; while measuring metrics, traces, cost, and latency to pinpoint regression causes across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định khi nào metric vận hành có sẵn chưa đủ và cần instrumentation chất lượng riêng.
-2. Phân biệt technical success, task success, quality verdict và evaluator execution outcome.
-3. Thiết kế metric contract cho relevance, groundedness, fact checking, retrieval và tool correctness.
-4. Chọn Counter, DistributionSummary, Timer hoặc Gauge theo đúng ngữ nghĩa.
-5. Đăng ký custom meter bằng Micrometer trong ứng dụng Spring Boot.
-6. Gắn custom Observation vào một bước evaluation mà không đưa ID hoặc nội dung nhạy cảm vào metric labels.
-7. Tích hợp metric với online evaluator, offline evaluation runner và kết quả kiểm thử hồi quy.
-8. Viết PromQL để tính pass rate, mean score, inconclusive rate, evaluator error và latency.
-9. Kiểm thử metric bằng SimpleMeterRegistry và kiểm tra contract của dữ liệu.
-10. Tránh double counting, cardinality cao và false quality regression.
+1. Determine when built-in operational metrics are insufficient and custom quality instrumentation is needed.
+2. Distinguish technical success, task success, quality verdict, and evaluator execution outcome.
+3. Design metric contracts for relevance, groundedness, fact checking, retrieval, and tool correctness.
+4. Choose Counter, DistributionSummary, Timer, or Gauge according to exact semantics.
+5. Register custom meters with Micrometer in a Spring Boot application.
+6. Attach a custom `Observation` to an evaluation step without placing IDs or sensitive content into metric labels.
+7. Integrate metrics with online evaluators, offline evaluation runners, and regression test results.
+8. Write PromQL to compute pass rate, mean score, inconclusive rate, evaluator error rate, and latency.
+9. Test metrics using `SimpleMeterRegistry` and validate data contracts.
+10. Avoid double counting, high cardinality, and false quality regressions.
 
-## 2. Vì sao cần quality instrumentation riêng?
+## 2. Why Is Custom Quality Instrumentation Needed?
 
-Metric vận hành trả lời những câu hỏi như:
+Operational metrics answer questions such as:
 
-- Model request có hoàn tất không?
-- Provider có trả 429 hoặc timeout không?
-- Tool handler mất bao lâu?
-- Có bao nhiêu token được sử dụng?
-- Retrieval dependency có đang lỗi không?
+- Did the model request complete?
+- Did the provider return 429 or time out?
+- How long did the tool handler take?
+- How many tokens were consumed?
+- Is the retrieval dependency failing?
 
-Metric chất lượng trả lời những câu hỏi khác:
+Quality metrics answer different questions:
 
-- Câu trả lời có liên quan đến yêu cầu không?
-- Các claim có được nguồn truy xuất hỗ trợ không?
-- Câu trả lời có mâu thuẫn với facts đã biết không?
-- Retriever có tìm thấy tài liệu liên quan trong top-k không?
-- Model có chọn đúng tool và truyền tham số đúng không?
-- Tác vụ nghiệp vụ đã đạt hậu điều kiện chưa?
+- Is the answer relevant to the request?
+- Are claims supported by retrieved sources?
+- Does the answer contradict known facts?
+- Did the retriever find relevant documents in top-k?
+- Did the model select the right tool and pass valid arguments?
+- Did the business task satisfy its postconditions?
 
-Một request có thể trả HTTP 200, model call thành công, latency thấp nhưng nội dung sai. Nếu chỉ xem technical metrics, dashboard vẫn xanh.
+A request can return HTTP 200 with a successful model call and low latency yet wrong content. Looking solely at technical metrics leaves the dashboard green.
 
-### 2.1. Ví dụ
+### 2.1. Example
 
-Người dùng hỏi trạng thái đơn hàng. Model gọi tool thành công, tool trả về đơn hàng ở trạng thái DELIVERED, model trả lời “Đơn hàng đang được giao”.
+A user asks for an order status. The model calls the tool successfully, the tool returns status DELIVERED, and the model answers "Your order is out for delivery."
 
-| Tầng | Kết quả |
+| Layer | Result |
 | --- | --- |
 | HTTP request | Success |
 | Model call | Success |
 | Tool execution | Success |
-| Business source of truth | Đơn hàng đã giao |
-| Fact checking | Fail: câu trả lời mâu thuẫn |
+| Business source of truth | Order already delivered |
+| Fact checking | Fail: answer contradicts facts |
 | Task quality | Fail |
 
-Đây là lý do cần metric cho **verified quality outcome**, bên cạnh metric kỹ thuật.
+This is why metrics for **verified quality outcome** are needed alongside technical metrics.
 
-### 2.2. Khi nào không cần custom metric?
+### 2.2. When Are Custom Metrics Not Needed?
 
-Không tạo metric mới chỉ vì có thể tạo. Trước tiên kiểm tra metric/observation hiện có trong phiên bản Spring AI, Spring Boot và Micrometer đang dùng. Nếu metric có sẵn đã biểu diễn đúng đơn vị và semantics cần thiết, hãy tái sử dụng.
+Do not invent new metrics just because you can. First check existing metrics/observations in your Spring AI, Spring Boot, and Micrometer versions. If a built-in metric already expresses the exact unit and semantics needed, reuse it.
 
-Custom metric phù hợp khi:
+Custom metrics fit when:
 
-- Cần một verdict theo rubric riêng của sản phẩm.
-- Cần đo kết quả fact checking hoặc relevance.
-- Cần phân biệt tool proposed, dispatched, executed và business verified.
-- Cần đo coverage của dataset/evaluation run.
-- Cần metric theo outcome mà instrumentation mặc định không cung cấp.
+- You need verdicts per a product-specific rubric.
+- You need to measure fact-checking or relevance outcomes.
+- You need to separate tool proposed, dispatched, executed, and business verified.
+- You need to measure dataset/evaluation run coverage.
+- You need outcome-based metrics that default instrumentation does not provide.
 
-Không nhân đôi một metric có sẵn với tên khác nhưng cùng nghĩa. Hai nguồn đếm cùng một event có thể khiến dashboard cộng đôi hoặc tạo hai con số không thể đối chiếu.
+Never duplicate an existing metric under a different name with identical semantics. Two sources counting the same event can cause dashboards to double-count or show irreconcilable numbers.
 
-## 3. Phân biệt các loại kết quả
+## 3. Distinguishing Outcome Types
 
-Trước khi tạo meter, định nghĩa những kết quả có thể xảy ra. Không dùng một boolean success cho tất cả tầng.
+Before creating meters, define all possible outcomes. Never use a single boolean `success` across every layer.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Technical outcome | Thành phần có thực thi thành công không? | Provider trả response hợp lệ |
-| Task outcome | Người dùng có hoàn thành tác vụ theo contract không? | Tìm được trạng thái đơn hàng |
-| Quality verdict | Kết quả có đạt rubric không? | Groundedness PASS |
-| Evaluator outcome | Evaluator có chạy và trả kết luận không? | Judge timeout |
-| Business outcome | Hậu điều kiện nghiệp vụ có được xác minh không? | Refund đã hoàn tất |
+| Technical outcome | Did the component execute without technical error? | Provider returned a valid response |
+| Task outcome | Did the user complete the task per contract? | Order status was found |
+| Quality verdict | Did the output satisfy the rubric? | Groundedness PASS |
+| Evaluator outcome | Did the evaluator run and return a conclusion? | Judge timeout |
+| Business outcome | Were business postconditions verified? | Refund actually settled |
 
-Một model attempt thành công không đồng nghĩa task thành công. Tool trả HTTP 200 không đồng nghĩa nghiệp vụ hoàn tất. Evaluator timeout không đồng nghĩa chất lượng FAIL.
+A successful model attempt does not mean the task succeeded. A tool returning HTTP 200 does not mean the business operation completed. An evaluator timeout does not mean quality FAILED.
 
-### 3.1. Taxonomy verdict
+### 3.1. Verdict Taxonomy
 
-Một tập verdict tối thiểu:
+A minimal verdict set:
 
-- pass: evaluator đã chấm và kết quả đạt ngưỡng.
-- fail: evaluator đã chấm và kết quả không đạt.
-- inconclusive: có chạy đánh giá nhưng không đủ evidence hoặc không thể kết luận.
-- not_applicable: tiêu chí không áp dụng cho case.
-- skipped: case bị bỏ qua theo policy.
+- `pass`: evaluator graded and result met the threshold.
+- `fail`: evaluator graded and result missed the threshold.
+- `inconclusive`: evaluation ran yet lacked evidence or could not conclude.
+- `not_applicable`: criterion does not apply to the case.
+- `skipped`: case skipped per policy.
 
-Không đưa tất cả trạng thái vào một pass/fail counter. not_applicable và skipped không phải quality failures; inconclusive không phải PASS.
+Never lump all states into one pass/fail counter. `not_applicable` and `skipped` are not quality failures; `inconclusive` is not PASS.
 
-### 3.2. Evaluator execution outcome
+### 3.2. Evaluator Execution Outcome
 
-Đo riêng trạng thái thực thi evaluator:
+Measure evaluator execution status separately:
 
-- success: evaluator trả kết quả có cấu trúc.
-- timeout: hết deadline.
-- error: exception, provider failure hoặc output không hợp lệ.
-- cancelled: run bị hủy theo yêu cầu.
+- `success`: evaluator returned a structured result.
+- `timeout`: deadline expired.
+- `error`: exception, provider failure, or invalid output.
+- `cancelled`: run cancelled upon request.
 
-Ví dụ evaluator có thể thực thi thành công nhưng trả verdict inconclusive. Đây là một lần evaluator execution thành công, nhưng case không có quality conclusion. Hai dimension trả lời hai câu hỏi khác nhau.
+For example, an evaluator can execute successfully yet return an `inconclusive` verdict. That is one successful evaluator execution, yet the case has no quality conclusion. The two dimensions answer two different questions.
 
-## 4. Chọn đơn vị đo trước khi chọn metric type
+## 4. Choose the Unit of Observation Before Choosing the Metric Type
 
-Quality metric thường thất bại vì trộn lẫn các đơn vị:
+Quality metrics often fail by mixing units:
 
 - Logical task.
 - Model turn.
 - Tool call.
 - Retrieval query.
 - Evaluation case.
-- Claim được fact-check.
-- Một tiêu chí trên một case.
-- Một evaluation run.
+- Fact-checked claim.
+- One criterion on one case.
+- One evaluation run.
 
-Ví dụ một câu trả lời có 5 claims, evaluator chấm 5 claims. Nếu đếm 5 verdicts như 5 completed tasks, task count bị phóng đại.
+For instance, an answer has 5 claims and the evaluator grades all 5 claims. Counting 5 verdicts as 5 completed tasks inflates task counts.
 
-### 4.1. Định nghĩa event contract
+### 4.1. Define the Event Contract
 
-Một event evaluation nên xác định:
+An evaluation event should define:
 
-| Trường | Ý nghĩa | Dùng cho metric? |
+| Field | Meaning | Used in metrics? |
 | --- | --- | --- |
-| case_type | Nhóm case hữu hạn | Có |
-| criterion | Nhóm tiêu chí hữu hạn như relevance/groundedness | Có |
-| verdict | pass/fail/inconclusive/not_applicable/skipped | Có |
-| score | Giá trị score theo rubric | Sample trong distribution |
-| evaluator_outcome | success/timeout/error/cancelled | Có |
-| run_id | ID duy nhất của run | Trace/store |
-| case_id | ID duy nhất của case | Evaluation store |
-| claim_id | ID claim riêng | Evaluation store |
-| rubric_version | Phiên bản rubric | Metadata; chỉ làm tag khi tập version hữu hạn |
-| evidence | Source spans/doc references | Evaluation store/trace |
+| `case_type` | Bounded case category | Yes |
+| `criterion` | Bounded criterion such as relevance/groundedness | Yes |
+| `verdict` | pass/fail/inconclusive/not_applicable/skipped | Yes |
+| `score` | Score value per rubric | Sample in distribution |
+| `evaluator_outcome` | success/timeout/error/cancelled | Yes |
+| `run_id` | Unique run ID | Trace/store |
+| `case_id` | Unique case ID | Evaluation store |
+| `claim_id` | Individual claim ID | Evaluation store |
+| `rubric_version` | Rubric version | Metadata; tag only when version set is bounded |
+| `evidence` | Source spans/doc references | Evaluation store/trace |
 
-Metric contract phải ghi rõ **mỗi event được ghi đúng một lần ở thời điểm nào**. Retry evaluator không được vô tình đếm một case hoàn tất nhiều lần.
+The metric contract must specify **exactly when each event is recorded once**. Evaluator retries must never accidentally count a completed case multiple times.
 
-### 4.2. Một case có nhiều criteria
+### 4.2. One Case with Multiple Criteria
 
-Nếu một case được chấm relevance, groundedness và factual correctness, hãy xác định:
+If one case is graded on relevance, groundedness, and factual correctness, specify:
 
-- Mỗi criterion có một verdict riêng.
-- Một case có thể PASS relevance nhưng FAIL factual correctness.
-- Overall case verdict được tính theo rubric đã công bố.
-- Case completion chỉ tăng một lần khi evaluation run chốt trạng thái.
+- Each criterion has its own verdict.
+- A case can PASS relevance yet FAIL factual correctness.
+- Overall case verdict follows the published rubric.
+- Case completion increments only once when the evaluation run finalizes its state.
 
-Không lấy trung bình các verdict enum như thể chúng là số liên tục. Nếu cần score tổng hợp, định nghĩa công thức và trọng số rõ ràng.
+Never average verdict enums as if they were continuous numbers. If an aggregate score is needed, define an explicit formula and weights.
 
-## 5. Chọn metric type phù hợp
+## 5. Choosing the Right Metric Type
 
-Micrometer cung cấp các meter phổ biến. Hãy chọn theo semantics của dữ liệu.
+Micrometer provides standard meter types. Choose based on data semantics.
 
-| Meter | Dùng khi | Ví dụ |
+| Meter | Use when | Example |
 | --- | --- | --- |
-| Counter | Đếm event tích lũy | Evaluation cases completed, quality FAIL |
-| DistributionSummary | Phân bố giá trị số không phải thời gian | Relevance score, groundedness score, retrieved document count |
-| Timer | Đo thời gian thực thi | Evaluator latency, evaluation case duration |
-| Gauge | Trạng thái tức thời | Evaluation runs in-flight, queue depth |
+| Counter | Counting cumulative events | Evaluation cases completed, quality FAIL |
+| DistributionSummary | Non-duration numeric value distributions | Relevance score, groundedness score, retrieved document count |
+| Timer | Measuring execution duration | Evaluator latency, evaluation case duration |
+| Gauge | Instantaneous state | In-flight evaluation runs, queue depth |
 
-### 5.1. Counter cho verdict
+### 5.1. Counter for Verdicts
 
-Counter phù hợp với số lần case được chốt verdict:
+Counter fits counting cases finalized with a verdict:
 
 ~~~text
 app.ai.eval.criterion.completed{case_type="rag",verdict="pass"}
@@ -174,106 +174,106 @@ app.ai.eval.criterion.completed{case_type="rag",verdict="fail"}
 app.ai.eval.criterion.completed{case_type="rag",verdict="inconclusive"}
 ~~~
 
-Counter criterion.completed tăng một lần cho mỗi kết quả cuối của một case-criterion theo contract. Nếu cần đếm overall case completion, dùng meter riêng và chỉ tăng khi tất cả criteria bắt buộc đã chốt. Không increment lại khi dashboard query hoặc khi report được đọc.
+The `criterion.completed` Counter increments once for each final outcome of a case-criterion per contract. If you need overall case completion counts, use a separate meter incremented only once all required criteria are finalized. Never re-increment on dashboard queries or report reads.
 
-### 5.2. DistributionSummary cho score
+### 5.2. `DistributionSummary` for Scores
 
-Score relevance từ 0 đến 1 là một phân bố số. DistributionSummary giữ count, total và có thể cấu hình histogram. Nó cho phép tính mean và phân bố theo nhóm.
+A relevance score from 0 to 1 is a numeric distribution. `DistributionSummary` keeps count, total, and optional histograms. It supports computing means and grouped distributions.
 
-Không chỉ lưu mean nếu tail distribution quan trọng. Hai phiên bản có mean 0,85 nhưng một phiên bản có nhiều score gần 0 hơn vẫn có thể có rủi ro chất lượng khác.
+Do not track only the mean if tail distributions matter. Two versions sharing a 0.85 mean can still carry different quality risks if one has many more scores near 0.
 
-### 5.3. Timer cho evaluator latency
+### 5.3. Timer for Evaluator Latency
 
-Timer đo thời gian chạy judge/evaluator. Ghi cả thành công, timeout và error với outcome tag riêng để p95 không chỉ đại diện cho các ca thành công nhanh.
+Timer measures judge/evaluator run duration. Record successes, timeouts, and errors with distinct `outcome` tags so p95 does not reflect only fast successful calls.
 
-Nếu evaluator chạy bất đồng bộ, timer phải bao trùm toàn bộ khoảng thời gian theo contract: từ lúc nhận case đến khi có verdict cuối hoặc trạng thái lỗi cuối.
+If the evaluator runs asynchronously, the timer must span the entire duration per contract: from receiving the case until a final verdict or terminal error state arrives.
 
-### 5.4. Gauge cho backlog
+### 5.4. Gauge for Backlog
 
-Gauge phù hợp cho số evaluation runs đang chạy hoặc queue depth tại thời điểm scrape. Không dùng Gauge để đếm tổng case đã chấm; đó là Counter.
+Gauge fits currently running evaluation runs or queue depth at scrape time. Never use a Gauge to count total graded cases; that belongs in a Counter.
 
-## 6. Thiết kế metric catalog cho chất lượng Spring AI
+## 6. Designing a Metric Catalog for Spring AI Quality
 
-Một metric catalog nhỏ, có contract rõ ràng sẽ dễ duy trì hơn hàng chục metric trùng nghĩa.
+A small metric catalog with clear contracts is far easier to maintain than dozens of overlapping metrics.
 
-| Metric logic | Type | Labels hữu hạn | Ý nghĩa |
+| Logical metric | Type | Bounded labels | Meaning |
 | --- | --- | --- | --- |
-| app.ai.eval.criterion.completed | Counter | case_type, criterion, verdict | Kết quả cuối của một case-criterion |
-| app.ai.eval.score | DistributionSummary | case_type, criterion | Phân bố score hợp lệ |
-| app.ai.eval.execution | Counter | evaluator, outcome | Kết quả thực thi evaluator |
-| app.ai.eval.duration | Timer | evaluator, outcome | Thời gian evaluation |
-| app.ai.eval.claim.checked | Counter | claim_type, verdict | Claim đã được kiểm tra |
-| app.ai.rag.retrieval.relevant | Counter | case_type | Số relevant documents tìm được trong fixture có nhãn |
-| app.ai.tool.selection | Counter | tool_family, selection_outcome | Kết quả đánh giá tool selection |
-| app.ai.eval.run.inflight | Gauge | Không hoặc run_type hữu hạn | Run đang thực thi |
+| `app.ai.eval.criterion.completed` | Counter | `case_type`, `criterion`, `verdict` | Final result of one case-criterion |
+| `app.ai.eval.score` | DistributionSummary | `case_type`, `criterion` | Distribution of valid scores |
+| `app.ai.eval.execution` | Counter | `evaluator`, `outcome` | Evaluator execution outcome |
+| `app.ai.eval.duration` | Timer | `evaluator`, `outcome` | Evaluation duration |
+| `app.ai.eval.claim.checked` | Counter | `claim_type`, `verdict` | Claims checked |
+| `app.ai.rag.retrieval.relevant` | Counter | `case_type` | Relevant documents found in labeled fixtures |
+| `app.ai.tool.selection` | Counter | `tool_family`, `selection_outcome` | Tool selection evaluation result |
+| `app.ai.eval.run.inflight` | Gauge | None or bounded `run_type` | Currently executing runs |
 
-Tên trên là **custom metric do ứng dụng định nghĩa**, không khẳng định Spring AI tự export sẵn các meter này.
+The names above are **application-defined custom metrics**, not claims that Spring AI exports these meters automatically.
 
-### 6.1. Không bắt đầu bằng một metric quality score tổng hợp
+### 6.1. Do Not Start with a Single Composite Quality Score Metric
 
-Một score tổng hợp duy nhất dễ che giấu nguyên nhân:
+A single composite score easily masks root causes:
 
-- Relevance cao nhưng factual correctness thấp.
-- Groundedness cao nhưng tool selection sai.
-- Retrieval recall tốt nhưng answer synthesis kém.
-- PASS rate cao nhưng coverage thấp.
+- High relevance yet low factual correctness.
+- High groundedness yet wrong tool selection.
+- Good retrieval recall yet poor answer synthesis.
+- High PASS rate yet low coverage.
 
-Hãy đo các criteria riêng trước. Nếu sản phẩm cần một overall score, định nghĩa nó ở evaluation report với rubric/version rõ ràng, sau đó mới cân nhắc metric tổng hợp.
+Measure individual criteria first. If the product needs an overall score, define it in evaluation reports with an explicit rubric/version before considering a composite metric.
 
-### 6.2. Chọn labels có giá trị vận hành
+### 6.2. Pick Operationally Useful Labels
 
-Labels thường có ích:
+Commonly useful labels:
 
-- case_type: rag, tool, multi_turn, no_tool, other.
-- criterion: relevance, groundedness, fact_check, tool_selection, other.
-- verdict: pass, fail, inconclusive, not_applicable, skipped.
-- evaluator: rule_based, model_judge, human, other.
-- evaluator_outcome: success, timeout, error, cancelled.
+- `case_type`: `rag`, `tool`, `multi_turn`, `no_tool`, `other`.
+- `criterion`: `relevance`, `groundedness`, `fact_check`, `tool_selection`, `other`.
+- `verdict`: `pass`, `fail`, `inconclusive`, `not_applicable`, `skipped`.
+- `evaluator`: `rule_based`, `model_judge`, `human`, `other`.
+- `evaluator_outcome`: `success`, `timeout`, `error`, `cancelled`.
 
-Chỉ thêm dimension nếu có câu hỏi dashboard/alert cụ thể. Không dùng raw prompt, case ID, run ID, user ID, document ID hoặc exception message làm metric labels.
+Add a dimension only when a specific dashboard/alert question needs it. Never use raw prompts, case IDs, run IDs, user IDs, document IDs, or exception messages as metric labels.
 
-## 7. Định nghĩa score và ngưỡng trước khi ghi metric
+## 7. Defining Scores and Thresholds Before Recording Metrics
 
-Score chỉ có ý nghĩa khi biết rubric, miền giá trị và cách diễn giải.
+A score is meaningful only when its rubric, range, and interpretation are known.
 
-Ví dụ relevance score:
+Example relevance score:
 
-- Miền score: 0.0 đến 1.0.
-- 0.0: câu trả lời không liên quan theo rubric.
-- 0.5: có liên quan một phần nhưng thiếu khía cạnh quan trọng.
-- 1.0: đáp ứng đầy đủ yêu cầu liên quan.
+- Score range: 0.0 to 1.0.
+- 0.0: answer is irrelevant per rubric.
+- 0.5: partially relevant yet missing key aspects.
+- 1.0: fully satisfies relevance requirements.
 
-Các mức này chỉ là ví dụ. Rubric thật phải mô tả tiêu chí và ví dụ chấm điểm để người đánh giá, rule-based evaluator và model judge áp dụng nhất quán.
+These levels are illustrative only. A real rubric must document criteria and grading examples so human reviewers, rule-based evaluators, and model judges apply it consistently.
 
-### 7.1. Score và verdict không nhất thiết tương đương
+### 7.1. Score and Verdict Are Not Necessarily Equivalent
 
-Ví dụ này giả định rubric chuẩn hóa score đến hai chữ số thập phân và dùng ngưỡng:
+This example assumes the rubric normalizes scores to two decimal places and uses thresholds:
 
 | Score | Verdict |
 | --- | --- |
 | 0.80–1.00 | PASS |
 | 0.00–0.79 | FAIL |
-| Không đủ evidence | INCONCLUSIVE |
+| Insufficient evidence | INCONCLUSIVE |
 
-Không tự chuyển INCONCLUSIVE thành score 0. Cũng không mặc định score 0 luôn là FAIL nếu rubric cho phép score chưa được tính hoặc tiêu chí không áp dụng. Với criterion chỉ có verdict, score có thể null; với criterion có score, caller phải đảm bảo verdict phù hợp với ngưỡng rubric trước khi ghi metric.
+Never turn INCONCLUSIVE into score 0. Nor assume score 0 is always FAIL if the rubric allows uncomputed scores or non-applicable criteria. For verdict-only criteria, `score` can be null; for scored criteria, callers must ensure `verdict` matches rubric thresholds before recording metrics.
 
-### 7.2. Không thay đổi rubric âm thầm
+### 7.2. Never Change a Rubric Silently
 
-Nếu ngưỡng PASS đổi từ 0.80 sang 0.85, pass rate có thể giảm dù câu trả lời không thay đổi. Khi đó, dashboard đang so hai định nghĩa khác nhau.
+If the PASS threshold shifts from 0.80 to 0.85, the pass rate can drop even when answers did not change. Dashboards would then compare two different definitions.
 
-Hãy lưu rubric version trong evaluation result store. Chỉ dùng rubric_version làm metric label nếu tập giá trị đồng thời hữu hạn và thực sự cần so sánh rollout. Với báo cáo dài hạn, lưu kết quả chi tiết trong evaluation store và tổng hợp theo batch.
+Store the rubric version in the evaluation result store. Use `rubric_version` as a metric label only if concurrent values stay bounded and rollout comparison genuinely requires it. For long-term reporting, keep detailed results in the evaluation store and aggregate by batch.
 
-### 7.3. Score ngoài miền hoặc không hữu hạn
+### 7.3. Out-of-Range or Non-Finite Scores
 
-Không ghi NaN, positive infinity, negative infinity hoặc score ngoài miền vào DistributionSummary. Kiểm tra score có hữu hạn, nằm trong miền rubric, và evaluator có trả schema đúng không. Nếu không hợp lệ, ghi evaluator outcome error/invalid_output và giữ raw result trong nơi lưu chi tiết có kiểm soát.
+Never record `NaN`, positive infinity, negative infinity, or out-of-range scores into `DistributionSummary`. Validate that the score is finite, lies within the rubric range, and that the evaluator returned a valid schema. If invalid, record evaluator outcome `error`/`invalid_output` and store the raw output in a controlled detail store.
 
-## 8. Đăng ký custom meter bằng Micrometer
+## 8. Registering Custom Meters with Micrometer
 
-Trong Spring Boot, có thể inject MeterRegistry vào một bean để đăng ký và cập nhật meter. Dùng cùng một class làm điểm ghi metric giúp các code path không tự đặt tên hoặc tags khác nhau.
+In Spring Boot, inject `MeterRegistry` into a dedicated bean to register and update meters. Having a single class as the metric recording point prevents different code paths from inventing divergent names or tags.
 
-### 8.1. Class QualityMetrics
+### 8.1. The `QualityMetrics` Class
 
-Ví dụ sau dùng Java 17 và Micrometer. Các enum tạo ra tập tag values hữu hạn; score được validate trước khi ghi.
+The example below uses Java 17 and Micrometer. Enums enforce bounded tag values; scores are validated before recording.
 
 ~~~java
 import java.time.Duration;
@@ -449,30 +449,30 @@ public final class QualityMetrics {
 }
 ~~~
 
-### 8.2. Vì sao tách recordVerdict và recordExecution?
+### 8.2. Why Separate `recordVerdict` and `recordExecution`?
 
-Hai method có hai thời điểm và đơn vị khác nhau:
+The two methods represent different timings and units:
 
-- recordExecution được gọi một lần cho mỗi lần evaluator thực thi kết thúc, kể cả timeout/error.
-- recordVerdict được gọi một lần khi criterion có kết quả cuối theo contract. Một evaluator timeout không tạo quality verdict.
+- `recordExecution` is called once for every completed evaluator execution, including timeouts/errors.
+- `recordVerdict` is called once when a criterion receives its final verdict per contract. An evaluator timeout does not produce a quality verdict.
 
-Nếu evaluator retry ba lần rồi lần thứ ba thành công, execution counter tăng ba lần với ba outcome tương ứng, còn criterion verdict counter tăng một lần khi criterion được chốt.
+If an evaluator retries three times and succeeds on the third attempt, the execution counter increments three times with the three corresponding outcomes, while the criterion verdict counter increments once when the criterion finalizes.
 
-### 8.3. Không tạo meter theo raw input
+### 8.3. Never Create Meters from Raw Inputs
 
-Ví dụ dùng enum giúp code chỉ có thể truyền các giá trị taxonomy đã định nghĩa. Nếu input đến từ model/provider/plugin, phải map vào enum trước. Không truyền tên tool, model ID, prompt hoặc exception message trực tiếp vào tag.
+Using enums ensures code can only pass defined taxonomy values. When input comes from a model/provider/plugin, map it into the enum first. Never pass tool names, model IDs, prompts, or exception messages straight into tags.
 
-### 8.4. Đăng ký meter sớm hay lazy?
+### 8.4. Pre-Register Meters Early or Lazily?
 
-Micrometer meter thường được tạo khi builder được register. Ví dụ trên tạo meter khi method được gọi lần đầu. Nếu dashboard cần hiển thị zero cho mọi criterion/case type ngay từ đầu, có thể pre-register tập tổ hợp nhỏ đã biết trong lifecycle khởi động.
+Micrometer meters are normally created when the builder's `register` method runs. The example above creates meters on first method call. If dashboards must show zeros for every criterion/case type from the start, pre-register a small known set of combinations during startup.
 
-Không pre-register tích Descartes của nhiều chiều lớn. Chỉ khởi tạo các series mà dashboard thật sự cần; theo dõi scrape và exporter output để xác nhận zero được xuất như kỳ vọng.
+Do not pre-register the Cartesian product of many large dimensions. Only initialize series the dashboard genuinely needs; inspect scrape and exporter output to confirm zeros are exported as expected.
 
-## 9. Gắn custom Observation với bước evaluation
+## 9. Attaching a Custom `Observation` to an Evaluation Step
 
-Metrics tổng hợp theo nhóm. Observation tạo một phạm vi hoạt động có thể liên kết logs/traces và thời gian thực thi. Khi ứng dụng đã dùng Micrometer Observation/Tracing, có thể thêm custom Observation cho evaluator hoặc quality check.
+Metrics aggregate by group. `Observation` creates an activity scope that links logs/traces and execution timing. When an application already uses Micrometer Observation/Tracing, you can wrap evaluators or quality checks with a custom `Observation`.
 
-### 9.1. Ví dụ custom Observation
+### 9.1. Custom `Observation` Example
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -496,7 +496,7 @@ public final class EvaluationObservation {
             String runReference,
             Runnable evaluation
     ) {
-        // runReference phải là opaque reference, không chứa PII hoặc prompt text.
+        // runReference must be an opaque reference, free of PII or prompt text.
         Observation.createNotStarted(
                         "app.ai.evaluation",
                         observationRegistry)
@@ -511,40 +511,40 @@ public final class EvaluationObservation {
 }
 ~~~
 
-Đây là ví dụ API Micrometer Observation. Observation được tạo trước khi có verdict; sau khi evaluator chạy, code ghi verdict bằng QualityMetrics. Không đưa raw prompt, user ID hay dữ liệu riêng tư vào span attributes.
+This demonstrates the Micrometer `Observation` API. The observation starts before the verdict exists; after the evaluator finishes, code records the verdict via `QualityMetrics`. Never put raw prompts, user IDs, or private data into span attributes.
 
-### 9.2. Low-cardinality và high-cardinality
+### 9.2. Low-Cardinality vs. High-Cardinality
 
-Low-cardinality values có thể được chuyển thành metric tags qua Observation handler. Chỉ dùng các giá trị hữu hạn như component, case_type, criterion và outcome.
+Low-cardinality values may be turned into metric tags by Observation handlers. Use only bounded values such as `component`, `case_type`, `criterion`, and `outcome`.
 
-High-cardinality values phù hợp hơn với trace/span attributes nếu tracing backend và privacy policy cho phép. Không đưa run ID, case ID, conversation ID hoặc trace ID thành metric tags. Dù high-cardinality không tạo series metric qua handler chuẩn, dữ liệu này vẫn cần retention, access control và giới hạn kích thước.
+High-cardinality values fit trace/span attributes better when allowed by the tracing backend and privacy policy. Never promote run ID, case ID, conversation ID, or trace ID into metric tags. Even when high-cardinality keys do not spawn metric series under standard handlers, that data still needs retention, access controls, and size bounds.
 
-### 9.3. Không tạo Observation trùng với Spring AI
+### 9.3. Do Not Duplicate Spring AI Observations
 
-Spring AI có instrumentation cho các hoạt động framework như ChatClient/model/tool tùy phiên bản và cấu hình. Custom Observation nên bao quanh bước nghiệp vụ chưa được đo, ví dụ evaluation, rubric scoring hoặc business verification. Tránh tạo span mới lặp lại cùng operation chỉ để có một tên metric khác.
+Spring AI already instruments framework operations like `ChatClient`/model/tool depending on version and config. Custom Observations should wrap unmeasured business steps such as evaluation, rubric scoring, or business verification. Avoid creating duplicate spans over the exact same operation just to get a different metric name.
 
-## 10. Tích hợp với online và offline evaluation
+## 10. Integrating with Online and Offline Evaluation
 
-Custom quality metric có thể được ghi từ hai luồng chính.
+Custom quality metrics can be emitted from two primary flows.
 
-### 10.1. Online evaluation
+### 10.1. Online Evaluation
 
-Online evaluation kiểm tra một phần traffic production hoặc những tác vụ có rủi ro cao.
+Online evaluation inspects a slice of production traffic or high-risk tasks.
 
-Luồng tham khảo:
+Reference flow:
 
-1. Request hoàn tất và lưu kết quả/trace cần thiết theo policy.
-2. Chọn sample hoặc trigger evaluator theo rule.
-3. Evaluator chạy đồng bộ hoặc bất đồng bộ.
-4. Ghi evaluator execution outcome.
-5. Nếu có verdict hợp lệ, ghi quality metric đúng một lần.
-6. Lưu evidence và evaluator metadata vào kho kết quả.
+1. Request completes and stores necessary outputs/traces per policy.
+2. Select sample or trigger evaluator per rules.
+3. Evaluator runs synchronously or asynchronously.
+4. Record evaluator execution outcome.
+5. If a valid verdict is produced, record the quality metric exactly once.
+6. Persist evidence and evaluator metadata to the result store.
 
-Không nhất thiết chạy model judge cho mọi request. Sampling giúp kiểm soát cost và latency; nhưng báo cáo phải nêu tỷ lệ sampling và phương pháp chọn mẫu để tránh diễn giải sample như toàn bộ traffic.
+You do not need to run a model judge on every request. Sampling controls cost and latency, provided reports disclose sampling rates and selection methods so sampled results are not misread as full traffic.
 
-### 10.1.1. Ghi execution và verdict ở đúng điểm
+#### 10.1.1. Recording Execution and Verdict at the Right Points
 
-Ví dụ luồng đồng bộ:
+Synchronous flow example:
 
 ~~~java
 import java.time.Duration;
@@ -576,93 +576,93 @@ try {
 }
 ~~~
 
-Đây là skeleton tích hợp; EvaluationResult, evaluator và input thuộc domain của ứng dụng. Runtime exception khác được giữ ở outcome ERROR mặc định. Với async evaluator, đặt finally tương đương tại completion/cancel callback thay vì ngay sau khi tạo Future/Publisher.
+This is an integration skeleton; `EvaluationResult`, `evaluator`, and `input` belong to the application domain. Other runtime exceptions retain the default `ERROR` outcome. For async evaluators, place the equivalent `finally` logic inside completion/cancellation callbacks rather than immediately after creating a `Future`/`Publisher`.
 
-### 10.2. Offline evaluation
+### 10.2. Offline Evaluation
 
-Offline evaluation chạy dataset có version, fixture và rubric cố định:
+Offline evaluation runs versioned datasets with fixed fixtures and rubrics:
 
-1. Tạo evaluation run với dataset/rubric/model/prompt metadata.
-2. Chạy từng case và thu kết quả.
-3. Ghi metric tổng hợp theo case_type/criterion/verdict.
-4. Ghi run summary và case-level evidence vào evaluation store.
-5. So sánh với baseline cùng dataset, rubric và điều kiện càng tương đồng càng tốt.
+1. Create an evaluation run with dataset/rubric/model/prompt metadata.
+2. Execute each case and collect outputs.
+3. Record aggregated metrics by `case_type`/`criterion`/`verdict`.
+4. Store run summaries and case-level evidence in the evaluation store.
+5. Compare against baselines under identical dataset, rubric, and conditions as closely as possible.
 
-Không đưa từng run ID/case ID thành labels trong Prometheus. Dùng metrics để xem xu hướng tổng hợp; dùng evaluation store để drill down.
+Do not push individual run IDs/case IDs as labels into Prometheus. Use metrics for aggregate trends; use the evaluation store for drill-down.
 
-### 10.3. Đừng trộn online và offline trong cùng một mẫu số
+### 10.3. Do Not Mix Online and Offline in the Same Denominator
 
-Online sample có thể bị lệch bởi traffic distribution và sampling policy. Offline dataset có thể cân bằng case types và chứa nhiều edge cases. Nếu gộp chúng thành một pass rate duy nhất, dashboard không còn cho biết nguồn thay đổi đến từ đâu.
+Online samples can be skewed by traffic distributions and sampling policies. Offline datasets may balance case types and emphasize edge cases. Merging them into one pass rate hides where changes came from.
 
-Có thể dùng một label hữu hạn evaluation_mode=online|offline nếu cần so sánh. Định nghĩa mẫu số và thời gian tổng hợp riêng cho từng mode.
+Use a bounded label `evaluation_mode=online|offline` if comparison is needed. Define denominators and aggregation windows separately for each mode.
 
-## 11. Chọn tiêu chí chất lượng cho RAG
+## 11. Choosing Quality Criteria for RAG
 
-RAG có nhiều điểm đo. Không dùng một relevance score để đại diện toàn bộ pipeline.
+RAG has multiple measurement points. Never let a single relevance score represent the whole pipeline.
 
-| Tiêu chí | Đơn vị đánh giá | Cách đo gợi ý |
+| Criterion | Evaluation unit | Suggested measurement |
 | --- | --- | --- |
-| Retrieval precision@k | Query có ground truth | Tỷ lệ documents được lấy top-k là relevant |
-| Retrieval recall@k | Query có tập relevant docs chuẩn | Tỷ lệ relevant docs tìm được trong top-k |
-| MRR | Query | Reciprocal rank của relevant result đầu tiên |
-| nDCG@k | Query có graded relevance | Chất lượng thứ tự xếp hạng |
-| Context relevance | Retrieved chunk/query | Judge hoặc human rubric |
-| Answer relevance | Câu trả lời/case | Câu trả lời có đáp ứng câu hỏi |
-| Groundedness | Claim/answer | Claim có evidence hỗ trợ |
-| Faithfulness | Answer/source context | Nội dung có trung thành với context |
-| Citation correctness | Citation/claim | Citation có thực sự hỗ trợ claim |
+| Retrieval precision@k | Query with ground truth | Fraction of top-k retrieved docs that are relevant |
+| Retrieval recall@k | Query with gold relevant doc set | Fraction of relevant docs found in top-k |
+| MRR | Query | Reciprocal rank of the first relevant result |
+| nDCG@k | Query with graded relevance | Ranking order quality |
+| Context relevance | Retrieved chunk/query | Judge or human rubric |
+| Answer relevance | Answer/case | Whether the answer addresses the question |
+| Groundedness | Claim/answer | Whether claims are backed by evidence |
+| Faithfulness | Answer/source context | Whether content stays faithful to context |
+| Citation correctness | Citation/claim | Whether the citation actually supports the claim |
 
-### 11.1. Chỉ tính retrieval recall khi có ground truth
+### 11.1. Compute Retrieval Recall Only with Ground Truth
 
-Recall@k cần biết tập tài liệu liên quan chuẩn. Nếu không có ground truth, không thể gọi số retrieved documents là recall. Có thể ghi documents count hoặc evaluator relevance proxy, nhưng phải đặt tên đúng.
+Recall@k requires knowing the gold set of relevant documents. Without ground truth, you cannot call retrieved document counts "recall." You can record document counts or evaluator relevance proxies, provided they are named accurately.
 
-### 11.2. Không lấy chunk count thay cho quality
+### 11.2. Do Not Substitute Chunk Count for Quality
 
-Retriever trả 20 chunks không có nghĩa tốt hơn trả 5 chunks. Số lượng là operational/context-size metric. Relevance, recall và groundedness là quality metric cần rubric hoặc nhãn tham chiếu.
+Returning 20 chunks is not inherently better than returning 5 chunks. Count is an operational/context-size metric. Relevance, recall, and groundedness are quality metrics requiring rubrics or reference labels.
 
-### 11.3. Ghi rõ cấp đo
+### 11.3. Specify the Measurement Level
 
-Nếu chấm 10 chunks trong một query, hãy phân biệt chunk-level relevance samples, query-level retrieval verdict và task-level answer verdict. Nếu không, một query trả nhiều chunks có thể chi phối score trung bình hơn query khác.
+If grading 10 chunks for one query, separate chunk-level relevance samples, query-level retrieval verdicts, and task-level answer verdicts. Otherwise, a query returning more chunks dominates the mean score more than another query.
 
-## 12. Chọn tiêu chí chất lượng cho tool calling
+## 12. Choosing Quality Criteria for Tool Calling
 
-Tool calling cũng cần đo theo nhiều bước. Một lần model đề xuất tool không đồng nghĩa tool đã được chạy; tool chạy thành công không đồng nghĩa business action đã hoàn tất.
+Tool calling also requires multi-step measurement. A model proposing a tool does not mean the tool ran; a tool executing successfully does not mean the business action completed.
 
-### 12.1. Các giai đoạn cần phân biệt
+### 12.1. Stages to Distinguish
 
-| Giai đoạn | Sự kiện | Metric gợi ý |
+| Stage | Event | Suggested metric |
 | --- | --- | --- |
-| Tool proposal | Model đề xuất tool/function | Proposed tool family |
-| Tool selection | Tool được chọn có đúng với expected action không? | Selection verdict |
-| Argument validation | Arguments có đúng schema và policy không? | Argument validation outcome |
-| Dispatch | Dispatcher cho phép hoặc từ chối | Dispatch decision |
-| Execution | Handler thực sự chạy | Execution outcome/latency |
-| Business verification | Source of truth xác nhận hậu điều kiện | Verified business outcome |
+| Tool proposal | Model proposes tool/function | Proposed tool family |
+| Tool selection | Does chosen tool match expected action? | Selection verdict |
+| Argument validation | Do arguments match schema and policy? | Argument validation outcome |
+| Dispatch | Dispatcher permits or denies | Dispatch decision |
+| Execution | Handler actually executes | Execution outcome/latency |
+| Business verification | Source of truth confirms postconditions | Verified business outcome |
 
-Một tool bị policy từ chối không phải execution timeout. Một handler trả response thành công nhưng business operation còn PENDING không phải verified completion.
+A tool denied by policy is not an execution timeout. A handler returning success while the business operation remains PENDING is not a verified completion.
 
-### 12.2. Tool selection accuracy
+### 12.2. Tool Selection Accuracy
 
-Với dataset có expected tool:
+With a dataset specifying expected tools:
 
 \[
 \text{Tool selection accuracy}
-=\frac{\text{Cases chọn đúng tool}}{\text{Cases có expected tool}}
+=\frac{\text{Cases selecting the right tool}}{\text{Cases expecting a tool}}
 \]
 
-Phải định nghĩa rõ case không cần tool, trường hợp nhiều tool hợp lệ và trường hợp tool được chọn đúng nhưng arguments sai.
+Explicitly define cases requiring no tool, cases where multiple tools are valid, and cases where the right tool was chosen with wrong arguments.
 
-### 12.3. Business verification
+### 12.3. Business Verification
 
-Với thao tác ghi dữ liệu như tạo refund, chỉ ghi verified success khi source of truth xác nhận trạng thái hoàn tất theo contract. Nếu tool trả ACCEPTED/PENDING, metric nên biểu diễn accepted/pending hoặc operation state riêng.
+For write operations like creating a refund, record verified success only when the source of truth confirms completion per contract. If the tool returns ACCEPTED/PENDING, metrics should reflect `accepted`/`pending` or operation states separately.
 
-Nếu timeout xảy ra sau khi backend có thể đã nhận lệnh, hãy kiểm tra operation ID/idempotency state trước retry. Không ghi business failure chỉ dựa vào việc client không nhận được response.
+If a timeout occurs when the backend might already have received the command, check operation ID/idempotency state before retrying. Do not record a business failure solely because the client missed the response.
 
-## 13. PromQL cho quality metrics
+## 13. PromQL for Quality Metrics
 
-Micrometer Prometheus registry thường chuẩn hóa tên meter thành tên metric Prometheus và thêm hậu tố theo loại meter. Các truy vấn dưới đây giả định exporter đang phát đúng các series minh họa; hãy kiểm tra scrape output thực tế trước khi dùng.
+The Micrometer Prometheus registry typically normalizes meter names into Prometheus metric names and adds meter-type suffixes. The queries below assume the exporter emits the illustrated series; verify actual scrape output before using them.
 
-### 13.1. PASS rate trên các verdict có kết luận
+### 13.1. PASS Rate Over Conclusive Verdicts
 
 ~~~promql
 sum by (case_type, criterion) (
@@ -674,9 +674,9 @@ sum by (case_type, criterion) (
 )
 ~~~
 
-Mẫu số chỉ gồm PASS và FAIL, tức những criterion có verdict nhị phân. Không đưa INCONCLUSIVE, NOT_APPLICABLE hoặc SKIPPED vào mẫu số này. Nếu mẫu số bằng 0 hoặc query rỗng, hiển thị N/A/no evaluated criteria.
+The denominator includes only PASS and FAIL—criteria with a binary verdict. Exclude INCONCLUSIVE, NOT_APPLICABLE, and SKIPPED from this denominator. If the denominator is 0 or the query is empty, display N/A/no evaluated criteria.
 
-### 13.2. Inconclusive rate
+### 13.2. Inconclusive Rate
 
 ~~~promql
 sum by (case_type, criterion) (
@@ -690,11 +690,11 @@ sum by (case_type, criterion) (
 )
 ~~~
 
-Inconclusive rate tăng có thể cho thấy thiếu evidence, rubric chưa rõ, evaluator không ổn định hoặc case/criterion mix thay đổi. Hãy xem evaluator execution error riêng để tìm nguyên nhân.
+A rising inconclusive rate may point to missing evidence, unclear rubrics, unstable evaluators, or shifting case/criterion mixes. Check evaluator execution errors separately to locate the cause.
 
-### 13.3. Mean score đúng cách
+### 13.3. Computing Mean Score Properly
 
-DistributionSummary xuất count và sum. Mean theo nhóm cần lấy tổng sum chia tổng count:
+`DistributionSummary` exports count and sum. Grouped mean must divide total sum by total count:
 
 ~~~promql
 sum by (case_type, criterion) (
@@ -706,9 +706,9 @@ sum by (case_type, criterion) (
 )
 ~~~
 
-Không lấy trung bình của các mean theo instance hoặc từng case group nếu số sample khác nhau. Tính tổng có trọng số bằng sum/count.
+Never average per-instance or per-group means when sample counts differ. Compute the weighted mean via `sum/count`.
 
-### 13.4. Tỷ lệ evaluator execution error
+### 13.4. Evaluator Execution Error Rate
 
 ~~~promql
 sum by (evaluator) (
@@ -720,11 +720,11 @@ sum by (evaluator) (
 )
 ~~~
 
-Đây là tỷ lệ evaluator attempts kết thúc timeout/error. Nó không phải quality failure rate.
+This is the rate of evaluator attempts ending in timeout/error. It is not the quality failure rate.
 
-### 13.5. Evaluator latency p95
+### 13.5. Evaluator Latency p95
 
-Nếu Timer histogram được bật:
+When Timer histograms are enabled:
 
 ~~~promql
 histogram_quantile(
@@ -735,11 +735,11 @@ histogram_quantile(
 )
 ~~~
 
-Giữ outcome để thấy latency khác nhau giữa success, timeout và error. Nếu chỉ quan sát success, percentile có thể trông tốt dù các lần timeout bị bỏ khỏi histogram.
+Keep `outcome` to see latency differences across success, timeout, and error. Looking only at success can make percentiles look good while timeouts are dropped from the histogram.
 
-### 13.6. Tỷ lệ score đạt ngưỡng
+### 13.6. Ratio of Scores Meeting Threshold
 
-Nếu DistributionSummary publish histogram/SLO buckets tại các mốc 0.79, 0.80 và 1.00:
+If `DistributionSummary` publishes histogram/SLO buckets at boundaries 0.79, 0.80, and 1.00:
 
 ~~~promql
 sum by (case_type, criterion) (
@@ -751,17 +751,17 @@ sum by (case_type, criterion) (
 )
 ~~~
 
-Với score được chuẩn hóa đến hai chữ số thập phân, biểu thức đếm sample từ 0.80 đến 1.00 bằng cách lấy bucket đến 1.0 trừ bucket đến 0.79. Nếu rubric dùng score liên tục không làm tròn, hãy ghi một Counter pass-threshold riêng hoặc thiết kế boundary theo precision thực tế; không suy ra score lớn hơn hoặc bằng 0.8 từ bucket đến 0.8. Tỷ lệ score đạt ngưỡng cần chia cho tổng score count. Hãy xác minh bucket boundaries và cách exporter tạo bucket; SLO bucket phải được cấu hình trước.
+With scores normalized to two decimal places, this expression counts samples from 0.80 to 1.00 by subtracting the `0.79` bucket from the `1.0` bucket. If the rubric uses unrounded continuous scores, emit a dedicated pass-threshold Counter or design boundaries matching actual precision; never infer `score >= 0.8` from the `le="0.8"` bucket. To get the threshold ratio, divide by total score count. Verify exact bucket boundaries and how the exporter formats them; SLO buckets must be pre-configured.
 
-### 13.7. Offline run không nhất thiết phù hợp với rate ngắn
+### 13.7. Offline Runs Do Not Always Fit Short Rate Windows
 
-Nếu evaluation runner chỉ chạy mỗi đêm, rate trong 5 phút có thể rỗng hầu hết thời gian. Dùng increase trên cửa sổ bao trùm batch hoặc đọc run summary từ evaluation store. Không biến thời gian không chạy batch thành PASS rate 100%.
+If an evaluation runner runs only nightly, a 5-minute `rate` is empty most of the time. Use `increase` over a window covering the batch or read run summaries from the evaluation store. Never turn idle periods between batches into a 100% PASS rate.
 
-## 14. Cấu hình DistributionSummary và histogram có kiểm soát
+## 14. Controlled Configuration of `DistributionSummary` and Histograms
 
-Nếu chỉ cần mean score, count và sum thường đủ. Nếu cần phân bố, threshold share hoặc quantile, cấu hình histogram có chủ đích.
+If you only need mean scores, count and sum usually suffice. If you need distributions, threshold shares, or quantiles, configure histograms intentionally.
 
-Ví dụ score có miền 0..1 và các ngưỡng cần theo dõi:
+Example score in range 0..1 with monitored thresholds:
 
 ~~~java
 DistributionSummary.builder("app.ai.eval.score")
@@ -774,148 +774,148 @@ DistributionSummary.builder("app.ai.eval.score")
         .record(score);
 ~~~
 
-SLO boundaries cho phép xem số sample nằm dưới/trên các mốc đã chọn. Nếu cần percentile histogram tổng quát, có thể bật percentile histogram theo backend/registry hỗ trợ; việc đó làm tăng series count và chi phí lưu trữ.
+SLO boundaries let you inspect sample counts below/above selected thresholds. If general percentile histograms are needed, enable percentile histograms per backend/registry support; note that this raises series count and storage cost.
 
-Trước khi bật:
+Before enabling:
 
-1. Chọn threshold có ý nghĩa theo rubric.
-2. Tính số label combinations.
-3. Nhân với số bucket và số series phụ.
-4. Kiểm tra scrape output.
-5. Đánh giá query cost và retention.
+1. Pick thresholds meaningful to the rubric.
+2. Count label combinations.
+3. Multiply by bucket count and auxiliary series.
+4. Check scrape output.
+5. Assess query cost and retention.
 
-Không tạo histogram cho mọi metric chỉ vì có thể.
+Never enable histograms on every metric just because you can.
 
-## 15. Đặt instrumentation ở đúng ranh giới
+## 15. Placing Instrumentation at the Right Boundaries
 
-Ghi metric quá sớm hoặc quá muộn đều tạo semantics sai.
+Recording metrics too early or too late creates broken semantics.
 
-### 15.1. Ghi execution outcome khi evaluator kết thúc
+### 15.1. Record Execution Outcome When the Evaluator Finishes
 
-Một lần evaluator có thể:
+One evaluator invocation can:
 
-- Thành công và trả verdict.
-- Thành công nhưng verdict inconclusive.
-- Timeout.
-- Lỗi parse/schema.
-- Bị hủy.
+- Succeed and return a verdict.
+- Succeed yet return an inconclusive verdict.
+- Time out.
+- Fail parsing/schema validation.
+- Be cancelled.
 
-Execution counter/timer ghi ở cuối mỗi attempt. Quality verdict counter chỉ ghi khi case được chốt verdict hợp lệ.
+Execution counters/timers record at the end of every attempt. Quality verdict counters record only when a case is finalized with a valid verdict.
 
-### 15.2. Ghi verdict một lần tại điểm commit kết quả
+### 15.2. Record Verdict Once at Result Commit Time
 
-Nếu evaluation pipeline có retry, queue redelivery hoặc worker restart, cần idempotency cho việc ghi kết quả. Không ghi criterion completed mỗi lần message được xử lý nếu cùng một run/case/criterion đã được chốt trước đó.
+If the evaluation pipeline has retries, queue redeliveries, or worker restarts, result recording needs idempotency. Do not record criterion completion every time a message is processed if the same run/case/criterion was already finalized earlier.
 
-Một lựa chọn là lưu evaluation result với unique key gồm run ID, case ID và criterion; chỉ khi insert/transition trạng thái thành công mới phát metric criterion completion. Metric không phải source of truth để deduplicate. Nếu cần đếm overall case completion, phát một metric riêng đúng một lần sau khi tất cả criteria bắt buộc đã chốt.
+One approach is storing evaluation results with a unique key `(run_id, case_id, criterion)`; emit the criterion completion metric only when the insert or state transition succeeds. Metrics are not a source of truth for deduplication. If you need overall case completion counts, emit a separate metric exactly once after all required criteria are finalized.
 
-### 15.3. Phân biệt streaming partial và final result
+### 15.3. Distinguish Streaming Partial vs. Final Results
 
-Trong streaming response, score tạm thời hoặc partial claim extraction chưa phải verdict cuối. Chỉ ghi quality verdict khi evaluation contract xác nhận hoàn tất. Nếu cần theo dõi partial processing, tạo metric riêng có tên và semantics rõ.
+In streaming responses, interim scores or partial claim extractions are not final verdicts. Record quality verdicts only when the evaluation contract confirms completion. If partial progress needs tracking, create a separate metric with a clear name and semantics.
 
-### 15.4. Không đo evaluator bằng chính verdict mà nó tạo
+### 15.4. Do Not Measure the Evaluator via the Verdicts It Emits
 
-Evaluator execution error cần được ghi kể cả khi không có quality verdict. Nếu chỉ tạo metric trong nhánh có verdict, evaluator timeout sẽ biến mất khỏi dashboard và quality coverage bị đánh giá quá cao.
+Evaluator execution errors must be recorded even when no quality verdict is produced. Recording metrics only inside the verdict branch makes evaluator timeouts vanish from dashboards and overstates quality coverage.
 
-## 16. Calibration và độ tin cậy của model judge
+## 16. Calibration and Reliability of Model Judges
 
-Model judge là một evaluator có thể sai, thiên lệch hoặc thay đổi theo model/prompt version. Metric judge score không tự động là ground truth.
+A model judge is an evaluator that can err, drift, or shift across model/prompt versions. Judge score metrics are not automatically ground truth.
 
-### 16.1. Đối chiếu với human-labeled sample
+### 16.1. Calibrate Against Human-Labeled Samples
 
-Tạo một tập sample được con người đánh giá theo cùng rubric. So sánh:
+Build a sample set graded by humans under the same rubric. Compare:
 
-- Agreement rate giữa judge và human.
-- Precision/recall cho nhãn FAIL quan trọng.
+- Agreement rate between judge and human.
+- Precision/recall for the critical FAIL label.
 - False pass rate.
 - False fail rate.
-- Tỷ lệ inconclusive.
-- Độ ổn định giữa các lần judge cùng input.
+- Inconclusive rate.
+- Stability across repeated judge runs on identical inputs.
 
-Các thống kê này nên được tính trên tập sample có ground truth, lưu confusion matrix và metadata trong evaluation store. Metric production có thể theo dõi agreement rate theo nhóm hữu hạn nếu sample được thiết kế đại diện.
+Compute these statistics over the ground-truth sample set, storing confusion matrices and metadata in the evaluation store. Production metrics can track agreement rates over bounded cohorts if the sample is designed to be representative.
 
-### 16.2. Version của judge
+### 16.2. Judge Versions
 
-Khi đổi judge model, system prompt hoặc rubric, phân bố verdict có thể thay đổi dù ứng dụng chính không đổi. Lưu judge model/version, judge prompt version và rubric version trong run metadata. Nếu cần canary comparison trên metrics, dùng release cohort hữu hạn và có thời hạn.
+When changing judge model, system prompt, or rubric, verdict distributions can shift even when the main application did not change. Record judge model/version, judge prompt version, and rubric version in run metadata. If canary comparison in metrics is needed, use bounded, time-limited release cohorts.
 
-### 16.3. Không dùng model judge làm oracle duy nhất
+### 16.3. Do Not Rely on a Model Judge as the Sole Oracle
 
-Kết hợp deterministic checks, source-of-truth verification, retrieval ground truth, human review và model judge. Với tác vụ quan trọng, false pass có thể đắt hơn evaluator cost; chọn kiểm tra phù hợp với mức rủi ro.
+Combine deterministic checks, source-of-truth verification, retrieval ground truth, human review, and model judges. For high-stakes tasks, a false pass can be far costlier than evaluator cost; match verification rigor to risk.
 
-## 17. Cardinality, privacy và cost của quality instrumentation
+## 17. Cardinality, Privacy, and Cost of Quality Instrumentation
 
-Quality instrumentation có thể làm cardinality tăng nhanh nếu gắn dataset/case/version ID vào tags.
+Quality instrumentation can rapidly inflate cardinality if dataset/case/version IDs enter tags.
 
-Không dùng các giá trị sau làm metric labels:
+Never use these as metric labels:
 
-- prompt text, answer text hoặc user query.
-- user ID, tenant ID, conversation ID.
-- evaluation run ID, case ID, claim ID.
-- document ID, chunk ID hoặc citation URL.
-- raw tool name từ plugin tùy ý.
-- judge exception message hoặc raw provider response.
+- Prompt text, answer text, or user queries.
+- User IDs, tenant IDs, or conversation IDs.
+- Evaluation run IDs, case IDs, or claim IDs.
+- Document IDs, chunk IDs, or citation URLs.
+- Raw tool names from arbitrary plugins.
+- Judge exception messages or raw provider responses.
 
-Giữ các chi tiết này trong evaluation store, trace hoặc log có phân quyền. Metric labels chỉ nên có tập giá trị hữu hạn như case_type, criterion, verdict, evaluator và outcome.
+Keep these details in access-controlled evaluation stores, traces, or logs. Metric labels should contain only bounded sets such as `case_type`, `criterion`, `verdict`, `evaluator`, and `outcome`.
 
-### 17.1. Cost của evaluator
+### 17.1. Evaluator Cost
 
-Model judge cũng tiêu thụ token và có latency/cost. Nếu cần đo, tách:
+Model judges also consume tokens and incur latency/cost. When tracking this, separate:
 
-- judge input/output tokens.
-- judge request count.
-- judge cost estimate hoặc provider billed cost.
-- evaluator latency.
-- số case có verdict hợp lệ.
+- Judge input/output tokens.
+- Judge request count.
+- Judge estimated cost or provider billed cost.
+- Evaluator latency.
+- Cases with valid verdicts.
 
-Định nghĩa đơn vị rõ: tokens per evaluator attempt hay tokens per completed case. Retry có thể làm tăng cost của một case; đừng chia cost cho attempts nếu dashboard muốn cost per completed case.
+Define units clearly: tokens per evaluator attempt vs. tokens per completed case. Retries can raise cost for a case; do not divide cost by attempts if dashboards want cost per completed case.
 
-### 17.2. Đừng đưa score từng claim vào một metric tag
+### 17.2. Never Put Per-Claim Scores into a Metric Tag
 
-Score là sample value của DistributionSummary, không phải label value. Ví dụ không tạo tag score="0.81", score="0.82" ...; điều đó tạo cardinality gần như vô hạn. Ghi score bằng record(value).
+Scores are sample values of a `DistributionSummary`, not label values. Never create tags like `score="0.81"`, `score="0.82"` ...; that yields near-infinite cardinality. Record scores via `record(value)`.
 
-## 18. Dashboard và alert cho chất lượng
+## 18. Quality Dashboards and Alerts
 
-Dashboard chất lượng nên có các panel riêng:
+A quality dashboard should have separate panels:
 
-| Panel | Chỉ số | Câu hỏi |
+| Panel | Metric | Question |
 | --- | --- | --- |
-| Criterion coverage | completed criteria / expected criteria | Có bao nhiêu criterion đã có kết quả cuối? |
-| PASS rate | pass / (pass + fail) | Trong ca có kết luận, bao nhiêu ca đạt? |
-| Inconclusive | inconclusive / decided-or-completed | Judge có thường xuyên thiếu kết luận không? |
-| Score distribution | Mean, buckets hoặc quantiles | Phân bố score thay đổi thế nào? |
-| Evaluator availability | timeout/error rate | Có thể tin kết quả đánh giá không? |
-| Evaluator latency | p50/p95 | Đánh giá mất bao lâu? |
-| RAG retrieval quality | recall/precision proxy có ground truth | Retriever có lấy đúng tài liệu? |
-| Tool selection | selection accuracy | Model chọn đúng tool? |
-| Verified business outcome | confirmed success/failure/pending | Tác vụ nghiệp vụ có hoàn tất? |
-| Judge cost | tokens/cost per completed case | Chi phí kiểm tra chất lượng? |
+| Criterion coverage | completed criteria / expected criteria | How many criteria have final results? |
+| PASS rate | pass / (pass + fail) | Among decided cases, how many passed? |
+| Inconclusive | inconclusive / decided-or-completed | How often does the judge fail to conclude? |
+| Score distribution | Mean, buckets, or quantiles | How is the score distribution shifting? |
+| Evaluator availability | timeout/error rate | Can we trust the evaluation results? |
+| Evaluator latency | p50/p95 | How long does evaluation take? |
+| RAG retrieval quality | recall/precision proxy with ground truth | Is the retriever fetching right docs? |
+| Tool selection | selection accuracy | Did the model pick the right tool? |
+| Verified business outcome | confirmed success/failure/pending | Did business tasks settle? |
+| Judge cost | tokens/cost per completed case | What is the cost of quality checks? |
 
-Overall case coverage cần một meter case-level riêng hoặc run summary trong evaluation store. Không lấy criterion.completed chia cho số cases expected vì một case có thể chứa nhiều criteria.
+Overall case coverage requires a separate case-level meter or run summary in the evaluation store. Never divide `criterion.completed` by `expected cases` because one case can have multiple criteria.
 
-### 18.1. Alert quality regression
+### 18.1. Quality Regression Alerts
 
-Một alert quality regression cần:
+A quality regression alert needs:
 
-- So sánh cùng case_type/criterion và cùng rubric.
-- Có cỡ mẫu tối thiểu.
-- Theo dõi coverage để biết mẫu có đủ không.
-- Duy trì ngưỡng trong một khoảng thời gian hoặc một số batch liên tiếp.
-- Tách thay đổi judge/evaluator khỏi thay đổi model/prompt đang được đánh giá.
+- Comparison within the same `case_type`/`criterion` and rubric.
+- A minimum sample size.
+- Coverage monitoring to verify enough samples arrived.
+- Sustained threshold breach over a window or consecutive batches.
+- Separation of judge/evaluator changes from changes to the evaluated model/prompt.
 
-Ví dụ: cảnh báo khi PASS rate giảm hơn 5 điểm phần trăm so với baseline trên ít nhất 200 decided cases trong batch. Đây chỉ là ngưỡng minh họa; chọn theo SLO và mức rủi ro.
+For example: alert when PASS rate drops more than 5 percentage points from baseline across at least 200 decided cases in a batch. This is illustrative only; pick thresholds per SLO and risk level.
 
-### 18.2. Alert evaluator unavailable
+### 18.2. Evaluator Unavailable Alerts
 
-Nếu evaluator timeout/error tăng, quality dashboard có thể thiếu kết quả. Cảnh báo evaluator availability riêng. Không báo quality regression khi chưa có đủ verdict; báo evaluation coverage thấp hoặc evaluator unavailable.
+If evaluator timeouts/errors spike, quality dashboards may lack results. Alert on evaluator availability separately. Never fire a quality regression alert before sufficient verdicts exist; alert on low evaluation coverage or evaluator unavailability instead.
 
-### 18.3. Theo dõi score drift
+### 18.3. Tracking Score Drift
 
-Mean score ổn định không đảm bảo phân bố ổn định. Theo dõi histogram/quantile và tỷ lệ score dưới threshold. So sánh cùng rubric, cùng case mix và cùng evaluator calibration.
+A steady mean score does not guarantee a steady distribution. Watch histograms/quantiles and the share of scores below thresholds. Compare under the same rubric, case mix, and evaluator calibration.
 
-## 19. Kiểm thử custom quality instrumentation
+## 19. Testing Custom Quality Instrumentation
 
-Metric quality cần test cả **giá trị**, **sự hiện diện**, **đơn vị đếm** và **thời điểm ghi**. Test chỉ kiểm tra meter tồn tại sẽ không phát hiện double counting hoặc score sai miền.
+Quality metrics must be tested for **values**, **presence**, **counting units**, and **recording timing**. Tests checking only that a meter exists will miss double counting or out-of-range scores.
 
-### 19.1. Unit test với SimpleMeterRegistry
+### 19.1. Unit Tests with `SimpleMeterRegistry`
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1000,143 +1000,143 @@ class QualityMetricsTest {
 }
 ~~~
 
-Các test này giả định class QualityMetrics ở cùng package hoặc đã được import. Nếu project dùng JUnit assertion helpers khác, điều chỉnh import tương ứng.
+These tests assume `QualityMetrics` is in the same package or imported. Adjust imports if your project uses different JUnit assertion helpers.
 
-### 19.2. Test execution outcome riêng
+### 19.2. Testing Execution Outcomes Separately
 
-Với evaluator timeout:
+On evaluator timeout:
 
-- Execution counter tăng một với outcome timeout.
-- Timer có một sample với outcome timeout.
-- Quality verdict counter không tăng.
-- Score summary không có sample mới.
+- Execution counter increments by one with `outcome=timeout`.
+- Timer receives one sample with `outcome=timeout`.
+- Quality verdict counter does not increment.
+- Score summary receives no new sample.
 
-Với evaluator success nhưng verdict inconclusive:
+On evaluator success with inconclusive verdict:
 
-- Execution counter tăng một với outcome success.
-- Quality verdict counter tăng một với verdict inconclusive.
-- Score summary không ghi sample nếu rubric không tạo score.
+- Execution counter increments by one with `outcome=success`.
+- Quality verdict counter increments by one with `verdict=inconclusive`.
+- Score summary records no sample if the rubric produces no score.
 
-### 19.3. Integration test với Prometheus registry
+### 19.3. Integration Tests with Prometheus Registry
 
-SimpleMeterRegistry kiểm tra logic Micrometer, nhưng không chứng minh tên series và histogram bucket sau exporter. Integration test nên:
+`SimpleMeterRegistry` tests Micrometer logic, yet does not verify post-exporter series names or histogram buckets. Integration tests should:
 
-1. Khởi tạo Prometheus registry được dùng trong ứng dụng.
-2. Ghi fixture PASS, FAIL, INCONCLUSIVE và evaluator timeout.
-3. Lấy scrape exposition.
-4. Xác minh metric names, labels, count/sum và bucket boundaries.
-5. Xác minh không có case ID, run ID, prompt hoặc user ID trong labels.
-6. So sánh series count với cardinality budget.
+1. Initialize the Prometheus registry used by the application.
+2. Record PASS, FAIL, INCONCLUSIVE, and evaluator timeout fixtures.
+3. Capture scrape exposition.
+4. Verify metric names, labels, count/sum, and bucket boundaries.
+5. Verify no case ID, run ID, prompt, or user ID appears in labels.
+6. Compare series counts against the cardinality budget.
 
-### 19.4. Test idempotency và retry
+### 19.4. Testing Idempotency and Retries
 
-Giả lập cùng run/case/criterion được xử lý hai lần do queue redelivery. Chỉ lần chuyển trạng thái từ pending sang terminal mới được ghi criterion completion. Evaluator attempts vẫn được ghi riêng cho mỗi lần thực thi.
+Simulate the same `(run, case, criterion)` being processed twice due to queue redelivery. Only the state transition from pending to terminal should record criterion completion. Evaluator attempts still record separately for each execution.
 
-Metric không thay thế idempotency ở evaluation result store. Nếu result store không có cơ chế deduplicate, Counter có thể tăng hai lần cho một case dù dashboard không có cách phát hiện.
+Metrics do not replace idempotency in the evaluation result store. If the result store lacks deduplication, a Counter can increment twice for one case with no way for dashboards to detect it.
 
-## 20. Bài thực hành
+## 20. Hands-On Exercise
 
-**Bối cảnh:** một trợ lý Spring AI dùng RAG để trả lời chính sách, gọi tool tra cứu đơn và có evaluator model judge để chấm relevance, groundedness, fact checking và tool selection.
+**Context:** A Spring AI assistant uses RAG to answer policy questions, calls an order lookup tool, and uses a model-judge evaluator to grade relevance, groundedness, fact checking, and tool selection.
 
-### Phần A — Thiết kế metric contract
+### Part A — Design the Metric Contract
 
-1. Chọn đơn vị đo cho task, evaluation case, criterion, claim và tool call.
-2. Định nghĩa verdict pass/fail/inconclusive/not_applicable/skipped.
-3. Định nghĩa evaluator execution outcome success/timeout/error/cancelled.
-4. Chỉ ra thời điểm ghi case completed và cách tránh đếm đôi khi retry.
-5. Quy định score domain, threshold và cách xử lý score missing.
+1. Pick observation units for task, evaluation case, criterion, claim, and tool call.
+2. Define verdicts `pass`/`fail`/`inconclusive`/`not_applicable`/`skipped`.
+3. Define evaluator execution outcomes `success`/`timeout`/`error`/`cancelled`.
+4. Specify when `case completed` is recorded and how to prevent double counting on retries.
+5. Define score domain, thresholds, and handling of missing scores.
 
-### Phần B — Chọn meter
+### Part B — Choose Meters
 
-Ghép từng nhu cầu với Counter, DistributionSummary, Timer hoặc Gauge:
+Match each need with Counter, DistributionSummary, Timer, or Gauge:
 
-1. Số kết quả case-criterion PASS/FAIL.
-2. Phân bố relevance score từ 0 đến 1.
+1. Count of PASS/FAIL case-criterion results.
+2. Distribution of relevance scores from 0 to 1.
 3. Model judge latency.
-4. Số evaluation runs đang in-flight.
-5. Số claims đã được fact-check.
-6. Số evaluator timeout.
+4. Number of in-flight evaluation runs.
+5. Count of fact-checked claims.
+6. Count of evaluator timeouts.
 
-Giải thích vì sao không nên dùng một Gauge cho tổng số case đã hoàn tất hoặc dùng score làm label.
+Explain why you should not use a Gauge for total completed cases or use scores as labels.
 
-### Phần C — Triển khai instrumentation
+### Part C — Implement Instrumentation
 
-1. Tạo class QualityMetrics với MeterRegistry.
-2. Dùng enum hoặc allowlist cho case_type, criterion, verdict và evaluator.
-3. Ghi execution outcome riêng với quality verdict.
-4. Chỉ ghi DistributionSummary khi có score hợp lệ.
-5. Thêm custom Observation bao quanh evaluation.
-6. Xác minh high-cardinality attributes không trở thành metric labels.
+1. Create the `QualityMetrics` class with `MeterRegistry`.
+2. Use enums or allowlists for `case_type`, `criterion`, `verdict`, and `evaluator`.
+3. Record execution outcome separately from quality verdict.
+4. Record `DistributionSummary` only when a valid score exists.
+5. Add a custom `Observation` wrapping evaluation.
+6. Verify high-cardinality attributes never become metric labels.
 
-### Phần D — Viết PromQL
+### Part D — Write PromQL
 
-1. Tính PASS rate trên PASS + FAIL.
-2. Tính INCONCLUSIVE rate.
-3. Tính mean score bằng tổng sum chia tổng count.
-4. Tính evaluator error rate.
-5. Tính p95 evaluator latency.
-6. Tính tỷ lệ score trên ngưỡng 0.8 nếu histogram bucket đã được cấu hình.
+1. Compute PASS rate over PASS + FAIL.
+2. Compute INCONCLUSIVE rate.
+3. Compute mean score by dividing total sum by total count.
+4. Compute evaluator error rate.
+5. Compute p95 evaluator latency.
+6. Compute the share of scores above threshold 0.8 if histogram buckets are configured.
 
-### Phần E — Phân tích sự cố
+### Part E — Incident Analysis
 
-Sau một lần deploy:
+After a deploy:
 
-- PASS rate relevance giảm từ 94% xuống 86%.
-- Inconclusive rate tăng từ 2% lên 9%.
-- Evaluator timeout tăng từ 0,5% lên 6%.
-- Mean score groundedness gần như không đổi.
-- Evaluation coverage giảm từ 98% xuống 83%.
+- Relevance PASS rate drops from 94% to 86%.
+- Inconclusive rate jumps from 2% to 9%.
+- Evaluator timeouts rise from 0.5% to 6%.
+- Mean groundedness score stays nearly flat.
+- Evaluation coverage drops from 98% to 83%.
 
-Hãy xác định:
+Determine:
 
-1. Có đủ bằng chứng để kết luận chất lượng ứng dụng giảm không?
-2. Phần nào có thể do evaluator availability?
-3. Cần kiểm tra rubric, judge version và dataset mix nào?
-4. Cần mở traces/logs/evaluation records nào?
-5. Alert nào nên phát trước: quality regression hay evaluator unavailable?
+1. Is there enough evidence to conclude application quality degraded?
+2. Which portion could stem from evaluator availability?
+3. Which rubric, judge version, and dataset mix details must be checked?
+4. Which traces/logs/evaluation records should be opened?
+5. Which alert should fire first: quality regression or evaluator unavailable?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao technical success không đồng nghĩa quality PASS?
-- Vì sao evaluator timeout không được ghi thành quality FAIL?
-- Một case có ba criteria thì criterion completion được đếm mấy lần, và overall case completion được đếm ở thời điểm nào?
-- Khi nào dùng DistributionSummary thay Counter?
-- Vì sao score là sample value chứ không phải label?
-- Khi nào cần custom Observation bên cạnh Spring AI observations?
-- Vì sao online sample và offline dataset không nên gộp mẫu số?
-- Retrieval recall cần loại ground truth nào?
-- Vì sao tool execution success khác business verified success?
-- Làm sao tránh đếm case hai lần khi evaluator retry?
-- Vì sao cần human-labeled sample để calibrate model judge?
-- Khi nào nên bật histogram cho quality score?
+- Why does technical success not equal quality PASS?
+- Why must evaluator timeouts never be recorded as quality FAIL?
+- If one case has three criteria, how many times does criterion completion increment, and when does overall case completion increment?
+- When should you use `DistributionSummary` instead of `Counter`?
+- Why is a score a sample value rather than a label?
+- When is a custom `Observation` needed alongside Spring AI observations?
+- Why should online samples and offline datasets not share one denominator?
+- What kind of ground truth does retrieval recall require?
+- Why does tool execution success differ from business verified success?
+- How do you prevent double-counting a case when an evaluator retries?
+- Why are human-labeled samples needed to calibrate a model judge?
+- When should histograms be enabled on quality scores?
 
-## 21. Những điều cần ghi nhớ
+## 21. Key Takeaways
 
-1. **Chỉ thêm custom instrumentation khi metric có sẵn không trả lời đúng câu hỏi chất lượng.** Tránh nhân đôi meter cùng semantics.
-2. **Tách technical outcome, task outcome, quality verdict, evaluator outcome và business outcome.** Chúng có đơn vị và thời điểm ghi khác nhau.
-3. **Định nghĩa metric contract trước khi viết code.** Chọn rõ case, criterion, claim, score domain và điểm chốt kết quả.
-4. **Counter đếm verdict, DistributionSummary ghi score, Timer đo evaluator latency, Gauge đo trạng thái tức thời.**
-5. **Evaluator execution error không phải quality FAIL.** Ghi execution metrics kể cả khi không có verdict.
-6. **Score chỉ được ghi khi hợp lệ theo rubric.** Missing, inconclusive và not applicable không được tự chuyển thành zero.
-7. **Ghi criterion verdict đúng một lần.** Dùng idempotency ở result store để xử lý retry và redelivery; overall case completion có meter riêng.
-8. **Dùng labels hữu hạn.** Case type, criterion, verdict và evaluator phù hợp; ID và nội dung request thuộc trace/store.
-9. **Metrics tổng hợp, evaluation store giữ bằng chứng.** Dùng traces để điều tra từng bước và report để drill down.
-10. **Model judge cần calibration.** Theo dõi agreement với human labels, evaluator availability và version drift.
-11. **Histogram có chi phí cardinality.** Chọn bucket theo rubric và câu hỏi dashboard.
-12. **Quality dashboard phải có coverage.** PASS rate không đủ nếu evaluator đang timeout hoặc nhiều case chưa hoàn tất.
+1. **Add custom instrumentation only when built-in metrics cannot answer the quality question.** Avoid duplicating meters with identical semantics.
+2. **Separate technical outcome, task outcome, quality verdict, evaluator outcome, and business outcome.** They have distinct units and recording points.
+3. **Define the metric contract before writing code.** Explicitly choose case, criterion, claim, score domain, and finalization timing.
+4. **Counter counts verdicts, DistributionSummary records scores, Timer measures evaluator latency, and Gauge reads instantaneous state.**
+5. **Evaluator execution errors are not quality FAILs.** Record execution metrics even when no verdict exists.
+6. **Record scores only when valid per rubric.** Missing, inconclusive, and not-applicable must never silently become zero.
+7. **Record criterion verdicts exactly once.** Use result-store idempotency to handle retries and redeliveries; overall case completion gets its own meter.
+8. **Use bounded labels.** `case_type`, `criterion`, `verdict`, and `evaluator` belong in labels; IDs and request content belong in traces/stores.
+9. **Metrics aggregate; evaluation stores hold evidence.** Use traces to inspect step-by-step execution and reports to drill down.
+10. **Model judges require calibration.** Track agreement with human labels, evaluator availability, and version drift.
+11. **Histograms carry cardinality costs.** Pick buckets matching the rubric and dashboard questions.
+12. **Quality dashboards must show coverage.** PASS rate alone is insufficient when evaluators are timing out or many cases remain incomplete.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Reference — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meter, registry và tags.
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm event tích lũy.
-- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): phân bố giá trị số.
-- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration và count.
+- [Micrometer Reference — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts.html): meters, registries, and tags.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counting cumulative events.
+- [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): numeric value distributions.
+- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration and count.
 - [Micrometer Reference — Observations](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, low/high-cardinality key values.
-- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histogram, SLO boundaries và percentile.
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, custom meters và export.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability cho ChatClient, model và tool.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): bucket, count, sum và quantile.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase và histogram_quantile.
-- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): semantics của measurements và aggregation.
+- [Micrometer Reference — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): histograms, SLO boundaries, and percentiles.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `MeterRegistry`, custom meters, and exporting.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observability for `ChatClient`, models, and tools.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): buckets, count, sum, and quantiles.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and `histogram_quantile`.
+- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): measurement semantics and aggregation.
 
-**Lưu ý phiên bản:** API Micrometer, Observation handlers, Prometheus naming convention và Spring AI instrumentation phụ thuộc phiên bản và cấu hình. Các metric app.ai trong bài là ví dụ custom của ứng dụng, không phải danh sách mặc định. Trước khi triển khai, xác minh API của dependency đang dùng, scrape exposition và contract evaluator thực tế.
+**Version note:** Micrometer APIs, Observation handlers, Prometheus naming conventions, and Spring AI instrumentation depend on version and configuration. `app.ai` metrics in this lesson are application custom examples, not a default built-in list. Before deploying, verify APIs for your dependencies, scrape exposition, and actual evaluator contracts.

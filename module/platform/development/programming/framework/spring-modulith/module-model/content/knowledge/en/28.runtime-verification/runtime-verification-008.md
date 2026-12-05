@@ -1,14 +1,14 @@
-# Runtime verification
+# Runtime Verification
 
-## ApplicationModuleInitializer và khởi tạo module
+## ApplicationModuleInitializer and Module Initialization
 
-Trong một modular monolith, mỗi application module có thể cần thực hiện một số công việc khi ứng dụng khởi động: nạp dữ liệu mặc định, chuẩn bị cấu hình nghiệp vụ, kiểm tra trạng thái ban đầu hoặc làm ấm một bộ nhớ đệm. Vấn đề xuất hiện khi công việc của module này phụ thuộc vào kết quả khởi tạo của module khác.
+In a modular monolith, each application module may need to perform work when the application starts: loading default data, preparing business configuration, checking initial state, or warming a cache. A challenge arises when one module's work depends on the initialization outcome of another module.
 
-Spring Modulith cung cấp `ApplicationModuleInitializer` để biểu diễn công việc khởi tạo ở cấp module. Khi có `spring-modulith-runtime`, Spring Modulith gọi các initializer sau khi ứng dụng đã bắt đầu và sắp xếp thứ tự gọi theo đồ thị phụ thuộc giữa các application module. Nếu module `orders` phụ thuộc `catalog`, initializer của `catalog` được thực thi trước initializer của `orders`, kể cả khi hai initializer không inject trực tiếp lẫn nhau.
+Spring Modulith provides `ApplicationModuleInitializer` to express module-level initialization tasks. When `spring-modulith-runtime` is present, Spring Modulith invokes initializers after the application has started and orders their execution according to the dependency graph between application modules. If the `orders` module depends on `catalog`, `catalog`'s initializer runs before `orders`'s initializer, even when the two initializers do not directly inject one another.
 
-### 1. Vì sao cần khởi tạo theo đồ thị module?
+### 1. Why initialize according to the module graph?
 
-Giả sử ứng dụng có ba module:
+Suppose an application has three modules:
 
 ```text
 com.acme
@@ -24,9 +24,9 @@ com.acme
         └── ReportingInitializer.java
 ```
 
-Module `orders` sử dụng API của `catalog`, còn `reporting` sử dụng API của `orders`. Trước khi hệ thống nhận yêu cầu nghiệp vụ, nhóm muốn dữ liệu mặc định của catalog được chuẩn bị trước, sau đó orders mới thiết lập cấu hình của nó và cuối cùng reporting mới nạp dữ liệu tổng hợp.
+The `orders` module uses `catalog`'s API, and `reporting` uses `orders`'s API. Before the system accepts business requests, the team wants `catalog`'s default data to be prepared first, then `orders` to set up its configuration, and finally `reporting` to load aggregated data.
 
-Đồ thị phụ thuộc có thể biểu diễn như sau:
+The dependency graph can be represented as follows:
 
 ```mermaid
 flowchart LR
@@ -34,13 +34,13 @@ flowchart LR
     O --> R[Reporting initializer]
 ```
 
-Mũi tên trong sơ đồ biểu diễn thứ tự thực thi initializer. Quan hệ phụ thuộc ở cấp module đi theo chiều ngược lại: `orders` phụ thuộc `catalog`, còn `reporting` phụ thuộc `orders`. Spring Modulith dùng chính cấu trúc module đã phân tích để xác định thứ tự khởi tạo hợp lệ.
+The arrows in the diagram represent initializer execution order. Module-level dependencies point in the opposite direction: `orders` depends on `catalog`, and `reporting` depends on `orders`. Spring Modulith uses the analyzed module structure itself to determine a valid initialization order.
 
-Nếu tự sắp xếp mọi initializer bằng một danh sách `@Order` toàn cục, thứ tự đó phải được duy trì thủ công khi module mới xuất hiện hoặc dependency thay đổi. `ApplicationModuleInitializer` gắn thứ tự thực thi với cấu trúc phụ thuộc vốn có của ứng dụng.
+If you manually order all initializers with a global `@Order` list, that ordering must be maintained by hand whenever new modules appear or dependencies change. `ApplicationModuleInitializer` ties execution order to the application's inherent dependency structure.
 
-### 2. Bật runtime support
+### 2. Enabling runtime support
 
-`ApplicationModuleInitializer` chỉ được gọi khi ứng dụng có thư viện `spring-modulith-runtime` trên runtime classpath. Với Gradle:
+`ApplicationModuleInitializer` is only invoked when the application has `spring-modulith-runtime` on the runtime classpath. With Gradle:
 
 ```kotlin
 dependencies {
@@ -48,7 +48,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -58,17 +58,17 @@ Với Maven:
 </dependency>
 ```
 
-Hãy quản lý phiên bản bằng Spring Modulith BOM hoặc dependency management hiện có của dự án để các module Spring Modulith sử dụng cùng một phiên bản tương thích.
+Manage versions using the Spring Modulith BOM or the project's existing dependency management so Spring Modulith modules use the same compatible version.
 
-Spring Modulith cũng có bước kiểm tra cấu hình để phát hiện trường hợp ứng dụng khai báo bean triển khai `ApplicationModuleInitializer` nhưng thiếu `spring-modulith-runtime`. Nếu gặp thông báo thiếu runtime dependency, hãy kiểm tra runtime classpath và dependency management thay vì tự gọi `initialize()` bằng một listener khác.
+Spring Modulith also includes a configuration check to detect cases where an application declares beans implementing `ApplicationModuleInitializer` but lacks `spring-modulith-runtime`. If you encounter a message about the missing runtime dependency, fix the runtime classpath and dependency management instead of manually calling `initialize()` from another listener.
 
-Khi runtime support được kích hoạt, Spring Boot auto-configuration đăng ký các thành phần hỗ trợ như `ApplicationModulesRuntime` để truy cập mô hình application module, `SpringBootApplicationRuntime` để xác định lớp ứng dụng chính và event listener gọi các bean `ApplicationModuleInitializer`. Runtime support cũng có thể đăng ký kiểm tra cấu trúc module lúc khởi động nếu bật thuộc tính tương ứng.
+When runtime support is active, Spring Boot auto-configuration registers supporting components such as `ApplicationModulesRuntime` to access the application module model, `SpringBootApplicationRuntime` to identify the main application class, and an event listener to invoke `ApplicationModuleInitializer` beans. Runtime support can also register module structure verification on startup if the corresponding property is enabled.
 
-### 3. Viết một initializer cho từng module
+### 3. Writing an initializer per module
 
-Initializer là một Spring bean triển khai interface `org.springframework.modulith.ApplicationModuleInitializer`. Interface có một phương thức `initialize()` để chạy logic khởi tạo module.
+An initializer is a Spring bean implementing the `org.springframework.modulith.ApplicationModuleInitializer` interface. The interface has a single `initialize()` method to execute module initialization logic.
 
-Ví dụ, module `catalog` cần bảo đảm các nhóm sản phẩm mặc định tồn tại:
+For example, the `catalog` module needs to ensure default product categories exist:
 
 ```java
 package com.acme.catalog.internal;
@@ -92,9 +92,9 @@ class CatalogInitializer implements ApplicationModuleInitializer {
 }
 ```
 
-`CategoryRepository` đại diện cho thành phần lưu trữ nội bộ của module `catalog`. Phương thức `createDefaultsIfMissing()` được thiết kế để có thể chạy lại mà không tạo bản ghi trùng lặp.
+`CategoryRepository` represents an internal persistence component of the `catalog` module. The `createDefaultsIfMissing()` method is designed so it can be re-run without creating duplicate records.
 
-Module `orders` phụ thuộc `catalog` thông qua một hợp đồng công khai:
+The `orders` module depends on `catalog` through a public contract:
 
 ```java
 package com.acme.catalog;
@@ -105,7 +105,7 @@ public interface CatalogApi {
 }
 ```
 
-Initializer của `orders` dùng API đó để thiết lập cấu hình ban đầu:
+`orders`'s initializer uses that API to set up initial configuration:
 
 ```java
 package com.acme.orders.internal;
@@ -132,47 +132,47 @@ class OrdersInitializer implements ApplicationModuleInitializer {
 }
 ```
 
-Do `orders` tham chiếu `CatalogApi`, Spring Modulith nhận diện dependency từ `orders` tới `catalog` theo mô hình module. Khi runtime support gọi initializer, `CatalogInitializer` được thực thi trước `OrdersInitializer`. Việc sắp xếp dựa trên dependency giữa module, không đòi hỏi hai initializer phải gọi trực tiếp nhau.
+Because `orders` references `CatalogApi`, Spring Modulith recognizes the dependency from `orders` to `catalog` in the module model. When runtime support invokes initializers, `CatalogInitializer` runs before `OrdersInitializer`. Ordering is based on inter-module dependencies and does not require the two initializers to call each other directly.
 
-Đặt initializer trong package thuộc module mà nó khởi tạo. Dùng constructor injection cho repository và API cần thiết để dependency của initializer được thể hiện rõ trong mã nguồn.
+Place each initializer in a package belonging to the module it initializes. Use constructor injection for required repositories and APIs so the initializer's dependencies are explicit in source code.
 
-### 4. Thời điểm initializer được gọi
+### 4. When are initializers invoked?
 
-Spring Modulith đăng ký event listener cho `ApplicationStartedEvent`. Sự kiện này được phát sau khi Spring `ApplicationContext` đã refresh và trước khi Spring Boot gọi các `ApplicationRunner` hoặc `CommandLineRunner`.
+Spring Modulith registers an event listener for `ApplicationStartedEvent`. This event is published after the Spring `ApplicationContext` has been refreshed and before Spring Boot invokes `ApplicationRunner` or `CommandLineRunner` beans.
 
-Luồng khởi động ở mức khái quát:
+High-level startup flow:
 
 ```mermaid
 flowchart TD
-    A[SpringApplication.run] --> B[Tạo và refresh ApplicationContext]
+    A[SpringApplication.run] --> B[Create and refresh ApplicationContext]
     B --> C[ApplicationStartedEvent]
-    C --> D[Spring Modulith sắp xếp initializer theo dependency]
+    C --> D[Spring Modulith sorts initializers by dependency]
     D --> E[CatalogInitializer.initialize]
     E --> F[OrdersInitializer.initialize]
     F --> G[ApplicationRunner / CommandLineRunner]
     G --> H[ApplicationReadyEvent]
 ```
 
-Điều này tạo ra một ranh giới rõ ràng giữa việc Spring tạo bean và việc initializer thực hiện công việc nghiệp vụ. Constructor của bean, `@PostConstruct` và các callback vòng đời bean vẫn chạy trong quá trình tạo hoặc khởi tạo bean; chúng không tự động được sắp xếp theo đồ thị application module.
+This creates a clear boundary between Spring bean creation and initializers performing module work. Bean constructors, `@PostConstruct`, and bean lifecycle callbacks still run during bean creation or initialization; they are not automatically ordered by the application module graph.
 
-Vì vậy, hãy đặt công việc cần thứ tự module vào `initialize()`. Đừng đặt thao tác cần chờ dữ liệu của module khác trong constructor hoặc `@PostConstruct` rồi kỳ vọng Spring Modulith sẽ điều phối chúng. Spring vẫn cần tạo các bean trước khi phát `ApplicationStartedEvent`; thứ tự initializer chỉ điều khiển lời gọi `initialize()`.
+Therefore, place work that requires module ordering inside `initialize()`. Do not place operations that need to wait for another module's data inside constructors or `@PostConstruct` expecting Spring Modulith to orchestrate them. Spring still needs to create the beans before publishing `ApplicationStartedEvent`; initializer ordering governs only the `initialize()` calls.
 
-### 5. Thứ tự nào được bảo đảm?
+### 5. What ordering is guaranteed?
 
-Spring Modulith sắp xếp initializer dựa trên dependency graph của application module. Quy tắc quan trọng là module nền tảng được khởi tạo trước module phụ thuộc vào nó.
+Spring Modulith sorts initializers based on the application module dependency graph. The core rule is that a foundational module is initialized before modules that depend on it.
 
-| Quan hệ giữa module | Thứ tự initializer |
+| Relationship between modules | Initializer order |
 |---|---|
-| `orders` phụ thuộc `catalog` | `CatalogInitializer` chạy trước `OrdersInitializer` |
-| `reporting` phụ thuộc `orders`, và `orders` phụ thuộc `catalog` | `Catalog`, rồi `Orders`, rồi `Reporting` |
-| Hai module không phụ thuộc nhau | Không có thứ tự nghiệp vụ giữa hai initializer được bảo đảm bởi dependency graph |
-| Hai initializer cùng một module | Đồ thị module không biểu diễn thứ tự giữa các initializer trong cùng module |
+| `orders` depends on `catalog` | `CatalogInitializer` runs before `OrdersInitializer` |
+| `reporting` depends on `orders`, and `orders` depends on `catalog` | `Catalog`, then `Orders`, then `Reporting` |
+| Two modules do not depend on each other | No business order between the two initializers is guaranteed by the dependency graph |
+| Two initializers in the same module | The module graph does not express ordering between initializers within the same module |
 
-Nếu hai initializer trong cùng module cần một thứ tự cụ thể, nên gom các bước phụ thuộc nhau vào một initializer và gọi chúng theo trình tự tường minh. Nếu hai module độc lập cần một workflow có thứ tự, hãy mô hình hóa workflow đó bằng một thành phần điều phối có trách nhiệm rõ ràng. Không nên tạo dependency giả chỉ để ép thứ tự khởi động.
+If two initializers within the same module need a specific order, combine the interdependent steps into one initializer and call them in an explicit sequence. If two independent modules need an ordered workflow, model that workflow with a coordinator component that has explicit responsibility. Do not create artificial dependencies just to force startup order.
 
-### 6. Kết hợp với runtime verification
+### 6. Combining with runtime verification
 
-Runtime support còn cung cấp tùy chọn xác minh cấu trúc application module khi ứng dụng khởi động. Có thể bật bằng cấu hình:
+Runtime support also provides an option to verify the application module structure when the application starts. It can be enabled with configuration:
 
 ```yaml
 spring:
@@ -181,55 +181,55 @@ spring:
       verification-enabled: true
 ```
 
-Trong các phiên bản Spring Modulith có hỗ trợ runtime verification (từ 2.0), khi được bật, `RuntimeApplicationModuleVerifier` kiểm tra mô hình module và làm quá trình khởi động thất bại nếu phát hiện vi phạm. Điều này giúp phát hiện sớm các thay đổi làm xuất hiện dependency cycle hoặc truy cập API không hợp lệ khi triển khai ứng dụng.
+In Spring Modulith versions that support runtime verification (starting from 2.0), when enabled, `RuntimeApplicationModuleVerifier` checks the module model and fails startup if violations are detected. This helps catch changes that introduce dependency cycles or invalid API access early when deploying the application.
 
-Runtime verification và `ApplicationModuleInitializer` giải quyết hai vấn đề khác nhau:
+Runtime verification and `ApplicationModuleInitializer` solve two different problems:
 
-- Runtime verification kiểm tra cấu trúc module có tuân thủ quy tắc kiến trúc hay không.
-- Initializer thực thi logic khởi tạo theo thứ tự dependency của module.
+- Runtime verification checks whether the module structure complies with architectural rules.
+- Initializers execute initialization logic in module dependency order.
 
-Có thể sử dụng cả hai trong cùng một ứng dụng. Việc kiểm tra cấu trúc không thay thế logic khởi tạo, và initializer không làm cho một dependency sai quy tắc trở nên hợp lệ.
+Both can be used in the same application. Structural checks do not replace initialization logic, and initializers do not make an invalid dependency valid.
 
-### 7. Thiết kế initializer an toàn khi ứng dụng khởi động
+### 7. Designing initializers safely for application startup
 
-Initializer được gọi trong mỗi lần application context khởi động. Trong môi trường triển khai nhiều replica, mỗi instance ứng dụng có thể gọi initializer của nó. Do đó, logic khởi tạo cần được thiết kế theo đặc tính vận hành thực tế.
+Initializers are invoked every time the application context starts. In a multi-replica deployment environment, each application instance can invoke its initializers. Therefore, initialization logic must be designed for real operational conditions.
 
-**Ưu tiên thao tác idempotent.** Dùng các phương thức kiểu `createIfMissing`, `putIfAbsent` hoặc upsert có khóa duy nhất. Nếu tiến trình khởi động lại sau khi initializer đã chạy một phần, lần chạy tiếp theo không nên tạo dữ liệu trùng hoặc làm hỏng trạng thái.
+**Prefer idempotent operations.** Use methods such as `createIfMissing`, `putIfAbsent`, or upserts with unique keys. If a process restarts after an initializer has partially run, the next run must not create duplicate data or corrupt state.
 
-**Phân biệt công việc theo instance và công việc toàn cụm.** Làm ấm cache cục bộ cho từng instance có thể phù hợp với initializer. Công việc chỉ được phép chạy một lần trên toàn cụm, chẳng hạn tạo một tập dữ liệu dùng chung hoặc phát lệnh xử lý độc nhất, cần cơ chế điều phối như distributed lock, leader election hoặc ràng buộc duy nhất ở database. Không dựa vào `ApplicationModuleInitializer` để bảo đảm chỉ có một replica thực thi.
+**Distinguish per-instance work from cluster-wide work.** Warming a local cache for each instance fits an initializer well. Work that must run only once across the cluster—such as creating a shared dataset or triggering a one-time command—needs a coordination mechanism such as a distributed lock, leader election, or unique database constraints. Do not rely on `ApplicationModuleInitializer` to guarantee single-replica execution.
 
-**Giữ phạm vi theo module.** Initializer nên chỉ chuẩn bị trạng thái thuộc trách nhiệm của module. Nếu `orders` cần dữ liệu từ `catalog`, hãy sử dụng API công khai của `catalog`; không truy cập repository hoặc bảng nội bộ của module đó.
+**Keep scope within the module.** An initializer should only prepare state belonging to its module's responsibility. If `orders` needs data from `catalog`, use `catalog`'s public API; do not access that module's internal repositories or tables.
 
-**Giữ thời gian khởi động có thể kiểm soát.** Tránh tải dữ liệu lớn hoặc gọi nhiều dịch vụ mạng đồng bộ trong initializer nếu ứng dụng cần sẵn sàng nhanh. Với tác vụ dài, cân nhắc quy trình nền có trạng thái, retry và quan sát được thay vì kéo dài giai đoạn startup.
+**Keep startup duration predictable.** Avoid loading large datasets or making many synchronous network calls inside an initializer when the application needs to become ready quickly. For long-running tasks, consider a stateful, retryable, and observable background workflow instead of prolonging startup.
 
-**Xác định cách xử lý lỗi.** Nếu dữ liệu nền tảng bắt buộc để phục vụ request, nên để lỗi khởi tạo được quan sát rõ và ngăn ứng dụng hoạt động với trạng thái sai. Với công việc tùy chọn hoặc phụ thuộc dịch vụ có thể tạm thời unavailable, cần có retry hoặc cơ chế phục hồi được thiết kế rõ ràng; không âm thầm bỏ qua mọi exception.
+**Define error-handling behavior.** If foundational data is mandatory for serving requests, let initialization failures surface clearly and prevent the application from running in a broken state. For optional work or dependencies on services that may be temporarily unavailable, design explicit retry or recovery mechanisms; never silently swallow all exceptions.
 
-### 8. Những điều initializer không thay thế
+### 8. What initializers do not replace
 
-| Cơ chế | Trách nhiệm chính | Khi nào dùng |
+| Mechanism | Primary responsibility | When to use |
 |---|---|---|
-| Constructor injection | Cung cấp dependency cho bean | Khai báo collaborator cần thiết của initializer hoặc service |
-| `@PostConstruct` | Callback khởi tạo một bean sau khi dependency của bean được inject | Kiểm tra hoặc chuẩn bị trạng thái riêng của bean, không cần thứ tự theo module |
-| `ApplicationRunner` / `CommandLineRunner` | Chạy logic sau khi application context đã khởi tạo | Công việc bootstrap ở cấp ứng dụng, không yêu cầu thứ tự theo dependency graph module |
-| `ApplicationModuleInitializer` | Chạy logic khởi tạo theo thứ tự dependency của application module | Bootstrap dữ liệu hoặc trạng thái thuộc một module |
-| Flyway hoặc Liquibase | Quản lý và áp dụng schema/database migration | Thay đổi cấu trúc hoặc phiên bản schema có kiểm soát |
+| Constructor injection | Provide dependencies to a bean | Declaring required collaborators for an initializer or service |
+| `@PostConstruct` | Callback initializing a bean after its dependencies are injected | Validating or preparing bean-specific state, without requiring module-level ordering |
+| `ApplicationRunner` / `CommandLineRunner` | Run logic after the application context has initialized | Application-level bootstrap tasks not requiring module dependency graph ordering |
+| `ApplicationModuleInitializer` | Run initialization logic in application module dependency order | Bootstrapping data or state owned by a module |
+| Flyway or Liquibase | Manage and apply schema/database migrations | Controlled schema structure changes or versioning |
 
-Không dùng initializer như một cơ chế thay thế migration. Nếu cần thay đổi schema, hãy dùng công cụ migration để quản lý phiên bản và thứ tự migration. Initializer phù hợp hơn với việc chuẩn bị dữ liệu hoặc trạng thái ứng dụng sau khi context đã được tạo.
+Do not use an initializer as a replacement for migrations. If schema changes are needed, use a migration tool to manage versions and migration order. Initializers are better suited for preparing application data or state after the context has been created.
 
-### 9. Checklist triển khai
+### 9. Implementation checklist
 
-- [ ] Đã thêm `spring-modulith-runtime` vào runtime classpath và quản lý phiên bản nhất quán.
-- [ ] Mỗi initializer là Spring bean triển khai `ApplicationModuleInitializer`.
-- [ ] Logic khởi tạo được đặt trong `initialize()`, không dựa vào thứ tự constructor hoặc `@PostConstruct`.
-- [ ] Dependency giữa các module được thể hiện qua API và cấu trúc module thực tế.
-- [ ] Không dựa vào thứ tự giữa các module độc lập hoặc giữa các initializer cùng module.
-- [ ] Các thao tác có thể chạy lại an toàn khi ứng dụng restart.
-- [ ] Công việc chỉ được chạy một lần toàn cụm có cơ chế điều phối riêng.
-- [ ] Runtime verification được bật nếu muốn kiểm tra cấu trúc module khi startup.
+- [ ] Added `spring-modulith-runtime` to the runtime classpath with consistent version management.
+- [ ] Each initializer is a Spring bean implementing `ApplicationModuleInitializer`.
+- [ ] Initialization logic is placed in `initialize()`, not relying on constructor or `@PostConstruct` ordering.
+- [ ] Dependencies between modules are expressed through APIs and the actual module structure.
+- [ ] No reliance on ordering between independent modules or between initializers in the same module.
+- [ ] Operations are safe to re-run when the application restarts.
+- [ ] Cluster-wide once-only work has its own coordination mechanism.
+- [ ] Runtime verification is enabled if startup module structure verification is desired.
 
-`ApplicationModuleInitializer` giúp đưa logic bootstrap vào đúng module sở hữu nó và để Spring Modulith điều phối thứ tự theo dependency graph. Khi kết hợp với thao tác idempotent, API module rõ ràng và kiểm tra runtime phù hợp, quá trình khởi động của modular monolith trở nên dễ dự đoán và dễ vận hành hơn.
+`ApplicationModuleInitializer` helps place bootstrap logic in the module that owns it and lets Spring Modulith orchestrate ordering via the dependency graph. Combined with idempotent operations, clear module APIs, and appropriate runtime checks, starting a modular monolith becomes more predictable and easier to operate.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html)
 - [Spring Modulith API — `ApplicationModuleInitializer`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModuleInitializer.html)

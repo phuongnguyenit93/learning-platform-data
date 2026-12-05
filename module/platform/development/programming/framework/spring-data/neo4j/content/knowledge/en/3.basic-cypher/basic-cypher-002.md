@@ -1,103 +1,103 @@
-# MATCH, WHERE, RETURN và tham số có tên
+# MATCH, WHERE, RETURN, and Named Parameters
 
-Cypher là ngôn ngữ truy vấn đồ thị của Neo4j. Trong một truy vấn đọc dữ liệu cơ bản, `MATCH` mô tả mẫu node và relationship cần tìm, `WHERE` lọc các kết quả theo điều kiện, còn `RETURN` xác định dữ liệu được trả về. Khi ứng dụng truyền giá trị động, **tham số có tên** như `$personName` giúp tách dữ liệu đầu vào khỏi câu lệnh Cypher.
+Cypher is Neo4j's graph query language. In a basic read query, `MATCH` describes the node and relationship pattern to find, `WHERE` filters the results by condition, and `RETURN` specifies the data to return. When an application passes dynamic values, **named parameters** like `$personName` separate input data from the Cypher statement.
 
-Đây là nhóm thành phần được dùng thường xuyên khi viết truy vấn cho Neo4j, bao gồm cả truy vấn trong `@Query` của Spring Data Neo4j. Bài học sử dụng ví dụ người và phim để giải thích cách ghép các clause, đọc kết quả và truyền tham số an toàn.
+This group of clauses is used regularly when writing queries for Neo4j, including queries in `@Query` in Spring Data Neo4j. This lesson uses a person-and-movie example to explain how to combine clauses, read results, and pass parameters safely.
 
-## 1. Mô hình đồ thị dùng trong ví dụ
+## 1. Graph Model Used in the Examples
 
-Giả sử cơ sở dữ liệu có hai loại node `Person` và `Movie`. Một người có thể tham gia diễn xuất trong nhiều phim, được biểu diễn bằng relationship có hướng `ACTED_IN`:
+Suppose the database has two node types: `Person` and `Movie`. A person can act in multiple movies, represented by the directed relationship `ACTED_IN`:
 
 ```text
 (Person)-[:ACTED_IN]->(Movie)
 ```
 
-Có thể tạo một cặp dữ liệu mẫu bằng Cypher:
+You can create a sample pair of records with Cypher:
 
 ```cypher
 CREATE (:Person {name: 'An', age: 28})
        -[:ACTED_IN]->
-       (:Movie {title: 'Mùa hè', released: 2024})
+       (:Movie {title: 'Summer', released: 2024})
 ```
 
-Trong biểu thức trên:
+In the expression above:
 
-- `Person` và `Movie` là label của node.
-- `name`, `age`, `title` và `released` là property.
-- `ACTED_IN` là relationship type; mũi tên biểu thị hướng từ người đến phim.
+- `Person` and `Movie` are node labels.
+- `name`, `age`, `title`, and `released` are properties.
+- `ACTED_IN` is the relationship type; the arrow indicates the direction from person to movie.
 
-Các truy vấn tiếp theo giả định đồ thị có những node và relationship theo mô hình này. Nếu chạy lệnh `CREATE` nhiều lần, Neo4j sẽ tạo thêm dữ liệu mới; trong môi trường thực tế nên dùng dữ liệu thử nghiệm có kiểm soát.
+Subsequent queries assume the graph has nodes and relationships following this model. Running `CREATE` multiple times will create additional duplicate data in Neo4j; in real environments, you should use controlled test data.
 
-## 2. MATCH: tìm mẫu trong đồ thị
+## 2. MATCH: Finding Patterns in the Graph
 
-`MATCH` mô tả một pattern mà Neo4j cần tìm trong đồ thị. Pattern có thể chỉ gồm một node, một relationship hoặc một đường đi qua nhiều node.
+`MATCH` describes a pattern that Neo4j needs to find in the graph. A pattern can consist of a single node, a single relationship, or a path spanning multiple nodes.
 
-### Tìm một loại node
+### Matching a Single Node Type
 
 ```cypher
 MATCH (p:Person)
 RETURN p
 ```
 
-`(p:Person)` yêu cầu tìm các node mang label `Person`. `p` là biến gắn với node được tìm thấy. Mỗi node phù hợp tạo ra một dòng kết quả cho phần tiếp theo của truy vấn.
+`(p:Person)` asks Neo4j to find nodes carrying the `Person` label. `p` is the variable bound to each matched node. Each matching node produces a result row for the next part of the query.
 
-Có thể bỏ label nếu muốn tìm node bất kỳ:
+You can omit the label if you want to match any node:
 
 ```cypher
 MATCH (n)
 RETURN n
 ```
 
-Trong ứng dụng, nên chỉ rõ label khi có thể để pattern dễ đọc và giúp cơ sở dữ liệu thu hẹp phạm vi tìm kiếm.
+In applications, you should specify labels whenever possible so patterns remain readable and help the database narrow the search scope.
 
-### Tìm node theo relationship
+### Matching Nodes by Relationship
 
 ```cypher
 MATCH (p:Person)-[r:ACTED_IN]->(m:Movie)
 RETURN p, r, m
 ```
 
-Pattern trên tìm đường đi gồm node `Person`, relationship `ACTED_IN` và node `Movie`. Ba biến `p`, `r`, `m` lần lượt đại diện cho người, quan hệ và phim.
+The pattern above finds paths consisting of a `Person` node, an `ACTED_IN` relationship, and a `Movie` node. The three variables `p`, `r`, and `m` represent the person, the relationship, and the movie, respectively.
 
-Một số cách viết hướng relationship thường gặp:
+Some common ways to write relationship direction:
 
 ```cypher
-// Relationship đi từ Person đến Movie
+// Relationship going from Person to Movie
 MATCH (p:Person)-[r:ACTED_IN]->(m:Movie)
 RETURN p, r, m
 
-// Relationship đi từ Movie đến Person
+// Relationship going from Movie to Person
 MATCH (m:Movie)<-[r:ACTED_IN]-(p:Person)
 RETURN p, r, m
 
-// Không chỉ định hướng
+// Without specifying direction
 MATCH (a)-[r:ACTED_IN]-(b)
 RETURN a, r, b
 ```
 
-Khi relationship có tên kiểu và hướng rõ ràng, pattern thể hiện chính xác cấu trúc cần tìm. Biến relationship có thể được bỏ nếu không cần đọc relationship hoặc property của nó, ví dụ `MATCH (p:Person)-[:ACTED_IN]->(m:Movie)`.
+When a relationship has an explicit type and direction, the pattern expresses the exact structure to look for. The relationship variable can be omitted if you do not need to read the relationship or its properties, for example `MATCH (p:Person)-[:ACTED_IN]->(m:Movie)`.
 
-### Dùng property trong pattern
+### Using Properties in a Pattern
 
-Có thể đưa điều kiện property đơn giản trực tiếp vào pattern:
+Simple property conditions can be placed directly inside the pattern:
 
 ```cypher
 MATCH (p:Person {name: 'An'})
 RETURN p
 ```
 
-Biểu thức `{name: 'An'}` yêu cầu node có property `name` bằng chuỗi `An`. Khi giá trị đến từ ứng dụng, nên dùng tham số thay cho literal:
+The expression `{name: 'An'}` requires the node to have a `name` property equal to the string `An`. When the value comes from the application, use a parameter instead of a literal:
 
 ```cypher
 MATCH (p:Person {name: $personName})
 RETURN p
 ```
 
-`$personName` là tham số có tên. Phần sau giải thích cách truyền giá trị này từ Java.
+`$personName` is a named parameter. A later section explains how to pass this value from Java.
 
-## 3. WHERE: lọc các kết quả phù hợp
+## 3. WHERE: Filtering Matched Results
 
-`WHERE` đặt điều kiện logic cho pattern đã tìm bởi `MATCH`. Nó thường được đặt ngay sau `MATCH` và trước `RETURN`:
+`WHERE` applies logical conditions to the pattern matched by `MATCH`. It is usually placed immediately after `MATCH` and before `RETURN`:
 
 ```cypher
 MATCH (p:Person)
@@ -105,22 +105,22 @@ WHERE p.age >= 18
 RETURN p
 ```
 
-Truy vấn trả về những người có `age` lớn hơn hoặc bằng 18. `p.age` là property `age` của node được gắn với biến `p`.
+The query returns people whose `age` is greater than or equal to 18. `p.age` is the `age` property of the node bound to the variable `p`.
 
-### Toán tử so sánh và logic
+### Comparison and Logical Operators
 
-Các toán tử cơ bản có thể dùng trong điều kiện:
+Basic operators you can use in conditions:
 
-| Nhóm | Toán tử | Ý nghĩa |
+| Category | Operator | Meaning |
 |---|---|---|
-| So sánh | `=`, `<>` | Bằng, khác |
-| So sánh | `<`, `<=`, `>`, `>=` | Nhỏ hơn, nhỏ hơn hoặc bằng, lớn hơn, lớn hơn hoặc bằng |
-| Logic | `AND` | Tất cả điều kiện đều đúng |
-| Logic | `OR` | Có ít nhất một điều kiện đúng |
-| Logic | `NOT` | Phủ định điều kiện |
-| Tập hợp | `IN` | Giá trị thuộc một danh sách |
+| Comparison | `=`, `<>` | Equal, not equal |
+| Comparison | `<`, `<=`, `>`, `>=` | Less than, less than or equal, greater than, greater than or equal |
+| Logical | `AND` | All conditions are true |
+| Logical | `OR` | At least one condition is true |
+| Logical | `NOT` | Negates a condition |
+| Collection | `IN` | Value belongs to a list |
 
-Ví dụ kết hợp nhiều điều kiện:
+Example combining multiple conditions:
 
 ```cypher
 MATCH (p:Person)
@@ -128,7 +128,7 @@ WHERE p.age >= 18 AND p.age < 30
 RETURN p.name AS name, p.age AS age
 ```
 
-Ví dụ dùng `OR` và `IN`:
+Example using `OR` and `IN`:
 
 ```cypher
 MATCH (m:Movie)
@@ -140,11 +140,11 @@ WHERE m.released IN [2022, 2023, 2024]
 RETURN m.title AS title
 ```
 
-Khi kết hợp `AND` và `OR`, hãy dùng dấu ngoặc để thể hiện rõ thứ tự mong muốn và giúp người đọc tránh hiểu nhầm.
+When combining `AND` and `OR`, use parentheses to make the intended precedence explicit and prevent misunderstandings.
 
-### Kiểm tra property rỗng
+### Checking for Missing or Null Properties
 
-Cypher dùng `IS NULL` và `IS NOT NULL` để kiểm tra một property không có giá trị hoặc có giá trị:
+Cypher uses `IS NULL` and `IS NOT NULL` to check whether a property has no value or has a value:
 
 ```cypher
 MATCH (p:Person)
@@ -152,11 +152,11 @@ WHERE p.email IS NOT NULL
 RETURN p.name AS name, p.email AS email
 ```
 
-Nếu property không tồn tại trên node, biểu thức đọc property đó có giá trị `null`. Vì vậy, so sánh trực tiếp với `null` bằng `= null` không phải cách kiểm tra phù hợp; hãy dùng `IS NULL` hoặc `IS NOT NULL`.
+If a property does not exist on a node, the expression reading that property evaluates to `null`. Therefore, comparing directly with `null` using `= null` is not the right check; use `IS NULL` or `IS NOT NULL`.
 
-### Điều kiện trên node và relationship
+### Conditions on Nodes and Relationships
 
-`WHERE` có thể lọc property của cả node lẫn relationship:
+`WHERE` can filter properties of both nodes and relationships:
 
 ```cypher
 MATCH (p:Person)-[r:ACTED_IN]->(m:Movie)
@@ -164,58 +164,58 @@ WHERE p.age >= 18 AND r.role = 'Mai'
 RETURN p.name AS actor, m.title AS movie
 ```
 
-Trong pattern này, `r` là biến relationship nên có thể đọc property `r.role`. Điều kiện `WHERE` được áp dụng cho từng kết quả pattern trước khi tạo phần dữ liệu trả về.
+In this pattern, `r` is the relationship variable, so `r.role` can be read. The `WHERE` condition is applied to each matched pattern before building the returned output.
 
-## 4. RETURN: chọn dữ liệu đầu ra
+## 4. RETURN: Selecting Output Data
 
-`RETURN` xác định biểu thức nào sẽ được gửi về cho ứng dụng. Ta có thể trả về node, relationship, property riêng lẻ hoặc biểu thức được đặt bí danh.
+`RETURN` specifies which expressions are sent back to the application. You can return nodes, relationships, individual properties, or aliased expressions.
 
-### Trả về node hoặc nhiều thành phần
+### Returning Nodes or Multiple Components
 
 ```cypher
 MATCH (p:Person)
 RETURN p
 ```
 
-Truy vấn trả về node `Person` cùng các property của node đó. Nếu chỉ cần một vài trường, có thể chọn property cụ thể:
+The query returns the `Person` node along with its properties. If you only need a few fields, you can select specific properties:
 
 ```cypher
 MATCH (p:Person)
 RETURN p.name, p.age
 ```
 
-Để trả về cả người, relationship và phim:
+To return the person, the relationship, and the movie:
 
 ```cypher
 MATCH (p:Person)-[r:ACTED_IN]->(m:Movie)
 RETURN p, r, m
 ```
 
-### Đặt bí danh bằng AS
+### Defining Aliases with AS
 
-`AS` đặt tên dễ hiểu cho một cột kết quả:
+`AS` assigns a readable name to a result column:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN p.name AS actorName, m.title AS movieTitle
 ```
 
-Kết quả gồm hai cột `actorName` và `movieTitle`. Bí danh hữu ích khi trả dữ liệu dạng projection, map hoặc DTO cho tầng service.
+The result consists of two columns, `actorName` and `movieTitle`. Aliases are useful when returning data as projections, maps, or DTOs to the service layer.
 
-### Loại bỏ dòng trùng với DISTINCT
+### Removing Duplicate Rows with DISTINCT
 
-Một node có thể xuất hiện trong nhiều pattern phù hợp. Nếu chỉ muốn mỗi giá trị xuất hiện một lần, dùng `DISTINCT`:
+A node can appear in multiple matching patterns. If you only want each value to appear once, use `DISTINCT`:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN DISTINCT p.name AS actorName
 ```
 
-`DISTINCT` áp dụng lên tổ hợp biểu thức được trả về. Nếu trả về nhiều cột, hai dòng chỉ được xem là trùng khi tất cả giá trị trong dòng tương ứng bằng nhau.
+`DISTINCT` applies to the combination of returned expressions. If multiple columns are returned, two rows are only considered duplicates when all corresponding column values match.
 
-### Sắp xếp và giới hạn kết quả
+### Sorting and Limiting Results
 
-Trong truy vấn đọc, `ORDER BY` và `LIMIT` thường được dùng sau `RETURN` để sắp xếp và giới hạn số dòng:
+In read queries, `ORDER BY` and `LIMIT` are commonly used after `RETURN` to sort and cap the number of rows:
 
 ```cypher
 MATCH (m:Movie)
@@ -224,11 +224,11 @@ ORDER BY year DESC
 LIMIT 10
 ```
 
-Truy vấn trả về tối đa 10 phim có năm phát hành mới nhất. Có thể dùng `ASC` cho thứ tự tăng dần hoặc `DESC` cho thứ tự giảm dần. Nếu không chỉ định `ORDER BY`, không nên giả định thứ tự các dòng kết quả.
+The query returns at most 10 movies with the most recent release years. You can use `ASC` for ascending order or `DESC` for descending order. Without `ORDER BY`, you should not assume any ordering of result rows.
 
-## 5. Tham số có tên trong Cypher
+## 5. Named Parameters in Cypher
 
-Tham số có tên là placeholder được viết với dấu `$` ở phía trước tên, ví dụ `$personName`, `$minAge` hoặc `$fromYear`. Khi thực thi, ứng dụng truyền giá trị riêng cho từng tham số.
+A named parameter is a placeholder written with a leading `$` before the name, such as `$personName`, `$minAge`, or `$fromYear`. At execution time, the application passes a separate value for each parameter.
 
 ```cypher
 MATCH (p:Person)
@@ -236,11 +236,11 @@ WHERE p.name = $personName AND p.age >= $minAge
 RETURN p.name AS name, p.age AS age
 ```
 
-Truy vấn không chứa sẵn giá trị cụ thể của tên hoặc tuổi. Ứng dụng có thể chạy lại cùng câu truy vấn với những bộ tham số khác nhau.
+The query does not hardcode specific name or age values. The application can rerun the same query with different parameter sets.
 
-### Truyền tham số từ Neo4j Java Driver
+### Passing Parameters from the Neo4j Java Driver
 
-Khi dùng Neo4j Java Driver trực tiếp, truyền tham số dưới dạng map cùng câu Cypher:
+When using the Neo4j Java Driver directly, pass parameters as a map alongside the Cypher query:
 
 ```java
 try (Session session = driver.session()) {
@@ -258,11 +258,11 @@ try (Session session = driver.session()) {
 }
 ```
 
-`driver` là đối tượng `org.neo4j.driver.Driver` đã được cấu hình. Các khóa trong map phải khớp với tên tham số trong Cypher, không có dấu `$`. Driver dùng giá trị trong map để gắn vào các placeholder tương ứng. `try-with-resources` bảo đảm session được đóng sau khi đọc kết quả.
+`driver` is a configured `org.neo4j.driver.Driver` instance. The map keys must match the parameter names in Cypher without the `$` sign. The driver binds the values from the map to the corresponding placeholders. `try-with-resources` ensures the session is closed after reading the results.
 
-### Truyền tham số từ Spring Data Neo4j
+### Passing Parameters from Spring Data Neo4j
 
-Với Spring Data Neo4j, tham số của phương thức repository có thể được tham chiếu trong `@Query` bằng tên có tiền tố `$`. Dùng `@Param` để khai báo rõ mối liên hệ giữa tham số Java và tên trong Cypher:
+With Spring Data Neo4j, repository method parameters can be referenced in `@Query` by their `$`-prefixed names. Use `@Param` to explicitly declare the binding between the Java parameter and the Cypher parameter name:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -277,17 +277,17 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Khi gọi `findAdultsByName("An", 18)`, Spring Data Neo4j liên kết `personName` với `$personName` và `minAge` với `$minAge`, sau đó thực thi truy vấn và ánh xạ các node được trả về thành `Person`.
+When calling `findAdultsByName("An", 18)`, Spring Data Neo4j binds `personName` to `$personName` and `minAge` to `$minAge`, then executes the query and maps the returned nodes into `Person` objects.
 
-Nếu truy vấn chỉ trả về một số property thay vì node đầy đủ, kiểu trả về cũng cần phản ánh cấu trúc dữ liệu đó, chẳng hạn projection hoặc DTO phù hợp. Không nên khai báo kiểu entity đầy đủ khi câu lệnh chỉ trả về các cột không đủ để ánh xạ entity.
+If the query only returns certain properties instead of full nodes, the return type must also reflect that data structure, such as an appropriate projection or DTO. Do not declare a full entity return type when the statement only returns columns that are insufficient for entity mapping.
 
-### Vì sao nên dùng tham số?
+### Why Use Parameters?
 
-- **An toàn:** dữ liệu đầu vào được truyền riêng, không cần nối trực tiếp vào chuỗi truy vấn. Cách này giúp tránh lỗi cú pháp và nguy cơ Cypher injection do dữ liệu người dùng.
-- **Tái sử dụng:** cùng một câu truy vấn có thể chạy với nhiều bộ giá trị khác nhau.
-- **Dễ bảo trì:** cấu trúc truy vấn và dữ liệu đầu vào tách biệt, giúp đọc, kiểm thử và thay đổi câu lệnh thuận tiện hơn.
+- **Safety:** Input data is passed separately without concatenating it directly into the query string. This prevents syntax errors and Cypher injection risks from user input.
+- **Reusability:** The same query can run with many different sets of values.
+- **Maintainability:** Query structure and input data stay separated, making it easier to read, test, and modify statements.
 
-Viết đúng:
+Correct usage:
 
 ```cypher
 MATCH (p:Person)
@@ -295,22 +295,22 @@ WHERE p.name = $personName
 RETURN p
 ```
 
-Không đặt placeholder trong dấu nháy như một chuỗi literal:
+Do not put a placeholder inside quotes as a string literal:
 
 ```cypher
-// Sai mục đích: đây là chuỗi ký tự "$personName"
+// Wrong intent: this is the literal string "$personName"
 MATCH (p:Person)
 WHERE p.name = '$personName'
 RETURN p
 ```
 
-Trong trường hợp sai, Neo4j so sánh property với chính chuỗi `$personName`, chứ không thay thế bằng giá trị ứng dụng truyền vào.
+In the wrong example, Neo4j compares the property against the literal string `$personName` instead of substituting the value passed by the application.
 
-Tham số thông thường đại diện cho **giá trị** trong biểu thức. Không thể dùng `$label` như cách thay thế tùy ý cho tên label, `$type` cho relationship type hoặc `$property` cho tên property trong mọi vị trí cú pháp. Nếu cần thay đổi cấu trúc pattern, hãy thiết kế truy vấn rõ ràng và kiểm soát chặt phần cấu trúc được tạo ra.
+Regular parameters represent **values** inside expressions. You cannot arbitrarily substitute `$label` for a label name, `$type` for a relationship type, or `$property` for a property name in all syntactic positions. If the pattern structure itself must vary, design explicit queries and strictly control the generated structure.
 
-## 6. Ghép MATCH, WHERE, RETURN và tham số thành truy vấn hoàn chỉnh
+## 6. Combining MATCH, WHERE, RETURN, and Parameters into a Complete Query
 
-Giả sử cần tìm các phim có người tên `An` tham gia diễn xuất, phát hành từ một năm cho trước và trả về tên phim cùng năm phát hành. Truy vấn Cypher có thể viết như sau:
+Suppose you need to find movies in which a person named `An` acted, released from a given year onward, and return the movie title and release year. The Cypher query can be written as:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -321,15 +321,15 @@ ORDER BY releasedYear DESC
 LIMIT $maxResults
 ```
 
-Đọc truy vấn theo thứ tự:
+Read the query in order:
 
-1. `MATCH` tìm các pattern nối `Person` với `Movie` qua relationship `ACTED_IN`.
-2. `WHERE` chỉ giữ các pattern có người mang tên được truyền vào và phim có năm phát hành từ `fromYear` trở đi.
-3. `RETURN DISTINCT` chỉ lấy tên và năm phát hành, đồng thời loại các dòng trùng nhau.
-4. `ORDER BY` sắp xếp phim theo năm giảm dần.
-5. `LIMIT` giới hạn số dòng tối đa theo tham số `maxResults`.
+1. `MATCH` finds patterns connecting `Person` to `Movie` via the `ACTED_IN` relationship.
+2. `WHERE` keeps only patterns where the person has the passed name and the movie's release year is `fromYear` or later.
+3. `RETURN DISTINCT` selects only the title and release year while eliminating duplicate rows.
+4. `ORDER BY` sorts the movies by release year descending.
+5. `LIMIT` caps the maximum number of rows using the `maxResults` parameter.
 
-Trong Spring Data Neo4j, truy vấn có thể đặt trong repository:
+In Spring Data Neo4j, the query can be placed in a repository:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -344,38 +344,38 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Ví dụ repository này trả về entity `Movie`. Nếu cần sắp xếp, giới hạn hoặc projection, bổ sung các clause và kiểu trả về tương ứng với nhu cầu của service. Khi dùng tham số trong `LIMIT`, cần bảo đảm giá trị truyền vào là số nguyên không âm hợp lệ theo quy tắc nghiệp vụ.
+This repository example returns `Movie` entities. If you need sorting, limiting, or projections, add the corresponding clauses and return types required by the service. When using a parameter in `LIMIT`, ensure the passed value is a valid non-negative integer according to your business rules.
 
-## 7. Cách đọc kết quả và xử lý trường hợp không có dữ liệu
+## 7. Reading Results and Handling Empty Data
 
-Một truy vấn `MATCH` không tìm thấy pattern nào sẽ tạo ra không có dòng kết quả. Vì vậy, ứng dụng thường nhận danh sách rỗng khi truy vấn được ánh xạ thành collection. Điều này khác với việc tìm thấy một node có property bằng `null`: trong trường hợp đó vẫn có thể có dòng kết quả, nhưng giá trị property là `null`.
+A `MATCH` query that finds no matching patterns produces zero result rows. Consequently, the application typically receives an empty list when the query maps to a collection. This differs from finding a node whose property is `null`: in that case, a result row is still returned, but the property value is `null`.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Mỗi tổ hợp pattern phù hợp có thể tạo một dòng kết quả. Một người tham gia nhiều phim có thể xuất hiện ở nhiều dòng.
-- `RETURN p` trả về node; `RETURN p.name` trả về property; `RETURN p.name AS name` trả về property với tên cột `name`.
-- Nếu chỉ cần một số trường, trả về các property đó để giảm lượng dữ liệu phải truyền và ánh xạ.
-- Dùng `DISTINCT` khi nghiệp vụ yêu cầu loại dòng trùng; không thêm một cách máy móc vì việc loại trùng cũng có chi phí.
-- Nếu cần giữ lại node bên trái ngay cả khi không có relationship phù hợp, hãy tìm hiểu `OPTIONAL MATCH`. `MATCH` thông thường chỉ giữ các pattern thực sự tồn tại.
+- Each matching pattern combination can produce a result row. A person acting in multiple movies can appear across multiple rows.
+- `RETURN p` returns the node; `RETURN p.name` returns the property; `RETURN p.name AS name` returns the property with the column name `name`.
+- If only a few fields are needed, return only those properties to reduce the amount of data transferred and mapped.
+- Use `DISTINCT` when business logic requires removing duplicate rows; do not add it mechanically, as deduplication has a cost.
+- If you need to keep the left-hand node even when no matching relationship exists, look into `OPTIONAL MATCH`. Standard `MATCH` only keeps patterns that actually exist.
 
-## 8. Lỗi thường gặp và cách khắc phục
+## 8. Common Issues and How to Fix Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra hoặc sửa |
+| Symptom | Common cause | How to check or fix |
 |---|---|---|
-| Truy vấn không trả dòng nào | Label, relationship type, hướng quan hệ hoặc điều kiện không khớp dữ liệu | Chạy lần lượt pattern `MATCH` đơn giản, sau đó thêm từng điều kiện `WHERE`. |
-| Tham số không được thay thế | Tên placeholder không khớp khóa map hoặc tên `@Param` | Đối chiếu chính xác `$personName`, khóa map và `@Param("personName")`. |
-| Kết quả có nhiều dòng trùng | Một node xuất hiện trong nhiều đường đi phù hợp | Xác định ý nghĩa của từng dòng; dùng `DISTINCT` nếu cần kết quả duy nhất. |
-| Kết quả thiếu property | Node không có property đó hoặc projection chỉ trả về một phần dữ liệu | Kiểm tra dữ liệu và biểu thức trong `RETURN`; xử lý `null` nếu property là tùy chọn. |
-| Spring không ánh xạ được kết quả | Kiểu trả về không phù hợp với biểu thức trong `RETURN` | Trả node phù hợp với entity hoặc định nghĩa projection/DTO tương ứng. |
-| Truy vấn chậm khi dữ liệu tăng | Pattern quá rộng, lọc chưa hiệu quả hoặc phải duyệt quá nhiều node | Giới hạn label và relationship, lọc theo property phù hợp, kiểm tra index và kế hoạch truy vấn. |
+| Query returns no rows | Label, relationship type, relationship direction, or conditions do not match the data | Run a simple `MATCH` pattern first, then add `WHERE` conditions one by one. |
+| Parameter is not substituted | Placeholder name does not match the map key or `@Param` name | Verify exact alignment between `$personName`, the map key, and `@Param("personName")`. |
+| Result has many duplicate rows | A node appears in multiple matching paths | Clarify the meaning of each row; use `DISTINCT` if unique results are needed. |
+| Result is missing a property | Node lacks that property or projection returns only partial data | Check the data and expressions in `RETURN`; handle `null` if the property is optional. |
+| Spring fails to map the result | Return type does not match the expressions in `RETURN` | Return a node matching the entity, or define an appropriate projection/DTO. |
+| Query slows down as data grows | Pattern is too broad, filtering is inefficient, or too many nodes are traversed | Narrow labels and relationships, filter on suitable properties, and inspect indexes and the query plan. |
 
-Khi truy vấn có kết quả bất ngờ, hãy kiểm tra từ pattern đơn giản nhất rồi thêm `WHERE`, `RETURN` và các clause khác từng bước. Cách này giúp xác định điều kiện hoặc đoạn pattern gây ra sai khác.
+When a query produces unexpected results, test starting from the simplest pattern and add `WHERE`, `RETURN`, and other clauses step by step. This helps pinpoint which condition or pattern segment causes the discrepancy.
 
-## 9. Thực hành tổng hợp
+## 9. Hands-On Practice
 
-Cho đồ thị gồm các node `Person` có property `name`, `age` và các node `Movie` có property `title`, `released`. Relationship `ACTED_IN` đi từ `Person` đến `Movie`.
+Given a graph with `Person` nodes having `name` and `age` properties, and `Movie` nodes having `title` and `released` properties. The `ACTED_IN` relationship goes from `Person` to `Movie`.
 
-**Bài tập 1:** Tìm tất cả người từ 18 tuổi trở lên và chỉ trả về tên.
+**Exercise 1:** Find all people aged 18 or older and return only their names.
 
 ```cypher
 MATCH (p:Person)
@@ -383,7 +383,7 @@ WHERE p.age >= 18
 RETURN p.name AS name
 ```
 
-**Bài tập 2:** Tìm các phim của người có tên được truyền qua tham số `$personName`.
+**Exercise 2:** Find the movies of the person whose name is passed via the `$personName` parameter.
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -391,7 +391,7 @@ WHERE p.name = $personName
 RETURN m.title AS title
 ```
 
-**Bài tập 3:** Tìm phim phát hành từ `$fromYear`, trả về tên phim và năm, sắp xếp năm phát hành giảm dần.
+**Exercise 3:** Find movies released from `$fromYear` onward, return the movie title and year, sorted by release year descending.
 
 ```cypher
 MATCH (m:Movie)
@@ -400,7 +400,7 @@ RETURN m.title AS title, m.released AS year
 ORDER BY year DESC
 ```
 
-**Bài tập 4:** Viết một phương thức repository Spring Data Neo4j nhận `personName` và `fromYear`, trả về danh sách `Movie` phù hợp. Dùng `@Query` với `$personName`, `$fromYear` và khai báo `@Param` tương ứng.
+**Exercise 4:** Write a Spring Data Neo4j repository method that accepts `personName` and `fromYear` and returns a list of matching `Movie` entities. Use `@Query` with `$personName`, `$fromYear`, and declare the corresponding `@Param` annotations.
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -414,8 +414,8 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-`MATCH` mô tả cấu trúc đồ thị cần tìm và gắn các phần tử phù hợp vào biến. `WHERE` lọc các pattern theo điều kiện trên node, relationship hoặc property. `RETURN` quyết định dữ liệu nào được gửi về, có thể trả node, relationship, property hoặc biểu thức có bí danh. Tham số có tên như `$personName` cho phép ứng dụng truyền giá trị riêng khi chạy truy vấn.
+`MATCH` describes the graph structure to find and binds matching elements to variables. `WHERE` filters patterns based on conditions on nodes, relationships, or properties. `RETURN` determines which data is sent back, whether nodes, relationships, properties, or aliased expressions. Named parameters like `$personName` allow the application to pass values separately when running queries.
 
-Trong Spring Data Neo4j, những thành phần này kết hợp trực tiếp trong `@Query`: viết pattern Cypher rõ ràng, lọc theo tham số, trả về entity hoặc projection phù hợp và ánh xạ tham số Java bằng `@Param`. Nắm vững cách kết hợp chúng là nền tảng để đọc, viết và tối ưu các truy vấn đồ thị phức tạp hơn.
+In Spring Data Neo4j, these building blocks combine directly inside `@Query`: write clear Cypher patterns, filter with parameters, return the appropriate entities or projections, and bind Java arguments using `@Param`. Mastering how they fit together is the foundation for reading, writing, and optimizing more complex graph queries.

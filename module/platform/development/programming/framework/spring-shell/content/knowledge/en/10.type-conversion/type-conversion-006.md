@@ -1,14 +1,14 @@
-# Spring ConversionService và phạm vi tích hợp theo phiên bản
+# Spring ConversionService and Version-Specific Integration Scope
 
-Khi người dùng nhập một command, Spring Shell nhận các token dưới dạng văn bản. Để gọi method có tham số kiểu ProjectId, LocalDate, Duration hoặc một kiểu miền nghiệp vụ riêng, shell cần chuyển chuỗi đầu vào sang kiểu Java tương ứng. Spring Framework cung cấp cơ chế chuyển đổi này qua ConversionService và các SPI như Converter, ConverterFactory và GenericConverter.
+When a user enters a command, Spring Shell receives the tokens as plain text. To invoke a method with parameters of type `ProjectId`, `LocalDate`, `Duration`, or a custom domain type, the shell needs to convert the input strings into the corresponding Java types. Spring Framework provides this conversion mechanism through `ConversionService` and SPIs such as `Converter`, `ConverterFactory`, and `GenericConverter`.
 
-Spring Shell tích hợp cơ chế chuyển đổi của Spring vào quá trình phân giải tham số command. Tuy nhiên, phạm vi tích hợp thay đổi theo thế hệ API và cách command được đăng ký. Spring Shell 3.x có ShellConversionServiceSupplier và các argument resolver; Spring Shell 4.x dùng mô hình command mới và adapter thực thi method với ConfigurableConversionService. Vì vậy, khi thêm converter tùy chỉnh, cần xác định đúng pipeline mà phiên bản ứng dụng đang sử dụng.
+Spring Shell integrates Spring's conversion mechanism into command parameter resolution. However, the integration scope varies across API generations and how commands are registered. Spring Shell 3.x has `ShellConversionServiceSupplier` and argument resolvers; Spring Shell 4.x uses the new command model and executes methods via an adapter with `ConfigurableConversionService`. Therefore, when adding a custom converter, you need to identify the exact pipeline your application version uses.
 
-Bài học này giải thích vai trò của ConversionService, cách tạo converter cho kiểu dữ liệu riêng, cách Spring Shell sử dụng converter khi binding tham số và những điểm khác nhau giữa Spring Shell 3.x, 4.0.0–4.0.2 và 4.0.3 trở lên.
+This lesson explains the role of `ConversionService`, how to create converters for custom types, how Spring Shell uses converters during parameter binding, and the differences across Spring Shell 3.x, 4.0.0–4.0.2, and 4.0.3+.
 
-## 1. Vì sao command cần chuyển đổi kiểu?
+## 1. Why Do Commands Need Type Conversion?
 
-Một command line chủ yếu chứa văn bản. Ví dụ:
+A command line consists primarily of text. For example:
 
 ~~~text
 project show --id 1042
@@ -16,7 +16,7 @@ report export --since 2026-01-01 --format csv
 task schedule --delay 15m
 ~~~
 
-Trong khi đó, method Java có thể khai báo tham số bằng kiểu mạnh:
+Meanwhile, Java methods can declare strongly typed parameters:
 
 ~~~java
 public String show(ProjectId id) { ... }
@@ -26,33 +26,33 @@ public String export(LocalDate since, ReportFormat format) { ... }
 public String schedule(Duration delay) { ... }
 ~~~
 
-Nếu không có cơ chế chuyển đổi, mỗi command phải tự đọc chuỗi, gọi parseLong, LocalDate.parse, tự kiểm tra enum hoặc viết logic phân tích thời lượng. Cách đó làm lặp mã và khiến việc xử lý lỗi không thống nhất.
+Without a conversion mechanism, every command would have to read strings manually, call `parseLong`, `LocalDate.parse`, inspect enums by hand, or write duration-parsing logic. That duplicates code and leads to inconsistent error handling.
 
-ConversionService cung cấp một điểm truy cập chung để chuyển một giá trị từ kiểu nguồn sang kiểu đích. Trong Spring Shell, service này được dùng trong quá trình phân giải giá trị option và argument trước khi gọi method command.
+`ConversionService` provides a single entry point to convert a value from a source type to a target type. In Spring Shell, this service is used while resolving option and argument values before invoking the command method.
 
-Có thể hình dung luồng xử lý:
+The processing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng nhập command"] --> B["Parser tách command, option, argument"]
-    B --> C["Resolver lấy giá trị văn bản"]
-    C --> D["ConversionService tìm converter phù hợp"]
-    D --> E{"Chuyển đổi thành công?"}
-    E -- "Không" --> F["Báo lỗi chuyển đổi"]
-    E -- "Có" --> G["Giá trị có kiểu Java"]
+    A["User enters command"] --> B["Parser splits command, options, arguments"]
+    B --> C["Resolver retrieves text value"]
+    C --> D["ConversionService finds matching converter"]
+    D --> E{"Conversion succeeded?"}
+    E -- "No" --> F["Report conversion error"]
+    E -- "Yes" --> G["Value has Java type"]
     G --> H["Validation"]
-    H --> I{"Hợp lệ?"}
-    I -- "Không" --> J["Báo lỗi validation"]
-    I -- "Có" --> K["Gọi command method"]
+    H --> I{"Valid?"}
+    I -- "No" --> J["Report validation error"]
+    I -- "Yes" --> K["Invoke command method"]
 ~~~
 
-Parser xác định token thuộc command và tham số nào. ConversionService biến giá trị văn bản thành kiểu Java. Validation kiểm tra giá trị sau khi chuyển đổi có đáp ứng ràng buộc hay không. Cuối cùng, Spring Shell mới gọi method command.
+The parser determines which tokens belong to the command and each parameter. `ConversionService` turns text values into Java types. Validation verifies whether the converted values satisfy constraints. Only then does Spring Shell invoke the command method.
 
-## 2. ConversionService của Spring Framework
+## 2. Spring Framework's ConversionService
 
-ConversionService thuộc package org.springframework.core.convert. Đây là API dùng để kiểm tra và thực hiện chuyển đổi giữa các kiểu dữ liệu.
+`ConversionService` resides in the `org.springframework.core.convert` package. It is the API used to check and execute conversions between data types.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
 ~~~java
 public interface ConversionService {
@@ -72,9 +72,9 @@ public interface ConversionService {
 }
 ~~~
 
-Hai nhóm phương thức đầu làm việc với Class. Hai nhóm sau dùng TypeDescriptor để giữ thêm thông tin về kiểu generic, trường, method parameter hoặc annotation liên quan đến dữ liệu.
+The first two methods work with `Class`. The latter two use `TypeDescriptor` to carry extra information about generic types, fields, method parameters, or annotations associated with the data.
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 ConversionService conversionService = ...;
@@ -86,28 +86,28 @@ boolean supported = conversionService.canConvert(
 Integer quantity = conversionService.convert("25", Integer.class);
 ~~~
 
-Nếu service có converter phù hợp, kết quả là số nguyên 25. Nếu không có converter phù hợp hoặc dữ liệu không thể chuyển đổi, thao tác có thể ném exception.
+If the service has a matching converter, the result is the integer `25`. If no converter matches or the input cannot be converted, the operation can throw an exception.
 
-### 2.1. ConversionService và ConverterRegistry
+### 2.1. ConversionService and ConverterRegistry
 
-ConversionService tập trung vào việc kiểm tra và thực hiện chuyển đổi. Việc đăng ký converter thuộc về ConverterRegistry.
+`ConversionService` focuses on checking and performing conversions. Registering converters belongs to `ConverterRegistry`.
 
-Nhiều implementation của Spring như GenericConversionService đồng thời triển khai cả hai vai trò. Vì vậy, một đối tượng có thể được sử dụng để convert dữ liệu và đăng ký thêm converter.
+Many Spring implementations such as `GenericConversionService` implement both roles simultaneously. Thus, a single object can be used both to convert data and to register additional converters.
 
-Một số implementation thường gặp:
+Common implementations:
 
-| Implementation | Vai trò |
+| Implementation | Role |
 |---|---|
-| DefaultConversionService | Cung cấp tập converter mặc định cho các kiểu phổ biến |
-| GenericConversionService | Bộ máy chuyển đổi tổng quát, cho phép đăng ký converter |
-| FormattingConversionService | Mở rộng cơ chế chuyển đổi với formatter và parser |
-| ApplicationConversionService | Tập hợp converter và formatter thường dùng trong ứng dụng Spring Boot |
+| DefaultConversionService | Provides a default set of converters for common types |
+| GenericConversionService | General-purpose conversion engine allowing converter registration |
+| FormattingConversionService | Extends the conversion mechanism with formatters and parsers |
+| ApplicationConversionService | Collection of converters and formatters commonly used in Spring Boot applications |
 
-Không nên tạo một ConversionService mới cho mỗi lần gọi command. Spring thiết kế service này theo hướng stateless để có thể được khởi tạo khi ứng dụng bắt đầu và dùng chung giữa nhiều luồng.
+Do not create a new `ConversionService` for every command invocation. Spring designs this service to be stateless so it can be initialized at application startup and shared across threads.
 
-### 2.2. Chuyển đổi có hỗ trợ kiểu generic
+### 2.2. Conversion with Generic Type Support
 
-TypeDescriptor hữu ích khi kiểu đích không chỉ là một class đơn giản. Ví dụ, ứng dụng có thể cần chuyển một danh sách chuỗi thành danh sách số nguyên.
+`TypeDescriptor` is useful when the target type is not just a simple class. For example, an application may need to convert a list of strings into a list of integers.
 
 ~~~java
 List<String> rawValues = List.of("10", "20", "30");
@@ -126,15 +126,15 @@ Object converted = conversionService.convert(
         targetType);
 ~~~
 
-Nếu service có converter cho phần tử và converter tổng hợp cho collection, kết quả có thể là List<Integer>. TypeDescriptor giúp Spring biết kiểu phần tử thay vì chỉ thấy cả hai phía đều là List.
+If the service has an element converter and a collection converter, the result can be a `List<Integer>`. `TypeDescriptor` lets Spring know the element types rather than only seeing that both sides are `List`.
 
-## 3. Các SPI để xây dựng converter
+## 3. SPIs for Building Converters
 
-Spring Framework cung cấp nhiều mức mở rộng. Nên bắt đầu với SPI đơn giản nhất đáp ứng được yêu cầu.
+Spring Framework provides several levels of extension. Start with the simplest SPI that meets your requirements.
 
 ### 3.1. Converter<S, T>
 
-Converter<S, T> dùng khi cần chuyển một kiểu nguồn cụ thể sang một kiểu đích cụ thể.
+`Converter<S, T>` is used when converting one specific source type to one specific target type.
 
 ~~~java
 public interface Converter<S, T> {
@@ -142,7 +142,7 @@ public interface Converter<S, T> {
 }
 ~~~
 
-Ví dụ chuyển chuỗi thành ProjectId:
+Example converting a string into `ProjectId`:
 
 ~~~java
 public record ProjectId(long value) {
@@ -174,15 +174,15 @@ public class StringToProjectIdConverter
 }
 ~~~
 
-Converter này nhận một chuỗi như 1042 và tạo ProjectId(1042). Chuỗi rỗng, chữ hoặc số không hợp lệ sẽ khiến quá trình chuyển đổi thất bại với thông báo rõ ràng.
+This converter accepts a string such as `1042` and produces `ProjectId(1042)`. Blank strings, letters, or invalid numbers cause conversion to fail with a clear message.
 
-Theo hợp đồng của Spring, source truyền vào Converter.convert không phải null. Converter có thể ném exception unchecked khi giá trị nguồn không hợp lệ; IllegalArgumentException là cách phù hợp để báo dữ liệu không thể chuyển đổi. Implementation nên an toàn khi được gọi đồng thời và không giữ trạng thái thay đổi giữa các lần convert.
+Per Spring's contract, the `source` passed to `Converter.convert` is non-null. A converter may throw an unchecked exception when the source value is invalid; `IllegalArgumentException` is the appropriate way to signal unconvertible data. Implementations should be safe for concurrent calls and hold no mutable state across conversions.
 
 ### 3.2. ConverterFactory<S, R>
 
-ConverterFactory phù hợp khi một kiểu nguồn có thể chuyển sang nhiều kiểu đích thuộc cùng một hệ phân cấp.
+`ConverterFactory` is suitable when one source type can convert to multiple target types belonging to the same hierarchy.
 
-Ví dụ, chuyển chuỗi thành nhiều loại enum. Thay vì viết riêng một converter cho String -> ReportFormat, String -> UserRole và String -> TaskStatus, có thể tạo một factory cho hệ enum:
+For example, converting strings into multiple enum types. Instead of writing separate converters for `String -> ReportFormat`, `String -> UserRole`, and `String -> TaskStatus`, you can create a single factory for the enum hierarchy:
 
 ~~~java
 public interface ConverterFactory<S, R> {
@@ -190,13 +190,13 @@ public interface ConverterFactory<S, R> {
 }
 ~~~
 
-Factory nhận class đích để tạo converter phù hợp. Spring có thể sử dụng cùng một factory cho nhiều enum type khác nhau.
+The factory receives the target class to produce the matching converter. Spring can use the same factory for many different enum types.
 
-Nên dùng ConverterFactory khi logic chuyển đổi chung cho một họ kiểu đích. Nếu chỉ có một cặp kiểu cụ thể, Converter<S, T> đơn giản và dễ đọc hơn.
+Use `ConverterFactory` when conversion logic is shared across a family of target types. If there is only one specific type pair, `Converter<S, T>` is simpler and easier to read.
 
 ### 3.3. GenericConverter
 
-GenericConverter linh hoạt hơn. Nó có thể hỗ trợ nhiều cặp kiểu nguồn/đích và nhận TypeDescriptor ở cả hai phía.
+`GenericConverter` is more flexible. It can support multiple source/target type pairs and receives `TypeDescriptor` on both sides.
 
 ~~~java
 public interface GenericConverter {
@@ -210,7 +210,7 @@ public interface GenericConverter {
 }
 ~~~
 
-Ví dụ, một converter tổng quát có thể xử lý nhiều định dạng định danh khác nhau hoặc cần đọc metadata từ annotation trên tham số đích.
+For example, a generic converter can handle multiple identifier formats or read metadata from annotations on the target parameter.
 
 ~~~java
 @Component
@@ -235,33 +235,33 @@ public class StringToProjectIdGenericConverter
 }
 ~~~
 
-Trong ví dụ này chỉ có một cặp kiểu, vì vậy Converter<String, ProjectId> sẽ ngắn gọn hơn. Chỉ chọn GenericConverter khi cần khả năng tổng quát của nó.
+In this example there is only one type pair, so `Converter<String, ProjectId>` would be more concise. Only choose `GenericConverter` when you need its generality.
 
 ### 3.4. ConditionalGenericConverter
 
-Nếu converter chỉ phù hợp trong một số điều kiện, có thể triển khai ConditionalGenericConverter. Interface này bổ sung phương thức matches(sourceType, targetType) để quyết định converter có áp dụng cho cặp kiểu cụ thể hay không.
+If a converter only applies under certain conditions, you can implement `ConditionalGenericConverter`. This interface adds the `matches(sourceType, targetType)` method to decide whether the converter applies to a specific type pair.
 
-Ví dụ, một converter có thể chỉ áp dụng khi tham số đích được đánh dấu bằng annotation riêng. Điều này hữu ích khi cùng một kiểu Java có nhiều cách biểu diễn tùy theo ngữ cảnh.
+For example, a converter might only apply when the target parameter is marked with a specific annotation. This is useful when the same Java type has multiple representations depending on context.
 
-Không nên dùng điều kiện phức tạp nếu một Converter riêng đã đủ rõ ràng. Quy tắc chọn converter càng đơn giản thì việc kiểm thử và bảo trì càng dễ.
+Avoid complex conditions when a dedicated `Converter` is already clear enough. The simpler the converter selection rules, the easier it is to test and maintain.
 
-## 4. Converter mặc định và kiểu dữ liệu phổ biến
+## 4. Default Converters and Common Data Types
 
-Spring có sẵn nhiều converter cho các kiểu thường gặp. Tùy implementation và phiên bản, các nhóm kiểu phổ biến bao gồm:
+Spring includes built-in converters for common types. Depending on implementation and version, common type groups include:
 
-| Kiểu nguồn | Kiểu đích | Ví dụ |
+| Source Type | Target Type | Example |
 |---|---|---|
-| String | Integer, Long, Double | "42" thành 42 |
-| String | Boolean | "true" thành true |
-| String | Enum | "CSV" thành ReportFormat.CSV |
-| String | Character | "A" thành ký tự A |
-| String | Locale | "vi-VN" thành locale tương ứng |
-| Collection | Collection | Chuyển đổi từng phần tử khi có converter phù hợp |
-| Array | Array | Chuyển đổi phần tử của mảng |
+| String | Integer, Long, Double | `"42"` to `42` |
+| String | Boolean | `"true"` to `true` |
+| String | Enum | `"CSV"` to `ReportFormat.CSV` |
+| String | Character | `"A"` to character `'A'` |
+| String | Locale | `"vi-VN"` to the corresponding locale |
+| Collection | Collection | Converts each element when a matching converter exists |
+| Array | Array | Converts elements of an array |
 
-Đừng mặc định mọi chuỗi ngày giờ đều được parse theo một định dạng tùy ý. Các kiểu ngày giờ có thể cần định dạng hoặc converter phù hợp với format đầu vào. Nếu CLI yêu cầu ngày theo dạng ISO, hãy ghi rõ cú pháp đó trong help và kiểm thử với dữ liệu thực tế.
+Do not assume every date-time string will be parsed according to an arbitrary format. Date-time types may require a formatter or converter tailored to the input format. If the CLI expects ISO dates, document that syntax in help text and test with real data.
 
-Ví dụ command nhận enum:
+Example command accepting an enum:
 
 ~~~java
 public enum ReportFormat {
@@ -278,13 +278,13 @@ public String export(ReportFormat format) {
 }
 ~~~
 
-Người dùng có thể nhập giá trị enum theo quy tắc chuyển đổi mà service hỗ trợ. Cần xác minh chính xác cách xử lý chữ hoa/chữ thường trên phiên bản dự án; nếu CLI cần chấp nhận nhiều dạng, có thể viết converter riêng để chuẩn hóa đầu vào.
+Users can enter enum values according to the conversion rules supported by the service. Verify exact case-handling on your project's version; if the CLI needs to accept multiple casings, write a custom converter to normalize input.
 
-## 5. Spring Shell sử dụng ConversionService ở đâu?
+## 5. Where Does Spring Shell Use ConversionService?
 
-Spring Shell không chuyển toàn bộ dòng command trực tiếp thành object. Parser trước tiên nhận diện tên command, option và argument. Sau đó, lớp phân giải tham số lấy giá trị văn bản và yêu cầu ConversionService chuyển thành kiểu của method parameter.
+Spring Shell does not convert an entire command line directly into objects. The parser first identifies the command name, options, and arguments. Next, the parameter resolution layer retrieves the text values and asks `ConversionService` to convert them into the method parameter types.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ShellComponent
@@ -298,47 +298,47 @@ public class ProjectCommands {
 }
 ~~~
 
-Khi người dùng nhập:
+When the user enters:
 
 ~~~text
 shell:> project show --id 1042
 ~~~
 
-Spring Shell nhận giá trị văn bản 1042, xác định tham số đích là ProjectId, rồi tìm converter String -> ProjectId. Nếu chuyển đổi thành công, method nhận object ProjectId. Command không cần tự gọi Long.parseLong.
+Spring Shell reads the text value `1042`, identifies the target parameter as `ProjectId`, and looks up a `String -> ProjectId` converter. If conversion succeeds, the method receives a `ProjectId` object. The command does not need to call `Long.parseLong` itself.
 
-Nếu không có converter phù hợp, hoặc converter từ chối giá trị, Spring Shell không thể tạo tham số theo kiểu yêu cầu và command method không được gọi.
+If no suitable converter exists, or the converter rejects the value, Spring Shell cannot construct the parameter of the requested type and the command method is not invoked.
 
-### 5.1. Phân biệt parsing, conversion và validation
+### 5.1. Distinguishing Parsing, Conversion, and Validation
 
-| Giai đoạn | Công việc | Ví dụ |
+| Phase | Responsibility | Example |
 |---|---|---|
-| Parsing | Tách tên command, option và argument | Nhận diện --id 1042 |
-| Conversion | Chuyển chuỗi thành kiểu Java | "1042" thành ProjectId |
-| Validation | Kiểm tra ràng buộc dữ liệu | ID phải lớn hơn 0 |
-| Business logic | Thực hiện nghiệp vụ | Tìm project trong repository |
+| Parsing | Split command name, options, and arguments | Recognize `--id 1042` |
+| Conversion | Convert string to Java type | `"1042"` to `ProjectId` |
+| Validation | Check data constraints | ID must be greater than `0` |
+| Business logic | Execute domain behavior | Look up project in repository |
 
-Converter nên xử lý việc chuyển biểu diễn dữ liệu sang kiểu đích. Không nên biến converter thành nơi thực hiện toàn bộ nghiệp vụ.
+Converters should handle transforming data representations to the target type. Do not turn a converter into the place where all business logic runs.
 
-Ví dụ, StringToProjectIdConverter chỉ nên parse số và tạo value object. Việc project có tồn tại hay người dùng có quyền truy cập project hay không thuộc service hoặc validation nghiệp vụ.
+For example, `StringToProjectIdConverter` should only parse the number and construct the value object. Whether the project exists or whether the user has access to the project belongs in the service or business validation.
 
-## 6. Phạm vi tích hợp trong Spring Shell 3.x
+## 6. Integration Scope in Spring Shell 3.x
 
-Spring Shell 3.x có mô hình annotation legacy như @ShellComponent, @ShellMethod và @ShellOption. Trong pipeline này, argument resolver sử dụng ConversionService để chuyển giá trị chuỗi đã phân giải sang kiểu tham số method.
+Spring Shell 3.x includes legacy annotations such as `@ShellComponent`, `@ShellMethod`, and `@ShellOption`. In this pipeline, argument resolvers use `ConversionService` to convert resolved string values to method parameter types.
 
-API 3.1.x thể hiện rõ quan hệ này:
+The 3.1.x API illustrates this relationship clearly:
 
-- AbstractArgumentMethodArgumentResolver nhận một ConversionService trong constructor và dùng nó để chuyển giá trị String sang kiểu tham số đích.
-- OptionMethodArgumentResolver cũng nhận ConversionService.
-- ParameterResolverAutoConfiguration tạo bộ argument resolver dựa trên ShellConversionServiceSupplier.
-- ShellConversionServiceSupplier là interface cung cấp ConversionService dành riêng cho Spring Shell.
+- `AbstractArgumentMethodArgumentResolver` receives a `ConversionService` in its constructor and uses it to convert `String` values to target parameter types.
+- `OptionMethodArgumentResolver` also receives `ConversionService`.
+- `ParameterResolverAutoConfiguration` creates the argument resolvers based on `ShellConversionServiceSupplier`.
+- `ShellConversionServiceSupplier` is the interface supplying the `ConversionService` dedicated to Spring Shell.
 
-Vì vậy, trong Spring Shell 3.x, cần phân biệt ConversionService dùng cho shell argument binding với các điểm sử dụng conversion khác trong cùng Spring ApplicationContext.
+Therefore, in Spring Shell 3.x, distinguish the `ConversionService` used for shell argument binding from other conversion usages in the same Spring `ApplicationContext`.
 
-### 6.1. Đăng ký Converter dưới dạng Spring bean
+### 6.1. Registering a Converter as a Spring Bean
 
-Tài liệu Spring Shell 3.0 mô tả cách tùy biến conversion bằng cách đưa bean thuộc loại Converter, GenericConverter hoặc ConverterFactory vào ApplicationContext. Cơ chế shell-specific conversion service sẽ sử dụng các converter phù hợp để xử lý tham số command.
+The Spring Shell 3.0 documentation describes customizing conversion by placing `Converter`, `ConverterFactory`, or `GenericConverter` beans into the `ApplicationContext`. The shell-specific conversion service uses matching converters to process command parameters.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -352,7 +352,7 @@ public class StringToProjectIdConverter
 }
 ~~~
 
-Command legacy có thể khai báo trực tiếp kiểu ProjectId:
+A legacy command can declare `ProjectId` directly:
 
 ~~~java
 @ShellComponent
@@ -366,23 +366,23 @@ public class ProjectCommands {
 }
 ~~~
 
-Với cấu hình Spring Shell 3.x mặc định, converter được đăng ký như một bean để shell có thể sử dụng. Hãy xác minh bằng một kiểm thử shell thực tế thay vì chỉ kiểm tra converter có được Spring tạo bean hay không.
+With default Spring Shell 3.x configuration, a converter is registered as a bean so Shell can use it. Verify with a real shell test rather than only checking that Spring created the converter bean.
 
 ### 6.2. ShellConversionServiceSupplier
 
-ShellConversionServiceSupplier thuộc package org.springframework.shell.config và cung cấp một ConversionService dành cho shell.
+`ShellConversionServiceSupplier` resides in the `org.springframework.shell.config` package and supplies a `ConversionService` dedicated to the shell.
 
-Trong Spring Shell 3.1.x, auto-configuration dùng supplier này để tạo các argument resolver. Nếu cần thay đổi cách shell cung cấp conversion service, có thể xem xét cung cấp implementation riêng của interface này.
+In Spring Shell 3.1.x, auto-configuration uses this supplier to build the argument resolvers. If you need to change how the shell provides its conversion service, consider supplying a custom implementation of this interface.
 
-Khi thay thế supplier mặc định, cần bảo đảm conversion service mới vẫn có các converter cơ bản mà command đang sử dụng. Nếu tạo một service rỗng và chỉ thêm converter tùy chỉnh, các chuyển đổi chuẩn như số, boolean hoặc enum có thể không còn hoạt động như trước.
+When replacing the default supplier, ensure the new conversion service retains the basic converters your commands rely on. Creating an empty service and adding only custom converters can break standard conversions such as numbers, booleans, or enums.
 
-Không nên override supplier chỉ để thêm một converter đơn lẻ nếu cấu hình mặc định đã tự nhận converter bean. Hãy kiểm tra hành vi hiện tại trước, sau đó chỉ thay đổi supplier khi thật sự cần kiểm soát tập converter hoặc cách khởi tạo service.
+Do not override the supplier just to add a single converter if the default configuration already discovers converter beans automatically. Verify the existing behavior first, and only replace the supplier when you genuinely need control over the converter set or service initialization.
 
-### 6.3. CommandParser trong mô hình đăng ký bằng mã
+### 6.3. CommandParser in the Programmatic Registration Model
 
-Spring Shell 3.1.x còn cung cấp CommandParser.of(conversionService, registrations, config). Điều này cho thấy parser programmatic cũng nhận ConversionService để xử lý dữ liệu theo metadata của CommandRegistration.
+Spring Shell 3.1.x also provides `CommandParser.of(conversionService, registrations, config)`. This shows that the programmatic parser also takes a `ConversionService` to process values according to `CommandRegistration` metadata.
 
-Ví dụ khái quát:
+General example:
 
 ~~~java
 CommandParser parser = CommandParser.of(
@@ -391,15 +391,15 @@ CommandParser parser = CommandParser.of(
         parserConfig);
 ~~~
 
-Nếu ứng dụng tự tạo parser hoặc command runtime, hãy truyền đúng conversion service mà ứng dụng muốn sử dụng. Một parser tự tạo với service khác có thể cho kết quả khác với shell runtime mặc định.
+If the application constructs its own parser or command runtime, pass the exact conversion service the application intends to use. A custom parser configured with a different service can behave differently from the default shell runtime.
 
-## 7. Phạm vi tích hợp trong Spring Shell 4.x
+## 7. Integration Scope in Spring Shell 4.x
 
-Spring Shell 4.x đã loại bỏ các annotation legacy như @ShellComponent, @ShellMethod và @ShellOption. Command được khai báo bằng @Command, tham số dùng @Option hoặc @Argument.
+Spring Shell 4.x removes legacy annotations such as `@ShellComponent`, `@ShellMethod`, and `@ShellOption`. Commands are declared with `@Command`, and parameters use `@Option` or `@Argument`.
 
-Với Spring Shell 4.0.3, MethodInvokerCommandAdapter nhận một ConfigurableConversionService cùng Validator để chuyển đổi và xác thực tham số method. Do đó, conversion vẫn thuộc cơ chế Spring Framework nhưng được gắn với pipeline thực thi command mới.
+As of Spring Shell 4.0.3, `MethodInvokerCommandAdapter` receives a `ConfigurableConversionService` along with a `Validator` to convert and validate method parameters. Conversion therefore still belongs to Spring Framework's mechanism, now wired into the new command execution pipeline.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.customercli.command;
@@ -419,7 +419,7 @@ public class ProjectCommands {
 }
 ~~~
 
-Converter vẫn là một Spring bean:
+The converter remains a Spring bean:
 
 ~~~java
 @Component
@@ -433,15 +433,15 @@ public class StringToProjectIdConverter
 }
 ~~~
 
-Trong Spring Shell 4.0.3, release notes ghi nhận một lỗi khiến custom converter không hoạt động với command khai báo bằng @Command và xác nhận lỗi này đã được sửa. Vì vậy, nếu ứng dụng dùng custom converter với annotation command, cần kiểm tra phiên bản cụ thể và ưu tiên kiểm thử trên 4.0.3 trở lên.
+In Spring Shell 4.0.3, the release notes document a bug where custom converters failed to work with commands declared using `@Command` and confirm that this bug was fixed. Therefore, if an application uses custom converters with annotation commands, check your exact version and prefer testing on 4.0.3 or later.
 
-Không nên lấy ví dụ import hoặc cấu hình từ 3.x rồi áp dụng nguyên trạng cho 4.x. Package annotation, command adapter và cơ chế khởi tạo shell đã thay đổi. ConversionService của Spring Framework vẫn là nền tảng, nhưng điểm tích hợp với Spring Shell phụ thuộc thế hệ API.
+Do not copy imports or configuration verbatim from 3.x and apply them as-is to 4.x. Annotation packages, command adapters, and shell initialization mechanisms have changed. Spring Framework's `ConversionService` remains the foundation, while the integration point with Spring Shell depends on the API generation.
 
-## 8. Phân biệt Spring ConversionService với Spring Boot property conversion
+## 8. Distinguishing Spring ConversionService from Spring Boot Property Conversion
 
-Spring Boot cũng sử dụng conversion khi bind giá trị cấu hình bên ngoài vào @ConfigurationProperties. Tuy nhiên, đây là một pipeline khác với việc chuyển tham số command trong Spring Shell.
+Spring Boot also uses conversion when binding external configuration values to `@ConfigurationProperties`. However, that is a separate pipeline from Spring Shell command parameter conversion.
 
-Ví dụ, một converter có thể được đánh dấu @ConfigurationPropertiesBinding để phục vụ cấu hình:
+For example, a converter can be annotated with `@ConfigurationPropertiesBinding` to serve configuration binding:
 
 ~~~java
 @Component
@@ -456,54 +456,54 @@ public class StringToRegionConverter
 }
 ~~~
 
-Annotation @ConfigurationPropertiesBinding chỉ ra phạm vi dùng cho configuration properties binding. Không nên xem annotation này là một cách thay thế cho việc kiểm tra shell conversion pipeline.
+The `@ConfigurationPropertiesBinding` annotation indicates scope for configuration properties binding. Do not treat this annotation as a substitute for verifying the shell conversion pipeline.
 
-Spring Boot có thể yêu cầu bean tên conversionService rất sớm trong quá trình khởi động để bind cấu hình. Vì thế, conversion service dùng cho property binding cần tránh phụ thuộc vào các bean chưa khởi tạo hoặc các dịch vụ nặng.
+Spring Boot may request the bean named `conversionService` very early during startup to bind configuration. Consequently, the conversion service used for property binding should avoid depending on uninitialized beans or heavy services.
 
-| Nơi sử dụng | Mục đích | Điểm cần kiểm tra |
+| Usage Site | Purpose | What to Check |
 |---|---|---|
-| Spring Framework ConversionService | Chuyển đổi kiểu trong container và khi gọi API trực tiếp | Bean/service đang được inject |
-| Spring Boot property binding | Chuyển giá trị cấu hình sang kiểu của @ConfigurationProperties | Bean conversionService, converter binding và thời điểm khởi tạo |
-| Spring Shell 3.x | Chuyển option/argument thành tham số command | ShellConversionServiceSupplier và argument resolver |
-| Spring Shell 4.x | Chuyển tham số command method | ConfigurableConversionService trong method adapter và phiên bản Spring Shell |
+| Spring Framework ConversionService | Type conversion inside the container and direct API calls | Bean/service being injected |
+| Spring Boot property binding | Converting configuration values to `@ConfigurationProperties` types | `conversionService` bean, converter binding, and initialization timing |
+| Spring Shell 3.x | Converting options/arguments to command parameters | `ShellConversionServiceSupplier` and argument resolvers |
+| Spring Shell 4.x | Converting command method parameters | `ConfigurableConversionService` in method adapter and Spring Shell version |
 
-Một converter có thể được dùng ở nhiều nơi nếu được đăng ký vào đúng registry tương ứng. Nhưng việc một bean converter tồn tại trong ApplicationContext không đủ để kết luận mọi pipeline conversion đều sử dụng nó theo cùng cách.
+A converter can be used in multiple places if registered in the corresponding registries. However, the mere existence of a converter bean in the `ApplicationContext` is not enough to conclude that every conversion pipeline uses it in the same way.
 
-## 9. Chọn SPI phù hợp với yêu cầu
+## 9. Choosing the Right SPI for Your Requirements
 
-| Nhu cầu | SPI nên chọn | Ví dụ |
+| Requirement | SPI to Choose | Example |
 |---|---|---|
-| Một cặp kiểu nguồn và đích | Converter<S, T> | String -> ProjectId |
-| Nhiều kiểu đích cùng một hệ phân cấp | ConverterFactory<S, R> | String -> các enum |
-| Nhiều cặp kiểu và cần TypeDescriptor | GenericConverter | Chuyển đổi dựa trên generic metadata |
-| Converter chỉ áp dụng khi đủ điều kiện | ConditionalGenericConverter | Chỉ convert khi tham số có annotation |
-| Định dạng nhập/xuất theo locale | Formatter<T> trong formatting registry phù hợp | Ngày tháng hoặc số theo locale |
+| One source and target type pair | `Converter<S, T>` | `String -> ProjectId` |
+| Multiple target types in one hierarchy | `ConverterFactory<S, R>` | `String -> enums` |
+| Multiple type pairs and `TypeDescriptor` needed | `GenericConverter` | Conversion based on generic metadata |
+| Converter only applies conditionally | `ConditionalGenericConverter` | Only convert when parameter has an annotation |
+| Locale-aware input/output formatting | `Formatter<T>` in an appropriate formatting registry | Locale-specific dates or numbers |
 
-Ưu tiên Converter cho trường hợp thông thường. GenericConverter và ConditionalGenericConverter có nhiều khả năng hơn nhưng cũng khiến logic đăng ký và lựa chọn phức tạp hơn.
+Prefer `Converter` for standard cases. `GenericConverter` and `ConditionalGenericConverter` offer greater capability, yet also make registration and selection logic more complex.
 
-Nếu cần định dạng dữ liệu theo locale, hãy xem xét Formatter và FormattingConversionService. Không nên nhầm formatter với converter cơ bản: formatter thường có cả hai chiều parse và print, còn converter tập trung vào chuyển đổi một chiều giữa hai kiểu.
+If locale-specific data formatting is needed, consider `Formatter` and `FormattingConversionService`. Do not confuse formatters with basic converters: formatters typically support both parsing and printing, whereas converters focus on one-way conversion between two types.
 
-## 10. Thiết kế converter an toàn và dễ bảo trì
+## 10. Designing Safe and Maintainable Converters
 
-Một converter được gọi trong lúc Spring Shell chuẩn bị tham số cho command. Vì vậy, converter nên nhẹ, xác định và không tạo tác dụng phụ.
+A converter is invoked while Spring Shell prepares parameters for a command. Therefore, converters should be lightweight, deterministic, and side-effect free.
 
-### 10.1. Chỉ chuyển đổi biểu diễn dữ liệu
+### 10.1. Convert Data Representation Only
 
-Converter nên biến chuỗi thành kiểu dữ liệu:
+A converter should turn a string into a data type:
 
 ~~~text
 "1042" -> ProjectId(1042)
 ~~~
 
-Không nên thực hiện truy vấn repository trong converter:
+Do not execute repository queries inside a converter:
 
 ~~~java
-// Không nên: converter truy cập database để tải entity
+// Don't: converter accesses the database to load an entity
 Project project = projectRepository.findById(Long.parseLong(source))
         .orElseThrow(...);
 ~~~
 
-Nếu converter truy cập database, việc parse một tham số có thể trở thành thao tác I/O, phụ thuộc transaction và gây lỗi khó dự đoán. Thay vào đó, hãy convert thành ProjectId, sau đó để service tìm project:
+If a converter hits the database, parsing a parameter becomes an I/O operation, depends on transactions, and introduces unpredictable failures. Instead, convert to `ProjectId` and let the service look up the project:
 
 ~~~java
 @Service
@@ -523,62 +523,62 @@ public class ProjectService {
 }
 ~~~
 
-### 10.2. Chuẩn hóa đầu vào có chủ đích
+### 10.2. Normalize Input Intentionally
 
-Nếu muốn chấp nhận khoảng trắng đầu/cuối hoặc không phân biệt chữ hoa/chữ thường, hãy chuẩn hóa rõ ràng trong converter:
+If you want to accept leading/trailing whitespace or case-insensitive input, normalize explicitly inside the converter:
 
 ~~~java
 String normalized = source.trim().toUpperCase(Locale.ROOT);
 ~~~
 
-Không nên tự động xóa ký tự hoặc biến đổi chuỗi theo cách làm thay đổi ý nghĩa. Với mã định danh có phân biệt hoa/thường, giữ nguyên case có thể là yêu cầu nghiệp vụ.
+Do not strip characters automatically or transform strings in ways that alter meaning. For case-sensitive identifiers, preserving casing can be a business requirement.
 
-### 10.3. Thông báo lỗi phải giúp người dùng sửa lệnh
+### 10.3. Error Messages Must Help Users Fix the Command
 
-Thay vì để lỗi kỹ thuật như NumberFormatException xuất hiện trực tiếp, converter có thể ném IllegalArgumentException với thông báo ngắn:
+Instead of letting a technical error like `NumberFormatException` surface directly, a converter can throw `IllegalArgumentException` with a concise message:
 
 ~~~java
 throw new IllegalArgumentException(
         "Project ID must be a positive integer");
 ~~~
 
-Người dùng có thể hiểu cần nhập số nguyên dương. Tránh đưa thông tin nội bộ hoặc stack trace dài vào thông báo lỗi thông thường.
+Users can immediately see that a positive integer is required. Avoid exposing internal details or long stack traces for routine input errors.
 
-### 10.4. Giữ converter stateless và thread-safe
+### 10.4. Keep Converters Stateless and Thread-Safe
 
-Spring có thể dùng chung conversion service giữa nhiều command và nhiều luồng. Vì vậy:
+Spring may share the conversion service across multiple commands and threads. Therefore:
 
-- Không giữ giá trị đầu vào của lần convert trước trong field mutable.
-- Không thay đổi registry trong lúc command đang chạy.
-- Không dùng biến static làm cache không được đồng bộ.
-- Nếu cần cache, chọn cơ chế có giới hạn và thread-safe.
-- Không giữ tài nguyên mở như stream hoặc connection sau khi convert.
+- Do not store previous conversion inputs in mutable fields.
+- Do not mutate the registry while commands are executing.
+- Do not use unsynchronized static variables as caches.
+- If caching is needed, choose a bounded, thread-safe mechanism.
+- Do not hold open resources such as streams or connections after conversion.
 
-## 11. Conversion không thay thế validation
+## 11. Conversion Does Not Replace Validation
 
-Một chuỗi có thể chuyển đổi thành kiểu Java nhưng vẫn không hợp lệ về nghiệp vụ.
+A string may convert validly into a Java type yet still be invalid for the domain.
 
-Ví dụ:
+Examples:
 
-- "0" chuyển thành ProjectId(0) nếu constructor cho phép, nhưng ID phải lớn hơn 0.
-- "2026-02-31" không phải ngày hợp lệ nên parse thất bại.
-- "999999" là số nguyên hợp lệ nhưng không tồn tại project tương ứng.
-- "admin" có thể chuyển thành enum Role.ADMIN, nhưng người dùng hiện tại không được phép cấp quyền đó.
+- `"0"` converts to `ProjectId(0)` if the constructor allows it, even though IDs must be greater than `0`.
+- `"2026-02-31"` is not a valid calendar date, so parsing fails.
+- `"999999"` is a valid integer, yet no matching project exists.
+- `"admin"` may convert to enum `Role.ADMIN`, yet the current user lacks permission to grant that role.
 
-Nên phân chia trách nhiệm:
+Split responsibilities cleanly:
 
-1. Converter xác định chuỗi có biểu diễn được kiểu đích không.
-2. Constructor hoặc value object bảo vệ bất biến cơ bản của kiểu.
-3. Bean Validation kiểm tra constraint của tham số hoặc object.
-4. Service kiểm tra sự tồn tại, quyền và quy tắc nghiệp vụ.
+1. The converter determines whether the string can represent the target type.
+2. Constructors or value objects guard basic type invariants.
+3. Bean Validation checks parameter or object constraints.
+4. Services check existence, authorization, and business rules.
 
-Không nên dùng converter để kiểm tra quyền hoặc quyết định trạng thái nghiệp vụ.
+Do not use converters to check permissions or decide business state.
 
-## 12. Kiểm thử converter và tích hợp Spring Shell
+## 12. Testing Converters and Spring Shell Integration
 
-Một converter nên được kiểm thử độc lập trước khi đưa vào command.
+A converter should be tested in isolation before wiring it into commands.
 
-### 12.1. Unit test cho converter
+### 12.1. Converter Unit Tests
 
 ~~~java
 class StringToProjectIdConverterTests {
@@ -607,11 +607,11 @@ class StringToProjectIdConverterTests {
 }
 ~~~
 
-Unit test xác minh logic chuyển đổi, nhưng chưa xác nhận Spring Shell đã dùng converter đó.
+Unit tests verify conversion logic, yet do not prove Spring Shell uses the converter.
 
-### 12.2. Kiểm thử ConversionService
+### 12.2. Testing ConversionService
 
-Nếu đang kiểm tra service cụ thể, có thể xác minh khả năng chuyển đổi:
+When testing a specific service, you can verify convertibility:
 
 ~~~java
 assertThat(conversionService.canConvert(
@@ -625,11 +625,11 @@ ProjectId projectId = conversionService.convert(
 assertThat(projectId.value()).isEqualTo(1042);
 ~~~
 
-Cần lấy đúng service mà ứng dụng muốn kiểm tra. Nếu inject một ConversionService tổng quát của Spring nhưng shell dùng shell-specific service khác, test này chưa chứng minh command runtime sẽ chuyển đổi được.
+Obtain the exact service the application intends to test. If you inject a general Spring `ConversionService` while the shell uses a separate shell-specific service, this test does not prove the command runtime can convert it.
 
-### 12.3. Integration test qua shell
+### 12.3. Integration Testing Through the Shell
 
-Với Spring Shell 4.x, dùng @ShellTest và ShellTestClient để gửi command qua pipeline thực tế:
+In Spring Shell 4.x, use `@ShellTest` and `ShellTestClient` to send commands through the real pipeline:
 
 ~~~java
 @ShellTest
@@ -650,71 +650,71 @@ class ProjectCommandConversionTests {
 }
 ~~~
 
-Test tích hợp cần xác minh:
+Integration tests should verify:
 
-- Converter bean được phát hiện.
-- Shell conversion pipeline nhận converter.
-- Tham số command được binding thành đúng kiểu.
-- Command method nhận đúng giá trị.
-- Giá trị sai tạo thông báo lỗi phù hợp.
-- Hành vi giống nhau khi chạy ở chế độ tương tác và non-interactive nếu ứng dụng hỗ trợ cả hai.
+- The converter bean is discovered.
+- The shell conversion pipeline picks up the converter.
+- Command parameters bind to the expected type.
+- The command method receives the expected value.
+- Invalid values produce an appropriate error message.
+- Behavior matches across interactive and non-interactive modes if the application supports both.
 
-Với Spring Shell 3.x, dùng bộ công cụ test của phiên bản đó và bảo đảm test thực sự đi qua argument resolver. Không chỉ gọi trực tiếp converter.convert() rồi kết luận tích hợp shell đã đúng.
+In Spring Shell 3.x, use that version's test harness and ensure tests actually pass through the argument resolvers. Do not just call `converter.convert()` directly and conclude shell integration works.
 
-## 13. Ma trận kiểm thử theo phiên bản
+## 13. Version-Specific Testing Matrix
 
-| Phiên bản | Mô hình command | Điểm tích hợp conversion | Việc cần xác minh |
+| Version | Command Model | Conversion Integration Point | What to Verify |
 |---|---|---|---|
-| Spring Shell 3.0.x | @ShellComponent, @ShellMethod | Spring ConversionService trong method argument resolver | Converter bean có được đưa vào shell conversion service |
-| Spring Shell 3.1.x–3.4.x | Legacy annotation và mô hình @Command/registration theo phiên bản | ShellConversionServiceSupplier, resolver và parser | Đúng supplier, đúng parser, converter hoạt động với kiểu tham số |
-| Spring Shell 4.0.0–4.0.2 | Annotation mới @Command, @Option, @Argument | ConfigurableConversionService của method command adapter | Có thể gặp lỗi tích hợp custom converter với @Command |
-| Spring Shell 4.0.3 trở lên | Annotation mới | Method adapter dùng ConfigurableConversionService | Lỗi custom converter với @Command đã được ghi nhận là sửa trong 4.0.3; vẫn cần test theo dependency thực tế |
+| Spring Shell 3.0.x | `@ShellComponent`, `@ShellMethod` | Spring `ConversionService` in method argument resolvers | Whether converter beans are added to the shell conversion service |
+| Spring Shell 3.1.x–3.4.x | Legacy annotations and `@Command`/registration models per version | `ShellConversionServiceSupplier`, resolvers, and parser | Right supplier, right parser, converter works for parameter types |
+| Spring Shell 4.0.0–4.0.2 | New `@Command`, `@Option`, `@Argument` annotations | `ConfigurableConversionService` of method command adapter | May hit integration bug with custom converters and `@Command` |
+| Spring Shell 4.0.3+ | New annotations | Method adapter using `ConfigurableConversionService` | Custom converter bug with `@Command` reported fixed in 4.0.3; still test against actual dependencies |
 
-Một vài điểm cần nhớ:
+Key points to remember:
 
-- Spring Shell 3.1.x có ShellConversionServiceSupplier để cung cấp service dành riêng cho shell.
-- Spring Shell 4.x loại bỏ annotation legacy; dùng annotation mới trong package org.springframework.shell.core.command.annotation.
-- Release Spring Shell 4.0.3 ghi nhận sửa lỗi custom converter không hoạt động với @Command annotations.
-- Spring Boot property binding và Spring Shell command argument binding là hai điểm sử dụng conversion khác nhau.
-- Khi nâng phiên bản Spring Shell, cần chạy lại integration test cho converter tùy chỉnh.
+- Spring Shell 3.1.x includes `ShellConversionServiceSupplier` to supply the shell-specific service.
+- Spring Shell 4.x removes legacy annotations; use the new annotations in `org.springframework.shell.core.command.annotation`.
+- The Spring Shell 4.0.3 release notes record a fix for custom converters not working with `@Command` annotations.
+- Spring Boot property binding and Spring Shell command argument binding are two distinct conversion sites.
+- When upgrading Spring Shell, re-run integration tests for custom converters.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Command nhận kiểu mặc định hoặc lỗi không tìm thấy converter | Converter chưa được đăng ký vào service mà shell sử dụng | Kiểm tra converter bean và shell-specific service |
-| ConversionService.canConvert() trả true nhưng command vẫn lỗi | Đang kiểm tra service khác với service của shell | Dùng ShellTestClient để kiểm tra pipeline thực |
-| Converter hoạt động với legacy annotation nhưng không hoạt động với @Command | Khác biệt phiên bản hoặc lỗi tích hợp | Kiểm tra Spring Shell 4.0.3 trở lên |
-| Boot bind property thành công nhưng command không convert được | Hai pipeline conversion khác nhau | Kiểm tra shell supplier và command adapter |
-| Converter ném lỗi khó hiểu | Không chuẩn hóa hoặc không xử lý dữ liệu sai | Ném IllegalArgumentException với thông báo rõ |
-| Chuyển đổi làm phát sinh truy vấn database | Converter đang chứa nghiệp vụ | Chuyển việc tra cứu sang service |
-| Collection không convert như mong đợi | Thiếu converter phần tử hoặc metadata generic | Kiểm tra TypeDescriptor và converter tổng hợp |
-| Converter hoạt động không ổn định khi nhiều command chạy | Converter có trạng thái mutable hoặc không thread-safe | Thiết kế converter stateless |
-| Định dạng ngày giờ không nhất quán | Chưa xác định format đầu vào hoặc locale | Dùng converter/formatter có format rõ ràng |
-| Dùng @ConfigurationPropertiesBinding nhưng shell không nhận converter | Annotation thuộc pipeline property binding | Đăng ký và kiểm thử theo shell conversion pipeline |
+| Command receives default type or reports converter not found | Converter is not registered in the service used by the shell | Check converter bean and the shell-specific service |
+| `ConversionService.canConvert()` returns `true`, yet command still fails | Testing a different service from the shell's service | Use `ShellTestClient` to test the real pipeline |
+| Converter works with legacy annotations but not `@Command` | Version difference or integration bug | Verify Spring Shell 4.0.3 or later |
+| Boot binds property successfully, yet command cannot convert | Two different conversion pipelines | Check shell supplier and command adapter |
+| Converter throws cryptic errors | Missing normalization or unhandled bad input | Throw `IllegalArgumentException` with a clear message |
+| Conversion triggers database queries | Converter contains business logic | Move lookup to the service |
+| Collection does not convert as expected | Missing element converter or generic metadata | Check `TypeDescriptor` and collection converter |
+| Converter behaves inconsistently across concurrent commands | Converter holds mutable state or is not thread-safe | Design the converter to be stateless |
+| Inconsistent date-time formats | Unspecified input format or locale | Use a converter/formatter with an explicit format |
+| `@ConfigurationPropertiesBinding` used, yet shell ignores converter | Annotation belongs to property binding pipeline | Register and test against the shell conversion pipeline |
 
-## 15. Bài thực hành: chuyển đổi ProjectId trong command
+## 15. Hands-On Exercise: Converting ProjectId in a Command
 
-Tạo một ứng dụng Spring Shell có kiểu miền ProjectId và command:
+Build a Spring Shell application with a `ProjectId` domain type and command:
 
 ~~~text
 project show --id 1042
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Tạo ProjectId dưới dạng record hoặc value object.
-2. Tạo Converter<String, ProjectId>.
-3. Đăng ký converter thành Spring bean.
-4. Khai báo command nhận tham số ProjectId.
-5. Xác minh giá trị hợp lệ được chuyển đổi.
-6. Xác minh chuỗi không phải số tạo lỗi conversion rõ ràng.
-7. Xác minh ID bằng 0 hoặc số âm bị từ chối.
-8. Chuyển việc tìm project sang ProjectService.
-9. Viết unit test cho converter.
-10. Viết integration test qua shell để xác nhận pipeline thật.
+1. Create `ProjectId` as a record or value object.
+2. Create `Converter<String, ProjectId>`.
+3. Register the converter as a Spring bean.
+4. Declare a command taking a `ProjectId` parameter.
+5. Verify valid values convert properly.
+6. Verify non-numeric strings produce a clear conversion error.
+7. Verify ID `0` or negative numbers are rejected.
+8. Delegate project lookup to `ProjectService`.
+9. Write unit tests for the converter.
+10. Write shell integration tests to verify the real pipeline.
 
-Kịch bản mong đợi:
+Expected scenario:
 
 ~~~text
 shell:> project show --id 1042
@@ -727,33 +727,33 @@ shell:> project show --id 0
 Project ID must be greater than zero
 ~~~
 
-Sau đó chạy cùng test trên phiên bản Spring Shell mà dự án đang sử dụng. Nếu ứng dụng nâng cấp từ 3.x lên 4.x, hãy cập nhật annotation và kiểm tra lại custom converter trên phiên bản 4.0.3 trở lên.
+Then run the same tests on the Spring Shell version your project uses. If upgrading from 3.x to 4.x, update annotations and re-verify custom converters on version 4.0.3 or later.
 
-## 16. Checklist khi tích hợp ConversionService
+## 16. Checklist for Integrating ConversionService
 
-- [ ] Xác định kiểu nguồn và kiểu đích cần chuyển đổi.
-- [ ] Ưu tiên Converter<S, T> nếu chỉ có một cặp kiểu.
-- [ ] Chọn ConverterFactory cho một họ kiểu đích.
-- [ ] Chỉ dùng GenericConverter khi cần nhiều cặp kiểu hoặc TypeDescriptor.
-- [ ] Giữ converter stateless, thread-safe và không thực hiện I/O.
-- [ ] Đăng ký converter trong ApplicationContext đúng cách.
-- [ ] Xác định shell-specific conversion service của phiên bản Spring Shell.
-- [ ] Không mặc định Boot conversionService và shell conversion service là cùng một instance.
-- [ ] Phân biệt conversion, validation và business logic.
-- [ ] Kiểm tra custom converter qua command integration test.
-- [ ] Xác minh hành vi với đúng annotation model của phiên bản.
-- [ ] Kiểm tra release note khi nâng cấp Spring Shell.
-- [ ] Với Spring Shell 4.x, xác minh custom converter trên 4.0.3 trở lên.
+- [ ] Identify source and target types needing conversion.
+- [ ] Prefer `Converter<S, T>` when there is only one type pair.
+- [ ] Choose `ConverterFactory` for a family of target types.
+- [ ] Only use `GenericConverter` when multiple type pairs or `TypeDescriptor` are required.
+- [ ] Keep converters stateless, thread-safe, and free of I/O.
+- [ ] Register converters properly in the `ApplicationContext`.
+- [ ] Identify the shell-specific conversion service for your Spring Shell version.
+- [ ] Do not assume Boot's `conversionService` and the shell conversion service are the same instance.
+- [ ] Distinguish conversion, validation, and business logic.
+- [ ] Verify custom converters through command integration tests.
+- [ ] Verify behavior with the version's exact annotation model.
+- [ ] Check release notes when upgrading Spring Shell.
+- [ ] For Spring Shell 4.x, verify custom converters on 4.0.3 or later.
 
-## 17. Kết luận
+## 17. Conclusion
 
-ConversionService là API chung của Spring Framework để chuyển đổi giá trị giữa các kiểu dữ liệu. Các SPI Converter, ConverterFactory, GenericConverter và ConditionalGenericConverter cho phép mở rộng tập chuyển đổi khi command cần nhận kiểu miền nghiệp vụ.
+`ConversionService` is Spring Framework's unified API for converting values between types. The `Converter`, `ConverterFactory`, `GenericConverter`, and `ConditionalGenericConverter` SPIs let you extend conversion capabilities when commands accept business domain types.
 
-Spring Shell sử dụng conversion trong quá trình binding option và argument vào tham số method. Ở Spring Shell 3.x, ShellConversionServiceSupplier và các argument resolver là điểm tích hợp quan trọng. Ở Spring Shell 4.x, method command adapter nhận ConfigurableConversionService; release 4.0.3 đã sửa lỗi custom converter không hoạt động với annotation @Command.
+Spring Shell uses conversion while binding options and arguments to method parameters. In Spring Shell 3.x, `ShellConversionServiceSupplier` and argument resolvers are the key integration points. In Spring Shell 4.x, the method command adapter receives `ConfigurableConversionService`; release 4.0.3 fixed the bug where custom converters did not work with `@Command` annotations.
 
-Điều quan trọng là kiểm tra đúng service mà shell thực sự sử dụng. Việc một converter bean tồn tại hoặc một ConversionService khác trong Spring Boot chuyển đổi được dữ liệu chưa đủ chứng minh command runtime hoạt động. Hãy xác minh bằng integration test qua shell, giữ converter tập trung vào chuyển đổi và để validation cùng nghiệp vụ ở đúng lớp.
+The critical practice is to verify the exact service Spring Shell actually uses. Having a converter bean present or confirming another `ConversionService` in Spring Boot works is not enough to prove the command runtime works. Verify through shell integration tests, keep converters focused on conversion, and leave validation and business logic in their proper layers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference: Spring Type Conversion](https://docs.spring.io/spring-framework/reference/core/validation/convert.html)
 - [Spring Shell 3.0 Reference: Customizing Arguments Conversion](https://docs.spring.io/spring-shell/docs/3.0.0-M1/site/reference/htmlsingle/)
@@ -767,4 +767,3 @@ Spring Shell sử dụng conversion trong quá trình binding option và argumen
 - [Spring Shell 4.0.3 release notes](https://github.com/spring-projects/spring-shell/releases)
 - [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
 - [Spring Boot 3.1.3 Reference: Properties Conversion](https://docs.spring.io/spring-boot/docs/3.1.3/reference/htmlsingle/)
-

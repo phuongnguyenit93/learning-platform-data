@@ -1,133 +1,133 @@
-# Readiness, liveness và telemetry backend
+# Readiness, Liveness, and Telemetry Backends
 
-> **Chương:** Actuator và vận hành  
-> **Module học tập:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
-> **Định hướng:** Dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Học module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+> **Chapter:** Actuator and Operations  
+> **Learning Module:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`  
+> **Direction:** Use Spring Modulith to generate application module boundary documentation and observe interactions across parts of a Spring Boot application. Learn module graphs, Actuator, event metrics, tracing, and context propagation to verify modular architecture in production operations.
 
-## 1. Vì sao một ứng dụng cần nhiều tín hiệu availability?
+## 1. Why Does an Application Need Multiple Availability Signals?
 
-Một ứng dụng Spring Boot có các application modules `order`, `inventory`, `payment` và `notification`. Ứng dụng có thể đã khởi động thành công, nhưng chưa chắc sẵn sàng nhận request. Ví dụ:
+A Spring Boot application has `order`, `inventory`, `payment`, and `notification` application modules. The application may have started up successfully yet still not be ready to accept requests. For example:
 
-- Spring context đã được tạo nhưng ứng dụng vẫn đang nạp dữ liệu cấu hình.
-- Cache cục bộ quan trọng chưa warm up.
-- Một phần xử lý khởi tạo chưa hoàn tất.
-- Ứng dụng đang shutdown và cần từ chối request mới.
-- Một thành phần cục bộ bị deadlock hoặc không thể phục hồi.
-- OpenTelemetry Collector hoặc trace backend tạm thời không nhận telemetry.
+- The Spring context is created, but the application is still loading configuration data.
+- An essential local cache has not warmed up yet.
+- An initialization task has not finished.
+- The application is shutting down and must reject new requests.
+- A local component is deadlocked or unrecoverable.
+- The OpenTelemetry Collector or trace backend is temporarily not accepting telemetry.
 
-Nếu chỉ kiểm tra process còn sống hay cổng HTTP đang mở, hệ thống điều phối không thể phân biệt những tình huống trên. Spring Boot Actuator cung cấp health endpoint và availability states; Kubernetes sử dụng chúng qua startup, liveness và readiness probes.
+If you only check whether the process is alive or the HTTP port is open, the orchestrator cannot distinguish these situations. Spring Boot Actuator provides health endpoints and availability states; Kubernetes consumes them via startup, liveness, and readiness probes.
 
-Điểm cần phân biệt: **khả năng phục vụ request của ứng dụng và khả năng gửi telemetry tới backend là hai vấn đề vận hành riêng**. Một Collector gặp sự cố không nhất thiết có nghĩa ứng dụng đặt hàng không thể phục vụ khách hàng.
+Key distinction: **an application's ability to serve requests and its ability to send telemetry to a backend are two separate operational concerns**. A Collector outage does not automatically mean the ordering application cannot serve customers.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt startup, liveness và readiness probe theo hành động mà Kubernetes thực hiện.
-2. Giải thích `LivenessState`, `ReadinessState` và `ApplicationAvailability` trong Spring Boot.
-3. Cấu hình health groups của Actuator cho Kubernetes.
-4. Chọn đúng health indicators cần đưa vào readiness và tránh đưa dependency ngoài vào liveness.
-5. Đưa readiness/liveness path lên cổng ứng dụng chính khi management server dùng cổng riêng.
-6. Giám sát riêng OpenTelemetry Collector và đường truyền telemetry.
-7. Đối chiếu Actuator, module metadata, event metrics và traces khi xử lý sự cố.
+1. Distinguish startup, liveness, and readiness probes by the action Kubernetes takes.
+2. Explain `LivenessState`, `ReadinessState`, and `ApplicationAvailability` in Spring Boot.
+3. Configure Actuator health groups for Kubernetes.
+4. Choose the right health indicators for readiness and avoid putting external dependencies into liveness.
+5. Expose readiness/liveness paths on the main application port when the management server uses a separate port.
+6. Monitor the OpenTelemetry Collector and telemetry pipeline independently.
+7. Cross-check Actuator, module metadata, event metrics, and traces when troubleshooting incidents.
 
-## 2. Ba loại Kubernetes probe
+## 2. Three Types of Kubernetes Probes
 
-Kubernetes cung cấp ba probe, mỗi loại phục vụ một mục đích khác nhau:
+Kubernetes provides three probes, each serving a distinct purpose:
 
-| Probe | Câu hỏi | Khi thất bại liên tiếp | Dùng khi |
+| Probe | Question | On Consecutive Failures | When to Use |
 |---|---|---|---|
-| Startup | Ứng dụng đã hoàn tất giai đoạn khởi động chưa? | Kubelet dừng và khởi động lại container theo restart policy | Startup lâu, cần dành đủ thời gian cho khởi tạo |
-| Liveness | Ứng dụng còn có thể tiếp tục hoạt động không? | Kubelet restart container | Deadlock hoặc lỗi nội bộ không thể tự phục hồi |
-| Readiness | Pod hiện có thể nhận traffic không? | Pod bị đánh dấu not ready và bị loại khỏi endpoint nhận traffic của Service | Đang khởi tạo, bảo trì, quá tải hoặc thiếu dependency bắt buộc |
+| Startup | Has the application finished its startup phase? | Kubelet stops and restarts the container per restart policy | Slow startup needing sufficient initialization time |
+| Liveness | Can the application still continue operating? | Kubelet restarts the container | Deadlock or unrecoverable internal failure |
+| Readiness | Can the Pod currently accept traffic? | Pod is marked not ready and removed from Service traffic endpoints | Initializing, draining, overloaded, or missing a mandatory dependency |
 
-### 2.1. Startup probe
+### 2.1. Startup Probe
 
-Startup probe chỉ chạy trong giai đoạn khởi động. Khi probe này chưa thành công, kubelet chưa chạy liveness và readiness probe cho container đó.
+The startup probe runs only during startup. Until it succeeds, kubelet holds off running liveness and readiness probes for that container.
 
-Điều này hữu ích khi ứng dụng cần thời gian để:
-- Khởi tạo Spring context và các bean.
-- Chạy các tác vụ bootstrap cần thiết.
-- Nạp dữ liệu tham chiếu.
-- Warm up cache.
-- Hoàn tất migration hoặc bước chuẩn bị được kiểm soát.
+This is useful when the application needs time to:
+- Initialize the Spring context and beans.
+- Run required bootstrap tasks.
+- Load reference data.
+- Warm up caches.
+- Complete controlled migrations or preparation steps.
 
-Nếu startup probe vượt quá ngưỡng thất bại, kubelet dừng container và áp dụng restart policy. Sau khi startup probe thành công, liveness và readiness mới bắt đầu hoạt động.
+If the startup probe exceeds its failure threshold, kubelet stops the container and applies the restart policy. Once the startup probe succeeds, liveness and readiness begin running.
 
-### 2.2. Liveness probe
+### 2.2. Liveness Probe
 
-Liveness trả lời câu hỏi: **process này còn có khả năng tự tiếp tục làm việc không?**
+Liveness answers: **is this process still capable of continuing its work on its own?**
 
-Một ví dụ phù hợp là ứng dụng bị deadlock ở một phần cốt lõi, không còn xử lý được công việc và không có cơ chế tự phục hồi. Nếu liveness thất bại đủ số lần, Kubernetes restart container.
+A fitting example is an application deadlocked in a core component, unable to process work and lacking any self-recovery mechanism. If liveness fails enough times, Kubernetes restarts the container.
 
-Liveness không nên thất bại chỉ vì database, message broker, API ngoài hoặc telemetry backend đang tạm thời mất kết nối. Nếu tất cả Pod cùng kiểm tra một dependency ngoài và cùng bị đánh dấu liveness failure, Kubernetes có thể restart đồng loạt, làm tăng tải lên chính dependency đang gặp sự cố và tạo cascading failure.
+Liveness should not fail simply because a database, message broker, external API, or telemetry backend temporarily loses connectivity. If all Pods check an external dependency and all get marked as liveness failures, Kubernetes may restart them all at once, amplifying load on the failing dependency and causing a cascading failure.
 
-### 2.3. Readiness probe
+### 2.3. Readiness Probe
 
-Readiness trả lời câu hỏi: **Pod này có thể nhận request mới vào lúc này không?**
+Readiness answers: **can this Pod accept new requests right now?**
 
-Nếu readiness thất bại, container vẫn chạy. Kubernetes đánh dấu Pod not ready và không gửi traffic Service thông thường tới Pod đó cho đến khi readiness thành công trở lại.
+If readiness fails, the container keeps running. Kubernetes marks the Pod not ready and stops sending normal Service traffic to that Pod until readiness succeeds again.
 
-Readiness có thể hữu ích khi:
-- Ứng dụng chưa hoàn tất startup.
-- Một dependency bắt buộc để xử lý request đang không khả dụng.
-- Ứng dụng đang drain traffic để bảo trì.
-- Hệ thống chủ động giảm tải một instance.
-- Một trạng thái nghiệp vụ nội bộ khiến instance tạm thời không nhận request.
+Readiness is useful when:
+- The application has not finished starting up.
+- A dependency mandatory for processing requests is unavailable.
+- The application is draining traffic for maintenance.
+- The system intentionally sheds load from an instance.
+- An internal business state temporarily prevents the instance from accepting requests.
 
-Readiness probe được chạy trong toàn bộ vòng đời container, vì vậy logic kiểm tra phải nhẹ, có timeout và tránh tạo tải lớn.
+The readiness probe runs throughout the container's lifecycle, so check logic must be lightweight, bounded by timeouts, and avoid heavy load.
 
-### 2.4. So sánh bằng một tình huống
+### 2.4. Comparison Through a Scenario
 
-Giả sử database của hệ thống đặt hàng tạm ngừng trong hai phút, còn ứng dụng và cache cục bộ vẫn hoạt động:
-- Liveness vẫn thành công: process không bị deadlock và còn khả năng phục hồi.
-- Readiness có thể thất bại nếu database thực sự bắt buộc để phục vụ các request hiện tại.
-- Startup probe không liên quan sau khi startup đã hoàn tất.
-- Khi database phục hồi, readiness có thể trở lại thành công và Pod nhận traffic trở lại.
+Suppose the ordering system's database pauses for two minutes while the application and local cache stay healthy:
+- Liveness still passes: the process is not deadlocked and remains able to recover.
+- Readiness can fail if the database is genuinely mandatory to serve current requests.
+- The startup probe is irrelevant after startup completes.
+- When the database recovers, readiness can pass again and the Pod resumes receiving traffic.
 
-Không nên tự động chọn cách loại Pod khỏi traffic khi database lỗi. Nếu toàn bộ replica cùng phụ thuộc vào database đó, đánh dấu tất cả not ready không khắc phục được sự cố và có thể làm dịch vụ mất toàn bộ endpoint. Cần quyết định theo khả năng phục vụ thực tế, cơ chế degrade/fallback và chiến lược chịu lỗi của ứng dụng.
+Do not automatically choose to remove Pods from traffic whenever a database fails. If all replicas depend on that same database, marking all of them not ready does not fix the outage and may remove every endpoint from the service. Decide based on actual serving capability, degrade/fallback mechanisms, and the application's fault-tolerance strategy.
 
 ## 3. Spring Boot Application Availability
 
-Spring Boot mô hình hóa availability bằng hai state chính:
-- `LivenessState`: `CORRECT` hoặc `BROKEN`.
-- `ReadinessState`: `ACCEPTING_TRAFFIC` hoặc `REFUSING_TRAFFIC`.
+Spring Boot models availability using two primary states:
+- `LivenessState`: `CORRECT` or `BROKEN`.
+- `ReadinessState`: `ACCEPTING_TRAFFIC` or `REFUSING_TRAFFIC`.
 
-Các state được quản lý thông qua `ApplicationAvailability`. Ứng dụng có thể đọc state hiện tại hoặc phát `AvailabilityChangeEvent` để thông báo state thay đổi.
+States are managed via `ApplicationAvailability`. An application can read the current state or publish an `AvailabilityChangeEvent` to signal state changes.
 
-### 3.1. Vòng đời availability khi startup
+### 3.1. Availability Lifecycle at Startup
 
-Một vòng đời Spring Boot điển hình:
+A typical Spring Boot lifecycle:
 
-| Giai đoạn | Liveness | Readiness | HTTP server |
+| Phase | Liveness | Readiness | HTTP Server |
 |---|---|---|---|
-| Starting | `BROKEN` | `REFUSING_TRAFFIC` | Chưa khởi động |
-| Application context đã refresh | `CORRECT` | `REFUSING_TRAFFIC` | Có thể chưa nhận traffic |
-| Application runners hoàn tất, ứng dụng ready | `CORRECT` | `ACCEPTING_TRAFFIC` | Nhận request |
-| Graceful shutdown bắt đầu | `CORRECT` | `REFUSING_TRAFFIC` | Từ chối request mới khi quá trình drain diễn ra |
+| Starting | `BROKEN` | `REFUSING_TRAFFIC` | Not started yet |
+| Application context refreshed | `CORRECT` | `REFUSING_TRAFFIC` | May not accept traffic yet |
+| Application runners finished, app ready | `CORRECT` | `ACCEPTING_TRAFFIC` | Accepting requests |
+| Graceful shutdown started | `CORRECT` | `REFUSING_TRAFFIC` | Rejecting new requests while draining |
 
-Spring Boot phát các availability events trong các giai đoạn startup và shutdown. Actuator đọc state này qua các health indicators tương ứng.
+Spring Boot emits availability events during startup and shutdown phases. Actuator reads these states through the corresponding health indicators.
 
-### 3.2. Health indicators mặc định
+### 3.2. Default Health Indicators
 
-Khi Actuator hỗ trợ Kubernetes probes, Spring Boot cung cấp:
+When Actuator supports Kubernetes probes, Spring Boot provides:
 
-| Health indicator | State được phản ánh |
+| Health Indicator | Reflected State |
 |---|---|
 | `livenessstate` | `LivenessStateHealthIndicator` |
 | `readinessstate` | `ReadinessStateHealthIndicator` |
 
-Hai indicator này được đưa vào các health groups riêng:
+These two indicators are placed in dedicated health groups:
 - `/actuator/health/liveness`
 - `/actuator/health/readiness`
 
-Trong môi trường Kubernetes, Spring Boot tự động cấu hình các probe health groups. Có thể bật rõ bằng cấu hình `management.endpoint.health.probes.enabled` khi muốn kiểm thử ngoài môi trường Kubernetes hoặc muốn cấu hình chủ động.
+In Kubernetes environments, Spring Boot automatically configures the probe health groups. You can enable them explicitly via `management.endpoint.health.probes.enabled` when testing outside Kubernetes or configuring proactively.
 
-**Health endpoint tổng hợp `/actuator/health` không đồng nghĩa với readiness hoặc liveness.** Global health có thể chứa nhiều indicator khác; Kubernetes nên gọi đúng group dành cho hành động của probe.
+**The aggregate health endpoint `/actuator/health` is not equivalent to readiness or liveness.** Global health may include many other indicators; Kubernetes should invoke the specific group dedicated to each probe's action.
 
-## 4. Cấu hình Actuator health groups
+## 4. Configuring Actuator Health Groups
 
-Một cấu hình cơ bản:
+A basic configuration:
 
 ~~~yaml
 management:
@@ -143,34 +143,34 @@ management:
       show-details: never
 ~~~
 
-Ý nghĩa:
-- Chỉ expose endpoint `health` qua web trong ví dụ này.
-- Bật liveness/readiness health groups.
-- Tạo các đường dẫn bổ sung trên cổng HTTP chính của ứng dụng.
-- Không hiển thị chi tiết health cho client probe thông thường.
+Meaning:
+- Expose only the `health` endpoint over the web in this example.
+- Enable liveness/readiness health groups.
+- Create additional paths on the application's main HTTP port.
+- Hide health details from normal probe clients.
 
-Khi `add-additional-paths` bật, Spring Boot cung cấp:
+When `add-additional-paths` is enabled, Spring Boot provides:
 
-| Path trên cổng ứng dụng chính | Health group |
+| Path on Main Application Port | Health Group |
 |---|---|
 | `/livez` | Liveness |
 | `/readyz` | Readiness |
 
-Nếu không bật additional paths, probe có thể dùng các path dưới Actuator:
+Without additional paths, probes can use the paths under Actuator:
 - `/actuator/health/liveness`
 - `/actuator/health/readiness`
 
-### 4.1. Vì sao nên kiểm tra trên cổng ứng dụng chính?
+### 4.1. Why Check on the Main Application Port?
 
-Một số hệ thống đặt Actuator ở cổng quản trị riêng bằng `management.server.port`. Nếu probe chỉ gọi cổng quản trị, nó có thể thành công trong khi web server chính gặp lỗi, không mở được kết nối hoặc không phục vụ request.
+Some systems place Actuator on a separate management port using `management.server.port`. If probes call only the management port, they can pass even while the main web server fails, cannot accept connections, or cannot serve requests.
 
-Với `management.endpoint.health.probes.add-additional-paths=true`, Spring Boot đưa liveness/readiness path lên **main server port**, giúp probe đi qua cùng web server mà traffic thực tế sử dụng.
+With `management.endpoint.health.probes.add-additional-paths=true`, Spring Boot exposes liveness/readiness paths on the **main server port**, routing probes through the same web server used by real traffic.
 
-Nếu cần path riêng, health group hỗ trợ cấu hình `additional-path` với prefix `server:` hoặc `management:`. Prefix xác định path được expose ở cổng nào; path bổ sung là một path segment.
+If custom paths are needed, health groups support configuring `additional-path` with a `server:` or `management:` prefix. The prefix determines which port exposes the path; the additional path is a single path segment.
 
-## 5. Đưa probe vào Kubernetes Deployment
+## 5. Adding Probes to a Kubernetes Deployment
 
-Ví dụ Deployment cho ứng dụng Spring Boot nghe cổng 8080:
+Example Deployment for a Spring Boot application listening on port 8080:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -216,29 +216,29 @@ spec:
             failureThreshold: 3
 ~~~
 
-Đây là ví dụ cấu hình để học, cần thay image, namespace, security context và các thông số theo môi trường triển khai.
+This is a learning example; replace the image, namespace, security context, and parameters to fit your deployment environment.
 
-### 5.1. Đọc các thông số probe
+### 5.1. Reading Probe Parameters
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `periodSeconds` | Khoảng thời gian giữa các lần kiểm tra |
-| `timeoutSeconds` | Thời gian tối đa chờ một lần kiểm tra |
-| `failureThreshold` | Số lần thất bại liên tiếp trước khi probe được coi là thất bại |
-| `successThreshold` | Số lần thành công liên tiếp để phục hồi trạng thái sau lỗi; liveness/startup yêu cầu giá trị 1 |
-| `initialDelaySeconds` | Thời gian chờ trước lần kiểm tra đầu tiên nếu không bị startup probe chi phối |
+| `periodSeconds` | Interval between checks |
+| `timeoutSeconds` | Maximum time to wait for a single check |
+| `failureThreshold` | Consecutive failures before the probe is considered failed |
+| `successThreshold` | Consecutive successes to recover after failure; liveness/startup require `1` |
+| `initialDelaySeconds` | Wait time before the first check if not governed by a startup probe |
 
-Trong ví dụ, startup probe cho ứng dụng tối đa khoảng 300 giây (30 × 10 giây) để vượt qua giai đoạn khởi động. Khi startup thành công, liveness và readiness bắt đầu chạy.
+In the example, the startup probe gives the application up to roughly 300 seconds (30 × 10 seconds) to finish startup. Once startup succeeds, liveness and readiness begin running.
 
-Nếu readiness thất bại ba lần, Pod bị đánh dấu not ready; container vẫn tiếp tục chạy và probe tiếp tục được thực hiện. Nếu liveness thất bại ba lần liên tiếp, kubelet restart container theo restart policy.
+If readiness fails three times, the Pod is marked not ready; the container keeps running and probing continues. If liveness fails three consecutive times, kubelet restarts the container per restart policy.
 
-Không chọn timeout quá thấp so với thời gian phản hồi bình thường của health endpoint. Một probe bị timeout do CPU contention hoặc tải cao có thể tạo ra restart không cần thiết.
+Do not choose a timeout too close to the health endpoint's normal response time. A probe timing out from CPU contention or heavy load can trigger unnecessary restarts.
 
-## 6. Chọn HealthIndicator cho readiness
+## 6. Choosing a `HealthIndicator` for Readiness
 
-Spring Boot **không tự đưa mọi external health indicator vào readiness group**. Mặc định readiness group phản ánh readiness state của ứng dụng. Nhà phát triển phải quyết định có đưa thêm indicator hay không.
+Spring Boot **does not automatically add all external health indicators to the readiness group**. By default, the readiness group reflects the application's readiness state. Developers decide whether to include additional indicators.
 
-Ví dụ, nếu mọi request đặt hàng đều cần database và không có fallback:
+For example, if every order request requires the database and has no fallback:
 
 ~~~yaml
 management:
@@ -249,22 +249,22 @@ management:
           include: readinessState,db
 ~~~
 
-`db` là health contributor cho database do Spring Boot auto-configuration cung cấp khi có cấu hình phù hợp. Khi database health indicator không UP, readiness group có thể trả trạng thái không sẵn sàng.
+`db` is the database health contributor provided by Spring Boot auto-configuration when configured appropriately. When the database health indicator is not `UP`, the readiness group can report not ready.
 
-### 6.1. Khi nào nên đưa dependency vào readiness?
+### 6.1. When Should a Dependency Be Added to Readiness?
 
-Đưa dependency vào readiness nếu đồng thời đáp ứng các điều kiện:
-1. Request mà Pod nhận sẽ không thể xử lý đúng khi dependency đó không khả dụng.
-2. Ứng dụng không có fallback hoặc chế độ degrade hợp lệ cho request đó.
-3. Kiểm tra dependency có timeout rõ ràng và không tạo tải quá mức.
-4. Khi dependency phục hồi, readiness có thể phục hồi mà không cần restart Pod.
-5. Việc loại một số Pod khỏi traffic không làm phần còn lại quá tải hoặc gây mất toàn bộ service.
+Include a dependency in readiness only if all of these conditions hold:
+1. Incoming requests to the Pod cannot be handled properly when that dependency is unavailable.
+2. The application has no valid fallback or degraded mode for those requests.
+3. Checking the dependency has an explicit timeout and avoids excessive load.
+4. When the dependency recovers, readiness can recover without restarting the Pod.
+5. Removing some Pods from traffic will not overload the rest or take down the entire service.
 
-Nếu ứng dụng có thể phục vụ read-only request bằng cache khi database tạm ngừng, một readiness check database quá rộng có thể loại một instance vẫn phục vụ được một phần traffic. Trong hệ thống phức tạp, cần cân nhắc health group theo vai trò hoặc readiness policy riêng.
+If the application can serve read-only requests from cache during a brief database pause, an overly broad database readiness check could pull out instances still capable of serving partial traffic. In complex systems, consider role-based health groups or dedicated readiness policies.
 
-### 6.2. Vì sao không đưa dependency ngoài vào liveness?
+### 6.2. Why Not Put External Dependencies in Liveness?
 
-Không cấu hình liveness group như sau:
+Never configure the liveness group like this:
 
 ~~~yaml
 management:
@@ -275,13 +275,13 @@ management:
           include: livenessState,db,redis
 ~~~
 
-Nếu database hoặc Redis tạm thời mất kết nối, tất cả container có thể bị restart mặc dù process không hỏng. Việc restart không sửa được database/Redis; nó chỉ tạo thêm kết nối mới và tăng áp lực lên dependency.
+If the database or Redis briefly loses connectivity, every container could be restarted even though the process is healthy. Restarting does not fix the database or Redis; it only opens fresh connections and increases pressure on the failing dependency.
 
-Liveness nên phản ánh lỗi **nội tại, không thể tự phục hồi** của process. External dependencies thường thuộc readiness hoặc một health group chẩn đoán riêng.
+Liveness should reflect **internal, unrecoverable** process failures. External dependencies belong in readiness or a dedicated diagnostic health group.
 
-## 7. Chủ động thay đổi ApplicationAvailability
+## 7. Actively Changing `ApplicationAvailability`
 
-Spring Boot cho phép ứng dụng thay đổi availability state bằng `AvailabilityChangeEvent`. Ví dụ sau minh họa một thành phần chuyển ứng dụng sang trạng thái từ chối traffic khi cần bảo trì cục bộ:
+Spring Boot lets the application change availability states via `AvailabilityChangeEvent`. The following example shows a component switching the application to refuse traffic during local maintenance:
 
 ~~~java
 package com.acme.shop.availability;
@@ -311,24 +311,24 @@ class MaintenanceAvailability {
 }
 ~~~
 
-Khi readiness state đổi sang `REFUSING_TRAFFIC`, readiness health indicator phản ánh trạng thái mới. Khi chuyển lại `ACCEPTING_TRAFFIC`, Pod có thể trở lại nhận traffic nếu các điều kiện khác đều đạt.
+When readiness changes to `REFUSING_TRAFFIC`, the readiness health indicator reflects the new state. When switched back to `ACCEPTING_TRAFFIC`, the Pod can resume receiving traffic if all other conditions are met.
 
-### 7.1. Khi nào mới đặt LivenessState.BROKEN?
+### 7.1. When Should `LivenessState.BROKEN` Be Set?
 
-Chỉ đánh dấu `LivenessState.BROKEN` khi ứng dụng phát hiện một lỗi cục bộ nghiêm trọng và không thể phục hồi theo cơ chế bình thường, ví dụ một thành phần nội bộ cốt lõi đã hỏng đến mức restart là hành động khôi phục hợp lý.
+Mark `LivenessState.BROKEN` only when the application detects a severe local error that cannot recover through normal mechanisms—for instance, a core internal component has failed to the point where restarting is the sensible recovery action.
 
-Không dùng liveness state để báo:
-- Database đang bảo trì.
-- OpenTelemetry Collector không truy cập được.
-- Trace backend từ chối export.
-- Một API ngoài có lỗi tạm thời.
-- Một event listener đang retry.
+Do not use liveness state to report:
+- A database undergoing maintenance.
+- An unreachable OpenTelemetry Collector.
+- A trace backend rejecting exports.
+- A temporary external API error.
+- An event listener retrying.
 
-Những tình huống đó không tự chứng minh process cần restart.
+None of those situations prove the process must be restarted.
 
-## 8. Telemetry backend là một đường vận hành riêng
+## 8. The Telemetry Backend Is a Separate Operational Path
 
-Với Spring Modulith, nhóm có thể dùng Micrometer Observation/Tracing để tạo module invocation spans, event metrics và HTTP observations. Các spans có thể đi qua OpenTelemetry exporter tới Collector, rồi được chuyển tới Tempo, Jaeger hoặc backend tương thích.
+With Spring Modulith, teams can use Micrometer Observation/Tracing to produce module invocation spans, event metrics, and HTTP observations. Spans can flow through an OpenTelemetry exporter to a Collector, then onward to Tempo, Jaeger, or a compatible backend.
 
 ~~~mermaid
 flowchart LR
@@ -342,22 +342,22 @@ flowchart LR
     App -.->|"Business traffic"| Client
 ~~~
 
-Nếu Collector hoặc trace backend mất kết nối:
-- Ứng dụng có thể tiếp tục xử lý đơn hàng.
-- Exporter có thể retry hoặc giữ batch trong queue tùy cấu hình.
-- Queue có thể tăng, đầy và làm telemetry bị drop.
-- Dashboard có thể thiếu trace hoặc cập nhật trễ.
-- Liveness/readiness của ứng dụng không nên tự động chuyển thành DOWN chỉ vì telemetry backend lỗi.
+If the Collector or trace backend loses connectivity:
+- The application can continue processing orders.
+- The exporter can retry or buffer batches in a queue depending on configuration.
+- The queue can grow, fill up, and drop telemetry.
+- Dashboards may miss traces or update with delay.
+- Application liveness/readiness should not automatically flip to `DOWN` solely because the telemetry backend failed.
 
-**Telemetry là bằng chứng giúp quan sát hoạt động, không mặc nhiên là dependency nghiệp vụ của request.** Nếu tổ chức có yêu cầu bắt buộc về audit hoặc lưu vết giao dịch, cần thiết kế event log/audit store bền vững theo nghiệp vụ. Không coi trace exporter hoặc Collector là nơi lưu trữ giao dịch có bảo đảm.
+**Telemetry is observational evidence, not automatically a business dependency of requests.** If the organization mandates auditing or durable transaction logging, design a durable business event log/audit store. Never treat a trace exporter or Collector as guaranteed transaction storage.
 
-## 9. Theo dõi sức khỏe của OpenTelemetry Collector
+## 9. Monitoring the Health of the OpenTelemetry Collector
 
-Collector có các extension và internal telemetry riêng. Chúng giúp giám sát Collector độc lập với health endpoint của ứng dụng.
+The Collector has its own extensions and internal telemetry. These help monitor the Collector independently of the application's health endpoint.
 
-### 9.1. Health check extension
+### 9.1. Health Check Extension
 
-Ví dụ cấu hình extension:
+Example extension configuration:
 
 ~~~yaml
 extensions:
@@ -368,304 +368,303 @@ service:
   extensions: [health_check]
 ~~~
 
-Khai báo extension trong mục `extensions` chưa đủ; phải kích hoạt nó trong `service.extensions`. Endpoint health check cho biết trạng thái health check của Collector theo extension/version được triển khai.
+Declaring the extension under `extensions` is not enough; it must be activated under `service.extensions`. The health check endpoint reports the Collector's health status according to the deployed extension/version.
 
-Health check endpoint **không chứng minh rằng trace đã được lưu bền vững hoặc truy vấn được ở backend**. Nó chỉ là một tín hiệu về trạng thái Collector. Vẫn cần theo dõi receiver, exporter, queue và backend.
+The health check endpoint **does not prove that traces were durably stored or are queryable in the backend**. It is just one signal about Collector status. You still must monitor receivers, exporters, queues, and the backend.
 
-### 9.2. Internal telemetry metrics
+### 9.2. Internal Telemetry Metrics
 
-Collector tự phát metrics để quan sát process và các thành phần nhận/gửi telemetry. Tùy version và cấu hình, các metrics thường dùng gồm:
+The Collector emits metrics to observe its process and telemetry ingestion/export components. Depending on version and configuration, common metrics include:
 
-| Metric | Câu hỏi vận hành |
+| Metric | Operational Question |
 |---|---|
-| `otelcol_receiver_accepted_spans` | Collector đã nhận bao nhiêu spans? |
-| `otelcol_receiver_refused_spans` | Receiver từ chối bao nhiêu spans? |
-| `otelcol_exporter_sent_spans` | Exporter gửi thành công bao nhiêu spans? |
-| `otelcol_exporter_send_failed_spans` | Có bao nhiêu spans gặp lỗi gửi tới đích? |
-| `otelcol_exporter_enqueue_failed_spans` | Có bao nhiêu spans không đưa được vào queue? |
-| `otelcol_exporter_queue_size` | Queue hiện có bao nhiêu batch? |
-| `otelcol_exporter_queue_capacity` | Queue có dung lượng bao nhiêu batch? |
-| `otelcol_process_memory_rss` | Collector đang sử dụng bao nhiêu resident memory? |
-| `otelcol_process_uptime` | Collector đã chạy bao lâu? |
+| `otelcol_receiver_accepted_spans` | How many spans did the Collector accept? |
+| `otelcol_receiver_refused_spans` | How many spans did the receiver refuse? |
+| `otelcol_exporter_sent_spans` | How many spans did the exporter send successfully? |
+| `otelcol_exporter_send_failed_spans` | How many spans failed to send to the destination? |
+| `otelcol_exporter_enqueue_failed_spans` | How many spans failed to enqueue? |
+| `otelcol_exporter_queue_size` | How many batches are currently in the queue? |
+| `otelcol_exporter_queue_capacity` | How many batches can the queue hold? |
+| `otelcol_process_memory_rss` | How much resident memory is the Collector using? |
+| `otelcol_process_uptime` | How long has the Collector been running? |
 
-Collector thường expose internal Prometheus metrics tại `127.0.0.1:8888/metrics` theo cấu hình mặc định của bản phân phối. Endpoint và metric names có thể thay đổi theo Collector version, distribution và cấu hình telemetry; hãy kiểm tra cấu hình đang chạy.
+The Collector typically exposes internal Prometheus metrics at `127.0.0.1:8888/metrics` in default distribution configurations. Endpoints and metric names vary by Collector version, distribution, and telemetry config; verify against your running configuration.
 
-### 9.3. Diễn giải dữ liệu nhận và gửi
+### 9.3. Interpreting Received and Sent Telemetry
 
-Một số mẫu dấu hiệu:
+Some signal patterns:
 
-| Quan sát | Khả năng cần điều tra |
+| Observation | Likely Area to Investigate |
 |---|---|
-| Accepted tăng, sent tăng tương ứng | Luồng ingest/export có hoạt động |
-| Accepted tăng, queue size tăng liên tục | Exporter hoặc backend chậm hơn tốc độ nhận |
-| Queue gần capacity, enqueue failures tăng | Queue đầy; có nguy cơ mất telemetry |
-| Send failures tăng kéo dài | Network, auth, TLS hoặc backend có vấn đề |
-| Refused spans tăng | Receiver từ chối dữ liệu hoặc quá tải |
-| Accepted không tăng | Ứng dụng không gửi, không phát spans, sampling loại trace hoặc receiver không nhận |
-| Sent tăng nhưng backend không tìm thấy trace | Kiểm tra routing, tenant, retention, indexing và truy vấn backend |
+| Accepted increases, sent increases proportionally | Ingest/export flow is working |
+| Accepted increases, queue size climbs steadily | Exporter or backend is slower than ingestion rate |
+| Queue near capacity, enqueue failures rising | Queue full; risk of dropping telemetry |
+| Sustained rise in send failures | Network, auth, TLS, or backend issue |
+| Refused spans increasing | Receiver rejecting data or overloaded |
+| Accepted stays flat | App not sending, no spans emitted, sampling drops traces, or receiver not accepting |
+| Sent increases yet backend finds no traces | Check routing, tenant, retention, indexing, and backend query |
 
-Không dùng một tỷ lệ accepted/sent đơn giản làm bằng chứng chắc chắn về mất dữ liệu. Sampling, filtering, routing, retry, queue và độ trễ có thể làm số liệu lệch nhau trong một cửa sổ ngắn. So sánh cùng signal type và khoảng thời gian đủ dài, đồng thời kiểm tra log và trạng thái queue.
+Do not rely on a simple accepted/sent ratio as definitive proof of data loss. Sampling, filtering, routing, retries, queues, and latency can cause numbers to diverge over short windows. Compare matching signal types across sufficiently long windows while checking logs and queue states.
 
-## 10. Có nên đưa telemetry backend vào readiness của ứng dụng?
+## 10. Should the Telemetry Backend Be Included in Application Readiness?
 
-Thông thường **không nên**.
+Usually **no**.
 
-Giả sử service `order` gửi spans tới Collector. Nếu Collector tạm thời dừng:
-1. Request đặt hàng vẫn có thể được xử lý và commit thành công.
-2. Trace exporter có thể retry hoặc drop spans khi hết queue.
-3. Dashboard tracing tạm thiếu dữ liệu.
-4. Nếu readiness kiểm tra Collector, mọi Pod `order` có thể bị loại khỏi Service.
-5. Traffic có thể dồn vào các service/replica khác dù logic đặt hàng vẫn hoạt động.
+Suppose the `order` service sends spans to the Collector. If the Collector pauses briefly:
+1. Order requests can still be processed and committed successfully.
+2. The trace exporter can retry or drop spans once its queue fills.
+3. Tracing dashboards temporarily show gaps.
+4. If readiness checks the Collector, every `order` Pod could be pulled from the Service.
+5. Traffic could shift to other services/replicas even though ordering logic still works.
 
-Kết quả là một sự cố quan sát telemetry biến thành sự cố phục vụ người dùng.
+As a result, a telemetry observability issue turns into a user-facing service outage.
 
-### 10.1. Cách phân tách health signal
+### 10.1. How to Separate Health Signals
 
-| Health signal | Nơi kiểm tra | Hành động khi lỗi |
+| Health Signal | Where Checked | Action on Failure |
 |---|---|---|
-| App liveness | Actuator `/livez` | Restart khi process không thể tự phục hồi |
-| App readiness | Actuator `/readyz` | Ngừng gửi traffic mới tới Pod |
-| Collector health | Collector health_check extension | Cảnh báo hoặc điều phối Collector |
-| Collector pipeline | Internal metrics, logs, queue và exporter failures | Điều tra backlog, retry, network, backend |
-| Trace backend ingest/query | Synthetic trace hoặc backend health/ingest metrics | Cảnh báo đội observability |
-| Business audit/event durability | Event store/outbox/audit subsystem | Áp dụng policy nghiệp vụ và khôi phục dữ liệu |
+| App liveness | Actuator `/livez` | Restart when the process cannot self-recover |
+| App readiness | Actuator `/readyz` | Stop sending new traffic to the Pod |
+| Collector health | Collector `health_check` extension | Alert or reschedule/orchestrate the Collector |
+| Collector pipeline | Internal metrics, logs, queues, and exporter failures | Investigate backlog, retries, network, and backend |
+| Trace backend ingest/query | Synthetic traces or backend health/ingest metrics | Alert the observability team |
+| Business audit/event durability | Event store/outbox/audit subsystem | Apply business policy and recover data |
 
-Nếu cần trang chẩn đoán trong Actuator, có thể tạo health group riêng tên `telemetry` cho một custom contributor. Ví dụ đường dẫn `/actuator/health/telemetry` dùng để người vận hành kiểm tra trạng thái kết nối telemetry. **Không thêm group này vào liveness hoặc readiness theo mặc định.**
+If you want a diagnostic view in Actuator, create a separate health group named `telemetry` for a custom contributor. For example, `/actuator/health/telemetry` lets operators inspect telemetry connectivity status. **Do not add this group to liveness or readiness by default.**
 
-### 10.2. Khi nào telemetry thực sự là dependency bắt buộc?
+### 10.2. When Is Telemetry Truly a Mandatory Dependency?
 
-Chỉ khi hợp đồng nghiệp vụ quy định request không được chấp nhận nếu không ghi được một bản audit bền vững, mới nên đưa cơ chế audit vào quyết định phục vụ request. Khi đó cần phân biệt:
-- Audit record có được ghi bền vững và có transaction semantics phù hợp không?
-- Telemetry backend có bảo đảm durability và xác nhận commit không?
-- Có cơ chế retry, outbox và xử lý trùng lặp không?
-- Mất telemetry có thể khiến dữ liệu nghiệp vụ không thể kiểm toán không?
+Only when a business contract specifies that requests must not be accepted unless a durable audit record is written should auditing govern request acceptance. Even then, distinguish:
+- Is the audit record persisted durably with appropriate transaction semantics?
+- Does the telemetry backend guarantee durability and commit acknowledgment?
+- Are retry, outbox, and deduplication mechanisms in place?
+- Could losing telemetry render business data unauditable?
 
-Trace exporter thường được thiết kế cho quan sát và có thể sampling/drop; không nên dùng nó làm audit log duy nhất.
+Trace exporters are typically designed for observability and may sample or drop data; never use them as the sole audit log.
 
-## 11. Bảo vệ health endpoints và tránh lộ thông tin
+## 11. Securing Health Endpoints and Avoiding Information Leaks
 
-Health endpoint có thể tiết lộ trạng thái database, broker, filesystem, remote services hoặc chi tiết exception. Vì vậy:
-- Chỉ expose endpoint cần thiết cho probe.
-- Không expose toàn bộ Actuator endpoint ra public network.
-- Giới hạn quyền truy cập management interface bằng network policy, authentication hoặc cấu hình ingress phù hợp.
-- Dùng `show-details: never` cho endpoint probe công khai.
-- Nếu cần chi tiết, tạo management endpoint nội bộ có xác thực và chỉ cho operator truy cập.
-- Health check phải có timeout, không truy vấn lặp lại đắt đỏ theo mỗi lần kubelet gọi.
-- Tránh đưa connection string, credentials, tenant IDs hoặc dữ liệu nhạy cảm vào health details.
+Health endpoints can disclose database, broker, filesystem, remote service, or exception details. Therefore:
+- Expose only endpoints needed for probes.
+- Never expose all Actuator endpoints to public networks.
+- Restrict management interface access via network policies, authentication, or proper ingress rules.
+- Use `show-details: never` for public probe endpoints.
+- When details are needed, provide an authenticated internal management endpoint accessible only to operators.
+- Health checks must have timeouts and avoid expensive repeated queries on every kubelet call.
+- Avoid putting connection strings, credentials, tenant IDs, or sensitive data into health details.
 
-Ví dụ cấu hình tối thiểu đã nêu ở trên chỉ expose `health`. Nếu cần thêm `metrics`, `prometheus` hoặc `modulith`, hãy đánh giá riêng quyền truy cập và network exposure.
+The minimal example above exposes only `health`. If adding `metrics`, `prometheus`, or `modulith`, evaluate permissions and network exposure separately.
 
-## 12. Kiểm chứng với Spring Modulith và Actuator
+## 12. Verifying with Spring Modulith and Actuator
 
-Trong ứng dụng Spring Modulith, các nguồn bằng chứng trả lời các câu hỏi khác nhau:
+In a Spring Modulith application, different sources of evidence answer different questions:
 
-| Nguồn | Câu hỏi |
+| Source | Question |
 |---|---|
-| `/actuator/health/liveness` | Process có ở trạng thái liveness CORRECT không? |
-| `/actuator/health/readiness` | Ứng dụng có đang ACCEPTING_TRAFFIC không? |
-| `/livez` và `/readyz` | Main HTTP connector có phục vụ probe path không? |
-| `/actuator/modulith` | Runtime nhận diện những application modules nào? |
-| `/actuator/metrics` | Những meter nào đã được đăng ký? |
-| `module.events.published` | Có event publication được instrument không? |
-| Trace backend | Request thực tế đi qua module invocation nào? |
-| Collector internal metrics | Telemetry có được nhận và gửi đi không? |
+| `/actuator/health/liveness` | Is the process in liveness state `CORRECT`? |
+| `/actuator/health/readiness` | Is the application `ACCEPTING_TRAFFIC`? |
+| `/livez` and `/readyz` | Is the main HTTP connector serving probe paths? |
+| `/actuator/modulith` | Which application modules are recognized at runtime? |
+| `/actuator/metrics` | Which meters are registered? |
+| `module.events.published` | Are event publications instrumented? |
+| Trace backend | Which module invocations did a real request traverse? |
+| Collector internal metrics | Is telemetry being received and exported? |
 
-Một tình huống thực tế:
-- `/readyz` trả thành công.
-- `/actuator/modulith` hiển thị các module `order`, `inventory`, `payment`.
-- `module.events.published` tăng.
-- Collector `otelcol_exporter_send_failed_spans` tăng và queue tăng.
-- Backend tracing không hiển thị trace mới.
+A realistic scenario:
+- `/readyz` returns success.
+- `/actuator/modulith` lists `order`, `inventory`, and `payment` modules.
+- `module.events.published` increases.
+- Collector `otelcol_exporter_send_failed_spans` increases and the queue grows.
+- The tracing backend shows no new traces.
 
-Kết luận hợp lý: **ứng dụng vẫn có thể nhận traffic nhưng pipeline telemetry đang gặp sự cố**. Cần kiểm tra Collector exporter, network, auth/TLS, queue và backend ingest. Không restart toàn bộ ứng dụng đặt hàng chỉ vì trace backend tạm ngừng nhận spans.
+Logical conclusion: **the application can still serve traffic, but the telemetry pipeline is failing**. Inspect the Collector exporter, network, auth/TLS, queue, and backend ingest. Do not restart the entire ordering application just because the trace backend temporarily stopped accepting spans.
 
-## 13. Quy trình xử lý sự cố theo thứ tự
+## 13. Ordered Troubleshooting Workflow
 
-### Bước 1 — Xác định loại probe đang thất bại
-- Startup probe: ứng dụng có khởi động trong thời hạn cấu hình không?
-- Liveness probe: process có bị deadlock hoặc hỏng nội bộ không?
-- Readiness probe: ứng dụng đang từ chối traffic hay dependency bắt buộc đang lỗi?
-- Collector health: bản thân Collector có trả health status không?
+### Step 1 — Identify Which Probe Is Failing
+- Startup probe: is the application failing to start within the configured deadline?
+- Liveness probe: is the process deadlocked or internally broken?
+- Readiness probe: is the application refusing traffic or is a mandatory dependency failing?
+- Collector health: is the Collector itself returning a healthy status?
 
-Không kết luận từ trạng thái Pod tổng quát; đọc probe events và response endpoint cụ thể.
+Do not draw conclusions from overall Pod state alone; inspect probe events and specific endpoint responses.
 
-### Bước 2 — Kiểm tra port và path
+### Step 2 — Check Ports and Paths
 
-Xác nhận kubelet gọi đúng port:
-- Main server port với `/livez`, `/readyz` khi bật additional paths.
-- Management port với `/actuator/health/liveness`, `/actuator/health/readiness` nếu cấu hình theo cách đó.
+Confirm kubelet calls the right port:
+- Main server port with `/livez` and `/readyz` when additional paths are enabled.
+- Management port with `/actuator/health/liveness` and `/actuator/health/readiness` if configured that way.
 
-Nếu management port riêng, kiểm tra main connector độc lập.
+When using a separate management port, test the main connector independently.
 
-### Bước 3 — Đọc health contributor
+### Step 3 — Inspect Health Contributors
 
-Nếu readiness DOWN, xác định contributor nào làm group DOWN. Kiểm tra cấu hình include/exclude để biết có external health indicator nào được thêm vào không.
+If readiness is `DOWN`, identify which contributor caused the group to go `DOWN`. Check include/exclude config to see whether any external health indicator was added.
 
-### Bước 4 — Phân biệt lỗi ứng dụng và lỗi telemetry
+### Step 4 — Separate Application Failures from Telemetry Failures
 
-Nếu ứng dụng ready nhưng trace thiếu:
-- Kiểm tra exporter log và retry.
-- Kiểm tra Collector accepted/refused spans.
-- Kiểm tra exporter queue và send failures.
-- Kiểm tra backend ingest, tenant và truy vấn.
-- Kiểm tra sampling và observation predicate nếu có cấu hình.
+If the application is ready yet traces are missing:
+- Check exporter logs and retries.
+- Check Collector accepted/refused spans.
+- Check exporter queues and send failures.
+- Check backend ingest, tenant, and query settings.
+- Check sampling and observation predicates if configured.
 
-### Bước 5 — Xác minh nghiệp vụ
+### Step 5 — Verify Business Behavior
 
-Đối chiếu request response, dữ liệu commit, event publication state và log nghiệp vụ. Metric publish hoặc trace thiếu không tự chứng minh request thành công/thất bại.
+Cross-check request responses, committed data, event publication state, and business logs. A published metric or missing trace alone does not prove whether a request succeeded or failed.
 
-### Bước 6 — Khôi phục và quan sát
+### Step 6 — Recover and Observe
 
-Sau khi sửa, xác nhận readiness ổn định, queue giảm về mức bình thường, send failures ngừng tăng và trace mới có thể truy vấn được ở backend.
+After fixing, verify readiness stabilizes, queues drain back to normal, send failures stop increasing, and new traces become queryable in the backend.
 
-## 14. Thực hành: mô phỏng readiness và telemetry backend outage
+## 14. Practice: Simulating Readiness and a Telemetry Backend Outage
 
-Dựng ứng dụng Spring Boot có module `order`, `inventory`, `notification`, Actuator health probes và một OpenTelemetry Collector.
+Set up a Spring Boot application with `order`, `inventory`, and `notification` modules, Actuator health probes, and an OpenTelemetry Collector.
 
-### Phần A — Probe của ứng dụng
-1. Bật Actuator health probes.
-2. Bật additional paths trên main server port.
-3. Cấu hình Kubernetes startup, liveness và readiness probe.
-4. Gửi request trong lúc ứng dụng đang khởi tạo; xác nhận Pod chưa nhận traffic.
-5. Sau khi startup hoàn tất, xác nhận readiness chuyển sang ACCEPTING_TRAFFIC.
-6. Chuyển ứng dụng sang REFUSING_TRAFFIC bằng availability event; xác nhận Pod bị loại khỏi Service endpoints nhưng process không bị restart.
-7. Khôi phục ACCEPTING_TRAFFIC và xác nhận Pod nhận traffic trở lại.
+### Part A — Application Probes
+1. Enable Actuator health probes.
+2. Enable additional paths on the main server port.
+3. Configure Kubernetes startup, liveness, and readiness probes.
+4. Send requests while the application is still initializing; confirm the Pod does not yet receive traffic.
+5. After startup finishes, confirm readiness transitions to `ACCEPTING_TRAFFIC`.
+6. Transition the application to `REFUSING_TRAFFIC` via an availability event; confirm the Pod is removed from Service endpoints while the process is not restarted.
+7. Restore `ACCEPTING_TRAFFIC` and confirm the Pod receives traffic again.
 
-### Phần B — Dependency và liveness
-1. Nếu database là dependency bắt buộc, thêm `db` vào readiness group.
-2. Tạm dừng database trong môi trường test.
-3. Quan sát readiness thất bại nhưng liveness vẫn thành công.
-4. Phục hồi database và xác nhận readiness trở lại.
-5. Thử một lỗi nội bộ không thể phục hồi trong môi trường kiểm thử; đánh giá có nên publish LivenessState.BROKEN hay không.
+### Part B — Dependencies and Liveness
+1. If the database is a mandatory dependency, add `db` to the readiness group.
+2. Pause the database in the test environment.
+3. Observe readiness failing while liveness continues to pass.
+4. Restore the database and confirm readiness recovers.
+5. Simulate an unrecoverable internal error in the test environment; evaluate whether `LivenessState.BROKEN` should be published.
 
-### Phần C — Telemetry backend outage
-1. Bật Collector health_check extension và internal metrics.
-2. Gửi một request đi qua ít nhất hai module để tạo spans.
-3. Xác nhận Collector nhận spans và exporter gửi tới backend.
-4. Tạm ngắt kết nối Collector tới backend trong môi trường thử nghiệm.
-5. Theo dõi queue size, send failures, enqueue failures và Collector logs.
-6. Xác nhận `/readyz` của ứng dụng vẫn phản ánh khả năng phục vụ nghiệp vụ, không tự DOWN chỉ vì trace backend mất kết nối.
-7. Khôi phục backend, kiểm tra retry/queue và truy vấn trace mới.
+### Part C — Telemetry Backend Outage
+1. Enable the Collector `health_check` extension and internal metrics.
+2. Send a request traversing at least two modules to generate spans.
+3. Confirm the Collector accepts spans and the exporter sends them to the backend.
+4. Temporarily sever the Collector-to-backend connection in the test environment.
+5. Monitor queue size, send failures, enqueue failures, and Collector logs.
+6. Confirm the application's `/readyz` still reflects business serving capability rather than flipping `DOWN` solely because the trace backend lost connectivity.
+7. Restore the backend, verify retries/queues drain, and query new traces.
 
-### Bảng kết quả mong đợi
+### Expected Results Table
 
-| Tình huống | Liveness app | Readiness app | Hành động chính |
+| Scenario | App Liveness | App Readiness | Primary Action |
 |---|---|---|---|
-| Đang startup, chưa hoàn tất | Chưa được kiểm tra nếu startup probe chưa pass | Chưa được kiểm tra nếu startup probe chưa pass | Chờ startup probe |
-| App ready | UP | UP | Nhận traffic |
-| App chủ động drain | UP | DOWN/REFUSING_TRAFFIC | Ngừng traffic mới |
-| Database bắt buộc bị lỗi và được đưa vào readiness | UP | DOWN | Loại khỏi traffic, chờ phục hồi |
-| Collector/backend telemetry lỗi | UP | Thường vẫn UP | Điều tra telemetry pipeline |
-| App deadlock không tự phục hồi | DOWN/BROKEN | Có thể DOWN | Restart container |
-| Backend trace phục hồi | UP | UP | Xác nhận export và trace visibility |
+| Starting up, not finished | Not checked yet if startup probe hasn't passed | Not checked yet if startup probe hasn't passed | Wait for startup probe |
+| App ready | UP | UP | Serve traffic |
+| App actively draining | UP | DOWN/REFUSING_TRAFFIC | Stop new traffic |
+| Mandatory database down and included in readiness | UP | DOWN | Remove from traffic, wait for recovery |
+| Collector/telemetry backend down | UP | Usually remains UP | Investigate telemetry pipeline |
+| Unrecoverable app deadlock | DOWN/BROKEN | Possibly DOWN | Restart container |
+| Trace backend recovered | UP | UP | Confirm exports and trace visibility |
 
-Đây là kết quả kỳ vọng của kịch bản thực hành, không phải kết quả một cluster Kubernetes đã được chạy trong repository.
+These are expected outcomes for the practice scenario, not output from a Kubernetes cluster executed in this repository.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### 15.1. Dùng global health làm liveness
+### 15.1. Using Global Health as Liveness
 
-`/actuator/health` có thể chứa DB, broker, disk space hoặc các indicator khác. Dùng global health cho liveness có thể khiến dependency ngoài làm container restart. Hãy dùng liveness health group riêng.
+`/actuator/health` may contain DB, broker, disk space, or other indicators. Using global health for liveness can let external dependencies trigger container restarts. Always use a dedicated liveness health group.
 
-### 15.2. Đưa tất cả dependency vào readiness
+### 15.2. Adding Every Dependency to Readiness
 
-Nếu tất cả service đều kiểm tra cùng một database hoặc broker, một outage có thể khiến toàn bộ Pod bị loại khỏi Service. Chỉ thêm dependency thật sự bắt buộc cho khả năng phục vụ request và đánh giá fallback/circuit breaker.
+If every service checks the same database or broker, a brief outage can pull every Pod from the Service. Add only dependencies strictly required to serve requests and account for fallbacks or circuit breakers.
 
-### 15.3. Đặt Actuator ở management port rồi chỉ probe cổng đó
+### 15.3. Putting Actuator on a Management Port and Probing Only That Port
 
-Health endpoint quản trị có thể trả thành công dù main server connector không hoạt động. Dùng additional paths trên cổng chính hoặc thiết kế probe đi qua đúng đường HTTP mà traffic sử dụng.
+The management health endpoint can return success even when the main server connector is down. Use additional paths on the main port or design probes to exercise the HTTP path real traffic uses.
 
-### 15.4. Dùng liveness để thay thế retry
+### 15.4. Using Liveness Instead of Retries
 
-Một API ngoài chập chờn không phải lý do restart process. Dùng timeout, retry có giới hạn, circuit breaker và fallback ở tầng gọi dependency. Liveness chỉ dành cho trạng thái nội bộ không thể phục hồi.
+A flaky external API is no reason to restart a process. Use timeouts, bounded retries, circuit breakers, and fallbacks at the dependency call layer. Liveness is strictly for unrecoverable internal state.
 
-### 15.5. Đưa Collector vào app readiness
+### 15.5. Adding the Collector to App Readiness
 
-Collector có thể bị deploy, restart hoặc mất kết nối backend trong khi ứng dụng vẫn phục vụ request. Nếu readiness phụ thuộc Collector, sự cố telemetry có thể làm service nghiệp vụ mất traffic. Theo dõi Collector và backend bằng health endpoint, internal metrics và synthetic telemetry riêng.
+The Collector may be redeployed, restarted, or lose backend connectivity while the application still serves requests. If readiness depends on the Collector, a telemetry outage can cost a business service its traffic. Monitor the Collector and backend with their own health endpoints, internal metrics, and synthetic telemetry.
 
-### 15.6. Nghĩ Collector health UP nghĩa là trace đã được lưu
+### 15.6. Assuming Collector Health `UP` Means Traces Were Saved
 
-Health check extension chỉ xác nhận trạng thái health của Collector theo extension. Nó không chứng minh exporter gửi thành công, backend nhận dữ liệu, dữ liệu đã được lưu bền vững hoặc query trả về trace. Cần theo dõi accepted/sent/failed/queue và xác minh backend.
+The health check extension only confirms Collector health status per the extension. It does not prove the exporter sent successfully, the backend received data, data was persisted durably, or queries return traces. Monitor accepted/sent/failed/queue metrics and verify the backend.
 
-### 15.7. Health check quá đắt hoặc có side effect
+### 15.7. Expensive or Side-Effecting Health Checks
 
-Không thực hiện migration, publish event, gửi trace thử, hoặc chạy truy vấn nặng trong mỗi lần kubelet gọi readiness. Health checks nên nhẹ, có timeout và không thay đổi dữ liệu nghiệp vụ.
+Never run migrations, publish events, send test traces, or run heavy queries on every kubelet readiness call. Health checks should be lightweight, bounded by timeouts, and never mutate business data.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Readiness probe thất bại thì Kubernetes có restart container không?
+**Question 1.** When a readiness probe fails, does Kubernetes restart the container?
 
-**Đáp án:** Không. Pod được đánh dấu not ready và không nhận traffic Service thông thường; container vẫn chạy và readiness tiếp tục được kiểm tra.
+**Answer:** No. The Pod is marked not ready and stops receiving normal Service traffic; the container keeps running and readiness continues to be checked.
 
-**Câu 2.** Liveness probe thất bại liên tiếp có thể khiến điều gì xảy ra?
+**Question 2.** What can happen if a liveness probe fails repeatedly?
 
-**Đáp án:** Kubelet dừng và khởi động lại container theo restart policy sau khi vượt ngưỡng failure.
+**Answer:** Kubelet stops and restarts the container according to the restart policy once the failure threshold is exceeded.
 
-**Câu 3.** Startup probe có tác dụng gì với liveness/readiness?
+**Question 3.** How does a startup probe affect liveness and readiness?
 
-**Đáp án:** Khi startup probe được cấu hình, kubelet chưa chạy liveness và readiness cho đến khi startup probe thành công.
+**Answer:** When a startup probe is configured, kubelet delays running liveness and readiness probes until the startup probe succeeds.
 
-**Câu 4.** Vì sao không nên đưa database vào liveness?
+**Question 4.** Why should the database not be added to liveness?
 
-**Đáp án:** Database outage có thể khiến mọi Pod restart đồng loạt dù process không hỏng, làm tăng tải và gây cascading failure.
+**Answer:** A database outage could cause every Pod to restart simultaneously even though the processes are healthy, increasing load and triggering a cascading failure.
 
-**Câu 5.** Spring Boot readiness group mặc định có tự chứa mọi health indicator không?
+**Question 5.** Does Spring Boot's default readiness group automatically contain all health indicators?
 
-**Đáp án:** Không. Mặc định readiness phản ánh readiness state; nhà phát triển quyết định có thêm indicator như `db` hay custom check.
+**Answer:** No. By default, readiness reflects the readiness state; developers decide whether to include indicators like `db` or custom checks.
 
-**Câu 6.** Khi `management.server.port` tách khỏi main port, làm sao kiểm tra đúng web server phục vụ traffic?
+**Question 6.** When `management.server.port` is separated from the main port, how do you verify the web server actually serving traffic?
 
-**Đáp án:** Bật `management.endpoint.health.probes.add-additional-paths=true` để tạo `/livez` và `/readyz` trên main server port.
+**Answer:** Enable `management.endpoint.health.probes.add-additional-paths=true` to expose `/livez` and `/readyz` on the main server port.
 
-**Câu 7.** Collector health endpoint trả thành công có chứng minh backend đã lưu trace không?
+**Question 7.** Does a successful Collector health endpoint prove the backend saved traces?
 
-**Đáp án:** Không. Cần kiểm tra exporter send failures, queue, backend ingest và khả năng truy vấn trace.
+**Answer:** No. You must check exporter send failures, queues, backend ingest, and trace queryability.
 
-**Câu 8.** Trace backend tạm thời không nhận telemetry, ứng dụng đặt hàng có phải chuyển readiness sang DOWN?
+**Question 8.** When the trace backend temporarily stops accepting telemetry, must the ordering application flip readiness to `DOWN`?
 
-**Đáp án:** Thông thường không. Nếu nghiệp vụ vẫn phục vụ được, hãy giám sát và xử lý pipeline telemetry riêng. Audit bắt buộc cần một cơ chế lưu bền vững riêng.
+**Answer:** Usually no. If business operations can still be served, monitor and resolve the telemetry pipeline separately. Mandatory auditing requires its own durable storage mechanism.
 
-**Câu 9.** Counter `module.events.published` tăng có chứng minh listener đã hoàn tất không?
+**Question 9.** Does an increasing `module.events.published` counter prove listeners completed?
 
-**Đáp án:** Không. Publication và listener completion là các giai đoạn khác nhau; cần đối chiếu publication state, log và kết quả nghiệp vụ.
+**Answer:** No. Publication and listener completion are distinct stages; cross-check publication state, logs, and business outcomes.
 
-## 17. Checklist triển khai production
+## 17. Production Deployment Checklist
 
-- [ ] Startup, liveness và readiness được định nghĩa theo ba mục đích khác nhau.
-- [ ] Liveness chỉ phản ánh lỗi nội bộ không thể tự phục hồi.
-- [ ] Readiness chỉ chứa dependency thực sự cần để phục vụ request.
-- [ ] Không đưa telemetry backend vào readiness mặc định.
-- [ ] Đã quyết định rõ cách xử lý khi dependency chung của toàn bộ replica bị lỗi.
-- [ ] Actuator chỉ expose health endpoint cần thiết cho probe.
-- [ ] Chi tiết health không bị lộ cho client không được phép.
-- [ ] Nếu dùng management port riêng, probe vẫn kiểm tra main server connector.
-- [ ] Startup probe có đủ thời gian cho ứng dụng khởi tạo.
-- [ ] Timeout/period/failure threshold phù hợp với latency và tải thực tế.
-- [ ] Readiness có thể phục hồi tự động sau outage.
-- [ ] Collector health_check extension được bật trong `service.extensions`.
-- [ ] Collector internal metrics được scrape/giám sát.
-- [ ] Có cảnh báo cho refused spans, send failures, queue saturation và enqueue failures.
-- [ ] Backend có kiểm tra ingest và synthetic trace/query khi cần.
-- [ ] Audit/event durability được xử lý bằng cơ chế phù hợp với nghiệp vụ, không dựa duy nhất vào trace exporter.
-- [ ] Có runbook phân biệt app availability với telemetry pipeline health.
+- [ ] Startup, liveness, and readiness are defined for their three distinct purposes.
+- [ ] Liveness reflects only unrecoverable internal failures.
+- [ ] Readiness includes only dependencies strictly required to serve requests.
+- [ ] The telemetry backend is not included in readiness by default.
+- [ ] Behavior during an outage of a dependency shared across all replicas is clearly decided.
+- [ ] Actuator exposes only health endpoints needed for probes.
+- [ ] Health details are hidden from unauthorized clients.
+- [ ] When using a separate management port, probes still exercise the main server connector.
+- [ ] Startup probe allows enough time for application initialization.
+- [ ] Timeout/period/failure thresholds match actual latency and load.
+- [ ] Readiness can recover automatically after an outage.
+- [ ] Collector `health_check` extension is enabled in `service.extensions`.
+- [ ] Collector internal metrics are scraped/monitored.
+- [ ] Alerts exist for refused spans, send failures, queue saturation, and enqueue failures.
+- [ ] Backend ingest and synthetic traces/queries are checked when needed.
+- [ ] Audit/event durability is handled by business-appropriate mechanisms rather than relying solely on trace exporters.
+- [ ] Runbooks clearly distinguish application availability from telemetry pipeline health.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Startup probe** bảo vệ ứng dụng khởi động lâu; **liveness** quyết định restart; **readiness** quyết định nhận traffic.
-- Spring Boot Actuator ánh xạ `ApplicationAvailability` thành health groups `liveness` và `readiness`.
-- **Không đưa database, broker, API ngoài hoặc telemetry backend vào liveness.** Chỉ thêm dependency vào readiness sau khi đánh giá khả năng phục vụ và fallback.
-- Khi management server dùng cổng riêng, additional paths giúp probe kiểm tra main server connector.
-- **Collector health UP không đồng nghĩa trace đã đến backend.** Theo dõi receiver, exporter, queue, failed sends và xác minh truy vấn ở đích.
-- Module graph, Actuator health, event metrics và tracing cung cấp các bằng chứng khác nhau; không suy luận trạng thái nghiệp vụ từ một tín hiệu duy nhất.
+- **Startup probes** protect slow-starting apps; **liveness** governs restarts; **readiness** governs traffic routing.
+- Spring Boot Actuator maps `ApplicationAvailability` to the `liveness` and `readiness` health groups.
+- **Never put databases, brokers, external APIs, or telemetry backends in liveness.** Add dependencies to readiness only after evaluating serving capability and fallbacks.
+- When the management server uses a separate port, additional paths let probes test the main server connector.
+- **Collector health `UP` does not mean traces reached the backend.** Monitor receivers, exporters, queues, failed sends, and verify queries at the destination.
+- Module graphs, Actuator health, event metrics, and tracing provide different kinds of evidence; never infer business state from a single signal alone.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — Liveness/readiness health groups, additional paths, external state và cảnh báo dependency.
-2. [Spring Boot — Application Availability](https://docs.spring.io/spring-boot/reference/features/spring-application.html) — `ApplicationAvailability`, `AvailabilityChangeEvent` và lifecycle states.
-3. [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) — Health groups và Kubernetes probes trong Boot 3.5.
-4. [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/) — Hành vi kubelet, failure thresholds và cấu hình probe.
-5. [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — Ví dụ cấu hình và startup timing.
-6. [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/) — Health check extension và cách kích hoạt extension trong service section.
-7. [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/) — Internal metrics, exporter queues, accepted/refused spans và send failures.
-8. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Module observability và event metrics.
-
+1. [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — Liveness/readiness health groups, additional paths, external state, and dependency warnings.
+2. [Spring Boot — Application Availability](https://docs.spring.io/spring-boot/reference/features/spring-application.html) — `ApplicationAvailability`, `AvailabilityChangeEvent`, and lifecycle states.
+3. [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) — Health groups and Kubernetes probes in Boot 3.5.
+4. [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/) — Kubelet behavior, failure thresholds, and probe configuration.
+5. [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — Configuration examples and startup timing.
+6. [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/) — Health check extension and enabling extensions in the `service` section.
+7. [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/) — Internal metrics, exporter queues, accepted/refused spans, and send failures.
+8. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html) — Module observability and event metrics.

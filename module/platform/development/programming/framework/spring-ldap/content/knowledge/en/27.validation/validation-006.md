@@ -1,12 +1,12 @@
-# Kiểm tra giá trị multi-valued và giới hạn kích thước
+# Validating Multi-Valued Attributes and Size Limits
 
-Trong LDAP, một attribute không nhất thiết chỉ chứa một chuỗi. Thuộc tính `member` của nhóm có thể chứa hàng trăm Distinguished Name (DN), `objectClass` thường mang nhiều giá trị, còn một số attribute khác chỉ được phép có **một** giá trị theo schema. Nếu ứng dụng dùng **Spring LDAP** không kiểm tra số lượng, từng giá trị và kích thước dữ liệu trước khi gọi server, thao tác tạo/sửa entry dễ gặp lỗi schema, dữ liệu trùng hoặc yêu cầu quá lớn.
+In LDAP, an attribute does not necessarily hold only a single string. A group's `member` attribute can hold hundreds of Distinguished Names (DNs), `objectClass` typically carries multiple values, while other attributes are restricted to **one** value by schema. If an application using **Spring LDAP** fails to validate multiplicity, individual values, and data sizes before calling the server, create/update operations easily run into schema errors, duplicate data, or oversized requests.
 
-Bài thuộc chương **Validation** của module **SPRING_LDAP**, tập trung vào **kiểm tra giá trị multi-valued và giới hạn kích thước** khi sử dụng `LdapTemplate`, `LdapClient` hoặc ODM. Chúng ta sẽ phân biệt giới hạn schema với giới hạn nghiệp vụ, chuẩn bị `Attributes` và `ModificationItem` an toàn, kiểm thử việc chặn đầu vào trước I/O, rồi xác định những điều LDAP server vẫn phải kiểm tra. Ví dụ dùng Java 17+, một directory giả định có base DN `dc=example,dc=org` và nhóm `groupOfNames`.
+This lesson belongs to the **Validation** chapter of the **SPRING_LDAP** module and focuses on **validating multi-valued attributes and size limits** when using `LdapTemplate`, `LdapClient`, or ODM. We will distinguish schema limits from business limits, safely prepare `Attributes` and `ModificationItem`, test blocking invalid inputs before I/O, and identify what the LDAP server must still enforce. Examples use Java 17+, a hypothetical directory with base DN `dc=example,dc=org`, and a `groupOfNames` group.
 
-## 1. Hiểu đúng multi-valued attribute
+## 1. Understanding Multi-Valued Attributes
 
-Một LDAP entry có nhiều attribute. Mỗi attribute có thể mang một hoặc nhiều giá trị, tùy định nghĩa schema và trạng thái entry.
+An LDAP entry has multiple attributes. Each attribute may carry one or more values depending on its schema definition and entry state.
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -18,21 +18,21 @@ member: uid=bob,ou=people,dc=example,dc=org
 member: uid=carol,ou=people,dc=example,dc=org
 ```
 
-Ở đây:
+Here:
 
-- `objectClass` có hai giá trị, thể hiện loại entry.
-- `member` có ba giá trị, mỗi giá trị là một DN.
-- `cn` hiện chỉ có một giá trị. Điều đó không tự chứng minh schema của `cn` là `SINGLE-VALUE`; ứng dụng có thể chủ động chỉ cho một giá trị.
+- `objectClass` has two values indicating the entry's type.
+- `member` has three values, each of which is a DN.
+- `cn` currently has one value. That alone does not prove `cn` is `SINGLE-VALUE` in the schema; the application may deliberately permit only one value.
 
-Với `groupOfNames` theo schema phổ biến, `cn` và `member` là những thuộc tính bắt buộc (`MUST`). Nhóm mới phải có ít nhất một giá trị `member`. Nếu cần nhóm rỗng, phải chọn mô hình/schema hoặc quy trình nghiệp vụ tương ứng mà directory hỗ trợ, thay vì bỏ qua kiểm tra.
+With `groupOfNames` under standard schemas, `cn` and `member` are required attributes (`MUST`). A new group must contain at least one `member` value. If empty groups are needed, choose a corresponding model/schema or business workflow supported by the directory instead of skipping validation.
 
-### 1.1. Attribute multi-valued mang ngữ nghĩa tập giá trị
+### 1.1. Multi-Valued Attributes Have Set Semantics
 
-Trong LDAP, nhiều giá trị của cùng một attribute nhìn chung có **ngữ nghĩa tập hợp**, không phải mảng đã được sắp thứ tự. Ví dụ trên không có nghĩa Alice luôn là thành viên “đầu tiên”. Không nên dựa vào thứ tự server trả về, chỉ số `get(0)` hoặc thứ tự thêm vào `BasicAttribute` để suy ra mức độ ưu tiên.
+In LDAP, multiple values of the same attribute generally have **set semantics**, not ordered-array semantics. The example above does not mean Alice is always the "first" member. Do not rely on the order returned by the server, index `get(0)`, or insertion order into `BasicAttribute` to infer priority.
 
-Việc xác định **hai giá trị có được coi là trùng** phụ thuộc cú pháp và matching rule của attribute, cũng như cách directory thực thi. Với `member`, hai cách viết DN có thể được server so khớp theo quy tắc DN, trong khi phép so sánh chuỗi Java không nhất thiết cho cùng kết quả. Cũng không nên tự chuyển toàn bộ DN thành chữ thường rồi xem như quy tắc chuẩn hóa tổng quát.
+Whether **two values are considered duplicates** depends on the attribute's syntax and matching rule, as well as how the directory implements them. For `member`, two different string representations of a DN may be matched as equal by the server under DN matching rules, while Java string comparison might not agree. Nor should you blindly lowercase an entire DN as a universal normalization rule.
 
-`BasicAttribute` của JNDI hỗ trợ nhiều giá trị qua `add(...)`. Đối tượng này hữu ích để chuẩn bị dữ liệu phía Java; **nó không phải một bộ kiểm tra schema LDAP đầy đủ**.
+JNDI's `BasicAttribute` supports multiple values via `add(...)`. This class is handy for preparing data in Java; **it is not a full LDAP schema validator**.
 
 ```java
 import javax.naming.directory.Attribute;
@@ -42,39 +42,39 @@ Attribute members = new BasicAttribute("member");
 members.add("uid=alice,ou=people,dc=example,dc=org");
 members.add("uid=bob,ou=people,dc=example,dc=org");
 
-int numberOfValues = members.size(); // 2 giá trị đã chuẩn bị ở Java.
+int numberOfValues = members.size(); // 2 values prepared in Java.
 ```
 
-### 1.2. Phân biệt `SINGLE-VALUE`, `MUST` và chính sách ứng dụng
+### 1.2. Distinguishing `SINGLE-VALUE`, `MUST`, and Application Policy
 
-| Quy tắc | Câu hỏi trả lời | Ví dụ |
+| Rule | Question Answered | Example |
 | --- | --- | --- |
-| `MUST` trong object class | Entry bắt buộc có **attribute này** hay không? | `groupOfNames` yêu cầu `member` |
-| `MAY` trong object class | Schema cho phép attribute này xuất hiện không? | `description` có thể được cho phép |
-| `SINGLE-VALUE` trong attribute type | Attribute có bị giới hạn tối đa một giá trị không? | Một số attribute định danh/trạng thái |
-| Ràng buộc nghiệp vụ | API yêu cầu tối thiểu/tối đa bao nhiêu giá trị? | Nhóm có từ 1 đến 200 thành viên theo quy định ứng dụng |
-| Ràng buộc hạ tầng | Server có giới hạn số giá trị/độ lớn entry/request không? | Các giới hạn do sản phẩm LDAP và cấu hình triển khai quyết định |
+| `MUST` in object class | Is the entry required to have **this attribute**? | `groupOfNames` requires `member` |
+| `MAY` in object class | Does the schema allow this attribute to appear? | `description` may be permitted |
+| `SINGLE-VALUE` in attribute type | Is the attribute restricted to at most one value? | Certain identifier/status attributes |
+| Business constraint | How many values min/max does the API allow? | Groups have 1 to 200 members per application rules |
+| Infrastructure constraint | Does the server cap value counts or entry/request size? | Limits set by the LDAP product and deployment config |
 
-**`MUST` không đồng nghĩa `SINGLE-VALUE`.** Một attribute bắt buộc vẫn có thể có nhiều giá trị; một attribute tùy chọn vẫn có thể bị giới hạn một giá trị. Phải đọc đúng cả định nghĩa `objectClasses` và `attributeTypes` khi cần thực hiện schema validation.
+**`MUST` does not imply `SINGLE-VALUE`.** A required attribute can still be multi-valued; an optional attribute can still be restricted to a single value. You must inspect both `objectClasses` and `attributeTypes` definitions when performing schema validation.
 
-## 2. Những giới hạn kích thước cần kiểm tra
+## 2. Size Limits to Validate
 
-“Kích thước attribute” có nhiều nghĩa. Chỉ kiểm tra `list.size()` hoặc `String.length()` là chưa đủ.
+"Attribute size" can mean several things. Checking only `list.size()` or `String.length()` is insufficient.
 
-| Giới hạn | Cách đo hoặc câu hỏi | Ví dụ chính sách ứng dụng |
+| Limit | Measurement or Question | Sample Application Policy |
 | --- | --- | --- |
-| Số giá trị của một attribute | `member` có bao nhiêu giá trị? | 1–200 thành viên mỗi nhóm |
-| Kích thước của **mỗi giá trị** | DN/chuỗi sau khi chuẩn bị chiếm bao nhiêu byte? | Tối đa 1.024 byte UTF-8 mỗi DN |
-| Tổng kích thước các giá trị | Tổng dung lượng `member` cộng lại | Tối đa 64 KiB dữ liệu DN |
-| Số ký tự logic | Giá trị tên có quá giới hạn mã Unicode/code point? | `cn` tối đa 64 ký tự ASCII theo ví dụ |
-| Kích thước entry/request | Toàn bộ attributes, DN và overhead của giao thức | Theo directory và giới hạn API/gateway |
-| Số entry trả về trong search | Kết quả truy vấn có quá nhiều entry? | Search size limit riêng, **khác** số value trong một attribute |
+| Number of values in an attribute | How many values does `member` contain? | 1–200 members per group |
+| Size of **each value** | How many bytes does the prepared DN/string take? | Max 1,024 UTF-8 bytes per DN |
+| Total size of all values | Combined size of all `member` entries | Max 64 KiB of DN data |
+| Logical character count | Does the name exceed Unicode/code point limits? | `cn` max 64 ASCII characters in example |
+| Entry/request size | Total attributes, DN, and protocol overhead | Per directory and API/gateway limits |
+| Search result entry count | Does a query return too many entries? | Separate search size limit, **distinct** from value count in one attribute |
 
-Các con số 200, 1.024 byte và 64 KiB ở đây là **giới hạn minh họa của ứng dụng**, không phải chuẩn chung của LDAP hay mặc định của Spring LDAP. Cần đo đạc, đối chiếu với directory thật và điều chỉnh theo nhu cầu.
+Numbers like 200, 1,024 bytes, and 64 KiB here are **illustrative application limits**, not universal LDAP standards or Spring LDAP defaults. Measure, compare against your actual directory, and tune to your requirements.
 
-### 2.1. `String.length()` không đo byte UTF-8
+### 2.1. `String.length()` Does Not Measure UTF-8 Bytes
 
-Java `String.length()` đếm **code unit UTF-16**. Một ký tự ngoài BMP có thể chiếm hai code unit, trong khi độ dài byte UTF-8 lại khác. Nếu một ràng buộc cụ thể được định nghĩa bằng byte, phải đo byte với charset xác định.
+Java's `String.length()` counts **UTF-16 code units**. A character outside the BMP can occupy two code units, while its UTF-8 byte length differs. If a constraint is defined in bytes, measure bytes using an explicit charset.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -86,22 +86,22 @@ int unicodeCodePoints = value.codePointCount(0, value.length());
 int utf8Bytes = value.getBytes(StandardCharsets.UTF_8).length;
 ```
 
-Không có một phép đo phù hợp cho mọi attribute:
+No single measurement fits every attribute:
 
-- Với **ID theo mẫu ASCII** cố định, giới hạn `String.length()` thường dễ diễn giải vì mỗi ký tự hợp lệ là một code unit.
-- Với **trường hiển thị Unicode**, cần định nghĩa rõ “ký tự” theo code point hay grapheme cluster, tránh nhầm ký tự có dấu với độ dài byte.
-- Với **giới hạn byte do ứng dụng đặt**, đo sau khi chọn representation sẽ gửi; đồng thời cân nhắc overhead của LDAP encoding và request.
-- Với **LDAP schema**, một khai báo syntax có ràng buộc độ dài như `{n}` phải được diễn giải theo loại syntax/schema và cách server áp dụng; không tự giả định mọi `{n}` đều là cùng một đơn vị byte hoặc ký tự.
+- For fixed **ASCII-patterned IDs**, `String.length()` limits are straightforward because each valid character is one code unit.
+- For **Unicode display fields**, clearly define "character" as code points or grapheme clusters, avoiding confusion between accented characters and byte length.
+- For **application byte limits**, measure after producing the representation to be sent, while accounting for LDAP encoding and request overhead.
+- For **LDAP schemas**, a syntax length constraint like `{n}` must be interpreted according to the syntax/schema type and how the server enforces it; do not assume every `{n}` uses the same byte or character unit.
 
-### 2.2. Đặt giới hạn cả cho đầu vào trước khi parse
+### 2.2. Enforce Input Limits Before Parsing
 
-Đầu vào rất dài có thể tiêu tốn CPU và bộ nhớ ngay cả khi sau này bị từ chối. Với danh sách DN, hãy kiểm tra `null`, số phần tử và độ dài thô **trước** khi gọi `new LdapName(...)`. Sau parse, kiểm tra cấu trúc DN, nhánh được phép, rồi đo giới hạn cho giá trị biểu diễn sẽ gửi.
+Very long inputs can consume CPU and memory even if rejected later. For DN lists, check `null`, element count, and raw length **before** calling `new LdapName(...)`. After parsing, verify DN structure and allowed branches, then check limits on the prepared representation.
 
-Nếu API đưa dữ liệu qua HTTP JSON, gateway và framework có thể có giới hạn request body riêng; kiểm tra ở tầng LDAP service vẫn cần thiết cho những caller khác như batch job hoặc message consumer.
+If an API receives JSON over HTTP, gateways and frameworks may impose their own request body limits; checks at the LDAP service layer remain necessary for other callers such as batch jobs or message consumers.
 
-## 3. Quy trình validation cho tập giá trị `member`
+## 3. Validation Workflow for a `member` Value Set
 
-Giả sử API tạo nhóm nhận:
+Suppose a group creation API receives:
 
 ```json
 {
@@ -113,18 +113,18 @@ Giả sử API tạo nhóm nhận:
 }
 ```
 
-Quy tắc của ứng dụng mẫu:
+Sample application rules:
 
-1. `cn` gồm 1–64 ký tự ASCII được phép; ứng dụng dựng DN nhóm dưới `ou=groups`.
-2. Danh sách `memberDns` có từ **1 đến 200** phần tử, không chứa `null` hoặc chuỗi rỗng.
-3. Mỗi DN là DN đầy đủ có cú pháp hợp lệ, nằm **ngay dưới** `ou=people,dc=example,dc=org` và có RDN lá `uid=...`.
-4. Mỗi DN có kích thước không quá **1.024 byte UTF-8** theo biểu diễn đã chuẩn bị.
-5. Tổng byte UTF-8 của các DN không vượt **64 KiB**; không có DN bị lặp theo cách so sánh phía Java.
-6. Service tự chọn `objectClass: top` và `groupOfNames`; không nhận tên attribute hoặc object class tùy ý từ request.
+1. `cn` is 1–64 allowed ASCII characters; the application builds the group DN under `ou=groups`.
+2. `memberDns` has **1 to 200** elements, with no `null` or blank strings.
+3. Each DN is a syntactically valid full DN located **directly under** `ou=people,dc=example,dc=org` with a leaf RDN `uid=...`.
+4. Each DN is at most **1,024 UTF-8 bytes** in its prepared representation.
+5. Combined UTF-8 bytes across all DNs do not exceed **64 KiB**; no duplicate DNs under Java-side comparison.
+6. The service assigns `objectClass: top` and `groupOfNames`; never accept arbitrary attribute names or object classes from the request.
 
-Kiểm tra DN trong danh sách **không xác thực** rằng member tồn tại, có đúng loại người dùng hay caller có quyền truy cập thành viên đó. Những điều này có thể yêu cầu bước nghiệp vụ riêng và vẫn chịu tác động của trạng thái directory.
+Validating the DN list **does not verify** that members exist, have the expected user type, or that the caller has access to those members. Those may require separate business checks and remain subject to directory state.
 
-### 3.1. Ví dụ Spring LDAP: chuẩn bị nhiều giá trị trước `bind`
+### 3.1. Spring LDAP Example: Preparing Multiple Values Before `bind`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -168,7 +168,7 @@ public final class GroupDirectoryService {
     private record Prepared(LdapName relativeDn, Attributes attrs) {}
 
     public void create(NewGroup input) {
-        Prepared group = prepare(input); // Chỉ validation; chưa gọi server.
+        Prepared group = prepare(input); // Validation only; no server call yet.
         ldapTemplate.bind(group.relativeDn(), null, group.attrs());
     }
 
@@ -176,14 +176,14 @@ public final class GroupDirectoryService {
         if (input == null
                 || input.cn() == null
                 || !GROUP_CN.matcher(input.cn()).matches()) {
-            throw new IllegalArgumentException("cn của nhóm không hợp lệ");
+            throw new IllegalArgumentException("Invalid group cn");
         }
 
         List<String> source = input.memberDns();
         if (source == null || source.isEmpty()
                 || source.size() > MAX_MEMBERS) {
             throw new IllegalArgumentException(
-                    "Nhóm phải có từ 1 đến 200 thành viên");
+                    "A group must have between 1 and 200 members");
         }
 
         Set<LdapName> uniqueMembers = new LinkedHashSet<>();
@@ -192,19 +192,19 @@ public final class GroupDirectoryService {
             LdapName personDn = requireMemberDn(rawDn);
             if (!uniqueMembers.add(personDn)) {
                 throw new IllegalArgumentException(
-                        "DN thành viên bị lặp trong request");
+                        "Duplicate member DN in request");
             }
 
             int bytes = personDn.toString()
                     .getBytes(StandardCharsets.UTF_8).length;
             if (bytes > MAX_DN_UTF8_BYTES) {
                 throw new IllegalArgumentException(
-                        "Một DN thành viên vượt 1024 byte UTF-8");
+                        "A member DN exceeds 1024 UTF-8 bytes");
             }
             totalBytes += bytes;
             if (totalBytes > MAX_TOTAL_UTF8_BYTES) {
                 throw new IllegalArgumentException(
-                        "Tổng kích thước member vượt 64 KiB");
+                        "Total member size exceeds 64 KiB");
             }
         }
 
@@ -221,7 +221,7 @@ public final class GroupDirectoryService {
         }
         attrs.put(members);
 
-        // LdapTemplate dùng DN tương đối khi ContextSource đã có base.
+        // LdapTemplate uses a relative DN when ContextSource has a base.
         LdapName groupDn = LdapNameBuilder.newInstance()
                 .add("ou", "groups")
                 .add("cn", input.cn())
@@ -235,7 +235,7 @@ public final class GroupDirectoryService {
                 || !raw.equals(raw.strip())
                 || raw.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException(
-                    "DN thành viên rỗng, quá dài hoặc chứa ký tự cấm");
+                    "Member DN is empty, too long, or contains forbidden characters");
         }
 
         try {
@@ -243,7 +243,7 @@ public final class GroupDirectoryService {
             if (!dn.startsWith(PEOPLE_BRANCH)
                     || dn.size() != PEOPLE_BRANCH.size() + 1) {
                 throw new IllegalArgumentException(
-                        "Thành viên phải nằm trực tiếp dưới ou=people");
+                        "Member must be directly under ou=people");
             }
 
             Rdn leaf = dn.getRdn(dn.size() - 1);
@@ -252,12 +252,12 @@ public final class GroupDirectoryService {
                     || !(leaf.getValue() instanceof String uid)
                     || !UID.matcher(uid).matches()) {
                 throw new IllegalArgumentException(
-                        "RDN uid của thành viên không hợp lệ");
+                        "Invalid member uid RDN");
             }
             return dn;
         } catch (InvalidNameException ex) {
             throw new IllegalArgumentException(
-                    "DN thành viên sai cú pháp", ex);
+                    "Invalid member DN syntax", ex);
         }
     }
 
@@ -266,13 +266,13 @@ public final class GroupDirectoryService {
             return new LdapName(value);
         } catch (InvalidNameException ex) {
             throw new IllegalStateException(
-                    "Nhánh LDAP cấu hình sai", ex);
+                    "Misconfigured LDAP branch", ex);
         }
     }
 }
 ```
 
-Ví dụ gọi service:
+Service call example:
 
 ```java
 service.create(new GroupDirectoryService.NewGroup(
@@ -284,39 +284,39 @@ service.create(new GroupDirectoryService.NewGroup(
 ));
 ```
 
-Sau validation, entry được chuẩn bị có:
+After validation, the prepared entry has:
 
 ```text
-DN tương đối: cn=developers,ou=groups
+Relative DN: cn=developers,ou=groups
 objectClass: top, groupOfNames
 cn: developers
 member: uid=alice,ou=people,dc=example,dc=org
 member: uid=bob,ou=people,dc=example,dc=org
 ```
 
-Điểm cần hiểu về ví dụ:
+Key things to note about the example:
 
-- Mọi giới hạn số lượng/kích thước đều được kiểm tra **trước** `ldapTemplate.bind(...)`. Nếu có lỗi, service không gửi yêu cầu tạo entry.
-- `LinkedHashSet<LdapName>` chỉ loại trùng theo phép so sánh DN mà Java/JNDI áp dụng; **không khẳng định** phát hiện toàn bộ cặp giá trị mà matching rule phía LDAP server coi là tương đương. Directory vẫn có thể từ chối trùng giá trị sau chuẩn hóa.
-- Danh sách đã được kiểm tra chỉ được dùng để tạo `member`; không có chuyển đổi một `Map<String,Object>` tùy ý thành LDAP attributes.
-- Giá trị `member` là **DN đầy đủ** tham chiếu đến người dùng, trong khi DN của nhóm gửi tới `LdapTemplate` là DN **tương đối với base của `ContextSource`**. Hai ngữ cảnh không được lẫn lộn.
-- Giới hạn tổng UTF-8 đo **các giá trị được chuẩn bị**, chưa cộng overhead của ASN.1/LDAP encoding, tên attribute, DN entry hay toàn bộ request. Server có thể từ chối một request dù cả ba giới hạn ứng dụng đều đạt.
+- All count/size limits are checked **before** `ldapTemplate.bind(...)`. On failure, the service sends no entry creation request.
+- `LinkedHashSet<LdapName>` deduplicates only under Java/JNDI DN equality; it **does not claim** to catch every pair of values the LDAP server's matching rule considers equivalent. The directory may still reject normalized duplicates.
+- The validated list is used solely to build `member`; no arbitrary `Map<String,Object>` is turned into LDAP attributes.
+- `member` values are **full DNs** referencing users, whereas the group's DN passed to `LdapTemplate` is **relative to the `ContextSource` base**. Never confuse the two contexts.
+- The total UTF-8 limit measures the **prepared values**, excluding ASN.1/LDAP encoding overhead, attribute names, the entry DN, or the entire request envelope. The server may still reject a request even if all three application limits pass.
 
-## 4. Cập nhật multi-valued attribute: thêm, xóa hay thay toàn bộ?
+## 4. Updating Multi-Valued Attributes: Add, Remove, or Replace All?
 
-LDAP hỗ trợ nhiều kiểu sửa attribute. Trong JNDI và Spring LDAP, có thể biểu diễn bằng `ModificationItem`:
+LDAP supports multiple attribute modification modes. In JNDI and Spring LDAP, these can be expressed using `ModificationItem`:
 
-| Loại sửa | Ý nghĩa | Ví dụ với `member` | Rủi ro cần kiểm soát |
+| Modification Mode | Meaning | Example with `member` | Risk to Control |
 | --- | --- | --- | --- |
-| `ADD_ATTRIBUTE` | Thêm một hoặc nhiều giá trị | Thêm `uid=carol,...` vào nhóm | Giá trị đã tồn tại có thể gây lỗi; có thể vượt giới hạn số member |
-| `REMOVE_ATTRIBUTE` | Xóa attribute hoặc những giá trị được chỉ định | Xóa đúng DN Bob | Xóa **giá trị cuối** của một `MUST` có thể vi phạm schema |
-| `REPLACE_ATTRIBUTE` | Thay các giá trị hiện có bằng tập mới | Thay danh sách thành viên | Có thể ghi đè thay đổi đồng thời; danh sách mới vẫn phải hợp lệ |
+| `ADD_ATTRIBUTE` | Add one or more values | Add `uid=carol,...` to group | Existing value may error; may exceed member count limit |
+| `REMOVE_ATTRIBUTE` | Remove attribute or specified values | Remove Bob's exact DN | Removing the **last value** of a `MUST` attribute can violate schema |
+| `REPLACE_ATTRIBUTE` | Replace existing values with a new set | Replace member list | Can overwrite concurrent changes; new list must still be valid |
 
-**Cảnh báo quan trọng:** Xóa toàn bộ `member` khỏi một entry `groupOfNames` thường vi phạm ràng buộc `MUST`. Nếu nghiệp vụ cần nhóm rỗng, hãy thiết kế mô hình tương ứng; không giả định gửi một `member` rỗng sẽ được server chấp nhận.
+**Important warning:** Removing all `member` values from a `groupOfNames` entry usually violates its `MUST` constraint. If business requirements allow empty groups, design an appropriate model; do not assume sending an empty `member` will be accepted by the server.
 
-### 4.1. Thêm một giá trị bằng `ModificationItem`
+### 4.1. Adding a Single Value with `ModificationItem`
 
-Sau khi kiểm tra DN thành viên và quyền nghiệp vụ, có thể gửi một thay đổi tăng dần thay vì đọc toàn bộ danh sách rồi ghi đè:
+After validating the member DN and business permissions, you can send an incremental change instead of reading and overwriting the entire list:
 
 ```java
 import javax.naming.directory.BasicAttribute;
@@ -343,43 +343,43 @@ ldapTemplate.modifyAttributes(
         relativeGroupDn, new ModificationItem[] { addMember });
 ```
 
-Đây là **minh họa cách gọi API**: trong hệ thống thực, `checkedMemberDn` phải đi qua validator DN, giới hạn byte, kiểm tra quyền và các quy tắc của nhóm trước khi gọi `modifyAttributes`. Không để caller gửi `ModificationItem` tùy ý.
+This **illustrates the API call**: in a real system, `checkedMemberDn` must pass DN validation, byte limits, authorization checks, and group rules before calling `modifyAttributes`. Never let callers submit arbitrary `ModificationItem` objects.
 
-Để xóa **một giá trị cụ thể**, `REMOVE_ATTRIBUTE` cần kèm đúng giá trị cần xóa; một lệnh xóa attribute mà không chỉ rõ giá trị có thể mang nghĩa xóa toàn bộ attribute. Với `groupOfNames`, việc xóa thành viên cuối cùng thường bị server từ chối do thiếu `member`.
+To delete **one specific value**, `REMOVE_ATTRIBUTE` must include the exact value to delete; omitting the value can mean deleting the entire attribute. For `groupOfNames`, removing the last member is typically rejected by the server due to missing `member`.
 
-### 4.2. Giới hạn 200 thành viên có được bảo đảm khi cập nhật đồng thời?
+### 4.2. Is the 200-Member Limit Guaranteed Under Concurrent Updates?
 
-**Không**, nếu ứng dụng chỉ thực hiện chuỗi đơn giản “đọc số lượng hiện tại → so với 200 → gửi ADD”. Hai request có thể đồng thời quan sát 199 thành viên, đều qua validation rồi cùng thêm một người, khiến kết quả vượt 200 nếu directory không thực thi giới hạn đó.
+**No**, if the application merely runs "read current count → compare with 200 → send ADD". Two requests can concurrently observe 199 members, both pass validation, and both add a member, pushing the total past 200 unless the directory enforces that limit.
 
-Các hướng giải quyết tùy yêu cầu:
+Options depending on requirements:
 
-1. Đặt ràng buộc phía directory nếu sản phẩm LDAP hỗ trợ giới hạn tương ứng và có thể cấu hình được.
-2. Dùng cơ chế thay đổi có điều kiện/kiểm soát phiên bản mà server thực sự hỗ trợ, hoặc điều phối ghi theo một writer đáng tin cậy.
-3. Thiết kế chiến lược retry và xử lý xung đột theo trạng thái mới, không giả định một lần đọc trước đó tạo transaction LDAP xuyên nhiều thao tác.
+1. Enforce a constraint on the directory side if the LDAP product supports and configures such a limit.
+2. Use conditional updates/version control mechanisms actually supported by the server, or serialize writes through a single trusted writer.
+3. Design retry and conflict-handling strategies against fresh state rather than assuming a prior read creates a multi-operation LDAP transaction.
 
-`ADD_ATTRIBUTE` thường giúp tránh ghi đè toàn bộ danh sách như `REPLACE_ATTRIBUTE`, nhưng **không tự tạo ra giới hạn tổng số thành viên mang tính nguyên tử**. Kiểm tra cục bộ giúp giảm request sai; ràng buộc cần đúng dưới cạnh tranh phải được bảo đảm ở tầng có quyền kiểm soát trạng thái ghi.
+`ADD_ATTRIBUTE` generally avoids overwriting the whole list like `REPLACE_ATTRIBUTE` does, but **does not itself make the total member cap atomic**. Local checks cut down invalid requests; limits that must hold under contention must be enforced at a layer that controls write state.
 
-## 5. Các lỗi LDAP liên quan đến nhiều giá trị và kích thước
+## 5. LDAP Errors Related to Multi-Valued Attributes and Sizes
 
-Vượt giới hạn cục bộ nên được trả về dưới dạng lỗi input/business validation trước I/O. Khi đã gửi đến server, lỗi phụ thuộc schema, ACL và các ràng buộc thực tế:
+Exceeding local limits should be returned as input/business validation errors before I/O. Once sent to the server, errors depend on schema, ACLs, and actual constraints:
 
-| Hiện tượng | Kết quả có thể gặp | Diễn giải |
+| Symptom | Possible Result | Interpretation |
 | --- | --- | --- |
-| Ghi nhiều giá trị vào attribute schema `SINGLE-VALUE` | `constraintViolation` hoặc lỗi schema tùy server | Số lượng không hợp lệ |
-| Tạo `groupOfNames` thiếu `member` | `objectClassViolation` | Vi phạm `MUST` |
-| Thêm lại một giá trị mà server coi là đã tồn tại | `attributeOrValueExists` | Trùng sau quy tắc so khớp của server |
-| Xóa giá trị không tồn tại | `noSuchAttribute` hoặc phản hồi phụ thuộc thao tác/server | Không thể áp dụng đúng thay đổi đã yêu cầu |
-| Giá trị vượt ràng buộc schema/plugin | `constraintViolation` hoặc lỗi phù hợp khác | Cần xem ràng buộc thực của directory |
-| Không có quyền sửa `member` | `insufficientAccessRights` | Lỗi ACL/danh tính LDAP |
-| Server giới hạn kích thước request hoặc tài nguyên | Lỗi quản trị/tài nguyên, có khi đóng kết nối tùy server | Không tự suy ra là cùng lỗi “số lượng member” |
+| Writing multiple values to a `SINGLE-VALUE` schema attribute | `constraintViolation` or server-specific schema error | Invalid multiplicity |
+| Creating `groupOfNames` without `member` | `objectClassViolation` | `MUST` violation |
+| Re-adding a value the server treats as already present | `attributeOrValueExists` | Duplicate under server matching rules |
+| Removing a value that does not exist | `noSuchAttribute` or operation/server-dependent response | Requested change cannot be applied as specified |
+| Value violates schema/plugin constraint | `constraintViolation` or another appropriate error | Inspect actual directory constraint |
+| Lacking permission to modify `member` | `insufficientAccessRights` | ACL/LDAP identity error |
+| Server request-size or resource limit exceeded | Admin/resource error, sometimes closing the connection depending on server | Do not automatically assume it is the same "member count" error |
 
-Một số mã số LDAP để nhận diện: `constraintViolation=19`, `attributeOrValueExists=20`, `noSuchAttribute=16`, `objectClassViolation=65`, `insufficientAccessRights=50`. Không nên ánh xạ máy móc tất cả thành HTTP `400`: lỗi schema profile, lỗi ACL tài khoản dịch vụ và lỗi hạ tầng có trách nhiệm xử lý khác nhau.
+Useful LDAP numeric codes to recognize: `constraintViolation=19`, `attributeOrValueExists=20`, `noSuchAttribute=16`, `objectClassViolation=65`, `insufficientAccessRights=50`. Do not mechanically map all of them to HTTP `400`: schema profile bugs, service account ACL errors, and infrastructure limits have different owners.
 
-**Phân biệt rõ với search size limit:** LDAP result code `sizeLimitExceeded=4` thường nói về **giới hạn số entry trong kết quả tìm kiếm**, không phải “attribute `member` chứa quá nhiều giá trị”. Giới hạn `member` phải xem schema, chính sách server và cách API chuẩn bị dữ liệu.
+**Distinguish clearly from search size limits:** LDAP result code `sizeLimitExceeded=4` usually refers to **the maximum number of entries returned in a search result**, not "`member` attribute has too many values." Limits on `member` depend on schema, server policy, and how the API prepares data.
 
-## 6. Kiểm thử validation và thao tác thực tế
+## 6. Testing Validation and Real Operations
 
-### 6.1. Unit test: danh sách rỗng hoặc sai DN phải dừng trước I/O
+### 6.1. Unit Test: Empty List or Invalid DN Must Stop Before I/O
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -420,7 +420,7 @@ class GroupDirectoryServiceTest {
 }
 ```
 
-### 6.2. Unit test: entry hợp lệ có đúng số giá trị `member`
+### 6.2. Unit Test: Valid Entry Has the Exact Expected `member` Count
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -462,50 +462,50 @@ class GroupAttributesTest {
 }
 ```
 
-Test kiểm tra số lượng giá trị được **chuẩn bị**. Nó chưa xác nhận LDAP schema, ACL hoặc giới hạn kích thước của server mục tiêu; những điều đó cần integration test.
+This test verifies the **prepared** value count. It does not validate the target server's LDAP schema, ACLs, or size limits; those require integration tests.
 
-### 6.3. Bảng test case cần có
+### 6.3. Recommended Test Case Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Một nhóm có hai member DN hợp lệ | `bind` nhận `member` với hai giá trị |
-| `memberDns=null` hoặc danh sách rỗng | Từ chối trước I/O |
-| Danh sách trên 200 giá trị | Từ chối trước I/O, không parse toàn bộ DN |
-| Một DN dài vượt 1.024 byte UTF-8 | Từ chối trước I/O |
-| Tổng kích thước member vượt 64 KiB | Từ chối trước I/O |
-| DN có cú pháp sai hoặc nằm ngoài `ou=people` | Từ chối trước I/O |
-| Hai DN tương đương theo `LdapName.equals` | Từ chối trùng ở client |
-| Hai DN được server coi là trùng nhưng client không nhận diện | LDAP server có thể từ chối; xử lý lỗi trùng |
-| Ghi 2 giá trị vào attribute `SINGLE-VALUE` theo schema test | LDAP server từ chối, mapper báo đúng lỗi |
-| Xóa member cuối cùng khỏi `groupOfNames` | Server từ chối nếu vi phạm `MUST` |
-| Hai request đồng thời thêm member khi gần giới hạn 200 | Phát hiện giới hạn không nguyên tử nếu chỉ kiểm tra trước; kiểm thử cơ chế bảo đảm được chọn |
-| Server chấp nhận entry nhưng giới hạn tải/size ở API khác nhau | Theo dõi và cân chỉnh ngưỡng ứng dụng |
+| Group with two valid member DNs | `bind` receives `member` with two values |
+| `memberDns=null` or empty list | Rejected before I/O |
+| List exceeding 200 values | Rejected before I/O without parsing all DNs |
+| Single DN exceeding 1,024 UTF-8 bytes | Rejected before I/O |
+| Total member size exceeding 64 KiB | Rejected before I/O |
+| DN with invalid syntax or outside `ou=people` | Rejected before I/O |
+| Two DNs equal under `LdapName.equals` | Duplicate rejected on client |
+| Two DNs treated as duplicate by server but not detected by client | LDAP server may reject; handle duplicate error |
+| Writing 2 values to a `SINGLE-VALUE` attribute per test schema | LDAP server rejects, mapper reports proper error |
+| Removing last member from `groupOfNames` | Server rejects if violating `MUST` |
+| Two concurrent requests adding members near the 200 cap | Reveals non-atomic limit if only pre-checked; test chosen enforcement mechanism |
+| Server accepts entry while API/gateway payload limits differ | Monitor and tune application thresholds |
 
-## 7. Kiểm tra khi sử dụng `LdapClient` hoặc ODM
+## 7. Validating When Using `LdapClient` or ODM
 
-Cùng một chính sách phải được áp dụng bất kể adapter nào thực hiện I/O:
+The same policies apply regardless of which adapter performs I/O:
 
-- **`LdapTemplate`**: xây `Attributes` và `ModificationItem` sau validation; tránh truyền cấu trúc do client tạo trực tiếp.
-- **`LdapClient`**: vẫn phải kiểm tra danh sách, giá trị và giới hạn kích thước trước khi thực thi thao tác. API fluent không tự hiểu giới hạn nghiệp vụ “tối đa 200 member”.
-- **ODM**: field Java như `List<String>` hoặc `Set<String>` có thể ánh xạ tới attribute đa giá trị, nhưng mapping không tự giải quyết thứ tự, trùng theo LDAP matching rule, `SINGLE-VALUE` của schema hay xung đột khi nhiều writer cùng sửa.
+- **`LdapTemplate`**: build `Attributes` and `ModificationItem` after validation; avoid passing client-constructed structures directly.
+- **`LdapClient`**: still must validate lists, individual values, and size limits before executing operations. The fluent API has no automatic knowledge of a "max 200 members" business rule.
+- **ODM**: Java fields like `List<String>` or `Set<String>` can map to multi-valued attributes, but mapping alone does not resolve ordering, duplicates under LDAP matching rules, schema `SINGLE-VALUE` constraints, or multi-writer conflicts.
 
-Khi đọc entry qua mapper, không mặc định chỉ gọi `attribute.get()` cho mọi thuộc tính. Với attribute multi-valued, cần duyệt toàn bộ giá trị theo API tương ứng và kiểm tra kiểu; đồng thời không dựa vào thứ tự để diễn giải quyền hoặc vai trò. Một số attribute có thể không xuất hiện do ACL, mặc dù server lưu dữ liệu.
+When reading entries via a mapper, do not assume `attribute.get()` suffices for every attribute. For multi-valued attributes, iterate over all values using the corresponding API and check types; likewise, never infer privileges or roles from value ordering. Some attributes may be absent due to ACLs even though the server stores the data.
 
-Với dữ liệu cá nhân hoặc thông tin định danh, tránh log toàn bộ danh sách member. Nên ghi tên thao tác, loại entry, số lượng giá trị, kích thước đã làm sạch và correlation ID, thay vì toàn bộ DN hay các attribute chứa thông tin nhạy cảm.
+For personal data or identifying information, avoid logging entire member lists. Log the operation name, entry type, value count, sanitized size, and correlation ID instead of full DNs or sensitive attributes.
 
-## 8. Checklist trước khi gọi LDAP
+## 8. Pre-LDAP Call Checklist
 
-- [ ] Xác định attribute nào là **multi-valued**, attribute nào có `SINGLE-VALUE` theo schema thật.
-- [ ] Phân biệt `MUST/MAY` với ràng buộc số lượng và chính sách nghiệp vụ.
-- [ ] Đặt số lượng giá trị tối thiểu/tối đa và kiểm tra `null`, phần tử rỗng, kiểu dữ liệu.
-- [ ] Định nghĩa rõ đơn vị giới hạn: code point, UTF-16 unit, UTF-8 byte hoặc ràng buộc syntax/schema cụ thể.
-- [ ] Kiểm tra **mỗi giá trị**, **tổng các giá trị** và giới hạn request/entry tại các tầng phù hợp.
-- [ ] Với DN, parse bằng `LdapName`, kiểm tra subtree/RDN, rồi mới đưa vào attribute.
-- [ ] Phát hiện giá trị trùng trong request; vẫn xử lý matching rule và lỗi trùng từ server.
-- [ ] Không phụ thuộc thứ tự của các giá trị LDAP để suy ra ưu tiên hay ý nghĩa nghiệp vụ.
-- [ ] Chọn `ADD`/`REMOVE`/`REPLACE` phù hợp; kiểm tra trạng thái entry **sau sửa**, nhất là khi xóa giá trị `MUST`.
-- [ ] Không giả định kiểm tra số lượng trước modify bảo đảm giới hạn khi nhiều request ghi đồng thời.
-- [ ] Phân biệt giới hạn số giá trị attribute với **search size limit**.
-- [ ] Test chặn input trước I/O và test tích hợp trên directory có schema/ACL tương ứng.
+- [ ] Identified which attributes are **multi-valued** and which are `SINGLE-VALUE` in the real schema.
+- [ ] Distinguished `MUST/MAY` from multiplicity constraints and business policies.
+- [ ] Enforced min/max value counts and checked `null`, blank elements, and data types.
+- [ ] Clearly defined limit units: code points, UTF-16 units, UTF-8 bytes, or explicit syntax/schema constraints.
+- [ ] Validated **each value**, **combined values**, and request/entry limits at appropriate layers.
+- [ ] For DNs, parsed with `LdapName`, verified subtree/RDN, and only then added to attributes.
+- [ ] Detected duplicate values in the request while still handling server-side matching rules and duplicate errors.
+- [ ] Avoided relying on LDAP value ordering to infer priority or business semantics.
+- [ ] Chose `ADD`/`REMOVE`/`REPLACE` appropriately; checked **post-modify** entry state, especially when deleting `MUST` values.
+- [ ] Never assumed pre-modify count checks enforce limits under concurrent writes.
+- [ ] Distinguished attribute value count limits from **search size limits**.
+- [ ] Tested pre-I/O input rejection and ran integration tests against a directory with matching schema/ACLs.
 
-**Điểm cần nhớ:** Validation multi-valued cần xét cả **số lượng, cấu trúc từng giá trị, trùng lặp và tổng kích thước**, trong khi schema LDAP quyết định kiểu attribute và những ràng buộc thật sự được thực thi. Chuẩn bị dữ liệu đúng trước `LdapTemplate`/`LdapClient` giúp loại bỏ lỗi sớm; LDAP server tiếp tục chịu trách nhiệm về matching rule, quyền và trạng thái entry lúc ghi.
+**Key takeaway:** Multi-valued validation must inspect **count, individual value structure, duplicates, and total size**, while the LDAP schema governs attribute types and enforced constraints. Preparing clean data before `LdapTemplate`/`LdapClient` catches mistakes early; the LDAP server remains responsible for matching rules, permissions, and entry state at write time.

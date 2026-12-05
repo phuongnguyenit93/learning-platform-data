@@ -1,51 +1,51 @@
-# Thiết kế metric không đếm sai khi retry sự kiện bất đồng bộ
+# Designing Metrics That Never Miscount During Asynchronous Event Retries
 
-Trong hệ thống dùng **Spring Modulith**, một sự kiện nghiệp vụ có thể được xử lý nhiều lần: listener gặp lỗi, tác vụ được retry, ứng dụng khởi động lại hoặc người vận hành phát lại một event publication chưa hoàn tất. Nếu cứ tăng bộ đếm `orders.processed` mỗi lần listener chạy, dashboard có thể hiển thị **ba đơn hàng thành công** dù thực tế chỉ có **một đơn hàng** được xử lý. Bài này trình bày cách thiết kế telemetry để phân biệt **nỗ lực xử lý** với **kết quả nghiệp vụ duy nhất**, từ đó giữ số liệu chính xác khi xảy ra retry.
+In systems built with **Spring Modulith**, a single business event may be processed multiple times: a listener fails, a task is retried, the application restarts, or an operator replays an incomplete event publication. If you blindly increment an `orders.processed` counter every time a listener runs, a dashboard might report **three successful orders** when only **one order** was actually processed. This lesson shows how to design telemetry that separates **processing attempts** from **unique business outcomes**, keeping metrics accurate under retries.
 
-Bài học thuộc chương **Sự kiện bất đồng bộ** của module `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Bạn sẽ sử dụng ranh giới application module và event publication của Spring Modulith, đo lường qua **Micrometer/Actuator**, liên hệ **tracing** và **context propagation**, đồng thời sử dụng dữ liệu lưu bền vững để kiểm chứng số liệu. Trọng tâm là thiết kế ý nghĩa của từng metric trước khi viết mã; cấu hình exporters hay vẽ dashboard chỉ có ích sau khi xác định được **đơn vị đếm** và **thời điểm hoàn thành**.
+This lesson belongs to the **Asynchronous Events** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` module. You will use Spring Modulith's application module boundaries and event publications, measure through **Micrometer/Actuator**, link **tracing** and **context propagation**, and use durable persisted data to verify metric accuracy. The focus is defining the meaning of every metric before writing code; configuring exporters or drawing dashboards only helps after clarifying **what unit is counted** and **when completion truly happens**.
 
-## 1. Bài toán: một sự kiện, nhiều lần chạy listener
+## 1. The Problem: One Event, Multiple Listener Executions
 
-Xét ứng dụng có hai application module:
+Consider an application with two application modules:
 
-- `orders` nhận lệnh đặt hàng, lưu đơn trong giao dịch rồi phát `OrderPlaced`.
-- `inventory` lắng nghe `OrderPlaced` để giữ số lượng hàng tương ứng.
+- `orders` accepts an order, saves it inside a transaction, and publishes `OrderPlaced`.
+- `inventory` listens for `OrderPlaced` to reserve the corresponding stock quantity.
 
-Ứng dụng phát đúng **một sự kiện** cho đơn `order-17`, nhưng listener có thể được gọi ba lần:
+The application emits **one event** for `order-17`, yet the listener may be invoked three times:
 
-| Thứ tự | Diễn biến | Kết quả ghi bền vững |
+| Sequence | What Happened | Durable Persistence Outcome |
 |---|---|---|
-| Lần 1 | Listener bắt đầu, lỗi tạm thời trước commit; transaction rollback | Chưa có giữ hàng |
-| Lần 2 | Retry, giữ hàng thành công và commit | Một bản ghi giữ hàng |
-| Lần 3 | Phát lại cùng sự kiện; kiểm tra idempotency thấy đơn đã xử lý | Vẫn một bản ghi giữ hàng |
+| Attempt 1 | Listener starts, hits a transient error before commit; transaction rolls back | No reservation persisted |
+| Attempt 2 | Retry succeeds in reserving stock and commits | One reservation row |
+| Attempt 3 | Same event is replayed; idempotency check sees the order is already processed | Still one reservation row |
 
-Giả sử metric cập nhật đúng tại mỗi lần vào listener:
+Suppose metrics update accurately at each listener entry:
 
-| Thước đo | Giá trị | Cách hiểu chính xác |
+| Metric | Value | Accurate Interpretation |
 |---|---:|---|
-| `listener.attempts` | 3 | Có ba lần **bắt đầu** xử lý, gồm retry |
-| `listener.threw` | 1 | Có một lần thân listener ném ngoại lệ |
-| `listener.returned` | 2 | Hai lần thân listener trở về bình thường, có cả một lần trùng |
-| `listener.duplicates` | 1 | Một lần payload được nhận lại và bỏ qua tác động |
-| **`business.reservations_confirmed`** | **1** | Chỉ một kết quả nghiệp vụ được commit |
+| `listener.attempts` | 3 | Three processing executions **started**, including retries |
+| `listener.threw` | 1 | One execution threw an exception out of the listener body |
+| `listener.returned` | 2 | Two executions returned normally, including one duplicate |
+| `listener.duplicates` | 1 | One redelivered payload was detected and its side effect skipped |
+| **`business.reservations_confirmed`** | **1** | Only one business outcome was committed |
 
-Nếu ta đặt tên counter đo tại điểm vào listener là `reservations_confirmed`, số liệu sẽ sai ngay cả khi code xử lý nghiệp vụ hoàn toàn đúng.
+If we name the counter at listener entry `reservations_confirmed`, our numbers are wrong even when business logic is completely bug-free.
 
-### 1.1. Bốn đơn vị đếm không được đánh đồng
+### 1.1. Four Counting Units That Must Never Be Equated
 
-**Event**: sự kiện logic, thường có `eventId` ổn định khi cùng publication được phát lại.
+**Event**: a logical event, typically carrying a stable `eventId` when the same publication is replayed.
 
-**Attempt**: một lần consumer bắt đầu thực thi, kể cả lần thứ hai hoặc thứ ba của cùng sự kiện.
+**Attempt**: one consumer execution start, including a second or third execution for the same event.
 
-**Publication**: bản ghi hệ thống ghi nhận việc cần chuyển một sự kiện cho một listener. Một event có thể được giao cho nhiều listener; một publication có thể trải qua nhiều lần gửi/xử lý.
+**Publication**: a system record tracking delivery of an event to one listener. One event can go to multiple listeners; one publication can undergo multiple delivery/processing attempts.
 
-**Business effect**: tác động nghiệp vụ đã được lưu bền vững, ví dụ một đơn hàng được giữ hàng thành công. Đơn vị này thường được khóa bằng `orderId` hoặc khóa idempotency, có thể khác `eventId`.
+**Business effect**: a durably persisted business outcome, such as a confirmed stock reservation for an order. This unit is typically keyed by `orderId` or a business idempotency key, which may differ from `eventId`.
 
-Quyết định đầu tiên trong thiết kế metric là chọn đơn vị trong bốn khái niệm trên. Không đặt cùng tên metric cho các đơn vị khác nhau.
+The first step in metric design is picking one of these four concepts as the unit. Never assign the same metric name to different units.
 
-## 2. Hiểu cơ chế retry và ranh giới giao dịch
+## 2. Understanding Retries and Transaction Boundaries
 
-Spring Modulith tổ chức ứng dụng thành các module có ranh giới rõ ràng. `orders` có thể phát domain event bằng Spring `ApplicationEventPublisher`; `inventory` xử lý thông qua `@ApplicationModuleListener`. Với cấu hình và phiên bản phù hợp, annotation này hỗ trợ cách xử lý bất đồng bộ gắn với transaction và cơ chế event publication registry.
+Spring Modulith structures an application into modules with explicit boundaries. `orders` can publish domain events via Spring's `ApplicationEventPublisher`; `inventory` handles them via `@ApplicationModuleListener`. With the right configuration and version, this annotation supports transaction-bound asynchronous handling and the event publication registry.
 
 ```mermaid
 sequenceDiagram
@@ -54,88 +54,88 @@ sequenceDiagram
     participant R as Event publication registry
     participant I as inventory listener
     participant DB as Database
-    O->>DB: Ghi Order(order-17)
-    O->>R: Công bố OrderPlaced
-    Note over O,R: Commit giao dịch phát sự kiện
+    O->>DB: Write Order(order-17)
+    O->>R: Publish OrderPlaced
+    Note over O,R: Commit event-publishing transaction
     R-->>I: Attempt 1
-    I->>DB: Thử giữ hàng
-    DB-->>I: Lỗi tạm thời / rollback
-    I--xR: Listener ném lỗi
-    Note over R: Publication chưa hoàn tất
+    I->>DB: Attempt reservation
+    DB-->>I: Transient error / rollback
+    I--xR: Listener throws error
+    Note over R: Publication incomplete
     R-->>I: Attempt 2 (resubmit/retry)
-    I->>DB: Giữ hàng và commit
-    I-->>R: Listener hoàn thành
-    Note over R: Đánh dấu publication hoàn tất
-    R-->>I: Attempt 3 (giao trùng giả định)
-    I->>DB: Phát hiện order-17 đã xử lý
-    I-->>R: Bỏ qua tác động, trả về bình thường
+    I->>DB: Reserve stock and commit
+    I-->>R: Listener completed
+    Note over R: Mark publication completed
+    R-->>I: Attempt 3 (simulated duplicate delivery)
+    I->>DB: Detect order-17 already processed
+    I-->>R: Skip side effect, return normally
 ```
 
-Sơ đồ minh họa các trạng thái có thể xảy ra, **không có nghĩa Spring Modulith tự động retry theo lịch cố định hoặc luôn tạo attempt thứ ba**. Thời điểm resubmit, chính sách retry, nơi lưu publication và cách đánh dấu completion phụ thuộc cấu hình và cách vận hành của ứng dụng.
+The diagram illustrates possible states, **not that Spring Modulith automatically retries on a fixed schedule or always produces a third attempt**. Resubmission timing, retry policies, publication storage, and completion marking depend on your application's configuration and operations.
 
-Đặc biệt lưu ý **khoảng hở sau commit**: có thể nghiệp vụ đã commit thành công, nhưng tiến trình chết trước khi publication được đánh dấu hoàn tất. Khi restart, cùng publication được xử lý lại. Vì thế, **listener phải idempotent dù đã sử dụng persistent event publication registry**.
+Pay special attention to **the post-commit gap**: business work may commit successfully, yet the process dies before the publication is marked completed. On restart, the same publication runs again. Therefore, **listeners must be idempotent even when using a persistent event publication registry**.
 
-### 2.1. “Thành công” xảy ra ở đâu?
+### 2.1. Where Does "Success" Happen?
 
-| Mốc | Điều có thể khẳng định | Điều chưa thể khẳng định |
+| Milestone | What Can Be Asserted | What Cannot Yet Be Asserted |
 |---|---|---|
-| Vừa vào listener | Một attempt bắt đầu | Chưa có tác động nghiệp vụ |
-| Method trả về | Thân method không ném lỗi | Transaction bao ngoài đã commit hay chưa |
-| Giao dịch nghiệp vụ commit | Thay đổi database đã được xác nhận | Registry đã đánh dấu publication hoàn tất hay chưa |
-| Registry ghi completion | Publication được đánh dấu xong theo cơ chế registry | Bất kỳ hệ thống ngoài DB đã xử lý đúng một lần hay chưa |
-| Dashboard nhận metric | Một điểm đo đã được xuất và thu thập | Dữ liệu metric là nguồn sự thật giao dịch |
+| Enter listener | An attempt has started | No business effect has happened |
+| Method returns | Method body did not throw | Whether the enclosing transaction committed |
+| Business transaction commits | Database changes are durable | Whether the registry marked the publication complete |
+| Registry records completion | Publication marked complete per registry mode | Whether any external non-DB system processed exactly once |
+| Dashboard receives metric | A data point was exported and scraped | That metrics are a transactional source of truth |
 
-Do đó, counter trong listener chỉ nên mô tả **attempt** hoặc **hành vi listener**. Các số liệu “đơn hàng được xác nhận”, “giữ hàng thành công duy nhất” cần có **nguồn dữ liệu giao dịch đã commit**.
+Consequently, in-listener counters should only describe **attempts** or **listener behavior**. Metrics like "confirmed orders" or "unique successful stock reservations" require a **committed transactional data source**.
 
-## 3. Thiết kế bộ metric theo ý nghĩa, không theo tên method
+## 3. Designing Metrics by Semantics, Not Method Names
 
-Với hệ thống mẫu, ta định nghĩa ba nhóm:
+For the sample system, define three groups:
 
-| Nhóm | Tên metric minh họa | Loại | Nguồn dữ liệu / đơn vị |
+| Group | Illustrative Metric Name | Type | Data Source / Unit |
 |---|---|---|---|
-| Vận hành listener | `shop.event.listener.attempts` | Counter | Mỗi lần listener bắt đầu |
-| Vận hành listener | `shop.event.listener.terminations` | Counter | Method `returned` hoặc `threw` |
-| Vận hành listener | `shop.event.listener.duration` | Timer | Độ trễ **mỗi attempt** |
-| Tình trạng publication | `shop.event.publications.pending` | Gauge | Publication chưa hoàn tất theo registry |
-| Nghiệp vụ | `shop.inventory.reservations.confirmed` | Số đếm từ DB | Số `orderId` duy nhất ở trạng thái `CONFIRMED` |
-| Nghiệp vụ | `shop.inventory.reservations.rejected` | Số đếm từ DB | Số `orderId` duy nhất ở trạng thái `REJECTED` |
-| Nghiệp vụ | `shop.inventory.reservation.completion.latency` | Thống kê theo sự kiện duy nhất | Thời gian từ lúc tạo yêu cầu đến **kết quả cuối cùng được ghi nhận** |
+| Listener operations | `shop.event.listener.attempts` | Counter | Each listener start |
+| Listener operations | `shop.event.listener.terminations` | Counter | Method `returned` or `threw` |
+| Listener operations | `shop.event.listener.duration` | Timer | Latency **per attempt** |
+| Publication status | `shop.event.publications.pending` | Gauge | Incomplete publications per registry |
+| Business | `shop.inventory.reservations.confirmed` | DB count | Unique `orderId`s in `CONFIRMED` state |
+| Business | `shop.inventory.reservations.rejected` | DB count | Unique `orderId`s in `REJECTED` state |
+| Business | `shop.inventory.reservation.completion.latency` | Stats per unique event | Time from request creation to **final recorded outcome** |
 
-Tên trên là **quy ước của ví dụ**, không phải tên metric mặc định được Spring Modulith bảo đảm cung cấp. Bộ exporter có thể chuẩn hóa tên khác nhau; kiểm tra tên thực tế tại `/actuator/metrics` hoặc backend.
+These names are **example conventions**, not default metrics guaranteed by Spring Modulith. Exporters may normalize names differently; inspect actual names at `/actuator/metrics` or in your backend.
 
-**Quy tắc cốt lõi:**
+**Core rules:**
 
-- Counter trên đường chạy listener đo **attempt**, có thể lớn hơn số sự kiện.
-- Đo lường số nghiệp vụ duy nhất dựa trên bản ghi có **unique key** và transaction, không dùng counter thường trong listener làm nguồn sự thật.
-- Một lỗi có thể tạo nhiều attempt thất bại, nhưng vẫn chỉ là **một yêu cầu nghiệp vụ** chưa hoàn tất.
-- Kết quả nghiệp vụ `REJECTED` vẫn có thể là một **xử lý thành công về kỹ thuật**: listener trả về bình thường, nhưng đơn hàng không được giữ hàng.
-- Độ trễ của từng attempt khác với thời gian đầu-cuối của yêu cầu, vốn bao gồm chờ retry.
+- Counters on the listener execution path measure **attempts**, which can exceed event counts.
+- Count unique business outcomes from persisted records guarded by **unique keys** and transactions, never using raw in-listener counters as the source of truth.
+- One error can produce multiple failed attempts while still representing **one** unfinished business request.
+- A `REJECTED` business outcome can still be a **technical processing success**: the listener returns cleanly, yet the order could not reserve stock.
+- Per-attempt latency differs from end-to-end request latency, which includes retry wait times.
 
-### 3.1. Định nghĩa SLI và công thức chính xác
+### 3.1. Defining SLIs and Exact Formulas
 
-Ví dụ tính tỷ lệ giữ hàng thành công theo đơn hàng trong một khoảng thời gian:
-
-\[
-\text{Tỷ lệ xác nhận} =
-\frac{\text{Số orderId duy nhất có kết quả CONFIRMED}}
-{\text{Số orderId duy nhất có kết quả CONFIRMED hoặc REJECTED}}
-\]
-
-Tỷ lệ này cần lấy cùng phạm vi thời gian, cùng loại dịch vụ và cùng định nghĩa terminal state. Những đơn `PENDING` chưa có kết quả phải được theo dõi riêng, không tự động coi là thành công.
-
-Để đo sức khỏe listener:
+Example calculation for order reservation confirmation rate over a window:
 
 \[
-\text{Tỷ lệ attempt ném lỗi} =
-\frac{\text{Số attempt kết thúc bằng ngoại lệ}}
-{\text{Tổng số attempt được quan sát}}
+\text{Confirmation rate} =
+\frac{\text{Unique orderIds with CONFIRMED outcome}}
+{\text{Unique orderIds with CONFIRMED or REJECTED outcome}}
 \]
 
-Đây là tỷ lệ **attempt**, không phải tỷ lệ **đơn hàng thất bại**. Khi retry mạnh, mẫu số và tử số đều tăng; do đó không dùng tỷ lệ này thay cho business success rate.
+Compute this over a consistent time window, service type, and terminal state definition. `PENDING` orders without an outcome must be tracked separately, never implicitly treated as successful.
 
-## 4. Xây dựng ví dụ Spring Modulith với khóa idempotency
+To measure listener health:
 
-Cấu trúc tối thiểu:
+\[
+\text{Attempt failure rate} =
+\frac{\text{Attempts ending with an exception}}
+{\text{Total observed attempts}}
+\]
+
+This is an **attempt** rate, not a **failed order** rate. Under heavy retries, both numerator and denominator grow; never substitute this ratio for business success rate.
+
+## 4. Building a Spring Modulith Example with Idempotency Keys
+
+Minimal layout:
 
 ```text
 com.acme.shop
@@ -151,7 +151,7 @@ com.acme.shop
     └── InventoryAttemptMetrics.java
 ```
 
-Module `orders` công bố hợp đồng `orders :: events` cho `inventory`, thay vì cho consumer truy cập entity hoặc repository nội bộ. Ví dụ kiểm soát phụ thuộc trong `inventory/package-info.java`:
+The `orders` module exposes the `orders :: events` contract to `inventory`, rather than letting consumers access internal entities or repositories. Example dependency enforcement in `inventory/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -167,7 +167,7 @@ File `orders/events/package-info.java`:
 package com.acme.shop.orders.events;
 ```
 
-### 4.1. Event có định danh rõ ràng
+### 4.1. Event with Explicit Identifiers
 
 ```java
 package com.acme.shop.orders.events;
@@ -185,16 +185,16 @@ public record OrderPlaced(
 }
 ```
 
-Giải thích cách dùng các ID:
+How each identifier is used:
 
-- `eventId`: định danh sự kiện logic, giữ ổn định khi phát lại cùng publication.
-- `orderId`: khóa **nghiệp vụ** để tránh giữ hàng hai lần cho cùng đơn. Đây là khóa idempotency chính trong ví dụ.
-- `correlationId`: nối log và trace giữa các bước; **không** phải khóa chống xử lý trùng.
-- `occurredAt`: thời điểm nghiệp vụ tạo sự kiện; có thể dùng để tính thời gian hoàn tất đầu-cuối nếu các đồng hồ được đồng bộ.
+- `eventId`: logical event identity, kept constant when replaying the same publication.
+- `orderId`: **business** key preventing double stock reservation for the same order. This is the primary idempotency key in this example.
+- `correlationId`: ties logs and traces across steps; **not** a deduplication key.
+- `occurredAt`: when business code created the event; usable for end-to-end completion latency when clocks are synchronized.
 
-Một đơn hàng đôi khi phát nhiều event có `eventId` khác nhau (do sửa lỗi publisher hoặc thay đổi workflow). Nếu ràng buộc nghiệp vụ là “mỗi đơn chỉ được giữ hàng một lần”, dedup chỉ theo `eventId` **không đủ**. Trong trường hợp một đơn có thể giữ hàng cho nhiều dòng sản phẩm, khóa đúng phải là `(orderId, lineId)` hoặc một reservation ID; ví dụ này cố ý giả định **một đơn có một SKU** để dùng `orderId`.
+An order might occasionally emit multiple events with distinct `eventId`s (due to a publisher bugfix or workflow re-trigger). If the business invariant is "reserve stock at most once per order," deduplicating by `eventId` alone is **not enough**. Where one order reserves multiple line items, the right key is `(orderId, lineId)` or a reservation ID; this example intentionally assumes **one SKU per order** so `orderId` works directly.
 
-### 4.2. Publisher bên `orders`
+### 4.2. Publisher in `orders`
 
 ```java
 package com.acme.shop.orders;
@@ -220,7 +220,7 @@ public class OrderService {
     @Transactional
     public void placeOrder(String orderId, String sku,
                            int quantity, String correlationId) {
-        // TODO: validate, lưu đơn hàng theo orderId trong transaction.
+        // TODO: validate and persist the order by orderId inside the transaction.
         var event = new OrderPlaced(
             UUID.randomUUID(), orderId, sku, quantity,
             clock.instant(), correlationId);
@@ -229,13 +229,13 @@ public class OrderService {
 }
 ```
 
-Đoạn minh họa cần một bean `Clock` và repository lưu đơn thật. Sự kiện được publish trong transaction, để listener dạng transaction event chỉ xử lý khi transaction phát đã commit theo cấu hình phù hợp. Nên bảo đảm quá trình tạo `eventId` và publication là nhất quán; một lần phát lại publication cũ không sinh `eventId` mới.
+This snippet needs a `Clock` bean and a real order persistence repository. The event is published inside the transaction so transactional listeners only execute once the publishing transaction commits under proper configuration. Ensure `eventId` creation and publication remain consistent; replaying an old publication must never mint a new `eventId`.
 
-## 5. Chống xử lý trùng bằng dữ liệu giao dịch
+## 5. Preventing Duplicate Side Effects with Transactional Data
 
-Không có cách đáng tin cậy để “sửa số đếm” chỉ bằng `AtomicInteger` hoặc cache trong JVM: restart, nhiều instance và retry có thể làm mất trạng thái. Với ví dụ giữ hàng, định nghĩa ràng buộc ở **cơ sở dữ liệu**.
+There is no reliable way to "fix counts" using only an in-JVM `AtomicInteger` or cache: restarts, multiple instances, and retries discard or bypass in-memory state. For stock reservation, enforce constraints in the **database**.
 
-### 5.1. Schema minh họa PostgreSQL
+### 5.1. Illustrative PostgreSQL Schema
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -258,11 +258,11 @@ CREATE INDEX inventory_reservation_completed_idx
     ON inventory_reservation (completed_at, state);
 ```
 
-Trong thiết kế này, `PRIMARY KEY(order_id)` là **hàng rào idempotency**. Với hai thread cùng nhận `order-17`, PostgreSQL xử lý xung đột khóa duy nhất trong transaction; chỉ một transaction có thể tạo bản ghi cho khóa đó. Nếu transaction đầu rollback, transaction còn lại có thể tiếp tục tạo bản ghi.
+In this schema, `PRIMARY KEY(order_id)` is the **idempotency barrier**. If two threads simultaneously process `order-17`, PostgreSQL serializes the unique key conflict inside the transaction; only one transaction can insert that key. If the first transaction rolls back, the waiting transaction proceeds to insert the row.
 
-`PENDING` được tạo bên trong cùng transaction, sau đó phải được chuyển sang `CONFIRMED` hoặc `REJECTED` trước commit. Ví dụ không chủ trương commit riêng bản ghi `PENDING`; nếu mở rộng thành workflow nhiều bước, cần bổ sung state machine và cơ chế khôi phục rõ ràng.
+`PENDING` is inserted inside the same transaction and must transition to `CONFIRMED` or `REJECTED` before commit. This example avoids committing standalone `PENDING` rows; if extended into a multi-step workflow, add an explicit state machine and recovery mechanism.
 
-### 5.2. Service thực hiện tác động đúng một lần
+### 5.2. Service Applying the Effect Exactly Once
 
 ```java
 package com.acme.shop.inventory;
@@ -335,21 +335,21 @@ public class InventoryReservationService {
 }
 ```
 
-**Điều bảo đảm sự đúng đắn:**
+**What guarantees correctness:**
 
-1. `ON CONFLICT (order_id) DO NOTHING` ngăn ghi hai reservation cho cùng khóa trong database.
-2. `UPDATE inventory_stock ... AND available_quantity >= ?` giảm tồn kho có điều kiện, ngăn số lượng âm khi nhiều đơn khác nhau cạnh tranh cùng SKU.
-3. Insert reservation, giảm tồn kho và cập nhật trạng thái cùng một transaction. Nếu xảy ra lỗi trước commit, mọi thay đổi rollback.
-4. Khi nhận lại đơn đã xử lý, hàm trả `DUPLICATE` mà không giảm tồn kho lần nữa. Nếu cùng `orderId` nhưng nội dung khác, báo xung đột hợp đồng.
-5. Kết quả `REJECTED` khi hết hàng là trạng thái nghiệp vụ cuối cùng, **không** phải lỗi kỹ thuật cần retry vô hạn. Nếu sản phẩm yêu cầu chờ nhập kho rồi thử lại, đó là một workflow khác và phải định nghĩa lại trạng thái/khoá tương ứng.
+1. `ON CONFLICT (order_id) DO NOTHING` prevents writing two reservations for the same database key.
+2. `UPDATE inventory_stock ... AND available_quantity >= ?` conditionally decrements stock, preventing negative inventory when different orders contend on the same SKU.
+3. Inserting the reservation, decrementing stock, and updating the state share one transaction. Any failure before commit rolls everything back.
+4. On redelivery of an already-processed order, the method returns `DUPLICATE` without decrementing stock again. If the same `orderId` arrives with mismatched payload fields, it raises a contract conflict.
+5. An out-of-stock `REJECTED` outcome is a terminal business state, **not** a technical failure to retry endlessly. If product requirements call for backordering and retrying when restocked, that is a separate workflow requiring its own states and keys.
 
-Đây là ví dụ PostgreSQL, giả định một order có một SKU, một transaction manager bao trùm các câu SQL và dữ liệu đầu vào đã được xác thực. Khi sử dụng RDBMS khác, cú pháp UPSERT và cơ chế khóa cần thay thế phù hợp. Đối với ngoại lệ không thể phục hồi do dữ liệu mâu thuẫn, cần dead-letter/điều tra có kiểm soát; đừng cấu hình retry vô hạn.
+This PostgreSQL example assumes one SKU per order, a single transaction manager covering the SQL statements, and validated inputs. On other RDBMS engines, adapt the UPSERT syntax and locking semantics accordingly. Unrecoverable exceptions caused by conflicting data require dead-lettering/controlled investigation; never configure infinite retries.
 
-## 6. Đo attempts đúng nghĩa với Micrometer
+## 6. Measuring Attempts Accurately with Micrometer
 
-Các counter sau phục vụ **chẩn đoán hành vi listener**, không thay thế truy vấn kết quả nghiệp vụ.
+These counters serve **listener behavioral diagnostics** and never replace querying business outcomes.
 
-### 6.1. Bộ đo tại module `inventory`
+### 6.1. Meters in the `inventory` Module
 
 ```java
 package com.acme.shop.inventory;
@@ -378,7 +378,7 @@ public class InventoryAttemptMetrics {
     }
 
     public void terminated(String outcome) {
-        // outcome chỉ lấy từ tập cố định: returned / threw
+        // outcome comes only from a fixed set: returned / threw
         Counter.builder("shop.event.listener.terminations")
             .tag("consumer.module", "inventory")
             .tag("event.type", "OrderPlaced")
@@ -401,9 +401,9 @@ public class InventoryAttemptMetrics {
 }
 ```
 
-`Counter.builder(...).register(registry)` trả về meter đã đăng ký theo tên/tags; ứng dụng không nên tự tạo một counter per order hoặc per correlation ID. Các timer ở đây đo thời gian **mỗi attempt**, vì vậy histogram/percentile của chúng cũng phản ánh retry.
+`Counter.builder(...).register(registry)` returns the meter registered for that name and tag set; applications must never create a separate counter per order or per correlation ID. These timers measure **per-attempt** duration, so their histograms/percentiles reflect retries as well.
 
-### 6.2. Listener của Spring Modulith
+### 6.2. Spring Modulith Listener
 
 ```java
 package com.acme.shop.inventory;
@@ -432,11 +432,11 @@ public class InventoryEventListener {
 
         try {
             var result = reservations.apply(event);
-            // result là CONFIRMED, REJECTED hoặc DUPLICATE.
-            // Không tăng business-success counter ở đây.
+            // result is CONFIRMED, REJECTED, or DUPLICATE.
+            // Do not increment a business-success counter here.
         } catch (RuntimeException ex) {
             termination = "threw";
-            throw ex; // Giữ exception để registry/handler ghi nhận thất bại.
+            throw ex; // Let exception propagate so registry/handler marks failure.
         } finally {
             metrics.terminated(termination);
             metrics.finishTimer(timer, termination);
@@ -445,34 +445,34 @@ public class InventoryEventListener {
 }
 ```
 
-**Giới hạn quan trọng:** `returned` ở đây có nghĩa là **thân listener đã chạy đến cuối**, không bảo đảm mọi transaction bao ngoài đã commit và publication được đánh dấu hoàn tất. Annotation và thứ tự advisor AOP có thể khiến commit diễn ra sau khối `finally`. Do đó chỉ đặt nhãn `returned`/`threw`; không đặt nhãn `committed` dựa trên đoạn mã này.
+**Important caveat:** `returned` here means **the listener body ran to completion**, not that every enclosing transaction committed and the publication was marked complete. Annotation/AOP advisor ordering can make commit happen after the `finally` block. Therefore, label it `returned`/`threw`—never label it `committed` from this hook.
 
-Các metric trong memory/exporter là **best effort**: nếu process chết trước khi scrape hoặc gửi lên backend, có thể mất một attempt. Nếu process bị dừng trước khi chạy khối `finally`, tổng số `terminations` có thể thấp hơn `attempts`. Đây là lý do chúng thích hợp cho telemetry vận hành nhưng không phải sổ cái nghiệp vụ hay báo cáo tài chính.
+In-memory/exported metrics are **best effort**: if the process crashes before a scrape or push, an attempt can be lost. If the process is killed before `finally` runs, total `terminations` can be lower than `attempts`. That is why they suit operational telemetry rather than business ledgers or financial reporting.
 
-### 6.3. Có cần counter riêng cho duplicate không?
+### 6.3. Should You Add a Dedicated Duplicate Counter?
 
-Có thể thêm `shop.event.listener.duplicates` khi `result == DUPLICATE`, nhưng phải chú thích rõ đây là **số attempt bị nhận trùng**, không phải số event logic trùng nhau. Một publication được replay nhiều lần sẽ tiếp tục tăng counter. Chỉ đo duplicate nếu đội vận hành thực sự cần chẩn đoán retry; đừng diễn giải nó thành “số đơn bị lỗi”.
+You may add `shop.event.listener.duplicates` when `result == DUPLICATE`, clearly documented as **duplicate attempt deliveries**, not unique logical events duplicated. Repeatedly replaying a publication continues incrementing this counter. Track duplicates only if operations genuinely need it to diagnose retries; never interpret it as "failed orders."
 
-Tương tự, metric dạng `result=CONFIRMED` bên trong listener cho biết một lần thực thi **trả về kết quả CONFIRMED** ở tầng Java; nó vẫn không thay thế số bản ghi `CONFIRMED` đã commit.
+Similarly, a metric like `result=CONFIRMED` inside the listener only indicates an execution **returned `CONFIRMED`** in Java; it still does not replace committed `CONFIRMED` rows.
 
-## 7. Lấy business metrics từ nguồn bền vững
+## 7. Deriving Business Metrics from a Durable Source
 
-**Cách an toàn nhất để trả lời “bao nhiêu đơn đã được giữ hàng thành công?”** trong bài lab là truy vấn bảng `inventory_reservation` **sau commit**, không cộng counter theo callback.
+**The safest way to answer "how many orders were successfully reserved?"** in this lab is querying `inventory_reservation` **after commit**, not summing callback counters.
 
-Ví dụ các truy vấn PostgreSQL:
+Example PostgreSQL queries:
 
 ```sql
--- Số đơn được giữ hàng thành công tính đến thời điểm truy vấn:
+-- Successfully reserved orders up to query time:
 SELECT COUNT(*) AS reservations_confirmed
 FROM inventory_reservation
 WHERE state = 'CONFIRMED';
 
--- Số đơn bị từ chối do không đủ tồn kho:
+-- Orders rejected due to insufficient stock:
 SELECT COUNT(*) AS reservations_rejected
 FROM inventory_reservation
 WHERE state = 'REJECTED';
 
--- Số kết quả duy nhất theo giờ hoàn tất UTC:
+-- Unique outcomes per UTC completion hour:
 SELECT
     date_trunc('hour', completed_at AT TIME ZONE 'UTC') AS hour_utc,
     state,
@@ -485,60 +485,60 @@ GROUP BY 1, 2
 ORDER BY 1, 2;
 ```
 
-Đối với schema này, `order_id` là primary key nên `COUNT(*)` bằng số orderId duy nhất trong từng trạng thái. Nếu lưu một dòng cho mỗi lần attempt, truy vấn tương đương phải dựa vào bảng kết quả riêng có khóa duy nhất hoặc định nghĩa `COUNT(DISTINCT order_id)` phù hợp với business semantics.
+With this schema, `order_id` is the primary key, so `COUNT(*)` equals the unique `orderId` count in each state. If you store one row per attempt instead, equivalent queries must target a separate unique-keyed outcome table or use `COUNT(DISTINCT order_id)` aligned with business semantics.
 
-### 7.1. Gauge và counter khác nhau thế nào?
+### 7.1. How Gauges and Counters Differ
 
-- **Gauge** biểu diễn trạng thái tại thời điểm đo, ví dụ tổng số reservation đang `CONFIRMED` hoặc số publication đang pending. Gauge có thể tăng/giảm nếu dữ liệu được hủy hoặc dọn dẹp.
-- **Counter** biểu diễn số sự kiện tích lũy mà một process quan sát được; bị reset khi process restart hoặc thay instance, backend dùng rate/increase theo quy tắc thu thập.
-- **Dữ liệu lịch sử theo giờ** cần nguồn bền vững có timestamp và trạng thái chuẩn; không suy ra lịch sử chính xác chỉ từ gauge hiện tại.
+- **Gauges** represent point-in-time state, such as total reservations currently `CONFIRMED` or currently pending publications. Gauges can rise or fall if rows are canceled or purged.
+- **Counters** represent cumulative events observed by a process; they reset on process restarts or instance churn, and backends apply `rate`/`increase` per scrape rules.
+- **Hourly historical data** requires durable storage with timestamps and canonical states; you cannot reconstruct exact history solely from a current-state gauge.
 
-Nếu bảng giữ lại mọi reservation, `COUNT(*) WHERE state='CONFIRMED'` là tổng trạng thái hiện tại. Nếu nghiệp vụ có hủy/hoàn lại hàng, báo cáo “tổng số từng được xác nhận” và “số đang có hiệu lực” là **hai chỉ số khác nhau**; hãy thêm audit/state transition table, đừng dùng một tên cho cả hai.
+If the table retains every reservation, `COUNT(*) WHERE state='CONFIRMED'` is the current total. If your business supports cancellations/refunds, "total ever confirmed" and "currently active" are **two distinct metrics**; add an audit/state-transition table instead of overloading one name for both.
 
-### 7.2. Có thể xuất số liệu từ database lên Prometheus không?
+### 7.2. Can Database Counts Be Exported to Prometheus?
 
-Có, nhưng phải xác định ý nghĩa: đưa `COUNT(*)` hiện tại thành một **gauge** có thể scrape là phép đo snapshot, không phải counter chính xác theo từng event. Với báo cáo lịch sử quan trọng, nên dùng truy vấn/bảng tổng hợp trên database, job reconciliation hoặc pipeline analytics có cơ chế cập nhật idempotent.
+Yes, provided their meaning is explicit: exposing `COUNT(*)` as a scrapeable **gauge** yields a snapshot measurement, not an exact per-event counter. For critical historical reporting, use database aggregate queries/tables, reconciliation jobs, or idempotently updated analytics pipelines.
 
-Nếu cần luồng “business event completed” sang hệ thống ngoài DB, có thể ghi **outbox record cùng transaction** với reservation, có `event_id`/`order_id` duy nhất. Consumer downstream vẫn phải deduplicate vì truyền/ack tới hệ thống ngoài có thể bị lặp; gọi một thao tác publish thành công chưa đồng nghĩa metric hệ thống đích nhận đúng một lần.
+If you need a "business event completed" stream pushed outside the DB, write an **outbox record in the same transaction** as the reservation, carrying a unique `event_id`/`order_id`. Downstream consumers must still deduplicate because external delivery/acks can repeat; a successful publish call never guarantees the destination metric incremented exactly once.
 
-Không thể có một giao dịch nguyên tử chung giữa commit database và tăng counter trong bộ nhớ thông thường. Thứ tự nào cũng có cửa sổ lỗi:
+There is no atomic transaction spanning a database commit and an ordinary in-memory counter increment. Either ordering has a failure window:
 
 ```text
-A. increment counter -> DB commit thất bại
-   => Counter báo thành công ảo.
+A. increment counter -> DB commit fails
+   => Counter reports phantom success.
 
-B. DB commit thành công -> process chết trước increment
-   => Counter bỏ sót kết quả thật.
+B. DB commit succeeds -> process dies before increment
+   => Counter misses real outcome.
 
-C. DB commit thành công -> publication chưa được đánh dấu hoàn tất
-   => Retry có thể increment một lần nữa.
+C. DB commit succeeds -> publication not yet marked completed
+   => Retry may increment a second time.
 ```
 
-Do đó, để làm **nguồn sự thật**, hãy dùng transaction/unique key và đối soát sau commit.
+Therefore, as **the source of truth**, rely on transactions, unique keys, and post-commit reconciliation.
 
-## 8. Metric cho event publication registry
+## 8. Metrics for the Event Publication Registry
 
-Event publication registry của Spring Modulith (khi cấu hình persistence tương thích) giúp theo dõi publication chờ listener hoàn tất. **Publication pending** là dấu hiệu cần điều tra, nhưng không nhất thiết chứng minh nghiệp vụ chưa commit: có thể tác động đã thành công, chỉ thiếu bước đánh dấu completion.
+Spring Modulith's event publication registry (when configured with compatible persistence) tracks publications awaiting listener completion. A **pending publication** signals something to investigate, though it does not prove business work failed to commit: the side effect might have succeeded with only completion marking missing.
 
-Gợi ý các SLI vận hành:
+Suggested operational SLIs:
 
-| Tên gợi ý | Định nghĩa cần thống nhất |
+| Suggested Name | Definition to Align On |
 |---|---|
-| `publications.pending` | Số publication chưa được ghi nhận hoàn tất tại thời điểm đo |
-| `publications.oldest.age` | Tuổi publication pending lâu nhất |
-| `publications.resubmitted` | Số nỗ lực operator/job yêu cầu phát lại publication |
-| `publications.completed` | Số publication đã được registry xác nhận hoàn tất; phân biệt với business completion |
-| `listener.attempts` | Số lần listener bắt đầu chạy |
+| `publications.pending` | Publications not yet recorded complete at measurement time |
+| `publications.oldest.age` | Age of the oldest pending publication |
+| `publications.resubmitted` | Operator/job attempts requesting publication redelivery |
+| `publications.completed` | Publications confirmed complete by the registry; distinct from business completion |
+| `listener.attempts` | Number of times listeners started running |
 
-Không giả định mọi phiên bản Modulith tự cung cấp các metric này hay một API Actuator cố định để đọc chúng. Cần xem chính xác backend event publication đã cấu hình (JDBC/JPA/khác), khả năng truy vấn/trạng thái của phiên bản đang dùng, rồi tạo gauge/query thích hợp. Trong hệ thống nhiều instance, không cộng toàn bộ snapshot pending giống nhau từ từng instance; truy vấn tổng tập trung hoặc ghi nhãn instance và chỉ dùng một source cho thống kê cụm.
+Do not assume every Modulith version exposes these exact metrics automatically or provides one fixed Actuator endpoint to read them. Check your configured event publication backend (JDBC/JPA/other) and the query/status APIs of your version, then build suitable gauges/queries. In multi-instance deployments, never sum identical pending snapshots across instances; run one centralized query or label instances and read from a single designated source for cluster totals.
 
-**Alert hữu ích** thường dựa trên `pending_age` và tốc độ hoàn tất hơn là một giá trị pending tức thời. Ví dụ, backlog tạm tăng trong vài giây khi traffic bùng lên là bình thường; pending tồn tại lâu hơn ngưỡng SLO cần báo động. Phải phân biệt event lỗi không thể retry với lỗi tạm thời để tránh phát lại vô hạn.
+**Useful alerts** usually evaluate `pending_age` and completion rate rather than an instantaneous pending count. For example, a brief pending spike during a traffic burst is normal, whereas pending items exceeding SLO age warrant paging. Separate unretryable data failures from transient errors to prevent endless redelivery loops.
 
-## 9. Tracing và correlation khi một event có nhiều attempt
+## 9. Tracing and Correlation When One Event Has Multiple Attempts
 
-Metric có tính tổng hợp, nên không nên gắn `eventId`, `orderId` hoặc `correlationId` thành tag. Nhưng muốn điều tra vì sao attempts tăng, người vận hành cần truy vết **một event cụ thể**.
+Metrics are aggregated, so never attach `eventId`, `orderId`, or `correlationId` as tags. Yet to investigate why attempts rose, operators need to trace **one specific event**.
 
-### 9.1. Luồng trace có thể thay đổi qua retry
+### 9.1. How Trace Flows Can Shift Across Retries
 
 ```mermaid
 flowchart LR
@@ -551,20 +551,20 @@ flowchart LR
     A --> D
 ```
 
-Ba attempt có thể thuộc cùng trace nếu framework truyền context liên tục, hoặc thuộc nhiều trace nếu chạy sau restart, trên thread/executor khác hay qua broker. Không dùng quy tắc “cùng traceId thì cùng event” hoặc “khác traceId thì sự kiện khác nhau”.
+Three attempts may share a single trace if context propagates continuously, or belong to separate traces if executed after a restart, on different threads/executors, or via a broker. Never assume "same traceId implies same event" or "different traceId implies different events."
 
-Thiết kế log có cấu trúc nên chứa:
+Structured logs should include:
 
-- `eventId`, `orderId`, `correlationId` (theo chính sách dữ liệu và phân quyền truy cập log);
-- tên module `orders`/`inventory`, loại event và kết quả attempt;
-- `traceId` và `spanId` khi có trace context;
-- lý do lỗi ở mức an toàn, không ghi bí mật, token hoặc thông tin nhạy cảm.
+- `eventId`, `orderId`, and `correlationId` (subject to data privacy and log access policies);
+- module names `orders`/`inventory`, event type, and attempt outcome;
+- `traceId` and `spanId` when trace context is present;
+- safe failure reason without logging secrets, tokens, or sensitive PII.
 
-Nếu dùng Micrometer Tracing và logging MDC integration, cần kiểm tra rằng trace context thực sự được propagated qua executor `@Async`. Với Spring Framework/Micrometer Context Propagation tương thích, có thể cấu hình `ContextPropagatingTaskDecorator` trên đúng executor. Cơ chế propagation qua message broker cần thư viện/header riêng; khi replay sau restart, correlation ID nghiệp vụ thường hữu ích hơn việc cố kéo dài trace đã kết thúc.
+If using Micrometer Tracing and MDC integration, verify trace context actually propagates across the `@Async` executor. With compatible Spring Framework / Micrometer Context Propagation, configure `ContextPropagatingTaskDecorator` on the exact executor in use. Broker propagation requires dedicated headers/libraries; during post-restart replays, a business correlation ID is generally far more useful than trying to extend a dead trace.
 
-### 9.2. Cardinality: ranh giới của metrics
+### 9.2. Cardinality: The Boundary of Metrics
 
-Đặt tag **có tập giá trị hữu hạn**:
+Use tags with **bounded value sets**:
 
 ```text
 consumer.module = inventory
@@ -573,24 +573,24 @@ outcome         = returned | threw
 business.state  = CONFIRMED | REJECTED
 ```
 
-Không đặt:
+Never use:
 
 ```text
-orderId         = order-17, order-18, ... (tăng theo đơn)
-eventId         = <UUID cho từng sự kiện>
-correlationId   = <UUID cho từng request>
-exception       = <toàn bộ exception message>
+orderId         = order-17, order-18, ... (grows per order)
+eventId         = <UUID per event>
+correlationId   = <UUID per request>
+exception       = <full exception message>
 ```
 
-Nếu mỗi đơn hàng tạo ra một tập time series mới, chi phí lưu trữ và query tăng rất nhanh. Muốn tìm đơn cụ thể, dùng log/traces hoặc truy vấn dữ liệu nghiệp vụ; giữ metrics phục vụ tổng hợp.
+If every order creates a new time series, storage and query costs explode. Use logs, traces, or business data queries to look up individual orders; keep metrics for aggregation.
 
-## 10. Thiết lập Actuator và quan sát metric thực tế
+## 10. Setting Up Actuator and Observing Live Metrics
 
-Một ứng dụng Spring Boot có thể thêm:
+A Spring Boot application can add:
 
 ```xml
-<!-- Spring Boot quản lý phiên bản Micrometer và Actuator.
-     Spring Modulith dùng BOM tương thích với Boot của dự án. -->
+<!-- Spring Boot manages Micrometer and Actuator versions.
+     Spring Modulith uses a BOM compatible with the project's Boot version. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-actuator</artifactId>
@@ -605,9 +605,9 @@ Một ứng dụng Spring Boot có thể thêm:
 </dependency>
 ```
 
-Để dùng event publication registry bền vững, cần thêm các dependency persistence tương ứng với phiên bản Spring Modulith đang chạy (ví dụ mô hình JDBC/JPA được hỗ trợ), cấu hình datasource và migration riêng. Chỉ có starter observability hoặc Actuator không đồng nghĩa đã bật persistent registry, tracing exporter, Prometheus registry hay retry scheduler.
+For a durable event publication registry, add the persistence dependencies matching your Spring Modulith version (e.g., supported JDBC/JPA starters) and configure the datasource and schema migrations separately. Having only the observability or Actuator starter does not enable a persistent registry, tracing exporter, Prometheus registry, or retry scheduler.
 
-Cấu hình phát triển tối thiểu:
+Minimal development configuration:
 
 ```yaml
 management:
@@ -617,9 +617,9 @@ management:
         include: health,info,metrics
 ```
 
-Với Prometheus, thêm registry phù hợp và expose `prometheus` trong môi trường được phép. Với tracing, thêm bridge/exporter và cấu hình sampling. Thực tế nên bảo vệ Actuator ở cổng/mạng quản trị và xác thực các endpoint nhạy cảm.
+For Prometheus, add the matching registry and expose `prometheus` in permitted environments. For tracing, add a bridge/exporter and configure sampling. In production, secure Actuator on an administrative port/network and authenticate sensitive endpoints.
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl -s http://localhost:8080/actuator/metrics
@@ -628,29 +628,29 @@ curl -s http://localhost:8080/actuator/metrics/shop.event.listener.terminations
 curl -s http://localhost:8080/actuator/metrics/shop.event.listener.duration
 ```
 
-Nếu metric không xuất hiện, có thể listener chưa chạy, meter chưa được đăng ký hoặc endpoint chưa expose. Kiểm tra log và dependency tree trước khi kết luận code đã mất sự kiện. Một số backend triển khai exporter theo chu kỳ, nên nhìn thấy meter tại Actuator không bảo đảm dữ liệu đã được lưu lên backend.
+If a metric is missing, the listener may not have run yet, the meter may not be registered, or the endpoint may not be exposed. Check logs and the dependency tree before concluding code dropped events. Some backends export on an interval, so seeing a meter in Actuator does not guarantee data has already landed in the backend.
 
-## 11. Kiểm thử retry, concurrency và tính đúng đắn của báo cáo
+## 11. Testing Retries, Concurrency, and Reporting Accuracy
 
-Giả lập các trạng thái sau với database thực (ví dụ PostgreSQL qua Testcontainers) và đo cả **row count** lẫn attempt metrics. Unit test chỉ mock repository không thể chứng minh ràng buộc unique dưới concurrency.
+Simulate these states against a real database (such as PostgreSQL via Testcontainers) and measure both **row counts** and attempt metrics. Unit tests mocking repositories cannot prove unique constraints under concurrency.
 
-| Mã | Kịch bản | Kết quả nghiệp vụ | Kết quả metrics kỳ vọng |
+| ID | Scenario | Business Outcome | Expected Metrics Outcome |
 |---|---|---|---|
-| RET-01 | Một event xử lý bình thường | Một `CONFIRMED` | attempts tăng 1 |
-| RET-02 | Lỗi trước commit, sau đó retry thành công | Một `CONFIRMED` | attempts tăng 2; có một attempt `threw` |
-| RET-03 | Phát lại đúng event sau commit | Vẫn một `CONFIRMED` | attempts tăng 1; duplicate có thể tăng |
-| RET-04 | Hai consumer cùng nhận `orderId`, cùng SKU/quantity | Một reservation, tồn kho chỉ giảm một lần | Có thể có 2 attempts; không có 2 kết quả |
-| RET-05 | Hai consumer khác orderId nhưng cùng SKU, tồn kho đủ cho một | Một `CONFIRMED`, một `REJECTED` | Hai attempts; business results có hai dòng với state khác |
-| RET-06 | Cùng `orderId` nhưng SKU/quantity khác | Không ghi thêm reservation | Báo xung đột; không được coi là duplicate thành công |
-| RET-07 | DB commit thành công, process chết trước ack completion | Retry không giảm tồn kho nữa | Attempt tăng theo lần chạy mới; business count giữ nguyên |
-| RET-08 | Process crash trước lần scrape/export metrics | Dữ liệu nghiệp vụ vẫn đúng sau commit | Counter attempt có thể mất; không dùng làm nguồn tài chính |
-| RET-09 | 1.000 orderId khác nhau | 1.000 kết quả duy nhất theo DB (nếu đủ stock) | Số time series không tăng theo orderId |
+| RET-01 | Single event processed normally | One `CONFIRMED` | `attempts` +1 |
+| RET-02 | Pre-commit failure, then retry succeeds | One `CONFIRMED` | `attempts` +2; one `threw` attempt |
+| RET-03 | Same event replayed after commit | Still one `CONFIRMED` | `attempts` +1; `duplicates` may increment |
+| RET-04 | Two consumers receive same `orderId`, same SKU/quantity | One reservation, stock decremented once | May see 2 attempts; never 2 outcomes |
+| RET-05 | Two consumers with different `orderId`s, same SKU, stock enough for one | One `CONFIRMED`, one `REJECTED` | Two attempts; business results show two rows with distinct states |
+| RET-06 | Same `orderId` with different SKU/quantity | No extra reservation written | Reports conflict; not treated as a benign duplicate |
+| RET-07 | DB commit succeeds, process crashes before completion ack | Retry does not decrement stock again | `attempts` increments on new run; business count unchanged |
+| RET-08 | Process crashes before metric scrape/export | Business data stays intact after commit | Attempt counters may lose data; never use as financial truth |
+| RET-09 | 1,000 distinct `orderId`s | 1,000 unique DB results (given sufficient stock) | Time-series count does not grow per `orderId` |
 
-### 11.1. Kịch bản định lượng cụ thể
+### 11.1. Concrete Quantitative Scenario
 
-Chuẩn bị `inventory_stock(sku='BOOK', available_quantity=5)`. Gửi một `OrderPlaced(orderId='order-17', sku='BOOK', quantity=1)`. Cố ý tạo lỗi tạm thời trong lần đầu trước commit; sau đó cho retry và phát lại một lần nữa.
+Seed `inventory_stock(sku='BOOK', available_quantity=5)`. Send `OrderPlaced(orderId='order-17', sku='BOOK', quantity=1)`. Deliberately inject a transient pre-commit failure on attempt 1, allow a retry, and then replay once more.
 
-Mong muốn khi truy vấn:
+Expected database query results:
 
 ```sql
 SELECT order_id, sku, quantity, state
@@ -661,57 +661,57 @@ WHERE order_id = 'order-17';
 SELECT available_quantity
 FROM inventory_stock
 WHERE sku = 'BOOK';
--- 4 (chỉ giảm một lần)
+-- 4 (decremented only once)
 ```
 
-Nếu đầu quá trình `attempts=0` và telemetry không mất lần nào, sau ba lần gọi listener có `attempts=3`, `terminations{outcome="threw"}=1` và `terminations{outcome="returned"}=2`. Trong triển khai thực, các counter của một instance có thể reset sau restart; so sánh giá trị phải tính đến phạm vi instance và thời gian thu thập.
+Starting from `attempts=0` with no lost telemetry, after three listener invocations we observe `attempts=3`, `terminations{outcome="threw"}=1`, and `terminations{outcome="returned"}=2`. In real deployments, an instance's counters reset on restart; comparisons must account for instance scope and collection intervals.
 
-### 11.2. Kiểm thử tính đúng của metric bằng dữ liệu chuẩn
+### 11.2. Validating Metric Accuracy Against Ground Truth
 
-Viết một test tích hợp hoặc báo cáo reconciliation lấy `COUNT(*)` từ `inventory_reservation`, so với số nghiệp vụ mà dashboard hiển thị trong cùng khoảng thời gian và trạng thái. Nếu dashboard dựa vào counter listener và cho kết quả khác, cần sửa **định nghĩa metric** hoặc nguồn dữ liệu; đừng “bù trừ” dựa trên giả định mỗi event chỉ retry tối đa N lần.
+Write an integration test or reconciliation report pulling `COUNT(*)` from `inventory_reservation` and comparing against the business numbers shown on the dashboard for the same window and states. If a dashboard built from listener counters disagrees, fix **the metric definition** or data source—never apply fudge factors assuming each event retries at most N times.
 
-Đối với tình huống concurrency, test nên chạy thực sự hai transaction song song, đợi cả hai kết thúc và kiểm tra số lượng còn lại. Tránh giả lập bằng cách gọi tuần tự hai lần, vì như vậy không kiểm tra race condition.
+For concurrency tests, execute two transactions genuinely in parallel, wait for both to finish, and inspect remaining stock. Avoid simulating concurrency with two sequential calls, which never exercises race conditions.
 
-## 12. Những cách đếm sai thường gặp
+## 12. Common Counting Mistakes
 
-| Cách làm | Vì sao sai | Cách thay thế |
+| Practice | Why It Is Wrong | Better Alternative |
 |---|---|---|
-| `counter.increment()` ngay khi vào listener và đặt tên `orders.completed` | Retry tạo thêm số “thành công” | Đặt tên `attempts`; lấy completed từ DB |
-| Tăng counter khi method trả về | Commit có thể diễn ra sau khi method trả về | Ghi business result trong transaction, truy vấn sau commit |
-| Dựa vào `eventId` mà bỏ qua `orderId` | Hai event khác ID vẫn có thể tạo cùng một tác động | Dùng business idempotency key đúng domain |
-| Dựa vào cache cục bộ để deduplicate | Cache mất khi restart, không phối hợp nhiều instance | Unique constraint / durable inbox trong transaction |
-| Gọi listener nhận `REJECTED` là technical failure | Từ chối hợp lệ vẫn là kết quả nghiệp vụ cuối cùng | Tách business outcome và handler termination |
-| Đếm publication completion thành đơn hoàn tất | Một event có nhiều subscriber; ack có thể trễ/được phát lại | Tách metric publication và kết quả nghiệp vụ |
-| Gắn ID động vào metric tags | Cardinality tăng theo số sự kiện | ID ở log/trace; metric tags cố định |
-| Dùng timer từng attempt cho latency đầu-cuối | Retry và thời gian chờ bị bỏ sót | Lưu `occurredAt`/`completedAt` và đo end-to-end |
-| Nuốt exception để không bị retry | Có thể làm registry đánh dấu publication đã hoàn tất dù DB chưa đúng | Chỉ xử lý ngoại lệ có chủ đích; giữ lỗi tạm thời để retry |
-| Retry mọi lỗi vô hạn | Lỗi dữ liệu hoặc xung đột không tự hết | Phân loại lỗi, giới hạn retry và đường xử lý thủ công |
+| `counter.increment()` at listener entry named `orders.completed` | Retries inflate "success" counts | Name it `attempts`; query completed counts from DB |
+| Incrementing counter when method returns | Commit may happen after method return | Persist business result in transaction; query after commit |
+| Relying on `eventId` while ignoring `orderId` | Two distinct `eventId`s can trigger the same side effect | Use a domain-appropriate business idempotency key |
+| Deduplicating via local in-memory cache | Cache vanishes on restart and fails across instances | Unique constraint / durable inbox inside transaction |
+| Treating `REJECTED` as a technical failure | Valid business rejection is still a terminal business outcome | Separate business outcomes from handler terminations |
+| Counting publication completions as completed orders | One event can have multiple subscribers; acks can lag or replay | Separate publication metrics from business outcomes |
+| Putting dynamic IDs in metric tags | Cardinality explodes with event volume | Keep IDs in logs/traces; use bounded metric tags |
+| Using per-attempt timers for end-to-end latency | Misses retries and queue waits | Persist `occurredAt`/`completedAt` and measure end-to-end |
+| Swallowing exceptions to avoid retries | Registry may mark publication completed despite failed DB work | Handle intentional cases explicitly; rethrow transient failures |
+| Retrying every error infinitely | Data or conflict errors never self-heal | Classify errors, bound retries, and route to manual handling |
 
-## 13. Bài thực hành và tiêu chí nghiệm thu
+## 13. Hands-On Exercise and Acceptance Criteria
 
-Thực hiện trên ứng dụng Spring Boot có Spring Modulith, hai module `orders` và `inventory`:
+Implement on a Spring Boot application using Spring Modulith with two modules, `orders` and `inventory`:
 
-1. **Định nghĩa đơn vị đếm.** Viết tài liệu riêng cho `attempts`, `terminations`, `pending`, `business CONFIRMED` và `business REJECTED`; nêu nguồn dữ liệu và thời điểm cập nhật.
-2. **Tạo event và listener.** Phát `OrderPlaced` trong transaction từ `orders`, xử lý bằng `@ApplicationModuleListener` ở `inventory`; áp dụng cấu hình event publication persistence nếu muốn kiểm thử replay sau restart.
-3. **Bảo vệ tác động nghiệp vụ.** Tạo database schema có `PRIMARY KEY(order_id)` và cập nhật tồn kho có điều kiện. Kiểm tra idempotency ngay cả khi có hai instance.
-4. **Thêm telemetry vận hành.** Đo attempt counter và timer qua Micrometer; dùng tập tag cố định, giữ correlation/event ID trong log/trace.
-5. **Tạo báo cáo nghiệp vụ.** Truy vấn bảng reservation theo trạng thái/thời gian và giải thích vì sao số kết quả không đổi khi replay.
-6. **Thử lỗi có chủ đích.** Cho transaction đầu rollback, retry rồi gửi duplicate; quan sát ba attempts nhưng chỉ một `CONFIRMED`.
-7. **Đánh giá quan sát tại runtime.** Xem metric qua Actuator, kiểm tra event publication pending/completed theo backend đã bật, đối chiếu trace của các attempt và tránh đưa endpoint quản trị ra ngoài.
+1. **Define counting units.** Document `attempts`, `terminations`, `pending`, `business CONFIRMED`, and `business REJECTED`, specifying data sources and update points.
+2. **Create event and listener.** Publish `OrderPlaced` inside `orders`'s transaction and handle it with `@ApplicationModuleListener` in `inventory`; enable persistent event publications to test post-restart replay.
+3. **Protect business effects.** Create the database schema with `PRIMARY KEY(order_id)` and conditional stock updates. Verify idempotency even with two running instances.
+4. **Add operational telemetry.** Measure attempt counters and timers via Micrometer using a fixed tag set, keeping correlation/event IDs in logs/traces.
+5. **Build business reports.** Query the reservation table by state/time and explain why outcome counts remain invariant under replays.
+6. **Inject deliberate failures.** Force the first transaction to roll back, retry, and then deliver a duplicate; observe three attempts yet only one `CONFIRMED`.
+7. **Evaluate runtime observability.** Inspect metrics via Actuator, check pending/completed publications in your enabled backend, cross-check traces across attempts, and keep management endpoints secured.
 
-**Sản phẩm cần nộp:** mã publisher/listener, schema và service idempotent, định nghĩa meter, truy vấn business metrics, kết quả RET-01 đến RET-09 cùng giải thích cách tránh đếm trùng. Cần chứng minh số liệu bằng truy vấn database và tình huống lỗi thật, không chỉ ảnh dashboard.
+**Deliverables:** publisher/listener code, idempotent schema and service, meter definitions, business metric queries, RET-01 through RET-09 results, and an explanation of how double counting is prevented. Prove accuracy using database queries and real fault injection, not just dashboard screenshots.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `attempts=3` không mâu thuẫn với `confirmed=1`?
-2. Vì sao hoàn tất thân listener chưa thể khẳng định transaction đã commit?
-3. Nếu commit thành công nhưng process chết trước khi registry ghi completion, một replay có thể xảy ra theo đường nào?
-4. Vì sao dedup theo `eventId` chưa chắc đúng với ràng buộc “mỗi đơn đặt hàng giữ kho đúng một lần”?
-5. Metrics nào nên đếm cả retry, metrics nào phải dựa vào dữ liệu transaction?
-6. Tại sao thời gian mỗi attempt và độ trễ đầu-cuối của business operation là hai chỉ số khác nhau?
-7. Khi một instance restart, điều gì xảy ra với counter in-memory và vì sao điều đó không làm thay đổi số đơn đã hoàn tất trong database?
-8. Nếu tăng `orderId` vào tag của Micrometer counter, chi phí hệ thống quan sát thay đổi thế nào?
-9. Khi registry báo pending nhưng bảng reservation đã có `CONFIRMED`, bạn cần kiểm tra bước nào?
-10. Trường hợp lỗi thiếu tồn kho có nên retry vô hạn như lỗi kết nối database tạm thời không? Vì sao?
+1. Why doesn't `attempts=3` contradict `confirmed=1`?
+2. Why doesn't completing the listener body guarantee the transaction committed?
+3. If commit succeeded yet the process died before the registry recorded completion, how can a replay occur?
+4. Why might deduplicating solely by `eventId` violate "reserve stock at most once per order"?
+5. Which metrics should count retries, and which must rely on transactional data?
+6. Why are per-attempt duration and end-to-end business operation latency two distinct metrics?
+7. When an instance restarts, what happens to in-memory counters, and why does that leave completed order counts in the database unchanged?
+8. If `orderId` is added as a Micrometer counter tag, how does observability system cost change?
+9. When the registry shows pending yet the reservation table already shows `CONFIRMED`, which step must you inspect?
+10. Should out-of-stock errors be retried indefinitely like transient database connection errors? Why or why not?
 
-**Điểm cần ghi nhớ:** retry là tính chất bình thường của xử lý sự kiện bất đồng bộ. Một hệ thống đo lường tốt mô tả trung thực cả **khối lượng attempt** lẫn **kết quả nghiệp vụ duy nhất**. Spring Modulith, Actuator, tracing và Micrometer giúp bạn nhìn thấy đường đi của event; transaction, unique key và dữ liệu bền vững mới là căn cứ để khẳng định tác động đã diễn ra đúng một lần theo quy tắc nghiệp vụ.
+**Key takeaway:** retries are normal in asynchronous event processing. A sound measurement design truthfully captures both **attempt volume** and **unique business outcomes**. Spring Modulith, Actuator, tracing, and Micrometer illuminate an event's journey; transactions, unique keys, and durable records prove the effect happened once according to business rules.

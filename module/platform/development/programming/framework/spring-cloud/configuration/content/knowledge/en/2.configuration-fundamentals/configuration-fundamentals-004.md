@@ -1,12 +1,12 @@
-# Relaxed binding và ánh xạ tên thuộc tính sang biến môi trường
+# Relaxed Binding and Mapping Property Names to Environment Variables
 
-Trong một hệ thống Spring Boot có nhiều môi trường chạy, cùng một cấu hình có thể xuất hiện dưới nhiều dạng: `connect-timeout` trong YAML, `connectTimeout` trong Java, hoặc `ACME_BILLING_CONNECTTIMEOUT` trong biến môi trường. Spring Boot hỗ trợ **relaxed binding** để liên kết các cách viết tương đương này với cùng một thuộc tính có kiểu dữ liệu rõ ràng.
+In a Spring Boot system running across multiple environments, the same setting can appear in several forms: `connect-timeout` in YAML, `connectTimeout` in Java, or `ACME_BILLING_CONNECTTIMEOUT` in an environment variable. Spring Boot supports **relaxed binding** to link these equivalent representations to the same strongly typed property.
 
-Kỹ thuật này đặc biệt hữu ích khi ứng dụng nhận cấu hình từ Spring Cloud Config Server. Config Server phân phối các property source theo ứng dụng, profile và label; Spring Boot hợp nhất chúng vào `Environment`, sau đó binder ánh xạ giá trị sang bean cấu hình. Hiểu đúng quy tắc đặt tên giúp nhóm vận hành ghi đè cấu hình bằng biến môi trường mà không tạo ra những khóa khác ngoài ý muốn.
+This technique is especially useful when an application receives configuration from Spring Cloud Config Server. Config Server distributes property sources by application, profile, and label; Spring Boot merges them into `Environment`, and the binder then maps values into configuration beans. Understanding the naming rules helps operations teams override configuration via environment variables without accidentally introducing unintended keys.
 
-## 1. Phân biệt tên thuộc tính và tên biến Java
+## 1. Distinguishing Property Names from Java Field Names
 
-Trong file cấu hình, nên viết tên thuộc tính theo dạng **lowercase kebab-case**: các từ viết thường và ngăn cách bằng dấu gạch nối. Ví dụ:
+In configuration files, write property names in **lowercase kebab-case**: lowercase words separated by hyphens. For example:
 
 ```yaml
 acme:
@@ -17,7 +17,7 @@ acme:
       max-attempts: 3
 ```
 
-Bean Java có thể dùng camelCase theo quy ước của ngôn ngữ:
+Java beans can follow standard language camelCase conventions:
 
 ```java
 @ConfigurationProperties(prefix = "acme.billing")
@@ -32,7 +32,7 @@ public record BillingProperties(
 }
 ```
 
-Đăng ký bean bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc dùng `@EnableConfigurationProperties(BillingProperties.class)`:
+Register the bean using `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(BillingProperties.class)`:
 
 ```java
 @SpringBootApplication
@@ -44,30 +44,30 @@ public class BillingApplication {
 }
 ```
 
-Khi ứng dụng khởi động, binder chuyển `acme.billing.connect-timeout` thành thành phần `connectTimeout` của record. Dấu gạch nối trong tên thuộc tính không cần xuất hiện trong tên trường Java. Binder cũng chuyển đổi giá trị văn bản sang kiểu đích, chẳng hạn `2s` thành `Duration`, `3` thành `int` và chuỗi thành `URI` hoặc enum nếu kiểu đích hỗ trợ chuyển đổi tương ứng.
+When the application starts, the binder maps `acme.billing.connect-timeout` to the `connectTimeout` record component. Hyphens in the property name do not need to appear in the Java field name. The binder also converts textual values into target types, such as `2s` into `Duration`, `3` into `int`, and strings into `URI` or enum types if supported by the target type's converter.
 
-`@ConfigurationProperties` phù hợp để gom một nhóm cấu hình có cấu trúc, hỗ trợ kiểu dữ liệu, validation và metadata. `@Value` phù hợp với một vài giá trị đơn lẻ; tuy nhiên, không nên dựa vào toàn bộ cơ chế relaxed binding của `@ConfigurationProperties` khi dùng `@Value`. Với placeholder, hãy dùng tên thuộc tính chuẩn, ví dụ `@Value("${acme.billing.connect-timeout}")`.
+`@ConfigurationProperties` is ideal for grouping structured settings with type safety, validation, and metadata. `@Value` suits a few standalone values; however, do not rely on the full relaxed binding mechanism of `@ConfigurationProperties` when using `@Value`. For placeholders, use the canonical property name, such as `@Value("${acme.billing.connect-timeout}")`.
 
-## 2. Quy tắc đổi tên thuộc tính thành biến môi trường
+## 2. Rules for Converting Property Names to Environment Variables
 
-Spring Boot chuyển tên thuộc tính chuẩn sang tên biến môi trường theo các quy tắc sau:
+Spring Boot maps canonical property names to environment variable names using these rules:
 
-1. Thay mỗi dấu chấm (`.`) phân cấp bằng dấu gạch dưới (`_`).
-2. Loại bỏ dấu gạch nối (`-`), không thay dấu gạch nối bằng dấu gạch dưới.
-3. Chuyển toàn bộ tên thành chữ hoa.
+1. Replace each hierarchy dot (`.`) with an underscore (`_`).
+2. Remove hyphens (`-`); do not replace hyphens with underscores.
+3. Convert the entire name to uppercase.
 
-Ví dụ:
+Examples:
 
-| Tên thuộc tính chuẩn | Tên biến môi trường |
+| Canonical Property Name | Environment Variable Name |
 | --- | --- |
 | `spring.application.name` | `SPRING_APPLICATION_NAME` |
 | `acme.billing.connect-timeout` | `ACME_BILLING_CONNECTTIMEOUT` |
 | `acme.billing.retry.max-attempts` | `ACME_BILLING_RETRY_MAXATTEMPTS` |
 | `logging.level.com.acme` | `LOGGING_LEVEL_COM_ACME` |
 
-Điểm dễ nhầm là dấu gạch dưới trong biến môi trường biểu thị ranh giới giữa các phần của tên thuộc tính. Vì vậy, `ACME_BILLING_CONNECT_TIMEOUT` được phân tích như tên có thêm một cấp `timeout`, tương ứng gần với `acme.billing.connect.timeout`; nó không phải cách viết đúng của `acme.billing.connect-timeout`. Với thuộc tính có dấu gạch nối, hãy bỏ dấu gạch nối khi tạo biến môi trường.
+A common point of confusion is that underscores in environment variables denote boundaries between property name segments. Thus, `ACME_BILLING_CONNECT_TIMEOUT` is parsed as having an extra `timeout` segment, roughly corresponding to `acme.billing.connect.timeout`; it is not the valid mapping for `acme.billing.connect-timeout`. For properties with hyphens, strip the hyphens when forming environment variables.
 
-Ví dụ triển khai cho cấu hình ở phần trước:
+Deployment example for the configuration above:
 
 ```bash
 export ACME_BILLING_CONNECTTIMEOUT=4s
@@ -76,22 +76,22 @@ export ACME_BILLING_APIKEY='secret-from-deployment'
 export ACME_BILLING_RETRY_MAXATTEMPTS=5
 ```
 
-Trên Windows PowerShell, có thể đặt biến cho tiến trình hiện tại bằng cú pháp `$env:ACME_BILLING_CONNECTTIMEOUT = '4s'`. Cách khai báo phụ thuộc môi trường chạy, nhưng tên biến mà Spring Boot nhận được vẫn tuân theo quy tắc trên.
+On Windows PowerShell, you can set a variable for the current process using `$env:ACME_BILLING_CONNECTTIMEOUT = '4s'`. The declaration syntax depends on the runtime shell, while the variable name Spring Boot receives still follows the same rules above.
 
-### Thuộc tính dạng danh sách
+### List Properties
 
-Với phần tử danh sách, đặt chỉ số số học thành một phần riêng và bao quanh chỉ số bằng dấu gạch dưới. Ví dụ thuộc tính `acme.billing.allowed-currencies[0]` được ánh xạ thành `ACME_BILLING_ALLOWEDCURRENCIES_0`:
+For list elements, treat numeric indices as separate segments surrounded by underscores. For example, `acme.billing.allowed-currencies[0]` maps to `ACME_BILLING_ALLOWEDCURRENCIES_0`:
 
 ```bash
 export ACME_BILLING_ALLOWEDCURRENCIES_0=VND
 export ACME_BILLING_ALLOWEDCURRENCIES_1=USD
 ```
 
-Binder có thể dùng các giá trị này để tạo danh sách theo chỉ số. Cần kiểm tra quy tắc ghi đè khi cùng một danh sách được khai báo ở nhiều nguồn: một danh sách có độ ưu tiên cao hơn có thể thay thế danh sách ở nguồn thấp hơn thay vì nối thêm từng phần tử. Không nên giả định các phần tử từ YAML, Config Server và biến môi trường luôn được gộp thành một danh sách.
+The binder can use these values to build an indexed list. Verify override rules when the same list is declared across multiple sources: a higher-precedence list can replace the lower-precedence list rather than appending elements. Do not assume elements from YAML, Config Server, and environment variables are always merged into one list.
 
-## 3. Áp dụng với Spring Cloud Config Client
+## 3. Applying This with Spring Cloud Config Client
 
-Giả sử Config Server phục vụ cấu hình từ Git cho ứng dụng `billing-api`. Kho Git có thể chứa cấu hình dùng chung và cấu hình theo ứng dụng hoặc profile:
+Suppose Config Server serves configuration from Git for an application named `billing-api`. The Git repository may contain shared configuration alongside application- or profile-specific files:
 
 ```text
 application.yml
@@ -99,7 +99,7 @@ billing-api.yml
 billing-api-prod.yml
 ```
 
-Client khai báo tên ứng dụng, profile và Config Server trong cấu hình khởi động:
+The client declares its application name, profile, and Config Server location in its startup configuration:
 
 ```yaml
 spring:
@@ -111,35 +111,35 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ```
 
-Nếu Config Server là bắt buộc để ứng dụng hoạt động, bỏ tiền tố `optional:` để ứng dụng báo lỗi khởi động khi không tải được cấu hình. Có thể chọn Git label bằng thuộc tính `spring.cloud.config.label`; ví dụ `SPRING_CLOUD_CONFIG_LABEL=release-2026` chọn label tương ứng nếu Config Server và repository có label đó.
+If Config Server is required for the application to operate, omit the `optional:` prefix so startup fails when configuration cannot be loaded. You can select a Git label using `spring.cloud.config.label`; for instance, `SPRING_CLOUD_CONFIG_LABEL=release-2026` selects that label if Config Server and the repository define it.
 
-Client gửi thông tin ứng dụng, profile và label để lấy một `Environment` từ Config Server. Các property source trả về được đưa vào Spring `Environment` cùng cấu hình cục bộ, biến môi trường và các nguồn khác. Sau đó, `@ConfigurationProperties` binder đọc thuộc tính theo tên chuẩn và thực hiện relaxed binding vào bean.
+The client sends application name, profile, and label to retrieve an `Environment` from Config Server. Returned property sources are inserted into Spring `Environment` alongside local configuration, environment variables, and other sources. Next, the `@ConfigurationProperties` binder reads properties in canonical form and performs relaxed binding onto the bean.
 
-Hai bước này có trách nhiệm khác nhau:
+These two steps have distinct responsibilities:
 
-- **Nạp và hợp nhất nguồn cấu hình** quyết định giá trị nào thắng khi nhiều nguồn khai báo cùng một khóa.
-- **Relaxed binding** quyết định những cách viết tên nào có thể ánh xạ tới thuộc tính đích.
+- **Loading and merging configuration sources** decides which value wins when multiple sources declare the same key.
+- **Relaxed binding** decides which name variants can map to the target property.
 
-Relaxed binding không tự quyết định độ ưu tiên. Độ ưu tiên phụ thuộc thứ tự các property source trong Spring `Environment` và chính sách ghi đè mà Config Client được cấu hình. Vì vậy, không nên mặc định rằng biến môi trường luôn thắng cấu hình từ xa trong mọi cách triển khai. Khi cần một quy tắc cụ thể, hãy xác minh thứ tự nguồn cấu hình của ứng dụng đang chạy và kiểm thử với đúng phiên bản Spring Boot, Spring Cloud.
+Relaxed binding does not determine precedence on its own. Precedence depends on the ordering of property sources in Spring `Environment` and the override policy configured on Config Client. Therefore, do not assume environment variables always beat remote configuration in every deployment setup. When a specific precedence rule is needed, verify the source order of the running application and test with the exact Spring Boot and Spring Cloud versions in use.
 
-Ví dụ, cùng một khóa `acme.billing.connect-timeout` có thể xuất hiện trong `billing-api-prod.yml` trên Git và trong biến `ACME_BILLING_CONNECTTIMEOUT` ở container. Cả hai đều có thể bind vào `BillingProperties.connectTimeout`; giá trị cuối cùng là giá trị từ property source có độ ưu tiên cao hơn theo cấu hình thực tế.
+For example, the same key `acme.billing.connect-timeout` might appear in `billing-api-prod.yml` in Git and in the container variable `ACME_BILLING_CONNECTTIMEOUT`. Both can bind to `BillingProperties.connectTimeout`; the final value comes from whichever property source has higher precedence under the actual configuration.
 
-## 4. Chuyển đổi kiểu và kiểm tra giá trị
+## 4. Type Conversion and Value Validation
 
-Binder không chỉ đổi cách viết tên. Nó còn chuyển đổi giá trị văn bản sang kiểu Java, giúp bean cấu hình thể hiện đúng ý nghĩa:
+The binder does more than normalize names. It also converts string values into Java types so configuration beans accurately capture domain semantics:
 
-| Kiểu Java | Ví dụ giá trị cấu hình | Ý nghĩa |
+| Java Type | Example Configuration Value | Meaning |
 | --- | --- | --- |
-| `Duration` | `250ms`, `5s`, `PT5S` | Khoảng thời gian |
-| `DataSize` | `512KB`, `10MB` | Dung lượng |
-| `boolean` | `true`, `false` | Bật hoặc tắt tính năng |
-| `int` | `3` | Số lần thử lại |
-| `List<String>` | Các phần tử YAML hoặc biến có chỉ số | Danh sách giá trị |
-| `URI` | `https://api.example.com` | Địa chỉ tài nguyên |
+| `Duration` | `250ms`, `5s`, `PT5S` | Time interval |
+| `DataSize` | `512KB`, `10MB` | Storage or payload size |
+| `boolean` | `true`, `false` | Enable or disable a feature |
+| `int` | `3` | Retry count |
+| `List<String>` | YAML sequence items or indexed variables | List of values |
+| `URI` | `https://api.example.com` | Resource address |
 
-Nên khai báo validation tại bean cấu hình để phát hiện lỗi sớm. Ví dụ `@NotNull` cho timeout bắt buộc, `@Min(1)` cho số lần thử lại và `@NotBlank` cho khóa API. Khi giá trị không chuyển đổi được hoặc vi phạm validation, ứng dụng nên thất bại ngay lúc khởi động với thông báo chỉ rõ thuộc tính gây lỗi, thay vì tiếp tục chạy với cấu hình sai.
+Declare validation on configuration beans to catch errors early. For example, `@NotNull` for a required timeout, `@Min(1)` for retry counts, and `@NotBlank` for an API key. When a value fails conversion or violates validation, the application should fail immediately at startup with an error identifying the offending property rather than continuing with invalid configuration.
 
-Placeholder cũng là một cách lấy giá trị từ môi trường:
+Placeholders are another way to pull values from the environment:
 
 ```yaml
 acme:
@@ -147,36 +147,36 @@ acme:
     api-key: ${BILLING_API_KEY:}
 ```
 
-Ở ví dụ này, Spring phân giải placeholder `BILLING_API_KEY` và dùng chuỗi rỗng nếu biến không tồn tại. Đây là cơ chế phân giải placeholder trong `Environment`; nó khác với việc binder ánh xạ tên thuộc tính `acme.billing.api-key` thành `ACME_BILLING_APIKEY`. Hãy chọn một cách nhất quán và tránh khai báo cùng một bí mật ở nhiều nơi.
+In this example, Spring resolves the `BILLING_API_KEY` placeholder and falls back to an empty string if the variable does not exist. This is `Environment` placeholder resolution; it differs from the binder mapping the property name `acme.billing.api-key` to `ACME_BILLING_APIKEY`. Pick a consistent approach and avoid declaring the same secret in multiple places.
 
-## 5. Quản lý bí mật và thay đổi cấu hình
+## 5. Managing Secrets and Configuration Changes
 
-Biến môi trường thường được dùng để đưa thông tin nhạy cảm vào container hoặc nền tảng triển khai mà không ghi trực tiếp giá trị vào kho Git. Tuy vậy, biến môi trường vẫn có thể bị lộ qua cấu hình container, quyền truy cập tiến trình, log hoặc công cụ chẩn đoán. Hãy dùng secret store của nền tảng hoặc cơ chế quản lý bí mật phù hợp, giới hạn quyền đọc, xoay vòng khóa và không ghi giá trị bí mật ra log.
+Environment variables are commonly used to inject sensitive data into containers or deployment platforms without committing values directly to Git. However, environment variables can still leak through container definitions, process inspection, logs, or diagnostic tools. Use your platform's secret store or an appropriate secret management mechanism, restrict read access, rotate keys, and never log secret values.
 
-Với Spring Cloud Config, kho Git nên chứa cấu hình có thể chia sẻ và lịch sử thay đổi có thể kiểm tra. Không commit mật khẩu, token hay private key ở dạng rõ. Dùng backend mã hóa hoặc tích hợp secret manager khi cần phân phối bí mật tập trung; kiểm soát quyền truy cập Config Server và repository theo nguyên tắc tối thiểu.
+With Spring Cloud Config, the Git repository should hold shareable configuration with an auditable change history. Never commit plaintext passwords, tokens, or private keys. Use an encryption backend or secret manager integration when centralizing secret distribution; restrict access to Config Server and the repository following least-privilege principles.
 
-Thay đổi biến môi trường của một tiến trình đang chạy thường cần khởi động lại tiến trình hoặc triển khai lại container. Cơ chế refresh của Spring Cloud có thể cập nhật các property source từ xa và làm mới những bean hỗ trợ refresh, nhưng không thể tự sửa môi trường của tiến trình hệ điều hành. Với cấu hình từ Config Server, chỉ bật refresh hoặc Spring Cloud Bus khi ứng dụng thực sự cần cập nhật động; kiểm tra bean nào được rebind hoặc tạo lại, và xác định rõ cấu hình nào vẫn cần rollout.
+Changing environment variables of a running process typically requires restarting the process or redeploying the container. Spring Cloud's refresh mechanism can update remote property sources and refresh eligible beans, but it cannot modify the operating system process environment by itself. For configuration from Config Server, enable refresh or Spring Cloud Bus only when the application genuinely requires dynamic updates; verify which beans are rebound or recreated, and clearly identify which settings still require a rollout.
 
-## 6. Kiểm tra cấu hình hiệu lực
+## 6. Verifying Effective Configuration
 
-Khi một thuộc tính nhận giá trị không mong đợi, hãy kiểm tra theo thứ tự:
+When a property receives an unexpected value, check in order:
 
-1. Xác nhận tên chuẩn mà bean cần, ví dụ `acme.billing.connect-timeout`.
-2. Đổi tên sang biến môi trường theo đúng quy tắc; với ví dụ này phải là `ACME_BILLING_CONNECTTIMEOUT`.
-3. Kiểm tra ứng dụng đang dùng đúng `spring.application.name`, active profile và Config Server label.
-4. Xem property source nào cung cấp khóa và nguồn nào có độ ưu tiên cao nhất.
-5. Kiểm tra giá trị có chuyển đổi được sang kiểu Java và có vượt qua validation hay không.
-6. Xác nhận thay đổi có cần restart, refresh bean hay phát sự kiện qua Spring Cloud Bus.
+1. Confirm the canonical name expected by the bean, such as `acme.billing.connect-timeout`.
+2. Convert the name to an environment variable following the exact rules; for this example, it must be `ACME_BILLING_CONNECTTIMEOUT`.
+3. Verify the application uses the expected `spring.application.name`, active profiles, and Config Server label.
+4. Check which property sources supply the key and which source has the highest precedence.
+5. Verify whether the value converts to the Java type and passes validation.
+6. Confirm whether the change requires a restart, a bean refresh, or broadcasting an event via Spring Cloud Bus.
 
-Actuator có các endpoint như `env` và `configprops` để hỗ trợ kiểm tra nguồn thuộc tính và giá trị đã bind. Chỉ bật và bảo vệ các endpoint này bằng xác thực, phân quyền và chính sách che dữ liệu phù hợp; không công khai chúng trên mạng không tin cậy vì thông tin cấu hình có thể tiết lộ chi tiết hệ thống.
+Actuator provides endpoints such as `env` and `configprops` to inspect property sources and bound values. Enable and protect these endpoints with proper authentication, authorization, and data sanitization policies; never expose them on untrusted networks since configuration metadata can reveal system internals.
 
-## 7. Ghi nhớ khi đặt tên
+## 7. Naming Guidelines to Remember
 
-- Dùng kebab-case chữ thường làm dạng tên chuẩn trong YAML và `@ConfigurationProperties`.
-- Khi chuyển sang biến môi trường, thay dấu chấm bằng `_`, bỏ dấu `-`, rồi viết hoa toàn bộ.
-- Dùng `_0`, `_1`... cho chỉ số phần tử danh sách.
-- Tách bạch việc chọn giá trị thắng giữa các property source với việc ánh xạ tên thuộc tính.
-- Kiểm tra profile, label, kiểu dữ liệu, validation và yêu cầu restart/refresh khi cấu hình thay đổi.
-- Giữ bí mật ngoài Git, giới hạn quyền truy cập và bảo vệ endpoint chẩn đoán.
+- Use lowercase kebab-case as the canonical naming form in YAML and `@ConfigurationProperties`.
+- When converting to environment variables, replace dots with `_`, remove `-`, and uppercase the entire string.
+- Use `_0`, `_1`, and so on for list element indices.
+- Keep property source precedence separate from property name binding rules.
+- Verify profile, label, data type, validation, and restart/refresh requirements whenever configuration changes.
+- Keep secrets out of Git, restrict access permissions, and secure diagnostic endpoints.
 
-Khi tuân thủ các quy tắc này, nhóm phát triển có thể giữ tên thuộc tính nhất quán giữa mã Java, YAML, Git và môi trường triển khai. Điều đó giúp cấu hình tập trung của nhiều ứng dụng Spring Boot dễ đọc, dễ ghi đè có chủ đích và dễ vận hành hơn.
+Following these rules lets development teams keep property names consistent across Java code, YAML, Git, and deployment environments. That makes centralized configuration across multiple Spring Boot applications easier to read, intentionally override, and operate reliably.

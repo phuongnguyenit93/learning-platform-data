@@ -1,45 +1,45 @@
-# Phân quyền tài khoản dịch vụ theo nguyên tắc tối thiểu
+# Service Account Least-Privilege Authorization
 
-## 1. Bài toán: một ứng dụng có thể làm gì với LDAP?
+## 1. The Problem: What Can an Application Do with LDAP?
 
-Trong **Spring Data LDAP**, ứng dụng Java thường kết nối đến dịch vụ thư mục bằng một danh tính kỹ thuật, gọi là **tài khoản dịch vụ** (*service account*). Thông qua `ContextSource`, `LdapTemplate` hoặc `LdapRepository`, ứng dụng có thể tìm kiếm entry, đọc các thuộc tính, tạo/sửa/xóa người dùng, cập nhật thành viên nhóm và đôi khi tác động đến thông tin dùng để xác thực.
+In **Spring Data LDAP**, a Java application typically connects to a directory service using a technical identity called a **service account**. Through `ContextSource`, `LdapTemplate`, or `LdapRepository`, the application can search entries, read attributes, create/update/delete users, update group memberships, and sometimes modify data used for authentication.
 
-Nếu dùng tài khoản quản trị LDAP cho mọi chức năng, một lỗi lập trình, lộ secret hoặc lỗ hổng ở API có thể biến thành quyền thay đổi **toàn bộ directory**. Nguyên tắc **quyền tối thiểu** (*least privilege*) yêu cầu cấp cho từng tài khoản **đúng phạm vi DN, loại thao tác và tập thuộc tính cần thiết**, không cấp các quyền chỉ để “khỏi bị lỗi”.
+If an LDAP administrator account is used for every feature, a coding bug, leaked secret, or API vulnerability can escalate into permission to alter **the entire directory**. The principle of **least privilege** requires granting each account **only the exact DN scope, operation types, and attribute set it needs**, never granting extra permissions just to "avoid errors."
 
-Bài học thuộc chương **Bảo mật dữ liệu** của module `SPRING_DATA_LDAP`. Người học sẽ liên hệ bảo mật LDAP với DN, `objectClass`, schema, repository/ODM, CRUD, filter an toàn, kết nối TLS và kiểm thử trên directory thực.
+This lesson belongs to the **Data Security** chapter of the `SPRING_DATA_LDAP` module. Learners will connect LDAP security to DNs, `objectClass`, schemas, repositories/ODM, CRUD, safe filters, TLS connections, and testing on a real directory.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt danh tính **người dùng HTTP**, **tài khoản bind LDAP** và **quản trị viên directory**.
-2. Thiết kế ma trận quyền theo **OU/subtree, LDAP operation, attribute và đối tượng đích**.
-3. Tách tài khoản chỉ đọc khỏi tài khoản sửa hồ sơ hoặc cấp membership khi nghiệp vụ yêu cầu.
-4. Giải thích vì sao `ContextSource.getReadOnlyContext()`, `@Transactional`, DTO validation và `@PreAuthorize` **không thay thế ACL trên LDAP server**.
-5. Cấu hình Spring Boot/Spring LDAP không hard-code credentials; không tự động dùng admin bind cho repository.
-6. Kiểm chứng **cả quyền được phép và quyền bị từ chối** bằng integration test và công cụ LDAP.
-7. Lập quy trình xoay vòng secret, quan sát truy cập và rà soát định kỳ.
+1. Distinguish the identities of the **HTTP user**, the **LDAP bind account**, and the **directory administrator**.
+2. Design a permission matrix by **OU/subtree, LDAP operation, attribute, and target object**.
+3. Separate read-only accounts from profile-editing or membership-granting accounts when business requirements call for it.
+4. Explain why `ContextSource.getReadOnlyContext()`, `@Transactional`, DTO validation, and `@PreAuthorize` **do not replace ACLs on the LDAP server**.
+5. Configure Spring Boot/Spring LDAP without hard-coded credentials and avoid automatically using admin binds for repositories.
+6. Verify **both allowed and denied operations** using integration tests and LDAP tools.
+7. Establish processes for secret rotation, access observability, and periodic review.
 
-## 2. Ví dụ hệ thống và phạm vi dữ liệu
+## 2. Example System and Data Scope
 
-Giả sử doanh nghiệp có directory:
+Suppose an organization has the following directory:
 
 ```text
 dc=example,dc=org
 ├── ou=people
-│   ├── uid=linh                    (nhân viên)
+│   ├── uid=linh                    (employee)
 │   ├── uid=an
 │   └── uid=binh
 ├── ou=groups
-│   ├── cn=developers               (nhóm nghiệp vụ)
-│   └── cn=admins                   (nhóm nhạy cảm)
+│   ├── cn=developers               (business group)
+│   └── cn=admins                   (sensitive group)
 └── ou=service-accounts
     ├── uid=svc-people-reader
     ├── uid=svc-profile-editor
     └── uid=svc-group-maintainer
 ```
 
-Entry người dùng:
+User entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -54,26 +54,26 @@ mail: linh@example.org
 telephoneNumber: +84-28-5555-0101
 ```
 
-Mỗi entry được định danh bằng **DN**. Chẳng hạn `uid=linh,ou=people,dc=example,dc=org` khác `uid=linh,ou=service-accounts,dc=example,dc=org`; quyền cho một subtree không tự lan sang subtree khác. Attribute `objectClass` và schema quy định những field nào hợp lệ hoặc bắt buộc, **nhưng schema không quyết định tài khoản nào được đọc/ghi**. Đó là trách nhiệm của cơ chế phân quyền trên LDAP server.
+Each entry is identified by its **DN**. For example, `uid=linh,ou=people,dc=example,dc=org` is distinct from `uid=linh,ou=service-accounts,dc=example,dc=org`; permissions on one subtree do not automatically propagate to another. The `objectClass` attribute and schema specify which fields are valid or required, **but the schema does not decide which account may read or write**. That is the responsibility of the LDAP server's authorization mechanism.
 
-Giả sử ứng dụng có ba chức năng:
+Suppose the application has three features:
 
-- **Tra cứu nhân viên:** tìm theo UID, hiển thị `cn`, `sn`, `mail`; không cần đọc mật khẩu hay sửa nhóm.
-- **Sửa thông tin liên hệ:** chỉ được cập nhật `mail` và `telephoneNumber` của người dùng trong `ou=people`.
-- **Quản lý membership nhóm developers:** chỉ thêm/gỡ giá trị `member` ở nhóm `cn=developers`; không được sửa nhóm `cn=admins`.
+- **Employee lookup:** search by UID and display `cn`, `sn`, `mail`; no need to read passwords or edit groups.
+- **Contact info editing:** only allowed to update `mail` and `telephoneNumber` for users under `ou=people`.
+- **Developers group membership management:** only add/remove `member` values on the `cn=developers` group; never modify `cn=admins`.
 
-Nếu một tài khoản đơn lẻ có cả ba quyền, một đoạn code bị khai thác ở chức năng tra cứu có thể lạm dụng cả khả năng sửa nhóm. Tách danh tính dịch vụ giúp giảm **phạm vi tác động** (*blast radius*) khi một thành phần gặp sự cố.
+If a single account holds all three privileges, an exploited code path in the lookup feature could abuse group-editing rights as well. Separating service identities reduces the **blast radius** when one component is compromised.
 
-## 3. Ba ranh giới quyền khác nhau
+## 3. Three Distinct Authorization Boundaries
 
 ```text
-Người dùng HTTP
+HTTP User
      |
-     | (1) Xác thực và phân quyền API: Spring Security
+     | (1) API authentication & authorization: Spring Security
      v
 Application Service (Spring Boot)
      |
-     | (2) Quyền được phép trong code/DTO/use case
+     | (2) Permitted operations in code / DTO / use case
      v
 LdapRepository / LdapTemplate
      |
@@ -83,48 +83,48 @@ Directory Server
      |
      | LDAP ACL / ACI / security descriptor
      v
-Entry, attribute, DN và quyền thao tác thực tế
+Entries, attributes, DNs, and actual operation rights
 ```
 
-| Tầng | Câu hỏi trả lời | Cơ chế ví dụ |
+| Layer | Question it answers | Example mechanisms |
 | --- | --- | --- |
-| Người dùng/API | Ai được gọi endpoint cập nhật hồ sơ? | Spring Security, role/authority, `@PreAuthorize`, xác thực token. |
-| Nghiệp vụ ứng dụng | Endpoint nào được sửa field gì, trong OU nào? | Service method cố định, DTO validation, allowlist field, DN builder. |
-| LDAP server | Danh tính bind này **thực sự** có quyền đọc/ghi entry và attribute không? | ACL OpenLDAP, ACI của directory khác, quyền đối tượng trong Active Directory. |
-| Kênh truyền và secret | Ai có thể quan sát/giả mạo kết nối hoặc đánh cắp credential? | LDAPS/StartTLS, kiểm tra chứng chỉ, secret manager, xoay vòng secret. |
+| User/API | Who is allowed to call the profile update endpoint? | Spring Security, roles/authorities, `@PreAuthorize`, token validation. |
+| Application logic | Which endpoint may edit which fields, in which OU? | Fixed service methods, DTO validation, field allowlists, DN builders. |
+| LDAP server | Does this bind identity **actually** have permission to read/write the entry and attribute? | OpenLDAP ACLs, ACI in other directories, object permissions in Active Directory. |
+| Transport and secrets | Who could observe/spoof the connection or steal credentials? | LDAPS/StartTLS, certificate verification, secret manager, secret rotation. |
 
-**Điều quan trọng:** Spring Security có thể chặn người dùng trái phép, nhưng nếu tài khoản bind có quyền admin, một code path bị khai thác vẫn có thể gửi lệnh LDAP nguy hiểm. Ngược lại, LDAP ACL tối thiểu giúp giảm thiệt hại ngay cả khi kiểm soát tầng ứng dụng có lỗi.
+**Key point:** Spring Security can block unauthorized users, yet if the bind account has admin privileges, an exploited code path can still send dangerous LDAP commands. Conversely, least-privilege LDAP ACLs limit damage even when application-layer controls have bugs.
 
-### 3.1. Service account không đại diện tự động cho người gọi
+### 3.1. A Service Account Does Not Automatically Represent the Caller
 
-Ví dụ cả Lan và Minh dùng cùng API để xem hồ sơ. Nếu `LdapTemplate` cấu hình `uid=svc-people-reader,...` thì LDAP server kiểm tra quyền của **svc-people-reader**, không tự nhận biết hai HTTP principal khác nhau.
+Suppose both Lan and Minh use the same API to view profiles. If `LdapTemplate` is configured with `uid=svc-people-reader,...`, the LDAP server checks the permissions of **svc-people-reader**, without automatically knowing about the two distinct HTTP principals.
 
-Nếu nghiệp vụ chỉ cho mỗi nhân viên đọc hồ sơ của bản thân, ứng dụng phải kiểm tra điều đó ở tầng API hoặc dùng mô hình truy cập directory phù hợp để mang danh tính cuối xuống LDAP. **ACL của service account không tự thực hiện phân quyền theo từng người dùng HTTP**.
+If business logic only allows each employee to read their own profile, the application must enforce that at the API layer or use a directory access model capable of propagating the end-user identity to LDAP. **Service account ACLs do not automatically enforce per-HTTP-user authorization.**
 
-## 4. Thiết kế ma trận quyền tối thiểu
+## 4. Designing a Least-Privilege Matrix
 
-Thay vì hỏi “tài khoản có được đọc/ghi LDAP không?”, hãy tách ra:
+Instead of asking "can the account read/write LDAP?", break it down:
 
-1. **Who:** DN hoặc service principal nào thực hiện bind?
-2. **Where:** OU/subtree/entry nào là đích?
-3. **What:** attribute nào được phép truy cập?
-4. **How:** search, compare, read, add entry, modify attribute, rename, delete hay quản trị schema?
-5. **When/why:** use case nào yêu cầu quyền đó, ai sở hữu và khi nào phải rà soát?
+1. **Who:** Which DN or service principal performs the bind?
+2. **Where:** Which OU/subtree/entry is the target?
+3. **What:** Which attributes are allowed to be accessed?
+4. **How:** Search, compare, read, add entry, modify attribute, rename, delete, or administer schema?
+5. **When/why:** Which use case requires that privilege, who owns it, and when must it be reviewed?
 
-### 4.1. Ví dụ ma trận theo vai trò
+### 4.1. Example Role-Based Matrix
 
-| Tài khoản | Vùng DN | Quyền cho phép | Quyền không nên cấp |
+| Account | DN region | Allowed permissions | Permissions NOT to grant |
 | --- | --- | --- | --- |
-| `svc-people-reader` | `ou=people,dc=example,dc=org` | Search/đọc `uid`, `cn`, `sn`, `mail` và metadata tối thiểu để duyệt entry. | Add/Modify/Delete/Rename, đọc `userPassword`, sửa `objectClass`, truy cập `ou=service-accounts`. |
-| `svc-profile-editor` | Các entry người dùng được quản lý trong `ou=people` | Tra cứu đủ để xác định entry; thay `mail`, `telephoneNumber` trên entry **đã tồn tại**. | Đổi RDN/UID, xóa user, sửa mật khẩu, sửa group, sửa schema/ACL. |
-| `svc-group-maintainer` | Chính entry `cn=developers,ou=groups,dc=example,dc=org` | Đọc member khi cần; `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` cho `member`. | Sửa `cn=admins`, tạo/xóa group, đổi `objectClass` hoặc sửa tài khoản dịch vụ. |
-| Tài khoản provisioning (nếu có) | Chỉ vùng onboarding thuộc `ou=people` | Quyền tạo entry mới với đúng schema và xóa/đổi tên theo quy trình đã duyệt. | Quyền toàn cục, quyền thay ACL/schema, quyền quản trị tài khoản dịch vụ. |
+| `svc-people-reader` | `ou=people,dc=example,dc=org` | Search/read `uid`, `cn`, `sn`, `mail`, and minimal entry metadata to traverse entries. | Add/Modify/Delete/Rename, reading `userPassword`, editing `objectClass`, accessing `ou=service-accounts`. |
+| `svc-profile-editor` | Managed user entries in `ou=people` | Lookup sufficient to locate entry; replace `mail`, `telephoneNumber` on **existing** entries. | Renaming RDN/UID, deleting users, changing passwords, editing groups, modifying schema/ACLs. |
+| `svc-group-maintainer` | Specifically `cn=developers,ou=groups,dc=example,dc=org` | Read `member` when needed; `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` for `member`. | Modifying `cn=admins`, creating/deleting groups, changing `objectClass`, or editing service accounts. |
+| Provisioning account (if any) | Only onboarding region under `ou=people` | Create new entries conforming to schema and delete/rename per approved workflow. | Global privileges, ACL/schema modification rights, administering service accounts. |
 
-**Ma trận là chính sách nghiệp vụ minh họa, chưa phải một file ACL có thể áp trực tiếp lên mọi LDAP server.** Cú pháp, thứ tự áp dụng, loại quyền và điều kiện truy cập khác nhau giữa OpenLDAP, Active Directory và các directory khác.
+**This matrix is an illustrative business policy, not an ACL file directly applicable to every LDAP server.** Syntax, evaluation order, privilege types, and access conditions differ across OpenLDAP, Active Directory, and other directories.
 
-### 4.2. Quyền đọc phải đủ cho tìm kiếm và mapping
+### 4.2. Read Permissions Must Be Sufficient for Search and Mapping
 
-Một repository như:
+A repository such as:
 
 ```java
 public interface DirectoryPersonRepository
@@ -133,73 +133,73 @@ public interface DirectoryPersonRepository
 }
 ```
 
-có thể cần quyền tìm theo `uid`, nhìn thấy entry trong `ou=people`, và đọc những attribute được ODM map như `cn`, `sn` hoặc `mail`. Tùy LDAP server và cách cấu hình, quyền **traverse/search/compare/read** có thể được phân biệt.
+may need permission to search by `uid`, see entries under `ou=people`, and read ODM-mapped attributes such as `cn`, `sn`, or `mail`. Depending on the LDAP server and configuration, **traverse/search/compare/read** permissions may be distinct.
 
-Nếu tài khoản chỉ được đọc `mail` nhưng không được dùng `uid` trong filter hoặc không thấy entry, kết quả có thể **rỗng**, dù entry vẫn tồn tại. Nếu attribute không có quyền đọc, server có thể **ẩn field** chứ không ném ngoại lệ rõ ràng. Vì vậy, kiểm thử chỉ “request trả HTTP 200” là chưa đủ.
+If an account can read `mail` yet cannot use `uid` in a filter or cannot see the entry, queries may return **empty**, even when the entry exists. If an attribute lacks read permission, the server may **hide the field** instead of throwing a clear exception. Therefore, testing only that "the request returns HTTP 200" is insufficient.
 
-Ngoài ra, với một số directory, quyền trên entry, parent/children và attribute được tách riêng. Tài khoản tạo user có thể cần quyền **tạo con tại OU cha**, không đơn thuần quyền sửa `cn` ở entry con; tài khoản xóa/rename cũng có yêu cầu quyền riêng. Phải kiểm tra theo server thực tế.
+In addition, on some directories, permissions on the entry, parent/children, and attributes are separated. A user-creation account may need **create-child permission on the parent OU**, not merely permission to edit `cn` on child entries; delete/rename accounts also have specific permission requirements. Always verify against the actual target server.
 
-### 4.3. Quyền sửa attribute không bằng quyền sửa cả entry
+### 4.3. Attribute Write Permission Does Not Equal Full Entry Write Permission
 
-Nhu cầu “đổi email” chỉ cần cập nhật `mail`. Không nên cấp quyền sửa tùy ý:
+The need to "change email" only requires updating `mail`. Do not grant arbitrary write access to:
 
-- `objectClass`: có thể làm thay đổi loại entry hoặc phá schema.
-- `userPassword` và các thuộc tính xác thực: có ý nghĩa bảo mật riêng.
-- `member` của nhóm đặc quyền: có thể dẫn đến leo thang quyền ở hệ thống downstream.
-- `uid`/DN/RDN: đổi định danh có thể khiến tham chiếu và ACL lệch.
-- Thuộc tính operational, owner, ACL hoặc metadata hệ thống (tùy directory).
+- `objectClass`: can alter entry type or break schema.
+- `userPassword` and authentication attributes: carry distinct security implications.
+- `member` of privileged groups: can lead to privilege escalation in downstream systems.
+- `uid`/DN/RDN: changing identifiers can break references and ACLs.
+- Operational attributes, owner, ACL, or system metadata (directory-dependent).
 
-Do đó, quyền write phải áp dụng **theo attribute** khi directory hỗ trợ, đồng thời service chỉ cho phép field được duyệt. Không dùng “quyền write toàn `ou=people`” chỉ để cập nhật một email.
+Therefore, write permissions should be applied **per attribute** when supported by the directory, while the service allows only approved fields. Never grant "write access across all of `ou=people`" just to update an email address.
 
-## 5. Thực thi chính sách ở LDAP server
+## 5. Enforcing Policy on the LDAP Server
 
-Tài khoản dịch vụ và ACL phải được **quản trị bởi người có quyền thay đổi directory**, không phải ứng dụng tự cấp quyền cho chính mình khi khởi động. Thực hiện thay đổi trên LDAP test trước, xác minh các thao tác bị cấm, rồi triển khai theo quy trình change management.
+Service accounts and ACLs must be **administered by staff authorized to modify the directory**, not self-granted by the application at startup. Apply changes on a test LDAP first, verify forbidden operations are denied, and deploy through change management.
 
-### 5.1. Chính sách ở dạng độc lập nhà cung cấp
+### 5.1. Vendor-Neutral Policy Form
 
-Ví dụ chính sách **khái niệm**, không phải cú pháp `olcAccess` hay PowerShell:
+A **conceptual** policy example, not `olcAccess` or PowerShell syntax:
 
 ```text
 IDENTITY  uid=svc-people-reader,ou=service-accounts,dc=example,dc=org
-ALLOW     search/compare/read trên ou=people
-          cho uid,cn,sn,mail và phần quyền entry cần để trả kết quả
-DENY      add,modify,delete,rename; đọc mật khẩu; truy cập vùng quản trị
+ALLOW     search/compare/read on ou=people
+          for uid,cn,sn,mail and entry permissions needed to return results
+DENY      add,modify,delete,rename; reading passwords; accessing admin areas
 
 IDENTITY  uid=svc-profile-editor,ou=service-accounts,dc=example,dc=org
-ALLOW     tìm user trong ou=people bằng uid
-ALLOW     modify chỉ mail và telephoneNumber trên entry user hợp lệ
+ALLOW     locate user in ou=people by uid
+ALLOW     modify only mail and telephoneNumber on valid user entries
 DENY      member,objectClass,userPassword,uid/RDN,delete,rename
 
 IDENTITY  uid=svc-group-maintainer,ou=service-accounts,dc=example,dc=org
-ALLOW     đọc và modify member tại cn=developers,ou=groups
-DENY      mọi nhóm khác, đặc biệt cn=admins
+ALLOW     read and modify member on cn=developers,ou=groups
+DENY      all other groups, especially cn=admins
 ```
 
-Cần làm rõ “modify” gồm những gì. Trong LDAP, `ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE` và `REMOVE_ATTRIBUTE` đều là phép Modify; một số ACL **không** diễn đạt riêng ba loại thao tác này mà chỉ cho phép/không cho phép ghi attribute. Nếu nghiệp vụ chỉ cho **thêm một member** nhưng tuyệt đối không được xóa mọi member bằng REPLACE, phải có lớp kiểm soát nghiệp vụ, hoặc cơ chế policy/constraint đặc thù server; đừng giả định quyền `write member` tự phân biệt ADD và REPLACE.
+Clarify what "modify" covers. In LDAP, `ADD_ATTRIBUTE`, `REPLACE_ATTRIBUTE`, and `REMOVE_ATTRIBUTE` are all Modify operations; some ACL models do **not** express these three individually, only allowing or denying attribute writes. If business logic only permits **adding one member** and strictly forbids wiping all members via REPLACE, enforce that in business logic or via server-specific policy/constraints; never assume `write member` distinguishes ADD from REPLACE.
 
-### 5.2. OpenLDAP và Active Directory khác nhau
+### 5.2. OpenLDAP and Active Directory Differ
 
-| Directory | Nơi kiểm soát điển hình | Lưu ý |
+| Directory | Typical control mechanism | Notes |
 | --- | --- | --- |
-| OpenLDAP | `olcAccess` trên cấu hình database (hoặc `slapd.conf` ở triển khai cũ). | Quy tắc có thứ tự, điều kiện target/subject, các mức như `auth`, `search`, `read`, `write`. Cấu hình sai thứ tự có thể chặn bind hoặc lộ dữ liệu. |
-| Active Directory | Access Control Entries (ACE) trên security descriptor và quyền kế thừa của OU/object. | Nhóm bảo mật, quyền tạo/xóa đối tượng con, quyền thuộc tính và extended rights phải được đánh giá riêng. |
-| Directory khác | ACI/ACL hoặc bộ policy riêng. | Không sao chép nguyên cú pháp OpenLDAP sang directory khác. |
+| OpenLDAP | `olcAccess` in database configuration (or `slapd.conf` in older setups). | Rules are ordered, with target/subject clauses and levels like `auth`, `search`, `read`, `write`. Misordering can block binds or expose data. |
+| Active Directory | Access Control Entries (ACE) on security descriptors and OU/object inheritance. | Security groups, create/delete child object rights, property rights, and extended rights must be evaluated individually. |
+| Other directories | ACI/ACL or proprietary policy sets. | Never copy OpenLDAP syntax directly to another directory. |
 
-Ví dụ **bảng quyết định khi cấu hình OpenLDAP**, không phải bộ rule production hoàn chỉnh:
+Example **decision table when configuring OpenLDAP**, not a complete production ruleset:
 
-| Target cần kiểm tra | Chủ thể | Quyền mong muốn |
+| Target to check | Subject | Desired permissions |
 | --- | --- | --- |
-| Entry và thuộc tính `uid`, `cn`, `sn`, `mail` dưới `ou=people` | `svc-people-reader` | Đủ search/read theo chức năng, không write. |
-| `mail`/`telephoneNumber` của entry user trong `ou=people` | `svc-profile-editor` | Write đúng các attribute đó; các attr khác không được write. |
-| `member` của **đúng** `cn=developers,ou=groups` | `svc-group-maintainer` | Quyền sửa member; không sửa các nhóm khác. |
-| `userPassword` của người dùng | Ba tài khoản trên | Không đọc giá trị và không thay đổi. |
-| Entry tài khoản dịch vụ, ACL, schema | Ba tài khoản trên | Không được quản trị. |
+| Entries and `uid`, `cn`, `sn`, `mail` attributes under `ou=people` | `svc-people-reader` | Sufficient search/read for the feature, no write. |
+| `mail`/`telephoneNumber` of user entries in `ou=people` | `svc-profile-editor` | Write only those attributes; no write on other attributes. |
+| `member` of **exactly** `cn=developers,ou=groups` | `svc-group-maintainer` | Permission to edit `member`; cannot edit other groups. |
+| Users' `userPassword` | All three accounts above | Neither read values nor modify. |
+| Service account entries, ACLs, schema | All three accounts above | No administrative access. |
 
-Đối với OpenLDAP, đừng tùy tiện thêm một quy tắc `by * none` vào đầu danh sách: một ACL rộng và đặt sai thứ tự có thể vô hiệu hóa quyền `auth` cần thiết để bind, hoặc phủ lên các rule chi tiết bên dưới. Tất cả rule mới phải được kiểm thử cùng rule hiện có trong môi trường thử nghiệm.
+With OpenLDAP, do not arbitrarily prepend a `by * none` rule at the top of the list: a broad, misordered ACL can disable the `auth` access needed to bind, or shadow specific rules below it. Every new rule must be tested alongside existing rules in a test environment.
 
-## 6. Cấu hình một tài khoản chỉ đọc trong Spring Boot
+## 6. Configuring a Read-Only Account in Spring Boot
 
-Với API chỉ tra cứu người dùng, cấu hình một bind account chuyên đọc:
+For a read-only user lookup API, configure a dedicated reader bind account:
 
 ```yaml
 spring:
@@ -210,18 +210,18 @@ spring:
     password: ${LDAP_READER_PASSWORD}
 ```
 
-Ví dụ các giá trị được cấp qua environment/secret store:
+Example values injected via environment/secret store:
 
 ```text
 LDAP_READER_BIND_DN=uid=svc-people-reader,ou=service-accounts,dc=example,dc=org
-LDAP_READER_PASSWORD=(secret do hệ thống cấp; không commit vào Git)
+LDAP_READER_PASSWORD=(system-provisioned secret; never commit to Git)
 ```
 
-Spring Boot thường tự cấu hình `ContextSource` và `LdapTemplate` khi dependency LDAP và cấu hình phù hợp. Với repository ODM, Spring Data LDAP sẽ dùng infrastructure liên quan để thực hiện query theo quyền bind account của nó.
+Spring Boot typically auto-configures `ContextSource` and `LdapTemplate` when LDAP dependencies and configuration are present. For ODM repositories, Spring Data LDAP uses the associated infrastructure to run queries under its bind account permissions.
 
-**Điều không được hiểu nhầm:** đặt tên bean là `readOnlyLdapTemplate` hoặc gọi `ContextSource.getReadOnlyContext()` **không tự tước quyền ghi trên server**. API tạo context “read-only” biểu thị mục đích truy cập ở tầng framework/provider; **ACL của tài khoản bind** mới là ranh giới quyền thực tế. Cần test cố ý gửi lệnh Modify bằng chính bind account đọc và xác minh LDAP server từ chối.
+**Do not misunderstand:** naming a bean `readOnlyLdapTemplate` or calling `ContextSource.getReadOnlyContext()` **does not strip write permissions on the server**. The "read-only" context API expresses intent at the framework/provider layer; the **bind account's ACLs** remain the real permission boundary. Always test intentionally sending a Modify command with the reader bind account and verify the LDAP server rejects it.
 
-### 6.1. Ví dụ tìm người dùng chỉ lấy thuộc tính cần thiết
+### 6.1. Example User Lookup Fetching Only Needed Attributes
 
 ```java
 package com.example.directory;
@@ -263,13 +263,13 @@ public class PeopleLookupService {
 }
 ```
 
-Đoạn này chỉ tìm trong `ou=people` và yêu cầu các attr cần cho DTO; `LdapQueryBuilder` mã hóa giá trị filter, tránh ghép thô `"(uid=" + uid + ")"`. Việc thu hẹp attributes được trả về **giảm dữ liệu truyền** nhưng **không phải biện pháp phân quyền**: nếu một đoạn code khác yêu cầu `userPassword`, server vẫn phải chặn ở ACL.
+This snippet searches only within `ou=people` and requests only the attributes needed for the DTO; `LdapQueryBuilder` encodes the filter value, avoiding raw concatenation like `"(uid=" + uid + ")"`. Narrowing returned attributes **reduces data transfer**, yet **is not an authorization mechanism**: if other code requests `userPassword`, the server must still block it via ACLs.
 
-Nếu quyền đọc `mail` bị thiếu, mapper phải xử lý giá trị `null`; riêng field `uid`/`cn` mà ứng dụng coi là bắt buộc cần kiểm thử sự hiện diện. Không coi danh sách rỗng là bằng chứng user không tồn tại khi ACL có thể ẩn entry.
+If read permission for `mail` is absent, the mapper must handle `null` values; for `uid`/`cn` fields that the application treats as required, verify their presence. Do not assume an empty list proves a user does not exist when ACLs can hide entries.
 
-## 7. Tách tài khoản đọc và tài khoản sửa trong Spring LDAP
+## 7. Separating Reader and Editor Accounts in Spring LDAP
 
-Khi một ứng dụng có cả API tra cứu lẫn sửa hồ sơ, có thể cấu hình **hai `ContextSource`** khác principal và hai `LdapTemplate` riêng biệt. Ví dụ dưới đây chỉ minh họa lớp cấu hình Java; cả hai tài khoản phải được provision và gán ACL trên server **trước đó**.
+When an application exposes both lookup and profile-editing APIs, you can configure **two `ContextSource` beans** with different principals and two separate `LdapTemplate` beans. The example below only illustrates the Java configuration class; both accounts must be provisioned with server ACLs **beforehand**.
 
 ```yaml
 directory:
@@ -335,14 +335,14 @@ public class DirectoryAccessConfig {
         source.setBase(base);
         source.setUserDn(bindDn);
         source.setPassword(password);
-        return source; // Spring gọi lifecycle init của @Bean.
+        return source; // Spring invokes the @Bean init lifecycle.
     }
 }
 ```
 
-Vì đây là **multi-context** configuration, ứng dụng phải nối các repository và template với **đúng bean**; đừng kỳ vọng mọi `LdapRepository` tự chuyển từ reader sang editor khi gọi `save()`. Nếu đang dùng `@EnableLdapRepositories` hoặc Spring Boot auto-configuration, cần cấu hình rõ repository infrastructure và xử lý bean ambiguity theo phiên bản thực tế. Một lựa chọn an toàn là để repository chỉ đọc ở một module, còn mọi thao tác sửa hồ sơ đi qua một service sử dụng `@Qualifier("editorLdapTemplate")`.
+Because this is a **multi-context** configuration, the application must wire repositories and templates to the **exact intended bean**; do not expect an `LdapRepository` to switch automatically from reader to editor when `save()` is called. If using `@EnableLdapRepositories` or Spring Boot auto-configuration, configure repository infrastructure explicitly and resolve bean ambiguity per your version. A safe choice is to keep repositories read-only in one module while routing all profile updates through a service using `@Qualifier("editorLdapTemplate")`.
 
-Ví dụ tách luồng sửa:
+Example separating the edit flow:
 
 ```java
 package com.example.directory;
@@ -380,21 +380,21 @@ public class ProfileMailEditor {
 }
 ```
 
-`changeMail` phải được gọi từ một API **đã xác thực và phân quyền**, có validate email, giới hạn độ dài và kiểm tra người dùng được phép sửa DN nào. Bean editor không có nghĩa mọi người gọi Java method đều được phép thay hồ sơ. Server cũng phải giới hạn `svc-profile-editor` chỉ write `mail`/`telephoneNumber` trong subtree được duyệt.
+`changeMail` must be invoked from an **authenticated and authorized** API with email validation, length limits, and checks on which DN the user is allowed to edit. Having an editor bean does not mean every caller of the Java method is allowed to alter profiles. The server must also restrict `svc-profile-editor` to writing only `mail`/`telephoneNumber` in the approved subtree.
 
-### 7.1. Vì sao không dùng cùng bind account cho tất cả?
+### 7.1. Why Not Use the Same Bind Account for Everything?
 
-Một tài khoản duy nhất có quyền read/search, modify người dùng, thêm nhóm và delete sẽ tạo ra một ranh giới tin cậy quá rộng. Khi API tìm kiếm bị khai thác, attacker có thể dùng chính quyền bind đó để sửa hoặc xóa entry. Tách:
+A single account with rights to read/search, modify users, add group members, and delete entries creates an overly wide trust boundary. If the lookup API is exploited, an attacker can use that same bind identity to alter or delete entries. Separating:
 
-- `readerLdapTemplate` phục vụ truy vấn danh bạ;
-- `editorLdapTemplate` phục vụ thay đổi hồ sơ;
-- một service riêng, identity riêng nếu thực sự cần cập nhật `member`;
+- `readerLdapTemplate` for directory lookups;
+- `editorLdapTemplate` for profile updates;
+- a separate service and identity if updating `member` is genuinely needed;
 
-giúp giảm tác động, thuận tiện audit và xoay vòng secret độc lập. Với tác vụ ít xảy ra như onboarding, có thể đặt provisioning trong process/job riêng có kiểm soát, thay vì đưa credential ghi mạnh vào mọi instance web.
+reduces blast radius, simplifies auditing, and supports independent secret rotation. For infrequent tasks like onboarding, provisioning can be placed in a separate controlled process/job rather than distributing powerful write credentials to every web instance.
 
-## 8. LDAP Repository và ODM không thay ACL
+## 8. LDAP Repositories and ODM Do Not Replace ACLs
 
-Entity Spring Data LDAP có thể biểu diễn entry qua các annotation:
+A Spring Data LDAP entity can represent an entry via annotations:
 
 ```java
 import javax.naming.Name;
@@ -422,11 +422,11 @@ public class DirectoryPerson {
     private String email;
 
     public DirectoryPerson() {}
-    // Bổ sung getters/setters trong project thực tế.
+    // Add getters/setters in a real project.
 }
 ```
 
-Và repository:
+And repository:
 
 ```java
 import java.util.Optional;
@@ -438,25 +438,25 @@ public interface DirectoryPersonRepository
 }
 ```
 
-`@Entry(base="ou=people")` thu hẹp **vị trí mặc định** được dùng cho entity; `@Attribute` chọn các field được map; `@Id` giữ DN. Nhưng đây là **cấu hình mapping, không phải chính sách ACL**. Nếu principal bind có quyền quản trị toàn directory, một code path khác có thể sử dụng `LdapTemplate` để tác động các vùng ngoài entity.
+`@Entry(base="ou=people")` narrows the **default location** used for the entity; `@Attribute` selects mapped fields; `@Id` holds the DN. Yet this is **mapping configuration, not an ACL policy**. If the bind principal has directory-wide admin privileges, another code path can use `LdapTemplate` to affect areas outside the entity.
 
-Ngược lại, nếu directory server chặn write, gọi `repository.save(...)` với reader principal phải thất bại dù Java method và entity đã hợp lệ. Nếu DTO chỉ chứa `mail`, điều đó cũng không ngăn một method khác cố sửa `member`; cần có ACL server và phân quyền theo use case.
+Conversely, if the directory server blocks writes, calling `repository.save(...)` with a reader principal must fail even though the Java method and entity are valid. Having only `mail` in a DTO does not stop another method from trying to edit `member`; server ACLs and per-use-case authorization are required.
 
-### 8.1. Quyền áp dụng theo request thực tế
+### 8.1. Permissions Apply to the Actual Request Sent
 
-Repository `findByUid` có thể tìm bằng attribute `uid`, kiểm tra `objectClass` và đọc các field của entity. LDAP server có thể từ chối hoặc che dữ liệu khi thiếu quyền đọc cần thiết. Vì vậy, danh sách permission phải dựa trên **truy vấn thực tế được phát sinh**, không chỉ tên Java method.
+A `findByUid` repository method may search by the `uid` attribute, check `objectClass`, and read entity fields. The LDAP server may deny or hide data if required read permissions are missing. Therefore, the permission list must be based on **the actual queries generated**, not merely Java method names.
 
-Khi ứng dụng gặp lỗi không đọc được entry:
+When an application fails to read an entry:
 
-1. Xác định DN truy vấn tương đối với `ContextSource.base`.
-2. Xác định filter/attribute được yêu cầu và `objectClass`.
-3. Kiểm tra tài khoản bind đang sử dụng trong environment thực tế.
-4. Thử lại trên directory test với chính principal đó.
-5. Chỉ bổ sung **quyền tối thiểu cụ thể** nếu đã chứng minh thiếu; không đổi bind sang admin để “fix nhanh”.
+1. Identify the query DN relative to `ContextSource.base`.
+2. Identify the requested filter/attributes and `objectClass`.
+3. Verify which bind account is actually active in the environment.
+4. Reproduce on a test directory using that exact principal.
+5. Add only the **specific minimal permission** once proven missing; never switch the bind to admin as a "quick fix."
 
-## 9. Trường hợp đặc biệt: quản lý thành viên nhóm
+## 9. Special Case: Managing Group Membership
 
-Thuộc tính `member` của `groupOfNames` thường chứa nhiều DN đầy đủ. Thêm một người vào nhóm có thể triển khai bằng:
+The `member` attribute of `groupOfNames` usually stores multiple full DNs. Adding a user to a group can be implemented as:
 
 ```java
 import javax.naming.Name;
@@ -479,31 +479,31 @@ ModificationItem change = new ModificationItem(
     DirContext.ADD_ATTRIBUTE,
     new BasicAttribute("member", fullMember.toString())
 );
-// Chạy qua LdapTemplate của riêng service group maintenance.
+// Executed via the group maintenance service's dedicated LdapTemplate.
 groupTemplate.modifyAttributes(
     targetGroup, new ModificationItem[] {change}
 );
 ```
 
-Đây là đoạn minh họa logic; `groupTemplate` là một `LdapTemplate` được inject ở service quản lý nhóm, và account bind của nó phải chỉ có quyền ghi `member` ở `cn=developers`. Không đặt các giá trị DN đầy đủ do người dùng gửi trực tiếp vào member; xác minh người dùng thực sự tồn tại và thuộc phạm vi được quản lý, dùng `LdapNameBuilder` để tránh DN injection.
+This illustrates the logic; `groupTemplate` is an `LdapTemplate` injected into the group management service, and its bind account must only have write permission on `member` for `cn=developers`. Never place user-supplied full DN strings directly into `member`; verify that the user actually exists within the managed scope, and use `LdapNameBuilder` to avoid DN injection.
 
-Lưu ý **`REPLACE_ATTRIBUTE(member, DN)`** có thể thay toàn bộ thành viên của nhóm. Nhiều LDAP ACL chỉ xác định quyền `write` trên thuộc tính `member` mà **không phân biệt** ADD với REPLACE. Do đó, chính sách ứng dụng phải giới hạn loại thao tác, ghi audit và kiểm tra tính nhất quán. Nếu không cần thiết, **không cấp write `member` cho service tra cứu người dùng**.
+Note that **`REPLACE_ATTRIBUTE(member, DN)`** can overwrite the entire membership of the group. Many LDAP ACLs only define `write` permission on the `member` attribute **without distinguishing** ADD from REPLACE. Therefore, application policy must restrict operation types, record audit logs, and check consistency. If not needed, **never grant write `member` to a user-lookup service**.
 
-## 10. Bảo vệ secret và kết nối LDAP
+## 10. Protecting Secrets and LDAP Connections
 
-### 10.1. Mật khẩu tài khoản dịch vụ
+### 10.1. Service Account Passwords
 
-Không lưu secret trong code, repository Git, file cấu hình chung hoặc ví dụ copy/paste lên môi trường thật:
+Never store secrets in source code, Git repositories, shared config files, or copy/paste examples into live environments:
 
 ```yaml
-# KHÔNG DÙNG trong production:
+# DO NOT USE in production:
 spring:
   ldap:
     username: cn=admin,dc=example,dc=org
     password: super-secret-hard-coded
 ```
 
-Thay bằng secret manager, secret injection của môi trường triển khai hoặc kênh cấp phát chuyên dụng:
+Instead, use a secret manager, deployment-environment secret injection, or a dedicated provisioning channel:
 
 ```yaml
 spring:
@@ -512,66 +512,66 @@ spring:
     password: ${LDAP_READER_PASSWORD}
 ```
 
-Environment variables giúp tách secret khỏi source, nhưng **không mặc nhiên là kho secret an toàn nhất**: quyền đọc process/container, cấu hình orchestration, crash dump và hệ thống CI vẫn phải được kiểm soát. Không in `Environment`, properties hoặc exception chứa credentials ra log.
+Environment variables separate secrets from source code, yet they are **not automatically the safest secret store**: process/container read permissions, orchestration configuration, crash dumps, and CI systems must still be controlled. Never print `Environment`, properties, or exceptions containing credentials to logs.
 
-### 10.2. Sử dụng TLS đúng cách
+### 10.2. Using TLS Properly
 
-- **LDAPS** dùng kết nối TLS ngay từ đầu; **StartTLS** nâng cấp kết nối LDAP theo quy trình riêng. Không dùng `ldap://` plaintext để gửi bind credentials qua mạng không tin cậy.
-- **Xác minh chứng chỉ và tên máy chủ**, dùng truststore được quản lý; không tắt hostname verification hoặc thay trust manager “tin tất cả” để vượt lỗi.
-- Cấu hình timeout kết nối và đọc, theo dõi lỗi TLS, tránh retry vô hạn khi chứng chỉ không hợp lệ.
-- Nếu cấu hình nhiều `ContextSource`, kiểm tra **tất cả** đều dùng endpoint an toàn; đừng vô tình để context ghi dùng plaintext trong khi context đọc dùng LDAPS.
-- Với directory có nhiều endpoint/server, xác minh chính sách ACL và đồng bộ trạng thái ở nơi failover; không giả định khác server sẽ có cùng quyền nếu cấu hình chưa nhất quán.
+- **LDAPS** uses a TLS connection from the start; **StartTLS** upgrades an LDAP connection via a separate handshake. Never use plaintext `ldap://` to send bind credentials over untrusted networks.
+- **Verify certificates and hostnames**, using a managed truststore; never disable hostname verification or install a "trust-all" trust manager to bypass errors.
+- Configure connection and read timeouts, monitor TLS errors, and avoid infinite retries on invalid certificates.
+- If multiple `ContextSource` beans are configured, verify that **all** use secure endpoints; never accidentally leave a writer context on plaintext while the reader uses LDAPS.
+- When directories have multiple endpoints/servers, verify ACL policies and synchronization across failover targets; do not assume another server shares identical permissions if configuration is inconsistent.
 
-### 10.3. Xoay vòng credential
+### 10.3. Credential Rotation
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Lập danh sách ứng dụng/worker sử dụng từng principal.
-2. Chuẩn bị credential mới hoặc principal thay thế có **cùng quyền tối thiểu**.
-3. Cập nhật secret store, triển khai thay đổi có kiểm soát và kiểm thử bind/read/write được phép.
-4. Kiểm thử thao tác **bị cấm vẫn bị từ chối** sau khi đổi.
-5. Thu hồi credential cũ, kiểm tra connection pool/context còn sử dụng session cũ và theo dõi lỗi sau rollout.
+1. Inventory all applications/workers using each principal.
+2. Prepare a new credential or replacement principal with the **same least-privilege permissions**.
+3. Update the secret store, roll out the change in a controlled manner, and test allowed binds/reads/writes.
+4. Test that **forbidden operations remain rejected** after the change.
+5. Revoke the old credential, check whether connection pools/contexts still hold old sessions, and monitor errors post-rollout.
 
-Không nên dùng mã nguồn để tạo hoặc khôi phục admin secret. Nếu service account lộ credential, ngoài xoay vòng cần rà soát audit LDAP, phạm vi quyền và dữ liệu đã thay đổi.
+Never use source code to generate or recover admin secrets. If a service account credential leaks, beyond rotating it, review LDAP audit logs, permission scopes, and modified data.
 
-## 11. Kiểm thử quyền: phải có negative test
+## 11. Testing Permissions: Negative Tests Are Essential
 
-Kiểm thử chỉ xác nhận “tìm thấy Linh” không chứng minh tài khoản chỉ đọc. Cần **test thao tác đúng được phép** và **thao tác sai bắt buộc bị từ chối**, dùng đúng bind identity và đúng LDAP server test.
+Tests that only confirm "Linh was found" do not prove an account is read-only. You must **test that allowed operations succeed** and **forbidden operations are strictly rejected**, using the real bind identity against a test LDAP server.
 
-### 11.1. Ma trận kiểm thử cho từng principal
+### 11.1. Test Matrix per Principal
 
-| Kịch bản | `svc-people-reader` | `svc-profile-editor` | `svc-group-maintainer` |
+| Scenario | `svc-people-reader` | `svc-profile-editor` | `svc-group-maintainer` |
 | --- | --- | --- | --- |
-| Tìm `uid=linh` dưới `ou=people` | Cho phép. | Cho phép ở phạm vi cần thiết. | Chỉ nếu thực sự cần; nếu không, từ chối. |
-| Đọc `cn`/`mail` của Linh | Cho phép nếu trong danh sách attr được duyệt. | Cho phép ở mức cần để sửa. | Không mặc định cấp. |
-| `REPLACE mail` của Linh | **Từ chối.** | Cho phép. | **Từ chối.** |
-| `REMOVE userPassword` hoặc đổi password | **Từ chối.** | **Từ chối.** | **Từ chối.** |
-| Tạo user mới trong `ou=people` | **Từ chối.** | **Từ chối.** | **Từ chối.** |
-| Xóa `uid=linh` | **Từ chối.** | **Từ chối.** | **Từ chối.** |
-| `ADD member` ở nhóm `developers` | **Từ chối.** | **Từ chối.** | Cho phép. |
-| `ADD member` ở nhóm `admins` | **Từ chối.** | **Từ chối.** | **Từ chối.** |
-| Sửa entry dưới `ou=service-accounts` | **Từ chối.** | **Từ chối.** | **Từ chối.** |
+| Search `uid=linh` under `ou=people` | Allowed. | Allowed within needed scope. | Only if genuinely needed; otherwise deny. |
+| Read Linh's `cn`/`mail` | Allowed if in approved attribute list. | Allowed to the extent needed for editing. | Not granted by default. |
+| `REPLACE mail` on Linh | **Denied.** | Allowed. | **Denied.** |
+| `REMOVE userPassword` or change password | **Denied.** | **Denied.** | **Denied.** |
+| Create new user in `ou=people` | **Denied.** | **Denied.** | **Denied.** |
+| Delete `uid=linh` | **Denied.** | **Denied.** | **Denied.** |
+| `ADD member` on `developers` group | **Denied.** | **Denied.** | Allowed. |
+| `ADD member` on `admins` group | **Denied.** | **Denied.** | **Denied.** |
+| Modify entries under `ou=service-accounts` | **Denied.** | **Denied.** | **Denied.** |
 
-Tùy directory, “không được đọc” có thể thể hiện bằng **kết quả rỗng hoặc attribute bị ẩn**, không nhất thiết là exception `NoPermissionException`. Nhưng với Modify bị cấm, LDAP server thường trả `insufficientAccessRights` (result code **50**). Phải đối chiếu cả **trạng thái entry sau lệnh** để chắc chắn không có thay đổi ngoài ý muốn.
+Depending on the directory, "not readable" may manifest as **empty results or hidden attributes**, not necessarily a `NoPermissionException`. For forbidden Modify operations, however, LDAP servers typically return `insufficientAccessRights` (result code **50**). Always compare **entry state after the command** to ensure no unintended modification occurred.
 
-### 11.2. Unit test và integration test khác nhau
+### 11.2. Unit Tests and Integration Tests Differ
 
-Unit test với mock:
+Unit tests with mocks:
 
-- Xác minh controller/service chỉ gọi đúng template được inject theo vai trò.
-- Xác minh validate/authorize trước khi tạo DN hoặc sửa thuộc tính.
-- Không chứng minh LDAP server áp ACL đúng.
+- Verify controllers/services invoke only the template injected for the role.
+- Verify validation/authorization runs before constructing a DN or modifying attributes.
+- Do not prove the LDAP server enforces ACLs properly.
 
-Integration test trên LDAP server test:
+Integration tests against a test LDAP server:
 
-- Bind bằng chính `svc-people-reader`, không phải admin.
-- Thử search được phép, Modify bị cấm, Delete bị cấm, truy cập subtree ngoài phạm vi bị chặn.
-- Bind bằng `svc-profile-editor`, xác minh sửa `mail` thành công nhưng sửa `member`/`userPassword` thất bại.
-- Kiểm tra ACL vẫn hoạt động sau xoay vòng secret và khi nhiều instance ứng dụng chạy.
+- Bind as `svc-people-reader` itself, not admin.
+- Test allowed searches, forbidden Modify, forbidden Delete, and blocked access to out-of-scope subtrees.
+- Bind as `svc-profile-editor`, verify editing `mail` succeeds while editing `member`/`userPassword` fails.
+- Verify ACLs still work after secret rotation and across multiple running app instances.
 
-### 11.3. Ví dụ integration test quyền reader bị từ chối ghi
+### 11.3. Integration Test Example: Reader Denied Write
 
-Giả sử Spring Test đã inject hai bean `readerLdapTemplate` và `editorLdapTemplate` như mục 7, directory test có `uid=linh`. Đoạn test đọc trước/sau để bảo đảm bị từ chối không làm đổi mail:
+Suppose Spring Test injects `readerLdapTemplate` and `editorLdapTemplate` as in Section 7, and the test directory contains `uid=linh`. This test reads before and after to verify the rejected operation does not alter `mail`:
 
 ```java
 package com.example.directory;
@@ -635,13 +635,13 @@ class DirectoryLeastPrivilegeIT {
 }
 ```
 
-Ví dụ giả định LDAP provider/Spring LDAP ánh xạ lỗi quyền thành `org.springframework.ldap.NoPermissionException`. Một số server có thể trả loại lỗi khác hoặc che dữ liệu; cần điều chỉnh assertion theo contract của directory thực tế. Test chạy trên **directory riêng, có dữ liệu seed và ACL thật**, không bao giờ dùng tài khoản production để chủ động thử ghi trái phép lên entry thật.
+This example assumes the LDAP provider/Spring LDAP maps permission errors to `org.springframework.ldap.NoPermissionException`. Some servers may return another exception type or hide data; adjust assertions to match your actual directory's contract. Tests run against a **dedicated directory with seeded data and real ACLs**—never use production accounts to actively attempt unauthorized writes against live entries.
 
-Khi môi trường test dùng dữ liệu chung và có cập nhật song song, giá trị trước/sau có thể đổi do người khác; dùng fixture riêng hoặc thiết kế isolation cho test.
+When a test environment shares data with concurrent updates, before/after values may change due to other actors; use dedicated fixtures or design test isolation.
 
-### 11.4. Kiểm tra bằng công cụ ldapsearch và ldapmodify
+### 11.4. Verifying with `ldapsearch` and `ldapmodify`
 
-Lệnh đọc LDAP test dưới danh tính reader, nhập password qua prompt:
+Command to read test LDAP as the reader identity, entering the password via prompt:
 
 ```bash
 ldapsearch -x \
@@ -651,7 +651,7 @@ ldapsearch -x \
   "(uid=linh)" dn uid cn sn mail
 ```
 
-Để **test phủ định** quyền ghi, chuẩn bị LDIF chỉ sửa một entry kiểm thử và chạy bằng tài khoản reader trong môi trường cô lập:
+For a **negative test** of write permissions, prepare an LDIF modifying only a test entry and run it with the reader account in an isolated environment:
 
 ```ldif
 dn: uid=lab-user,ou=people,dc=example,dc=org
@@ -667,32 +667,32 @@ ldapmodify -x \
   -f forbidden-change.ldif
 ```
 
-Kỳ vọng LDAP server **từ chối** thao tác, và sau đó `ldapsearch` xác nhận mail của `lab-user` không đổi. Nếu lệnh modify thành công, đó là **lỗ hổng ACL** cần sửa ở server, không phải kết quả kiểm thử thành công. Không chạy lệnh này ở production; đây là kiểm thử chủ động thử thao tác bị cấm.
+The LDAP server is expected to **reject** the operation, and a subsequent `ldapsearch` confirms `lab-user`'s `mail` remained unchanged. If the modify succeeds, that is an **ACL vulnerability** to fix on the server, not a successful test. Never run this command in production; it is an active test attempting a forbidden operation.
 
-## 12. Phân biệt lỗi quyền, lỗi dữ liệu và lỗi dịch vụ
+## 12. Distinguishing Permission Errors, Data Errors, and Service Errors
 
-LDAP có nhiều mã lỗi; không phải lỗi nào cũng cần tăng quyền cho service account.
+LDAP has many result codes; not every error requires granting more privileges to a service account.
 
-| Triệu chứng | Khả năng | Hướng chẩn đoán |
+| Symptom | Likely cause | Diagnostic direction |
 | --- | --- | --- |
-| `insufficientAccessRights` / result code 50 | ACL không cho phép thao tác đích. | So sánh ma trận quyền; chỉ bổ sung quyền cần thiết nếu nghiệp vụ hợp lệ. |
-| `noSuchObject` / code 32 | DN sai/không tồn tại **hoặc server che thông tin**. | Kiểm tra base DN, OU, entry và ACL bằng tài khoản kiểm thử có thẩm quyền. |
-| Search trả `[]` | Không có entry khớp, filter sai, **hoặc thiếu quyền search**. | Đối chiếu truy vấn dưới principal có quyền phù hợp trên directory test. |
-| Thiếu `mail` trong kết quả | Attribute không có giá trị **hoặc bị ACL ẩn**. | Kiểm tra thuộc tính thực tế và quyền đọc trên test server. |
-| `invalidCredentials` / code 49 | Bind DN/secret sai, account bị khóa/hết hạn. | Kiểm tra secret lifecycle; không nhầm với quyền write. |
-| `objectClassViolation` / code 65 | Entry sau sửa không còn hợp schema. | Kiểm tra attribute bắt buộc, `objectClass` và syntax. |
-| `attributeOrValueExists` / code 20 | Thêm giá trị đã tồn tại. | Điều chỉnh nghiệp vụ idempotent, không tăng quyền. |
-| `unavailable` / code 52 hoặc lỗi communication | Server/network không sẵn sàng. | Kiểm tra TLS, DNS, timeout, endpoint, health. |
+| `insufficientAccessRights` / result code 50 | ACL does not permit the target operation. | Compare against the permission matrix; add only the required privilege if business-valid. |
+| `noSuchObject` / code 32 | Wrong/non-existent DN **or server hiding info**. | Check base DN, OU, entry, and ACLs using an authorized test account. |
+| Search returns `[]` | No matching entry, wrong filter, **or missing search permission**. | Compare query under an appropriately privileged principal on the test directory. |
+| Missing `mail` in result | Attribute has no value **or is hidden by ACL**. | Check actual attribute values and read permissions on the test server. |
+| `invalidCredentials` / code 49 | Wrong bind DN/secret, locked/expired account. | Check secret lifecycle; do not confuse with write permission. |
+| `objectClassViolation` / code 65 | Modified entry violates schema. | Check required attributes, `objectClass`, and syntax. |
+| `attributeOrValueExists` / code 20 | Adding a value that already exists. | Make business logic idempotent; do not escalate permissions. |
+| `unavailable` / code 52 or communication error | Server/network unavailable. | Check TLS, DNS, timeouts, endpoints, health. |
 
-Spring LDAP thường bọc các checked `javax.naming.NamingException` của JNDI thành runtime exception, ví dụ `org.springframework.ldap.NoPermissionException` và `org.springframework.ldap.CommunicationException`. Khi xây API, không chuyển thông điệp LDAP thô hoặc DN nhạy cảm trực tiếp vào HTTP response. Lỗi bind của **tài khoản dịch vụ** là sự cố backend, không mặc nhiên là HTTP `401` của người dùng cuối.
+Spring LDAP usually wraps JNDI checked `javax.naming.NamingException`s into runtime exceptions such as `org.springframework.ldap.NoPermissionException` and `org.springframework.ldap.CommunicationException`. When building APIs, never forward raw LDAP messages or sensitive DNs directly into HTTP responses. A **service account** bind failure is a backend incident, not automatically an end-user HTTP `401`.
 
-Nếu endpoint tra cứu chỉ trả `404` cho mọi kết quả rỗng, ứng dụng có thể vô tình che lỗi ACL; thêm health check và integration test với đúng principal để phát hiện.
+If a lookup endpoint returns `404` for every empty result, the application may accidentally mask ACL errors; add health checks and integration tests with the real principal to detect them.
 
-## 13. Vận hành, audit và rà soát quyền định kỳ
+## 13. Operations, Auditing, and Periodic Permission Review
 
-### 13.1. Ghi audit đúng nguồn
+### 13.1. Logging Audit Trails at the Right Source
 
-LDAP server có thể chỉ thấy `svc-profile-editor` sửa `mail`. Để biết **người dùng HTTP nào** yêu cầu sửa, ứng dụng cần audit ở tầng nghiệp vụ:
+The LDAP server may only see `svc-profile-editor` modifying `mail`. To know **which HTTP user** requested the edit, the application needs business-layer auditing:
 
 ```text
 requestId=41ab2
@@ -703,82 +703,82 @@ ldapPrincipal=svc-profile-editor
 result=SUCCESS
 ```
 
-Không cần ghi toàn bộ email cũ/mới, password, secret hoặc DN chứa dữ liệu cá nhân vào log công khai. Với yêu cầu forensic, tổ chức có thể dùng audit store được phân quyền và thời hạn lưu rõ ràng; correlate với log của directory qua request ID/thời điểm/đối tượng theo dữ liệu được phép.
+Do not write full old/new email addresses, passwords, secrets, or DNs containing personal data into general-access logs. For forensic needs, organizations can use an access-controlled audit store with clear retention limits, correlating with directory logs via permitted fields like request ID, timestamp, and target category.
 
-### 13.2. Phát hiện dấu hiệu cấp quyền quá rộng
+### 13.2. Detecting Overly Broad Permissions
 
-Theo dõi:
+Monitor for:
 
-- Số lệnh Modify/Delete bị từ chối từ tài khoản vốn chỉ đọc.
-- Truy vấn ở những OU tài khoản không có nhiệm vụ truy cập.
-- Tăng đột biến số entry search hoặc số attribute được yêu cầu.
-- Lỗi bind liên tục có thể do credential bị xoay vòng chưa đồng bộ hoặc hành vi bất thường.
-- Ghi vào `member` của nhóm nhạy cảm hoặc thay `userPassword` từ tài khoản không có nghiệp vụ đó.
-- Tài khoản không còn owner/ứng dụng sử dụng nhưng vẫn có quyền hoặc secret còn hiệu lực.
+- Rejected Modify/Delete operations from accounts meant to be read-only.
+- Queries against OUs an account has no business accessing.
+- Sudden spikes in searched entries or requested attributes.
+- Repeated bind failures, which may indicate unsynchronized rotated credentials or abnormal activity.
+- Writes to `member` of sensitive groups or changes to `userPassword` from accounts without that function.
+- Accounts with no remaining owner or active application that still retain permissions or valid secrets.
 
-### 13.3. Quy trình cấp và thu hồi quyền
+### 13.3. Provisioning and Revocation Lifecycle
 
-| Thời điểm | Hành động |
+| Stage | Action |
 | --- | --- |
-| Thiết kế chức năng | Ghi rõ use case, subtree, attribute, operation và người sở hữu. |
-| Trước triển khai | Provision principal, đặt ACL tối thiểu, tạo secret an toàn. |
-| Kiểm thử | Chạy test allow **và** deny với chính bind identity. |
-| Khi thay đổi chức năng | Rà soát phần quyền mới cần thiết; không mở rộng wildcard theo thói quen. |
-| Theo chu kỳ | Đối chiếu quyền đang cấp với ứng dụng/owner đang hoạt động. |
-| Khi sự cố/lộ secret | Thu hồi/rotate credential, rà soát audit và trạng thái dữ liệu đã sửa. |
-| Khi ngừng dịch vụ | Thu hồi ACL và vô hiệu hóa/xóa account theo chính sách tổ chức. |
+| Feature design | Document use case, subtree, attributes, operations, and owner. |
+| Pre-deployment | Provision principal, set least-privilege ACLs, create secret securely. |
+| Testing | Run allow **and** deny tests using the exact bind identity. |
+| Feature changes | Review only the newly required permissions; never widen wildcards out of habit. |
+| Periodic review | Reconcile granted privileges against active applications and owners. |
+| Incident / secret leak | Revoke/rotate credentials, review audit trails and modified data state. |
+| Service retirement | Revoke ACLs and disable/delete the account per organizational policy. |
 
-Tài khoản admin/break-glass nếu tồn tại phải được quản lý riêng, có phê duyệt, audit và thời hạn sử dụng; không cấu hình nó làm tài khoản mặc định cho ứng dụng thường ngày.
+If admin/break-glass accounts exist, manage them separately with approvals, auditing, and time bounds; never configure them as default accounts for everyday applications.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-| Cách làm sai | Vì sao rủi ro | Cách làm tốt hơn |
+| Wrong practice | Why it is risky | Better practice |
 | --- | --- | --- |
-| Dùng `cn=admin` cho mọi `LdapRepository`. | Lỗi ứng dụng có thể tác động toàn directory. | Tạo principal chuyên dụng, quyền theo use case/OU/attribute. |
-| Tin rằng `getReadOnlyContext()` là ACL. | Không chứng minh server từ chối Modify. | Kiểm tra bằng negative integration test dưới đúng principal. |
-| Chỉ giới hạn DTO, không giới hạn quyền bind. | Code path khác có thể đọc/ghi attribute nhạy cảm. | Server ACL + DTO allowlist + Spring Security. |
-| Cấp `write` cả `ou=groups` để thêm user vào developers. | Có thể sửa nhóm admin. | Chỉ cấp đúng group/attribute cần thiết và giới hạn operation trong service. |
-| Thấy search rỗng thì mặc định entry không tồn tại. | ACL có thể ẩn entry hoặc field. | Kiểm tra search/compare/read ACL và dữ liệu trên directory test. |
-| Thiếu quyền thì tăng tài khoản lên admin. | Che lỗi thiết kế, mở rộng bề mặt tấn công. | Xác định chính xác quyền search/read/write cần bổ sung. |
-| Gửi bind password qua `ldap://` plaintext. | Dễ bị lộ trên đường truyền. | LDAPS/StartTLS và xác thực chứng chỉ. |
-| Log cả connection properties khi khởi động. | Có thể lộ credential từ environment/secret store. | Mask/redact và chỉ log metadata cần thiết. |
-| Một bean `LdapTemplate` được dùng cho mọi nhiệm vụ. | Khó tách quyền và audit. | Tách context/service hoặc process theo mức đặc quyền. |
-| Chỉ test trường hợp được phép. | ACL quá rộng vẫn có thể “pass”. | Bổ sung kiểm thử thao tác bị cấm và trạng thái sau lệnh. |
-| Gắn `@Transactional` và coi mọi thao tác LDAP được rollback. | Không có ACID mặc định xuyên nhiều request/LDAP+SQL. | Thiết kế bù trừ hoặc giới hạn phạm vi cập nhật theo khả năng server. |
+| Using `cn=admin` for every `LdapRepository`. | An application bug can impact the entire directory. | Create dedicated principals scoped by use case/OU/attribute. |
+| Believing `getReadOnlyContext()` is an ACL. | Does not prove the server rejects Modify. | Verify with negative integration tests under the real principal. |
+| Limiting only the DTO without limiting bind permissions. | Other code paths can read/write sensitive attributes. | Server ACLs + DTO allowlist + Spring Security. |
+| Granting `write` on all of `ou=groups` just to add users to `developers`. | Could modify admin groups. | Grant only the specific group/attribute needed and constrain operations in the service. |
+| Assuming an empty search means the entry does not exist. | ACLs can hide entries or fields. | Check search/compare/read ACLs and data on a test directory. |
+| Upgrading an account to admin when facing permission errors. | Masks design flaws and expands attack surface. | Identify the exact search/read/write permission needed. |
+| Sending bind passwords over plaintext `ldap://`. | Easily exposed in transit. | LDAPS/StartTLS and certificate validation. |
+| Logging all connection properties on startup. | Can leak credentials from environment/secret stores. | Mask/redact and log only necessary metadata. |
+| Using a single `LdapTemplate` bean for every task. | Hard to separate privileges and audit trails. | Separate contexts/services or processes by privilege level. |
+| Testing only allowed cases. | Overly permissive ACLs can still "pass." | Add tests for forbidden operations and post-command state. |
+| Annotating `@Transactional` assuming all LDAP operations roll back. | No default ACID across multiple requests or LDAP+SQL. | Design compensation or scope updates according to server capabilities. |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-1. Thiết kế ma trận quyền cho ứng dụng chỉ cần tìm người dùng theo `uid` và trả `cn`/`mail`. Nêu rõ những attribute và thao tác **không** được cấp.
-2. Một service thay `mail` của người dùng trong `ou=people`. Hãy đề xuất DN tài khoản dịch vụ, phạm vi subtree, quyền đọc tối thiểu để tìm entry và quyền write chính xác.
-3. Vì sao một tài khoản có quyền sửa `member` của **mọi** group nguy hiểm hơn tài khoản chỉ sửa `cn=developers`? Nêu tình huống leo thang quyền.
-4. Cấu hình `readerLdapTemplate` và `editorLdapTemplate` với hai `ContextSource`; giải thích tại sao repository không được tự động đổi principal theo tên method.
-5. Viết integration test dùng reader account cố sửa `mail` và xác minh server từ chối. Sau đó thêm negative test sửa `userPassword` và truy cập `ou=service-accounts`.
-6. Search `(uid=linh)` trả danh sách rỗng với reader account nhưng admin test thấy entry tồn tại. Liệt kê cách kiểm tra search base, filter, `objectClass` và ACL mà không vội tăng quyền.
-7. Một backend dùng chung principal admin cho tra cứu và sửa group. Đề xuất kế hoạch phân tách tài khoản và xoay vòng secret theo từng bước, không làm gián đoạn các API chỉ đọc.
-8. Giải thích vì sao `@PreAuthorize` chỉ là một lớp bảo vệ và cần LDAP ACL; đề xuất cách lưu audit để đối chiếu người dùng HTTP và service principal.
+1. Design a permission matrix for an application that only searches users by `uid` and returns `cn`/`mail`. Explicitly state which attributes and operations must **not** be granted.
+2. A service updates users' `mail` in `ou=people`. Propose the service account DN, subtree scope, minimum read permissions needed to locate entries, and exact write permissions.
+3. Why is an account allowed to edit `member` of **all** groups more dangerous than one limited to `cn=developers`? Describe a privilege escalation scenario.
+4. Configure `readerLdapTemplate` and `editorLdapTemplate` with two `ContextSource` beans; explain why a repository will not automatically switch principals based on method names.
+5. Write an integration test using the reader account to attempt updating `mail` and verify the server rejects it. Then add negative tests for editing `userPassword` and accessing `ou=service-accounts`.
+6. Searching `(uid=linh)` returns an empty list with the reader account, yet an admin test sees the entry exists. List how to inspect search base, filter, `objectClass`, and ACLs without rushing to escalate permissions.
+7. A backend shares an admin principal for both lookup and group editing. Propose a step-by-step plan to separate accounts and rotate secrets without disrupting read-only APIs.
+8. Explain why `@PreAuthorize` is only one defense layer and LDAP ACLs are still needed; propose how to record audit logs correlating HTTP users with service principals.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Mỗi tài khoản dịch vụ có owner và use case rõ ràng.
-- [ ] Quyền đã giới hạn theo DN/subtree, operation và attribute.
-- [ ] Không dùng tài khoản admin mặc định cho truy vấn thông thường.
-- [ ] Đã phân biệt quyền người dùng API với quyền LDAP bind.
-- [ ] Kết nối sử dụng LDAPS/StartTLS và xác thực chứng chỉ.
-- [ ] Secret lấy từ kênh được quản lý, không hard-code hoặc ghi log.
-- [ ] Repository/`LdapTemplate` dùng đúng `ContextSource` đã phân quyền.
-- [ ] Test được **cả trường hợp cho phép và từ chối** trên LDAP server test.
-- [ ] Hệ thống phân biệt lỗi ACL với lỗi DN, schema, xác thực và network.
-- [ ] Có kế hoạch rotate credential, audit và thu hồi quyền.
+- [ ] Every service account has a clear owner and use case.
+- [ ] Permissions are restricted by DN/subtree, operation, and attribute.
+- [ ] No admin account is used by default for normal queries.
+- [ ] API user permissions and LDAP bind permissions are kept distinct.
+- [ ] Connections use LDAPS/StartTLS with certificate verification.
+- [ ] Secrets come from managed channels, never hard-coded or logged.
+- [ ] Repositories/`LdapTemplate` use the properly privileged `ContextSource`.
+- [ ] **Both allowed and denied cases** are tested against a test LDAP server.
+- [ ] The system distinguishes ACL errors from DN, schema, auth, and network errors.
+- [ ] Credential rotation, auditing, and permission revocation plans exist.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, cấu hình và làm việc với directory.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository, ODM, query và CRUD.
-- [Spring Security Reference — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html): phân quyền tại tầng HTTP/method.
-- [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình kết nối và auto-configuration Spring LDAP.
-- [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin24/access-control.html): mô hình `olcAccess`, phạm vi target, subject và quyền theo mức.
-- [Microsoft Learn — Active Directory Security](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/): quản lý quyền đối tượng, OU và danh tính dịch vụ trong Active Directory.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Bind, Modify, result codes và authorization errors.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DN, entry, attribute, `objectClass` và schema.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): yêu cầu an toàn cho LDAP authentication.
-- [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515): tạo filter và escaping an toàn.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, configuration, and working with directories.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories, ODM, queries, and CRUD.
+- [Spring Security Reference — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html): HTTP/method-level authorization.
+- [Spring Boot Reference — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): connection configuration and Spring LDAP auto-configuration.
+- [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin24/access-control.html): `olcAccess` model, target/subject scopes, and access levels.
+- [Microsoft Learn — Active Directory Security](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/): managing object permissions, OUs, and service identities in Active Directory.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Bind, Modify, result codes, and authorization errors.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DNs, entries, attributes, `objectClass`, and schemas.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): security requirements for LDAP authentication.
+- [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515): safe filter construction and escaping.

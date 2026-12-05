@@ -1,25 +1,25 @@
-# Correlation ID trong log
+# Correlation ID in logs
 
-Một luồng nghiệp vụ thường đi qua nhiều module, listener bất đồng bộ và đôi khi cả message broker hoặc service bên ngoài. Khi một bước thất bại, log của từng thành phần có thể nằm ở nhiều thread, nhiều process và nhiều hệ thống. Nếu không có một định danh chung, người vận hành phải tìm theo timestamp hoặc nội dung message, rất dễ bỏ sót một bước hoặc ghép nhầm hai luồng chạy đồng thời.
+A business flow often spans multiple modules, asynchronous listeners, and sometimes message brokers or external services. When a step fails, the logs from each component may reside across different threads, processes, and systems. Without a shared identifier, operators have to search by timestamps or message contents, making it easy to miss a step or accidentally merge two concurrent flows.
 
-Correlation ID là định danh được giữ xuyên suốt một luồng công việc để liên kết các log và event có liên quan. Trong ứng dụng Spring Modulith, correlation ID giúp theo dõi event từ module phát tới các listener nhận; khi event được chuyển qua broker, ID này tiếp tục được truyền trong metadata hoặc message header. Nó bổ sung cho trace ID, event ID và các định danh nghiệp vụ, mỗi loại có mục đích riêng.
+A correlation ID is an identifier preserved throughout a workflow to link related logs and events. In a Spring Modulith application, a correlation ID helps track an event from the publishing module to the receiving listeners; when an event is forwarded through a broker, this ID continues to be carried in metadata or message headers. It complements trace IDs, event IDs, and business identifiers, each serving a distinct purpose.
 
-Bài này trình bày cách tạo, xác thực, truyền và ghi correlation ID; cách kết hợp với MDC, structured logging và distributed tracing; cùng các quy tắc cần giữ khi xử lý bất đồng bộ, retry và kiểm thử.
+This article covers how to generate, validate, propagate, and log correlation IDs; how to combine them with MDC, structured logging, and distributed tracing; and the rules to uphold during asynchronous processing, retries, and testing.
 
-## 1. Correlation ID giải quyết vấn đề gì?
+## 1. What problem does a correlation ID solve?
 
-Giả sử một yêu cầu đặt hàng đi qua các bước:
+Suppose an order placement request passes through these steps:
 
-1. API nhận yêu cầu và tạo đơn hàng.
-2. Module Order publish OrderPlaced.
-3. Listener của Inventory giữ hàng.
-4. Listener của Payment yêu cầu thanh toán.
-5. Một integration adapter gửi message tới broker.
-6. Consumer Shipping tạo vận đơn.
+1. The API receives the request and creates an order.
+2. The Order module publishes OrderPlaced.
+3. The Inventory listener reserves stock.
+4. The Payment listener requests payment.
+5. An integration adapter sends a message to a broker.
+6. The Shipping consumer creates a shipment.
 
-Mỗi bước có thể chạy ở thread hoặc process khác nhau. Một lỗi tại Shipping cần được liên kết ngược về yêu cầu đặt hàng ban đầu và các bước đã xảy ra trước đó.
+Each step may run in a different thread or process. A failure in Shipping needs to be traced back to the original order request and the preceding steps.
 
-Correlation ID cung cấp một khóa chung cho toàn bộ luồng:
+A correlation ID provides a shared key for the entire flow:
 
 ~~~text
 HTTP request
@@ -44,48 +44,48 @@ Order module
                    correlationId = corr-8f31
 ~~~
 
-Khi tìm log theo corr-8f31, người vận hành có thể nhìn thấy các bước thuộc cùng một quy trình dù chúng xảy ra ở nhiều thành phần. Correlation ID hỗ trợ điều tra và đối chiếu; nó không tự bảo đảm event được giao thành công, không thay thế transaction và không ngăn xử lý trùng.
+When searching logs by corr-8f31, operators can view the steps belonging to the same workflow even though they occurred across multiple components. A correlation ID aids investigation and reconciliation; it does not by itself guarantee successful event delivery, replace transactions, or prevent duplicate processing.
 
-## 2. Phân biệt correlation ID với các định danh khác
+## 2. Distinguishing correlation ID from other identifiers
 
-Không nên dùng một ID duy nhất cho mọi mục đích. Các định danh sau có phạm vi và vòng đời khác nhau:
+Do not use a single ID for every purpose. The following identifiers have different scopes and lifecycles:
 
-| Định danh | Phạm vi | Dùng để |
+| Identifier | Scope | Used for |
 |---|---|---|
-| correlationId | Một yêu cầu hoặc luồng nghiệp vụ | Liên kết log/event thuộc cùng luồng |
-| traceId | Một distributed trace | Gom các span được tracing system ghi nhận |
-| spanId | Một operation/span trong trace | Xác định một bước cụ thể trong trace |
-| eventId | Một event cụ thể | Nhận diện event và deduplicate |
-| causationId | Event/command gây ra event hiện tại | Truy ngược quan hệ nguyên nhân |
-| sagaId | Một quy trình saga kéo dài | Tìm trạng thái và các bước của saga |
-| aggregateId | Một đối tượng nghiệp vụ | Nhóm các thay đổi của cùng aggregate |
-| requestId | Một lần gọi HTTP hoặc RPC | Định danh request tại một boundary |
+| correlationId | A single request or business flow | Correlating logs/events belonging to the same flow |
+| traceId | A distributed trace | Grouping spans recorded by the tracing system |
+| spanId | One operation/span within a trace | Identifying a specific step in a trace |
+| eventId | One specific event | Identifying an event and deduplicating |
+| causationId | The event/command that caused the current event | Tracing direct causal relationships |
+| sagaId | A long-running saga process | Locating the state and steps of a saga |
+| aggregateId | A business object | Grouping changes to the same aggregate |
+| requestId | One HTTP or RPC call | Identifying a request at a boundary |
 
-Ví dụ, một đơn hàng có thể có:
+For example, an order may have:
 
-- correlationId chung cho luồng checkout.
-- sagaId cho quy trình fulfillment.
-- aggregateId là orderId.
-- eventId riêng cho OrderPlaced và PaymentAuthorized.
-- causationId của PaymentAuthorized trỏ về command hoặc event đã kích hoạt thao tác thanh toán.
-- traceId có thể bao phủ một đoạn xử lý phân tán; một tác vụ nền chạy lâu có thể bắt đầu trace mới nhưng vẫn giữ correlationId nghiệp vụ.
+- a shared correlationId for the checkout flow.
+- a sagaId for the fulfillment process.
+- orderId as the aggregateId.
+- separate eventIds for OrderPlaced and PaymentAuthorized.
+- a causationId on PaymentAuthorized pointing to the command or event that triggered the payment action.
+- a traceId that may span a segment of distributed execution; a long-running background job may start a new trace while retaining the business correlationId.
 
-Correlation ID thường tồn tại lâu hơn một trace đơn lẻ. Một luồng nghiệp vụ có thể gồm nhiều request, scheduled job hoặc message đến ở các thời điểm khác nhau. Trace ID không nên được dùng thay correlation ID nếu cần liên kết cả vòng đời nghiệp vụ dài.
+A correlation ID often outlives a single trace. A business flow may consist of multiple requests, scheduled jobs, or messages arriving at different times. Trace IDs should not be used in place of correlation IDs when you need to correlate an entire long-lived business lifecycle.
 
-Correlation ID cũng không phải idempotency key. Event ID hoặc một idempotency key riêng mới được dùng để ngăn side effect lặp.
+A correlation ID is also not an idempotency key. An event ID or a dedicated idempotency key is what is used to prevent duplicate side effects.
 
-## 3. Quy tắc vòng đời correlation ID
+## 3. Correlation ID lifecycle rules
 
-Trước khi triển khai, thống nhất các quy tắc:
+Before implementing, agree on these rules:
 
-- Tạo correlation ID tại boundary đầu tiên nếu request chưa có ID hợp lệ.
-- Nếu request đến từ gateway hoặc service nội bộ đáng tin cậy, có thể tiếp nhận ID đã được xác thực theo quy ước chung.
-- Giữ nguyên correlation ID khi event được chuyển sang module khác hoặc được retry.
-- Khi một event tạo ra event mới trong cùng luồng nghiệp vụ, event mới giữ correlation ID và đặt causationId bằng ID của event/command gây ra nó.
-- Một luồng nghiệp vụ độc lập bắt đầu từ scheduler hoặc batch job cần tạo correlation ID mới.
-- Không tạo correlation ID mới mỗi lần listener retry hoặc broker redeliver cùng một event.
+- Generate a correlation ID at the first boundary if the request does not already carry a valid ID.
+- If a request arrives from a trusted gateway or internal service, you may accept an already-validated ID according to a shared convention.
+- Keep the correlation ID unchanged when an event is passed to another module or retried.
+- When an event produces a new event within the same business flow, the new event keeps the correlation ID and sets causationId to the ID of the event/command that caused it.
+- An independent business flow started by a scheduler or batch job must generate a new correlation ID.
+- Do not generate a new correlation ID each time a listener retries or a broker redelivers the same event.
 
-Một quy ước metadata có thể gồm:
+A metadata convention might include:
 
 ~~~java
 public record EventMetadata(
@@ -101,17 +101,17 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-eventId định danh event hiện tại; correlationId liên kết cả luồng; causationId ghi lại nguyên nhân trực tiếp. Nếu không có event/command cha, causationId có thể để trống theo schema đã thống nhất.
+eventId identifies the current event; correlationId links the entire flow; causationId records the immediate cause. If there is no parent event/command, causationId may be left blank according to the agreed schema.
 
-Hãy dùng cùng tên field và cách viết nhất quán giữa JSON payload, message headers và log. Ví dụ chọn correlationId trong Java/JSON và correlation-id trong AMQP/Kafka header.
+Use consistent field names and casing across JSON payloads, message headers, and logs. For instance, choose correlationId in Java/JSON and correlation-id in AMQP/Kafka headers.
 
-## 4. Tạo correlation ID tại HTTP boundary
+## 4. Generating correlation IDs at the HTTP boundary
 
-Với HTTP API, filter là vị trí phù hợp để xác định correlation ID trước khi controller và service ghi log. Có thể nhận header X-Correlation-ID từ gateway hoặc tạo UUID mới nếu header thiếu hay không hợp lệ.
+For HTTP APIs, a filter is the right place to establish the correlation ID before controllers and services emit logs. You can accept the X-Correlation-ID header from a gateway or generate a new UUID if the header is missing or invalid.
 
-Không nên chấp nhận chuỗi tùy ý từ request rồi đưa thẳng vào log. Hãy giới hạn độ dài và tập ký tự để tránh log injection, dữ liệu quá lớn hoặc các giá trị gây khó truy vấn.
+Do not accept arbitrary strings from a request and place them directly into logs. Enforce length and character-set limits to prevent log injection, oversized values, or values that are hard to query.
 
-Ví dụ dùng OncePerRequestFilter và SLF4J MDC:
+Example using OncePerRequestFilter and SLF4J MDC:
 
 ~~~java
 @Component
@@ -161,17 +161,17 @@ class CorrelationIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Ví dụ minh họa cơ chế. Trong ứng dụng thực tế, hãy đặt filter ở vị trí phù hợp trong filter chain để các log cần thiết đều có correlation ID. Nếu hệ thống chỉ tin header từ gateway, cần xác định gateway nào được phép gửi header và loại bỏ header do client bên ngoài tự đặt trước khi gateway gắn ID tin cậy.
+This example illustrates the mechanism. In a real application, place the filter at the right position in the filter chain so all necessary logs have the correlation ID. If the system only trusts headers from a gateway, specify which gateway is permitted to send the header and strip headers set directly by external clients before the gateway attaches a trusted ID.
 
-Có thể trả correlation ID trong response header để client cung cấp khi báo lỗi. Không dùng ID này làm bằng chứng xác thực hoặc phân quyền; biết correlation ID không được phép mở quyền truy cập log hay dữ liệu nghiệp vụ.
+You can return the correlation ID in a response header so clients can provide it when reporting errors. Do not use this ID as proof of authentication or authorization; knowing a correlation ID must never grant access to logs or business data.
 
-Nếu request header sai định dạng, tạo ID mới và có thể ghi metric đếm số header bị từ chối. Tránh log nguyên văn giá trị không hợp lệ vì nó có thể chứa dữ liệu không an toàn.
+If a request header is malformed, generate a new ID and optionally record a metric counting rejected headers. Avoid logging the invalid value verbatim because it could contain unsafe data.
 
-## 5. Đưa correlation ID vào application event
+## 5. Including correlation IDs in application events
 
-MDC chỉ là ngữ cảnh ghi log ở thread hiện tại. Nó không phải hợp đồng dữ liệu và không tự động đi theo event khi listener chạy bất đồng bộ hoặc process khác nhận message.
+MDC is only logging context on the current thread. It is not a data contract and does not automatically travel with an event when a listener runs asynchronously or another process receives a message.
 
-Vì vậy, event cần mang correlation ID rõ ràng trong metadata hoặc envelope. Có thể đưa metadata vào command ở application boundary rồi chuyển tiếp khi publish:
+Therefore, events must carry the correlation ID explicitly in metadata or an envelope. Metadata can be passed into a command at the application boundary and forwarded when publishing:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -215,15 +215,15 @@ class PlaceOrderService {
 }
 ~~~
 
-Trong ví dụ, correlation ID được truyền tường minh qua command. Với các entry point khác như scheduled job, consumer hoặc batch process, boundary tương ứng phải tạo hoặc lấy correlation ID rồi đưa vào application service.
+In this example, the correlation ID is passed explicitly through the command. For other entry points such as scheduled jobs, consumers, or batch processes, the corresponding boundary must generate or extract the correlation ID and pass it into the application service.
 
-Không nên để domain model phụ thuộc MDC hoặc đọc ThreadLocal trực tiếp. Domain/application event cần metadata rõ ràng để có thể serialize, lưu trữ, replay và kiểm thử độc lập với logging framework.
+Do not make the domain model depend on MDC or read ThreadLocal directly. Domain/application events need explicit metadata so they can be serialized, stored, replayed, and tested independently of the logging framework.
 
-## 6. Gắn correlation ID vào MDC khi xử lý listener
+## 6. Setting correlation ID in MDC during listener execution
 
-MDC (Mapped Diagnostic Context) của SLF4J cho phép gắn các giá trị theo ngữ cảnh để logging framework tự thêm vào mỗi log record. Các appender có thể đưa correlationId vào JSON log hoặc pattern text.
+SLF4J's MDC (Mapped Diagnostic Context) lets you attach contextual values so the logging framework automatically includes them in every log record. Appenders can output correlationId into JSON logs or text patterns.
 
-Với listener bất đồng bộ, không giả định MDC từ thread publish sẽ tự có ở thread listener. Hãy thiết lập ngữ cảnh từ event metadata khi bắt đầu xử lý và khôi phục giá trị cũ trong finally:
+With asynchronous listeners, do not assume MDC from the publishing thread will be present on the listener thread. Set the context from event metadata at the start of processing and restore the previous value in finally:
 
 ~~~java
 @Component
@@ -262,15 +262,15 @@ class InventoryListener {
 }
 ~~~
 
-Có thể đóng gói việc set/restore MDC thành helper dùng chung trong module infrastructure. Helper phải luôn khôi phục context trước đó, kể cả khi listener ném exception. Không chỉ gọi MDC.put mà quên remove; thread pool tái sử dụng thread nên giá trị cũ có thể rò sang event tiếp theo.
+Setting/restoring MDC can be wrapped into a shared helper in an infrastructure module. The helper must always restore the previous context, even when the listener throws an exception. Do not only call MDC.put and forget to remove it; thread pools reuse threads, so stale values can leak into the next event.
 
-MDC phục vụ logging. Nếu cần truyền correlation ID giữa các lớp, ưu tiên truyền metadata tường minh hoặc dùng context abstraction được quản lý; đừng coi MDC là nguồn dữ liệu nghiệp vụ duy nhất.
+MDC serves logging. If you need to pass correlation IDs across layers, prefer passing explicit metadata or using a managed context abstraction; do not treat MDC as the sole source of business data.
 
-## 7. Truyền context qua executor và tác vụ bất đồng bộ
+## 7. Propagating context across executors and asynchronous tasks
 
-Thread pool thường tái sử dụng thread. Thread tạo task và thread chạy task có thể khác nhau; ThreadLocal/MDC không tự động được sao chép giữa chúng.
+Thread pools routinely reuse threads. The thread creating a task and the thread executing it may differ; ThreadLocal/MDC is not automatically copied between them.
 
-Nếu task chỉ cần MDC cho log, có thể dùng TaskDecorator để chụp context khi submit và khôi phục context của worker sau khi chạy:
+If a task only needs MDC for logging, you can use a TaskDecorator to capture context on submission and restore the worker's context after execution:
 
 ~~~java
 @Bean
@@ -303,36 +303,36 @@ TaskDecorator mdcTaskDecorator() {
 }
 ~~~
 
-Gắn decorator vào executor thực sự được listener hoặc @Async sử dụng. Một TaskDecorator không có tác dụng nếu bean executor khác đang được chọn.
+Attach the decorator to the executor actually used by listeners or @Async. A TaskDecorator has no effect if a different executor bean is selected.
 
-Đối với tracing và observation context, ưu tiên cơ chế context propagation của Micrometer/Spring được hỗ trợ bởi phiên bản ứng dụng. MDC decorator ở trên chỉ sao chép map logging; nó không thay thế việc truyền trace context, security context hoặc transaction context.
+For tracing and observation context, prefer the Micrometer/Spring context propagation mechanism supported by your application version. The MDC decorator above only copies the logging map; it does not replace propagation of trace context, security context, or transaction context.
 
-Với Reactor/WebFlux, tác vụ có thể chuyển thread trong quá trình reactive pipeline. Không dựa vào ThreadLocal MDC như context duy nhất; sử dụng Reactor Context và tích hợp context propagation/tracing phù hợp. Với bất kỳ mô hình bất đồng bộ nào, event hoặc message vẫn cần mang correlation ID bền vững để có thể khôi phục sau restart.
+With Reactor/WebFlux, tasks can switch threads during a reactive pipeline. Do not rely on ThreadLocal MDC as the sole context; use Reactor Context and appropriate context propagation/tracing integration. Regardless of the asynchronous model, events or messages still need to carry a durable correlation ID so recovery works after a restart.
 
-## 8. Phân biệt correlation ID và distributed tracing
+## 8. Distinguishing correlation ID from distributed tracing
 
-Distributed tracing ghi lại đường đi của operation dưới dạng trace gồm nhiều span. Micrometer Tracing hoặc OpenTelemetry có thể tạo và truyền trace context qua HTTP, messaging và các client đã được instrument.
+Distributed tracing records the path of an operation as a trace consisting of multiple spans. Micrometer Tracing or OpenTelemetry can create and propagate trace context across HTTP, messaging, and instrumented clients.
 
-Correlation ID và trace ID bổ sung cho nhau:
+Correlation ID and trace ID complement each other:
 
-- correlationId liên kết một luồng nghiệp vụ theo quy ước của ứng dụng.
-- traceId liên kết các span trong một trace kỹ thuật.
-- spanId xác định một operation cụ thể.
-- causationId thể hiện quan hệ nguyên nhân ở mức event/command.
+- correlationId links a business flow according to the application's convention.
+- traceId links spans within a technical trace.
+- spanId identifies a specific operation.
+- causationId captures causal relationships at the event/command level.
 
-Một saga kéo dài nhiều giờ có thể đi qua nhiều trace riêng. Correlation ID nghiệp vụ vẫn giữ nguyên để tìm toàn bộ saga; tracing có thể bắt đầu trace mới cho mỗi lần xử lý và dùng span link nếu instrumentation hỗ trợ liên kết các trace có quan hệ.
+A saga lasting many hours may span multiple separate traces. The business correlation ID stays constant to find the entire saga; tracing can start a new trace for each execution segment and use span links if the instrumentation supports connecting related traces.
 
-Không tự tạo hoặc ghi đè traceId bằng correlationId. Không đặt traceId vào header traceparent theo cách thủ công nếu Micrometer/OpenTelemetry đã quản lý W3C Trace Context. Hãy để tracing instrumentation tạo span và inject/extract trace context.
+Do not generate or overwrite traceId with correlationId. Do not manually put traceId into the traceparent header if Micrometer/OpenTelemetry already manages W3C Trace Context. Let tracing instrumentation create spans and inject/extract trace context.
 
-Nếu cần tra cứu, log có thể chứa cả correlationId và traceId. Người vận hành dùng correlationId để tìm toàn bộ luồng nghiệp vụ, rồi dùng traceId để mở trace chi tiết của một đoạn xử lý.
+For lookup purposes, logs can contain both correlationId and traceId. Operators use correlationId to find the whole business flow, then use traceId to open the detailed trace for a specific processing segment.
 
-## 9. Truyền correlation ID qua message broker
+## 9. Propagating correlation ID across message brokers
 
-Khi event được externalize sang RabbitMQ, Kafka hoặc broker khác, correlation ID phải đi cùng message. Không dựa vào MDC của relay vì relay có thể chạy ở thread riêng hoặc process riêng.
+When events are externalized to RabbitMQ, Kafka, or another broker, the correlation ID must travel with the message. Do not rely on the relay's MDC because the relay may run in a separate thread or process.
 
 ### 9.1. RabbitMQ / Spring AMQP
 
-Spring AMQP cung cấp message properties để mang correlation ID và message ID:
+Spring AMQP provides message properties to carry correlation IDs and message IDs:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -359,11 +359,11 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Ở phía consumer, đọc correlation ID từ message metadata hoặc envelope, kiểm tra hai nguồn có nhất quán theo contract, rồi đưa ID vào MDC trong thời gian xử lý. Nếu payload và header mâu thuẫn, ghi nhận lỗi contract và áp dụng chính sách rõ ràng; không tùy tiện chọn một giá trị mà không có quy ước.
+On the consumer side, read the correlation ID from message metadata or envelope, verify that both sources are consistent with the contract, and place the ID into MDC for the duration of processing. If payload and header conflict, record a contract error and apply a clear policy; do not arbitrarily pick one value without a convention.
 
 ### 9.2. Kafka headers
 
-Với Kafka, producer có thể đưa correlation ID vào record header:
+With Kafka, the producer can place the correlation ID in record headers:
 
 ~~~java
 ProducerRecord<String, OrderPlacedIntegrationV1> record =
@@ -386,32 +386,32 @@ record.headers().add(
 kafkaTemplate.send(record);
 ~~~
 
-Consumer đọc header, xác minh định dạng và thiết lập log context. Nếu dùng Spring Kafka, có thể viết interceptor hoặc listener adapter để chuẩn hóa việc extract context thay vì lặp logic trong từng listener.
+The consumer reads the header, validates the format, and sets up the logging context. If using Spring Kafka, you can write an interceptor or listener adapter to standardize context extraction instead of duplicating logic in every listener.
 
-### 9.3. Header trace context
+### 9.3. Trace context headers
 
-Correlation ID là metadata của ứng dụng. Trace context như traceparent và tracestate theo chuẩn W3C và thường được tracing instrumentation tự động inject/extract. Giữ hai nhóm header tách biệt và không dùng correlation-id để thay traceparent.
+Correlation ID is application metadata. Trace context such as traceparent and tracestate follows the W3C standard and is typically injected/extracted automatically by tracing instrumentation. Keep these two header groups separate and do not use correlation-id as a substitute for traceparent.
 
-## 10. Giữ ID nhất quán khi retry, replay và compensation
+## 10. Keeping IDs consistent during retries, replays, and compensation
 
-Một số quy tắc cần giữ để log không bị chia thành nhiều luồng giả:
+Certain rules must be maintained so logs are not fragmented into multiple artificial flows:
 
-| Tình huống | correlationId | eventId | causationId |
+| Scenario | correlationId | eventId | causationId |
 |---|---|---|---|
-| Retry cùng một event | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| Broker redeliver message | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| Event mới được tạo bởi event hiện tại | Giữ nguyên trong cùng workflow | Tạo mới | ID event/command gây ra |
-| Saga phát compensation | Giữ nguyên saga correlation | ID mới cho compensation event/command | ID của bước thất bại hoặc yêu cầu bù |
-| Scheduled job độc lập | Tạo mới | ID mới cho từng event | Có thể để trống hoặc dùng job execution ID |
-| Replay lịch sử | Theo correlation gốc hoặc replay correlation riêng theo policy | Giữ event ID gốc nếu replay cùng event | Giữ quan hệ nguyên nhân gốc; ghi replayId riêng |
+| Retry of the same event | Keep unchanged | Keep unchanged | Keep unchanged |
+| Broker redelivers message | Keep unchanged | Keep unchanged | Keep unchanged |
+| New event created by current event | Keep unchanged within same workflow | Generate new | ID of the causing event/command |
+| Saga emits compensation | Keep saga correlation | New ID for compensation event/command | ID of failed step or compensation request |
+| Independent scheduled job | Generate new | New ID for each event | May be empty or use job execution ID |
+| Historical replay | Follow original correlation or separate replay correlation per policy | Keep original event ID if replaying the same event | Keep original causal link; record separate replayId |
 
-Replay cần quyết định rõ mục đích. Nếu replay chỉ là giao lại cùng event, giữ eventId và correlationId gốc để dedupe hoạt động đúng. Nếu tạo một lần chạy phục hồi độc lập, có thể thêm replayId hoặc recoveryRunId mới để phân biệt lần vận hành mà vẫn giữ originalCorrelationId để truy ngược luồng gốc. Không ghi đè eventId gốc.
+Replay needs a clearly defined purpose. If a replay simply redelivers the same event, keep the original eventId and correlationId so deduplication works properly. If it creates an independent recovery run, you can add a new replayId or recoveryRunId to distinguish the operational run while retaining originalCorrelationId to trace back to the original flow. Do not overwrite the original eventId.
 
-Một event compensation là event mới vì nó mô tả một kết quả hoặc hành động mới. Nó dùng correlationId của saga và causationId trỏ về bước dẫn tới compensation.
+A compensation event is a new event because it describes a new outcome or action. It uses the saga's correlationId and a causationId pointing to the step that led to the compensation.
 
 ## 11. Structured logging
 
-Correlation ID hữu ích nhất khi log có cấu trúc và field nhất quán. Một log JSON có thể trông như sau:
+Correlation IDs are most useful when logs are structured and use consistent fields. A JSON log entry might look like this:
 
 ~~~json
 {
@@ -430,108 +430,108 @@ Correlation ID hữu ích nhất khi log có cấu trúc và field nhất quán.
 }
 ~~~
 
-Các field nên có quy ước tên thống nhất giữa service. Không ghi correlation ID chỉ trong message text như "Handling corr-8f31"; hãy ghi thành field riêng để log platform có thể filter và aggregate.
+Fields should follow consistent naming conventions across services. Do not place the correlation ID only inside message text like "Handling corr-8f31"; emit it as a dedicated field so the log platform can filter and aggregate on it.
 
-Ví dụ với Logback pattern text, có thể thêm MDC key:
+For example, with a Logback text pattern, you can include MDC keys:
 
 ~~~text
 %date %-5level [%thread] correlationId=%X{correlationId} traceId=%X{traceId} %logger - %msg%n
 ~~~
 
-Nếu dùng JSON encoder, cấu hình encoder để đưa MDC map vào JSON field. Không cần lặp correlation ID trong mọi message text nếu nó đã có field riêng.
+If using a JSON encoder, configure the encoder to include the MDC map as JSON fields. There is no need to repeat the correlation ID in every message text if it already has its own field.
 
-## 12. Bảo mật và quyền riêng tư
+## 12. Security and privacy
 
-Correlation ID thường không phải secret, nhưng vẫn là dữ liệu đầu vào có thể bị lạm dụng nếu chấp nhận tùy ý.
+A correlation ID is usually not a secret, yet it is still input data that can be abused if accepted indiscriminately.
 
-Các nguyên tắc:
+Principles:
 
-- Giới hạn độ dài và tập ký tự.
-- Không cho phép CR/LF hoặc ký tự điều khiển có thể giả mạo dòng log.
-- Không dùng correlation ID để xác thực, phân quyền hoặc truy cập log.
-- Không nhúng email, số điện thoại, token hoặc dữ liệu cá nhân vào ID.
-- Không ghi toàn bộ header hoặc payload nhạy cảm khi debug.
-- Xác định boundary nào được phép cung cấp ID tin cậy.
-- Nếu cần public response header, không tiết lộ thông tin nội bộ qua định dạng ID.
+- Restrict length and character set.
+- Disallow CR/LF or control characters that could forge log lines.
+- Do not use correlation IDs for authentication, authorization, or log access control.
+- Do not embed email addresses, phone numbers, tokens, or personal data inside IDs.
+- Do not log entire headers or sensitive payloads when debugging.
+- Define which boundaries are permitted to supply trusted IDs.
+- If exposing it in public response headers, do not reveal internal details through the ID format.
 
-Correlation ID do client tự gửi có thể được cố tình lặp lại để gây khó điều tra hoặc gom log của nhiều request không liên quan. Gateway có thể thay thế ID bên ngoài bằng ID do hệ thống tạo và giữ ID gốc trong một field riêng đã được sanitize nếu thực sự cần đối chiếu.
+Client-supplied correlation IDs can be intentionally repeated to complicate investigations or group logs from unrelated requests. A gateway can replace external IDs with system-generated IDs and store the original ID in a separate sanitized field if cross-referencing is truly required.
 
-Không dùng correlation ID làm label của metric Prometheus hoặc metric time-series có cardinality cao. Dùng ID trong log/trace; metric chỉ nên dùng các label có tập giá trị giới hạn như service, eventType, outcome hoặc consumer.
+Do not use correlation IDs as Prometheus metric labels or in high-cardinality time-series metrics. Use IDs in logs/traces; metrics should only use bounded-cardinality labels such as service, eventType, outcome, or consumer.
 
-## 13. Kiểm thử correlation context
+## 13. Testing correlation context
 
-Kiểm thử cần xác minh ID được tạo đúng, truyền đúng và được dọn sạch sau khi xử lý.
+Tests should verify that IDs are generated properly, propagated accurately, and cleaned up after processing.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| HTTP request không có header | Filter tạo ID mới và trả trong response header |
-| HTTP request có ID hợp lệ | ID được giữ theo trust policy |
-| Header chứa ký tự điều khiển hoặc quá dài | ID bị từ chối và tạo ID mới |
-| Request kết thúc thành công hoặc exception | MDC được khôi phục/dọn sạch |
-| Event được publish | Correlation ID có trong event metadata |
-| Listener bất đồng bộ | Log listener có correlation ID của event |
-| Hai task chạy trên cùng thread pool | Context task trước không rò sang task sau |
-| AMQP/Kafka publish | Message header có correlation ID và event ID |
-| Consumer nhận message | Header được extract và đưa vào log context |
-| Retry/redelivery | correlationId và eventId giữ nguyên |
-| Event con/compensation | correlationId giữ nguyên, eventId mới và causationId đúng |
-| Scheduled job độc lập | Tạo correlation ID mới |
-| Reactive pipeline | Context được truyền qua Reactor Context/tracing integration |
+| HTTP request without header | Filter generates a new ID and returns it in the response header |
+| HTTP request with valid ID | ID is preserved according to trust policy |
+| Header contains control characters or is too long | ID is rejected and a new ID is generated |
+| Request ends normally or with exception | MDC is restored/cleaned up |
+| Event is published | Correlation ID is present in event metadata |
+| Asynchronous listener | Listener logs contain the event's correlation ID |
+| Two tasks run on the same thread pool | Previous task's context does not leak into the next task |
+| AMQP/Kafka publish | Message headers contain correlation ID and event ID |
+| Consumer receives message | Header is extracted and placed into log context |
+| Retry/redelivery | correlationId and eventId stay unchanged |
+| Child/compensation event | correlationId stays unchanged, new eventId and accurate causationId |
+| Independent scheduled job | Generates a new correlation ID |
+| Reactive pipeline | Context propagates via Reactor Context/tracing integration |
 
-Test TaskDecorator nên kiểm tra cả hai chiều: task nhận đúng MDC snapshot và worker thread được trả về context cũ sau khi task kết thúc, kể cả khi task ném exception.
+TaskDecorator tests should verify both directions: the task receives the right MDC snapshot, and the worker thread has its prior context restored after the task ends, even when the task throws an exception.
 
-Với integration test broker, kiểm tra message header thực tế thay vì chỉ mock phương thức send. Với listener async, dùng Awaitility hoặc latch có timeout thay vì sleep cố định.
+For broker integration tests, verify actual message headers instead of only mocking the send method. For async listeners, use Awaitility or a latch with a timeout instead of fixed sleeps.
 
-## 14. Chẩn đoán một luồng event bằng correlation ID
+## 14. Diagnosing an event flow with correlation ID
 
-Khi một yêu cầu nghiệp vụ thất bại, quy trình điều tra có thể là:
+When a business request fails, the investigation workflow can follow these steps:
 
-1. Lấy correlation ID từ response header, log API gateway hoặc thông tin người dùng cung cấp.
-2. Tìm toàn bộ log theo correlationId trong log platform.
-3. Xác định eventId, sagaId và aggregateId liên quan.
-4. Dùng traceId để mở distributed trace của đoạn xử lý có latency hoặc exception.
-5. Tìm publication chưa hoàn tất, outbox record hoặc message DLQ bằng eventId.
-6. Đối chiếu causationId để xác định event/command nào tạo ra bước lỗi.
-7. Kiểm tra trạng thái nghiệp vụ trước khi retry hoặc replay.
-8. Ghi nhận kết quả xử lý và correlation ID trong incident/ticket.
+1. Obtain the correlation ID from the response header, API gateway logs, or information provided by the user.
+2. Search all logs by correlationId in the log platform.
+3. Identify the related eventId, sagaId, and aggregateId.
+4. Use traceId to open the distributed trace of the processing segment showing latency or exceptions.
+5. Search for incomplete publications, outbox records, or DLQ messages using eventId.
+6. Check causationId to determine which event/command produced the failing step.
+7. Inspect business state before retrying or replaying.
+8. Record the resolution outcome and correlation ID in the incident/ticket.
 
-Correlation ID giúp liên kết log nhưng không bảo đảm mọi hệ thống đều ghi log. Nếu một adapter không truyền metadata hoặc một listener không thêm MDC, luồng log sẽ bị đứt. Vì vậy nên theo dõi metric tỷ lệ log/event có correlation ID và kiểm tra các boundary quan trọng.
+Correlation IDs help link logs, but they do not guarantee every system emits logs. If an adapter fails to forward metadata or a listener fails to set MDC, the log trail breaks. Therefore, monitor metrics for the percentage of logs/events carrying a correlation ID and test critical boundaries.
 
-Khi tìm theo correlation ID, cần tính tới thời gian retention của log và dữ liệu archive. Một saga kéo dài nhiều ngày có thể vượt retention của log nóng; hãy lưu audit/event metadata ở nguồn bền vững nếu nghiệp vụ yêu cầu truy vết dài hạn.
+When searching by correlation ID, account for log retention and archival windows. A multi-day saga may exceed hot log retention; store audit/event metadata in durable storage if the business requires long-term traceability.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-**Dùng traceId làm correlationId cho mọi thứ.** Một workflow dài có thể qua nhiều trace. Giữ correlation ID nghiệp vụ ổn định và dùng trace ID cho từng distributed trace.
+**Using traceId as correlationId for everything.** A long workflow can span multiple traces. Keep a stable business correlation ID and use trace IDs for individual distributed traces.
 
-**Chỉ đặt ID trong MDC.** MDC không tự đi qua thread, broker hoặc process. Đưa correlation ID vào event/message metadata.
+**Putting the ID only in MDC.** MDC does not automatically cross threads, brokers, or processes. Include the correlation ID in event/message metadata.
 
-**Không dọn MDC.** Thread pool tái sử dụng thread có thể làm log của request sau mang ID của request trước. Luôn restore trong finally.
+**Failing to clean up MDC.** Thread pools reuse threads, which can cause a subsequent request's logs to carry the previous request's ID. Always restore in finally.
 
-**Tạo ID mới khi retry.** Log bị chia thành nhiều luồng và dedupe/đối chiếu khó hơn. Retry cùng event phải giữ event ID và correlation ID.
+**Generating a new ID on retry.** Logs fragment into multiple flows and deduplication/reconciliation becomes harder. Retrying the same event must preserve event ID and correlation ID.
 
-**Dùng correlation ID làm event ID.** Một workflow có nhiều event; cần eventId riêng cho từng event.
+**Using correlation ID as event ID.** One workflow has multiple events; each event needs its own eventId.
 
-**Không có causation ID.** Correlation ID cho biết các bước cùng luồng nhưng không cho biết bước nào gây ra bước nào. Dùng causationId để lưu quan hệ nguyên nhân trực tiếp.
+**Omitting causation ID.** Correlation ID shows steps are in the same flow, but not which step caused which. Use causationId to record direct causal links.
 
-**Tin mọi giá trị header từ bên ngoài.** Header không hợp lệ có thể làm log injection hoặc gây khó điều tra. Validate, giới hạn độ dài và xác định trust boundary.
+**Trusting every external header value.** Invalid headers can enable log injection or impede investigation. Validate, limit length, and enforce trust boundaries.
 
-**Đưa ID vào metric label.** Mỗi request tạo một giá trị mới làm cardinality tăng không kiểm soát. Dùng ID trong log/trace và label có tập giá trị giới hạn cho metric.
+**Putting IDs into metric labels.** Every request creates a new value, causing unbounded cardinality growth. Use IDs in logs/traces and bounded-value labels for metrics.
 
-**Tạo một trace xuyên suốt quy trình kéo dài bằng cách tự ghi đè traceparent.** Hãy để tracing instrumentation quản lý trace context và dùng correlationId để liên kết nghiệp vụ.
+**Creating one trace across a long-running process by manually overwriting traceparent.** Let tracing instrumentation manage trace context and use correlationId for business correlation.
 
-## 16. Quy trình triển khai correlation ID
+## 16. Workflow for implementing correlation IDs
 
-Khi thêm correlation ID vào một luồng Spring Modulith, có thể thực hiện theo thứ tự:
+When adding correlation IDs to a Spring Modulith flow, you can follow this order:
 
-1. Chọn tên field/header thống nhất và quy tắc tạo ID.
-2. Tạo hoặc xác thực ID tại HTTP, message hoặc scheduler boundary.
-3. Đưa ID vào command/event metadata một cách tường minh.
-4. Thiết lập MDC ở mỗi listener/consumer và khôi phục context trong finally.
-5. Cấu hình executor/context propagation cho tác vụ bất đồng bộ.
-6. Truyền ID trong AMQP/Kafka headers khi externalize event.
-7. Bật structured logging với correlationId, eventId, causationId và traceId.
-8. Giữ ID ổn định qua retry/redelivery; tạo eventId mới cho event mới.
-9. Kiểm thử propagation, cleanup, duplicate và context leakage.
-10. Tạo dashboard/truy vấn log và runbook điều tra theo correlationId.
+1. Choose consistent field/header names and ID generation rules.
+2. Generate or validate IDs at HTTP, message, or scheduler boundaries.
+3. Pass IDs explicitly into command/event metadata.
+4. Set MDC in every listener/consumer and restore context in finally.
+5. Configure executor/context propagation for asynchronous tasks.
+6. Propagate IDs in AMQP/Kafka headers when externalizing events.
+7. Enable structured logging with correlationId, eventId, causationId, and traceId.
+8. Keep IDs stable across retries/redeliveries; generate new eventIds for new events.
+9. Test propagation, cleanup, duplicates, and context leakage.
+10. Create log dashboards/queries and an investigation runbook by correlationId.
 
-Trong Spring Modulith, correlation ID là metadata của luồng nghiệp vụ đi cùng application event, còn MDC chỉ là cách đưa metadata đó vào log của thread hiện tại. Khi kết hợp ID ổn định, event metadata tường minh, context propagation đúng và structured logging, các module và consumer có thể được truy vết xuyên suốt mà không nhầm correlation với tracing, idempotency hoặc định danh aggregate.
+In Spring Modulith, a correlation ID is business-flow metadata traveling with application events, while MDC is simply the mechanism for placing that metadata into the current thread's logs. When stable IDs, explicit event metadata, proper context propagation, and structured logging are combined, modules and consumers can be traced end to end without confusing correlation with tracing, idempotency, or aggregate identifiers.

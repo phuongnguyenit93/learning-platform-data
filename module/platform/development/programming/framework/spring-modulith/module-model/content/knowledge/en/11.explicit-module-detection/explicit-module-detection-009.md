@@ -1,14 +1,14 @@
-# Kiểm tra thiếu annotation sau khi đổi chiến lược
+# Checking for missing annotations after switching strategies
 
-Khi chuyển Spring Modulith từ chiến lược phát hiện mặc định `direct-sub-packages` sang `explicitly-annotated`, cách framework nhận diện application module thay đổi. Trước đó, mọi package con trực tiếp của package chứa lớp Spring Boot application có thể được xem là module. Sau khi chuyển, chỉ những package được đánh dấu bằng Spring Modulith `@ApplicationModule` hoặc jMolecules `@Module` mới được chọn làm module root.
+When switching Spring Modulith from the default `direct-sub-packages` detection strategy to `explicitly-annotated`, the way the framework identifies application modules changes. Previously, every direct sub-package of the package containing the Spring Boot application class could be treated as a module. After switching, only packages annotated with Spring Modulith's `@ApplicationModule` or jMolecules' `@Module` are selected as module roots.
 
-Điều này tạo ra một rủi ro dễ bỏ sót: một package nghiệp vụ quên annotation có thể biến mất khỏi danh sách application module. Các lớp Java trong package đó vẫn có thể tồn tại và được compiler biên dịch; nhưng boundary, dependency và các quy tắc kiến trúc gắn với module có thể không còn được áp dụng như nhóm mong đợi.
+This introduces an easy-to-miss risk: a business package whose annotation was forgotten can vanish from the application module list. Java classes in that package still exist and still compile; however, module boundaries, dependencies, and architectural rules tied to the module may no longer be enforced as the team expects.
 
-Đặc biệt, `ApplicationModules.verify()` kiểm tra module model đã được phát hiện. Nó không biết danh sách module mà nhóm dự định có. Vì vậy, để phát hiện thiếu annotation, cần kiểm tra cả **danh sách module mong đợi** và **các quy tắc kiến trúc của module đã phát hiện**.
+Specifically, `ApplicationModules.verify()` checks the detected module model. It does not know the list of modules the team intends to have. Therefore, to detect missing annotations, you need to check both the **expected module list** and the **architectural rules of the detected modules**.
 
-## 1. Điều gì thay đổi khi bật `explicitly-annotated`?
+## 1. What changes when enabling `explicitly-annotated`?
 
-Giả sử lớp ứng dụng nằm trong `com.acme.shop` và cấu trúc code như sau:
+Suppose the application class resides in `com.acme.shop` and the code structure is as follows:
 
 ```text
 com.acme.shop
@@ -24,55 +24,55 @@ com.acme.shop
     └── monitoring
 ```
 
-Với chiến lược mặc định `direct-sub-packages`, các package con trực tiếp `business`, `integration` và `support` là module root. Những package `business.order`, `business.inventory` hoặc `integration.shipping` nằm sâu hơn và thuộc về module cấp trên theo mô hình mặc định.
+With the default `direct-sub-packages` strategy, the direct sub-packages `business`, `integration`, and `support` are module roots. Packages such as `business.order`, `business.inventory`, or `integration.shipping` sit deeper and belong to their parent module under the default model.
 
-Khi chuyển sang `explicitly-annotated`, framework chỉ chọn các package được đánh dấu. Nếu nhóm đánh dấu `business.order`, `business.inventory`, `integration.shipping` và `integration.payment`, nhưng quên `business.customer`, module model sẽ chỉ có bốn module được đánh dấu đó. `business.customer` không tự động được tạo thành module chỉ vì nó nằm trong cây package.
+When switching to `explicitly-annotated`, the framework only selects annotated packages. If the team annotates `business.order`, `business.inventory`, `integration.shipping`, and `integration.payment`, yet forgets `business.customer`, the module model will contain only those four annotated modules. `business.customer` is not automatically created as a module just because it sits in the package tree.
 
 ```text
-Package được đánh dấu                 Kết quả
-business.order                       -> module được phát hiện
-business.inventory                   -> module được phát hiện
-business.customer                    -> thiếu marker, không là module riêng
-integration.shipping                 -> module được phát hiện
-integration.payment                  -> module được phát hiện
+Annotated package                     Result
+business.order                       -> module detected
+business.inventory                   -> module detected
+business.customer                    -> missing marker, not a separate module
+integration.shipping                 -> module detected
+integration.payment                  -> module detected
 ```
 
-Package không có marker vẫn là package Java hợp lệ. Nếu nó nằm dưới một module cha đã được phát hiện, các type của nó có thể thuộc phạm vi module cha. Nếu không có module cha phù hợp, các type đó có thể nằm ngoài các application module mà nhóm định quản lý. Vì vậy, không nên đồng nhất “package vẫn biên dịch” với “module vẫn được phát hiện”.
+An unannotated package is still a valid Java package. If it sits beneath a detected parent module, its types can fall under the parent module's scope. If there is no suitable parent module, those types may fall outside the application modules the team intends to govern. Therefore, do not equate "the package still compiles" with "the module is still detected."
 
-## 2. Vì sao `verify()` không tự phát hiện mọi annotation bị thiếu?
+## 2. Why doesn't `verify()` automatically catch every missing annotation?
 
-`ApplicationModules.of(ShopApplication.class)` xây dựng một mô hình từ package root và detection strategy đang cấu hình. `verify()` sau đó kiểm tra những module có trong mô hình: truy cập package nội bộ, dependency được phép, dependency cycle và các quy tắc liên quan.
+`ApplicationModules.of(ShopApplication.class)` builds a model from the root package and the configured detection strategy. `verify()` then checks the modules present in the model: internal package access, allowed dependencies, dependency cycles, and related rules.
 
-Nếu package `business.customer` không được đánh dấu, explicit strategy không đưa nó vào danh sách module root. Khi module không tồn tại trong mô hình, `verify()` không có thông tin rằng nhóm dự định package đó phải là một module riêng. Nó không thể tự suy ra ý định nghiệp vụ chỉ từ tên package.
+If the `business.customer` package is not annotated, the explicit strategy does not include it in the list of module roots. When the module does not exist in the model, `verify()` has no information indicating the team intended that package to be a separate module. It cannot infer business intent from package names alone.
 
-Ví dụ, nếu module `order` vô tình tham chiếu một type trong package `business.customer` chưa được đánh dấu và type đó không thuộc module được phát hiện nào, dependency có thể không được kiểm tra như một dependency giữa hai application module. Một bài test chỉ gọi `verify()` có thể vẫn thành công dù module `customer` bị bỏ sót.
+For example, if the `order` module accidentally references a type in the unannotated `business.customer` package and that type does not belong to any detected module, the dependency might not be checked as a dependency between two application modules. A test that only calls `verify()` may still pass even though the `customer` module was missed.
 
-Do đó, cần tách hai câu hỏi:
+Therefore, you must separate two questions:
 
-- **Detection completeness:** tất cả module mà kiến trúc dự kiến có được phát hiện hay không?
-- **Architecture verification:** các module đã phát hiện có tuân thủ quy tắc dependency và encapsulation hay không?
+- **Detection completeness:** Are all architecturally intended modules detected?
+- **Architecture verification:** Do the detected modules adhere to dependency and encapsulation rules?
 
-`verify()` trả lời câu hỏi thứ hai. Một bài test đối chiếu danh sách module mong đợi với module thực tế sẽ trả lời câu hỏi thứ nhất.
+`verify()` answers the second question. A test comparing the expected module list against the actual modules answers the first question.
 
-## 3. Đánh dấu từng package bằng `package-info.java`
+## 3. Annotating each package with `package-info.java`
 
-Với explicit detection, đặt `@ApplicationModule` trong `package-info.java` của từng package được chọn làm module root.
+With explicit detection, place `@ApplicationModule` in `package-info.java` for each package selected as a module root.
 
-Ví dụ cho `business.order`:
+Example for `business.order`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.business.order;
 ```
 
-Và cho `business.customer`:
+And for `business.customer`:
 
 ```java
 @org.springframework.modulith.ApplicationModule
 package com.acme.shop.business.customer;
 ```
 
-Nếu muốn công bố metadata như `displayName` hoặc `allowedDependencies`, có thể khai báo cùng annotation:
+If you want to declare metadata such as `displayName` or `allowedDependencies`, you can declare it with the annotation:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -82,9 +82,9 @@ Nếu muốn công bố metadata như `displayName` hoặc `allowedDependencies`
 package com.acme.shop.business.customer;
 ```
 
-Marker phải nằm đúng package dự định làm module. Đặt annotation ở `com.acme.shop.business` không tự đánh dấu tất cả package con `order`, `inventory` và `customer` thành các module độc lập.
+The marker must sit on the exact package intended to be a module. Placing the annotation on `com.acme.shop.business` does not automatically mark all sub-packages `order`, `inventory`, and `customer` as independent modules.
 
-Chiến lược explicit được bật trong cấu hình ứng dụng:
+The explicit strategy is enabled in application configuration:
 
 ```yaml
 spring:
@@ -92,17 +92,17 @@ spring:
     detection-strategy: explicitly-annotated
 ```
 
-Hoặc:
+Or:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Đảm bảo cấu hình này được nạp trong môi trường dùng để tạo module model, bao gồm cả test kiến trúc. Nếu test và runtime sử dụng detection strategy khác nhau, kết quả kiểm tra có thể không phản ánh cấu trúc thực tế của ứng dụng.
+Ensure this configuration is loaded in the environment used to build the module model, including architectural tests. If tests and runtime use different detection strategies, verification results may not reflect the application's actual structure.
 
-## 4. Duy trì danh sách module mong đợi trong test
+## 4. Maintaining the expected module list in tests
 
-Một cách trực tiếp để phát hiện package bị quên annotation là khai báo danh sách root package dự kiến trong test và so sánh với danh sách mà `ApplicationModules` phát hiện.
+A direct way to catch packages missing an annotation is to declare the list of expected root packages in a test and compare it against the list detected by `ApplicationModules`.
 
 ```java
 package com.acme.shop;
@@ -139,13 +139,13 @@ class ModuleDetectionTests {
 }
 ```
 
-Nếu quên `@ApplicationModule` ở `business.customer`, tập `detectedModuleRoots` sẽ thiếu `com.acme.shop.business.customer` và bài test thất bại. Nếu vô tình đánh dấu thêm một package không nên là module, phép so sánh tập hợp cũng phát hiện phần tử thừa.
+If `@ApplicationModule` is forgotten on `business.customer`, the `detectedModuleRoots` set will miss `com.acme.shop.business.customer` and the test will fail. If a package that should not be a module is accidentally annotated, the set comparison also catches the extra element.
 
-Ví dụ này giả định ứng dụng dùng một tập module root phẳng như danh sách đã khai báo. Nếu dự án có nested module, shared module hoặc module được đóng góp từ package khác, hãy đưa các root hợp lệ đó vào danh sách kỳ vọng hoặc chia kỳ vọng theo từng nhóm để test phản ánh đúng mô hình thực tế.
+This example assumes the application uses a flat set of module roots like the declared list. If the project has nested modules, shared modules, or modules contributed from other packages, include those valid roots in the expected list or group expectations so the test reflects the actual model.
 
-## 5. Kiểm tra một module cụ thể bằng type hoặc package
+## 5. Checking a specific module by type or package
 
-Khi không cần so sánh toàn bộ danh sách, có thể kiểm tra module chứa một type đại diện. Ví dụ, `CustomerManagement` là một type nằm trực tiếp trong package root của module `customer`:
+When you do not need to compare the entire list, you can check the module containing a representative type. For example, `CustomerManagement` is a type located directly in the root package of the `customer` module:
 
 ```java
 package com.acme.shop;
@@ -173,9 +173,9 @@ class CustomerModuleDetectionTests {
 }
 ```
 
-So sánh `getBasePackage().getName()` giúp xác nhận type thuộc đúng module root dự kiến. Điều này quan trọng khi có nested module: chỉ kiểm tra `getModuleByType(...).isPresent()` có thể chưa đủ, vì type vẫn có thể thuộc một module cha trong khi module con mà nhóm mong đợi chưa được phát hiện.
+Comparing `getBasePackage().getName()` confirms the type belongs to the exact expected module root. This matters when nested modules exist: merely checking `getModuleByType(...).isPresent()` may not be enough, because the type could still belong to a parent module while the expected sub-module went undetected.
 
-Một cách tương tự là kiểm tra package:
+A similar approach is checking the package:
 
 ```java
 boolean customerPackageDetected = modules.stream()
@@ -183,11 +183,11 @@ boolean customerPackageDetected = modules.stream()
                 .equals("com.acme.shop.business.customer"));
 ```
 
-`getModuleForPackage()` hữu ích để hỏi package đang thuộc module nào. Tuy nhiên, nếu mục tiêu là xác nhận package đó chính là một module root riêng, hãy so sánh base package của module trả về với package mong đợi, thay vì chỉ kiểm tra `Optional` có giá trị.
+`getModuleForPackage()` is useful for asking which module a package belongs to. However, if the goal is to confirm that the package itself is a separate module root, compare the returned module's base package against the expected package rather than merely checking whether the `Optional` has a value.
 
-## 6. Kiểm tra annotation và module model là hai lớp kiểm tra khác nhau
+## 6. Checking annotations and the module model are two different check layers
 
-Có thể kiểm tra trực tiếp package annotation bằng reflection:
+You can inspect package annotations directly using reflection:
 
 ```java
 Package customerPackage = CustomerManagement.class.getPackage();
@@ -196,13 +196,13 @@ boolean hasModuleMarker = customerPackage.isAnnotationPresent(
         org.springframework.modulith.ApplicationModule.class);
 ```
 
-Tuy nhiên, kiểm tra reflection đơn thuần không chứng minh rằng Spring Modulith đã nhận package đó theo detection strategy hiện hành. Nó chỉ kiểm tra annotation có hiện diện trong runtime package metadata hay không. Ngược lại, kiểm tra `ApplicationModules` xác nhận kết quả mà framework thực sự đưa vào module model.
+However, a plain reflection check does not prove that Spring Modulith accepted that package under the active detection strategy. It only checks whether the annotation is present in runtime package metadata. Conversely, checking `ApplicationModules` confirms what the framework actually included in the module model.
 
-Vì vậy, bài test danh sách root package thường là tín hiệu có giá trị hơn cho yêu cầu “không được thiếu module”. Nếu nhóm muốn chẩn đoán nguyên nhân cụ thể, có thể bổ sung kiểm tra annotation hoặc kiểm tra vị trí file `package-info.java`, nhưng không nên thay thế kiểm tra module model bằng reflection.
+Therefore, a root package list test is usually a stronger signal for the "no missing modules" requirement. If the team wants to diagnose a specific cause, you can add annotation checks or check `package-info.java` placement, but do not replace module model checks with reflection.
 
-## 7. Kết hợp completeness test với `verify()`
+## 7. Combining completeness tests with `verify()`
 
-Sau khi xác nhận tất cả module dự kiến đã xuất hiện, chạy `verify()` để kiểm tra dependency và encapsulation:
+After confirming all expected modules appear, run `verify()` to check dependencies and encapsulation:
 
 ```java
 package com.acme.shop;
@@ -244,60 +244,60 @@ class ApplicationArchitectureTests {
 }
 ```
 
-Hai test này bảo vệ hai hợp đồng khác nhau:
+These two tests guard two different contracts:
 
-- Test đầu đảm bảo danh sách module không bị thiếu hoặc thừa so với kiến trúc dự kiến.
-- Test thứ hai kiểm tra các module đã được phát hiện có tuân thủ quy tắc kiến trúc hay không.
+- The first test ensures the module list has no missing or extra entries compared to the intended architecture.
+- The second test checks whether the detected modules follow architectural rules.
 
-Nên chạy cả hai trong CI. Nếu chỉ chạy `verify()`, một module bị quên marker có thể không tạo ra vi phạm nào để báo lỗi. Nếu chỉ so sánh danh sách module, test lại không phát hiện dependency sai giữa những module đã có. Kết hợp cả hai giúp kiểm tra đầy đủ hơn.
+Both should run in CI. If only `verify()` is run, a module missing its marker may produce no violations to report. If only the module list is compared, the test will not catch invalid dependencies between existing modules. Combining both provides more complete verification.
 
-## 8. Chẩn đoán khi module không xuất hiện
+## 8. Diagnosing when a module does not appear
 
-Khi completeness test báo thiếu một root package, hãy kiểm tra theo thứ tự:
+When a completeness test reports a missing root package, check in order:
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Package có code nhưng không có trong module model | Thiếu `@ApplicationModule` hoặc `@Module` | Kiểm tra `package-info.java` của đúng package |
-| Annotation có trong source nhưng module vẫn không xuất hiện | File khai báo sai package hoặc chưa được biên dịch vào test classpath | Kiểm tra package declaration và output của source set |
-| Một module cha xuất hiện nhưng module con mong đợi không có | Package con chưa được đánh dấu thành nested module | Kiểm tra marker ở package con và expected root set |
-| Module xuất hiện trong môi trường này nhưng mất ở môi trường khác | Detection property hoặc custom strategy khác nhau | Kiểm tra cấu hình được nạp trong test/runtime profile |
-| Có module ngoài dự kiến trong tập phát hiện | Một package đã được đánh dấu thừa hoặc custom strategy chọn quá rộng | Xem base package của từng module và thu hẹp marker/strategy |
-| Module bị phát hiện nhưng `verify()` thất bại | Dependency hoặc package access vi phạm quy tắc | Đọc violation và sửa quan hệ API/dependency tương ứng |
+| Package has code but is missing from the module model | Missing `@ApplicationModule` or `@Module` | Inspect `package-info.java` of the exact package |
+| Annotation is in source, yet the module still does not appear | File declares the wrong package or was not compiled onto the test classpath | Check the package declaration and source set output |
+| A parent module appears, yet the expected child module is missing | The sub-package has not been annotated as a nested module | Check the marker on the sub-package and the expected root set |
+| Module appears in one environment but disappears in another | Different detection property or custom strategy | Check which configuration is loaded in test/runtime profiles |
+| Unexpected module appears in the detected set | A package was redundantly annotated or a custom strategy selects too broadly | Inspect each module's base package and narrow markers/strategy |
+| Module is detected, yet `verify()` fails | Dependency or package access violates rules | Read the violation and fix the corresponding API/dependency relationship |
 
-Khi dùng explicit detection, đừng chỉ tìm annotation bằng tìm kiếm chuỗi toàn repository. Một marker có thể nằm trong package cha hoặc package con không đúng ý định. Điều cần xác nhận là annotation nằm ở đúng package root và module model trả về đúng base package đó.
+When using explicit detection, do not rely solely on repository-wide string searches for annotations. A marker could sit in a parent or child package that was not intended. What needs confirmation is that the annotation sits on the exact root package and the module model returns that exact base package.
 
-## 9. Chuyển đổi từ default sang explicit theo từng bước
+## 9. Step-by-step migration from default to explicit
 
-Một quy trình chuyển đổi có kiểm soát có thể thực hiện như sau:
+A controlled migration workflow can proceed as follows:
 
-1. **Ghi nhận module hiện tại:** tạo `ApplicationModules` với chiến lược mặc định và lưu danh sách root package đang được phát hiện.
-2. **Chọn module mục tiêu:** xác định package nào thực sự đại diện cho capability cần quản lý.
-3. **Đánh dấu đầy đủ:** thêm `@ApplicationModule` vào `package-info.java` của từng module mục tiêu; đánh dấu nested module nếu cần.
-4. **Bật explicit strategy:** cấu hình `spring.modulith.detection-strategy=explicitly-annotated` trong môi trường cần áp dụng.
-5. **So sánh module roots:** chạy completeness test để phát hiện module bị thiếu hoặc thừa.
-6. **Kiểm tra dependency:** chạy `ApplicationModules.verify()` và xử lý các vi phạm.
-7. **Đưa test vào CI:** giữ cả kiểm tra danh sách module và kiểm tra kiến trúc trong pipeline.
+1. **Record current modules:** build `ApplicationModules` with the default strategy and save the list of currently detected root packages.
+2. **Choose target modules:** determine which packages truly represent capabilities to manage.
+3. **Annotate thoroughly:** add `@ApplicationModule` to `package-info.java` of each target module; annotate nested modules if needed.
+4. **Enable explicit strategy:** configure `spring.modulith.detection-strategy=explicitly-annotated` in the environments where it applies.
+5. **Compare module roots:** run completeness tests to catch missing or extra modules.
+6. **Verify dependencies:** run `ApplicationModules.verify()` and resolve violations.
+7. **Add tests to CI:** keep both module list verification and architectural verification in the pipeline.
 
-Nếu chuyển đổi một codebase lớn, có thể chia theo từng nhóm package. Tuy nhiên, mỗi giai đoạn phải có danh sách module kỳ vọng rõ ràng. Tránh bật explicit strategy trước khi nhóm thống kê và đánh dấu các package module, vì những package bị quên có thể rời khỏi module model mà không tạo ra lỗi biên dịch.
+When migrating a large codebase, you can proceed by package group. However, each phase must have a clear list of expected modules. Avoid enabling the explicit strategy before the team inventories and annotates module packages, because forgotten packages can drop out of the module model without causing compilation errors.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhận định | Cách hiểu chính xác |
+| Statement | Accurate understanding |
 | --- | --- |
-| `verify()` sẽ báo mọi package thiếu `@ApplicationModule`. | `verify()` kiểm tra module đã phát hiện; nó không biết danh sách module mà nhóm dự định có. |
-| Package không có annotation sẽ bị xóa khỏi ứng dụng. | Code vẫn tồn tại và có thể biên dịch; package chỉ không được chọn làm module root theo explicit strategy. |
-| Chỉ cần kiểm tra `getModuleByType(...).isPresent()`. | Type có thể thuộc module cha; cần xác nhận base package đúng với module root dự kiến. |
-| Thấy annotation ở một package cha nghĩa là mọi package con đều thành module. | Marker áp dụng cho package được khai báo; nested package cần được đánh dấu riêng nếu muốn thành nested module. |
-| Tìm chuỗi `@ApplicationModule` là đủ để kiểm tra. | Cần xác nhận module model thực tế, vì annotation có thể nằm sai package hoặc không được nạp trong test classpath. |
-| Test discovery và test verification là một. | Discovery completeness kiểm tra danh sách module; verification kiểm tra dependency và boundary của mô hình đó. |
+| `verify()` reports every package missing `@ApplicationModule`. | `verify()` checks detected modules; it does not know the list of modules the team intends to have. |
+| Unannotated packages are removed from the application. | The code still exists and compiles; the package is simply not selected as a module root under the explicit strategy. |
+| Checking `getModuleByType(...).isPresent()` is enough. | The type could belong to a parent module; you need to confirm the base package matches the expected module root. |
+| Seeing an annotation on a parent package means all sub-packages become modules. | A marker applies to its declared package; nested packages need their own annotations if they are meant to become nested modules. |
+| Searching for the string `@ApplicationModule` is enough to verify. | You must confirm against the actual module model, because an annotation can be in the wrong package or missing from the test classpath. |
+| Discovery tests and verification tests are the same thing. | Discovery completeness checks the module list; verification checks dependencies and boundaries of that model. |
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Sau khi chuyển sang `explicitly-annotated`, Spring Modulith chỉ nhận package được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module`. Package quên marker có thể không còn là module độc lập, dù code vẫn biên dịch. `ApplicationModules.verify()` không tự biết module nào bị bỏ sót vì nó chỉ kiểm tra mô hình đã phát hiện.
+After switching to `explicitly-annotated`, Spring Modulith only selects packages annotated with `@ApplicationModule` or jMolecules' `@Module`. A package missing its marker may stop being an independent module, even though the code still compiles. `ApplicationModules.verify()` does not automatically know which modules were omitted because it only checks the detected model.
 
-Hãy duy trì một danh sách module root mong đợi và so sánh với `modules.stream()` bằng `getBasePackage().getName()`. Với module cụ thể, có thể dùng `getModuleByType()` rồi xác nhận base package chính xác. Sau đó chạy `verify()` để kiểm tra dependency và encapsulation. Hai lớp test này nên cùng tồn tại trong CI để phát hiện cả module bị thiếu lẫn module có boundary sai.
+Maintain an expected module root list and compare it against `modules.stream()` via `getBasePackage().getName()`. For a specific module, you can use `getModuleByType()` and confirm the exact base package. Then run `verify()` to check dependencies and encapsulation. Both test layers should coexist in CI to catch both missing modules and modules with broken boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

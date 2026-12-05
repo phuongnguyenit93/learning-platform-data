@@ -1,25 +1,25 @@
-# Kích hoạt hành vi bằng application event trong Spring Modulith
+# Triggering Behavior with Application Events in Spring Modulith
 
-## 1. Tại sao nên bắt đầu một bài test bằng sự kiện?
+## 1. Why Start a Test with an Event?
 
-Trong ứng dụng Spring Modulith, module `ordering` có thể phát sự kiện `OrderPlaced` khi đơn hàng được xác nhận; module `payment` nhận sự kiện đó rồi khởi tạo yêu cầu thanh toán. Hai module không nhất thiết gọi trực tiếp vào implementation của nhau. **Application event** trở thành một tín hiệu nghiệp vụ để kích hoạt hành vi phía module nhận.
+In a Spring Modulith application, the `ordering` module can publish an `OrderPlaced` event when an order is confirmed; the `payment` module receives that event and initiates a payment request. The two modules do not necessarily call each other's implementation directly. An **application event** becomes a business signal to trigger behavior on the receiving module's side.
 
-Khi kiểm thử luồng này, câu hỏi quan trọng không chỉ là “sự kiện đã được phát chưa?” mà còn là **“khi nhận đúng sự kiện, module tiêu thụ có thực hiện phản ứng mong đợi không?”**. Một bài test messaging có thể chủ động phát `OrderPlaced`, sau đó chờ và kiểm tra `PaymentRequested` hoặc một trạng thái nghiệp vụ do listener tạo ra.
+When testing this flow, the key question is not only “was the event published?” but also **“when receiving the right event, does the consuming module perform the expected reaction?”**. A messaging test can proactively publish `OrderPlaced`, then wait for and verify `PaymentRequested` or a business state created by the listener.
 
-Bài học thuộc chương **Messaging testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Trong phạm vi học phần, `ApplicationModules.verify()` bảo vệ kiến trúc tĩnh; `@ApplicationModuleTest` và công cụ `Scenario` giúp kiểm thử hành vi module; kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI bổ sung các bảo đảm mà kiểm tra phụ thuộc tĩnh không thể cung cấp.
+This lesson belongs to the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course. Within the scope of this course, `ApplicationModules.verify()` protects the static architecture; `@ApplicationModuleTest` and the `Scenario` utility help test module behavior; event, database, integration, and CI quality gate testing provide guarantees that static dependency checks cannot offer.
 
-**Mục tiêu sau bài:**
+**Objectives after this lesson:**
 
-- Hiểu publisher, application event và listener tương tác ra sao trong Spring.
-- Biết khi nào dùng `ApplicationEventPublisher.publishEvent(...)`, khi nào dùng `Scenario.publish(...)` hoặc `Scenario.stimulate(...)` trong bài test.
-- Viết `@ApplicationModuleTest` để **kích hoạt listener bằng event** và **kiểm tra kết quả phát sinh từ listener**.
-- Phân biệt event nội bộ Spring với message được chuyển qua Kafka/RabbitMQ hoặc dịch vụ bên ngoài.
-- Nhận ra các rủi ro về transaction, xử lý bất đồng bộ, event trùng lặp và kiểm thử chỉ “thấy sự kiện do chính test phát”.
-- Kết hợp event test với `ApplicationModules.verify()`, database/integration test và CI.
+- Understand how publishers, application events, and listeners interact in Spring.
+- Know when to use `ApplicationEventPublisher.publishEvent(...)`, and when to use `Scenario.publish(...)` or `Scenario.stimulate(...)` in a test.
+- Write `@ApplicationModuleTest` to **trigger a listener with an event** and **verify the outcome produced by the listener**.
+- Distinguish internal Spring events from messages sent via Kafka/RabbitMQ or external services.
+- Recognize risks related to transactions, asynchronous processing, duplicate events, and tests that only “see the event published by the test itself”.
+- Combine event tests with `ApplicationModules.verify()`, database/integration tests, and CI.
 
-## 2. Mô hình publish – subscribe giữa các module
+## 2. The Publish–Subscribe Model Across Modules
 
-Xét ứng dụng bán hàng:
+Consider a retail application:
 
 ```text
 com.acme.shop
@@ -33,36 +33,36 @@ com.acme.shop
         └── PaymentOnOrderPlaced.java
 ```
 
-Giả sử `ordering` chịu trách nhiệm xác nhận đơn và công bố sự kiện. `payment` chịu trách nhiệm tiếp nhận sự kiện và chuẩn bị yêu cầu thanh toán.
+Suppose `ordering` is responsible for confirming orders and publishing events. `payment` is responsible for receiving events and preparing payment requests.
 
 ```mermaid
 sequenceDiagram
-    participant Client as Người dùng
+    participant Client as User
     participant Ordering as ordering
     participant Bus as Spring ApplicationEventPublisher
     participant Payment as payment
-    Client->>Ordering: Xác nhận đơn hàng
+    Client->>Ordering: Confirm order
     Ordering->>Bus: publishEvent(OrderPlaced)
-    Bus->>Payment: Giao OrderPlaced tới listener
+    Bus->>Payment: Deliver OrderPlaced to listener
     Payment->>Bus: publishEvent(PaymentRequested)
-    Note over Ordering,Payment: Test quan sát kết quả do listener tạo ra
+    Note over Ordering,Payment: Test observes the outcome produced by the listener
 ```
 
-Sơ đồ mô tả một **luồng sự kiện trong application context của Spring**, không mặc định có message broker, hàng đợi bền vững hoặc chạy bất đồng bộ.
+The diagram illustrates an **event flow within the Spring application context**, without assuming a message broker, durable queue, or asynchronous execution by default.
 
-| Vai trò | Thành phần ví dụ | Trách nhiệm |
+| Role | Example Component | Responsibility |
 | --- | --- | --- |
-| Publisher | `OrderApplicationService` | Thực hiện hành vi của `ordering` và phát `OrderPlaced`. |
-| Event | `OrderPlaced` | Truyền sự kiện nghiệp vụ đã xảy ra, ở dạng hợp đồng công khai. |
-| Listener | `PaymentOnOrderPlaced` | Nhận event và kích hoạt logic của `payment`. |
-| Kết quả quan sát được | `PaymentRequested` | Cho phép test biết listener đã tạo tác động dự kiến. |
-| Test harness | `@ApplicationModuleTest`, `Scenario` | Thiết lập phạm vi module, kích hoạt hành vi, chờ và xác nhận kết quả. |
+| Publisher | `OrderApplicationService` | Executes `ordering` behavior and publishes `OrderPlaced`. |
+| Event | `OrderPlaced` | Carries the business event that occurred, as a public contract. |
+| Listener | `PaymentOnOrderPlaced` | Receives the event and triggers `payment` logic. |
+| Observable outcome | `PaymentRequested` | Allows the test to verify that the listener produced the expected effect. |
+| Test harness | `@ApplicationModuleTest`, `Scenario` | Sets up module scope, triggers behavior, waits for and verifies outcomes. |
 
-Không nên coi event là một lời gọi service thông thường: publisher thường không cần biết module tiêu thụ nào sẽ nhận. Tuy vậy, module **listener** tham chiếu kiểu event của module phát vẫn có **phụ thuộc kiểu Java** đến API công khai của module đó.
+An event should not be treated as a regular service call: the publisher typically does not need to know which consuming module will receive it. However, the **listener** module referencing the publisher module's event type still has a **Java type dependency** on that module's public API.
 
-## 3. Định nghĩa event như hợp đồng nghiệp vụ
+## 3. Defining Events as Business Contracts
 
-Đặt sự kiện `OrderPlaced` trong package gốc của `ordering` để module khác có thể tham chiếu qua API mặc định:
+Place the `OrderPlaced` event in the root package of `ordering` so other modules can reference it through the default API:
 
 ```java
 // src/main/java/com/acme/shop/ordering/OrderPlaced.java
@@ -75,7 +75,7 @@ public record OrderPlaced(UUID orderId, BigDecimal total) {
 }
 ```
 
-Ở module `payment`, định nghĩa sự kiện kết quả:
+In the `payment` module, define the resulting event:
 
 ```java
 // src/main/java/com/acme/shop/payment/PaymentRequested.java
@@ -88,20 +88,20 @@ public record PaymentRequested(UUID orderId, BigDecimal amount) {
 }
 ```
 
-Các `record` trên là những **hợp đồng ví dụ**; hệ thống thật cần quy tắc kiểm tra dữ liệu, kiểu định danh, đơn vị tiền tệ, versioning và chính sách bảo mật phù hợp.
+The `record` types above are **example contracts**; a real system needs appropriate validation rules, identifier types, currency units, versioning, and security policies.
 
-Một số nguyên tắc thiết kế event:
+Some event design principles:
 
-- **Đặt tên theo ý nghĩa nghiệp vụ:** `OrderPlaced` thể hiện điều đã xảy ra; `PaymentRequested` thể hiện yêu cầu xử lý tiếp.
-- **Tránh lộ implementation detail:** không truyền `OrderJpaEntity` hoặc `OrderRepository` từ package nội bộ cho các module khác.
-- **Ưu tiên dữ liệu bất biến và tối thiểu:** ID, số tiền hoặc thuộc tính cần thiết; tránh đưa toàn bộ object graph của JPA vào payload.
-- **Cân nhắc thay đổi hợp đồng:** nếu nhiều listener đang phụ thuộc một kiểu event, sửa field hoặc ngữ nghĩa của nó có thể ảnh hưởng nhiều module.
+- **Name according to business meaning:** `OrderPlaced` expresses what happened; `PaymentRequested` expresses a request for further processing.
+- **Avoid leaking implementation details:** do not pass `OrderJpaEntity` or `OrderRepository` from internal packages to other modules.
+- **Prefer immutable and minimal data:** IDs, amounts, or necessary attributes; avoid putting an entire JPA object graph into the payload.
+- **Consider contract changes:** if multiple listeners depend on an event type, changing its fields or semantics can affect multiple modules.
 
-Những nguyên tắc này giúp Spring Modulith kiểm chứng ranh giới qua API công khai, đồng thời giảm coupling khi test hoặc triển khai các listener.
+These principles help Spring Modulith verify boundaries via public APIs while reducing coupling when testing or deploying listeners.
 
-## 4. Publisher phát event từ hành vi nghiệp vụ
+## 4. Publisher Emitting Events from Business Behavior
 
-`ordering` có thể sử dụng `ApplicationEventPublisher` của Spring Framework:
+`ordering` can use Spring Framework's `ApplicationEventPublisher`:
 
 ```java
 // src/main/java/com/acme/shop/ordering/OrderApplicationService.java
@@ -122,21 +122,21 @@ public class OrderApplicationService {
     }
 
     public void confirm(UUID orderId, BigDecimal total) {
-        // Trong ứng dụng thật: kiểm tra, lưu đơn và áp dụng quy tắc nghiệp vụ.
+        // In a real application: validate, save the order, and apply business rules.
         events.publishEvent(new OrderPlaced(orderId, total));
     }
 }
 ```
 
-Ở đây `publishEvent(...)` phát đối tượng event vào cơ chế Spring application events. Publisher **không gọi trực tiếp** `PaymentOnOrderPlaced` và không cần import một class thuộc module `payment`.
+Here `publishEvent(...)` emits the event object into the Spring application events mechanism. The publisher **does not directly call** `PaymentOnOrderPlaced` and does not need to import any class belonging to the `payment` module.
 
-**Lưu ý về phạm vi ví dụ:** `confirm(...)` cố ý lược bỏ logic database, trạng thái đơn và transaction. Nếu nghiệp vụ quy định chỉ phát sự kiện sau khi lưu đơn thành công, hãy đặt việc publish tại đúng điểm của transaction và kiểm thử cả trường hợp rollback.
+**Note on example scope:** `confirm(...)` intentionally omits database logic, order status, and transactions. If business rules require publishing the event only after saving the order succeeds, place the publish call at the appropriate point in the transaction and test the rollback case as well.
 
-Trong thiết kế module, một hệ quả hữu ích là `ordering` có thể không có cạnh phụ thuộc tĩnh `ordering → payment`. `payment` dùng kiểu `OrderPlaced` của `ordering`, nên cạnh phụ thuộc (nếu được bộ phân tích nhận diện) là `payment → ordering`.
+In module design, a useful consequence is that `ordering` may have no static dependency edge `ordering → payment`. `payment` uses the `OrderPlaced` type from `ordering`, so the dependency edge (if detected by the analyzer) is `payment → ordering`.
 
-## 5. Listener tiếp nhận và kích hoạt phản ứng
+## 5. Listener Receiving and Triggering a Reaction
 
-Trong module `payment`, một listener nhận `OrderPlaced` rồi phát `PaymentRequested` để đại diện cho bước kế tiếp:
+In the `payment` module, a listener receives `OrderPlaced` and publishes `PaymentRequested` to represent the next step:
 
 ```java
 // src/main/java/com/acme/shop/payment/internal/PaymentOnOrderPlaced.java
@@ -166,21 +166,21 @@ class PaymentOnOrderPlaced {
 }
 ```
 
-Trong ví dụ, `@EventListener` đăng ký method làm listener trong Spring context. Khi `OrderPlaced` được publish và listener hoạt động, nó tạo **một event khác**, nhờ đó bài test có thể xác nhận phản ứng của `payment` mà không cần truy cập class implementation nội bộ.
+In this example, `@EventListener` registers the method as a listener in the Spring context. When `OrderPlaced` is published and the listener runs, it creates **another event**, allowing the test to verify `payment`'s reaction without accessing internal implementation classes.
 
-Đây là mô hình minh họa một bước điều phối, **chưa phải một cổng thanh toán hoàn chỉnh**. Trong hệ thống thật, listener thường gọi một service do `payment` sở hữu để lưu yêu cầu thanh toán hoặc tương tác với payment gateway. Bài test nên kiểm tra tác động nghiệp vụ mà module hứa cung cấp, không chỉ việc một method Java được gọi.
+This model illustrates an orchestration step, **not a complete payment gateway**. In a real system, the listener typically calls a service owned by `payment` to persist the payment request or interact with a payment gateway. Tests should verify the business effect the module promises to deliver, not merely that a Java method was invoked.
 
-### Cơ chế đồng bộ mặc định và trường hợp đặc biệt
+### Default Synchronous Mechanism and Special Cases
 
-Với `@EventListener` thông thường, listener thường được gọi **đồng bộ** trong thread publish event, trừ khi ứng dụng thay đổi cơ chế multicaster hoặc cấu hình bất đồng bộ. Không nên mặc định sự kiện Spring đồng nghĩa với queue, asynchronous processing, retry hay delivery bền vững.
+With a standard `@EventListener`, the listener is normally invoked **synchronously** on the thread publishing the event, unless the application changes the multicaster mechanism or configures asynchronous execution. Do not assume that Spring events automatically imply queues, asynchronous processing, retries, or durable delivery.
 
-Nếu listener dùng `@Async` hoặc `@TransactionalEventListener`, điều kiện kích hoạt và thời điểm quan sát kết quả sẽ khác. Những điểm đó cần được kiểm thử theo đúng cấu hình thực tế ở các phần sau.
+If a listener uses `@Async` or `@TransactionalEventListener`, the trigger conditions and timing for observing results will differ. Those aspects must be tested according to the actual configuration in subsequent sections.
 
-## 6. Kích hoạt bằng `Scenario.publish(...)` trong `@ApplicationModuleTest`
+## 6. Triggering with `Scenario.publish(...)` in `@ApplicationModuleTest`
 
-Đây là cách phù hợp khi muốn kiểm thử **module nhận sự kiện** mà không cần dựng toàn bộ quy trình của module phát.
+This is the appropriate approach when you want to test the **event-receiving module** without spinning up the entire workflow of the publishing module.
 
-Đặt test trong package `com.acme.shop.payment` để phạm vi bootstrap hướng tới application module `payment`:
+Place the test in the `com.acme.shop.payment` package so the bootstrap scope targets the `payment` application module:
 
 ```java
 // src/test/java/com/acme/shop/payment/PaymentMessagingTests.java
@@ -211,23 +211,23 @@ class PaymentMessagingTests {
 }
 ```
 
-Luồng của bài test:
+Test flow:
 
-1. `@ApplicationModuleTest` khởi tạo ngữ cảnh kiểm thử cho module `payment` theo phạm vi bootstrap của Spring Modulith.
-2. `Scenario` được hỗ trợ trong bài test để điều khiển stimulus và theo dõi kết quả.
-3. `scenario.publish(new OrderPlaced(...))` **đưa event đầu vào** vào Spring application event mechanism.
-4. `PaymentOnOrderPlaced` nhận event và phát `PaymentRequested`.
-5. `andWaitForEventOfType(PaymentRequested.class)` chờ **event đầu ra của listener**.
-6. `matching(...)` lọc theo `orderId` và `amount` để tránh chấp nhận một event không liên quan.
-7. `toArrive()` hoàn tất việc xác nhận kết quả; nếu điều kiện không được thỏa trong giới hạn chờ, bài test thất bại.
+1. `@ApplicationModuleTest` initializes the test context for the `payment` module according to Spring Modulith's bootstrap scope.
+2. `Scenario` is provided to the test to drive the stimulus and track outcomes.
+3. `scenario.publish(new OrderPlaced(...))` **injects the input event** into the Spring application event mechanism.
+4. `PaymentOnOrderPlaced` receives the event and publishes `PaymentRequested`.
+5. `andWaitForEventOfType(PaymentRequested.class)` waits for the **listener's output event**.
+6. `matching(...)` filters by `orderId` and `amount` to avoid accepting an unrelated event.
+7. `toArrive()` completes the outcome assertion; if the condition is not met within the wait timeout, the test fails.
 
-Bài test không cần import `PaymentOnOrderPlaced` vì listener là implementation nội bộ; nó tương tác qua **hợp đồng sự kiện công khai**.
+The test does not need to import `PaymentOnOrderPlaced` because the listener is an internal implementation; it interacts through **public event contracts**.
 
-**Lưu ý phiên bản:** các API `Scenario` và cấu hình kiểm thử phải khớp phiên bản Spring Modulith của project. Ví dụ trên minh họa dạng sử dụng phổ biến; cần bảo đảm dependency `spring-modulith-starter-test` và test runtime được thiết lập phù hợp.
+**Version note:** `Scenario` APIs and test configurations must match the project's Spring Modulith version. The example above illustrates common usage; ensure the `spring-modulith-starter-test` dependency and test runtime are properly configured.
 
-### Vì sao kiểm tra event khác với event tự phát?
+### Why Check a Different Event Than the One Published by the Test?
 
-Một phép kiểm tra yếu:
+A weak check:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, amount))
@@ -235,18 +235,18 @@ scenario.publish(new OrderPlaced(orderId, amount))
         .toArrive();
 ```
 
-Điều này có nguy cơ chỉ xác nhận **event do chính bài test vừa phát** xuất hiện, không chứng minh listener của `payment` đã thực hiện gì. Để kiểm tra hành vi nhận event, nên quan sát **`PaymentRequested`** hoặc trạng thái nghiệp vụ do listener tạo ra.
+This risks only verifying that **the event the test itself just published** appeared, without proving that the `payment` listener did anything. To test event-handling behavior, observe **`PaymentRequested`** or the business state created by the listener.
 
-Nếu listener chỉ ghi database mà không phát event đầu ra, hãy quan sát trạng thái đã thay đổi bằng test thích hợp; không tạo một event thứ hai giả chỉ để tiện assert.
+If a listener only writes to the database without publishing an output event, observe the changed state with an appropriate test; do not invent a dummy second event just for assertion convenience.
 
-## 7. Kích hoạt hành vi thực bằng `Scenario.stimulate(...)`
+## 7. Triggering Real Behavior with `Scenario.stimulate(...)`
 
-Có hai kiểu bài test cần phân biệt:
+There are two types of tests to distinguish:
 
-- **Test consumer:** tự publish `OrderPlaced` để kiểm tra `payment` có phản ứng đúng không.
-- **Test publisher:** gọi **hành vi thật** của `ordering` rồi kiểm tra rằng chính hành vi đó đã phát `OrderPlaced`.
+- **Consumer test:** publishes `OrderPlaced` directly to check whether `payment` reacts properly.
+- **Publisher test:** invokes the **real behavior** of `ordering` and then verifies that this behavior published `OrderPlaced`.
 
-Với `OrderApplicationService` ở trên, có thể kiểm thử phía phát event:
+With `OrderApplicationService` above, we can test the publishing side:
 
 ```java
 // src/test/java/com/acme/shop/ordering/OrderingMessagingTests.java
@@ -280,51 +280,51 @@ class OrderingMessagingTests {
 }
 ```
 
-Ở đây stimulus là lệnh `orders.confirm(...)`, **không phải** một `scenario.publish(new OrderPlaced(...))` do bài test tạo sẵn. Do đó, test xác nhận `OrderApplicationService` đã thực sự phát event phù hợp với hành vi nghiệp vụ được gọi.
+Here the stimulus is the `orders.confirm(...)` call, **not** a `scenario.publish(new OrderPlaced(...))` pre-built by the test. Therefore, the test verifies that `OrderApplicationService` actually published an event matching the invoked business behavior.
 
 ```mermaid
 flowchart LR
-    CMD["Scenario.stimulate: gọi confirm()"] --> SVC["ordering.OrderApplicationService"]
+    CMD["Scenario.stimulate: call confirm()"] --> SVC["ordering.OrderApplicationService"]
     SVC --> PUB["Publish OrderPlaced"]
-    PUB --> OBS["Scenario chờ OrderPlaced"]
-    OBS --> ASSERT["Đối chiếu orderId và total"]
+    PUB --> OBS["Scenario waits for OrderPlaced"]
+    OBS --> ASSERT["Match orderId and total"]
 ```
 
-Nếu `confirm(...)` trong ứng dụng thật có repository và transaction, phải thiết lập dữ liệu đầu vào và kiểm tra điều kiện publish phù hợp, chẳng hạn **không phát event khi xác nhận đơn thất bại**.
+If `confirm(...)` in a real application includes repositories and transactions, you must set up input data and check appropriate publish conditions, such as **not publishing the event when order confirmation fails**.
 
-## 8. Chọn điều gì làm assertion để tránh test xanh giả
+## 8. Choosing What to Assert to Avoid False-Green Tests
 
-Một event test đáng tin phải kiểm tra **đúng kết quả do hành vi được kích hoạt tạo ra**. Các cấp độ quan sát:
+A reliable event test must check **the exact outcome produced by the triggered behavior**. Observation levels:
 
-| Tình huống | Stimulus | Kết quả nên assert | Điều không nên chỉ assert |
+| Scenario | Stimulus | What to Assert | What Not to Assert Alone |
 | --- | --- | --- | --- |
-| Module `ordering` xác nhận đơn | Gọi `orders.confirm(...)` | `OrderPlaced` đúng ID, dữ liệu và điều kiện phát | Chỉ xác nhận service không ném lỗi |
-| Module `payment` nhận event | Publish `OrderPlaced` | `PaymentRequested` hoặc yêu cầu thanh toán được lưu | Chỉ nhận lại `OrderPlaced` do test publish |
-| Listener cập nhật DB | Publish event nghiệp vụ | Trạng thái bản ghi thay đổi như kỳ vọng | Chỉ verify một method mock được gọi nếu cần chứng minh tính bền vững |
-| Listener gọi API ngoài | Publish event | Hợp đồng request, số lần gọi, xử lý lỗi/timeout | Chỉ xác nhận event đầu vào đã đến |
-| Listener bất đồng bộ | Publish event | Kết quả cuối cùng trong thời hạn hợp lý | `Thread.sleep(...)` rồi giả định luôn đủ thời gian |
+| `ordering` module confirms order | Call `orders.confirm(...)` | `OrderPlaced` with right ID, payload, and publish condition | Only asserting the service does not throw an exception |
+| `payment` module receives event | Publish `OrderPlaced` | `PaymentRequested` or persisted payment request | Only receiving back the `OrderPlaced` published by the test |
+| Listener updates DB | Publish business event | Record state changes as expected | Only verifying a mock method call when persistence must be proven |
+| Listener calls external API | Publish event | Request contract, call count, error/timeout handling | Only verifying that the input event arrived |
+| Asynchronous listener | Publish event | Final outcome within a reasonable timeout | `Thread.sleep(...)` assuming it is always enough time |
 
-Cần phân biệt ba cấp độ bảo đảm:
+Three levels of assurance must be distinguished:
 
-1. **Event đã được publish**.
-2. **Listener đã chạy và tạo phản ứng**.
-3. **Tác động nghiệp vụ đã hoàn tất, được lưu bền vững hoặc gửi ra hệ thống ngoài**.
+1. **The event was published**.
+2. **The listener ran and produced a reaction**.
+3. **The business effect completed, was durably persisted, or was sent to an external system**.
 
-Một assertion ở cấp độ 1 không thể thay thế hai cấp độ còn lại. Phạm vi test cần được thiết kế rõ ràng để tránh biến một event do chính test phát thành bằng chứng về nghiệp vụ.
+An assertion at level 1 cannot replace the other two levels. Test scope must be clearly designed to avoid turning an event published by the test itself into proof of business execution.
 
-### Quan sát trạng thái thay vì event đầu ra
+### Observing State Instead of an Output Event
 
-Một số listener không phát `PaymentRequested` mà chỉ gọi service lưu vào database. Khi đó, test có thể xác nhận repository truy vấn thấy một `PaymentRequest` tương ứng, hoặc xác nhận một kết quả từ API đọc công khai của `payment`.
+Some listeners do not publish `PaymentRequested` and instead only call a service to persist to the database. In that case, the test can verify that a repository query finds a corresponding `PaymentRequest`, or verify a result from `payment`'s public read API.
 
-Cần tổ chức fixture dữ liệu, transaction và phạm vi Spring context phù hợp; nếu thao tác bất đồng bộ, sử dụng cơ chế chờ có điều kiện (polling với timeout) thay vì `Thread.sleep` tùy tiện.
+Organize data fixtures, transactions, and Spring context scope appropriately; if the operation is asynchronous, use a conditional waiting mechanism (polling with timeout) instead of an arbitrary `Thread.sleep`.
 
-`Scenario` hỗ trợ các kiểu kiểm thử đợi sự kiện/trạng thái theo API phiên bản tương ứng. Khi cần kiểm tra hiệu ứng thật trong database, dùng test module hoặc integration test để kiểm tra chính trạng thái đó; đừng mặc định “event đến” đồng nghĩa “transaction đã commit”.
+`Scenario` supports waiting for events/states according to the corresponding version's API. When you need to verify real database effects, use module tests or integration tests to inspect that state directly; do not assume “event arrived” means “transaction committed”.
 
-## 9. Transaction và thời điểm listener được kích hoạt
+## 9. Transactions and When Listeners Are Triggered
 
-### 9.1. `@EventListener` và `@TransactionalEventListener` khác nhau
+### 9.1. Differences Between `@EventListener` and `@TransactionalEventListener`
 
-Ví dụ ở trên dùng `@EventListener` thông thường. Một listener chỉ nên xử lý **sau khi giao dịch lưu đơn thành công** có thể được định nghĩa theo cách khác:
+The example above uses a regular `@EventListener`. A listener that should only process **after the order-saving transaction succeeds** can be defined differently:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
@@ -332,44 +332,44 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPlaced event) {
-    // Xử lý sau khi transaction phát sự kiện được commit thành công.
+    // Process after the event-publishing transaction commits successfully.
 }
 ```
 
-Đây là **đoạn minh họa annotation trên method listener**; trong ứng dụng thật method phải thuộc một Spring-managed component với các dependency và giao dịch được cấu hình phù hợp.
+This is an **illustration of the annotation on a listener method**; in a real application the method must belong to a Spring-managed component with properly configured dependencies and transactions.
 
-`@TransactionalEventListener` với pha `AFTER_COMMIT` được kích hoạt khi giao dịch liên quan hoàn tất commit. **Nếu không có transaction phù hợp**, listener mặc định có thể không được gọi (trừ khi cấu hình `fallbackExecution` khác). Nếu test dùng transaction luôn bị rollback, pha sau commit có thể cũng không diễn ra như mong đợi.
+`@TransactionalEventListener` with the `AFTER_COMMIT` phase is triggered when the associated transaction completes its commit. **If there is no active transaction**, the listener may not be invoked by default (unless `fallbackExecution` is configured otherwise). If a test uses a transaction that is always rolled back, the after-commit phase may also fail to execute as expected.
 
-Do đó, khi thử listener sau commit:
+Therefore, when testing an after-commit listener:
 
-- Tạo tình huống phát event trong **transaction thật sự được commit**.
-- Bảo đảm dữ liệu đầu vào/đầu ra không bị che bởi transaction của chính bài test.
-- Sử dụng khả năng điều khiển transaction của test framework hoặc `Scenario` phù hợp phiên bản.
-- Kiểm tra cả trường hợp **rollback không được dẫn tới tác động sau commit** nếu đó là quy tắc nghiệp vụ.
+- Create a scenario that publishes the event inside a **transaction that actually commits**.
+- Ensure input/output data is not hidden by the test's own transaction.
+- Use transaction control capabilities of the test framework or `Scenario` appropriate for your version.
+- Also test the case where **a rollback must not lead to after-commit side effects** if that is a business rule.
 
-Không nên kết luận “listener sai” chỉ vì test publish event ngoài transaction mà listener được khai báo `@TransactionalEventListener(AFTER_COMMIT)` không chạy.
+Do not conclude “the listener is broken” just because a test published an event outside a transaction and a listener declared with `@TransactionalEventListener(AFTER_COMMIT)` did not run.
 
-### 9.2. Sự kiện không đồng nghĩa với bảo đảm giao hàng
+### 9.2. Events Do Not Automatically Mean Delivery Guarantees
 
-Với application event trong một Spring process, việc gọi `publishEvent` **không tự bảo đảm** có retry, dead-letter queue, exactly-once delivery hay lưu trữ event bền vững. Những đặc tính đó đòi hỏi cơ chế khác và cấu hình thích hợp.
+For application events within a single Spring process, calling `publishEvent` **does not automatically guarantee** retries, dead-letter queues, exactly-once delivery, or durable event storage. Those properties require additional mechanisms and proper configuration.
 
-Spring Modulith có các khả năng hỗ trợ xử lý publication và listener theo mô hình module. Tuy nhiên, test phải kiểm tra chính **hành vi đã cấu hình và bảo đảm mà sản phẩm yêu cầu**, không suy ra từ tên annotation.
+Spring Modulith provides capabilities to support handling publications and listeners under the modular model. However, tests must verify the **configured behavior and guarantees required by the product**, rather than inferring them from annotation names.
 
-## 10. Bất đồng bộ và chờ có điều kiện
+## 10. Asynchrony and Conditional Waiting
 
-Khi listener chạy bất đồng bộ, publish event có thể trả về **trước khi** hành vi consumer hoàn thành. Một bài test viết theo kiểu gọi publisher rồi đọc dữ liệu ngay lập tức dễ trở thành test không ổn định.
+When a listener executes asynchronously, publishing an event may return **before** the consumer behavior completes. A test written by calling the publisher and immediately reading data easily becomes flaky.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, amount));
-Thread.sleep(200); // Không bảo đảm listener đã hoàn tất
-// Assert trạng thái ngay sau một thời gian chờ đoán trước.
+Thread.sleep(200); // Does not guarantee the listener has finished
+// Assert state immediately after a guessed wait time.
 ```
 
-Nhược điểm: máy CI chậm có thể cần nhiều thời gian hơn máy local; ngược lại, đợi cố định làm test chậm không cần thiết.
+Drawbacks: slower CI machines may need more time than local machines; conversely, fixed waits make tests unnecessarily slow.
 
-Ưu tiên `Scenario` và các phương thức đợi điều kiện:
+Prefer `Scenario` and conditional waiting methods:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, amount))
@@ -378,47 +378,47 @@ scenario.publish(new OrderPlaced(orderId, amount))
         .toArrive();
 ```
 
-Cách này **đợi event thỏa điều kiện**, thay vì đoán một độ trễ. Cần đặt timeout phù hợp với môi trường và dạng xử lý; đừng chỉ tăng timeout để che một listener không được đăng ký hoặc một transaction không commit.
+This approach **waits for the event matching the condition**, rather than guessing a delay. Set an appropriate timeout for the environment and processing type; do not simply increase timeouts to mask an unregistered listener or an uncommitted transaction.
 
-Nếu kết quả cần xác nhận là **record đã commit**, ưu tiên đợi trạng thái được ghi nhận và kiểm tra từ transaction đọc độc lập khi cần. Một event có thể được phát trước khi dữ liệu có thể quan sát ở transaction khác.
+If the outcome to verify is a **committed record**, prefer waiting for the state to be recorded and inspecting it from an independent read transaction when needed. An event may be emitted before data becomes visible in another transaction.
 
-## 11. Phân biệt Spring application event và messaging qua broker
+## 11. Distinguishing Spring Application Events from Broker Messaging
 
-Tên chương là **Messaging testing**, nhưng cần phân biệt **application event bên trong ứng dụng** với **message gửi tới broker**.
+The chapter is named **Messaging testing**, but it is necessary to distinguish **in-application events** from **messages sent to a broker**.
 
-| Khía cạnh | Spring application event | Kafka/RabbitMQ hoặc broker khác |
+| Aspect | Spring Application Event | Kafka/RabbitMQ or Other Broker |
 | --- | --- | --- |
-| Kênh cơ bản | Cơ chế `ApplicationEventPublisher` trong Spring context | Hạ tầng messaging bên ngoài/process khác |
-| Publisher biết consumer cụ thể? | Thường không cần | Thường không cần biết service tiêu thụ cụ thể |
-| Có yêu cầu serializer/network? | Không mặc định | Có, tùy broker và định dạng payload |
-| Giao hàng bền vững? | Không tự bảo đảm | Phụ thuộc broker, producer, consumer, cấu hình |
-| Test phạm vi nhỏ | `@ApplicationModuleTest` + `Scenario` | Mock/contract test hoặc broker test thật |
-| Test end-to-end | Test listener, transaction và state | Test publish/consume, schema, offset/ack, retry, DLQ |
+| Underlying channel | `ApplicationEventPublisher` mechanism inside Spring context | External messaging infrastructure / separate process |
+| Does publisher know specific consumer? | Usually not required | Usually does not need to know the specific consuming service |
+| Requires serializer/network? | Not by default | Yes, depending on broker and payload format |
+| Durable delivery? | Not automatically guaranteed | Depends on broker, producer, consumer, configuration |
+| Small-scope tests | `@ApplicationModuleTest` + `Scenario` | Mock/contract tests or real broker tests |
+| End-to-end tests | Test listener, transaction, and state | Test publish/consume, schema, offset/ack, retry, DLQ |
 
-Một bài test `Scenario.publish(new OrderPlaced(...))` kiểm tra hành vi **khi event vào Spring application context**. Nó **không chứng minh** producer Kafka đã serialize đúng, broker nhận message, consumer group xử lý offset hoặc DLQ hoạt động.
+A `Scenario.publish(new OrderPlaced(...))` test verifies behavior **when the event enters the Spring application context**. It **does not prove** that a Kafka producer serialized correctly, the broker received the message, the consumer group handled offsets, or the DLQ works.
 
-Nếu hệ thống chuyển application event ra broker qua adapter, cần kiểm tra **ranh giới adapter** và thực hiện integration test với broker phù hợp. `Testcontainers` có thể hỗ trợ khi phải khởi tạo hạ tầng thật trong test; đây là bổ sung, không phải chức năng của `ApplicationModules.verify()`.
+If the system forwards application events to a broker via an adapter, you must test the **adapter boundary** and run integration tests with an appropriate broker. `Testcontainers` can help when real infrastructure must be started in tests; this is a complement, not a function of `ApplicationModules.verify()`.
 
-## 12. Kết hợp `ApplicationModules.verify()` với event test
+## 12. Combining `ApplicationModules.verify()` with Event Tests
 
-Một kiến trúc có thể có các phụ thuộc kiểu:
+An architecture may have type dependencies such as:
 
 ```mermaid
 flowchart LR
-    O["ordering: phát OrderPlaced"] --> E["OrderPlaced (API của ordering)"]
-    P["payment.internal.PaymentOnOrderPlaced"] -->|"tham chiếu kiểu"| E
-    P --> R["PaymentRequested (API của payment)"]
+    O["ordering: publishes OrderPlaced"] --> E["OrderPlaced (ordering API)"]
+    P["payment.internal.PaymentOnOrderPlaced"] -->|"type reference"| E
+    P --> R["PaymentRequested (payment API)"]
 ```
 
-Đối với `ApplicationModules.verify()`:
+For `ApplicationModules.verify()`:
 
-- Listener `payment` tham chiếu kiểu `ordering.OrderPlaced`, nên có thể tạo cạnh phụ thuộc tĩnh **`payment → ordering`**.
-- `ordering` không cần import implementation của `payment` để phát event.
-- Kiểu event cần nằm trong API đã xuất bản theo cấu trúc module (hoặc một named interface được công bố có chủ đích).
-- Nếu có khai báo `allowedDependencies`, hướng `payment → ordering` phải được cho phép.
-- Không được tạo một vòng phụ thuộc ngược từ `ordering` sang `payment` nếu luật kiến trúc không cho phép.
+- The `payment` listener references the `ordering.OrderPlaced` type, so it can create a static dependency edge **`payment → ordering`**.
+- `ordering` does not need to import `payment`'s implementation to publish the event.
+- Event types must reside in the exported API according to module structure (or a deliberately exposed named interface).
+- If `allowedDependencies` is declared, the `payment → ordering` direction must be permitted.
+- Do not introduce a reverse dependency cycle from `ordering` to `payment` if architectural rules forbid it.
 
-Ví dụ JUnit test kiến trúc:
+Example JUnit architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -436,29 +436,29 @@ class ModuleArchitectureTests {
 }
 ```
 
-**Phân chia trách nhiệm giữa các test:**
+**Division of responsibilities across tests:**
 
-- `verify()` kiểm tra **module có phụ thuộc đúng hướng và đúng API không**.
-- `@ApplicationModuleTest` với `Scenario` kiểm tra **event có kích hoạt hành vi đúng trong module không**.
-- Database/integration test kiểm tra **dữ liệu, transaction và hạ tầng thật**.
+- `verify()` checks whether **modules depend in the right direction and on the right APIs**.
+- `@ApplicationModuleTest` with `Scenario` checks whether **events trigger the right behavior inside a module**.
+- Database/integration tests check **real data, transactions, and infrastructure**.
 
-Một project có thể **đạt `verify()` nhưng event listener không chạy**, hoặc event test đạt trong môi trường nhỏ nhưng hệ thống ngoài thất bại. Cần giữ cả các loại test.
+A project can **pass `verify()` while an event listener does not run**, or pass an event test in a small scope while external systems fail. Keep all these test types.
 
-## 13. Chiến lược kiểm thử theo từng lớp và CI
+## 13. Layered Testing Strategy and CI
 
-Với luồng `OrderPlaced → PaymentRequested`, ma trận kiểm thử phù hợp:
+For the `OrderPlaced → PaymentRequested` flow, an appropriate test matrix is:
 
-| Mục tiêu | Loại test | Assertion quan trọng |
+| Goal | Test Type | Key Assertion |
 | --- | --- | --- |
-| Bảo vệ dependency giữa module | `ApplicationModules.verify()` | Không vòng, không truy cập API nội bộ, đúng `allowedDependencies`. |
-| Chứng minh publisher phát event | `@ApplicationModuleTest` cho `ordering` | Gọi `confirm(...)` tạo đúng `OrderPlaced`. |
-| Chứng minh consumer phản ứng | `@ApplicationModuleTest` cho `payment` với `Scenario.publish` | Có `PaymentRequested` hoặc trạng thái thanh toán phù hợp. |
-| Đảm bảo listener chạy sau commit | Test transaction/event | Commit kích hoạt listener, rollback không gây tác động sai. |
-| Đảm bảo lưu yêu cầu thanh toán | Database integration test | Record đúng ID, số tiền, trạng thái và transaction. |
-| Tích hợp broker/payment gateway | Contract/integration test | Message, request, retry, idempotency, lỗi ngoài được xử lý đúng. |
-| Ngăn hồi quy qua pull request | CI required checks | Những bài test bắt buộc thực sự chạy và đạt. |
+| Protect inter-module dependencies | `ApplicationModules.verify()` | No cycles, no internal API access, compliant `allowedDependencies`. |
+| Prove publisher emits event | `@ApplicationModuleTest` for `ordering` | Calling `confirm(...)` produces the right `OrderPlaced`. |
+| Prove consumer reacts | `@ApplicationModuleTest` for `payment` with `Scenario.publish` | `PaymentRequested` arrives or appropriate payment state is produced. |
+| Ensure listener runs after commit | Transaction/event test | Commit triggers listener; rollback causes no unintended side effects. |
+| Ensure payment request persistence | Database integration test | Record has right ID, amount, status, and transaction. |
+| Broker/payment gateway integration | Contract/integration test | Messages, requests, retries, idempotency, external errors handled properly. |
+| Prevent regressions on pull requests | CI required checks | Mandatory tests actually execute and pass. |
 
-Có thể chạy các bài kiểm thử thông qua công cụ build:
+Tests can be executed via build tools:
 
 ```bash
 # Maven Wrapper
@@ -468,90 +468,90 @@ Có thể chạy các bài kiểm thử thông qua công cụ build:
 ./gradlew test
 ```
 
-Để CI thật sự chặn merge khi event test hoặc architecture test thất bại, cần cấu hình các job phù hợp làm **required checks** cho nhánh bảo vệ. Một workflow có tồn tại nhưng không chạy bài test, bị skip hoặc chỉ log ngoại lệ không được coi là quality gate đáng tin cậy.
+For CI to truly block merges when event tests or architecture tests fail, configure the appropriate jobs as **required checks** on protected branches. A workflow that exists but does not run the tests, gets skipped, or only logs exceptions is not a reliable quality gate.
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["JUnit: ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Không cho merge"]
-    ARCH -->|"Pass"| MODULE["Ordering và payment @ApplicationModuleTest"]
+    ARCH -->|"Fail"| BLOCK["Block merge"]
+    ARCH -->|"Pass"| MODULE["Ordering and payment @ApplicationModuleTest"]
     MODULE -->|"Fail"| BLOCK
     MODULE -->|"Pass"| INTEG["Transaction, DB, broker/gateway integration tests"]
     INTEG -->|"Fail"| BLOCK
-    INTEG -->|"Pass"| READY["Các required checks đạt"]
+    INTEG -->|"Pass"| READY["Required checks passed"]
 ```
 
-Khi thay đổi event contract hoặc ranh giới module, nên chạy cả test phía **publisher** lẫn **consumer**, không chỉ bài test của lớp vừa sửa.
+When changing an event contract or module boundary, run tests on both the **publisher** and **consumer** sides, not only the test of the class just edited.
 
-## 14. Những lỗi thường gặp khi kích hoạt bằng application event
+## 14. Common Mistakes When Triggering with Application Events
 
-| Hiện tượng | Nguyên nhân có thể | Cách tiếp cận |
+| Symptom | Possible Cause | Approach |
 | --- | --- | --- |
-| Test publish `OrderPlaced` nhưng listener không chạy | Listener không phải bean, không được bootstrap trong module test, annotation sai | Kiểm tra phạm vi `@ApplicationModuleTest` và Spring context. |
-| `Scenario` chỉ thấy `OrderPlaced` | Test đang quan sát event do chính mình publish | Assert `PaymentRequested` hoặc trạng thái do listener tạo. |
-| `@TransactionalEventListener` không chạy | Không có transaction commit hoặc test rollback | Tạo stimulus có transaction phù hợp và kiểm chứng AFTER_COMMIT. |
-| Test lúc xanh lúc đỏ | Listener bất đồng bộ, assertion kiểm tra quá sớm | Chờ event/state theo điều kiện, tránh `Thread.sleep` cố định. |
-| Event đúng nhưng DB chưa có record | Listener chưa commit, transaction riêng hoặc logic lưu lỗi | Kiểm tra transaction/state bằng integration test. |
-| Có nhiều event và test bắt nhầm | Không lọc correlation/order ID | Dùng `matching(...)` và kiểm tra payload liên quan. |
-| Listener bị kích hoạt hai lần | Redelivery, publication trùng, consumer không idempotent | Test duplicate event và thiết kế idempotency theo yêu cầu. |
-| Module test đạt nhưng Kafka consumer không nhận | Mới test Spring application event, chưa test broker | Bổ sung integration/contract test cho adapter/broker. |
-| Architecture test đạt nhưng hành vi sai | `verify()` chỉ kiểm tra dependency tĩnh | Duy trì `Scenario`, module, event, DB và integration tests. |
+| Test publishes `OrderPlaced` but listener does not run | Listener is not a bean, not bootstrapped in the module test, wrong annotation | Check `@ApplicationModuleTest` scope and Spring context. |
+| `Scenario` only sees `OrderPlaced` | Test is observing the event it published itself | Assert `PaymentRequested` or state created by the listener. |
+| `@TransactionalEventListener` does not run | No committed transaction or test rolls back | Create a stimulus with a proper transaction and verify AFTER_COMMIT. |
+| Flaky test (passes sometimes, fails others) | Asynchronous listener, assertion checks too early | Wait conditionally for event/state, avoid fixed `Thread.sleep`. |
+| Event is right but DB has no record | Listener has not committed yet, separate transaction, or save logic failed | Inspect transaction/state via integration tests. |
+| Multiple events exist and test catches the wrong one | No correlation/order ID filtering | Use `matching(...)` and inspect related payload. |
+| Listener triggered twice | Redelivery, duplicate publication, non-idempotent consumer | Test duplicate events and design idempotency as required. |
+| Module test passes but Kafka consumer does not receive | Only tested Spring application event, not broker | Add integration/contract tests for adapter/broker. |
+| Architecture test passes but behavior is wrong | `verify()` only checks static dependencies | Maintain `Scenario`, module, event, DB, and integration tests. |
 
-### Một thao tác chẩn đoán hữu ích
+### A Useful Diagnostic Sequence
 
-Khi test `orderPlacedTriggersPaymentRequest` không thấy `PaymentRequested`, hãy kiểm tra theo thứ tự:
+When the `orderPlacedTriggersPaymentRequest` test does not observe `PaymentRequested`, check in order:
 
-1. Class `PaymentOnOrderPlaced` có được Spring tạo bean trong module test không?
-2. `OrderPlaced` được publish qua cùng application context mà listener đang nghe không?
-3. Listener dùng `@EventListener` hay `@TransactionalEventListener`? Có cần transaction commit không?
-4. Nếu dùng `@Async`, test đã chờ kết quả đúng cách chưa?
-5. Listener có ném ngoại lệ, bị rollback hoặc không phát event đầu ra không?
-6. Predicate `matching(...)` có dùng đúng ID và payload mong đợi không?
+1. Is `PaymentOnOrderPlaced` created as a Spring bean in the module test?
+2. Is `OrderPlaced` published through the same application context the listener is listening on?
+3. Does the listener use `@EventListener` or `@TransactionalEventListener`? Does it require a transaction commit?
+4. If using `@Async`, does the test wait for the result properly?
+5. Did the listener throw an exception, get rolled back, or fail to publish an output event?
+6. Does the `matching(...)` predicate check the expected ID and payload?
 
-Chỉ tăng thời gian chờ không giải quyết được lỗi listener không được đăng ký hoặc cấu hình giao dịch sai.
+Simply increasing the timeout will not fix an unregistered listener or an incorrect transaction configuration.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** Test thực hiện `scenario.publish(new OrderPlaced(id, amount))` rồi chờ chính `OrderPlaced`. Test đã chứng minh listener thanh toán xử lý đúng chưa?
+**Exercise 1.** A test runs `scenario.publish(new OrderPlaced(id, amount))` and waits for `OrderPlaced` itself. Has the test proven that the payment listener processed it properly?
 
-**Đáp án:** Chưa. Test có thể chỉ quan sát event do chính mình phát. Cần chờ `PaymentRequested`, kiểm tra trạng thái thanh toán hoặc hiệu ứng khác được listener tạo ra.
+**Answer:** No. The test may only be observing the event it published itself. It should wait for `PaymentRequested`, check payment state, or verify another effect created by the listener.
 
-**Bài 2.** Muốn kiểm thử `OrderApplicationService.confirm(...)` thật sự phát `OrderPlaced`, nên chọn `publish` hay `stimulate`?
+**Exercise 2.** To test that `OrderApplicationService.confirm(...)` actually publishes `OrderPlaced`, should you choose `publish` or `stimulate`?
 
-**Đáp án:** Dùng `Scenario.stimulate(() -> orders.confirm(...))` để gọi hành vi thật, rồi chờ và kiểm tra `OrderPlaced`. `publish` phù hợp hơn khi muốn đưa sự kiện trực tiếp vào module consumer.
+**Answer:** Use `Scenario.stimulate(() -> orders.confirm(...))` to invoke the real behavior, then wait for and verify `OrderPlaced`. `publish` is more suitable when injecting an event directly into a consumer module.
 
-**Bài 3.** `payment` có listener `on(OrderPlaced event)`, còn `ordering` không tham chiếu class nào trong `payment`. Cạnh phụ thuộc tĩnh hướng nào?
+**Exercise 3.** `payment` has a listener `on(OrderPlaced event)`, while `ordering` references no classes in `payment`. Which way does the static dependency edge point?
 
-**Đáp án:** `payment → ordering` do listener tham chiếu kiểu `ordering.OrderPlaced`. Đường publish sự kiện lúc chạy không đồng nghĩa publisher phụ thuộc vào implementation của consumer.
+**Answer:** `payment → ordering` because the listener references the `ordering.OrderPlaced` type. The runtime event publishing path does not mean the publisher depends on the consumer's implementation.
 
-**Bài 4.** Listener chuyển sang `@TransactionalEventListener(AFTER_COMMIT)`, nhưng test chỉ publish event ngoài transaction và không quan sát thấy gì. Có thể kết luận listener hỏng chưa?
+**Exercise 4.** A listener is switched to `@TransactionalEventListener(AFTER_COMMIT)`, and a test only publishes an event outside any transaction and observes nothing. Can you conclude the listener is broken?
 
-**Đáp án:** Chưa. Theo cấu hình mặc định, listener sau commit cần transaction phù hợp được commit. Phải thiết lập test transaction đúng cách trước khi đánh giá hành vi.
+**Answer:** No. Under default configuration, an after-commit listener requires an appropriate committed transaction. You must set up the test transaction properly before evaluating behavior.
 
-**Bài 5.** Một bài `@ApplicationModuleTest` với `Scenario` đã đạt. Có thể khẳng định Kafka broker, serializer và DLQ đang chạy đúng không?
+**Exercise 5.** An `@ApplicationModuleTest` with `Scenario` passed. Can you claim that the Kafka broker, serializer, and DLQ are working properly?
 
-**Đáp án:** Không. Bài test application event trong Spring context không tự kiểm chứng đường gửi/nhận qua broker thật. Cần test adapter, broker và contract tương ứng.
+**Answer:** No. An application event test in the Spring context does not automatically verify sending/receiving through a real broker. Corresponding adapter, broker, and contract tests are needed.
 
-**Bài 6.** Khi event consumer xử lý bất đồng bộ, vì sao không nên dùng `Thread.sleep(100)` rồi assert?
+**Exercise 6.** When an event consumer processes asynchronously, why should you not use `Thread.sleep(100)` before asserting?
 
-**Đáp án:** Thời gian thực thi thay đổi theo máy, scheduling và tải CI. Nên đợi điều kiện nghiệp vụ hoặc event phù hợp với timeout rõ ràng.
+**Answer:** Execution time varies by machine, scheduling, and CI load. You should wait for the appropriate business condition or event with a clear timeout.
 
-**Bài 7.** `verify()` đạt nhưng listener không được inject trong Spring context. Loại test nào giúp phát hiện?
+**Exercise 7.** `verify()` passes, but a listener is not injected in the Spring context. What kind of test helps detect this?
 
-**Đáp án:** `@ApplicationModuleTest` hoặc Spring context integration test kiểm tra bean wiring và hành vi listener. `verify()` không tự khởi động context để xác nhận bean tồn tại.
+**Answer:** `@ApplicationModuleTest` or a Spring context integration test that verifies bean wiring and listener behavior. `verify()` does not start the context to confirm bean existence.
 
-## 16. Checklist áp dụng vào dự án
+## 16. Project Adoption Checklist
 
-Khi thiết kế một bài test “kích hoạt hành vi bằng application event”, hãy xác nhận:
+When designing a test that “triggers behavior with application events”, confirm:
 
-- **Đầu vào:** event là hợp đồng nghiệp vụ công khai, đúng ID/payload và phù hợp ranh giới module.
-- **Stimulus:** sử dụng `Scenario.publish` để kiểm thử consumer hoặc `Scenario.stimulate` để kiểm thử producer qua hành vi thật.
-- **Đầu ra:** assert event **do listener tạo ra**, trạng thái nghiệp vụ hoặc tác động có ý nghĩa; không chỉ assert sự kiện do test tự publish.
-- **Ngữ cảnh:** `@ApplicationModuleTest` bootstrap đúng module, listener và dependency cần thiết được tạo bean.
-- **Thời điểm:** biết rõ listener đồng bộ, bất đồng bộ hay sau commit; chờ theo điều kiện phù hợp.
-- **Độ tin cậy:** kiểm tra lỗi, duplicate event, idempotency và transaction khi nghiệp vụ yêu cầu.
-- **Phạm vi:** phân biệt Spring application event trong process với message broker ngoài process.
-- **Kiến trúc:** duy trì `ApplicationModules.verify()` để chặn sai hướng phụ thuộc, vòng module và truy cập API nội bộ.
-- **CI:** chạy architecture test, module/event test và các integration test cần thiết dưới required checks.
+- **Input:** the event is a public business contract with the right ID/payload and respects module boundaries.
+- **Stimulus:** use `Scenario.publish` to test consumers or `Scenario.stimulate` to test producers via real behavior.
+- **Output:** assert the event **produced by the listener**, business state, or meaningful effect; do not merely assert the event published by the test itself.
+- **Context:** `@ApplicationModuleTest` bootstraps the right module, with required listeners and dependencies instantiated as beans.
+- **Timing:** know clearly whether the listener is synchronous, asynchronous, or after-commit; wait according to the appropriate condition.
+- **Reliability:** test error cases, duplicate events, idempotency, and transactions when required by business rules.
+- **Scope:** distinguish in-process Spring application events from out-of-process message brokers.
+- **Architecture:** maintain `ApplicationModules.verify()` to block wrong dependency directions, module cycles, and internal API access.
+- **CI:** run architecture tests, module/event tests, and necessary integration tests as required checks.
 
-**Ghi nhớ:** Kích hoạt hành vi bằng application event trong Spring Modulith là **phát một stimulus có chủ đích và kiểm chứng phản ứng quan sát được của module nhận**. `Scenario.publish(...)` giúp cô lập consumer; `Scenario.stimulate(...)` giúp xác minh event được tạo bởi nghiệp vụ thật. Kết hợp `@ApplicationModuleTest` với `ApplicationModules.verify()`, test transaction, database và tích hợp broker/gateway để bảo vệ cả ranh giới kiến trúc lẫn hành vi messaging trong CI.
+**Key takeaway:** Triggering behavior with application events in Spring Modulith means **emitting an intentional stimulus and verifying the observable reaction of the receiving module**. `Scenario.publish(...)` helps isolate consumers; `Scenario.stimulate(...)` helps verify events produced by real business logic. Combine `@ApplicationModuleTest` with `ApplicationModules.verify()`, transaction tests, database tests, and broker/gateway integration tests to protect both architectural boundaries and messaging behavior in CI.

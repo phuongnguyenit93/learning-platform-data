@@ -1,106 +1,106 @@
-# `TestRabbitTemplate` và giới hạn mô phỏng không có broker trong Spring AMQP
+# `TestRabbitTemplate` and the Limits of Brokerless Simulation in Spring AMQP
 
-Kiểm thử xử lý bất đồng bộ thường khó hơn kiểm thử một hàm Java thông thường: producer gửi message qua `RabbitTemplate`, RabbitMQ định tuyến từ exchange tới queue, listener container nhận delivery, rồi `@RabbitListener` xử lý và trả lời hoặc xác nhận message. Một bài test khởi chạy toàn bộ chuỗi đó cần broker, cấu hình queue/exchange/binding và cơ chế chờ kết quả bất đồng bộ. Tuy nhiên, **không phải mọi tình huống đều cần khởi động RabbitMQ thật**.
+Testing asynchronous processing is harder than testing a normal Java method: a producer sends a message via `RabbitTemplate`, RabbitMQ routes it from an exchange to a queue, a listener container receives a delivery, and `@RabbitListener` processes and replies to or acknowledges the message. A test running that entire chain needs a broker, exchange/queue/binding setup, and mechanisms to await asynchronous outcomes. However, **not every scenario requires starting a real RabbitMQ broker**.
 
-Trong chương **Kiểm thử** của **SPRING_AMQP**, `TestRabbitTemplate` (thuộc thư viện `spring-rabbit-test`) là công cụ để kiểm thử cơ bản luồng gọi listener **trong bộ nhớ, không đi qua broker**. Nó giúp xác minh payload được chuyển đổi, listener được chọn theo queue và logic nghiệp vụ phản hồi như kỳ vọng. Điều quan trọng không kém là hiểu các giới hạn: test không có broker **không chứng minh exchange/binding định tuyến đúng, ack/requeue/TTL/DLX hoạt động, publisher confirms đến nơi, hay ứng dụng tự phục hồi sau sự cố mạng**.
+In the **Testing** chapter of **SPRING_AMQP**, `TestRabbitTemplate` (from the `spring-rabbit-test` library) is a tool for basic testing of listener invocation flows **in memory, without going through a broker**. It helps verify that payloads are converted, listeners are selected by queue, and business logic responds as expected. Equally important is understanding its limits: a brokerless test **does not prove that exchanges/bindings route properly, that ack/requeue/TTL/DLX work, that publisher confirms arrive, or that the application recovers from network outages**.
 
-Mục tiêu sau bài học là biết **khi nào dùng `TestRabbitTemplate`, cách viết một test không cần RabbitMQ và khi nào bắt buộc dùng integration test với broker thật** để đảm bảo hệ thống bất đồng bộ đáng tin cậy.
+The goal of this lesson is to know **when to use `TestRabbitTemplate`, how to write a test without RabbitMQ, and when an integration test with a real broker is mandatory** to ensure a reliable asynchronous system.
 
-## 1. Ba cấp độ kiểm thử cần phân biệt
+## 1. Three Testing Levels to Distinguish
 
-| Cấp độ | Thành phần thực sự chạy | Điểm mạnh | Không chứng minh được |
+| Level | What Actually Runs | Strengths | Cannot Prove |
 |---|---|---|---|
-| **Unit test thuần** | Gọi trực tiếp service Java, mock dependency | Chạy nhanh; kiểm tra nhánh nghiệp vụ | Listener adapter, converter, routing, broker |
-| **Brokerless component test với `TestRabbitTemplate`** | Spring context, listener adapter/bean và test template | Kiểm tra việc chuyển message vào listener và nhận reply mà không mở broker | Định tuyến exchange thật, broker ack/DLX, network, concurrency thật |
-| **Broker-backed integration test** | Spring AMQP cùng RabbitMQ thực hoặc Testcontainers | Kiểm chứng topology, giao nhận, xác nhận, retry và lỗi tích hợp | Không tự thay thế thử tải, chaos và kiểm thử hệ thống đầu cuối lớn |
+| **Pure unit test** | Direct calls to Java services, mocked dependencies | Fast execution; tests business branches | Listener adapter, converters, routing, broker |
+| **Brokerless component test with `TestRabbitTemplate`** | Spring context, listener adapter/bean, and test template | Verifies message dispatch into listeners and replies without starting a broker | Real exchange routing, broker ack/DLX, networking, real concurrency |
+| **Broker-backed integration test** | Spring AMQP with real RabbitMQ or Testcontainers | Verifies topology, delivery, confirms, retries, and integration faults | Does not replace load testing, chaos testing, or large E2E suites on its own |
 
-Ví dụ bài toán đơn hàng:
+Order workflow example:
 
 ```text
 HTTP request
-  -> OrderService tạo event
+  -> OrderService creates event
   -> RabbitTemplate basic.publish
   -> RabbitMQ exchange + binding + queue
   -> listener container
   -> @RabbitListener
-  -> database / API ngoài
+  -> database / external API
 ```
 
-Unit test có thể gọi `OrderService` hoặc method `@RabbitListener` trực tiếp. `TestRabbitTemplate` đi thêm một bước: gửi một message vào adapter listener mà Spring đã đăng ký, nhưng **bỏ qua quá trình gửi, lưu và giao message của RabbitMQ**. Integration test với broker thật mới kiểm chứng được toàn bộ đường đi phía giữa.
+Unit tests can call `OrderService` or the `@RabbitListener` method directly. `TestRabbitTemplate` goes one step further: it dispatches a message into the listener adapter registered by Spring, but **skips RabbitMQ's publishing, storage, and delivery pipeline**. Only an integration test with a real broker verifies the entire path in between.
 
-### Những câu hỏi phải đặt ra trước khi chọn loại test
+### Questions to Ask Before Choosing a Test Type
 
-1. Đang muốn kiểm tra **logic xử lý** hay **hành vi AMQP của broker**?
-2. Lỗi cần bắt có thể chỉ xuất hiện khi có exchange, queue, binding hoặc vhost không?
-3. Có cần biết producer đã được broker xác nhận, message đã bị redeliver hoặc dead-letter chưa?
-4. Test có phụ thuộc thứ tự, cạnh tranh consumer, timing, timeout, prefetch hay connection recovery không?
-5. Có cần kiểm chứng tính idempotent khi cùng event được giao nhiều lần?
+1. Am I testing **processing logic** or **broker AMQP behavior**?
+2. Could the bug I want to catch only manifest with an exchange, queue, binding, or vhost?
+3. Do I need to verify that the producer received a broker confirm, or that a message was redelivered or dead-lettered?
+4. Does the test depend on ordering, competing consumers, timing, timeouts, prefetch, or connection recovery?
+5. Do I need to verify idempotency when the same event is delivered multiple times?
 
-Nếu câu hỏi nằm ở mục 2–4, **không nên chỉ dùng `TestRabbitTemplate`**.
+If the question falls into items 2–4, **do not rely solely on `TestRabbitTemplate`**.
 
-## 2. `TestRabbitTemplate` làm việc như thế nào?
+## 2. How Does `TestRabbitTemplate` Work?
 
-`TestRabbitTemplate` là một lớp kế thừa `RabbitTemplate` thuộc package:
+`TestRabbitTemplate` is a subclass of `RabbitTemplate` in the package:
 
 ```java
 import org.springframework.amqp.rabbit.test.TestRabbitTemplate;
 ```
 
-Khi đăng ký nó làm **Spring bean** trong test context, đối tượng này có thể tìm các listener container đã đăng ký trong context, kể cả container tạo từ `@RabbitListener`. Khi gửi message, nó lựa chọn listener theo **tên queue được chỉ ra trong routing key**, lấy message listener từ container và **gọi trực tiếp trên thread đang chạy test**.
+When registered as a **Spring bean** in the test context, it can discover listener containers registered in that context, including containers created from `@RabbitListener`. When sending a message, it selects a listener by **the queue name passed in the routing key**, retrieves the message listener from the container, and **invokes it directly on the test thread**.
 
 ```mermaid
 flowchart LR
     T["JUnit test thread"] --> TR["TestRabbitTemplate"]
-    TR --> M{"Tra cứu tên queue"}
+    TR --> M{"Look up queue name"}
     M --> A["Message listener / adapter"]
     A --> L["@RabbitListener"]
-    L --> B["Business service hoặc test spy"]
-    subgraph X["Không tham gia vào luồng này"]
+    L --> B["Business service or test spy"]
+    subgraph X["Not involved in this flow"]
       R["RabbitMQ broker"]
       E["Exchange + binding"]
       Q["Queue storage / delivery"]
     end
 ```
 
-Đường gọi này có ba đặc điểm:
+This call path has three characteristics:
 
-- **Không cần broker thực** để message đi tới listener. Test có thể dùng `ConnectionFactory` giả lập nhằm đáp ứng các thành phần của Spring AMQP trong context.
-- **Định tuyến theo queue name**, không phải mô phỏng thuật toán của direct, topic, fanout hay headers exchange.
-- **Lời gọi chạy ngay trên test thread** trong trường hợp thông thường, nên assertion có thể kiểm tra kết quả ngay sau `convertAndSend(...)` hoặc `convertSendAndReceive(...)` mà không phải dùng `Thread.sleep(...)`.
+- **No real broker needed** for a message to reach the listener. Tests can use a mocked `ConnectionFactory` to satisfy Spring AMQP infrastructure components in the context.
+- **Routes by queue name**, rather than simulating direct, topic, fanout, or headers exchange algorithms.
+- **Runs synchronously on the test thread** in typical setups, so assertions can check results right after `convertAndSend(...)` or `convertSendAndReceive(...)` without `Thread.sleep(...)`.
 
-Tài liệu Spring AMQP cũng hỗ trợ request–reply cơ bản (`sendAndReceive`/`convertSendAndReceive`) với listener trả về kết quả. Đây là lời gọi mô phỏng vào listener, **không chứng minh broker tạo reply queue, direct reply-to, correlation ID hay timeout mạng hoạt động đúng**.
+Spring AMQP documentation also covers basic request–reply (`sendAndReceive`/`convertSendAndReceive`) with a listener returning a result. This is a simulated call into the listener; **it does not prove the broker creates reply queues, handles direct reply-to, matches correlation IDs, or handles network timeouts properly**.
 
-### 2.1. Routing key trong test không giống routing key production
+### 2.1. Routing Keys in Tests Are Not Production Routing Keys
 
-Giả sử production gửi:
+Suppose production sends:
 
 ```java
 rabbitTemplate.convertAndSend(
         "orders.exchange", "order.created", "ORD-101");
 ```
 
-RabbitMQ dùng exchange `orders.exchange` và các binding để tìm queue thích hợp. Với `TestRabbitTemplate`, để gọi listener lắng nghe queue `orders.created.queue`, test thường cần:
+RabbitMQ uses exchange `orders.exchange` and bindings to find the matching queue. With `TestRabbitTemplate`, to invoke a listener consuming queue `orders.created.queue`, the test typically needs:
 
 ```java
 testRabbitTemplate.convertAndSend(
         "orders.created.queue", "ORD-101");
 ```
 
-Ở đây `"orders.created.queue"` là **tên queue**, không phải khóa `order.created` mà production đang publish. Nếu viết một test chỉ dùng `order.created` rồi không thấy listener được gọi, chưa chắc code production sai; có thể test đã dùng sai ngữ nghĩa của `TestRabbitTemplate`.
+Here `"orders.created.queue"` is the **queue name**, not the `order.created` key production publishes. If you write a test using only `order.created` and the listener is not invoked, production code is not necessarily broken; the test may simply be misusing `TestRabbitTemplate` semantics.
 
-Vì vậy, một brokerless test kiểu này kiểm chứng **listener nhận đúng message khi được chọn theo queue**, không phải **binding `order.created` tới queue được cấu hình đúng trên RabbitMQ**.
+Therefore, a brokerless test like this verifies **the listener receives the right message when targeted by queue**, not **that the binding from `order.created` to the queue is configured accurately on RabbitMQ**.
 
-### 2.2. Nếu nhiều container cùng đăng ký một queue
+### 2.2. When Multiple Containers Register the Same Queue
 
-Khi cùng queue name gắn với nhiều listener container, `TestRabbitTemplate` có thể lựa chọn container theo cơ chế phân phối nội bộ, và một số phiên bản có tùy chọn `setBroadcast(true)` để gửi tới tất cả listener được tìm thấy cho tên queue đó.
+When the same queue name is attached to multiple listener containers, `TestRabbitTemplate` selects containers using internal dispatch logic, and some versions provide `setBroadcast(true)` to send to every listener found for that queue name.
 
-**Đừng nhầm broadcast của test với RabbitMQ thật.** Trong broker thực, nhiều consumer trên **cùng một queue** thông thường là competing consumers, nhận các delivery khác nhau theo chính sách broker; chúng không mặc nhiên cùng nhận mọi message. Nếu mục tiêu là fanout một event tới nhiều service, phải kiểm thử topology gồm nhiều queue/binding qua broker thật.
+**Do not confuse test broadcast with real RabbitMQ.** In a real broker, multiple consumers on the **same queue** are normally competing consumers receiving distinct deliveries per broker policy; they do not all receive every message by default. If your goal is fanning out an event to multiple services, you must test a topology with multiple queues/bindings through a real broker.
 
-Trong bài test đầu tiên, nên bảo đảm chỉ có **một listener đăng ký queue thử nghiệm**, tránh phụ thuộc vào thứ tự lựa chọn khi có nhiều container.
+In your initial tests, ensure only **one listener is registered for the test queue** so you do not depend on selection order across multiple containers.
 
-## 3. Chuẩn bị dependencies
+## 3. Preparing Dependencies
 
-Ví dụ dùng **Java 17+, Spring Boot 3.x, JUnit 5, Mockito và Spring AMQP**. Mã minh họa theo Spring AMQP 3.x; cần đối chiếu API với phiên bản dự án thực tế.
+Examples use **Java 17+, Spring Boot 3.x, JUnit 5, Mockito, and Spring AMQP**. Sample code follows Spring AMQP 3.x; align APIs with your project's actual version.
 
 ```groovy
 dependencies {
@@ -111,20 +111,20 @@ dependencies {
 }
 ```
 
-`spring-rabbit-test` cung cấp `TestRabbitTemplate` cùng những tiện ích khác như `@RabbitListenerTest`/`RabbitListenerTestHarness` và `@RabbitAvailable`. Không cần `Testcontainers` chỉ để chạy brokerless test; Testcontainers là lựa chọn cho tầng kiểm thử với broker thật.
+`spring-rabbit-test` provides `TestRabbitTemplate` along with utilities such as `@RabbitListenerTest`/`RabbitListenerTestHarness` and `@RabbitAvailable`. You do not need `Testcontainers` just to run brokerless tests; Testcontainers is for the real-broker testing layer.
 
-Phân biệt:
+Distinctions:
 
-- `@SpringJUnitConfig` tạo Spring test context cho JUnit 5.
-- `@EnableRabbit` kích hoạt cơ chế đăng ký `@RabbitListener` trong context.
-- `@SpringRabbitTest` có thể bổ sung infrastructure beans cho test thuần Spring, nhưng **không tự biến `RabbitTemplate` thường thành `TestRabbitTemplate`**; phải tạo bean test template nếu muốn cách gọi trực tiếp.
-- `@SpringBootTest` thường tự cấu hình nhiều bean Spring Boot, nhưng cũng có thể làm listener container thử kết nối broker khi context khởi động. Với test không broker, cần kiểm soát auto-start và auto-declaration.
+- `@SpringJUnitConfig` creates a Spring test context for JUnit 5.
+- `@EnableRabbit` enables `@RabbitListener` registration in the context.
+- `@SpringRabbitTest` can add infrastructure beans for plain Spring tests, but **does not automatically turn a regular `RabbitTemplate` into `TestRabbitTemplate`**; you must declare the test template bean if you want direct invocation.
+- `@SpringBootTest` auto-configures many Spring Boot beans, which can also cause listener containers to attempt connecting to a broker on startup. For brokerless tests, control auto-startup and auto-declaration.
 
-## 4. Ví dụ hoàn chỉnh: gửi và nhận không cần RabbitMQ
+## 4. Complete Example: Sending and Receiving Without RabbitMQ
 
-Mục tiêu: một listener tiếp nhận `orderId`, listener khác nhận yêu cầu và trả về `accepted:...`. Test kiểm chứng cả **lời gọi một chiều** và **request–reply** trong cùng một Spring context, không có broker. Hai queue thử nghiệm khác nhau để không lẫn lời gọi không yêu cầu reply với lời gọi cần reply.
+Goal: one listener receives an `orderId`, while another receives a query and returns `accepted:...`. The test verifies both **one-way invocation** and **request–reply** in the same Spring context, with no broker. Two distinct test queues avoid mixing fire-and-forget calls with reply-expecting calls.
 
-Đoạn mã dưới đây là **một file test Java** `BrokerlessOrderListenerTest.java`. Các class phụ là nested class để có thể giữ ví dụ độc lập.
+The code below is **a single Java test file** `BrokerlessOrderListenerTest.java`. Helper classes are nested so the example remains self-contained.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -158,7 +158,7 @@ class BrokerlessOrderListenerTest {
 
     @Test
     void routesToListenerAndSupportsSimpleReply() {
-        // Routing key ở đây là TÊN QUEUE mà listener đăng ký.
+        // The routing key here is the QUEUE NAME the listener registered.
         testRabbitTemplate.convertAndSend("orders.test", "ORD-101");
         assertEquals(List.of("ORD-101"), recorder.received());
 
@@ -191,7 +191,7 @@ class BrokerlessOrderListenerTest {
         @RabbitListener(queues = "orders.test")
         public void onMessage(String orderId) {
             if (orderId == null || orderId.isBlank()) {
-                throw new IllegalArgumentException("Thiếu orderId");
+                throw new IllegalArgumentException("Missing orderId");
             }
             recorder.record(orderId);
         }
@@ -199,7 +199,7 @@ class BrokerlessOrderListenerTest {
         @RabbitListener(queues = "orders.reply")
         public String onQuery(String orderId) {
             if (orderId == null || orderId.isBlank()) {
-                throw new IllegalArgumentException("Thiếu orderId");
+                throw new IllegalArgumentException("Missing orderId");
             }
             recorder.record(orderId);
             return "accepted:" + orderId;
@@ -222,7 +222,7 @@ class BrokerlessOrderListenerTest {
 
         @Bean
         ConnectionFactory connectionFactory() {
-            // Chỉ là mock hỗ trợ Spring infrastructure.
+            // Mock purely to support Spring infrastructure.
             ConnectionFactory factory = mock(ConnectionFactory.class);
             Connection connection = mock(Connection.class);
             Channel channel = mock(Channel.class);
@@ -240,51 +240,51 @@ class BrokerlessOrderListenerTest {
             SimpleRabbitListenerContainerFactory factory =
                     new SimpleRabbitListenerContainerFactory();
             factory.setConnectionFactory(cf);
-            // Không cho container mở consumer thật tới RabbitMQ.
+            // Prevent the container from opening real consumers to RabbitMQ.
             factory.setAutoStartup(false);
             return factory;
         }
 
         @Bean
         TestRabbitTemplate testRabbitTemplate(ConnectionFactory cf) {
-            // Spring context giúp template tìm listener đã đăng ký.
+            // Spring context lets the template locate registered listeners.
             return new TestRabbitTemplate(cf);
         }
     }
 }
 ```
 
-### Điều gì thực sự được kiểm tra?
+### What Is Actually Being Tested?
 
-1. Spring nhận diện bean `OrderListener` có hai method `@RabbitListener` trên `orders.test` và `orders.reply`.
-2. `TestRabbitTemplate` tìm container và adapter tương ứng theo tên queue ở từng lần gửi.
-3. Phép `convertAndSend` chuyển message đến listener **trên test thread**.
-4. Listener validate và ghi một record vào `OrderRecorder`.
-5. `convertSendAndReceive` tới `orders.reply` nhận kết quả `"accepted:ORD-102"` từ listener trả về String.
+1. Spring detects the `OrderListener` bean with two `@RabbitListener` methods on `orders.test` and `orders.reply`.
+2. `TestRabbitTemplate` finds the matching container and adapter by queue name on each send.
+3. `convertAndSend` dispatches the message to the listener **on the test thread**.
+4. The listener validates and records an entry into `OrderRecorder`.
+5. `convertSendAndReceive` to `orders.reply` receives `"accepted:ORD-102"` from the listener's String return value.
 
-Trong demo không có message nào được ghi xuống queue của RabbitMQ. `OrderRecorder` dùng `ArrayList` đơn giản chỉ vì các lời gọi minh họa chạy đồng bộ trên test thread; nó **không phải** repository thread-safe hoặc kho sự kiện bền vững để áp dụng trực tiếp trong production.
+In this demo, no message is ever written to a RabbitMQ queue. `OrderRecorder` uses a plain `ArrayList` only because the demo calls execute synchronously on the test thread; it is **not** a thread-safe repository or durable event store for production use.
 
-### Vì sao có `setAutoStartup(false)`?
+### Why `setAutoStartup(false)`?
 
-Trong một Spring context, listener container thường có thể start và tìm broker thật. Với test không broker, ta tắt tự khởi động container để tránh tạo connection mạng không cần thiết, nhưng vẫn cho phép Spring đăng ký endpoint listener để `TestRabbitTemplate` tìm được. Đây là cách cô lập phần invocation khỏi phần kết nối tới RabbitMQ.
+In a Spring context, listener containers normally start up and look for a real broker. In brokerless tests, disabling container auto-startup avoids unnecessary network connection attempts while still letting Spring register listener endpoints so `TestRabbitTemplate` can find them. This isolates invocation from RabbitMQ connectivity.
 
-Đặt `setAutoStartup(false)` vào listener factory **không phải cấu hình cho test broker-backed**: khi dùng broker thật, container cần start để nhận delivery. Cũng đừng vô tình đưa thiết lập này vào production nếu mục tiêu là tự chạy consumer.
+Setting `setAutoStartup(false)` on the listener factory is **not suitable for broker-backed tests**: when using a real broker, the container must start to receive deliveries. Also be careful never to leak this setting into production where consumers should start automatically.
 
-Nếu dùng `@SpringBootTest`, cần lưu ý Spring Boot có thể tự tạo `RabbitAdmin` và các bean kết nối khác. Muốn brokerless test đáng tin cậy, dùng test configuration riêng hoặc loại bỏ các bean tự kết nối ngoài ý muốn; chỉ mock một `ConnectionFactory` nhưng để một listener container khác tự start vẫn có thể khiến test lỗi.
+When using `@SpringBootTest`, remember that Spring Boot may auto-create `RabbitAdmin` and other connection beans. For reliable brokerless tests, use a dedicated test configuration or exclude unintended auto-connecting beans; mocking one `ConnectionFactory` while another listener container auto-starts can still make the test fail.
 
-## 5. Test quy tắc nghiệp vụ và chuyển đổi message
+## 5. Testing Business Rules and Message Conversion
 
-`TestRabbitTemplate` hữu ích khi muốn xác minh một message cụ thể đi qua adapter rồi thành tham số của listener:
+`TestRabbitTemplate` is helpful when you want to verify that a specific message passes through the adapter into the listener's parameters:
 
-- Method `@RabbitListener` có đúng signature và tên queue thử nghiệm không?
-- Payload String, byte array hoặc DTO có được converter đã cấu hình chuyển đổi phù hợp không?
-- Header được hỗ trợ trong listener có được ánh xạ đúng khi tự tạo `Message` với `MessageProperties` không?
-- Listener gọi service nào, tạo bản ghi hoặc trả reply gì?
-- Với payload sai, phương thức nghiệp vụ có báo lỗi thay vì âm thầm xác nhận thành công không?
+- Does the `@RabbitListener` method have the right signature and test queue name?
+- Is a String, byte array, or DTO payload converted properly by the configured converter?
+- Are headers supported by the listener mapped properly when manually constructing a `Message` with `MessageProperties`?
+- Which service does the listener call, what record does it create, or what reply does it return?
+- Given an invalid payload, does the business method throw an error instead of silently succeeding?
 
-### Ví dụ: tạo raw message với header
+### Example: Creating a Raw Message with Headers
 
-Nếu listener dùng `@Header`, có thể tạo `Message` rõ thuộc tính để kiểm tra logic ánh xạ:
+If a listener uses `@Header`, you can build a `Message` with explicit properties to test the mapping logic:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -302,141 +302,141 @@ Message message = new Message(
 testRabbitTemplate.send("orders.test", message);
 ```
 
-Với test này, hãy bổ sung listener nhận header, ví dụ:
+For this test, add a listener receiving the header, for example:
 
 ```java
 @RabbitListener(queues = "orders.test")
 public void process(
         String orderId,
         @Header("eventType") String eventType) {
-    // Kiểm tra eventType rồi xử lý nghiệp vụ.
+    // Inspect eventType and run business logic.
 }
 ```
 
-**Đây là một phiên bản listener thay thế cho ví dụ mục 4**, không đăng ký cả hai cùng queue vào một test nếu mục tiêu là kiểm tra chính xác một listener cụ thể. Trong ví dụ header, `MessageProperties` được tạo bằng tay, không phải bằng broker, nên test **không kiểm tra** RabbitMQ gắn `deliveryTag`, `redelivered` hay metadata consumer như thế nào.
+**This is an alternative listener version for the section 4 example**—do not register both on the same queue in one test if your goal is targeting a specific listener. In this header example, `MessageProperties` is constructed manually rather than by a broker, so the test **does not verify** how RabbitMQ populates `deliveryTag`, `redelivered`, or consumer metadata.
 
-### Test converter cần có phạm vi rõ
+### Converter Tests Need a Clear Scope
 
-Nếu dùng `Jackson2JsonMessageConverter` hoặc converter tùy biến, test có thể xác minh serialization/deserialization và validation trong Spring. Nhưng test này **không chứng minh** một producer thực đang sử dụng **cùng converter, content type và schema version** với consumer ở deployment khác. Cần kiểm thử contract giữa producer–consumer, và ít nhất một integration test gửi message thật qua broker.
+If you use `Jackson2JsonMessageConverter` or a custom converter, tests can verify serialization/deserialization and validation within Spring. However, this test **does not prove** that a real producer uses **the same converter, content type, and schema version** as the consumer in another deployment. You still need producer–consumer contract testing and at least one integration test sending real messages through the broker.
 
-## 6. Giới hạn quan trọng nhất: không mô phỏng topology broker
+## 6. The Most Important Limitation: No Broker Topology Simulation
 
-`TestRabbitTemplate` không triển khai engine định tuyến của RabbitMQ. Các thử nghiệm dưới đây **không có giá trị kết luận** nếu chỉ gửi qua test template:
+`TestRabbitTemplate` does not implement RabbitMQ's routing engine. The following checks have **no conclusive value** if run only through the test template:
 
-| Tính năng RabbitMQ | Vì sao brokerless test không kiểm chứng được? |
+| RabbitMQ Feature | Why Brokerless Tests Cannot Verify It |
 |---|---|
-| Direct exchange và binding key | Không có exchange thật để so khớp routing key |
-| Topic routing `orders.*` / `orders.#` | Không có thuật toán wildcard binding của broker |
-| Fanout exchange | Không có fanout thực từ một exchange tới nhiều queue |
-| Headers exchange | Không có binding arguments và quy tắc so khớp headers phía broker |
-| Default exchange | Không kiểm tra ngữ nghĩa đặc biệt của exchange rỗng ở broker |
-| Queue/exchange durable hoặc quorum | Không có dữ liệu lưu trên đĩa hoặc replication broker |
-| Vhost và user ACL | Không thực hiện xác thực/phân quyền ở RabbitMQ |
-| DLX, TTL, max-length, priority | Không có chính sách queue do broker thực thi |
-| Alternate exchange, mandatory return | Không có routing failure/return do broker xử lý |
+| Direct exchanges and binding keys | No real exchange to match routing keys |
+| Topic routing `orders.*` / `orders.#` | No broker wildcard binding algorithm |
+| Fanout exchanges | No real fanout from one exchange to multiple queues |
+| Headers exchanges | No binding arguments and broker-side header matching rules |
+| Default exchange | Does not test the broker's special empty-exchange semantics |
+| Durable or quorum queues/exchanges | No disk persistence or broker replication |
+| Vhosts and user ACLs | No RabbitMQ authentication/authorization checks |
+| DLX, TTL, max-length, priority | No broker-enforced queue policies |
+| Alternate exchanges, mandatory returns | No broker routing-failure/return handling |
 
-Ví dụ test này có thể **PASS dù production FAIL**:
+For example, this test can **PASS even when production FAILS**:
 
 ```java
-// Test: đi thẳng vào listener lắng nghe queue orders.created
+// Test: goes directly to the listener on queue orders.created
 testRabbitTemplate.convertAndSend("orders.created", "ORD-101");
 ```
 
-Trong production, producer lại publish:
+In production, the producer actually publishes:
 
 ```java
 rabbitTemplate.convertAndSend(
         "orders.events", "created.invalid", "ORD-101");
 ```
 
-Nếu queue được bind với `created` chứ không phải `created.invalid`, broker không route đến queue mong muốn. Test không broker vẫn thành công vì nó **bỏ qua exchange, binding và routing key production**. Muốn bắt lỗi này, cần integration test tạo topology thật và publish bằng đường production.
+If the queue is bound to `created` rather than `created.invalid`, the broker never routes messages to the target queue. The brokerless test still passes because it **bypasses production exchanges, bindings, and routing keys**. Catching this bug requires an integration test that declares the real topology and publishes along the production path.
 
-## 7. Giới hạn với acknowledgement, retry và dead-letter
+## 7. Limitations Around Acknowledgement, Retries, and Dead-Lettering
 
-Khi chạy qua broker thực, một listener container thực hiện chu trình:
+When running through a real broker, a listener container executes this cycle:
 
 ```mermaid
 flowchart TD
-    B["RabbitMQ giao delivery"] --> L["@RabbitListener xử lý"]
-    L --> R{"Hoàn tất?"}
-    R -->|Thành công| A["basic.ack theo policy"]
-    R -->|Thất bại| N["nack/reject hoặc retry"]
+    B["RabbitMQ delivers message"] --> L["@RabbitListener processes"]
+    L --> R{"Completed?"}
+    R -->|Success| A["basic.ack per policy"]
+    R -->|Failure| N["nack/reject or retry"]
     N -->|requeue| B
-    N -->|reject, không requeue| D["DLX/DLQ nếu đã cấu hình"]
+    N -->|reject, no requeue| D["DLX/DLQ if configured"]
 ```
 
-`TestRabbitTemplate` có thể kiểm tra listener ném exception hoặc logic xử lý lỗi của code, **nhưng không tạo delivery và consumer acknowledgement thật từ RabbitMQ**.
+`TestRabbitTemplate` can verify that a listener throws an exception or executes its error handling logic, **but it does not produce real RabbitMQ deliveries or consumer acknowledgements**.
 
-### Những điều không thể kết luận chỉ từ brokerless test
+### What Cannot Be Concluded from Brokerless Tests Alone
 
-- **Ack `AUTO`:** method return bình thường trong test không chứng minh broker đã nhận `basic.ack`.
-- **Ack `MANUAL`:** không nên dựa vào fake channel để chứng minh delivery tag hợp lệ, `basicAck(multiple)` chính xác hoặc broker thực sự xóa delivery khỏi trạng thái unacked.
-- **Redelivery:** listener được gọi hai lần bằng test code không chứng minh RabbitMQ tự redeliver sau khi mất connection.
-- **Listener retry advice:** một số logic retry trong Spring có thể chạy trên đường invocation, nhưng không nên khái quát thành toàn bộ lifecycle, reject/requeue và retry container sẽ giống broker thật. Cần kiểm thử chính xác phạm vi advice.
-- **Dead-letter:** tự tạo một message “giống DLQ” không chứng minh DLX/binding/x-death hay thời gian TTL hoạt động.
-- **Prefetch và concurrency:** gọi đồng bộ trên test thread không mô phỏng số delivery in-flight, consumer count, competing consumers hoặc điều kiện tranh chấp.
+- **`AUTO` ack:** a normal method return in a test does not prove the broker received `basic.ack`.
+- **`MANUAL` ack:** do not rely on a fake channel to prove valid delivery tags, accurate `basicAck(multiple)`, or that the broker removed the delivery from unacked state.
+- **Redelivery:** calling a listener twice in test code does not prove RabbitMQ automatically redelivers after a connection drop.
+- **Listener retry advice:** some Spring retry logic can execute along the invocation path, but do not generalize that the entire lifecycle, reject/requeue, and container retries behave identically to a real broker. Test the exact scope of the advice.
+- **Dead-letter:** hand-crafting a "DLQ-like" message does not prove DLX/binding/`x-death` headers or TTL expiration work.
+- **Prefetch and concurrency:** synchronous execution on the test thread does not simulate in-flight delivery counts, consumer counts, competing consumers, or race conditions.
 
-Vì vậy, kiểm tra một handler “ném exception đúng” là **cần nhưng không đủ** để khẳng định retry ba lần rồi chuyển DLQ thành công. Cần test với broker và quan sát queue/DLQ thật.
+Therefore, verifying that a handler "throws the right exception" is **necessary but insufficient** to prove three retries followed by DLQ routing work. You must test against a broker and observe the real queue and DLQ.
 
-## 8. Giới hạn với publisher confirms và returns
+## 8. Limitations Around Publisher Confirms and Returns
 
-`TestRabbitTemplate` không phải một producer AMQP giao tiếp broker, nên không hỗ trợ kiểm chứng đúng ngữ nghĩa **publisher confirmations và publisher returns**.
+`TestRabbitTemplate` is not an AMQP producer talking to a broker, so it does not support verifying **publisher confirmations and publisher returns** semantics.
 
-| Điều muốn kiểm thử | `TestRabbitTemplate` | Thử nghiệm phù hợp |
+| What You Want to Test | `TestRabbitTemplate` | Appropriate Test |
 |---|---|---|
-| Listener trả `accepted` | Có | Brokerless test |
-| `RabbitTemplate` thực sự publish lên exchange | Không | Broker-backed integration test |
-| Confirm `ack`/`nack` từ broker | Không | Broker + `ConfirmType.CORRELATED` |
-| Returned message với `mandatory=true` | Không | Broker + `ReturnsCallback` |
-| Publish vào exchange không tồn tại | Không | Broker để thấy channel/protocol error |
-| Producer mất mạng quanh thời điểm confirm | Không | Fault injection / integration test |
+| Listener returns `accepted` | Yes | Brokerless test |
+| `RabbitTemplate` actually publishes to an exchange | No | Broker-backed integration test |
+| Confirm `ack`/`nack` from broker | No | Broker + `ConfirmType.CORRELATED` |
+| Returned message with `mandatory=true` | No | Broker + `ReturnsCallback` |
+| Publishing to a nonexistent exchange | No | Broker to observe channel/protocol errors |
+| Producer losing network around confirm time | No | Fault injection / integration test |
 
-Publisher confirm `ack` cũng **không chứng minh consumer đã xử lý xong**. Cần phân biệt ba tầng:
+A publisher confirm `ack` also **does not prove the consumer finished processing**. Distinguish three layers:
 
-1. Broker xác nhận đã xử lý publish (**publisher confirm**).
-2. Message được định tuyến tới queue theo topology, hoặc bị return khi không route được theo điều kiện phù hợp.
-3. Consumer nhận và ack delivery sau xử lý (**consumer ack**).
+1. The broker confirms it handled the publish (**publisher confirm**).
+2. The message is routed to a queue per topology, or returned when unroutable under matching conditions.
+3. The consumer receives and acks the delivery after processing (**consumer ack**).
 
-Một test chỉ thấy listener được gọi trực tiếp không chứng minh bất kỳ tín hiệu broker nào ở ba tầng này.
+A test that only sees the listener invoked directly proves none of the broker signals across these three layers.
 
-## 9. Giới hạn với thời gian, concurrency và sự cố kết nối
+## 9. Limitations Around Timing, Concurrency, and Connection Failures
 
-Trong production, listener container chạy trên các thread do framework quản lý và chịu ảnh hưởng của broker:
+In production, listener containers run on framework-managed threads and are subject to broker behavior:
 
-- Network latency và timeout khi mở connection/channel.
-- Consumer concurrency, prefetch, batching, backpressure và tốc độ queue.
-- Sự cố connection/channel, recovery interval và BackOff.
-- Message bị giao lại khi connection đóng trước ack.
-- Tình trạng producer publish thành công nhưng không nhận được confirm trước khi connection mất.
-- Thứ tự xử lý có thể thay đổi khi nhiều consumer hoặc các lần retry cùng chạy.
+- Network latency and connection/channel opening timeouts.
+- Consumer concurrency, prefetch, batching, backpressure, and queue throughput.
+- Connection/channel failures, recovery intervals, and BackOff.
+- Message redelivery when a connection closes before ack.
+- Situations where a producer publishes successfully but loses the connection before receiving the confirm.
+- Processing order variations when multiple consumers or retries run concurrently.
 
-`TestRabbitTemplate` mặc định đưa message đến listener **ngay trong test thread**, vì thế:
+By default, `TestRabbitTemplate` dispatches messages to listeners **directly on the test thread**, so:
 
 ```text
 TestRabbitTemplate:
-  test gọi convertAndSend()
-  -> listener thực thi đồng bộ
-  -> assertion chạy ngay
+  test calls convertAndSend()
+  -> listener executes synchronously
+  -> assertion runs immediately
 
-RabbitMQ thật:
-  producer gửi message
-  -> exchange và queue
-  -> container nhận delivery ở thread khác
-  -> listener thực thi / ack
-  -> test phải chờ điều kiện đạt
+Real RabbitMQ:
+  producer sends message
+  -> exchange and queue
+  -> container receives delivery on another thread
+  -> listener executes / acks
+  -> test must wait until condition is met
 ```
 
-Thêm `Thread.sleep(1000)` vào brokerless test **không biến nó thành test bất đồng bộ**. Ngược lại, với broker thật, không nên đoán một thời gian ngủ cố định là đủ; nên dùng latch, Awaitility hoặc cơ chế chờ trạng thái có timeout rõ ràng.
+Adding `Thread.sleep(1000)` to a brokerless test **does not turn it into an asynchronous test**. Conversely, with a real broker, never guess a fixed sleep is enough; use a latch, Awaitility, or an explicit timeout-bounded condition wait.
 
-Nếu nghiệp vụ có idempotency hoặc giới hạn đồng thời, phải bổ sung test với nhiều delivery/worker thật để phát hiện race condition mà brokerless test không tạo ra.
+If business logic involves idempotency or concurrency limits, add tests with real concurrent deliveries/workers to uncover race conditions that brokerless tests never generate.
 
-## 10. Khi nào mock `RabbitTemplate` thay vì dùng `TestRabbitTemplate`?
+## 10. When to Mock `RabbitTemplate` Instead of Using `TestRabbitTemplate`?
 
-Hai cách phục vụ mục tiêu khác nhau.
+The two approaches serve different goals.
 
-### Mock `RabbitTemplate` để test producer
+### Mock `RabbitTemplate` to Test Producers
 
-Nếu muốn kiểm tra một service gọi đúng exchange, routing key và payload:
+If you want to verify that a service passes the expected exchange, routing key, and payload:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -472,24 +472,24 @@ class OrderPublisherUnitTest {
 }
 ```
 
-Unit test này kiểm tra producer **gọi đúng tham số theo contract do team đặt ra**, nhưng không kiểm tra exchange `orders.events` thật sự tồn tại hoặc binding `order.created` đã được khai báo đúng.
+This unit test verifies the producer **passes the arguments defined by the team's contract**, but does not verify that exchange `orders.events` actually exists or that binding `order.created` is declared properly.
 
-### Dùng `TestRabbitTemplate` để test consumer
+### Use `TestRabbitTemplate` to Test Consumers
 
-Brokerless template phù hợp khi muốn đưa message qua listener adapter rồi kiểm tra `@RabbitListener` gọi business service và trả reply. Nó **không phù hợp** nếu mục tiêu chính là xác minh producer publish qua topology.
+The brokerless template fits when you want to send a message through the listener adapter and verify `@RabbitListener` invokes the business service and returns a reply. It is **not appropriate** when your primary goal is verifying that a producer publishes through topology.
 
-Nếu muốn spy listener hoặc thu thập tham số và kết quả invocation, có thể kết hợp các tiện ích `@RabbitListenerTest` và `RabbitListenerTestHarness` của `spring-rabbit-test` trong bối cảnh phù hợp. Các công cụ đó cũng không tự thay thế broker thật.
+If you want to spy on listeners or capture invocation arguments and outcomes, you can combine `@RabbitListenerTest` and `RabbitListenerTestHarness` from `spring-rabbit-test` in an appropriate context. Those tools do not replace a real broker either.
 
-## 11. Integration test với RabbitMQ thật: những phần còn thiếu
+## 11. Integration Tests with Real RabbitMQ: The Missing Pieces
 
-Khi cần kiểm tra topology, publisher confirms, redelivery hoặc dead-letter, hãy dùng **RabbitMQ thật** trong môi trường test cô lập. Hai lựa chọn phổ biến:
+When you need to verify topology, publisher confirms, redelivery, or dead-lettering, use a **real RabbitMQ broker** in an isolated test environment. Two common options:
 
-- **Testcontainers:** khởi tạo một RabbitMQ container tạm thời cho bộ test, kiểm soát version, expose port và tear down theo lifecycle.
-- **`@RabbitAvailable`:** tiện ích JUnit của `spring-rabbit-test` kiểm tra broker sẵn có trước khi chạy các test phù hợp; cần hiểu chính sách skip/fail của CI.
+- **Testcontainers:** starts a temporary RabbitMQ container for the test suite, controls the version, exposes ports, and tears down cleanly per lifecycle.
+- **`@RabbitAvailable`:** a JUnit utility in `spring-rabbit-test` that checks for an available broker before running matching tests; understand your CI's skip vs. fail policy.
 
-### 11.1. Dependency cho Testcontainers
+### 11.1. Dependencies for Testcontainers
 
-Ví dụ Gradle cho một dự án dùng Testcontainers với BOM/phiên bản được quản lý thống nhất:
+Gradle example for a project using Testcontainers with centrally managed BOM/versions:
 
 ```groovy
 dependencies {
@@ -500,11 +500,11 @@ dependencies {
 }
 ```
 
-Testcontainers cần môi trường chạy container tương thích; nếu CI không hỗ trợ container, cần cung cấp broker test riêng hoặc chọn chiến lược khác.
+Testcontainers requires a compatible container runtime; if CI does not support containers, provide a dedicated test broker or choose an alternative strategy.
 
-### 11.2. Ví dụ tạo broker bằng Testcontainers
+### 11.2. Example Broker Setup with Testcontainers
 
-Đoạn code sau minh họa **phần bootstrap broker** trong một integration test Spring Boot. Test thực tế phải khai báo exchange/queue/binding, gửi một message và chờ listener hoàn thành.
+The following snippet illustrates **the broker bootstrap part** of a Spring Boot integration test. A complete test must declare exchanges/queues/bindings, publish a message, and wait for the listener to finish.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -540,22 +540,22 @@ class RabbitBrokerIntegrationTest {
 
     @Test
     void publishedMessageReachesRealQueue() {
-        // Ví dụ cấu trúc:
-        // 1. Queue/exchange/binding đã được khai báo trong test context.
-        // 2. Gửi bằng RabbitTemplate production tới exchange/routing key.
-        // 3. Chờ assertion trên latch/repository với timeout.
-        // 4. Kiểm tra kết quả và, nếu cần, broker state/ack/DLQ.
+        // Example structure:
+        // 1. Queue/exchange/binding already declared in the test context.
+        // 2. Send using production RabbitTemplate to exchange/routing key.
+        // 3. Wait for assertion on latch/repository with a timeout.
+        // 4. Verify outcome and, if needed, broker state/ack/DLQ.
     }
 }
 ```
 
-**Đây là bộ khung, không phải test assertion hoàn chỉnh**: nếu không gửi message, test không kiểm chứng việc giao nhận. Hãy bổ sung listener/test repository hoặc cơ chế latch theo ứng dụng và tạo topology riêng cho từng bộ test. Phiên bản image RabbitMQ chỉ mang tính ví dụ; trong CI nên chọn image còn được hỗ trợ và **pin version đã kiểm chứng** thay vì dùng tag `latest` trôi nổi.
+**This is a skeleton, not a complete asserting test**: without sending a message, the test verifies no delivery. Add your application's listener/test repository or latch mechanism and isolate topology per test suite. The RabbitMQ image version shown is purely illustrative; in CI choose a supported image and **pin a verified version** instead of floating `latest` tags.
 
-Với test broker thật, đừng dùng `TestRabbitTemplate` để gửi message kiểm tra routing; hãy dùng **`RabbitTemplate` thông thường gắn với broker container**. Nếu đặt hai bean template trong cùng context, dùng `@Qualifier` để tránh vô tình chọn test template thay thế production template.
+In real-broker tests, never use `TestRabbitTemplate` to send messages when verifying routing; use the **standard `RabbitTemplate` wired to the broker container**. If both template beans live in the same context, use `@Qualifier` to avoid accidentally injecting the test template instead of the production template.
 
-### 11.3. `@RabbitAvailable` cho broker được cấp sẵn
+### 11.3. `@RabbitAvailable` for a Pre-Provisioned Broker
 
-Ví dụ kiểm thử sử dụng RabbitMQ có sẵn trong môi trường, kết hợp JUnit 5:
+Example test using an existing RabbitMQ broker in the environment with JUnit 5:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -565,87 +565,87 @@ import org.springframework.amqp.rabbit.junit.RabbitAvailable;
 class OrdersWithBrokerTest {
     @Test
     void testWithLiveBroker() {
-        // Spring context/test setup ở đây phải dùng ConnectionFactory
-        // trỏ đúng broker được @RabbitAvailable kiểm tra.
+        // Spring context/test setup here must use a ConnectionFactory
+        // pointing to the exact broker checked by @RabbitAvailable.
     }
 }
 ```
 
-`@RabbitAvailable` giúp quản lý tiền điều kiện broker và queue test; **nó không tự khởi động broker hoặc tự kiểm chứng tất cả message đều tới listener**. Trong pipeline bắt buộc phải test broker thật, cần cấu hình để thiếu broker trở thành lỗi chứ không bị bỏ qua im lặng.
+`@RabbitAvailable` helps manage broker preconditions and test queues; **it does not start a broker itself or automatically prove all messages reach listeners**. In pipelines where real-broker testing is mandatory, configure it so a missing broker fails rather than silently skipping.
 
-## 12. Ma trận test đề xuất
+## 12. Recommended Test Matrix
 
-Hãy chia trách nhiệm: test brokerless kiểm tra business logic nhanh; test broker thật chứng minh các thuộc tính môi trường và giao thức AMQP.
+Split responsibilities clearly: brokerless tests check business logic fast; real-broker tests prove environment properties and AMQP protocol behavior.
 
-| Tình huống cần bảo đảm | Unit test/mock | `TestRabbitTemplate` | Broker thật |
+| Scenario to Guarantee | Unit test / mock | `TestRabbitTemplate` | Real Broker |
 |---|:---:|:---:|:---:|
-| Service tạo đúng exchange/routing key tham số | **Có** | Không phải mục tiêu | Có thể |
-| Listener nhận payload String và gọi service | Có thể | **Có** | Có |
-| Request–reply đơn giản từ listener return value | Một phần | **Có** | **Có** |
-| JSON converter với adapter listener | Một phần | **Có** | Có |
-| Binding direct/topic/fanout định tuyến thật | Không | **Không** | **Có** |
-| User permission và virtual host | Không | **Không** | **Có** |
-| Publisher confirms/returns | Không | **Không** | **Có** |
-| Ack `MANUAL`, redelivery khi mất connection | Không | **Không** | **Có** |
-| TTL, DLX/DLQ và `x-death` | Không | **Không** | **Có** |
-| Prefetch, concurrency, competing consumers | Không | **Không** | **Có** |
-| Connection recovery/BackOff | Không | **Không** | **Có** |
-| Idempotency nghiệp vụ khi gọi lại hai lần | **Có** | **Có** ở mức logic | Có cho tình huống redelivery thực |
-| Hiệu năng tải cao và chaos nhiều node | Không | Không | Test tải/chaos chuyên biệt trên broker thật |
+| Service builds the right exchange/routing key arguments | **Yes** | Not the goal | Possible |
+| Listener receives String payload and calls service | Possible | **Yes** | Yes |
+| Simple request–reply from listener return value | Partial | **Yes** | **Yes** |
+| JSON converter with listener adapter | Partial | **Yes** | Yes |
+| Real direct/topic/fanout binding routing | No | **No** | **Yes** |
+| User permissions and virtual hosts | No | **No** | **Yes** |
+| Publisher confirms/returns | No | **No** | **Yes** |
+| `MANUAL` ack, redelivery on connection drop | No | **No** | **Yes** |
+| TTL, DLX/DLQ, and `x-death` | No | **No** | **Yes** |
+| Prefetch, concurrency, competing consumers | No | **No** | **Yes** |
+| Connection recovery/BackOff | No | **No** | **Yes** |
+| Business idempotency when invoked twice | **Yes** | **Yes** at logic level | Yes for real redelivery scenarios |
+| High-load performance and multi-node chaos | No | No | Dedicated load/chaos tests on real broker |
 
-**Một test xanh chỉ bảo đảm những gì nó thực sự thực thi.** Việc không cần broker là ưu điểm của `TestRabbitTemplate`, nhưng cũng chính là lý do nó không thể xác minh phần lớn rủi ro vận hành của RabbitMQ.
+**A green test only guarantees what it actually executed.** Requiring no broker is `TestRabbitTemplate`'s advantage, and also the exact reason it cannot verify most RabbitMQ operational risks.
 
-## 13. Thiết kế một chiến lược CI hiệu quả
+## 13. Designing an Effective CI Strategy
 
-Một pipeline kiểm thử cho Spring AMQP có thể gồm:
+A testing pipeline for Spring AMQP can consist of:
 
-1. **Unit tests nhiều, chạy nhanh:** service logic, validation, error mapping, quyết định route, idempotency.
-2. **Brokerless component tests:** `TestRabbitTemplate` kiểm tra consumer adapter, payload converter và request–reply cơ bản.
-3. **Broker-backed integration tests:** xác minh exchange/queue/binding, publisher confirm, mandatory return, listener ack, retry, DLQ, permissions.
-4. **Failure-path tests có chọn lọc:** ngắt broker, kiểm tra redelivery, confirm unknown, reconnect và retry.
-5. **Performance/soak tests định kỳ:** tải, nhiều consumer, prefetch, queue backlog, sự cố broker/cluster; tách khỏi CI nhanh nếu cần.
+1. **Many fast unit tests:** service logic, validation, error mapping, routing decisions, idempotency.
+2. **Brokerless component tests:** `TestRabbitTemplate` verifying consumer adapters, payload converters, and basic request–reply.
+3. **Broker-backed integration tests:** verifying exchanges/queues/bindings, publisher confirms, mandatory returns, listener acks, retries, DLQs, and permissions.
+4. **Selective failure-path tests:** stopping the broker, verifying redelivery, unknown confirms, reconnect, and retries.
+5. **Periodic performance/soak tests:** load, multiple consumers, prefetch, queue backlogs, broker/cluster failures; keep separate from fast PR CI if needed.
 
-### Tránh flaky test khi có broker thật
+### Avoiding Flaky Tests with a Real Broker
 
-- Dùng queue/exchange test **riêng** hoặc tên có namespace phù hợp, tránh test cùng sửa một queue shared.
-- Đặt timeout có ý nghĩa, chờ **điều kiện** thay vì ngủ cố định.
-- Dọn dữ liệu, đảm bảo test isolation; nếu có `@RabbitAvailable`, hiểu rõ hành vi purge giữa các test.
-- Dùng event ID độc nhất cho từng test nhưng giữ một ID ổn định trong từng kịch bản retry.
-- Quan sát publisher confirms/returns và DLQ khi test thất bại để biết lỗi nằm ở publish, routing hay listener.
-- Chạy test với cấu hình gần production đối với queue type, durability, acknowledgement, retry và connection factory.
-- Không tạo tác động lên API ngoài thật; dùng stub HTTP cho downstream khi đang kiểm thử broker.
+- Use **dedicated** test queues/exchanges or properly namespaced names so concurrent tests never mutate a shared queue.
+- Set meaningful timeouts and wait on **conditions** instead of fixed sleeps.
+- Clean up data to preserve test isolation; if using `@RabbitAvailable`, understand how queue purging works between tests.
+- Generate a unique event ID per test, while keeping one stable ID within each retry scenario.
+- Inspect publisher confirms/returns and the DLQ on test failure to tell whether the bug occurred in publishing, routing, or the listener.
+- Run tests with production-like settings for queue types, durability, acknowledgement, retries, and connection factories.
+- Do not hit real external APIs; use HTTP stubs for downstream dependencies while testing the broker.
 
-## 14. Những hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-**“`TestRabbitTemplate` là RabbitMQ broker giả lập đầy đủ.”** Sai. Nó tìm listener theo tên queue và gọi trực tiếp; không thực thi broker protocol/topology.
+**"`TestRabbitTemplate` is a full RabbitMQ broker emulator."** False. It looks up listeners by queue name and calls them directly; it does not implement broker protocols or topology.
 
-**“Test listener thành công nghĩa là binding từ exchange tới queue đúng.”** Sai. Test có thể đi thẳng tới listener ngay cả khi routing key ở production sai.
+**"A passing listener test means the binding from exchange to queue is right."** False. The test can go straight to the listener even when the production routing key is wrong.
 
-**“Listener trả String trong test nghĩa là direct reply-to production đã được kiểm chứng.”** Sai. Request–reply cơ bản được hỗ trợ nhưng không kiểm tra queue reply, correlation, timeout hoặc lỗi mạng thật.
+**"A listener returning a String in a test means production direct reply-to is verified."** False. Basic request–reply is supported, but it does not test reply queues, correlation, timeouts, or real network errors.
 
-**“Gọi listener hai lần trong test chứng minh broker redeliver đúng.”** Sai. Việc gọi lại giúp kiểm tra idempotency ở mức logic; broker redelivery cần test với broker và ack thật.
+**"Calling the listener twice in a test proves broker redelivery works."** False. Re-invoking checks logical idempotency; broker redelivery requires tests with a real broker and acks.
 
-**“Mọi lỗi `@RabbitListener` đều sẽ được retry và đưa DLQ như test brokerless.”** Sai. Retry, reject/requeue và DLX là các cơ chế khác nhau, nhiều phần do listener container hoặc RabbitMQ thực thi.
+**"All `@RabbitListener` errors will retry and go to the DLQ just like in brokerless tests."** False. Retries, reject/requeue, and DLX are distinct mechanisms, largely executed by the listener container or RabbitMQ.
 
-**“Một test không broker chạy rất nhanh nên có thể thay hết integration test.”** Sai. Cần broker thật cho những bảo đảm về định tuyến, giao nhận, xác nhận, phân quyền và khả năng khôi phục.
+**"A brokerless test runs super fast so it can replace all integration tests."** False. A real broker is required for guarantees around routing, delivery, confirmations, authorization, and recovery.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `TestRabbitTemplate` gọi listener bằng cách nào và tại sao không cần RabbitMQ broker?
-2. Vì sao phải dùng **tên queue** làm routing key trong ví dụ `TestRabbitTemplate`, thay vì routing key của exchange production?
-3. Nếu một test `convertSendAndReceive` trả lời đúng, ta đã kiểm chứng được những gì? Chưa kiểm chứng được điều gì?
-4. Tại sao một listener ghi DB xong nhưng mất ack có thể bị giao lại, dù brokerless test chạy thành công?
-5. Những trường hợp nào bắt buộc phải dùng broker thật: topic binding, DLQ, publisher confirm, permission, prefetch?
-6. Khi sử dụng Testcontainers, tại sao phải gửi bằng `RabbitTemplate` production thật thay vì `TestRabbitTemplate`?
-7. Làm thế nào chia kiểm thử CI để vừa chạy nhanh vừa bắt được lỗi topology và delivery quan trọng?
+1. How does `TestRabbitTemplate` invoke listeners, and why does it not require a RabbitMQ broker?
+2. Why must you pass the **queue name** as the routing key in the `TestRabbitTemplate` example instead of the production exchange routing key?
+3. If a `convertSendAndReceive` test returns the expected reply, what have we verified, and what remains unverified?
+4. Why can a listener that writes to the DB and loses its ack be redelivered even though the brokerless test passed?
+5. Which scenarios strictly require a real broker: topic bindings, DLQ, publisher confirms, permissions, prefetch?
+6. When using Testcontainers, why must you send with the real production `RabbitTemplate` instead of `TestRabbitTemplate`?
+7. How do you partition CI tests so the pipeline stays fast while still catching critical topology and delivery bugs?
 
-## 15. Tóm tắt và tài liệu đối chiếu
+## 15. Summary and Official References
 
-`TestRabbitTemplate` hữu ích cho **component test nhanh, xác định và không phụ thuộc RabbitMQ đang chạy**. Nó giúp kiểm tra listener và request–reply ở mức lời gọi Java/Spring adapter. Tuy nhiên, mọi khẳng định về **exchange, queue, binding, durability, publisher confirm, acknowledgement, retry, dead-letter, concurrency hoặc network recovery** cần được kiểm chứng bằng những test phù hợp trên broker thật.
+`TestRabbitTemplate` is useful for **fast, deterministic component tests that do not depend on a running RabbitMQ instance**. It helps verify listeners and request–reply at the Java/Spring adapter invocation layer. However, any claim about **exchanges, queues, bindings, durability, publisher confirms, acknowledgements, retries, dead-lettering, concurrency, or network recovery** must be verified with appropriate tests against a real broker.
 
-Khi thiết kế một hệ thống bất đồng bộ đáng tin cậy bằng Spring AMQP, hãy ghép đúng công cụ với mục tiêu kiểm thử: **mock cho producer/service logic, `TestRabbitTemplate` cho listener invocation, Testcontainers/`@RabbitAvailable` cho AMQP behavior thật và fault injection cho các trạng thái sự cố**.
+When designing a reliable asynchronous system with Spring AMQP, pair each tool with its testing goal: **mocks for producer/service logic, `TestRabbitTemplate` for listener invocation, Testcontainers/`@RabbitAvailable` for real AMQP behavior, and fault injection for failure states**.
 
-Tham khảo tài liệu chính thức:
+Official references:
 
 - [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html)
 - [Spring AMQP — `TestRabbitTemplate` API](https://docs.spring.io/spring-amqp/docs/3.1.x/api/org/springframework/amqp/rabbit/test/TestRabbitTemplate.html)

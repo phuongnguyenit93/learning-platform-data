@@ -1,25 +1,25 @@
-# RepositoryFactorySupport và lớp triển khai do store cung cấp
+# RepositoryFactorySupport and Store-Provided Implementation Classes
 
-## 1. Vị trí của factory trong Spring Data Commons
+## 1. Position of the Factory in Spring Data Commons
 
-Trong chương **Factory và metadata** của module **SPRING_DATA_COMMONS**, bài này giải thích cách Spring Data biến một repository interface thành đối tượng có thể nhận lời gọi thực tế. Trọng tâm là `RepositoryFactorySupport`: abstraction dùng chung để tạo repository, kết hợp metadata, đối tượng triển khai nền, các fragment và cơ chế xử lý query.
+In the **Factory and Metadata** chapter of the **SPRING_DATA_COMMONS** module, this lesson explains how Spring Data turns a repository interface into an object capable of receiving actual calls. The focus is `RepositoryFactorySupport`: the shared abstraction for creating repositories, combining metadata, backing implementation objects, fragments, and query-handling mechanics.
 
-Spring Data Commons cung cấp ngôn ngữ chung như `Repository`, CRUD, phân trang, sắp xếp và metadata. Tuy nhiên, việc ghi một entity bằng JPA, đọc một document từ MongoDB hay gọi một API reactive cần các thành phần khác nhau. Vì vậy, Commons tổ chức quá trình tạo repository, còn module dành cho từng store cung cấp phần triển khai phù hợp.
+Spring Data Commons provides the shared vocabulary such as `Repository`, CRUD, pagination, sorting, and metadata. However, writing an entity with JPA, reading a document from MongoDB, or invoking a reactive API requires different components. Therefore, Commons orchestrates the repository creation process, while each store module supplies the appropriate implementation.
 
-Sau bài học, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-- Repository interface mà mã nghiệp vụ sử dụng.
-- Factory tạo repository proxy.
-- Lớp triển khai nền thực hiện các thao tác có sẵn.
-- Query implementation xử lý các phương thức truy vấn.
-- Metadata mô tả repository và entity.
-- Factory bean tích hợp quá trình trên vào Spring container.
+- The repository interface used by business code.
+- The factory that creates the repository proxy.
+- The backing implementation class that performs built-in operations.
+- Query implementations that handle query methods.
+- Metadata describing the repository and entity.
+- The factory bean that integrates the process into the Spring container.
 
-Điểm cần giữ xuyên suốt: **repository interface, repository proxy và lớp triển khai nền là ba thành phần khác nhau**.
+Key point to keep throughout: **repository interface, repository proxy, and backing implementation class are three different components**.
 
-## 2. Bài toán: một interface, nhiều nguồn triển khai
+## 2. The Problem: One Interface, Multiple Implementation Sources
 
-Xét repository sử dụng Spring Data JPA:
+Consider a repository using Spring Data JPA:
 
 ```java
 import java.util.List;
@@ -32,126 +32,126 @@ public interface CustomerRepository
 }
 ```
 
-Ứng dụng không viết một lớp có tên `CustomerRepositoryImpl` để triển khai toàn bộ interface này. Tuy vậy, repository vẫn xử lý được cả `save(customer)` lẫn `findByEmail(email)`.
+The application does not write a class named `CustomerRepositoryImpl` to implement this entire interface. Yet the repository still handles both `save(customer)` and `findByEmail(email)`.
 
-Hai lời gọi có nguồn thực thi khác nhau:
+The two calls have different execution sources:
 
-| Lời gọi | Nguồn thực thi điển hình |
+| Call | Typical Execution Source |
 | --- | --- |
-| `save(customer)` | Phương thức của lớp nền JPA, thường là `SimpleJpaRepository` |
-| `findByEmail(email)` | Query được giải quyết bởi hạ tầng truy vấn của Spring Data JPA |
-| Phương thức thuộc custom fragment | Đối tượng triển khai fragment đã được cấu hình |
-| Default method của interface | Phần thân default method qua cơ chế gọi thích hợp của proxy |
+| `save(customer)` | Method on the JPA base class, typically `SimpleJpaRepository` |
+| `findByEmail(email)` | Query resolved by Spring Data JPA's query infrastructure |
+| Method belonging to a custom fragment | Configured fragment implementation object |
+| Interface default method | Default method body via the proxy's appropriate invocation mechanism |
 
-Factory tạo proxy để trình bày các khả năng này dưới cùng một interface. Không cần có một đối tượng đích duy nhất tự viết đầy đủ mọi phương thức của `CustomerRepository`.
+The factory creates a proxy to present these capabilities under a single interface. There is no need for a single target object manually implementing every method of `CustomerRepository`.
 
-Từ đây có thể tránh hai suy luận sai:
+From here, you can avoid two false inferences:
 
-1. Có `findByEmail` trong interface không có nghĩa `SimpleJpaRepository` phải có một phương thức Java cùng tên.
-2. Các repository đều dùng Commons không có nghĩa mọi store hỗ trợ cùng query keyword, kiểu projection, transaction hoặc cơ chế auditing.
+1. Having `findByEmail` in the interface does not mean `SimpleJpaRepository` must have a Java method of the same name.
+2. All repositories using Commons does not mean every store supports the same query keywords, projection types, transactions, or auditing mechanisms.
 
-## 3. Các thành phần và ranh giới trách nhiệm
+## 3. Components and Responsibility Boundaries
 
 ### 3.1. RepositoryFactorySupport
 
-`org.springframework.data.repository.core.support.RepositoryFactorySupport` là lớp nền trừu tượng cho các repository factory.
+`org.springframework.data.repository.core.support.RepositoryFactorySupport` is the abstract base class for repository factories.
 
-Vai trò chính của nó là tổ chức việc tạo repository:
+Its main role is to orchestrate repository creation:
 
-- Đọc cấu trúc interface và tạo metadata cần thiết.
-- Xác định lớp triển khai nền thông qua phần mở rộng do store cung cấp.
-- Kết hợp đối tượng nền với các repository fragment.
-- Thiết lập proxy triển khai repository interface.
-- Nối vào cơ chế giải quyết query và các interceptor liên quan.
-- Cung cấp các điểm mở rộng phục vụ tùy biến hạ tầng.
+- Read interface structure and produce required metadata.
+- Determine the backing implementation class via extensions provided by the store.
+- Combine the backing object with repository fragments.
+- Set up the proxy implementing the repository interface.
+- Wire into query resolution mechanics and associated interceptors.
+- Provide extension points for infrastructure customization.
 
-Đây là lớp hỗ trợ phát triển framework và tích hợp store. Trong ứng dụng thông thường, bạn hiếm khi cần trực tiếp khởi tạo hoặc kế thừa nó.
+This is a class for framework development and store integration. In typical applications, you rarely need to instantiate or extend it directly.
 
-`RepositoryFactorySupport` không tự biết phải gọi `EntityManager`, chuyển đổi MongoDB document hay diễn giải mọi ngôn ngữ query của các hệ lưu trữ.
+`RepositoryFactorySupport` does not inherently know how to call `EntityManager`, convert MongoDB documents, or interpret all query languages across storage engines.
 
-### 3.2. Factory cụ thể của store
+### 3.2. Store-Specific Factory
 
-Factory cụ thể nối quy trình chung với công nghệ lưu trữ.
+The concrete factory connects the general pipeline to a specific storage technology.
 
-| Thành phần | Ví dụ phía JPA | Ví dụ phía MongoDB |
+| Component | JPA Example | MongoDB Example |
 | --- | --- | --- |
-| Factory tạo repository | `JpaRepositoryFactory` | `MongoRepositoryFactory` |
-| Lớp triển khai nền mặc định điển hình | `SimpleJpaRepository` | `SimpleMongoRepository` |
-| Đối tượng truy cập store | `EntityManager` | `MongoOperations` |
-| Query implementation | Xử lý query theo khả năng JPA | Xử lý query theo khả năng MongoDB |
+| Factory creating repositories | `JpaRepositoryFactory` | `MongoRepositoryFactory` |
+| Typical default backing implementation class | `SimpleJpaRepository` | `SimpleMongoRepository` |
+| Store access object | `EntityManager` | `MongoOperations` |
+| Query implementation | Handles queries per JPA capabilities | Handles queries per MongoDB capabilities |
 
-Bảng minh họa đường đi của repository đồng bộ. Repository reactive có factory, lớp nền và kiểu trả về phù hợp với hạ tầng reactive; không nên lấy cấu hình đồng bộ rồi chỉ đổi kiểu trả về thành `Mono` hoặc `Flux`.
+The table illustrates synchronous repository paths. Reactive repositories have factories, base classes, and return types aligned with reactive infrastructure; do not take a synchronous configuration and merely swap return types to `Mono` or `Flux`.
 
-Một factory cụ thể có thể quyết định:
+A concrete factory can decide:
 
-- Dùng thông tin nào để nhận diện entity và ID.
-- Chọn lớp nền nào.
-- Khởi tạo đối tượng nền bằng dependency nào.
-- Tạo query từ tên phương thức, khai báo query hoặc cơ chế riêng ra sao.
-- Áp dụng những kiểm tra và tùy biến dành riêng cho store.
+- Which information is used to identify entities and IDs.
+- Which base class to select.
+- Which dependencies instantiate the backing object.
+- How queries are created from method names, declared queries, or custom mechanisms.
+- Which store-specific validations and customizations to apply.
 
-### 3.3. Repository proxy
+### 3.3. Repository Proxy
 
-Proxy là đối tượng cuối cùng mà ứng dụng thường nhận qua dependency injection. Nó triển khai interface được khai báo và chuyển lời gọi tới phần thực thi tương ứng.
+The proxy is the final object the application typically receives via dependency injection. It implements the declared interface and dispatches calls to the corresponding execution target.
 
-Do vậy, phép kiểm tra sau không phải cách đáng tin cậy để kết luận repository có sử dụng `SimpleJpaRepository` hay không:
+Consequently, the following check is not a reliable way to conclude whether a repository uses `SimpleJpaRepository`:
 
 ```java
 boolean isSimpleRepository =
         repository instanceof SimpleJpaRepository;
 ```
 
-Đối tượng ứng dụng nhận có thể là proxy của interface. Cấu trúc bên trong proxy mới chứa đối tượng nền và các thành phần dispatch.
+The object the application receives may be an interface proxy. Inside the proxy structure reside the backing object and dispatch components.
 
-### 3.4. Lớp triển khai nền
+### 3.4. Backing Implementation Class
 
-Lớp nền là nơi thực hiện nhiều thao tác có sẵn của repository, chẳng hạn tìm theo ID, lưu hoặc xóa entity, tùy API của store.
+The base class is where many built-in repository operations reside, such as finding by ID, saving, or deleting entities, depending on the store API.
 
-Ví dụ, `SimpleJpaRepository` làm việc với `EntityManager` và thông tin entity của JPA. `SimpleMongoRepository` làm việc với abstraction thao tác MongoDB và thông tin entity tương ứng.
+For example, `SimpleJpaRepository` works with `EntityManager` and JPA entity information. `SimpleMongoRepository` works with MongoDB operations abstractions and corresponding entity information.
 
-Lớp nền không phải toàn bộ repository runtime. Query method, fragment, default method và các lớp advice còn tham gia xử lý lời gọi.
+The base class is not the entirety of the repository runtime. Query methods, fragments, default methods, and advice layers also participate in handling calls.
 
-## 4. Phân biệt RepositoryFactoryBeanSupport và RepositoryFactorySupport
+## 4. Distinguishing RepositoryFactoryBeanSupport and RepositoryFactorySupport
 
-Tên gần giống nhau nhưng hai thành phần hoạt động ở hai tầng khác nhau.
+The names are similar, but the two components operate at two different layers.
 
-| Thành phần | Câu hỏi nó giải quyết |
+| Component | Question It Solves |
 | --- | --- |
-| `RepositoryFactoryBeanSupport` | Làm thế nào đưa repository vào vòng đời và cấu hình của Spring container? |
-| `RepositoryFactorySupport` | Làm thế nào tạo proxy repository từ interface, metadata và các phần triển khai? |
-| Factory bean cụ thể của store | Làm thế nào nhận dependency và cấu hình cần thiết cho store đó? |
-| Factory cụ thể của store | Làm thế nào dựng repository hoạt động với store đó? |
+| `RepositoryFactoryBeanSupport` | How to integrate the repository into the Spring container's lifecycle and configuration? |
+| `RepositoryFactorySupport` | How to build a repository proxy from the interface, metadata, and implementation parts? |
+| Store-specific factory bean | How to receive the dependencies and configuration needed for that store? |
+| Store-specific factory | How to assemble a repository that works with that store? |
 
-Với Spring Data JPA, cặp thành phần điển hình là `JpaRepositoryFactoryBean` và `JpaRepositoryFactory`.
+With Spring Data JPA, the typical pair is `JpaRepositoryFactoryBean` and `JpaRepositoryFactory`.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
-    A["Quét repository interface"] --> B["Factory bean của store"]
-    B --> C["Factory cụ thể của store"]
-    C --> D["Quy trình chung trong RepositoryFactorySupport"]
-    D --> E["Metadata và repository composition"]
+    A["Scan repository interface"] --> B["Store factory bean"]
+    B --> C["Store-specific factory"]
+    C --> D["Common pipeline in RepositoryFactorySupport"]
+    D --> E["Metadata and repository composition"]
     E --> F["Repository proxy"]
-    F --> G["Bean được inject vào ứng dụng"]
+    F --> G["Bean injected into application"]
 ```
 
-Đây là sơ đồ trách nhiệm, không phải danh sách chính xác mọi lời gọi nội bộ hay thứ tự khởi tạo của mọi phiên bản.
+This is a responsibility diagram, not an exact list of every internal call or initialization order across all versions.
 
-Cấu hình `repositoryBaseClass` và `repositoryFactoryBeanClass` cũng giải quyết hai nhu cầu khác nhau:
+`repositoryBaseClass` and `repositoryFactoryBeanClass` configurations also solve two different needs:
 
-- `repositoryBaseClass`: thay lớp thực hiện hành vi nền cho nhóm repository.
-- `repositoryFactoryBeanClass`: thay điểm tích hợp factory với Spring, thường khi cần dựng factory có hành vi hạ tầng riêng.
+- `repositoryBaseClass`: replaces the class implementing base behavior for a group of repositories.
+- `repositoryFactoryBeanClass`: replaces the factory integration point with Spring, typically when needing to construct a factory with custom infrastructure behavior.
 
-Không cần thay factory bean chỉ để thêm một hàm nghiệp vụ vào một repository.
+There is no need to replace the factory bean just to add a business function to one repository.
 
-## 5. Metadata được dùng như thế nào?
+## 5. How Is Metadata Used?
 
-### 5.1. RepositoryMetadata: repository khai báo gì?
+### 5.1. RepositoryMetadata: What Does the Repository Declare?
 
-`RepositoryMetadata` mô tả cấu trúc repository interface, đặc biệt là kiểu domain, kiểu ID và interface repository.
+`RepositoryMetadata` describes the repository interface structure, specifically the domain type, ID type, and repository interface.
 
-Với:
+With:
 
 ```java
 public interface CustomerRepository
@@ -159,15 +159,15 @@ public interface CustomerRepository
 }
 ```
 
-Metadata phản ánh:
+Metadata reflects:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 | --- | --- |
 | Repository interface | `CustomerRepository` |
 | Domain type | `Customer` |
 | ID type | `Long` |
 
-Ví dụ đọc metadata bằng API Commons:
+Example reading metadata with Commons APIs:
 
 ```java
 import org.springframework.data.repository.core.RepositoryMetadata;
@@ -181,107 +181,107 @@ Class<?> idType = metadata.getIdType();
 Class<?> repositoryType = metadata.getRepositoryInterface();
 ```
 
-Đây là thông tin về hợp đồng Java của repository. Từ metadata này không thể kết luận bảng có tồn tại trong database hoặc một thuộc tính có được đánh index.
+This is information about the repository's Java contract. From this metadata alone, you cannot conclude whether a table exists in the database or a property is indexed.
 
-### 5.2. RepositoryInformation: repository sẽ được triển khai ra sao?
+### 5.2. RepositoryInformation: How Will the Repository Be Implemented?
 
-`RepositoryInformation` mở rộng góc nhìn metadata bằng thông tin liên quan đến lớp nền và phương thức của repository.
+`RepositoryInformation` extends the metadata view with information relating to the repository's base class and methods.
 
-Nó hỗ trợ hạ tầng phân biệt những phương thức thuộc phần nền, custom implementation hay tập query method. Việc phân loại có ý nghĩa vì từng nhóm cần đường thực thi khác nhau.
+It helps infrastructure distinguish methods belonging to the base implementation, custom implementations, or the query method set. Classification matters because each group needs a different execution path.
 
-Không nên tự phân loại query bằng quy tắc như “tên bắt đầu bằng `find` thì là derived query”. Một phương thức có thể được triển khai bởi fragment, được nhận diện là phương thức nền hoặc có query khai báo theo cơ chế của store.
+Do not classify queries manually using rules such as "if the name starts with `find`, it is a derived query." A method may be implemented by a fragment, recognized as a base method, or carry a declared query under the store's mechanism.
 
-### 5.3. EntityInformation: entity được nhận diện ra sao?
+### 5.3. EntityInformation: How Is the Entity Identified?
 
-`EntityInformation<T, ID>` cung cấp góc nhìn về một entity cụ thể, bao gồm cách đọc ID và xác định trạng thái mới theo chiến lược đang sử dụng.
+`EntityInformation<T, ID>` provides a view of a concrete entity, including how to read its ID and determine newness according to the active strategy.
 
-Nó khác với metadata của repository:
+It differs from repository metadata:
 
-- `RepositoryMetadata` mô tả repository interface.
-- `EntityInformation` mô tả cách hạ tầng làm việc với entity.
-- Mapping metadata của store mô tả cách entity liên hệ với mô hình lưu trữ.
+- `RepositoryMetadata` describes the repository interface.
+- `EntityInformation` describes how infrastructure works with the entity.
+- Store mapping metadata describes how the entity relates to the storage model.
 
-Ở JPA, factory sử dụng thông tin entity phù hợp với JPA; ở MongoDB, factory sử dụng thông tin phù hợp với mapping MongoDB.
+In JPA, the factory uses JPA-appropriate entity information; in MongoDB, the factory uses information suited to MongoDB mapping.
 
-Không nên rút gọn quy tắc thành “ID khác null thì entity chắc chắn đã tồn tại”. Việc xác định entity mới còn có thể liên quan đến version, `Persistable` hoặc chiến lược nhận diện riêng. Đây là một lý do Commons cần abstraction và store cần cung cấp triển khai cụ thể.
+Do not oversimplify the rule to "if ID is non-null, the entity definitely already exists." Detecting new entities can also involve version, `Persistable`, or custom detection strategies. That is one reason Commons defines the abstraction and each store provides its concrete implementation.
 
-## 6. Những điểm mở rộng quan trọng của factory
+## 6. Key Extension Points of the Factory
 
-Khi đọc mã nguồn một factory cụ thể, ba điểm mở rộng sau giúp định vị trách nhiệm.
+When reading the source code of a concrete factory, the following three extension points help locate responsibilities.
 
 ### 6.1. getEntityInformation(...)
 
-Factory cung cấp `EntityInformation` cho domain type.
+The factory supplies `EntityInformation` for the domain type.
 
-Câu hỏi cần hỏi khi đọc phần này:
+Questions to ask when reading this part:
 
-- ID được đọc bằng cách nào?
-- Trạng thái entity mới được xác định theo chiến lược nào?
-- Thông tin này đến từ mapping context, metamodel hay abstraction nào của store?
+- How is the ID read?
+- Which strategy determines new entity state?
+- Does this information come from a mapping context, metamodel, or which store abstraction?
 
-Đây không phải nơi tự động bật auditing. Auditing còn cần cấu hình, metadata và callback hoặc listener tương ứng.
+This is not the place that automatically enables auditing. Auditing also requires configuration, metadata, and corresponding callbacks or listeners.
 
 ### 6.2. getRepositoryBaseClass(...)
 
-Factory xác định lớp triển khai nền phù hợp với repository metadata.
+The factory determines the backing implementation class appropriate for the repository metadata.
 
-Một store có thể có nhiều nhánh triển khai tùy khả năng được bật. Vì vậy, không nên mặc định mỗi factory chỉ có đúng một lớp nền cho mọi trường hợp.
+A store may have multiple implementation branches depending on enabled capabilities. Therefore, do not assume every factory has only one base class for all cases.
 
-Nếu một repository không hỗ trợ thao tác mong muốn, cần kiểm tra hợp đồng interface và khả năng của store trước khi tìm cách thay lớp nền.
+If a repository does not support a desired operation, inspect the interface contract and store capabilities before attempting to swap the base class.
 
 ### 6.3. getTargetRepository(...)
 
-Factory tạo đối tượng đích với các dependency cần thiết, chẳng hạn thông tin entity và đối tượng truy cập store.
+The factory instantiates the target object with required dependencies, such as entity information and store access objects.
 
-Lớp nền được chọn và đối tượng nền được tạo là hai vấn đề riêng:
+Choosing the base class and instantiating the base object are two separate concerns:
 
-1. Chọn lớp nào đáp ứng hợp đồng.
-2. Tạo một instance hợp lệ của lớp đó.
+1. Selecting which class satisfies the contract.
+2. Creating a valid instance of that class.
 
-Một custom base class có thể đúng về kế thừa nhưng vẫn không khởi tạo được nếu constructor không phù hợp với cách factory tạo instance.
+A custom base class may have valid inheritance yet still fail to instantiate if its constructors do not match how the factory creates instances.
 
-### 6.4. Query lookup và các điểm tùy biến khác
+### 6.4. Query Lookup and Other Customization Points
 
-Factory còn kết nối `QueryLookupStrategy`, xử lý composition và cho phép can thiệp vào proxy qua các điểm mở rộng thích hợp.
+The factory also wires `QueryLookupStrategy`, handles composition, and allows proxy interception through appropriate extension points.
 
-Cách dùng cụ thể, overload và thứ tự callback phụ thuộc phiên bản Spring Data. Khi triển khai tùy biến hạ tầng, cần đối chiếu API của phiên bản dự án đang dùng; các tên trên trong bài giúp nhận diện trách nhiệm, không thay thế hợp đồng API chi tiết.
+Exact usage, overloads, and callback order depend on the Spring Data version. When implementing infrastructure customizations, verify the APIs of the exact version your project uses; the names in this lesson identify responsibilities rather than substituting for detailed API contracts.
 
-## 7. Từ interface đến proxy: luồng tổng quát
+## 7. From Interface to Proxy: Overall Flow
 
-Có thể hình dung quá trình tạo repository qua các bước sau:
+You can visualize repository creation through these steps:
 
-1. Hạ tầng xác định repository interface thuộc cấu hình store nào.
-2. Factory nhận interface cùng các fragment đã được phát hiện hoặc cung cấp.
-3. Factory tạo repository metadata.
-4. Factory xác định lớp nền và thông tin triển khai.
-5. Store tạo đối tượng nền với dependency truy cập dữ liệu.
-6. Hạ tầng xây dựng repository composition và cơ chế query.
-7. Proxy được cấu hình để triển khai interface cùng các advice cần thiết.
-8. Proxy trở thành đối tượng repository mà ứng dụng sử dụng.
+1. Infrastructure identifies which store configuration owns the repository interface.
+2. The factory receives the interface along with discovered or supplied fragments.
+3. The factory builds repository metadata.
+4. The factory determines the base class and implementation information.
+5. The store instantiates the backing object with data-access dependencies.
+6. Infrastructure builds repository composition and query mechanisms.
+7. The proxy is configured to implement the interface along with necessary advice.
+8. The proxy becomes the repository object used by the application.
 
-Đây là mô hình học để đọc kiến trúc. Một số bước có thể đan xen hoặc được trì hoãn tùy cấu hình bootstrap, cách khởi tạo repository và phiên bản.
+This is a learning model for reading architecture. Some steps may interleave or be deferred depending on bootstrap configuration, how repositories are initialized, and version.
 
-Sau khi tạo xong, lời gọi đi theo dạng khái quát:
+Once created, invocations follow a high-level pattern:
 
 ```mermaid
 flowchart LR
-    A["Mã nghiệp vụ"] --> B["Repository proxy"]
+    A["Business code"] --> B["Repository proxy"]
     B --> C["Default method"]
     B --> D["Custom fragment"]
-    B --> E["Phương thức của lớp nền"]
+    B --> E["Base class method"]
     B --> F["Query implementation"]
-    D --> G["Dependency do fragment sử dụng"]
-    E --> H["API truy cập store"]
+    D --> G["Dependencies used by fragment"]
+    E --> H["Store access API"]
     F --> H
 ```
 
-Sơ đồ chỉ ra các nguồn thực thi. Nó không quy định một thứ tự interceptor cố định cho mọi phiên bản.
+The diagram shows execution sources. It does not prescribe a fixed interceptor order across all versions.
 
-Các điều kiện như transaction, exception translation hoặc thông tin gọi phương thức có thể được bổ sung bởi hạ tầng tích hợp. Không nên hiểu rằng mỗi repository tạo thủ công bằng factory đều có đầy đủ hành vi như bean được quản lý qua cấu hình Spring.
+Cross-cutting concerns like transactions, exception translation, or method invocation info may be added by integration infrastructure. Do not assume a repository created manually with a factory has all behaviors of a bean managed through Spring configuration.
 
-## 8. Ví dụ: dùng factory JPA trực tiếp để thấy ranh giới
+## 8. Example: Using the JPA Factory Directly to See the Boundary
 
-Ví dụ sau minh họa việc tạo proxy từ một interface đơn giản:
+The following example illustrates creating a proxy from a simple interface:
 
 ```java
 import java.util.List;
@@ -297,7 +297,7 @@ public interface CustomerLookupRepository
 }
 ```
 
-Trong ngữ cảnh đã có một `EntityManager` hợp lệ:
+In a context where a valid `EntityManager` already exists:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -315,31 +315,31 @@ public class RepositoryCreationExample {
 }
 ```
 
-Giả định `Customer` là một JPA entity có ID kiểu `Long` và thuộc tính `email` được mapping hợp lệ.
+Assume `Customer` is a JPA entity with a `Long` ID and a validly mapped `email` property.
 
-Ví dụ cho thấy:
+The example shows:
 
-- Biến `factory` có kiểu abstraction của Commons.
-- Đối tượng factory thực tế thuộc Spring Data JPA.
-- Kết quả có kiểu repository interface.
-- `findById` được nối tới khả năng nền tương ứng.
-- `findByEmail` được xử lý bởi hạ tầng query của JPA.
+- The `factory` variable has the Commons abstraction type.
+- The actual factory object belongs to Spring Data JPA.
+- The result has the repository interface type.
+- `findById` connects to the corresponding backing capability.
+- `findByEmail` is handled by JPA's query infrastructure.
 
-Interface này chỉ công bố hai thao tác đọc. Việc lớp nền JPA có thêm thao tác khác không tự làm các thao tác đó xuất hiện trong API của interface.
+This interface only exposes two read operations. That the JPA base class has additional operations does not automatically expose them in the interface's API.
 
-Đây là ví dụ quan sát cơ chế. Trong ứng dụng Spring, cách thông thường vẫn là để repository configuration tạo bean và inject nó. Tạo factory thủ công không tự thay thế cấu hình transaction, lifecycle hay mọi proxy post-processor mà hạ tầng Spring đã thiết lập cho repository bean.
+This is an example for observing the mechanism. In a Spring application, the normal approach remains letting repository configuration create the bean and inject it. Creating a factory manually does not automatically replace transaction configuration, lifecycle, or every proxy post-processor that Spring infrastructure sets up for repository beans.
 
-Mã dùng namespace `jakarta.persistence`, phù hợp với các dòng Spring Data JPA sử dụng Jakarta Persistence. Dự án dùng dòng API cũ cần điều chỉnh theo dependency thực tế.
+The code uses the `jakarta.persistence` namespace, suitable for Spring Data JPA lines using Jakarta Persistence. Projects using older API lines must adjust per actual dependencies.
 
-## 9. Ví dụ: mở rộng lớp nền JPA có chủ đích
+## 9. Example: Purposefully Extending the JPA Base Class
 
-Giả sử nhiều repository JPA trong một package đều cần phương thức `getRequired(id)`: lấy entity hoặc ném ngoại lệ nếu không tìm thấy.
+Suppose multiple JPA repositories in a package all need a `getRequired(id)` method: fetch the entity or throw an exception if not found.
 
-Đây là thay đổi hành vi chung cho một nhóm repository, nên có thể dùng custom base class.
+This is a shared behavior change for a group of repositories, so a custom base class can be used.
 
-### 9.1. Interface nền
+### 9.1. Base Interface
 
-Mỗi public type trong các ví dụ dưới được đặt trong file Java tương ứng. Cùng package `com.example.customer` được dùng cho ví dụ.
+Each public type in the examples below is placed in its corresponding Java file. The same `com.example.customer` package is used for the example.
 
 ```java
 package com.example.customer;
@@ -355,9 +355,9 @@ public interface RequiredRepository<T, ID>
 }
 ```
 
-`@NoRepositoryBean` cho biết đây là interface nền, không phải một repository cụ thể để hạ tầng tạo bean trực tiếp.
+`@NoRepositoryBean` indicates this is a base interface, not a concrete repository for which infrastructure should create a bean directly.
 
-### 9.2. Lớp triển khai nền
+### 9.2. Backing Implementation Class
 
 ```java
 package com.example.customer;
@@ -383,16 +383,16 @@ public class RequiredJpaRepository<T, ID>
     public T getRequired(ID id) {
         return findById(id).orElseThrow(
                 () -> new IllegalArgumentException(
-                        "Không tìm thấy entity với id: " + id));
+                        "Entity not found with id: " + id));
     }
 }
 ```
 
-Constructor nhận hai thành phần mà factory JPA sử dụng để tạo lớp nền trong cấu hình này: metadata của entity và `EntityManager`.
+The constructor accepts the two components the JPA factory uses to instantiate the base class in this configuration: entity metadata and `EntityManager`.
 
-Ứng dụng thực tế có thể dùng loại ngoại lệ riêng phù hợp với hợp đồng service. `IllegalArgumentException` ở đây giữ ví dụ tập trung vào cơ chế factory.
+Real-world applications may use a custom exception type fitting the service contract. `IllegalArgumentException` here keeps the example focused on factory mechanics.
 
-### 9.3. Domain và repository cụ thể
+### 9.3. Domain and Concrete Repository
 
 ```java
 package com.example.customer;
@@ -439,7 +439,7 @@ public interface CustomerRepository
 }
 ```
 
-### 9.4. Chọn lớp nền trong cấu hình repository
+### 9.4. Selecting the Base Class in Repository Configuration
 
 ```java
 package com.example.customer;
@@ -455,176 +455,176 @@ public class CustomerRepositoryConfiguration {
 }
 ```
 
-Ví dụ giả định persistence unit đã quản lý `Customer`, có `EntityManagerFactory` và transaction manager phù hợp. `@EnableJpaRepositories` thiết lập việc tạo repository, không tự hoàn thành mọi cấu hình JPA.
+The example assumes the persistence unit already manages `Customer`, with an appropriate `EntityManagerFactory` and transaction manager. `@EnableJpaRepositories` sets up repository creation; it does not complete all JPA configuration on its own.
 
-Khi repository bean được tạo:
+When the repository bean is created:
 
-| Phương thức | Nguồn xử lý |
+| Method | Handling Source |
 | --- | --- |
 | `getRequired(id)` | `RequiredJpaRepository` |
-| `save(customer)` | Hành vi kế thừa từ `SimpleJpaRepository` |
-| `findByEmail(email)` | Hạ tầng query JPA |
+| `save(customer)` | Inherited behavior from `SimpleJpaRepository` |
+| `findByEmail(email)` | JPA query infrastructure |
 
-Chỉ khai báo `getRequired` trên interface mà không nối implementation phù hợp là chưa đủ. Hạ tầng có thể cố diễn giải phương thức không được nhận diện thành query và báo lỗi.
+Merely declaring `getRequired` on the interface without wiring the corresponding implementation is insufficient. Infrastructure may attempt to interpret the unrecognized method as a query and report an error.
 
-Custom base class này dành cho JPA. Nó phụ thuộc `EntityManager` và `SimpleJpaRepository`, nên không thể dùng nguyên trạng làm lớp nền cho MongoDB hoặc một repository reactive.
+This custom base class is JPA-specific. It depends on `EntityManager` and `SimpleJpaRepository`, so it cannot be used as-is as a base class for MongoDB or a reactive repository.
 
-## 10. Chọn đúng mức mở rộng
+## 10. Choosing the Right Extension Level
 
-Factory là điểm mở rộng mạnh nhưng thường không phải lựa chọn đầu tiên cho logic nghiệp vụ.
+Factories are a powerful extension point, though usually not the first choice for business logic.
 
-| Nhu cầu | Cách tiếp cận phù hợp thường gặp |
+| Need | Common Appropriate Approach |
 | --- | --- |
-| Ghép các thao tác đã có thành tiện ích đơn giản | Default method hoặc service |
-| Thêm truy vấn nghiệp vụ cho một vài repository | Repository fragment |
-| Thay hành vi nền của nhiều repository trong một phạm vi | Custom repository base class |
-| Thay cách tạo hoặc cấu hình repository ở tầng hạ tầng | Custom factory, có thể kèm factory bean |
-| Cung cấp module Spring Data cho một store mới | Factory và hạ tầng store chuyên biệt |
+| Combine existing operations into a simple utility | Default method or service |
+| Add business queries to a few repositories | Repository fragment |
+| Replace base behavior across many repositories in a scope | Custom repository base class |
+| Change how repositories are created or configured at infrastructure level | Custom factory, possibly with a factory bean |
+| Provide a Spring Data module for a new store | Specialized store factory and infrastructure |
 
-Ví dụ, tìm khách hàng bằng một API tìm kiếm ngoài có thể đặt trong fragment riêng. Nhu cầu đó không tự đòi hỏi kế thừa `RepositoryFactorySupport`.
+For example, finding customers via an external search API can live in a separate fragment. That need does not by itself require extending `RepositoryFactorySupport`.
 
-Ngược lại, nếu đang xây một store module mới, cần nối metadata, query, lớp nền và dependency truy cập store vào toàn bộ quy trình tạo repository; đó mới là phạm vi tự nhiên của factory.
+Conversely, if you are building a new store module, you need to wire metadata, queries, base classes, and store access dependencies into the full repository creation pipeline; that is the natural scope of a factory.
 
-Khi fragment và lớp nền có phương thức trùng nhau, composition và quy tắc ưu tiên của Spring Data có ảnh hưởng đến dispatch. Nên thiết kế hợp đồng rõ ràng và kiểm tra đúng phương thức được gọi, thay vì đoán từ tên lớp implementation.
+When a fragment and base class have overlapping methods, Spring Data's composition and precedence rules affect dispatch. Design clear contracts and test the exact method invoked rather than guessing from implementation class names.
 
-## 11. Liên hệ với các abstraction khác của Commons
+## 11. Connection to Other Commons Abstractions
 
 ### CRUD
 
-Interface CRUD công bố tập thao tác và kiểu trả về. Store cung cấp phần thực thi cho các thao tác được hỗ trợ.
+CRUD interfaces expose a set of operations and return types. The store supplies implementations for supported operations.
 
-Không nên hiểu một abstraction chung là cam kết rằng mọi store đều có cùng hiệu năng, khả năng batch, transaction hay ngữ nghĩa lưu entity.
+Do not take a shared abstraction as a promise that all stores share identical performance, batching capabilities, transactions, or entity-saving semantics.
 
-### Phân trang và sắp xếp
+### Pagination and Sorting
 
-`Pageable`, `Page`, `Slice` và `Sort` giúp chuẩn hóa hợp đồng gọi. Factory kết nối repository với query và lớp nền có khả năng sử dụng các abstraction đó.
+`Pageable`, `Page`, `Slice`, and `Sort` standardize invocation contracts. The factory connects the repository to queries and base classes capable of using those abstractions.
 
-Khả năng phân trang, cách đếm tổng, hỗ trợ sort theo thuộc tính và chi phí truy vấn phụ thuộc store cùng kiểu truy vấn. Việc kế thừa một interface có phân trang không chứng minh một phương thức tùy ý đã có implementation hợp lệ.
+Pagination capabilities, total-count computation, property-based sorting support, and query cost depend on the store and query type. Extending a paging interface does not prove an arbitrary method already has a valid implementation.
 
-### Derived queries và projection
+### Derived Queries and Projections
 
-Commons cung cấp các thành phần hỗ trợ phân tích cấu trúc phương thức, thông tin kết quả và projection. Store vẫn quyết định cách chuyển yêu cầu đó thành query thực tế.
+Commons provides components to parse method structure, result info, and projections. The store still decides how to turn that request into an actual query.
 
-Không nên giả định cùng một tên phương thức hoặc biểu thức projection sẽ có hành vi giống nhau ở mọi store. Trước khi chuyển repository sang store khác, cần kiểm tra keyword, kiểu trả về và các giới hạn projection.
+Do not assume the same method name or projection expression behaves identically across stores. Before moving a repository to another store, verify supported keywords, return types, and projection limits.
 
 ### Query by Example
 
-Các kiểu như `Example` và `ExampleMatcher` cung cấp ngôn ngữ mô tả ví dụ tìm kiếm. Để repository thực thi được, cần có hợp đồng executor phù hợp và phần hỗ trợ của store.
+Types such as `Example` and `ExampleMatcher` provide a vocabulary for describing search examples. For a repository to execute them, it needs the matching executor contract and store support.
 
-Factory không tự biến một store thiếu hỗ trợ thành store có đầy đủ Query by Example.
+A factory does not automatically turn a store lacking support into one with full Query by Example.
 
 ### Auditing
 
-Các abstraction về người tạo, thời điểm tạo hoặc người sửa hỗ trợ mô hình auditing chung. Việc kích hoạt và cập nhật dữ liệu auditing cần cấu hình cùng callback hoặc listener phù hợp với store.
+Abstractions for creator, creation time, or modifier support a shared auditing model. Enabling and updating auditing data require configuration plus callbacks or listeners appropriate for the store.
 
-Tùy biến factory hoặc lớp nền không đồng nghĩa auditing đã được bật. Cần phân biệt việc tạo repository với vòng đời ghi và chuyển đổi entity.
+Customizing a factory or base class does not mean auditing is enabled. Distinguish repository creation from entity write and conversion lifecycles.
 
-## 12. Chẩn đoán các vấn đề thường gặp
+## 12. Diagnosing Common Issues
 
-### 12.1. Phương thức custom bị diễn giải thành query
+### 12.1. Custom Method Interpreted as a Query
 
-**Biểu hiện:** lỗi liên quan đến tên thuộc tính hoặc quá trình tạo query, trong khi bạn nghĩ đã viết implementation.
+**Symptom:** errors related to property names or query creation, when you thought you wrote an implementation.
 
-**Khả năng cần kiểm tra:**
+**Possibilities to check:**
 
-- Fragment interface và implementation chưa được kết nối đúng.
-- Custom base class chưa được chọn trong cấu hình repository.
-- Chữ ký phương thức implementation không khớp hợp đồng.
-- Repository đang được quét bởi cấu hình khác với cấu hình dự kiến.
+- The fragment interface and implementation are not properly connected.
+- The custom base class is not selected in repository configuration.
+- The implementation method signature does not match the contract.
+- The repository is being scanned by a different configuration than intended.
 
-**Hướng xử lý:** xác định phương thức này phải thuộc base class, fragment hay query; sau đó kiểm tra đường đăng ký tương ứng.
+**Resolution direction:** determine whether this method should belong to the base class, a fragment, or a query; then verify the corresponding registration path.
 
-### 12.2. Không khởi tạo được custom base class
+### 12.2. Cannot Instantiate Custom Base Class
 
-**Biểu hiện:** lỗi tạo repository bean, thường liên quan đến constructor hoặc dependency.
+**Symptom:** repository bean creation error, typically involving constructors or dependencies.
 
-**Khả năng cần kiểm tra:**
+**Possibilities to check:**
 
-- Constructor không phù hợp với cách factory của store tạo lớp nền.
-- Lớp nền dùng dependency của store khác.
-- Cấu hình `repositoryBaseClass` chưa trỏ tới lớp dự kiến.
+- Constructor does not match how the store's factory instantiates the base class.
+- The base class uses dependencies from a different store.
+- `repositoryBaseClass` configuration does not point to the intended class.
 
-Không nên sửa bằng cách tùy tiện thêm constructor rỗng. Đối tượng nền vẫn cần dependency hợp lệ để thực hiện thao tác dữ liệu.
+Do not fix by arbitrarily adding a no-arg constructor. The backing object still needs valid dependencies to perform data operations.
 
-### 12.3. Không xác định được domain hoặc ID type
+### 12.3. Cannot Determine Domain or ID Type
 
-**Biểu hiện:** lỗi metadata hoặc lỗi khi khởi tạo repository dùng kiểu generic chưa được cụ thể hóa.
+**Symptom:** metadata error or error initializing a repository using unresolved generic types.
 
-**Khả năng cần kiểm tra:**
+**Possibilities to check:**
 
-- Interface nền thiếu `@NoRepositoryBean`.
-- Repository cụ thể chưa gắn domain type và ID type rõ ràng.
-- Hợp đồng repository bị khai báo theo cách hạ tầng không suy ra được thông tin cần thiết.
+- Base interface is missing `@NoRepositoryBean`.
+- Concrete repository has not bound explicit domain and ID types.
+- Repository contract is declared in a way infrastructure cannot infer needed info.
 
-**Hướng xử lý:** kiểm tra interface đang được tạo bean và chuỗi kế thừa generic của chính nó.
+**Resolution direction:** inspect the interface for which a bean is being created and its own generic inheritance chain.
 
-### 12.4. Repository gắn với store không mong muốn
+### 12.4. Repository Bound to an Unintended Store
 
-**Biểu hiện:** repository bị bỏ qua, không xác định được store hoặc gặp lỗi query/mapping không phù hợp trong ứng dụng có nhiều module Spring Data.
+**Symptom:** repository is ignored, store cannot be determined, or mismatched query/mapping errors occur in an application with multiple Spring Data modules.
 
-**Khả năng cần kiểm tra:**
+**Possibilities to check:**
 
-- Phạm vi quét các repository của từng store.
-- Store-specific repository interface và annotation trên domain.
-- Cấu hình riêng cho từng persistence infrastructure.
+- Repository scan scopes for each store.
+- Store-specific repository interfaces and domain annotations.
+- Separate configuration for each persistence infrastructure.
 
-`RepositoryFactorySupport` không tự suy đoán đúng mọi ý định của ứng dụng nhiều store. Việc chọn module quản lý repository là trách nhiệm của hạ tầng cấu hình và quá trình đăng ký trước khi proxy được sử dụng.
+`RepositoryFactorySupport` does not automatically guess every intent of a multi-store application. Choosing which module manages a repository is the responsibility of configuration and registration infrastructure before the proxy is used.
 
-### 12.5. Repository tạo thủ công có hành vi khác bean được inject
+### 12.5. Manually Created Repository Behaves Differently From Injected Bean
 
-**Biểu hiện:** transaction, advice hoặc dependency hoạt động khác kỳ vọng.
+**Symptom:** transactions, advice, or dependencies behave differently than expected.
 
-**Khả năng cần kiểm tra:** ví dụ tạo factory trực tiếp có bỏ qua cấu hình do factory bean, repository configuration hoặc Spring container cung cấp hay không.
+**Possibilities to check:** whether the direct factory creation example bypasses configurations provided by the factory bean, repository configuration, or Spring container.
 
-**Hướng xử lý:** ưu tiên so sánh cấu hình hạ tầng và cách tạo instance, không chỉ so sánh cùng một repository interface.
+**Resolution direction:** prioritize comparing infrastructure configuration and instance creation, rather than comparing only the repository interface.
 
-## 13. Kiểm tra một thay đổi về lớp nền hoặc factory
+## 13. Testing a Base Class or Factory Change
 
-Khi thực sự triển khai tùy biến trong dự án, nên kiểm tra theo hợp đồng bên ngoài:
+When actually deploying a customization in a project, test against external contracts:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Khởi động context | Repository được tạo với cấu hình dự kiến |
-| Gọi CRUD nền | Hành vi đọc/ghi cơ bản vẫn đúng |
-| Gọi phương thức mới | Được chuyển tới custom implementation |
-| Gọi derived query | Hạ tầng query vẫn hoạt động |
-| Entity không tồn tại | Kết quả hoặc ngoại lệ đúng hợp đồng |
-| Có fragment trùng phương thức | Dispatch đúng theo thiết kế |
-| Có transaction hoặc auditing liên quan | Hiệu ứng thực tế đúng cấu hình store |
+| Context startup | Repository is created with expected configuration |
+| Base CRUD calls | Basic read/write behavior remains accurate |
+| New method calls | Dispatched to custom implementation |
+| Derived query calls | Query infrastructure still works |
+| Non-existent entity | Result or exception matches contract |
+| Fragment with overlapping method | Dispatches as designed |
+| Transactions or auditing involved | Actual effects match store configuration |
 
-Với ví dụ `getRequired`, các kịch bản hữu ích là:
+For the `getRequired` example, useful scenarios include:
 
-1. Lưu một khách hàng, lấy ID rồi gọi `getRequired` và nhận đúng entity.
-2. Gọi `getRequired` với ID không tồn tại và nhận ngoại lệ đã quy định.
-3. Gọi `findByEmail` để xác minh custom base class không làm mất khả năng derived query.
-4. Khởi tạo repository qua cùng cơ chế cấu hình mà ứng dụng dùng.
+1. Save a customer, get its ID, call `getRequired`, and receive the exact entity.
+2. Call `getRequired` with a non-existent ID and receive the specified exception.
+3. Call `findByEmail` to verify the custom base class did not break derived queries.
+4. Initialize the repository via the exact same configuration mechanism the application uses.
 
-Kiểm tra bằng repository bean được cấu hình thực tế giúp phát hiện lỗi wiring mà việc chỉ gọi trực tiếp `new RequiredJpaRepository<>(...)` có thể bỏ sót.
+Testing with an actually configured repository bean catches wiring bugs that calling `new RequiredJpaRepository<>(...)` directly might miss.
 
-Bài này trình bày các kịch bản kiểm tra để áp dụng trong dự án; các đoạn mã là ví dụ minh họa, không phải kết quả của một lần chạy integration test.
+This lesson presents test scenarios to apply in your project; the code snippets are illustrative examples, not the output of an integration test run.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**Vì sao không thể khởi tạo trực tiếp RepositoryFactorySupport?**
+**Why can't RepositoryFactorySupport be instantiated directly?**
 
-Vì đây là lớp trừu tượng tổ chức quy trình chung; store phải cung cấp thông tin entity, đối tượng nền và phần tích hợp cần thiết.
+Because it is an abstract class orchestrating the general pipeline; the store must supply entity info, the backing object, and required integration components.
 
-**Vì sao findByEmail không cần tồn tại trong SimpleJpaRepository?**
+**Why doesn't findByEmail need to exist in SimpleJpaRepository?**
 
-Vì nó có thể được nhận diện là query method và xử lý bởi hạ tầng query phía sau proxy.
+Because it can be recognized as a query method and handled by the query infrastructure behind the proxy.
 
-**RepositoryMetadata có thay thế mapping metadata của store không?**
+**Does RepositoryMetadata replace store mapping metadata?**
 
-Không. Metadata của repository mô tả hợp đồng repository; mapping metadata mô tả entity và mô hình lưu trữ ở tầng store.
+No. Repository metadata describes the repository contract; mapping metadata describes the entity and storage model at the store layer.
 
-**Khi nào dùng custom base class?**
+**When should you use a custom base class?**
 
-Khi cần bổ sung hoặc điều chỉnh hành vi nền dùng chung cho một nhóm repository và lớp nền đó phù hợp với factory của store.
+When you need to add or adjust shared backing behavior for a group of repositories and that base class is compatible with the store's factory.
 
-**Đổi từ JPA sang MongoDB có giữ nguyên custom base class không?**
+**Does switching from JPA to MongoDB preserve a custom base class as-is?**
 
-Một lớp phụ thuộc `EntityManager` và `SimpleJpaRepository` cần được thiết kế lại cho store mới. Interface nghiệp vụ có thể dùng lại một phần nếu hợp đồng và khả năng truy vấn thực tế vẫn phù hợp.
+A class depending on `EntityManager` and `SimpleJpaRepository` must be redesigned for the new store. Business interfaces may be partially reused if the contract and actual query capabilities still align.
 
-**Vai trò ngắn gọn của ba tầng chính là gì?**
+**What are the brief roles of the three main layers?**
 
-Factory bean tích hợp với Spring container; factory tạo và kết hợp các phần triển khai; repository proxy nhận lời gọi của ứng dụng rồi chuyển tới nơi thực hiện tương ứng.
+The factory bean integrates with the Spring container; the factory builds and composes implementation parts; the repository proxy receives application calls and dispatches them to the corresponding executor.

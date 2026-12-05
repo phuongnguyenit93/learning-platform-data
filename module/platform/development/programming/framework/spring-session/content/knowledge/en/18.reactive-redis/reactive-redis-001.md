@@ -1,44 +1,44 @@
-# ReactiveRedisSessionRepository và lưu phiên qua API Redis phản ứng
+# ReactiveRedisSessionRepository and Storing Sessions via the Reactive Redis API
 
-Spring Session có thể lưu phiên của ứng dụng WebFlux trong Redis thông qua **ReactiveRedisSessionRepository**. Repository này dùng API Redis phản ứng của Spring Data Redis để đọc và ghi dữ liệu mà không chặn thread xử lý request. Thay vì làm việc với HttpSession của Servlet, ứng dụng WebFlux sử dụng WebSession; Spring Session kết nối vòng đời WebSession với kho Redis dùng chung.
+Spring Session can store WebFlux application sessions in Redis through **ReactiveRedisSessionRepository**. This repository uses Spring Data Redis's reactive Redis API to read and write data without blocking request-processing threads. Instead of working with Servlet's HttpSession, a WebFlux application uses WebSession; Spring Session connects the WebSession lifecycle to a shared Redis store.
 
-Mô hình này phù hợp khi toàn bộ request path được xây dựng theo reactive stack: WebFlux, Mono/Flux, reactive Redis connection và các thành phần I/O không blocking. Nếu gọi API Redis blocking hoặc tự block() trong event-loop thread, ứng dụng có thể mất lợi ích của kiến trúc phản ứng, tăng độ trễ và làm cạn thread xử lý.
+This model fits when the entire request path is built on the reactive stack: WebFlux, Mono/Flux, reactive Redis connections, and non-blocking I/O components. Calling blocking Redis APIs or calling block() on an event-loop thread can negate the benefits of reactive architecture, increase latency, and exhaust worker threads.
 
-## 1. Reactive session khác Servlet session như thế nào?
+## 1. How do reactive sessions differ from Servlet sessions?
 
-Spring MVC/Servlet thường làm việc với HttpSession và filter SessionRepositoryFilter. WebFlux làm việc với WebSession và WebSessionManager. Hai API cùng biểu diễn trạng thái phiên nhưng thuộc hai mô hình xử lý request khác nhau.
+Spring MVC/Servlet typically works with HttpSession and the SessionRepositoryFilter filter. WebFlux works with WebSession and WebSessionManager. Both APIs represent session state, but they belong to two different request-processing models.
 
-| Nội dung | Servlet | WebFlux |
+| Aspect | Servlet | WebFlux |
 |---|---|---|
-| API phiên ứng dụng | HttpSession | WebSession |
-| Tích hợp Spring Session | SessionRepositoryFilter | WebSessionManager và adapter WebSessionStore |
+| Application session API | HttpSession | WebSession |
+| Spring Session integration | SessionRepositoryFilter | WebSessionManager and WebSessionStore adapter |
 | Repository | SessionRepository | ReactiveSessionRepository |
-| Kiểu trả về thao tác lưu trữ | Thường đồng bộ ở ranh giới repository | Mono/Flux |
-| Redis API | Spring Data Redis blocking hoặc tùy cấu hình | Reactive Spring Data Redis |
-| Thread model | Thường một thread xử lý request theo Servlet model | Event loop và publisher bất đồng bộ |
+| Storage operation return type | Typically synchronous at the repository boundary | Mono/Flux |
+| Redis API | Blocking Spring Data Redis or per configuration | Reactive Spring Data Redis |
+| Thread model | Typically one thread per request under the Servlet model | Event loop and asynchronous publishers |
 
-Không đăng ký @EnableRedisHttpSession cho ứng dụng WebFlux thuần. Annotation đó cấu hình tích hợp Servlet. Với WebFlux và Redis, dùng @EnableRedisWebSession để cấu hình reactive web session.
+Do not register @EnableRedisHttpSession for a pure WebFlux application. That annotation configures Servlet integration. For WebFlux and Redis, use @EnableRedisWebSession to configure reactive web sessions.
 
-## 2. ReactiveRedisSessionRepository là gì?
+## 2. What is ReactiveRedisSessionRepository?
 
-ReactiveRedisSessionRepository là implementation reactive của ReactiveSessionRepository, lưu session trong Redis. Nó cung cấp các thao tác bất đồng bộ để tạo, tìm, lưu và xóa session. Spring Session kết nối repository này với vòng đời WebSession để controller và handler có thể sử dụng session thông qua WebFlux API.
+ReactiveRedisSessionRepository is the reactive implementation of ReactiveSessionRepository that stores sessions in Redis. It provides asynchronous operations to create, find, save, and delete sessions. Spring Session connects this repository to the WebSession lifecycle so controllers and handlers can use sessions through the WebFlux API.
 
-Các thao tác repository ở mức khái niệm:
+Conceptual repository operations:
 
-| Thao tác | Ý nghĩa | Kiểu kết quả reactive |
+| Operation | Meaning | Reactive result type |
 |---|---|---|
-| createSession() | Tạo session mới | Mono<S> |
-| findById(id) | Tìm session theo ID | Mono<S> |
-| save(session) | Lưu trạng thái session | Mono<Void> |
-| deleteById(id) | Xóa session | Mono<Void> |
+| createSession() | Create a new session | Mono<S> |
+| findById(id) | Find a session by ID | Mono<S> |
+| save(session) | Save session state | Mono<Void> |
+| deleteById(id) | Delete a session | Mono<Void> |
 
-Mono biểu diễn kết quả có tối đa một phần tử hoặc hoàn tất rỗng; Flux biểu diễn một chuỗi phần tử. Publisher thường là lazy: thao tác Redis chỉ thực thi khi publisher được subscribe. Khi dùng Spring WebFlux, framework sẽ subscribe vào publisher trong quá trình xử lý request/response. Vì vậy, ứng dụng nên ghép các thao tác vào chuỗi reactive và trả publisher cho framework.
+Mono represents a result with at most one element or empty completion; Flux represents a sequence of elements. Publishers are typically lazy: Redis operations execute only when the publisher is subscribed to. When using Spring WebFlux, the framework subscribes to the publisher during request/response processing. Therefore, applications should compose operations into a reactive chain and return the publisher to the framework.
 
-Không gọi subscribe() bên trong controller chỉ để kích hoạt lưu session rồi trả response ngay. Cách đó tách công việc khỏi vòng đời request, khiến lỗi khó truyền về client và có thể làm response hoàn tất trước khi dữ liệu được lưu.
+Do not call subscribe() inside a controller just to trigger saving a session and then return the response immediately. Doing so detaches the work from the request lifecycle, makes errors hard to propagate back to the client, and may complete the response before the data is saved.
 
-## 3. Bật Redis WebSession trong ứng dụng WebFlux
+## 3. Enabling Redis WebSession in a WebFlux Application
 
-Với Spring Session, cấu hình reactive Redis session thường bắt đầu bằng @EnableRedisWebSession:
+With Spring Session, reactive Redis session configuration usually starts with @EnableRedisWebSession:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -50,9 +50,9 @@ public class ReactiveSessionConfiguration {
 }
 ~~~
 
-Annotation bật tích hợp WebFlux session với Redis và cấu hình thời gian không hoạt động tối đa là 1.800 giây trong ví dụ. Spring Session cung cấp repository reactive và tích hợp nó vào cơ chế quản lý WebSession.
+The annotation enables WebFlux session integration with Redis and configures a maximum inactive interval of 1,800 seconds in this example. Spring Session provides the reactive repository and integrates it into the WebSession management mechanism.
 
-Ứng dụng cũng cần một ReactiveRedisConnectionFactory. Với Spring Boot, connection factory thường được auto-configure từ cấu hình Redis. Nếu tự cấu hình, có thể dùng Lettuce:
+The application also needs a ReactiveRedisConnectionFactory. With Spring Boot, the connection factory is usually auto-configured from Redis configuration. If configuring manually, you can use Lettuce:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -70,11 +70,11 @@ public class RedisConnectionConfiguration {
 }
 ~~~
 
-Đây là cấu hình local tối giản. Production cần cấu hình host, TLS, xác thực, database/cluster endpoint, timeout và connection pool theo môi trường. Không tạo thêm factory thủ công nếu Spring Boot đã cung cấp bean phù hợp; hai factory trỏ đến hai Redis khác nhau sẽ làm session khó được chia sẻ giữa các instance.
+This is a minimal local configuration. Production needs host, TLS, authentication, database/cluster endpoints, timeouts, and connection pooling configured per environment. Do not create an extra manual factory if Spring Boot already provides an appropriate bean; two factories pointing to two different Redis instances will prevent sessions from being shared across instances.
 
-### 3.1. Dependency
+### 3.1. Dependencies
 
-Một ứng dụng WebFlux cần dependency WebFlux và Spring Session Redis tương thích với phiên bản Spring Boot đang dùng. Ví dụ Gradle:
+A WebFlux application needs the WebFlux and Spring Session Redis dependencies compatible with the Spring Boot version in use. Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -84,11 +84,11 @@ dependencies {
 }
 ~~~
 
-Quản lý version bằng Spring Boot dependency management hoặc BOM phù hợp. Tên starter và cách kéo dependency có thể thay đổi theo phiên bản Boot; kiểm tra dependency tree để tránh trộn các phiên bản Spring Session, Spring Data Redis và Spring Framework không tương thích.
+Manage versions with Spring Boot dependency management or an appropriate BOM. Starter names and transitive dependencies can vary by Boot version; inspect the dependency tree to avoid mixing incompatible versions of Spring Session, Spring Data Redis, and Spring Framework.
 
-## 4. Luồng request với WebSession và Redis
+## 4. Request Flow with WebSession and Redis
 
-Khi client gửi request có session ID, Spring WebFlux dùng WebSessionManager để lấy WebSession. Tích hợp Spring Session sử dụng repository reactive để tìm session trong Redis. Khi handler thay đổi thuộc tính hoặc kết thúc phiên, thay đổi được lưu qua reactive repository theo vòng đời response.
+When a client sends a request with a session ID, Spring WebFlux uses WebSessionManager to retrieve the WebSession. Spring Session integration uses the reactive repository to look up the session in Redis. When a handler modifies attributes or ends the session, changes are persisted through the reactive repository as part of the response lifecycle.
 
 ~~~mermaid
 sequenceDiagram
@@ -101,22 +101,22 @@ sequenceDiagram
     R->>D: Reactive Redis operations
     D-->>R: Session data
     R-->>W: Mono<WebSession state>
-    W-->>C: Cấp WebSession cho handler
-    Note over W: Handler đọc hoặc sửa attributes
-    W->>R: save(session) khi cần
+    W-->>C: Provide WebSession to handler
+    Note over W: Handler reads or modifies attributes
+    W->>R: save(session) when needed
     R->>D: Reactive write + expiration
-    D-->>R: Hoàn tất
+    D-->>R: Complete
     R-->>W: Mono<Void> complete
     W-->>C: HTTP response
 ~~~
 
-Sơ đồ mô tả luồng khái niệm; chi tiết command, cấu trúc key, thời điểm flush và cách lưu có thể thay đổi theo phiên bản. Ứng dụng không nên phụ thuộc vào tên key nội bộ của repository để xử lý nghiệp vụ.
+The diagram illustrates the conceptual flow; command details, key structure, flush timing, and persistence mechanics may vary by version. Applications should not depend on internal repository key names for business logic.
 
-## 5. Đọc và cập nhật WebSession trong controller
+## 5. Reading and Updating WebSession in a Controller
 
-Trong WebFlux, có thể lấy session qua ServerWebExchange.getSession(). Phương thức này trả về Mono<WebSession>, do đó thao tác với session cần nằm trong chuỗi reactive.
+In WebFlux, you can obtain the session via ServerWebExchange.getSession(). This method returns a Mono<WebSession>, so session operations must stay inside the reactive chain.
 
-Ví dụ lưu mã giỏ hàng:
+Example storing a cart ID:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -139,9 +139,9 @@ public class CartController {
 }
 ~~~
 
-getAttributes() trả về map thuộc tính của WebSession. Việc thay đổi map làm session được đánh dấu cần lưu theo cơ chế WebSession. WebFlux/Spring Session quản lý việc lưu ở ranh giới response. Nếu cần chủ động chờ thao tác save() trong một flow đặc biệt, có thể ghép session.save() bằng then(...); không được bỏ publisher hoặc gọi subscribe() độc lập.
+getAttributes() returns the WebSession attribute map. Modifying this map marks the session as needing to be saved according to the WebSession mechanism. WebFlux/Spring Session manages saving at the response boundary. If you need to explicitly await save() in a special flow, compose session.save() with then(...); do not discard the publisher or call subscribe() standalone.
 
-Đọc thuộc tính:
+Reading an attribute:
 
 ~~~java
 @GetMapping("/cart/session")
@@ -149,23 +149,23 @@ public Mono<String> readCart(ServerWebExchange exchange) {
     return exchange.getSession()
         .map(session -> {
             Object value = session.getAttribute("cartId");
-            return value == null ? "Chưa có giỏ hàng" : value.toString();
+            return value == null ? "No cart yet" : value.toString();
         });
 }
 ~~~
 
-Đoạn mã minh họa cách đọc một thuộc tính. Trong ứng dụng thật, nên trả DTO và xử lý session chưa tồn tại theo đúng nghiệp vụ; việc gọi getSession() có thể tạo hoặc bắt đầu một session tùy cách sử dụng.
+This snippet demonstrates reading a single attribute. In a real application, return a DTO and handle a missing session according to business rules; calling getSession() may create or start a session depending on how it is used.
 
-## 6. Xóa thuộc tính, đổi ID và invalidate
+## 6. Removing Attributes, Changing the ID, and Invalidating
 
-WebSession cung cấp các thao tác phản ứng cho vòng đời session:
+WebSession provides reactive operations for the session lifecycle:
 
-- getAttributes().remove(name) để bỏ một thuộc tính.
-- changeSessionId() để thay session ID theo chính sách bảo mật.
-- invalidate() để kết thúc session.
-- save() để yêu cầu lưu trạng thái theo API.
+- getAttributes().remove(name) to remove an attribute.
+- changeSessionId() to rotate the session ID per security policy.
+- invalidate() to terminate the session.
+- save() to request saving state via the API.
 
-Ví dụ logout:
+Logout example:
 
 ~~~java
 @PostMapping("/logout")
@@ -176,15 +176,15 @@ public Mono<ResponseEntity<Void>> logout(ServerWebExchange exchange) {
 }
 ~~~
 
-Logout cần invalidate phía server để ID cũ không còn trỏ đến một session hợp lệ. Việc xóa ID ở client cũng cần được thực hiện theo cơ chế resolver đang dùng, thường là hết hạn cookie hoặc xóa header token ở client. Chỉ xóa cookie phía client mà không invalidate repository không thu hồi được một bản sao session ID đã bị lộ.
+Logout must invalidate the session on the server side so the old ID no longer points to a valid session. Clearing the ID on the client must also be handled according to the active resolver mechanism, typically by expiring the cookie or clearing the header token on the client. Clearing only the client cookie without invalidating the repository does not revoke a leaked copy of the session ID.
 
-Đổi ID sau xác thực giúp chống session fixation. Nếu server phát ID mới, client phải dùng định danh mới cho request tiếp theo. Không tự đặt session ID theo username hoặc giá trị do client cung cấp.
+Rotating the ID after authentication helps prevent session fixation. When the server issues a new ID, the client must use the new identifier for subsequent requests. Never set the session ID to a username or a client-supplied value.
 
-## 7. Reactive Redis API và cách lưu dữ liệu
+## 7. Reactive Redis API and Data Storage
 
-Spring Session quản lý việc serialize session và gọi Redis reactive API bên trong ReactiveRedisSessionRepository. Ứng dụng WebFlux thông thường nên thao tác qua WebSession, không tự tạo key Redis cho từng thuộc tính session.
+Spring Session manages session serialization and reactive Redis API calls inside ReactiveRedisSessionRepository. Typical WebFlux applications should interact through WebSession rather than manually creating Redis keys for individual session attributes.
 
-Nếu triển khai một repository tùy chỉnh hoặc một cache phụ trợ, Spring Data Redis cung cấp ReactiveRedisTemplate và các reactive operations. Ví dụ đơn giản dưới đây minh họa lưu một payload byte array có TTL; đây không phải cách thay thế trực tiếp cho schema nội bộ của Spring Session:
+If implementing a custom repository or an auxiliary cache, Spring Data Redis provides ReactiveRedisTemplate and reactive operations. The simple example below illustrates storing a byte array payload with a TTL; this is not a direct replacement for Spring Session's internal schema:
 
 ~~~java
 import java.time.Duration;
@@ -217,13 +217,13 @@ public class ReactivePayloadStore {
 }
 ~~~
 
-Ví dụ cho thấy các thao tác trả về publisher. Trong repository session thực tế, ngoài payload còn cần xử lý metadata, thời hạn, cập nhật lần truy cập, session ID, xóa và serialization theo hợp đồng Spring Session. Không dùng đoạn cache đơn giản này để tự tạo một hệ thống session production nếu chưa triển khai đầy đủ các yêu cầu đó.
+The example shows operations returning publishers. In a real session repository, beyond the payload, you also need to handle metadata, expiration, last-access updates, session IDs, deletion, and serialization according to the Spring Session contract. Do not use this simple cache snippet to build a production session system without implementing all of those requirements.
 
-### 7.1. Serialization và RedisSerializationContext
+### 7.1. Serialization and RedisSerializationContext
 
-ReactiveRedisTemplate cần một RedisSerializationContext xác định cách serialize key, value, hash key và hash value. Key thường dùng string serializer; value có thể là byte array hoặc serializer object phù hợp.
+ReactiveRedisTemplate requires a RedisSerializationContext that defines how keys, values, hash keys, and hash values are serialized. Keys typically use a string serializer; values can use a byte array serializer or an appropriate object serializer.
 
-Ví dụ khai báo template lưu bytes:
+Example declaring a template that stores bytes:
 
 ~~~java
 @Bean
@@ -240,29 +240,29 @@ ReactiveRedisTemplate<String, byte[]> payloadRedisTemplate(
 }
 ~~~
 
-Định dạng bytes là hợp đồng giữa các node. Nếu node A serialize theo Java serialization còn node B đọc như JSON, dữ liệu không thể khôi phục đúng. Khi đổi serializer, cần chiến lược tương thích và kiểm thử dữ liệu cũ.
+The byte format is a contract across nodes. If node A serializes using Java serialization while node B reads it as JSON, the data cannot be restored properly. When changing serializers, you need a compatibility strategy and testing against existing data.
 
-Với repository do Spring Session cấu hình, hãy dùng điểm mở rộng serializer được phiên bản đó hỗ trợ. Không giả định cấu hình ReactiveRedisTemplate tùy chỉnh ở trên tự động thay serializer nội bộ của ReactiveRedisSessionRepository.
+For repositories configured by Spring Session, use the serializer extension point supported by that version. Do not assume the custom ReactiveRedisTemplate configuration above automatically changes ReactiveRedisSessionRepository's internal serializer.
 
-## 8. Vì sao không được block trong reactive request?
+## 8. Why You Must Not Block in a Reactive Request
 
-WebFlux thường dùng số lượng thread event-loop nhỏ để xử lý nhiều kết nối. Một thao tác blocking có thể giữ thread đó trong khi chờ I/O, khiến các request khác phải chờ.
+WebFlux typically uses a small number of event-loop threads to handle many connections. A blocking operation can hold that thread while waiting for I/O, forcing other requests to wait.
 
-Tránh các mẫu sau trong handler reactive:
+Avoid the following patterns in reactive handlers:
 
 ~~~java
-// Không nên: chặn thread để chờ Redis.
+// Avoid: blocking the thread while waiting for Redis.
 String value = reactiveRedisTemplate.opsForValue()
     .get("some-key")
     .block();
 
-// Không nên: tự subscribe và tách công việc khỏi response lifecycle.
+// Avoid: subscribing manually and detaching work from the response lifecycle.
 reactiveRedisTemplate.opsForValue()
     .set("some-key", "value")
     .subscribe();
 ~~~
 
-Thay vào đó, compose publisher:
+Instead, compose the publisher:
 
 ~~~java
 return reactiveRedisTemplate.opsForValue()
@@ -271,97 +271,97 @@ return reactiveRedisTemplate.opsForValue()
     .defaultIfEmpty(ResponseEntity.notFound().build());
 ~~~
 
-Nếu phải gọi thư viện blocking không thể thay thế, có thể cô lập trên scheduler dành cho blocking I/O bằng subscribeOn(Schedulers.boundedElastic()), nhưng chỉ nên dùng như giải pháp tích hợp có chủ đích. Không chuyển toàn bộ reactive Redis sang blocking chỉ vì một thành phần cũ.
+If you must call an irreplaceable blocking library, isolate it on a scheduler dedicated to blocking I/O using subscribeOn(Schedulers.boundedElastic()), but only as a deliberate integration measure. Do not switch all reactive Redis usage to blocking just because of one legacy component.
 
-## 9. TTL và vòng đời session trong Redis
+## 9. TTL and Session Lifecycle in Redis
 
-Session thường có thời gian không hoạt động tối đa (maxInactiveInterval). Repository Redis cần lưu dữ liệu với expiration tương ứng để dữ liệu hết hạn được loại bỏ. Khi session được truy cập và timeout được gia hạn, repository cập nhật expiration theo chính sách của nó.
+Sessions usually have a maximum inactive interval (maxInactiveInterval). The Redis repository needs to store data with a corresponding expiration so expired data is removed. When a session is accessed and its timeout is renewed, the repository updates the expiration according to its policy.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Idle timeout:** thời gian tối đa session không được truy cập.
-- **Redis TTL:** thời gian còn lại trước khi key lưu trữ hết hạn.
-- **Absolute lifetime:** giới hạn tổng thời gian tồn tại nếu ứng dụng có chính sách riêng.
-- **Session invalidation:** thao tác chủ động thu hồi phiên trước TTL.
+- **Idle timeout:** the maximum duration a session can go without being accessed.
+- **Redis TTL:** the remaining time before the storage key expires.
+- **Absolute lifetime:** a cap on total existence time if the application has its own policy.
+- **Session invalidation:** proactively revoking a session before its TTL expires.
 
-Không giả định Redis TTL luôn bằng đúng thời gian còn lại trên đồng hồ client. Repository có thể dùng expiration key hoặc cấu trúc hỗ trợ để xử lý sự kiện hết hạn. Tên key và chi tiết triển khai là nội bộ; không tự đặt TTL thủ công trên các key Spring Session đang quản lý.
+Do not assume the Redis TTL always equals the exact remaining time on the client clock. The repository may use expiration keys or supporting structures to process expiration events. Key names and implementation details are internal; do not manually set TTLs on keys managed by Spring Session.
 
-Nếu cần giới hạn tuổi đời tuyệt đối, phải bổ sung chính sách ở tầng session/application và kiểm thử cùng idle timeout. Không dùng việc gia hạn TTL theo request để vô tình cho phép session tồn tại vô hạn nếu yêu cầu bảo mật quy định thời hạn tuyệt đối.
+If an absolute lifetime limit is needed, enforce an additional policy at the session/application layer and test it alongside the idle timeout. Do not let per-request TTL renewal inadvertently allow sessions to live indefinitely if security requirements specify an absolute time limit.
 
-## 10. Keyspace notifications và sự kiện hết hạn
+## 10. Keyspace Notifications and Expiration Events
 
-Redis keyspace notifications có thể giúp Spring Session nhận biết sự kiện khóa hết hạn hoặc bị xóa, tùy repository và phiên bản. Với Redis tự quản lý, tham số notify-keyspace-events phải được cấu hình theo yêu cầu thư viện; với Redis được quản lý, tham số có thể phải bật trong parameter group hoặc console nhà cung cấp.
+Redis keyspace notifications can help Spring Session detect expired or deleted key events, depending on the repository and version. For self-managed Redis, the notify-keyspace-events parameter must be configured as required by the library; for managed Redis, the parameter may need to be enabled in a parameter group or provider console.
 
-Không nhầm việc TTL hoạt động với việc subscriber nhận được sự kiện. Redis vẫn có thể loại khóa hết hạn trong khi ứng dụng không nhận được notification do cấu hình, ACL hoặc mất kết nối Pub/Sub. Các listener của ứng dụng không nên dùng Pub/Sub expiration làm nguồn duy nhất cho nghiệp vụ cần bảo đảm bền vững.
+Do not confuse TTL working with subscribers receiving events. Redis can still evict expired keys while the application misses notifications due to configuration, ACLs, or Pub/Sub disconnections. Application listeners should not rely on Pub/Sub expiration events as the sole source of truth for business logic requiring durability guarantees.
 
-Với reactive repository, cần kiểm tra tài liệu đúng phiên bản để biết event nào được hỗ trợ và cách cấu hình notification. Không suy ra toàn bộ tính năng của RedisIndexedSessionRepository Servlet đều có trong ReactiveRedisSessionRepository.
+For reactive repositories, check the documentation for the exact version to see which events are supported and how to configure notifications. Do not assume every feature of Servlet's RedisIndexedSessionRepository exists in ReactiveRedisSessionRepository.
 
-## 11. Cookie, header và định danh WebSession
+## 11. Cookies, Headers, and WebSession Identifiers
 
-Repository lưu dữ liệu session; resolver quản lý cách client gửi session ID. Trong WebFlux, cơ chế định danh được thực hiện qua WebSessionIdResolver, không phải HttpSessionIdResolver của Servlet.
+The repository stores session data; the resolver manages how the client sends the session ID. In WebFlux, identification is handled via WebSessionIdResolver, not Servlet's HttpSessionIdResolver.
 
-Thông thường, ứng dụng browser dùng cookie để gửi ID. Có thể cấu hình resolver để đổi tên cookie, path, domain, Secure, HttpOnly và SameSite theo yêu cầu bảo mật. Với API client, có thể dùng header resolver nếu ứng dụng hỗ trợ và có chính sách bảo vệ ID rõ ràng.
+Typically, browser applications use cookies to send the ID. You can configure the resolver to customize cookie name, path, domain, Secure, HttpOnly, and SameSite according to security requirements. For API clients, a header resolver can be used if the application supports it and has a clear ID protection policy.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ truyền session ID qua HTTPS trong production.
-- Bảo vệ cookie bằng Secure, HttpOnly và SameSite phù hợp nếu dùng cookie.
-- Không ghi session ID vào URL hoặc log.
-- Đồng bộ resolver configuration trên mọi instance.
-- Khi ID được đổi hoặc session bị invalidate, client phải nhận và áp dụng ID mới hoặc chỉ dẫn hết hạn.
+- Transmit session IDs only over HTTPS in production.
+- Protect cookies with Secure, HttpOnly, and an appropriate SameSite attribute when using cookies.
+- Do not put session IDs in URLs or logs.
+- Keep resolver configuration consistent across all instances.
+- When the ID changes or the session is invalidated, the client must receive and apply the new ID or expiration instruction.
 
-Không dùng đồng thời cookie và header làm hai nguồn session ID độc lập nếu chưa định nghĩa thứ tự ưu tiên và hành vi thu hồi.
+Do not use both cookies and headers simultaneously as two independent session ID sources unless precedence and revocation behavior are explicitly defined.
 
-## 12. Redis reactive và khả năng mở rộng nhiều instance
+## 12. Reactive Redis and Multi-Instance Scalability
 
-Mọi instance WebFlux trong cùng cụm cần dùng chung Redis endpoint/cluster, namespace, serializer và chính sách timeout. Khi request được chuyển từ node A sang node B, node B phải tìm thấy và deserialize được session mà A đã ghi.
+Every WebFlux instance in the same cluster must share the same Redis endpoint/cluster, namespace, serializer, and timeout policy. When a request moves from node A to node B, node B must be able to find and deserialize the session written by A.
 
-Các điểm cần đồng bộ:
+Items to synchronize:
 
-- Phiên bản Spring Session và Spring Data Redis tương thích.
-- ReactiveRedisConnectionFactory trỏ đến cùng logical store.
-- Redis namespace không xung đột với ứng dụng khác.
-- Serializer và type mapping giống nhau.
-- Chính sách TTL và idle timeout giống nhau.
-- Cấu hình resolver cookie/header thống nhất.
-- ACL cho phép các lệnh Redis và kênh Pub/Sub mà repository cần.
+- Compatible Spring Session and Spring Data Redis versions.
+- ReactiveRedisConnectionFactory pointing to the same logical store.
+- Redis namespace not colliding with other applications.
+- Identical serializer and type mappings.
+- Identical TTL and idle timeout policies.
+- Consistent cookie/header resolver configuration.
+- ACLs allowing the Redis commands and Pub/Sub channels required by the repository.
 
-Sticky session ở load balancer không thay thế kho dùng chung. Nó có thể giảm số lần request đổi node, nhưng node vẫn có thể restart, failover hoặc nhận traffic khác; trạng thái session cần tồn tại ngoài heap của một instance.
+Sticky sessions at the load balancer do not replace a shared store. They can reduce how often requests switch nodes, but nodes can still restart, fail over, or receive different traffic; session state must live outside a single instance's heap.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ứng dụng WebFlux không thấy session đã tạo | Dùng cấu hình Servlet hoặc repository không reactive | Dùng @EnableRedisWebSession và reactive connection factory |
-| Request treo hoặc throughput giảm | Gọi block() hoặc blocking Redis API trên event loop | Compose Mono/Flux, bỏ blocking call |
-| Session được tạo nhưng request sau mất trạng thái | Cookie/header không được gửi, resolver khác nhau hoặc node dùng Redis khác | Kiểm tra response ID, request ID và endpoint/namespace |
-| Deserialize lỗi giữa các node | Serializer hoặc class version không đồng nhất | Đồng bộ serializer và triển khai migration tương thích |
-| Redis connection lỗi khi startup | Sai endpoint, TLS, secret hoặc connection factory | Kiểm tra cấu hình và health indicator |
-| TTL không đúng mong đợi | Timeout cấu hình khác nhau hoặc gia hạn không như dự kiến | Kiểm tra max inactive interval và TTL của repository |
-| Không nhận expiration event | Keyspace notifications hoặc Pub/Sub ACL chưa đúng | Kiểm tra tham số Redis, channel và subscriber |
-| Logout xong ID cũ còn dùng được | Chỉ xóa cookie ở client, chưa invalidate server-side | Gọi WebSession.invalidate() và kiểm tra repository |
-| Tự lưu session bằng ReactiveRedisTemplate gây lỗi | Thiếu metadata, TTL, serialization hoặc xử lý đồng thời | Dùng repository Spring Session hoặc triển khai đủ hợp đồng repository |
+| WebFlux app does not see created sessions | Using Servlet configuration or non-reactive repository | Use @EnableRedisWebSession and a reactive connection factory |
+| Requests hang or throughput drops | Calling block() or blocking Redis API on the event loop | Compose Mono/Flux and remove blocking calls |
+| Session is created but next request loses state | Cookie/header not sent, mismatched resolver, or nodes using different Redis | Check response ID, request ID, and endpoint/namespace |
+| Deserialization errors between nodes | Inconsistent serializer or class versions | Align serializers and deploy compatible migrations |
+| Redis connection error at startup | Wrong endpoint, TLS, secret, or connection factory | Check configuration and health indicators |
+| TTL differs from expectations | Mismatched timeout config or unexpected renewal | Check max inactive interval and repository TTL |
+| Expiration events not received | Incorrect keyspace notifications or Pub/Sub ACL | Check Redis parameters, channels, and subscribers |
+| Old ID still works after logout | Only client cookie cleared, not invalidated server-side | Call WebSession.invalidate() and verify repository |
+| Saving session manually with ReactiveRedisTemplate fails | Missing metadata, TTL, serialization, or concurrency handling | Use Spring Session's repository or implement the full repository contract |
 
-## 14. Kiểm thử reactive session
+## 14. Testing Reactive Sessions
 
-Kiểm thử cần xác nhận cả API WebFlux và trạng thái trong Redis. Có thể dùng WebTestClient cho HTTP flow và Redis thật hoặc container cho persistence.
+Testing should verify both the WebFlux API and the state in Redis. You can use WebTestClient for HTTP flows and a real Redis instance or container for persistence.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 |---|---|---|
-| Tạo session | Gọi endpoint đặt thuộc tính | Response có session identifier theo resolver |
-| Đọc session | Gửi lại cookie/header | Endpoint đọc được thuộc tính đã lưu |
-| Chuyển instance | Gửi request tiếp theo đến node khác | Node thứ hai khôi phục cùng session |
-| Cập nhật attribute | Đổi giá trị và request lại | Giá trị mới được lưu và đọc đúng |
-| Xóa attribute | Gọi thao tác remove | Thuộc tính không còn |
-| Logout | Gọi endpoint invalidate | Session không còn được khôi phục |
-| Idle expiration | Tạo session TTL ngắn và chờ | Repository từ chối session sau timeout |
-| Serializer compatibility | Ghi bằng phiên bản cũ, đọc bằng phiên bản mới | Payload được khôi phục hoặc lỗi được xử lý an toàn |
-| Redis outage | Tạm ngắt Redis trong test | Lỗi truyền qua reactive chain, không treo event loop |
-| Blocking detection | Kiểm tra thread/BlockHound nếu dự án dùng | Không có blocking call ngoài vùng cho phép |
+| Create session | Call endpoint that sets an attribute | Response contains session identifier per resolver |
+| Read session | Resend cookie/header | Endpoint reads the stored attribute |
+| Switch instance | Send next request to another node | Second node restores the same session |
+| Update attribute | Change value and request again | New value is saved and read correctly |
+| Remove attribute | Invoke remove operation | Attribute is gone |
+| Logout | Call invalidate endpoint | Session can no longer be restored |
+| Idle expiration | Create short-TTL session and wait | Repository rejects session after timeout |
+| Serializer compatibility | Write with old version, read with new version | Payload is restored or error is handled safely |
+| Redis outage | Temporarily stop Redis in test | Error propagates through reactive chain without hanging event loop |
+| Blocking detection | Check threads/BlockHound if project uses it | No blocking calls outside allowed regions |
 
-Ví dụ kiểm thử endpoint bằng WebTestClient:
+Example testing an endpoint with WebTestClient:
 
 ~~~java
 webTestClient.post()
@@ -371,23 +371,23 @@ webTestClient.post()
     .expectCookie().exists("SESSION");
 ~~~
 
-Cookie name trong assertion phải khớp resolver configuration của ứng dụng. Với test đầy đủ, lưu cookie từ response đầu và gửi lại trong request kế tiếp; không chỉ kiểm tra cookie được phát.
+The cookie name in the assertion must match the application's resolver configuration. For complete tests, capture the cookie from the first response and send it back in the subsequent request; do not only check that a cookie was issued.
 
-### 14.1. Kiểm tra không blocking
+### 14.1. Checking for Non-Blocking Behavior
 
-Reactive test có thể kiểm tra publisher hoàn tất bằng StepVerifier. Với ứng dụng cần bảo đảm event-loop không bị chặn, có thể dùng BlockHound trong test để phát hiện các thao tác blocking không được cho phép. Không đưa block() vào code production chỉ vì test dùng block() để lấy kết quả; test và runtime có mục đích khác nhau.
+Reactive tests can verify publisher completion with StepVerifier. For applications that must ensure the event loop is never blocked, BlockHound can be used in tests to detect disallowed blocking operations. Do not put block() into production code just because tests use block() to inspect results; tests and runtime serve different purposes.
 
-## 15. Nguyên tắc triển khai
+## 15. Implementation Principles
 
-- Dùng ReactiveRedisSessionRepository thông qua tích hợp @EnableRedisWebSession cho WebFlux.
-- Làm việc với WebSession, WebSessionManager và reactive repository; không dùng Servlet HttpSession filter cho WebFlux thuần.
-- Cấu hình ReactiveRedisConnectionFactory và dependency Spring Data Redis tương thích.
-- Compose Mono/Flux; không block() hoặc subscribe() thủ công trong controller.
-- Để Spring Session quản lý serialization, session metadata và TTL; không thao tác key nội bộ trực tiếp.
-- Đồng bộ namespace, serializer, timeout và resolver trên mọi node.
-- Phân biệt idle timeout, Redis TTL, absolute lifetime và invalidate.
-- Cấu hình notification/ACL nếu tính năng phiên bản đang dùng yêu cầu; không coi Pub/Sub là hàng đợi bền vững.
-- Kiểm thử tạo, đọc, cập nhật, xóa, hết hạn và chuyển node bằng Redis thực.
-- Theo dõi connection error, latency, deserialize failure và dấu hiệu blocking.
+- Use ReactiveRedisSessionRepository through @EnableRedisWebSession integration for WebFlux.
+- Work with WebSession, WebSessionManager, and the reactive repository; do not use Servlet HttpSession filters for pure WebFlux.
+- Configure ReactiveRedisConnectionFactory and compatible Spring Data Redis dependencies.
+- Compose Mono/Flux; do not call block() or subscribe() manually in controllers.
+- Let Spring Session manage serialization, session metadata, and TTL; do not manipulate internal keys directly.
+- Align namespace, serializer, timeouts, and resolver across all nodes.
+- Distinguish idle timeout, Redis TTL, absolute lifetime, and invalidation.
+- Configure notifications/ACLs if required by the version in use; do not treat Pub/Sub as a durable queue.
+- Test creation, reading, updating, deletion, expiration, and node switching against real Redis.
+- Monitor connection errors, latency, deserialization failures, and signs of blocking.
 
-ReactiveRedisSessionRepository kết nối vòng đời WebSession với Redis bằng các thao tác reactive. Khi ứng dụng giữ toàn bộ request path ở dạng non-blocking, dùng đúng resolver và serializer, đồng thời chia sẻ cùng cấu hình Redis giữa các node, session có thể được khôi phục nhất quán dù request tiếp theo được xử lý bởi instance WebFlux khác.
+ReactiveRedisSessionRepository connects the WebSession lifecycle to Redis using reactive operations. When an application keeps the entire request path non-blocking, uses the right resolver and serializer, and shares the same Redis configuration across nodes, sessions can be consistently restored even when subsequent requests are handled by a different WebFlux instance.

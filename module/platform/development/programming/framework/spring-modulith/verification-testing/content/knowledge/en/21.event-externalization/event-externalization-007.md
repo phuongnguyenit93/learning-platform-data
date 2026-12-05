@@ -1,53 +1,53 @@
-# Gateway hoặc channel gửi event
+# Event-sending gateways or channels
 
-Trong một ứng dụng Spring Modulith, business service có thể phát sự kiện `OrderAccepted` khi đơn hàng được chấp nhận. Sau đó, ứng dụng cần chuyển một số sự kiện ra Kafka, RabbitMQ hoặc một hệ thống messaging khác. Câu hỏi thiết kế đặt ra là: **code nghiệp vụ nên gửi trực tiếp tới broker, gọi một gateway, hay đưa message qua một channel?**
+In a Spring Modulith application, a business service may publish an `OrderAccepted` event when an order is accepted. Afterward, the application needs to forward certain events to Kafka, RabbitMQ, or another messaging system. The design question is: **should business code send directly to a broker, invoke a gateway, or pass messages through a channel?**
 
-*Gateway* và *channel* đều giúp tổ chức đường đi của thông điệp, nhưng chúng **không có cùng trách nhiệm**. Gateway trình bày một **cổng giao tiếp có ý nghĩa với phía gọi**; channel là một **đường chuyển giao message tới các handler/adapter**. Trong hệ sinh thái Spring, ta còn cần phân biệt Spring application event, Spring Messaging `MessageChannel`, Spring Integration `@MessagingGateway` và cơ chế **event externalization** của Spring Modulith.
+A *gateway* and a *channel* both help organize message flow, yet they **do not share the same responsibility**. A gateway presents a **meaningful communication port to the caller**; a channel is a **pipe delivering messages to handlers/adapters**. Within the Spring ecosystem, we must also distinguish Spring application events, Spring Messaging `MessageChannel`, Spring Integration `@MessagingGateway`, and Spring Modulith's **event externalization** mechanism.
 
-Bài thuộc chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu học phần là kiểm chứng ranh giới bằng `ApplicationModules` và quy tắc phụ thuộc giữa module, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện/cơ sở dữ liệu/tích hợp, rồi đặt quality gate vào CI để phát hiện phụ thuộc sai và hồi quy. Bài này tập trung vào **cách tổ chức gateway hoặc channel để gửi event ra ngoài**, các bảo đảm thật sự của từng lớp và chiến lược kiểm chứng chúng.
+This lesson belongs to the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module's goal is verifying boundaries with `ApplicationModules` and inter-module dependency rules, practicing `@ApplicationModuleTest`, event/database/integration testing, and placing quality gates in CI to detect invalid dependencies and regressions. This lesson focuses on **how to organize gateways or channels for external event delivery**, the real guarantees of each layer, and strategies to verify them.
 
-## 1. Bốn khái niệm cần tách bạch
+## 1. Four concepts to separate clearly
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Spring application event** | Thông báo một sự thật nghiệp vụ trong ứng dụng | `events.publishEvent(new OrderAccepted(...))` |
-| **Gateway** | Cổng API cho code gọi vào hệ thống messaging/integration | `OrderOutboundGateway.send(event)` |
-| **MessageChannel** | Chuyển một `Message<?>` tới handler hoặc endpoint được nối vào channel | `channel.send(message)` |
-| **Externalization adapter** | Chọn, chuyển đổi, định tuyến và gửi application event ra transport | Spring Modulith event externalization tới Kafka/AMQP/JMS/... |
+| **Spring application event** | Notifies a business fact inside the application | `events.publishEvent(new OrderAccepted(...))` |
+| **Gateway** | API port for code calling into messaging/integration | `OrderOutboundGateway.send(event)` |
+| **MessageChannel** | Passes a `Message<?>` to handlers or endpoints wired to the channel | `channel.send(message)` |
+| **Externalization adapter** | Selects, transforms, routes, and sends application events to a transport | Spring Modulith event externalization to Kafka/AMQP/JMS/... |
 
-**Gateway** là một mẫu thiết kế và, khi dùng Spring Integration, cũng có thể là một interface annotated `@MessagingGateway`. **Channel** là thành phần trong mô hình Spring Messaging/Spring Integration. **Event externalization** là khả năng của Spring Modulith và các module tích hợp tương ứng, không tự đồng nhất với một gateway hoặc channel do người học tự viết.
+A **gateway** is a design pattern and, when using Spring Integration, can also be an interface annotated with `@MessagingGateway`. A **channel** is a component in the Spring Messaging/Spring Integration model. **Event externalization** is a capability of Spring Modulith and its matching integration modules—not automatically equivalent to a hand-written gateway or channel.
 
-Một lời gọi `MessageChannel.send(...)` trả kết quả thành công có thể chỉ cho thấy message được channel chấp nhận hoặc chuyển cho handler theo semantics của channel. Nó **không mặc định** chứng minh broker đã persist message, consumer đã xử lý hoặc transaction database đã commit.
+A `MessageChannel.send(...)` call returning true may only show that the message was accepted by the channel or handed to a handler under the channel's semantics. It **does not by default** prove the broker persisted the message, the consumer processed it, or the database transaction committed.
 
-## 2. Bối cảnh thực tế: orders, broker và reporting
+## 2. Practical context: orders, broker, and reporting
 
-Giả sử có hai application module trong một modular monolith:
+Suppose a modular monolith contains two application modules:
 
-- **`orders`**: sở hữu trạng thái đơn và event `OrderAccepted`.
-- **`reporting`**: có thể lắng nghe event nội bộ và cập nhật báo cáo cục bộ.
+- **`orders`**: owns order state and the `OrderAccepted` event.
+- **`reporting`**: may listen to internal events and update local reports.
 
-Ngoài JVM còn có một dịch vụ **analytics** nhận message từ broker:
+Outside the JVM sits an **analytics** service receiving messages from a broker:
 
 ```mermaid
 flowchart LR
     O["orders module<br/>ApplicationEventPublisher"] --> E["OrderAccepted<br/>Spring application event"]
-    E --> R["reporting listener<br/>trong JVM"]
-    E --> X["Externalization adapter<br/>hoặc integration bridge"]
+    E --> R["reporting listener<br/>inside JVM"]
+    E --> X["Externalization adapter<br/>or integration bridge"]
     X --> B["Kafka / AMQP / JMS"]
-    B --> A["Analytics consumer<br/>ngoài JVM"]
+    B --> A["Analytics consumer<br/>outside JVM"]
 ```
 
-Ba đường ranh giới cần giữ rõ:
+Three boundaries to keep distinct:
 
-1. **Ranh giới nghiệp vụ**: chỉ `orders` quyết định khi nào một đơn đủ điều kiện trở thành `ACCEPTED`.
-2. **Ranh giới tích hợp**: chỉ một nhóm event được công bố; payload và route là hợp đồng với consumer.
-3. **Ranh giới transport**: Kafka producer, RabbitMQ template hoặc connector nằm ở adapter/infrastructure, không bị rải vào từng business service.
+1. **Business boundary**: only `orders` decides when an order qualifies as `ACCEPTED`.
+2. **Integration boundary**: only a curated set of events is published; payloads and routes form contracts with consumers.
+3. **Transport boundary**: Kafka producers, RabbitMQ templates, or connectors stay in adapters/infrastructure rather than leaking into business services.
 
-Gateway và channel thường giúp tổ chức **ranh giới thứ ba**. Spring Modulith event externalization có thể giúp tách toàn bộ quá trình gửi transport khỏi business service nếu được cấu hình phù hợp.
+Gateways and channels generally help structure **the third boundary**. Spring Modulith event externalization can decouple transport sending entirely from business services when configured properly.
 
-## 3. Luồng A: sử dụng Spring Modulith event externalization
+## 3. Flow A: using Spring Modulith event externalization
 
-Với cách tiếp cận do framework hỗ trợ, code nghiệp vụ chỉ phát Spring application event:
+With the framework-supported approach, business code simply publishes a Spring application event:
 
 ```java
 // orders/OrderAccepted.java
@@ -66,7 +66,7 @@ public record OrderAccepted(
 ```
 
 ```java
-// Trong application service của module orders:
+// Inside an application service of module orders:
 events.publishEvent(new OrderAccepted(
         eventId,
         orderId,
@@ -74,7 +74,7 @@ events.publishEvent(new OrderAccepted(
 ));
 ```
 
-`@Externalized` biểu đạt **event type được chọn để externalize** theo cơ chế áp dụng. Khi ứng dụng đã cài và cấu hình **adapter cho transport phù hợp**, Spring Modulith có thể đưa event ra đích ngoại bộ mà business service không cần gọi trực tiếp một `MessageChannel` hoặc producer cụ thể.
+`@Externalized` expresses that **the event type is selected for externalization** under the active mechanism. Once the application has installed and configured **an adapter for the target transport**, Spring Modulith can deliver the event externally without business services directly invoking a `MessageChannel` or specific producer.
 
 ```mermaid
 flowchart LR
@@ -84,62 +84,62 @@ flowchart LR
     T --> B["Broker"]
 ```
 
-**Đừng suy rằng annotation tự tạo toàn bộ pipeline.** Vẫn cần module tích hợp đúng phiên bản, adapter được bật, kết nối broker, destination, serialization, các quyền cần thiết và test thực tế. Các API cấu hình routing/key và cách xử lý transaction có thể khác nhau theo adapter/phiên bản.
+**Do not assume the annotation builds the entire pipeline automatically.** You still need the matching-version integration module, enabled adapter, broker connection, destination, serialization, required permissions, and real tests. Configuration APIs for routing/keys and transaction handling can differ across adapters and versions.
 
-Nếu dự án đã dùng cách A, **không nên tự động thêm một listener khác gọi gateway gửi cùng event**; điều đó có thể làm externalize hai lần mà không chủ ý.
+If a project already uses Approach A, **do not also add a separate listener calling a gateway to send the same event**; that can accidentally externalize it twice.
 
-## 4. Luồng B: tự thiết kế gateway hoặc channel tích hợp
+## 4. Flow B: designing your own integration gateway or channel
 
-Một số hệ thống có lý do chính đáng để tạo một đường gửi do ứng dụng quản lý:
+Some systems have valid reasons to build an application-managed outbound path:
 
-- Cần adapter nội bộ cho một gateway công ty chưa có tích hợp trực tiếp.
-- Cần xử lý phức tạp trước khi chuyển tới nhiều endpoint.
-- Đã có Spring Integration flow cần tái sử dụng.
-- Cần phân tách interface dành cho code gọi với topology chuyển message bên dưới.
+- Needing an internal adapter for a company gateway lacking a direct integration.
+- Needing complex preprocessing before routing to multiple endpoints.
+- Reusing existing Spring Integration flows.
+- Decoupling caller-facing interfaces from underlying message-routing topology.
 
-Một sơ đồ dạng này:
+A diagram of this shape:
 
 ```mermaid
 flowchart LR
-    O["orders<br/>domain/service"] --> P["OutboundEventPort<br/>hợp đồng ứng dụng"]
+    O["orders<br/>domain/service"] --> P["OutboundEventPort<br/>application contract"]
     P --> G["Integration gateway"]
     G --> C["MessageChannel"]
     C --> H["Handler / outbound adapter"]
-    H --> B["Broker hoặc hệ thống ngoài"]
+    H --> B["Broker or external system"]
 ```
 
-Đây là **kiến trúc thay thế** hoặc bổ sung cho một integration đặc thù. Nó **không mặc định là đường thực thi bên trong Spring Modulith externalization adapter**. Không được viết lại sơ đồ này như một tuyên bố rằng mọi `@Externalized` đều gọi chính interface `OutboundEventPort` hay channel tự tạo.
+This is an **alternative architecture** or supplement for a custom integration. It **is not by default the internal execution path inside Spring Modulith's externalization adapter**. Never redraw this diagram claiming every `@Externalized` invokes `OutboundEventPort` or a custom channel.
 
-Trong cách B, ứng dụng chịu trách nhiệm minh bạch về **transaction after-commit, lưu ý định gửi bền vững, lỗi gửi, retry và đánh dấu hoàn tất**. Một channel đơn thuần không thay thế các cơ chế đó.
+In Approach B, the application takes explicit responsibility for **after-commit transactions, durable sending intent persistence, send failures, retries, and completion tracking**. A bare channel does not replace those mechanisms.
 
-## 5. Gateway thực sự biểu đạt điều gì?
+## 5. What does a gateway actually express?
 
-Một gateway tốt cho phía gọi một hợp đồng nhỏ, ví dụ:
+A good gateway exposes a small contract to callers, for example:
 
 ```java
-// Cổng ứng dụng, minh họa Java thuần:
+// Application port, plain Java illustration:
 public interface OutboundEventPort {
     void publishOrderAccepted(OrderAccepted event);
 }
 ```
 
-Phía gọi chỉ biết **“công bố event”**; không biết topic, Kafka key, JSON serializer, security, connection pool hoặc retry policy. Adapter có thể dùng Spring Messaging bên dưới.
+Callers know only **"publish event"**; they do not know topics, Kafka keys, JSON serializers, security, connection pools, or retry policies. The adapter may use Spring Messaging underneath.
 
-Tuy nhiên cần hỏi:
+However, ask:
 
-**Phía gọi có thật sự cần yêu cầu gửi một command đồng bộ không?** Nếu đó là một domain event đã xảy ra, `ApplicationEventPublisher` cùng cơ chế externalization Spring Modulith thường làm giảm coupling hơn việc domain service tự gọi một gateway hạ tầng.
+**Does the caller genuinely need to request a synchronous send command?** If it is a domain event that already occurred, `ApplicationEventPublisher` paired with Spring Modulith externalization usually yields looser coupling than having a domain service call an infrastructure gateway directly.
 
-Gateway đặc biệt hữu ích khi:
+A gateway is especially useful when:
 
-- Một service cần gửi một **yêu cầu đến hệ thống tích hợp** với interface rõ.
-- Có nhiều adapter triển khai khác nhau cho cùng một hợp đồng.
-- Spring Integration xây dựng một flow và phía gọi muốn dùng method Java thay vì tạo `Message<?>` thủ công.
+- A service must issue a **request to an integration system** with a clear interface.
+- Multiple adapter implementations exist for the same contract.
+- Spring Integration builds a flow and callers want Java methods instead of manually constructing `Message<?>`.
 
-Đừng đặt tên `OrderGateway` rồi công bố những method như `getKafkaTemplate()` hoặc `getRabbitConnectionFactory()`. Làm vậy chỉ che giấu thư viện sau một lớp mỏng nhưng vẫn để implementation rò lên nghiệp vụ.
+Do not name something `OrderGateway` and then expose methods like `getKafkaTemplate()` or `getRabbitConnectionFactory()`. Doing so only hides libraries behind a thin wrapper while leaking implementation details into business code.
 
-## 6. Channel là gì trong Spring Messaging?
+## 6. What is a channel in Spring Messaging?
 
-Spring Messaging có abstraction `Message<?>` và `MessageChannel`:
+Spring Messaging provides the `Message<?>` and `MessageChannel` abstractions:
 
 ```java
 import org.springframework.messaging.Message;
@@ -154,40 +154,40 @@ Message<String> message = MessageBuilder
 boolean accepted = messageChannel.send(message);
 ```
 
-Message mang **payload** và **headers**. Channel đưa nó tới consumer/handler hoặc nơi đệm theo implementation cụ thể.
+A message carries **payload** and **headers**. The channel delivers it to consumers/handlers or buffers it per the concrete implementation.
 
-`MessageChannel.send(Message<?>)` trả `boolean` theo giao thức của channel; còn có overload với timeout. Nhưng **`true` không phải một broker acknowledgement phổ quát**. Nó có thể có ý nghĩa khác nhau với channel dispatch trực tiếp, channel có queue hoặc endpoint xử lý bất đồng bộ.
+`MessageChannel.send(Message<?>)` returns a `boolean` per the channel's protocol; there is also an overload with a timeout. However, **`true` is not a universal broker acknowledgement**. Its meaning differs across direct-dispatch channels, queued channels, and asynchronous endpoints.
 
-**Phân biệt channel với broker destination:**
+**Distinguish a channel from a broker destination:**
 
-- `outboundOrderEvents` có thể là **tên Spring bean MessageChannel** trong JVM.
-- `orders.accepted.v1` có thể là **Kafka topic** hoặc một route ngoài JVM.
+- `outboundOrderEvents` can be the **Spring `MessageChannel` bean name** in the JVM.
+- `orders.accepted.v1` can be a **Kafka topic** or out-of-JVM route.
 
-Hai tên không tự đồng nhất; cần có handler/adapter chuyển từ channel sang transport.
+Two names do not automatically connect; a handler/adapter must bridge the channel to the transport.
 
-## 7. Các loại channel thường gặp
+## 7. Common channel types
 
-Trong Spring Integration, một số implementation channel phục vụ nhu cầu khác nhau:
+In Spring Integration, different channel implementations serve different needs:
 
-| Channel | Mô hình xử lý | Điều cần nhớ |
+| Channel | Processing model | What to remember |
 | --- | --- | --- |
-| `DirectChannel` | Gửi trực tiếp đến subscriber trong call stack ở cấu hình thông thường | Handler có thể chạy đồng bộ; gửi vào channel chưa chắc là broker ack |
-| `ExecutorChannel` | Dispatch qua executor, chuyển xử lý sang thread khác | Không còn chung transaction context theo giả định mặc định; cần cơ chế bảo đảm phù hợp |
-| `QueueChannel` | Giữ message trong queue cho poller đọc | Queue trong memory không tự bền vững qua restart |
-| `PublishSubscribeChannel` | Phân phối cho nhiều subscriber | Cần xét lỗi một subscriber, xử lý đồng bộ/bất đồng bộ |
+| `DirectChannel` | Sends directly to subscribers on the call stack in standard config | Handler may run synchronously; channel send is not automatically broker ack |
+| `ExecutorChannel` | Dispatches via an executor, handing processing to another thread | No longer shares default transaction context; needs appropriate guarantees |
+| `QueueChannel` | Holds messages in a queue for pollers to read | In-memory queues are not durable across restarts |
+| `PublishSubscribeChannel` | Distributes to multiple subscribers | Must consider single-subscriber failures and sync/async behavior |
 
-Các class trên thuộc **Spring Integration**, không chỉ Spring Messaging core. Nếu dự án chưa thêm Spring Integration, `MessageChannel` có thể có trên classpath nhưng không tự có toàn bộ channel implementations hoặc `@MessagingGateway`.
+These classes belong to **Spring Integration**, not just Spring Messaging core. If a project has not added Spring Integration, `MessageChannel` may be on the classpath without all channel implementations or `@MessagingGateway`.
 
-### Lựa chọn theo ngữ nghĩa, không theo tên đẹp
+### Choose by semantics, not by appealing names
 
-- Cần handler đồng bộ trong cùng request? `DirectChannel` có thể phù hợp.
-- Cần tách thread để giảm thời gian chờ? `ExecutorChannel` có thể hữu ích, nhưng **không tự tạo durability**.
-- Cần buffering và retry bền vững? Phải xác định message store/transaction/ack đúng, không mặc định `QueueChannel` đủ.
-- Cần phân phối cho nhiều module? Xem xét Spring application events hoặc publish-subscribe phù hợp thay vì trộn tất cả vào một channel khó quản trị.
+- Need synchronous handling within the same call? `DirectChannel` may fit.
+- Need to offload to another thread to reduce latency? `ExecutorChannel` can help, yet **does not create durability**.
+- Need durable buffering and retries? Specify proper message stores/transactions/acks—do not assume `QueueChannel` suffices.
+- Need distribution across multiple modules? Consider Spring application events or proper pub-sub rather than stuffing everything into one hard-to-govern channel.
 
-## 8. Tạo một channel và handler minh họa
+## 8. Creating an illustrative channel and handler
 
-Để hiểu đường đi nội bộ của Spring Integration, giả sử có channel named `outboundOrderEvents`:
+To understand Spring Integration's internal path, suppose there is a channel named `outboundOrderEvents`:
 
 ```java
 // integration/OutboundChannelsConfiguration.java
@@ -208,7 +208,7 @@ class OutboundChannelsConfiguration {
 }
 ```
 
-Một handler nhận message từ channel:
+A handler receiving messages from the channel:
 
 ```java
 // integration/OutboundOrderEventHandler.java
@@ -226,24 +226,24 @@ class OutboundOrderEventHandler {
     public void handle(Message<OrderAccepted> message) {
         OrderAccepted event = message.getPayload();
 
-        // Điểm nối sang Kafka/RabbitMQ adapter THẬT sẽ nằm ở đây.
-        // Đoạn minh họa KHÔNG gửi broker.
+        // The bridge to the REAL Kafka/RabbitMQ adapter would go here.
+        // This illustrative snippet does NOT send to a broker.
         System.out.println("Prepared event: " + event.eventId());
     }
 }
 ```
 
-Đoạn code này cho thấy **channel bean + subscriber** trong Spring Integration; cần Spring Integration dependency và cấu hình đăng ký endpoint tương ứng. Nó chỉ ghi một dòng log, **không phải ví dụ externalization hoàn chỉnh**. Nếu thay dòng log bằng một lệnh gọi producer, cần kiểm broker acknowledgement và lỗi gửi thực tế.
+This snippet demonstrates **channel bean + subscriber** in Spring Integration; it requires the Spring Integration dependency and matching endpoint registration configuration. It only prints a log line—**not a complete externalization example**. If replacing the log with a producer call, verify real broker acknowledgements and send failures.
 
-### Một bẫy quan trọng
+### An important pitfall
 
-Nếu handler gọi `kafkaTemplate.send(...)` và nhận về một future, việc handler return ngay **không có nghĩa** future đã hoàn tất thành công. Với channel/handler đồng bộ, `send(...)` có thể trả về trước khi broker ack.
+If the handler calls `kafkaTemplate.send(...)` and receives a future, the handler returning immediately **does not mean** the future completed successfully. With synchronous channels/handlers, `send(...)` can return before the broker acknowledges.
 
-Không để `MessageChannel.send(...)` trả `true` rồi ghi “published to Kafka successfully” nếu chưa quan sát kết quả của producer.
+Never let `MessageChannel.send(...)` return `true` and then log "published to Kafka successfully" without observing the producer's actual result.
 
 ## 9. Spring Integration `@MessagingGateway`
 
-Nếu không muốn application code tự tạo `MessageBuilder` và gọi `channel.send(...)`, có thể khai báo một interface gateway:
+To avoid having application code build `MessageBuilder` and call `channel.send(...)` manually, declare a gateway interface:
 
 ```java
 // integration/OrderOutboundGateway.java
@@ -261,24 +261,24 @@ public interface OrderOutboundGateway {
 }
 ```
 
-Gateway này đưa method call thành message gửi tới channel. Để hoạt động, project phải có **Spring Integration**, cấu hình scan/register gateway interface (chẳng hạn `@IntegrationComponentScan` khi phù hợp) và channel/handler tương ứng.
+This gateway turns method calls into messages sent to the channel. To work, the project needs **Spring Integration**, scanning/registration configuration for gateway interfaces (such as `@IntegrationComponentScan` where appropriate), and matching channels/handlers.
 
-**`@MessagingGateway` khác `@Externalized`:**
+**`@MessagingGateway` differs from `@Externalized`:**
 
-- `@MessagingGateway` là khái niệm **Spring Integration**, giúp tạo implementation cho interface truyền message.
-- `@Externalized` là marker của **Spring Modulith** để chọn loại application event đưa ra ngoài theo cơ chế externalization.
+- `@MessagingGateway` is a **Spring Integration** concept generating implementations for message-sending interfaces.
+- `@Externalized` is a **Spring Modulith** marker selecting application event types for externalization via the externalization mechanism.
 
-Chúng có thể xuất hiện trong cùng một ứng dụng nhưng **không tự kết nối với nhau**. Nếu business code chỉ publish `OrderAccepted` và ứng dụng muốn gọi `OrderOutboundGateway`, phải có adapter/listener hoặc cấu hình framework **chủ động nối** hai phần. Không được giả định annotation tự tích hợp.
+Both can coexist in the same application, yet **do not connect to each other automatically**. If business code only publishes `OrderAccepted` and the application wants to invoke `OrderOutboundGateway`, an adapter/listener or framework config must **explicitly bridge** the two. Never assume annotations integrate automatically.
 
-## 10. Cách đặt gateway để không làm đảo chiều phụ thuộc
+## 10. Placing gateways without inverting module dependencies
 
-Khi tổ chức theo module, có thể định nghĩa một interface **port** do module nghiệp vụ sở hữu:
+When organizing by modules, you can define a **port** interface owned by the business module:
 
 ```text
 orders
   ├── OrderAccepted
   ├── internal/OrderService
-  └── internal/OutboundEventPort   (interface do orders sở hữu)
+  └── internal/OutboundEventPort   (interface owned by orders)
 
 integration
   ├── OutboundEventPortAdapter     (implements orders port)
@@ -286,23 +286,23 @@ integration
   └── OutboundChannelsConfiguration
 ```
 
-Với cách này, module `orders` phụ thuộc một interface của **chính nó**. Module `integration` phụ thuộc `orders` để implement port và biết kiểu event:
+This way, `orders` depends on **its own** interface. The `integration` module depends on `orders` to implement the port and know the event type:
 
 ```mermaid
 flowchart LR
     I["integration module"] -->|"implements port / uses event"| O["orders module"]
-    O -.->|"gọi port do orders sở hữu"| P["orders-owned interface"]
+    O -.->|"calls port owned by orders"| P["orders-owned interface"]
 ```
 
-Đây là cách mô tả **hướng phụ thuộc kiểu Java**, không phải hướng runtime message. Để triển khai, interface mà `integration` cần sử dụng phải được **công bố hợp lệ ở API/named interface của `orders`**, không đặt trong `orders.internal` rồi import trái ranh giới.
+This depicts **Java type dependency direction**, not runtime message flow. To implement it, the interface `integration` implements must be **properly published in `orders`'s API/named interface**, not placed inside `orders.internal` and imported across module boundaries.
 
-Vì vậy, khi muốn tách port được adapter ngoài module implement, hãy đưa port vào **package API của `orders`** hoặc named interface được công bố. Đừng sao chép đường dẫn minh họa `orders/internal/OutboundEventPort` ở trên rồi cho `integration` import `orders.internal`: điều đó có thể vi phạm `ApplicationModules.verify()`.
+Therefore, when exposing a port implemented by an adapter outside the module, place the port in **`orders`'s public API package** or an exposed named interface. Do not copy the illustrative `orders/internal/OutboundEventPort` path above and let `integration` import `orders.internal`: that can violate `ApplicationModules.verify()`.
 
-**Cách đơn giản hơn cho event:** `orders` chỉ publish Spring event, còn adapter Spring Modulith externalization xử lý. Không nhất thiết phải thêm một port và gateway thủ công khi framework đã giải quyết được nhu cầu.
+**Simpler option for events:** `orders` simply publishes a Spring event, and Spring Modulith's externalization adapter handles delivery. There is no need to add a manual port and gateway when the framework already meets the need.
 
-## 11. Interface port trong module sở hữu nghiệp vụ
+## 11. Port interface inside the business-owning module
 
-Nếu thật sự cần một cổng gateway do ứng dụng quản lý, interface ở API:
+If an application-managed gateway port is genuinely needed, place the interface in the API:
 
 ```java
 // orders/OrderEventOutboundPort.java
@@ -313,7 +313,7 @@ public interface OrderEventOutboundPort {
 }
 ```
 
-Implementation có thể thuộc module `integration`:
+The implementation can reside in `integration`:
 
 ```java
 // integration/ChannelOrderEventAdapter.java
@@ -351,66 +351,66 @@ class ChannelOrderEventAdapter implements OrderEventOutboundPort {
 }
 ```
 
-**Vấn đề kiến trúc:** nếu `orders` sử dụng `OrderEventOutboundPort`, `integration` import `orders` và chỉ có cạnh `integration → orders` ở mức kiểu Java. Trong cùng ứng dụng, Spring DI có thể inject implementation của `integration` qua interface của `orders`; cần kiểm wiring theo runtime và chấp nhận module assembly tương ứng.
+**Architectural aspect:** if `orders` uses `OrderEventOutboundPort`, `integration` imports `orders` and only the `integration → orders` Java type edge exists. Within the same application, Spring DI can inject `integration`'s implementation through `orders`'s interface; verify runtime wiring and accept the corresponding module assembly.
 
-**Vấn đề delivery:** `accepted = true` chỉ là kết quả `MessageChannel.send(...)`. Adapter này **không tự ghi durable publication**, không tự đợi broker ack và không đảm bảo `AFTER_COMMIT`. Nếu dùng cho business event quan trọng, phải bổ sung thiết kế transaction/outbox/recovery hoặc thay bằng cơ chế externalization của Spring Modulith được cấu hình đúng.
+**Delivery aspect:** `accepted = true` is solely the result of `MessageChannel.send(...)`. This adapter **does not automatically record a durable publication**, wait for broker ack, or guarantee `AFTER_COMMIT`. If used for critical business events, add transaction/outbox/recovery design or replace it with properly configured Spring Modulith externalization.
 
-### Không kết hợp hai publisher mà không kiểm soát
+### Do not combine two publishers without control
 
-Nếu `OrderService` vừa gọi `events.publishEvent(event)` cho `@Externalized` vừa gọi `OrderEventOutboundPort.publish(event)`, cùng một business fact có thể ra broker **hai lần** theo hai đường. Chỉ chấp nhận khi đó là quyết định có chủ đích (ví dụ hai destination/hợp đồng khác nhau), có kiểm thử và chính sách idempotency rõ.
+If `OrderService` calls both `events.publishEvent(event)` for `@Externalized` and `OrderEventOutboundPort.publish(event)`, the same business fact can go to the broker **twice** via two paths. Allow this only when intentional (for instance, two distinct destinations/contracts), covered by tests and a clear idempotency policy.
 
-## 12. Gateway là API, channel là topology
+## 12. Gateways are APIs, channels are topology
 
-Một cách đọc kiến trúc:
+One architectural way to read this:
 
 ```text
 OrderEventOutboundPort:
-  "orders cần công bố một event nghiệp vụ"
+  "orders needs to publish a business event"
 
 OrderOutboundGateway (Spring Integration):
-  "biến lời gọi Java thành Spring message"
+  "turns a Java call into a Spring message"
 
 outboundOrderEvents MessageChannel:
-  "chuyển message đến handler đã nối"
+  "routes messages to wired handlers"
 
 Outbound handler/adapter:
-  "serialize, route và tương tác với broker"
+  "serializes, routes, and interacts with the broker"
 ```
 
-**Gateway không nhất thiết là Spring Integration gateway**. Một interface Java thuần có adapter là đủ cho mục tiêu tách tầng. `@MessagingGateway` tiện khi đã dùng Spring Integration flow, muốn truyền payload/headers qua method signature và tận dụng gateway proxy.
+**A gateway does not have to be a Spring Integration gateway.** A plain Java interface backed by an adapter suffices for decoupling layers. `@MessagingGateway` is convenient when already using Spring Integration flows, passing payloads/headers via method signatures and leveraging gateway proxies.
 
-**Channel cũng không nhất thiết là message broker.** DirectChannel có thể dispatch thuần trong JVM. Muốn ra ngoài JVM cần một endpoint/bridge xử lý transfer sang transport.
+**A channel also does not have to be a message broker.** `DirectChannel` can dispatch purely in-JVM. Crossing out of the JVM requires an endpoint/bridge handling transport delivery.
 
-## 13. Spring Modulith và Spring Messaging adapter
+## 13. Spring Modulith and the Spring Messaging adapter
 
-Trong hệ sinh thái Spring Modulith có các module tích hợp event externalization dành cho những transport/abstraction tương ứng (ví dụ Kafka, AMQP hoặc Spring Messaging ở những phiên bản hỗ trợ). Một module tích hợp với **Spring Messaging** có thể kết nối externalized event tới các thành phần message-driven do ứng dụng cấu hình.
+The Spring Modulith ecosystem offers event externalization integration modules for corresponding transports/abstractions (e.g., Kafka, AMQP, or Spring Messaging in supported versions). A **Spring Messaging** integration module can connect externalized events to message-driven components configured by the application.
 
-Để sử dụng cần xác minh theo **phiên bản dự án**:
+To use it, verify against your **project version**:
 
-1. Artifact externalization adapter nào được cung cấp và tương thích với Spring Boot đang chạy?
-2. Adapter kỳ vọng **channel/bean/destination** nào, được cấu hình theo tên hoặc route ra sao?
-3. Nó gửi `Message<?>` dạng gì: payload là event nguồn, mapped DTO hay representation khác?
-4. Adapter có chờ xử lý đồng bộ, future broker ack hoặc chỉ handoff tới channel?
-5. Registry có thể theo dõi target và completion trong điều kiện nào?
+1. Which externalization adapter artifact is provided and compatible with the running Spring Boot version?
+2. Which **channel/bean/destination** does the adapter expect, and how is it configured by name or route?
+3. What `Message<?>` does it send: source event payload, mapped DTO, or another representation?
+4. Does the adapter wait synchronously, handle broker ack futures, or simply hand off to a channel?
+5. Under what conditions can the registry track target and completion?
 
-Không nên viết tên bean hoặc method cấu hình tùy đoán rồi giới thiệu là API chính thức của Spring Modulith. Các đoạn code `DirectChannel`/`@MessagingGateway` trong bài là **các ví dụ Spring Integration độc lập**; khi lắp vào Event Externalization Spring Modulith, phải làm theo contract của adapter cụ thể.
+Do not invent bean names or configuration methods by guessing and present them as official Spring Modulith APIs. The `DirectChannel`/`@MessagingGateway` snippets in this lesson are **standalone Spring Integration examples**; when wiring into Spring Modulith Event Externalization, follow the exact adapter contract.
 
-**Điểm bắt buộc phải hiểu:** thêm dependency Spring Messaging adapter không tự tạo consumer ngoài ứng dụng hoặc bảo đảm một channel trong JVM đã gửi message tới Kafka. Test transport phải quan sát message ở phía broker.
+**Must-know point:** adding a Spring Messaging adapter dependency does not create an out-of-app consumer or guarantee an in-JVM channel delivered messages to Kafka. Transport tests must observe messages on the broker side.
 
-## 14. Định tuyến event: gateway/channel không thay schema
+## 14. Routing events: gateways/channels do not replace schemas
 
-Một external event nên có hợp đồng rõ:
+An external event needs a clear contract:
 
 ```text
 Event type:     orders.accepted.v1
 Owner:          orders module
-Destination:    orders.accepted.v1 (minh họa)
+Destination:    orders.accepted.v1 (illustrative)
 Event identity: eventId
 Aggregate key:  orderId
 Wire payload:   eventId, orderId, occurredAt
 ```
 
-Tại gateway/channel, có thể thêm headers:
+At the gateway/channel, headers can be attached:
 
 ```java
 var message = MessageBuilder.withPayload(event)
@@ -419,41 +419,41 @@ var message = MessageBuilder.withPayload(event)
         .build();
 ```
 
-Nhưng:
+However:
 
-- Header `eventType` **không tự biến thành Kafka topic**.
-- Header `correlationId` **không tự biến thành Kafka message key**.
-- Tên Spring bean `outboundOrderEvents` **không tự đồng nhất với broker destination**.
-- Nếu bridge bỏ qua header hoặc adapter có mapping khác, message thực tế có thể đi tới đích khác.
+- An `eventType` header **does not automatically become a Kafka topic**.
+- A `correlationId` header **does not automatically become a Kafka message key**.
+- A Spring bean name `outboundOrderEvents` **does not automatically equal a broker destination**.
+- If a bridge ignores headers or the adapter maps differently, actual messages may go elsewhere.
 
-Chỉ khi cấu hình router/adapter có quy tắc ánh xạ tường minh thì headers mới có ý nghĩa đối với transport. Phải kiểm chứng **destination, key, headers và payload trên broker thật**.
+Only when router/adapter configuration defines explicit mapping rules do headers carry transport meaning. Verify **destination, key, headers, and payload on a real broker**.
 
-## 15. Không để message header điều khiển destination tùy ý
+## 15. Never let arbitrary message headers control destinations
 
-Một antipattern:
+An anti-pattern:
 
 ```text
 message.header("destination") = userInput
 outboundAdapter.publish(destination = userInput)
 ```
 
-Nếu producer dùng dữ liệu người dùng làm destination mà không kiểm soát, có thể gửi thông tin tới topic/queue không mong muốn, mở rộng quyền publish hoặc làm lộ dữ liệu.
+If a producer uses unvalidated user input as a destination, it can publish to unintended topics/queues, escalate publish permissions, or leak data.
 
-An toàn hơn:
+Safer approach:
 
-1. Dùng **allowlist event type → destination** do ứng dụng quản lý.
-2. Map schema/version cố định cho từng loại event.
-3. Cấp quyền broker chỉ đối với destination hợp lệ.
-4. Kiểm tra và giới hạn headers/metadata nhạy cảm.
-5. Test một message có destination không hợp lệ bị từ chối thay vì định tuyến tùy ý.
+1. Use an application-managed **event type → destination allowlist**.
+2. Map fixed schemas/versions per event type.
+3. Grant broker permissions only for valid destinations.
+4. Inspect and restrict sensitive headers/metadata.
+5. Test that messages with invalid destinations are rejected rather than arbitrarily routed.
 
-Hạ tầng gateway/channel phải phục vụ **chính sách công bố event**, không trở thành một “tổng đài gửi message tới bất kỳ nơi nào” không có ownership.
+Gateway/channel infrastructure must enforce **event publication policy**, never becoming an unowned "switchboard sending messages anywhere."
 
-## 16. Serialization: channel nhận object, broker nhận wire format
+## 16. Serialization: channels receive objects, brokers receive wire formats
 
-`MessageChannel` trong JVM có thể vận chuyển một `OrderAccepted` Java record. Consumer ngoài JVM không bắt buộc dùng Java, nên adapter phải serialize theo hợp đồng JSON/Avro/Protobuf hoặc định dạng được lựa chọn.
+An in-JVM `MessageChannel` can carry an `OrderAccepted` Java record. Out-of-JVM consumers are not required to use Java, so adapters must serialize according to the chosen JSON/Avro/Protobuf or wire contract.
 
-Ví dụ representation JSON mong muốn:
+Example desired JSON representation:
 
 ```json
 {
@@ -463,48 +463,48 @@ Ví dụ representation JSON mong muốn:
 }
 ```
 
-Đây chỉ là **mẫu contract**, không phải bảo đảm serializer mặc định của adapter gửi đúng JSON như trên. Một số adapter gửi headers hoặc metadata riêng; một số dùng schema registry và binary payload.
+This is only a **contract sample**, not a guarantee that an adapter's default serializer emits this exact JSON. Some adapters add custom headers or metadata; some use schema registries and binary payloads.
 
-Với external event, cần kiểm:
+For external events, verify:
 
-- ID có định dạng ổn định và `eventId` không đổi khi retry.
-- Thời gian có đơn vị/UTC và semantics rõ.
-- Payload không chứa JPA entity, credential, PII dư thừa.
-- Event version và destination phù hợp consumer contract.
-- Consumer cũ xử lý được các trường mới theo chính sách compatibility.
+- IDs have stable format and `eventId` stays unchanged on retry.
+- Timestamps have clear units/UTC and semantics.
+- Payloads omit JPA entities, credentials, and unnecessary PII.
+- Event versions and destinations match consumer contracts.
+- Old consumers handle new fields per compatibility policy.
 
-**Gateway/channel không thay thế schema governance**. Nếu Java code compile nhưng event JSON thay field, consumer ngoài JVM vẫn có thể lỗi.
+**Gateways/channels do not replace schema governance.** If Java code compiles while event JSON changes fields, out-of-JVM consumers can still break.
 
-## 17. Message send đồng bộ và bất đồng bộ
+## 17. Synchronous vs. asynchronous message sends
 
-Điều rất dễ nhầm:
+A common source of confusion:
 
 ```java
 boolean accepted = outboundChannel.send(message);
 ```
 
-Đây là một **lời gọi tới abstraction channel**. Cách diễn giải kết quả phải dựa trên implementation:
+This is a **call to a channel abstraction**. Interpreting the return value depends on the implementation:
 
-| Loại đường đi | Điều xảy ra sau `send` | Không được kết luận |
+| Path type | What happens after `send` | What you must NOT conclude |
 | --- | --- | --- |
-| `DirectChannel` với handler đồng bộ | Handler có thể được gọi trước khi `send` trả về | Broker chắc chắn ack nếu handler chỉ bắt đầu async send |
-| `ExecutorChannel` | Có thể giao việc sang thread khác | Đã hoàn tất side effect của handler |
-| `QueueChannel` trong memory | Message có thể đang nằm chờ poll | Message bền vững qua restart |
-| Outbound adapter gửi Kafka async | Producer trả future trước khi broker ack | `send` true đồng nghĩa broker đã nhận |
-| Adapter giao message tới external transport có publisher confirm | Có thể biết broker ack khi xử lý confirm | Consumer chắc chắn đã xử lý nghiệp vụ |
+| `DirectChannel` with sync handler | Handler may execute before `send` returns | Broker definitely acked if handler only started async send |
+| `ExecutorChannel` | Work may be handed to another thread | Handler side effects completed |
+| In-memory `QueueChannel` | Message may sit waiting to be polled | Message is durable across restarts |
+| Outbound adapter sending Kafka async | Producer returns future before broker ack | `send` true equals broker received |
+| Adapter using external transport publisher confirms | Can know broker ack when confirm resolves | Consumer definitely processed business logic |
 
-Nếu yêu cầu **publisher biết broker đã nhận**, phải kiểm tra future/callback/confirm của transport adapter và cách kết quả này kết nối với completion của publication. Không gộp “message đã handoff tới channel” thành “externalization thành công” khi thiết kế recovery.
+If **the publisher must know the broker received the message**, check the transport adapter's future/callback/confirm and how that result ties into publication completion. Do not conflate "message handed off to channel" with "externalization succeeded" when designing recovery.
 
-## 18. Exception, error channel và lỗi bất đồng bộ
+## 18. Exceptions, error channels, and asynchronous errors
 
-Trong Spring Integration, lỗi ở luồng message có thể:
+In Spring Integration, errors in a message flow can:
 
-- Ném exception trực tiếp về lời gọi phía gửi (một số đường xử lý đồng bộ).
-- Xuất hiện ở handler chạy trong thread executor.
-- Được chuyển qua **error channel** hoặc cơ chế error flow nếu hệ thống cấu hình.
-- Trở thành kết quả lỗi của future từ transport adapter.
+- Throw exceptions directly back to the caller (certain synchronous paths).
+- Surface inside a handler running on an executor thread.
+- Route to an **error channel** or error flow if configured.
+- Become a failed future from the transport adapter.
 
-Ví dụ lỗi:
+Error example:
 
 ```text
 Gateway.send(OrderAccepted)
@@ -514,54 +514,54 @@ Gateway.send(OrderAccepted)
   -> future completes exceptionally later
 ```
 
-Nếu handler return trước khi future hoàn tất, caller có thể không thấy lỗi producer dù send tới channel đã thành công.
+If the handler returns before the future settles, the caller may miss the producer failure even though the channel send succeeded.
 
-Một thiết kế tin cậy cần quyết định:
+A reliable design must decide:
 
-1. Lỗi nào phải truyền về caller?
-2. Lỗi nào được lưu thành **incomplete publication**?
-3. Lỗi nào retry được, lỗi nào là poison message/schema mismatch?
-4. Ai tiêu thụ và giám sát error channel?
-5. Có giới hạn retry, backoff/jitter và dead-letter strategy không?
+1. Which errors propagate back to the caller?
+2. Which errors are recorded as **incomplete publications**?
+3. Which errors are retryable vs. poison messages/schema mismatches?
+4. Who consumes and monitors the error channel?
+5. Are retry limits, backoff/jitter, and dead-letter strategies defined?
 
-**Error channel không mặc định là một outbox bền vững.** Nếu ứng dụng chết trước khi xử lý error message nằm trong memory, thông tin lỗi có thể mất.
+**An error channel is not by default a durable outbox.** If the app crashes before handling an in-memory error message, failure details can be lost.
 
-## 19. Một lỗi thường gặp: channel không có subscriber
+## 19. Common bug: channel with no subscribers
 
-Ví dụ tạo `DirectChannel` nhưng quên đăng ký `@ServiceActivator` hoặc flow liên quan. Hậu quả có thể là `MessageDeliveryException` vì không có handler hoặc hành vi không chấp nhận message theo loại channel.
+For instance, creating a `DirectChannel` while forgetting to register a `@ServiceActivator` or flow. This can result in a `MessageDeliveryException` due to having no handler, or rejection behavior depending on channel type.
 
 ```text
 Application code -> outboundOrderEvents (DirectChannel)
-                   -> không có handler
-                   -> gửi thất bại
+                   -> no handler
+                   -> send fails
 ```
 
-Không phải Spring sẽ tự tìm Kafka producer và “nối” channel bằng cách trùng tên topic.
+Spring will not magically discover a Kafka producer and "wire" a channel merely because names resemble topics.
 
-Khi test, cần xác minh:
+In tests, verify:
 
-- Bean channel tồn tại và đúng tên.
-- Endpoint/handler được đăng ký theo profile đang chạy.
-- Có đúng adapter để chuyển sang broker.
-- Không có hai handler vô tình gửi **hai lần** cùng message.
-- Khi channel không có subscriber hoặc endpoint bị disable, lỗi được quan sát rõ.
+- The channel bean exists with the expected name and type.
+- Endpoints/handlers are registered under active profiles.
+- The right adapter bridges to the broker.
+- No two handlers accidentally send the same message **twice**.
+- When a channel lacks subscribers or endpoints are disabled, errors are clearly observed.
 
-Đây là lý do unit test riêng của gateway **không đủ**; còn cần test Spring context và integration flow.
+This is why isolated gateway unit tests are **not enough**; Spring context and integration flow tests are also necessary.
 
-## 20. Giao dịch: gọi gateway trong transaction có thể gửi quá sớm
+## 20. Transactions: calling a gateway inside a transaction can send too early
 
-Xét:
+Consider:
 
 ```text
 BEGIN transaction
   INSERT Order(status = ACCEPTED)
   orderOutboundGateway.sendOrderAccepted(event)
-  broker nhận message
-  lỗi xảy ra
+  broker receives message
+  error occurs
 ROLLBACK
 ```
 
-Nếu gateway/channel gửi broker **trong cùng lời gọi** trước khi database commit, consumer có thể nhận event về một đơn không tồn tại.
+If the gateway/channel sends to the broker **inside the same call** before the database commits, consumers may receive an event for an order that does not exist.
 
 ```mermaid
 sequenceDiagram
@@ -574,19 +574,19 @@ sequenceDiagram
     G->>B: publish message
     B-->>G: broker ack
     O->>DB: ROLLBACK
-    Note over B: Broker đã có event sai sự thật
+    Note over B: Broker now holds a false fact
 ```
 
-**Không có annotation `@Transactional` trên service nào tự biến một gateway/channel thông thường thành after-commit sender.** Cần thiết kế thích hợp: publication lưu bền vững gắn với transaction, một listener sau commit được kiểm chứng, hoặc giải pháp outbox/registry tương đương theo yêu cầu.
+**No `@Transactional` annotation on a service automatically turns an ordinary gateway/channel into an after-commit sender.** Proper design is needed: durable publication persistence tied to the transaction, a verified after-commit listener, or an equivalent outbox/registry solution as required.
 
-Nếu dùng Spring Modulith Event Externalization, cần xác minh **chính cơ chế externalization/adapters/persistence của phiên bản đang chạy** đáp ứng hợp đồng after-commit và recovery mà nhóm cam kết; không thay test thực tế bằng suy đoán từ annotation.
+If using Spring Modulith Event Externalization, verify that **the exact externalization mechanism/adapters/persistence of the running version** meet the after-commit and recovery contracts the team promises; never replace real tests with assumptions from annotations.
 
-## 21. `@TransactionalEventListener(AFTER_COMMIT)` giải quyết và chưa giải quyết gì?
+## 21. What `@TransactionalEventListener(AFTER_COMMIT)` solves and doesn't solve
 
-Một listener có thể đợi transaction commit:
+A listener can wait for transaction commit:
 
 ```java
-// Biến thể conceptual cho ứng dụng tự quản lý gateway.
+// Conceptual variant for an application managing its own gateway.
 @org.springframework.transaction.event.TransactionalEventListener(
         phase = org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT
 )
@@ -595,61 +595,61 @@ void on(OrderAccepted event) {
 }
 ```
 
-Điều này giúp tránh gửi khi transaction rollback, **nếu event được phát trong transaction phù hợp** và listener hoạt động theo đúng phase. Nhưng vẫn có một khoảng lỗi:
+This avoids sending when a transaction rolls back, **provided the event is published inside an appropriate transaction** and the listener runs in the right phase. Yet a failure gap remains:
 
 ```text
-T0  Database commit thành công
-T1  Ứng dụng crash
-T2  Listener AFTER_COMMIT chưa kịp gửi message
+T0  Database commits successfully
+T1  Application crashes
+T2  AFTER_COMMIT listener never got to send the message
 ```
 
-Nếu không có bản ghi publication/outbox bền vững, message có thể bị mất. `AFTER_COMMIT` giải quyết **thời điểm**, không tự giải quyết **durability/recovery**.
+Without a durable publication/outbox record, the message can be lost. `AFTER_COMMIT` solves **timing**, not **durability/recovery** by itself.
 
-Khi phát event **ngoài transaction**, `@TransactionalEventListener` có thể không chạy với fallback mặc định. Không bật `fallbackExecution = true` rồi tuyên bố vẫn luôn “sau commit”: khi không có transaction, không có commit nào để chờ.
+When publishing an event **outside a transaction**, `@TransactionalEventListener` may not run with default fallback. Do not enable `fallbackExecution = true` and claim it is still always "after commit": without a transaction, there is no commit to wait for.
 
-## 22. Event Publication Registry và channel: không tự đồng nhất
+## 22. Event Publication Registry and channels: not automatically identical
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi publication đến target tương ứng, khi có thành phần lưu trữ và cơ chế tích hợp phù hợp.
+Spring Modulith provides the **Event Publication Registry** to track publications to corresponding targets when suitable storage and integration mechanisms exist.
 
-Đối với adapter externalization được framework hỗ trợ, registry có thể giúp ghi nhận publication chưa hoàn tất để phục hồi theo cấu hình. Nhưng **một `MessageChannel` tự viết không mặc định đăng ký từng lần `send(...)` với Event Publication Registry**.
+For framework-supported externalization adapters, the registry can record incomplete publications for recovery per configuration. However, **a hand-written `MessageChannel` does not automatically register every `send(...)` call with the Event Publication Registry**.
 
-Ba khẳng định khác nhau:
+Three distinct claims:
 
-1. **Đã handoff vào channel:** `send(...)` đã xử lý theo semantics của channel.
-2. **Đã gửi tới broker:** producer/adapter có xác nhận theo transport.
-3. **Có publication bền vững để phục hồi:** registry/outbox đã ghi intent theo transaction cần thiết.
+1. **Handed off to channel:** `send(...)` handled it per channel semantics.
+2. **Sent to broker:** producer/adapter confirmed per transport.
+3. **Durable publication for recovery:** registry/outbox recorded intent in the required transaction.
 
-Không được suy từ 1 ra 2 hoặc 3.
+Never infer 2 or 3 from 1.
 
-Nếu chọn luồng B tự xây gateway/channel, muốn có recovery phải **thiết kế một cơ chế thực sự**, ví dụ integration với Event Publication Registry theo API được hỗ trợ hoặc transactional outbox riêng. Không tự tạo SQL “status = COMPLETE” với schema đoán mò của Spring Modulith.
+If choosing Flow B with custom gateways/channels and recovery is needed, **design a real recovery mechanism**, such as integrating with Event Publication Registry via supported APIs or a dedicated transactional outbox. Never write custom SQL assuming `status = COMPLETE` against guessed Spring Modulith schemas.
 
-## 23. Crash, retry và duplicate delivery
+## 23. Crashes, retries, and duplicate delivery
 
-Ngay cả khi publisher dùng cơ chế durable publication:
+Even when the publisher uses a durable publication mechanism:
 
 ```text
-1. DB transaction ghi Order + intent publication được commit.
-2. Outbound adapter gửi OrderAccepted(eventId = E).
-3. Broker nhận và ack E.
-4. Ứng dụng crash trước khi ghi publication completed.
-5. Recovery gửi lại E.
+1. DB transaction saving Order + publication intent commits.
+2. Outbound adapter sends OrderAccepted(eventId = E).
+3. Broker receives and acks E.
+4. App crashes before marking publication completed.
+5. Recovery resends E.
 ```
 
-Consumer có thể nhận **hai message cùng `eventId`**. Đó là rủi ro thường gặp trong mô hình at-least-once/retry, không phải bằng chứng rằng gateway “gửi sai” chỉ vì message bị lặp.
+The consumer may receive **two messages with the same `eventId`**. That is a normal risk under at-least-once/retry models, not proof the gateway "sent wrong" just because a message repeated.
 
-Để an toàn:
+To stay safe:
 
-- `eventId` phải ổn định trong một business event.
-- Retry **không tạo `UUID.randomUUID()` mới** cho cùng event.
-- Consumer dùng unique constraint/idempotency key và transaction.
-- Có logging/metric để phân biệt event mới với resubmission.
-- Nếu cần ordering, phải xét cả broker partitioning và sequence của aggregate.
+- Keep `eventId` stable for a business event.
+- Retries **must never generate a new `UUID.randomUUID()`** for the same event.
+- Consumers use unique constraints/idempotency keys and transactions.
+- Maintain logging/metrics to distinguish new events from resubmissions.
+- If ordering is required, address both broker partitioning and aggregate sequence.
 
-**Không quảng bá exactly-once end-to-end** chỉ từ việc dùng `@MessagingGateway`, `MessageChannel`, `@Externalized` hoặc publication registry.
+**Do not advertise end-to-end exactly-once** merely from using `@MessagingGateway`, `MessageChannel`, `@Externalized`, or the publication registry.
 
-## 24. Gateway với nhiều transport
+## 24. Gateways with multiple transports
 
-Một gateway có thể đưa message đến các adapter khác nhau:
+One gateway can route messages to different adapters:
 
 ```mermaid
 flowchart LR
@@ -659,43 +659,43 @@ flowchart LR
     R --> J["JMS adapter"]
 ```
 
-Nhưng câu hỏi nghiệp vụ là: **một sự kiện gửi tới một đích hay nhiều đích?**
+Yet the business question is: **does one event go to one target or multiple targets?**
 
-Nếu một event gửi cả Kafka và AMQP, kết quả có thể:
+If one event goes to both Kafka and AMQP, the outcome may be:
 
 ```text
-Kafka destination: thành công
-AMQP destination: thất bại
+Kafka destination: succeeded
+AMQP destination: failed
 ```
 
-Không nên chỉ có một biến `boolean published` để nói cả sự kiện đã hoàn tất. Nếu có yêu cầu recovery, cần theo dõi **publication/target riêng**, hoặc chính sách retry được mô hình hóa rõ.
+Do not use a single `boolean published` to claim the whole event finished. If recovery is required, track **individual publications/targets**, or explicitly model retry policies.
 
-Trong Spring Modulith Event Publication Registry, tính chất theo dõi publication đến target cần được kiểm theo framework/adapter cụ thể. Với channel/router tự xây, nhà phát triển phải chịu trách nhiệm ghi nhận trạng thái từng nhánh nếu hệ thống cam kết không mất một trong các đích.
+In Spring Modulith's Event Publication Registry, per-target publication tracking must be checked for the specific framework/adapter. With custom channels/routers, developers must record each branch's state if zero loss across every destination is promised.
 
-## 25. Gateway và command/request khác event notification
+## 25. Gateways and commands/requests differ from event notifications
 
-Không phải mọi message đi qua gateway đều là event.
+Not every message passing through a gateway is an event.
 
 ```text
 Event:
-  OrderAccepted -> "Đơn hàng đã được chấp nhận".
+  OrderAccepted -> "The order was accepted."
 
 Command:
-  ReserveStock -> "Hãy thử giữ tồn kho".
+  ReserveStock -> "Please try to reserve stock."
 
 Query/request:
-  CalculateShippingQuote -> "Trả lại báo giá ngay".
+  CalculateShippingQuote -> "Return a shipping quote now."
 ```
 
-Với command/query cần kết quả tức thì, một gateway request–reply với timeout/failure contract có thể phù hợp. Với domain event thông báo sự thật đã xảy ra, cách publish–subscribe/externalization thường sát nghĩa hơn.
+For commands/queries needing immediate results, a request–reply gateway with a timeout/failure contract fits. For domain events announcing facts that already occurred, publish–subscribe/externalization fits better.
 
-**Đừng dùng fire-and-forget channel để giả lập một synchronous RPC cần kết quả ngay.** Nếu checkout phải biết có đủ hàng trước khi chấp nhận đơn, hãy xác định giao thức trả kết quả rõ ràng (facade đồng bộ hoặc request–reply được thiết kế đúng), thay vì publish event rồi đoán rằng handler chạy kịp.
+**Do not use a fire-and-forget channel to simulate a synchronous RPC needing immediate results.** If checkout must know whether stock is sufficient before accepting an order, define a clear result-returning protocol (synchronous facade or properly designed request–reply) instead of publishing an event and guessing the handler runs in time.
 
-Ngược lại, không nên chặn transaction đơn hàng đến khi mọi consumer analytics xử lý xong chỉ vì bên dưới dùng gateway có method trả `void`.
+Conversely, do not block the order transaction until every analytics consumer finishes processing merely because an underlying gateway method returns `void`.
 
-## 26. Testing tầng một: kiểm tra domain event
+## 26. Testing layer one: verifying the domain event
 
-Trước khi kiểm gateway/channel, xác nhận business service phát đúng event:
+Before testing gateways/channels, confirm the business service emits the right event:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersEventsTests.java
@@ -721,24 +721,24 @@ class OrdersEventsTests {
 }
 ```
 
-`OrderService.acceptOrderForTest()` là **test-fixture method minh họa**; project thật phải có service, repository, state transition và dữ liệu hợp lệ. Bài test chỉ minh họa cách sử dụng `@ApplicationModuleTest` và `PublishedEvents`; không tuyên bố đoạn code có thể chạy độc lập khi chưa cung cấp implementation.
+`OrderService.acceptOrderForTest()` is an **illustrative test-fixture method**; a real project needs services, repositories, state transitions, and valid data. This test only demonstrates how to use `@ApplicationModuleTest` and `PublishedEvents`; it does not claim the snippet runs standalone without implementations.
 
-**Phạm vi chứng minh:** event `OrderAccepted` được phát trong Spring application context. Test này chưa xác nhận:
+**Proof scope:** `OrderAccepted` was published inside the Spring application context. This test does NOT confirm:
 
-- Gateway đã được gọi.
-- Channel có subscriber.
-- Broker nhận đúng message.
-- Event được gửi sau commit.
-- Registry persistence hoặc recovery hoạt động.
+- The gateway was called.
+- The channel has subscribers.
+- The broker received the right message.
+- The event was sent after commit.
+- Registry persistence or recovery works.
 
-Những yêu cầu này cần các lớp test tiếp theo.
+Those requirements need the subsequent test layers.
 
-## 27. Testing tầng hai: gateway/channel unit test
+## 27. Testing layer two: gateway/channel unit tests
 
-Nếu dự án dùng `ChannelOrderEventAdapter` ở phần 11, có thể unit test message và header bằng mock `MessageChannel`:
+If the project uses `ChannelOrderEventAdapter` from section 11, unit-test messages and headers with a mocked `MessageChannel`:
 
 ```java
-// Ví dụ JUnit + Mockito, đặt test cùng package integration:
+// JUnit + Mockito example, placed in the integration package:
 package com.example.shop.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -795,108 +795,108 @@ class ChannelOrderEventAdapterTests {
 }
 ```
 
-Mẫu test này giả định `ChannelOrderEventAdapter` có constructor nhận `MessageChannel` như phần 11. Khi copy vào dự án, cần các dependency test JUnit/Mockito/Spring Messaging tương ứng.
+This test template assumes `ChannelOrderEventAdapter` has a constructor taking `MessageChannel` as in section 11. When copying into a project, include the matching JUnit/Mockito/Spring Messaging test dependencies.
 
-**Giới hạn:** mock giúp kiểm mapping giữa Java object và `Message<?>`, cùng xử lý `false`. Nó **không chứng minh** channel dispatch tới handler, broker ack hoặc after-commit. Đó là các hợp đồng khác.
+**Limitation:** mocks help verify mapping between Java objects and `Message<?>`, plus handling `false`. They **do not prove** channel dispatch to handlers, broker ack, or after-commit behavior. Those are separate contracts.
 
-## 28. Testing tầng ba: Spring Integration flow test
+## 28. Testing layer three: Spring Integration flow tests
 
-Một integration test khởi động Spring context thật nên xác nhận:
+An integration test booting a real Spring context should confirm:
 
-1. Bean `outboundOrderEvents` tồn tại đúng tên/kiểu.
-2. `@MessagingGateway` (nếu dùng) được đăng ký và inject được.
-3. `@ServiceActivator` hoặc flow đúng đang subscribe channel.
-4. Payload và headers đến đúng handler.
-5. Khi endpoint bị disable/thiếu subscriber, lỗi được xử lý đúng.
-6. Nếu handler chuyển sang executor, test chờ điều kiện phù hợp và bắt lỗi bất đồng bộ.
+1. The `outboundOrderEvents` bean exists with the right name/type.
+2. `@MessagingGateway` (if used) is registered and injectable.
+3. The right `@ServiceActivator` or flow subscribes to the channel.
+4. Payloads and headers reach the right handler.
+5. When endpoints are disabled/unsubscribed, errors are handled properly.
+6. If handlers offload to executors, tests await appropriate conditions and catch async errors.
 
-Với channel xử lý trực tiếp, có thể đăng ký **test sink handler** để thu message. Với executor/queue channel, test cần điều phối bất đồng bộ và timeout hữu hạn. Không dùng một lần `Thread.sleep(10)` rồi suy ra cả luồng đã hoàn tất.
+For direct-dispatch channels, register a **test sink handler** to capture messages. For executor/queue channels, coordinate asynchronously with finite timeouts. Never run a single `Thread.sleep(10)` and conclude the entire flow finished.
 
-**Quan trọng:** một test flow với sink trong memory vẫn chỉ chứng minh **đường đi trong Spring context**. Muốn chứng minh externalization ra broker, phải khởi động transport thật hoặc broker test.
+**Important:** a flow test with an in-memory sink still proves only the **path inside the Spring context**. Proving externalization to a broker requires starting a real transport or test broker.
 
-## 29. Testing tầng bốn: broker integration
+## 29. Testing layer four: broker integration
 
-Với Kafka/RabbitMQ, dùng hạ tầng test cô lập như Testcontainers hoặc một broker kiểm thử tương đương:
+For Kafka/RabbitMQ, use isolated test infrastructure such as Testcontainers or an equivalent test broker:
 
 ```text
 Given:
-  Spring Modulith externalization hoặc gateway/channel path đã được bật
-  broker test có destination orders.accepted.v1
-  adapter và serializer thực tế đã cấu hình
-  consumer test có group/offset/queue riêng
+  Spring Modulith externalization or gateway/channel path is enabled
+  test broker has destination orders.accepted.v1
+  real adapter and serializer are configured
+  test consumer has isolated group/offset/queue
 
 When:
-  tạo đơn hợp lệ và commit transaction
+  create valid order and commit transaction
 
 Then:
-  consumer test nhận OrderAccepted trong timeout hữu hạn
-  eventId/orderId đúng nguồn
-  payload/schema đúng hợp đồng
-  topic/exchange/routing đúng
-  message key/header đúng nếu policy yêu cầu
+  test consumer receives OrderAccepted within finite timeout
+  eventId/orderId match source
+  payload/schema match contract
+  topic/exchange/routing are right
+  message key/headers match if policy requires
 
 And:
-  event nội bộ không được externalize không ra broker
-  transaction rollback không tạo business fact thành công sai
+  non-externalized internal events do not reach broker
+  rolled-back transactions do not emit false success facts
 ```
 
-Một test `@ApplicationModuleTest` xanh không thay thế được bước này. Tương tự, test mock `MessageChannel` không cho biết adapter Kafka có đúng topic, serializer hay security.
+A green `@ApplicationModuleTest` does not replace this step. Likewise, mocking `MessageChannel` does not tell you whether the Kafka adapter uses the right topic, serializer, or security.
 
-### Kiểm tra cả trước và sau commit
+### Testing both before and after commit
 
-Nếu yêu cầu là **event chỉ gửi sau commit**, test cần điều khiển transaction thật và so sánh:
+If the requirement is **events sent only after commit**, tests must drive real transactions and compare:
 
-- **Trước commit**: chưa xuất external event thành công theo hợp đồng.
-- **Sau commit**: message xuất hiện.
-- **Rollback**: không có message tuyên bố thành công sai.
+- **Before commit**: no external success event emitted per contract.
+- **After commit**: message appears.
+- **Rollback**: no message asserting false success.
 
-Spring Test `TestTransaction` có thể giúp điều khiển commit/rollback trong test-managed transaction. Nhưng nếu test `@Transactional` mặc định rollback, một listener `AFTER_COMMIT` có thể không chạy; không được xem đó là bằng chứng transport lỗi hoặc ngược lại.
+Spring Test `TestTransaction` helps drive commit/rollback in test-managed transactions. Remember that if `@Transactional` tests roll back by default, an `AFTER_COMMIT` listener will not run; do not mistake that for a transport bug or vice versa.
 
-## 30. Testing tầng năm: registry, outage và duplicate
+## 30. Testing layer five: registry, outages, and duplicates
 
-Nếu ứng dụng cam kết khôi phục event khi broker tạm không hoạt động:
+If the application promises event recovery during temporary broker outages:
 
-| Ca test | Kết quả cần xác nhận |
+| Test case | Outcome to verify |
 | --- | --- |
-| Database commit, broker down | Publication/intent còn quan sát được và bền theo cấu hình |
-| Restart tiến trình | Publication incomplete được khôi phục |
-| Broker hồi phục, resubmit | Event cũ được gửi lại với **cùng `eventId`** |
-| Broker ack rồi app crash trước completion | Duplicate có thể xảy ra; consumer xử lý an toàn |
-| Kafka và AMQP cùng nhận một event | Kết quả từng target được theo dõi đúng |
-| Payload serialize lỗi | Không âm thầm đánh dấu publish thành công |
-| Consumer nhận trùng | Side effect không được thực hiện hai lần |
+| Database commits, broker down | Publication/intent remains observable and durable per config |
+| Process restart | Incomplete publications are recovered |
+| Broker recovers, resubmits | Old event resent with **the same `eventId`** |
+| Broker acks then app crashes before completion | Duplicates possible; consumer handles safely |
+| Both Kafka and AMQP receive one event | Per-target outcomes tracked properly |
+| Payload serialization fails | Never silently marked publish-complete |
+| Consumer receives duplicate | Side effect not executed twice |
 
-**Đặc biệt quan trọng cho cách B:** khi chỉ tự dùng `MessageChannel` và `@MessagingGateway`, không được viết test “registry recovery” với giả định Spring Modulith tự đăng ký publication cho mọi send. Trước tiên phải chứng minh **có cơ chế registry/outbox được tích hợp thật** với luồng đó.
+**Especially important for Approach B:** when using only custom `MessageChannel` and `@MessagingGateway`, do not write a "registry recovery" test assuming Spring Modulith automatically registers every send. First prove **an actual registry/outbox mechanism is integrated** with that flow.
 
-Nếu dùng Spring Modulith adapter chính thức, kiểm thử đúng API/persistence/transaction của phiên bản. Đừng bịa tên bảng hoặc tên trạng thái publication để assertion.
+When using official Spring Modulith adapters, test against the exact API/persistence/transaction of the version. Never invent table names or publication status names for assertions.
 
-## 31. Ranh giới module và dependency rule
+## 31. Module boundaries and dependency rules
 
-Tầng messaging có thể khiến cấu trúc import bị rối nếu module nghiệp vụ gọi thẳng:
+The messaging layer can tangle imports if a business module calls directly:
 
 ```java
-// Phản ví dụ trong orders:
+// Anti-example inside orders:
 import com.example.shop.integration.internal.KafkaOrderProducer;
 ```
 
-`orders` chạm vào implementation nội bộ của module tích hợp. Điều này làm tăng coupling với transport và có thể vi phạm Spring Modulith module boundary.
+`orders` touches internal implementation details of the integration module. That increases transport coupling and risks violating Spring Modulith module boundaries.
 
-Cách thiết kế tốt hơn:
+Better design:
 
-- `orders` chỉ publish Spring application event do chính nó sở hữu.
-- Spring Modulith externalization adapter/`integration` sở hữu transport.
-- Nếu cần một port tùy chỉnh, module nghiệp vụ công bố interface đúng ranh giới, adapter hạ tầng triển khai nó; kiểm tra chiều import và wiring.
-- Không đưa Kafka `ProducerRecord` hay RabbitMQ `Message` thành kiểu trong API domain nếu không thực sự cần một hợp đồng tầng integration.
+- `orders` publishes only Spring application events it owns.
+- The Spring Modulith externalization adapter/`integration` owns transport.
+- If a custom port is needed, the business module exposes the interface at the right boundary and the infrastructure adapter implements it; check import direction and wiring.
+- Do not put Kafka `ProducerRecord` or RabbitMQ `Message` into domain API types unless an integration-layer contract genuinely requires it.
 
 ```mermaid
 flowchart LR
-    I["integration"] -->|"dùng orders API"| O["orders"]
+    I["integration"] -->|"uses orders API"| O["orders"]
     O -->|"internal ApplicationEventPublisher"| S["Spring event infrastructure"]
 ```
 
-Một listener Java nằm ở `integration` và nhận `orders.OrderAccepted` tạo cạnh **`integration → orders`**. Runtime event đi từ `orders` sang integration không tạo cạnh Java ngược lại nếu `orders` không import implementation.
+A Java listener in `integration` accepting `orders.OrderAccepted` creates an **`integration → orders`** edge. Runtime events flowing from `orders` to integration do not create a reverse Java edge as long as `orders` does not import implementations.
 
-## 32. Architecture test với `ApplicationModules.verify()`
+## 32. Architecture tests with `ApplicationModules.verify()`
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -914,19 +914,19 @@ class ModularityTests {
 }
 ```
 
-`verify()` giúp kiểm tra các quy tắc cấu trúc áp dụng, gồm:
+`verify()` enforces applicable structural rules, including:
 
-1. Không có **dependency cycle** giữa application module.
-2. Không truy cập **package implementation nội bộ** của module khác ngoài API được công bố.
-3. Tuân thủ **`allowedDependencies`** và named interface khi khai báo.
+1. No **dependency cycles** between application modules.
+2. No access to **internal implementation packages** of other modules outside published APIs.
+3. Compliance with **`allowedDependencies`** and named interfaces when declared.
 
-Nhưng nó **không** chứng minh channel có subscriber, broker đã nhận message, serializer đúng, transaction đã commit, registry persistent hay consumer xử lý idempotent.
+However, it **does not** prove a channel has subscribers, the broker received messages, serializers work, transactions committed, the registry is persistent, or consumers are idempotent.
 
-Nếu `orders` import `integration.OrderOutboundGateway` còn `integration` import `orders.OrderAccepted`, có thể xuất hiện chu trình `orders → integration → orders`. Hãy chọn cách sở hữu port và hướng dependency rõ thay vì cố che import bằng bean lookup theo chuỗi hoặc reflection.
+If `orders` imports `integration.OrderOutboundGateway` while `integration` imports `orders.OrderAccepted`, an `orders → integration → orders` cycle can appear. Establish clear port ownership and dependency direction instead of hiding imports behind string-based bean lookups or reflection.
 
-## 33. `allowedDependencies` và API công khai
+## 33. `allowedDependencies` and public APIs
 
-Nếu `integration` được phép dùng API event của `orders`:
+If `integration` is permitted to use `orders`'s event API:
 
 ```java
 // integration/package-info.java
@@ -936,258 +936,258 @@ Nếu `integration` được phép dùng API event của `orders`:
 package com.example.shop.integration;
 ```
 
-Khai báo này ghi nhận **quyền phụ thuộc**; nó không tự tạo một cạnh trong đồ thị. Cạnh thực tế xuất hiện khi Java class ở `integration` tham chiếu `orders.OrderAccepted` hoặc `orders.OrderEventOutboundPort`.
+This declaration records **dependency permission**; it does not create an edge in the graph by itself. The actual edge appears when a Java class in `integration` references `orders.OrderAccepted` or `orders.OrderEventOutboundPort`.
 
-Nếu muốn chỉ cho phép một named interface cụ thể, module `orders` có thể công bố package event API qua `@NamedInterface` và `integration` khai báo `orders::events` theo mô hình đã thiết kế.
+To allow only a specific named interface, `orders` can expose its event API package via `@NamedInterface` and `integration` can declare `orders::events` per the designed model.
 
-`allowedDependencies` không hợp thức hóa việc import `orders.internal.OrderJpaRepository`; và dù cả hai module cùng cho phép nhau trong whitelist, một **dependency cycle** vẫn là vấn đề cần giải quyết riêng.
+`allowedDependencies` does not legitimize importing `orders.internal.OrderJpaRepository`; and even if two modules permit each other in allowlists, a **dependency cycle** remains a separate violation to fix.
 
-## 34. Error handling và observability
+## 34. Error handling and observability
 
-Để biết event bị kẹt ở đâu, cần quan sát riêng:
+To pinpoint where an event is stuck, observe separately:
 
-| Tín hiệu | Câu hỏi được trả lời |
+| Signal | Question answered |
 | --- | --- |
-| Domain event counter | Bao nhiêu `OrderAccepted` phát sinh thật? |
-| Gateway invocation/failure | Phía gọi có handoff được không? |
-| Channel dispatch error | Có handler/endpoint và nó có xử lý thành công? |
-| Error channel backlog | Có lỗi bất đồng bộ chưa được xử lý? |
-| Broker publish errors/acks | Message có tới được transport? |
-| Incomplete publications | Có intent gửi tồn đọng được registry quản lý? |
-| Consumer lag/DLQ | Broker có message nhưng downstream xử lý chậm/lỗi? |
-| Duplicate detection | Retry có tạo nhiều delivery cùng event? |
+| Domain event counter | How many `OrderAccepted` events were truly emitted? |
+| Gateway invocation/failures | Did the caller hand off successfully? |
+| Channel dispatch errors | Is a handler/endpoint present and succeeding? |
+| Error channel backlog | Are unhandled async errors piling up? |
+| Broker publish errors/acks | Did messages reach the transport? |
+| Incomplete publications | Are pending send intents managed by the registry? |
+| Consumer lag/DLQ | Are messages on the broker while downstream lags/fails? |
+| Duplicate detection | Are retries producing multiple deliveries of the same event? |
 
-Đừng ghi một log `"Event published"` duy nhất cho cả các mốc. Ví dụ:
+Do not emit a single `"Event published"` log for all milestones. For example:
 
 ```text
-event_created       -> OrderAccepted được tạo trong orders
-channel_accepted    -> MessageChannel tiếp nhận
-broker_acknowledged -> Broker xác nhận publish
-publication_complete -> Registry mark complete theo adapter
-consumer_processed  -> Consumer áp dụng side effect
+event_created        -> OrderAccepted created in orders
+channel_accepted     -> MessageChannel accepted
+broker_acknowledged  -> Broker acknowledged publish
+publication_complete -> Registry marked complete per adapter
+consumer_processed   -> Consumer applied side effect
 ```
 
-Các tên trên là **log/metric khái niệm**, không phải event name mặc định của Spring. Tên thực tế do dự án thiết kế và hệ thống telemetry hỗ trợ.
+These names are **conceptual log/metric names**, not default Spring event names. Actual names are designed by the project and supported by its telemetry stack.
 
-Không log payload chứa PII/credentials chỉ để debug; dùng `eventId`, `orderId`, correlation ID và thông tin target có phân quyền.
+Never log payloads containing PII/credentials just for debugging; use `eventId`, `orderId`, correlation IDs, and authorized target details.
 
-## 35. Lựa chọn thiết kế theo tình huống
+## 35. Design choices by scenario
 
-| Nhu cầu | Hướng nên cân nhắc | Vì sao |
+| Need | Direction to consider | Why |
 | --- | --- | --- |
-| Domain event cần công bố ra Kafka với ít code hạ tầng | Spring Modulith `@Externalized` + adapter đúng | Business module không phải biết Kafka producer |
-| Ứng dụng đã có Spring Integration flow phức tạp | `@MessagingGateway` + `MessageChannel` + outbound adapter | Tái sử dụng routing, transformation và handler |
-| Muốn cổng Java độc lập transport | Interface port + adapter | Dễ thay implementation mà không lộ Kafka/RabbitMQ |
-| Chỉ cần chuyển một thông điệp trong JVM | Spring application event hoặc channel | Không cần broker nếu không có consumer ngoài |
-| Cần chắc chắn event sau commit và phục hồi khi broker lỗi | Transaction-aware durable publication/outbox + integration tests | Channel thuần và `AFTER_COMMIT` thuần không đủ durability |
-| Cần kết quả đồng bộ để quyết định checkout | Facade / request–reply contract | Event fire-and-forget không trả bảo đảm kết quả ngay |
-| Cần fan-out sang nhiều transport | Router/adapter có publication target riêng | Một đích thành công không chứng minh tất cả đã xong |
+| Domain event needs Kafka publishing with minimal infra code | Spring Modulith `@Externalized` + right adapter | Business module stays unaware of Kafka producer |
+| App already has complex Spring Integration flows | `@MessagingGateway` + `MessageChannel` + outbound adapter | Reuses routing, transformation, and handlers |
+| Want a transport-independent Java port | Port interface + adapter | Easy to swap implementations without exposing Kafka/RabbitMQ |
+| Only need in-JVM message passing | Spring application event or channel | No broker needed without external consumers |
+| Need after-commit guarantee and broker outage recovery | Transaction-aware durable publication/outbox + integration tests | Plain channels and plain `AFTER_COMMIT` lack durability |
+| Need synchronous result to decide checkout | Facade / request–reply contract | Fire-and-forget events give no immediate outcome guarantee |
+| Need fan-out to multiple transports | Router/adapter with per-target publications | One target succeeding does not prove all finished |
 
-**Đừng chọn gateway hoặc channel chỉ vì tên pattern phổ biến.** Trước tiên cần biết business operation là command, query hay event; cần kết quả đồng bộ hay eventual consistency; có yêu cầu durable replay và ordering hay không.
+**Do not pick a gateway or channel just because the pattern name is popular.** First clarify whether the business operation is a command, query, or event; whether synchronous results or eventual consistency are needed; and whether durable replay and ordering are required.
 
-## 36. Những antipattern hay gặp
+## 36. Common anti-patterns
 
-### 36.1. Domain module gọi trực tiếp `KafkaTemplate`
+### 36.1. Domain module calling `KafkaTemplate` directly
 
-Business service trộn transaction/order state với topic, key, serialization và security. Refactor transport buộc sửa domain code.
+Business services mix transaction/order state with topics, keys, serialization, and security. Transport refactoring forces editing domain code.
 
-### 36.2. Dùng `DirectChannel` như một broker bền vững
+### 36.2. Treating `DirectChannel` like a durable broker
 
-Một channel trong memory không tự lưu message qua restart; handler chạy đồng bộ không đồng nghĩa database và broker cùng commit.
+An in-memory channel does not persist messages across restarts; synchronous handler execution does not mean database and broker commit atomically.
 
-### 36.3. `send(...) == true` nên đánh dấu publication complete
+### 36.3. Marking publication complete on `send(...) == true`
 
-Kết quả channel có thể chỉ xác nhận handoff. Với async Kafka send, broker có thể báo lỗi sau đó.
+Channel return values may confirm only handoff. With async Kafka sends, the broker can still fail afterwards.
 
-### 36.4. Lắp cả `@Externalized` và một listener gửi gateway
+### 36.4. Wiring both `@Externalized` and a gateway-calling listener
 
-Cùng event có thể đi ra ngoài hai lần; nếu không chủ động fan-out, nên chỉ giữ một đường có owner rõ ràng.
+The same event can go out twice; unless intentionally fanning out, maintain a single path with clear ownership.
 
-### 36.5. Đưa DTO nội bộ hoặc JPA entity vào message
+### 36.5. Putting internal DTOs or JPA entities into messages
 
-Consumer ngoài JVM sẽ phụ thuộc implementation và có thể nhận dữ liệu nhạy cảm không cần.
+Out-of-JVM consumers become coupled to implementation details and may receive unnecessary sensitive data.
 
-### 36.6. Tạo retry ngay trong gateway bằng cách sinh event ID mới
+### 36.6. Retrying inside a gateway by minting new event IDs
 
-Consumer khó dedupe; retry cùng business event phải giữ định danh ổn định và chính sách xử lý trùng.
+Consumers struggle to deduplicate; retries of the same business event must keep stable identifiers and duplicate handling policies.
 
-### 36.7. Dùng `@Async` như bảo đảm after-commit
+### 36.7. Using `@Async` as an after-commit guarantee
 
-Tách thread không xác nhận transaction đã commit, và có thể làm race condition tệ hơn.
+Switching threads does not wait for transaction commit and can worsen race conditions.
 
-### 36.8. Để channel name và Kafka topic giống nhau rồi mặc định routing đúng
+### 36.8. Naming a channel the same as a Kafka topic and assuming routing works
 
-Tên trùng không phải cơ chế route. Phải có adapter/router mapping được cấu hình và test.
+Matching names are not a routing mechanism. You need a configured and tested adapter/router mapping.
 
-### 36.9. Chỉ test mock channel
+### 36.9. Testing only mocked channels
 
-Kiểm tra message builder hữu ích, nhưng không chứng minh broker, registry, transaction hoặc consumer.
+Testing message builders is useful, yet does not prove brokers, registries, transactions, or consumers.
 
-## 37. Quy trình xây dựng đường gửi event an toàn
+## 37. Process for building a safe event-sending path
 
-1. **Xác định business fact:** `OrderAccepted` chỉ được phát sau khi trạng thái đơn thực sự được chấp nhận theo policy.
-2. **Thiết kế integration contract:** event ID, aggregate ID, schema/version, dữ liệu tối thiểu và destination.
-3. **Chọn mô hình:** Spring Modulith externalization adapter, hoặc gateway/channel do ứng dụng quản lý nếu có lý do rõ.
-4. **Thiết kế hướng dependency Java:** domain không import implementation nội bộ của integration; kiểm tra port ownership.
-5. **Thiết lập routing/serialization:** mapping event type → topic/route, key/header, quyền publish.
-6. **Chốt transaction semantics:** thời điểm externalization, xử lý rollback, ý định gửi bền vững.
-7. **Thiết kế delivery failure:** ack/error, publication incomplete, retry/backoff và resubmission.
-8. **Thiết kế consumer:** idempotency, duplicate, ordering và contract compatibility.
-9. **Kiểm thử từng lớp:** event, gateway/channel, flow, broker, registry và consumer.
-10. **Chạy `ApplicationModules.verify()`** và đưa toàn bộ quality gates bắt buộc vào CI.
+1. **Define the business fact:** `OrderAccepted` is emitted only after order state is genuinely accepted per policy.
+2. **Design the integration contract:** event ID, aggregate ID, schema/version, minimal data, and destination.
+3. **Choose the model:** Spring Modulith externalization adapter, or application-managed gateway/channel when clearly justified.
+4. **Design Java dependency direction:** domain never imports internal integration implementations; verify port ownership.
+5. **Configure routing/serialization:** event type → topic/route mapping, keys/headers, publish permissions.
+6. **Lock down transaction semantics:** externalization timing, rollback handling, durable sending intent.
+7. **Design delivery failure handling:** acks/errors, incomplete publications, retry/backoff, and resubmission.
+8. **Design consumers:** idempotency, duplicates, ordering, and contract compatibility.
+9. **Test layer by layer:** events, gateways/channels, flows, brokers, registry, and consumers.
+10. **Run `ApplicationModules.verify()`** and enforce all required quality gates in CI.
 
-Đừng gộp mọi thứ trong một integration test duy nhất: khi thất bại sẽ khó biết do channel wiring, transaction, serialization hay broker. Tách lớp test giúp xác định lỗi nhanh và tăng độ tin cậy.
+Never cram everything into one integration test: when it fails, it becomes hard to tell whether channel wiring, transactions, serialization, or the broker broke. Layering tests isolates bugs quickly and increases confidence.
 
-## 38. Quality gate CI cho gateway/channel và externalization
+## 38. CI quality gate for gateways/channels and externalization
 
 ```text
 Pull request
     |
     v
 Compile + unit tests
-    |-- Port/gateway tạo message đúng?
-    '-- Message headers/payload đúng?
+    |-- Port/gateway builds messages properly?
+    '-- Message headers/payload right?
     |
     v
 ApplicationModules.verify()
-    |-- Không có cycle?
-    |-- Không dùng internal API sai?
-    '-- allowedDependencies đúng?
+    |-- No cycles?
+    |-- No invalid internal API access?
+    '-- allowedDependencies right?
     |
     v
 @ApplicationModuleTest + PublishedEvents
-    '-- Business module publish đúng event?
+    '-- Business module publishes right events?
     |
     v
 Spring Integration wiring tests
-    |-- Gateway/channel/handler đăng ký?
-    '-- Error flow xử lý đúng?
+    |-- Gateways/channels/handlers registered?
+    '-- Error flow handled properly?
     |
     v
 Broker integration tests
-    |-- Destination/key/payload thực tế?
-    '-- Sau commit, không gửi sai khi rollback?
+    |-- Real destination/key/payload?
+    '-- After commit, no false sends on rollback?
     |
     v
 Registry/consumer failure tests
-    |-- Broker outage/recovery nếu cần?
+    |-- Broker outage/recovery if needed?
     '-- Duplicate handling/idempotency?
     |
     v
-Merge khi các gate bắt buộc PASS
+Merge when required gates PASS
 ```
 
-Nếu dự án chỉ dùng Spring Modulith adapter và **không có gateway/channel Spring Integration tự tạo**, job “Spring Integration wiring tests” không bắt buộc. Thay vào đó, phải kiểm tra **adapter externalization thật được cấu hình** và có test broker tương ứng.
+If a project uses only Spring Modulith adapters and **has no custom Spring Integration gateways/channels**, the "Spring Integration wiring tests" job is not mandatory. Instead, verify the **real configured externalization adapter** with matching broker tests.
 
-Một CI quality gate chỉ có giá trị nếu bài test **thực sự được chạy**. Tránh test filter sai, `skipTests` hoặc đánh dấu `@Disabled` khiến `ApplicationModules.verify()` hay broker test không bao giờ được thực thi.
+A CI quality gate has value only if tests **actually execute**. Avoid broken test filters, `skipTests`, or `@Disabled` annotations that prevent `ApplicationModules.verify()` or broker tests from ever running.
 
-## 39. Bài tập và đáp án
+## 39. Exercises and answers
 
-### Bài 1 — Channel có phải broker?
+### Exercise 1 — Is a channel a broker?
 
-Ứng dụng có bean `DirectChannel("outboundOrderEvents")` và một gateway gọi `channel.send(message)`.
+An application has a `DirectChannel("outboundOrderEvents")` bean and a gateway calling `channel.send(message)`.
 
-**Hỏi:** Có thể khẳng định Kafka đã nhận event không?
+**Question:** Can we assert Kafka received the event?
 
-**Đáp án:** **Không.** `DirectChannel` là thành phần Spring Integration trong JVM. Cần một outbound handler/adapter thật và broker integration test để chứng minh message đến Kafka.
+**Answer:** **No.** `DirectChannel` is an in-JVM Spring Integration component. A real outbound handler/adapter and broker integration tests are required to prove messages reach Kafka.
 
-### Bài 2 — Gateway và `@Externalized`
+### Exercise 2 — Gateway and `@Externalized`
 
-`OrderAccepted` có `@Externalized`; một Spring Integration interface dùng `@MessagingGateway` cũng tồn tại.
+`OrderAccepted` carries `@Externalized`; a Spring Integration interface annotated with `@MessagingGateway` also exists.
 
-**Hỏi:** Hai annotation này tự nối với nhau không?
+**Question:** Do these two annotations connect automatically?
 
-**Đáp án:** **Không mặc định.** Chúng thuộc hai khả năng khác nhau. Muốn dùng chung cần cấu hình adapter/bridge có chủ đích theo phiên bản, hoặc chọn một đường externalization rõ ràng.
+**Answer:** **Not by default.** They belong to two different capabilities. Using them together requires deliberately configuring a version-appropriate adapter/bridge, or choosing one clear externalization path.
 
-### Bài 3 — Gửi channel thành công nhưng broker lỗi
+### Exercise 3 — Channel send succeeds yet broker fails
 
-`MessageChannel.send(...)` trả `true`, Kafka producer future sau đó complete exceptionally.
+`MessageChannel.send(...)` returns `true`, and the Kafka producer future later completes exceptionally.
 
-**Hỏi:** Có nên đánh dấu publication complete ngay tại `send` không?
+**Question:** Should publication be marked complete right at `send`?
 
-**Đáp án:** **Không.** `true` có thể chỉ xác nhận channel handoff. Completion của external publication phải dựa trên điều kiện thành công thật của adapter/transport theo thiết kế.
+**Answer:** **No.** `true` may confirm only channel handoff. Completion of an external publication must rest on the adapter/transport's real success condition per design.
 
-### Bài 4 — Không có subscriber
+### Exercise 4 — No subscribers
 
-Gateway gửi message tới `outboundOrderEvents` nhưng không có `@ServiceActivator` hoặc integration flow đang hoạt động.
+The gateway sends a message to `outboundOrderEvents`, yet no `@ServiceActivator` or integration flow is active.
 
-**Hỏi:** Có phải message tự tới topic cùng tên không?
+**Question:** Does the message automatically reach a topic with the same name?
 
-**Đáp án:** **Không.** Channel cần handler/endpoint được nối vào. Với `DirectChannel` không có handler, việc gửi có thể thất bại; phải kiểm Spring wiring và adapter.
+**Answer:** **No.** A channel needs wired handlers/endpoints. On a `DirectChannel` with no handler, sending can fail; inspect Spring wiring and adapters.
 
-### Bài 5 — Sau commit có nghĩa bền vững?
+### Exercise 5 — Does after-commit mean durable?
 
-Ứng dụng dùng `@TransactionalEventListener(AFTER_COMMIT)` rồi gửi gateway; process crash ngay sau commit, trước khi listener chạy.
+The app uses `@TransactionalEventListener(AFTER_COMMIT)` to call a gateway; the process crashes right after commit, before the listener runs.
 
-**Hỏi:** Có thể mất event không?
+**Question:** Can the event be lost?
 
-**Đáp án:** **Có thể**, nếu không có publication/outbox bền vững. `AFTER_COMMIT` điều khiển thời điểm, không tự tạo recovery store.
+**Answer:** **Yes, possibly**, without a durable publication/outbox. `AFTER_COMMIT` controls timing; it does not create a recovery store by itself.
 
-### Bài 6 — Sai hướng phụ thuộc module
+### Exercise 6 — Wrong module dependency direction
 
-`orders` import `integration.KafkaGateway`, còn `integration` import `orders.OrderAccepted`.
+`orders` imports `integration.KafkaGateway`, while `integration` imports `orders.OrderAccepted`.
 
-**Hỏi:** Nguy cơ kiến trúc gì?
+**Question:** What architectural risk arises?
 
-**Đáp án:** Có thể tạo cycle `orders → integration → orders`. Đưa port về module nghiệp vụ hoặc dùng event externalization sao cho integration phụ thuộc orders API theo một chiều; chạy `ApplicationModules.verify()`.
+**Answer:** It can create an `orders → integration → orders` cycle. Move ports to the business module or use event externalization so integration depends on the `orders` API unidirectionally; run `ApplicationModules.verify()`.
 
-### Bài 7 — Channel executor và transaction
+### Exercise 7 — Executor channel and transactions
 
-Đổi `DirectChannel` thành `ExecutorChannel` để gửi bất đồng bộ ngay trong method `@Transactional`.
+Switching `DirectChannel` to `ExecutorChannel` to send asynchronously inside a `@Transactional` method.
 
-**Hỏi:** Đã bảo đảm event chỉ gửi sau DB commit chưa?
+**Question:** Does that guarantee the event only sends after DB commit?
 
-**Đáp án:** **Chưa.** Đổi thread không đồng nghĩa chờ commit; còn có nguy cơ handler chạy khi transaction chưa kết thúc. Cần cơ chế transaction-aware publication/outbox và test rollback.
+**Answer:** **No.** Switching threads does not mean waiting for commit; moreover, the handler risks running while the transaction has not finished. A transaction-aware publication/outbox mechanism and rollback tests are needed.
 
-### Bài 8 — Header và Kafka key
+### Exercise 8 — Headers and Kafka keys
 
-Gateway thêm header `"correlationId" = orderId` nhưng không cấu hình adapter map header này thành Kafka key.
+The gateway adds header `"correlationId" = orderId` without configuring the adapter to map that header to the Kafka key.
 
-**Hỏi:** Có thể khẳng định mọi event của một đơn đi cùng partition không?
+**Question:** Can we assume every event for an order goes to the same partition?
 
-**Đáp án:** **Không.** Header không tự thành Kafka key. Cần cấu hình adapter/producer key và broker integration test, đồng thời xét số partition và ordering.
+**Answer:** **No.** A header does not automatically become a Kafka key. Configure adapter/producer keys, run broker integration tests, and account for partition count and ordering.
 
-### Bài 9 — Hai transport
+### Exercise 9 — Two transports
 
-Một router gửi `OrderAccepted` tới Kafka và RabbitMQ. Kafka thành công, RabbitMQ lỗi.
+A router sends `OrderAccepted` to both Kafka and RabbitMQ. Kafka succeeds, RabbitMQ fails.
 
-**Hỏi:** Có thể coi cả event đã externalize thành công không?
+**Question:** Can the whole event be considered externalized successfully?
 
-**Đáp án:** **Không**, nếu hợp đồng yêu cầu cả hai đích. Phải theo dõi kết quả publication từng target và có retry/recovery tương ứng.
+**Answer:** **No**, if the contract requires both destinations. Track publication outcomes per target with corresponding retries/recovery.
 
-### Bài 10 — Mức chứng minh của unit test
+### Exercise 10 — Proof level of unit tests
 
-Mockito xác nhận `ChannelOrderEventAdapter` gọi `MessageChannel.send` với payload đúng.
+Mockito confirms `ChannelOrderEventAdapter` calls `MessageChannel.send` with the right payload.
 
-**Hỏi:** Test đã bao phủ những gì và còn thiếu gì?
+**Question:** What did the test cover and what is missing?
 
-**Đáp án:** Test xác nhận **message construction/handoff call** ở adapter. Còn thiếu context wiring, handler, serializer, broker ack, transaction, registry persistence và consumer processing.
+**Answer:** The test confirms **message construction/handoff call** in the adapter. Missing are context wiring, handlers, serializers, broker acks, transactions, registry persistence, and consumer processing.
 
-### Bài 11 — Retry tạo event ID mới
+### Exercise 11 — Retries minting a new event ID
 
-Broker đã nhận message nhưng app crash trước completion; recovery dựng lại `OrderAccepted` với UUID mới.
+The broker received the message, yet the app crashed before completion; recovery reconstructs `OrderAccepted` with a new UUID.
 
-**Hỏi:** Vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Đáp án:** Consumer không dễ nhận ra hai message cùng một business event, có thể áp dụng side effect hai lần. Cần giữ `eventId` ổn định qua retry và consumer idempotent.
+**Answer:** Consumers cannot easily recognize that two messages represent the same business event and may apply side effects twice. Keep `eventId` stable across retries with an idempotent consumer.
 
-### Bài 12 — Chọn giải pháp đơn giản hơn
+### Exercise 12 — Choosing a simpler solution
 
-Ứng dụng chỉ cần externalize ba domain event qua Kafka; không có flow Spring Integration phức tạp.
+An application only needs to externalize three domain events over Kafka; there are no complex Spring Integration flows.
 
-**Hỏi:** Có bắt buộc tạo `@MessagingGateway`, `DirectChannel` và port riêng không?
+**Question:** Are `@MessagingGateway`, `DirectChannel`, and custom ports mandatory?
 
-**Đáp án:** **Không.** Nếu Spring Modulith adapter đáp ứng nhu cầu, dùng event externalization và cấu hình/kiểm thử đúng thường giảm code tích hợp. Chỉ thêm gateway/channel khi có yêu cầu tổ chức hoặc xử lý mà cách đơn giản hơn không đáp ứng.
+**Answer:** **No.** If Spring Modulith adapters meet the requirements, using event externalization with proper configuration and testing reduces integration code. Add gateways/channels only when organizational or processing needs demand them beyond the simpler approach.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Gateway** trình bày một cổng API có mục đích rõ; **MessageChannel** chuyển message tới endpoint/handler; **Spring Modulith event externalization** chọn và đưa Spring application event ra transport qua adapter được cấu hình. Ba khái niệm có thể phối hợp nhưng **không đồng nhất**. `@MessagingGateway` không phải `@Externalized`, và `MessageChannel.send(...)` thành công **không mặc định là broker ack**.
+A **gateway** presents a purposefully designed API port; a **MessageChannel** routes messages to endpoints/handlers; **Spring Modulith event externalization** selects and delivers Spring application events to transports via configured adapters. These three concepts can cooperate, yet **are not identical**. `@MessagingGateway` is not `@Externalized`, and a successful `MessageChannel.send(...)` **does not by default equal broker ack**.
 
-Trong ứng dụng Spring Modulith, hướng thiết kế nên bắt đầu từ **domain event và module ownership**: business service không cần hiểu Kafka producer, DTO nội bộ không bị lộ ra ngoài, integration layer phụ thuộc API nghiệp vụ theo một chiều. Nếu dùng gateway/channel tự quản lý, phải định nghĩa rõ transaction boundary, ack/error, persistence, retry và consumer idempotency; đừng kỳ vọng channel trong memory tự cung cấp độ bền vững.
+In a Spring Modulith application, design should start from **domain events and module ownership**: business services need not understand Kafka producers, internal DTOs stay hidden, and the integration layer depends unidirectionally on business APIs. If using self-managed gateways/channels, explicitly define transaction boundaries, acks/errors, persistence, retries, and consumer idempotency; never expect an in-memory channel to provide durability by itself.
 
-Để kiểm chứng, kết hợp **`ApplicationModules.verify()`** cho ranh giới và dependency cycle, **`@ApplicationModuleTest`/`PublishedEvents`** cho domain event, **gateway/channel wiring tests** cho đường đi nội bộ, **broker integration tests** cho message thật, và **transaction/registry/consumer tests** cho after-commit, recovery và duplicate delivery. Giữ các lớp kiểm tra thích hợp trong **quality gate CI** giúp ngăn phụ thuộc sai và hồi quy tích hợp.
+To verify, combine **`ApplicationModules.verify()`** for boundaries and dependency cycles, **`@ApplicationModuleTest`/`PublishedEvents`** for domain events, **gateway/channel wiring tests** for internal paths, **broker integration tests** for real wire messages, and **transaction/registry/consumer tests** for after-commit, recovery, and duplicate delivery. Keeping the right test layers in **CI quality gates** prevents invalid dependencies and integration regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Application Events & Event Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

@@ -1,23 +1,23 @@
-# Association resource
+# Association Resources
 
-Spring Data REST có thể tự động công bố một tài nguyên con cho mỗi association của một item resource. Tài nguyên con này được gọi là **association resource**. Nó cho phép client đọc hoặc thay đổi quan hệ giữa hai tài nguyên bằng các HTTP request riêng, thay vì gửi lại toàn bộ entity cha.
+Spring Data REST can automatically expose a sub-resource for each association of an item resource. This sub-resource is called an **association resource**. It allows clients to read or modify the relationship between two resources via dedicated HTTP requests, rather than resubmitting the entire parent entity.
 
-Ví dụ, một nhân viên có một quản lý trực tiếp và nhiều vai trò. Khi repository của `Employee` được export, Spring Data REST có thể công bố các link `manager` và `roles` trên representation của nhân viên. Client theo link để đọc association, gán một quản lý hoặc thêm vai trò bằng URI của tài nguyên đích.
+For example, an employee has a direct manager and multiple roles. When the `Employee` repository is exported, Spring Data REST can expose `manager` and `roles` links on the employee representation. Clients follow a link to read the association, assign a manager, or add a role using the target resource's URI.
 
-Bài học này giải thích cấu trúc và vòng đời của association resource, cách Spring Data REST tạo link, sự khác nhau giữa quan hệ đơn và collection association, cách dùng `GET`, `PUT`, `POST`, `DELETE` với media type `text/uri-list`, cách tùy chỉnh hoặc ẩn association, và cách kiểm thử hợp đồng qua HTTP.
+This lesson explains the structure and lifecycle of association resources, how Spring Data REST generates links, the difference between single-valued and collection associations, how to use `GET`, `PUT`, `POST`, and `DELETE` with the `text/uri-list` media type, how to customize or hide associations, and how to test the contract over HTTP.
 
-## 1. Association resource là gì?
+## 1. What is an Association Resource?
 
-Trong mô hình miền, một entity thường tham chiếu đến entity khác. Ví dụ:
+In a domain model, an entity often references other entities. For example:
 
-- Một nhân viên thuộc về một phòng ban.
-- Một nhân viên có một quản lý trực tiếp.
-- Một nhân viên có nhiều vai trò.
-- Một đơn hàng có nhiều dòng hàng.
+- An employee belongs to a department.
+- An employee has a direct manager.
+- An employee has multiple roles.
+- An order has multiple line items.
 
-Spring Data REST nhận diện các association được khai báo trên domain type và tạo association resource dưới item resource tương ứng. Đường dẫn mặc định được tạo từ đường dẫn item và tên property association.
+Spring Data REST detects associations declared on the exported domain type and creates association resources under the corresponding item resource. The default path is built from the item path and the association property name.
 
-Ví dụ:
+For example:
 
 ~~~text
 GET /employees/1
@@ -27,21 +27,21 @@ GET /employees/1
     +-- roles    -> /employees/1/roles
 ~~~
 
-Trong đó:
+Where:
 
-- `/employees/1` là item resource của nhân viên.
-- `/employees/1/manager` là association resource của quan hệ quản lý.
-- `/employees/1/roles` là association resource của tập hợp vai trò.
+- `/employees/1` is the employee item resource.
+- `/employees/1/manager` is the association resource for the manager relationship.
+- `/employees/1/roles` is the association resource for the roles collection.
 
-Association resource đại diện cho **quan hệ từ một entity cha đến entity hoặc tập hợp entity liên quan**. Nó không phải một bản sao của tài nguyên đích và cũng không phải endpoint xóa tài nguyên đích.
+An association resource represents **the relationship from a parent entity to a related entity or collection of entities**. It is neither a copy of the target resource nor an endpoint for deleting the target resource.
 
-Spring Data REST công bố association resource cho các association của domain type được export. Tên path và relation mặc định lấy từ tên property; có thể tùy chỉnh bằng `@RestResource` trên property.
+Spring Data REST publishes association resources for associations of exported domain types. Default paths and relations come from the property names; they can be customized using `@RestResource` on the property.
 
-## 2. Mô hình ví dụ: Employee và Role
+## 2. Example Model: Employee and Role
 
-Giả sử ứng dụng quản lý nhân viên. Mỗi nhân viên có thể có một quản lý trực tiếp và nhiều vai trò.
+Suppose an application manages employees. Each employee can have a direct manager and multiple roles.
 
-Entity Employee:
+Employee entity:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -106,7 +106,7 @@ public class Employee {
 }
 ~~~
 
-Entity Role:
+Role entity:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -143,18 +143,18 @@ public class Role {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `Employee.manager` là association to-one vì mỗi nhân viên có tối đa một quản lý.
-- `Employee.roles` là association to-many vì một nhân viên có thể có nhiều vai trò.
-- `Employee.roles` là phía sở hữu của quan hệ many-to-many do khai báo `@JoinTable`.
-- `Role.employees` là phía inverse vì dùng `mappedBy = "roles"`.
+- `Employee.manager` is a to-one association because each employee has at most one manager.
+- `Employee.roles` is a to-many association because an employee can have multiple roles.
+- `Employee.roles` is the owning side of the many-to-many relationship since it declares `@JoinTable`.
+- `Role.employees` is the inverse side because it uses `mappedBy = "roles"`.
 
-Spring Data REST không tự quyết định quy tắc nghiệp vụ của quan hệ. Mapping JPA vẫn quyết định cách association được lưu trong cơ sở dữ liệu; ràng buộc miền và quyền thao tác vẫn phải được bảo vệ ở server.
+Spring Data REST does not decide business rules for relationships on its own. JPA mappings still determine how associations are persisted in the database; domain constraints and action permissions must still be enforced on the server.
 
-## 3. Export repository để Spring Data REST tạo resource
+## 3. Exporting Repositories so Spring Data REST Generates Resources
 
-Repository của hai domain type có thể được export như sau:
+Repositories for both domain types can be exported as follows:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -182,7 +182,7 @@ public interface RoleRepository
 }
 ~~~
 
-Với cấu hình mặc định, Spring Data REST export collection resource và item resource cho các repository phù hợp. Ví dụ:
+With default configuration, Spring Data REST exports collection resources and item resources for eligible repositories. For example:
 
 ~~~text
 /employees
@@ -191,13 +191,13 @@ Với cấu hình mặc định, Spring Data REST export collection resource và
 /roles/{id}
 ~~~
 
-Nếu ứng dụng đặt base path:
+If the application sets a base path:
 
 ~~~properties
 spring.data.rest.base-path=/api
 ~~~
 
-thì các đường dẫn công khai sẽ có dạng:
+the public paths will look like:
 
 ~~~text
 /api/employees
@@ -206,18 +206,18 @@ thì các đường dẫn công khai sẽ có dạng:
 /api/roles/{id}
 ~~~
 
-Các ví dụ tiếp theo giả định base path là `/api`. Khi chạy ứng dụng, hãy khám phá root resource và theo các link được trả về thay vì tự giả định host hoặc base path.
+Subsequent examples assume a base path of `/api`. When running the application, discover the root resource and follow the returned links instead of assuming a host or base path.
 
-## 4. Association link xuất hiện trên item resource
+## 4. Association Links Appearing on Item Resources
 
-Khi client đọc một nhân viên:
+When a client reads an employee:
 
 ~~~http
 GET /api/employees/1
 Accept: application/hal+json
 ~~~
 
-HAL response có thể chứa dữ liệu nhân viên và các link association:
+The HAL response may include employee data and association links:
 
 ~~~json
 {
@@ -240,23 +240,23 @@ HAL response có thể chứa dữ liệu nhân viên và các link association:
 }
 ~~~
 
-Các relation `manager` và `roles` dẫn đến association resource. Client không cần biết tên property Java hoặc tự ghép URI; nó đọc relation trong `_links` rồi theo `href`.
+The `manager` and `roles` relations lead to the association resources. Clients do not need to know Java property names or construct URIs manually; they read the relation in `_links` and follow `href`.
 
-Tên relation trong response phụ thuộc metadata export và cấu hình. Trong ví dụ, `@RestResource(path = "roles", rel = "roles")` đặt rõ cả path và relation cho association roles.
+Relation names in the response depend on export metadata and configuration. In the example, `@RestResource(path = "roles", rel = "roles")` explicitly sets both the path and the relation for the roles association.
 
-Một association link có thể xuất hiện dù client chưa tải dữ liệu association. Đây là điều có chủ đích: representation item cung cấp khả năng khám phá, còn client quyết định khi nào cần gọi association resource.
+An association link can appear even before the client loads the association data. This is intentional: the item representation provides discoverability, while the client decides when to call the association resource.
 
-## 5. Phân biệt association resource với embedded resource
+## 5. Distinguishing Association Resources from Embedded Resources
 
-Association resource và embedded resource giải quyết hai nhu cầu khác nhau.
+Association resources and embedded resources solve two different needs.
 
-| Cách biểu diễn | Ý nghĩa | Cách client lấy dữ liệu |
+| Representation | Meaning | How Clients Fetch Data |
 |---|---|---|
-| Association link | Công bố URI để truy cập quan hệ | Gửi request đến association resource |
-| Embedded resource | Đưa representation của tài nguyên liên quan vào response hiện tại | Đọc dữ liệu ngay trong response |
-| Trường ID trong JSON | Dữ liệu định danh theo hợp đồng ứng dụng | Client vẫn cần URI hoặc link để điều hướng |
+| Association link | Publishes a URI to access the relationship | Send a request to the association resource |
+| Embedded resource | Includes the representation of the related resource in the current response | Read the data directly in the response |
+| ID field in JSON | Identifier data per application contract | Clients still need a URI or link to navigate |
 
-Ví dụ response item chỉ có association link:
+Example item response with only an association link:
 
 ~~~json
 {
@@ -270,44 +270,44 @@ Ví dụ response item chỉ có association link:
 }
 ~~~
 
-Client gọi link manager khi cần đọc quản lý. Nếu association được nhúng trong projection hoặc cấu hình representation, dữ liệu có thể xuất hiện trực tiếp trong `_embedded` hoặc dưới một thuộc tính tương ứng. Việc nhúng không làm mất ý nghĩa của association resource nếu link vẫn được công bố.
+The client calls the manager link when it needs to read the manager. If an association is embedded via a projection or representation configuration, the data may appear directly inside `_embedded` or under a corresponding property. Embedding does not negate the association resource if the link is still published.
 
-Không nên nhầm association resource với một endpoint tùy chỉnh do ứng dụng tự viết. Association resource là cơ chế export tự động của Spring Data REST dựa trên mapping domain và repository.
+Do not confuse an association resource with a custom endpoint written by the application. Association resources are an automatic export mechanism of Spring Data REST based on domain mappings and repositories.
 
-## 6. Các HTTP method được hỗ trợ
+## 6. Supported HTTP Methods
 
-Association resource hỗ trợ `GET`, `PUT`, `POST` và `DELETE`. Mỗi method có semantics riêng:
+Association resources support `GET`, `PUT`, `POST`, and `DELETE`. Each method has distinct semantics:
 
-| Method | Phạm vi | Media type request | Tác dụng |
+| Method | Scope | Request Media Type | Effect |
 |---|---|---|---|
-| GET | To-one và collection | Không cần body | Đọc trạng thái association |
-| PUT | To-one hoặc collection | `text/uri-list` | Gắn tài nguyên được URI trỏ đến vào association |
-| POST | Chỉ collection association | `text/uri-list` | Thêm phần tử mới vào collection association |
-| DELETE | Association resource | Không cần body | Gỡ liên kết association |
+| GET | To-one and collection | No body required | Read the association state |
+| PUT | To-one or collection | `text/uri-list` | Bind the resource pointed to by the URI to the association |
+| POST | Collection associations only | `text/uri-list` | Add new elements to the collection association |
+| DELETE | Association resource | No body required | Unbind the association link |
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `GET` trả trạng thái quan hệ; response có thể là `application/hal+json` hoặc `application/json`.
-- `PUT` và `POST` nhận URI của tài nguyên đích qua `text/uri-list`, không nhận một JSON entity tùy ý.
-- `POST` chỉ được hỗ trợ cho collection association và dùng để thêm phần tử.
-- `DELETE` gỡ association; nó không có nghĩa là xóa entity ở repository của tài nguyên đích.
-- Gửi nhiều URI cho association to-one sẽ nhận `400 Bad Request`.
-- Association không optional có thể từ chối thao tác gỡ với `405 Method Not Allowed`.
+- `GET` returns the relationship state; the response can be `application/hal+json` or `application/json`.
+- `PUT` and `POST` accept target resource URIs via `text/uri-list`, not an arbitrary JSON entity.
+- `POST` is supported only for collection associations and is used to add elements.
+- `DELETE` removes the association; it does not mean deleting the target resource's entity from its repository.
+- Sending multiple URIs to a to-one association returns `400 Bad Request`.
+- Non-optional associations may reject unbinding with `405 Method Not Allowed`.
 
-Hãy xem association resource như một endpoint quản lý quan hệ. Việc tạo, sửa hoặc xóa entity đích vẫn thuộc collection/item resource của chính entity đó.
+Treat an association resource as an endpoint for managing relationships. Creating, updating, or deleting the target entity still belongs to that entity's own collection/item resource.
 
-## 7. Đọc association to-one bằng GET
+## 7. Reading a To-One Association with GET
 
-Với quan hệ manager, client theo link từ item resource:
+For the manager relationship, the client follows the link from the item resource:
 
 ~~~http
 GET /api/employees/1/manager
 Accept: application/hal+json
 ~~~
 
-Association resource trả trạng thái quan hệ hiện tại. Nếu nhân viên 1 có quản lý là nhân viên 7, representation được trả về sẽ mô tả tài nguyên quản lý theo cấu hình export.
+The association resource returns the current relationship state. If employee 1 has employee 7 as manager, the returned representation describes the manager resource according to export configuration.
 
-Ví dụ dạng response:
+Example response format:
 
 ~~~json
 {
@@ -321,13 +321,13 @@ Ví dụ dạng response:
 }
 ~~~
 
-Điểm quan trọng là response mô tả đối tượng đang được liên kết. Client có thể theo self link của manager để truy cập item resource đầy đủ.
+The important point is that the response describes the currently linked object. Clients can follow the manager's self link to access the full item resource.
 
-Nếu quan hệ chưa được gán, response có thể thể hiện trạng thái rỗng theo cách serializer và phiên bản Spring Data REST xử lý. Client cần xử lý trường hợp association chưa có giá trị thay vì giả định luôn có một manager.
+If the relationship is unset, the response may indicate an empty state depending on how the serializer and Spring Data REST version handle it. Clients must handle unset associations rather than assuming a manager is always present.
 
-## 8. Gán hoặc thay manager bằng PUT
+## 8. Assigning or Replacing a Manager with PUT
 
-Để gán manager cho nhân viên, gửi URI của tài nguyên manager đến association resource:
+To assign a manager to an employee, send the manager resource's URI to the association resource:
 
 ~~~http
 PUT /api/employees/1/manager
@@ -336,7 +336,7 @@ Content-Type: text/uri-list
 http://localhost:8080/api/employees/7
 ~~~
 
-Ví dụ bằng curl:
+Example with curl:
 
 ~~~bash
 curl -i -X PUT \
@@ -345,9 +345,9 @@ curl -i -X PUT \
   http://localhost:8080/api/employees/1/manager
 ~~~
 
-Spring Data REST đọc URI, phân giải tài nguyên đích và gắn nó vào association manager của nhân viên 1.
+Spring Data REST reads the URI, resolves the target resource, and binds it to employee 1's manager association.
 
-Đây là request cập nhật quan hệ. Body không phải JSON:
+This is a relationship update request. The body is not JSON:
 
 ~~~json
 {
@@ -355,20 +355,20 @@ Spring Data REST đọc URI, phân giải tài nguyên đích và gắn nó vào
 }
 ~~~
 
-Nếu gửi JSON thay vì `text/uri-list`, request không khớp media type mà association resource yêu cầu.
+If you send JSON instead of `text/uri-list`, the request does not match the media type required by the association resource.
 
-Vì manager là to-one association, chỉ gửi một URI. Nếu gửi nhiều URI, Spring Data REST trả `400 Bad Request`. Nếu cần bỏ manager hiện tại, dùng DELETE trên association resource khi mapping cho phép association không có giá trị.
+Because manager is a to-one association, send only one URI. If multiple URIs are sent, Spring Data REST returns `400 Bad Request`. To clear the current manager, use DELETE on the association resource when the mapping allows a nullable association.
 
-## 9. Đọc collection association bằng GET
+## 9. Reading a Collection Association with GET
 
-Để đọc các vai trò của nhân viên:
+To read an employee's roles:
 
 ~~~http
 GET /api/employees/1/roles
 Accept: application/hal+json
 ~~~
 
-Response có thể chứa collection representation:
+The response may contain a collection representation:
 
 ~~~json
 {
@@ -397,13 +397,13 @@ Response có thể chứa collection representation:
 }
 ~~~
 
-Tên relation trong `_embedded` có thể được tùy chỉnh bằng metadata relation của resource hoặc repository. Hãy đọc response thực tế và dùng link thay vì hard-code tên key hoặc URI trong client.
+The relation name in `_embedded` can be customized using resource or repository relation metadata. Read actual responses and follow links rather than hardcoding key names or URIs in clients.
 
-Nếu collection lớn, cần cân nhắc pagination hoặc thiết kế riêng cho việc truy vấn. Association resource đọc trạng thái association hiện tại; nó không tự biến mọi collection thành một API tìm kiếm có bộ lọc tùy ý.
+If the collection is large, consider pagination or dedicated query design. Association resources read current association state; they do not automatically turn every collection into an arbitrary filtered search API.
 
-## 10. Thêm phần tử vào collection bằng POST
+## 10. Adding Elements to a Collection with POST
 
-Để thêm vai trò APPROVER vào nhân viên 1, gửi URI của role đến association resource:
+To add the APPROVER role to employee 1, send the role's URI to the association resource:
 
 ~~~http
 POST /api/employees/1/roles
@@ -412,7 +412,7 @@ Content-Type: text/uri-list
 http://localhost:8080/api/roles/3
 ~~~
 
-Ví dụ curl:
+Curl example:
 
 ~~~bash
 curl -i -X POST \
@@ -421,34 +421,34 @@ curl -i -X POST \
   http://localhost:8080/api/employees/1/roles
 ~~~
 
-`POST` được hỗ trợ cho collection association và thêm phần tử mới vào collection. Có thể gửi nhiều URI, mỗi URI trên một dòng:
+`POST` is supported for collection associations and appends new elements to the collection. Multiple URIs can be sent, one per line:
 
 ~~~text
 http://localhost:8080/api/roles/3
 http://localhost:8080/api/roles/4
 ~~~
 
-Đây là thao tác gắn tài nguyên đã tồn tại vào collection. Nó không tạo mới role. Nếu cần tạo role mới, client phải dùng collection resource của repository roles, sau đó theo URI tài nguyên được tạo và liên kết nó với employee.
+This attaches existing resources to the collection. It does not create a new role. If a new role is needed, the client must use the roles repository's collection resource, then follow the created resource's URI and link it to the employee.
 
-Với collection association, dùng POST khi mục tiêu là thêm phần tử mà không gửi lại toàn bộ entity cha.
+For collection associations, use POST when the goal is adding elements without resubmitting the entire parent entity.
 
-## 11. Gỡ association bằng DELETE
+## 11. Removing an Association with DELETE
 
-DELETE trên association resource gỡ liên kết giữa tài nguyên cha và tài nguyên liên quan:
+DELETE on an association resource removes the link between the parent resource and the related resource:
 
 ~~~http
 DELETE /api/employees/1/manager
 ~~~
 
-Đối với manager optional, thao tác này bỏ tham chiếu manager khỏi employee 1. Nó không xóa employee 7 khỏi repository employees.
+For an optional manager, this clears the manager reference from employee 1. It does not delete employee 7 from the employees repository.
 
-Với association resource của collection, DELETE tác động lên association được đại diện bởi endpoint đó. Không suy luận rằng DELETE trên association resource là DELETE item resource của từng phần tử liên quan. Nếu use case cần gỡ một thành viên cụ thể khỏi collection, hãy xác minh semantics của phiên bản và hợp đồng endpoint đang dùng; khi cần semantics riêng, tạo command/controller tường minh.
+For a collection association resource, DELETE acts on the association represented by that endpoint. Do not assume that DELETE on an association resource deletes the item resources of the individual related elements. If a use case requires removing a specific member from a collection, verify the semantics of your version and endpoint contract; when custom semantics are needed, create an explicit command/controller.
 
-Nếu association không optional, Spring Data REST có thể trả `405 Method Not Allowed` khi client cố gỡ association. Ví dụ, một quan hệ bắt buộc theo mô hình miền không thể bị xóa khỏi entity cha bằng association resource.
+If the association is non-optional, Spring Data REST may return `405 Method Not Allowed` when a client attempts to remove it. For instance, a relationship that is mandatory in the domain model cannot be removed from the parent entity via the association resource.
 
-## 12. Tùy chỉnh path và relation bằng @RestResource
+## 12. Customizing Path and Relation with @RestResource
 
-Mặc định, path và relation của association lấy từ tên property. Annotation `@RestResource` cho phép đổi chúng:
+By default, an association's path and relation come from its property name. The `@RestResource` annotation lets you change them:
 
 ~~~java
 import org.springframework.data.rest.core.annotation.RestResource;
@@ -465,14 +465,14 @@ import jakarta.persistence.ManyToOne;
 private Employee manager;
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Path association resource trở thành `/employees/{id}/supervisor`.
-- Relation trong HAL vẫn là `manager`.
+- The association resource path becomes `/employees/{id}/supervisor`.
+- The relation in HAL remains `manager`.
 
-Điều này tách tên URI công khai khỏi tên property Java. Bạn có thể refactor tên field nội bộ mà vẫn giữ path và relation công khai ổn định.
+This decouples public URI names from Java property names. You can refactor internal field names while keeping public paths and relations stable.
 
-Có thể dùng `exported = false` để không công bố association resource:
+You can use `exported = false` to avoid publishing an association resource:
 
 ~~~java
 @ManyToMany
@@ -480,17 +480,17 @@ Có thể dùng `exported = false` để không công bố association resource:
 private Set<Role> internalRoles = new LinkedHashSet<>();
 ~~~
 
-Ẩn association resource sẽ loại bỏ khả năng truy cập công khai thông qua cơ chế export của Spring Data REST. Nếu ứng dụng có projection hoặc serializer khác công bố dữ liệu association, cần kiểm tra riêng các đường xuất dữ liệu đó.
+Hiding an association resource removes public access through Spring Data REST's export mechanism. If the application has projections or other serializers exposing association data, inspect those output paths separately.
 
-## 13. Association resource và quyền sở hữu quan hệ JPA
+## 13. Association Resources and JPA Relationship Ownership
 
-Spring Data REST xử lý request HTTP, nhưng cách quan hệ được lưu vẫn do mapping JPA quyết định.
+Spring Data REST handles HTTP requests, but how relationships are persisted is still governed by JPA mappings.
 
-Với quan hệ `@ManyToOne`, phía chứa foreign key thường là owning side. Trong ví dụ, Employee.manager sở hữu cột `manager_id`.
+For a `@ManyToOne` relationship, the side holding the foreign key is typically the owning side. In the example, `Employee.manager` owns the `manager_id` column.
 
-Với `@ManyToMany`, phía khai báo `@JoinTable` là owning side; phía có `mappedBy` là inverse side. Nếu thay đổi quan hệ trong code Java, cần cập nhật đúng owning side để thay đổi được ghi xuống database.
+For `@ManyToMany`, the side declaring `@JoinTable` is the owning side; the side with `mappedBy` is the inverse side. When modifying relationships in Java code, you must update the owning side for changes to be written to the database.
 
-Khi duy trì quan hệ hai chiều, nên cung cấp domain helper để đồng bộ hai phía:
+When maintaining bidirectional relationships, provide a domain helper to synchronize both sides:
 
 ~~~java
 public void assignManager(Employee newManager) {
@@ -498,23 +498,23 @@ public void assignManager(Employee newManager) {
 }
 ~~~
 
-Ví dụ này chỉ cập nhật owning side của quan hệ manager. Nếu domain model còn có collection subordinates ở phía manager, helper cần cập nhật cả collection đó theo quy tắc miền của ứng dụng.
+This example only updates the owning side of the manager relationship. If the domain model also has a `subordinates` collection on the manager side, the helper should update that collection as well according to the application's domain rules.
 
-Đối với many-to-many, không nên dùng cascade remove một cách tùy tiện. Một role có thể được nhiều nhân viên dùng chung; gỡ liên kết khỏi một employee không có nghĩa là xóa role dùng chung khỏi hệ thống.
+For many-to-many relationships, do not carelessly enable cascade remove. A role can be shared across many employees; unlinking it from one employee does not mean deleting the shared role from the system.
 
-Hãy phân biệt ba thao tác:
+Distinguish three operations:
 
-1. Gỡ quan hệ giữa hai entity.
-2. Xóa entity đích khỏi repository của nó.
-3. Xóa entity cha khỏi repository của nó.
+1. Removing the relationship between two entities.
+2. Deleting the target entity from its repository.
+3. Deleting the parent entity from its repository.
 
-Association resource thực hiện thao tác thứ nhất.
+An association resource performs the first operation.
 
-## 14. Repository exposure và giới hạn API
+## 14. Repository Exposure and API Boundaries
 
-Association resource chỉ là một phần của bề mặt API được Spring Data REST export. Hãy quyết định rõ repository và association nào được công bố.
+Association resources are just one part of the API surface exported by Spring Data REST. Explicitly decide which repositories and associations are published.
 
-Có thể ẩn toàn bộ repository:
+You can hide an entire repository:
 
 ~~~java
 import org.springframework.data.rest.core.annotation.RepositoryRestResource;
@@ -526,7 +526,7 @@ public interface InternalAuditRepository
 }
 ~~~
 
-Hoặc chỉ ẩn association property:
+Or hide only an association property:
 
 ~~~java
 import java.util.List;
@@ -539,31 +539,31 @@ import org.springframework.data.rest.core.annotation.RestResource;
 private List<AuditRecord> auditRecords;
 ~~~
 
-Không nên xem việc một link không xuất hiện là cơ chế bảo mật duy nhất. Client có thể gửi request trực tiếp đến URI nếu biết hoặc đoán được nó. Hãy cấu hình Spring Security cho các đường dẫn association resource và kiểm tra quyền thao tác ở server.
+Never treat the absence of a link as the sole security mechanism. Clients can send requests directly to a URI if they know or guess it. Configure Spring Security for association resource paths and check action permissions on the server.
 
-Ví dụ chính sách có thể yêu cầu người dùng có quyền quản lý nhân sự mới được PUT manager hoặc POST roles. Quyền đọc association cũng có thể khác quyền cập nhật association. Không mặc định rằng có quyền GET item thì tự động có quyền sửa mọi association của item đó.
+For example, a policy may require HR management privileges to PUT a manager or POST roles. Read permissions on an association may also differ from update permissions. Never assume that permission to GET an item automatically grants permission to modify all of its associations.
 
-## 15. Validation và sự kiện khi thay đổi association
+## 15. Validation and Events When Modifying Associations
 
-Một URI hợp lệ về cú pháp chưa chắc là một quan hệ hợp lệ về nghiệp vụ. Ví dụ:
+A syntactically valid URI is not necessarily a business-valid relationship. For example:
 
-- Không cho nhân viên tự làm quản lý của chính mình.
-- Không cho gán quản lý thuộc đơn vị khác.
-- Không cho thêm role đã ngừng hoạt động.
-- Không cho nhân viên đã nghỉ việc nhận thêm vai trò.
-- Không cho tạo vòng lặp trong cây quản lý.
+- An employee must not be their own manager.
+- A manager from a different organizational unit must not be assigned.
+- Inactive roles must not be added.
+- Terminated employees must not receive new roles.
+- Cycles must not be created in the management hierarchy.
 
-Các quy tắc này cần được kiểm tra ở server. Spring Data REST cung cấp repository events và validation integration để ứng dụng phản ứng trước hoặc sau khi entity và association được lưu. Có thể dùng listener hoặc validator phù hợp với phiên bản để kiểm tra invariant trước khi thay đổi được commit.
+These rules must be checked on the server. Spring Data REST provides repository events and validation integration so applications can react before or after entities and associations are saved. You can use listeners or validators appropriate for your version to check invariants before changes are committed.
 
-Không nên chỉ dựa vào giao diện client hoặc việc link association có được công bố hay không. Request PUT/POST vẫn có thể được gửi thủ công.
+Do not rely solely on the client UI or whether an association link is published. Manual PUT/POST requests can still be sent.
 
-Nếu quy tắc liên kết phức tạp, có side effect hoặc cần trả lỗi nghiệp vụ có cấu trúc riêng, một custom controller/application service có thể phù hợp hơn association resource mặc định. Khi đó, hãy giữ logic trong domain/service và để controller chỉ điều phối request.
+If linking rules are complex, have side effects, or need structured business errors, a custom controller/application service may fit better than the default association resource. In that case, keep the logic in the domain/service layer and let the controller only coordinate the request.
 
-## 16. Kiểm thử association resource bằng MockMvc
+## 16. Testing Association Resources with MockMvc
 
-Integration test nên kiểm tra association link trên item resource trước, rồi kiểm tra request thao tác với association.
+Integration tests should verify association links on the item resource first, and then test requests manipulating the association.
 
-Ví dụ xác nhận item resource công bố link:
+Example verifying that an item resource publishes links:
 
 ~~~java
 import org.springframework.hateoas.MediaTypes;
@@ -582,7 +582,7 @@ mockMvc.perform(get("/api/employees/{id}", 1L)
     .andExpect(jsonPath("$._links.roles.href").exists());
 ~~~
 
-Kiểm tra GET association:
+Testing GET on an association:
 
 ~~~java
 mockMvc.perform(get("/api/employees/{id}/manager", 1L)
@@ -590,7 +590,7 @@ mockMvc.perform(get("/api/employees/{id}/manager", 1L)
     .andExpect(status().isOk());
 ~~~
 
-Kiểm tra PUT association bằng URI list:
+Testing PUT on an association with a URI list:
 
 ~~~java
 mockMvc.perform(put("/api/employees/{id}/manager", 1L)
@@ -599,7 +599,7 @@ mockMvc.perform(put("/api/employees/{id}/manager", 1L)
     .andExpect(status().is2xxSuccessful());
 ~~~
 
-Kiểm tra POST collection association:
+Testing POST on a collection association:
 
 ~~~java
 mockMvc.perform(post("/api/employees/{id}/roles", 1L)
@@ -608,67 +608,66 @@ mockMvc.perform(post("/api/employees/{id}/roles", 1L)
     .andExpect(status().is2xxSuccessful());
 ~~~
 
-Các test này giả định ứng dụng có fixture employee và role tương ứng, base path là `/api`, repository và association được export, và cấu hình bảo mật cho phép request. Nếu ứng dụng yêu cầu CSRF, test cần thêm token phù hợp.
+These tests assume the application has matching employee and role fixtures, the base path is `/api`, the repositories and associations are exported, and security configuration permits the requests. If the application requires CSRF, tests must include the appropriate token.
 
-Sau thao tác PUT hoặc POST, nên GET lại association resource để xác nhận quan hệ đã thay đổi đúng. Chỉ kiểm tra status 2xx chưa đủ để chứng minh mapping JPA đã cập nhật đúng owning side.
+After a PUT or POST operation, issue another GET to the association resource to confirm the relationship changed properly. Checking only a 2xx status is not enough to prove the JPA mapping updated the owning side correctly.
 
-## 17. Các trường hợp lỗi cần kiểm thử
+## 17. Error Cases to Test
 
-Ngoài luồng thành công, hãy kiểm tra các tình huống:
+Beyond the happy path, verify these scenarios:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to Verify |
 |---|---|
-| Gửi nhiều URI cho association to-one | `400 Bad Request` |
-| POST vào association to-one | Method không được hỗ trợ |
-| DELETE association không optional | `405 Method Not Allowed` |
-| Dùng JSON body thay cho `text/uri-list` | Request không đáp ứng media type association |
-| URI đích không tồn tại | Request bị từ chối theo cơ chế phân giải tài nguyên |
-| Repository đích không được export hoặc không thể phân giải | Kiểm tra hành vi export và URI mapping |
-| Người dùng không có quyền thay đổi association | Bị từ chối bởi security policy |
-| Association bị ẩn bằng `exported = false` | Link/resource không được công bố qua exporter |
+| Sending multiple URIs to a to-one association | `400 Bad Request` |
+| POST to a to-one association | Method not supported |
+| DELETE on a non-optional association | `405 Method Not Allowed` |
+| Sending a JSON body instead of `text/uri-list` | Request does not match association media type |
+| Non-existent target URI | Request rejected by resource resolution |
+| Target repository not exported or unresolvable | Verify export behavior and URI mapping |
+| User lacks permission to modify the association | Rejected by security policy |
+| Association hidden via `exported = false` | Link/resource not published by the exporter |
 
-Status cụ thể cho các trường hợp lỗi có thể phụ thuộc cấu hình, phiên bản và cách ứng dụng xử lý exception. Hãy kiểm tra response thực tế trong integration test thay vì dựa vào giả định của client.
+Exact status codes for error cases may depend on configuration, version, and how the application handles exceptions. Check actual responses in integration tests rather than relying on client assumptions.
 
-## 18. Khi nào association resource mặc định là chưa đủ?
+## 18. When Default Association Resources Are Not Enough
 
-Association resource phù hợp khi thao tác chủ yếu là gắn hoặc gỡ tham chiếu giữa các tài nguyên đã tồn tại. Nó đặc biệt hữu ích cho CRUD API đơn giản, nơi client cần liên kết entity qua URI.
+Association resources work well when the operation is primarily binding or unbinding references between existing resources. They are especially useful for simple CRUD APIs where clients need to link entities by URI.
 
-Tuy nhiên, có những use case cần workflow nghiệp vụ riêng:
+However, some use cases require dedicated business workflows:
 
-- Gán quản lý phải kiểm tra phân cấp tổ chức và quyền.
-- Thêm thành viên vào nhóm phải kiểm tra quota.
-- Liên kết sản phẩm vào đơn hàng cần tính lại giá hoặc kiểm tra tồn kho.
-- Chuyển quan hệ cần ghi audit hoặc phát sự kiện domain.
-- Một thao tác cần cập nhật nhiều aggregate trong cùng transaction.
+- Assigning a manager must validate organizational hierarchy and permissions.
+- Adding a member to a group must check quotas.
+- Linking a product to an order must recalculate pricing or check inventory.
+- Transferring a relationship must write audit logs or emit domain events.
+- One operation must update multiple aggregates within the same transaction.
 
-Khi đó, không nên cố ép toàn bộ nghiệp vụ vào association resource tự động. Hãy tạo application service và endpoint command rõ ràng, ví dụ `POST /employees/1/manager-assignment`, rồi để service kiểm tra invariant và thực hiện transaction.
+In such cases, do not force all business logic into automatic association resources. Create an application service and an explicit command endpoint, such as `POST /employees/1/manager-assignment`, and let the service enforce invariants and run the transaction.
 
-Association resource vẫn có thể được giữ cho thao tác liên kết đơn giản nếu hợp đồng cho phép. Hãy lựa chọn dựa trên semantics nghiệp vụ, không chỉ dựa trên việc framework có thể tự export endpoint.
+Association resources can still be kept for simple linking operations if the contract permits. Choose based on business semantics, not merely because the framework can auto-export an endpoint.
 
-## 19. Quy trình làm việc với association resource
+## 19. Workflow for Designing Association Resources
 
-Khi thiết kế một association resource trong Spring Data REST, hãy thực hiện theo thứ tự:
+When designing an association resource in Spring Data REST, follow this order:
 
-1. Xác định association là to-one hay collection-valued.
-2. Khai báo mapping JPA đúng owning side và inverse side.
-3. Export repository của tài nguyên cha và các tài nguyên đích cần truy cập.
-4. Đọc item resource để khám phá association link.
-5. Dùng `@RestResource` để ổn định path và relation nếu cần.
-6. Dùng GET để đọc trạng thái association.
-7. Dùng PUT với `text/uri-list` để gắn URI vào association.
-8. Dùng POST với `text/uri-list` để thêm phần tử vào collection association.
-9. Dùng DELETE để gỡ association khi mapping cho phép.
-10. Kiểm tra validation, quyền truy cập và invariant nghiệp vụ ở server.
-11. Kiểm thử cả link, media type, method và trạng thái quan hệ sau thao tác.
-12. Dùng custom controller/application service khi thao tác liên kết có workflow nghiệp vụ phức tạp.
+1. Determine whether the association is to-one or collection-valued.
+2. Declare JPA mappings with the proper owning side and inverse side.
+3. Export repositories for the parent resource and target resources that need to be accessed.
+4. Read the item resource to discover association links.
+5. Use `@RestResource` to stabilize paths and relations if needed.
+6. Use GET to read association state.
+7. Use PUT with `text/uri-list` to bind URIs to the association.
+8. Use POST with `text/uri-list` to add elements to a collection association.
+9. Use DELETE to remove the association when the mapping permits.
+10. Enforce validation, access permissions, and business invariants on the server.
+11. Test links, media types, methods, and post-operation relationship state.
+12. Use custom controllers/application services when linking involves complex business workflows.
 
-Association resource là một phần quan trọng trong cách Spring Data REST biến mô hình miền thành API có thể khám phá. Nó cho client một URI riêng để đọc và quản lý quan hệ, trong khi URI của entity cha và entity đích vẫn giữ vai trò độc lập. Khi hiểu rõ semantics của GET, PUT, POST, DELETE, dùng đúng `text/uri-list`, kiểm soát mapping JPA và bảo vệ các invariant, ứng dụng có thể công bố association API nhất quán mà không biến việc liên kết thành thao tác cập nhật toàn bộ entity.
+Association resources are a key part of how Spring Data REST turns a domain model into a discoverable API. They give clients a dedicated URI to read and manage relationships while keeping parent and target entity URIs independent. By understanding GET, PUT, POST, and DELETE semantics, using `text/uri-list` properly, controlling JPA mappings, and protecting invariants, an application can publish a consistent association API without turning relationship linking into full-entity updates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data REST Reference – Repository resources, Association Resource](https://docs.spring.io/spring-data/rest/reference/repository-resources.html)
 - [Spring Data REST Reference – Customizing exposure](https://docs.spring.io/spring-data/rest/reference/customizing-sdr.html)
 - [Spring Data REST API – Repository event types](https://docs.spring.io/spring-data/rest/docs/current/api/allclasses-index.html)
 - [Spring Data JPA Reference – Defining repository interfaces](https://docs.spring.io/spring-data/jpa/reference/repositories/definition.html)
 - [Spring Data REST Reference – Events](https://docs.spring.io/spring-data/rest/docs/current/reference/html/#events)
-

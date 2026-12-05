@@ -1,12 +1,12 @@
-# Phân giải keyspace bằng KeySpaceResolver
+# Resolving Keyspaces with KeySpaceResolver
 
-Trong Spring Data KeyValue, **keyspace** là namespace chứa các value cùng nhóm. Mỗi entity được định vị bằng keyspace và ID; vì vậy, chọn đúng keyspace là bước quan trọng trước khi adapter đọc hoặc ghi dữ liệu. `KeySpaceResolver` chịu trách nhiệm xác định keyspace cho một kiểu entity theo quy tắc mapping hoặc chiến lược được cấu hình.
+In Spring Data KeyValue, a **keyspace** is a namespace containing values of the same group. Each entity is located by its keyspace and ID; therefore, choosing the right keyspace is a critical step before the adapter reads or writes data. `KeySpaceResolver` is responsible for determining the keyspace for an entity type according to mapping rules or a configured strategy.
 
-Với module `SPRING_DATA_KEY_VALUE`, keyspace giúp tách dữ liệu của các loại entity và tổ chức cách adapter lưu trữ. `@KeySpace` có thể cung cấp tên keyspace tường minh trên entity. Khi cần quy tắc đặt tên riêng, một resolver tùy chỉnh có thể áp dụng quy ước dựa trên kiểu entity hoặc ngữ cảnh ứng dụng. Resolver chỉ giải quyết namespace; nó không sinh ID, không chuyển đổi value và không tuần tự hóa object.
+With the `SPRING_DATA_KEY_VALUE` module, keyspaces help separate data across entity types and organize how the adapter stores entries. `@KeySpace` can provide an explicit keyspace name on an entity. When custom naming rules are required, a custom resolver can apply conventions based on the entity type or application context. The resolver only resolves the namespace; it does not generate IDs, convert values, or serialize objects.
 
-## 1. Keyspace là phần nào của địa chỉ dữ liệu?
+## 1. Which Part of the Data Address Is the Keyspace?
 
-Trong mô hình khóa–giá trị, key thường chỉ có ý nghĩa bên trong một keyspace. Có thể hình dung địa chỉ logic của một entity bằng cặp `(keyspace, id)`:
+In a key-value model, a key usually has meaning only within a keyspace. You can visualize an entity's logical address as a `(keyspace, id)` pair:
 
 ```text
 customers
@@ -17,21 +17,21 @@ orders
   O-900 -> Order(id=O-900, customerId=C-100)
 ```
 
-ID `C-100` trong keyspace `customers` và ID `C-100` trong keyspace `orders` là hai địa chỉ khác nhau. Ngược lại, hai entity cùng dùng keyspace `customers` và ID `C-100` sẽ trỏ tới cùng một vị trí logic trong kho.
+ID `C-100` in the `customers` keyspace and ID `C-100` in the `orders` keyspace are two different addresses. Conversely, two entities sharing the `customers` keyspace and ID `C-100` point to the same logical location in the store.
 
-Keyspace giúp phân nhóm dữ liệu theo loại entity hoặc theo mục đích lưu trữ. Nó không phải tên repository, tên Java package, tên bảng SQL hay tên thuộc tính ID. Một keyspace có thể chứa nhiều value, mỗi value được định vị bằng key riêng.
+Keyspaces help group data by entity type or storage purpose. It is not a repository name, Java package name, SQL table name, or ID property name. A keyspace can contain many values, each located by its own key.
 
-## 2. Vai trò của `KeySpaceResolver`
+## 2. Role of `KeySpaceResolver`
 
-`KeySpaceResolver` là thành phần phân giải tên keyspace từ kiểu entity. Template sử dụng kết quả này để gửi thao tác tới adapter trong đúng namespace. Hợp đồng resolver tập trung vào câu hỏi: “Với entity thuộc kiểu này, cần thao tác trong keyspace nào?”
+`KeySpaceResolver` is the component that resolves a keyspace name from an entity type. The template uses this result to send operations to the adapter in the right namespace. The resolver contract focuses on one question: "For an entity of this type, which keyspace should operations target?"
 
-Quá trình khái niệm:
+Conceptual process:
 
-1. Repository nhận một thao tác trên entity, chẳng hạn `save(customer)` hoặc `findById(id)`.
-2. KeyValue infrastructure xác định kiểu entity liên quan.
-3. Resolver trả về tên keyspace theo metadata hoặc chiến lược đã cấu hình.
-4. Template kết hợp keyspace với ID và chuyển thao tác tới adapter.
-5. Adapter đọc hoặc ghi value trong keyspace được chỉ định.
+1. The repository receives an entity operation, such as `save(customer)` or `findById(id)`.
+2. The KeyValue infrastructure determines the involved entity type.
+3. The resolver returns the keyspace name based on metadata or the configured strategy.
+4. The template combines the keyspace with the ID and forwards the operation to the adapter.
+5. The adapter reads or writes the value in the specified keyspace.
 
 ```mermaid
 sequenceDiagram
@@ -43,23 +43,23 @@ sequenceDiagram
     participant Store as Key-value store
 
     App->>Repo: save(customer)
-    Repo->>Template: yêu cầu lưu entity
-    Template->>Resolver: phân giải keyspace từ kiểu Customer
+    Repo->>Template: request to save entity
+    Template->>Resolver: resolve keyspace from Customer type
     Resolver-->>Template: customers
-    Template->>Template: lấy ID từ metadata entity
-    Template->>Adapter: ghi(keyspace, ID, value)
-    Adapter->>Store: lưu trong customers/C-100
-    Store-->>Adapter: kết quả
-    Adapter-->>Template: kết quả lưu
-    Template-->>Repo: entity đã lưu
-    Repo-->>App: kết quả
+    Template->>Template: extract ID from entity metadata
+    Template->>Adapter: write(keyspace, ID, value)
+    Adapter->>Store: store in customers/C-100
+    Store-->>Adapter: result
+    Adapter-->>Template: save result
+    Template-->>Repo: saved entity
+    Repo-->>App: result
 ```
 
-Sơ đồ cho thấy resolver và metadata ID có hai nhiệm vụ riêng. Resolver xác định namespace; metadata entity xác định thuộc tính ID. Adapter sử dụng cả hai để định vị value.
+The diagram shows that the resolver and ID metadata have two separate responsibilities. The resolver determines the namespace; entity metadata identifies the ID property. The adapter uses both to locate the value.
 
-## 3. Khai báo keyspace tường minh bằng `@KeySpace`
+## 3. Declaring Keyspaces Explicitly with `@KeySpace`
 
-Khi muốn tên keyspace ổn định và dễ đọc, có thể khai báo `@KeySpace` trên entity:
+When you want a stable, readable keyspace name, declare `@KeySpace` on the entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -83,9 +83,9 @@ public class Customer {
 }
 ```
 
-Annotation này cung cấp metadata về keyspace cho entity. Khi mapping context và resolver được cấu hình để sử dụng metadata đó, entity `Customer` sẽ được phân giải vào keyspace `customers`.
+This annotation provides keyspace metadata for the entity. When the mapping context and resolver are configured to use that metadata, the `Customer` entity resolves to the `customers` keyspace.
 
-Một entity khác có thể dùng keyspace riêng:
+Another entity can use its own keyspace:
 
 ```java
 @KeySpace("orders")
@@ -98,25 +98,25 @@ public class Order {
 }
 ```
 
-Việc khai báo tường minh giúp tên keyspace không phụ thuộc vào tên class. Nếu đổi tên `Customer` thành `Client`, keyspace vẫn có thể giữ nguyên `customers`, miễn là metadata và cấu hình tiếp tục giữ tên đó.
+Explicit declaration keeps the keyspace name independent of the class name. If `Customer` is renamed to `Client`, the keyspace can remain `customers`, provided the metadata and configuration continue to retain that name.
 
-## 4. Quy tắc mặc định khi không khai báo keyspace
+## 4. Default Rule When No Keyspace Is Declared
 
-Nếu entity không khai báo `@KeySpace`, keyspace được xác định theo fallback của resolver đang sử dụng. Cấu hình mặc định thường dựa trên tên kiểu entity, nhưng cách tạo tên cụ thể cần được kiểm tra theo implementation và phiên bản Spring Data đang chạy.
+If an entity does not declare `@KeySpace`, the keyspace is determined by the fallback of the resolver in use. The default configuration is typically based on the entity type name, though the exact name formation should be verified against the implementation and Spring Data version running.
 
-Ví dụ, nếu resolver dùng tên class làm fallback, một entity `com.example.Customer` có thể được đưa vào keyspace dựa trên tên lớp đó. Điều này tiện khi thử nghiệm vì không cần khai báo thêm metadata, nhưng có thể tạo ra các thay đổi lưu trữ khi đổi tên hoặc package của lớp.
+For example, if a resolver uses the class name as a fallback, an entity `com.example.Customer` may be placed in a keyspace derived from that class name. This is convenient when prototyping because no extra metadata declaration is needed, but it can cause storage changes when renaming or moving the class to another package.
 
-Vì vậy:
+Therefore:
 
-- Với dữ liệu cần tồn tại ổn định qua các lần refactor, nên cân nhắc khai báo keyspace tường minh.
-- Không nên dựa vào phỏng đoán rằng keyspace mặc định luôn là tên đơn giản của class hoặc luôn là fully qualified name.
-- Khi nâng cấp Spring Data hoặc thay resolver, cần xác minh lại fallback và kiểm tra keyspace thực tế được tạo ra.
+- For data that must remain stable across refactorings, consider declaring the keyspace explicitly.
+- Do not rely on guesses that the default keyspace is always the simple class name or always the fully qualified name.
+- When upgrading Spring Data or switching resolvers, re-verify the fallback and check the actual keyspace produced.
 
-## 5. Tùy chỉnh chiến lược phân giải
+## 5. Customizing the Resolution Strategy
 
-Một ứng dụng có thể cần quy tắc đặt tên keyspace khác với mặc định. Ví dụ, muốn thêm tiền tố theo miền nghiệp vụ hoặc chuẩn hóa tên theo một bảng quy ước. Khi đó có thể triển khai `KeySpaceResolver` tùy chỉnh và cung cấp nó cho cấu hình `KeyValueTemplate` theo cơ chế hỗ trợ của phiên bản đang dùng.
+An application may need a keyspace naming rule different from the default. For example, adding a business-domain prefix or normalizing names according to a convention table. In that case, you can implement a custom `KeySpaceResolver` and supply it to the `KeyValueTemplate` configuration using the mechanism supported by the version in use.
 
-Ví dụ sau minh họa logic phân giải theo annotation trước, rồi fallback theo tên kiểu. Đây là mã minh họa cho chiến lược; cách đăng ký resolver vào template phụ thuộc API cấu hình cụ thể của phiên bản Spring Data:
+The following example illustrates logic that checks the annotation first, then falls back to the type name. This is illustrative strategy code; how to register the resolver with the template depends on the specific configuration API of your Spring Data version:
 
 ```java
 public String resolveKeySpace(Class<?> entityType) {
@@ -130,35 +130,35 @@ public String resolveKeySpace(Class<?> entityType) {
 }
 ```
 
-Trong một triển khai thực tế, lớp resolver sẽ thực hiện hợp đồng `KeySpaceResolver` mà phiên bản Spring Data cung cấp. Cần đảm bảo kiểu trả về và cách lấy metadata tương thích với API đang sử dụng.
+In a real implementation, the resolver class implements the `KeySpaceResolver` contract provided by your Spring Data version. Ensure the return type and metadata lookup match the API in use.
 
-### Các chiến lược thường gặp
+### Common Strategies
 
-| Chiến lược | Ví dụ kết quả | Khi phù hợp |
+| Strategy | Example Result | When Suitable |
 |---|---|---|
-| Tên cố định theo entity | `customers`, `orders` | Ứng dụng có các loại entity ổn định |
-| Dựa trên annotation | Dùng giá trị `@KeySpace` | Muốn khai báo rõ ràng ngay tại domain model |
-| Dựa trên quy ước tên class | `customer`, `order` | Prototype hoặc hệ thống chấp nhận phụ thuộc tên lớp |
-| Thêm namespace ứng dụng | `billing:customers` | Nhiều miền nghiệp vụ cùng dùng một backend |
-| Thêm namespace tenant | `tenant-42:customers` | Dữ liệu cần tách vùng lưu trữ theo tenant và resolver truy cập được tenant context |
+| Fixed name per entity | `customers`, `orders` | Applications with stable entity types |
+| Annotation-based | Uses `@KeySpace` value | When explicit declaration right on the domain model is desired |
+| Class name convention | `customer`, `order` | Prototypes or systems accepting class-name coupling |
+| Adding application namespace | `billing:customers` | Multiple business domains sharing one backend |
+| Adding tenant namespace | `tenant-42:customers` | Data needs storage separation per tenant and the resolver can access tenant context |
 
-Resolver nên trả về tên keyspace không rỗng, ổn định và không va chạm giữa các miền dữ liệu cần tách biệt.
+A resolver should return a non-empty, stable keyspace name that does not collide across data domains that need separation.
 
-## 6. Phân giải keyspace theo tenant
+## 6. Resolving Keyspaces by Tenant
 
-Trong ứng dụng nhiều tenant, cùng một kiểu entity có thể cần namespace khác nhau cho từng khách hàng. Ví dụ:
+In multi-tenant applications, the same entity type may require different namespaces for different customers. For example:
 
 ```text
 tenant-42:customers
-  C-100 -> Customer của tenant 42
+  C-100 -> Customer of tenant 42
 
 tenant-77:customers
-  C-100 -> Customer của tenant 77
+  C-100 -> Customer of tenant 77
 ```
 
-Ở đây, cùng ID `C-100` không gây xung đột vì keyspace khác nhau. Một resolver tùy chỉnh có thể kết hợp tên miền entity với tenant hiện tại để tạo namespace. Tuy nhiên, hợp đồng resolver có thể chỉ nhận `Class<?>`; nếu cần tenant context, ứng dụng phải cung cấp context đó qua cơ chế rõ ràng và bảo đảm có sẵn trong mọi luồng thực thi.
+Here, the same ID `C-100` does not cause a conflict because the keyspaces differ. A custom resolver can combine the entity's domain name with the current tenant to form the namespace. However, the resolver contract may only accept `Class<?>`; if tenant context is required, the application must provide that context via an explicit mechanism and ensure it is available across all execution threads.
 
-Ví dụ logic khái niệm:
+Conceptual logic example:
 
 ```java
 String resolveTenantKeySpace(Class<?> entityType) {
@@ -169,80 +169,79 @@ String resolveTenantKeySpace(Class<?> entityType) {
 }
 ```
 
-`TenantContext` và `resolveBaseKeySpace` trong ví dụ là thành phần do ứng dụng định nghĩa. Khi áp dụng, cần quan tâm:
+`TenantContext` and `resolveBaseKeySpace` in the example are application-defined components. When applying this pattern, pay attention to:
 
-- Tenant context phải được thiết lập trước mọi thao tác repository và được truyền đúng qua async execution.
-- Không được tái sử dụng context của request trước cho request tiếp theo; cần dọn context sau khi xử lý.
-- Mọi thao tác đọc, ghi, xóa và truy vấn của tenant phải dùng cùng quy tắc namespace.
-- Cần xác thực tenant từ nguồn đáng tin cậy; không lấy tenant ID tùy ý từ dữ liệu đầu vào rồi ghép thẳng vào keyspace.
-- Cần tính đến số lượng keyspace tăng theo tenant và khả năng quản lý, dọn dẹp dữ liệu.
+- Tenant context must be established before any repository operation and properly propagated across async execution.
+- Never reuse the previous request's context for the next request; clean up context after processing.
+- Every read, write, delete, and query operation for a tenant must follow the same namespace rule.
+- Validate the tenant from a trusted source; never take an arbitrary tenant ID from input data and concatenate it directly into the keyspace.
+- Account for the number of keyspaces growing with tenant count and how data management and cleanup will scale.
 
-Nếu backend có cơ chế phân vùng hoặc tenant isolation riêng, nên đánh giá cơ chế đó trước khi đưa tenant vào tên keyspace. Keyspace tách namespace logic không tự thay thế kiểm soát truy cập hoặc bảo mật dữ liệu.
+If the backend provides its own partitioning or tenant isolation mechanism, evaluate that mechanism before embedding tenants into keyspace names. Logical namespace separation via keyspaces does not replace access control or data security.
 
-## 7. KeySpaceResolver không sinh ID và không chuyển đổi value
+## 7. `KeySpaceResolver` Does Not Generate IDs or Convert Values
 
-Các thành phần sau có trách nhiệm khác nhau:
+The following components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `KeySpaceResolver` | Xác định namespace/keyspace từ kiểu entity và chiến lược cấu hình |
-| `@Id` và entity metadata | Xác định thuộc tính ID dùng làm key trong keyspace |
-| ID generator (nếu ứng dụng cấu hình) | Tạo giá trị ID mới |
-| Converter | Chuyển đổi kiểu dữ liệu hoặc biểu diễn thuộc tính |
-| Serializer/codec | Mã hóa value thành JSON, byte array hoặc định dạng backend yêu cầu |
-| `KeyValueAdapter` | Thực thi thao tác với backend trong keyspace và key đã xác định |
+| `KeySpaceResolver` | Determines the namespace/keyspace from entity type and configured strategy |
+| `@Id` and entity metadata | Identifies the ID property used as the key inside the keyspace |
+| ID generator (if configured by app) | Generates new ID values |
+| Converter | Converts data types or property representations |
+| Serializer/codec | Encodes values into JSON, byte arrays, or backend-required formats |
+| `KeyValueAdapter` | Executes backend operations within the resolved keyspace and key |
 
-Ví dụ, khi lưu một `Customer` có ID `C-100`, resolver trả về `customers`; metadata lấy `C-100` từ thuộc tính `@Id`; adapter ghi value vào địa chỉ logic `(customers, C-100)`. Resolver không tự tạo `C-100`, không chuyển object thành JSON và không kiểm tra các thuộc tính bên trong value.
+For example, when saving a `Customer` with ID `C-100`, the resolver returns `customers`; metadata extracts `C-100` from the `@Id` property; the adapter writes the value to the logical address `(customers, C-100)`. The resolver does not generate `C-100`, convert the object to JSON, or inspect properties inside the value.
 
-## 8. Ảnh hưởng khi thay đổi keyspace
+## 8. Impact of Changing Keyspaces
 
-Đổi tên keyspace làm thay đổi địa chỉ logic của dữ liệu. Giả sử trước đây entity được lưu trong `customer`, sau đó resolver đổi sang `customers`. Dữ liệu cũ vẫn nằm ở keyspace `customer`; thao tác đọc theo quy tắc mới sẽ tìm ở `customers` và có thể không thấy bản ghi cũ.
+Renaming a keyspace changes the logical address of the data. Suppose an entity was previously stored in `customer`, and later the resolver changes to `customers`. Old data remains in the `customer` keyspace; reads under the new rule will search in `customers` and may fail to find old records.
 
-Thay đổi keyspace cần được xem như một thay đổi cấu trúc lưu trữ. Các bước thường cần thực hiện gồm:
+Changing a keyspace should be treated as a storage structure change. Typical steps include:
 
-1. Xác định keyspace cũ và keyspace mới cho từng kiểu entity.
-2. Xác định cách đọc dữ liệu hiện có từ namespace cũ.
-3. Di chuyển hoặc sao chép value sang namespace mới, giữ nguyên ID và dữ liệu cần thiết.
-4. Xử lý dữ liệu được ghi trong thời gian migration để tránh bỏ sót cập nhật.
-5. Chuyển ứng dụng sang resolver mới và xác minh đọc/ghi trên namespace đích.
-6. Chỉ dọn keyspace cũ sau khi xác nhận dữ liệu và tham chiếu đã được xử lý.
+1. Identify the old keyspace and new keyspace for each entity type.
+2. Determine how to read existing data from the old namespace.
+3. Move or copy values to the new namespace, preserving IDs and necessary data.
+4. Handle data written during the migration window to avoid missed updates.
+5. Switch the application to the new resolver and verify reads/writes on the target namespace.
+6. Clean up the old keyspace only after confirming data and references have been handled.
 
-Với Map adapter, keyspace thường chỉ là vùng dữ liệu trong bộ nhớ của adapter; khởi động lại tiến trình có thể làm mất toàn bộ trạng thái nếu không có cơ chế lưu bền riêng. Với backend bền vững, cần thực hiện migration theo công cụ và bảo đảm của backend đó.
+With the Map adapter, a keyspace is typically just an in-memory data region inside the adapter; restarting the process can lose all state if there is no separate persistence mechanism. With a durable backend, perform migration using that backend's tools and guarantees.
 
-## 9. Lỗi thường gặp và cách kiểm tra
+## 9. Common Errors and How to Verify
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Lưu thành công nhưng tìm theo ID không thấy | Resolver trả về keyspace khác giữa lúc ghi và đọc | Ghi nhận keyspace được resolve cho cùng kiểu entity ở cả hai thao tác |
-| Hai loại entity ghi đè dữ liệu của nhau | Resolver trả cùng keyspace và hai entity có cùng ID | Kiểm tra cặp `(keyspace, id)` và quy tắc namespace |
-| Đổi tên class làm dữ liệu cũ biến mất | Fallback keyspace phụ thuộc tên class | Kiểm tra fallback của resolver và cân nhắc `@KeySpace` tường minh |
-| Dữ liệu tenant xuất hiện sai tenant | Tenant context thiếu, stale hoặc không được truyền qua async | Kiểm tra thiết lập/dọn context và nguồn xác thực tenant |
-| Một số entity không có keyspace hợp lệ | Resolver trả null hoặc chuỗi rỗng | Kiểm tra nhánh fallback và xác thực kết quả resolver |
-| Đổi resolver làm không đọc được dữ liệu trước đó | Namespace mới khác namespace cũ | Lập kế hoạch migration và kiểm tra dữ liệu ở cả hai keyspace |
+| Save succeeds but lookup by ID finds nothing | Resolver returns different keyspaces between write and read | Log the resolved keyspace for the same entity type on both operations |
+| Two entity types overwrite each other's data | Resolver returns the same keyspace and both entities have the same ID | Check the `(keyspace, id)` pair and namespace rules |
+| Renaming a class makes old data disappear | Fallback keyspace depends on class name | Check resolver fallback and consider explicit `@KeySpace` |
+| Tenant data appears for the wrong tenant | Tenant context is missing, stale, or not propagated across async calls | Verify context setup/cleanup and the tenant authentication source |
+| Some entities lack a valid keyspace | Resolver returns null or empty string | Inspect fallback branches and validate resolver output |
+| Switching resolver makes prior data unreadable | New namespace differs from old namespace | Plan a migration and inspect data in both keyspaces |
 
-Khi debug, nên ghi nhận kiểu entity, keyspace sau phân giải và ID trong cùng một thông tin chẩn đoán. Không ghi toàn bộ value nhạy cảm chỉ để theo dõi resolver. Với hệ thống nhiều tenant, log phải tránh làm lộ thông tin định danh tenant không cần thiết.
+When debugging, log the entity type, resolved keyspace, and ID together in the same diagnostic message. Do not log full sensitive values just to trace the resolver. In multi-tenant systems, logs must avoid exposing unnecessary tenant-identifying details.
 
-## 10. Kiểm thử resolver
+## 10. Testing the Resolver
 
-Nên kiểm thử các trường hợp sau:
+Test the following cases:
 
-1. Entity có `@KeySpace` trả về đúng tên namespace được khai báo.
-2. Entity không có annotation đi theo fallback đã chọn.
-3. Hai entity cần tách biệt không vô tình nhận cùng keyspace nếu ID của chúng có thể trùng.
-4. Resolver không trả về null, chuỗi rỗng hoặc tên không hợp lệ theo quy ước backend.
-5. Nếu dùng tenant context, mỗi tenant tạo ra namespace đúng và context được làm sạch sau request.
-6. Cùng một entity trong cùng ngữ cảnh phải được phân giải nhất quán giữa thao tác ghi và đọc.
-7. Kiểm thử tích hợp xác nhận Repository/Template thực sự dùng resolver được cấu hình.
+1. An entity with `@KeySpace` returns the exact declared namespace name.
+2. An entity without the annotation follows the chosen fallback.
+3. Two entities that must remain separated do not accidentally receive the same keyspace if their IDs can overlap.
+4. The resolver never returns null, an empty string, or a name invalid under backend rules.
+5. If using tenant context, each tenant produces the expected namespace and context is cleared after the request.
+6. The same entity in the same context resolves consistently between write and read operations.
+7. Integration tests confirm Repository/Template actually uses the configured resolver.
 
-Một unit test cho resolver chỉ xác minh logic tạo tên. Cần thêm kiểm thử tích hợp với adapter để xác nhận kết quả resolver thực sự điều khiển vị trí lưu trữ. Với `MapKeyValueAdapter`, các kiểm thử này xác minh namespace trong bộ nhớ, không chứng minh độ bền sau khi tiến trình kết thúc.
+A unit test for the resolver only verifies naming logic. Add integration tests with the adapter to confirm the resolver result actually controls the storage location. With `MapKeyValueAdapter`, these tests verify in-memory namespaces and do not prove durability after process termination.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- Keyspace là namespace; địa chỉ logic của entity được tạo từ cặp `(keyspace, id)`.
-- `KeySpaceResolver` xác định keyspace cho kiểu entity theo metadata hoặc chiến lược được cấu hình.
-- `@KeySpace` cung cấp tên tường minh; nếu không có, resolver áp dụng fallback của implementation, thường dựa trên tên kiểu entity.
-- Resolver không sinh ID, không tuần tự hóa value và không thay thế `KeyValueAdapter`.
-- Quy tắc keyspace cần ổn định qua refactor; đổi tên namespace có thể khiến ứng dụng không còn đọc thấy dữ liệu cũ nếu chưa migration.
-- Keyspace theo tenant cần tenant context đáng tin cậy, truyền đúng qua các luồng xử lý và được kiểm tra bảo mật riêng.
-- Kiểm thử cả logic resolver và luồng Repository/Template/Adapter để xác nhận dữ liệu được lưu đúng namespace.
-
+- A keyspace is a namespace; an entity's logical address is formed by the `(keyspace, id)` pair.
+- `KeySpaceResolver` determines the keyspace for an entity type based on metadata or a configured strategy.
+- `@KeySpace` provides an explicit name; without it, the resolver applies its implementation fallback, typically based on the entity type name.
+- The resolver does not generate IDs, serialize values, or replace `KeyValueAdapter`.
+- Keyspace rules should stay stable across refactorings; renaming a namespace can prevent the application from reading old data without migration.
+- Tenant-based keyspaces require reliable tenant context, proper propagation across execution flows, and independent security checks.
+- Test both resolver logic and the Repository/Template/Adapter flow to confirm data is stored in the right namespace.

@@ -1,27 +1,27 @@
-# Giới hạn nhãn số liệu để tránh cardinality cao từ instance_id
+# Bounding Metric Labels to Avoid High Cardinality from instance_id
 
-Trong một service broker, số lượng service instance và binding có thể tăng liên tục theo tenant, môi trường và thời gian. Mỗi instance thường có một `instance_id` duy nhất; mỗi binding và operation cũng có ID riêng. Những ID này rất hữu ích khi điều tra một yêu cầu cụ thể, nhưng nếu đưa trực tiếp vào label của metric, hệ thống monitoring có thể tạo ra hàng trăm nghìn hoặc hàng triệu time series.
+In a service broker, the number of service instances and bindings can grow continuously across tenants, environments, and time. Each instance typically has a unique `instance_id`; each binding and operation also has its own ID. These IDs are essential when investigating a specific request, yet placing them directly into metric labels can cause the monitoring system to create hundreds of thousands or millions of time series.
 
-Với Prometheus và các hệ thống metrics dạng time series, mỗi tổ hợp tên metric cùng tập label values tạo thành một time series riêng. Label có giá trị thay đổi theo từng instance làm số series tăng theo số tài nguyên, dù số loại hoạt động broker thực hiện không thay đổi. Hệ quả là Prometheus tiêu thụ nhiều RAM, CPU, dung lượng lưu trữ và thời gian truy vấn hơn; dashboard và alert cũng trở nên khó quản lý.
+With Prometheus and time-series metrics systems, each combination of metric name and label values forms a distinct time series. A label whose value changes per instance causes series count to grow with resource count, even though the types of work the broker performs do not change. As a result, Prometheus consumes more RAM, CPU, storage, and query time; dashboards and alerts also become hard to manage.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, metric cần giúp trả lời các câu hỏi vận hành như provision mất bao lâu, provider nào đang lỗi, có bao nhiêu operation đang chạy và tỷ lệ bind thành công là bao nhiêu. Các câu hỏi đó thường không cần một time series riêng cho từng `instance_id`. Bài học này trình bày cách thiết kế label có tập giá trị hữu hạn, chuyển định danh chi tiết sang log/trace, đo cardinality và kiểm thử để ngăn metric tăng không kiểm soát.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, metrics must answer operational questions such as how long provisioning takes, which provider is failing, how many operations are running, and what the bind success rate is. Those questions rarely require a separate time series per `instance_id`. This lesson covers designing bounded-value labels, moving granular identifiers to logs/traces, measuring cardinality, and testing to prevent uncontrolled metric growth.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích time series và label cardinality trong Prometheus.
-- Nhận diện `instance_id`, `binding_id`, `operation_id` và các giá trị động có nguy cơ tạo cardinality cao.
-- Ước lượng số time series từ các chiều label và loại metric.
-- Thiết kế metric cho provision, update, bind, unbind, deprovision và provider calls bằng label có tập giá trị giới hạn.
-- Dùng Micrometer trong Spring mà không tạo tag động theo từng instance.
-- Chuyển thông tin định danh cụ thể sang structured logs, traces hoặc exemplars.
-- Hiểu giới hạn của relabeling và cách giảm cardinality ở ingestion khi cần khắc phục khẩn cấp.
-- Xây dựng dashboard, alert và test để phát hiện cardinality tăng bất thường.
+- Explain time series and label cardinality in Prometheus.
+- Identify `instance_id`, `binding_id`, `operation_id`, and dynamic values that risk creating high cardinality.
+- Estimate time series count from label dimensions and metric types.
+- Design metrics for provision, update, bind, unbind, deprovision, and provider calls using bounded label sets.
+- Use Micrometer in Spring without creating dynamic per-instance tags.
+- Move specific identifiers to structured logs, traces, or exemplars.
+- Understand the limits of relabeling and how to reduce ingestion cardinality for emergency mitigation.
+- Build dashboards, alerts, and tests to detect abnormal cardinality growth.
 
-## 1. Time series và cardinality là gì?
+## 1. What Are Time Series and Cardinality?
 
-Trong Prometheus, một time series được xác định bởi metric name và toàn bộ label set của nó. Ví dụ:
+In Prometheus, a time series is uniquely identified by its metric name and complete label set. For example:
 
 ```text
 service_broker_operations_total{
@@ -31,9 +31,9 @@ service_broker_operations_total{
 }
 ```
 
-Time series này đại diện cho tổng số thao tác provision thành công của service `postgresql`. Khi counter tăng theo thời gian, Prometheus lưu các sample mới cho cùng series đó.
+This time series represents the total number of successful provision operations for the `postgresql` service. As the counter increases over time, Prometheus stores new samples for that same series.
 
-Nếu thêm label `instance_id`, mỗi service instance có thể tạo một series riêng:
+If you add an `instance_id` label, every service instance can create a separate series:
 
 ```text
 service_broker_operations_total{
@@ -44,97 +44,97 @@ service_broker_operations_total{
 }
 ```
 
-Instance tiếp theo có ID khác sẽ tạo một label set khác và do đó tạo một time series mới. Nếu broker có 100.000 instance, metric này có thể có tới 100.000 series chỉ cho cùng một tổ hợp operation/outcome/service.
+The next instance with a different ID produces a different label set and therefore a new time series. If the broker manages 100,000 instances, this metric can reach 100,000 series for just one combination of operation/outcome/service.
 
-**Cardinality** của một label là số giá trị khác nhau mà label đó có thể nhận. Cardinality của một metric phụ thuộc số tổ hợp label set thực tế. Một label có vài giá trị cố định thường dễ kiểm soát; một label chứa ID duy nhất theo request hoặc tài nguyên thường có cardinality rất cao.
+**Cardinality** of a label is the number of distinct values that label can take. The cardinality of a metric depends on the number of realized label-set combinations. A label with a few fixed values is easy to control; a label holding unique per-request or per-resource IDs usually has very high cardinality.
 
-### 1.1. Cardinality tăng theo tổ hợp label
+### 1.1. Cardinality Multiplies Across Label Combinations
 
-Giả sử một metric có các chiều:
+Suppose a metric has these dimensions:
 
-- `operation`: 5 giá trị (`provision`, `update`, `deprovision`, `bind`, `unbind`).
-- `outcome`: 3 giá trị (`success`, `failure`, `retry`).
-- `service`: 4 offering.
-- `instance_id`: 50.000 giá trị.
+- `operation`: 5 values (`provision`, `update`, `deprovision`, `bind`, `unbind`).
+- `outcome`: 3 values (`success`, `failure`, `retry`).
+- `service`: 4 offerings.
+- `instance_id`: 50,000 values.
 
-Số tổ hợp tối đa theo tích các chiều là:
+The maximum combinations from the Cartesian product of dimensions is:
 
 ```text
-5 × 3 × 4 × 50.000 = 3.000.000 time series
+5 × 3 × 4 × 50,000 = 3,000,000 time series
 ```
 
-Đây là ước lượng upper bound nếu mọi tổ hợp đều xuất hiện. Thực tế có thể thấp hơn, nhưng chỉ một label ID duy nhất cũng có thể làm series count tăng gần tuyến tính theo số instance. Khi nhiều metric cùng mang label đó, chi phí bị nhân lên ở từng metric.
+This is an upper-bound estimate if every combination occurs. Actual counts may be lower, yet a single unique ID label still causes series count to scale nearly linearly with instance count. When multiple metrics carry that label, the cost multiplies across every metric.
 
-### 1.2. Cardinality khác số sample
+### 1.2. Cardinality Differs from Sample Count
 
-Một time series có thể nhận hàng nghìn sample theo thời gian mà không tạo hàng nghìn series mới. Vấn đề chính của label động là mỗi giá trị mới tạo ra một series mới, làm tăng số series đang hoạt động và churn khi tài nguyên được tạo/xóa.
+One time series can ingest thousands of samples over time without creating thousands of new series. The core issue with dynamic labels is that every new value creates a new series, increasing active series count and churn as resources are created and deleted.
 
-Vì vậy, metric counter tăng theo từng request thường vẫn ổn nếu label set được giữ ổn định. Việc thêm `request_id` hoặc `instance_id` khiến mỗi request/instance tạo một series khác nhau mới là nguyên nhân cardinality tăng.
+Consequently, a counter incremented on every request is usually fine if its label set remains stable. Adding `request_id` or `instance_id` so each request/instance spawns a distinct series is what drives cardinality growth.
 
-## 2. Vì sao `instance_id` không phù hợp làm metric label?
+## 2. Why Is `instance_id` Unsuitable as a Metric Label?
 
-`instance_id` thường là định danh do platform cấp cho từng service instance. Nó có các đặc điểm:
+`instance_id` is typically a platform-assigned identifier for each service instance. It has these characteristics:
 
-- Hầu như mỗi instance có một giá trị khác nhau.
-- Số lượng instance tăng theo tenant và thời gian.
-- Instance bị deprovision nhưng series cũ vẫn có thể tồn tại trong retention window.
-- Một số môi trường test tạo/xóa instance liên tục, làm series churn tăng mạnh.
-- Mỗi metric mang ID đó lại tạo thêm một nhóm series khác.
+- Nearly every instance has a distinct value.
+- Instance counts grow across tenants and over time.
+- Deprovisioned instances still leave old series alive through the retention window.
+- Test environments continuously creating/deleting instances drive high series churn.
+- Every metric carrying that ID creates yet another set of series.
 
-Các định danh tương tự cần tránh làm label metric:
+Similar identifiers to avoid as metric labels:
 
-| Giá trị | Lý do rủi ro |
+| Value | Risk Reason |
 |---|---|
-| `instance_id` | Một giá trị riêng cho từng service instance. |
-| `binding_id` | Mỗi binding thường có ID riêng; số binding có thể rất lớn. |
-| `operation_id` | Mỗi lần provision/update/deprovision có thể tạo operation mới. |
-| `request_id`, `correlation_id`, `trace_id` | Thường duy nhất theo request hoặc trace. |
-| `tenant_id`, `organization_guid`, `space_guid` | Có thể tăng theo số khách hàng/tổ chức và vòng đời hệ thống. |
-| `resource_name`, `pod_name`, `namespace` | Có thể thay đổi theo lần deploy hoặc từng tenant. |
-| URL đầy đủ, hostname, SQL, exception message | Giá trị động, khó giới hạn và có thể chứa dữ liệu nhạy cảm. |
+| `instance_id` | A unique value per service instance. |
+| `binding_id` | Each binding typically has its own ID; binding counts can be very large. |
+| `operation_id` | Every provision/update/deprovision can generate a new operation. |
+| `request_id`, `correlation_id`, `trace_id` | Typically unique per request or trace. |
+| `tenant_id`, `organization_guid`, `space_guid` | Can grow with customer/organization count and system lifetime. |
+| `resource_name`, `pod_name`, `namespace` | Can vary per deployment or per tenant. |
+| Full URL, hostname, SQL, exception message | Dynamic values, hard to bound, and may contain sensitive data. |
 
-Hash hoặc rút ngắn `instance_id` không giải quyết cardinality. Nếu mỗi ID vẫn ánh xạ tới một giá trị khác nhau, số series vẫn gần như không đổi; chỉ chuỗi label ngắn hơn.
+Hashing or truncating `instance_id` does not solve cardinality. If each ID still maps to a distinct value, the number of series stays nearly unchanged; only the label string gets shorter.
 
-### 2.1. Không phải mọi label có nhiều giá trị đều sai
+### 2.1. Not Every Multi-Valued Label Is Wrong
 
-Label hữu ích khi nó biểu diễn một chiều phân tích có tập giá trị được kiểm soát. Ví dụ `operation=provision|update|bind`, `outcome=success|failure`, `provider=postgres|redis` có thể hữu ích cho dashboard và alert.
+A label is useful when it represents an analytical dimension with a controlled value set. For instance, `operation=provision|update|bind`, `outcome=success|failure`, `provider=postgres|redis` are valuable for dashboards and alerts.
 
-Tuy nhiên, một chiều tưởng như hữu hạn vẫn có thể trở nên động nếu giá trị lấy trực tiếp từ cấu hình tenant hoặc catalog do người dùng tự tạo. Cần xác định giới hạn số service/plan/provider được phép và chuẩn hóa giá trị trước khi đưa vào metric.
+However, an apparently bounded dimension can still become dynamic if values come directly from tenant configuration or user-created catalogs. Define limits on allowed services/plans/providers and normalize values before emitting metrics.
 
-## 3. Chọn label có cardinality thấp và ý nghĩa vận hành
+## 3. Choosing Low-Cardinality Labels with Operational Meaning
 
-Một metric tốt trả lời một câu hỏi vận hành cụ thể. Chỉ thêm label khi dashboard, alert hoặc truy vấn thực sự cần phân tách theo chiều đó.
+A good metric answers a specific operational question. Add a label only when dashboards, alerts, or queries genuinely need to slice by that dimension.
 
-Các label thường phù hợp với service broker nếu được giới hạn:
+Labels typically suitable for a service broker when bounded:
 
-| Label | Giá trị đề xuất | Cách kiểm soát |
+| Label | Recommended Values | How to Control |
 |---|---|---|
-| `operation` | `provision`, `update`, `deprovision`, `bind`, `unbind` | Enum trong code, không dùng tên method tùy ý. |
-| `outcome` | `success`, `failure`, `retrying` | Chuẩn hóa từ trạng thái nội bộ. |
-| `state` | `queued`, `running`, `retry_wait`, `reconciling`, `succeeded`, `failed` | Tập state cố định trong broker. |
-| `service` | `postgresql`, `redis`, `rabbitmq` | Chỉ dùng service key đã được allowlist và giới hạn số offering. |
-| `plan` | `small`, `standard`, `large` | Chỉ dùng plan key đã được kiểm soát; cân nhắc bỏ nếu số plan động. |
-| `provider` | `aws-rds`, `azure-db`, `kubernetes-operator` | Alias cố định, không dùng endpoint hoặc account ID. |
-| `error_code` | `rate_limited`, `timeout`, `unauthorized`, `quota_exceeded` | Ánh xạ exception vào enum ổn định. |
-| `http_status_class` | `2xx`, `4xx`, `5xx` | Nhóm status code thay vì lưu mọi giá trị hoặc response text. |
+| `operation` | `provision`, `update`, `deprovision`, `bind`, `unbind` | Code enum, not arbitrary method names. |
+| `outcome` | `success`, `failure`, `retrying` | Normalized from internal state. |
+| `state` | `queued`, `running`, `retry_wait`, `reconciling`, `succeeded`, `failed` | Fixed state set in the broker. |
+| `service` | `postgresql`, `redis`, `rabbitmq` | Only allowlisted service keys with bounded offerings. |
+| `plan` | `small`, `standard`, `large` | Only controlled plan keys; consider omitting if plans are dynamic. |
+| `provider` | `aws-rds`, `azure-db`, `kubernetes-operator` | Fixed aliases, not endpoints or account IDs. |
+| `error_code` | `rate_limited`, `timeout`, `unauthorized`, `quota_exceeded` | Map exceptions to a stable enum. |
+| `http_status_class` | `2xx`, `4xx`, `5xx` | Group status codes rather than storing every code or response text. |
 
-Một quy tắc thực tế: label phải có tập giá trị tối đa có thể liệt kê và review được. Nếu không thể trả lời “label này có tối đa bao nhiêu giá trị trong production?”, không nên thêm nó vào metric trước khi có giới hạn rõ ràng.
+A practical rule: every label must have a maximum value set you can enumerate and review. If you cannot answer “what is the maximum number of values for this label in production?”, do not add it to a metric until clear bounds exist.
 
-### 3.1. Label không nên chứa thông tin bí mật hoặc nội dung tự do
+### 3.1. Labels Must Not Contain Secrets or Free-Form Text
 
-Không dùng password, token, connection URI, email, SQL, exception message hoặc raw request parameter làm label. Ngoài cardinality, các giá trị này có thể làm lộ dữ liệu nhạy cảm qua Prometheus, Grafana, remote write hoặc alert notification.
+Do not use passwords, tokens, connection URIs, emails, SQL, exception messages, or raw request parameters as labels. Beyond cardinality, these values can leak sensitive data through Prometheus, Grafana, remote write, or alert notifications.
 
-Không dùng `description` do người dùng cấu hình làm label. Nếu cần phân nhóm lỗi, ánh xạ sang một `error_code` hữu hạn do broker định nghĩa.
+Do not use user-configured `description` fields as labels. To group errors, map them to a bounded broker-defined `error_code`.
 
-### 3.2. Phân biệt `instance` target label với `instance_id` OSB
+### 3.2. Distinguishing the `instance` Target Label from OSB `instance_id`
 
-Prometheus thường có label `instance` để chỉ target được scrape, thường là địa chỉ host:port của broker hoặc exporter. Đây là metadata target do Prometheus gắn vào sample. Nó khác `instance_id` của service instance trong OSB.
+Prometheus commonly uses an `instance` label to identify the scraped target—usually the host:port address of the broker or exporter. This is target metadata attached to samples by Prometheus. It is different from OSB's service instance `instance_id`.
 
-Không đổi target label `instance` thành một danh sách service instance ID. Với broker chạy nhiều replica, target label có thể phân biệt replica broker; `instance_id` vẫn nên được giữ ngoài metric label.
+Do not repurpose the target `instance` label as a list of service instance IDs. For a multi-replica broker, target labels distinguish broker replicas; `instance_id` should still stay out of metric labels.
 
-## 4. Ví dụ metric xấu và metric tốt
+## 4. Bad vs. Good Metric Examples
 
-### 4.1. Thiết kế gây cardinality cao
+### 4.1. High-Cardinality Design
 
 ```text
 service_broker_operation_duration_seconds{
@@ -146,9 +146,9 @@ service_broker_operation_duration_seconds{
 }
 ```
 
-Mỗi instance/operation/tenant có thể tạo một chuỗi label set mới. Metric này còn kết hợp nhiều ID duy nhất, làm số tổ hợp tăng theo từng lần chạy.
+Every instance/operation/tenant creates a new label set. This metric also combines multiple unique IDs, causing combinations to grow with each execution.
 
-### 4.2. Thiết kế có label bounded
+### 4.2. Bounded-Label Design
 
 ```text
 service_broker_operation_duration_seconds{
@@ -159,9 +159,9 @@ service_broker_operation_duration_seconds{
 }
 ```
 
-Metric này trả lời câu hỏi thời gian provision của PostgreSQL thành công qua provider Postgres. Có thể tổng hợp p50/p95/p99 theo service, provider và operation mà không tạo một series cho từng instance.
+This metric answers how long successful PostgreSQL provisions take via the Postgres provider. You can aggregate p50/p95/p99 by service, provider, and operation without creating a series per instance.
 
-### 4.3. Ví dụ metric cho các hoạt động broker
+### 4.3. Example Metrics for Broker Activities
 
 ```text
 service_broker_requests_total{
@@ -189,44 +189,44 @@ service_broker_provider_requests_total{
 }
 ```
 
-Tên metric và label là quy ước minh họa. Cần thống nhất naming convention trong broker, ví dụ counter kết thúc bằng `_total`, duration dùng đơn vị giây và label `outcome` có tập giá trị cố định.
+Metric and label names here are illustrative conventions. Standardize naming conventions across the broker—for example, counters ending in `_total`, durations in seconds, and `outcome` having a fixed set of values.
 
-## 5. Ước lượng và đặt ngân sách cardinality
+## 5. Estimating and Budgeting Cardinality
 
-Trước khi thêm một metric mới, liệt kê số giá trị tối đa của từng label và nhân chúng để ước lượng số tổ hợp. Ví dụ:
+Before adding a new metric, list the maximum number of values for each label and multiply them to estimate combinations. For example:
 
-| Metric | Label dimensions | Ước lượng tổ hợp tối đa |
+| Metric | Label Dimensions | Max Estimated Combinations |
 |---|---|---:|
-| Request counter | 5 operation × 3 outcome × 4 service | 60 |
-| Operation gauge | 5 operation × 4 service × 6 state | 120 |
-| Provider latency | 4 provider × 5 operation × 3 outcome | 60 |
-| Metric có instance ID | 5 operation × 3 outcome × 4 service × 50.000 instance | 3.000.000 |
+| Request counter | 5 operations × 3 outcomes × 4 services | 60 |
+| Operation gauge | 5 operations × 4 services × 6 states | 120 |
+| Provider latency | 4 providers × 5 operations × 3 outcomes | 60 |
+| Metric with instance ID | 5 operations × 3 outcomes × 4 services × 50,000 instances | 3,000,000 |
 
-Ước lượng này chưa tính số series của histogram, quantile hoặc các metric bổ sung do instrumentation tạo ra. Histogram classic có nhiều series bucket, cộng thêm series `_sum` và `_count` cho mỗi label set; vì vậy một histogram có cùng label set thường tốn nhiều series hơn một counter/gauge đơn giản.
+This estimate excludes extra series from histograms, quantiles, or instrumentation-generated metrics. Classic histograms add multiple bucket series plus `_sum` and `_count` per label set; thus a histogram with the same label set costs far more series than a simple counter or gauge.
 
-### 5.1. Lập ngân sách theo metric và toàn broker
+### 5.1. Budgeting per Metric and Broker-Wide
 
-Nên đặt ngân sách dựa trên:
+Base your budget on:
 
-- Số service offering và plan được phép công bố.
-- Số loại operation và state cố định.
-- Số provider adapter.
-- Số replica broker và target scrape.
-- Số metric counter/gauge/timer/histogram được tạo.
-- Bucket count của histogram và cách backend lưu native/classic histogram.
-- Tần suất tạo/xóa instance và thời gian retention của series cũ.
+- Number of allowed advertised service offerings and plans.
+- Number of fixed operation types and states.
+- Number of provider adapters.
+- Number of broker replicas and scrape targets.
+- Number of counter/gauge/timer/histogram meters created.
+- Histogram bucket counts and how the backend stores native/classic histograms.
+- Instance creation/deletion frequency and retention period of old series.
 
-Không có một ngưỡng cardinality phù hợp cho mọi cluster Prometheus. Ngân sách cần dựa trên tài nguyên, scrape interval, retention, remote write và số tenant thực tế. Quan trọng là theo dõi xu hướng active series và series churn, không chỉ chụp một con số tại một thời điểm.
+No single cardinality threshold fits every Prometheus cluster. Budgets must reflect actual resources, scrape intervals, retention, remote write, and tenant count. Crucially, monitor trends in active series and series churn rather than taking a single point-in-time snapshot.
 
-### 5.2. Chú ý series churn
+### 5.2. Watch Series Churn
 
-Ngay cả khi số instance đang active ổn định, mỗi lần tạo instance mới với label ID mới rồi deprovision instance cũ vẫn tạo series mới. Series cũ tiếp tục chiếm dữ liệu trong retention window. Do đó, một metric theo `instance_id` có thể gây chi phí lưu trữ tăng theo tổng số instance từng xuất hiện, không chỉ số instance đang hoạt động.
+Even when active instance counts stay steady, creating new instances with new ID labels and deprovisioning old ones continually spawns new series. Old series persist throughout the retention window. Thus, a metric keyed by `instance_id` incurs storage costs proportional to total instances ever created, not just currently active instances.
 
-## 6. Instrumentation trong Spring với Micrometer
+## 6. Instrumentation in Spring with Micrometer
 
-Spring Boot Actuator thường dùng Micrometer làm facade metrics. Khi tạo Counter, Timer hoặc Gauge, các tag được chuyển thành label trong backend Prometheus. Vì vậy, không thêm ID động vào `.tag()` hoặc `.tags()`.
+Spring Boot Actuator commonly uses Micrometer as its metrics facade. When creating a `Counter`, `Timer`, or `Gauge`, tags become labels in the Prometheus backend. Therefore, never pass dynamic IDs into `.tag()` or `.tags()`.
 
-### 6.1. Ví dụ Counter an toàn
+### 6.1. Safe Counter Example
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -275,9 +275,9 @@ public class BrokerMetrics {
 }
 ```
 
-Các hàm normalize là ví dụ allowlist. Trong production, có thể dùng enum hoặc metric key được cấu hình khi broker khởi động. Điều quan trọng là giá trị tag không được lấy nguyên vẹn từ ID, parameters hoặc nội dung lỗi của request.
+These normalize methods are allowlist examples. In production, you can use enums or metric keys configured at broker startup. Crucially, tag values must never come verbatim from request IDs, parameters, or error text.
 
-### 6.2. Ví dụ Timer không gắn instance ID
+### 6.2. Timer Example Without Instance ID
 
 ```java
 Timer.builder("service_broker_operation_duration")
@@ -289,9 +289,9 @@ Timer.builder("service_broker_operation_duration")
         .record(duration);
 ```
 
-`serviceMetricKey` phải là key có tập giá trị giới hạn, không phải `instance_id` hoặc tên resource tùy ý. Timer có thể được export thành histogram/summary tùy cấu hình registry; hãy xem số series thực tế sau khi bật histogram.
+`serviceMetricKey` must be a bounded-value key, not `instance_id` or an arbitrary resource name. `Timer` may export as a histogram or summary depending on registry settings; inspect actual series counts after enabling histograms.
 
-### 6.3. Ví dụ sai: tag theo từng instance
+### 6.3. Bad Example: Tagging Per Instance
 
 ```java
 Counter.builder("service_broker_provision_total")
@@ -300,17 +300,17 @@ Counter.builder("service_broker_provision_total")
         .increment();
 ```
 
-Đoạn code này tạo meter riêng cho mỗi `instance_id`. Khi số instance tăng, MeterRegistry giữ nhiều meter hơn và Prometheus nhận nhiều series hơn. Không dùng hash hoặc substring của ID để né vấn đề; hãy bỏ ID khỏi metric dimension.
+This code creates a separate meter for every `instance_id`. As instances grow, `MeterRegistry` holds more meters and Prometheus receives more series. Do not hash or take substrings of the ID to dodge the issue; remove the ID from metric dimensions altogether.
 
-### 6.4. Tránh dynamic tag trong exception handler
+### 6.4. Avoiding Dynamic Tags in Exception Handlers
 
-Không viết:
+Do not write:
 
 ```java
 .tag("error", exception.getMessage())
 ```
 
-Exception message có thể chứa resource name, URL, SQL, provider request ID hoặc dữ liệu thay đổi theo mỗi request. Hãy ánh xạ sang enum:
+Exception messages can contain resource names, URLs, SQL, provider request IDs, or per-request data. Map them to an enum instead:
 
 ```java
 String errorCode = switch (providerError.category()) {
@@ -322,15 +322,15 @@ String errorCode = switch (providerError.category()) {
 };
 ```
 
-Giữ chi tiết exception đã làm sạch trong log/trace theo quyền truy cập; metric chỉ dùng `error_code` hữu hạn.
+Keep sanitized exception details in access-controlled logs/traces; metrics should use only a bounded `error_code`.
 
-## 7. Đưa instance_id vào logs và traces thay vì metric labels
+## 7. Moving `instance_id` to Logs and Traces Instead of Metric Labels
 
-Không gắn `instance_id` vào metric không có nghĩa là bỏ khả năng điều tra một instance cụ thể. Logs và traces phù hợp hơn cho các sự kiện có định danh duy nhất.
+Omitting `instance_id` from metrics does not mean giving up the ability to investigate a specific instance. Logs and traces are far better suited for events carrying unique identifiers.
 
-### 7.1. Structured logs
+### 7.1. Structured Logs
 
-Log có cấu trúc có thể giữ các trường:
+Structured logs can hold fields such as:
 
 ```json
 {
@@ -345,78 +345,78 @@ Log có cấu trúc có thể giữ các trường:
 }
 ```
 
-Đây là ví dụ log nội bộ, không phải metric sample. Log store có thể tìm theo `instance_id` khi điều tra. Cần giới hạn quyền truy cập, retention và bảo vệ dữ liệu định danh; tuyệt đối không đưa credentials hoặc token vào log.
+This is an internal log example, not a metric sample. The log store can search by `instance_id` during investigations. Restrict access, configure retention, and protect identifying data; never put credentials or tokens in logs.
 
-### 7.2. Distributed tracing
+### 7.2. Distributed Tracing
 
-Một trace có thể nối request từ platform tới broker, worker và provider adapter. Span có thể chứa thuộc tính như `osb.instance_id`, `osb.operation_id`, `osb.service_id` và `provider.request_id` để tìm một workflow cụ thể.
+A trace can connect a request from the platform to the broker, worker, and provider adapter. Spans can carry attributes such as `osb.instance_id`, `osb.operation_id`, `osb.service_id`, and `provider.request_id` to locate a specific workflow.
 
-Các thuộc tính này không nên tự động được chuyển thành metric label. Một số backend tracing cho phép truy vấn attribute nhưng việc index toàn bộ giá trị duy nhất cũng có thể phát sinh chi phí. Cần áp dụng sampling, retention và indexing policy phù hợp; không ghi secret vào span attribute.
+These attributes should not be automatically converted into metric labels. Some tracing backends allow querying attributes, though indexing every unique value also carries cost. Apply appropriate sampling, retention, and indexing policies; never record secrets in span attributes.
 
-### 7.3. Exemplars liên kết metric với trace
+### 7.3. Exemplars Linking Metrics to Traces
 
-Exemplar cho phép một sample histogram/counter mang tham chiếu tới trace ID mà không biến trace ID thành label của toàn bộ time series. Khi backend và instrumentation hỗ trợ, dashboard có thể điều hướng từ một điểm latency bất thường tới trace đại diện.
+Exemplars let a histogram/counter sample carry a reference to a trace ID without turning the trace ID into a label across the entire time series. When supported by the backend and instrumentation, dashboards can jump from an anomalous latency point directly to a representative trace.
 
-Exemplar không thay thế log/trace storage và không bảo đảm mọi backend đều hỗ trợ cùng cách truy vấn. Tuy nhiên, đây là cách hữu ích để giữ metric cardinality thấp mà vẫn có đường đi tới một lần request cụ thể.
+Exemplars do not replace log/trace storage and are not guaranteed to work identically across all backends. Still, they are a useful way to keep metric cardinality low while preserving a path to a specific request execution.
 
-## 8. Thiết kế metric cho vòng đời OSB
+## 8. Designing Metrics for the OSB Lifecycle
 
-Một bộ metric có thể bao phủ các câu hỏi chính mà không cần định danh từng instance.
+A metric set can cover key questions without identifying individual instances.
 
-| Metric | Loại | Label bounded gợi ý | Câu hỏi trả lời |
+| Metric | Type | Suggested Bounded Labels | Question Answered |
 |---|---|---|---|
-| `service_broker_operations_total` | Counter | `operation`, `service`, `outcome` | Có bao nhiêu thao tác theo loại và kết quả? |
-| `service_broker_operation_duration_seconds` | Timer/Histogram | `operation`, `service`, `outcome` | Provision/update/bind mất bao lâu? |
-| `service_broker_operations_in_progress` | Gauge | `operation`, `service`, `state` | Có bao nhiêu operation đang ở từng state? |
-| `service_broker_provider_requests_total` | Counter | `provider`, `operation`, `outcome` | Provider nào đang lỗi hoặc bị rate limit? |
-| `service_broker_provider_request_duration_seconds` | Histogram | `provider`, `operation`, `outcome` | Provider latency thay đổi thế nào? |
-| `service_broker_last_operation_polls_total` | Counter | `state`, `operation` | Platform polling với tần suất và state nào? |
-| `service_broker_outbox_pending` | Gauge | `event_type` | Có bao nhiêu event đang chờ dispatch? |
-| `service_broker_active_instances` | Gauge | `service`, `plan`, `state` | Có bao nhiêu instance active theo offering/plan? |
+| `service_broker_operations_total` | Counter | `operation`, `service`, `outcome` | How many operations by type and outcome? |
+| `service_broker_operation_duration_seconds` | Timer/Histogram | `operation`, `service`, `outcome` | How long do provision/update/bind take? |
+| `service_broker_operations_in_progress` | Gauge | `operation`, `service`, `state` | How many operations are in each state? |
+| `service_broker_provider_requests_total` | Counter | `provider`, `operation`, `outcome` | Which provider is failing or rate-limited? |
+| `service_broker_provider_request_duration_seconds` | Histogram | `provider`, `operation`, `outcome` | How is provider latency changing? |
+| `service_broker_last_operation_polls_total` | Counter | `state`, `operation` | At what rate and states is the platform polling? |
+| `service_broker_outbox_pending` | Gauge | `event_type` | How many events are waiting to be dispatched? |
+| `service_broker_active_instances` | Gauge | `service`, `plan`, `state` | How many active instances exist by offering/plan? |
 
-Metric `active_instances` cần được tính từ aggregate hoặc state store theo chu kỳ, không tạo một Gauge meter riêng cho mỗi instance. Nếu service/plan có thể được tenant tự tạo không giới hạn, không dùng raw name làm label; chuẩn hóa sang nhóm hữu hạn hoặc bỏ chiều đó.
+The `active_instances` metric must be computed periodically from an aggregate or state store, not by creating a separate `Gauge` meter per instance. If services/plans can be created unboundedly by tenants, do not use raw names as labels; normalize to bounded categories or drop that dimension.
 
-### 8.1. Đo operation đang chạy mà không tạo meter theo instance
+### 8.1. Measuring Running Operations Without Per-Instance Meters
 
-Có thể dùng gauge tổng số operation theo loại và state. Khi operation bắt đầu, tăng gauge; khi operation kết thúc hoặc chuyển state, cập nhật đúng counter/gauge tương ứng. Cần bảo đảm update metric không bị lệch khi worker restart; nếu gauge chỉ ở memory của process, nó không phải nguồn dữ liệu bền vững. Với số liệu cần phản ánh chính xác qua nhiều replica, có thể tính từ operation store và export aggregate theo chu kỳ.
+You can use a gauge for total operations by type and state. When an operation starts, update the gauge; when it finishes or changes state, update the corresponding counter/gauge. Ensure metric updates do not drift across worker restarts; an in-memory-only gauge is not durable. For figures that must remain accurate across multiple replicas, compute from the operation store and export aggregates periodically.
 
-### 8.2. Không tạo label theo từng endpoint URL
+### 8.2. Do Not Create Labels per Endpoint URL
 
-Với HTTP metrics, dùng route template như `/v2/service_instances/{instance_id}` thay vì URL đã thay placeholder thành ID thật. Dùng method và status class hoặc status code trong tập được giới hạn. Không đưa query string, operation ID hoặc tenant path segment vào label.
+For HTTP metrics, use route templates like `/v2/service_instances/{instance_id}` instead of URLs with placeholders substituted by real IDs. Use HTTP method and status class or bounded status codes. Never put query strings, operation IDs, or tenant path segments into labels.
 
-## 9. Histogram và cardinality
+## 9. Histograms and Cardinality
 
-Histogram giúp đo phân phối latency, nhưng mỗi label set tạo ra nhiều series bucket. Nếu metric có 10 label set và histogram có 12 bucket hữu hạn, backend classic histogram còn có bucket `+Inf`, `_sum` và `_count`; số series thực tế lớn hơn một metric counter với cùng label set.
+Histograms measure latency distributions, yet each label set generates multiple bucket series. If a metric has 10 label sets and a histogram has 12 finite buckets, classic histograms also emit `+Inf`, `_sum`, and `_count` series; actual series count is much higher than for a counter with the same label set.
 
-Vì vậy:
+Therefore:
 
-- Giữ số label dimension của histogram ít hơn counter nếu không cần phân tích sâu.
-- Chọn bucket dựa trên SLA và độ trễ thực tế, không tạo hàng trăm bucket không cần thiết.
-- Không dùng histogram theo `instance_id`, `operation_id` hoặc `tenant_id`.
-- Kiểm tra cách Micrometer export histogram và backend đang dùng.
-- Cân nhắc native histogram nếu toàn bộ stack hỗ trợ và có lợi cho workload; việc đổi histogram type không làm label cardinality động trở nên an toàn.
+- Keep fewer label dimensions on histograms than on counters unless deep breakdown is required.
+- Choose buckets aligned with SLAs and real latency instead of creating hundreds of unnecessary buckets.
+- Never key histograms by `instance_id`, `operation_id`, or `tenant_id`.
+- Check how Micrometer exports histograms and how your backend stores them.
+- Consider native histograms if your entire stack supports them and the workload benefits; switching histogram types does not make dynamic label cardinality safe.
 
-Ví dụ, một histogram provision theo `service` và `outcome` có thể đủ để phát hiện p95 tăng. Không cần một histogram riêng cho từng database instance.
+For instance, a provision histogram by `service` and `outcome` is often enough to detect rising p95. You do not need a separate histogram per database instance.
 
-## 10. Multi-tenant metrics mà không lộ tenant ID
+## 10. Multi-Tenant Metrics Without Exposing Tenant IDs
 
-Trong service broker multi-tenant, nhóm vận hành có thể muốn so sánh tải giữa các tenant. Đưa `tenant_id` trực tiếp vào mọi metric thường không phải lựa chọn tốt nếu số tenant lớn hoặc thay đổi liên tục.
+In a multi-tenant service broker, operations teams may want to compare load across tenants. Putting `tenant_id` directly on every metric is usually a poor choice if tenant counts are large or constantly changing.
 
-Các lựa chọn:
+Options:
 
-- Dùng label `tenant_tier` với tập nhỏ như `free`, `standard`, `enterprise` nếu tier có ý nghĩa vận hành.
-- Tổng hợp theo provider, service, region hoặc plan class có giới hạn.
-- Dùng dashboard/query trên log analytics hoặc hệ thống billing có mô hình dữ liệu phù hợp cho phân tích theo tenant.
-- Chỉ xuất metric tenant-specific cho một tập tenant được allowlist rõ ràng và có ngân sách series riêng, nếu thực sự cần.
-- Tách tenant observability vào hệ thống metrics riêng khi có yêu cầu cách ly và quota rõ ràng.
+- Use a `tenant_tier` label with a small set such as `free`, `standard`, `enterprise` if tiers are operationally meaningful.
+- Aggregate by bounded provider, service, region, or plan class.
+- Use dashboards/queries on log analytics or billing systems whose data models are designed for per-tenant analysis.
+- Export tenant-specific metrics only for an explicitly allowlisted set of tenants with a dedicated series budget, if strictly necessary.
+- Isolate tenant observability into separate metrics systems when strict isolation and quotas apply.
 
-Hash tenant ID không làm giảm cardinality. Thêm label tenant vào một metric có thể nhân số series với số tenant. Cần đánh giá quyền truy cập dashboard và nguy cơ suy luận hoạt động của khách hàng qua metric.
+Hashing tenant IDs does not reduce cardinality. Adding a tenant label to a metric multiplies series count by the number of tenants. Evaluate dashboard access permissions and the risk of inferring customer activity from metrics.
 
-## 11. Giảm cardinality ở Prometheus khi cần khắc phục khẩn cấp
+## 11. Reducing Cardinality in Prometheus During Emergencies
 
-Biện pháp tốt nhất là sửa instrumentation để không phát label động. Trong lúc chờ release, Prometheus có thể dùng metric relabeling để loại bỏ label không cần hoặc bỏ hẳn metric gây vấn đề.
+The best fix is updating instrumentation so dynamic labels are never emitted. While waiting for a release, Prometheus can use metric relabeling to strip unneeded labels or drop problematic metrics entirely.
 
-Ví dụ loại bỏ một metric debug có cardinality cao khỏi scrape:
+Example dropping a high-cardinality debug metric during scrape:
 
 ```yaml
 scrape_configs:
@@ -429,40 +429,40 @@ scrape_configs:
         action: drop
 ```
 
-Đây là biện pháp tạm thời để bỏ metric không thiết yếu. Nó không sửa instrumentation và có thể làm mất dữ liệu cần điều tra. Cần ghi nhận metric bị drop, theo dõi ảnh hưởng dashboard/alert và loại bỏ rule sau khi code được sửa.
+This is a temporary measure to discard non-essential metrics. It does not fix instrumentation and may lose investigative data. Document dropped metrics, monitor dashboard/alert impact, and remove the rule once code is fixed.
 
-### 11.1. Cẩn thận khi dùng `labeldrop`
+### 11.1. Caution When Using `labeldrop`
 
-Có thể dùng action `labeldrop` để xóa label name như `instance_id`, nhưng cần đánh giá trước khi áp dụng. Nếu nhiều series khác nhau chỉ phân biệt bởi `instance_id`, việc xóa label sẽ làm chúng có cùng metric name và label set; dữ liệu có thể bị gộp hoặc gây xung đột sample. Không coi `labeldrop` là giải pháp an toàn mặc định.
+The `labeldrop` action can remove a label name like `instance_id`, but evaluate it carefully before applying. If multiple distinct series differed only by `instance_id`, stripping the label gives them the identical metric name and label set; data can merge or cause sample collisions. Do not treat `labeldrop` as a safe default fix.
 
-Nếu buộc phải dùng, hãy:
+If you must use it:
 
-1. Kiểm tra các series sau relabel có bị trùng label set hay không.
-2. Xác nhận aggregation mong muốn khi nhiều instance được gộp.
-3. Kiểm tra duplicate/out-of-order sample và cảnh báo ingestion.
-4. Thực hiện trong môi trường staging trước.
-5. Sửa instrumentation để phát metric bounded ở nguồn càng sớm càng tốt.
+1. Check whether post-relabel series will have colliding label sets.
+2. Confirm the desired aggregation semantics when multiple instances collapse together.
+3. Watch for duplicate/out-of-order samples and ingestion warnings.
+4. Test in staging first.
+5. Fix instrumentation to emit bounded metrics at the source as soon as possible.
 
-Metric relabeling xảy ra ở phía Prometheus sau khi scrape; nó không nhất thiết giảm số meter mà broker tạo trong JVM hoặc lượng dữ liệu endpoint phải serialize. Vì vậy, nó là lớp giảm tải ingestion, không thay thế việc sửa code.
+Metric relabeling happens on the Prometheus side after scraping; it does not reduce the number of meters the broker allocates in the JVM or the payload size the endpoint must serialize. Thus, it is an ingestion relief valve, not a substitute for fixing code.
 
-## 12. Dashboard và alert nên dùng aggregate
+## 12. Dashboards and Alerts Should Use Aggregates
 
-Dashboard vận hành broker thường cần nhìn xu hướng tổng thể:
+Broker operational dashboards typically focus on overall trends:
 
-- Request rate theo operation/service.
-- Tỷ lệ success/failure/retry.
-- p50/p95/p99 latency theo operation/provider.
-- Số operation đang chạy theo state.
-- Provider rate limit và error rate.
-- Outbox backlog, queue lag và thời gian operation chờ.
-- Active instance count theo service/plan class.
-- Active series và series churn của Prometheus.
+- Request rate by operation/service.
+- Success/failure/retry ratios.
+- p50/p95/p99 latency by operation/provider.
+- Running operations by state.
+- Provider rate limits and error rates.
+- Outbox backlog, queue lag, and operation wait times.
+- Active instance counts by service/plan class.
+- Prometheus active series and series churn.
 
-Alert nên phát hiện vấn đề ở cấp service hoặc provider, ví dụ tỷ lệ provision failure vượt ngưỡng trong 10 phút hoặc p95 provider latency tăng. Tránh tạo alert rule riêng cho từng `instance_id` nếu không có hệ thống incident routing được thiết kế cho quy mô đó.
+Alerts should detect issues at the service or provider level—for example, provision failure rate exceeding threshold for 10 minutes or rising p95 provider latency. Avoid per-`instance_id` alert rules unless you have an incident routing system built for that scale.
 
-### 12.1. Ví dụ PromQL aggregate
+### 12.1. Aggregate PromQL Examples
 
-Tốc độ provision theo service:
+Provision rate by service:
 
 ```promql
 sum by (service) (
@@ -470,7 +470,7 @@ sum by (service) (
 )
 ```
 
-Tỷ lệ provision failure:
+Provision failure rate:
 
 ```promql
 sum by (service) (
@@ -488,7 +488,7 @@ clamp_min(
 )
 ```
 
-Số operation đang chạy:
+Running operations:
 
 ```promql
 sum by (operation, state) (
@@ -496,52 +496,52 @@ sum by (operation, state) (
 )
 ```
 
-Các truy vấn trên giả định metric được export với label như ví dụ. Chúng tổng hợp theo chiều bounded và không cần `instance_id`.
+These queries assume metrics are exported with the example labels. They aggregate along bounded dimensions without needing `instance_id`.
 
-### 12.2. Drill-down từ dashboard
+### 12.2. Drilling Down from Dashboards
 
-Khi metric báo p95 provision tăng, người vận hành có thể:
+When metrics show rising provision p95, operators can:
 
-1. Chọn khoảng thời gian bất thường trên dashboard.
-2. Mở exemplar/trace liên quan nếu backend hỗ trợ.
-3. Tìm structured log theo `operation_id` hoặc `instance_id` từ trace/log context.
-4. Đối chiếu provider request ID và operation state.
+1. Select the anomalous time range on the dashboard.
+2. Open the linked exemplar/trace if supported by the backend.
+3. Search structured logs by `operation_id` or `instance_id` from the trace/log context.
+4. Cross-check provider request IDs and operation state.
 
-Cách này giữ metric gọn nhưng vẫn có đường điều tra chi tiết. Không cần biến mọi ID thành label để có thể tìm kiếm khi sự cố xảy ra.
+This keeps metrics compact while preserving a detailed investigation path. You do not need to turn every ID into a metric label just to search during incidents.
 
-## 13. Đo cardinality và phát hiện tăng bất thường
+## 13. Measuring Cardinality and Detecting Abnormal Growth
 
-Trong Prometheus, có thể dùng metric nội bộ của server để quan sát số series. Một truy vấn phổ biến:
+In Prometheus, internal server metrics can monitor series counts. A common query:
 
 ```promql
 prometheus_tsdb_head_series
 ```
 
-Theo dõi tốc độ tạo series:
+Track series creation rate:
 
 ```promql
 rate(prometheus_tsdb_head_series_created_total[5m])
 ```
 
-Tên metric nội bộ và khả năng có mặt phụ thuộc phiên bản/cấu hình Prometheus. Hãy xác minh metric thực tế trên server. Có thể dùng Prometheus UI/TSDB status hoặc công cụ phân tích cardinality của nền tảng metrics để xác định metric name và label nào chiếm nhiều series nhất.
+Exact internal metric names and availability depend on your Prometheus version and configuration. Verify actual metrics on the server. Use the Prometheus UI/TSDB status page or your metrics platform's cardinality explorer to see which metric names and labels dominate series count.
 
-Các dấu hiệu cần chú ý:
+Warning signs to watch for:
 
-- Active series tăng nhanh dù request rate và số broker replica ổn định.
-- Một metric có số series tăng gần bằng số service instance hoặc binding.
-- Series churn cao sau các đợt test/provision/deprovision.
-- Prometheus memory, WAL, compaction hoặc remote write backlog tăng.
-- Query dashboard chậm hơn sau khi thêm một label.
+- Active series growing rapidly while request rate and broker replica count remain steady.
+- A metric whose series count tracks closely with service instance or binding count.
+- High series churn after test/provision/deprovision bursts.
+- Increasing Prometheus memory, WAL, compaction, or remote write backlog.
+- Slower dashboard queries after adding a new label.
 
-Không chỉ nhìn tổng active series. Hãy tìm metric cụ thể tạo ra series và kiểm tra label values. Một metric mới có thể chỉ chiếm một phần tổng số series nhưng vẫn gây chi phí đáng kể nếu dùng histogram.
+Do not look only at total active series. Identify the exact metric spawning series and inspect its label values. A new metric might represent only a fraction of total series yet still incur heavy cost if it uses a histogram.
 
-## 14. Kiểm thử cardinality trong ứng dụng Spring
+## 14. Testing Cardinality in Spring Applications
 
-Cardinality cần được kiểm tra như một thuộc tính của instrumentation, không chỉ là vấn đề cấu hình Prometheus.
+Cardinality must be tested as an instrumentation property, not solely as a Prometheus configuration concern.
 
-### 14.1. Kiểm tra meter count khi instance ID thay đổi
+### 14.1. Checking Meter Count When Instance IDs Vary
 
-Với Micrometer `SimpleMeterRegistry`, có thể gọi cùng một thao tác với nhiều ID khác nhau và xác minh số meter không tăng theo số ID:
+With Micrometer `SimpleMeterRegistry`, invoke the same operation with many distinct IDs and verify meter count does not grow with ID count:
 
 ```java
 @Test
@@ -562,84 +562,84 @@ void instanceIdsDoNotCreateNewMeters() {
 }
 ```
 
-Ví dụ này kiểm tra method metrics chỉ nhận label bounded. Nếu code thiết kế buộc truyền instance ID để ghi log, không truyền nó vào method tạo meter; tách logger/tracing khỏi metrics API.
+This example verifies the metrics method accepts only bounded labels. If code design requires passing an instance ID for logging, do not pass it into the meter-recording method; keep logger/tracing APIs separate from metrics APIs.
 
-### 14.2. Kiểm tra tag keys bị cấm
+### 14.2. Checking Forbidden Tag Keys
 
-Có thể duyệt meter trong test và assert không có tag key như `instance_id`, `binding_id`, `operation_id`, `request_id`, `trace_id` hoặc `tenant_id` trên các metric broker được kiểm soát.
+In tests, iterate through registered meters and assert that tag keys such as `instance_id`, `binding_id`, `operation_id`, `request_id`, `trace_id`, or `tenant_id` do not appear on controlled broker metrics.
 
-Không nên cấm toàn bộ tag key `instance` của Prometheus target vì nó có ý nghĩa riêng là scrape target. Phạm vi kiểm tra cần phân biệt metric instrumentation của ứng dụng và external labels/target labels.
+Do not ban Prometheus's `instance` target label globally because it carries its own meaning as the scrape target. Test assertions should distinguish application metric instrumentation from external/target labels.
 
-### 14.3. Kiểm thử endpoint scrape
+### 14.3. Testing the Scrape Endpoint
 
-Trong integration test, scrape endpoint metrics sau khi tạo nhiều instance test. Xác minh:
+In integration tests, scrape the metrics endpoint after creating many test instances. Verify:
 
-- Không có label value chứa ID của từng instance.
-- Số series của metric lifecycle tăng theo số tổ hợp bounded đã thiết kế, không tăng theo số instance.
-- Histogram chỉ có số bucket đã cấu hình.
-- Error code được normalize, không chứa exception message.
-- Không có credentials hoặc tenant secret trong exposition output.
+- No label value contains individual instance IDs.
+- Lifecycle metric series count scales with the designed bounded combinations, not instance count.
+- Histograms expose only configured buckets.
+- Error codes are normalized and never contain exception messages.
+- No credentials or tenant secrets appear in exposition output.
 
-Một test tạo hàng nghìn ID giả thường đủ để phát hiện regression trước khi triển khai; không cần tạo hàng nghìn provider resource thật.
+A test generating thousands of mock IDs is usually enough to catch regressions before deployment; you do not need to provision thousands of real provider resources.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Pitfalls
 
-- **Gắn `instance_id` vào mọi metric:** số series tăng theo số instance và từng metric.
-- **Hash ID để giảm cardinality:** hash vẫn tạo một giá trị khác nhau cho mỗi instance.
-- **Gắn `operation_id` hoặc `request_id`:** mỗi request tạo series mới.
-- **Gắn `tenant_id` không giới hạn:** cardinality tăng theo số tenant và có thể lộ cấu trúc khách hàng.
-- **Dùng exception message làm label:** giá trị không ổn định, có thể chứa dữ liệu nhạy cảm.
-- **Dùng URL đầy đủ làm label:** path/query động làm nổ số series.
-- **Thêm quá nhiều dimension hữu hạn:** tích các chiều vẫn có thể tạo số tổ hợp rất lớn.
-- **Quên histogram multiplier:** bucket, sum và count làm series count lớn hơn dự kiến.
-- **Chỉ dùng relabeling để chữa:** broker vẫn tạo meter động và Prometheus vẫn phải scrape payload trước relabel.
-- **Alert theo từng instance:** tạo quá nhiều alert instance và khó vận hành.
-- **Không có test cardinality:** regression chỉ được phát hiện sau khi Prometheus quá tải.
+- **Attaching `instance_id` to every metric:** series count scales with instances and across each metric.
+- **Hashing IDs to reduce cardinality:** hashing still yields a distinct value per instance.
+- **Attaching `operation_id` or `request_id`:** every request spawns a new series.
+- **Attaching unbounded `tenant_id`:** cardinality scales with tenants and can leak customer structure.
+- **Using exception messages as labels:** unstable values that can expose sensitive data.
+- **Using full URLs as labels:** dynamic paths/queries explode series counts.
+- **Adding too many finite dimensions:** the product of dimensions can still produce huge combination counts.
+- **Forgetting the histogram multiplier:** buckets, `_sum`, and `_count` inflate series counts beyond expectations.
+- **Relying solely on relabeling:** the broker still allocates dynamic meters and Prometheus still scrapes pre-relabel payloads.
+- **Alerting per instance:** creates excessive alert instances and operational noise.
+- **Lacking cardinality tests:** regressions are discovered only after Prometheus is overloaded.
 
-## 16. Checklist thiết kế metric cho service broker
+## 16. Metric Design Checklist for Service Brokers
 
-- [ ] Mỗi metric có câu hỏi vận hành rõ ràng.
-- [ ] Label values có tập hữu hạn và được liệt kê/kiểm soát.
-- [ ] Không dùng `instance_id`, `binding_id`, `operation_id`, `request_id` hoặc `trace_id` làm metric label.
-- [ ] Không dùng raw tenant ID, namespace, resource name, URL hoặc exception message làm label.
-- [ ] Service/plan/provider label dùng key đã allowlist và có ngân sách.
-- [ ] Cardinality được ước lượng bằng tích các chiều label.
-- [ ] Histogram bucket count được tính vào ngân sách series.
-- [ ] Chi tiết từng instance được ghi trong structured logs/traces có kiểm soát.
-- [ ] Có thể drill-down từ metric tới trace/log bằng correlation ID hoặc exemplar.
-- [ ] Dashboard và alert ưu tiên aggregate theo operation/service/provider/state.
-- [ ] Có theo dõi active series và series churn.
-- [ ] Có test xác minh meter count không tăng theo số instance ID.
-- [ ] Có kiểm tra exposition endpoint không chứa ID/secret ngoài dự kiến.
-- [ ] Relabeling chỉ dùng làm biện pháp tạm thời sau khi đánh giá series collision.
+- [ ] Every metric answers a clear operational question.
+- [ ] Label values belong to bounded, enumerated, and controlled sets.
+- [ ] `instance_id`, `binding_id`, `operation_id`, `request_id`, and `trace_id` are never used as metric labels.
+- [ ] Raw tenant IDs, namespaces, resource names, URLs, and exception messages are never used as labels.
+- [ ] Service/plan/provider labels use allowlisted keys with an explicit budget.
+- [ ] Cardinality is estimated by multiplying label dimensions.
+- [ ] Histogram bucket counts are factored into the series budget.
+- [ ] Per-instance details are recorded in access-controlled structured logs/traces.
+- [ ] Drill-down from metrics to traces/logs works via correlation IDs or exemplars.
+- [ ] Dashboards and alerts prioritize aggregates by operation/service/provider/state.
+- [ ] Active series and series churn are actively monitored.
+- [ ] Tests verify meter counts do not grow with instance ID count.
+- [ ] Exposition endpoint checks confirm no unexpected IDs or secrets appear.
+- [ ] Relabeling is used only as a temporary mitigation after evaluating series collisions.
 
-## 17. Bài tập tự luyện
+## 17. Practice Exercises
 
-### Bài tập 1: Tính cardinality
+### Exercise 1: Calculating Cardinality
 
-Một metric có `operation` gồm 5 giá trị, `outcome` 3 giá trị, `service` 6 giá trị và `instance_id` 20.000 giá trị. Hãy tính upper bound số series và đề xuất cách giảm label dimension.
+A metric has 5 `operation` values, 3 `outcome` values, 6 `service` values, and 20,000 `instance_id` values. Calculate the upper bound of time series and propose ways to reduce label dimensions.
 
-### Bài tập 2: Thiết kế metric provision
+### Exercise 2: Designing Provision Metrics
 
-Thiết kế counter và histogram để đo số lần provision và latency theo service/provider/outcome. Nêu rõ label nào có tập giá trị hữu hạn và label nào cần loại bỏ.
+Design a counter and a histogram to measure provision count and latency by service/provider/outcome. Specify which labels have bounded value sets and which labels must be excluded.
 
-### Bài tập 3: Chọn nơi lưu instance_id
+### Exercise 3: Choosing Where to Store instance_id
 
-Một operator muốn xem toàn bộ operation của `instance-123`. Hãy mô tả cách dùng metric aggregate để phát hiện bất thường rồi dùng trace/log để tìm đúng operation mà không đưa ID vào label.
+An operator wants to inspect all operations for `instance-123`. Describe how to use aggregate metrics to spot anomalies and then use traces/logs to locate the exact operations without placing the ID into metric labels.
 
-### Bài tập 4: Phân tích histogram
+### Exercise 4: Analyzing Histograms
 
-Một histogram có 8 chiều label set và 10 bucket hữu hạn. Hãy ước lượng số series classic histogram cho một tổ hợp label set, tính cả bucket `+Inf`, `_sum` và `_count`; sau đó đề xuất cách giảm số bucket hoặc dimension.
+A histogram has 8 label-set combinations and 10 finite buckets. Estimate the number of classic histogram series per label-set combination, including `+Inf`, `_sum`, and `_count`; then propose ways to reduce bucket count or dimensions.
 
-### Bài tập 5: Kiểm thử regression
+### Exercise 5: Regression Testing
 
-Viết test tạo 1.000 instance ID giả và ghi metric cho cùng operation/service/outcome. Xác định assertion để chứng minh meter count không tăng theo số ID.
+Write a test generating 1,000 mock instance IDs and recording metrics for the same operation/service/outcome. Define assertions proving that meter count does not increase with the number of IDs.
 
-## Kết luận
+## Conclusion
 
-`instance_id` là dữ liệu định danh quan trọng để truy vết một service instance, nhưng không phù hợp làm label của metric có vòng đời dài và số lượng lớn. Với Prometheus/Micrometer, mỗi label set duy nhất tạo một time series; vì vậy cần giữ label ở những chiều có tập giá trị hữu hạn như operation, outcome, service, provider và state. Thông tin chi tiết theo instance nên nằm trong structured logs, traces hoặc exemplar. Khi ước lượng cardinality từ đầu, kiểm tra meter count và theo dõi active series, service broker có thể giữ monitoring ổn định khi số instance, binding và operation tăng lên.
+`instance_id` is vital identifying data for tracing a service instance, yet it is unsuitable as a label on metrics with long lifetimes and large populations. In Prometheus/Micrometer, every unique label set creates a time series; therefore, keep labels restricted to bounded dimensions such as operation, outcome, service, provider, and state. Per-instance details belong in structured logs, traces, or exemplars. By budgeting cardinality upfront, testing meter counts, and monitoring active series, a service broker keeps monitoring stable as instances, bindings, and operations scale.
 
-## Tài liệu tham khảo
+## References
 
 - [Prometheus Documentation — Data model](https://prometheus.io/docs/concepts/data_model/)
 - [Prometheus Documentation — Metric and label naming](https://prometheus.io/docs/practices/naming/)

@@ -1,18 +1,18 @@
-# QueueBuilder, ExchangeBuilder và BindingBuilder trong Spring AMQP
+# QueueBuilder, ExchangeBuilder, and BindingBuilder in Spring AMQP
 
-Khi tích hợp **RabbitMQ với Spring AMQP**, việc gửi message bằng `RabbitTemplate` và nhận bằng `@RabbitListener` phụ thuộc vào cách broker được cấu hình: message phải đi tới **exchange**, được định tuyến qua **binding** và cuối cùng nằm trong **queue**. Ba builder `ExchangeBuilder`, `QueueBuilder` và `BindingBuilder` giúp mô tả topology đó bằng Java thay vì tự tạo đối tượng cấu hình dài dòng.
+When integrating **RabbitMQ with Spring AMQP**, sending messages with `RabbitTemplate` and receiving them with `@RabbitListener` depends on how the broker is configured: a message must go to an **exchange**, be routed via **bindings**, and finally land in a **queue**. The three builders `ExchangeBuilder`, `QueueBuilder`, and `BindingBuilder` let you describe that topology in Java instead of manually instantiating verbose configuration objects.
 
-Trong chương **Khai báo tài nguyên**, bài học này tập trung vào cách thiết kế, đăng ký và kiểm tra queue, exchange, binding cho những luồng xử lý bất đồng bộ; từ đó xây nền tảng cho xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát RabbitMQ.
+In the **Resource Declarations** chapter, this lesson focuses on how to design, register, and inspect queues, exchanges, and bindings for asynchronous processing flows; from there, it builds the foundation for delivery acknowledgements, retries, dead-lettering, transactions, and RabbitMQ observability.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tạo đối tượng Java** bằng `build()` với **khai báo tài nguyên thật trên broker**.
-- Chọn loại exchange và thuộc tính queue phù hợp.
-- Sử dụng ba builder trong Spring `@Configuration`, khai báo bằng `RabbitAdmin`.
-- Tạo một topology sự kiện hoàn chỉnh và một tuyến dead-letter.
-- Chẩn đoán lỗi tên, quyền, virtual host, routing key và sai lệch thuộc tính tài nguyên.
+- Distinguish **creating Java objects** with `build()` from **declaring actual resources on the broker**.
+- Choose suitable exchange types and queue properties.
+- Use the three builders in Spring `@Configuration`, declared by `RabbitAdmin`.
+- Create a complete event topology and a dead-letter route.
+- Diagnose errors related to names, permissions, virtual hosts, routing keys, and mismatched resource properties.
 
-## 1. Ba builder giải quyết việc gì?
+## 1. What Do the Three Builders Solve?
 
 ```mermaid
 flowchart LR
@@ -21,19 +21,19 @@ flowchart LR
     Q -->|"basic.deliver"| C["NotificationService<br/>@RabbitListener"]
 ```
 
-| Tài nguyên | Builder | Đối tượng trả về | Vai trò |
+| Resource | Builder | Returned Object | Role |
 | --- | --- | --- | --- |
-| **Exchange** | `ExchangeBuilder` | `TopicExchange`, `DirectExchange`, `FanoutExchange`, ... | Định tuyến message đến các queue |
-| **Queue** | `QueueBuilder` | `Queue` | Lưu message để consumer nhận |
-| **Binding** | `BindingBuilder` | `Binding` | Quy tắc nối exchange với queue |
+| **Exchange** | `ExchangeBuilder` | `TopicExchange`, `DirectExchange`, `FanoutExchange`, ... | Routes messages to queues |
+| **Queue** | `QueueBuilder` | `Queue` | Stores messages for consumers to receive |
+| **Binding** | `BindingBuilder` | `Binding` | Rule connecting an exchange to a queue |
 
-Cả ba builder nằm trong package `org.springframework.amqp.core`. Điểm quan trọng là **`build()` chỉ tạo đối tượng mô tả tài nguyên trong JVM**; các đối tượng này phải được đăng ký/khai báo bởi `RabbitAdmin` hoặc công cụ quản trị để xuất hiện trên broker.
+All three builders reside in the `org.springframework.amqp.core` package. The key point is that **`build()` only creates resource descriptor objects in the JVM**; these objects must be registered/declared by `RabbitAdmin` or an administrative tool to appear on the broker.
 
-Về nguyên tắc, mỗi connection hoạt động trong **một virtual host** cụ thể. Một queue có cùng tên ở hai vhost là hai tài nguyên khác nhau.
+In principle, each connection operates within a specific **virtual host**. A queue with the same name in two vhosts represents two separate resources.
 
-## 2. QueueBuilder: xây dựng định nghĩa queue
+## 2. QueueBuilder: Building Queue Definitions
 
-### 2.1. Queue bền vững
+### 2.1. Durable queue
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -44,11 +44,11 @@ Queue ordersQueue = QueueBuilder
         .build();
 ```
 
-`durable("orders.created")` yêu cầu RabbitMQ giữ **định nghĩa queue** qua lần khởi động lại. Đây thường là cấu hình thích hợp cho queue nghiệp vụ dùng lâu dài.
+`durable("orders.created")` asks RabbitMQ to preserve the **queue definition** across restarts. This is usually the right configuration for long-lived business queues.
 
-**Không suy diễn rằng durable queue tự bảo đảm tất cả message bền vững.** Còn phải xét thuộc tính message, publisher confirm, loại queue, chính sách broker và cơ chế xử lý khi lỗi.
+**Do not infer that a durable queue automatically guarantees all messages are durable.** You must still consider message properties, publisher confirms, queue type, broker policies, and error-handling mechanisms.
 
-### 2.2. Queue tạm thời
+### 2.2. Temporary queue
 
 ```java
 Queue sessionQueue = QueueBuilder
@@ -58,43 +58,43 @@ Queue sessionQueue = QueueBuilder
         .build();
 ```
 
-- `nonDurable(...)`: không yêu cầu giữ định nghĩa queue qua broker restart.
-- `exclusive()`: queue gắn với connection khai báo và không thể được connection khác dùng như queue thông thường; broker xóa queue khi connection sở hữu đóng.
-- `autoDelete()`: queue có thể được xóa sau khi đã có consumer và consumer cuối cùng hủy đăng ký.
+- `nonDurable(...)`: does not ask to keep the queue definition across a broker restart.
+- `exclusive()`: ties the queue to the declaring connection so other connections cannot use it as a normal queue; the broker deletes the queue when the owning connection closes.
+- `autoDelete()`: the queue can be deleted after it has had at least one consumer and the last consumer unsubscribes.
 
-Queue tạm có thể hữu ích cho phiên làm việc hoặc thử nghiệm. Với nhiều instance cùng dùng queue, **không nên đặt một tên cố định kèm `exclusive`** vì có thể tranh chấp connection. Các cơ chế reply queue tạm trong ứng dụng thực tế thường dùng tên sinh tự động hoặc giải pháp theo vòng đời connection.
+Temporary queues can be useful for sessions or testing. When multiple instances share a queue, **you should not use a fixed name with `exclusive`** because connections may conflict. Temporary reply queue mechanisms in real applications typically use auto-generated names or connection-lifecycle solutions.
 
-### 2.3. Những tùy chọn quan trọng
+### 2.3. Important options
 
-| Builder | Ý nghĩa | Lưu ý |
+| Builder | Meaning | Notes |
 | --- | --- | --- |
-| `durable(name)` | Queue có định nghĩa bền vững | Thường dùng trong production |
-| `nonDurable(name)` | Queue không bền vững | Dữ liệu tạm, thử nghiệm |
-| `exclusive()` | Phạm vi connection khai báo | Không phù hợp cho queue chung |
-| `autoDelete()` | Tự xóa theo vòng đời consumer | Cần hiểu thời điểm xóa |
-| `ttl(milliseconds)` | Đặt TTL message mặc định | Có thể dẫn tới dead-letter hoặc loại bỏ |
-| `maxLength(limit)` | Giới hạn backlog | Xem thêm chính sách overflow |
-| `deadLetterExchange(name)` | Chọn DLX cho message dead-letter | Cần khai báo DLX và binding |
-| `deadLetterRoutingKey(key)` | Routing key khi dead-letter | Phụ thuộc binding ở DLX |
-| `quorum()` | Yêu cầu loại quorum queue khi được hỗ trợ | Không thể tùy ý đổi loại queue đang tồn tại |
+| `durable(name)` | Queue has a durable definition | Commonly used in production |
+| `nonDurable(name)` | Non-durable queue | Temporary data, testing |
+| `exclusive()` | Scoped to the declaring connection | Not suitable for shared queues |
+| `autoDelete()` | Self-deletes based on consumer lifecycle | Understand when deletion occurs |
+| `ttl(milliseconds)` | Sets default message TTL | May lead to dead-lettering or discarding |
+| `maxLength(limit)` | Limits backlog size | Check overflow policy as well |
+| `deadLetterExchange(name)` | Selects DLX for dead-lettered messages | Must declare the DLX and its binding |
+| `deadLetterRoutingKey(key)` | Routing key when dead-lettering | Depends on bindings on the DLX |
+| `quorum()` | Requests quorum queue type when supported | Cannot arbitrarily change type of an existing queue |
 
-Ví dụ queue chính với cấu hình giới hạn và DLX:
+Example of a main queue with limit and DLX configuration:
 
 ```java
 Queue processingQueue = QueueBuilder
         .durable("orders.processing")
-        .ttl(120_000)                 // 120 giây
+        .ttl(120_000)                 // 120 seconds
         .maxLength(10_000)
         .deadLetterExchange("orders.dlx")
         .deadLetterRoutingKey("orders.failed")
         .build();
 ```
 
-Các lựa chọn như TTL, dead-letter và queue type được chuyển thành **queue arguments** trong lần khai báo. Tính năng cụ thể tùy phiên bản Spring AMQP và RabbitMQ. Với thiết lập vận hành cần điều chỉnh thường xuyên, **RabbitMQ policy** có thể phù hợp hơn việc ghi cứng arguments, do định nghĩa mới có thể xung đột với queue đã tồn tại.
+Options such as TTL, dead-lettering, and queue type are translated into **queue arguments** at declaration time. Exact capabilities depend on the Spring AMQP and RabbitMQ versions. For operational settings that need frequent adjustment, **RabbitMQ policies** may be better suited than hardcoding arguments, since a new definition can conflict with an existing queue.
 
-## 3. ExchangeBuilder: xây dựng exchange
+## 3. ExchangeBuilder: Building Exchanges
 
-Publisher gửi message vào **exchange**, sau đó RabbitMQ dùng exchange type và các binding để định tuyến. Exchange có thể tồn tại mà không có queue nào được nối vào.
+Publishers send messages to an **exchange**, and then RabbitMQ uses the exchange type and bindings to route them. An exchange can exist without any queues bound to it.
 
 ### 3.1. Direct exchange
 
@@ -108,7 +108,7 @@ DirectExchange commands = ExchangeBuilder
         .build();
 ```
 
-Direct exchange định tuyến bằng **khớp chính xác routing key**. Binding key `order.create` sẽ không khớp `order.created`.
+A direct exchange routes by **exact routing key match**. Binding key `order.create` will not match `order.created`.
 
 ### 3.2. Topic exchange
 
@@ -121,15 +121,15 @@ TopicExchange events = ExchangeBuilder
         .build();
 ```
 
-Topic exchange hỗ trợ định tuyến theo mẫu:
+Topic exchanges support pattern-based routing:
 
-| Binding key | Khớp | Không khớp |
+| Binding key | Matches | Does not match |
 | --- | --- | --- |
 | `order.created` | `order.created` | `order.cancelled` |
 | `order.*` | `order.created` | `order.payment.completed` |
 | `order.#` | `order.created`, `order.payment.completed` | `inventory.updated` |
 
-Ký tự `*` khớp **đúng một thành phần** ngăn bởi dấu chấm; `#` khớp **không hoặc nhiều thành phần**. Đây là cú pháp của binding key, không phải phép tìm kiếm trong nội dung message.
+The `*` character matches **exactly one component** separated by dots; `#` matches **zero or more components**. This is binding key syntax, not a search inside message content.
 
 ### 3.3. Fanout exchange
 
@@ -142,26 +142,26 @@ FanoutExchange broadcast = ExchangeBuilder
         .build();
 ```
 
-Fanout exchange gửi message tới **mọi queue đã bind**, không xét routing key. Nó phù hợp khi cùng một sự kiện cần được gửi tới nhiều service độc lập.
+A fanout exchange sends messages to **every bound queue**, ignoring the routing key. It fits when the same event needs to be delivered to multiple independent services.
 
-Spring AMQP cũng hỗ trợ `ExchangeBuilder.headersExchange(name)` để tạo headers exchange, định tuyến theo các header và điều kiện binding thay vì routing key.
+Spring AMQP also supports `ExchangeBuilder.headersExchange(name)` to create a headers exchange, routing based on message headers and binding conditions rather than routing keys.
 
-### 3.4. Thuộc tính exchange
+### 3.4. Exchange properties
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `durable(true)` | Giữ định nghĩa exchange qua restart, không tự bảo đảm message bền vững |
-| `durable(false)` | Exchange không bền vững |
-| `autoDelete()` | Exchange có thể bị xóa khi không còn binding theo ngữ nghĩa RabbitMQ |
-| Tên và type | Phải phù hợp với exchange cùng tên đã tồn tại trong vhost |
+| `durable(true)` | Preserves exchange definition across restarts, does not guarantee message durability by itself |
+| `durable(false)` | Non-durable exchange |
+| `autoDelete()` | Exchange may be deleted when no bindings remain per RabbitMQ semantics |
+| Name and type | Must match any existing exchange of the same name in the vhost |
 
-RabbitMQ còn có **default exchange** với tên rỗng `""` và các binding tự động với từng queue theo tên queue. Đó không phải exchange bạn cần tạo lại bằng `ExchangeBuilder`.
+RabbitMQ also has the **default exchange** with the empty name `""` and automatic bindings to every queue by queue name. That is not an exchange you need to recreate with `ExchangeBuilder`.
 
-## 4. BindingBuilder: tạo đường đi từ exchange đến queue
+## 4. BindingBuilder: Creating Paths from Exchange to Queue
 
-Chỉ tạo exchange và queue **không tự tạo tuyến** chuyển message giữa chúng. Binding kết nối hai tài nguyên bằng quy tắc rõ ràng.
+Merely creating an exchange and a queue **does not create a route** to pass messages between them. A binding connects the two resources with an explicit rule.
 
-### 4.1. Direct và topic binding
+### 4.1. Direct and topic bindings
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -173,9 +173,9 @@ Binding created = BindingBuilder
         .with("order.created");
 ```
 
-Ở đây, `ordersQueue` là đối tượng `Queue` và `events` là `TopicExchange` từ phần trước. Message publish tới exchange `orders.events` với routing key `order.created` sẽ có tuyến tới queue `orders.created`.
+Here, `ordersQueue` is the `Queue` object and `events` is the `TopicExchange` from the previous section. Messages published to exchange `orders.events` with routing key `order.created` will have a route to queue `orders.created`.
 
-Để nhận mọi sự kiện dạng `order.*`, có thể dùng `.with("order.*")` nếu exchange là **topic**. Nếu exchange là **direct**, dấu `*` chỉ là ký tự bình thường trong binding key, không phải wildcard.
+To receive all events matching `order.*`, you can use `.with("order.*")` if the exchange is a **topic** exchange. If the exchange is **direct**, `*` is just an ordinary character in the binding key, not a wildcard.
 
 ### 4.2. Fanout binding
 
@@ -185,21 +185,21 @@ Binding broadcastBinding = BindingBuilder
         .to(broadcast);
 ```
 
-Không cần `with(routingKey)` vì fanout bỏ qua routing key.
+No `with(routingKey)` is needed because fanout ignores routing keys.
 
-| Exchange | Builder minh họa | Ngữ nghĩa |
+| Exchange | Illustrative Builder | Semantics |
 | --- | --- | --- |
-| Direct | `bind(queue).to(direct).with("order.created")` | Khớp key chính xác |
-| Topic | `bind(queue).to(topic).with("order.*")` | Khớp mẫu routing key |
-| Fanout | `bind(queue).to(fanout)` | Không xét routing key |
+| Direct | `bind(queue).to(direct).with("order.created")` | Exact key match |
+| Topic | `bind(queue).to(topic).with("order.*")` | Routing key pattern match |
+| Fanout | `bind(queue).to(fanout)` | Ignores routing key |
 
-Một queue có thể có nhiều binding; một exchange có thể định tuyến tới nhiều queue. Nếu một message khớp nhiều binding tới **cùng một queue**, RabbitMQ không tạo các bản sao riêng vào cùng queue chỉ vì có nhiều tuyến trùng khớp.
+A queue can have multiple bindings; an exchange can route to multiple queues. If a message matches multiple bindings pointing to the **same queue**, RabbitMQ does not create duplicate copies in that same queue just because multiple routes matched.
 
-**Binding không có cờ durable riêng.** Vòng đời binding chịu tác động của tài nguyên hai đầu và ngữ nghĩa broker.
+**Bindings do not have their own durable flag.** A binding's lifecycle is governed by the resources at both ends and broker semantics.
 
-## 5. Ví dụ hoàn chỉnh trong Spring @Configuration
+## 5. Complete Example in Spring `@Configuration`
 
-Đây là cấu hình đơn giản dùng đủ ba builder. Dự án cần dependency Spring AMQP dành cho giao thức AMQP 0-9-1 tương ứng phiên bản Spring Boot và cấu hình connection tới RabbitMQ.
+Here is a simple configuration using all three builders. The project needs the Spring AMQP dependency for AMQP 0-9-1 matching the Spring Boot version and connection configuration to RabbitMQ.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -242,19 +242,19 @@ public class OrderTopologyConfig {
 }
 ```
 
-Các tham số của phương thức `@Bean` được Spring tiêm từ các bean đã đăng ký. Ở ví dụ chỉ có một `Queue` và một `TopicExchange`, do đó định danh bằng kiểu là đủ. Trong hệ thống có nhiều bean cùng kiểu, dùng `@Qualifier` hoặc cấu hình tiêm phụ thuộc tường minh để tránh mơ hồ.
+Parameters of the `@Bean` method are injected by Spring from registered beans. In this example there is only one `Queue` and one `TopicExchange`, so type-based resolution is sufficient. In a system with multiple beans of the same type, use `@Qualifier` or explicit dependency injection configuration to avoid ambiguity.
 
-Thứ tự logic của cấu hình là:
+The logical sequence of the configuration is:
 
-1. `ExchangeBuilder` tạo đối tượng `TopicExchange` tên `orders.events`.
-2. `QueueBuilder` tạo đối tượng `Queue` tên `orders.created`.
-3. `BindingBuilder` tạo đối tượng `Binding` với key `order.created`.
-4. Khi `RabbitAdmin` khai báo, RabbitMQ nhận các lệnh khai báo qua connection hiện tại trong vhost đang kết nối.
+1. `ExchangeBuilder` creates a `TopicExchange` object named `orders.events`.
+2. `QueueBuilder` creates a `Queue` object named `orders.created`.
+3. `BindingBuilder` creates a `Binding` object with key `order.created`.
+4. When `RabbitAdmin` declares them, RabbitMQ receives the declaration commands over the current connection in the connected vhost.
 
-### 5.1. Kết nối RabbitMQ
+### 5.1. Connecting to RabbitMQ
 
 ```yaml
-# application.yml - dùng các biến môi trường hoặc secret tương ứng
+# application.yml - use corresponding environment variables or secrets
 spring:
   rabbitmq:
     host: ${RABBITMQ_HOST:localhost}
@@ -264,9 +264,9 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Vhost `/orders` phải tồn tại và user phải có quyền tương ứng để khai báo, publish và consume. Exchange, queue và binding được tạo **trong vhost của connection**, không tự lan sang vhost khác.
+The `/orders` vhost must exist and the user must have appropriate permissions to declare, publish, and consume. Exchanges, queues, and bindings are created **within the connection's vhost** and do not automatically propagate to other vhosts.
 
-### 5.2. Gửi và nhận message
+### 5.2. Sending and receiving messages
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -303,51 +303,51 @@ public class OrderCreatedListener {
 }
 ```
 
-`RabbitTemplate` gửi message đến `orders.events` với key `order.created`, binding định tuyến vào queue `orders.created`, sau đó `@RabbitListener` nhận message. Ví dụ dùng `String` để tập trung vào topology. Với JSON hoặc sự kiện phức tạp, cần message converter và schema/contract giữa các service.
+`RabbitTemplate` sends the message to `orders.events` with key `order.created`, the binding routes it into the `orders.created` queue, and then `@RabbitListener` receives the message. The example uses `String` to focus on topology. For JSON or complex events, you need a message converter and a schema/contract between services.
 
-**Không đánh đồng publish thành công với xử lý thành công.** Publisher confirms, returns, consumer acknowledgements và retry là những cơ chế bổ sung cần thiết kế riêng.
+**Do not equate successful publishing with successful processing.** Publisher confirms, returns, consumer acknowledgements, and retries are complementary mechanisms that must be designed separately.
 
-## 6. Từ bean Java đến tài nguyên thực trên RabbitMQ
+## 6. From Java Beans to Actual Resources on RabbitMQ
 
-`ExchangeBuilder`, `QueueBuilder` và `BindingBuilder` không tự gọi broker. Spring AMQP dùng `RabbitAdmin` / `AmqpAdmin` để khai báo exchange, queue và binding qua connection. Trong cấu hình Spring Boot thông dụng, admin có thể được tự cấu hình và thực hiện khai báo khi connection được thiết lập.
+`ExchangeBuilder`, `QueueBuilder`, and `BindingBuilder` do not call the broker themselves. Spring AMQP uses `RabbitAdmin` / `AmqpAdmin` to declare exchanges, queues, and bindings over the connection. In typical Spring Boot setups, the admin can be auto-configured and perform declarations once a connection is established.
 
 ```mermaid
 sequenceDiagram
     participant S as Spring Context
     participant A as RabbitAdmin
     participant R as RabbitMQ
-    S->>S: Tạo Queue / Exchange / Binding beans
-    S->>A: Topology cần khai báo
+    S->>S: Create Queue / Exchange / Binding beans
+    S->>A: Topology to declare
     A->>R: exchange.declare
     A->>R: queue.declare
     A->>R: queue.bind
-    R-->>A: Kết quả khai báo
+    R-->>A: Declaration result
 ```
 
-| Trạng thái broker | Kết quả có thể xảy ra |
+| Broker State | Possible Outcome |
 | --- | --- |
-| Tài nguyên chưa tồn tại; user đủ quyền | Broker tạo tài nguyên |
-| Tài nguyên đã tồn tại với thuộc tính tương thích | Khai báo lặp lại thường thành công |
-| Cùng tên nhưng thuộc tính không tương thích | `PRECONDITION_FAILED` và channel bị đóng |
-| Thiếu quyền cấu hình hoặc binding | `ACCESS_REFUSED` |
-| Sai virtual host | Tài nguyên xuất hiện ở vhost khác hoặc kết nối bị từ chối |
+| Resource does not exist yet; user has sufficient permissions | Broker creates the resource |
+| Resource already exists with compatible properties | Repeated declaration usually succeeds |
+| Same name but incompatible properties | `PRECONDITION_FAILED` and the channel is closed |
+| Missing configure or binding permissions | `ACCESS_REFUSED` |
+| Wrong virtual host | Resource appears in another vhost or connection is rejected |
 
-**Đừng coi chỉnh sửa builder là migration tự động.** Ví dụ, queue `orders.created` đã tồn tại dạng classic và durable; đổi Java sang `.quorum()` rồi redeploy không có nghĩa broker chuyển đổi queue trong lúc vẫn giữ nguyên dữ liệu. Cần lên kế hoạch migration hoặc tạo tên queue mới phù hợp.
+**Do not treat editing a builder as an automatic migration.** For example, if the queue `orders.created` already exists as classic and durable, changing Java to `.quorum()` and redeploying does not mean the broker converts the queue while preserving data. You need a migration plan or an appropriate new queue name.
 
-Nếu bạn chủ động khai báo bằng API quản trị, có thể dùng:
+If you explicitly declare using the admin API, you can use:
 
 ```java
-// Giả sử đã có AmqpAdmin admin và các đối tượng ở phần trên:
+// Assuming AmqpAdmin admin and the objects from above are available:
 admin.declareExchange(events);
 admin.declareQueue(ordersQueue);
 admin.declareBinding(created);
 ```
 
-Không cần khai báo thủ công lần nữa khi `RabbitAdmin` đã tự khai báo chính topology đó.
+There is no need to declare manually again when `RabbitAdmin` already auto-declares that same topology.
 
-### 6.1. Dùng Declarables khi topology có nhiều tài nguyên
+### 6.1. Using Declarables when topology has many resources
 
-Spring AMQP hỗ trợ `Declarables` để nhóm các đối tượng cần khai báo:
+Spring AMQP supports `Declarables` to group objects that need declaration:
 
 ```java
 import org.springframework.amqp.core.Declarables;
@@ -364,11 +364,11 @@ public Declarables orderDeclarables() {
 }
 ```
 
-Đây là **cách đăng ký khác** thay cho ba phương thức `@Bean` riêng ở phần 5. Trong một ứng dụng, nên chọn cách tổ chức nhất quán để tránh cấu hình trùng lặp gây khó quản lý.
+This is **an alternative registration approach** to the three separate `@Bean` methods in section 5. Within one application, choose a consistent organization style to avoid duplicate configurations that are hard to manage.
 
-## 7. Ví dụ dead-letter topology bằng các builder
+## 7. Dead-letter Topology Example Using Builders
 
-Một queue xử lý đơn hàng có thể chuyển message bị dead-letter sang exchange riêng, từ đó định tuyến vào queue theo dõi lỗi:
+An order-processing queue can forward dead-lettered messages to a dedicated exchange, from which they are routed to an error-tracking queue:
 
 ```mermaid
 flowchart LR
@@ -377,7 +377,7 @@ flowchart LR
     D -->|"orders.failed"| F["orders.failed"]
 ```
 
-Đoạn cấu hình dưới đây là **một ví dụ độc lập**; không đồng thời đăng ký topology này với phần 5 trên cùng các tên nếu chúng mô tả queue arguments khác nhau:
+The configuration below is **an independent example**; do not register this topology simultaneously with section 5 using the same names if they specify different queue arguments:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -422,62 +422,62 @@ public class OrderDeadLetterTopology {
 }
 ```
 
-**Giải thích:** Queue chính khai báo tên DLX và routing key dùng khi dead-letter; `orders.dlx` cùng `orders.failed` vẫn phải được tạo, bind riêng. Message có thể dead-letter khi consumer reject/nack không requeue, TTL hết hạn, giới hạn queue hoặc delivery limit áp dụng. Listener ném exception **không nhất thiết** khiến message lập tức vào DLQ, vì Spring có thể retry hoặc requeue theo cấu hình.
+**Explanation:** The main queue declares the DLX name and routing key to use when dead-lettering; `orders.dlx` and `orders.failed` still have to be created and bound separately. A message can be dead-lettered when a consumer rejects/nacks without requeue, TTL expires, queue limits are exceeded, or a delivery limit applies. A listener throwing an exception **does not necessarily** send the message straight to the DLQ, as Spring may retry or requeue depending on configuration.
 
-Với môi trường production, cần kiểm tra hành vi dead lettering theo loại queue, tránh vòng lặp DLX và cân nhắc cấu hình DLX qua policy để quản lý thay đổi vận hành.
+For production environments, verify dead-lettering behavior per queue type, avoid DLX loops, and consider configuring DLX via policies to manage operational changes.
 
-## 8. Các lỗi khai báo phổ biến
+## 8. Common Declaration Errors
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to Check | Resolution Direction |
 | --- | --- | --- |
-| `PRECONDITION_FAILED - inequivalent arg` | Queue/exchange cùng tên nhưng khác durability, type hoặc arguments | So sánh định nghĩa với broker; migration an toàn nếu cần thay đổi |
-| `ACCESS_REFUSED` | User thiếu quyền configure/write/read ở vhost hiện tại | Xác minh permission theo tên tài nguyên và vhost |
-| `NOT_FOUND` khi listener consume | Queue chưa khai báo hoặc ứng dụng kết nối sai vhost | Kiểm tra admin, queue name và vhost |
-| Publisher không tạo được message đến queue | Thiếu binding, sai exchange type hoặc routing key | Kiểm tra đường đi từ exchange đến queue |
-| Nhiều instance không dùng chung queue tạm | Queue `exclusive` với tên cố định | Đổi thiết kế queue tạm hoặc dùng queue chung |
-| DLQ không nhận message lỗi | DLX chưa bind, queue không có DLX, container đang requeue | Kiểm tra DLX arguments và policy xử lý lỗi |
-| Queue mất sau restart | `nonDurable` hoặc cấu hình không phù hợp | Kiểm tra durability và khả năng khôi phục |
-| UI không thấy exchange/queue | Đang chọn sai virtual host hoặc admin chưa khai báo | Chọn đúng vhost, xem log connection và admin |
+| `PRECONDITION_FAILED - inequivalent arg` | Queue/exchange has the same name but differs in durability, type, or arguments | Compare definition against broker; perform safe migration if changes are needed |
+| `ACCESS_REFUSED` | User lacks configure/write/read permissions on the current vhost | Verify permissions by resource name and vhost |
+| `NOT_FOUND` when listener consumes | Queue is not declared or application connected to the wrong vhost | Check admin, queue name, and vhost |
+| Publisher cannot get messages to the queue | Missing binding, wrong exchange type, or wrong routing key | Trace the route from exchange to queue |
+| Multiple instances cannot share a temporary queue | `exclusive` queue with a fixed name | Change temporary queue design or use a shared queue |
+| DLQ does not receive failed messages | DLX not bound, queue lacks DLX, container is requeuing | Check DLX arguments and error-handling policy |
+| Queue disappears after restart | `nonDurable` or inappropriate configuration | Check durability and recovery capability |
+| UI does not show exchange/queue | Wrong virtual host selected or admin did not declare | Select the right vhost, check connection and admin logs |
 
-Cùng tên queue không có nghĩa có thể tùy ý thay đổi `durable`, queue type, `exclusive` hoặc các arguments bất kỳ lúc nào. Đối với queue đã có dữ liệu, **không xóa để sửa lỗi khai báo** nếu chưa có phương án bảo toàn message và chuyển đổi topology.
+Having the same queue name does not mean you can freely change `durable`, queue type, `exclusive`, or arguments at any time. For a queue that already holds data, **do not delete it to fix a declaration error** without a plan to preserve messages and migrate the topology.
 
-## 9. Thực hành kiểm chứng topology
+## 9. Hands-On Topology Verification
 
-Giả sử ứng dụng dùng vhost `/orders` và user có quyền, sau khi ứng dụng thiết lập connection có thể kiểm tra bằng RabbitMQ Management UI hoặc CLI:
+Assuming the application uses vhost `/orders` and a user with permissions, after the application establishes a connection you can inspect it with the RabbitMQ Management UI or CLI:
 
 ```bash
-# Xác minh các exchange và kiểu định tuyến
+# Verify exchanges and routing types
 rabbitmqctl list_exchanges -p /orders name type durable
 
-# Xác minh queue, durability và arguments
+# Verify queues, durability, and arguments
 rabbitmqctl list_queues -p /orders name durable auto_delete arguments
 
-# Xác minh exchange -> queue và routing key
+# Verify exchange -> queue and routing key
 rabbitmqctl list_bindings -p /orders source_name destination_name routing_key
 ```
 
-Trình tự kiểm chứng gợi ý:
+Suggested verification sequence:
 
-1. Kiểm tra `orders.events` tồn tại và có binding key `order.created` đến `orders.created`.
-2. Gọi `OrderPublisher.publishCreated("ORD-1001")`; quan sát log listener nhận `ORD-1001`.
-3. Gửi routing key không khớp, chẳng hạn `order.cancelled` khi chỉ có binding `order.created`; xác minh message không đi vào queue này.
-4. Với mô hình DLX, cấu hình consumer reject/nack không requeue trong môi trường thử nghiệm; quan sát message chuyển từ queue chính sang `orders.failed`.
-5. Kiểm tra vhost khác để thấy rằng topology có cùng tên **không được chia sẻ** qua vhost.
+1. Check that `orders.events` exists and has a binding with key `order.created` to `orders.created`.
+2. Call `OrderPublisher.publishCreated("ORD-1001")`; observe listener logs receiving `ORD-1001`.
+3. Send a non-matching routing key, such as `order.cancelled` when only the `order.created` binding exists; verify the message does not enter this queue.
+4. For the DLX model, configure the consumer to reject/nack without requeue in a test environment; observe the message moving from the main queue to `orders.failed`.
+5. Check another vhost to confirm that topologies with the same name **are not shared** across vhosts.
 
-Nếu message không đến, hãy phân biệt **lỗi topology** với **lỗi delivery**. Builder và binding cho biết có tuyến hay không; publisher confirm, publisher return, consumer acknowledgement và chính sách retry mới giải thích việc gửi hoặc xử lý đã thành công tới mức nào.
+If a message does not arrive, distinguish a **topology error** from a **delivery error**. Builders and bindings tell you whether a route exists; publisher confirms, publisher returns, consumer acknowledgements, and retry policies explain to what extent sending or processing succeeded.
 
-## 10. Nguyên tắc thiết kế khi khai báo tài nguyên
+## 10. Design Principles When Declaring Resources
 
-- Đặt tên exchange, queue và routing key thể hiện rõ chức năng, ví dụ `orders.events`, `orders.created` và `order.created`.
-- Chọn **direct** khi định tuyến bằng key chính xác, **topic** khi cần mẫu sự kiện, **fanout** khi phát cho nhiều queue.
-- Dùng queue durable với nghiệp vụ cần sống qua restart; tránh `exclusive`/`autoDelete` cho queue dùng chung lâu dài.
-- Thiết kế vòng đời khai báo: Spring `RabbitAdmin` tự declare hay hệ thống hạ tầng quản lý topology; tránh hai nguồn cấu hình mâu thuẫn.
-- Xác định vhost, quyền user, DLX, TTL và chính sách vận hành trước khi triển khai.
-- Kiểm tra tài nguyên thực tế trên broker và lập kế hoạch migration khi định nghĩa hiện có khác code.
+- Name exchanges, queues, and routing keys to clearly reflect their purpose, e.g., `orders.events`, `orders.created`, and `order.created`.
+- Choose **direct** for exact-key routing, **topic** when event patterns are needed, and **fanout** for broadcasting to multiple queues.
+- Use durable queues for workloads that must survive restarts; avoid `exclusive`/`autoDelete` for long-lived shared queues.
+- Design the declaration lifecycle: whether Spring `RabbitAdmin` self-declares or infrastructure tooling manages topology; avoid two conflicting configuration sources.
+- Determine vhost, user permissions, DLX, TTL, and operational policies before deployment.
+- Inspect actual broker resources and plan migrations when existing definitions differ from code.
 
-**Ghi nhớ:** `QueueBuilder` tạo đối tượng mô tả nơi chứa message, `ExchangeBuilder` tạo đối tượng mô tả nơi định tuyến, còn `BindingBuilder` nối hai tài nguyên theo một quy tắc. Khi các đối tượng được khai báo trên RabbitMQ trong **đúng virtual host**, `RabbitTemplate` và `@RabbitListener` mới có topology để trao đổi message. Độ tin cậy của xử lý bất đồng bộ còn cần publisher confirms, acknowledgements, retry, dead-letter, idempotency và quan sát phù hợp.
+**Remember:** `QueueBuilder` creates objects describing where messages are stored, `ExchangeBuilder` creates objects describing where routing happens, and `BindingBuilder` connects the two resources by a rule. Only when those objects are declared on RabbitMQ in the **right virtual host** do `RabbitTemplate` and `@RabbitListener` have a topology to exchange messages. Asynchronous processing reliability still requires publisher confirms, acknowledgements, retries, dead-lettering, idempotency, and proper observability.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AMQP Reference — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
 - [Spring AMQP Reference — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
@@ -485,4 +485,3 @@ Nếu message không đến, hãy phân biệt **lỗi topology** với **lỗi 
 - [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues)
 - [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges)
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
-

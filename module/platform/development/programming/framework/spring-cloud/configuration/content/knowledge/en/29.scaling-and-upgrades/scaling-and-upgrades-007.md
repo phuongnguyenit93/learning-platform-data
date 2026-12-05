@@ -1,29 +1,29 @@
-# Chuyển cơ chế bootstrap cũ và hướng dẫn Actuator lỗi thời
+# Migrating Legacy Bootstrap Mechanisms and Outdated Actuator Guidance
 
-Các ứng dụng Spring Cloud Config đời cũ thường dùng bootstrap context, file `bootstrap.yml` và dependency `spring-cloud-starter-bootstrap` để lấy cấu hình từ xa trước khi tạo application context chính. Từ Spring Boot 2.4, Config Data API trở thành cơ chế chuẩn để nạp cấu hình ngoài thông qua `spring.config.import`. Khi nâng cấp, cần chuyển đúng thứ tự nạp cấu hình, profile, retry và endpoint vận hành; nếu chỉ đổi file mà không kiểm tra property source, ứng dụng có thể nhận giá trị khác trước hoặc không còn refresh được.
+Legacy Spring Cloud Config applications typically used a bootstrap context, a `bootstrap.yml` file, and the `spring-cloud-starter-bootstrap` dependency to fetch remote configuration before creating the main application context. Since Spring Boot 2.4, the Config Data API has become the standard mechanism for importing external configuration via `spring.config.import`. When upgrading, you must accurately migrate configuration loading order, profiles, retries, and operational endpoints; simply swapping files without verifying property sources can cause applications to receive different values than before or stop refreshing.
 
-Actuator cũng đã thay đổi đáng kể qua các thế hệ Spring Boot. Các hướng dẫn cũ dùng `/refresh`, `/bus/refresh`, `management.context-path`, `management.security.enabled` hoặc `endpoints.*` có thể không còn đúng với ứng dụng hiện đại. Cần xác định endpoint ID, base path, exposure và security theo phiên bản đang chạy, sau đó kiểm tra lại webhook, refresh từng instance và refresh toàn cụm.
+Actuator has also changed substantially across Spring Boot generations. Older guides referencing `/refresh`, `/bus/refresh`, `management.context-path`, `management.security.enabled`, or `endpoints.*` may no longer hold in modern applications. You must verify endpoint IDs, base paths, exposure, and security for the running version, then re-verify webhooks, per-instance refreshes, and cluster-wide refreshes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích bootstrap context và lý do Spring Boot chuyển sang Config Data API.
-- Nhận diện `bootstrap.yml`, `spring-cloud-starter-bootstrap` và các cờ bật legacy processing.
-- Chuyển Config Client sang `spring.config.import=configserver:`.
-- Chọn import bắt buộc hay `optional:` và cấu hình retry phù hợp.
-- Kiểm tra lại application name, profile, label và thứ tự ưu tiên property source.
-- Nhận biết custom bootstrap code hoặc integration chưa thể chuyển ngay.
-- Chuyển các thuộc tính Actuator cũ sang namespace hiện đại.
-- Phân biệt `/actuator/refresh`, `/actuator/busrefresh` và Config Server `/monitor`.
-- Bảo vệ endpoint quản trị bằng authentication, authorization và network policy.
-- Triển khai migration theo giai đoạn, kiểm chứng và rollback an toàn.
+- Explain the bootstrap context and why Spring Boot moved to the Config Data API.
+- Identify `bootstrap.yml`, `spring-cloud-starter-bootstrap`, and flags enabling legacy processing.
+- Migrate Config Client to `spring.config.import=configserver:`.
+- Choose between mandatory imports and `optional:` and configure appropriate retries.
+- Re-verify application name, profile, label, and property source precedence order.
+- Identify custom bootstrap code or integrations that cannot be migrated immediately.
+- Migrate legacy Actuator properties to modern namespaces.
+- Distinguish `/actuator/refresh`, `/actuator/busrefresh`, and Config Server `/monitor`.
+- Protect management endpoints using authentication, authorization, and network policies.
+- Execute a phased migration with verification and safe rollback.
 
-## 2. Bootstrap context cũ hoạt động thế nào?
+## 2. How Does the Legacy Bootstrap Context Work?
 
-Trong mô hình bootstrap truyền thống của Spring Cloud, ứng dụng có một bootstrap context được tạo trước application context chính. Bootstrap context đọc `bootstrap.yml`, thiết lập các nguồn cấu hình cần thiết và có thể gọi Config Server để lấy property source từ xa. Application context chính sau đó được tạo với bootstrap context làm parent theo cơ chế của Spring Cloud.
+In Spring Cloud's traditional bootstrap model, an application created a bootstrap context prior to the main application context. The bootstrap context read `bootstrap.yml`, set up required configuration sources, and could call Config Server to fetch remote property sources. The main application context was then created with the bootstrap context as its parent under Spring Cloud's mechanism.
 
-Một cấu hình cũ thường có dạng:
+A legacy configuration typically looked like:
 
 ```yaml
 # bootstrap.yml (legacy)
@@ -37,15 +37,15 @@ spring:
       fail-fast: true
 ```
 
-Dependency `spring-cloud-starter-bootstrap` hoặc thuộc tính `spring.cloud.bootstrap.enabled=true` có thể bật cơ chế bootstrap trong các release hỗ trợ. Một số ứng dụng nâng cấp qua Spring Boot 2.4 còn dùng `spring.config.use-legacy-processing=true` như cầu nối tương thích với cách xử lý Config File cũ.
+The `spring-cloud-starter-bootstrap` dependency or the `spring.cloud.bootstrap.enabled=true` property can enable the bootstrap mechanism in supporting releases. Some applications upgrading past Spring Boot 2.4 also used `spring.config.use-legacy-processing=true` as a compatibility bridge to legacy Config File processing.
 
-Bootstrap context từng giải quyết một nhu cầu quan trọng: lấy thông tin từ xa trước khi application context chính hoàn tất. Tuy nhiên, nó tạo ra một lifecycle riêng, quy tắc override đặc thù và nhiều điểm dễ gây nhầm lẫn khi kết hợp với các nguồn cấu hình khác.
+The bootstrap context once solved an important need: fetching remote information before the main application context finished initializing. However, it introduced a separate lifecycle, specialized override rules, and many confusing interactions when combined with other configuration sources.
 
-## 3. Config Data API thay đổi điều gì?
+## 3. What Does the Config Data API Change?
 
-Spring Boot 2.4 giới thiệu Config Data API để nạp file và nguồn cấu hình bên ngoài theo một quy trình thống nhất. Spring Cloud Config tích hợp qua import location có scheme `configserver:`.
+Spring Boot 2.4 introduced the Config Data API to load files and external configuration sources through a unified pipeline. Spring Cloud Config integrates via import locations using the `configserver:` scheme.
 
-Thay vì một bootstrap context riêng, ứng dụng khai báo rõ nguồn cấu hình cần import trong cấu hình cục bộ:
+Instead of a separate bootstrap context, the application explicitly declares the configuration source to import in local configuration:
 
 ```yaml
 # application.yml (Config Data API)
@@ -56,47 +56,47 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Khi xử lý Config Data, Spring Boot nhận diện `configserver:` và dùng Config Data loader của Spring Cloud Config để lấy cấu hình từ xa. Application name, active profiles và label được gửi theo cấu hình của Config Client.
+When processing Config Data, Spring Boot recognizes `configserver:` and uses Spring Cloud Config's Config Data loader to fetch remote configuration. Application name, active profiles, and label are sent per Config Client configuration.
 
-Điểm khác biệt chính:
+Key differences:
 
-| Nội dung | Bootstrap truyền thống | Config Data API |
+| Aspect | Traditional Bootstrap | Config Data API |
 | --- | --- | --- |
-| Điểm kích hoạt | Bootstrap context và `bootstrap.yml` | `spring.config.import` |
-| Dependency bật cơ chế | Có thể cần `spring-cloud-starter-bootstrap` | Config Client starter tương thích với release train |
-| Thời điểm nạp | Trong bootstrap phase trước application context | Trong Config Data processing trước khi tạo bean ứng dụng |
-| Khai báo nguồn từ xa | `spring.cloud.config.uri` trong bootstrap config | Import location `configserver:` |
-| Optional source | Cơ chế legacy/flag tùy release | Tiền tố `optional:` rõ ràng trong import |
-| Quy tắc ưu tiên | Bootstrap parent context và các cờ override | Thứ tự Config Data import cùng quy tắc property source của Spring Boot/Config Server |
-| Custom integration | Có thể dùng `BootstrapConfiguration` và `PropertySourceLocator` | Cần hỗ trợ Config Data hoặc một cơ chế tích hợp được tài liệu hóa |
+| Activation point | Bootstrap context and `bootstrap.yml` | `spring.config.import` |
+| Enabling dependency | May require `spring-cloud-starter-bootstrap` | Config Client starter compatible with the release train |
+| Loading stage | During the bootstrap phase before application context | During Config Data processing before application beans are created |
+| Remote source declaration | `spring.cloud.config.uri` in bootstrap config | Import location `configserver:` |
+| Optional sources | Legacy mechanism/flags depending on release | Explicit `optional:` prefix in the import |
+| Precedence rules | Bootstrap parent context and override flags | Config Data import order plus Spring Boot/Config Server property source rules |
+| Custom integrations | May use `BootstrapConfiguration` and `PropertySourceLocator` | Requires Config Data support or a documented integration mechanism |
 
-Config Data API không chỉ đổi tên file. Nó thay đổi thời điểm và cơ chế nạp nguồn, vì vậy cần kiểm thử giá trị hiệu lực sau migration.
+The Config Data API is not just a file rename. It changes when and how sources are loaded, so effective values must be tested after migration.
 
-## 4. Chọn phiên bản tương thích trước khi chuyển
+## 4. Choosing Compatible Versions Before Migrating
 
-Trước khi sửa code, xác định chính xác:
+Before editing code, verify the exact versions:
 
-- Spring Boot version đang chạy.
-- Spring Cloud release train đang dùng.
-- Spring Cloud Config Client/Server version.
-- Các starter bổ sung như Eureka, Consul, Vault, Bus và Actuator.
-- JDK version và các thư viện custom có tích hợp bootstrap.
+- Running Spring Boot version.
+- Spring Cloud release train in use.
+- Spring Cloud Config Client/Server versions.
+- Additional starters such as Eureka, Consul, Vault, Bus, and Actuator.
+- JDK version and custom libraries with bootstrap integrations.
 
-Config Data API được hỗ trợ từ Spring Boot 2.4 và các release Spring Cloud tương thích. Spring Boot 3 yêu cầu Spring Cloud release train tương thích với dòng Boot 3 và các dependency Jakarta tương ứng. Không nâng riêng `spring-cloud-config-client` lên một version bất kỳ trong khi BOM của dự án đang quản lý một release train khác.
+The Config Data API is supported starting in Spring Boot 2.4 and compatible Spring Cloud releases. Spring Boot 3 requires a Spring Cloud release train compatible with the Boot 3 line and corresponding Jakarta dependencies. Do not upgrade `spring-cloud-config-client` individually to an arbitrary version while the project BOM manages a different release train.
 
-Quy trình chọn version:
+Version selection steps:
 
-1. Chọn Spring Boot version mục tiêu.
-2. Tra compatibility matrix chính thức để chọn Spring Cloud release train tương ứng.
-3. Dùng Spring Cloud BOM để quản lý các module Cloud cùng release train.
-4. Kiểm tra compatibility của starter discovery, Bus, Vault và các integration khác.
-5. Chạy compile và integration tests trên JDK mục tiêu.
+1. Select the target Spring Boot version.
+2. Consult the official compatibility matrix to select the matching Spring Cloud release train.
+3. Use the Spring Cloud BOM to manage Cloud modules within the same release train.
+4. Check compatibility of discovery, Bus, Vault, and other integration starters.
+5. Run compilation and integration tests on the target JDK.
 
-Không coi việc ứng dụng compile thành công là bằng chứng bootstrap migration đã đúng. Một số khác biệt chỉ xuất hiện khi Config Data import chạy hoặc khi profile được kích hoạt.
+Do not treat successful compilation as proof that bootstrap migration is correct. Some differences only surface when Config Data imports run or when profiles are activated.
 
-## 5. Chuyển từ `bootstrap.yml` sang `application.yml`
+## 5. Migrating from `bootstrap.yml` to `application.yml`
 
-Giả sử ứng dụng cũ dùng:
+Suppose the legacy application used:
 
 ```yaml
 # bootstrap.yml
@@ -110,7 +110,7 @@ spring:
       fail-fast: true
 ```
 
-Với Config Data API, chuyển thành:
+With the Config Data API, convert it to:
 
 ```yaml
 # application.yml
@@ -124,23 +124,23 @@ spring:
       label: release-2026.11
 ```
 
-Trong ví dụ này, import là bắt buộc. Nếu Config Server không truy cập được hoặc không thể nạp nguồn cấu hình cần thiết, quá trình khởi động sẽ báo lỗi thay vì âm thầm chạy thiếu cấu hình.
+In this example, the import is mandatory. If Config Server is unreachable or cannot load the required configuration source, startup fails with an error rather than silently running with missing configuration.
 
-Nếu URL được cấp qua môi trường triển khai, có thể truyền import location qua environment variable:
+If the URL is provided by the deployment environment, you can pass the import location via an environment variable:
 
 ```text
 SPRING_CONFIG_IMPORT=configserver:https://config.internal.example
 ```
 
-Hoặc dùng placeholder được cung cấp từ nguồn cục bộ có sẵn trước Config Data processing. Không đặt duy nhất URL Config Server trong chính Config Server repository; client cần biết địa chỉ server trước khi có thể gọi server đó.
+Or use a placeholder supplied from a local source available prior to Config Data processing. Never store the Config Server URL exclusively inside the Config Server repository itself; the client needs the server address before it can call that server.
 
-Sau khi chuyển, kiểm tra các thuộc tính legacy còn được dùng ở đâu. Không xóa `bootstrap.yml` ngay nếu custom integration hoặc ứng dụng khác vẫn cần nó; hãy xác nhận từng consumer trước.
+After migrating, check where legacy properties are still referenced. Do not delete `bootstrap.yml` immediately if custom integrations or other applications still rely on it; verify every consumer first.
 
-## 6. Import bắt buộc và optional
+## 6. Mandatory vs. Optional Imports
 
-Config Data API biểu diễn rõ ràng hành vi khi nguồn từ xa không khả dụng.
+The Config Data API explicitly expresses behavior when a remote source is unavailable.
 
-**Bắt buộc:**
+**Mandatory:**
 
 ```yaml
 spring:
@@ -148,7 +148,7 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Ứng dụng không thể tiếp tục khởi động nếu nguồn cấu hình bắt buộc không nạp được. Dùng khi thiếu cấu hình từ xa có thể làm ứng dụng chạy sai hoặc không an toàn.
+The application cannot proceed with startup if a mandatory configuration source fails to load. Use this when missing remote configuration could cause the application to behave incorrectly or unsafely.
 
 **Optional:**
 
@@ -158,15 +158,15 @@ spring:
     import: "optional:configserver:https://config.internal.example"
 ```
 
-Ứng dụng có thể tiếp tục khi Config Server không khả dụng. Chỉ dùng khi cấu hình cục bộ có fallback hợp lệ và đã được kiểm thử. Optional không có nghĩa cấu hình từ xa sẽ tự xuất hiện sau đó; cần cơ chế refresh hoặc restart phù hợp.
+The application can continue when Config Server is unavailable. Use this only when local configuration has valid, tested fallbacks. Optional does not mean remote configuration will automatically appear later; an appropriate refresh or restart mechanism is still needed.
 
-Không chuyển mọi ứng dụng sang `optional:` chỉ để pipeline không bị đỏ khi Config Server gặp sự cố. Quyết định này ảnh hưởng trực tiếp đến hành vi fail-fast và tính đúng đắn của cấu hình.
+Do not switch every application to `optional:` merely to keep pipelines green during Config Server outages. This choice directly affects fail-fast behavior and configuration correctness.
 
-## 7. Cấu hình retry trong Config Data API
+## 7. Configuring Retries in the Config Data API
 
-Trong bootstrap legacy, một số ứng dụng cấu hình retry bằng các thuộc tính `spring.cloud.config.retry.*` và `spring.cloud.config.fail-fast`. Với Config Data API, các tham số retry có thể được gắn trực tiếp vào import URI để Config Data loader biết cách thử lại ngay khi đang xử lý nguồn.
+In legacy bootstrap, some applications configured retries using `spring.cloud.config.retry.*` and `spring.cloud.config.fail-fast`. With the Config Data API, retry parameters can be attached directly to the import URI so the Config Data loader knows how to retry while resolving the source.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 spring:
@@ -174,15 +174,15 @@ spring:
     import: "configserver:https://config.internal.example?fail-fast=true&max-attempts=6&initial-interval=1000&multiplier=1.2&max-interval=5000"
 ```
 
-Các tham số cần được kiểm tra theo phiên bản Spring Cloud Config đang dùng. Cơ chế retry có thể yêu cầu dependency Spring Retry và AOP theo hướng dẫn của release tương ứng. Đặt retry có giới hạn, khoảng chờ tăng dần và timeout tổng thể hợp lý.
+Parameters must be verified against the Spring Cloud Config version in use. The retry mechanism may require Spring Retry and AOP dependencies depending on the corresponding release's documentation. Configure bounded retries, increasing backoff intervals, and reasonable total timeouts.
 
-Không retry vô hạn các lỗi không thể tự hồi phục như HTTP 401/403, hostname mismatch, certificate không tin cậy hoặc application/profile/label sai. Retry chỉ hữu ích với lỗi tạm thời như timeout hoặc connection reset.
+Do not retry non-recoverable errors indefinitely, such as HTTP 401/403, hostname mismatches, untrusted certificates, or invalid application/profile/label values. Retries are only helpful for transient errors like timeouts or connection resets.
 
-## 8. Chuyển application name, profile và label
+## 8. Migrating Application Name, Profile, and Label
 
-Config Server xác định cấu hình dựa trên application, profile và label. Các giá trị này phải được thiết lập trước khi Config Data import gọi server.
+Config Server resolves configuration based on application, profile, and label. These values must be established before the Config Data import calls the server.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -197,23 +197,23 @@ spring:
       label: release-2026.11
 ```
 
-Các điểm cần kiểm tra:
+Checks to perform:
 
-- `spring.application.name` khớp tên file/context trong Config repository.
-- Active profile được gửi đúng và không bị environment variable của máy/CI ghi đè ngoài ý muốn.
-- Label trỏ đến branch, tag hoặc commit mà Config Server có thể đọc.
-- Nếu dùng profile group hoặc profile được kích hoạt từ cấu hình từ xa, kiểm tra luồng Config Data và profile activation theo phiên bản Spring Boot.
-- Không giả định `bootstrap.yml` và `application.yml` có cùng thứ tự ưu tiên.
+- `spring.application.name` matches the file/context name in the Config repository.
+- Active profiles are sent accurately and are not unintentionally overridden by host/CI environment variables.
+- Label points to a branch, tag, or commit that Config Server can read.
+- If using profile groups or profiles activated by remote configuration, verify Config Data flow and profile activation for your Spring Boot version.
+- Do not assume `bootstrap.yml` and `application.yml` share identical precedence order.
 
-Profile-specific document trong Spring Boot hiện đại có thể dùng `spring.config.activate.on-profile` để điều kiện hóa tài liệu cấu hình. Không dùng cú pháp profile cũ trong các release đã loại bỏ hoặc thay đổi nó.
+Profile-specific documents in modern Spring Boot can use `spring.config.activate.on-profile` to conditionally enable configuration documents. Do not use deprecated profile syntax in releases where it has been removed or changed.
 
-## 9. Kiểm tra lại thứ tự ưu tiên property source
+## 9. Re-Verifying Property Source Precedence
 
-Đây là một trong các rủi ro lớn nhất khi chuyển bootstrap sang Config Data.
+This is one of the highest risks when migrating from bootstrap to Config Data.
 
-Bootstrap truyền thống có parent context và các thuộc tính điều khiển override remote property source. Config Data API có quy tắc import riêng: nguồn được import được đưa vào thứ tự Config Data tại vị trí khai báo import, và các property source khác có thể override theo quy tắc của Spring Boot cùng cấu hình Config Server.
+Traditional bootstrap had a parent context and properties governing remote property source overrides. The Config Data API has its own import rules: imported sources are inserted into Config Data order at the import declaration point, and other property sources can override them according to Spring Boot rules and Config Server settings.
 
-Ví dụ local config:
+Local config example:
 
 ```yaml
 spring:
@@ -231,69 +231,69 @@ payments:
   retry-count: 5
 ```
 
-Không suy luận giá trị cuối cùng chỉ từ hai file trên. Cần kiểm tra thứ tự import, profile, các nguồn khác như environment variables và các cờ override remote được Config Server công bố.
+Do not deduce the final value from those two files alone. Check import order, profiles, other sources such as environment variables, and remote override flags published by Config Server.
 
-Các thuộc tính như `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone` và `spring.cloud.config.overrideSystemProperties` thuộc cơ chế điều khiển override của remote property source. Chúng cần được đặt ở phía remote theo hướng dẫn Spring Cloud Config; không đặt nhầm ở local client rồi kỳ vọng thay đổi quyền override của server.
+Properties such as `spring.cloud.config.allowOverride`, `spring.cloud.config.overrideNone`, and `spring.cloud.config.overrideSystemProperties` belong to remote property source override controls. They must be configured on the remote side per Spring Cloud Config documentation; do not mistakenly place them on the local client expecting to alter server override authority.
 
-Trước migration, ghi lại giá trị hiệu lực của các khóa quan trọng. Sau migration, chạy cùng bộ test với application/profile/label giống nhau và so sánh giá trị hiệu lực. Nếu có thay đổi, quyết định đó là chủ đích hay regression.
+Before migrating, record effective values of critical keys. After migrating, run the same test suite with identical application/profile/label and compare effective values. If any value changes, decide whether it is intentional or a regression.
 
-## 10. Gỡ legacy bootstrap đúng cách
+## 10. Removing Legacy Bootstrap Cleanly
 
-Sau khi Config Data import đã hoạt động, kiểm tra và loại bỏ các thành phần legacy nếu không còn consumer phụ thuộc.
+Once Config Data imports are working, inspect and remove legacy components if no consumers still depend on them.
 
-| Thành phần cũ | Việc cần làm khi migration |
+| Legacy Component | Action During Migration |
 | --- | --- |
-| `spring-cloud-starter-bootstrap` | Gỡ dependency nếu không còn integration cần bootstrap context |
-| `spring.cloud.bootstrap.enabled=true` | Bỏ cờ bật bootstrap legacy sau khi chuyển xong |
-| `spring.config.use-legacy-processing=true` | Bỏ cờ tương thích Config File processing cũ khi không còn cần |
-| `bootstrap.yml`/`bootstrap.properties` | Chuyển thuộc tính phù hợp sang `application.yml`, environment hoặc Config Data import |
-| `BootstrapConfiguration` | Xác định integration còn cần hay đã có cách tích hợp Config Data mới |
-| `PropertySourceLocator` tùy chỉnh | Kiểm tra hỗ trợ Config Data; không giả định locator legacy tự chạy trong pipeline mới |
+| `spring-cloud-starter-bootstrap` | Remove dependency if no integration still requires the bootstrap context |
+| `spring.cloud.bootstrap.enabled=true` | Remove legacy bootstrap flag once migration is complete |
+| `spring.config.use-legacy-processing=true` | Remove legacy Config File processing compatibility flag when no longer needed |
+| `bootstrap.yml`/`bootstrap.properties` | Move appropriate properties to `application.yml`, environment, or Config Data import |
+| `BootstrapConfiguration` | Determine whether the integration is still needed or has a new Config Data integration |
+| Custom `PropertySourceLocator` | Check Config Data support; do not assume legacy locators run automatically in the new pipeline |
 
-Không xóa dependency bootstrap chỉ vì file `bootstrap.yml` đã được chuyển. Một thư viện khác có thể còn dựa vào bootstrap context. Kiểm tra dependency tree và tài liệu của từng integration, sau đó chạy test khởi động từ context sạch.
+Do not remove the bootstrap dependency simply because `bootstrap.yml` was migrated. Another library may still rely on the bootstrap context. Inspect the dependency tree and documentation for each integration, then run startup tests from a clean context.
 
-Nếu chưa thể chuyển một integration, có thể giữ legacy bootstrap như bước chuyển tiếp theo đúng tài liệu phiên bản. Tránh bật cả hai cơ chế cùng lúc theo cách khiến Config Server bị gọi hai lần hoặc property source bị nạp trùng.
+If an integration cannot be migrated yet, you can retain legacy bootstrap as an interim step per version documentation. Avoid running both mechanisms simultaneously in a way that causes Config Server to be called twice or property sources to load twice.
 
-## 11. Các integration tùy chỉnh cần rà soát riêng
+## 11. Custom Integrations Requiring Separate Review
 
-Một số ứng dụng dùng bootstrap context để khởi tạo:
+Some applications rely on the bootstrap context to initialize:
 
 - Custom `PropertySourceLocator`.
 - Custom `BootstrapConfiguration`.
-- Secret manager client hoặc Vault integration cũ.
-- Service discovery properties cần có trước Config Server lookup.
-- Custom encryption/decryption hoặc property source post-processor.
-- Shared library đăng ký bean trong bootstrap context.
+- Secret manager clients or legacy Vault integrations.
+- Service discovery properties needed prior to Config Server lookup.
+- Custom encryption/decryption or property source post-processors.
+- Shared libraries registering beans inside the bootstrap context.
 
-Với mỗi integration, cần xác định:
+For each integration, determine:
 
-1. Nó chạy ở bootstrap phase hay application context?
-2. Nó cần cung cấp thuộc tính trước hay sau Config Data import?
-3. Release mới có Config Data loader hoặc extension point thay thế không?
-4. Nếu vẫn dùng bootstrap, dependency nào kích hoạt nó và có gây duplicate load không?
-5. Có test khởi động và kiểm tra precedence cho cả profile thường lẫn profile production không?
+1. Does it run in the bootstrap phase or the application context?
+2. Does it need to supply properties before or after Config Data import?
+3. Does the newer release offer a replacement Config Data loader or extension point?
+4. If still using bootstrap, which dependency enables it and does it cause duplicate loads?
+5. Are there startup and precedence tests covering both standard and production profiles?
 
-Không chuyển một `PropertySourceLocator` sang `EnvironmentPostProcessor` một cách máy móc. Đây là các extension point khác nhau và có thời điểm chạy, lifecycle và contract riêng.
+Do not mechanically convert a `PropertySourceLocator` into an `EnvironmentPostProcessor`. These are distinct extension points with different execution timings, lifecycles, and contracts.
 
-## 12. Nâng cấp các thuộc tính Actuator cũ
+## 12. Upgrading Legacy Actuator Properties
 
-Spring Boot 2 thay đổi cấu trúc cấu hình Actuator. Các ví dụ cũ có thể dùng `endpoints.*`, `management.context-path` hoặc `management.security.enabled`. Ở các phiên bản hiện đại, dùng namespace `management.endpoints.*`, `management.endpoint.*` và cấu hình Spring Security riêng.
+Spring Boot 2 changed Actuator configuration structure. Older examples may use `endpoints.*`, `management.context-path`, or `management.security.enabled`. Modern versions use the `management.endpoints.*` and `management.endpoint.*` namespaces along with dedicated Spring Security configuration.
 
-| Cấu hình cũ thường gặp | Cách hiện đại cần xem xét |
+| Common Legacy Config | Modern Approach to Review |
 | --- | --- |
 | `endpoints.health.enabled` | `management.endpoint.health.enabled` |
-| `endpoints.refresh.enabled` | `management.endpoint.refresh.enabled` nếu endpoint có thuộc tính enabled tương ứng; đồng thời kiểm tra dependency và exposure |
+| `endpoints.refresh.enabled` | `management.endpoint.refresh.enabled` if the endpoint has an enabled property; also check dependencies and exposure |
 | `management.context-path=/manage` | `management.endpoints.web.base-path=/manage` |
-| `management.security.enabled=false` | Bỏ thuộc tính cũ; cấu hình `SecurityFilterChain` để bảo vệ management endpoints |
-| `endpoints.*.sensitive` | Dùng exposure, authorization và cấu hình hiển thị detail của endpoint tương ứng |
+| `management.security.enabled=false` | Remove legacy property; configure a `SecurityFilterChain` to protect management endpoints |
+| `endpoints.*.sensitive` | Use exposure, authorization, and detail-visibility configuration for the respective endpoint |
 | `endpoints.health.show-details` | `management.endpoint.health.show-details` |
-| Chỉ định endpoint qua `endpoints.*` | `management.endpoints.web.exposure.include` và `management.endpoint.<id>.*` |
+| Specifying endpoints via `endpoints.*` | `management.endpoints.web.exposure.include` and `management.endpoint.<id>.*` |
 
-Không thay thế máy móc mọi thuộc tính cũ bằng một tên mới. Có thuộc tính đã bị loại bỏ, có thuộc tính chuyển namespace, và có hành vi được chuyển sang Spring Security. Kiểm tra configuration metadata và reference của đúng Spring Boot version.
+Do not blindly replace every old property with a new name. Some properties were removed, some moved namespaces, and some behavior shifted into Spring Security. Check configuration metadata and the reference documentation for your exact Spring Boot version.
 
-## 13. Cấu hình Actuator hiện đại
+## 13. Modern Actuator Configuration
 
-Ví dụ expose các endpoint cần thiết cho vận hành:
+Example exposing endpoints required for operations:
 
 ```yaml
 management:
@@ -307,7 +307,7 @@ management:
       show-details: when-authorized
 ```
 
-Nếu ứng dụng dùng Spring Cloud Bus và cần endpoint bus refresh, thêm endpoint ID tương ứng theo release:
+If the application uses Spring Cloud Bus and needs the bus refresh endpoint, add the corresponding endpoint ID for your release:
 
 ```yaml
 management:
@@ -317,47 +317,47 @@ management:
         include: health,info,refresh,busrefresh
 ```
 
-Chỉ expose endpoint thực sự được dùng. Không dùng `include: "*"` trong production chỉ để làm cho endpoint mới hoạt động. Endpoint nhạy cảm như `env`, `configprops`, `heapdump`, `logfile` hoặc `shutdown` không nên mở rộng cho mọi client.
+Expose only endpoints that are actually used. Never use `include: "*"` in production just to make a new endpoint work. Sensitive endpoints such as `env`, `configprops`, `heapdump`, `logfile`, or `shutdown` should not be broadly exposed to every client.
 
-Exposure chỉ quyết định endpoint có được truy cập qua web hay không; nó không tự tạo authorization. Cần cấu hình security để giới hạn ai có quyền gọi refresh, bus refresh hoặc xem health detail.
+Exposure only determines whether an endpoint is accessible over the web; it does not create authorization. Configure security to restrict who is permitted to invoke refresh, bus refresh, or view health details.
 
-## 14. Đường dẫn refresh và Bus đã thay đổi
+## 14. Refresh and Bus Paths Have Changed
 
-Trong ứng dụng hiện đại, endpoint refresh của Spring Cloud Context thường được truy cập dưới Actuator base path:
+In modern applications, Spring Cloud Context's refresh endpoint is typically accessed under the Actuator base path:
 
 ```text
 POST /actuator/refresh
 ```
 
-Endpoint này làm mới cấu hình phía một ứng dụng client. Nếu management base path được đổi, ví dụ `/manage`, đường dẫn trở thành `/manage/refresh` trừ khi có path mapping khác.
+This endpoint refreshes configuration for a single client application. If the management base path is changed—for example to `/manage`—the path becomes `/manage/refresh` unless another path mapping is configured.
 
-Với Spring Cloud Bus, endpoint bus refresh thường có endpoint ID `busrefresh`:
+With Spring Cloud Bus, the bus refresh endpoint typically has endpoint ID `busrefresh`:
 
 ```text
 POST /actuator/busrefresh
 ```
 
-Nó phát sự kiện qua broker để các instance liên quan xử lý refresh. Tên endpoint và URL có thể khác giữa release cũ/mới hoặc do `management.endpoints.web.path-mapping` tùy chỉnh. Hãy kiểm tra endpoint mappings thực tế của ứng dụng thay vì dựa vào bài hướng dẫn cũ.
+It broadcasts an event through the broker so relevant instances process a refresh. Endpoint names and URLs can differ between older and newer releases or due to custom `management.endpoints.web.path-mapping`. Inspect the application's actual endpoint mappings rather than relying on outdated guides.
 
-Các đường dẫn cũ như `/refresh` hoặc `/bus/refresh` không nên được giả định còn hoạt động sau nâng cấp. Nếu hệ thống có API gateway hoặc webhook đang gọi đường dẫn cũ, cần cập nhật route và test end-to-end.
+Legacy paths such as `/refresh` or `/bus/refresh` should not be assumed to keep working after an upgrade. If an API gateway or webhook currently calls an old path, update the route and run end-to-end tests.
 
-## 15. Phân biệt Config Server `/monitor` với Actuator refresh
+## 15. Distinguishing Config Server `/monitor` from Actuator Refresh
 
-Ba endpoint thường bị nhầm lẫn:
+Three endpoints are frequently confused:
 
-| Endpoint | Thành phần nhận | Mục đích |
+| Endpoint | Receiving Component | Purpose |
 | --- | --- | --- |
-| `/actuator/refresh` | Một Config Client | Client tải lại cấu hình và refresh scope |
-| `/actuator/busrefresh` | Một ứng dụng có Spring Cloud Bus | Phát refresh event để nhiều instance nhận qua broker |
-| `/monitor` | Config Server có `spring-cloud-config-monitor` | Nhận webhook từ Git provider và phát thông báo thay đổi cấu hình |
+| `/actuator/refresh` | A Config Client | Client reloads configuration and refreshes scoped beans |
+| `/actuator/busrefresh` | An application with Spring Cloud Bus | Publishes a refresh event for multiple instances to receive via broker |
+| `/monitor` | Config Server with `spring-cloud-config-monitor` | Receives webhooks from Git providers and broadcasts configuration change notifications |
 
-`/monitor` là endpoint của Config Server monitor integration, không phải mặc định là `/actuator/monitor`. Khi chuyển Actuator base path, không tự đổi `/monitor` theo base path nếu phiên bản monitor không quy định như vậy.
+`/monitor` is an endpoint of Config Server's monitor integration, not `/actuator/monitor` by default. When changing the Actuator base path, do not automatically move `/monitor` under the base path unless your monitor version prescribes it.
 
-Luồng webhook thường là Git provider gọi `/monitor`; Config Server xác định repository/path thay đổi và gửi refresh notification qua Bus hoặc cơ chế notifier được hỗ trợ. Client sau đó lấy lại cấu hình qua Config Server. Webhook accepted không đồng nghĩa mọi client đã áp dụng giá trị mới.
+The typical webhook flow is Git provider calls `/monitor`; Config Server identifies changed repositories/paths and sends refresh notifications over Bus or a supported notifier. Clients then re-fetch configuration from Config Server. An accepted webhook does not mean every client has already applied the new values.
 
-## 16. Bảo vệ endpoint quản trị bằng Spring Security
+## 16. Securing Management Endpoints with Spring Security
 
-Các hướng dẫn cũ thường tắt bảo vệ Actuator bằng:
+Older guides often disabled Actuator protection with:
 
 ```yaml
 management:
@@ -365,9 +365,9 @@ management:
     enabled: false
 ```
 
-Thuộc tính này không phải cách bảo vệ hiện đại và không nên được dùng trong ứng dụng mới. Hãy cấu hình Spring Security, tách quyền truy cập management endpoints khỏi API nghiệp vụ và giới hạn network access.
+This property is not a modern security practice and must not be used in new applications. Configure Spring Security, separate management endpoint access from business APIs, and restrict network access.
 
-Ví dụ định hướng:
+Illustrative example:
 
 ```java
 @Bean
@@ -387,13 +387,13 @@ SecurityFilterChain managementSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ cấu trúc authorization; cần thêm import, authentication provider và CSRF policy phù hợp. Với endpoint POST, không tắt CSRF toàn cục một cách tùy tiện. Nếu endpoint chỉ được gọi bởi service-to-service automation, chọn cơ chế xác thực phù hợp như mTLS hoặc OAuth2 client credentials và giới hạn network.
+This is an illustrative authorization structure; add appropriate imports, authentication providers, and CSRF policies. For POST endpoints, do not disable CSRF globally without care. If endpoints are only invoked by service-to-service automation, choose a suitable authentication mechanism such as mTLS or OAuth2 client credentials and restrict network access.
 
-Nếu management server dùng port riêng qua `management.server.port`, cần bảo vệ listener và firewall riêng. Security matcher phải khớp base path và servlet context path thực tế.
+If the management server listens on a separate port via `management.server.port`, protect that listener and firewall independently. Security matchers must match the actual base path and servlet context path.
 
-## 17. Cập nhật health và thông tin Actuator
+## 17. Updating Actuator Health and Info
 
-Các thuộc tính hiện đại thường được đặt dưới `management.endpoint.*`:
+Modern properties typically live under `management.endpoint.*`:
 
 ```yaml
 management:
@@ -408,149 +408,149 @@ management:
         include: health,info
 ```
 
-Liveness/readiness probes có thể hữu ích cho deployment platform. Không để health detail tiết lộ hostname nội bộ, secret path hoặc credential. Health indicator cũng không nên khiến instance restart liên tục chỉ vì backend cấu hình tạm thời chậm, nếu restart làm giảm thêm khả năng phục vụ.
+Liveness/readiness probes can be useful for deployment platforms. Do not let health details expose internal hostnames, secret paths, or credentials. Health indicators should also avoid triggering constant instance restarts merely because a configuration backend is temporarily slow, if restarts further degrade availability.
 
-Đối với Config Server, health endpoint không nhất thiết kiểm tra mọi application/profile/label. Với backend quan trọng, bổ sung synthetic test bằng danh tính có quyền tối thiểu và kiểm tra một cấu hình không nhạy cảm.
+For Config Server, the health endpoint does not necessarily need to probe every application/profile/label. For critical backends, add synthetic checks using a least-privilege identity against a non-sensitive configuration.
 
-## 18. Các thuộc tính Actuator và endpoint cần rà soát khi nâng cấp
+## 18. Actuator Properties and Endpoints to Audit During Upgrade
 
-| Mục | Câu hỏi cần trả lời |
+| Item | Question to Answer |
 | --- | --- |
-| `management.endpoints.web.base-path` | Management base path hiện là `/actuator`, `/manage` hay path riêng? |
-| `management.endpoints.web.exposure.include` | Endpoint nào thực sự cần được expose? |
-| `management.endpoint.<id>.enabled` | Endpoint có được bật trong version hiện tại và dependency graph không? |
-| `management.endpoint.health.show-details` | Ai được xem health detail và detail có nhạy cảm không? |
-| `management.server.port` | Management endpoints dùng cùng port hay port riêng? |
-| `management.endpoints.web.path-mapping` | Có remap endpoint ID sang URL khác không? |
-| Spring Security | Ai được phép gọi refresh, busrefresh, monitor và xem info? |
-| Reverse proxy/API gateway | Route cũ có được chuyển sang endpoint mới chưa? |
-| CSRF/CORS | Request POST nội bộ có policy đúng và không mở rộng không cần thiết? |
+| `management.endpoints.web.base-path` | Is the management base path `/actuator`, `/manage`, or a custom path? |
+| `management.endpoints.web.exposure.include` | Which endpoints truly need to be exposed? |
+| `management.endpoint.<id>.enabled` | Is the endpoint enabled in the current version and dependency graph? |
+| `management.endpoint.health.show-details` | Who may view health details and are those details sensitive? |
+| `management.server.port` | Do management endpoints share the main port or use a dedicated port? |
+| `management.endpoints.web.path-mapping` | Are any endpoint IDs remapped to different URLs? |
+| Spring Security | Who is authorized to call refresh, busrefresh, monitor, and view info? |
+| Reverse proxy/API gateway | Have legacy routes been migrated to the new endpoints? |
+| CSRF/CORS | Do internal POST requests have proper policies without overly broad exceptions? |
 
-Đừng dùng `/actuator/env` để xác minh migration trên production nếu chưa đánh giá rò rỉ. Trong test, có thể inject `Environment` và assert giá trị trực tiếp; nếu cần endpoint chẩn đoán, bảo vệ nó và giới hạn output.
+Do not use `/actuator/env` to verify migration in production without assessing data leakage. In tests, inject `Environment` and assert values directly; if a diagnostic endpoint is needed, protect it and restrict its output.
 
-## 19. Migration theo giai đoạn
+## 19. Phased Migration
 
-Chuyển bootstrap và Actuator cùng lúc có thể làm khó xác định nguyên nhân nếu startup hoặc refresh thất bại. Nên chia migration thành các bước có thể kiểm chứng.
+Migrating bootstrap and Actuator simultaneously can make root-cause analysis hard if startup or refresh fails. Break migration into verifiable steps.
 
-### Giai đoạn 1 — Inventory
+### Phase 1 — Inventory
 
-- Liệt kê `bootstrap.yml`, `bootstrap.properties` và mọi `spring-cloud-starter-bootstrap`.
-- Tìm `spring.cloud.bootstrap.enabled` và `spring.config.use-legacy-processing`.
-- Liệt kê custom bootstrap configuration, `PropertySourceLocator` và third-party integration.
-- Ghi lại Config Server URI, application name, profile, label, fail-fast và retry.
-- Liệt kê Actuator endpoint và URL đang được webhook, gateway, monitoring gọi.
-- Ghi nhận property source/value hiệu lực của các khóa quan trọng.
+- List `bootstrap.yml`, `bootstrap.properties`, and all `spring-cloud-starter-bootstrap` usages.
+- Search for `spring.cloud.bootstrap.enabled` and `spring.config.use-legacy-processing`.
+- List custom bootstrap configurations, `PropertySourceLocator` implementations, and third-party integrations.
+- Record Config Server URI, application name, profile, label, fail-fast, and retry settings.
+- List Actuator endpoints and URLs called by webhooks, gateways, and monitoring.
+- Capture effective property sources/values for critical keys.
 
-### Giai đoạn 2 — Chuẩn bị Config Data
+### Phase 2 — Prepare Config Data
 
-- Nâng Spring Boot và Spring Cloud theo compatibility matrix.
-- Thêm/cập nhật Config Client starter tương thích.
-- Thêm `spring.config.import` vào cấu hình cục bộ.
-- Chuyển application name, profile, label và URI cần thiết.
-- Chọn required/optional và retry.
-- Giữ bootstrap legacy trong branch migration nếu cần để so sánh, không bật hai cơ chế song song thiếu kiểm soát.
+- Upgrade Spring Boot and Spring Cloud per the compatibility matrix.
+- Add/update the compatible Config Client starter.
+- Add `spring.config.import` to local configuration.
+- Migrate required application name, profile, label, and URI.
+- Choose required/optional and retry settings.
+- Retain legacy bootstrap in a migration branch if needed for comparison, without running both mechanisms concurrently in an uncontrolled manner.
 
-### Giai đoạn 3 — Kiểm thử startup và precedence
+### Phase 3 — Test Startup and Precedence
 
-- Khởi động từ context sạch với profile `test`.
-- Xác nhận Config Server được gọi đúng một lần theo luồng mong đợi.
-- Kiểm tra application/profile/label request.
-- So sánh giá trị hiệu lực trước và sau migration.
-- Kiểm tra khi Config Server down, timeout, trả 401/403 và trả 404.
-- Xác nhận các custom bootstrap integration đã có cách thay thế.
+- Boot from a clean context with the `test` profile.
+- Confirm Config Server is called only once per expected flow.
+- Verify application/profile/label requests.
+- Compare effective values before and after migration.
+- Test Config Server down, timeout, HTTP 401/403, and HTTP 404.
+- Verify replacements exist for custom bootstrap integrations.
 
-### Giai đoạn 4 — Chuyển Actuator
+### Phase 4 — Migrate Actuator
 
-- Đổi các thuộc tính `endpoints.*` sang `management.*` phù hợp.
-- Đặt base path và exposure rõ ràng.
-- Cấu hình Spring Security cho endpoint quản trị.
-- Cập nhật `/refresh`, `/bus/refresh` hoặc URL cũ sang path hiện hành.
-- Giữ `/monitor` đúng ở Config Server nếu webhook integration sử dụng.
-- Kiểm tra endpoint qua gateway và trực tiếp trong mạng nội bộ.
+- Update `endpoints.*` properties to the appropriate `management.*` properties.
+- Explicitly set base path and exposure.
+- Configure Spring Security for management endpoints.
+- Update `/refresh`, `/bus/refresh`, or legacy URLs to current paths.
+- Keep `/monitor` properly routed on Config Server if used by webhook integrations.
+- Test endpoints through the gateway and directly within the internal network.
 
-### Giai đoạn 5 — Canary và rollout
+### Phase 5 — Canary and Rollout
 
-- Triển khai một instance hoặc một service canary.
-- Kiểm tra startup, property values, refresh và Actuator security.
-- So sánh revision và hành vi với instance cũ.
-- Rollout theo nhóm, theo dõi lỗi startup, refresh failure và backend load.
-- Chỉ gỡ dependency bootstrap và file cũ khi không còn consumer cần chúng.
+- Deploy a single canary instance or service.
+- Verify startup, property values, refresh, and Actuator security.
+- Compare revisions and behavior against old instances.
+- Roll out in waves, monitoring startup errors, refresh failures, and backend load.
+- Remove bootstrap dependencies and legacy files only once no consumer still needs them.
 
-## 20. Kiểm thử bắt buộc sau migration
+## 20. Mandatory Post-Migration Tests
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Config Server hoạt động | Client nạp đúng cấu hình từ application/profile/label |
-| Config Server không hoạt động, import required | Startup thất bại rõ ràng sau retry có giới hạn |
-| Config Server không hoạt động, import optional | Client chỉ tiếp tục nếu fallback được thiết kế và an toàn |
-| Config Server trả 401/403 | Báo lỗi authentication/authorization; không retry vô hạn |
-| Profile thay đổi | Client yêu cầu đúng profile và nhận đúng property source |
-| Local/remote key trùng nhau | Giá trị hiệu lực tuân theo precedence đã xác minh |
-| POST `/actuator/refresh` | Chỉ client mục tiêu refresh và endpoint yêu cầu quyền phù hợp |
-| POST `/actuator/busrefresh` | Các instance có quyền và kết nối broker nhận event |
-| Git webhook gọi `/monitor` | Config Server nhận webhook và phát thông báo theo cấu hình |
-| User không có quyền gọi refresh | Nhận 401/403; không thể thay đổi cấu hình runtime |
-| User không có quyền xem `/actuator/env` | Bị từ chối hoặc endpoint không được expose |
-| Rollback về release trước | Cấu hình, endpoint và dependency vẫn tương thích với code được rollback |
+| Config Server available | Client loads expected configuration for application/profile/label |
+| Config Server unavailable, mandatory import | Startup fails clearly after bounded retries |
+| Config Server unavailable, optional import | Client continues only if fallbacks are designed and safe |
+| Config Server returns 401/403 | Reports authentication/authorization error; does not retry infinitely |
+| Profile changes | Client requests expected profiles and receives expected property sources |
+| Overlapping local/remote keys | Effective value follows verified precedence |
+| POST `/actuator/refresh` | Only target client refreshes and endpoint requires proper permissions |
+| POST `/actuator/busrefresh` | Authorized instances connected to the broker receive the event |
+| Git webhook calls `/monitor` | Config Server accepts webhook and sends notifications per config |
+| Unauthorized user calls refresh | Receives 401/403; cannot alter runtime configuration |
+| Unauthorized user views `/actuator/env` | Denied or endpoint is not exposed |
+| Rollback to previous release | Configuration, endpoints, and dependencies remain compatible with rolled-back code |
 
-Không chỉ kiểm tra HTTP status. Với refresh, kiểm tra `Environment`, bean refresh-scoped và hành vi nghiệp vụ. Với Bus, kiểm tra client nhận event và tải lại cấu hình, không chỉ kiểm tra request publish thành công.
+Do not check only HTTP status codes. For refresh, inspect `Environment`, refresh-scoped beans, and business behavior. For Bus, verify clients receive events and reload configuration, not merely that the publish request succeeded.
 
-## 21. Những lỗi thường gặp khi chuyển đổi
+## 21. Common Migration Issues
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Config Client không gọi Config Server | Thiếu `spring.config.import` hoặc thiếu Config Client dependency | Kiểm tra Config Data import và release train |
-| `No spring.config.import property has been defined` | Import bắt buộc chưa được khai báo | Thêm `configserver:` hoặc `optional:configserver:` theo chính sách |
-| Ứng dụng gọi Config Server hai lần | Legacy bootstrap và Config Data cùng hoạt động hoặc có nhiều import | Xác định nguồn nào kích hoạt từng request và loại cấu hình trùng |
-| Giá trị remote khác trước migration | Thứ tự property source thay đổi | So sánh effective Environment và các cờ override remote |
-| Profile-specific config không được nạp | Active profile/name/label sai hoặc profile activation khác | Kiểm tra request path và profile ở Config Server |
-| Retry không hoạt động | Thuộc tính retry đặt sai phase hoặc thiếu dependency | Dùng tham số Config Data phù hợp release và thêm dependency được yêu cầu |
-| `/refresh` trả 404 | Base path Actuator đã đổi hoặc endpoint chưa expose | Kiểm tra `/actuator/refresh`, base-path và endpoint exposure |
-| `/actuator/refresh` trả 404 | Thiếu Spring Cloud Context hoặc endpoint bị disable | Kiểm tra dependency và endpoint enabled/exposure |
-| `/bus/refresh` trả 404 | URL cũ không còn phù hợp | Kiểm tra endpoint ID `busrefresh` và path mapping hiện tại |
-| `/monitor` trả 404 | Config Server thiếu monitor integration hoặc route bị đổi | Kiểm tra `spring-cloud-config-monitor` và Config Server route |
-| Refresh trả 403 | Security rule hoặc CSRF policy chặn POST | Cấp quyền cho automation identity theo nguyên tắc tối thiểu |
-| Health detail không hiển thị | `show-details` hoặc authorization chưa đúng | Dùng `when-authorized` và kiểm tra role của caller |
-| Actuator lộ thông tin môi trường | Exposure quá rộng hoặc security chưa cấu hình | Thu hẹp exposure và bảo vệ endpoint nhạy cảm |
+| Config Client does not call Config Server | Missing `spring.config.import` or missing Config Client dependency | Check Config Data import and release train |
+| `No spring.config.import property has been defined` | Mandatory import is not declared | Add `configserver:` or `optional:configserver:` per policy |
+| Application calls Config Server twice | Legacy bootstrap and Config Data both active or duplicate imports | Identify which source triggers each request and remove duplicates |
+| Remote values differ from before migration | Property source ordering changed | Compare effective `Environment` and remote override flags |
+| Profile-specific config is not loaded | Wrong active profile/name/label or differing profile activation | Check request paths and profiles on Config Server |
+| Retries do not trigger | Retry properties in wrong phase or missing dependency | Use Config Data parameters matching the release and add required dependencies |
+| `/refresh` returns 404 | Actuator base path changed or endpoint not exposed | Check `/actuator/refresh`, base-path, and endpoint exposure |
+| `/actuator/refresh` returns 404 | Missing Spring Cloud Context or endpoint disabled | Check dependencies and endpoint enabled/exposure |
+| `/bus/refresh` returns 404 | Legacy URL is no longer valid | Check `busrefresh` endpoint ID and current path mapping |
+| `/monitor` returns 404 | Config Server lacks monitor integration or route changed | Check `spring-cloud-config-monitor` and Config Server routes |
+| Refresh returns 403 | Security rules or CSRF policy block POST | Grant permissions to automation identity following least privilege |
+| Health details do not appear | Wrong `show-details` or authorization | Use `when-authorized` and check caller roles |
+| Actuator exposes environment info | Overly broad exposure or unconfigured security | Narrow exposure and protect sensitive endpoints |
 
-## 22. Rollback kế hoạch migration
+## 22. Migration Rollback Plan
 
-Giữ một đường quay lại rõ ràng trong suốt canary và rollout:
+Maintain a clear rollback path throughout canary and rollout:
 
-1. Lưu artifact ứng dụng cũ, dependency lock/BOM và cấu hình cũ.
-2. Lưu commit/tag Config repository tương ứng với phiên bản đang chạy.
-3. Ghi lại endpoint path và security policy trước migration.
-4. Nếu Config Data import lỗi, có thể rollback ứng dụng về artifact legacy trong thời gian bootstrap dependency và cấu hình cũ còn được giữ.
-5. Nếu Actuator route mới lỗi, khôi phục gateway/security mapping tương thích với artifact rollback.
-6. Không xóa `bootstrap.yml`, dependency bootstrap hoặc endpoint cũ trước khi rollback window kết thúc.
-7. Sau rollback, xác minh startup, lấy cấu hình, refresh và quyền Actuator.
+1. Archive previous application artifacts, dependency locks/BOMs, and legacy config.
+2. Record the Config repository commit/tag corresponding to the running release.
+3. Document pre-migration endpoint paths and security policies.
+4. If Config Data imports fail, roll back the application to the legacy artifact while bootstrap dependencies and legacy config are still retained.
+5. If new Actuator routes fail, restore gateway/security mappings compatible with the rolled-back artifact.
+6. Do not delete `bootstrap.yml`, bootstrap dependencies, or legacy endpoints before the rollback window closes.
+7. After rolling back, verify startup, configuration loading, refresh, and Actuator permissions.
 
-Không duy trì hai đường cấu hình lâu hơn cần thiết. Sau khi migration ổn định và hết rollback window, loại bỏ cờ legacy, dependency và file không còn sử dụng để tránh trạng thái vận hành mơ hồ.
+Do not maintain two configuration paths longer than necessary. Once migration stabilizes and the rollback window closes, remove unused legacy flags, dependencies, and files to avoid ambiguous operational states.
 
-## 23. Checklist trước khi hoàn tất nâng cấp
+## 23. Pre-Completion Upgrade Checklist
 
-- [ ] Spring Boot, Spring Cloud và các starter dùng version tương thích.
-- [ ] Config Client dùng Config Data import `configserver:` theo chuẩn hiện đại.
-- [ ] Đã chọn rõ import required hay optional.
-- [ ] Retry có giới hạn và phù hợp với Config Data loader của release.
-- [ ] Application name, active profile và label được thiết lập trước khi import.
-- [ ] Đã kiểm tra lại property source precedence và các remote override flags.
-- [ ] Đã rà soát custom bootstrap configuration và third-party integration.
-- [ ] Không còn bật đồng thời legacy bootstrap và Config Data ngoài chủ đích.
-- [ ] `spring-cloud-starter-bootstrap` và `spring.config.use-legacy-processing` được gỡ khi không còn cần.
-- [ ] Actuator dùng `management.endpoints.*` và `management.endpoint.*` phù hợp version.
-- [ ] Base path, endpoint exposure và management port được tài liệu hóa.
-- [ ] Refresh endpoint được kiểm tra ở path thực tế.
-- [ ] Bus refresh endpoint được kiểm tra nếu ứng dụng dùng Bus.
-- [ ] Config Server `/monitor` vẫn được route đúng cho webhook nếu cần.
-- [ ] Spring Security giới hạn quyền gọi endpoint quản trị.
-- [ ] `/env`, `/configprops` và endpoint nhạy cảm không bị expose rộng.
-- [ ] Đã kiểm thử required/optional, profile, label, retry và precedence.
-- [ ] Đã kiểm thử refresh từng client, bus refresh và webhook end-to-end.
-- [ ] Có canary, rollback artifact và rollback window.
-- [ ] Đã xóa cấu hình legacy sau khi migration hoàn tất và xác nhận không còn consumer.
+- [ ] Spring Boot, Spring Cloud, and starters use compatible versions.
+- [ ] Config Client uses modern Config Data import `configserver:`.
+- [ ] Required vs. optional import choice is explicit.
+- [ ] Retries are bounded and aligned with the release's Config Data loader.
+- [ ] Application name, active profiles, and label are established before import.
+- [ ] Property source precedence and remote override flags have been re-verified.
+- [ ] Custom bootstrap configurations and third-party integrations have been audited.
+- [ ] Legacy bootstrap and Config Data are no longer unintentionally enabled simultaneously.
+- [ ] `spring-cloud-starter-bootstrap` and `spring.config.use-legacy-processing` are removed when no longer needed.
+- [ ] Actuator uses version-appropriate `management.endpoints.*` and `management.endpoint.*`.
+- [ ] Base path, endpoint exposure, and management port are documented.
+- [ ] Refresh endpoint has been tested at its actual path.
+- [ ] Bus refresh endpoint has been tested if the application uses Bus.
+- [ ] Config Server `/monitor` remains properly routed for webhooks if needed.
+- [ ] Spring Security restricts access to management endpoints.
+- [ ] `/env`, `/configprops`, and sensitive endpoints are not broadly exposed.
+- [ ] Required/optional, profiles, labels, retries, and precedence have been tested.
+- [ ] Per-client refresh, bus refresh, and end-to-end webhooks have been tested.
+- [ ] Canary, rollback artifacts, and a rollback window are in place.
+- [ ] Legacy configuration has been cleaned up once migration completed and no consumers remained.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
 - [Spring Cloud Config — Config Client and Config Data Import](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)

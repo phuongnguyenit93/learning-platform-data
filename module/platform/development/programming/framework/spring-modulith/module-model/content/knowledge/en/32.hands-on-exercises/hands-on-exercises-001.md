@@ -1,54 +1,54 @@
-# Tạo ứng dụng Spring Boot có ba module chức năng
+# Building a Spring Boot Application with Three Functional Modules
 
-Trong bài thực hành này, bạn sẽ xây dựng một ứng dụng bán hàng nhỏ bằng Spring Boot và Spring Modulith. Ứng dụng có ba application module: catalog quản lý sản phẩm, orders tiếp nhận đơn hàng và inventory cập nhật tồn kho khi nhận sự kiện đặt hàng.
+In this hands-on exercise, you will build a small e-commerce application using Spring Boot and Spring Modulith. The application has three application modules: catalog manages products, orders accepts customer orders, and inventory updates stock levels when receiving an order-placed event.
 
-Mục tiêu là tổ chức ba capability thành các module có ranh giới rõ ràng ngay trong một ứng dụng Spring Boot. Module orders sử dụng API được catalog công khai; module inventory lắng nghe event do orders phát ra. Spring Modulith sẽ kiểm tra rằng các module chỉ phụ thuộc vào API được phép và dependency graph không có chu trình.
+The goal is to organize the three capabilities into modules with clear boundaries inside a single Spring Boot application. The orders module uses the API exposed by catalog; the inventory module listens to events published by orders. Spring Modulith verifies that modules only depend on permitted APIs and that the dependency graph contains no cycles.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-- Tạo project Spring Boot và thêm Spring Modulith BOM, starter phù hợp.
-- Tổ chức package theo ba capability catalog, orders và inventory.
-- Công khai Catalog API bằng named interface.
-- Công khai OrderPlaced event như một hợp đồng tích hợp.
-- Khai báo allowedDependencies để giới hạn module được phép sử dụng.
-- Kết nối các module bằng Spring bean và application event.
-- Kiểm tra dependency graph bằng ApplicationModules.verify().
-- Viết architecture test, module integration test và end-to-end test.
+- Create a Spring Boot project and add the appropriate Spring Modulith BOM and starters.
+- Organize packages around three capabilities: catalog, orders, and inventory.
+- Expose the Catalog API using a named interface.
+- Expose the OrderPlaced event as an integration contract.
+- Declare allowedDependencies to restrict which modules can be used.
+- Connect modules using Spring beans and application events.
+- Verify the dependency graph with ApplicationModules.verify().
+- Write architecture tests, module integration tests, and end-to-end tests.
 
-## 1. Bài toán và kết quả mong đợi
+## 1. Problem Statement and Expected Outcome
 
-Ứng dụng mô phỏng một luồng đặt hàng đơn giản:
+The application simulates a simple order placement flow:
 
-1. Khách hàng gửi yêu cầu đặt một sản phẩm.
-2. Module orders tra cứu sản phẩm qua API của catalog.
-3. Orders tạo mã đơn, tính tổng tiền và phát event OrderPlaced.
-4. Module inventory lắng nghe event, giữ số lượng hàng tương ứng và ghi nhận reservation.
-5. API trả về thông tin đơn hàng; API inventory cho biết số lượng còn lại.
+1. A customer sends a request to order a product.
+2. The orders module looks up the product through the catalog API.
+3. Orders generates an order ID, calculates the total amount, and publishes an OrderPlaced event.
+4. The inventory module listens for the event, reserves the corresponding quantity, and records a reservation.
+5. The API returns the order details; the inventory API reports the remaining quantity.
 
-Ví dụ, catalog có sản phẩm book-1 với giá 19.90 và inventory ban đầu có 20 sản phẩm. Khi đặt 2 sản phẩm:
+For example, catalog contains product book-1 priced at 19.90 and inventory initially has 20 units in stock. When ordering 2 units:
 
-| Kết quả | Giá trị mong đợi |
+| Outcome | Expected value |
 |---|---:|
 | Product ID | book-1 |
 | Quantity | 2 |
 | Unit price | 19.90 |
 | Order total | 39.80 |
-| Stock trước khi đặt | 20 |
-| Stock sau khi xử lý event | 18 |
+| Stock before ordering | 20 |
+| Stock after processing event | 18 |
 
-Trong bài này, dữ liệu sản phẩm và tồn kho được lưu trong bộ nhớ để tập trung vào module model và giao tiếp giữa các module. Khi ứng dụng khởi động lại, dữ liệu demo trở về giá trị ban đầu.
+In this exercise, product and inventory data are stored in memory to keep the focus on the module model and inter-module communication. When the application restarts, the demo data resets to its initial values.
 
-## 2. Thiết kế ba module và hướng phụ thuộc
+## 2. Designing the Three Modules and Dependency Direction
 
-Mỗi module sở hữu một capability:
+Each module owns one capability:
 
-| Module | Trách nhiệm | Hợp đồng công khai |
+| Module | Responsibility | Public contract |
 |---|---|---|
-| catalog | Tra cứu thông tin sản phẩm và giá | Named interface catalog::api |
-| orders | Tạo đơn hàng và phát sự kiện OrderPlaced | API package gốc và named interface orders::events |
-| inventory | Theo dõi số lượng còn lại và giữ hàng khi nhận OrderPlaced | API package gốc; không có module tiêu thụ trong bài này |
+| catalog | Look up product information and price | Named interface catalog::api |
+| orders | Create orders and publish the OrderPlaced event | Root package API and named interface orders::events |
+| inventory | Track remaining stock and reserve items on OrderPlaced | Root package API; no consuming modules in this exercise |
 
-Hướng phụ thuộc ở cấp code:
+Code-level dependency direction:
 
 ~~~mermaid
 flowchart LR
@@ -56,21 +56,21 @@ flowchart LR
     orders -->|"ProductCatalog API"| catalog["catalog"]
 ~~~
 
-Mũi tên thể hiện module nguồn phụ thuộc module đích. Vì vậy:
+Arrows point from the source module to the target module it depends on. Therefore:
 
-- orders phụ thuộc catalog vì OrderService tham chiếu ProductCatalog.
-- inventory phụ thuộc orders vì listener tham chiếu kiểu OrderPlaced.
-- catalog không phụ thuộc orders hoặc inventory.
+- orders depends on catalog because OrderService references ProductCatalog.
+- inventory depends on orders because the listener references the OrderPlaced type.
+- catalog does not depend on orders or inventory.
 
-Luồng nghiệp vụ lúc chạy có hướng phát event ngược với một cạnh dependency: orders phát OrderPlaced, inventory nhận event. Tuy nhiên, để biên dịch listener, inventory phải tham chiếu kiểu event do orders sở hữu, nên dependency graph có cạnh inventory → orders. Đây là điểm cần phân biệt khi đọc module graph.
+At runtime, the business flow publishes events in the opposite direction of one dependency edge: orders publishes OrderPlaced, and inventory receives the event. However, to compile the listener, inventory must reference the event type owned by orders, so the dependency graph has an edge inventory → orders. This distinction is important when reading the module graph.
 
-Đồ thị cuối cùng là DAG: inventory → orders → catalog. Không có đường phụ thuộc quay lại module xuất phát.
+The resulting graph is a DAG: inventory → orders → catalog. There is no dependency path leading back to the originating module.
 
-## 3. Tạo project và khai báo dependency
+## 3. Creating the Project and Declaring Dependencies
 
-Ví dụ dùng Java 17, Spring Boot 4.0.10 và Spring Modulith 2.2.0. Hãy đối chiếu phiên bản Spring Boot với compatibility matrix của Spring Modulith nếu dự án của bạn đang dùng một baseline khác.
+This example uses Java 17, Spring Boot 4.0.10, and Spring Modulith 2.2.0. Check the Spring Boot version against the Spring Modulith compatibility matrix if your project uses a different baseline.
 
-Tạo project Maven với cấu trúc ban đầu:
+Create a Maven project with the following initial structure:
 
 ~~~text
 shop-modulith/
@@ -83,7 +83,7 @@ shop-modulith/
         └── java/
 ~~~
 
-Khai báo BOM để quản lý phiên bản đồng bộ:
+Declare the BOM to manage versions consistently:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -155,20 +155,20 @@ Khai báo BOM để quản lý phiên bản đồng bộ:
 </project>
 ~~~
 
-Các dependency có vai trò:
+Role of each dependency:
 
-- spring-boot-starter-webmvc cung cấp Spring MVC và embedded web server cho REST API.
-- spring-modulith-starter-core cung cấp module model, annotation và runtime support cơ bản.
-- spring-modulith-starter-test cung cấp @ApplicationModuleTest, Scenario và các tiện ích kiểm thử module.
-- spring-boot-starter-test cung cấp JUnit, Mockito, AssertJ và Spring Boot test support.
+- spring-boot-starter-webmvc provides Spring MVC and an embedded web server for the REST API.
+- spring-modulith-starter-core provides the module model, annotations, and basic runtime support.
+- spring-modulith-starter-test provides @ApplicationModuleTest, Scenario, and module testing utilities.
+- spring-boot-starter-test provides JUnit, Mockito, AssertJ, and Spring Boot test support.
 
-Không cần thêm database hoặc event publication registry cho phiên bản bài tập này. Event được gửi và xử lý đồng bộ trong cùng process bằng Spring ApplicationEventPublisher và @EventListener.
+No database or event publication registry is needed for this version of the exercise. Events are sent and processed synchronously in the same process using Spring's ApplicationEventPublisher and @EventListener.
 
-## 4. Tạo lớp Spring Boot application
+## 4. Creating the Spring Boot Application Class
 
-Đặt lớp chính tại package gốc com.acme.shop. Các package module phải là package con trực tiếp để detection strategy mặc định direct-subpackages nhận diện được.
+Place the main class in the root package com.acme.shop. Module packages must be direct subpackages so the default direct-subpackages detection strategy recognizes them.
 
-Tạo src/main/java/com/acme/shop/ShopApplication.java:
+Create src/main/java/com/acme/shop/ShopApplication.java:
 
 ~~~java
 package com.acme.shop;
@@ -185,13 +185,13 @@ public class ShopApplication {
 }
 ~~~
 
-Spring Modulith dùng package chứa ShopApplication làm root. Ba package catalog, orders và inventory nằm ngay dưới root nên được phát hiện thành ba application module theo mặc định.
+Spring Modulith uses the package containing ShopApplication as the root. Because the three packages catalog, orders, and inventory sit directly beneath the root, they are detected as three application modules by default.
 
-## 5. Xây dựng module catalog
+## 5. Building the catalog Module
 
-Catalog sở hữu thông tin sản phẩm. Module khác chỉ cần biết cách tra cứu sản phẩm và cấu trúc dữ liệu trả về; chúng không cần biết catalog lưu trữ dữ liệu như thế nào.
+Catalog owns product information. Other modules only need to know how to look up products and the returned data structure; they do not need to know how catalog stores its data.
 
-Tổ chức package:
+Package organization:
 
 ~~~text
 com.acme.shop.catalog
@@ -203,16 +203,16 @@ com.acme.shop.catalog
     └── InMemoryProductCatalog.java
 ~~~
 
-Đánh dấu package api là named interface:
+Mark the api package as a named interface:
 
-Tạo src/main/java/com/acme/shop/catalog/api/package-info.java:
+Create src/main/java/com/acme/shop/catalog/api/package-info.java:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.catalog.api;
 ~~~
 
-Định nghĩa kiểu dữ liệu sản phẩm tại ProductDetails.java:
+Define the product data type in ProductDetails.java:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -227,7 +227,7 @@ public record ProductDetails(
 }
 ~~~
 
-Định nghĩa hợp đồng tra cứu tại ProductCatalog.java:
+Define the lookup contract in ProductCatalog.java:
 
 ~~~java
 package com.acme.shop.catalog.api;
@@ -240,7 +240,7 @@ public interface ProductCatalog {
 }
 ~~~
 
-Tạo implementation trong package internal:
+Create the implementation in the internal package:
 
 ~~~java
 package com.acme.shop.catalog.internal;
@@ -272,16 +272,16 @@ public class InMemoryProductCatalog implements ProductCatalog {
 }
 ~~~
 
-Implementation được khai báo public để Spring có thể khởi tạo bean, nhưng vẫn nằm trong package internal. Package này không phải named interface nên module khác không được tham chiếu type triển khai. Orders chỉ được phụ thuộc vào ProductCatalog và ProductDetails qua catalog::api; module orders không cần import InMemoryProductCatalog.
+The implementation is declared public so Spring can instantiate the bean, yet it remains inside the internal package. This package is not a named interface, so other modules are not allowed to reference the implementation type. Orders may only depend on ProductCatalog and ProductDetails via catalog::api; the orders module does not need to import InMemoryProductCatalog.
 
-## 6. Xây dựng module orders
+## 6. Building the orders Module
 
-Orders tiếp nhận yêu cầu đặt hàng, tra cứu sản phẩm qua Catalog API, tạo mã đơn và phát event. Module này có hai điểm tích hợp quan trọng:
+Orders accepts order requests, looks up products via the Catalog API, generates an order ID, and publishes an event. This module has two key integration points:
 
-- Dependency đi ra được giới hạn vào catalog::api bằng allowedDependencies.
-- Event OrderPlaced được công khai cho module inventory qua named interface events.
+- Outgoing dependencies are restricted to catalog::api via allowedDependencies.
+- The OrderPlaced event is exposed to the inventory module via the named interface events.
 
-Tổ chức package:
+Package organization:
 
 ~~~text
 com.acme.shop.orders
@@ -296,7 +296,7 @@ com.acme.shop.orders
     └── PlaceOrderRequest.java
 ~~~
 
-Khai báo module chỉ được phụ thuộc catalog::api trong src/main/java/com/acme/shop/orders/package-info.java:
+Declare that the module may only depend on catalog::api in src/main/java/com/acme/shop/orders/package-info.java:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -305,14 +305,14 @@ Khai báo module chỉ được phụ thuộc catalog::api trong src/main/java/c
 package com.acme.shop.orders;
 ~~~
 
-Định nghĩa event contract trong src/main/java/com/acme/shop/orders/events/package-info.java:
+Define the event contract in src/main/java/com/acme/shop/orders/events/package-info.java:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Tạo event OrderPlaced.java:
+Create the OrderPlaced.java event:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -325,7 +325,7 @@ public record OrderPlaced(
 }
 ~~~
 
-Tạo kết quả đặt hàng tại OrderConfirmation.java:
+Create the order result in OrderConfirmation.java:
 
 ~~~java
 package com.acme.shop.orders;
@@ -342,7 +342,7 @@ public record OrderConfirmation(
 }
 ~~~
 
-Tạo OrderService.java:
+Create OrderService.java:
 
 ~~~java
 package com.acme.shop.orders;
@@ -402,11 +402,11 @@ public class OrderService {
 }
 ~~~
 
-OrderService chỉ phụ thuộc vào interface ProductCatalog. Spring sẽ inject implementation InMemoryProductCatalog trong runtime. OrderService không biết class triển khai đó nằm ở package nào.
+OrderService depends only on the ProductCatalog interface. Spring injects the InMemoryProductCatalog implementation at runtime. OrderService has no knowledge of which package contains that implementation class.
 
-Phát event sau khi đã xác định được sản phẩm và tạo mã đơn. Event mang dữ liệu cần thiết cho inventory; listener không cần gọi ngược vào OrderService để lấy thông tin đơn.
+The event is published after the product has been verified and the order ID generated. The event carries all the data inventory needs; the listener does not need to call back into OrderService to fetch order details.
 
-Tạo request DTO tại PlaceOrderRequest.java:
+Create the request DTO in PlaceOrderRequest.java:
 
 ~~~java
 package com.acme.shop.orders.web;
@@ -418,7 +418,7 @@ public record PlaceOrderRequest(
 }
 ~~~
 
-Tạo REST controller tại OrderController.java:
+Create the REST controller in OrderController.java:
 
 ~~~java
 package com.acme.shop.orders.web;
@@ -447,13 +447,13 @@ public class OrderController {
 }
 ~~~
 
-Controller nằm trong package con web của module orders. Đây là implementation nội bộ của module, không phải named interface dành cho module khác.
+The controller resides in the web subpackage of the orders module. This is an internal implementation detail of the module, not a named interface for other modules.
 
-## 7. Xây dựng module inventory
+## 7. Building the inventory Module
 
-Inventory sở hữu số lượng tồn kho và reservation. Module này không gọi OrderService. Nó chỉ lắng nghe OrderPlaced event được orders công khai.
+Inventory owns stock counts and reservations. This module does not call OrderService. It only listens to the OrderPlaced event exposed by orders.
 
-Tổ chức package:
+Package organization:
 
 ~~~text
 com.acme.shop.inventory
@@ -466,7 +466,7 @@ com.acme.shop.inventory
     └── InventoryController.java
 ~~~
 
-Giới hạn dependency của inventory vào named interface orders::events trong src/main/java/com/acme/shop/inventory/package-info.java:
+Restrict inventory's dependencies to the named interface orders::events in src/main/java/com/acme/shop/inventory/package-info.java:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -475,7 +475,7 @@ Giới hạn dependency của inventory vào named interface orders::events tron
 package com.acme.shop.inventory;
 ~~~
 
-Tạo InventoryReservation.java:
+Create InventoryReservation.java:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -488,7 +488,7 @@ public record InventoryReservation(
 }
 ~~~
 
-Tạo InventoryStatus.java:
+Create InventoryStatus.java:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -500,7 +500,7 @@ public record InventoryStatus(
 }
 ~~~
 
-Tạo InventoryService.java:
+Create InventoryService.java:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -560,7 +560,7 @@ public class InventoryService {
 }
 ~~~
 
-Tạo listener tại OrderPlacedListener.java:
+Create the listener in OrderPlacedListener.java:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -585,11 +585,11 @@ class OrderPlacedListener {
 }
 ~~~
 
-Listener chỉ tham chiếu OrderPlaced, không tham chiếu OrderService, OrderController hoặc repository nội bộ của orders. Điều đó giữ hợp đồng giữa hai module ở mức event.
+The listener references only OrderPlaced—not OrderService, OrderController, or internal repositories of orders. That keeps the contract between the two modules at the event level.
 
-InventoryService dùng Map để giữ ví dụ ngắn gọn. Implementation này chưa xử lý idempotency cho event bị gửi lặp, chưa lưu dữ liệu bền vững và chưa phối hợp transaction giữa order với inventory. Hãy xem đây là mô hình thực hành về ranh giới module; các bảo đảm vận hành cần được bổ sung khi phát triển ứng dụng thực tế.
+InventoryService uses a Map to keep the example concise. This implementation does not handle idempotency for duplicate events, persist data durably, or coordinate transactions between orders and inventory. Treat this as a practice model for module boundaries; operational guarantees must be added when building production applications.
 
-Tạo REST controller tại InventoryController.java:
+Create the REST controller in InventoryController.java:
 
 ~~~java
 package com.acme.shop.inventory.web;
@@ -618,11 +618,11 @@ public class InventoryController {
 }
 ~~~
 
-Lưu ý về phạm vi ví dụ: @EventListener xử lý event đồng bộ trong cùng process. Bài này chưa cấu hình event publication registry, outbox, retry hoặc lưu trữ reservation bền vững. Những khả năng đó cần persistence và event infrastructure riêng khi đưa ứng dụng vào môi trường production.
+Note on example scope: @EventListener processes events synchronously within the same process. This exercise does not configure an event publication registry, outbox, retries, or durable reservation storage. Those capabilities require dedicated persistence and event infrastructure when taking an application to production.
 
-## 8. Kiểm tra package tree trước khi verify
+## 8. Checking the Package Tree Before Verification
 
-Sau khi tạo các class, package tree chính cần có dạng:
+After creating the classes, the main package tree should look like this:
 
 ~~~text
 com.acme.shop
@@ -654,13 +654,13 @@ com.acme.shop
         └── InventoryController.java
 ~~~
 
-Chỉ ba package trực tiếp catalog, orders và inventory được nhận diện thành application module. Các package api, internal, events và web là package con bên trong module tương ứng.
+Only the three direct packages catalog, orders, and inventory are detected as application modules. The packages api, internal, events, and web are subpackages inside their respective modules.
 
-Package gốc của một module là API mặc định (unnamed interface). Vì vậy, OrderService và OrderConfirmation trong package gốc orders, cũng như InventoryService và các record trong package gốc inventory, là các kiểu công khai của module tương ứng. Thuộc tính allowedDependencies là allowlist cho dependency đi ra của module khai báo; nó không khóa dependency đi vào từ module khác. Trong bài này, orders chỉ phụ thuộc catalog::api và inventory chỉ phụ thuộc orders::events. Nếu muốn ẩn hẳn một service khỏi API mặc định, hãy chuyển nó vào package con internal và cập nhật các import trong cùng module. Catalog không có type trong package gốc; API của nó nằm trong named interface api.
+A module's root package is its default API (unnamed interface). Therefore, OrderService and OrderConfirmation in the orders root package, as well as InventoryService and the records in the inventory root package, are public types of their respective modules. The allowedDependencies attribute acts as an allowlist for outgoing dependencies of the declaring module; it does not block incoming dependencies from other modules. In this exercise, orders depends only on catalog::api and inventory depends only on orders::events. If you want to hide a service completely from the default API, move it into an internal subpackage and update imports within the same module. Catalog has no types in its root package; its API lives in the named interface api.
 
-## 9. Viết architecture test cho module model
+## 9. Writing an Architecture Test for the Module Model
 
-Tạo src/test/java/com/acme/shop/ModuleStructureTests.java:
+Create src/test/java/com/acme/shop/ModuleStructureTests.java:
 
 ~~~java
 package com.acme.shop;
@@ -685,20 +685,20 @@ class ModuleStructureTests {
 }
 ~~~
 
-Bài test xác nhận ba module đã được phát hiện và gọi verify() để kiểm tra:
+The test verifies that the three modules are detected and calls verify() to check:
 
-- Dependency graph không có chu trình.
-- orders chỉ truy cập API được phép của catalog.
-- inventory chỉ truy cập named interface events của orders.
-- Không module nào tham chiếu package nội bộ của module đóng khác.
+- The dependency graph has no cycles.
+- orders only accesses the permitted API of catalog.
+- inventory only accesses the named interface events of orders.
+- No module references an internal package of another closed module.
 
-Nếu test thất bại, đọc thông báo để xác định type nào tạo ra cạnh hoặc truy cập package không hợp lệ. Không chuyển các module sang OPEN chỉ để bỏ qua lỗi; hãy sửa import và hợp đồng giữa các module.
+If the test fails, read the error message to identify which type created the invalid edge or package access. Do not switch modules to OPEN just to silence errors; fix the imports and contracts between modules instead.
 
-## 10. Viết module integration test cho orders
+## 10. Writing a Module Integration Test for orders
 
-Test orders ở chế độ STANDALONE. Module này cần ProductCatalog từ module khác, vì vậy dùng @MockitoBean để thay dependency đó bằng mock. Tham số PublishedEvents cho phép kiểm tra event đã được phát trong quá trình thực thi use case mà không cần khởi tạo module catalog.
+Test orders in STANDALONE mode. This module needs ProductCatalog from another module, so use @MockitoBean to replace that dependency with a mock. The PublishedEvents parameter lets you verify events published during use-case execution without bootstrapping the catalog module.
 
-Tạo src/test/java/com/acme/shop/orders/OrderModuleTests.java:
+Create src/test/java/com/acme/shop/orders/OrderModuleTests.java:
 
 ~~~java
 package com.acme.shop.orders;
@@ -749,13 +749,13 @@ class OrderModuleTests {
 }
 ~~~
 
-Test này xác minh module orders thực hiện use case và phát event đúng hợp đồng. ProductCatalog được mock vì test chỉ tập trung vào module orders; implementation thật của catalog không cần được bootstrap.
+This test verifies that the orders module executes its use case and publishes the event according to contract. ProductCatalog is mocked because the test focuses solely on the orders module; the real catalog implementation does not need to be bootstrapped.
 
-## 11. Viết module integration test cho inventory
+## 11. Writing a Module Integration Test for inventory
 
-Inventory test ở chế độ STANDALONE. Test phát event bằng ApplicationEventPublisher và xác minh listener trong module inventory tạo reservation, giảm số lượng còn lại. Vì listener đang dùng @EventListener đồng bộ, trạng thái có thể được kiểm tra ngay sau publishEvent().
+Test inventory in STANDALONE mode. The test publishes an event using ApplicationEventPublisher and verifies that the listener in the inventory module creates a reservation and reduces the remaining quantity. Because the listener uses synchronous @EventListener, state can be asserted immediately after publishEvent().
 
-Tạo src/test/java/com/acme/shop/inventory/InventoryModuleTests.java:
+Create src/test/java/com/acme/shop/inventory/InventoryModuleTests.java:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -788,13 +788,13 @@ class InventoryModuleTests {
 }
 ~~~
 
-PublishedEvents phù hợp để kiểm tra event được phát ra; ApplicationEventPublisher giúp kích hoạt listener trong bài test inventory. Nếu nâng cấp listener sang xử lý bất đồng bộ hoặc transactional, có thể dùng Scenario để chờ event hoặc state change. Scenario cần TransactionOperations và ApplicationEventProcessor phù hợp; hãy bổ sung transaction infrastructure khi chuyển sang bài toán đó.
+PublishedEvents is suited for asserting published events; ApplicationEventPublisher triggers the listener in the inventory test. If you upgrade the listener to asynchronous or transactional processing, you can use Scenario to wait for events or state changes. Scenario requires appropriate TransactionOperations and ApplicationEventProcessor beans; add transaction infrastructure when moving to that setup.
 
-## 12. Viết end-to-end test cho cả ba module
+## 12. Writing an End-to-End Test Across All Three Modules
 
-Architecture test kiểm tra cấu trúc; module integration test kiểm tra từng module. Bổ sung một test toàn ứng dụng để xác nhận luồng orders → catalog và event orders → inventory hoạt động cùng nhau.
+Architecture tests verify structure; module integration tests verify each module individually. Add an application-wide test to confirm that the orders → catalog flow and the orders → inventory event flow work together.
 
-Tạo src/test/java/com/acme/shop/ShopFlowIntegrationTests.java:
+Create src/test/java/com/acme/shop/ShopFlowIntegrationTests.java:
 
 ~~~java
 package com.acme.shop;
@@ -828,33 +828,33 @@ class ShopFlowIntegrationTests {
 }
 ~~~
 
-Vì event listener đang dùng @EventListener đồng bộ, khi placeOrder() trả về thì InventoryService đã xử lý event. Nếu đổi sang listener bất đồng bộ, test phải chờ trạng thái thay đổi thay vì giả định kết quả đã có ngay.
+Because the event listener uses synchronous @EventListener, by the time placeOrder() returns, InventoryService has already processed the event. If you switch to an asynchronous listener, the test must wait for the state change rather than assuming the result is immediately available.
 
-## 13. Chạy ứng dụng và thử REST API
+## 13. Running the Application and Testing the REST API
 
-Chạy test:
+Run the tests:
 
 ~~~bash
 mvn test
 ~~~
 
-Nếu các architecture test và integration test đều thành công, khởi động ứng dụng:
+If all architecture tests and integration tests succeed, start the application:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Gửi yêu cầu tạo đơn:
+Send a request to place an order:
 
 ~~~bash
 curl -X POST http://localhost:8080/orders -H "Content-Type: application/json" -d '{"productId":"book-1","quantity":2}'
 ~~~
 
-Response có dạng:
+The response looks like:
 
 ~~~json
 {
-  "orderId": "mã-đơn-được-tạo",
+  "orderId": "generated-order-id",
   "productId": "book-1",
   "productName": "Spring Modulith Workbook",
   "quantity": 2,
@@ -862,13 +862,13 @@ Response có dạng:
 }
 ~~~
 
-Kiểm tra tồn kho:
+Check the inventory stock:
 
 ~~~bash
 curl http://localhost:8080/inventory/book-1
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~json
 {
@@ -877,11 +877,11 @@ Kết quả mong đợi:
 }
 ~~~
 
-Nếu gọi POST thêm một lần với quantity bằng 1, tồn kho còn 17. Nếu gửi productId không tồn tại, OrderService trả về lỗi nghiệp vụ do catalog không tìm thấy sản phẩm.
+If you call POST one more time with quantity 1, the remaining stock becomes 17. If you send a nonexistent productId, OrderService returns a business error because catalog cannot find the product.
 
-## 14. Đọc module graph và đối chiếu với code
+## 14. Reading the Module Graph and Comparing It with the Code
 
-Sau khi các module được nhận diện, dependency graph dự kiến:
+Once the modules are detected, the expected dependency graph is:
 
 ~~~mermaid
 flowchart LR
@@ -889,66 +889,66 @@ flowchart LR
     orders -->|"catalog::api"| catalog["catalog"]
 ~~~
 
-| Cạnh | Type hoặc contract tạo ra cạnh | Allowlist |
+| Edge | Type or contract creating the edge | Allowlist |
 |---|---|---|
 | orders → catalog | ProductCatalog, ProductDetails | catalog::api |
 | inventory → orders | OrderPlaced event | orders::events |
 
-Không có cạnh orders → inventory vì orders không import InventoryService và không inject bean của inventory. Luồng phát event tại runtime không tạo ra một dependency code ngược từ orders sang inventory.
+There is no orders → inventory edge because orders does not import InventoryService and does not inject any inventory bean. Publishing events at runtime does not create a reverse code dependency from orders to inventory.
 
-Nếu bạn thêm một import từ orders sang InventoryService, Spring Modulith sẽ phát hiện một cạnh mới. Khi đó đồ thị có thể tạo chu trình orders ↔ inventory và verify() sẽ thất bại. Hãy giữ giao tiếp qua hợp đồng một chiều.
+If you add an import from orders to InventoryService, Spring Modulith will detect a new edge. That would create an orders ↔ inventory cycle in the graph and cause verify() to fail. Keep communication strictly through one-way contracts.
 
-## 15. Bài tập mở rộng
+## 15. Extension Exercises
 
-Sau khi hoàn thành phiên bản cơ bản, thử các thay đổi sau:
+After completing the basic version, try the following modifications:
 
-1. **Thêm validation:** từ chối quantity bằng 0 hoặc âm, kiểm tra productId rỗng và trả lỗi HTTP phù hợp.
-2. **Thêm named interface cho API orders:** công khai một hợp đồng truy vấn đơn hàng, sau đó giới hạn module consumer bằng allowedDependencies.
-3. **Thêm module payment:** payment lắng nghe event OrderPlaced hoặc OrderConfirmed và tạo trạng thái thanh toán. Cập nhật graph sao cho không có dependency cycle.
-4. **Thử vi phạm boundary:** import InMemoryProductCatalog trực tiếp từ orders. Chạy verify() và giải thích vì sao truy cập package internal bị từ chối.
-5. **Thử vi phạm allowlist:** tạo một type trong orders tham chiếu package khác của catalog ngoài catalog::api. Quan sát lỗi và chuyển consumer về API được công khai.
-6. **Thử chu trình:** tạo một tham chiếu ngược từ catalog đến orders. Quan sát lỗi cycle, sau đó loại bỏ cạnh ngược bằng một hợp đồng thuộc đúng module sở hữu.
-7. **Nâng cấp event handling:** thay @EventListener bằng @ApplicationModuleListener và cấu hình publication registry JDBC hoặc JPA để tìm hiểu cách Spring Modulith theo dõi event publication.
-8. **Bổ sung persistence:** thay Map trong catalog và inventory bằng repository thuộc module tương ứng. Không để module khác truy cập trực tiếp repository đó.
+1. **Add validation:** reject a quantity of 0 or less, check for an empty productId, and return appropriate HTTP errors.
+2. **Add a named interface for the orders API:** expose a contract for querying orders, then restrict consumer modules with allowedDependencies.
+3. **Add a payment module:** payment listens to OrderPlaced or OrderConfirmed events and creates a payment status. Update the graph so there is no dependency cycle.
+4. **Test a boundary violation:** import InMemoryProductCatalog directly from orders. Run verify() and explain why access to the internal package is rejected.
+5. **Test an allowlist violation:** create a type in orders that references another package in catalog outside catalog::api. Observe the error and switch the consumer back to the exposed API.
+6. **Test a cycle:** create a reverse reference from catalog to orders. Observe the cycle error, then remove the reverse edge using a contract owned by the proper module.
+7. **Upgrade event handling:** replace @EventListener with @ApplicationModuleListener and configure a JDBC or JPA publication registry to explore how Spring Modulith tracks event publications.
+8. **Add persistence:** replace the Maps in catalog and inventory with repositories belonging to each respective module. Do not let other modules access those repositories directly.
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion Criteria
 
-- [ ] Project Spring Boot khởi động được.
-- [ ] Có đúng ba application module catalog, orders và inventory.
-- [ ] Catalog công khai ProductCatalog qua named interface api.
-- [ ] Orders chỉ phụ thuộc catalog::api.
-- [ ] Orders công khai OrderPlaced qua named interface events.
-- [ ] Inventory chỉ phụ thuộc orders::events.
-- [ ] Inventory nhận event và cập nhật reservation.
-- [ ] ApplicationModules.verify() hoàn tất mà không có vi phạm.
-- [ ] OrderModuleTests xác minh event được phát.
-- [ ] InventoryModuleTests xác minh reservation được tạo.
-- [ ] ShopFlowIntegrationTests xác minh luồng đặt hàng cập nhật tồn kho.
-- [ ] REST API trả về đơn hàng và tồn kho đúng như mong đợi.
+- [ ] The Spring Boot project starts up cleanly.
+- [ ] Exactly three application modules exist: catalog, orders, and inventory.
+- [ ] Catalog exposes ProductCatalog through the named interface api.
+- [ ] Orders depends only on catalog::api.
+- [ ] Orders exposes OrderPlaced through the named interface events.
+- [ ] Inventory depends only on orders::events.
+- [ ] Inventory receives the event and updates the reservation.
+- [ ] ApplicationModules.verify() completes without violations.
+- [ ] OrderModuleTests verifies that the event is published.
+- [ ] InventoryModuleTests verifies that the reservation is created.
+- [ ] ShopFlowIntegrationTests verifies that the order placement flow updates inventory.
+- [ ] The REST API returns the expected order and inventory responses.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Không thấy một trong ba module | Package không nằm trực tiếp dưới package root | Đặt module dưới com.acme.shop hoặc điều chỉnh detection strategy |
-| Không tìm thấy ProductCatalog bean | Implementation không được component scan hoặc thiếu annotation | Đặt implementation trong package con catalog và đăng ký @Component |
-| orders vi phạm allowedDependencies | Import type từ catalog.internal hoặc package khác ngoài api | Chỉ dùng ProductCatalog và ProductDetails trong catalog.api |
-| inventory vi phạm allowedDependencies | Listener tham chiếu type ngoài orders.events | Đưa event contract vào named interface events và dùng đúng package |
-| verify() báo cycle | Hai module tham chiếu type hoặc contract của nhau | Truy nguyên cạnh, chọn một chiều API/event và bỏ dependency ngược |
-| OrderModuleTests thiếu ProductCatalog bean | STANDALONE không bootstrap module catalog | Dùng @MockitoBean hoặc chọn bootstrap mode rộng hơn khi cần tích hợp thật |
-| Scenario không nhận event | Event type không khớp, listener chưa được scan hoặc test dùng sai module | Kiểm tra package test, listener annotation và event class |
-| Tồn kho không thay đổi | Listener không nhận event hoặc event chứa productId khác | Kiểm tra OrderPlacedListener và dữ liệu event |
-| Test chạy nhưng REST response lỗi | Request JSON sai hoặc dữ liệu sản phẩm không tồn tại | Gửi đúng productId book-1 và quantity dương |
+| One of the three modules is missing | Package is not placed directly under the root package | Place the module under com.acme.shop or adjust the detection strategy |
+| ProductCatalog bean not found | Implementation is not component-scanned or lacks annotation | Place the implementation in a subpackage of catalog and register @Component |
+| orders violates allowedDependencies | Importing a type from catalog.internal or a package other than api | Use only ProductCatalog and ProductDetails in catalog.api |
+| inventory violates allowedDependencies | Listener references a type outside orders.events | Place the event contract in the named interface events and use the right package |
+| verify() reports a cycle | Two modules reference each other's types or contracts | Trace the edge, pick a single API/event direction, and remove the reverse dependency |
+| OrderModuleTests missing ProductCatalog bean | STANDALONE does not bootstrap the catalog module | Use @MockitoBean or choose a broader bootstrap mode when real integration is needed |
+| Scenario does not receive event | Event type mismatch, listener not scanned, or test uses wrong module | Check test package, listener annotation, and event class |
+| Stock does not change | Listener did not receive event or event contains a different productId | Check OrderPlacedListener and event payload |
+| Tests pass but REST response fails | Malformed JSON request or nonexistent product data | Send the valid productId book-1 and a positive quantity |
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Một modular monolith có thể chạy trong một Spring Boot application nhưng vẫn có các ranh giới module được kiểm soát. Trong bài thực hành, catalog sở hữu ProductCatalog API; orders sử dụng API đó và phát OrderPlaced; inventory tiêu thụ event để cập nhật tồn kho. Named interface và allowedDependencies biến hợp đồng giữa các module thành quy tắc có thể kiểm tra. ApplicationModules.verify() bảo vệ dependency graph và package boundary; module integration test kiểm tra hành vi từng module; end-to-end test xác minh luồng nghiệp vụ hoàn chỉnh.
+A modular monolith can run inside a single Spring Boot application while still enforcing controlled module boundaries. In this hands-on exercise, catalog owns the ProductCatalog API; orders consumes that API and publishes OrderPlaced; inventory consumes the event to update stock. Named interfaces and allowedDependencies turn inter-module contracts into verifiable rules. ApplicationModules.verify() protects the dependency graph and package boundaries; module integration tests verify each module's behavior; and end-to-end tests verify the complete business flow.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 – Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith 2.2 – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith 2.2 – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith 2.2 – Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
-- [Spring Modulith 2.2 – BOM và danh sách artifact](https://docs.spring.io/spring-modulith/reference/appendix.html)
+- [Spring Modulith 2.2 – BOM and Artifact List](https://docs.spring.io/spring-modulith/reference/appendix.html)
 - [Spring Boot 4.0 – Developing Your First Application](https://docs.spring.io/spring-boot/4.0/tutorial/first-application/index.html)

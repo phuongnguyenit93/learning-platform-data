@@ -1,23 +1,23 @@
-# Giữ model trong test để kiểm tra lặp lại
+# Keeping the Model in Tests for Repeated Checks
 
-Khi kiểm tra kiến trúc modular monolith, ta thường cần thực hiện nhiều nhận định trên cùng một cấu trúc module: xác nhận không có chu trình phụ thuộc, kiểm tra một module có tồn tại, quan sát danh sách module hoặc kiểm tra một quy tắc kiến trúc cụ thể. Nếu mỗi bài kiểm thử đều tự tạo lại mô hình bằng `ApplicationModules.of(ShopApplication.class)`, các bài kiểm thử sẽ lặp lại cùng một bước phân tích codebase.
+When testing a modular monolith architecture, you often need to make multiple assertions against the same module structure: confirming there are no dependency cycles, checking whether a module exists, inspecting the module list, or checking a specific architectural rule. If every test method recreates the model with `ApplicationModules.of(ShopApplication.class)`, the tests repeat the same codebase analysis step.
 
-Ta có thể tạo mô hình một lần trong phạm vi kiểm thử rồi giữ nó trong một trường dùng chung. Những bài kiểm thử liên quan cùng đọc một đối tượng `ApplicationModules`, nhờ đó cách kiểm tra nhất quán hơn và tránh thực hiện lại việc khám phá module không cần thiết.
+You can create the model once within the test scope and hold it in a shared field. Related tests read the same `ApplicationModules` object, making the checks more consistent and avoiding unnecessary repeated module discovery.
 
-Bài học này tập trung vào cách lưu giữ mô hình trong test, lựa chọn phạm vi chia sẻ và tổ chức các kiểm tra lặp lại. Mục tiêu là để ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package được kiểm tra tự động mỗi khi bộ kiểm thử chạy.
+This lesson focuses on retaining the model in tests, choosing the sharing scope, and organizing repeated checks. The goal is to have business boundaries, public APIs, and inter-package dependencies verified automatically every time the test suite runs.
 
-## 1. Vì sao nên giữ lại mô hình?
+## 1. Why Keep the Model?
 
-`ApplicationModules.of(...)` phân tích package và metadata kiến trúc để tạo mô hình module trong bộ nhớ. Đây là bước chuẩn bị cho các thao tác như duyệt module, tra cứu module và gọi `verify()`.
+`ApplicationModules.of(...)` analyzes packages and architectural metadata to build the module model in memory. This is the preparation step for operations such as iterating over modules, looking up modules, and calling `verify()`.
 
-Giả sử ứng dụng bán hàng có ba module `catalog`, `orders` và `customers`. Nhóm muốn kiểm tra nhiều điều:
+Suppose a sales application has three modules: `catalog`, `orders`, and `customers`. The team wants to check several things:
 
-- Toàn bộ module tuân thủ quy tắc kiến trúc.
-- Module `orders` được nhận diện trong mô hình.
-- Mô hình có thể duyệt được để phục vụ các kiểm tra hoặc báo cáo khác.
-- Các kiểm tra kiến trúc khác trong cùng bộ test sử dụng chung một điểm bắt đầu.
+- All modules comply with architectural rules.
+- The `orders` module is recognized in the model.
+- The model is iterable for other checks or reports.
+- Other architectural checks in the same test suite share a single starting point.
 
-Nếu mỗi phương thức test đều gọi `ApplicationModules.of(ShopApplication.class)`, nhóm sẽ lặp lại bước tạo mô hình:
+If every test method calls `ApplicationModules.of(ShopApplication.class)`, the team repeats the model creation step:
 
 ~~~java
 @Test
@@ -34,9 +34,9 @@ void containsOrdersModule() {
 }
 ~~~
 
-Cách viết trên vẫn đúng về mặt ý tưởng, nhưng mỗi test tự quyết định điểm bắt đầu và tự tạo mô hình riêng. Khi có nhiều kiểm tra, việc khởi tạo lặp lại làm code dài hơn và có thể tăng thời gian chạy.
+The approach above is conceptually valid, but each test decides its own starting point and creates its own model. When there are many checks, repeated initialization makes the code longer and can increase execution time.
 
-Thay vào đó, ta tạo mô hình một lần và giữ trong một trường:
+Instead, create the model once and keep it in a field:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,11 +61,11 @@ class ModularityTests {
 }
 ~~~
 
-Trường `static final` được khởi tạo một lần khi lớp test được nạp. Các phương thức test trong lớp cùng sử dụng đối tượng đó. Mỗi test vẫn thực hiện một kiểm tra độc lập, nhưng phần chuẩn bị mô hình được tập trung tại một nơi.
+The `static final` field is initialized once when the test class is loaded. The test methods in the class share that object. Each test still performs an independent check, while model preparation is centralized in one place.
 
-## 2. Giữ mô hình trong một lớp test
+## 2. Keeping the Model in a Single Test Class
 
-Đây là cách đơn giản nhất khi các kiểm tra kiến trúc nằm trong cùng một lớp JUnit 5.
+This is the simplest approach when architectural checks live in the same JUnit 5 class.
 
 ~~~java
 package com.acme.shop;
@@ -97,16 +97,16 @@ class ModularityTests {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `ApplicationModules.of(ShopApplication.class)` tạo mô hình dựa trên lớp ứng dụng.
-2. Trường `MODULES` giữ tham chiếu đến mô hình trong suốt vòng đời của lớp test.
-3. Test `verifiesModuleStructure()` gọi `verify()` để kiểm tra quy tắc kiến trúc.
-4. Các test khác tra cứu module từ cùng mô hình.
+1. `ApplicationModules.of(ShopApplication.class)` creates the model based on the application class.
+2. The `MODULES` field holds the reference to the model throughout the lifecycle of the test class.
+3. The `verifiesModuleStructure()` test calls `verify()` to check architectural rules.
+4. Other tests look up modules from the same model.
 
-Mỗi phương thức test chỉ thể hiện điều nó muốn xác nhận. Việc chọn lớp ứng dụng và tạo mô hình được khai báo tập trung, nên khi điểm bắt đầu ứng dụng thay đổi, nhóm chỉ cần cập nhật một vị trí.
+Each test method expresses only what it wants to assert. Choosing the application class and creating the model are declared in one central place, so when the application entry point changes, the team only needs to update one location.
 
-Nếu dùng JUnit 5, ta cũng có thể đặt phần chuẩn bị trong `@BeforeAll`:
+With JUnit 5, you can also place the setup in `@BeforeAll`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -136,15 +136,15 @@ class ModularityTests {
 }
 ~~~
 
-`@BeforeAll` chạy một lần trước các test trong lớp. Phương thức này phải là `static` theo mặc định của JUnit Jupiter. Nếu dùng `@TestInstance(TestInstance.Lifecycle.PER_CLASS)`, JUnit cho phép `@BeforeAll` là phương thức instance; tuy nhiên, trường `static final` thường ngắn gọn hơn khi mô hình không cần thay đổi.
+`@BeforeAll` runs once before the tests in the class. This method must be `static` by default in JUnit Jupiter. If using `@TestInstance(TestInstance.Lifecycle.PER_CLASS)`, JUnit allows `@BeforeAll` to be an instance method; however, a `static final` field is usually more concise when the model does not need to change.
 
-Không nên vừa tạo mô hình trong `@BeforeAll` vừa tạo thêm một mô hình khác trong từng test. Hãy chọn một cách khởi tạo rõ ràng để tất cả kiểm tra trong lớp dùng chung cùng một điểm bắt đầu.
+Do not both create a model in `@BeforeAll` and create another model inside individual tests. Choose one clear initialization approach so all checks in the class share the exact same starting point.
 
-## 3. Chia sẻ mô hình giữa nhiều lớp test
+## 3. Sharing the Model Across Multiple Test Classes
 
-Khi bộ kiểm thử lớn hơn, nhóm có thể tách kiểm tra theo mục đích: một lớp kiểm tra cấu trúc tổng thể, một lớp kiểm tra danh sách module và một lớp kiểm tra các quy tắc riêng. Nếu mỗi lớp lại tự gọi `ApplicationModules.of(...)`, cách tổ chức vẫn bị lặp.
+As the test suite grows, the team may split checks by purpose: one class checking overall structure, one class checking the module list, and one class checking specific rules. If each class calls `ApplicationModules.of(...)` on its own, the setup remains duplicated.
 
-Có thể đặt mô hình trong một lớp hỗ trợ package-private ở thư mục test:
+You can place the model in a package-private helper class in the test directory:
 
 ~~~java
 package com.acme.shop;
@@ -161,7 +161,7 @@ final class ModulithTestModel {
 }
 ~~~
 
-Sau đó, các lớp test dùng chung trường `MODULES`:
+Then the test classes share the `MODULES` field:
 
 ~~~java
 package com.acme.shop;
@@ -206,17 +206,17 @@ class ModuleInventoryTests {
 }
 ~~~
 
-Cả hai lớp test truy cập cùng một mô hình thông qua `ModulithTestModel.MODULES`. Nhóm có thể mở rộng lớp hỗ trợ này khi cần một điểm khởi tạo thống nhất cho các kiểm tra kiến trúc.
+Both test classes access the same model through `ModulithTestModel.MODULES`. The team can extend this helper class whenever a unified initialization point is needed for architectural checks.
 
-Mô hình dùng chung nên nằm trong source set test, chẳng hạn `src/test/java`, vì đây là công cụ phục vụ kiểm thử. Không cần đưa lớp hỗ trợ hoặc trường mô hình vào mã production của ứng dụng.
+The shared model should live in the test source set, such as `src/test/java`, because it is a testing utility. There is no need to put the helper class or model field in the application's production code.
 
-Một lựa chọn khác là tạo lớp cơ sở dành cho các test kiến trúc và khai báo trường `protected static final` để lớp con sử dụng. Tuy nhiên, một lớp hỗ trợ có trường `static final` thường thể hiện quan hệ dùng chung rõ ràng hơn và tránh tạo hệ thống kế thừa chỉ để chia sẻ một đối tượng.
+Another option is creating a base class for architecture tests and declaring a `protected static final` field for subclasses to use. However, a helper class with a `static final` field usually expresses the sharing relationship more clearly and avoids creating an inheritance hierarchy just to share a single object.
 
-## 4. Kết hợp nhiều kiểm tra trên cùng một model
+## 4. Combining Multiple Checks on the Same Model
 
-Sau khi giữ mô hình, ta có thể tổ chức các test theo từng mối quan tâm mà không phải tạo lại đối tượng.
+Once the model is retained, you can organize tests by individual concern without recreating the object.
 
-Ví dụ, lớp test có thể vừa kiểm tra toàn bộ quy tắc vừa kiểm tra một số đặc điểm của mô hình:
+For example, a test class can both verify all rules and check specific characteristics of the model:
 
 ~~~java
 package com.acme.shop;
@@ -255,85 +255,85 @@ class ModularityTests {
 }
 ~~~
 
-Các test minh họa bốn cách sử dụng:
+These tests illustrate four usages:
 
-| Kiểm tra | Câu hỏi được trả lời |
+| Check | Question Answered |
 |---|---|
-| `verify()` | Cấu trúc module có tuân thủ quy tắc kiến trúc không? |
-| `getModuleByName()` | Module mong đợi có được nhận diện không? |
-| `iterator()` | Có thể duyệt các module trong mô hình không? |
-| `stream()` | Có thể dùng Stream API để quan sát tập module không? |
+| `verify()` | Does the module structure comply with architectural rules? |
+| `getModuleByName()` | Was the expected module recognized? |
+| `iterator()` | Can the modules in the model be iterated over? |
+| `stream()` | Can the Stream API be used to inspect the module set? |
 
-Các kiểm tra về sự hiện diện của module không thay thế `verify()`. Một module có thể được nhận diện nhưng vẫn phụ thuộc sai vào package nội bộ hoặc tham gia vào chu trình phụ thuộc. Vì vậy, hãy giữ test kiểm chứng kiến trúc như một phần của bộ test.
+Module presence checks do not replace `verify()`. A module may be recognized yet still depend improperly on an internal package or participate in a dependency cycle. Therefore, keep the architectural verification test as part of the test suite.
 
-Ngược lại, `verify()` cũng không thay thế mọi assertion về ý định của ứng dụng. Nếu nhóm yêu cầu phải có module `orders`, một assertion riêng về sự hiện diện của module diễn đạt yêu cầu đó trực tiếp hơn.
+Conversely, `verify()` does not replace every assertion about application intent. If the team requires the `orders` module to exist, a separate assertion on module presence expresses that requirement more directly.
 
-## 5. Tổ chức kiểm tra lặp lại trong CI
+## 5. Organizing Repeated Checks in CI
 
-Giá trị của việc giữ mô hình thể hiện rõ nhất khi kiểm tra kiến trúc trở thành một phần ổn định của quy trình build.
+The value of keeping the model becomes clearest when architectural checks become a stable part of the build process.
 
-Một bài test kiến trúc nên được chạy cùng các test tự động khác:
+An architecture test should run alongside other automated tests:
 
 ~~~text
-Thay đổi mã nguồn
+Source code change
       |
       v
-Chạy test suite
+Run test suite
       |
       v
-Tạo ApplicationModules model
+Create ApplicationModules model
       |
-      +--> Kiểm tra module mong đợi
+      +--> Check expected modules
       |
-      +--> Kiểm tra các quy tắc bằng verify()
+      +--> Check rules with verify()
       |
       v
-Báo kết quả cho CI
+Report results to CI
       |
-      +--> PASS: tiếp tục pipeline
+      +--> PASS: continue pipeline
       |
-      +--> FAIL: xem vi phạm và sửa kiến trúc
+      +--> FAIL: inspect violations and fix architecture
 ~~~
 
-Khi có thay đổi làm phát sinh phụ thuộc không hợp lệ, test `verify()` sẽ thất bại. Nhóm có thể xem thông báo vi phạm để xác định module nào truy cập vào package nội bộ hoặc quan hệ phụ thuộc nào tạo thành chu trình.
+When a change introduces an invalid dependency, the `verify()` test will fail. The team can inspect the violation report to determine which module accessed an internal package or which dependency relationships formed a cycle.
 
-Nên đặt tên test theo điều kiện kiến trúc mà nó bảo vệ, ví dụ `verifiesModuleStructure` hoặc `ordersModuleIsPresent`. Tên rõ ràng giúp log CI cho biết loại quy tắc nào đang được kiểm tra.
+Name tests after the architectural condition they protect, such as `verifiesModuleStructure` or `ordersModuleIsPresent`. Clear names help CI logs show which type of rule is being checked.
 
-Nếu dự án có nhiều lớp kiểm tra, có thể gom các test liên quan vào một package hoặc một nhóm test kiến trúc. Điều quan trọng là mọi test đều sử dụng cùng lớp ứng dụng làm điểm bắt đầu, để kết quả giữa các lần kiểm tra có thể so sánh và giải thích được.
+If a project has multiple test classes, you can group related tests into a package or an architecture test group. What matters is that all tests use the same application class as the starting point, so results across runs are comparable and explainable.
 
-## 6. Phạm vi vòng đời của model dùng chung
+## 6. Lifecycle Scope of the Shared Model
 
-Trường `static final` không có nghĩa mô hình tồn tại vĩnh viễn. Nó chỉ được giữ trong vòng đời của lớp được nạp trong một JVM và classloader tương ứng.
+A `static final` field does not mean the model persists forever. It is only retained for the lifetime of the loaded class within a given JVM and corresponding classloader.
 
-Một số điểm cần lưu ý:
+A few points to keep in mind:
 
-- Trong cùng một lớp test, trường `static final` được khởi tạo một lần khi lớp được nạp.
-- Nếu nhiều lớp test dùng một lớp hỗ trợ chung, trường static của lớp hỗ trợ được khởi tạo khi lớp hỗ trợ được nạp trong classloader đó.
-- Nếu build chạy test ở các JVM hoặc fork riêng, mỗi tiến trình có vòng đời và bản sao mô hình riêng.
-- Khi chạy một lượt test mới với classpath mới, mô hình sẽ được tạo lại từ codebase và môi trường của lượt chạy đó.
+- Within a single test class, a `static final` field is initialized once when the class is loaded.
+- If multiple test classes use a shared helper class, the helper class's static field is initialized when the helper class is loaded in that classloader.
+- If the build runs tests in separate JVMs or forks, each process has its own lifecycle and copy of the model.
+- When running a new test execution with a fresh classpath, the model is recreated from the codebase and environment of that run.
 
-Vì vậy, việc giữ mô hình dùng chung giúp tránh phân tích lặp lại trong phạm vi phù hợp, nhưng không tạo một cache bền vững giữa các lần build.
+Therefore, keeping a shared model avoids repeated analysis within an appropriate scope, but does not create a persistent cache across builds.
 
-Mô hình cũng phản ánh cấu trúc và metadata tại thời điểm được tạo. Nếu một test thay đổi classpath, cấu hình phát hiện module hoặc dữ liệu đầu vào khiến phạm vi phân tích khác đi, không nên tiếp tục dùng đối tượng cũ để đại diện cho trạng thái mới. Hãy tạo mô hình mới trong lượt kiểm tra có môi trường tương ứng.
+The model also reflects the structure and metadata at the time it was created. If a test alters the classpath, module detection configuration, or input data so the analysis scope differs, do not continue using the old object to represent the new state. Create a new model in the test run that has the corresponding environment.
 
-`ApplicationModules` là mô hình kiến trúc trong bộ nhớ, không phải `ApplicationContext` của Spring. Giữ mô hình trong test không đồng nghĩa giữ một Spring container đang chạy và không yêu cầu khởi động toàn bộ ứng dụng để gọi các API phân tích module.
+`ApplicationModules` is an in-memory architectural model, not a Spring `ApplicationContext`. Keeping the model in tests does not mean keeping a running Spring container and does not require booting the entire application to call module analysis APIs.
 
-## 7. Những lỗi thường gặp khi tái sử dụng model
+## 7. Common Mistakes When Reusing the Model
 
-**Tạo model ở nhiều nơi mà không có lý do.** Nếu các test cùng kiểm tra một ứng dụng với cùng package gốc, hãy dùng chung một điểm khởi tạo. Nhiều trường static độc lập có thể khiến nhóm khó biết test nào đang dùng cấu hình nào.
+**Creating the model in multiple places without reason.** If tests check the same application with the same base package, share a single initialization point. Multiple independent static fields make it harder for the team to know which test uses which configuration.
 
-**Dùng sai lớp ứng dụng làm mốc.** `ApplicationModules.of(...)` phân tích phạm vi từ lớp hoặc package được truyền vào. Nếu một test dùng lớp ứng dụng khác, mô hình có thể mô tả một phạm vi khác. Hãy thống nhất lớp khởi động đại diện cho ứng dụng cần kiểm tra.
+**Using the wrong application class as the anchor.** `ApplicationModules.of(...)` analyzes the scope starting from the passed class or package. If a test uses a different application class, the model may describe a different scope. Agree on one bootstrap class representing the application to verify.
 
-**Chỉ kiểm tra module tồn tại.** Việc tra cứu thành công không chứng minh ranh giới module hợp lệ. Hãy giữ một test gọi `verify()` để kiểm tra các quy tắc kiến trúc.
+**Checking only that modules exist.** Successful lookup does not prove module boundaries are valid. Keep a test that calls `verify()` to check architectural rules.
 
-**Đưa test fixture vào production.** Mô hình được giữ để phục vụ kiểm thử nên lớp hỗ trợ nên nằm trong source set test. Mã production không cần phụ thuộc vào cấu trúc fixture của JUnit.
+**Putting test fixtures into production code.** The model is retained for testing purposes, so the helper class belongs in the test source set. Production code should not depend on JUnit fixture structures.
 
-**Xem model như trạng thái runtime luôn cập nhật.** Đối tượng không tự quét lại codebase sau khi đã tạo. Khi cần phân tích trạng thái mới, hãy tạo đối tượng mới trong lần chạy phù hợp.
+**Treating the model as always-up-to-date runtime state.** The object does not automatically rescan the codebase after creation. When you need to analyze a new state, create a new object in the appropriate run.
 
-**Chia sẻ mutable state giữa các test.** Mô hình dùng chung nên được xem là dữ liệu phân tích để đọc và kiểm chứng. Tránh gắn thêm trạng thái có thể thay đổi theo từng test vào fixture chung, vì điều đó làm các test ảnh hưởng lẫn nhau.
+**Sharing mutable state across tests.** The shared model should be treated as read-only analysis data for inspection and verification. Avoid attaching per-test mutable state to the shared fixture, as that causes tests to interfere with one another.
 
-## Kết luận
+## Conclusion
 
-Giữ một đối tượng `ApplicationModules` trong test giúp nhiều kiểm tra kiến trúc sử dụng cùng một mô hình được tạo từ cùng một điểm bắt đầu. Với một lớp test, có thể dùng trường `static final` hoặc khởi tạo trong `@BeforeAll`. Khi nhiều lớp test cần dùng chung, có thể đặt mô hình trong một lớp hỗ trợ thuộc source set test.
+Keeping an `ApplicationModules` object in tests lets multiple architectural checks use the same model built from the same starting point. For a single test class, you can use a `static final` field or initialize it in `@BeforeAll`. When multiple test classes need to share it, place the model in a helper class in the test source set.
 
-Từ mô hình dùng chung, nhóm có thể kiểm tra sự hiện diện của module, duyệt danh sách module và gọi `verify()` để bảo vệ ranh giới kiến trúc. Khi những kiểm tra này chạy thường xuyên trong CI, các quy tắc modular monolith được duy trì qua từng thay đổi của codebase thay vì chỉ được xác nhận tại thời điểm thiết kế.
+From the shared model, the team can check module presence, iterate through the module list, and call `verify()` to protect architectural boundaries. When these checks run regularly in CI, modular monolith rules are upheld across every change in the codebase rather than only being confirmed at design time.

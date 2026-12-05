@@ -1,53 +1,53 @@
-# Kiểm thử kết nối bị từ chối và truy cập message ngoài phạm vi
+# Testing Rejected Connections and Out-of-Scope Message Access
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Spring Security, bảo vệ HTTP handshake mới chỉ là lớp đầu tiên của ứng dụng WebSocket. Sau khi socket được nâng cấp thành công, client còn gửi các frame STOMP như `CONNECT`, `SUBSCRIBE`, `SEND` và `DISCONNECT`. Một người dùng đã đăng nhập vẫn có thể cố gắng đăng ký nhận sự kiện của nhóm khác, gửi lệnh đến tài nguyên không thuộc quyền sở hữu hoặc giả mạo thông báo của hệ thống. Bài này hướng dẫn thiết kế **kiểm thử âm tính (negative tests)** để xác nhận các hành vi đó thực sự bị chặn.
+In Spring Security, protecting the HTTP handshake is only the first layer of a WebSocket application. Once the socket upgrades successfully, clients also send STOMP frames such as `CONNECT`, `SUBSCRIBE`, `SEND`, and `DISCONNECT`. A logged-in user might still try to subscribe to another team's events, send commands to resources they do not own, or spoof system notifications. This lesson guides designing **negative tests** to confirm those behaviors are genuinely blocked.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt từ chối tại **HTTP handshake**, **STOMP CONNECT** và **ủy quyền từng message**.
-- Xây dựng ma trận kiểm thử cho `SUBSCRIBE` và `SEND`, bao gồm trường hợp truy cập chéo project/người dùng.
-- Viết kiểm thử đơn vị cho `AuthorizationManager<Message<?>>` và kiểm thử tích hợp bằng WebSocket/STOMP thật.
-- Xác minh cả việc **không nhận dữ liệu** lẫn **không phát sinh tác động nghiệp vụ**, tránh kết luận sai chỉ vì client thấy một lỗi hoặc timeout.
+- Distinguish rejections at the **HTTP handshake**, **STOMP CONNECT**, and **per-message authorization**.
+- Build a test matrix for `SUBSCRIBE` and `SEND`, including cross-project/cross-user access cases.
+- Write unit tests for `AuthorizationManager<Message<?>>` and integration tests using a real WebSocket/STOMP client.
+- Verify both **not receiving data** and **no business side effects occurring**, avoiding false conclusions just because the client sees an error or timeout.
 
-Phạm vi ví dụ là ứng dụng Spring Boot dùng **Spring MVC/Servlet, Spring Security và Spring Messaging STOMP**. WebFlux có mô hình `WebSocketHandler` riêng; không mặc định áp dụng nguyên cấu hình `@EnableWebSocketSecurity` và `MessageMatcherDelegatingAuthorizationManager` của STOMP Servlet cho WebFlux.
+The example scope is a Spring Boot app using **Spring MVC/Servlet, Spring Security, and Spring Messaging STOMP**. WebFlux has its own `WebSocketHandler` model; do not assume Servlet STOMP's `@EnableWebSocketSecurity` and `MessageMatcherDelegatingAuthorizationManager` configuration applies verbatim to WebFlux.
 
-## 1. Hiểu đúng ba điểm chặn
+## 1. Understanding the Three Blocking Points
 
-Giả sử ứng dụng quản lý dự án có hai project `alpha` và `beta`. Người dùng `alice` thuộc `alpha` nhưng không thuộc `beta`; `bob` thuộc `beta`. Ứng dụng có các destination:
+Suppose a project management app has two projects `alpha` and `beta`. User `alice` belongs to `alpha` but not `beta`; `bob` belongs to `beta`. The app has these destinations:
 
-| Đường dẫn | Ý nghĩa | Ai được phép? |
+| Path | Meaning | Who Is Allowed? |
 | --- | --- | --- |
-| `GET /ws` với `Upgrade: websocket` | Handshake tạo kết nối WebSocket | Người dùng có phiên HTTP hợp lệ; Origin được cho phép |
-| STOMP `CONNECT` | Khởi tạo phiên giao thức trên socket | Principal hợp lệ và CSRF token STOMP hợp lệ khi lớp bảo vệ yêu cầu |
-| `SUBSCRIBE /topic/projects/{projectId}/events` | Nhận sự kiện dự án | Chỉ thành viên được đọc project tương ứng |
-| `SEND /app/projects/{projectId}/commands` | Gửi lệnh nghiệp vụ đến `@MessageMapping` | Chỉ người có quyền ghi project tương ứng |
-| `SUBSCRIBE /user/queue/notifications` | Nhận thông báo gắn với người dùng hiện tại | Người dùng đã xác thực |
-| `SEND /topic/projects/{projectId}/events` | Cố gửi thẳng vào broker để giả mạo sự kiện | Không client nào được phép |
+| `GET /ws` with `Upgrade: websocket` | Handshake creating the WebSocket connection | Users with a valid HTTP session; allowed Origin |
+| STOMP `CONNECT` | Initializes protocol session on the socket | Valid principal and valid STOMP CSRF token when required by protection layer |
+| `SUBSCRIBE /topic/projects/{projectId}/events` | Receives project events | Only members with read permission on that project |
+| `SEND /app/projects/{projectId}/commands` | Sends business commands to `@MessageMapping` | Only users with write permission on that project |
+| `SUBSCRIBE /user/queue/notifications` | Receives notifications bound to current user | Authenticated user |
+| `SEND /topic/projects/{projectId}/events` | Attempts sending directly to broker to spoof events | No client permitted |
 
-Đường đi khái quát:
+Overview flow:
 
 ```mermaid
 flowchart TD
-    A[Client mở WebSocket] --> B{HTTP handshake hợp lệ?}
-    B -- Không --> C[HTTP từ chối hoặc chuyển đến trang đăng nhập]
-    B -- Có --> D[Socket nâng cấp thành công]
-    D --> E{STOMP CONNECT hợp lệ?}
-    E -- Không --> F[Không có phiên STOMP được chấp nhận]
-    E -- Có --> G[Client gửi SUBSCRIBE hoặc SEND]
-    G --> H{Quyền với loại frame và destination?}
-    H -- Không --> I[Chặn message và ghi nhận thất bại]
-    H -- Có --> J[Đến broker hoặc handler nghiệp vụ]
+    A[Client opens WebSocket] --> B{Valid HTTP handshake?}
+    B -- No --> C[HTTP rejects or redirects to login page]
+    B -- Yes --> D[Socket upgrades successfully]
+    D --> E{Valid STOMP CONNECT?}
+    E -- No --> F[No STOMP session accepted]
+    E -- Yes --> G[Client sends SUBSCRIBE or SEND]
+    G --> H{Authorized for frame type and destination?}
+    H -- No --> I[Block message and record failure]
+    H -- Yes --> J[Deliver to broker or business handler]
 ```
 
-**Một HTTP `101 Switching Protocols` không chứng minh STOMP CONNECT được chấp nhận.** Ngược lại, một STOMP `CONNECTED` thành công không có nghĩa client được `SUBSCRIBE` mọi `/topic/**` hay `SEND` mọi `/app/**`.
+**An HTTP `101 Switching Protocols` does not prove STOMP CONNECT was accepted.** Conversely, a successful STOMP `CONNECTED` does not mean the client may `SUBSCRIBE` to all `/topic/**` or `SEND` to all `/app/**`.
 
-Spring Security áp dụng ủy quyền message chủ yếu trên **client inbound channel**. Với các message đi từ server/broker ra client, không nên mặc định rằng bộ lọc inbound tiếp tục lọc theo từng người nhận. Vì vậy, kiểm soát quyền ngay tại `SUBSCRIBE` và chỉ cho phép server xuất bản vào broker destinations là hai kiểm soát quan trọng.
+Spring Security enforces message authorization primarily on the **client inbound channel**. For messages traveling from server/broker out to clients, do not assume the inbound filter continues filtering per recipient. Therefore, checking permissions right at `SUBSCRIBE` and allowing only the server to publish to broker destinations are two critical controls.
 
-## 2. Tạo chính sách để có thể kiểm thử
+## 2. Creating a Testable Policy
 
-Ví dụ dưới đây sử dụng Spring Security kiểu `AuthorizationManager`, phù hợp với nhánh Spring Security hiện đại (5.8+, 6.x và 7.x; cần kiểm tra thay đổi matcher khi nâng phiên bản). Ký hiệu `{projectId}` là biến trích từ destination. `ProjectPermissionService` là dịch vụ nghiệp vụ truy vấn quyền từ hệ thống dữ liệu tin cậy, không lấy quyền từ payload do client tự khai báo.
+The example below uses Spring Security's `AuthorizationManager` style, fitting modern Spring Security branches (5.8+, 6.x, and 7.x; verify matcher changes when upgrading versions). `{projectId}` is a variable extracted from the destination. `ProjectPermissionService` is a business service querying permissions from a trusted data store, never taking permissions from client-declared payloads.
 
 ```java
 import java.util.function.BiPredicate;
@@ -79,22 +79,22 @@ class MessageSecurityConfig {
             ProjectPermissionService permissions) {
 
         messages
-            // CONNECT/DISCONNECT/UNSUBSCRIBE... không có destination:
+            // CONNECT/DISCONNECT/UNSUBSCRIBE... have no destination:
             .nullDestMatcher().authenticated()
 
-            // Chỉ cho phép đăng ký đúng hàng đợi của principal hiện tại.
+            // Allow subscribing only to the current principal's queue.
             .simpSubscribeDestMatchers("/user/queue/notifications")
                 .authenticated()
 
-            // Một người dùng đã đăng nhập vẫn phải có quyền đọc project.
+            // A logged-in user still must have project read permission.
             .simpSubscribeDestMatchers("/topic/projects/{projectId}/events")
                 .access(projectPermission(permissions::canRead))
 
-            // Client chỉ được SEND đến handler với quyền ghi project.
+            // Clients may SEND to handler only with project write permission.
             .simpMessageDestMatchers("/app/projects/{projectId}/commands")
                 .access(projectPermission(permissions::canWrite))
 
-            // Không cho client tự ghi vào /topic, /queue, destination lạ...
+            // Prevent clients from writing directly to /topic, /queue, or unknown destinations...
             .simpTypeMatchers(SimpMessageType.MESSAGE, SimpMessageType.SUBSCRIBE)
                 .denyAll()
             .anyMessage().denyAll();
@@ -121,11 +121,11 @@ class MessageSecurityConfig {
 }
 ```
 
-Một cấu hình STOMP broker đi kèm có thể khai báo `registry.enableSimpleBroker("/topic", "/queue")`, `registry.setApplicationDestinationPrefixes("/app")` và `registry.addEndpoint("/ws")`. HTTP security chain cũng phải áp dụng yêu cầu xác thực cho `/ws` và các URL SockJS liên quan nếu dùng SockJS. Cấu hình Origin nên giới hạn vào những nguồn frontend tin cậy; `Origin` tự nó không thay thế xác thực và phân quyền vì client ngoài trình duyệt có thể tự tạo header.
+An accompanying STOMP broker configuration can declare `registry.enableSimpleBroker("/topic", "/queue")`, `registry.setApplicationDestinationPrefixes("/app")`, and `registry.addEndpoint("/ws")`. The HTTP security chain must also enforce authentication on `/ws` and related SockJS URLs if SockJS is used. Origin configuration should restrict to trusted frontend sources; `Origin` alone does not replace authentication and authorization because non-browser clients can craft headers themselves.
 
-Thứ tự các matcher có ý nghĩa: quy tắc cụ thể đứng trước, `denyAll()` cuối cùng. Sử dụng `simpSubscribeDestMatchers` cho các kênh đăng ký và `simpMessageDestMatchers` cho lệnh do client gửi; dùng `simpDestMatchers("/topic/**").authenticated()` quá rộng có thể vô tình cho phép cả `SEND` trực tiếp tới broker. Khi có quyền theo project, `authenticated()` chung không đủ để đảm bảo cách ly dữ liệu.
+Matcher order matters: specific rules go first, `denyAll()` last. Use `simpSubscribeDestMatchers` for subscription channels and `simpMessageDestMatchers` for client-sent commands; overly broad `simpDestMatchers("/topic/**").authenticated()` can accidentally permit direct `SEND` to the broker too. When per-project permissions apply, generic `authenticated()` is insufficient to guarantee data isolation.
 
-Ở handler, tiếp tục xác thực nội dung lệnh và tài nguyên thực tế: một client có thể gửi đến `/app/projects/alpha/commands` nhưng nhét `projectId=beta` vào JSON. Ví dụ:
+In the handler, keep validating command content and the real resource: a client could send to `/app/projects/alpha/commands` yet stuff `projectId=beta` into the JSON. Example:
 
 ```java
 @MessageMapping("/projects/{projectId}/commands")
@@ -140,33 +140,33 @@ public void onCommand(@DestinationVariable String projectId,
 }
 ```
 
-Đây là lớp kiểm tra nghiệp vụ bổ sung. Chỉ được để handler chạy sau khi xác thực đầu vào và bảo đảm đối tượng trong payload thuộc đúng project trên destination.
+This is an additional business verification layer. Only let the handler execute after validating inputs and ensuring the payload object belongs to the exact project in the destination.
 
-## 3. Ma trận kiểm thử trường hợp bị từ chối
+## 3. Rejection Test Matrix
 
-Phải chuẩn bị ít nhất hai tài khoản có quyền khác nhau, hai project có dữ liệu phân biệt được và một tài khoản chưa đăng nhập. Mỗi ca phủ định nên dùng kết nối riêng vì server có thể đóng kết nối ngay sau khi từ chối frame.
+Prepare at least two accounts with different permissions, two projects with distinguishable data, and one unauthenticated account. Each negative case should use its own connection because the server may close the connection immediately upon rejecting a frame.
 
-| Mã | Tiền điều kiện và hành động | Điều bắt buộc xác minh |
+| Code | Precondition and Action | Mandatory Verification |
 | --- | --- | --- |
-| H1 | Không cookie/credential, mở WebSocket `/ws` | Handshake không được nâng cấp; không có STOMP session |
-| H2 | Có đăng nhập nhưng `Origin` không được cho phép | Handshake từ chối nếu server đang giới hạn Origin |
-| C1 | HTTP handshake được phép nhưng STOMP `CONNECT` thiếu CSRF token | Không nhận `CONNECTED`; server ghi nhận kết nối STOMP bị từ chối |
-| C2 | Thay CSRF bằng token giả hoặc token của session khác | Không nhận `CONNECTED`; không được tạo phiên sử dụng hợp lệ |
-| S1 | `alice` `SUBSCRIBE /topic/projects/alpha/events` | Được chấp nhận và nhận sự kiện `alpha` (đối chứng dương) |
-| S2 | `alice` `SUBSCRIBE /topic/projects/beta/events` | Bị từ chối; **không nhận** sự kiện `beta` |
-| S3 | `alice` `SUBSCRIBE /user/bob/queue/notifications` | Bị từ chối; **không nhận** thông báo của `bob` |
-| S4 | `alice` `SUBSCRIBE /topic/projects/unknown/events` | Bị từ chối theo ACL, kể cả khi project không tồn tại |
-| S5 | `alice` `SUBSCRIBE /topic/unlisted` hoặc destination viết gần giống | Bị từ chối theo quy tắc mặc định |
-| M1 | `alice` `SEND /topic/projects/alpha/events` | Bị chặn; không thể giả mạo thông báo từ server |
-| M2 | `alice` `SEND /app/projects/beta/commands` | Bị chặn; không thay đổi trạng thái `beta` |
-| M3 | `alice` `SEND /app/projects/alpha/commands` nhưng JSON chứa `projectId=beta` | Handler từ chối; không thay đổi `beta` |
-| R1 | Thu hồi quyền `alice` đối với `alpha`, sau đó kết nối/đăng ký lại | Quyền mới được áp dụng; `SUBSCRIBE` bị từ chối |
+| H1 | No cookie/credentials, open WebSocket `/ws` | Handshake does not upgrade; no STOMP session |
+| H2 | Logged in yet disallowed `Origin` | Handshake rejected if server restricts Origin |
+| C1 | HTTP handshake allowed yet STOMP `CONNECT` lacks CSRF token | Never receives `CONNECTED`; server logs rejected STOMP connection |
+| C2 | Replace CSRF with fake token or another session's token | Never receives `CONNECTED`; no usable session created |
+| S1 | `alice` `SUBSCRIBE /topic/projects/alpha/events` | Accepted and receives `alpha` events (positive control) |
+| S2 | `alice` `SUBSCRIBE /topic/projects/beta/events` | Rejected; **receives no** `beta` events |
+| S3 | `alice` `SUBSCRIBE /user/bob/queue/notifications` | Rejected; **receives no** notifications of `bob` |
+| S4 | `alice` `SUBSCRIBE /topic/projects/unknown/events` | Rejected by ACL, even when project does not exist |
+| S5 | `alice` `SUBSCRIBE /topic/unlisted` or lookalike destination | Rejected by default rule |
+| M1 | `alice` `SEND /topic/projects/alpha/events` | Blocked; cannot spoof server announcements |
+| M2 | `alice` `SEND /app/projects/beta/commands` | Blocked; does not modify `beta` state |
+| M3 | `alice` `SEND /app/projects/alpha/commands` yet JSON has `projectId=beta` | Handler rejects; does not modify `beta` |
+| R1 | Revoke `alice`'s access to `alpha`, then reconnect/resubscribe | New permissions take effect; `SUBSCRIBE` rejected |
 
-Với ứng dụng dùng JWT trong STOMP `CONNECT`, bổ sung ca JWT thiếu, hết hạn, sai chữ ký và header không khớp principal. Chỉ gửi `Authorization` trong STOMP headers **không tự động** làm Spring Security xác thực token theo cơ chế HTTP; nếu kiến trúc xác thực ở mức STOMP thì phải có `ChannelInterceptor` được đăng ký đúng thứ tự để xác thực và gắn principal trước bước ủy quyền. Các trường hợp sử dụng phiên HTTP/cookie từ handshake cần giữ nguyên cookie khi lấy CSRF token và khi kết nối.
+For apps using JWT in STOMP `CONNECT`, add cases for missing, expired, invalid-signature JWTs, and header-principal mismatches. Merely sending `Authorization` in STOMP headers **does not automatically** make Spring Security authenticate the token via HTTP mechanisms; if the architecture authenticates at the STOMP layer, a `ChannelInterceptor` must be registered in proper order to verify and attach the principal before authorization. Cases relying on HTTP/cookie sessions from the handshake must preserve the same cookie when fetching the CSRF token and when connecting.
 
-## 4. Unit test: bắt sai chính sách trước khi khởi chạy server
+## 4. Unit Tests: Catching Policy Mistakes Before Starting the Server
 
-Test trực tiếp `AuthorizationManager<Message<?>>` nhanh và ổn định, đặc biệt cho logic phân quyền theo `projectId`. Đây là **test chính sách message**, chưa thay thế được test HTTP handshake, xác thực STOMP CONNECT hoặc đường đi thực tế qua broker.
+Testing `AuthorizationManager<Message<?>>` directly is fast and deterministic, especially for per-`projectId` authorization logic. This is a **message policy test**; it does not yet replace testing the HTTP handshake, STOMP CONNECT authentication, or real broker routing.
 
 ```java
 import java.util.List;
@@ -212,7 +212,7 @@ class MessageSecurityConfigTest {
                 headers.getMessageHeaders());
 
         var result = manager.authorize(() -> user, message);
-        // Null không được xem là chấp nhận; anyMessage().denyAll() là lớp chặn cuối.
+        // Null is not treated as granted; anyMessage().denyAll() is the final block.
         return result != null && result.isGranted();
     }
 
@@ -254,11 +254,11 @@ class MessageSecurityConfigTest {
 }
 ```
 
-Trường hợp `null` ở đây mô phỏng thiếu principal trong kiểm tra message; test thực tế của `CONNECT` cần có CSRF, session và các interceptor của Spring Security. Có thể mở rộng suite với quyền chỉ đọc (được `SUBSCRIBE` nhưng bị chặn `SEND`), tên project có ký tự đặc biệt, chữ hoa/chữ thường, prefix bị giả mạo (`/topic/projects/alpha/events/extra`) và dữ liệu ACL thay đổi. Không nên dùng `@WithMockUser` đơn thuần để khẳng định một handshake hay một phiên STOMP thực đã được bảo vệ.
+The `null` case here simulates a missing principal during message checks; real `CONNECT` tests must cover CSRF, sessions, and Spring Security interceptors. You can expand the suite with read-only permissions (`SUBSCRIBE` allowed yet `SEND` blocked), special characters in project names, case sensitivity, spoofed prefixes (`/topic/projects/alpha/events/extra`), and changing ACL data. Do not rely on `@WithMockUser` alone to claim a real handshake or STOMP session is protected.
 
-## 5. Integration test: kiểm chứng từ chối tại handshake
+## 5. Integration Test: Verifying Rejection at the Handshake
 
-Thử nghiệm HTTP handshake cần khởi chạy HTTP server thật (`@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc môi trường kiểm thử tương đương), nơi `SecurityFilterChain` yêu cầu xác thực cho `/ws`. Mở WebSocket thực bằng `StandardWebSocketClient` để xác nhận client vô danh **không được nâng cấp kết nối**:
+Testing the HTTP handshake requires starting a real HTTP server (`@SpringBootTest(webEnvironment = RANDOM_PORT)` or equivalent test environment), where `SecurityFilterChain` requires authentication for `/ws`. Open a real WebSocket via `StandardWebSocketClient` to confirm an anonymous client **cannot upgrade the connection**:
 
 ```java
 import java.net.URI;
@@ -294,11 +294,11 @@ class HandshakeDeniedIT {
 }
 ```
 
-Đây là khung test dành cho ứng dụng đã cấu hình endpoint `/ws` và yêu cầu xác thực ở HTTP layer. Thực tế nên kiểm tra thêm **nguyên nhân bên trong exception**, bản ghi server và trạng thái HTTP (`401`, `403` hoặc chuyển hướng `302` đến trang đăng nhập tùy cấu hình). Tránh cho test vượt qua vì sai URL, server chưa chạy, TLS hoặc lỗi mạng. Với Origin bị chặn, đặt `Origin` khác miền được cho phép và chứng minh cùng endpoint chấp nhận Origin hợp lệ. `MockMvc` kiểm tra `SecurityFilterChain` rất hữu ích nhưng không tự thực hiện toàn bộ WebSocket upgrade; không dùng riêng một mock HTTP test để kết luận STOMP đã an toàn.
+This is a test skeleton for an app that configured `/ws` and requires HTTP-layer authentication. In practice, also inspect the **inner exception cause**, server logs, and HTTP status (`401`, `403`, or `302` redirect to login depending on config). Avoid having tests pass falsely due to wrong URLs, unstarted servers, TLS errors, or network failures. For Origin rejection, set `Origin` to a disallowed domain and prove the same endpoint accepts a valid Origin. `MockMvc` is very useful for testing `SecurityFilterChain` yet does not perform a full WebSocket upgrade itself; never rely on a mock HTTP test alone to conclude STOMP is safe.
 
-## 6. Integration test: STOMP CONNECT, SUBSCRIBE và SEND
+## 6. Integration Test: STOMP CONNECT, SUBSCRIBE, and SEND
 
-`WebSocketStompClient` cho phép gửi riêng **headers của HTTP handshake** và **headers của STOMP CONNECT**. Đây là khác biệt cần giữ trong test khi dùng cookie đăng nhập, CSRF và token tùy chỉnh:
+`WebSocketStompClient` lets you pass **HTTP handshake headers** and **STOMP CONNECT headers** separately. This distinction must be maintained in tests when using login cookies, CSRF, and custom tokens:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -310,8 +310,8 @@ import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
-// sessionCookie, csrfHeaderName và csrfToken là giá trị lấy từ luồng
-// đăng nhập + GET /csrf của CÙNG HTTP session trong bộ fixture kiểm thử.
+// sessionCookie, csrfHeaderName, and csrfToken are values obtained from
+// the login + GET /csrf flow of the SAME HTTP session in the test fixture.
 WebSocketHttpHeaders handshakeHeaders = new WebSocketHttpHeaders();
 handshakeHeaders.add(HttpHeaders.COOKIE, sessionCookie);
 
@@ -327,59 +327,59 @@ try {
             connectHeaders,
             new StompSessionHandlerAdapter() {}).get(5, TimeUnit.SECONDS);
 
-    // Từ đây mới kiểm thử SUBSCRIBE/SEND trên phiên STOMP đã CONNECTED.
-    // Mỗi trường hợp âm tính dùng session riêng.
+    // From here test SUBSCRIBE/SEND on the CONNECTED STOMP session.
+    // Use a separate session for each negative case.
     session.disconnect();
 } finally {
     client.stop();
 }
 ```
 
-`/csrf` chỉ là ví dụ endpoint cung cấp token an toàn cho frontend đã xác thực; không được công khai token của session người khác. Trên SockJS, một số transport dùng HTTP `POST`: cần kiểm thử cả HTTP CSRF tương ứng, đồng thời STOMP `CONNECT` vẫn cần token theo chính sách đang bật. Không tắt CSRF toàn bộ ứng dụng chỉ để làm test chạy được.
+`/csrf` is only an example endpoint securely supplying tokens to an authenticated frontend; never expose another session's token. On SockJS, some transports use HTTP `POST`: test the corresponding HTTP CSRF as well while still requiring STOMP `CONNECT` tokens per active policy. Never disable CSRF app-wide just to get tests passing.
 
-Quy trình kiểm thử message bằng client thật:
+Message testing flow with a real client:
 
-1. **Đối chứng dương:** `alice` đăng nhập, lấy đúng CSRF token, kết nối và nhận STOMP `CONNECTED`; gửi `SUBSCRIBE /topic/projects/alpha/events`, chờ xác nhận xử lý nếu broker hỗ trợ receipt; server xuất bản một sự kiện có `testId` duy nhất và client nhận đúng `testId`.
-2. **Thử vượt phạm vi:** mở session STOMP độc lập với cùng tài khoản `alice`, gửi `SUBSCRIBE /topic/projects/beta/events` và đăng ký `StompSessionHandler` để thu thập frame `ERROR`, lỗi transport hay việc socket bị đóng. Server xuất bản `testId` của `beta`, xác minh client không nhận payload, đồng thời ghi nhận quyết định từ chối ở server.
-3. **Thử giả mạo nguồn sự kiện:** trên session mới, gửi `SEND /topic/projects/alpha/events` với marker riêng. Quan sát log quyết định ủy quyền và chứng minh subscriber hợp lệ khác không nhận marker giả mạo.
-4. **Thử ghi trái quyền:** gửi `SEND /app/projects/beta/commands` bằng tài khoản `alice`; kiểm tra bản ghi/database/audit và thông báo phát ra, xác minh hoàn toàn không có cập nhật cho `beta`.
-5. **Thử sửa payload:** gửi tới destination của `alpha` nhưng payload trỏ tới `beta`; kiểm tra handler từ chối, bất kể bước kiểm tra destination đã thông qua.
-6. **Thử thiếu CSRF:** giữ cookie hợp lệ nhưng bỏ token hoặc thay token ngẫu nhiên trong `StompHeaders`, xác minh không xuất hiện `CONNECTED` và có bằng chứng từ chối ở server.
+1. **Positive control:** `alice` logs in, fetches the right CSRF token, connects, and receives STOMP `CONNECTED`; sends `SUBSCRIBE /topic/projects/alpha/events`, awaits processing confirmation if the broker supports receipts; server publishes an event with a unique `testId` and the client receives that exact `testId`.
+2. **Out-of-scope attempt:** open an independent STOMP session with the same `alice` account, send `SUBSCRIBE /topic/projects/beta/events`, and register a `StompSessionHandler` to capture `ERROR` frames, transport errors, or socket closure. Server publishes `beta`'s `testId`; verify the client receives no payload while the server logs the denial decision.
+3. **Event-source spoofing attempt:** on a fresh session, send `SEND /topic/projects/alpha/events` with a distinct marker. Observe authorization decision logs and prove other valid subscribers do not receive the spoofed marker.
+4. **Unauthorized write attempt:** send `SEND /app/projects/beta/commands` using `alice`'s account; check records/database/audit and broadcast notifications, confirming zero updates to `beta`.
+5. **Payload tampering attempt:** send to `alpha`'s destination while the payload points to `beta`; verify the handler rejects regardless of the destination check passing.
+6. **Missing CSRF attempt:** keep the valid cookie yet omit the token or pass a random token in `StompHeaders`; verify `CONNECTED` never appears and server denial evidence exists.
 
-STOMP có cơ chế `receipt` cho `SEND`/`SUBSCRIBE`, nhưng cách broker xử lý và phản hồi khi quyền bị từ chối phụ thuộc cấu hình. Một số hệ thống trả frame `ERROR`, một số đóng transport hoặc ghi exception rồi hủy message. **Không cố định test âm tính vào một frame `ERROR` hay một mã HTTP** nếu triển khai không cam kết hành vi đó. Kiểm thử cần có timeout hữu hạn và một tín hiệu từ server (ủy quyền bị từ chối, đăng ký không được tạo, hoặc không có side effect). Việc “không nhận message trong 1 giây” đơn độc có thể là lỗi truyền tải hoặc test không gửi đúng sự kiện.
+STOMP has a `receipt` mechanism for `SEND`/`SUBSCRIBE`, yet how the broker handles and responds when permission is denied depends on configuration. Some systems emit an `ERROR` frame, while others close the transport or log an exception and drop the message. **Do not hardcode negative tests to one specific `ERROR` frame or HTTP status** unless the implementation commits to that behavior. Tests need a finite timeout plus a server-side signal (authorization denied, subscription never created, or zero side effects). “No message received within 1 second” alone could simply be a transport glitch or the test failing to emit the event.
 
-Để giảm test chập chờn, hãy dùng `CountDownLatch`, `CompletableFuture` hoặc queue của client handler; tạo `testId` khác nhau cho từng lượt, chờ đối chứng dương thật sự nhận trước khi đánh giá ca phủ định. Nếu server trả `ERROR` rồi đóng socket, mở kết nối mới cho ca kế tiếp. Với broker relay bên ngoài, xác nhận việc xuất bản và subscription đã sẵn sàng trước khi phát thông điệp; đừng suy luận từ thời gian sleep cố định.
+To reduce test flakiness, use `CountDownLatch`, `CompletableFuture`, or a client handler queue; generate a distinct `testId` per run and wait for the positive control to receive before evaluating the negative case. If the server returns `ERROR` and closes the socket, open a fresh connection for the next case. With an external broker relay, confirm publishing and subscriptions are ready before emitting test messages; never rely on fixed sleep durations.
 
-## 7. Những lỗi thường bị bộ test bỏ sót
+## 7. Mistakes Commonly Missed by Test Suites
 
-| Lỗi | Vì sao nguy hiểm | Cách bổ sung test |
+| Mistake | Why It Is Dangerous | How to Add Test Coverage |
 | --- | --- | --- |
-| Chỉ kiểm thử handshake, bỏ `SUBSCRIBE` | User hợp lệ vẫn đọc được topic của project khác | Hai user/hai project, thử đoán tên topic |
-| Chỉ dùng role `USER` trên `/topic/**` | Mọi user cùng role đều đọc được tài nguyên ngoài phạm vi | Kiểm tra membership theo destination thực |
-| Cho client `SEND` trực tiếp `/topic/**` | Client giả mạo thông báo của hệ thống | Gửi marker vào broker prefix, xác minh không được phát tán |
-| Chỉ kiểm tra đường dẫn, bỏ payload | Handler có thể cập nhật project khác thông qua ID trong body | Gửi destination hợp lệ nhưng body chứa ID trái quyền |
-| Dùng token CSRF từ session khác | Test không phản ánh browser/session thật và có thể thất bại vì lý do sai | Gắn cùng cookie vào lần lấy token và kết nối |
-| Xem `101` là STOMP đã đăng nhập | Handshake và `CONNECT` là hai giai đoạn khác nhau | Theo dõi frame `CONNECTED`, `ERROR` và trạng thái session |
-| Xem timeout là bằng chứng duy nhất | Timeout cũng có thể do mất mạng hoặc broker chậm | Ghép tín hiệu từ chối server, đối chứng dương và không có side effect |
-| Chỉ kiểm tra `SUBSCRIBE` tại lúc bắt đầu | Quyền có thể bị thu hồi trong khi subscription tồn tại | Kiểm thử thay đổi ACL, reconnect và chính sách hủy phiên/đăng ký |
+| Testing only handshake, skipping `SUBSCRIBE` | Valid users can still read another project's topics | Two users/two projects, try guessing topic names |
+| Using only role `USER` on `/topic/**` | Every user with that role reads out-of-scope resources | Check membership against the real destination |
+| Allowing clients to `SEND` directly to `/topic/**` | Clients spoof system announcements | Send marker to broker prefix, assert never broadcast |
+| Checking only path, ignoring payload | Handler may update another project via body ID | Send valid destination with unauthorized ID in body |
+| Using CSRF token from another session | Test does not mirror real browser/session and can fail for wrong reasons | Attach the same cookie across token fetch and connect |
+| Treating `101` as STOMP logged in | Handshake and `CONNECT` are two different stages | Track `CONNECTED`, `ERROR` frames, and session state |
+| Treating timeout as sole proof | Timeouts can also stem from dropped network or slow broker | Combine server denial signal, positive control, and zero side effects |
+| Checking `SUBSCRIBE` only at start | Permissions can be revoked while subscription stays alive | Test ACL changes, reconnects, and session/subscription revocation |
 
-Ngoài ra, thử các phiên bản destination có dấu `/` thừa, phân biệt chữ hoa/thường, mẫu wildcard, ký tự mã hóa, route gần giống nhau và các lệnh không được đăng ký. Khi dùng multi-tenancy, tất cả thông tin scope phải được lấy từ nguồn xác thực và bộ dữ liệu quyền của server. Không suy ra quyền chỉ từ STOMP header `login`, `passcode`, tên project do client tự khai hoặc nội dung JSON.
+Additionally, test destination variants with extra `/` slashes, case sensitivity, wildcard patterns, encoded characters, lookalike routes, and unregistered commands. Under multi-tenancy, derive all scope metadata from server authentication and permission stores. Never infer privileges from STOMP `login`/`passcode` headers, client-declared project names, or JSON bodies.
 
-## 8. Tiêu chí hoàn thành kiểm thử bảo mật
+## 8. Security Testing Completion Criteria
 
-Một bộ test có giá trị cho chức năng WebSocket/STOMP phải cho thấy:
+A meaningful test suite for WebSocket/STOMP features must show:
 
-- HTTP handshake bị từ chối đúng khi chưa xác thực hoặc vi phạm quy tắc Origin; client không nâng cấp được socket.
-- STOMP CONNECT thiếu CSRF/identity hợp lệ không dẫn tới một phiên STOMP đã kết nối.
-- User được đọc/ghi project hợp lệ theo đúng quyền, và **không** được đọc/ghi project khác.
-- Broker destination không nhận được dữ liệu client tự giả mạo; hàng đợi người dùng khác không bị nghe lén.
-- Từ chối được xác nhận bằng quan sát phía server và kết quả nghiệp vụ, bên cạnh dấu hiệu tại client.
-- Tất cả ca âm tính có đối chứng dương, thời hạn chờ hữu hạn và dữ liệu test tách biệt; test chạy lặp lại ổn định.
+- HTTP handshakes are properly rejected when unauthenticated or violating Origin rules; clients cannot upgrade sockets.
+- STOMP CONNECT lacking valid CSRF/identity never produces a connected STOMP session.
+- Users can read/write valid projects per their permissions and **cannot** read/write other projects.
+- Broker destinations never receive client-spoofed data; other users' queues cannot be eavesdropped on.
+- Rejections are confirmed by server-side observations and business outcomes in addition to client symptoms.
+- All negative cases have positive controls, finite timeouts, and isolated test data; tests pass deterministically on reruns.
 
-Trong vận hành, có thể theo dõi số lần từ chối theo loại frame và destination đã chuẩn hóa, nhưng phải tránh ghi log CSRF token, session cookie, JWT hoặc payload nhạy cảm. Khi quyền project thay đổi, hãy định nghĩa rõ hệ thống có chủ động hủy subscription cũ hay chỉ kiểm tra lại khi kết nối/đăng ký tiếp theo; test phải phản ánh đúng cam kết đó.
+In operations, you can monitor denial counts by frame type and normalized destination, while avoiding logging CSRF tokens, session cookies, JWTs, or sensitive payloads. When project permissions change, define clearly whether the system proactively cancels existing subscriptions or re-checks on the next connect/subscribe; tests must reflect that exact commitment.
 
-## Tham khảo
+## References
 
-- [Spring Security Reference — WebSocket Security](https://docs.spring.io/spring-security/reference/servlet/integrations/websocket.html): mô hình bảo vệ inbound message, STOMP `CONNECT`, CSRF, destination matcher.
-- [Spring Framework Reference — STOMP Client](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/client.html): `WebSocketStompClient`, session handler và receipt.
-- [Spring Security API — `MessageMatcherDelegatingAuthorizationManager`](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/messaging/access/intercept/MessageMatcherDelegatingAuthorizationManager.html): API builder và ủy quyền message.
+- [Spring Security Reference — WebSocket Security](https://docs.spring.io/spring-security/reference/servlet/integrations/websocket.html): inbound message protection model, STOMP `CONNECT`, CSRF, destination matchers.
+- [Spring Framework Reference — STOMP Client](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/client.html): `WebSocketStompClient`, session handlers, and receipts.
+- [Spring Security API — `MessageMatcherDelegatingAuthorizationManager`](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/messaging/access/intercept/MessageMatcherDelegatingAuthorizationManager.html): builder API and message authorization.

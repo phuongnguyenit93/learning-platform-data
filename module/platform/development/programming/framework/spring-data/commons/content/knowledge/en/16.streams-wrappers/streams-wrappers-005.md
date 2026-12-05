@@ -1,10 +1,10 @@
-# Wrapper miền nhận Streamable và quy tắc được framework nhận diện
+# Domain Wrappers Accepting Streamable and Framework Recognition Rules
 
-## 1. Vì sao trả về một wrapper miền?
+## 1. Why Return a Domain Wrapper?
 
-Một truy vấn nhiều phần tử thường trả về `List<Invoice>`. Nếu nhiều nơi cùng tính tổng tiền hoặc lọc hóa đơn theo cùng quy tắc, các thao tác đó dễ bị viết lặp trong service.
+A multi-result query typically returns `List<Invoice>`. If several places compute the total amount or filter invoices using the same rules, those operations easily get duplicated across services.
 
-Một wrapper miền như `Invoices` đặt tên cho cả tập kết quả và cung cấp API gắn với nghiệp vụ:
+A domain wrapper like `Invoices` gives a name to the entire result set and provides a business-oriented API:
 
 ```java
 Invoices invoices = repository.findByStatusOrderByIdAsc("PENDING");
@@ -13,38 +13,38 @@ BigDecimal total = invoices.totalAmountVnd();
 Invoices largeInvoices = invoices.atLeast(new BigDecimal("100000"));
 ```
 
-Ở đây, `Invoice` biểu diễn một hóa đơn, còn `Invoices` biểu diễn một nhóm hóa đơn đã được truy vấn. Wrapper không phải một entity mới để lưu vào database.
+Here, `Invoice` represents one invoice, while `Invoices` represents a queried group of invoices. The wrapper is not a new entity to persist to the database.
 
-Spring Data Commons có cơ chế cho phép dùng wrapper dạng này trực tiếp làm kiểu trả về của query method. Mục tiêu của bài là hiểu hợp đồng nhận diện và thiết kế wrapper hoạt động đúng trong phạm vi đó.
+Spring Data Commons has a mechanism that lets you use this kind of wrapper directly as a query method return type. The goal of this lesson is to understand the recognition contract and design wrappers that work properly within that scope.
 
-## 2. Hai điều kiện nhận diện cốt lõi
+## 2. Two Core Recognition Conditions
 
-Theo [Spring Data Commons — Returning Custom Streamable Wrapper Types](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.collections-and-iterables.streamable-wrapper), wrapper cần:
+According to [Spring Data Commons — Returning Custom Streamable Wrapper Types](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.collections-and-iterables.streamable-wrapper), a wrapper must:
 
-1. Triển khai `org.springframework.data.util.Streamable<T>`.
-2. Cung cấp constructor nhận `Streamable`, hoặc static factory tên `of` hay `valueOf` nhận `Streamable`.
+1. Implement `org.springframework.data.util.Streamable<T>`.
+2. Provide a constructor taking `Streamable`, or a static factory named `of` or `valueOf` taking `Streamable`.
 
-Một trong các dạng điểm vào sau là đủ cho phần tạo wrapper:
+One of the following entry point forms is sufficient for wrapper creation:
 
 ```java
 public Invoices(Streamable<Invoice> source)
 
-// Hoặc:
+// Or:
 public static Invoices of(Streamable<Invoice> source)
 
-// Hoặc:
+// Or:
 public static Invoices valueOf(Streamable<Invoice> source)
 ```
 
-Đây là các chữ ký minh họa thay thế nhau, không phải khai báo đặt đồng thời vào một file Java chưa có thân phương thức.
+These are illustrative alternative signatures, not declarations to place simultaneously into a Java file without method bodies.
 
-Ngoài điểm vào, lớp phải triển khai hợp đồng duyệt phần tử. Cách thông dụng là giữ một `Streamable<Invoice>` và ủy quyền `iterator()` cho đối tượng đó.
+Beyond the entry point, the class must implement the element-iteration contract. The usual approach is holding a `Streamable<Invoice>` and delegating `iterator()` to it.
 
-Không cần một annotation chuyên biệt để đánh dấu wrapper cho cơ chế này. Việc đặt tên lớp số nhiều chỉ giúp người đọc; framework dựa vào kiểu và điểm tạo đối tượng phù hợp.
+No dedicated annotation is required to mark a wrapper for this mechanism. Plural class naming only helps readers; the framework relies on the type and an eligible object creation entry point.
 
-### 2.1. Vì sao chỉ có một field là chưa đủ?
+### 2.1. Why Having Only a Field Is Not Enough
 
-Khai báo sau chỉ thể hiện quan hệ chứa dữ liệu:
+The following declaration merely expresses data containment:
 
 ```java
 final class Invoices {
@@ -56,29 +56,29 @@ final class Invoices {
 }
 ```
 
-Lớp này chưa triển khai `Streamable<Invoice>`, nên chưa đáp ứng cả hai điều kiện. Tương tự, triển khai riêng `Iterable<Invoice>` không thay thế được điều kiện triển khai `Streamable` của cơ chế wrapper đang học.
+This class does not implement `Streamable<Invoice>`, so it fails to meet both conditions. Similarly, implementing `Iterable<Invoice>` alone does not replace the `Streamable` implementation requirement of the wrapper mechanism covered here.
 
-### 2.2. Tên factory và tham số có ý nghĩa
+### 2.2. Factory Names and Parameter Types Matter
 
-| Thiết kế duy nhất được cung cấp | Đánh giá theo hợp đồng trong bài |
+| Sole entry point provided | Evaluation under this lesson's contract |
 |---|---|
-| Constructor `Invoices(Streamable<Invoice>)` | Đúng dạng đầu vào |
-| Static `Invoices of(Streamable<Invoice>)` | Đúng tên và dạng đầu vào |
-| Static `Invoices valueOf(Streamable<Invoice>)` | Đúng tên và dạng đầu vào |
-| Static `Invoices from(Streamable<Invoice>)` | `from` không thuộc hai tên factory được công bố |
-| Static `Invoices of(List<Invoice>)` | Không phải điểm vào nhận `Streamable` được yêu cầu |
-| Static `Invoices of(Stream<Invoice>)` | Nhầm Java `Stream` với Spring Data `Streamable` |
-| Instance method `Invoices of(Streamable<Invoice>)` | Không phải static factory |
-| Constructor `Invoices(Streamable<Invoice>, String currency)` | Cần thêm đối số mà hợp đồng tạo wrapper không cung cấp |
-| Chỉ có builder | Builder không tự trở thành constructor/factory theo hợp đồng này |
+| Constructor `Invoices(Streamable<Invoice>)` | Valid parameter type |
+| Static `Invoices of(Streamable<Invoice>)` | Valid name and parameter type |
+| Static `Invoices valueOf(Streamable<Invoice>)` | Valid name and parameter type |
+| Static `Invoices from(Streamable<Invoice>)` | `from` is not one of the two documented factory names |
+| Static `Invoices of(List<Invoice>)` | Not the required `Streamable`-accepting entry point |
+| Static `Invoices of(Stream<Invoice>)` | Confuses Java `Stream` with Spring Data `Streamable` |
+| Instance method `Invoices of(Streamable<Invoice>)` | Not a static factory |
+| Constructor `Invoices(Streamable<Invoice>, String currency)` | Requires an extra argument that the wrapper creation contract does not supply |
+| Builder only | A builder does not act as a constructor/factory under this contract |
 
-Bảng giả định lớp không còn một constructor hoặc factory hợp lệ khác. Khi thiết kế, nên cung cấp một điểm vào rõ ràng và trả về chính kiểu wrapper; tránh dựa vào cách framework lựa chọn giữa nhiều overload.
+The table assumes the class has no other valid constructor or factory. When designing a wrapper, expose one clear entry point returning the wrapper type itself; avoid relying on how the framework picks among multiple overloads.
 
-## 3. Streamable cung cấp những gì?
+## 3. What Does Streamable Provide?
 
-`Streamable<T>` mở rộng `Iterable<T>` và `Supplier<Stream<T>>`. Nó có các thao tác tiện ích như `stream()`, `map()`, `filter()`, `and()`, `toList()`; `stream()` mặc định tạo stream không song song từ dữ liệu bên dưới. Xem [Javadoc Streamable](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/util/Streamable.html).
+`Streamable<T>` extends `Iterable<T>` and `Supplier<Stream<T>>`. It provides utility methods such as `stream()`, `map()`, `filter()`, `and()`, and `toList()`; `stream()` creates a non-parallel stream over the underlying data by default. See the [Streamable Javadoc](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/util/Streamable.html).
 
-Đối với wrapper, phần phải cung cấp thường chỉ là:
+For a wrapper, the only implementation typically required is:
 
 ```java
 @Override
@@ -87,37 +87,37 @@ public Iterator<Invoice> iterator() {
 }
 ```
 
-Các phương thức mặc định sẽ sử dụng khả năng duyệt này. Tuy nhiên, chữ `Streamable` không bảo đảm truy vấn database được đọc lười, không tự mở cursor và không cam kết bộ nhớ hằng số.
+The default methods rely on this iteration capability. However, the word `Streamable` does not guarantee lazy database querying, does not automatically open a cursor, and does not promise constant memory.
 
-Cần phân biệt các lớp hành vi:
+Distinguish the layers of behavior:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Query method | Chọn dữ liệu theo điều kiện và thứ tự mà store hỗ trợ |
-| Cơ chế chuyển đổi kết quả | Tạo wrapper phù hợp từ tập kết quả |
-| `Streamable` | Cung cấp khả năng duyệt và biến đổi tập phần tử |
-| Wrapper miền | Đặt tên nghiệp vụ và đóng gói các thao tác trên tập kết quả |
-| Service | Phối hợp transaction, phân quyền và các bước nghiệp vụ có tác động |
+| Query method | Selects data according to store-supported predicates and ordering |
+| Result conversion mechanism | Creates the appropriate wrapper from the result set |
+| `Streamable` | Provides iteration and transformation over the element collection |
+| Domain wrapper | Gives business naming and encapsulates operations over the result set |
+| Service | Coordinates transactions, authorization, and side-effecting business steps |
 
-Một phép `filter` gọi trên wrapper là thao tác Java trên nguồn dữ liệu của wrapper. Nó không tự bổ sung điều kiện `WHERE` vào truy vấn đã được repository thực thi.
+A `filter` call invoked on a wrapper is a Java operation over the wrapper's data source. It does not automatically append a `WHERE` clause to the query already executed by the repository.
 
-## 4. Ví dụ đầy đủ về wrapper Invoices
+## 4. Complete Example of an Invoices Wrapper
 
-### 4.1. Hợp đồng dữ liệu của ví dụ
+### 4.1. Data Contract of the Example
 
-Giả sử `Invoice` đã là entity được ánh xạ phù hợp với store và có các thuộc tính:
+Assume `Invoice` is already an entity mapped appropriately for the store and has these properties:
 
-| Thuộc tính | Kiểu | Giả định |
+| Property | Type | Assumption |
 |---|---|---|
-| `id` | `Long` | Định danh hóa đơn |
-| `status` | `String` | Ví dụ `PENDING`, `PAID` |
-| `amountVnd` | `BigDecimal` | Khác null, không âm, cùng đơn vị VND |
+| `id` | `Long` | Invoice identifier |
+| `status` | `String` | For example `PENDING`, `PAID` |
+| `amountVnd` | `BigDecimal` | Non-null, non-negative, all in VND |
 
-Entity cung cấp `getId()`, `getStatus()`, `getAmountVnd()`. Phần mapping entity phụ thuộc store, còn wrapper dưới đây không dùng annotation của JPA hay MongoDB.
+The entity provides `getId()`, `getStatus()`, and `getAmountVnd()`. Entity mapping depends on the store, while the wrapper below uses no JPA or MongoDB annotations.
 
-Việc cố định đơn vị VND giúp phép cộng trong ví dụ có nghĩa. Nếu dữ liệu có nhiều loại tiền, cần quy tắc gom nhóm hoặc chuyển đổi tiền tệ riêng; không cộng các số tiền khác đơn vị thành một tổng.
+Fixing the currency unit to VND makes addition meaningful in the example. If data includes multiple currencies, separate grouping or currency-conversion rules are needed; do not add amounts in different currencies into a single sum.
 
-### 4.2. Triển khai bằng static factory
+### 4.2. Implementation Using a Static Factory
 
 ```java
 import java.math.BigDecimal;
@@ -164,13 +164,13 @@ public final class Invoices implements Streamable<Invoice> {
 }
 ```
 
-Điểm tạo đối tượng được công khai là `of(Streamable<Invoice>)`. Constructor riêng phục vụ việc triển khai factory. Không cần vừa công khai constructor vừa tạo hai factory khác nhau.
+The exposed creation entry point is `of(Streamable<Invoice>)`. The private constructor supports the factory implementation. There is no need to both make the constructor public and expose two different factories.
 
-`iterator()` chuyển việc duyệt cho nguồn đang bọc. `totalAmountVnd()` cộng tiền của các phần tử hiện có. `atLeast()` bổ sung ý nghĩa nghiệp vụ và trả về một `Invoices` mới.
+`iterator()` delegates iteration to the wrapped source. `totalAmountVnd()` sums the amounts of the current elements. `atLeast()` adds business semantics and returns a new `Invoices`.
 
-Giá trị tổng được tính lại mỗi lần gọi. Cách này tránh giữ một tổng đã cache nhưng không còn khớp khi các entity bên dưới thay đổi.
+The total is recalculated on each call. This avoids keeping a cached total that goes stale if underlying entities change.
 
-### 4.3. Khai báo repository
+### 4.3. Repository Declaration
 
 ```java
 import org.springframework.data.repository.Repository;
@@ -181,33 +181,33 @@ public interface InvoiceRepository extends Repository<Invoice, Long> {
 }
 ```
 
-Repository khai báo entity là `Invoice`, không phải `Invoices`. Phần tên `findByStatusOrderByIdAsc` mô tả truy vấn; kiểu trả về mô tả cách tập kết quả được đưa cho bên gọi.
+The repository declares the entity as `Invoice`, not `Invoices`. The `findByStatusOrderByIdAsc` name describes the query; the return type describes how the result set is delivered to the caller.
 
-Ví dụ giả định store và phiên bản đang dùng hỗ trợ kiểu trả về này. Danh sách kiểu trả về của Commons là hợp đồng tổng quát; cần đối chiếu hỗ trợ cụ thể ở module store. Xem [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html).
+The example assumes the store and version in use support this return type. Commons' list of return types is a general contract; verify concrete support in your store module. See [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html).
 
-Luồng xử lý có thể hiểu ở mức khái niệm như sau:
+Conceptually, the processing flow can be understood as:
 
 ```text
-Bên gọi repository
+Repository caller
         |
         v
-Thực thi truy vấn lấy các Invoice
+Execute query to retrieve Invoices
         |
         v
-Chuẩn bị kết quả có thể duyệt bằng Streamable
+Prepare result iterable as Streamable
         |
         v
-Tạo Invoices qua điểm vào phù hợp
+Create Invoices via eligible entry point
         |
         v
-Trả Invoices cho bên gọi
+Return Invoices to caller
 ```
 
-Sơ đồ mô tả trách nhiệm, không yêu cầu mọi store có cùng cấu trúc lớp nội bộ.
+The diagram describes responsibilities; it does not require every store to share the same internal class structure.
 
-### 4.4. Kết quả nghiệp vụ mong đợi
+### 4.4. Expected Business Outcome
 
-Với các hóa đơn `PENDING` sau:
+Given the following `PENDING` invoices:
 
 | id | amountVnd |
 |---|---:|
@@ -215,7 +215,7 @@ Với các hóa đơn `PENDING` sau:
 | 2 | 80000 |
 | 3 | 150000 |
 
-Đoạn sử dụng:
+Usage snippet:
 
 ```java
 Invoices pending =
@@ -229,19 +229,19 @@ Invoices selected =
 BigDecimal selectedTotal = selected.totalAmountVnd();
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- `total` có giá trị số học là 350000 VND.
-- `selected` gồm hóa đơn 1 và 3.
-- `selectedTotal` có giá trị số học là 270000 VND.
+- `total` has numeric value 350000 VND.
+- `selected` contains invoices 1 and 3.
+- `selectedTotal` has numeric value 270000 VND.
 
-Bộ lọc ngưỡng trong đoạn này chạy trên tập hóa đơn đã lấy về. Nếu cần giảm số hàng đọc từ database, phải đưa ngưỡng vào query method hoặc đường query phù hợp của store.
+The threshold filter in this snippet runs on the fetched set of invoices. If you need to reduce rows read from the database, push the threshold into the query method or an appropriate store query mechanism.
 
-## 5. Khi nào dùng constructor, khi nào dùng factory?
+## 5. When to Use a Constructor vs. a Factory?
 
-### 5.1. Constructor công khai
+### 5.1. Public Constructor
 
-Một thiết kế thay thế là bỏ factory và công khai constructor:
+An alternative design removes the factory and exposes the constructor:
 
 ```java
 public Invoices(Streamable<Invoice> source) {
@@ -249,11 +249,11 @@ public Invoices(Streamable<Invoice> source) {
 }
 ```
 
-Các phần khác của wrapper vẫn triển khai `Streamable<Invoice>` như cũ. Vì biến thể này bỏ factory `of`, lời gọi `Invoices.of(...)` trong `atLeast()` cũng cần đổi thành `new Invoices(...)`. Thiết kế này đơn giản khi việc tạo wrapper không cần một tên riêng.
+The rest of the wrapper still implements `Streamable<Invoice>` as before. Since this variant drops the `of` factory, `Invoices.of(...)` inside `atLeast()` also needs to change to `new Invoices(...)`. This design is simple when wrapper creation needs no special naming.
 
-### 5.2. Factory valueOf
+### 5.2. valueOf Factory
 
-Nếu nhóm phát triển chọn quy ước `valueOf`, có thể thay factory `of` bằng:
+If the team adopts the `valueOf` convention, you can replace the `of` factory with:
 
 ```java
 public static Invoices valueOf(Streamable<Invoice> source) {
@@ -261,23 +261,23 @@ public static Invoices valueOf(Streamable<Invoice> source) {
 }
 ```
 
-Khi thay theo cách này, lời gọi nội bộ trong `atLeast()` cũng phải đổi sang `Invoices.valueOf(...)`.
+When switching this way, the internal call inside `atLeast()` must also change to `Invoices.valueOf(...)`.
 
-Không cần thêm nhiều điểm tạo đối tượng để “giúp framework dễ tìm”. Một điểm vào đủ điều kiện, có kiểu tham số rõ ràng và hành vi nhất quán giúp giảm nhầm lẫn.
+There is no need to add multiple creation entry points to "help the framework find one". A single eligible entry point with an explicit parameter type and consistent behavior reduces confusion.
 
-### 5.3. Wrapper không phải bean có dependency được tự inject
+### 5.3. Wrappers Are Not Dependency-Injected Beans
 
-Constructor/factory dành cho chuyển đổi kết quả nên tập trung vào dữ liệu đang bọc. Không thêm repository, service, thông tin người dùng hoặc exchange-rate client vào chữ ký bắt buộc.
+Constructors/factories for result conversion should focus on the wrapped data. Do not add repositories, services, user context, or exchange-rate clients to the required signature.
 
-Nếu việc tính tổng cần tỷ giá, thời điểm định giá hoặc quyền của người gọi, service có thể nhận `Invoices` rồi phối hợp thêm ngữ cảnh. Cơ chế tạo wrapper từ `Streamable` không phải hợp đồng dependency injection.
+If computing a total needs exchange rates, valuation timestamps, or caller permissions, a service can accept `Invoices` and coordinate the extra context. Wrapper creation from `Streamable` is not a dependency injection contract.
 
-Factory cũng nên tránh gọi truy vấn hoặc tạo tác động phụ. Việc tính toán đắt ngay trong factory sẽ khiến mọi lần gọi repository phải trả chi phí đó, kể cả khi bên gọi chỉ muốn duyệt phần tử.
+Factories should also avoid issuing queries or causing side effects. Performing expensive computation right inside the factory forces every repository call to pay that cost, even when the caller only wants to iterate elements.
 
-## 6. Tập rỗng, null và tính bất biến
+## 6. Empty Sets, Nulls, and Immutability
 
-### 6.1. Chấp nhận một tập kết quả rỗng
+### 6.1. Accepting an Empty Result Set
 
-Một truy vấn nhiều kết quả có thể không tìm thấy phần tử nào. Wrapper nên biểu diễn được trường hợp này:
+A multi-result query might match zero elements. The wrapper should represent this case cleanly:
 
 ```java
 Invoices empty = Invoices.of(Streamable.<Invoice>empty());
@@ -286,25 +286,25 @@ boolean noInvoices = empty.isEmpty();
 BigDecimal total = empty.totalAmountVnd();
 ```
 
-`noInvoices` là `true`; tổng có giá trị bằng không nhờ giá trị khởi đầu của phép `reduce`.
+`noInvoices` is `true`; the total is zero due to the identity value of `reduce`.
 
-Không nên ném ngoại lệ chỉ vì nguồn rỗng nếu hợp đồng của truy vấn cho phép không có kết quả. Spring Data phân biệt kết quả nhiều phần tử rỗng với việc không tìm thấy một phần tử đơn lẻ; xem [Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
+Do not throw an exception merely because the source is empty if the query's contract permits no results. Spring Data distinguishes an empty multi-result outcome from failing to find a single result; see [Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html).
 
-### 6.2. Nguồn null là lỗi đầu vào khác
+### 6.2. A Null Source Is a Different Input Error
 
-`Objects.requireNonNull(source)` trong wrapper bảo vệ invariant: luôn có một đối tượng nguồn để duyệt. Nó không cấm nguồn rỗng.
+`Objects.requireNonNull(source)` in the wrapper enforces an invariant: there is always a source object to iterate. It does not forbid an empty source.
 
-Đối với `amountVnd`, ví dụ đã giả định từng entity có giá trị khác null. Nếu dữ liệu thực tế cho phép null, phải quyết định rõ đó là lỗi dữ liệu, trạng thái chưa xác định hay số không theo quy tắc nghiệp vụ. Tự đổi null thành zero có thể che mất hóa đơn chưa có số tiền.
+For `amountVnd`, the example assumes each entity has a non-null value. If real data permits nulls, explicitly decide whether that represents a data error, an undetermined state, or zero per business rules. Silently converting null to zero can mask an invoice missing an amount.
 
-### 6.3. Field final không làm toàn bộ kết quả bất biến
+### 6.3. A final Field Does Not Make the Entire Result Immutable
 
-`private final Streamable<Invoice> source` chỉ ngăn thay tham chiếu nguồn sau khi tạo wrapper. Nó không ngăn:
+`private final Streamable<Invoice> source` only prevents reassigning the source reference after wrapper creation. It does not prevent:
 
-- Collection được bọc bị sửa ở nơi khác.
-- Iterator được ủy quyền có khả năng thay đổi collection.
-- Thuộc tính của một entity `Invoice` bị cập nhật.
+- The wrapped collection from being mutated elsewhere.
+- A delegated iterator from being able to mutate the collection.
+- Properties of an `Invoice` entity from being updated.
 
-Nếu muốn cố định thành phần của tập kết quả khi tạo wrapper, có thể chụp một danh sách:
+If you want to freeze membership of the result set when creating the wrapper, snapshot it into a list:
 
 ```java
 private Invoices(Streamable<Invoice> source) {
@@ -313,15 +313,15 @@ private Invoices(Streamable<Invoice> source) {
 }
 ```
 
-`toList()` tạo danh sách không cho sửa cấu trúc theo Javadoc. Tuy vậy, đây vẫn là bản sao nông: các phần tử `Invoice` giữ nguyên tham chiếu. Nó không đóng băng trạng thái entity, không tải trước mọi quan hệ lazy và có chi phí duyệt cùng lưu toàn bộ nguồn.
+`toList()` produces a structurally unmodifiable list per Javadoc. Even so, it remains a shallow copy: the `Invoice` elements keep the same references. It does not freeze entity state, preload lazy associations, and incurs the cost of iterating and storing the entire source.
 
-Chỉ chọn cách chụp này khi cần semantics đó và tập dữ liệu có kích thước phù hợp.
+Only choose this snapshotting approach when those semantics are needed and the dataset size is appropriate.
 
-## 7. Những điều wrapper không tự cung cấp
+## 7. What a Wrapper Does Not Automatically Provide
 
-### 7.1. Không tự giữ kiểu miền sau mọi phép biến đổi
+### 7.1. Does Not Automatically Preserve the Domain Type Across All Transformations
 
-Các phương thức kế thừa có kiểu trả về theo hợp đồng `Streamable`:
+Inherited methods have return types defined by the `Streamable` contract:
 
 ```java
 Streamable<Invoice> filtered =
@@ -329,34 +329,34 @@ Streamable<Invoice> filtered =
                 invoice.getAmountVnd().signum() > 0);
 ```
 
-`filtered` không tự trở thành `Invoices`. Cơ chế bọc kết quả repository không chạy lại sau mỗi lời gọi Java thông thường.
+`filtered` does not automatically become `Invoices`. Repository result wrapping does not re-run after every ordinary Java call.
 
-Nếu cần tiếp tục gọi API miền, bọc rõ ràng:
+If you need to continue calling domain APIs, wrap explicitly:
 
 ```java
 Invoices positive = Invoices.of(filtered);
 ```
 
-Phương thức `atLeast()` trong ví dụ đã thực hiện bước này cho bên gọi.
+The `atLeast()` method in the example already performs this step for the caller.
 
-### 7.2. Không tự biến tổng trong Java thành truy vấn tổng hợp
+### 7.2. Does Not Turn Java Summation into an Aggregate Query
 
-`totalAmountVnd()` cộng tiền của các phần tử wrapper đang chứa. Nó không tự thực hiện `SUM(amount)` trên toàn bộ bảng.
+`totalAmountVnd()` sums the amounts of elements currently held by the wrapper. It does not execute `SUM(amount)` across the whole table.
 
-Nếu query chỉ lấy 20 hóa đơn, tổng là của 20 hóa đơn. Nếu cần một tổng ở database mà không đọc từng entity, nên có truy vấn aggregate riêng được store hỗ trợ.
+If the query only fetched 20 invoices, the sum is for those 20 invoices. If you need a database-level sum without reading individual entities, define a dedicated aggregate query supported by the store.
 
-### 7.3. Không tự mang metadata phân trang
+### 7.3. Does Not Automatically Carry Pagination Metadata
 
-`Streamable` mô tả khả năng duyệt, không tự bổ sung tổng số bản ghi, số trang hoặc cursor tiếp theo. Nếu nghiệp vụ cần các metadata này, cần chọn `Page`, `Slice`, `Window` hoặc thiết kế kết quả chuyên biệt tương ứng.
+`Streamable` describes iteration capability; it does not add total record counts, page numbers, or next cursors. If the business logic needs such metadata, choose `Page`, `Slice`, `Window`, or a dedicated result design.
 
-Đừng thêm một field `totalElements` vào wrapper rồi kỳ vọng factory chỉ nhận `Streamable` tự biết tổng số hàng của toàn bộ query.
+Do not add a `totalElements` field to the wrapper expecting a factory taking only `Streamable` to magically know the total row count of the whole query.
 
-### 7.4. Không tự chuyển thành luồng đọc database
+### 7.4. Does Not Turn into a Database Streaming Cursor
 
-Java `Stream` có vòng đời riêng và chỉ nên được sử dụng một lần. Lưu một stream duy nhất rồi trả lại iterator của nó nhiều lần là thiết kế lỗi:
+Java `Stream` has its own lifecycle and should only be consumed once. Storing a single stream and returning its iterator multiple times is a broken design:
 
 ```java
-// Không dùng cách giữ cùng một Stream để duyệt lại.
+// Do not retain the same Stream for repeated traversal.
 private final Stream<Invoice> oneStream;
 
 @Override
@@ -365,62 +365,62 @@ public Iterator<Invoice> iterator() {
 }
 ```
 
-Một lần tính tổng có thể đã tiêu thụ stream đó; lần duyệt tiếp theo có thể thất bại. Hợp đồng sử dụng stream được mô tả trong [Java Stream API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html).
+A single sum computation may already consume that stream; the next traversal can fail. The stream usage contract is documented in the [Java Stream API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html).
 
-Thiết kế wrapper nên có nguồn phù hợp với cách dùng mong đợi. Với nguồn collection đã có trong bộ nhớ, việc tạo iterator mới thường cho phép duyệt lại. Với nguồn tự viết, cần kiểm tra cụ thể khả năng này.
+Wrapper design should use a source matching expected usage. With an in-memory collection source, creating a new iterator normally allows repeated traversal. With a custom source, explicitly verify that capability.
 
-Wrapper cũng không thay thế quản lý transaction. Nếu phép tính truy cập quan hệ lazy của entity JPA, việc thành công vẫn phụ thuộc ranh giới persistence context và chiến lược tải dữ liệu.
+A wrapper also does not replace transaction management. If a computation accesses lazy associations on a JPA entity, success still depends on persistence context boundaries and data-fetching strategies.
 
-## 8. Metadata kiểu và phạm vi hỗ trợ
+## 8. Type Metadata and Support Scope
 
-Khai báo `implements Streamable<Invoice>` cho biết kiểu phần tử của wrapper. Nên giữ generic cụ thể thay vì dùng raw type:
+Declaring `implements Streamable<Invoice>` conveys the wrapper's element type. Keep the concrete generic argument rather than using a raw type:
 
 ```java
-// Tránh làm mất thông tin kiểu.
+// Avoid losing type information.
 class Invoices implements Streamable {
     // ...
 }
 ```
 
-Wrapper là lớp cụ thể như `Invoices` thường dễ đọc hơn một wrapper chung chứa kiểu chưa được xác định. Nếu dùng `ResultGroup<T>`, phải xác định được `T` tại chữ ký repository và kiểm tra hành vi trên bộ phiên bản thực tế.
+A concrete wrapper like `Invoices` is usually easier to read than a generic wrapper carrying an unresolved type. If using `ResultGroup<T>`, `T` must be resolvable at the repository signature and verified on the actual version stack.
 
-Các điểm cần phân biệt khi áp dụng:
+Distinctions to maintain when applying this pattern:
 
-| Thông tin | Vai trò |
+| Element | Role |
 |---|---|
-| `Repository<Invoice, Long>` | Khai báo domain type và ID của repository |
-| `Invoices implements Streamable<Invoice>` | Khai báo wrapper cho tập phần tử `Invoice` |
-| Constructor/factory nhận `Streamable<Invoice>` | Điểm tạo wrapper từ dữ liệu trả về |
-| Mapping của `Invoice` | Chuyển dữ liệu store thành phần tử |
-| Mapping DTO/projection nếu có | Một cơ chế khác, cần cấu hình và hỗ trợ tương ứng |
+| `Repository<Invoice, Long>` | Declares the repository's domain type and ID |
+| `Invoices implements Streamable<Invoice>` | Declares the wrapper for a collection of `Invoice` elements |
+| Constructor/factory taking `Streamable<Invoice>` | Entry point creating the wrapper from returned data |
+| Mapping of `Invoice` | Converts store data into elements |
+| DTO/projection mapping if any | A separate mechanism requiring corresponding configuration and support |
 
-Một constructor nhận DTO đơn lẻ không thay thế constructor nhận cả `Streamable`. Wrapper của tập kết quả cũng không tự trở thành projection cho từng hàng.
+A constructor taking a single DTO does not replace a constructor taking the full `Streamable`. A result-set wrapper also does not automatically become a per-row projection.
 
-Khi đổi store hoặc nâng phiên bản, cần kiểm tra query method thực tế trả về wrapper và dữ liệu bên trong đúng kiểu. Việc gọi `Invoices.of(...)` thủ công thành công mới xác minh mã wrapper; nó chưa xác minh đường chuyển đổi của repository.
+When changing stores or upgrading versions, verify that the query method actually returns the wrapper and inner elements of the expected type. Calling `Invoices.of(...)` manually only verifies your wrapper code; it does not verify the repository's conversion path.
 
-## 9. Các tình huống thực hành cần quan sát
+## 9. Practical Scenarios to Observe
 
-Không cần thay đổi cả ứng dụng để hiểu cơ chế. Có thể bắt đầu với tập dữ liệu nhỏ và kết quả có thể tính bằng tay:
+You do not need to change the entire application to understand the mechanism. You can start with a small dataset and manually verifiable outcomes:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Gọi repository với trạng thái có ba hóa đơn của ví dụ | Nhận `Invoices`, duyệt đủ ba phần tử |
-| Trạng thái không có hóa đơn | Nhận kết quả wrapper rỗng theo đường query hỗ trợ, không yêu cầu có ít nhất một phần tử |
-| Gọi tổng rồi duyệt lại nguồn collection | Hai thao tác cùng hoạt động |
-| Lọc ngưỡng 100000 | Còn hóa đơn 1 và 3, tổng 270000 |
-| Ngưỡng âm | `atLeast()` từ chối đầu vào theo quy tắc của ví dụ |
-| Factory được đổi tên thành `from` và không còn điểm vào hợp lệ khác | Phát hiện wrapper không đáp ứng hợp đồng nhận diện |
-| Field nguồn đổi từ `Streamable` sang `List`, constructor cũng đổi theo | Kiểm tra lại vì chữ ký được framework yêu cầu đã bị thay đổi |
-| Query có giới hạn số phần tử | Tổng của wrapper chỉ phản ánh số phần tử đã lấy |
-| Dùng wrapper với quan hệ lazy | Quan sát transaction và số truy vấn phát sinh |
-| Nguồn hoặc entity bị sửa sau khi tạo wrapper | Kết quả phải phù hợp với lựa chọn ủy quyền hoặc chụp dữ liệu đã công bố |
+| Call repository for a status with the three example invoices | Receive `Invoices`, iterate all three elements |
+| Status with no invoices | Receive an empty wrapper result per the supported query path, without requiring at least one element |
+| Compute total then iterate the collection source again | Both operations succeed |
+| Filter with threshold 100000 | Invoices 1 and 3 remain, total 270000 |
+| Negative threshold | `atLeast()` rejects input per the example's rule |
+| Factory renamed to `from` with no other valid entry point | Detect that the wrapper fails the recognition contract |
+| Source field changed from `Streamable` to `List`, constructor changed accordingly | Re-check because the framework-required signature was altered |
+| Query has a row limit | Wrapper total reflects only the fetched elements |
+| Use wrapper with lazy associations | Observe transactions and additional queries triggered |
+| Source or entity mutated after wrapper creation | Outcome must match the documented delegation or snapshot choice |
 
-Đây là các tình huống để kiểm chứng khi đưa mẫu vào dự án, không phải kết quả thực thi đã được xác nhận cho một store chưa được chỉ định.
+These are scenarios to verify when introducing the pattern into a project, not confirmed execution outputs for an unspecified store.
 
-## 10. Lựa chọn thiết kế trong thực tế
+## 10. Design Choices in Practice
 
-Nên dùng wrapper miền khi nó giúp bên gọi hiểu tập kết quả và có các thao tác lặp lại mang ý nghĩa nghiệp vụ. Ví dụ, `Invoices.totalAmountVnd()` hoặc `Invoices.atLeast(...)` diễn đạt rõ hơn các đoạn stream giống nhau xuất hiện ở nhiều service.
+Use a domain wrapper when it helps callers understand the result set and encapsulates repeated business operations. For example, `Invoices.totalAmountVnd()` or `Invoices.atLeast(...)` expresses intent more clearly than identical stream snippets scattered across services.
 
-Nếu chỉ cần trả vài phần tử cho một nơi sử dụng và không có hành vi chung, `List<Invoice>` hoặc `Streamable<Invoice>` có thể đã đủ. Nếu cần kết quả phân trang, tổng hợp ở database hoặc đọc lượng dữ liệu rất lớn, hãy chọn hợp đồng phù hợp trước khi thêm wrapper.
+If you only need to return a few elements to a single consumer with no shared behavior, `List<Invoice>` or `Streamable<Invoice>` may already suffice. If you need paginated results, database-level aggregations, or reading very large datasets, choose the right contract before adding a wrapper.
 
-Một thiết kế có thể bàn giao rõ ràng cần nêu được: kiểu phần tử, điểm tạo wrapper được nhận diện, hành vi khi rỗng, quy tắc tính toán và nguồn dữ liệu có thể duyệt lại hay không. Những lựa chọn đó giữ cho API miền gọn mà vẫn phản ánh đúng khả năng của repository và store.
+A clearly documented design should specify: the element type, the recognized wrapper entry point, empty behavior, calculation rules, and whether the data source supports repeated traversal. Those choices keep the domain API clean while accurately reflecting the capabilities of the repository and store.

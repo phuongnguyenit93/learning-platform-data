@@ -1,178 +1,178 @@
-# Đọc số chiều, thông tin mô hình và mức sử dụng token từ phản hồi
+# Reading Dimensions, Model Information, and Token Usage from Responses
 
-Khi ứng dụng tạo embeddings, vector trả về chỉ là một phần của kết quả. Để vận hành tìm kiếm ngữ nghĩa ổn định và kiểm soát chi phí, ứng dụng còn cần biết vector có bao nhiêu chiều, mô hình nào đã xử lý yêu cầu và nhà cung cấp báo cáo mức sử dụng token ra sao.
+When an application generates embeddings, the returned vectors are only part of the result. To operate semantic search reliably and control costs, the application also needs to know how many dimensions each vector has, which model processed the request, and what token usage the provider reported.
 
-Trong Spring AI, **EmbeddingModel** cung cấp API tạo vector. Các phương thức tiện ích như **embed(String)** trả về trực tiếp vector; khi cần đọc thêm thông tin của lần gọi, ứng dụng có thể dùng **embedForResponse(List<String>)** để nhận **EmbeddingResponse**. Phản hồi này chứa danh sách **Embedding** và **EmbeddingResponseMetadata**, nơi có thể đọc tên mô hình cùng dữ liệu usage do provider cung cấp.
+In Spring AI, **EmbeddingModel** provides the vector generation API. Convenience methods such as **embed(String)** return vectors directly; when you need to inspect additional details from the call, the application can use **embedForResponse(List<String>)** to obtain an **EmbeddingResponse**. This response contains a list of **Embedding** objects and **EmbeddingResponseMetadata**, from which you can read the model name along with usage data supplied by the provider.
 
-Những thông tin này có liên hệ trực tiếp với chất lượng và chi phí của module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**. Số chiều phải khớp với cấu hình lưu trữ vector, tên mô hình giúp truy vết thay đổi embedding, còn token usage hỗ trợ ước tính chi phí khi nạp tài liệu theo lô hoặc xử lý truy vấn.
+This information is directly tied to the quality and cost of the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module. Dimensionality must match the vector storage configuration, the model name helps trace embedding changes, and token usage supports estimating cost during batch document ingestion or query processing.
 
-## 1. Luồng yêu cầu và phản hồi của EmbeddingModel
+## 1. Request and Response Flow of EmbeddingModel
 
-Ứng dụng gửi văn bản đến **EmbeddingModel**. Spring AI chuyển yêu cầu đến implementation tương ứng với provider đã cấu hình, nhận vector và metadata rồi đóng gói trong **EmbeddingResponse**.
+The application sends texts to **EmbeddingModel**. Spring AI forwards the request to the implementation matching the configured provider, receives the vectors and metadata, and wraps them in an **EmbeddingResponse**.
 
 ~~~mermaid
 flowchart TD
-    A["Danh sách văn bản đầu vào"] --> B["EmbeddingModel"]
+    A["Input text list"] --> B["EmbeddingModel"]
     B --> C["EmbeddingRequest"]
     C --> D["Provider embedding"]
-    D --> E["Vector cho từng văn bản"]
-    D --> F["Thông tin model và usage"]
+    D --> E["Vector for each text"]
+    D --> F["Model and usage info"]
     E --> G["EmbeddingResponse"]
     F --> G
     G --> H["Embedding.getOutput()"]
     G --> I["EmbeddingResponseMetadata"]
-    H --> J["Số chiều và dữ liệu vector"]
-    I --> K["Model name và token usage"]
+    H --> J["Dimensions and vector data"]
+    I --> K["Model name and token usage"]
 ~~~
 
-### 1.1. Các cách gọi phổ biến
+### 1.1. Common Invocation Methods
 
-**EmbeddingModel** có những phương thức phục vụ các nhu cầu khác nhau:
+**EmbeddingModel** provides methods suited for different needs:
 
-| Phương thức | Kết quả | Khi nên dùng |
+| Method | Result | When to Use |
 |---|---|---|
-| **embed(String)** | Một mảng **float[]** | Chỉ cần vector của một văn bản |
-| **embed(List<String>)** | Danh sách vector | Cần xử lý nhiều văn bản và không cần metadata phản hồi |
-| **embed(Document)** | Một mảng **float[]** | Cần tạo vector từ nội dung của một Document |
-| **embedForResponse(List<String>)** | **EmbeddingResponse** | Cần cả vector, thông tin mô hình và usage |
-| **call(EmbeddingRequest)** | **EmbeddingResponse** | Cần điều khiển request bằng EmbeddingOptions cụ thể |
+| **embed(String)** | A **float[]** array | Only need the vector for a single text |
+| **embed(List<String>)** | List of vectors | Need to process multiple texts without response metadata |
+| **embed(Document)** | A **float[]** array | Need to generate a vector from the content of a Document |
+| **embedForResponse(List<String>)** | **EmbeddingResponse** | Need vectors, model info, and usage |
+| **call(EmbeddingRequest)** | **EmbeddingResponse** | Need to control the request with specific EmbeddingOptions |
 
-Các phương thức **embed(...)** thuận tiện cho luồng nghiệp vụ chỉ cần vector. Tuy nhiên, khi kiểm tra thông tin mô hình hoặc mức sử dụng token, nên dùng phản hồi đầy đủ. Nếu chỉ giữ lại mảng **float[]**, ứng dụng sẽ không còn đối tượng response để đọc metadata của lần gọi đó.
+The **embed(...)** methods are convenient for business flows that only need vectors. However, when inspecting model information or token usage, use the full response. Keeping only the **float[]** array leaves the application without the response object to read metadata for that call.
 
-### 1.2. Những thành phần trong EmbeddingResponse
+### 1.2. Components Inside EmbeddingResponse
 
-Một **EmbeddingResponse** có danh sách kết quả và metadata chung của phản hồi. Mỗi phần tử **Embedding** tương ứng với một đầu vào trong request batch.
+An **EmbeddingResponse** contains a list of results and shared response metadata. Each **Embedding** element corresponds to one input in the batch request.
 
-| Thành phần | Thông tin | Cách sử dụng |
+| Component | Information | How to Use |
 |---|---|---|
-| **response.getResults()** | Danh sách Embedding | Duyệt kết quả của từng văn bản |
-| **embedding.getOutput()** | Mảng số thực của vector | Đọc vector và tính số chiều |
-| **embedding.getIndex()** | Vị trí đầu vào tương ứng | Ghép kết quả với văn bản trong batch |
-| **embedding.getMetadata()** | Metadata riêng của kết quả nếu có | Đọc thông tin bổ sung theo implementation |
-| **response.getMetadata()** | EmbeddingResponseMetadata | Đọc thông tin chung của lần gọi |
-| **metadata.getModel()** | Tên mô hình provider báo cáo | Ghi log và truy vết model |
-| **metadata.getUsage()** | Usage của provider | Theo dõi token được báo cáo |
+| **response.getResults()** | List of Embeddings | Iterate over results for each text |
+| **embedding.getOutput()** | Float array of the vector | Read the vector and determine dimensionality |
+| **embedding.getIndex()** | Corresponding input position | Match results to texts in the batch |
+| **embedding.getMetadata()** | Result-specific metadata if present | Read additional info per implementation |
+| **response.getMetadata()** | EmbeddingResponseMetadata | Read shared metadata for the call |
+| **metadata.getModel()** | Model name reported by the provider | Log and trace the model |
+| **metadata.getUsage()** | Provider usage | Track reported tokens |
 
-Không phải provider nào cũng trả về đầy đủ mọi trường. Ứng dụng cần xử lý trường hợp metadata hoặc usage không có dữ liệu.
+Not every provider returns every field. Applications must handle cases where metadata or usage data is absent.
 
-## 2. Đọc số chiều của vector
+## 2. Reading Vector Dimensions
 
-Số chiều (dimensionality) là số phần tử trong mảng vector. Nếu một embedding có dạng:
+Dimensionality is the number of elements in the vector array. If an embedding looks like:
 
 ~~~text
 [0.12, -0.08, 0.31, 0.44]
 ~~~
 
-thì vector đó có bốn chiều. Trong Java, có thể lấy số chiều bằng thuộc tính **length** của mảng:
+then that vector has four dimensions. In Java, you can get the dimensionality using the array's **length** property:
 
 ~~~java
 float[] vector = embedding.getOutput();
 int dimensions = vector.length;
 ~~~
 
-Đây là số chiều thực tế của vector đã được tạo trong lần gọi đó. Khi xử lý batch, nên kiểm tra các vector trong cùng batch có cùng số chiều hay không. Với một model và cấu hình embedding nhất quán, các vector thường phải có cùng kích thước để có thể lưu vào cùng một cột vector và so sánh trong cùng không gian.
+This is the actual dimensionality of the vector generated during that call. When processing batches, verify that all vectors in the same batch share the same dimensionality. Under a consistent model and embedding configuration, vectors must generally have the same size to be stored in the same vector column and compared in the same space.
 
-### 2.1. Phân biệt số chiều và số token
+### 2.1. Distinguishing Dimensions and Token Count
 
-Số chiều vector và số token đầu vào là hai đại lượng khác nhau:
+Vector dimensionality and input token count are two different quantities:
 
-- **Số chiều** là độ dài của mảng vector đầu ra. Nó phụ thuộc vào kiến trúc hoặc cấu hình embedding model.
-- **Số token** là lượng đơn vị mà tokenizer của mô hình dùng để biểu diễn văn bản đầu vào. Nó phụ thuộc vào nội dung và tokenizer.
+- **Dimensionality** is the length of the output vector array. It depends on the embedding model's architecture or configuration.
+- **Token count** is the number of units the model's tokenizer uses to represent the input text. It depends on the content and tokenizer.
 
-Một văn bản dài hơn thường có thể tiêu thụ nhiều token hơn, nhưng điều đó không làm vector đầu ra dài thêm theo tỷ lệ tương ứng. Ví dụ, hai văn bản có độ dài khác nhau có thể cùng tạo ra vector 1.536 chiều nếu mô hình và cấu hình đầu ra giống nhau.
+A longer text typically consumes more tokens, but that does not proportionally lengthen the output vector. For example, two texts of different lengths can both produce 1,536-dimensional vectors if the model and output configuration are the same.
 
-Không thể lấy số phần tử trong vector để suy ra số token đã tính phí. Tương tự, không thể lấy số token để suy ra số chiều.
+You cannot use the number of elements in a vector to infer billed tokens. Likewise, you cannot use token count to infer dimensionality.
 
-### 2.2. Dùng EmbeddingModel.dimensions()
+### 2.2. Using EmbeddingModel.dimensions()
 
-Spring AI cung cấp phương thức **EmbeddingModel.dimensions()** để lấy số chiều của vector. Tuy nhiên, implementation mặc định có thể gọi endpoint embedding với một chuỗi thử nghiệm để xác định kích thước. Nếu kích thước đã biết, implementation có thể ghi đè phương thức này để trả về giá trị mà không cần gọi endpoint.
+Spring AI provides the **EmbeddingModel.dimensions()** method to obtain vector dimensionality. However, the default implementation may call the embedding endpoint with a probe string to determine the size. When the size is already known, an implementation may override this method to return the value without calling the endpoint.
 
-Vì vậy:
+Therefore:
 
-- Khi đã có response, dùng **embedding.getOutput().length** để đọc số chiều thực tế của vector vừa tạo.
-- Có thể dùng **embeddingModel.dimensions()** khi cần kiểm tra cấu hình model, nhưng cần biết implementation cụ thể có phát sinh request hay không.
-- Không gọi phương thức xác định số chiều lặp lại trên từng request nghiệp vụ nếu không cần thiết.
+- Once you have a response, use **embedding.getOutput().length** to read the actual dimensionality of the generated vector.
+- You can use **embeddingModel.dimensions()** when checking model configuration, but verify whether the specific implementation triggers an API request.
+- Avoid calling the dimension-detection method repeatedly on every business request unnecessarily.
 
-### 2.3. Vì sao số chiều quan trọng với VectorStore?
+### 2.3. Why Does Dimensionality Matter to VectorStore?
 
-Vector store cần biết kích thước vector để lưu trữ và xây dựng index. Với PostgreSQL và PGvector, cột vector thường được khai báo với số chiều cụ thể, ví dụ **vector(1536)**. Nếu model trả về vector có số chiều khác với schema, thao tác ghi hoặc truy vấn có thể thất bại.
+A vector store needs to know vector size for storage and index construction. With PostgreSQL and PGvector, vector columns are typically declared with a specific dimensionality, such as **vector(1536)**. If the model returns vectors whose dimensionality differs from the schema, write or query operations can fail.
 
-Khi đổi model hoặc cấu hình số chiều, cần kiểm tra đồng thời:
+When changing the model or dimension configuration, check all of the following together:
 
-1. Kích thước vector do model thực tế trả về.
-2. Kiểu và kích thước cột vector trong database.
-3. Cấu hình index và metric của vector store.
-4. Vector cũ đã lưu có thuộc cùng không gian biểu diễn với vector mới hay không.
+1. Actual vector size returned by the model.
+2. Vector column type and size in the database.
+3. Index and metric configuration of the vector store.
+4. Whether previously stored vectors belong to the same representation space as the new vectors.
 
-Nếu số chiều thay đổi, chỉ sửa cấu hình ứng dụng là chưa đủ. Thường cần tạo schema hoặc index phù hợp và tạo lại embeddings cho dữ liệu cũ. Không trộn vector của hai model hoặc hai không gian không tương thích trong cùng index chỉ vì chúng có cùng số chiều.
+If dimensionality changes, updating application configuration alone is not enough. You typically need to create an appropriate schema or index and re-embed existing data. Never mix vectors from two models or two incompatible spaces in the same index simply because they share the same dimensionality.
 
-## 3. Đọc thông tin mô hình từ metadata
+## 3. Reading Model Information from Metadata
 
-**EmbeddingResponseMetadata** cung cấp thông tin chung do implementation/provider gắn vào phản hồi. Trường model có thể được đọc qua:
+**EmbeddingResponseMetadata** provides shared information attached to the response by the implementation/provider. The model field can be read via:
 
 ~~~java
 String modelName = response.getMetadata().getModel();
 ~~~
 
-Tên mô hình trong metadata giúp xác định implementation hoặc model mà provider báo cáo đã xử lý request. Đây là thông tin hữu ích khi điều tra chất lượng truy xuất, so sánh chi phí hoặc xác định thay đổi sau một lần nâng cấp.
+The model name in metadata identifies the implementation or model that the provider reports processed the request. This is helpful when investigating retrieval quality, comparing costs, or spotting changes after an upgrade.
 
-### 3.1. Tên model cấu hình và tên model phản hồi
+### 3.1. Configured Model Name vs. Response Model Name
 
-Ứng dụng có thể cấu hình một tên model, deployment hoặc alias. Provider có thể trả lại tên model thực tế trong metadata, hoặc không cung cấp trường này. Vì vậy nên phân biệt:
+An application may configure a model name, deployment, or alias. The provider may echo back the actual model name in metadata or omit this field. Distinguish:
 
-- **Model cấu hình:** giá trị ứng dụng yêu cầu trong cấu hình hoặc EmbeddingOptions.
-- **Model phản hồi:** giá trị **getModel()** mà provider trả về trong metadata.
-- **Phiên bản triển khai:** thông tin phiên bản hoặc revision nếu nền tảng cung cấp riêng.
+- **Configured model:** the value the application requests in configuration or EmbeddingOptions.
+- **Response model:** the **getModel()** value returned by the provider in metadata.
+- **Deployment version:** version or revision information if supplied separately by the platform.
 
-Không nên giả định **getModel()** luôn chứa đầy đủ phiên bản hoặc revision. Với deployment alias, tên phản hồi có thể chỉ xác định deployment mà không cho biết chính xác trọng số model. Nếu cần tái lập kết quả, hãy ghi nhận thêm cấu hình ứng dụng, phiên bản dependency, provider, endpoint/deployment và thời điểm triển khai theo cách phù hợp.
+Do not assume **getModel()** always contains the complete version or revision. With deployment aliases, the response name may identify only the deployment without specifying exact model weights. When reproducibility is needed, also record application configuration, dependency versions, provider, endpoint/deployment, and deployment timestamp appropriately.
 
-### 3.2. Metadata chung và metadata riêng của provider
+### 3.2. Common Metadata vs. Provider-Specific Metadata
 
-Spring AI tạo abstraction chung để ứng dụng đọc thông tin mô hình và usage. Một số provider còn trả về metadata riêng như mã request, chi tiết token hoặc thông tin bổ sung khác. Có thể truy cập phần native usage qua **Usage.getNativeUsage()** khi cần phân tích sâu.
+Spring AI provides a common abstraction for reading model and usage information. Some providers also return proprietary metadata such as request IDs, token breakdowns, or extra fields. You can access the native usage object via **Usage.getNativeUsage()** when deep inspection is needed.
 
-Metadata riêng phụ thuộc SDK và provider. Nếu ép kiểu sang lớp riêng của một provider, mã ứng dụng sẽ phụ thuộc nhiều hơn vào implementation đó. Chỉ nên làm vậy khi thực sự cần trường thông tin không có trong API chung và cần bảo vệ đoạn code bằng kiểm tra kiểu.
+Proprietary metadata depends on the SDK and provider. Casting to a provider-specific class increases application coupling to that implementation. Do so only when you genuinely require a field absent from the common API, and guard the cast with type checks.
 
-## 4. Đọc mức sử dụng token
+## 4. Reading Token Usage
 
-Trong Spring AI, **EmbeddingResponseMetadata.getUsage()** trả về đối tượng **Usage** nếu implementation cung cấp dữ liệu sử dụng. Các trường thường gặp gồm:
+In Spring AI, **EmbeddingResponseMetadata.getUsage()** returns a **Usage** object if the implementation provides usage data. Common fields include:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| **getPromptTokens()** | Số token đầu vào được báo cáo |
-| **getTotalTokens()** | Tổng token được báo cáo cho request |
-| **getCompletionTokens()** | Token sinh ra trong phần completion, thường không phải đại lượng chính của embedding |
-| **getNativeUsage()** | Đối tượng usage gốc của provider nếu có |
+| **getPromptTokens()** | Reported input token count |
+| **getTotalTokens()** | Total tokens reported for the request |
+| **getCompletionTokens()** | Tokens generated in completion, generally not the primary metric for embeddings |
+| **getNativeUsage()** | Provider's native usage object if available |
 
-Với embedding, mô hình tạo vector thay vì sinh đoạn văn trả lời. Vì vậy, phần usage quan trọng thường là token của văn bản đầu vào. Tuy nhiên, tên trường chung của Spring AI được thiết kế để dùng qua nhiều loại model; cách provider ánh xạ usage vào các trường có thể khác nhau.
+For embeddings, the model produces vectors rather than generating reply text. Thus, the important usage figure is usually the input text tokens. However, Spring AI's shared field names are designed to span multiple model types; how providers map usage into these fields can vary.
 
-### 4.1. Usage có thể không có
+### 4.1. Usage May Be Absent
 
-Không phải mọi implementation đều báo cáo token usage. Tùy provider, phiên bản API và loại triển khai, **getUsage()** có thể trả về **null**, hoặc một số trường bên trong usage có thể không có giá trị.
+Not every implementation reports token usage. Depending on the provider, API version, and deployment type, **getUsage()** may return **null**, or certain fields inside usage may lack values.
 
-Khi đọc usage, cần kiểm tra null trước khi sử dụng. Không mặc định giá trị null có nghĩa là request tiêu thụ zero token. Nó có thể có nghĩa là provider không gửi số liệu hoặc adapter không ánh xạ số liệu đó vào abstraction chung.
+When reading usage, check for null before using it. Never assume a null value means the request consumed zero tokens. It may mean the provider did not send metrics or the adapter did not map them into the shared abstraction.
 
-### 4.2. Token usage của batch
+### 4.2. Batch Token Usage
 
-Khi gửi nhiều văn bản trong một request, metadata usage thường mô tả mức sử dụng của request hoặc batch theo cách provider báo cáo. Không nên chia tổng token cho số văn bản rồi xem kết quả là số token chính xác của từng văn bản.
+When sending multiple texts in one request, usage metadata typically describes usage for the request or batch as reported by the provider. Do not divide total tokens by the number of texts and treat the result as the exact token count for each individual text.
 
-Nếu cần biết chi phí theo tài liệu, có thể:
+If per-document cost attribution is needed, you can:
 
-- Gửi batch có kích thước được kiểm soát và ghi lại tổng token cùng danh sách đầu vào.
-- Dùng tokenizer tương thích để ước lượng token của từng văn bản trước khi gửi.
-- Gửi từng văn bản riêng khi thật sự cần số usage theo từng input và chấp nhận chi phí request tăng lên.
-- Đối chiếu tổng usage với hóa đơn hoặc dashboard của provider.
+- Send controlled batch sizes and record total tokens alongside the input list.
+- Use a compatible tokenizer to estimate tokens for each text prior to sending.
+- Send texts individually when exact per-input usage is strictly required and the extra request overhead is acceptable.
+- Reconcile total usage against the provider's invoice or dashboard.
 
-Ước lượng bằng tokenizer hữu ích cho phân bổ nội bộ, nhưng số liệu provider trả về hoặc hóa đơn mới là căn cứ phù hợp để đối soát chi phí thực tế.
+Tokenizer estimates are useful for internal cost allocation, while provider-reported figures or billing invoices are the proper source of truth for reconciling actual spend.
 
-### 4.3. Usage không đồng nghĩa chi phí
+### 4.3. Usage Is Not Equal to Cost
 
-Token usage là một đầu vào để tính chi phí, không phải số tiền phải trả. Chi phí còn phụ thuộc bảng giá tại thời điểm sử dụng, model, loại tài khoản, khu vực, batch, mức chiết khấu hoặc chính sách riêng của provider.
+Token usage is an input to cost calculation, not the monetary charge itself. Cost also depends on the pricing schedule at the time of use, model, account tier, region, batching, discounts, or provider-specific policies.
 
-Để tính chi phí, ứng dụng cần kết hợp token usage với bảng giá có phiên bản và ghi rõ đơn vị tiền tệ. Không gắn một mức giá cố định vào code nếu giá có thể thay đổi. Với model chạy nội bộ, chi phí còn có thể gồm CPU/GPU, bộ nhớ, điện năng và vận hành hạ tầng thay vì hóa đơn token API.
+To calculate cost, combine token usage with a versioned pricing table specifying the currency. Do not hardcode a fixed price in code if pricing can change. For self-hosted models, cost may also include CPU/GPU, memory, power, and infrastructure operations rather than API token billing.
 
-## 5. Ví dụ: đọc vector dimension, model và token usage
+## 5. Example: Reading Vector Dimensions, Model, and Token Usage
 
-Ví dụ sau dùng **embedForResponse(...)** để lấy phản hồi đầy đủ cho một batch. Mã kiểm tra số chiều của từng vector, đọc model name và xử lý trường hợp provider không trả về usage.
+The following example uses **embedForResponse(...)** to fetch the full response for a batch. The code checks each vector's dimensionality, reads the model name, and handles cases where the provider omits usage.
 
 ~~~java
 import java.util.List;
@@ -233,80 +233,80 @@ public class EmbeddingDiagnosticsService {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. **embedForResponse(texts)** gửi một batch và trả về **EmbeddingResponse**.
-2. **response.getMetadata().getModel()** đọc tên model mà provider báo cáo.
-3. **getResults()** trả về từng embedding. **getOutput().length** cho biết số chiều thực tế.
-4. **getIndex()** giúp xác định vị trí đầu vào tương ứng trong batch.
-5. **getUsage()** lấy số liệu usage. Nếu không có dữ liệu, service ghi nhận trạng thái không khả dụng thay vì coi usage bằng zero.
+1. **embedForResponse(texts)** sends a batch and returns an **EmbeddingResponse**.
+2. **response.getMetadata().getModel()** reads the model name reported by the provider.
+3. **getResults()** returns each embedding. **getOutput().length** reports the actual dimensionality.
+4. **getIndex()** helps identify the corresponding input position in the batch.
+5. **getUsage()** retrieves usage figures. If absent, the service logs an unavailable status instead of treating usage as zero.
 
-Đoạn code dùng **System.out** để minh họa. Trong ứng dụng thực tế, nên dùng logger và hệ thống metrics để ghi nhận model, dimensions, token usage, thời gian xử lý và số lượng input. Tránh ghi toàn bộ vector hoặc văn bản nhạy cảm vào log.
+This snippet uses **System.out** for illustration. In real applications, use a logger and metrics system to record model, dimensions, token usage, processing time, and input count. Avoid logging entire vectors or sensitive text.
 
-## 6. Dùng thông tin phản hồi để vận hành VectorStore
+## 6. Using Response Information to Operate VectorStore
 
-Các trường trong response có thể được dùng để kiểm soát pipeline nạp dữ liệu và truy xuất.
+Fields in the response can be used to govern ingestion and retrieval pipelines.
 
-### 6.1. Kiểm tra tương thích schema
+### 6.1. Verifying Schema Compatibility
 
-Trước khi ghi dữ liệu vào vector store, ứng dụng hoặc quy trình triển khai nên xác nhận số chiều vector khớp với schema. Với PGvector, kiểu **vector(n)** cần dùng cùng kích thước mà model trả về. Nếu có nhiều model, nên quản lý collection hoặc bảng riêng cho từng không gian vector tương thích.
+Before writing data into a vector store, the application or deployment pipeline should verify that vector dimensions match the schema. With PGvector, the **vector(n)** type must match the size returned by the model. If multiple models exist, manage separate collections or tables for each compatible vector space.
 
-### 6.2. Theo dõi thay đổi model
+### 6.2. Tracking Model Changes
 
-Ghi nhận model cấu hình và model phản hồi cùng thời điểm tạo embeddings. Khi model hoặc revision thay đổi, có thể so sánh chất lượng truy xuất trước và sau thay đổi. Nếu vector cũ và mới không tương thích, lập kế hoạch tái tạo embeddings và xây dựng lại index.
+Record both the configured model and response model along with the embedding timestamp. When a model or revision changes, you can compare retrieval quality before and after the change. If old and new vectors are incompatible, plan to regenerate embeddings and rebuild the index.
 
-### 6.3. Theo dõi token và chi phí theo batch
+### 6.3. Tracking Tokens and Cost per Batch
 
-Mỗi batch có thể ghi nhận số văn bản, tổng token provider báo cáo, model, thời gian xử lý và trạng thái thành công. Từ dữ liệu đó, nhóm phát triển có thể:
+Each batch can record text count, provider-reported total tokens, model, processing duration, and success status. From that data, engineering teams can:
 
-- Ước tính chi phí nạp tài liệu theo nguồn hoặc đợt import.
-- Phát hiện tài liệu bất thường có lượng token cao.
-- So sánh chi phí giữa các model hoặc cấu hình.
-- Điều chỉnh kích thước batch để cân bằng throughput, giới hạn request và khả năng retry.
-- Theo dõi xu hướng tăng của dữ liệu và ngân sách embedding.
+- Estimate document ingestion cost by source or import run.
+- Detect anomalous documents with high token counts.
+- Compare cost across models or configurations.
+- Tune batch sizes to balance throughput, request limits, and retryability.
+- Track data growth trends and embedding budget.
 
-Nếu provider không trả token usage, có thể lưu số token ước lượng từ tokenizer và đánh dấu rõ nguồn số liệu là **estimated**. Không gộp số liệu ước lượng với usage thực tế mà không phân biệt.
+If a provider does not return token usage, you can store tokenizer-estimated tokens and clearly tag the metric source as **estimated**. Never merge estimated counts with actual usage without distinguishing them.
 
-### 6.4. Không làm lộ dữ liệu trong log
+### 6.4. Avoid Leaking Data in Logs
 
-Vector và văn bản đầu vào có thể chứa dữ liệu nghiệp vụ hoặc dữ liệu cá nhân. Log phục vụ vận hành thường chỉ cần model, số chiều, token usage, số input, thời gian xử lý, request ID và mã nguồn tài liệu đã được kiểm soát. Không nên ghi API key, nội dung đầy đủ hoặc vector thô nếu không có nhu cầu và chính sách bảo vệ phù hợp.
+Vectors and input texts can contain business or personal data. Operational logs typically only need model, dimensions, token usage, input count, processing duration, request ID, and controlled document source identifiers. Do not log API keys, full contents, or raw vectors without explicit need and appropriate protection policies.
 
-## 7. Những lỗi thường gặp khi đọc metadata
+## 7. Common Pitfalls When Reading Metadata
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Không thấy model name | Provider không trả trường model hoặc adapter không ánh xạ | Ghi nhận model cấu hình và kiểm tra native metadata nếu cần |
-| Usage bằng null | Provider không hỗ trợ hoặc không trả token usage cho endpoint | Đánh dấu unavailable; dùng tokenizer để ước lượng nếu cần |
-| Token count thấp hơn dự kiến | Provider báo usage theo request, batch hoặc quy tắc riêng | Đối chiếu payload, tokenizer và dashboard provider |
-| Các vector trong batch khác số chiều | Model/options không nhất quán hoặc phản hồi bất thường | Dừng ghi batch và kiểm tra cấu hình/model |
-| Lỗi khi ghi vào PGvector | Kích thước vector khác với **vector(n)** trong schema | Đối chiếu vector thực tế và schema/index |
-| Đổi model nhưng tìm kiếm kém | Vector cũ và mới không cùng không gian biểu diễn | Re-embedding và xây dựng lại index phù hợp |
-| Chi phí không khớp số token | Dùng nhầm số chiều, token ước lượng hoặc bảng giá cũ | Tách nguồn số liệu và đối soát với provider |
+| Model name missing | Provider omits the model field or adapter does not map it | Record configured model and inspect native metadata if needed |
+| Usage is null | Provider does not support or return token usage for the endpoint | Mark as unavailable; use a tokenizer to estimate if needed |
+| Token count lower than expected | Provider reports usage per request, batch, or custom rules | Reconcile payload, tokenizer, and provider dashboard |
+| Vectors in a batch have different dimensions | Inconsistent model/options or anomalous response | Halt batch write and inspect configuration/model |
+| Error writing to PGvector | Vector size differs from **vector(n)** in schema | Compare actual vectors against schema/index |
+| Model changed and search quality degrades | Old and new vectors are not in the same representation space | Re-embed and rebuild the corresponding index |
+| Cost does not match token count | Confusing dimensions, estimated tokens, or outdated pricing tables | Separate metric sources and reconcile with the provider |
 
-Khi có lỗi, nên kiểm tra response gốc và metadata đã ánh xạ trước khi kết luận. Không suy ra usage từ số chiều, không suy ra phiên bản chính xác chỉ từ tên model, và không coi thiếu metadata là giá trị bằng zero.
+When errors occur, inspect the raw response and mapped metadata before jumping to conclusions. Never infer usage from dimensionality, never infer an exact version from the model name alone, and never treat missing metadata as zero.
 
-## 8. Checklist triển khai
+## 8. Implementation Checklist
 
-- Dùng **embedForResponse(...)** hoặc **call(EmbeddingRequest)** ở nơi cần đọc metadata.
-- Lấy số chiều thực tế từ **Embedding.getOutput().length**.
-- Kiểm tra các vector trong batch có cùng số chiều trước khi ghi vào kho.
-- Đối chiếu số chiều với schema và index của vector store.
-- Đọc tên model qua **EmbeddingResponseMetadata.getModel()** và ghi nhận cả cấu hình ứng dụng.
-- Đọc usage qua **EmbeddingResponseMetadata.getUsage()** sau khi kiểm tra null.
-- Phân biệt token usage provider báo cáo với số token ước lượng bằng tokenizer.
-- Không chia đều usage batch để khẳng định số token chính xác cho từng tài liệu.
-- Tính chi phí từ usage, model và bảng giá có phiên bản.
-- Ghi log metadata cần thiết nhưng không lưu vector hoặc nội dung nhạy cảm không cần thiết.
+- Use **embedForResponse(...)** or **call(EmbeddingRequest)** wherever metadata needs to be read.
+- Read actual dimensionality from **Embedding.getOutput().length**.
+- Verify all vectors in a batch share the same dimensionality before writing to the store.
+- Cross-check dimensionality against the vector store schema and index.
+- Read the model name via **EmbeddingResponseMetadata.getModel()** and also record application configuration.
+- Read usage via **EmbeddingResponseMetadata.getUsage()** after checking for null.
+- Distinguish provider-reported token usage from tokenizer-estimated token counts.
+- Never divide batch usage evenly to claim exact token counts for individual documents.
+- Calculate cost from usage, model, and a versioned pricing table.
+- Log necessary metadata without storing raw vectors or sensitive content unnecessarily.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Phản hồi của **EmbeddingModel** chứa nhiều thông tin có ích ngoài vector. **Embedding.getOutput().length** cho biết số chiều thực tế; **EmbeddingResponseMetadata.getModel()** cho biết tên model provider báo cáo; **EmbeddingResponseMetadata.getUsage()** cung cấp usage nếu implementation hỗ trợ.
+Responses from **EmbeddingModel** contain valuable information beyond the vectors themselves. **Embedding.getOutput().length** tells you the actual dimensionality; **EmbeddingResponseMetadata.getModel()** reports the model name returned by the provider; **EmbeddingResponseMetadata.getUsage()** provides usage when supported by the implementation.
 
-Số chiều cần khớp với schema và index của vector store. Model metadata giúp truy vết cấu hình và thay đổi model. Token usage giúp theo dõi mức tiêu thụ và ước tính chi phí, nhưng cần lưu ý phạm vi batch, khả năng hỗ trợ của provider và sự khác biệt giữa usage với giá tiền.
+Dimensionality must match the vector store schema and index. Model metadata helps trace configurations and model changes. Token usage helps monitor consumption and estimate costs, though you must account for batch scope, provider support, and the difference between usage and monetary cost.
 
-Khi ứng dụng đọc, kiểm tra và ghi nhận các trường này có hệ thống, nhóm phát triển có thể phát hiện sớm lỗi không tương thích vector, theo dõi thay đổi mô hình và quản lý chi phí embedding đáng tin cậy hơn.
+When applications systematically read, validate, and record these fields, engineering teams can catch vector incompatibility issues early, track model changes, and manage embedding costs much more reliably.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Embeddings Model API](https://docs.spring.io/spring-ai/reference/api/embeddings.html)
 - [Spring AI – EmbeddingResponseMetadata API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/embedding/EmbeddingResponseMetadata.html)

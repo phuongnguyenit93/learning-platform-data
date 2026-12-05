@@ -1,81 +1,81 @@
-# Xây dựng executable JAR và container image
+# Building an executable JAR and container image
 
-Bài học thuộc chương **Đóng gói ứng dụng** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là biến một ứng dụng Spring Boot thành executable JAR, tạo container image từ JAR đó và xác định hợp đồng chạy để image có thể được đưa lên Kubernetes.
+This lesson belongs to the **Application Packaging** chapter of the **SPRING_CLOUD_KUBERNETES** module. The goal is to turn a Spring Boot application into an executable JAR, create a container image from that JAR, and define the runtime contract so the image can be deployed to Kubernetes.
 
-Spring Cloud Kubernetes cung cấp tích hợp DiscoveryClient, ConfigMap, Secret và các khả năng liên quan đến Spring Cloud LoadBalancer, Configuration Watcher. Những tính năng này được lựa chọn theo nhu cầu ứng dụng; bước đóng gói không tự cấp quyền RBAC, không tạo Service và không biến mọi cấu hình thành cấu hình có thể cập nhật nóng.
+Spring Cloud Kubernetes provides DiscoveryClient, ConfigMap, Secret integration, and capabilities related to Spring Cloud LoadBalancer and Configuration Watcher. These features are selected based on application needs; the packaging step does not automatically grant RBAC permissions, create a Service, or make every configuration hot-reloadable.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt JAR thông thường, executable JAR, container image và container đang chạy.
-- Đóng gói bằng Spring Boot Maven Plugin hoặc Gradle Plugin và chọn đúng artifact để phát hành.
-- Tạo image bằng Dockerfile hoặc Cloud Native Buildpacks, chạy thử và xác định lỗi thuộc giai đoạn nào.
-- Tách cấu hình môi trường và thông tin xác thực khỏi artifact, đồng thời chọn đúng phần tích hợp Kubernetes.
-- Chuẩn bị entrypoint, cổng, bộ nhớ, quyền người dùng và health endpoint cho một Pod.
+- Distinguish between a regular JAR, an executable JAR, a container image, and a running container.
+- Package using the Spring Boot Maven Plugin or Gradle Plugin and choose the right artifact for release.
+- Build an image using a Dockerfile or Cloud Native Buildpacks, run a test, and identify which stage an error belongs to.
+- Separate environment configuration and credentials from the artifact, while selecting the right Kubernetes integration parts.
+- Prepare the entrypoint, port, memory, user permissions, and health endpoints for a Pod.
 
-Tình huống xuyên suốt là dịch vụ `catalog-service`, phục vụ HTTP trên cổng `8080`. Dịch vụ cần dùng cùng một bản image ở môi trường kiểm thử và môi trường vận hành, trong khi địa chỉ dịch vụ phụ thuộc, cấu hình nghiệp vụ và thông tin xác thực được cung cấp khi chạy.
+The running scenario throughout is the `catalog-service` service, serving HTTP on port `8080`. The service needs to use the same image in testing and production environments, while dependent service addresses, business configuration, and credentials are provided at runtime.
 
-## 2. Bốn đối tượng cần phân biệt
+## 2. Four objects to distinguish
 
-| Đối tượng | Chứa gì? | Cách sử dụng | Không thay thế cho |
+| Object | What does it contain? | How is it used? | Does not replace |
 | --- | --- | --- | --- |
-| JAR thông thường | Class và resource của một module; thường không đóng gói đầy đủ thư viện để chạy độc lập | Dùng làm thư viện hoặc chạy với classpath phù hợp | Một executable JAR đã được Spring Boot đóng gói |
-| Executable JAR | Mã ứng dụng, thư viện runtime và cơ chế khởi động của Spring Boot | `java -jar ...` với Java runtime tương thích | Java runtime và thư viện hệ điều hành |
-| Container image | Các layer filesystem, Java runtime, ứng dụng và metadata khởi chạy | Được đẩy lên registry, sau đó runtime tạo container | Cấu hình riêng của mỗi môi trường và danh tính Kubernetes |
-| Container | Một phiên chạy từ image, với process, giới hạn tài nguyên và các mount được cấp | Chạy bằng Docker hoặc trong Pod | Image bất biến dùng cho lần triển khai tiếp theo |
+| Regular JAR | Classes and resources of a module; usually does not package all libraries to run standalone | Used as a library or run with an appropriate classpath | An executable JAR packaged by Spring Boot |
+| Executable JAR | Application code, runtime libraries, and Spring Boot's launch mechanism | `java -jar ...` with a compatible Java runtime | Java runtime and OS libraries |
+| Container image | Filesystem layers, Java runtime, application, and launch metadata | Pushed to a registry, then the runtime creates a container | Environment-specific configuration and Kubernetes identity |
+| Container | A running instance from an image, with a process, resource limits, and granted mounts | Run with Docker or inside a Pod | The immutable image used for the next deployment |
 
-“Executable” ở đây nghĩa là chạy được bằng `java -jar`; không yêu cầu nhúng shell script để thực thi trực tiếp bằng `./app.jar`.
+"Executable" here means runnable via `java -jar`; it does not require embedding a shell script to execute directly with `./app.jar`.
 
 ```mermaid
 flowchart LR
-    A[Mã nguồn và dependency đã chốt] --> B[Build và kiểm thử]
+    A[Locked source code and dependencies] --> B[Build and test]
     B --> C[Executable JAR]
-    C --> D[Dockerfile hoặc Buildpacks]
+    C --> D[Dockerfile or Buildpacks]
     D --> E[Container image]
-    E --> F[Registry và digest]
-    F --> G[Container trong Pod]
-    H[Cấu hình và Secret khi chạy] --> G
-    I[ServiceAccount và RBAC nếu cần API] --> G
+    E --> F[Registry and digest]
+    F --> G[Container in Pod]
+    H[Runtime configuration and Secrets] --> G
+    I[ServiceAccount and RBAC if API is needed] --> G
 ```
 
-Điểm cần giữ xuyên suốt quy trình: artifact chứa **mã và mặc định an toàn**; môi trường chạy cung cấp **cấu hình triển khai và quyền truy cập**. Một image có thể đi qua nhiều môi trường mà không phải biên dịch lại.
+The key principle throughout the process: the artifact contains **code and safe defaults**; the runtime environment provides **deployment configuration and access permissions**. One image can move across multiple environments without recompiling.
 
-## 3. Chuẩn bị dự án và quy ước ví dụ
+## 3. Project preparation and example conventions
 
-Các đoạn build dưới đây áp dụng cho một dự án Spring Boot đã có lớp `@SpringBootApplication` và wrapper của công cụ build. Chỉ chọn **Maven hoặc Gradle** cho dự án của bạn. Đây là các phần cấu hình cần bổ sung vào dự án hiện hữu, không phải toàn bộ `pom.xml` hoặc `build.gradle`.
+The build snippets below apply to a Spring Boot project that already has a `@SpringBootApplication` class and build tool wrapper. Choose only **Maven or Gradle** for your project. These are configuration parts to add to an existing project, not a complete `pom.xml` or `build.gradle`.
 
-Giả định của bài thực hành:
+Practice assumptions:
 
-- Biên dịch với Java 21 và chạy trên Java 21; phiên bản Spring Boot được chọn phải hỗ trợ Java này.
-- Dự án có starter web tương ứng với phiên bản Spring Boot và `spring-boot-starter-actuator` để phục vụ HTTP và health endpoint.
-- Phiên bản Spring Boot plugin khớp với phiên bản Spring Boot của dự án.
-- Nếu thêm Spring Cloud Kubernetes, dự án đã import BOM `spring-cloud-dependencies` tương thích với Spring Boot. Không tự gán các phiên bản starter Kubernetes rời rạc.
-- Docker daemon truy cập được khi build image; trên Windows sử dụng chế độ Linux containers cho Dockerfile Linux trong bài.
-- Chỉ phần kiểm chứng trên cụm cần `kubectl`, một namespace thử nghiệm và quyền triển khai phù hợp.
+- Compile with Java 21 and run on Java 21; the chosen Spring Boot version must support this Java version.
+- The project has a web starter matching the Spring Boot version and `spring-boot-starter-actuator` to serve HTTP and health endpoints.
+- The Spring Boot plugin version matches the project's Spring Boot version.
+- If adding Spring Cloud Kubernetes, the project already imports a `spring-cloud-dependencies` BOM compatible with Spring Boot. Do not manually assign isolated Kubernetes starter versions.
+- The Docker daemon is accessible when building images; on Windows, use Linux containers mode for the Linux Dockerfile in this lesson.
+- Only the cluster verification section requires `kubectl`, a test namespace, and appropriate deployment permissions.
 
-Spring Cloud release train được chọn theo dòng Spring Boot, không theo tên image hoặc phiên bản Kubernetes. Kiểm tra bảng tương thích và dùng bản vá được dự án hỗ trợ trước khi áp dụng ví dụ. [Spring Cloud: chọn phiên bản và BOM](https://spring.io/projects/spring-cloud/).
+The Spring Cloud release train is chosen according to the Spring Boot line, not the image name or Kubernetes version. Check the compatibility matrix and use a supported patch version for your project before applying the examples. [Spring Cloud: choosing versions and BOM](https://spring.io/projects/spring-cloud/).
 
-Các lệnh hệ điều hành trong bài dùng **PowerShell**. Trên Linux/macOS, đổi `.\mvnw.cmd` thành `./mvnw` và `.\gradlew.bat` thành `./gradlew`; các lệnh Docker và Kubernetes giữ nguyên ý nghĩa.
+The OS commands in this lesson use **PowerShell**. On Linux/macOS, change `.\mvnw.cmd` to `./mvnw` and `.\gradlew.bat` to `./gradlew`; Docker and Kubernetes commands keep the same meaning.
 
-### 3.1. Chỉ đưa tính năng cần thiết vào runtime
+### 3.1. Include only necessary features at runtime
 
-Đừng thêm starter `all` chỉ vì ứng dụng chạy trên Kubernetes. Việc lựa chọn dependency ảnh hưởng đến dung lượng JAR, auto-configuration được kích hoạt và yêu cầu truy cập Kubernetes API.
+Do not add the `all` starter just because the application runs on Kubernetes. Dependency selection affects JAR size, enabled auto-configurations, and Kubernetes API access requirements.
 
-| Nhu cầu | Cách tích hợp phù hợp | Hệ quả đối với gói chạy |
+| Need | Suitable integration | Impact on runtime package |
 | --- | --- | --- |
-| Gọi `http://inventory` qua Kubernetes Service và DNS | HTTP client thông thường với tên Service | Không cần DiscoveryClient chỉ để phân giải DNS |
-| Dùng abstraction `DiscoveryClient` | Chọn starter discovery của một Kubernetes client | Thêm client runtime; chuẩn bị ServiceAccount và quyền đọc tài nguyên cần thiết |
-| Nạp ConfigMap/Secret qua Kubernetes API | Chọn starter config tương ứng | Chuẩn bị cơ chế import của phiên bản đang dùng và RBAC tối thiểu |
-| Nhận biến môi trường hoặc file được Kubernetes mount | Dùng cơ chế external configuration của Spring Boot | Không cần client Kubernetes chỉ để đọc các dữ liệu đã được cung cấp |
-| Cân bằng tải trong ứng dụng | Spring Cloud LoadBalancer và nguồn instance thích hợp | Kiểm chứng đường đi thực tế của request; không giả định tương đương cân bằng tải của Service |
-| Theo dõi thay đổi bằng Configuration Watcher | Triển khai thành phần watcher theo kiến trúc được chọn | Quản lý như workload riêng, với quyền và kênh thông báo riêng |
+| Call `http://inventory` via Kubernetes Service and DNS | Standard HTTP client with Service name | No DiscoveryClient needed just for DNS resolution |
+| Use the `DiscoveryClient` abstraction | Choose a Kubernetes client discovery starter | Adds client runtime; prepare ServiceAccount and permissions to read required resources |
+| Load ConfigMap/Secret via Kubernetes API | Choose the corresponding config starter | Prepare the import mechanism of the version in use and minimal RBAC |
+| Receive environment variables or files mounted by Kubernetes | Use Spring Boot's external configuration mechanism | No Kubernetes client needed just to read already-provided data |
+| Client-side load balancing in the app | Spring Cloud LoadBalancer and appropriate instance source | Verify the actual request path; do not assume equivalence to Service load balancing |
+| Watch changes with Configuration Watcher | Deploy watcher component per chosen architecture | Manage as a separate workload, with its own permissions and notification channel |
 
-Ví dụ, nếu thực sự cần Fabric8 DiscoveryClient thì dependency thuộc họ `spring-cloud-starter-kubernetes-fabric8`; nếu cần config thì dùng `spring-cloud-starter-kubernetes-fabric8-config`. Chỉ dùng một họ client trong cùng ứng dụng, tránh trộn Fabric8 với Kubernetes Java Client. [Danh mục starter Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/getting-started.html).
+For example, if you actually need Fabric8 DiscoveryClient, the dependency belongs to the `spring-cloud-starter-kubernetes-fabric8` family; if you need config, use `spring-cloud-starter-kubernetes-fabric8-config`. Use only one client family in the same application, avoiding mixing Fabric8 with the Kubernetes Java Client. [Spring Cloud Kubernetes starters catalog](https://docs.spring.io/spring-cloud-kubernetes/reference/getting-started.html).
 
-### 3.2. Cấu hình mặc định dùng cho bài thực hành
+### 3.2. Default configuration used for practice
 
-Đặt các giá trị sau trong cấu hình ứng dụng của dự án thực hành:
+Set the following values in the application configuration of the practice project:
 
 ```yaml
 spring:
@@ -100,13 +100,13 @@ management:
       show-details: never
 ```
 
-Việc bật probe rõ ràng giúp dùng cùng endpoint khi chạy JAR, Docker và Pod. Nếu ứng dụng có Spring Security, cấu hình cho phép tác nhân probe truy cập đúng health endpoint; không mở toàn bộ Actuator để giải quyết lỗi `401`.
+Explicitly enabling probes allows using the same endpoints when running JAR, Docker, and Pod. If the application uses Spring Security, configure it to allow probe agents to access the right health endpoint; do not open all of Actuator to solve a `401` error.
 
-## 4. Tạo executable JAR bằng Maven
+## 4. Creating an executable JAR with Maven
 
-### 4.1. Cấu hình đóng gói
+### 4.1. Packaging configuration
 
-Trong dự án Maven kế thừa `spring-boot-starter-parent`, bổ sung hoặc hợp nhất các phần sau:
+In a Maven project inheriting from `spring-boot-starter-parent`, add or merge the following parts:
 
 ```xml
 <packaging>jar</packaging>
@@ -134,11 +134,11 @@ Trong dự án Maven kế thừa `spring-boot-starter-parent`, bổ sung hoặc 
 </build>
 ```
 
-Execution có id `repackage` được viết rõ để thể hiện bước chuyển JAR sang cấu trúc chạy được. Parent của Spring Boot đã cấu hình execution này, nên nếu dự án đã kế thừa đầy đủ thì thường chỉ cần khai báo plugin. Nếu dùng parent nội bộ, phải quản lý phiên bản plugin và execution phù hợp; import BOM quản lý dependency không tự cấu hình plugin build.
+The execution with id `repackage` is written explicitly to show the step of converting the JAR to an executable structure. Spring Boot's parent already configures this execution, so if the project fully inherits from it, declaring the plugin is usually enough. If using an internal parent, you must manage the plugin version and appropriate execution; importing a dependency-management BOM does not automatically configure the build plugin.
 
-Goal `repackage` làm việc trên archive được tạo ở phase `package`. Nó không thay thế bước biên dịch hoặc `jar` thông thường. [Spring Boot Maven Plugin: executable archive](https://docs.spring.io/spring-boot/maven-plugin/packaging.html).
+The `repackage` goal works on the archive created in the `package` phase. It does not replace the compilation step or the regular `jar`. [Spring Boot Maven Plugin: executable archive](https://docs.spring.io/spring-boot/maven-plugin/packaging.html).
 
-### 4.2. Build và kiểm tra artifact
+### 4.2. Build and inspect the artifact
 
 ```powershell
 .\mvnw.cmd clean verify
@@ -146,29 +146,29 @@ jar tf .\target\catalog-service.jar | Select-String 'BOOT-INF/classes|BOOT-INF/l
 java -jar .\target\catalog-service.jar
 ```
 
-`verify` đi qua các phase trước đó, trong đó có `package`; các kiểm thử tích hợp chỉ chạy nếu dự án đã gắn chúng vào lifecycle tương ứng. Không dùng `-DskipTests` như mặc định cho bản phát hành.
+`verify` goes through the preceding phases, including `package`; integration tests only run if the project has bound them to the corresponding lifecycle. Do not use `-DskipTests` as a default for release builds.
 
-Mở terminal thứ hai khi ứng dụng đã khởi động:
+Open a second terminal once the application has started:
 
 ```powershell
 Invoke-RestMethod http://localhost:8080/actuator/health/liveness
 Invoke-RestMethod http://localhost:8080/actuator/health/readiness
 ```
 
-Kết quả mong đợi của cấu hình demo là trạng thái `UP` sau khi ứng dụng sẵn sàng. Sau phép thử, dừng ứng dụng trước khi dùng lại cổng `8080` cho container.
+The expected result for the demo configuration is status `UP` once the application is ready. After the test, stop the application before reusing port `8080` for the container.
 
-Những điểm cần quan sát:
+Points to observe:
 
-- `BOOT-INF/classes` chứa class và resource ứng dụng; `BOOT-INF/lib` chứa các dependency runtime được đóng gói.
-- Manifest của executable JAR được plugin quản lý: lớp launcher và lớp main của ứng dụng có vai trò khác nhau. Không sửa `Main-Class` tùy tiện để chữa lỗi khởi động.
-- Một file có hậu tố `.original` thường là archive trước khi repackage; không chọn nó làm artifact chạy.
-- Tên file ổn định `catalog-service.jar` chỉ giúp Dockerfile sao chép đúng đầu vào; danh tính phát hành vẫn phải gắn với phiên bản, commit và checksum.
+- `BOOT-INF/classes` contains application classes and resources; `BOOT-INF/lib` contains packaged runtime dependencies.
+- The executable JAR manifest is managed by the plugin: the launcher class and the application main class have different roles. Do not arbitrarily edit `Main-Class` to fix startup errors.
+- A file with the `.original` suffix is usually the archive before repackaging; do not select it as the runtime artifact.
+- A stable filename `catalog-service.jar` only helps the Dockerfile copy the right input; release identity must still be tied to version, commit, and checksum.
 
-Nếu có nhiều lớp main, cấu hình `mainClass` trong Spring Boot plugin. Nếu module chỉ là thư viện dùng chung, nó thường nên phát hành JAR thông thường; executable JAR dành cho module ứng dụng được triển khai.
+If there are multiple main classes, configure `mainClass` in the Spring Boot plugin. If a module is only a shared library, it should usually publish a regular JAR; executable JARs are for deployable application modules.
 
-## 5. Phương án tương đương với Gradle
+## 5. Equivalent approach with Gradle
 
-Dự án Gradle cần áp dụng plugin Java, Spring Boot và cơ chế quản lý dependency phù hợp. Với Groovy DSL, cấu hình tên đầu ra và toolchain như sau:
+A Gradle project needs to apply the Java plugin, Spring Boot plugin, and an appropriate dependency management mechanism. With Groovy DSL, configure the output name and toolchain as follows:
 
 ```groovy
 java {
@@ -182,7 +182,7 @@ tasks.named('bootJar') {
 }
 ```
 
-Build và chạy:
+Build and run:
 
 ```powershell
 .\gradlew.bat clean build
@@ -190,23 +190,23 @@ jar tf .\build\libs\catalog-service.jar | Select-String 'BOOT-INF/classes|BOOT-I
 java -jar .\build\libs\catalog-service.jar
 ```
 
-`bootJar` tạo executable JAR. Khi plugin được áp dụng đúng, `build` cũng đi qua quá trình tạo artifact này. Task `jar` có thể đồng thời tạo một JAR với classifier `plain`; đó là artifact khác. [Spring Boot Gradle Plugin: executable và plain archive](https://docs.spring.io/spring-boot/gradle-plugin/packaging.html).
+`bootJar` creates the executable JAR. When the plugin is properly applied, `build` also goes through creating this artifact. The `jar` task may simultaneously create a JAR with the `plain` classifier; that is a different artifact. [Spring Boot Gradle Plugin: executable and plain archive](https://docs.spring.io/spring-boot/gradle-plugin/packaging.html).
 
-Nếu chỉ gọi `bootJar`, không được suy ra rằng mọi kiểm thử đã chạy. Dùng lifecycle build phù hợp cho pipeline, rồi lấy chính xác `build/libs/catalog-service.jar` để tạo image.
+If you only invoke `bootJar`, do not infer that all tests have run. Use the appropriate build lifecycle for your pipeline, then take exactly `build/libs/catalog-service.jar` to create the image.
 
-## 6. Xác nhận JAR chạy được trước khi tạo image
+## 6. Verifying the JAR runs before creating an image
 
-Một JAR chạy tốt trong IDE chưa chắc là executable JAR đúng: IDE có thể cung cấp classpath, biến môi trường và working directory mà gói phát hành không có.
+A JAR that runs fine in the IDE is not necessarily a valid executable JAR: the IDE may provide a classpath, environment variables, and working directory that the release package does not have.
 
-Trước khi chuyển sang image, kiểm chứng:
+Before moving to the image, verify:
 
-1. Khởi chạy bằng `java -jar` từ artifact vừa build, không dùng nút Run của IDE.
-2. Java runtime cùng major version với cấu hình demo; không để Java trên PATH khác Java của công cụ build.
-3. Health endpoint hoạt động, log được ghi ra console và ứng dụng không cần file nằm trên máy lập trình viên.
-4. Nếu mã ứng dụng cần database hoặc dịch vụ khác, cung cấp dependency thử nghiệm hoặc profile phù hợp; phân biệt thiếu dependency bên ngoài với lỗi đóng gói.
-5. Nếu có Spring Cloud Kubernetes starter, kiểm soát cấu hình local để không vô tình đọc kubeconfig hay gọi cụm cá nhân trong phép thử đóng gói.
+1. Launch with `java -jar` from the newly built artifact, not using the IDE's Run button.
+2. The Java runtime has the same major version as the demo configuration; do not let Java on PATH differ from the build tool's Java.
+3. Health endpoints work, logs are written to console, and the application does not rely on files located on the developer's machine.
+4. If the application code requires a database or other services, provide test dependencies or an appropriate profile; distinguish missing external dependencies from packaging errors.
+5. If a Spring Cloud Kubernetes starter is present, control local configuration so it does not accidentally read kubeconfig or call a personal cluster during the packaging test.
 
-Với cấu hình thực hành chỉ nhận biến môi trường/file và không sử dụng Kubernetes API, có thể tắt từng tích hợp không dùng:
+With the practice configuration that only receives environment variables/files and does not use the Kubernetes API, you can disable unused integrations individually:
 
 ```yaml
 spring:
@@ -220,13 +220,13 @@ spring:
         enabled: false
 ```
 
-Áp dụng đúng tên thuộc tính của phiên bản đang dùng và bảo đảm không còn import `kubernetes:` đang hoạt động trong chế độ thử này. Khi ứng dụng cần các tính năng đó trên cụm, bật lại theo cấu hình triển khai; không dùng việc tắt chúng để che lỗi RBAC. [Thuộc tính cấu hình Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Apply the exact property names for the version in use and ensure no active `kubernetes:` import remains in this test mode. When the application needs these features on the cluster, re-enable them via deployment configuration; do not use disabling them to mask RBAC errors. [Spring Cloud Kubernetes configuration properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-## 7. Tạo image bằng Dockerfile
+## 7. Creating an image with a Dockerfile
 
-### 7.1. Dockerfile tối thiểu, chạy bằng người dùng không phải root
+### 7.1. Minimal Dockerfile, running as a non-root user
 
-Ví dụ này sử dụng artifact Maven đã build ở phần trước. Trong dự án thực hành, tạo `Dockerfile` với nội dung:
+This example uses the Maven artifact built in the previous section. In the practice project, create a `Dockerfile` with the content:
 
 ```dockerfile
 ARG JAVA_RUNTIME_IMAGE=eclipse-temurin:21-jre
@@ -240,13 +240,13 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/opt/catalog/app.jar"]
 ```
 
-Ở đây Java runtime nằm trong base image, còn wrapper Maven, compiler và mã nguồn không cần được đưa vào image chạy. UID/GID số `10001` được dùng nhất quán với ví dụ Pod phía dưới; ứng dụng phải hoạt động mà không cần ghi vào thư mục cài đặt.
+Here the Java runtime resides in the base image, while the Maven wrapper, compiler, and source code do not need to be included in the runtime image. Numeric UID/GID `10001` is used consistently with the Pod example below; the application must work without needing to write to the installation directory.
 
-Với Gradle, đổi duy nhất đường dẫn nguồn của `COPY` thành `build/libs/catalog-service.jar`. Không dùng `COPY target/*.jar app.jar` khi thư mục có thể chứa nhiều JAR; lỗi chọn artifact rất dễ bị hiểu nhầm thành lỗi Spring.
+With Gradle, change only the source path of `COPY` to `build/libs/catalog-service.jar`. Do not use `COPY target/*.jar app.jar` when the directory might contain multiple JARs; artifact selection mistakes are easily mistaken for Spring errors.
 
-`ENTRYPOINT` ở dạng JSON để Java là process chính và nhận tín hiệu dừng trực tiếp. `EXPOSE` là metadata mô tả cổng; nó không publish cổng trên máy chủ và không tạo Kubernetes Service.
+`ENTRYPOINT` in JSON form ensures Java is the main process and receives stop signals directly. `EXPOSE` is metadata describing the port; it does not publish the port on the host and does not create a Kubernetes Service.
 
-Có thể giới hạn build context cho Dockerfile Maven bằng `.dockerignore` trong dự án thực hành:
+You can restrict the build context for the Maven Dockerfile with `.dockerignore` in the practice project:
 
 ```dockerignore
 **
@@ -255,9 +255,9 @@ Có thể giới hạn build context cho Dockerfile Maven bằng `.dockerignore`
 !target/catalog-service.jar
 ```
 
-Đây là allowlist chỉ phù hợp với Dockerfile sao chép JAR đã build. Nếu chuyển sang Dockerfile biên dịch mã nguồn trong builder stage, phải cho phép các đầu vào build tương ứng.
+This is an allowlist suitable only for a Dockerfile copying an already-built JAR. If switching to a Dockerfile that compiles source code in a builder stage, you must allow the corresponding build inputs.
 
-### 7.2. Build và smoke test image
+### 7.2. Build and smoke test the image
 
 ```powershell
 docker build --tag catalog-service:0.1.0 .
@@ -265,7 +265,7 @@ docker image inspect catalog-service:0.1.0
 docker run --rm --name catalog-service-demo --memory=512m -p 8080:8080 -e 'JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60.0' catalog-service:0.1.0
 ```
 
-Lệnh cuối chạy ở foreground. Từ terminal thứ hai:
+The last command runs in the foreground. From a second terminal:
 
 ```powershell
 Invoke-RestMethod http://localhost:8080/actuator/health/readiness
@@ -273,40 +273,40 @@ docker logs catalog-service-demo
 docker stop --time 30 catalog-service-demo
 ```
 
-Điều cần xác nhận là image khởi động được, trả lời health endpoint và kết thúc có kiểm soát. `--rm` sẽ xóa container khi nó dừng; image vẫn còn để dùng ở bước tiếp theo.
+What needs confirmation is that the image starts, responds on the health endpoint, and shuts down cleanly. `--rm` removes the container when it stops; the image remains for the next step.
 
-`MaxRAMPercentage=60.0` chỉ là giá trị khởi đầu để thực hành với image Dockerfile này. Heap không phải toàn bộ bộ nhớ Java: còn metaspace, code cache, thread stack, direct buffer và bộ nhớ native. Đo thực tế trước khi đặt giới hạn sản xuất. Không tự cộng nhiều cách thiết lập heap như `-Xmx` và cấu hình do buildpack tính toán rồi giả định kết quả.
+`MaxRAMPercentage=60.0` is just a starting value for practicing with this Dockerfile image. Heap is not all of Java memory: there are also metaspace, code cache, thread stacks, direct buffers, and native memory. Measure in practice before setting production limits. Do not blindly combine multiple ways of setting heap such as `-Xmx` and buildpack-calculated settings and assume the outcome.
 
-### 7.3. Tối ưu layer khi đã có đường chạy đúng
+### 7.3. Layer optimization once the happy path works
 
-Dockerfile trên đặt toàn bộ JAR vào một layer. Khi thay đổi một class, layer chứa cả JAR sẽ thay đổi. Layered JAR cho phép tách phần ít thay đổi và phần thường thay đổi để công cụ build có thể dùng lại cache.
+The Dockerfile above puts the entire JAR into a single layer. When one class changes, the layer containing the whole JAR changes. A layered JAR lets you separate infrequently changing parts from frequently changing parts so the build tool can reuse the cache.
 
-Các nhóm thường gặp là `dependencies`, `spring-boot-loader`, `snapshot-dependencies` và `application`. Tối ưu này chủ yếu giúp tái sử dụng layer và giảm dữ liệu phải truyền cho các bản phát hành sau; không bảo đảm tổng dung lượng image đầu tiên giảm đáng kể. [Spring Boot: efficient container images](https://docs.spring.io/spring-boot/reference/packaging/container-images/efficient-images.html).
+Common groups are `dependencies`, `spring-boot-loader`, `snapshot-dependencies`, and `application`. This optimization mainly helps reuse layers and reduce data transferred for subsequent releases; it does not guarantee a significant size reduction for the initial image. [Spring Boot: efficient container images](https://docs.spring.io/spring-boot/reference/packaging/container-images/efficient-images.html).
 
-Với dòng Spring Boot hỗ trợ `jarmode=tools`, có thể kiểm tra và trích xuất bằng:
+With Spring Boot lines supporting `jarmode=tools`, you can inspect and extract using:
 
 ```powershell
 java -Djarmode=tools -jar .\target\catalog-service.jar list-layers
 java -Djarmode=tools -jar .\target\catalog-service.jar extract --layers --destination .\target\extracted
 ```
 
-Khi chuyển sang Dockerfile nhiều stage, stage chuẩn bị trích xuất JAR, stage runtime sao chép từng nhóm theo thứ tự ít thay đổi trước. Đường dẫn chạy phụ thuộc layout đã trích xuất. Không ghép ngẫu nhiên lệnh `layertools`, `tools` và tên lớp launcher từ các thế hệ Spring Boot khác nhau. Dùng Dockerfile tương ứng với phiên bản ứng dụng. [Spring Boot: Dockerfile và jarmode](https://docs.spring.io/spring-boot/reference/packaging/container-images/dockerfiles.html).
+When moving to a multi-stage Dockerfile, a prep stage extracts the JAR, and the runtime stage copies each group in least-frequently-changed-first order. The launch path depends on the extracted layout. Do not randomly mix `layertools`, `tools` commands, and launcher class names from different Spring Boot generations. Use the Dockerfile matching your application version. [Spring Boot: Dockerfiles and jarmode](https://docs.spring.io/spring-boot/reference/packaging/container-images/dockerfiles.html).
 
-## 8. Tạo image bằng Cloud Native Buildpacks
+## 8. Creating an image with Cloud Native Buildpacks
 
-Cloud Native Buildpacks là phương án phù hợp khi muốn giao việc chuẩn bị Java runtime và bố trí layer cho builder thay vì duy trì Dockerfile của ứng dụng.
+Cloud Native Buildpacks is a suitable option when you want to delegate preparing the Java runtime and laying out layers to a builder instead of maintaining an application Dockerfile.
 
 ### 8.1. Maven
 
-Sau bước kiểm thử, chạy:
+After the testing step, run:
 
 ```powershell
 .\mvnw.cmd spring-boot:build-image '-Dspring-boot.build-image.imageName=catalog-service:0.1.0'
 ```
 
-Goal này tạo image thông qua Docker daemon và bảo đảm phase đóng gói cần thiết được chạy. Đừng gọi nó với suy nghĩ đây chỉ là thao tác đổi định dạng một file mà không liên quan lifecycle Maven.
+This goal builds the image via the Docker daemon and ensures the necessary packaging phase is executed. Do not invoke it thinking it is merely a file format conversion unrelated to the Maven lifecycle.
 
-Khi builder được chọn sử dụng Paketo Java buildpacks, có thể thêm cấu hình sau vào `configuration` của Spring Boot Maven Plugin để chọn Java 21:
+When the chosen builder uses Paketo Java buildpacks, you can add the following configuration to the Spring Boot Maven Plugin's `configuration` to select Java 21:
 
 ```xml
 <configuration>
@@ -318,17 +318,17 @@ Khi builder được chọn sử dụng Paketo Java buildpacks, có thể thêm 
 </configuration>
 ```
 
-`BP_JVM_VERSION` là cấu hình build của buildpack phù hợp, không phải biến đổi phiên bản Java của một container đã tạo. Builder phải hỗ trợ phiên bản Java yêu cầu. Chốt builder/run image trong CI theo chính sách dự án và kiểm tra tài liệu plugin trước khi thay đổi. [Spring Boot Maven Plugin: OCI image và cấu hình buildpack](https://docs.spring.io/spring-boot/maven-plugin/build-image.html).
+`BP_JVM_VERSION` is a build configuration for the appropriate buildpack, not something that changes the Java version of an already-built container. The builder must support the requested Java version. Pin the builder/run image in CI per project policy and check the plugin documentation before making changes. [Spring Boot Maven Plugin: OCI image and buildpack configuration](https://docs.spring.io/spring-boot/maven-plugin/build-image.html).
 
 ### 8.2. Gradle
 
-Lệnh tương ứng:
+Equivalent command:
 
 ```powershell
 .\gradlew.bat bootBuildImage --imageName=catalog-service:0.1.0
 ```
 
-Nếu cần thiết lập phiên bản Java qua Paketo trong Gradle Groovy DSL:
+If you need to set the Java version via Paketo in Gradle Groovy DSL:
 
 ```groovy
 tasks.named('bootBuildImage') {
@@ -336,88 +336,88 @@ tasks.named('bootBuildImage') {
 }
 ```
 
-`bootBuildImage` cần truy cập Docker daemon; hãy chạy `build` và các kiểm thử cần thiết trước khi coi image là ứng viên phát hành. Buildpacks tạo image có người dùng chạy không phải root, nhưng UID và filesystem layout phụ thuộc builder/run image; không áp dụng UID `10001` của Dockerfile ở trên một cách máy móc. [Spring Boot Gradle Plugin: OCI image](https://docs.spring.io/spring-boot/gradle-plugin/packaging-oci-image.html).
+`bootBuildImage` requires access to the Docker daemon; run `build` and necessary tests before treating the image as a release candidate. Buildpacks produce images with a non-root runtime user, but the UID and filesystem layout depend on the builder/run image; do not mechanically apply the UID `10001` from the Dockerfile above. [Spring Boot Gradle Plugin: OCI image](https://docs.spring.io/spring-boot/gradle-plugin/packaging-oci-image.html).
 
-Khi smoke test image Buildpacks, trước tiên dùng cấu hình JVM mà builder cung cấp; không mặc định thêm `JAVA_TOOL_OPTIONS` dành cho ví dụ Dockerfile. Kiểm tra log khởi động để hiểu cơ chế tính toán bộ nhớ đang dùng.
+When smoke-testing a Buildpacks image, first use the JVM configuration provided by the builder; do not add the `JAVA_TOOL_OPTIONS` meant for the Dockerfile example by default. Check startup logs to understand the memory calculation mechanism in use.
 
-### 8.3. Lựa chọn một đường build cho pipeline
+### 8.3. Choosing a single build path for the pipeline
 
-| Tiêu chí | Dockerfile | Cloud Native Buildpacks |
+| Criterion | Dockerfile | Cloud Native Buildpacks |
 | --- | --- | --- |
-| Ai duy trì Java runtime và bố trí filesystem? | Đội dự án thông qua Dockerfile/base image | Nền tảng builder và run image được lựa chọn |
-| Tùy biến thư viện hệ điều hành | Trực tiếp nhưng phải tự quản lý | Theo khả năng builder/buildpack hoặc nền tảng được mở rộng |
-| Tối ưu layer | Tự thiết kế hoặc dùng layered JAR | Do buildpack xử lý theo khả năng hỗ trợ |
-| Lệnh chính | `docker build` | `spring-boot:build-image` hoặc `bootBuildImage` |
-| Điểm phải chốt | Base image, JAR, Dockerfile, kiến trúc | Builder, run image, buildpack, cấu hình build, kiến trúc |
+| Who maintains the Java runtime and filesystem layout? | Project team via Dockerfile/base image | Selected builder and run image platform |
+| OS library customization | Direct, but must be self-managed | According to builder/buildpack capabilities or extended platform |
+| Layer optimization | Self-designed or using layered JAR | Handled by buildpack according to supported capabilities |
+| Main command | `docker build` | `spring-boot:build-image` or `bootBuildImage` |
+| Things to pin | Base image, JAR, Dockerfile, architecture | Builder, run image, buildpacks, build config, architecture |
 
-Cả hai cách đều tạo image để registry và Kubernetes sử dụng. Chọn một cách chính cho bản phát hành để tránh hai artifact mang cùng tên nhưng có runtime hoặc cách khởi chạy khác nhau.
+Both approaches produce images for registry and Kubernetes use. Choose one primary path for releases to avoid having two artifacts with the same name but different runtimes or launch mechanisms.
 
-## 9. Tách cấu hình, Secret và quyền Kubernetes khỏi image
+## 9. Separating configuration, Secrets, and Kubernetes permissions from the image
 
-### 9.1. Quy tắc build một lần, cung cấp cấu hình khi chạy
+### 9.1. Build-once rule, supply configuration at runtime
 
-| Thông tin | Có thể nằm trong JAR/image? | Nguồn phù hợp khi triển khai |
+| Information | Can it be in the JAR/image? | Appropriate source at deployment |
 | --- | --- | --- |
-| Mã nghiệp vụ, dependency | Có | Build từ mã nguồn đã xác định |
-| Mặc định như cổng HTTP | Có | Có thể được ghi đè theo cấu hình runtime |
-| Địa chỉ endpoint theo môi trường | Tránh gắn cố định | Biến môi trường hoặc ConfigMap |
-| Mật khẩu, private key, token | Không | Secret được cấp khi chạy hoặc hệ thống quản lý bí mật |
-| Kubernetes API token, kubeconfig cá nhân | Không | Danh tính workload do cụm cấp khi cần |
-| Tính năng discovery/config được bật hay tắt | Có mặc định rõ ràng | Cấu hình runtime phù hợp với kiến trúc |
+| Business code, dependencies | Yes | Built from defined source code |
+| Defaults such as HTTP port | Yes | Can be overridden by runtime configuration |
+| Environment-specific endpoint addresses | Avoid hardcoding | Environment variables or ConfigMap |
+| Passwords, private keys, tokens | No | Runtime-injected Secret or secret management system |
+| Kubernetes API tokens, personal kubeconfig | No | Cluster-issued workload identity when needed |
+| Whether discovery/config features are enabled | Have clear defaults | Runtime configuration matching architecture |
 
-Xóa một Secret khỏi layer cuối không xóa nó khỏi các layer trước. Vì vậy không `COPY` Secret vào image rồi `RUN rm`, và không truyền thông tin xác thực runtime bằng build argument hay lưu trong Dockerfile.
+Deleting a Secret in the final layer does not remove it from earlier layers. Therefore, do not `COPY` a Secret into the image and then `RUN rm`, and do not pass runtime credentials via build arguments or store them in the Dockerfile.
 
-Kubernetes có thể đưa ConfigMap vào container bằng biến môi trường hoặc volume. Biến môi trường từ ConfigMap không tự thay đổi trong process đang chạy; file được mount có cơ chế cập nhật riêng, nhưng điều đó không có nghĩa Spring tự đọc lại và bind lại mọi bean. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes can inject a ConfigMap into a container as environment variables or a volume. Environment variables from a ConfigMap do not automatically update in a running process; mounted files have their own update mechanism, but that does not mean Spring automatically rereads and rebinds every bean. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-### 9.2. Nạp file cấu hình bằng Spring Boot
+### 9.2. Loading configuration files with Spring Boot
 
-Nếu Kubernetes mount `application.yaml` vào `/etc/catalog/application.yaml`, ứng dụng có thể nạp file đó bằng biến môi trường:
+If Kubernetes mounts `application.yaml` at `/etc/catalog/application.yaml`, the application can load that file via an environment variable:
 
 ```text
 SPRING_CONFIG_IMPORT=file:/etc/catalog/application.yaml
 ```
 
-Nếu Secret được mount thành các file có tên khóa dưới `/etc/catalog-secrets/`, một cách khác là:
+If a Secret is mounted as key-named files under `/etc/catalog-secrets/`, another approach is:
 
 ```text
 SPRING_CONFIG_IMPORT=configtree:/etc/catalog-secrets/
 ```
 
-Đây là hai ví dụ nạp cấu hình khác nhau; khi cần dùng đồng thời, khai báo các location theo đúng cú pháp của phiên bản Spring Boot. Dùng `optional:` chỉ khi thiếu nguồn đó thật sự được chấp nhận; với cấu hình bắt buộc, để ứng dụng báo lỗi rõ ràng thường dễ vận hành hơn. [Spring Boot: external configuration và configuration tree](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+These are two different configuration loading examples; when needing both simultaneously, declare the locations using the exact syntax of your Spring Boot version. Use `optional:` only when missing that source is genuinely acceptable; for required configuration, letting the application fail clearly is usually easier to operate. [Spring Boot: external configuration and configuration tree](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-### 9.3. Khi nào cần ServiceAccount và RBAC?
+### 9.3. When are ServiceAccount and RBAC needed?
 
-Phân biệt hai đường dữ liệu:
+Distinguish two data paths:
 
-- **Kubernetes cấp dữ liệu vào container:** biến môi trường và volume đã được khai báo trong Pod. Ứng dụng chỉ đọc dữ liệu đã có; không cần tự gọi API để lấy chúng.
-- **Ứng dụng gọi Kubernetes API:** DiscoveryClient hoặc config integration truy cập tài nguyên trên cụm. Khi đó phải cấp danh tính, quyền truy cập theo namespace và loại tài nguyên thực sự dùng.
+- **Kubernetes injects data into the container:** environment variables and volumes declared in the Pod. The application only reads already-present data; it does not need to call the API itself to fetch them.
+- **Application calls the Kubernetes API:** DiscoveryClient or config integration accesses resources on the cluster. In that case, an identity and access permissions scoped to the namespace and actual resource types used must be granted.
 
-Build image không thể tạo RoleBinding cho ứng dụng. Không nhúng kubeconfig của người phát triển để vượt lỗi `Forbidden`, và không cấp quyền quản trị cụm để làm phép smoke test vượt qua.
+Building an image cannot create a RoleBinding for the application. Do not embed a developer's kubeconfig to bypass `Forbidden` errors, and do not grant cluster-admin permissions just to make a smoke test pass.
 
-Configuration Watcher là thành phần quan sát và thông báo thay đổi; việc thêm nó vào kiến trúc không khiến tất cả thuộc tính trong ứng dụng đều có thể refresh. Triển khai watcher, quyền theo dõi và cơ chế nhận cập nhật phải được thiết kế riêng. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher is a component that observes and notifies changes; adding it to the architecture does not make all properties in the application refreshable. Deploying the watcher, watch permissions, and the update reception mechanism must be designed separately. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu chiến lược cập nhật là rollout Pod khi ConfigMap/Secret đổi, vẫn giữ nguyên image; bản triển khai mới khởi động lại để nhận cấu hình mới. Nếu chiến lược là refresh, cần kiểm chứng cụ thể loại bean và thuộc tính nào được cập nhật.
+If the update strategy is Pod rollout when ConfigMap/Secret changes, keep the same image; the new deployment restarts to pick up the new configuration. If the strategy is refresh, explicitly verify which bean types and properties are updated.
 
-## 10. Đưa image đến registry và kiểm chứng trên Kubernetes
+## 10. Pushing the image to a registry and verifying on Kubernetes
 
-### 10.1. Danh tính image và khả năng kéo image
+### 10.1. Image identity and pullability
 
-Image có trên Docker của laptop chưa có nghĩa node Kubernetes có thể chạy được nó. Với cụm dùng registry, ví dụ sau mô tả quy trình đặt tên và push:
+Having an image in Docker on a laptop does not mean a Kubernetes node can run it. For clusters using a registry, the following example illustrates the tagging and pushing process:
 
 ```powershell
 docker tag catalog-service:0.1.0 registry.example.com/training/catalog-service:0.1.0
 docker push registry.example.com/training/catalog-service:0.1.0
 ```
 
-`registry.example.com` là địa chỉ minh họa: thay bằng registry đã được cấp, xác thực bằng cơ chế của registry và cấu hình quyền pull cho cụm nếu cần. Với cụm local, dùng cơ chế load image của loại cụm đó thay cho giả định mọi Docker daemon dùng chung kho image.
+`registry.example.com` is an illustrative address: replace it with your assigned registry, authenticate using the registry's mechanism, and configure pull permissions for the cluster if needed. For local clusters, use that cluster type's image loading mechanism rather than assuming all Docker daemons share the same image store.
 
-Tag là tên có thể trỏ sang nội dung khác; digest xác định nội dung image. Khi phát hành, lưu commit, checksum JAR, nguồn base/builder và digest registry trả về. Dùng tham chiếu `repository@sha256:...` với digest thật nếu cần khóa chính xác nội dung triển khai. `imagePullPolicy: Always` không làm một tag có thể bị ghi đè trở nên bất biến. [Kubernetes: image tag, digest và pull policy](https://kubernetes.io/docs/concepts/containers/images/).
+A tag is a name that can point to different content; a digest identifies image content. When releasing, record the commit, JAR checksum, base/builder source, and the digest returned by the registry. Use a `repository@sha256:...` reference with the actual digest if you need to lock the exact deployed content. `imagePullPolicy: Always` does not make an overwritable tag immutable. [Kubernetes: image tags, digests, and pull policy](https://kubernetes.io/docs/concepts/containers/images/).
 
-Ngoài tên và quyền pull, kiến trúc cũng phải phù hợp. Image chỉ có `linux/amd64` không mặc nhiên chạy được trên node ARM64. Chọn build đúng kiến trúc hoặc xuất bản multi-platform image bằng công cụ được pipeline hỗ trợ.
+Beyond name and pull permissions, architecture must also match. A `linux/amd64`-only image will not automatically run on an ARM64 node. Build for the right architecture or publish a multi-platform image using pipeline-supported tooling.
 
-### 10.2. Một Deployment kiểm chứng hợp đồng chạy
+### 10.2. A Deployment verifying the runtime contract
 
-Manifest sau dùng **image Dockerfile với UID 10001** và đường cấu hình bằng biến môi trường/file; không bật tích hợp gọi Kubernetes API. Nó minh họa hợp đồng chạy của gói ứng dụng, không phải manifest đầy đủ cho mọi trường hợp Spring Cloud Kubernetes.
+The following manifest uses the **Dockerfile image with UID 10001** and the environment variable/file configuration path; it does not enable Kubernetes API calling integrations. It illustrates the runtime contract of the packaged application, not a complete manifest for all Spring Cloud Kubernetes cases.
 
 ```yaml
 apiVersion: apps/v1
@@ -493,23 +493,23 @@ spec:
             sizeLimit: 128Mi
 ```
 
-Thay tên image trước khi triển khai. Cấu hình `readOnlyRootFilesystem` yêu cầu ứng dụng chỉ ghi ở mount được cấp, chẳng hạn `/tmp` trong demo. Nếu thư viện cần thư mục ghi khác, bổ sung volume phù hợp; không mặc định chuyển toàn bộ process về root. [Kubernetes: security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
+Replace the image name before deploying. The `readOnlyRootFilesystem` setting requires the application to write only to provided mounts, such as `/tmp` in the demo. If a library needs another writable directory, add an appropriate volume; do not default to switching the whole process back to root. [Kubernetes: security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/).
 
-Nếu ứng dụng cần gọi Kubernetes API, thay đổi hợp đồng này: dùng ServiceAccount riêng, bật cơ chế cấp token phù hợp, gắn Role/RoleBinding tối thiểu và bật lại đúng tính năng. Nếu thay bằng image Buildpacks, kiểm tra lại UID, thư mục cần ghi và thiết lập bộ nhớ theo image đó.
+If the application needs to call the Kubernetes API, change this contract: use a dedicated ServiceAccount, enable appropriate token mounting, attach minimal Role/RoleBinding, and re-enable the right features. If switching to a Buildpacks image, recheck the UID, writable directories, and memory settings according to that image.
 
-Ba probe có mục đích khác nhau:
+The three probes serve different purposes:
 
-- `startupProbe` cho phép ứng dụng có thời gian khởi động trước khi các probe còn lại bắt đầu hoạt động.
-- `readinessProbe` mô tả khả năng nhận traffic; thất bại readiness không tự yêu cầu restart container.
-- `livenessProbe` phát hiện tình trạng cần khởi động lại; tránh ràng buộc nó với database hoặc Kubernetes API bên ngoài.
+- `startupProbe` gives the application time to start before the other probes begin operating.
+- `readinessProbe` describes ability to receive traffic; a readiness failure does not trigger a container restart.
+- `livenessProbe` detects a state requiring a restart; avoid coupling it to external databases or the Kubernetes API.
 
-Ví dụ dùng chung cổng ứng dụng cho Actuator để phép thử chạm tới HTTP server đang phục vụ request. Nếu tách management port, cần cân nhắc việc health vẫn trả lời trong khi cổng nghiệp vụ bị lỗi. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+The example shares the application port for Actuator so probes hit the HTTP server serving requests. If separating the management port, consider that health might still respond while the business port is broken. [Spring Boot: Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Entrypoint trực tiếp tới Java giúp nhận `SIGTERM`. Timeout graceful shutdown của demo là 20 giây, còn thời gian chờ Pod là 30 giây. Đây chỉ là ngân sách minh họa: ứng dụng thực tế có thể có nhiều shutdown phase và còn thời gian lan truyền thay đổi endpoint. Đo thời gian kết thúc trước khi quyết định cấu hình. [Spring Boot: graceful shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
+A direct entrypoint to Java allows receiving `SIGTERM`. The demo's graceful shutdown timeout is 20 seconds, while the Pod termination grace period is 30 seconds. This is only an illustrative budget: real applications may have multiple shutdown phases and endpoint propagation delays. Measure shutdown time before deciding on configuration. [Spring Boot: graceful shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
 
-### 10.3. Quan sát lần chạy đầu
+### 10.3. Observing the first run
 
-Giả sử manifest được lưu thành `catalog-deployment.yaml` trong dự án thực hành và namespace `training` đã tồn tại:
+Assuming the manifest is saved as `catalog-deployment.yaml` in the practice project and namespace `training` already exists:
 
 ```powershell
 kubectl apply -n training -f .\catalog-deployment.yaml
@@ -519,74 +519,74 @@ kubectl logs -n training deployment/catalog-service
 kubectl port-forward -n training deployment/catalog-service 8080:8080
 ```
 
-Từ terminal thứ hai, gọi lại endpoint readiness trên `localhost:8080`. `port-forward` chỉ giúp kiểm chứng HTTP trong phép thử này; nó không chứng minh Kubernetes Service, DNS hoặc tuyến ingress đã được cấu hình đúng.
+From a second terminal, call the readiness endpoint again on `localhost:8080`. `port-forward` only helps verify HTTP in this test; it does not prove that a Kubernetes Service, DNS, or ingress route is configured properly.
 
-Nếu Pod không hoạt động, lấy tên Pod từ kết quả `get pods`, rồi xem `kubectl describe pod -n training <pod-name>` và log của container. Chẩn đoán theo giai đoạn sẽ nhanh hơn đổi dependency hoặc tăng quyền ngay lập tức.
+If the Pod does not work, get the Pod name from `get pods`, then inspect `kubectl describe pod -n training <pod-name>` and container logs. Diagnosing by stage is faster than immediately changing dependencies or increasing permissions.
 
-## 11. Các lỗi thường gặp và cách khoanh vùng
+## 11. Common errors and how to isolate them
 
-| Triệu chứng | Giai đoạn thường cần xem trước | Kiểm tra cụ thể |
+| Symptom | Stage to check first | Specific check |
 | --- | --- | --- |
-| `no main manifest attribute` | Chọn artifact hoặc cấu hình build | Đã lấy executable JAR chưa? Maven đã repackage hay Gradle đã chạy bootJar chưa? |
-| Thiếu class khi chạy ngoài IDE | Dependency runtime | Dependency có bị đánh dấu sai scope/configuration không? JAR có các thư viện cần thiết không? |
-| `UnsupportedClassVersionError` | Java runtime | Java chạy container có tương thích bytecode đã biên dịch không? |
-| Build Docker không tìm thấy JAR | Đầu vào build | Đã build chưa? Build context, tên artifact và `.dockerignore` có đúng không? |
-| Buildpacks không kết nối Docker | Công cụ build image | Docker daemon có chạy và context có truy cập được không? |
-| `ImagePullBackOff` | Phân phối image | Tên/digest có tồn tại, quyền pull và kết nối registry có đúng không? |
-| `exec format error` | Kiến trúc image | OS/CPU của image có khớp node không? |
-| Container khởi động rồi thoát | Khởi tạo ứng dụng | Đọc log lỗi cấu hình, dependency bên ngoài và working directory |
-| `Forbidden` từ Kubernetes API | Danh tính và RBAC | ServiceAccount, namespace và quyền đúng loại tài nguyên; image build không cấp các quyền này |
-| `Permission denied` | Quyền filesystem | UID thực tế có đọc JAR và ghi được vào đúng volume không? |
-| Container bị `OOMKilled` | Bộ nhớ Pod/process | Giới hạn container, heap và bộ nhớ ngoài heap; xem trạng thái kết thúc và số liệu thực tế |
-| Readiness `404`, `401` hoặc timeout | Hợp đồng HTTP | Cổng, path, starter Actuator, security và thời gian khởi động |
-| Đổi ConfigMap nhưng giá trị vẫn cũ | Chiến lược cập nhật cấu hình | Đang dùng env hay file? Có refresh được thiết kế không, hay cần rollout? |
+| `no main manifest attribute` | Artifact selection or build config | Did you grab the executable JAR? Did Maven run repackage or Gradle run bootJar? |
+| Missing class when running outside IDE | Runtime dependencies | Is a dependency marked with the wrong scope/configuration? Does the JAR contain needed libraries? |
+| `UnsupportedClassVersionError` | Java runtime | Is the container's Java compatible with the compiled bytecode? |
+| Docker build cannot find JAR | Build inputs | Has it been built? Are build context, artifact name, and `.dockerignore` right? |
+| Buildpacks cannot connect to Docker | Image build tool | Is Docker daemon running and is context accessible? |
+| `ImagePullBackOff` | Image distribution | Does the name/digest exist, are pull permissions and registry connectivity right? |
+| `exec format error` | Image architecture | Does the image OS/CPU match the node? |
+| Container starts then exits | Application startup | Read configuration error logs, external dependencies, and working directory |
+| `Forbidden` from Kubernetes API | Identity and RBAC | ServiceAccount, namespace, and permissions for the right resource types; image build does not grant these |
+| `Permission denied` | Filesystem permissions | Can the actual UID read the JAR and write to the right volume? |
+| Container gets `OOMKilled` | Pod/process memory | Container limit, heap, and off-heap memory; inspect termination state and actual metrics |
+| Readiness `404`, `401`, or timeout | HTTP contract | Port, path, Actuator starter, security, and startup time |
+| ConfigMap changed but value stays old | Config update strategy | Using env or files? Is refresh designed, or is a rollout needed? |
 
-Không kết luận “container image bị lỗi” chỉ vì Pod không Ready. Image có thể hoàn toàn chạy được nhưng thiếu Secret, không được cấp quyền API hoặc không kết nối được dependency trên mạng của cụm.
+Do not conclude "the container image is broken" just because a Pod is not Ready. The image might be completely runnable yet lack a Secret, lack API permissions, or fail to reach a dependency on the cluster network.
 
-## 12. Bài thực hành hoàn chỉnh
+## 12. Complete hands-on exercise
 
-Thực hiện theo một đường build duy nhất để có thể giải thích nguồn gốc của image cuối:
+Follow a single build path so you can explain the provenance of the final image:
 
-1. Chọn Maven hoặc Gradle, ghi rõ Java và bộ phiên bản Spring Boot/Spring Cloud tương thích của dự án.
-2. Dùng web và Actuator cho phép thử; chỉ thêm starter Spring Cloud Kubernetes khi có một nhu cầu đã xác định.
-3. Build kèm kiểm thử, xác định đúng executable JAR, chạy bằng `java -jar` và gọi readiness.
-4. Chọn Dockerfile hoặc Buildpacks; tạo image với tag gắn được với commit, rồi smoke test image.
-5. Ghi lại Java runtime, người dùng chạy, entrypoint, cổng và thư mục cần ghi của image.
-6. Chạy cùng image hai lần với một cấu hình không nhạy cảm khác nhau, chẳng hạn `SERVER_PORT`; đổi port mapping tương ứng và xác nhận không cần build lại.
-7. Đưa image lên registry hoặc load vào cụm local bằng cơ chế phù hợp, sau đó kiểm chứng Pod và health endpoint.
-8. Nếu tích hợp Kubernetes API, kiểm chứng riêng ServiceAccount/RBAC và chức năng discovery/config; kết quả health không thay thế phép thử chức năng này.
-9. Dừng một container hoặc thay Pod để quan sát shutdown, đối chiếu với ngân sách thời gian kết thúc.
+1. Choose Maven or Gradle, explicitly recording the project's Java and compatible Spring Boot/Spring Cloud versions.
+2. Use web and Actuator for the test; only add Spring Cloud Kubernetes starters when an identified need exists.
+3. Build with tests, identify the right executable JAR, run with `java -jar`, and call readiness.
+4. Choose Dockerfile or Buildpacks; build an image with a tag tied to the commit, then smoke test the image.
+5. Record the image's Java runtime, runtime user, entrypoint, port, and required writable directories.
+6. Run the same image twice with a different non-sensitive configuration, such as `SERVER_PORT`; adjust port mapping accordingly and confirm no rebuild is needed.
+7. Push the image to a registry or load it into a local cluster via the appropriate mechanism, then verify the Pod and health endpoints.
+8. If integrating the Kubernetes API, separately verify ServiceAccount/RBAC and discovery/config behavior; health results do not substitute for this functional test.
+9. Stop a container or replace a Pod to observe shutdown, comparing against the termination time budget.
 
-Ví dụ bước 6 cho image đã chọn:
+Example of step 6 for the chosen image:
 
 ```powershell
 docker run --rm -p 8081:8081 -e SERVER_PORT=8081 catalog-service:0.1.0
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-RestMethod http://localhost:8081/actuator/health/readiness
 ```
 
-Image ID không thay đổi khi chỉ truyền biến môi trường khác. Ngược lại, thay dependency hoặc mã Java phải tạo artifact/image mới. Đây là ranh giới cần hiểu trước khi đưa ConfigMap, Secret và Configuration Watcher vào bài toán vận hành.
+The Image ID does not change when only passing different environment variables. Conversely, changing dependencies or Java code must produce a new artifact/image. This is the boundary to understand before introducing ConfigMap, Secret, and Configuration Watcher into operations.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Có một executable JAR chạy được ngoài IDE và xác định được artifact nguồn.
-- Có một image chạy bằng người dùng không phải root, health endpoint truy cập được và có hợp đồng cấu hình rõ ràng.
-- Không chứa Secret hoặc kubeconfig cá nhân trong JAR, image hoặc cấu hình build.
-- Có bằng chứng image dùng cùng nội dung qua các môi trường, cùng thông tin tag/digest phục vụ truy vết.
-- Phân biệt được lỗi đóng gói, lỗi phân phối image, lỗi cấu hình runtime và lỗi RBAC.
-- Giải thích được tại sao ứng dụng chọn hoặc không chọn DiscoveryClient, config starter, Spring Cloud LoadBalancer và Configuration Watcher.
+- Have an executable JAR runnable outside the IDE with an identified source artifact.
+- Have an image running as a non-root user, with accessible health endpoints and a clear configuration contract.
+- No Secrets or personal kubeconfig inside the JAR, image, or build configuration.
+- Have evidence that the image uses the same content across environments, along with tag/digest info for traceability.
+- Distinguish packaging errors, image distribution errors, runtime configuration errors, and RBAC errors.
+- Explain why the application selects or omits DiscoveryClient, config starter, Spring Cloud LoadBalancer, and Configuration Watcher.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao chạy tốt trong IDE không chứng minh `target/catalog-service.jar` là executable JAR hợp lệ?
-2. Khi `catalog-service.jar.original` và `catalog-service.jar` cùng tồn tại, bạn lấy file nào cho Dockerfile? Dựa vào điều gì?
-3. Vì sao thêm `EXPOSE 8080` không khiến trình duyệt tự truy cập được ứng dụng trong container?
-4. Nếu gọi được Kubernetes Service qua DNS, khi nào mới cần thêm DiscoveryClient?
-5. Vì sao cùng image vẫn có thể chạy sai ở môi trường khác dù checksum image giống nhau?
-6. ConfigMap đã đổi nhưng process dùng biến môi trường vẫn đọc giá trị cũ: cần xử lý ở bước build hay chiến lược cập nhật runtime?
-7. Vì sao đổi một dòng mã Java vẫn có thể làm Docker phải truyền lại một layer lớn khi dùng Dockerfile tối thiểu?
-8. Nếu readiness thành công nhưng DiscoveryClient bị `Forbidden`, những kết quả này cho biết hai điều khác nhau nào?
+1. Why does running well in the IDE not prove `target/catalog-service.jar` is a valid executable JAR?
+2. When both `catalog-service.jar.original` and `catalog-service.jar` exist, which file do you take for the Dockerfile? Based on what?
+3. Why does adding `EXPOSE 8080` not make the browser automatically able to reach the application inside the container?
+4. If a Kubernetes Service can be called via DNS, when is adding DiscoveryClient actually needed?
+5. Why can the same image still behave wrong in another environment even when the image checksum is identical?
+6. A ConfigMap changed, yet the process using environment variables still reads the old value: should this be handled at the build step or via runtime update strategy?
+7. Why can changing one line of Java code still cause Docker to re-transfer a large layer when using a minimal Dockerfile?
+8. If readiness succeeds but DiscoveryClient gets `Forbidden`, what two different things do these results tell you?

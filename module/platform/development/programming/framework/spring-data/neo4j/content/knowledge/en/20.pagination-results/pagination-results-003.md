@@ -1,14 +1,14 @@
-# Thứ tự ổn định và khóa phụ khi nhiều node cùng giá trị sắp xếp
+# Deterministic ordering and tie-breaker keys when multiple nodes share the same sort value
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Khi phân trang kết quả từ Neo4j, việc chọn đúng `SKIP` và `LIMIT` chưa đủ để bảo đảm các trang nhất quán. Nếu nhiều node có cùng giá trị sắp xếp, database có thể trả chúng theo thứ tự khác nhau giữa các lần thực thi khi truy vấn không quy định thêm tiêu chí phân biệt. Kết quả là một node có thể xuất hiện ở hai trang hoặc bị bỏ qua khi người dùng chuyển trang.
+When paginating results from Neo4j, choosing the right `SKIP` and `LIMIT` is not enough to guarantee consistent pages. If multiple nodes share the same sort value, the database can return them in different orders across executions when the query does not specify an additional distinguishing criterion. As a result, a node may appear on two pages or be skipped as the user moves between pages.
 
-Với Spring Data Neo4j (SDN), hãy thiết kế thứ tự có tính xác định bằng cách kết hợp tiêu chí nghiệp vụ với một khóa phụ duy nhất. Bài học này giải thích vì sao cần khóa phụ, cách áp dụng với derived query và custom Cypher, cách kiểm thử ranh giới trang, và khi nào nên chuyển từ phân trang theo offset sang phân trang theo cursor (keyset).
+With Spring Data Neo4j (SDN), design a deterministic order by combining business criteria with a unique secondary key. This lesson explains why a secondary key is needed, how to apply it with derived queries and custom Cypher, how to test page boundaries, and when to switch from offset pagination to cursor (keyset) pagination.
 
-## 1. Vì sao ORDER BY một thuộc tính có thể chưa đủ?
+## 1. Why is ORDER BY on a single property sometimes not enough?
 
-Giả sử trang quản trị hiển thị khách hàng theo thời điểm tạo mới nhất. Nhiều khách hàng có thể được tạo trong cùng một giây, nên truy vấn chỉ sắp xếp theo `createdAt`:
+Suppose an admin page displays customers ordered by newest creation timestamp. Many customers can be created within the same second, so the query sorts only by `createdAt`:
 
 ```cypher
 MATCH (c:Customer)
@@ -18,9 +18,9 @@ SKIP 0
 LIMIT 3
 ```
 
-Nếu nhiều node có cùng `createdAt`, Cypher không có tiêu chí để xác định node nào đứng trước node nào trong nhóm có giá trị bằng nhau. Neo4j không cam kết thứ tự ổn định giữa các node có cùng giá trị sort khi truy vấn không chỉ định thêm tiêu chí.
+If multiple nodes share the same `createdAt`, Cypher has no criterion to decide which node comes before another within the group of equal values. Neo4j does not guarantee a deterministic order among nodes with the same sort value when the query does not specify an additional criterion.
 
-Ví dụ có năm khách hàng cùng thời điểm tạo:
+For example, suppose five customers have the same creation timestamp:
 
 | Customer | createdAt |
 |---|---|
@@ -30,13 +30,13 @@ Ví dụ có năm khách hàng cùng thời điểm tạo:
 | C-104 | 2026-11-20T09:00:00 |
 | C-105 | 2026-11-20T09:00:00 |
 
-Với kích thước trang là ba, truy vấn chỉ sắp xếp theo `createdAt` có thể chọn ba node bất kỳ trong nhóm cùng thời điểm cho trang đầu. Khi chạy lại để lấy trang kế tiếp, thứ tự nội bộ của nhóm có thể khác. Một node đã xuất hiện ở trang đầu có thể bị đẩy sang trang sau, hoặc một node chưa từng xuất hiện bị bỏ qua do vị trí bị thay đổi.
+With a page size of three, a query sorted only by `createdAt` can pick any three nodes from the equal-timestamp group for the first page. When re-run to fetch the next page, the internal order of that group may differ. A node that already appeared on the first page may be pushed to a later page, or a node that never appeared may be skipped due to its shifted position.
 
-**Thứ tự ổn định cần tạo ra một thứ tự toàn phần (total order)** cho tập kết quả. Khi giá trị của tiêu chí chính bằng nhau, cần thêm tiêu chí phụ để phân biệt các node.
+**Deterministic ordering must establish a total order** over the result set. When values of the primary criterion are equal, a secondary criterion is needed to distinguish the nodes.
 
-## 2. Thêm khóa phụ duy nhất vào ORDER BY
+## 2. Adding a unique secondary key to ORDER BY
 
-Một cách phổ biến là sắp xếp theo tiêu chí nghiệp vụ trước, sau đó theo ID duy nhất:
+A common approach is to sort by the business criterion first, followed by a unique ID:
 
 ```cypher
 MATCH (c:Customer)
@@ -46,14 +46,14 @@ SKIP 0
 LIMIT 3
 ```
 
-Thứ tự trên có hai tầng:
+This ordering has two levels:
 
-1. `createdAt DESC`: khách hàng mới hơn đứng trước.
-2. `id ASC`: nếu hai khách hàng có cùng thời điểm tạo, ID tăng dần quyết định thứ tự giữa chúng.
+1. `createdAt DESC`: newer customers come first.
+2. `id ASC`: if two customers share the same creation timestamp, ascending ID determines the order between them.
 
-Khi `id` duy nhất và không null, mỗi node có vị trí phân biệt trong thứ tự kết quả. Cùng một tập dữ liệu và cùng điều kiện truy vấn sẽ tạo ra thứ tự nhất quán giữa các lần đọc.
+When `id` is unique and non-null, every node has a distinct position in the result order. The same dataset and the same query conditions will produce a consistent order across reads.
 
-Trong mô hình Java, có thể khai báo ID ứng dụng được lưu thành property trên node:
+In the Java model, you can declare an application-assigned ID stored as a property on the node:
 
 ```java
 @Node("Customer")
@@ -68,13 +68,13 @@ public class Customer {
 
     private LocalDateTime createdAt;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Ví dụ dùng ID do ứng dụng cung cấp, không dùng `@GeneratedValue` cho trường `id`. Khi đó, ID được lưu như một property của node và có thể dùng làm khóa phụ trong Cypher. Ứng dụng phải cấp ID ổn định, không null và duy nhất.
+The example uses an application-provided ID rather than `@GeneratedValue` for the `id` field. In that case, the ID is stored as a node property and can be used as a secondary key in Cypher. The application must assign stable, non-null, unique IDs.
 
-Tạo uniqueness constraint để Neo4j bảo vệ quy tắc này:
+Create a uniqueness constraint so Neo4j enforces this rule:
 
 ```cypher
 CREATE CONSTRAINT customer_id_unique IF NOT EXISTS
@@ -82,13 +82,13 @@ FOR (c:Customer)
 REQUIRE c.id IS UNIQUE;
 ```
 
-Constraint cần được tạo sau khi dữ liệu hiện có đã đáp ứng điều kiện duy nhất. Nếu ID được sinh theo cơ chế khác, hãy chọn property nghiệp vụ thực sự được lưu trên node và được bảo đảm duy nhất làm khóa phụ.
+The constraint should be created after existing data already satisfies the uniqueness requirement. If IDs are generated via a different mechanism, choose a business property actually stored on the node and guaranteed to be unique as the secondary key.
 
-Không nên dùng một property có thể trùng như `name`, `city` hoặc `status` làm tiêu chí cuối cùng rồi giả định thứ tự đã ổn định. Khóa phụ cuối cùng cần phân biệt được từng node trong tập kết quả.
+Do not use a property that can have duplicates such as `name`, `city`, or `status` as the final criterion and assume the ordering is deterministic. The final tie-breaker key must uniquely distinguish every node in the result set.
 
-## 3. Chọn thứ tự nhiều tiêu chí theo quy tắc nghiệp vụ
+## 3. Choosing multi-criteria ordering based on business rules
 
-Khóa phụ không nhất thiết phải là tiêu chí thứ hai. Có thể có nhiều tiêu chí nghiệp vụ trước khóa duy nhất cuối cùng:
+The secondary key does not have to be the second criterion. There can be multiple business criteria before the final unique key:
 
 ```cypher
 MATCH (c:Customer)
@@ -99,31 +99,31 @@ ORDER BY c.createdAt DESC,
          c.id ASC
 ```
 
-Thứ tự được áp dụng lần lượt:
+Ordering is applied sequentially:
 
-- Thời điểm tạo mới nhất trước.
-- Nếu cùng thời điểm, tên theo thứ tự tăng dần.
-- Nếu cả thời điểm và tên cùng bằng nhau, ID duy nhất quyết định thứ tự cuối cùng.
+- Newest creation timestamp first.
+- If timestamps match, name in ascending order.
+- If both timestamp and name match, the unique ID determines the final order.
 
-Các tiêu chí phụ cần phản ánh yêu cầu hiển thị. Nếu người dùng mong đợi nhóm theo trạng thái trước, hãy đặt `status` ở vị trí đầu tiên; nếu cần khách hàng mới nhất trước, đặt `createdAt DESC` đầu tiên. Khóa duy nhất thường nằm cuối danh sách để phá hòa giữa các node còn bằng nhau.
+Secondary criteria should reflect display requirements. If users expect grouping by status first, place `status` first; if newest customers are needed first, place `createdAt DESC` first. The unique key typically sits at the end of the list to break ties among remaining equal nodes.
 
-Hướng sắp xếp của từng tiêu chí có thể khác nhau. Ví dụ:
+Sort directions can differ across criteria. For example:
 
 ```cypher
 ORDER BY c.status ASC, c.createdAt DESC, c.id ASC
 ```
 
-Hãy ghi rõ `ASC` hoặc `DESC` để người đọc hiểu thứ tự. Mặc dù Cypher có hướng mặc định, viết tường minh giúp tránh hiểu nhầm khi truy vấn có nhiều tiêu chí.
+Explicitly write `ASC` or `DESC` so readers understand the order. Even though Cypher has a default direction, writing it explicitly avoids misunderstandings when queries have multiple criteria.
 
-### Giá trị null và tiêu chí sắp xếp
+### Null values and sort criteria
 
-Nếu property sắp xếp có thể là `null`, cần xác định vị trí của các node thiếu giá trị theo quy tắc sắp xếp null của Cypher trong phiên bản Neo4j đang dùng. Hãy kiểm tra tài liệu và kiểm thử dữ liệu thực tế. Nếu nghiệp vụ cần thứ tự rõ ràng, nên yêu cầu property chính có giá trị hoặc chuẩn hóa giá trị trước khi lưu.
+If a sort property can be `null`, determine where nodes missing values appear according to Cypher's null-sorting rules in the Neo4j version in use. Check the documentation and test with real data. If business rules require a strict order, require the primary property to be populated or normalize values before saving.
 
-Khóa phụ duy nhất chỉ giải quyết trường hợp các tiêu chí trước đó bằng nhau. Nó không thay thế quy tắc nghiệp vụ cho dữ liệu null hoặc sai định dạng.
+A unique secondary key only resolves cases where preceding criteria are equal. It does not replace business rules for null or malformed data.
 
-## 4. Sắp xếp với derived query và Pageable
+## 4. Sorting with derived queries and Pageable
 
-Với derived query, có thể truyền `Pageable` kèm `Sort`. Spring Data sử dụng tên property trong domain model Java để tạo thứ tự.
+With derived queries, you can pass `Pageable` with `Sort`. Spring Data uses property names in the Java domain model to build the ordering.
 
 Repository:
 
@@ -135,7 +135,7 @@ public interface CustomerRepository
 }
 ```
 
-Tạo yêu cầu trang đầu tiên với hai tiêu chí sắp xếp:
+Creating a request for the first page with two sort criteria:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -151,15 +151,15 @@ Page<Customer> page =
         customerRepository.findByStatus("ACTIVE", pageable);
 ```
 
-`PageRequest.of` dùng chỉ số trang bắt đầu từ 0. `Sort.Order.desc("createdAt")` đặt thời điểm tạo mới nhất lên trước; `Sort.Order.asc("id")` phá hòa bằng ID.
+`PageRequest.of` uses a zero-based page index. `Sort.Order.desc("createdAt")` places the newest creation timestamps first; `Sort.Order.asc("id")` breaks ties by ID.
 
-Tên trong `Sort` là property Java của entity, không phải tên label hoặc relationship type. Nếu property Java được ánh xạ sang tên khác trong Neo4j bằng `@Property`, hãy dùng tên Java trong `Sort`.
+Names in `Sort` are Java properties of the entity, not label or relationship type names. If a Java property is mapped to a different name in Neo4j via `@Property`, use the Java name in `Sort`.
 
-Khi người dùng chọn cột sắp xếp trên giao diện, hãy giới hạn các lựa chọn vào danh sách property hợp lệ của API. Không ghép trực tiếp chuỗi sort tùy ý từ request vào Cypher. Với derived query, chuyển lựa chọn hợp lệ thành `Sort`; với custom query, dùng các mẫu truy vấn đã định nghĩa rõ ràng cho từng kiểu sắp xếp.
+When users choose a sort column in the UI, restrict choices to an API allowlist of valid properties. Never concatenate arbitrary sort strings from requests directly into Cypher. For derived queries, map valid choices to `Sort`; for custom queries, use clearly predefined query patterns for each sort option.
 
-## 5. Viết thứ tự ổn định trong custom Cypher
+## 5. Writing deterministic ordering in custom Cypher
 
-Với custom query, viết đầy đủ `ORDER BY` trong câu Cypher. Ví dụ repository trả về một trang khách hàng theo trạng thái:
+With custom queries, write the full `ORDER BY` inside the Cypher query. Example repository returning a page of customers by status:
 
 ```java
 public interface CustomerRepository
@@ -181,16 +181,16 @@ public interface CustomerRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- `ORDER BY c.createdAt DESC, c.id ASC` tạo thứ tự toàn phần.
-- `SKIP $skip` bỏ qua số node thuộc các trang trước.
-- `LIMIT $limit` giới hạn số node của trang hiện tại.
-- `countQuery` đếm tổng số khách hàng thỏa điều kiện để tạo metadata cho `Page`.
+- `ORDER BY c.createdAt DESC, c.id ASC` creates a total order.
+- `SKIP $skip` skips the number of nodes belonging to previous pages.
+- `LIMIT $limit` limits the number of nodes on the current page.
+- `countQuery` counts the total matching customers to build metadata for `Page`.
 
-Khi gọi custom query này, hãy truyền `Pageable` không kèm sort vì thứ tự đã được viết tường minh trong Cypher. SDN dùng thông tin trang để cung cấp các giá trị skip và limit; không nên giả định framework sẽ tự chèn sort trong `Pageable` vào câu Cypher tùy chỉnh.
+When calling this custom query, pass an unsorted `Pageable` because the order is explicitly written in Cypher. SDN uses the page information to supply skip and limit values; do not assume the framework will automatically inject sorting from `Pageable` into a custom Cypher query.
 
-Ví dụ gọi trang đầu:
+Example fetching the first page:
 
 ```java
 Pageable pageable = PageRequest.of(0, 20);
@@ -198,7 +198,7 @@ Page<Customer> firstPage =
         customerRepository.findCustomerPageByStatus("ACTIVE", pageable);
 ```
 
-Trang tiếp theo dùng chỉ số trang 1:
+The next page uses page index 1:
 
 ```java
 Pageable pageable = PageRequest.of(1, 20);
@@ -206,11 +206,11 @@ Page<Customer> secondPage =
         customerRepository.findCustomerPageByStatus("ACTIVE", pageable);
 ```
 
-Cả hai lần gọi đều dùng cùng một thứ tự `createdAt DESC, id ASC`. Nếu điều kiện lọc có traversal relationship làm một node gốc xuất hiện nhiều lần, hãy khử trùng node trong query lấy dữ liệu và bảo đảm `countQuery` đếm cùng tập node duy nhất. Nếu không, tổng số phần tử của `Page` có thể không khớp số entity thực tế.
+Both calls use the exact same `createdAt DESC, id ASC` ordering. If the filter condition includes relationship traversals that cause a root node to appear multiple times, deduplicate nodes in the data query and ensure `countQuery` counts the same unique node set. Otherwise, `Page`'s total elements may not match the actual number of entities.
 
-### Dùng Slice khi không cần tổng số phần tử
+### Using Slice when total element count is not needed
 
-Nếu giao diện chỉ cần biết có trang tiếp theo hay không, có thể dùng `Slice<Customer>`:
+If the UI only needs to know whether a next page exists, you can use `Slice<Customer>`:
 
 ```java
 @Query(
@@ -225,35 +225,35 @@ Slice<Customer> findCustomerSliceByStatus(
         Pageable pageable);
 ```
 
-Slice không cần truy vấn đếm tổng số phần tử. Thứ tự vẫn phải ổn định; việc dùng Slice không loại bỏ yêu cầu khóa phụ.
+Slice does not need a count query for total elements. The ordering must still be deterministic; using Slice does not remove the need for a secondary key.
 
-## 6. Vì sao khóa phụ quan trọng ở ranh giới trang?
+## 6. Why does the secondary key matter at page boundaries?
 
-Giả sử kích thước trang là hai và có bốn khách hàng cùng `createdAt`. Nếu chỉ sắp xếp theo thời gian, hai lần truy vấn có thể tạo ra thứ tự khác nhau trong nhóm bằng nhau.
+Suppose the page size is two and four customers share the same `createdAt`. If you sort only by timestamp, two queries can produce different orders within the equal group.
 
-Với thứ tự `createdAt DESC, id ASC`, thứ tự được xác định rõ:
+With `createdAt DESC, id ASC`, the order is clearly defined:
 
-| Vị trí | Customer | createdAt | id |
+| Position | Customer | createdAt | id |
 |---:|---|---|---|
 | 1 | An | 09:00 | C-101 |
-| 2 | Bình | 09:00 | C-102 |
+| 2 | Binh | 09:00 | C-102 |
 | 3 | Chi | 09:00 | C-103 |
-| 4 | Dũng | 09:00 | C-104 |
+| 4 | Dung | 09:00 | C-104 |
 
-Khi `LIMIT 2`:
+With `LIMIT 2`:
 
-- Trang 0: C-101, C-102.
-- Trang 1 với `SKIP 2 LIMIT 2`: C-103, C-104.
+- Page 0: C-101, C-102.
+- Page 1 with `SKIP 2 LIMIT 2`: C-103, C-104.
 
-Vì thứ tự trong nhóm cùng thời điểm đã được phá hòa bằng ID, hai trang không phụ thuộc vào thứ tự nội bộ không xác định của database.
+Because ties within the same timestamp group are broken by ID, the two pages do not depend on the database's non-deterministic internal order.
 
-Nếu thiếu khóa phụ, một lần chạy có thể trả C-103 và C-101 ở trang đầu, còn lần khác trả C-102 và C-103. Khi ứng dụng kết hợp hai trang được tải ở hai thời điểm, C-103 có thể bị lặp và C-102 bị thiếu.
+Without a secondary key, one execution might return C-103 and C-101 on the first page, while another returns C-102 and C-103. When the application combines two pages loaded at different times, C-103 may be duplicated and C-102 missed.
 
-Khóa phụ tạo thứ tự xác định cho cùng một tập dữ liệu. Tuy nhiên, nó chưa bảo đảm người dùng duyệt qua một snapshot bất biến nếu graph tiếp tục được ghi trong lúc họ chuyển trang.
+The secondary key establishes a deterministic order for an unchanged dataset. However, it still does not guarantee that users traverse an immutable snapshot if the graph continues to receive writes while they flip pages.
 
-## 7. Giới hạn của offset pagination khi dữ liệu thay đổi
+## 7. Limitations of offset pagination when data changes
 
-Phân trang theo offset dùng vị trí trong danh sách đã sắp xếp:
+Offset pagination uses position within the sorted list:
 
 ```cypher
 ORDER BY c.createdAt DESC, c.id ASC
@@ -261,35 +261,35 @@ SKIP 20
 LIMIT 20
 ```
 
-Giả sử người dùng vừa xem trang đầu, sau đó một khách hàng mới được thêm vào đầu danh sách trước khi họ yêu cầu trang thứ hai. Các vị trí phía sau bị dịch chuyển một đơn vị. Trang thứ hai có thể lặp lại node cuối trang đầu hoặc bỏ sót một node.
+Suppose a user has just viewed the first page, and then a new customer is inserted at the top of the list before they request the second page. Subsequent positions shift by one. The second page may repeat the last node from the first page or miss a node.
 
-Khóa phụ duy nhất giải quyết sự không xác định khi các giá trị sắp xếp bằng nhau, nhưng không ngăn các vị trí thay đổi khi node được thêm, xóa hoặc cập nhật giữa hai request.
+A unique secondary key resolves non-determinism when sort values are equal, but it does not prevent positions from shifting when nodes are added, deleted, or updated between two requests.
 
-Offset pagination vẫn phù hợp khi:
+Offset pagination remains appropriate when:
 
-- Tập dữ liệu ít thay đổi trong khoảng thời gian người dùng duyệt.
-- Người dùng cần nhảy đến một trang bất kỳ.
-- API cần tổng số phần tử và số trang.
-- Dataset vừa phải và chi phí bỏ qua nhiều dòng chấp nhận được.
+- The dataset changes infrequently while users are browsing.
+- Users need to jump to an arbitrary page.
+- The API needs total elements and total pages.
+- The dataset is moderate in size and the cost of skipping rows is acceptable.
 
-Nếu dữ liệu thay đổi liên tục hoặc số trang rất sâu, hãy cân nhắc keyset pagination.
+If data changes continuously or page depth is very high, consider keyset pagination.
 
-## 8. Keyset pagination dùng khóa sắp xếp làm cursor
+## 8. Keyset pagination using sort keys as a cursor
 
-Keyset pagination không yêu cầu database bỏ qua toàn bộ các node của trang trước. Thay vào đó, ứng dụng gửi giá trị của node cuối cùng ở trang hiện tại làm cursor. Truy vấn kế tiếp tìm các node đứng sau cursor theo cùng quy tắc sắp xếp.
+Keyset pagination does not require the database to skip all nodes from previous pages. Instead, the application sends the values of the last node on the current page as a cursor. The next query finds nodes that come after the cursor under the same sorting rules.
 
-Với thứ tự:
+With the ordering:
 
 ```cypher
 ORDER BY c.createdAt DESC, c.id ASC
 ```
 
-Node đứng sau cursor có điều kiện:
+A node coming after the cursor satisfies:
 
-- `createdAt` nhỏ hơn thời điểm của node cuối trang trước; hoặc
-- `createdAt` bằng thời điểm đó và `id` lớn hơn ID cuối trang trước.
+- `createdAt` is less than the timestamp of the last node on the previous page; or
+- `createdAt` equals that timestamp and `id` is greater than the last ID on the previous page.
 
-Cypher cho trang kế tiếp:
+Cypher for the next page:
 
 ```cypher
 MATCH (c:Customer)
@@ -306,7 +306,7 @@ ORDER BY c.createdAt DESC, c.id ASC
 LIMIT $limit
 ```
 
-Repository có thể khai báo:
+The repository can declare:
 
 ```java
 @Query(
@@ -325,44 +325,44 @@ List<Customer> findCustomersAfter(
         @Param("limit") int limit);
 ```
 
-Trang đầu dùng truy vấn riêng không có điều kiện cursor. Sau khi đọc một trang, lấy `createdAt` và `id` của node cuối cùng để làm cursor cho lần gọi tiếp theo. Nếu cần xác định có trang tiếp theo, có thể yêu cầu thêm một phần tử so với kích thước hiển thị, rồi dùng phần tử dư để tính `hasNext`.
+The first page uses a separate query without cursor conditions. After reading a page, extract `createdAt` and `id` from the last node to use as the cursor for the next call. If you need to determine whether a next page exists, request one extra element beyond the display size and use the extra element to compute `hasNext`.
 
-Các giá trị cursor phải đến từ bản ghi cuối cùng của trang trước, không lấy trực tiếp một biểu thức tùy ý từ request. Cần kiểm tra `limit` là số dương và bảo đảm cursor có đủ cả hai thành phần.
+Cursor values must come from the last record of the previous page, never from an arbitrary expression taken directly from a request. Validate that `limit` is positive and ensure the cursor contains both components.
 
-Keyset pagination cần các tiêu chí sắp xếp ổn định, có thể so sánh và không null trong phạm vi truy vấn. Nếu thay đổi thứ tự hoặc hướng sort, điều kiện so sánh cursor cũng phải đổi tương ứng. Ví dụ trên đúng cho `createdAt DESC, id ASC`; không thể sao chép nguyên điều kiện đó cho `createdAt ASC, id DESC`.
+Keyset pagination requires sort criteria that are stable, comparable, and non-null within the query scope. If the sort order or direction changes, the cursor comparison condition must change accordingly. The example above is valid for `createdAt DESC, id ASC`; you cannot copy that exact predicate for `createdAt ASC, id DESC`.
 
-Keyset giảm chi phí offset sâu và hạn chế việc dịch chuyển vị trí do bản ghi mới nằm trước cursor. Tuy nhiên, nó không tạo snapshot tuyệt đối: nếu một node hiện có thay đổi `createdAt` và đi qua cursor, node đó vẫn có thể xuất hiện lặp hoặc bị bỏ qua. Vì vậy, ưu tiên khóa sắp xếp bất biến như thời điểm tạo không đổi và ID ổn định.
+Keyset reduces deep-offset costs and mitigates position shifts caused by new records inserted before the cursor. However, it does not create an absolute snapshot: if an existing node's `createdAt` changes and crosses the cursor, that node can still be duplicated or skipped. Therefore, prefer immutable sort keys such as an unchanging creation timestamp and a stable ID.
 
-## 9. Chọn chiến lược phân trang
+## 9. Choosing a pagination strategy
 
-| Tiêu chí | Offset với Page | Offset với Slice | Keyset/Cursor |
+| Criterion | Offset with Page | Offset with Slice | Keyset/Cursor |
 |---|---|---|---|
-| Thứ tự ổn định | Cần ORDER BY và khóa phụ | Cần ORDER BY và khóa phụ | Cần thứ tự và cursor tương ứng |
-| Tổng số phần tử | Có | Không | Thường không |
-| Nhảy đến trang bất kỳ | Có | Có | Không thuận tiện |
-| Trang rất sâu | Có thể tốn chi phí do SKIP | Có thể tốn chi phí do SKIP | Thường hiệu quả hơn |
-| Dữ liệu mới được thêm trước vị trí đang xem | Có thể làm lệch offset | Có thể làm lệch offset | Ít ảnh hưởng đến cursor đã đi qua |
-| Dữ liệu sắp xếp bị sửa | Có thể lặp hoặc bỏ sót | Có thể lặp hoặc bỏ sót | Có thể lặp hoặc bỏ sót nếu đi qua cursor |
-| Phù hợp | Bảng quản trị, tìm kiếm có tổng số trang | Feed đơn giản cần biết còn dữ liệu | Feed lớn, cuộn liên tục, dữ liệu thường xuyên thêm mới |
+| Deterministic ordering | Requires ORDER BY and secondary key | Requires ORDER BY and secondary key | Requires matching ordering and cursor |
+| Total element count | Yes | No | Usually no |
+| Jump to arbitrary page | Yes | Yes | Not convenient |
+| Very deep pages | Can be costly due to SKIP | Can be costly due to SKIP | Usually more efficient |
+| New data inserted before current position | Can shift offsets | Can shift offsets | Less impact on already-passed cursor |
+| Sort data modified | Can duplicate or skip | Can duplicate or skip | Can duplicate or skip if crossing cursor |
+| Best suited for | Admin tables, search with total pages | Simple feeds needing to know if more data exists | Large feeds, infinite scroll, data with frequent inserts |
 
-Chọn chiến lược theo trải nghiệm người dùng và cách dữ liệu thay đổi. Nếu cần hiển thị “trang 4 trên 12”, Page thuận tiện. Nếu giao diện chỉ có nút “Xem thêm”, Slice hoặc cursor có thể phù hợp hơn. Nếu cần hiệu quả ở tập dữ liệu lớn và duyệt tuần tự, keyset đáng cân nhắc.
+Choose a strategy based on the user experience and how data changes. If you need to display "page 4 of 12", Page is convenient. If the UI only has a "Load more" button, Slice or cursor may fit better. If you need efficiency on large datasets with sequential browsing, keyset is worth considering.
 
-Dù chọn chiến lược nào, hãy định nghĩa thứ tự ở tầng truy vấn và kiểm tra nó trên dữ liệu có nhiều giá trị trùng.
+Whichever strategy you choose, define the ordering at the query layer and test it on data with many duplicate sort values.
 
-## 10. Kiểm thử thứ tự và phân trang
+## 10. Testing ordering and pagination
 
-Một test chỉ tạo dữ liệu với các giá trị sort khác nhau chưa đủ để phát hiện lỗi thiếu khóa phụ. Hãy tạo fixture có nhiều node cùng giá trị ở tiêu chí chính, đặc biệt tại ranh giới giữa hai trang.
+A test that only creates data with distinct sort values is insufficient to catch a missing secondary key bug. Create fixtures containing multiple nodes with identical values on the primary criterion, especially across the boundary between two pages.
 
-Ví dụ, với page size là hai, tạo ít nhất năm khách hàng có cùng `createdAt` nhưng ID khác nhau. Sau đó đọc liên tiếp các trang và xác nhận:
+For example, with a page size of two, create at least five customers with the same `createdAt` but different IDs. Then read consecutive pages and verify:
 
-1. Mỗi trang không vượt quá kích thước yêu cầu.
-2. Thứ tự trong từng trang đúng theo `createdAt DESC, id ASC`.
-3. Trang sau bắt đầu sau node cuối của trang trước theo thứ tự đã chọn.
-4. Khi dữ liệu không đổi, hợp nhất các trang không có ID trùng.
-5. Không có node phù hợp nào bị bỏ sót.
-6. `Page.getTotalElements()` khớp số node duy nhất thỏa điều kiện.
+1. Each page does not exceed the requested size.
+2. Ordering within each page follows `createdAt DESC, id ASC`.
+3. The next page starts after the last node of the previous page according to the chosen order.
+4. When data is unchanged, merging pages produces no duplicate IDs.
+5. No matching node is omitted.
+6. `Page.getTotalElements()` matches the number of unique nodes satisfying the condition.
 
-Ví dụ khung integration test:
+Example integration test skeleton:
 
 ```java
 @DataNeo4jTest
@@ -373,63 +373,63 @@ class CustomerPaginationTest {
 
     @Test
     void shouldKeepStableOrderWhenCreatedAtValuesAreEqual() {
-        // Tạo năm Customer có cùng createdAt và ID khác nhau.
-        // Lưu dữ liệu qua repository.
-        // Đọc Page 0 và Page 1 với Sort:
+        // Create five Customers with the same createdAt and distinct IDs.
+        // Persist data through the repository.
+        // Read Page 0 and Page 1 with Sort:
         // createdAt DESC, id ASC.
-        // Xác nhận thứ tự ID đúng và không có ID trùng giữa hai trang.
+        // Assert exact ID ordering and no duplicate IDs across the two pages.
     }
 }
 ```
 
-Đối với keyset pagination, kiểm tra cursor được tạo từ node cuối trang và query tiếp theo trả về những node đứng sau node đó. Bổ sung test khi hai hoặc nhiều node có cùng `createdAt`, vì đây là trường hợp điều kiện cursor cần dùng đến khóa phụ.
+For keyset pagination, verify that the cursor is built from the last node on the page and the next query returns nodes following that node. Add tests when two or more nodes share the same `createdAt`, since that is where the cursor predicate relies on the secondary key.
 
-Cũng nên có test riêng mô phỏng một node mới được chèn trước cursor hoặc một node bị thay đổi sort key giữa hai lần đọc. Test này giúp xác nhận hành vi nhất quán mà API cam kết, đồng thời cho thấy giới hạn của phân trang khi dữ liệu thay đổi.
+Also add a separate test simulating a new node inserted before the cursor or a node whose sort key changes between two reads. This test confirms the consistency behavior promised by the API while demonstrating pagination limits under concurrent changes.
 
-## 11. Tối ưu truy vấn mà vẫn giữ đúng thứ tự
+## 11. Optimizing queries while preserving correct ordering
 
-Thứ tự ổn định là yêu cầu đúng đắn của kết quả; index là công cụ tối ưu hiệu năng. Không nên bỏ `ORDER BY` chỉ vì truy vấn hiện tại có vẻ trả về theo thứ tự mong muốn từ index.
+Deterministic ordering is a correctness requirement for results; indexes are performance optimization tools. Do not remove `ORDER BY` just because the current query happens to return rows in the desired order from an index.
 
-Một số nguyên tắc:
+Several principles:
 
-- Lọc theo các property có tính chọn lọc cao trước khi sắp xếp tập kết quả.
-- Tạo index phù hợp cho các điều kiện lọc thường xuyên, rồi dùng `PROFILE` để xem kế hoạch thực thi.
-- Chỉ trả về node hoặc projection mà màn hình cần.
-- Với offset sâu, đánh giá keyset pagination thay vì tăng `SKIP` không giới hạn.
-- Giữ khóa phụ có kích thước và kiểu dữ liệu phù hợp, có giá trị duy nhất.
-- Tránh thay đổi tiêu chí sort giữa các trang của cùng một luồng duyệt.
+- Filter on high-selectivity properties before sorting the result set.
+- Create appropriate indexes for frequent filter conditions, then use `PROFILE` to inspect the execution plan.
+- Return only the nodes or projections needed by the screen.
+- For deep offsets, evaluate keyset pagination instead of increasing `SKIP` unboundedly.
+- Keep the secondary key a suitable size and data type with unique values.
+- Avoid changing sort criteria across pages of the same browsing session.
 
-Index có thể giúp Neo4j tìm hoặc sắp xếp dữ liệu hiệu quả hơn trong một số kế hoạch, nhưng không tự định nghĩa hợp đồng thứ tự của kết quả. Hợp đồng đó vẫn nằm trong `ORDER BY` của Cypher hoặc `Sort` hợp lệ của derived query.
+An index can help Neo4j find or sort data more efficiently in certain plans, but it does not itself define the result ordering contract. That contract still lives in Cypher's `ORDER BY` or a valid derived query `Sort`.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ sắp xếp theo `createdAt` có nhiều giá trị bằng nhau | Thứ tự giữa các node bằng nhau không được xác định | Thêm khóa phụ duy nhất như `id` |
-| Dùng `name` làm khóa phụ dù tên có thể trùng | Một số node vẫn không có thứ tự phân biệt | Thêm ID duy nhất làm tiêu chí cuối |
-| Thứ tự sort ở trang đầu và trang sau khác nhau | Node bị lặp hoặc bị bỏ sót | Dùng cùng thứ tự trên mọi lần gọi |
-| Nghĩ `Pageable` tự thêm sort vào custom Cypher | Query có thể vẫn chạy theo thứ tự đã viết hoặc không như giao diện yêu cầu | Viết `ORDER BY` rõ ràng trong custom query |
-| Dùng khóa phụ là property có thể thay đổi | Node có thể đổi vị trí giữa các lần đọc | Ưu tiên ID ổn định và sort key bất biến |
-| Dùng `SKIP` lớn cho feed dữ liệu liên tục | Chi phí tăng và offset dễ lệch khi dữ liệu thay đổi | Cân nhắc keyset pagination |
-| Chuyển sang keyset nhưng giữ nguyên predicate cũ khi đổi chiều sort | Có thể bỏ sót hoặc trả sai thứ tự | Suy ra predicate cursor từ đúng thứ tự sort |
-| Không tạo constraint cho khóa phụ | ID trùng làm mất tính toàn phần của thứ tự | Tạo uniqueness constraint và kiểm tra dữ liệu |
-| Nghĩ khóa phụ giải quyết mọi thay đổi đồng thời | Insert, delete hoặc update vẫn có thể làm thay đổi tập kết quả | Xác định chính sách nhất quán và dùng snapshot/cursor phù hợp |
+| Sorting only by `createdAt` with many equal values | Order among equal nodes is undefined | Add a unique secondary key such as `id` |
+| Using `name` as the secondary key even though names can duplicate | Some nodes still lack a distinguishing order | Add a unique ID as the final criterion |
+| Using different sort orders on the first and subsequent pages | Nodes are duplicated or skipped | Use the exact same ordering across all calls |
+| Assuming `Pageable` automatically adds sorting to custom Cypher | Query may run in its written order or not as the UI expects | Write `ORDER BY` explicitly in custom queries |
+| Using a mutable property as the secondary key | Nodes can change positions across reads | Prefer a stable ID and immutable sort key |
+| Using large `SKIP` for a continuous data feed | Higher cost and offset drift when data changes | Consider keyset pagination |
+| Switching to keyset while keeping the old predicate after reversing sort direction | Can skip results or return wrong order | Derive the cursor predicate from the exact sort order |
+| Failing to create a constraint for the secondary key | Duplicate IDs break total ordering | Create a uniqueness constraint and validate data |
+| Assuming a secondary key solves all concurrent modifications | Inserts, deletes, or updates can still alter the result set | Define consistency policy and use an appropriate snapshot/cursor |
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Vì sao `ORDER BY c.createdAt DESC` chưa đủ khi nhiều node có cùng thời điểm?
-2. Khóa phụ nên có đặc điểm gì để tạo thứ tự toàn phần?
-3. Trong `ORDER BY c.createdAt DESC, c.id ASC`, tiêu chí nào được xét trước?
-4. Vì sao phải dùng cùng thứ tự sắp xếp cho tất cả các trang?
-5. Khóa phụ duy nhất có ngăn được hiện tượng dịch chuyển offset khi thêm node mới không?
-6. Keyset pagination xác định trang tiếp theo dựa trên thông tin nào?
-7. Với thứ tự `createdAt DESC, id ASC`, điều kiện cursor “sau node cuối” được viết ra sao?
-8. Khi nào nên chọn Page, Slice hoặc keyset pagination?
-9. Vì sao cần test dữ liệu có nhiều giá trị sort trùng nhau?
+1. Why is `ORDER BY c.createdAt DESC` insufficient when many nodes share the same timestamp?
+2. What characteristics should a secondary key have to establish a total order?
+3. In `ORDER BY c.createdAt DESC, c.id ASC`, which criterion is evaluated first?
+4. Why must the same sort order be used for all pages?
+5. Does a unique secondary key prevent offset drift when a new node is inserted?
+6. What information does keyset pagination use to determine the next page?
+7. With `createdAt DESC, id ASC`, how is the "after last node" cursor condition written?
+8. When should you choose Page, Slice, or keyset pagination?
+9. Why is it important to test data with many duplicate sort values?
 
-Hãy tạo năm khách hàng có cùng `createdAt` và ID khác nhau. Truy vấn bằng `ORDER BY createdAt DESC` rồi phân trang để quan sát kết quả. Sau đó thêm `id ASC`, đọc lại tất cả các trang và kiểm tra không lặp hoặc thiếu ID khi dữ liệu không thay đổi. Cuối cùng thêm một node mới ở đầu danh sách giữa hai request, so sánh offset pagination với keyset pagination và ghi lại giới hạn của từng cách.
+Create five customers with the same `createdAt` and different IDs. Query with `ORDER BY createdAt DESC` and paginate to observe the results. Then add `id ASC`, re-read all pages, and verify there are no duplicate or missing IDs when data is unchanged. Finally, insert a new node at the top of the list between two requests, compare offset pagination with keyset pagination, and record the limitations of each approach.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — ORDER BY](https://neo4j.com/docs/cypher-manual/current/clauses/order-by/)
 - [Spring Data Commons — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html)

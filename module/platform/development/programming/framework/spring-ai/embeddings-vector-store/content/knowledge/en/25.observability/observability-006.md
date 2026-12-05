@@ -1,56 +1,56 @@
-# Thiết lập cảnh báo cho độ trễ, lỗi nhập liệu và dữ liệu chưa được cập nhật
+# Setting Up Alerts for Latency, Ingestion Errors, and Stale Data
 
-## Bối cảnh
+## Context
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, ứng dụng Spring AI dùng `EmbeddingModel` để chuyển văn bản thành vector và `VectorStore` để lưu trữ, tìm kiếm nội dung theo mức tương đồng ngữ nghĩa. Một hệ thống có thể vẫn trả HTTP 200 nhưng chất lượng phục vụ đã suy giảm: truy vấn mất nhiều giây, pipeline ingest liên tục loại bỏ tài liệu, hoặc vector store chưa nhận được phiên bản tài liệu mới nhất. Nếu chỉ theo dõi trạng thái tiến trình và số request, những vấn đề này có thể bị phát hiện muộn.
+In the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, a Spring AI application uses `EmbeddingModel` to convert text into vectors and `VectorStore` to store and search content by semantic similarity. A system can still return HTTP 200 while service quality has degraded: queries take several seconds, the ingestion pipeline continuously drops documents, or the vector store has not received the latest document versions. If you only monitor process health and request counts, these problems may be detected too late.
 
-Cảnh báo vận hành cần tập trung vào các dấu hiệu ảnh hưởng trực tiếp đến người dùng và tính mới của tri thức. Bài này hướng dẫn xây dựng cảnh báo cho ba nhóm:
+Operational alerts should focus on signals that directly affect users and knowledge freshness. This lesson guides you through building alerts across three categories:
 
-- **Độ trễ:** thời gian embedding, tìm kiếm vector và toàn bộ request vượt mục tiêu.
-- **Lỗi nhập liệu (ingestion):** tài liệu hoặc chunk bị từ chối, lỗi parse, lỗi gọi embedding, lỗi ghi vector hoặc backlog tăng.
-- **Dữ liệu chưa được cập nhật (freshness):** lần đồng bộ thành công quá lâu, watermark xử lý bị tụt hoặc partition không tiến triển.
+- **Latency:** embedding duration, vector search duration, and total request duration exceeding targets.
+- **Ingestion errors:** rejected documents or chunks, parsing failures, embedding call failures, vector write errors, or growing backlogs.
+- **Stale data (freshness):** last successful sync too old, processing watermarks lagging behind, or partitions failing to advance.
 
-Các ví dụ sử dụng Spring Boot Actuator, Micrometer và Prometheus. Tên metric trong ví dụ là metric tùy chỉnh do ứng dụng định nghĩa; cần thống nhất tên, đơn vị, label và semantics giữa code, Prometheus và dashboard. Các ngưỡng là giá trị minh họa, phải hiệu chỉnh theo SLO, lịch ingest và đặc điểm dữ liệu thực tế.
+The examples use Spring Boot Actuator, Micrometer, and Prometheus. Metric names in the examples are custom application-defined metrics; align names, units, labels, and semantics across code, Prometheus, and dashboards. Thresholds are illustrative and must be calibrated to your SLOs, ingestion schedules, and actual data characteristics.
 
-## 1. Xác định tín hiệu và mục tiêu cảnh báo
+## 1. Defining Signals and Alert Objectives
 
-Trước khi viết rule, hãy xác định từng cảnh báo cần phát hiện điều gì và người nhận phải làm gì khi nó kích hoạt. Một cảnh báo tốt có bốn thuộc tính:
+Before writing rules, define what each alert detects and what the recipient must do when it fires. A good alert has four properties:
 
-1. Có thể đo bằng một tín hiệu đáng tin cậy.
-2. Gắn với ảnh hưởng cụ thể, chẳng hạn truy vấn chậm hoặc tài liệu mới chưa xuất hiện.
-3. Có ngưỡng và khoảng thời gian đủ để phân biệt sự cố với dao động ngắn.
-4. Có người hoặc nhóm chịu trách nhiệm cùng hướng xử lý ban đầu.
+1. Measurable through a reliable signal.
+2. Tied to a concrete impact, such as slow queries or missing new documents.
+3. Configured with thresholds and time windows that distinguish real incidents from brief spikes.
+4. Assigned to an owner or team with an initial remediation guide.
 
-Không nên tạo cảnh báo cho mọi exception hoặc mọi metric. Quá nhiều cảnh báo ít giá trị khiến người trực vận hành bỏ qua cảnh báo quan trọng. Nên phân biệt cảnh báo cần hành động ngay (page) với cảnh báo cần điều tra trong giờ làm việc (ticket hoặc notification).
+Do not create alerts for every exception or every metric. Too many low-value alerts cause on-call engineers to ignore critical ones. Distinguish alerts requiring immediate action (pages) from alerts for investigation during business hours (tickets or notifications).
 
-### 1.1. Xác định SLI và SLO
+### 1.1. Defining SLIs and SLOs
 
-SLI (Service Level Indicator) là chỉ số phản ánh chất lượng thực tế. SLO (Service Level Objective) là mục tiêu đặt cho chỉ số đó trong một khoảng thời gian.
+An SLI (Service Level Indicator) is a metric reflecting actual quality. An SLO (Service Level Objective) is the target set for that metric over a time window.
 
-Ví dụ:
+Examples:
 
-| Khía cạnh | SLI | SLO minh họa |
+| Dimension | SLI | Illustrative SLO |
 |---|---|---|
-| Độ trễ truy vấn | p95 thời gian tìm kiếm vector | 95% truy vấn dưới 1 giây trong cửa sổ đánh giá |
-| Độ tin cậy ingest | Tỷ lệ tài liệu ingest thất bại | Tỷ lệ lỗi dưới 1% trong 30 phút |
-| Freshness | Độ trễ từ thời điểm nguồn cập nhật đến watermark đã xử lý | Dữ liệu đến trong vòng 15 phút sau khi nguồn phát sinh |
-| Backlog | Số tài liệu đang chờ xử lý | Backlog không vượt ngưỡng trong thời gian kéo dài |
+| Query latency | p95 vector search duration | 95% of queries under 1 second over the evaluation window |
+| Ingestion reliability | Document ingestion failure rate | Failure rate below 1% over 30 minutes |
+| Freshness | Lag from source update time to processed watermark | Data arrives within 15 minutes of source emission |
+| Backlog | Number of documents awaiting processing | Backlog does not exceed threshold for an extended duration |
 
-Các con số trên chỉ là ví dụ để minh họa cách đặt mục tiêu. Với một workload ingest theo lịch hàng đêm, cảnh báo dữ liệu cũ sau 15 phút có thể không phù hợp. Ngược lại, một kho tri thức hỗ trợ vận hành gần thời gian thực có thể cần ngưỡng ngắn hơn.
+These numbers are only examples illustrating how to define targets. For a nightly scheduled ingestion workload, alerting on stale data after 15 minutes is inappropriate. Conversely, a knowledge base supporting near-real-time operations may need tighter thresholds.
 
-SLO nên được xác định theo nhu cầu người dùng và hợp đồng dữ liệu. Cảnh báo được kích hoạt khi tín hiệu cho thấy mục tiêu đang hoặc sắp bị vi phạm, thay vì chỉ vì một giá trị bất thường thoáng qua.
+SLOs should reflect user needs and data contracts. Alerts fire when signals indicate an objective is being breached or is about to be breached, rather than on a transient outlier.
 
-### 1.2. Phân biệt ba loại tín hiệu
+### 1.2. Distinguishing the Three Signal Types
 
-- **Metric:** dùng để đo xu hướng và tính tỷ lệ, percentile, backlog hoặc tuổi dữ liệu.
-- **Log:** giải thích một lần ingest hoặc truy vấn cụ thể thất bại ở đâu, với mã lỗi nào.
-- **Trace:** cho biết thời gian được tiêu tốn ở bước parse, embedding, ghi vector, truy vấn hoặc bước gọi dịch vụ khác.
+- **Metrics:** used to track trends and compute rates, percentiles, backlogs, or data age.
+- **Logs:** explain where a specific ingestion or query failed and with which error code.
+- **Traces:** show whether time was spent in parsing, embedding, vector writing, querying, or another downstream service call.
 
-Metric thường kích hoạt cảnh báo; log và trace giúp điều tra nguyên nhân. Không đưa văn bản tài liệu, câu hỏi người dùng hoặc vector vào label metric.
+Metrics typically trigger alerts; logs and traces help investigate root causes. Never put document text, user questions, or vectors into metric labels.
 
-## 2. Đo độ trễ trong pipeline embedding và truy xuất
+## 2. Measuring Latency in the Embedding and Retrieval Pipeline
 
-Một request RAG hoặc tìm kiếm ngữ nghĩa có thể trải qua nhiều bước:
+A RAG or semantic search request may pass through multiple steps:
 
 ~~~text
 HTTP request
@@ -71,23 +71,23 @@ Post-filter / authorization
 Response
 ~~~
 
-Đo riêng từng bước giúp xác định nơi phát sinh chậm trễ. Nếu chỉ đo thời gian HTTP tổng, không thể biết nguyên nhân đến từ nhà cung cấp embedding, database, filter hay phần xử lý trong ứng dụng.
+Measuring each step separately helps pinpoint where latency originates. If you only measure total HTTP duration, you cannot tell whether delays come from the embedding provider, the database, filtering, or application logic.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa | Loại đo |
+| Metric | Meaning | Meter Type |
 |---|---|---|
-| `rag_embedding_call_duration_seconds` | Thời gian gọi mô hình embedding | Timer/histogram |
-| `rag_vector_search_duration_seconds` | Thời gian tìm kiếm trong VectorStore | Timer/histogram |
-| `rag_query_pipeline_duration_seconds` | Tổng thời gian xử lý truy vấn | Timer/histogram |
-| `rag_embedding_requests_total` | Số lần gọi mô hình theo outcome | Counter |
-| `rag_vector_search_requests_total` | Số lần tìm kiếm theo outcome | Counter |
+| `rag_embedding_call_duration_seconds` | Duration of embedding model calls | Timer/histogram |
+| `rag_vector_search_duration_seconds` | Duration of VectorStore searches | Timer/histogram |
+| `rag_query_pipeline_duration_seconds` | Total query processing duration | Timer/histogram |
+| `rag_embedding_requests_total` | Model call count by outcome | Counter |
+| `rag_vector_search_requests_total` | Search count by outcome | Counter |
 
-Với Timer của Micrometer, Prometheus có thể nhận các series histogram như `_bucket`, `_count` và `_sum` khi cấu hình histogram phù hợp. Percentile p95 có thể tính từ histogram bucket. Cần bật histogram cho các timer cần cảnh báo percentile; client-side percentile không thay thế được histogram tổng hợp giữa nhiều instance.
+With a Micrometer Timer, Prometheus receives histogram series such as `_bucket`, `_count`, and `_sum` when histograms are properly configured. The p95 percentile can be computed from histogram buckets. Enable histograms on timers used for percentile alerting; client-side percentiles cannot substitute for histograms aggregated across multiple instances.
 
-### 2.1. Ghi nhận Timer bằng Micrometer
+### 2.1. Recording Timers with Micrometer
 
-Ví dụ đo thời gian tìm kiếm vector:
+Example measuring vector search duration:
 
 ~~~java
 @Service
@@ -130,25 +130,25 @@ public class MeasuredVectorSearch {
 }
 ~~~
 
-Đây là ví dụ minh họa cách đo một ranh giới trong ứng dụng. Trong code thực tế, có thể tạo Timer một lần khi khởi tạo bean và dùng lại thay vì đăng ký lại ở mỗi lần gọi. Nếu cần tag như backend hoặc operation, chỉ dùng giá trị có số lượng hữu hạn. Không gắn query text, document ID, request ID hoặc tenant ID tùy ý vào tag.
+This example illustrates measuring an application boundary. In production code, you can create the Timer once during bean initialization and reuse it instead of re-registering on every call. If tags such as backend or operation are needed, use only bounded values. Never attach arbitrary query text, document IDs, request IDs, or tenant IDs to tags.
 
-Cần đo riêng thời gian gọi embedding model. Nếu `VectorStore` tự thực hiện embedding cho truy vấn, hãy đặt instrumentation ở adapter hoặc quan sát Spring phù hợp để không đo trùng một lần gọi. Nếu ứng dụng tự gọi `EmbeddingModel` rồi truyền vector sang bước khác, Timer nên bao quanh chính lời gọi mô hình đó.
+Measure embedding model call time separately. If `VectorStore` embeds queries internally, place instrumentation at the adapter or rely on appropriate Spring observations so you do not double-count a single call. If the application invokes `EmbeddingModel` directly and passes vectors onward, wrap that model call with a Timer.
 
-### 2.2. Chọn percentile và cửa sổ thời gian
+### 2.2. Choosing Percentiles and Time Windows
 
-Độ trễ trung bình dễ che khuất một nhóm request rất chậm. p95 thể hiện mức mà 95% request hoàn thành không vượt qua; p99 hữu ích cho hệ thống có lưu lượng lớn hoặc yêu cầu nghiêm ngặt. Nên xem cả p50, p95 và p99 trên dashboard, nhưng chỉ tạo cảnh báo cho percentile có thể dẫn đến hành động rõ ràng.
+Average latency easily hides a subset of very slow requests. p95 represents the threshold within which 95% of requests complete; p99 is valuable for high-traffic systems or strict requirements. Display p50, p95, and p99 on dashboards, but alert only on percentiles tied to clear actions.
 
-Một cảnh báo p95 thường cần:
-- Cửa sổ đủ dài để có mẫu đại diện, ví dụ 5 phút.
-- Khoảng `for` để tránh kích hoạt vì một đợt tăng ngắn.
-- Điều kiện lưu lượng tối thiểu để percentile không bị diễn giải từ vài request.
-- Phân tách theo service hoặc operation, không phân tách theo từng request.
+A p95 alert typically requires:
+- A window long enough to capture a representative sample, such as 5 minutes.
+- A `for` duration to avoid firing on a brief spike.
+- A minimum traffic condition so percentiles are not computed from just a few requests.
+- Grouping by service or operation, never by individual request.
 
-Với hệ thống ít request, có thể dùng thời gian tối đa hoặc tỷ lệ request vượt ngưỡng trong một cửa sổ dài hơn thay vì dựa riêng vào p95.
+For low-traffic systems, use maximum duration or the percentage of requests exceeding a threshold over a longer window instead of relying solely on p95.
 
-## 3. Theo dõi lỗi nhập liệu và pipeline ingest
+## 3. Monitoring Ingestion Errors and Pipeline Health
 
-Pipeline ingest thường gồm:
+An ingestion pipeline typically includes:
 
 ~~~text
 Source / upload / connector
@@ -169,26 +169,26 @@ VectorStore.add / update / delete
 Commit watermark and report success
 ~~~
 
-Một tài liệu có thể thất bại ở từng giai đoạn. Nếu chỉ đếm lỗi HTTP, hệ thống có thể bỏ sót job chạy nền thất bại hoặc tài liệu bị từ chối trước khi vào pipeline.
+A document can fail at any stage. Counting only HTTP errors misses background job failures or documents rejected before entering the pipeline.
 
-### 3.1. Phân loại lỗi
+### 3.1. Classifying Errors
 
-Nên phân loại lỗi theo giai đoạn và nguyên nhân ổn định:
+Classify errors by stage and stable root cause:
 
-| Giai đoạn | Ví dụ lỗi | Hành động ban đầu |
+| Stage | Example Errors | Initial Action |
 |---|---|---|
-| Validate | Định dạng không hỗ trợ, thiếu trường bắt buộc, file rỗng | Kiểm tra hợp đồng nguồn và phản hồi cho bên gửi |
-| Parse | File hỏng, parser timeout, không trích xuất được văn bản | Kiểm tra file, parser và giới hạn kích thước |
-| Chunk | Nội dung vượt giới hạn, cấu trúc không xử lý được | Kiểm tra preprocessing và cấu hình chunker |
-| Embedding | Timeout, rate limit, lỗi xác thực, vector sai chiều | Kiểm tra provider, retry policy, model spec |
-| VectorStore | Mất kết nối, schema không tương thích, lỗi ghi | Kiểm tra database, migration, dimensions và dung lượng |
-| Commit/state | Ghi vector thành công nhưng không cập nhật trạng thái nguồn | Kiểm tra transaction, idempotency và checkpoint |
+| Validate | Unsupported format, missing required field, empty file | Check source contract and notify sender |
+| Parse | Corrupt file, parser timeout, text extraction failure | Inspect file, parser, and size limits |
+| Chunk | Content exceeds limit, unprocessable structure | Check preprocessing and chunker settings |
+| Embedding | Timeout, rate limit, auth failure, wrong vector dimension | Check provider, retry policy, model spec |
+| VectorStore | Connection lost, incompatible schema, write error | Check database, migrations, dimensions, and capacity |
+| Commit/state | Vector written successfully but source state not updated | Check transactions, idempotency, and checkpoints |
 
-Tách lỗi dữ liệu đầu vào (permanent/rejected) khỏi lỗi hạ tầng có thể retry. Một file sai định dạng thường không tự hết lỗi sau khi retry; lỗi timeout từ nhà cung cấp có thể hồi phục. Nếu gộp chúng vào một tỷ lệ duy nhất, nhóm vận hành khó biết cần sửa dữ liệu hay khôi phục dịch vụ.
+Separate input data errors (permanent/rejected) from retryable infrastructure errors. A malformed file usually will not succeed after retries; a provider timeout often recovers. Mixing them into a single rate makes it hard for operators to know whether to fix data or restore services.
 
-### 3.2. Đếm kết quả ingest
+### 3.2. Counting Ingestion Outcomes
 
-Có thể tạo Counter cho số tài liệu xử lý theo outcome:
+Create Counters for processed documents by outcome:
 
 ~~~java
 @Component
@@ -220,33 +220,33 @@ public class IngestionMetrics {
 }
 ~~~
 
-Các giá trị `dataset`, `stage`, `reason` phải thuộc danh mục hữu hạn đã định nghĩa. Ví dụ reason có thể là `invalid_format`, `parse_timeout`, `provider_rate_limit`, `vector_store_unavailable`. Không dùng exception message làm label vì nội dung có thể chứa dữ liệu riêng tư và tạo cardinality không giới hạn.
+Values for `dataset`, `stage`, and `reason` must come from a bounded, predefined vocabulary. Examples of reasons include `invalid_format`, `parse_timeout`, `provider_rate_limit`, and `vector_store_unavailable`. Never use exception messages as labels because they can contain private data and create unbounded cardinality.
 
-Với một pipeline có retry, hãy quyết định Counter đếm lần thử hay tài liệu cuối cùng. Có thể tạo hai metric riêng: số lần thử xử lý và số tài liệu kết thúc thành công/thất bại. Nếu một tài liệu retry ba lần rồi thành công, tỷ lệ tài liệu thất bại cuối cùng phải phản ánh thành công; metric retry vẫn cho biết hệ thống đang chịu áp lực.
+In pipelines with retries, decide whether Counters track attempts or final document outcomes. You can maintain two separate metrics: processing attempts and final document success/failure counts. If a document retries three times and then succeeds, the final failure rate should reflect success; the retry metric still signals that the system is under pressure.
 
-### 3.3. Theo dõi backlog và tuổi job
+### 3.3. Tracking Backlogs and Job Age
 
-Tỷ lệ lỗi không phát hiện được trường hợp queue ngừng tiêu thụ nhưng không có job nào kết thúc để tạo thêm lỗi. Vì vậy, cần theo dõi:
-- Số job đang chờ.
-- Tuổi của job cũ nhất.
-- Số job đang retry hoặc chuyển sang dead-letter queue.
-- Tốc độ tiếp nhận so với tốc độ xử lý.
-- Thời gian từ lúc nguồn gửi tài liệu đến lúc hoàn thành ghi vector.
+Error rates do not detect a stalled queue that stops consuming without completing jobs to produce errors. Therefore, monitor:
+- Number of queued jobs.
+- Age of the oldest pending job.
+- Number of jobs retrying or routed to a dead-letter queue.
+- Intake rate versus processing rate.
+- Elapsed time from source submission to completed vector write.
 
-Backlog tăng liên tục có thể báo hiệu worker thiếu tài nguyên, nhà cung cấp embedding bị throttling hoặc VectorStore chậm. Một backlog lớn nhưng được xử lý nhanh có thể không cần page; tuổi job vượt SLA thường là tín hiệu tốt hơn.
+A steadily growing backlog can indicate under-resourced workers, embedding provider throttling, or a slow VectorStore. A large backlog that drains quickly may not require paging; job age exceeding SLA is usually a stronger signal.
 
-## 4. Đo độ mới của dữ liệu (data freshness)
+## 4. Measuring Data Freshness
 
-Freshness là khoảng thời gian từ lúc dữ liệu nguồn được tạo hoặc cập nhật đến lúc phiên bản đó có thể được truy xuất trong hệ thống. Cần xác định rõ mốc thời gian đang đo. Thời điểm job bắt đầu không chứng minh dữ liệu đã có trong VectorStore; nên ghi nhận watermark sau khi mọi bước cần thiết hoàn tất.
+Freshness is the time elapsed from when source data is created or updated until that version becomes retrievable in the system. Define the timestamp being measured carefully. Job start time does not prove data is in the VectorStore; record the watermark only after all required steps finish.
 
-Có hai kiểu workload phổ biến:
+Two workload patterns are common:
 
-- **Batch theo lịch:** ví dụ đồng bộ tài liệu mỗi giờ. Theo dõi thời điểm lần chạy thành công gần nhất và so với lịch dự kiến cùng grace period.
-- **Streaming hoặc ingest liên tục:** theo dõi event-time watermark hoặc độ trễ của partition. Chỉ số nên phản ánh dữ liệu nguồn mới nhất đã được xử lý hoàn chỉnh.
+- **Scheduled batch:** for example, syncing documents hourly. Track the timestamp of the last successful run and compare against the expected schedule plus a grace period.
+- **Streaming or continuous ingestion:** track event-time watermarks or partition lag. The metric should reflect the newest source data fully processed.
 
-### 4.1. Ghi nhận thời điểm cập nhật thành công
+### 4.1. Recording Successful Update Timestamps
 
-Với batch, có thể duy trì gauge timestamp của lần ingest hoàn tất gần nhất cho mỗi dataset:
+For batch jobs, maintain a gauge holding the timestamp of the latest completed ingestion per dataset:
 
 ~~~java
 @Component
@@ -271,33 +271,33 @@ public class DatasetFreshness {
 }
 ~~~
 
-Trong triển khai thật, state cần được cập nhật sau khi ghi vector và checkpoint đã commit thành công. Nếu có nhiều instance, gauge trong bộ nhớ của một instance không đủ đại diện cho toàn bộ dataset; hãy đọc timestamp từ trạng thái bền vững hoặc xuất metric từ một nguồn thống nhất. Không cập nhật timestamp thành công chỉ vì job được khởi chạy.
+In production deployments, update state only after vector writes and checkpoints commit successfully. With multiple instances, an in-memory gauge on a single instance cannot represent the entire dataset; read the timestamp from durable state or emit the metric from a unified source. Never update the success timestamp merely because a job started.
 
-Với streaming, nên lưu watermark đã xử lý cho từng partition. Độ trễ được tính từ thời điểm hiện tại đến watermark của partition. Nếu một partition bị kẹt, metric tổng hợp phải phản ánh partition chậm nhất, thay vì chỉ lấy partition mới nhất.
+For streaming, track processed watermarks per partition. Lag is computed from current time to each partition's watermark. If one partition stalls, the aggregate metric must reflect the slowest partition rather than only the most recent one.
 
-### 4.2. Xác định lịch và grace period
+### 4.2. Defining Schedules and Grace Periods
 
-Giả sử dữ liệu nguồn được đồng bộ mỗi 30 phút. Một cảnh báo có thể bắt đầu khi lần cập nhật thành công gần nhất cũ hơn 45 phút, gồm chu kỳ 30 phút và 15 phút grace. Nếu job có thể chạy lâu, cần tính thêm thời gian xử lý bình thường.
+Suppose source data syncs every 30 minutes. An alert can trigger when the last successful update is older than 45 minutes, combining the 30-minute interval and a 15-minute grace period. If jobs can run long, factor in normal processing time as well.
 
-Không đặt freshness threshold giống nhau cho tất cả dataset. Ví dụ:
-- Tài liệu chính sách cập nhật theo ngày có thể chấp nhận tuổi dữ liệu nhiều giờ.
-- Danh mục sản phẩm có thể cần cập nhật trong vài phút.
-- Dữ liệu sự kiện streaming có thể cần watermark không trễ quá một khoảng ngắn.
-- Dataset không có lịch cập nhật trong ngày nghỉ cần áp dụng calendar hoặc maintenance window.
+Do not apply the same freshness threshold to every dataset. For example:
+- Policy documents updated daily can tolerate data ages of several hours.
+- Product catalogs may require updates within minutes.
+- Streaming event data may require watermarks lagging no more than a short interval.
+- Datasets without updates on holidays need calendar or maintenance window support.
 
-Một dataset không có thay đổi mới không nhất thiết là dữ liệu stale. Hãy phân biệt “nguồn không có dữ liệu mới” với “pipeline chưa xử lý dữ liệu mới”. Có thể theo dõi heartbeat từ nguồn hoặc watermark nguồn để biết hệ thống có nhận được tín hiệu hoạt động hay không.
+A dataset with no new changes is not necessarily stale. Distinguish "source has no new data" from "pipeline failed to process new data." Monitor a source heartbeat or source watermark to verify whether upstream activity signals are arriving.
 
-## 5. Ví dụ cảnh báo Prometheus
+## 5. Prometheus Alert Examples
 
-Ví dụ dưới đây giả định ứng dụng xuất các metric đã mô tả:
-- `rag_vector_search_duration_seconds_bucket` là histogram thời gian tìm kiếm.
-- `rag_ingest_documents_total` là counter theo dataset và outcome.
-- `rag_dataset_last_success_timestamp_seconds` là gauge Unix timestamp của lần ingest hoàn tất.
-- `rag_ingest_partition_watermark_timestamp_seconds` là gauge watermark đã xử lý theo dataset và partition.
+The examples below assume the application exports the described metrics:
+- `rag_vector_search_duration_seconds_bucket` is the search latency histogram.
+- `rag_ingest_documents_total` is a counter by dataset and outcome.
+- `rag_dataset_last_success_timestamp_seconds` is a gauge holding the Unix timestamp of the last completed ingestion.
+- `rag_ingest_partition_watermark_timestamp_seconds` is a gauge holding the processed watermark by dataset and partition.
 
-Tên metric Prometheus thực tế phải khớp với exporter đang sử dụng. Nếu tên Micrometer được chuyển đổi hoặc thêm hậu tố khác, hãy kiểm tra endpoint `/actuator/prometheus` trước khi áp dụng rule.
+Actual Prometheus metric names must match your active exporter. If Micrometer names are transformed or suffixed differently, inspect `/actuator/prometheus` before deploying rules.
 
-### 5.1. Cảnh báo p95 vector search
+### 5.1. Vector Search p95 Latency Alert
 
 ~~~yaml
 groups:
@@ -324,11 +324,11 @@ groups:
           runbook: "Check vector store latency, database load, index health and query filters."
 ~~~
 
-Trong ví dụ, cảnh báo chỉ kích hoạt khi p95 vượt 1,5 giây liên tục 10 phút và có lưu lượng đủ lớn. Các giá trị cần được điều chỉnh theo SLO. Nếu metric không có label `service`, hãy bỏ label đó khỏi phép tổng hợp.
+In this example, the alert fires only when p95 stays above 1.5 seconds continuously for 10 minutes with sufficient traffic. Tune thresholds to match your SLO. If the metric lacks a `service` label, remove it from the aggregation clauses.
 
-Nên có cảnh báo riêng cho embedding provider latency nếu đây là bước do ứng dụng gọi trực tiếp. Điều đó giúp phân biệt nhà cung cấp chậm với vector store chậm.
+Create a separate alert for embedding provider latency when called directly by the application. This separates slow providers from slow vector stores.
 
-### 5.2. Cảnh báo tỷ lệ ingest thất bại
+### 5.2. Ingestion Failure Rate Alert
 
 ~~~yaml
 groups:
@@ -361,9 +361,9 @@ groups:
           runbook: "Inspect failure stage and reason, provider errors, parser logs and vector store health."
 ~~~
 
-Rule dùng tỷ lệ để tránh cảnh báo khi chỉ có một lỗi đơn lẻ trên lưu lượng rất thấp. Với dataset ít tài liệu, có thể dùng cảnh báo theo số lỗi tuyệt đối hoặc theo từng batch thay vì rate. Cần bảo đảm Counter tăng đúng một lần cho mỗi kết quả cuối cùng nếu muốn tỷ lệ phản ánh tỷ lệ tài liệu.
+This rule uses a ratio to avoid firing on a single failure during very low traffic. For low-volume datasets, use absolute failure counts or per-batch alerts instead of rates. Ensure the Counter increments exactly once per final document outcome if the ratio is meant to represent document failure rate.
 
-### 5.3. Cảnh báo batch không cập nhật
+### 5.3. Stale Batch Dataset Alert
 
 ~~~yaml
 groups:
@@ -381,9 +381,9 @@ groups:
           runbook: "Check scheduler, source availability, ingestion queue and the last successful checkpoint."
 ~~~
 
-Rule này giả định dataset được cập nhật theo lịch đủ thường xuyên để 90 phút là bất thường. Nếu lịch chạy mỗi ngày, hãy tăng ngưỡng và thêm grace phù hợp. Có thể tạo rule riêng cho từng dataset với SLA khác nhau.
+This rule assumes the dataset updates frequently enough that 90 minutes is abnormal. For daily schedules, raise the threshold and add an appropriate grace period. You can define separate rules per dataset with distinct SLAs.
 
-### 5.4. Cảnh báo partition bị tụt watermark
+### 5.4. Lagging Partition Watermark Alert
 
 ~~~yaml
 groups:
@@ -404,11 +404,11 @@ groups:
           runbook: "Identify the delayed partition, inspect consumer lag and retry/dead-letter queue."
 ~~~
 
-Phép `min by (dataset)` lấy watermark cũ nhất trong các partition đang được xuất metric; do đó một partition chậm có thể kích hoạt cảnh báo. Nếu partition bị mất metric hoàn toàn, phép tổng hợp không tự phát hiện series biến mất. Cần thêm cảnh báo cho partition dự kiến nhưng không có telemetry, hoặc kiểm tra heartbeat/consumer membership.
+`min by (dataset)` selects the oldest watermark among partitions emitting metrics, allowing a single stalled partition to trigger the alert. However, if a partition stops emitting metrics altogether, the aggregation will not automatically detect a missing series. Add a companion alert for expected partitions lacking telemetry, or monitor heartbeats/consumer membership.
 
-### 5.5. Cảnh báo telemetry bị mất
+### 5.5. Missing Telemetry Alert
 
-Một cảnh báo freshness sẽ không kích hoạt nếu metric timestamp không còn được xuất. Hãy theo dõi sự hiện diện của metric hoặc trạng thái scrape, ví dụ:
+A freshness alert will never fire if the timestamp metric stops being exported. Monitor metric presence or scrape status, for example:
 
 ~~~yaml
 - alert: RagFreshnessMetricMissing
@@ -422,13 +422,13 @@ Một cảnh báo freshness sẽ không kích hoạt nếu metric timestamp khô
     runbook: "Check application scrape target, metric registration and dataset instrumentation."
 ~~~
 
-Đây là cảnh báo về khả năng quan sát. Nó giúp phân biệt “dữ liệu cũ” với “không có dữ liệu đo”. Cần kết hợp với alert scrape target down để biết ứng dụng có đang được Prometheus scrape hay không.
+This is a meta-observability alert. It distinguishes "stale data" from "missing measurement." Pair it with a target-down scrape alert to confirm Prometheus is scraping the application.
 
-## 6. Định nghĩa cảnh báo lỗi đầu vào và backlog
+## 6. Defining Input Error and Backlog Alerts
 
-Ngoài tỷ lệ ingest thất bại, nên theo dõi các loại lỗi dữ liệu đầu vào có thể lặp lại. Ví dụ, một đợt phát hành parser mới khiến hàng loạt PDF không đọc được. Tỷ lệ lỗi tổng tăng cho biết có vấn đề, còn nhãn `stage` và `reason` giúp xác định khu vực lỗi.
+Beyond overall failure rates, track recurring input data error types. For instance, a new parser release might suddenly fail to read PDFs. Overall failure rate shows something is wrong, while `stage` and `reason` labels pinpoint the failing area.
 
-Có thể tạo metric riêng cho tài liệu bị từ chối do validation:
+You can define a dedicated metric for validation rejections:
 
 ~~~java
 Counter.builder("rag.ingest.rejected")
@@ -438,7 +438,7 @@ Counter.builder("rag.ingest.rejected")
     .increment();
 ~~~
 
-Một rule minh họa cho lỗi đầu vào:
+Illustrative rule for input rejections:
 
 ~~~yaml
 - alert: RagInputRejectionsDetected
@@ -455,9 +455,9 @@ Một rule minh họa cho lỗi đầu vào:
     runbook: "Review source format, schema changes and recent parser/validator deployments."
 ~~~
 
-Ngưỡng tuyệt đối phù hợp khi một lượng lớn file lỗi là bất thường. Với dataset có lưu lượng khác nhau, dùng tỷ lệ hoặc ngưỡng riêng theo dataset. Một lỗi validation có thể là hành vi dự kiến nếu người dùng gửi file không hỗ trợ; cảnh báo chỉ nên phát khi tỷ lệ hoặc số lượng vượt mức bình thường.
+Absolute thresholds make sense when a burst of malformed files is abnormal. For datasets with varying traffic, use ratios or per-dataset thresholds. Individual validation errors may be expected when users upload unsupported files; alert only when rates or counts exceed normal baselines.
 
-Nếu pipeline sử dụng queue, hãy xuất gauge như `rag_ingest_queue_depth` và `rag_ingest_oldest_message_age_seconds`. Ví dụ rule:
+If the pipeline uses a queue, export gauges such as `rag_ingest_queue_depth` and `rag_ingest_oldest_message_age_seconds`. Example rule:
 
 ~~~yaml
 - alert: RagIngestionBacklogOld
@@ -471,140 +471,139 @@ Nếu pipeline sử dụng queue, hãy xuất gauge như `rag_ingest_queue_depth
     runbook: "Check worker capacity, provider rate limits and vector store availability."
 ~~~
 
-Queue depth tăng trong vài phút có thể bình thường khi ingest hàng loạt. Tuổi job cũ nhất thường phản ánh trực tiếp hơn việc SLA xử lý bị vi phạm. Nên kết hợp cả hai: backlog tăng nhanh và tuổi job vượt ngưỡng sẽ cho tín hiệu mạnh hơn một metric riêng lẻ.
+A rising queue depth for a few minutes can be normal during bulk imports. Oldest job age reflects processing SLA breaches more directly. Combining both—rapidly growing backlog plus job age above threshold—yields a stronger signal than either metric alone.
 
-## 7. Phân cấp cảnh báo và tránh alert fatigue
+## 7. Alert Severity Tiers and Avoiding Alert Fatigue
 
-Không phải mọi vấn đề đều cần đánh thức người trực. Có thể chia mức độ:
+Not every issue warrants waking someone up. Tier severities appropriately:
 
-| Mức | Ví dụ | Kênh xử lý |
+| Severity | Examples | Routing Channel |
 |---|---|---|
-| Critical / page | Dataset quan trọng không cập nhật vượt SLA; truy vấn gần như không hoạt động | On-call ngay |
-| Warning | p95 tăng kéo dài; tỷ lệ ingest lỗi tăng nhưng pipeline vẫn hoạt động | Nhóm vận hành nhận notification/ticket |
-| Info | Một lần retry, một file bị từ chối theo chính sách, cache miss tăng nhẹ | Dashboard hoặc log |
+| Critical / page | Critical dataset un-updated past SLA; search largely broken | Immediate on-call page |
+| Warning | Sustained p95 increase; elevated ingestion failure rate while pipeline still runs | Operations notification/ticket |
+| Info | Single retry, policy-based file rejection, minor cache miss increase | Dashboard or log |
 
-Dùng `for` để yêu cầu điều kiện kéo dài trước khi cảnh báo firing. Dùng `keep_firing_for` nếu hệ thống hỗ trợ và cần tránh trạng thái chập chờn khi metric vừa trở lại bình thường. Không đặt `for` quá dài khiến cảnh báo đến sau khi người dùng đã chịu ảnh hưởng đáng kể.
+Use `for` to require sustained conditions before firing. Use `keep_firing_for` if supported and needed to prevent flapping when metrics briefly recover. Do not set `for` so long that alerts arrive after users have suffered prolonged impact.
 
-Cảnh báo cần có:
-- Tên ngắn và mô tả chỉ rõ dataset/service bị ảnh hưởng.
-- Giá trị hiện tại, ngưỡng và khoảng thời gian vi phạm.
-- Runbook có bước kiểm tra đầu tiên.
-- Owner hoặc team nhận cảnh báo.
-- Severity và nhãn dùng để định tuyến.
+Every alert should include:
+- A concise name and description identifying the affected dataset/service.
+- Current value, threshold, and breach duration.
+- A runbook with first-step checks.
+- An owner or receiving team.
+- Severity and routing labels.
 
-Dùng Alertmanager hoặc nền tảng tương đương để nhóm các cảnh báo cùng nguyên nhân, deduplicate và áp dụng silence trong maintenance window. Không tạo một notification cho mỗi tài liệu lỗi; hãy gom theo dataset, stage hoặc reason. Tuy nhiên, log chi tiết của từng tài liệu vẫn cần có correlation ID để điều tra.
+Use Alertmanager or an equivalent platform to group related alerts sharing a root cause, deduplicate notifications, and apply silences during maintenance windows. Never send one notification per failed document; group by dataset, stage, or reason. Still keep correlation IDs in per-document logs for investigation.
 
-## 8. Dashboard phục vụ điều tra
+## 8. Investigation Dashboards
 
-Dashboard nên giúp người trực trả lời nhanh ba câu hỏi: người dùng có bị ảnh hưởng không, pipeline đang kẹt ở bước nào, và dữ liệu nào chưa được cập nhật?
+Dashboards should let on-call engineers answer three questions quickly: are users impacted, which pipeline stage is stuck, and which data is stale?
 
-Một dashboard cho Spring AI embeddings/vector store có thể gồm:
+A dashboard for Spring AI embeddings/vector stores can include:
 
-| Khu vực | Panel đề xuất |
+| Section | Recommended Panels |
 |---|---|
 | Query service | Request rate, error rate, p50/p95/p99 latency |
-| Embedding provider | Request count, latency, timeout, rate limit, token usage |
+| Embedding provider | Request count, latency, timeouts, rate limits, token usage |
 | Vector store | Search latency, operation errors, connection pool, database/index health |
-| Ingestion | Documents success/failure, rejected inputs theo reason, stage duration |
-| Queue | Queue depth, oldest message age, retry và dead-letter count |
-| Freshness | Last successful update, watermark lag theo dataset/partition |
-| SLO | Error budget burn, tỷ lệ request trong latency objective |
+| Ingestion | Document success/failure counts, rejected inputs by reason, stage duration |
+| Queue | Queue depth, oldest message age, retry and dead-letter counts |
+| Freshness | Last successful update, watermark lag by dataset/partition |
+| SLO | Error budget burn, percentage of requests meeting latency objective |
 
-Dashboard nên dùng cùng label và định nghĩa với alert rule. Đường biểu diễn có thể drill down từ dataset sang log/trace thông qua trace ID hoặc correlation ID. Tránh label có cardinality cao trong metric; thông tin chi tiết nên nằm trong log hoặc trace.
+Dashboards should share the same labels and definitions as alert rules. Panels can drill down from a dataset to logs/traces via trace ID or correlation ID. Avoid high-cardinality metric labels; detailed identifiers belong in logs or traces.
 
-## 9. Kiểm thử cảnh báo trước khi đưa vào vận hành
+## 9. Testing Alerts Before Production Rollout
 
-Cảnh báo chưa được thử nghiệm có thể sai metric name, sai đơn vị hoặc không bao giờ kích hoạt. Trước khi bật paging, hãy xác minh:
+Untested alerts can have wrong metric names, wrong units, or never fire. Before enabling paging, verify:
 
-1. Metric xuất hiện trên endpoint scrape và có đúng tên, đơn vị, label.
-2. Histogram có bucket đủ chi tiết quanh ngưỡng latency cần đo.
-3. Counter tăng đúng trong cả success, rejected và failure.
-4. Timestamp freshness được cập nhật sau khi dữ liệu đã commit vào vector store.
-5. Một dataset hoặc partition ngừng cập nhật sẽ làm freshness rule chuyển sang pending rồi firing theo thời gian dự kiến.
-6. Khi dữ liệu hoạt động trở lại, alert tự chuyển về resolved.
-7. Metric biến mất hoặc target down được phát hiện riêng.
-8. Alert có owner, severity, runbook và được gửi tới đúng kênh.
-9. Maintenance window và silence không che mất sự cố kéo dài ngoài thời gian bảo trì.
-10. Các nhãn không chứa query text, nội dung tài liệu, secret hoặc ID có cardinality cao.
+1. Metrics appear on the scrape endpoint with the expected names, units, and labels.
+2. Histograms have enough bucket resolution around latency alert thresholds.
+3. Counters increment accurately across success, rejected, and failure outcomes.
+4. Freshness timestamps update only after data commits to the vector store.
+5. Stopping updates for a dataset or partition transitions the freshness rule from pending to firing on schedule.
+6. Resuming updates automatically resolves the alert.
+7. Missing metrics or down scrape targets are detected independently.
+8. Alerts include owner, severity, and runbook, and route to the right channel.
+9. Maintenance windows and silences do not mask incidents persisting beyond maintenance.
+10. Labels contain no query text, document content, secrets, or high-cardinality IDs.
 
-Có thể dùng Prometheus rule unit testing với `promtool test rules` để kiểm tra điều kiện và thời gian firing bằng dữ liệu mẫu. Nên đưa rule vào CI cùng file test, để thay đổi metric hoặc biểu thức không âm thầm làm mất cảnh báo.
+You can use Prometheus rule unit testing with `promtool test rules` to verify trigger conditions and firing durations with synthetic data. Put alert rules and their test files into CI so metric or expression changes never silently break alerts.
 
-Một bài kiểm thử freshness cần mô phỏng cả hai trường hợp: nguồn không có dữ liệu mới theo lịch hợp lệ và pipeline có dữ liệu mới nhưng không xử lý được. Chúng cần được phân biệt để tránh cảnh báo giả.
+Freshness tests should simulate both scenarios: legitimate periods with no new source data, and new data present in the source that the pipeline fails to process. Distinguish them to prevent false positives.
 
-## 10. Runbook xử lý ba nhóm sự cố
+## 10. Incident Runbooks for the Three Failure Modes
 
-### Độ trễ tăng
+### Rising Latency
 
-1. Xem p95/p99 tổng và từng bước: embedding, vector search, post-filter.
-2. Kiểm tra request rate, error rate và số request đồng thời.
-3. Nếu embedding chậm, kiểm tra provider latency, rate limit, retry và mạng.
-4. Nếu vector search chậm, kiểm tra database load, connection pool, index, query filter và kích thước topK.
-5. Kiểm tra thay đổi gần đây ở model, chunking, index hoặc cấu hình.
-6. Sau khi xử lý, xác nhận p95 trở lại mục tiêu và alert resolved.
+1. Inspect overall and per-stage p95/p99: embedding, vector search, post-filter.
+2. Check request rate, error rate, and concurrent request count.
+3. If embedding is slow, inspect provider latency, rate limits, retries, and networking.
+4. If vector search is slow, inspect database load, connection pool, indexes, query filters, and topK size.
+5. Check recent changes to models, chunking, indexes, or configuration.
+6. After remediation, confirm p95 returns within target and the alert resolves.
 
-### Lỗi ingest tăng
+### Rising Ingestion Errors
 
-1. Phân nhóm theo stage và reason; xác định lỗi dữ liệu hay lỗi hạ tầng.
-2. Kiểm tra log theo correlation ID của job và tài liệu.
-3. Kiểm tra parser, định dạng file, giới hạn kích thước và schema nguồn.
-4. Kiểm tra embedding provider, rate limit và dimensions.
-5. Kiểm tra VectorStore, migration, database connection và transaction.
-6. Xác nhận retry không tạo vector hoặc tài liệu trùng; xử lý dead-letter queue có kiểm soát.
-7. Chạy lại một tập tài liệu mẫu và xác minh trạng thái ingest cuối cùng.
+1. Group by stage and reason; separate data errors from infrastructure errors.
+2. Inspect logs using job and document correlation IDs.
+3. Check parser behavior, file formats, size limits, and source schemas.
+4. Check embedding provider health, rate limits, and dimensions.
+5. Check VectorStore, migrations, database connections, and transactions.
+6. Confirm retries do not produce duplicate vectors or documents; process dead-letter queues safely.
+7. Replay a sample set of documents and verify final ingestion status.
 
-### Dữ liệu chưa được cập nhật
+### Stale Data
 
-1. Xác định dataset, lịch cập nhật và SLA freshness tương ứng.
-2. Kiểm tra heartbeat nguồn, lịch scheduler và lần chạy gần nhất.
-3. Kiểm tra queue depth, oldest message age và watermark từng partition.
-4. Xác định job đang chờ, retry, dead-letter hay đã ghi vector nhưng chưa commit checkpoint.
-5. Kiểm tra quyền truy cập nguồn, lỗi parser, embedding provider và vector store.
-6. Sau khi khôi phục, xác minh dữ liệu mới có thể được tìm thấy bằng truy vấn đại diện.
-7. Cập nhật watermark chỉ sau khi xác nhận các thay đổi đã được ghi thành công.
+1. Identify the dataset, expected update schedule, and corresponding freshness SLA.
+2. Check source heartbeats, scheduler triggers, and the latest job execution.
+3. Inspect queue depth, oldest message age, and per-partition watermarks.
+4. Determine whether jobs are queued, retrying, dead-lettered, or wrote vectors without committing checkpoints.
+5. Check source access permissions, parser errors, embedding provider health, and vector store status.
+6. After recovery, verify new data is retrievable via a representative query.
+7. Advance watermarks only after confirming changes have been persisted successfully.
 
-Không tăng watermark thủ công chỉ để làm cảnh báo biến mất. Watermark phải phản ánh dữ liệu thực sự đã được xử lý và có thể truy xuất; nếu cập nhật sai, dashboard sẽ báo hệ thống khỏe trong khi dữ liệu vẫn cũ.
+Never manually advance a watermark just to silence an alert. Watermarks must reflect data actually processed and retrievable; falsifying them makes dashboards report healthy status while data remains stale.
 
-## 11. Lỗi thiết kế cảnh báo thường gặp
+## 11. Common Alert Design Mistakes
 
-- **Chỉ theo dõi HTTP status:** job nền và lỗi ingest theo tài liệu có thể không xuất hiện trong tỷ lệ lỗi API.
-- **Chỉ theo dõi latency trung bình:** tail latency có thể vi phạm SLO dù trung bình vẫn thấp.
-- **Không đo từng bước:** khó xác định embedding provider hay vector store là nguồn gây chậm.
-- **Cảnh báo theo một lỗi đơn lẻ:** tạo nhiễu khi có retry hoặc input không hợp lệ theo chính sách.
-- **Không phân biệt lỗi retry được và lỗi vĩnh viễn:** retry vô hạn làm backlog tăng và che nguyên nhân.
-- **Đo thời điểm bắt đầu job thay vì hoàn tất:** freshness có thể báo mới dù vector chưa được ghi.
-- **Lấy watermark mới nhất của mọi partition:** một partition bị kẹt có thể bị che bởi partition khỏe.
-- **Không cảnh báo metric biến mất:** rule freshness không thể phát hiện khi instrumentation ngừng xuất metric.
-- **Dùng label là nội dung hoặc ID tùy ý:** gây rò rỉ dữ liệu và cardinality bùng nổ.
-- **Không có runbook và owner:** cảnh báo được gửi nhưng không ai biết bước xử lý tiếp theo.
-- **Ngưỡng dùng chung cho mọi dataset:** lịch cập nhật và mức quan trọng khác nhau dẫn tới cảnh báo giả hoặc phát hiện muộn.
+- **Monitoring only HTTP status:** background jobs and per-document ingestion failures may not show up in API error rates.
+- **Monitoring only average latency:** tail latency can breach SLOs while averages stay low.
+- **Skipping per-stage measurements:** difficult to isolate whether the embedding provider or vector store caused the slowdown.
+- **Alerting on a single error:** creates noise during normal retries or policy-based input rejections.
+- **Failing to separate retryable and permanent errors:** infinite retries swell backlogs and mask root causes.
+- **Measuring job start time instead of completion:** freshness appears current even when vectors were never written.
+- **Taking the newest watermark across all partitions:** one stalled partition gets hidden by healthy ones.
+- **Omitting missing-metric alerts:** freshness rules cannot detect when instrumentation stops emitting metrics.
+- **Using content or arbitrary IDs as labels:** leaks data and causes cardinality explosion.
+- **Omitting runbooks and owners:** alerts fire with no clear next steps.
+- **Using identical thresholds across all datasets:** differing update schedules and criticality cause false alarms or late detection.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Triển khai một bộ cảnh báo tối thiểu cho môi trường thử nghiệm:
+Implement a minimal alerting suite for a staging environment:
 
-1. Thêm Timer cho thời gian embedding, vector search và tổng pipeline; bật histogram cho các timer cần tính p95.
-2. Thêm Counter cho tài liệu ingest thành công, thất bại và bị từ chối; dùng stage/reason có danh mục hữu hạn.
-3. Thêm metric backlog và tuổi job cũ nhất nếu pipeline chạy qua queue.
-4. Ghi timestamp lần ingest hoàn tất và watermark cho partition nếu xử lý streaming.
-5. Tạo Prometheus rules cho p95 latency, ingestion failure rate, freshness lag và metric bị mất.
-6. Đặt ngưỡng dựa trên SLO, tần suất cập nhật nguồn và grace period.
-7. Tạo dashboard gồm query service, provider, vector store, ingest và freshness.
-8. Tạo runbook cho ba nhóm sự cố và định tuyến cảnh báo đến owner phù hợp.
-9. Dùng dữ liệu mô phỏng để kích hoạt từng cảnh báo; xác minh pending, firing và resolved.
-10. Viết báo cáo nêu metric, công thức, ngưỡng, thời gian giữ, mức severity, owner và hành động xử lý.
+1. Add Timers for embedding duration, vector search duration, and total pipeline duration; enable histograms on timers needed for p95.
+2. Add Counters for succeeded, failed, and rejected ingested documents; use bounded `stage`/`reason` vocabularies.
+3. Add backlog and oldest-job-age metrics if the pipeline uses a queue.
+4. Record completed ingestion timestamps and per-partition watermarks if processing streams.
+5. Write Prometheus rules for p95 latency, ingestion failure rate, freshness lag, and missing metrics.
+6. Set thresholds based on SLOs, source update frequency, and grace periods.
+7. Build a dashboard covering query service, provider, vector store, ingestion, and freshness.
+8. Author runbooks for all three incident types and route alerts to the appropriate owners.
+9. Use simulated data to trigger each alert; verify pending, firing, and resolved states.
+10. Write a report documenting metrics, formulas, thresholds, `for` durations, severities, owners, and remediation actions.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Độ trễ được đo ở từng bước quan trọng và có percentile phù hợp.
-- Lỗi đầu vào được phân biệt với lỗi parser, provider và vector store.
-- Counter phản ánh đúng đơn vị đếm và outcome cuối cùng.
-- Freshness dựa trên thời điểm dữ liệu thực sự có thể truy xuất.
-- Batch schedule và streaming watermark có ngưỡng riêng.
-- Có cảnh báo cho backlog hoặc partition không tiến triển.
-- Có cảnh báo khi metric quan trọng biến mất.
-- Alert rule đã được kiểm tra với dữ liệu mẫu.
-- Mỗi cảnh báo có owner, severity, runbook và kênh nhận.
-- Không có dữ liệu nhạy cảm hoặc label cardinality cao trong metric.
+- Latency is measured at every critical step with appropriate percentiles.
+- Input errors are distinguished from parser, provider, and vector store errors.
+- Counters accurately reflect counting units and final outcomes.
+- Freshness is anchored to when data is genuinely retrievable.
+- Batch schedules and streaming watermarks have separate thresholds.
+- Alerts cover stalled backlogs and lagging partitions.
+- Alerts fire when critical metrics disappear.
+- Alert rules are verified against sample data.
+- Every alert specifies an owner, severity, runbook, and target channel.
+- No sensitive data or high-cardinality labels appear in metrics.
 
-Khi hoàn thành, nhóm vận hành có thể phát hiện sớm truy vấn chậm, ingest thất bại và tri thức bị cũ; đồng thời biết nên kiểm tra thành phần nào để khôi phục dịch vụ. Các cảnh báo cần được rà soát định kỳ theo lưu lượng, SLO và lịch cập nhật nguồn để tiếp tục phản ánh đúng mức độ ảnh hưởng của hệ thống.
-
+Once complete, the operations team can detect slow queries, failing ingestion, and stale knowledge early, and immediately know which component to inspect to restore service. Review alerts periodically alongside traffic, SLOs, and source update schedules so they continue accurately reflecting system impact.

@@ -1,39 +1,39 @@
-# Đối chiếu schema LDAP với mô hình Java
+# Aligning LDAP Schema with the Java Model
 
-Trong chương **Attribute và schema** của module **SPRING_LDAP**, người học cần chuyển dữ liệu dạng *entry* của thư mục LDAP thành các lớp, DTO và thao tác Java mà vẫn tôn trọng quy tắc của máy chủ. Công việc này không chỉ là đổi `cn` thành trường `commonName` hay đổi `mail` thành `String`: **schema LDAP xác định entry nào hợp lệ, thuộc tính nào được phép và cách diễn giải giá trị**. Mô hình Java phải phản ánh những ràng buộc ấy mà không làm mất dữ liệu khi đọc hoặc ghi.
+In the **Attributes and Schema** chapter of the **SPRING_LDAP** module, learners need to translate LDAP directory *entries* into Java classes, DTOs, and operations while respecting server rules. This task goes beyond renaming `cn` to `commonName` or turning `mail` into a `String`: **the LDAP schema determines which entries are valid, which attributes are allowed, and how values are interpreted**. The Java model must reflect those constraints without losing data on reads or writes.
 
-Spring LDAP cung cấp nhiều cách làm việc với directory: `LdapTemplate` để truy cập entry và sửa thuộc tính trực tiếp, `LdapClient` với API fluent trong các phiên bản có hỗ trợ, và ODM (*Object-Directory Mapping*) với `@Entry`, `@Id`, `@Attribute`. Cả ba đều đi qua `ContextSource` tới LDAP server; server vẫn là bên kiểm tra schema và quyền truy cập.
+Spring LDAP offers several ways to interact with a directory: `LdapTemplate` for direct entry access and attribute modification, `LdapClient` with a fluent API in supported versions, and ODM (*Object-Directory Mapping*) with `@Entry`, `@Id`, and `@Attribute`. All three go through `ContextSource` to the LDAP server; the server remains the authority enforcing schema and access permissions.
 
-**Kết quả học tập**
+**Learning Outcomes**
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc một entry và xác định các quy tắc schema ảnh hưởng đến mô hình Java.
-2. Phân biệt `objectClass`, `MUST`/`MAY`, `SINGLE-VALUE`, syntax và matching rule.
-3. Chọn kiểu Java phù hợp cho DN, thuộc tính tùy chọn, giá trị đơn/đa trị và dữ liệu nhị phân.
-4. Ánh xạ entry bằng `AttributesMapper` và hiểu vai trò của Spring LDAP ODM.
-5. Thiết kế thao tác thêm, sửa, xóa giá trị an toàn với schema và trạng thái đồng thời.
-6. Lập bộ kiểm thử xác minh cả dữ liệu Java lẫn tính hợp lệ của LDAP server.
+1. Inspect an entry and identify the schema rules affecting the Java model.
+2. Distinguish `objectClass`, `MUST`/`MAY`, `SINGLE-VALUE`, syntax, and matching rules.
+3. Choose appropriate Java types for DNs, optional attributes, single/multi-valued fields, and binary data.
+4. Map entries using `AttributesMapper` and understand the role of Spring LDAP ODM.
+5. Design add, replace, and remove value operations safely with respect to schema and concurrency.
+6. Build a test suite that verifies both Java data mapping and LDAP server validity.
 
-## 1. Vì sao cần đối chiếu hai mô hình?
+## 1. Why Align the Two Models?
 
-LDAP và Java mô tả dữ liệu theo hai cách khác nhau:
+LDAP and Java describe data in two different ways:
 
-| Góc nhìn | LDAP directory | Ứng dụng Java |
+| Perspective | LDAP Directory | Java Application |
 | --- | --- | --- |
-| Đối tượng | Entry xác định bởi Distinguished Name (DN) | Instance của lớp, record hoặc DTO |
-| Kiểu của entry | Một hoặc nhiều `objectClass` theo schema | Một class Java, interface hoặc hierarchy do ứng dụng thiết kế |
-| Trường dữ liệu | Attribute type và các giá trị | Field, property hoặc thành phần record |
-| Bắt buộc/tùy chọn | Quy định `MUST`/`MAY` của object class | Validation, constructor, nullability, quy tắc nghiệp vụ |
-| Một/nhiều giá trị | Cờ `SINGLE-VALUE` của attribute type | `String`, `List<String>`, `Set<String>` hoặc kiểu tương ứng |
-| Cú pháp giá trị | LDAP syntax, matching rule | `String`, `byte[]`, `Name`, kiểu miền, converter |
-| Danh tính/vị trí | DN và RDN của entry | Trường `dn`, khóa ứng dụng, ID ổn định nếu có |
-| Quan hệ | DN tham chiếu trong `member`, `manager`... | Tên tham chiếu, ID, liên kết đối tượng được tải có chủ đích |
-| Thay đổi | LDAP Add/Modify/Modify DN/Delete | Create/update/delete, mapper và dịch vụ nghiệp vụ |
+| Object | Entry identified by a Distinguished Name (DN) | Instance of a class, record, or DTO |
+| Entry type | One or more `objectClass` values per schema | A Java class, interface, or hierarchy designed by the app |
+| Data fields | Attribute types and values | Fields, properties, or record components |
+| Required/optional | `MUST`/`MAY` rules of object classes | Validation, constructors, nullability, business rules |
+| Single/multiple values | `SINGLE-VALUE` flag on attribute type | `String`, `List<String>`, `Set<String>`, or equivalent type |
+| Value syntax | LDAP syntax, matching rules | `String`, `byte[]`, `Name`, domain types, converters |
+| Identity/location | Entry DN and RDN | `dn` field, application key, stable ID if available |
+| Relationships | DN references in `member`, `manager`, etc. | Reference names, IDs, or intentionally loaded associations |
+| Changes | LDAP Add/Modify/Modify DN/Delete | Create/update/delete, mappers, and business services |
 
-**Không có phép tương đương một-một mặc định.** Một Java class không nhất thiết tương ứng một LDAP object class; entry có thể mang structural class, các lớp tổ tiên và auxiliary class. Ngược lại, một object class không tự sinh ra đầy đủ validation, quan hệ và kiểu mạnh trong Java.
+**There is no default one-to-one equivalence.** One Java class does not necessarily correspond to a single LDAP object class; an entry can carry a structural class, its ancestor classes, and auxiliary classes. Conversely, an object class does not automatically generate full validation, relationships, or strong typing in Java.
 
-Ví dụ, ứng dụng nhân sự thường muốn một `Employee` có một email chính, nhưng thuộc tính LDAP `mail` có thể cho phép nhiều giá trị. Nếu tự khai báo:
+For example, an HR application often wants an `Employee` to have one primary email, yet the LDAP `mail` attribute may permit multiple values. Simply declaring:
 
 ```java
 class Employee {
@@ -41,11 +41,11 @@ class Employee {
 }
 ```
 
-thì ứng dụng đã **đưa ra quy tắc riêng**: chỉ chọn một địa chỉ email. Quy tắc này không nhất thiết phản ánh toàn bộ các giá trị có trong directory; nếu ghi ngược một cách bất cẩn, những email còn lại có thể bị mất.
+means the application has **introduced its own rule**: picking only one email address. That rule does not necessarily reflect all values stored in the directory; if written back carelessly, the remaining emails could be lost.
 
-## 2. Entry mẫu và các quy tắc liên quan
+## 2. Sample Entry and Related Rules
 
-Giả sử directory có nhánh `dc=example,dc=org` và entry nhân viên:
+Assume the directory has branch `dc=example,dc=org` and an employee entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -61,27 +61,27 @@ employeeNumber: E-1042
 mail: lan@example.org
 mail: lan.nguyen@example.org
 telephoneNumber: +84 24 3555 0101
-telephoneNumber: +84 28 3555 0102
+telephoneNumber: +84 28 5555 0102
 ```
 
-Các giá trị `cn`, `mail` và `telephoneNumber` có thể nhiều hơn một theo schema thông dụng. `employeeNumber` là ví dụ quen thuộc về attribute có `SINGLE-VALUE` trong schema `inetOrgPerson`. Những quy tắc cụ thể còn phải kiểm tra trên directory đích vì có thể có schema tùy biến hoặc chính sách bổ sung.
+`cn`, `mail`, and `telephoneNumber` can each hold more than one value in standard schemas. `employeeNumber` is a familiar example of an attribute with `SINGLE-VALUE` in the `inetOrgPerson` schema. Exact rules must still be verified on the target directory due to possible custom schemas or additional policies.
 
-Entry này tạo ra các câu hỏi khi thiết kế Java:
+This entry raises several questions during Java design:
 
-- Lớp `Employee` có phải kế thừa bốn lớp Java cho bốn giá trị `objectClass` không?
-- `cn` là `String` hay `List<String>`?
-- `employeeNumber` có bắt buộc tồn tại không, và nó được phép có bao nhiêu giá trị?
-- Nếu không có `telephoneNumber` thì mô hình nhận `null` hay danh sách rỗng?
-- `uid` có phải là ID bất biến không, hay DN có thể đổi khi chuyển OU?
-- Ứng dụng có quyền ghi tất cả các attribute đọc được không?
+- Must the `Employee` class inherit four Java classes corresponding to the four `objectClass` values?
+- Should `cn` be a `String` or a `List<String>`?
+- Is `employeeNumber` required to exist, and how many values may it have?
+- If `telephoneNumber` is absent, should the model receive `null` or an empty list?
+- Is `uid` an immutable ID, or can the DN change when moving between OUs?
+- Does the application have write permission for every attribute it can read?
 
-Để trả lời, phải phân tích schema thay vì chỉ quan sát một bản LDIF.
+To answer these, inspect the schema rather than just looking at one LDIF snapshot.
 
-## 3. `objectClass` không tương đương trực tiếp với kế thừa Java
+## 3. `objectClass` Does Not Map Directly to Java Inheritance
 
-Mỗi LDAP entry có thuộc tính `objectClass`, thường chứa nhiều giá trị. Các object class có quan hệ kế thừa được khai báo qua `SUP` trong schema.
+Every LDAP entry has an `objectClass` attribute, usually holding multiple values. Object classes form inheritance relationships declared via `SUP` in the schema.
 
-Với ví dụ `inetOrgPerson` thông dụng:
+In the common `inetOrgPerson` example:
 
 ```text
 top
@@ -90,104 +90,104 @@ top
            └── inetOrgPerson
 ```
 
-Một entry thuộc `inetOrgPerson` cũng đáp ứng các lớp tổ tiên liên quan. Mỗi object class có thể đóng góp quy tắc về các attribute bắt buộc và được phép. Ngoài các class trong chuỗi, một entry có thể mang **auxiliary object class** nếu schema và máy chủ cho phép.
+An entry belonging to `inetOrgPerson` also satisfies its relevant ancestor classes. Each object class can contribute rules about required and permitted attributes. Beyond classes in that chain, an entry can carry **auxiliary object classes** if permitted by the schema and server.
 
-| Loại object class | Vai trò chính | Liên hệ khi ánh xạ Java |
+| Object Class Kind | Main Role | Java Mapping Relationship |
 | --- | --- | --- |
-| `STRUCTURAL` | Xác định loại cấu trúc của entry trong directory. | Thường là căn cứ lựa chọn loại đối tượng Java đại diện. |
-| `ABSTRACT` | Cung cấp các quy tắc dùng chung, chẳng hạn `top`. | Không buộc tạo lớp Java trừu tượng tương ứng. |
-| `AUXILIARY` | Bổ sung bộ thuộc tính và quy tắc cho entry. | Có thể ánh xạ thành field bổ sung, thành phần riêng hoặc capability. |
+| `STRUCTURAL` | Defines the structural type of the entry in the directory. | Usually guides the choice of representative Java domain type. |
+| `ABSTRACT` | Provides shared base rules, such as `top`. | Does not require creating a matching abstract Java class. |
+| `AUXILIARY` | Adds extra attributes and rules to an entry. | Can map to extra fields, dedicated components, or capabilities. |
 
-**Một Java class hoàn toàn có thể đại diện cho cả chuỗi object class LDAP.** Việc tách các lớp Java dựa trên cấu trúc miền, cách tái sử dụng và nghiệp vụ; không cần nhân bản hierarchy LDAP thành hierarchy Java.
+**A single Java class can represent an entire LDAP object class hierarchy.** Splitting Java classes should follow domain structure, reuse, and business needs; there is no need to mirror the LDAP hierarchy as a Java inheritance tree.
 
-Khi dùng Spring LDAP ODM, annotation `@Entry` khai báo base và các object class áp dụng cho đối tượng, nhưng **annotation không tạo schema trên máy chủ**. Người phát triển vẫn phải bảo đảm object class phù hợp với DN, loại entry và những thuộc tính sẽ ghi.
+When using Spring LDAP ODM, the `@Entry` annotation declares the base and object classes for the entity, yet **annotations do not create schemas on the server**. Developers must still ensure the object classes match the DN, entry kind, and attributes being written.
 
-## 4. `MUST`, `MAY` và `SINGLE-VALUE` giải quyết ba vấn đề khác nhau
+## 4. `MUST`, `MAY`, and `SINGLE-VALUE` Solve Three Different Problems
 
-### 4.1. `MUST`: attribute bắt buộc tồn tại
+### 4.1. `MUST`: Required Attributes
 
-Trong schema LDAP, object class có thể khai báo các thuộc tính bắt buộc bằng `MUST`. Với `person` theo schema thông dụng, `cn` và `sn` là những thuộc tính bắt buộc.
+In an LDAP schema, an object class can declare required attributes using `MUST`. For `person` in standard schemas, `cn` and `sn` are required attributes.
 
-Nếu một entry `inetOrgPerson` kế thừa từ `person`, việc bỏ hoàn toàn `sn` hoặc `cn` có thể khiến entry không còn hợp lệ. Một field Java có `@NotNull` giúp kiểm tra ở ứng dụng, nhưng **không tự động mô phỏng hết validation schema của LDAP**.
+If an `inetOrgPerson` entry inherits from `person`, omitting `sn` or `cn` completely can make the entry invalid. A Java field annotated with `@NotNull` helps validate in the application, yet **does not automatically replicate all LDAP schema validation**.
 
-### 4.2. `MAY`: attribute được phép có mặt
+### 4.2. `MAY`: Allowed Attributes
 
-`MAY` cho biết attribute có thể xuất hiện trên entry của loại tương ứng, kể cả thông qua các object class được kế thừa hoặc auxiliary class. Nó không có nghĩa attribute luôn được trả về khi tìm kiếm.
+`MAY` indicates that an attribute may appear on entries of that type, including via inherited object classes or auxiliary classes. It does not guarantee the attribute will always be returned in searches.
 
-Ví dụ `employeeNumber` là thuộc tính có thể xuất hiện ở `inetOrgPerson` nhưng không mặc nhiên bắt buộc ở mọi entry. Thiếu giá trị có thể là trường hợp hợp lệ.
+For example, `employeeNumber` may appear on `inetOrgPerson`, yet is not required on every entry by default. A missing value can be completely valid.
 
-### 4.3. `SINGLE-VALUE`: cardinality của attribute type
+### 4.3. `SINGLE-VALUE`: Attribute Type Cardinality
 
-`SINGLE-VALUE` thuộc **định nghĩa attribute type**, không phải thuộc định nghĩa `MUST`/`MAY`. Nó giới hạn một entry chứa tối đa **một giá trị** cho attribute đó.
+`SINGLE-VALUE` belongs to the **attribute type definition**, not to `MUST`/`MAY`. It restricts an entry to at most **one value** for that attribute.
 
-| Trạng thái | Ý nghĩa theo schema | Kiểu Java gợi ý |
+| State | Meaning in Schema | Suggested Java Type |
 | --- | --- | --- |
-| Bắt buộc và đơn trị | Phải có một giá trị hợp lệ. | `String`/value object, được validate khi ghi. |
-| Tùy chọn và đơn trị | Không có hoặc có một giá trị. | `String` nullable, hoặc `Optional` ở ranh giới API. |
-| Bắt buộc và đa trị | Phải có ít nhất một giá trị; có thể nhiều hơn. | `Set<T>`/`List<T>` kèm kiểm tra không rỗng khi ghi. |
-| Tùy chọn và đa trị | Có thể không có hoặc có nhiều giá trị. | Collection; thường trả danh sách rỗng khi đọc DTO. |
+| Required and single-valued | Must have one valid value. | `String`/value object, validated on write. |
+| Optional and single-valued | Absent or has one value. | Nullable `String`, or `Optional` at API boundaries. |
+| Required and multi-valued | Must have at least one value; may have more. | `Set<T>`/`List<T>` with non-empty check on write. |
+| Optional and multi-valued | May be absent or have multiple values. | Collection; often mapped to an empty list when reading DTOs. |
 
-**Lưu ý:** bảng là nguyên tắc thiết kế, không phải công thức tạo schema. Trong thực tế, yêu cầu MUST/MAY chịu ảnh hưởng của các object class đang áp dụng, subtype và các ràng buộc riêng. Một thuộc tính cho phép đa trị nhưng chỉ đang có một giá trị **không biến nó thành đơn trị**.
+**Note:** this table is a design guideline, not a schema generation formula. In practice, MUST/MAY rules are affected by applied object classes, subtypes, and custom constraints. A multi-valued attribute that currently happens to hold one value **does not become single-valued**.
 
-## 5. Syntax và matching rule: cùng `String` nhưng chưa chắc cùng nghĩa
+## 5. Syntax and Matching Rules: Same `String` Type, Not Necessarily Same Semantics
 
-Cách đơn giản nhất để lưu LDAP attribute trong Java là `String`, nhưng không phải mọi attribute đều có cùng syntax hoặc cách so sánh.
+The simplest way to hold an LDAP attribute in Java is `String`, but not every attribute shares the same syntax or comparison behavior.
 
-| Attribute mẫu | Ý nghĩa dữ liệu | Kiểu Java ở ranh giới LDAP | Điều cần cân nhắc |
+| Sample Attribute | Data Meaning | Java Type at LDAP Boundary | Considerations |
 | --- | --- | --- | --- |
-| `cn` | Tên hiển thị hoặc tên chung | `List<String>`/`Set<String>` | Có thể đa trị; không có "giá trị đầu tiên" được bảo đảm. |
-| `sn` | Họ/tên gia đình | Collection chuỗi nếu cần bảo toàn mọi giá trị | Được object class `person` yêu cầu; không nên tự giả định chỉ một giá trị theo schema. |
-| `employeeNumber` | Mã nhân sự | `String` hoặc `EmployeeCode` | Thường đơn trị; có thể vắng mặt; tính duy nhất toàn thư mục là ràng buộc khác. |
-| `mail` | Địa chỉ email | `Set<String>` hoặc `List<String>` | Có thể đa trị; địa chỉ chính là quy tắc nghiệp vụ riêng. |
-| `telephoneNumber` | Số điện thoại | Collection chuỗi | Thường đa trị; matching không đơn giản là so chuỗi thô. |
-| `member` | Các DN thành viên nhóm | `List<Name>` sau chuyển đổi, hoặc `List<String>` giữ nguyên | Phải phân tích DN; không suy thành quan hệ Java được tải tự động. |
-| `jpegPhoto` | Ảnh nhị phân | `byte[]` hoặc collection nhị phân tùy cardinality | Không cast sang `String`; cân nhắc kích thước, sao chép mảng và quyền riêng tư. |
-| `createTimestamp` | Thời gian tạo do server quản lý | Chuỗi gốc hoặc kiểu thời gian sau parse rõ ràng | Thường là operational attribute, không nên cho ứng dụng tùy tiện sửa. |
+| `cn` | Display or common name | `List<String>`/`Set<String>` | Can be multi-valued; no guaranteed "first value". |
+| `sn` | Surname / family name | String collection if preserving all values | Required by `person`; do not assume schema permits only one value. |
+| `employeeNumber` | Employee ID | `String` or `EmployeeCode` | Typically single-valued; may be absent; directory-wide uniqueness is separate. |
+| `mail` | Email address | `Set<String>` or `List<String>` | Can be multi-valued; primary email is a separate business rule. |
+| `telephoneNumber` | Phone number | String collection | Typically multi-valued; matching is not raw string comparison. |
+| `member` | Group member DNs | `List<Name>` after conversion, or raw `List<String>` | Must parse DNs; do not assume auto-loaded Java object relations. |
+| `jpegPhoto` | Binary image | `byte[]` or binary collection per cardinality | Never cast to `String`; consider size, array copying, and privacy. |
+| `createTimestamp` | Server-managed creation time | Raw string or explicitly parsed temporal type | Usually operational; applications should not overwrite arbitrarily. |
 
-**LDAP syntax** xác định dạng giá trị và quy tắc mã hóa/giải mã. **Matching rule** xác định cách máy chủ so sánh các giá trị trong filter và khi kiểm tra giá trị tương đương. Chẳng hạn một phép equality theo quy tắc không phân biệt chữ hoa/thường không giống phép so sánh byte hoặc `String.equals()` trong Java.
+**LDAP syntax** defines value format and encoding/decoding rules. **Matching rules** define how the server compares values in filters and checks for duplicate/equivalent values. For instance, a case-insensitive equality rule differs from raw byte comparison or Java's `String.equals()`.
 
-Hệ quả khi thiết kế mô hình:
+Consequences for model design:
 
-1. Chọn kiểu Java dựa trên schema **và** mục tiêu nghiệp vụ.
-2. Không dùng `Set<String>` rồi mặc nhiên tin rằng `String.equals()` của Java thể hiện đúng matching rule của LDAP. Set trong Java xử lý trùng lặp theo quy tắc của Java; server có thể có quy tắc tương đương khác.
-3. Với dữ liệu nhị phân, đọc về đúng kiểu; nếu xuất ra JSON hoặc lưu trong cơ sở dữ liệu khác, phải định nghĩa chuyển đổi và bảo vệ dữ liệu.
-4. Với thuộc tính thời gian, xác định syntax, múi giờ, độ chính xác và cách parse trước khi đổi sang `Instant`.
-5. Nếu dùng domain type như `EmployeeCode`, tạo adapter/converter để đổi có kiểm soát tại ranh giới LDAP thay vì giả định ODM tự hiểu mọi kiểu tự định nghĩa.
+1. Choose Java types based on both the schema **and** business intent.
+2. Do not use `Set<String>` and assume Java's `String.equals()` matches LDAP matching rules. Java sets deduplicate using Java rules; the server may have different equivalence rules.
+3. For binary data, read the proper byte type; when exporting to JSON or storing in another database, define explicit conversions and data protections.
+4. For temporal attributes, verify syntax, timezone, precision, and parsing logic before converting to `Instant`.
+5. If using domain types like `EmployeeCode`, write explicit adapters/converters at the LDAP boundary instead of assuming ODM understands arbitrary custom types.
 
-## 6. Dữ liệu đa trị là tập giá trị, không phải danh sách có thứ tự
+## 6. Multi-Valued Data Is a Set of Values, Not an Ordered List
 
-Các giá trị của một LDAP attribute đa trị không có thứ tự ổn định được giao thức bảo đảm. Ví dụ:
+Values of a multi-valued LDAP attribute have no protocol-guaranteed stable order. For example:
 
 ```ldif
 mail: lan@example.org
 mail: lan.nguyen@example.org
 ```
 
-Không thể kết luận địa chỉ xuất hiện đầu tiên là email chính. Nếu business logic muốn có `primaryEmail`, ứng dụng phải có quy tắc xác định rõ ràng, ví dụ lấy từ một attribute chuyên biệt, cấu hình riêng hoặc nguồn dữ liệu có thẩm quyền.
+You cannot conclude the first listed address is the primary email. If business logic needs `primaryEmail`, the application must define an explicit rule, such as reading a dedicated attribute, separate configuration, or authoritative source.
 
-Đây là lựa chọn kiểu Java thường gặp:
+Common Java type choices:
 
-| Kiểu Java | Ưu điểm | Rủi ro hoặc giới hạn |
+| Java Type | Pros | Risks or Limitations |
 | --- | --- | --- |
-| `String` | Đơn giản cho thuộc tính thật sự đơn trị. | Làm mất các giá trị còn lại nếu áp vào thuộc tính đa trị. |
-| `List<String>` | Giữ đủ các giá trị trả về, dễ chuyển thành DTO/JSON. | Thứ tự trong list không có ngữ nghĩa LDAP mặc định. |
-| `Set<String>` | Thể hiện ý định không lưu trùng theo quy tắc Java. | Quy tắc bằng nhau của Set có thể khác matching rule LDAP. |
-| `byte[]` | Phù hợp cho một giá trị nhị phân. | Mảng có thể bị sửa, so sánh bằng reference, không bảo đảm đa trị. |
-| `List<byte[]>` | Có thể giữ nhiều giá trị nhị phân. | Cần sao chép dữ liệu nếu muốn bất biến; `equals()` của mảng không so nội dung. |
+| `String` | Simple for truly single-valued attributes. | Drops remaining values if applied to multi-valued attributes. |
+| `List<String>` | Retains all returned values; easy to serialize to DTO/JSON. | List order carries no default LDAP semantics. |
+| `Set<String>` | Expresses no-duplicate intent under Java semantics. | Set equality rules may differ from LDAP matching rules. |
+| `byte[]` | Suitable for a single binary value. | Mutable array, reference-based `equals()`, does not handle multi-valued attributes. |
+| `List<byte[]>` | Can hold multiple binary values. | Must copy arrays for immutability; array `equals()` does not compare contents. |
 
-**Đơn trị/tùy chọn** cũng cần phân biệt với **không có attribute**. Trong entry LDAP, một attribute tùy chọn không có giá trị thường được biểu diễn bằng việc attribute **vắng mặt**, thay vì tồn tại với collection rỗng. Trên DTO đọc, ứng dụng có thể chuyển vắng mặt thành `List.of()` để thuận tiện, nhưng cần biết mình đã chọn một biểu diễn mới.
+**Single-valued/optional** must also be distinguished from **attribute absence**. In an LDAP entry, an optional attribute with no values is normally represented by the attribute being **absent**, rather than present with an empty collection. On a read DTO, the application may convert absence to `List.of()` for convenience, provided it recognizes that representation choice.
 
-## 7. DN và RDN: vị trí entry khác định danh nghiệp vụ
+## 7. DN and RDN: Entry Location Differs from Business Identity
 
-Entry `uid=lan,ou=people,dc=example,dc=org` có DN gồm nhiều thành phần. DN xác định vị trí trong Directory Information Tree; `uid` là một attribute thường được sử dụng làm RDN. Mô hình Java nên phân biệt:
+Entry `uid=lan,ou=people,dc=example,dc=org` has a DN composed of multiple components. The DN identifies position in the Directory Information Tree; `uid` is an attribute commonly used as the RDN. Your Java model should distinguish:
 
-- `Name dn` hoặc `LdapName dn`: vị trí entry trong LDAP.
-- `String uid`: một giá trị thuộc tính dùng cho nghiệp vụ hoặc tìm kiếm.
-- Một **ID ổn định** (nếu server cung cấp và ứng dụng cần): định danh không phụ thuộc đổi tên/chuyển OU.
+- `Name dn` or `LdapName dn`: entry location in LDAP.
+- `String uid`: an attribute value used for business logic or searches.
+- A **stable ID** (if provided by the server and needed by the app): an identifier independent of renames/OU moves.
 
-Đổi `uid` trong DN hoặc di chuyển entry sang OU khác có thể làm thay đổi DN. Java object chứa một `String id = "uid=lan,ou=people,..."` sẽ phải xử lý những lần đổi tên này. Không nên mặc định DN là khóa bất biến cho mọi hệ thống tích hợp.
+Changing `uid` in the DN or moving the entry to another OU changes the DN. Java objects storing `String id = "uid=lan,ou=people,..."` must handle such renames. Never assume a DN is an immutable key across all integrated systems.
 
-Với Spring LDAP có cấu hình base DN:
+With Spring LDAP configured with a base DN:
 
 ```yaml
 spring:
@@ -198,7 +198,7 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`LdapTemplate` thường sử dụng **DN tương đối với base** được cấu hình. Để truy cập người dùng Lan:
+`LdapTemplate` normally uses **DNs relative to the configured base**. To access user Lan:
 
 ```java
 import javax.naming.Name;
@@ -211,11 +211,11 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
 // uid=lan,ou=people
 ```
 
-Không ghép các thành phần của DN trực tiếp từ chuỗi đầu vào. `LdapNameBuilder` xử lý việc escape các ký tự đặc biệt ở giá trị RDN; điều này khác với escape giá trị trong **LDAP search filter**.
+Never build DNs by concatenating raw input strings. `LdapNameBuilder` handles escaping special characters in RDN values; note that DN escaping differs from escaping values in **LDAP search filters**.
 
-## 8. Ánh xạ rõ ràng bằng `LdapTemplate` và `AttributesMapper`
+## 8. Explicit Mapping with `LdapTemplate` and `AttributesMapper`
 
-Ánh xạ thủ công giúp kiểm soát chính xác attribute nào được đọc, attribute nào có thể thiếu và cách biểu diễn đa trị. Với entry người dùng mẫu, ta có thể chọn DTO chỉ đọc:
+Manual mapping gives precise control over which attributes are read, which may be missing, and how multi-valued fields are represented. For the sample user entry, we can define a read-only DTO:
 
 ```java
 import java.util.List;
@@ -228,9 +228,9 @@ public record PersonSnapshot(
 ) {}
 ```
 
-`employeeNumber` là `String` vì giả sử schema máy chủ xác nhận thuộc tính này đơn trị. `cn`, `sn` và `mail` được lưu bằng `List<String>` vì DTO muốn giữ **tất cả giá trị**, kể cả khi nghiệp vụ chỉ hiển thị một tên trên giao diện.
+`employeeNumber` is `String` assuming the server schema confirms it is single-valued. `cn`, `sn`, and `mail` are stored as `List<String>` because the DTO intends to preserve **all values**, even if the UI displays only one name.
 
-### Đọc entry và chuyển đổi giá trị
+### Reading Entries and Converting Values
 
 ```java
 import java.util.ArrayList;
@@ -274,16 +274,16 @@ public final class PersonDirectoryReader {
         Attribute attribute = attrs.get(key);
 
         if (attribute == null) {
-            return null; // Attribute tùy chọn vắng mặt.
+            return null; // Optional attribute is absent.
         }
         if (attribute.size() != 1) {
             throw new IllegalStateException(
-                    key + " không có đúng một giá trị như schema mong đợi");
+                    key + " does not have exactly one value as expected by schema");
         }
 
         Object value = attribute.get();
         if (!(value instanceof String text)) {
-            throw new IllegalStateException(key + " không phải kiểu chuỗi");
+            throw new IllegalStateException(key + " is not a string");
         }
         return text;
     }
@@ -303,7 +303,7 @@ public final class PersonDirectoryReader {
                 Object value = values.next();
                 if (!(value instanceof String text)) {
                     throw new IllegalStateException(
-                            key + " chứa giá trị không phải chuỗi");
+                            key + " contains a non-string value");
                 }
                 result.add(text);
             }
@@ -315,20 +315,20 @@ public final class PersonDirectoryReader {
 }
 ```
 
-**Những lựa chọn cố ý trong ví dụ:**
+**Intentional design choices in this example:**
 
-- `optionalSingleString()` trả `null` nếu attribute tùy chọn không có mặt, nhưng **báo lỗi** nếu đọc được nhiều giá trị ở thuộc tính mà schema yêu cầu đơn trị; tránh âm thầm lấy giá trị đầu tiên.
-- `allStrings()` duyệt toàn bộ `NamingEnumeration`, đóng enumeration và trả collection bất biến ở tầng DTO.
-- DTO giữ `cn`/`sn`/`mail` dưới dạng collection để tránh làm mất giá trị hợp lệ.
-- Hàm chỉ xử lý thuộc tính dạng chuỗi; đối với syntax nhị phân cần mapper riêng.
-- `lookup` dùng DN tương đối với base DN của `ContextSource`. Một DN không tồn tại cần được dịch sang kết quả hoặc lỗi nghiệp vụ phù hợp, chẳng hạn HTTP 404 ở tầng API.
-- Thứ tự phần tử của `List` **không được dùng để xác định giá trị ưu tiên**; nếu cần hiển thị ổn định, ứng dụng có thể sắp xếp một bản sao theo quy tắc cụ thể.
+- `optionalSingleString()` returns `null` when an optional attribute is absent, yet **throws an error** if multiple values are returned for an attribute expected by schema to be single-valued; this avoids silently picking the first value.
+- `allStrings()` iterates through the entire `NamingEnumeration`, closes the enumeration, and returns an immutable collection to the DTO layer.
+- The DTO keeps `cn`/`sn`/`mail` as collections to avoid losing valid values.
+- The helper only handles string-typed attributes; binary syntaxes need dedicated mappers.
+- `lookup` uses a DN relative to `ContextSource`'s base DN. A non-existent DN must be translated into an appropriate business result or error, such as HTTP 404 at the API layer.
+- Element order in the `List` **must not be used to infer priority**; for stable UI display, the application can sort a copy according to an explicit rule.
 
-Khi ứng dụng chỉ cần một vài field, có thể chỉ yêu cầu những attribute cần thiết từ máy chủ thông qua API search/lookup có hỗ trợ chỉ định danh sách thuộc tính. Tránh truy xuất cả dữ liệu nhạy cảm và operational attribute không phục vụ nghiệp vụ.
+When an application needs only a few fields, request only those needed attributes from the server via search/lookup APIs that support returning attribute lists. Avoid fetching sensitive or operational attributes unrelated to business needs.
 
-## 9. ODM: gắn annotation Java với schema LDAP
+## 9. ODM: Binding Java Annotations to the LDAP Schema
 
-Spring LDAP ODM cho phép khai báo cách một class Java ánh xạ vào entry bằng annotation. Ví dụ hình dạng mô hình:
+Spring LDAP ODM lets you declare how a Java class maps to an entry via annotations. Example model shape:
 
 ```java
 import java.util.Set;
@@ -364,52 +364,52 @@ public class PersonEntry {
     public PersonEntry() {
     }
 
-    // Getter/setter hoặc các phương thức truy cập theo framework sử dụng.
+    // Getters/setters or accessors per the framework in use.
 }
 ```
 
-Ở cấp mô hình, lựa chọn trên diễn tả:
+At the model level, these choices express:
 
-| Annotation/field | Ý nghĩa |
+| Annotation/Field | Meaning |
 | --- | --- |
-| `@Entry(base = "ou=people", …)` | Mô tả entry trong nhánh LDAP cụ thể và các object class. |
-| `@Id Name dn` | Lưu DN theo cơ chế ODM, không cần coi mọi phần của DN là chuỗi tự ghép. |
-| `@Attribute(name = "employeeNumber") String` | Thuộc tính đơn trị và tùy chọn theo giả định schema mẫu. |
-| `@Attribute(name = "cn") Set<String>` | Một thuộc tính có thể có nhiều tên; không ép chỉ lấy một. |
-| `@Attribute(name = "sn") Set<String>` | Thuộc tính được yêu cầu bởi `person` nhưng vẫn cần kiểm tra số lượng khi ghi. |
-| `@Attribute(name = "mail") Set<String>` | Lưu nhiều email; không áp thứ tự chính/phụ. |
+| `@Entry(base = "ou=people", …)` | Describes the entry under a specific LDAP branch and its object classes. |
+| `@Id Name dn` | Stores the DN per ODM conventions without treating the DN as an ad-hoc concatenated string. |
+| `@Attribute(name = "employeeNumber") String` | Single-valued and optional attribute per the sample schema assumptions. |
+| `@Attribute(name = "cn") Set<String>` | An attribute can hold multiple names; do not force picking only one. |
+| `@Attribute(name = "sn") Set<String>` | Attribute required by `person`, still requiring cardinality checks on write. |
+| `@Attribute(name = "mail") Set<String>` | Stores multiple emails without imposing primary/secondary order. |
 
-Đây là **mẫu biểu diễn**, cần hoàn thiện accessors, quy tắc gán DN, constructor và tương thích converter/collection theo phiên bản Spring LDAP được sử dụng. Không phải bất kỳ Java type nào cũng được ODM tự chuyển đổi thành LDAP syntax tương ứng. Với kiểu miền tùy biến, dữ liệu binary hoặc object class đặc thù, có thể cần converter hay mapper riêng.
+This is a **representative template**; complete accessors, DN assignment rules, constructors, and converter/collection compatibility according to your Spring LDAP version. Not every Java type is automatically converted by ODM into the corresponding LDAP syntax. Custom domain types, binary data, or specialized object classes may require dedicated converters or mappers.
 
-**Giới hạn quan trọng của ODM:**
+**Important ODM limitations:**
 
-1. Annotation không bảo đảm máy chủ đã có object class hoặc attribute type đó.
-2. Java field có `null`/collection rỗng không thay thế validation `MUST` khi lưu.
-3. Ánh xạ `Set<String>` không tự áp dụng matching rule của server khi kiểm tra trùng.
-4. Một entry thực tế có thể chứa attribute ngoài các field đã ánh xạ. Cần hiểu rõ cơ chế save/update của API trước khi dùng một đối tượng thiếu field để ghi ngược toàn bộ dữ liệu.
-5. Entry và class có thể thay đổi độc lập theo phiên bản schema hoặc ứng dụng. Vì vậy ánh xạ phải được kiểm thử bằng directory thật hoặc môi trường test có schema tương đương.
+1. Annotations do not guarantee the server defines those object classes or attribute types.
+2. Nullable Java fields or empty collections do not replace `MUST` validation when saving.
+3. Mapping `Set<String>` does not automatically apply server matching rules for duplicate checks.
+4. A real entry may contain attributes outside the mapped fields. Understand your API's save/update semantics before using a partially mapped object to write back full entry data.
+5. Entries and classes can evolve independently across schema or application versions. Test mappings against a real directory or a test environment with an equivalent schema.
 
-Khi schema quá linh hoạt hoặc có nhiều custom attribute, `LdapTemplate` với mapper tường minh đôi khi dễ kiểm soát hơn ODM. ODM hữu ích khi mô hình entry ổn định và nhu cầu thao tác đối tượng rõ ràng.
+When schemas are highly dynamic or contain many custom attributes, `LdapTemplate` with explicit mappers can be easier to control than ODM. ODM shines when entry models are stable and object-centric operations are clear.
 
-## 10. Khi ghi dữ liệu, phải hiểu phép biến đổi trên LDAP
+## 10. When Writing Data, Understand the LDAP Modification Operation
 
-Java thường cập nhật một field bằng phép gán:
+Java typically updates a field via assignment:
 
 ```java
 person.setEmails(Set.of("new@example.org"));
 ```
 
-Nhưng ở LDAP, hành động này có thể mang ý nghĩa **thay toàn bộ** tập giá trị `mail`. Với attribute đa trị, cần xác định rõ nghiệp vụ muốn **thêm**, **xóa một giá trị** hay **thay tất cả**.
+In LDAP, however, that action can imply **replacing the entire** `mail` value set. For multi-valued attributes, clarify whether business logic intends to **add**, **remove one value**, or **replace all**.
 
-JNDI cung cấp `ModificationItem` và ba kiểu sửa:
+JNDI provides `ModificationItem` and three modification operations:
 
-| Kiểu sửa | Ý nghĩa | Trường hợp thích hợp |
+| Modification Type | Meaning | When Appropriate |
 | --- | --- | --- |
-| `DirContext.ADD_ATTRIBUTE` | Bổ sung attribute hoặc giá trị cụ thể. | Thêm một email/số điện thoại/thành viên nhóm, giữ các giá trị cũ. |
-| `DirContext.REPLACE_ATTRIBUTE` | Thay tập giá trị đang lưu. | Hệ thống chủ sở hữu muốn cập nhật toàn bộ danh sách hoặc đổi một giá trị đơn trị. |
-| `DirContext.REMOVE_ATTRIBUTE` | Xóa attribute hoặc giá trị được chỉ định. | Gỡ một thành viên/số điện thoại mà không xóa các giá trị còn lại. |
+| `DirContext.ADD_ATTRIBUTE` | Adds an attribute or specific value. | Appending an email/phone/group member while keeping existing values. |
+| `DirContext.REPLACE_ATTRIBUTE` | Replaces the stored value set. | Authoritative system wants to overwrite the full list or change a single-valued attribute. |
+| `DirContext.REMOVE_ATTRIBUTE` | Removes an attribute or specified value. | Removing one member/phone number without deleting the remaining values. |
 
-Ví dụ sửa có chủ đích bằng `LdapTemplate`:
+Example of intentional modifications with `LdapTemplate`:
 
 ```java
 import javax.naming.Name;
@@ -434,7 +434,7 @@ public final class PersonDirectoryWriter {
                 .build();
     }
 
-    // Bổ sung email; các email cũ vẫn được giữ lại.
+    // Add email; existing emails are preserved.
     public void addEmail(String uid, String email) {
         ModificationItem change = new ModificationItem(
                 DirContext.ADD_ATTRIBUTE,
@@ -444,7 +444,7 @@ public final class PersonDirectoryWriter {
                 dnFor(uid), new ModificationItem[] {change});
     }
 
-    // Thay mã nhân viên (thuộc tính đơn trị theo schema mẫu).
+    // Replace employee number (single-valued attribute per sample schema).
     public void replaceEmployeeNumber(String uid, String number) {
         ModificationItem change = new ModificationItem(
                 DirContext.REPLACE_ATTRIBUTE,
@@ -454,7 +454,7 @@ public final class PersonDirectoryWriter {
                 dnFor(uid), new ModificationItem[] {change});
     }
 
-    // Xóa đúng một email, không xóa toàn bộ attribute mail.
+    // Remove only one email, not the entire mail attribute.
     public void removeEmail(String uid, String email) {
         ModificationItem change = new ModificationItem(
                 DirContext.REMOVE_ATTRIBUTE,
@@ -466,66 +466,66 @@ public final class PersonDirectoryWriter {
 }
 ```
 
-Nếu gửi `ADD_ATTRIBUTE` với giá trị `employeeNumber` thứ hai trong khi nó đã có một giá trị, máy chủ có thể trả lỗi vì `SINGLE-VALUE`. Nếu gỡ giá trị cuối cùng của `cn` hoặc `sn`, máy chủ có thể từ chối vì vi phạm `MUST` của `person`.
+If you send `ADD_ATTRIBUTE` with a second `employeeNumber` when one already exists, the server can reject it due to `SINGLE-VALUE`. If you remove the last value of `cn` or `sn`, the server can reject it for violating `person`'s `MUST` requirement.
 
-**Không nên đọc tập email, thêm một phần tử rồi `REPLACE_ATTRIBUTE` toàn bộ chỉ để thực hiện thao tác thêm.** Cách đọc–sửa–ghi có thể làm mất thay đổi từ một tiến trình khác giữa hai bước. Thao tác add/remove theo giá trị cụ thể thường phù hợp hơn; khi bắt buộc replace toàn bộ, cần giải quyết xung đột theo khả năng máy chủ và yêu cầu nghiệp vụ.
+**Do not read the email set, append one element, and `REPLACE_ATTRIBUTE` the entire set just to perform an add.** That read-modify-write pattern can lose updates made by another process in between. Value-specific add/remove operations are usually safer; when full replacement is required, handle conflicts according to server capabilities and business rules.
 
-### Cập nhật qua `DirContextOperations`
+### Updating via `DirContextOperations`
 
-`LdapTemplate.lookupContext(dn)` trả về đối tượng `DirContextOperations` có thể được thay đổi rồi truyền cho `modifyAttributes()`. API như `setAttributeValue()` và `setAttributeValues()` hữu ích nhưng người lập trình phải biết tác động lên **toàn bộ tập giá trị** của attribute. Với thuộc tính đa trị không thuộc quyền sở hữu của ứng dụng, chỉ đặt một giá trị rồi lưu có thể làm mất dữ liệu.
+`LdapTemplate.lookupContext(dn)` returns a `DirContextOperations` object that can be modified and passed to `modifyAttributes()`. APIs like `setAttributeValue()` and `setAttributeValues()` are convenient, provided developers understand they affect the **entire value set** of the attribute. For multi-valued attributes not exclusively owned by the application, setting a single value and saving can wipe out existing data.
 
-Đối với `LdapClient` hoặc ODM, cú pháp lưu khác nhau theo phiên bản, nhưng server vẫn thực hiện các thao tác LDAP và áp dụng cùng những quy tắc schema, ACL, matching rule.
+With `LdapClient` or ODM, save syntax varies by version, yet the server still executes LDAP operations and enforces the same schema, ACL, and matching rules.
 
-## 11. Đối chiếu validation Java và validation server
+## 11. Comparing Java Validation and Server Validation
 
-Schema của máy chủ là **nguồn xác định cuối cùng** xem entry được phép ghi hay không. Validation ở Java cần bổ sung các quy tắc nghiệp vụ, nâng chất lượng lỗi và giảm request sai, nhưng không thể thay thế kiểm tra phía LDAP.
+The server schema is the **final arbiter** of whether an entry can be written. Java validation should enforce business rules, improve error quality, and reduce invalid requests, yet cannot replace server-side LDAP checks.
 
-| Quy tắc | Kiểm tra Java có thể làm | Máy chủ LDAP vẫn quyết định |
+| Rule | What Java Validation Can Check | What the LDAP Server Still Enforces |
 | --- | --- | --- |
-| `cn`/`sn` bắt buộc | Không cho lưu DTO tạo mới nếu trống. | Object class có yêu cầu MUST và dữ liệu đúng schema không. |
-| `employeeNumber` đơn trị | DTO chọn một `String`; từ chối collection nhiều giá trị. | Attribute type có `SINGLE-VALUE` và giá trị mới hợp lệ không. |
-| Email hợp lệ | Kiểm tra độ dài/định dạng theo sản phẩm. | Syntax, matching rules và chính sách server. |
-| `mail` đa trị | Giữ toàn bộ collection, loại trùng theo quy tắc ứng dụng. | Trùng/tương đương theo LDAP, quyền được thêm/sửa. |
-| DN đúng cấu trúc | Xây bằng `LdapNameBuilder`, kiểm tra OU cho phép. | Entry cha tồn tại, naming rules và ACL có cho phép không. |
-| Mã nhân viên duy nhất trên toàn thư mục | Kiểm tra nghiệp vụ và xử lý race condition. | Chỉ được bảo đảm nếu server có ràng buộc hoặc quy trình đủ mạnh. |
-| Attribute do server quản lý | Đánh dấu read-only trong DTO cập nhật. | Server quyết định thuộc tính có sửa được không. |
+| Required `cn`/`sn` | Reject empty fields on creation DTOs. | Whether object classes require MUST and data fits schema. |
+| Single-valued `employeeNumber` | DTO uses a single `String`; rejects multi-value collections. | Whether attribute type has `SINGLE-VALUE` and value is valid. |
+| Valid email | Check length/format per product rules. | Syntax, matching rules, and server policies. |
+| Multi-valued `mail` | Preserve full collection; deduplicate per app rules. | LDAP-level duplicates/equivalence and add/modify rights. |
+| Valid DN structure | Build with `LdapNameBuilder`; restrict allowed OUs. | Whether parent entry exists, naming rules, and ACLs permit. |
+| Directory-wide unique employee ID | Business checks and race-condition handling. | Guaranteed only if server enforces uniqueness constraints or strict workflows. |
+| Server-managed attributes | Mark read-only in update DTOs. | Server decides whether an attribute is modifiable. |
 
-Ví dụ **một attribute đơn trị không đồng nghĩa với duy nhất trên toàn directory**: hai entry có thể cùng `employeeNumber=E-1042` nếu không có ràng buộc uniqueness bổ sung. `SINGLE-VALUE` chỉ giới hạn **số giá trị của attribute đó trong mỗi entry**.
+For example, **a single-valued attribute is not synonymous with directory-wide uniqueness**: two entries can both have `employeeNumber=E-1042` unless an extra uniqueness constraint is configured. `SINGLE-VALUE` only limits the **number of values of that attribute per entry**.
 
-Bean Validation như `@NotBlank`, `@Size` hoặc custom validator là lớp kiểm tra hữu ích tại API; nó không tự biết sự kế thừa `objectClass`, các custom attribute, quyền bind, subtype hoặc ràng buộc schema mới triển khai trên server.
+Bean Validation annotations like `@NotBlank`, `@Size`, or custom validators are useful at the API layer; they do not automatically know `objectClass` inheritance, custom attributes, bind permissions, subtypes, or newly deployed server schema constraints.
 
-## 12. Schema thực tế có thể khác tài liệu mẫu
+## 12. Real Schemas Can Differ from Sample Docs
 
-Khi tích hợp vào OpenLDAP, Active Directory hoặc máy chủ LDAP khác, không nên xem entry mẫu là mô hình phổ quát.
+When integrating with OpenLDAP, Active Directory, or another LDAP server, never treat a sample entry as a universal model.
 
-Một số điểm khác biệt cần khảo sát:
+Differences to investigate:
 
-- **Object class:** một số tổ chức có custom structural/auxiliary object class hoặc attribute bắt buộc riêng.
-- **Tên attribute:** có alias, subtype hoặc tên phù hợp với từng hệ thống, ví dụ cách biểu diễn tài khoản, nhóm và mã định danh.
-- **Syntax và matching:** cùng nội dung hiển thị nhưng quy tắc mã hóa/so khớp có thể khác.
-- **Cardinality:** những thuộc tính custom có thể dùng `SINGLE-VALUE` trong khi thuộc tính gần nghĩa ở nơi khác cho phép đa trị.
-- **Operational attribute:** thông tin như thời điểm tạo, thay đổi, DN đặc biệt hoặc ID nội bộ có thể do máy chủ quản lý, không hiện trong kết quả tìm kiếm mặc định.
-- **Phân quyền:** schema cho phép ghi chưa chắc ACL cho tài khoản ứng dụng ghi.
-- **Hỗ trợ API/protocol:** phân trang, StartTLS, cơ chế authentication bind và khả năng rename/move có khác biệt.
+- **Object classes:** organizations may have custom structural/auxiliary object classes or custom required attributes.
+- **Attribute names:** aliases, subtypes, or system-specific names may exist, such as how accounts, groups, and identifiers are modeled.
+- **Syntax and matching:** identical display content can use different encoding or matching rules.
+- **Cardinality:** custom attributes may declare `SINGLE-VALUE` where similarly named attributes elsewhere allow multiple values.
+- **Operational attributes:** creation/modification timestamps, special DNs, or internal IDs may be server-managed and omitted from default searches.
+- **Authorization:** schema allowance does not guarantee the application account's ACL permits writes.
+- **API/protocol support:** paging, StartTLS, authentication bind mechanisms, and rename/move capabilities vary.
 
-### Quy trình kiểm tra schema thực tế
+### Practical Schema Inspection Workflow
 
-1. **Xác định naming context và loại entry cần tích hợp.** Đọc `objectClass` của entry mẫu bằng tài khoản chỉ đọc.
-2. **Tìm thông tin schema có hiệu lực.** Máy chủ có thể công bố `subschemaSubentry` và định nghĩa `attributeTypes`/`objectClasses` ở schema entry; khả năng truy cập tùy quyền và triển khai.
-3. **Ghi nhận ràng buộc cho từng attribute:** MUST/MAY, syntax, SINGLE-VALUE, matching rules, tính operational/readonly và giá trị mặc định nếu có chính sách riêng.
-4. **Đối chiếu Java model:** type, collection, nullability, converter, field được ghi và field chỉ đọc.
-5. **Kiểm thử trên LDAP test có schema tương ứng.** Không xác nhận tính đúng đắn chỉ bằng một unit test mapper với dữ liệu giả.
+1. **Identify naming contexts and target entry types.** Read `objectClass` on sample entries using a read-only account.
+2. **Locate active schema metadata.** The server may publish `subschemaSubentry` and define `attributeTypes`/`objectClasses` on the schema entry; access depends on permissions and implementation.
+3. **Document per-attribute constraints:** MUST/MAY, syntax, SINGLE-VALUE, matching rules, operational/read-only status, and custom policy defaults.
+4. **Reconcile the Java model:** types, collections, nullability, converters, writable fields, and read-only fields.
+5. **Test against an LDAP test server with matching schema.** Never declare correctness based solely on a mapper unit test with mock data.
 
-Nếu server không cho phép đọc toàn bộ schema, cần lấy mô tả schema từ quản trị viên hoặc bộ cấu hình triển khai chính thức. Không tự suy từ vài entry đang tồn tại rằng một attribute chắc chắn là đơn trị hoặc luôn bắt buộc.
+If the server restricts reading the full schema, obtain schema specifications from administrators or official deployment configurations. Never infer from a handful of existing entries that an attribute is definitely single-valued or always required.
 
-## 13. Thiết kế lớp Java theo nhu cầu: DTO đọc và lệnh ghi
+## 13. Designing Java Classes by Purpose: Read DTOs and Write Commands
 
-Một mô hình dễ bảo trì là tách **hình dạng dữ liệu đọc từ LDAP** khỏi **các lệnh thay đổi LDAP**:
+A maintainable design separates the **shape of data read from LDAP** from **commands that modify LDAP**:
 
 ```java
 import java.util.List;
 
-// Dữ liệu ứng dụng đã đọc, không tự ghi ngược lên LDAP.
+// Read-only application data; never written directly back to LDAP.
 public record PersonView(
         String uid,
         List<String> commonNames,
@@ -535,139 +535,139 @@ public record PersonView(
 ```
 
 ```java
-// Các lệnh mô tả rõ ý định cập nhật.
+// Commands clearly expressing update intent.
 public record AddPersonEmail(String uid, String email) {}
 public record ReplaceEmployeeNumber(String uid, String newNumber) {}
 ```
 
-*Các khai báo `public` trên được đặt trong những tệp Java riêng nếu biên dịch dưới dạng mã nguồn thực.*
+*These `public` declarations belong in separate Java source files when compiled.*
 
-Tách read model và write command giúp tránh một vấn đề thường gặp: HTTP request chỉ gửi `employeeNumber` nhưng framework lại biến những field không gửi thành `null` hoặc collection rỗng, rồi ghi ngược gây xóa thông tin trên LDAP.
+Separating read models from write commands prevents a common bug: an HTTP request sends only `employeeNumber`, yet a framework turns omitted fields into `null` or empty collections and writes them back, wiping out existing data in LDAP.
 
-Đối với mô hình lưu trong ODM, có thể dùng một aggregate phù hợp, nhưng vẫn nên xác định ranh giới nào cho phép cập nhật toàn bộ và ranh giới nào chỉ thực hiện `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` trên một giá trị. Việc dùng DTO không thay thế ACL, xác thực hoặc kiểm tra ownership của attribute.
+For ODM models, you can use an appropriate aggregate while still clarifying which boundaries allow full updates and which perform single-value `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE` operations. Using DTOs does not replace ACLs, authentication, or attribute ownership checks.
 
-### Khi thiết kế API, hãy hỏi bốn câu
+### Ask Four Questions When Designing APIs
 
-1. **Ứng dụng sở hữu attribute nào?** Ví dụ HR quản lý `employeeNumber`; hệ thống danh bạ có thể quản lý `telephoneNumber`; IAM quản lý quyền nhóm.
-2. **Thao tác này là thêm, thay hay xóa?** Không dùng replace cho nghiệp vụ chỉ muốn thêm một giá trị.
-3. **Nếu thiếu field trong request, có nghĩa là không đổi hay xóa?** Cần quy ước rõ giữa omitted, null, empty collection và yêu cầu xóa chủ động.
-4. **Nếu hai tác nhân cùng cập nhật, kết quả mong muốn là gì?** Đặc biệt quan trọng với attribute đa trị và dữ liệu có nhiều nguồn đồng bộ.
+1. **Which application owns which attribute?** For instance, HR owns `employeeNumber`; a directory service may own `telephoneNumber`; IAM manages group memberships.
+2. **Is this operation an add, replace, or remove?** Never use replace when business intent is merely adding one value.
+3. **If a field is omitted from a request, does it mean no-change or delete?** Establish clear conventions between omitted, null, empty collection, and explicit removal requests.
+4. **If two actors update concurrently, what is the desired outcome?** Especially critical for multi-valued attributes and data synced from multiple sources.
 
-## 14. Bảo mật và xử lý lỗi khi ánh xạ
+## 14. Security and Error Handling When Mapping
 
-Vì dữ liệu LDAP thường chứa thông tin tài khoản và nhận dạng cá nhân, một mapper đúng về kiểu nhưng làm lộ dữ liệu vẫn là một thiết kế không đạt yêu cầu.
+Because LDAP data frequently contains account details and personal identifiers, a mapper that is type-safe yet leaks sensitive data is still a flawed design.
 
-**Bảo mật:**
+**Security:**
 
-- Dùng LDAPS hoặc StartTLS với xác minh chứng chỉ; không coi việc cài đặt `ContextSource` là bảo đảm TLS đã hoạt động đúng.
-- Sử dụng tài khoản bind có quyền tối thiểu. Đọc `mail` không có nghĩa được sửa `member` hoặc các thuộc tính bảo mật.
-- Không đưa password/hash, token, secret hoặc ảnh nhạy cảm vào log và DTO trả ra khi không cần thiết.
-- Xây DN bằng API xử lý RDN, xây filter bằng builder/escaping phù hợp; escaping DN và escaping filter là hai quy tắc khác nhau.
-- Nếu có pooling, kiểm tra cấu hình xác thực và vòng đời kết nối để tránh tái sử dụng không đúng ngữ cảnh bảo mật.
+- Use LDAPS or StartTLS with certificate verification; do not treat simply configuring `ContextSource` as proof that TLS is verified properly.
+- Use a least-privilege bind account. Reading `mail` does not justify permission to modify `member` or security attributes.
+- Never place passwords/hashes, tokens, secrets, or sensitive photos into logs or returned DTOs unnecessarily.
+- Construct DNs using RDN-aware APIs and build filters with appropriate builders/escaping; DN escaping and filter escaping follow different rules.
+- If pooling is enabled, verify authentication settings and connection lifecycle to avoid reusing contexts across improper security contexts.
 
-**Xử lý lỗi:**
+**Error Handling:**
 
-| Hiện tượng | Khả năng liên quan đến schema/mapping | Phản ứng cần thiết |
+| Symptom | Likely Schema/Mapping Cause | Required Action |
 | --- | --- | --- |
-| `objectClassViolation` (mã LDAP 65) | Thiếu MUST, ghi attribute không được phép hoặc object class không phù hợp. | Kiểm tra định nghĩa object class và các giá trị đang gửi. |
-| `constraintViolation` (mã 19) | Vi phạm ràng buộc của attribute hoặc chính sách server. | Kiểm tra cardinality, syntax, schema tùy biến. |
-| `attributeOrValueExists` (mã 20) | Thêm giá trị bị coi là trùng. | Xác minh matching rule và trạng thái trước khi xử lý idempotent. |
-| `noSuchAttribute` (mã 16) | Xóa attribute/giá trị không có. | Kiểm tra ý định xóa và dữ liệu thực tế. |
-| `undefinedAttributeType` (mã 17) | Attribute type chưa được server định nghĩa. | Không tự thêm field lạ; phối hợp người quản trị schema. |
-| `insufficientAccessRights` (mã 50) | Tài khoản bind không có quyền sửa/đọc. | Kiểm tra ACL và scope của service account. |
-| `invalidAttributeSyntax` (mã 21) | Giá trị không phù hợp syntax được khai báo. | Kiểm tra converter, mã hóa và validation. |
-| Lỗi cast/serialization trong Java | DTO/ODM giả định sai kiểu hoặc số lượng giá trị. | Sửa mapper, không ép mất dữ liệu để che lỗi. |
+| `objectClassViolation` (LDAP 65) | Missing MUST, disallowed attribute, or invalid object class. | Inspect object class definitions and submitted values. |
+| `constraintViolation` (code 19) | Violated attribute constraint or server policy. | Check cardinality, syntax, and custom schema rules. |
+| `attributeOrValueExists` (code 20) | Adding a value considered a duplicate. | Check matching rules and current state before idempotent handling. |
+| `noSuchAttribute` (code 16) | Removing an absent attribute or value. | Verify removal intent and actual entry data. |
+| `undefinedAttributeType` (code 17) | Attribute type undefined on the server. | Do not invent custom fields; coordinate with schema admins. |
+| `insufficientAccessRights` (code 50) | Bind account lacks modify/read permissions. | Check ACLs and service account scope. |
+| `invalidAttributeSyntax` (code 21) | Value violates declared syntax. | Check converters, encoding, and validation. |
+| Cast/serialization errors in Java | DTO/ODM assumed wrong type or cardinality. | Fix the mapper; never silently drop data to mask errors. |
 
-Spring LDAP ánh xạ lỗi của JNDI/LDAP sang hệ exception phù hợp; không nên dựa vào một tên exception duy nhất cho mọi máy chủ mà không kiểm tra kết quả thực tế. Với lỗi ghi, log nên đủ ngữ cảnh kỹ thuật để chẩn đoán nhưng không tiết lộ secret hoặc giá trị riêng tư.
+Spring LDAP translates JNDI/LDAP errors into its exception hierarchy; do not rely on a single exception class name across every server without testing real responses. For write failures, log enough technical context to diagnose without leaking secrets or private values.
 
-## 15. Kiểm thử ánh xạ và các thay đổi schema
+## 15. Testing Mappings and Schema Changes
 
-Unit test có thể xác nhận mapper chuyển một `Attributes` giả thành DTO đúng. Nhưng **kiểm thử tích hợp** với LDAP server có schema tương ứng mới cho thấy các ràng buộc thực tế được áp dụng.
+Unit tests can confirm that a mapper converts mock `Attributes` into a DTO accurately. However, only **integration tests** against an LDAP server with a matching schema reveal how real constraints behave.
 
-Bảng kiểm thử gợi ý:
+Suggested test matrix:
 
-| Ca kiểm thử | Dữ liệu/Thao tác | Kết quả mong đợi |
+| Test Case | Data/Operation | Expected Result |
 | --- | --- | --- |
-| Bắt buộc hợp lệ | Tạo `inetOrgPerson` có `cn` và `sn`, cùng object class đúng. | Entry được chấp nhận nếu đủ các ràng buộc khác. |
-| Thiếu thuộc tính MUST | Tạo entry không có `sn`. | Máy chủ từ chối theo schema đang áp dụng. |
-| Đơn trị hợp lệ | Thêm một `employeeNumber`. | Thành công nếu quyền và giá trị hợp lệ. |
-| Đơn trị bị vi phạm | Dùng ADD để bổ sung `employeeNumber` thứ hai. | Máy chủ từ chối. |
-| Đa trị đầy đủ | Entry có hai `mail`; đọc qua mapper. | DTO giữ cả hai giá trị. |
-| Đa trị thiếu | Entry không có `telephoneNumber`. | DTO đọc collection rỗng hoặc biểu diễn thiếu đã chọn. |
-| Thêm giá trị | Thêm email thứ ba bằng ADD. | Hai email cũ vẫn tồn tại. |
-| Xóa một giá trị | REMOVE một email chỉ định. | Các email khác còn nguyên. |
-| Trùng theo matching rule | Thử ADD một giá trị được server coi tương đương. | Server áp dụng đúng luật trùng lặp. |
-| Không đủ quyền | Tài khoản chỉ đọc thử sửa `mail`. | Thao tác bị từ chối. |
-| Truy cập nhầm DN | Dùng DN chứa ký tự cần escape hoặc DN ở OU khác. | Builder tạo đúng DN và truy vấn không vượt nhánh cho phép. |
-| Schema thay đổi | Bổ sung/đổi một attribute custom trong môi trường test. | Mapper và lệnh ghi nhận diện dữ liệu thiếu hoặc quy tắc mới. |
+| Valid required fields | Create `inetOrgPerson` with `cn`, `sn`, and proper object classes. | Entry accepted if other constraints pass. |
+| Missing MUST attribute | Create entry without `sn`. | Server rejects per active schema. |
+| Valid single-valued | Add one `employeeNumber`. | Succeeds if authorized and value is valid. |
+| Violated single-valued | Use ADD to append a second `employeeNumber`. | Server rejects. |
+| Full multi-valued | Entry with two `mail` values; read through mapper. | DTO retains both values. |
+| Absent multi-valued | Entry lacks `telephoneNumber`. | DTO returns empty collection or chosen absence representation. |
+| Add value | Append a third email with ADD. | The two previous emails remain intact. |
+| Remove single value | REMOVE one specified email. | Other emails remain untouched. |
+| Duplicate per matching rule | Attempt to ADD a value the server treats as equivalent. | Server enforces duplicate rules properly. |
+| Insufficient rights | Read-only account attempts to modify `mail`. | Operation rejected. |
+| Wrong DN access | DN with characters needing escaping or DN in another OU. | Builder builds proper DN and queries stay within permitted branch. |
+| Schema evolution | Add/modify a custom attribute in the test environment. | Mapper and write commands handle missing data or new rules. |
 
-Dữ liệu thử nên nằm trong OU dành riêng, dùng tài khoản quyền hạn hẹp và tránh trùng với entry thật. Khi kiểm thử tìm kiếm, giới hạn search base/scope, kích thước và thời gian; nếu dữ liệu lớn, cân nhắc LDAP paged results theo khả năng server. Sau thao tác ghi, **đọc lại** bằng một kết nối phù hợp để xác nhận trạng thái và không làm mất các giá trị khác.
+Place test data in a dedicated OU, use narrowly scoped accounts, and avoid colliding with real entries. When testing searches, bound the search base/scope, size, and time limits; for large datasets, consider LDAP paged results as supported by the server. After write operations, **read back** using an appropriate connection to verify final state and confirm no other values were lost.
 
-### Khi schema thay đổi theo thời gian
+### When Schemas Evolve Over Time
 
-Ví dụ hệ thống bổ sung một attribute `employeeType` hoặc một auxiliary object class riêng:
+For example, when a system introduces an `employeeType` attribute or a custom auxiliary object class:
 
-1. Xác minh schema mới đã được áp dụng ở môi trường đích.
-2. Cập nhật mapper và cách xử lý entry cũ chưa có attribute đó.
-3. Tách dữ liệu có thể thiếu khỏi dữ liệu mới bắt buộc; tránh biến một thay đổi schema thành lỗi đọc hàng loạt entry cũ.
-4. Nếu cập nhật qua ODM, kiểm tra cơ chế save tránh ghi đè các attribute chưa được mô hình Java biết đến.
-5. Chạy kiểm thử tích hợp trên entry cũ, mới và trường hợp ràng buộc bị vi phạm.
+1. Verify the new schema is active in the target environment.
+2. Update mappers and handling for older entries that do not yet carry that attribute.
+3. Separate potentially absent legacy data from newly required fields; avoid turning a schema rollout into mass read failures on existing entries.
+4. If updating via ODM, verify save behavior does not overwrite attributes unknown to the Java model.
+5. Run integration tests across legacy entries, new entries, and constraint-violation cases.
 
-## 16. Bài tập ứng dụng: từ schema đến Java
+## 16. Practice Exercises: From Schema to Java
 
-Giả sử bạn phát triển dịch vụ danh bạ nhân viên trên LDAP có schema `inetOrgPerson` thông dụng, được xác nhận:
+Suppose you are building an employee directory service on LDAP using a standard `inetOrgPerson` schema, confirmed as follows:
 
-- `cn` và `sn` được yêu cầu qua `person` và có thể chứa nhiều giá trị.
-- `employeeNumber` được phép có mặt nhưng là attribute đơn trị.
-- `mail` được phép có mặt và có thể đa trị.
-- `telephoneNumber` là thuộc tính tùy chọn và có thể đa trị.
-- `uid` được dùng làm RDN trong OU nhân viên; ứng dụng có quy tắc riêng để bảo đảm UID không trùng trong nhánh đó.
+- `cn` and `sn` are required via `person` and may contain multiple values.
+- `employeeNumber` is permitted and single-valued.
+- `mail` is permitted and may be multi-valued.
+- `telephoneNumber` is optional and may be multi-valued.
+- `uid` serves as the RDN in the employee OU; the application enforces its own rule ensuring UIDs do not collide in that branch.
 
-### Bài tập 1 — Thiết kế DTO
+### Exercise 1 — Design a DTO
 
-Thiết kế `PersonView` sao cho có thể giữ trọn các giá trị `cn`, `sn`, `mail`, `telephoneNumber` và một `employeeNumber`. Chỉ ra những field nào có thể vắng mặt và cách biểu diễn vắng mặt ở tầng DTO.
+Design `PersonView` so that it preserves all `cn`, `sn`, `mail`, and `telephoneNumber` values plus one `employeeNumber`. Indicate which fields may be absent and how absence is represented at the DTO layer.
 
-### Bài tập 2 — Phân biệt schema và nghiệp vụ
+### Exercise 2 — Distinguish Schema from Business Rules
 
-Trả lời:
+Answer:
 
-1. Nếu hai entry cùng `employeeNumber=E-1042`, có chắc đã vi phạm `SINGLE-VALUE` không?
-2. Nếu `mail` của một entry hiện chỉ có một giá trị, đã đủ cơ sở khai báo `String email` làm bản sao chính xác chưa?
-3. Nếu `cn` thuộc `MUST`, có bắt buộc là attribute đơn trị không?
-4. Nếu entry có `objectClass: inetOrgPerson`, ứng dụng có cần bốn Java class tương ứng bốn lớp trong LDAP không?
+1. If two entries share `employeeNumber=E-1042`, does that necessarily violate `SINGLE-VALUE`?
+2. If `mail` on an entry currently has one value, is that enough justification to declare `String email` as a faithful mirror?
+3. If `cn` is `MUST`, must it be single-valued?
+4. If an entry has `objectClass: inetOrgPerson`, does the application need four Java classes matching the four LDAP classes?
 
-### Bài tập 3 — Chọn thao tác LDAP
+### Exercise 3 — Choose the Right LDAP Operation
 
-Entry chứa:
+An entry contains:
 
 ```ldif
 mail: lan@example.org
 mail: lan.nguyen@example.org
 ```
 
-Hãy chọn thao tác phù hợp cho ba yêu cầu:
+Choose the appropriate operation for these three requests:
 
-1. Thêm `lan.work@example.org` mà giữ hai email trước.
-2. Xóa riêng `lan.nguyen@example.org`.
-3. Thay toàn bộ tập email bằng đúng `lan.work@example.org` khi ứng dụng có quyền sở hữu danh sách.
+1. Add `lan.work@example.org` while keeping the previous two emails.
+2. Remove only `lan.nguyen@example.org`.
+3. Replace the entire email set with just `lan.work@example.org` when the application owns the list.
 
-Giải thích kết quả nếu dùng `REPLACE_ATTRIBUTE` để xử lý yêu cầu số 1.
+Explain the outcome if `REPLACE_ATTRIBUTE` were used for request 1.
 
-### Bài tập 4 — Sửa mô hình bị mất dữ liệu
+### Exercise 4 — Fix a Data-Losing Model
 
-Một lớp Java có trường `String mail` và mapper chỉ lấy `attrs.get("mail").get()`. Hãy chỉ ra vấn đề; viết lại kiểu dữ liệu và thuật toán đọc để không bỏ sót email.
+A Java class has field `String mail` and its mapper only reads `attrs.get("mail").get()`. Identify the problem; rewrite the field type and reading logic so no emails are lost.
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. **Bài 1:** `List<String>` hoặc `Set<String>` cho `cn`, `sn`, `mail` và `telephoneNumber`; `String` nullable cho `employeeNumber`. `cn`/`sn` là bắt buộc ở server nên phải kiểm tra không rỗng khi ghi. Collection tùy chọn có thể trả `List.of()` khi đọc; điều này là quy ước DTO.
-2. **Bài 2:** (1) Không: `SINGLE-VALUE` là ràng buộc **trong một entry**, không phải uniqueness toàn directory. (2) Không: schema có thể cho phép nhiều email. (3) Không: `MUST` chỉ yêu cầu attribute hiện diện. (4) Không: một Java class có thể đại diện cho chuỗi object class.
-3. **Bài 3:** (1) `ADD_ATTRIBUTE` với email mới. (2) `REMOVE_ATTRIBUTE` kèm giá trị cần gỡ. (3) `REPLACE_ATTRIBUTE` với tập chứa một email mới. Dùng replace cho (1) sẽ xóa mất hai email cũ.
-4. **Bài 4:** Mapper chỉ lấy một giá trị nên có thể mất dữ liệu; dùng collection và `Attribute.getAll()`, duyệt đủ giá trị, kiểm tra kiểu và đóng `NamingEnumeration`.
+1. **Exercise 1:** `List<String>` or `Set<String>` for `cn`, `sn`, `mail`, and `telephoneNumber`; nullable `String` for `employeeNumber`. `cn`/`sn` are required by the server, so validate non-empty on writes. Optional collections can return `List.of()` on reads as a DTO convention.
+2. **Exercise 2:** (1) No: `SINGLE-VALUE` is a constraint **within a single entry**, not directory-wide uniqueness. (2) No: the schema can allow multiple emails. (3) No: `MUST` only requires the attribute to be present. (4) No: a single Java class can represent the object class hierarchy.
+3. **Exercise 3:** (1) `ADD_ATTRIBUTE` with the new email. (2) `REMOVE_ATTRIBUTE` specifying the value to remove. (3) `REPLACE_ATTRIBUTE` with a set containing only the new email. Using replace for (1) wipes out the two older emails.
+4. **Exercise 4:** The mapper reads only one value and can lose data; use a collection and `Attribute.getAll()`, iterate through all values, check types, and close `NamingEnumeration`.
 
-## 17. Tổng kết
+## 17. Summary
 
-Đối chiếu **schema LDAP với mô hình Java** cần làm rõ bốn nhóm thông tin trước khi viết code: **loại entry và object class**, **thuộc tính bắt buộc/được phép**, **kiểu và số lượng giá trị**, **ý định đọc/ghi cùng quyền truy cập**. Một Java class và một LDAP entry có thể cùng mô tả một nhân viên nhưng không cùng ngữ nghĩa ở mọi thuộc tính.
+Aligning **LDAP schema with the Java model** requires clarifying four groups of facts before writing code: **entry type and object classes**, **required/allowed attributes**, **value types and cardinality**, and **read/write intent along with access rights**. A Java class and an LDAP entry can both describe an employee without sharing identical semantics on every attribute.
 
-Khi dùng **Spring LDAP**, hãy lựa chọn `LdapTemplate`/`AttributesMapper` nếu cần kiểm soát tường minh hoặc dùng ODM khi schema và mô hình đủ ổn định. Luôn giữ dữ liệu đa trị, hiểu DN, chọn add/replace/remove phù hợp, xác thực kết nối qua TLS, giới hạn quyền của tài khoản bind và kiểm thử trên schema thật. Việc ánh xạ đúng là cơ sở để tìm kiếm, xác thực, cập nhật entry và tích hợp dữ liệu thư mục an toàn.
+When using **Spring LDAP**, choose `LdapTemplate`/`AttributesMapper` when explicit control is needed, or ODM when schemas and models are sufficiently stable. Always preserve multi-valued data, understand DNs, select add/replace/remove properly, secure connections with TLS, apply least privilege to bind accounts, and test against a real schema. Accurate mapping is the foundation for safe directory searching, authentication, entry updates, and data integration.
 
-**Nguồn để tự tra cứu:** RFC 4512 (*LDAP: Directory Information Models*), RFC 4517 (*LDAP: Syntaxes and Matching Rules*), RFC 4519 (*LDAP: Schema for User Applications*), RFC 2798 (*Definition of the inetOrgPerson LDAP Object Class*) và tài liệu Spring LDAP về `LdapTemplate`, `LdapClient`, `LdapQueryBuilder`, `DirContextOperations` và ODM.
+**References for further lookup:** RFC 4512 (*LDAP: Directory Information Models*), RFC 4517 (*LDAP: Syntaxes and Matching Rules*), RFC 4519 (*LDAP: Schema for User Applications*), RFC 2798 (*Definition of the inetOrgPerson LDAP Object Class*), and Spring LDAP documentation on `LdapTemplate`, `LdapClient`, `LdapQueryBuilder`, `DirContextOperations`, and ODM.

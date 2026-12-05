@@ -1,64 +1,64 @@
-# Phân biệt callback đồng bộ với reactive
+# Distinguishing Synchronous and Reactive Callbacks
 
-## 1. Khác biệt nằm ở hợp đồng thực thi
+## 1. The Difference Lies in the Execution Contract
 
-Trong chương **Vòng đời và callback** của **SPRING_DATA_COMMONS**, callback đồng bộ và callback reactive cùng giúp can thiệp vào quá trình xử lý entity, nhưng chúng có cách cung cấp kết quả và truyền lỗi khác nhau.
+In the **Lifecycle and Callbacks** chapter of **SPRING_DATA_COMMONS**, synchronous and reactive callbacks both help intervene in entity processing, yet they differ in how they supply results and propagate errors.
 
-Với callback đồng bộ, hạ tầng gọi phương thức và nhận entity kết quả khi phương thức trả về. Với callback reactive, phương thức cung cấp một publisher; hạ tầng cần nối publisher đó vào pipeline để nhận entity trước khi tiếp tục các bước phụ thuộc.
+With a synchronous callback, the infrastructure invokes the method and receives the resulting entity when the method returns. With a reactive callback, the method supplies a publisher; the infrastructure must chain that publisher into the pipeline to receive the entity before continuing dependent steps.
 
-Không thể đổi một callback đồng bộ thành reactive chỉ bằng cách chạy nó trên thread khác. Cũng không thể biến một callback reactive thành đồng bộ chỉ bằng cách gọi `subscribe()` rồi trả ngay entity đầu vào.
+You cannot turn a synchronous callback into a reactive one merely by running it on another thread. Nor can you turn a reactive callback into a synchronous one merely by calling `subscribe()` and immediately returning the input entity.
 
-Bài này tập trung vào các câu hỏi:
+This lesson focuses on these questions:
 
-- Khi nào logic callback thực sự được thực hiện?
-- Entity mới đi tiếp trong pipeline bằng cách nào?
-- Vì sao `block()`, `subscribe()` riêng và publisher rỗng dễ làm sai hợp đồng?
-- Thứ tự, lỗi, retry, ngữ cảnh và transaction khác nhau ra sao?
-- Phải kiểm chứng những gì trên đúng module Spring Data?
+- When is callback logic actually executed?
+- How does the new entity move forward in the pipeline?
+- Why do `block()`, standalone `subscribe()`, and empty publishers easily break the contract?
+- How do ordering, errors, retries, context, and transactions differ?
+- What must be verified against the actual Spring Data module?
 
-## 2. Commons cung cấp SPI, module store quyết định điểm gọi
+## 2. Commons Provides the SPI; Store Modules Decide Invocation Points
 
-`EntityCallback<T>` thuộc package:
+`EntityCallback<T>` resides in package:
 
 ```java
 import org.springframework.data.mapping.callback.EntityCallback;
 ```
 
-Đây là marker interface. Nó không tự khai báo một phương thức save chung cho mọi database. Các module store cung cấp callback cụ thể, chẳng hạn callback trước conversion hoặc sau save, với chữ ký phù hợp.
+This is a marker interface. It does not itself declare a common save method for every database. Store modules provide concrete callbacks, such as before-conversion or after-save callbacks, with appropriate signatures.
 
-Commons có các abstraction điều phối như `EntityCallbacks` và `ReactiveEntityCallbacks`. Việc repository/template gọi chúng ở đâu thuộc về module và đường thao tác đang dùng.
+Commons has dispatching abstractions such as `EntityCallbacks` and `ReactiveEntityCallbacks`. Where repositories/templates invoke them belongs to the module and operation path in use.
 
-Ví dụ trong **Spring Data MongoDB**:
+Example in **Spring Data MongoDB**:
 
-| Pipeline | Interface trước conversion | Kết quả callback |
+| Pipeline | Before-Conversion Interface | Callback Result |
 | --- | --- | --- |
-| Đồng bộ | `BeforeConvertCallback<T>` | Entity `T` |
-| Reactive | `ReactiveBeforeConvertCallback<T>` | `Publisher<T>`, có thể triển khai bằng `Mono<T>` |
+| Synchronous | `BeforeConvertCallback<T>` | Entity `T` |
+| Reactive | `ReactiveBeforeConvertCallback<T>` | `Publisher<T>`, implementable as `Mono<T>` |
 
-Các tên này nằm trong package callback của MongoDB. Không lấy nguyên interface đó để cấu hình JDBC, R2DBC hoặc JPA rồi kỳ vọng cùng hành vi.
+These names live in MongoDB's callback package. Do not take those exact interfaces to configure JDBC, R2DBC, or JPA expecting identical behavior.
 
-Với module hỗ trợ cả hai API, cần chọn đúng họ callback cho pipeline. Callback đồng bộ không tự được chuyển thành callback reactive, và callback reactive không tự được thực thi bởi template đồng bộ.
+For modules supporting both APIs, choose the right callback family for the pipeline. Synchronous callbacks are not automatically converted into reactive callbacks, and reactive callbacks are not automatically executed by synchronous templates.
 
-## 3. Bảng so sánh các khác biệt chính
+## 3. Comparison Table of Key Differences
 
-| Khía cạnh | Callback đồng bộ | Callback reactive |
+| Aspect | Synchronous Callback | Reactive Callback |
 | --- | --- | --- |
-| Giá trị trả về | Entity trực tiếp | Publisher mang entity kết quả |
-| Điều kiện để bước sau nhận kết quả | Phương thức trả về thành công | Publisher được nối và phát kết quả theo hợp đồng |
-| Logic được trì hoãn | Do code gọi quyết định | Có thể đặt trong publisher để thực hiện khi subscribe |
-| Lỗi | Thường qua exception tại lời gọi | Qua error signal trong chuỗi, hoặc lỗi khi tạo publisher nếu code tính sớm |
-| Thread | Theo lời gọi và cấu hình thực thi | Theo pipeline và scheduler; không tự có thread mới |
-| I/O | Có thể là API blocking trong stack đồng bộ | Cần compose API phù hợp, tránh chặn luồng reactive |
-| Ngữ cảnh thao tác | Theo cơ chế của stack đồng bộ | Cần xét Reactor Context và cơ chế propagation đang dùng |
-| Transaction | Theo transaction manager và phạm vi đồng bộ | Theo reactive transaction manager và context của chuỗi |
-| Thứ tự trong một chuỗi callback | Nối entity trả về | Nối publisher để lấy entity cho bước sau |
-| Kiểm tra kết quả | Gọi và assert kết quả/exception | Subscribe có kiểm soát, kiểm tra value/error/completion |
+| Return value | Direct entity | Publisher carrying resulting entity |
+| Condition for next step to receive result | Method returns normally | Publisher is chained and emits result per contract |
+| Deferred logic | Decided by calling code | Can be placed inside publisher to run on subscribe |
+| Errors | Usually via exception on call | Via error signal in chain, or eager error creating publisher if computed early |
+| Thread | Follows caller and execution setup | Follows pipeline and scheduler; does not spawn a new thread on its own |
+| I/O | May be blocking API in synchronous stack | Must compose appropriate APIs, avoiding blocking reactive threads |
+| Operation context | Per synchronous stack mechanism | Must evaluate Reactor Context and propagation mechanism in use |
+| Transactions | Per transaction manager and synchronous scope | Per reactive transaction manager and chain context |
+| Order within a callback chain | Chains returned entity | Chains publisher to obtain entity for next step |
+| Verifying results | Call and assert result/exception | Controlled subscribe, checking value/error/completion |
 
-Bảng mô tả hai mô hình. Không phải mọi store đều có cùng tập callback, mức hỗ trợ transaction hoặc hành vi trên bulk/update/projection.
+This table describes the two models. Not every store has the same callback set, transaction support level, or behavior on bulk/update/projection operations.
 
-## 4. Cùng một quy tắc domain, hai cách tích hợp
+## 4. Same Domain Rule, Two Integration Approaches
 
-Giả sử ứng dụng quy định SKU được bỏ khoảng trắng đầu/cuối và viết hoa trước khi mapping để lưu. Mô hình tối giản:
+Suppose the application requires SKUs to have leading/trailing whitespace trimmed and be uppercased before mapping for persistence. Minimal model:
 
 ```java
 public record Product(String id, String sku) {
@@ -69,7 +69,7 @@ public record Product(String id, String sku) {
 }
 ```
 
-Tách phép chuẩn hóa thành một hàm không phụ thuộc persistence:
+Extract normalization into a persistence-independent function:
 
 ```java
 import java.util.Locale;
@@ -95,11 +95,11 @@ public final class SkuRules {
 }
 ```
 
-Quy tắc viết hoa SKU là lựa chọn nghiệp vụ của ví dụ. `Locale.ROOT` giúp kết quả không phụ thuộc locale mặc định của máy chạy.
+The rule to uppercase SKUs is a business choice for the example. `Locale.ROOT` ensures results do not depend on the runtime machine's default locale.
 
-Ví dụ dùng record và các API chuỗi tương ứng nên cần phiên bản Java phù hợp. Các lớp `public` cần đặt trong file Java riêng khi triển khai. Đây là các đoạn minh họa, chưa phải cấu hình persistence đầy đủ.
+The example uses records and corresponding string APIs, so a compatible Java version is required. `public` classes must be placed in separate Java files when implemented. These are illustrative snippets, not complete persistence configuration.
 
-### 4.1. Callback đồng bộ cho MongoDB
+### 4.1. Synchronous Callback for MongoDB
 
 ```java
 import org.springframework.data.mongodb.core.mapping.event.BeforeConvertCallback;
@@ -116,16 +116,16 @@ public final class SyncNormalizeSkuCallback
 }
 ```
 
-Khi callback được gọi:
+When the callback is invoked:
 
-1. `SkuRules.normalize` chạy trong lời gọi đó.
-2. Nếu hợp lệ, phương thức trả entity kết quả.
-3. Bước conversion tiếp tục với entity được trả về.
-4. Nếu hàm phát sinh lỗi, lời gọi không trả kết quả thành công.
+1. `SkuRules.normalize` runs during that call.
+2. If valid, the method returns the resulting entity.
+3. The conversion step continues with the returned entity.
+4. If the function throws an error, the call does not return a successful result.
 
-Với `Product("p-001", " ab-42 ")`, kết quả là entity có SKU `AB-42`. Do record bất biến, object đầu vào vẫn giữ SKU ban đầu.
+For `Product("p-001", " ab-42 ")`, the result is an entity with SKU `AB-42`. Because the record is immutable, the input object still keeps the original SKU.
 
-### 4.2. Callback reactive cho MongoDB
+### 4.2. Reactive Callback for MongoDB
 
 ```java
 import reactor.core.publisher.Mono;
@@ -144,73 +144,73 @@ public final class ReactiveNormalizeSkuCallback
 }
 ```
 
-`Mono<Product>` là một cách triển khai hợp đồng publisher của callback này. Hạ tầng reactive cần subscribe và nối kết quả vào phần còn lại của thao tác.
+`Mono<Product>` is one way to implement this callback's publisher contract. Reactive infrastructure must subscribe and chain the result into the rest of the operation.
 
-Trong ví dụ, phép chuẩn hóa nằm trong supplier. Nó được thực hiện khi publisher được subscribe, và exception từ phép tính được đưa vào luồng lỗi reactive.
+In the example, normalization sits inside the supplier. It executes when the publisher is subscribed, and exceptions from the computation enter the reactive error signal.
 
-Một ứng dụng có cả hai stack có thể có các callback tương ứng cho từng đường. Điều cần xác nhận là template/repository thực tế dùng đúng API, đúng callback beans và đúng cấu hình store.
+An application having both stacks may have corresponding callbacks for each path. What must be confirmed is that the actual template/repository uses the right API, right callback beans, and right store configuration.
 
-## 5. Tách thời điểm gọi phương thức khỏi thời điểm chạy publisher
+## 5. Separating Method Invocation Time from Publisher Execution Time
 
-Một hiểu nhầm phổ biến là “cứ trả `Mono` thì mọi dòng code trong phương thức đều tự chạy muộn”. Thực tế, code Java bên ngoài publisher vẫn chạy khi phương thức được gọi.
+A common misconception is "returning a `Mono` automatically makes every line of code in the method run lazily." In fact, Java code outside the publisher still runs when the method is called.
 
-So sánh:
+Compare:
 
 ```java
 return Mono.just(SkuRules.normalize(entity));
 ```
 
-với:
+with:
 
 ```java
 return Mono.fromSupplier(() -> SkuRules.normalize(entity));
 ```
 
-Ở trường hợp đầu, Java phải gọi `normalize` để tính đối số trước khi tạo `Mono.just`. Ở trường hợp sau, phép tính được đưa vào supplier và được trì hoãn theo subscription của publisher đó.
+In the first case, Java must call `normalize` to evaluate the argument before constructing `Mono.just`. In the second case, computation is placed inside a supplier and deferred to subscription of that publisher.
 
-| Đặc điểm | `Mono.just(normalize(entity))` | `Mono.fromSupplier(() -> normalize(entity))` |
+| Characteristic | `Mono.just(normalize(entity))` | `Mono.fromSupplier(() -> normalize(entity))` |
 | --- | --- | --- |
-| Lúc tính giá trị | Khi dòng code được thực thi trong phương thức callback | Khi publisher được subscribe |
-| Exception của phép tính | Có thể phát sinh trước khi phương thức trả publisher | Được phát thành lỗi trong publisher khi thực hiện supplier |
-| Nhiều subscription vào cùng publisher | Dùng lại giá trị đã tính | Có thể thực hiện lại phép tính mỗi subscription |
+| When value is computed | When the line executes inside the callback method | When the publisher is subscribed |
+| Exceptions from computation | May be thrown before the method returns the publisher | Emitted as an error in the publisher when executing supplier |
+| Multiple subscriptions to same publisher | Reuses already-computed value | Can re-execute the computation per subscription |
 
-Điều này không có nghĩa `Mono.just` luôn sai. Nó phù hợp khi đã có sẵn một giá trị và không cần trì hoãn việc tạo giá trị. Chọn theo thời điểm tính toán và hợp đồng lỗi mà bạn muốn.
+This does not mean `Mono.just` is always wrong. It fits when a value is already available and deferring value creation is unnecessary. Choose based on the computation timing and error contract you want.
 
-### 5.1. Vai trò của `Mono.defer`
+### 5.1. Role of `Mono.defer`
 
-`Mono.defer` hữu ích khi chính việc tạo publisher cần được thực hiện trong phạm vi subscription:
+`Mono.defer` is useful when creating the publisher itself must happen within the subscription scope:
 
 ```java
 return Mono.defer(() -> policyClient.validate(entity.sku())
         .thenReturn(entity));
 ```
 
-Ở đây, lời gọi `policyClient.validate(...)` nằm trong phần được trì hoãn. Hợp đồng của `policyClient` vẫn phải là API reactive phù hợp; bọc một lời gọi blocking trong `defer` không tự biến nó thành non-blocking.
+Here, calling `policyClient.validate(...)` sits inside the deferred part. The `policyClient` contract must still be an appropriate reactive API; wrapping a blocking call in `defer` does not make it non-blocking.
 
-Thời điểm module gọi phương thức callback có thể phụ thuộc pipeline của module. Phân biệt phần code được gọi để tạo publisher với phần công việc nằm bên trong publisher giúp tránh dựa vào giả định thời gian không rõ ràng.
+When a module calls the callback method can depend on the module's pipeline. Distinguishing code invoked to construct a publisher from work inside the publisher avoids relying on unclear timing assumptions.
 
-### 5.2. Reactive không tự tạo một thread mới
+### 5.2. Reactive Does Not Automatically Spawn a New Thread
 
-Một `Mono.fromSupplier` có thể chạy supplier trên thread subscribe nếu không có scheduler boundary khác. Nó không tương đương với việc gửi công việc vào một executor.
+A `Mono.fromSupplier` may execute the supplier on the subscribing thread if there is no other scheduler boundary. It is not equivalent to submitting work to an executor.
 
-Với phép chuẩn hóa chuỗi nhỏ, điều này thường phù hợp. Với I/O blocking, chỉ đổi kiểu trả về thành `Mono` không giải quyết vấn đề chặn luồng.
+For small string normalization, this is usually appropriate. For blocking I/O, merely changing the return type to `Mono` does not solve thread blocking.
 
-## 6. Nối công việc bất đồng bộ vào kết quả callback
+## 6. Chaining Asynchronous Work into the Callback Result
 
-Giả sử cần kiểm tra SKU qua một API reactive trước khi tiếp tục ghi. Hợp đồng của client:
+Suppose you need to validate the SKU through a reactive API before proceeding with the write. Client contract:
 
 ```java
 import reactor.core.publisher.Mono;
 
 public interface SkuPolicyClient {
 
-    // Complete: SKU được chấp nhận.
-    // Error: không được chấp nhận hoặc không kiểm tra được.
+    // Complete: SKU is accepted.
+    // Error: not accepted or cannot be checked.
     Mono<Void> validate(String sku);
 }
 ```
 
-Một callback minh họa:
+Illustrative callback:
 
 ```java
 import java.util.Objects;
@@ -238,219 +238,219 @@ public final class ValidateSkuReactiveCallback
 }
 ```
 
-Đăng ký implementation này bằng cơ chế bean phù hợp nếu chọn sử dụng nó. Ví dụ tập trung vào composition, không yêu cầu đăng ký thêm một callback kiểm tra trùng lặp với callback chuẩn hóa trước đó.
+Register this implementation with an appropriate bean mechanism if you choose to use it. The example focuses on composition and does not require registering a redundant duplicate of the earlier normalization callback.
 
-### 6.1. Vì sao dùng `flatMap`?
+### 6.1. Why Use `flatMap`?
 
-`validate` trả về một publisher. Callback cần chờ tín hiệu của publisher đó rồi mới phát entity đi tiếp. `flatMap` nối công việc này vào chuỗi thay vì tạo ra một publisher lồng bên trong một giá trị thông thường.
+`validate` returns a publisher. The callback must wait for that publisher's signal before emitting the entity onward. `flatMap` chains this work into the sequence rather than creating a nested publisher inside a regular value.
 
-Nếu validation thất bại, lỗi đi theo chuỗi. Nếu validation hoàn tất thành công, `thenReturn(normalized)` phát entity kết quả cho hạ tầng.
+If validation fails, the error flows down the chain. If validation completes successfully, `thenReturn(normalized)` emits the resulting entity to the infrastructure.
 
-### 6.2. `Mono<Void>` bên trong khác `Mono<Void>` làm kết quả callback
+### 6.2. An Inner `Mono<Void>` Differs from `Mono<Void>` as the Callback Result
 
-Trong hợp đồng client, không phát giá trị mà chỉ complete là thành công hợp lệ. Nhưng callback vẫn cần trả một entity để bước mapping tiếp tục.
+In the client contract, emitting no value and merely completing indicates valid success. Yet the callback must still return an entity for the mapping step to proceed.
 
-Vì vậy:
+Therefore:
 
 ```text
 validate(sku): Mono<Void>
-    -> complete thành công
+    -> completes successfully
     -> thenReturn(product)
-    -> Mono<Product> cho callback
+    -> Mono<Product> for callback
 ```
 
-Trả thẳng `Mono<Void>` không đáp ứng hợp đồng callback yêu cầu entity. Tương tự, dùng `then()` ở cuối và làm mất entity là sai mục tiêu của ví dụ.
+Returning `Mono<Void>` directly does not satisfy a callback contract requiring an entity. Likewise, using `then()` at the end and dropping the entity defeats the example's goal.
 
-### 6.3. Validation bên ngoài không tự tạo tính nguyên tử với database
+### 6.3. External Validation Does Not Automatically Create Atomicity with the Database
 
-Một kết quả validation có thể thay đổi trước khi dữ liệu được ghi. Callback không tự tạo transaction phân tán giữa dịch vụ policy và store.
+A validation result can change before data is written. Callbacks do not create a distributed transaction between the policy service and the store.
 
-Nếu quy tắc là uniqueness hoặc một ràng buộc cạnh tranh trong database, cần cơ chế constraint/concurrency phù hợp. Nếu việc kiểm tra bên ngoài là một quyết định nghiệp vụ lớn, tầng service/use case có thể là nơi điều phối rõ ràng hơn callback vòng đời.
+If the rule is uniqueness or a contentious database constraint, appropriate constraint/concurrency mechanisms are needed. If external checking is a major business decision, the service/use-case layer may be a clearer orchestrator than a lifecycle callback.
 
-## 7. Các cách làm dễ tách sai pipeline
+## 7. Patterns That Easily Break the Pipeline
 
-### 7.1. Tự `subscribe()` trong callback
+### 7.1. Calling `subscribe()` Yourself Inside a Callback
 
-Ví dụ sai về quan hệ chờ kết quả:
+Incorrect example regarding result waiting:
 
 ```java
 policyClient.validate(entity.sku()).subscribe();
 return Mono.just(entity);
 ```
 
-Publisher validation đã bị tách thành một subscription riêng. Hạ tầng save chỉ nhìn thấy `Mono.just(entity)` và có thể tiếp tục mà chưa biết validation thành công hay thất bại.
+The validation publisher has been detached into a separate subscription. Save infrastructure only sees `Mono.just(entity)` and can proceed without knowing whether validation succeeded or failed.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-- Ghi dữ liệu trước khi validation xong.
-- Lỗi của validation không làm thao tác save thất bại theo chuỗi mong muốn.
-- Cancellation và ngữ cảnh transaction không còn gắn với cùng một chuỗi.
-- Công việc chạy ngoài vòng đời mà phía gọi có thể quản lý.
+- Writing data before validation finishes.
+- Validation errors failing to fail the save operation along the intended chain.
+- Cancellation and transaction context no longer bound to the same chain.
+- Work running outside the lifecycle manageable by the caller.
 
-Hãy trả lại publisher đã compose như ví dụ `flatMap(...thenReturn(...))` để hạ tầng điều phối subscription.
+Return the composed publisher as in the `flatMap(...thenReturn(...))` example so the infrastructure orchestrates the subscription.
 
-### 7.2. Gọi `block()` để chờ trong callback reactive
+### 7.2. Calling `block()` to Wait Inside a Reactive Callback
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 policyClient.validate(entity.sku()).block();
 return Mono.just(entity);
 ```
 
-Cách này chặn thread đang thực thi phương thức. Trong một pipeline dùng event loop, nó có thể làm giảm khả năng xử lý hoặc gây lỗi theo cơ chế phát hiện blocking của môi trường.
+This blocks the thread executing the method. In an event-loop pipeline, it can degrade throughput or fail under the environment's blocking-detection mechanism.
 
-Nó cũng làm quan hệ giữa transaction/context của các thao tác khó kiểm soát hơn. Nếu nguồn đã là reactive, compose nguồn đó vào kết quả thay vì chặn để lấy kết quả.
+It also makes transaction/context relationships across operations harder to control. If the source is already reactive, compose that source into the result instead of blocking to retrieve it.
 
-### 7.3. Chỉ tạo publisher rồi bỏ đi
+### 7.3. Creating a Publisher and Discarding It
 
-Đoạn sau không nối validation vào save:
+The snippet below does not chain validation into save:
 
 ```java
 policyClient.validate(entity.sku());
 return Mono.just(entity);
 ```
 
-Việc gọi phương thức để lấy một publisher không bảo đảm công việc bên trong đã thực hiện. Với nguồn lazy, publisher bị bỏ đi sẽ không được subscribe bởi chuỗi save.
+Calling a method to obtain a publisher does not guarantee the inner work ran. With a lazy source, the discarded publisher will never be subscribed by the save chain.
 
-### 7.4. Dùng `@Async` thay cho callback reactive
+### 7.4. Using `@Async` Instead of a Reactive Callback
 
-Đưa logic đồng bộ sang một executor không tự tạo hợp đồng publisher với pipeline store. Callback vẫn phải cung cấp entity theo chữ ký interface, và hạ tầng phải nhận đúng kết quả trước bước tiếp theo.
+Offloading synchronous logic to an executor does not create a publisher contract with the store pipeline. Callbacks must still supply an entity per the interface signature, and infrastructure must receive the right result before the next step.
 
-Nếu cần pipeline reactive, sử dụng interface reactive được module hỗ trợ. Nếu cần stack đồng bộ, tổ chức việc chờ và trả entity theo hợp đồng đồng bộ. Một kiểu trả về future tùy ý không tự được chấp nhận thay cho publisher của callback.
+If a reactive pipeline is needed, use the module-supported reactive interface. If a synchronous stack is needed, organize waiting and entity return per the synchronous contract. An arbitrary future return type is not automatically accepted in place of a callback's publisher.
 
-## 8. Entity, null, empty và số lượng kết quả
+## 8. Entity, Null, Empty, and Result Cardinality
 
-Trong callback trả entity, một instance mới có thể mang các thay đổi mà bước sau cần sử dụng. Với reactive, instance đó phải được phát qua publisher kết quả.
+In an entity-returning callback, a new instance can carry modifications needed by the next step. With reactive, that instance must be emitted via the resulting publisher.
 
-| Kết quả | Cách hiểu trong callback yêu cầu entity |
+| Result | Interpretation in an Entity-Requiring Callback |
 | --- | --- |
-| Đồng bộ trả entity hợp lệ | Entity này đi tiếp theo hợp đồng |
-| Đồng bộ trả null | Không phải quy ước chung để bỏ qua save |
-| Reactive phát một entity | Cung cấp giá trị cho bước sau |
-| Reactive trả null thay cho publisher | Sai hợp đồng publisher |
-| Reactive complete mà không phát entity | Cần xét hợp đồng module; không tự coi là cách hủy save được hỗ trợ |
-| Reactive phát nhiều entity | Không phù hợp với ý định một callback biến đổi một entity nếu module yêu cầu một kết quả |
+| Synchronous returns valid entity | This entity proceeds per contract |
+| Synchronous returns null | Not a universal convention to skip saving |
+| Reactive emits one entity | Supplies value for the next step |
+| Reactive returns null instead of publisher | Violates publisher contract |
+| Reactive completes without emitting entity | Check module contract; do not treat as a supported save-cancel mechanism |
+| Reactive emits multiple entities | Does not fit the intent of one callback transforming one entity if module expects one result |
 
-Với callback trong ví dụ, mục tiêu là **một entity kết quả hoặc một lỗi**. Không dùng `Mono.empty()` như một tín hiệu ngầm “bỏ qua sản phẩm này” nếu module không có hợp đồng đó.
+With the callbacks in the examples, the goal is **one resulting entity or one error**. Do not use `Mono.empty()` as an implicit "skip this product" signal unless the module defines that contract.
 
-Nếu nghiệp vụ cần lọc danh sách entity trước khi ghi, hãy thể hiện thao tác lọc ở tầng điều phối của danh sách thay vì dựa vào một publisher rỗng ngoài ý định của callback.
+If business logic needs to filter a list of entities before writing, express filtering in the list-orchestrating layer rather than relying on an unintended empty publisher from a callback.
 
-### Giá trị trả về vẫn quan trọng với entity bất biến
+### Return Values Still Matter for Immutable Entities
 
-Phép biến đổi:
+The transformation:
 
 ```text
 Product(id=p-001, sku=" ab-42 ")
     -> Product(id=p-001, sku="AB-42")
 ```
 
-không sửa record ban đầu. Hạ tầng phải sử dụng kết quả của callback, và phía gọi nên sử dụng entity do save trả về khi cần trạng thái sau persistence.
+does not mutate the original record. Infrastructure must use the callback result, and the caller should use the entity returned by save when needing post-persistence state.
 
-Một test chỉ quan sát object đầu vào có thể kết luận nhầm callback chưa chạy.
+A test that only inspects the input object can wrongly conclude the callback never ran.
 
-## 9. Thứ tự callback khác thứ tự xử lý nhiều entity
+## 9. Callback Ordering vs. Processing Order Across Multiple Entities
 
-### 9.1. Nối các callback cho cùng entity
+### 9.1. Chaining Callbacks for the Same Entity
 
-Với callback đồng bộ:
+For synchronous callbacks:
 
 ```text
 entity -> callback A -> entity A -> callback B -> entity B
 ```
 
-Với callback reactive:
+For reactive callbacks:
 
 ```text
 entity
-    -> publisher của callback A
+    -> publisher of callback A
     -> entity A
-    -> publisher của callback B
+    -> publisher of callback B
     -> entity B
 ```
 
-Khi module điều phối một chuỗi callback theo thứ tự, việc callback A có công việc bất đồng bộ không có nghĩa callback B được phép bỏ qua kết quả A. B phải nhận kết quả theo composition của chuỗi.
+When a module dispatches an ordered chain of callbacks, callback A having asynchronous work does not mean callback B may skip A's result. B must receive the result via chain composition.
 
-Các cơ chế như `Ordered` xác định ưu tiên giữa callbacks trong phạm vi điều phối phù hợp. Giá trị order nhỏ hơn được ưu tiên trước giá trị lớn hơn trong thứ tự đó.
+Mechanisms like `Ordered` determine priority among callbacks within the appropriate dispatch scope. Lower order values take precedence over higher values in that ordering.
 
-Tuy nhiên, ordering không đổi vị trí các giai đoạn: một callback sau mapping không được chuyển lên trước mapping chỉ vì có con số order nhỏ.
+However, ordering does not move stages: a post-mapping callback is not moved before mapping merely because it has a small order number.
 
-### 9.2. Nhiều entity có thể được xử lý xen kẽ
+### 9.2. Multiple Entities May Be Processed Interleaved
 
-Pipeline xử lý nhiều entity là một vấn đề khác. Nếu tầng ứng dụng dùng `flatMap` để thực hiện nhiều save, các thao tác có thể chồng lấn và kết quả có thể không giữ thứ tự đầu vào.
+Pipelines handling multiple entities are a separate concern. If the application layer uses `flatMap` to run multiple saves, operations can overlap and results may not preserve input order.
 
-Nếu cần xử lý tuần tự ở tầng đó, có thể cân nhắc một chuỗi như:
+If sequential processing is needed at that layer, consider a chain such as:
 
 ```java
 Flux.fromIterable(products)
         .concatMap(reactiveRepository::save);
 ```
 
-Đây là ví dụ điều phối repository reactive, không phải cấu hình ordering của callbacks. Nó cũng không tự tạo một transaction chung cho toàn bộ danh sách.
+This is a reactive repository orchestration example, not callback ordering configuration. It also does not automatically create a single shared transaction for the entire list.
 
-Không suy ra cách một module triển khai `saveAll` chỉ từ ví dụ `flatMap` hoặc `concatMap` của ứng dụng; cần kiểm tra hợp đồng của API đang dùng.
+Do not infer how a module implements `saveAll` solely from an application's `flatMap` or `concatMap` example; inspect the contract of the API in use.
 
-### 9.3. Callback bean dùng chung cần tránh trạng thái theo lần gọi
+### 9.3. Shared Callback Beans Should Avoid Per-Invocation State
 
-Không lưu các giá trị như `currentProduct`, `currentTenant` hoặc `lastValidationResult` vào field mutable của một singleton callback.
+Do not store values such as `currentProduct`, `currentTenant`, or `lastValidationResult` in mutable fields of a singleton callback.
 
-Hai entity có thể đang đi qua callback cùng lúc, kể cả trong stack đồng bộ có nhiều request. Dùng biến cục bộ, entity bất biến và dependency có phạm vi/thread-safety phù hợp.
+Two entities may pass through the callback simultaneously, even in a synchronous stack serving multiple requests. Use local variables, immutable entities, and dependencies with appropriate scope/thread-safety.
 
-## 10. Lỗi, retry và cancellation
+## 10. Errors, Retries, and Cancellation
 
-### 10.1. Lỗi phải đi đến đúng phía gọi
+### 10.1. Errors Must Reach the Proper Caller
 
-Trong đồng bộ, exception ở callback trước ghi thường dừng đường thao tác trước bước ghi đó. Trong reactive, lỗi từ publisher phải được nối vào chuỗi để phía gọi nhận được error signal.
+In synchronous code, an exception in a pre-write callback usually aborts the operation path before that write step. In reactive code, errors from the publisher must be chained so the caller receives the error signal.
 
-Tránh nuốt lỗi bằng một fallback vô điều kiện:
+Avoid swallowing errors with an unconditional fallback:
 
 ```java
 return validationFlow.onErrorReturn(entity);
 ```
 
-Nếu validation thất bại mà callback vẫn phát entity gốc, pipeline có thể tiếp tục ghi dữ liệu không thỏa điều kiện. Chỉ phục hồi khi nghiệp vụ đã quy định rõ trạng thái thay thế hợp lệ.
+If validation fails yet the callback still emits the original entity, the pipeline may proceed to persist non-compliant data. Only recover when business rules explicitly define a valid fallback state.
 
-### 10.2. Lỗi sau save không chứng minh dữ liệu chưa ghi
+### 10.2. An Error After Save Does Not Prove Data Was Not Written
 
-Callback có thể chạy ở giai đoạn sau bước ghi. Nếu nó phát sinh lỗi, phương thức hoặc publisher có thể báo thất bại dù bước ghi đã diễn ra.
+A callback can run at a stage after the write step. If it raises an error, the method or publisher may report failure even though the write step already occurred.
 
-Kết quả cuối cùng còn phụ thuộc transaction, vị trí rollback và cơ chế xác nhận của store. Không coi mọi lỗi từ save là bằng chứng chắc chắn rằng database chưa thay đổi.
+The final outcome still depends on transactions, rollback scope, and store acknowledgment mechanisms. Do not treat every error from save as proof that the database did not change.
 
-### 10.3. Retry có thể thực hiện lại logic
+### 10.3. Retries Can Re-Run Logic
 
-Một subscription mới hoặc retry tại phạm vi chứa callback có thể chạy lại việc chuẩn hóa, validation hoặc ghi. Phạm vi operator retry quyết định phần nào được thực hiện lại.
+A new subscription or a retry covering the callback scope can re-run normalization, validation, or writing. The scope of the retry operator determines which parts are re-executed.
 
-Ví dụ:
+For example:
 
 ```java
 reactiveRepository.save(product).retry(1);
 ```
 
-không phải bảo đảm “chỉ thử lại callback mà không đụng đến ghi”. Tùy source và đường lỗi, thao tác trong publisher có thể được lặp lại.
+is not a guarantee to "only retry the callback without touching the write". Depending on the source and error path, operations inside the publisher can be repeated.
 
-Phép chuẩn hóa SKU có tính lặp ổn định:
+SKU normalization is idempotent:
 
 ```text
 normalize(normalize(product)) = normalize(product)
 ```
 
-Các tác động như tăng bộ đếm, gọi dịch vụ có side effect hoặc phát thông báo cần cơ chế kiểm soát lặp riêng. Callback không cung cấp bảo đảm thực thi đúng một lần.
+Side effects like incrementing counters, calling side-effecting services, or emitting notifications require separate deduplication controls. Callbacks do not provide an exactly-once execution guarantee.
 
-### 10.4. Cancellation không tự rollback mọi việc đã bắt đầu
+### 10.4. Cancellation Does Not Automatically Roll Back Everything Already Started
 
-Khi subscription bị hủy, công việc reactive phía sau có thể không tiếp tục. Nhưng một thao tác ghi đã gửi đến store có thể có trạng thái khác nhau tùy driver và thời điểm hủy.
+When a subscription is canceled, downstream reactive work may stop continuing. However, a write operation already dispatched to the store can have different outcomes depending on the driver and cancellation timing.
 
-Không dùng cancellation như một API chung để khẳng định dữ liệu chưa được ghi hoặc đã rollback. Nếu cần biết trạng thái cuối, phải theo hợp đồng transaction/store và thiết kế thao tác có khả năng xử lý lại phù hợp.
+Do not use cancellation as a general API to assert data was not written or was rolled back. If final state must be known, follow the transaction/store contract and design operations with appropriate recovery handling.
 
-## 11. Ngữ cảnh thực thi và transaction
+## 11. Execution Context and Transactions
 
-### 11.1. `ThreadLocal` không phải hợp đồng truyền ngữ cảnh reactive
+### 11.1. `ThreadLocal` Is Not the Reactive Context Propagation Contract
 
-Một callback có thể cần tenant, auditor hoặc thông tin người dùng. Trong stack đồng bộ, nguồn dữ liệu có thể gắn với thread theo thiết kế của framework.
+A callback may need tenant, auditor, or user information. In a synchronous stack, data sources may be thread-bound per framework design.
 
-Trong reactive, pipeline có thể chuyển thread. Không mặc định một `ThreadLocal` được đặt ở nơi nhận request sẽ còn có đúng dữ liệu khi callback thực thi.
+In reactive, pipelines can switch threads. Do not assume a `ThreadLocal` set where the request entered will still hold the right data when the callback executes.
 
-Sử dụng Reactor Context hoặc cơ chế propagation mà ứng dụng đã cấu hình và kiểm chứng. Ví dụ khi tenant được cung cấp rõ trong Reactor Context:
+Use Reactor Context or propagation mechanisms configured and verified by the application. Example when tenant is explicitly provided in Reactor Context:
 
 ```java
 Mono.deferContextual(contextView -> {
@@ -459,65 +459,65 @@ Mono.deferContextual(contextView -> {
 });
 ```
 
-Đoạn này minh họa cách đọc context; `prepareForTenant` là thao tác của ứng dụng trả `Mono<Product>`, và nguồn gọi phải cung cấp key tương ứng. Spring Data không tự tạo key `tenantId` chỉ vì callback cần nó.
+This snippet illustrates reading context; `prepareForTenant` is an application operation returning `Mono<Product>`, and the call source must supply the corresponding key. Spring Data does not automatically populate a `tenantId` key just because a callback needs it.
 
-### 11.2. Transaction đồng bộ và reactive có cơ chế gắn phạm vi khác nhau
+### 11.2. Synchronous and Reactive Transactions Bind Scopes Differently
 
-| Bối cảnh | Điều cần xác định |
+| Context | What to Determine |
 | --- | --- |
-| Stack đồng bộ | Transaction manager, phạm vi gọi và tài nguyên đang tham gia |
-| Stack reactive | Reactive transaction manager, subscription và context của chuỗi |
-| Callback gọi một client khác | Client có thực sự tham gia cùng transaction không? |
-| Callback dùng cả API đồng bộ và reactive | Có ranh giới blocking hoặc transaction khác bị đưa vào không? |
+| Synchronous stack | Transaction manager, call scope, and participating resources |
+| Reactive stack | Reactive transaction manager, subscription, and chain context |
+| Callback calls another client | Does the client actually participate in the same transaction? |
+| Callback mixes sync and reactive APIs | Are blocking or separate transaction boundaries introduced? |
 
-Callback reactive tự `subscribe()` một nhánh khác có thể làm nhánh đó không tham gia phạm vi transaction mà thao tác save đang dùng. Compose công việc là điều kiện để giữ quan hệ điều phối; việc tham gia cùng transaction còn phụ thuộc tài nguyên và transaction manager.
+A reactive callback calling `subscribe()` on another branch can exclude that branch from the transaction scope used by the save operation. Composing work is a precondition for preserving orchestration relationships; sharing the same transaction also depends on resources and the transaction manager.
 
-### 11.3. Sau save chưa phải sau commit
+### 11.3. After Save Is Not Yet After Commit
 
-Cả callback đồng bộ lẫn reactive sau save đều mô tả một vị trí trong pipeline của module. Transaction bên ngoài có thể vẫn chưa commit.
+Both synchronous and reactive after-save callbacks describe a position in the module's pipeline. An outer transaction may still not have committed.
 
-Nếu gửi một thông báo ngay trong callback rồi transaction rollback, bên nhận có thể thấy một thay đổi không trở thành dữ liệu đã commit. Với tác động cần gắn với commit, sử dụng cơ chế transaction phù hợp hoặc thiết kế như outbox theo nhu cầu hệ thống.
+If a notification is emitted immediately in a callback and then the transaction rolls back, recipients may observe a change that never becomes committed data. For side effects that must bind to commit, use appropriate transaction mechanisms or a design like an outbox per system requirements.
 
-Đổi kiểu trả về từ entity sang `Mono<Entity>` không tự giải quyết vấn đề nhất quán đó.
+Changing the return type from an entity to `Mono<Entity>` does not automatically solve that consistency issue.
 
-## 12. Phạm vi áp dụng theo module và đường thao tác
+## 12. Scope of Applicability by Module and Operation Path
 
-Một callback chuẩn hóa trước conversion không tự bao phủ mọi cách cập nhật cùng field.
+A normalization callback before conversion does not automatically cover every way of updating the same field.
 
-| Đường thao tác | Cần kiểm tra |
+| Operation Path | What to Check |
 | --- | --- |
-| Save một entity qua template | Callback đúng họ đồng bộ/reactive có được gọi không? |
-| Repository save | Repository có đi qua pipeline dự kiến không? |
-| Update theo điều kiện | Có tạo entity và chạy callback này không? |
-| Bulk operation | Có bỏ qua pipeline entity thông thường không? |
-| Driver trực tiếp | Có đi qua hạ tầng callback của Spring Data không? |
-| Projection hoặc đọc một phần | Có materialize đúng kiểu entity và giai đoạn callback không? |
-| Auditing | Callback/cơ chế auditing có phù hợp stack và nguồn auditor không? |
+| Save single entity via template | Is the right sync/reactive callback family invoked? |
+| Repository save | Does the repository go through the expected pipeline? |
+| Conditional update | Does it instantiate entities and run this callback? |
+| Bulk operation | Does it bypass the regular entity pipeline? |
+| Direct driver access | Does it go through Spring Data callback infrastructure? |
+| Projection or partial read | Does it materialize the right entity type and callback stage? |
+| Auditing | Do auditing callbacks/mechanisms match the stack and auditor source? |
 
-Ở MongoDB, một update theo query không tải entity thường không đi qua chuỗi save entity được minh họa. Những module khác có thể có chi tiết riêng.
+In MongoDB, a query-based update that does not load the entity typically does not go through the illustrated entity save chain. Other modules may have their own specifics.
 
-Vì vậy, trước khi chuyển một quy tắc từ service vào callback, hãy lập rõ các đường ghi thực tế. Quy tắc domain, API cập nhật và ràng buộc của store cần phối hợp để tránh một đường bỏ qua chuẩn hóa.
+Therefore, before moving a rule from a service into a callback, map out actual write paths. Domain rules, update APIs, and store constraints must work together to avoid leaving a path that bypasses normalization.
 
-Spring Data JPA có cơ chế vòng đời của JPA provider; không áp dụng trực tiếp interface callback MongoDB vào JPA. R2DBC có mô hình reactive nhưng cũng không vì thế dùng nguyên chữ ký callback MongoDB. Hợp đồng store luôn cần được đối chiếu riêng.
+Spring Data JPA has the JPA provider's lifecycle mechanism; do not apply MongoDB callback interfaces directly to JPA. R2DBC uses a reactive model, yet does not therefore reuse MongoDB callback signatures verbatim. Always cross-check the store's own contract.
 
-## 13. Kiểm chứng khác biệt thay vì chỉ kiểm tra kiểu trả về
+## 13. Verifying Differences Rather Than Only Checking Return Types
 
-Các ví dụ kiểm tra dưới đây dùng để học cách xác nhận hành vi. Chúng chưa được chạy trên một project hoặc database cụ thể trong bài này.
+The test examples below are for learning how to verify behavior. They have not been executed against a specific project or database in this lesson.
 
-### 13.1. Callback đồng bộ
+### 13.1. Synchronous Callbacks
 
-Kiểm tra các hành vi:
+Verify these behaviors:
 
-- Đầu vào `" ab-42 "` tạo kết quả `"AB-42"`.
-- SKU không hợp lệ làm lời gọi phát sinh lỗi.
-- Object bất biến đầu vào không bị sửa.
-- ID được giữ nguyên khi tạo entity mới.
+- Input `" ab-42 "` produces `"AB-42"`.
+- Invalid SKU causes the call to raise an error.
+- Immutable input object is not modified.
+- ID is preserved when creating the new entity.
 
-Sau đó kiểm tra tích hợp để xác nhận dữ liệu được lưu thật đã chuẩn hóa. Kết quả của một lời gọi callback trực tiếp chưa chứng minh bean đã được template sử dụng.
+Then run integration checks to confirm persisted data was actually normalized. The result of calling a callback method directly does not prove the template uses the bean.
 
-### 13.2. Kiểm tra subscription bằng `StepVerifier`
+### 13.2. Verifying Subscriptions with `StepVerifier`
 
-Với `ValidateSkuReactiveCallback`, có thể kiểm tra việc validation được nối vào publisher:
+For `ValidateSkuReactiveCallback`, you can verify validation is chained into the publisher:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -561,76 +561,76 @@ class ValidateSkuReactiveCallbackTest {
 }
 ```
 
-Ví dụ cần JUnit và `reactor-test` trong môi trường triển khai. Nó xác nhận validation chưa thực hiện trước subscription, hoàn tất trước entity kết quả và không làm mất entity khi client trả `Mono<Void>`.
+The example requires JUnit and `reactor-test` in the implementation environment. It confirms validation does not run before subscription, completes before the resulting entity, and does not lose the entity when the client returns `Mono<Void>`.
 
-Đây vẫn là kiểm tra callback trực tiếp. Chưa có bằng chứng về đăng ký bean, thứ tự với auditing, transaction hoặc dữ liệu trong store.
+This is still a direct callback check. It provides no evidence yet on bean registration, ordering with auditing, transactions, or data in the store.
 
-### 13.3. Các nhánh cần xác nhận thêm
+### 13.3. Additional Branches to Confirm
 
-| Tình huống | Kỳ vọng cần kiểm tra |
+| Scenario | Expectation to Verify |
 | --- | --- |
-| Policy phát lỗi | Publisher callback phát lỗi, không phát entity thành công |
-| SKU rỗng | Không đi tiếp bằng một entity chưa hợp lệ |
-| Hai subscription khi thiết kế cho phép | Không dựa vào trạng thái mutable từ lần trước |
-| Hai sản phẩm thực thi xen kẽ | Không lẫn dữ liệu giữa các lần gọi |
-| Callback A tạo entity mới | Callback B nhận đúng entity đó |
-| Save tích hợp | Entity trả về và biểu diễn lưu trữ thống nhất |
-| Thiếu tenant/auditor bắt buộc | Hành vi theo hợp đồng, không âm thầm dùng ngữ cảnh khác |
-| Lỗi sau ghi | Trạng thái dữ liệu cuối cùng phù hợp transaction thực tế |
+| Policy emits error | Callback publisher emits error, does not emit success entity |
+| Blank SKU | Does not continue with an invalid entity |
+| Two subscriptions when design allows | Does not rely on mutable state from the prior run |
+| Two products executing interleaved | No data cross-contamination across calls |
+| Callback A creates new entity | Callback B receives that exact entity |
+| Integrated save | Returned entity and storage representation agree |
+| Missing required tenant/auditor | Behaves per contract, never silently uses another context |
+| Error after write | Final data state matches actual transaction behavior |
 
-Khi kiểm tra reactive repository, phải subscribe và chờ tín hiệu kết thúc bằng công cụ phù hợp. Chỉ tạo một `Mono` rồi kết thúc test không chứng minh thao tác đã diễn ra.
+When testing a reactive repository, subscribe and await termination signals using appropriate tooling. Merely creating a `Mono` and ending the test does not prove the operation ran.
 
-## 14. Các lỗi thường gặp và cách khoanh vùng
+## 14. Common Errors and How to Isolate Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution Approach |
 | --- | --- | --- |
-| Reactive repository không gọi callback đồng bộ | Dùng sai họ callback | Chọn interface reactive của đúng module |
-| Có `Mono` nhưng validation không chạy | Publisher bị tạo rồi bỏ đi, không được compose | Nối công việc vào publisher trả về |
-| Save chạy trước validation | Có subscription tách riêng | Bỏ `subscribe()` nội bộ, dùng composition |
-| Request bị chặn dù code trả `Mono` | Công việc blocking vẫn chạy trong callback | Dùng client phù hợp hoặc thiết kế ranh giới thực thi rõ ràng |
-| Callback trả publisher nhưng lỗi phát sinh quá sớm | Phép tính được thực hiện trước `Mono.just` | Dùng cơ chế trì hoãn khi cần |
-| Bước sau không nhận entity | Trả empty hoặc kết thúc bằng `then()` | Bảo toàn entity theo hợp đồng callback |
-| Entity trả về đúng nhưng database sai | Thay đổi ở sai giai đoạn mapping | Kiểm tra before-convert/before-save và dữ liệu ghi |
-| Tenant/auditor biến mất khi đổi thread | Phụ thuộc `ThreadLocal` ngoài hợp đồng propagation | Kiểm tra nguồn context reactive |
-| Logic chạy lặp khi retry | Tác động không có khả năng xử lý lặp phù hợp | Xác định phạm vi retry và thiết kế tác động |
-| Báo lỗi nhưng dữ liệu vẫn tồn tại | Lỗi ở giai đoạn sau ghi hoặc rollback không bao phủ | Kiểm tra transaction và thời điểm lỗi |
+| Reactive repository does not invoke sync callback | Wrong callback family used | Pick the reactive interface of the right module |
+| `Mono` exists but validation never runs | Publisher created and discarded without composing | Chain work into the returned publisher |
+| Save runs before validation | Detached subscription present | Remove internal `subscribe()`, use composition |
+| Request blocks despite code returning `Mono` | Blocking work still runs in callback | Use appropriate client or design explicit execution boundary |
+| Callback returns publisher but error throws too early | Computation executed before `Mono.just` | Use deferred creation when needed |
+| Next step receives no entity | Returned empty or ended with `then()` | Preserve entity per callback contract |
+| Returned entity is right but database is wrong | Modified at wrong mapping stage | Check before-convert/before-save and written data |
+| Tenant/auditor vanishes on thread switch | Relied on `ThreadLocal` outside propagation contract | Check reactive context source |
+| Logic runs repeatedly on retry | Side effects lack proper idempotency | Identify retry scope and design side effects |
+| Error reported yet data still exists | Error occurred post-write or rollback did not cover it | Check transaction and error timing |
 
-Khi khoanh vùng, tách rõ bốn câu hỏi: callback có được chọn không, publisher có được subscribe không, entity nào được phát ra và thao tác store cuối cùng có trạng thái gì.
+When isolating, separate four questions: was the callback selected, was the publisher subscribed, which entity was emitted, and what state did the final store operation reach?
 
-## 15. Tự kiểm tra mức hiểu
+## 15. Self-Check
 
-**Trả `Mono` có tự làm callback chạy trên thread khác không?**
+**Does returning `Mono` automatically make a callback run on another thread?**
 
-Không. Thread thực thi phụ thuộc pipeline và scheduler. Một supplier vẫn có thể chạy trên thread subscribe.
+No. Execution thread depends on the pipeline and scheduler. A supplier can still execute on the subscribing thread.
 
-**Vì sao `Mono.just(normalize(entity))` khác `Mono.fromSupplier(() -> normalize(entity))`?**
+**Why does `Mono.just(normalize(entity))` differ from `Mono.fromSupplier(() -> normalize(entity))`?**
 
-Biểu thức đầu tính giá trị trước khi tạo publisher. Biểu thức sau trì hoãn phép tính đến subscription và đưa lỗi của phép tính vào chuỗi.
+The first evaluates the value before creating the publisher. The second defers computation until subscription and feeds computation errors into the chain.
 
-**Client trả `Mono<Void>` có dùng được trong callback trả entity không?**
+**Can a client returning `Mono<Void>` be used in an entity-returning callback?**
 
-Có thể compose client đó và dùng `thenReturn(entity)` sau khi nó complete thành công. Không trả mất entity ở đầu ra callback.
+Yes, by composing that client and using `thenReturn(entity)` after it completes successfully. Do not drop the entity from the callback output.
 
-**Vì sao không tự `subscribe()` trong callback?**
+**Why not call `subscribe()` yourself inside a callback?**
 
-Vì nó tạo một nhánh thực thi riêng mà hạ tầng save không chờ và không quản lý lỗi/cancellation theo chuỗi mong muốn.
+Because it spawns a separate execution branch that save infrastructure does not await and does not manage for errors/cancellation along the intended chain.
 
-**`Ordered` có bảo đảm toàn bộ danh sách entity được lưu tuần tự không?**
+**Does `Ordered` guarantee an entire list of entities is saved sequentially?**
 
-Không. Ordering callback cho một phạm vi điều phối khác với concurrency của nhiều thao tác save.
+No. Callback ordering within a dispatch scope differs from concurrency across multiple save operations.
 
-**`Mono.empty()` có phải cách chung để hủy save không?**
+**Is `Mono.empty()` a universal way to cancel a save?**
 
-Không. Phải theo hợp đồng module; với callback cần entity, thiết kế rõ entity thành công hoặc lỗi thay vì một quy ước ngầm.
+No. You must follow the module's contract; for callbacks requiring an entity, explicitly design a valid entity or an error instead of an implicit convention.
 
-**Callback sau save reactive có nghĩa dữ liệu đã commit chưa?**
+**Does a reactive after-save callback mean data has committed?**
 
-Chưa thể kết luận. Vị trí callback và ranh giới commit của transaction là hai vấn đề cần xác định riêng.
+Not necessarily. Callback position and transaction commit boundaries are two separate issues to verify independently.
 
-## 16. Nguyên tắc áp dụng
+## 16. Application Principles
 
-Chọn callback theo đúng module, đúng pipeline đồng bộ hoặc reactive và đúng giai đoạn vòng đời. Hợp đồng cốt lõi là entity kết quả phải đi tiếp: trả trực tiếp trong đồng bộ, hoặc phát qua publisher được compose trong reactive.
+Choose callbacks matching the exact module, the exact synchronous or reactive pipeline, and the exact lifecycle stage. The core contract is that the resulting entity moves forward: returned directly in synchronous code, or emitted via a composed publisher in reactive code.
 
-Với reactive, xác định phần code tính ngay và phần được trì hoãn, giữ công việc trong một chuỗi được hạ tầng điều phối, truyền lỗi rõ ràng và sử dụng nguồn context phù hợp. Với cả hai mô hình, kiểm tra dữ liệu lưu thực tế, phạm vi callback, thứ tự và transaction thay vì chỉ kiểm tra tên interface hoặc kiểu trả về.
+In reactive code, distinguish eagerly evaluated code from deferred work, keep work inside a single chain orchestrated by infrastructure, propagate errors explicitly, and use proper context sources. In both models, verify actually persisted data, callback scope, ordering, and transactions rather than checking only interface names or return types.
 
-Một cấu hình đúng cần thống nhất **điểm gọi, kết quả entity, mô hình thực thi và ranh giới dữ liệu**. Khi bốn phần đó rõ ràng, callback mới thực hiện đúng vai trò trong vòng đời entity của ứng dụng.
+A sound configuration aligns **invocation point, entity result, execution model, and data boundaries**. Only when those four parts are clear does a callback fulfill its proper role in the application's entity lifecycle.

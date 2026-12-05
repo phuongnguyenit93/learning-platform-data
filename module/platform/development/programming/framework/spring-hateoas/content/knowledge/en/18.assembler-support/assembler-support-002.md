@@ -1,16 +1,16 @@
-# Khai báo controller class
+# Declaring the controller class
 
-Trong Spring HATEOAS, `RepresentationModelAssemblerSupport<T, D>` là lớp hỗ trợ xây dựng representation model cho ứng dụng Spring MVC. Khi kế thừa lớp này, assembler khai báo controller class và kiểu model tài nguyên trong constructor. Hai thông tin đó giúp Spring HATEOAS tạo model và xây dựng self link dựa trên mapping của controller.
+In Spring HATEOAS, `RepresentationModelAssemblerSupport<T, D>` is a support class for building representation models in Spring MVC applications. When extending this class, the assembler declares the controller class and the resource model type in its constructor. Those two pieces of information help Spring HATEOAS instantiate the model and build the self link based on the controller's mapping.
 
-Tham số controller class thường là lớp controller có mapping cơ sở của tài nguyên, ví dụ `OrderController.class`. Tham số resource type là lớp representation cần được khởi tạo, ví dụ `OrderModel.class`. Việc khai báo đúng controller class giúp link do assembler tạo ra bám theo cấu trúc URI của API, đồng thời giữ phần ánh xạ dữ liệu ở một nơi tập trung.
+The controller class parameter is typically the controller class that defines the base mapping of the resource, such as `OrderController.class`. The resource type parameter is the representation class to be instantiated, such as `OrderModel.class`. Declaring the right controller class keeps the links produced by the assembler aligned with the API's URI structure, while keeping data mapping logic in one centralized place.
 
-Bài học này tập trung vào ý nghĩa của controller class trong `RepresentationModelAssemblerSupport`, cách khai báo constructor, cách `createModelWithId` sử dụng mapping, cách xử lý controller có path variable ở cấp lớp, các giới hạn của cách tạo self link mặc định và cách kiểm thử link được tạo ra.
+This lesson focuses on the meaning of the controller class in `RepresentationModelAssemblerSupport`, how to declare the constructor, how `createModelWithId` uses the mapping, how to handle controllers with class-level path variables, the limitations of default self-link generation, and how to test the generated links.
 
-## 1. Vì sao assembler cần controller class?
+## 1. Why does the assembler need the controller class?
 
-Một representation model thường chứa dữ liệu công khai và link đến tài nguyên. Với tài nguyên đơn, link `self` cần trỏ đến URI của chính tài nguyên đó.
+A representation model typically contains exposed data and links to resources. For a single resource, the `self` link needs to point to the URI of that resource itself.
 
-Ví dụ, controller quản lý đơn hàng có mapping:
+For example, an order management controller has the mapping:
 
 ~~~java
 @RestController
@@ -19,34 +19,34 @@ public class OrderController {
 
     @GetMapping("/{id}")
     public EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
-        // Trả về một đơn hàng
+        // Return a single order
     }
 
     @GetMapping
     public CollectionModel<EntityModel<OrderRepresentation>> all() {
-        // Trả về tập hợp đơn hàng
+        // Return the collection of orders
     }
 }
 ~~~
 
-Đường dẫn cơ sở của tài nguyên là `/orders`; một đơn hàng cụ thể có URI dạng `/orders/{id}`. Khi assembler biết `OrderController.class`, Spring HATEOAS có thể đọc mapping cấp lớp để xây dựng link gắn với tài nguyên này.
+The base path of the resource is `/orders`; a specific order has a URI of the form `/orders/{id}`. When the assembler knows `OrderController.class`, Spring HATEOAS can read the class-level mapping to build links associated with this resource.
 
-Nếu tự viết chuỗi URI trong assembler:
+If you hardcode the URI string in the assembler:
 
 ~~~java
 Link self = Link.of("/orders/" + order.getId(), "self");
 ~~~
 
-assembler bị gắn chặt với route hiện tại. Khi prefix thay đổi thành `/api/orders`, các chuỗi URL phải được tìm và cập nhật. Việc tạo link từ controller class giúp tái sử dụng metadata mapping của Spring MVC.
+the assembler becomes tightly coupled to the current route. When the prefix changes to `/api/orders`, every URL string has to be found and updated. Building links from the controller class lets you reuse Spring MVC's mapping metadata.
 
-## 2. Khai báo RepresentationModelAssemblerSupport
+## 2. Declaring RepresentationModelAssemblerSupport
 
-Lớp `RepresentationModelAssemblerSupport<T, D>` nằm trong package `org.springframework.hateoas.server.mvc`. Hai tham số generic:
+The `RepresentationModelAssemblerSupport<T, D>` class is in the `org.springframework.hateoas.server.mvc` package. The two generic parameters are:
 
-- `T`: kiểu đối tượng nguồn, thường là entity hoặc domain object.
-- `D`: kiểu representation đầu ra, phải kế thừa `RepresentationModel<?>`.
+- `T`: the source object type, usually an entity or domain object.
+- `D`: the output representation type, which must extend `RepresentationModel<?>`.
 
-Constructor nhận controller class và resource type:
+The constructor takes the controller class and the resource type:
 
 ~~~java
 protected RepresentationModelAssemblerSupport(
@@ -55,7 +55,7 @@ protected RepresentationModelAssemblerSupport(
 )
 ~~~
 
-Ví dụ khai báo assembler cho đơn hàng:
+Example of declaring an assembler for orders:
 
 ~~~java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -82,29 +82,29 @@ public class OrderModelAssembler
 }
 ~~~
 
-Trong lời gọi:
+In the call:
 
 ~~~java
 super(OrderController.class, OrderModel.class);
 ~~~
 
-- `OrderController.class` cho assembler biết controller chứa mapping của tài nguyên.
-- `OrderModel.class` cho assembler biết kiểu representation cần tạo.
+- `OrderController.class` tells the assembler which controller contains the resource mapping.
+- `OrderModel.class` tells the assembler which representation type to create.
 
-Đây là hai metadata class được truyền vào constructor. Assembler không tạo một controller mới, không gọi constructor của controller và không chạy handler method khi khởi tạo. Controller class được dùng để tra cứu mapping; resource type được dùng để khởi tạo model.
+These are two metadata classes passed to the constructor. The assembler does not instantiate a new controller, invoke the controller's constructor, or execute handler methods during initialization. The controller class is used to look up mappings; the resource type is used to instantiate the model.
 
-## 3. Controller class và resource type đảm nhiệm hai vai trò khác nhau
+## 3. Controller class and resource type serve two different roles
 
-Hai tham số constructor thường được khai báo cạnh nhau nên dễ bị nhầm:
+The two constructor parameters are declared side by side, so they are easy to confuse:
 
-| Tham số | Ví dụ | Vai trò |
+| Parameter | Example | Role |
 |---|---|---|
-| Controller class | `OrderController.class` | Cung cấp mapping để tạo URI |
-| Resource type | `OrderModel.class` | Cung cấp kiểu model mà assembler trả về |
+| Controller class | `OrderController.class` | Provides the mapping to build the URI |
+| Resource type | `OrderModel.class` | Provides the model type returned by the assembler |
 
-Controller class thường là lớp có `@RestController` hoặc `@Controller` và mapping Spring MVC. Resource type là một lớp biểu diễn kế thừa `RepresentationModel`.
+The controller class is typically a class annotated with `@RestController` or `@Controller` and Spring MVC mappings. The resource type is a representation class extending `RepresentationModel`.
 
-Ví dụ model:
+Example model:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -147,15 +147,15 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-`OrderModel` là resource type; nó không phải controller. Ngược lại, `OrderController` không phải kiểu nội dung response mà assembler khởi tạo.
+`OrderModel` is the resource type; it is not a controller. Conversely, `OrderController` is not the response payload type that the assembler instantiates.
 
-Nếu truyền nhầm hai class hoặc dùng một class không có mapping phù hợp, link được tạo có thể không đúng URI mong muốn hoặc model không thể được khởi tạo.
+If you pass the two classes in the wrong order or use a class without an appropriate mapping, the generated link may not match the desired URI or the model may fail to instantiate.
 
-## 4. Mapping cấp lớp quyết định đường dẫn cơ sở
+## 4. Class-level mapping determines the base path
 
-`RepresentationModelAssemblerSupport` dùng controller class để xây dựng link đến tài nguyên. Vì vậy, hãy truyền đúng controller sở hữu mapping cơ sở của resource.
+`RepresentationModelAssemblerSupport` uses the controller class to build links to the resource. Therefore, pass the controller that actually owns the base mapping of the resource.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RestController
@@ -169,7 +169,7 @@ public class OrderController {
 }
 ~~~
 
-Khai báo assembler:
+Assembler declaration:
 
 ~~~java
 public OrderModelAssembler() {
@@ -177,17 +177,17 @@ public OrderModelAssembler() {
 }
 ~~~
 
-Khi tạo model với ID `ORD-42`, self link được xây dựng dựa trên mapping controller và ID đó, tương ứng đường dẫn tài nguyên `/api/v1/orders/ORD-42` trong cấu hình này.
+When creating a model with ID `ORD-42`, the self link is built based on the controller mapping and that ID, corresponding to the resource path `/api/v1/orders/ORD-42` in this configuration.
 
-Nếu thay mapping cấp lớp từ `/api/v1/orders` thành `/api/orders`, link được tạo dựa trên controller class sẽ phản ánh mapping mới. Điều này giảm việc lặp chuỗi URL trong assembler.
+If you change the class-level mapping from `/api/v1/orders` to `/api/orders`, links generated from the controller class will reflect the new mapping. This reduces duplicated URL strings in the assembler.
 
-Không nên truyền một controller khác chỉ vì nó có endpoint trùng đường dẫn ở thời điểm hiện tại. Chọn controller thực sự sở hữu tài nguyên để mapping và ngữ nghĩa của link không bị lệch khi hệ thống phát triển.
+Do not pass a different controller just because it happens to have an endpoint with the same path at the moment. Choose the controller that actually owns the resource so that the mapping and link semantics do not drift as the system evolves.
 
-## 5. createModelWithId() dùng controller class như thế nào?
+## 5. How does createModelWithId() use the controller class?
 
-Phương thức `createModelWithId(...)` là helper quan trọng của `RepresentationModelAssemblerSupport`. Nó tạo một instance của resource type và thêm self link dựa trên controller class đã khai báo.
+The `createModelWithId(...)` method is a key helper in `RepresentationModelAssemblerSupport`. It creates an instance of the resource type and adds a self link based on the declared controller class.
 
-Cách dùng phổ biến:
+Common usage:
 
 ~~~java
 @Override
@@ -202,9 +202,9 @@ public OrderModel toModel(Order order) {
 }
 ~~~
 
-Tham số đầu tiên là ID dùng để tạo đường dẫn đến tài nguyên. Tham số thứ hai là entity nguồn được chuyển cho quá trình khởi tạo model. Helper xây URI cơ sở từ mapping của controller class rồi thêm ID vào đường dẫn item; overload có tham số bổ sung dùng để giải quyết các path variable của mapping cấp lớp. Helper trả về một `OrderModel` đã có self link.
+The first parameter is the ID used to construct the path to the resource. The second parameter is the source entity passed to the model instantiation process. The helper builds the base URI from the controller class's mapping and appends the ID to form the item path; the overload with extra parameters is used to resolve path variables in the class-level mapping. The helper returns an `OrderModel` that already has a self link.
 
-Điều này giúp tránh phải tự viết:
+This avoids having to manually write:
 
 ~~~java
 model.add(
@@ -213,13 +213,13 @@ model.add(
 );
 ~~~
 
-Nếu chỉ cần self link theo cấu trúc resource chuẩn của controller, `createModelWithId` là cách ngắn gọn và nhất quán.
+If you only need a self link following the controller's standard resource structure, `createModelWithId` is concise and consistent.
 
-Lưu ý: helper không tự ánh xạ các trường nghiệp vụ từ entity sang model. Assembler vẫn cần gán ID, trạng thái, tổng tiền hoặc các trường công khai khác. Nó cũng không tự thêm link `orders`, `customer` hay `cancel`; các link quan hệ này cần được bổ sung riêng.
+Note: the helper does not automatically map business fields from the entity to the model. The assembler still needs to set the ID, status, total, or other exposed fields. It also does not automatically add `orders`, `customer`, or `cancel` links; those relation links must be added separately.
 
-## 6. Controller có path variable ở cấp lớp
+## 6. Controllers with class-level path variables
 
-Một số API tổ chức tài nguyên lồng nhau. Ví dụ, đơn hàng thuộc về một khách hàng:
+Some APIs organize nested resources. For example, orders belong to a customer:
 
 ~~~java
 @RestController
@@ -235,15 +235,15 @@ public class CustomerOrderController {
 }
 ~~~
 
-Trong trường hợp này, mapping cơ sở của controller có path variable `customerId`; ID đơn hàng được nối sau phần đường dẫn collection. Khi tạo link, assembler phải cung cấp giá trị cần thiết để giải quyết mapping cấp lớp.
+In this case, the controller's base mapping has the path variable `customerId`; the order ID is appended after the collection path segment. When creating the link, the assembler must supply the value needed to resolve the class-level mapping.
 
-`RepresentationModelAssemblerSupport` có overload nhận các tham số bổ sung:
+`RepresentationModelAssemblerSupport` has an overload that accepts additional parameters:
 
 ~~~java
 createModelWithId(Object id, T entity, Object... parameters)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -262,13 +262,13 @@ public OrderModel toModel(Order order) {
 }
 ~~~
 
-Trong ví dụ, `order.getId()` là ID tài nguyên được thêm vào đường dẫn; `order.getCustomerId()` là giá trị bổ sung để giải quyết path variable trong mapping controller. Thứ tự các giá trị bổ sung phải khớp với thứ tự placeholder của mapping cấp lớp theo quy tắc xây dựng URI.
+In the example, `order.getId()` is the resource ID appended to the path; `order.getCustomerId()` is the additional value to resolve the path variable in the controller mapping. The order of additional values must match the order of placeholders in the class-level mapping according to URI construction rules.
 
-Nếu controller có nhiều path variable ở cấp lớp, truyền đủ giá trị theo đúng thứ tự. Không để một placeholder chưa có giá trị, và không truyền ID đơn hàng vào vị trí customerId.
+If the controller has multiple class-level path variables, pass all values in the exact order. Do not leave a placeholder unresolved, and do not pass the order ID in the `customerId` position.
 
-### 6.1. Phân biệt path variable cấp lớp và cấp phương thức
+### 6.1. Distinguishing class-level and method-level path variables
 
-Hãy xác định rõ mapping nào thuộc controller và mapping nào thuộc handler:
+Clearly identify which mapping belongs to the controller and which belongs to the handler:
 
 ~~~java
 @RequestMapping("/customers/{customerId}/orders")
@@ -283,16 +283,16 @@ public class CustomerOrderController {
 }
 ~~~
 
-- `customerId` nằm trong mapping cấp lớp.
-- `orderId` là phần ID tài nguyên được thêm bởi `createModelWithId(orderId, ...)`.
+- `customerId` is in the class-level mapping.
+- `orderId` is the resource ID portion appended by `createModelWithId(orderId, ...)`.
 
-Cấu trúc này phù hợp với helper mặc định: controller class cung cấp đường dẫn collection và ID được thêm để tạo đường dẫn item. Nếu URI item có cấu trúc khác, chẳng hạn có một segment bổ sung sau ID, hãy tự tạo self link từ handler method hoặc điều chỉnh cách xây dựng link thay vì giả định helper luôn ghép đúng.
+This structure works well with the default helper: the controller class provides the collection path and the ID is appended to form the item path. If the item URI has a different structure, such as an extra segment after the ID, build the self link directly from the handler method or customize the link construction rather than assuming the helper will always assemble it properly.
 
-## 7. Tài nguyên có URI không theo dạng collection/id
+## 7. Resources with URIs that do not follow collection/id
 
-`createModelWithId` phù hợp nhất khi URI của item được hình thành từ mapping cơ sở của controller cộng với ID. Không phải API nào cũng dùng cấu trúc này.
+`createModelWithId` works best when the item URI is formed from the controller's base mapping plus the ID. Not every API uses this structure.
 
-Ví dụ một endpoint có mapping:
+For example, an endpoint with the mapping:
 
 ~~~java
 @GetMapping("/by-number/{number}")
@@ -302,9 +302,9 @@ public EntityModel<OrderRepresentation> byNumber(
 }
 ~~~
 
-Nếu mapping cơ sở của controller là `/orders`, URI thực tế là `/orders/by-number/{number}`, không phải `/orders/{id}`. Khi đó, không nên dùng `createModelWithId` với giả định nó sẽ tự tìm mọi handler method và suy luận segment `by-number`.
+If the controller's base mapping is `/orders`, the actual URI is `/orders/by-number/{number}`, not `/orders/{id}`. In that case, do not use `createModelWithId` assuming it will inspect all handler methods and infer the `by-number` segment.
 
-Có thể tạo self link trực tiếp từ handler mapping:
+You can build the self link directly from the handler mapping:
 
 ~~~java
 Link self = linkTo(
@@ -315,15 +315,15 @@ OrderModel model = instantiateModel(order);
 model.add(self);
 ~~~
 
-Cách này cho phép URI phản ánh chính xác handler method. Nếu ứng dụng thường xuyên có cấu trúc URI tùy biến, hãy cân nhắc dùng `RepresentationModelAssembler` thông thường để kiểm soát link rõ ràng hoặc tùy chỉnh cơ chế tạo link của assembler support.
+This approach lets the URI reflect the exact handler method. If your application frequently uses custom URI structures, consider using a regular `RepresentationModelAssembler` for explicit link control or customizing the link-building mechanism of the support assembler.
 
-Nguyên tắc là chọn helper theo hình dạng URI thực tế. Đừng ép cấu trúc endpoint khác biệt vào quy ước collection/id chỉ để dùng được một phương thức tiện ích.
+The rule of thumb is to choose the helper based on the actual URI shape. Do not force a different endpoint structure into a collection/id convention just to use a convenience method.
 
-## 8. Khởi tạo resource type
+## 8. Instantiating the resource type
 
-Constructor `RepresentationModelAssemblerSupport` nhận `Class<D> resourceType` để tạo representation model. Cơ chế mặc định khởi tạo resource type bằng reflection; vì vậy model thường cần constructor không tham số có thể truy cập được.
+The `RepresentationModelAssemblerSupport` constructor takes `Class<D> resourceType` to create the representation model. The default mechanism instantiates the resource type via reflection; therefore, the model usually needs an accessible no-arg constructor.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -331,11 +331,11 @@ public class OrderModel extends RepresentationModel<OrderModel> {
     public OrderModel() {
     }
 
-    // getters và setters
+    // getters and setters
 }
 ~~~
 
-Nếu model không có constructor không tham số hoặc cần nhận tham số bắt buộc, có thể override `instantiateModel(T entity)` trong assembler:
+If the model does not have a no-arg constructor or requires mandatory parameters, you can override `instantiateModel(T entity)` in the assembler:
 
 ~~~java
 @Override
@@ -348,20 +348,20 @@ protected OrderModel instantiateModel(Order order) {
 }
 ~~~
 
-Ví dụ này giả định `OrderModel` có constructor tương ứng. Khi đã tự khởi tạo model, không cần tạo instance thứ hai trong `toModel`; hãy dùng model được tạo trong quá trình triển khai.
+This example assumes `OrderModel` has a matching constructor. Once you instantiate the model yourself, do not create a second instance inside `toModel`; use the model created during the instantiation step.
 
-Cần phân biệt `instantiateModel` với `createModelWithId`:
+Be careful to distinguish `instantiateModel` from `createModelWithId`:
 
-- `instantiateModel(entity)` tạo model từ đối tượng nguồn.
-- `createModelWithId(id, entity, ...)` tạo model và gắn self link theo controller mapping.
+- `instantiateModel(entity)` creates the model from the source object.
+- `createModelWithId(id, entity, ...)` creates the model and attaches the self link based on the controller mapping.
 
-Nếu override `instantiateModel`, helper `createModelWithId` có thể sử dụng cách khởi tạo tùy chỉnh đó.
+If you override `instantiateModel`, the `createModelWithId` helper can use that custom instantiation logic.
 
-## 9. Thêm link khác ngoài self
+## 9. Adding links other than self
 
-Controller class trong constructor chỉ phục vụ cơ chế tạo link tài nguyên của assembler support. Nó không tự xác định mọi quan hệ hypermedia mà API cần.
+The controller class in the constructor only serves the support assembler's resource link-building mechanism. It does not automatically determine every hypermedia relation the API needs.
 
-Ví dụ assembler hoàn chỉnh:
+Complete assembler example:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -406,29 +406,29 @@ public class OrderModelAssembler
 }
 ~~~
 
-Self link được tạo bởi `createModelWithId`; link `orders` và `cancel` được tạo riêng. Cách tách này làm rõ phần link nào thuộc cơ chế mặc định của assembler support và phần nào là quy tắc nghiệp vụ của ứng dụng.
+The self link is created by `createModelWithId`; the `orders` and `cancel` links are created explicitly. This separation makes clear which links belong to the default support assembler mechanism and which belong to application business rules.
 
-Nếu relation `cancel` chỉ khả dụng ở một số trạng thái, assembler kiểm tra điều kiện trước khi thêm. Endpoint cancel vẫn phải kiểm tra lại quyền và trạng thái khi nhận request; sự hiện diện của link không thay thế xác thực hoặc phân quyền.
+If the `cancel` relation is only available in certain states, the assembler checks the condition before adding it. The cancel endpoint must still re-verify permissions and state when receiving a request; the presence of a link does not replace authentication or authorization.
 
-## 10. Khai báo controller class khi dùng nhiều controller
+## 10. Declaring the controller class when using multiple controllers
 
-Một resource type thường có một controller sở hữu URI item chính. Nếu nhiều controller cùng thao tác trên một loại entity, hãy chọn controller phù hợp với canonical URI của representation.
+A resource type typically has one controller that owns its primary item URI. If multiple controllers operate on the same entity type, choose the controller that matches the canonical URI of the representation.
 
-Ví dụ:
+For example:
 
-- `OrderController` cung cấp URI chuẩn cho một đơn hàng.
-- `OrderAdminController` cung cấp endpoint quản trị.
-- `OrderReportController` cung cấp endpoint báo cáo hoặc thống kê.
+- `OrderController` provides the canonical URI for an order.
+- `OrderAdminController` provides administrative endpoints.
+- `OrderReportController` provides reporting or analytics endpoints.
 
-Nếu representation của đơn hàng được dùng trong cả API khách hàng và API quản trị, cần quyết định link self nên trỏ đến URI canonical nào trong từng ngữ cảnh. Không nên dùng một assembler chung với controller class tùy tiện rồi mong self link phù hợp cho mọi use case.
+If an order representation is used in both the customer API and the admin API, you must decide which canonical URI the self link should point to in each context. Do not use a single shared assembler with an arbitrary controller class and expect the self link to fit every use case.
 
-Có thể tạo các assembler riêng nếu mỗi API có hợp đồng hoặc base URI khác nhau. Hoặc dùng assembler thông thường và tạo self link theo handler method phù hợp với ngữ cảnh. Điều quan trọng là self link phải nhận diện đúng tài nguyên mà representation đang mô tả.
+You can create separate assemblers if each API has a different contract or base URI. Alternatively, use a regular assembler and build the self link from the handler method appropriate for the context. The key requirement is that the self link must accurately identify the resource that the representation describes.
 
-## 11. Link collection không tự động được tạo từ controller class
+## 11. Collection links are not automatically created from the controller class
 
-`RepresentationModelAssemblerSupport` hỗ trợ tạo self link cho từng model được tạo từ `createModelWithId`. Điều đó không có nghĩa link cấp collection cũng tự động xuất hiện.
+`RepresentationModelAssemblerSupport` helps create the self link for each model created via `createModelWithId`. That does not mean collection-level links also appear automatically.
 
-Khi controller trả tập hợp:
+When a controller returns a collection:
 
 ~~~java
 @GetMapping
@@ -441,15 +441,15 @@ public CollectionModel<OrderModel> all() {
 }
 ~~~
 
-Mỗi `OrderModel` được tạo qua `toModel` và có self link riêng. `CollectionModel` vẫn cần link self ở cấp tập hợp nếu hợp đồng yêu cầu.
+Each `OrderModel` is created via `toModel` and has its own self link. `CollectionModel` still needs a collection-level self link if required by the contract.
 
-Với phân trang, link `next`, `prev`, `first` và `last` cần được tạo từ trạng thái phân trang thực tế. Việc khai báo controller class trong assembler support không tự suy ra metadata trang hoặc link điều hướng.
+For pagination, `next`, `prev`, `first`, and `last` links must be built from the actual pagination state. Declaring the controller class in the support assembler does not automatically infer page metadata or navigation links.
 
-## 12. Kiểm thử controller class và self link
+## 12. Testing the controller class and self link
 
-Nên kiểm thử cả cách assembler tạo model và response HTTP cuối cùng. Với unit test dùng `WebMvcLinkBuilder`, cần có request context để tạo URI phù hợp.
+Test both how the assembler constructs the model and the final HTTP response. For unit tests using `WebMvcLinkBuilder`, a request context is needed to generate valid URIs.
 
-Ví dụ thiết lập request context:
+Example of setting up a request context:
 
 ~~~java
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -478,9 +478,9 @@ try {
 }
 ~~~
 
-Test xác nhận controller class được khai báo đúng và helper tạo self link với ID tài nguyên. Luôn reset request attributes trong `finally` để tránh rò rỉ context sang test khác.
+The test confirms that the controller class is declared properly and the helper generates the self link with the resource ID. Always reset request attributes in `finally` to avoid leaking context into other tests.
 
-Có thể thêm integration test với MockMvc:
+You can also add an integration test with MockMvc:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -491,45 +491,44 @@ mockMvc.perform(get("/orders/{id}", orderId)
         .value(org.hamcrest.Matchers.endsWith("/orders/" + orderId)));
 ~~~
 
-Integration test xác nhận controller mapping, assembler, serializer và content negotiation phối hợp. Không nên khóa cứng host hoặc port trong test thông thường nếu chúng phụ thuộc môi trường; kiểm tra path và tạo test riêng cho base URI khi cần.
+The integration test verifies that the controller mapping, assembler, serializer, and content negotiation work together. Do not hardcode host or port in standard tests if they depend on the environment; check the path and write dedicated tests for base URIs when needed.
 
-Với controller có mapping lồng nhau, cần có test truyền đúng các tham số bổ sung vào `createModelWithId` và xác nhận self link chứa đủ path variable.
+For controllers with nested mappings, add tests that pass the right extra parameters to `createModelWithId` and verify that the self link contains all path variables.
 
-## 13. Những lỗi thường gặp khi khai báo controller class
+## 13. Common mistakes when declaring the controller class
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Truyền resource model thay cho controller class | Không có mapping controller phù hợp để tạo link | Truyền class controller sở hữu tài nguyên |
-| Truyền nhầm controller quản trị hoặc báo cáo | Self link trỏ đến sai ngữ cảnh API | Chọn controller canonical cho representation |
-| Không có mapping cơ sở phù hợp | URI do helper tạo không khớp endpoint item | Kiểm tra `@RequestMapping` ở cấp lớp |
-| Giả định helper hiểu mọi cấu trúc route | Self link sai khi item URI có segment tùy chỉnh | Dùng link từ handler method hoặc tùy chỉnh cách tạo |
-| Quên tham số path ở cấp lớp | URI template không được giải quyết đầy đủ | Dùng overload có tham số bổ sung |
-| Resource type không thể khởi tạo | Assembler không tạo được model | Thêm constructor phù hợp hoặc override `instantiateModel` |
-| Nghĩ createModelWithId tự ánh xạ field | Model có self link nhưng thiếu dữ liệu | Gán các trường trong `toModel` |
-| Nghĩ controller class tự thêm mọi relation | Response thiếu link collection hoặc hành động | Thêm relation nghiệp vụ riêng |
-| Không kiểm thử request context | URI tuyệt đối có thể khác dự kiến | Dùng MockMvc hoặc thiết lập request context |
+| Passing the resource model instead of the controller class | No suitable controller mapping to build links | Pass the controller class that owns the resource |
+| Passing an admin or reporting controller by mistake | Self link points to the wrong API context | Choose the canonical controller for the representation |
+| Missing an appropriate base mapping | Helper-generated URI does not match the item endpoint | Check `@RequestMapping` at the class level |
+| Assuming the helper understands every route shape | Wrong self link when item URI has custom segments | Build links from the handler method or customize creation |
+| Forgetting class-level path parameters | URI template is not fully resolved | Use the overload with additional parameters |
+| Resource type cannot be instantiated | Assembler fails to create the model | Add an appropriate constructor or override `instantiateModel` |
+| Thinking `createModelWithId` maps fields automatically | Model has a self link but lacks data | Populate fields inside `toModel` |
+| Thinking the controller class adds all relations | Response lacks collection or action links | Add business relations explicitly |
+| Not testing the request context | Absolute URI may differ from expectations | Use MockMvc or set up a request context |
 
-## 14. Quy trình khai báo assembler support
+## 14. Checklist for declaring assembler support
 
-Khi tạo assembler dựa trên `RepresentationModelAssemblerSupport`, hãy thực hiện theo trình tự:
+When creating an assembler based on `RepresentationModelAssemblerSupport`, follow this sequence:
 
-1. Xác định controller sở hữu mapping canonical của tài nguyên.
-2. Xác định resource type cần trả về và bảo đảm nó kế thừa `RepresentationModel`.
-3. Kế thừa `RepresentationModelAssemblerSupport<T, D>` với đúng kiểu nguồn và kiểu model.
-4. Gọi `super(Controller.class, ResourceModel.class)` trong constructor.
-5. Triển khai `toModel(T)` và gọi `createModelWithId(id, entity)` để tạo model có self link.
-6. Ánh xạ các trường dữ liệu công khai vào model.
-7. Thêm link collection, link quan hệ và link hành động theo hợp đồng API.
-8. Với mapping lồng nhau, truyền các giá trị path bổ sung bằng overload phù hợp.
-9. Nếu URI item không theo dạng mapping cơ sở cộng ID, tạo self link từ handler method hoặc điều chỉnh cơ chế tạo link.
-10. Kiểm thử self link, relation, path variable và response HAL.
+1. Identify the controller that owns the canonical mapping of the resource.
+2. Identify the resource type to return and ensure it extends `RepresentationModel`.
+3. Extend `RepresentationModelAssemblerSupport<T, D>` with the right source and model types.
+4. Call `super(Controller.class, ResourceModel.class)` in the constructor.
+5. Implement `toModel(T)` and call `createModelWithId(id, entity)` to create the model with a self link.
+6. Map the exposed data fields onto the model.
+7. Add collection, relation, and action links according to the API contract.
+8. For nested mappings, pass additional path values using the appropriate overload.
+9. If the item URI does not follow base-mapping-plus-ID, build the self link from the handler method or adjust the link-building mechanism.
+10. Test the self link, relations, path variables, and HAL response.
 
-Controller class là metadata quan trọng để assembler support xây dựng link theo mapping của Spring MVC. Khi truyền đúng controller và resource type, `createModelWithId` giúp khởi tạo representation cùng self link nhất quán. Assembler vẫn chịu trách nhiệm ánh xạ dữ liệu và công bố các quan hệ nghiệp vụ còn lại, nhờ đó API có thể giữ hợp đồng hypermedia rõ ràng khi route và cấu trúc nội bộ thay đổi.
+The controller class is essential metadata that enables the support assembler to construct links following Spring MVC mappings. When you pass the right controller and resource type, `createModelWithId` helps instantiate the representation with a consistent self link. The assembler remains responsible for mapping data and exposing the remaining business relations, helping the API maintain a clear hypermedia contract as routes and internal structures change.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Representation model assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [RepresentationModelAssemblerSupport API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/RepresentationModelAssemblerSupport.html)
 - [RepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/RepresentationModelAssembler.html)
 - [WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
-

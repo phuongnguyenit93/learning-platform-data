@@ -1,28 +1,28 @@
-# Khi nào một package nên trở thành module?
+# When Should a Package Become a Module?
 
-Một package nên trở thành module khi nó đại diện cho một năng lực nghiệp vụ có trách nhiệm rõ ràng, có thể tự quản lý phần triển khai bên trong và có một hợp đồng đủ ổn định để các phần khác của ứng dụng sử dụng. Ranh giới đó cần giúp nhóm hiểu ai sở hữu quy tắc nào, dữ liệu nào và những phụ thuộc nào được phép tồn tại.
+A package should become a module when it represents a business capability with clear responsibilities, can manage its internal implementation independently, and has a sufficiently stable contract for other parts of the application to use. That boundary should help the team understand who owns which rules, which data, and which dependencies are permitted to exist.
 
-Trong Spring Modulith, module là một ranh giới kiến trúc bên trong một ứng dụng Spring Boot. Ứng dụng vẫn có thể được triển khai như một khối duy nhất, nhưng mã nguồn được chia thành các module nghiệp vụ có API và quy tắc phụ thuộc rõ ràng. Vì vậy, quyết định tạo module không nên dựa riêng vào số lượng class hay độ dài của package. Hãy dựa vào trách nhiệm nghiệp vụ, mức độ gắn kết và cách các phần của hệ thống cần cộng tác.
+In Spring Modulith, a module is an architectural boundary inside a Spring Boot application. The application can still be deployed as a single unit, while the source code is divided into business modules with clear APIs and dependency rules. Therefore, the decision to create a module should not be based solely on the number of classes or package length. Base it on business responsibility, cohesion, and how parts of the system need to collaborate.
 
-## 1. Package và module là hai khái niệm khác nhau
+## 1. Packages and Modules Are Two Different Concepts
 
-Package là cơ chế tổ chức mã nguồn của Java. Nó giúp đặt tên, nhóm class và kiểm soát một phần khả năng truy cập. Bản thân việc tạo package mới chưa tạo ra một ranh giới kiến trúc có ý nghĩa.
+A package is Java's code organization mechanism. It helps name, group classes, and partially control accessibility. Creating a new package by itself does not create a meaningful architectural boundary.
 
-Module là một đơn vị kiến trúc có:
+A module is an architectural unit that has:
 
-- **Trách nhiệm riêng:** giải quyết một nhóm vấn đề nghiệp vụ có liên quan.
-- **Quyền sở hữu:** chịu trách nhiệm với quy tắc và dữ liệu thuộc phạm vi của nó.
-- **Giao diện công khai:** công bố những thao tác hoặc kiểu dữ liệu mà module khác được phép sử dụng.
-- **Phần triển khai nội bộ:** giữ chi tiết thay đổi thường xuyên ở bên trong.
-- **Quan hệ phụ thuộc có chủ đích:** biết module nào được phép gọi module nào.
+- **Its own responsibility:** addresses a related set of business concerns.
+- **Ownership:** takes responsibility for rules and data within its scope.
+- **Public interface:** exposes the operations or data types that other modules are permitted to use.
+- **Internal implementation:** keeps frequently changing details inside.
+- **Intentional dependencies:** knows which modules are permitted to call which modules.
 
-Một module thường bao gồm package gốc và các package con. Không phải package con nào cũng là module độc lập. Chẳng hạn, `order.internal` có thể chỉ là nơi tổ chức phần triển khai nội bộ của module `order`.
+A module usually consists of a root package and subpackages. Not every subpackage is an independent module. For instance, `order.internal` may simply be where the internal implementation of the `order` module is organized.
 
-Điểm quan trọng là ranh giới module phải diễn tả được một quyết định thiết kế. Nếu đổi tên hoặc di chuyển package mà không làm thay đổi cách hệ thống phân chia trách nhiệm, package đó có thể chỉ đang phục vụ việc sắp xếp file.
+The key point is that a module boundary must express a design decision. If renaming or moving a package does not alter how the system divides responsibilities, that package may just be serving as file organization.
 
-## 2. Cách Spring Modulith nhận diện module
+## 2. How Spring Modulith Identifies Modules
 
-Theo quy ước mặc định, Spring Modulith xem các package con trực tiếp của package gốc ứng dụng là các application module. Ví dụ:
+By default convention, Spring Modulith treats direct subpackages of the application's root package as application modules. For example:
 
 ```text
 com.acme.shop
@@ -44,15 +44,15 @@ com.acme.shop
         └── PaymentService.java
 ```
 
-Trong cấu trúc này, `order`, `inventory` và `payment` là ba module. Package `internal` là package con thuộc module tương ứng, không tự động trở thành một module nghiệp vụ mới.
+In this structure, `order`, `inventory`, and `payment` are three modules. The `internal` package is a subpackage belonging to its corresponding module; it does not automatically become a new business module.
 
-Mặc định, package gốc của module là nơi công bố API. Các package con được xem là nội bộ, trừ khi một package con được khai báo rõ ràng là named interface. Điều đó tạo ra một quy ước dễ hiểu:
+By default, a module's root package is where the API is exposed. Subpackages are considered internal unless a subpackage is explicitly declared as a named interface. This creates an easy-to-understand convention:
 
-- Module khác có thể sử dụng kiểu và thao tác công khai trong `com.acme.shop.order`.
-- Module khác không nên phụ thuộc vào `com.acme.shop.order.internal`.
-- Nếu cần công bố một giao diện ở package con, hãy khai báo nó có chủ đích bằng named interface.
+- Other modules can use public types and operations in `com.acme.shop.order`.
+- Other modules should not depend on `com.acme.shop.order.internal`.
+- If an interface in a subpackage needs to be exposed, declare it intentionally with a named interface.
 
-Có thể đánh dấu module và giới hạn các module mà nó được phép phụ thuộc bằng `@ApplicationModule` trong `package-info.java`:
+You can mark a module and restrict the modules it is permitted to depend on using `@ApplicationModule` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -61,65 +61,65 @@ Có thể đánh dấu module và giới hạn các module mà nó được phé
 package com.acme.shop.order;
 ```
 
-Ví dụ trên diễn tả rằng module `order` được phép phụ thuộc vào module `inventory`. Tên module trong cấu hình phải khớp với tên package module mà Spring Modulith nhận diện.
+The example above expresses that the `order` module is allowed to depend on the `inventory` module. The module name in configuration must match the module package name recognized by Spring Modulith.
 
-Nếu muốn công bố một giao diện có tên ở package con, có thể khai báo `@NamedInterface`:
+If you want to expose a named interface in a subpackage, you can declare `@NamedInterface`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Khi đó, module khác có thể khai báo phụ thuộc cụ thể vào giao diện `spi` của `inventory`, ví dụ `inventory::spi`. Named interface nên được dùng khi có nhu cầu thực sự cần công bố một phần API nằm ngoài package gốc; không nên đánh dấu mọi package con là công khai.
+Then another module can declare a specific dependency on `inventory`'s `spi` interface, for example `inventory::spi`. Named interfaces should be used when there is a genuine need to expose part of an API outside the root package; do not mark every subpackage as public.
 
-## 3. Sáu dấu hiệu cho thấy một package nên trở thành module
+## 3. Six Signs That a Package Should Become a Module
 
-### 3.1. Package đại diện cho một năng lực nghiệp vụ có tên gọi rõ ràng
+### 3.1. The Package Represents a Business Capability with a Clear Name
 
-Hãy thử mô tả package bằng một câu bắt đầu với “chịu trách nhiệm về”. Nếu có thể nói package chịu trách nhiệm về việc đặt hàng, quản lý tồn kho, xử lý thanh toán hoặc quản lý vận chuyển, đó là một tín hiệu tốt.
+Try describing the package in a sentence starting with “is responsible for.” If you can say the package is responsible for placing orders, managing inventory, processing payments, or managing shipping, that is a good signal.
 
-Một năng lực nghiệp vụ thường chứa nhiều hành vi liên quan. Ví dụ, module `order` có thể chịu trách nhiệm:
+A business capability typically encompasses several related behaviors. For example, the `order` module might be responsible for:
 
-- Tiếp nhận yêu cầu tạo đơn.
-- Kiểm tra trạng thái và quy tắc của đơn hàng.
-- Tính toán tổng tiền ở cấp đơn hàng theo chính sách thuộc phạm vi của nó.
-- Quản lý vòng đời đơn hàng.
-- Phát sự kiện khi đơn hàng chuyển sang một trạng thái có ý nghĩa.
+- Receiving order creation requests.
+- Validating order state and order rules.
+- Calculating order-level totals according to policies within its scope.
+- Managing the order lifecycle.
+- Publishing events when an order transitions to a meaningful state.
 
-Ngược lại, package `utils`, `common` hoặc `helpers` thường không mô tả một năng lực nghiệp vụ. Chúng dễ trở thành nơi chứa những thứ chưa biết đặt ở đâu. Một package như vậy chỉ nên được nâng thành module khi nó có trách nhiệm ổn định, phạm vi rõ và hợp đồng riêng; tên gọi chung chung không đủ để chứng minh điều đó.
+Conversely, `utils`, `common`, or `helpers` packages usually do not describe a business capability. They easily become a dumping ground for things without a clear home. Such a package should only be promoted to a module when it has a stable responsibility, a clear scope, and its own contract; a generic name is not enough to justify it.
 
-### 3.2. Các thành phần bên trong có mức độ gắn kết cao
+### 3.2. Internal Components Have High Cohesion
 
-Các class nên nằm cùng module khi chúng thường xuyên cộng tác để hoàn thành cùng một quy trình nghiệp vụ hoặc cùng bảo vệ một nhóm quy tắc.
+Classes belong in the same module when they frequently collaborate to complete the same business workflow or jointly uphold a group of rules.
 
-Ví dụ, `OrderService`, `OrderRepository`, `OrderPolicy` và `OrderState` có thể thuộc cùng module nếu chúng cùng thực hiện và bảo vệ vòng đời đơn hàng. Chúng có thể thay đổi cùng nhau khi quy tắc đặt hàng thay đổi.
+For example, `OrderService`, `OrderRepository`, `OrderPolicy`, and `OrderState` can belong to the same module if they jointly execute and protect the order lifecycle. They tend to change together when ordering rules change.
 
-Hãy quan sát cả hai chiều:
+Observe both dimensions:
 
-- **Gắn kết bên trong (cohesion):** các thành phần trong package có cùng phục vụ một trách nhiệm không?
-- **Liên kết bên ngoài (coupling):** package có phải biết quá nhiều chi tiết của các package khác để hoạt động không?
+- **Internal cohesion:** do the components inside the package serve a single responsibility together?
+- **External coupling:** does the package have to know too many details of other packages in order to work?
 
-Một module tốt thường có mức gắn kết bên trong cao và số lượng phụ thuộc bên ngoài vừa đủ. Nếu các class trong package hiếm khi làm việc cùng nhau, thuộc các quy trình khác nhau và thay đổi vì những lý do khác nhau, có thể package đang gom nhiều trách nhiệm vào một chỗ.
+A good module typically has high internal cohesion and a moderate number of external dependencies. If classes inside a package rarely work together, belong to different workflows, and change for different reasons, the package may be lumping multiple responsibilities together.
 
-### 3.3. Module có thể sở hữu quy tắc và dữ liệu của mình
+### 3.3. The Module Can Own Its Rules and Data
 
-Ranh giới trở nên có ý nghĩa khi có thể chỉ ra module nào là nơi có thẩm quyền đối với một nhóm quy tắc và dữ liệu.
+A boundary becomes meaningful when you can point to which module holds authority over a set of rules and data.
 
-Ví dụ:
+For example:
 
-| Phạm vi | Module có thể sở hữu | Module khác nên yêu cầu điều gì? |
+| Scope | What the module can own | What should other modules request? |
 | --- | --- | --- |
-| Đơn hàng | Trạng thái đơn, quy tắc chuyển trạng thái, thông tin dòng hàng của đơn | Tạo đơn, hủy đơn hoặc truy vấn thông tin được công bố |
-| Tồn kho | Số lượng khả dụng, quy tắc giữ hàng, giải phóng hàng | Yêu cầu giữ hàng hoặc giải phóng hàng |
-| Thanh toán | Giao dịch, kết quả thanh toán, quy tắc hoàn tiền | Khởi tạo thanh toán hoặc yêu cầu hoàn tiền |
+| Order | Order state, state transition rules, order line item information | Create order, cancel order, or query exposed information |
+| Inventory | Available quantity, stock reservation and release rules | Request stock reservation or stock release |
+| Payment | Transactions, payment results, refund rules | Initiate payment or request refund |
 
-Module sở hữu dữ liệu nên kiểm soát cách dữ liệu đó được thay đổi. Module khác không nên bỏ qua API để gọi thẳng repository, cập nhật entity hoặc dựa vào bảng cơ sở dữ liệu nội bộ của module sở hữu.
+The module owning data should control how that data is modified. Other modules should not bypass the API to call repositories directly, update entities, or rely on internal database tables of the owning module.
 
-Nếu hai nhóm chức năng luôn phải đọc và ghi trực tiếp cùng một nhóm dữ liệu để hoàn thành một quy trình, hãy xem lại ranh giới. Có thể chúng thực sự thuộc cùng một module, hoặc cần thiết kế lại hợp đồng giữa chúng. Việc chỉ chia package trong khi quyền sở hữu dữ liệu vẫn bị chia sẻ sẽ tạo ra một ranh giới hình thức.
+If two functional groups always have to read and write the same data directly to complete a workflow, revisit the boundary. They may genuinely belong to the same module, or the contract between them may need redesigning. Splitting packages while data ownership remains shared creates only a nominal boundary.
 
-### 3.4. Có thể xác định một API công khai nhỏ và dễ hiểu
+### 3.4. A Small, Understandable Public API Can Be Defined
 
-Module cần cung cấp cách sử dụng mà không buộc module gọi phải hiểu cấu trúc nội bộ. API tốt thể hiện ý định nghiệp vụ, chẳng hạn:
+A module needs to provide a way to be used without forcing the calling module to understand its internal structure. A good API expresses business intent, for example:
 
 ```java
 package com.acme.shop.inventory;
@@ -132,65 +132,65 @@ public interface InventoryManagement {
 }
 ```
 
-Module `order` chỉ cần biết nó có thể yêu cầu giữ hàng hoặc giải phóng hàng. Nó không cần biết module `inventory` dùng repository nào, lưu dữ liệu ra sao hoặc chia service nội bộ thế nào.
+The `order` module only needs to know it can request reserving or releasing stock. It does not need to know which repository the `inventory` module uses, how data is persisted, or how internal services are split.
 
-API nên được thiết kế theo nhu cầu của bên sử dụng và ngôn ngữ nghiệp vụ. Tránh công bố repository, entity persistence, implementation class hoặc hàng loạt getter chỉ vì chúng đang tồn tại. Khi chi tiết nội bộ được đưa vào API, thay đổi nhỏ bên trong cũng có thể buộc nhiều module khác sửa theo.
+APIs should be designed around consumer needs and domain language. Avoid exposing repositories, persistence entities, implementation classes, or a slew of getters merely because they exist. When internal details are placed in the API, even a small internal change can force many other modules to change alongside it.
 
-Nếu chưa thể xác định bên ngoài cần gọi thao tác nào, kiểu dữ liệu nào và module sẽ bảo vệ quy tắc gì, có thể package chưa có ranh giới đủ rõ để trở thành module.
+If you cannot yet identify which operations the outside needs to call, which data types are needed, and which rules the module will protect, the package may not yet have a clear enough boundary to become a module.
 
-### 3.5. Các phụ thuộc có thể diễn tả thành hướng đi rõ ràng
+### 3.5. Dependencies Can Be Expressed with a Clear Direction
 
-Một module độc lập tương đối vẫn có thể phụ thuộc module khác. Điều cần tránh là phụ thuộc vòng và việc truy cập xuyên qua các phần triển khai nội bộ.
+A relatively independent module can still depend on another module. What must be avoided is circular dependencies and reaching across internal implementation parts.
 
-Ví dụ, quy trình đặt hàng có thể yêu cầu module tồn kho giữ hàng:
+For example, the order placement flow might ask the inventory module to reserve stock:
 
 ```text
 order ───────► inventory
    │
-   └─────────► phát OrderPlaced
+   └─────────► publishes OrderPlaced
                     │
                     ▼
                   payment
 ```
 
-Trong một thiết kế phù hợp, `order` gọi API công khai của `inventory` khi cần kết quả giữ hàng ngay trong quy trình. Module `payment` có thể lắng nghe sự kiện `OrderPlaced` nếu việc khởi tạo thanh toán là phản ứng với một sự kiện nghiệp vụ và không cần nằm trong lời gọi đồng bộ của `order`.
+In a proper design, `order` calls `inventory`'s public API when it needs a reservation result immediately within the flow. The `payment` module can listen to the `OrderPlaced` event if initiating payment is a reaction to a business event and does not need to sit inside `order`'s synchronous call.
 
-Hãy cảnh giác với các dấu hiệu sau:
+Be alert to these warning signs:
 
-- `order` gọi `inventory.internal.StockRepository`.
-- `inventory` gọi ngược vào service nội bộ của `order`.
-- Hai module cần import entity nội bộ của nhau.
-- Một thay đổi nhỏ trong một module khiến nhiều module khác phải sửa cùng lúc.
+- `order` calls `inventory.internal.StockRepository`.
+- `inventory` calls back into an internal service of `order`.
+- Two modules need to import each other's internal entities.
+- A small change in one module forces several other modules to change at the same time.
 
-Các dấu hiệu đó cho thấy hợp đồng hoặc hướng phụ thuộc chưa được thiết kế tốt. Nếu quan hệ phụ thuộc vòng là cần thiết để hệ thống hoạt động, hãy xem lại trách nhiệm của hai module trước khi thêm ngoại lệ.
+Those signs indicate that contracts or dependency directions are not well-designed. If a circular dependency is needed for the system to work, review the responsibilities of both modules before adding exceptions.
 
-### 3.6. Ranh giới giúp thay đổi và kiểm thử có phạm vi rõ hơn
+### 3.6. Boundaries Give Changes and Tests a Clearer Scope
 
-Một module có giá trị khi người phát triển có thể thay đổi một quy tắc nghiệp vụ mà ít làm ảnh hưởng đến phần còn lại. Họ có thể kiểm thử hành vi của module thông qua API công khai, đồng thời kiểm tra các quy tắc nội bộ mà không phải khởi động hoặc hiểu toàn bộ ứng dụng.
+A module has value when developers can change a business rule with minimal impact on the rest of the system. They can test the module's behavior through its public API while testing internal rules without having to boot or understand the entire application.
 
-Hãy xem lịch sử thay đổi hoặc các tình huống phát triển thực tế:
+Look at change history or real development scenarios:
 
-- Những class nào thường được sửa cùng nhau?
-- Khi thay đổi quy tắc tồn kho, có phải sửa code đặt hàng và thanh toán không?
-- Có thể kiểm thử quy tắc của module bằng dữ liệu và API của chính nó không?
-- Một người hoặc một nhóm có thể hiểu và chịu trách nhiệm về module mà không cần nắm toàn bộ chi tiết của module khác không?
+- Which classes are commonly modified together?
+- When inventory rules change, do ordering and payment code also need changes?
+- Can the module's rules be tested using its own data and API?
+- Can one person or one team understand and take responsibility for the module without grasping all details of other modules?
 
-Nếu ranh giới package giúp thu hẹp phạm vi thay đổi và làm rõ trách nhiệm, việc nâng nó thành module có lợi ích thực tế. Nếu việc tách chỉ tạo thêm nhiều lời gọi qua lại, nhiều DTO trung gian và nhiều bước phối hợp mà không làm giảm phụ thuộc, hãy xem lại quyết định.
+If a package boundary narrows the scope of change and clarifies responsibility, promoting it to a module yields practical value. If splitting only adds more back-and-forth calls, more intermediate DTOs, and more coordination steps without reducing dependencies, revisit the decision.
 
-## 4. Khi nào chưa nên tách package thành module?
+## 4. When Should You Not Split a Package into a Module Yet?
 
-Không phải mọi package đều cần trở thành module. Một package thường nên tiếp tục là package nội bộ khi có một hoặc nhiều tình huống sau:
+Not every package needs to become a module. A package should usually remain an internal package in one or more of the following situations:
 
-1. **Chỉ là nhóm kỹ thuật:** package gom controller, mapper, validator hoặc cấu hình dùng chung nhưng không sở hữu một năng lực nghiệp vụ riêng.
-2. **Quá nhỏ và chưa có trách nhiệm độc lập:** package chỉ bọc một class hoặc chuyển tiếp lời gọi sang nơi khác, không tạo ra hợp đồng hay quyền sở hữu mới.
-3. **Hai nhóm chức năng luôn thay đổi cùng nhau:** chúng cùng bảo vệ một quy trình và không có ranh giới nghiệp vụ ổn định để tách.
-4. **Không thể xác định quyền sở hữu dữ liệu:** nhiều package cùng sửa trực tiếp một nhóm dữ liệu và không có bên nào chịu trách nhiệm cuối cùng.
-5. **Phụ thuộc chéo quá nhiều:** mỗi bên cần gọi nhiều chi tiết nội bộ của bên kia để hoàn thành tác vụ.
-6. **API chỉ phơi bày chi tiết triển khai:** bên sử dụng phải biết repository, entity hoặc cấu trúc service nội bộ để làm việc.
+1. **Purely technical grouping:** the package groups shared controllers, mappers, validators, or configurations without owning a distinct business capability.
+2. **Too small with no independent responsibility:** the package merely wraps one class or forwards calls elsewhere, creating no new contract or ownership.
+3. **Two functional groups always change together:** they jointly protect a single workflow and lack a stable business boundary for splitting.
+4. **Data ownership cannot be determined:** multiple packages directly modify the same data set and no single party holds final responsibility.
+5. **Excessive cross-dependencies:** each side needs to call many internal details of the other to finish a task.
+6. **The API only exposes implementation details:** consumers must know repositories, entities, or internal service structures to work with it.
 
-Đặc biệt, không nên chia ứng dụng thành các module ngang theo tầng kỹ thuật như `controller`, `service`, `repository`. Cách chia đó khiến một thay đổi nghiệp vụ thường phải đi qua nhiều module kỹ thuật, trong khi không có module nào sở hữu trọn vẹn hành vi nghiệp vụ.
+In particular, do not split an application into horizontal modules by technical layers such as `controller`, `service`, and `repository`. That division causes a single business change to cut across multiple technical modules, while no module fully owns the business behavior.
 
-Ví dụ, cấu trúc sau thường không tạo ra các module nghiệp vụ tốt:
+For example, the following structure usually does not yield good business modules:
 
 ```text
 com.acme.shop
@@ -200,7 +200,7 @@ com.acme.shop
 └── entity
 ```
 
-Một cấu trúc theo năng lực nghiệp vụ thường dễ hiểu hơn:
+A structure organized by business capability is usually easier to understand:
 
 ```text
 com.acme.shop
@@ -215,59 +215,59 @@ com.acme.shop
     └── internal
 ```
 
-Trong cấu trúc thứ hai, mỗi module có thể tự tổ chức controller, service, repository và entity bên trong phạm vi của mình khi cần.
+In the second structure, each module can organize its own controllers, services, repositories, and entities within its scope as needed.
 
-## 5. Ví dụ quyết định ranh giới: Order và Inventory
+## 5. Boundary Decision Example: Order and Inventory
 
-Giả sử ứng dụng bán hàng ban đầu có package `order` chứa cả xử lý đơn hàng và số lượng tồn kho. Khi hệ thống phát triển, nhóm nhận thấy quy tắc giữ hàng có vòng đời riêng: một mặt hàng có thể được giữ tạm thời, hết hạn giữ hàng, giải phóng hoặc xác nhận xuất kho. Các quy tắc này được nhiều quy trình khác sử dụng, không chỉ quy trình tạo đơn.
+Suppose a sales application initially has an `order` package containing both order processing and stock quantities. As the system grows, the team notices that stock reservation rules have their own lifecycle: an item can be temporarily reserved, expire from reservation, be released, or be confirmed for shipment. These rules are used by multiple workflows, not just order creation.
 
-Đây là cơ sở tốt để cân nhắc tách `inventory` thành module riêng:
+This is a solid basis to consider splitting `inventory` into its own module:
 
-- **Trách nhiệm khác nhau:** `order` quản lý vòng đời đơn hàng; `inventory` quản lý lượng hàng khả dụng và việc giữ hàng.
-- **Quy tắc riêng:** thời hạn giữ hàng và tính khả dụng thuộc `inventory`; điều kiện hủy hoặc xác nhận đơn thuộc `order`.
-- **API có ý nghĩa:** `order` yêu cầu `inventory` giữ hàng bằng một lệnh nghiệp vụ.
-- **Dữ liệu có chủ sở hữu:** chỉ `inventory` thay đổi trạng thái giữ hàng và số lượng khả dụng.
-- **Phụ thuộc một chiều:** `order` sử dụng API của `inventory`; `inventory` không cần truy cập vào cấu trúc nội bộ của `order`.
+- **Distinct responsibilities:** `order` manages the order lifecycle; `inventory` manages available stock and reservations.
+- **Separate rules:** reservation expiration and availability belong to `inventory`; cancellation or confirmation conditions belong to `order`.
+- **Meaningful API:** `order` asks `inventory` to reserve stock via a business command.
+- **Owned data:** only `inventory` modifies reservation status and available quantity.
+- **One-way dependency:** `order` uses `inventory`'s API; `inventory` does not need to access `order`'s internal structure.
 
-Một luồng đơn giản có thể là:
+A simple flow might be:
 
-1. Khách hàng gửi yêu cầu tạo đơn.
-2. Module `order` kiểm tra dữ liệu và quy tắc tạo đơn.
-3. Module `order` gọi API công khai của `inventory` để yêu cầu giữ hàng.
-4. Nếu giữ hàng thành công, module `order` lưu đơn và công bố sự kiện `OrderPlaced`.
-5. Module `payment` nhận sự kiện và bắt đầu quy trình thanh toán theo chính sách của nó.
+1. A customer submits an order creation request.
+2. The `order` module validates order data and creation rules.
+3. The `order` module calls `inventory`'s public API to request stock reservation.
+4. If reservation succeeds, the `order` module saves the order and publishes the `OrderPlaced` event.
+5. The `payment` module receives the event and starts the payment workflow according to its policies.
 
-Nếu bước giữ hàng cần trả kết quả ngay để quyết định có tạo đơn hay không, một lời gọi API đồng bộ là hợp lý. Nếu thanh toán chỉ cần phản ứng sau khi đơn được tạo, sự kiện có thể giảm sự phụ thuộc trực tiếp. Không nên biến mọi lời gọi giữa module thành event; hãy chọn cơ chế theo yêu cầu về kết quả, thứ tự xử lý và tính nhất quán của nghiệp vụ.
+If the reservation step needs to return a result immediately to decide whether to create the order, a synchronous API call makes sense. If payment only needs to react after the order is created, an event can reduce direct coupling. Do not turn every inter-module call into an event; choose the mechanism based on requirements for results, execution ordering, and business consistency.
 
-Nếu việc tách `inventory` khiến hai bên liên tục gọi ngược cho nhau, cùng sửa một entity hoặc cần chia sẻ transaction nội bộ theo cách không thể diễn đạt thành hợp đồng rõ ràng, cần đánh giá lại ranh giới. Có thể việc tách đang quá sớm, hoặc quy trình nghiệp vụ cần được thiết kế lại.
+If splitting `inventory` causes both sides to continuously call back into each other, jointly edit the same entity, or require sharing internal transactions in a way that cannot be expressed as a clear contract, re-evaluate the boundary. The split may be premature, or the business workflow may need to be redesigned.
 
-## 6. Quy trình thực tế để quyết định và tạo module
+## 6. Practical Workflow for Deciding and Creating a Module
 
-Có thể áp dụng các bước sau cho một package đang phát triển:
+You can apply the following steps to a growing package:
 
-### Bước 1: Mô tả trách nhiệm bằng ngôn ngữ nghiệp vụ
+### Step 1: Describe the Responsibility in Business Language
 
-Viết một câu ngắn mô tả package chịu trách nhiệm về điều gì. Dùng động từ và danh từ nghiệp vụ cụ thể. Nếu chỉ mô tả được bằng tên tầng kỹ thuật như “xử lý service” hoặc “lưu repository”, hãy tìm lại năng lực nghiệp vụ mà các class đang phục vụ.
+Write a short sentence describing what the package is responsible for. Use concrete business verbs and nouns. If you can only describe it using technical layer terms like “handles service logic” or “persists repositories,” rediscover the business capability the classes are serving.
 
-### Bước 2: Gom các thành phần có lý do thay đổi giống nhau
+### Step 2: Group Components with the Same Reasons to Change
 
-Nhìn vào use case, quy tắc, dữ liệu và lịch sử thay đổi. Những thành phần cùng thực hiện một trách nhiệm và cùng bảo vệ các quy tắc liên quan nên được đặt gần nhau. Không gom class chỉ vì chúng có cùng hậu tố như `Service` hoặc `Repository`.
+Look at use cases, rules, data, and change history. Components that jointly fulfill a responsibility and protect related rules should be placed together. Do not group classes merely because they share suffixes like `Service` or `Repository`.
 
-### Bước 3: Xác định dữ liệu và quy tắc thuộc quyền sở hữu
+### Step 3: Identify Owned Data and Rules
 
-Ghi rõ module nào được phép tạo, cập nhật và xác nhận dữ liệu. Những module khác cần dùng API hoặc sự kiện đã công bố để yêu cầu hành vi. Nếu không xác định được chủ sở hữu, chưa nên chốt ranh giới.
+Explicitly note which module is permitted to create, update, and validate data. Other modules need to use exposed APIs or events to request behavior. If ownership cannot be identified, do not lock down the boundary yet.
 
-### Bước 4: Thiết kế API trước khi phơi bày triển khai
+### Step 4: Design the API Before Exposing Implementation
 
-Liệt kê các thao tác mà module khác thực sự cần. Tạo các command, result hoặc event thể hiện ý định nghiệp vụ. Giữ repository, entity persistence và implementation trong package nội bộ nếu bên ngoài không có lý do chính đáng để sử dụng chúng.
+List the operations that other modules truly need. Create commands, results, or events that express business intent. Keep repositories, persistence entities, and implementations in internal packages if outsiders have no legitimate reason to use them.
 
-### Bước 5: Vẽ hướng phụ thuộc
+### Step 5: Draw the Dependency Direction
 
-Vẽ các mũi tên từ module gọi sang module được sử dụng. Kiểm tra xem có vòng lặp hay không và mỗi phụ thuộc có đi qua API công khai không. Với những giao diện bổ sung ở package con, cân nhắc named interface và khai báo rõ module nào được phép phụ thuộc vào chúng.
+Draw arrows from calling modules to consumed modules. Check whether cycles exist and whether every dependency goes through public APIs. For additional interfaces in subpackages, consider named interfaces and explicitly declare which modules are permitted to depend on them.
 
-### Bước 6: Để Spring Modulith kiểm chứng cấu trúc
+### Step 6: Let Spring Modulith Verify the Structure
 
-Có thể thêm một bài kiểm thử kiến trúc để phát hiện phụ thuộc vòng hoặc truy cập trái phép vào package nội bộ:
+You can add an architectural test to detect circular dependencies or unauthorized access to internal packages:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -282,30 +282,30 @@ class ModularityTests {
 }
 ```
 
-Phương thức `verify()` kiểm tra cấu trúc module mà Spring Modulith nhận diện theo cấu hình và quy ước của ứng dụng. Bài kiểm thử này nên chạy cùng bộ kiểm thử tự động để thay đổi về sau không vô tình tạo phụ thuộc sai. Nó hỗ trợ kiểm tra ranh giới kiến trúc; nó không thể tự quyết định hai nhóm chức năng có thực sự thuộc cùng một năng lực nghiệp vụ hay không.
+The `verify()` method checks the module structure Spring Modulith discovers according to the application's configuration and conventions. This test should run with the automated test suite so future changes do not accidentally introduce improper dependencies. It supports checking architectural boundaries; it cannot by itself decide whether two functional groups genuinely belong to the same business capability.
 
-### Bước 7: Đánh giá lại bằng thay đổi thực tế
+### Step 7: Re-evaluate Through Real Changes
 
-Sau khi tách, quan sát các thay đổi tiếp theo. Nếu một thay đổi trong module thường xuyên buộc phải sửa chi tiết nội bộ của module khác, hãy xem lại API và quyền sở hữu. Ranh giới module có thể được điều chỉnh khi hiểu biết về nghiệp vụ và cách hệ thống vận hành tốt hơn.
+After splitting, observe subsequent changes. If a change in one module frequently forces edits to internal details of another module, revisit the API and ownership. Module boundaries can be adjusted as understanding of the domain and system operation improves.
 
-## 7. Checklist trước khi nâng một package thành module
+## 7. Checklist Before Promoting a Package to a Module
 
-Trước khi quyết định, hãy trả lời các câu hỏi sau:
+Before deciding, answer the following questions:
 
-| Câu hỏi | Dấu hiệu của một ranh giới tốt |
+| Question | Sign of a Good Boundary |
 | --- | --- |
-| Package đại diện cho năng lực nghiệp vụ nào? | Có thể mô tả bằng một trách nhiệm cụ thể, dễ hiểu |
-| Các thành phần bên trong có gắn kết không? | Cùng phục vụ một nhóm use case hoặc quy tắc |
-| Module sở hữu dữ liệu và quy tắc nào? | Có thể xác định rõ bên chịu trách nhiệm thay đổi |
-| Bên ngoài cần API nào? | Hợp đồng nhỏ, hướng nghiệp vụ, không lộ chi tiết triển khai |
-| Phụ thuộc đi theo hướng nào? | Có hướng rõ ràng, không cần truy cập package nội bộ |
-| Có thể kiểm thử độc lập ở mức hợp lý không? | Có thể kiểm tra hành vi qua API và quy tắc của module |
-| Việc tách có giảm phạm vi thay đổi không? | Thay đổi thường tập trung hơn, ít ảnh hưởng lan truyền |
+| Which business capability does the package represent? | Can be described as a concrete, understandable responsibility |
+| Are internal components cohesive? | Jointly serve a group of use cases or rules |
+| Which data and rules does the module own? | Can clearly identify the party responsible for changes |
+| Which API does the outside need? | Small, business-oriented contract without leaking implementation details |
+| In which direction do dependencies flow? | Clear direction, no need to access internal packages |
+| Can it be tested independently at a reasonable level? | Behavior can be verified via the module's API and rules |
+| Does the split reduce the scope of changes? | Changes tend to stay localized with less ripple effect |
 
-Không cần mọi module phải có cùng kích thước hoặc số lượng class. Một module có thể nhỏ nếu nó đại diện cho một năng lực độc lập với hợp đồng rõ ràng. Một module cũng có thể lớn nếu các thành phần bên trong vẫn gắn kết và thay đổi cùng nhau. Điều cần đạt là ranh giới có ý nghĩa và giúp quản lý sự phụ thuộc.
+Every module does not need to have the same size or number of classes. A module can be small if it represents an independent capability with a clear contract. A module can also be large if its internal components remain cohesive and change together. What matters is a meaningful boundary that helps manage dependencies.
 
-## 8. Kết luận
+## 8. Conclusion
 
-Hãy nâng một package thành module khi package đó có thể sở hữu một năng lực nghiệp vụ, bảo vệ quy tắc và dữ liệu của mình, cung cấp API rõ ràng và duy trì các phụ thuộc có hướng. Ranh giới tốt làm cho phần bên trong có thể thay đổi với ít ảnh hưởng đến phần còn lại của ứng dụng.
+Promote a package to a module when that package can own a business capability, protect its rules and data, provide a clear API, and maintain directed dependencies. A good boundary allows internals to change with minimal impact on the rest of the application.
 
-Với Spring Modulith, có thể biểu diễn ranh giới đó bằng package module, API ở package gốc, package nội bộ, named interface khi thật sự cần và các quy tắc phụ thuộc được kiểm chứng bằng `ApplicationModules.verify()`. Hãy bắt đầu từ trách nhiệm nghiệp vụ và quyền sở hữu; cấu trúc package là cách thể hiện quyết định kiến trúc đó trong mã nguồn.
+With Spring Modulith, that boundary can be expressed via module packages, root-package APIs, internal packages, named interfaces when genuinely needed, and dependency rules verified with `ApplicationModules.verify()`. Start from business responsibility and ownership; package structure is how you express that architectural decision in source code.

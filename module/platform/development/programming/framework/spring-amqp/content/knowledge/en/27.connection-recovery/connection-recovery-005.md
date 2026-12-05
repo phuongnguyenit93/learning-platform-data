@@ -1,33 +1,33 @@
-# Phục hồi consumer sau khi broker hoặc node khởi động lại
+# Consumer Recovery After a Broker or Node Restart
 
-Khi RabbitMQ tạm dừng để bảo trì, một node khởi động lại hoặc mạng giữa Spring Boot và broker gián đoạn, consumer của `@RabbitListener` có thể mất connection, channel và đăng ký nhận message. Sau khi RabbitMQ hoạt động trở lại, hệ thống phải tạo kết nối mới, đăng ký lại consumer và xác minh queue vẫn tồn tại. Đồng thời, ứng dụng phải xử lý khả năng một message đã được thực thi nhưng ACK chưa được broker ghi nhận.
+When RabbitMQ stops briefly for maintenance, a node restarts, or the network between Spring Boot and the broker drops, a `@RabbitListener` consumer can lose its connection, channel, and active subscription. Once RabbitMQ comes back online, the system must open a new connection, re-register consumers, and verify that queues still exist. Meanwhile, the application must handle the possibility that a message was already processed while its ACK was never recorded by the broker.
 
-Bài học thuộc chương **Phục hồi kết nối** của module **SPRING_AMQP**. Nội dung kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, consumer acknowledgement, retry, dead-letter và quan sát hệ thống để triển khai luồng xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Connection Recovery** chapter of the **SPRING_AMQP** module. It brings together `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, consumer acknowledgments, retries, dead-lettering, and system observability to build reliable asynchronous flows.
 
-**Điểm cần phân biệt:** *phục hồi kết nối* giúp consumer tiếp tục nhận message, *độ bền của queue/message* quyết định dữ liệu còn tồn tại sau lỗi, và *idempotency* bảo vệ nghiệp vụ khi message được giao lại. Không cơ chế nào tự thay thế hai cơ chế còn lại.
+**Key distinction:** *connection recovery* restores consumer consumption, *queue/message durability* determines whether data survives failures, and *idempotency* protects business state when messages are redelivered. None of these replaces the other two.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích điều gì xảy ra với connection, channel, consumer và message chưa ACK khi broker mất kết nối.
-2. Phân biệt trách nhiệm của `CachingConnectionFactory`, listener container và `RabbitAdmin`.
-3. Cấu hình SMLC với `recoveryInterval` hoặc `recoveryBackOff`; hiểu khác biệt với `monitorInterval` của DMLC.
-4. Phân biệt broker không sẵn sàng với queue bị thiếu, quyền truy cập sai hoặc thuộc tính queue mâu thuẫn.
-5. Xác định vai trò của durable queue, persistent message, publisher confirms và quorum queue khi node restart.
-6. Theo dõi consumer event, queue depth, consumer count và thời gian phục hồi.
-7. Thử nghiệm restart broker, redelivery và idempotent consumer mà không cần restart JVM.
+1. Explain what happens to connections, channels, consumers, and unacked messages when the broker disconnects.
+2. Distinguish the responsibilities of `CachingConnectionFactory`, listener containers, and `RabbitAdmin`.
+3. Configure SMLC with `recoveryInterval` or `recoveryBackOff`; understand how this differs from DMLC's `monitorInterval`.
+4. Separate broker unavailability from missing queues, bad permissions, or conflicting queue attributes.
+5. Identify the roles of durable queues, persistent messages, publisher confirms, and quorum queues across node restarts.
+6. Monitor consumer events, queue depth, consumer counts, and recovery times.
+7. Test broker restarts, redelivery, and idempotent consumers without restarting the JVM.
 
-## 2. Vòng đời connection và consumer
+## 2. Connection and Consumer Lifecycle
 
-Một ứng dụng Spring AMQP điển hình có các lớp:
+A typical Spring AMQP application involves the following layers:
 
 ```mermaid
 flowchart LR
   APP["Spring Boot application"] --> CF["CachingConnectionFactory"]
   CF --> CONN["AMQP connection"]
   CONN --> CH["Channel"]
-  CH --> L["SMLC hoặc DMLC"]
+  CH --> L["SMLC or DMLC"]
   L --> LIST["@RabbitListener"]
   CH --> RMQ["RabbitMQ queue"]
   APP --> ADM["RabbitAdmin"]
@@ -35,20 +35,20 @@ flowchart LR
   TOPO --> RMQ
 ```
 
-| Thành phần | Khi hệ thống bình thường | Khi kết nối bị mất |
+| Component | Normal Operation | On Connection Loss |
 | --- | --- | --- |
-| `CachingConnectionFactory` | Cung cấp/cached connection và channel. | Không tiếp tục dùng connection/channel hỏng; tạo lại tài nguyên khi cần. |
-| `SimpleMessageListenerContainer` (SMLC) | Quản lý consumer và gọi listener trên thread container. | Phát hiện consumer thất bại, thử khởi động consumer mới theo chính sách recovery. |
-| `DirectMessageListenerContainer` (DMLC) | Quản lý consumer theo từng queue, dispatch trên RabbitMQ client thread. | Phát hiện consumer lỗi qua hoạt động giám sát và đăng ký lại. |
-| `RabbitAdmin` | Khai báo queue, exchange, binding do ứng dụng quản lý. | Có thể khai báo lại topology khi connection được thiết lập lại. |
-| RabbitMQ | Duy trì topology, message và trạng thái delivery. | Khôi phục dữ liệu được lưu bền vững theo loại queue/message và cấu hình replication. |
-| Business listener | Thực thi nghiệp vụ; hoàn tất hoặc ném exception. | Có thể nhận message từng xử lý trước đó nếu ACK bị mất. |
+| `CachingConnectionFactory` | Provides/caches connections and channels. | Discards broken connections/channels; creates fresh resources when needed. |
+| `SimpleMessageListenerContainer` (SMLC) | Manages consumers and invokes listeners on container threads. | Detects failed consumers and attempts to start new consumers per recovery policy. |
+| `DirectMessageListenerContainer` (DMLC) | Manages per-queue consumers, dispatching on RabbitMQ client threads. | Detects failed consumers via periodic monitoring and re-registers them. |
+| `RabbitAdmin` | Declares application-managed queues, exchanges, and bindings. | Can re-declare topology when a new connection is established. |
+| RabbitMQ | Maintains topology, messages, and delivery state. | Recovers durably stored data per queue/message type and replication config. |
+| Business listener | Executes business logic; completes or throws an exception. | May receive previously processed messages if an ACK was lost. |
 
-Có ba việc khác nhau:
+There are three distinct tasks:
 
-- **Connection recovery:** lấy lại đường truyền AMQP tới broker.
-- **Consumer recovery:** mở channel/đăng ký consumer mới để tiếp tục nhận message.
-- **Topology declaration:** bảo đảm exchange, queue, binding cần thiết vẫn hiện diện.
+- **Connection recovery:** restoring the AMQP transport path to the broker.
+- **Consumer recovery:** opening channels and registering new consumers to resume receiving messages.
+- **Topology declaration:** ensuring required exchanges, queues, and bindings are present.
 
 ```mermaid
 sequenceDiagram
@@ -56,62 +56,62 @@ sequenceDiagram
   participant F as CachingConnectionFactory
   participant B as RabbitMQ
   participant A as RabbitAdmin
-  C->>F: Yêu cầu channel để consume
-  F->>B: Mở connection/channel
-  B-->>C: Delivery E-101, chưa ACK
-  Note over B: Broker dừng hoặc network bị ngắt
-  B--xF: Connection mất
-  Note over C: Container nhận biết consumer hỏng
-  Note over B: Broker/node hoạt động lại
-  F->>B: Tạo connection/channel mới
-  A->>B: Khai báo lại các đối tượng được quản lý
-  C->>B: Đăng ký consumer mới
-  B-->>C: Delivery trở lại, có thể là E-101
-  C->>B: ACK sau khi xử lý an toàn
+  C->>F: Request channel to consume
+  F->>B: Open connection/channel
+  B-->>C: Deliver E-101, unacked
+  Note over B: Broker stops or network drops
+  B--xF: Connection lost
+  Note over C: Container detects consumer failure
+  Note over B: Broker/node comes back up
+  F->>B: Create new connection/channel
+  A->>B: Re-declare managed objects
+  C->>B: Register new consumer
+  B-->>C: Deliveries resume, possibly E-101
+  C->>B: ACK after safe processing
 ```
 
-Sơ đồ mô tả các trách nhiệm; thời điểm cụ thể có thể khác tùy cơ chế listener, RabbitAdmin, trạng thái broker và loại queue. Việc listener hoạt động trở lại không chứng minh mọi message đã được bảo toàn.
+This diagram illustrates the responsibilities involved; exact timing varies depending on the listener container, `RabbitAdmin`, broker state, and queue type. A listener resuming operation does not prove every message was preserved.
 
-## 3. Spring AMQP tự phục hồi connection như thế nào?
+## 3. How Does Spring AMQP Recover Connections?
 
-RabbitMQ Java client có cơ chế `automaticRecoveryEnabled` và topology recovery. Tuy nhiên Spring AMQP có cơ chế connection/channel/consumer recovery của riêng mình. Khi dùng `CachingConnectionFactory`, Spring AMQP thường **vô hiệu hóa automatic recovery của client** để tránh hai tầng cùng cố phục hồi những connection/channel giống nhau.
+The RabbitMQ Java client has its own `automaticRecoveryEnabled` and topology recovery features. However, Spring AMQP has its own connection/channel/consumer recovery mechanisms. When using `CachingConnectionFactory`, Spring AMQP typically **disables the client's automatic recovery** so two layers do not compete to recover the same connections and channels.
 
 ```text
 Spring AMQP:
-  CachingConnectionFactory -> quản lý connection và channel
-  SMLC hoặc DMLC           -> quản lý consumer và restart
-  RabbitAdmin              -> khai báo lại topology do nó quản lý
+  CachingConnectionFactory -> manages connections and channels
+  SMLC or DMLC           -> manages consumers and restarts
+  RabbitAdmin              -> re-declares topology it manages
 ```
 
-Vì vậy, không cần tự bật recovery ở `com.rabbitmq.client.ConnectionFactory` để phục hồi `@RabbitListener`. Cấu hình chồng chéo recovery có thể tạo hành vi khó dự đoán và không giải quyết được lỗi thiếu queue hoặc lỗi dữ liệu.
+Therefore, you do not need to enable recovery on `com.rabbitmq.client.ConnectionFactory` to recover `@RabbitListener`. Overlapping recovery configs can cause unpredictable behavior and will not fix missing queues or malformed payloads.
 
-**Không giữ channel và deliveryTag cũ:** sau khi connection đóng, những channel cũ không còn dùng được. `deliveryTag` chỉ có ý nghĩa trên channel đã nhận delivery. ACK một tag cũ bằng channel mới có thể gây lỗi giao thức `unknown delivery tag`.
+**Never keep old channels or deliveryTags:** once a connection closes, old channels are unusable. A `deliveryTag` is valid only on the channel that received that delivery. Calling ACK with an old tag on a new channel can trigger an `unknown delivery tag` protocol error.
 
-### Listener bất đồng bộ khác RabbitTemplate đồng bộ
+### Asynchronous Listeners vs. Synchronous RabbitTemplate
 
-Nếu consumer mất kết nối, listener container thường thử đăng ký lại khi lỗi **không fatal**. Nhưng một lời gọi `RabbitTemplate.convertAndSend(...)` thực hiện đúng lúc broker down có thể ném `AmqpException`. Framework không cam kết âm thầm gửi lại publish đã thất bại sau khi kết nối trở lại. Producer cần quyết định retry, xử lý trạng thái không chắc chắn và publisher confirms.
+When a consumer loses its connection, the listener container generally attempts to re-register if the error is **non-fatal**. By contrast, a `RabbitTemplate.convertAndSend(...)` call executed while the broker is down can throw `AmqpException`. The framework does not silently buffer and resend failed publishes once the connection returns. Producers must implement explicit retry, unknown-outcome handling, and publisher confirms.
 
-Lỗi nghiệp vụ khi listener đang có kết nối (ví dụ JSON không hợp lệ hoặc DB từ chối một cập nhật) là **message processing failure**, không phải một sự cố cần khôi phục connection. Trường hợp này phải xử lý bằng retry có giới hạn, reject, DLX/DLQ hoặc quarantine.
+Business errors while a listener is connected (such as invalid JSON or a DB constraint rejection) are **message processing failures**, not connection recovery incidents. Handle those with bounded retries, rejection, DLX/DLQ, or quarantine.
 
-## 4. SMLC: recoveryInterval và recoveryBackOff
+## 4. SMLC: recoveryInterval and recoveryBackOff
 
-**`SimpleMessageListenerContainer`** thử khởi tạo lại consumer khi mất kết nối hoặc thất bại khởi động không fatal. Các thuộc tính cần biết:
+**`SimpleMessageListenerContainer`** attempts to recreate consumers after connection loss or non-fatal startup failures. Key properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `recoveryInterval` | Khoảng thời gian giữa các lần thử phục hồi consumer, đơn vị ms; mặc định thường **5.000 ms**. |
-| `recoveryBackOff` | Chính sách backoff cho các lần thử; mặc định thông thường là `FixedBackOff`, không giới hạn, khoảng 5 giây. |
-| `missingQueuesFatal` | Khi tất cả queue của listener bị thiếu, có coi là fatal không; SMLC mặc định **true**. |
-| `possibleAuthenticationFailureFatal` | Điều khiển phản ứng với một số lỗi xác thực lúc khởi động; SMLC mặc định **true**. |
-| `autoStartup` | Quyết định container tự start cùng ApplicationContext hay do ứng dụng kích hoạt. |
+| `recoveryInterval` | Pause between consumer recovery attempts in ms; default is typically **5,000 ms**. |
+| `recoveryBackOff` | Backoff policy for attempts; default is usually unlimited `FixedBackOff` at ~5 seconds. |
+| `missingQueuesFatal` | Whether all listener queues missing is treated as fatal; SMLC defaults to **true**. |
+| `possibleAuthenticationFailureFatal` | Controls behavior on certain startup authentication errors; SMLC defaults to **true**. |
+| `autoStartup` | Determines whether the container starts automatically with `ApplicationContext` or manually. |
 
-**`recoveryInterval` và `recoveryBackOff` là lựa chọn thay thế nhau**, không nên đặt đồng thời.
+**`recoveryInterval` and `recoveryBackOff` are mutually exclusive alternatives** and should not both be configured.
 
-Khi broker chưa chạy vào lúc ứng dụng khởi động, SMLC có thể tiếp tục thử kết nối trong cơ chế recovery không fatal. Khi broker lên, nó có thể đăng ký consumer mà không cần restart ứng dụng. Nhưng broker đã hoạt động mà queue **không tồn tại** là một trường hợp khác, phụ thuộc `missingQueuesFatal`.
+If the broker is not yet running when the application starts, SMLC can keep trying to connect under non-fatal recovery. Once the broker starts, it registers consumers without restarting the application. However, if the broker is up while the queue **does not exist**, behavior depends on `missingQueuesFatal`.
 
-### 4.1 Factory SMLC minh họa
+### 4.1 Illustrative SMLC Factory
 
-Giả định Spring Boot đã có `ConnectionFactory`, cùng dependency `spring-boot-starter-amqp`:
+Assuming Spring Boot already provides a `ConnectionFactory` alongside `spring-boot-starter-amqp`:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -133,15 +133,15 @@ public class ResilientSimpleConfig {
         factory.setPrefetchCount(10);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // Khi consumer lỗi không fatal, thử lại khoảng mỗi 5 giây.
+        // On non-fatal consumer errors, retry roughly every 5 seconds.
         factory.setRecoveryInterval(5_000L);
 
-        // Chọn false chỉ nếu có trường hợp queue được provision trễ
-        // và hệ thống thực sự muốn chờ queue xuất hiện.
+        // Choose false only if queues are provisioned late
+        // and the system intentionally waits for them to appear.
         factory.setMissingQueuesFatal(false);
 
-        // Lỗi xử lý message: reject không requeue theo mặc định.
-        // Muốn giữ message lỗi phải khai báo dead-letter topology.
+        // Message processing errors: reject without requeue by default.
+        // Dead-letter topology must be declared to retain failed messages.
         factory.setDefaultRequeueRejected(false);
 
         return factory;
@@ -149,16 +149,16 @@ public class ResilientSimpleConfig {
 }
 ```
 
-Ý nghĩa:
+Key notes:
 
-- `setRecoveryInterval(5_000L)` không phải thời gian reconnect tối đa và không đảm bảo sẽ có consumer đúng sau 5 giây. Nó chỉ tham gia lịch thử lại.
-- `setMissingQueuesFatal(false)` không **tự tạo queue**. Cần `RabbitAdmin` hoặc hạ tầng provision đúng tên queue.
-- `setDefaultRequeueRejected(false)` áp dụng cho **lỗi xử lý listener**; nó **không ngăn** broker giao lại delivery chưa ACK nếu connection bất ngờ mất.
-- Nếu nghiệp vụ có lỗi tạm thời, cần một retry policy riêng có backoff và giới hạn số lần trước khi dead-letter, thay vì reject mọi lỗi ngay lập tức.
+- `setRecoveryInterval(5_000L)` is neither a maximum reconnect timeout nor a guarantee that consumers return in 5 seconds. It only governs retry pacing.
+- `setMissingQueuesFatal(false)` does **not create queues automatically**. You need `RabbitAdmin` or external provisioning for the exact queue names.
+- `setDefaultRequeueRejected(false)` applies to **listener processing errors**; it **does not stop** the broker from redelivering unacked deliveries if the connection drops unexpectedly.
+- If transient business errors occur, configure a separate retry policy with backoff and an attempt cap before dead-lettering instead of rejecting immediately.
 
-### 4.2 Dùng backoff tăng dần
+### 4.2 Using Exponential Backoff
 
-Có thể thay dòng `setRecoveryInterval(...)` bằng một `BackOff`:
+You can replace `setRecoveryInterval(...)` with a `BackOff`:
 
 ```java
 import org.springframework.util.backoff.ExponentialBackOff;
@@ -168,25 +168,25 @@ backOff.setInitialInterval(1_000L);
 backOff.setMultiplier(2.0);
 backOff.setMaxInterval(30_000L);
 
-// Gọi thay cho setRecoveryInterval:
+// Call instead of setRecoveryInterval:
 factory.setRecoveryBackOff(backOff);
 ```
 
-Đoạn này là ví dụ đặt bên trong quá trình tạo factory. `ExponentialBackOff` không tự thêm **jitter**. Khi nhiều pod cùng cố reconnect sau sự cố, cần xem xét retry có jitter hoặc giới hạn cấp hệ thống nếu muốn giảm hiện tượng mọi pod cùng tạo connection đồng loạt.
+This snippet belongs inside factory configuration. `ExponentialBackOff` does not add **jitter** automatically. When many pods attempt to reconnect after an outage, consider jittered retries or system-level rate limits to reduce synchronized connection bursts.
 
-## 5. DMLC: monitorInterval khác recoveryInterval
+## 5. DMLC: monitorInterval Differs from recoveryInterval
 
-**`DirectMessageListenerContainer`** quản lý consumer theo queue và sử dụng cơ chế giám sát để phát hiện/re-register consumer bị lỗi. Tùy chọn chính là `monitorInterval`, mặc định thường **10 giây** (có thể được điều chỉnh theo cấu hình khác).
+**`DirectMessageListenerContainer`** manages consumers per queue and uses a monitoring task to detect and re-register failed consumers. Its primary option is `monitorInterval`, typically **10 seconds** by default (adjustable via configuration).
 
-| Yếu tố | SMLC | DMLC |
+| Factor | SMLC | DMLC |
 | --- | --- | --- |
-| Cơ chế kiểm tra consumer | Vòng khởi động lại theo `recoveryInterval`/`recoveryBackOff`. | Task giám sát consumer theo `monitorInterval`. |
-| Kích thước consumer | `concurrentConsumers` và có thể `maxConcurrentConsumers`. | `consumersPerQueue` cho từng queue. |
-| `missingQueuesFatal` mặc định | **true**. | **false**. |
-| Thread gọi listener | Thread container của SMLC. | RabbitMQ Java client dispatch thread. |
-| Event riêng sau restart | Có `AsyncConsumerRestartedEvent`. | Có các consumer failure/consume OK event; không sử dụng event restart riêng của SMLC. |
+| Consumer check mechanism | Restart loop driven by `recoveryInterval`/`recoveryBackOff`. | Consumer monitor task scheduled every `monitorInterval`. |
+| Consumer sizing | `concurrentConsumers` and optional `maxConcurrentConsumers`. | `consumersPerQueue` per queue. |
+| Default `missingQueuesFatal` | **true**. | **false**. |
+| Thread invoking listener | SMLC container threads. | RabbitMQ Java client dispatch threads. |
+| Restart event | Emits `AsyncConsumerRestartedEvent`. | Emits consumer failure/consume OK events; does not use SMLC's restart event. |
 
-Một factory DMLC **thay thế** cho factory ở mục 4:
+An **alternative** DMLC factory to the one in section 4:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -214,15 +214,15 @@ public class ResilientDirectConfig {
 }
 ```
 
-Khi thử nghiệm, chỉ kích hoạt một listener nhận từ cùng queue để so sánh hai container. DMLC còn phụ thuộc **executor dispatch của RabbitMQ client**; consumer đã re-register nhưng số thread quá ít hoặc downstream chậm vẫn có thể khiến throughput thấp.
+When testing, enable only one listener on the queue to compare the two containers cleanly. DMLC also depends on the **RabbitMQ client's dispatch executor**; even after consumers re-register, too few threads or slow downstream calls can still bottleneck throughput.
 
-**Không áp dụng cơ chế SMLC vào DMLC:** DMLC không dùng min/max concurrent consumers để tự co giãn theo active/idle, cũng không lấy `recoveryInterval` làm điều khiển giám sát chính như SMLC.
+**Do not apply SMLC patterns directly to DMLC:** DMLC does not scale min/max concurrent consumers based on active/idle load, nor does it use `recoveryInterval` as its primary monitoring mechanism like SMLC.
 
-## 6. RabbitAdmin: khai báo lại exchange, queue và binding
+## 6. RabbitAdmin: Re-Declaring Exchanges, Queues, and Bindings
 
-Listener mới không thể đọc một queue không có trên broker. `RabbitAdmin` khai báo các đối tượng AMQP được ứng dụng quản lý qua bean Spring. Việc khai báo thường diễn ra lazy khi connection được thiết lập; các declarable được quản lý có thể được khai báo lại sau connection failure.
+A restarted listener cannot read from a queue that does not exist on the broker. `RabbitAdmin` declares AMQP objects managed as Spring beans. Declarations typically run lazily when a connection is established; managed declarables can be re-declared after connection failures.
 
-Ví dụ khai báo topology có DLX:
+Example topology declaration with DLX:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -286,44 +286,44 @@ public class InventoryTopology {
 }
 ```
 
-Với Spring Boot AMQP auto-configuration, có thể đã có `RabbitAdmin` để tự khai báo các bean. Với cấu hình Spring thủ công, có thể cần bean:
+With Spring Boot AMQP auto-configuration, a `RabbitAdmin` bean is usually already created to auto-declare these beans. In manual Spring configurations, you may need:
 
 ```java
-// Chỉ khai báo khi ứng dụng chưa có RabbitAdmin phù hợp.
+// Declare only if the application does not already have a suitable RabbitAdmin.
 @Bean
 RabbitAdmin rabbitAdmin(ConnectionFactory connectionFactory) {
     return new RabbitAdmin(connectionFactory);
 }
 ```
 
-Giả định import `org.springframework.amqp.rabbit.core.RabbitAdmin`, `org.springframework.amqp.rabbit.connection.ConnectionFactory` và annotation `@Bean`.
+This assumes imports for `org.springframework.amqp.rabbit.core.RabbitAdmin`, `org.springframework.amqp.rabbit.connection.ConnectionFactory`, and `@Bean`.
 
-### Những giới hạn của tự khai báo
+### Limitations of Auto-Declaration
 
-- Mặc định admin chỉ quản lý **những đối tượng được khai báo làm bean/declarable** theo chính sách của nó. Queue tạo bằng lời gọi runtime tùy ý không tự bảo đảm sẽ được đăng ký lại.
-- Auto-declaration mặc định của `RabbitAdmin` phụ thuộc `CachingConnectionFactory` ở **cache mode CHANNEL**; không giả định nó hoạt động tương tự khi chuyển sang `CONNECTION`.
-- Khi có nhiều admin và conditional declarations, phải xác định đúng admin quản lý mỗi queue, exchange và binding.
-- Nếu broker đã có queue cùng tên nhưng khác cấu hình như `durable`, `x-queue-type` hay argument bất biến, lệnh declare có thể bị broker từ chối với `PRECONDITION_FAILED`. Retry reconnect không sửa được mismatch.
-- Queue bị xóa rồi được khai báo lại chỉ tạo ra **queue mới**; RabbitAdmin **không hồi phục message đã mất** từ queue cũ.
+- By default, admin only manages **objects declared as beans/declarables** under its policy. Queues created via ad-hoc runtime calls are not automatically guaranteed to be re-declared.
+- `RabbitAdmin` auto-declaration by default relies on `CachingConnectionFactory` in **cache mode CHANNEL**; do not assume identical behavior if you switch to `CONNECTION`.
+- With multiple admins and conditional declarations, ensure each admin is wired to the right queues, exchanges, and bindings.
+- If the broker already holds a queue with the same name but different settings such as `durable`, `x-queue-type`, or immutable arguments, declaration fails with `PRECONDITION_FAILED`. Reconnect retries will not resolve that mismatch.
+- Deleting and re-declaring a queue creates a **brand-new empty queue**; `RabbitAdmin` **cannot recover lost messages** from the deleted queue.
 
-## 7. Giữ message qua restart: durable, persistent, confirms và quorum
+## 7. Preserving Messages Across Restarts: Durable, Persistent, Confirms, and Quorum
 
-Một hệ thống có consumer reconnect tốt vẫn có thể mất message nếu queue hoặc delivery không được cấu hình bền vững.
+A system with flawless consumer reconnects can still lose messages if queues or deliveries are not configured durably.
 
-| Điều kiện | Điều gì được bảo vệ? | Giới hạn |
+| Feature | What Is Protected? | Limitation |
 | --- | --- | --- |
-| **Durable queue** | Metadata queue sống qua node restart theo thiết kế. | Message transient vẫn có thể mất. |
-| **Persistent message** | Yêu cầu broker lưu message theo delivery mode tương ứng. | Chỉ message persistent trên queue durable chưa tự giải quyết mọi cửa sổ mất dữ liệu nếu không theo dõi confirms. |
-| **Publisher confirms** | Producer có tín hiệu broker đã nhận trách nhiệm publish theo cơ chế của queue. | Confirm có thể mất trên đường về; gửi lại có thể tạo duplicate. |
-| **Quorum queue** | Replication trên nhiều replica và leader election. | Cần quorum/replicas còn hoạt động; không đồng nghĩa chịu được mọi sự cố toàn cụm. |
-| **Consumer ACK** | Broker biết consumer đã nhận trách nhiệm xử lý delivery. | ACK và DB COMMIT không atomic; mất ACK có thể gây redelivery. |
+| **Durable queue** | Queue metadata survives node restarts per storage design. | Transient messages can still be lost. |
+| **Persistent message** | Instructs the broker to persist the message per delivery mode. | Persistent messages on a durable queue alone do not close all loss windows without tracking confirms. |
+| **Publisher confirms** | Signals to the producer that the broker assumed responsibility for the publish per queue guarantees. | Confirms can be lost in transit; resending can create duplicates. |
+| **Quorum queue** | Replicated across multiple replicas with leader election. | Requires active quorum/replicas; does not survive total cluster loss automatically. |
+| **Consumer ACK** | Tells the broker the consumer accepted processing responsibility. | ACK and DB COMMIT are not atomic; lost ACKs can cause redelivery. |
 
-Publish persistent bằng `RabbitTemplate`:
+Publishing persistent messages with `RabbitTemplate`:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
 
-// rabbitTemplate được Spring Boot/Spring AMQP cấu hình sẵn.
+// rabbitTemplate is configured by Spring Boot/Spring AMQP.
 rabbitTemplate.convertAndSend(
     InventoryTopology.WORK_X,
     InventoryTopology.WORK_KEY,
@@ -336,44 +336,44 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-**Lưu ý:** mặc định converter/template có thể đã dùng persistent delivery, nhưng ví dụ đặt tường minh để nói rõ điều kiện. Publisher nên dùng confirms, kiểm tra unroutable returns nếu cần và có chiến lược retry khi kết quả publish không chắc chắn. Khi retry **cùng sự kiện logic**, giữ ổn định `eventId` để consumer có thể chống trùng.
+**Note:** default converters/templates may already set persistent delivery mode, but the example sets it explicitly to highlight the requirement. Publishers should enable confirms, inspect unroutable returns where needed, and apply a retry strategy for uncertain outcomes. When retrying **the same logical event**, keep `eventId` stable so consumers can deduplicate.
 
-### Khởi động lại một node trong cluster
+### Restarting a Single Node in a Cluster
 
-Phải phân biệt hai tình huống:
+Distinguish two scenarios:
 
-1. **Client kết nối trực tiếp vào node bị dừng:** TCP connection mất. Spring phải kết nối lại tới một địa chỉ còn hoạt động; do đó cần danh sách broker addresses hoặc load balancer phù hợp.
-2. **Client vẫn kết nối một node khỏe, nhưng leader quorum queue ở node khác chết:** RabbitMQ có thể bầu leader mới và tạm ngừng delivery. Nếu kết nối của client vẫn còn, consumer **không nhất thiết** cần kết nối lại; broker tiếp tục phục vụ sau khi quorum queue hồi phục.
+1. **Client connected directly to the stopped node:** the TCP connection drops. Spring must reconnect to another live endpoint, requiring a proper list of broker addresses or load balancer.
+2. **Client connected to a healthy node while a quorum queue's leader on another node dies:** RabbitMQ can elect a new leader and briefly pause deliveries. If the client's connection remains intact, consumers **do not necessarily** need to reconnect; the broker resumes delivery once the quorum queue recovers.
 
-Queue classic không được nhân bản theo quorum chỉ vì cluster có nhiều node. Exclusive queue gắn với connection, không thể tồn tại khi connection sở hữu đã biến mất. Non-durable queue không được bảo đảm tồn tại qua node restart; queue auto-delete có thể mất khi điều kiện xóa xảy ra. Các queue này có thể được tạo lại nhưng message đã mất không tự quay về.
+Classic queues are not replicated as quorum queues merely because a cluster has multiple nodes. Exclusive queues are bound to their owning connection and disappear when that connection drops. Non-durable queues are not guaranteed to survive node restarts; `auto-delete` queues disappear when deletion conditions are met. These queues may be recreated, but lost messages do not return automatically.
 
-## 8. Message chưa ACK có thể được giao lại
+## 8. Unacked Messages Can Be Redelivered
 
-Khi channel/connection đóng bất ngờ, RabbitMQ có thể requeue các delivery **chưa ACK**. Sau consumer recovery, một event cũ có thể xuất hiện lần nữa:
+When a channel or connection closes unexpectedly, RabbitMQ can requeue **unacked** deliveries. After consumer recovery, an older event can arrive again:
 
 ```text
-t1 broker -> consumer: E-101 (chưa ACK)
-t2 consumer: UPDATE database; COMMIT thành công
-t3 connection mất trước khi ACK tới broker
-t4 broker khôi phục; Spring đăng ký lại consumer
-t5 broker -> consumer: E-101 lần nữa
-t6 nếu nghiệp vụ không idempotent: database bị UPDATE lần hai
+t1 broker -> consumer: E-101 (unacked)
+t2 consumer: UPDATE database; COMMIT succeeds
+t3 connection lost before ACK reaches broker
+t4 broker recovers; Spring re-registers consumer
+t5 broker -> consumer: E-101 again
+t6 if business logic is not idempotent: database gets UPDATED a second time
 ```
 
-| Thời điểm sự cố | DB đã commit? | Broker đã nhận ACK? | Hành vi an toàn |
+| Failure Point | DB Committed? | Broker Received ACK? | Safe Behavior |
 | --- | --- | --- | --- |
-| Trước khi xử lý | Chưa | Chưa | Giao lại, xử lý như lần đầu. |
-| Đang xử lý nhưng DB transaction chưa commit | Chưa | Chưa | Transaction rollback, xử lý lại. |
-| **Sau COMMIT trước ACK** | **Đã** | **Chưa** | Giao lại nhưng idempotency khiến nghiệp vụ không thay đổi lần hai. |
-| Sau khi ACK được broker nhận | Đã | Đã | Broker không tự redeliver delivery đó; producer vẫn có thể tạo message trùng. |
+| Before processing | No | No | Redelivered and processed as new. |
+| Mid-processing before DB commit | No | No | Transaction rolls back; reprocessed on redelivery. |
+| **After COMMIT, before ACK** | **Yes** | **No** | Redelivered, but idempotency prevents applying changes twice. |
+| After broker receives ACK | Yes | Yes | Broker does not redeliver that delivery; producer retries may still emit duplicates. |
 
-Cờ `redelivered=true` chỉ là dấu hiệu broker từng giao delivery, không chứng minh business effect đã xảy ra. `deliveryTag` chỉ có ý nghĩa theo channel, không thể dùng làm ID nghiệp vụ và không thể dùng lại trên channel mới.
+The `redelivered=true` flag only indicates the broker previously attempted delivery; it does not prove whether business effects occurred. `deliveryTag` is channel-scoped, cannot serve as a business ID, and cannot be reused on a new channel.
 
-Đối với `AcknowledgeMode.NONE`, broker xem message đã được ACK ngay khi giao theo cơ chế autoack; nếu tiến trình chết trước khi lưu dữ liệu, có nguy cơ mất message. Với `AcknowledgeMode.AUTO`, container ACK sau khi listener hoàn tất bình thường, còn exception được xử lý theo error handler và requeue/reject policy. Với `MANUAL`, ứng dụng phải ACK/NACK đúng channel và delivery tag của lần giao hiện tại.
+With `AcknowledgeMode.NONE`, the broker treats a message as ACKed immediately upon dispatch (auto-ack); if the process dies before saving data, messages can be lost. With `AcknowledgeMode.AUTO`, the container ACKs after the listener completes normally, while exceptions follow error-handler and requeue/reject policies. With `MANUAL`, the application must ACK/NACK on the exact channel and delivery tag of the current delivery.
 
-## 9. Idempotent listener để an toàn qua reconnect
+## 9. Idempotent Listeners for Safety Across Reconnects
 
-Ví dụ giữ mỗi `eventId` được xử lý tối đa một lần trong PostgreSQL. Một transaction phải vừa lưu marker vừa cập nhật nghiệp vụ; không commit marker trước nghiệp vụ.
+Example ensuring each `eventId` is processed at most once in PostgreSQL. A single transaction must both record the marker and apply the business update; never commit the marker before the business update.
 
 Schema:
 
@@ -403,7 +403,7 @@ Payload:
 }
 ```
 
-Service nghiệp vụ:
+Business service:
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -439,7 +439,7 @@ public class InventoryService {
         );
 
         if (claimed == 0) {
-            return; // Đã xử lý event ID này, tránh tăng lần hai.
+            return; // Already processed this event ID; skip incrementing a second time.
         }
 
         int rows = jdbc.update(
@@ -451,7 +451,7 @@ public class InventoryService {
             event.units(), event.sku()
         );
         if (rows != 1) {
-            // Toàn transaction rollback, gồm cả marker vừa insert.
+            // Entire transaction rolls back, including the inserted marker.
             throw new IllegalStateException(
                 "Unknown SKU: " + event.sku());
         }
@@ -459,7 +459,7 @@ public class InventoryService {
 }
 ```
 
-Listener dùng `resilientSimpleFactory` ở mục 4:
+Listener using `resilientSimpleFactory` from section 4:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -485,39 +485,39 @@ public class InventoryListener {
             message.getBody(), ReservationEvent.class
         );
         service.applyOnce(event);
-        // AUTO ACK sau khi listener kết thúc bình thường,
-        // lúc đó transaction DB trong service đã commit.
+        // AUTO ACK fires after listener exits normally,
+        // by which point the service's DB transaction has committed.
     }
 }
 ```
 
-Đây là ví dụ minh họa; ứng dụng cần `spring-boot-starter-jdbc`, PostgreSQL driver, Jackson và topology RabbitMQ đã khai báo. Record `ReservationEvent` có thể đặt cùng package với service/listener hoặc chuyển sang file Java riêng trong dự án hoàn chỉnh.
+This is an illustrative example; the application requires `spring-boot-starter-jdbc`, the PostgreSQL driver, Jackson, and the declared RabbitMQ topology. The `ReservationEvent` record can reside in the same package as the service/listener or in its own Java file in a full project.
 
-**Sau khi DB commit mà ACK mất**, broker có thể giao lại event E-101; unique constraint khiến `claimed=0` và không cộng `reserved_units` lần thứ hai. Nếu update DB thất bại trước COMMIT, transaction rollback marker, lần giao lại vẫn có cơ hội xử lý.
+**If DB commits and ACK is lost**, the broker can redeliver event E-101; the unique constraint makes `claimed=0` and prevents adding `reserved_units` a second time. If the DB update fails before COMMIT, the transaction rolls back the marker so redelivery still gets processed.
 
-Ví dụ mới chỉ chống trùng theo event ID, chưa kiểm tra cùng ID nhưng payload khác. Production nên lưu fingerprint/các trường bất biến và coi collision là lỗi dữ liệu. Với side effect bên ngoài DB (HTTP, thanh toán, phát message), dùng idempotency key ở đích, outbox hoặc giao thức phục hồi tương ứng.
+This example only deduplicates by event ID without checking for identical IDs carrying different payloads. In production, store a fingerprint/immutable fields and treat collisions as data errors. For side effects outside the DB (HTTP calls, payments, publishing messages), use target-side idempotency keys, an outbox, or appropriate recovery protocols.
 
-## 10. Khi broker kết nối được nhưng consumer vẫn thất bại
+## 10. When the Broker Connects but Consumers Still Fail
 
-| Lỗi hoặc triệu chứng | Giải thích có thể | Việc cần kiểm tra |
+| Error or Symptom | Possible Explanation | What to Check |
 | --- | --- | --- |
-| `Connection refused`, handshake timeout | Broker/port/DNS/TLS chưa sẵn sàng. | Endpoint, listener recovery, network, firewall. |
-| `ACCESS_REFUSED` | Sai mật khẩu, vhost hoặc permission. | Cấu hình user/vhost và quyền configure/read/write. |
-| `NOT_FOUND - no queue` | Queue chưa provision hoặc bị xóa. | Tên queue, `RabbitAdmin`, `missingQueuesFatal`, lifecycle auto-delete. |
-| `PRECONDITION_FAILED` | Queue tồn tại nhưng arguments/durability/type khác khai báo. | Topology migration và policy; retry không tự sửa mismatch. |
-| `RESOURCE_LOCKED` | Đang tranh queue exclusive thuộc connection khác. | Kiến trúc exclusive, số replica. |
-| Queue có backlog nhưng consumer count = 0 | Container chưa start hoặc lỗi fatal. | Spring consumer events, log, startup status. |
-| Consumer count > 0 nhưng business throughput = 0 | Prefetch/unacked, downstream chậm hoặc lỗi handler. | Queue ready/unacked, DB pool, listener latency. |
+| `Connection refused`, handshake timeout | Broker/port/DNS/TLS not ready. | Endpoint, listener recovery, network, firewall. |
+| `ACCESS_REFUSED` | Wrong password, vhost, or permissions. | User/vhost config and configure/read/write permissions. |
+| `NOT_FOUND - no queue` | Queue not provisioned or deleted. | Queue name, `RabbitAdmin`, `missingQueuesFatal`, auto-delete lifecycle. |
+| `PRECONDITION_FAILED` | Queue exists with different arguments/durability/type. | Topology migration and policies; retries cannot fix mismatches. |
+| `RESOURCE_LOCKED` | Competing for an exclusive queue owned by another connection. | Exclusive queue design, replica count. |
+| Queue has backlog but consumer count = 0 | Container failed to start or hit a fatal error. | Spring consumer events, logs, startup status. |
+| Consumer count > 0 but business throughput = 0 | Prefetch/unacked saturation, slow downstream, or handler errors. | Queue ready/unacked counts, DB pool, listener latency. |
 
-### Missing queues fatal khác broker downtime
+### Missing Queues Fatal vs. Broker Downtime
 
-SMLC mặc định `missingQueuesFatal=true` nếu tất cả queue cấu hình bị thiếu. Trên DMLC, mặc định thường là `false`. Việc đặt false có thể phù hợp khi queue được provision trễ, nhưng không nên dùng để che sai tên queue. Ứng dụng có thể chạy khỏe ở mức JVM trong khi **không có consumer nào nhận được message**.
+SMLC defaults `missingQueuesFatal=true` when all configured queues are missing. In DMLC, the default is typically `false`. Setting it to false can make sense when queues are provisioned late, but never use it to hide misspelled queue names. An application can look healthy at the JVM level while **zero consumers are receiving messages**.
 
-`mismatchedQueuesFatal` là kiểm tra thuộc tính queue không nhất quán, không phải đồng nghĩa với missing queue. Khi admin không có quyền khai báo hoặc queue đã bị thay đổi arguments, cần sửa cấu hình/vận hành, không thể giải quyết chỉ bằng tăng chu kỳ reconnect.
+`mismatchedQueuesFatal` checks for mismatched queue attributes and is not identical to missing queues. When `RabbitAdmin` lacks declaration permissions or a queue's arguments changed externally, fix the config/operations—increasing reconnect frequency will not resolve it.
 
-## 11. Theo dõi recovery bằng Spring events
+## 11. Tracking Recovery via Spring Events
 
-Spring AMQP phát các application event về vòng đời consumer. Ta có thể log lý do, mức độ fatal và lần khởi động lại:
+Spring AMQP publishes application events for consumer lifecycles. You can log the reason, `fatal` flag, and restart occurrences:
 
 ```java
 import org.springframework.amqp.rabbit.listener.AsyncConsumerRestartedEvent;
@@ -540,124 +540,124 @@ public class ConsumerRecoveryEvents {
 
     @EventListener
     public void onConsumerRestarted(AsyncConsumerRestartedEvent event) {
-        // Sự kiện restart consumer của SMLC.
+        // Consumer restart event emitted by SMLC.
         System.out.println("SMLC consumer restarted");
     }
 }
 ```
 
-Ngoài `ListenerContainerConsumerFailedEvent`, có thể quan sát:
+Beyond `ListenerContainerConsumerFailedEvent`, you can observe:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `AsyncConsumerStartedEvent` | Consumer mới đã start. |
-| `AsyncConsumerRestartedEvent` | SMLC restart consumer sau failure. |
-| `ConsumeOkEvent` | Broker xác nhận đăng ký consumer, kèm queue và consumer tag. |
-| `MissingQueueEvent` | Phát hiện queue bị thiếu. |
-| `ListenerContainerIdleEvent` | Listener nhàn rỗi qua ngưỡng thời gian; không chứng minh broker bị lỗi. |
+| `AsyncConsumerStartedEvent` | A new consumer started. |
+| `AsyncConsumerRestartedEvent` | SMLC restarted a consumer after failure. |
+| `ConsumeOkEvent` | Broker confirmed consumer registration, including queue and consumer tag. |
+| `MissingQueueEvent` | A missing queue was detected. |
+| `ListenerContainerIdleEvent` | Listener stayed idle past threshold; does not prove broker failure. |
 
-Nếu container có nhiều consumer, một lỗi connection diện rộng có thể tạo nhiều failure event. **Không** coi số failure event là số lần broker restart.
+If a container runs multiple consumers, a single broad connection failure can emit multiple failure events. **Do not** count failure events as the number of broker restarts.
 
-Các chỉ số nên theo dõi: connection count, consumer count theo queue, số message ready/unacked, redelivery, NACK/DLQ, throughput business đã commit, thời gian từ failure đến consumer nhận lại, số duplicate được idempotency chặn, publisher confirms/returns và số lỗi fatal.
+Metrics to monitor: connection count, consumer count per queue, ready/unacked messages, redeliveries, NACK/DLQ counts, committed business throughput, time from failure to next consumed message, duplicates blocked by idempotency, publisher confirms/returns, and fatal error counts.
 
-### Liveness và readiness
+### Liveness and Readiness
 
-Liveness nên trả lời ứng dụng JVM có còn hoạt động không. Readiness cần trả lời instance có thể phục vụ workload dựa trên RabbitMQ không. Đừng để một lỗi broker ngắn làm orchestration liên tục kill và restart JVM, tăng tải kết nối trong lúc broker đang phục hồi. Một health check chỉ kiểm tra cổng HTTP chưa bảo đảm `@RabbitListener` đã đăng ký được vào queue. Đối với dịch vụ background consumer, nên có cảnh báo riêng khi broker đã khỏe nhưng queue quan trọng vẫn có consumer count bằng 0.
+Liveness should answer whether the JVM application is still alive. Readiness should answer whether the instance can serve RabbitMQ-backed workloads. Never let a brief broker blip cause orchestrators to repeatedly kill and restart JVMs, amplifying connection load while the broker recovers. A health check inspecting only an HTTP port does not verify `@RabbitListener` is subscribed to its queue. For background consumer services, set dedicated alerts when the broker is healthy yet critical queues show consumer count = 0.
 
-Heartbeat và connection timeout giúp phát hiện TCP connection chết; chúng không thay thế consumer recovery. Chọn thông số theo mạng thực tế để tránh timeout giả hoặc phát hiện gián đoạn quá muộn.
+Heartbeats and connection timeouts help detect dead TCP connections; they do not replace consumer recovery. Choose parameters matching your actual network to avoid false timeouts or sluggish outage detection.
 
-## 12. Thực hành dừng/bật RabbitMQ và kiểm tra tự phục hồi
+## 12. Hands-On: Stop/Start RabbitMQ and Verify Self-Recovery
 
-Thử nghiệm trên broker hoặc virtual host dành riêng, không thực hiện restart trên production. Giữ volume dữ liệu RabbitMQ nếu muốn đánh giá message persistent qua restart.
+Test against a dedicated broker or virtual host—never restart production. Keep RabbitMQ's data volume if you want to test persistent messages across restarts.
 
-### Bước 1. Chạy bình thường
+### Step 1. Normal Operation
 
-- Khởi động broker và ứng dụng.
-- Xác nhận `inventory.reserve.q` tồn tại, đúng binding và có consumer.
-- Publish E-101; kiểm tra `reserved_units=3` và một marker trong `processed_events`.
-- Quan sát queue ready/unacked và consumer count trước khi gây lỗi.
+- Start the broker and application.
+- Verify `inventory.reserve.q` exists, has the expected binding, and has active consumers.
+- Publish E-101; check `reserved_units=3` and one marker row in `processed_events`.
+- Note queue ready/unacked counts and consumer counts before injecting failure.
 
-### Bước 2. Dừng broker
+### Step 2. Stop the Broker
 
-Nếu sử dụng Docker Compose với service tên `rabbitmq`:
+If using Docker Compose with a service named `rabbitmq`:
 
 ```bash
 docker compose ps rabbitmq
 docker compose stop rabbitmq
 ```
 
-Lúc broker down, Spring có thể phát failure event và lặp thử consumer recovery. Những lời gọi `RabbitTemplate` đồng bộ có thể ném `AmqpException`. Không cho rằng message gửi trong khoảng này đã được broker nhận nếu không có confirm phù hợp.
+While the broker is down, Spring emits failure events and retries consumer recovery. Synchronous `RabbitTemplate` calls may throw `AmqpException`. Do not assume messages sent during this window reached the broker without matching confirms.
 
-### Bước 3. Khởi động lại và quan sát
+### Step 3. Restart and Observe
 
 ```bash
 docker compose start rabbitmq
 ```
 
-Kiểm tra broker sẵn sàng, connection trở lại, `RabbitAdmin` khai báo các đối tượng cần thiết và consumer count phục hồi. Publish thêm event E-102 và xác nhận listener nhận **mà không restart Spring Boot JVM**.
+Confirm the broker is ready, the connection returns, `RabbitAdmin` declares required objects, and consumer counts recover. Publish another event E-102 and confirm the listener processes it **without restarting the Spring Boot JVM**.
 
-### Bước 4. Thử mất ACK
+### Step 4. Simulate a Lost ACK
 
-Trong một bản thử nghiệm riêng, cho listener dùng ACK thủ công và cố tình đóng connection **sau khi COMMIT DB nhưng trước ACK**. Sau recovery, broker có thể giao lại E-101. Xác minh `reserved_units` **không** tăng thêm vì marker eventId đã tồn tại.
+In a dedicated test harness, configure manual ACK and intentionally close the connection **after DB COMMIT but before ACK**. After recovery, the broker may redeliver E-101. Verify `reserved_units` does **not** increment again because the `eventId` marker already exists.
 
-| Thời điểm crash | Mong đợi |
+| Crash Timing | Expected Outcome |
 | --- | --- |
-| Trước transaction COMMIT | Dữ liệu rollback; message có thể được giao lại để xử lý. |
-| Sau COMMIT, trước ACK | Message có thể được giao lại, nhưng idempotency bảo vệ DB khỏi cập nhật trùng. |
-| Sau broker nhận ACK | Broker không tự giao lại delivery đó; vẫn có thể gặp event trùng do publisher gửi lại. |
-| Queue transient bị xóa do restart | Message cũ không được bảo đảm; cần durable/persistent nếu yêu cầu dữ liệu bền. |
+| Before transaction COMMIT | Data rolls back; message may be redelivered for processing. |
+| After COMMIT, before ACK | Message may be redelivered, but idempotency protects DB from double updates. |
+| After broker receives ACK | Broker does not redeliver that delivery; duplicate events can still arrive from producer retries. |
+| Transient queue wiped by restart | Old messages are not guaranteed; use durable/persistent configs if durability is required. |
 
-Đừng đưa mã cố tình mất ACK vào ứng dụng thực tế.
+Never leave deliberate ACK-dropping code in a real application.
 
-### Bước 5. So sánh SMLC với DMLC
+### Step 5. Compare SMLC vs. DMLC
 
-Chạy cùng một listener, lần lượt đổi container factory:
+Run the same listener while swapping container factories:
 
-- SMLC: `recoveryInterval=5_000ms`, quan sát failure/restarted event.
-- DMLC: `monitorInterval=10_000ms`, quan sát failure/consume OK.
-- Đối chiếu lúc broker bắt đầu nhận connection, lúc queue sẵn sàng và lúc message đầu tiên được xử lý thành công.
+- SMLC: `recoveryInterval=5_000ms`, observe failure/restarted events.
+- DMLC: `monitorInterval=10_000ms`, observe failure/consume OK events.
+- Compare timestamps for broker readiness, queue availability, and first successful message processing.
 
-**Không kết luận** thời gian phục hồi luôn đúng 5 hoặc 10 giây. Lịch retry, kết nối TCP, declaration và thread scheduling đều ảnh hưởng.
+**Do not conclude** that recovery always takes exactly 5 or 10 seconds. Retry pacing, TCP connections, declarations, and thread scheduling all contribute.
 
-### Bước 6. Thử cluster nhiều node
+### Step 6. Test a Multi-Node Cluster
 
-Nếu có cluster/quorum queue thử nghiệm, dừng riêng một node:
+If you have a test cluster with quorum queues, stop a single node:
 
-- Với client đang nối vào node chết, Spring cần reconnect tới endpoint khác còn hoạt động.
-- Với client kết nối node khỏe nhưng quorum leader bị dừng, broker có thể bầu leader mới và delivery tạm dừng; client không nhất thiết phải disconnect.
-- Kiểm tra số replica, quorum, queue type và confirms; cluster nhiều node không tự biến mọi queue thành replicated queue.
+- For clients connected directly to the stopped node, Spring must reconnect to another healthy endpoint; therefore provide a broker address list or health-checked load balancer.
+- For clients connected to a healthy node when a quorum leader dies, RabbitMQ elects a new leader and pauses delivery briefly; clients do not necessarily disconnect.
+- Check replica counts, quorum status, queue types, and confirms; a multi-node cluster does not automatically make every queue replicated.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bật automatic recovery của RabbitMQ Java client cùng Spring rồi coi đó là giải pháp duy nhất. | Dễ tạo hai lớp recovery chồng chéo. | Dùng lifecycle recovery của Spring AMQP. |
-| Giữ channel/delivery tag cũ để ACK sau reconnect. | Channel đóng hoặc unknown delivery tag. | ACK đúng channel/tag hiện tại; ưu tiên AUTO khi phù hợp. |
-| Tăng `recoveryInterval` để chữa lỗi queue sai tên. | Queue vẫn thiếu. | Sửa topology và admin declaration. |
-| Đặt `missingQueuesFatal=false` nhưng không có alert. | JVM chạy mà consumer mãi không đăng ký được. | Theo dõi consumer count và queue readiness. |
-| Khai báo durable queue rồi mặc định message không thể mất. | Message transient/thiếu confirms hoặc queue không replicated vẫn có rủi ro. | Persistent delivery, confirms, replication thích hợp. |
-| Dùng queue exclusive/auto-delete để giữ dữ liệu lâu dài. | Queue có thể biến mất khi connection mất. | Dùng durable, non-exclusive queue với hợp đồng phù hợp. |
-| Nhầm lỗi nghiệp vụ với lỗi broker. | Retry vô hạn một message lỗi cố định. | Tách consumer reconnect và business retry/DLQ. |
-| Không chống trùng sau DB COMMIT. | Redelivery có thể lặp side effect. | EventId ổn định, unique constraint/inbox, transaction. |
-| Chỉ xem Actuator HTTP health. | Không nhận ra listener dừng hoặc consumer count = 0. | Giám sát consumer-level health. |
-| Broker lên nhưng endpoint client chỉ trỏ tới node đã chết. | Không reconnect được qua cluster. | Dùng addresses/load balancer có health checks. |
+| Enabling RabbitMQ Java client auto-recovery alongside Spring and treating it as the sole fix. | Easily creates two overlapping recovery layers. | Rely on Spring AMQP's recovery lifecycle. |
+| Holding old channels/delivery tags to ACK after reconnect. | Closes channel or triggers unknown delivery tag. | ACK on the current channel/tag; prefer AUTO when suitable. |
+| Increasing `recoveryInterval` to fix a misspelled queue name. | Queue remains missing. | Fix topology and admin declarations. |
+| Setting `missingQueuesFatal=false` with no alerting. | JVM runs while consumers never subscribe. | Monitor consumer counts and queue readiness. |
+| Declaring a durable queue and assuming messages can never be lost. | Transient messages, missing confirms, or non-replicated queues still carry risk. | Use persistent delivery, confirms, and proper replication. |
+| Using exclusive/auto-delete queues to retain long-lived data. | Queues vanish when connections drop. | Use durable, non-exclusive queues with proper contracts. |
+| Confusing business errors with broker failures. | Infinitely retries a permanently bad message. | Separate consumer reconnect from business retry/DLQ. |
+| No deduplication after DB COMMIT. | Redeliveries repeat side effects. | Use stable eventIds, unique constraints/inbox, and transactions. |
+| Checking only Actuator HTTP health. | Fails to notice stopped listeners or consumer count = 0. | Monitor consumer-level health. |
+| Broker is up, but client endpoint points only to the dead node. | Cannot reconnect across the cluster. | Use multiple addresses or health-checked load balancers. |
 
-## 14. Ghi nhớ cốt lõi
+## 14. Key Takeaways
 
-- **Spring AMQP** quản lý connection/channel và consumer recovery; `RabbitAdmin` quản lý topology được khai báo.
-- **SMLC** dùng `recoveryInterval` hoặc `recoveryBackOff`, còn **DMLC** giám sát consumer theo `monitorInterval`; chúng không cùng một thuật toán.
-- **Broker downtime, missing queue và lỗi permission/topology** là các loại sự cố khác nhau. Không dùng retry để che lỗi cấu hình.
-- **Durable queue, persistent message, publisher confirms và quorum queue** quyết định mức bảo vệ dữ liệu; reconnect consumer tự nó không phục hồi message bị mất.
-- **Message chưa ACK có thể được giao lại sau reconnect**. Hãy xử lý bằng idempotency và ACK đúng thời điểm.
-- Luôn **kiểm chứng consumer đã nhận được message trở lại**, không chỉ nhìn log có một connection mới.
+- **Spring AMQP** manages connection/channel and consumer recovery; `RabbitAdmin` manages declared topology.
+- **SMLC** uses `recoveryInterval` or `recoveryBackOff`, while **DMLC** monitors consumers via `monitorInterval`; they do not run the same algorithm.
+- **Broker downtime, missing queues, and permission/topology errors** are distinct failure classes. Never use retries to mask misconfiguration.
+- **Durable queues, persistent messages, publisher confirms, and quorum queues** govern data protection; consumer reconnects alone never recover lost messages.
+- **Unacked messages can be redelivered after reconnect**. Handle them with idempotency and well-timed ACKs.
+- Always **verify consumers are processing messages again**, rather than just spotting a new connection in logs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, automatic recovery và auto declaration.
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener restart, synchronous publish failures và RabbitAdmin.
+- [Spring AMQP — Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, automatic recovery, and auto-declaration.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener restarts, synchronous publish failures, and `RabbitAdmin`.
 - [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `recoveryInterval`, `recoveryBackOff`, `monitorInterval`, `missingQueuesFatal`.
 - [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): failure/restart/consume events.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): khai báo queue, exchange, binding và `RabbitAdmin`.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network/node failure, HA, data safety và redelivery.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACK, producer confirms và các cửa sổ mất xác nhận.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durability, exclusive queue và queue type.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declaring queues, exchanges, bindings, and `RabbitAdmin`.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network/node failures, HA, data safety, and redelivery.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer ACKs, producer confirms, and confirmation loss windows.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durability, exclusive queues, and queue types.

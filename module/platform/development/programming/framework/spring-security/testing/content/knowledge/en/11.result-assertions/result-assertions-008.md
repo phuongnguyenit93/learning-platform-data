@@ -1,72 +1,72 @@
-# Phân biệt người dùng vẫn xác thực nhưng bị cấm truy cập
+# Distinguishing Authenticated Users Who Are Forbidden Access
 
-## 1. Ý nghĩa của một request đã xác thực nhưng nhận 403
+## 1. Meaning of an Authenticated Request Receiving 403
 
-Trong Spring Security, **xác thực (authentication)** trả lời câu hỏi “request này là ai?”, còn **phân quyền (authorization)** trả lời câu hỏi “danh tính này có được phép thực hiện hành động đang yêu cầu không?”. Hai giai đoạn có liên quan nhưng không đồng nhất.
+In Spring Security, **authentication** answers the question "who is this request?", while **authorization** answers the question "is this identity allowed to perform the requested action?". The two stages are related but not identical.
 
-Một người dùng có thể đăng nhập thành công, được Spring Security nhận diện đầy đủ, nhưng vẫn không được phép mở tài nguyên quản trị. Ví dụ, tài khoản `mai` có `ROLE_USER` gọi `/api/admin/report`, trong khi endpoint yêu cầu `ROLE_ADMIN`. Kết quả điển hình là:
+A user can log in successfully and be fully recognized by Spring Security, yet still be denied access to an administrative resource. For example, account `mai` with `ROLE_USER` calls `/api/admin/report`, whereas the endpoint requires `ROLE_ADMIN`. The typical outcome is:
 
 - HTTP status: `403 Forbidden`.
-- Trạng thái bảo mật: request vẫn có `Authentication` đã xác thực.
-- Danh tính: username vẫn là `mai`.
-- Quyền hiện có: `ROLE_USER`, không có `ROLE_ADMIN`.
+- Security state: the request still has an authenticated `Authentication`.
+- Identity: username is still `mai`.
+- Current authorities: `ROLE_USER`, without `ROLE_ADMIN`.
 
-Đây là trường hợp quan trọng cần kiểm thử trong module **SPRING_SECURITY_TESTING**. Người học dùng `spring-security-test` để xác minh xác thực, phân quyền và bảo vệ HTTP trên ứng dụng Servlet và Reactive, với `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập.
+This is an essential scenario to test in the **SPRING_SECURITY_TESTING** module. Learners use `spring-security-test` to verify authentication, authorization, and HTTP protection on Servlet and Reactive applications, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC.
 
-Bài thuộc chương **Khẳng định kết quả** tập trung vào cách chứng minh một request bị từ chối **sau khi danh tính đã được xác thực**. Ta sẽ kết hợp status `403` với `authenticated()`, username, role/authority và các kiểm tra response phù hợp.
+This lesson in the **Result Assertions** chapter focuses on proving that a request was denied **after the identity was already authenticated**. We will combine status `403` with `authenticated()`, username, roles/authorities, and appropriate response checks.
 
-## 2. Phân biệt authentication failure và access denied
+## 2. Distinguishing Authentication Failure from Access Denied
 
-### 2.1. Hai loại lỗi đi qua hai nhánh xử lý khác nhau
+### 2.1. Two Error Categories Take Two Different Processing Paths
 
-Ở tầng Servlet, Spring Security dùng `ExceptionTranslationFilter` để chuyển các exception bảo mật thành HTTP response. Hai nhóm tình huống chính:
+At the Servlet layer, Spring Security uses `ExceptionTranslationFilter` to turn security exceptions into HTTP responses. Two main groups of scenarios:
 
-| Tình huống | Trạng thái danh tính | Thành phần xử lý thường gặp | Phản hồi thường gặp |
+| Scenario | Identity State | Typical Handling Component | Typical Response |
 | --- | --- | --- | --- |
-| Không có credentials để vào tài nguyên được bảo vệ | Anonymous | `AuthenticationEntryPoint` | `401` hoặc redirect login |
-| Credentials sai hoặc token không hợp lệ | Không tạo được Authentication hợp lệ | Authentication mechanism và entry point | Thường `401` |
-| Đã xác thực nhưng thiếu role/authority | Authenticated | `AccessDeniedHandler` | Thường `403` |
-| Đã xác thực nhưng thiếu scope JWT | Authenticated | Authorization và access-denied handling | Thường `403` |
-| Đã xác thực nhưng thiếu CSRF token | Có thể đã Authenticated | `CsrfFilter` và access-denied handling | Thường `403` |
-| Remember-me không đáp ứng yêu cầu fully authenticated | Remember-me | Entry point có thể yêu cầu xác thực mạnh hơn | `401`, redirect hoặc phản hồi tùy cấu hình |
+| No credentials to enter a protected resource | Anonymous | `AuthenticationEntryPoint` | `401` or login redirect |
+| Wrong credentials or invalid token | No valid `Authentication` created | Authentication mechanism and entry point | Usually `401` |
+| Authenticated but missing role/authority | Authenticated | `AccessDeniedHandler` | Usually `403` |
+| Authenticated but missing JWT scope | Authenticated | Authorization and access-denied handling | Usually `403` |
+| Authenticated but missing CSRF token | May already be Authenticated | `CsrfFilter` and access-denied handling | Usually `403` |
+| Remember-me does not satisfy fully authenticated | Remember-me | Entry point may require stronger authentication | `401`, redirect, or config-dependent response |
 
-`AuthenticationEntryPoint` bắt đầu một cơ chế xác thực khi request chưa có danh tính đủ điều kiện. `AccessDeniedHandler` xử lý trường hợp truy cập bị từ chối. Với người dùng đã xác thực đầy đủ, thiếu quyền thường dẫn đến `403`.
+`AuthenticationEntryPoint` initiates an authentication mechanism when a request lacks a qualifying identity. `AccessDeniedHandler` handles access-denied situations. For a fully authenticated user, missing permissions usually lead to `403`.
 
-### 2.2. Vì sao 403 chưa đủ chứng minh người dùng đã đăng nhập?
+### 2.2. Why 403 Alone Does Not Prove the User Is Logged In
 
-HTTP `403` chỉ nói rằng server từ chối request. Nó không tự chứng minh nguyên nhân là thiếu role. Ví dụ:
+HTTP `403` only says the server rejected the request. It does not prove on its own that the cause was a missing role. For example:
 
-- `CsrfFilter` có thể từ chối request POST thiếu CSRF token.
-- Một filter tùy chỉnh có thể gửi 403 trước khi authorization URL được đánh giá.
-- Ứng dụng có thể cấu hình handler riêng cho anonymous request.
-- Một số cấu hình phân quyền có thể chủ động che giấu tài nguyên bằng 403.
+- `CsrfFilter` can reject a `POST` request missing a CSRF token.
+- A custom filter can send `403` before URL authorization is evaluated.
+- The application might configure a custom handler for anonymous requests.
+- Some authorization setups intentionally hide resources with `403`.
 
-Do đó, nếu mục tiêu là kiểm tra “người dùng đã xác thực nhưng thiếu quyền”, hãy kết hợp:
+Therefore, if the goal is to test "an authenticated user lacking permission", combine:
 
 ```java
 .andExpect(status().isForbidden())
 .andExpect(authenticated().withUsername("mai"))
 ```
 
-Nếu chính sách liên quan đến role, thêm `withRoles(...)`; nếu liên quan đến scope hoặc permission, thêm `withAuthorities(...)` hoặc kiểm tra tập authority bằng `withAuthentication(...)`.
+If the policy involves roles, add `withRoles(...)`; if it involves scopes or permissions, add `withAuthorities(...)` or inspect the authority set via `withAuthentication(...)`.
 
-### 2.3. So sánh 401, 403 và anonymous
+### 2.3. Comparing 401, 403, and Anonymous
 
-| Request | Assertion HTTP | Assertion bảo mật | Kết luận |
+| Request | HTTP Assertion | Security Assertion | Conclusion |
 | --- | --- | --- | --- |
-| Không có credentials gọi API yêu cầu đăng nhập | `isUnauthorized()` trong API Basic/Bearer | `unauthenticated()` | Chưa có danh tính hợp lệ |
-| User thường gọi endpoint admin | `isForbidden()` | `authenticated().withRoles("USER")` | Đã xác thực nhưng thiếu role |
-| JWT hợp lệ thiếu scope | `isForbidden()` | `authenticated()` và kiểm tra scope hiện có | Đã xác thực nhưng thiếu authority |
-| User có quyền phù hợp | `isOk()` | `authenticated().withRoles("ADMIN")` | Đã xác thực và được phép |
-| Anonymous gọi endpoint `permitAll()` | Có thể `isOk()` | `unauthenticated()` | Endpoint công khai, không cần đăng nhập |
+| No credentials calling an API requiring login | `isUnauthorized()` in Basic/Bearer APIs | `unauthenticated()` | No valid identity |
+| Regular user calling admin endpoint | `isForbidden()` | `authenticated().withRoles("USER")` | Authenticated, missing role |
+| Valid JWT missing scope | `isForbidden()` | `authenticated()` and check present scopes | Authenticated, missing authority |
+| User with matching permission | `isOk()` | `authenticated().withRoles("ADMIN")` | Authenticated and permitted |
+| Anonymous calling `permitAll()` endpoint | May be `isOk()` | `unauthenticated()` | Public endpoint, login not required |
 
-Với form login, anonymous request có thể nhận redirect `302` thay vì `401`. Hãy xác định response theo `SecurityFilterChain` và `AuthenticationEntryPoint` của ứng dụng.
+With form login, an anonymous request may receive a `302` redirect instead of `401`. Determine expected responses according to your application's `SecurityFilterChain` and `AuthenticationEntryPoint`.
 
-## 3. Chuẩn bị ví dụ Servlet với MockMvc
+## 3. Setting Up the Servlet Example with MockMvc
 
-### 3.1. Dependency và cấu hình kiểm thử
+### 3.1. Dependencies and Test Configuration
 
-Ứng dụng Spring Boot Servlet cần `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-test` và dependency kiểm thử bảo mật:
+A Spring Boot Servlet application needs `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-test`, and the security test dependency:
 
 ```xml
 <dependency>
@@ -76,7 +76,7 @@ Với form login, anonymous request có thể nhận redirect `302` thay vì `40
 </dependency>
 ```
 
-Cấu hình test tích hợp:
+Integration test setup:
 
 ```java
 @SpringBootTest
@@ -88,9 +88,9 @@ class AuthorizationDenialTest {
 }
 ```
 
-`@AutoConfigureMockMvc` tích hợp servlet filter chain của ứng dụng. Nếu tự dựng MockMvc bằng `MockMvcBuilders.webAppContextSetup(context)`, hãy áp dụng `.apply(springSecurity())`. Nếu filter chain không tham gia, test có thể trả kết quả không phản ánh chính sách bảo mật thực tế.
+`@AutoConfigureMockMvc` integrates the application's servlet filter chain. If you build `MockMvc` manually with `MockMvcBuilders.webAppContextSetup(context)`, apply `.apply(springSecurity())`. If the filter chain is not involved, test results may fail to reflect actual security policies.
 
-Các static import thường dùng:
+Common static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -99,12 +99,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các ví dụ lược bớt import thông thường. Tùy đoạn mã, cần thêm `Authentication`, `GrantedAuthority`, `SimpleGrantedAuthority`, `HttpStatus`, `HttpServletResponse`, `MediaType`, `JwtAuthenticationToken` và các lớp Spring/JUnit tương ứng.
+The examples omit routine imports. Depending on the snippet, you will need `Authentication`, `GrantedAuthority`, `SimpleGrantedAuthority`, `HttpStatus`, `HttpServletResponse`, `MediaType`, `JwtAuthenticationToken`, and the corresponding Spring/JUnit classes.
 
 
-### 3.2. Controller và policy
+### 3.2. Controller and Policy
 
-Giả sử API có một endpoint hồ sơ và một endpoint quản trị:
+Suppose the API has a profile endpoint and an admin endpoint:
 
 ```java
 @RestController
@@ -123,7 +123,7 @@ class ReportController {
 }
 ```
 
-Chính sách:
+Policy:
 
 ```java
 @Bean
@@ -138,7 +138,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Tài khoản demo:
+Demo accounts:
 
 ```java
 @Bean
@@ -156,13 +156,13 @@ UserDetailsService users() {
 }
 ```
 
-`{noop}` chỉ dành cho dữ liệu demo. Ứng dụng thực tế cần `PasswordEncoder` phù hợp. Quy tắc `hasRole("ADMIN")` kiểm tra authority `ROLE_ADMIN`.
+`{noop}` is only for demo data. Real applications need an appropriate `PasswordEncoder`. The `hasRole("ADMIN")` rule checks for the `ROLE_ADMIN` authority.
 
-## 4. Kiểm tra người dùng đã xác thực nhưng thiếu role
+## 4. Testing an Authenticated User Missing a Role
 
-### 4.1. Dùng request post-processor user()
+### 4.1. Using the `user()` Request Post-Processor
 
-`user("mai").roles("USER")` tạo một danh tính thử nghiệm đã xác thực. Khi gọi endpoint yêu cầu ADMIN, request bị từ chối:
+`user("mai").roles("USER")` creates an authenticated test identity. When calling an endpoint requiring `ADMIN`, the request is denied:
 
 ```java
 @Test
@@ -176,17 +176,17 @@ void ordinaryUserIsAuthenticatedButCannotReadAdminReport() throws Exception {
 }
 ```
 
-Test này xác minh ba điều độc lập:
+This test verifies three independent facts:
 
-1. Endpoint từ chối request bằng HTTP 403.
-2. Spring Security vẫn nhận diện người dùng `mai`.
-3. Người dùng có role `USER`, không phải role `ADMIN` mà policy yêu cầu.
+1. The endpoint rejects the request with HTTP 403.
+2. Spring Security still recognizes user `mai`.
+3. The user has role `USER`, not the `ADMIN` role required by the policy.
 
-Đây là một test phân quyền; nó không xác minh mật khẩu vì `user()` đưa danh tính giả lập vào request.
+This is an authorization test; it does not verify passwords because `user()` injects a mock identity into the request.
 
-### 4.2. Dùng @WithMockUser
+### 4.2. Using `@WithMockUser`
 
-Khi một phương thức test có nhiều request cần cùng một người dùng, `@WithMockUser` có thể làm setup gọn hơn:
+When multiple requests in a test method need the same user, `@WithMockUser` can make setup cleaner:
 
 ```java
 @Test
@@ -200,9 +200,9 @@ void mockUserRemainsAuthenticatedWhenAuthorizationFails() throws Exception {
 }
 ```
 
-`@WithMockUser` tạo `SecurityContext` thử nghiệm trước khi test chạy. Matcher trên kết quả request chứng minh danh tính giả lập đã được dùng trong lần gọi MockMvc. Nó không kiểm tra quá trình đăng nhập thực tế hoặc xác minh credentials.
+`@WithMockUser` sets up the test `SecurityContext` before the test runs. The matcher on the request result proves the mock identity was used during the `MockMvc` call. It does not test actual login processing or credential verification.
 
-### 4.3. So sánh với người có quyền
+### 4.3. Comparing with an Authorized User
 
 ```java
 @Test
@@ -217,19 +217,19 @@ void adminCanReadAdminReport() throws Exception {
 }
 ```
 
-Test thành công là đối chứng cho test bị từ chối. Nếu test user thường và admin đều trả 403, có thể cấu hình role, filter chain hoặc matcher đang sai.
+The passing test acts as a control for the denied test. If both the regular user and admin tests return 403, the role, filter chain, or matcher configuration may be wrong.
 
-## 5. Kiểm tra authority và scope thay vì chỉ role
+## 5. Checking Authorities and Scopes Instead of Roles Only
 
-Không phải mọi chính sách đều dùng role. Resource server thường dùng scope như `SCOPE_report:read`; ứng dụng nghiệp vụ có thể dùng permission `document:approve`.
+Not every policy uses roles. Resource servers commonly use scopes such as `SCOPE_report:read`; business applications may use permissions like `document:approve`.
 
-Giả sử endpoint yêu cầu:
+Suppose an endpoint requires:
 
 ```java
 .requestMatchers("/api/reports").hasAuthority("SCOPE_report:read")
 ```
 
-JWT giả lập chỉ có scope ghi:
+Mocked JWT having only the write scope:
 
 ```java
 @Test
@@ -251,9 +251,9 @@ void authenticatedJwtWithoutReadScopeIsForbidden() throws Exception {
 }
 ```
 
-Ở đây `jwt()` tạo một `JwtAuthenticationToken` giả lập. Test kiểm tra authorization sau khi danh tính JWT đã được thiết lập; nó không xác minh chữ ký, issuer, audience hoặc thời hạn của token. Nếu cần kiểm tra decoder/validator, phải có ca tích hợp gửi Bearer token qua resource server.
+Here `jwt()` creates a mocked `JwtAuthenticationToken`. The test verifies authorization after the JWT identity is established; it does not verify the token's signature, issuer, audience, or expiration. If you need to test the decoder/validator, write an integration test sending a Bearer token through the resource server.
 
-Nếu endpoint dùng permission tùy biến, kiểm tra authority đầy đủ:
+If an endpoint uses a custom permission, assert the full authority:
 
 ```java
 @Test
@@ -273,13 +273,13 @@ void authenticatedUserWithoutApprovePermissionIsForbidden() throws Exception {
 }
 ```
 
-Ví dụ giả định endpoint POST có rule `hasAuthority("document:approve")`. CSRF token được thêm để test tập trung vào phân quyền; nếu cố ý kiểm tra CSRF thì bỏ `.with(csrf())` trong một test riêng.
+This example assumes the `POST` endpoint has a `hasAuthority("document:approve")` rule. The CSRF token is included so the test focuses on authorization; omit `.with(csrf())` in a separate test if you intentionally want to test CSRF.
 
-## 6. Phân biệt Access Denied với CSRF rejection
+## 6. Distinguishing Access Denied from CSRF Rejection
 
-Một request POST có thể bị chặn trước khi Spring Security đánh giá role/authority do thiếu CSRF token. Vì vậy, hai test có cùng status 403 nhưng mục tiêu khác nhau.
+A `POST` request can be blocked before Spring Security evaluates roles/authorities due to a missing CSRF token. Thus, two tests can both receive status 403 while testing different things.
 
-### 6.1. Thiếu role nhưng có CSRF token
+### 6.1. Missing Role with a Valid CSRF Token
 
 ```java
 @Test
@@ -294,9 +294,9 @@ void userWithValidCsrfButWithoutAdminRoleGets403() throws Exception {
 }
 ```
 
-Ở đây CSRF token hợp lệ, nên request có thể đi tiếp tới bước authorization. Policy yêu cầu ADMIN nhưng người dùng chỉ có USER.
+Here the CSRF token is valid, so the request proceeds to the authorization step. The policy requires `ADMIN`, but the user only has `USER`.
 
-### 6.2. Có role nhưng thiếu CSRF token
+### 6.2. Having the Role but Missing the CSRF Token
 
 ```java
 @Test
@@ -310,18 +310,18 @@ void adminWithoutCsrfTokenIsRejected() throws Exception {
 }
 ```
 
-Ở đây người dùng có role phù hợp, nhưng request vẫn có thể bị `CsrfFilter` từ chối vì thiếu token. Đây không phải bằng chứng rằng role ADMIN không đủ quyền; nó chứng minh lớp bảo vệ CSRF đang hoạt động.
+Here the user holds the right role, yet the request can still be rejected by `CsrfFilter` due to the missing token. This is not evidence that the `ADMIN` role lacks permission; it proves the CSRF protection layer is active.
 
-Khi điều tra một test 403, hãy hỏi:
+When investigating a 403 test, ask:
 
-- Request có danh tính đã xác thực không?
-- Rule URL hoặc method security yêu cầu authority nào?
-- Request có bị CSRF filter hoặc filter tùy chỉnh chặn trước đó không?
-- Có custom `AccessDeniedHandler` thay đổi status/body không?
+- Does the request have an authenticated identity?
+- Which authority does the URL rule or method security require?
+- Did the CSRF filter or a custom filter block the request earlier?
+- Is there a custom `AccessDeniedHandler` altering the status/body?
 
-## 7. Kiểm tra phân quyền ở method security
+## 7. Checking Authorization in Method Security
 
-Phân quyền có thể được đặt ở URL hoặc trực tiếp trên method. Ví dụ service:
+Authorization can be placed on URLs or directly on methods. Service example:
 
 ```java
 @Service
@@ -334,7 +334,7 @@ class ReportService {
 }
 ```
 
-Ứng dụng cần bật method security:
+The application must enable method security:
 
 ```java
 @Configuration
@@ -343,7 +343,7 @@ class MethodSecurityConfig {
 }
 ```
 
-Khi controller gọi service và người dùng không có role, exception từ method security thường được chuyển thành HTTP 403 qua Spring Security filter chain:
+When a controller calls the service and the user lacks the role, the exception from method security is typically translated into HTTP 403 by the Spring Security filter chain:
 
 ```java
 @Test
@@ -357,19 +357,19 @@ void methodSecurityDeniesUserButKeepsAuthentication() throws Exception {
 }
 ```
 
-Test này cần controller thực sự gọi `ReportService.generateAdminReport()` và filter chain được tích hợp. Nếu test service trực tiếp thay vì MockMvc, hãy kiểm tra exception access-denied theo phiên bản Spring Security, thay vì mong có HTTP status.
+This test requires the controller to actually invoke `ReportService.generateAdminReport()` and the filter chain to be integrated. If you test the service directly instead of via MockMvc, assert the access-denied exception corresponding to your Spring Security version rather than expecting an HTTP status.
 
-Với Spring Security 6+, method security thường dùng `@EnableMethodSecurity`; cấu hình cũ `@EnableGlobalMethodSecurity` đã được thay thế. Hãy khớp API với phiên bản dự án.
+In Spring Security 6+, method security typically uses `@EnableMethodSecurity`; the older `@EnableGlobalMethodSecurity` configuration has been superseded. Match the API to your project's version.
 
-## 8. Trường hợp remember-me và fully authenticated
+## 8. Remember-Me and Fully Authenticated Cases
 
-Một sắc thái dễ bỏ sót: “đã xác thực” không phải lúc nào cũng đồng nghĩa “đã xác thực đầy đủ”. Spring Security phân biệt trạng thái anonymous, remember-me và fully authenticated thông qua `AuthenticationTrustResolver`.
+An easily overlooked nuance: "authenticated" does not always mean "fully authenticated". Spring Security distinguishes anonymous, remember-me, and fully authenticated states via `AuthenticationTrustResolver`.
 
-- `authenticated()` trong result matcher xác nhận request có Authentication được xem là authenticated, không phải anonymous.
-- Rule `fullyAuthenticated()` yêu cầu danh tính đã xác thực đầy đủ và loại trừ trạng thái remember-me.
-- Một endpoint nhạy cảm có thể yêu cầu người dùng đăng nhập lại hoặc thực hiện xác thực mạnh hơn, dù phiên remember-me vẫn cho phép truy cập các endpoint thông thường.
+- `authenticated()` in result matchers confirms the request has an `Authentication` considered authenticated, not anonymous.
+- The `fullyAuthenticated()` rule requires a fully authenticated identity and excludes remember-me authentication.
+- A sensitive endpoint might require the user to log in again or perform stronger authentication, even while a remember-me session still permits access to regular endpoints.
 
-Ví dụ policy:
+Policy example:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -379,11 +379,11 @@ Ví dụ policy:
 )
 ```
 
-Không nên dùng một test `authenticated()` đơn lẻ để kết luận endpoint `fullyAuthenticated()` sẽ cho phép truy cập. Cần tạo test đúng loại Authentication/remember-me và khẳng định status theo policy. Khi request bị từ chối do chỉ có remember-me, framework có thể yêu cầu xác thực lại thông qua entry point thay vì xử lý giống một user thường thiếu role.
+Do not use a single `authenticated()` test to conclude that a `fullyAuthenticated()` endpoint will grant access. Create a test with the proper `Authentication`/remember-me type and assert the status per the policy. When a request is denied because it only has remember-me, the framework may trigger re-authentication through an entry point rather than treating it like a regular user missing a role.
 
-## 9. Kiểm tra AccessDeniedHandler và response lỗi
+## 9. Checking `AccessDeniedHandler` and Error Responses
 
-Khi request đã xác thực nhưng thiếu quyền, `AccessDeniedHandler` có thể trả 403 cùng error body riêng. Ví dụ handler API ghi JSON:
+When a request is authenticated but lacks permission, `AccessDeniedHandler` can return 403 with a custom error body. Example API handler writing JSON:
 
 ```java
 http.exceptionHandling(exceptions -> exceptions
@@ -397,7 +397,7 @@ http.exceptionHandling(exceptions -> exceptions
 );
 ```
 
-Test có thể kiểm tra cả danh tính và hợp đồng response:
+A test can verify both the identity and the response contract:
 
 ```java
 @Test
@@ -413,30 +413,30 @@ void accessDeniedResponseIncludesStableErrorCode() throws Exception {
 }
 ```
 
-Đoạn handler là ví dụ minh họa, cần điều chỉnh cho cách ghi response của ứng dụng. `AccessDeniedHandler` mặc định không bắt buộc tạo JSON có `code` như trên. Chỉ assert body sau khi custom handler đã được cấu hình.
+The handler snippet is illustrative and should be adapted to how your application writes responses. The default `AccessDeniedHandler` does not automatically produce JSON with a `code` field like above. Only assert the body after a custom handler is configured.
 
-## 10. JWT, OAuth2 và OIDC: danh tính có thể hợp lệ nhưng không đủ quyền
+## 10. JWT, OAuth2, and OIDC: Identity Can Be Valid Without Sufficient Authority
 
-### 10.1. JWT hợp lệ nhưng thiếu scope
+### 10.1. Valid JWT Missing Scope
 
-Trong resource server, scope thường được ánh xạ thành authority có tiền tố `SCOPE_`. Nếu endpoint yêu cầu `SCOPE_report:read`, token chỉ có `SCOPE_report:write` có thể được xác thực nhưng bị từ chối authorization.
+In a resource server, scopes are usually mapped to authorities with the `SCOPE_` prefix. If an endpoint requires `SCOPE_report:read`, a token carrying only `SCOPE_report:write` can be authenticated yet denied by authorization.
 
-Khi dùng `jwt()` trong MockMvc, test có thể khẳng định:
+When using `jwt()` in MockMvc, tests can assert:
 
-- Status là 403.
-- `Authentication` là `JwtAuthenticationToken`.
-- Subject đúng với token giả lập.
-- Scope hiện có không chứa scope mà endpoint yêu cầu.
+- Status is 403.
+- `Authentication` is `JwtAuthenticationToken`.
+- Subject matches the mocked token.
+- Available scopes do not include the scope required by the endpoint.
 
-### 10.2. OAuth2/OIDC login thiếu role hoặc claim ánh xạ quyền
+### 10.2. OAuth2/OIDC Login Missing Mapped Role or Claim
 
-Với OAuth2 Login, principal có thể là `OAuth2User`; với OIDC Login, principal thường là `OidcUser`. Ứng dụng có thể ánh xạ group/claim từ provider thành authority. Nếu mapping thiếu group ADMIN, user vẫn đăng nhập thành công nhưng không được phép mở chức năng quản trị.
+With OAuth2 Login, the principal can be an `OAuth2User`; with OIDC Login, the principal is typically an `OidcUser`. The application may map groups/claims from the provider into authorities. If the mapping lacks the `ADMIN` group, the user logs in successfully yet is not permitted to open admin features.
 
-Test dùng `oauth2Login()` hoặc `oidcLogin()` có thể tạo principal và authorities giả lập để kiểm tra rule. Hãy khẳng định `OAuth2AuthenticationToken`/principal cùng authorities cần thiết khi đó là một phần yêu cầu. Các post-processor này không xác minh authorization code flow hoặc token thực từ provider.
+Tests using `oauth2Login()` or `oidcLogin()` can construct mocked principals and authorities to verify rules. Assert `OAuth2AuthenticationToken`/principal along with the required authorities when that is part of the requirement. These post-processors do not verify the authorization code flow or real tokens from a provider.
 
-## 11. Reactive: kiểm tra user bị từ chối với WebTestClient
+## 11. Reactive: Testing Forbidden Users with `WebTestClient`
 
-`SecurityMockMvcResultMatchers` chỉ dành cho Servlet/MockMvc. Với WebFlux, dùng `WebTestClient` và `SecurityMockServerConfigurers`:
+`SecurityMockMvcResultMatchers` is only for Servlet/MockMvc. With WebFlux, use `WebTestClient` and `SecurityMockServerConfigurers`:
 
 ```java
 webTestClient.mutateWith(mockUser("mai").roles("USER"))
@@ -445,59 +445,59 @@ webTestClient.mutateWith(mockUser("mai").roles("USER"))
              .expectStatus().isForbidden();
 ```
 
-Đoạn này giả định endpoint Reactive yêu cầu role ADMIN và WebTestClient đã được tích hợp Spring Security Reactive. `mockUser()` tạo danh tính thử nghiệm đã xác thực; status 403 cho thấy request không được phép.
+This snippet assumes the Reactive endpoint requires the `ADMIN` role and `WebTestClient` is configured with Spring Security Reactive. `mockUser()` creates an authenticated test identity; status 403 shows the request was not allowed.
 
-WebTestClient không có matcher kết quả tương đương trực tiếp với `authenticated()` của MockMvc. Nếu cần kiểm tra danh tính/authority trong chính sách Reactive, có thể:
+`WebTestClient` has no direct result matcher equivalent to MockMvc's `authenticated()`. If you need to inspect identity/authorities under a Reactive policy, you can:
 
-- Kiểm tra logic của `ReactiveAuthorizationManager` hoặc method security ở tầng phù hợp.
-- Tạo một test-specific `ServerAccessDeniedHandler` để quan sát metadata cần thiết trong ngữ cảnh kiểm thử.
-- Dùng endpoint chẩn đoán chỉ trong test để xác minh `ReactiveSecurityContextHolder`, không đưa endpoint nhạy cảm này vào production.
+- Test the logic of `ReactiveAuthorizationManager` or method security at the appropriate layer.
+- Create a test-specific `ServerAccessDeniedHandler` to observe needed metadata in the test context.
+- Use a test-only diagnostic endpoint to verify `ReactiveSecurityContextHolder`, without exposing that sensitive endpoint in production.
 
-Với JWT Reactive, `mockJwt()` cũng tạo Authentication giả lập. Để xác minh decoder và token thực, cần test riêng đi qua resource server Reactive.
+For Reactive JWT, `mockJwt()` also creates a mocked `Authentication`. To verify the decoder and real tokens, write a separate test running through the Reactive resource server.
 
-## 12. Ma trận assertion cho trường hợp bị từ chối
+## 12. Assertion Matrix for Denied Cases
 
-| Mục tiêu | Request post-processor / setup | Assertion chính |
+| Goal | Request Post-Processor / Setup | Key Assertions |
 | --- | --- | --- |
-| Anonymous bị chặn khỏi API | Không thêm user/token | `status().isUnauthorized()` và `unauthenticated()` (với API Basic/Bearer) |
-| User có role USER bị chặn khỏi admin | `user("mai").roles("USER")` | `isForbidden()` và `authenticated().withRoles("USER")` |
-| User thiếu authority | `user(...).authorities(...)` | `isForbidden()` và `withAuthorities(...)`/`withAuthentication(...)` |
-| JWT thiếu scope | `jwt()` với scope khác yêu cầu | `isForbidden()` và kiểm tra `JwtAuthenticationToken` |
-| POST thiếu CSRF | Danh tính hợp lệ, không `.with(csrf())` | `isForbidden()` và matcher danh tính nếu có |
-| POST đủ quyền, có CSRF | Danh tính có quyền và `.with(csrf())` | Status thành công và `authenticated()` |
-| Remember-me không đạt fully authenticated | Authentication remember-me | Status/redirect theo entry point và policy |
-| Method security từ chối | `@WithMockUser` không đủ role | `isForbidden()` và username/role |
+| Anonymous blocked from API | No user/token added | `status().isUnauthorized()` and `unauthenticated()` (for Basic/Bearer APIs) |
+| User with `USER` role blocked from admin | `user("mai").roles("USER")` | `isForbidden()` and `authenticated().withRoles("USER")` |
+| User missing authority | `user(...).authorities(...)` | `isForbidden()` and `withAuthorities(...)`/`withAuthentication(...)` |
+| JWT missing scope | `jwt()` with a different scope than required | `isForbidden()` and inspect `JwtAuthenticationToken` |
+| `POST` missing CSRF | Valid identity, no `.with(csrf())` | `isForbidden()` and identity matcher if applicable |
+| `POST` with authority and CSRF | Identity with permission and `.with(csrf())` | Success status and `authenticated()` |
+| Remember-me not meeting fully authenticated | Remember-me `Authentication` | Status/redirect per entry point and policy |
+| Method security denies | `@WithMockUser` lacking role | `isForbidden()` and username/role |
 
-Khi test một ca từ chối, hãy xác định **lớp nào từ chối request**. Cùng status 403 có thể đến từ URL authorization, method security, CSRF hoặc filter tùy chỉnh. Assertion danh tính và quyền hiện có giúp thu hẹp nguyên nhân.
+When testing a denial case, identify **which layer rejected the request**. The same 403 status can come from URL authorization, method security, CSRF, or a custom filter. Asserting the current identity and authorities narrows down the cause.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `403` nhưng `unauthenticated()` fail | Request có danh tính đã xác thực | Dùng `authenticated()` và kiểm tra quyền |
-| Chỉ assert `isForbidden()` | Chưa xác định danh tính hoặc lý do bị chặn | Thêm username, role/authority và response assertion |
-| Dùng `withRoles("ROLE_USER")` | Nhầm role với authority đầy đủ | Dùng `withRoles("USER")`; `ROLE_USER` dành cho `withAuthorities(...)` |
-| JWT mock bị từ chối dù token có scope | Authority được tạo không khớp policy | Kiểm tra prefix `SCOPE_` và mapping converter |
-| POST trả 403 dù user có role | CSRF token thiếu hoặc sai | Thêm `.with(csrf())` khi muốn test business authorization |
-| `@WithMockUser` không kiểm tra đăng nhập thực | Annotation tạo sẵn Authentication | Viết test credentials/HTTP token đi qua authentication filter |
-| Method security không có tác dụng trong test | Chưa bật `@EnableMethodSecurity` hoặc controller không gọi bean được bảo vệ | Kiểm tra cấu hình và đường gọi thực tế |
-| Test WebFlux dùng matcher MockMvc | Dùng nhầm API Servlet | Dùng WebTestClient và công cụ Reactive |
+| `403` yet `unauthenticated()` fails | The request has an authenticated identity | Use `authenticated()` and check authorities |
+| Only asserting `isForbidden()` | Does not establish identity or reason for denial | Add username, role/authority, and response assertions |
+| Using `withRoles("ROLE_USER")` | Confusing role name with full authority | Use `withRoles("USER")`; `ROLE_USER` belongs in `withAuthorities(...)` |
+| Mock JWT denied even though token has scope | Generated authority does not match policy | Check the `SCOPE_` prefix and mapping converter |
+| `POST` returns 403 even though user has the role | Missing or invalid CSRF token | Add `.with(csrf())` when testing business authorization |
+| `@WithMockUser` does not test real login | Annotation pre-builds `Authentication` | Write credential/HTTP token tests passing through the authentication filter |
+| Method security has no effect in tests | `@EnableMethodSecurity` not enabled or controller does not call the secured bean | Check configuration and actual call path |
+| WebFlux test uses MockMvc matchers | Wrong Servlet API used | Use `WebTestClient` and Reactive utilities |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Dùng API quản trị và API báo cáo trong bài để thực hiện:
+Using the admin and report APIs from this lesson, complete the following:
 
-1. Tạo test user `mai` có `ROLE_USER` gọi `/api/admin/report`; xác nhận status 403, username `mai` và role USER.
-2. Tạo test user `quantri` có `ROLE_ADMIN`; xác nhận request tới cùng endpoint trả 200.
-3. Tạo endpoint yêu cầu `SCOPE_report:read`; gửi JWT giả lập chỉ có `SCOPE_report:write` và xác nhận 403 nhưng Authentication vẫn là `JwtAuthenticationToken`.
-4. Tạo POST endpoint yêu cầu role ADMIN. So sánh test user ADMIN thiếu CSRF token với test user USER có CSRF token. Giải thích hai request bị từ chối ở hai lớp bảo vệ khác nhau.
-5. Bật method security với `@PreAuthorize("hasRole('ADMIN')")`; kiểm tra service bị từ chối và controller chuyển kết quả thành HTTP 403.
-6. Thử policy `fullyAuthenticated()` với trạng thái remember-me và giải thích vì sao `authenticated()` chưa đủ để mô tả chính sách đó.
-7. Với WebFlux, dùng `mockUser("mai").roles("USER")` gọi endpoint yêu cầu ADMIN và xác nhận 403 bằng WebTestClient.
+1. Create a test where user `mai` with `ROLE_USER` calls `/api/admin/report`; assert status 403, username `mai`, and role `USER`.
+2. Create a test where user `quantri` has `ROLE_ADMIN`; assert a request to the same endpoint returns 200.
+3. Create an endpoint requiring `SCOPE_report:read`; send a mocked JWT having only `SCOPE_report:write` and assert 403 while `Authentication` remains a `JwtAuthenticationToken`.
+4. Create a `POST` endpoint requiring role `ADMIN`. Compare a test with an `ADMIN` user missing a CSRF token against a test with a `USER` user who has a CSRF token. Explain why the two requests are rejected at different protection layers.
+5. Enable method security with `@PreAuthorize("hasRole('ADMIN')")`; verify that the service is denied and the controller translates the outcome into HTTP 403.
+6. Try the `fullyAuthenticated()` policy with a remember-me state and explain why `authenticated()` is insufficient to describe that policy.
+7. With WebFlux, use `mockUser("mai").roles("USER")` to call an endpoint requiring `ADMIN` and assert 403 with `WebTestClient`.
 
-**Tiêu chí hoàn thành:** Người học chứng minh được request bị từ chối vẫn có thể mang danh tính đã xác thực; phân biệt được thiếu quyền với anonymous và CSRF; chọn đúng matcher cho role, authority hoặc token; và giải thích được sự khác nhau giữa Servlet và Reactive.
+**Completion criteria:** The learner proves that a denied request can still carry an authenticated identity; distinguishes missing permissions from anonymous access and CSRF; picks the right matcher for roles, authorities, or tokens; and explains the differences between Servlet and Reactive.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — Exception Translation](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html)

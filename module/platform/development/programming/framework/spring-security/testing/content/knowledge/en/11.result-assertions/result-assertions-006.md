@@ -1,36 +1,36 @@
-# HTTP 401, 403 và chuyển hướng đăng nhập theo cấu hình ứng dụng
+# HTTP 401, 403, and Login Redirects Based on Application Configuration
 
-## 1. Mục tiêu: kiểm tra đúng lý do request bị từ chối
+## 1. Goal: Verifying the Exact Reason a Request Was Denied
 
-Khi kiểm thử Spring Security, một request bị từ chối có thể kết thúc bằng nhiều phản hồi khác nhau. API dùng HTTP Basic hoặc Bearer token thường trả **401 Unauthorized** khi request chưa có thông tin xác thực hợp lệ. Người dùng đã đăng nhập nhưng thiếu quyền thường nhận **403 Forbidden**. Ứng dụng web dùng form login có thể chuyển hướng người chưa đăng nhập tới trang đăng nhập bằng HTTP **302 Found**.
+When testing Spring Security, a denied request can end with several different responses. APIs using HTTP Basic or Bearer tokens typically return **401 Unauthorized** when a request lacks valid authentication credentials. A logged-in user lacking permissions usually receives **403 Forbidden**. A web application using form login can redirect an unauthenticated user to the login page with HTTP **302 Found**.
 
-Những phản hồi này thể hiện các giai đoạn khác nhau trong chuỗi bảo mật. Nếu test chỉ khẳng định “request không thành công”, nó có thể bỏ sót việc ứng dụng đang từ chối đúng hay sai lý do. Ví dụ, endpoint chỉ dành cho quản trị viên phải trả 403 với tài khoản thường đã xác thực; nếu lại trả 401, có thể cơ chế xác thực hoặc cách cấu hình exception đang không như mong đợi.
+These responses reflect different stages in the security chain. If a test only asserts "the request did not succeed", it may miss whether the application denied the request for the right or wrong reason. For example, an admin-only endpoint should return 403 for a regular authenticated account; if it returns 401 instead, the authentication mechanism or exception configuration may not behave as expected.
 
-Trong module **SPRING_SECURITY_TESTING**, người học dùng spring-security-test để kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế trên Servlet và Reactive. Bài thuộc chương **Khẳng định kết quả** này tập trung vào MockMvc và cách kết hợp matcher HTTP với matcher trạng thái bảo mật để xác minh:
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test` to verify real authentication, authorization, and HTTP protection on Servlet and Reactive applications. This lesson in the **Result Assertions** chapter focuses on MockMvc and combining HTTP matchers with security state matchers to verify:
 
-- 401 khi request chưa xác thực hoặc thông tin xác thực không hợp lệ.
-- 403 khi danh tính đã được xác thực nhưng không đáp ứng chính sách truy cập, hoặc request bị chặn bởi một cơ chế bảo vệ như CSRF.
-- 302 hoặc một phản hồi chuyển hướng khác khi ứng dụng web đưa người dùng tới trang đăng nhập.
-- Sự khác nhau giữa kết quả mặc định và kết quả do AuthenticationEntryPoint, AccessDeniedHandler hoặc cấu hình login tùy chỉnh quyết định.
+- 401 when the request is unauthenticated or credentials are invalid.
+- 403 when the identity is authenticated but fails the access policy, or when the request is blocked by a protection mechanism such as CSRF.
+- 302 or another redirect response when a web application sends the user to the login page.
+- The difference between default behavior and results controlled by custom `AuthenticationEntryPoint`, `AccessDeniedHandler`, or login configuration.
 
-## 2. Phân biệt 401, 403 và redirect
+## 2. Distinguishing 401, 403, and Redirects
 
-### 2.1. HTTP 401: cần xác thực
+### 2.1. HTTP 401: Authentication Required
 
-401 Unauthorized thường xuất hiện khi request truy cập tài nguyên được bảo vệ nhưng chưa cung cấp credentials hợp lệ. Trong Spring Security, ExceptionTranslationFilter chuyển tình huống cần bắt đầu xác thực tới AuthenticationEntryPoint.
+401 Unauthorized usually occurs when a request accesses a protected resource without providing valid credentials. In Spring Security, `ExceptionTranslationFilter` delegates the need to initiate authentication to an `AuthenticationEntryPoint`.
 
-Ví dụ:
+Examples:
 
-- API HTTP Basic nhận request không có header Authorization.
-- API HTTP Basic nhận username/password không hợp lệ.
-- Resource server nhận request không có Bearer token.
-- Resource server không chấp nhận token vì token hết hạn, sai chữ ký hoặc không hợp lệ theo decoder/validator.
+- An HTTP Basic API receives a request with no `Authorization` header.
+- An HTTP Basic API receives an invalid username/password.
+- A resource server receives a request with no Bearer token.
+- A resource server rejects a token because it is expired, has an invalid signature, or fails decoder/validator checks.
 
-Với HTTP Basic, entry point mặc định thường trả 401 và header WWW-Authenticate: Basic ... . Với resource server Bearer token, entry point thường trả 401 và challenge bắt đầu bằng Bearer. Nội dung header cụ thể phụ thuộc cơ chế và lỗi xác thực; không nên đóng đinh toàn bộ chuỗi challenge nếu ứng dụng có cấu hình riêng.
+With HTTP Basic, the default entry point typically returns 401 and a `WWW-Authenticate: Basic ...` header. With a Bearer-token resource server, the entry point typically returns 401 and a challenge starting with `Bearer`. The exact header content depends on the mechanism and authentication failure; you should not hardcode the entire challenge string if the application customizes it.
 
-### 2.2. HTTP 403: đã xác thực nhưng không được phép
+### 2.2. HTTP 403: Authenticated but Unauthorized
 
-403 Forbidden thường có nghĩa request không được phép truy cập tài nguyên. Trường hợp điển hình là Authentication đã hợp lệ nhưng authority không đáp ứng rule:
+403 Forbidden usually means the request is not permitted to access the resource. The classic case is a valid `Authentication` whose authorities do not satisfy a rule:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -39,33 +39,33 @@ Với HTTP Basic, entry point mặc định thường trả 401 và header WWW-A
 )
 ```
 
-Nếu người dùng có ROLE_USER gọi /api/admin/report, Spring Security từ chối truy cập. Với request có danh tính đã xác thực, ExceptionTranslationFilter chuyển AccessDeniedException tới AccessDeniedHandler. Handler mặc định cho Servlet thường gửi status 403.
+If a user with `ROLE_USER` calls `/api/admin/report`, Spring Security denies access. For a request with an authenticated identity, `ExceptionTranslationFilter` passes the `AccessDeniedException` to `AccessDeniedHandler`. The default Servlet handler typically sends status 403.
 
-Tuy nhiên, không thể kết luận mọi phản hồi 403 đều là “người dùng đã đăng nhập nhưng thiếu role”. Một request thiếu CSRF token cũng có thể bị CsrfFilter chặn bằng 403 trước khi kiểm tra quyền URL. Một số filter tùy chỉnh cũng có thể gửi 403 trực tiếp. Vì vậy cần kiểm tra cả trạng thái xác thực và chính sách liên quan trong từng test.
+However, you cannot conclude that every 403 response means "a logged-in user missing a role". A request missing a CSRF token can also be blocked with 403 by `CsrfFilter` before URL authorization runs. Custom filters can also send 403 directly. Therefore, verify both the authentication state and the relevant policy in each test.
 
-### 2.3. Redirect đăng nhập: cách phản hồi của ứng dụng web
+### 2.3. Login Redirect: How Web Applications Respond
 
-Một ứng dụng dùng formLogin() thường muốn trình duyệt hiển thị trang đăng nhập thay vì JSON lỗi. Khi anonymous user truy cập trang cần xác thực, LoginUrlAuthenticationEntryPoint thường chuyển hướng tới /login bằng 302.
+An application using `formLogin()` typically wants the browser to display a login page instead of returning a JSON error. When an anonymous user visits a page requiring authentication, `LoginUrlAuthenticationEntryPoint` usually redirects to `/login` with 302.
 
-Spring Security có thể lưu request ban đầu vào request cache. Sau khi đăng nhập thành công, ứng dụng thường chuyển người dùng về URL đã yêu cầu trước đó. Nếu không có request đã lưu, đích chuyển hướng mặc định thường là /. Login page, success handler, failure handler và request cache đều có thể thay đổi hành vi này.
+Spring Security can save the original request in a request cache. After a successful login, the application usually redirects the user back to the previously requested URL. If there is no saved request, the default target is usually `/`. The login page, success handler, failure handler, and request cache can all alter this behavior.
 
-| Tình huống | Kết quả thường gặp | Thành phần liên quan |
+| Scenario | Typical Outcome | Related Component |
 | --- | --- | --- |
-| Anonymous gọi API HTTP Basic được bảo vệ | 401 | BasicAuthenticationEntryPoint |
-| Anonymous gọi API Bearer được bảo vệ | 401 | BearerTokenAuthenticationEntryPoint |
-| Anonymous gọi trang web được bảo vệ với form login | 302 tới login page | LoginUrlAuthenticationEntryPoint |
-| Credentials HTTP Basic sai | 401 | Cơ chế xác thực Basic và entry point |
-| Đã xác thực nhưng thiếu role | 403 | AccessDeniedHandler |
-| Đã xác thực nhưng thiếu scope JWT | 403 | Authorization rule và access denied handler |
-| Request thiếu CSRF token khi CSRF bật | Thường 403 | CsrfFilter và access denied handling |
-| Đăng nhập form thành công | Thường 302 | AuthenticationSuccessHandler |
-| Đăng nhập form thất bại | Thường 302 về login page có error | AuthenticationFailureHandler |
+| Anonymous calls a protected HTTP Basic API | 401 | `BasicAuthenticationEntryPoint` |
+| Anonymous calls a protected Bearer API | 401 | `BearerTokenAuthenticationEntryPoint` |
+| Anonymous visits a protected web page with form login | 302 to login page | `LoginUrlAuthenticationEntryPoint` |
+| Wrong HTTP Basic credentials | 401 | Basic authentication mechanism and entry point |
+| Authenticated but missing role | 403 | `AccessDeniedHandler` |
+| Authenticated but missing JWT scope | 403 | Authorization rule and access denied handler |
+| Request missing CSRF token when CSRF is enabled | Usually 403 | `CsrfFilter` and access denied handling |
+| Form login succeeds | Usually 302 | `AuthenticationSuccessHandler` |
+| Form login fails | Usually 302 to login page with error | `AuthenticationFailureHandler` |
 
-Đây là hành vi thường gặp với cấu hình mặc định. Mã HTTP cuối cùng phải được xác định theo filter chain và handler mà ứng dụng đang sử dụng.
+These are typical behaviors under default configurations. The final HTTP status must be determined from the filter chain and handlers the application actually uses.
 
-## 3. Chuẩn bị MockMvc và các matcher
+## 3. Setting Up MockMvc and the Matchers
 
-Với ứng dụng Spring Boot Servlet, thêm dependency test:
+For a Spring Boot Servlet application, add the test dependency:
 
 ```xml
 <dependency>
@@ -75,7 +75,7 @@ Với ứng dụng Spring Boot Servlet, thêm dependency test:
 </dependency>
 ```
 
-Cấu hình test tích hợp:
+Integration test configuration:
 
 ```java
 @SpringBootTest
@@ -87,28 +87,28 @@ class SecurityHttpResultTest {
 }
 ```
 
-@AutoConfigureMockMvc tích hợp các servlet filter của ứng dụng. Nếu tự tạo MockMvc từ WebApplicationContext, hãy dùng .apply(springSecurity()) để request chạy qua Spring Security filter chain.
+`@AutoConfigureMockMvc` integrates the application's servlet filters. If you create `MockMvc` manually from `WebApplicationContext`, apply `.apply(springSecurity())` so requests pass through the Spring Security filter chain.
 
-Các matcher HTTP được cung cấp bởi MockMvcResultMatchers:
+HTTP matchers are provided by `MockMvcResultMatchers`:
 
-| Matcher | Công dụng |
+| Matcher | Purpose |
 | --- | --- |
-| status().isUnauthorized() | Xác nhận HTTP 401 |
-| status().isForbidden() | Xác nhận HTTP 403 |
-| status().is3xxRedirection() | Xác nhận một status thuộc nhóm chuyển hướng 3xx |
-| redirectedUrl("/login") | Xác nhận header Location trỏ đúng URL |
-| redirectedUrlPattern("/login*") | Xác nhận URL chuyển hướng khớp pattern |
-| header().string(HttpHeaders.WWW_AUTHENTICATE, ...) | Kiểm tra challenge xác thực |
-| content().contentTypeCompatibleWith(...) | Kiểm tra kiểu nội dung trả về |
+| `status().isUnauthorized()` | Asserts HTTP 401 |
+| `status().isForbidden()` | Asserts HTTP 403 |
+| `status().is3xxRedirection()` | Asserts a 3xx redirect status |
+| `redirectedUrl("/login")` | Asserts the `Location` header points to the exact URL |
+| `redirectedUrlPattern("/login*")` | Asserts the redirect URL matches a pattern |
+| `header().string(HttpHeaders.WWW_AUTHENTICATE, ...)` | Checks the authentication challenge |
+| `content().contentTypeCompatibleWith(...)` | Checks the returned content type |
 
-Khi cần xác nhận trạng thái bảo mật trong kết quả request, dùng thêm SecurityMockMvcResultMatchers:
+When you need to assert security state in the request result, also use `SecurityMockMvcResultMatchers`:
 
-- unauthenticated() xác nhận request không có người dùng đã xác thực.
-- authenticated().withUsername(...) xác nhận danh tính đã được nhận diện.
-- authenticated().withRoles(...) hoặc withAuthorities(...) xác nhận quyền.
-- authenticated().withAuthentication(...) kiểm tra loại token hoặc principal cụ thể.
+- `unauthenticated()` asserts the request has no authenticated user.
+- `authenticated().withUsername(...)` asserts the recognized identity.
+- `authenticated().withRoles(...)` or `withAuthorities(...)` asserts permissions.
+- `authenticated().withAuthentication(...)` inspects a specific token type or principal.
 
-Một phép kiểm tra đầy đủ thường có dạng:
+A complete check typically looks like:
 
 ```java
 mockMvc.perform(get("/api/admin/report")
@@ -117,13 +117,13 @@ mockMvc.perform(get("/api/admin/report")
        .andExpect(authenticated().withUsername("mai").withRoles("USER"));
 ```
 
-Status khẳng định request bị từ chối; matcher bảo mật khẳng định request vẫn có danh tính mai và role USER. Hai kết quả này bổ sung cho nhau.
+The status asserts that the request was denied; the security matcher asserts that the request still carries identity `mai` and role `USER`. These two results complement each other.
 
-## 4. API dùng HTTP Basic: kiểm tra 401 và 403
+## 4. API Using HTTP Basic: Testing 401 and 403
 
-### 4.1. Cấu hình ví dụ
+### 4.1. Sample Configuration
 
-Giả sử API có endpoint hồ sơ và endpoint quản trị:
+Suppose the API has a profile endpoint and an admin endpoint:
 
 ```java
 @Configuration
@@ -157,7 +157,7 @@ class ApiSecurityConfig {
 }
 ```
 
-Controller minh họa:
+Sample controller:
 
 ```java
 @RestController
@@ -176,9 +176,9 @@ class ApiController {
 }
 ```
 
-Các lớp phải được Spring Boot component scan. {noop} chỉ dùng cho dữ liệu demo; ứng dụng thật cần PasswordEncoder phù hợp.
+The classes must be scanned by Spring Boot. `{noop}` is only for demo data; real applications need a proper `PasswordEncoder`.
 
-### 4.2. Không có credentials: 401
+### 4.2. Missing Credentials: 401
 
 ```java
 @Test
@@ -192,9 +192,9 @@ void missingBasicCredentialsReturns401() throws Exception {
 }
 ```
 
-Test kiểm tra ba điều: server yêu cầu xác thực, kết quả không có danh tính đã xác thực và response gửi challenge Basic. Dùng startsWith("Basic") giúp test ít phụ thuộc hơn vào realm hoặc các chi tiết header có thể thay đổi theo cấu hình.
+This test verifies three things: the server requires authentication, the result has no authenticated identity, and the response sends a Basic challenge. Using `startsWith("Basic")` makes the test less coupled to the realm or header details that may vary with configuration.
 
-### 4.3. Credentials sai: cũng phải từ chối xác thực
+### 4.3. Wrong Credentials: Authentication Must Also Be Rejected
 
 ```java
 @Test
@@ -209,9 +209,9 @@ void invalidBasicCredentialsReturns401() throws Exception {
 }
 ```
 
-Đây là kiểm thử đường đi xác thực Basic: request có header credentials nhưng tài khoản/mật khẩu không hợp lệ. unauthenticated() giúp xác nhận hệ thống không để lại danh tính đã xác thực sau khi quá trình xác thực thất bại.
+This tests the Basic authentication path: the request carries a credentials header, but the username/password is invalid. `unauthenticated()` confirms the system does not leave behind an authenticated identity after authentication fails.
 
-### 4.4. Đã xác thực nhưng thiếu role: 403
+### 4.4. Authenticated but Missing Role: 403
 
 ```java
 @Test
@@ -225,9 +225,9 @@ void basicUserWithoutAdminRoleReturns403() throws Exception {
 }
 ```
 
-Request dùng mật khẩu đúng nên Spring Security xác thực được mai. Tuy nhiên, endpoint yêu cầu ROLE_ADMIN; người dùng chỉ có ROLE_USER, vì thế kết quả là 403. Nếu test chỉ khẳng định status, nó chưa chứng minh người dùng đã được xác thực đúng trước khi bị từ chối.
+The request uses the right password, so Spring Security authenticates `mai`. However, the endpoint requires `ROLE_ADMIN`; the user only has `ROLE_USER`, so the outcome is 403. If the test only asserted status, it would not prove the user was properly authenticated before being denied.
 
-### 4.5. Tài khoản có quyền được phép truy cập
+### 4.5. Authorized Account Is Allowed Access
 
 ```java
 @Test
@@ -242,13 +242,13 @@ void adminCanReadReport() throws Exception {
 }
 ```
 
-Ca thành công nên xác nhận cả status, danh tính, role và nội dung. Như vậy test chứng minh được endpoint không chỉ cho phép truy cập mà còn phản hồi theo đúng hợp đồng dự kiến.
+The passing case should verify status, identity, role, and content. That proves the endpoint not only permits access but also responds according to the expected contract.
 
-## 5. Form login: kiểm tra redirect theo login page
+## 5. Form Login: Checking Redirects to the Login Page
 
-### 5.1. Request chưa đăng nhập được chuyển tới trang login
+### 5.1. Unauthenticated Request Is Redirected to the Login Page
 
-Với ứng dụng web có cấu hình:
+For a web application with this configuration:
 
 ```java
 @Bean
@@ -264,7 +264,7 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Request anonymous truy cập trang tài khoản thường được chuyển hướng tới trang login mặc định:
+An anonymous request accessing an account page is typically redirected to the default login page:
 
 ```java
 @Test
@@ -276,11 +276,11 @@ void anonymousIsRedirectedToLoginPage() throws Exception {
 }
 ```
 
-redirectedUrl("/login") kiểm tra đích chuyển hướng; unauthenticated() xác nhận request ban đầu không có người dùng đã xác thực. Nếu ứng dụng dùng login page riêng, thay giá trị mong đợi bằng URL đã cấu hình.
+`redirectedUrl("/login")` checks the redirect target; `unauthenticated()` confirms the initial request had no authenticated user. If the application uses a custom login page, replace the expected value with the configured URL.
 
-### 5.2. Login page tùy chỉnh
+### 5.2. Custom Login Page
 
-Ví dụ:
+Example:
 
 ```java
 .formLogin(form -> form
@@ -289,7 +289,7 @@ Ví dụ:
 )
 ```
 
-Khi đó test request cần xác nhận redirect tới /signin:
+In that case, the request test should verify the redirect to `/signin`:
 
 ```java
 mockMvc.perform(get("/account/profile"))
@@ -298,11 +298,11 @@ mockMvc.perform(get("/account/profile"))
        .andExpect(unauthenticated());
 ```
 
-Đừng dùng URL /login mặc định nếu ứng dụng đã đổi loginPage, hoặc cấu hình AuthenticationEntryPoint theo content negotiation để API trả 401 còn trình duyệt nhận redirect.
+Do not assume the default `/login` URL if the application changed `loginPage`, or configured `AuthenticationEntryPoint` via content negotiation so APIs return 401 while browsers receive a redirect.
 
-### 5.3. Đăng nhập thành công và thất bại
+### 5.3. Successful and Failed Login
 
-Với formLogin() mặc định và tài khoản mai/secret, formLogin() của Spring Security Test tạo request đăng nhập, bao gồm CSRF token hợp lệ:
+With default `formLogin()` and account `mai/secret`, Spring Security Test's `formLogin()` builds the login request, including a valid CSRF token:
 
 ```java
 @Test
@@ -321,18 +321,18 @@ void failedFormLoginLeavesUserUnauthenticated() throws Exception {
 }
 ```
 
-Với success handler mặc định, đăng nhập thành công thường chuyển tới request đã được lưu trước đó hoặc / nếu không có request lưu. Vì vậy không nên luôn kỳ vọng redirectedUrl("/") nếu test đã thực hiện request được bảo vệ trước đó trong cùng session. Failure handler mặc định thường chuyển tới /login?error, nhưng handler tùy chỉnh có thể trả JSON, status hoặc URL khác.
+With the default success handler, successful login typically redirects to a previously saved request or `/` if none exists. Thus, do not always expect `redirectedUrl("/")` if the test already hit a protected URL in the same session. The default failure handler typically redirects to `/login?error`, though a custom handler may return JSON, a different status, or another URL.
 
-Nếu mục tiêu chỉ là xác nhận đăng nhập thành công, status().is3xxRedirection() kết hợp authenticated().withUsername("mai") thường ổn định hơn việc khẳng định một URL redirect không thuộc hợp đồng của ứng dụng.
+If your goal is only to confirm login succeeded, `status().is3xxRedirection()` combined with `authenticated().withUsername("mai")` is usually more stable than asserting a redirect URL that is not part of the application's contract.
 
-## 6. Resource server Bearer token: phân biệt 401 và 403
+## 6. Bearer Token Resource Server: Distinguishing 401 and 403
 
-API resource server thường dùng Bearer token. Hai tình huống phải được kiểm tra riêng:
+Resource server APIs typically use Bearer tokens. Two scenarios must be tested separately:
 
-- Chưa có token hoặc token không hợp lệ: không thiết lập được danh tính hợp lệ, thường là 401.
-- Token hợp lệ nhưng thiếu scope/authority cần thiết: đã xác thực, nhưng không được phép, thường là 403.
+- Missing or invalid token: no valid identity can be established, usually 401.
+- Valid token lacking a required scope/authority: authenticated, but not permitted, usually 403.
 
-Giả sử cấu hình resource server có rule:
+Suppose the resource server configuration has this rule:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -344,7 +344,7 @@ Giả sử cấu hình resource server có rule:
 )
 ```
 
-### 6.1. Không gửi Bearer token: 401
+### 6.1. Missing Bearer Token: 401
 
 ```java
 @Test
@@ -358,9 +358,9 @@ void missingBearerTokenReturns401() throws Exception {
 }
 ```
 
-### 6.2. JWT hợp lệ nhưng thiếu scope: 403
+### 6.2. Valid JWT Missing Scope: 403
 
-jwt() tạo danh tính JWT giả lập cho kiểm thử. Ví dụ này giả định resource server và endpoint /api/reports đã được cấu hình:
+`jwt()` creates a mock JWT identity for testing. This example assumes the resource server and `/api/reports` endpoint are configured:
 
 ```java
 @Test
@@ -382,19 +382,19 @@ void jwtWithoutRequiredScopeReturns403() throws Exception {
 }
 ```
 
-Đây là ví dụ điển hình cho 403 sau khi xác thực: matcher xác nhận token type và scope thực tế, trong khi status xác nhận policy đã từ chối request.
+This is a classic example of 403 after authentication: the matcher confirms the token type and actual scope, while the status confirms the policy rejected the request.
 
-### 6.3. Phân biệt thiếu token với token không hợp lệ
+### 6.3. Distinguishing a Missing Token from an Invalid Token
 
-Token hết hạn, chữ ký sai, issuer/audience không được chấp nhận hoặc token sai định dạng thường khiến authentication thất bại và trả 401 theo Bearer entry point. Token hợp lệ nhưng thiếu scope lại thường trả 403. Với default BearerTokenAccessDeniedHandler, header challenge có thể mang error="insufficient_scope"; nội dung chính xác phụ thuộc handler và phiên bản/cấu hình.
+Expired tokens, bad signatures, untrusted issuers/audiences, or malformed tokens typically fail authentication and return 401 per the Bearer entry point. A valid token lacking a scope usually returns 403. With the default `BearerTokenAccessDeniedHandler`, the challenge header may contain `error="insufficient_scope"`; exact details depend on the handler and version/configuration.
 
-jwt() không kiểm tra chữ ký hay validator của decoder. Muốn kiểm tra các trường hợp token sai chữ ký/hết hạn, phải gửi Bearer token qua filter chain với JwtDecoder và validator thực tế hoặc một decoder test được cấu hình để mô phỏng đúng các kết quả đó.
+`jwt()` does not run decoder signature checks or validators. To test invalid signatures or expired tokens, send a Bearer token through the filter chain with a real `JwtDecoder` and validator or a test decoder configured to simulate those outcomes accurately.
 
-## 7. CSRF: một nguyên nhân khác tạo 403
+## 7. CSRF: Another Cause of 403
 
-CSRF là ví dụ cho thấy 403 không phải lúc nào cũng do thiếu role. Với cấu hình mặc định, Spring Security bật CSRF protection cho các request thay đổi trạng thái. Một request POST thiếu CSRF token có thể bị CsrfFilter chặn trước khi controller thực thi.
+CSRF illustrates why 403 does not always mean a missing role. By default, Spring Security enables CSRF protection for state-changing requests. A `POST` request missing a CSRF token can be blocked by `CsrfFilter` before the controller executes.
 
-Giả sử endpoint POST /api/items yêu cầu người dùng đã xác thực:
+Suppose `POST /api/items` requires an authenticated user:
 
 ```java
 @PostMapping("/api/items")
@@ -403,7 +403,7 @@ ResponseEntity<Void> createItem() {
 }
 ```
 
-Kiểm tra request đã đăng nhập nhưng thiếu CSRF token:
+Test a logged-in request missing a CSRF token:
 
 ```java
 @Test
@@ -415,7 +415,7 @@ void authenticatedPostWithoutCsrfIsForbidden() throws Exception {
 }
 ```
 
-Sau đó thêm token hợp lệ:
+Then add a valid token:
 
 ```java
 @Test
@@ -428,24 +428,24 @@ void authenticatedPostWithCsrfCanReachController() throws Exception {
 }
 ```
 
-Test đầu chứng minh danh tính đã có nhưng request bị CSRF protection chặn. Test sau chứng minh khi cung cấp CSRF token hợp lệ, request có thể đi tới controller và nhận 201 Created.
+The first test proves an identity was present, yet the request was blocked by CSRF protection. The second test proves that when a valid CSRF token is provided, the request reaches the controller and receives 201 Created.
 
-Đối với API stateless dùng Bearer token trong header, chính sách CSRF thường được cấu hình khác với ứng dụng dùng cookie/session. Không mặc định tắt CSRF chỉ vì endpoint trả JSON; hãy dựa trên cách credentials được trình duyệt tự động gửi và threat model của ứng dụng.
+For stateless APIs using Bearer tokens in headers, CSRF policy is often configured differently from cookie/session applications. Do not blindly disable CSRF just because an endpoint returns JSON; base the decision on whether credentials are automatically sent by the browser and the application's threat model.
 
-## 8. Cấu hình handler làm thay đổi kết quả
+## 8. Handler Configuration Changes the Outcome
 
-### 8.1. Vai trò của AuthenticationEntryPoint và AccessDeniedHandler
+### 8.1. Roles of `AuthenticationEntryPoint` and `AccessDeniedHandler`
 
-Hai thành phần có nhiệm vụ khác nhau:
+The two components have distinct responsibilities:
 
-- AuthenticationEntryPoint: bắt đầu quy trình xác thực khi request chưa có danh tính hợp lệ. Ví dụ: trả 401, thêm WWW-Authenticate hoặc redirect tới login page.
-- AccessDeniedHandler: xử lý request đã được xác thực nhưng không có quyền, hoặc các trường hợp AccessDeniedException được chuyển tới handler. Handler mặc định của Servlet thường trả 403.
+- `AuthenticationEntryPoint`: initiates authentication when a request lacks a valid identity. Examples: returning 401, adding `WWW-Authenticate`, or redirecting to a login page.
+- `AccessDeniedHandler`: handles requests that are authenticated but unauthorized, or `AccessDeniedException` cases routed to the handler. The default Servlet handler typically returns 403.
 
-ExceptionTranslationFilter kết nối exception trong chuỗi filter với các thành phần xử lý phù hợp. Filter khác như CsrfFilter cũng có thể gọi access denied handling khi request vi phạm CSRF.
+`ExceptionTranslationFilter` connects exceptions in the filter chain to the appropriate handlers. Other filters such as `CsrfFilter` can also invoke access denied handling when a request violates CSRF rules.
 
-### 8.2. Cấu hình handler cho API
+### 8.2. Configuring Handlers for an API
 
-Ví dụ một API muốn trả status thay vì trang HTML:
+Example of an API that returns status codes instead of HTML pages:
 
 ```java
 http.exceptionHandling(exceptions -> exceptions
@@ -456,25 +456,25 @@ http.exceptionHandling(exceptions -> exceptions
 );
 ```
 
-Khi handler được tùy chỉnh, status và body có thể khác mặc định. Hãy viết test theo hợp đồng API mà handler tạo ra: status, content type, JSON error code, correlation id hoặc header challenge nếu có.
+When handlers are customized, status codes and response bodies may differ from defaults. Write tests according to the API contract produced by the handlers: status, content type, JSON error code, correlation id, or challenge header if applicable.
 
-### 8.3. Một ứng dụng có thể phục vụ cả HTML và API
+### 8.3. A Single Application Serving Both HTML and APIs
 
-Nếu cùng một ứng dụng phục vụ trình duyệt và REST API, có thể cần login redirect cho HTML nhưng trả 401 cho API. Điều này có thể được triển khai bằng nhiều SecurityFilterChain, các AuthenticationEntryPoint khác nhau hoặc request matcher/content negotiation.
+If one application serves both browsers and REST APIs, it may need a login redirect for HTML while returning 401 for APIs. This can be implemented with multiple `SecurityFilterChain` beans, distinct `AuthenticationEntryPoint` instances, or request matchers/content negotiation.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
-- Request Accept: text/html vào /account/**: redirect tới /signin.
-- Request Accept: application/json vào /api/**: trả 401 với JSON error.
-- Người dùng đã xác thực nhưng thiếu quyền: trả 403 theo chính sách API/web đã chọn.
+- Request with `Accept: text/html` to `/account/**`: redirects to `/signin`.
+- Request with `Accept: application/json` to `/api/**`: returns 401 with a JSON error.
+- Authenticated user lacking authority: returns 403 per the chosen API/web policy.
 
-Khi test, gửi đúng header và URL như client thật. Không kiểm tra redirect khi request đang được cấu hình đi qua API entry point; cũng không mong JSON 401 nếu request HTML được chuyển tới login page.
+When testing, send the exact headers and URLs a real client would send. Do not assert a redirect when the request goes through an API entry point; likewise, do not expect JSON 401 if an HTML request redirects to the login page.
 
-## 9. Thiết kế assertion ổn định cho status và redirect
+## 9. Writing Stable Assertions for Status and Redirects
 
-### 9.1. Kiểm tra redirect
+### 9.1. Checking Redirects
 
-Dùng status().is3xxRedirection() khi mọi redirect hợp lệ theo hợp đồng. Nếu cần đích cụ thể, thêm redirectedUrl(...):
+Use `status().is3xxRedirection()` when any redirect satisfies the contract. If a specific target is required, add `redirectedUrl(...)`:
 
 ```java
 mockMvc.perform(get("/account/profile")
@@ -483,11 +483,11 @@ mockMvc.perform(get("/account/profile")
        .andExpect(redirectedUrl("/signin"));
 ```
 
-Nếu ứng dụng thêm query string hoặc dùng nhiều đích hợp lệ, có thể dùng redirectedUrlPattern(...) hoặc kiểm tra header Location với matcher phù hợp. Tránh khẳng định URL tuyệt đối chứa host/port nếu chúng không phải một phần hợp đồng.
+If the application adds query strings or allows multiple valid targets, you can use `redirectedUrlPattern(...)` or inspect the `Location` header with an appropriate matcher. Avoid asserting absolute URLs containing host/port unless they are part of the contract.
 
-### 9.2. Kiểm tra WWW-Authenticate
+### 9.2. Checking `WWW-Authenticate`
 
-Header challenge là một phần quan trọng của giao thức xác thực:
+The challenge header is an important part of the authentication protocol:
 
 ```java
 mockMvc.perform(get("/api/me"))
@@ -495,11 +495,11 @@ mockMvc.perform(get("/api/me"))
        .andExpect(header().exists(HttpHeaders.WWW_AUTHENTICATE));
 ```
 
-Nếu API cam kết dùng HTTP Basic hoặc Bearer, có thể xác nhận scheme bắt đầu bằng Basic hoặc Bearer. Chỉ kiểm tra toàn bộ challenge string khi realm, error code và tham số đã được cố định trong cấu hình ứng dụng.
+If the API commits to HTTP Basic or Bearer, you can assert that the scheme starts with `Basic` or `Bearer`. Only assert the entire challenge string when the realm, error code, and parameters are fixed in the application configuration.
 
-### 9.3. Kiểm tra content type và body
+### 9.3. Checking Content Type and Body
 
-API thường có error response theo hợp đồng riêng:
+APIs often define custom error response contracts:
 
 ```java
 mockMvc.perform(get("/api/me")
@@ -509,54 +509,54 @@ mockMvc.perform(get("/api/me")
        .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
 ```
 
-Đoạn này giả định AuthenticationEntryPoint tùy chỉnh của ứng dụng tạo JSON với trường code. Entry point mặc định của Basic không nhất thiết trả body JSON đó. Chỉ thêm assertion về body khi ứng dụng đã định nghĩa response contract tương ứng.
+This snippet assumes the application's custom `AuthenticationEntryPoint` produces JSON with a `code` field. The default Basic entry point does not necessarily return that JSON body. Only add body assertions when the application defines a matching response contract.
 
-## 10. Ma trận chọn kết quả kỳ vọng
+## 10. Matrix for Choosing Expected Outcomes
 
-| Cơ chế / tình huống | Status thường gặp | Matcher bảo mật | Assertion bổ sung hữu ích |
+| Mechanism / Scenario | Typical Status | Security Matcher | Useful Additional Assertions |
 | --- | --- | --- | --- |
-| HTTP Basic, không có credentials | 401 | unauthenticated() | Header WWW-Authenticate: Basic |
-| HTTP Basic, credentials sai | 401 | unauthenticated() | Challenge Basic |
-| HTTP Basic, đúng credentials và đủ quyền | 200 | authenticated().withUsername(...) | Role/authority và response body |
-| HTTP Basic, đúng credentials nhưng thiếu role | 403 | authenticated() | Username và role hiện có |
-| Form login, anonymous truy cập trang bảo vệ | 302 | unauthenticated() | Redirect URL login |
-| Form login thành công | Thường 302 | authenticated() | Username và request đích sau login nếu cần |
-| Bearer token thiếu/không hợp lệ | 401 | unauthenticated() | Challenge Bearer |
-| JWT hợp lệ nhưng thiếu scope | 403 | authenticated() | JwtAuthenticationToken và scope hiện có |
-| POST thiếu CSRF token | Thường 403 | Có thể authenticated() nếu request có danh tính | Thử lại với .with(csrf()) |
-| Endpoint permitAll() | Có thể 200 | Có thể unauthenticated() | Body/status theo endpoint |
+| HTTP Basic, no credentials | 401 | `unauthenticated()` | `WWW-Authenticate: Basic` header |
+| HTTP Basic, wrong credentials | 401 | `unauthenticated()` | Basic challenge |
+| HTTP Basic, valid credentials and sufficient authority | 200 | `authenticated().withUsername(...)` | Roles/authorities and response body |
+| HTTP Basic, valid credentials but missing role | 403 | `authenticated()` | Username and current role |
+| Form login, anonymous visits protected page | 302 | `unauthenticated()` | Login redirect URL |
+| Form login succeeds | Usually 302 | `authenticated()` | Username and post-login target URL if needed |
+| Missing/invalid Bearer token | 401 | `unauthenticated()` | Bearer challenge |
+| Valid JWT missing scope | 403 | `authenticated()` | `JwtAuthenticationToken` and current scopes |
+| POST missing CSRF token | Usually 403 | May be `authenticated()` if request has an identity | Retry with `.with(csrf())` |
+| `permitAll()` endpoint | May be 200 | May be `unauthenticated()` | Endpoint-specific body/status |
 
-Các status trong bảng là cấu hình thường gặp. AuthenticationEntryPoint, AccessDeniedHandler, login handlers, request cache và filter tùy chỉnh có thể thay đổi kết quả. Điều quan trọng là test phải thể hiện đúng chính sách đã chọn.
+The statuses in this table represent common configurations. `AuthenticationEntryPoint`, `AccessDeniedHandler`, login handlers, request cache, and custom filters can alter the result. What matters is that tests accurately reflect the chosen policy.
 
-## 11. Lỗi thường gặp khi kiểm thử
+## 11. Common Testing Pitfalls
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| Anonymous nhận redirect nhưng test mong 401 | Endpoint thuộc web/form-login chain | Kiểm tra formLogin, entry point và request matcher |
-| API trả 302 ngoài mong đợi | Request bị áp dụng login entry point hoặc chain web | Kiểm tra filter chain, Accept header và entry point |
-| User thường trả 403 nhưng matcher unauthenticated() fail | Request đã xác thực, chỉ thiếu authority | Dùng authenticated() và kiểm tra role/scope |
-| Request thiếu CSRF trả 403 dù có user | CsrfFilter chặn request trước controller | Thêm .with(csrf()) cho ca business flow; giữ test thiếu token để xác nhận bảo vệ |
-| Header challenge không khớp chuỗi cố định | Realm, error parameters hoặc handler khác nhau | Chỉ kiểm tra scheme/field thuộc hợp đồng |
-| Test form login redirect sai URL | Request cache, login page hoặc success/failure handler tùy chỉnh | Xác nhận handler và request session thực tế |
-| Mock JWT trả 403, token thật lại trả 401 | Mock bỏ qua decoder/validator | Viết test Bearer token đi qua resource server thực tế |
-| Status đúng nhưng response body sai | Entry point/handler tạo payload khác hợp đồng | Assert content type và error code riêng |
+| Anonymous receives a redirect when the test expected 401 | Endpoint belongs to a web/form-login chain | Check `formLogin`, entry point, and request matchers |
+| API unexpectedly returns 302 | Request hit a login entry point or web filter chain | Check filter chain order, `Accept` header, and entry point |
+| Regular user gets 403 but `unauthenticated()` matcher fails | Request is authenticated, just missing authority | Use `authenticated()` and assert role/scope |
+| Request missing CSRF returns 403 even with a user | `CsrfFilter` blocked the request before the controller | Add `.with(csrf())` for business-flow tests; keep a missing-token test to verify protection |
+| Challenge header fails exact string match | Realm, error parameters, or handlers differ | Assert only the scheme/fields defined by the contract |
+| Form login test redirects to the wrong URL | Request cache, login page, or custom success/failure handlers | Verify the configured handler and actual session requests |
+| Mock JWT returns 403 while real token returns 401 | Mock bypasses decoder/validator | Write a Bearer token test exercising the real resource server |
+| Status is right but response body is wrong | Entry point/handler produces a payload outside the contract | Assert content type and error code explicitly |
 
-Một test tốt không chỉ kiểm tra con số status. Nó phải làm rõ **request đang ở trạng thái xác thực nào, bị chặn tại giai đoạn nào, và client nhận được phản hồi gì**.
+A good test does more than check a status number. It clarifies **what authentication state the request is in, at which stage it was blocked, and what response the client receives**.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Dùng ví dụ HTTP Basic và form login ở trên để thực hiện:
+Using the HTTP Basic and form login examples above, complete the following:
 
-1. Viết test anonymous gọi /api/me bằng HTTP Basic, xác nhận 401, unauthenticated() và header WWW-Authenticate bắt đầu bằng Basic.
-2. Viết test user mai có role USER gọi /api/admin/report, xác nhận 403 và authenticated().withUsername("mai").withRoles("USER").
-3. Tạo một SecurityFilterChain form login với login page /signin. Viết test truy cập /account/profile khi anonymous và xác nhận redirect tới /signin.
-4. Viết test form login thành công và thất bại. Kiểm tra trạng thái xác thực và URL redirect theo success/failure handler đã cấu hình.
-5. Với resource server, phân biệt request thiếu Bearer token (401) và JWT giả lập có SCOPE_report:write nhưng thiếu SCOPE_report:read (403).
-6. Với POST /api/items, kiểm tra danh tính đã đăng nhập nhưng thiếu CSRF token, sau đó thêm .with(csrf()) và xác nhận request tới được controller.
+1. Write an anonymous test calling `/api/me` under HTTP Basic, asserting `401`, `unauthenticated()`, and a `WWW-Authenticate` header starting with `Basic`.
+2. Write a test where user `mai` with role `USER` calls `/api/admin/report`, asserting `403` and `authenticated().withUsername("mai").withRoles("USER")`.
+3. Create a form-login `SecurityFilterChain` with login page `/signin`. Write a test accessing `/account/profile` anonymously and assert the redirect to `/signin`.
+4. Write tests for both successful and failed form login. Assert the authentication state and redirect URL matching your configured success/failure handlers.
+5. For a resource server, distinguish a request missing a Bearer token (`401`) from a mocked JWT having `SCOPE_report:write` but missing `SCOPE_report:read` (`403`).
+6. For `POST /api/items`, test a logged-in identity missing a CSRF token, then add `.with(csrf())` and confirm the request reaches the controller.
 
-**Tiêu chí hoàn thành:** Người học giải thích được vai trò của AuthenticationEntryPoint và AccessDeniedHandler, chọn đúng giữa 401, 403 và redirect theo cấu hình, đồng thời viết assertion kết hợp status, authentication, header/location và response body khi cần.
+**Completion criteria:** The learner can explain the roles of `AuthenticationEntryPoint` and `AccessDeniedHandler`, choose accurately among `401`, `403`, and redirects based on configuration, and write assertions combining status, authentication, headers/location, and response body where needed.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Security — Exception Translation](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security — Authentication Entry Point](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)

@@ -1,20 +1,20 @@
-# Đo độ trễ, thông lượng và số yêu cầu LDAP thực tế
+# Measuring Latency, Throughput, and Actual LDAP Request Count
 
-Khi ứng dụng dùng **Spring Data LDAP** để đọc người dùng, nhóm hoặc cập nhật entry, thời gian trả lời chậm có thể đến từ kết nối mạng, bước lấy kết nối, xử lý ở máy chủ LDAP, số lần truy vấn, kích thước kết quả hoặc chính phần ánh xạ entry thành đối tượng Java. Chỉ quan sát rằng `repository.findByUid(...)` “chạy mất 100 ms” chưa đủ để biết phải tối ưu ở đâu.
+When an application uses **Spring Data LDAP** to read users, groups, or update entries, slow response times can stem from the network connection, connection acquisition, LDAP server processing, query count, result size, or the mapping of entries into Java objects itself. Merely observing that `repository.findByUid(...)` "takes 100 ms" is not enough to know where to optimize.
 
-Trong chương **Hiệu năng**, bài học này hướng dẫn đo ba đại lượng nền tảng: **độ trễ**, **thông lượng** và **số yêu cầu LDAP thực tế**. Mục tiêu là thiết lập phép đo có thể kiểm chứng từ ứng dụng Java tới dịch vụ thư mục, giải thích đúng DN, `objectClass`, schema, phạm vi tìm kiếm và số entry trả về; sau đó dùng bằng chứng để quyết định có cần điều chỉnh repository, `LdapTemplate`, kết nối hay truy vấn không.
+In the **Performance** chapter, this lesson guides you through measuring three foundational metrics: **latency**, **throughput**, and **actual LDAP request count**. The goal is to establish verifiable measurements from the Java application to the directory service, properly accounting for DN, `objectClass`, schema, search scope, and returned entry count; and then use that evidence to decide whether to tune repositories, `LdapTemplate`, connections, or queries.
 
-## 1. Đặt câu hỏi đo lường trước khi tối ưu
+## 1. Formulate Measurement Questions Before Optimizing
 
-Giả sử API `GET /users/{uid}` của một ứng dụng:
+Suppose an application's `GET /users/{uid}` API:
 
-1. Nhận HTTP request.
-2. Tra cứu tài khoản theo `uid` trong LDAP.
-3. Đọc nhóm của người dùng để xác định quyền.
-4. Ánh xạ LDAP entry về Java object.
-5. Trả JSON cho client.
+1. Receives an HTTP request.
+2. Looks up the account by `uid` in LDAP.
+3. Reads the user's groups to determine permissions.
+4. Maps the LDAP entry to a Java object.
+5. Returns JSON to the client.
 
-Một lần gọi API có thể phát sinh **nhiều thao tác LDAP**. Nếu mỗi nhóm lại cần một lookup bổ sung, độ trễ tăng lên cùng số nhóm; nếu dùng cơ chế phân trang, một tìm kiếm logic có thể tạo nhiều lần gửi yêu cầu search tới LDAP server. Ngược lại, khi đã dùng kết nối tái sử dụng, có thể không phát sinh thao tác bind mới ở mỗi request.
+A single API call can generate **multiple LDAP operations**. If each group requires an additional lookup, latency increases with the number of groups; if paging is used, one logical search can generate multiple search requests sent to the LDAP server. Conversely, when connection reuse is active, no new bind operation may occur on every request.
 
 ```text
 Client
@@ -22,103 +22,103 @@ Client
   ▼
 HTTP Controller ─── Service ─── Repository / LdapTemplate
                           │
-                          ├── LDAP search: người dùng
-                          ├── LDAP search: nhóm
-                          └── LDAP search: nhóm bổ sung (nếu có)
+                          ├── LDAP search: user
+                          ├── LDAP search: groups
+                          └── LDAP search: additional groups (if any)
                                             │
                                             ▼
                                  LDAP directory server
 ```
 
-Để đo có ý nghĩa, mỗi lần thực nghiệm phải nêu rõ: **nghiệp vụ đang đo**, **biên đo**, **loại thao tác LDAP**, **tập dữ liệu**, **cường độ tải**, **thời gian quan sát** và **điều kiện kết nối**.
+To make measurements meaningful, each experiment must clearly state: **the business operation being measured**, **measurement boundaries**, **LDAP operation types**, **dataset**, **load intensity**, **observation window**, and **connection conditions**.
 
-## 2. Ba đại lượng phải phân biệt
+## 2. Three Metrics That Must Be Distinguished
 
-| Đại lượng | Định nghĩa | Đơn vị thường dùng | Trả lời câu hỏi |
+| Metric | Definition | Common Units | Question Answered |
 |---|---|---|---|
-| Độ trễ (latency) | Thời gian từ lúc bắt đầu tới lúc kết thúc một thao tác theo biên đã chọn | ms, s | Một lời gọi mất bao lâu? |
-| Thông lượng (throughput) | Số thao tác hoàn tất trong một khoảng thời gian | requests/s, LDAP operations/s | Hệ thống xử lý được bao nhiêu thao tác mỗi giây? |
-| Số yêu cầu LDAP thực tế | Số thao tác giao thức được client gửi tới directory server trong cửa sổ đo | search, bind, modify, ... | Một nghiệp vụ đã tạo bao nhiêu tương tác LDAP? |
+| Latency | Time from the start to the end of an operation within the chosen boundary | ms, s | How long does one call take? |
+| Throughput | Number of completed operations within a time interval | requests/s, LDAP operations/s | How many operations per second can the system handle? |
+| Actual LDAP request count | Number of protocol operations sent by the client to the directory server in the measurement window | search, bind, modify, ... | How many LDAP interactions did one business operation generate? |
 
-Ngoài ra cần đo **tỷ lệ lỗi**, **số entry trả về**, **kích thước response**, **số kết nối**, **hàng đợi chờ kết nối**, **timeout** và **cường độ truy cập đồng thời** để giải thích ba đại lượng trên.
+You should also measure **error rate**, **number of entries returned**, **response size**, **connection count**, **connection wait queue**, **timeouts**, and **concurrency** to explain the three metrics above.
 
-### 2.1. Độ trễ: trung bình chưa đủ
+### 2.1. Latency: Averages Are Not Enough
 
-Với `N` phép đo thời gian `t₁, t₂, ..., tₙ`:
+Given `N` timing measurements `t₁, t₂, ..., tₙ`:
 
 ```text
-Độ trễ trung bình = (t₁ + t₂ + ... + tₙ) / N
+Average latency = (t₁ + t₂ + ... + tₙ) / N
 ```
 
-Thường theo dõi thêm **p50**, **p95** và **p99**. Nếu p95 = 120 ms, có thể hiểu khoảng 95% phép đo hoàn tất trong **không quá** 120 ms, theo cách định nghĩa percentile của hệ thống đo. p99 mô tả phần đuôi chậm, hữu ích khi một số ít yêu cầu bị trì hoãn rất lâu. Những percentile này phải được tính từ dữ liệu đủ lớn trong cùng giai đoạn đo; p99 từ vài chục mẫu thường không đáng tin.
+Usually you should also track **p50**, **p95**, and **p99**. If p95 = 120 ms, it means roughly 95% of measurements complete in **no more than** 120 ms, according to the measurement system's percentile definition. p99 describes the slow tail, which is useful when a small fraction of requests experience very long delays. These percentiles must be computed from a sufficiently large dataset within the same measurement window; p99 from just a few dozen samples is usually unreliable.
 
-Ví dụ minh họa (không phải kết quả đo thật):
+Illustrative example (not real measurement data):
 
-| Thước đo | LDAP lookup trong ứng dụng | Toàn bộ HTTP request |
+| Metric | LDAP lookup in application | Full HTTP request |
 |---|---:|---:|
 | p50 | 18 ms | 35 ms |
 | p95 | 68 ms | 110 ms |
 | p99 | 145 ms | 260 ms |
 
-Không lấy p95 của từng bước cộng lại để suy ra p95 toàn tuyến: các bước có phân phối và tương quan khác nhau. Hãy đo **toàn bộ đường đi** nếu mục tiêu là SLO của API.
+Do not sum the p95 of individual steps to infer the end-to-end p95: steps have different distributions and correlations. Measure the **entire path** if your goal is an API SLO.
 
-### 2.2. Thông lượng: cần nói rõ đang đếm gì
+### 2.2. Throughput: Specify What Is Being Counted
 
 ```text
-Thông lượng = Số thao tác hoàn tất / Thời gian quan sát (giây)
+Throughput = Completed operations / Observation duration (seconds)
 ```
 
-Ví dụ trong một cửa sổ ổn định 60 giây:
+For example, in a steady 60-second window:
 
-- Hoàn tất 1.200 HTTP request ⇒ **20 HTTP requests/s**.
-- Máy chủ LDAP ghi nhận 3.000 thao tác từ luồng tải đang thử ⇒ **50 LDAP operations/s**.
-- Trung bình mỗi HTTP request tạo **3.000 / 1.200 = 2,5 thao tác LDAP**.
+- 1,200 HTTP requests completed ⇒ **20 HTTP requests/s**.
+- The LDAP server recorded 3,000 operations from the load stream under test ⇒ **50 LDAP operations/s**.
+- On average, each HTTP request generated **3,000 / 1,200 = 2.5 LDAP operations**.
 
-Ba con số này chỉ liên hệ trực tiếp khi toàn bộ 3.000 thao tác LDAP thực sự thuộc đúng 1.200 request đó, không bị lẫn traffic nền, hoạt động quản trị hoặc client khác. Vì vậy, phải xác định cách lọc/correlation nguồn đo.
+These three numbers are directly related only when all 3,000 LDAP operations truly belong to those exact 1,200 requests, without background traffic, administrative activity, or other clients mixed in. Therefore, you must define how to filter and correlate measurement sources.
 
-**Throughput cao không đồng nghĩa hiệu năng tốt** nếu tỷ lệ lỗi, độ trễ p99 hoặc số lần timeout tăng. Khi đo tải, công bố cả throughput thành công lẫn tổng số thao tác hoàn tất, đồng thời theo dõi tỷ lệ lỗi riêng.
+**High throughput does not mean good performance** if error rates, p99 latency, or timeout counts increase. During load testing, report both successful throughput and total completed operations, while tracking error rates separately.
 
-### 2.3. “Số yêu cầu LDAP” có nhiều cách đếm
+### 2.3. "LDAP Request Count" Can Be Counted in Multiple Ways
 
-| Đơn vị được đếm | Ví dụ | Có đại diện cho yêu cầu LDAP thực tế không? |
+| Unit Counted | Example | Does It Represent Actual LDAP Requests? |
 |---|---|---|
-| HTTP request | `GET /users/u1001` | Không; có thể không có hoặc có nhiều thao tác LDAP |
-| Lần gọi repository | `findByUid(...)` | Không chắc; một method không bảo đảm đúng một thao tác giao thức |
-| Lần gọi `LdapTemplate` | `find(query, Person.class)` | Chỉ đo lời gọi client ở mức API; có thể có thêm bind, referral, page, retry |
-| LDAP search operation trên dây | Search request theo LDAP protocol | Có, với loại thao tác **search** |
-| LDAP bind/modify/add/delete/compare/modifyDN | Các thao tác giao thức khác | Có, nhưng phải thống nhất chúng có được đưa vào tổng hay không |
-| Entry tìm được | `nentries=400` | Không; một search có thể trả nhiều entry |
-| Dòng log của server | Một dòng SEARCH và một dòng RESULT | Không; có thể là hai dòng cho cùng một operation |
+| HTTP request | `GET /users/u1001` | No; may involve zero or multiple LDAP operations |
+| Repository call | `findByUid(...)` | Not necessarily; one method does not guarantee exactly one protocol operation |
+| `LdapTemplate` call | `find(query, Person.class)` | Only measures client API-level calls; there may also be binds, referrals, pages, retries |
+| LDAP search operation on the wire | Search request per LDAP protocol | Yes, for the **search** operation type |
+| LDAP bind/modify/add/delete/compare/modifyDN | Other protocol operations | Yes, but you must agree on whether they are included in the total |
+| Entries found | `nentries=400` | No; a single search can return many entries |
+| Server log lines | One SEARCH line and one RESULT line | No; these may be two lines for the same operation |
 
-Một **LDAP search** có thể trả 0, 1 hoặc hàng nghìn entry; số entry và số search request là hai số khác nhau. Nếu phân trang ở phía LDAP, client thường phát sinh **một search request cho mỗi trang**. Nếu tìm kiếm kéo theo referral tới server khác hoặc retry khi lỗi, tổng số thao tác trên tất cả máy chủ cũng có thể cao hơn số lời gọi Java.
+One **LDAP search** can return 0, 1, or thousands of entries; the entry count and the search request count are two different numbers. With LDAP-side paging, the client typically issues **one search request per page**. If a search triggers referrals to other servers or retries on failure, the total number of operations across all servers can also be higher than the number of Java calls.
 
-Hãy đặt tên metric theo đúng thực thể đang đếm, ví dụ `ldap.client.logical.calls` và `ldap.server.search.operations`, thay vì dùng tên mơ hồ như `ldap.requests`.
+Name metrics after the exact entity being counted, such as `ldap.client.logical.calls` and `ldap.server.search.operations`, rather than vague names like `ldap.requests`.
 
-## 3. Định nghĩa biên đo và chia độ trễ theo tầng
+## 3. Define Measurement Boundaries and Break Down Latency by Layer
 
-Đối với ứng dụng Java, nên chọn ít nhất ba biên đo:
+For a Java application, choose at least three measurement boundaries:
 
-1. **End-to-end API:** từ lúc request tới ứng dụng đến lúc response hoàn tất. Bao gồm logic nghiệp vụ, LDAP và serialization.
-2. **LDAP client call:** bao quanh lời gọi repository hoặc `LdapTemplate`; bao gồm phần xử lý ở client, lấy kết nối nếu có, giao tiếp mạng, chờ server và ODM mapping.
-3. **LDAP server operation:** thời gian server xử lý search/modify theo cơ chế đo của server. Không nhất thiết bao gồm toàn bộ RTT mạng và thời gian ứng dụng ánh xạ kết quả.
+1. **End-to-end API:** from when the request arrives at the application until the response completes. Includes business logic, LDAP, and serialization.
+2. **LDAP client call:** wraps the repository or `LdapTemplate` call; includes client-side processing, connection acquisition if any, network communication, waiting for the server, and ODM mapping.
+3. **LDAP server operation:** the time the server spends processing the search/modify according to the server's measurement mechanism. Does not necessarily include full network RTT and application-side result mapping time.
 
 ```text
 |<---------------------- API latency ---------------------->|
-   xác thực       xử lý nghiệp vụ        serialize response
+   auth            business logic         serialize response
                     |<--- LDAP client latency --->|
-                      lấy context / connection
-                      |<-- mạng + server + mạng -->|
+                      acquire context / connection
+                      |<-- network + server + network -->|
                                 |<server time>|
-                                ánh xạ LDAP entry → Java object
+                                map LDAP entry → Java object
 ```
 
-Sơ đồ chỉ minh họa các thành phần thời gian; từng bước có thể chồng lấn hoặc xen kẽ. Nếu chỉ đo `LdapTemplate.find(...)`, bạn có thể biết lời gọi LDAP ở phía ứng dụng chậm, nhưng **chưa thể kết luận LDAP server chậm**. Cần đối chiếu thời gian xử lý tại server, số kết nối, trạng thái mạng và profile của JVM.
+The diagram only illustrates the timing components; individual steps can overlap or interleave. If you only measure `LdapTemplate.find(...)`, you can tell that the application-side LDAP call is slow, but **you cannot yet conclude that the LDAP server is slow**. You need to cross-check server processing time, connection counts, network status, and JVM profiling.
 
-Khi đo một thao tác trong code Java, ưu tiên đồng hồ **monotonic** (`System.nanoTime()` hoặc `Micrometer Timer`) thay vì lấy chênh lệch `System.currentTimeMillis()`, vì đồng hồ lịch có thể bị hiệu chỉnh. Với các log giữa nhiều máy chủ, nên đồng bộ thời gian hệ thống và dùng correlation ID; chênh lệch timestamp không chính xác nếu đồng hồ lệch nhau.
+When measuring an operation in Java code, prefer a **monotonic** clock (`System.nanoTime()` or a `Micrometer Timer`) rather than subtracting `System.currentTimeMillis()`, because wall-clock time can be adjusted. For logs across multiple hosts, synchronize system clocks and use a correlation ID; timestamp differences are inaccurate if clocks drift.
 
-## 4. Gắn metric vào Spring Data LDAP ở mức ứng dụng
+## 4. Instrument Spring Data LDAP at the Application Level
 
-Giả sử thư mục có các entry `inetOrgPerson` dưới `ou=people,dc=example,dc=org`; ứng dụng cấu hình `LdapContextSource` với base `dc=example,dc=org`. Một entity ODM tối giản:
+Suppose the directory has `inetOrgPerson` entries under `ou=people,dc=example,dc=org`, and the application configures `LdapContextSource` with base `dc=example,dc=org`. A minimal ODM entity:
 
 ```java
 import javax.naming.Name;
@@ -148,7 +148,7 @@ public class DirectoryPerson {
 }
 ```
 
-Đo thời gian một truy vấn bằng **Micrometer `Timer`**:
+Measure query execution time with **Micrometer `Timer`**:
 
 ```java
 import java.util.List;
@@ -195,88 +195,88 @@ public class DirectoryLookupService {
 }
 ```
 
-Mỗi lần phương thức kết thúc, `Timer` lưu **số phép đo**, **tổng thời gian** và dữ liệu phân phối theo cấu hình hệ thống metric. Để lấy p95/p99 từ hệ thống giám sát, cần cấu hình histogram/SLO phù hợp với backend được dùng; không phải mọi exporter đều có sẵn percentile mặc định.
+Each time the method finishes, `Timer` records the **measurement count**, **total time**, and distribution data according to the metrics system configuration. To obtain p95/p99 from the monitoring system, configure histograms/SLOs appropriate for the backend in use; not every exporter provides percentiles by default.
 
-Ở đây, nhãn `operation=search_by_uid` chỉ ra **loại nghiệp vụ**; `outcome` phân biệt thành công/lỗi. Đừng gắn trực tiếp giá trị `uid`, DN, email hoặc filter đầy đủ thành nhãn metric: chúng vừa có thông tin nhạy cảm vừa tạo **cardinality rất cao**. Cũng không nên log nguyên văn mật khẩu bind.
+Here, the `operation=search_by_uid` tag indicates the **operation type**; `outcome` distinguishes success/error. Do not attach raw `uid`, DN, email, or full filter values directly as metric tags: they contain sensitive information and create **very high cardinality**. Also, never log bind passwords verbatim.
 
-**Giới hạn của phép đo này:** `Timer.count()` là số lần gọi `findByUid` được đo, **không phải** số LDAP search/bind thực sự trên mạng. Để xác nhận số request giao thức, cần nguồn dữ liệu khác ở phần tiếp theo.
+**Limitation of this measurement:** `Timer.count()` is the number of measured calls to `findByUid`, **not** the actual number of LDAP search/bind operations on the network. To confirm the protocol request count, use the other data sources in the next section.
 
-Đo repository tương tự: đặt `Timer` ở service gọi `LdapRepository`. Nếu muốn phân rã kỹ hơn, đặt instrumentation tại tầng truy cập LDAP dùng chung, nhưng cần tránh đếm kép khi một service gọi nhiều method cùng lớp. Không tùy tiện thay thế hạ tầng Spring LDAP bằng wrapper tự chế nếu nó làm thay đổi xử lý kết nối, transaction hay exception.
+Measuring repositories is similar: place the `Timer` in the service calling `LdapRepository`. For finer breakdown, instrument a shared LDAP access layer, while avoiding double-counting when one service calls multiple methods in the same layer. Do not arbitrarily replace Spring LDAP infrastructure with custom wrappers if doing so alters connection handling, transactions, or exceptions.
 
-## 5. Đếm thao tác LDAP thực tế: đối chiếu phía client và server
+## 5. Count Actual LDAP Operations: Reconciling Client and Server Sides
 
-Khi câu hỏi là **“1.000 request nghiệp vụ đã tạo bao nhiêu LDAP search/bind/modify?”**, cần có số đo đáng tin từ đường giao tiếp LDAP:
+When the question is **"How many LDAP search/bind/modify operations did 1,000 business requests generate?"**, you need reliable counts from the LDAP communication path:
 
-| Nguồn quan sát | Thu được gì? | Giới hạn cần biết |
+| Observation Source | What You Get | Limitations to Know |
 |---|---|---|
-| Log truy cập của LDAP server | Thao tác `SEARCH`, `BIND`, `MODIFY`, kết quả, mã lỗi, có thể có thời gian | Cú pháp và khả năng log tùy loại server; phải lọc đúng client/cửa sổ |
-| Bộ đếm/monitoring của directory | Lưu lượng thao tác, số kết nối, lỗi, tài nguyên server | Có thể chỉ là tổng toàn server, thiếu nhãn theo ứng dụng |
-| Instrumentation ở tầng LDAP client | Lần gửi thao tác, retry, phân trang, referral nếu được công cụ ghi nhận đúng | Khả năng can thiệp tùy thư viện/provider; wrapper API không luôn nhìn thấy thao tác giao thức |
-| Network capture | Kết nối, kích thước và thời gian truyền tải | Khi dùng LDAPS/StartTLS, nội dung giao thức được mã hóa; không đọc được search/bind chỉ từ gói tin đã mã hóa |
-| Trace của ứng dụng | Mối liên hệ giữa HTTP request và lời gọi LDAP logic, thời gian từng span | Chỉ là số request LDAP thật nếu instrumentation thực sự bắt được từng thao tác protocol |
+| LDAP server access logs | `SEARCH`, `BIND`, `MODIFY` operations, results, error codes, possibly timing | Log syntax and capabilities vary by server; must filter by client/window |
+| Directory counters/monitoring | Operation rate, connection counts, errors, server resources | May only be server-wide totals without per-application tags |
+| LDAP client-layer instrumentation | Operations sent, retries, paging, referrals if captured properly by the tool | Interception capabilities depend on library/provider; API wrappers do not always see protocol operations |
+| Network capture | Connections, sizes, and transfer timing | With LDAPS/StartTLS, protocol payloads are encrypted; search/bind cannot be read from encrypted packets alone |
+| Application traces | Relationship between HTTP requests and logical LDAP calls, duration of each span | Reflects real LDAP request count only if instrumentation truly captures each protocol operation |
 
-Ví dụ trên **OpenLDAP** khi bật mức ghi log thống kê phù hợp, máy chủ có thể ghi các sự kiện biểu thị `conn`, `op`, `SEARCH` và `RESULT`. Hai dòng với cùng `conn/op` thường mô tả **một** search và kết quả tương ứng; không được cộng cả hai làm hai request. Với Active Directory, 389 Directory Server hoặc sản phẩm khác, tên trường, cách cấu hình log và độ đầy đủ khác nhau. Hãy dùng khả năng quan sát mà máy chủ cụ thể hỗ trợ.
+For example, on **OpenLDAP** with an appropriate statistics logging level enabled, the server can log events showing `conn`, `op`, `SEARCH`, and `RESULT`. Two lines with the same `conn/op` typically describe **one** search and its corresponding result; do not sum both as two requests. On Active Directory, 389 Directory Server, or other products, field names, log configuration, and completeness differ. Use the observability features supported by your specific server.
 
-Để có số lượng chính xác hơn, nên thực hiện:
+For more accurate counts, follow these steps:
 
-1. Chọn một **cửa sổ thời gian** rõ ràng, ví dụ 10 phút tải ổn định sau warm-up.
-2. Phân biệt client/ứng dụng bằng tài khoản bind, địa chỉ mạng, kết nối hoặc correlation được hệ thống hỗ trợ. Nếu nhiều ứng dụng dùng chung account/IP, chỉ lọc account/IP có thể vẫn sai.
-3. Đếm **operation** theo loại, dựa trên mã định danh operation trong log hoặc bộ đếm thích hợp; loại bỏ bản ghi kết quả trùng với bản ghi yêu cầu.
-4. Nếu có nhiều replica, referral hoặc proxy LDAP, tổng hợp đúng các server liên quan; một server đơn lẻ có thể không thấy toàn bộ request.
-5. So với số request nghiệp vụ và số lần gọi LDAP logic trong cùng cửa sổ. Ghi nhận traffic nền và các đợt đối soát khác.
-6. Xác minh tính hợp lý: số lượng search có khớp chiến lược lookup không? Có nhiều `BIND` bất thường? Có trang kết quả hoặc retry làm số operation tăng không?
+1. Choose a clear **time window**, such as 10 minutes of steady load after warm-up.
+2. Distinguish clients/applications by bind account, network address, connection, or system-supported correlation. If multiple applications share an account/IP, filtering by account/IP alone can still be inaccurate.
+3. Count **operations** by type using the operation identifier in logs or appropriate counters; deduplicate result records against request records.
+4. If there are multiple replicas, referrals, or LDAP proxies, aggregate across all relevant servers; a single server might not see all requests.
+5. Compare against the number of business requests and logical LDAP calls in the same window. Account for background traffic and other reconciliation jobs.
+6. Sanity-check the numbers: does the search count match the lookup strategy? Are there unusually many `BIND` operations? Are result paging or retries increasing the operation count?
 
-**Phân biệt `bind` với “người dùng đăng nhập”:** LDAP bind là thao tác xác thực/kết nối tới directory. Một pool kết nối có thể bind lúc tạo kết nối; một ứng dụng có thể xác thực người dùng qua bind riêng hoặc sử dụng cơ chế khác. Do đó, số LDAP bind không nhất thiết bằng số lần người dùng bấm đăng nhập.
+**Distinguish `bind` from "user login":** An LDAP bind is an authentication/connection operation to the directory. A connection pool may bind when creating connections; an application may authenticate users via a dedicated bind or use another mechanism. Therefore, the number of LDAP binds does not necessarily equal the number of times users click sign-in.
 
-### Ví dụ bảng đối chiếu có thể kiểm toán
+### Example of an Auditable Reconciliation Table
 
-Giả sử một bài kiểm tra trong đúng 60 giây và cô lập được traffic của ứng dụng:
+Suppose a test runs for exactly 60 seconds with application traffic isolated:
 
-| Phép đếm trong cùng cửa sổ | Giá trị minh họa |
+| Count in the Same Window | Illustrative Value |
 |---|---:|
-| HTTP request đã hoàn tất | 1.200 |
-| Lần gọi `findByUid` được ghi metric | 1.200 |
-| Search request LDAP tới các server liên quan | 2.400 |
-| Bind request LDAP | 80 |
+| Completed HTTP requests | 1,200 |
+| Recorded `findByUid` calls | 1,200 |
+| LDAP search requests to relevant servers | 2,400 |
+| LDAP bind requests | 80 |
 | Other LDAP operations | 20 |
-| Tổng LDAP operations | 2.500 |
-| LDAP operations / HTTP request | ~2,08 |
-| LDAP search operations / `findByUid` call | 2,0 |
+| Total LDAP operations | 2,500 |
+| LDAP operations / HTTP request | ~2.08 |
+| LDAP search operations / `findByUid` call | 2.0 |
 
-**Không kết luận vội:** `2,0 search/call` là dấu hiệu cần điều tra, không chứng minh method `findByUid` tự thực hiện hai search. Các search khác của cùng HTTP request, phân trang, lookup nhóm, retry hoặc traffic nền chưa lọc hết đều có thể tạo ra tỷ lệ đó. Cần trace/correlation và kiểm tra log để gán chính xác mỗi thao tác về nguồn.
+**Do not jump to conclusions:** `2.0 search/call` is a clue worth investigating, not proof that `findByUid` itself runs two searches. Other searches in the same HTTP request, paging, group lookups, retries, or unisolated background traffic can all produce that ratio. Use tracing/correlation and log inspection to attribute each operation accurately to its source.
 
-## 6. Đo thông lượng và độ trễ dưới tải tăng dần
+## 6. Measure Throughput and Latency Under Increasing Load
 
-Một phép đo đơn lẻ từ môi trường phát triển chỉ cho biết thời gian trong điều kiện hiện tại. Để hiểu hiệu năng ở tải thực tế, cần thiết kế thử nghiệm có thể lặp lại:
+A single measurement from a development environment only reflects timing under current conditions. To understand performance under realistic load, design a repeatable experiment:
 
-**Thiết lập môi trường:**
+**Environment setup:**
 
-- Dùng directory thử nghiệm với **schema, kích thước cây, objectClass, chỉ mục (index), kích thước nhóm và ACL** gần với môi trường sẽ vận hành. Giữ mật khẩu và dữ liệu cá nhân thật ngoài bộ thử.
-- Ghi rõ phiên bản ứng dụng, JVM, cấu hình `LdapContextSource`, base DN, filter, search scope, connection pooling, TLS, số replica và giới hạn size/time của LDAP server.
-- Phân loại truy vấn **tìm thấy 1 entry**, **không tìm thấy**, **trả nhiều entry**; dữ liệu thử phải đại diện để tránh đo toàn bộ trên một entry đã được cache.
-- Phân biệt thao tác chỉ đọc với ghi. Chỉ kiểm tra `add`/`modify`/`delete` trên dữ liệu và directory được phép dùng cho test.
+- Use a test directory with **schema, tree size, objectClasses, indexes, group sizes, and ACLs** close to the production environment. Keep real passwords and personal data out of the test dataset.
+- Document the application version, JVM, `LdapContextSource` configuration, base DN, filter, search scope, connection pooling, TLS, number of replicas, and LDAP server size/time limits.
+- Separate queries that **find 1 entry**, **find nothing**, and **return multiple entries**; test data must be representative to avoid measuring entirely against a single cached entry.
+- Separate read-only operations from writes. Only test `add`/`modify`/`delete` against datasets and directories designated for testing.
 
-**Kịch bản tải minh họa:**
+**Illustrative load scenario:**
 
-| Pha | Tải được phát | Thời gian đề xuất | Mục tiêu |
+| Phase | Generated Load | Suggested Duration | Goal |
 |---|---|---|---|
-| Warm-up | Tải thấp, ổn định | Vài phút | Ổn định JIT, pool kết nối và cache |
-| Baseline | 1–5 business requests/s | Đủ mẫu | Có số tham chiếu khi server chưa bão hòa |
-| Tăng tải | 10, 20, 40 requests/s (ví dụ) | Mỗi mức đủ lâu | Xem p95/p99, lỗi và thông lượng biến đổi |
-| Tải mục tiêu | Mức dự kiến vận hành | Nhiều phút liên tục | Kiểm tra đạt SLO ở tải mục tiêu |
-| Hồi phục | Giảm tải về baseline | Đủ thời gian | Kiểm tra timeout/hàng đợi và tài nguyên hồi phục |
+| Warm-up | Low, steady load | Several minutes | Stabilize JIT, connection pool, and caches |
+| Baseline | 1–5 business requests/s | Enough samples | Establish reference numbers when the server is unsaturated |
+| Ramp-up | 10, 20, 40 requests/s (example) | Long enough per step | Observe how p95/p99, errors, and throughput change |
+| Target load | Expected operating level | Several continuous minutes | Verify SLO compliance at target load |
+| Recovery | Drop load back to baseline | Enough time | Verify timeouts/queues and resources recover |
 
-Các mức trên chỉ là **ví dụ**, không phải giá trị mặc định phù hợp mọi directory. Thời gian và mức tải phải tương ứng dung lượng môi trường, mục tiêu nghiệp vụ và giới hạn vận hành.
+The levels above are only **examples**, not universal defaults for every directory. Duration and load levels must match environment capacity, business targets, and operational limits.
 
-Ở mỗi mức tải, ghi riêng: số request được phát, số request hoàn tất, số thành công, số lỗi, throughput thành công, p50/p95/p99 end-to-end, p95 thời gian LDAP client, số LDAP operations, tỷ lệ operations/business request và tài nguyên của ứng dụng/LDAP server. Khi tăng tải, có thể thấy số concurrent request tăng nhưng throughput đứng yên, p99 và timeout tiếp tục tăng — dấu hiệu hệ thống đang gặp nút thắt.
+At each load level, record separately: issued requests, completed requests, successes, errors, successful throughput, end-to-end p50/p95/p99, LDAP client p95 duration, LDAP operation count, operations/business request ratio, and application/LDAP server resources. As load increases, you may see concurrent requests rise while throughput plateaus and p99 and timeouts keep climbing — a sign that the system is hitting a bottleneck.
 
-Không so sánh hai lần đo nếu một bên dùng kết nối mới và bên kia dùng pool nóng, hoặc một bên tìm một user còn bên kia tìm nhóm hàng nghìn thành viên, mà không ghi rõ sự khác biệt đó.
+Do not compare two runs if one uses fresh connections and the other uses a warm pool, or if one looks up a single user while the other queries a group with thousands of members, without explicitly noting those differences.
 
-## 7. Thiết kế truy vấn ảnh hưởng trực tiếp đến số yêu cầu và thời gian
+## 7. Query Design Directly Affects Request Count and Latency
 
-### 7.1. Search base và phạm vi tìm kiếm
+### 7.1. Search Base and Search Scope
 
-LDAP tìm entry trong cây theo DN, base và search scope. Với cấu hình context base `dc=example,dc=org`, một truy vấn:
+LDAP locates entries in the tree by DN, base, and search scope. With a context base configured as `dc=example,dc=org`, a query:
 
 ```java
 LdapQuery ldapQuery = query()
@@ -284,107 +284,107 @@ LdapQuery ldapQuery = query()
     .where("uid").is(userInput);
 ```
 
-chỉ định vùng tìm kiếm `ou=people` tương đối với context base. Nếu dữ liệu cần tìm chỉ ở một OU, thu hẹp base có thể giảm số entry cần xét. Scope `ONELEVEL` chỉ quét các entry con trực tiếp; scope `SUBTREE` tìm trong cả cây con. Chọn theo cấu trúc DN thực tế; dùng scope hẹp quá có thể bỏ sót entry, dùng scope rộng quá có thể tăng chi phí.
+targets the search region `ou=people` relative to the context base. If the data resides in a single OU, narrowing the base can reduce the entries examined. `ONELEVEL` scope scans only immediate child entries; `SUBTREE` scope searches the entire subtree. Choose based on the actual DN structure; too narrow a scope can miss entries, while too broad a scope can increase cost.
 
-Filter builder của Spring LDAP xử lý escaping giá trị theo cú pháp LDAP filter; **không nối chuỗi** `"(uid=" + userInput + ")"`. Ngoài rủi ro LDAP injection, bộ lọc tùy tiện có thể vô tình mở rộng phạm vi tìm kiếm và làm sai phép đo.
+Spring LDAP's filter builder handles escaping values according to LDAP filter syntax; **do not concatenate strings** like `"(uid=" + userInput + ")"`. Beyond LDAP injection risk, an arbitrary filter can unintentionally broaden the search scope and skew measurements.
 
-### 7.2. Index và schema
+### 7.2. Indexes and Schema
 
-Một search `(uid=u1001)` có thể nhanh hơn trên directory có index phù hợp, nhưng index cụ thể và hành vi tối ưu hóa **phụ thuộc LDAP server**. Cần kiểm tra bằng số liệu server, không giả định mọi thuộc tính đã được index. `objectClass`, matching rule và kiểu thuộc tính ảnh hưởng đến cách so khớp; filter tìm substring/wildcard có thể đắt hơn equality filter.
+A search `(uid=u1001)` can be faster on a directory with an appropriate index, but specific index behavior and optimization **depend on the LDAP server**. Verify using server metrics rather than assuming every attribute is indexed. `objectClass`, matching rules, and attribute types affect how matching works; substring/wildcard filters can be more expensive than equality filters.
 
-Index không làm giảm số LDAP request của một lookup, nhưng thường có thể giảm thời gian xử lý tại server. Vì vậy, khi **số request gần như không đổi nhưng server time giảm**, đó là kiểu cải thiện khác với việc loại bỏ một lookup thừa.
+Indexes do not reduce the number of LDAP requests for a lookup, but they can often reduce server processing time. Thus, when **the request count stays nearly constant while server time drops**, that is a different kind of improvement from eliminating redundant lookups.
 
-### 7.3. N+1 search khi đọc nhóm
+### 7.3. N+1 Searches When Reading Groups
 
-Giả sử một user thuộc 20 nhóm, ứng dụng lấy user rồi lần lượt tải từng nhóm:
+Suppose a user belongs to 20 groups, and the application fetches the user and then loads each group sequentially:
 
 ```text
-1 search user + 20 search nhóm = 21 search operations (trong ví dụ đơn giản)
+1 user search + 20 group searches = 21 search operations (in a simple example)
 ```
 
-Đây là mô hình N+1 ở tầng truy vấn directory. Đọc nhóm bằng filter phù hợp, lấy các thuộc tính cần thiết theo khả năng server, hoặc điều chỉnh thiết kế truy cập có thể giảm request; tuy nhiên cần kiểm chứng quyền ACL, tính nhất quán và độ lớn kết quả. **Không mặc định LDAP hỗ trợ join quan hệ hay JPA lazy loading** khi ODM ánh xạ entry.
+This is the N+1 pattern at the directory query layer. Fetching groups with an appropriate filter, requesting only needed attributes as supported by the server, or adjusting the access design can reduce requests; however, you must verify ACL permissions, consistency, and result sizes. **Do not assume LDAP supports relational joins or JPA lazy loading** during ODM entry mapping.
 
-### 7.4. Phân trang, giới hạn kết quả và thuộc tính đa trị
+### 7.4. Paging, Result Limits, and Multi-Valued Attributes
 
-Một truy vấn trả 5.000 entry có thể bị server giới hạn hoặc phải phân trang; khi đó **1 lời gọi nghiệp vụ** có thể dẫn tới nhiều search requests hoặc nhiều round trip. Cần đo đồng thời `nentries`, số trang, số bytes, số query và thời gian mapping.
+A query returning 5,000 entries may hit server limits or require paging; in that case **1 business call** can result in multiple search requests or multiple round trips. Measure `nentries`, page count, byte size, query count, and mapping time together.
 
-Với entry nhóm có nhiều giá trị `member`, payload và xử lý phía client có thể lớn dù chỉ có một entry trả về. Số entry thấp không đồng nghĩa payload nhỏ. Directory khác nhau cũng có quy định riêng về cách lấy các thuộc tính nhiều giá trị lớn; không được mặc định mọi server trả toàn bộ giá trị theo cùng cách.
+For group entries with many `member` values, client payload and processing can be large even when only a single entry is returned. A low entry count does not mean a small payload. Different directories also have specific rules for retrieving large multi-valued attributes; do not assume all servers return all values the same way.
 
-### 7.5. Kết nối, bind và TLS
+### 7.5. Connections, Binds, and TLS
 
-Nếu ứng dụng mở kết nối và thực hiện bind mới cho hầu hết request, chi phí kết nối/TLS/bind có thể lấn át chi phí search. Pooling và tái sử dụng kết nối có thể giúp, nhưng phải đo thêm số kết nối đang dùng, thời gian chờ pool, timeout, số bind và giới hạn kết nối trên server.
+If the application opens a connection and performs a new bind for almost every request, connection/TLS/bind overhead can dominate search cost. Connection pooling and reuse can help, but you must also measure active connections, pool wait time, timeouts, bind count, and server connection limits.
 
-**Không tắt LDAPS/StartTLS hoặc bỏ xác thực chứng chỉ để lấy số benchmark đẹp** rồi dùng kết quả đó làm căn cứ vận hành. Bảo mật kết nối là một phần của điều kiện tải thực tế.
+**Do not disable LDAPS/StartTLS or skip certificate validation just to get nicer benchmark numbers** and then use those results as an operational baseline. Connection security is part of real-world load conditions.
 
-## 8. Tách lỗi khỏi chậm và tránh các kết luận sai
+## 8. Separate Errors from Slowness and Avoid False Conclusions
 
-LDAP có thể trả lỗi do schema, DN, filter, timeout, ACL hoặc kết nối. Một thống kê chỉ lấy các request thành công có thể che giấu việc nhiều request chậm đã timeout. Đối với từng loại operation, ghi:
+LDAP can return errors due to schema, DN, filter, timeout, ACL, or connection issues. Statistics that include only successful requests can hide the fact that many slow requests timed out. For each operation type, record:
 
 ```text
-attempted = success + failure + cancelled/timed-out (theo quy ước đo)
+attempted = success + failure + cancelled/timed-out (per measurement convention)
 error_rate = failure / attempted
 ```
 
-Cần thống nhất cách tính timeout và hủy yêu cầu: một **timeout ở phía Java** không chứng minh LDAP server đã hủy xử lý đúng thời điểm; thao tác có thể vẫn tiếp tục ở server. Đặt tên riêng cho timeout phía ứng dụng và lỗi trả về từ LDAP để tránh nhầm.
+Agree on how timeouts and cancellations are counted: a **Java-side timeout** does not prove the LDAP server stopped processing at the same moment; the operation may still continue on the server. Name application-side timeouts and LDAP-returned errors separately to avoid confusion.
 
-Một số cách diễn giải sai thường gặp:
+Some common misinterpretations:
 
-| Quan sát | Kết luận thiếu căn cứ | Cách kiểm tra tiếp |
+| Observation | Unsupported Conclusion | How to Verify Next |
 |---|---|---|
-| `findByUid` p95 tăng | LDAP server chắc chắn chậm | So client latency với server time, network và pool wait |
-| 1 repository call | Chắc chắn chỉ 1 LDAP request | Đếm search/bind/paging/referral ở tầng giao thức |
-| Server trả 2.000 entry | Đã phát 2.000 request | Xem số operation; một search có thể trả nhiều entry |
-| Average latency giảm | Trải nghiệm người dùng tốt hơn | Xem p95/p99, timeout, error rate ở tải tương đương |
-| Throughput tăng khi tăng concurrency | Có thể tăng không giới hạn | Kiểm tra điểm bão hòa, queue, lỗi, CPU và connection limit |
-| Search trả 0 entry rất nhanh | Truy vấn tối ưu | Xác nhận đúng base DN, ACL, filter và dữ liệu thử |
-| Thời gian server thấp, client cao | LDAP là nút thắt | Kiểm tra truyền tải, TLS, mapping, pool và kích thước payload |
+| `findByUid` p95 increases | The LDAP server is definitely slow | Compare client latency with server time, network, and pool wait |
+| 1 repository call | Definitely only 1 LDAP request | Count search/bind/paging/referral at the protocol layer |
+| Server returns 2,000 entries | 2,000 requests were sent | Check operation count; one search can return many entries |
+| Average latency drops | User experience improved | Check p95/p99, timeouts, error rate at equivalent load |
+| Throughput rises with concurrency | Can scale indefinitely | Check saturation point, queues, errors, CPU, and connection limits |
+| Search returning 0 entries is very fast | Query is optimal | Verify base DN, ACLs, filter, and test data |
+| Server time is low, client time is high | LDAP is the bottleneck | Check network transfer, TLS, mapping, pool, and payload size |
 
-Khi có nhiều LDAP replica, hãy xem **phân bố lưu lượng và latency theo từng endpoint**. Một replica lỗi hoặc bị lag có thể làm tăng p99 mặc dù tổng trung bình vẫn tốt. Nếu chọn một endpoint cho test và vận hành qua load balancer nhiều endpoint, kết quả không hoàn toàn tương đương.
+When using multiple LDAP replicas, inspect **traffic and latency distribution per endpoint**. One faulty or lagging replica can push p99 up even though the overall average still looks good. If you point tests at a single endpoint while production routes through a multi-endpoint load balancer, results will not be fully equivalent.
 
-## 9. Ví dụ thử nghiệm có thể lặp lại
+## 9. Example of a Repeatable Experiment
 
-Giả sử yêu cầu nghiệp vụ là: **ở tải 20 API requests/s, p95 của API tìm user dưới 200 ms, tỷ lệ lỗi dưới 0,5%, và trung bình không quá 3 LDAP search trên một API request**. Đây là mục tiêu minh họa, không phải SLO mặc định của Spring Data LDAP.
+Suppose the business requirement is: **at 20 API requests/s, user-lookup API p95 is under 200 ms, error rate is under 0.5%, and average LDAP searches per API request do not exceed 3**. This is an illustrative target, not a default SLO for Spring Data LDAP.
 
-**Bước 1 — Chốt workload:** 80% tìm user có tồn tại, 20% không tồn tại; một phần user có 0 nhóm và một phần có nhiều nhóm. Dữ liệu được giữ cố định giữa các lượt chạy, trừ khi đang thử CRUD.
+**Step 1 — Lock down the workload:** 80% lookups for existing users, 20% non-existent users; some users with 0 groups and some with many groups. Keep data fixed across runs unless testing CRUD.
 
-**Bước 2 — Đo ở ứng dụng:** ghi `http.server.requests` (nếu ứng dụng có instrumentation), `ldap.client.logical.duration`, response status và thời gian tầng service. Cần có một correlation ID ở ranh giới API để đối chiếu log; tránh ghi thông tin nhận dạng cá nhân vào nhãn.
+**Step 2 — Measure at the application:** record `http.server.requests` (if the application is instrumented), `ldap.client.logical.duration`, response status, and service-layer timing. Use a correlation ID at the API boundary to match logs; avoid putting personally identifiable information in metric tags.
 
-**Bước 3 — Đo ở directory:** lấy access log hoặc metrics cho chính kết nối/tài khoản thử nghiệm, đếm search/bind/modify và các kết quả theo server. Nếu directory dùng nhiều node, thu thập đủ node.
+**Step 3 — Measure at the directory:** collect access logs or metrics for the test connection/account, counting search/bind/modify operations and outcomes per server. If the directory has multiple nodes, collect from all nodes.
 
-**Bước 4 — Chạy warm-up rồi tải ổn định:** dùng cùng kịch bản, cùng cấu hình pool/TLS, cùng số client và cùng tập tài khoản; đo lặp lại để thấy độ dao động. Không dùng một truy vấn thủ công đơn lẻ làm số liệu thay thế toàn bộ workload.
+**Step 4 — Run warm-up then steady load:** use the same scenario, same pool/TLS config, same client count, and same account set; repeat runs to observe variance. Do not substitute a single manual query for the full workload.
 
-**Bước 5 — Lập bảng kết quả:** ví dụ tổng hợp sau đây đều là **số liệu giả định**:
+**Step 5 — Tabulate the results:** the following summary example uses **hypothetical numbers**:
 
-| Thước đo | 5 requests/s | 20 requests/s | 40 requests/s |
+| Metric | 5 requests/s | 20 requests/s | 40 requests/s |
 |---|---:|---:|---:|
-| Throughput API hoàn tất | 5/s | 20/s | 33/s |
+| Completed API throughput | 5/s | 20/s | 33/s |
 | API p95 | 48 ms | 132 ms | 510 ms |
-| API p99 | 88 ms | 245 ms | 1.200 ms |
+| API p99 | 88 ms | 245 ms | 1,200 ms |
 | LDAP client p95 | 30 ms | 84 ms | 360 ms |
-| LDAP search / API request | 2,0 | 2,1 | 2,2 |
-| Tỷ lệ API lỗi | 0% | 0,1% | 4,0% |
+| LDAP searches / API request | 2.0 | 2.1 | 2.2 |
+| API error rate | 0% | 0.1% | 4.0% |
 
-Theo dữ liệu giả định, mức 20 requests/s đạt các mục tiêu p95, tỷ lệ lỗi và số search; mức 40 requests/s không giữ nổi throughput tương ứng với tải phát, trong khi p95/p99 và lỗi tăng. Bước tiếp theo là so server time, pool wait, giới hạn search/index và tài nguyên JVM/directory ở mức tải 40/s để tìm đúng nút thắt. Bảng này không đủ để kết luận tăng pool hay thêm node sẽ chắc chắn giải quyết vấn đề.
+According to this hypothetical data, 20 requests/s meets the p95, error rate, and search count targets; 40 requests/s fails to sustain throughput matching the offered load, while p95/p99 and errors climb. The next step is to compare server time, pool wait, search/index limits, and JVM/directory resources at 40/s to pinpoint the bottleneck. This table alone is not enough to conclude that increasing pool size or adding nodes will definitely solve the issue.
 
-## 10. Checklist trước khi báo cáo kết quả
+## 10. Checklist Before Reporting Results
 
-Một báo cáo đo hiệu năng Spring Data LDAP có thể được người khác kiểm tra lại nếu nêu:
+A Spring Data LDAP performance report is verifiable by others if it states:
 
-1. **Mục tiêu:** thao tác nghiệp vụ, SLO và lý do cần đo (chậm, lỗi, chi phí directory).
-2. **Môi trường:** app/JVM, Spring Data LDAP và directory, schema/index, số bản ghi, OU, TLS, pooling, network và replica.
-3. **Workload:** tỷ lệ tìm thấy/không tìm thấy, lọc theo thuộc tính nào, độ lớn nhóm, số client, concurrency, thời gian warm-up/steady-state.
-4. **Định nghĩa metric:** biên đo độ trễ, kiểu operation được đếm, cách tính throughput, cách tính lỗi và cách tổng hợp percentile.
-5. **Nguồn số liệu:** metric ứng dụng, access log/counter của directory, trace/correlation, thời điểm và cách lọc traffic.
-6. **Kết quả:** p50/p95/p99, successful throughput, error rate, LDAP operations theo loại, operations/business request, thời gian và tài nguyên server.
-7. **Giới hạn:** traffic khác không tách hết, log thiếu, clock lệch, ít mẫu, chỉ đo một replica, filter khác workload thật hoặc workload phụ thuộc cache.
-8. **Giả thuyết cần thử:** ví dụ bỏ lookup nhóm lặp, giảm search scope, thêm index theo đặc tính server hoặc điều chỉnh connection pool — mỗi thay đổi được đo lại trong cùng điều kiện.
+1. **Goal:** business operation, SLO, and reason for measuring (slowness, errors, directory cost).
+2. **Environment:** app/JVM, Spring Data LDAP and directory versions, schema/indexes, entry count, OUs, TLS, pooling, network, and replicas.
+3. **Workload:** found/not-found ratio, filtered attributes, group sizes, client count, concurrency, warm-up/steady-state durations.
+4. **Metric definitions:** latency boundaries, counted operation types, throughput calculation, error calculation, and percentile aggregation.
+5. **Data sources:** application metrics, directory access logs/counters, trace/correlation, timestamps, and traffic filtering method.
+6. **Results:** p50/p95/p99, successful throughput, error rate, LDAP operations by type, operations/business request, server time, and resource usage.
+7. **Limitations:** unisolated background traffic, missing logs, clock skew, small sample size, single-replica testing, filters differing from real workload, or cache-dependent workload.
+8. **Hypotheses to test:** e.g., eliminating repeated group lookups, narrowing search scope, adding server-appropriate indexes, or tuning the connection pool — measuring each change again under identical conditions.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- `findByUid()` trả một entry nhưng log có ba search. Hãy nêu ít nhất ba nguyên nhân khả dĩ và cách phân biệt.
-- Vì sao `Timer.count()` ở repository không thể thay thế access log LDAP khi muốn biết số protocol request?
-- Một lần chạy có p50 = 15 ms và p99 = 2 s. Báo cáo riêng thời gian trung bình có thể bỏ sót vấn đề gì?
-- Nếu tăng concurrency từ 20 lên 100 mà throughput chỉ tăng nhẹ, cần theo dõi những metric nào trước khi điều chỉnh pool?
-- Trong truy vấn có input từ người dùng, vì sao phải dùng filter builder và giới hạn base/scope trước khi tối ưu tốc độ?
+- `findByUid()` returns one entry, yet logs show three searches. List at least three possible causes and how to distinguish them.
+- Why can't repository `Timer.count()` replace LDAP access logs when you need the protocol request count?
+- A run has p50 = 15 ms and p99 = 2 s. What issues can reporting only the average time hide?
+- If increasing concurrency from 20 to 100 yields only a slight throughput gain, which metrics should you inspect before adjusting the pool?
+- In queries taking user input, why should you use the filter builder and restrict base/scope before optimizing for speed?
 
-**Ghi nhớ:** đo **thời gian mỗi nghiệp vụ**, **số nghiệp vụ hoàn tất mỗi giây** và **số LDAP operation thật trên server** là ba việc khác nhau. Spring Data LDAP cung cấp repository và `LdapTemplate` để đọc/ghi entry qua DN, `objectClass`, schema và LDAP filter; instrumentation ở Java cho biết thời gian lời gọi logic, còn log/counter của directory giúp kiểm chứng số thao tác giao thức. Chỉ khi ghép các nguồn đo trong cùng workload mới có thể tối ưu đúng nguyên nhân và xác nhận cải thiện bằng số liệu.
+**Remember:** measuring **time per business operation**, **business operations completed per second**, and **actual LDAP operations on the server** are three distinct tasks. Spring Data LDAP provides repositories and `LdapTemplate` to read/write entries via DN, `objectClass`, schema, and LDAP filters; Java instrumentation tells you logical call duration, while directory logs/counters verify protocol operation counts. Only by combining these sources under the same workload can you optimize the true root cause and confirm improvements with data.

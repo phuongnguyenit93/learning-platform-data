@@ -1,197 +1,197 @@
-# Ảnh hưởng của sampling đến điều tra sự cố
+# How Sampling Affects Incident Investigation
 
-## 1. Sampling có thể làm thay đổi điều gì khi sự cố xảy ra?
+## 1. What Can Sampling Change When an Incident Occurs?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một request có thể đi qua nhiều application module như `orders`, `payments`, `inventory` và `notifications`. Spring Modulith có thể tạo observation/span tại điểm vào module; Micrometer Tracing liên kết các span thành trace để nhóm vận hành lần theo request và tìm đoạn gây lỗi hoặc chậm.
+In a Spring Boot application using **Spring Modulith**, a single request may cross multiple application modules such as `orders`, `payments`, `inventory`, and `notifications`. Spring Modulith can create observations/spans at module entry points; Micrometer Tracing links spans into a trace so operations teams can follow the request and pinpoint the failing or slow segment.
 
-Trong production, hệ thống thường không thu thập mọi trace. **Sampling** chọn một phần trace để ghi nhận và export, nhằm kiểm soát lưu lượng telemetry, bộ nhớ, chi phí lưu trữ và tốc độ truy vấn. Quyết định này ảnh hưởng trực tiếp đến khả năng điều tra: một request lỗi có thể đã chạy thật nhưng trace của nó không được lưu; một trace được giữ có thể thiếu span downstream; các trace nhìn thấy có thể không đại diện đầy đủ cho những request hiếm hoặc chậm nhất.
+In production, systems typically do not collect every trace. **Sampling** selects a subset of traces to record and export in order to control telemetry traffic, memory, storage cost, and query speed. This choice directly affects incident investigation: a failing request may have genuinely executed while its trace was not saved; a retained trace may lack downstream spans; and visible traces may underrepresent the rarest or slowest requests.
 
-Bài **“Ảnh hưởng của sampling đến điều tra sự cố”** thuộc chương **Sampling** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mục tiêu là biết cách diễn giải dữ liệu khi incident, phân biệt “không có trace” với “không có hoạt động”, kết hợp metrics/logs/module graph và chọn chính sách sampling phù hợp.
+This lesson **"How Sampling Affects Incident Investigation"** belongs to the **Sampling** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The goal is knowing how to interpret data during an incident, distinguish "no trace" from "no activity", combine metrics/logs/module graphs, and choose an appropriate sampling policy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sampling ảnh hưởng tới trace được lưu, tính đầy đủ và tính đại diện của dữ liệu điều tra.
-- Ước lượng khả năng bỏ lỡ sự cố hiếm dưới head sampling xác suất.
-- Nhận diện trace thiếu span do sampling, propagation, instrumentation hoặc lỗi export.
-- Hiểu vì sao tail sampling có thể ưu tiên trace lỗi/chậm và điều kiện để hoạt động đúng.
-- Kết hợp event metrics, module spans, logs, trace exemplars và module graph để tìm nguyên nhân.
-- Lập quy trình điều tra sự cố và điều chỉnh sampling có kiểm soát.
+- Explain how sampling affects retained traces, completeness, and representativeness of investigative data.
+- Estimate the likelihood of missing rare incidents under probabilistic head sampling.
+- Identify traces missing spans due to sampling, propagation, instrumentation, or export errors.
+- Understand why tail sampling can prioritize error/slow traces and the prerequisites for it to work properly.
+- Combine event metrics, module spans, logs, trace exemplars, and the module graph to identify root causes.
+- Establish an incident investigation workflow and make controlled sampling adjustments.
 
-## 2. Sampling tác động ở đâu trong pipeline?
+## 2. Where Does Sampling Act in the Pipeline?
 
-Một pipeline quan sát điển hình:
+A typical observability pipeline:
 
 ```mermaid
 flowchart LR
     A["Request / module invocation"] --> B["Micrometer Observation"]
     B --> C["Micrometer Tracing"]
     C --> D["SDK sampler"]
-    D -->|"Được chọn"| E["Recorded spans"]
+    D -->|"Selected"| E["Recorded spans"]
     E --> F["Span processor / exporter"]
     F --> G["Collector"]
     G --> H["Trace backend"]
-    D -->|"Bị loại"| X["Không có spans để export"]
-    G --> I["Tail sampler (nếu có)"]
+    D -->|"Dropped"| X["No spans to export"]
+    G --> I["Tail sampler (if configured)"]
     I --> H
 ```
 
-**Head sampling** quyết định sớm, thường khi root span/trace được tạo trong SDK. Nếu trace không được chọn, SDK có thể không ghi nhận các span của trace và không gửi chúng đến exporter. **Tail sampling** quyết định sau, thường tại OpenTelemetry Collector, khi Collector đã nhận các spans cần thiết để đánh giá trace.
+**Head sampling** decides early, usually when the root span/trace is created in the SDK. If the trace is not selected, the SDK may skip recording its spans and omit sending them to the exporter. **Tail sampling** decides later, usually at the OpenTelemetry Collector, once the Collector has received the spans needed to evaluate the trace.
 
-Hai vị trí này tạo ra khác biệt quan trọng khi điều tra:
+These two stages create critical differences during investigations:
 
-| Giai đoạn | Điều sampling có thể làm | Điều nó không làm |
+| Stage | What sampling can do | What it cannot do |
 | --- | --- | --- |
-| SDK/head sampler | Loại trace trước khi export; giảm spans và traffic gửi đi | Không ngăn request hoặc domain event thực thi |
-| Exporter | Gửi các spans đã được ghi nhận | Không thể khôi phục spans SDK đã loại |
-| Collector/tail sampler | Giữ hoặc loại trace dựa trên lỗi, latency, attributes hoặc xác suất | Không thể đánh giá trace mà Collector chưa nhận |
-| Trace backend | Lưu và cho truy vấn dữ liệu được export | Không tự biết các request không được sample |
+| SDK/head sampler | Drop traces before export; reduce spans and outbound traffic | Does not stop requests or domain events from executing |
+| Exporter | Ships recorded spans | Cannot recover spans already dropped by the SDK |
+| Collector/tail sampler | Keeps or drops traces based on errors, latency, attributes, or probability | Cannot evaluate traces the Collector never received |
+| Trace backend | Stores and queries exported data | Has no intrinsic visibility into unsampled requests |
 
-**Sampling là chính sách thu thập telemetry, không phải chính sách thực thi nghiệp vụ.** Request vẫn có thể đặt hàng, event vẫn có thể được phát và listener vẫn có thể chạy dù trace của request đó không được lưu.
+**Sampling is a telemetry collection policy, not a business execution policy.** Requests can still place orders, events can still be published, and listeners can still run even when the corresponding trace is not stored.
 
-## 3. Head sampling khiến sự cố hiếm dễ bị bỏ lỡ
+## 3. Head Sampling Makes Rare Incidents Easy to Miss
 
-Với head sampling xác suất `p`, mỗi trace mới được chọn theo xác suất đó. Nếu một sự cố chỉ tạo ra một trace duy nhất và sampler chọn 10%, khả năng trace đó không xuất hiện là 90%.
+With head sampling probability `p`, each new trace is selected with that probability. If an incident produces only a single trace and the sampler keeps 10%, the chance that trace is absent is 90%.
 
-Nếu có `n` trace độc lập liên quan đến cùng một loại sự cố và xác suất chọn mỗi trace là `p`, xác suất bỏ lỡ tất cả xấp xỉ:
+If there are `n` independent traces associated with the same type of incident and each trace has selection probability `p`, the probability of missing all of them is approximately:
 
 \[
 P(\text{miss all})=(1-p)^n
 \]
 
-Ví dụ với sampling 10%:
+Example at 10% sampling:
 
-| Số trace liên quan đến sự cố | Xác suất bỏ lỡ tất cả |
+| Incident-related trace count | Probability of missing all |
 | ---: | ---: |
-| 1 | 90,0% |
-| 5 | 59,0% |
-| 10 | 34,9% |
-| 20 | 12,2% |
-| 30 | 4,2% |
+| 1 | 90.0% |
+| 5 | 59.0% |
+| 10 | 34.9% |
+| 20 | 12.2% |
+| 30 | 4.2% |
 
-Các con số giả định mỗi trace được chọn độc lập theo xác suất 10%. Đây là mô hình ước lượng, không phải cam kết về kết quả của một tập request nhỏ. Với parent-based sampling, quyết định thường áp dụng cho toàn trace, không phải chọn độc lập từng span.
+These numbers assume each trace is selected independently with 10% probability. This is an estimation model, not a guarantee for a small set of requests. With parent-based sampling, decisions generally apply to the entire trace rather than independently per span.
 
-### 3.1. Sự cố hiếm có thể không xuất hiện trong trace backend
+### 3.1. Rare Incidents May Not Appear in the Trace Backend
 
-Giả sử module `payments` gặp timeout một lần trong một triệu giao dịch. Nếu ứng dụng chỉ dùng head sampling 5%, xác suất trace của giao dịch đó được chọn chỉ là 5%, nếu quyết định không dựa trên thuộc tính lỗi được biết sau đó.
+Suppose the `payments` module times out once in a million transactions. If the application uses only 5% head sampling, the probability that transaction's trace gets selected is only 5%, assuming the decision cannot inspect later error attributes.
 
-Điều tra viên có thể thấy:
+An investigator may see:
 
-- Metrics tổng hợp cho thấy số lỗi hoặc latency tăng nhẹ.
-- Logs có thể ghi nhận exception và correlation ID, tùy cấu hình logging.
-- Trace backend không có trace của request lỗi vì trace bị loại trước exporter.
+- Aggregate metrics showing a slight bump in errors or latency.
+- Logs recording the exception and correlation ID, depending on logging configuration.
+- No trace for the failed request in the trace backend because the trace was dropped before the exporter.
 
-Không có trace trong backend **không chứng minh request không chạy**. Hãy dùng metrics/logs và dữ liệu nghiệp vụ để xác định request đã xảy ra, sau đó kiểm tra chính sách sampling.
+Absence of a trace in the backend **does not prove the request did not run**. Use metrics/logs and business records to confirm the request occurred, then inspect the sampling policy.
 
-### 3.2. Sampling ngẫu nhiên không ưu tiên lỗi
+### 3.2. Random Sampling Does Not Prioritize Errors
 
-Head sampler xác suất thông thường không biết request sẽ thành công hay thất bại khi quyết định tại thời điểm bắt đầu. Vì vậy, trace lỗi và trace thành công có cùng xác suất được chọn nếu không có policy bổ sung.
+A standard probabilistic head sampler does not know whether a request will succeed or fail when deciding at the start. Therefore, failing traces and successful traces have the exact same selection probability unless additional policies exist.
 
-Điều này có thể tạo ra thiên lệch nhận thức:
+This can create cognitive bias:
 
-- Nhóm vận hành chỉ nhìn thấy các trace thành công và nghĩ rằng hệ thống ổn định.
-- Một luồng hiếm gây lỗi ở module `inventory` không có trace đại diện.
-- Trace p99 hoặc các request chậm nhất có thể không xuất hiện trong tập mẫu nhỏ.
-- Một dashboard đếm trace trong backend có thể bị hiểu nhầm là tổng request thực tế.
+- Operations only sees successful traces and assumes the system is healthy.
+- A rare failing path in `inventory` has no representative trace.
+- p99 traces or the slowest requests may be absent from a small sample.
+- A dashboard counting traces in the backend might be mistaken for total actual requests.
 
-Khi cần đo tỷ lệ lỗi hoặc latency tổng thể, ưu tiên **metrics được thu thập độc lập với trace sampling**. Trace dùng để tìm nguyên nhân chi tiết cho một số giao dịch, không thay thế các chỉ số tổng hợp.
+When measuring overall error rates or latency, prioritize **metrics collected independently of trace sampling**. Traces serve to drill down into detailed root causes for a subset of transactions, not to replace aggregate indicators.
 
-## 4. Trace được sample vẫn có thể thiếu span
+## 4. Sampled Traces Can Still Lack Spans
 
-Được chọn ở head sampler không bảo đảm trace sẽ đầy đủ trong backend. Có nhiều nguyên nhân khác nhau:
+Being selected by the head sampler does not guarantee a trace will arrive intact in the backend. There are several causes:
 
-| Nguyên nhân | Biểu hiện | Cách phân biệt |
+| Cause | Symptom | How to distinguish |
 | --- | --- | --- |
-| Head sampling loại trace | Không có trace hoặc không có spans tương ứng trong backend | Kiểm tra sampler, sampling probability và trace flags |
-| Context propagation bị mất | Span downstream có trace ID khác hoặc không có quan hệ với publisher | Kiểm tra HTTP headers, executor, Reactor Context hoặc message headers |
-| Instrumentation không bao phủ điểm gọi | Có HTTP span nhưng thiếu module entry span | Kiểm tra Modulith core, module API và đường gọi qua Spring bean |
-| Exporter/Collector lỗi | Một phần hoặc toàn bộ spans không tới backend | Kiểm tra exporter errors, queue, Collector logs và dropped spans |
-| Tail sampler quyết định quá sớm | Span đến muộn không nằm trong trace được giữ | Kiểm tra decision wait, routing và độ trễ của các service |
-| Backend retention/indexing | Trace đã được nhận nhưng không còn trong khoảng truy vấn hoặc khó tìm | Kiểm tra retention, service name, time range và index |
+| Head sampling drops trace | No trace or corresponding spans in backend | Check sampler, sampling probability, and trace flags |
+| Context propagation lost | Downstream span has a different trace ID or no link to publisher | Inspect HTTP headers, executors, Reactor Context, or message headers |
+| Instrumentation does not cover call site | HTTP span exists but module entry span is missing | Check Modulith core, module APIs, and Spring bean call paths |
+| Exporter/Collector failure | Some or all spans fail to reach backend | Check exporter errors, queues, Collector logs, and dropped spans |
+| Tail sampler decides too early | Late-arriving spans are omitted from retained trace | Check decision wait, routing, and service latencies |
+| Backend retention/indexing | Trace was received but fell outside query window or is hard to find | Check retention, service name, time range, and index |
 
-Đặc biệt, nếu `orders` phát `OrderPlaced` rồi listener `inventory` chạy trên executor khác, việc thiếu span listener có thể do mất context. Nếu listener vẫn thực thi nhưng trace bị đứt, cần kiểm tra **context propagation** trước khi quy lỗi cho module hoặc event.
+In particular, if `orders` publishes `OrderPlaced` and the `inventory` listener runs on another executor, a missing listener span may be due to lost context. If the listener still executed while the trace broke, inspect **context propagation** before blaming the module or event.
 
-## 5. Sampling và các tín hiệu Spring Modulith khác
+## 5. Sampling and Other Spring Modulith Signals
 
-Sampling chủ yếu ảnh hưởng traces. Những tín hiệu khác có vòng đời thu thập riêng:
+Sampling primarily affects traces. Other signals have separate collection lifecycles:
 
-| Tín hiệu | Nó trả lời câu hỏi gì? | Trace sampling có trực tiếp loại nó không? |
+| Signal | What question does it answer? | Does trace sampling drop it directly? |
 | --- | --- | --- |
-| Module graph / `/actuator/modulith` | Module nào tồn tại và phụ thuộc module nào? | Không. Đây là dữ liệu cấu trúc/endpoint riêng. |
-| `module.events.published` | Có bao nhiêu lần domain event được công bố theo module/event type? | Không. Đây là Micrometer counter riêng, không phải span. |
-| Module entry spans | Một trace được ghi nhận đã đi qua điểm vào module nào? | Có. Các span thuộc trace bị loại có thể không được export. |
-| Logs | Ứng dụng ghi lại sự kiện, thông điệp và exception nào? | Không tự động. Log pipeline có thể có sampling/filter riêng. |
-| Audit/business records | Giao dịch và trạng thái nghiệp vụ được lưu bền vững ra sao? | Không, nếu hệ thống lưu trữ độc lập. |
+| Module graph / `/actuator/modulith` | Which modules exist and which modules do they depend on? | No. This is separate structural/endpoint data. |
+| `module.events.published` | How many times were domain events published by module/event type? | No. This is a separate Micrometer counter, not a span. |
+| Module entry spans | Which module entry points did a recorded trace traverse? | Yes. Spans belonging to dropped traces may not be exported. |
+| Logs | What events, messages, and exceptions did the application record? | Not automatically. Log pipelines may have separate sampling/filtering. |
+| Audit/business records | How were transactions and business states durably persisted? | No, when stored in an independent system. |
 
-Ví dụ, counter publication của `orders` có thể tăng dù trace của request bị head sampler loại. Module graph vẫn cho biết quan hệ cấu trúc giữa `orders` và `inventory`. Logs có thể vẫn ghi exception, nhưng trace backend không có span để mở.
+For example, the `orders` publication counter can increment even when the request's trace was dropped by the head sampler. The module graph still depicts the structural dependency between `orders` and `inventory`. Logs may still capture exceptions while the trace backend has no span to open.
 
-**Không cộng event metrics và số traces để tính số request.** Một publication có thể kích hoạt nhiều listener và một trace có thể chứa nhiều spans. Đây là các đơn vị đo khác nhau.
+**Never add event metrics and trace counts together to compute request counts.** One publication can trigger multiple listeners, and one trace can contain multiple spans. They are different units of measurement.
 
-### 5.1. Đọc module spans khi trace được giữ
+### 5.1. Reading Module Spans When a Trace is Retained
 
-Module entry span của Spring Modulith có thể mang các tag:
+Spring Modulith module entry spans can carry tags such as:
 
-- `module.identifier` — định danh module đang được quan sát.
-- `module.name` — tên hiển thị module.
-- `module.invocation-type` — kiểu lời gọi, ví dụ bean hoặc event listener.
-- `module.method` — method ở điểm vào module.
+- `module.identifier` — identifier of the observed module.
+- `module.name` — display name of the module.
+- `module.invocation-type` — invocation kind, e.g., bean or event listener.
+- `module.method` — method at the module entry point.
 
-Nếu trace được sample và instrumentation hoạt động, các tag giúp lọc những tương tác đi qua `inventory` hoặc `payments`. Nhưng khi không tìm thấy tag, cần xem liệu trace có bị sampling, instrumentation thiếu hay backend không index attribute. Đừng kết luận module chưa được gọi chỉ từ một truy vấn trace rỗng.
+If a trace is sampled and instrumentation is active, these tags let you filter interactions crossing `inventory` or `payments`. Yet when tags are absent, check whether the trace was sampled out, instrumentation was missing, or the backend did not index attributes. Never conclude a module was not called based solely on an empty trace query.
 
-## 6. Ảnh hưởng đến việc đọc error rate và latency
+## 6. Impact on Interpreting Error Rates and Latency
 
-### 6.1. Không lấy số trace làm mẫu số request
+### 6.1. Do Not Treat Trace Counts as the Request Denominator
 
-Giả sử trong 10.000 request có 500 request lỗi. Nếu chỉ sample 10%, backend có thể nhận khoảng 1.000 trace; số lỗi trong mẫu có thể xấp xỉ 50 nếu sampling ngẫu nhiên và nhất quán, nhưng không đảm bảo đúng 50.
+Suppose out of 10,000 requests, 500 fail. At 10% sampling, the backend may receive ~1,000 traces; errors in the sample might be ~50 if sampling is random and consistent, though exactly 50 is not guaranteed.
 
-Nếu dashboard tính:
+If a dashboard computes:
 
 \[
 \text{error rate}=\frac{\text{error traces}}{\text{all traces}}
 \]
 
-thì kết quả chỉ là **error rate của tập trace được sample**, có thể gần với tỷ lệ thực khi sampling ngẫu nhiên và mẫu đủ lớn, nhưng không nên dùng thay cho metric request/error được instrument đầy đủ. Với tail sampling ưu tiên lỗi, tập trace được giữ có chủ đích thiên về lỗi; lấy tỷ lệ lỗi trên tập đó sẽ **đánh giá cao** tỷ lệ lỗi thực tế.
+the result is merely the **error rate of the sampled trace set**, which may approximate the true rate under random sampling with a large enough sample, but should never replace fully instrumented request/error metrics. With error-prioritizing tail sampling, retained traces are intentionally skewed toward errors; dividing error traces over that set will **overestimate** the actual error rate.
 
-Nên dùng HTTP server request metrics, business outcome metrics hoặc consumer success/failure metrics làm số liệu tổng hợp. Tracing giúp drill-down từ metric hoặc alert sang một số ví dụ có chi tiết.
+Use HTTP server request metrics, business outcome metrics, or consumer success/failure metrics as aggregate figures. Tracing helps drill down from metrics or alerts into concrete detailed examples.
 
-### 6.2. Percentile latency từ sampled traces có thể thiếu phần đuôi
+### 6.2. Latency Percentiles from Sampled Traces Can Miss the Tail
 
-Nếu sampling ngẫu nhiên với mẫu lớn, phân phối latency có thể là một ước lượng hữu ích. Nhưng khi sự cố hiếm tạo ra các request rất chậm, một mẫu nhỏ có thể bỏ lỡ phần đuôi p99/p99.9. Tail sampling ưu tiên trace chậm giúp điều tra, nhưng tập trace được giữ không còn đại diện cho phân phối latency gốc.
+Under random sampling with a large sample, latency distributions can provide a useful estimate. However, when rare incidents cause extremely slow requests, a small sample can miss the p99/p99.9 tail. Tail sampling prioritizing slow traces aids debugging, yet the retained trace set no longer represents the raw latency distribution.
 
-Vì vậy:
+Therefore:
 
-- Dùng histogram/timer metrics được thu thập liên tục để theo dõi percentile khi registry/backend hỗ trợ phù hợp.
-- Dùng traces để tìm module/span gây ra những mẫu latency cao đã được giữ.
-- Không tính p99 của toàn bộ traffic từ tập trace tail-sampled rồi coi đó là p99 thực.
-- Ghi rõ dashboard đang hiển thị latency của **sampled traces** hay metric toàn traffic.
+- Use continuously collected histogram/timer metrics to monitor percentiles when supported by your registry/backend.
+- Use traces to pinpoint which modules/spans caused latency in retained slow samples.
+- Do not compute overall traffic p99 from tail-sampled traces and treat it as true p99.
+- Clearly label dashboards to indicate whether latency reflects **sampled traces** or full-traffic metrics.
 
-### 6.3. Ước lượng bằng trọng số chỉ phù hợp với sampling xác suất đã biết
+### 6.3. Weighted Estimation Only Fits Known Probabilistic Sampling
 
-Với head sampling ngẫu nhiên đồng nhất xác suất `p`, có thể dùng trọng số xấp xỉ `1/p` để ước lượng tổng số trace từ mẫu, nếu sampling decision và dữ liệu thu thập đáp ứng giả định. Ví dụ, 100 trace được sample ở p=0.1 có thể đại diện xấp xỉ 1.000 trace.
+With uniform random head sampling at probability `p`, you can roughly weight counts by `1/p` to estimate total traces from a sample, provided sampling decisions and collection satisfy the assumptions. For example, 100 sampled traces at p=0.1 may represent roughly 1,000 traces.
 
-Đây là **ước lượng thống kê**, không phải số đếm chính xác. Không áp dụng phép nhân đơn giản này cho tập trace được tail sampler giữ theo lỗi/latency, vì chính sách đó chọn trace có chủ đích và xác suất giữ mỗi trace không đồng nhất theo cùng một quy tắc.
+This is a **statistical estimate**, not an exact count. Never apply this simple multiplier to traces retained by a tail sampler filtering for errors/latency, because that policy selects traces purposefully with non-uniform retention probabilities.
 
-## 7. Tail sampling giúp giữ trace quan trọng như thế nào?
+## 7. How Does Tail Sampling Keep Critical Traces?
 
-**Tail sampling** trì hoãn quyết định tới khi Collector nhận được spans cần thiết của trace. Khi đó Collector có thể giữ:
+**Tail sampling** defers the decision until the Collector receives the trace's necessary spans. The Collector can then keep:
 
-- Trace có span status `ERROR`.
-- Trace có tổng latency vượt ngưỡng.
-- Trace đi qua một module hoặc service cụ thể.
-- Một tỷ lệ trace thành công để vẫn có mẫu nền.
+- Traces containing spans with status `ERROR`.
+- Traces whose total latency exceeds a threshold.
+- Traces passing through a specific module or service.
+- A percentage of successful traces to maintain a baseline sample.
 
-Ví dụ policy: giữ tất cả trace lỗi, giữ trace chậm hơn 2 giây và giữ 5% trace còn lại. Cách này tăng cơ hội có trace hữu ích khi incident nhưng không có nghĩa là miễn phí.
+Example policy: keep all error traces, keep traces slower than 2 seconds, and keep 5% of remaining traces. This increases the odds of having useful traces during an incident, though it is not free.
 
-### 7.1. Điều kiện để tail sampling điều tra được sự cố
+### 7.1. Prerequisites for Tail Sampling to Aid Incident Investigation
 
-1. SDK/agent phải gửi tới Collector các spans cần thiết. Nếu head sampler ở ứng dụng đã drop trace, Collector không thể khôi phục.
-2. Các spans của cùng trace phải được route tới **cùng một tail-sampling Collector instance**.
-3. Collector cần chờ đủ thời gian để nhận các spans đến muộn; cấu hình `decision_wait` quá ngắn có thể làm thiếu span.
-4. Status lỗi và attributes cần thiết phải được instrument đúng để policy nhận diện.
-5. Collector phải đủ memory/CPU và được giám sát queue, dropped spans, decision cache và export errors.
+1. The SDK/agent must send the necessary spans to the Collector. If the app's head sampler dropped the trace, the Collector cannot recover it.
+2. All spans of the same trace must be routed to **the same tail-sampling Collector instance**.
+3. The Collector must wait long enough for late spans; too short a `decision_wait` can leave spans missing.
+4. Error statuses and required attributes must be properly instrumented for policies to match.
+5. The Collector needs sufficient memory/CPU and monitoring for queues, dropped spans, decision cache, and export errors.
 
-### 7.2. Minh họa policy
+### 7.2. Policy Illustration
 
-Đoạn cấu hình rút gọn dưới đây chỉ minh họa ý tưởng, cần điều chỉnh theo phiên bản OpenTelemetry Collector Contrib:
+The abbreviated snippet below only illustrates the concept; adapt it to your OpenTelemetry Collector Contrib version:
 
 ```yaml
 processors:
@@ -213,7 +213,7 @@ processors:
           sampling_percentage: 5
 ```
 
-Để tail policy thấy đủ trace, SDK có thể cần gửi 100% spans tới Collector, ví dụ cấu hình OpenTelemetry sampler `always-on` ở Spring Boot 4.2:
+For tail policies to see sufficient traces, the SDK may need to send 100% of spans to the Collector, e.g., configuring the `always-on` OpenTelemetry sampler in Spring Boot 4.2:
 
 ```yaml
 management:
@@ -222,90 +222,90 @@ management:
       sampler: always-on
 ```
 
-Với cấu hình này, Collector trở thành nơi quyết định cuối cùng trace nào được export tới backend. Phải tính chi phí traffic từ ứng dụng tới Collector và capacity của Collector; không có nghĩa backend cuối phải lưu 100% trace.
+With this configuration, the Collector becomes the final decision-maker on which traces reach the backend. You must account for application-to-Collector traffic and Collector capacity; it does not mean the final backend has to store 100% of traces.
 
-Nếu có nhiều Collector gateway, dùng routing theo trace ID để bảo đảm các spans của một trace không bị phân tán ngẫu nhiên sang nhiều instance. Nếu trace đến sau thời điểm quyết định, Collector có thể không kết hợp được span muộn đó vào quyết định đã đưa ra.
+With multiple Collector gateways, use trace-ID routing so spans of a single trace are not scattered randomly across instances. If spans arrive after decision time, the Collector may fail to include late spans in the already-made decision.
 
-## 8. Quy trình điều tra incident khi traces được sample
+## 8. Incident Investigation Workflow When Traces Are Sampled
 
-Khi alert báo module `inventory` tăng latency hoặc listener `notifications` lỗi, làm theo trình tự:
+When an alert reports elevated latency in `inventory` or errors in the `notifications` listener, follow this sequence:
 
-### Bước 1: Xác định phạm vi và thời điểm
+### Step 1: Identify Scope and Time Window
 
-- Ghi nhận thời gian bắt đầu/kết thúc incident, môi trường, service name và phiên bản deploy.
-- Xác định module/operation bị ảnh hưởng, ví dụ `inventory.reserve`.
-- Đọc dashboard metrics để biết traffic, error rate, latency và event publication rate.
+- Record incident start/end times, environment, service name, and deployed version.
+- Identify the affected module/operation, e.g., `inventory.reserve`.
+- Check metrics dashboards for traffic, error rate, latency, and event publication rate.
 
-Không bắt đầu bằng việc giả định trace backend có toàn bộ request.
+Do not start by assuming the trace backend contains every request.
 
-### Bước 2: Kiểm tra metric độc lập với trace sampling
+### Step 2: Check Metrics Independent of Trace Sampling
 
-Với Spring Modulith, kiểm tra `module.events.published` theo module/event type; với HTTP/consumer, kiểm tra request count, error count, duration và kết quả xử lý được instrument riêng.
+In Spring Modulith, inspect `module.events.published` by module/event type; for HTTP/consumers, inspect separately instrumented request counts, error counts, durations, and processing outcomes.
 
-Ví dụ PromQL minh họa nếu exporter tạo series tương ứng:
+Illustrative PromQL examples if your exporter emits matching series:
 
 ```promql
-# Tốc độ domain event publication theo module.
+# Domain event publication rate by module.
 sum by (module_identifier) (
   rate(module_events_published_total[5m])
 )
 
-# Tốc độ request lỗi theo service/route nếu ứng dụng có metric tương ứng.
+# Error request rate by service/route if the application exposes matching metrics.
 sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
 ```
 
-Tên metric/label phải xác minh qua `/actuator/prometheus` và backend thực tế. Các query này đo metrics, không phụ thuộc quyết định trace sampling; chúng vẫn có thể bị ảnh hưởng bởi scrape gaps, meter filters hoặc metrics pipeline riêng.
+Metric and label names must be verified via `/actuator/prometheus` and your actual backend. These queries measure metrics independent of trace sampling decisions; they can still be affected by scrape gaps, meter filters, or separate metrics pipelines.
 
-### Bước 3: Xem sampling policy đang chạy
+### Step 3: Inspect the Active Sampling Policy
 
-- Đọc `management.tracing.sampling.probability` của profile đang chạy.
-- Với OpenTelemetry, kiểm tra sampler type và parent-based behavior.
-- Nếu dùng tail sampling, kiểm tra Collector policies, decision wait và trace-ID routing.
-- Xác nhận sampling config đã được áp dụng ở tất cả service tham gia trace.
+- Check `management.tracing.sampling.probability` for the running profile.
+- With OpenTelemetry, verify sampler type and parent-based behavior.
+- If using tail sampling, verify Collector policies, decision wait, and trace-ID routing.
+- Confirm sampling config is applied across all services participating in the trace.
 
-### Bước 4: Tìm trace và kiểm tra tính đầy đủ
+### Step 4: Locate Traces and Check Completeness
 
-- Tìm theo trace ID từ log nếu có; nếu không, lọc theo service, thời gian, route và attributes.
-- Xác nhận có root/server span và các span downstream mong đợi.
-- Mở module entry spans, kiểm tra `module.identifier`, `module.invocation-type` và `module.method`.
-- Kiểm tra span status, exception, duration, parent ID và span links.
-- Nếu thiếu module span, kiểm tra instrumentation và context propagation trước khi kết luận module không chạy.
+- Search by trace ID from logs if available; otherwise filter by service, time range, route, and attributes.
+- Confirm the presence of root/server spans and expected downstream spans.
+- Open module entry spans and inspect `module.identifier`, `module.invocation-type`, and `module.method`.
+- Check span status, exceptions, duration, parent IDs, and span links.
+- If module spans are missing, check instrumentation and context propagation before concluding the module did not run.
 
-### Bước 5: Kết hợp logs và trạng thái nghiệp vụ
+### Step 5: Correlate Logs and Business State
 
-Tìm logs cùng trace ID/span ID nếu có correlation. Đọc exception và thông điệp nghiệp vụ; đối chiếu trạng thái đơn hàng, publication registry hoặc dữ liệu giao dịch theo quyền được cấp. Không đưa toàn bộ user ID/order ID vào metric labels để giải quyết một cuộc điều tra đơn lẻ.
+Search logs sharing the trace ID/span ID if correlation is enabled. Read exceptions and business messages; cross-check order status, publication registry, or transaction records within authorized access. Never dump all user IDs/order IDs into metric labels just to solve a single investigation.
 
-### Bước 6: Đánh giá có cần thay sampling không
+### Step 6: Evaluate Whether Sampling Needs Adjustment
 
-- Nếu sự cố hiếm và head sampling bỏ lỡ trace, cân nhắc tăng tỷ lệ có kiểm soát hoặc dùng tail sampling.
-- Nếu Collector không nhận đủ spans, sửa SDK sampler/propagation/routing trước khi thay policy.
-- Nếu backend quá tải, không bật 100% head sampling toàn hệ thống một cách vội vàng; giới hạn phạm vi, thời gian và traffic.
-- Ghi lại thay đổi, người phê duyệt, thời điểm bắt đầu/kết thúc và kế hoạch khôi phục sampling policy sau incident.
+- If the incident is rare and head sampling missed traces, consider a controlled rate increase or tail sampling.
+- If the Collector receives incomplete spans, fix SDK sampler/propagation/routing before changing policies.
+- If the backend is overloaded, do not hastily switch to 100% system-wide head sampling; bound scope, duration, and traffic.
+- Log the change, approver, start/end times, and rollback plan to restore baseline sampling after the incident.
 
-## 9. Các tình huống điều tra thường gặp
+## 9. Common Investigation Scenarios
 
-| Tình huống | Dữ liệu có thể thấy | Cách diễn giải |
+| Scenario | Observable data | Interpretation |
 | --- | --- | --- |
-| Request lỗi nhưng không tìm thấy trace | HTTP/error metrics hoặc log có exception; trace backend rỗng | Có thể bị head sampling loại, exporter lỗi hoặc query sai time range. |
-| Trace root có nhưng thiếu span `inventory` | Span HTTP và `orders` xuất hiện | Kiểm tra Modulith instrumentation, proxy/API boundary và propagation tới executor/listener. |
-| Chỉ thấy trace thành công | Tập traces có vẻ khỏe, nhưng error metric tăng | Head sampling có thể bỏ lỡ lỗi hiếm; dùng metrics/logs và xem tail policy. |
-| Tail sampler giữ nhiều trace lỗi | Backend có tỷ lệ trace lỗi cao | Đây là tập được chọn có chủ đích; không lấy tỷ lệ này làm error rate tổng. |
-| Module spans xuất hiện rời rạc | Có span ở publisher nhưng listener thành trace mới | Kiểm tra context propagation; với message broker kiểm tra inject/extract headers. |
-| p99 trên trace backend thấp hơn dashboard metrics | Tập trace sample thiếu các request cực chậm | So sánh phương pháp tính, sample policy và metric histogram. |
-| Sau khi tăng sampling, Collector bắt đầu drop spans | Traffic/queue/memory tăng | Giảm phạm vi hoặc tối ưu Collector; kiểm tra load balancing theo trace ID. |
-| Event counter tăng nhưng không thấy trace tương ứng | Metric publication vẫn ghi nhận, trace bị sample hoặc export lỗi | Hai pipeline độc lập; không suy luận event không chạy. |
+| Request fails yet no trace found | HTTP/error metrics or logs show exception; trace backend empty | May be dropped by head sampling, exporter failure, or wrong query time range. |
+| Root trace exists but `inventory` span is missing | HTTP and `orders` spans appear | Check Modulith instrumentation, proxy/API boundaries, and propagation into executor/listener. |
+| Only successful traces visible | Traces look healthy, yet error metric rises | Head sampling may be missing rare errors; inspect metrics/logs and review tail policy. |
+| Tail sampler retains many error traces | Backend shows a high share of error traces | This is a purposefully selected subset; do not treat this ratio as overall error rate. |
+| Module spans appear disconnected | Span exists on publisher while listener starts a new trace | Check context propagation; for message brokers check header inject/extract. |
+| Trace backend p99 lower than metrics dashboard | Sampled traces omit extreme slow outliers | Compare calculation methods, sampling policies, and metric histograms. |
+| After raising sampling, Collector starts dropping spans | Traffic/queues/memory grow | Narrow scope or tune Collector; check trace-ID load balancing. |
+| Event counter rises while matching traces are absent | Publication metric still records; trace sampled out or export failed | Two independent pipelines; do not infer the event never ran. |
 
-## 10. Điều chỉnh sampling trong lúc incident
+## 10. Adjusting Sampling During an Incident
 
-Khi cần tăng khả năng quan sát trong incident, thay đổi sampling phải có **phạm vi và thời hạn rõ ràng**:
+When extra visibility is needed during an incident, sampling changes must have **clear scope and time limits**:
 
-1. Ưu tiên áp dụng cho service/route/module liên quan nếu kiến trúc hỗ trợ policy có chọn lọc.
-2. Nếu chỉ có xác suất head sampling toàn service, tăng theo từng mức và theo dõi số spans/giây, queue, exporter errors, Collector memory và backend ingestion.
-3. Nếu dùng tail sampling, xác nhận SDK gửi đủ spans tới Collector, các spans cùng trace được route đúng và policy đã match status/latency.
-4. Ghi nhận thời điểm đổi config, thời lượng giữ cấu hình và người chịu trách nhiệm.
-5. Khi đã có bằng chứng cần thiết, khôi phục sampling baseline để tránh chi phí và dữ liệu nhạy cảm tích lũy ngoài dự kiến.
+1. Prefer applying to relevant services/routes/modules if your architecture supports selective policies.
+2. If only service-wide head sampling probability is available, increase incrementally while watching spans/sec, queues, exporter errors, Collector memory, and backend ingestion.
+3. If using tail sampling, confirm the SDK sends full spans to the Collector, spans of the same trace route properly, and policies match status/latency.
+4. Record the change timestamp, duration window, and responsible owner.
+5. Once required evidence is gathered, restore baseline sampling to prevent unintended cost and sensitive data accumulation.
 
-Ví dụ profile cho môi trường thử nghiệm:
+Example profile for a test environment:
 
 ```yaml
 # application-incident-lab.yml
@@ -315,50 +315,50 @@ management:
       probability: 1.0
 ```
 
-Đây chỉ là cấu hình **lab hoặc cửa sổ điều tra tải thấp**. Nó không phải lệnh khuyến nghị bật sampling 100% cho toàn bộ production. Với OpenTelemetry + tail sampling, sampler phía SDK phải phù hợp với kiến trúc tail sampler; nếu SDK đã drop trace, policy Collector không thể giữ lại trace đó.
+This is strictly a **lab or low-traffic investigation window** config. It is not a recommendation to turn on 100% sampling across all of production. With OpenTelemetry + tail sampling, SDK samplers must align with the tail-sampling architecture; if the SDK already dropped traces, Collector policies cannot save them.
 
-## 11. Những điều sampling không thể thay thế
+## 11. What Sampling Cannot Replace
 
-- **Metrics:** dùng để theo dõi số lượng, tỷ lệ và phân phối theo thời gian trên toàn traffic; trace sampling không thay thế counter/histogram.
-- **Logs:** ghi sự kiện và exception cụ thể. Log pipeline có sampling riêng, nên cần biết logs có được lọc độc lập hay không.
-- **Audit/event store:** lưu dữ liệu nghiệp vụ bền vững để đối soát. Sampled trace không phải sổ kiểm toán.
-- **Module graph:** mô tả cấu trúc module và dependency; sampling không thay đổi graph.
-- **Context propagation:** truyền trace context qua thread hoặc transport. Sampling không tự sửa lỗi mất context.
-- **Instrumentation:** tạo observation/span tại đúng điểm. Sampling không thể tạo module span cho code chưa được instrument.
+- **Metrics:** track counts, rates, and distributions over time across all traffic; trace sampling does not replace counters/histograms.
+- **Logs:** record concrete events and exceptions. Log pipelines may have their own sampling, so know whether logs are filtered independently.
+- **Audit/event store:** durably persists business data for reconciliation. Sampled traces are not an audit ledger.
+- **Module graph:** describes module structure and dependencies; sampling never changes the graph.
+- **Context propagation:** carries trace context across threads or transports. Sampling cannot fix lost context.
+- **Instrumentation:** creates observations/spans at proper points. Sampling cannot generate module spans for uninstrumented code.
 
-Nếu cần truy vấn user hoặc order cụ thể, dùng dữ liệu nghiệp vụ được phân quyền và correlation ID phù hợp trong logs/traces; không biến metric tags thành cơ sở dữ liệu định danh.
+When querying specific users or orders, use authorized business data and appropriate correlation IDs in logs/traces; do not turn metric tags into an identity database.
 
-## 12. Checklist khi đọc trace trong incident
+## 12. Checklist When Reading Traces During an Incident
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to verify |
 | --- | --- |
-| Trace có thể đã bị head sampler loại không? | Sampling probability, sampler type và parent decision. |
-| Có tail sampling không? | Collector policy, decision wait, capacity và routing theo trace ID. |
-| Các service có thống nhất propagation không? | W3C/B3 headers, auto-configured HTTP clients và message instrumentation. |
-| Trace có đủ module spans không? | Modulith core, module API, listener instrumentation và async context. |
-| Backend có nhận đủ dữ liệu không? | Exporter errors, queue, Collector dropped spans, backend ingestion/retention. |
-| Metrics có xác nhận hoạt động nghiệp vụ không? | Event publication counter, HTTP/consumer metrics và scrape health. |
-| Logs có correlation không? | Trace ID/span ID, MDC integration, log sampling và retention. |
-| Có thể kết luận từ trace sample không? | Nêu rõ trace là mẫu, policy và giới hạn thống kê. |
-| Có cần thay sampling tạm thời? | Phạm vi, thời hạn, capacity, quyền truy cập và rollback. |
+| Could the trace have been dropped by the head sampler? | Sampling probability, sampler type, and parent decision. |
+| Is tail sampling in use? | Collector policies, decision wait, capacity, and trace-ID routing. |
+| Do services agree on propagation? | W3C/B3 headers, auto-configured HTTP clients, and message instrumentation. |
+| Does the trace contain full module spans? | Modulith core, module APIs, listener instrumentation, and async context. |
+| Did the backend receive full data? | Exporter errors, queues, Collector dropped spans, backend ingestion/retention. |
+| Do metrics confirm business activity? | Event publication counters, HTTP/consumer metrics, and scrape health. |
+| Do logs have correlation? | Trace ID/span ID, MDC integration, log sampling, and retention. |
+| Can conclusions be drawn from sampled traces? | Explicitly state that traces are a sample, noting policy and statistical limits. |
+| Is a temporary sampling change needed? | Scope, duration, capacity, access permissions, and rollback. |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Sampling giúp kiểm soát chi phí tracing nhưng cũng làm **trace backend không chứa mọi request đã chạy**. Head sampling có thể bỏ lỡ một sự cố hiếm ngay từ đầu; trace đã được chọn vẫn có thể thiếu span vì instrumentation, context propagation, exporter hoặc tail sampler. Vì thế, không tìm thấy trace không đồng nghĩa nghiệp vụ không xảy ra.
+Sampling helps control tracing costs, yet also means **the trace backend does not contain every request that ran**. Head sampling can miss rare incidents right at the start; even selected traces can lack spans due to instrumentation, context propagation, exporters, or tail samplers. Therefore, not finding a trace never proves business logic failed to execute.
 
-Trong Spring Modulith, hãy kết hợp **module spans** để lần theo các ranh giới được instrument, **event metrics** để đo publication, **module graph/Actuator** để hiểu cấu trúc, và **logs/dữ liệu nghiệp vụ** để xác nhận lỗi cụ thể. Nếu cần ưu tiên trace lỗi/chậm, tail sampling có thể hữu ích nhưng Collector phải nhận đủ spans của trace và có routing/capacity phù hợp.
+In Spring Modulith, combine **module spans** to follow instrumented boundaries, **event metrics** to measure publications, **module graph/Actuator** to understand structure, and **logs/business records** to confirm specific errors. When error/slow traces must be prioritized, tail sampling helps, provided the Collector receives complete spans for the trace with proper routing and capacity.
 
-Khi điều tra incident, trước hết kiểm tra sampling policy và tính đầy đủ của trace, sau đó đối chiếu metrics/logs và trạng thái nghiệp vụ. Điều chỉnh sampling có thời hạn, theo dõi tải telemetry và khôi phục cấu hình baseline khi kết thúc sự cố.
+During incident investigation, first check the sampling policy and trace completeness, then cross-check metrics/logs and business state. Keep any sampling adjustments time-bounded, monitor telemetry load, and restore baseline configuration once the incident concludes.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): sampling probability, parent-based sampler, trace propagation và exporter.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): cấu hình tracing và sampling trong Boot 3.5.
-- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling, tail sampling và lý do chọn sampling.
-- [OpenTelemetry — Trace SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/): sampler decisions, recording và exporting spans.
-- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): policy lỗi/latency, decision wait và vận hành processor.
-- [OpenTelemetry Collector — Agent to Gateway](https://opentelemetry.io/docs/collector/deploy/other/agent-to-gateway/): định tuyến spans theo trace ID để tail sampling nhận đủ trace.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry observations/spans và event metrics.
-- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): tracer abstraction, context propagation và log correlation.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): sampling probability, parent-based samplers, trace propagation, and exporters.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): tracing and sampling configuration in Boot 3.5.
+- [OpenTelemetry — Sampling](https://opentelemetry.io/docs/concepts/sampling/): head sampling, tail sampling, and rationale for sampling choices.
+- [OpenTelemetry — Trace SDK specification](https://opentelemetry.io/docs/specs/otel/trace/sdk/): sampler decisions, recording, and exporting spans.
+- [OpenTelemetry Collector — Tail Sampling Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor): error/latency policies, decision wait, and processor operations.
+- [OpenTelemetry Collector — Agent to Gateway](https://opentelemetry.io/docs/collector/deploy/other/agent-to-gateway/): routing spans by trace ID so tail sampling receives complete traces.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module entry observations/spans and event metrics.
+- [Micrometer Tracing](https://docs.micrometer.io/tracing/reference/): tracer abstraction, context propagation, and log correlation.
 
-> **Giới hạn:** Sampling policy, sampler names, exporter và Collector processor phụ thuộc phiên bản Spring Boot/OpenTelemetry đang dùng. Các số liệu, PromQL và YAML trong bài là ví dụ minh họa; cần xác nhận tên metric, property binding, status code, transport và capacity trong môi trường thực tế trước khi dùng để điều tra production.
+> **Disclaimer:** Sampling policies, sampler names, exporters, and Collector processors depend on your Spring Boot/OpenTelemetry versions. Metrics, PromQL, and YAML in this lesson are illustrative examples; verify metric names, property binding, status codes, transports, and capacity in your actual environment before using them in production investigations.

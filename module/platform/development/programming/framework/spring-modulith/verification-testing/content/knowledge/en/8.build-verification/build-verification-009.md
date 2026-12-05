@@ -1,72 +1,72 @@
-# Xử lý module demo, fixture và package thử nghiệm
+# Handling Demo Modules, Fixtures, and Test Packages
 
-> **Chương:** Verification trong build  
-> **Phạm vi:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc ứng dụng Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc giữa module; kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI.
+> **Chapter:** Build Verification  
+> **Scope:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying architectural boundaries of a Spring Modulith application using `ApplicationModules` and inter-module dependency rules; combining `@ApplicationModuleTest`, event, database, and integration testing, and CI quality gates.
 
-## 1. Bài toán: một package demo có thể làm sai mô hình module
+## 1. Problem: A Demo Package Can Distort the Module Model
 
-Giả sử dự án Spring Boot có hai application module nghiệp vụ `orders` và `inventory`. Để minh họa nghiệp vụ, nhóm thêm `com.example.shop.demo` vào `src/main/java`, đặt vài lớp chạy thử ở đó và import trực tiếp `inventory.internal.StockJpaRepository`. Khi chạy `ApplicationModules.verify()`, bài kiểm chứng kiến trúc báo vi phạm — dù người viết chỉ xem các lớp đó là “demo”.
+Suppose a Spring Boot project has two business application modules, `orders` and `inventory`. To demonstrate functionality, the team adds `com.example.shop.demo` inside `src/main/java`, places a few sample runner classes there, and imports `inventory.internal.StockJpaRepository` directly. When running `ApplicationModules.verify()`, the architectural verification test reports a violation — even though the author considered those classes merely “demo”.
 
-Ở chiều ngược lại, một nhóm đưa toàn bộ mã thử nghiệm vào `src/test/java` nhưng vô tình đặt fixture tại package gần giống module production; kết quả unit test, `@ApplicationModuleTest` hoặc phép kiểm cấu trúc thay đổi so với dự kiến. Việc “chỉ là test code” không giải quyết mọi vấn đề về package, classpath và phạm vi module.
+Conversely, another team puts all experimental code into `src/test/java` yet accidentally places fixtures in a package closely resembling a production module; unit tests, `@ApplicationModuleTest`, or structural checks behave differently than expected. Saying “it is just test code” does not resolve package, classpath, and module scoping concerns.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **application module**, **Java package**, **build module** và **source set** — bốn khái niệm thường bị nhầm khi tổ chức demo/fixture.
-2. Giải thích vì sao một package `demo` hoặc `testsupport` trong `src/main/java` có thể bị xem là module thật theo quy ước mặc định của Spring Modulith.
-3. Quyết định nơi đặt demo code, object fixture, `@TestConfiguration`, dữ liệu SQL và hỗ trợ test dùng chung mà không làm rò rỉ dependency vào ứng dụng production.
-4. Tổ chức `@ApplicationModuleTest`, event tests và database/integration tests theo module mà chúng kiểm chứng.
-5. Kiểm tra `ApplicationModules.of(...).verify()` có bao phủ đúng các module nghiệp vụ, không bỏ sót code production hoặc kiểm tra nhầm mã demo.
-6. Đưa các quyết định trên thành kiểm tra lặp lại được trong Maven/Gradle và CI.
+1. Distinguish **application module**, **Java package**, **build module**, and **source set** — four concepts frequently conflated when organizing demos/fixtures.
+2. Explain why a `demo` or `testsupport` package in `src/main/java` can be treated as a real module under Spring Modulith's default conventions.
+3. Decide where to place demo code, object fixtures, `@TestConfiguration`, SQL data, and shared test helpers without leaking dependencies into the production application.
+4. Organize `@ApplicationModuleTest`, event tests, and database/integration tests by the module they verify.
+5. Check whether `ApplicationModules.of(...).verify()` covers the right business modules, without missing production code or mistakenly validating demo code.
+6. Turn these decisions into repeatable checks in Maven/Gradle and CI.
 
-**Nguyên tắc trung tâm:** Đừng quyết định một lớp có phải thành phần của kiến trúc production hay không chỉ dựa vào từ “demo”, “fixture”, “mock” hoặc “test” trong tên package. Hãy xét đồng thời **vị trí source set, classpath, package và quy tắc module**.
+**Core principle:** Never decide whether a class belongs to production architecture solely from words like “demo”, “fixture”, “mock”, or “test” in the package name. Evaluate **source set location, classpath, package, and module rules** together.
 
-## 2. Bốn lớp tổ chức không đồng nghĩa nhau
+## 2. Four Organizational Layers That Are Not Synonymous
 
-| Khái niệm | Ví dụ | Ý nghĩa đối với verification |
+| Concept | Example | Meaning for Verification |
 | --- | --- | --- |
-| **Java package** | `com.example.shop.inventory.internal` | Không gian tên chứa kiểu Java; Java visibility và dependency dùng package/class |
-| **Spring Modulith application module** | `inventory` | Ranh giới kiến trúc mà `ApplicationModules` khám phá theo package/quy tắc đã cấu hình |
-| **Build module/subproject** | Maven `shop-app`, Gradle `:shop-app` | Đơn vị build và dependency; không mặc nhiên trùng với application module |
-| **Build source set** | `src/main/java`, `src/test/java`, `src/testFixtures/java` | Quyết định lớp được biên dịch ở tập nào, xuất hiện trong artifact nào và trên classpath nào |
+| **Java package** | `com.example.shop.inventory.internal` | Namespace holding Java types; Java visibility and dependencies use packages/classes |
+| **Spring Modulith application module** | `inventory` | Architectural boundary discovered by `ApplicationModules` per configured packages/rules |
+| **Build module/subproject** | Maven `shop-app`, Gradle `:shop-app` | Build and dependency unit; does not automatically match an application module |
+| **Build source set** | `src/main/java`, `src/test/java`, `src/testFixtures/java` | Determines which set compiles the class, which artifact includes it, and which classpath carries it |
 
-Với quy ước phát hiện module thông thường của Spring Modulith, những package con **trực tiếp** dưới package gốc ứng dụng có thể trở thành application module:
+With Spring Modulith's standard module detection convention, **direct** subpackages beneath the application root package can become application modules:
 
 ```text
 src/main/java/com/example/shop/
 ├── ShopApplication.java
-├── orders/                 # application module nghiệp vụ
-├── inventory/              # application module nghiệp vụ
-├── demo/                   # có thể bị nhận diện như module thứ ba
-└── testsupport/            # cũng có thể bị nhận diện như module khác
+├── orders/                 # business application module
+├── inventory/              # business application module
+├── demo/                   # may be detected as a third module
+└── testsupport/            # may also be detected as another module
 ```
 
-Nếu dự án chỉ mong đợi `orders` và `inventory`, hai package `demo` và `testsupport` ở **main source set** là dấu hiệu phải xem lại, không phải thứ có thể tự động bỏ qua vì tên của chúng.
+If the project expects only `orders` and `inventory`, the `demo` and `testsupport` packages in the **main source set** are a warning sign to review, not something you can safely ignore based on their names.
 
 ```mermaid
 flowchart TD
-    A["Một lớp Java mới"] --> B{"Lớp thuộc source set nào?"}
-    B -->|"main"| C["Có mặt trong code production/build artifact"]
-    B -->|"test / testFixtures"| D["Chỉ phục vụ build/test theo cấu hình classpath"]
-    C --> E{"Package thuộc phạm vi ApplicationModules?"}
-    E -->|"Có"| F["Tuân thủ ranh giới và policy module"]
-    E -->|"Không"| G["Xem lại điểm bắt đầu quét, không tự coi là đã được kiểm chứng"]
-    D --> H["Kiểm tra fixture scope và cách runner import classes"]
-    H --> I["Không để production phụ thuộc vào test-only code"]
+    A["A new Java class"] --> B{"Which source set does the class belong to?"}
+    B -->|"main"| C["Present in production code/build artifact"]
+    B -->|"test / testFixtures"| D["Serves only build/test per classpath config"]
+    C --> E{"Is the package within ApplicationModules scope?"}
+    E -->|"Yes"| F["Must obey module boundaries and policy"]
+    E -->|"No"| G["Review scan starting point; do not assume it was verified"]
+    D --> H["Check fixture scope and how runner imports classes"]
+    H --> I["Prevent production from depending on test-only code"]
 ```
 
-**Cảnh báo về phạm vi quét:** `ApplicationModules` dựa trên các lớp có thể phân tích trong phạm vi khám phá đã cấu hình. Chi tiết có nhận các class test/fixture có trên test runtime classpath hay không có thể chịu ảnh hưởng phiên bản và cấu hình importer. Không mặc định suy rằng mọi file `src/test/java` được đưa vào mô hình production, cũng không mặc định suy rằng mọi class test đều bị loại khỏi phân tích. Hãy xác minh bằng kết quả phát hiện module và phép thử có chủ đích.
+**Scan scope warning:** `ApplicationModules` relies on classes analyzable within the configured discovery scope. Whether test/fixture classes present on the test runtime classpath are included can be affected by version and importer configuration. Never assume every `src/test/java` file is included in the production model, nor assume every test class is automatically excluded from analysis. Verify via module discovery results and intentional test cases.
 
-## 3. Demo code: chọn vị trí theo mục đích thực sự
+## 3. Demo Code: Choose Placement by Real Purpose
 
-Từ “demo” có thể mô tả ba loại mã khác nhau:
+The word “demo” can describe three different kinds of code:
 
-| Demo dùng để làm gì? | Cách tổ chức nên cân nhắc | Lý do |
+| What Is the Demo Used For? | Organization to Consider | Why |
 | --- | --- | --- |
-| Ví dụ phục vụ bài học hoặc tài liệu, **không** đi vào bản phát hành | Test source set, ví dụ riêng hoặc project mẫu độc lập | Không làm phình module nghiệp vụ và artifact production |
-| Khởi tạo dữ liệu / giả lập input cho **kiểm thử** | `src/test/java`, `src/test/resources` hoặc test fixtures source set | Dependency chỉ thuộc test scope; dễ kiểm soát vòng đời |
-| Chức năng demo thực sự được triển khai và chạy trong ứng dụng | Coi là thành phần production có chủ đích, đặt API/module rõ ràng | Vẫn phải tuân thủ các quy tắc phụ thuộc như các module khác |
+| Examples for lessons or docs, **not** shipped in releases | Test source set, separate example, or standalone sample project | Avoids bloating business modules and production artifacts |
+| Initializing data / simulating input for **testing** | `src/test/java`, `src/test/resources`, or test fixtures source set | Dependencies stay in test scope; lifecycle is easy to control |
+| Real demo functionality deployed and run inside the application | Treat as an intentional production component with explicit API/module | Must still obey dependency rules like every other module |
 
-### 3.1. Anti-pattern: package `demo` nằm ngay trong main package
+### 3.1. Anti-Pattern: A `demo` Package Directly Inside the Main Package
 
 ```text
 src/main/java/com/example/shop/
@@ -77,13 +77,13 @@ src/main/java/com/example/shop/
     └── DemoOrderRunner.java
 ```
 
-Với cấu trúc phát hiện module mặc định, `demo` có thể được xem là một application module độc lập. Nếu `DemoOrderRunner` gọi `inventory.internal.StockJpaRepository`, `verify()` có thể báo vi phạm chính xác. Đây không phải “false positive” chỉ vì lập trình viên dự định dùng class đó khi trình diễn.
+Under default module discovery structure, `demo` can be treated as an independent application module. If `DemoOrderRunner` calls `inventory.internal.StockJpaRepository`, `verify()` can accurately report a violation. That is not a “false positive” merely because the developer intended that class for demonstrations.
 
-Đặc biệt, gắn `@Profile("demo")` cho một `@Component` **không tự khiến class biến mất khỏi phân tích phụ thuộc tĩnh**. Spring profile điều khiển bean có được kích hoạt trong Spring context hay không; mã đã biên dịch và quan hệ import vẫn tồn tại.
+In particular, annotating a `@Component` with `@Profile("demo")` **does not automatically make the class disappear from static dependency analysis**. Spring profiles control whether a bean is activated in the Spring context; compiled code and import relationships still exist.
 
-### 3.2. Hướng xử lý A: demo chỉ dành cho test
+### 3.2. Approach A: Demo Strictly for Testing
 
-Nếu lớp chỉ tạo input mẫu hoặc kiểm tra một tình huống, đưa nó vào source set test:
+If the class only constructs sample input or exercises a scenario, move it to the test source set:
 
 ```text
 src/
@@ -97,49 +97,49 @@ src/
         └── OrderEventFixtures.java
 ```
 
-Các lớp test-only không được đóng gói vào artifact production theo cấu hình Java/Maven/Gradle thông thường. Production `src/main/java` cũng không nên có dependency vào chúng.
+Test-only classes are not packaged into production artifacts under standard Java/Maven/Gradle configuration. Production `src/main/java` must also have no dependency on them.
 
-### 3.3. Hướng xử lý B: tách ví dụ thành project riêng
+### 3.3. Approach B: Separating Samples into a Dedicated Project
 
-Nếu cần một ứng dụng trình diễn có thể chạy độc lập, tạo module build hoặc repository mẫu riêng (ví dụ `shop-demo-app`). Demo app có thể dùng **API công khai** của ứng dụng chính, tự có bootstrap và test của nó. Điều này tách nhu cầu dạy học khỏi mô hình application module của ứng dụng production.
+If you need a runnable standalone demo application, create a separate build module or sample repository (e.g., `shop-demo-app`). The demo app can use the **public API** of the main application and maintain its own bootstrap and tests. This separates teaching needs from the production application's module model.
 
-Lưu ý: tạo một Gradle/Maven subproject riêng **không tự động** bảo đảm `ApplicationModules.of(...)` không nhìn thấy mã demo. Điều đó còn phụ thuộc cách tổ chức package và classpath của project kiểm chứng. Cần xem xét cả hai.
+Note: creating a separate Gradle/Maven subproject **does not automatically** guarantee `ApplicationModules.of(...)` ignores demo code. That also depends on package organization and the verification project's classpath. Evaluate both.
 
-### 3.4. Hướng xử lý C: demo thật sự là tính năng production
+### 3.4. Approach C: Demo Is Truly a Production Feature
 
-Nếu `demo` là một thành phần được phát hành trong ứng dụng, hãy coi nó là module kiến trúc thực:
+If `demo` is a shipped component in the application, treat it as a real architectural module:
 
-- Thiết kế API và hướng phụ thuộc, không tham chiếu trực tiếp vào package `internal` của module khác.
-- Quy định những module nào được dùng, chẳng hạn qua `@ApplicationModule(allowedDependencies = ...)` khi phù hợp.
-- Kiểm tra bằng `ApplicationModules.verify()` như các module nghiệp vụ khác.
-- Bổ sung behavioral tests cho luồng demo có thể chạy trong môi trường thật.
+- Design its API and dependency direction without directly referencing `internal` packages of other modules.
+- Specify which modules it may use, such as via `@ApplicationModule(allowedDependencies = ...)` when appropriate.
+- Verify it with `ApplicationModules.verify()` like other business modules.
+- Add behavioral tests for demo flows that can run in real environments.
 
-**Không nên** chọn một ngoại lệ quét chưa hiểu rõ chỉ để làm structural test xanh. Nếu muốn thay đổi phạm vi nhận diện module, quyết định phải có chủ đích và phù hợp API/cấu hình Spring Modulith đang dùng.
+**Do not** pick an unexamined scan exclusion just to turn the structural test green. If you want to change module discovery scope, the decision must be intentional and match your Spring Modulith API/configuration.
 
-## 4. Fixture là gì và tại sao phải đặt đúng chỗ?
+## 4. What Is a Fixture and Why Must It Sit in the Right Place?
 
-**Fixture** là dữ liệu, đối tượng, cấu hình hoặc tài nguyên cần thiết để tạo một trạng thái kiểm thử có thể lặp lại. Fixture **không phải** mặc nhiên là application module.
+A **fixture** is the data, objects, configuration, or resources needed to create a repeatable test state. A fixture is **not** automatically an application module.
 
-| Loại fixture | Ví dụ | Vị trí điển hình |
+| Fixture Type | Example | Typical Location |
 | --- | --- | --- |
-| Object factory / test data builder | `OrderEventFixtures.placed()` | `src/test/java` thuộc module cần thử |
-| Spring test bean / stub | `@TestConfiguration` cung cấp `StockQuery` giả | `src/test/java`, import có chủ đích |
+| Object factory / test data builder | `OrderEventFixtures.placed()` | `src/test/java` inside the module under test |
+| Spring test bean / stub | `@TestConfiguration` providing a fake `StockQuery` | `src/test/java`, imported intentionally |
 | SQL / JSON / message payload | `orders/placed-order.json`, `orders/seed.sql` | `src/test/resources` |
-| Schema/migration phục vụ test | Test migrations hoặc DB initialization | Test resources/cơ chế migration được cấu hình riêng |
-| Dữ liệu dùng chung nhiều build subproject | `OrderFixtureFactory` dùng bởi nhiều test | Test fixtures source set/artifact **test scope**, có policy chia sẻ rõ |
-| Container, database, broker thử nghiệm | Testcontainers hoặc test infrastructure | Test runtime; lifecycle tài nguyên do test/build quản lý |
+| Schema/migration for testing | Test migrations or DB initialization | Test resources / separately configured migration mechanism |
+| Data shared across multiple build subprojects | `OrderFixtureFactory` used by multiple tests | Test fixtures source set / **test-scoped** artifact with clear sharing policy |
+| Test containers, databases, brokers | Testcontainers or test infrastructure | Test runtime; resource lifecycle managed by test/build |
 
-Fixture tốt nên:
+Good fixtures should:
 
-1. Có giá trị mặc định rõ ràng, đủ tối thiểu cho trường hợp thử.
-2. Tạo dữ liệu **mỗi lần test** hoặc dùng trạng thái bất biến, tránh fixture giữ state toàn cục bị test khác thay đổi.
-3. Có định danh cố định khi điều đó làm assertions dễ đọc; tạo ID mới khi bài test cần kiểm tra tính duy nhất.
-4. Không dựa vào thứ tự chạy test hoặc một “test setup” khác đã chạy trước.
-5. Không cần quyền truy cập vào `internal` của module khác trừ khi đó là một quyết định kiểm thử có kiểm soát và không làm thay đổi API production.
+1. Provide clear, minimal default values sufficient for the test case.
+2. Create data **per test** or use immutable state, avoiding global mutable state altered by other tests.
+3. Use fixed identifiers when that makes assertions readable; generate fresh IDs when the test checks uniqueness.
+4. Not rely on test execution order or another “setup test” having run earlier.
+5. Not require access to another module's `internal` package unless it is a controlled testing decision that does not alter production APIs.
 
-## 5. Ví dụ fixture sự kiện: nằm cạnh bài test của module sở hữu
+## 5. Event Fixture Example: Living Alongside the Owning Module's Tests
 
-Giả sử module `orders` công bố sự kiện sau tại `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+Suppose the `orders` module publishes the following event at `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -150,7 +150,7 @@ public record OrderPlaced(UUID orderId, String sku, int quantity) {
 }
 ```
 
-Tạo fixture **chỉ cho test** tại `src/test/java/com/example/shop/orders/OrderEventFixtures.java`:
+Create a **test-only** fixture at `src/test/java/com/example/shop/orders/OrderEventFixtures.java`:
 
 ```java
 package com.example.shop.orders;
@@ -172,7 +172,7 @@ final class OrderEventFixtures {
 }
 ```
 
-Và một JUnit test đơn giản tại `src/test/java/com/example/shop/orders/OrderEventFixtureTest.java`:
+And a simple JUnit test at `src/test/java/com/example/shop/orders/OrderEventFixtureTest.java`:
 
 ```java
 package com.example.shop.orders;
@@ -193,25 +193,25 @@ class OrderEventFixtureTest {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `OrderPlaced` là mã production và có thể là hợp đồng sự kiện mà module khác sử dụng hợp lệ.
-- `OrderEventFixtures` nằm ở test source set, không phải API production.
-- `OrderEventFixtureTest` chỉ kiểm tra dữ liệu fixture; **chưa phải** phép kiểm rằng một service thật đã phát event hoặc listener đã nhận event.
+- `OrderPlaced` is production code and can serve as an event contract validly used by other modules.
+- `OrderEventFixtures` resides in the test source set, not the production API.
+- `OrderEventFixtureTest` only checks fixture data; it is **not yet** verification that a real service published the event or a listener received it.
 
-Khi viết event test của Spring Modulith, có thể sử dụng fixture để chuẩn bị payload rồi kiểm chứng event thực sự được phát và xử lý bằng công cụ test thích hợp. Khi event xử lý bất đồng bộ, dùng cơ chế chờ/đồng bộ hóa phù hợp, tránh phụ thuộc vào `Thread.sleep` cố định.
+When writing Spring Modulith event tests, you can use fixtures to prepare payloads and then verify events are actually published and processed with the appropriate test utilities. When events are processed asynchronously, use suitable await/synchronization mechanisms and avoid relying on fixed `Thread.sleep` calls.
 
-### 5.1. Fixture nên thuộc về ai?
+### 5.1. Who Should Own a Fixture?
 
-Nếu nghiệp vụ và hợp đồng sự kiện thuộc module `orders`, hãy ưu tiên đặt fixture ở package test của `orders`. Một thư mục test dùng chung khổng lồ như `com.example.shop.testing` dễ trở thành điểm tập trung dependency vào mọi module và làm mờ ranh giới sở hữu dữ liệu.
+If the business logic and event contract belong to `orders`, prefer placing fixtures in `orders`'s test package. One giant shared test folder like `com.example.shop.testing` easily becomes a hub of dependencies on every module and blurs data ownership boundaries.
 
-Khi nhiều module đều cần dữ liệu đơn hàng, có thể tách một tập **test contract fixtures** chỉ dùng qua test dependencies. Không vì nhu cầu chia sẻ test data mà chuyển một implementation repository hoặc entity nội bộ thành API production.
+When multiple modules need order data, you can extract a **test contract fixtures** set consumed strictly via test dependencies. Never turn an internal repository implementation or internal entity into a production API merely to share test data.
 
-## 6. `@TestConfiguration` và `@ApplicationModuleTest`: hỗ trợ module test mà không lộ nội bộ
+## 6. `@TestConfiguration` and `@ApplicationModuleTest`: Supporting Module Tests Without Exposing Internals
 
-Một module test đôi khi cần thay thế một cộng tác viên ở ngoài module bằng stub, ví dụ `orders` dùng API `inventory.StockQuery` nhưng không muốn khởi động database tồn kho.
+A module test sometimes needs to replace an external collaborator with a stub—for example, `orders` uses the `inventory.StockQuery` API without wanting to start the inventory database.
 
-Tạo test-only configuration tại `src/test/java/com/example/shop/orders/OrderTestConfig.java`:
+Create a test-only configuration at `src/test/java/com/example/shop/orders/OrderTestConfig.java`:
 
 ```java
 package com.example.shop.orders;
@@ -233,7 +233,7 @@ class OrderTestConfig {
 }
 ```
 
-Ví dụ `StockQuery` là interface production với phương thức `boolean available(String sku, int quantity)`. Khi đó, module test có thể import test configuration:
+Here `StockQuery` is a production interface with `boolean available(String sku, int quantity)`. The module test can then import the test configuration:
 
 ```java
 package com.example.shop.orders;
@@ -261,50 +261,50 @@ class OrderModuleTest {
 }
 ```
 
-Bài test này minh họa cách cấp một bean giả tại test runtime và xác nhận ngữ cảnh module có thể sử dụng nó. Nó **không** chứng minh chính `OrderService` đã xử lý đặt hàng đúng; để làm điều đó, cần gọi hành vi nghiệp vụ thật rồi assert kết quả hoặc event phát ra.
+This test demonstrates providing a fake bean at test runtime and confirming the module context can consume it. It **does not** prove `OrderService` itself processes orders correctly; to do that, invoke real business behavior and assert outcomes or published events.
 
-Những điểm cần lưu ý:
+Key points to remember:
 
-- `@TestConfiguration` chỉ để hỗ trợ môi trường test và không nên được đưa vào `src/main/java` để giải quyết vấn đề phụ thuộc.
-- `@Import(OrderTestConfig.class)` làm việc sử dụng test bean rõ ràng; tránh một cấu hình chung vô tình được quét vào mọi bài test.
-- `@ApplicationModuleTest` định hướng khởi tạo Spring context cho module được kiểm thử. Test class nên đặt trong package module `orders` để phạm vi bootstrap hợp lý.
-- Khi dùng `@MockitoBean` hoặc công cụ mock của phiên bản Spring Boot tương ứng, nguyên tắc vẫn là test-only collaborator, không thay đổi hợp đồng module production.
-- Kiểm thử database thật cần cấu hình database/test infrastructure riêng; stub `StockQuery` không thể chứng minh JPA repository hoặc transaction hoạt động đúng.
+- `@TestConfiguration` exists only to support the test environment and should never be placed in `src/main/java` to work around dependency issues.
+- `@Import(OrderTestConfig.class)` makes test bean usage explicit; avoid a global configuration accidentally scanned into every test.
+- `@ApplicationModuleTest` scopes Spring context initialization to the module under test. Place the test class in the `orders` module package so bootstrap scoping works cleanly.
+- When using `@MockitoBean` or the mocking tools of your Spring Boot version, the principle remains a test-only collaborator without altering production module contracts.
+- Real database testing requires dedicated database/test infrastructure configuration; a stub `StockQuery` cannot prove JPA repositories or transactions work properly.
 
-## 7. Test package khác production package có được không?
+## 7. Can a Test Package Differ from the Production Package?
 
-Test class không nhất thiết phải trùng package với lớp đang thử, nhưng **vị trí package ảnh hưởng cách định vị module cho `@ApplicationModuleTest`**.
+A test class does not strictly have to share the exact package of the class under test, yet **package placement affects how `@ApplicationModuleTest` locates the module**.
 
-Giả sử module đích là `orders`:
+Suppose the target module is `orders`:
 
 ```text
 src/test/java/com/example/shop/
 ├── orders/
-│   ├── OrderModuleTest.java             # dễ xác định phạm vi orders
+│   ├── OrderModuleTest.java             # easy to determine orders scope
 │   └── testdata/OrderEventFixtures.java
 └── testing/
-    └── OrderModuleTest.java             # dễ gây nhầm phạm vi module
+    └── OrderModuleTest.java             # easily causes module scope confusion
 ```
 
-Với test sử dụng `@ApplicationModuleTest`, nên đặt test trong package của module cần thử hoặc package con tương ứng, theo cách Spring Modulith xác định module từ vị trí test. Nếu đặt test ở một package ngoài module, test có thể không xác định được module mục tiêu hoặc kiểm tra sai phạm vi.
+For tests using `@ApplicationModuleTest`, place the test in the target module's package or an appropriate subpackage, matching how Spring Modulith resolves the module from the test's location. Placing the test outside the module package may prevent locating the target module or test the wrong scope.
 
-Ngược lại, architectural test dùng:
+Conversely, an architectural test using:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-không dựa vào package của **test class** để chọn điểm bắt đầu; chính `ShopApplication.class` là đầu vào quyết định phạm vi. Hai loại test có thể cần bố trí khác nhau.
+does not rely on the **test class's** package to pick its starting point; `ShopApplication.class` itself determines scope. The two kinds of tests may require different placement.
 
-Tránh tạo package thử nghiệm mới ở `src/main/java/com/example/shop/testing` chỉ để chứa các class dùng bởi test. Hãy đưa chúng về test source set hoặc project hỗ trợ test có dependency scope rõ.
+Avoid creating a new experimental package at `src/main/java/com/example/shop/testing` just to hold classes used by tests. Move them to the test source set or a test-support project with clear dependency scope.
 
-## 8. Dùng Gradle test fixtures hoặc Maven test artifact khi cần chia sẻ
+## 8. Using Gradle Test Fixtures or Maven Test Artifacts When Sharing Is Needed
 
-Khi một fixture cần dùng bởi nhiều **build subproject**, sao chép nhiều nơi có thể gây lệch dữ liệu. Tuy nhiên, chuyển nó vào production API cũng không phải giải pháp đúng. Hãy chọn cơ chế **test-only dependency**.
+When a fixture must be shared across multiple **build subprojects**, duplicating it across places causes data drift. However, moving it into the production API is not the right solution either. Choose a **test-only dependency** mechanism.
 
 ### 8.1. Gradle `java-test-fixtures`
 
-Ở project sở hữu fixture, plugin Gradle `java-test-fixtures` cung cấp source set `src/testFixtures/java` và một cách khai báo dependency dành cho test fixtures. Ví dụ minh họa:
+In the project owning the fixture, Gradle's `java-test-fixtures` plugin provides the `src/testFixtures/java` source set and a way to declare dependencies for test fixtures. Illustrative example:
 
 ```groovy
 plugins {
@@ -313,7 +313,7 @@ plugins {
 }
 ```
 
-Tại project dùng fixture từ `:orders-domain`:
+In the project consuming fixtures from `:orders-domain`:
 
 ```groovy
 dependencies {
@@ -321,15 +321,15 @@ dependencies {
 }
 ```
 
-Fixture được tiêu thụ qua `testImplementation`, không phải `implementation` của mã production. Điều này giúp phân biệt các loại dependency ngay trong build script.
+Fixtures are consumed via `testImplementation`, not production `implementation`. This separates dependency types directly in the build script.
 
-**Cần kiểm tra:** cách `java-test-fixtures` xuất bản và chia sẻ các dependency `testFixturesApi`/`testFixturesImplementation`; không phải mọi class trong test fixture đều nên trở thành API test chung. Đồng thời kiểm tra test runtime classpath của architectural test nếu thêm một artifact fixtures mới, tránh vô tình mở rộng tập lớp được phân tích ngoài ý muốn.
+**Check carefully:** how `java-test-fixtures` publishes and shares `testFixturesApi`/`testFixturesImplementation` dependencies; not every class in test fixtures should become a shared test API. Also check the architectural test's test runtime classpath when adding a new fixtures artifact, avoiding unintentionally expanding the set of analyzed classes.
 
-### 8.2. Maven test artifact
+### 8.2. Maven Test Artifacts
 
-Với Maven multi-module, một phương án là tạo artifact chứa test classes của module sở hữu bằng cơ chế `test-jar` và cho module khác phụ thuộc với **scope `test`** khi thích hợp. Đây là cấu hình tùy chọn, không tự được kích hoạt chỉ bởi thư mục `src/test/java`.
+In multi-module Maven, one option is producing an artifact containing the owning module's test classes via `test-jar` and letting other modules depend on it with **`test` scope** when appropriate. This is opt-in configuration, not activated automatically by `src/test/java`.
 
-Ví dụ **mẫu dependency** ở project tiêu thụ fixture (cần điều chỉnh tọa độ và version theo reactor thực tế):
+Example **dependency pattern** in the fixture-consuming project (adjust coordinates and version to your actual reactor):
 
 ```xml
 <dependency>
@@ -341,11 +341,11 @@ Ví dụ **mẫu dependency** ở project tiêu thụ fixture (cần điều ch�
 </dependency>
 ```
 
-Project cung cấp phải cấu hình việc tạo `test-jar` phù hợp. Cách này làm tăng coupling giữa các test modules; khi fixture lớn hoặc có dependency không rõ ràng, một module hỗ trợ test độc lập với API nhỏ có thể dễ duy trì hơn.
+The providing project must configure `test-jar` packaging appropriately. This approach increases coupling across test modules; when fixtures grow large or have unclear dependencies, an independent test-support module with a small API can be easier to maintain.
 
-### 8.3. Ranh giới quan trọng nhất
+### 8.3. The Most Important Boundary
 
-Tuyến dependency được phép trong build thông thường là:
+Permitted dependency paths in a standard build are:
 
 ```text
 production code  ──X──> test fixtures
@@ -353,11 +353,11 @@ test code         ─────> production API
 test code         ─────> test fixtures (test scope)
 ```
 
-Không thêm dependency test fixtures vào production `implementation` chỉ để compiler nhìn thấy lớp `FixtureFactory`. Nếu mã production “cần fixture để chạy”, nhiều khả năng cần tách lại dữ liệu cấu hình, seed data hoặc abstraction đúng cho runtime.
+Never add a test fixtures dependency to production `implementation` just so the compiler sees `FixtureFactory`. If production code “needs a fixture to run”, you likely need to separate configuration data, seed data, or a proper runtime abstraction.
 
-## 9. Dữ liệu SQL/JSON và tài nguyên tích hợp thử nghiệm
+## 9. SQL/JSON Data and Experimental Integration Resources
 
-Không phải fixture nào cũng là class Java. Test database và event thường cần tài nguyên:
+Not every fixture is a Java class. Database and event tests often need resources:
 
 ```text
 src/test/resources/
@@ -367,20 +367,20 @@ src/test/resources/
 └── application-test.yml
 ```
 
-Các nguyên tắc cần áp dụng:
+Principles to follow:
 
-1. **Tách dữ liệu test khỏi dữ liệu khởi tạo production.** Seed SQL chứa bản ghi giả không nên mặc nhiên chạy khi ứng dụng khởi động thật.
-2. **Xác định vòng đời dữ liệu:** mỗi test/nhóm test cần biết dữ liệu được tạo, rollback hoặc dọn dẹp khi nào; tránh test phụ thuộc vào dữ liệu do test trước để lại.
-3. **Ưu tiên dữ liệu tối thiểu và ổn định:** record có trường hợp biên rõ ràng; không phải snapshot database khổng lồ khó hiểu.
-4. **Kiểm thử đúng công nghệ:** nếu hành vi phụ thuộc transaction, isolation hoặc constraint của database thật, dùng database/testcontainer phù hợp thay vì mặc định một in-memory database có semantics khác.
-5. **Tách cấu hình kết nối:** sử dụng cấu hình và secrets cho môi trường CI, không commit credential vào resource test.
-6. **Báo cáo riêng lỗi hạ tầng:** DB chưa sẵn sàng là integration test failure, không tự đồng nghĩa với lỗi ranh giới kiến trúc `ApplicationModules.verify()`.
+1. **Separate test data from production initialization data.** Seed SQL containing dummy records must not run automatically when the application starts in production.
+2. **Define data lifecycles:** each test/group must know when data is created, rolled back, or cleaned up; avoid tests relying on data left behind by earlier tests.
+3. **Prefer minimal, deterministic data:** records capturing clear edge cases, not giant opaque database snapshots.
+4. **Test with the right technology:** if behavior depends on transactions, isolation levels, or constraints of a real database, use an appropriate database/Testcontainer rather than defaulting to an in-memory database with different semantics.
+5. **Separate connection configuration:** use CI environment configuration and secrets; never commit credentials into test resources.
+6. **Report infrastructure failures separately:** an unavailable DB is an integration test failure, not automatically a boundary error from `ApplicationModules.verify()`.
 
-Với sự kiện, fixture JSON giúp kiểm thử hợp đồng serialization, trong khi một test `@ApplicationModuleTest` hoặc integration test mới có thể chứng minh listener xử lý được tình huống thật. Các loại test bổ sung cho nhau, không thay thế lẫn nhau.
+For events, JSON fixtures help test serialization contracts, whereas `@ApplicationModuleTest` or integration tests prove listeners handle real scenarios. These test types complement rather than replace one another.
 
-## 10. Architectural test: giữ tập module production đúng như dự kiến
+## 10. Architectural Test: Keeping the Production Module Set as Expected
 
-Tạo `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
+Create `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
 ```java
 package com.example.shop;
@@ -412,20 +412,20 @@ class ModuleArchitectureTest {
 }
 ```
 
-`ApplicationModules` có thể được duyệt như một tập module; ví dụ đếm `>= 2` giúp phát hiện một số trường hợp chọn nhầm package gốc làm mô hình gần rỗng. **Giới hạn:** có hai module bất kỳ không đồng nghĩa đã tìm đúng `orders` và `inventory`. Với dự án thực, bổ sung kiểm tra danh tính các module trọng yếu bằng API tra cứu phù hợp phiên bản và dùng phép thử vi phạm có chủ đích.
+`ApplicationModules` can be iterated as a collection of modules; checking count `>= 2`, for instance, helps catch cases where a wrong root package produces an almost empty model. **Limitation:** having any two modules does not mean the right `orders` and `inventory` modules were found. In real projects, add identity checks for key modules using version-appropriate lookup APIs and test with intentional violations.
 
-Nếu team phát hiện thêm `demo` hoặc `testsupport` trong danh sách module, hãy phân loại:
+If the team discovers extra `demo` or `testsupport` entries in the module list, classify them:
 
-- Nó có thực sự là tính năng production không?
-- Nó nằm trong main source set hay test-only source set?
-- Nó được Spring Modulith nhận diện theo quy ước hay qua cấu hình tùy chỉnh?
-- Những dependency nó tạo ra có hợp lệ theo chính sách API module không?
+- Is it genuinely a production feature?
+- Is it in the main source set or a test-only source set?
+- Is it recognized by Spring Modulith via convention or custom configuration?
+- Are the dependencies it introduces valid under module API policy?
 
-Không nên chỉ tăng/giảm con số assert để che sai lệch. Điều chỉnh package, source set hoặc module detection một cách minh bạch, rồi chạy lại structural verification.
+Do not simply raise or lower the asserted number to mask discrepancies. Adjust packages, source sets, or module detection transparently, then re-run structural verification.
 
-### 10.1. Khi demo tồn tại hợp lệ trong production
+### 10.1. When Demo Validly Exists in Production
 
-Nếu `demo` là module thật, có thể định nghĩa chính sách phụ thuộc cho module đó bằng package metadata phù hợp. Ví dụ chỉ cho module demo dựa vào API của `orders` và `inventory`:
+If `demo` is a real module, you can define its dependency policy via appropriate package metadata. For example, allowing the demo module to rely only on the APIs of `orders` and `inventory`:
 
 ```java
 @ApplicationModule(allowedDependencies = {"orders", "inventory"})
@@ -434,55 +434,55 @@ package com.example.shop.demo;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Quy tắc này **không** cho phép tham chiếu tùy tiện vào `orders.internal` hoặc `inventory.internal`: `allowedDependencies` giới hạn module đích, còn API công bố/named interface quyết định kiểu có thể dùng. Chỉ áp dụng ví dụ khi `demo` là module production được đội thiết kế chấp thuận.
+This rule **does not** permit arbitrary references into `orders.internal` or `inventory.internal`: `allowedDependencies` restricts target modules, while published APIs/named interfaces determine which types may be used. Only apply this example when `demo` is an approved production module.
 
-### 10.2. Không biến package fixture thành API module công khai
+### 10.2. Do Not Turn Fixture Packages into Public Module APIs
 
-Khi `inventory.internal` bị báo vi phạm, đừng vội tạo `@NamedInterface` bao phủ cả thư mục nội bộ để các test/demo truy cập được. Cách đó có thể biến chi tiết JPA, transaction hoặc wiring thành API lâu dài của hệ thống.
+When `inventory.internal` is flagged as a violation, do not rush to add `@NamedInterface` covering the entire internal folder so tests/demos can access it. That can turn JPA details, transactions, or internal wiring into long-lived system APIs.
 
-Nếu một test cần setup dữ liệu nội bộ, nên cân nhắc fixture test-only, một hợp đồng API chuyên cho nghiệp vụ, hoặc cơ chế chuẩn bị trạng thái qua repository của chính module trong test có kiểm soát. Chính sách production không nên bị nới rộng chỉ vì tiện lợi cho test.
+If a test needs internal data setup, consider test-only fixtures, a dedicated business-level API contract, or controlled state setup through the module's own repository inside scoped tests. Production policy should not be relaxed merely for test convenience.
 
-## 11. Maven/Gradle và CI: đừng để fixture làm gate “xanh giả”
+## 11. Maven/Gradle and CI: Do Not Let Fixtures Create a “False Green” Gate
 
-Việc chuyển demo/fixture sang test source set có thể khiến bộ test cũ ngừng được chạy nếu package hoặc tên lớp thay đổi. Sau khi tái cấu trúc, cần kiểm chứng cả **test discovery** và **module discovery**.
+Moving demos/fixtures to the test source set can cause old tests to stop running if packages or class names change. After reorganizing, verify both **test discovery** and **module discovery**.
 
-### 11.1. Các lệnh cần chạy
+### 11.1. Commands to Run
 
-Với Maven Wrapper và Surefire hỗ trợ JUnit Platform:
+With Maven Wrapper and Surefire supporting JUnit Platform:
 
 ```bash
-# Chạy đích danh architectural test.
+# Explicitly run the architectural test.
 ./mvnw -Dtest=ModuleArchitectureTest test
 
-# Chạy tất cả test trong vòng đời được cấu hình.
+# Run all tests in the configured lifecycle.
 ./mvnw -B verify
 ```
 
-Với Gradle có `useJUnitPlatform()`:
+With Gradle using `useJUnitPlatform()`:
 
 ```bash
-# Chạy architectural test theo tên lớp.
+# Run the architectural test by class name.
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 
-# Chạy các test/checks được nối vào lifecycle.
+# Run tests/checks wired into the lifecycle.
 ./gradlew check
 ```
 
-Trên dự án nhiều Maven/Gradle subprojects, thay lệnh/phạm vi project để đảm bảo project chứa test được chạy. `mvn verify` không tự gọi các integration tests nếu chưa có plugin phù hợp, và `gradle check` không tự gọi một task test fixtures hoặc integration suite chưa được nối vào đồ thị task.
+In projects with multiple Maven/Gradle subprojects, adjust commands/project scope to ensure the project containing the test executes. `mvn verify` does not invoke integration tests automatically without a matching plugin, and `gradle check` does not invoke a test fixtures or integration suite task unless wired into the task graph.
 
-### 11.2. Quy trình CI nên có bằng chứng gì?
+### 11.2. What Evidence Should the CI Pipeline Collect?
 
-| Gate | Bằng chứng cần xem |
+| Gate | Evidence to Inspect |
 | --- | --- |
-| Compile production | `src/main/java` không phụ thuộc vào lớp test-only |
-| Architectural test discovery | JUnit report có `ModuleArchitectureTest`, số test thực thi lớn hơn 0, không skipped |
-| Application module discovery | Mô hình có các module production dự kiến; vi phạm âm tính bị phát hiện |
-| Architectural policy | `verify()` FAIL khi `orders` vượt API `inventory`, PASS sau sửa |
-| Module behavior | `@ApplicationModuleTest` được chạy cho module cần bảo vệ |
-| Event/DB/integration | Có test và hạ tầng tương ứng nếu nghiệp vụ sử dụng event, persistence hoặc dịch vụ ngoài |
-| CI required check | Bất kỳ gate bắt buộc FAIL đều làm PR chưa đạt điều kiện merge |
+| Production compilation | `src/main/java` has no dependencies on test-only classes |
+| Architectural test discovery | JUnit report lists `ModuleArchitectureTest`, executed test count > 0, not skipped |
+| Application module discovery | Model contains expected production modules; negative violations are caught |
+| Architectural policy | `verify()` FAILS when `orders` bypasses `inventory` API, PASSES after fixing |
+| Module behavior | `@ApplicationModuleTest` runs for protected modules |
+| Event/DB/integration | Matching tests and infrastructure exist if business logic uses events, persistence, or external services |
+| CI required check | Any failing mandatory gate prevents the PR from meeting merge conditions |
 
-Một workflow GitHub Actions tối thiểu cho Maven có thể dùng hai bước:
+A minimal GitHub Actions workflow for Maven can use two steps:
 
 ```yaml
 name: Modulith verification
@@ -512,80 +512,80 @@ jobs:
           if-no-files-found: warn
 ```
 
-Điều chỉnh Java, command và test report path theo dự án. Full suite có thể chạy lại architectural test; việc này chấp nhận được nếu ưu tiên sự rõ ràng. Nếu muốn đưa fixture/integration tests vào một job riêng, phải nối dependency hoặc required check tương ứng. Không dùng `-DskipTests`, `-x test`, `continue-on-error: true` hoặc cấu hình nuốt lỗi tại quality gate.
+Adapt Java, commands, and test report paths to your project. The full suite may re-run the architectural test; this is acceptable when prioritizing clarity. If you move fixture/integration tests into a separate job, wire appropriate job dependencies or required checks. Never use `-DskipTests`, `-x test`, `continue-on-error: true`, or error-swallowing settings on quality gates.
 
-## 12. Chẩn đoán theo triệu chứng: sai vì demo, fixture hay verification?
+## 12. Symptom-Based Diagnosis: Broken Because of Demo, Fixture, or Verification?
 
-| Triệu chứng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibility to Check | Resolution |
 | --- | --- | --- |
-| `verify()` báo module `demo` có phụ thuộc sai | Package demo ở `src/main/java` được xem như module production | Phân loại lại demo; di chuyển sang test/example project hoặc sửa như module thật |
-| `@Profile("demo")` nhưng lỗi kiến trúc vẫn xuất hiện | Profile chỉ điều khiển bean runtime, không xóa import trong class | Sửa dependency hoặc tổ chức source set/module |
-| Sau khi chuyển fixture, `OrderModuleTest` không tìm thấy module | Test đặt ngoài package `orders` hoặc bootstrap scope sai | Đặt `@ApplicationModuleTest` trong module đích và kiểm tra cấu hình |
-| Class fixture nằm trong main jar | Fixture được đặt ở `src/main/java` hoặc dependency sai scope | Đưa về `src/test/java`/`testFixtures`, tránh đóng gói production |
-| Mã production import được fixture | Fixture bị đưa nhầm vào `implementation`/compile scope | Đổi sang test-only dependency; bỏ import ở production |
-| Unit test PASS nhưng `verify()` FAIL | Fixture/test không liên quan vẫn chạy, còn phụ thuộc tĩnh sai | Đọc dependency violation, không tắt architectural test |
-| `verify()` PASS dù demo/truy cập nội bộ sai | Mô hình quét thiếu, test không chạy hoặc policy đã mở | Xác minh classpath, package root, API và negative test |
-| `@ApplicationModuleTest` FAIL do thiếu bean | Context test cần collaborator hoặc bootstrap phù hợp | Dùng test-only stub/`@TestConfiguration`, không tự nới API production |
-| DB integration test thất bại sau khi chuyển seed SQL | Sai resource path, lifecycle dữ liệu hoặc migration | Sửa test resource/config; không coi đây là lỗi kiến trúc |
-| CI xanh nhưng không có `ModuleArchitectureTest` trong report | Test bị skip, lọc sai hoặc build project sai | Chạy đích danh test, kiểm tra Surefire/Gradle discovery |
-| Test fixtures dùng chung nhiều project kéo theo nhiều dependency | Test artifact bị chia sẻ thiếu kiểm soát | Tách fixture API tối thiểu, chỉ phụ thuộc ở test scope |
+| `verify()` reports `demo` module has invalid dependency | Demo package in `src/main/java` treated as production module | Reclassify demo; move to test/example project or fix as real module |
+| `@Profile("demo")` present yet architectural error persists | Profiles only control runtime beans, not class imports | Fix dependency or reorganize source set/module |
+| After moving fixture, `OrderModuleTest` cannot locate module | Test placed outside `orders` package or wrong bootstrap scope | Place `@ApplicationModuleTest` in target module and check configuration |
+| Fixture class ends up in main JAR | Fixture placed in `src/main/java` or wrong dependency scope | Move to `src/test/java`/`testFixtures`, keep out of production packaging |
+| Production code can import fixture | Fixture mistakenly added to `implementation`/compile scope | Switch to test-only dependency; remove production imports |
+| Unit tests PASS yet `verify()` FAILS | Unrelated fixtures/tests still run while static dependency is wrong | Read dependency violation; do not disable architectural test |
+| `verify()` PASSES despite invalid demo/internal access | Incomplete scan model, unexecuted test, or widened policy | Verify classpath, root package, APIs, and negative test |
+| `@ApplicationModuleTest` FAILS due to missing bean | Test context needs collaborator or proper bootstrap | Use test-only stub/`@TestConfiguration`; do not widen production API |
+| DB integration test fails after moving seed SQL | Wrong resource path, data lifecycle, or migration | Fix test resource/config; do not treat as architectural violation |
+| CI green yet `ModuleArchitectureTest` absent from reports | Test skipped, misfiltered, or wrong build project | Run test explicitly, check Surefire/Gradle discovery |
+| Shared test fixtures pull in excessive dependencies | Test artifact shared without control | Extract minimal fixture API, keep dependencies in test scope |
 
-**Quy tắc chẩn đoán:** xác định một lớp đang thuộc loại nào và được import vào đâu **trước khi** chỉnh tên package hoặc cấu hình `ApplicationModules`. Một lỗi test bootstrap không nhất thiết là architectural violation; một architectural violation cũng không biến mất chỉ vì unit tests đang PASS.
+**Diagnostic rule:** identify what kind of code a class is and where it is imported **before** renaming packages or tweaking `ApplicationModules` configuration. A test bootstrap failure is not necessarily an architectural violation; nor does an architectural violation vanish merely because unit tests PASS.
 
-## 13. Bài thực hành: ba trường hợp đối chứng
+## 13. Hands-On Exercise: Three Contrasting Cases
 
-**Bối cảnh:** Ứng dụng Spring Boot `com.example.shop.ShopApplication` có hai module nghiệp vụ `orders`, `inventory`. Project dùng Maven hoặc Gradle đúng theo build tool hiện có.
+**Context:** Spring Boot application `com.example.shop.ShopApplication` has two business modules `orders` and `inventory`. Project uses Maven or Gradle matching its current setup.
 
-### Trường hợp A — Demo nằm trong main source set
+### Case A — Demo Located in Main Source Set
 
-1. Tạo `src/main/java/com/example/shop/demo/DemoOrderRunner.java`.
-2. Cho class đó tham chiếu một kiểu `public` trong `inventory.internal`, bảo đảm Java có thể biên dịch.
-3. Chạy `ModuleArchitectureTest` và ghi lại những module/dependency mà `verify()` nhận diện.
-4. Phân loại demo: nếu chỉ dành cho kiểm thử, chuyển nó sang test source set hoặc project ví dụ tách biệt; nếu phải phát hành, thiết kế lại nó như module production với API hợp lệ.
-5. Chạy lại architectural test, xác nhận kết quả phù hợp với quyết định thiết kế.
+1. Create `src/main/java/com/example/shop/demo/DemoOrderRunner.java`.
+2. Have that class reference a `public` type in `inventory.internal`, ensuring Java compiles.
+3. Run `ModuleArchitectureTest` and record which modules/dependencies `verify()` detects.
+4. Classify the demo: if strictly for testing, move it to the test source set or a separate sample project; if meant for release, redesign it as a production module with valid APIs.
+5. Re-run the architectural test and confirm results align with the design decision.
 
-**Kỳ vọng:** không gọi lỗi kiến trúc là “false positive” chỉ vì package có tên `demo`; sửa đúng phạm vi mã production.
+**Expectation:** do not dismiss an architectural error as a “false positive” simply because the package is named `demo`; fix the production code scope properly.
 
-### Trường hợp B — Fixture nằm nhầm package/source set
+### Case B — Fixture Placed in the Wrong Package/Source Set
 
-1. Tạo fixture `OrderEventFixtures` trong `src/main/java/com/example/shop/testsupport`.
-2. Kiểm tra nó có mặt trong artifact production và ảnh hưởng thế nào tới mô hình module được phát hiện.
-3. Di chuyển fixture sang `src/test/java/com/example/shop/orders`, sửa import trong tests.
-4. Chạy `OrderEventFixtureTest` và `@ApplicationModuleTest` thuộc package `orders`.
-5. Xác nhận production code không phụ thuộc trực tiếp vào fixture và test resources không bị đóng gói sai.
+1. Create fixture `OrderEventFixtures` in `src/main/java/com/example/shop/testsupport`.
+2. Inspect its presence in the production artifact and how it affects the discovered module model.
+3. Move the fixture to `src/test/java/com/example/shop/orders` and update imports in tests.
+4. Run `OrderEventFixtureTest` and `@ApplicationModuleTest` inside the `orders` package.
+5. Confirm production code has no direct dependency on the fixture and test resources are not mispackaged.
 
-**Kỳ vọng:** fixture vẫn phục vụ kiểm thử nhưng không trở thành hợp đồng production hoặc module ngoài ý muốn.
+**Expectation:** fixtures continue supporting tests without becoming a production contract or unintended module.
 
-### Trường hợp C — CI chứng minh đúng hai tầng discovery
+### Case C — CI Proves Both Layers of Discovery
 
-1. Chạy đích danh `ModuleArchitectureTest`; xem report để xác nhận test thực thi, không bị skip.
-2. Kiểm tra `ApplicationModules` bao phủ ít nhất các module nghiệp vụ mong đợi.
-3. Cố ý thêm import từ `orders` sang kiểu `public` thuộc `inventory.internal`.
-4. Xác nhận compile PASS nhưng `verify()` FAIL, kéo theo build và CI job FAIL.
-5. Loại bỏ phụ thuộc sai, cho `orders` dùng API `inventory.StockQuery` hợp lệ; chạy lại structural và behavioral tests.
-6. Xác nhận CI job PASS và required check ngăn merge ở lần thử có vi phạm.
+1. Explicitly run `ModuleArchitectureTest`; inspect reports to confirm execution with zero skips.
+2. Check that `ApplicationModules` covers at least the expected business modules.
+3. Intentionally add an import from `orders` to a `public` type in `inventory.internal`.
+4. Confirm compile PASSES yet `verify()` FAILS, failing the build and CI job.
+5. Remove the invalid dependency and switch `orders` to the valid `inventory.StockQuery` API; re-run structural and behavioral tests.
+6. Confirm the CI job PASSES and required checks blocked merging on the violating attempt.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Phân biệt rõ application module, Java package, build module và source set.
-- [ ] Mã demo chỉ chạy thử không bị đặt nhầm vào kiến trúc production.
-- [ ] Fixture/event payload/SQL test được tổ chức theo module sở hữu và vòng đời test.
-- [ ] `@ApplicationModuleTest` được đặt trong package module cần kiểm chứng và dùng test-only collaborators có chủ đích.
-- [ ] Production `src/main/java` không phụ thuộc vào test fixtures qua compile/implementation scope.
-- [ ] `ApplicationModules.of(...)` khám phá đúng module production; bài test JUnit thực sự được chạy.
-- [ ] Có tình huống âm tính compile PASS nhưng architectural verification FAIL và được CI ghi nhận.
-- [ ] Sau khi sửa, structural test cùng unit/module/event/DB/integration tests liên quan PASS.
+- [ ] Clearly distinguish application module, Java package, build module, and source set.
+- [ ] Experimental demo code is not misplaced into production architecture.
+- [ ] Fixtures/event payloads/test SQL are organized by owning module and test lifecycle.
+- [ ] `@ApplicationModuleTest` resides in the verified module's package and uses intentional test-only collaborators.
+- [ ] Production `src/main/java` does not depend on test fixtures via compile/implementation scope.
+- [ ] `ApplicationModules.of(...)` discovers the right production modules; the JUnit test genuinely executes.
+- [ ] Have a negative case where compile PASSES yet architectural verification FAILS and CI captures it.
+- [ ] After fixing, the structural test and related unit/module/event/DB/integration tests PASS.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Tại sao `com.example.shop.demo` nằm trong `src/main/java` có thể được nhận diện là application module, dù chỉ dùng để trình diễn?
-2. Vì sao `@Profile("demo")` không đủ để loại bỏ một dependency khỏi kiểm chứng kiến trúc tĩnh?
-3. Khác biệt giữa Gradle build subproject `:demo` và Spring Modulith module `demo` là gì?
-4. Nên đặt `OrderEventFixtures` ở đâu nếu nó chỉ phục vụ test cho module `orders`?
-5. Khi test `@ApplicationModuleTest` cần stub `StockQuery`, vì sao `@TestConfiguration` thuộc test source set tốt hơn việc thêm bean giả vào production?
-6. Vì sao một `test-jar` Maven hoặc Gradle `java-test-fixtures` vẫn phải được tiêu thụ theo test scope?
-7. Nếu `ModuleArchitectureTest` PASS nhưng bạn phát hiện thêm package `testsupport` trong danh sách module, cần xác minh điều gì?
-8. Dùng cách nào để chứng minh cả JUnit đã chạy test lẫn Spring Modulith đã kiểm tra đúng các module nghiệp vụ?
-9. Structural verification PASS có đủ chứng minh test event listener và database transaction đúng không? Vì sao?
+1. Why can `com.example.shop.demo` placed in `src/main/java` be recognized as an application module, even if intended solely for demonstrations?
+2. Why is `@Profile("demo")` insufficient to exclude a dependency from static architectural verification?
+3. What is the difference between a Gradle build subproject `:demo` and a Spring Modulith module `demo`?
+4. Where should `OrderEventFixtures` be placed if it only serves tests for the `orders` module?
+5. When an `@ApplicationModuleTest` needs to stub `StockQuery`, why is a `@TestConfiguration` in the test source set better than adding a fake bean to production?
+6. Why must a Maven `test-jar` or Gradle `java-test-fixtures` still be consumed strictly in test scope?
+7. If `ModuleArchitectureTest` PASSES yet you spot an unexpected `testsupport` package in the module list, what should you verify?
+8. How do you prove that both JUnit executed the test and Spring Modulith checked the right business modules?
+9. Does passing structural verification suffice to prove event listener tests and database transactions are correct? Why or why not?
 
-**Ghi nhớ:** Demo, fixture và package thử nghiệm phải được đặt theo **mục đích sử dụng và phạm vi build**, không theo tên gọi. Demo thuộc production cần tuân thủ module boundaries; fixture test-only phải nằm trong test scope và không trở thành API production. Sau mọi lần tổ chức lại package, cần xác nhận `ApplicationModules.verify()` thực sự được chạy, khám phá đúng module và truyền lỗi về quality gate CI.
+**Takeaway:** Demos, fixtures, and experimental packages must be placed according to **intended purpose and build scope**, not their names. Production demos must obey module boundaries; test-only fixtures must remain in test scope without becoming production APIs. After any package reorganization, confirm `ApplicationModules.verify()` actually executes, discovers the right modules, and propagates failures to the CI quality gate.

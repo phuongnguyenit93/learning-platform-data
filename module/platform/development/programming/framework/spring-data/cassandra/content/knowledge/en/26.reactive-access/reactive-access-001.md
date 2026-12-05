@@ -1,88 +1,88 @@
-# ReactiveCassandraRepository và ReactiveCassandraTemplate
+# ReactiveCassandraRepository and ReactiveCassandraTemplate
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **reactive access** trong Spring Data Cassandra: dùng Reactor `Mono` / `Flux` và driver hỗ trợ bất đồng bộ để thực hiện truy cập dữ liệu theo mô hình không chặn luồng chờ I/O.
-- Phân biệt vai trò của **`ReactiveCassandraRepository`** với **`ReactiveCassandraTemplate`** / `ReactiveCassandraOperations`; biết khi nào dùng derived query, `@Query` hoặc truy vấn động.
-- Xây entity `@Table`, `@PrimaryKey` và repository reactive để đọc/ghi bản ghi Cassandra; hiểu chuỗi xử lý từ Spring WebFlux → service → repository/template → Cassandra Java Driver.
-- Sử dụng đúng `Mono<T>`, `Flux<T>`, `Mono<Void>`, `flatMap`, `concatMap`, `switchIfEmpty` và `onErrorResume`; phân biệt **khởi tạo publisher** với **subscribe để thực thi**.
-- Tránh chặn event loop bằng `block()`, `Thread.sleep` hoặc gọi API đồng bộ trong chuỗi reactive; biết khi nào nên cô lập việc bắt buộc phải blocking.
-- Thiết kế truy vấn **có đầy đủ partition key**, giới hạn dữ liệu theo CQL `LIMIT`, clustering order, time bucket; không suy rằng reactive tự sửa `ALLOW FILTERING` hoặc thiết kế bảng sai.
-- Hiểu **backpressure, fetch size, paging state** và tác động của `collectList()`, `take()`, `limitRate()` đối với tải và bộ nhớ; không nhầm reactive streaming với truy cập random page.
-- Cấu hình request consistency, deadline, retry/idempotency và quan sát lỗi tại ranh giới Spring Data/Java Driver đúng semantics Cassandra.
-- Viết endpoint WebFlux, kiểm thử bằng `StepVerifier` và integration test có Cassandra thực; quan sát p95/p99, pool/in-flight, hot partitions, cancellation và load.
-- Phân biệt các bảo đảm của reactive programming với **transaction/CAS/LWT**, và không mặc định subscribe lặp lại hoặc `retryWhen` là an toàn cho mọi write.
+- Explain **reactive access** in Spring Data Cassandra: using Reactor `Mono` / `Flux` and an asynchronous driver to perform data access in a non-blocking I/O model.
+- Distinguish the roles of **`ReactiveCassandraRepository`** and **`ReactiveCassandraTemplate`** / `ReactiveCassandraOperations`; know when to use derived queries, `@Query`, or dynamic queries.
+- Build `@Table` and `@PrimaryKey` entities and reactive repositories to read/write Cassandra records; understand the execution chain from Spring WebFlux -> service -> repository/template -> Cassandra Java Driver.
+- Properly use `Mono<T>`, `Flux<T>`, `Mono<Void>`, `flatMap`, `concatMap`, `switchIfEmpty`, and `onErrorResume`; distinguish **publisher assembly** from **subscription for execution**.
+- Avoid blocking the event loop with `block()`, `Thread.sleep`, or synchronous API calls inside a reactive chain; know when and how to isolate unavoidable blocking work.
+- Design queries **with a complete partition key**, bounding data with CQL `LIMIT`, clustering order, and time buckets; do not assume reactive fixes `ALLOW FILTERING` or a flawed table design.
+- Understand **backpressure, fetch size, paging state**, and the impact of `collectList()`, `take()`, and `limitRate()` on load and memory; do not confuse reactive streaming with random page access.
+- Configure request consistency, deadlines, retry/idempotency, and error observability at the Spring Data/Java Driver boundary in accordance with Cassandra semantics.
+- Write WebFlux endpoints, test with `StepVerifier` and integration tests against real Cassandra; monitor p95/p99, pool/in-flight, hot partitions, cancellation, and load.
+- Distinguish the guarantees of reactive programming from **transactions/CAS/LWT**, and do not assume repeated subscriptions or `retryWhen` are safe for all writes.
 
-Bài thuộc chương **Truy cập phản ứng** (`menuLevel1`) trong **SPRING_DATA_CASSANDRA**. Mô-đun học cách truy cập Apache Cassandra bằng Spring Data Cassandra, entity mapping, repository, `CassandraTemplate` và CQL; thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng trong mô hình dữ liệu phân tán. Trong bài này, trọng tâm là hai giao diện reactive ở tầng truy cập: `ReactiveCassandraRepository` và `ReactiveCassandraTemplate`. Chúng bổ sung khả năng tổ chức luồng không chặn, **không thay đổi quy tắc truy vấn của Cassandra**.
+This lesson belongs to the **Reactive Access** chapter (`menuLevel1`) in **SPRING_DATA_CASSANDRA**. The module covers accessing Apache Cassandra with Spring Data Cassandra, entity mapping, repositories, `CassandraTemplate`, and CQL; query-driven table design, partition keys, consistency, paging, and performance in a distributed data model. In this lesson, the focus is on the two reactive interfaces at the data access layer: `ReactiveCassandraRepository` and `ReactiveCassandraTemplate`. They add the ability to orchestrate non-blocking streams, **without changing Cassandra's query rules**.
 
-> **Điểm cốt lõi:** `ReactiveCassandraRepository` giúp khai báo CRUD và query methods; `ReactiveCassandraTemplate` cho quyền điều khiển truy vấn và mapping linh hoạt hơn. Cả hai có thể trả `Mono`/`Flux` và thực hiện I/O không chặn, nhưng **query chỉ hiệu quả khi schema, partition key và request options đúng**. Reactive cũng **không đồng nghĩa** transaction nhiều bảng, đúng một lần thực thi hay đọc toàn bảng miễn phí.
+> **Key takeaway:** `ReactiveCassandraRepository` lets you declare CRUD and query methods; `ReactiveCassandraTemplate` gives you finer control over queries and flexible mapping. Both can return `Mono`/`Flux` and perform non-blocking I/O, but **a query is only efficient when the schema, partition key, and request options are right**. Reactive also **does not mean** multi-table transactions, exactly-once execution, or free full-table scans.
 
-## 1. Reactive access giải quyết vấn đề gì?
+## 1. What problem does reactive access solve?
 
-Giả sử một API HTTP phải đọc đơn hàng từ Cassandra. Với cách viết đồng bộ, một request thread có thể bị giữ trong lúc chờ I/O:
+Suppose an HTTP API must read an order from Cassandra. With a synchronous style, a request thread can be held while waiting for I/O:
 
 ~~~text
 HTTP request thread
-  -> gọi repository đồng bộ
-  -> chờ Cassandra trả kết quả
-  -> chuyển row thành JSON
-  -> trả response
+  -> call synchronous repository
+  -> wait for Cassandra to return results
+  -> convert row to JSON
+  -> return response
 ~~~
 
-Khi hàng nghìn request cùng chờ mạng, số thread bị chiếm và chi phí context switching có thể tăng. Với mô hình reactive, ta mô tả pipeline dữ liệu bằng `Publisher`, rồi runtime đăng ký nhận kết quả bất đồng bộ:
+When thousands of requests wait on the network simultaneously, the number of occupied threads and context-switching overhead can grow. With the reactive model, you describe the data pipeline as a `Publisher`, and the runtime subscribes to receive results asynchronously:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request - Spring WebFlux"] --> B["Service trả Mono/Flux"]
-    B --> C{"Đường truy cập?"}
+    A["HTTP request - Spring WebFlux"] --> B["Service returns Mono/Flux"]
+    B --> C{"Access path?"}
     C --> D["ReactiveCassandraRepository"]
     C --> E["ReactiveCassandraTemplate"]
     D --> F["Cassandra Java Driver async/reactive"]
     E --> F
     F --> G["Cassandra cluster: partition/replicas"]
     G --> H["onNext / onComplete / onError"]
-    H --> I["WebFlux encode và gửi response"]
+    H --> I["WebFlux encodes and sends response"]
 ~~~
 
-Điểm đáng chú ý:
+Key points to note:
 
-- **Non-blocking I/O:** request không phải giữ một thread đợi Cassandra trong toàn bộ thời gian mạng.
-- **Asynchronous signals:** dữ liệu đến bằng `onNext`, kết thúc bằng `onComplete`, lỗi bằng `onError`.
-- **Composition:** có thể ghép nhiều thao tác bằng `flatMap`, `zipWhen`, `concatMap`, nhưng phải hiểu chi phí và concurrency.
-- **Backpressure:** downstream có thể yêu cầu lượng dữ liệu phù hợp qua `request(n)`; hiệu quả với tài nguyên thực phụ thuộc driver/page fetch và cả mã ứng dụng.
-- **Cancellation:** downstream có thể hủy subscription, nhưng cancellation không bảo đảm mutation đã gửi đến Cassandra sẽ bị rollback.
-- **Cold publishers:** nhiều truy vấn được xây theo mô hình lazy; một lần subscribe mới kích hoạt I/O, và subscribe lại có thể chạy lại truy vấn.
+- **Non-blocking I/O:** requests do not need to hold a thread waiting on Cassandra for the entire network round-trip.
+- **Asynchronous signals:** data arrives via `onNext`, completion via `onComplete`, and failures via `onError`.
+- **Composition:** multiple operations can be composed using `flatMap`, `zipWhen`, and `concatMap`, though you must understand their cost and concurrency.
+- **Backpressure:** downstream can request an appropriate amount of data via `request(n)`; actual resource efficiency depends on driver/page fetches as well as application code.
+- **Cancellation:** downstream can cancel a subscription, but cancellation does not guarantee that a mutation already sent to Cassandra will be rolled back.
+- **Cold publishers:** many queries are built lazily; subscribing triggers I/O, and subscribing again may re-execute the query.
 
-Không nên tuyên bố reactive **luôn** nhanh hơn blocking. Nó giúp quản lý concurrency, resource usage và pipeline tốt hơn trong workload phù hợp; latency của một query Cassandra vẫn bị quyết định bởi schema, replica, độ trễ mạng, dữ liệu và mức tải.
+You should not claim that reactive is **always** faster than blocking. It helps manage concurrency, resource usage, and pipelines better for suitable workloads; the latency of a single Cassandra query is still governed by schema, replicas, network latency, data volume, and load.
 
-### 1.1. Bảng so sánh dễ nhớ
+### 1.1. Quick comparison table
 
-| Góc nhìn | Đồng bộ | Reactive |
+| Perspective | Synchronous | Reactive |
 | --- | --- | --- |
-| Đơn vị phản hồi đơn | `T` hoặc `Optional<T>` | `Mono<T>` |
-| Nhiều row | `List<T>`, `Iterable<T>`, `Slice<T>` | `Flux<T>` |
-| Chờ I/O | Có thể block caller thread | Lõi truy cập reactive không cần block chờ I/O |
-| Lỗi | Throw exception | `onError` signal |
-| Thời điểm thực thi | Thường khi gọi method | Thường khi subscriber đăng ký |
-| Kết hợp thao tác | Câu lệnh tuần tự | Reactor operators với concurrency được kiểm soát |
-| Giới hạn Cassandra | Vẫn phải tuân thủ CQL | **Vẫn phải tuân thủ CQL** |
-| Độ chính xác transaction | Phụ thuộc Cassandra và thiết kế | **Không tự tăng lên** vì dùng Flux/Mono |
+| Single-item response unit | `T` or `Optional<T>` | `Mono<T>` |
+| Multiple rows | `List<T>`, `Iterable<T>`, `Slice<T>` | `Flux<T>` |
+| Waiting on I/O | May block the caller thread | Core reactive access does not need to block waiting on I/O |
+| Errors | Throw exception | `onError` signal |
+| Execution timing | Usually when the method is called | Usually when a subscriber subscribes |
+| Composing operations | Sequential statements | Reactor operators with controlled concurrency |
+| Cassandra constraints | Must still obey CQL | **Must still obey CQL** |
+| Transactional guarantees | Depends on Cassandra and design | **Do not automatically increase** just by using Flux/Mono |
 
-### 1.2. Khi nào reactive có ích?
+### 1.2. When is reactive useful?
 
-- API có nhiều request I/O-bound gọi Cassandra đồng thời.
-- Streaming hoặc xử lý danh sách theo từng phần mà không giữ toàn bộ kết quả trong RAM.
-- Ghép truy vấn với các nguồn cũng hỗ trợ reactive.
-- Kiểm soát concurrency, timeout, cancellation và metrics dưới tải.
-- Dịch vụ đã dùng Spring WebFlux và Reactor xuyên suốt.
+- APIs with many concurrent I/O-bound requests calling Cassandra.
+- Streaming or processing lists incrementally without holding the entire result in RAM.
+- Composing queries with other sources that also support reactive streams.
+- Controlling concurrency, timeouts, cancellation, and metrics under load.
+- Services already using Spring WebFlux and Reactor end-to-end.
 
-Nếu ứng dụng chỉ thực hiện các tác vụ batch nhỏ đồng bộ, hoặc toàn bộ dependency của workflow là blocking, chuyển sang reactive có thể tăng độ phức tạp mà không cải thiện thực tế. Cần đo trước/sau và cân nhắc năng lực vận hành.
+If an application only runs small synchronous batch jobs, or all dependencies in the workflow are blocking, switching to reactive may increase complexity without practical benefit. You need before/after measurements and to account for operational readiness.
 
-## 2. Reactor Mono và Flux trong Spring Data Cassandra
+## 2. Reactor Mono and Flux in Spring Data Cassandra
 
-`Mono<T>` phát ra **0 hoặc 1 phần tử** rồi hoàn tất (hoặc phát lỗi). `Flux<T>` phát ra **0 đến nhiều phần tử**.
+`Mono<T>` emits **0 or 1 element** and then completes (or emits an error). `Flux<T>` emits **0 to many elements**.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -95,9 +95,9 @@ Flux<Integer> several = Flux.just(1, 2, 3);
 Flux<Integer> none = Flux.empty();
 ~~~
 
-Các publisher trên chỉ dùng dữ liệu trong bộ nhớ. Khi method của Spring Data Cassandra trả về `Mono<Product>` hoặc `Flux<Order>`, các tín hiệu xuất phát từ **truy vấn Cassandra** được kết hợp qua Reactor. Đó là nơi phải kiểm soát câu query, tài nguyên và subscription.
+The publishers above only use in-memory data. When a Spring Data Cassandra method returns `Mono<Product>` or `Flux<Order>`, the signals originate from a **Cassandra query** composed through Reactor. That is where you must control the query, resources, and subscription.
 
-### 2.1. Một luồng reactive gồm những tín hiệu gì?
+### 2.1. What signals does a reactive stream consist of?
 
 ~~~mermaid
 sequenceDiagram
@@ -107,50 +107,50 @@ sequenceDiagram
     S->>P: subscribe()
     P-->>S: onSubscribe(subscription)
     S->>P: request(n)
-    P->>D: Khởi động/fetch query
+    P->>D: Start/fetch query
     D-->>P: Rows / result
     P-->>S: onNext(value)
     P-->>S: onComplete()
 ~~~
 
-Nếu query thất bại, publisher sẽ phát `onError(Throwable)` thay vì `onComplete()` thành công.
+If the query fails, the publisher emits `onError(Throwable)` instead of completing with `onComplete()`.
 
-Không có dữ liệu không nhất thiết là lỗi:
+Missing data is not necessarily an error:
 
-- `Mono.empty()` có thể nghĩa là không tìm thấy row theo ID.
-- `Flux.empty()` có thể nghĩa không có hàng khớp điều kiện.
-- `onError` nghĩa truy vấn hoặc pipeline có sự cố, không nên tự đổi thành “không tìm thấy” trừ khi contract nghiệp vụ cho phép.
+- `Mono.empty()` can mean no row was found for the ID.
+- `Flux.empty()` can mean no rows matched the criteria.
+- `onError` means the query or pipeline encountered a failure and should not automatically be turned into "not found" unless the business contract allows it.
 
-### 2.2. Cold publisher và subscribe lặp lại
+### 2.2. Cold publishers and repeated subscriptions
 
 ~~~java
 Mono<ProductById> lookup = repository.findById(productId);
 
-// Thường lúc này mới có mô tả truy vấn, chưa cần thực thi I/O.
+// At this point there is usually only a query description, no I/O executed yet.
 lookup.subscribe(product -> log.debug("subscriber A {}", product.getId()));
 lookup.subscribe(product -> log.debug("subscriber B {}", product.getId()));
 ~~~
 
-Một publisher cold khi được subscribe hai lần thường **thực thi hai lần**; vì vậy không gọi `subscribe()` hai lần chỉ để “chắc chắn”. Reactor có `cache()`, `share()` và các toán tử multicast với semantics riêng, nhưng dùng chúng cho truy vấn có dữ liệu thay đổi có thể làm stale data hoặc khó kiểm soát tài nguyên.
+When a cold publisher is subscribed to twice, it usually **executes twice**; therefore, do not call `subscribe()` twice just "to be sure." Reactor provides `cache()`, `share()`, and multicasting operators with specific semantics, but using them for queries over changing data can cause stale data or make resource management harder.
 
-**Đặc biệt với write:** nếu `repository.save(entity)` hoặc mutation tương tự được subscribe hai lần, thao tác có thể được thực thi hai lần. Với counter increment, TTL, append hoặc side effect nghiệp vụ, hậu quả có thể đáng kể. Reactive không tự biến write thành lũy đẳng.
+**Especially for writes:** if `repository.save(entity)` or a similar mutation is subscribed to twice, the operation may execute twice. For counter increments, TTLs, appends, or business side effects, the consequences can be significant. Reactive does not automatically make writes idempotent.
 
-### 2.3. Ai là subscriber cuối cùng?
+### 2.3. Who is the final subscriber?
 
-Trong Spring WebFlux, nếu controller trả `Mono<ResponseEntity<T>>` hoặc `Flux<T>`, **WebFlux là subscriber**. Service/repository nên **return publisher** và để framework quản lý vòng đời request.
+In Spring WebFlux, if a controller returns `Mono<ResponseEntity<T>>` or `Flux<T>`, **WebFlux is the subscriber**. Services and repositories should **return the publisher** and let the framework manage the request lifecycle.
 
 ~~~java
-// Đúng: trả publisher để WebFlux subscribe.
+// Correct: return the publisher so WebFlux subscribes.
 @GetMapping("/products/{id}")
 public Mono<ProductById> find(@PathVariable UUID id) {
     return productService.findById(id);
 }
 ~~~
 
-Không làm:
+Do not do this:
 
 ~~~java
-// Sai: subscribe thủ công, trả response trước khi query hoàn tất.
+// Wrong: manual subscribe returns the response before the query finishes.
 @GetMapping("/products/{id}")
 public Mono<Void> broken(@PathVariable UUID id) {
     productService.findById(id)
@@ -159,11 +159,11 @@ public Mono<Void> broken(@PathVariable UUID id) {
 }
 ~~~
 
-Mẫu sai khó kiểm soát errors, cancellation, lifecycle và tracing; request HTTP có thể kết thúc trước khi tác vụ phụ hoàn thành.
+This anti-pattern makes errors, cancellation, lifecycle, and tracing hard to control; the HTTP request can finish before the side task completes.
 
-## 3. Chuẩn bị project và kết nối Cassandra
+## 3. Setting up the project and connecting to Cassandra
 
-Với Spring Boot tương thích phiên bản Spring Data Cassandra, dependency reactive là:
+With a Spring Boot version compatible with Spring Data Cassandra, the reactive dependencies are:
 
 ~~~xml
 <dependency>
@@ -177,16 +177,16 @@ Với Spring Boot tương thích phiên bản Spring Data Cassandra, dependency 
 </dependency>
 ~~~
 
-Đối với Gradle, tên dependency tương ứng:
+For Gradle, the corresponding dependency names are:
 
 ~~~groovy
 implementation "org.springframework.boot:spring-boot-starter-data-cassandra-reactive"
 implementation "org.springframework.boot:spring-boot-starter-webflux"
 ~~~
 
-Phiên bản Spring Boot/Spring Data/Reactor/Java Driver phải tương thích BOM. Không tự ép driver version khác BOM chỉ vì muốn một method mới. Điều này đặc biệt quan trọng khi driver có thay đổi về reactive API, codec hoặc execution profiles.
+The Spring Boot, Spring Data, Reactor, and Java Driver versions must be compatible with the BOM. Do not force a driver version different from the BOM just to get a new method. This is especially important when the driver has changes in reactive APIs, codecs, or execution profiles.
 
-### 3.1. Cấu hình ví dụ
+### 3.1. Example configuration
 
 ~~~yaml
 spring:
@@ -197,37 +197,37 @@ spring:
     schema-action: none
 ~~~
 
-`localhost:9042` và `datacenter1` là giá trị minh họa cho môi trường học; phải thay bằng contact points/DC thật hoặc cấu hình cluster test. `schema-action: none` thể hiện chủ trương quản lý schema CQL bằng migration có kiểm soát.
+`localhost:9042` and `datacenter1` are illustrative values for a learning environment; replace them with real contact points/DC or test cluster settings. `schema-action: none` reflects the practice of managing CQL schemas through controlled migrations.
 
-Một cluster Cassandra cần:
+A Cassandra cluster needs:
 
-- Keyspace và replication đúng topology.
-- Đầy đủ bảng/index cho các câu query.
-- Network/TLS/auth nếu triển khai production.
-- Quyền truy cập tối thiểu cho service.
-- Driver session quản lý bởi Spring, không tạo mới theo từng request.
-- Cấu hình timeout, consistency, retry/speculative execution và metrics được kiểm thử.
+- Keyspace and replication matching the topology.
+- Appropriate tables/indexes for the queries.
+- Network/TLS/auth for production deployments.
+- Least-privilege access permissions for the service.
+- A driver session managed by Spring, not recreated per request.
+- Tested timeout, consistency, retry/speculative execution, and metrics settings.
 
-### 3.2. Spring Boot tự cấu hình gì?
+### 3.2. What does Spring Boot auto-configure?
 
-Khi dependency và properties phù hợp, Spring Boot có thể tự cấu hình `CqlSession`, infrastructure mapping/converter và các bean `ReactiveCassandraTemplate` / reactive repositories. Những API/annotation cụ thể phụ thuộc phiên bản Boot/Spring Data.
+With matching dependencies and properties, Spring Boot can auto-configure `CqlSession`, mapping/converter infrastructure, and `ReactiveCassandraTemplate` / reactive repository beans. Specific APIs and annotations depend on the Boot/Spring Data version.
 
-Nếu dự án không dùng auto-configuration, có thể khai báo cấu hình reactive repositories bằng annotation thích hợp như `@EnableReactiveCassandraRepositories` và các beans Cassandra cần thiết. **Không dùng cả hai cách không kiểm soát** vì có thể tạo duplicate repository registrations/session.
+If the project does not use auto-configuration, reactive repository configuration can be declared with the appropriate annotation such as `@EnableReactiveCassandraRepositories` along with the required Cassandra beans. **Do not mix both approaches without control** because that can create duplicate repository registrations or sessions.
 
-### 3.3. Không có “cluster reactive” riêng
+### 3.3. There is no separate "reactive cluster"
 
-Reactive Cassandra thường dùng **cùng giao thức CQL và Java Driver** để truy cập Cassandra. Phía ứng dụng khác ở API và luồng bất đồng bộ; backend Cassandra vẫn có partition, replicas, consistency levels, paging state, compaction và tombstones như thông thường.
+Reactive Cassandra typically uses **the same CQL protocol and Java Driver** to access Cassandra. The application side differs in its API and asynchronous execution flow; the Cassandra backend still has partitions, replicas, consistency levels, paging state, compaction, and tombstones as usual.
 
-## 4. Thiết kế schema theo đường truy vấn
+## 4. Designing the schema around query paths
 
-Giả sử hệ thống cửa hàng có hai đường đọc:
+Suppose an online store has two read paths:
 
-1. Tra cứu **chi tiết sản phẩm** theo `product_id`.
-2. Xem **đơn hàng gần nhất** của một khách hàng trong một tháng.
+1. Look up **product details** by `product_id`.
+2. View the **most recent orders** of a customer in a given month.
 
-Không nên chỉ tạo một bảng `orders` rồi hi vọng reactive stream sẽ tìm/sắp xếp mọi cột hiệu quả. Cần bảng theo access pattern.
+You should not create a single `orders` table and hope a reactive stream will filter or sort arbitrary columns efficiently. You need tables shaped around access patterns.
 
-### 4.1. Bảng tra sản phẩm theo ID
+### 4.1. Product lookup table by ID
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS shop
@@ -246,7 +246,7 @@ CREATE TABLE IF NOT EXISTS shop.products_by_id (
 );
 ~~~
 
-Tra cứu hiệu quả:
+Efficient lookup:
 
 ~~~sql
 SELECT product_id, sku, name, price, status, updated_at
@@ -254,9 +254,9 @@ FROM shop.products_by_id
 WHERE product_id = ?;
 ~~~
 
-Vì query biết toàn bộ partition key, Cassandra có thể định vị partition tương ứng. Reactive không phải lý do thêm `ALLOW FILTERING`.
+Because the query knows the full partition key, Cassandra can locate the corresponding partition directly. Being reactive is not a reason to add `ALLOW FILTERING`.
 
-### 4.2. Bảng đơn hàng theo customer + month
+### 4.2. Orders table by customer + month
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS shop.orders_by_customer_month (
@@ -273,7 +273,7 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_customer_month (
 );
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT customer_id, month_bucket, created_at, order_id,
@@ -284,15 +284,15 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Thứ tự clustering được xác định **trong partition**. Nếu cần history qua nhiều tháng, ứng dụng phải chuyển bucket và quản lý cursor; không có global `ORDER BY` cho các partition tùy ý.
+Clustering order is defined **within the partition**. If history across multiple months is needed, the application must iterate across buckets and manage the cursor; there is no global `ORDER BY` across arbitrary partitions.
 
-### 4.3. Vì sao composite key có tie-breaker?
+### 4.3. Why does the composite key include a tie-breaker?
 
-Hai đơn có thể tạo trong cùng millisecond. Nếu chỉ dùng `created_at` làm clustering key, chúng có thể va chạm khóa. Bổ sung `order_id` đảm bảo primary key có khả năng phân biệt, đồng thời hữu ích cho keyset pagination dựa trên `(created_at, order_id)`.
+Two orders can be created within the same millisecond. If only `created_at` were used as the clustering key, keys could collide. Adding `order_id` ensures primary key uniqueness and is also useful for keyset pagination based on `(created_at, order_id)`.
 
-## 5. Entity và ReactiveCassandraRepository cơ bản
+## 5. Entities and basic ReactiveCassandraRepository
 
-Spring Data Cassandra ánh xạ row CQL thành Java object qua annotations. Ví dụ entity `ProductById`:
+Spring Data Cassandra maps CQL rows to Java objects using annotations. Example `ProductById` entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -326,11 +326,11 @@ public class ProductById {
 
     public ProductById() {}
 
-    // Constructors, getters và setters cần thiết.
+    // Required constructors, getters, and setters.
 }
 ~~~
 
-Đối với cột CQL `timestamp`, `Instant` là kiểu Java phù hợp cho thời điểm tuyệt đối. Lưu ý Cassandra lưu timestamp với độ phân giải milliseconds, nên không kỳ vọng giữ nanoseconds của `Instant` sau round-trip.
+For CQL `timestamp` columns, `Instant` is an appropriate Java type for an absolute point in time. Note that Cassandra stores timestamps with millisecond precision, so do not expect `Instant` nanoseconds to survive a round-trip.
 
 ### 5.1. Reactive repository interface
 
@@ -344,19 +344,19 @@ public interface ProductRepository
 }
 ~~~
 
-Repository kế thừa các phép CRUD reactive thường dùng:
+The repository inherits common reactive CRUD operations:
 
-| Method khái niệm | Kiểu trả về | Ý nghĩa |
+| Conceptual method | Return type | Meaning |
 | --- | --- | --- |
-| `findById(id)` | `Mono<ProductById>` | Không có row → Mono trống |
-| `existsById(id)` | `Mono<Boolean>` | Truy vấn sự tồn tại của row |
-| `save(product)` | `Mono<ProductById>` | Lưu/upsert entity phù hợp mapping |
-| `deleteById(id)` | `Mono<Void>` | Thao tác xóa theo ID, không phát entity |
-| `findAll()` | `Flux<ProductById>` | Trả nhiều row, **có thể là quét bảng lớn** |
+| `findById(id)` | `Mono<ProductById>` | No row -> empty Mono |
+| `existsById(id)` | `Mono<Boolean>` | Checks row existence |
+| `save(product)` | `Mono<ProductById>` | Saves/upserts the entity according to mapping |
+| `deleteById(id)` | `Mono<Void>` | Deletes by ID, emits no entity |
+| `findAll()` | `Flux<ProductById>` | Returns many rows, **may perform a large table scan** |
 
-**Cảnh báo `findAll()`:** dù trả `Flux` và có thể không giữ hết dữ liệu trong một `List`, việc quét một bảng Cassandra lớn vẫn rất tốn kém. Reactive chỉ ảnh hưởng cách tiêu thụ và concurrency, **không biến full scan thành truy vấn có partition key**.
+**`findAll()` warning:** even though it returns `Flux` and may avoid holding all data in a single `List`, scanning a large Cassandra table is still very expensive. Reactive only affects consumption and concurrency; **it does not turn a full scan into a partition-key query**.
 
-### 5.2. Service reactive
+### 5.2. Reactive service
 
 ~~~java
 import java.util.UUID;
@@ -387,9 +387,9 @@ public class ProductService {
 }
 ~~~
 
-Service **không gọi `block()`**. Nó trả publisher lên tầng controller để WebFlux chịu trách nhiệm subscription và phát response.
+The service **does not call `block()`**. It returns the publisher up to the controller layer so WebFlux is responsible for subscribing and emitting the response.
 
-### 5.3. Controller WebFlux
+### 5.3. WebFlux controller
 
 ~~~java
 import java.util.UUID;
@@ -432,15 +432,15 @@ public class ProductController {
 }
 ~~~
 
-Đây là ví dụ cơ sở. Production cần validation/authentication, xử lý idempotency của POST, xung đột và timeout. `save` không mặc định là insert-only; nó có thể upsert trùng primary key theo semantics Cassandra. Nếu bắt buộc “tạo chỉ khi chưa tồn tại”, dùng LWT `IF NOT EXISTS` hoặc API Spring Data hỗ trợ conditional insert.
+This is a baseline example. Production requires validation/authentication, POST idempotency handling, conflict handling, and timeouts. `save` is not insert-only by default; it can upsert on matching primary keys according to Cassandra semantics. If you must enforce "create only if it does not already exist," use LWT `IF NOT EXISTS` or a Spring Data API that supports conditional inserts.
 
-## 6. Repository query methods và @Query
+## 6. Repository query methods and @Query
 
-Repository reactive có thể khai báo thêm method theo tên thuộc tính hoặc bằng CQL `@Query`. Tuy nhiên, việc method được parse thành công **không chứng minh query hiệu quả**: CQL vẫn đòi partition key/đường truy cập hợp lệ.
+A reactive repository can declare additional methods by property name or with CQL `@Query`. However, successful method parsing **does not prove the query is efficient**: CQL still requires a partition key and a valid access path.
 
-### 6.1. Tạo repository theo bảng phục vụ danh sách
+### 6.1. Creating a repository for the list table
 
-Entity cho bảng đơn hàng có khóa ghép. Một cách biểu diễn là `@PrimaryKeyClass`:
+The orders table entity has a composite key. One way to represent it is `@PrimaryKeyClass`:
 
 ~~~java
 import java.io.Serializable;
@@ -487,7 +487,7 @@ public class CustomerOrderKey implements Serializable {
 
     public CustomerOrderKey() {}
 
-    // Constructors, getters/setters, equals và hashCode.
+    // Constructors, getters/setters, equals, and hashCode.
 }
 ~~~
 
@@ -514,13 +514,13 @@ public class OrderByCustomerMonth {
 
     public OrderByCustomerMonth() {}
 
-    // Constructors, getters và setters.
+    // Constructors, getters, and setters.
 }
 ~~~
 
-**Chú ý:** `CustomerOrderKey` phải cài đặt `equals` và `hashCode` ổn định theo đủ các field khóa; ví dụ rút gọn chỉ trình bày mapping. Cột clustering/order trong entity phải nhất quán với CQL đã tạo.
+**Note:** `CustomerOrderKey` must implement stable `equals` and `hashCode` across all key fields; the abbreviated example only shows the mapping. Clustering columns and ordering in the entity must remain consistent with the CQL table definition.
 
-### 6.2. Repository truy vấn theo partition
+### 6.2. Repository querying by partition
 
 ~~~java
 import java.util.UUID;
@@ -546,41 +546,41 @@ public interface CustomerOrderRepository
 }
 ~~~
 
-Đường đọc này trả `Flux` nhưng **đã giới hạn ở CQL `LIMIT 20`**, chỉ chạm một partition. Query không có `ORDER BY` thêm vì bảng đã có clustering order. Nếu muốn thứ tự khác, cần kiểm tra ràng buộc Cassandra về `ORDER BY` trên clustering columns.
+This read path returns `Flux` but **is already bounded by CQL `LIMIT 20`**, touching only one partition. The query needs no extra `ORDER BY` because the table already defines the clustering order. If you want a different order, check Cassandra's `ORDER BY` restrictions on clustering columns.
 
-### 6.3. Derived query và @Query khác gì?
+### 6.3. How do derived queries and @Query differ?
 
-| Cách khai báo | Ưu điểm | Điểm cần kiểm soát |
+| Declaration style | Advantages | Points to verify |
 | --- | --- | --- |
-| `findById` có sẵn | Ngắn, đúng primary key | Không dùng cho query nhiều bản ghi |
-| Derived query method | Giảm viết CQL cho truy vấn đơn giản | Đảm bảo điều kiện tương ứng partition/index |
-| `@Query` viết CQL | Kiểm soát cột, LIMIT, điều kiện | String CQL cần bảo trì khi schema đổi |
-| `ReactiveCassandraTemplate` | Dựng Query/Criteria linh hoạt hơn | Code nhiều hơn, vẫn phải kiểm tra access pattern |
-| Java Driver reactive trực tiếp | Kiểm soát statement/profiles/paging | Phải tự mapping và error handling nhiều hơn |
+| Built-in `findById` | Concise, uses primary key | Not for multi-row queries |
+| Derived query method | Avoids writing CQL for simple queries | Ensure conditions align with partition/index |
+| `@Query` with CQL | Controls columns, LIMIT, conditions | CQL string must be maintained when schema changes |
+| `ReactiveCassandraTemplate` | Builds `Query`/`Criteria` more flexibly | More code; still must verify access pattern |
+| Direct reactive Java Driver | Full control over statements/profiles/paging | Requires more manual mapping and error handling |
 
-Không mở API filter mọi field của entity rồi tự xây `WHERE` ngẫu nhiên trên một bảng Cassandra. Với bộ lọc nhiều chiều, cân nhắc read model khác, index phù hợp hoặc hệ tìm kiếm chuyên dụng.
+Do not expose an API that filters on arbitrary entity fields and constructs random `WHERE` clauses on a Cassandra table. For multi-dimensional filtering, consider another read model, an appropriate index, or a dedicated search engine.
 
-## 7. ReactiveCassandraTemplate: điều khiển truy vấn linh hoạt
+## 7. ReactiveCassandraTemplate: flexible query control
 
-`ReactiveCassandraTemplate` là triển khai của các reactive Cassandra operations. Thay vì định nghĩa mọi query thành repository method, có thể dùng `Query`, `Criteria` và mapping entity để xây truy vấn có điều kiện hợp lệ.
+`ReactiveCassandraTemplate` is the implementation of reactive Cassandra operations. Instead of defining every query as a repository method, you can use `Query`, `Criteria`, and entity mapping to build queries with valid conditions.
 
-### 7.1. Hai cách nhìn khác nhau
+### 7.1. Two different perspectives
 
 ~~~text
 ReactiveCassandraRepository
-  - Interface theo entity, ID
-  - Có sẵn findById/save/delete và query methods
-  - Hợp CRUD/access pattern cố định
+  - Interface typed by entity and ID
+  - Built-in findById/save/delete and query methods
+  - Suits CRUD and fixed access patterns
 
 ReactiveCassandraTemplate
-  - API thao tác theo Query/Criteria/entity class
-  - Linh hoạt với selection, giới hạn, insert và các thao tác khác
-  - Hợp custom data access không nên mở rộng thành nhiều method
+  - Operations API based on Query/Criteria/entity class
+  - Flexible with column selection, limits, inserts, and other operations
+  - Suits custom data access that should not proliferate into many methods
 ~~~
 
-Cả hai đều dựa trên infrastructure mapping Cassandra và cùng yêu cầu schema chính xác. Chúng không tự tạo join, global sorting hay transaction nhiều bảng.
+Both rely on the Cassandra mapping infrastructure and both require a sound schema. Neither automatically creates joins, global sorting, or multi-table transactions.
 
-### 7.2. Đọc một sản phẩm bằng template
+### 7.2. Reading a product with template
 
 ~~~java
 import java.util.UUID;
@@ -605,11 +605,11 @@ public class ProductTemplateReader {
 }
 ~~~
 
-`ReactiveCassandraOperations` là interface ưu tiên để code dễ thay implementation/test. Bạn cũng có thể inject trực tiếp `ReactiveCassandraTemplate` khi cần một API cụ thể của implementation, nhưng nên chỉ phụ thuộc lớp cụ thể khi thật sự cần.
+`ReactiveCassandraOperations` is the preferred interface so code is easier to swap or test. You can also inject `ReactiveCassandraTemplate` directly when you need an implementation-specific API, but only depend on the concrete class when genuinely necessary.
 
-Nếu `productId` không có row, reactive result thường hoàn tất rỗng (`Mono.empty()`). Không tự chuyển một lỗi query thành empty nếu muốn API còn phân biệt “404” với “Cassandra unavailable”.
+If `productId` has no matching row, the reactive result normally completes empty (`Mono.empty()`). Do not automatically convert query errors into empty if the API needs to distinguish "404" from "Cassandra unavailable."
 
-### 7.3. Query và Criteria
+### 7.3. Query and Criteria
 
 ~~~java
 import java.util.UUID;
@@ -638,9 +638,9 @@ public final class ProductQueryAdapter {
 }
 ~~~
 
-Mẫu này có vẻ đơn giản, nhưng thể hiện nguyên tắc: `Query` dùng tên cột CQL phù hợp metadata; việc bind/mapping được xử lý qua Spring Data, còn **khả năng thực hiện hiệu quả vẫn do partition key**.
+This example looks simple, but it illustrates the principle: `Query` uses CQL column names matching the metadata; binding and mapping are handled by Spring Data, while **efficient execution still depends on the partition key**.
 
-### 7.4. Query một tháng đơn hàng bằng template
+### 7.4. Querying a month of orders with template
 
 ~~~java
 import java.util.UUID;
@@ -675,9 +675,9 @@ public class CustomerOrderTemplateReader {
 }
 ~~~
 
-Điều kiện này ràng buộc cả hai thành phần partition key. `limit(20)` là **CQL/result limit** của truy vấn do Spring Data tạo, giúp tránh một request tải toàn bộ partition. Nếu muốn phân trang, thêm hợp đồng cursor cụ thể thay vì tự nhảy offset.
+This condition constrains both partition key components. `limit(20)` is the **CQL/result limit** of the query generated by Spring Data, preventing a single request from loading the whole partition. If pagination is needed, add an explicit cursor contract instead of jumping by offset.
 
-### 7.5. Tạo mới bằng template
+### 7.5. Creating a record with template
 
 ~~~java
 public Mono<ProductById> insert(ProductById product) {
@@ -685,25 +685,25 @@ public Mono<ProductById> insert(ProductById product) {
 }
 ~~~
 
-Spring Data thường trả entity đã được ánh xạ từ thao tác insert. Tuy nhiên, tên `insert` **không tự đảm bảo insert-only** theo nghĩa RDBMS nếu không có điều kiện `IF NOT EXISTS`. Cassandra write thường có ngữ nghĩa upsert theo primary key. Khi tạo resource không cho phép ghi đè, phải dùng conditional insert phù hợp và kiểm tra LWT outcome.
+Spring Data typically returns the mapped entity from the insert operation. However, the name `insert` **does not automatically guarantee insert-only** in the RDBMS sense without an `IF NOT EXISTS` condition. Cassandra writes normally have upsert semantics by primary key. When creating a resource that must not overwrite an existing one, use an appropriate conditional insert and check the LWT outcome.
 
-### 7.6. Khi nào repository, khi nào template?
+### 7.6. When repository, when template?
 
-| Tình huống | Lựa chọn ưu tiên |
+| Scenario | Preferred choice |
 | --- | --- |
-| CRUD một entity theo ID | `ReactiveCassandraRepository` |
-| Một số truy vấn CQL cố định theo partition | Repository + `@Query` |
-| Nhiều biến thể giới hạn/chọn cột nhưng vẫn cùng partition | Template + `Query` |
-| Cần tùy chọn statement đặc biệt (execution profile, trace, paging state) | Template nếu API hỗ trợ, hoặc Java Driver reactive |
-| Query phức hợp đa bảng | Thiết kế lại read model/service workflow; template không tự JOIN |
-| Mutation counter với retry policy riêng | Adapter Java Driver/operations có CQL kiểm soát, không gọi save tùy tiện |
-| CAS với kết quả `[applied]` tường minh | CQL điều kiện, Spring Data options hoặc driver tùy mức kiểm soát |
+| Single-entity CRUD by ID | `ReactiveCassandraRepository` |
+| A few fixed CQL queries by partition | Repository + `@Query` |
+| Multiple limit/column-selection variants within the same partition | Template + `Query` |
+| Special statement options (execution profile, trace, paging state) | Template if supported by API, or reactive Java Driver |
+| Complex multi-table queries | Redesign read model/service workflow; template does not auto-JOIN |
+| Counter mutations with custom retry policy | Controlled CQL via Java Driver/operations adapter, not arbitrary `save` |
+| CAS with explicit `[applied]` result | Conditional CQL, Spring Data options, or driver depending on control needed |
 
-**Không cần dùng template cho mọi thao tác**. Repository giúp biểu đạt domain access pattern rõ ràng. Template là công cụ khi query động hoặc có logic data access đặc thù, không phải cấp độ “reactive hơn” repository.
+**You do not need template for every operation**. Repositories express domain access patterns clearly. Template is a tool for dynamic queries or specialized data access logic, not a "more reactive" tier above repositories.
 
-## 8. Các Reactor operators thường dùng với Cassandra
+## 8. Common Reactor operators with Cassandra
 
-### 8.1. map: biến đổi entity thành DTO
+### 8.1. map: transforming an entity into a DTO
 
 ~~~java
 import java.util.UUID;
@@ -722,11 +722,11 @@ public Mono<ProductResponse> get(UUID id) {
 }
 ~~~
 
-`map` phù hợp phép biến đổi **đồng bộ, nhẹ, không chặn**. Không đặt REST call đồng bộ, JDBC query hoặc thao tác file lớn bên trong `map` trên event loop.
+`map` is suitable for **synchronous, lightweight, non-blocking** transformations. Do not place synchronous REST calls, JDBC queries, or large file operations inside `map` on the event loop.
 
-### 8.2. flatMap: thao tác tiếp theo cũng reactive
+### 8.2. flatMap: when the next step is also reactive
 
-Giả sử có hai bảng/read models riêng và muốn lấy chi tiết bổ sung:
+Suppose there are two separate tables/read models and you want to fetch additional details:
 
 ~~~java
 public Mono<ProductSummary> findSummary(UUID productId) {
@@ -738,9 +738,9 @@ public Mono<ProductSummary> findSummary(UUID productId) {
 }
 ~~~
 
-`inventoryReactiveReader` phải thực sự trả publisher không chặn, và `combine` chỉ là xử lý CPU ngắn. Nếu inventory source chậm hoặc không sẵn sàng, kết quả tổng hợp sẽ chịu lỗi/độ trễ tương ứng. Hai read models không tự có snapshot chung; ở Cassandra, các bảng denormalized có thể cập nhật không đồng bộ.
+`inventoryReactiveReader` must genuinely return a non-blocking publisher, and `combine` must only perform short CPU work. If the inventory source is slow or unavailable, the combined result incurs that latency or failure. Two read models do not automatically share a single snapshot; in Cassandra, denormalized tables can be updated asynchronously.
 
-### 8.3. switchIfEmpty: phân biệt không có row
+### 8.3. switchIfEmpty: distinguishing a missing row
 
 ~~~java
 public Mono<ProductById> requireProduct(UUID productId) {
@@ -751,9 +751,9 @@ public Mono<ProductById> requireProduct(UUID productId) {
 }
 ~~~
 
-`Mono.error` tạo signal lỗi. Phía controller/`@RestControllerAdvice` có thể ánh xạ `ProductNotFoundException` thành 404; không cần viết `subscribe` thủ công.
+`Mono.error` creates an error signal. The controller or `@RestControllerAdvice` can map `ProductNotFoundException` to 404; there is no need to write a manual `subscribe`.
 
-Nếu fallback là một truy vấn khác, nên tạo publisher lazily:
+If the fallback is another query, build the publisher lazily:
 
 ~~~java
 return repository.findById(productId)
@@ -762,9 +762,9 @@ return repository.findById(productId)
     ));
 ~~~
 
-`Mono.defer` đặc biệt hữu ích khi code tạo fallback có side effect hoặc chi phí lúc assembly. Đảm bảo đường fallback có quyền truy cập/consistency rõ ràng, không tự lấy dữ liệu tenant khác.
+`Mono.defer` is especially useful when creating the fallback has side effects or assembly-time cost. Make sure the fallback path has clear access rights and consistency rules and never leaks another tenant's data.
 
-### 8.4. zip và zipWhen: kết hợp dữ liệu
+### 8.4. zip and zipWhen: combining data
 
 ~~~java
 Mono<ProductResponse> details = productRepo.findById(productId)
@@ -778,29 +778,29 @@ Mono<ProductResponse> details = productRepo.findById(productId)
     ));
 ~~~
 
-Đoạn ví dụ chỉ minh họa phối hợp hai nguồn; nếu muốn trả cả stock thì DTO phải có field stock. Quan trọng là các truy vấn có thể được phối hợp mà không block thread. Tuy nhiên, `zip` cũng có semantics khi một nguồn empty: cần định nghĩa fallback trước khi ghép nếu nghiệp vụ mong đợi đủ dữ liệu.
+This snippet only illustrates coordinating two sources; if you want to return stock as well, the DTO must include a stock field. The key point is that the queries can be coordinated without blocking threads. However, `zip` also has specific semantics when one source is empty: define fallbacks before zipping if the business logic expects full data.
 
-### 8.5. concatMap và flatMap trên danh sách
+### 8.5. concatMap and flatMap over a list
 
-Giả sử cần cập nhật một tập sản phẩm đã chọn (mỗi phần tử có primary key riêng). Hai lựa chọn:
+Suppose you need to update a selected set of products (each with its own primary key). Two choices:
 
 ~~~java
 Flux<ProductById> updates = Flux.fromIterable(products)
     .flatMap(productRepo::save, 8);
 ~~~
 
-`flatMap(..., 8)` cho phép tối đa khoảng 8 inner publishers cùng được xử lý; hữu ích khi các thao tác độc lập, nhưng thứ tự kết quả có thể khác thứ tự đầu vào. Không dùng concurrency tùy tiện với nhiều writes đến **cùng một primary key**.
+`flatMap(..., 8)` allows up to roughly 8 inner publishers to be processed concurrently; this is useful for independent operations, though output order may differ from input order. Do not use arbitrary concurrency for multiple writes to **the same primary key**.
 
-Nếu cần giữ thứ tự thao tác:
+If operation order must be preserved:
 
 ~~~java
 Flux<ProductById> sequential = Flux.fromIterable(products)
     .concatMap(productRepo::save);
 ~~~
 
-`concatMap` tuần tự hơn và giữ thứ tự phát; nhưng **chỉ giữ thứ tự gọi trong pipeline này**, không loại bỏ concurrent writers đến cùng key ở các service khác. Nếu cần CAS/business ordering, dùng LWT/revision thích hợp.
+`concatMap` is sequential and preserves emission order; however, **it only preserves call order within this pipeline**, not across concurrent writers to the same key in other services. If you need CAS/business ordering, use LWT or an appropriate revision field.
 
-### 8.6. onErrorResume: phải giữ được khác biệt lỗi
+### 8.6. onErrorResume: preserve error distinctions
 
 ~~~java
 return repository.findById(productId)
@@ -810,29 +810,29 @@ return repository.findById(productId)
     );
 ~~~
 
-Đây chỉ là ví dụ xử lý một **loại lỗi nghiệp vụ** đã định nghĩa. Với Cassandra timeout, unavailable, authentication failure hoặc mapping error, **không** nên áp:
+This is only an example of handling a defined **business error type**. For Cassandra timeouts, unavailable errors, authentication failures, or mapping errors, **do not** apply:
 
 ~~~java
-// Phản mẫu: giấu mọi lỗi cơ sở dữ liệu thành 404.
+// Anti-pattern: hiding all database errors as 404.
 return repository.findById(productId)
     .onErrorResume(ex -> Mono.empty());
 ~~~
 
-Một API trả 404 khi cluster Cassandra đang down sẽ gây sai chẩn đoán và sai dữ liệu nghiệp vụ. Nên phân loại và ánh xạ thành lỗi server tương ứng, giữ correlation ID/tracing.
+An API that returns 404 when the Cassandra cluster is down causes misdiagnosis and corrupts business behavior. Classify errors and map infrastructure failures to appropriate server errors while preserving correlation IDs/tracing.
 
-## 9. Không chặn event loop trong pipeline reactive
+## 9. Do not block the event loop in a reactive pipeline
 
-### 9.1. Vì sao block() trong controller là nguy hiểm?
+### 9.1. Why is block() in a controller dangerous?
 
 ~~~java
-// Phản mẫu trong ứng dụng WebFlux:
+// Anti-pattern in a WebFlux application:
 @GetMapping("/products/{id}")
 public ProductById wrong(@PathVariable UUID id) {
     return repository.findById(id).block();
 }
 ~~~
 
-`block()` chờ I/O trên thread đang xử lý và làm mất lợi ích non-blocking; tùy runtime, việc block trên reactor non-blocking thread có thể bị từ chối bằng exception. Dùng:
+`block()` waits for I/O on the current processing thread and defeats the non-blocking model; depending on the runtime, blocking on a Reactor non-blocking thread may be rejected with an exception. Use:
 
 ~~~java
 @GetMapping("/products/{id}")
@@ -841,18 +841,18 @@ public Mono<ProductById> correct(@PathVariable UUID id) {
 }
 ~~~
 
-Trong unit test hoặc một công cụ command-line, `block()` có thể là cầu nối có kiểm soát khi thật sự cần, nhưng không nên xuất hiện trong request handler WebFlux, Reactor operator hoặc callback của driver.
+In unit tests or a command-line tool, `block()` can serve as a controlled bridge when genuinely needed, but it should not appear in WebFlux request handlers, Reactor operators, or driver callbacks.
 
-### 9.2. Đừng giả vờ reactive bằng Mono.just(blockingCall())
+### 9.2. Do not fake reactive with Mono.just(blockingCall())
 
 ~~~java
-// Sai: blockingCall() chạy ngay khi dựng publisher.
+// Wrong: blockingCall() runs immediately when assembling the publisher.
 Mono<ProductById> wrong = Mono.just(
     legacyBlockingDao.findById(productId)
 );
 ~~~
 
-Nếu bắt buộc gọi thư viện blocking:
+If calling a blocking library is unavoidable:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -863,24 +863,24 @@ Mono<ProductById> bridge = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Mẫu này cô lập blocking task sang scheduler dành cho blocking I/O; nó **không biến driver đồng bộ thành truy cập Cassandra reactive thực sự** và vẫn phải giới hạn concurrency. Nếu thư viện đã có reactive API, ưu tiên API đó.
+This pattern isolates the blocking task onto a scheduler meant for blocking I/O; it **does not turn a synchronous driver into true reactive Cassandra access** and still requires bounding concurrency. If a library already has a reactive API, prefer that API.
 
-### 9.3. Những thao tác dễ block
+### 9.3. Operations that easily block
 
-- `Thread.sleep`, `Future.get`, `CountDownLatch.await` trong `map`/`flatMap`.
-- JDBC/JPA/blocking Cassandra repository trong WebFlux pipeline.
-- Gọi REST client đồng bộ thay vì WebClient.
-- Đọc ghi file bằng blocking API trên event-loop.
-- Serialize payload rất lớn bằng xử lý CPU kéo dài trong một callback.
-- Đặt `subscribe()` thủ công rồi chờ kết quả bằng biến chia sẻ.
+- `Thread.sleep`, `Future.get`, `CountDownLatch.await` inside `map`/`flatMap`.
+- JDBC/JPA/blocking Cassandra repositories in a WebFlux pipeline.
+- Calling a synchronous REST client instead of `WebClient`.
+- Reading/writing files with blocking APIs on the event loop.
+- Serializing very large payloads via long CPU work inside a callback.
+- Calling `subscribe()` manually and waiting on a shared variable.
 
-Chỉ cần **một thành phần blocking** trong chuỗi có thể làm throughput và latency toàn endpoint xấu đi.
+Just **one blocking component** in the chain can degrade throughput and latency across the entire endpoint.
 
-## 10. Backpressure không tự bảo đảm query rẻ
+## 10. Backpressure does not automatically make queries cheap
 
-Reactive Streams cho phép subscriber yêu cầu số phần tử qua `request(n)`. Nhưng Cassandra đọc dữ liệu theo **trang của driver**, và việc phát tín hiệu `onNext` không đồng nghĩa mỗi row được truy vấn bằng một CQL round-trip riêng.
+Reactive Streams allows a subscriber to request a number of items via `request(n)`. However, Cassandra reads data in **driver pages**, and emitting `onNext` signals does not mean each row is queried in its own CQL round-trip.
 
-### 10.1. Backpressure hoạt động ở đâu?
+### 10.1. Where does backpressure operate?
 
 ~~~mermaid
 flowchart LR
@@ -888,27 +888,27 @@ flowchart LR
     B --> C["Driver reactive publisher"]
     C --> D["CQL pages / fetch"]
     D --> E["Cassandra replicas"]
-    E --> F["Dữ liệu được giải mã"]
+    E --> F["Decoded data"]
     F --> B
 ~~~
 
-Một driver có thể prefetch hoặc giữ trong bộ nhớ một số row/trang trước khi downstream nhận hết, tùy implementation và request options. Do đó:
+A driver may prefetch or buffer a number of rows/pages in memory before downstream consumes them all, depending on the implementation and request options. Therefore:
 
-- `limitRate(n)` điều chỉnh nhu cầu ở tầng Reactor, **không** thay CQL `LIMIT`.
-- `take(20)` hủy/hoàn thành sau khi tiêu thụ 20 item, nhưng query phía dưới có thể đã fetch nhiều hơn.
-- `collectList()` phải giữ tất cả phần tử đã phát vào list, có thể gây tăng memory khi kết quả rất lớn.
-- `buffer(100)` tạo các lô tại tầng client, không nhất thiết thay đổi page size/round-trip của driver.
-- Dữ liệu rộng hoặc partition lớn vẫn đắt dù subscriber chỉ cần vài phần tử.
+- `limitRate(n)` tunes demand at the Reactor layer; it **does not** replace CQL `LIMIT`.
+- `take(20)` cancels/completes after consuming 20 items, but the underlying query may have already fetched more.
+- `collectList()` must hold all emitted elements in a list, which can spike memory when results are very large.
+- `buffer(100)` batches items on the client side and does not necessarily change the driver's page size or round-trips.
+- Wide rows or large partitions remain expensive even if the subscriber only wants a few elements.
 
-### 10.2. Query limit và Reactor take khác nhau
+### 10.2. Query limit vs. Reactor take
 
 ~~~java
-// CQL không giới hạn; có thể tốn tải dù client take(20).
+// Unbounded CQL; can incur high load even though the client calls take(20).
 Flux<ProductById> risky = repository.findAll()
     .take(20);
 ~~~
 
-So với:
+Compare with:
 
 ~~~java
 Query query = Query.query(
@@ -921,33 +921,33 @@ Flux<OrderByCustomerMonth> bounded =
     template.select(query, OrderByCustomerMonth.class);
 ~~~
 
-Mẫu thứ hai ràng buộc partition và row count ở tầng CQL. `Flux` là cách nhận kết quả, không phải một chiến lược truy vấn.
+The second pattern constrains both the partition and row count at the CQL layer. `Flux` is a way to receive results, not a query strategy.
 
-### 10.3. collectList() và bộ nhớ
+### 10.3. collectList() and memory
 
 ~~~java
-// Nguy hiểm khi kết quả là hàng triệu row:
+// Dangerous when the result has millions of rows:
 Mono<List<ProductById>> all = repository.findAll().collectList();
 ~~~
 
-Ngay cả khi nguồn phát row bằng non-blocking I/O, `collectList()` vẫn phải giữ toàn bộ collection trong memory. Với HTTP JSON array, serializer/proxy có thể còn tạo buffering tùy hình thức response.
+Even when the source emits rows using non-blocking I/O, `collectList()` still has to retain the entire collection in memory. For HTTP JSON arrays, serializers or proxies can also add buffering depending on the response format.
 
-Nếu đã giới hạn query ở 20 row thì `collectList()` có thể phù hợp để dựng DTO danh sách; với export rất lớn, cần streaming/partitioning, backpressure và giới hạn kích thước thay vì `List` tất cả.
+If the query is already limited to 20 rows, `collectList()` can be appropriate for building a list DTO; for very large exports, you need streaming/partitioning, backpressure, and size limits instead of collecting everything into a `List`.
 
-### 10.4. Điều tiết concurrency khi fan-out
+### 10.4. Throttling concurrency during fan-out
 
-Ví dụ lấy nhiều IDs từ một nguồn đáng tin cậy:
+Example fetching multiple IDs from a trusted source:
 
 ~~~java
 Flux<ProductById> products = Flux.fromIterable(productIds)
     .flatMap(repository::findById, 8);
 ~~~
 
-Giới hạn concurrency 8 là **giá trị minh họa**, phải đo theo số request in-flight, driver pool, p99, rate limit và tải cluster. Tránh tạo hàng nghìn truy vấn đồng thời không giới hạn chỉ vì code reactive có thể biểu diễn chúng dễ dàng.
+A concurrency limit of 8 is an **illustrative value** that must be tuned by measuring in-flight requests, driver pool usage, p99 latency, rate limits, and cluster load. Avoid issuing thousands of unbounded concurrent queries just because reactive code makes them easy to express.
 
-### 10.5. Streaming HTTP không tự giải quyết dung lượng
+### 10.5. HTTP streaming does not solve capacity on its own
 
-WebFlux có thể trả `Flux<T>` thành luồng JSON/NDJSON/SSE tùy content type và client support:
+WebFlux can return `Flux<T>` as a JSON/NDJSON/SSE stream depending on content type and client support:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -964,28 +964,28 @@ public Flux<OrderByCustomerMonth> streamRecent(
 }
 ~~~
 
-Trong ví dụ repository `LIMIT 20` nên stream có kích thước hữu hạn. Với export hàng triệu row, phải có xác thực/ủy quyền, giới hạn số hàng, deadline, quota và chính sách xử lý client disconnect. Proxy/load balancer có thể buffer dữ liệu nên cần đo streaming end-to-end thay vì suy từ kiểu `Flux`.
+In this example the repository query has `LIMIT 20`, so the stream is finite. For exporting millions of rows, you need authentication/authorization, row limits, deadlines, quotas, and a client disconnect policy. Proxies and load balancers can buffer responses, so measure streaming end-to-end rather than assuming behavior from the `Flux` return type.
 
-## 11. Paging trong reactive Cassandra
+## 11. Paging in reactive Cassandra
 
-Cassandra có **server-side paging state** và driver hỗ trợ fetch từng trang. Những nguyên tắc này **không đổi** khi truy cập reactive:
+Cassandra has **server-side paging state**, and the driver supports fetching page by page. These fundamentals **do not change** under reactive access:
 
-- Page size của driver định hướng số row mỗi lần fetch, không phải tổng số row của query.
-- CQL `LIMIT` giới hạn số row được truy vấn trả về.
-- Paging state để **đọc tiếp cùng truy vấn và bind parameters**, không phải số trang để tính offset ngẫu nhiên.
-- Cassandra không cung cấp `OFFSET n LIMIT m` tổng quát cho bảng phân tán.
-- Query qua nhiều partition/time bucket cần logic điều phối của ứng dụng.
+- Driver page size guides how many rows are fetched per round-trip, not the total rows of the query.
+- CQL `LIMIT` caps the total rows returned by the query.
+- Paging state is used to **resume the exact same query and bind parameters**, not as a page number for random offsets.
+- Cassandra does not provide general `OFFSET n LIMIT m` across distributed tables.
+- Querying across multiple partitions or time buckets requires application-level orchestration.
 
-### 11.1. Reactive Flux không tương đương Page<T>
+### 11.1. A reactive Flux is not equivalent to Page<T>
 
 ~~~java
 Flux<OrderByCustomerMonth> rows =
     orderRepo.findLatestInMonth(customerId, "2026-11");
 ~~~
 
-`Flux` trả các row theo tiến trình query; nó không tự có `getTotalPages()`, `getTotalElements()` hoặc khả năng đến thẳng trang 100. Việc cố dựng một `PageImpl` từ `collectList()` của dữ liệu quét lớn có thể gây chi phí cực cao.
+`Flux` emits rows as the query progresses; it does not provide `getTotalPages()`, `getTotalElements()`, or direct jumps to page 100. Trying to construct a `PageImpl` from `collectList()` over a large scan can be prohibitively expensive.
 
-Đối với feed/timeline, hợp đồng HTTP thường tốt hơn là:
+For feeds and timelines, a better HTTP contract is:
 
 ~~~json
 {
@@ -1001,24 +1001,24 @@ Flux<OrderByCustomerMonth> rows =
 }
 ~~~
 
-`nextCursor` có thể đại diện paging state phù hợp hoặc seek key; không gửi cursor chỉ để cho đẹp nếu service chưa có cơ chế tiếp tục query đúng.
+`nextCursor` can represent an appropriate paging state or seek key; do not return a cosmetic cursor if the service cannot actually resume the query properly.
 
-### 11.2. Vì sao không tự dùng PageRequest.of(100, 20)?
+### 11.2. Why not simply use PageRequest.of(100, 20)?
 
-Trong RDBMS, `PageRequest.of(100,20)` thường có nghĩa bỏ qua 2.000 row. Cassandra không có offset tổng quát. Một số API Spring Data Cassandra có cơ chế `CassandraPageRequest` và paging state, nhưng **khả năng áp dụng cho repository reactive, tên factory và cách trả next page tùy phiên bản**. Không giả định một số trang bất kỳ là có thể truy cập trực tiếp.
+In RDBMSs, `PageRequest.of(100,20)` typically means skipping 2,000 rows. Cassandra has no general offset. Some Spring Data Cassandra APIs provide `CassandraPageRequest` and paging state mechanisms, but **their applicability to reactive repositories, factory names, and how next pages are returned depend on the version**. Never assume arbitrary page numbers can be accessed directly.
 
-Nếu endpoint chỉ cần “Xem thêm”, có thể chọn keyset cursor theo clustering columns hoặc dùng driver paging state. Không đưa token paging state cho một query khác filter/bind values.
+If an endpoint only needs "Load more," you can choose a keyset cursor on clustering columns or use driver paging state. Never pass a paging state token to a query with different filters or bind values.
 
-### 11.3. Keyset pagination trên clustering key
+### 11.3. Keyset pagination on clustering keys
 
-Với bảng có thứ tự:
+For a table ordered as:
 
 ~~~sql
 PRIMARY KEY ((customer_id, month_bucket), created_at, order_id)
 WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC)
 ~~~
 
-Trang đầu:
+First page:
 
 ~~~sql
 SELECT customer_id, month_bucket, created_at, order_id,
@@ -1028,9 +1028,9 @@ WHERE customer_id = ? AND month_bucket = ?
 LIMIT 21;
 ~~~
 
-Nếu UI hiển thị 20 row, row thứ 21 dùng để xác định `hasMore`; cursor lấy khóa của **row thứ 20 đã trả**, không phải row thứ 21.
+If the UI displays 20 rows, the 21st row determines `hasMore`; the cursor captures the key of the **20th returned row**, not the 21st.
 
-Trang sau có thể dùng tuple restriction trên clustering columns với CQL/version phù hợp:
+The next page can use a tuple restriction on clustering columns where supported by the CQL/Cassandra version:
 
 ~~~sql
 SELECT customer_id, month_bucket, created_at, order_id,
@@ -1042,9 +1042,9 @@ WHERE customer_id = ?
 LIMIT 21;
 ~~~
 
-Vì cả hai clustering columns đều sắp xếp DESC, toán tử tuple nhỏ hơn thể hiện hàng tiếp theo có key thấp hơn mốc. Với mixed ASC/DESC hoặc bản Cassandra có giới hạn tuple restriction, cần xác minh cú pháp và chiều điều kiện cụ thể trước khi dùng.
+Because both clustering columns are sorted `DESC`, the less-than tuple operator selects subsequent rows with keys lower than the marker. For mixed `ASC`/`DESC` ordering or Cassandra versions with tuple restriction limitations, verify the exact syntax and comparison direction before use.
 
-### 11.4. Tạo response giới hạn bằng Reactor
+### 11.4. Building a bounded response with Reactor
 
 ~~~java
 public Mono<OrderPageResponse> firstPage(
@@ -1068,42 +1068,42 @@ public Mono<OrderPageResponse> firstPage(
 }
 ~~~
 
-Đây là **skeleton dịch vụ**: `queryFirstTwentyOne` phải thật sự giới hạn ở CQL `LIMIT 21` và đủ partition key, `cursorFrom` phải xây token theo đúng khóa/cuộc truy vấn và bảo vệ chống sửa. `OrderPageResponse` / `OrderDto` là các DTO nghiệp vụ cần tự định nghĩa. Đừng dùng `collectList()` khi query không giới hạn; trong ví dụ này collection tối đa 21 row.
+This is a **service skeleton**: `queryFirstTwentyOne` must genuinely limit at CQL `LIMIT 21` and provide the full partition key, `cursorFrom` must build a token bound to the query keys and protected against tampering, and `OrderPageResponse` / `OrderDto` are business DTOs you must define. Do not use `collectList()` on unbounded queries; in this example the collection holds at most 21 rows.
 
-### 11.5. Cursor và bảo mật
+### 11.5. Cursors and security
 
-Cursor cần ràng buộc:
+A cursor should bind:
 
-- Customer ID/tenant đang được phép xem.
-- Month bucket, filter, sort order và page size.
-- Clustering key cuối hoặc paging state, với version của query/contract.
-- Hạn dùng của cursor và cách trả lỗi khi schema/filter thay đổi.
-- Chữ ký HMAC hoặc storage server-side; nếu chứa dữ liệu nhạy cảm có thể cần mã hóa, không chỉ base64.
-- Quyền truy cập phải được kiểm tra **lại ở mỗi request**.
+- The authorized customer ID / tenant.
+- The month bucket, filters, sort order, and page size.
+- The last clustering key or paging state, along with a query/contract version.
+- Cursor expiration and error handling when schema/filters change.
+- An HMAC signature or server-side storage; if sensitive data is included, encrypt it rather than merely base64-encoding.
+- Access permissions must be **re-verified on every request**.
 
-Cancellation/timeout hoặc insert/delete giữa các page không tạo snapshot toàn cụm. Nếu ứng dụng đòi một báo cáo bất biến có totalPages và nhảy trang, cần materialized report/checkpoint/snapshot riêng.
+Cancellations, timeouts, or inserts/deletes between pages do not produce a cluster-wide snapshot. If the application requires an immutable report with `totalPages` and random page jumps, build a dedicated materialized report, checkpoint, or snapshot.
 
-## 12. Consistency, timeout và request options vẫn quan trọng
+## 12. Consistency, timeouts, and request options still matter
 
-Reactive I/O không thay đổi replication factor hay ngữ nghĩa của `LOCAL_ONE`, `LOCAL_QUORUM`, `QUORUM`, `SERIAL` / `LOCAL_SERIAL`. Những lựa chọn này vẫn ảnh hưởng độ trễ, khả năng sẵn sàng và tính nhất quán quan sát được.
+Reactive I/O does not alter replication factor or the semantics of `LOCAL_ONE`, `LOCAL_QUORUM`, `QUORUM`, `SERIAL` / `LOCAL_SERIAL`. These choices still govern latency, availability, and observable consistency.
 
-### 12.1. Regular consistency theo replica
+### 12.1. Regular consistency across replicas
 
-Giả sử keyspace RF=3 trong DC cục bộ:
+Suppose a keyspace has RF=3 in the local DC:
 
-| CL | Mức xác nhận ví dụ | Ghi chú |
+| CL | Example acknowledgment level | Notes |
 | --- | --- | --- |
-| `LOCAL_ONE` | Một replica trong DC | Nhanh hơn trong một số workload; có thể đọc phiên bản cũ |
-| `LOCAL_QUORUM` | Hai trong ba replica cục bộ | Quorum trong local DC |
-| `QUORUM` | Quorum trên tổng replica theo topology | Có thể khác local quorum trong multi-DC |
-| `ALL` | Tất cả replica | Nhạy khi một node không sẵn sàng |
-| `SERIAL` / `LOCAL_SERIAL` | Mức serial/Paxos riêng | Dùng cho LWT và serial read theo semantics hỗ trợ |
+| `LOCAL_ONE` | One replica in the DC | Faster for some workloads; may read stale versions |
+| `LOCAL_QUORUM` | Two of three local replicas | Quorum within the local DC |
+| `QUORUM` | Quorum across total replicas per topology | Can differ from local quorum in multi-DC |
+| `ALL` | All replicas | Sensitive when a single node is unavailable |
+| `SERIAL` / `LOCAL_SERIAL` | Dedicated serial/Paxos level | Used for LWT and serial reads per supported semantics |
 
-Với read model denormalized (ví dụ `orders_by_id` và `orders_by_customer_month`), tăng CL không tự đồng bộ **hai bảng nghiệp vụ**. Nếu projector cập nhật trễ, danh sách có thể trễ dù mỗi bảng được đọc ở `LOCAL_QUORUM`.
+With denormalized read models (for example `orders_by_id` and `orders_by_customer_month`), raising CL does not automatically synchronize **two business tables**. If a projector lags, the list view can lag even if each table is read at `LOCAL_QUORUM`.
 
-### 12.2. Driver và Spring Data chia sẻ cấu hình
+### 12.2. Driver and Spring Data shared configuration
 
-Với ứng dụng sử dụng Spring Boot, cấu hình regular consistency/timeout có thể được đặt ở mức request defaults của Boot/driver:
+In Spring Boot applications, regular consistency/timeout defaults can be configured at the Boot/driver request-defaults level:
 
 ~~~yaml
 spring:
@@ -1115,9 +1115,9 @@ spring:
       timeout: 3s
 ~~~
 
-Đây là **một ví dụ** và cần xác minh thuộc tính có hiệu lực ở Boot version cụ thể. Driver `CqlSession` và execution profiles vẫn có thể override, còn Spring Data có các API `QueryOptions` tùy thao tác và phiên bản.
+This is **an example**, and you should verify which properties apply in your specific Boot version. The driver `CqlSession` and execution profiles can still override these, and Spring Data offers `QueryOptions` APIs depending on the operation and version.
 
-Khi cần điều khiển per-statement rõ hơn, có thể dùng driver async/reactive API với `PreparedStatement`, `BoundStatement` và `DefaultConsistencyLevel`, nhưng cần tự quản lý mapping/tracing và tránh tạo một code path blocking ngoài ý muốn.
+When finer per-statement control is needed, you can use the driver async/reactive API with `PreparedStatement`, `BoundStatement`, and `DefaultConsistencyLevel`, though you must manage mapping/tracing yourself and avoid introducing an accidental blocking code path.
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -1130,24 +1130,24 @@ BoundStatement query = preparedSelect.bind(productId)
     .setIdempotent(true);
 ~~~
 
-Ví dụ cấu hình **statement**, chưa thực thi. Ở Java Driver 4.x, setter của `BoundStatement` trả statement mới; không bỏ kết quả trả về. `setPageSize(100)` là fetch size, không có nghĩa CQL chỉ trả 100 row.
+This example only configures a **statement**; it does not execute it yet. In Java Driver 4.x, `BoundStatement` setters return a new statement instance—do not discard the return value. `setPageSize(100)` sets the fetch size; it does not mean CQL returns only 100 rows.
 
-### 12.3. Reactor timeout và driver timeout khác nhau
+### 12.3. Reactor timeout vs. driver timeout
 
 ~~~java
 Mono<ProductById> value = repository.findById(productId)
     .timeout(Duration.ofSeconds(3));
 ~~~
 
-`timeout` của Reactor tạo lỗi và hủy subscription nếu publisher chưa có tín hiệu phù hợp trong thời gian định nghĩa. Nó **không tự bảo đảm** câu CQL đã gửi sẽ bị server rollback hoặc chưa được áp dụng.
+Reactor's `timeout` produces an error and cancels the subscription if the publisher does not emit an expected signal within the configured window. It **does not guarantee** that a CQL statement already sent will be rolled back by the server or was not applied.
 
-Driver request timeout giới hạn thời gian xử lý ở tầng driver; một cơ chế thời gian khác có thể nằm ở gateway, HTTP client, load balancer hoặc deadline của service. Phải phân định quyền sở hữu timeout để tránh hệ thống có nhiều ngưỡng xung đột khó phân tích.
+Driver request timeouts bound execution time at the driver layer; other timers may live at the gateway, HTTP client, load balancer, or service deadline layer. Establish clear timeout ownership so the system does not accumulate conflicting thresholds that are hard to diagnose.
 
-### 12.4. Những lớp timeout cần điều phối
+### 12.4. Timeout layers to coordinate
 
 ~~~text
 HTTP client deadline
-    > hoặc gần request deadline tại gateway?
+    > or close to gateway request deadline?
 WebFlux endpoint timeout
     > Reactor operator timeout?
 Java Driver request timeout
@@ -1155,11 +1155,11 @@ Java Driver request timeout
 Cassandra coordinator/replica operations
 ~~~
 
-Không có một quan hệ “lớn hơn/nhỏ hơn” phù hợp cho mọi hệ thống; chọn deadline end-to-end dựa trên SLA và đảm bảo có thời gian xử lý lỗi/trả response. Nếu client hết hạn trước khi Cassandra hoàn tất một mutation, ứng dụng phải coi outcome là **không rõ**, không mặc định server hủy.
+There is no single "greater-than/less-than" hierarchy that fits every system; choose end-to-end deadlines based on SLAs and leave room for error handling and response serialization. If a client expires before Cassandra completes a mutation, the application must treat the outcome as **unknown**, not assume server cancellation.
 
-## 13. Retry, cancellation và idempotency trong reactive pipeline
+## 13. Retry, cancellation, and idempotency in reactive pipelines
 
-### 13.1. retryWhen có thể thực thi lại truy vấn
+### 13.1. retryWhen can re-execute the query
 
 ~~~java
 import java.time.Duration;
@@ -1172,55 +1172,55 @@ Mono<ProductById> read = repository.findById(productId)
     );
 ~~~
 
-`isRetryableReadFailure` là hàm phân loại lỗi **do ứng dụng định nghĩa**, không phải method built-in. Nó phải loại trừ lỗi mapping, validation, authorization, query sai và những trường hợp retry chỉ làm tăng tải. Ví dụ này dành cho **SELECT** có thể được xem là idempotent theo semantics đang dùng, với tổng số attempt và deadline có giới hạn.
+`isRetryableReadFailure` is an **application-defined** classifier, not a built-in method. It must exclude mapping errors, validation errors, authorization errors, invalid queries, and cases where retrying only amplifies load. This example is meant for a **SELECT** that can be considered idempotent under current semantics, with bounded attempts and deadlines.
 
-`retryWhen` hoạt động bằng cách subscribe lại vào source khi có lỗi phù hợp; với publisher cold, thao tác database có thể được phát lại. Cần tính cả retry của Java Driver và gateway để tránh retry storm.
+`retryWhen` works by re-subscribing to the source on matching errors; for a cold publisher, the database operation may be replayed. Account for Java Driver and gateway retries as well to avoid retry storms.
 
-### 13.2. Không retry mutation bừa
+### 13.2. Do not blindly retry mutations
 
 ~~~java
-// Phản mẫu: có thể lưu hoặc tăng counter nhiều lần.
+// Anti-pattern: can save or increment a counter multiple times.
 return counterMutationPublisher()
     .retryWhen(Retry.backoff(5, Duration.ofMillis(50)));
 ~~~
 
-Một counter `views = views + 1`, list append, ghi TTL hoặc một workflow POST có side effects có thể **không idempotent**. Nếu Cassandra đã áp dụng mutation rồi response mất, retry sẽ có thể tạo hiệu ứng bổ sung.
+A `views = views + 1` counter, list append, TTL write, or POST workflow with side effects may be **non-idempotent**. If Cassandra already applied the mutation and the response was lost, retrying can produce duplicate effects.
 
-Ngay cả `repository.save(entity)` có giá trị cuối giống nhau cũng có thể tương tác khác với write timestamps, TTL, concurrency hoặc auditing. Phải chứng minh tính lũy đẳng ở cả **hợp đồng dữ liệu và nghiệp vụ**, không chỉ nhìn tên method.
+Even `repository.save(entity)` with the same final values can interact differently with write timestamps, TTLs, concurrency, or auditing. You must prove idempotency across both **data and business contracts**, not just look at the method name.
 
-### 13.3. Cancellation không phải transaction rollback
+### 13.3. Cancellation is not transaction rollback
 
-Người dùng đóng tab khi server đang xử lý:
+A user closes the browser tab while the server is processing:
 
 ~~~text
 HTTP client disconnect
-  -> downstream cancel subscription
-  -> driver có thể ngừng fetch/đẩy thêm hàng
-  -> nhưng mutation đã gửi tới Cassandra có thể đã commit
+  -> downstream cancels subscription
+  -> driver may stop fetching/emitting further rows
+  -> but a mutation already sent to Cassandra may have committed
 ~~~
 
-Nếu API thay đổi tiền, kho, trạng thái đơn, hãy có idempotency key, chính sách kết quả chưa rõ và reconciliation. Không dựa vào cancellation để hoàn tác write.
+If an API modifies money, inventory, or order status, enforce idempotency keys, an unknown-outcome policy, and reconciliation. Do not rely on cancellation to undo writes.
 
-### 13.4. doOnNext không phải nơi thực thi side effect quan trọng
+### 13.4. doOnNext is not for critical side effects
 
 ~~~java
 return repository.findById(productId)
     .doOnNext(product -> metrics.recordLookup(productId));
 ~~~
 
-`doOnNext` hữu ích cho logging/metrics nhẹ, nhưng nó có thể chạy lại nếu publisher bị subscribe lại hoặc retry. Đừng thực hiện charge, gửi email hoặc ghi counter có ý nghĩa nghiệp vụ trong `doOnNext` và mặc định nó chạy đúng một lần.
+`doOnNext` is useful for lightweight logging/metrics, but it can run again if the publisher is re-subscribed or retried. Do not charge cards, send emails, or write business counters inside `doOnNext` assuming it executes exactly once.
 
-Nếu side effect phải được đảm bảo, thiết kế một bước workflow rõ ràng có event ID/transactional boundary phù hợp, không gắn vào callback giám sát.
+If a side effect must be guaranteed, design an explicit workflow step with an event ID or appropriate transactional boundary instead of attaching it to an observation callback.
 
-## 14. LWT, @Version và transaction trong reactive access
+## 14. LWT, @Version, and transactions in reactive access
 
-Reactive repositories có thể sử dụng Spring Data Cassandra optimistic locking trên entity hỗ trợ `@Version`, thường dựa trên **LWT**. Cơ chế này khác với các giao dịch JPA.
+Reactive repositories can use Spring Data Cassandra optimistic locking on entities with `@Version`, typically backed by **LWT**. This mechanism differs from JPA transactions.
 
-### 14.1. Khi nào cần CAS?
+### 14.1. When is CAS needed?
 
-Một yêu cầu thường gặp:
+A common requirement:
 
-> “Chỉ chuyển đơn từ CREATED sang PAID nếu version vẫn là 7.”
+> "Transition the order from CREATED to PAID only if the version is still 7."
 
 CQL:
 
@@ -1232,9 +1232,9 @@ WHERE order_id = ?
 IF status = 'CREATED' AND version = 7;
 ~~~
 
-Đó là conditional write; kết quả `[applied]` cần được kiểm tra. Nếu request thua CAS, bạn phải đọc trạng thái mới và quyết định business transition tiếp theo.
+This is a conditional write; the `[applied]` result must be checked. If the request loses the CAS race, read the new state and decide the next business transition.
 
-### 14.2. @Version trong reactive entity
+### 14.2. @Version in a reactive entity
 
 ~~~java
 import java.util.UUID;
@@ -1262,9 +1262,9 @@ public class OrderState {
 }
 ~~~
 
-Entity `@Version` của Spring Data Cassandra có thể áp dụng conditional statements để ngăn optimistic locking conflict theo semantics framework. Trong reactive pipeline, conflict được phát qua `Mono.error(...)` / exception phù hợp chứ không được đảm bảo bởi việc dùng `flatMap`.
+A Spring Data Cassandra `@Version` entity can issue conditional statements to prevent optimistic locking conflicts according to framework semantics. In a reactive pipeline, conflicts are emitted via `Mono.error(...)` / the appropriate exception rather than being prevented merely by using `flatMap`.
 
-Nếu controller nhận update:
+If a controller receives an update:
 
 ~~~java
 public Mono<OrderState> update(OrderState candidate) {
@@ -1272,20 +1272,20 @@ public Mono<OrderState> update(OrderState candidate) {
 }
 ~~~
 
-Đường `save` có thể dùng version khi mapping đúng. Tuy nhiên, service vẫn phải xử lý version conflict thành kết quả HTTP/business phù hợp; không bắt mọi exception rồi tự overwrite.
+The `save` path can enforce versioning when mapped correctly. However, the service must still translate version conflicts into appropriate HTTP/business responses; do not catch every exception and blindly overwrite.
 
-### 14.3. Regular và serial consistency trong LWT
+### 14.3. Regular and serial consistency in LWT
 
-LWT có hai nhóm:
+LWT involves two consistency groups:
 
-- **Regular CL:** `LOCAL_QUORUM`, `QUORUM`... cho giai đoạn learn/write và mức nhìn thấy ở phép đọc thường.
-- **Serial CL:** `SERIAL` / `LOCAL_SERIAL` cho phạm vi Paxos.
+- **Regular CL:** `LOCAL_QUORUM`, `QUORUM`, etc., for the learn/write phase and visibility in regular reads.
+- **Serial CL:** `SERIAL` / `LOCAL_SERIAL` for the Paxos ballot scope.
 
-Nếu một ứng dụng nhiều DC có writer cạnh tranh trên cùng key và cần invariant toàn cục, `LOCAL_SERIAL` ở hai nơi không tự là lựa chọn đủ mạnh. Reactive không thay đổi đặc tính này; phải kiểm chứng routing, failover, RF/DC và policy.
+If a multi-DC application has competing writers on the same key and needs a global invariant, `LOCAL_SERIAL` in two regions is not strong enough on its own. Reactive does not change this property; verify routing, failover, RF/DC, and policy.
 
-### 14.4. @Transactional không tự tạo ACID nhiều bảng
+### 14.4. @Transactional does not create multi-table ACID
 
-Ví dụ workflow:
+Example workflow:
 
 ~~~text
 UPDATE orders_by_id
@@ -1294,13 +1294,13 @@ PUBLISH message to Kafka
 SEND confirmation email
 ~~~
 
-Viết các thao tác đó trong `Mono.zip(...)`, `then(...)` hoặc một method gắn `@Transactional` không tự làm chúng thành **một transaction atomic xuyên Cassandra và các hệ thống ngoài**. Cassandra logged batch cũng không thay thế giao dịch quan hệ ACID đa bảng.
+Composing these steps in `Mono.zip(...)`, `then(...)`, or a method annotated with `@Transactional` does not turn them into **an atomic transaction across Cassandra and external systems**. Cassandra logged batches also do not replace multi-table ACID relational transactions.
 
-Nếu thao tác B thất bại sau A, ứng dụng cần workflow, outbox, idempotency, reconciliation hoặc một kiến trúc giao dịch khác. Dùng reactive để tổ chức luồng chứ không để hứa “all-or-nothing” khi backend không cung cấp guarantee ấy.
+If step B fails after step A, the application needs a workflow, outbox, idempotency, reconciliation, or a different transactional architecture. Use reactive to orchestrate flow, not to promise "all-or-nothing" when the backend provides no such guarantee.
 
-## 15. Sắp xếp thao tác write và kiểm soát concurrency
+## 15. Ordering write operations and controlling concurrency
 
-### 15.1. then() nghĩa là nối tác vụ, không phải transaction
+### 15.1. then() means chaining tasks, not a transaction
 
 ~~~java
 public Mono<Void> saveOrderAndEvent(
@@ -1312,9 +1312,9 @@ public Mono<Void> saveOrderAndEvent(
 }
 ~~~
 
-`then` chỉ đảm bảo subscription cho tác vụ sau được kích hoạt khi tác vụ trước hoàn tất thành công theo signal. Nếu tác vụ thứ hai lỗi, tác vụ đầu **không được rollback tự động**. Nếu tác vụ đầu đã commit rồi client thấy timeout, outcome của nó còn có thể không rõ.
+`then` only guarantees that subscription to the next task is triggered after the previous task completes successfully. If the second task fails, the first task **is not automatically rolled back**. If the first task committed and the client hits a timeout, its outcome may still be unknown.
 
-### 15.2. Khi nào zip có thể làm tăng concurrency?
+### 15.2. When can zip increase concurrency?
 
 ~~~java
 Mono<Tuple2<ProductById, Inventory>> joined =
@@ -1324,30 +1324,30 @@ Mono<Tuple2<ProductById, Inventory>> joined =
     );
 ~~~
 
-Với hai read độc lập, `zip` có thể cho phép chạy cùng lúc và giảm latency tổng hợp. Nhưng:
+For two independent reads, `zip` can let them execute concurrently and reduce combined latency. However:
 
-- Hai bảng/read models có thể không cùng một snapshot logic.
-- Nếu một nguồn empty, `zip` có thể hoàn tất empty và hủy nguồn còn lại.
-- Với write, chạy `zip(writeA,writeB)` nghĩa chúng có thể khởi chạy đồng thời — **không** tự mang semantics giao dịch.
-- Cần giới hạn fan-out và đo P99 nếu một endpoint kết hợp nhiều queries.
+- Two tables/read models may not reflect the same logical snapshot.
+- If one source completes empty, `zip` can complete empty and cancel the other source.
+- For writes, running `zip(writeA, writeB)` means they may start concurrently—**not** that they carry transactional semantics.
+- Limit fan-out and measure p99 if a single endpoint combines many queries.
 
-### 15.3. Không trộn blocking repository vào reactive method
+### 15.3. Do not mix blocking repositories into reactive methods
 
 ~~~java
-// Phản mẫu:
+// Anti-pattern:
 Mono<ProductById> read() {
     ProductById product = blockingRepository.findById(id).orElseThrow();
     return Mono.just(product);
 }
 ~~~
 
-Mã này thực thi truy vấn blocking **trước khi Mono được tạo**. Hãy dùng `ReactiveCassandraRepository` hoặc `ReactiveCassandraTemplate`; nếu thật sự có dependency blocking không thay được, cô lập bằng `fromCallable(...).subscribeOn(boundedElastic())` và giới hạn tài nguyên.
+This code executes the blocking query **before the Mono is even created**. Use `ReactiveCassandraRepository` or `ReactiveCassandraTemplate`; if an unavoidable blocking dependency exists, isolate it with `fromCallable(...).subscribeOn(boundedElastic())` and cap resources.
 
-## 16. Kiểm thử repository/template reactive
+## 16. Testing reactive repositories/templates
 
-### 16.1. StepVerifier cho pipeline cơ bản
+### 16.1. StepVerifier for basic pipelines
 
-`reactor-test` cung cấp `StepVerifier` để kiểm tra signals và lỗi:
+`reactor-test` provides `StepVerifier` to verify signals and errors:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -1378,9 +1378,9 @@ class ProductServiceTest {
 }
 ~~~
 
-Đây là **skeleton test**: cần khai báo/mock `repository` và dựng `service` trong fixture thực tế, đồng thời có getters/setters/constructor cho `ProductById`. Nó minh họa cách kiểm tra publisher mà không gọi `block()`, không phải file JUnit có thể chạy độc lập.
+This is a **test skeleton**: you need to declare/mock `repository` and instantiate `service` in a real fixture, as well as provide getters/setters/constructors for `ProductById`. It illustrates verifying a publisher without calling `block()`, not a standalone runnable JUnit file.
 
-### 16.2. Test khi row không tồn tại
+### 16.2. Testing when a row does not exist
 
 ~~~java
 when(repository.findById(id))
@@ -1390,9 +1390,9 @@ StepVerifier.create(service.findById(id))
     .verifyComplete();
 ~~~
 
-Trường hợp trống là hoàn tất **không có onNext**. Nếu service dùng `switchIfEmpty(Mono.error(...))`, test sẽ mong đợi loại exception nghiệp vụ thay vì completion trống.
+The empty case completes **without any `onNext`**. If the service uses `switchIfEmpty(Mono.error(...))`, the test should expect the business exception type instead of an empty completion.
 
-### 16.3. Test error path
+### 16.3. Testing the error path
 
 ~~~java
 RuntimeException failure =
@@ -1406,22 +1406,22 @@ StepVerifier.create(service.findById(id))
     .verify();
 ~~~
 
-Không biến mọi `Mono.error` thành `Mono.empty()` và coi test qua, vì API có thể trả 404 trong lúc Cassandra không sẵn sàng.
+Do not turn every `Mono.error` into `Mono.empty()` and treat the test as passing, because the API might end up returning 404 while Cassandra is unavailable.
 
-### 16.4. Integration test với Cassandra thật
+### 16.4. Integration testing with real Cassandra
 
-Một unit test dùng mock **không chứng minh**:
+A mocked unit test **does not prove**:
 
-- Entity mapping khớp CQL schema.
-- Compound partition key và clustering order đúng.
-- Truy vấn `@Query` hợp lệ theo Cassandra version.
-- CL, timeout, paging state, index và LWT làm việc như mong đợi.
-- Driver thực sự xử lý I/O không chặn/under load.
-- Query trả số row đúng khi có dữ liệu lớn/tombstone.
+- Entity mapping matches the CQL schema.
+- Compound partition keys and clustering order are right.
+- `@Query` statements are valid on the target Cassandra version.
+- CL, timeouts, paging state, indexes, and LWT work as expected.
+- The driver handles non-blocking I/O properly under load.
+- Queries return accurate row counts in the presence of large datasets/tombstones.
 
-Vì thế cần integration test trên Cassandra test cluster hoặc Testcontainers có version tương thích, với schema được dựng rõ ràng.
+Therefore, write integration tests against a test Cassandra cluster or compatible Testcontainers version with an explicitly provisioned schema.
 
-Một kiểm thử mang tính khái niệm:
+A conceptual test:
 
 ~~~java
 @Test
@@ -1445,102 +1445,102 @@ void roundTripsAProduct() {
 }
 ~~~
 
-Fixture `repository`, `testProduct`, keyspace và schema cần triển khai trong test suite thật. Đừng chạy với keyspace production; nên dùng ID ngẫu nhiên và cleanup có kiểm soát.
+The `repository` and `testProduct` fixtures, keyspace, and schema must be implemented in the actual test suite. Never run against a production keyspace; use random IDs and controlled cleanup.
 
-### 16.5. Test pagination và keyset
+### 16.5. Testing pagination and keyset cursors
 
-Chuẩn bị ít nhất 25 row trong một partition:
+Prepare at least 25 rows in a single partition:
 
-- Hai row có cùng `created_at` nhưng `order_id` khác.
-- Các row được sắp `DESC` theo cặp clustering.
-- Trang đầu lấy 21, chỉ hiển thị 20.
-- Cursor lấy từ **row cuối được hiển thị**, không phải row lookahead.
-- Trang sau không lặp/bỏ sót khi dữ liệu đứng yên.
-- Khi ghi/xóa giữa các trang, xác minh contract live-feed được ghi rõ.
-- Cursor customer A không dùng để đọc customer B.
+- Two rows sharing the same `created_at` but with different `order_id` values.
+- Rows sorted `DESC` by the clustering pair.
+- First page fetches 21, displays only 20.
+- Cursor is taken from the **last displayed row**, not the lookahead row.
+- Next page neither duplicates nor skips rows when data is static.
+- When writes/deletes happen between pages, verify the documented live-feed contract.
+- Customer A's cursor cannot be used to read customer B.
 
-Reactive `Flux` không làm mất yêu cầu test sort/seek. Nếu driver paging state được dùng, phải test cùng query/filter/bind values và token hết hạn hoặc bị sửa.
+Reactive `Flux` does not eliminate the need to test sorting and seeking. If driver paging state is used, test it with matching queries/filters/bind values as well as expired or tampered tokens.
 
-### 16.6. Test hủy subscription và unknown write outcome
+### 16.6. Testing subscription cancellation and unknown write outcomes
 
-Một test fault injection có thể mô phỏng:
+A fault-injection test can simulate:
 
 ~~~text
-1. Service phát mutation lên driver.
-2. Cassandra đã áp dụng mutation.
-3. HTTP client hủy request / response lỗi.
-4. Client gửi lại cùng business request.
-5. Kiểm tra idempotency và trạng thái cuối.
+1. Service sends mutation to the driver.
+2. Cassandra applies the mutation.
+3. HTTP client cancels request / response is lost.
+4. Client resends the same business request.
+5. Verify idempotency and final state.
 ~~~
 
-Nếu nghiệp vụ dùng counter increment hoặc phát email, đây là một test quan trọng. Mock ném lỗi **trước khi phát mutation** không tương đương server đã commit nhưng response mất.
+If the workflow uses counter increments or sends emails, this is a critical test. A mock throwing an error **before sending the mutation** is not equivalent to the server committing while the response is lost.
 
-## 17. Quan sát trong production
+## 17. Production observability
 
-### 17.1. Nên đo gì?
+### 17.1. What should be measured?
 
-| Nhóm | Chỉ số/câu hỏi |
+| Category | Metrics / Questions |
 | --- | --- |
 | HTTP/WebFlux | Request rate, p50/p95/p99, cancel rate, 5xx, bytes streamed |
-| Reactor | Số subscription, timeout, retry, upstream errors, scheduler saturation |
-| Driver | Request latency, in-flight, pool usage, retry/speculation, page fetches |
-| Cassandra | Read/write latency, timeout, unavailable, CPU, disk I/O, compaction |
+| Reactor | Subscriptions count, timeouts, retries, upstream errors, scheduler saturation |
+| Driver | Request latency, in-flight requests, pool usage, retries/speculations, page fetches |
+| Cassandra | Read/write latency, timeouts, unavailable errors, CPU, disk I/O, compaction |
 | Data model | Partition size, hot keys, tombstone warnings, read amplification |
-| Paging | Số row/page, số lần fetch, cursor invalid/expired, payload size |
-| Consistency | CL theo đường truy vấn, remote DC lag, quorum errors |
-| Business | Duplication, event loss, outbox/projector lag, LWT conflicts |
+| Paging | Rows/page, fetch count, invalid/expired cursors, payload size |
+| Consistency | CL per query path, remote DC lag, quorum errors |
+| Business | Duplicates, event loss, outbox/projector lag, LWT conflicts |
 
-Nếu một reactive endpoint có p99 cao, đừng chỉ xem thread count. Truy vấn có thể **thiếu partition key, đọc quá nhiều row hoặc chạm hot partition**, những điều reactive không sửa.
+If a reactive endpoint has high p99 latency, do not just look at thread count. The query might **lack a partition key, read too many rows, or hit a hot partition**—none of which reactive fixes.
 
-### 17.2. Logging và Reactor Context
+### 17.2. Logging and Reactor Context
 
-Reactor `Context` giúp truyền metadata theo subscription, khác ThreadLocal. Trong WebFlux, correlation ID/tracing cần được triển khai tương thích reactive; không dựa vào ThreadLocal tự truyền xuyên mọi scheduler/operator.
+Reactor `Context` propagates metadata along a subscription, unlike `ThreadLocal`. In WebFlux, correlation IDs and tracing must be implemented in a reactive-compatible way; do not rely on `ThreadLocal` propagating automatically across schedulers and operators.
 
 ~~~java
 Mono<ProductById> read = repository.findById(productId)
     .contextWrite(ctx -> ctx.put("traceId", traceId));
 ~~~
 
-Đây là ví dụ lưu metadata trong Reactor Context, **không** tự ghi trace vào log hay driver span. Muốn end-to-end tracing, cần instrumentation/observability đã cấu hình đúng.
+This example stores metadata in Reactor Context; it **does not** automatically write traces into logs or driver spans. For end-to-end tracing, configure proper instrumentation and observability.
 
-### 17.3. Lỗi khi debug reactive
+### 17.3. Debugging reactive errors
 
-Một stack trace có thể chỉ chứa các bước callback/assembly khác với call stack đồng bộ. Có thể dùng Reactor checkpoints/logging có chọn lọc trong môi trường phù hợp, nhưng không bật debug toàn bộ pipeline không giới hạn ở production nếu nó tạo overhead hoặc log dữ liệu nhạy cảm.
+Stack traces may contain callback/assembly steps that look different from synchronous call stacks. You can use selective Reactor checkpoints or logging in appropriate environments, but do not enable unbounded debug mode across every pipeline in production if it creates overhead or logs sensitive data.
 
-## 18. Runbook hiệu năng cho Reactive Cassandra
+## 18. Performance runbook for Reactive Cassandra
 
-Khi một endpoint trả `Flux` đang chậm:
+When an endpoint returning `Flux` is slow:
 
-1. **Đọc CQL thực tế**: có đầy đủ partition key, `LIMIT` và clustering order phù hợp chưa?
-2. **Xem số row và kích thước row**: `SELECT *` có lấy collection/blob lớn không?
-3. **Kiểm tra code Reactor**: có `collectList()` toàn bảng, `flatMap` concurrency không giới hạn hay `block()` không?
-4. **Kiểm tra driver request options**: timeout, page size, consistency, retry/speculative policies.
-5. **Xem replica**: hot partition, tombstone, compaction, CPU/IO, unavailable.
-6. **Đo dòng HTTP**: serializer/proxy có buffer NDJSON/SSE không? Client đọc nhanh hay chậm?
-7. **Xem cancellation**: request đã hủy có tiếp tục chạy query hoặc mutation không?
-8. **Kiểm tra retry storm**: timeout ở HTTP, Reactor, driver và gateway có cộng dồn không?
-9. **Giảm fan-out**: tránh gửi nhiều truy vấn một cách không giới hạn.
-10. **So sánh baseline**: p95/p99 và throughput trước/sau, không chỉ response đầu tiên trong local dev.
+1. **Read the actual CQL**: does it have the full partition key, `LIMIT`, and matching clustering order?
+2. **Check row count and row size**: is `SELECT *` pulling large collections or blobs?
+3. **Inspect Reactor code**: is there a table-wide `collectList()`, unbounded `flatMap` concurrency, or `block()`?
+4. **Check driver request options**: timeout, page size, consistency, retry/speculative policies.
+5. **Inspect replicas**: hot partitions, tombstones, compaction, CPU/IO, unavailable nodes.
+6. **Measure the HTTP stream**: is a serializer/proxy buffering NDJSON/SSE? Is the client a fast or slow consumer?
+7. **Check cancellation**: do cancelled requests continue running queries or mutations?
+8. **Check for retry storms**: are timeouts across HTTP, Reactor, driver, and gateway compounding?
+9. **Reduce fan-out**: avoid firing an unbounded number of queries.
+10. **Compare against a baseline**: p95/p99 and throughput before/after, not just the first response in local dev.
 
-Nếu `Mono<Product>` theo ID vẫn chậm, vấn đề có thể là replica health hoặc networking, không phải thiếu một operator Reactor.
+If `Mono<Product>` by ID is still slow, the issue may be replica health or networking rather than a missing Reactor operator.
 
-## 19. Bài thực hành: API lịch sử đơn hàng không chặn
+## 19. Hands-on exercise: Non-blocking order history API
 
-### 19.1. Yêu cầu
+### 19.1. Requirements
 
-Xây một API cho khách hàng:
+Build a customer-facing API:
 
-- Tra chi tiết sản phẩm theo `product_id` bằng `ReactiveCassandraRepository`.
-- Xem 20 đơn mới nhất của **một khách trong một tháng** bằng `ReactiveCassandraTemplate` hoặc repository `@Query`.
-- Dùng `Flux` / `Mono` xuyên từ Cassandra đến Spring WebFlux; không dùng `block()` trong request path.
-- Không quét toàn bảng hoặc dùng `ALLOW FILTERING`.
-- Không hứa tổng trang/nhảy trang; hỗ trợ next cursor khi cần.
-- Có error mapping: không tìm thấy, query timeout, dữ liệu invalid, không đủ quyền.
-- Có test giới hạn 20/21 row, timestamp trùng, client disconnect và concurrency.
+- Look up product details by `product_id` using `ReactiveCassandraRepository`.
+- View the 20 latest orders of **one customer in one month** using `ReactiveCassandraTemplate` or repository `@Query`.
+- Use `Flux` / `Mono` end-to-end from Cassandra to Spring WebFlux; never call `block()` on the request path.
+- Do not perform full-table scans or use `ALLOW FILTERING`.
+- Do not promise total pages or arbitrary page jumps; support a next cursor when needed.
+- Include error mapping: not found, query timeout, invalid input, unauthorized.
+- Include tests for the 20/21-row boundary, duplicate timestamps, client disconnect, and concurrency.
 
-### 19.2. Bước 1 — Chốt CQL schema
+### 19.2. Step 1 — Finalize the CQL schema
 
-Sử dụng hai bảng ở phần 4:
+Use the two tables from Section 4:
 
 ~~~sql
 SELECT product_id, sku, name, price, status, updated_at
@@ -1557,22 +1557,22 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Bảo đảm `(customer_id, month_bucket)` là partition key ghép và clustering theo `created_at DESC, order_id DESC`. Đừng query chỉ `customer_id` mà thiếu `month_bucket` nếu schema không hỗ trợ đường đọc đó.
+Ensure `(customer_id, month_bucket)` is the composite partition key and clustering follows `created_at DESC, order_id DESC`. Do not query by `customer_id` alone without `month_bucket` if the schema does not support that read path.
 
-### 19.3. Bước 2 — Dựng repository và template
+### 19.3. Step 2 — Build repository and template
 
-Tạo:
+Create:
 
 - `ProductRepository extends ReactiveCassandraRepository<ProductById, UUID>`.
-- `CustomerOrderRepository` có `findLatestInMonth(...)` trả `Flux<OrderByCustomerMonth>`.
-- `CustomerOrderTemplateReader` tạo `Query` theo cả hai thành phần partition key, `limit(20)`.
-- `ProductService` trả `Mono`, `CustomerOrderService` trả `Flux` hoặc `Mono<OrderPageResponse>`.
+- `CustomerOrderRepository` with `findLatestInMonth(...)` returning `Flux<OrderByCustomerMonth>`.
+- `CustomerOrderTemplateReader` building a `Query` with both partition key components and `limit(20)`.
+- `ProductService` returning `Mono`, and `CustomerOrderService` returning `Flux` or `Mono<OrderPageResponse>`.
 
-Không làm cả repository và template chạy hai truy vấn giống nhau cho mỗi request chỉ để “tận dụng hai công nghệ”. Chọn đường truy cập phù hợp và giữ code dễ quan sát.
+Do not make both repository and template run the same two queries per request just to "use both technologies." Choose the appropriate access path and keep the code observable.
 
-### 19.4. Bước 3 — Controller WebFlux
+### 19.4. Step 3 — WebFlux controller
 
-Một endpoint đơn giản:
+A simple endpoint:
 
 ~~~java
 import java.util.UUID;
@@ -1601,186 +1601,185 @@ public class CustomerOrderController {
 }
 ~~~
 
-Đoạn mã chỉ minh họa routing. Production phải lấy customerId từ authorization/scope đúng và kiểm tra người gọi có quyền xem, validate `month` theo `YYYY-MM`, áp giới hạn request rate, có DTO không để lộ trường nội bộ.
+This snippet only demonstrates routing. Production must obtain `customerId` from proper authorization/scope and verify caller permissions, validate `month` as `YYYY-MM`, enforce rate limits, and use DTOs so internal fields are not exposed.
 
-### 19.5. Bước 4 — Thêm hasMore và cursor
+### 19.5. Step 4 — Add hasMore and a cursor
 
-Nếu muốn button “Xem thêm”:
+If you want a "Load more" button:
 
-1. Chuyển query đầu sang `LIMIT 21`.
-2. Chỉ hiển thị 20 item.
-3. Đặt `hasMore=true` nếu lấy được item thứ 21.
-4. Lấy cursor từ **clustering key của item thứ 20** đã hiển thị.
-5. Request sau truy vấn theo điều kiện seek có đầy đủ partition key.
-6. Ký/bảo vệ cursor và kiểm tra lại quyền của user.
+1. Change the initial query to `LIMIT 21`.
+2. Display only 20 items.
+3. Set `hasMore=true` if the 21st item is returned.
+4. Derive the cursor from the **clustering key of the 20th displayed item**.
+5. Query subsequent pages using the seek condition with the full partition key.
+6. Sign/protect the cursor and re-verify user permissions.
 
-Đừng gắn `PageRequest.of(100,20)` rồi kỳ vọng Cassandra nhảy đến phần tử 2.000. Nếu nhu cầu thật là tìm theo khoảng thời gian, cho phép user chọn tháng/ngày là hợp lý hơn.
+Do not attach `PageRequest.of(100,20)` expecting Cassandra to jump to item 2,000. If users genuinely need to search by date range, letting them pick a month or day is much more appropriate.
 
-### 19.6. Bước 5 — Kiểm thử với dữ liệu cụ thể
+### 19.6. Step 5 — Test with concrete datasets
 
-Chuẩn bị các case:
+Prepare these cases:
 
-| Dữ liệu | Kỳ vọng |
+| Data | Expected outcome |
 | --- | --- |
-| Không có đơn trong tháng | Flux trống, API trả danh sách rỗng |
-| Có đúng 20 đơn | Không thông báo có trang tiếp nếu đã hết |
-| Có 21 đơn | Trang đầu hiển thị 20; trang sau có một |
-| Hai đơn cùng timestamp | Tie-breaker `order_id` đảm bảo không mất row |
-| Sai/thiếu month bucket | Trả lỗi validation, không chạy full scan |
-| Customer khác tenant | Bị từ chối trước khi query và khi dùng cursor |
-| Driver timeout | Được ánh xạ thành lỗi hạ tầng có trace ID |
-| Client hủy request giữa chừng | Không để service leak subscription/đọc vô hạn |
-| Flux bị subscribe hai lần | Biết nguồn cold có thể query hai lần |
-| Query không có LIMIT | Thử nghiệm nhận biết nguy cơ memory/latency |
-| Tăng fan-out từ 8 lên 1.000 | Quan sát pool/in-flight và p99 trước khi chọn cấu hình |
+| No orders in the month | Empty Flux; API returns an empty list |
+| Exactly 20 orders | Do not report a next page when there are no more rows |
+| 21 orders | First page shows 20; next page has 1 |
+| Two orders with same timestamp | `order_id` tie-breaker ensures no row is lost |
+| Invalid/missing month bucket | Returns validation error; never runs a full scan |
+| Customer from another tenant | Rejected before querying and when using a cursor |
+| Driver timeout | Mapped to an infrastructure error with trace ID |
+| Client cancels mid-request | Service does not leak subscriptions or read unboundedly |
+| Flux subscribed twice | Aware that cold sources may query twice |
+| Query without LIMIT | Experiment to observe memory/latency risk |
+| Increasing fan-out from 8 to 1,000 | Observe pool/in-flight and p99 before choosing configuration |
 
-### 19.7. Bước 6 — Đo hiệu năng
+### 19.7. Step 6 — Measure performance
 
-Đo ít nhất:
+Measure at least:
 
-- p50/p95/p99 của GET product và GET orders.
-- Rows read, bytes per page, page fetches, number of subscriptions.
-- Số request đồng thời và driver pool in-flight.
-- CPU/GC của service, CPU/IO/compaction của Cassandra.
-- Lỗi timeout, unavailable, query cancel và retry.
-- Latency ở bucket lớn/hot customer và khách thường.
-- Ảnh hưởng tới API khác khi tăng concurrency.
+- p50/p95/p99 of GET product and GET orders.
+- Rows read, bytes per page, page fetches, and number of subscriptions.
+- Concurrent requests and driver pool in-flight count.
+- Service CPU/GC, and Cassandra CPU/IO/compaction.
+- Timeouts, unavailable errors, query cancellations, and retries.
+- Latency on large/hot customer buckets vs. typical customers.
+- Impact on other APIs when concurrency increases.
 
-Nếu API chỉ trả 20 row nhưng p99 cao, hãy kiểm tra hot partitions và tombstone thay vì lập tức tăng số thread hoặc `flatMap` concurrency.
+If an API only returns 20 rows yet p99 is high, check hot partitions and tombstones rather than immediately increasing threads or `flatMap` concurrency.
 
-## 20. Những lỗi phổ biến khi dùng reactive Cassandra
+## 20. Common mistakes when using reactive Cassandra
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `block()` trong controller WebFlux | Chiếm event-loop thread, giảm throughput | Return `Mono` / `Flux` |
-| Dùng `Mono.just(blockingCall())` | Blocking call chạy ngay khi assembly | Dùng API reactive thực, hoặc cô lập blocking I/O |
-| Tự `subscribe()` trong service | Mất lifecycle/error/cancellation của request | Return publisher lên framework |
-| Subscribe hai lần vào mutation cold | Write có thể xảy ra hai lần | Chỉ subscribe ở biên; thiết kế idempotency |
-| `repository.findAll().collectList()` trên bảng lớn | Quét toàn bảng và giữ toàn bộ row trong RAM | Query theo partition + LIMIT/stream bounded |
-| `take(20)` thay cho CQL `LIMIT 20` | Server/driver vẫn có thể đọc/fetch dư | Limit tại tầng truy vấn |
-| Truy vấn thiếu partition key | Query bị từ chối hoặc hiệu năng tệ | Thiết kế bảng đúng access pattern |
-| Dùng `ALLOW FILTERING` để “chạy được” | Chi phí quét không dự đoán được | Bảng theo truy vấn hoặc index phù hợp |
-| `flatMap` không giới hạn fan-out | Overload pool/coordinator/replicas | Đặt concurrency, đo p99, rate limit |
-| `flatMap` nhiều write cùng key | Không bảo đảm thứ tự business | `concatMap`, CAS hoặc writer coordination |
-| `onErrorResume(ex -> Mono.empty())` | Giấu sự cố database thành “không có row” | Phân loại lỗi, giữ signal lỗi hạ tầng |
-| `retryWhen` mọi mutation | Double writes, TTL refresh, counter drift | Retry chỉ khi idempotent thật, có dedup |
-| Cho rằng cancellation rollback write | Trạng thái thực tế khác response HTTP | Idempotency, state verification và reconciliation |
-| Cho rằng reactive cung cấp ACID nhiều bảng | Side effects bị lệch khi bước sau lỗi | Outbox/workflow, ranh giới giao dịch rõ |
-| Cho rằng Flux tạo Page với totalPages | Không có total hoặc random offset | Cursor/keyset, report snapshot nếu cần |
-| Dùng Reactor timeout thay driver deadline | Outcome không rõ và trùng nhiều layers | Thiết kế deadline end-to-end |
-| Dùng `zip(writeA,writeB)` như transaction | Hai mutation có thể chỉ một thành công | Tách workflow/compensation |
-| Test chỉ với mock Mono.just | Không phát hiện lỗi schema/CQL/replication | Integration test trên Cassandra thật |
-| Map toàn entity có blob lớn vào list | Tốn memory/network/serialization | Projection/chọn cột và payload phù hợp |
-| Nghĩ reactive luôn tăng tốc mỗi query | Bỏ qua latency mạng, RF, hot partitions | So sánh số liệu trước/sau theo SLA |
+| Calling `block()` in a WebFlux controller | Ties up event-loop thread, cuts throughput | Return `Mono` / `Flux` |
+| Using `Mono.just(blockingCall())` | Blocking call runs eagerly at assembly time | Use a true reactive API, or isolate blocking I/O |
+| Calling `subscribe()` manually in a service | Loses request lifecycle/error/cancellation handling | Return the publisher to the framework |
+| Subscribing twice to a cold mutation | Write can happen twice | Subscribe only at the boundary; design idempotency |
+| `repository.findAll().collectList()` on a large table | Full table scan and all rows held in RAM | Query by partition + LIMIT/bounded stream |
+| `take(20)` instead of CQL `LIMIT 20` | Server/driver may still read/fetch extra rows | Limit at the query layer |
+| Query missing partition key | Query rejected or performs poorly | Design tables around access patterns |
+| Using `ALLOW FILTERING` to "make it work" | Unpredictable scan cost | Query-driven table or appropriate index |
+| Unbounded `flatMap` fan-out | Overloads pool/coordinator/replicas | Bound concurrency, measure p99, rate limit |
+| `flatMap` for multiple writes to same key | No business ordering guarantee | `concatMap`, CAS, or writer coordination |
+| `onErrorResume(ex -> Mono.empty())` | Hides database outages as "row not found" | Classify errors; preserve infrastructure error signals |
+| `retryWhen` on every mutation | Double writes, TTL refresh, counter drift | Retry only when truly idempotent, with dedup |
+| Assuming cancellation rolls back writes | Real state diverges from HTTP response | Idempotency, state verification, and reconciliation |
+| Assuming reactive gives multi-table ACID | Side effects drift if a later step fails | Outbox/workflow, clear transactional boundaries |
+| Assuming Flux provides Page with totalPages | No total count or random offset | Cursor/keyset, or report snapshot if needed |
+| Using Reactor timeout instead of driver deadline | Unknown outcomes and overlapping timeouts | Design end-to-end deadlines |
+| Using `zip(writeA, writeB)` as a transaction | Only one of two mutations may succeed | Separate workflow/compensation |
+| Testing only with mocked `Mono.just` | Misses schema/CQL/replication bugs | Integration tests on real Cassandra |
+| Mapping full entities with large blobs into lists | Wastes memory/network/serialization | Projections/select needed columns and fit payloads |
+| Thinking reactive always speeds up every query | Ignores network latency, RF, hot partitions | Compare before/after metrics against SLAs |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Câu 1.** `Mono<T>` và `Flux<T>` khác nhau thế nào?
+**Question 1.** How do `Mono<T>` and `Flux<T>` differ?
 
-*Đáp án:* Mono phát tối đa một phần tử; Flux có thể phát nhiều phần tử.
+*Answer:* Mono emits at most one element; Flux can emit many elements.
 
-**Câu 2.** ReactiveCassandraRepository phù hợp nhất với loại API nào?
+**Question 2.** What kind of API is ReactiveCassandraRepository best suited for?
 
-*Gợi ý:* CRUD/query methods theo entity và access pattern tương đối cố định.
+*Hint:* CRUD and query methods scoped to an entity with relatively fixed access patterns.
 
-**Câu 3.** Khi nào nên chọn ReactiveCassandraTemplate?
+**Question 3.** When should you choose ReactiveCassandraTemplate?
 
-*Gợi ý:* Cần dựng `Query/Criteria` linh hoạt, chọn cột/limit hoặc tùy biến data access.
+*Hint:* When you need flexible `Query/Criteria` construction, column/limit selection, or customized data access.
 
-**Câu 4.** Vì sao `repository.findAll().take(20)` không tương đương một CQL query có partition key và `LIMIT 20`?
+**Question 4.** Why is `repository.findAll().take(20)` not equivalent to a CQL query with a partition key and `LIMIT 20`?
 
-*Gợi ý:* Query nguồn có thể là full scan và driver có thể đọc/fetch nhiều hơn 20.
+*Hint:* The source query may do a full scan and the driver may read/fetch more than 20 rows.
 
-**Câu 5.** Gọi `block()` trong controller WebFlux nguy hiểm ở điểm nào?
+**Question 5.** What is dangerous about calling `block()` in a WebFlux controller?
 
-*Gợi ý:* Chặn thread xử lý non-blocking, giảm concurrency.
+*Hint:* It blocks a non-blocking processing thread and reduces concurrency.
 
-**Câu 6.** Vì sao hai lần subscribe có thể sinh hai truy vấn Cassandra?
+**Question 6.** Why can subscribing twice trigger two Cassandra queries?
 
-*Gợi ý:* Nhiều nguồn reactive là cold publishers.
+*Hint:* Many reactive sources are cold publishers.
 
-**Câu 7.** `flatMap(..., 8)` có tác dụng gì và không đảm bảo điều gì?
+**Question 7.** What does `flatMap(..., 8)` do and what does it not guarantee?
 
-*Gợi ý:* Giới hạn concurrency của inner publishers, không tự giữ order hoặc bảo vệ CAS.
+*Hint:* It bounds concurrency of inner publishers; it does not preserve ordering or provide CAS protection.
 
-**Câu 8.** `Flux.collectList()` có phù hợp cho một truy vấn trả hàng triệu row?
+**Question 8.** Is `Flux.collectList()` suitable for a query returning millions of rows?
 
-*Đáp án:* Không; nó giữ toàn bộ kết quả trong bộ nhớ.
+*Answer:* No; it retains the entire result set in memory.
 
-**Câu 9.** Reactive driver paging state có cho phép nhảy thẳng đến page 100 không?
+**Question 9.** Does reactive driver paging state allow jumping straight to page 100?
 
-*Đáp án:* Không; state dùng để tiếp tục, không phải offset tổng quát.
+*Answer:* No; the state is for continuing forward, not a general offset.
 
-**Câu 10.** Vì sao `LOCAL_QUORUM` không sửa projection lag giữa hai bảng read model?
+**Question 10.** Why doesn't `LOCAL_QUORUM` fix projection lag between two read-model tables?
 
-*Gợi ý:* Replica consistency và đồng bộ dữ liệu giữa hai bảng nghiệp vụ khác nhau.
+*Hint:* Replica consistency and data synchronization across two separate business tables are different things.
 
-**Câu 11.** `retryWhen` có thể gây vấn đề gì với counter increment?
+**Question 11.** What problem can `retryWhen` cause with counter increments?
 
-*Gợi ý:* Subscribe lại và thực thi mutation thêm lần nữa khi outcome lần đầu không rõ.
+*Hint:* Re-subscribing and executing the mutation again when the first attempt's outcome is unknown.
 
-**Câu 12.** `@Version` trong Spring Data Cassandra dựa trên cơ chế gì?
+**Question 12.** What mechanism backs `@Version` in Spring Data Cassandra?
 
-*Đáp án:* Optimistic locking bằng conditional CQL/LWT theo entity/version hỗ trợ.
+*Answer:* Optimistic locking via conditional CQL/LWT on supported entities/version fields.
 
-**Câu 13.** `Mono.zip(writeA, writeB)` có phải transaction atomic không?
+**Question 13.** Is `Mono.zip(writeA, writeB)` an atomic transaction?
 
-*Đáp án:* Không; nó chỉ phối hợp publisher, không tạo atomicity đa bảng/hệ thống.
+*Answer:* No; it only coordinates publishers and does not create cross-table/cross-system atomicity.
 
-**Câu 14.** Khi một `Mono` không phát dữ liệu, có phải Cassandra đang lỗi?
+**Question 14.** When a `Mono` emits no data, does that mean Cassandra is failing?
 
-*Đáp án:* Không. `Mono.empty()` khác `Mono.error()`.
+*Answer:* No. `Mono.empty()` is distinct from `Mono.error()`.
 
-**Câu 15.** Khi streaming HTTP, tại sao cần đo proxy/serializer?
+**Question 15.** When doing HTTP streaming, why inspect proxies and serializers?
 
-*Gợi ý:* Buffering và tốc độ tiêu thụ downstream có thể làm thực tế khác kỳ vọng streaming.
+*Hint:* Buffering and downstream consumption speed can make actual behavior differ from streaming expectations.
 
-**Câu 16.** Vì sao query theo `customer_id` nhưng thiếu `month_bucket` có thể không hợp lệ?
+**Question 16.** Why can querying by `customer_id` without `month_bucket` be invalid?
 
-*Gợi ý:* Đầy đủ composite partition key của bảng là `(customer_id, month_bucket)`.
+*Hint:* The full composite partition key of the table is `(customer_id, month_bucket)`.
 
-## 22. Checklist trước khi triển khai production
+## 22. Pre-production checklist
 
-- **Dependency:** Spring Boot, Spring Data Cassandra, Java Driver, Reactor version tương thích.
-- **Kết nối:** Local DC đúng, contact points/TLS/auth, RF và topology được kiểm tra.
-- **Schema:** Migration kiểm soát, entity mapping đúng cột/primary key và các CQL types.
-- **Query-driven:** Repository/template chỉ query theo đường truy cập được bảng/index hỗ trợ.
-- **Reactive API:** Dùng `Mono/Flux` end-to-end, không gọi `block()` trong WebFlux requests.
-- **Subscription:** Tránh `subscribe()` thủ công; biết cold publishers có thể thực thi lại.
-- **Backpressure:** Giới hạn query, page size, concurrency; không dựa riêng `take/limitRate`.
-- **Memory:** Không `collectList()` các truy vấn không giới hạn; chọn cột cần thiết.
-- **Paging:** Cursor/paging state đúng query; không hứa OFFSET/totalPages khi chưa thiết kế.
-- **Data consistency:** Chọn CL theo RF/DC, hiểu read model lag và replication.
-- **Request options:** Định nghĩa driver timeout/consistency/page size và Reactor deadline hợp lý.
-- **Retry:** Phân loại lỗi; tuyệt đối không retry mù non-idempotent mutations.
-- **Transaction:** LWT/CAS cho invariant ở khóa phù hợp; workflow/outbox cho cross-table/external effects.
-- **Errors:** Phân biệt not-found, invalid input, conflict, timeout/unavailable và bugs mapping.
-- **Concurrency:** Có giới hạn `flatMap` và fan-out; đo hot partitions/p99.
-- **Cancellation:** Không coi hủy subscription như hủy mutation đã commit.
-- **Bảo mật:** Tenant/authorization trước mỗi query và mỗi trang cursor.
-- **Test:** StepVerifier, integration Cassandra, duplicate subscribe, timeout response-loss và paging edge cases.
+- **Dependencies:** Spring Boot, Spring Data Cassandra, Java Driver, and Reactor versions are compatible.
+- **Connectivity:** Local DC is accurate; contact points/TLS/auth, RF, and topology are verified.
+- **Schema:** Controlled migrations; entity mapping matches columns, primary keys, and CQL types.
+- **Query-driven:** Repository/template only queries access paths supported by tables/indexes.
+- **Reactive API:** `Mono/Flux` end-to-end; no `block()` in WebFlux request paths.
+- **Subscriptions:** Avoid manual `subscribe()`; remember cold publishers can re-execute.
+- **Backpressure:** Bound queries, page size, and concurrency; do not rely solely on `take/limitRate`.
+- **Memory:** Never `collectList()` unbounded queries; select only required columns.
+- **Paging:** Cursor/paging state matches the query; do not promise `OFFSET`/`totalPages` unless designed.
+- **Data consistency:** Choose CL according to RF/DC; understand read-model lag and replication.
+- **Request options:** Define sensible driver timeouts/consistency/page size and Reactor deadlines.
+- **Retries:** Classify errors; never blindly retry non-idempotent mutations.
+- **Transactions:** Use LWT/CAS for invariants on the right key; use workflows/outbox for cross-table/external effects.
+- **Errors:** Distinguish not-found, invalid input, conflict, timeout/unavailable, and mapping bugs.
+- **Concurrency:** Cap `flatMap` and fan-out; measure hot partitions and p99.
+- **Cancellation:** Do not treat subscription cancellation as rolling back a committed mutation.
+- **Security:** Verify tenant/authorization before every query and every cursor page.
+- **Tests:** StepVerifier, real Cassandra integration tests, duplicate-subscribe, lost-response timeouts, and paging edge cases.
 - **Observability:** HTTP metrics, Reactor errors, driver in-flight/retries, Cassandra latency/IO/compaction.
-- **Vận hành:** Có SLO, rate limit, circuit breaker phù hợp, khả năng giảm tải, runbook và rollback.
-- **Phạm vi bước:** Đây là knowledge STEP_4; không tự thực hiện vòng Content QA chuyên sâu của STEP_6.
+- **Operations:** Defined SLOs, rate limits, appropriate circuit breakers, load shedding, runbook, and rollback plan.
+- **Step scope:** This is STEP_4 knowledge; do not perform a deep STEP_6 Content QA pass on your own.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): reactive repositories, template, mapping và Cassandra query operations.
-- [Spring Data Cassandra — API](https://docs.spring.io/spring-data/cassandra/docs/current/api/): `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, `ReactiveCassandraOperations` và các method theo phiên bản.
-- [Spring Data Commons — Reactive Repositories](https://docs.spring.io/spring-data/commons/reference/repositories/core-concepts.html): reactive CRUD/repository abstractions và query methods.
-- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): `Mono`, `Flux`, subscription, error handling, `retryWhen`, backpressure và schedulers.
-- [Reactor Test — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): kiểm thử tín hiệu Publisher.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): primary key, `SELECT`, `LIMIT`, clustering order và restrictions.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/): query-driven schema design và partitioning.
-- [Apache Cassandra Java Driver 4.x](https://apache.github.io/cassandra-java-driver/): request options, reactive execution, paging và retry policies.
-- [Spring Framework WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): cách controllers trả reactive publishers và streaming response.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): reactive repositories, template, mapping, and Cassandra query operations.
+- [Spring Data Cassandra — API](https://docs.spring.io/spring-data/cassandra/docs/current/api/): `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, `ReactiveCassandraOperations`, and version-specific methods.
+- [Spring Data Commons — Reactive Repositories](https://docs.spring.io/spring-data/commons/reference/repositories/core-concepts.html): reactive CRUD/repository abstractions and query methods.
+- [Project Reactor — Reference](https://projectreactor.io/docs/core/release/reference/): `Mono`, `Flux`, subscriptions, error handling, `retryWhen`, backpressure, and schedulers.
+- [Reactor Test — StepVerifier](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html): testing Publisher signals.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): primary keys, `SELECT`, `LIMIT`, clustering order, and restrictions.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/): query-driven schema design and partitioning.
+- [Apache Cassandra Java Driver 4.x](https://apache.github.io/cassandra-java-driver/): request options, reactive execution, paging, and retry policies.
+- [Spring Framework WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): how controllers return reactive publishers and stream responses.
 
-## Kết luận
+## Conclusion
 
-**`ReactiveCassandraRepository`** cho phép mô tả CRUD và query methods theo entity bằng `Mono`/`Flux`; **`ReactiveCassandraTemplate`** cung cấp cách truy cập linh hoạt qua `Query`, `Criteria` và mapping, giúp triển khai những đường đọc/ghi đặc thù mà không phải tạo quá nhiều repository methods. Cả hai phù hợp với Spring WebFlux để xử lý bất đồng bộ và không chiếm thread chờ I/O khi hoạt động đúng.
+**`ReactiveCassandraRepository`** lets you describe entity CRUD and query methods using `Mono`/`Flux`; **`ReactiveCassandraTemplate`** provides flexible access through `Query`, `Criteria`, and mapping, helping implement specialized read/write paths without creating an explosion of repository methods. Both pair naturally with Spring WebFlux to process requests asynchronously without tying up threads waiting on I/O when used properly.
 
-Tuy nhiên, reactive **không thay đổi mô hình dữ liệu Cassandra**: truy vấn vẫn cần partition key, clustering order và CQL `LIMIT` phù hợp; paging state không phải offset; `collectList()` có thể làm cạn bộ nhớ; subscribe lại hoặc retry có thể thực thi write lần nữa; consistency và LWT vẫn có giới hạn phân tán vốn có. Khi sử dụng **SPRING_DATA_CASSANDRA**, hãy bắt đầu từ access pattern, chọn repository hay template theo mức độ linh hoạt cần thiết, giữ pipeline non-blocking, giới hạn concurrency, kiểm soát lỗi và idempotency, rồi xác minh bằng integration tests và metrics production. Đó mới là cách xây một tầng dữ liệu reactive có khả năng mở rộng, dễ quan sát và đúng ngữ nghĩa trong hệ thống Apache Cassandra phân tán.
-
+However, reactive **does not change Cassandra's data model**: queries still need proper partition keys, clustering order, and CQL `LIMIT`; paging state is not an offset; `collectList()` can exhaust memory; re-subscribing or retrying can re-execute writes; and consistency and LWT still carry inherent distributed limits. When using **SPRING_DATA_CASSANDRA**, start from access patterns, pick repository or template based on required flexibility, keep pipelines non-blocking, cap concurrency, control errors and idempotency, and verify with integration tests and production metrics. That is how you build a scalable, observable, and semantically sound reactive data layer on distributed Apache Cassandra.
 
 
 

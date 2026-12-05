@@ -1,40 +1,40 @@
-# Kết nối công cụ với Spring bean và lớp dịch vụ nghiệp vụ
+# Connecting Tools to Spring Beans and Business Service Classes
 
-> **Chương:** Hiện thực và đăng ký công cụ phía server  
+> **Chapter:** Server-Side Tool Implementation and Registration  
 > **Module:** `SPRING_AI_MCP`  
-> **Phạm vi:** Xây MCP Server bằng Spring AI để ứng dụng AI có thể khám phá và gọi công cụ qua Model Context Protocol (MCP), trong đó công cụ là một lớp Spring được quản lý và ủy quyền nghiệp vụ cho `@Service` hiện có. Bài học sử dụng ví dụ tra cứu trạng thái đơn hàng, kết nối tới `ChatClient` qua MCP Client, quản lý transport, kiểm soát quyền và thử các tình huống lỗi.
+> **Scope:** Building an MCP Server with Spring AI so AI applications can discover and invoke tools over the Model Context Protocol (MCP), where the tool is a Spring-managed class that delegates business logic to an existing `@Service`. This lesson uses an order status lookup example, connects to `ChatClient` via an MCP Client, manages transport, enforces permissions, and tests failure scenarios.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả ranh giới trách nhiệm giữa **tool adapter**, **Spring service**, **repository/gateway** và **MCP Server**.
-2. Tạo Spring bean mang phương thức `@Tool`, dùng `@ToolParam` để mô tả đầu vào, rồi đăng ký bằng `ToolCallbackProvider`.
-3. Giải thích vì sao nên **inject service thật** vào tool bean thay vì viết truy vấn database hoặc HTTP client trực tiếp trong method tool.
-4. Hiểu cách Spring DI, bean lifecycle và AOP proxy ảnh hưởng đến `@Transactional`, bảo mật, caching và các thao tác qua MCP.
-5. Thiết kế xác thực, phân quyền theo người dùng/tài nguyên, validation và lỗi nghiệp vụ tại đúng ranh giới.
-6. Kiểm tra từng tầng: unit test logic nghiệp vụ, kiểm tra schema tool, MCP `tools/list`/`tools/call` và việc `ChatClient` thực thi tool.
-7. Nhận diện các lỗi phổ biến: bean không được quét, provider không đăng ký, hai tool trùng tên, thiếu security context, kết quả rò dữ liệu hoặc callback chặn thread.
+1. Describe the responsibility boundaries between **tool adapter**, **Spring service**, **repository/gateway**, and **MCP Server**.
+2. Create a Spring bean carrying `@Tool` methods, use `@ToolParam` to describe inputs, and register it with `ToolCallbackProvider`.
+3. Explain why you should **inject real services** into the tool bean instead of writing database queries or HTTP clients directly inside tool methods.
+4. Understand how Spring DI, bean lifecycle, and AOP proxies affect `@Transactional`, security, caching, and operations over MCP.
+5. Design authentication, per-user/per-resource authorization, validation, and business errors at the proper boundaries.
+6. Test each layer: unit testing business logic, checking tool schemas, MCP `tools/list`/`tools/call`, and `ChatClient` tool execution.
+7. Identify common pitfalls: unscanned beans, unregistered providers, duplicate tool names, missing security context, leaky results, or thread-blocking callbacks.
 
-## 1. Từ công cụ AI tới lớp nghiệp vụ Spring
+## 1. From AI Tools to Spring Business Classes
 
-Giả sử có một hệ thống đơn hàng Spring Boot đã cung cấp chức năng đọc trạng thái đơn. Nhóm phát triển muốn để trợ lý trả lời câu hỏi:
+Suppose an order system built on Spring Boot already provides functionality to read order status. The development team wants an assistant to answer the question:
 
-> “Đơn hàng DH-42 đã giao chưa?”
+> "Has order DH-42 been delivered yet?"
 
-Ta không cần xây lại logic đọc đơn trong MCP. Nên giữ nó trong service nghiệp vụ đang dùng và thêm một lớp **adapter** giải thích chức năng ấy cho MCP.
+We do not need to rebuild the order-reading logic inside MCP. Keep it in the existing business service and add an **adapter** layer that exposes that capability to MCP.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["Ứng dụng trợ lý<br/>ChatClient"]
-    H --> M["Mô hình ngôn ngữ"]
+    U["User"] --> H["Assistant application<br/>ChatClient"]
+    H --> M["Language model"]
     M -->|"Tool request"| H
     H --> C["MCP Client / ToolCallback"]
-    C <-->|"MCP / stdio hoặc HTTP"| S["MCP Server Spring AI"]
+    C <-->|"MCP / stdio or HTTP"| S["Spring AI MCP Server"]
     S --> T["Spring bean OrderMcpTools<br/>@Tool"]
     T --> V["OrderQueryService<br/>@Service, @Transactional"]
     V --> R["OrderReadRepository / Gateway"]
-    R --> D[("Cơ sở dữ liệu / API")]
+    R --> D[("Database / API")]
     D --> R
     R --> V
     V --> T
@@ -43,22 +43,22 @@ flowchart LR
     C --> H
 ```
 
-Các thành phần có nhiệm vụ khác nhau:
+The components have distinct responsibilities:
 
-| Thành phần | Chịu trách nhiệm | Không nên chịu trách nhiệm |
+| Component | Responsible For | Should Not Be Responsible For |
 |---|---|---|
-| **MCP Server / transport** | Thiết lập kết nối, công bố capabilities, nhận `tools/list` và `tools/call` | Quyết định quyền xem từng đơn chỉ bằng việc client kết nối được |
-| **`ToolCallbackProvider`** | Biến các Java tool methods thành callbacks có tên và schema để starter xuất ra MCP | Tự tạo transaction hay bảo mật cho toàn bộ nghiệp vụ |
-| **Tool adapter `OrderMcpTools`** | Diễn đạt hợp đồng cho AI, kiểm tra tham số cơ bản, gọi service, chuyển lỗi thành kết quả phù hợp | Chứa SQL, logic hoàn tiền, chính sách giá dài hoặc chia sẻ token toàn cục |
-| **`OrderQueryService`** | Thực hiện quy tắc nghiệp vụ, kiểm tra quyền trên tài nguyên, xác định transactional boundary | Phụ thuộc vào prompt của mô hình hoặc một transport MCP cụ thể |
-| **Repository / gateway** | Truy vấn DB hoặc REST backend, ánh xạ dữ liệu | Ra quyết định có nên cho mô hình gọi công cụ hay không |
-| **MCP Client và `ChatClient` phía tiêu thụ** | Khám phá tool, cung cấp tool definition cho mô hình, điều phối tool call | Tự thay thế authorization của server/backend |
+| **MCP Server / transport** | Establishing connections, advertising capabilities, handling `tools/list` and `tools/call` | Deciding per-order visibility solely because a client connected |
+| **`ToolCallbackProvider`** | Converting Java tool methods into named callbacks with schemas for the starter to expose via MCP | Creating transactions or security for the entire business flow |
+| **Tool adapter `OrderMcpTools`** | Expressing the contract for AI, performing basic parameter checks, calling the service, mapping errors to appropriate results | Containing SQL, refund logic, lengthy pricing policies, or sharing global tokens |
+| **`OrderQueryService`** | Executing business rules, checking resource permissions, defining transactional boundaries | Depending on model prompts or a specific MCP transport |
+| **Repository / gateway** | Querying DB or REST backend, mapping data | Deciding whether the model should be allowed to call a tool |
+| **Consuming MCP Client and `ChatClient`** | Discovering tools, providing tool definitions to the model, orchestrating tool calls | Replacing server/backend authorization |
 
-Tư duy chính: **Spring AI MCP là một kênh gọi vào nghiệp vụ**, còn service nghiệp vụ vẫn là nguồn quyết định tính đúng và quyền truy cập. Cách này giúp chức năng tương tự được dùng từ REST controller, batch job, màn hình web và MCP mà không cần sao chép logic.
+Core mindset: **Spring AI MCP is an invocation channel into business logic**, while the business service remains the source of truth for correctness and access control. This lets the same capability serve REST controllers, batch jobs, web screens, and MCP without duplicating logic.
 
-## 2. Thiết kế bean graph trước khi viết annotation
+## 2. Designing the Bean Graph Before Writing Annotations
 
-Một thiết kế dễ bảo trì thường gồm bốn lớp:
+A maintainable design typically consists of four layers:
 
 ```text
 MCP transport / auto-configuration
@@ -69,35 +69,35 @@ MCP transport / auto-configuration
                 └── AuthenticatedActorProvider (Spring bean)
 ```
 
-Trong đó:
+Where:
 
-- Spring container quản lý lifecycle của adapter, service và repository.
-- Constructor injection làm dependencies rõ ràng, giúp mock/test từng lớp.
-- Logic nghiệp vụ có thể được Spring bọc bằng proxy, ví dụ `@Transactional` hoặc các interceptor khác.
-- `ToolCallbackProvider` đăng ký **instance bean do Spring đã tạo**, không tự `new OrderQueryService(...)` hoặc tự lấy một singleton tùy tiện.
-- MCP SDK/starter xử lý giao thức và dispatch lệnh gọi; lớp Java tool chỉ là một ranh giới nhận tham số rồi ủy quyền.
+- The Spring container manages the lifecycle of the adapter, service, and repository.
+- Constructor injection makes dependencies explicit, enabling per-layer mocking and testing.
+- Business logic can be wrapped by Spring proxies, such as `@Transactional` or other interceptors.
+- `ToolCallbackProvider` registers the **Spring-created bean instance**, without calling `new OrderQueryService(...)` itself or grabbing an arbitrary singleton.
+- The MCP SDK/starter handles the protocol and dispatches calls; the Java tool class is simply a boundary that receives arguments and delegates.
 
-Giữa các phiên bản Spring AI, cơ chế tự động thu thập tool provider có thể khác. Vì vậy sau khi tạo bean phải **đọc `tools/list` thực tế** để xác nhận công cụ đã được công bố.
+Across Spring AI versions, the mechanism for auto-collecting tool providers may vary. Therefore, after creating the beans, you must **inspect the actual `tools/list`** to confirm the tool is published.
 
-### Tránh hai mô hình triển khai dễ gây rối
+### Avoid Two Confusing Implementation Patterns
 
-**Phương án 1 — adapter mỏng (khuyến nghị cho service có sẵn):**
+**Option 1 — thin adapter (recommended for existing services):**
 
 ```text
 @Tool method → @Service → Repository/API
 ```
 
-**Phương án 2 — đặt @Tool ngay trên service nghiệp vụ:**
+**Option 2 — placing @Tool directly on the business service:**
 
 ```text
 @Service + @Tool → Repository/API
 ```
 
-Phương án 2 đôi khi phù hợp cho ví dụ rất nhỏ, nhưng làm metadata dành cho mô hình dính vào service dùng bởi nhiều kênh. Phương án 1 giữ được hợp đồng MCP riêng, giúp thay đổi tên tool/mô tả/schema mà không ảnh hưởng API Java của service.
+Option 2 sometimes works for tiny examples, but it couples model-facing metadata onto a service used by multiple channels. Option 1 keeps the MCP contract separate, allowing tool names/descriptions/schemas to evolve without affecting the service's Java API.
 
-## 3. Chuẩn bị dự án MCP Server
+## 3. Preparing the MCP Server Project
 
-Ví dụ cấu trúc một dự án Spring Boot dùng MCP HTTP Server:
+Example structure of a Spring Boot project using an MCP HTTP Server:
 
 ```text
 orders-mcp-server/
@@ -119,11 +119,11 @@ orders-mcp-server/
     ...
 ```
 
-Đường dẫn chỉ minh họa cách chia trách nhiệm, không yêu cầu mọi dự án tạo đúng số file. Với giao thức `stdio`, cấu trúc lớp nghiệp vụ giữ nguyên; chỉ transport/server starter và cách chạy khác.
+The paths illustrate separation of responsibilities and do not require every project to create the exact same number of files. With the `stdio` protocol, the business layer structure stays the same; only the transport/server starter and startup mode differ.
 
-### 3.1. Chọn starter và BOM phù hợp
+### 3.1. Choosing the Right Starter and BOM
 
-Maven ví dụ cho WebMVC MCP Server:
+Example Maven configuration for a WebMVC MCP Server:
 
 ```xml
 <dependencyManagement>
@@ -146,13 +146,13 @@ Maven ví dụ cho WebMVC MCP Server:
 </dependencies>
 ```
 
-`spring-ai.version` phải được đặt thành bản Spring AI thực tế, tương thích với Spring Boot/Java của dự án. Đây là **đoạn trích dependency**, chưa phải `pom.xml` hoàn chỉnh. Nếu dùng Spring Data/JPA, Spring Security hoặc client REST, thêm các starter tương ứng theo kiến trúc.
+`spring-ai.version` must be set to an actual Spring AI release compatible with your project's Spring Boot/Java versions. This is a **dependency snippet**, not a complete `pom.xml`. If you use Spring Data/JPA, Spring Security, or REST clients, add the corresponding starters according to your architecture.
 
-Không tự trộn các bản MCP Java SDK khác BOM nếu chưa xác minh tương thích API/binary. Tên artifact, package và thuộc tính server có thể thay đổi giữa các dòng release.
+Do not mix MCP Java SDK versions outside the BOM without verifying API/binary compatibility. Artifact names, packages, and server properties may change across release lines.
 
-### 3.2. Cấu hình transport
+### 3.2. Configuring the Transport
 
-Ví dụ chọn WebMVC Streamable HTTP theo dòng Spring AI hỗ trợ `protocol: STREAMABLE`:
+Example choosing WebMVC Streamable HTTP in a Spring AI release supporting `protocol: STREAMABLE`:
 
 ```yaml
 spring:
@@ -171,13 +171,13 @@ server:
   port: 8081
 ```
 
-Đây là một **cấu hình minh họa**, cần xác nhận tên properties và endpoint với Spring AI release đã khóa. Chế độ `STREAMABLE` legacy, `STATELESS` legacy và `MODERN` trong những bản hỗ trợ là các lựa chọn khác nhau; không đổi một giá trị rồi kỳ vọng hai phía tự tương thích. `name`/`version` của server không phải MCP protocol revision.
+This is an **illustrative configuration**; verify property names and endpoints against your locked Spring AI release. Legacy `STREAMABLE`, legacy `STATELESS`, and `MODERN` modes in supporting versions are distinct options; do not change one value expecting both sides to stay compatible automatically. Server `name`/`version` are not the MCP protocol revision.
 
-Ứng dụng chỉ có MCP Server starter **không cần chạy mô hình** để công bố tool. `ChatClient` và model có thể nằm ở một ứng dụng khác sử dụng MCP Client.
+An application with only the MCP Server starter **does not need to run a model** to expose tools. `ChatClient` and the model can reside in another application using an MCP Client.
 
-## 4. Định nghĩa dữ liệu nghiệp vụ độc lập MCP
+## 4. Defining MCP-Independent Business Data
 
-Để tách hợp đồng bên ngoài với dữ liệu DB, ta dùng một kiểu đọc nội bộ và một kiểu kết quả công bố.
+To decouple the external contract from database records, we use an internal read type and an exposed result type.
 
 ```java
 // domain/OrderRow.java
@@ -206,9 +206,9 @@ public record OrderStatusView(
 ) {}
 ```
 
-Tách `OrderRow` và `OrderStatusView` giúp đảm bảo không vô tình xuất `ownerId` hoặc các trường cơ sở dữ liệu nhạy cảm vào tool result. Nếu entity JPA còn chứa địa chỉ, email hoặc mã thanh toán, không nên trả nguyên entity đó qua MCP.
+Separating `OrderRow` and `OrderStatusView` prevents accidentally exposing `ownerId` or sensitive database fields in tool results. If a JPA entity also holds addresses, emails, or payment tokens, never return that raw entity over MCP.
 
-Một repository interface có chức năng truy vấn **đúng đơn thuộc phạm vi người dùng**:
+A repository interface responsible for querying **only orders within the user's scope**:
 
 ```java
 // repository/OrderReadRepository.java
@@ -224,13 +224,13 @@ public interface OrderReadRepository {
 }
 ```
 
-Trong dự án thật, có thể triển khai interface bằng Spring Data/JPA, JDBC hoặc adapter REST. Điều kiện `findVisibleById` phải được thực hiện bằng truy vấn/scoped API có kiểm tra quyền thay vì chỉ lọc kết quả hiển thị ở chatbot.
+In a real project, this interface can be implemented using Spring Data/JPA, JDBC, or a REST adapter. The `findVisibleById` constraint must be enforced via a scoped query/API with permission checks rather than merely filtering display results in the chatbot.
 
-> **Chú ý:** Các file Java trong bài là từng mảnh mã thuộc một dự án ví dụ. Những thành phần như repository implementation, actor provider và cấu hình bảo mật được trình bày ở mức ranh giới; cần triển khai đầy đủ khi xây ứng dụng chạy thực tế.
+> **Note:** The Java files in this lesson are code fragments of an example project. Components such as the repository implementation, actor provider, and security configuration are presented at the boundary level; full implementations are required for a production application.
 
-## 5. Tạo Spring `@Service` chứa nghiệp vụ
+## 5. Creating the Spring `@Service` Containing Business Logic
 
-Service cần phân biệt rõ quyền, truy vấn và cách tạo kết quả:
+The service must clearly separate permissions, querying, and result construction:
 
 ```java
 // service/OrderQueryService.java
@@ -268,22 +268,22 @@ public class OrderQueryService {
 }
 ```
 
-`OrderNotVisibleException` là exception nghiệp vụ do dự án định nghĩa. Có thể dùng chung thông điệp “không tìm thấy đơn hợp lệ” cho hai trường hợp **không tồn tại** và **không có quyền**, nhằm tránh cho người gọi dò sự tồn tại của tài nguyên.
+`OrderNotVisibleException` is a project-defined business exception. You can use a shared message such as "no accessible order found" for both **non-existent** and **unauthorized** cases to prevent callers from probing resource existence.
 
-### Vì sao đặt `@Transactional` ở service?
+### Why Place `@Transactional` on the Service?
 
-- Nghiệp vụ có thể được gọi từ nhiều kênh, không riêng MCP.
-- Transaction áp dụng tại một ranh giới ổn định, kể cả khi tool adapter đổi transport.
-- Spring proxy có thể xử lý `@Transactional` khi method được gọi **qua bean proxy** do container cấp.
-- Nếu đặt transaction trên private method hoặc gọi nội bộ `this.someTransactionalMethod()` trong cùng bean với proxy mode mặc định, transaction advice có thể không chạy như mong đợi.
+- Business logic can be invoked from multiple channels, not just MCP.
+- Transactions apply at a stable boundary, even if the tool adapter changes transport.
+- Spring proxies handle `@Transactional` when the method is called **through the container-provided bean proxy**.
+- Placing transactions on private methods or calling `this.someTransactionalMethod()` internally within the same bean under default proxy mode may bypass transaction advice.
 
-Dùng constructor injection để tool adapter gọi bean `OrderQueryService` do Spring cung cấp, thay vì `new OrderQueryService(repository)`. Khi chạy thử, xác nhận project đã có transaction manager phù hợp; thêm annotation không đủ nếu thiếu hạ tầng transaction.
+Use constructor injection so the tool adapter calls the Spring-managed `OrderQueryService` bean rather than `new OrderQueryService(repository)`. When testing, verify that the project has an appropriate transaction manager; adding the annotation alone is insufficient without transaction infrastructure.
 
-**Giới hạn:** `@Transactional(readOnly=true)` là lời gợi ý cho transaction manager và driver; không phải một cơ chế bảo mật cứng và không đảm bảo mọi database cấm câu lệnh ghi. Authorization vẫn là một kiểm tra độc lập.
+**Limitation:** `@Transactional(readOnly=true)` is a hint to the transaction manager and driver; it is not a hard security control and does not guarantee every database blocks write statements. Authorization remains an independent check.
 
-## 6. Tạo tool adapter bằng Spring bean và `@Tool`
+## 6. Creating a Tool Adapter Using a Spring Bean and `@Tool`
 
-Adapter chuyển các ý định AI thành lời gọi service cụ thể, với một hợp đồng dễ hiểu cho mô hình.
+The adapter translates AI intents into concrete service calls, with a contract that is easy for the model to understand.
 
 ```java
 // security/AuthenticatedActorProvider.java
@@ -294,7 +294,7 @@ public interface AuthenticatedActorProvider {
 }
 ```
 
-Interface trên đại diện cho nguồn danh tính **đã được server xác thực**. Trong một triển khai HTTP, nó có thể dựa trên Spring Security principal/claims hoặc một cơ chế xác thực phù hợp MCP transport. Chỉ có interface chưa tạo ra một bean hoạt động; ứng dụng phải cung cấp implementation và kiểm thử việc truyền danh tính tới đúng tool call.
+The interface above represents the identity source **authenticated by the server**. In an HTTP implementation, it may rely on a Spring Security principal/claims or an authentication mechanism suited to the MCP transport. Having only the interface does not produce a working bean; the application must supply an implementation and test identity propagation to each tool call.
 
 ```java
 // tool/OrderMcpTools.java
@@ -324,21 +324,21 @@ public class OrderMcpTools {
     @Tool(
         name = "get_order_status",
         description = """
-            Chỉ đọc trạng thái giao hàng của một đơn hàng có mã orderId.
-            Dùng khi người dùng hỏi đơn cụ thể đang vận chuyển đến đâu,
-            đã giao chưa hoặc trạng thái mới nhất là gì.
-            Không tạo, sửa, hủy hoặc hoàn tiền cho đơn hàng.
-            Yêu cầu người dùng có quyền xem chính đơn được tra cứu.
+            Read-only lookup of delivery status for an order with orderId.
+            Use when the user asks where a specific order is in transit,
+            whether it has been delivered, or what its latest status is.
+            Does not create, modify, cancel, or refund an order.
+            Requires the user to have permission to view the queried order.
             """
     )
     public OrderStatusView getOrderStatus(
             @ToolParam(
-                description = "Mã đơn chính xác, ví dụ DH-42; không phải mã vận đơn."
+                description = "Exact order ID, e.g., DH-42; not a tracking number."
             )
             String orderId
     ) {
         if (orderId == null || !orderId.matches("DH-[0-9]{1,8}")) {
-            throw new IllegalArgumentException("orderId không hợp lệ");
+            throw new IllegalArgumentException("Invalid orderId");
         }
 
         String actorId = actorProvider.currentActorId();
@@ -347,20 +347,20 @@ public class OrderMcpTools {
 }
 ```
 
-Điểm đáng chú ý:
+Key points:
 
-1. `@Component` làm `OrderMcpTools` trở thành Spring bean để container inject dependencies.
-2. `@Tool` mô tả tên và chức năng mà MCP Client/mô hình có thể nhìn thấy.
-3. `@ToolParam` diễn giải ý nghĩa tham số, giúp sinh metadata/schema rõ hơn.
-4. Tool method chỉ kiểm tra định dạng đơn giản, lấy **danh tính đã xác thực**, rồi ủy quyền cho service.
-5. `OrderQueryService` thực hiện nghiệp vụ và quyền trên tài nguyên, tạo một DTO giới hạn thông tin.
-6. Không truyền tham số `userId` do mô hình tự tạo để chọn dữ liệu thuộc người dùng; identity phải xuất phát từ hệ thống xác thực.
+1. `@Component` makes `OrderMcpTools` a Spring bean so the container injects its dependencies.
+2. `@Tool` describes the name and behavior visible to the MCP Client/model.
+3. `@ToolParam` clarifies parameter meaning, helping generate clearer metadata/schema.
+4. The tool method performs simple format validation, obtains the **authenticated identity**, and delegates to the service.
+5. `OrderQueryService` enforces business logic and resource permissions, producing a restricted-field DTO.
+6. Do not accept a model-supplied `userId` parameter to select user data; identity must originate from the authentication system.
 
-**Ranh giới tin cậy quan trọng:** Không mặc định `SecurityContextHolder` của HTTP request sẽ hiện diện trong thread thực thi MCP callback, đặc biệt khi SDK/server xử lý bất đồng bộ hoặc chuyển scheduler. `AuthenticatedActorProvider` phải được xây dựa trên cơ chế truyền context đã kiểm chứng theo từng request/call. Nếu không giữ được danh tính, tool phải **từ chối an toàn** thay vì chạy bằng quyền quá rộng của service account.
+**Critical trust boundary:** Do not assume the HTTP request's `SecurityContextHolder` is present on the thread executing the MCP callback, especially when the SDK/server processes asynchronously or switches schedulers. `AuthenticatedActorProvider` must be built on a verified per-request/per-call context propagation mechanism. If identity cannot be preserved, the tool must **fail closed** rather than executing with overly broad service-account privileges.
 
-## 7. Đăng ký bean tool với `ToolCallbackProvider`
+## 7. Registering the Tool Bean with `ToolCallbackProvider`
 
-`@Tool` chỉ đánh dấu phương thức có thể dùng làm tool. Spring AI cần một provider để chuyển các phương thức ấy thành `ToolCallback` mà MCP Server starter có thể công bố.
+`@Tool` only marks a method as usable as a tool. Spring AI requires a provider to turn those methods into `ToolCallback` instances that the MCP Server starter can publish.
 
 ```java
 // config/McpToolsConfiguration.java
@@ -384,52 +384,52 @@ public class McpToolsConfiguration {
 }
 ```
 
-`MethodToolCallbackProvider` đọc metadata từ những phương thức `@Tool` của object được cung cấp. Nhờ truyền **`OrderMcpTools` đã được Spring quản lý**, các dependencies, proxy và cấu hình của adapter được giữ nhất quán.
+`MethodToolCallbackProvider` reads metadata from `@Tool` methods on the supplied object. Passing the **Spring-managed `OrderMcpTools`** keeps dependencies, proxies, and configuration consistent.
 
-### 7.1. MCP Server starter có tự công bố provider không?
+### 7.1. Does the MCP Server Starter Auto-Publish Providers?
 
-Trong các dòng Spring AI hỗ trợ công bố tool callbacks qua MCP starter, auto-configuration thu thập bean `ToolCallbackProvider` phù hợp và đăng ký chúng cho server. Tuy nhiên tên thuộc tính, API và cơ chế auto discovery có thể thay đổi giữa các phiên bản.
+In Spring AI releases supporting tool callback publishing via the MCP starter, auto-configuration collects eligible `ToolCallbackProvider` beans and registers them with the server. However, property names, APIs, and auto-discovery mechanics may change across versions.
 
-**Cần xác minh bằng thực tế:**
+**Verify in practice:**
 
-- Spring context có bean `orderMcpTools` và `orderToolCallbacks` hay không?
-- Bean provider có callback tên `get_order_status` hay không?
-- MCP Server đã khởi tạo với capabilities `tools` hay chưa?
-- Một MCP Client đúng revision/transport gọi `tools/list` có nhận công cụ và input schema đúng không?
+- Do the `orderMcpTools` and `orderToolCallbacks` beans exist in the Spring context?
+- Does the provider bean contain a callback named `get_order_status`?
+- Has the MCP Server initialized with the `tools` capability?
+- Does an MCP Client using the right revision/transport receive the tool and proper input schema from `tools/list`?
 
-Một chương trình khởi động thành công không đảm bảo provider đã được MCP Server sử dụng. Nếu tool không xuất hiện, kiểm tra **wiring của Spring** trước rồi mới xét lỗi mô hình.
+An application starting cleanly does not guarantee the provider is wired into the MCP Server. If the tool does not appear, inspect **Spring wiring** first before investigating model issues.
 
-### 7.2. Tránh đăng ký trùng và tên trùng
+### 7.2. Avoiding Duplicate Registrations and Duplicate Names
 
-Có thể vô tình công bố cùng tool hai lần khi:
+You can accidentally publish the same tool twice when:
 
-- Một provider thủ công và một cấu hình khác cùng quét một object.
-- Cùng phương thức được đưa vào nhiều bean providers.
-- Hai server/nhóm tool dùng cùng tên `get_order_status` nhưng semantics khác nhau.
+- A manual provider and another configuration both scan the same object.
+- The same method is passed into multiple provider beans.
+- Two servers/tool groups share the name `get_order_status` with different semantics.
 
-Tùy runtime, tên trùng có thể gây lỗi, bị loại hoặc định tuyến ngoài mong đợi. Giữ danh sách tool rõ ràng, chỉ đăng ký một lần và phân biệt tên khi hai thao tác nghiệp vụ khác nhau. Khi nối nhiều MCP Servers vào một `ChatClient`, kiểm tra quy tắc namespace/alias mà adapter áp dụng.
+Depending on the runtime, duplicate names can cause errors, get dropped, or route unexpectedly. Keep the tool list explicit, register once, and differentiate names when two business operations differ. When connecting multiple MCP Servers to one `ChatClient`, check the namespacing/aliasing rules applied by the adapter.
 
-## 8. Spring bean lifecycle và phạm vi bean
+## 8. Spring Bean Lifecycle and Bean Scope
 
-Tool adapter phần lớn có thể là singleton vì nó **không giữ trạng thái người dùng** và chỉ phụ thuộc vào các service có thiết kế thread-safe. Nhưng không nên lưu:
+Tool adapters can mostly be singletons because they **hold no user state** and depend only on thread-safe services. Never store:
 
 ```java
-// Anti-pattern: token và userId mutable trong singleton dùng chung.
+// Anti-pattern: mutable token and userId in a shared singleton.
 class UnsafeToolState {
     private String currentUserId;
     private String bearerToken;
 }
 ```
 
-Khi nhiều người dùng gọi MCP Server đồng thời, request này có thể ghi đè giá trị của request khác. Thay vào đó:
+When multiple users invoke the MCP Server concurrently, one request can overwrite another request's values. Instead:
 
-- Nhận context đã xác thực theo từng call.
-- Dùng immutable local variables/DTO và cơ chế context propagation phù hợp transport.
-- Tránh giữ entity JPA, transaction hoặc request-scoped dependencies lâu hơn thời gian call.
-- Nếu cần `@RequestScope`, xác minh MCP callback được thực thi trong đúng request context; với stdio hoặc xử lý sau khi HTTP request kết thúc, request scope có thể không tồn tại.
-- Nếu SDK quản lý server/client beans qua Spring, để framework đóng connection/process khi context shutdown; không tự tạo phiên hoặc bean MCP mới mỗi lần tool được gọi.
+- Obtain the authenticated context per call.
+- Use immutable local variables/DTOs and transport-appropriate context propagation.
+- Avoid holding JPA entities, transactions, or request-scoped dependencies beyond the duration of the call.
+- If `@RequestScope` is needed, verify that the MCP callback runs within an active request context; with stdio or post-HTTP-request execution, request scope may not exist.
+- When the SDK manages server/client beans via Spring, let the framework close connections/processes on context shutdown; do not create new MCP sessions or beans on every tool invocation.
 
-### Ví dụ ranh giới transaction proxy
+### Transaction Proxy Boundary Example
 
 ```java
 @Service
@@ -437,28 +437,28 @@ class OrderUpdateService {
 
     @Transactional
     public void updateOrder(String orderId) {
-        // Ghi dữ liệu qua repository
+        // Write data via repository
     }
 
     public void updateViaSelfCall(String orderId) {
-        updateOrder(orderId); // Gọi nội bộ; có thể bỏ qua Spring proxy.
+        updateOrder(orderId); // Internal call; may bypass the Spring proxy.
     }
 }
 ```
 
-Ví dụ trên mô tả một lỗi AOP phổ biến: `@Transactional` trên method được gọi nội bộ bằng `this` không nhất thiết kích hoạt advice trong cơ chế proxy mặc định. Tool adapter nên gọi trực tiếp **method public trên service bean được inject**, và test transaction/rollback ở tầng service riêng.
+The example illustrates a common AOP pitfall: `@Transactional` on a method invoked internally via `this` does not necessarily trigger advice under default proxy mode. Tool adapters should directly call **public methods on the injected service bean**, and test transactions/rollbacks at the service layer separately.
 
-## 9. Kết quả tool: DTO rõ ràng và schema có ích
+## 9. Tool Output: Clear DTOs and Helpful Schemas
 
-MCP tool trả về dữ liệu mà host có thể đưa lại vào mô hình. Vì vậy output cần:
+MCP tools return data that the host can feed back to the model. Therefore, outputs need:
 
-- Cấu trúc ổn định, tên trường thể hiện nghiệp vụ.
-- Giá trị rõ nghĩa (`IN_TRANSIT`, `DELIVERED`), kèm timestamp hoặc trạng thái freshness nếu cần.
-- Không chứa trường bí mật, entity proxy, stack trace, token, dữ liệu riêng tư ngoài phạm vi.
-- Phân biệt “không có dự kiến giao” với “dự kiến chắc chắn ngày X”.
-- Giới hạn kích thước; nếu dữ liệu nhiều, nên trả pagination/summary phù hợp.
+- Stable structure with domain-meaningful field names.
+- Clear values (`IN_TRANSIT`, `DELIVERED`), plus timestamps or freshness indicators if needed.
+- No secret fields, entity proxies, stack traces, tokens, or out-of-scope private data.
+- Clear distinction between "no delivery estimate" and "confirmed delivery date X".
+- Bounded size; for large datasets, return pagination or summaries.
 
-Ví dụ một kết quả tool có cấu trúc:
+Example of a structured tool result:
 
 ```json
 {
@@ -468,13 +468,13 @@ Ví dụ một kết quả tool có cấu trúc:
 }
 ```
 
-MCP SDK/adapter có thể chuyển giá trị Java sang các khối nội dung trong `CallToolResult`; cách hỗ trợ structured content và `outputSchema` thay đổi theo protocol revision/SDK. Không giả định một Java `record` sẽ tự sinh output schema hoàn chỉnh trong mọi bản.
+The MCP SDK/adapter may serialize Java return values into content blocks inside `CallToolResult`; support for structured content and `outputSchema` varies by protocol revision and SDK. Do not assume a Java `record` automatically generates a full output schema in every version.
 
-### Kiểm tra input schema thật
+### Checking the Actual Input Schema
 
-Java method nhận `String orderId` và có `@ToolParam`. Spring AI có thể suy ra đối số cần dùng và mô tả; tuy nhiên regex trong thân method **không tự động trở thành `pattern` JSON Schema**. Nếu cần schema ràng buộc chặt, dùng cơ chế sinh/customize schema mà phiên bản Spring AI đang dùng hỗ trợ, rồi kiểm tra metadata từ `tools/list`. Server vẫn cần validation runtime.
+The Java method accepts `String orderId` with `@ToolParam`. Spring AI can infer the required argument and description; however, a regex in the method body **does not automatically become a JSON Schema `pattern`**. If strict schema constraints are needed, use the schema generation/customization mechanism supported by your Spring AI version, then inspect the metadata via `tools/list`. The server still requires runtime validation.
 
-Ví dụ kỳ vọng tối thiểu đối với `inputSchema`:
+Minimum expected `inputSchema` example:
 
 ```json
 {
@@ -482,70 +482,70 @@ Ví dụ kỳ vọng tối thiểu đối với `inputSchema`:
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng, ví dụ DH-42."
+      "description": "Order ID, e.g., DH-42."
     }
   },
   "required": ["orderId"]
 }
 ```
 
-Đây là **mẫu minh họa**, không phải cam kết từng thuộc tính của schema do provider tự sinh. Tên property phải nhất quán với tham số mà tool nhận, không dùng tên `id` ở schema nhưng đòi `orderId` trong code.
+This is an **illustrative example**, not a guarantee of every schema attribute auto-generated by the provider. Property names must match the parameters accepted by the tool—do not advertise `id` in the schema while expecting `orderId` in code.
 
-## 10. Validation và phân quyền là hai kiểm tra khác nhau
+## 10. Validation and Authorization Are Two Separate Checks
 
-Validation kiểm tra **hình dạng và tính hợp lệ** của input. Authorization kiểm tra **ai được làm gì với tài nguyên nào**.
+Validation checks the **shape and validity** of input. Authorization checks **who may perform what action on which resource**.
 
-| Kiểm tra | Ví dụ | Lớp chịu trách nhiệm |
+| Check | Example | Responsible Layer |
 |---|---|---|
-| JSON Schema | `orderId` là string, bắt buộc | Tool definition / client / server validator |
-| Định dạng | `DH-42` hợp lệ, `abc` không hợp lệ | Tool adapter hoặc service |
-| Nghiệp vụ | Đơn có trạng thái phù hợp yêu cầu | `OrderQueryService` / domain |
-| Xác thực | Người gọi hiện tại là ai? | Hạ tầng auth/transport + actor resolver |
-| Phân quyền | Người này được xem DH-42 không? | Service/backend/repository theo owner/tenant |
-| Rate limit | Một user gọi `get_order_status` quá nhiều lần | Gateway/server policy |
-| Giới hạn dữ liệu | Chỉ trả trường cần thiết | DTO/serializer/server policy |
+| JSON Schema | `orderId` is a required string | Tool definition / client / server validator |
+| Format | `DH-42` is valid, `abc` is invalid | Tool adapter or service |
+| Business state | Order is in a state allowing the request | `OrderQueryService` / domain |
+| Authentication | Who is the current caller? | Auth/transport infrastructure + actor resolver |
+| Authorization | May this user view DH-42? | Service/backend/repository by owner/tenant |
+| Rate limiting | One user calls `get_order_status` excessively | Gateway/server policy |
+| Data minimization | Return only required fields | DTO/serializer/server policy |
 
-Không coi metadata `@Tool(description = "chỉ dành cho quản trị viên")` là bảo vệ quyền. Mô hình có thể đề nghị tool call sai; MCP Client khác cũng có thể gọi trực tiếp `tools/call`. **MCP Server phải cưỡng chế quyền**, kể cả khi một câu trả lời mô hình nghe có vẻ hợp lệ.
+Do not treat metadata like `@Tool(description = "admins only")` as access control. The model can suggest an invalid tool call; another MCP Client can also call `tools/call` directly. **The MCP Server must enforce authorization**, even when a model response sounds plausible.
 
-### Truyền danh tính qua HTTP MCP
+### Propagating Identity Over HTTP MCP
 
-Với MCP Server chạy HTTP, có thể dùng Spring Security để xác thực token tại endpoint. Một request MCP có thể được dispatch tới callback trên executor khác thread Servlet. Không nên viết actor resolver chỉ đọc một `ThreadLocal` nếu chưa xác nhận propagation.
+For an HTTP MCP Server, Spring Security can authenticate tokens at the endpoint. An MCP request may be dispatched to a callback on an executor thread different from the Servlet thread. Do not write an actor resolver that only reads a `ThreadLocal` without verifying propagation.
 
-Các chiến lược cần cân nhắc:
+Strategies to consider:
 
-1. Truyền token hoặc principal đã xác thực theo context có scope rõ cho **mỗi MCP request**.
-2. Tại callback, lấy context qua cơ chế SDK/Spring Security mà bản đang dùng hỗ trợ hoặc qua adapter được xác minh.
-3. Phía service/backend kiểm tra quyền theo danh tính và tài nguyên, không tin tham số do mô hình cung cấp.
-4. Khi thiếu context hoặc không thể kiểm chứng user, trả lỗi truy cập.
-5. Với multi-tenant, mọi truy vấn cần tenant scope; không chỉ kiểm tra `orderId`.
+1. Propagate the token or authenticated principal in an explicitly scoped context for **each MCP request**.
+2. Inside the callback, retrieve context via the SDK/Spring Security mechanism supported by your version or a verified adapter.
+3. On the service/backend side, enforce permissions by identity and resource, never trusting parameters supplied by the model.
+4. When context is missing or the user cannot be verified, return an access error.
+5. In multi-tenant setups, every query needs tenant scoping; do not check only `orderId`.
 
-Với `stdio`, client/server thường chạy trong môi trường local và không mặc định có bearer identity của người dùng cuối. Phải xác định rõ trust boundary và cách cấp quyền; không xem quyền của process như quyền đọc vô hạn mọi đơn hàng.
+With `stdio`, client/server typically run locally without an end-user bearer identity by default. Define the trust boundary and permission grant model explicitly; never treat OS process privileges as unrestricted permission to read all orders.
 
-## 11. Xử lý lỗi từ service lên tool result
+## 11. Mapping Errors from Service to Tool Result
 
-Một lời gọi MCP có nhiều tầng lỗi:
+An MCP invocation has multiple error layers:
 
 ```text
 Client -> Transport -> MCP JSON-RPC -> Tool adapter -> Service -> Backend
 ```
 
-Bảng phân loại:
+Classification table:
 
-| Nguồn lỗi | Ví dụ | Hành vi mong muốn |
+| Error Source | Example | Desired Behavior |
 |---|---|---|
-| Transport | Mất kết nối HTTP, timeout, process stdio chết | Client thấy lỗi kết nối; host thông báo chưa lấy được dữ liệu |
-| Protocol | Sai tên method, sai revision hoặc message không hợp lệ | Lỗi MCP/JSON-RPC theo hợp đồng |
-| Input validation | Thiếu `orderId` hoặc sai định dạng | Tool không chạy backend; trả lỗi có thể hiểu |
-| Authorization | Người gọi không được xem đơn | Từ chối không lộ chi tiết đơn thuộc người khác |
-| Business | Đơn không còn ở trạng thái cho phép hành động | Trả mã/thông điệp nghiệp vụ phù hợp |
-| Backend | DB lỗi, REST API không sẵn sàng | Lỗi tạm thời, không bịa thông tin, không lộ stack trace |
-| Serialization | DTO không chuyển được thành tool result | Ghi log kỹ thuật đã làm sạch; trả lỗi ổn định |
+| Transport | HTTP disconnect, timeout, dead stdio process | Client sees connection error; host reports data could not be retrieved |
+| Protocol | Invalid method name, wrong revision, or malformed message | MCP/JSON-RPC error per contract |
+| Input validation | Missing `orderId` or invalid format | Tool does not hit backend; returns understandable error |
+| Authorization | Caller cannot view order | Deny without leaking another user's order details |
+| Business | Order is no longer in a permitted state | Return appropriate business code/message |
+| Backend | DB failure, REST API unavailable | Transient error, do not fabricate info, do not leak stack trace |
+| Serialization | DTO cannot convert to tool result | Write sanitized technical log; return stable error |
 
-Một JSON-RPC request `tools/call` có thể xử lý thành công ở mức giao thức nhưng `CallToolResult` biểu thị **lỗi thực thi công cụ** (ví dụ `isError`). Điều đó khác với lỗi transport hoặc lỗi JSON-RPC. Việc exception Java được ánh xạ thành `CallToolResult` hay lỗi khác phụ thuộc SDK/adapter; hãy kiểm tra cách starter đang dùng chuyển exception.
+A `tools/call` JSON-RPC request can succeed at the protocol layer while `CallToolResult` indicates a **tool execution error** (e.g., `isError`). That differs from transport or JSON-RPC errors. Whether Java exceptions map to `CallToolResult` or another error depends on the SDK/adapter; verify how your starter transforms exceptions.
 
-### Phân loại exception trong ứng dụng
+### Classifying Exceptions in the Application
 
-Có thể định nghĩa các loại:
+You can define types such as:
 
 ```java
 public class InvalidToolInputException extends RuntimeException {
@@ -556,31 +556,31 @@ public class InvalidToolInputException extends RuntimeException {
 
 public class OrderNotVisibleException extends RuntimeException {
     public OrderNotVisibleException() {
-        super("Không tìm thấy đơn hàng phù hợp với quyền truy cập");
+        super("No accessible order found for current permissions");
     }
 }
 ```
 
-Các class trên thuộc **từng file Java riêng** trong dự án thật. Adapter có thể chuẩn hóa thông điệp đầu ra cho client; tuy nhiên **không bắt tất cả exception rồi trả string “OK”**. Cần phân biệt lỗi, đảm bảo tool không báo thành công giả và giữ thông tin kỹ thuật chi tiết ở log nội bộ (không chứa bí mật).
+The classes above belong in **separate Java files** in a real project. Adapters may normalize client-facing error messages; however, **never catch all exceptions and return an "OK" string**. Distinguish error types, ensure tools do not report false success, and keep detailed diagnostics in internal logs (free of secrets).
 
-Ví dụ không nên làm:
+Example of what NOT to do:
 
 ```java
-@Tool(name = "get_order_status", description = "Tra cứu trạng thái đơn")
+@Tool(name = "get_order_status", description = "Look up order status")
 public String unsafeGetStatus(String orderId) {
     try {
         return service.readStatus(orderId);
     } catch (Exception ex) {
-        return "DELIVERED"; // Sai: biến mọi lỗi thành kết quả thành công giả.
+        return "DELIVERED"; // Wrong: turns any error into a fake success result.
     }
 }
 ```
 
-Khi backend không sẵn sàng, phải nói “chưa tra cứu được” thay vì suy ra `DELIVERED`. Khi retry, chỉ retry lỗi tạm thời an toàn; với thao tác ghi, cần idempotency hoặc đối soát trạng thái.
+When the backend is unavailable, state "unable to verify yet" rather than guessing `DELIVERED`. When retrying, retry only safe transient errors; for write operations, require idempotency or state reconciliation.
 
-## 12. Tái sử dụng service cho REST và MCP mà không lặp logic
+## 12. Reusing Services for REST and MCP Without Duplicating Logic
 
-Cùng `OrderQueryService` có thể được dùng từ REST controller truyền thống và tool adapter:
+The same `OrderQueryService` can serve both traditional REST controllers and tool adapters:
 
 ```mermaid
 flowchart TD
@@ -591,43 +591,43 @@ flowchart TD
     S --> X["OrderReadRepository"]
 ```
 
-Nguyên tắc chia lớp:
+Layering principles:
 
-- REST controller xử lý hợp đồng HTTP của frontend, ví dụ path/query parameters, status code và HTTP representation.
-- MCP tool adapter xử lý hợp đồng dành cho mô hình: tên, mô tả, tham số và tool result.
-- Service thực thi quy tắc nghiệp vụ duy nhất.
-- Repository/adapter downstream chịu trách nhiệm truy xuất dữ liệu.
+- REST controllers handle frontend HTTP contracts: path/query parameters, status codes, and HTTP representations.
+- MCP tool adapters handle model-facing contracts: names, descriptions, parameters, and tool results.
+- Services enforce the single source of business rules.
+- Downstream repositories/adapters handle data retrieval.
 
-Không cho MCP tool gọi nội bộ một REST controller cùng JVM chỉ để tái sử dụng logic. Điều đó tạo vòng HTTP/serialization không cần thiết và làm nhòe ranh giới trách nhiệm. Nếu backend thực sự nằm ở service khác, dùng REST client/gateway trong service adapter là hợp lý.
+Do not make an MCP tool invoke a local REST controller in the same JVM just to reuse logic. That introduces unnecessary HTTP/serialization overhead and blurs responsibility boundaries. If the backend genuinely lives in another service, calling a REST client/gateway inside the service adapter is appropriate.
 
-### Cảnh giác khi dùng Spring Cache và transaction
+### Caution with Spring Cache and Transactions
 
-Cache chỉ có ích nếu dữ liệu cho phép dùng lại. Với thông tin theo người dùng/tenant, cache key phải bao gồm phạm vi danh tính hoặc chỉ cache dữ liệu đã được phép chia sẻ; tránh trả kết quả user A cho user B.
+Caching only helps if data may be reused. For user/tenant-scoped data, cache keys must include the identity scope or only cache shareable data; never return user A's result to user B.
 
-Transaction và security annotations thông qua Spring AOP cần được gọi qua bean proxy phù hợp. Tool method có thể được SDK thực thi bằng reflection; nên **đặt transaction/rule nghiệp vụ ở service được inject** và kiểm tra cách proxies vận hành thay vì gắn mọi annotation AOP lên method tool.
+Transaction and security annotations powered by Spring AOP must be invoked through the appropriate bean proxy. Tool methods may be executed by the SDK via reflection; therefore **place transactions/business rules on the injected service** and test how proxies behave rather than piling AOP annotations onto tool methods.
 
-## 13. MCP Client khám phá tool và `ChatClient` sử dụng kết quả
+## 13. MCP Client Discovering Tools and `ChatClient` Using Results
 
-Sau khi MCP Server hoạt động, MCP Client phía ứng dụng AI có thể:
+Once the MCP Server is running, the MCP Client on the AI application side can:
 
-1. Kết nối đúng transport và protocol revision.
-2. Khám phá tools bằng `tools/list`.
-3. Chuyển tool definitions thành `ToolCallback`/`ToolCallbackProvider` để đưa vào `ChatClient`.
-4. Khi mô hình yêu cầu `get_order_status({"orderId":"DH-42"})`, gọi MCP `tools/call`.
-5. Đưa kết quả vào cuộc hội thoại để mô hình trả lời.
+1. Connect using the matching transport and protocol revision.
+2. Discover tools via `tools/list`.
+3. Convert tool definitions into `ToolCallback`/`ToolCallbackProvider` to pass into `ChatClient`.
+4. When the model requests `get_order_status({"orderId":"DH-42"})`, invoke MCP `tools/call`.
+5. Feed the result back into the conversation so the model can respond.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as ChatClient
-    participant L as Mô hình
+    participant L as Model
     participant C as MCP Client
     participant S as MCP Server
     participant T as OrderMcpTools
     participant B as OrderQueryService
     C->>S: tools/list
     S-->>C: get_order_status + inputSchema
-    U->>A: DH-42 đã giao chưa?
+    U->>A: Has DH-42 been delivered?
     A->>L: Prompt + tool definitions
     L-->>A: get_order_status(orderId=DH-42)
     A->>C: ToolCallback
@@ -638,15 +638,15 @@ sequenceDiagram
     T-->>S: DTO
     S-->>C: CallToolResult
     C-->>A: Tool result
-    A->>L: Dữ liệu công cụ
-    L-->>A: Trả lời có căn cứ
-    A-->>U: Trạng thái đã xác minh
+    A->>L: Tool output data
+    L-->>A: Grounded answer
+    A-->>U: Verified status
 ```
 
-Trên ứng dụng AI, có thể cấu hình `ChatClient` nhận provider:
+In the AI application, you can configure `ChatClient` to receive the provider:
 
 ```java
-// Ví dụ wiring ở ứng dụng tiêu thụ, nơi MCP Client đã tạo provider phù hợp.
+// Wiring example in the consumer app, where MCP Client created the appropriate provider.
 @Bean
 ChatClient assistant(
         ChatClient.Builder builder,
@@ -658,31 +658,31 @@ ChatClient assistant(
 }
 ```
 
-Nếu `tools/list` chạy được nhưng chatbot không gọi tool, kiểm tra việc provider **được đăng ký ở ứng dụng tiêu thụ**, model đã nhận tool schema chưa, và mô hình có chọn tool không. Việc Spring bean `OrderMcpTools` tồn tại ở server không tự đưa nó sang một `ChatClient` ở tiến trình khác.
+If `tools/list` works but the chatbot does not call the tool, verify that the provider **is registered in the consumer application**, that the model received the tool schema, and that the model chose to call it. Having the `OrderMcpTools` Spring bean on the server does not automatically transport it to a `ChatClient` in another process.
 
-### Tools khác resources và prompts
+### Tools Differ from Resources and Prompts
 
-MCP Server cũng có thể công bố resources và prompts. Tuy nhiên:
+An MCP Server can also expose resources and prompts. However:
 
-- `@Tool` và `ToolCallbackProvider` phục vụ **tools**.
-- Resource (ví dụ `orders://policies/return`) dùng cơ chế resource registration/read phù hợp SDK.
-- Prompt template có cơ chế prompt registration/get riêng.
+- `@Tool` and `ToolCallbackProvider` serve **tools**.
+- Resources (e.g., `orders://policies/return`) use the SDK's resource registration/read mechanism.
+- Prompt templates have their own prompt registration/get mechanism.
 
-Không suy rằng đăng ký tool bean sẽ tự công bố resource hoặc prompt. Khi ứng dụng cần cả ba khả năng, kiểm tra riêng `tools/list`, `resources/list`, `prompts/list` và các method thực thi tương ứng.
+Do not assume registering a tool bean automatically exposes resources or prompts. When an application needs all three capabilities, verify `tools/list`, `resources/list`, `prompts/list`, and their respective execution methods independently.
 
-## 14. Chọn sync hoặc async cho tool bean và service
+## 14. Choosing Sync or Async for Tool Beans and Services
 
-Với WebMVC/Spring AI MCP Server `type: SYNC`, một tool Java đơn giản như `getOrderStatus` là sync và có thể gọi service JDBC blocking. Cần cấu hình timeout, thread pool và giới hạn đồng thời thích hợp.
+With WebMVC/Spring AI MCP Server `type: SYNC`, a simple Java tool such as `getOrderStatus` is synchronous and can call a blocking JDBC service. Configure appropriate timeouts, thread pools, and concurrency limits.
 
-Nếu MCP Server/SDK sử dụng API async hoặc WebFlux:
+If the MCP Server/SDK uses async APIs or WebFlux:
 
-- Không chạy JDBC/REST client blocking ngay trên event loop.
-- Có thể tách blocking operation sang scheduler/worker pool có giới hạn, hoặc dùng backend reactive phù hợp.
-- Một method trả `Mono` không chứng minh nội dung bên trong non-blocking.
-- Không gọi `block()` trên event loop chỉ để ép kết quả cho adapter.
-- Xác nhận Spring Security/request context được truyền đúng qua scheduler và callbacks.
+- Do not run blocking JDBC/REST clients directly on the event loop.
+- Offload blocking operations to a bounded scheduler/worker pool, or use an appropriate reactive backend.
+- A method returning `Mono` does not prove its internals are non-blocking.
+- Do not call `block()` on the event loop just to force a result for an adapter.
+- Confirm that Spring Security/request context propagates properly across schedulers and callbacks.
 
-Ví dụ ở tầng gateway ứng dụng:
+Example at the application gateway layer:
 
 ```java
 Mono<OrderStatusView> readOrderAsync(String id, String actorId) {
@@ -692,22 +692,22 @@ Mono<OrderStatusView> readOrderAsync(String id, String actorId) {
 }
 ```
 
-Đây là **mẫu phối hợp Reactor cho một service blocking**, không phải API đăng ký tool chính thức của MCP Java SDK. Một SDK async client và server sync vẫn có thể giao tiếp qua MCP nếu transport/revision tương thích; execution model ở hai phía là quyết định Java độc lập.
+This is a **Reactor orchestration pattern for a blocking service**, not an official MCP Java SDK tool registration API. An async SDK client and a sync server can still communicate over MCP if transport/revision match; the execution model on each side is an independent Java design choice.
 
-## 15. Kiểm thử theo lớp: từ Spring bean tới MCP tool call
+## 15. Layered Testing: From Spring Bean to MCP Tool Call
 
-Một test giá trị phải chứng minh đúng **business rule, tool metadata, kết nối và error handling**.
+A worthwhile test suite must prove **business rules, tool metadata, connectivity, and error handling**.
 
-### 15.1. Unit test service nghiệp vụ
+### 15.1. Unit Testing the Business Service
 
-Mock `OrderReadRepository` và kiểm tra:
+Mock `OrderReadRepository` and verify:
 
-- Đơn thuộc user được phép trả DTO đúng.
-- Đơn không tồn tại hoặc ngoài phạm vi user báo `OrderNotVisibleException`.
-- Không trả `ownerId` hoặc trường nhạy cảm.
-- Repository được gọi đúng phạm vi user/tenant.
+- Orders belonging to the user return the right DTO.
+- Non-existent or out-of-scope orders throw `OrderNotVisibleException`.
+- `ownerId` or sensitive fields are not returned.
+- The repository is called with the exact user/tenant scope.
 
-Ví dụ test bằng Mockito/JUnit (minh họa):
+Example test using Mockito/JUnit (illustrative):
 
 ```java
 @Test
@@ -730,11 +730,11 @@ void returnsOnlyVisibleOrderStatus() {
 }
 ```
 
-Test này không tạo Spring context, do đó không kiểm thử `@Transactional`. Nếu cần xác nhận proxy/transaction behavior, thêm integration test với Spring context và transaction manager thật.
+This test does not start a Spring context, so it does not test `@Transactional`. To verify proxy/transaction behavior, add an integration test with a Spring context and a real transaction manager.
 
-### 15.2. Unit test tool adapter
+### 15.2. Unit Testing the Tool Adapter
 
-Mock service và `AuthenticatedActorProvider`:
+Mock the service and `AuthenticatedActorProvider`:
 
 ```java
 @Test
@@ -750,147 +750,146 @@ void validatesInputBeforeCallingService() {
 }
 ```
 
-Bổ sung ca hợp lệ để xác nhận adapter lấy actor đã xác thực và gọi service với **cùng actor của request**, không đưa một user ID do mô hình truyền vào.
+Add positive test cases verifying that the adapter obtains the authenticated actor and invokes the service with the **same request actor**, rather than a model-supplied user ID.
 
-### 15.3. Spring context test kiểm tra bean provider
+### 15.3. Spring Context Test Checking the Provider Bean
 
-Trong môi trường test, kiểm chứng:
+In the test environment, verify:
 
-- `OrderMcpTools` và `OrderQueryService` được Spring quản lý.
-- `ToolCallbackProvider` tồn tại và có callback tên `get_order_status`.
-- Nếu dùng AOP proxy, method service được gọi qua proxy trong đường xử lý thật.
-- Bean không bị bỏ qua vì package nằm ngoài component scan, `@Profile` sai, qualifier sai hoặc nhiều implementation không được phân giải.
-- Không có provider/tool được đăng ký lặp.
+- `OrderMcpTools` and `OrderQueryService` are managed by Spring.
+- `ToolCallbackProvider` exists and contains a callback named `get_order_status`.
+- If AOP proxies are used, service methods are called through the proxy in the real execution path.
+- Beans are not skipped due to packages outside component scan, wrong `@Profile`, wrong qualifiers, or unresolved multiple implementations.
+- No duplicate provider/tool registrations exist.
 
-Một test có thể lấy `ToolCallbackProvider` từ context và đối chiếu tool definition, nhưng API để lấy `ToolCallback[]` cùng tên method có thể khác theo phiên bản Spring AI. Viết assertion theo API đã khóa.
+A test can retrieve `ToolCallbackProvider` from the context and compare tool definitions, though the API to retrieve `ToolCallback[]` and exact method names may vary by Spring AI version. Write assertions against your locked API.
 
-### 15.4. MCP integration test
+### 15.4. MCP Integration Test
 
-Khởi chạy MCP Server test (HTTP với port ngẫu nhiên hoặc stdio process fixture) và một MCP Client thực, theo đúng version/transport. Quy trình:
+Start a test MCP Server (HTTP on a random port or a stdio process fixture) and a real MCP Client matching the exact version/transport. Steps:
 
-1. Client kết nối và hoàn thành lifecycle theo revision.
-2. `tools/list` trả `get_order_status` với schema có `orderId`.
-3. `tools/call` với `DH-42` và identity hợp lệ trả kết quả mong đợi.
-4. Input thiếu/sai định dạng bị từ chối; repository không bị gọi.
-5. Actor không có quyền không nhận được trạng thái đơn của người khác.
-6. Backend timeout/lỗi trả thông báo đúng, không bịa kết quả.
-7. Nếu server dùng HTTP, kiểm tra endpoint, auth headers, session và TLS/test gateway khi có.
-8. Với nhiều người dùng đồng thời, không lẫn quyền, session hoặc token.
-9. Khi MCP Client disconnect, kiểm tra server tài nguyên được giải phóng.
+1. Client connects and completes lifecycle according to the revision.
+2. `tools/list` returns `get_order_status` with a schema containing `orderId`.
+3. `tools/call` with `DH-42` and a valid identity returns the expected result.
+4. Missing/malformed input is rejected; repository is not called.
+5. Unauthorized actor cannot obtain another user's order status.
+6. Backend timeout/failure returns an accurate message without fabricating results.
+7. If the server uses HTTP, verify endpoint, auth headers, session, and TLS/test gateway when present.
+8. With multiple concurrent users, no permissions, sessions, or tokens bleed across requests.
+9. When the MCP Client disconnects, verify server resources are released.
 
-Không để integration test sử dụng URL hoặc credential production. Dùng fixture database/backend, model giả và actor có danh tính test.
+Never point integration tests at production URLs or credentials. Use database/backend fixtures, mock models, and test actor identities.
 
-### 15.5. End-to-end qua `ChatClient`
+### 15.5. End-to-End Through `ChatClient`
 
-Dùng một fake ChatModel có thể phát tool call xác định hoặc môi trường model test được kiểm soát:
+Use a fake ChatModel capable of emitting deterministic tool calls or a controlled test model environment:
 
-- Prompt “DH-42 đã giao chưa?” kích hoạt `get_order_status`.
-- Tool callback thật gửi `tools/call` sang MCP Server.
-- Kết quả chính xác được đưa lại vào model; câu trả lời phản ánh `deliveryStatus` đã xác minh.
-- Khi backend lỗi hoặc trả thiếu dữ liệu, chatbot nói **chưa thể xác minh**, không đoán trạng thái.
-- Câu hỏi khái niệm không cần tool thì không gọi `get_order_status` vô ích.
+- Prompt "Has DH-42 been delivered?" triggers `get_order_status`.
+- The real tool callback sends `tools/call` to the MCP Server.
+- The exact result is fed back to the model; the answer reflects the verified `deliveryStatus`.
+- When the backend fails or returns incomplete data, the chatbot says **cannot verify yet**, without guessing status.
+- Conceptual questions not needing a tool do not invoke `get_order_status` unnecessarily.
 
-**Chỉ nhìn câu trả lời chatbot không đủ để khẳng định đã gọi MCP.** Cần trace/counter ở callback, MCP Client/Server hoặc mock có kiểm soát để xác thực thực thi.
+**Reading the chatbot's answer alone is not enough to prove MCP was called.** Use traces/counters on callbacks, MCP Client/Server, or controlled mocks to verify execution.
 
-## 16. Lỗi thường gặp khi kết nối tool với Spring beans
+## 16. Common Pitfalls When Connecting Tools to Spring Beans
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra/xử lý |
+| Symptom | Likely Cause | Check / Resolution |
 |---|---|---|
-| `NoSuchBeanDefinitionException` cho service | Class thiếu `@Service`, nằm ngoài component scan hoặc bean điều kiện không thỏa | Kiểm tra package root, bean definitions, profiles |
-| `NoUniqueBeanDefinitionException` | Nhiều implementation cùng interface | Dùng `@Qualifier`/`@Primary` hoặc cấu hình rõ |
-| Tool Java chạy trực tiếp nhưng `tools/list` rỗng | Provider chưa được server thu thập | Kiểm tra bean `ToolCallbackProvider`, starter và cấu hình server |
-| Tool xuất hiện nhưng tên không đúng | Tên `@Tool` khác kỳ vọng hoặc adapter chuẩn hóa | Đọc tool definitions từ `tools/list` |
-| Tool có tên nhưng gọi lỗi parameter | `@ToolParam`/schema và Java signature không khớp | So JSON inputSchema, tên property và validation |
-| DB transaction không hoạt động | Service được tạo bằng `new`, self-invocation hoặc thiếu transaction manager | Dùng Spring bean được inject; test proxy/transaction |
-| HTTP client đã auth nhưng tool thiếu identity | Security context không được propagate vào callback | Kiểm tra per-call principal và luồng thực thi |
-| Hai user thấy chung kết quả | Cache key thiếu tenant/user hoặc singleton giữ mutable identity | Sửa scope/cache/authorization và test concurrency |
-| Tool gọi backend chậm | Timeout/pool/transport, thread bị giữ | Đo từng chặng, giới hạn concurrent calls |
-| MCP Client kết nối nhưng `ChatClient` không gọi tool | Client provider chưa được đăng ký với model runtime | Kiểm tra tool definitions và callback wiring phía host |
-| Exception thành HTTP 500 khó hiểu | Tool lỗi chưa được ánh xạ ở adapter/SDK | Phân loại lỗi transport, protocol và tool execution |
-| Một thao tác ghi bị thực thi hai lần | Retry sau timeout, thiếu idempotency | Thiết kế operation ID, đối soát và transaction |
+| `NoSuchBeanDefinitionException` for service | Class lacks `@Service`, sits outside component scan, or conditional bean unsatisfied | Check root package, bean definitions, profiles |
+| Java tool works directly but `tools/list` is empty | Provider not collected by server | Check `ToolCallbackProvider` bean, starter, and server config |
+| Tool appears with unexpected name | `@Tool` name differs from expectation or adapter normalized it | Inspect tool definitions from `tools/list` |
+| Tool has name but parameter binding fails | `@ToolParam`/schema and Java signature mismatch | Compare JSON inputSchema, property names, and validation |
+| DB transaction does not work | Service instantiated with `new`, self-invocation, or missing transaction manager | Use injected Spring bean; test proxy/transaction |
+| HTTP client authenticated yet tool lacks identity | Security context not propagated to callback | Check per-call principal and execution thread flow |
+| Two users see the same cached result | Cache key omits tenant/user or singleton holds mutable identity | Fix scope/cache/authorization and test concurrency |
+| Tool calls backend slowly | Timeout/pool/transport bottleneck, held threads | Measure each hop, bound concurrent calls |
+| MCP Client connects yet `ChatClient` does not call tool | Client provider not registered with model runtime | Check tool definitions and callback wiring on host side |
+| Exceptions turn into confusing HTTP 500s | Tool errors unmapped in adapter/SDK | Separate transport, protocol, and tool execution errors |
+| A write operation executes twice | Retry after timeout without idempotency | Design operation IDs, reconciliation, and transactions |
 
-### Một trình tự chẩn đoán dễ áp dụng
+### A Practical Diagnostic Sequence
 
-**Spring context → provider callbacks → MCP `tools/list` → MCP `tools/call` → service/backend → `ChatClient` → câu trả lời cuối.**
+**Spring context → provider callbacks → MCP `tools/list` → MCP `tools/call` → service/backend → `ChatClient` → final answer.**
 
-Nhờ kiểm tra từng ranh giới, ta tránh mất thời gian chỉnh prompt khi nguyên nhân thật là bean chưa được tạo, hoặc chỉnh YAML transport khi lỗi thật nằm ở authorization.
+Checking one boundary at a time avoids wasting time tweaking prompts when the real issue is a missing bean, or tweaking YAML transport when the real issue is authorization.
 
-## 17. Bài thực hành: chuyển một service hiện có thành MCP tool
+## 17. Hands-On Exercise: Turning an Existing Service into an MCP Tool
 
-**Bối cảnh:** Nhóm đã có một `OrderQueryService` phục vụ REST API và muốn bổ sung khả năng để chatbot hỏi trạng thái đơn hàng. Không thay đổi cách REST sử dụng nghiệp vụ.
+**Context:** Your team already has an `OrderQueryService` serving a REST API and wants to add chatbot capability for checking order status without changing how REST uses the business logic.
 
-**Yêu cầu triển khai:**
+**Implementation Requirements:**
 
-1. Tạo DTO `OrderStatusView` chỉ có các trường cần cung cấp.
-2. Giữ quy tắc truy vấn và phân quyền trong `OrderQueryService`, với repository/gateway đã được inject.
-3. Tạo `OrderMcpTools` làm Spring bean riêng, inject service và actor provider.
-4. Gắn `@Tool(name = "get_order_status")` và mô tả nêu rõ khi dùng/không dùng; mô tả `orderId` bằng `@ToolParam`.
-5. Đăng ký adapter vào `ToolCallbackProvider`.
-6. Bật MCP Server starter qua HTTP Streamable hoặc stdio, chọn đúng protocol revision với MCP Client.
-7. Dùng `tools/list` để xác nhận metadata và `tools/call` để đọc đơn `DH-42` bằng một danh tính test có quyền.
-8. Thử input sai, đơn của user khác, lỗi backend và timeout; không lộ dữ liệu hoặc chi tiết stack trace.
-9. Kết nối MCP Client từ ứng dụng `ChatClient`, đảm bảo model nhận tool definition và lời gọi thực sự đi tới server.
-10. Thêm test chứng minh REST controller và MCP tool đều đi qua **cùng service** nhưng giữ hợp đồng response riêng.
+1. Create an `OrderStatusView` DTO containing only the fields to expose.
+2. Keep query rules and authorization inside `OrderQueryService`, with injected repository/gateway.
+3. Create `OrderMcpTools` as a separate Spring bean, injecting the service and actor provider.
+4. Annotate with `@Tool(name = "get_order_status")` and a description stating when to use/not use it; describe `orderId` with `@ToolParam`.
+5. Register the adapter in a `ToolCallbackProvider`.
+6. Enable the MCP Server starter over Streamable HTTP or stdio, matching the protocol revision with the MCP Client.
+7. Use `tools/list` to confirm metadata and `tools/call` to read order `DH-42` using an authorized test identity.
+8. Test bad input, another user's order, backend errors, and timeouts; leak no data or stack traces.
+9. Connect an MCP Client from a `ChatClient` application, ensuring the model receives tool definitions and calls actually reach the server.
+10. Add tests proving both the REST controller and the MCP tool go through the **same service** while preserving separate response contracts.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Kiểm chứng | Điều kiện đạt |
+| Verification | Pass Condition |
 |---|---|
-| Bean graph | Spring tạo tool adapter, service, repository, actor provider và provider chính xác |
-| Tách lớp | Tool không chứa SQL/REST client và service không phụ thuộc `ChatClient` hoặc metadata prompt |
-| Metadata | `tools/list` trả đúng name, description, inputSchema |
-| Kết quả | `tools/call` trả dữ liệu của đơn có quyền và DTO đúng |
-| Phân quyền | Không thể xem đơn người khác dù biết `orderId` |
-| Xử lý lỗi | Không bịa trạng thái khi backend lỗi; input sai bị từ chối |
-| Tích hợp AI | Có dấu vết `ChatClient` → MCP Client → MCP Server → service |
-| Vận hành | Timeout, auth, transport và log được cấu hình phù hợp môi trường |
+| Bean graph | Spring creates tool adapter, service, repository, actor provider, and provider cleanly |
+| Layering | Tool contains no SQL/REST client and service has no dependency on `ChatClient` or prompt metadata |
+| Metadata | `tools/list` returns accurate name, description, inputSchema |
+| Results | `tools/call` returns data for authorized orders using the right DTO |
+| Authorization | Cannot view another user's order even if `orderId` is known |
+| Error handling | Does not fabricate status on backend failure; invalid input is rejected |
+| AI integration | Trace shows `ChatClient` → MCP Client → MCP Server → service |
+| Operations | Timeouts, auth, transport, and logging configured appropriately for the environment |
 
-## 18. Những nguyên tắc nên giữ khi mở rộng nhiều tools
+## 18. Principles to Keep When Scaling to Many Tools
 
-Khi công bố thêm `search_orders`, `get_return_policy` hoặc `request_order_cancellation`:
+When exposing additional tools like `search_orders`, `get_return_policy`, or `request_order_cancellation`:
 
-- Chia tool adapter theo miền nghiệp vụ hoặc nhóm hành động; giữ tên, mô tả và schema nhất quán.
-- Cho service quyết định chính sách, transaction và quyền, không lặp code trong từng tool.
-- Dùng DTO riêng cho kết quả; không cho mô hình thấy entity nội bộ.
-- Tool đọc và tool ghi cần ranh giới khác nhau. Tool ghi có thể đòi xác nhận, khóa/idempotency và ghi audit.
-- Nếu có tool hoạt động với hệ thống bên ngoài, bảo vệ credential và giới hạn retry theo tính chất thao tác.
-- Tái sử dụng Spring beans singleton khi chúng stateless/thread-safe; không tích lũy identity hay request state trong fields.
-- Với nhiều MCP Servers, quản lý tool name collisions và cơ chế chọn server.
-- Khi service thay đổi hợp đồng, đánh giá tác động tới tool schema, output và các client đã tích hợp.
-- Thay đổi metadata có thể khiến mô hình chọn tool khác; nên chạy lại bộ thử nghiệm chọn tool sau mỗi lần chỉnh tên/mô tả.
+- Group tool adapters by business domain or action group; keep names, descriptions, and schemas consistent.
+- Let services decide policies, transactions, and permissions; avoid duplicating code across tools.
+- Use dedicated DTOs for results; never expose internal entities to the model.
+- Read tools and write tools require distinct boundaries. Write tools may demand confirmation, locks/idempotency, and audit trails.
+- For tools interacting with external systems, protect credentials and bound retries according to operation semantics.
+- Reuse singleton Spring beans when stateless/thread-safe; never accumulate identity or request state in fields.
+- With multiple MCP Servers, manage tool name collisions and server selection logic.
+- When service contracts change, evaluate impacts on tool schemas, outputs, and integrated clients.
+- Metadata changes can alter model tool selection; re-run tool-selection tests after editing names/descriptions.
 
-## Checklist trước khi bàn giao MCP Server tool
+## Checklist Before Delivering an MCP Server Tool
 
-- [ ] `@Tool` nằm trên object được Spring quản lý hoặc được cấu hình chủ đích, không tạo tùy tiện ngoài DI.
-- [ ] `ToolCallbackProvider` đăng ký đúng object và không trùng tên callback.
-- [ ] Tool chỉ làm adapter; logic nghiệp vụ, transaction và quyền nằm trong service/backend.
-- [ ] Dependency của adapter/service được inject bằng constructor rõ ràng.
-- [ ] `@ToolParam` và JSON input schema được kiểm tra từ `tools/list`.
-- [ ] Method tool xác minh đầu vào, server/backend xác thực danh tính và phân quyền theo tài nguyên.
-- [ ] Không lưu principal/token của từng request trong singleton bean.
-- [ ] Kết quả trả DTO không chứa entity/PII/bí mật ngoài phạm vi.
-- [ ] Error mapping không biến lỗi thành kết quả thành công giả.
-- [ ] Tên tool ổn định, không xung đột với công cụ khác trong host.
-- [ ] MCP Client tương thích protocol revision và transport với server.
-- [ ] `ChatClient` có provider phù hợp và log/traces xác nhận callback thật sự chạy.
-- [ ] Unit test/service test, MCP integration test và trường hợp thiếu quyền/timeout đã được thiết kế.
-- [ ] Transaction, cache, context propagation và hành vi cạnh tranh đã được kiểm tra khi cần.
-- [ ] Không ghi access token, thông tin đơn hàng nhạy cảm hoặc stack trace nội bộ ra tool result/log công khai.
+- [ ] `@Tool` resides on a Spring-managed or intentionally configured object, not instantiated ad hoc outside DI.
+- [ ] `ToolCallbackProvider` registers the exact object with no duplicate callback names.
+- [ ] The tool acts solely as an adapter; business logic, transactions, and permissions live in the service/backend.
+- [ ] Adapter/service dependencies are injected via explicit constructors.
+- [ ] `@ToolParam` and JSON input schema are verified via `tools/list`.
+- [ ] Tool method validates inputs; server/backend authenticates identity and authorizes per resource.
+- [ ] No per-request principal/token is stored in a singleton bean.
+- [ ] Returned DTOs contain no entities, PII, or out-of-scope secrets.
+- [ ] Error mapping never turns failures into fake success results.
+- [ ] Tool names are stable and do not collide with other tools in the host.
+- [ ] MCP Client matches the server's protocol revision and transport.
+- [ ] `ChatClient` has the proper provider and logs/traces confirm callbacks actually run.
+- [ ] Unit/service tests, MCP integration tests, and unauthorized/timeout cases are covered.
+- [ ] Transactions, caching, context propagation, and concurrency behavior have been verified where needed.
+- [ ] Access tokens, sensitive order details, or internal stack traces are never written to tool results or public logs.
 
-## Kết luận
+## Conclusion
 
-Để kết nối công cụ với Spring bean và lớp dịch vụ nghiệp vụ trong `SPRING_AI_MCP`, hãy dùng **tool adapter mỏng** nhận metadata từ `@Tool`/`@ToolParam` và được đăng ký qua `ToolCallbackProvider`. Tool adapter ủy quyền cho **Spring service do container quản lý**, nơi đặt business rule, transaction và authorization; repository/gateway truy cập dữ liệu. MCP Server đảm nhận giao thức và transport, còn MCP Client/`ChatClient` phía host điều phối việc mô hình chọn tool.
+To connect tools with Spring beans and business service classes in `SPRING_AI_MCP`, use a **thin tool adapter** carrying metadata from `@Tool`/`@ToolParam` and registered via `ToolCallbackProvider`. The tool adapter delegates to a **container-managed Spring service**, where business rules, transactions, and authorization reside; repositories/gateways access data. The MCP Server handles protocol and transport, while the host-side MCP Client/`ChatClient` orchestrates model tool selection.
 
-Bằng cách kiểm chứng lần lượt Spring beans, tool metadata, `tools/list`, `tools/call`, quyền tài nguyên và vòng `ChatClient`, đội phát triển có thể tái sử dụng nghiệp vụ hiện có để xây công cụ AI đúng hợp đồng, có thể bảo trì và đủ căn cứ để triển khai.
+By verifying Spring beans, tool metadata, `tools/list`, `tools/call`, resource permissions, and the `ChatClient` loop step by step, development teams can reuse existing business logic to build contract-accurate, maintainable, production-ready AI tools.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, `ToolCallbackProvider` và đăng ký tool.
-- [Spring AI — MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): MCP Server/Client và khả năng tương tác.
-- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): cấu hình và công bố MCP tools.
-- [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html): Spring beans và constructor injection.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): proxy và `@Transactional`.
-- [MCP Specification — Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools): tool metadata, listing và calling.
-- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): Java APIs và transport theo phiên bản.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `@ToolParam`, `ToolCallbackProvider`, and tool registration.
+- [Spring AI — MCP Overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html): MCP Server/Client and interoperability.
+- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): configuration and publishing MCP tools.
+- [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html): Spring beans and constructor injection.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): proxies and `@Transactional`.
+- [MCP Specification — Tools](https://modelcontextprotocol.io/specification/2025-06-18/server/tools): tool metadata, listing, and calling.
+- [MCP Java SDK](https://java.sdk.modelcontextprotocol.io/): Java APIs and transports by version.
 
-**Ghi chú phiên bản:** Tên annotation, builder, starter, schema handling và transport properties cần đối chiếu Spring AI BOM, MCP Java SDK và MCP protocol revision thực tế. Các đoạn code trong bài trình bày ranh giới tích hợp và các mảnh cần thiết; muốn chạy hoàn chỉnh phải bổ sung implementation repository, authenticated actor provider, dependency security/transaction và cấu hình phù hợp hệ thống.
+**Version note:** Annotation names, builders, starters, schema handling, and transport properties must be cross-checked against your actual Spring AI BOM, MCP Java SDK, and MCP protocol revision. Code snippets in this lesson illustrate integration boundaries and essential pieces; running a complete system requires adding repository implementations, an authenticated actor provider, security/transaction dependencies, and environment-appropriate configuration.

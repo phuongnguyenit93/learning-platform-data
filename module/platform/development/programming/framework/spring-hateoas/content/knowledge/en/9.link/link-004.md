@@ -1,95 +1,95 @@
-# title của link
+# Link title
 
-Một API có thể trả về liên kết `orders` để client quay lại danh sách đơn hàng. Relation `orders` cho biết liên kết có ý nghĩa gì trong hợp đồng API, còn `href` cho biết đích cần truy cập. Tuy nhiên, khi hiển thị liên kết cho người dùng, một nhãn dễ hiểu như “Danh sách đơn hàng” sẽ hữu ích hơn tên relation kỹ thuật. Spring HATEOAS cho phép gắn metadata `title` vào một `Link` để cung cấp gợi ý văn bản này.
+An API may return an `orders` link so the client can navigate back to the order list. The `orders` relation indicates what the link means in the API contract, while `href` indicates the target to access. However, when displaying links to users, a human-friendly label such as “Order list” is more helpful than a technical relation name. Spring HATEOAS lets you attach `title` metadata to a `Link` to provide this text hint.
 
-`title` là thuộc tính tùy chọn, mang thông tin mô tả dễ đọc về liên kết. Nó giúp client hoặc công cụ tiêu thụ API hiểu thêm về đích liên kết, nhưng không thay thế `rel`, `href` hay affordance. Trong Spring HATEOAS, có thể tạo title bằng `withTitle(...)` và đọc lại bằng `getTitle()`.
+`title` is an optional attribute carrying human-readable descriptive information about the link. It helps clients or API consumers understand more about the link target, but it does not replace `rel`, `href`, or affordances. In Spring HATEOAS, you can set the title with `withTitle(...)` and read it back with `getTitle()`.
 
-## title của link là gì?
+## What is a link title?
 
-Trong mô hình liên kết Web, một link thường có đích (`href`) và quan hệ (`rel`). Ngoài hai thành phần đó, link có thể mang metadata bổ sung như tiêu đề, kiểu media, ngôn ngữ của đích hoặc tên dùng để phân biệt liên kết.
+In the Web Linking model, a link typically has a target (`href`) and a relation (`rel`). Beyond those two components, a link can carry additional metadata such as a title, media type, target language, or a name used to distinguish links.
 
-`title` là một nhãn văn bản ngắn, dễ đọc, mô tả liên kết. Ví dụ:
+`title` is a short, human-readable text label describing the link. For example:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| `rel` | `orders` | Liên kết có quan hệ “danh sách đơn hàng” với resource hiện tại. |
-| `href` | `/api/orders` | URI mà client có thể truy cập. |
-| `title` | `Danh sách đơn hàng` | Nhãn thân thiện để mô tả liên kết với người đọc hoặc client. |
-| `type` | `application/hal+json` | Gợi ý media type của tài nguyên đích nếu được khai báo. |
+| `rel` | `orders` | The link has an “order list” relationship with the current resource. |
+| `href` | `/api/orders` | The URI that the client can access. |
+| `title` | `Order list` | A friendly label describing the link to readers or clients. |
+| `type` | `application/hal+json` | Media type hint for the target resource if declared. |
 
-Trong HTTP Web Linking, thuộc tính `title` được định nghĩa như một tham số mô tả mang thông tin dễ đọc cho link. HAL cũng cho phép đối tượng link chứa trường `title`. Spring HATEOAS cung cấp API để tạo và tuần tự hóa metadata đó.
+In HTTP Web Linking, the `title` attribute is defined as a descriptive parameter carrying human-readable information for the link. HAL also allows link objects to contain a `title` field. Spring HATEOAS provides APIs to build and serialize that metadata.
 
-Ví dụ HAL:
+HAL example:
 
 ```json
 {
   "_links": {
     "orders": {
       "href": "https://api.example.com/api/orders",
-      "title": "Danh sách đơn hàng"
+      "title": "Order list"
     }
   }
 }
 ```
 
-Client có thể dùng `title` làm gợi ý nhãn hiển thị. Việc có hiển thị hay không phụ thuộc client; một client có thể dùng relation để chọn biểu tượng hoặc hành vi và dùng title làm nội dung văn bản.
+Clients can use `title` as a display label hint. Whether to display it is up to the client; a client might use the relation to select an icon or behavior and use `title` as the text content.
 
-## Phân biệt title với rel và href
+## Distinguishing title from rel and href
 
-Ba thuộc tính này giải quyết ba câu hỏi khác nhau:
+These three attributes answer three different questions:
 
-- **`rel` – liên kết này có quan hệ gì?** Đây là ngữ nghĩa máy có thể dùng để nhận biết vai trò của link, chẳng hạn `self`, `next`, `orders` hoặc `cancel`.
-- **`href` – cần đi đến đâu?** Đây là URI đích. Client theo liên kết thay vì tự ghép URL từ ID hoặc quy tắc đường dẫn.
-- **`title` – có thể mô tả liên kết bằng lời như thế nào?** Đây là gợi ý văn bản cho con người hoặc client, chẳng hạn “Trang tiếp theo” hay “Hồ sơ khách hàng”.
+- **`rel` – what relationship does this link have?** This is the machine-readable semantics used to recognize the link's role, such as `self`, `next`, `orders`, or `cancel`.
+- **`href` – where should the client go?** This is the target URI. Clients follow the link instead of constructing URLs from IDs or path conventions.
+- **`title` – how can the link be described in words?** This is a text hint for humans or clients, such as “Next page” or “Customer profile”.
 
-Không nên dùng title để quyết định hành vi nghiệp vụ. Client cần dựa vào `rel`, affordance và hợp đồng media type để hiểu hành động; `href` xác định đích. Title có thể thay đổi theo ngôn ngữ hoặc cách diễn đạt mà không làm thay đổi ý nghĩa của relation.
+Do not use `title` to decide business behavior. Clients should rely on `rel`, affordances, and the media type contract to understand actions; `href` determines the target. `title` can change by language or phrasing without changing the meaning of the relation.
 
-Ví dụ, các giá trị sau cùng mô tả một liên kết đến collection đơn hàng:
+For example, the following values describe a link to the order collection:
 
 ```json
 {
   "rel": "orders",
   "href": "/api/orders",
-  "title": "Danh sách đơn hàng"
+  "title": "Order list"
 }
 ```
 
-Nếu đổi title thành “Các đơn hàng của tôi” nhưng relation và đích vẫn giữ nguyên, client vẫn nhận biết link qua `rel="orders"`. Nếu đổi `rel` thành một quan hệ khác, đó là thay đổi ngữ nghĩa của hợp đồng và cần được xem xét như một thay đổi API.
+If `title` changes to “My orders” while the relation and target remain the same, clients still recognize the link via `rel="orders"`. If `rel` changes to another relation, that is a semantic change to the contract and must be treated as an API change.
 
-## Phân biệt title với các thuộc tính link khác
+## Distinguishing title from other link attributes
 
-Spring HATEOAS `Link` có thể mang nhiều metadata. Mỗi thuộc tính có vai trò riêng:
+A Spring HATEOAS `Link` can carry multiple pieces of metadata. Each attribute has its own role:
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 | --- | --- | --- |
-| `rel` | Quan hệ của link với resource hiện tại | `self`, `orders`, `next` |
-| `href` | URI đích | `/api/orders?page=1` |
-| `title` | Mô tả ngắn, dễ đọc về link | `Trang tiếp theo` |
-| `type` | Gợi ý media type của đích | `application/hal+json` |
-| `hreflang` | Ngôn ngữ của representation ở đích | `vi`, `en` |
-| `name` | Tên phân biệt link, hữu ích khi có nhiều link cùng relation | `primary`, `archive` |
-| `deprecation` | URI thông tin về việc link đã bị deprecated | `https://api.example.com/deprecations/orders-v1` |
-| `profile` | URI mô tả profile của representation đích | `https://api.example.com/profiles/order` |
+| `rel` | Relationship of the link to the current resource | `self`, `orders`, `next` |
+| `href` | Target URI | `/api/orders?page=1` |
+| `title` | Short, human-readable description of the link | `Next page` |
+| `type` | Media type hint for the target | `application/hal+json` |
+| `hreflang` | Language of the target representation | `vi`, `en` |
+| `name` | Name distinguishing a link, useful when multiple links share a relation | `primary`, `archive` |
+| `deprecation` | URI with information that the link has been deprecated | `https://api.example.com/deprecations/orders-v1` |
+| `profile` | URI describing the profile of the target representation | `https://api.example.com/profiles/order` |
 
-`title` không thay thế `hreflang`: title là nhãn mô tả link, còn `hreflang` nói về ngôn ngữ của tài nguyên ở đích. Một nhãn tiếng Việt không có nghĩa representation ở đích chắc chắn là tiếng Việt.
+`title` does not replace `hreflang`: `title` is a label describing the link, whereas `hreflang` indicates the language of the target resource. An English label does not mean the target representation is guaranteed to be in English.
 
-`title` cũng không thay thế `type`. Client không nên suy ra media type của tài nguyên đích từ nội dung title. Tương tự, `name` là metadata nhận diện một link trong một số trường hợp; nó không phải văn bản hiển thị cho người dùng.
+`title` also does not replace `type`. Clients should not infer the media type of the target resource from the `title` text. Similarly, `name` is metadata identifying a link in certain cases; it is not display text for users.
 
-## Tạo title bằng Spring HATEOAS
+## Creating title with Spring HATEOAS
 
-Spring HATEOAS cung cấp `Link.withTitle(String)` để tạo một link mới có title. `Link` là kiểu giá trị bất biến; các phương thức `with...` trả về một link với metadata được cập nhật, vì vậy cần giữ kết quả trả về.
+Spring HATEOAS provides `Link.withTitle(String)` to create a new link with a title. `Link` is an immutable value type; the `with...` methods return a link with updated metadata, so you must retain the returned value.
 
-### Tạo link trực tiếp
+### Creating a link directly
 
 ```java
 import org.springframework.hateoas.Link;
 
 Link ordersLink = Link.of("/api/orders")
     .withRel("orders")
-    .withTitle("Danh sách đơn hàng");
+    .withTitle("Order list");
 ```
 
-Link có relation `orders`, đích `/api/orders` và title tiếng Việt. Có thể thêm link này vào model:
+The link has the `orders` relation, target `/api/orders`, and a descriptive title. You can add this link to a model:
 
 ```java
 EntityModel<OrderView> model = EntityModel.of(order,
@@ -97,9 +97,9 @@ EntityModel<OrderView> model = EntityModel.of(order,
     ordersLink);
 ```
 
-Trong ứng dụng thực tế, nên tạo link bằng mapping controller để tránh tự nối URL. Ví dụ tiếp theo dùng `WebMvcLinkBuilder`.
+In real applications, you should create links from controller mappings to avoid concatenating URLs manually. The next example uses `WebMvcLinkBuilder`.
 
-### Tạo title từ mapping controller
+### Creating title from controller mappings
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -107,14 +107,14 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 
 Link ordersLink = linkTo(methodOn(OrderController.class).all())
     .withRel("orders")
-    .withTitle("Danh sách đơn hàng");
+    .withTitle("Order list");
 ```
 
-`linkTo(methodOn(...))` tạo đích dựa trên mapping của controller. `withRel("orders")` gắn ngữ nghĩa quan hệ; `withTitle(...)` bổ sung nhãn. Việc tạo link qua mapping giúp URI theo kịp thay đổi trong cấu hình endpoint.
+`linkTo(methodOn(...))` generates the target based on the controller mapping. `withRel("orders")` attaches the relation semantics; `withTitle(...)` adds the label. Creating links via mappings keeps URIs aligned with endpoint configuration changes.
 
-### Thêm title vào EntityModel
+### Adding title to EntityModel
 
-Một controller có thể tạo title cho các link trong representation:
+A controller can set titles for links in a representation:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -152,24 +152,24 @@ class OrderController {
 
         Link self = linkTo(methodOn(OrderController.class).one(id))
             .withSelfRel()
-            .withTitle("Chi tiết đơn hàng");
+            .withTitle("Order details");
 
         Link collection = linkTo(methodOn(OrderController.class).all())
             .withRel("orders")
-            .withTitle("Danh sách đơn hàng");
+            .withTitle("Order list");
 
         return EntityModel.of(order, self, collection);
     }
 }
 ```
 
-Ví dụ giả định `OrderService.get(...)` trả về `OrderView` và controller có phương thức `all()` cho collection. Title ở đây là metadata của từng link, không phải trường dữ liệu được thêm vào `OrderView`.
+The example assumes `OrderService.get(...)` returns `OrderView` and the controller has an `all()` method for the collection. Here, `title` is metadata on each link, not a data field added to `OrderView`.
 
-## Title trong response HAL
+## Title in HAL responses
 
-Khi ứng dụng trả HAL (`application/hal+json`), title được tuần tự hóa thành thuộc tính `title` bên trong đối tượng link ở `_links`.
+When the application returns HAL (`application/hal+json`), `title` is serialized as the `title` property inside the link object under `_links`.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -178,52 +178,52 @@ Ví dụ response:
   "_links": {
     "self": {
       "href": "https://api.example.com/api/orders/ord-1042",
-      "title": "Chi tiết đơn hàng"
+      "title": "Order details"
     },
     "orders": {
       "href": "https://api.example.com/api/orders",
-      "title": "Danh sách đơn hàng"
+      "title": "Order list"
     }
   }
 }
 ```
 
-Title là metadata tùy chọn. Nếu không đặt title, link vẫn hợp lệ và client vẫn có thể điều hướng qua `href`. Client có thể dùng `rel` làm nhãn dự phòng, hoặc tự tạo nhãn theo quy ước giao diện của nó.
+`title` is optional metadata. If `title` is omitted, the link is still valid and the client can still navigate via `href`. The client can fall back to `rel` as a label, or generate its own label according to its UI conventions.
 
-Không nên giả định mọi media type đều tuần tự hóa link giống HAL. Nếu API hỗ trợ nhiều media type, hãy xem tài liệu của từng định dạng và kiểm thử phản hồi theo `Accept` tương ứng.
+Do not assume every media type serializes links the same way HAL does. If the API supports multiple media types, check each format's documentation and test responses under the corresponding `Accept` header.
 
-## Khi nào nên đặt title?
+## When should you set title?
 
-Title hữu ích khi relation kỹ thuật chưa đủ thân thiện để hiển thị trực tiếp hoặc khi liên kết cần được phân biệt rõ trong một tập hợp nhiều liên kết.
+`title` is useful when a technical relation is not friendly enough to display directly or when links need to be clearly distinguished within a set of multiple links.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- **Điều hướng:** `self` có thể có title “Chi tiết đơn hàng”, còn `orders` có title “Danh sách đơn hàng”.
-- **Phân trang:** link `next` có title “Trang tiếp theo”; link `prev` có title “Trang trước”.
-- **Tài nguyên liên quan:** link `customer` có title “Hồ sơ khách hàng”.
-- **Hành động nghiệp vụ:** link `cancel` có title “Hủy đơn hàng” nếu hành động hiện khả dụng.
-- **Nhiều link cùng relation:** title có thể giúp người đọc phân biệt đích như “Tài liệu hướng dẫn” và “Tài liệu lưu trữ”, trong khi relation và `name` được xác định theo hợp đồng phù hợp.
+- **Navigation:** `self` can have the title “Order details”, while `orders` has the title “Order list”.
+- **Pagination:** the `next` link has the title “Next page”; the `prev` link has the title “Previous page”.
+- **Related resources:** the `customer` link has the title “Customer profile”.
+- **Business actions:** the `cancel` link has the title “Cancel order” if the action is currently available.
+- **Multiple links with the same relation:** `title` can help readers distinguish targets such as “Guide documentation” and “Archived documentation”, while the relation and `name` are defined according to the appropriate contract.
 
-Không cần đặt title cho mọi link. Nếu relation đã rõ và client không có nhu cầu hiển thị nhãn, có thể bỏ qua thuộc tính này. Thêm title không làm link có khả năng mới và cũng không thay thế affordance khi client cần biết HTTP method, kiểu nội dung hoặc trường đầu vào.
+You do not need to set `title` on every link. If the relation is already clear and clients have no need to display labels, this attribute can be omitted. Adding `title` does not grant a link new capabilities and does not replace affordances when clients need to know the HTTP method, content type, or input fields.
 
-## Viết title ngắn gọn và nhất quán
+## Writing concise and consistent titles
 
-Title nên mô tả đích hoặc mục đích của liên kết bằng ngôn ngữ rõ ràng. Một số nguyên tắc:
+A title should describe the link's target or purpose in clear language. Some principles:
 
-1. **Ngắn và có nghĩa:** dùng “Danh sách đơn hàng” thay cho câu dài giải thích toàn bộ nghiệp vụ.
-2. **Mô tả đúng đích:** link `customer` nên có title nói về hồ sơ khách hàng, không đặt tên theo một thao tác không liên quan.
-3. **Nhất quán:** cùng một relation nên có cách diễn đạt thống nhất giữa các endpoint.
-4. **Không nhúng dữ liệu nhạy cảm:** tránh đưa email, số điện thoại, token hoặc thông tin riêng tư vào title.
-5. **Không mã hóa logic vào văn bản:** client không nên phân tích chuỗi title để xác định trạng thái hay quyền.
-6. **Có thể bản địa hóa:** nếu API phục vụ nhiều ngôn ngữ, title nên được tạo theo locale đã thỏa thuận.
+1. **Short and meaningful:** use “Order list” instead of a long sentence explaining the entire workflow.
+2. **Accurately describe the target:** a `customer` link should have a title about the customer profile, not an unrelated operation.
+3. **Consistent:** the same relation should use consistent phrasing across endpoints.
+4. **Do not embed sensitive data:** avoid putting emails, phone numbers, tokens, or private information into `title`.
+5. **Do not encode logic into text:** clients should not parse title strings to determine state or permissions.
+6. **Localizable:** if the API serves multiple languages, `title` should be generated according to the agreed locale.
 
-Title là văn bản hiển thị hoặc gợi ý cho người dùng, vì vậy cần tránh nội dung gây hiểu nhầm. Nếu link chỉ khả dụng với một số trạng thái, hãy chỉ phát link khi phù hợp và để server kiểm tra lại quyền cùng điều kiện nghiệp vụ khi nhận request.
+`title` is display text or a hint for users, so avoid misleading content. If a link is only available in certain states, emit the link only when appropriate and let the server re-verify permissions and business rules when receiving the request.
 
-## Bản địa hóa title
+## Localizing title
 
-Spring HATEOAS không tự dịch title theo ngôn ngữ người dùng. Ứng dụng có thể dùng `MessageSource` của Spring để lấy nhãn theo locale rồi truyền vào `withTitle(...)`.
+Spring HATEOAS does not automatically translate `title` according to the user's language. The application can use Spring's `MessageSource` to look up a label by locale and pass it to `withTitle(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 Link ordersLink = linkTo(methodOn(OrderController.class).all())
@@ -234,7 +234,7 @@ Link ordersLink = linkTo(methodOn(OrderController.class).all())
         locale));
 ```
 
-Trong đó `messageSource` là bean `MessageSource` và `locale` là ngôn ngữ đã được xác định cho request. Các bundle thông điệp có thể khai báo:
+Here, `messageSource` is a `MessageSource` bean and `locale` is the language resolved for the request. Message bundles can declare:
 
 ```properties
 # messages_vi.properties
@@ -246,63 +246,63 @@ api.link.orders=Danh sách đơn hàng
 api.link.orders=Order list
 ```
 
-Nên dùng cùng chính sách locale cho toàn bộ title trong một response. Nếu server thương lượng ngôn ngữ qua `Accept-Language`, hãy đảm bảo response và cache xử lý header `Vary: Accept-Language` phù hợp để không dùng nhầm nhãn giữa các ngôn ngữ.
+Apply the same locale policy to all titles in a single response. If the server negotiates language via `Accept-Language`, make sure responses and caches handle the `Vary: Accept-Language` header properly so labels are not mixed up across languages.
 
-`hreflang` là metadata khác, dùng để mô tả ngôn ngữ của tài nguyên đích. Nó không tự động quyết định ngôn ngữ của title và không thay thế việc bản địa hóa chuỗi.
+`hreflang` is separate metadata used to describe the language of the target resource. It does not automatically determine the language of `title` and does not replace string localization.
 
-## Kiểm thử title của link
+## Testing link title
 
-Kiểm thử nên xác nhận title được đưa vào đúng relation và được serialize theo media type đã công bố. Với MockMvc và HAL:
+Tests should verify that `title` is included on the right relation and serialized according to the published media type. With MockMvc and HAL:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
         .accept(MediaType.parseMediaType("application/hal+json")))
     .andExpect(status().isOk())
     .andExpect(jsonPath("$._links.self.title")
-        .value("Chi tiết đơn hàng"))
+        .value("Order details"))
     .andExpect(jsonPath("$._links.orders.title")
-        .value("Danh sách đơn hàng"));
+        .value("Order list"));
 ```
 
-Có thể kiểm tra ở mức unit test khi tạo link:
+You can test link creation at the unit test level:
 
 ```java
 Link link = Link.of("/api/orders")
     .withRel("orders")
-    .withTitle("Danh sách đơn hàng");
+    .withTitle("Order list");
 
 assertThat(link.getRel().value()).isEqualTo("orders");
 assertThat(link.getHref()).isEqualTo("/api/orders");
-assertThat(link.getTitle()).isEqualTo("Danh sách đơn hàng");
+assertThat(link.getTitle()).isEqualTo("Order list");
 ```
 
-Ngoài giá trị title, cần xác nhận `href` và `rel` vẫn đúng. Kiểm thử title riêng lẻ không chứng minh liên kết dẫn đến đúng tài nguyên.
+Beyond the `title` value, verify that `href` and `rel` remain correct. Testing `title` alone does not prove the link points to the right resource.
 
-Nếu title được bản địa hóa, kiểm thử ít nhất một locale khác để bảo đảm chuỗi thay đổi đúng nhưng relation và đích link vẫn giữ nguyên. Nếu title không được cấu hình, kiểm tra client vẫn xử lý link thiếu trường `title` bình thường.
+If `title` is localized, test at least one other locale to ensure the string changes properly while the relation and link target remain unchanged. If `title` is not configured, check that clients still handle links missing the `title` field normally.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng title thay cho `rel` | Client không có relation ổn định để nhận biết ngữ nghĩa link. | Giữ relation có ý nghĩa; title chỉ bổ sung nhãn dễ đọc. |
-| Dùng title thay cho `href` | Client không biết URI đích cần truy cập. | Cung cấp `href` hợp lệ và dùng title làm metadata. |
-| Phân tích chuỗi title để quyết định hành động | Thay đổi ngôn ngữ hoặc cách diễn đạt có thể làm client hỏng. | Dựa vào `rel`, affordance và media type. |
-| Gắn title quá dài hoặc mơ hồ | Nhãn khó đọc và không giúp phân biệt liên kết. | Dùng cụm từ ngắn mô tả đúng đích hoặc hành động. |
-| Nghĩ `hreflang` là ngôn ngữ của title | Client có thể hiểu sai ngôn ngữ của representation đích. | Bản địa hóa title riêng; dùng `hreflang` cho ngôn ngữ tài nguyên đích. |
-| Không giữ kết quả `withTitle(...)` | Title không được gắn vào link được trả về. | Gán link trả về từ chuỗi `with...` vì `Link` là immutable. |
-| Giả định mọi media type đều có title | Client phụ thuộc vào metadata không có trong định dạng đang dùng. | Kiểm thử từng media type và xem title là tùy chọn. |
+| Using `title` instead of `rel` | Clients lack a stable relation to identify link semantics. | Keep meaningful relations; `title` only adds a readable label. |
+| Using `title` instead of `href` | Clients do not know the target URI to access. | Provide a valid `href` and use `title` as metadata. |
+| Parsing `title` strings to decide actions | Language or wording changes can break clients. | Rely on `rel`, affordances, and media types. |
+| Setting overly long or vague titles | Labels are hard to read and do not help distinguish links. | Use short phrases accurately describing the target or action. |
+| Thinking `hreflang` is the language of `title` | Clients may misunderstand the language of the target representation. | Localize `title` separately; use `hreflang` for the target resource's language. |
+| Not keeping the result of `withTitle(...)` | The title is not attached to the returned link. | Assign the link returned from the `with...` chain because `Link` is immutable. |
+| Assuming every media type includes `title` | Clients depend on metadata absent in the active format. | Test each media type and treat `title` as optional. |
 
-## Ghi nhớ
+## Key takeaways
 
-- `title` là metadata tùy chọn, cung cấp nhãn văn bản dễ đọc cho một link.
-- `rel` mô tả ngữ nghĩa quan hệ; `href` là đích; `title` là gợi ý mô tả cho người đọc hoặc client.
-- Spring HATEOAS hỗ trợ tạo title bằng `Link.withTitle(...)` và đọc bằng `getTitle()`.
-- Với HAL, title xuất hiện trong đối tượng link bên dưới `_links`.
-- Title không thay thế affordance, không quyết định quyền và không nên được dùng để phân tích logic nghiệp vụ.
-- Bản địa hóa title qua `MessageSource` nếu API phục vụ nhiều locale; `hreflang` mô tả ngôn ngữ của đích.
-- Kiểm thử title cùng `rel`, `href` và media type để bảo vệ hợp đồng hypermedia.
+- `title` is optional metadata providing a human-readable text label for a link.
+- `rel` describes the relationship semantics; `href` is the target; `title` is a descriptive hint for readers or clients.
+- Spring HATEOAS supports setting a title with `Link.withTitle(...)` and reading it with `getTitle()`.
+- With HAL, `title` appears inside the link object under `_links`.
+- `title` does not replace affordances, does not determine permissions, and should not be parsed for business logic.
+- Localize `title` via `MessageSource` if the API serves multiple locales; `hreflang` describes the language of the target.
+- Test `title` alongside `rel`, `href`, and the media type to protect the hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – Link](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html)

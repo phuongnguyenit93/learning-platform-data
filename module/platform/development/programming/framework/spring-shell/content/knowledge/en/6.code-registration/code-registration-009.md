@@ -1,48 +1,48 @@
-# Đọc tham số từ ngữ cảnh của một lệnh khai báo bằng mã
+# Reading Parameters from the Context of a Programmatically Declared Command
 
-Trong Spring Shell, một command có thể được tạo bằng annotation hoặc bằng API lập trình. Với cách khai báo bằng mã, ứng dụng tạo một bean kiểu Command, mô tả tên lệnh, argument, option và hành vi thực thi bằng Command.Builder. Khi người dùng gọi lệnh, Spring Shell truyền một CommandContext vào hàm thực thi. CommandContext chứa dữ liệu của lần gọi hiện tại, nhờ đó command có thể đọc tham số mà không cần tự phân tích chuỗi lệnh.
+In Spring Shell, a command can be created with annotations or via a programmatic API. With programmatic declaration, the application creates a bean of type Command, describing the command name, arguments, options, and execution behavior using Command.Builder. When the user invokes the command, Spring Shell passes a CommandContext into the execution handler. CommandContext contains data for the current invocation so the command can read parameters without parsing the command string itself.
 
-Bài học này tập trung vào cách khai báo argument và option cho một command bằng builder, sau đó lấy giá trị của chúng qua CommandContext. Ở mô hình annotation, Spring Shell bind tham số vào các tham số của phương thức command; ở mô hình lập trình, callback nhận một CommandContext và chủ động đọc giá trị cần dùng. Đây là kỹ năng quan trọng khi xây dựng CLI cho các thao tác triển khai, xuất báo cáo, quản trị dữ liệu hoặc các tác vụ tự động. Command có thể tiếp nhận đầu vào từ dòng lệnh, kiểm tra giá trị rồi chuyển dữ liệu đã chuẩn hóa cho service nghiệp vụ.
+This lesson focuses on declaring arguments and options for a command using the builder and then retrieving their values through CommandContext. In the annotation model, Spring Shell binds parameters onto method arguments; in the programmatic model, the callback receives a CommandContext and explicitly reads the values it needs. This is an essential skill when building CLIs for deployments, report generation, data administration, or automated tasks. A command can accept command-line input, validate values, and forward normalized data to a business service.
 
-## 1. Luồng dữ liệu của command khai báo bằng mã
+## 1. Data Flow of a Programmatically Declared Command
 
-Với command khai báo bằng mã, phần định nghĩa và phần đọc tham số là hai giai đoạn liên quan nhưng khác nhau:
+For programmatically declared commands, definition and parameter reading are two related but distinct stages:
 
-1. Khi ứng dụng khởi động, bean Command mô tả cấu trúc command: tên, mô tả, argument, option và hàm thực thi.
-2. Spring Shell đưa command vào CommandRegistry.
-3. Khi người dùng chạy command, parser phân tích dòng lệnh và tạo ParsedInput.
-4. Framework tạo CommandContext cho lần gọi, chứa ParsedInput cùng các dịch vụ hỗ trợ.
-5. Hàm execute nhận CommandContext, lấy argument/option và gọi nghiệp vụ.
+1. At application startup, the Command bean describes the command structure: name, description, arguments, options, and execution handler.
+2. Spring Shell registers the command into CommandRegistry.
+3. When the user runs the command, the parser parses the command line and creates ParsedInput.
+4. The framework creates a CommandContext for the invocation, containing ParsedInput along with supporting services.
+5. The execute handler receives CommandContext, retrieves arguments/options, and calls business logic.
 
 ~~~mermaid
 flowchart TD
     A[Command bean] --> B[CommandRegistry]
-    C[Người dùng nhập command] --> D[CommandParser]
+    C[User enters command] --> D[CommandParser]
     D --> E[ParsedInput]
     B --> F[CommandExecutor]
     E --> F
     F --> G[CommandContext]
-    G --> H[Hàm execute]
-    H --> I[Đọc argument và option]
-    I --> J[Service nghiệp vụ]
-    J --> K[Kết quả hoặc output]
+    G --> H[execute handler]
+    H --> I[Read arguments and options]
+    I --> J[Business service]
+    J --> K[Result or output]
 ~~~
 
-Điểm cần nhớ là CommandContext đại diện cho dữ liệu của một lần thực thi. Không cần tạo context bằng tay trong command bean. Framework truyền context vào callback khi command được gọi; chỉ đọc context trong phạm vi lần gọi đó và không lưu nó làm trạng thái dùng chung của bean.
+Remember that CommandContext represents data for a single execution. Do not manually instantiate context inside a command bean. The framework passes context into the callback when the command is invoked; read context only within that invocation's scope and never store it as shared bean state.
 
-## 2. Khai báo argument và option trong Command.Builder
+## 2. Declaring Arguments and Options in Command.Builder
 
-Trong Spring Shell 4.x, command lập trình được định nghĩa bằng Command.Builder. Hai kiểu mô tả tham số là CommandArgument và CommandOption:
+In Spring Shell 4.x, programmatic commands are defined with Command.Builder. The two parameter descriptors are CommandArgument and CommandOption:
 
-- CommandArgument mô tả argument theo vị trí. Mỗi argument có index, mô tả, giá trị mặc định, kiểu dữ liệu và tùy chọn variadic.
-- CommandOption mô tả option có tên. Mỗi option có thể có shortName, longName, mô tả, trạng thái required, giá trị mặc định và kiểu dữ liệu.
+- CommandArgument describes positional arguments. Each argument has an index, description, default value, data type, and an optional variadic flag.
+- CommandOption describes named options. Each option can have a shortName, longName, description, required status, default value, and data type.
 
-Có thể tạo các mô tả này bằng builder tĩnh with():
+You can create these descriptors using the static with() builder:
 
 ~~~java
 CommandArgument period = CommandArgument.with()
         .index(0)
-        .description("Kỳ báo cáo")
+        .description("Report period")
         .defaultValue("monthly")
         .type(String.class)
         .build();
@@ -50,43 +50,43 @@ CommandArgument period = CommandArgument.with()
 CommandOption format = CommandOption.with()
         .shortName('f')
         .longName("format")
-        .description("Định dạng báo cáo")
+        .description("Report format")
         .defaultValue("csv")
         .type(String.class)
         .build();
 ~~~
 
-Argument index bắt đầu từ 0. Vì vậy, argument đầu tiên được đọc bằng getArgumentByIndex(0), argument thứ hai bằng getArgumentByIndex(1). Option được tìm bằng tên ngắn hoặc tên dài, không phụ thuộc vị trí mà người dùng đặt option trên dòng lệnh.
+Argument indices start at 0. Thus, the first argument is read with getArgumentByIndex(0), and the second with getArgumentByIndex(1). Options are looked up by short name or long name, regardless of where the user places the option on the command line.
 
-Command.Builder nhận danh sách các mô tả này qua arguments(...) và options(...). Khi command được đăng ký, các metadata này giúp Spring Shell hiểu cú pháp, trợ giúp và cách phân tích đầu vào.
+Command.Builder accepts these descriptors via arguments(...) and options(...). Once the command is registered, this metadata helps Spring Shell understand syntax, help output, and input parsing.
 
-Trong Spring application context, Spring Shell mặc định đưa các bean kiểu Command vào CommandRegistry. Vì vậy, command lập trình thường được tạo bằng một phương thức @Bean; registry và bộ thực thi sẽ sử dụng command đó khi người dùng gọi tên lệnh.
+In a Spring application context, Spring Shell automatically places beans of type Command into CommandRegistry by default. Thus, programmatic commands are usually created by a @Bean method; the registry and executor use that command when the user invokes its name.
 
-## 3. CommandContext cung cấp những gì?
+## 3. What Does CommandContext Provide?
 
-Trong Spring Shell 4.x, CommandContext là một record chứa thông tin runtime của command hiện tại:
+In Spring Shell 4.x, CommandContext is a record holding runtime details of the current command:
 
-| Thành phần | Kiểu | Công dụng |
+| Member | Type | Purpose |
 |---|---|---|
-| parsedInput() | ParsedInput | Toàn bộ kết quả phân tích dòng lệnh |
-| commandRegistry() | CommandRegistry | Tập command đã đăng ký trong ứng dụng |
-| outputWriter() | PrintWriter | Ghi nội dung ra shell |
-| inputReader() | InputReader | Đọc thêm dữ liệu do người dùng nhập trong lúc command chạy |
+| parsedInput() | ParsedInput | Complete parsed command-line result |
+| commandRegistry() | CommandRegistry | Set of registered commands in the application |
+| outputWriter() | PrintWriter | Writes content to the shell |
+| inputReader() | InputReader | Reads additional user input while the command runs |
 
-CommandContext còn có các phương thức tiện ích để tìm tham số:
+CommandContext also provides convenience methods for looking up parameters:
 
-| Phương thức | Cách tìm |
+| Method | Lookup Strategy |
 |---|---|
-| getArgumentByIndex(int index) | Lấy argument theo index, bắt đầu từ 0 |
-| getOptionByLongName(String longName) | Lấy option theo tên dài |
-| getOptionByShortName(char shortName) | Lấy option theo ký tự tên ngắn |
-| getOptionByName(String optionName) | Lấy option theo tên ngắn hoặc tên dài |
+| getArgumentByIndex(int index) | Gets argument by index, starting from 0 |
+| getOptionByLongName(String longName) | Gets option by long name |
+| getOptionByShortName(char shortName) | Gets option by short name character |
+| getOptionByName(String optionName) | Gets option by short or long name |
 
-Các phương thức tra cứu argument và option có thể trả về null nếu không tìm thấy. Vì vậy, command cần kiểm tra kết quả trước khi đọc value().
+Argument and option lookup methods may return null if not found. Therefore, commands should check the result before reading value().
 
-## 4. Đọc argument theo vị trí
+## 4. Reading Positional Arguments
 
-getArgumentByIndex() trả về một CommandArgument. Giá trị người dùng nhập được lấy qua value(); mô tả và giá trị mặc định có thể đọc qua description() và defaultValue().
+getArgumentByIndex() returns a CommandArgument. The user-supplied value is retrieved via value(); description and default value can be read via description() and defaultValue().
 
 ~~~java
 CommandArgument periodArgument = context.getArgumentByIndex(0);
@@ -96,7 +96,7 @@ String period = periodArgument == null
         : periodArgument.value();
 ~~~
 
-Đoạn mã trên minh họa cách đọc argument đầu tiên. Trong command thực tế, nên xử lý cả trường hợp value rỗng hoặc null và dùng defaultValue đã khai báo nếu cần:
+The snippet above illustrates reading the first argument. In real commands, handle blank or null values as well and fall back to the declared defaultValue if needed:
 
 ~~~java
 private static String argumentValue(
@@ -119,11 +119,11 @@ private static String argumentValue(
 }
 ~~~
 
-Đối với argument variadic, metadata của CommandArgument có thể đánh dấu variadic=true. Khi cần nhiều giá trị, hãy khai báo rõ điều đó trong command và kiểm tra cách phân phối các argument theo index. Không nên tự giả định mọi argument còn lại đều thuộc cùng một tham số nếu command có nhiều argument được mô tả riêng.
+For variadic arguments, CommandArgument metadata can mark variadic=true. When multiple values are needed, declare this explicitly on the command and verify how arguments are distributed by index. Do not assume all remaining arguments belong to a single parameter if the command declares multiple distinct arguments.
 
-## 5. Đọc option theo tên
+## 5. Reading Named Options
 
-Option được đọc theo tên thay vì vị trí. Ví dụ, với option có tên dài format và tên ngắn f, có thể dùng một trong ba cách:
+Options are read by name rather than position. For example, for an option with long name format and short name f, you can use any of three methods:
 
 ~~~java
 CommandOption byLongName = context.getOptionByLongName("format");
@@ -131,7 +131,7 @@ CommandOption byShortName = context.getOptionByShortName('f');
 CommandOption byEitherName = context.getOptionByName("format");
 ~~~
 
-CommandOption cung cấp value() để lấy giá trị runtime, defaultValue() để lấy giá trị mặc định được khai báo, required() để biết option có bắt buộc hay không và type() để đọc kiểu dữ liệu đã mô tả.
+CommandOption provides value() for the runtime value, defaultValue() for the declared default, required() to check whether the option is mandatory, and type() to read the declared data type.
 
 ~~~java
 private static String optionValue(
@@ -154,11 +154,11 @@ private static String optionValue(
 }
 ~~~
 
-Khi lấy option, truyền tên thuần như format hoặc ký tự f. Không truyền chuỗi có tiền tố -- hoặc -. Nếu dùng getOptionByShortName(), đối số phải là một ký tự char.
+When retrieving an option, pass the bare name such as format or the character f. Do not pass strings with `--` or `-` prefixes. When calling getOptionByShortName(), the argument must be a char.
 
-## 6. Ví dụ hoàn chỉnh: command tạo báo cáo
+## 6. Complete Example: A Report Generation Command
 
-Ví dụ sau khai báo command report bằng một bean Command. Người dùng có thể truyền kỳ báo cáo theo vị trí và chọn định dạng hoặc chế độ chạy thử bằng option:
+The following example declares a report command as a Command bean. Users can pass the report period positionally and pick a format or dry-run mode using options:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -174,11 +174,11 @@ class ReportCommandConfiguration {
     Command reportCommand(ReportService reportService) {
         return Command.builder()
                 .name("report")
-                .description("Tạo báo cáo theo kỳ")
+                .description("Generate report by period")
                 .arguments(
                         CommandArgument.with()
                                 .index(0)
-                                .description("Kỳ báo cáo")
+                                .description("Report period")
                                 .defaultValue("monthly")
                                 .type(String.class)
                                 .build()
@@ -187,14 +187,14 @@ class ReportCommandConfiguration {
                         CommandOption.with()
                                 .shortName('f')
                                 .longName("format")
-                                .description("Định dạng csv hoặc json")
+                                .description("Format: csv or json")
                                 .defaultValue("csv")
                                 .type(String.class)
                                 .build(),
                         CommandOption.with()
                                 .shortName('d')
                                 .longName("dry-run")
-                                .description("Chỉ mô phỏng, không ghi dữ liệu")
+                                .description("Simulate only, do not write data")
                                 .defaultValue("false")
                                 .type(Boolean.class)
                                 .build()
@@ -216,7 +216,7 @@ class ReportCommandConfiguration {
 
                     if (!format.equals("csv") && !format.equals("json")) {
                         throw new IllegalArgumentException(
-                                "Định dạng chỉ hỗ trợ csv hoặc json");
+                                "Format only supports csv or json");
                     }
 
                     return reportService.generate(period, format, dryRun);
@@ -257,9 +257,9 @@ class ReportCommandConfiguration {
 }
 ~~~
 
-Giả sử ReportService là service nghiệp vụ đã được Spring quản lý. Command chỉ đọc dữ liệu đầu vào, kiểm tra định dạng rồi chuyển các giá trị cho service.
+Assume ReportService is a Spring-managed business service. The command simply reads input data, validates the format, and forwards values to the service.
 
-Người dùng có thể gọi:
+Users can invoke:
 
 ~~~text
 report quarterly --format=json --dry-run=true
@@ -267,21 +267,21 @@ report yearly -f=csv -d=false
 report
 ~~~
 
-Trong lệnh đầu tiên, argument index 0 là quarterly; hai option có giá trị json và true. Lệnh thứ hai dùng tên ngắn f và d. Lệnh cuối không truyền tham số nên command dùng các giá trị mặc định đã khai báo.
+In the first command, argument index 0 is quarterly; the two options have values json and true. The second command uses short names f and d. The last command passes no parameters, so the command uses the declared default values.
 
-Hàm execute ở ví dụ trả về String. Spring Shell ghi giá trị trả về ra shell output. Nếu muốn ghi nhiều dòng hoặc điều khiển output trực tiếp, có thể dùng context.outputWriter().println(...). Khi đó callback có thể dùng dạng Consumer:
+The execute handler in the example returns a String. Spring Shell writes the return value to shell output. If you want to print multiple lines or control output directly, use context.outputWriter().println(...). In that case, the callback can use the Consumer form:
 
 ~~~java
 .execute(context -> {
-    context.outputWriter().println("Đang xử lý command...");
+    context.outputWriter().println("Processing command...");
 })
 ~~~
 
-Command.Builder có hai overload execute: một nhận Consumer<CommandContext> và một nhận Function<CommandContext, String>. Chọn Consumer khi tự ghi output; chọn Function khi muốn trả về chuỗi để framework hiển thị.
+Command.Builder has two execute overloads: one accepting Consumer<CommandContext> and one accepting Function<CommandContext, String>. Choose Consumer when writing output yourself; choose Function when returning a string for the framework to display.
 
-## 7. Đọc toàn bộ ParsedInput khi cần xử lý linh hoạt
+## 7. Reading the Full ParsedInput When Flexible Handling Is Needed
 
-Khi chỉ cần một vài tham số đã biết trước, các phương thức getOptionByLongName(), getOptionByShortName() và getArgumentByIndex() là cách đọc ngắn gọn nhất. Khi cần kiểm tra toàn bộ dữ liệu, dùng parsedInput():
+When you only need a few known parameters, getOptionByLongName(), getOptionByShortName(), and getArgumentByIndex() are the most concise ways to read them. When you need to inspect all input data, use parsedInput():
 
 ~~~java
 ParsedInput input = context.parsedInput();
@@ -292,48 +292,48 @@ List<CommandArgument> arguments = input.arguments();
 List<CommandOption> options = input.options();
 ~~~
 
-Ví dụ duyệt qua option:
+Example iterating over options:
 
 ~~~java
 for (CommandOption option : context.parsedInput().options()) {
     context.outputWriter().printf(
-            "Option %s có giá trị %s%n",
+            "Option %s has value %s%n",
             option.longName(),
             option.value()
     );
 }
 ~~~
 
-Cách duyệt này hữu ích cho command tổng quát, command chẩn đoán hoặc công cụ cần xử lý nhiều option. Tránh in toàn bộ context hoặc mọi giá trị option trong môi trường thật nếu command có thể nhận token, mật khẩu hay dữ liệu nhạy cảm.
+This iteration is useful for generic commands, diagnostic commands, or tools that handle many options. Avoid printing the full context or all option values in production if a command might receive tokens, passwords, or sensitive data.
 
-## 8. CommandContext còn hỗ trợ output và input tương tác
+## 8. CommandContext Also Supports Interactive Output and Input
 
-CommandContext không chỉ chứa argument và option. Hai thành phần inputReader() và outputWriter() hỗ trợ command tương tác với người dùng:
+CommandContext contains more than arguments and options. Its inputReader() and outputWriter() members support interactive communication with the user:
 
-- outputWriter() trả về PrintWriter để ghi thông báo hoặc kết quả.
-- inputReader() trả về InputReader để hỏi thêm một dòng dữ liệu trong lúc command đang chạy.
-- readPassword() có thể dùng khi cần nhập bí mật; phương thức trả về char[].
+- outputWriter() returns a PrintWriter for writing messages or results.
+- inputReader() returns an InputReader for prompting for an extra line of input while the command is running.
+- readPassword() can be used when secrets need to be entered; it returns a char[].
 
-Ví dụ đọc xác nhận bổ sung:
+Example reading an additional confirmation:
 
 ~~~java
 String confirmation;
 try {
     confirmation = context.inputReader()
-            .readInput("Xác nhận triển khai? (yes/no): ");
+            .readInput("Confirm deployment? (yes/no): ");
 } catch (Exception exception) {
     throw new IllegalStateException(
-            "Không đọc được xác nhận từ terminal", exception);
+            "Unable to read confirmation from terminal", exception);
 }
 ~~~
 
-InputReader phục vụ dữ liệu được nhập sau khi command đã bắt đầu. Nó khác với argument và option trên dòng lệnh. Khi chạy script hoặc chế độ không tương tác, không nên phụ thuộc vào prompt để nhận giá trị bắt buộc; hãy cung cấp chúng qua command argument hoặc option.
+InputReader serves data entered after the command has started. It differs from command-line arguments and options. When running scripts or in non-interactive mode, do not depend on prompts for mandatory values; supply them via command arguments or options.
 
-## 9. Kiểu dữ liệu, mặc định và validation
+## 9. Data Types, Defaults, and Validation
 
-CommandArgument và CommandOption lưu value dưới dạng String trong API runtime. Thuộc tính type() mô tả kiểu đã khai báo cho tham số, còn code của command vẫn nên chuyển và xác thực giá trị trước khi đưa vào nghiệp vụ.
+CommandArgument and CommandOption store value as a String in the runtime API. The type() property describes the declared parameter type, while command code should still convert and validate values before passing them to business logic.
 
-Ví dụ chuyển option limit thành số nguyên:
+Example converting a limit option to an integer:
 
 ~~~java
 CommandOption limitOption = context.getOptionByLongName("limit");
@@ -344,53 +344,53 @@ try {
     limit = Integer.parseInt(rawLimit);
 } catch (NumberFormatException exception) {
     throw new IllegalArgumentException(
-            "limit phải là số nguyên", exception);
+            "limit must be an integer", exception);
 }
 
 if (limit < 1 || limit > 500) {
     throw new IllegalArgumentException(
-            "limit phải nằm trong khoảng từ 1 đến 500");
+            "limit must be between 1 and 500");
 }
 ~~~
 
-Nên xử lý đầu vào theo thứ tự:
+Process inputs in order:
 
-1. Tìm argument hoặc option bằng phương thức phù hợp.
-2. Xử lý trường hợp không có giá trị.
-3. Áp dụng defaultValue nếu command cho phép.
-4. Chuyển chuỗi sang kiểu nghiệp vụ như số, boolean, ngày tháng hoặc enum.
-5. Kiểm tra miền giá trị và quy tắc nghiệp vụ.
-6. Chỉ chuyển dữ liệu hợp lệ cho service.
+1. Look up the argument or option with the right method.
+2. Handle the missing-value case.
+3. Apply defaultValue if the command permits it.
+4. Convert the string to a domain type such as number, boolean, date, or enum.
+5. Validate value ranges and business rules.
+6. Forward only valid data to the service.
 
-Khai báo required(true) cho option bắt buộc và defaultValue(...) cho option tùy chọn có giá trị mặc định. Dù đã mô tả required, vẫn nên giữ kiểm tra ở ranh giới command đối với những điều kiện nghiệp vụ quan trọng.
+Declare required(true) for mandatory options and defaultValue(...) for optional options that have defaults. Even after declaring required, keep validation at the command boundary for critical business invariants.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| getArgumentByIndex() trả về null | Index không tồn tại hoặc command không nhận argument đó | Kiểm tra index và metadata trong arguments(...) |
-| getOptionByLongName() trả về null | Sai tên option hoặc option chưa được khai báo | Dùng tên thuần, kiểm tra longName(...) |
-| Giá trị option rỗng | Người dùng bỏ qua option hoặc giá trị mặc định chưa được áp dụng theo cách mong đợi | Kiểm tra value() và defaultValue() riêng |
-| Đọc nhầm argument | Dùng index bắt đầu từ 1 | Index argument bắt đầu từ 0 |
-| Option không tìm thấy theo short name | Truyền chuỗi thay vì ký tự | Dùng getOptionByShortName('f') |
-| Chuyển kiểu bị lỗi | Đầu vào không phải kiểu mong đợi | Parse và báo lỗi có hướng dẫn cho người dùng |
-| Command chờ prompt khi chạy script | Dùng InputReader cho tham số cần có ngay từ đầu | Đưa dữ liệu vào argument hoặc option |
-| Lộ thông tin nhạy cảm | In toàn bộ ParsedInput hoặc giá trị option vào log | Chỉ đọc và ghi những trường cần thiết |
+| getArgumentByIndex() returns null | Index does not exist or command does not receive that argument | Check index and metadata in arguments(...) |
+| getOptionByLongName() returns null | Wrong option name or option was not declared | Use the bare name and check longName(...) |
+| Option value is blank | User omitted the option or default value was not applied as expected | Check value() and defaultValue() separately |
+| Reading the wrong argument | Using a 1-based index | Argument indices start at 0 |
+| Option not found by short name | Passing a string instead of a char | Use getOptionByShortName('f') |
+| Type conversion fails | Input is not in the expected format | Parse and report a helpful error to the user |
+| Command hangs waiting for a prompt in scripts | Using InputReader for parameters needed upfront | Move inputs into arguments or options |
+| Sensitive data exposure | Logging the entire ParsedInput or all option values | Read and log only required fields |
 
-Một lỗi thiết kế phổ biến là trộn phần đọc tham số với nghiệp vụ. Hãy giữ callback command ngắn: lấy dữ liệu, áp dụng mặc định, kiểm tra định dạng và gọi service. Các quy tắc nghiệp vụ lớn nên nằm trong service để có thể tái sử dụng và kiểm thử độc lập.
+A common design mistake is mixing parameter reading with business logic. Keep the command callback short: read inputs, apply defaults, check formatting, and call a service. Large business rules belong in services so they can be reused and tested independently.
 
-## 11. Kiểm thử command đọc tham số
+## 11. Testing Commands That Read Parameters
 
-Kiểm thử cần bao phủ ít nhất các trường hợp:
+Tests should cover at least these cases:
 
-- Truyền đủ argument và option.
-- Bỏ qua tham số có defaultValue.
-- Truyền option bằng tên ngắn và tên dài.
-- Thiếu argument hoặc option bắt buộc.
-- Truyền chuỗi sai định dạng cho tham số số hoặc boolean.
-- Truyền giá trị ngoài miền nghiệp vụ.
+- Passing all arguments and options.
+- Omitting parameters that have defaultValue.
+- Passing options using both short and long names.
+- Missing required arguments or options.
+- Passing malformed strings for numeric or boolean parameters.
+- Passing values outside valid business bounds.
 
-Với kiểm thử tích hợp Spring Shell, dùng ShellTestClient để gửi command và kiểm tra output. Ví dụ:
+For Spring Shell integration tests, use ShellTestClient to send commands and assert output. Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -417,29 +417,29 @@ class ReportCommandTests {
     @Test
     void readsArgumentAndOptions() throws Exception {
         given(reportService.generate("quarterly", "json", true))
-                .willReturn("Đã tạo báo cáo quarterly");
+                .willReturn("Generated quarterly report");
 
         ShellScreen screen = client.sendCommand(
                 "report quarterly --format=json --dry-run=true");
 
         ShellAssertions.assertThat(screen)
-                .containsText("Đã tạo báo cáo quarterly");
+                .containsText("Generated quarterly report");
     }
 }
 ~~~
 
-Nên mock ReportService khi mục tiêu của test là xác minh việc đọc và truyền tham số. Khi cần kiểm tra nghiệp vụ, viết test riêng cho service. Cách chia này giúp xác định nhanh lỗi nằm ở đăng ký command, lấy dữ liệu từ context hay xử lý nghiệp vụ.
+Mock ReportService when the test's goal is verifying parameter reading and forwarding. To test business rules, write dedicated unit tests for the service. This separation makes it easy to pinpoint whether a failure lies in command registration, reading data from context, or business logic.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Tạo command backup bằng Command.Builder với cấu trúc:
+Create a backup command using Command.Builder with this structure:
 
-- Argument index 0: đường dẫn thư mục nguồn, mặc định là current.
-- Option --destination, short name -t: thư mục đích, mặc định là backup.
-- Option --compress, short name -c: boolean, mặc định false.
-- Hàm execute đọc ba giá trị qua CommandContext và trả về thông báo mô tả kế hoạch backup.
+- Argument index 0: source directory path, defaulting to current.
+- Option --destination, short name -t: destination directory, defaulting to backup.
+- Option --compress, short name -c: boolean, defaulting to false.
+- Execute handler reads all three values via CommandContext and returns a message describing the backup plan.
 
-Thử các lệnh:
+Try these commands:
 
 ~~~text
 backup
@@ -448,15 +448,15 @@ backup documents --destination=archive
 backup documents -t=archive --compress=true
 ~~~
 
-Sau khi hoàn thành, hãy kiểm tra:
+After completing it, verify:
 
-1. Argument có được lấy bằng index 0 không?
-2. Option có thể được đọc bằng tên dài lẫn tên ngắn không?
-3. Khi bỏ qua tham số, defaultValue có được áp dụng đúng không?
-4. Khi compress nhận giá trị không hợp lệ, command có thông báo rõ ràng không?
-5. Phần callback có chuyển dữ liệu đã kiểm tra sang service hay đang tự thực hiện toàn bộ nghiệp vụ?
+1. Is the argument retrieved using index 0?
+2. Can options be read by both long name and short name?
+3. When parameters are omitted, is defaultValue applied properly?
+4. When compress receives an invalid value, does the command report a clear error?
+5. Does the callback forward validated data to a service rather than implementing all business logic itself?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell – Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html)

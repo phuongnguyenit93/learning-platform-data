@@ -1,41 +1,41 @@
-# Phối hợp LDAP với JDBC và đối chiếu khả năng tích hợp theo phiên bản
+# Coordinating LDAP with JDBC and Comparing Integration Capabilities by Version
 
-> **Chương:** Giao dịch bù trừ  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP bằng mô hình repository và ánh xạ entry phân cấp sang đối tượng Java. Người học hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Compensating Transactions  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP using the repository model and mapping hierarchical entries to Java objects. Learners understand DNs, objectClass, schemas, repository/LdapTemplate queries, CRUD, safe filters, connection security, and directory testing.
 
-Một nghiệp vụ quản lý nhân viên thường cập nhật cả cơ sở dữ liệu quan hệ và LDAP. Ví dụ, khi tạo tài khoản nhân viên, ứng dụng có thể cần ghi hồ sơ vào bảng JDBC, tạo entry người dùng trong LDAP, thêm người dùng vào một số group và phát sự kiện để các hệ thống khác đồng bộ.
+An employee management workflow frequently updates both a relational database and LDAP. For example, when creating an employee account, the application might insert a record into a JDBC table, create a user entry in LDAP, add the user to several groups, and emit an event for other systems to synchronize.
 
-Khó khăn nằm ở chỗ JDBC và LDAP có cơ chế transaction khác nhau. JDBC có transaction cục bộ do database quản lý. LDAP protocol không định nghĩa transaction ACID tổng quát cho các thao tác Add, Modify, Delete và ModifyDN. Spring LDAP cung cấp **compensating transaction** ở phía client để cố gắng hoàn tác các thay đổi LDAP. Một số phiên bản còn có cơ chế ghép LDAP với JDBC theo một transaction logic, nhưng cơ chế đó không phải XA/2PC và đã bị loại bỏ ở Spring LDAP 4.0.
+The difficulty is that JDBC and LDAP have different transaction mechanisms. JDBC has local transactions managed by the database. The LDAP protocol does not define a general ACID transaction across Add, Modify, Delete, and ModifyDN operations. Spring LDAP provides **compensating transactions** on the client side to attempt undoing LDAP changes. Some older versions also had a mechanism to combine LDAP and JDBC in a single logical transaction, but that mechanism was not XA/2PC and was removed in Spring LDAP 4.0.
 
-Vì vậy, trước khi chọn cách tích hợp, cần trả lời ba câu hỏi:
+Therefore, before choosing an integration approach, answer three questions:
 
-1. Ứng dụng đang dùng phiên bản Spring LDAP và Spring Data LDAP nào?
-2. Mức đảm bảo cần đạt là transaction cục bộ, bù trừ best-effort hay đồng bộ bền vững giữa hai resource?
-3. Nếu tiến trình dừng sau khi một resource đã commit, hệ thống sẽ retry, đối chiếu hay thực hiện compensation như thế nào?
+1. Which versions of Spring LDAP and Spring Data LDAP is the application using?
+2. Is the required guarantee a local transaction, best-effort compensation, or durable synchronization between two resources?
+3. If the process stops after one resource has committed, how will the system retry, reconcile, or compensate?
 
-Bài học này trình bày các giới hạn của từng phiên bản, cách cấu hình transaction LDAP riêng, cách đọc các API tích hợp JDBC cũ, và thiết kế outbox/saga phù hợp cho ứng dụng Spring Data LDAP hiện đại.
+This lesson covers version-specific limitations, configuring standalone LDAP transactions, reading legacy JDBC integration APIs, and designing outbox/saga patterns suited for modern Spring Data LDAP applications.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một phương thức có [@Transactional] không tự tạo transaction ACID xuyên JDBC và LDAP.
-2. Phân biệt transaction JDBC, transaction bù trừ LDAP, transaction logic ghép hai resource và XA/JTA.
-3. Mô tả cách [ContextSourceTransactionManager] ghi nhận trạng thái và thực hiện thao tác bù.
-4. Cấu hình transaction LDAP độc lập bằng [ContextSourceTransactionManager] và [TransactionAwareContextSourceProxy].
-5. Đối chiếu [ContextSourceAndDataSourceTransactionManager] giữa Spring LDAP 3.3 và 4.0 trở lên.
-6. Hiểu vì sao cơ chế ghép JDBC/LDAP cũ không có two-phase commit và không hỗ trợ nested transaction.
-7. Chọn outbox, saga/compensation hoặc callback sau commit theo yêu cầu nhất quán.
-8. Thiết kế idempotency, retry, unknown outcome, reconciliation và checkpoint.
-9. Quản lý version bằng Spring Boot BOM/Spring Data Release Train BOM và dependency graph.
-10. Kiểm thử các cửa sổ lỗi khi JDBC và LDAP thành công/thất bại độc lập.
+1. Explain why a method annotated with [@Transactional] does not automatically create an ACID transaction spanning JDBC and LDAP.
+2. Distinguish JDBC transactions, LDAP compensating transactions, legacy combined logical transactions, and XA/JTA.
+3. Describe how [ContextSourceTransactionManager] records state and executes compensating operations.
+4. Configure standalone LDAP transactions using [ContextSourceTransactionManager] and [TransactionAwareContextSourceProxy].
+5. Compare [ContextSourceAndDataSourceTransactionManager] between Spring LDAP 3.3 and 4.0+.
+6. Understand why the legacy JDBC/LDAP combined mechanism lacked two-phase commit and did not support nested transactions.
+7. Choose outbox, saga/compensation, or post-commit callbacks according to consistency requirements.
+8. Design idempotency, retries, unknown outcomes, reconciliation, and checkpoints.
+9. Manage versions with Spring Boot BOM / Spring Data Release Train BOM and the dependency graph.
+10. Test failure windows when JDBC and LDAP succeed or fail independently.
 
-## 2. Tình huống thực tế: một nghiệp vụ, hai hệ thống lưu trữ
+## 2. Real-World Scenario: One Business Workflow, Two Storage Systems
 
-Giả sử ứng dụng tạo một nhân viên mới. Hồ sơ nhân viên thuộc JDBC; tài khoản xác thực và group membership nằm trong LDAP.
+Suppose an application creates a new employee. Employee profile records live in JDBC; authentication accounts and group memberships live in LDAP.
 
 ~~~text
-                 API tạo nhân viên
+                 Create Employee API
                         |
                         v
                 EmployeeService
@@ -45,30 +45,30 @@ Giả sử ứng dụng tạo một nhân viên mới. Hồ sơ nhân viên thu�
            employee row     user entry + groups
 ~~~
 
-Các dữ liệu có thể được phân chia như sau:
+Data can be partitioned as follows:
 
-| Dữ liệu | Nơi lưu | Ví dụ |
+| Data | Storage Location | Example |
 |---|---|---|
-| Mã nhân viên, phòng ban, trạng thái hợp đồng | JDBC | employee_id, department_id |
-| Thông tin xác thực, DN, thuộc tính directory | LDAP | uid, cn, mail, userPassword |
+| Employee ID, department, contract status | JDBC | employee_id, department_id |
+| Authentication info, DN, directory attributes | LDAP | uid, cn, mail, userPassword |
 | Group membership | LDAP | member, uniqueMember |
-| Trạng thái đồng bộ | JDBC | provisioning_status |
-| Sự kiện cần đồng bộ | JDBC outbox | EmployeeCreated |
+| Sync status | JDBC | provisioning_status |
+| Event to synchronize | JDBC outbox | EmployeeCreated |
 
-Một luồng đơn giản có thể là:
+A naive flow might be:
 
-1. INSERT nhân viên vào JDBC.
-2. Tạo LDAP entry cho nhân viên.
-3. Thêm DN vào group.
-4. Đánh dấu nhân viên đã provision thành công.
+1. INSERT employee into JDBC.
+2. Create LDAP entry for the employee.
+3. Add DN to group.
+4. Mark the employee as provisioned successfully.
 
-Nếu bước 1 thành công nhưng bước 2 thất bại, hai hệ thống không còn cùng trạng thái. Nếu bước 2 thành công nhưng bước 1 rollback, LDAP có thể có tài khoản không gắn với hồ sơ JDBC. Nếu bước 3 thất bại, user tồn tại nhưng thiếu quyền group. Nếu client timeout sau khi gửi AddRequest, ứng dụng thậm chí không biết server đã tạo entry hay chưa.
+If step 1 succeeds but step 2 fails, the two systems are out of sync. If step 2 succeeds while step 1 rolls back, LDAP can hold an orphan account with no JDBC record. If step 3 fails, the user exists without group privileges. If the client times out after sending AddRequest, the application does not even know whether the server created the entry.
 
-Đây là bài toán **dual-write**: một nghiệp vụ ghi vào hai resource có ranh giới commit riêng.
+This is the **dual-write** problem: a single business operation writing to two resources with separate commit boundaries.
 
-## 3. Transaction JDBC không tự bao gồm LDAP
+## 3. JDBC Transactions Do Not Automatically Cover LDAP
 
-Trong Spring, [@Transactional] được điều phối bởi một [PlatformTransactionManager]. Nếu bean được cấu hình với [DataSourceTransactionManager], transaction đó quản lý connection JDBC. Các lời gọi [LdapTemplate] trong cùng phương thức không tự được enlist vào transaction JDBC.
+In Spring, [@Transactional] is coordinated by a [PlatformTransactionManager]. If a bean is configured with [DataSourceTransactionManager], that transaction manages the JDBC connection. [LdapTemplate] calls inside the same method are not automatically enlisted into the JDBC transaction.
 
 ~~~java
 @Service
@@ -90,7 +90,7 @@ public class EmployeeService {
                 "insert into employee(id, name) values (?, ?)",
                 employee.id(), employee.name());
 
-        // Lời gọi LDAP không tự trở thành một phần của JDBC transaction.
+        // LDAP calls do not automatically become part of the JDBC transaction.
         ldapTemplate.bind(
                 employee.dn(),
                 null,
@@ -99,50 +99,50 @@ public class EmployeeService {
 }
 ~~~
 
-Nếu method ném exception sau thao tác LDAP, JDBC transaction có thể rollback. Nhưng thao tác LDAP không được JDBC transaction manager quản lý nên entry LDAP có thể vẫn còn.
+If the method throws an exception after the LDAP call, the JDBC transaction can roll back. However, the LDAP operation is not managed by the JDBC transaction manager, so the LDAP entry may still remain.
 
-Ngược lại, nếu chọn [ContextSourceTransactionManager] làm transaction manager, nó quản lý thao tác LDAP theo cơ chế bù trừ; nó không tự quản lý transaction JDBC.
+Conversely, choosing [ContextSourceTransactionManager] as the transaction manager manages LDAP operations via compensation; it does not automatically manage JDBC transactions.
 
-Khi ứng dụng có nhiều transaction manager, cần chỉ định manager phù hợp:
+When an application has multiple transaction managers, specify the matching manager explicitly:
 
 ~~~java
 @Transactional(transactionManager = "jdbcTransactionManager")
 public void updateRelationalData() {
-    // Chỉ JDBC transaction.
+    // JDBC transaction only.
 }
 
 @Transactional(transactionManager = "ldapTransactionManager")
 public void updateDirectoryData() {
-    // Chỉ LDAP compensating transaction.
+    // LDAP compensating transaction only.
 }
 ~~~
 
-Không đặt hai annotation này lên hai method rồi giả định Spring tự hợp nhất chúng thành một transaction phân tán. Gọi một method transaction manager khác từ method đang có transaction cũng không tự tạo XA enlistment.
+Do not place these two annotations on two methods and assume Spring merges them into a distributed transaction. Calling a method with another transaction manager from inside an active transaction does not create XA enlistment either.
 
-## 4. Phân biệt bốn cơ chế transaction
+## 4. Distinguishing Four Transaction Mechanisms
 
-| Cơ chế | Ai quản lý? | Phạm vi | Giới hạn chính |
+| Mechanism | Managed By | Scope | Main Limitation |
 |---|---|---|---|
-| JDBC local transaction | Database + JDBC transaction manager | Một JDBC resource | Không bao gồm LDAP |
-| LDAP compensating transaction | Spring LDAP ở client | Các thao tác LDAP qua transaction-aware context | Không có isolation/atomicity phía server; rollback là thao tác bù |
-| JDBC + LDAP transaction logic cũ | Spring LDAP manager kết hợp JDBC manager | Một luồng điều phối hai resource | Không phải XA/2PC; kết quả có thể không chắc chắn |
-| XA/JTA distributed transaction | JTA coordinator và XA resource managers | Các resource có XA support | Cần resource thực sự hỗ trợ XA và cấu hình 2PC |
+| JDBC local transaction | Database + JDBC transaction manager | One JDBC resource | Does not include LDAP |
+| LDAP compensating transaction | Spring LDAP on client | LDAP operations via transaction-aware context | No server-side isolation/atomicity; rollback uses compensating ops |
+| Legacy JDBC + LDAP logical transaction | Spring LDAP manager combining JDBC manager | One flow coordinating two resources | Not XA/2PC; outcomes can be indeterminate |
+| XA/JTA distributed transaction | JTA coordinator and XA resource managers | XA-capable resources | Requires resources with genuine XA support and 2PC setup |
 
-### XA và JTA cần điều kiện gì?
+### What Conditions Do XA and JTA Require?
 
-JTA không tự biến mọi client thành XA resource. Để một resource tham gia two-phase commit, cần resource manager cung cấp XA interface và transaction coordinator có thể enlist resource đó.
+JTA does not automatically turn every client into an XA resource. For a resource to join two-phase commit, a resource manager must expose an XA interface and the transaction coordinator must enlist it.
 
-Spring LDAP ghi rõ hỗ trợ JDBC/LDAP của nó **không phải XA transaction**. LDAP server không tham gia vote trong giai đoạn prepare, do đó không có two-phase commit để bảo đảm cả hai resource commit hoặc rollback cùng nhau.
+Spring LDAP explicitly documents that its JDBC/LDAP support **is not an XA transaction**. The LDAP server does not vote in a prepare phase, so there is no two-phase commit guaranteeing both resources commit or roll back together.
 
-Không nên gọi một transaction logic là “distributed atomic transaction” chỉ vì cả hai thao tác được gọi trong cùng một method có [@Transactional].
+Never call a logical transaction a "distributed atomic transaction" simply because both calls sit inside one [@Transactional] method.
 
-## 5. Transaction LDAP: core operation và extension thử nghiệm
+## 5. LDAP Transactions: Core Operations and Experimental Extensions
 
-Các operation LDAP cơ bản như Add, Modify, Delete, ModifyDN và Search không tự được đóng gói thành một transaction nhiều entry tương tự JDBC. Tuy nhiên, cần biết rằng RFC 5805 có định nghĩa **LDAP Transactions extension** ở trạng thái Experimental. Extension này bổ sung Start Transaction, End Transaction và Transaction Specification control để nhóm nhiều update operation thành một transaction phía directory server.
+Core LDAP operations such as Add, Modify, Delete, ModifyDN, and Search are not automatically bundled into multi-entry transactions like JDBC. However, note that RFC 5805 defines an **LDAP Transactions extension** at Experimental status. This extension adds Start Transaction, End Transaction, and the Transaction Specification control to group multiple update operations into a directory-server transaction.
 
-RFC 5805 không phải Internet Standards Track specification. Server chỉ hỗ trợ nếu triển khai extension này và quảng bá các OID tương ứng trong Root DSE. Không thể giả định mọi LDAP server hoặc mọi client library đều hỗ trợ. Spring LDAP [ContextSourceTransactionManager] là cơ chế bù trừ phía client; nó không phải client triển khai RFC 5805.
+RFC 5805 is not an Internet Standards Track specification. A server supports it only if it implements the extension and advertises the corresponding OIDs in the Root DSE. You cannot assume every LDAP server or client library supports it. Spring LDAP's [ContextSourceTransactionManager] is a client-side compensating mechanism; it is not an RFC 5805 client implementation.
 
-Ví dụ:
+Example:
 
 ~~~text
 LDAP AddRequest user
@@ -150,33 +150,33 @@ LDAP ModifyRequest user attributes
 LDAP ModifyRequest group member
 ~~~
 
-Nếu client gửi các operation riêng lẻ ngoài một transaction extension được server hỗ trợ, mỗi operation được xử lý riêng. Nếu operation thứ ba thất bại, hai operation trước có thể đã được áp dụng.
+If a client sends individual operations outside a server-supported transaction extension, each operation is processed independently. If the third operation fails, the previous two may already be applied.
 
-Nếu directory quảng bá RFC 5805, client có thể kiểm tra các giá trị sau trong Root DSE:
+If a directory advertises RFC 5805, a client can inspect these values in the Root DSE:
 
-| Thuộc tính Root DSE | OID | Ý nghĩa |
+| Root DSE Attribute | OID | Meaning |
 |---|---|---|
 | supportedExtension | 1.3.6.1.1.21.1 | Start Transaction |
 | supportedControl | 1.3.6.1.1.21.2 | Transaction Specification control |
 | supportedExtension | 1.3.6.1.1.21.3 | End Transaction |
 
-Ngay cả khi server hỗ trợ RFC 5805, transaction đó chỉ bao phủ các operation LDAP theo semantics extension. Nó không tự enlist JDBC và không tạo XA transaction xuyên JDBC/LDAP. Extension cũng có các giới hạn như không hỗ trợ nested transaction và transaction ID gắn với LDAP association. Phải xác minh khả năng của server và client trước khi dựa vào nó.
+Even when a server supports RFC 5805, that transaction covers only LDAP operations per the extension's semantics. It does not enlist JDBC or create an XA transaction across JDBC/LDAP. The extension also carries limits such as no nested transactions and binding the transaction ID to the LDAP association. Verify server and client capabilities before relying on it.
 
-Spring LDAP cung cấp một lớp transaction phía client. [ContextSourceTransactionManager] ghi lại thông tin cần thiết trước khi thay đổi và cố gắng phục hồi trạng thái khi rollback. Server LDAP không biết các operation thuộc cùng một transaction Spring.
+Spring LDAP provides a client-side transaction layer. [ContextSourceTransactionManager] records needed info before changes and attempts to restore state on rollback. The LDAP server has no knowledge that those operations belong to one Spring transaction.
 
-Điều đó có nghĩa:
+That implies:
 
-- Không có isolation như transaction database.
-- Client khác vẫn có thể đọc/ghi entry trong lúc transaction đang diễn ra.
-- Nếu kết nối bị đứt, client có thể không biết operation cuối đã được áp dụng hay chưa.
-- Thao tác bù có thể thất bại do ACL, schema, entry đã bị thay đổi hoặc server unavailable.
-- Một compensation chạy sau có thể xung đột với thay đổi hợp lệ của client khác.
+- No isolation like database transactions.
+- Other clients can still read/write entries while the transaction runs.
+- If the connection drops, the client may not know whether the last operation applied.
+- Compensation can fail due to ACLs, schema, modified entries, or server unavailability.
+- A delayed compensation can conflict with valid edits from another client.
 
-## 6. Spring LDAP compensating transaction hoạt động thế nào?
+## 6. How Do Spring LDAP Compensating Transactions Work?
 
-[ContextSourceTransactionManager] là một [PlatformTransactionManager] dành cho LDAP. Nó làm việc cùng [TransactionAwareContextSourceProxy] để giữ cùng một [DirContext] trong phạm vi transaction và ghi nhận các thao tác sửa đổi.
+[ContextSourceTransactionManager] is a [PlatformTransactionManager] for LDAP. It collaborates with [TransactionAwareContextSourceProxy] to keep the same [DirContext] within the transaction scope and record modifying operations.
 
-Các thao tác được hỗ trợ gồm:
+Supported operations include:
 
 - [bind]
 - [unbind]
@@ -184,28 +184,28 @@ Các thao tác được hỗ trợ gồm:
 - [rename]
 - [modifyAttributes]
 
-Với mỗi operation, Spring LDAP lưu thông tin đủ để xây dựng thao tác bù. Ví dụ:
+For each operation, Spring LDAP stores enough information to construct a compensating operation. For example:
 
-| Operation ban đầu | Chuẩn bị/commit | Compensation khi rollback |
+| Initial Operation | Prepare / Commit | Compensation on Rollback |
 |---|---|---|
-| bind | Tạo entry tại DN | unbind DN vừa tạo |
-| rename | Đổi từ DN cũ sang DN mới | rename về DN cũ |
-| modifyAttributes | Thực hiện các ModificationItem | Gửi ModificationItem đảo ngược |
-| unbind | Ghi nhận DN, chuyển entry tới DN tạm | Đổi entry từ DN tạm về DN cũ |
-| rebind | Chuyển entry cũ tới DN tạm, tạo dữ liệu mới | Phục hồi entry gốc từ DN tạm |
+| bind | Create entry at DN | unbind newly created DN |
+| rename | Rename from old DN to new DN | rename back to old DN |
+| modifyAttributes | Execute ModificationItems | Send reverse ModificationItems |
+| unbind | Record DN, move entry to temporary DN | Rename entry from temporary DN back to old DN |
+| rebind | Move old entry to temporary DN, bind new data | Restore original entry from temporary DN |
 
-Một số thao tác cần DN tạm vì directory không phải lúc nào cũng trả về đầy đủ attribute để tạo lại entry sau khi xóa. Spring LDAP có [TempEntryRenamingStrategy] để xác định vị trí tạm.
+Some operations need a temporary DN because the directory does not always return every attribute required to recreate an entry after deletion. Spring LDAP provides [TempEntryRenamingStrategy] to determine the temporary location.
 
-### Hai chiến lược đổi DN tạm
+### Two Temporary DN Renaming Strategies
 
-- [DefaultTempEntryRenamingStrategy] thêm suffix vào RDN của entry trong cùng subtree.
-- [DifferentSubtreeTempEntryRenamingStrategy] đưa entry tạm vào một subtree riêng đã tồn tại.
+- [DefaultTempEntryRenamingStrategy] appends a suffix to the entry's RDN in the same subtree.
+- [DifferentSubtreeTempEntryRenamingStrategy] moves the temporary entry into a separate pre-existing subtree.
 
-Với recursive delete hoặc thao tác trên subtree, chiến lược mặc định có thể không phù hợp vì không thể rename entry cha khi vẫn còn child. Cần chọn chiến lược khác subtree theo tài liệu Spring LDAP và kiểm thử trên directory thực tế.
+For recursive deletes or subtree operations, the default strategy may fail because a parent entry cannot be renamed while it still has children. Choose the different-subtree strategy per Spring LDAP documentation and test against a real directory.
 
-## 7. Cấu hình transaction cho LDAP riêng
+## 7. Configuring Standalone LDAP Transactions
 
-Ví dụ chính dưới đây dùng constructor của [ContextSourceTransactionManager] có từ Spring LDAP 4.1. Transaction manager nhận **ContextSource gốc**, còn LdapTemplate sử dụng một [TransactionAwareContextSourceProxy]. Proxy nằm trong package [org.springframework.ldap.transaction.compensating.manager].
+The primary example below uses the [ContextSourceTransactionManager] constructor available since Spring LDAP 4.1. The transaction manager receives the **target ContextSource**, while LdapTemplate uses a [TransactionAwareContextSourceProxy]. The proxy lives in package [org.springframework.ldap.transaction.compensating.manager].
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -243,17 +243,17 @@ public class LdapTransactionConfiguration {
 }
 ~~~
 
-Với Spring LDAP 3.3 đến 4.0, constructor nhận ContextSource chưa có. Code tương ứng ở các phiên bản đó dùng no-argument constructor và [setContextSource(target)]. Từ 4.1, constructor được thêm và setter cũ bị deprecated; vì vậy nên dùng constructor khi dự án chạy 4.1+.
+In Spring LDAP 3.3 through 4.0, the constructor accepting ContextSource did not exist yet. Equivalent code on those versions uses the no-argument constructor and [setContextSource(target)]. Starting in 4.1, the constructor was added and the setter deprecated; prefer the constructor on 4.1+.
 
-Trong cấu hình này:
+In this configuration:
 
-- [targetContextSource] là ContextSource gốc đã cấu hình URL, base DN, bind credential và TLS.
-- Transaction manager nhận ContextSource gốc qua constructor (hoặc [setContextSource] trên các phiên bản cũ).
-- LdapTemplate dùng proxy transaction-aware để các thao tác ghi được ghi nhận.
-- Không tạo một LdapTemplate khác dùng trực tiếp ContextSource gốc cho cùng luồng transactional.
-- Repository và service cần dùng đúng LdapTemplate đã được cấu hình.
+- [targetContextSource] is the target ContextSource configured with URL, base DN, bind credentials, and TLS.
+- The transaction manager receives the target ContextSource via its constructor (or [setContextSource] on older versions).
+- LdapTemplate uses the transaction-aware proxy so write operations are recorded.
+- Never create a second LdapTemplate pointing directly to the target ContextSource for the same transactional flow.
+- Repositories and services must use the properly configured LdapTemplate.
 
-Một service có thể chọn transaction manager LDAP:
+A service can select the LDAP transaction manager:
 
 ~~~java
 @Service
@@ -268,65 +268,65 @@ public class DirectoryAccountService {
     @Transactional(transactionManager = "ldapTransactionManager")
     public void createAccount(AccountEntry account) {
         ldapTemplate.create(account);
-        // Có thể thực hiện thêm thao tác LDAP khác trong cùng transaction.
+        // Additional LDAP operations can run within the same transaction.
     }
 }
 ~~~
 
-Đây là transaction **chỉ dành cho các thao tác LDAP**. Nếu cùng nghiệp vụ còn ghi JDBC, transaction manager này không tự bao gồm JDBC.
+This transaction is **exclusively for LDAP operations**. If the same business method also writes to JDBC, this transaction manager does not cover JDBC automatically.
 
-### Khi nào nên dùng?
+### When Should You Use It?
 
-Phù hợp khi một use case cần nhiều thao tác LDAP phụ thuộc nhau, ví dụ:
+Suitable when a use case involves multiple interdependent LDAP operations, such as:
 
-- Tạo entry rồi gán thêm attribute.
-- Đổi DN rồi cập nhật các thuộc tính liên quan trong cùng directory.
-- Thực hiện một số thao tác LDAP mà muốn Spring LDAP cố gắng phục hồi nếu bước sau thất bại.
+- Creating an entry and then assigning additional attributes.
+- Renaming a DN and updating related attributes in the same directory.
+- Running multiple LDAP operations where you want Spring LDAP to attempt recovery if a later step fails.
 
-Không nên bật chỉ để bọc một operation đơn lẻ nếu không cần cơ chế bù. Transaction hỗ trợ thêm thao tác ghi nhận và overhead.
+Avoid enabling it just to wrap a single isolated operation if compensation is unneeded. Transaction support adds recording operations and overhead.
 
-## 8. Đối chiếu khả năng tích hợp JDBC theo phiên bản Spring LDAP
+## 8. Comparing JDBC Integration Across Spring LDAP Versions
 
-Khả năng tích hợp JDBC thay đổi đáng kể ở các bản major mới. Cần đối chiếu **Spring LDAP version**, không suy luận từ Spring Data LDAP version.
+JDBC integration capabilities changed significantly across recent major releases. Always check the **Spring LDAP version**, rather than inferring from the Spring Data LDAP version.
 
-| Spring LDAP | LDAP compensating transaction | Manager ghép LDAP + JDBC | Ghi chú |
+| Spring LDAP | LDAP Compensating Transaction | Combined LDAP + JDBC Manager | Notes |
 |---|---|---|---|
-| 1.2.x trở đi | Có [ContextSourceTransactionManager] | Có [ContextSourceAndDataSourceTransactionManager] | Cơ chế client-side, không XA |
-| 2.x | Có | Có | Dùng transaction namespace hoặc Java config theo API phiên bản |
-| 3.0–3.2.x | Có | Có | Vẫn là transaction logic, không 2PC |
-| 3.3.x | Có | Có nhưng đã deprecated | Javadoc khuyến nghị không dùng cách ghép hai manager không có XA |
-| 4.0.x trở lên | Có | **Đã loại bỏ** | API ghép JDBC dựa trên Spring Framework cũ đã bị xóa |
-| 4.2.0 hiện hành | Có | Không có manager ghép JDBC cũ | Chọn outbox/saga hoặc cơ chế điều phối riêng |
+| 1.2.x onward | Has [ContextSourceTransactionManager] | Has [ContextSourceAndDataSourceTransactionManager] | Client-side mechanism, not XA |
+| 2.x | Yes | Yes | Uses transaction namespace or Java config per version API |
+| 3.0–3.2.x | Yes | Yes | Still a logical transaction, no 2PC |
+| 3.3.x | Yes | Present, but deprecated | Javadoc advises against combining two non-XA managers |
+| 4.0.x onward | Yes | **Removed** | Combined JDBC APIs based on older Spring Framework were removed |
+| Current 4.2.0 | Yes | No legacy combined JDBC manager | Use outbox/saga or dedicated coordination |
 
-Trong Spring LDAP 4.1+, [ContextSourceTransactionManager] có constructor nhận trực tiếp ContextSource; [setContextSource] bị deprecated để khuyến khích constructor injection. Đây là thay đổi API của manager LDAP riêng, khác với việc loại bỏ manager ghép JDBC ở 4.0.
+In Spring LDAP 4.1+, [ContextSourceTransactionManager] gained a constructor taking ContextSource directly; [setContextSource] was deprecated to encourage constructor injection. That is an API change on the standalone LDAP manager, distinct from removing the combined JDBC manager in 4.0.
 
-Các mốc cần nhớ:
+Key milestones to remember:
 
-- [ContextSourceAndDataSourceTransactionManager] tồn tại từ Spring LDAP 1.2.
-- Trong Spring LDAP 3.3, class này đã deprecated. Javadoc nói rõ việc ghép hai transaction manager không có XA là ý tưởng không tốt; không có two-phase commit và commit/rollback có thể cho kết quả không mong đợi.
-- Spring LDAP 4.0 loại bỏ [ContextSourceAndDataSourceTransactionManager] và [ContextSourceAndHibernateTransactionManager] do chúng phụ thuộc API đã bị loại khỏi Spring Framework 7.
-- [ContextSourceTransactionManager] dành riêng cho LDAP vẫn còn trong Spring LDAP 4.x.
+- [ContextSourceAndDataSourceTransactionManager] existed since Spring LDAP 1.2.
+- In Spring LDAP 3.3, this class was deprecated. The Javadoc states clearly that combining two non-XA transaction managers is a bad idea; there is no two-phase commit, and commit/rollback can yield unexpected results.
+- Spring LDAP 4.0 removed [ContextSourceAndDataSourceTransactionManager] and [ContextSourceAndHibernateTransactionManager] because they depended on APIs removed from Spring Framework 7.
+- The LDAP-only [ContextSourceTransactionManager] remains in Spring LDAP 4.x.
 
-**Nếu nâng từ 3.3 lên 4.x:** phải tìm và xóa cấu hình [data-source-ref] hoặc [session-factory-ref] khỏi transaction manager LDAP. Thay thế bằng thiết kế outbox/saga hoặc cơ chế nhất quán phù hợp. Chỉ nâng dependency mà không rà soát cấu hình transaction có thể làm ứng dụng không compile hoặc không khởi động.
+**When upgrading from 3.3 to 4.x:** locate and remove [data-source-ref] or [session-factory-ref] settings from the LDAP transaction manager. Replace them with an outbox/saga design or an appropriate consistency pattern. Upgrading dependencies without auditing transaction configs can break compilation or startup.
 
-## 9. Manager ghép JDBC/LDAP cũ không phải XA
+## 9. The Legacy Combined JDBC/LDAP Manager Was Not XA
 
-Trong Spring LDAP 3.3.x, [ContextSourceAndDataSourceTransactionManager] có thể quản lý một transaction logic kết hợp JDBC và LDAP. Tuy nhiên class đã deprecated và không có XA/2PC.
+In Spring LDAP 3.3.x, [ContextSourceAndDataSourceTransactionManager] could manage a logical transaction combining JDBC and LDAP. However, the class is deprecated and lacks XA/2PC.
 
-Theo tài liệu Spring LDAP, khi commit:
+Per Spring LDAP documentation, on commit:
 
-1. Phần LDAP được thực hiện trước.
-2. Nếu phần LDAP commit thất bại, hệ thống có thể rollback phần JDBC.
-3. JDBC được quản lý theo cơ chế của [DataSourceTransactionManager].
-4. Nested transaction không được hỗ trợ.
+1. The LDAP portion executes first.
+2. If the LDAP commit fails, the system can roll back the JDBC portion.
+3. JDBC is managed by [DataSourceTransactionManager]'s mechanism.
+4. Nested transactions are not supported.
 
-Đây không phải bảo đảm atomic tuyệt đối. Nếu LDAP đã commit thành công nhưng JDBC commit gặp lỗi hoặc tiến trình mất kết nối ở thời điểm không xác định, hai resource vẫn có thể lệch trạng thái. Vì server LDAP không tham gia prepare/vote, coordinator không thể hỏi LDAP có sẵn sàng commit hay không.
+This is not an absolute atomic guarantee. If LDAP committed successfully yet JDBC commit fails or the process loses connectivity at an indeterminate point, the two resources can still diverge. Because the LDAP server does not participate in prepare/vote, the coordinator cannot ask LDAP whether it is ready to commit.
 
-Javadoc 3.3 đánh dấu class này deprecated và nêu rõ không có two-phase commit. Spring LDAP 4.0 loại bỏ class.
+The 3.3 Javadoc marks this class deprecated and warns there is no two-phase commit. Spring LDAP 4.0 removed the class.
 
-### XML cấu hình lịch sử cho 3.3.x
+### Historical XML Configuration for 3.3.x
 
-Đối với hệ thống cũ đang sử dụng Spring LDAP 3.3.x, tài liệu mô tả thuộc tính [data-source-ref] trên phần tử transaction manager:
+For legacy systems still running Spring LDAP 3.3.x, documentation describes the [data-source-ref] attribute on the transaction-manager element:
 
 ~~~xml
 <ldap:transaction-manager data-source-ref="dataSource">
@@ -336,38 +336,38 @@ Javadoc 3.3 đánh dấu class này deprecated và nêu rõ không có two-phase
 <tx:annotation-driven />
 ~~~
 
-Đây là cấu hình **tham khảo để đọc/duy trì hệ thống cũ**, không phải mẫu khuyến nghị cho ứng dụng mới. Không sao chép cấu hình này sang Spring LDAP 4.0+ vì tích hợp JDBC đã bị loại bỏ.
+This configuration is **for reading/maintaining legacy systems**, not a recommended pattern for new applications. Do not copy this configuration into Spring LDAP 4.0+, where JDBC integration has been removed.
 
-Không nên tự viết một class kế thừa [AbstractPlatformTransactionManager] để ghép JDBC và LDAP rồi gọi nó là XA. Nếu tự điều phối, phải tự định nghĩa rõ thứ tự commit, compensation, unknown outcome, retry và reconciliation.
+Never subclass [AbstractPlatformTransactionManager] yourself to glue JDBC and LDAP together and call it XA. If you build custom coordination, you must explicitly design commit ordering, compensation, unknown outcomes, retries, and reconciliation.
 
-## 10. Bảng chọn kiến trúc theo nhu cầu
+## 10. Architecture Selection Matrix by Requirement
 
-| Nhu cầu | Phương án phù hợp | Đảm bảo và đánh đổi |
+| Requirement | Suitable Approach | Guarantees and Trade-Offs |
 |---|---|---|
-| Chỉ có nhiều thao tác LDAP phụ thuộc nhau | ContextSourceTransactionManager | Cố gắng bù các thao tác LDAP khi rollback |
-| Ghi JDBC là dữ liệu chính, LDAP là bản chiếu/tài khoản cần đồng bộ | Transactional Outbox | JDBC + event bền vững trong một local transaction; LDAP được cập nhật eventual |
-| Điều phối nhiều bước với hành động hoàn tác | Saga/Compensation | Có trạng thái tiến trình; cần idempotency và xử lý compensation thất bại |
-| Chỉ cần thông báo sau JDBC commit, mất thông báo hiếm khi chấp nhận được | TransactionSynchronization / AFTER_COMMIT | Best-effort; tiến trình có thể dừng trước callback |
-| Bắt buộc atomic giữa nhiều resource | Chỉ dùng XA khi từng resource thật sự hỗ trợ XA | LDAP support của Spring LDAP không cung cấp XA |
-| Hệ thống cũ đang chạy 3.3.x | Đánh giá manager ghép cũ và lập kế hoạch thay thế | API deprecated, không 2PC; không nên mở rộng thêm |
+| Only multiple interdependent LDAP operations | ContextSourceTransactionManager | Attempts to compensate LDAP operations on rollback |
+| JDBC write is primary data; LDAP is a synchronized projection/account | Transactional Outbox | JDBC + durable event in one local transaction; LDAP updated eventually |
+| Multi-step orchestration with undo actions | Saga/Compensation | Tracks workflow progress; needs idempotency and failed-compensation handling |
+| Best-effort post-JDBC notification where rare loss is acceptable | TransactionSynchronization / AFTER_COMMIT | Best-effort; process may die before callback runs |
+| Strict cross-resource atomicity | Use XA only when every resource genuinely supports XA | Spring LDAP's LDAP support does not provide XA |
+| Legacy system running 3.3.x | Evaluate legacy combined manager and plan migration | Deprecated API, no 2PC; do not expand usage |
 
-Với phần lớn hệ thống Spring Data LDAP hiện đại, mô hình **JDBC outbox + LDAP consumer idempotent** là lựa chọn dễ vận hành hơn khi JDBC là nguồn dữ liệu chính và LDAP là hệ thống đồng bộ hóa danh tính.
+For most modern Spring Data LDAP systems, a **JDBC outbox + idempotent LDAP consumer** is easier to operate when JDBC is the system of record and LDAP is the synchronized identity store.
 
-## 11. Transactional Outbox: ghi dữ liệu và sự kiện trong cùng JDBC transaction
+## 11. Transactional Outbox: Writing Data and Events in One JDBC Transaction
 
-Outbox giải quyết khoảng trống giữa “ghi database thành công” và “gửi yêu cầu cập nhật LDAP”.
+An outbox bridges the gap between "database write succeeded" and "sending the LDAP update request."
 
-Trong một JDBC transaction, ứng dụng ghi:
+Inside a single JDBC transaction, the application writes:
 
-1. Bản ghi nhân viên.
-2. Trạng thái provision ban đầu.
-3. Một event trong bảng outbox.
+1. The employee row.
+2. Initial provisioning state.
+3. An event row in the outbox table.
 
-Cả ba cùng commit hoặc rollback trong JDBC. Một worker riêng đọc outbox và cập nhật LDAP sau đó.
+All three commit or roll back together in JDBC. A separate worker later reads the outbox and updates LDAP.
 
 ~~~mermaid
 flowchart TD
-    API["API tạo nhân viên"]
+    API["Create Employee API"]
     TX["JDBC transaction"]
     EMP["INSERT employee"]
     OUT["INSERT outbox event"]
@@ -391,13 +391,13 @@ flowchart TD
     RETRY --> WORKER
 ~~~
 
-Nếu JDBC rollback, outbox event cũng rollback nên worker không nhìn thấy sự kiện chưa commit. Nếu JDBC commit thành công nhưng worker chưa chạy, event vẫn còn để xử lý sau.
+If JDBC rolls back, the outbox event rolls back too, so the worker never sees an uncommitted event. If JDBC commits successfully before the worker runs, the event persists safely for later processing.
 
-Outbox không tạo transaction xuyên JDBC và LDAP. Nó làm cho yêu cầu đồng bộ được lưu bền vững cùng dữ liệu nguồn, sau đó cho phép retry và reconciliation.
+An outbox does not create a transaction across JDBC and LDAP. It durably persists the sync intent alongside the source data, enabling retries and reconciliation.
 
-## 12. Thiết kế bảng outbox
+## 12. Outbox Table Design
 
-Ví dụ schema SQL theo cú pháp PostgreSQL:
+Example SQL schema in PostgreSQL syntax:
 
 ~~~sql
 create table employee (
@@ -427,21 +427,21 @@ create index outbox_ready_idx
     on outbox_event(status, next_attempt_at, created_at);
 ~~~
 
-Các trạng thái gợi ý:
+Suggested statuses:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| PENDING | Chờ worker xử lý |
-| PROCESSING | Worker đã claim và đang xử lý |
-| SUCCEEDED | LDAP đã được đối chiếu với trạng thái đích |
-| RETRY | Lỗi tạm thời, chờ thử lại |
-| DEAD | Vượt chính sách retry; cần vận hành xử lý |
+| PENDING | Waiting for a worker to process |
+| PROCESSING | Claimed by a worker and currently running |
+| SUCCEEDED | LDAP verified to match target state |
+| RETRY | Transient error, awaiting retry |
+| DEAD | Exceeded retry policy; requires operator handling |
 
-Không lưu password LDAP hoặc credential trong payload. Event chỉ nên chứa business ID và các dữ liệu tối thiểu để worker dựng DN/attribute cần thiết. Nếu payload có dữ liệu cá nhân, áp dụng quyền truy cập, mã hóa và retention policy phù hợp.
+Never store LDAP passwords or credentials in the payload. Events should contain only business IDs and minimal data needed for the worker to build the required DN/attributes. If payloads contain personal data, enforce proper access control, encryption, and retention policies.
 
-## 13. Ghi JDBC và outbox trong một transaction
+## 13. Writing JDBC and Outbox in One Transaction
 
-Ví dụ service chỉ thực hiện JDBC:
+Example service executing JDBC only:
 
 ~~~java
 @Service
@@ -510,28 +510,28 @@ public record EmployeeCreatedPayload(
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Bản ghi employee và event outbox nằm trong cùng JDBC transaction.
-- Nếu serialization hoặc INSERT outbox lỗi, employee cũng rollback.
-- Event ID ổn định được dùng để theo dõi lần xử lý và audit.
-- Worker chỉ thấy event sau khi JDBC commit.
-- Ví dụ dùng SQL PostgreSQL cho JSONB; với database khác, thay kiểu cột/cast theo dialect.
+- The employee row and outbox event are inside the same JDBC transaction.
+- If serialization or the outbox INSERT fails, the employee row rolls back too.
+- A stable event ID tracks processing attempts and audits.
+- Workers only see the event after JDBC commits.
+- The example uses PostgreSQL JSONB syntax; for other databases, adapt the column type/cast to your dialect.
 
-Không gọi LDAP bên trong transaction JDBC này. Nếu gọi LDAP trước khi commit JDBC, hệ thống lại có dual-write và mất lợi ích của outbox.
+Never invoke LDAP inside this JDBC transaction. Calling LDAP before JDBC commits reintroduces dual-write hazards and defeats the outbox pattern.
 
-## 14. Claim event và thực hiện LDAP bên ngoài JDBC transaction
+## 14. Claiming Events and Calling LDAP Outside the JDBC Transaction
 
-Worker cần tránh hai instance cùng xử lý một event. Một chiến lược phổ biến là claim event bằng lease:
+Workers must avoid two instances processing the same event simultaneously. A common strategy is claiming events with a lease:
 
-1. Trong JDBC transaction ngắn, chọn event PENDING/RETRY đến hạn.
-2. Ghi PROCESSING, lease_owner và lease_until.
-3. Commit transaction claim.
-4. Gọi LDAP bên ngoài transaction JDBC.
-5. Nếu trạng thái LDAP đạt mục tiêu, mở transaction mới đánh dấu SUCCEEDED.
-6. Nếu lỗi tạm thời, mở transaction mới ghi RETRY và next_attempt_at.
+1. In a short JDBC transaction, select due PENDING/RETRY events.
+2. Write PROCESSING, `lease_owner`, and `lease_until`.
+3. Commit the claim transaction.
+4. Call LDAP outside any JDBC transaction.
+5. If LDAP reaches the target state, open a new transaction to mark SUCCEEDED.
+6. On transient error, open a new transaction to record RETRY and `next_attempt_at`.
 
-Không giữ row lock JDBC trong lúc chờ LDAP network response. Lease cho phép worker khác tiếp tục khi worker cũ chết hoặc lease hết hạn.
+Never hold a JDBC row lock while waiting for an LDAP network response. Leases allow another worker to take over if the original worker dies or its lease expires.
 
 Pseudo-code:
 
@@ -557,67 +557,67 @@ public void process(OutboxEvent event) {
 }
 ~~~
 
-Các method của [outboxWriter] chạy transaction JDBC ngắn và độc lập. [ldapProvisioner] thực hiện thao tác LDAP ngoài JDBC transaction.
+[outboxWriter] methods run short, independent JDBC transactions. [ldapProvisioner] executes LDAP operations outside any JDBC transaction.
 
-### Vì sao cần lease?
+### Why Are Leases Needed?
 
-Nếu worker chết sau khi claim nhưng trước khi gọi LDAP, event không được bỏ quên. Khi lease hết hạn, worker khác có thể claim lại.
+If a worker dies after claiming an event but before calling LDAP, the event must not be stranded. Once the lease expires, another worker can reclaim it.
 
-Nếu worker cũ vẫn chạy sau khi lease hết hạn, hai worker có thể cùng gọi LDAP. Do đó lease giảm trùng lặp nhưng không thay thế idempotency. Hãy kiểm tra lease owner/version trước khi ghi kết quả để worker cũ không ghi đè trạng thái mới hơn.
+If the old worker continues running after its lease expires, two workers could call LDAP concurrently. Thus leases reduce duplication but do not replace idempotency. Check lease owner/version before writing completion so a stale worker cannot overwrite newer state.
 
-## 15. LDAP operation phải idempotent
+## 15. LDAP Operations Must Be Idempotent
 
-Outbox thường cung cấp delivery at-least-once: một event có thể được xử lý nhiều lần. Vì vậy LDAP operation cần có semantics an toàn khi retry.
+Outboxes typically provide at-least-once delivery: an event can be processed more than once. Therefore, LDAP operations need retry-safe semantics.
 
-Ví dụ mục tiêu là “entry có uid=lan, mail=lan@example.org và employeeStatus=active”. Worker nên thực hiện **ensure desired state**:
+For example, suppose the goal is "entry has uid=lan, mail=lan@example.org, and employeeStatus=active." The worker should **ensure desired state**:
 
-1. Tìm entry theo business key ổn định trong base được kiểm soát.
-2. Nếu chưa có, tạo entry.
-3. Nếu đã có, so sánh và cập nhật các attribute cần thiết.
-4. Nếu DN đã tồn tại nhưng thuộc business identity khác, dừng và báo conflict.
-5. Chỉ đánh dấu event thành công khi trạng thái đích đã được xác minh.
+1. Search for the entry by stable business key within a controlled base.
+2. If missing, create the entry.
+3. If present, compare and update only required attributes.
+4. If the DN exists but belongs to a different business identity, stop and report a conflict.
+5. Mark the event succeeded only after verifying the target state.
 
-Bảng ví dụ:
+Example table:
 
-| Thao tác | Retry an toàn khi nào? | Cách thiết kế |
+| Operation | When Is Retry Safe? | How to Design |
 |---|---|---|
-| Add entry | DN chưa tồn tại; lần trước có thể đã thành công | Khi nhận entryAlreadyExists, đọc lại và so business ID/desired state |
-| Replace attribute | Giá trị đích xác định và không có side effect phụ | Ghi lại cùng giá trị, rồi xác minh |
-| Add value vào group | Giá trị có thể đã được thêm ở lần trước | Đọc/đối chiếu membership hoặc xử lý attributeOrValueExists theo hợp đồng |
-| Delete entry | Mục tiêu là entry không còn | No-such-object có thể là trạng thái đích đã đạt |
-| Rename DN | DN đích có thể đã được tạo bởi lần trước | Kiểm tra cả source DN và target DN trước khi retry |
+| Add entry | DN absent; previous attempt may have succeeded | On `entryAlreadyExists`, re-read and compare business ID/desired state |
+| Replace attribute | Target value is deterministic with no extra side effects | Write the same value again, then verify |
+| Add value to group | Value may have been added on previous attempt | Read/reconcile membership or handle `attributeOrValueExists` per contract |
+| Delete entry | Goal is entry absence | `noSuchObject` can indicate target state already reached |
+| Rename DN | Target DN may have been created previously | Inspect both source DN and target DN before retrying |
 
-Không bắt mọi exception rồi bỏ qua. Ví dụ DN đích tồn tại nhưng thuộc người dùng khác không phải thành công idempotent.
+Never catch every exception and ignore it. For example, an existing target DN belonging to another user is not an idempotent success.
 
-Nếu directory hỗ trợ custom attribute, có thể lưu event/version marker để đối chiếu; nhưng phải thiết kế schema và quyền phù hợp. Không thêm marker tùy tiện vào objectClass chuẩn.
+If the directory supports custom attributes, you can store an event/version marker for reconciliation; however, design the schema and permissions properly. Never add arbitrary markers to standard objectClasses.
 
-## 16. Unknown outcome: timeout không chứng minh LDAP chưa ghi
+## 16. Unknown Outcome: A Timeout Does Not Prove LDAP Did Not Write
 
-Một tình huống khó:
+A tricky scenario:
 
-1. Client gửi AddRequest.
-2. LDAP server tạo entry.
-3. Server gửi response nhưng kết nối bị đứt trước khi client nhận được.
-4. Client nhận timeout/communication exception.
+1. Client sends AddRequest.
+2. LDAP server creates the entry.
+3. Server sends response, but the connection drops before the client receives it.
+4. Client receives a timeout/communication exception.
 
-Ứng dụng không biết chắc AddRequest đã thành công hay chưa. Đây là **unknown outcome**.
+The application does not know for sure whether AddRequest succeeded. This is an **unknown outcome**.
 
-Cách xử lý:
+How to handle it:
 
-- Không retry mù với logic “exception nghĩa là chưa ghi”.
-- Đọc lại theo business key/DN đích.
-- So sánh attribute với desired state.
-- Nếu entry đúng, đánh dấu event đã hoàn thành.
-- Nếu entry không có, retry.
-- Nếu DN tồn tại nhưng dữ liệu khác, đưa vào conflict/reconciliation.
+- Do not blindly retry assuming "exception means nothing was written."
+- Re-read by business key / target DN.
+- Compare attributes against desired state.
+- If the entry matches, mark the event completed.
+- If the entry is absent, retry.
+- If the DN exists with different data, route to conflict/reconciliation.
 
-Tương tự, nếu ModifyRequest timeout, đọc lại attribute trước khi gửi lại. Nếu DeleteRequest timeout, kiểm tra entry còn tồn tại hay không.
+Likewise, if ModifyRequest times out, re-read attributes before resending. If DeleteRequest times out, check whether the entry still exists.
 
-## 17. Backoff, retry và dead-letter
+## 17. Backoff, Retries, and Dead-Lettering
 
-Không retry liên tục với cùng khoảng thời gian vì có thể làm LDAP server quá tải khi đang sự cố.
+Do not retry constantly at fixed intervals, as that can overload a struggling LDAP server.
 
-Ví dụ exponential backoff có jitter:
+Example exponential backoff with jitter:
 
 ~~~java
 Duration nextBackoff(int attempts) {
@@ -632,70 +632,70 @@ Duration nextBackoff(int attempts) {
 }
 ~~~
 
-Đây là ví dụ minh họa; production cần giới hạn attempts, tổng thời gian retry và chính sách lỗi.
+This is illustrative; production needs maximum attempts, total retry duration limits, and error classification policies.
 
-Phân loại lỗi:
+Error classification:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling |
 |---|---|---|
-| Tạm thời | LDAP unavailable, timeout, connection reset | Retry với backoff |
-| Rate/limit | Server busy, admin limit, throttling | Giảm concurrency, retry sau |
-| Dữ liệu vĩnh viễn | Attribute không hợp lệ, schema violation | DEAD, sửa dữ liệu/schema |
-| Xung đột nghiệp vụ | DN đã thuộc business ID khác | Manual reconciliation |
-| Quyền truy cập | Insufficient access rights | Dừng retry nhanh, kiểm tra ACL |
-| Unknown outcome | Timeout sau write | Read-after-timeout và reconcile |
+| Transient | LDAP unavailable, timeout, connection reset | Retry with backoff |
+| Rate/limit | Server busy, admin limit, throttling | Lower concurrency, retry later |
+| Permanent data error | Invalid attribute, schema violation | DEAD, fix data/schema |
+| Business conflict | DN belongs to a different business ID | Manual reconciliation |
+| Access permissions | Insufficient access rights | Fail fast without retrying, inspect ACLs |
+| Unknown outcome | Timeout after write | Read-after-timeout and reconcile |
 
-Event DEAD cần có dashboard, cảnh báo và quy trình replay có kiểm soát. Không xóa event lỗi ngay khi vượt số lần retry; giữ thông tin đủ để phân tích và sửa trạng thái.
+DEAD events require dashboards, alerts, and controlled replay workflows. Never delete failed events immediately after exceeding retries; retain enough data to diagnose and repair state.
 
-## 18. Compensation và Saga
+## 18. Compensation and Sagas
 
-Outbox giải quyết đồng bộ eventual. Một số nghiệp vụ cần điều phối nhiều bước và có hành động bù khi một bước thất bại. Đây là lúc saga phù hợp.
+An outbox solves eventual synchronization. Some workflows require multi-step orchestration with compensating actions when a step fails. That is where sagas fit.
 
-Ví dụ tạo tài khoản có các bước:
+Account creation steps example:
 
-| Bước | Hành động | Compensation có thể có |
+| Step | Action | Possible Compensation |
 |---|---|---|
-| 1 | Tạo hồ sơ employee trong JDBC | Đánh dấu hồ sơ CANCELLED hoặc xóa theo policy |
-| 2 | Tạo LDAP user | Xóa LDAP user nếu chắc chắn thuộc operation hiện tại |
-| 3 | Thêm user vào group | Xóa membership vừa thêm |
-| 4 | Gửi event cho hệ thống khác | Gửi event thu hồi/compensating event nếu nghiệp vụ hỗ trợ |
+| 1 | Create employee record in JDBC | Mark record CANCELLED or delete per policy |
+| 2 | Create LDAP user | Delete LDAP user if confirmed owned by current operation |
+| 3 | Add user to group | Remove newly added membership |
+| 4 | Emit event to other systems | Emit revocation/compensating event if supported by business rules |
 
-Saga lưu trạng thái từng bước. Nếu bước 3 thất bại, orchestrator quyết định retry bước 3 hoặc bù bước 2 và bước 1.
+The saga persists per-step state. If step 3 fails, the orchestrator decides whether to retry step 3 or compensate steps 2 and 1.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Pending
-    Pending --> JdbcCommitted: Ghi employee + outbox
-    JdbcCommitted --> LdapCreated: Tạo/đối chiếu LDAP user
-    LdapCreated --> GroupAssigned: Gán group
+    Pending --> JdbcCommitted: Write employee + outbox
+    JdbcCommitted --> LdapCreated: Create/reconcile LDAP user
+    LdapCreated --> GroupAssigned: Assign group
     GroupAssigned --> Completed
-    LdapCreated --> RetryGroup: Group update lỗi tạm thời
-    RetryGroup --> GroupAssigned: Retry thành công
-    LdapCreated --> Compensating: Lỗi vĩnh viễn
-    Compensating --> Cancelled: Bù LDAP/JDBC thành công
-    Compensating --> NeedsReconciliation: Bù thất bại
-    NeedsReconciliation --> Completed: Đối chiếu/sửa thủ công
-    NeedsReconciliation --> Cancelled: Hoàn tất bù
+    LdapCreated --> RetryGroup: Transient group update error
+    RetryGroup --> GroupAssigned: Retry succeeded
+    LdapCreated --> Compensating: Permanent error
+    Compensating --> Cancelled: LDAP/JDBC compensation succeeded
+    Compensating --> NeedsReconciliation: Compensation failed
+    NeedsReconciliation --> Completed: Manual reconciliation/fix
+    NeedsReconciliation --> Cancelled: Compensation completed
     Completed --> [*]
     Cancelled --> [*]
 ~~~
 
-### Compensation không phải rollback hoàn hảo
+### Compensation Is Not a Perfect Rollback
 
-Một compensation là thao tác nghiệp vụ mới để đưa hệ thống về trạng thái chấp nhận được. Nó không xóa lịch sử và không luôn đảo ngược chính xác thao tác ban đầu.
+A compensation is a new business operation to bring the system to an acceptable state. It does not erase history and does not always reverse the exact original operation.
 
-Ví dụ:
+For example:
 
-- Xóa LDAP user có thể thất bại do ACL hoặc user đã được một hệ thống khác cập nhật.
-- Xóa membership có thể xóa một thay đổi hợp lệ do admin khác vừa thực hiện nếu ứng dụng không biết ai đã thêm giá trị.
-- Khôi phục attribute cũ có thể ghi đè thay đổi mới của người khác.
-- Gửi email hoặc thông báo đã phát ra thì không thể “thu hồi” hoàn toàn.
+- Deleting an LDAP user can fail due to ACLs or because another system already updated the user.
+- Removing a membership can strip a valid change just made by another admin if the app cannot tell who added the value.
+- Restoring an old attribute can overwrite someone else's newer edit.
+- Already-sent emails or emitted notifications cannot be completely "unsent."
 
-Thiết kế compensation phải ghi rõ operation ID, business owner, giá trị trước/sau và điều kiện chỉ bù nếu trạng thái hiện tại vẫn do workflow đó tạo ra.
+Compensation designs must record operation ID, business owner, before/after values, and preconditions to compensate only if the current state was still created by that workflow.
 
-## 19. @TransactionalEventListener(AFTER_COMMIT) có đủ không?
+## 19. Is @TransactionalEventListener(AFTER_COMMIT) Enough?
 
-Spring hỗ trợ callback sau khi transaction commit, ví dụ:
+Spring supports callbacks after transaction commit, for example:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -704,68 +704,68 @@ public void onEmployeeCreated(EmployeeCreated event) {
 }
 ~~~
 
-Cách này tiện khi cần chạy side effect sau commit JDBC. Tuy nhiên, callback trong tiến trình không phải outbox bền vững.
+This is convenient for running side effects after JDBC commit. However, an in-process callback is not a durable outbox.
 
-Cửa sổ lỗi:
+Failure window:
 
 ~~~text
-JDBC commit thành công
+JDBC commit succeeds
         |
         v
-Process crash trước khi callback chạy
+Process crashes before callback runs
         |
         v
-Không có event bền vững để retry
+No durable event left to retry
 ~~~
 
-Dùng AFTER_COMMIT khi side effect best-effort, có thể được tạo lại từ nguồn khác hoặc mất thông báo trong một khoảng thời gian là chấp nhận được.
+Use `AFTER_COMMIT` when the side effect is best-effort, can be regenerated from another source, or temporary loss is acceptable.
 
-Nếu việc tạo LDAP account là nghĩa vụ phải hoàn tất, hãy ghi event vào outbox trong cùng transaction JDBC. Callback có thể dùng để đánh thức worker sớm, nhưng outbox vẫn là nguồn bền vững.
+If creating the LDAP account is mandatory, write the event to an outbox inside the same JDBC transaction. A callback can wake the worker early, while the outbox remains the durable source of truth.
 
-## 20. Transaction synchronization không thay thế outbox
+## 20. Transaction Synchronization Does Not Replace an Outbox
 
-[TransactionSynchronizationManager] cho phép đăng ký callback vào vòng đời transaction hiện tại. Nó hữu ích để chạy code trước/sau commit hoặc cleanup resource.
+[TransactionSynchronizationManager] allows registering callbacks into the active transaction lifecycle. It is useful for running pre/post-commit hooks or resource cleanup.
 
-Nhưng synchronization:
+However, synchronization:
 
-- Không làm LDAP trở thành JDBC resource.
-- Không tạo XA enlistment.
-- Không lưu callback qua restart process.
-- Không bảo đảm callback được chạy nếu JVM chết đột ngột.
-- Không tự retry khi LDAP unavailable.
+- Does not make LDAP a JDBC resource.
+- Does not create XA enlistment.
+- Does not persist callbacks across process restarts.
+- Does not guarantee callback execution if the JVM crashes abruptly.
+- Does not automatically retry when LDAP is unavailable.
 
-Có thể kết hợp synchronization với outbox: sau commit, callback phát tín hiệu cho worker; worker vẫn đọc event bền vững từ bảng outbox. Nếu tín hiệu mất, polling tiếp tục tìm thấy event.
+You can combine synchronization with an outbox: after commit, a callback signals the worker; the worker still reads durable events from the outbox table. If the signal is lost, polling still picks up the event.
 
-## 21. Version management: Spring LDAP và Spring Data LDAP là hai version line
+## 21. Version Management: Spring LDAP and Spring Data LDAP Are Two Version Lines
 
-Spring LDAP và Spring Data LDAP có chu kỳ phát hành riêng. Số major/minor của hai project không nhất thiết giống nhau.
+Spring LDAP and Spring Data LDAP follow separate release cycles. Major/minor numbers between the two projects do not necessarily match.
 
-- Spring LDAP cung cấp [LdapTemplate], [ContextSource], ODM và transaction support.
-- Spring Data LDAP cung cấp repository abstraction dựa trên Spring LDAP.
-- Spring Framework cung cấp transaction abstraction và [PlatformTransactionManager].
-- Spring Boot BOM quản lý phiên bản dependency trong hệ sinh thái Boot.
-- Spring Data Release Train BOM quản lý các module Spring Data tương thích với nhau.
+- Spring LDAP provides [LdapTemplate], [ContextSource], ODM, and transaction support.
+- Spring Data LDAP provides repository abstractions built on Spring LDAP.
+- Spring Framework provides transaction abstractions and [PlatformTransactionManager].
+- Spring Boot BOM manages dependency versions in the Boot ecosystem.
+- Spring Data Release Train BOM manages mutually compatible Spring Data modules.
 
-Không chọn Spring LDAP 4.2 chỉ vì Spring Data LDAP cũng có số 4.2; hãy kiểm tra dependency graph thực tế và BOM đang quản lý.
+Do not pick Spring LDAP 4.2 merely because Spring Data LDAP is also 4.2; inspect the real dependency graph and managing BOM.
 
-### Phiên bản tham chiếu tại thời điểm biên soạn
+### Reference Versions at Time of Writing
 
-Tại thời điểm đối chiếu tài liệu (26-11-2026), các dòng ổn định được tài liệu chính thức liệt kê gồm:
+At the time of documentation review (26-11-2026), stable lines listed in official docs include:
 
-| Thành phần | Một số dòng stable được công bố | Ý nghĩa cho bài học |
+| Component | Published Stable Lines | Significance for This Lesson |
 |---|---|---|
-| Spring LDAP | 3.3.8, 4.0.7, 4.1.3, 4.2.0 | 3.3 còn manager JDBC deprecated; 4.0+ đã loại bỏ |
-| Spring Data LDAP | 3.5.13, 4.0.9, 4.1.3, 4.2.0 | Chọn theo Spring Data Release Train |
-| Spring Framework | 6.x cho các dòng cũ; 7.0/7.1 cho các dòng mới | Spring LDAP 4.x được cập nhật theo Framework 7 |
-| Spring Boot | BOM theo từng dòng Boot | Dùng BOM để quản lý Spring Framework, Spring LDAP và Spring Data |
+| Spring LDAP | 3.3.8, 4.0.7, 4.1.3, 4.2.0 | 3.3 still has deprecated JDBC manager; 4.0+ removed it |
+| Spring Data LDAP | 3.5.13, 4.0.9, 4.1.3, 4.2.0 | Selected via Spring Data Release Train |
+| Spring Framework | 6.x for older lines; 7.0/7.1 for newer lines | Spring LDAP 4.x aligns with Framework 7 |
+| Spring Boot | Per-line Boot BOM | Use BOM to align Spring Framework, Spring LDAP, and Spring Data |
 
-Danh sách patch release thay đổi theo thời gian. Trước khi nâng cấp, kiểm tra release notes và dependency metadata chính thức.
+Patch releases change over time. Before upgrading, review official release notes and dependency metadata.
 
-## 22. Quản lý dependency bằng BOM
+## 22. Managing Dependencies with a BOM
 
-Với Spring Boot, ưu tiên để Boot BOM quản lý dependency. Không đặt version thủ công cho mọi module nếu không có lý do tương thích cụ thể.
+With Spring Boot, prefer letting the Boot BOM manage dependency versions. Avoid manually pinning every module version without a specific compatibility reason.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencies>
@@ -781,7 +781,7 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Nếu không dùng Spring Boot, có thể import Spring Data Release Train BOM cho các module Spring Data, và quản lý Spring LDAP/Spring Framework theo dependency management tương ứng:
+Without Spring Boot, you can import the Spring Data Release Train BOM for Spring Data modules and align Spring LDAP/Spring Framework in dependency management:
 
 ~~~xml
 <dependencyManagement>
@@ -797,13 +797,13 @@ Nếu không dùng Spring Boot, có thể import Spring Data Release Train BOM c
 </dependencyManagement>
 ~~~
 
-Khi cần kiểm tra version được resolve:
+To inspect resolved versions:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.ldap,org.springframework.data,org.springframework
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -811,209 +811,209 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency spring-data-ldap --configuration runtimeClasspath
 ~~~
 
-Không override riêng Spring LDAP mà bỏ qua Spring Framework version. Spring LDAP 4.x dùng Spring Framework 7; nếu classpath trộn Spring Framework 6 và 7 có thể gây lỗi linkage hoặc runtime.
+Do not override Spring LDAP alone while ignoring the Spring Framework version. Spring LDAP 4.x targets Spring Framework 7; mixing Spring Framework 6 and 7 on the classpath can cause linkage or runtime errors.
 
-## 23. Lộ trình nâng từ Spring LDAP 3.3 lên 4.x
+## 23. Migration Path from Spring LDAP 3.3 to 4.x
 
-Nếu ứng dụng hiện dùng [ContextSourceAndDataSourceTransactionManager], việc nâng lên 4.x cần thay đổi thiết kế, không chỉ đổi tên class.
+If an application currently uses [ContextSourceAndDataSourceTransactionManager], upgrading to 4.x requires a design change, not just renaming a class.
 
 Checklist:
 
-1. Tìm mọi bean [ContextSourceAndDataSourceTransactionManager].
-2. Tìm XML [data-source-ref] và [session-factory-ref] trong transaction manager.
-3. Tìm [@Transactional] đang dựa vào manager ghép cũ.
-4. Xác định JDBC có phải nguồn dữ liệu chính hay LDAP mới là nguồn authoritative.
-5. Nếu JDBC là nguồn chính, tạo outbox trong cùng transaction JDBC.
-6. Viết LDAP consumer idempotent và retry có backoff.
-7. Bổ sung trạng thái provisioning/reconciliation.
-8. Nếu cần workflow nhiều bước, triển khai saga với compensation rõ ràng.
-9. Giữ [ContextSourceTransactionManager] riêng nếu vẫn cần compensating transaction cho nhiều thao tác LDAP.
-10. Chạy integration test ở các cửa sổ lỗi trước khi triển khai.
+1. Find all [ContextSourceAndDataSourceTransactionManager] beans.
+2. Find XML [data-source-ref] and [session-factory-ref] settings in transaction managers.
+3. Find [@Transactional] methods relying on the legacy combined manager.
+4. Decide whether JDBC is the system of record or LDAP is authoritative.
+5. If JDBC is primary, create an outbox inside the same JDBC transaction.
+6. Implement an idempotent LDAP consumer and retries with backoff.
+7. Add provisioning/reconciliation states.
+8. If multi-step workflows are needed, implement a saga with explicit compensation.
+9. Keep a standalone [ContextSourceTransactionManager] if compensating transactions across multiple LDAP operations are still needed.
+10. Run integration tests across failure windows before deploying.
 
-Không thay manager ghép cũ bằng [ChainedTransactionManager] hoặc tự nối hai local transaction manager rồi giả định đã có XA. Một chuỗi commit có thể vẫn để lại trạng thái một resource đã commit còn resource kia rollback.
+Never replace the legacy combined manager with [ChainedTransactionManager] or chain two local transaction managers pretending it is XA. Sequential commits can still leave one resource committed while the other rolls back.
 
-## 24. Ma trận lỗi khi phối hợp JDBC và LDAP
+## 24. Failure Matrix When Coordinating JDBC and LDAP
 
-| JDBC | LDAP | Trạng thái có thể xảy ra | Cách xử lý |
+| JDBC | LDAP | Possible State | How to Handle |
 |---|---|---|---|
-| Commit | Thành công | Đồng bộ | Đánh dấu provisioning complete |
-| Commit | Thất bại trước khi ghi | JDBC có nhưng LDAP thiếu | Retry event outbox |
-| Commit | Timeout, unknown outcome | LDAP có thể đã ghi hoặc chưa | Read-after-timeout, reconcile rồi retry |
-| Rollback | Chưa gọi LDAP | Không có bản ghi, không có entry | Không cần bù |
-| Rollback | LDAP đã ghi trước đó | LDAP orphan | Compensation hoặc reconcile |
-| Commit | LDAP thành công, group update lỗi | User tồn tại nhưng membership thiếu | Retry riêng bước group |
-| Commit | Worker chết trước khi đánh dấu outbox | LDAP có thể đã thành công, event chưa hoàn tất | Retry idempotent |
-| Compensation | LDAP rollback thành công | Trạng thái được bù | Đánh dấu workflow cancelled |
-| Compensation | LDAP rollback thất bại | Trạng thái lệch còn tồn tại | NeedsReconciliation + cảnh báo |
+| Commit | Succeeded | In sync | Mark provisioning complete |
+| Commit | Failed before writing | JDBC present, LDAP missing | Retry outbox event |
+| Commit | Timeout, unknown outcome | LDAP may or may not have written | Read-after-timeout, reconcile, then retry |
+| Rollback | LDAP not yet called | No row, no entry | No compensation needed |
+| Rollback | LDAP wrote earlier | Orphan LDAP entry | Compensate or reconcile |
+| Commit | LDAP user succeeded, group update failed | User exists without membership | Retry group step separately |
+| Commit | Worker died before marking outbox | LDAP may have succeeded, event unfinished | Idempotent retry |
+| Compensation | LDAP rollback succeeded | State compensated | Mark workflow cancelled |
+| Compensation | LDAP rollback failed | Divergence remains | NeedsReconciliation + alert |
 
-Một workflow tốt lưu trạng thái đủ chi tiết để biết **bước nào đã thành công**, thay vì chỉ có một cờ success/failure chung.
+A good workflow persists granular enough state to know **which steps succeeded**, rather than a single global success/failure flag.
 
-## 25. Reconciliation: phát hiện và sửa trạng thái lệch
+## 25. Reconciliation: Detecting and Repairing Drift
 
-Retry xử lý lỗi ngắn hạn; reconciliation xử lý trạng thái đã lệch hoặc không rõ kết quả.
+Retries handle short-lived errors; reconciliation handles drifted or indeterminate states.
 
-Ví dụ job đối chiếu định kỳ:
+Periodic reconciliation job example:
 
-1. Đọc employee có provisioning_status không phải COMPLETE.
-2. Tìm LDAP entry theo business key.
-3. Nếu entry thiếu, tạo lại.
-4. Nếu entry có nhưng attribute sai, sửa theo desired state.
-5. Kiểm tra group membership cần thiết.
-6. Ghi trạng thái kết quả và timestamp.
-7. Nếu xung đột identity/schema/ACL, chuyển sang manual review.
+1. Query employees whose `provisioning_status` is not COMPLETE.
+2. Look up the LDAP entry by business key.
+3. If missing, recreate it.
+4. If present with wrong attributes, update to desired state.
+5. Verify required group memberships.
+6. Record outcome state and timestamp.
+7. On identity/schema/ACL conflicts, escalate to manual review.
 
-Có thể thêm job đối chiếu ngược:
+You can also add a reverse reconciliation job:
 
-- LDAP entry không còn business record tương ứng.
-- JDBC employee đã disabled nhưng LDAP account vẫn enabled.
-- Group membership không khớp quyền nghiệp vụ.
-- DN đã thay đổi nhưng reference ở JDBC/cache còn DN cũ.
+- LDAP entry has no matching business record.
+- JDBC employee is disabled while LDAP account remains enabled.
+- Group membership mismatches business permissions.
+- DN changed while JDBC/cache still holds the old DN.
 
-Reconciliation cần có chính sách xử lý conflict. Không tự động xóa entry chỉ vì không tìm thấy JDBC row nếu directory còn được hệ thống khác quản lý hoặc có dữ liệu chưa đồng bộ.
+Reconciliation requires a conflict policy. Never automatically delete an entry solely because a JDBC row is missing if the directory is also managed by other systems or has unsynced data.
 
-## 26. Thiết kế trạng thái provisioning
+## 26. Designing Provisioning States
 
-Không nên biểu diễn toàn bộ workflow chỉ bằng boolean [ldapCreated]. Có thể dùng state machine:
+Do not represent an entire workflow with a single boolean [ldapCreated]. Use a state machine:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| NOT_REQUESTED | Chưa yêu cầu đồng bộ |
-| PENDING | Event đã commit, chờ worker |
-| PROCESSING | Đang thực hiện |
-| LDAP_USER_READY | User entry đã được tạo/đối chiếu |
-| GROUPS_READY | Group membership đã được gán |
-| COMPLETE | LDAP đạt desired state |
-| RETRY | Có lỗi tạm thời |
-| COMPENSATING | Đang thực hiện thao tác bù |
-| NEEDS_RECONCILIATION | Không thể tự xác định trạng thái |
-| FAILED_PERMANENT | Lỗi vĩnh viễn cần xử lý nghiệp vụ |
+| NOT_REQUESTED | Sync not yet requested |
+| PENDING | Event committed, awaiting worker |
+| PROCESSING | Currently executing |
+| LDAP_USER_READY | User entry created/reconciled |
+| GROUPS_READY | Group memberships assigned |
+| COMPLETE | LDAP reached desired state |
+| RETRY | Transient error occurred |
+| COMPENSATING | Executing compensating actions |
+| NEEDS_RECONCILIATION | State cannot be determined automatically |
+| FAILED_PERMANENT | Permanent error requiring business handling |
 
-State machine giúp API trả trạng thái minh bạch. Ví dụ API tạo employee có thể trả [202 Accepted] cùng provisioning status PENDING, thay vì báo “đã tạo tài khoản” trước khi LDAP thực sự sẵn sàng.
+A state machine lets APIs return transparent statuses. For example, the create-employee API can return [202 Accepted] with provisioning status PENDING instead of claiming "account created" before LDAP is actually ready.
 
-## 27. Kiểm thử tích hợp cho dual-write
+## 27. Integration Testing for Dual-Write
 
-Unit test chỉ xác minh logic service. Để kiểm tra transaction boundary và compensation, cần integration test với JDBC database và LDAP directory test.
+Unit tests only verify service logic. To verify transaction boundaries and compensation, you need integration tests against a real JDBC database and a test LDAP directory.
 
-### Các nhóm kiểm thử
+### Test Categories
 
-| Nhóm test | Nội dung |
+| Test Category | Scope |
 |---|---|
-| JDBC transaction | Employee và outbox cùng commit/rollback |
-| LDAP compensating transaction | Bind/modify/rename/unbind rollback theo recorder |
-| Outbox worker | Claim lease, retry, mark success/dead |
-| Idempotency | Chạy cùng event nhiều lần không tạo duplicate sai |
-| Unknown outcome | Mô phỏng timeout sau khi server đã nhận write |
-| Compensation | Compensation thành công và thất bại |
-| Reconciliation | Sửa dữ liệu lệch giữa JDBC và LDAP |
-| Version compatibility | Build/test với dependency line đang hỗ trợ |
-| Security | ACL, bind identity, TLS và quyền đọc/ghi riêng |
+| JDBC transaction | Employee and outbox commit/roll back together |
+| LDAP compensating transaction | Bind/modify/rename/unbind roll back via recorder |
+| Outbox worker | Claim lease, retry, mark succeeded/dead |
+| Idempotency | Re-processing the same event creates no bad duplicates |
+| Unknown outcome | Simulate timeout after server received write |
+| Compensation | Both successful and failed compensation |
+| Reconciliation | Repair drift between JDBC and LDAP |
+| Version compatibility | Build/test with supported dependency lines |
+| Security | ACLs, bind identities, TLS, and separate read/write rights |
 
-### Failure injection cần có
+### Required Failure Injections
 
-1. JDBC INSERT employee thành công nhưng INSERT outbox thất bại.
-2. JDBC commit thành công, LDAP server unavailable.
-3. LDAP Add thành công nhưng client timeout trước response.
-4. LDAP user tạo thành công, group Modify bị từ chối.
-5. LDAP update thành công, worker chết trước khi mark outbox success.
-6. Lease hết hạn khi worker cũ còn đang chạy.
-7. Compensation gặp ACL denied.
-8. Hai workflow đồng thời thay đổi cùng một entry.
-9. LDAP entry tồn tại với business ID khác.
-10. Nâng Spring LDAP từ 3.3 lên 4.x và xác nhận cấu hình manager cũ đã được thay thế.
+1. JDBC INSERT employee succeeds, but INSERT outbox fails.
+2. JDBC commit succeeds, LDAP server unavailable.
+3. LDAP Add succeeds, client times out before response.
+4. LDAP user created successfully, group Modify rejected.
+5. LDAP update succeeds, worker dies before marking outbox success.
+6. Lease expires while original worker is still running.
+7. Compensation hits ACL denied.
+8. Two workflows modify the same entry concurrently.
+9. LDAP entry already exists with a different business ID.
+10. Upgrade Spring LDAP from 3.3 to 4.x and verify legacy combined manager config is replaced.
 
-Test cần xác minh cả database row, outbox state, LDAP entry và membership sau mỗi tình huống. Chỉ kiểm tra exception không đủ để chứng minh hệ thống đã phục hồi.
+Tests must verify database rows, outbox state, LDAP entries, and memberships after every scenario. Checking only for exceptions is insufficient to prove recovery.
 
-## 28. Bảo mật và vận hành
+## 28. Security and Operations
 
-Khi phối hợp JDBC và LDAP:
+When coordinating JDBC and LDAP:
 
-- Dùng LDAPS hoặc StartTLS và xác minh chứng chỉ.
-- Bind identity của worker chỉ có quyền cần thiết trên OU/group tương ứng.
-- Tách service account đọc và ghi nếu policy yêu cầu.
-- Không lưu bind password trong outbox payload hoặc log.
-- Không đưa DN, email, UID nhạy cảm vào metric labels có cardinality cao.
-- Audit event ID, business ID đã được bảo vệ, operation type và result code.
-- Hạn chế quyền sửa trạng thái outbox; chỉ worker/service được phép claim và complete.
-- Có cảnh báo cho event quá tuổi, retry vượt ngưỡng, DEAD và NEEDS_RECONCILIATION.
-- Đặt giới hạn concurrency để không làm quá tải LDAP server.
-- Theo dõi replication delay nếu directory có nhiều replica và workflow đọc sau ghi.
-- Định nghĩa retention và purge outbox sau khi hết thời gian audit/replay.
+- Use LDAPS or StartTLS with certificate verification.
+- Worker bind identities hold only required permissions on target OUs/groups.
+- Separate read and write service accounts if required by policy.
+- Never store bind passwords in outbox payloads or logs.
+- Never put sensitive DNs, emails, or UIDs in high-cardinality metric labels.
+- Audit event IDs, protected business IDs, operation types, and result codes.
+- Restrict who can mutate outbox statuses; only workers/services may claim and complete them.
+- Alert on aged pending events, retry threshold breaches, DEAD events, and NEEDS_RECONCILIATION.
+- Enforce concurrency limits to avoid overwhelming the LDAP server.
+- Account for replication delay if the directory has multiple replicas and workflows read after writing.
+- Define retention and purge outbox rows after audit/replay windows expire.
 
-Nếu dùng cache hoặc token chứa group authorities, cập nhật LDAP thành công chưa chắc quyền đã có hiệu lực ở mọi nơi ngay lập tức. Cần xác định thời gian cache refresh, session/token revocation và replication consistency.
+When caches or tokens carry group authorities, a successful LDAP update does not mean permissions take effect everywhere immediately. Account for cache refresh intervals, session/token revocation, and replication consistency.
 
-## 29. Các lỗi thường gặp
+## 29. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| JDBC rollback nhưng LDAP entry vẫn còn | Chỉ dùng DataSourceTransactionManager | Dùng outbox/saga hoặc transaction LDAP phù hợp |
-| @Transactional bao quanh cả hai nhưng vẫn lệch | Một transaction manager chỉ quản lý một resource | Chỉ rõ manager và thiết kế integration riêng |
-| Manager ghép không compile trên Spring LDAP 4.x | ContextSourceAndDataSourceTransactionManager đã bị loại bỏ | Thay bằng outbox/saga |
-| Dùng manager ghép 3.3 nhưng tưởng là XA | API deprecated, không 2PC | Không dùng cho yêu cầu atomic tuyệt đối |
-| LDAP rollback không phục hồi sau network failure | Server không biết transaction client | Reconcile theo desired state |
-| Compensation ghi đè thay đổi của admin khác | Không có isolation | Conditional compensation/version guard |
-| Worker tạo duplicate entry | Retry không idempotent | Read-before-retry và so business identity |
-| Event bị xử lý hai lần | Outbox at-least-once/lease hết hạn | Idempotent LDAP consumer |
-| Event mất sau JDBC commit | Chỉ dùng AFTER_COMMIT callback | Ghi outbox cùng transaction |
-| Outbox stuck PROCESSING | Worker chết, lease không hết hoặc không có reclaim | Lease expiry và monitor |
-| Mark success trước khi LDAP xác minh | Sai thứ tự workflow | Chỉ complete sau read/verify desired state |
-| Nâng Spring Data nhưng Spring LDAP lệch | Quản lý version rời rạc | Dùng BOM và kiểm tra dependency tree |
-| Recursive delete rollback lỗi | Temporary renaming strategy không phù hợp subtree | Chọn DifferentSubtreeTempEntryRenamingStrategy |
-| Reconciliation xóa nhầm entry | Không phân biệt owner/source of truth | Xác minh business identity và policy trước khi sửa/xóa |
+| JDBC rolls back, LDAP entry remains | Only DataSourceTransactionManager used | Use outbox/saga or dedicated LDAP transaction |
+| @Transactional wraps both, yet states diverge | One transaction manager manages only one resource | Specify managers explicitly and design separate integration |
+| Combined manager fails to compile on Spring LDAP 4.x | ContextSourceAndDataSourceTransactionManager was removed | Replace with outbox/saga |
+| Using 3.3 combined manager thinking it is XA | Deprecated API, no 2PC | Never rely on it for strict atomicity |
+| LDAP rollback fails to restore after network failure | Server has no knowledge of client transaction | Reconcile toward desired state |
+| Compensation overwrites another admin's edit | No isolation | Conditional compensation / version guard |
+| Worker creates duplicate entries | Non-idempotent retries | Read-before-retry and match business identity |
+| Event processed twice | Outbox at-least-once delivery / lease expiry | Idempotent LDAP consumer |
+| Event lost after JDBC commit | Relied only on AFTER_COMMIT callback | Persist outbox inside the same transaction |
+| Outbox stuck PROCESSING | Worker died, no lease expiry or reclaim | Lease expiry and monitoring |
+| Marked success before LDAP verification | Wrong workflow order | Complete only after reading/verifying desired state |
+| Upgraded Spring Data while Spring LDAP mismatches | Uncoordinated version pinning | Use BOM and inspect dependency tree |
+| Recursive delete rollback fails | Temporary renaming strategy unsuitable for subtree | Choose DifferentSubtreeTempEntryRenamingStrategy |
+| Reconciliation deletes valid entry by mistake | Failed to check owner/source of truth | Verify business identity and policy before editing/deleting |
 
-## 30. Bài tập thực hành
+## 30. Hands-On Exercise
 
-**Bối cảnh:** ứng dụng nhân sự lưu employee trong PostgreSQL và tài khoản trong LDAP. Khi tạo nhân viên, hệ thống cần tạo LDAP user, thêm vào group mặc định và cập nhật provisioning status.
+**Context:** an HR app stores employees in PostgreSQL and accounts in LDAP. On employee creation, the system must create an LDAP user, add them to a default group, and update provisioning status.
 
-Thực hiện trên môi trường test:
+Execute in a test environment:
 
-1. Tạo bảng employee và outbox_event theo schema đã học.
-2. Viết service tạo employee và outbox event trong cùng JDBC transaction.
-3. Kiểm tra khi INSERT outbox lỗi thì employee cũng rollback.
-4. Viết worker claim event bằng lease, gọi LDAP ngoài JDBC transaction.
-5. Tạo LDAP user theo desired state, xử lý DN đã tồn tại và xác minh business identity.
-6. Thêm user vào group bằng thao tác idempotent.
-7. Mark outbox success sau khi đọc lại và xác minh trạng thái LDAP.
-8. Mô phỏng LDAP unavailable và kiểm tra retry/backoff.
-9. Mô phỏng timeout sau AddRequest nhưng trước response; xác minh worker không tạo duplicate sai.
-10. Mô phỏng worker chết sau LDAP success nhưng trước khi mark event success.
-11. Viết reconciliation job cho employee PENDING quá thời hạn.
-12. Viết saga state machine và compensation khi group membership không thể tạo.
-13. Chạy integration test transaction LDAP riêng bằng ContextSourceTransactionManager.
-14. Đọc Javadoc Spring LDAP 3.3 cho ContextSourceAndDataSourceTransactionManager và xác nhận class deprecated/no XA.
-15. Nâng sample lên Spring LDAP 4.x; loại bỏ cấu hình data-source-ref và thay bằng outbox.
-16. Kiểm tra dependency tree để xác nhận Spring Data LDAP, Spring LDAP và Spring Framework tương thích.
-17. Viết báo cáo failure matrix và cách khôi phục từng trạng thái.
+1. Create `employee` and `outbox_event` tables per the schema learned.
+2. Write a service creating both the employee and outbox event in one JDBC transaction.
+3. Verify that when INSERT outbox fails, the employee row rolls back too.
+4. Implement a worker claiming events via leases and calling LDAP outside JDBC transactions.
+5. Create the LDAP user toward desired state, handling existing DNs and verifying business identity.
+6. Add the user to the group using an idempotent operation.
+7. Mark the outbox succeeded only after re-reading and verifying LDAP state.
+8. Simulate LDAP unavailability and test retries/backoff.
+9. Simulate timeout after AddRequest but before response; verify the worker creates no bad duplicates.
+10. Simulate worker crash after LDAP success but before marking the event succeeded.
+11. Write a reconciliation job for employees stuck in PENDING past threshold.
+12. Implement a saga state machine and compensation when group membership cannot be created.
+13. Run an integration test for standalone LDAP transactions using ContextSourceTransactionManager.
+14. Read the Spring LDAP 3.3 Javadoc for ContextSourceAndDataSourceTransactionManager and confirm deprecation/no XA.
+15. Upgrade the sample to Spring LDAP 4.x; remove `data-source-ref` config and replace with outbox.
+16. Inspect the dependency tree to confirm Spring Data LDAP, Spring LDAP, and Spring Framework compatibility.
+17. Write a failure matrix report detailing recovery for each state.
 
-**Tiêu chí hoàn thành:** người học phân biệt được transaction JDBC và LDAP compensating transaction; giải thích chính xác vì sao manager ghép cũ không phải XA và bị loại bỏ ở Spring LDAP 4.0; triển khai được outbox worker idempotent, retry và reconciliation; đồng thời kiểm thử các cửa sổ lỗi giữa hai resource.
+**Completion criteria:** learners distinguish JDBC transactions from LDAP compensating transactions; accurately explain why the legacy combined manager is not XA and was removed in Spring LDAP 4.0; implement an idempotent outbox worker, retries, and reconciliation; and test failure windows between both resources.
 
-## 31. Tổng kết và tài liệu tham khảo
+## 31. Summary and References
 
-JDBC và LDAP có ranh giới transaction khác nhau. [@Transactional] chỉ điều phối resource mà transaction manager tương ứng quản lý. Spring LDAP cung cấp [ContextSourceTransactionManager] để ghi nhận các thay đổi LDAP và cố gắng phục hồi bằng compensation, nhưng đó không phải transaction server-side có isolation.
+JDBC and LDAP have different transaction boundaries. [@Transactional] only coordinates the resource managed by its configured transaction manager. Spring LDAP provides [ContextSourceTransactionManager] to record LDAP changes and attempt recovery via compensation, but it is not an isolated server-side transaction.
 
-Cơ chế [ContextSourceAndDataSourceTransactionManager] từng cho phép ghép JDBC và LDAP trong một transaction logic. Tuy nhiên nó không có XA/2PC, đã deprecated trong Spring LDAP 3.3 và bị loại bỏ ở 4.0. Ứng dụng mới nên dùng outbox hoặc saga khi cần đồng bộ bền vững giữa JDBC và LDAP.
+[ContextSourceAndDataSourceTransactionManager] previously allowed combining JDBC and LDAP in one logical transaction. However, it lacked XA/2PC, was deprecated in Spring LDAP 3.3, and was removed in 4.0. New applications should use an outbox or saga when durable synchronization between JDBC and LDAP is needed.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Tách rõ transaction manager JDBC và LDAP.
-- Dùng transaction-aware ContextSource khi cần LDAP compensating transaction.
-- Không gọi cơ chế ghép local managers là XA.
-- Ghi outbox cùng dữ liệu nguồn trong một JDBC transaction.
-- Gọi LDAP ngoài JDBC transaction và thiết kế consumer idempotent.
-- Xử lý timeout như unknown outcome, không giả định chưa ghi.
-- Có retry/backoff, lease, dead-letter và reconciliation.
-- Compensation cần guard để tránh ghi đè thay đổi hợp lệ của client khác.
-- Quản lý version bằng BOM và kiểm tra dependency graph.
-- Kiểm thử failure injection với cả JDBC lẫn directory thật.
+- Keep JDBC and LDAP transaction managers clearly separated.
+- Use a transaction-aware ContextSource when LDAP compensating transactions are needed.
+- Never label combining local managers as XA.
+- Write outbox rows alongside source data in one JDBC transaction.
+- Call LDAP outside JDBC transactions and design idempotent consumers.
+- Treat timeouts as unknown outcomes, never assuming nothing was written.
+- Implement retry/backoff, leases, dead-lettering, and reconciliation.
+- Guard compensations to avoid overwriting valid edits from other clients.
+- Manage versions with BOMs and inspect the dependency graph.
+- Run failure-injection tests against both real JDBC and a real test directory.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring LDAP 4.2 — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): compensating transaction, ContextSourceTransactionManager và xác nhận JDBC integration đã bị loại bỏ.
-- [ContextSourceTransactionManager API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html): transaction LDAP phía client, giới hạn network failure/isolation và TransactionAwareContextSourceProxy.
-- [ContextSourceAndDataSourceTransactionManager API — Spring LDAP 3.3](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/transaction/compensating/manager/ContextSourceAndDataSourceTransactionManager.html): class deprecated, không XA/2PC, nested transaction không hỗ trợ.
-- [What’s New in Spring LDAP 4.0](https://docs.spring.io/spring-ldap/reference/4.0/whats-new.html): loại bỏ ContextSourceAndDataSourceTransactionManager và ContextSourceAndHibernateTransactionManager.
-- [TransactionAwareContextSourceProxy API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): proxy giữ DirContext trong transaction và ghi nhận thao tác bù.
-- [Getting Spring LDAP](https://docs.spring.io/spring-ldap/reference/getting-spring-ldap.html): quản lý dependency Spring LDAP với Spring Boot và standalone.
-- [Spring Data LDAP Dependencies](https://www.springframework.org/spring-data/ldap/reference/data-commons/dependencies.html): Spring Data Release Train BOM và phiên bản Spring Data LDAP tương thích.
-- [Spring Boot — Distributed Transactions with JTA](https://docs.spring.io/spring-boot/reference/io/jta.html): điều kiện JTA/XA với nhiều XA resources.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction abstraction và cách cấu hình transaction manager.
-- [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805): LDAP Transactions extension ở trạng thái Experimental, các OID discovery và giới hạn của transaction LDAP phía server.
+- [Spring LDAP 4.2 — Transaction Support](https://docs.spring.io/spring-ldap/reference/transaction-support.html): compensating transactions, ContextSourceTransactionManager, and confirmation that JDBC integration was removed.
+- [ContextSourceTransactionManager API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/ContextSourceTransactionManager.html): client-side LDAP transactions, network failure/isolation limits, and TransactionAwareContextSourceProxy.
+- [ContextSourceAndDataSourceTransactionManager API — Spring LDAP 3.3](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/transaction/compensating/manager/ContextSourceAndDataSourceTransactionManager.html): deprecated class, no XA/2PC, nested transactions unsupported.
+- [What’s New in Spring LDAP 4.0](https://docs.spring.io/spring-ldap/reference/4.0/whats-new.html): removal of ContextSourceAndDataSourceTransactionManager and ContextSourceAndHibernateTransactionManager.
+- [TransactionAwareContextSourceProxy API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/transaction/compensating/manager/TransactionAwareContextSourceProxy.html): proxy retaining DirContext during transactions and recording compensating operations.
+- [Getting Spring LDAP](https://docs.spring.io/spring-ldap/reference/getting-spring-ldap.html): managing Spring LDAP dependencies with Spring Boot and standalone.
+- [Spring Data LDAP Dependencies](https://www.springframework.org/spring-data/ldap/reference/data-commons/dependencies.html): Spring Data Release Train BOM and compatible Spring Data LDAP versions.
+- [Spring Boot — Distributed Transactions with JTA](https://docs.spring.io/spring-boot/reference/io/jta.html): JTA/XA requirements across multiple XA resources.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction abstraction and configuring transaction managers.
+- [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805): Experimental LDAP Transactions extension, OID discovery, and limits of server-side LDAP transactions.

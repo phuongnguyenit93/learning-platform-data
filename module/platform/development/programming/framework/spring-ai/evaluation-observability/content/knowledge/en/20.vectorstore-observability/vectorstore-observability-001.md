@@ -1,31 +1,31 @@
-# Phép quan sát thêm, truy vấn và xóa dữ liệu vector
+# Observability for Adding, Querying, and Deleting Vector Data
 
-> **Chương:** Quan sát VectorStore  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG/tool calling, đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** VectorStore Observability  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance, fact checking, and RAG/tool-calling testing, while measuring metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hoạt động **thêm dữ liệu (`add`)**, **tìm kiếm tương đồng (`similaritySearch` / `query`)** và **xóa (`delete`)** ở tầng VectorStore.
-2. Giải thích Spring AI sử dụng Micrometer Observation để ghi nhận thời gian, loại thao tác và trace cho VectorStore; đọc đúng tên observation, metric và nhãn.
-3. Tạo ứng dụng Java/Spring AI thực hiện ba thao tác và liên kết chúng với span ở tầng nghiệp vụ mà không đo trùng vô tội vạ.
-4. Tách **lỗi hạ tầng** khỏi **chất lượng kết quả retrieval**: tìm kiếm nhanh chưa chắc lấy đúng tài liệu, xóa thành công chưa chắc đã kiểm chứng trạng thái sau xóa.
-5. Thiết kế dashboard, cảnh báo, dataset retrieval và quy trình điều tra độ trễ, lỗi, khối lượng dữ liệu, embedding model, bộ lọc metadata và quyền truy cập.
-6. Giữ an toàn cho dữ liệu khi quan sát câu truy vấn, tài liệu trả về, ID, metadata và hoạt động xóa.
+1. Distinguish **data ingestion (`add`)**, **similarity search (`similaritySearch` / `query`)**, and **deletion (`delete`)** operations at the VectorStore layer.
+2. Explain how Spring AI uses Micrometer Observation to record duration, operation type, and traces for VectorStore; correctly read observation names, metrics, and tags.
+3. Build a Java/Spring AI application that performs these three operations and correlates them with business-level spans without redundant measurement.
+4. Separate **infrastructure errors** from **retrieval result quality**: fast search does not guarantee retrieving the right documents, and successful deletion does not guarantee post-delete state verification.
+5. Design dashboards, alerts, retrieval datasets, and investigation workflows for latency, errors, data volume, embedding models, metadata filters, and access control.
+6. Maintain data safety when observing query strings, returned documents, IDs, metadata, and delete operations.
 
-## 1. VectorStore nằm ở đâu trong chuỗi RAG?
+## 1. Where Does VectorStore Sit in the RAG Chain?
 
-Trong Spring AI, `VectorStore` là giao diện trừu tượng cho nhiều hệ quản trị vector (ví dụ PGvector, Redis, Qdrant, Elasticsearch, Chroma hoặc các hệ tương thích). Nó cho phép ứng dụng ghi `Document`, tìm các tài liệu tương tự và xóa bản ghi. Các hoạt động này ảnh hưởng trực tiếp đến chất lượng câu trả lời RAG, nhưng **không đồng nhất** với chất lượng trả lời của ChatModel.
+In Spring AI, `VectorStore` is an abstraction over multiple vector database engines (such as PGvector, Redis, Qdrant, Elasticsearch, Chroma, or compatible systems). It lets applications write `Document` instances, search for similar documents, and delete records. These operations directly affect RAG answer quality, but they are **not identical** to ChatModel answer quality.
 
 ```mermaid
 flowchart TD
-  subgraph INDEX["Luồng nạp tài liệu"]
-    A["Tài liệu nguồn"] --> B["Chunk + metadata"]
+  subgraph INDEX["Document ingestion flow"]
+    A["Source documents"] --> B["Chunk + metadata"]
     B --> C["Embedding model"]
     C --> D["VectorStore add"]
   end
-  subgraph RAG["Luồng truy vấn RAG"]
+  subgraph RAG["RAG query flow"]
     E["User question"] --> F["Query embedding"]
     F --> G["VectorStore query"]
     D --> G
@@ -33,86 +33,86 @@ flowchart TD
     H --> I["Prompt assembly / advisor"]
     I --> J["ChatModel answer"]
   end
-  subgraph DELETE["Luồng cập nhật / xóa"]
-    K["Yêu cầu gỡ nguồn"] --> L["Authorize + select IDs"]
+  subgraph DELETE["Update / delete flow"]
+    K["Source removal request"] --> L["Authorize + select IDs"]
     L --> M["VectorStore delete"]
-    M -. "Thay đổi tập dữ liệu" .-> D
+    M -. "Modifies dataset" .-> D
   end
 ```
 
-Khi giám sát, cần đặt ba câu hỏi riêng:
+When monitoring, three separate questions should be asked:
 
-- **Thao tác có thực thi ổn định?** Tỷ lệ lỗi, thời gian gọi, số thao tác đang hoạt động, timeout và retry.
-- **Dữ liệu có đúng không?** Sau khi add có thể tìm được tài liệu mong muốn? Truy vấn có lọc đúng tenant và nguồn có hiệu lực? Xóa có loại tài liệu cần gỡ khỏi lần đọc tiếp theo?
-- **RAG có tạo câu trả lời tốt không?** Relevance, retrieval recall, groundedness/fact checking, citation và hành vi tool trong toàn pipeline.
+- **Is the operation executing reliably?** Error rate, call duration, active operation count, timeouts, and retries.
+- **Is the data accurate?** Can expected documents be found after `add`? Do queries filter by the right tenant and valid sources? Does `delete` remove target documents from subsequent reads?
+- **Does RAG produce good answers?** Relevance, retrieval recall, groundedness/fact checking, citations, and tool behavior across the entire pipeline.
 
-**Một metric latency thấp không chứng minh retrieval có chất lượng cao.** Tương tự, `add()` kết thúc không ném exception cũng chưa chứng minh mọi document đã được index theo đúng version và có thể tìm thấy ngay lập tức.
+**A low latency metric does not prove high retrieval quality.** Similarly, `add()` completing without throwing an exception does not prove every document has been indexed under the right version and is immediately searchable.
 
-## 2. Ba thao tác chính và ngữ nghĩa cần quan sát
+## 2. The Three Core Operations and Observable Semantics
 
-| Thao tác Java | Vai trò | Tên thao tác trong observation | Điều muốn biết |
+| Java Operation | Role | Operation Name in Observation | What to Know |
 |---|---|---|---|
-| `vectorStore.add(documents)` | Ghi document, thông thường embedding nội dung trước khi lưu | `add` | Bao nhiêu tài liệu được gửi, batch lớn cỡ nào, thành công/lỗi, latency và embedding cost |
-| `vectorStore.similaritySearch(request)` | Tìm tài liệu gần với câu truy vấn theo `topK`, ngưỡng và bộ lọc | `query` | Trả bao nhiêu tài liệu, độ trễ, relevance/recall, filter đúng chưa |
-| `vectorStore.delete(ids)` | Xóa bản ghi theo danh sách document ID | `delete` | Xóa có lỗi không, scope ID hợp lệ không, hậu kiểm ra sao |
-| `vectorStore.delete(filter)` | Xóa theo điều kiện metadata (nếu implementation hỗ trợ) | `delete` | Phạm vi filter có đủ chặt và tránh xóa rộng hay không |
-| `vectorStore.upsert(...)` | Ghi vector đã tính sẵn ở phiên bản/implementation hỗ trợ | `upsert` | Dữ liệu vector có cùng embedding space/dimension không |
+| `vectorStore.add(documents)` | Writes documents, typically embedding content before storage | `add` | How many documents were sent, batch size, success/failure, latency, and embedding cost |
+| `vectorStore.similaritySearch(request)` | Finds documents close to the query by `topK`, threshold, and filters | `query` | How many documents returned, latency, relevance/recall, whether filters are correct |
+| `vectorStore.delete(ids)` | Deletes records by a list of document IDs | `delete` | Whether delete failed, whether ID scope is valid, how post-verification behaves |
+| `vectorStore.delete(filter)` | Deletes by metadata condition (if supported by the implementation) | `delete` | Whether filter scope is tight enough and avoids overly broad deletion |
+| `vectorStore.upsert(...)` | Writes precomputed vectors on supported versions/implementations | `upsert` | Whether vector data shares the same embedding space/dimension |
 
-Tài liệu Spring AI mô tả observation tên **`db.vector.client.operation`** với `db.operation.name` thuộc `add`, `upsert`, `delete` và `query`. Vì vậy **tên phương thức `similaritySearch` không phải tên giá trị metric `db.operation.name`**: trong telemetry truy vấn thường là `query`.
+Spring AI documentation describes an observation named **`db.vector.client.operation`** with `db.operation.name` taking values `add`, `upsert`, `delete`, and `query`. Therefore, **the method name `similaritySearch` is not the metric value name for `db.operation.name`**: in telemetry, queries are typically recorded as `query`.
 
-### 2.1. Những điều observation mặc định không tự chứng minh
+### 2.1. What Default Observations Do Not Automatically Prove
 
-Micrometer ghi nhận thời gian và trạng thái thực thi ở ranh giới instrumented VectorStore; nó không tự cấp:
+Micrometer records timing and execution status at the instrumented VectorStore boundary; it does not automatically provide:
 
-- Nhãn relevance của từng document so với câu hỏi.
-- Danh sách gold documents để tính retrieval recall@K.
-- Mức độ đầy đủ của index so với nguồn dữ liệu gốc.
-- Bằng chứng rằng một lệnh delete có tác động đến đúng mọi document mong muốn.
-- Việc tài liệu tìm thấy **thực sự được đưa vào prompt** sau bước rerank/truncate.
-- Tỷ lệ fact checking hoặc chất lượng câu trả lời ChatModel.
+- Relevance labels of each document against the question.
+- Gold document lists for computing retrieval recall@K.
+- Completeness of the index compared to the original data sources.
+- Proof that a delete command affected every intended document.
+- Confirmation that found documents **were actually included in the prompt** after reranking/truncation.
+- Fact-checking pass rates or ChatModel answer quality.
 
-Những điều trên cần thêm test harness, dữ liệu nghiệp vụ, bằng chứng RAG và các evaluator khác. Không nên gộp số lỗi truy vấn VectorStore với `groundedness_fail` như một thước đo duy nhất.
+Those require additional test harnesses, business data, RAG evidence, and other evaluators. Do not conflate VectorStore query error counts with `groundedness_fail` into a single metric.
 
-## 3. Tên observation và metric chính thức trong Spring AI
+## 3. Official Observation and Metric Names in Spring AI
 
-Spring AI tích hợp Micrometer để cung cấp metrics và distributed traces cho các triển khai VectorStore. Trong tài liệu tham khảo, observation có tên:
+Spring AI integrates Micrometer to provide metrics and distributed traces for VectorStore implementations. In the reference documentation, the observation is named:
 
 ```text
 db.vector.client.operation
 ```
 
-Các phép quan sát đo thời gian dành cho `add`, `upsert`, `delete`, `query` và truyền thông tin tracing liên quan. Tùy backend, cách tích hợp và cấu hình export, bạn sẽ thấy các time series/spans tương ứng.
+Observations record timing for `add`, `upsert`, `delete`, `query`, and propagate related tracing context. Depending on the backend, integration setup, and export configuration, corresponding time series and spans will appear.
 
-### 3.1. Low-cardinality keys
+### 3.1. Low-Cardinality Keys
 
-| Key | Ý nghĩa | Ví dụ |
+| Key | Meaning | Example |
 |---|---|---|
-| `db.operation.name` | Loại thao tác | `add`, `query`, `delete`, `upsert` |
-| `db.system` | Hệ lưu trữ vector được instrument | `pg_vector`, `redis`, `qdrant`, `chroma` |
-| `spring.ai.kind` | Phân loại thành phần Spring AI | `vector_store` |
+| `db.operation.name` | Operation type | `add`, `query`, `delete`, `upsert` |
+| `db.system` | Instrumented vector storage system | `pg_vector`, `redis`, `qdrant`, `chroma` |
+| `spring.ai.kind` | Spring AI component classification | `vector_store` |
 
-Các key trên có tập giá trị tương đối hữu hạn, phù hợp để nhóm biểu đồ. Nên kiểm tra nhãn thực tế trên môi trường đang chạy thay vì tự tạo giá trị `db.system` từ tên sản phẩm hoặc nhầm định dạng `pg_vector` với `pgvector`.
+These keys have a relatively finite value set and are suitable for grouping charts. Inspect actual tags in your running environment rather than guessing `db.system` values from product names or confusing `pg_vector` with `pgvector`.
 
-### 3.2. High-cardinality keys
+### 3.2. High-Cardinality Keys
 
-| Key | Nội dung có thể ghi | Lưu ý |
+| Key | Recordable Content | Notes |
 |---|---|---|
-| `db.collection.name` | Collection/table/container | Có thể nhạy cảm theo tenant |
-| `db.namespace` | Namespace/database | Không công khai nếu phản ánh hạ tầng nội bộ |
-| `db.search.similarity_metric` | Cosine/dot-product hoặc metric tương ứng | Không quy đổi score giữa các hệ tùy tiện |
-| `db.vector.dimension_count` | Số chiều embedding | Dùng để phát hiện sai dimension/migration |
-| `db.vector.field_name` | Tên trường vector | Ghi theo schema |
-| `db.vector.query.content` | Nội dung query text | Có thể chứa PII/bí mật |
-| `db.vector.query.filter` | Filter metadata | Có thể lộ tenant hoặc thông tin người dùng |
-| `db.vector.query.response.documents` | Dữ liệu document trả về (tùy chọn) | Kích thước lớn, có thể chứa dữ liệu nhạy cảm |
-| `db.vector.query.similarity_threshold` | Ngưỡng tương đồng | Có ích khi giải thích số kết quả |
-| `db.vector.query.top_k` | K yêu cầu | Không nhất thiết bằng số tài liệu thực trả |
+| `db.collection.name` | Collection/table/container | May be tenant-sensitive |
+| `db.namespace` | Namespace/database | Do not expose if it reflects internal infrastructure |
+| `db.search.similarity_metric` | Cosine/dot-product or corresponding metric | Do not arbitrarily convert scores across engines |
+| `db.vector.dimension_count` | Embedding dimension count | Useful for detecting dimension mismatches/migrations |
+| `db.vector.field_name` | Vector field name | Recorded per schema |
+| `db.vector.query.content` | Query text content | May contain PII/secrets |
+| `db.vector.query.filter` | Metadata filter | May leak tenant or user information |
+| `db.vector.query.response.documents` | Returned document data (optional) | Large size; may contain sensitive data |
+| `db.vector.query.similarity_threshold` | Similarity threshold | Helpful for explaining result counts |
+| `db.vector.query.top_k` | Requested K | Not necessarily equal to actual returned document count |
 
-**Low cardinality** thường phù hợp làm metric labels; **high cardinality** thích hợp hơn trong trace có kiểm soát, hoặc không xuất nếu nhạy cảm. Không chuyển query text, document IDs, traceId, userId, raw filter hoặc contents thành tags của Prometheus.
+**Low cardinality** is generally suitable for metric labels; **high cardinality** belongs in controlled traces or should be omitted if sensitive. Never turn query text, document IDs, traceId, userId, raw filters, or contents into Prometheus tags.
 
-### 3.3. Metric time series trong Prometheus
+### 3.3. Metric Time Series in Prometheus
 
-Theo quy ước tên Micrometer/Prometheus được Spring AI mô tả, timer có các series như:
+Following Micrometer/Prometheus naming conventions documented by Spring AI, the timer exposes series such as:
 
 ```text
 db_vector_client_operation_seconds_count
@@ -121,14 +121,14 @@ db_vector_client_operation_seconds_max
 db_vector_client_operation_active_count
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `_seconds_count`: số phép đo timer đã hoàn tất trong chu kỳ thống kê.
-- `_seconds_sum`: tổng thời gian các phép đo đã hoàn tất, đơn vị giây.
-- `_seconds_max`: độ trễ lớn nhất trong cửa sổ registry/scrape tương ứng, không nên mặc định là p95.
-- `_active_count`: số thao tác đang hoạt động tại thời điểm quan sát, hữu ích khi truy vấn backlog/concurrency.
+- `_seconds_count`: number of completed timer measurements in the statistical interval.
+- `_seconds_sum`: total duration of completed measurements, in seconds.
+- `_seconds_max`: maximum latency observed in the corresponding registry/scrape window; should not be assumed to equal p95.
+- `_active_count`: number of operations currently active at observation time, useful for querying backlog/concurrency.
 
-Ví dụ truy vấn PromQL theo hoạt động:
+Example PromQL query by operation:
 
 ```promql
 sum by (db_operation_name) (
@@ -136,7 +136,7 @@ sum by (db_operation_name) (
 )
 ```
 
-Và latency trung bình (giây) của từng loại thao tác:
+And average latency (seconds) per operation type:
 
 ```promql
 sum by (db_operation_name) (
@@ -148,9 +148,9 @@ sum by (db_operation_name) (
 )
 ```
 
-Đây là cú pháp PromQL minh họa khi tên series/label được exporter tạo đúng như tài liệu Spring AI. Kiểm tra `/actuator/prometheus` hoặc backend metrics của ứng dụng để xác nhận. Khi mẫu số bằng 0 trong cửa sổ đo, không diễn giải kết quả như latency bằng 0.
+This PromQL syntax is illustrative for when series/labels are emitted by the exporter as documented by Spring AI. Check `/actuator/prometheus` or your application's metrics backend to confirm. When the denominator is 0 in a measurement window, do not interpret the result as 0 latency.
 
-**p95 không bằng `_max`.** Muốn xem p95 theo cửa sổ, cần cấu hình timer histograms hoặc một cơ chế phân vị phù hợp với exporter, rồi mới sử dụng `histogram_quantile` trên bucket nếu bucket có tồn tại.
+**p95 does not equal `_max`.** To view windowed p95, you must configure timer histograms or an appropriate percentile mechanism in the exporter, and then apply `histogram_quantile` over buckets if buckets exist.
 
 ```promql
 histogram_quantile(
@@ -161,23 +161,23 @@ histogram_quantile(
 )
 ```
 
-Nếu không bật/phát ra `_bucket`, truy vấn trên không có dữ liệu; đừng tự kết luận p95 bằng 0. Cũng cần hiểu histogram là ước lượng và kiểm tra số mẫu trước khi so sánh các phiên bản.
+If `_bucket` is not enabled/emitted, the query above returns no data; do not conclude p95 is 0. Also keep in mind that histograms are estimates and verify sample counts before comparing versions.
 
-## 4. Cấu hình observability và nguyên tắc bảo mật
+## 4. Observability Configuration and Security Principles
 
-Đối với Spring Boot, thông thường cần Spring Boot Actuator, registry metrics (ví dụ Prometheus) và cấu hình exporter/collector tracing phù hợp nếu muốn xem trace bên ngoài JVM. Ví dụ dependency Gradle (không cố định version vì được quản lý bởi BOM/dự án):
+For Spring Boot, you typically need Spring Boot Actuator, a metrics registry (e.g., Prometheus), and appropriate tracing exporter/collector configuration if you want to inspect traces outside the JVM. Example Gradle dependencies (versions omitted because they are managed by the BOM/project):
 
 ```gradle
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
-    // Khi cần distributed tracing:
+    // When distributed tracing is needed:
     // implementation("io.micrometer:micrometer-tracing-bridge-otel")
     // runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp")
 }
 ```
 
-Ví dụ `application.yml` trong môi trường phát triển:
+Example `application.yml` in a development environment:
 
 ```yaml
 management:
@@ -187,7 +187,7 @@ management:
         include: health, info, prometheus
   tracing:
     sampling:
-      probability: 1.0 # Chỉ minh họa cho lab; production dùng sampling phù hợp
+      probability: 1.0 # For lab illustration only; use appropriate sampling in production
 
 spring:
   ai:
@@ -196,20 +196,20 @@ spring:
         log-query-response: false
 ```
 
-Trong Spring AI, cấu hình `spring.ai.vectorstore.observations.log-query-response` có giá trị mặc định `false`. Bật ghi toàn bộ tài liệu tìm thấy chỉ khi có lý do điều tra rõ, quyền truy cập phù hợp và chính sách giữ/xóa dữ liệu; thông tin trả về có thể lớn và chứa nội dung riêng tư. Không nên bật bừa trên hệ thống production.
+In Spring AI, `spring.ai.vectorstore.observations.log-query-response` defaults to `false`. Enable logging full retrieved documents only when there is a clear investigative reason, proper access control, and a data retention/deletion policy; returned data can be large and contain private content. It should not be turned on indiscriminately in production systems.
 
-**Lưu ý về cấu hình:**
+**Configuration notes:**
 
-- Việc bật Actuator và Prometheus không tự động tạo hệ thống tracing phân tán hoàn chỉnh; cần tracer/collector/exporter và cấu hình sampling.
-- Các endpoint quan sát có thể làm lộ thông tin hệ thống; bảo vệ bằng mạng, authentication và ACL, chỉ mở những endpoint cần thiết.
-- Tùy phiên bản Spring AI/Spring Boot, tên meter hoặc thành phần truy vết có thể thay đổi; dùng tài liệu và dependency của dự án để đối chiếu.
-- Không coi `log-query-response: false` là bảo đảm rằng **mọi** query/filter luôn bị xóa khỏi mọi trace/logger: phải đánh giá cấu hình high-cardinality attributes và các hệ thống thu thập khác.
+- Enabling Actuator and Prometheus does not automatically create a complete distributed tracing setup; a tracer/collector/exporter and sampling configuration are required.
+- Observability endpoints can expose system details; protect them with network controls, authentication, and ACLs, exposing only required endpoints.
+- Depending on Spring AI/Spring Boot versions, meter names or tracing components may change; cross-check with your project's documentation and dependencies.
+- Do not treat `log-query-response: false` as a guarantee that **all** queries/filters are always stripped from every trace/logger: evaluate high-cardinality attribute settings and other collection pipelines as well.
 
-## 5. Java: thực hiện thêm, truy vấn, xóa và gắn observation nghiệp vụ
+## 5. Java: Adding, Querying, Deleting, and Attaching Business Observations
 
-Ví dụ dưới đây dùng `VectorStore` và `SearchRequest`, đồng thời thêm một span/timer ở tầng workflow để liên kết các tác vụ ứng dụng. Các lời gọi VectorStore đã được Spring AI instrument; **không tạo thêm một bản sao metric `db.vector.client.operation`**.
+The example below uses `VectorStore` and `SearchRequest`, while adding a workflow-level span/timer to correlate application tasks. VectorStore calls are already instrumented by Spring AI; **do not create a duplicate `db.vector.client.operation` metric**.
 
-### 5.1. Một dịch vụ thao tác VectorStore
+### 5.1. A VectorStore Operations Service
 
 ```java
 import java.util.List;
@@ -239,13 +239,13 @@ public final class ObservedVectorWorkflow {
         this.observationRegistry = Objects.requireNonNull(observationRegistry);
         this.retrievedCount = DistributionSummary
                 .builder("app.rag.retrieved.documents")
-                .description("Số document VectorStore trả về mỗi lần truy vấn")
+                .description("Number of documents returned by VectorStore per query")
                 .tag("stage", "vectorstore")
                 .register(meterRegistry);
     }
 
     public void ingest(List<Document> documents) {
-        // Không đưa nội dung tài liệu hoặc ID vào low-cardinality tag.
+        // Do not put document contents or IDs into low-cardinality tags.
         Observation.createNotStarted("app.rag.vector.workflow",
                         observationRegistry)
                 .lowCardinalityKeyValue("workflow", "ingest")
@@ -253,8 +253,8 @@ public final class ObservedVectorWorkflow {
     }
 
     public List<Document> search(String question) {
-        // Filter 'demo' là fixture: production phải dùng tenant từ
-        // security context đã xác thực và filter builder an toàn.
+        // Filter 'demo' is a fixture: production must use tenant from
+        // an authenticated security context and a safe filter builder.
         SearchRequest request = SearchRequest.builder()
                 .query(question)
                 .topK(5)
@@ -274,8 +274,8 @@ public final class ObservedVectorWorkflow {
     }
 
     public void deleteByIds(List<String> documentIds) {
-        // Phân quyền, tenant scope và audit phải được kiểm tra
-        // trước khi gọi hàm này trong ứng dụng thực.
+        // Authorization, tenant scope, and auditing must be checked
+        // before calling this method in a real application.
         Observation.createNotStarted("app.rag.vector.workflow",
                         observationRegistry)
                 .lowCardinalityKeyValue("workflow", "delete")
@@ -284,11 +284,11 @@ public final class ObservedVectorWorkflow {
 }
 ```
 
-Trong trace, có thể thấy span `app.rag.vector.workflow` bao quanh hoạt động và span `db.vector.client.operation` ở tầng VectorStore. Dạng cây span cụ thể còn tùy tracing context, SDK, sampling và implementation; không nên khẳng định một trace luôn có đủ mọi span.
+In a trace, you may see the `app.rag.vector.workflow` span wrapping the operation and the `db.vector.client.operation` span at the VectorStore layer. The exact span tree structure depends on tracing context, SDK, sampling, and implementation; do not assume a trace always contains every span.
 
-Thống kê `app.rag.retrieved.documents` là **chỉ số do ứng dụng định nghĩa**, không phải meter mặc định của Spring AI. Nó đo **số kết quả trả về**, không đo recall, mức độ đúng của nội dung hay số document được đưa vào prompt.
+The `app.rag.retrieved.documents` summary is an **application-defined metric**, not a default Spring AI meter. It measures the **number of returned results**, not recall, content correctness, or the number of documents placed into the prompt.
 
-### 5.2. Gọi ba thao tác với dữ liệu minh họa
+### 5.2. Invoking the Three Operations with Illustrative Data
 
 ```java
 import java.util.List;
@@ -296,93 +296,93 @@ import org.springframework.ai.document.Document;
 
 Document policy = Document.builder()
         .id("refund-policy-v3")
-        .text("Yêu cầu hoàn tiền được xử lý trong 7 ngày làm việc.")
+        .text("Refund requests are processed within 7 business days.")
         .metadata("tenant", "demo")
         .metadata("policyVersion", "v3")
         .build();
 
-// Nạp: store sẽ tạo embedding nếu dùng add theo hợp đồng chung.
+// Ingest: the store will generate embeddings when using add per the general contract.
 workflow.ingest(List.of(policy));
 
-// Tìm: tập kết quả có thể 0..5 document theo ngưỡng và filter.
+// Search: the result set may contain 0..5 documents depending on threshold and filter.
 List<Document> found = workflow.search(
-        "Thời hạn xử lý yêu cầu hoàn tiền là bao lâu?");
+        "What is the processing time for a refund request?");
 System.out.println(found.stream().map(Document::getId).toList());
 
-// Xóa theo đúng ID; không suy ra số record thực bị xóa từ list.size().
+// Delete by exact ID; do not infer the actual number of deleted records from list.size().
 workflow.deleteByIds(List.of(policy.getId()));
 ```
 
-Trong snippet này, `workflow` là Bean `ObservedVectorWorkflow` đã được Spring khởi tạo và inject vào lớp gọi. Đây là ví dụ lab, không dùng `deleteByIds` trên dữ liệu thật khi chưa có xác nhận/phân quyền phù hợp.
+In this snippet, `workflow` is the `ObservedVectorWorkflow` bean initialized by Spring and injected into the caller. This is a lab example; do not run `deleteByIds` on real data without proper confirmation and authorization.
 
-### 5.3. Vì sao gắn span nghiệp vụ nếu đã có span VectorStore?
+### 5.3. Why Attach a Business Span When a VectorStore Span Already Exists?
 
-Span ở tầng VectorStore thường nói "đã gọi `query` trên backend X, mất bao lâu". Span nghiệp vụ bổ sung câu trả lời "truy vấn này phục vụ bước `retrieve` của RAG nào?".
+A VectorStore-layer span generally tells you "called `query` on backend X, took N ms." A business span answers "which RAG `retrieve` step did this query serve?"
 
-Ví dụ mô hình quan sát:
+Example observation model:
 
 ```text
 HTTP request / evaluation-run
 └── app.rag.retrieve
-    ├── query rewrite (nếu có)
+    ├── query rewrite (if any)
     ├── db.vector.client.operation [db.operation.name=query]
     ├── rerank
     └── prompt assembly
         └── ChatModel generation
 ```
 
-Đo độ trễ từng bước giúp phân biệt sự chậm trễ do vector database, embedding query, reranker, network hay ChatModel. Tránh ghi **trùng cùng một latency** vào hai metric được đặt tên như thể đo cùng đơn vị: một metric có thể đo toàn workflow, metric còn lại chỉ đo lời gọi ở tầng VectorStore.
+Measuring step-by-step latency helps distinguish delays caused by the vector database, query embedding, reranker, network, or ChatModel. Avoid recording the **same latency twice** in two metrics named as if they measure the same unit: one metric may measure the overall workflow, while the other measures only the VectorStore-layer call.
 
-## 6. Quan sát quá trình `add`: nạp liệu, embedding và index
+## 6. Observing `add`: Ingestion, Embedding, and Indexing
 
-`VectorStore.add(List<Document>)` thường sử dụng EmbeddingModel tương ứng để tính vector cho nội dung tài liệu trước khi ghi. Các bước có thể gồm parse/chunk, embedding, lưu và cập nhật index; tùy cách chia dịch vụ, một phần nằm **ngoài** phương thức `add()`.
+`VectorStore.add(List<Document>)` typically uses the corresponding `EmbeddingModel` to compute vectors for document content before writing. Steps may include parsing/chunking, embedding, storage, and index updates; depending on service boundaries, part of this happens **outside** `add()`.
 
-### 6.1. Bảng tín hiệu cần theo dõi
+### 6.1. Signal Tracking Table
 
-| Tín hiệu | Cần biết | Gợi ý thu thập |
+| Signal | What to Know | Collection Suggestion |
 |---|---|---|
-| `db.operation.name=add` | Tần suất, thời gian và lỗi của lời gọi VectorStore | Spring AI/Micrometer observations |
-| `documentBatchSize` | Số document **gửi vào** mỗi batch | DistributionSummary ứng dụng |
-| `sourceDocumentVersion` | Dữ liệu nạp đến từ phiên bản nào | Audit/index manifest có phân quyền |
-| `embeddingModelVersion` | Vector được tính từ embedding space nào | Index manifest/metadata có kiểm soát |
-| `vectorDimension` | Có khớp schema/index không | Index schema, telemetry dimension |
-| `indexingLag` | Độ trễ từ lúc cập nhật nguồn đến khi tài liệu tìm được | Đo workflow và hậu kiểm |
-| `duplicateOrStaleDocuments` | Nạp lặp hoặc bản cũ còn tồn tại | Dataset/index integrity checks |
-| `embeddingTokensAndCost` | Chi phí embedding đầu vào | Usage/cost record nếu provider hỗ trợ |
+| `db.operation.name=add` | Frequency, duration, and errors of VectorStore calls | Spring AI/Micrometer observations |
+| `documentBatchSize` | Number of documents **sent into** each batch | Application DistributionSummary |
+| `sourceDocumentVersion` | Which version the ingested data came from | Authorized audit/index manifest |
+| `embeddingModelVersion` | Which embedding space generated the vectors | Controlled index manifest/metadata |
+| `vectorDimension` | Whether it matches the schema/index | Index schema, dimension telemetry |
+| `indexingLag` | Delay from source update until documents become searchable | Workflow timing and post-write checks |
+| `duplicateOrStaleDocuments` | Duplicate ingestion or leftover old versions | Dataset/index integrity checks |
+| `embeddingTokensAndCost` | Input embedding cost | Usage/cost records if supported by provider |
 
-**`documents.size()` là số document yêu cầu ghi, không tự động là số record đã được lưu thành công.** Nếu backend hoặc pipeline cho phép partial write, cần lấy thông tin xác thực từ backend hoặc cơ chế kiểm tra hậu kỳ, không đơn giản báo số thành công bằng kích thước batch.
+**`documents.size()` is the number of documents requested to be written, not automatically the number of records successfully persisted.** If the backend or pipeline allows partial writes, obtain confirmation from the backend or post-write checks rather than simply reporting batch size as the success count.
 
-### 6.2. Các kiểu lỗi khi nạp vector
+### 6.2. Failure Modes During Vector Ingestion
 
-- **Embedding request timeout/429:** lỗi ở provider embedding có thể làm `add` thất bại; xem trace của embedding và hoạt động VectorStore.
-- **Sai dimension:** vector do model mới tạo có độ dài không phù hợp index; có thể bị API hoặc backend từ chối.
-- **Sai embedding space dù cùng dimension:** model ghi và model query khác nhau có thể tạo kết quả không liên quan mà không ném exception.
-- **Metadata thiếu trường filter:** tài liệu vừa nạp sẽ không xuất hiện khi tìm với điều kiện tenant/loại nguồn.
-- **Index chưa đồng bộ:** thao tác ghi được xác nhận nhưng truy vấn ngay có thể có kết quả khác nhau tùy cơ chế nhất quán của backend.
-- **Retry batch không idempotent:** cùng nguồn bị nạp nhiều lần dưới ID khác, làm sai phân bố dữ liệu và chất lượng retrieval.
+- **Embedding request timeout/429:** failures at the embedding provider can cause `add` to fail; inspect both embedding traces and VectorStore operations.
+- **Dimension mismatch:** vectors produced by a new model do not fit the index length; the API or backend may reject them.
+- **Embedding space mismatch with identical dimensions:** different write and query models can yield irrelevant results without throwing exceptions.
+- **Missing filter metadata fields:** newly ingested documents will not appear when querying with tenant/source-type conditions.
+- **Index not yet synchronized:** the write operation succeeds, but immediate queries may yield varying results depending on backend consistency guarantees.
+- **Non-idempotent batch retries:** the same source gets ingested multiple times under different IDs, skewing data distribution and retrieval quality.
 
-Ghi riêng số retry, thời gian embedding, thời gian vector write nếu có, trạng thái job nạp và ID/version của tài liệu. Với `upsert` nhận vector đã tính sẵn, cần kiểm tra model tạo vector, width và không gian embedding; `upsert` có thể chỉ được hỗ trợ ở một số implementation/phiên bản.
+Record retry counts, embedding duration, vector write duration if available, ingestion job status, and document IDs/versions separately. For `upsert` accepting precomputed vectors, verify the vector-generating model, width, and embedding space; `upsert` may only be supported in certain implementations/versions.
 
-### 6.3. Kiểm tra sau ghi
+### 6.3. Post-Write Verification
 
-Một kiểm thử sau nạp có thể:
+A post-ingestion check can:
 
-1. Dùng ID/version cố định từ fixture.
-2. Ghi document vào collection **riêng cho test**.
-3. Chờ trạng thái index theo hợp đồng backend, có deadline và số lần thử giới hạn.
-4. Truy vấn câu hỏi đại diện với filter đúng scope.
-5. Kiểm tra document kỳ vọng có mặt trong kết quả; ghi rank và topK.
-6. Xóa tài liệu test và xác nhận hậu kiểm.
+1. Use fixed IDs/versions from a fixture.
+2. Write documents into a **test-dedicated** collection.
+3. Wait for index readiness per the backend contract, with a deadline and bounded retries.
+4. Query a representative question with a properly scoped filter.
+5. Verify the expected document appears in the results; record its rank and `topK`.
+6. Delete the test document and run post-delete verification.
 
-Việc xuất hiện trong topK là bằng chứng chức năng đối với một truy vấn cụ thể, **không** chứng minh mọi truy vấn hoặc mọi tenant đều đúng. Không chạy phép thử có write/delete trên collection production không dành cho kiểm thử.
+Appearing in topK provides functional evidence for a specific query, **not** proof that all queries or all tenants work properly. Do not run tests involving writes/deletes on non-test production collections.
 
-## 7. Quan sát `similaritySearch`: latency, số kết quả và relevance
+## 7. Observing `similaritySearch`: Latency, Result Counts, and Relevance
 
-Đối với API:
+For the API:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Chính sách đổi trả là gì?")
+        .query("What is the return policy?")
         .topK(5)
         .similarityThreshold(0.7)
         .filterExpression("tenant == 'demo'")
@@ -391,179 +391,179 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Phép quan sát VectorStore dùng `db.operation.name=query`. Nên theo dõi riêng:
+The VectorStore observation uses `db.operation.name=query`. Track separately:
 
-- **Request config:** `topK`, ngưỡng tương đồng, filter, index/schema version, embedding model version.
-- **Outcome kỹ thuật:** thành công/lỗi/timeout, latency, backend, active concurrency.
-- **Result set:** số document thực tế trả, score/rank (nếu có và được định nghĩa), tỷ lệ zero-result, trùng/chunk cũ.
-- **Độ đúng theo dataset:** recall@K, precision@K, MRR, nguồn có hiệu lực và kiểm soát tenant.
-- **Hậu kỳ RAG:** bao nhiêu document được rerank/chọn để đưa vào prompt; answer relevance và fact checking.
+- **Request config:** `topK`, similarity threshold, filter, index/schema version, embedding model version.
+- **Technical outcome:** success/error/timeout, latency, backend, active concurrency.
+- **Result set:** actual number of returned documents, scores/ranks (if available and well-defined), zero-result rate, duplicates/stale chunks.
+- **Dataset accuracy:** recall@K, precision@K, MRR, valid sources, and tenant isolation.
+- **Downstream RAG:** how many documents are reranked/selected into the prompt; answer relevance and fact checking.
 
-### 7.1. `topK` là yêu cầu, không phải cam kết kết quả
+### 7.1. `topK` Is a Request, Not a Guaranteed Result Count
 
-Với `topK = 5`, backend có thể trả ít hơn năm kết quả khi filter hoặc threshold loại phần lớn candidates. Một zero-result query có thể là:
+With `topK = 5`, the backend may return fewer than five results when filters or thresholds eliminate most candidates. A zero-result query can be:
 
-1. Hành vi **đúng** vì chưa có tài liệu phù hợp/được cấp quyền.
-2. Sai cấu hình filter/tenant khiến mọi document bị loại.
-3. Sai không gian embedding hoặc index không đồng bộ.
-4. Ngưỡng similarity quá cao.
-5. Câu hỏi không được biểu diễn đúng trong truy vấn do query rewrite kém.
+1. **Expected** behavior because no matching/authorized document exists yet.
+2. Misconfigured filter/tenant causing all documents to be excluded.
+3. Embedding space mismatch or unsynchronized index.
+4. Similarity threshold set too high.
+5. Question poorly represented in the query due to bad query rewriting.
 
-**Không gọi mọi truy vấn trả rỗng là lỗi hạ tầng.** Nếu API trả danh sách rỗng hợp lệ, observation có thể ghi operation thành công; muốn phân loại chất lượng, cần biết case có gold documents hay không.
+**Do not treat every empty query result as an infrastructure error.** If the API validly returns an empty list, the observation may record a successful operation; to classify quality, you need to know whether the case has gold documents.
 
-### 7.2. Sự khác biệt giữa latency và chất lượng
+### 7.2. The Difference Between Latency and Quality
 
-Một câu hỏi "Thời hạn hoàn tiền?" trả về tài liệu có score tương đồng cao nhưng nội dung nói về **chính sách đổi trả** có thể vẫn không trả lời được câu hỏi. Backend query nhanh, có kết quả, thậm chí nhiều document — nhưng retrieval relevance thấp.
+A question like "Refund processing time?" returning a high-similarity-score document that instead discusses **exchange/return policy** may still fail to answer the question. The backend queries fast, returns results, even many documents — yet retrieval relevance is low.
 
-Trong dataset có gắn nhãn, tính:
+On a labeled dataset, compute:
 
 \[
 \operatorname{Recall@K}=
-\frac{\#\{\text{gold relevant documents xuất hiện trong top K}\}}
-{\#\{\text{gold relevant documents của case}\}}.
+\frac{\#\{\text{gold relevant documents appearing in top K}\}}
+{\#\{\text{gold relevant documents of the case}\}}.
 \]
 
 \[
 \operatorname{Precision@K}=
-\frac{\#\{\text{document liên quan trong top K}\}}{K}.
+\frac{\#\{\text{relevant documents in top K}\}}{K}.
 \]
 
-Ở đây chọn quy ước Precision@K chia cho K cố định; các framework có thể dùng mẫu số khác khi số kết quả trả về ít hơn K. Cần công bố quy ước và cách xử lý case không có gold relevant documents.
+Here we adopt the convention of dividing Precision@K by a fixed K; other frameworks may use a different denominator when fewer than K results are returned. State the convention and how cases with no gold relevant documents are handled.
 
-Ví dụ:
+Example:
 
-- Tập gold: `{refund-policy-v3, refund-faq-v2}`.
-- `K = 5`, kết quả: `{refund-policy-v3, returns-policy, shipping-guide, login-faq, contact-us}`.
-- Số gold tìm thấy: 1/2 ⇒ **Recall@5 = 0.5**.
-- Số tài liệu liên quan theo nhãn: 1/5 ⇒ **Precision@5 = 0.2**.
+- Gold set: `{refund-policy-v3, refund-faq-v2}`.
+- `K = 5`, results: `{refund-policy-v3, returns-policy, shipping-guide, login-faq, contact-us}`.
+- Gold items found: 1/2 ⇒ **Recall@5 = 0.5**.
+- Relevant documents per label: 1/5 ⇒ **Precision@5 = 0.2**.
 
-Đây là chỉ số **đánh giá dữ liệu RAG**, không phải metrics tự động của Spring AI VectorStore. Phải lưu `datasetVersion`, nhãn gold, ID kết quả và retrieval config để so sánh baseline/candidate.
+These are **RAG data evaluation metrics**, not automatic Spring AI VectorStore metrics. Store `datasetVersion`, gold labels, result IDs, and retrieval config to compare baseline vs. candidate.
 
-### 7.3. Mất tài liệu giữa retrieval và prompt
+### 7.3. Document Loss Between Retrieval and Prompt
 
-Nếu retrieval trả 5 chunk, reranker chọn 3 nhưng prompt assembly chỉ còn chỗ cho 2, thì:
+If retrieval returns 5 chunks, the reranker selects 3, and prompt assembly only has room for 2, then:
 
-- `retrievedCandidates`: 5 ID, phục vụ đánh giá retriever.
-- `selectedAfterRerank`: 3 ID, phục vụ đánh giá reranker.
-- `providedContext`: 2 ID thực tế gửi model, phục vụ citation/fact checking.
+- `retrievedCandidates`: 5 IDs, for evaluating the retriever.
+- `selectedAfterRerank`: 3 IDs, for evaluating the reranker.
+- `providedContext`: 2 IDs actually sent to the model, for citation/fact checking.
 
-Không dùng 5 candidate IDs để tự cho PASS khi model trích dẫn chunk chưa được cấp. Trace và evidence snapshot nên phân biệt các giai đoạn, vì vấn đề có thể do truncation, không phải do vector search.
+Do not use the 5 candidate IDs to auto-PASS when the model cites a chunk it was never given. Traces and evidence snapshots should distinguish these stages, because the issue may be truncation rather than vector search.
 
-## 8. Quan sát `delete`: tác động, scope và kiểm chứng
+## 8. Observing `delete`: Impact, Scope, and Verification
 
-`VectorStore.delete(List<String> ids)` được dùng để xóa theo document IDs. Một số phiên bản/implementation còn hỗ trợ xóa theo `Filter.Expression` hoặc chuỗi filter. **Không suy rằng "xóa thành công" nghĩa là đã xóa đúng số bản ghi bằng độ dài danh sách ID**: API xóa theo ID thường trả `void` và ID không tồn tại có thể bị bỏ qua.
+`VectorStore.delete(List<String> ids)` deletes by document IDs. Some versions/implementations also support deletion by `Filter.Expression` or filter string. **Do not assume "delete succeeded" means a number of records equal to the ID list length was deleted**: ID-based delete APIs typically return `void`, and nonexistent IDs may be ignored.
 
-### 8.1. Xóa bằng ID và xóa bằng filter
+### 8.1. Deleting by ID vs. Deleting by Filter
 
 ```java
-// Khi đã xác thực quyền và biết chính xác ID cần xóa:
+// When permissions are verified and exact IDs to delete are known:
 vectorStore.delete(List.of("refund-policy-v2"));
 
-// Khi cần xóa theo metadata, dùng filter đã được kiểm soát:
-// Chỉ nên gọi nếu store/phiên bản hỗ trợ và phạm vi đã được duyệt.
+// When deleting by metadata is needed, use a controlled filter:
+// Should only be called if the store/version supports it and the scope is approved.
 vectorStore.delete("tenant == 'demo' && policyVersion == 'v2'");
 ```
 
-Đây là ví dụ **thao tác có tác động đến dữ liệu**; không chạy trên môi trường thật khi chưa có quyền và kế hoạch hậu kiểm. Trong sản phẩm, dùng Filter.Expression/builder thay vì ghép filter string từ đầu vào người dùng. Mọi lệnh xóa nhiều bản ghi nên có xác nhận, audit, giới hạn phạm vi và cơ chế phục hồi khi phù hợp.
+This illustrates a **data-mutating operation**; do not run it in real environments without authorization and a post-verification plan. In production, use `Filter.Expression`/builders instead of concatenating filter strings from user input. Bulk delete commands should have confirmation, auditing, scope limits, and recovery mechanisms where appropriate.
 
-### 8.2. Những chỉ số cần thu thập
+### 8.2. Signals to Collect
 
-| Tín hiệu | Mục đích | Cạm bẫy |
+| Signal | Purpose | Pitfall |
 |---|---|---|
-| `db.operation.name=delete` | Latency/tần suất/lỗi thao tác | Không có sẵn số record thực bị xóa |
-| `requestedIdCount` | Số ID được gửi vào xóa | Có thể có ID trùng hoặc không tồn tại |
-| `deleteScope` | Xóa ID, filter, theo dataset/source/version | Không đưa raw filter/tenant nhạy cảm vào metric tags |
-| `authorized` / `confirmed` | Quyền và phê duyệt | Không lấy từ lời tự thuật của mô hình |
-| `deletedRecordCount` | Số bản ghi thực bị xóa nếu backend trả được | Không tự gán bằng requestedIdCount |
-| `postDeleteVerification` | Tài liệu cần xóa có còn được tìm thấy không? | Similarity search có thể không chứng minh absence toàn cục |
-| `timeToDisappear` | Độ trễ giữa yêu cầu và trạng thái không còn đọc được | Phụ thuộc consistency, cache và index |
+| `db.operation.name=delete` | Operation latency/rate/errors | Does not include actual deleted record count |
+| `requestedIdCount` | Number of IDs passed to delete | May contain duplicates or nonexistent IDs |
+| `deleteScope` | Delete by ID, filter, dataset/source/version | Do not put raw filters/sensitive tenants into metric tags |
+| `authorized` / `confirmed` | Authorization and approval | Never rely on model self-reporting |
+| `deletedRecordCount` | Actual deleted records if the backend reports it | Do not assume equal to `requestedIdCount` |
+| `postDeleteVerification` | Are deleted target documents still findable? | Similarity search cannot prove global absence |
+| `timeToDisappear` | Delay between request and unreadability | Depends on consistency, caching, and indexing |
 
-**Xóa thành công không đồng nghĩa đáp ứng ngay yêu cầu hủy/loại bỏ dữ liệu ở mọi tầng**. Có thể còn cache, snapshot, backup hoặc bản ghi trong nguồn khác. Phạm vi và nghĩa vụ xóa phải được định nghĩa theo hệ thống thực tế và quy định áp dụng.
+**Delete success does not mean immediate removal across all layers.** Caches, snapshots, backups, or records in other stores may still exist. Deletion scope and obligations must be defined according to the actual system and applicable policies.
 
-### 8.3. Đánh giá hậu kiểm xóa
+### 8.3. Post-Delete Verification Evaluation
 
-Đối với môi trường thử nghiệm riêng:
+For an isolated test environment:
 
-1. Trước khi xóa, xác nhận target ID tồn tại bằng API đọc chính xác (nếu backend cung cấp) hoặc index query phù hợp.
-2. Ghi `deleteRequestId`, scope đã được duyệt, danh sách ID đã chuẩn hóa và snapshot nguồn.
-3. Gọi `delete` một lần qua service đã kiểm quyền.
-4. Nếu cần, đợi theo hợp đồng consistency của backend.
-5. Dùng phương thức xác minh trạng thái theo ID/filter được backend hỗ trợ; đừng chỉ dựa vào kết quả similarity search không thấy ID.
-6. Ghi outcome và thời điểm hậu kiểm; nếu quá deadline mà chưa chắc chắn, đánh dấu trạng thái chưa xác minh, không báo thành công hoàn toàn.
+1. Before deleting, confirm the target ID exists via an exact read API (if provided by the backend) or an appropriate index query.
+2. Record `deleteRequestId`, approved scope, normalized ID list, and source snapshot.
+3. Call `delete` once through an authorized service.
+4. If needed, wait per the backend's consistency contract.
+5. Verify state using a backend-supported ID/filter check; do not rely solely on similarity search not returning the ID.
+6. Record the outcome and verification timestamp; if uncertain past the deadline, mark status as unverified rather than reporting full success.
 
-Trường hợp chưa thấy document trong topK **không chứng minh** document đã bị xóa: nó có thể còn tồn tại nhưng không xếp hạng trong topK. Hậu kiểm cần phương thức chính xác hơn hoặc bằng chứng từ backend/index và chính sách consistency.
+Absence of a document from topK **does not prove** the document was deleted: it may still exist without ranking in the topK. Post-verification requires more exact methods or backend/index evidence plus consistency guarantees.
 
-## 9. Luồng trace để tìm nguyên nhân suy giảm RAG
+## 9. Tracing Through the Pipeline to Find RAG Regression Causes
 
-Giả sử một bản nâng cấp prompt B có groundedness giảm. Trước khi đổi model, xem chuỗi:
+Suppose prompt upgrade B lowers groundedness. Before switching models, inspect the chain:
 
 ```text
 evaluation case refund-017
-  ├── retrieval query rewrite: "đổi trả" (thay vì "hoàn tiền")
+  ├── retrieval query rewrite: "return" (instead of "refund")
   ├── db.vector.client.operation [query, 42 ms, pg_vector]
   ├── retrieved candidates: 5 docs
   ├── rerank / truncate: provided context 2 docs
-  ├── ChatModel: "Hoàn tiền trong 14 ngày."
-  └── Fact checking: FAIL — nguồn chuẩn ghi 7 ngày
+  ├── ChatModel: "Refunds within 14 days."
+  └── Fact checking: FAIL — authoritative source states 7 days
 ```
 
-Ở đây vector query chỉ 42 ms và operation thành công. **Nguyên nhân khả dĩ** lại là query rewrite sai, nguồn bị loại khi rerank, hoặc model suy diễn sai. Cần xem evidence thực tế và version của từng thành phần.
+Here, the vector query took only 42 ms and succeeded. The **likely root cause** is a wrong query rewrite, the right source getting dropped during reranking, or model hallucination. Check actual evidence and component versions.
 
-| Triệu chứng | Dữ liệu kiểm tra | Giả thuyết có thể thử |
+| Symptom | Data to Inspect | Testable Hypotheses |
 |---|---|---|
-| `query` p95 tăng | Timer/spans VectorStore, DB CPU/network, filter/topK | Query plan xấu, index lớn, backend quá tải |
-| `add` p95 tăng | Embedding spans, batch size, index update | Model embedding chậm hoặc batch quá lớn |
-| `delete` tăng lỗi | Backend errors, quyền, scope/filter | Backend từ chối, sai điều kiện hoặc rate limit |
-| Zero-result tăng sau deploy | Filter, threshold, index version, query embedding | Tenant filter sai hoặc thay embedding space |
-| Recall@K giảm, query latency giữ nguyên | Gold IDs, topK results, retriever version | Index/ranking/data drift |
-| Citation FAIL nhưng Recall@K ổn định | ProvidedContext và output citation IDs | Truncation, ID mapping, model dẫn nguồn sai |
-| Latency serving tăng, VectorStore ổn định | ChatModel/tool/rerank spans | Model sinh chậm hoặc gọi tool nhiều vòng |
-| Chi phí tăng sau reindex | Embedding usage, số tài liệu, retry | Nạp lặp/chunk quá nhỏ/embedding model đổi |
+| `query` p95 increases | VectorStore timers/spans, DB CPU/network, filter/topK | Bad query plan, large index, overloaded backend |
+| `add` p95 increases | Embedding spans, batch size, index updates | Slow embedding model or overly large batches |
+| `delete` error rate increases | Backend errors, permissions, scope/filter | Backend rejection, invalid condition, or rate limit |
+| Zero-results spike after deploy | Filter, threshold, index version, query embedding | Wrong tenant filter or changed embedding space |
+| Recall@K drops, query latency unchanged | Gold IDs, topK results, retriever version | Index/ranking/data drift |
+| Citation FAIL while Recall@K stable | `providedContext` and output citation IDs | Truncation, ID mapping, model citing wrong source |
+| Serving latency rises, VectorStore stable | ChatModel/tool/rerank spans | Slow model generation or multi-round tool calls |
+| Cost increases after reindex | Embedding usage, document count, retries | Duplicate ingestion / tiny chunks / changed embedding model |
 
-**Kết luận nguyên nhân chỉ được đưa ra khi đối chiếu đúng trace, version và bằng chứng.** Metric tương quan không tự chứng minh quan hệ nhân quả.
+**Root-cause conclusions may only be drawn after correlating exact traces, versions, and evidence.** Metric correlation alone does not prove causality.
 
-## 10. Dashboard và cảnh báo có ý nghĩa
+## 10. Meaningful Dashboards and Alerts
 
-Một dashboard VectorStore không nên chỉ có một đồ thị latency toàn bộ. Tối thiểu nên phân chia theo loại thao tác:
+A VectorStore dashboard should not contain only a single overall latency chart. At minimum, split by operation type:
 
-| Nhóm | Chỉ số | Gợi ý quyết định |
+| Group | Metrics | Decision Guidance |
 |---|---|---|
-| Query performance | RPS, p50/p95, active operations, timeout/error rate | Truy vấn vượt SLA hay backend bị nghẽn? |
-| Ingest performance | Số batch, batch size, p95 add, indexing lag | Pipeline nạp có theo kịp cập nhật nguồn? |
-| Delete safety | Số yêu cầu, failed operations, xác nhận hậu kiểm | Có nguy cơ xóa thiếu/xóa quá phạm vi? |
-| Retrieval utility | Zero-result rate, recall@K, precision@K theo dataset | Kết quả tìm có hữu ích cho RAG? |
-| Data integrity | Mismatch embedding model/dimension, stale versions | Index có nhất quán với nguồn và query encoder? |
-| Pipeline costs | Embedding tokens/cost, reindex cost, judge cost | Chi phí có tăng vì nạp lặp hoặc chấm lại? |
-| End-to-end quality | Relevance, groundedness, citation pass rate | Thao tác hạ tầng tốt có chuyển thành câu trả lời tốt? |
+| Query performance | RPS, p50/p95, active operations, timeout/error rate | Are queries exceeding SLA or is the backend congested? |
+| Ingest performance | Batch count, batch size, p95 add, indexing lag | Is the ingestion pipeline keeping up with source updates? |
+| Delete safety | Request count, failed operations, post-verification confirmations | Is there risk of incomplete or over-scoped deletion? |
+| Retrieval utility | Zero-result rate, recall@K, precision@K per dataset | Are retrieved results useful for RAG? |
+| Data integrity | Embedding model/dimension mismatches, stale versions | Is the index consistent with sources and query encoders? |
+| Pipeline costs | Embedding tokens/cost, reindex cost, judge cost | Are costs rising due to duplicate ingestion or re-scoring? |
+| End-to-end quality | Relevance, groundedness, citation pass rate | Do healthy infra operations translate into good answers? |
 
-### 10.1. Chọn ngưỡng cảnh báo
+### 10.1. Choosing Alert Thresholds
 
-Ví dụ giả định cho môi trường kiểm thử:
+Hypothetical example for a testing environment:
 
-- `query p95 > 250 ms` trong 10 phút và có đủ số mẫu → cảnh báo latency.
-- `query error rate > 2%` trong 5 phút → cảnh báo availability; lỗi nên đo bằng metric/outcome đáng tin.
-- `zeroResultRate > 30%` trên nhóm câu hỏi có gold documents → điều tra chất lượng retrieval.
-- `Recall@5 < 0.90` trên dataset cố định → chặn thay đổi retriever nếu release policy yêu cầu.
-- `postDeleteVerificationFailed > 0` trong ca có yêu cầu gỡ nguồn bắt buộc → chặn pipeline xóa.
+- `query p95 > 250 ms` for 10 minutes with sufficient sample count → latency alert.
+- `query error rate > 2%` for 5 minutes → availability alert; errors should be measured via reliable metrics/outcomes.
+- `zeroResultRate > 30%` on questions with gold documents → investigate retrieval quality.
+- `Recall@5 < 0.90` on a fixed dataset → block retriever changes if release policy requires.
+- `postDeleteVerificationFailed > 0` in cases requiring mandatory source removal → block deletion pipeline.
 
-Đây chỉ là **ngưỡng minh họa**, không phải SLA mặc định của Spring AI. Cần dựa trên workload, hệ vector thực tế, số mẫu, rủi ro nghiệp vụ và chi phí false alarms. Không dùng một mức ngưỡng cố định cho cả ingest, query và delete — mục đích và thời gian các thao tác khác nhau.
+These are **illustrative thresholds**, not default Spring AI SLAs. Tune based on workload, actual vector engine, sample size, business risk, and false-alarm cost. Do not apply a single fixed threshold across ingest, query, and delete — their purposes and durations differ.
 
-### 10.2. Phân biệt lỗi hạ tầng với lỗi chất lượng
+### 10.2. Separating Infrastructure Errors from Quality Errors
 
-| Tình huống | Nhóm cần báo | Hướng xử lý |
+| Situation | Classification | Action |
 |---|---|---|
-| Lời gọi `query` ném exception/timeout | Operation ERROR | Điều tra backend, network, rate limit, client |
-| `query` trả 0 document đúng hợp đồng | Operation SUCCESS, có thể retrieval quality FAIL | Kiểm dataset, filter, embedding, threshold |
-| `query` trả top5 nhưng không có gold ID | Operation SUCCESS, retrieval recall FAIL | Cải thiện index/query/rerank |
-| `add` được gọi nhưng nạp sai embedding space | Có thể operation SUCCESS, data integrity FAIL | Kiểm model/version và index manifest |
-| `delete` kết thúc nhưng chưa xác minh target biến mất | Operation SUCCESS, post-delete status UNKNOWN | Hậu kiểm theo ID/backend |
-| Judge fact checking bị timeout | Evaluation ERROR | Không đánh thành lỗi chất lượng của VectorStore |
+| `query` call throws exception/timeout | Operation ERROR | Investigate backend, network, rate limit, client |
+| `query` validly returns 0 documents | Operation SUCCESS, possible retrieval quality FAIL | Check dataset, filter, embedding, threshold |
+| `query` returns top5 without gold IDs | Operation SUCCESS, retrieval recall FAIL | Improve index/query/rerank |
+| `add` called with wrong embedding space | Possible operation SUCCESS, data integrity FAIL | Check model/version and index manifest |
+| `delete` completes without verifying target gone | Operation SUCCESS, post-delete status UNKNOWN | Run ID/backend post-verification |
+| Fact-checking judge times out | Evaluation ERROR | Do not blame VectorStore quality |
 
-Một dashboard tốt hiển thị **chất lượng và khả năng quan sát (evaluation coverage) song song**. Nếu evaluator không chạy được, không tự đặt relevance/groundedness về 0 hoặc cho PASS.
+A good dashboard displays **quality and observability (evaluation coverage) side by side**. If an evaluator fails to run, never default relevance/groundedness to 0 or mark it PASS.
 
-## 11. Dataset kiểm thử khả năng quan sát và chất lượng retrieval
+## 11. Datasets for Testing Observability and Retrieval Quality
 
-Có thể xây dựng dataset để đánh giá tính đúng của workflow và phát hiện hồi quy:
+You can build a dataset to evaluate workflow correctness and catch regressions:
 
 ```yaml
 datasetVersion: vectorstore-observability-v1
@@ -572,7 +572,7 @@ embeddingModelVersion: embed-model-a
 cases:
   - caseId: refund-query-001
     operation: query
-    query: "Thời hạn xử lý hoàn tiền?"
+    query: "Refund processing time?"
     topK: 5
     similarityThreshold: 0.70
     tenant: demo
@@ -582,7 +582,7 @@ cases:
 
   - caseId: no-source-query-002
     operation: query
-    query: "Một quy định không có trong kho tri thức"
+    query: "A policy not present in the knowledge base"
     topK: 5
     similarityThreshold: 0.85
     tenant: demo
@@ -603,29 +603,29 @@ cases:
     tags: [delete, sandbox_only]
 ```
 
-Đây là YAML **do bài học tự định nghĩa**, không phải định dạng dataset mặc định của Spring AI. Trường `expectedBehavior` cần test runner triển khai thành assertion có thể kiểm tra được; không coi chuỗi mô tả tự động là phép chấm.
+This YAML is **lesson-defined**, not a default Spring AI dataset format. The `expectedBehavior` field must be implemented by the test runner as verifiable assertions; do not treat descriptive strings as automatic grading.
 
-### 11.1. Bài kiểm thử nên tách hai cấp
+### 11.1. Separate Tests Into Two Tiers
 
-**Unit/integration test của instrumentation:**
+**Instrumentation unit/integration tests:**
 
-- Gọi `add`, `query`, `delete` trên implementation test hoặc vector store sandbox.
-- Xác nhận observation/timer được phát ra đúng operation name khi instrumentation được bật.
-- Kiểm lỗi backend được phản ánh qua exception/trace và metric tùy exporter.
-- Xác minh không có raw query text/PII trong metric tags.
-- Kiểm rằng `query` trả ít hơn topK không tự động bị ghi thành operation error.
+- Call `add`, `query`, and `delete` against a test implementation or sandbox vector store.
+- Confirm observations/timers are emitted with the expected operation names when instrumentation is enabled.
+- Verify backend errors surface in exceptions/traces and metrics per exporter behavior.
+- Verify no raw query text/PII appears in metric tags.
+- Verify `query` returning fewer than `topK` results is not automatically recorded as an operation error.
 
-**Evaluation test của RAG:**
+**RAG evaluation tests:**
 
-- Dùng dataset có gold documents/chunks và nhãn relevance.
-- Đo recall@K, precision@K, zero-result, filter fidelity và nguồn có hiệu lực.
-- Chạy ChatClient/advisor để biết retrieved documents nào **đã vào prompt**.
-- Chấm câu trả lời bằng `RelevancyEvaluator`, `FactCheckingEvaluator` hoặc rubric có nhãn người đánh giá.
-- So theo `datasetVersion`, `promptVersion`, `modelVersion`, `pipelineVersion` và index/embedding version.
+- Use datasets with gold documents/chunks and relevance labels.
+- Measure recall@K, precision@K, zero-result rate, filter fidelity, and valid sources.
+- Run ChatClient/advisor to capture which retrieved documents **actually entered the prompt**.
+- Score answers with `RelevancyEvaluator`, `FactCheckingEvaluator`, or human-labeled rubrics.
+- Compare across `datasetVersion`, `promptVersion`, `modelVersion`, `pipelineVersion`, and index/embedding versions.
 
-### 11.2. Kiểm tra số liệu và độ trễ theo lần chạy
+### 11.2. Checking Counts and Latency Per Run
 
-Ví dụ bản ghi kết quả:
+Example result record:
 
 ```json
 {
@@ -647,77 +647,77 @@ Ví dụ bản ghi kết quả:
 }
 ```
 
-Các con số là ví dụ. `vectorStoreLatencyMs` phải đo bằng thời gian lời gọi VectorStore tương ứng; `pipelineLatencyMs` đo toàn bước hoặc workflow được định nghĩa, không lấy tổng hai chỉ số nếu các thời gian bao nhau. `recallAt5` ở đây dùng một gold document và đã tìm thấy document đó, vì thế bằng 1.0 dù `returnedCount = 4`.
+Numbers are illustrative. `vectorStoreLatencyMs` should measure the corresponding VectorStore call duration; `pipelineLatencyMs` measures the overall defined step or workflow—do not sum the two if their durations overlap. `recallAt5` here uses one gold document and finds it, so it equals 1.0 even though `returnedCount = 4`.
 
-## 12. Bảo mật, tenant isolation và quan sát có trách nhiệm
+## 12. Security, Tenant Isolation, and Responsible Observability
 
-VectorStore thường chứa embeddings và metadata của tài liệu nghiệp vụ. Bản thân vector hoặc metadata có thể gián tiếp làm lộ thông tin về người dùng và nguồn. Vì vậy:
+VectorStores typically hold embeddings and metadata of business documents. Vectors or metadata themselves can indirectly leak user and source information. Therefore:
 
-1. **Phân quyền trước mọi write/delete:** xác thực actor, tenant và phạm vi ID/filter tại ranh giới service, không tin model/tool argument như quyết định quyền.
-2. **Dùng filter thuộc security context:** không ghép `tenant` từ chuỗi người dùng không xác thực vào filter.
-3. **Giảm mức chi tiết telemetry:** chỉ lưu `db.operation.name`, `db.system` và nhóm nhãn đã kiểm soát trong metric tags.
-4. **Bảo vệ traces/logs:** query text, filter và document contents có thể chứa PII; kiểm soát sampler/exporter, redaction, retention và quyền đọc.
-5. **Không lưu raw document output mặc định:** `log-query-response` nên để `false` trừ khi điều tra hợp lệ.
-6. **Ghi audit cho thao tác xóa:** actor, scope, phiên bản chính sách, kết quả hậu kiểm và bằng chứng phê duyệt, không công khai ID nhạy cảm trên dashboard.
-7. **Tách test data khỏi production:** thêm/xóa ở lab dùng collection hoặc namespace riêng có hạn chế quyền, không dùng dataset khách hàng.
-8. **Tính cả dữ liệu ngoài VectorStore:** backups, caches, object store và index replicas có thể chịu chính sách xóa khác.
+1. **Authorize before every write/delete:** verify actor, tenant, and ID/filter scope at the service boundary; never trust model/tool arguments as authorization decisions.
+2. **Use filters from security context:** never concatenate `tenant` from unverified user strings into filters.
+3. **Minimize telemetry detail:** store only `db.operation.name`, `db.system`, and controlled tag groups in metric tags.
+4. **Protect traces/logs:** query text, filters, and document contents may contain PII; govern samplers/exporters, redaction, retention, and read access.
+5. **Do not log raw document output by default:** keep `log-query-response` as `false` unless conducting a legitimate investigation.
+6. **Audit delete operations:** record actor, scope, policy version, post-verification outcome, and approval evidence without exposing sensitive IDs on dashboards.
+7. **Isolate test data from production:** lab additions/deletions should use dedicated collections or namespaces with restricted permissions, never customer datasets.
+8. **Account for data outside VectorStore:** backups, caches, object stores, and index replicas may follow different deletion policies.
 
-**Metric high cardinality không chỉ gây chi phí giám sát; nó còn có thể gây rủi ro riêng tư.** Traces phục vụ điều tra cần đường dẫn đến evidence store có ACL thay vì nhồi toàn bộ context vào span attributes.
+**High-cardinality metrics do not only inflate monitoring cost; they also create privacy risks.** Investigative traces should link to ACL-protected evidence stores rather than stuffing entire contexts into span attributes.
 
-## 13. Bài thực hành tự luyện
+## 13. Self-Guided Practice Lab
 
-**Bối cảnh:** Một trợ lý Spring AI trả lời chính sách vận chuyển và hoàn tiền bằng RAG, lưu tài liệu trong PGvector hoặc VectorStore sandbox. Nhóm nghi ngờ bản nâng cấp embedding/model làm tỷ lệ câu trả lời không đủ căn cứ tăng.
+**Scenario:** A Spring AI assistant answers shipping and refund policies via RAG, storing documents in PGvector or a sandbox VectorStore. The team suspects an embedding/model upgrade increased the rate of unsupported answers.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `Document` với ID/tenant/sourceVersion rõ ràng, dùng `vectorStore.add(...)` để nạp vào **môi trường test**.
-2. Gọi `similaritySearch(SearchRequest)` với `topK=3` và `topK=5`, thử hai ngưỡng similarity và cùng filter tenant; lưu số document, ID và thứ hạng.
-3. Quan sát metric `db.vector.client.operation`, kiểm tra `db.operation.name` được ghi là `add`/`query`/`delete`, không phải tên method Java.
-4. Dùng một span `app.rag.vector.workflow` để liên kết bước ingest và retrieval; giải thích vì sao latency của outer workflow không nhất thiết bằng timer VectorStore.
-5. Tạo ít nhất 10 case với gold document IDs: truy vấn đúng, sai chính sách, filter không khớp, ngưỡng quá cao, index thiếu nguồn, embedding model khác và truy vấn không có gold.
-6. Tính Recall@3, Recall@5 và Precision@5 theo một quy ước được công bố; giải thích tại sao query nhanh vẫn có thể retrieval FAIL.
-7. Xóa tài liệu fixture bằng ID, hậu kiểm bằng API backend phù hợp; ghi outcome riêng cho operation và outcome hậu kiểm.
-8. Tạo dashboard query RPS, p95, zero-result rate, Recall@K, ingestion lag, delete verification failure, embedding cost và groundedness pass rate.
-9. So sánh baseline A và candidate B trên cùng dataset với metadata về `indexVersion`, `embeddingModelVersion`, `promptVersion` và `pipelineVersion`.
-10. Kiểm tra không có raw query/filter/document contents hoặc tenant ID nhạy cảm trong metric labels.
+1. Create `Document` objects with explicit ID/tenant/sourceVersion and call `vectorStore.add(...)` to ingest into a **test environment**.
+2. Call `similaritySearch(SearchRequest)` with `topK=3` and `topK=5`, testing two similarity thresholds and the same tenant filter; record document counts, IDs, and ranks.
+3. Inspect the `db.vector.client.operation` metric and verify `db.operation.name` is recorded as `add`/`query`/`delete`, not Java method names.
+4. Use an `app.rag.vector.workflow` span to correlate ingest and retrieval steps; explain why outer workflow latency does not necessarily equal the VectorStore timer.
+5. Create at least 10 cases with gold document IDs: matching queries, wrong policy, mismatched filter, overly high threshold, missing source in index, different embedding model, and queries without gold documents.
+6. Compute Recall@3, Recall@5, and Precision@5 using a stated convention; explain why fast queries can still result in retrieval FAIL.
+7. Delete fixture documents by ID and verify with an appropriate backend API; record the operation outcome separately from the post-verification outcome.
+8. Build a dashboard tracking query RPS, p95, zero-result rate, Recall@K, ingestion lag, delete verification failures, embedding cost, and groundedness pass rate.
+9. Compare baseline A and candidate B on the same dataset with metadata for `indexVersion`, `embeddingModelVersion`, `promptVersion`, and `pipelineVersion`.
+10. Verify no raw query/filter/document contents or sensitive tenant IDs appear in metric labels.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Vì sao `similaritySearch` được ghi thành `db.operation.name=query`?
-- Nếu `query` trả mảng rỗng không có exception, có thể kết luận backend bị lỗi không?
-- Khi `topK=5` nhưng trả 2 tài liệu, điều đó có nhất thiết là lỗi?
-- Tại sao latency `add` tăng có thể liên quan embedding model hoặc batch size chứ không chỉ DB?
-- Nếu `delete(ids)` chạy không lỗi, có chắc toàn bộ IDs đã tồn tại và được xóa không?
-- Vì sao một tài liệu không nằm trong topK sau delete chưa đủ chứng minh nó không tồn tại?
-- Khi retrieval recall giảm mà query latency không đổi, cần xem những phiên bản và bằng chứng nào?
+- Why is `similaritySearch` recorded as `db.operation.name=query`?
+- If `query` returns an empty array without an exception, can you conclude the backend failed?
+- When `topK=5` returns 2 documents, is that necessarily a bug?
+- Why might increased `add` latency relate to the embedding model or batch size rather than just the DB?
+- If `delete(ids)` runs without error, is it guaranteed all IDs existed and were deleted?
+- Why is a document not appearing in topK after `delete` insufficient proof that it no longer exists?
+- When retrieval recall drops while query latency stays constant, which versions and evidence should you inspect?
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Phân biệt các operation `add`, `query`, `delete` (và `upsert` nếu dùng).
-- [ ] Kiểm tra Spring AI VectorStore observation và tên meter/labels thực tế sau export.
-- [ ] Dashboard có count/rate, average, p95 có histogram, active operations và lỗi.
-- [ ] Không lấy `_max` thay p95; không suy số kết quả từ `topK`.
-- [ ] Ghi batch size, embedding model/index version, indexing lag ở luồng ingest.
-- [ ] Ghi query configuration, returnedCount, zero-result và dataset gold IDs ở luồng retrieval.
-- [ ] Đo recall/precision riêng với latency; không xem query SUCCESS là retrieval quality PASS.
-- [ ] Phân biệt retrieved candidates, reranked results và provided context thật sự gửi model.
-- [ ] Xóa theo ID/filter có kiểm quyền, scope rõ và hậu kiểm theo backend.
-- [ ] Không suy `deletedCount = requestedIdCount` và không dùng vắng mặt trong topK làm bằng chứng tuyệt đối.
-- [ ] Khóa version của dataset, prompt, model, pipeline, vector index và embedding model khi so A/B.
-- [ ] Giữ raw query/documents khỏi metric labels và không bật response logging rộng rãi.
-- [ ] Kết hợp traces VectorStore với ChatModel/advisor/tool để định vị bottleneck hoặc lỗi chất lượng.
-- [ ] Báo riêng chi phí embedding/reindex, pipeline serving và pipeline evaluation.
+- [ ] Distinguish `add`, `query`, and `delete` operations (plus `upsert` if used).
+- [ ] Verify Spring AI VectorStore observations and actual exported meter/label names.
+- [ ] Ensure dashboards include count/rate, average, histogram-backed p95, active operations, and errors.
+- [ ] Do not substitute `_max` for p95; do not infer result counts from `topK`.
+- [ ] Record batch size, embedding model/index version, and indexing lag in the ingest flow.
+- [ ] Record query configuration, `returnedCount`, zero-results, and dataset gold IDs in the retrieval flow.
+- [ ] Measure recall/precision separately from latency; do not treat query SUCCESS as retrieval quality PASS.
+- [ ] Distinguish retrieved candidates, reranked results, and provided context actually sent to the model.
+- [ ] Authorize ID/filter deletions with clear scope and backend post-verification.
+- [ ] Do not assume `deletedCount = requestedIdCount`, and do not treat absence in topK as absolute proof.
+- [ ] Pin versions of dataset, prompt, model, pipeline, vector index, and embedding model during A/B comparisons.
+- [ ] Keep raw queries/documents out of metric labels and avoid enabling response logging broadly.
+- [ ] Combine VectorStore traces with ChatModel/advisor/tool traces to pinpoint bottlenecks or quality failures.
+- [ ] Report embedding/reindex costs, serving pipeline costs, and evaluation pipeline costs separately.
 
-## Tổng kết
+## Summary
 
-Trong Spring AI, ba thao tác quan trọng của VectorStore được quan sát dưới `db.vector.client.operation` với `db.operation.name` tương ứng `add`, `query` và `delete`. Metrics cho biết độ trễ, lưu lượng và sức khỏe thao tác; tracing liên kết chúng với bước ingest hoặc retrieval; các chỉ số do ứng dụng tự định nghĩa bổ sung số document, batching, indexing lag, zero-result và hậu kiểm xóa. Tuy nhiên, **observability của VectorStore không tự đảm bảo chất lượng retrieval/RAG**. Cần dataset có nhãn, Recall@K/Precision@K, bằng chứng tài liệu thực sự cấp cho model, fact checking và điều kiện quyền để kết luận vì sao một phiên bản prompt/model/pipeline tốt hay kém. Mọi quá trình phải giữ metadata và logs đúng phạm vi bảo mật.
+In Spring AI, the three key VectorStore operations are observed under `db.vector.client.operation` with `db.operation.name` set to `add`, `query`, and `delete`. Metrics reveal latency, throughput, and operational health; tracing links them to ingestion or retrieval steps; application-defined metrics add document counts, batching, indexing lag, zero-results, and delete verification. However, **VectorStore observability alone does not guarantee retrieval/RAG quality**. Labeled datasets, Recall@K/Precision@K, evidence of documents actually supplied to the model, fact checking, and authorization checks are required to conclude why one prompt/model/pipeline version outperforms another. Every stage must keep metadata and logs within proper security boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Observability, Vector Stores](https://docs.spring.io/spring-ai/reference/observability/): `db.vector.client.operation`, low/high-cardinality keys và cấu hình logging query response.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `add`, `upsert`, `similaritySearch`, `delete`, metadata filter và các yêu cầu dimension.
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): đánh giá relevance/fact checking song song với retrieval.
-- [Spring AI — RAG/Advisors](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): xây dựng luồng retrieval và đưa tài liệu vào prompt.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): quan sát và liên kết timers/traces.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): cấu hình registry, histogram và export metrics.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): các span, trace context và phân tích nguyên nhân latency.
+- [Spring AI — Observability, Vector Stores](https://docs.spring.io/spring-ai/reference/observability/): `db.vector.client.operation`, low/high-cardinality keys, and query response logging configuration.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `add`, `upsert`, `similaritySearch`, `delete`, metadata filters, and dimension requirements.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluating relevance/fact checking alongside retrieval.
+- [Spring AI — RAG/Advisors](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): building retrieval flows and injecting documents into prompts.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): observations and correlating timers/traces.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): configuring registries, histograms, and metric exports.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, trace context, and latency root-cause analysis.

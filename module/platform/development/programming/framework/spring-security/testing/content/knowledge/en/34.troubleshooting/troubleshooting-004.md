@@ -1,18 +1,18 @@
-# Nhầm roles với authorities hoặc lặp tiền tố ROLE_
+# Confusing Roles with Authorities or Duplicating the ROLE_ Prefix
 
-Một bài kiểm thử phân quyền có thể thất bại với HTTP **403 Forbidden** dù người học chắc chắn đã cấp “quyền ADMIN” cho user kiểm thử. Lỗi đôi khi nằm ở việc nhầm giữa `roles` và `authorities`: dữ liệu thực sự nằm trong `Authentication.getAuthorities()` là `ROLE_ADMIN`, nhưng rule lại kiểm tra `ADMIN`; hoặc ứng dụng tạo ra `ROLE_ROLE_ADMIN` do ghép tiền tố hai lần.
+An authorization test can fail with HTTP **403 Forbidden** even when you are certain you granted the "ADMIN role" to the test user. The bug often lies in confusing `roles` with `authorities`: `Authentication.getAuthorities()` actually contains `ROLE_ADMIN`, while the rule checks `ADMIN`; or the application produces `ROLE_ROLE_ADMIN` by prepending the prefix twice.
 
-Trong chương **Chẩn đoán sự cố** của module `SPRING_SECURITY_TESTING`, bài này hướng dẫn xác định đúng nguồn lỗi: **test fixture**, **cách ánh xạ role/claim**, **biểu thức authorization**, hay **filter chain/method security**. Các ví dụ bao gồm `@WithMockUser`, `MockMvc`, `WebTestClient` và JWT/OAuth2 để người học kiểm chứng cả trường hợp được phép và bị từ chối, thay vì chỉ sửa test cho trả 200.
+Within the **Troubleshooting** chapter of the `SPRING_SECURITY_TESTING` module, this lesson guides you to pinpoint the exact source of the issue: **test fixtures**, **role/claim mapping**, **authorization expressions**, or **filter chain/method security**. Examples cover `@WithMockUser`, `MockMvc`, `WebTestClient`, and JWT/OAuth2 so you verify both allowed and denied cases rather than just editing tests to return 200.
 
-> **Quy tắc cần nhớ:** Trong cấu hình mặc định, `hasRole("ADMIN")` kiểm tra một authority có tên **`ROLE_ADMIN`**, còn `hasAuthority("ADMIN")` kiểm tra **chính xác** chuỗi `ADMIN`. `roles("ADMIN")` trong các helper thường **tạo** `ROLE_ADMIN`; `authorities("ROLE_ADMIN")` sử dụng nguyên chuỗi đã đưa vào.
+> **Key rule:** Under the default configuration, `hasRole("ADMIN")` checks for an authority named **`ROLE_ADMIN`**, whereas `hasAuthority("ADMIN")` checks for the **exact** string `ADMIN`. `roles("ADMIN")` in test helpers normally **creates** `ROLE_ADMIN`; `authorities("ROLE_ADMIN")` uses the exact string passed in.
 
-Không phải mọi hệ thống đều giữ tiền tố mặc định: một số dự án cấu hình `GrantedAuthorityDefaults`, custom expression handlers, converter hoặc authorization managers. Vì thế, hãy kiểm tra **danh sách authorities thực tế** và **rule thực tế** trước khi kết luận chỉ từ tên “role”.
+Not every system keeps the default prefix: some projects configure `GrantedAuthorityDefaults`, custom expression handlers, converters, or authorization managers. Therefore, check the **actual list of authorities** and the **actual rule** before drawing conclusions solely from the word "role."
 
-## 1. Phân biệt role và GrantedAuthority
+## 1. Distinguishing Role and GrantedAuthority
 
-Spring Security đưa các quyền đã được công nhận vào `Authentication.getAuthorities()` dưới dạng các đối tượng triển khai `GrantedAuthority`. Với `SimpleGrantedAuthority`, thông tin quyết định là chuỗi trả về từ `getAuthority()`.
+Spring Security stores recognized permissions in `Authentication.getAuthorities()` as objects implementing `GrantedAuthority`. With `SimpleGrantedAuthority`, the deciding value is the string returned by `getAuthority()`.
 
-Ví dụ:
+Example:
 
 ```java
 Authentication authentication =
@@ -23,145 +23,145 @@ authentication.getAuthorities().forEach(authority ->
 );
 ```
 
-Trong một request của Alice, kết quả **có thể** là:
+In one of Alice's requests, the output **might** be:
 
 ```text
 ROLE_ADMIN
 SCOPE_orders.read
 ```
 
-Đây là **hai chuỗi authority độc lập**. `ROLE_ADMIN` không tự hàm ý `SCOPE_orders.read`; tương tự, có `SCOPE_orders.read` không mặc nhiên trở thành `ROLE_ADMIN`.
+These are **two independent authority strings**. `ROLE_ADMIN` does not automatically imply `SCOPE_orders.read`; likewise, having `SCOPE_orders.read` does not automatically become `ROLE_ADMIN`.
 
-**Role** trong Spring Security thường là một quy ước đặt tên authority với tiền tố `ROLE_`. Nó không bắt buộc là một kiểu token khác biệt. Nhiều phương thức cấu hình dùng tên “role” để tự thêm tiền tố, còn phương thức “authority” nhận đúng chuỗi mong muốn.
+In Spring Security, a **role** is typically a naming convention for an authority with the `ROLE_` prefix. It does not have to be a distinct token type. Many configuration methods accept a "role" name and prepend the prefix automatically, while "authority" methods take the exact expected string.
 
-### 1.1. Các phép kiểm tra thông dụng
+### 1.1. Common Checks
 
-| Biểu thức / API | Giá trị kỳ vọng trong `GrantedAuthority.getAuthority()` khi dùng tiền tố mặc định |
+| Expression / API | Expected value in `GrantedAuthority.getAuthority()` with default prefix |
 | --- | --- |
 | `hasRole("ADMIN")` | `ROLE_ADMIN` |
-| `hasAnyRole("ADMIN", "SUPPORT")` | `ROLE_ADMIN` hoặc `ROLE_SUPPORT` |
+| `hasAnyRole("ADMIN", "SUPPORT")` | `ROLE_ADMIN` or `ROLE_SUPPORT` |
 | `hasAuthority("ROLE_ADMIN")` | `ROLE_ADMIN` |
 | `hasAuthority("ADMIN")` | `ADMIN` |
 | `hasAuthority("SCOPE_orders.read")` | `SCOPE_orders.read` |
-| `hasAnyAuthority("ROLE_ADMIN", "SCOPE_orders.read")` | Một trong hai chuỗi nêu trên |
+| `hasAnyAuthority("ROLE_ADMIN", "SCOPE_orders.read")` | One of the two strings above |
 
-Chính sách có thể thay đổi nếu sử dụng role hierarchy, custom role prefix hoặc authorization manager đặc biệt. Bảng trên mô tả hành vi thông dụng của các cấu hình mặc định, là điểm khởi đầu tốt để chẩn đoán.
+Policy can change when using a role hierarchy, custom role prefix, or specialized authorization manager. The table above describes the common behavior of default configurations and serves as a solid diagnostic starting point.
 
-### 1.2. Vì sao “người dùng có role ADMIN” vẫn nhận 403?
+### 1.2. Why Does "A User with the ADMIN Role" Still Get 403?
 
-Câu “Alice có ADMIN” chưa đủ để debug. Cần viết lại thành ba thông tin cụ thể:
+Saying "Alice has ADMIN" is not enough for debugging. Restate it into three concrete facts:
 
-1. **Authentication:** user đã được xác thực chưa? `Authentication.isAuthenticated()` có giá trị nào, có phải anonymous không?
-2. **Authorities thực tế:** chuỗi trong `authentication.getAuthorities()` là `ADMIN`, `ROLE_ADMIN` hay `ROLE_ROLE_ADMIN`?
-3. **Rule:** endpoint đang dùng `hasRole("ADMIN")`, `hasAuthority("ADMIN")` hay `hasAuthority("ROLE_ADMIN")`, và có một rule khác trong filter chain/method security không?
+1. **Authentication:** Is the user authenticated? What is `Authentication.isAuthenticated()`, and is it anonymous?
+2. **Actual authorities:** Is the string in `authentication.getAuthorities()` `ADMIN`, `ROLE_ADMIN`, or `ROLE_ROLE_ADMIN`?
+3. **Rule:** Does the endpoint use `hasRole("ADMIN")`, `hasAuthority("ADMIN")`, or `hasAuthority("ROLE_ADMIN")`, and is another rule active in the filter chain or method security?
 
-Chỉ khi biết cả ba mới kết luận được lỗi. Nếu request chưa được xác thực, 401 hoặc redirect có thể xảy ra trước cả bước so sánh role.
+Only by knowing all three can you pinpoint the fault. If the request is unauthenticated, a 401 or redirect may occur before role comparison even runs.
 
-## 2. Cách các helper trong spring-security-test tạo authorities
+## 2. How Helpers in spring-security-test Create Authorities
 
-Các API tên gần giống nhau nhưng **không nhận cùng loại giá trị**.
+Similarly named APIs **do not accept the same kind of value**.
 
 ```java
-// Dùng role name, không có tiền tố.
+// Uses role name, without prefix.
 @WithMockUser(username = "alice", roles = "ADMIN")
 
-// Dùng chính xác authority string, đã có tiền tố.
+// Uses exact authority string, already prefixed.
 @WithMockUser(username = "alice", authorities = "ROLE_ADMIN")
 ```
 
-Trong cấu hình mặc định của test support, hai khai báo trên tạo cùng một authority quan trọng: `ROLE_ADMIN`.
+In the default test-support configuration, both declarations above create the same effective authority: `ROLE_ADMIN`.
 
-Trái lại:
+By contrast:
 
 ```java
 @WithMockUser(username = "alice", authorities = "ADMIN")
 ```
 
-tạo authority chính xác là `ADMIN`, **không** tự chuyển thành `ROLE_ADMIN`. Nếu endpoint dùng `hasRole("ADMIN")`, Alice ở ví dụ thứ ba thường nhận 403.
+creates the exact authority `ADMIN` and does **not** automatically convert it into `ROLE_ADMIN`. If the endpoint uses `hasRole("ADMIN")`, Alice in this third example normally receives 403.
 
-### 2.1. Bảng tra nhanh những cặp dễ nhầm
+### 2.1. Quick Lookup Table for Commonly Confused Pairs
 
-| Cách cấp quyền trong test | Authority được tạo | Rule thường cho phép |
+| How permission is granted in test | Created authority | Rule that typically allows it |
 | --- | --- | --- |
 | `@WithMockUser(roles = "ADMIN")` | `ROLE_ADMIN` | `hasRole("ADMIN")` |
-| `@WithMockUser(authorities = "ROLE_ADMIN")` | `ROLE_ADMIN` | `hasAuthority("ROLE_ADMIN")` hoặc `hasRole("ADMIN")` |
+| `@WithMockUser(authorities = "ROLE_ADMIN")` | `ROLE_ADMIN` | `hasAuthority("ROLE_ADMIN")` or `hasRole("ADMIN")` |
 | `@WithMockUser(authorities = "ADMIN")` | `ADMIN` | `hasAuthority("ADMIN")` |
 | `with(user("alice").roles("ADMIN"))` | `ROLE_ADMIN` | `hasRole("ADMIN")` |
 | `with(user("alice").authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))` | `ROLE_ADMIN` | `hasRole("ADMIN")` |
-| `mockUser("alice").roles("ADMIN")` trong WebFlux | `ROLE_ADMIN` | Reactive `hasRole("ADMIN")` |
-| JWT scope `admin` theo mapping mặc định | Thường là `SCOPE_admin` | `hasAuthority("SCOPE_admin")` |
+| `mockUser("alice").roles("ADMIN")` in WebFlux | `ROLE_ADMIN` | Reactive `hasRole("ADMIN")` |
+| JWT scope `admin` under default mapping | Usually `SCOPE_admin` | `hasAuthority("SCOPE_admin")` |
 
-Không phải test helper nào cũng tự đưa roles từ một JWT claim thành `ROLE_...`. Riêng JWT, cần phân biệt **claims của token**, **GrantedAuthorities được converter tạo**, và **test postprocessor có thể bypass converter**.
+Not every test helper automatically converts roles from a JWT claim into `ROLE_...`. For JWTs in particular, distinguish **token claims**, **`GrantedAuthorities` created by a converter**, and **test post-processors that can bypass the converter**.
 
-### 2.2. Tránh truyền tiền tố vào API roles(...)
+### 2.2. Avoid Passing the Prefix into roles(...) APIs
 
-Sai lầm phổ biến:
+A common mistake:
 
 ```java
-// Không nên làm:
+// Do not do this:
 @WithMockUser(roles = "ROLE_ADMIN")
 
-// Hoặc:
+// Or:
 mvc.perform(get("/api/admin")
     .with(user("alice").roles("ROLE_ADMIN")));
 ```
 
-Những API `roles(...)` phổ biến của Spring Security Test dự kiến tên role **không có `ROLE_`**, và thường từ chối input đã có tiền tố bằng lỗi trong test setup. Lỗi xảy ra trước khi kiểm tra HTTP, nên không nên diễn giải nó là endpoint trả 403.
+Standard Spring Security Test `roles(...)` APIs expect role names **without `ROLE_`**, and typically reject already-prefixed input with a test setup error. The error occurs before the HTTP check, so do not interpret it as the endpoint returning 403.
 
-Cách sửa:
+How to fix:
 
 ```java
-// Chọn một trong hai:
+// Pick one of these two:
 @WithMockUser(roles = "ADMIN")
 
-// Hoặc nếu dữ liệu đã là authority string:
+// Or if the value is already an authority string:
 @WithMockUser(authorities = "ROLE_ADMIN")
 ```
 
-**Đừng “sửa” bằng cách dùng `roles("ROLE_ROLE_ADMIN")`.** Điều đó chỉ thêm một lớp nhầm lẫn. Hãy quyết định rõ giá trị ở ranh giới là **tên role** (`ADMIN`) hay **chuỗi authority đã hoàn chỉnh** (`ROLE_ADMIN`).
+**Do not "fix" it by using `roles("ROLE_ROLE_ADMIN")`.** That only adds another layer of confusion. Decide clearly whether the value at the boundary is a **role name** (`ADMIN`) or a **complete authority string** (`ROLE_ADMIN`).
 
-## 3. Khi nào xuất hiện ROLE_ROLE_ADMIN?
+## 3. When Does ROLE_ROLE_ADMIN Appear?
 
-Trường hợp lặp tiền tố thường đến từ **hai bước cùng làm công việc thêm `ROLE_`**.
+Prefix duplication typically comes from **two steps both doing the work of prepending `ROLE_`**.
 
-Ví dụ một hệ thống lưu role trong database dưới dạng `ROLE_ADMIN`. Service tải role rồi lại ghép thêm:
+For example, a system stores roles in the database as `ROLE_ADMIN`. The service loads the role and prepends again:
 
 ```java
 String storedRole = "ROLE_ADMIN";
 
-// Sai nếu dữ liệu trong DB đã có prefix:
+// Wrong if the DB value already has the prefix:
 GrantedAuthority authority =
     new SimpleGrantedAuthority("ROLE_" + storedRole);
 
-// Kết quả: ROLE_ROLE_ADMIN
+// Result: ROLE_ROLE_ADMIN
 ```
 
-Với endpoint:
+With an endpoint rule:
 
 ```java
 .requestMatchers("/api/admin").hasRole("ADMIN")
 ```
 
-rule tìm `ROLE_ADMIN`, nhưng user chỉ có `ROLE_ROLE_ADMIN`, nên request bị 403 dù tên chuỗi có chứa “ADMIN”.
+the rule looks for `ROLE_ADMIN`, yet the user only holds `ROLE_ROLE_ADMIN`, so the request fails with 403 even though the string contains "ADMIN."
 
-### 3.1. Bốn nguồn dẫn đến tiền tố lặp
+### 3.1. Four Sources of Prefix Duplication
 
-1. **Database/enum lưu role đã có prefix**, service vẫn nối `"ROLE_" + role`.
-2. **JWT converter được cấu hình `ROLE_`**, trong khi JWT claim `roles` đã chứa `ROLE_ADMIN`.
-3. **Tầng mapper hoặc adapter làm chuẩn hóa nhiều lần**, ví dụ user-details mapper đã prefix nhưng test fixture lại prefix thêm.
-4. **Cấu hình migration**, chuyển từ lưu `ADMIN` sang `ROLE_ADMIN` nhưng logic cũ vẫn bổ sung prefix.
+1. **Database/enum stores already-prefixed roles**, while the service still concatenates `"ROLE_" + role`.
+2. **JWT converter is configured with `ROLE_`**, while the JWT `roles` claim already contains `ROLE_ADMIN`.
+3. **Mapper or adapter layers normalize multiple times**, e.g., a user-details mapper adds the prefix and a test fixture prepends it again.
+4. **Configuration migration**, moving from storing `ADMIN` to `ROLE_ADMIN` while legacy code still appends the prefix.
 
-Cần xem input/output tại mỗi điểm, thay vì sửa quyền của tất cả endpoint để chấp nhận một authority bị lặp.
+Inspect inputs and outputs at each boundary instead of altering every endpoint rule to accept a duplicated authority.
 
-### 3.2. Chuẩn hóa role nên xảy ra ở một nơi
+### 3.2. Role Normalization Should Happen in One Place
 
-Chọn **một contract lưu trữ**, ví dụ:
+Pick **one storage contract**, for example:
 
-- DB hoặc domain layer lưu role logic `ADMIN`, không có prefix.
-- Tầng chuyển role logic sang Spring Security `GrantedAuthority` thêm `ROLE_` **một lần**.
-- Các tầng đã nhận `GrantedAuthority` không tiếp tục biến đổi tiền tố.
+- The DB or domain layer stores logical role names like `ADMIN` without a prefix.
+- The layer converting logical roles into Spring Security `GrantedAuthority` prepends `ROLE_` **once**.
+- Downstream layers receiving `GrantedAuthority` do not mutate prefixes further.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.security.core.GrantedAuthority;
@@ -180,11 +180,11 @@ static GrantedAuthority toAuthority(String roleName) {
 }
 ```
 
-Hợp đồng **từ chối input đã prefix** có thể phù hợp khi dữ liệu nguồn được quy định là role name. Trong hệ thống đang lưu authorities hoàn chỉnh, đừng dùng mapper này; hãy giữ nguyên `ROLE_ADMIN` từ nguồn đã được tin cậy.
+A contract that **rejects already-prefixed input** works well when source data is specified as bare role names. In systems storing full authority strings, do not use this mapper; preserve `ROLE_ADMIN` as provided by the trusted source.
 
-Không nên coi `startsWith("ROLE_")` là cơ chế xác thực dữ liệu đầu vào đến từ client. Việc client tự gửi `ROLE_ADMIN` không được biến thành quyền admin chỉ vì chuỗi có đúng định dạng. Nguồn role phải đáng tin (user store, IdP claim đã được xác minh, mapping theo policy).
+Do not treat `startsWith("ROLE_")` as input validation for client-supplied data. A client sending `ROLE_ADMIN` must never be granted admin access just because the string matches a format. Role sources must be trusted (user store, verified IdP claims, policy-driven mapping).
 
-### 3.3. Unit test phát hiện lặp tiền tố
+### 3.3. Unit Test to Catch Prefix Duplication
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -207,14 +207,14 @@ class RoleAuthorityMapperTest {
 }
 ```
 
-Nếu domain contract của bạn chủ đích cho phép cả `ADMIN` lẫn `ROLE_ADMIN`, có thể làm chuẩn hóa idempotent, nhưng cần viết quy tắc rõ ràng và test mọi trường hợp. Đừng âm thầm chấp nhận input `ROLE_ROLE_ADMIN` rồi “sửa” nó bằng cách xóa prefix nhiều lần, vì như vậy lỗi upstream sẽ khó phát hiện.
+If your domain contract intentionally allows both `ADMIN` and `ROLE_ADMIN`, you can make normalization idempotent, but document the rule clearly and test every case. Never silently accept `ROLE_ROLE_ADMIN` and "fix" it by stripping prefixes repeatedly, as that hides upstream bugs.
 
-## 4. Ví dụ Spring MVC: hasRole và hasAuthority không thay thế tùy tiện
+## 4. Spring MVC Example: hasRole and hasAuthority Are Not Arbitrarily Interchangeable
 
-Giả sử một ứng dụng Spring Boot Servlet có hai endpoint:
+Suppose a Spring Boot Servlet application has two endpoints:
 
-- `GET /api/admin`: yêu cầu role admin.
-- `GET /api/audit`: yêu cầu một authority nghiệp vụ chính xác `audit:read`.
+- `GET /api/admin`: requires the admin role.
+- `GET /api/audit`: requires an exact business authority `audit:read`.
 
 ### 4.1. SecurityFilterChain
 
@@ -244,9 +244,9 @@ class AuthorityDemoSecurityConfig {
 }
 ```
 
-Có thể dùng `hasAuthority("ROLE_ADMIN")` thay cho `hasRole("ADMIN")` **trong trường hợp này**, nếu muốn viết rõ authority đầy đủ. Không dùng `hasAuthority("ADMIN")` chỉ vì thấy chữ “ADMIN” trong cấu hình cũ; nó yêu cầu một chuỗi khác.
+You could use `hasAuthority("ROLE_ADMIN")` instead of `hasRole("ADMIN")` **in this case** if you want to spell out the full authority. Do not use `hasAuthority("ADMIN")` just because you saw the word "ADMIN" in older configuration; that checks a different string.
 
-### 4.2. Controller trả dữ liệu đơn giản
+### 4.2. Simple Controller
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -267,11 +267,11 @@ class AuthorityDemoController {
 }
 ```
 
-Endpoint GET giúp test phân quyền không bị nhiễu bởi CSRF. Nếu test một POST bị 403, phải kiểm tra thêm CSRF trước khi kết luận thiếu role.
+GET endpoints keep authorization tests free from CSRF interference. If a test for a POST endpoint gets 403, check CSRF as well before concluding a role is missing.
 
-### 4.3. Tạo MockMvc test chứa cả trường hợp đúng và sai
+### 4.3. Writing a MockMvc Test Covering Both Valid and Invalid Cases
 
-Dependency ví dụ:
+Example dependencies:
 
 ```groovy
 dependencies {
@@ -283,7 +283,7 @@ dependencies {
 }
 ```
 
-Một test class có thể viết:
+A test class can be written as:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -366,11 +366,11 @@ class RoleVersusAuthorityMvcTest {
 }
 ```
 
-Bộ test chứng minh **chuỗi GrantedAuthority và URL rule** có khớp nhau hay không. Nó chưa xác minh password Alice vì `with(user(...))` tạo authentication trực tiếp trong test. Nếu cần kiểm tra credentials thật, dùng `httpBasic("alice", "password")` với `UserDetailsService` và `AuthenticationProvider` phù hợp.
+This suite proves whether **`GrantedAuthority` strings and URL rules** match. It does not verify Alice's password because `with(user(...))` creates the authentication directly in the test. When real credential verification is needed, use `httpBasic("alice", "password")` with an appropriate `UserDetailsService` and `AuthenticationProvider`.
 
-### 4.4. Không chỉ assert 200
+### 4.4. Do Not Only Assert 200
 
-Một bài test chỉ có:
+A test with only:
 
 ```java
 mvc.perform(get("/api/admin")
@@ -378,7 +378,7 @@ mvc.perform(get("/api/admin")
     .andExpect(status().isOk());
 ```
 
-không bắt được việc ai đó sửa `hasRole("ADMIN")` thành `permitAll()`. Cần có ca deny với anonymous và user không đủ quyền. Với ứng dụng HTTP Basic API ví dụ, request anonymous sẽ thường nhận 401:
+will not catch someone changing `hasRole("ADMIN")` to `permitAll()`. Include denial cases for anonymous and under-privileged users. For the example HTTP Basic API, anonymous requests normally receive 401:
 
 ```java
 @Test
@@ -388,13 +388,13 @@ void anonymousCannotAccessAdminEndpoint() throws Exception {
 }
 ```
 
-Trong ứng dụng form login, request anonymous có thể chuyển hướng đến `/login` thay vì 401. Test phải kiểm tra entry point đã được cấu hình, không coi mọi 403 đều là lỗi prefix.
+In a form-login application, anonymous requests may redirect to `/login` instead of returning 401. Tests must verify the configured entry point rather than treating every 403 as a prefix error.
 
-## 5. Chẩn đoán lỗi @WithMockUser khi kết quả khác mong đợi
+## 5. Diagnosing @WithMockUser When Outcomes Differ from Expectations
 
-`@WithMockUser` thiết lập authentication trong test security context. Cách khai báo rất quan trọng.
+`@WithMockUser` populates authentication in the test security context. How you declare it matters.
 
-### 5.1. Hai ca tương đương theo quy ước mặc định
+### 5.1. Two Equivalent Cases Under Default Conventions
 
 ```java
 @Test
@@ -413,9 +413,9 @@ void worksWithExactAuthority() throws Exception {
 }
 ```
 
-Import `org.springframework.security.test.context.support.WithMockUser`. Với security filters và listener của Spring Security Test được tích hợp, cả hai cấp authority cần thiết cho `hasRole("ADMIN")`.
+Import `org.springframework.security.test.context.support.WithMockUser`. With Spring Security Test filters and listener integrated, both grant the authority required by `hasRole("ADMIN")`.
 
-### 5.2. Cặp không tương đương
+### 5.2. Non-Equivalent Case
 
 ```java
 @Test
@@ -427,19 +427,19 @@ void bareAuthorityDoesNotMeetRoleRule() throws Exception {
 }
 ```
 
-Không nên đổi `hasRole("ADMIN")` thành `hasAuthority("ADMIN")` chỉ để test xanh nếu chính sách sản phẩm thực sự lưu role `ROLE_ADMIN`. Hãy sửa test fixture hoặc tầng mapper nào bị sai theo đúng contract nguồn dữ liệu.
+Do not change `hasRole("ADMIN")` to `hasAuthority("ADMIN")` just to make the test green if the product policy actually stores `ROLE_ADMIN`. Fix whichever test fixture or mapper layer diverges from the data source contract.
 
-### 5.3. Không khai báo roles và authorities như thể chúng được cộng dồn
+### 5.3. Do Not Declare roles and authorities Expecting Them to Add Up
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
-// Không coi đây là cách cộng thêm hai nhóm quyền:
+// Do not treat this as combining two permission sets:
 @WithMockUser(roles = "ADMIN",
               authorities = "SCOPE_reports.read")
 ```
 
-Ở các phiên bản Spring Security Test thông dụng, factory cho `@WithMockUser` không cho phép đồng thời cung cấp `roles` và `authorities` không rỗng. Nếu cần một principal có **cả** `ROLE_ADMIN` và `SCOPE_reports.read`, hãy dùng `authorities` cho cả hai chuỗi:
+In standard versions of Spring Security Test, the `@WithMockUser` factory does not allow supplying both non-empty `roles` and `authorities` simultaneously. If you need a principal with **both** `ROLE_ADMIN` and `SCOPE_reports.read`, pass both strings via `authorities`:
 
 ```java
 @WithMockUser(authorities = {
@@ -447,15 +447,15 @@ Ví dụ không phù hợp:
 })
 ```
 
-Tương tự với `with(user(...).authorities(...))`: đưa đủ `SimpleGrantedAuthority` vào cùng danh sách, tránh giả định `roles(...)` và `authorities(...)` trong builder sẽ tự cộng dồn trong mọi cách dùng.
+Similarly with `with(user(...).authorities(...))`: put all `SimpleGrantedAuthority` instances into the same list instead of assuming `roles(...)` and `authorities(...)` on the builder always accumulate.
 
-## 6. Quan sát Authentication và authorities thực sự nhận được
+## 6. Observing the Actual Authentication and Authorities Received
 
-Khi bài test trả 403, đừng sửa ngẫu nhiên tên role. Cần chẩn đoán ở ranh giới thích hợp.
+When a test returns 403, do not randomly edit role names. Diagnose at the appropriate boundary.
 
-### 6.1. Đọc authorities trong unit test
+### 6.1. Reading Authorities in a Unit Test
 
-Nếu hệ thống có `UserDetailsService`, test riêng mapper/user service:
+If the system has a `UserDetailsService`, test the mapper/user service directly:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -475,13 +475,13 @@ void loadedUserHasExpectedAuthorities() {
 }
 ```
 
-Khi test này thất bại, lỗi có thể ở mapping từ database/roles/claims sang authorities. Không cần chạy full HTTP integration để chứng minh một chuỗi mapper bị lặp tiền tố.
+When this test fails, the bug is likely in mapping from database/roles/claims to authorities. You do not need a full HTTP integration test to prove a mapper duplicates prefixes.
 
-Nếu dùng `User.withUsername(...).roles("ADMIN")` cho fixture, hãy kiểm tra kết quả thực sự là `ROLE_ADMIN`. Không thêm `ROLE_` một lần nữa ở phần chuyển đối tượng user sang `GrantedAuthority`.
+If using `User.withUsername(...).roles("ADMIN")` for fixtures, verify the result is actually `ROLE_ADMIN`. Do not prepend `ROLE_` again when converting the user object into `GrantedAuthority`.
 
-### 6.2. Kiểm tra Authentication trong MockMvc response matchers
+### 6.2. Checking Authentication in MockMvc Response Matchers
 
-Spring Security Test có matcher:
+Spring Security Test provides a matcher:
 
 ```java
 import static org.springframework.security.test.web.servlet.response
@@ -496,13 +496,13 @@ mvc.perform(get("/api/admin")
         ));
 ```
 
-Snippet dùng import `SimpleGrantedAuthority` từ `org.springframework.security.core.authority`. Matcher này cung cấp thêm một assertion về authentication trong request test; nó không thay kiểm tra HTTP Basic/JWT decoder thực khi mục tiêu là xác minh credentials.
+This snippet imports `SimpleGrantedAuthority` from `org.springframework.security.core.authority`. The matcher adds an assertion about authentication inside the request test; it does not replace real HTTP Basic/JWT decoder checks when verifying credentials.
 
-Nếu matcher không phù hợp với cách test hiện tại, có thể kiểm tra `Authentication.getAuthorities()` tại một service fixture hoặc trong unit test mapper; đừng thêm endpoint công khai trả toàn bộ security context chỉ để debug production.
+If the matcher does not fit your test style, inspect `Authentication.getAuthorities()` in a service fixture or mapper unit test; do not add a public endpoint returning the entire security context just for production debugging.
 
-### 6.3. Chỉ in dữ liệu được phép khi debug
+### 6.3. Print Only Permitted Data When Debugging
 
-Trong môi trường test, việc in tạm **danh sách tên authorities** có thể hữu ích:
+In a test environment, temporarily printing the **list of authority names** can be helpful:
 
 ```java
 List<String> authorityNames = authentication
@@ -512,23 +512,23 @@ List<String> authorityNames = authentication
     .toList();
 ```
 
-Không log password, `Authorization` header, Bearer token, session cookie hoặc toàn bộ `Authentication.getCredentials()`. Khi gửi trace vào CI, cần giới hạn dữ liệu nhạy cảm và xóa log tạm sau điều tra.
+Do not log passwords, `Authorization` headers, Bearer tokens, session cookies, or full `Authentication.getCredentials()`. When sending traces to CI, limit sensitive data and remove temporary logs after investigation.
 
-### 6.4. Kiểm tra rule thực sự chạy ở tầng nào
+### 6.4. Check Which Layer Actually Enforces the Rule
 
-Một request có thể bị chặn bởi nhiều lớp:
+A request can be blocked by multiple layers:
 
-- `authorizeHttpRequests(...)` trong `SecurityFilterChain`.
-- `@PreAuthorize(...)` hoặc `@PostAuthorize(...)` trong method security (khi được bật).
-- `@Secured(...)` hoặc JSR-250 annotations khi được cấu hình.
-- Domain-level ownership/tenant rules bên trong service.
-- CSRF filter, login entry point hoặc custom authentication filter trước khi vào controller.
+- `authorizeHttpRequests(...)` in `SecurityFilterChain`.
+- `@PreAuthorize(...)` or `@PostAuthorize(...)` in method security (when enabled).
+- `@Secured(...)` or JSR-250 annotations when configured.
+- Domain-level ownership/tenant rules inside services.
+- CSRF filter, login entry point, or custom authentication filter before reaching the controller.
 
-Nếu URL rule cấp quyền nhưng method rule từ chối, HTTP vẫn là 403. Việc sửa `hasRole(...)` ở URL layer chưa chắc thay đổi kết quả; hãy tìm cả method-level annotations.
+If a URL rule permits the request yet a method rule denies it, the HTTP status is still 403. Changing `hasRole(...)` at the URL layer will not necessarily alter the outcome; inspect method-level annotations as well.
 
-## 7. Method Security: hasRole trong @PreAuthorize
+## 7. Method Security: hasRole in @PreAuthorize
 
-Khi ứng dụng bật `@EnableMethodSecurity`, biểu thức bảo vệ service hoặc controller method có thể có các quy tắc tương tự URL authorization.
+When an application enables `@EnableMethodSecurity`, expressions protecting service or controller methods follow rules similar to URL authorization.
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -549,12 +549,12 @@ class AdminAuditService {
 }
 ```
 
-Với prefix mặc định:
+With the default prefix:
 
-- `onlyAdmin()` yêu cầu authority `ROLE_ADMIN`.
-- `viewAudit()` yêu cầu chính xác `audit:read`.
+- `onlyAdmin()` requires authority `ROLE_ADMIN`.
+- `viewAudit()` requires exact authority `audit:read`.
 
-Có thể test bằng Spring application context đã bật method security:
+You can test this with a Spring application context where method security is enabled:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -587,24 +587,24 @@ class AdminAuditMethodSecurityTest {
 }
 ```
 
-Để test có ý nghĩa, context phải có cấu hình `@EnableMethodSecurity` và lời gọi phải đi qua **Spring proxy** của service. Gọi trực tiếp `new AdminAuditService()` hoặc tự gọi method nội bộ trong cùng bean (self-invocation) có thể bỏ qua method security, làm test xanh giả.
+For the test to be meaningful, the context must enable `@EnableMethodSecurity` and calls must go through the service's **Spring proxy**. Calling `new AdminAuditService()` directly or calling an internal method on the same bean (self-invocation) bypasses method security, creating a false-green test.
 
-### 7.1. @Secured và @RolesAllowed có quy ước khác nhau
+### 7.1. @Secured and @RolesAllowed Have Different Conventions
 
-Tùy cách bật method security:
+Depending on how method security is enabled:
 
-- `@Secured("ROLE_ADMIN")` thường làm việc với chuỗi authority có prefix đầy đủ.
-- `@RolesAllowed("ADMIN")` (JSR-250) thể hiện tên role và thường áp dụng quy tắc role prefix được cấu hình.
-- `@PreAuthorize("hasRole('ADMIN')")` dùng phép kiểm role theo biểu thức.
-- `@PreAuthorize("hasAuthority('ROLE_ADMIN')")` kiểm chuỗi chính xác.
+- `@Secured("ROLE_ADMIN")` typically operates on fully prefixed authority strings.
+- `@RolesAllowed("ADMIN")` (JSR-250) specifies a role name and typically applies the configured role prefix rule.
+- `@PreAuthorize("hasRole('ADMIN')")` evaluates a role check expression.
+- `@PreAuthorize("hasAuthority('ROLE_ADMIN')")` checks the exact string.
 
-Đừng thay `@Secured("ROLE_ADMIN")` bằng `@RolesAllowed("ROLE_ADMIN")` theo kiểu tìm-và-thay, vì semantics của annotation và cấu hình prefix có thể khác nhau. Xem method security được bật bằng những options nào trong version của ứng dụng.
+Do not blindly find-and-replace `@Secured("ROLE_ADMIN")` with `@RolesAllowed("ROLE_ADMIN")`, as annotation semantics and prefix configuration may differ. Check which options enable method security in your application's version.
 
-## 8. JWT: SCOPE_ không phải ROLE_
+## 8. JWT: SCOPE_ Is Not ROLE_
 
-Một nguồn lỗi rất thường gặp khi học Spring Security Resource Server: JWT có scope `admin` hoặc `orders.read`, nhưng endpoint dùng `hasRole("ADMIN")`. Spring Security JWT Resource Server mặc định thường ánh xạ các claims `scope` hoặc `scp` thành authorities với tiền tố **`SCOPE_`**, không phải `ROLE_`.
+A very common pitfall when learning Spring Security Resource Server: a JWT carries scope `admin` or `orders.read`, while the endpoint uses `hasRole("ADMIN")`. Spring Security's JWT Resource Server by default maps `scope` or `scp` claims to authorities prefixed with **`SCOPE_`**, not `ROLE_`.
 
-Ví dụ JWT payload mang:
+For example, a JWT payload carrying:
 
 ```json
 {
@@ -613,28 +613,28 @@ Ví dụ JWT payload mang:
 }
 ```
 
-Với `JwtGrantedAuthoritiesConverter` mặc định trong nhiều phiên bản Security 6.x, các authority là:
+With the default `JwtGrantedAuthoritiesConverter` in many Security 6.x releases, the authorities are:
 
 ```text
 SCOPE_orders.read
 SCOPE_admin
 ```
 
-Do đó:
+Therefore:
 
-| Rule | Với token trên |
+| Rule | With the token above |
 | --- | --- |
-| `hasAuthority("SCOPE_orders.read")` | Cho phép nếu token được xác minh và request đã xác thực |
-| `hasAuthority("SCOPE_admin")` | Cho phép nếu đủ điều kiện khác |
-| `hasRole("ADMIN")` | **Không** tự khớp vì thiếu `ROLE_ADMIN` |
-| `hasAuthority("ROLE_ADMIN")` | **Không** khớp |
-| `hasAuthority("admin")` | **Không** khớp |
+| `hasAuthority("SCOPE_orders.read")` | Allowed if token is verified and request authenticated |
+| `hasAuthority("SCOPE_admin")` | Allowed if other conditions hold |
+| `hasRole("ADMIN")` | Does **not** match automatically because `ROLE_ADMIN` is absent |
+| `hasAuthority("ROLE_ADMIN")` | Does **not** match |
+| `hasAuthority("admin")` | Does **not** match |
 
-**Không tự quy đổi một scope thành role quản trị** nếu chính sách không cho phép. Scope thường là quyền được cấp cho token khi truy cập tài nguyên, còn role có thể đến từ nguồn quản lý người dùng/tổ chức khác. Nếu ứng dụng quyết định scope `admin` tương đương quyền quản trị, cần ghi rõ lý do và test chính sách đó.
+**Do not automatically treat a scope as an administrative role** unless policy explicitly allows it. Scopes typically represent permissions delegated to a token accessing a resource, while roles can come from a separate user/organization management source. If your application decides the `admin` scope equals administrative access, document the rationale and test that policy explicitly.
 
-### 8.1. Với JWT helper, claims không luôn quyết định authorities
+### 8.1. With the JWT Helper, Claims Do Not Always Determine Authorities
 
-Ví dụ:
+Example:
 
 ```java
 mvc.perform(get("/api/admin")
@@ -643,9 +643,9 @@ mvc.perform(get("/api/admin")
     .andExpect(status().isForbidden());
 ```
 
-Đây là một **ca minh họa cho cấu hình thông dụng** khi `jwt()` postprocessor không được chỉ định authorities tùy biến. Việc thêm claim `roles` vào Jwt object không có nghĩa helper sẽ gọi `JwtAuthenticationConverter` production hoặc tự tạo `ROLE_ADMIN`. Các authorities của test postprocessor là dữ liệu cấu hình riêng.
+This **illustrates typical behavior** when the `jwt()` post-processor is not given custom authorities. Adding a `roles` claim to the `Jwt` object does not mean the helper invokes your production `JwtAuthenticationConverter` or automatically generates `ROLE_ADMIN`. Test post-processor authorities are configured explicitly.
 
-Để test authorization rõ ràng, đặt authorities một cách tường minh:
+To test authorization clearly, set authorities explicitly:
 
 ```java
 mvc.perform(get("/api/admin")
@@ -654,11 +654,11 @@ mvc.perform(get("/api/admin")
     .andExpect(status().isOk());
 ```
 
-Nhưng đây vẫn là **authorization test với JWT giả lập**; nó không chứng minh JWT decoder đã kiểm tra chữ ký hoặc JWT claims được convert thành authorities thật. Khi test conversion, cần unit test converter; khi test xác thực Bearer thực, gửi compact JWT được ký bằng test key trong header HTTP.
+Still, this remains an **authorization test with a mocked JWT**; it does not prove the JWT decoder verified a signature or that JWT claims were converted into real authorities. To test conversion, unit test the converter; to test real Bearer authentication, send a compact JWT signed with a test key in the HTTP header.
 
-### 8.2. Cấu hình JwtGrantedAuthoritiesConverter theo contract
+### 8.2. Configuring JwtGrantedAuthoritiesConverter According to Contract
 
-Giả sử issuer tin cậy trả claim:
+Suppose a trusted issuer returns the claim:
 
 ```json
 {
@@ -667,7 +667,7 @@ Giả sử issuer tin cậy trả claim:
 }
 ```
 
-Nếu hệ thống *chủ đích* coi những role này thành Spring Security roles, có thể cấu hình converter để thêm `ROLE_` **một lần**.
+If the system *intentionally* treats these roles as Spring Security roles, configure the converter to prepend `ROLE_` **once**.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -689,7 +689,7 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ```
 
-Trong cấu hình Resource Server Servlet:
+In Servlet Resource Server configuration:
 
 ```java
 http.oauth2ResourceServer(oauth2 ->
@@ -699,13 +699,13 @@ http.oauth2ResourceServer(oauth2 ->
 );
 ```
 
-Đây là các đoạn cấu hình lắp vào class Spring `@Configuration` và `SecurityFilterChain` có sẵn, không phải chương trình Java đứng độc lập. Đảm bảo `JwtDecoder` thật sự xác minh JWT từ issuer tin cậy trước khi những claims được dùng để cấp authorities.
+These configuration snippets plug into an existing Spring `@Configuration` class and `SecurityFilterChain`, not a standalone Java program. Ensure `JwtDecoder` actually validates JWTs from a trusted issuer before these claims are used to grant authorities.
 
-**Cảnh báo:** Nếu claim `roles` đã chứa `ROLE_ADMIN`, converter trên sẽ tạo `ROLE_ROLE_ADMIN`. Trong trường hợp đó, sửa **contract input** hoặc mapping; đừng chỉ đổi rule thành `hasRole("ROLE_ADMIN")` rồi sinh thêm tiền tố.
+**Warning:** If the `roles` claim already contains `ROLE_ADMIN`, the converter above produces `ROLE_ROLE_ADMIN`. In that case, fix the **input contract** or mapping; do not change the rule to `hasRole("ROLE_ADMIN")` and compound the prefix.
 
-### 8.3. Test riêng JWT authorities converter
+### 8.3. Unit Testing the JWT Authorities Converter Separately
 
-Có thể unit test converter mà không gọi IdP:
+You can unit test the converter without calling an IdP:
 
 ```java
 import java.util.List;
@@ -755,36 +755,36 @@ class JwtRoleConverterTest {
 }
 ```
 
-Bài test thứ hai **cố tình mô tả lỗi** để chẩn đoán. Kết quả `ROLE_ROLE_ADMIN` không phải một authority khuyến nghị; nó chứng minh converter không thể tự biết claim đã được prefix. Trong code production, hãy làm rõ hợp đồng với IdP hoặc thêm mapper an toàn, được test riêng.
+The second test **intentionally demonstrates the failure** for diagnosis. `ROLE_ROLE_ADMIN` is not a recommended authority; it proves the converter cannot automatically know the claim was already prefixed. In production code, clarify the contract with the IdP or add a safe, separately tested mapper.
 
-`Jwt.withTokenValue(...)` trong unit test tạo object `Jwt` để kiểm tra converter; nó không tạo JWT chữ ký thật. Phần JWT decoder/cryptographic validation thuộc một test integration khác.
+`Jwt.withTokenValue(...)` in unit tests constructs a `Jwt` object to test the converter; it does not produce a genuinely signed JWT. JWT decoder and cryptographic validation belong in a separate integration test.
 
-### 8.4. Nếu muốn giữ cả scopes và roles
+### 8.4. Keeping Both Scopes and Roles
 
-Một ứng dụng có thể cần cả `SCOPE_orders.read` và `ROLE_ADMIN` trong cùng `JwtAuthenticationToken`. Khi đó chỉ dùng một `JwtGrantedAuthoritiesConverter` đọc claim `roles` có thể **làm mất** những scope authorities mặc định nếu không chủ động kết hợp hai nguồn.
+An application may need both `SCOPE_orders.read` and `ROLE_ADMIN` in the same `JwtAuthenticationToken`. Using only one `JwtGrantedAuthoritiesConverter` reading the `roles` claim can **drop** the default scope authorities unless you actively combine both sources.
 
-Thiết kế có thể là:
+A clean design can:
 
-1. Một converter lấy `scope`/`scp` thành `SCOPE_...`.
-2. Một converter riêng lấy `roles` thành `ROLE_...` theo contract tin cậy.
-3. Ghép hai danh sách, loại bỏ trùng hợp lệ khi cần.
-4. Test cụ thể các trường hợp token có cả hai claim, chỉ một claim và claim rỗng.
+1. Use one converter extracting `scope`/`scp` into `SCOPE_...`.
+2. Use a separate converter extracting `roles` into `ROLE_...` per trusted contract.
+3. Merge both lists, deduplicating cleanly as needed.
+4. Test cases where the token has both claims, only one claim, and empty claims.
 
-Đây là vấn đề **mapping authorities** chứ không phải vấn đề “thêm role vào @WithMockUser”. Việc test giả lập `with(jwt().authorities(...))` không tự chứng minh production JWT converter đã được gọi.
+This is an **authority mapping** problem, not an "add a role to `@WithMockUser`" problem. Testing with mocked `with(jwt().authorities(...))` does not prove your production JWT converter was invoked.
 
-## 9. OAuth2/OIDC principal cũng có thể khác role của ứng dụng
+## 9. OAuth2/OIDC Principals Can Also Differ from Application Roles
 
-Với OAuth2 Login hoặc OIDC Login, principal thường có các authorities theo kiểu như `OAUTH2_USER`, `OIDC_USER` và những authorities phụ thuộc mapping của ứng dụng. Những thông tin này **không mặc nhiên** trở thành `ROLE_ADMIN` chỉ vì provider có claim `role=admin` hoặc người dùng thuộc một nhóm ở IdP.
+With OAuth2 Login or OIDC Login, principals typically carry authorities like `OAUTH2_USER`, `OIDC_USER`, and authorities derived from application mapping. These do **not automatically** become `ROLE_ADMIN` just because the provider sent a `role=admin` claim or the user belongs to an IdP group.
 
-Một endpoint được bảo vệ bằng:
+An endpoint protected by:
 
 ```java
 .requestMatchers("/api/admin").hasRole("ADMIN")
 ```
 
-cần authentication của người dùng sau login có đúng authority tương ứng, thường là `ROLE_ADMIN`.
+requires the user's post-login authentication to hold the matching authority, usually `ROLE_ADMIN`.
 
-Trong bài test downstream authorization có thể dùng:
+In downstream authorization tests, you can use:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -796,25 +796,25 @@ mvc.perform(get("/api/admin").with(
     .andExpect(status().isOk());
 ```
 
-Nếu test sử dụng `oidcLogin()`/`oauth2Login()` tạo sẵn authorities, nó không kiểm tra `OAuth2UserService`, `OidcUserService` hoặc custom `GrantedAuthoritiesMapper` đã ánh xạ role thật từ IdP. Muốn kiểm tra quá trình mapping, có thể test mapper riêng hoặc chạy luồng OAuth2/OIDC thật với một local IdP stub và callback, rồi kiểm tra authorities sau login.
+If a test uses `oidcLogin()`/`oauth2Login()` with pre-supplied authorities, it does not test whether `OAuth2UserService`, `OidcUserService`, or a custom `GrantedAuthoritiesMapper` actually mapped roles from the IdP. To test mapping, test the mapper directly or run a real OAuth2/OIDC flow with a local IdP stub and callback, then inspect the resulting authorities after login.
 
-### 9.1. Đừng nhầm scope với application role
+### 9.1. Do Not Confuse Scopes with Application Roles
 
-| Nguồn dữ liệu | Ví dụ | Có tự tạo ROLE_ADMIN không? |
+| Data source | Example | Automatically creates ROLE_ADMIN? |
 | --- | --- | --- |
-| OAuth2 scope | `admin`, `orders.read` | Không mặc nhiên |
-| OIDC claim | `groups: ["admins"]` | Không, trừ khi ứng dụng cấu hình mapper |
-| User database | `role: "ADMIN"` | Tùy mapper/UserDetailsService |
-| Spring Security Test `roles("ADMIN")` | Input role trong test | Có, thường tạo `ROLE_ADMIN` |
-| `SimpleGrantedAuthority("ROLE_ADMIN")` | Chuỗi authority đã hoàn chỉnh | Có chính chuỗi đó, không thêm tiền tố |
+| OAuth2 scope | `admin`, `orders.read` | Not by default |
+| OIDC claim | `groups: ["admins"]` | No, unless the app configures a mapper |
+| User database | `role: "ADMIN"` | Depends on mapper/`UserDetailsService` |
+| Spring Security Test `roles("ADMIN")` | Test role input | Yes, typically creates `ROLE_ADMIN` |
+| `SimpleGrantedAuthority("ROLE_ADMIN")` | Complete authority string | Keeps exact string, no prefix added |
 
-Test phải phù hợp với authority model thực sự của sản phẩm. Đừng chỉ đổi `hasRole("ADMIN")` thành `hasAuthority("SCOPE_admin")` nếu điều đó mở quyền admin rộng hơn chính sách cho phép.
+Tests must align with the product's actual authority model. Do not replace `hasRole("ADMIN")` with `hasAuthority("SCOPE_admin")` if doing so grants admin access more broadly than policy permits.
 
-## 10. Reactive WebFlux: quy tắc giống nhau, công cụ kiểm thử khác
+## 10. Reactive WebFlux: Same Rules, Different Testing Tools
 
-Trong WebFlux, `SecurityWebFilterChain` có các matcher tương tự, nhưng test thường dùng `WebTestClient` thay vì MockMvc.
+In WebFlux, `SecurityWebFilterChain` uses similar matchers, while tests typically use `WebTestClient` instead of MockMvc.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -841,7 +841,7 @@ class ReactiveAuthoritySecurityConfig {
 }
 ```
 
-Cùng controller có thể viết bằng `Mono<String>` hoặc trả dữ liệu tương ứng. Test WebFlux trong bộ nhớ cần gắn Spring Security test configurer vào client:
+The same controller can return `Mono<String>` or equivalent reactive types. In-memory WebFlux tests must attach the Spring Security test configurer to the client:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -895,172 +895,171 @@ class ReactiveAuthorityWebTest {
 }
 ```
 
-Import `org.springframework.security.core.authority.SimpleGrantedAuthority` và bảo đảm ứng dụng WebFlux có endpoint `/api/admin`; ví dụ trên tập trung vào security config/test, không tái sử dụng controller Servlet cùng bean trong một context có cả Web MVC và WebFlux vô tình.
+Import `org.springframework.security.core.authority.SimpleGrantedAuthority` and ensure the WebFlux application exposes `/api/admin`; this example focuses on the security config/test and avoids accidentally reusing a Servlet controller bean in a context mixing Web MVC and WebFlux.
 
-**Không nhầm `mockUser()` với HTTP Basic thật.** Mock principal cấp danh tính trực tiếp cho test server; nếu muốn kiểm tra `ReactiveAuthenticationManager`/password verification, gửi `Authorization: Basic ...` qua `WebTestClient` và giữ security filter chain, user details service, password encoder thực.
+**Do not confuse `mockUser()` with real HTTP Basic.** A mock principal injects identity directly into the test server; to test `ReactiveAuthenticationManager`/password verification, send `Authorization: Basic ...` via `WebTestClient` and keep the real security filter chain, user details service, and password encoder.
 
-### 10.1. Reactor Context không làm thay đổi tên role
+### 10.1. Reactor Context Does Not Change Role Names
 
-Spring Security Reactive sử dụng `ReactiveSecurityContextHolder` và Reactor Context để truyền authentication. Điều này khác ThreadLocal của Servlet, nhưng **GrantedAuthority.getAuthority() vẫn là chuỗi quyền** được authorization manager so sánh theo cấu hình.
+Spring Security Reactive uses `ReactiveSecurityContextHolder` and Reactor Context to propagate authentication. This differs from Servlet's ThreadLocal, yet **`GrantedAuthority.getAuthority()` is still the authority string** compared by the authorization manager per configuration.
 
-Nếu user đúng ở controller nhưng `hasRole("ADMIN")` vẫn bị 403, hãy kiểm tra authorities chứ không tự giả định Reactor Context bị mất. Ngược lại, nếu không có authentication, cần điều tra security context/test setup hoặc HTTP credentials trước khi debug role prefix.
+If the right user reaches the controller yet `hasRole("ADMIN")` still returns 403, inspect the authorities rather than assuming Reactor Context was lost. Conversely, if authentication is absent, investigate security context/test setup or HTTP credentials before debugging role prefixes.
 
-## 11. Có nên đổi role prefix toàn cục?
+## 11. Should You Change the Role Prefix Globally?
 
-Spring Security có các điểm cấu hình như `GrantedAuthorityDefaults` cho phép thay đổi default role prefix trong những cơ chế nhất định (đặc biệt các biểu thức/method security tùy phiên bản). Một số hệ thống chủ động dùng authorities không có `ROLE_` để phù hợp với identity store.
+Spring Security offers configuration points like `GrantedAuthorityDefaults` to customize the default role prefix in certain mechanisms (especially expressions/method security depending on version). Some systems intentionally use authorities without `ROLE_` to match an identity store.
 
-Tuy nhiên, **thay prefix toàn cục không phải bước đầu tiên để sửa một test 403**:
+However, **changing the global prefix is not the first step to fix a 403 test**:
 
-- Nhiều method/DSL dùng role helper, authority manager hoặc custom mapper có thể áp dụng tiền tố theo những cách khác nhau.
-- Với các phiên bản/cơ chế sử dụng `AuthorityAuthorizationManager.hasRole(...)`, semantics thêm `ROLE_` có thể khác với expression handler được tùy biến.
-- `@WithMockUser(roles="ADMIN")` và `User.withUsername(...).roles("ADMIN")` có quy tắc riêng khi dựng test/user fixtures; không được giả định một bean đổi prefix sẽ tự đồng bộ tất cả chúng.
-- Thay prefix có thể làm **mở rộng hoặc thu hẹp quyền** ở hàng chục endpoint/method, tạo regression bảo mật khó thấy.
+- Different methods/DSLs using role helpers, authority managers, or custom mappers can apply prefixes differently.
+- Depending on versions/mechanisms using `AuthorityAuthorizationManager.hasRole(...)`, `ROLE_` semantics may differ from a customized expression handler.
+- `@WithMockUser(roles="ADMIN")` and `User.withUsername(...).roles("ADMIN")` have their own rules when building test/user fixtures; do not assume one prefix bean automatically synchronizes all of them.
+- Changing the prefix can silently **broaden or narrow permissions** across dozens of endpoints/methods, introducing hard-to-spot security regressions.
 
-Nếu sản phẩm thực sự cần bỏ hoặc thay prefix, hãy lập danh sách các rule `hasRole`/`hasAuthority`, annotations, user-details mappers, JWT/OIDC converters và test fixtures, rồi kiểm tra 200/403 với mọi loại principal. Không chỉ đổi config rồi sửa expected status cho test xanh.
+If the product genuinely needs to remove or change the prefix, inventory every `hasRole`/`hasAuthority` rule, annotation, user-details mapper, JWT/OIDC converter, and test fixture, then test 200/403 across every principal type. Do not just tweak config and update expected statuses until tests turn green.
 
-### 11.1. Role hierarchy cũng không tự giải quyết tiền tố sai
+### 11.1. Role Hierarchy Does Not Fix Wrong Prefixes Automatically Either
 
-Một role hierarchy kiểu “ADMIN bao hàm USER” chỉ có tác dụng khi các authorities đầu vào và authorization managers/hierarchy được cấu hình phù hợp. Nó không biến `ROLE_ROLE_ADMIN` thành `ROLE_ADMIN` hoặc `SCOPE_admin` thành `ROLE_ADMIN` một cách tự động.
+A role hierarchy like "ADMIN implies USER" only works when input authorities and authorization managers/hierarchy beans are configured compatibly. It does not automatically turn `ROLE_ROLE_ADMIN` into `ROLE_ADMIN` or `SCOPE_admin` into `ROLE_ADMIN`.
 
-Nếu hệ thống có `RoleHierarchy`, hãy test rõ một user có `ROLE_ADMIN` có được thừa hưởng quyền dự kiến hay không, và thiếu role đó thì vẫn bị từ chối. Không dùng hierarchy để che lỗi mapper tạo authority sai tên.
+If the system uses `RoleHierarchy`, explicitly test that a user with `ROLE_ADMIN` inherits expected permissions and a user lacking it is still denied. Do not use a hierarchy to mask a mapper producing misnamed authorities.
 
-## 12. Chẩn đoán 403 theo thứ tự, tránh đoán mò
+## 12. Diagnose 403 Methodically Instead of Guessing
 
-Khi một bài test đang kỳ vọng 200 nhưng nhận 403, có thể theo quy trình:
+When a test expects 200 yet receives 403, follow this workflow:
 
 ```mermaid
 flowchart TD
-    A["Test trả 403, mong đợi 200"] --> B{"HTTP method có CSRF protection?"}
-    B -->|Có| C["Xác minh CSRF token + session trước"]
-    B -->|Không| D{"Request đã được authentication chưa?"}
+    A["Test returns 403, expected 200"] --> B{"Is HTTP method CSRF-protected?"}
+    B -->|Yes| C["Verify CSRF token + session first"]
+    B -->|No| D{"Is the request authenticated?"}
     C --> D
-    D -->|Chưa| E["Kiểm tra mock user/filter/credentials/entry point"]
-    D -->|Rồi| F["Liệt kê GrantedAuthority.getAuthority()"]
-    F --> G{"Rule nào đang áp dụng?"}
+    D -->|No| E["Check mock user/filter/credentials/entry point"]
+    D -->|Yes| F["List GrantedAuthority.getAuthority()"]
+    F --> G{"Which rule is active?"}
     G --> H["URL SecurityFilterChain"]
     G --> I["@PreAuthorize / method security"]
-    H --> J["So sánh chuỗi: ROLE_ hay SCOPE_?"]
+    H --> J["Compare strings: ROLE_ or SCOPE_?"]
     I --> J
-    J --> K{"Khớp policy?"}
-    K -->|Không| L["Sửa contract mapper hoặc test fixture"]
-    K -->|Có| M["Kiểm tra chain khác, hierarchy, tenant/ownership"]
-    L --> N["Chạy lại positive + negative tests"]
+    J --> K{"Matches policy?"}
+    K -->|No| L["Fix mapper contract or test fixture"]
+    K -->|Yes| M["Check other chains, hierarchy, tenant/ownership"]
+    L --> N["Re-run positive + negative tests"]
     M --> N
 ```
 
-### 12.1. Checklist ngắn để khoanh vùng
+### 12.1. Short Isolation Checklist
 
-1. **HTTP method:** GET hay POST? 403 có thể đến từ CSRF không?
-2. **Authentication:** Có principal đúng không, hay anonymous? Request đã qua manager/decoder thật chưa?
-3. **Authorities:** In đúng danh sách authority names, không suy từ database role label hoặc JWT claims.
-4. **Prefix:** Có `ROLE_ADMIN`, `ADMIN`, `ROLE_ROLE_ADMIN` hay `SCOPE_admin`?
-5. **Rule:** `hasRole("ADMIN")`, `hasAuthority("ROLE_ADMIN")`, `hasAuthority("ADMIN")` hay method security?
-6. **Mapping:** Chuỗi đã được prefix bao nhiêu lần? Mapper có loại bỏ hoặc thay claims không?
-7. **Filter chain:** Test có bật filters không, URL có match đúng chain không?
-8. **Negative tests:** Anonymous và user thiếu quyền vẫn bị từ chối sau khi sửa chứ?
+1. **HTTP method:** GET or POST? Could 403 come from CSRF?
+2. **Authentication:** Is the right principal present, or is it anonymous? Did the request pass through the real manager/decoder?
+3. **Authorities:** Print exact authority names rather than inferring from database role labels or JWT claims.
+4. **Prefix:** Is it `ROLE_ADMIN`, `ADMIN`, `ROLE_ROLE_ADMIN`, or `SCOPE_admin`?
+5. **Rule:** `hasRole("ADMIN")`, `hasAuthority("ROLE_ADMIN")`, `hasAuthority("ADMIN")`, or method security?
+6. **Mapping:** How many times was the prefix applied? Did a mapper strip or alter claims?
+7. **Filter chain:** Are filters enabled in the test, and does the URL match the expected chain?
+8. **Negative tests:** Are anonymous and under-privileged users still rejected after the fix?
 
-Phải xác định chính xác **tầng sai**, tránh sửa security policy để hợp thức hóa dữ liệu test đã bị lệch.
+Pinpoint the **wrong layer** accurately, avoiding changing security policies to legitimize misaligned test data.
 
-### 12.2. Phân biệt các kết quả 401, 403 và 302
+### 12.2. Distinguishing 401, 403, and 302 Results
 
-| Kết quả | Diễn giải phổ biến | Điều cần xác minh |
+| Result | Common interpretation | What to verify |
 | --- | --- | --- |
-| **401 Unauthorized** | API cần credentials hoặc token đã bị từ chối | Header Basic/Bearer, provider, decoder, entry point |
-| **403 Forbidden** | Đã xác thực nhưng không đủ authority, hoặc CSRF/AccessDenied chặn | Authorities/rule/CSRF và các filters |
-| **302/303 redirect** | Browser login flow hoặc handler redirect | Header `Location`, session, success/failure handler |
-| **200 OK** | Request được xử lý thành công | Có phải URL vô tình `permitAll()` hoặc security filters bị tắt? |
+| **401 Unauthorized** | API requires credentials or token was rejected | Basic/Bearer header, provider, decoder, entry point |
+| **403 Forbidden** | Authenticated but lacks authority, or blocked by CSRF/AccessDenied | Authorities/rules/CSRF and filters |
+| **302/303 redirect** | Browser login flow or handler redirect | `Location` header, session, success/failure handler |
+| **200 OK** | Request succeeded | Is the URL accidentally `permitAll()` or are security filters disabled? |
 
-Không chỉ dùng HTTP status để kết luận “role prefix sai”. Một GET API thiếu credentials và một POST thiếu CSRF có thể đi theo nhánh hoàn toàn khác. Kiểm tra preconditions và filter chain trước.
+Do not rely solely on HTTP status to conclude "wrong role prefix." A GET API lacking credentials and a POST lacking CSRF follow completely different paths. Check preconditions and the filter chain first.
 
-## 13. Những cách sửa khiến test xanh giả
+## 13. Fixes That Produce False-Green Tests
 
-### 13.1. Tắt security filters trong MockMvc
+### 13.1. Disabling Security Filters in MockMvc
 
 ```java
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
-Nếu test được dùng để chứng minh `hasRole("ADMIN")`, việc tắt filters có thể khiến controller trả 200 cho cả anonymous. Chỉ dùng filter-disabled setup trong controller unit test có mục đích rõ, không coi đó là security integration test.
+If the test is meant to prove `hasRole("ADMIN")`, disabling filters allows even anonymous requests to reach the controller with 200. Only use filter-disabled setups in purposeful controller unit tests, never treating them as security integration tests.
 
-### 13.2. Chuyển sang permitAll() để “xử lý lỗi”
+### 13.2. Switching to permitAll() to "Fix the Error"
 
 ```java
-// Sai nếu endpoint cần ADMIN:
+// Wrong if endpoint requires ADMIN:
 .requestMatchers("/api/admin").permitAll()
 ```
 
-Điều này làm mất policy, không sửa authority mapping. Luôn giữ negative test anonymous và non-admin để bắt regression.
+This erases the policy without fixing authority mapping. Always keep anonymous and non-admin negative tests to catch regressions.
 
-### 13.3. Gắn @WithMockUser(roles="ADMIN") vào mọi ca
+### 13.3. Putting @WithMockUser(roles="ADMIN") on Every Test
 
-Việc cấp sẵn ADMIN trong test có thể che lỗi mapper từ JWT, database hay IdP. Hãy dùng fixture đúng mục tiêu: `@WithMockUser` để test authorization; HTTP Basic thực để test provider; Bearer JWT ký bằng test key để test decoder và claim converter.
+Pre-granting ADMIN in tests can hide bugs in JWT, database, or IdP mappers. Pick fixtures matching the goal: `@WithMockUser` for authorization rules; real HTTP Basic for authentication providers; Bearer JWT signed with a test key for decoders and claim converters.
 
-### 13.4. Tự chèn ROLE_ vào JWT claims không có contract
+### 13.4. Manually Inserting ROLE_ into JWT Claims Without a Contract
 
-Khi issuer cung cấp role `ADMIN`, converter có thể thêm `ROLE_`. Nếu test sửa JWT fixture thành `ROLE_ADMIN` nhưng converter vẫn thêm `ROLE_`, sẽ tạo trùng prefix. Claim phải phản ánh contract của IdP, không phải chuỗi authority đã được map.
+When an issuer provides role `ADMIN`, the converter may prepend `ROLE_`. If a test edits the JWT fixture to `ROLE_ADMIN` while the converter still adds `ROLE_`, it introduces prefix duplication. Claims must reflect the IdP contract, not the already-mapped authority string.
 
-### 13.5. Thay hasRole bằng hasAuthority nhưng không hiểu yêu cầu
+### 13.5. Replacing hasRole with hasAuthority Without Understanding the Requirement
 
-Chuyển:
+Changing:
 
 ```java
 hasRole("ADMIN")
 ```
 
-thành:
+to:
 
 ```java
 hasAuthority("ADMIN")
 ```
 
-thay đổi chuỗi được kiểm tra. Trong hệ thống dùng `ROLE_ADMIN`, bước đổi này có thể khiến admin thật bị 403 hoặc người có authority `ADMIN` từ nguồn khác được cho qua. Chỉ đổi khi policy và dữ liệu nguồn có chủ đích thay đổi.
+changes the exact string checked. In a system using `ROLE_ADMIN`, this change can lock out real admins with 403 or admit users holding a bare `ADMIN` authority from another source. Only change it when policy and source data intentionally change.
 
-### 13.6. Bỏ qua authorities trên request thực
+### 13.6. Ignoring Authorities on Real Requests
 
-Test với `with(user("alice").roles("ADMIN"))` pass không chứng minh DB user Alice hoặc JWT thật đã có role đó. Khi bug xảy ra trên production, cần test tầng **role mapper hoặc authentication provider** cùng với một request đi qua filter chain.
+Passing a test with `with(user("alice").roles("ADMIN"))` does not prove DB user Alice or a real JWT carries that role. When production bugs occur, test the **role mapper or authentication provider** layer alongside a request passing through the filter chain.
 
-### 13.7. Sửa global role prefix mà không rà các điểm gọi
+### 13.7. Changing the Global Role Prefix Without Auditing Call Sites
 
-Một bean cấu hình prefix có thể ảnh hưởng một số biểu thức nhưng không thay mọi helper/converter/authorization manager. Sau khi đổi, phải có regression suite cho Servlet URL rules, method security, WebFlux và token conversion theo đúng đường thực thi.
+A prefix configuration bean may affect certain expressions without changing every helper, converter, or authorization manager. After changing it, run a regression suite covering Servlet URL rules, method security, WebFlux, and token conversion along their real execution paths.
 
-## 14. Ma trận kiểm thử tối thiểu chống lỗi role/authority
+## 14. Minimum Test Matrix Against Role/Authority Bugs
 
-| Ca kiểm thử | Dữ liệu/actor | Rule | Kỳ vọng |
+| Test case | Data/actor | Rule | Expected |
 | --- | --- | --- | --- |
-| Role name hợp lệ | `roles("ADMIN")` → `ROLE_ADMIN` | `hasRole("ADMIN")` | 200 |
-| Full authority hợp lệ | `authorities("ROLE_ADMIN")` | `hasRole("ADMIN")` | 200 |
+| Valid role name | `roles("ADMIN")` → `ROLE_ADMIN` | `hasRole("ADMIN")` | 200 |
+| Valid full authority | `authorities("ROLE_ADMIN")` | `hasRole("ADMIN")` | 200 |
 | Bare authority | `authorities("ADMIN")` | `hasRole("ADMIN")` | 403 |
-| Lặp prefix | `authorities("ROLE_ROLE_ADMIN")` | `hasRole("ADMIN")` | 403 |
+| Duplicated prefix | `authorities("ROLE_ROLE_ADMIN")` | `hasRole("ADMIN")` | 403 |
 | Business authority | `authorities("audit:read")` | `hasAuthority("audit:read")` | 200 |
-| Role không đồng nghĩa business permission | `roles("ADMIN")` | `hasAuthority("audit:read")` | 403 nếu không có mapper/hierarchy |
-| Anonymous | Không authentication | `hasRole("ADMIN")` | 401 hoặc redirect theo entry point |
-| JWT scope đúng | `SCOPE_orders.read` | `hasAuthority("SCOPE_orders.read")` | 200 với token hợp lệ |
-| JWT scope không phải role | `SCOPE_admin` | `hasRole("ADMIN")` | 403 |
-| JWT role mapper đúng | Claim `roles=["ADMIN"]` → `ROLE_ADMIN` | `hasRole("ADMIN")` | 200 |
-| JWT mapper prefix trùng | Claim `roles=["ROLE_ADMIN"]` + prefix `ROLE_` | `hasRole("ADMIN")` | 403 |
-| Method security | `@PreAuthorize("hasRole('ADMIN')")` | `ROLE_ADMIN` | Cho phép |
-| CSRF đang chặn | POST không CSRF token | Bất kỳ rule role nào | Thường 403, không kết luận prefix |
+| Role does not imply business permission | `roles("ADMIN")` | `hasAuthority("audit:read")` | 403 unless mapped/hierarchy |
+| Anonymous | No authentication | `hasRole("ADMIN")` | 401 or redirect per entry point |
+| Valid JWT scope | `SCOPE_orders.read` | `hasAuthority("SCOPE_orders.read")` | 200 with valid token |
+| JWT scope is not a role | `SCOPE_admin` | `hasRole("ADMIN")` | 403 |
+| Valid JWT role mapper | Claim `roles=["ADMIN"]` → `ROLE_ADMIN` | `hasRole("ADMIN")` | 200 |
+| JWT mapper duplicated prefix | Claim `roles=["ROLE_ADMIN"]` + prefix `ROLE_` | `hasRole("ADMIN")` | 403 |
+| Method security | `@PreAuthorize("hasRole('ADMIN')")` | `ROLE_ADMIN` | Allowed |
+| Blocked by CSRF | POST without CSRF token | Any role rule | Usually 403, do not blame prefix |
 
-Ma trận có thể chạy ở nhiều tầng:
+This matrix can run at multiple layers:
 
-- **Unit mapper:** xác minh input role/claim được chuyển thành đúng `GrantedAuthority.getAuthority()`.
-- **MockMvc/WebTestClient:** xác minh URL security và method security cho phép hoặc từ chối đúng.
-- **HTTP integration:** xác minh credentials/Bearer token thật tạo authorities mong đợi và được filters áp dụng.
-- **OAuth2/OIDC protocol integration:** xác minh principal/authorities sau callback hoặc user service mapping từ dữ liệu IdP đã được xác thực.
+- **Unit mapper:** verifies input roles/claims map to the exact expected `GrantedAuthority.getAuthority()`.
+- **MockMvc/WebTestClient:** verifies URL security and method security allow or deny properly.
+- **HTTP integration:** verifies real credentials/Bearer tokens produce expected authorities and filters enforce them.
+- **OAuth2/OIDC protocol integration:** verifies principals/authorities after callback or user service mapping from verified IdP data.
 
-## 15. Bài thực hành
+## 15. Lab Exercise
 
-Một dự án có endpoint `GET /api/admin` với `hasRole("ADMIN")`. User Alice từ DB có role `ROLE_ADMIN`; sau một thay đổi mapper, mọi admin nhận 403 dù unit test controller vẫn xanh.
+A project has an endpoint `GET /api/admin` protected by `hasRole("ADMIN")`. DB user Alice has role `ROLE_ADMIN`; after a mapper change, all admins receive 403 even though controller unit tests stay green.
 
-Hãy làm lần lượt:
+Proceed step by step:
 
-1. **Chứng minh output mapper:** Viết unit test cho service tạo `UserDetails`/`GrantedAuthority`, assert có `ROLE_ADMIN` và không có `ROLE_ROLE_ADMIN`.
-2. **Kiểm tra test fixture:** Viết `MockMvc` test với `with(user("alice").roles("ADMIN"))` và với `authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))`; cả hai phải được phép.
-3. **Chứng minh nhánh từ chối:** Thử `authorities("ADMIN")` và `authorities("ROLE_ROLE_ADMIN")`, kỳ vọng 403; thử anonymous bị từ chối.
-4. **Kiểm tra dữ liệu nguồn:** Nếu DB lưu `ROLE_ADMIN`, sửa mapper để không thêm prefix lần nữa; hoặc thống nhất domain contract lưu `ADMIN` rồi prefix đúng một lần.
-5. **Kiểm tra token:** Nếu API còn dùng JWT, thử claim `roles=["ADMIN"]` cùng `JwtGrantedAuthoritiesConverter`, assert `ROLE_ADMIN`. Thử `roles=["ROLE_ADMIN"]` để chứng minh tình huống prefix trùng nếu mapper không được điều chỉnh.
-6. **Kiểm tra method security/Reactive:** Nếu có `@PreAuthorize` hoặc WebFlux chain khác, chạy các ca 200/403 tương ứng; không mặc định sửa một URL rule sẽ sửa mọi rule.
-7. **Regression suite:** Giữ negative tests sau khi sửa để bảo đảm không vô tình mở endpoint bằng `permitAll()` hoặc chuyển sang một authority khác chính sách.
+1. **Verify mapper output:** Write a unit test for the service producing `UserDetails`/`GrantedAuthority`, asserting `ROLE_ADMIN` is present and `ROLE_ROLE_ADMIN` is absent.
+2. **Verify test fixtures:** Write `MockMvc` tests with `with(user("alice").roles("ADMIN"))` and with `authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))`; both must succeed.
+3. **Prove denial branches:** Try `authorities("ADMIN")` and `authorities("ROLE_ROLE_ADMIN")`, expecting 403; verify anonymous requests are rejected.
+4. **Check source data:** If the DB stores `ROLE_ADMIN`, fix the mapper not to prepend the prefix again; or standardize the domain contract to store `ADMIN` and prefix once.
+5. **Check tokens:** If the API also uses JWT, test claim `roles=["ADMIN"]` with `JwtGrantedAuthoritiesConverter`, asserting `ROLE_ADMIN`. Test `roles=["ROLE_ADMIN"]` to demonstrate prefix duplication if the mapper isn't adjusted.
+6. **Check method security/Reactive:** If `@PreAuthorize` or another WebFlux chain exists, run corresponding 200/403 cases; do not assume fixing one URL rule fixes every rule.
+7. **Regression suite:** Retain negative tests after the fix to ensure the endpoint wasn't accidentally opened via `permitAll()` or switched to a policy-violating authority.
 
-**Tiêu chí hoàn thành:** Người học giải thích được rằng role name `ADMIN`, full authority `ROLE_ADMIN` và JWT scope authority `SCOPE_admin` **không phải cùng một chuỗi**; chứng minh được `roles("ADMIN")` thêm prefix trong khi `authorities("ROLE_ADMIN")` giữ nguyên; truy ra nơi tạo `ROLE_ROLE_ADMIN` và sửa đúng tầng ánh xạ. Sau sửa, test 200 cho người đủ quyền và 403 cho người thiếu quyền đều phải còn đúng, thay vì chỉ làm một bài test “xanh” bằng cách nới policy bảo mật.
-
+**Completion criteria:** Learners can explain why the role name `ADMIN`, full authority `ROLE_ADMIN`, and JWT scope authority `SCOPE_admin` **are not the same string**; demonstrate that `roles("ADMIN")` adds the prefix while `authorities("ROLE_ADMIN")` keeps the string verbatim; trace where `ROLE_ROLE_ADMIN` originates and fix the right mapping layer. After fixing, both 200 for authorized users and 403 for under-privileged users must remain accurate, rather than making a test "green" by weakening security policy.

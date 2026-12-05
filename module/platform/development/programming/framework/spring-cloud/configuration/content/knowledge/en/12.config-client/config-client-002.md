@@ -1,24 +1,24 @@
-# optional:configserver: và hành vi khi máy chủ không truy cập được
+# optional:configserver: and Behavior When the Server Is Unreachable
 
-Spring Cloud Config Client thường lấy cấu hình từ Config Server trong quá trình khởi động ứng dụng. Nhưng Config Server có thể tạm thời không truy cập được vì mạng, DNS, triển khai, lỗi Git backend hoặc sự cố hạ tầng. Khi đó, ứng dụng có nên tiếp tục khởi động bằng cấu hình cục bộ hay phải dừng để chờ cấu hình tập trung?
+Spring Cloud Config Client typically fetches configuration from Config Server during application startup. However, Config Server may be temporarily unreachable due to network issues, DNS, deployments, Git backend errors, or infrastructure failures. In that case, should the application continue starting up using local configuration or stop and wait for centralized configuration?
 
-Với cơ chế Spring Boot Config Data, tiền tố **optional:** trong thuộc tính **spring.config.import** quyết định cách xử lý khi một nguồn cấu hình không thể được nạp. Khai báo **optional:configserver:** cho phép ứng dụng tiếp tục quá trình nạp cấu hình nếu Config Server không khả dụng. Bỏ tiền tố **optional:** khiến việc lấy cấu hình từ Config Server trở thành yêu cầu bắt buộc; nếu client không kết nối được, quá trình khởi động thất bại.
+With Spring Boot's Config Data mechanism, the **optional:** prefix in the **spring.config.import** property determines how to handle a configuration source that cannot be loaded. Declaring **optional:configserver:** allows the application to continue the configuration loading process if Config Server is unavailable. Omitting the **optional:** prefix makes fetching configuration from Config Server mandatory; if the client cannot connect, startup fails.
 
-Lựa chọn này ảnh hưởng trực tiếp đến độ sẵn sàng và tính nhất quán của ứng dụng. Ứng dụng khởi động được bằng cấu hình cục bộ có thể vẫn thiếu endpoint, timeout, chính sách bảo mật hoặc feature flag vốn chỉ được khai báo ở Config Server. Vì vậy, cần quyết định rõ những giá trị nào có thể dùng mặc định và những giá trị nào bắt buộc phải có trước khi nhận traffic.
+This choice directly affects application availability and consistency. An application that starts up with local configuration may still lack endpoints, timeouts, security policies, or feature flags that are only declared in Config Server. Therefore, you must decide clearly which values can use defaults and which values are required before accepting traffic.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của **optional:configserver:** trong Spring Boot Config Data.
-- Phân biệt import tùy chọn và import bắt buộc khi Config Server không truy cập được.
-- Thiết kế cấu hình cục bộ đủ an toàn cho trường hợp remote configuration không được nạp.
-- Hiểu khác biệt giữa Config Data import và cơ chế bootstrap cũ.
-- Chọn cách retry, theo dõi health và xử lý sự cố phù hợp với mức độ quan trọng của cấu hình.
+- Explain the meaning of **optional:configserver:** in Spring Boot Config Data.
+- Distinguish between optional imports and mandatory imports when Config Server is unreachable.
+- Design local configuration that is safe enough when remote configuration is not loaded.
+- Understand the difference between Config Data import and the legacy bootstrap mechanism.
+- Choose retry, health monitoring, and troubleshooting approaches appropriate to the criticality of the configuration.
 
-## 1. Config Client lấy cấu hình ở thời điểm nào?
+## 1. When Does Config Client Fetch Configuration?
 
-Config Client kết nối Config Server trong quá trình khởi động để nạp các property sources từ xa. Với cách cấu hình hiện đại, Spring Boot dùng Config Data import thông qua thuộc tính **spring.config.import**. Cách này được giới thiệu từ Spring Boot 2.4 và hiện là phương thức mặc định để kết nối Spring Cloud Config.
+Config Client connects to Config Server during startup to load remote property sources. In the modern configuration approach, Spring Boot uses Config Data import via the **spring.config.import** property. This approach was introduced in Spring Boot 2.4 and is currently the default method for connecting to Spring Cloud Config.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -28,30 +28,30 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ~~~
 
-Ứng dụng khai báo tên **order-service** và địa chỉ Config Server. Client gửi yêu cầu theo application, profile và label để lấy cấu hình phù hợp. Nếu không chỉ rõ địa chỉ trong import hoặc qua thuộc tính **spring.cloud.config.uri**, địa chỉ mặc định là **http://localhost:8888**.
+The application declares the name **order-service** and the Config Server address. The client sends a request by application, profile, and label to fetch the appropriate configuration. If no address is specified in the import or via the **spring.cloud.config.uri** property, the default address is **http://localhost:8888**.
 
-Khi dùng Config Data import, không cần tạo file **bootstrap.yml** chỉ để khai báo Config Server. Spring Boot nạp cấu hình theo các giai đoạn: trước hết tải cấu hình với profile **default** để xác định các profile có thể được kích hoạt, sau đó tải thêm cấu hình cho những profile đang hoạt động. Vì vậy, log có thể cho thấy nhiều request đến Config Server trong cùng một lần khởi động; đây là hành vi bình thường.
+When using Config Data import, you do not need to create a **bootstrap.yml** file just to declare Config Server. Spring Boot loads configuration in phases: first it loads configuration with the **default** profile to determine which profiles may be activated, then it loads additional configuration for the active profiles. Therefore, logs may show multiple requests to Config Server during a single startup; this is normal behavior.
 
-Luồng khởi động có thể hình dung như sau:
+The startup flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Spring Boot bắt đầu khởi động"] --> B["Đọc spring.config.import"]
-    B --> C["Config Client gọi Config Server"]
-    C --> D{"Server trả cấu hình?"}
-    D -->|Có| E["Nạp remote PropertySources"]
-    D -->|Không, import optional| F["Bỏ qua nguồn remote bị lỗi"]
-    D -->|Không, import bắt buộc| G["Dừng khởi động"]
-    E --> H["Hợp nhất cấu hình và tạo bean"]
+    A["Spring Boot starts up"] --> B["Read spring.config.import"]
+    B --> C["Config Client calls Config Server"]
+    C --> D{"Server returns config?"}
+    D -->|Yes| E["Load remote PropertySources"]
+    D -->|No, optional import| F["Skip failed remote source"]
+    D -->|No, mandatory import| G["Abort startup"]
+    E --> H["Merge configuration and create beans"]
     F --> H
-    H --> I["Ứng dụng tiếp tục khởi động"]
+    H --> I["Application continues startup"]
 ~~~
 
-## 2. optional:configserver: có nghĩa gì?
+## 2. What Does optional:configserver: Mean?
 
-Tiền tố **optional:** đánh dấu Config Server import là nguồn cấu hình không bắt buộc đối với quá trình nạp Config Data. Client vẫn thử kết nối Config Server. Nếu server khả dụng, ứng dụng nhận cấu hình từ xa như bình thường. Nếu server không thể truy cập, client bỏ qua import không nạp được và tiếp tục với các nguồn cấu hình còn lại.
+The **optional:** prefix marks the Config Server import as a non-mandatory configuration source for the Config Data loading process. The client still attempts to connect to Config Server. If the server is available, the application receives remote configuration as usual. If the server is unreachable, the client skips the failed import and continues with the remaining configuration sources.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -59,7 +59,7 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ~~~
 
-Nếu Config Server đang hoạt động, Config Client có thể nhận các thuộc tính như:
+If Config Server is running, Config Client might receive properties such as:
 
 ~~~yaml
 order:
@@ -68,15 +68,15 @@ order:
     connect-timeout: 2s
 ~~~
 
-Nếu Config Server không truy cập được trong lúc khởi động, các thuộc tính chỉ tồn tại ở nguồn remote sẽ không xuất hiện trong Environment của client. Ứng dụng tiếp tục với những giá trị có trong file cục bộ, biến môi trường, tham số dòng lệnh hoặc các property sources khác đã nạp thành công.
+If Config Server is unreachable at startup, properties that exist only in the remote source will not appear in the client's Environment. The application continues with the values present in local files, environment variables, command-line arguments, or other successfully loaded property sources.
 
-Điểm quan trọng là **optional không tự tạo giá trị mặc định**. Nó chỉ cho phép bỏ qua một nguồn cấu hình không nạp được. Nếu ứng dụng cần một thuộc tính nhưng thuộc tính đó chỉ có ở Config Server, ứng dụng vẫn có thể thất bại sau đó khi Spring tạo bean, bind cấu hình hoặc chạy validation.
+The key point is that **optional does not automatically create default values**. It only allows skipping a configuration source that fails to load. If the application needs a property that only exists in Config Server, the application can still fail later when Spring creates beans, binds configuration, or runs validation.
 
-Ví dụ, nếu một bean yêu cầu endpoint bắt buộc, nhưng local configuration không khai báo thuộc tính đó, Spring có thể báo lỗi unresolved placeholder khi tạo bean. Như vậy, import optional không bảo đảm toàn bộ ứng dụng luôn khởi động thành công; nó chỉ loại bỏ lỗi bắt buộc phát sinh từ chính nguồn import không khả dụng.
+For example, if a bean requires a mandatory endpoint, but the local configuration does not declare that property, Spring may report an unresolved placeholder error when creating the bean. Thus, an optional import does not guarantee the entire application will always start successfully; it only eliminates the mandatory failure originating from the unavailable import source itself.
 
-## 3. Khi bỏ optional:, ứng dụng sẽ fail fast
+## 3. When Omitting optional:, the Application Fails Fast
 
-Nếu cấu hình tập trung là điều kiện bắt buộc để ứng dụng hoạt động đúng, hãy bỏ tiền tố **optional:**:
+If centralized configuration is a mandatory requirement for the application to operate properly, omit the **optional:** prefix:
 
 ~~~yaml
 spring:
@@ -86,23 +86,23 @@ spring:
     import: "configserver:http://config-server:8888"
 ~~~
 
-Với khai báo này, Config Client phải nạp được cấu hình từ Config Server. Nếu không thể kết nối hoặc lấy cấu hình theo yêu cầu, quá trình khởi động thất bại. Ứng dụng không chuyển sang trạng thái sẵn sàng với một bộ cấu hình có thể thiếu.
+With this declaration, Config Client must successfully load configuration from Config Server. If it cannot connect or fetch the requested configuration, startup fails. The application does not transition to a ready state with a potentially incomplete configuration set.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Tình huống | Import tùy chọn | Import bắt buộc |
+| Scenario | Optional import | Mandatory import |
 |---|---|---|
-| Config Server khả dụng | Nạp cấu hình remote | Nạp cấu hình remote |
-| Config Server không truy cập được | Bỏ qua import và tiếp tục nạp nguồn khác | Khởi động thất bại |
-| Thuộc tính remote không có local fallback | Có thể lỗi ở bước bind hoặc tạo bean sau đó | Thất bại ngay trong quá trình nạp cấu hình |
-| Phù hợp khi | Có local fallback an toàn hoặc remote config không bắt buộc | Thiếu remote config khiến ứng dụng không thể hoạt động đúng |
-| Rủi ro chính | Ứng dụng có thể chạy với cấu hình thiếu hoặc mặc định | Ứng dụng không khởi động khi Config Server gặp sự cố |
+| Config Server is available | Loads remote configuration | Loads remote configuration |
+| Config Server is unreachable | Skips import and continues loading other sources | Startup fails |
+| Remote property has no local fallback | May fail later during binding or bean creation | Fails immediately during configuration loading |
+| Suitable when | Safe local fallback exists or remote config is optional | Missing remote config prevents the application from operating properly |
+| Main risk | Application may run with missing or default configuration | Application fails to start when Config Server has an outage |
 
-Không nên chọn optional chỉ để tăng tỷ lệ khởi động. Với dịch vụ thanh toán, xác thực, xử lý dữ liệu hoặc kết nối hạ tầng quan trọng, chạy bằng cấu hình thiếu có thể nguy hiểm hơn việc không khởi động.
+Do not choose optional just to increase startup success rates. For payment, authentication, data processing, or critical infrastructure services, running with incomplete configuration can be more dangerous than failing to start.
 
-## 4. Thiết kế local fallback có chủ đích
+## 4. Designing Intentional Local Fallbacks
 
-Nếu muốn ứng dụng vẫn chạy khi Config Server tạm thời không khả dụng, hãy khai báo các giá trị fallback an toàn trong cấu hình cục bộ. Ví dụ:
+If you want the application to keep running when Config Server is temporarily unavailable, declare safe fallback values in local configuration. Example:
 
 ~~~yaml
 spring:
@@ -119,50 +119,50 @@ catalog:
     connect-timeout: 2s
 ~~~
 
-Các giá trị này cho phép ứng dụng có một hành vi cơ bản khi remote config không nạp được. Khi Config Server hoạt động, cấu hình từ xa có thể cung cấp giá trị theo profile và ứng dụng như đã thiết kế.
+These values give the application basic behavior when remote config fails to load. When Config Server is up, remote configuration can supply values by profile and application as designed.
 
-Nên phân loại thuộc tính trước khi quyết định fallback:
+You should categorize properties before deciding on a fallback:
 
-| Nhóm cấu hình | Có nên có fallback local? | Ví dụ |
+| Configuration group | Should it have a local fallback? | Examples |
 |---|---|---|
-| Giao diện hoặc tính năng không thiết yếu | Thường có thể | Kích thước trang, banner, feature hiển thị |
-| Timeout và retry có giới hạn | Có thể, nếu giá trị mặc định an toàn | Connect timeout 2 giây, tối đa 3 lần retry |
-| Endpoint của dịch vụ phụ thuộc | Chỉ khi endpoint fallback được xác định và kiểm soát | URL nội bộ dự phòng |
-| Chính sách bảo mật và quyền truy cập | Không dùng giá trị nới lỏng khi thiếu remote config | Bắt buộc xác thực, yêu cầu chữ ký |
-| Secret và credentials | Không dùng chuỗi rỗng hoặc secret giả làm fallback | Database password, API token |
-| Giới hạn tài chính hoặc dữ liệu quan trọng | Chỉ fallback khi được thiết kế và phê duyệt rõ | Hạn mức giao dịch, chính sách lưu trữ |
+| UI or non-essential features | Usually yes | Page size, banners, display features |
+| Bounded timeouts and retries | Yes, if defaults are safe | 2-second connect timeout, max 3 retries |
+| Dependent service endpoints | Only when fallback endpoint is defined and controlled | Backup internal URL |
+| Security policies and access control | Do not use permissive values when remote config is missing | Mandatory authentication, signature requirement |
+| Secrets and credentials | Do not use empty strings or dummy secrets as fallback | Database password, API token |
+| Financial limits or critical data | Fallback only when explicitly designed and approved | Transaction limits, retention policies |
 
-Một fallback an toàn phải bảo toàn các invariant quan trọng của ứng dụng. Ví dụ, nếu không tải được cấu hình bảo mật từ xa, ứng dụng không nên tự chuyển sang chế độ bỏ qua xác thực. Nếu không có credential bắt buộc, việc dừng khởi động có thể là hành vi đúng.
+A safe fallback must preserve the application's critical invariants. For instance, if remote security configuration fails to load, the application should not silently switch to bypassing authentication. If required credentials are missing, aborting startup may be the correct behavior.
 
-Cũng cần chú ý đến thứ tự ưu tiên property sources. Giá trị remote được nạp qua Config Data import có thể ghi đè giá trị trong tài liệu cấu hình khai báo import theo quy tắc của Spring Boot. Khi remote import bị bỏ qua, các giá trị local vẫn là nguồn còn lại. Hãy kiểm thử cả hai trường hợp để chắc chắn fallback chỉ được dùng khi dự kiến.
+Also pay attention to property source precedence. Remote values loaded via Config Data import can override values in the configuration document declaring the import according to Spring Boot rules. When the remote import is skipped, local values remain as the fallback source. Test both cases to ensure fallbacks are only used when intended.
 
-## 5. Optional không phải là cache hoặc tự động chờ server hồi phục
+## 5. Optional Is Neither a Cache Nor Automatic Server Recovery Waiting
 
-Một hiểu nhầm thường gặp là cho rằng **optional:configserver:** sẽ lưu bộ cấu hình remote cũ, tự chờ Config Server hoạt động trở lại rồi nạp bù. Tiền tố này không tự cung cấp cơ chế cache last-known-good, không đảm bảo giữ bản remote từ lần chạy trước và không tạo một tiến trình polling nền để tự tải lại cấu hình sau khi ứng dụng đã khởi động.
+A common misconception is that **optional:configserver:** will save the old remote configuration, automatically wait for Config Server to come back up, and backfill it later. This prefix does not provide a last-known-good cache, does not guarantee keeping a remote snapshot from a previous run, and does not create a background polling process to reload configuration automatically after the application has started.
 
-Khi Config Server không khả dụng tại thời điểm nạp Config Data, client bỏ qua nguồn đó và tiếp tục. Nếu Config Server hồi phục sau đó, ứng dụng không tự động chạy lại toàn bộ quá trình Config Data import chỉ vì server đã hoạt động. Nếu cần nạp lại cấu hình, phải có cơ chế được thiết kế rõ ràng, chẳng hạn refresh được bảo vệ và kiểm thử, hoặc restart/rolling restart ứng dụng.
+When Config Server is unavailable at the time Config Data is loaded, the client skips that source and continues. If Config Server recovers later, the application does not automatically re-run the entire Config Data import process just because the server is back up. If configuration needs to be reloaded, there must be an explicitly designed mechanism, such as a protected and tested refresh, or an application restart/rolling restart.
 
-Vì vậy, hãy phân biệt:
+Therefore, distinguish between:
 
-- **Local fallback:** giá trị được khai báo sẵn trong các nguồn cấu hình tại ứng dụng.
-- **Cached remote configuration:** bản remote đã lưu lại có chủ đích bằng một cơ chế cache riêng.
-- **Runtime refresh:** thao tác yêu cầu ứng dụng đang chạy tải lại cấu hình và cập nhật các bean hỗ trợ.
-- **Restart:** chạy lại quy trình khởi động và nạp Config Data từ đầu.
+- **Local fallback:** values pre-declared in configuration sources inside the application.
+- **Cached remote configuration:** a remote snapshot intentionally saved via a separate caching mechanism.
+- **Runtime refresh:** an operation instructing a running application to reload configuration and update supported beans.
+- **Restart:** re-running the startup sequence and loading Config Data from scratch.
 
-Không nên gọi một file local là cache remote nếu file đó không được đồng bộ và kiểm soát theo revision. Hai nguồn có thể khác nhau theo thời gian và không bảo đảm phản ánh cấu hình remote mới nhất.
+Do not call a local file a remote cache if that file is not synchronized and controlled by revision. The two sources can diverge over time and are not guaranteed to reflect the latest remote configuration.
 
-## 6. Retry khác với optional
+## 6. Retry Is Different from Optional
 
-Nếu Config Server đôi khi mất vài giây để sẵn sàng trong lúc triển khai, retry có thể giúp client thử lại trước khi kết luận không thể nạp cấu hình.
+If Config Server sometimes takes a few seconds to become ready during deployment, retry can help the client try again before concluding configuration cannot be loaded.
 
-Retry và optional giải quyết hai chính sách khác nhau:
+Retry and optional address two different policies:
 
-- **Retry:** quyết định số lần thử lại và khoảng nghỉ giữa các lần thử khi request thất bại.
-- **Optional:** quyết định có cho phép bỏ qua nguồn cấu hình nếu cuối cùng không nạp được hay không.
+- **Retry:** decides the number of retry attempts and the backoff interval between attempts when a request fails.
+- **Optional:** decides whether skipping the configuration source is allowed if it ultimately cannot be loaded.
 
-Với cấu hình bắt buộc, có thể dùng retry để chờ Config Server phục hồi trong một khoảng thời gian giới hạn, sau đó vẫn thất bại nếu hết số lần thử. Đây là lựa chọn phù hợp khi ứng dụng không được phép chạy thiếu remote configuration.
+For mandatory configuration, you can use retry to wait for Config Server to recover within a bounded window, and still fail if all attempts are exhausted. This is the right choice when the application must not run without remote configuration.
 
-Ví dụ cấu hình retry theo Spring Cloud Config hiện hành:
+Example retry configuration according to current Spring Cloud Config:
 
 ~~~yaml
 spring:
@@ -179,22 +179,22 @@ spring:
         multiplier: 1.1
 ~~~
 
-Các giá trị trên minh họa số lần thử, khoảng nghỉ ban đầu, khoảng nghỉ tối đa và hệ số tăng lũy thừa. Trong tài liệu Spring Cloud Config 5.1, retry được bật bằng **spring.cloud.config.retry.enabled=true** và không cần thêm dependency retry riêng. Trước phiên bản 5.1, cơ chế retry yêu cầu Spring Retry trên classpath; một số cấu hình cũ còn yêu cầu spring-boot-starter-aop. Hãy kiểm tra tài liệu đúng phiên bản release train và dependency đang dùng.
+The values above illustrate the attempt count, initial interval, maximum interval, and exponential backoff multiplier. In the Spring Cloud Config 5.1 documentation, retry is enabled with **spring.cloud.config.retry.enabled=true** and does not require a separate retry dependency. Prior to version 5.1, the retry mechanism required Spring Retry on the classpath; some older configurations also required spring-boot-starter-aop. Check the documentation for the exact release train version and dependencies you are using.
 
-Nếu import nằm trong một file profile-specific, ví dụ application-prod.yml, tài liệu hiện hành hướng dẫn đặt các tham số retry dưới dạng query parameters trên chính URL import. Điều này giúp các tham số retry có mặt đủ sớm trong giai đoạn Config Data đang nạp profile đó.
+If the import is inside a profile-specific file, such as application-prod.yml, current documentation recommends placing the retry parameters as query parameters on the import URL itself. This ensures the retry parameters are available early enough during the Config Data phase loading that profile.
 
-Không nên kỳ vọng retry và optional sẽ tự tạo một chính sách fallback phức tạp. Hãy quyết định rõ: ứng dụng có được phép khởi động khi remote config không lấy được hay phải dừng sau khi retry hết giới hạn.
+Do not expect retry and optional to magically form a complex fallback policy. Decide clearly: should the application be allowed to start when remote config cannot be fetched, or must it stop once retries are exhausted?
 
-## 7. Phân biệt Config Data import và bootstrap cũ
+## 7. Distinguishing Config Data Import from Legacy Bootstrap
 
-Các dự án Spring Cloud Config có thể sử dụng hai cơ chế nạp cấu hình khác nhau.
+Spring Cloud Config projects can use two different configuration loading mechanisms.
 
-| Cơ chế | Khai báo | Điều khiển fail fast |
+| Mechanism | Declaration | Fail-fast control |
 |---|---|---|
-| Spring Boot Config Data (hiện đại) | spring.config.import | Bỏ optional: để yêu cầu remote config |
-| Legacy bootstrap | bootstrap.yml và spring.cloud.config.uri | spring.cloud.config.fail-fast=true |
+| Spring Boot Config Data (modern) | spring.config.import | Omit optional: to require remote config |
+| Legacy bootstrap | bootstrap.yml and spring.cloud.config.uri | spring.cloud.config.fail-fast=true |
 
-Ví dụ legacy bootstrap:
+Legacy bootstrap example:
 
 ~~~yaml
 spring:
@@ -204,15 +204,15 @@ spring:
       fail-fast: true
 ~~~
 
-Để sử dụng bootstrap cũ, dự án phải bật bootstrap bằng thuộc tính hệ thống/môi trường hoặc dependency **spring-cloud-starter-bootstrap**, tùy cấu hình phiên bản. Chỉ tạo file bootstrap.yml mà không bật cơ chế bootstrap tương ứng không có nghĩa ứng dụng sẽ tự dùng nó.
+To use legacy bootstrap, the project must enable bootstrap via a system/environment property or the **spring-cloud-starter-bootstrap** dependency, depending on version configuration. Merely creating a bootstrap.yml file without enabling the corresponding bootstrap mechanism does not mean the application will automatically use it.
 
-Với Config Data import, cách tương đương fail-fast là bỏ tiền tố optional. Không nên trộn hai cơ chế một cách tùy tiện trong cùng ứng dụng vì chúng có thời điểm nạp, nguồn thuộc tính và cách điều khiển lỗi khác nhau.
+With Config Data import, the equivalent of fail-fast is omitting the optional prefix. Do not arbitrarily mix the two mechanisms in the same application because they have different loading phases, property sources, and error controls.
 
-## 8. Quan sát tình trạng Config Server
+## 8. Observing Config Server Status
 
-Khi dùng optional, ứng dụng có thể khởi động thành công dù Config Server không truy cập được. Vì vậy, trạng thái process đang chạy không đủ để kết luận cấu hình tập trung đã được nạp.
+When using optional, the application can start up successfully even if Config Server is unreachable. Therefore, a running process status is not sufficient to conclude that centralized configuration has been loaded.
 
-Spring Cloud Config Client cung cấp Config Health Indicator để thử tải cấu hình từ Config Server. Health indicator này có thể được tắt bằng:
+Spring Cloud Config Client provides a Config Health Indicator to test loading configuration from Config Server. This health indicator can be disabled with:
 
 ~~~yaml
 management:
@@ -221,21 +221,21 @@ management:
       enabled: false
 ~~~
 
-Không nên tắt indicator chỉ để làm cho health endpoint luôn xanh. Hãy chọn readiness và liveness probe phù hợp với chính sách vận hành:
+Do not disable the indicator just to keep the health endpoint always green. Choose readiness and liveness probes that match your operational policy:
 
-- **Liveness:** kiểm tra tiến trình có còn hoạt động bình thường hay không; không nên restart liên tục chỉ vì Config Server tạm thời không sẵn sàng.
-- **Readiness:** xác định ứng dụng có đủ điều kiện nhận traffic hay không. Nếu ứng dụng đã khởi động bằng fallback nhưng chưa có cấu hình bắt buộc, readiness có thể cần ở trạng thái chưa sẵn sàng.
-- **Config health:** cung cấp tín hiệu về khả năng kết nối và lấy cấu hình từ xa; cần hiểu rằng kết quả được cache để giảm request.
+- **Liveness:** checks whether the process is still running normally; avoid restarting continuously just because Config Server is temporarily unavailable.
+- **Readiness:** determines whether the application is eligible to receive traffic. If the application started with fallback but lacks required configuration, readiness may need to stay unready.
+- **Config health:** provides a signal about connectivity and remote config retrieval; understand that results are cached to reduce requests.
 
-Theo tài liệu hiện hành, Config Health Indicator cache kết quả để tăng hiệu năng, TTL mặc định là 5 phút và có thể thay đổi bằng thuộc tính **health.config.time-to-live** tính bằng mili giây. Vì có cache, trạng thái health có thể không phản ánh tức thời sự cố vừa xảy ra hoặc vừa được khắc phục.
+According to current documentation, Config Health Indicator caches results for performance, with a default TTL of 5 minutes, configurable via the **health.config.time-to-live** property in milliseconds. Because of caching, health status may not immediately reflect an outage that just started or just recovered.
 
-Nên ghi nhận rõ ứng dụng đã nạp cấu hình remote thành công hay đang chạy bằng fallback. Có thể ghi một trạng thái hoặc metric không nhạy cảm như nguồn cấu hình, revision/label và thời điểm nạp. Không log toàn bộ Environment hoặc secret để chứng minh cấu hình đã được tải.
+You should explicitly record whether the application loaded remote config successfully or is running on fallback. You can record non-sensitive status or metrics such as configuration source, revision/label, and load timestamp. Do not log the entire Environment or secrets to prove configuration was loaded.
 
-## 9. Nhiều Config Server URL và tính sẵn sàng cao
+## 9. Multiple Config Server URLs and High Availability
 
-Nếu có nhiều instance Config Server, Config Client có thể được cấu hình nhiều URL hoặc dùng service discovery tùy cơ chế kết nối. Điều này giúp client thử một server khác khi instance đầu tiên không sẵn sàng.
+If there are multiple Config Server instances, Config Client can be configured with multiple URLs or use service discovery depending on the connection mechanism. This allows the client to try another server when the first instance is unavailable.
 
-Ví dụ dùng nhiều URL trong thuộc tính uri:
+Example using multiple URLs in the uri property:
 
 ~~~yaml
 spring:
@@ -244,64 +244,63 @@ spring:
       uri: http://config-server-a:8888,http://config-server-b:8888
 ~~~
 
-Theo mặc định hiện hành, client thử các URL theo thứ tự cho đến khi một request thành công. Có thể cấu hình **spring.cloud.config.multiple-uri-strategy** thành **connection-timeout-only** nếu chỉ muốn chuyển sang URL tiếp theo khi server không chạy hoặc kết nối timeout. Hành vi này áp dụng cho danh sách URI khai báo qua thuộc tính **spring.cloud.config.uri**.
+By current default, the client tries the URLs in order until a request succeeds. You can configure **spring.cloud.config.multiple-uri-strategy** to **connection-timeout-only** if you only want to move to the next URL when the server is down or the connection times out. This behavior applies to the URI list declared via the **spring.cloud.config.uri** property.
 
-Nếu khai báo nhiều location trong cùng **spring.config.import**, các import được xử lý theo thứ tự khai báo và import sau có độ ưu tiên cao hơn. Cần đọc tài liệu đúng phiên bản về cách xử lý lỗi và fail-fast cho nhiều import; không giả định cơ chế multiple-uri-strategy của thuộc tính uri cũng áp dụng cho nhiều location trong import.
+If multiple locations are declared in **spring.config.import**, imports are processed in declaration order and later imports take higher precedence. Read the documentation for your exact version regarding error handling and fail-fast for multiple imports; do not assume the multiple-uri-strategy mechanism of the uri property also applies to multiple locations in import.
 
-Nhiều URL giúp giảm phụ thuộc vào một instance Config Server, nhưng không khắc phục được lỗi chung của Git backend, Redis backend, DNS, credential hoặc mạng nếu tất cả server cùng phụ thuộc vào một thành phần đang hỏng. Cần kiểm tra tính độc lập thực tế của các điểm dự phòng.
+Multiple URLs reduce dependence on a single Config Server instance, but they do not overcome shared failures in the Git backend, Redis backend, DNS, credentials, or network if all servers depend on the same failing component. Verify the actual independence of your redundancy points.
 
-## 10. Chọn chính sách cho từng loại dịch vụ
+## 10. Choosing a Policy by Service Type
 
-Có thể dùng các câu hỏi sau để chọn optional hay mandatory:
+You can use the following questions to choose optional or mandatory:
 
-1. Ứng dụng có đủ cấu hình local để thực hiện hành vi tối thiểu và an toàn không?
-2. Thuộc tính remote nào là bắt buộc để tạo bean hoặc mở kết nối?
-3. Nếu fallback được dùng, ứng dụng có thể xử lý dữ liệu sai, mất an toàn hoặc gửi request đến endpoint không mong muốn không?
-4. Có thể để ứng dụng chờ Config Server phục hồi trong thời gian giới hạn bằng retry không?
-5. Readiness probe có phân biệt được trạng thái chạy bằng remote config và local fallback không?
-6. Đội vận hành có thể phát hiện, thông báo và khôi phục cấu hình sau sự cố không?
+1. Does the application have enough local configuration to perform minimal, safe behavior?
+2. Which remote properties are required to create beans or open connections?
+3. If fallback is used, could the application process data incorrectly, become insecure, or send requests to unintended endpoints?
+4. Can the application wait for Config Server to recover within a bounded window using retry?
+5. Does the readiness probe distinguish between running with remote config and running with local fallback?
+6. Can the operations team detect, alert on, and restore configuration after an outage?
 
-Ví dụ lựa chọn:
+Example choices:
 
-| Dịch vụ | Chính sách gợi ý | Lý do |
+| Service | Suggested policy | Reason |
 |---|---|---|
-| Catalog hoặc nội dung hiển thị | Có thể dùng optional | Có thể định nghĩa bộ giá trị mặc định an toàn |
-| Dịch vụ xử lý thanh toán | Thường dùng mandatory | Không nên chạy với thiếu hạn mức hoặc chính sách xác thực |
-| Dịch vụ đọc dữ liệu công khai | Tùy thuộc endpoint và giới hạn | Có thể có fallback nếu không làm thay đổi quyền truy cập |
-| Dịch vụ định tuyến hoặc phân quyền | Mandatory hoặc fallback đã được kiểm soát chặt | Cấu hình sai có thể ảnh hưởng diện rộng |
-| Worker xử lý batch | Tùy tác động của job | Cần cân nhắc việc chạy với cấu hình cũ hoặc thiếu |
+| Catalog or display content | Can use optional | Safe default values can be defined |
+| Payment processing service | Usually mandatory | Should not run with missing limits or authentication policies |
+| Public data read service | Depends on endpoints and limits | Can have fallback if it does not alter access permissions |
+| Routing or authorization service | Mandatory or strictly controlled fallback | Misconfiguration can have wide impact |
+| Batch processing worker | Depends on job impact | Must weigh the risk of running with stale or missing configuration |
 
-Không có một lựa chọn duy nhất phù hợp mọi dịch vụ. Chính sách cần xuất phát từ tác động khi thiếu cấu hình, khả năng phục hồi và mức độ rủi ro nghiệp vụ.
+There is no single choice that fits every service. The policy should derive from the impact of missing configuration, recovery capability, and business risk level.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ứng dụng vẫn khởi động dù Config Server ngừng | Import được đánh dấu optional | Kiểm tra remote config có bắt buộc không; bỏ optional nếu cần fail fast |
-| Ứng dụng khởi động xong rồi lỗi tạo bean | Thuộc tính remote bắt buộc không có local fallback | Khai báo fallback an toàn hoặc dùng import bắt buộc |
-| Ứng dụng khởi động bằng giá trị mặc định không mong muốn | Local fallback khác remote config | Kiểm thử hai trạng thái server up/down và log trạng thái nguồn |
-| Server hồi phục nhưng ứng dụng vẫn dùng giá trị cũ/local | Optional không tự polling hoặc nạp lại sau startup | Thực hiện refresh có kiểm soát hoặc restart/rollout |
-| Ứng dụng dừng ngay khi server vừa khởi động chậm | Import bắt buộc nhưng chưa có retry | Cấu hình retry với giới hạn phù hợp |
-| Health vẫn báo trạng thái cũ | Config Health Indicator có cache | Kiểm tra TTL và thời điểm cập nhật kết quả |
-| Dịch vụ nhận traffic dù remote config thiếu | Readiness chỉ kiểm tra process, không kiểm tra điều kiện cấu hình | Bổ sung readiness dựa trên trạng thái cấu hình cần thiết |
-| Dùng fail-fast sai cách với Config Data | Nhầm thuộc tính legacy bootstrap với optional prefix | Dùng bỏ optional cho Config Data import hoặc fail-fast cho bootstrap cũ |
+| Application still starts even though Config Server is down | Import is marked optional | Check if remote config is required; remove optional if fail-fast is needed |
+| Application starts and then fails creating a bean | Required remote property has no local fallback | Declare safe fallback or use mandatory import |
+| Application starts with unexpected default values | Local fallback differs from remote config | Test both server up/down states and log source status |
+| Server recovers but application still uses old/local values | Optional does not poll or reload after startup | Perform a controlled refresh or restart/rollout |
+| Application stops immediately when server starts slowly | Mandatory import without retry | Configure retry with appropriate limits |
+| Health still reports old status | Config Health Indicator caches results | Check TTL and result update timestamp |
+| Service accepts traffic despite missing remote config | Readiness only checks process, not configuration conditions | Add readiness checks based on required configuration state |
+| Misusing fail-fast with Config Data | Confusing legacy bootstrap property with optional prefix | Omit optional for Config Data import or use fail-fast for legacy bootstrap |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. **optional:configserver:** khác gì so với **configserver:** khi Config Server không truy cập được?
-2. Vì sao optional không bảo đảm ứng dụng chắc chắn khởi động thành công?
-3. Nếu ứng dụng chỉ có endpoint và credentials trong Config Server, điều gì có thể xảy ra khi import optional bị bỏ qua?
-4. Retry và optional giải quyết hai vấn đề khác nhau như thế nào?
-5. Cơ chế nào tương đương fail-fast khi ứng dụng dùng Spring Boot Config Data import?
-6. Vì sao không nên coi optional là cơ chế cache cấu hình remote?
-7. Readiness và liveness nên phản ánh trạng thái Config Server như thế nào?
-8. Vì sao nhiều URL Config Server không bảo đảm hệ thống hoạt động nếu tất cả server cùng phụ thuộc một Git backend đang lỗi?
+1. How does **optional:configserver:** differ from **configserver:** when Config Server is unreachable?
+2. Why does optional not guarantee that the application will definitely start successfully?
+3. If an application only has endpoints and credentials in Config Server, what can happen when an optional import is skipped?
+4. How do retry and optional solve two different problems?
+5. What mechanism is equivalent to fail-fast when an application uses Spring Boot Config Data import?
+6. Why should optional not be treated as a remote configuration caching mechanism?
+7. How should readiness and liveness reflect Config Server status?
+8. Why do multiple Config Server URLs not guarantee system availability if all servers depend on a single failing Git backend?
 
-Hãy thử chạy cùng một Config Client với hai cấu hình: một lần dùng **optional:configserver:** và một lần dùng **configserver:**. Tắt Config Server trước khi khởi động client, quan sát log và kết quả khởi động. Bổ sung một thuộc tính chỉ có ở remote và kiểm tra hành vi bind khi import optional bị bỏ qua. Sau đó thêm local fallback, bật lại Config Server và xác minh cấu hình remote được nạp. Cuối cùng, thử retry với một thời gian chờ có giới hạn và kiểm tra health/readiness để phân biệt ứng dụng chạy bằng fallback với ứng dụng đã lấy được cấu hình tập trung.
+Try running the same Config Client with two configurations: once using **optional:configserver:** and once using **configserver:**. Stop Config Server before starting the client, and observe the logs and startup result. Add a property that exists only remotely and check binding behavior when the optional import is skipped. Then add a local fallback, restart Config Server, and verify that remote configuration is loaded. Finally, try retry with a bounded wait time and check health/readiness to distinguish an application running on fallback from one that has fetched centralized configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config Client — Config Data Import, Fail Fast and Retry](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Cloud Config — Multiple Config Server URLs and Health Indicator](https://docs.spring.io/spring-cloud-config/reference/client.html)
-

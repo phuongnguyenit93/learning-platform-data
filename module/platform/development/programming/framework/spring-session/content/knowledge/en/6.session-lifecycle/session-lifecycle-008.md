@@ -1,62 +1,62 @@
-# Định danh không hợp lệ, phiên không tìm thấy và cookie cũ
+# Invalid Identifiers, Missing Sessions, and Stale Cookies
 
-Trong ứng dụng dùng Spring Session, trình duyệt thường gửi một cookie chứa session ID ở mỗi request. Spring Session dùng ID đó để tìm dữ liệu phiên trong repository như Redis hoặc JDBC. Khi ID không còn trỏ tới một session hợp lệ, ứng dụng cần xử lý request như một request không có phiên hiện tại và áp dụng chính sách xác thực phù hợp.
+In an application using Spring Session, the browser typically sends a cookie containing the session ID on every request. Spring Session uses that ID to look up session data in a repository such as Redis or JDBC. When the ID no longer points to a valid session, the application must treat the request as having no current session and apply the appropriate authentication policy.
 
-Một cookie cũ không nhất thiết có nghĩa ứng dụng bị lỗi. Session có thể đã hết hạn ở máy chủ trong khi cookie vẫn còn trên trình duyệt; người dùng có thể mở lại một tab cũ sau khi đăng xuất; hoặc cookie có thể thuộc một phiên bản triển khai trước. Điều quan trọng là phân biệt tình huống không tìm thấy session với lỗi kết nối repository, tránh tạo session mới ngoài ý muốn và không để một ID cũ tiếp tục được dùng như bằng chứng xác thực.
+A stale cookie does not necessarily mean the application is broken. The session may have expired on the server while the cookie remains in the browser; a user may reopen an old tab after logging out; or the cookie may belong to an earlier deployment. It is important to distinguish a missing session from a repository connection failure, avoid unintentionally creating new sessions, and prevent an old ID from continuing to be used as proof of authentication.
 
-## 1. Phân biệt các trạng thái của request
+## 1. Distinguishing Request States
 
-Có bốn tình huống thường gặp:
+There are four common scenarios:
 
-| Tình huống | Dấu hiệu | Cách hiểu |
+| Scenario | Symptom | Interpretation |
 |---|---|---|
-| Không có session ID | Request không gửi cookie hoặc header định danh phiên | Request chưa yêu cầu một session cụ thể |
-| Có ID nhưng không tìm thấy session | Cookie chứa ID, nhưng repository không trả session tương ứng | ID có thể đã hết hạn, đã bị xóa, bị thay thế hoặc thuộc namespace/repository khác |
-| ID không hợp lệ ở tầng HTTP/cookie | Cookie bị hỏng định dạng, trùng tên hoặc không được gửi đúng phạm vi | Cần kiểm tra cookie resolver và cấu hình trình duyệt |
-| Repository không truy cập được | Redis/JDBC phát sinh lỗi kết nối, timeout hoặc lỗi truy vấn | Đây là lỗi hạ tầng; không được coi như session đơn giản là không tồn tại |
+| No session ID | Request sends no session identifier cookie or header | Request has not requested a specific session |
+| ID present but session not found | Cookie carries an ID, yet repository returns no matching session | ID may have expired, been deleted, rotated, or belong to another namespace/repository |
+| Invalid ID at HTTP/cookie layer | Cookie is malformed, duplicated by name, or not sent under the right scope | Check cookie resolver and browser configuration |
+| Repository unreachable | Redis/JDBC throws connection error, timeout, or query failure | Infrastructure failure; must not be treated as the session simply not existing |
 
-Sự khác biệt giữa hai trường hợp ở giữa rất quan trọng. Session ID là một giá trị opaque do hệ thống quản lý. Ứng dụng không nên tự giải mã, đoán cấu trúc hoặc kiểm tra ID bằng quy tắc riêng. Repository mới là nơi xác định ID đó có trỏ tới session đang tồn tại hay không.
+The distinction between the middle two cases is critical. A session ID is a system-managed opaque value. The application should not decode it, guess its structure, or validate the ID with custom rules. The repository is what determines whether that ID points to an existing session.
 
-**Không tìm thấy session không đồng nghĩa với repository bị lỗi.** Một lần tra cứu trả về null là kết quả bình thường khi session không tồn tại hoặc đã hết hạn. Ngược lại, nếu Redis không kết nối được hoặc câu truy vấn JDBC thất bại, ứng dụng phải xử lý lỗi hạ tầng theo chính sách vận hành. Chuyển mọi lỗi repository thành trạng thái “chưa đăng nhập” có thể che giấu sự cố và tạo hành vi bảo mật khó dự đoán.
+**Not finding a session is not the same as a repository error.** A lookup returning null is normal when a session does not exist or has expired. Conversely, if Redis cannot be reached or a JDBC query fails, the application must handle the infrastructure failure according to operational policy. Turning every repository error into an "unauthenticated" state can mask outages and produce unpredictable security behavior.
 
-## 2. Spring Session xử lý session ID như thế nào?
+## 2. How Does Spring Session Process the Session ID?
 
-Trong ứng dụng Servlet, SessionRepositoryFilter bọc request và response. Filter dùng HttpSessionIdResolver để đọc định danh phiên từ request, sau đó dùng SessionRepository để tìm session.
+In a Servlet application, SessionRepositoryFilter wraps the request and response. The filter uses HttpSessionIdResolver to read the session identifier from the request, then uses SessionRepository to find the session.
 
-Với resolver dùng cookie, luồng xử lý điển hình là:
+With a cookie-based resolver, the typical processing flow is:
 
-1. Trình duyệt gửi cookie phiên cùng request.
-2. Spring Session đọc giá trị cookie như một session ID.
-3. Repository tìm session bằng ID đó.
-4. Nếu session tồn tại và chưa hết hạn, request wrapper cung cấp HttpSession tương ứng.
-5. Nếu không tìm thấy, request hiện tại không có session hợp lệ tương ứng với ID đã gửi.
-6. Khi ứng dụng gọi getSession() hoặc getSession(true), Servlet request wrapper có thể tạo một session mới theo yêu cầu.
-7. Khi session mới được lưu, Spring Session gửi cookie chứa ID mới về trình duyệt.
+1. The browser sends the session cookie with the request.
+2. Spring Session reads the cookie value as a session ID.
+3. The repository looks up the session by that ID.
+4. If the session exists and has not expired, the request wrapper provides the corresponding HttpSession.
+5. If not found, the current request has no valid session matching the sent ID.
+6. When the application calls getSession() or getSession(true), the Servlet request wrapper can create a new session on demand.
+7. When the new session is saved, Spring Session sends a cookie containing the new ID back to the browser.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Request đến cùng cookie phiên] --> B[SessionRepositoryFilter]
-    B --> C[HttpSessionIdResolver đọc ID]
+    A[Request arrives with session cookie] --> B[SessionRepositoryFilter]
+    B --> C[HttpSessionIdResolver reads ID]
     C --> D[SessionRepository.findById]
-    D --> E{Tìm thấy session hợp lệ?}
-    E -->|Có| F[Request sử dụng session hiện tại]
-    E -->|Không| G[Request không có session hợp lệ]
-    G --> H{Ứng dụng có yêu cầu tạo session?}
-    H -->|Không| I[Tiếp tục như request chưa có session]
-    H -->|Có| J[Tạo session mới]
-    J --> K[Lưu session và gửi cookie ID mới]
+    D --> E{Valid session found?}
+    E -->|Yes| F[Request uses current session]
+    E -->|No| G[Request has no valid session]
+    G --> H{Application requests session creation?}
+    H -->|No| I[Continue as request without session]
+    H -->|Yes| J[Create new session]
+    J --> K[Save session and send new ID cookie]
 ~~~
 
-Hai lời gọi Servlet có hành vi khác nhau:
+The two Servlet calls behave differently:
 
-- request.getSession(false) trả về session hiện tại nếu có; nếu không có session hợp lệ thì trả null, không tạo session mới.
-- request.getSession() tương đương request.getSession(true): nếu chưa có session thì tạo một session mới.
+- request.getSession(false) returns the current session if one exists; if no valid session exists, it returns null without creating a new session.
+- request.getSession() is equivalent to request.getSession(true): if no session exists yet, it creates a new one.
 
-Khi chẩn đoán cookie cũ, hãy dùng getSession(false) trước. Gọi getSession() chỉ để kiểm tra có thể tự tạo session mới, ghi dữ liệu xuống repository và làm mất dấu trạng thái ban đầu của request.
+When diagnosing stale cookies, use getSession(false) first. Calling getSession() just to inspect can automatically create a new session, write data to the repository, and obscure the original state of the request.
 
-### Ví dụ kiểm tra trạng thái mà không tạo session mới
+### Example Checking Status Without Creating a New Session
 
 ~~~java
 @GetMapping("/session/status")
@@ -65,96 +65,96 @@ public ResponseEntity<String> sessionStatus(HttpServletRequest request) {
     HttpSession session = request.getSession(false);
 
     if (requestedId == null) {
-        return ResponseEntity.ok("Request không gửi session ID");
+        return ResponseEntity.ok("Request did not send a session ID");
     }
 
     if (!request.isRequestedSessionIdValid() || session == null) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body("Phiên không còn hợp lệ; vui lòng đăng nhập lại");
+                .body("Session is no longer valid; please log in again");
     }
 
-    return ResponseEntity.ok("Request có session hợp lệ");
+    return ResponseEntity.ok("Request has a valid session");
 }
 ~~~
 
-Đây là endpoint minh họa cho ứng dụng yêu cầu xác thực. Với trang công khai hoặc luồng khách vãng lai, một session không tồn tại có thể chỉ cần được xem như trạng thái anonymous thay vì trả về 401. Không trả session ID trong body hoặc log; endpoint chẩn đoán chỉ nên hiển thị trạng thái đã được rút gọn.
+This is an illustrative endpoint for an application requiring authentication. For public pages or guest flows, a non-existent session may simply be treated as anonymous state rather than returning 401. Never return session IDs in the response body or logs; a diagnostic endpoint should only display a summarized status.
 
-getRequestedSessionId() cho biết request có mang định danh phiên hay không. isRequestedSessionIdValid() cho biết định danh request có tương ứng với session hợp lệ theo Servlet request hiện tại hay không. Khi dùng Spring Session, các phương thức này hoạt động trên request wrapper của Spring Session; hãy xác minh hành vi bằng integration test với repository thật của ứng dụng.
+getRequestedSessionId() indicates whether the request carried a session identifier. isRequestedSessionIdValid() indicates whether the request's identifier corresponds to a valid session according to the current Servlet request. When using Spring Session, these methods operate on Spring Session's request wrapper; verify behavior with integration tests against the application's real repository.
 
-## 3. Vì sao cookie cũ vẫn được gửi?
+## 3. Why Are Stale Cookies Still Sent?
 
-Cookie nằm ở trình duyệt, còn session nằm ở máy chủ. Hai bên có vòng đời riêng. Trình duyệt có thể tiếp tục gửi cookie sau khi session đã bị xóa khỏi repository.
+Cookies live in the browser, while sessions live on the server. Both sides have separate lifecycles. The browser can continue sending a cookie after the session has been deleted from the repository.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-### Session hết hạn ở máy chủ trước cookie
+### Session Expires on the Server Before the Cookie
 
-Session có thể hết hạn theo maxInactiveInterval hoặc TTL của Redis/JDBC. Cookie vẫn còn hạn hoặc là session cookie chưa bị đóng trình duyệt. Khi trình duyệt gửi lại ID cũ, repository không còn tìm thấy session.
+A session can expire via maxInactiveInterval or Redis/JDBC TTL. The cookie may still be within its lifetime or be a session cookie in an unclosed browser. When the browser resends the old ID, the repository can no longer find the session.
 
-Đây là tình huống thường gặp nhất khi người dùng để tab mở lâu rồi quay lại. Không nên cố khôi phục dữ liệu xác thực từ cookie cũ; người dùng cần đăng nhập lại nếu endpoint yêu cầu danh tính.
+This is the most common situation when a user leaves a tab open for a long time and returns. Do not try to restore authentication data from an old cookie; the user must log in again if the endpoint requires identity.
 
-### Người dùng đã đăng xuất ở tab hoặc thiết bị khác
+### User Logged Out in Another Tab or Device
 
-Khi session bị invalidate hoặc bị xóa từ trang quản trị phiên, các tab khác vẫn có thể giữ cookie ID cũ trong bộ nhớ. Request tiếp theo từ tab đó sẽ gửi ID đã bị xóa.
+When a session is invalidated or deleted from a session management page, other tabs may still hold the old cookie ID in memory. The next request from such a tab will send the deleted ID.
 
-Nếu một người dùng đăng nhập trên nhiều thiết bị, mỗi trình duyệt có thể giữ cookie của session riêng. Đăng xuất một session không nhất thiết xóa cookie trên thiết bị khác; repository phải từ chối ID đã bị xóa khi thiết bị đó gửi request sau này.
+If a user logs in on multiple devices, each browser may hold its own session cookie. Logging out one session does not necessarily delete cookies on other devices; the repository must reject the deleted ID when that device sends a request later.
 
-### Session ID đã được thay đổi
+### Session ID Was Rotated
 
-Sau xác thực, Spring Security có thể áp dụng session fixation protection bằng cách thay đổi session ID. Cookie cũ có thể còn trong một request đang chạy hoặc tab chưa nhận cookie mới. Chỉ ID hiện hành được repository chấp nhận; ứng dụng không nên tự duy trì một bản sao ID cũ.
+After authentication, Spring Security may apply session fixation protection by changing the session ID. The old cookie may still exist in an in-flight request or a tab that has not received the new cookie. Only the active ID is accepted by the repository; the application should not maintain a copy of the old ID itself.
 
-### Cookie có phạm vi không còn phù hợp
+### Cookie Scope No Longer Matches
 
-Trình duyệt chỉ gửi cookie theo các thuộc tính như domain, path, secure và SameSite. Cookie có thể không được gửi khi:
+Browsers only send cookies according to attributes such as domain, path, secure, and SameSite. A cookie may fail to be sent when:
 
-- Người dùng truy cập hostname khác với domain cookie.
-- Ứng dụng chuyển context path nhưng cookie path vẫn trỏ tới đường dẫn cũ.
-- Cookie có thuộc tính Secure nhưng request không đi qua HTTPS theo cách trình duyệt nhận diện.
-- Điều hướng cross-site không đáp ứng chính sách SameSite.
-- Reverse proxy kết thúc TLS nhưng ứng dụng không nhận biết request gốc là HTTPS.
-- Ứng dụng đổi tên cookie hoặc dùng một cookie name mới.
+- The user visits a hostname different from the cookie domain.
+- The application changes context path while the cookie path still points to the old path.
+- The cookie has the Secure attribute but the request does not go over HTTPS as perceived by the browser.
+- Cross-site navigation does not satisfy the SameSite policy.
+- A reverse proxy terminates TLS without the application recognizing the original request as HTTPS.
+- The application renames the cookie or switches to a new cookie name.
 
-Trường hợp cookie không được gửi khác với trường hợp cookie được gửi nhưng ID không còn tồn tại. Khi không có cookie, request đơn giản là không mang session ID.
+The case where a cookie is not sent differs from the case where a cookie is sent but the ID no longer exists. When there is no cookie, the request simply carries no session ID.
 
-### Cookie trùng tên hoặc thuộc ứng dụng khác
+### Duplicate Cookie Names or Cookies from Another Application
 
-Hai ứng dụng trên cùng domain có thể tạo cookie cùng tên nhưng khác path. Trình duyệt có thể gửi nhiều giá trị cùng tên. Nếu resolver chọn giá trị không phù hợp, ứng dụng có thể tra cứu nhầm ID.
+Two applications on the same domain can create cookies with the same name but different paths. The browser may send multiple values with the same name. If the resolver picks the wrong value, the application may look up the wrong ID.
 
-Khi triển khai nhiều ứng dụng hoặc nhiều môi trường trên cùng domain, cần phối hợp cookie name, path, domain và Redis namespace/JDBC schema. Không dùng chung cookie name một cách tùy tiện giữa các ứng dụng có kho session độc lập.
+When deploying multiple applications or environments on the same domain, coordinate cookie name, path, domain, and Redis namespace/JDBC schema. Never share cookie names casually across applications with independent session stores.
 
-## 4. Phân biệt cookie hết hạn và session hết hạn
+## 4. Distinguishing Cookie Expiration from Session Expiration
 
-Cookie có thể có thời hạn do trình duyệt quản lý, ví dụ Max-Age hoặc Expires. Session có thời hạn do repository quản lý. Hai giá trị này cần được thiết kế nhất quán nhưng không đồng nhất.
+A cookie can have a browser-managed lifetime, such as Max-Age or Expires. A session has a repository-managed lifetime. These two values must be designed consistently, though they are not identical.
 
-| Trạng thái cookie | Trạng thái session phía máy chủ | Kết quả thường gặp |
+| Cookie State | Server-Side Session State | Typical Outcome |
 |---|---|---|
-| Cookie còn được gửi | Session còn tồn tại | Request tải được session |
-| Cookie còn được gửi | Session đã hết hạn/xóa | Repository không tìm thấy session; request không có session hợp lệ |
-| Cookie hết hạn và không được gửi | Session còn tồn tại | Request không tham chiếu tới session đó; dữ liệu phía máy chủ có thể còn cho đến TTL/cleanup |
-| Cookie bị xóa thủ công | Session còn tồn tại | Tương tự request không có ID; session cũ có thể còn trong repository |
-| Cookie mới sau khi đổi ID | Session mới hợp lệ | Request dùng session mới |
+| Cookie still sent | Session still exists | Request loads the session |
+| Cookie still sent | Session expired/deleted | Repository does not find the session; request has no valid session |
+| Cookie expired and not sent | Session still exists | Request does not reference that session; server-side data may remain until TTL/cleanup |
+| Cookie manually deleted | Session still exists | Similar to a request without an ID; old session may remain in repository |
+| New cookie after ID change | New session is valid | Request uses the new session |
 
-Một session cookie thường không có thời hạn lưu cố định ở phía trình duyệt và bị loại bỏ khi phiên trình duyệt kết thúc. Tuy nhiên, trình duyệt có thể khôi phục phiên hoặc giữ dữ liệu qua tính năng khôi phục tab; ứng dụng không nên dựa vào việc đóng cửa sổ để kết thúc session phía máy chủ.
+A session cookie typically has no fixed browser storage lifetime and is discarded when the browser session ends. However, browsers can restore sessions or retain data via tab restoration features; applications should not rely on closing a window to terminate a server-side session.
 
-TTL phía máy chủ phải là ranh giới bảo mật cuối cùng. Dù cookie còn được gửi, repository vẫn phải từ chối session đã hết hạn.
+Server-side TTL must be the final security boundary. Even if a cookie is still sent, the repository must reject an expired session.
 
-## 5. Xử lý session không tìm thấy ở tầng ứng dụng
+## 5. Handling Missing Sessions at the Application Layer
 
-Ứng dụng cần quyết định rõ điều gì xảy ra khi request không có session hợp lệ. Quyết định phụ thuộc loại endpoint và trạng thái xác thực.
+The application must clearly decide what happens when a request has no valid session. The decision depends on the endpoint type and authentication state.
 
-| Loại request | Cách xử lý gợi ý |
+| Request Type | Suggested Handling |
 |---|---|
-| Trang yêu cầu đăng nhập | Chuyển tới trang đăng nhập hoặc trả 401 |
-| API yêu cầu xác thực | Trả 401 với thông báo chung, client có thể thực hiện quy trình đăng nhập lại |
-| Trang công khai | Tiếp tục như anonymous; chỉ tạo session khi thật sự cần |
-| Request có thao tác nghiệp vụ chưa hoàn tất | Yêu cầu xác thực lại và khôi phục luồng từ dữ liệu bền vững nếu có |
-| Request dùng session cho giỏ hàng khách | Có thể tạo session mới; nếu cần khôi phục giỏ hàng, tải từ kho nghiệp vụ theo mã tham chiếu đã được xác thực |
+| Page requiring login | Redirect to login page or return 401 |
+| API requiring authentication | Return 401 with a generic message; client can run re-authentication flow |
+| Public page | Continue as anonymous; only create a session when genuinely needed |
+| Request with incomplete business workflow | Require re-authentication and restore workflow from persistent data if available |
+| Request using session for guest cart | May create a new session; if restoring cart, load from business store via an authenticated reference |
 
-Không nên tự động tạo một session mới cho mọi request chỉ vì cookie cũ không còn hợp lệ. Việc tạo session có thể khiến response phát cookie mới, làm tăng dữ liệu repository và gây khó phân biệt request anonymous với request vừa hết hạn. Chỉ tạo session khi chức năng thực sự cần lưu trạng thái.
+Do not automatically create a new session on every request just because an old cookie is invalid. Creating a session can cause the response to issue a new cookie, bloat repository storage, and make it hard to distinguish anonymous requests from newly expired ones. Only create a session when functionality genuinely needs to persist state.
 
-### Spring Security và invalid session
+### Spring Security and Invalid Sessions
 
-Spring Security có thể cấu hình chiến lược xử lý session ID được gửi lên nhưng không còn hợp lệ. Ví dụ dùng Java DSL:
+Spring Security can configure a strategy to handle session IDs that are submitted but no longer valid. Example using the Java DSL:
 
 ~~~java
 @Bean
@@ -168,17 +168,17 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Khi dùng invalidSessionUrl, ứng dụng chuyển hướng tới URL được chỉ định. Trang đích phải được cấu hình để không tạo vòng lặp redirect và cần cho phép truy cập khi người dùng chưa xác thực.
+When using invalidSessionUrl, the application redirects to the specified URL. The target page must be configured not to cause a redirect loop and must permit unauthenticated access.
 
-Đối với REST API, thường phù hợp hơn khi dùng InvalidSessionStrategy hoặc entry point trả trạng thái 401 và nội dung lỗi có cấu trúc. Không nên chuyển hướng HTML cho client API nếu giao thức của API yêu cầu phản hồi JSON.
+For REST APIs, it is usually more appropriate to use an InvalidSessionStrategy or an entry point returning 401 status and structured error content. Do not redirect API clients to HTML if the API protocol expects JSON responses.
 
-Lưu ý: Spring Security có thể phân biệt session không hợp lệ với request chưa đăng nhập dựa trên requested session ID và trạng thái request. Hãy kiểm thử cấu hình với Spring Session filter chạy trước Spring Security. Nếu filter order sai, Spring Security có thể nhìn thấy session của Servlet container thay vì session repository.
+Note: Spring Security can distinguish an invalid session from an unauthenticated request based on the requested session ID and request state. Test the configuration with the Spring Session filter running before Spring Security. If filter ordering is wrong, Spring Security may see the Servlet container's session instead of the repository-backed session.
 
-### Tránh báo phiên hết hạn sau khi đăng xuất chủ động
+### Avoiding "Session Expired" Warnings After Intentional Logout
 
-Một tình huống dễ gây nhầm là người dùng bấm đăng xuất, session bị invalidate nhưng trình duyệt vẫn giữ cookie cũ. Khi request tiếp theo đến trang đăng nhập, Spring Security có thể nhận ra một requested session ID không còn hợp lệ và điều hướng tới trang “phiên hết hạn”, dù người dùng vừa đăng xuất chủ động.
+A confusing situation occurs when a user clicks logout, the session is invalidated, yet the browser still holds the old cookie. When the next request goes to the login page, Spring Security may detect a requested session ID that is no longer valid and redirect to the "session expired" page, even though the user just logged out intentionally.
 
-Giải pháp là xóa cookie đúng tên và phạm vi trong luồng logout, đồng thời kiểm tra resolver của Spring Session đã phát cookie hết hạn hay chưa. Ví dụ cấu hình Spring Security có thể chỉ rõ cookie cần xóa:
+The solution is to delete the cookie with the exact name and scope during the logout flow, and verify whether Spring Session's resolver already issues an expired cookie. For example, Spring Security configuration can explicitly specify the cookie to delete:
 
 ~~~java
 http.logout(logout -> logout
@@ -188,20 +188,20 @@ http.logout(logout -> logout
 );
 ~~~
 
-SESSION là tên cookie mặc định thường gặp khi dùng Spring Session với cookie resolver mặc định. Nếu ứng dụng cấu hình cookie name khác, phải xóa đúng tên đó. Domain và path của cookie xóa phải khớp với cookie đã được tạo; nếu không, trình duyệt có thể giữ lại cookie cũ.
+SESSION is a common default cookie name when using Spring Session with the default cookie resolver. If the application configures a different cookie name, that exact name must be deleted. The domain and path of the deleted cookie must match the created cookie; otherwise, the browser may retain the old cookie.
 
-Không gọi invalidate() một cách mù quáng khi request.getSession(false) trả về null. Servlet có thể ném IllegalStateException nếu cố thao tác trên session đã invalidate. Khi không có session hiện hành, hãy xử lý trạng thái không có session và để resolver/luồng response quản lý cookie theo cách phù hợp.
+Never blindly call invalidate() when request.getSession(false) returns null. Servlet implementations may throw IllegalStateException if you try to operate on an already invalidated session. When there is no current session, handle the no-session state and let the resolver/response flow manage cookies appropriately.
 
-## 6. Cookie resolver và cấu hình cookie
+## 6. Cookie Resolvers and Cookie Configuration
 
-Spring Session dùng HttpSessionIdResolver để đọc và ghi session ID. Hai kiểu thường gặp là:
+Spring Session uses HttpSessionIdResolver to read and write session IDs. Two common types are:
 
-- CookieHttpSessionIdResolver: đọc/ghi ID bằng cookie; phù hợp với trình duyệt truyền thống.
-- HeaderHttpSessionIdResolver: đọc/ghi ID qua HTTP header; thường dùng trong API client hoặc môi trường không dùng cookie.
+- CookieHttpSessionIdResolver: reads/writes the ID using cookies; suited for traditional browsers.
+- HeaderHttpSessionIdResolver: reads/writes the ID via HTTP headers; commonly used in API clients or cookie-less environments.
 
-Với cookie resolver, DefaultCookieSerializer điều khiển cách cookie được tạo và xóa. Có thể cấu hình cookie serializer để kiểm soát tên, path, domain, Secure, HttpOnly, SameSite và thời hạn.
+With the cookie resolver, DefaultCookieSerializer controls how cookies are created and deleted. You can configure the cookie serializer to control name, path, domain, Secure, HttpOnly, SameSite, and max-age.
 
-Ví dụ cấu hình serializer:
+Example serializer configuration:
 
 ~~~java
 @Bean
@@ -215,61 +215,61 @@ public CookieSerializer cookieSerializer() {
 }
 ~~~
 
-Trong cấu hình thực tế, chỉ định domain khi có yêu cầu chia sẻ cookie giữa subdomain. Không đặt domain rộng hơn phạm vi cần thiết. Cookie xác thực nên bật HttpOnly để JavaScript không đọc trực tiếp được giá trị; Secure nên được bật khi chạy HTTPS. SameSite cần được chọn theo luồng điều hướng, SSO và yêu cầu cross-site của ứng dụng.
+In real configurations, specify domain only when sharing cookies across subdomains is required. Do not set a domain broader than necessary. Authentication cookies should enable HttpOnly so JavaScript cannot read the value directly; Secure should be enabled when serving over HTTPS. SameSite should be selected according to navigation flows, SSO, and cross-site requirements of the application.
 
-Nếu TLS kết thúc tại reverse proxy, cấu hình forwarded headers của container/framework phải đúng để ứng dụng nhận biết request gốc là HTTPS. Nếu ứng dụng nghĩ request là HTTP, cookie Secure có thể không được tạo như mong muốn. Không nên bỏ Secure chỉ để né lỗi cấu hình proxy.
+If TLS terminates at a reverse proxy, container/framework forwarded headers must be configured properly so the application recognizes the original request as HTTPS. If the application thinks the request is HTTP, Secure cookies may not be generated as intended. Do not disable Secure merely to work around a proxy misconfiguration.
 
-Khi đổi cookie name, path hoặc domain, trình duyệt có thể giữ cookie cũ song song với cookie mới. Trong giai đoạn chuyển đổi, hãy có kế hoạch hết hạn cookie cũ với đúng thuộc tính domain/path. Tránh để hai cookie cùng tên và khác path tồn tại lâu dài.
+When changing cookie name, path, or domain, the browser may hold the old cookie alongside the new one. During migration, plan to expire the old cookie with matching domain/path attributes. Avoid leaving two cookies with the same name and different paths coexisting long-term.
 
-## 7. Xử lý ID không hợp lệ và dữ liệu đầu vào đáng ngờ
+## 7. Handling Invalid IDs and Suspicious Input
 
-Session ID là bearer credential: ai sở hữu ID hợp lệ có thể được xem như đang nắm giữ tham chiếu tới session. Vì vậy:
+A session ID is a bearer credential: anyone possessing a valid ID can be treated as holding a reference to the session. Therefore:
 
-- Không ghi session ID nguyên vẹn vào log, trace, metric label hoặc thông báo lỗi.
-- Không trả session ID trong API response chỉ để debug.
-- Không tự giải mã hoặc áp đặt định dạng UUID nếu resolver/repository không quy định ID là UUID.
-- Không nối ID trực tiếp vào câu SQL, key Redis hoặc đường dẫn file; dùng API repository và parameter binding.
-- Không coi ID khó đoán là cơ chế phân quyền; dữ liệu vẫn phải được kiểm tra quyền ở tầng nghiệp vụ.
-- Không cho phép client gửi ID của người khác rồi truy cập dữ liệu chỉ vì repository tìm thấy session.
+- Never write raw session IDs into logs, traces, metric labels, or error messages.
+- Never return session IDs in API responses just for debugging.
+- Do not decode or enforce UUID formatting if the resolver/repository does not guarantee IDs are UUIDs.
+- Never concatenate IDs directly into SQL statements, Redis keys, or file paths; use repository APIs and parameter binding.
+- Do not treat an unpredictable ID as an authorization mechanism; data must still pass authorization checks in the business layer.
+- Never allow a client to submit someone else's ID and access data merely because the repository found a session.
 
-Nếu cần điều tra, có thể log một dấu vết đã được băm bằng khóa log nội bộ hoặc mã tương quan riêng, kèm loại kết quả như missing, expired hay repository_error. Không dùng hash session ID làm nhãn metric có cardinality không giới hạn; thay vào đó đếm theo trạng thái, repository hoặc nhóm endpoint.
+For investigation, you can log a trace hashed with an internal log key or a separate correlation ID, paired with outcome categories such as missing, expired, or repository_error. Do not use hashed session IDs as unbounded-cardinality metric labels; instead count by status, repository, or endpoint group.
 
-Một cookie bị sửa có thể dẫn tới ID không tìm thấy. Ứng dụng không cần trả về thông báo phân biệt “ID sai định dạng”, “ID không tồn tại” hay “session của người khác”. Phản hồi công khai nên chung chung để không tiết lộ thông tin về session của người dùng khác.
+A tampered cookie can result in an ID not being found. The application does not need to return messages distinguishing "malformed ID", "ID does not exist", or "another user's session". Public responses should remain generic so they do not leak information about other users' sessions.
 
-## 8. Phân biệt lỗi repository với session hết hạn
+## 8. Distinguishing Repository Errors from Session Expiration
 
-Đây là ranh giới quan trọng trong vận hành nhiều instance:
+This is a critical boundary in multi-instance operations:
 
-| Kết quả | Ví dụ | Xử lý |
+| Outcome | Example | Handling |
 |---|---|---|
-| Repository trả null | ID không tồn tại hoặc session hết hạn | Coi request không có session hợp lệ; áp dụng đăng nhập lại hoặc anonymous |
-| Redis timeout/connection refused | Redis không sẵn sàng hoặc mạng lỗi | Ghi nhận lỗi hạ tầng, trả lỗi phù hợp và cảnh báo vận hành |
-| JDBC exception | Database mất kết nối, deadlock hoặc schema lỗi | Xử lý theo chính sách lỗi database; không giả vờ người dùng đã logout |
-| Deserialize exception | Session được ghi bởi phiên bản khác hoặc dữ liệu bị hỏng | Ghi nhận lỗi dữ liệu/compatibility, xử lý có kiểm soát và điều tra nguyên nhân |
-| Lỗi cookie/resolver | Cookie sai phạm vi, trùng tên hoặc không đọc được | Kiểm tra response cookie, request cookie và cấu hình serializer |
+| Repository returns null | ID does not exist or session expired | Treat request as having no valid session; apply re-login or anonymous flow |
+| Redis timeout/connection refused | Redis unavailable or network failure | Record infrastructure error, return appropriate error, and alert operations |
+| JDBC exception | Database disconnected, deadlock, or schema error | Handle per database error policy; do not pretend the user logged out |
+| Deserialize exception | Session written by another version or corrupted data | Record data/compatibility error, handle gracefully, and investigate root cause |
+| Cookie/resolver error | Wrong cookie scope, duplicate name, or unreadable | Check response cookies, request cookies, and serializer configuration |
 
-Nếu repository tạm thời không truy cập được, không nên tự tạo session anonymous rồi tiếp tục cho phép thao tác nhạy cảm. Hành vi đó có thể che giấu sự cố và tạo ra trạng thái xác thực không nhất quán giữa các instance. Với API bảo mật, trả 5xx khi kho session không khả dụng thường trung thực hơn trả 401; 401 có nghĩa request chưa được xác thực, còn 5xx biểu thị hệ thống không thể xác định trạng thái session do lỗi nội bộ.
+If the repository is temporarily unreachable, do not silently create an anonymous session and allow sensitive operations to continue. Such behavior masks outages and creates inconsistent authentication states across instances. For secured APIs, returning 5xx when the session store is unavailable is usually more honest than returning 401; 401 means the request is unauthenticated, whereas 5xx indicates the system could not determine session state due to an internal error.
 
-Cũng cần phân biệt lỗi deserialize với session không tìm thấy. Session cũ có thể còn trong Redis/JDBC nhưng cấu trúc thuộc tính không tương thích với phiên bản ứng dụng hiện tại. Khi đó, repository không đơn giản trả null; thao tác đọc có thể phát sinh exception. Hãy theo dõi lỗi này trong quá trình rolling deployment và có chiến lược tương thích dữ liệu session.
+Also distinguish deserialization errors from missing sessions. An old session may still reside in Redis/JDBC while its attribute structure is incompatible with the current application version. In that case, the repository does not simply return null; reading may throw an exception. Monitor these errors during rolling deployments and have a session data compatibility strategy.
 
-## 9. Kiểm thử cookie cũ và session không tìm thấy
+## 9. Testing Stale Cookies and Missing Sessions
 
-Kiểm thử controller đơn lẻ chưa đủ để xác nhận hành vi cookie và repository. Cần kết hợp unit test, MockMvc và integration test với Redis/JDBC khi ứng dụng dùng kho chia sẻ.
+Testing controllers in isolation is not enough to verify cookie and repository behavior. Combine unit tests, MockMvc, and integration tests with Redis/JDBC when the application uses a shared store.
 
-| Ca kiểm thử | Chuẩn bị | Kết quả cần xác nhận |
+| Test Case | Setup | Expected Verification |
 |---|---|---|
-| Không có cookie | Gửi request không có cookie phiên | getRequestedSessionId() là null; getSession(false) không tạo session |
-| Cookie hợp lệ | Tạo session, lấy cookie và gửi lại | Session attribute được đọc đúng |
-| Cookie có ID không tồn tại | Gửi cookie chứa ID ngẫu nhiên/đã bị xóa | Request không có session hợp lệ; không rò rỉ ID |
-| Session hết hạn ở máy chủ | Tạo session, chờ TTL hoặc giảm interval trong test | Cookie có thể còn được gửi nhưng repository không trả session |
-| Đăng xuất rồi dùng tab cũ | Tạo hai request/client cùng giữ cookie, invalidate session ở client thứ nhất | Client thứ hai không thể tiếp tục dùng session đã xóa |
-| Cookie sai path/domain | Gửi request đến hostname/context path khác | Xác nhận trình duyệt có gửi cookie theo phạm vi cấu hình |
-| Cookie trùng tên | Tạo hai cookie cùng tên khác path | Xác định resolver nhận giá trị nào; loại bỏ cấu hình mơ hồ |
-| Repository không khả dụng | Ngắt kết nối Redis/JDBC trong test môi trường | Lỗi hạ tầng được nhận diện riêng, không biến thành “session hết hạn” |
-| Đổi session ID sau đăng nhập | Xác thực và kiểm tra cookie response | ID mới được dùng; ID cũ không còn cấp quyền |
-| Đăng xuất | Gọi logout và kiểm tra response | Session bị invalidate/xóa và cookie đúng tên/path/domain được hết hạn |
+| No cookie | Send request without session cookie | getRequestedSessionId() is null; getSession(false) creates no session |
+| Valid cookie | Create session, capture cookie, and resend | Session attribute is read accurately |
+| Cookie with non-existent ID | Send cookie containing random/deleted ID | Request has no valid session; no ID leakage |
+| Session expired on server | Create session, wait for TTL or shorten interval in test | Cookie may still be sent, yet repository returns no session |
+| Logout then use old tab | Create two requests/clients sharing cookie, invalidate on first client | Second client cannot keep using the deleted session |
+| Wrong cookie path/domain | Send request to different hostname/context path | Verify whether browser sends cookie per configured scope |
+| Duplicate cookie names | Create two cookies with same name and different paths | Identify which value the resolver picks; eliminate ambiguous config |
+| Repository unavailable | Disconnect Redis/JDBC in test environment | Infrastructure failure is identified distinctly, not turned into "session expired" |
+| Session ID rotation after login | Authenticate and inspect response cookie | New ID is used; old ID no longer grants access |
+| Logout | Call logout and inspect response | Session is invalidated/deleted and cookie with matching name/path/domain is expired |
 
-Ví dụ kiểm thử MockMvc có thể tạo một request mang session ID không tồn tại:
+A MockMvc test example can send a request carrying a non-existent session ID:
 
 ~~~java
 mockMvc.perform(get("/private")
@@ -277,44 +277,43 @@ mockMvc.perform(get("/private")
     .andExpect(status().isUnauthorized());
 ~~~
 
-Đây chỉ là minh họa. Kết quả thực tế phụ thuộc endpoint, cấu hình Spring Security, tên cookie và session ID resolver. Với ứng dụng dùng Spring Session, integration test cần chạy cùng filter chain và repository thật hoặc test container tương ứng; MockHttpSession đơn thuần không xác minh TTL, cookie serialization hay hành vi giữa nhiều instance.
+This is only an illustration. Actual results depend on the endpoint, Spring Security configuration, cookie name, and session ID resolver. For applications using Spring Session, integration tests must run with the filter chain and a real repository or matching test container; plain MockHttpSession does not verify TTL, cookie serialization, or multi-instance behavior.
 
-Khi kiểm thử hết hạn, nên dùng thời hạn rất ngắn trong profile test hoặc gọi API xóa session trực tiếp thay vì chờ lâu. Với Redis, xác nhận session không còn được tìm thấy qua repository; với JDBC, xác nhận lookup không trả session hợp lệ dù job cleanup có thể chạy sau đó. Đừng chỉ kiểm tra cookie trình duyệt đã mất vì cookie và session phía máy chủ có vòng đời riêng.
+When testing expiration, use very short timeouts in a test profile or call the session deletion API directly instead of waiting a long time. With Redis, verify the session can no longer be found via the repository; with JDBC, verify lookup returns no valid session even if the cleanup job runs later. Do not check only that the browser cookie vanished, because cookies and server-side sessions have separate lifecycles.
 
-## 10. Quy trình chẩn đoán khi người dùng báo bị đăng xuất
+## 10. Diagnostic Workflow When Users Report Being Logged Out
 
-Khi người dùng báo “tôi bị đăng xuất ngẫu nhiên”, hãy thu thập tín hiệu theo thứ tự sau:
+When users report "I am being logged out randomly", collect signals in this order:
 
-1. Xác định request có gửi cookie/session header không. Nếu không có, kiểm tra cookie name, domain, path, Secure, SameSite và context path.
-2. Nếu có ID, kiểm tra repository có tìm thấy session không. Không ghi ID thô vào log.
-3. Nếu repository trả null, so sánh thời điểm tạo, lần truy cập gần nhất, timeout và TTL. Kiểm tra có luồng logout hoặc thao tác quản trị xóa session không.
-4. Nếu repository phát sinh exception, điều tra Redis/JDBC, mạng, pool, transaction và lỗi deserialize.
-5. Kiểm tra session ID có bị thay đổi sau đăng nhập, đổi quyền hoặc session fixation protection không.
-6. So sánh cấu hình cookie, namespace và serializer giữa các instance. Một node cấu hình khác có thể không đọc được session do node khác tạo.
-7. Kiểm tra filter order để bảo đảm mọi instance đều chạy Spring Session trước Spring Security và các filter cần session.
-8. Xác minh bằng integration test qua nhiều request, nhiều instance và nhiều trạng thái cookie.
+1. Determine whether the request sends the cookie/session header. If absent, check cookie name, domain, path, Secure, SameSite, and context path.
+2. If an ID is present, check whether the repository finds the session. Never write raw IDs to logs.
+3. If the repository returns null, compare creation time, last accessed time, timeout, and TTL. Check whether a logout flow or administrative action deleted the session.
+4. If the repository throws an exception, investigate Redis/JDBC, network, pools, transactions, and deserialization errors.
+5. Check whether the session ID was rotated after login, privilege change, or session fixation protection.
+6. Compare cookie, namespace, and serializer configurations across instances. A differently configured node may fail to read sessions created by another node.
+7. Check filter ordering to ensure every instance runs Spring Session before Spring Security and filters requiring sessions.
+8. Verify with integration tests across multiple requests, multiple instances, and multiple cookie states.
 
-Các metric hữu ích gồm số request không có session ID, số request có ID nhưng session không tìm thấy, số lần tạo session mới, số lần invalidate/logout, lỗi kết nối repository, lỗi deserialize và độ trễ lookup. Theo dõi theo trạng thái và instance; tránh gắn session ID vào metric label.
+Useful metrics include requests without a session ID, requests with an ID where no session is found, new session creations, invalidations/logouts, repository connection errors, deserialization errors, and lookup latency. Track by status and instance; avoid putting session IDs in metric labels.
 
-## 11. Nguyên tắc xử lý an toàn
+## 11. Safe Handling Principles
 
-Khi ID không còn hợp lệ, ứng dụng cần xem request như không có session hợp lệ. Nếu chức năng yêu cầu xác thực, hãy yêu cầu người dùng đăng nhập lại; nếu là chức năng công khai, tiếp tục theo luồng anonymous. Khi tạo session mới, chỉ lưu dữ liệu tối thiểu cần thiết và không tự khôi phục quyền hoặc trạng thái xác thực từ cookie cũ.
+When an ID is no longer valid, the application must treat the request as having no valid session. If the feature requires authentication, require the user to log in again; if it is a public feature, continue along the anonymous flow. When creating a new session, store only the minimum necessary data and never restore privileges or authentication state from an old cookie.
 
-Cookie cũ có thể được làm sạch khi session bị invalidate hoặc khi ứng dụng chủ động phát response hết hạn cookie với đúng tên, domain và path. Tuy nhiên, không nên giả định rằng mọi lần repository trả null đều tự động xóa cookie cũ; hãy kiểm thử response của resolver trong các tình huống cụ thể. Khi tạo session mới, response có thể thay cookie bằng ID mới; khi chỉ đọc trạng thái bằng getSession(false), request có thể không tạo response cookie mới.
+Stale cookies can be cleaned up when the session is invalidated or when the application actively sends an expiration response cookie with matching name, domain, and path. However, do not assume every null return from the repository automatically deletes the old cookie; test the resolver's response in specific scenarios. When creating a new session, the response may replace the cookie with a new ID; when only reading state via getSession(false), the request may not emit a new response cookie.
 
-Cuối cùng, hãy giữ ba nguyên tắc nhất quán trong mọi instance:
+Finally, maintain three consistent principles across all instances:
 
-- Repository là nguồn xác định session còn tồn tại hay không.
-- Cookie chỉ là phương tiện gửi session ID từ client; cookie còn hạn không chứng minh session còn hiệu lực.
-- Lỗi hạ tầng phải được phân biệt với session hết hạn, để hệ thống không âm thầm hạ cấp trạng thái bảo mật.
+- The repository is the source of truth for whether a session still exists.
+- The cookie is merely a transport for the client's session ID; a non-expired cookie does not prove the session is still valid.
+- Infrastructure failures must be distinguished from session expiration so the system never silently degrades its security state.
 
-Với cách phân biệt này, Spring Session có thể xử lý an toàn các request mang cookie cũ, session đã bị xóa hoặc ID không tìm thấy, đồng thời giúp đội vận hành xác định đúng nguyên nhân khi người dùng gặp lỗi đăng nhập.
+With these distinctions, Spring Session can safely handle requests carrying stale cookies, deleted sessions, or missing IDs, while helping operations teams pinpoint root causes when users encounter login errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Spring Session — HttpSessionIdResolver API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/HttpSessionIdResolver.html)
 - [CookieHttpSessionIdResolver Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/CookieHttpSessionIdResolver.html)
 - [DefaultCookieSerializer Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/DefaultCookieSerializer.html)
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
-

@@ -1,25 +1,25 @@
-# Ước lượng kích thước nhóm dữ liệu theo tốc độ ghi
+# Estimating Time-Bucket Size Based on Write Rate
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **time bucket**, **partition**, **partition key**, **clustering key**, sharding và cách các khái niệm này liên quan tới dữ liệu chuỗi thời gian trong Apache Cassandra.
-- Tính số hàng trong một partition từ tốc độ ghi trên **một stream**, số giây trong bucket và số shard; phân biệt tốc độ trung bình, giờ cao điểm và burst.
-- Ước lượng dung lượng logic/on-disk bằng kích thước row đo được, metadata, compression, hệ số dự phòng; không coi một kích thước partition mục tiêu là giới hạn chính thức của Cassandra.
-- Tính thời gian bucket phù hợp với ngân sách kích thước và giới hạn tải, đồng thời hiểu khi nào bucket thời gian **không** giải quyết hot partition.
-- Phân biệt dung lượng một bucket, tổng dung lượng retained data, replication factor, overhead compaction/repair và dung lượng cần cấp phát.
-- Thiết kế bảng time-series theo truy vấn với partition key `((tenant_id, device_id, bucket_start), event_time, event_id)` và clustering order.
-- Kết hợp TTL, TWCS, xử lý sự kiện trễ, late writes, timestamp, paging, read amplification và Spring Data Cassandra vào quyết định sizing.
-- Tạo worksheet dự báo, kiểm tra bằng số đo thực, rồi điều chỉnh bucket/shard an toàn khi tốc độ ghi hoặc độ rộng dữ liệu thay đổi.
+- Explain **time buckets**, **partitions**, **partition keys**, **clustering keys**, sharding, and how they relate to time-series data in Apache Cassandra.
+- Compute the row count in a partition from the write rate of **a single stream**, bucket duration in seconds, and shard count; distinguish average rates, peak hours, and bursts.
+- Estimate logical/on-disk storage using measured row sizes, metadata, compression, and headroom factors; never mistake a target partition size for an official hard limit of Cassandra.
+- Calculate a bucket duration that fits your size budget and load limits, while understanding when time bucketing **does not** solve hot partitions.
+- Separate single-bucket capacity, total retained data capacity, replication factor, compaction/repair overhead, and disk provisioning needs.
+- Design a query-driven time-series table with partition key `((tenant_id, device_id, bucket_start), event_time, event_id)` and clustering order.
+- Factor TTL, TWCS, late-event handling, late writes, timestamps, paging, read amplification, and Spring Data Cassandra into sizing decisions.
+- Build a forecasting worksheet, validate against real measurements, and safely adjust buckets/shards when write rates or row widths change.
 
-Bài nằm trong chương **Dữ liệu thời gian** của **SPRING_DATA_CASSANDRA**. Mô-đun học cách truy cập Apache Cassandra qua Spring Data Cassandra entity mapping, repository, `CassandraTemplate` và CQL, đồng thời thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng trong hệ phân tán. Với Cassandra, đưa bucket vào partition key là **quyết định phân bố dữ liệu**, không chỉ là định dạng thời gian.
+This lesson is in the **Time-Series Data** chapter of **SPRING_DATA_CASSANDRA**. The module covers accessing Apache Cassandra via Spring Data Cassandra entity mapping, repositories, `CassandraTemplate`, and CQL, alongside query-driven table design, partition keys, consistency, paging, and performance control in distributed systems. In Cassandra, placing a bucket in the partition key is a **data distribution decision**, not just a timestamp format.
 
-> **Nguyên tắc:** Sizing phải bắt đầu bằng **tốc độ ghi của một logical stream/partition**, không nhầm tốc độ ghi toàn cluster với tốc độ ghi của một partition. Công thức là phương án sàng lọc ban đầu; muốn vận hành cần đo kích thước hàng/partition, phân bố tải và p95/p99 thực tế.
+> **Principle:** Sizing must start with **the write rate of a single logical stream/partition**, never confusing cluster-wide write rate with per-partition write rate. Formulas are an initial screening step; operating safely requires measuring actual row/partition sizes, load skew, and p95/p99 latency.
 
-## 1. Bài toán time-series: khi một partition tăng không giới hạn
+## 1. The Time-Series Problem: When One Partition Grows Unbounded
 
-Giả sử hệ thống IoT có các event:
+Suppose an IoT system receives events like:
 
 ~~~json
 {
@@ -33,9 +33,9 @@ Giả sử hệ thống IoT có các event:
 }
 ~~~
 
-Các đường đọc chính là: lấy **50 mẫu mới nhất** của một thiết bị; tìm các mẫu trong khoảng 10:00–11:00; giữ dữ liệu 7–30 ngày; hỗ trợ một số cảm biến có tốc độ ghi vượt xa mức bình thường.
+The primary read paths are: fetch the **50 latest samples** of a device; retrieve samples within 10:00–11:00; retain data for 7–30 days; and support certain sensors writing far faster than normal.
 
-Một bảng ngây thơ:
+A naive table:
 
 ~~~sql
 CREATE TABLE readings_by_device_unbounded (
@@ -52,11 +52,11 @@ CREATE TABLE readings_by_device_unbounded (
 );
 ~~~
 
-Với khóa `(tenant_id, device_id)`, mọi event của thiết bị nằm trong **một partition**. Khi dữ liệu tăng lâu ngày, partition quá rộng có thể ảnh hưởng đường đọc, compaction, repair, streaming và quản lý tombstone. Xóa một phần dữ liệu bằng TTL không tự bảo đảm partition trên đĩa lập tức nhỏ trở lại.
+With key `(tenant_id, device_id)`, every event for a device lives in **one partition**. As data accumulates over time, overly wide partitions impact reads, compaction, repair, streaming, and tombstone management. Expiring partial data via TTL does not guarantee the partition on disk immediately shrinks.
 
-### 1.1. Đưa bucket vào partition key
+### 1.1. Adding the Bucket to the Partition Key
 
-Thay bằng:
+Replace with:
 
 ~~~sql
 CREATE TABLE readings_by_device_bucket (
@@ -78,40 +78,40 @@ CREATE TABLE readings_by_device_bucket (
 );
 ~~~
 
-Mỗi `(tenant_id, device_id, bucket_start)` là **một partition khác nhau**. Trong partition, dữ liệu được sắp theo `event_time` và `event_id` giảm dần, phù hợp lấy mẫu gần nhất khi đã biết bucket.
+Each `(tenant_id, device_id, bucket_start)` is **a distinct partition**. Within the partition, rows are ordered descending by `event_time` and `event_id`, suited to fetching recent samples once the bucket is known.
 
-Nếu `bucket_start` chỉ là **cột thường** mà không có trong partition key, nó không chia partition. Nếu muốn chia đồng thời một bucket thành nhiều partition, cần thêm `shard_id` vào **partition key**, kèm cơ chế định tuyến/merge.
+If `bucket_start` is only a **regular column** outside the partition key, it does not split partitions. To split a single bucket concurrently across multiple partitions, add `shard_id` to the **partition key** along with routing/merge logic.
 
-### 1.2. Query quyết định mô hình
+### 1.2. Queries Drive the Model
 
-| Đường đọc | Thiết kế phù hợp |
+| Read Path | Suitable Design |
 | --- | --- |
-| Mẫu mới nhất của thiết bị | Đọc bucket hiện tại, khi thiếu thì lùi về bucket trước |
-| Lịch sử một thiết bị trong khoảng thời gian | Xác định các bucket giao với khoảng, query trong từng partition |
-| Dashboard tổng của hàng nghìn thiết bị | Bảng aggregate/read model riêng, không quét toàn bảng sự kiện |
-| Tra cứu event ID khi chỉ biết ID | Bảng lookup theo ID hoặc đường truy cập riêng |
-| Lịch sử có nhiều shards/bucket | Hợp nhất, sắp xếp và giữ cursor theo nguồn ở tầng ứng dụng |
+| Latest samples of a device | Read current bucket; if short, step back to prior buckets |
+| Device history over a time range | Identify overlapping buckets, query each partition |
+| Fleet-wide dashboard of thousands of devices | Separate aggregate/read model table; never scan the entire event table |
+| Event lookup when only ID is known | Lookup table by ID or dedicated access path |
+| History spanning multiple shards/buckets | Merge, sort, and maintain per-source cursors in the application layer |
 
-Bucket quá lớn có nguy cơ wide partition; bucket quá nhỏ khiến đọc một giờ phải mở rất nhiều partitions. **Chọn bucket đồng thời theo ghi và đọc**.
+Too large a bucket risks wide partitions; too small a bucket forces a one-hour read to open excessive partitions. **Choose bucket size based on both writes and reads**.
 
-## 2. Các đại lượng và công thức sizing
+## 2. Quantities and Sizing Formulas
 
-| Ký hiệu | Đơn vị | Ý nghĩa |
+| Symbol | Unit | Meaning |
 | --- | --- | --- |
-| `λ_stream` | event/giây | Tốc độ ghi của **một device/stream** |
-| `λ_peak` | event/giây | Tốc độ đỉnh của stream trong khoảng cần bảo vệ |
-| `T` | giây | Độ dài một time bucket |
-| `K` | partition/bucket | Số shard đang nhận ghi cho stream trong bucket |
-| `S_row` | byte/row | Kích thước row logic hoặc on-disk, phải ghi rõ loại |
-| `F` | hệ số | Hệ số dự phòng/ước lượng do nhóm hiệu chỉnh bằng đo đạc |
-| `N_p` | row/partition | Số row dự kiến một partition |
-| `B_p` | byte/partition | Dung lượng dự kiến của một partition |
-| `RF` | số bản sao | Replication factor trong topology cụ thể |
-| `R` | ngày | Thời gian lưu dữ liệu |
+| `λ_stream` | events/second | Write rate of **one device/stream** |
+| `λ_peak` | events/second | Peak rate of the stream over the window to protect |
+| `T` | seconds | Duration of one time bucket |
+| `K` | partitions/bucket | Number of shards receiving writes for the stream in a bucket |
+| `S_row` | bytes/row | Logical or on-disk row size (must specify which) |
+| `F` | factor | Overhead/planning factor calibrated by measurement |
+| `N_p` | rows/partition | Expected rows per partition |
+| `B_p` | bytes/partition | Expected size of one partition |
+| `RF` | replicas | Replication factor in the target topology |
+| `R` | days | Data retention duration |
 
-### 2.1. Công thức số hàng
+### 2.1. Row Count Formulas
 
-Với routing đồng đều vào `K` shard:
+Assuming uniform routing across `K` shards:
 
 \[
 N_{\text{bucket}} \approx \lambda_{\text{stream}}\times T
@@ -122,14 +122,14 @@ N_{\text{partition}} \approx
 \frac{\lambda_{\text{stream}}\times T}{K}
 \]
 
-Đối với đỉnh tải:
+At peak load:
 
 \[
 N_{\text{partition,peak}} \approx
 \frac{\lambda_{\text{peak}}\times T}{K}
 \]
 
-Diễn giải:
+In code terms:
 
 ~~~text
 rowsPerBucket = eventsPerSecondPerStream * secondsPerBucket
@@ -138,17 +138,17 @@ peakRowsPerPartition = peakEventsPerSecond * secondsPerBucket
                        / shardCount
 ~~~
 
-**Điều kiện:** Phép chia cho `K` chỉ đáng tin khi sharding thực tế cân bằng. Nếu một shard nhận 70% traffic, kích thước partition nóng có thể lớn hơn dự báo chia đều nhiều lần. Nên thống kê shard có p95/p99 write count cao nhất.
+**Condition:** Dividing by `K` is only reliable if sharding is balanced in practice. If one shard receives 70% of traffic, the hot partition can be several times larger than an even-split estimate. Always track the shard with the highest p95/p99 write count.
 
-### 2.2. Công thức dung lượng
+### 2.2. Storage Size Formulas
 
-Nếu đo `S_on_disk` là kích thước trung bình hiệu dụng của một row trên đĩa:
+If `S_on_disk` is measured as the effective average on-disk size per row:
 
 \[
 B_p \approx N_p\times S_{\text{on-disk}}
 \]
 
-Nếu `S_row` chỉ là payload/ước lượng logic:
+If `S_row` is only a logical payload estimate:
 
 \[
 B_{\text{planning,peak}}\approx
@@ -156,128 +156,128 @@ B_{\text{planning,peak}}\approx
 \times S_{\text{logical row}}\times F
 \]
 
-`F` **không phải hằng số do Cassandra quy định**. Metadata per cell, số cột, kích thước key, compression, độ rộng UDT/collection, tombstone và sự biến thiên của payload đều ảnh hưởng. Compression có thể làm on-disk bytes nhỏ hơn logical bytes, trong khi overhead/tombstone có thể làm nó lớn hơn. Sizing production phải đo row/partition thật để chọn `F`.
+`F` **is not a constant specified by Cassandra**. Per-cell metadata, column counts, key sizes, compression, UDT/collection widths, tombstones, and payload variance all affect it. Compression can make on-disk bytes smaller than logical bytes, while metadata overhead and tombstones can make them larger. Production sizing must measure real rows/partitions to calibrate `F`.
 
-Đặc biệt, cần phân biệt:
+Specifically, distinguish between:
 
-- **Logical payload bytes** trong ứng dụng.
-- **Bytes của một partition đã đo** tại thời điểm kiểm tra.
-- **SSTable disk footprint** có thể chứa dữ liệu cũ/tombstone/overhead.
-- **Transient disk usage** trong flush/compaction/repair/streaming.
-- **Replicated bytes** của toàn bộ DC/cluster.
+- **Logical payload bytes** in the application.
+- **Measured bytes of a partition** at inspection time.
+- **SSTable disk footprint**, which can contain older versions/tombstones/overhead.
+- **Transient disk usage** during flushes/compaction/repair/streaming.
+- **Replicated bytes** across the entire DC/cluster.
 
-### 2.3. Quy đổi bucket
+### 2.3. Bucket Conversions
 
-| Khoảng bucket | `T` (giây) | Bucket/ngày |
+| Bucket Interval | `T` (seconds) | Buckets/day |
 | --- | ---: | ---: |
-| 10 giây | 10 | 8.640 |
-| 30 giây | 30 | 2.880 |
-| 1 phút | 60 | 1.440 |
-| 2 phút | 120 | 720 |
-| 5 phút | 300 | 288 |
-| 15 phút | 900 | 96 |
-| 1 giờ | 3.600 | 24 |
-| 1 ngày UTC | 86.400 | 1 |
+| 10 seconds | 10 | 8,640 |
+| 30 seconds | 30 | 2,880 |
+| 1 minute | 60 | 1,440 |
+| 2 minutes | 120 | 720 |
+| 5 minutes | 300 | 288 |
+| 15 minutes | 900 | 96 |
+| 1 hour | 3,600 | 24 |
+| 1 UTC day | 86,400 | 1 |
 
-Bucket “một tháng” có độ dài thay đổi theo lịch. Bucket theo **ngày địa phương** có thể bị ảnh hưởng bởi daylight saving time ở một số timezone; để sizing theo giây cố định, dùng UTC bucket hoặc định nghĩa rõ contract.
+A “one-month” bucket varies in length by calendar month. Buckets by **local day** can be affected by daylight saving time in some timezones; for fixed-second sizing, use UTC buckets or define an explicit contract.
 
-## 3. Ví dụ cụ thể: thiết bị gửi 120 event/giây
+## 3. Concrete Example: A Device Sending 120 Events/Second
 
-Giả sử một stream có:
+Suppose a stream has:
 
 ~~~text
-Average rate/device:     120 event/giây
-Peak rate/device:        360 event/giây (3x)
-Estimated logical row:   420 byte
-Planning factor F:       1,5 (giả định minh họa)
+Average rate/device:     120 events/second
+Peak rate/device:        360 events/second (3x)
+Estimated logical row:   420 bytes
+Planning factor F:       1.5 (illustrative assumption)
 Shard count K:           1
-Target planning size:    16.000.000 byte/partition
+Target planning size:    16,000,000 bytes/partition
 ~~~
 
-**16 MB chỉ là mục tiêu giả định của một dự án**, không phải ngưỡng tối đa phổ quát của Apache Cassandra. Phải định nghĩa target bằng benchmark, nhu cầu đọc, GC/I/O, repair/compaction, cấu hình và kiến trúc thật.
+**16 MB is only an illustrative project target**, not a universal maximum of Apache Cassandra. Define your target via benchmarks, read requirements, GC/I/O, repair/compaction, configuration, and real architecture.
 
-### 3.1. Bucket 10 phút
+### 3.1. 10-Minute Bucket
 
-`T = 600` giây:
+`T = 600` seconds:
 
 ~~~text
-Average rows = 120 * 600 = 72.000
-Peak rows    = 360 * 600 = 216.000
+Average rows = 120 * 600 = 72,000
+Peak rows    = 360 * 600 = 216,000
 
-Average logical bytes = 72.000 * 420 = 30.240.000 B (~30,24 MB)
-Peak logical bytes    = 216.000 * 420 = 90.720.000 B (~90,72 MB)
-Peak planned bytes    = 90.720.000 * 1,5
-                      = 136.080.000 B (~136,08 MB)
+Average logical bytes = 72,000 * 420 = 30,240,000 B (~30.24 MB)
+Peak logical bytes    = 216,000 * 420 = 90,720,000 B (~90.72 MB)
+Peak planned bytes    = 90,720,000 * 1.5
+                      = 136,080,000 B (~136.08 MB)
 ~~~
 
-Bucket 10 phút vượt mục tiêu ví dụ; không hợp với ngân sách 16 MB nếu thực sự có peak như giả định.
+The 10-minute bucket exceeds the example target; it does not fit a 16 MB budget under the assumed peak.
 
-### 3.2. Bucket 2 phút
+### 3.2. 2-Minute Bucket
 
-`T = 120` giây:
+`T = 120` seconds:
 
 ~~~text
-Average rows = 120 * 120 = 14.400
-Peak rows    = 360 * 120 = 43.200
+Average rows = 120 * 120 = 14,400
+Peak rows    = 360 * 120 = 43,200
 
-Average planned bytes = 14.400 * 420 * 1,5
-                      = 9.072.000 B (~9,07 MB)
-Peak planned bytes    = 43.200 * 420 * 1,5
-                      = 27.216.000 B (~27,22 MB)
+Average planned bytes = 14,400 * 420 * 1.5
+                      = 9,072,000 B (~9.07 MB)
+Peak planned bytes    = 43,200 * 420 * 1.5
+                      = 27,216,000 B (~27.22 MB)
 ~~~
 
-Theo trung bình bucket 2 phút có vẻ đủ, nhưng ở peak nó vượt mục tiêu. **Chỉ dùng write-rate trung bình là một lỗi sizing thường gặp.**
+On average, the 2-minute bucket looks sufficient, yet at peak it breaches the target. **Sizing solely on average write rate is a common sizing mistake.**
 
-### 3.3. Bucket 1 phút
+### 3.3. 1-Minute Bucket
 
-`T = 60` giây:
+`T = 60` seconds:
 
 ~~~text
-Average rows = 120 * 60 = 7.200
-Peak rows    = 360 * 60 = 21.600
+Average rows = 120 * 60 = 7,200
+Peak rows    = 360 * 60 = 21,600
 
-Average planned bytes = 7.200 * 420 * 1,5
-                      = 4.536.000 B (~4,54 MB)
-Peak planned bytes    = 21.600 * 420 * 1,5
-                      = 13.608.000 B (~13,61 MB)
+Average planned bytes = 7,200 * 420 * 1.5
+                      = 4,536,000 B (~4.54 MB)
+Peak planned bytes    = 21,600 * 420 * 1.5
+                      = 13,608,000 B (~13.61 MB)
 ~~~
 
-Theo các **giả định** trên, bucket 1 phút thỏa target 16 MB. Nhưng đó mới là ứng viên thử nghiệm: burst thực tế có thể cao hơn 3x, row p99 có thể rộng hơn, và 360 writes/s vào **cùng một partition** có thể tạo hotspot.
+Under the **assumptions** above, the 1-minute bucket stays within the 16 MB target. However, this is only a test candidate: real bursts might exceed 3x, p99 row width might be larger, and 360 writes/s into **the same partition** might still create a hotspot.
 
-### 3.4. Tính ngược độ dài bucket
+### 3.4. Solving Backwards for Bucket Duration
 
-Với mục tiêu `B_max`:
+Given target `B_max`:
 
 \[
 T_{\max}\approx\frac{B_{\max}K}
 {\lambda_{\text{peak}}\times S_{\text{logical row}}\times F}
 \]
 
-Trong ví dụ `K=1`:
+In the `K=1` example:
 
 ~~~text
-T_max = 16.000.000 / (360 * 420 * 1,5)
-      ≈ 70,55 giây
+T_max = 16,000,000 / (360 * 420 * 1.5)
+      ≈ 70.55 seconds
 ~~~
 
-Chọn 60 giây để thử, thay vì làm tròn lên 120 giây khi target được dùng như giới hạn dự báo. Có thể giảm bucket hoặc thêm shards, nhưng đổi lại làm tăng số partition phải truy vấn.
+Choose 60 seconds to test, rather than rounding up to 120 seconds when the target acts as a planning ceiling. You can shrink the bucket or add shards, at the expense of querying more partitions.
 
-### 3.5. Bốn kiểu bất định của phép tính
+### 3.5. Four Sources of Calculation Uncertainty
 
-1. **Peak window:** Số đo peak một phút khác burst peak trong một giây; bucket có thể hứng burst lệch phân bố.
-2. **Row width:** Payload 420 byte trung bình không bảo vệ trước giá trị 5 KB p99, collection lớn hoặc fields tùy chọn.
-3. **Hot key:** Dung lượng 13 MB không chứng minh 360 writes/s trên partition đáp ứng p99.
-4. **Read pattern:** 60 buckets/giờ có thể làm API đọc một giờ tốn nhiều round-trip so với 6 buckets/giờ.
+1. **Peak window:** A 1-minute peak rate differs from a 1-second burst peak; a bucket may absorb uneven burst distributions.
+2. **Row width:** A 420-byte mean payload does not guard against 5 KB p99 values, large collections, or optional fields.
+3. **Hot keys:** A 13 MB partition size does not prove 360 writes/s on one partition meets p99 latency.
+4. **Read pattern:** 60 buckets/hour makes a one-hour read take many more round-trips than 6 buckets/hour.
 
-## 4. Kích thước partition không đồng nghĩa throughput partition
+## 4. Partition Size Is Not Partition Throughput
 
-Hai partition cùng 10 MB nhưng một partition tích lũy 10 MB trong 24 giờ, partition khác tích lũy chỉ trong 20 giây sẽ có tải ghi rất khác nhau.
+Two 10 MB partitions—one accumulating 10 MB over 24 hours and the other accumulating 10 MB in 20 seconds—impose drastically different write loads.
 
-### 4.1. Time bucket không chia concurrent writes
+### 4.1. Time Buckets Do Not Split Concurrent Writes
 
-Với khóa `(tenant_id, device_id, bucket_start)`, mọi event của thiết bị tại 10:05 vẫn ghi vào **bucket đang hoạt động**. Khi sang 10:06, ghi chuyển sang partition tiếp theo; partition 10:05 không được chia nhỏ trong thời gian nó còn active.
+With key `(tenant_id, device_id, bucket_start)`, every event for the device at 10:05 still hits **the active bucket**. When 10:06 arrives, writes shift to the next partition; the 10:05 partition is never split while it is active.
 
-Muốn phân phối **đồng thời**, cần thêm shard:
+To distribute **concurrent** load, add shards:
 
 ~~~sql
 PRIMARY KEY (
@@ -286,25 +286,25 @@ PRIMARY KEY (
 )
 ~~~
 
-và routing shard được kiểm chứng bằng metrics. Nếu đã có hàng trăm nghìn device, mỗi device chậm, việc thêm shards có thể chỉ làm số partition và công việc đọc tăng mà không cải thiện throughput.
+with shard routing verified by metrics. If there are already hundreds of thousands of slow devices, adding shards may only multiply partition counts and read overhead without improving throughput.
 
-### 4.2. Sharding làm đọc khó hơn
+### 4.2. Sharding Makes Reads Harder
 
-Một yêu cầu “50 sự kiện mới nhất” trên 8 shards có thể cần:
+A “50 latest events” request across 8 shards may require:
 
-1. Query một số row đầu từ **từng shard**.
-2. Merge theo `(event_time, event_id)`.
-3. Giữ tiến độ/cursor cho các shard để phân trang.
-4. Giới hạn fan-out, số query đồng thời, bytes giải mã.
-5. Kiểm soát timestamp trùng nhau, late arrivals và page boundaries.
+1. Querying top rows from **each shard**.
+2. Merging by `(event_time, event_id)`.
+3. Maintaining per-shard progress/cursors for pagination.
+4. Bounding fan-out, concurrent queries, and decoded bytes.
+5. Handling colliding timestamps, late arrivals, and page boundaries.
 
-Cassandra chỉ sắp theo clustering columns **trong một partition**, không có một global ORDER BY giữa các shards/buckets. Sharding là đánh đổi write scalability lấy read complexity.
+Cassandra only sorts by clustering columns **within a partition**; there is no global `ORDER BY` across shards/buckets. Sharding trades read complexity for write scalability.
 
-## 5. Tổng dung lượng cluster phải tính riêng
+## 5. Cluster-Wide Capacity Must Be Calculated Separately
 
-### 5.1. Logical retained data
+### 5.1. Logical Retained Data
 
-Với `λ_total` là **tốc độ ingest toàn hệ thống** và `R` ngày:
+Let `λ_total` be the **system-wide ingest rate** and `R` be retention days:
 
 \[
 N_{\text{total}} \approx \lambda_{\text{total}}\times 86\,400\times R
@@ -314,51 +314,51 @@ N_{\text{total}} \approx \lambda_{\text{total}}\times 86\,400\times R
 B_{\text{logical}}\approx N_{\text{total}}\times S_{\text{logical row}}
 \]
 
-Ví dụ có **50.000 devices**, mỗi device gửi trung bình **1 event/5 giây**:
+Suppose there are **50,000 devices**, each averaging **1 event every 5 seconds**:
 
 ~~~text
-Device rate             = 0,2 event/s
-Total rate              = 50.000 * 0,2 = 10.000 event/s
+Device rate             = 0.2 events/s
+Total rate              = 50,000 * 0.2 = 10,000 events/s
 Row logical size        = 400 B
-Retention               = 7 ngày
+Retention               = 7 days
 
-Events/day              = 10.000 * 86.400
-                        = 864.000.000 events
+Events/day              = 10,000 * 86,400
+                        = 864,000,000 events
 
-Logical bytes/day       = 864.000.000 * 400
-                        = 345.600.000.000 B (~345,6 GB)
+Logical bytes/day       = 864,000,000 * 400
+                        = 345,600,000,000 B (~345.6 GB)
 
-Logical bytes/7 days    = 2.419.200.000.000 B (~2,42 TB)
+Logical bytes/7 days    = 2,419,200,000,000 B (~2.42 TB)
 ~~~
 
-Nhưng mỗi **partition theo device và giờ** chỉ nhận:
+Yet each **partition per device and hour** only receives:
 
 ~~~text
-0,2 * 3.600 = 720 events/giờ/device
-720 * 400 = 288.000 B (~0,288 MB logical/partition)
+0.2 * 3,600 = 720 events/hour/device
+720 * 400 = 288,000 B (~0.288 MB logical/partition)
 ~~~
 
-Nếu nhầm 10.000 events/s của toàn cluster là 10.000 events/s của **một device**, ước lượng partition sẽ sai hàng chục nghìn lần.
+Confusing 10,000 cluster-wide events/s with 10,000 events/s for **a single device** inflates partition estimates by tens of thousands of times.
 
-### 5.2. RF là hệ số nhân dung lượng vật lý, không nhân size partition logic
+### 5.2. RF Multiplies Physical Capacity, Not Logical Partition Size
 
-Trong một DC có `RF=3`, nếu tạm **bỏ qua compression/overhead**:
+In a DC with `RF=3`, temporarily **ignoring compression/overhead**:
 
 ~~~text
-Logical retained payload ~2,42 TB
-Replicated payload       ~2,42 * 3 = 7,26 TB
+Logical retained payload ~2.42 TB
+Replicated payload       ~2.42 * 3 = 7.26 TB
 ~~~
 
-Đây chưa phải dung lượng disk phải cấp. Một ước lượng tốt hơn cần đo hệ số on-disk:
+This is still not the disk capacity to provision. A better estimate uses a measured on-disk storage factor:
 
 \[
 B_{\text{replicated}}\approx
 B_{\text{logical}}\times C_{\text{storage}}\times RF
 \]
 
-`C_storage` là tỷ lệ on-disk bytes mỗi replica so với logical payload, có thể lớn hoặc nhỏ hơn 1. Cần cộng dự phòng cho flush/compaction/repair, snapshots, dữ liệu TTL chưa được dọn và node failure/streaming. Không có hệ số mặc định đúng cho mọi cụm.
+`C_storage` is the ratio of on-disk bytes per replica to logical payload, which can be above or below 1. Add headroom for flush/compaction/repair, snapshots, uncompacted expired TTL data, and node failures/streaming. There is no universal default multiplier valid for every cluster.
 
-### 5.3. Partition sizing khác capacity sizing
+### 5.3. Partition Sizing vs. Capacity Sizing
 
 ~~~text
 Partition sizing:
@@ -373,12 +373,12 @@ Query sizing:
   + network/serialization and concurrency
 ~~~
 
-Một quyết định bucket tốt phải thỏa **cả ba** góc nhìn.
+A sound bucket decision must satisfy **all three** perspectives.
 
 
-## 6. Thiết kế bảng time-series theo partition key và bucket
+## 6. Designing the Time-Series Table with Partition Key and Bucket
 
-Với access pattern “50 sự kiện mới nhất của một thiết bị”, dùng:
+For the “50 latest events of a device” access pattern, use:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -406,9 +406,9 @@ CREATE TABLE IF NOT EXISTS telemetry.readings_by_device_bucket (
 );
 ~~~
 
-`dc1` và RF=3 chỉ là ví dụ, phải thay bằng topology thật. Mỗi `(tenant_id, device_id, bucket_start)` là một partition; `event_time, event_id` tạo thứ tự bên trong partition.
+`dc1` and `RF=3` are examples; substitute your real topology. Each `(tenant_id, device_id, bucket_start)` is one partition; `event_time, event_id` orders rows inside that partition.
 
-### 6.1. Truy vấn có đầy đủ partition key
+### 6.1. Querying with the Full Partition Key
 
 ~~~sql
 SELECT event_time, event_id, temperature, humidity
@@ -419,7 +419,7 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Với một khoảng trong cùng bucket:
+For a range within the same bucket:
 
 ~~~sql
 SELECT event_time, event_id, temperature
@@ -431,13 +431,13 @@ WHERE tenant_id = ?
   AND event_time < ?;
 ~~~
 
-Nếu khoảng cắt qua nhiều bucket, service phải tính từng bucket, query riêng và merge theo timestamp. Cassandra không tự có global `ORDER BY` giữa các partitions. Nếu cần 50 event mới nhất mà bucket hiện tại chưa đủ, lùi tiếp bucket cũ thay vì quét toàn bảng.
+If a range crosses multiple buckets, the service must compute each bucket, query them individually, and merge by timestamp. Cassandra has no automatic global `ORDER BY` across partitions. If fetching the 50 latest events and the current bucket lacks enough rows, step back into older buckets instead of scanning the whole table.
 
-### 6.2. Cần event_id bên cạnh event_time
+### 6.2. `event_id` Is Needed Alongside `event_time`
 
-Cột CQL `timestamp` giữ độ phân giải **milliseconds**. Nhiều event có thể cùng một millisecond; nếu chỉ `event_time` là clustering key thì primary key trùng và có thể upsert lên cùng row. `event_id` là tie-breaker để row khác nhau không đè nhau và để cursor có thứ tự xác định. Nếu retry tạo UUID khác cho cùng event logic, vẫn có nguy cơ lưu duplicate; ID phải ổn định khi nguồn hỗ trợ.
+CQL `timestamp` holds **millisecond** resolution. Multiple events can fall in the same millisecond; if `event_time` were the sole clustering key, primary keys would collide and overwrite the same row. `event_id` acts as a tie-breaker so distinct rows do not overwrite one another and cursors retain deterministic ordering. If retries generate a new UUID for the same logical event, duplicates can still be stored; keep the ID stable when supported by the source.
 
-## 7. Tính bucket_start ổn định bằng Java
+## 7. Computing `bucket_start` Deterministically in Java
 
 ~~~java
 import java.time.Instant;
@@ -477,68 +477,68 @@ Instant hour = BucketTime.start(t, 3600L);
 // 2026-11-25T10:00:00Z
 ~~~
 
-`Math.floorDiv` giúp xử lý đúng thời điểm âm trước Unix epoch, `Math.multiplyExact` phát hiện overflow. Mọi writer/reader phải dùng cùng thuật toán bucket, timezone và version; khi đổi độ dài bucket, dữ liệu ở khóa cũ **không tự di chuyển**.
+`Math.floorDiv` handles negative pre-Unix-epoch timestamps properly, and `Math.multiplyExact` catches overflow. Every writer and reader must share the exact same bucketing algorithm, timezone, and version; when bucket duration changes, data under old keys **does not relocate automatically**.
 
-### 7.1. Event time hay ingest time?
+### 7.1. Event Time or Ingest Time?
 
 ~~~text
 eventTime = 10:00:15 UTC
-ingestTime = 10:04:10 UTC (đến trễ)
+ingestTime = 10:04:10 UTC (arrived late)
 ~~~
 
-Nếu bucket theo `eventTime`, lịch sử theo thời điểm xảy ra dễ truy vấn nhưng late event ghi vào partition cũ, có thể làm phức tạp TTL/TWCS. Nếu bucket theo `ingestTime`, ghi thường theo thứ tự nhận nhưng query theo event time cần biết khoảng chênh lệch hoặc read model riêng. Định nghĩa lateness SLA và quy tắc xử lý backfill.
+Bucketing by `eventTime` makes occurrence-time history easy to query, though late events write into older partitions and can complicate TTL/TWCS. Bucketing by `ingestTime` writes mostly in receive order, yet event-time queries must account for lag or use a separate read model. Define a lateness SLA and backfill handling rules.
 
-### 7.2. Tránh nhầm millis và micros
+### 7.2. Avoid Confusing Milliseconds and Microseconds
 
-CQL `timestamp` lưu epoch milliseconds; `USING TIMESTAMP` và `WRITETIME` của mutation dùng epoch microseconds. Nếu lấy micros đưa vào `Instant.ofEpochMilli`, bucket có thể nằm rất xa tương lai.
+CQL `timestamp` stores epoch milliseconds; mutation `USING TIMESTAMP` and `WRITETIME` use epoch microseconds. Passing microseconds into `Instant.ofEpochMilli` pushes the bucket far into the future.
 
 ~~~java
-// SAI nếu writeTimeMicros là microseconds:
+// WRONG if writeTimeMicros is in microseconds:
 Instant wrong = Instant.ofEpochMilli(writeTimeMicros);
 
-// Đổi microseconds đúng sang Instant:
+// Correctly convert microseconds to Instant:
 Instant correct = Instant.ofEpochSecond(
     Math.floorDiv(writeTimeMicros, 1_000_000L),
     Math.floorMod(writeTimeMicros, 1_000_000L) * 1_000L
 );
 ~~~
 
-Một bucket sai là sai **địa chỉ partition**, không chỉ sai ngày trong giao diện.
+A wrong bucket corrupts the **partition address**, not merely a date string in the UI.
 
-## 8. Bucket quá ngắn cũng gây chi phí đọc
+## 8. Overly Short Buckets Also Create Read Costs
 
-| Time bucket | Partition/giờ/device | Nhận xét |
+| Time Bucket | Partitions/hour/device | Notes |
 | --- | ---: | --- |
-| 10 giây | 360 | Row/partition nhỏ, read fan-out lớn |
-| 1 phút | 60 | Phù hợp một số stream nhanh, read range dài tốn query |
-| 5 phút | 12 | Giảm fan-out, size tăng |
-| 15 phút | 4 | Thuận lợi đọc, có thể vượt target size |
-| 1 giờ | 1 | Dễ query một giờ, có nguy cơ wide/hot partition |
+| 10 seconds | 360 | Tiny rows/partition, heavy read fan-out |
+| 1 minute | 60 | Suits some fast streams; long-range reads cost many queries |
+| 5 minutes | 12 | Less fan-out, larger partitions |
+| 15 minutes | 4 | Friendly for reads, may exceed target size |
+| 1 hour | 1 | Easy 1-hour queries, risk of wide/hot partitions |
 
-Mục tiêu sizing nên kiểm tra đồng thời **bytes/partition**, **rows/partition**, **writes/s của hot partition** và **p99 khi đọc số bucket/shard thật**. Không coi một ngưỡng byte bất kỳ là tiêu chuẩn cố định của Cassandra.
+Sizing targets should check **bytes/partition**, **rows/partition**, **writes/s on hot partitions**, and **p99 when reading realistic buckets/shards** together. Never treat an arbitrary byte threshold as a fixed Cassandra standard.
 
-Một stream có event mỗi phút và bucket một phút tạo khoảng **43.200 partition trong 30 ngày**. Nếu có 50.000 devices hoạt động như vậy, có thể là **2,16 tỷ logical partitions** trước replication. Vì vậy thiết bị chậm có thể phù hợp bucket giờ/ngày, thiết bị nhanh mới cần bucket phút hoặc shards. Khi dùng nhiều tiers, ứng dụng phải biết policy/phiên bản bucket của dữ liệu cũ.
+A stream emitting one event per minute with a 1-minute bucket creates about **43,200 partitions in 30 days**. With 50,000 such devices, that yields **2.16 billion logical partitions** before replication. Thus, slow devices suit hourly/daily buckets, while fast devices need minute buckets or shards. When using multiple tiers, the application must know the historical bucket policy/version for older data.
 
-**Đo peak theo cửa sổ:** peak một giây, một phút và một giờ không tương đương. Tốt nhất đo số event tối đa/p95/p99 rơi vào **cửa sổ T thực sự** thay vì nhân peak một giây ngắn ngủi với thời gian một giờ hoặc bỏ qua burst bằng average toàn ngày.
+**Measure peak per window:** 1-second, 1-minute, and 1-hour peaks are not equivalent. Measure the actual max/p95/p99 events landing within **the real window `T`**, rather than multiplying a brief 1-second spike by an hour or smoothing away bursts with a full-day mean.
 
-## 9. TTL và retention
+## 9. TTL and Retention
 
-Ví dụ giữ dữ liệu bảy ngày:
+Example retaining data for seven days:
 
 ~~~sql
 ALTER TABLE telemetry.readings_by_device_bucket
 WITH default_time_to_live = 604800;
 ~~~
 
-TTL đo bằng **giây**. Nó không phải lệnh “đến cuối ngày thứ bảy thì xóa ngay cả partition”. Khi hết hạn, row/cell có thể để lại tombstones; compaction, repair và snapshots quyết định khi nào bytes vật lý được thu hồi.
+TTL is measured in **seconds**. It is not a command saying “at the end of day seven, delete the entire partition at once”. On expiration, rows/cells leave tombstones; compaction, repairs, and snapshots determine when physical bytes are reclaimed.
 
-Nếu một event xảy ra **sáu ngày trước** nhưng mới được ingest hôm nay, TTL bảy ngày tính từ ghi có thể làm event sống tới **13 ngày kể từ event time**. Nếu hợp đồng retention tính theo event time, phải tính TTL còn lại hoặc loại/archive event đã quá hạn. TTL không tự trùng với ranh giới bucket.
+If an event occurred **six days ago** but is ingested today, a seven-day write-based TTL can keep it alive until **13 days after event time**. If the retention contract is based on event time, compute the remaining TTL or drop/archive expired events. TTLs do not automatically align with bucket boundaries.
 
-Giảm `gc_grace_seconds` bừa để thu hồi đĩa nhanh có thể gây rủi ro tombstone/repair. Capacity plan phải tính dữ liệu hết hạn chưa compact, backup và transient disk footprint.
+Blindly lowering `gc_grace_seconds` to reclaim disk faster creates tombstone/repair resurrection risks. Capacity plans must account for expired uncompacted data, backups, and transient disk footprint.
 
-## 10. TWCS không phải time bucket trong primary key
+## 10. TWCS Is Not a Primary Key Time Bucket
 
-TimeWindowCompactionStrategy (TWCS) nhóm SSTables theo các cửa sổ compaction, không tạo partitions, không tự tính `bucket_start`.
+TimeWindowCompactionStrategy (TWCS) groups SSTables into compaction windows; it does not create partitions or compute `bucket_start`.
 
 ~~~sql
 ALTER TABLE telemetry.readings_by_device_bucket
@@ -549,36 +549,36 @@ WITH compaction = {
 };
 ~~~
 
-Một table có bucket **một phút** có thể dùng TWCS window **một ngày**. Hai “cửa sổ” cần tối ưu độc lập dựa trên retention, số SSTables, flush, TTL, late arrivals và I/O.
+A table using **1-minute** buckets can use a **1-day** TWCS window. The two “windows” should be tuned independently based on retention, SSTable counts, flushes, TTLs, late arrivals, and I/O.
 
-TWCS có thể hữu ích cho workload gần append-only, TTL tương đối đồng đều, các SSTables có expiry gần nhau. Nhưng late/backfill ghi nhiều dữ liệu cũ xen với mới, TTL không đồng đều, timestamp tùy chỉnh và repair/compaction có thể giảm hiệu quả thu hồi dữ liệu. Không mặc định “TTL hết là disk giảm ngay” và không đổi compaction strategy trên production khi chưa benchmark.
+TWCS works well for roughly append-only workloads with uniform TTLs where SSTables expire together. However, late/backfill writes mixing old and new timestamps, mixed TTLs, custom timestamps, and repair/compaction can reduce space reclamation. Never assume “TTL expired means disk immediately drops” and never switch compaction strategies in production without benchmarking.
 
 
-## 11. Worksheet sizing cho từng nhóm thiết bị
+## 11. Sizing Worksheet per Device Tier
 
-Không nên cấp một độ dài bucket cho mọi thiết bị dựa trên average toàn fleet. Ghi lại một dòng cho mỗi nhóm nguồn ghi:
+Do not assign one bucket duration to every device from fleet-wide averages. Maintain one row per write-source tier:
 
-| Biến | Ví dụ fast-sensor | Nguồn đo |
+| Variable | Fast-Sensor Example | Measurement Source |
 | --- | --- | --- |
-| Device count | 4.000 | Inventory |
-| Average event/s/device | 120 | Ingest metrics theo key |
-| Sustained peak event/s/device | 360 | Sliding-window rates |
-| Logical bytes/row | 420 B | Event fixture |
-| Row size p95/p99 | 700 B / 1.200 B | Payload/storage sampling |
-| Bucket seconds | 60 | Phương án sizing |
+| Device count | 4,000 | Inventory |
+| Average events/s/device | 120 | Per-key ingest metrics |
+| Sustained peak events/s/device | 360 | Sliding-window rates |
+| Logical bytes/row | 420 B | Event fixtures |
+| Row size p95/p99 | 700 B / 1,200 B | Payload/storage sampling |
+| Bucket seconds | 60 | Sizing plan |
 | Shards | 1 | Routing policy |
-| Planning factor | 1,5 | Giả định cần hiệu chỉnh |
-| Target bytes/partition | 16 MB | SLO và benchmark |
-| Peak rows/partition | 21.600 | `360 × 60 / 1` |
-| Peak planned size | 13,608 MB | `21.600 × 420 × 1,5` |
-| Retention | 7 ngày | Business SLA |
-| RF/DC | 3 tại dc1 | Keyspace metadata |
-| Read pattern | Latest 50, range 1 giờ | API |
-| Late arrivals | Thường dưới 10 phút | Pipeline metrics |
+| Planning factor | 1.5 | Assumption to calibrate |
+| Target bytes/partition | 16 MB | SLO and benchmarks |
+| Peak rows/partition | 21,600 | `360 × 60 / 1` |
+| Peak planned size | 13.608 MB | `21,600 × 420 × 1.5` |
+| Retention | 7 days | Business SLA |
+| RF/DC | 3 in dc1 | Keyspace metadata |
+| Read pattern | Latest 50, 1-hour range | API |
+| Late arrivals | Usually under 10 minutes | Pipeline metrics |
 
-Phải phân biệt **dữ liệu đã đo** với **giả định**. Nếu row p99 lớn gấp ba average, thiết kế chỉ theo 420 byte có thể kém an toàn. Cần dự báo cho normal, busy, peak và tăng trưởng tương lai.
+Always distinguish **measured data** from **assumptions**. If p99 row size is 3× the mean, designing purely around 420 bytes is unsafe. Forecast normal, busy, peak, and future growth scenarios.
 
-### 11.1. Estimator Java có kiểm tra đầu vào
+### 11.1. Java Estimator with Input Validation
 
 ~~~java
 public final class BucketEstimator {
@@ -624,22 +624,22 @@ public final class BucketEstimator {
 }
 ~~~
 
-Đây là estimator **gần đúng** dùng `double` cho capacity planning, không phải phép tính kế toán byte chính xác. Với số liệu khổng lồ hoặc tính toán cần kiểm tra overflow, sử dụng `BigDecimal`/checked long và measurement trực tiếp trên môi trường Cassandra.
+This is an **approximate** capacity-planning estimator using `double`, not exact byte accounting. For huge numbers or overflow-checked arithmetic, use `BigDecimal`/checked longs and direct measurement in a Cassandra environment.
 
-### 11.2. Bốn kịch bản để kiểm soát sai số
+### 11.2. Four Scenarios to Bound Error
 
-1. **Normal:** average event rate và mean payload.
-2. **Busy:** p95 rate theo cửa sổ bucket + payload p95.
-3. **Incident/peak:** burst kéo dài, payload p99, replica chậm.
-4. **Growth:** thiết bị tăng số lượng, tăng retention, đổi schema/field.
+1. **Normal:** average event rate and mean payload.
+2. **Busy:** p95 bucket-window rate + p95 payload.
+3. **Incident/peak:** sustained burst, p99 payload, slow replicas.
+4. **Growth:** more devices, longer retention, schema/field expansion.
 
-Khi số lượng thiết bị tăng 20 lần nhưng tốc độ từng device không đổi, **logical volume của cluster** có thể tăng khoảng 20 lần, trong khi partition size/device/bucket không nhất thiết tăng. Khi **một device** tăng 100 lần, hotspot và partition sizing đổi ngay cả khi global QPS chưa tăng nhiều.
+When device count grows 20× at constant per-device rate, **cluster logical volume** rises ~20× while per-device/bucket partition size stays flat. When **one device** grows 100×, hotspots and partition sizing change immediately even if global QPS barely moves.
 
-## 12. Spring Data Cassandra: mapping và tính bucket trước khi ghi
+## 12. Spring Data Cassandra: Mapping and Computing Buckets Before Writing
 
-Spring Data ánh xạ entity vào bảng nhưng không tự quyết định bucket nào phù hợp. Service cần tạo khóa nhất quán từ `eventTime` hoặc `ingestTime` đã được xác minh.
+Spring Data maps entities to tables, but does not pick suitable bucket sizes. The service must compute consistent keys from verified `eventTime` or `ingestTime`.
 
-### 12.1. Entity với composite primary key
+### 12.1. Entity with Composite Primary Key
 
 ~~~java
 import java.time.Instant;
@@ -700,9 +700,9 @@ public class ReadingByDeviceBucket {
 }
 ~~~
 
-Khi dùng `@PrimaryKeyClass` để đóng gói khóa thay vì nhiều `@PrimaryKeyColumn` trực tiếp, repository ID và converter phải phù hợp với mapping thực tế. Không dùng `UUID` đơn làm toàn bộ ID nếu bảng có khóa ghép gồm tenant/device/bucket/time/event.
+When wrapping keys in a `@PrimaryKeyClass` instead of placing multiple `@PrimaryKeyColumn` fields directly, the repository ID type and converters must match the mapping. Never use a lone `UUID` as the repository ID when the table has a composite key of tenant/device/bucket/time/event.
 
-### 12.2. Service ghi đúng bucket
+### 12.2. Service Writing the Right Bucket
 
 ~~~java
 Instant eventTime = reading.getEventTime();
@@ -712,9 +712,9 @@ reading.setBucketStart(bucketStart);
 cassandraTemplate.insert(reading);
 ~~~
 
-Ví dụ giả định entity có getters/setters tương ứng. `CassandraTemplate.insert` hoặc repository `save` không tự chống duplicate event nếu retry dùng event ID hoặc bucket khác. Cần quy ước event ID ổn định và định nghĩa cách xử lý TTL/replay.
+This assumes corresponding getters/setters on the entity. `CassandraTemplate.insert` or repository `save` will not deduplicate events if retries change the event ID or bucket. Establish a stable event ID convention and define TTL/replay behavior.
 
-### 12.3. Driver 4.x khi cần chủ động consistency và timeout
+### 12.3. Driver 4.x for Explicit Consistency and Timeouts
 
 ~~~java
 PreparedStatement insert = session.prepare(
@@ -737,9 +737,9 @@ BoundStatement stmt = insert.bind(
 session.execute(stmt);
 ~~~
 
-Ví dụ dùng Java Driver 4.x với import `DefaultConsistencyLevel`, `BoundStatement`, `PreparedStatement` và `Duration` phù hợp. `LOCAL_QUORUM`/2s chỉ là thông số minh họa, cần chọn theo RF/DC/SLA. Đánh dấu idempotent đúng theo **mutation thật**: ghi cùng primary key không phải luôn an toàn khi có TTL, nhiều writer hoặc payload khác. Timeout sau mutation có kết quả không rõ; không retry bừa rồi tạo event ID mới.
+This uses Java Driver 4.x with appropriate imports for `DefaultConsistencyLevel`, `BoundStatement`, `PreparedStatement`, and `Duration`. `LOCAL_QUORUM`/2s are illustrative parameters; choose according to RF/DC/SLA. Set idempotency accurately for the **actual mutation**: writing the same primary key is not always idempotent when TTLs, multiple writers, or differing payloads are involved. A timeout leaves mutation outcome uncertain; never retry blindly with a newly generated event ID.
 
-### 12.4. Template đọc một bucket
+### 12.4. Template Reading One Bucket
 
 ~~~java
 import org.springframework.data.cassandra.core.query.Criteria;
@@ -756,21 +756,21 @@ List<ReadingByDeviceBucket> rows = cassandraTemplate.select(
 );
 ~~~
 
-Đọc nhiều buckets cần lặp partition, hợp nhất sort và quản lý cursor. `setPageSize` của driver điều khiển mỗi fetch, không tương đương `LIMIT` của CQL hay `OFFSET` ngẫu nhiên. Không dùng `PageRequest.of(100,50)` rồi giả định Cassandra tự nhảy đến trang 101.
+Reading across multiple buckets requires iterating partitions, merging sorts, and managing cursors. Driver `setPageSize` controls per-fetch chunks, not CQL `LIMIT` or random `OFFSET`. Never call `PageRequest.of(100,50)` expecting Cassandra to jump straight to page 101.
 
-## 13. Đo đạc thực tế thay vì chỉ dùng công thức
+## 13. Measuring in Practice Instead of Relying Only on Formulas
 
-Một kế hoạch staging nên nạp dữ liệu theo **phân bố thật**, không chỉ chạy đều 1 event/s:
+A staging plan should load data with **realistic distributions**, not a flat 1 event/s:
 
-1. Dùng cùng schema, compaction/compression options, TTL và row widths.
-2. Mô phỏng nhiều nhóm device: chậm, bình thường, hot, burst, late-arriving.
-3. Ghi lại rows/bucket và byte payload từ generator.
-4. Quan sát histogram partition sizes, SSTables và tombstones qua nhiều chu kỳ flush/compaction.
-5. Benchmark last-50 và range 1 giờ khi nhiều bucket/shard.
-6. So sánh `B_observed` với `B_planned`; hiệu chỉnh factor, bucket duration hoặc shard policy.
-7. Kiểm tra node/DC health, RF, consistency và p95/p99 chứ không chỉ average latency.
+1. Use the exact schema, compaction/compression options, TTLs, and row widths.
+2. Simulate diverse device groups: slow, normal, hot, bursty, and late-arriving.
+3. Log generated rows/bucket and payload bytes from the load generator.
+4. Observe partition size histograms, SSTables, and tombstones across multiple flush/compaction cycles.
+5. Benchmark latest-50 and 1-hour range reads across buckets/shards.
+6. Compare `B_observed` against `B_planned`; adjust factor, bucket duration, or shard policy.
+7. Check node/DC health, RF, consistency, and p95/p99 rather than average latency alone.
 
-### 13.1. Lệnh quan sát tham khảo
+### 13.1. Reference Observation Commands
 
 ~~~text
 nodetool tablestats telemetry.readings_by_device_bucket
@@ -778,89 +778,89 @@ nodetool tablehistograms telemetry readings_by_device_bucket
 nodetool status
 ~~~
 
-Cú pháp/metrics tùy Cassandra version. `tablestats` và `tablehistograms` hỗ trợ thông tin bảng/histogram, **không tự trả kích thước byte chính xác của một primary key tùy ý**. Không chạy `SELECT COUNT(*)` toàn bảng lớn để “đo bytes”: đó là phép đếm row có thể phải scan tốn kém, không phải phép đo kích thước.
+Syntax and metrics vary by Cassandra version. `tablestats` and `tablehistograms` provide table-level stats/histograms, **not exact byte sizes of an arbitrary primary key**. Never run `SELECT COUNT(*)` across a massive table to “measure bytes”: that is an expensive row scan, not a size measurement.
 
-Các metrics nên kết hợp:
+Combine these metrics:
 
-| Metric | Công dụng |
+| Metric | Purpose |
 | --- | --- |
-| Partition size p50/p95/p99, cực trị | Bắt wide partitions, phân bố lệch |
-| Cells/rows per partition | Bắt nhiều row nhỏ, metadata overhead |
-| Write QPS per device/shard | Bắt hot key và shard skew |
-| Read/write latency p95/p99 | Xác minh SLA thực tế |
-| SSTable count/compaction pending | Nhìn lifecycle/độ trễ dọn dữ liệu |
-| Tombstone warnings/TTL expirations | Đánh giá TTL và đọc lịch sử |
-| Disk free, GC/CPU, I/O | Capacity và backpressure |
-| Driver retry, timeout, unavailable | Xác định failure pressure |
-| Read bucket/shard fan-out | Đo hiệu quả bucket nhỏ |
+| Partition size p50/p95/p99, max | Catch wide partitions and skewed distributions |
+| Cells/rows per partition | Catch many tiny rows and metadata overhead |
+| Write QPS per device/shard | Catch hot keys and shard skew |
+| Read/write latency p95/p99 | Verify real SLAs |
+| SSTable count / compaction pending | Watch lifecycle and cleanup lag |
+| Tombstone warnings / TTL expirations | Evaluate TTLs and history reads |
+| Disk free, GC/CPU, I/O | Monitor capacity and backpressure |
+| Driver retries, timeouts, unavailable | Identify failure pressure |
+| Read bucket/shard fan-out | Measure overhead of small buckets |
 
-Không suy kích thước toàn cluster chỉ từ một node/replica khi compaction/repair đang ở các trạng thái khác nhau. Muốn đo có ý nghĩa phải quan sát nhiều node/zone và các khoảng thời gian đại diện.
+Never extrapolate cluster-wide size from a single node/replica while compaction and repair are in different states. Meaningful measurement requires observing multiple nodes/zones over representative intervals.
 
-## 14. Dấu hiệu thiết kế bucket có vấn đề
+## 14. Signs of a Broken Bucket Design
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| p99 đọc lịch sử tăng | Wide partition, tombstone hoặc quá nhiều partitions | Histogram size, fan-out và SSTables |
-| Partition p99 vượt target | Peak/payload cao hơn dự báo | Rate p99, row width, bucket length |
-| Write latency tăng ở một device | Hot active bucket | Per-device QPS, sharding benchmark |
-| Range một giờ chậm dù bucket nhỏ | Read 60–360 partitions/giờ | Count queries, bytes, concurrency |
-| Dữ liệu ở UI bị thiếu | Reader chỉ đọc bucket hiện tại | Lùi các bucket cũ, giữ cursor |
-| Cùng timestamp bị ghi đè | Thiếu event ID tie-breaker | Primary key và event identity |
-| Event trễ không tìm thấy | Event/ingest time policy khác nhau | Bucket calculation/lateness |
-| Đĩa không giảm sau TTL | Tombstone/compaction/snapshot | Disk và TWCS metrics |
-| Ngày/tháng bucket sai | Epoch ms/µs hoặc timezone | Trace input Instant và key |
-| Đổi độ dài bucket làm mất lịch sử | Reader chỉ hiểu policy mới | Version hóa/dual-read |
+| History read p99 spikes | Wide partitions, tombstones, or too many partitions | Size histograms, fan-out, and SSTables |
+| Partition p99 exceeds target | Peak rate/payload higher than forecast | p99 rate, row width, bucket duration |
+| Write latency spikes for one device | Hot active bucket | Per-device QPS, sharding benchmark |
+| One-hour range read is slow despite small buckets | Reading 60–360 partitions/hour | Query counts, bytes, concurrency |
+| UI data appears missing | Reader only queries current bucket | Walk back older buckets, retain cursor |
+| Same-timestamp rows overwritten | Missing event ID tie-breaker | Primary key and event identity |
+| Late events missing | Mismatched event/ingest-time policy | Bucket calculation / lateness handling |
+| Disk fails to shrink after TTL | Tombstones/compaction/snapshots | Disk and TWCS metrics |
+| Wrong bucket date/month | Millisecond/microsecond mix-up or timezone | Trace input `Instant` and key |
+| Bucket duration change loses history | Reader only knows new policy | Versioning / dual-read |
 
-## 15. Đổi bucket khi tốc độ ghi thay đổi
+## 15. Changing Bucket Size When Write Rates Change
 
-Ví dụ thiết bị ban đầu 0,2 event/s dùng bucket giờ; sau đó một nhóm tăng lên 200 event/s và bucket giờ vượt ngân sách. **Không** chỉ đổi hằng số `bucketSeconds=3600` sang `60` rồi kỳ vọng dữ liệu cũ vẫn đọc được.
+Suppose a device starts at 0.2 events/s using hourly buckets, then a tier jumps to 200 events/s and hourly buckets breach the budget. **Do not** merely change the constant `bucketSeconds=3600` to `60` and expect old data to remain readable.
 
-Quy trình kiểm soát:
+Controlled procedure:
 
-1. Phân loại device/tenant bị ảnh hưởng và chọn tier mới theo metrics.
-2. Version hóa bucket policy theo giai đoạn hiệu lực hoặc tạo bảng v2 nếu thay layout primary key.
-3. Writer dùng policy mới từ cutover có kiểm soát.
-4. Reader hỗ trợ cả buckets cũ và mới trong retention window.
-5. Nếu cần, backfill/dual-write có event ID ổn định, chống duplicate và đối soát.
-6. Giới hạn workload backfill, đo disk/compaction/streaming.
-7. Test đúng ranh giới cutover, late event, UTC bucket, cursor/paging.
-8. Chỉ loại bỏ đường đọc cũ khi dữ liệu cũ đã hết hạn hoặc đã migrate đầy đủ.
+1. Classify affected devices/tenants and choose the new tier from metrics.
+2. Version the bucket policy by effective time window, or create a v2 table if primary key layout changes.
+3. Have writers apply the new policy from a controlled cutover time.
+4. Have readers support both old and new buckets within the retention window.
+5. If needed, backfill/dual-write with stable event IDs, deduplication, and reconciliation.
+6. Throttle backfill load and monitor disk/compaction/streaming.
+7. Test cutover boundaries, late events, UTC buckets, and cursors/paging.
+8. Remove the legacy read path only after old data expires or is fully migrated.
 
-Khi dual-read hai bảng, một event có thể xuất hiện hai lần và cần dedup theo event ID. Khi dual-write, một bên thành công một bên lỗi cần replay/compensation; batch Cassandra không tự là transaction end-to-end cho mọi read models.
+When dual-reading two tables, an event may appear twice and require deduplication by event ID. When dual-writing, partial failures require replay/compensation; a Cassandra batch is not an end-to-end transaction across all read models.
 
-## 16. Bài thực hành sizing và test
+## 16. Sizing and Testing Exercises
 
-### 16.1. Bài tập A: bucket 5 phút
+### 16.1. Exercise A: 5-Minute Bucket
 
-Một device ghi **50 event/s** trung bình, **200 event/s peak**, payload **600 B/row**, factor **1,4**, không shard. Bucket 5 phút:
+A device writes **50 events/s** average, **200 events/s peak**, payload **600 B/row**, factor **1.4**, unsharded. 5-minute bucket:
 
 ~~~text
 T = 300 s
-Peak rows = 200 * 300 = 60.000
-Planned bytes = 60.000 * 600 * 1,4
-              = 50.400.000 B (~50,4 MB)
+Peak rows = 200 * 300 = 60,000
+Planned bytes = 60,000 * 600 * 1.4
+              = 50,400,000 B (~50.4 MB)
 ~~~
 
-Nếu target **20 MB**/partition (mục tiêu ví dụ):
+If the target is **20 MB**/partition (illustrative target):
 
 ~~~text
-T_max = 20.000.000 / (200 * 600 * 1,4)
-      ≈ 119,05 s
+T_max = 20,000,000 / (200 * 600 * 1.4)
+      ≈ 119.05 s
 ~~~
 
-Bucket 60 giây là ứng viên an toàn hơn target; 120 giây nằm sát/vượt dự báo. Nhưng phải đo hot partition throughput và read fan-out trước khi chốt.
+A 60-second bucket is a safer candidate against the target; 120 seconds sits right on/above the forecast. Still measure hot partition throughput and read fan-out before finalizing.
 
-### 16.2. Bài tập B: sharding
+### 16.2. Exercise B: Sharding
 
-Nếu muốn giữ bucket 5 phút với budget 20 MB:
+To keep a 5-minute bucket within a 20 MB budget:
 
 ~~~text
-Required shards >= ceil(50,4 / 20) = 3
+Required shards >= ceil(50.4 / 20) = 3
 ~~~
 
-Ba shards cân bằng có thể giảm kích thước dự kiến mỗi partition, nhưng API đọc một giờ có thể phải query **12 buckets × 3 shards = 36 partitions** trước khi merge. Shard không tự giảm tổng bytes hoặc khử trùng duplicate events.
+Three balanced shards reduce expected size per partition, yet a one-hour read API may need to query **12 buckets × 3 shards = 36 partitions** before merging. Sharding alone does not reduce total bytes or deduplicate events.
 
-### 16.3. Unit test ranh giới bucket
+### 16.3. Bucket Boundary Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -894,114 +894,114 @@ class BucketTimeTest {
 }
 ~~~
 
-Đoạn trên minh họa cách kiểm tra hàm thuần, không phải test đã chạy trong nhiệm vụ STEP_4 này. Integration test Cassandra vẫn cần để xác minh CQL mapping, payload, latency, TTL, TWCS và driver paging.
+The snippet above illustrates how to test the pure function. Cassandra integration tests are still required to verify CQL mapping, payloads, latency, TTL, TWCS, and driver paging.
 
-### 16.4. Ma trận test production-like
+### 16.4. Production-Like Test Matrix
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Event tại 10:05:59.999 và 10:06:00 | Chuyển bucket đúng |
-| Hai events trùng millisecond | Event ID phân biệt rows |
-| Device có peak gấp 3 average | Kích thước/latency vẫn trong target |
-| Một burst 1 giây cực lớn | Không làm partition active quá tải |
-| Payload p99 rộng | Factor/estimate được hiệu chỉnh |
-| Device chậm dùng bucket phút | Overhead partition count được đánh giá |
-| 4 shards/bucket | Routing đều, merge/cursor đúng |
-| Event đến trễ 20 phút | Theo đúng event-time/ingest-time contract |
-| UTC vs local time | Cùng Instant tạo key nhất quán |
-| RF3, một replica chậm | Latency/availability theo CL |
-| TTL hết hạn | Không kỳ vọng xóa disk tức thì |
-| TWCS + backfill | Có số đo SSTables/compaction |
-| Change bucket policy | Đọc được dữ liệu cả trước và sau cutover |
+| Events at 10:05:59.999 and 10:06:00 | Bucket switches cleanly |
+| Two same-millisecond events | Event ID keeps rows distinct |
+| Device peaking at 3× average | Size/latency remain within target |
+| Huge 1-second burst | Active partition does not overload |
+| Wide p99 payload | Factor/estimate calibrated |
+| Slow device using minute buckets | Partition count overhead evaluated |
+| 4 shards/bucket | Balanced routing, accurate merge/cursor |
+| Event arriving 20 minutes late | Follows event-time/ingest-time contract |
+| UTC vs. local time | Same `Instant` produces consistent key |
+| RF3, one slow replica | Latency/availability aligns with CL |
+| TTL expiration | No expectation of instant disk purge |
+| TWCS + backfill | Measured SSTables/compaction impact |
+| Bucket policy change | Data readable both before and after cutover |
 
-## 17. Những ngộ nhận thường gặp
+## 17. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Global 10.000 event/s là rate của một partition.” | Phải đo **rate theo stream/key**. |
-| “Average đủ để chọn bucket.” | Peak, burst, heavy-tailed payload quan trọng. |
-| “Bucket càng nhỏ càng tốt.” | Partition count và read fan-out có thể tăng mạnh. |
-| “Bucket phút tự giải hot write.” | Active bucket vẫn là một key nếu không shard. |
-| “Thêm shard làm tổng data nhỏ hơn.” | Shard phân bố dữ liệu, thường tăng metadata/read complexity. |
-| “420B JSON bằng 420B SSTable.” | Compression, metadata, tombstones ảnh hưởng. |
-| “RF3 làm một logical partition có ba lần row.” | RF tạo bản sao vật lý. |
-| “TTL hết là disk giảm ngay.” | Compaction/tombstone/snapshot lifecycle riêng. |
-| “TWCS window phải bằng time bucket.” | Hai cơ chế độc lập. |
-| “Partition nhỏ luôn có p99 tốt.” | Hot writes/replicas/read fan-out vẫn quan trọng. |
-| “Đổi bucketSeconds không ảnh hưởng dữ liệu cũ.” | Primary key cũ vẫn giữ địa chỉ cũ. |
-| “COUNT(*) đo dung lượng partition.” | Count không phải bytes và có thể scan đắt. |
+| “Global 10,000 events/s is the rate of one partition.” | Measure **rate per stream/key**. |
+| “Average is enough to pick a bucket.” | Peaks, bursts, and heavy-tailed payloads matter. |
+| “Smaller buckets are always better.” | Partition count and read fan-out can explode. |
+| “Minute buckets solve hot writes automatically.” | Active bucket is still one key unless sharded. |
+| “Adding shards shrinks total data.” | Shards distribute data and usually add metadata/read complexity. |
+| “420 B JSON equals 420 B in SSTables.” | Compression, metadata, and tombstones affect size. |
+| “RF3 triples the logical rows in a partition.” | RF creates physical replicas. |
+| “Disk shrinks immediately when TTL expires.” | Compaction/tombstone/snapshot lifecycles apply separately. |
+| “TWCS window must match the time bucket.” | Two independent mechanisms. |
+| “Small partitions always have good p99.” | Hot writes, slow replicas, and read fan-out still matter. |
+| “Changing `bucketSeconds` leaves old data unaffected.” | Old primary keys keep their old addresses. |
+| “`COUNT(*)` measures partition size.” | Row count is not bytes and can trigger expensive scans. |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Vì sao `λ_stream` quan trọng hơn `λ_total` khi tính một partition?
+**Question 1.** Why does `λ_stream` matter more than `λ_total` when sizing one partition?
 
-*Gợi ý:* Mỗi partition nhận traffic của một khóa logic, không của toàn cluster.
+*Hint:* Each partition receives traffic for a single logical key, not the entire cluster.
 
-**Câu 2.** Công thức số row với `K` shards cân bằng là gì?
+**Question 2.** What is the row count formula with `K` balanced shards?
 
-*Đáp án:* `λ × T / K`.
+*Answer:* `λ × T / K`.
 
-**Câu 3.** 360 event/s với bucket 60 giây tạo bao nhiêu row?
+**Question 3.** How many rows do 360 events/s with a 60-second bucket produce?
 
-*Đáp án:* 21.600 row nếu peak được duy trì cả phút.
+*Answer:* 21,600 rows if the peak sustains for the full minute.
 
-**Câu 4.** 21.600 row × 420 B × 1,5 là bao nhiêu?
+**Question 4.** What is 21,600 rows × 420 B × 1.5?
 
-*Đáp án:* 13.608.000 B, khoảng 13,61 MB.
+*Answer:* 13,608,000 B, approximately 13.61 MB.
 
-**Câu 5.** Vì sao một bucket 1 phút không tự phân phối 360 writes/s tới nhiều partitions?
+**Question 5.** Why does a 1-minute bucket not automatically spread 360 writes/s across multiple partitions?
 
-*Gợi ý:* Cùng device và thời gian đó có cùng bucket key.
+*Hint:* The same device and time interval share the same bucket key.
 
-**Câu 6.** Thêm 3 shards làm phát sinh đánh đổi gì?
+**Question 6.** What trade-off does adding 3 shards introduce?
 
-*Gợi ý:* Đọc phải fan-out/merge nhiều partition.
+*Hint:* Reads must fan out and merge across multiple partitions.
 
-**Câu 7.** RF=3 ảnh hưởng logical row count hay replicated disk footprint?
+**Question 7.** Does `RF=3` affect logical row count or replicated disk footprint?
 
-*Đáp án:* Replicated disk footprint, không làm row logic nhân ba.
+*Answer:* Replicated disk footprint; it does not triple logical rows.
 
-**Câu 8.** TWCS window có bắt buộc bằng độ dài time bucket không?
+**Question 8.** Must a TWCS window equal the time bucket duration?
 
-*Đáp án:* Không.
+*Answer:* No.
 
-**Câu 9.** Một event xảy ra sáu ngày trước mới ghi hôm nay, TTL mặc định bảy ngày có giữ nó tới sau event time + 7 ngày không?
+**Question 9.** An event occurred six days ago and is written today; will a 7-day default TTL keep it past event time + 7 days?
 
-*Gợi ý:* Có thể, vì TTL gắn với write/expiry semantics; cần late-event policy.
+*Hint:* Likely yes, because TTL is tied to write/expiration semantics; a late-event policy is needed.
 
-**Câu 10.** Khi đổi bucket một giờ sang một phút cần xử lý gì?
+**Question 10.** What must be handled when switching from a 1-hour bucket to a 1-minute bucket?
 
-*Gợi ý:* Version policy và đọc/migrate khóa cũ.
+*Hint:* Version the policy and read/migrate legacy keys.
 
-## 19. Checklist production
+## 19. Production Checklist
 
-- **Queries:** Biết last-N, time range, aggregation và phân trang mong muốn.
-- **Per-key rate:** Có p50/p95/p99, peak/burst theo device, không chỉ total QPS.
-- **Row width:** Đo logical/on-disk bytes và các phân vị kích thước.
-- **Bucket:** Tính bytes/rows theo `λ × T / K` bằng đúng đơn vị.
-- **Hot key:** Benchmark writes/s vào partition active; shard nếu cần.
-- **Read fan-out:** Đo số buckets/shards và p99 của query khoảng dài.
-- **Global capacity:** Kết hợp retention, RF, compression, compaction/repair/snapshot headroom.
-- **Time basis:** Thống nhất UTC, event time/ingest time, late arrival.
-- **Clustering:** Event time + ID ổn định để tránh va chạm primary key.
-- **TTL/TWCS:** Chọn policy theo workload, không đánh đồng hai loại window.
-- **Consistency:** Regular CL/RF/DC theo SLA, không sửa bucket sai bằng tăng CL.
-- **Spring Data:** Ánh xạ partition/clustering keys đúng; service sở hữu bucket algorithm.
-- **Monitoring:** Tablehistograms/metrics, p99, disk free, compaction, tombstones, shard skew.
-- **Change management:** Version policy, dual-read/backfill/reconciliation, rollback.
-- **Testing:** Peak, burst, ranh giới, duplicate, late arrivals, TTL và failover.
-- **QA:** Đây là STEP_4 tạo knowledge, chưa thực hiện vòng Content QA chuyên sâu STEP_6.
+- **Queries:** Know required last-N, time ranges, aggregations, and pagination.
+- **Per-key rate:** Have p50/p95/p99 and per-device peaks/bursts, not just total QPS.
+- **Row width:** Measure logical/on-disk bytes and size percentiles.
+- **Buckets:** Compute bytes/rows via `λ × T / K` in matching units.
+- **Hot keys:** Benchmark writes/s to active partitions; shard if needed.
+- **Read fan-out:** Measure bucket/shard counts and p99 on long-range queries.
+- **Global capacity:** Combine retention, RF, compression, and compaction/repair/snapshot headroom.
+- **Time basis:** Standardize on UTC, event time vs. ingest time, and late-arrival rules.
+- **Clustering:** Event time + stable ID to prevent primary key collisions.
+- **TTL/TWCS:** Select policies by workload without conflating the two window types.
+- **Consistency:** Choose regular CL/RF/DC per SLA; never try to fix a bad bucket by raising CL.
+- **Spring Data:** Map partition/clustering keys accurately; service owns the bucketing algorithm.
+- **Monitoring:** Watch `tablehistograms`/metrics, p99, free disk, compaction, tombstones, and shard skew.
+- **Change management:** Version policies, plan dual-read/backfill/reconciliation, and define rollbacks.
+- **Testing:** Test peaks, bursts, boundaries, duplicates, late arrivals, TTL, and failover.
+- **QA:** This is STEP_4 knowledge authoring; an in-depth Content QA pass (STEP_6) has not yet been performed.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/): partition keys, clustering, thiết kế theo truy vấn.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): CQL schema, SELECT, LIMIT, TTL và compaction options.
-- [Apache Cassandra — Operations](https://cassandra.apache.org/doc/latest/cassandra/managing/): nodetool, compaction, repair và tài nguyên.
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): mapping, repository và CassandraTemplate.
-- [Apache Cassandra Java Driver 4.x](https://apache.github.io/cassandra-java-driver/): prepared statements, consistency và paging.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/): partition keys, clustering, query-driven design.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): CQL schemas, SELECT, LIMIT, TTL, and compaction options.
+- [Apache Cassandra — Operations](https://cassandra.apache.org/doc/latest/cassandra/managing/): `nodetool`, compaction, repair, and resources.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): mapping, repositories, and `CassandraTemplate`.
+- [Apache Cassandra Java Driver 4.x](https://apache.github.io/cassandra-java-driver/): prepared statements, consistency, and paging.
 
-## Kết luận
+## Conclusion
 
-**Kích thước time bucket trong Cassandra phải được ước lượng từ tốc độ ghi của từng stream, không phải tốc độ toàn cluster.** Với tốc độ `λ`, thời gian bucket `T` và `K` shards, số row/partition xấp xỉ `λ × T / K`; từ đó suy dung lượng bằng row bytes hiệu dụng và các giả định đã được đo. Chỉ dùng average hoặc chỉ nhìn byte size có thể bỏ qua peak, hot partitions và chi phí đọc xuyên nhiều buckets.
+**Time-bucket sizing in Cassandra must be estimated from the write rate of each individual stream, not the cluster-wide rate.** With rate `λ`, bucket duration `T`, and `K` shards, rows/partition is approximately `λ × T / K`; from there, derive storage using effective row bytes and measured assumptions. Relying solely on averages or byte counts misses peaks, hot partitions, and multi-bucket read costs.
 
-Trong **SPRING_DATA_CASSANDRA**, hãy kết hợp bucket trong partition key, clustering theo thời gian, event ID làm tie-breaker, bucket calculation nhất quán, TTL/TWCS, replication factor, consistency, paging và quan sát histogram/p99. Chọn phương án sau khi thử trên workload đại diện, và version hóa bucket policy khi tốc độ hoặc read pattern thay đổi. **Công thức giúp lọc phương án; số liệu thực và hợp đồng nghiệp vụ quyết định thiết kế bền vững.**
+In **SPRING_DATA_CASSANDRA**, combine bucketed partition keys, time clustering, event ID tie-breakers, consistent bucket computation, TTL/TWCS, replication factor, consistency, paging, and p99/histogram observability. Pick parameters after testing on representative workloads, and version bucket policies whenever rates or read patterns evolve. **Formulas screen candidates; real measurements and business contracts sustain the design.**

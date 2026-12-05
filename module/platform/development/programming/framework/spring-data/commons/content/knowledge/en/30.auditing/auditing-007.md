@@ -1,112 +1,112 @@
-# Liên hệ giữa isNew, ID, version và thông tin tạo mới
+# Relationship Between isNew, ID, Version, and Creation Metadata
 
-Trong Spring Data, một đối tượng có ID chưa chắc đã được lưu, và một đối tượng vừa được khởi tạo bằng `new` chưa chắc sẽ được repository xem là mới. Sự khác biệt này đặc biệt quan trọng với auditing: thời điểm tạo và người tạo cần được ghi theo nhánh tạo mới phù hợp, trong khi thời điểm sửa và người sửa thuộc về các lần thay đổi tiếp theo.
+In Spring Data, an object with an ID is not necessarily already persisted, and an object freshly instantiated with `new` is not necessarily treated as new by a repository. This distinction matters especially for auditing: creation timestamp and creator must be written along the appropriate creation branch, whereas modification timestamp and modifier belong to subsequent changes.
 
-Bài học thuộc phần **Auditing** của **Spring Data Commons**, tập trung vào các abstraction dùng chung cho repository, metadata và kiểm toán dữ liệu. Mục tiêu là hiểu cách trạng thái mới được xác định, vì sao ID hoặc version có thể thay đổi kết quả đó, và cách áp dụng mà vẫn tôn trọng khả năng của từng module lưu trữ. Những nội dung như phân trang, derived queries hoặc projection thuộc các abstraction khác; chúng không tự quyết định một thực thể là mới hay đã tồn tại.
+This lesson belongs to the **Auditing** section of **Spring Data Commons**, focusing on shared abstractions for repositories, metadata, and data auditing. The goal is to understand how newness is determined, why ID or version can change that outcome, and how to apply it while respecting each storage module's capabilities. Topics such as pagination, derived queries, or projections belong to other abstractions; they do not decide whether an entity is new or existing.
 
-## 1. Bốn khái niệm cần tách rõ
+## 1. Four concepts to separate clearly
 
-Giả sử ứng dụng quản lý ghi chú. Một ghi chú có thể chứa các thuộc tính:
+Suppose an application manages notes. A note may hold these properties:
 
 ```text
-id              = mã nhận diện ghi chú
-version         = phiên bản phục vụ optimistic locking
-createdAt       = thời điểm tạo
-createdBy       = người tạo
-lastModifiedAt  = thời điểm sửa gần nhất
-lastModifiedBy  = người sửa gần nhất
+id              = note identifier
+version         = version for optimistic locking
+createdAt       = creation timestamp
+createdBy       = creator
+lastModifiedAt  = last modification timestamp
+lastModifiedBy  = last modifier
 ```
 
-Các thuộc tính này trả lời những câu hỏi khác nhau:
+These properties answer different questions:
 
-| Thành phần | Câu hỏi mà nó trả lời | Điều không thể tự suy ra |
+| Component | Question it answers | What cannot be inferred automatically |
 |---|---|---|
-| ID | Đối tượng được nhận diện bằng khóa nào? | Bản ghi chắc chắn đã tồn tại trong kho dữ liệu |
-| Version | Phiên bản nào đang được dùng để kiểm tra cập nhật đồng thời? | Đây là thời điểm tạo hoặc số lần `save()` chính xác |
-| `isNew` | Theo chiến lược đang áp dụng, đối tượng có được xem là mới không? | Một truy vấn kiểm tra tồn tại đã được thực hiện |
-| Thông tin auditing | Ai tạo, ai sửa, và vào lúc nào? | Chiến lược xác định mới đã được cấu hình đúng |
+| ID | Which key identifies the object? | That the record definitely already exists in the data store |
+| Version | Which version is used to detect concurrent updates? | That this is the creation time or exact `save()` count |
+| `isNew` | Under the active strategy, is the object considered new? | That an existence query was executed |
+| Auditing metadata | Who created, who modified, and when? | That the new-entity detection strategy is configured correctly |
 
-`isNew` là **kết quả phân loại trạng thái**. Nó có thể đến từ metadata của thực thể, cách kiểm tra ID/version, hoặc phương thức `Persistable.isNew()`. Không có một cờ mới chung được repository tự đồng bộ hoàn hảo cho mọi loại kho dữ liệu.
+`isNew` is a **state-classification result**. It can come from entity metadata, ID/version checks, or `Persistable.isNew()`. There is no universal "new" flag kept automatically in sync by repositories for every type of data store.
 
-Hai ví dụ làm rõ sự khác biệt:
+Two examples clarify the difference:
 
-- Ứng dụng cấp UUID ngay khi nhận yêu cầu tạo. ID đã khác `null`, nhưng chưa có dữ liệu được lưu.
-- Ứng dụng nhận yêu cầu sửa rồi dựng một đối tượng mới bằng constructor. Đối tượng Java vừa được cấp phát, nhưng nó đại diện cho một bản ghi đã tồn tại.
+- The application assigns a UUID as soon as it receives a create request. The ID is already non-null, yet no data has been saved.
+- The application receives an edit request and constructs a new object via constructor. The Java object was just allocated, yet it represents an existing record.
 
-Vì vậy, “mới trong bộ nhớ”, “được Spring Data phân loại là mới” và “chưa tồn tại trong cơ sở dữ liệu” là ba nhận định có thể khác nhau.
+Thus, "new in memory," "classified as new by Spring Data," and "not yet present in the database" are three assessments that can diverge.
 
-## 2. isNew mặc định liên hệ với ID và version thế nào?
+## 2. How does default isNew relate to ID and version?
 
-### 2.1. Khi không có version phù hợp
+### 2.1. When no suitable version is present
 
-Với chiến lược kiểm tra ID thông thường:
+Under the standard ID-inspection strategy:
 
-- ID kiểu tham chiếu có giá trị `null`: được xem là mới.
-- ID kiểu tham chiếu khác `null`: được xem là không mới.
-- ID số kiểu nguyên thủy có giá trị `0`: có thể đóng vai trò giá trị chưa được gán trong chiến lược metadata mặc định của Commons.
+- Reference-typed ID equal to `null`: considered new.
+- Reference-typed ID not equal to `null`: considered not new.
+- Primitive numeric ID equal to `0`: can serve as the unassigned value in Commons' default metadata strategy.
 
-Điểm dễ nhầm là `Long` và `long` không có cùng ý nghĩa:
+A common pitfall is that `Long` and `long` do not carry the same semantics:
 
 ```java
-Long referenceId = null; // Có thể biểu diễn rõ trạng thái chưa được gán.
-Long zeroId = 0L;        // Vẫn là một ID tham chiếu khác null.
-long primitiveId = 0L;  // Không thể null; 0 có thể được dùng làm giá trị ban đầu.
+Long referenceId = null; // Can clearly represent an unassigned state.
+Long zeroId = 0L;        // Still a non-null reference ID.
+long primitiveId = 0L;   // Cannot be null; 0 can serve as the initial value.
 ```
 
-Không nên dùng chuỗi rỗng, UUID toàn số không hoặc một ID giả để biểu diễn “chưa lưu”, trừ khi có chiến lược riêng quy định như vậy. Kiểm tra mặc định không hiểu ý nghĩa nghiệp vụ của các giá trị này.
+Do not use an empty string, an all-zero UUID, or a dummy ID to represent "unsaved" unless a custom strategy defines that rule. Default checks do not understand the business meaning of those values.
 
-### 2.2. Khi có version được nhận diện
+### 2.2. When a version is recognized
 
-Chiến lược metadata mặc định của Commons có thể ưu tiên thuộc tính version trước ID. Khi version là kiểu tham chiếu, `null` biểu diễn trạng thái mới; một giá trị khác `null`, kể cả `0`, biểu diễn trạng thái không mới theo chiến lược này.
+Commons' default metadata strategy can prioritize the version property before the ID. When `version` is a reference type, `null` represents new state; a non-null value, including `0`, represents non-new state under this strategy.
 
-Ví dụ:
+Example:
 
 ```text
-id = "NOTE-101", version = null  → có thể được xem là mới dù đã có ID
-id = "NOTE-101", version = 0     → không mới khi version là Long
-id = "NOTE-101", version = 3     → không mới khi version là Long
+id = "NOTE-101", version = null  → may be considered new despite having an ID
+id = "NOTE-101", version = 0     → not new when version is Long
+id = "NOTE-101", version = 3     → not new when version is Long
 ```
 
-Đây là lý do version dạng `Long` hữu ích với ID do ứng dụng cấp: ID cung cấp danh tính ngay từ đầu, còn version vẫn có thể để `null` cho tới lần lưu đầu tiên.
+This is why a `Long` version is helpful with application-assigned IDs: the ID provides identity up front, while `version` remains `null` until the first save.
 
-Bảng sau mô tả **chiến lược metadata mặc định của Commons**, không phải cam kết cho tất cả repository:
+The table below describes **Commons' default metadata strategy**, not a guarantee across all repositories:
 
-| Metadata được nhận diện | Giá trị trong đối tượng | Kết quả phân loại |
+| Recognized metadata | Value on object | Classification result |
 |---|---|---|
-| Không có version, ID kiểu `String` | `null` | Mới |
-| Không có version, ID kiểu `String` | `"NOTE-101"` | Không mới |
-| Không có version, ID kiểu `Long` | `0L` | Không mới vì ID khác `null` |
-| Không có version, ID kiểu `long` | `0L` | Mới |
-| Có version kiểu `Long` | `null`, ID đã được gán | Mới |
-| Có version kiểu `Long` | `0L`, ID đã được gán | Không mới |
-| Có version kiểu `long` | `0L` | Mới theo chiến lược metadata này |
-| Có version kiểu `long` | Giá trị khác `0` | Không mới theo chiến lược metadata này |
+| No version, `String` ID | `null` | New |
+| No version, `String` ID | `"NOTE-101"` | Not new |
+| No version, `Long` ID | `0L` | Not new because ID is non-null |
+| No version, `long` ID | `0L` | New |
+| `Long` version present | `null`, ID already assigned | New |
+| `Long` version present | `0L`, ID already assigned | Not new |
+| `long` version present | `0L` | New under this metadata strategy |
+| `long` version present | Value other than `0` | Not new under this metadata strategy |
 
-Một trạng thái như `id = null` nhưng version kiểu `Long` đã khác `null` thường là dấu hiệu dữ liệu đầu vào không nhất quán. Khi version được ưu tiên, không nên trông chờ ID rỗng sẽ tự ghi đè kết luận từ version.
+A state such as `id = null` with a non-null `Long` version usually signals inconsistent input data. When version takes precedence, do not expect a null ID to override the conclusion drawn from version.
 
-### 2.3. Repository của từng module có thể áp dụng quy tắc khác
+### 2.3. Module repositories may apply different rules
 
-Cần phân biệt `PersistentEntity.isNew(...)` của hạ tầng mapping với `EntityInformation.isNew(...)` mà một repository sử dụng. Chúng phục vụ các lớp khác nhau và không bắt buộc luôn có cùng cách triển khai.
+Distinguish mapping infrastructure's `PersistentEntity.isNew(...)` from `EntityInformation.isNew(...)` used by a repository. They serve different layers and do not have to share the exact same implementation.
 
-Một ví dụ quan trọng là **Spring Data JPA**:
+An important example is **Spring Data JPA**:
 
-- Version dạng tham chiếu có thể được dùng để xác định trạng thái mới bằng cách kiểm tra `null`.
-- Version dạng nguyên thủy không phù hợp cho cách kiểm tra này trong JPA vì `0` có thể là phiên bản đầu tiên hợp lệ.
-- Với trường hợp đó, chiến lược mặc định của repository JPA quay về kiểm tra ID.
+- A reference-typed version can be used to detect newness by checking for `null`.
+- A primitive-typed version is unsuitable for that check in JPA because `0` can be a valid initial version.
+- In that case, the JPA repository's default strategy falls back to checking the ID.
 
-Do đó, không được lấy dòng `long version = 0` trong bảng Commons rồi kết luận rằng mọi repository JPA sẽ gọi `persist`. Khi phân tích một lỗi, phải xác định đang xét chiến lược mapping, chiến lược repository, hay callback auditing.
+Therefore, do not take the `long version = 0` row in the Commons table and conclude that every JPA repository will call `persist`. When analyzing a bug, identify whether you are examining the mapping strategy, the repository strategy, or the auditing callback.
 
-### 2.4. Persistable cho phép miền nghiệp vụ cung cấp câu trả lời
+### 2.4. Persistable allows the domain to supply the answer
 
-Nếu thực thể triển khai `Persistable<ID>`, Spring Data có thể ủy quyền việc phân loại cho `isNew()` của chính thực thể. Khi đó, ID đã có giá trị không nhất thiết làm đối tượng bị xem là cũ.
+If an entity implements `Persistable<ID>`, Spring Data can delegate classification to the entity's own `isNew()`. Then an already populated ID does not necessarily cause the object to be treated as existing.
 
-Điều này hữu ích cho ID cấp trước, nhưng kéo theo một trách nhiệm: ứng dụng hoặc callback của module phải chuyển trạng thái đúng sau khi lưu và khi đọc dữ liệu trở lại. Một `isNew()` trả về `true` mãi mãi sẽ làm sai toàn bộ các nhánh phụ thuộc vào kết quả đó.
+This helps with pre-assigned IDs, but brings a responsibility: the application or a module callback must flip the state properly after saving and when reading data back. An `isNew()` that permanently returns `true` breaks every branch relying on that outcome.
 
-## 3. Từ trạng thái mới đến thông tin tạo mới
+## 3. From newness state to creation metadata
 
-### 3.1. Hai nhóm annotation có mục đích khác nhau
+### 3.1. Two annotation groups with different purposes
 
-Các annotation auditing dùng chung gồm:
+Shared auditing annotations include:
 
 ```java
 @CreatedDate
@@ -115,52 +115,52 @@ Các annotation auditing dùng chung gồm:
 @LastModifiedBy
 ```
 
-Chúng đánh dấu đích ghi metadata kiểm toán, không thay thế ID và version:
+They mark destinations for writing audit metadata, not replacements for ID and version:
 
-- `@CreatedDate` không tự biến thuộc tính thành dấu hiệu xác định mới.
-- `@CreatedBy` không cung cấp khóa nhận diện.
-- `@LastModifiedDate` không phải khóa optimistic locking.
-- `@Version` không cung cấp thông tin người thực hiện thao tác.
+- `@CreatedDate` does not turn a property into a newness indicator.
+- `@CreatedBy` does not supply an identity key.
+- `@LastModifiedDate` is not an optimistic-locking token.
+- `@Version` does not supply the actor performing the operation.
 
-Không nên triển khai `isNew()` bằng `createdAt == null`. Nếu một bản ghi cũ thiếu thời điểm tạo, hoặc dữ liệu đầu vào bỏ qua thuộc tính này, cách kiểm tra đó sẽ phân loại sai thao tác sửa thành tạo mới.
+Do not implement `isNew()` as `createdAt == null`. If an old record lacks a creation timestamp, or input omits this property, that check will misclassify an edit as a new creation.
 
-### 3.2. Nhánh auditing có nhận biết isNew
+### 3.2. IsNew-aware auditing branching
 
-Trong Commons, `IsNewAwareAuditingHandler` có thể dùng metadata của thực thể để chọn nhánh khi gọi `markAudited(...)`:
+In Commons, `IsNewAwareAuditingHandler` can use entity metadata to choose the branch when `markAudited(...)` is called:
 
 ```mermaid
 flowchart TD
-    A[Đối tượng được đưa vào auditing] --> B{Metadata phân loại là mới?}
-    B -->|Có| C[markCreated]
-    B -->|Không| D[markModified]
-    C --> E[Ghi thông tin tạo]
-    C --> F[Ghi thông tin sửa nếu cấu hình cho phép]
-    D --> G[Ghi thông tin sửa]
+    A[Object passed to auditing] --> B{Metadata classifies as new?}
+    B -->|Yes| C[markCreated]
+    B -->|No| D[markModified]
+    C --> E[Write creation info]
+    C --> F[Write modification info if config allows]
+    D --> G[Write modification info]
 ```
 
-Ở nhánh tạo, hạ tầng có thể gán người tạo và thời điểm tạo. Theo cấu hình mặc định của auditing handler, thông tin sửa cũng có thể được gán trong lần tạo; hành vi này liên quan tới tùy chọn `modifyOnCreation`.
+In the creation branch, infrastructure can assign the creator and creation timestamp. Under the auditing handler's default configuration, modification info may also be assigned on creation; this behavior relates to the `modifyOnCreation` option.
 
-Ở nhánh sửa, thông tin tạo không được tự điền lại để khắc phục một dữ liệu đầu vào thiếu trường. Auditing handler cũng không tự truy vấn bản ghi cũ để tìm lại người tạo hoặc thời điểm tạo.
+In the modification branch, creation info is not automatically backfilled to compensate for input missing fields. Nor does the auditing handler query the old record to recover the original creator or creation timestamp.
 
-Ngày giờ được cung cấp bởi hạ tầng thời gian, chẳng hạn `DateTimeProvider`. Người thực hiện được cung cấp bởi `AuditorAware<T>` hoặc cơ chế phản ứng tương ứng khi module sử dụng auditing reactive. Một ứng dụng có thể ghi được ngày giờ nhưng chưa ghi được người thực hiện nếu nguồn auditor không cung cấp giá trị.
+Timestamps are supplied by time infrastructure such as `DateTimeProvider`. The actor is supplied by `AuditorAware<T>` or the corresponding reactive mechanism when the module uses reactive auditing. An application may successfully record timestamps while leaving the actor blank if the auditor source yields no value.
 
-### 3.3. Không phải mọi module đều chọn nhánh auditing bằng isNew
+### 3.3. Not every module chooses the auditing branch via isNew
 
-`AuditingHandler.markCreated(...)` và `markModified(...)` là hai thao tác riêng. Bản thân hai lời gọi này không cần phân loại lại đối tượng để quyết định đang tạo hay sửa; bên tích hợp lựa chọn phương thức thích hợp.
+`AuditingHandler.markCreated(...)` and `markModified(...)` are two separate operations. Those two calls themselves do not re-classify the object to decide create vs. modify; the integrator invokes the appropriate method.
 
-Với JPA, `AuditingEntityListener` gắn việc điền metadata với các sự kiện vòng đời như `@PrePersist` và `@PreUpdate`. Vì vậy:
+In JPA, `AuditingEntityListener` ties metadata population to lifecycle events such as `@PrePersist` and `@PreUpdate`. Thus:
 
-- Quyết định của repository về `persist` hoặc `merge` là một lớp.
-- Sự kiện vòng đời do JPA phát ra là một lớp.
-- Lời gọi ghi metadata auditing theo sự kiện đó là một lớp nữa.
+- The repository's decision between `persist` or `merge` is one layer.
+- The lifecycle event emitted by JPA is another layer.
+- The auditing metadata write triggered by that event is yet another layer.
 
-`merge` có thể dẫn tới việc tạo một thực thể mới khi trạng thái phù hợp; nó không đồng nghĩa tuyệt đối với câu SQL `UPDATE`. Tương tự, lựa chọn nhánh lưu không thay thế kiểm tra khóa chính hay quy tắc tồn tại của kho dữ liệu.
+`merge` can result in creating a new entity when state calls for it; it is not strictly synonymous with a SQL `UPDATE`. Likewise, choosing the save branch does not replace primary-key checks or the data store's existence rules.
 
-Vì vậy, câu “ID khác `null` nên `@CreatedDate` luôn không chạy” là kết luận quá rộng. Nó có thể giải thích một luồng auditing dựa trên trạng thái mới, nhưng không đủ để mô tả mọi luồng JPA.
+Therefore, saying "the ID is non-null, so `@CreatedDate` will never run" is an overly broad conclusion. It may explain an `isNew`-based auditing flow, but it is insufficient to describe every JPA flow.
 
-## 4. Ví dụ: ID được cấp trước, version để null
+## 4. Example: pre-assigned ID, null version
 
-Xét ghi chú được ứng dụng cấp UUID ngay khi tạo. Ví dụ dưới đây sử dụng annotation mapping của Spring Data, phù hợp làm điểm xuất phát cho module hỗ trợ các annotation này và version nullable.
+Consider a note assigned a UUID by the application upon creation. The example below uses Spring Data mapping annotations, suitable as a starting point for a module that supports those annotations and a nullable version.
 
 ```java
 import java.time.Instant;
@@ -196,14 +196,14 @@ public class AuditMemo {
     private String lastModifiedBy;
 
     protected AuditMemo() {
-        // Constructor phục vụ module mapping khi cần.
+        // Constructor for mapping module when needed.
     }
 
     public static AuditMemo draft(String title) {
         AuditMemo memo = new AuditMemo();
         memo.id = UUID.randomUUID().toString();
         memo.title = title;
-        // version và các trường auditing giữ nguyên null.
+        // Keep version and auditing fields null.
         return memo;
     }
 
@@ -241,7 +241,7 @@ public class AuditMemo {
 }
 ```
 
-Repository dùng abstraction CRUD chung:
+Repository using the shared CRUD abstraction:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -251,62 +251,62 @@ public interface AuditMemoRepository
 }
 ```
 
-Mẫu thao tác dưới đây là phần thân xử lý nghiệp vụ sau khi repository và auditing đã được cấu hình:
+The usage snippet below is the business-logic body once the repository and auditing are configured:
 
 ```java
-AuditMemo draft = AuditMemo.draft("Học Spring Data auditing");
+AuditMemo draft = AuditMemo.draft("Learn Spring Data auditing");
 AuditMemo saved = repository.save(draft);
 
 AuditMemo existing = repository.findById(saved.getId())
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ghi chú"));
+        .orElseThrow(() -> new IllegalArgumentException("Note not found"));
 
-existing.rename("Phân biệt ID, version và isNew");
+existing.rename("Distinguishing ID, version, and isNew");
 AuditMemo updated = repository.save(existing);
 ```
 
-Các điểm quan trọng trong ví dụ:
+Key takeaways from the example:
 
-1. Ở lần đầu, ID đã có nhưng version vẫn `null`. Nếu module sử dụng chiến lược version phù hợp, đối tượng được phân loại là mới.
-2. Sau khi lưu thành công, module có thể gán version ban đầu. Giá trị bắt đầu cụ thể thuộc về module; không nên mặc định mọi kho dữ liệu đều bắt đầu từ `0` hay đều bắt đầu từ `1`.
-3. Khi sửa, ứng dụng dùng thực thể được đọc lại với ID, version và thông tin tạo đã có. Nó không dựng một bản sao thiếu metadata chỉ từ ID và tiêu đề.
-4. Luôn dùng giá trị trả về của `save()`. Với cơ chế sao chép, immutable entity hoặc JPA `merge`, thực thể phản ánh kết quả lưu có thể là một instance khác.
+1. On the first save, the ID is already populated, while `version` remains `null`. If the module uses a compatible version strategy, the object is classified as new.
+2. After saving succeeds, the module may assign an initial version. The exact starting value depends on the module; do not assume every store starts at `0` or every store starts at `1`.
+3. When editing, the application uses the entity loaded back with its existing ID, version, and creation info. It does not construct a metadata-less copy from only ID and title.
+4. Always use the return value of `save()`. With copy-on-write mechanisms, immutable entities, or JPA `merge`, the entity reflecting the persisted state may be a different instance.
 
-Ví dụ chưa bao gồm cấu hình kích hoạt auditing, nguồn auditor hay mapping đặc thù của một kho dữ liệu. Chỉ đặt các annotation không tự bật auditing. Với JPA, phải dùng mapping JPA như `jakarta.persistence.Id`, `jakarta.persistence.Version`, khai báo entity và tích hợp listener tương ứng; không sao chép nguyên annotation mapping ở trên rồi kỳ vọng JPA tự nhận diện đầy đủ.
+The example omits auditing enablement configuration, auditor source, or store-specific mapping. Adding annotations alone does not enable auditing. With JPA, you must use JPA mappings such as `jakarta.persistence.Id`, `jakarta.persistence.Version`, entity declarations, and listener integration; do not copy the mapping annotations above verbatim and expect JPA to recognize everything automatically.
 
-Ngoài việc giúp xác định trạng thái mới, `@Version` còn đặt ra yêu cầu optimistic locking nếu module hỗ trợ. Không thêm version chỉ để làm mất lỗi auditing mà bỏ qua tác động tới cập nhật đồng thời và dữ liệu hiện có.
+Beyond helping detect newness, `@Version` also introduces optimistic locking requirements if the module supports it. Do not add a version solely to silence an auditing issue while ignoring its impact on concurrent updates and existing data.
 
-## 5. Ví dụ: ID cấp trước nhưng không có version
+## 5. Example: pre-assigned ID without version
 
-Một thực thể có ID do hệ thống bên ngoài cung cấp có thể chưa có version:
+An entity with an ID supplied by an external system might have no version:
 
 ```text
 id        = "IMPORT-2026-001"
-version   = không có thuộc tính
+version   = no property
 createdAt = null
 ```
 
-Nếu chiến lược chỉ kiểm tra ID tham chiếu, đối tượng được phân loại là không mới. Trong luồng auditing dựa trên `isNew`, kết quả có thể là:
+If the strategy only inspects the reference ID, the object is classified as not new. In an `isNew`-based auditing flow, the result may be:
 
 ```text
 markModified(...)
-createdAt      vẫn null
-lastModifiedAt được gán
+createdAt      remains null
+lastModifiedAt is assigned
 ```
 
-Điều này không chứng minh rằng cơ sở dữ liệu đã có bản ghi. Nó chỉ phản ánh quy tắc đang dùng để phân loại đối tượng.
+This does not prove the record already exists in the database. It merely reflects the rule currently used to classify the object.
 
-Các hướng xử lý có thể phù hợp gồm:
+Potentially suitable approaches include:
 
-- Dùng ID được kho dữ liệu sinh nếu mô hình cho phép.
-- Dùng version nullable nếu module hỗ trợ và cần optimistic locking.
-- Triển khai `Persistable` để mô hình cung cấp trạng thái mới rõ ràng.
-- Dùng API tạo hoặc lưu đặc thù của module khi nghiệp vụ cần thể hiện rõ thao tác đó.
+- Use a store-generated ID if the model allows it.
+- Use a nullable version if the module supports it and optimistic locking is needed.
+- Implement `Persistable` so the model states its newness explicitly.
+- Use a module-specific create or insert API when business logic needs to express that operation explicitly.
 
-Không có một lựa chọn chung cho tất cả kho dữ liệu. Chẳng hạn, một API insert tường minh có thể thể hiện đúng ý định tạo mới, nhưng cần xác minh auditing callback có được thực thi trong API đó hay không.
+There is no single choice valid across all stores. For instance, an explicit insert API can clearly express creation intent, yet you must verify whether auditing callbacks execute on that API.
 
-## 6. Dùng Persistable và quản lý vòng đời cờ mới
+## 6. Using Persistable and managing the new-flag lifecycle
 
-Khung minh họa sau cho thấy một thực thể có thể giữ ID cấp trước và vẫn tự khai báo là mới:
+The following illustrative skeleton shows how an entity can hold a pre-assigned ID while declaring itself new:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -342,174 +342,174 @@ public class AssignedKeyRecord implements Persistable<String> {
 }
 ```
 
-Đây là **khung biểu diễn trạng thái**, chưa phải tích hợp persistence hoàn chỉnh. Module thực tế còn cần mapping, cách dựng lại đối tượng và callback phù hợp. Annotation `@Transient` ở đây thuộc Spring Data; JPA cần cấu hình mapping và `jakarta.persistence.Transient` phù hợp với cách truy cập field/property của entity.
+This is a **state-representation skeleton**, not a complete persistence integration. A real module still needs mapping, object materialization, and appropriate callbacks. `@Transient` here is from Spring Data; JPA requires mapping configuration and `jakarta.persistence.Transient` suited to the entity's field/property access mode.
 
-Cờ `newRecord` cần tuân thủ vòng đời:
+The `newRecord` flag must obey its lifecycle:
 
 ```text
-Tạo đối tượng mới trong nghiệp vụ
+Create a new domain object
     newRecord = true
 
-Lưu thành công theo vòng đời của module
-    newRecord = false trên đối tượng sẽ được dùng tiếp
+Persist successfully per module lifecycle
+    newRecord = false on the instance to be used going forward
 
-Đọc một bản ghi đã tồn tại từ kho dữ liệu
+Load an existing record from the store
     newRecord = false
 ```
 
-Việc đánh dấu cờ là transient chỉ ngăn nó được lưu như dữ liệu miền. Nó không tự chuyển cờ sang `false` khi đọc. Nếu constructor hoặc field initializer luôn đặt `true`, một đối tượng vừa được materialize từ dữ liệu cũ vẫn có thể bị nhận nhầm là mới, trừ khi callback hoặc quá trình dựng đối tượng điều chỉnh lại.
+Marking the flag transient only prevents it from being persisted as domain data. It does not automatically flip the flag to `false` on read. If a constructor or field initializer always sets `true`, an object freshly materialized from existing data can still be misidentified as new unless a callback or construction step adjusts it.
 
-Với JPA, mẫu triển khai thường dùng callback `@PostLoad` và `@PostPersist` để đổi cờ. Những callback đó thuộc JPA và không phải cơ chế chung cho JDBC, MongoDB hoặc các module khác. Callback sau persistence cũng không đồng nghĩa giao dịch đã commit; nếu giao dịch rollback, không nên mặc nhiên tái sử dụng instance với cờ đã đổi như thể dữ liệu chắc chắn tồn tại.
+With JPA, a common pattern uses `@PostLoad` and `@PostPersist` callbacks to flip the flag. Those callbacks belong to JPA and are not a shared mechanism for JDBC, MongoDB, or other modules. Post-persistence callbacks also do not mean the transaction has committed; if the transaction rolls back, do not assume you can reuse the instance with its flipped flag as though the data were durably persisted.
 
-Một triển khai đúng phải trả lời được các câu hỏi sau:
+A proper implementation must satisfy these cases:
 
-| Tình huống | Trạng thái cần có |
-|---|---|
-| Người dùng tạo mới một aggregate | `isNew()` là `true` |
-| Aggregate đã được đọc từ kho dữ liệu | `isNew()` là `false` |
-| Lưu trả về instance khác | Instance được dùng tiếp có trạng thái đúng |
-| Lần lưu thất bại hoặc giao dịch rollback | Không giả định đối tượng đã tồn tại bền vững |
-| Đối tượng được dựng lại từ DTO cập nhật | Không tự coi là mới chỉ vì dùng constructor mới |
+| Scenario | Required state |
+| --- | --- |
+| User creates a new aggregate | `isNew()` is `true` |
+| Aggregate was loaded from the store | `isNew()` is `false` |
+| Save returns a different instance | The continuing instance has the right state |
+| Save fails or transaction rolls back | Do not assume the object is durably persisted |
+| Object reconstructed from an update DTO | Do not treat it as new merely because a constructor was called |
 
-Không triển khai `isNew()` bằng cách luôn gọi `existsById()` từ trong entity. Cách đó làm mô hình phụ thuộc repository, thêm truy vấn và vẫn không loại bỏ khoảng thời gian tranh chấp giữa kiểm tra tồn tại với thao tác ghi. Ràng buộc khóa chính và cơ chế đồng thời của kho dữ liệu vẫn cần thiết.
+Do not implement `isNew()` by calling `existsById()` from inside the entity. That couples the model to the repository, adds extra queries, and still fails to eliminate the race window between the existence check and the write. Primary-key constraints and store concurrency controls remain necessary.
 
-## 7. Dòng thời gian đúng của thông tin tạo mới
+## 7. Proper timeline of creation metadata
 
-Giả sử module hỗ trợ đầy đủ auditing và optimistic locking, nguồn auditor cung cấp được người dùng hiện tại:
+Assuming the module fully supports auditing and optimistic locking, and the auditor source yields the current user:
 
-| Thời điểm | Trạng thái nghiệp vụ | Trạng thái metadata kỳ vọng |
+| Point | Business state | Expected metadata state |
 |---|---|---|
-| T0 | Tạo ghi chú, chưa lưu | Có thể đã có ID; version nullable vẫn `null`; thời điểm tạo có thể chưa được điền |
-| T1 | Thực thi nhánh tạo có auditing | `createdAt`, `createdBy` được gán; thông tin sửa có thể cùng được gán |
-| T2 | Lưu thành công | ID/version phản ánh kết quả mà module trả về |
-| T3 | Đọc và đổi tiêu đề | ID, version và metadata tạo được giữ từ thực thể đã đọc |
-| T4 | Thực thi nhánh sửa có auditing | Thông tin sửa thay đổi; thông tin tạo được bảo toàn |
+| T0 | Create note, not yet saved | May already have ID; nullable version remains `null`; creation timestamp may still be unpopulated |
+| T1 | Execute creation branch with auditing | `createdAt`, `createdBy` assigned; modification info may also be assigned |
+| T2 | Save succeeds | ID/version reflect the result returned by the module |
+| T3 | Load and rename title | ID, version, and creation metadata preserved from loaded entity |
+| T4 | Execute modification branch with auditing | Modification info changes; creation info preserved |
 
-Nếu bật hành vi ghi thông tin sửa trong lần tạo, `createdAt` và `lastModifiedAt` bằng nhau ở T1 là hợp lý. Nếu tắt hành vi đó, thông tin sửa có thể còn rỗng sau lần tạo. Không dùng sự bằng nhau hoặc sự rỗng này làm quy tắc xác định `isNew()`.
+If populating modification info on creation is enabled, `createdAt` and `lastModifiedAt` being equal at T1 is expected. If disabled, modification info may remain empty after creation. Do not use that equality or emptiness as a rule to determine `isNew()`.
 
-Thời điểm auditing được gán cũng không tự đồng nghĩa thời điểm commit. Callback có thể đã chạy nhưng giao dịch sau đó thất bại. Khi cần thời điểm commit, nhật ký sự kiện bất biến hoặc thời gian do máy chủ dữ liệu quyết định, cần thiết kế cơ chế đáp ứng đúng yêu cầu đó.
+The instant auditing assigns metadata is also not automatically the commit instant. Callbacks may have run before the transaction later fails. When you need commit time, an immutable event log, or database-server-assigned time, design a mechanism tailored to that requirement.
 
-## 8. Giữ thông tin tạo khi cập nhật từ request
+## 8. Preserving creation metadata when updating from requests
 
-Một lỗi thường gặp là nhận request chỉ có ID và dữ liệu mới rồi dựng thực thể hoàn toàn mới:
+A common mistake is receiving a request with only ID and new data and constructing a brand-new entity:
 
 ```java
-// Mã giả: nguy cơ làm mất version và thông tin tạo.
+// Pseudocode: risks losing version and creation metadata.
 AuditMemo entity = mapRequestToNewEntity(request);
 repository.save(entity);
 ```
 
-Nếu request không có `createdAt`, `createdBy` và version, thực thể tạo ra cũng có thể thiếu các trường này. Hệ quả phụ thuộc mapping và module:
+If the request lacks `createdAt`, `createdBy`, and `version`, the constructed entity may also lack those fields. Consequences depend on mapping and module:
 
-- Version `null` có thể làm một yêu cầu cập nhật bị phân loại thành tạo mới.
-- ID đã có nhưng version bị bỏ qua có thể làm luồng lưu đi vào nhánh không mong muốn.
-- Nhánh sửa không tự đọc lại thông tin tạo để khôi phục các giá trị bị thiếu.
-- Một cơ chế ghi toàn bộ tài liệu có thể ghi đè trường tạo bằng giá trị rỗng.
+- A `null` version can cause an update request to be classified as a new creation.
+- A present ID with a missing version can route the save into an unintended branch.
+- The modification branch does not automatically query creation metadata to restore missing values.
+- A full-document write mechanism can overwrite creation fields with empty values.
 
-Cách rõ ràng cho nghiệp vụ sửa là tải thực thể hiện có, cập nhật những thuộc tính người dùng được phép thay đổi và lưu theo cơ chế đồng thời đã chọn:
+A clean approach for edits is to load the existing entity, update the properties the user is allowed to change, and save under the chosen concurrency strategy:
 
 ```java
 AuditMemo entity = repository.findById(request.id())
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ghi chú"));
+        .orElseThrow(() -> new IllegalArgumentException("Note not found"));
 
 entity.rename(request.title());
 AuditMemo saved = repository.save(entity);
 ```
 
-Đoạn mã giả định ứng dụng đã có DTO `request` với các accessor tương ứng. Nó bảo toàn metadata trên thực thể được đọc; ranh giới giao dịch và xử lý xung đột vẫn cần phù hợp với module. Nếu API cho phép chỉnh sửa từ dữ liệu được đọc trước đó trên client, phải thiết kế kiểm tra version từ client để phát hiện yêu cầu đã cũ, thay vì chỉ tải version mới nhất rồi bỏ qua xung đột nghiệp vụ.
+This snippet assumes the application already has a `request` DTO with matching accessors. It preserves metadata on the loaded entity; transaction boundaries and conflict handling still must match the module. If the API allows editing based on data previously read by the client, check the client-supplied version to detect stale requests rather than loading the latest version and silently ignoring business conflicts.
 
-Trong JPA, có thể khai báo cột tạo là `updatable = false` khi mapping phù hợp để hạn chế ghi đè ở SQL update do ORM sinh. Tuy nhiên, tùy chọn này không khôi phục trường `null` trên đối tượng Java và không bảo vệ trước mọi câu lệnh SQL trực tiếp. Nó là một lớp bảo vệ bổ sung, không thay thế quy trình cập nhật đúng.
+In JPA, you can mark the creation column `updatable = false` where mapping allows, reducing the chance of ORM-generated SQL updates overwriting it. However, that option does not restore a `null` field on the Java object and does not guard against direct SQL statements. It is an extra safeguard, not a substitute for a proper update workflow.
 
-## 9. Các kiểu sai lệch và cách lần ra nguyên nhân
+## 9. Failure patterns and how to trace root causes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | How to address |
 |---|---|---|
-| Bản ghi mới có `lastModifiedAt` nhưng thiếu `createdAt` | Luồng dựa trên `isNew` đã chọn nhánh sửa do ID được cấp trước | Kiểm tra version nullable, `Persistable` hoặc API tạo phù hợp |
-| Sửa dữ liệu nhưng phát sinh yêu cầu insert hoặc lỗi trùng khóa | Version bị mất, hoặc `isNew()` vẫn trả về `true` | Giữ metadata khi cập nhật; sửa vòng đời cờ mới |
-| Đọc lại rồi lưu vẫn bị xem là mới | Cờ transient được khởi tạo lại nhưng chưa được đổi sau khi đọc | Bổ sung tích hợp callback/materialization của module |
-| Thời điểm tạo bị thay đổi qua các lần lưu | Đối tượng liên tục vào nhánh tạo, hoặc mã ứng dụng gán lại trường tạo | Kiểm tra chiến lược trạng thái và nơi ghi trường tạo |
-| Có ngày giờ nhưng thiếu người tạo | Nguồn auditor không trả về giá trị, hoặc kiểu auditor không khớp | Kiểm tra `AuditorAware` và context thực thi |
-| Có ID, version hợp lệ nhưng tất cả trường audit vẫn rỗng | Auditing chưa được bật hoặc đường ghi bỏ qua callback | Kiểm tra cấu hình và đúng API persistence đang dùng |
-| Hai người cập nhật, một người gặp lỗi version | Optimistic locking phát hiện dữ liệu cũ | Xử lý xung đột; không xóa version để ép lưu |
-| Dùng JPA, ID cấp trước nhưng vẫn có thời điểm tạo | JPA phát sinh sự kiện tạo trong quá trình persistence | Phân tích listener và vòng đời; không suy luận chỉ từ ID |
+| New record gets `lastModifiedAt` but lacks `createdAt` | `isNew`-based flow took modification branch due to pre-assigned ID | Check nullable version, `Persistable`, or appropriate creation API |
+| Edit triggers an insert or duplicate-key error | Version was lost, or `isNew()` keeps returning `true` | Preserve metadata on update; fix new-flag lifecycle |
+| Reloaded and saved entity is still treated as new | Transient flag re-initialized and not flipped after read | Add module callback/materialization integration |
+| Creation timestamp changes across saves | Object repeatedly hits creation branch, or app code reassigns creation field | Inspect state strategy and where creation field is written |
+| Timestamps present but creator missing | Auditor source returned empty, or auditor type mismatches | Check `AuditorAware` and execution context |
+| Valid ID and version, yet all audit fields stay empty | Auditing not enabled or write path bypasses callbacks | Verify configuration and the exact persistence API used |
+| Two users edit, one hits a version error | Optimistic locking detected stale data | Handle conflict; do not clear version to force save |
+| Using JPA, pre-assigned ID still gets creation timestamp | JPA emits creation event during persistence | Trace listeners and lifecycle; do not infer solely from ID |
 
-Để chẩn đoán có hệ thống, ghi nhận metadata ngay trước thao tác lưu và quan sát kết quả trả về:
+For systematic diagnosis, log metadata right before saving and observe what comes back:
 
 ```text
-Trước lưu:
-    ID là gì và thuộc kiểu nào?
-    Version có được nhận diện không, là kiểu wrapper hay primitive?
-    Thực thể có triển khai Persistable không?
-    Giá trị isNew đến từ chiến lược nào?
-    Thông tin tạo/sửa đang có giá trị gì?
+Before save:
+    What is the ID and its type?
+    Is version recognized, and is it wrapper or primitive?
+    Does the entity implement Persistable?
+    Which strategy produced isNew?
+    What values do creation/modification fields currently hold?
 
-Trong luồng lưu:
-    Repository/module chọn thao tác nào?
-    Auditing đi qua handler/callback/listener nào?
+During save flow:
+    Which operation did the repository/module choose?
+    Which handler/callback/listener did auditing run through?
 
-Sau lưu:
-    Instance trả về có ID/version/auditing nào?
-    Giao dịch đã thành công chưa?
+After save:
+    What ID/version/auditing values are on the returned instance?
+    Did the transaction succeed?
 ```
 
-Không cần suy đoán bằng một câu `save()` riêng lẻ. Điểm quyết định là trạng thái của đối tượng và cách module tích hợp metadata với vòng đời ghi dữ liệu.
+There is no need to guess from an isolated `save()` statement. What decides the outcome is the object's state and how the module integrates metadata into the write lifecycle.
 
-## 10. Ranh giới giữa Commons và từng loại kho dữ liệu
+## 10. Boundary between Commons and individual data stores
 
-Spring Data Commons cung cấp các hợp đồng và metadata chung như `Persistable`, `PersistentEntity`, `EntityInformation`, các annotation auditing và hạ tầng handler. Module cụ thể quyết định cách nối các thành phần đó với thao tác lưu.
+Spring Data Commons provides shared contracts and metadata such as `Persistable`, `PersistentEntity`, `EntityInformation`, auditing annotations, and handler infrastructure. Each concrete module decides how to wire those pieces into save operations.
 
-| Lớp | Trách nhiệm chính | Điều cần xác định khi áp dụng |
+| Layer | Primary responsibility | What to determine when applying |
 |---|---|---|
-| Domain | Khóa, version, thuộc tính kiểm toán, có thể có `Persistable` | Trạng thái nào đại diện cho tạo mới và cập nhật? |
-| Metadata Commons | Nhận diện thuộc tính và cung cấp thông tin trạng thái | Annotation nào được nhận diện trong mapping thực tế? |
-| Repository | Thực hiện hợp đồng CRUD theo module | `save` dùng chiến lược mới/cũ nào? |
-| Auditing integration | Gắn việc điền metadata vào vòng đời | Nhánh được chọn bằng `isNew` hay sự kiện riêng? |
-| Kho dữ liệu | Lưu trữ, ràng buộc và kiểm soát đồng thời | Insert/update/upsert, khóa trùng và version được thực thi ra sao? |
+| Domain | Key, version, audit properties, optionally `Persistable` | Which state represents creation vs. update? |
+| Commons Metadata | Property discovery and state inspection | Which annotations are recognized in actual mapping? |
+| Repository | Implements module CRUD contract | Which new/existing strategy does `save` use? |
+| Auditing integration | Hooks metadata population into lifecycle | Is branching driven by `isNew` or distinct events? |
+| Data store | Storage, constraints, and concurrency control | How are insert/update/upsert, duplicate keys, and versions enforced? |
 
-Khi chuyển một mô hình từ JPA sang một module khác, không chỉ đổi interface repository. Cần xem lại annotation ID/version, cách materialize thực thể, thời điểm callback chạy, khả năng hỗ trợ optimistic locking và cách cập nhật bảo toàn metadata tạo.
+When moving a model from JPA to another module, do not only swap the repository interface. Re-examine ID/version annotations, entity materialization, when callbacks run, optimistic locking support, and how updates preserve creation metadata.
 
-Một custom repository hoặc một truy vấn cập nhật trực tiếp cũng không tự thừa hưởng toàn bộ auditing của `save`. Nếu thao tác đi thẳng tới query engine hoặc driver và bỏ qua vòng đời thực thể, phải xác định nơi gán thông tin sửa và nơi kiểm tra version cho chính đường ghi đó. Trường auditing có trên class không bảo đảm mọi loại thao tác đều kích hoạt nó.
+A custom repository or direct update query also does not automatically inherit all of `save`'s auditing. If an operation goes straight to the query engine or driver and bypasses the entity lifecycle, decide where modification metadata is assigned and where version checks occur on that specific write path. Having auditing fields on the class does not guarantee every operation triggers them.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-### Tình huống 1: Có ID nhưng version chưa được gán
+### Scenario 1: ID present, version not yet assigned
 
-Một thực thể dùng ID `String`, version `Long`, ID đã có giá trị và version là `null`. Không triển khai `Persistable`.
+An entity uses a `String` ID and a `Long` version; ID already has a value and `version` is `null`. It does not implement `Persistable`.
 
-**Phân tích:** Khi dùng chiến lược mặc định ưu tiên version dạng tham chiếu, thực thể được xem là mới. Việc có ID cấp trước không phủ định kết quả này. Kết quả lưu cụ thể và callback auditing còn phụ thuộc module.
+**Analysis:** Under the default strategy prioritizing reference-typed version, the entity is considered new. Having a pre-assigned ID does not negate that outcome. The exact save result and auditing callback still depend on the module.
 
-### Tình huống 2: Có ID, không có version, thời điểm tạo bị rỗng
+### Scenario 2: ID present, no version, creation timestamp left empty
 
-Một thực thể có ID được hệ thống import cấp trước. Handler nhận biết mới/cũ đã gọi `markModified`, sau đó bản ghi được ghi mà thiếu thời điểm tạo.
+An entity has an ID pre-assigned by an import system. The new/existing handler called `markModified`, and the record was persisted without a creation timestamp.
 
-**Phân tích:** Đây là tình huống cần sửa cách biểu diễn trạng thái mới hoặc chọn API ghi phù hợp. Tự thêm `createdAt = now()` vào mọi lần `save()` sẽ làm sai lịch sử tạo và không giải quyết nguyên nhân phân loại.
+**Analysis:** This requires fixing how newness is represented or selecting the right write API. Blindly setting `createdAt = now()` on every `save()` corrupts creation history without addressing the misclassification cause.
 
-### Tình huống 3: Cập nhật nhưng mapper làm mất version
+### Scenario 3: Update where mapper drops version
 
-Một bản ghi đang có version `5`. Request cập nhật được map thành instance có cùng ID nhưng version `null`.
+A record currently has version `5`. An update request is mapped into an instance with the same ID but `version` set to `null`.
 
-**Phân tích:** Với chiến lược ưu tiên version nullable, instance có thể bị xem là mới. Cần bảo toàn hoặc kiểm tra version theo thiết kế cập nhật, đồng thời giữ thông tin tạo. Không đặt cứng version thành `0` để che lỗi mapping.
+**Analysis:** Under a strategy prioritizing nullable version, the instance may be treated as new. Preserve or verify version per your update design while retaining creation metadata. Do not hardcode version to `0` to mask a mapping bug.
 
-### Tình huống 4: Persistable luôn trả về true
+### Scenario 4: Persistable always returns true
 
-Lần lưu đầu thành công. Một lần đọc sau đó khởi tạo lại cờ mới thành `true`, rồi ứng dụng tiếp tục gọi `save()`.
+The first save succeeds. A later read re-initializes the newness flag to `true`, and the application calls `save()` again.
 
-**Phân tích:** Cờ transient chưa được tích hợp đúng với quá trình đọc. Cần sửa vòng đời cờ ở module thực tế. Đổi mỗi lần tạo constructor không đủ để phân biệt đối tượng mới và đối tượng được materialize.
+**Analysis:** The transient flag is not properly integrated into the read process. Fix the flag lifecycle in the actual module. Adjusting only the creation constructor is insufficient to distinguish newly constructed objects from materialized ones.
 
-### Tình huống 5: Thời điểm tạo không đổi nhưng cập nhật đồng thời vẫn mất dữ liệu
+### Scenario 5: Creation timestamp stays constant, yet concurrent updates still lose data
 
-Ứng dụng bảo toàn `createdAt` và cập nhật đúng `lastModifiedAt`, nhưng không có cơ chế kiểm tra version khi hai người cùng sửa.
+The application preserves `createdAt` and updates `lastModifiedAt` properly, but lacks version checking when two users edit simultaneously.
 
-**Phân tích:** Auditing chỉ ghi metadata ai/khi nào. Nó không thay thế optimistic locking, ràng buộc dữ liệu hay thiết kế xử lý xung đột.
+**Analysis:** Auditing records only who/when metadata. It does not replace optimistic locking, data constraints, or conflict-resolution design.
 
-## 12. Những nguyên tắc cần giữ khi triển khai
+## 12. Principles to uphold during implementation
 
-1. Xác định `isNew` bằng chiến lược phù hợp với mô hình và module; không dùng ngày tạo làm dấu hiệu thay thế.
-2. Phân biệt ID được cấp trước với bằng chứng bản ghi đã tồn tại.
-3. Hiểu rõ version wrapper khác primitive, và không giả định các module có cùng cách sử dụng version để xác định mới.
-4. Nếu dùng `Persistable`, quản lý trạng thái khi tạo, sau persistence, khi đọc và khi lưu thất bại.
-5. Để auditing ghi đúng nhánh, đồng thời bảo toàn thông tin tạo trong luồng cập nhật.
-6. Dùng kết quả trả về của `save()` và xử lý version theo khả năng của kho dữ liệu.
-7. Xác định các đường ghi bỏ qua callback, đặc biệt bulk update, query trực tiếp và driver API.
+1. Determine `isNew` with a strategy suited to your model and module; never use creation date as a substitute indicator.
+2. Distinguish a pre-assigned ID from proof that a record already exists.
+3. Understand how wrapper versions differ from primitive versions, and never assume modules use version identically for newness detection.
+4. If using `Persistable`, manage state on creation, post-persistence, read, and failed save.
+5. Let auditing write the right branch while preserving creation metadata in update flows.
+6. Keep the return value of `save()` and handle versions according to store capabilities.
+7. Identify write paths that bypass callbacks, especially bulk updates, direct queries, and driver APIs.
 
-Mối liên hệ cần nắm là: **ID xác định danh tính, version hỗ trợ trạng thái và kiểm soát đồng thời, `isNew` phân loại theo chiến lược, còn auditing ghi thông tin tạo/sửa theo vòng đời mà module cung cấp.** Khi các phần này được nối đúng, một đối tượng có ID cấp trước vẫn có thể được tạo đúng một lần, và các lần sửa sau giữ nguyên lịch sử tạo.
+The relationship to keep in mind is: **ID identifies the entity, version supports state detection and concurrency control, `isNew` classifies according to strategy, and auditing records creation/modification info along the module's lifecycle.** When these pieces align, an object with a pre-assigned ID can still be created cleanly once, while subsequent edits preserve creation history.

@@ -1,27 +1,27 @@
 # LinkDiscoverers
 
-Một client hypermedia nhận representation từ server và cần tìm link theo relation để tiếp tục điều hướng. Với HAL, link thường nằm trong phần `_links`; với media type khác, cấu trúc có thể hoàn toàn khác. Nếu client tự đọc từng cấu trúc JSON, mã nguồn sẽ gắn chặt với định dạng representation và khó mở rộng khi API thay đổi media type.
+A hypermedia client receives a representation from the server and needs to find links by relation to continue navigating. With HAL, links usually reside in the `_links` section; with other media types, the structure can be completely different. If the client parses each JSON structure manually, its code becomes tightly coupled to the representation format and difficult to extend when the API changes media types.
 
-Spring HATEOAS cung cấp hai abstraction ở phía client: `LinkDiscoverer` phân tích một representation để tìm link theo relation; `LinkDiscoverers` quản lý tập hợp các implementation và chọn implementation phù hợp với media type. Nhờ đó, client có thể dùng cùng một cách gọi để khám phá link từ nhiều định dạng hypermedia.
+Spring HATEOAS provides two client-side abstractions: `LinkDiscoverer` parses a representation to locate links by relation; `LinkDiscoverers` manages a collection of implementations and selects the one matching a given media type. As a result, the client can use a uniform API to discover links across multiple hypermedia formats.
 
-Bài học này tập trung vào cách Spring HATEOAS chọn và sử dụng link discoverer, cách xử lý khi relation không tồn tại, và cách kiểm thử việc khám phá link.
+This lesson focuses on how Spring HATEOAS selects and uses link discoverers, how to handle missing relations, and how to test link discovery.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `LinkDiscoverer` và `LinkDiscoverers`.
-- Giải thích cách `LinkDiscoverers` chọn implementation theo media type.
-- Dùng `getLinkDiscovererFor()` và `getRequiredLinkDiscovererFor()`.
-- Tìm một link hoặc tất cả link theo relation.
-- Khám phá link nằm trong phần `_embedded` của HAL.
-- Sử dụng discoverer được Spring Boot hoặc Spring HATEOAS cấu hình.
-- Đăng ký implementation bổ sung khi ứng dụng dùng media type riêng.
-- Kiểm thử link discovery và xử lý trường hợp không tìm thấy link.
+- Distinguish between `LinkDiscoverer` and `LinkDiscoverers`.
+- Explain how `LinkDiscoverers` selects an implementation by media type.
+- Use `getLinkDiscovererFor()` and `getRequiredLinkDiscovererFor()`.
+- Find a single link or all links by relation.
+- Discover links inside HAL's `_embedded` section.
+- Use the discoverer configured by Spring Boot or Spring HATEOAS.
+- Register additional implementations when the application uses custom media types.
+- Test link discovery and handle cases where no link is found.
 
-## Vì sao cần LinkDiscoverers?
+## Why Are LinkDiscoverers Needed?
 
-Giả sử client gọi API và nhận được response HAL:
+Suppose a client calls an API and receives a HAL response:
 
 ```json
 {
@@ -33,83 +33,83 @@ Giả sử client gọi API và nhận được response HAL:
 }
 ```
 
-Client cần lấy link có relation `customer` để điều hướng tới khách hàng. Nếu tự đọc JSON, client phải biết link nằm trong `_links`, biết cách xử lý một relation có một hoặc nhiều link, và biết cách đọc thuộc tính `href`.
+The client needs to retrieve the link with the `customer` relation to navigate to the customer. If it parses JSON manually, the client has to know that links live inside `_links`, know how to handle a relation having one or multiple links, and know how to read the `href` property.
 
-Một media type khác có thể biểu diễn link bằng cấu trúc khác. Khi chuyển từ HAL sang HAL-FORMS hoặc Collection+JSON, mã client tự đọc JSON phải thay đổi theo.
+A different media type can represent links with a different structure. When switching from HAL to HAL-FORMS or Collection+JSON, manual JSON parsing code in the client would have to change accordingly.
 
-Spring HATEOAS tách nhiệm vụ này thành hai phần:
+Spring HATEOAS splits this responsibility into two parts:
 
-- `LinkDiscoverer` biết cách đọc cấu trúc của một media type cụ thể.
-- `LinkDiscoverers` là registry facade để tìm `LinkDiscoverer` tương thích với media type của response.
+- `LinkDiscoverer` knows how to parse the structure of a specific media type.
+- `LinkDiscoverers` is a registry facade for finding a `LinkDiscoverer` compatible with the response's media type.
 
-Client chỉ cần chọn discoverer bằng `Content-Type` thực tế rồi yêu cầu tìm relation. Phần phân tích cấu trúc representation được giao cho implementation phù hợp.
+The client simply selects a discoverer based on the actual `Content-Type` and asks it to locate a relation. Parsing the representation structure is delegated to the appropriate implementation.
 
-## LinkDiscoverer và LinkDiscoverers
+## LinkDiscoverer vs. LinkDiscoverers
 
-Hai kiểu có tên gần giống nhau nhưng vai trò khác nhau:
+The two types have similar names but distinct roles:
 
-| Kiểu | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| `LinkDiscoverer` | Đọc một representation và tìm link theo relation | `findLinkWithRel("customer", body)` |
-| `LinkDiscoverers` | Chọn discoverer dựa trên media type | `getLinkDiscovererFor(MediaType)` |
+| `LinkDiscoverer` | Reads a representation and finds links by relation | `findLinkWithRel("customer", body)` |
+| `LinkDiscoverers` | Selects a discoverer based on media type | `getLinkDiscovererFor(MediaType)` |
 
-`LinkDiscoverer` triển khai plugin theo `MediaType`. Nó cung cấp các phương thức để tìm một link hoặc nhiều link trong nội dung dạng `String` hay `InputStream`. Các phương thức quan trọng:
+`LinkDiscoverer` implements a plugin keyed by `MediaType`. It provides methods to find a single link or multiple links in `String` or `InputStream` content. Key methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| `findLinkWithRel(relation, representation)` | `Optional<Link>` chứa link đầu tiên nếu tìm thấy |
-| `findLinksWithRel(relation, representation)` | `Links` chứa tất cả link có relation |
-| `findRequiredLinkWithRel(relation, representation)` | `Link`; ném `IllegalArgumentException` nếu không tìm thấy |
-| `supports(mediaType)` | Cho biết discoverer có hỗ trợ media type đó hay không |
+| `findLinkWithRel(relation, representation)` | `Optional<Link>` containing the first link if found |
+| `findLinksWithRel(relation, representation)` | `Links` containing all links with the relation |
+| `findRequiredLinkWithRel(relation, representation)` | `Link`; throws `IllegalArgumentException` if not found |
+| `supports(mediaType)` | Indicates whether the discoverer supports that media type |
 
-`LinkDiscoverers` cung cấp hai nhóm phương thức:
+`LinkDiscoverers` provides two groups of methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getLinkDiscovererFor(mediaType)` | Trả `Optional<LinkDiscoverer>` |
-| `getRequiredLinkDiscovererFor(mediaType)` | Trả discoverer bắt buộc cho media type |
+| `getLinkDiscovererFor(mediaType)` | Returns `Optional<LinkDiscoverer>` |
+| `getRequiredLinkDiscovererFor(mediaType)` | Returns the required discoverer for the media type |
 
-Các overload nhận `String` hoặc `org.springframework.http.MediaType`. Nên ưu tiên `MediaType` khi response đã có header được parse bởi Spring.
+Overloads accept either `String` or `org.springframework.http.MediaType`. Prefer `MediaType` when the response header has already been parsed by Spring.
 
-Về cấu trúc, `LinkDiscoverers` là value object bọc `PluginRegistry<LinkDiscoverer, MediaType>`. Registry quản lý các plugin đã đăng ký; `LinkDiscoverers` cung cấp API thuận tiện để tra implementation theo media type. Lưu ý `findRequiredLinkWithRel()` nhận một `LinkRelation`, trong khi các overload `findLinkWithRel()` và `findLinksWithRel()` có thể nhận relation dạng `String`.
+Structurally, `LinkDiscoverers` is a value object wrapping `PluginRegistry<LinkDiscoverer, MediaType>`. The registry manages registered plugins; `LinkDiscoverers` offers a convenient API for looking up an implementation by media type. Note that `findRequiredLinkWithRel()` accepts a `LinkRelation`, whereas overloads of `findLinkWithRel()` and `findLinksWithRel()` can accept a relation as a `String`.
 
-## Luồng chọn discoverer
+## Discoverer Selection Flow
 
-Client nhận response, đọc media type trong header `Content-Type`, sau đó yêu cầu registry chọn plugin hỗ trợ định dạng đó:
+The client receives a response, reads the media type in the `Content-Type` header, and asks the registry to select a plugin supporting that format:
 
 ```mermaid
 flowchart TD
-    A["HTTP response"] --> B["Đọc Content-Type"]
+    A["HTTP response"] --> B["Read Content-Type"]
     B --> C["LinkDiscoverers"]
-    C --> D{"Có LinkDiscoverer phù hợp?"}
-    D -->|"Có"| E["LinkDiscoverer"]
-    D -->|"Không"| F["Xử lý media type chưa hỗ trợ"]
-    E --> G["Tìm link theo relation"]
-    G --> H["Optional<Link> hoặc Links"]
+    C --> D{"Matching LinkDiscoverer available?"}
+    D -->|"Yes"| E["LinkDiscoverer"]
+    D -->|"No"| F["Handle unsupported media type"]
+    E --> G["Find link by relation"]
+    G --> H["Optional<Link> or Links"]
 ```
 
-Điểm quan trọng là chọn discoverer dựa trên representation server thực sự trả về. Header `Accept` chỉ thể hiện định dạng client mong muốn; server có thể thương lượng và trả về một media type khác. Vì vậy, hãy dùng `Content-Type` của response để chọn parser.
+The key point is selecting the discoverer based on the representation the server actually returned. The `Accept` header only expresses the client's preferred format; the server may negotiate and return a different media type. Therefore, use the response's `Content-Type` to select the parser.
 
-## Các implementation có sẵn
+## Built-in Implementations
 
-Spring HATEOAS cung cấp nhiều implementation cho các định dạng hypermedia phổ biến:
+Spring HATEOAS provides several implementations for common hypermedia formats:
 
-| Implementation | Định dạng |
+| Implementation | Format |
 |---|---|
 | `HalLinkDiscoverer` | HAL, `application/hal+json` |
 | `HalFormsLinkDiscoverer` | HAL-FORMS |
 | `CollectionJsonLinkDiscoverer` | Collection+JSON |
 | `AlpsLinkDiscoverer` | ALPS |
 | `UberLinkDiscoverer` | UBER |
-| `JsonPathLinkDiscoverer` | Cơ sở JSONPath cho các cấu trúc JSON |
+| `JsonPathLinkDiscoverer` | JSONPath foundation for JSON structures |
 
-Không cần tạo một parser riêng cho HAL nếu implementation tương ứng đã được đăng ký. Các implementation là plugin theo media type, cho phép registry chọn đúng loại khi client làm việc với nhiều representation.
+There is no need to write a custom parser for HAL when the corresponding implementation is already registered. Implementations act as media-type plugins, allowing the registry to pick the right one when a client handles multiple representations.
 
-## Cấu hình tự động trong Spring Boot
+## Auto-Configuration in Spring Boot
 
-Spring Boot cung cấp auto-configuration cho Spring HATEOAS. Với ứng dụng dùng Spring Boot và starter phù hợp, context có thể cung cấp bean `LinkDiscoverers` cùng các thành phần hypermedia cần thiết cho client.
+Spring Boot provides auto-configuration for Spring HATEOAS. In an application using Spring Boot and the appropriate starter, the context can supply the `LinkDiscoverers` bean along with the hypermedia components needed by the client.
 
-Với ứng dụng Spring MVC, dependency thường dùng là:
+For a Spring MVC application, the typical dependency is:
 
 ```groovy
 dependencies {
@@ -117,7 +117,7 @@ dependencies {
 }
 ```
 
-Có thể inject registry qua constructor:
+You can inject the registry via constructor:
 
 ```java
 import org.springframework.hateoas.client.LinkDiscoverers;
@@ -134,15 +134,15 @@ class HypermediaClientSupport {
 }
 ```
 
-Trong ứng dụng Spring Boot, thường không cần tự khởi tạo `LinkDiscoverers`. Auto-configuration đăng ký thành phần phù hợp với hypermedia support đang bật.
+In a Spring Boot application, you usually do not need to instantiate `LinkDiscoverers` manually. Auto-configuration registers components matching the enabled hypermedia support.
 
-Nếu tự cấu hình Spring HATEOAS bằng `@EnableHypermediaSupport`, framework đăng ký `LinkDiscoverer` cho hypermedia type được cấu hình. Khi chủ động bật nhiều cấu hình hoặc dùng một web stack khác với stack đang phục vụ API, hãy kiểm tra cấu hình để bảo đảm discoverer mong muốn có trong context.
+If configuring Spring HATEOAS manually with `@EnableHypermediaSupport`, the framework registers the `LinkDiscoverer` for the configured hypermedia type. When explicitly enabling multiple configurations or using a different web stack from the one serving the API, verify the configuration to ensure the desired discoverer is present in the context.
 
-Lưu ý về dependency: `spring-boot-starter-hateoas` dành cho Spring MVC. Với ứng dụng Spring WebFlux, dùng `spring-boot-starter-webflux` cùng dependency `org.springframework.hateoas:spring-hateoas` thay vì kết hợp starter HATEOAS MVC với WebFlux.
+Dependency note: `spring-boot-starter-hateoas` is intended for Spring MVC. For Spring WebFlux applications, use `spring-boot-starter-webflux` together with `org.springframework.hateoas:spring-hateoas` instead of combining the MVC HATEOAS starter with WebFlux.
 
-## Chọn discoverer từ Content-Type
+## Selecting a Discoverer from Content-Type
 
-Ví dụ dưới đây nhận body và content type từ một HTTP response đã được client lấy về:
+The example below takes the body and content type from an HTTP response already fetched by the client:
 
 ```java
 import java.util.Optional;
@@ -173,9 +173,9 @@ class OrderLinkReader {
 }
 ```
 
-Phương thức trả về `Optional<Link>` ở cả hai tình huống không có discoverer tương thích và không tìm thấy relation. Điều này phù hợp khi link là tùy chọn trong hợp đồng API.
+The method returns `Optional<Link>` in both cases—when no compatible discoverer exists and when the relation is not found. This is appropriate when the link is optional in the API contract.
 
-Nếu ứng dụng yêu cầu media type phải được hỗ trợ, có thể dùng `getRequiredLinkDiscovererFor()`:
+If the application requires the media type to be supported, you can use `getRequiredLinkDiscovererFor()`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -191,16 +191,16 @@ Link self = discoverer.findRequiredLinkWithRel(
 );
 ```
 
-Ở đây có hai điều kiện bắt buộc:
+Here there are two mandatory conditions:
 
-1. Registry phải có discoverer hỗ trợ `contentType`.
-2. Representation phải chứa relation `self`.
+1. The registry must have a discoverer supporting `contentType`.
+2. The representation must contain the `self` relation.
 
-Nếu một trong hai điều kiện không được đáp ứng, luồng xử lý sẽ báo lỗi. Chỉ dùng biến thể required khi hợp đồng ứng dụng thật sự yêu cầu link đó tồn tại; nếu không, xử lý kết quả `Optional` để client có thể phản hồi phù hợp.
+If either condition is not met, processing throws an error. Only use the required variant when the application contract strictly mandates that the link exist; otherwise, handle the `Optional` result so the client can respond appropriately.
 
-## Tìm một link và tìm nhiều link
+## Finding a Single Link vs. Finding Multiple Links
 
-Một relation thường chỉ có một link trong representation, chẳng hạn `self` hoặc `profile`. Dùng `findLinkWithRel()`:
+A relation often has only one link in a representation, such as `self` or `profile`. Use `findLinkWithRel()`:
 
 ```java
 Optional<Link> self = discoverer.findLinkWithRel(
@@ -213,7 +213,7 @@ self.ifPresent(link ->
 );
 ```
 
-Một relation cũng có thể xuất hiện nhiều lần, chẳng hạn collection có nhiều link tới các tài nguyên cùng loại hoặc một representation cung cấp nhiều lựa chọn. Dùng `findLinksWithRel()` để lấy tất cả:
+A relation can also appear multiple times, such as a collection linking to several resources of the same kind or a representation offering multiple choices. Use `findLinksWithRel()` to retrieve all of them:
 
 ```java
 import org.springframework.hateoas.Links;
@@ -228,9 +228,9 @@ payments.forEach(link ->
 );
 ```
 
-Không nên dùng `findLinkWithRel()` nếu logic cần xử lý tất cả link cùng relation. Phương thức singular chỉ trả link đầu tiên được tìm thấy; thứ tự xuất hiện không nên trở thành quy tắc nghiệp vụ của client.
+Do not use `findLinkWithRel()` if the logic needs to process all links sharing a relation. The singular method returns only the first matching link; appearance order should not become an implicit business rule in the client.
 
-Nếu relation bắt buộc phải tồn tại, dùng `findRequiredLinkWithRel()`:
+If a relation is required to exist, use `findRequiredLinkWithRel()`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -242,11 +242,11 @@ Link self = discoverer.findRequiredLinkWithRel(
 );
 ```
 
-Phương thức này ném `IllegalArgumentException` nếu không tìm thấy link. Trong ứng dụng thực tế, có thể bắt lỗi ở ranh giới tích hợp để chuyển thành lỗi giao tiếp API có ngữ cảnh, ghi log media type và relation bị thiếu, rồi trả lỗi phù hợp cho tầng gọi.
+This method throws `IllegalArgumentException` if the link is not found. In a real application, you can catch the error at the integration boundary to translate it into a contextual API communication error, log the media type and missing relation, and return an appropriate error to the caller.
 
-## Khám phá link trong embedded resource của HAL
+## Discovering Links in HAL Embedded Resources
 
-HAL có thể đặt các representation con trong `_embedded`. Một `HalLinkDiscoverer` thông thường tìm link theo cấu trúc HAL; nếu cần tìm đệ quy cả các link nằm trong phần embedded, có thể dùng `inspectEmbeddeds()`:
+HAL can place sub-representations inside `_embedded`. A standard `HalLinkDiscoverer` looks up links according to HAL structure; if you need to recursively search links inside embedded sections as well, use `inspectEmbeddeds()`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -277,13 +277,13 @@ Link customer = embeddedAware
     .findRequiredLinkWithRel(LinkRelation.of("customer"), body);
 ```
 
-`inspectEmbeddeds()` trả về một discoverer mới có thể tìm link HAL đệ quy, bao gồm link trong `_embedded`. Tính năng này hữu ích khi client cần đọc link nằm trong từng phần tử của collection embedded.
+`inspectEmbeddeds()` returns a new discoverer capable of searching HAL links recursively, including links inside `_embedded`. This feature is useful when a client needs to read links located inside items of an embedded collection.
 
-Khi làm việc với collection, cần xác định rõ muốn tìm link ở representation gốc hay bên trong một embedded item cụ thể. Nếu nhiều item đều có relation `self`, việc tìm trên toàn document có thể trả về link đầu tiên theo thứ tự duyệt. Với logic cần xử lý từng item, nên duyệt từng representation con và khám phá link trong phạm vi item đó.
+When working with collections, be clear about whether you want to search links at the root representation or inside a specific embedded item. If multiple items share the `self` relation, searching the entire document may return the first link in traversal order. For logic that processes individual items, iterate over each child representation and discover links within that item's scope.
 
-## Khởi tạo HalLinkDiscoverer thủ công
+## Instantiating HalLinkDiscoverer Manually
 
-Khi chỉ làm việc với HAL trong một đoạn code nhỏ hoặc bài kiểm thử đơn vị, có thể khởi tạo trực tiếp:
+When working only with HAL in a small snippet or unit test, you can instantiate it directly:
 
 ```java
 import java.util.Optional;
@@ -305,23 +305,23 @@ LinkDiscoverer halDiscoverer = new HalLinkDiscoverer();
 Optional<Link> foo = halDiscoverer.findLinkWithRel("foo", body);
 ```
 
-Constructor mặc định của `HalLinkDiscoverer` hỗ trợ `MediaTypes.HAL_JSON`. Cách tạo trực tiếp hữu ích cho unit test hoặc một client cố định media type. Nếu ứng dụng cần nhiều media type hoặc cần chọn implementation theo response, dùng `LinkDiscoverers` để tránh tự quản lý danh sách parser.
+The default constructor of `HalLinkDiscoverer` supports `MediaTypes.HAL_JSON`. Direct instantiation is useful for unit tests or a client fixed to one media type. If the application needs multiple media types or needs to pick an implementation based on responses, use `LinkDiscoverers` to avoid managing a parser list manually.
 
-## Tích hợp với client HTTP
+## Integrating with an HTTP Client
 
-`LinkDiscoverers` chỉ chọn bộ phân tích link; nó không tự gửi HTTP request, không tự deserialize toàn bộ domain object và không tự theo link tới request kế tiếp. Một client có thể phối hợp nó với `WebClient` hoặc `RestTemplate`:
+`LinkDiscoverers` only selects link parsers; it does not send HTTP requests on its own, deserialize full domain objects, or automatically follow links to the next request. A client can combine it with `WebClient` or `RestTemplate`:
 
-1. Gửi request tới entry point.
-2. Đọc response body và header `Content-Type`.
-3. Dùng `LinkDiscoverers` chọn `LinkDiscoverer`.
-4. Tìm relation cần dùng.
-5. Dùng HTTP client gửi request tới URI trong link.
+1. Send a request to the entry point.
+2. Read the response body and `Content-Type` header.
+3. Use `LinkDiscoverers` to select a `LinkDiscoverer`.
+4. Locate the needed relation.
+5. Use the HTTP client to send a request to the URI in the link.
 
-Spring HATEOAS cung cấp `HypermediaWebClientConfigurer` và `HypermediaRestTemplateConfigurer` để đăng ký message converter phù hợp khi cần deserialize representation thành model hypermedia. Nếu chỉ cần tìm link từ raw JSON, có thể dùng `LinkDiscoverer` trực tiếp; nếu cần map response thành `EntityModel<T>` hoặc `CollectionModel<T>`, hãy cấu hình converter cho media type tương ứng.
+Spring HATEOAS provides `HypermediaWebClientConfigurer` and `HypermediaRestTemplateConfigurer` to register the appropriate message converters when you need to deserialize representations into hypermedia models. If you only need to locate links from raw JSON, you can use `LinkDiscoverer` directly; if you need to map responses into `EntityModel<T>` or `CollectionModel<T>`, configure converters for the corresponding media type.
 
-Một link được tìm thấy cũng có thể là URI template. `LinkDiscoverer` trả về `Link` cùng thông tin template; nó không tự điền các biến. Client có thể kiểm tra `isTemplated()`, đọc tên biến bằng `getVariableNames()` và mở rộng link bằng `expand()`:
+A discovered link can also be a URI template. `LinkDiscoverer` returns a `Link` along with template metadata; it does not fill in variables automatically. The client can check `isTemplated()`, read variable names with `getVariableNames()`, and expand the link with `expand()`:
 
-Giả sử `discoverer` đã được chọn theo media type của response và `responseBody` chứa representation cần đọc:
+Assume `discoverer` has been selected based on the response's media type and `responseBody` contains the representation to read:
 
 ```java
 import java.util.Map;
@@ -339,38 +339,38 @@ String searchUri = search.expand(
 ).getHref();
 ```
 
-Chỉ cung cấp các biến mà URI template yêu cầu. Nếu thiếu biến bắt buộc, client chưa thể tạo URI hoàn chỉnh để gửi request.
+Only provide variables that the URI template expects. If required variables are missing, the client cannot produce a complete URI to send the request.
 
-### Link discovery và Traverson
+### Link Discovery and Traverson
 
-`Traverson` là abstraction cấp cao hơn để đi qua nhiều bước điều hướng theo relation. Nó dùng các link discoverer ở bên trong để tìm link và theo URI tiếp theo. Có thể chọn:
+`Traverson` is a higher-level abstraction for stepping through multiple relation-based navigation hops. Internally, it uses link discoverers to find links and follow the next URI. You can choose:
 
-| Nhu cầu | API phù hợp |
+| Need | Suitable API |
 |---|---|
-| Tìm một link trong body hiện tại | `LinkDiscoverer` |
-| Chọn parser theo media type | `LinkDiscoverers` |
-| Đi qua chuỗi relation và gửi request tiếp theo | `Traverson` |
-| Deserialize representation thành model typed | `HttpMessageConverter` và `TypeReferences` |
+| Find a link in the current body | `LinkDiscoverer` |
+| Select a parser by media type | `LinkDiscoverers` |
+| Step through a relation chain and send the next request | `Traverson` |
+| Deserialize a representation into a typed model | `HttpMessageConverter` and `TypeReferences` |
 
-Không cần dùng `Traverson` nếu chỉ muốn kiểm tra một link trong response. Ngược lại, nếu client cần đi qua nhiều hop, tự viết vòng lặp HTTP và discovery có thể lặp lại chức năng mà `Traverson` đã cung cấp.
+You do not need `Traverson` if you only want to inspect a single link in a response. Conversely, if the client needs to traverse multiple hops, writing your own HTTP and discovery loop duplicates functionality that `Traverson` already provides.
 
-## Đăng ký discoverer cho media type riêng
+## Registering a Discoverer for a Custom Media Type
 
-Nếu ứng dụng sử dụng media type hypermedia riêng, có thể viết một implementation `LinkDiscoverer` để phân tích cấu trúc link của định dạng đó. Implementation phải:
+If an application uses a custom hypermedia media type, you can write a `LinkDiscoverer` implementation to parse that format's link structure. The implementation should:
 
-- Khai báo media type mà nó hỗ trợ qua cơ chế plugin `supports(MediaType)`.
-- Triển khai việc tìm một hoặc nhiều link theo relation.
-- Chuyển dữ liệu link của media type thành đối tượng `Link` của Spring HATEOAS.
-- Xử lý relation không tồn tại và nội dung representation không hợp lệ nhất quán.
-- Được đăng ký trong plugin registry mà `LinkDiscoverers` sử dụng để registry có thể chọn nó.
+- Declare the media type it supports via the plugin mechanism `supports(MediaType)`.
+- Implement lookup for single or multiple links by relation.
+- Convert the media type's link data into Spring HATEOAS `Link` objects.
+- Handle missing relations and invalid representation content consistently.
+- Be registered in the plugin registry used by `LinkDiscoverers` so the registry can select it.
 
-Không nên đăng ký một discoverer cho media type mà nó không thể phân tích chính xác. Nếu hai implementation cùng khai báo hỗ trợ một media type, cần xem lại cấu hình plugin để tránh lựa chọn không rõ ràng.
+Do not register a discoverer for a media type it cannot parse accurately. If two implementations both claim support for the same media type, review the plugin configuration to avoid ambiguous selection.
 
-Phần lớn ứng dụng không cần tự viết discoverer vì Spring HATEOAS đã có implementation cho các định dạng phổ biến. Chỉ mở rộng khi API thực sự dùng một cấu trúc hypermedia chưa được hỗ trợ.
+Most applications do not need to write a custom discoverer because Spring HATEOAS already ships implementations for common formats. Only extend it when the API genuinely uses an unsupported hypermedia structure.
 
-## Kiểm thử LinkDiscoverers
+## Testing LinkDiscoverers
 
-Có thể kiểm thử việc tìm link HAL trực tiếp bằng `HalLinkDiscoverer`:
+You can test HAL link discovery directly using `HalLinkDiscoverer`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -416,7 +416,7 @@ class HalLinkDiscovererTest {
 }
 ```
 
-Trong test tích hợp Spring Boot, có thể inject `LinkDiscoverers` để xác nhận registry có discoverer cho media type của ứng dụng:
+In a Spring Boot integration test, you can inject `LinkDiscoverers` to confirm the registry has a discoverer for the application's media type:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -441,34 +441,34 @@ class LinkDiscoverersConfigurationTest {
 }
 ```
 
-Kiểm thử thêm các trường hợp:
+Additional test cases to cover:
 
-- Media type không được hỗ trợ trả về `Optional.empty()` từ `getLinkDiscovererFor()`.
-- Relation tùy chọn không có trong body trả về `Optional.empty()`.
-- Relation bắt buộc không có trong body làm `findRequiredLinkWithRel()` ném `IllegalArgumentException`.
-- Một relation xuất hiện nhiều lần được lấy đầy đủ bằng `findLinksWithRel()`.
-- Link nằm trong `_embedded` được tìm thấy khi dùng discoverer từ `inspectEmbeddeds()`.
-- Body malformed được xử lý như lỗi parse thay vì bị coi là relation không tồn tại.
+- Unsupported media types return `Optional.empty()` from `getLinkDiscovererFor()`.
+- An optional relation absent from the body returns `Optional.empty()`.
+- A required relation absent from the body causes `findRequiredLinkWithRel()` to throw `IllegalArgumentException`.
+- A relation appearing multiple times is retrieved completely by `findLinksWithRel()`.
+- Links inside `_embedded` are found when using a discoverer from `inspectEmbeddeds()`.
+- A malformed body is handled as a parse error rather than being treated as a missing relation.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 |---|---|---|
-| Dùng `LinkDiscoverer` cho mọi media type | Parser không hiểu cấu trúc representation khác | Chọn implementation qua `LinkDiscoverers` theo `Content-Type` |
-| Chọn parser bằng `Accept` thay vì response `Content-Type` | Parser có thể không khớp định dạng server trả về | Dùng media type thực tế trong response |
-| Giả định registry luôn có parser | Client gặp lỗi khi API trả media type mới | Dùng `getLinkDiscovererFor()` và xử lý `Optional.empty()` |
-| Dùng phương thức required cho link tùy chọn | Relation vắng mặt làm luồng xử lý lỗi | Dùng `findLinkWithRel()` và kiểm tra `Optional` |
-| Chỉ lấy một link khi relation có nhiều kết quả | Client bỏ qua các lựa chọn còn lại | Dùng `findLinksWithRel()` |
-| Tìm link embedded bằng discoverer mặc định | Link trong `_embedded` không được duyệt đệ quy | Dùng `HalLinkDiscoverer.inspectEmbeddeds()` |
-| Nghĩ discovery tự gửi request | Client chỉ nhận được đối tượng `Link` mà chưa điều hướng | Dùng HTTP client hoặc `Traverson` để theo href |
-| Hard-code cấu trúc `_links` trong client | Mã bị khóa vào HAL | Dùng abstraction `LinkDiscoverer` |
-| Bỏ qua relative URI | Client có thể gửi request sai host hoặc path | Resolve href theo URI của response trước khi gửi request tiếp theo |
+| Using a single `LinkDiscoverer` for every media type | Parser does not understand other representation structures | Select an implementation via `LinkDiscoverers` by `Content-Type` |
+| Selecting parser by `Accept` instead of response `Content-Type` | Parser may not match the format returned by the server | Use the actual media type from the response |
+| Assuming the registry always has a parser | Client fails when the API returns a new media type | Use `getLinkDiscovererFor()` and handle `Optional.empty()` |
+| Using the required method for optional links | Missing relation breaks the processing flow | Use `findLinkWithRel()` and check `Optional` |
+| Fetching only one link when a relation has multiple results | Client ignores remaining options | Use `findLinksWithRel()` |
+| Searching embedded links with the default discoverer | Links in `_embedded` are not searched recursively | Use `HalLinkDiscoverer.inspectEmbeddeds()` |
+| Thinking discovery sends requests automatically | Client only gets a `Link` object without navigating | Use an HTTP client or `Traverson` to follow the href |
+| Hardcoding `_links` structure in the client | Code becomes locked to HAL | Use the `LinkDiscoverer` abstraction |
+| Ignoring relative URIs | Client may send requests to the wrong host or path | Resolve href against the response's URI before sending the next request |
 
-## Ghi nhớ
+## Summary
 
-`LinkDiscoverer` phân tích một representation và tìm link theo relation; `LinkDiscoverers` chọn implementation phù hợp với media type. Dùng `Content-Type` của response để chọn parser, sau đó dùng `findLinkWithRel()`, `findLinksWithRel()` hoặc `findRequiredLinkWithRel()` theo mức độ bắt buộc của link. Với HAL embedded, `inspectEmbeddeds()` hỗ trợ tìm link đệ quy. Spring Boot có thể tự cấu hình bean registry; chỉ cần tự viết discoverer khi ứng dụng dùng media type riêng. Link discovery chỉ tìm ra URI và metadata của link; HTTP client hoặc `Traverson` mới thực hiện bước điều hướng tiếp theo.
+`LinkDiscoverer` parses a representation and finds links by relation; `LinkDiscoverers` selects the implementation matching a media type. Use the response's `Content-Type` to pick the parser, then use `findLinkWithRel()`, `findLinksWithRel()`, or `findRequiredLinkWithRel()` depending on how strictly the link is required. For HAL embedded resources, `inspectEmbeddeds()` supports recursive link lookup. Spring Boot can auto-configure the registry bean; only write a custom discoverer when the application uses a custom media type. Link discovery only finds the link's URI and metadata; an HTTP client or `Traverson` performs the next navigation step.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [LinkDiscoverers API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/LinkDiscoverers.html)

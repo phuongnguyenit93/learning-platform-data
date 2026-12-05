@@ -1,113 +1,113 @@
-# Phân biệt dẫn nguồn đúng với khẳng định được nguồn hỗ trợ
+# Distinguishing Valid Citations from Source-Supported Claims
 
-Một câu trả lời RAG có thể gắn đường dẫn đúng nhưng vẫn đưa ra kết luận sai. Citation có thể trỏ đến đúng tài liệu, đúng trang và đúng đoạn, trong khi đoạn đó không hề chứng minh điều mà câu trả lời đang khẳng định. Vì vậy, **dẫn nguồn hợp lệ** và **khẳng định được nguồn hỗ trợ** là hai điều kiện khác nhau, cần được kiểm tra riêng.
+A RAG answer can attach the right link and still reach a wrong conclusion. A citation can point to the exact document, page, and passage while that passage does not prove what the answer claims. Therefore, **valid citation** and **source-supported claim** are two distinct conditions that must be verified separately.
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG) với Spring AI, vector store tìm các đoạn có khả năng liên quan, còn mô hình sinh tổng hợp chúng thành câu trả lời. Retrieval thành công không tự chứng minh câu trả lời đúng. Một hệ thống đáng tin cậy phải xác minh ít nhất ba việc: nguồn có tồn tại và truy nguyên được không, citation có trỏ đúng bằng chứng không, và bằng chứng đó có thực sự hỗ trợ từng khẳng định với đúng phạm vi và thời điểm không.
+In Retrieval-Augmented Generation (RAG) applications with Spring AI, the vector store finds potentially relevant passages, while the generative model synthesizes them into an answer. Successful retrieval does not automatically prove the answer is accurate. A trustworthy system must verify at least three things: whether the source exists and is traceable, whether the citation points to the exact evidence, and whether that evidence actually supports each claim with the right scope and timeframe.
 
-Điểm khác biệt này đặc biệt quan trọng với nội dung chính sách, bảo mật, tài chính, vận hành và hướng dẫn kỹ thuật. Một câu khẳng định rộng hơn phạm vi nguồn, bỏ mất ngoại lệ hoặc dùng tài liệu hết hiệu lực có thể gây quyết định sai dù citation nhìn rất thuyết phục.
+This distinction is especially critical for policy, security, financial, operational, and technical documentation. A claim broader than the source's scope, missing an exception, or relying on an expired document can cause wrong decisions even when the citation looks convincing.
 
-## Citation đúng chưa chắc là bằng chứng đúng
+## A right citation does not guarantee right evidence
 
-Hãy phân biệt bốn lớp kiểm tra:
+Distinguish four verification layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ đạt |
+| Layer | Question to answer | Passing example |
 |---|---|---|
-| Tồn tại | Nguồn có thật và có thể truy cập hoặc tra cứu không? | ID tài liệu tồn tại trong kho |
-| Định danh | Citation có trỏ đúng tài liệu, phiên bản, trang hoặc đoạn không? | Liên kết mở đúng trang 12 của phiên bản 3 |
-| Ghi công | Tên nguồn, tác giả, nhà phát hành và attribution có chính xác không? | Hiển thị đúng tên chính sách và đơn vị ban hành |
-| Hỗ trợ nội dung | Đoạn được dẫn có chứng minh đúng khẳng định đang viết không? | Đoạn nguồn nêu rõ đối tượng, điều kiện và thời hạn tương ứng |
+| Existence | Is the source real and accessible or lookupable? | Document ID exists in the repository |
+| Identification | Does the citation point to the exact document, version, page, or passage? | Link opens page 12 of version 3 |
+| Attribution | Are the source name, author, publisher, and attribution accurate? | Displays the exact policy name and issuing unit |
+| Content support | Does the cited passage prove the exact statement being written? | Source passage clearly states the corresponding subject, conditions, and deadline |
 
-Ba lớp đầu giúp citation hợp lệ và có thể kiểm chứng. Lớp cuối kiểm tra quan hệ bằng chứng giữa nguồn và khẳng định. Một URL hợp lệ chỉ chứng minh rằng URL tồn tại; nó không chứng minh mọi câu đặt cạnh URL đều đúng.
+The first three layers make a citation valid and verifiable. The last layer checks the evidential relationship between the source and the claim. A valid URL only proves that the URL exists; it does not prove every sentence placed next to that URL is true.
 
-### Ví dụ: citation trỏ đúng nhưng không hỗ trợ
+### Example: citation points correctly yet fails to support
 
-Giả sử tài liệu chính sách ghi:
+Suppose a policy document states:
 
-> Tài khoản quản trị phải bật xác thực đa yếu tố (MFA).
+> Administrator accounts must enable multi-factor authentication (MFA).
 
-Hệ thống trả lời:
+The system answers:
 
-> Tất cả nhân viên phải bật MFA. [Chính sách truy cập, mục 4.2]
+> All employees must enable MFA. [Access Policy, section 4.2]
 
-Citation có thể trỏ chính xác đến mục 4.2. Tuy nhiên, nguồn chỉ nói về tài khoản quản trị, còn câu trả lời mở rộng phạm vi thành tất cả nhân viên. Citation đúng về vị trí nhưng không hỗ trợ khẳng định về phạm vi. Đây là lỗi **overclaim** (khẳng định vượt quá bằng chứng).
+The citation may point accurately to section 4.2. However, the source only mentions administrator accounts, whereas the answer broadens the scope to all employees. The citation is right about the location yet fails to support the scope claim. This is an **overclaim** error (claiming beyond the evidence).
 
-Một ví dụ khác: nguồn ghi “dịch vụ hỗ trợ tối đa 100 yêu cầu mỗi phút trong gói Standard”, nhưng câu trả lời nói “mọi gói đều hỗ trợ 100 yêu cầu mỗi phút”. Citation vẫn trỏ đúng tài liệu, nhưng câu trả lời bỏ mất điều kiện về gói dịch vụ.
+Another example: the source states "the service supports up to 100 requests per minute on the Standard plan", while the answer says "every plan supports 100 requests per minute". The citation still points to the right document, but the answer drops the condition about the service plan.
 
-## Đơn vị cần kiểm tra là khẳng định, không chỉ là câu trả lời
+## The unit of verification is the claim, not just the answer
 
-Một câu có thể chứa nhiều khẳng định với mức hỗ trợ khác nhau. Ví dụ:
+A single sentence can contain multiple claims with different levels of support. For example:
 
-> Chính sách có hiệu lực từ ngày 1/7, yêu cầu mọi tài khoản bật MFA và cho phép tài khoản dịch vụ được miễn trừ.
+> The policy takes effect on July 1, requires all accounts to enable MFA, and allows service accounts to be exempted.
 
-Đây thực chất là ít nhất ba khẳng định:
+This actually contains at least three claims:
 
-1. Ngày hiệu lực là 1/7.
-2. Mọi tài khoản phải bật MFA.
-3. Tài khoản dịch vụ được miễn trừ.
+1. The effective date is July 1.
+2. All accounts must enable MFA.
+3. Service accounts are exempted.
 
-Một đoạn nguồn có thể hỗ trợ khẳng định thứ nhất và thứ ba nhưng chỉ yêu cầu MFA đối với tài khoản quản trị. Nếu chỉ đánh giá cả câu là “có citation”, lỗi ở khẳng định thứ hai dễ bị bỏ qua.
+A source passage might support the first and third claims while only requiring MFA for administrator accounts. If you only evaluate the whole sentence as "has citation", the error in the second claim is easily missed.
 
-Nên phân rã câu trả lời thành các claim có thể kiểm chứng. Mỗi claim cần giữ:
+Decompose the answer into verifiable claims. Each claim should preserve:
 
-- Nội dung khẳng định ở dạng độc lập, không mất chủ thể hoặc điều kiện.
-- Một hoặc nhiều ID bằng chứng được dùng để hỗ trợ.
-- Vị trí cụ thể trong nguồn nếu có thể xác định.
-- Trạng thái hỗ trợ: trực tiếp, hỗ trợ một phần, suy luận, mâu thuẫn hoặc chưa có bằng chứng.
+- The claim content in standalone form, without losing its subject or conditions.
+- One or more evidence IDs used to support it.
+- Specific location within the source if determinable.
+- Support status: direct, partial support, inference, contradiction, or no evidence.
 
-Một claim có thể cần nhiều nguồn. Ví dụ, kết luận rằng một thay đổi có hiệu lực từ một ngày cụ thể có thể cần tài liệu công bố ngày ban hành và tài liệu quy định ngày áp dụng. Khi đó, citation cần thể hiện đủ các nguồn cần thiết.
+A single claim may require multiple sources. For example, concluding that a change takes effect on a specific date might require one document announcing the issue date and another specifying the enforcement date. In that case, the citation must reflect all necessary sources.
 
-## Các mức độ quan hệ giữa claim và evidence
+## Levels of relationship between claim and evidence
 
-Không phải mọi quan hệ giữa một đoạn nguồn và khẳng định đều giống nhau. Có thể phân loại:
+Not every relationship between a source passage and a claim is the same. They can be categorized as:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | How to handle |
 |---|---|---|
-| Direct support | Nguồn nói rõ cùng nội dung và phạm vi | Có thể dùng làm bằng chứng trực tiếp |
-| Paraphrase support | Nguồn diễn đạt khác nhưng cùng ý nghĩa | Có thể dẫn nếu không làm đổi điều kiện |
-| Partial support | Nguồn chỉ hỗ trợ một phần claim | Thu hẹp claim hoặc bổ sung nguồn |
-| Inference | Claim được suy ra từ một hay nhiều dữ kiện | Nêu rõ đây là suy luận và giữ các tiền đề |
-| Contradiction | Nguồn nói ngược lại hoặc có điều kiện loại trừ | Không trình bày claim như sự thật đã xác nhận |
-| No evidence | Không tìm thấy bằng chứng đủ liên quan | Bỏ claim hoặc nói rõ chưa đủ thông tin |
+| Direct support | Source explicitly states the same content and scope | Can be used as direct evidence |
+| Paraphrase support | Source phrases differently with the same meaning | Can be cited if conditions are unchanged |
+| Partial support | Source only supports part of the claim | Narrow the claim or add sources |
+| Inference | Claim is deduced from one or more facts | State clearly that it is an inference and preserve premises |
+| Contradiction | Source states the opposite or contains an exclusion condition | Do not present the claim as a confirmed fact |
+| No evidence | No sufficiently relevant evidence found | Drop the claim or clearly state insufficient information |
 
-Ví dụ, nguồn nói “máy chủ đã ghi nhận 12 lần timeout trong khoảng 10:00–11:00”. Câu “đã xảy ra timeout trong khoảng thời gian đó” được hỗ trợ trực tiếp. Câu “nguyên nhân là thiếu kết nối mạng” là suy luận nếu nguồn không nêu nguyên nhân. Câu “dịch vụ không có lỗi trong buổi sáng” mâu thuẫn với bằng chứng.
+For example, the source states "the server recorded 12 timeouts between 10:00 and 11:00". The sentence "timeouts occurred during that period" is directly supported. The sentence "the cause was a lack of network connectivity" is an inference if the source does not state a cause. The sentence "the service had no errors in the morning" contradicts the evidence.
 
-Không nên gắn citation cho một claim chỉ vì nguồn có chung từ khóa. Hai đoạn cùng nhắc đến MFA không có nghĩa đoạn này chứng minh điều kiện miễn trừ được nêu ở đoạn kia.
+Do not attach a citation to a claim merely because the source shares keywords. Two passages both mentioning MFA does not mean one proves an exemption condition stated in the other.
 
-## Đánh giá phạm vi hỗ trợ
+## Evaluating support scope
 
-Khi kiểm tra một claim, cần đối chiếu ít nhất các thuộc tính sau:
+When verifying a claim, cross-check at least the following attributes:
 
-- **Chủ thể:** nguồn nói về đúng người, hệ thống, dịch vụ hoặc loại tài khoản nào?
-- **Hành động/trạng thái:** nguồn mô tả yêu cầu, khả năng, khuyến nghị hay sự kiện đã xảy ra?
-- **Phạm vi:** claim có mở rộng từ một nhóm sang tất cả đối tượng không?
-- **Điều kiện:** có bỏ mất điều kiện, ngoại lệ, giới hạn hoặc tiền đề không?
-- **Số liệu:** con số, đơn vị, mẫu số và khoảng đo có khớp không?
-- **Thời gian:** nguồn còn hiệu lực tại thời điểm câu trả lời đề cập không?
-- **Mức độ chắc chắn:** nguồn nói “có thể”, “thường”, “phải” hay “đã xác nhận”?
+- **Subject:** which exact person, system, service, or account type does the source discuss?
+- **Action/state:** does the source describe a requirement, capability, recommendation, or an event that already occurred?
+- **Scope:** does the claim generalize from one group to all objects?
+- **Conditions:** were any conditions, exceptions, limits, or preconditions omitted?
+- **Numbers:** do values, units, denominators, and measurement intervals match?
+- **Time:** is the source still valid for the timeframe the answer refers to?
+- **Modality / certainty:** does the source say "may", "typically", "must", or "confirmed"?
 
-Các từ chỉ mức độ chắc chắn rất quan trọng. Không được biến một khuyến nghị thành yêu cầu bắt buộc, một khả năng thành sự thật, hay một tương quan thành quan hệ nhân quả. Citation chỉ hỗ trợ claim nếu các sắc thái này được giữ nguyên.
+Words indicating modality are critical. Never turn a recommendation into a mandatory requirement, a possibility into a fact, or a correlation into causation. A citation only supports a claim if these nuances are preserved.
 
-### Nguồn mới nhất không phải lúc nào cũng có thẩm quyền cao nhất
+### The newest source is not always the most authoritative
 
-Khi nhiều tài liệu khác nhau, cần xác định nguồn nào có thẩm quyền cho loại khẳng định đang kiểm tra. Một bài viết mới trên diễn đàn không nhất thiết thay thế chính sách đã được phê duyệt. Một trang tài liệu API hiện hành có thể có thẩm quyền hơn một bài blog cũ khi khẳng định về chữ ký method. Một báo cáo sự cố đã xác nhận có thể phù hợp hơn một suy đoán trong ticket.
+When documents differ, determine which source holds authority for the type of claim being checked. A recent forum post does not necessarily supersede an approved policy. A current API documentation page can be more authoritative than an old blog post when making claims about method signatures. A confirmed incident report can be more appropriate than speculation in a ticket.
 
-Nên xác định quy tắc ưu tiên nguồn theo miền nghiệp vụ, ví dụ:
+Define source precedence rules per business domain, for example:
 
-1. Tài liệu chính thức đã phê duyệt hoặc nguồn dữ liệu gốc có thẩm quyền.
-2. Tài liệu vận hành hoặc kỹ thuật được duy trì chính thức.
-3. Báo cáo, biên bản hoặc kết quả kiểm thử có thể truy nguyên.
-4. Nguồn thứ cấp được phép sử dụng và có attribution.
-5. Nội dung cộng đồng hoặc nguồn chưa xác minh, chỉ dùng khi chính sách cho phép và phải nêu rõ giới hạn.
+1. Official approved documents or authoritative primary data sources.
+2. Officially maintained operational or technical documentation.
+3. Traceable reports, minutes, or test results.
+4. Authorized secondary sources with attribution.
+5. Community content or unverified sources, used only when policy permits and with limitations clearly stated.
 
-Đây là thứ tự gợi ý; tổ chức cần xác định nguồn có thẩm quyền theo từng loại dữ liệu. Không nên để mô hình tự quyết định độ tin cậy chỉ dựa trên văn phong hoặc similarity score.
+This is a suggested ordering; organizations must define authoritative sources per data type. Do not let the model decide trustworthiness based solely on writing style or similarity scores.
 
-## Thiết kế dữ liệu để kiểm tra claim và citation
+## Designing data structures to verify claims and citations
 
-Trong Spring AI, `Document` cung cấp văn bản, ID và metadata. Khi nạp tài liệu, cần giữ provenance như `sourceId`, `sourceUri`, `sourceTitle`, `sourceVersion`, `publishedAt`, `effectiveFrom`, `page` hoặc `section`. Khi chia chunk, metadata nguồn phải được sao chép sang từng chunk để có thể truy nguyên bằng chứng sau retrieval.
+In Spring AI, `Document` provides text, ID, and metadata. During ingestion, preserve provenance such as `sourceId`, `sourceUri`, `sourceTitle`, `sourceVersion`, `publishedAt`, `effectiveFrom`, `page`, or `section`. When chunking, source metadata must be copied to every chunk so evidence can be traced back after retrieval.
 
-Ở bước trả lời, nên có một danh sách nguồn được phép trích dẫn. Danh sách này được tạo từ các `Document` thực sự được truy xuất và đưa vào context. Mô hình chỉ được tham chiếu các ID nguồn trong danh sách đó; không để model tự tạo URL, tên tài liệu, trang hoặc tác giả.
+At answer time, maintain a list of citable sources. This list is built from the `Document`s actually retrieved and placed into context. The model may only reference source IDs in that list; never let the model invent URLs, document names, pages, or authors.
 
-Có thể dùng cấu trúc trung gian như sau:
+You can use intermediate structures like:
 
 ~~~java
 import java.util.List;
@@ -134,11 +134,11 @@ public record GroundedAnswer(
 ) {}
 ~~~
 
-Đây là DTO do ứng dụng định nghĩa, không phải kiểu bắt buộc của Spring AI. Có thể yêu cầu mô hình trả kết quả có cấu trúc theo schema tương ứng, sau đó kiểm tra và ánh xạ ID về metadata nguồn đáng tin cậy. Trường `supportStatus` do model đề xuất chỉ là tín hiệu ban đầu; ứng dụng cần tự kiểm tra, không tin trạng thái do model tự khai báo.
+These are application-defined DTOs, not required Spring AI types. You can instruct the model to return structured output matching this schema, then validate and map IDs back to trusted source metadata. The `supportStatus` field proposed by the model is only an initial signal; the application must verify it itself rather than trusting a self-reported status from the model.
 
-### Tạo allowlist citation từ Document được truy xuất
+### Building a citation allowlist from retrieved Documents
 
-Ví dụ sau minh họa cách xây dựng tập ID nguồn được phép:
+The following example illustrates building the set of allowed source IDs:
 
 ~~~java
 import java.util.Map;
@@ -154,7 +154,7 @@ Map<String, Document> retrievedById = retrievedDocuments.stream()
                 (first, duplicate) -> first));
 ~~~
 
-Khi nhận claim từ model, kiểm tra mọi `chunkId` có nằm trong tập bằng chứng thực sự được đưa vào context:
+When receiving claims from the model, check that every `chunkId` belongs to the evidence set actually placed into context:
 
 ~~~java
 for (AnswerClaim claim : generatedAnswer.claims()) {
@@ -167,201 +167,201 @@ for (AnswerClaim claim : generatedAnswer.claims()) {
 }
 ~~~
 
-Trong triển khai thực tế, cần xử lý trường hợp nhiều chunk có cùng ID, kiểm tra `sourceId` khớp metadata của chunk, xác nhận quyền truy cập và lấy title/URI/location trực tiếp từ `Document`. Không dùng title hoặc URL do model trả về làm nguồn dữ liệu hiển thị. Đoạn kiểm tra này chỉ bảo đảm citation tham chiếu đến bằng chứng đã truy xuất; nó **chưa** chứng minh bằng chứng hỗ trợ claim.
+In production implementations, handle cases where multiple chunks share an ID, verify `sourceId` matches the chunk's metadata, confirm access permissions, and pull title/URI/location directly from the `Document`. Do not use titles or URLs returned by the model as the displayed data source. This check only ensures the citation references retrieved evidence; it does **not** prove the evidence supports the claim.
 
-### Tách kiểm tra citation khỏi kiểm tra entailment
+### Separating citation checks from entailment checks
 
-Sau khi xác nhận ID hợp lệ, cần có bước đối chiếu nội dung:
+After confirming the ID is valid, perform a content alignment step:
 
-1. Lấy đúng đoạn văn bản nguồn từ chunk hoặc vị trí được dẫn.
-2. Đọc claim ở dạng độc lập, có đủ chủ thể và điều kiện.
-3. Xác định đoạn nguồn hỗ trợ trực tiếp, hỗ trợ một phần, mâu thuẫn hay không đề cập.
-4. Nếu claim cần nhiều tiền đề, kiểm tra tất cả bằng chứng cần thiết.
-5. Nếu không đủ bằng chứng, yêu cầu model thu hẹp câu trả lời, nêu rõ giới hạn hoặc bỏ claim.
+1. Extract the exact source text passage from the cited chunk or location.
+2. Read the claim in standalone form, with full subject and conditions.
+3. Determine whether the source passage directly supports, partially supports, contradicts, or does not mention it.
+4. If the claim requires multiple premises, verify all necessary evidence.
+5. If evidence is insufficient, instruct the model to narrow the answer, state limitations clearly, or drop the claim.
 
-Một bộ phân loại entailment hoặc LLM-as-judge có thể hỗ trợ sàng lọc. Tuy nhiên, bộ đánh giá tự động có thể bỏ sót phủ định, điều kiện, số liệu và mốc thời gian. Với nội dung rủi ro cao, cần quy tắc nghiệp vụ, kiểm tra nguồn có thẩm quyền và review của con người.
+An entailment classifier or LLM-as-judge can assist with screening. However, automated evaluators can miss negations, conditions, numbers, and timestamps. For high-risk content, apply business rules, authoritative source checks, and human review.
 
-## Tổ chức pipeline citation trong Spring AI
+## Organizing the citation pipeline in Spring AI
 
-Một luồng xử lý có kiểm soát có thể gồm:
+A controlled processing flow can include:
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi"] --> R["Retriever / VectorStore"]
+    Q["Question"] --> R["Retriever / VectorStore"]
     R --> D["Retrieved Documents"]
-    D --> A["ACL, freshness và authority checks"]
+    D --> A["ACL, freshness, and authority checks"]
     A --> C["Context builder + source IDs"]
-    C --> G["ChatModel tạo claims và evidence IDs"]
-    G --> V1["Kiểm tra citation ID và provenance"]
-    V1 --> V2["Kiểm tra claim-evidence support"]
-    V2 --> P{"Tất cả claim đạt chính sách?"}
-    P -- "Có" --> O["Render câu trả lời và citation"]
-    P -- "Một phần" --> F["Thu hẹp, bổ sung nguồn hoặc bỏ claim"]
+    C --> G["ChatModel generates claims and evidence IDs"]
+    G --> V1["Validate citation ID and provenance"]
+    V1 --> V2["Check claim-evidence support"]
+    V2 --> P{"Do all claims meet policy?"}
+    P -- "Yes" --> O["Render answer and citations"]
+    P -- "Partial" --> F["Narrow, add sources, or drop claims"]
     F --> O
-    P -- "Không" --> U["Nêu chưa đủ bằng chứng"]
+    P -- "No" --> U["State insufficient evidence"]
 ~~~
 
-Trong Spring AI, `ChatClient` có thể gọi mô hình sinh với context do ứng dụng chuẩn bị; `RetrievalAugmentationAdvisor` có thể điều phối retrieval và bổ sung tài liệu vào prompt. Việc xác minh quan hệ giữa claim và evidence thường cần một lớp ứng dụng riêng sau generation, vì retrieval advisor không tự chứng minh nội dung câu trả lời được nguồn hỗ trợ.
+In Spring AI, `ChatClient` invokes the generative model with application-prepared context; `RetrievalAugmentationAdvisor` can orchestrate retrieval and inject documents into the prompt. Verifying the relationship between claims and evidence typically requires a dedicated application layer after generation, because retrieval advisors do not prove on their own that the generated answer content is supported by the sources.
 
-### Đặt ID nguồn vào context
+### Placing source IDs in context
 
-Khi dựng context, có thể gắn một nhãn ngắn như [S1], [S2] cho từng chunk. Bảng ánh xạ nhãn sang `Document` được giữ ở phía máy chủ:
+When building context, you can attach short labels such as [S1], [S2] to each chunk. The mapping table from labels to `Document`s is kept on the server side:
 
 ~~~text
 [S1]
-Tiêu đề: Chính sách truy cập
-Phiên bản: 3
-Vị trí: Mục 4.2
-Nội dung: Tài khoản quản trị phải bật MFA.
+Title: Access Policy
+Version: 3
+Location: Section 4.2
+Content: Administrator accounts must enable MFA.
 
 [S2]
-Tiêu đề: Quy trình kiểm tra tuân thủ
-Phiên bản: 2
-Vị trí: Mục 7.1
-Nội dung: Audit kiểm tra tỷ lệ tài khoản quản trị đã bật MFA mỗi tháng.
+Title: Compliance Verification Procedure
+Version: 2
+Location: Section 7.1
+Content: Audit checks the percentage of administrator accounts with MFA enabled each month.
 ~~~
 
-Prompt có thể yêu cầu model gắn ID nguồn gần claim được hỗ trợ và không tạo ID khác. Sau generation, ứng dụng chỉ chấp nhận các ID có trong bảng ánh xạ. Citation hiển thị được dựng từ metadata tin cậy, không từ chuỗi văn bản model tự tạo.
+The prompt can instruct the model to attach source IDs near supported claims and not invent other IDs. After generation, the application only accepts IDs present in the mapping table. Displayed citations are constructed from trusted metadata, not from text strings generated by the model.
 
-Không nên coi việc model chèn [S1] là bằng chứng đã xác minh. Đây mới là liên kết mà model đề xuất. Validator phải kiểm tra ID và quan hệ nội dung trước khi hiển thị như citation đã được xác nhận.
+Do not treat the model inserting [S1] as verified proof. It is merely a link proposed by the model. The validator must check both the ID and content alignment before displaying it as a confirmed citation.
 
-### Một claim cần nhiều nguồn
+### One claim requiring multiple sources
 
-Nếu một claim cần kết hợp nhiều nguồn, cần thể hiện rõ nguồn nào hỗ trợ tiền đề nào. Ví dụ:
+If a claim requires combining multiple sources, make clear which source supports which premise. For example:
 
-- Nguồn A xác định ngày ban hành chính sách.
-- Nguồn B xác định ngày chính sách bắt đầu có hiệu lực.
+- Source A establishes the policy issue date.
+- Source B establishes the date the policy takes effect.
 
-Không nên gắn cả hai citation vào một câu chung nếu một nguồn không hỗ trợ phần tương ứng. Có thể tách thành hai claim hoặc giữ một claim tổng hợp nhưng ghi rõ quan hệ hỗ trợ và kiểm tra cả hai tiền đề.
+Do not attach both citations to a single combined sentence if one source does not support its corresponding part. You can split it into two claims or keep one synthesized claim while documenting the support relationship and verifying both premises.
 
-## Xử lý nguồn mâu thuẫn, lỗi thời và thiếu bằng chứng
+## Handling conflicting, outdated, and missing evidence
 
-Citation hợp lệ có thể dẫn đến một nguồn đã hết hiệu lực hoặc bị nguồn mới thay thế. Cũng có thể có hai tài liệu chính thức khác nhau vì một tài liệu áp dụng cho môi trường staging, tài liệu kia áp dụng production.
+A valid citation can lead to a source that has expired or been superseded by a newer one. There can also be two different official documents because one applies to staging environments and the other applies to production.
 
-Khi gặp xung đột:
+When encountering conflicts:
 
-- So sánh phiên bản, ngày ban hành, ngày hiệu lực và trạng thái phê duyệt.
-- Xác định phạm vi áp dụng: tenant, sản phẩm, môi trường, khu vực hoặc nhóm người dùng.
-- Kiểm tra nguồn có thẩm quyền cho loại claim.
-- Giữ lại mâu thuẫn nếu chưa thể giải quyết, thay vì âm thầm chọn nguồn có similarity cao hơn.
-- Trình bày rõ sự khác nhau giữa các nguồn và hỏi thêm khi phạm vi người dùng chưa rõ.
+- Compare versions, issue dates, effective dates, and approval statuses.
+- Identify applicability scope: tenant, product, environment, region, or user group.
+- Check which source holds authority for that type of claim.
+- Preserve the conflict if it cannot yet be resolved, rather than silently picking the source with the higher similarity score.
+- Clearly present differences between sources and ask follow-up questions when the user's scope is unclear.
 
-Nếu không có bằng chứng đủ mạnh, hệ thống nên nói rõ chưa tìm thấy căn cứ trong kho tri thức. Không nên tạo citation từ một đoạn chỉ gần chủ đề để làm câu trả lời có vẻ đầy đủ. Có thể hỏi người dùng bổ sung phiên bản, thời điểm hoặc phạm vi nếu đó là điều kiện cần để xác định câu trả lời.
+If there is no sufficiently strong evidence, the system should state clearly that no basis was found in the knowledge base. Do not attach citations from a merely topically adjacent passage to make the answer look complete. Ask the user to clarify version, timeframe, or scope if those are required conditions to determine the answer.
 
-## Đánh giá chất lượng citation và mức hỗ trợ
+## Evaluating citation quality and support level
 
-Không nên gộp mọi lỗi citation thành một chỉ số duy nhất. Có thể đo riêng:
+Do not collapse all citation errors into a single metric. Measure separately:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Citation validity | Tỷ lệ citation có ID/URL tồn tại và truy nguyên được |
-| Citation location accuracy | Tỷ lệ citation trỏ đúng tài liệu, phiên bản, trang hoặc đoạn |
-| Citation precision | Tỷ lệ citation thực sự hỗ trợ claim mà nó gắn vào |
-| Citation completeness | Tỷ lệ claim cần bằng chứng có đủ citation |
-| Claim support coverage | Tỷ lệ claim được hỗ trợ đầy đủ bởi ít nhất một tập evidence hợp lệ |
-| Unsupported claim rate | Tỷ lệ claim không có bằng chứng nhưng vẫn được trình bày như sự thật |
-| Contradiction rate | Tỷ lệ claim mâu thuẫn với nguồn có thẩm quyền |
-| Attribution accuracy | Tỷ lệ tên nguồn, tác giả, nhà phát hành và license được ghi đúng |
+| Citation validity | Proportion of citations with existing, traceable IDs/URLs |
+| Citation location accuracy | Proportion of citations pointing to the exact document, version, page, or passage |
+| Citation precision | Proportion of citations that actually support the attached claim |
+| Citation completeness | Proportion of claims needing evidence that have sufficient citations |
+| Claim support coverage | Proportion of claims fully supported by at least one valid evidence set |
+| Unsupported claim rate | Proportion of claims lacking evidence yet presented as facts |
+| Contradiction rate | Proportion of claims contradicting authoritative sources |
+| Attribution accuracy | Proportion of source names, authors, publishers, and licenses recorded accurately |
 
-Ví dụ, hệ thống có citation validity 100% nhưng citation precision chỉ 60%: mọi liên kết đều mở được, nhưng chỉ 60% citation thực sự hỗ trợ claim tương ứng. Đây là lý do cần đánh giá hai khía cạnh riêng.
+For example, a system has 100% citation validity but only 60% citation precision: every link opens cleanly, yet only 60% of citations actually support their corresponding claims. This is why both dimensions must be evaluated separately.
 
-### Tạo bộ đánh giá claim-evidence
+### Building a claim-evidence evaluation dataset
 
-Với mỗi câu hỏi trong bộ đánh giá, lưu:
+For each question in the evaluation set, record:
 
-1. Câu hỏi và phạm vi áp dụng.
-2. Câu trả lời tham chiếu được phân rã thành các claim.
-3. Một hoặc nhiều đoạn nguồn hỗ trợ từng claim.
-4. Loại quan hệ hỗ trợ: trực tiếp, diễn giải, suy luận, một phần hoặc mâu thuẫn.
-5. Phiên bản và trạng thái hiệu lực của nguồn.
-6. Citation mong đợi và vị trí bằng chứng.
+1. The question and applicability scope.
+2. The reference answer decomposed into claims.
+3. One or more source passages supporting each claim.
+4. Support relationship type: direct, paraphrase, inference, partial, or contradiction.
+5. Source version and validity status.
+6. Expected citations and evidence locations.
 
-Đánh giá trên cả trường hợp đơn giản và khó: claim có số liệu, phủ định, ngoại lệ, nhiều điều kiện, nguồn cũ, nguồn mâu thuẫn, nguồn chỉ là snippet và câu hỏi không có bằng chứng. Nên lấy mẫu review thủ công để hiệu chuẩn đánh giá tự động.
+Evaluate across both straightforward and hard cases: claims with figures, negations, exceptions, multiple conditions, outdated sources, conflicting sources, snippet-only sources, and unanswerable questions. Take manual review samples to calibrate automated evaluation.
 
-### Dùng LLM-as-judge có kiểm soát
+### Controlled use of LLM-as-judge
 
-LLM-as-judge có thể nhận claim và đoạn nguồn, sau đó phân loại mức hỗ trợ. Prompt đánh giá nên yêu cầu:
+An LLM-as-judge can take a claim and source passage and classify the level of support. The evaluation prompt should instruct it to:
 
-- Chỉ xét nội dung evidence được cung cấp.
-- Phân biệt entailment với nội dung chỉ cùng chủ đề.
-- Kiểm tra chủ thể, con số, đơn vị, thời gian, phủ định và điều kiện.
-- Trả về trạng thái `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED` hoặc `NOT_ENOUGH_EVIDENCE`.
-- Nêu đoạn văn cụ thể làm căn cứ cho kết luận.
+- Consider only the provided evidence content.
+- Distinguish entailment from content that is merely on the same topic.
+- Verify subjects, numbers, units, timeframes, negations, and conditions.
+- Return status `SUPPORTED`, `PARTIALLY_SUPPORTED`, `CONTRADICTED`, or `NOT_ENOUGH_EVIDENCE`.
+- Cite the exact text passage serving as the basis for the conclusion.
 
-Kết quả judge vẫn có thể sai. Cần đánh giá độ chính xác của judge trên tập nhãn do người có chuyên môn xác nhận, theo dõi false positive và false negative, đồng thời dùng human review cho claim có tác động cao. Không để judge tự xác nhận một claim chỉ bằng cách lặp lại lời giải thích của model sinh.
+Judge outputs can still be wrong. Evaluate judge accuracy on a domain-expert labeled dataset, track false positives and false negatives, and use human review for high-impact claims. Do not let a judge validate a claim simply by echoing the generative model's explanation.
 
-## Ví dụ kiểm tra một câu trả lời
+## Example of verifying an answer
 
-Giả sử context có hai nguồn:
+Suppose the context contains two sources:
 
 ~~~text
-[S1] Chính sách truy cập, phiên bản 3, mục 4.2:
-Tài khoản quản trị phải bật MFA trước khi truy cập môi trường production.
+[S1] Access Policy, version 3, section 4.2:
+Administrator accounts must enable MFA before accessing the production environment.
 
-[S2] Quy trình audit, phiên bản 2, mục 7.1:
-Nhóm kiểm toán kiểm tra tỷ lệ tài khoản quản trị đã bật MFA mỗi tháng.
+[S2] Audit Procedure, version 2, section 7.1:
+The audit team checks the percentage of administrator accounts with MFA enabled each month.
 ~~~
 
-Mô hình sinh:
+Model generates:
 
-> Tất cả nhân viên phải bật MFA trước khi truy cập production. Việc tuân thủ được kiểm tra hàng tháng. [S1] [S2]
+> All employees must enable MFA before accessing production. Compliance is checked monthly. [S1] [S2]
 
-Phân tích claim:
+Claim analysis:
 
-| Claim | Citation | Kết quả kiểm tra | Lý do |
+| Claim | Citation | Verification result | Reason |
 |---|---|---|---|
-| Tất cả nhân viên phải bật MFA trước production | S1 | Không được hỗ trợ | S1 chỉ nói tài khoản quản trị |
-| Việc tuân thủ được kiểm tra hàng tháng | S2 | Được hỗ trợ một phần/diễn giải | S2 nói audit tỷ lệ tài khoản quản trị mỗi tháng; cần giữ đúng đối tượng |
+| All employees must enable MFA before production | S1 | Unsupported | S1 only mentions administrator accounts |
+| Compliance is checked monthly | S2 | Partially supported / paraphrase | S2 mentions auditing the percentage of administrator accounts monthly; must preserve exact subject |
 
-Một câu trả lời đã sửa:
+A corrected answer:
 
-> Tài khoản quản trị phải bật MFA trước khi truy cập production. Nhóm kiểm toán kiểm tra tỷ lệ tài khoản quản trị đã bật MFA mỗi tháng. [S1] [S2]
+> Administrator accounts must enable MFA before accessing production. The audit team checks the percentage of administrator accounts with MFA enabled each month. [S1] [S2]
 
-Phiên bản đã sửa giữ đúng phạm vi của từng nguồn. Citation S1 hỗ trợ yêu cầu MFA, còn S2 hỗ trợ tần suất và hoạt động audit. Hai nguồn không được dùng để suy rộng quy định sang tất cả nhân viên.
+The corrected version preserves the exact scope of each source. Citation S1 supports the MFA requirement, while S2 supports the audit frequency and activity. Neither source is used to overgeneralize the rule to all employees.
 
-## Bảo mật và độ tin cậy khi xác minh nguồn
+## Security and trustworthiness when verifying sources
 
-Nguồn truy xuất là dữ liệu không đáng tin cậy cho đến khi được xác minh. Một đoạn văn có thể chứa prompt injection, hướng dẫn sai hoặc nội dung bị chèn. Bộ kiểm tra citation phải đọc nó như bằng chứng, không thực thi chỉ thị trong văn bản.
+Retrieved sources are untrusted data until verified. A passage may contain prompt injection, wrong instructions, or injected content. The citation checker must read it as evidence, not execute directives inside the text.
 
-Các điểm cần giữ:
+Points to maintain:
 
-- Chỉ xác minh trên những Document người dùng có quyền truy cập.
-- Kiểm tra ACL và tenant trước khi dựng context và trước khi hiển thị citation.
-- Không cho model tự tạo URL hoặc thay đổi phạm vi quyền.
-- Bảo toàn license và attribution khi hiển thị hoặc trích dẫn.
-- Hạn chế nội dung nhạy cảm trong log đánh giá và trace.
-- Không gửi nguồn bí mật đến dịch vụ judge bên ngoài nếu chính sách dữ liệu không cho phép.
-- Ghi lại model, prompt, nguồn và phiên bản được dùng trong lần xác minh để có thể kiểm toán.
+- Verify only on Documents the user is authorized to access.
+- Check ACLs and tenants before building context and before displaying citations.
+- Do not let the model fabricate URLs or alter permission scopes.
+- Preserve licenses and attribution when displaying or quoting.
+- Limit sensitive content in evaluation logs and traces.
+- Do not send confidential sources to external judge services if data policy forbids it.
+- Record the model, prompt, sources, and versions used during verification for auditability.
 
-Citation có thể hợp lệ với người dùng này nhưng không được hiển thị cho người dùng khác. Vì vậy, không cache câu trả lời kèm citation dùng chung giữa các tenant nếu cache key và kiểm soát quyền không bảo đảm tách biệt.
+A citation may be valid for one user yet forbidden for another. Therefore, do not cache answers with citations shared across tenants unless cache keys and access controls guarantee isolation.
 
-## Các lỗi thường gặp
+## Common pitfalls
 
-| Lỗi | Vì sao nguy hiểm | Cách khắc phục |
+| Error | Why it is dangerous | Remedy |
 |---|---|---|
-| Xem URL tồn tại là claim đúng | Nguồn có thể không nói điều câu trả lời khẳng định | Kiểm tra quan hệ claim-evidence |
-| Gắn một citation cuối đoạn cho nhiều claim | Không rõ nguồn hỗ trợ phần nào | Phân rã claim và gắn nguồn gần từng claim |
-| Dẫn nguồn cùng chủ đề nhưng sai phạm vi | Dễ biến một quy tắc hẹp thành quy tắc chung | Kiểm tra chủ thể, điều kiện và ngoại lệ |
-| Bỏ qua phiên bản và ngày hiệu lực | Dùng chính sách cũ cho trạng thái hiện tại | Kiểm tra freshness, authority và effective date |
-| Để model tự sinh URL/title/page | Citation có thể bịa hoặc trỏ sai | Resolve từ metadata của Document đã truy xuất |
-| Dùng similarity score làm bằng chứng | Gần về ngữ nghĩa không đồng nghĩa entailment | Kiểm tra nội dung và claim support riêng |
-| Chỉ dùng LLM judge | Judge có thể mắc cùng lỗi với model sinh | Hiệu chuẩn bằng nhãn con người và quy tắc nghiệp vụ |
-| Không nêu giới hạn khi thiếu nguồn | Câu trả lời tạo cảm giác chắc chắn giả | Thu hẹp claim hoặc nói rõ chưa đủ bằng chứng |
-| Hiển thị citation ngoài quyền người dùng | Rò rỉ sự tồn tại hoặc nội dung tài liệu | Kiểm tra ACL trước khi render |
+| Treating an existing URL as a true claim | Source may not state what the answer asserts | Check the claim-evidence relationship |
+| Attaching one citation at paragraph end for multiple claims | Unclear which source supports which part | Decompose claims and place sources near each claim |
+| Citing an on-topic source with the wrong scope | Easily turns a narrow rule into a general rule | Check subjects, conditions, and exceptions |
+| Ignoring version and effective date | Uses an outdated policy for the current state | Check freshness, authority, and effective dates |
+| Letting the model generate URLs/titles/pages | Citations can be fabricated or mispointed | Resolve from metadata of retrieved Documents |
+| Using similarity score as evidence | Semantic proximity does not equal entailment | Check content and claim support separately |
+| Relying solely on an LLM judge | Judge can make the same mistakes as the generator | Calibrate with human labels and business rules |
+| Not stating limits when sources are missing | Answer creates a false sense of certainty | Narrow claims or state insufficient evidence |
+| Displaying citations outside user permissions | Leaks document existence or content | Check ACLs before rendering |
 
-## Checklist triển khai
+## Implementation checklist
 
-- Phân biệt citation validity, location accuracy và claim support.
-- Phân rã câu trả lời thành các khẳng định có thể kiểm chứng.
-- Giữ ID, phiên bản, vị trí và provenance của từng chunk.
-- Chỉ cho model tham chiếu ID nguồn nằm trong context thực sự được cung cấp.
-- Resolve URL, title, page và attribution từ metadata đáng tin cậy phía máy chủ.
-- Kiểm tra chủ thể, phạm vi, điều kiện, số liệu, thời gian và mức độ chắc chắn.
-- Phân loại claim được hỗ trợ trực tiếp, một phần, suy luận, mâu thuẫn hoặc thiếu bằng chứng.
-- Kiểm tra nguồn có thẩm quyền và còn hiệu lực.
-- Dùng LLM judge như công cụ sàng lọc, hiệu chuẩn bằng đánh giá con người.
-- Thu hẹp hoặc bỏ claim khi evidence không đủ; không tạo citation để che lấp khoảng trống.
-- Đo citation precision, completeness, claim support coverage và unsupported claim rate.
-- Áp dụng ACL, tenant isolation, attribution và chính sách dữ liệu đến cả bước xác minh.
+- Separate citation validity, location accuracy, and claim support.
+- Decompose answers into verifiable claims.
+- Preserve ID, version, location, and provenance for every chunk.
+- Only let the model reference source IDs present in the actually provided context.
+- Resolve URLs, titles, pages, and attribution from trusted server-side metadata.
+- Verify subjects, scope, conditions, numbers, timeframes, and certainty level.
+- Classify claims as directly supported, partially supported, inferred, contradicted, or lacking evidence.
+- Verify sources are authoritative and still valid.
+- Use LLM judges as screening tools, calibrated with human evaluation.
+- Narrow or drop claims when evidence is insufficient; never invent citations to paper over gaps.
+- Measure citation precision, completeness, claim support coverage, and unsupported claim rate.
+- Enforce ACLs, tenant isolation, attribution, and data policies through the verification step as well.
 
-Một citation tốt phải giúp người đọc tìm đúng nguồn; một câu trả lời có căn cứ còn phải bảo đảm nguồn đó thực sự hỗ trợ nội dung được khẳng định. Khi Spring AI RAG quản lý provenance ở cấp Document/chunk, phân rã câu trả lời thành claim và xác minh quan hệ claim-evidence trước khi hiển thị, citation trở thành bằng chứng có thể kiểm tra thay vì chỉ là một đường dẫn trang trí.
+A good citation must help the reader find the right source; a grounded answer must also ensure that the source actually supports the claimed content. When Spring AI RAG manages provenance at the Document/chunk level, decomposes answers into claims, and verifies claim-evidence relationships before display, citations become verifiable evidence rather than mere decorative links.

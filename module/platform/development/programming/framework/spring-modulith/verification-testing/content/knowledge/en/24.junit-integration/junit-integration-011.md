@@ -1,34 +1,34 @@
-# Tách setup, stimulus và verification trong JUnit và Spring Modulith
+# Separating Setup, Stimulus, and Verification in JUnit and Spring Modulith
 
-## 1. Một testcase, ba pha có trách nhiệm rõ ràng
+## 1. One Test Case, Three Phases with Clear Responsibilities
 
-Trong chương **JUnit integration** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, mục tiêu của việc tách pha không đơn thuần là làm mã test đẹp hơn: nó giúp xác định **lỗi nằm ở tiền điều kiện, thao tác nghiệp vụ hay hậu điều kiện** khi kiểm chứng module, sự kiện và tích hợp. Học phần còn sử dụng `ApplicationModules` để bảo vệ ranh giới module và quality gate CI; kiểm chứng cấu trúc đó là một mục tiêu riêng, không nên lẫn với các assertion nghiệp vụ.
+In the **JUnit integration** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module, separating phases is not merely about prettier test code: it pinpoints whether **a bug lies in preconditions, the business operation, or postconditions** when verifying modules, events, and integrations. The module also uses `ApplicationModules` to protect module boundaries and CI quality gates; that structural verification is a separate objective and must not be mixed into business assertions.
 
-Một kịch bản cụ thể: module `order` nhận yêu cầu đặt 2 sản phẩm. Nếu kho cho phép, service phải trả receipt, lưu đơn và phát `OrderPlaced`.
+A concrete scenario: the `order` module receives a request for 2 items. If inventory permits, the service must return a receipt, save the order, and publish `OrderPlaced`.
 
-| Pha | Câu hỏi | Trong test `order` |
+| Phase | Question | In the `order` Test |
 | --- | --- | --- |
-| **Setup (Given / Arrange)** | Điều gì phải đúng **trước** hành động? | Tạo `orderId` riêng, chọn SKU/số lượng, định nghĩa phản hồi từ API tồn kho, chuẩn bị fixture |
-| **Stimulus (When / Act)** | Người dùng/hệ thống **làm gì một lần**? | Gọi `orders.place(id, sku, quantity)` hoặc yêu cầu `Scenario.stimulate(...)` thực thi |
-| **Verification (Then / Assert)** | Hợp đồng nào phải đúng **sau** hành động? | Receipt đúng, đơn được lưu, API kho được gọi đúng, `OrderPlaced` mang cùng ID |
-| **Cleanup** *(phần kết thúc vòng đời)* | Side effect nào phải được thu hồi? | Xóa dữ liệu đúng `orderId`/rollback, chờ công việc nền khi cần |
+| **Setup (Given / Arrange)** | What must be true **before** the action? | Generate unique `orderId`, choose SKU/quantity, define stock API response, prepare fixtures |
+| **Stimulus (When / Act)** | What does the user/system **do once**? | Call `orders.place(id, sku, quantity)` or instruct `Scenario.stimulate(...)` to execute |
+| **Verification (Then / Assert)** | Which contract must hold **after** the action? | Matching receipt, order saved, stock API called properly, `OrderPlaced` has same ID |
+| **Cleanup** *(end of lifecycle)* | Which side effects must be retracted? | Delete data for `orderId`/roll back; await background work when needed |
 
 ```mermaid
 flowchart LR
-    S["SETUP: UUID riêng + mock inventory"] --> A["STIMULUS: place() một lần"]
+    S["SETUP: unique UUID + mock inventory"] --> A["STIMULUS: single place() call"]
     A --> V["VERIFICATION: receipt, store, boundary, event"]
-    V --> C["CLEANUP: xóa theo UUID"]
+    V --> C["CLEANUP: delete by UUID"]
 ```
 
-**Quy tắc thực dụng:** Nhìn vào một method test, người đọc phải chỉ ngay được dòng **Act**. Nếu không chỉ ra được vì `@BeforeEach` đã gọi nghiệp vụ, assertion đang phát lại event hoặc một test khác chuẩn bị dữ liệu, đó là dấu hiệu cần refactor.
+**Practical rule:** Looking at a test method, a reader must immediately spot the **Act** line. If they cannot tell because `@BeforeEach` already invoked business logic, assertions re-trigger events, or another test prepared the data, that is a sign to refactor.
 
-Trong bài này, `SPECIAL_NOTE` rỗng; trọng tâm là thiết kế ba pha cho đúng nội dung `menuLevel2`, không mở rộng thành bài nhập môn về mọi annotation Spring.
+In this lesson, `SPECIAL_NOTE` is empty; the focus is designing the three phases to match `menuLevel2` scope, without expanding into an introductory tour of every Spring annotation.
 
-## 2. Setup: tạo tiền điều kiện, không “thực thi trước một nửa kịch bản”
+## 2. Setup: Create Preconditions, Do Not "Pre-Execute Half the Scenario"
 
-**Setup có thể tạo fixture**, kể cả insert những dữ liệu tham chiếu cần thiết vào database. Nhưng nó không nên âm thầm thực hiện **chính hành vi đang được kiểm chứng** và làm assertion ở pha sau mất ý nghĩa.
+**Setup may create fixtures**, including inserting required reference data into a database. However, it should never silently execute **the exact behavior under test** and render subsequent assertions meaningless.
 
-Ví dụ setup đúng cho module `order`:
+Example of proper setup for the `order` module:
 
 ```java
 UUID id = UUID.randomUUID();
@@ -38,32 +38,32 @@ int quantity = 2;
 given(stock.available(sku, quantity)).willReturn(true);
 ```
 
-Điều cần tránh:
+What to avoid:
 
 ```java
 @BeforeEach
 void arrangeEverything() {
     given(stock.available("SKU-READY", 2)).willReturn(true);
-    orders.place(UUID.randomUUID(), "SKU-READY", 2); // SAI VAI TRÒ
+    orders.place(UUID.randomUUID(), "SKU-READY", 2); // WRONG ROLE
 }
 ```
 
-Hành vi `orders.place(...)` ở đây tạo record và publish event **trước testcase**. Sau đó một assertion `events.ofType(OrderPlaced.class).hasSize(1)` có thể quan sát sự kiện từ setup thay vì stimulus thật, hoặc state từ setup làm testcase không độc lập. Đây là đoạn **anti-pattern**, không phải mã cần đưa vào CI.
+Here `orders.place(...)` creates a record and publishes an event **before the test case**. Afterward, an assertion `events.ofType(OrderPlaced.class).hasSize(1)` could observe the event from setup instead of the real stimulus, or leftover setup state could break test independence. This snippet is an **anti-pattern**, not code for CI.
 
-### `@BeforeEach` nên chứa gì?
+### What Belongs in `@BeforeEach`?
 
-| Nên dùng `@BeforeEach` khi | Nên để **ngay trong test** khi |
+| Use `@BeforeEach` When | Keep **Directly in the Test** When |
 | --- | --- |
-| Reset một fake mutable cho **mỗi invocation**, với lifecycle rõ ràng | Chuẩn bị SKU/số lượng/ID của chính case |
-| Khởi tạo một fixture Java **thuần** được dùng chung về cấu trúc | Stub behavior chỉ thuộc một nhánh `success`/`out-of-stock` |
-| Xóa tài nguyên thử nghiệm riêng đã được quản lý đúng cách | Thực hiện setup có ảnh hưởng tới assertions cụ thể |
-| Dọn mock/fake nếu framework **không** reset tự động | Gọi use case được kiểm thử — đây là stimulus |
+| Resetting a mutable fake **per invocation** with a clear lifecycle | Preparing this specific case's SKU/quantity/ID |
+| Initializing a **pure** Java fixture shared structurally | Stubbing behavior unique to a `success`/`out-of-stock` branch |
+| Cleaning up dedicated test resources managed properly | Performing setup that directly shapes concrete assertions |
+| Clearing mocks/fakes if the framework does **not** reset automatically | Calling the use case under test — this is the stimulus |
 
-Spring Modulith **1.4** gắn `@TestInstance(PER_CLASS)` trong `@ApplicationModuleTest`. Vì thế một field mutable như `UUID currentOrderId` có thể tồn tại giữa các method. Spring TestContext còn cache singleton `ApplicationContext`. **Không giả định mỗi `@BeforeEach` có context/bean mới**. Ưu tiên `UUID` **biến cục bộ** trong test; nếu dùng field fixture, reset đúng cho từng invocation và xem xét chạy song song.
+Spring Modulith **1.4** attaches `@TestInstance(PER_CLASS)` to `@ApplicationModuleTest`. Therefore, a mutable field such as `UUID currentOrderId` can persist across methods. Spring TestContext also caches the singleton `ApplicationContext`. **Never assume each `@BeforeEach` gets a fresh context/bean**. Prefer **local `UUID` variables** inside the test; if using a fixture field, reset it cleanly per invocation and consider parallel execution.
 
-Với `@MockitoBean` trên Spring Framework 6.2+, mock được Spring Test quản lý theo reset policy (mặc định reset sau test); tuy vậy **mỗi testcase vẫn nên tự stub những phản hồi nó cần**. Đừng dựa vào lần stubbing ở method khác.
+With `@MockitoBean` on Spring Framework 6.2+, Spring Test manages mocks according to its reset policy (defaulting to reset after tests); even so, **each test case should still stub the responses it needs**. Do not rely on stubbing from another method.
 
-### Setup helper: tên phải nói ra ý định
+### Setup Helpers: Names Must Express Intent
 
 ```java
 private void stockAllows(String sku, int quantity) {
@@ -75,30 +75,30 @@ private void stockRejects(String sku, int quantity) {
 }
 ```
 
-Đó là **helper setup cho test class đã có field `stock`**, không phải production API. Helper tốt giúp đọc như hợp đồng; helper tên `prepare()` nhưng bên trong vừa mock, vừa gọi service, vừa verify thì che mất ranh giới ba pha.
+These are **setup helpers for a test class that already has a `stock` field**, not production APIs. Good helpers read like contracts; a helper named `prepare()` that mocks, calls services, and verifies all at once blurs the three-phase boundary.
 
-## 3. Stimulus: một hành động nghiệp vụ, không lặp trong assertions
+## 3. Stimulus: One Business Action, Never Repeated Inside Assertions
 
-Stimulus là điểm bắt đầu của **hành vi đang kiểm chứng**. Khi dùng JUnit thông thường:
+The stimulus is the starting point of the **behavior under verification**. With regular JUnit:
 
 ```java
-// WHEN — duy nhất một lời gọi nghiệp vụ:
+// WHEN — exactly one business call:
 OrderReceipt receipt = orders.place(id, sku, quantity);
 ```
 
-Những lỗi hay gặp:
+Common mistakes:
 
 ```java
-// SAI: gọi lệnh 2 lần, có thể publish 2 event / trùng orderId.
+// WRONG: calls the command twice, potentially publishing 2 events / colliding orderId.
 assertThat(orders.place(id, sku, quantity).orderId()).isEqualTo(id);
 assertThat(orders.place(id, sku, quantity).quantity()).isEqualTo(quantity);
 ```
 
-Giải pháp là **lưu kết quả sau một lần gọi**, rồi assert các thuộc tính trên snapshot và những side effect liên quan. Nguyên tắc này càng quan trọng khi use case gửi email, ghi DB hoặc tạo event: chạy lại lệnh chỉ để lấy một field là một stimulus mới.
+The fix is **capturing the return value from a single call**, then asserting properties on that snapshot and related side effects. This rule matters even more when the use case sends emails, writes to a DB, or emits events: re-running the command just to read a field triggers a second stimulus.
 
-### Khi nào dùng `Scenario.stimulate(...)`?
+### When to Use `Scenario.stimulate(...)`?
 
-Nếu một lệnh dẫn tới **eventual outcome** ở module nhận event, Spring Modulith cung cấp `Scenario`:
+When a command leads to an **eventual outcome** in an event-receiving module, Spring Modulith provides `Scenario`:
 
 ```java
 scenario.stimulate(() -> orders.place(id, sku, quantity))
@@ -108,26 +108,26 @@ scenario.stimulate(() -> orders.place(id, sku, quantity))
         .toArriveAndVerify(event -> assertThat(event.orderId()).isEqualTo(id));
 ```
 
-Đây là **mẫu nằm trong test có consumer và transaction manager**, không chạy độc lập nếu dự án chỉ có module `order`. Pha stimulus được định nghĩa ở `stimulate(...)`, còn **việc thực thi scenario thực tế bắt đầu khi gọi terminal operation** như `toArriveAndVerify(...)`. `andWaitAtMost(...)` là cấu hình chờ, không phải một lời gọi use case thứ hai.
+This is a **template for a test that has a consumer and a transaction manager**, not standalone runnable if the project only has the `order` module. The stimulus phase is defined in `stimulate(...)`, while **actual scenario execution starts when calling the terminal operation** such as `toArriveAndVerify(...)`. `andWaitAtMost(...)` configures waiting; it is not a second use-case call.
 
-**Phân biệt `scenario.publish(event)` và `scenario.stimulate(() -> service.command())`**:
+**Distinguish `scenario.publish(event)` and `scenario.stimulate(() -> service.command())`**:
 
-- `publish(...)` đặt **event publication** làm stimulus; nó thích hợp khi test **consumer** và cố ý bỏ qua logic tạo event của producer.
-- `stimulate(...)` gọi **use case thật** để kiểm tra cả hành vi command và kết quả sau đó; nếu cần xác nhận validation của service, dùng cách này.
+- `publish(...)` makes **event publication** the stimulus; it fits testing the **consumer** while intentionally bypassing producer event-creation logic.
+- `stimulate(...)` calls the **real use case** to verify both the command's behavior and downstream outcomes; use this when you need to confirm service validation.
 
-`Scenario` tạo transaction cho quá trình phát stimulus để kiểm thử listener `AFTER_COMMIT`, nhưng **không** thay thế một integration test của broker/transport nếu hệ thống sử dụng Kafka/RabbitMQ thật.
+`Scenario` creates a transaction around stimulus execution to test `AFTER_COMMIT` listeners, yet does **not** replace a broker/transport integration test when the system uses real Kafka/RabbitMQ.
 
-## 4. Verification: tách bằng chứng ra khỏi hành động
+## 4. Verification: Separate Evidence from Action
 
-Sau stimulus, câu hỏi không còn là “có gọi method không?” mà là “**hợp đồng của kết quả và side effect có đúng không?**”
+After the stimulus, the question is no longer "was a method called?" but "**do the contracts of the outcomes and side effects hold?**"
 
 ```java
-// THEN — ví dụ đặt trong method test đã có receipt, store, stock, events.
+// THEN — example inside a test method already holding receipt, store, stock, events.
 var stored = store.findById(id);
 var published = events.ofType(OrderPlaced.class)
         .matching(OrderPlaced::orderId, id);
 
-assertAll("Hợp đồng một đơn được chấp nhận",
+assertAll("Accepted order contract",
     () -> assertThat(receipt).isEqualTo(
             new OrderReceipt(id, sku, quantity)),
     () -> assertThat(stored).contains(
@@ -137,38 +137,38 @@ assertAll("Hợp đồng một đơn được chấp nhận",
 );
 ```
 
-Ba điểm thiết kế đáng chú ý:
+Three notable design points:
 
-1. **Một correlation ID** cho receipt, store và event. Không dùng assertion “có *bất kỳ* event nào” khi testcase phải kiểm chứng event của **đơn này**.
-2. **Quan sát trước khi assert**: lấy snapshot `stored` và `published` sau Act, tránh thay đổi domain state trong từng lambda `assertAll`.
-3. **Bằng chứng khác nhau**: kiểm tra return value, state, lời gọi qua ranh giới và event; không lặp lại bốn cách viết cho cùng một field của receipt.
+1. **One correlation ID** across receipt, store, and event. Do not assert "there is *some* event" when the test case must verify **this order's** event.
+2. **Observe before asserting**: capture `stored` and `published` snapshots after Act, avoiding domain-state mutations inside `assertAll` lambdas.
+3. **Distinct evidence**: check return value, state, boundary call, and event; do not write four variations checking the same receipt field.
 
-`PublishedEvents` chứng minh event đã **được publish** trong test, không tự chứng minh listener của module khác đã xử lý. Để kiểm tra consumer async, dùng `Scenario` và event/state kết quả như phần 7.
+`PublishedEvents` proves the event was **published** in the test; it does not prove another module's listener handled it. To verify an async consumer, use `Scenario` and resulting events/state as in Section 7.
 
-### Đâu là ranh giới của `assertAll`?
+### Where Are the Boundaries of `assertAll`?
 
-JUnit Jupiter `assertAll(...)` tiếp tục các assertion lambda khác sau khi một assertion fail, rồi báo `MultipleFailuresError` với nhiều lỗi. **Nó không phải transaction atomic**, không rollback những lambda đã chạy và không bảo đảm các quan sát từ thread khác cùng một thời điểm.
+JUnit Jupiter's `assertAll(...)` continues running sibling assertion lambdas after one fails, then reports a `MultipleFailuresError` containing all errors. **It is not an atomic transaction**, does not roll back earlier lambdas, and does not guarantee observations from another thread happen at the same instant.
 
-Nếu kết quả của một assertion cần object khác phải tồn tại, kiểm tra điều kiện tiên quyết rõ ràng hoặc assert trên `Optional` để tránh `NullPointerException` khó hiểu:
+If one assertion depends on another object existing, check the precondition explicitly or assert directly on `Optional` to avoid cryptic `NullPointerException`s:
 
 ```java
 assertThat(store.findById(id))
-        .as("Order %s phải tồn tại", id)
+        .as("Order %s must exist", id)
         .contains(new OrderRecord(id, sku, quantity));
 ```
 
-Với kịch bản từ chối, verification phải bao gồm **absence of side effects**:
+For rejection scenarios, verification must include **absence of side effects**:
 
-| Nhánh lỗi | Exception | Boundary inventory | State | Event |
+| Error Branch | Exception | Inventory Boundary | State | Event |
 | --- | --- | --- | --- | --- |
-| Quantity sai, validation chặn sớm | `INVALID_ORDER` | **Không gọi** | Không lưu đơn | Không publish `OrderPlaced` |
-| Kho từ chối | `OUT_OF_STOCK` | **Phải gọi** đúng SKU/quantity | Không lưu đơn | Không publish `OrderPlaced` |
+| Invalid quantity, early validation block | `INVALID_ORDER` | **Not called** | Not saved | No `OrderPlaced` published |
+| Inventory rejects | `OUT_OF_STOCK` | **Must be called** with right SKU/quantity | Not saved | No `OrderPlaced` published |
 
-Đừng dùng một `then(stock).shouldHaveNoInteractions()` cho **cả hai nhánh**: ở nhánh hết hàng, việc hỏi kho chính là một bước đúng của hợp đồng.
+Never reuse `then(stock).shouldHaveNoInteractions()` across **both branches**: in the out-of-stock branch, querying stock is itself a valid step of the contract.
 
-## 5. Ứng dụng mẫu: `order` sử dụng API công khai của `inventory`
+## 5. Sample Application: `order` Consuming `inventory`'s Public API
 
-Các ví dụ sau dùng **Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4 và JUnit Jupiter 5** với các BOM tương thích. Đây là mẫu **module test dùng in-memory state**, không phải database/broker integration test.
+The examples below use **Java 17+, Spring Boot 3.4/3.5, Spring Framework 6.2, Spring Modulith 1.4, and JUnit Jupiter 5** with compatible BOMs. This is a **module test using in-memory state**, not a database/broker integration test.
 
 ```text
 src/main/java/com/example/shop/
@@ -185,9 +185,9 @@ src/test/java/com/example/shop/
   ModuleArchitectureTests.java
 ```
 
-### Dependencies cần có
+### Required Dependencies
 
-Trong một dự án Maven đã cấu hình Spring Boot và Spring Modulith dependency management:
+In a Maven project already configured with Spring Boot and Spring Modulith dependency management:
 
 ```xml
 <dependency>
@@ -206,9 +206,9 @@ Trong một dự án Maven đã cấu hình Spring Boot và Spring Modulith depe
 </dependency>
 ```
 
-Đây chỉ là **đoạn dependencies**, không phải `pom.xml` đầy đủ. Ví dụ chỉ dùng JUnit, Mockito, Spring Test và Spring events nên không cần datasource ở bước này.
+This is only a **dependencies excerpt**, not a full `pom.xml`. The example uses only JUnit, Mockito, Spring Test, and Spring events, so no datasource is needed at this step.
 
-### Root application và ranh giới inventory
+### Root Application and Inventory Boundary
 
 `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -252,9 +252,9 @@ public class StockAvailabilityService implements StockAvailability {
 }
 ```
 
-Module `order` chỉ import interface **công khai** `StockAvailability`, không gọi trực tiếp implementation của `inventory`. Ở test `STANDALONE`, sẽ mock interface; ở test dùng `DIRECT_DEPENDENCIES`, Spring mới nạp implementation thật theo phạm vi module được chọn.
+The `order` module imports only the **public** interface `StockAvailability`, never calling `inventory`'s implementation directly. In `STANDALONE` tests, the interface is mocked; in `DIRECT_DEPENDENCIES` tests, Spring loads the real implementation within the selected module scope.
 
-### Ba kiểu dữ liệu cho một lệnh
+### Three Data Types for One Command
 
 `src/main/java/com/example/shop/order/OrderReceipt.java`:
 
@@ -286,9 +286,9 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-**Receipt** là kết quả API, **Record** là state module lưu, **Placed** là domain event. Cùng các field nhưng khác nguồn quan sát; một output đúng không chứng minh hai output còn lại đúng.
+**Receipt** is the API return value, **Record** is module-persisted state, and **Placed** is the domain event. Identical fields yet distinct observation sources; one correct output does not prove the other two are right.
 
-### In-memory store có cleanup theo ID
+### In-Memory Store with ID-Based Cleanup
 
 `src/main/java/com/example/shop/order/OrderStore.java`:
 
@@ -323,9 +323,9 @@ public class OrderStore {
 }
 ```
 
-`OrderStore` là singleton bean. Context caching có thể giữ `data` qua nhiều method, nên mỗi testcase cần **ID riêng và cleanup**. Việc ghi map không tạo SQL transaction và không chứng minh persistence bền vững.
+`OrderStore` is a singleton bean. Context caching can preserve `data` across multiple methods, so each test case needs **its own ID and cleanup**. Writing to a map creates no SQL transaction and does not prove durable persistence.
 
-### Service thực thi nghiệp vụ
+### Business Service Implementation
 
 `src/main/java/com/example/shop/order/OrderService.java`:
 
@@ -369,9 +369,9 @@ public class OrderService {
 }
 ```
 
-Service có trật tự nghiệp vụ tường minh: **validation → boundary inventory → lưu → event → receipt**. Bài test sẽ không mock `OrderService` và cũng không biến `Store.save(...)` thành setup. Đặc biệt, code ví dụ **không bảo đảm atomicity** nếu `publishEvent` ném lỗi sau khi `save` hoàn tất; để có bảo đảm đó, cần thiết kế transaction/event publication riêng.
+The service has an explicit business sequence: **validation → inventory boundary → save → event → receipt**. Tests will neither mock `OrderService` nor turn `Store.save(...)` into setup. In particular, the sample code **does not guarantee atomicity** if `publishEvent` throws after `save` completes; achieving that guarantee requires dedicated transaction/event publication design.
 
-## 6. Một lớp `@ApplicationModuleTest`: các vùng GIVEN–WHEN–THEN nhìn thấy được
+## 6. One `@ApplicationModuleTest` Class: Visible GIVEN–WHEN–THEN Sections
 
 File `src/test/java/com/example/shop/order/OrderContractTests.java`:
 
@@ -396,7 +396,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @ApplicationModuleTest
 @Tag("module")
-@DisplayName("Order — tách setup, stimulus, verification")
+@DisplayName("Order — separating setup, stimulus, verification")
 class OrderContractTests {
 
     @Autowired OrderService orders;
@@ -408,39 +408,39 @@ class OrderContractTests {
     void acceptsOneOrderAndReportsConsistentOutputs(
             PublishedEvents events) {
 
-        // GIVEN — chỉ dựng dữ liệu / xác định phản hồi dependency.
+        // GIVEN — build data and configure dependency response only.
         UUID id = UUID.randomUUID();
         String sku = "SKU-READY";
         int quantity = 2;
         given(stock.available(sku, quantity)).willReturn(true);
 
         try {
-            // WHEN — stimulus duy nhất, service thật.
+            // WHEN — single stimulus, real service.
             OrderReceipt receipt = orders.place(id, sku, quantity);
 
-            // THEN — chỉ quan sát hậu điều kiện của chính id này.
+            // THEN — observe postconditions for this exact id only.
             var saved = store.findById(id);
             var emitted = events.ofType(OrderPlaced.class)
                     .matching(OrderPlaced::orderId, id);
 
-            assertAll("Đơn được chấp nhận nhất quán",
+            assertAll("Order accepted consistently",
                 () -> assertThat(receipt)
                         .isEqualTo(new OrderReceipt(id, sku, quantity)),
                 () -> assertThat(saved)
                         .contains(new OrderRecord(id, sku, quantity)),
                 () -> then(stock).should().available(sku, quantity),
                 () -> assertThat(emitted)
-                        .as("Đúng một OrderPlaced cho orderId")
+                        .as("Exactly one OrderPlaced for orderId")
                         .singleElement()
                         .satisfies(event -> assertAll(
-                            "Payload OrderPlaced",
+                            "OrderPlaced payload",
                             () -> assertThat(event.sku()).isEqualTo(sku),
                             () -> assertThat(event.quantity())
                                     .isEqualTo(quantity)
                         ))
             );
         } finally {
-            // CLEANUP — thực hiện cả khi assertion thất bại.
+            // CLEANUP — runs even if assertions fail.
             store.deleteById(id);
         }
     }
@@ -454,13 +454,13 @@ class OrderContractTests {
         String sku = "SKU-READY";
 
         try {
-            // WHEN — exception là outcome của stimulus.
+            // WHEN — exception is the stimulus outcome.
             IllegalArgumentException error = assertThrowsExactly(
                     IllegalArgumentException.class,
                     () -> orders.place(id, sku, 0));
 
-            // THEN — từ chối trước mọi side effect.
-            assertAll("Validation chặn sớm",
+            // THEN — rejected before any side effects.
+            assertAll("Validation blocks early",
                 () -> assertThat(error).hasMessage("INVALID_ORDER"),
                 () -> then(stock).shouldHaveNoInteractions(),
                 () -> assertThat(store.findById(id)).isEmpty(),
@@ -487,8 +487,8 @@ class OrderContractTests {
                     IllegalStateException.class,
                     () -> orders.place(id, sku, 1));
 
-            // THEN — đã hỏi kho, nhưng không ghi / publish.
-            assertAll("Kho từ chối đơn",
+            // THEN — queried stock, yet did not write or publish.
+            assertAll("Inventory rejects order",
                 () -> assertThat(error).hasMessage("OUT_OF_STOCK"),
                 () -> then(stock).should().available(sku, 1),
                 () -> assertThat(store.findById(id)).isEmpty(),
@@ -502,21 +502,21 @@ class OrderContractTests {
 }
 ```
 
-### Ba điểm quan trọng của lớp test
+### Three Important Takeaways from This Test Class
 
-**Thứ nhất, setup không giấu stimulus.** Lớp không cần `@BeforeEach`: mỗi test tự tạo ID, mock response theo nhánh và đọc dễ dàng luồng Given–When–Then. Lặp vài dòng setup giúp testcase **tự chứa** hơn một hook chung có hàng chục điều kiện.
+**First, setup never hides the stimulus.** The class does not need `@BeforeEach`: each test creates its own ID, stubs responses per branch, and reads cleanly in Given–When–Then flow. Repeating a few setup lines keeps a test case far more **self-contained** than a shared hook packed with dozens of conditionals.
 
-**Thứ hai, một action có nhiều verification.** `assertAll` nhóm output, state, mock boundary và event của **cùng orderId**, nhưng **không gọi lại `orders.place(...)`**. Nếu test cần phát event hai lần để kiểm thử idempotency, đó là một hợp đồng khác và phải được ghi rõ ngay tên test.
+**Second, one action has multiple verifications.** `assertAll` groups outputs, state, mock boundaries, and events for **the same `orderId`**, without **calling `orders.place(...)` again**. If a test needs to publish twice to check idempotency, that is a different contract and must be stated right in the test name.
 
-**Thứ ba, negative tests kiểm tra đúng pha chặn.** Với quantity=0, `stock` hoàn toàn không được gọi. Với hết hàng, `stock` bắt buộc đã được hỏi, nhưng record/event không có. Hai trường hợp có cùng hậu điều kiện “không tạo đơn” nhưng **khác đường xử lý đúng**.
+**Third, negative tests verify the right blocking phase.** For `quantity=0`, `stock` is never touched. For out-of-stock, `stock` must have been queried, yet records and events stay absent. Both share the postcondition "no order created," yet follow **different valid execution paths**.
 
-Test này có **Spring context thật chỉ trong module `order`** và mock API của `inventory`. Nó chưa xác nhận `StockAvailabilityService` thật, database commit hay consumer đã xử lý event; hãy chọn test tích hợp tương ứng khi cần độ tin cậy ấy.
+This test has a **real Spring context only inside the `order` module** and mocks `inventory`'s API. It does not yet prove real `StockAvailabilityService`, database commits, or consumer event handling; pick the corresponding integration test when that level of confidence is needed.
 
-## 7. Với event flow: phân biệt setup, stimulus và **đợi verification**
+## 7. For Event Flows: Separate Setup, Stimulus, and **Waiting Verification**
 
-Khi module `notification` nhận `OrderPlaced` **sau commit**, không thể giả định consumer đã hoàn tất ngay sau khi `orders.place(...)` trả về. Pha verification cần một **điểm đồng bộ** dựa vào event hoặc state kết quả.
+When the `notification` module receives `OrderPlaced` **after commit**, you cannot assume the consumer finished right when `orders.place(...)` returns. The verification phase needs a **synchronization point** based on a resulting event or state.
 
-Giả sử mở rộng ứng dụng mẫu bằng module `notification` gồm:
+Suppose we extend the sample application with the `notification` module:
 
 `src/main/java/com/example/shop/notification/NotificationRecorded.java`:
 
@@ -579,9 +579,9 @@ public class NotificationListener {
 }
 ```
 
-**Phạm vi kỹ thuật:** Đây là listener đồng bộ **sau commit**, không phải email/SMS hay broker. Nếu dùng `@Async`, phải bật `@EnableAsync` và quản lý executor/cleanup phù hợp; không được coi event kết quả là acknowledgement của nhà cung cấp ngoài.
+**Technical scope:** This is a synchronous **after-commit** listener, not email/SMS or a broker. If using `@Async`, enable `@EnableAsync` and manage executors/cleanup accordingly; never treat the resulting internal event as an external provider's delivery acknowledgement.
 
-Để `Scenario` chạy với listener `AFTER_COMMIT`, test context cần `PlatformTransactionManager`. Với ví dụ đơn giản, có thể bổ sung vào POM đã có:
+For `Scenario` to run with an `AFTER_COMMIT` listener, the test context needs a `PlatformTransactionManager`. In a simple example, you can add to your existing POM:
 
 ```xml
 <dependency>
@@ -595,9 +595,9 @@ public class NotificationListener {
 </dependency>
 ```
 
-Spring Boot có thể tạo datasource H2 và transaction manager khi dependency/auto-configuration phù hợp; listener ở trên chỉ ghi journal in-memory nên không yêu cầu schema SQL. Một project có datasource khác cần điều chỉnh hạ tầng thay vì thêm H2 tùy tiện.
+Spring Boot can create an H2 datasource and transaction manager when matching dependencies/auto-configurations are present; the listener above writes only to an in-memory journal, so no SQL schema is required. A project with a different datasource should adapt its infrastructure rather than arbitrarily adding H2.
 
-### Test event flow: một command, hai loại kết quả
+### Event-Flow Test: One Command, Two Outcome Types
 
 `src/test/java/com/example/shop/order/OrderToNotificationTests.java`:
 
@@ -631,11 +631,11 @@ class OrderToNotificationTests {
 
     @Test
     void acceptsAndHandlesTheSameOrder(Scenario scenario) {
-        // SETUP: ID và mock chỉ thuộc testcase này.
+        // SETUP: ID and mock belong exclusively to this test case.
         UUID id = UUID.randomUUID();
         given(stock.available("SKU-READY", 2)).willReturn(true);
 
-        // STIMULUS: định nghĩa gọi use case thật.
+        // STIMULUS: defines calling the real use case.
         scenario.stimulate(
                     () -> orders.place(id, "SKU-READY", 2))
                 .andCleanup(() -> {
@@ -643,11 +643,11 @@ class OrderToNotificationTests {
                     journal.remove(id);
                 })
                 .andWaitAtMost(Duration.ofSeconds(5))
-                // VERIFICATION: đợi kết quả của consumer.
+                // VERIFICATION: wait for consumer outcome.
                 .forEventOfType(NotificationRecorded.class)
                 .matching(event -> event.orderId().equals(id))
                 .toArriveAndVerify((event, receipt) -> assertAll(
-                    "Notification hoàn tất đúng đơn",
+                    "Notification completed for matching order",
                     () -> assertThat(receipt.orderId())
                             .isEqualTo(id),
                     () -> assertThat(event.orderId())
@@ -659,28 +659,28 @@ class OrderToNotificationTests {
 }
 ```
 
-Đoạn trên hoàn chỉnh **khi** đã thêm module consumer và transaction manager như hướng dẫn. `Scenario.stimulate(...)` **không thực thi use case hai lần**; lệnh được thực hiện trong quá trình chạy scenario ở terminal operation `toArriveAndVerify(...)`. Trong Spring Modulith 1.4, `Scenario` khởi chạy stimulus qua một transaction callback để kích hoạt `AFTER_COMMIT` listener, và có thể commit side effect ngay cả khi test ngoài cùng dùng `@Transactional` rollback. Vì vậy cleanup được đăng ký trước khi verification và cần dọn **dữ liệu thực sự đã phát sinh**.
+The snippet above is complete **once** the consumer module and transaction manager have been added as guided. `Scenario.stimulate(...)` **does not execute the use case twice**; the command runs during scenario execution when the terminal operation `toArriveAndVerify(...)` is invoked. In Spring Modulith 1.4, `Scenario` runs the stimulus inside a transaction callback to trigger `AFTER_COMMIT` listeners, and may commit side effects even if an outer test uses `@Transactional` rollback. That is why cleanup is registered before verification and must remove **any data actually produced**.
 
-Đặt `extraIncludes = "notification"` vì `notification` là module **tiêu thụ event** từ `order`, không phải dependency hướng ra ngoài mà `order` cần gọi trực tiếp. `ALL_DEPENDENCIES` từ `order` **không mặc nhiên nạp các module phụ thuộc ngược** vào `order`.
+We set `extraIncludes = "notification"` because `notification` is an **event-consuming** module for `order`, not an outgoing dependency called directly by `order`. `ALL_DEPENDENCIES` from `order` **does not automatically load modules with reverse dependencies** on `order`.
 
-**Giới hạn cleanup:** `andCleanup(...)` được gọi khi scenario kết thúc hoặc lỗi, nhưng nếu listener `@Async` vẫn ghi state sau timeout, một cleanup trước đó không bảo đảm chặn side effect đến muộn. Với database/broker thật, cần chiến lược idempotency, correlation ID, chờ/cô lập tác vụ và cleanup theo hạ tầng, không đơn thuần xóa một map.
+**Cleanup limitation:** `andCleanup(...)` runs when the scenario finishes or fails, yet if an `@Async` listener keeps writing state after a timeout, prior cleanup does not block late side effects. With real databases/brokers, use idempotency, correlation IDs, waiting/task isolation, and infrastructure-appropriate cleanup instead of merely removing a map entry.
 
-### Khi chỉ muốn test consumer
+### When You Only Want to Test the Consumer
 
-Nếu hợp đồng cần xác minh là “notification phản ứng đúng khi nhận `OrderPlaced`”, có thể dùng `scenario.publish(new OrderPlaced(...))` làm stimulus. Cách đó **bỏ qua `OrderService.place(...)`**, nên không được mô tả test như thể đã kiểm tra validation hoặc kiểm tra kho của producer.
+If the contract to verify is "notification reacts properly upon receiving `OrderPlaced`," you can use `scenario.publish(new OrderPlaced(...))` as the stimulus. That **skips `OrderService.place(...)`**, so you must never describe the test as having verified producer validation or inventory checks.
 
-## 8. Test có database: setup fixture khác transaction của stimulus
+## 8. Database Tests: Fixture Setup Differs from Stimulus Transactions
 
-Khi thay `OrderStore` bằng repository JPA/JDBC thật, việc tách pha càng quan trọng vì **transaction làm thay đổi phạm vi quan sát và cleanup**.
+When replacing `OrderStore` with a real JPA/JDBC repository, separating phases becomes even more important because **transactions change both observation scope and cleanup**.
 
-| Pha | Test đồng bộ có `@Transactional` | Event flow dùng `Scenario` |
+| Phase | Synchronous Test with `@Transactional` | Event Flow Using `Scenario` |
 | --- | --- | --- |
-| **Setup** | Insert fixture riêng vào test-managed transaction hoặc tạo trong `@BeforeEach` | Tạo metadata/fixture trước, xác định commit cần thiết |
-| **Stimulus** | Gọi service trong transaction hiện tại; theo mặc định test transaction sẽ rollback | `Scenario.stimulate/publish` dùng transaction callback riêng để trigger `AFTER_COMMIT` |
-| **Verification** | `flush`/`clear` + query repository thật, hiểu vẫn đang trong transaction | Chờ event/state kết quả rồi kiểm chứng data **đã commit** theo cơ chế phù hợp |
-| **Cleanup** | Rollback theo test nếu không có transaction khác commit | Dọn record/event registry/outbox đã commit bằng ID, không trông đợi rollback của test ngoài |
+| **Setup** | Insert isolated fixtures in the test-managed transaction or `@BeforeEach` | Prepare metadata/fixtures upfront; ensure required commits |
+| **Stimulus** | Call service in current transaction; test transaction rolls back by default | `Scenario.stimulate/publish` uses a separate transaction callback to fire `AFTER_COMMIT` |
+| **Verification** | `flush`/`clear` + query real repository, knowing it is still inside the open transaction | Wait for resulting event/state, then verify **committed** data appropriately |
+| **Cleanup** | Rolls back with test unless another transaction committed | Clean up committed records/event registry/outbox by ID; do not expect outer rollback |
 
-Một skeleton JPA được phân pha đúng:
+A properly phased JPA skeleton:
 
 ```java
 @ApplicationModuleTest
@@ -693,33 +693,33 @@ class OrderJpaVerificationTests {
     @Test
     @Transactional
     void persistsAnOrderWithExpectedFields() {
-        // SETUP: ID riêng và các entity tham chiếu bắt buộc.
+        // SETUP: unique ID and mandatory reference entities.
         UUID id = UUID.randomUUID();
-        // ... fixture từ repository thật ...
+        // ... fixtures via real repository ...
 
-        // STIMULUS: use case chính xác một lần.
+        // STIMULUS: invoke use case exactly once.
         OrderReceipt receipt = orders.place(id, "SKU-READY", 2);
 
-        // VERIFICATION: flush SQL, bỏ cache persistence context.
+        // VERIFICATION: flush SQL and clear persistence context cache.
         entityManager.flush();
         entityManager.clear();
         assertThat(receipt.orderId()).isEqualTo(id);
         assertThat(repository.findById(id)).isPresent();
-        // Theo mặc định test-managed transaction được rollback.
+        // By default, test-managed transaction rolls back.
     }
 }
 ```
 
-**Đây là skeleton mở rộng, không thể biên dịch độc lập từ ứng dụng in-memory phần 5**: cần thay `OrderStore`/service để dùng JPA, định nghĩa `OrderJpaRepository`, entity, datasource, transaction manager và imports. Đoạn này dạy thứ tự setup–stimulus–verification; nó **không** chứng minh commit bền vững vì test transaction chưa commit.
+**This is an extended skeleton and does not compile standalone against Section 5's in-memory app**: you must replace `OrderStore`/service to use JPA and define `OrderJpaRepository`, entities, datasource, transaction manager, and imports. This snippet teaches setup–stimulus–verification ordering; it does **not** prove durable commit because the test transaction has not committed.
 
-**Đừng đặt `assertTimeoutPreemptively(...)` bao quanh stimulus database** của một test-managed transaction: JUnit chạy khối trong thread khác, có thể làm thao tác thoát khỏi transaction được Spring Test liên kết với thread gốc, và dữ liệu không bị rollback như kỳ vọng. Ưu tiên `@Timeout(threadMode = SAME_THREAD)` và timeout JDBC riêng.
+**Do not wrap `assertTimeoutPreemptively(...)` around database stimuli** in a test-managed transaction: JUnit executes that block on a separate thread, which can detach operations from the Spring Test transaction bound to the original thread so data is not rolled back as expected. Prefer `@Timeout(threadMode = SAME_THREAD)` and separate JDBC timeouts.
 
-## 9. Refactor một test khó đọc và giữ quality gate ở đúng cấp
+## 9. Refactoring a Hard-to-Read Test and Keeping the Quality Gate at the Right Level
 
-Một testcase bị “trộn pha” thường trông như sau:
+A "phase-mixed" test case often looks like this:
 
 ```java
-// ANTI-PATTERN — không sử dụng cho test thật.
+// ANTI-PATTERN — do not use for real tests.
 @Test
 void confusingOrderTest(PublishedEvents events) {
     given(stock.available("SKU-READY", 2)).willReturn(true);
@@ -727,27 +727,27 @@ void confusingOrderTest(PublishedEvents events) {
             .isNotNull();
     given(stock.available("SKU-OUT", 1)).willReturn(false);
     assertThat(events.ofType(OrderPlaced.class)).isNotEmpty();
-    // Không có ID để đối chiếu, không biết dữ liệu nào cần cleanup.
+    // No ID to correlate; unclear what data needs cleanup.
 }
 ```
 
-Nó có vẻ ngắn, nhưng gom hai nhánh dữ liệu vào một method, trộn Act trong assertion và kiểm tra “có event bất kỳ”. Hãy refactor thành **hai test** như phần 6, mỗi test tạo ID, stub đúng nhánh, một Act, các Then có correlation ID, cleanup trong `finally`.
+It looks compact, yet jams two data branches into one method, embeds Act inside an assertion, and checks "any event exists." Refactor into **two tests** as in Section 6, each creating its own ID, stubbing its branch, running one Act, asserting Then with correlation IDs, and cleaning up in `finally`.
 
-| Dấu hiệu | Câu hỏi chẩn đoán | Cách sửa |
+| Symptom | Diagnostic Question | How to Fix |
 | --- | --- | --- |
-| Không chỉ ra được WHEN | Test đã gọi service trong `@BeforeEach` hoặc trong `assertThat(...)`? | Di chuyển stimulus về đúng một dòng/khối |
-| `PublishedEvents` có event nhưng không rõ của ai | Có lọc `orderId` của testcase? | Lọc type + correlation ID + payload/quantity |
-| Một test đỏ sau khi test khác chạy | Context cache, singleton, fixture/shared ID? | Tự tạo state và cleanup theo ID |
-| Validation test gọi inventory | Setup/stubbing không giải quyết lỗi production ở validation | Assertion `shouldHaveNoInteractions` trong verification |
-| Hết hàng không gọi inventory | Đã kiểm tra đúng đường từ chối chưa? | Assert invocation đúng SKU/quantity rồi assert không có side effect |
-| Event consumer test timeout | Module nhận event chưa nạp hoặc transaction không commit? | Dùng `extraIncludes` và `Scenario`/transaction phù hợp |
-| Test `@Transactional` fail dù data có commit | Đang query trong transaction khác? | Xác định ranh giới transaction và dữ liệu đã commit |
-| Chỉ mock repository nhưng báo DB xanh | Không kiểm tra persistence thật | Dùng repository + DB thật ở test tích hợp riêng |
-| `@DirtiesContext` được thêm vì data rò | Đóng context có xóa database/broker không? | Rollback/cleanup đúng tài nguyên |
+| Cannot point out WHEN | Did the test call the service inside `@BeforeEach` or inside `assertThat(...)`? | Move stimulus into one clear line/block |
+| `PublishedEvents` has an event, unclear whose | Did it filter by this test case's `orderId`? | Filter by type + correlation ID + payload/quantity |
+| A test fails only after another test ran | Context cache, singleton, shared fixture/ID? | Create own state and clean up by ID |
+| Validation test calls inventory | Setup/stubbing cannot mask a production validation bug | Assert `shouldHaveNoInteractions` in verification |
+| Out-of-stock never calls inventory | Was the right rejection path verified? | Assert invocation with exact SKU/quantity, then assert zero side effects |
+| Event consumer test times out | Consumer module not loaded or transaction uncommitted? | Use `extraIncludes` and matching `Scenario`/transaction |
+| `@Transactional` test fails despite committed data | Querying from a different transaction? | Identify transaction boundaries and committed rows |
+| Repository mocked yet DB test marked green | Not testing real persistence | Use real repository + DB in a dedicated integration test |
+| `@DirtiesContext` added due to data leaks | Does closing the context wipe databases or brokers? | Roll back/clean up the actual resources |
 
-### Kiểm chứng kiến trúc **không phải verification của từng order**
+### Architectural Verification Is **Not Verification of Each Order**
 
-Một testcase `orders.place(...)` có thể hoàn toàn đúng nhưng source code vẫn phụ thuộc sai vào `inventory.internal`. Kiểm tra cấu trúc bằng **JUnit test riêng**:
+An `orders.place(...)` test case can pass completely while source code still illegally depends on `inventory.internal`. Check structure with a **separate JUnit test**:
 
 `src/test/java/com/example/shop/ModuleArchitectureTests.java`:
 
@@ -768,49 +768,49 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` áp dụng các luật cấu trúc Spring Modulith (chu trình module, truy cập internal, giới hạn `allowedDependencies` nếu khai báo). Trong Spring Modulith 1.4, `@ApplicationModuleTest` cũng có `verifyAutomatically = true` theo mặc định, nhưng một gate **độc lập** dễ bảo đảm CI vẫn kiểm tra kiến trúc khi các nhóm module test bị lọc theo tags hoặc chỉ chạy chọn lọc.
+`verify()` enforces Spring Modulith structural rules (module cycles, internal access, declared `allowedDependencies` limits). In Spring Modulith 1.4, `@ApplicationModuleTest` also sets `verifyAutomatically = true` by default, yet an **independent** gate guarantees CI still checks architecture even when module test groups are filtered by tags or run selectively.
 
-**Không nhét `ApplicationModules.verify()` vào mỗi `assertAll` hậu điều kiện của order**: đó là một hợp đồng của *toàn đồ thị module*, không phải của một stimulus. CI nên chạy cả architecture gate, module behavior và integration event/DB có hạ tầng thật, mỗi nhóm thất bại với thông tin riêng.
+**Do not stuff `ApplicationModules.verify()` inside every `assertAll` postcondition for orders**: that is a contract of the *entire module graph*, not of a single stimulus. CI should run the architecture gate, module behavior tests, and event/DB integration tests with real infrastructure separately, each failing with distinct diagnostics.
 
-## 10. Bài tập, checklist và tài liệu tham khảo
+## 10. Exercises, Checklist, and References
 
-### Bài tập có thể thực hành ngay
+### Hands-On Exercises
 
-1. **Đánh dấu ba pha:** Trong `OrderContractTests`, tìm dòng bắt đầu/kết thúc của GIVEN, WHEN và THEN. Thử chuyển `orders.place(...)` vào `@BeforeEach` rồi giải thích vì sao test bị sai ngữ nghĩa.
-2. **Thử mutation:** Đổi `OrderService` thành `publisher.publishEvent(new OrderPlaced(id, sku, quantity + 1))`. Tại sao assertion event phải kiểm tra payload thay vì chỉ event type?
-3. **Tách một test thành hai:** Viết anti-pattern kiểm tra success và hết hàng trong cùng method, sau đó refactor thành hai testcase với fixture và cleanup riêng.
-4. **Dữ liệu tham số:** Thử `@ParameterizedTest @ValueSource(ints = {0, -1, 4})` để test validation. Đặt giá trị từ source **trước** tham số `PublishedEvents` do extension cung cấp, và chuẩn bị ID/mock isolation cho mỗi invocation.
-5. **Lời gọi ranh giới:** Sửa nhánh hết hàng của service thành trả lỗi ngay, không gọi kho. Assertion nào phát hiện được nếu không trộn setup và verification?
-6. **Scenario:** Bổ sung listener `notification` ở phần 7, bỏ `extraIncludes` và kiểm tra tại sao consumer không được bootstrap. Sau đó đặt đúng module consumer trong scope.
-7. **Database:** Thay `OrderStore` bằng JPA repository, thêm fixture tham chiếu ở GIVEN, gọi use case tại WHEN, `flush/clear/query` ở THEN; phân biệt test transaction chưa commit với một lần query sau commit.
-8. **CI:** Tạo một vi phạm import vào `inventory.internal`, chạy `ModuleArchitectureTests` và so sánh lỗi kiến trúc với các assertion hành vi của `OrderContractTests`.
+1. **Mark the three phases:** In `OrderContractTests`, locate the start and end lines of GIVEN, WHEN, and THEN. Try moving `orders.place(...)` into `@BeforeEach` and explain why the test becomes semantically wrong.
+2. **Try a mutation:** Change `OrderService` to `publisher.publishEvent(new OrderPlaced(id, sku, quantity + 1))`. Why must event assertions check payload rather than event type alone?
+3. **Split one test into two:** Write an anti-pattern checking success and out-of-stock in one method, then refactor into two test cases with isolated fixtures and cleanup.
+4. **Parameterized data:** Try `@ParameterizedTest @ValueSource(ints = {0, -1, 4})` to test validation. Place source arguments **before** extension-provided `PublishedEvents`, and maintain ID/mock isolation per invocation.
+5. **Boundary calls:** Modify the service's out-of-stock branch to throw immediately without calling inventory. Which assertion catches it when setup and verification are kept cleanly separated?
+6. **Scenario:** Add the `notification` listener from Section 7, remove `extraIncludes`, and verify why the consumer is not bootstrapped. Then include the consumer module properly in scope.
+7. **Database:** Replace `OrderStore` with a JPA repository, add reference fixtures in GIVEN, invoke the use case in WHEN, and `flush/clear/query` in THEN; distinguish an uncommitted test transaction from a post-commit query.
+8. **CI:** Introduce an illegal import into `inventory.internal`, run `ModuleArchitectureTests`, and compare the architectural error against the behavioral assertions in `OrderContractTests`.
 
-### Checklist review một testcase
+### Review Checklist for a Test Case
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Có một stimulus nghiệp vụ dễ chỉ ra? | Không gọi lại action trong mỗi assertion |
-| Setup chỉ tạo tiền điều kiện? | Không phát event/ghi business outcome thay cho WHEN |
-| Fixture nào thật sự cần cho testcase? | Mỗi case tự chọn ID, data, mock response |
-| `@BeforeEach` có bị quá tải? | Hook chung không giấu case-specific behavior |
-| Test instance/context có thể được tái sử dụng? | Không truyền state qua field hoặc test method khác |
-| Verification gắn với correlation ID? | Output/state/event cùng một ID |
-| Negative path có assert không side effect? | Phân biệt validation chặn sớm và tồn kho từ chối |
-| Event đã publish hay consumer đã hoàn tất? | `PublishedEvents` hoặc `Scenario` đúng tầng bằng chứng |
-| Database đã commit hay mới flush? | Assertion nói đúng phạm vi transaction |
-| Cleanup có chạy khi Then fail? | `finally` / `Scenario.andCleanup` / rollback phù hợp |
-| Architecture gate độc lập có chạy trong CI? | `ApplicationModules.verify()` không bị tag filter bỏ qua |
+| Is there one easy-to-spot business stimulus? | Action is not re-invoked inside each assertion |
+| Does setup create preconditions only? | Does not publish events or record business outcomes on behalf of WHEN |
+| Are fixtures minimal and explicit for the test case? | Each case chooses its own ID, data, and mock responses |
+| Is `@BeforeEach` overloaded? | Shared hooks do not hide case-specific behavior |
+| Can test instances/contexts be safely reused? | No state passed through fields or across test methods |
+| Is verification tied to a correlation ID? | Return value, state, and event share one ID |
+| Do negative paths assert absence of side effects? | Distinguishes early validation blocks from inventory rejections |
+| Was the event published or did the consumer finish? | `PublishedEvents` or `Scenario` matches the evidence layer |
+| Did the database commit or only flush? | Assertions state transaction scope accurately |
+| Does cleanup run when Then fails? | `finally` / `Scenario.andCleanup` / appropriate rollback |
+| Does the independent architecture gate run in CI? | `ApplicationModules.verify()` is never skipped by tag filters |
 
-**Ghi nhớ:** Một bài test tích hợp dễ đọc phải có **Given tạo tiền điều kiện, When thực hiện đúng một stimulus, Then kiểm chứng kết quả của stimulus đó**, cùng cleanup đúng vòng đời. Với Spring Modulith, dùng `@ApplicationModuleTest` để chọn phạm vi module, `PublishedEvents` để quan sát event nguồn, `Scenario` để chờ kết quả consumer khi cần transaction/eventual consistency, và một architecture gate riêng để bảo vệ ranh giới. Tách pha giúp test **độc lập, đáng tin, dễ chẩn đoán**, chứ không chỉ làm code theo mẫu.
+**Key takeaway:** A readable integration test has **Given creating preconditions, When executing exactly one stimulus, and Then verifying the outcomes of that stimulus**, paired with lifecycle-appropriate cleanup. In Spring Modulith, use `@ApplicationModuleTest` to scope modules, `PublishedEvents` to observe outbound events, `Scenario` to await consumer outcomes when transactions or eventual consistency apply, and a dedicated architecture gate to guard boundaries. Separating phases makes tests **independent, trustworthy, and easy to diagnose**, not merely templated code.
 
-### Tài liệu tham khảo
+### References
 
 - [JUnit Jupiter 5.14.4 — Test Instance Lifecycle](https://docs.junit.org/5.14.4/writing-tests/test-instance-lifecycle.html)
 - [JUnit Jupiter 5.14.4 — Parameterized Classes and Tests](https://docs.junit.org/5.14.4/writing-tests/parameterized-classes-and-tests.html)
 - [JUnit Jupiter API — Assertions.assertAll](https://docs.junit.org/5.14.4/api/org.junit.jupiter.api/org/junit/jupiter/api/Assertions.html)
 - [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html)
 - [Spring Modulith 1.4 API — ApplicationModuleTest](https://docs.spring.io/spring-modulith/docs/1.4.0/api/org/springframework/modulith/test/ApplicationModuleTest.html)
-- [Spring Modulith 1.4 API — Scenario.When](https://docs.spring.io/spring-modulith/docs/1.4.0/api/org/springframework/modulith/test/Scenario.When.html)
+- [Spring Modulith 1.4 API — Scenario.When](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/test/Scenario.When.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Framework — TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)

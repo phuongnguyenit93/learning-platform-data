@@ -1,60 +1,60 @@
-# Chế độ văn bản thuần khi đầu ra được chuyển hướng
+# Plain Text Mode When Output Is Redirected
 
-Khi chạy command trong terminal, màu sắc, ký tự Unicode trang trí và hiệu ứng con trỏ có thể làm kết quả dễ đọc hơn. Nhưng khi đầu ra được chuyển hướng vào file, pipe hoặc hệ thống CI, những hiệu ứng này có thể trở thành dữ liệu thừa. Mã ANSI có thể xuất hiện nguyên dạng trong file, ký tự spinner làm sai nội dung log và prompt tương tác có thể khiến tác vụ tự động bị chờ vô hạn.
+When running a command in a terminal, colors, decorative Unicode symbols, and cursor effects can make results easier to read. However, when output is redirected to a file, a pipe, or a CI system, those effects can turn into unwanted noise. ANSI codes may appear verbatim in files, spinner characters corrupt log content, and interactive prompts can cause automated tasks to hang indefinitely.
 
-Spring Shell cung cấp theme `dump` để tạo đầu ra ít trang trí hơn. Kết hợp theme này với chế độ non-interactive và một quy ước output ổn định, ứng dụng có thể phục vụ cả người dùng terminal lẫn script tự động.
+Spring Shell provides the `dump` theme to produce less decorated output. Combining this theme with non-interactive mode and a stable output contract allows an application to serve both terminal users and automated scripts.
 
-Bài này sử dụng Spring Shell 4.0.4.
+This lesson uses Spring Shell 4.0.4.
 
-## 1. Vì sao cần chế độ văn bản thuần?
+## 1. Why Is Plain Text Mode Needed?
 
-Một terminal hiện đại có thể hiểu các chuỗi điều khiển như ANSI escape sequence để đổi màu, in đậm, di chuyển con trỏ hoặc xóa màn hình. Khi output đi tới terminal, chuỗi điều khiển được diễn giải. Khi output đi vào file hoặc pipe, chương trình nhận có thể nhìn thấy chính các byte điều khiển đó.
+A modern terminal can interpret control sequences such as ANSI escape sequences to change colors, apply bold, move the cursor, or clear the screen. When output goes to a terminal, control sequences are interpreted. When output goes to a file or pipe, the receiving program sees those raw control bytes directly.
 
-Ví dụ một chuỗi có màu có thể chứa ký tự ESC và mã đổi màu:
+For example, a colored string may contain ESC characters and color codes:
 
 ```text
-\u001B[31mERROR\u001B[0m: Không thể kết nối
+\u001B[31mERROR\u001B[0m: Cannot connect
 ```
 
-Trong terminal hỗ trợ ANSI, chữ `ERROR` được hiển thị màu đỏ. Trong file văn bản, chuỗi điều khiển có thể xuất hiện dưới dạng ký tự lạ hoặc làm công cụ xử lý log khó đọc.
+In an ANSI-capable terminal, the word `ERROR` renders in red. In a text file, the control sequence can appear as garbled characters or make log-processing tools difficult to parse.
 
-Các vấn đề thường gặp khi redirect output:
+Common problems when redirecting output:
 
-- Mã màu ANSI nằm trong file kết quả.
-- Ký tự trang trí hoặc emoji không được font/consumer hỗ trợ.
-- Spinner dùng ký tự backspace hoặc carriage return khiến log nhiều dòng bị ghi đè hoặc khó phân tích.
-- Hiệu ứng xóa màn hình, di chuyển con trỏ và cập nhật một dòng không phù hợp với file tuần tự.
-- Prompt tương tác chờ input trong pipeline hoặc CI không có người nhập.
-- Log ứng dụng trộn vào stdout, làm hỏng JSON hoặc CSV mà script cần đọc.
+- ANSI color codes end up inside result files.
+- Decorative symbols or emoji are unsupported by the font or consumer.
+- Spinners using backspace or carriage return cause multi-line logs to overwrite or become hard to parse.
+- Screen clearing, cursor movement, and single-line updates are unsuitable for sequential files.
+- Interactive prompts wait for input inside pipelines or CI where no human is typing.
+- Application logs mix into stdout, breaking JSON or CSV that scripts need to parse.
 
-Chế độ văn bản thuần giúp kết quả dễ lưu, so sánh, tìm kiếm và truyền sang công cụ khác.
+Plain text mode makes results easy to save, diff, search, and pass to other tools.
 
-## 2. Phân biệt terminal, TTY/PTY và redirect
+## 2. Distinguishing Terminal, TTY/PTY, and Redirection
 
-TTY là thiết bị terminal; PTY là pseudo-terminal, thường được terminal emulator, SSH hoặc công cụ CI cấp để mô phỏng terminal. Một chương trình có thể kiểm tra khả năng terminal để quyết định có nên bật tương tác hoặc hiệu ứng hay không.
+TTY is a terminal device; PTY is a pseudo-terminal, commonly allocated by terminal emulators, SSH, or CI tools to emulate a terminal. A program can inspect terminal capabilities to decide whether to enable interactivity or visual effects.
 
-Một số tình huống:
+Several scenarios:
 
-| Cách chạy | Đặc điểm | Điều cần cân nhắc |
+| Execution Method | Characteristics | Considerations |
 |---|---|---|
-| Chạy trực tiếp trong terminal | Input và output thường gắn với terminal | Có thể dùng prompt, màu và hiệu ứng nếu terminal hỗ trợ |
-| Redirect stdout vào file | `stdout` đi vào file; stdin có thể vẫn là terminal | Output cần sạch; prompt có thể bị ghi vào file |
-| Pipe stdout sang chương trình khác | Output trở thành input của chương trình kế tiếp | Không trộn thông báo phụ vào payload |
-| Chạy trong CI không có terminal thật | Thường không có PTY hoặc input tương tác | Tránh prompt, spinner và full-screen UI |
-| Chỉ redirect stderr | Dữ liệu kết quả vẫn đi ra terminal hoặc stdout | Log và output được tách theo cách redirect của hệ điều hành |
+| Run directly in a terminal | Input and output are typically attached to a terminal | Can use prompts, colors, and effects if supported by the terminal |
+| Redirect stdout to a file | `stdout` goes to a file; stdin may still be a terminal | Output must be clean; prompts could be written into the file |
+| Pipe stdout to another program | Output becomes the next program's input | Do not mix extraneous messages into the payload |
+| Run in CI without a real terminal | Usually no PTY or interactive input | Avoid prompts, spinners, and full-screen UI |
+| Redirect stderr only | Result data still goes to the terminal or stdout | Logs and output are separated according to OS redirection |
 
-Redirect output và non-interactive mode là hai khái niệm khác nhau. Ví dụ, `stdout` có thể được chuyển vào file trong khi `stdin` vẫn kết nối với terminal. Việc redirect một stream không tự động chứng minh rằng ứng dụng nên chuyển sang non-interactive mode.
+Output redirection and non-interactive mode are two different concepts. For instance, `stdout` can be redirected to a file while `stdin` remains connected to a terminal. Redirecting one stream does not automatically prove the application should switch to non-interactive mode.
 
-## 3. Chọn theme `dump` của Spring Shell
+## 3. Selecting Spring Shell's `dump` Theme
 
-Spring Shell có hai theme tích hợp được tài liệu mô tả:
+Spring Shell has two built-in themes described in the documentation:
 
-- `default`: theme mặc định, hỗ trợ styling và các figure trang trí.
-- `dump`: không dùng styling màu và cố gắng tránh các figure đặc biệt.
+- `default`: the default theme, supporting styling and decorative figures.
+- `dump`: disables color styling and avoids special figures.
 
-Chọn theme bằng thuộc tính `spring.shell.theme.name`.
+Select a theme via the `spring.shell.theme.name` property.
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 spring:
@@ -63,22 +63,22 @@ spring:
       name: dump
 ```
 
-Hoặc truyền trực tiếp khi chạy JAR:
+Or pass it directly when running the JAR:
 
 ```bash
 java -jar target/admin-cli.jar \
   --spring.shell.theme.name=dump
 ```
 
-Theme `dump` phù hợp khi muốn output của các thành phần sử dụng Spring Shell theming dễ đọc trong file hoặc pipe. Nó tác động đến style và figure được giải quyết qua theme. Nó không tự xóa các chuỗi ANSI mà code ứng dụng tự ghi, cũng không chuyển mọi nội dung Unicode do command tạo ra thành ASCII.
+The `dump` theme is suitable when you want output from components using Spring Shell theming to be readable in files or pipes. It affects styles and figures resolved through the theme. It does not automatically strip ANSI sequences written manually by application code, nor does it convert all Unicode content produced by commands into ASCII.
 
-Vì vậy, nếu command tự nối chuỗi `\u001B[31m` hoặc in emoji trực tiếp, ứng dụng cần thay đổi phần output đó. Không nên coi `dump` là bộ lọc tổng quát có thể làm sạch mọi byte trên stdout.
+Therefore, if a command manually concatenates `\u001B[31m` or prints emoji directly, the application must adjust that output code. Do not treat `dump` as a universal filter that sanitizes every byte on stdout.
 
-## 4. Chạy command không tương tác khi redirect
+## 4. Running Commands Non-Interactively When Redirecting
 
-Trong Spring Shell 4, interactive mode được bật mặc định, kể cả khi tiến trình được khởi chạy với command-line arguments. Muốn chạy command được truyền qua đối số rồi kết thúc, hãy đặt `spring.shell.interactive.enabled=false`. Spring Shell khi đó dùng `NonInteractiveShellRunner`.
+In Spring Shell 4, interactive mode is enabled by default, even when the process is launched with command-line arguments. To execute a command passed via arguments and then exit, set `spring.shell.interactive.enabled=false`. Spring Shell then uses `NonInteractiveShellRunner`.
 
-Ví dụ chạy command và lưu kết quả:
+Example of running a command and saving the output:
 
 ```bash
 java -jar target/admin-cli.jar \
@@ -88,7 +88,7 @@ java -jar target/admin-cli.jar \
   > reports.txt
 ```
 
-Nếu muốn tách log chẩn đoán khỏi dữ liệu kết quả:
+If you want to separate diagnostic logs from result data:
 
 ```bash
 java -jar target/admin-cli.jar \
@@ -98,9 +98,9 @@ java -jar target/admin-cli.jar \
   > reports.txt 2> diagnostics.log
 ```
 
-Trong ví dụ, `reports.txt` là stdout được redirect và `diagnostics.log` là stderr được redirect. Cách phân luồng thực tế còn phụ thuộc logging backend và cách ứng dụng ghi output. Hãy cấu hình logger riêng nếu log của Spring Boot hoặc thư viện vẫn được ghi ra console.
+In this example, `reports.txt` is redirected stdout and `diagnostics.log` is redirected stderr. Actual stream routing also depends on your logging backend and how the application writes output. Configure a separate logger if Spring Boot or library logs still go to the console.
 
-Trong PowerShell, có thể chạy tương tự:
+In PowerShell, you can run similarly:
 
 ```powershell
 java -jar .\target\admin-cli.jar `
@@ -110,11 +110,11 @@ java -jar .\target\admin-cli.jar `
   > .\reports.txt 2> .\diagnostics.log
 ```
 
-Nếu vẫn cần phiên interactive, chỉ chọn theme `dump` để giảm styling; không đặt `interactive.enabled=false` vì thuộc tính đó thay đổi runner và cách ứng dụng nhận command.
+If an interactive session is still needed, only select the `dump` theme to reduce styling; do not set `interactive.enabled=false` since that property changes the runner and how the application accepts commands.
 
-## 5. Dùng profile riêng cho automation
+## 5. Using a Dedicated Profile for Automation
 
-Một ứng dụng có thể dùng theme `default` khi người dùng thao tác trực tiếp và theme `dump` khi chạy batch. Tách cấu hình bằng Spring profile giúp tránh phải truyền lặp lại nhiều thuộc tính.
+An application can use the `default` theme when humans interact directly and the `dump` theme when running batch jobs. Separating configuration with Spring profiles avoids repeatedly passing multiple properties.
 
 `application.yml`:
 
@@ -138,7 +138,7 @@ spring:
       name: dump
 ```
 
-Khởi chạy profile batch:
+Launching with the batch profile:
 
 ```bash
 java -jar target/admin-cli.jar \
@@ -147,13 +147,13 @@ java -jar target/admin-cli.jar \
   > command-output.txt 2> command-diagnostics.log
 ```
 
-Profile `batch` chọn runner non-interactive và theme ít trang trí. Có thể bổ sung cấu hình logging riêng cho profile này để giữ stdout dành cho dữ liệu command và đưa log sang file hoặc hệ thống thu thập log.
+The `batch` profile selects the non-interactive runner and the minimally decorated theme. You can add dedicated logging configuration to this profile to keep stdout reserved for command data and send logs to a file or log aggregation system.
 
-## 6. Giữ stdout chỉ chứa dữ liệu command
+## 6. Keeping stdout Strictly for Command Data
 
-Khi output được chương trình khác đọc, stdout nên có một contract ổn định. Nếu command xuất JSON, stdout chỉ nên chứa JSON. Nếu xuất CSV, stdout chỉ nên chứa header và các dòng dữ liệu theo schema đã công bố.
+When output is read by another program, stdout should follow a stable contract. If a command outputs JSON, stdout should contain only JSON. If it outputs CSV, stdout should contain only the header and data rows conforming to the published schema.
 
-Ví dụ command xuất CSV:
+Example of a command exporting CSV:
 
 ```java
 import org.springframework.shell.core.command.CommandContext;
@@ -163,7 +163,7 @@ import org.springframework.stereotype.Component;
 @Component
 class UserExportCommands {
 
-    @Command(name = "user export", description = "Xuất danh sách người dùng")
+    @Command(name = "user export", description = "Export user list")
     public void export(CommandContext context) {
         var writer = context.outputWriter();
         writer.println("id,name,status");
@@ -174,22 +174,22 @@ class UserExportCommands {
 }
 ```
 
-`CommandContext.outputWriter()` là cách Spring Shell khuyến nghị để command ghi vào shell. Không cần dùng `System.out.println()` trực tiếp trong command. Khi chạy non-interactive và redirect stdout, hãy kiểm tra writer đang được nối với output stream mà runner sử dụng trong ứng dụng.
+`CommandContext.outputWriter()` is Spring Shell's recommended way for commands to write to the shell. There is no need to call `System.out.println()` directly in commands. When running non-interactively and redirecting stdout, verify that the writer is wired to the output stream used by the runner in your application.
 
-Tránh in thêm các dòng như:
+Avoid printing extra lines such as:
 
 ```text
 Starting export...
 Export completed successfully.
 ```
 
-vào cùng stdout nếu chương trình nhận mong đợi CSV. Có thể đưa tiến độ và thông báo trạng thái sang logger hoặc một tùy chọn output text riêng.
+to the same stdout if the consuming program expects CSV. Move progress and status notices to a logger or a separate text output option.
 
-## 7. Tách logging khỏi payload
+## 7. Separating Logging from Payloads
 
-Log phục vụ chẩn đoán; payload phục vụ người dùng hoặc chương trình tiêu thụ. Nếu cùng ghi vào stdout, một dòng log có thể làm hỏng JSON/CSV.
+Logs are for diagnostics; payloads are for users or consuming programs. If both write to stdout, a single log line can corrupt JSON/CSV.
 
-Ví dụ cấu hình Spring Boot ghi log vào file:
+Example Spring Boot configuration writing logs to a file:
 
 ```yaml
 logging:
@@ -200,9 +200,9 @@ logging:
     com.example.admin: DEBUG
 ```
 
-Việc cấu hình file log không tự động đảm bảo mọi logger ngừng ghi console trong mọi logging backend. Hãy kiểm tra cấu hình appender/pattern đang dùng và quyết định rõ log có được phép xuất hiện trên stderr hay phải chuyển sang file hoặc hệ thống log tập trung.
+Configuring a log file does not automatically guarantee every logger stops writing to the console across all logging backends. Check the active appender/pattern configuration and explicitly decide whether logs may appear on stderr or must go to a file or centralized logging system.
 
-Trong code Java, dùng SLF4J cho chẩn đoán:
+In Java code, use SLF4J for diagnostics:
 
 ```java
 import org.slf4j.Logger;
@@ -221,22 +221,22 @@ class ImportService {
 }
 ```
 
-Không log token, mật khẩu hoặc dữ liệu cá nhân không cần thiết. Nếu stderr được redirect vào file diagnostics, hãy bảo đảm thông báo lỗi và log không chứa bí mật.
+Do not log tokens, passwords, or unnecessary personal data. If stderr is redirected to a diagnostics file, make sure error messages and logs contain no secrets.
 
-## 8. Hạn chế spinner, progress animation và điều khiển con trỏ
+## 8. Avoiding Spinners, Progress Animations, and Cursor Control
 
-Spinner thường cập nhật cùng một vị trí bằng carriage return hoặc backspace. Hiệu ứng này dễ hiểu trong terminal nhưng khó đọc khi lưu thành file. Một số component giao diện terminal còn di chuyển con trỏ, xóa màn hình hoặc vẽ lại toàn bộ vùng hiển thị.
+Spinners typically update the same position using carriage returns or backspaces. This effect is easy to follow in a terminal yet hard to read when saved to a file. Some terminal UI components also move the cursor, clear the screen, or redraw the entire display region.
 
-Khi output không có terminal thật:
+When output lacks a real terminal:
 
-- Tránh spinner chạy liên tục.
-- Không dùng ký tự backspace để ghi đè nội dung trước đó.
-- Không xóa màn hình hoặc di chuyển con trỏ.
-- Không giả định terminal có chiều rộng cố định.
-- Dùng các dòng tiến độ độc lập nếu người vận hành cần theo dõi.
-- Với automation, ưu tiên báo cáo kết quả cuối cùng hoặc sự kiện có cấu trúc.
+- Avoid continuously running spinners.
+- Do not use backspace characters to overwrite previous content.
+- Do not clear the screen or move the cursor.
+- Do not assume the terminal has a fixed width.
+- Use independent progress lines if operators need to monitor progress.
+- For automation, prefer reporting the final outcome or structured events.
 
-Ví dụ output tiến độ phù hợp với file log:
+Example of progress output suited for log files:
 
 ```text
 10:00:01 STEP 1/3 validate - completed
@@ -245,60 +245,60 @@ Ví dụ output tiến độ phù hợp với file log:
 10:00:05 STEP 3/3 upload - completed
 ```
 
-Mỗi dòng là một sự kiện độc lập, có thể tìm kiếm hoặc xử lý bằng công cụ khác. Không cần cập nhật lại cùng một dòng bằng escape sequence.
+Each line is an independent event that can be searched or processed by other tools. There is no need to overwrite the same line with escape sequences.
 
-## 9. Phân biệt văn bản thuần với ASCII
+## 9. Distinguishing Plain Text from ASCII
 
-Văn bản thuần không đồng nghĩa với ASCII. Theme `dump` hạn chế styling màu và cố gắng tránh figure đặc biệt, nhưng nội dung command vẫn có thể chứa Unicode.
+Plain text is not synonymous with ASCII. The `dump` theme omits color styling and avoids special figures, yet command content may still contain Unicode.
 
-Ví dụ:
+For example:
 
 ```text
-Đã xuất báo cáo thành công.
-Người phụ trách: Nguyễn An
+Report exported successfully.
+Owner: Nguyễn An
 ```
 
-Đây là văn bản thuần hợp lệ nếu file được ghi và đọc bằng UTF-8. Không cần loại bỏ dấu tiếng Việt chỉ vì output được redirect.
+This is valid plain text as long as the file is written and read in UTF-8. There is no need to strip Vietnamese diacritics merely because output is redirected.
 
-Chỉ chuyển sang ASCII khi hệ thống nhận có yêu cầu cụ thể, ví dụ một giao thức cũ chỉ chấp nhận ASCII. Nếu cần, hãy chuẩn hóa ở lớp export và công bố rõ quy tắc thay thế ký tự. Không tự động xóa dấu tiếng Việt khỏi output thông thường.
+Only convert to ASCII when the receiving system explicitly requires it, such as a legacy protocol that only accepts ASCII. If needed, normalize at the export layer and clearly document the character substitution rules. Do not automatically strip Vietnamese accents from ordinary output.
 
-Tương tự, `dump` không bảo đảm mọi bảng hoặc output tùy chỉnh chỉ chứa ký tự ASCII. Nếu downstream yêu cầu CSV hoặc JSON theo schema, hãy tạo đúng định dạng đó thay vì dựa vào hình thức hiển thị của terminal.
+Similarly, `dump` does not guarantee that every table or custom output contains only ASCII characters. If downstream consumers require schema-compliant CSV or JSON, generate that exact format rather than relying on terminal display appearance.
 
-## 10. Xử lý output của bảng và component terminal
+## 10. Handling Output from Tables and Terminal Components
 
-Spring Shell có thể hiển thị bảng ASCII và component giao diện terminal. Khi dùng chúng trong interactive shell, viền và căn cột giúp người dùng đọc dễ hơn. Khi redirect, chiều rộng terminal không còn là cơ sở đáng tin cậy và ký tự viền có thể khó xử lý.
+Spring Shell can render ASCII tables and terminal UI components. When used in an interactive shell, borders and column padding make output easier for humans to read. When redirected, terminal width is no longer a reliable baseline and border characters can be difficult to parse.
 
-Với dữ liệu cần được xử lý tiếp:
+For data intended for further processing:
 
-- Cung cấp output CSV hoặc JSON có schema rõ ràng.
-- Dùng header ổn định và thứ tự cột cố định.
-- Escape dấu phẩy, dấu nháy và xuống dòng theo chuẩn CSV khi cần.
-- Không phụ thuộc vào khoảng trắng để phân tách cột.
-- Tránh đưa màu hoặc ký tự viền vào payload.
+- Provide CSV or JSON output with a clear schema.
+- Use stable headers and fixed column ordering.
+- Escape commas, quotes, and newlines per CSV standards when needed.
+- Do not rely on whitespace to separate columns.
+- Avoid putting colors or border characters into the payload.
 
-Với output chỉ dành cho người đọc, có thể giữ bảng văn bản nhưng nên dùng dấu phân cách đơn giản và mỗi bản ghi một dòng. Nếu cần cả hai trải nghiệm, cung cấp `--format table` cho terminal và `--format csv` hoặc `--format json` cho automation.
+For human-only output, you can keep a text table, though using a simple delimiter and one record per line is preferable. If both experiences are needed, offer `--format table` for terminals and `--format csv` or `--format json` for automation.
 
-## 11. Không tự giả định Spring Shell sẽ tự chuyển sang plain text
+## 11. Do Not Assume Spring Shell Automatically Switches to Plain Text
 
-Có một số quyết định độc lập:
+There are several independent decisions:
 
-| Quyết định | Cấu hình hoặc cơ chế | Tác động |
+| Decision | Configuration or Mechanism | Effect |
 |---|---|---|
-| Chọn theme ít trang trí | `spring.shell.theme.name=dump` | Tắt styling màu của theme và hạn chế figure đặc biệt |
-| Chạy command từ process arguments | `spring.shell.interactive.enabled=false` | Chọn `NonInteractiveShellRunner` |
-| Ghi kết quả command | `CommandContext.outputWriter()` | Ghi output qua writer của command |
-| Ghi thông tin chẩn đoán | SLF4J và logging backend | Đưa log tới file, stderr hoặc hệ thống log |
-| Tạo dữ liệu cho máy đọc | JSON/CSV hoặc định dạng đã công bố | Giữ contract output ổn định |
+| Choose minimally decorated theme | `spring.shell.theme.name=dump` | Disables theme color styling and restricts special figures |
+| Run commands from process arguments | `spring.shell.interactive.enabled=false` | Selects `NonInteractiveShellRunner` |
+| Write command results | `CommandContext.outputWriter()` | Writes output through the command's writer |
+| Write diagnostic information | SLF4J and logging backend | Routes logs to files, stderr, or logging systems |
+| Produce machine-readable data | JSON/CSV or published format | Keeps output contract stable |
 
-Không nên cho rằng redirect stdout tự động đổi theme, tắt prompt, tắt log hoặc loại bỏ các chuỗi ANSI do code tự tạo. Tài liệu Spring Shell mô tả theme `dump` như một lựa chọn cấu hình; hãy chọn nó tường minh trong cấu hình automation và kiểm tra output thực tế.
+Do not assume redirecting stdout automatically changes the theme, disables the prompt, turns off logs, or strips manually emitted ANSI sequences. Spring Shell documentation describes the `dump` theme as a configuration choice; set it explicitly in automation configuration and inspect the actual output.
 
-Nếu ứng dụng dùng JLine và cần logic riêng dựa trên khả năng terminal, hãy dựa vào API terminal/capability của phiên bản JLine đang được Spring Shell quản lý. Không tạo thêm một terminal độc lập chỉ để kiểm tra TTY, vì nó có thể mở lại hoặc chiếm các stream mà shell đang sử dụng. Với ứng dụng không cần tự động phát hiện, profile hoặc tham số cấu hình tường minh thường dễ kiểm thử hơn.
+If your application uses JLine and needs custom logic based on terminal capabilities, rely on the terminal/capability API of the JLine version managed by Spring Shell. Do not create a separate standalone terminal just to check for a TTY, as it may reopen or interfere with streams already used by the shell. For applications that do not require auto-detection, explicit profiles or configuration flags are usually easier to test.
 
-## 12. Kiểm tra file đầu ra
+## 12. Inspecting Output Files
 
-Hãy xác minh kết quả bằng chính công cụ sẽ đọc file trong pipeline.
+Verify results using the exact tool that will read the file in the pipeline.
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 java -jar target/admin-cli.jar \
@@ -311,73 +311,73 @@ head -n 5 users.csv
 cat diagnostics.log
 ```
 
-Kiểm tra mã ANSI trong file bằng cách tìm byte ESC hoặc chuỗi `ESC [` theo công cụ của hệ điều hành. Với PowerShell, có thể xem byte đầu file bằng:
+Check for ANSI codes in a file by searching for ESC bytes or `ESC [` sequences using your OS tools. In PowerShell, you can inspect the leading bytes of a file with:
 
 ```powershell
 Format-Hex .\users.csv | Select-Object -First 10
 ```
 
-Nếu output là JSON, dùng JSON parser để xác nhận toàn bộ file hợp lệ. Nếu output là CSV, dùng parser CSV để kiểm tra header, số cột và quy tắc quote. Không chỉ mở file bằng editor rồi nhìn bằng mắt.
+If the output is JSON, use a JSON parser to verify the entire file is valid. If the output is CSV, use a CSV parser to check headers, column counts, and quoting rules. Do not merely open the file in an editor and inspect it visually.
 
-## 13. Ma trận kiểm thử redirect
+## 13. Redirection Testing Matrix
 
-Hãy chạy cùng một command trong nhiều môi trường:
+Run the same command across multiple environments:
 
-| Môi trường | Cấu hình | Điều cần xác nhận |
+| Environment | Configuration | What to Verify |
 |---|---|---|
-| Terminal tương tác | Theme `default`, interactive bật | Prompt, màu và nội dung hiển thị đúng |
-| Terminal tương tác, theme dump | `spring.shell.theme.name=dump` | Nội dung dễ đọc, không có styling màu của theme |
-| Redirect stdout | Theme `dump`, command non-interactive | File chỉ chứa payload dự kiến |
-| Redirect stdout và stderr | Hai stream tách riêng | Log chẩn đoán không làm hỏng payload |
-| Pipe sang parser | JSON/CSV output | Parser đọc thành công và không có dòng phụ |
-| CI không có PTY | Non-interactive, theme dump | Không chờ prompt, không dùng hiệu ứng terminal |
+| Interactive terminal | `default` theme, interactive enabled | Prompt, colors, and content display properly |
+| Interactive terminal, dump theme | `spring.shell.theme.name=dump` | Content is readable without theme color styling |
+| Redirected stdout | `dump` theme, non-interactive command | File contains only the expected payload |
+| Redirected stdout and stderr | Two separate streams | Diagnostic logs do not corrupt the payload |
+| Piped to parser | JSON/CSV output | Parser succeeds with no extra lines |
+| CI without PTY | Non-interactive, dump theme | Does not wait for prompt, no terminal effects |
 
-Các điểm cần kiểm tra:
+Checks to perform:
 
-1. Không có prompt bị ghi vào file kết quả.
-2. Không có mã màu hoặc chuỗi điều khiển con trỏ ngoài contract.
-3. Không có spinner hoặc carriage return ghi đè dòng.
-4. Log không xen vào JSON/CSV.
-5. Encoding của file phù hợp với consumer.
-6. Exit code của tiến trình phản ánh kết quả command theo quy ước ứng dụng.
-7. Lỗi vẫn có thông báo đủ hữu ích trong diagnostics.
+1. No prompt is written into the output file.
+2. No color codes or cursor control sequences outside the contract.
+3. No spinners or carriage returns overwriting lines.
+4. Logs do not interleave into JSON/CSV.
+5. File encoding matches consumer expectations.
+6. Process exit code reflects command outcome per application convention.
+7. Errors still produce sufficiently helpful messages in diagnostics.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Xây dựng command `user export --format <csv|json>` để xuất dữ liệu người dùng. Command phải chạy được trong terminal tương tác và trong CI khi stdout được redirect.
+Build a `user export --format <csv|json>` command to export user data. The command must work in both an interactive terminal and in CI when stdout is redirected.
 
-Hãy thực hiện:
+Perform the following steps:
 
-1. Cấu hình theme `default` cho profile tương tác.
-2. Tạo profile `batch` dùng `spring.shell.theme.name=dump` và `spring.shell.interactive.enabled=false`.
-3. Dùng `CommandContext.outputWriter()` để ghi dữ liệu command.
-4. Đưa log chẩn đoán sang file hoặc stream riêng.
-5. Không dùng ANSI escape, spinner hoặc thao tác di chuyển con trỏ trong payload.
-6. Xuất CSV với header cố định và dữ liệu được quote đúng chuẩn.
-7. Xuất JSON có schema ổn định.
-8. Chạy JAR với stdout redirect vào file và stderr redirect vào file khác.
-9. Dùng parser CSV/JSON để xác nhận file hợp lệ.
-10. Kiểm tra file không chứa mã ANSI hoặc dòng log ngoài contract.
-11. Chạy trong CI hoặc môi trường không có PTY và xác nhận tiến trình không chờ input.
+1. Configure the `default` theme for the interactive profile.
+2. Create a `batch` profile using `spring.shell.theme.name=dump` and `spring.shell.interactive.enabled=false`.
+3. Use `CommandContext.outputWriter()` to write command data.
+4. Route diagnostic logs to a separate file or stream.
+5. Do not use ANSI escapes, spinners, or cursor movement in payloads.
+6. Export CSV with a fixed header and properly quoted data.
+7. Export JSON with a stable schema.
+8. Run the JAR with stdout redirected to one file and stderr redirected to another.
+9. Use CSV/JSON parsers to validate the output files.
+10. Verify the files contain no ANSI codes or out-of-contract log lines.
+11. Run in CI or a non-PTY environment and confirm the process does not wait for input.
 
-**Kết quả cần nộp:** cấu hình hai profile, source command, file CSV/JSON mẫu, diagnostics log và bảng kết quả kiểm thử redirect.
+**Deliverables:** configuration for both profiles, command source, sample CSV/JSON files, diagnostics log, and redirection test results table.
 
-## 15. Checklist trước khi phát hành CLI
+## 15. Checklist Before Releasing a CLI
 
-- [ ] Đã xác định output có thể được terminal, file, pipe hoặc CI tiêu thụ.
-- [ ] Đã chọn `dump` theme khi cần output ít styling và ít figure trang trí.
-- [ ] Đã tắt interactive mode khi chạy command tự động từ process arguments.
-- [ ] Không giả định redirect stdout tự động tắt prompt hoặc màu.
-- [ ] Command dùng `CommandContext.outputWriter()` để ghi kết quả.
-- [ ] Không tự ghi ANSI escape vào payload.
-- [ ] Không dùng spinner, cursor movement hoặc full-screen redraw trong output được redirect.
-- [ ] Đã phân biệt văn bản thuần với ASCII và giữ UTF-8 khi cần tiếng Việt.
-- [ ] JSON/CSV có schema và contract ổn định.
-- [ ] Log được tách khỏi stdout khi stdout là dữ liệu máy đọc.
-- [ ] Đã kiểm tra file bằng parser hoặc công cụ downstream thật.
-- [ ] Đã kiểm thử interactive, redirect, pipe và môi trường CI.
+- [ ] Identified that output may be consumed by terminals, files, pipes, or CI.
+- [ ] Selected the `dump` theme when minimally styled output without decorative figures is needed.
+- [ ] Disabled interactive mode when running automated commands from process arguments.
+- [ ] Avoided assuming stdout redirection automatically disables prompts or colors.
+- [ ] Commands use `CommandContext.outputWriter()` to write results.
+- [ ] Never write raw ANSI escapes into payloads.
+- [ ] Avoided spinners, cursor movement, or full-screen redraws in redirected output.
+- [ ] Distinguished plain text from ASCII and preserved UTF-8 when Vietnamese is needed.
+- [ ] JSON/CSV follow stable schemas and contracts.
+- [ ] Logs are separated from stdout when stdout carries machine-readable data.
+- [ ] Verified output files using real downstream parsers or tools.
+- [ ] Tested interactive, redirected, piped, and CI environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference — Theming](https://docs.spring.io/spring-shell/reference/customization/styling.html)
 - [Spring Shell Reference — Execution](https://docs.spring.io/spring-shell/reference/execution.html)

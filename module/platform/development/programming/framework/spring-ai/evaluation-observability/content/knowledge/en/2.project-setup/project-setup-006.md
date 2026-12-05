@@ -1,44 +1,44 @@
-# Bổ sung Actuator, Micrometer và thành phần tracing phù hợp
+# Adding Actuator, Micrometer, and Compatible Tracing Components
 
-> **Chương:** Thiết lập dự án
+> **Chapter:** Project Setup
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI theo relevance, fact checking, RAG và tool calling; đồng thời đo metrics, traces, token usage, chi phí và độ trễ để nhận diện nguyên nhân suy giảm chất lượng qua từng phiên bản prompt, model, pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality by relevance, fact checking, RAG, and tool calling; while measuring metrics, traces, token usage, cost, and latency to identify root causes of quality regressions across prompt, model, and pipeline versions.
 >
-> **Bộ phiên bản tham chiếu:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0 (thời điểm biên soạn: 27/11/2026). Những lựa chọn về starter và thuộc tính export trong bài áp dụng cho **dòng Spring Boot 4.2**; khi dùng Boot 3.x/AI 1.x cần kiểm tra hướng dẫn của đúng dòng phát hành.
+> **Reference versions:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0 (written November 27, 2026). Starter choices and export properties in this lesson apply to the **Spring Boot 4.2 line**; when using Boot 3.x/AI 1.x, check the guide for that exact release line.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Spring Boot Actuator**, **Micrometer Metrics**, **Micrometer Observation**, **Micrometer Tracing**, **OpenTelemetry** và backend lưu trữ/hiển thị telemetry.
-2. Thêm đúng dependency để xuất **health/metrics/Prometheus** và **traces OTLP** trong ứng dụng Spring AI.
-3. Bật cấu hình quan sát an toàn, lựa chọn sampling và kiểm tra được dữ liệu đã tới backend.
-4. Theo dõi các bước **ChatClient → advisor/retriever → ChatModel → tool → evaluator**, bao gồm độ trễ và token usage khi provider có trả.
-5. Tự tạo observation/metric ở tầng evaluation để phân biệt `PASS`, `FAIL`, `EVALUATION_ERROR` và độ trễ từng giai đoạn.
-6. Phân tích kết quả bằng Metrics API/PromQL/trace, tránh suy luận rằng ứng dụng trả HTTP 200 tức là câu trả lời AI đúng.
+1. Distinguish **Spring Boot Actuator**, **Micrometer Metrics**, **Micrometer Observation**, **Micrometer Tracing**, **OpenTelemetry**, and telemetry storage/visualization backends.
+2. Add the right dependencies to export **health/metrics/Prometheus** and **OTLP traces** in a Spring AI application.
+3. Enable safe observability settings, choose sampling rates, and verify data reaches the backend.
+4. Track the steps **ChatClient → advisor/retriever → ChatModel → tool → evaluator**, including latency and token usage when returned by the provider.
+5. Create custom observations/metrics at the evaluation layer to separate `PASS`, `FAIL`, `EVALUATION_ERROR`, and per-stage latency.
+6. Analyze results using the Metrics API/PromQL/traces, avoiding the fallacy that an HTTP 200 response means the AI answer is correct.
 
-### Một sự cố minh họa
+### An Illustrative Incident
 
-Trợ lý tài liệu hoạt động tốt ở bản A; sau khi đổi prompt và tăng top-k từ 5 lên 15 ở bản B, nhóm thấy **p95 chậm hơn** và **fact checking giảm**. Chỉ xem log cuối cùng sẽ khó biết lỗi do truy xuất chậm, context quá dài, model sinh thêm nội dung, tool retry hay mô hình đánh giá không ổn định.
+A document assistant performed well on version A; after changing the prompt and raising top-k from 5 to 15 in version B, the team saw **slower p95** and **lower fact checking**. Looking only at final logs makes it hard to tell whether the issue came from slow retrieval, overly long context, extra generation tokens, tool retries, or an unstable evaluator model.
 
-Với Actuator + Micrometer + tracing, ta đo được **vận hành xảy ra ở đâu và mất bao lâu**. Với dataset và evaluator, ta đo được **câu trả lời có còn đúng tiêu chí hay không**. Hai nhóm tín hiệu bổ sung cho nhau, cùng được gắn với phiên bản prompt/model/pipeline.
+With Actuator + Micrometer + tracing, you measure **where operations ran and how long they took**. With datasets and evaluators, you measure **whether answers still meet quality criteria**. Both signal groups complement each other and are tied to the prompt/model/pipeline version.
 
-## 2. Quan hệ giữa Actuator, Micrometer và tracing
+## 2. Relationship Between Actuator, Micrometer, and Tracing
 
-| Thành phần | Chức năng trong Spring Boot/Spring AI | Đầu ra điển hình |
+| Component | Role in Spring Boot/Spring AI | Typical Output |
 |---|---|---|
-| **Spring Boot Actuator** | Tạo endpoint health, info, metrics, Prometheus và auto-configure nhiều thành phần quản trị | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` |
-| **Micrometer Metrics** | API `MeterRegistry`, `Timer`, `Counter`, `Gauge`, `DistributionSummary`; adapter cho monitoring systems | Số request, số lỗi, token counter, duration |
-| **Micrometer Observation** | Một abstraction ghi nhận operation với low/high cardinality keys; có thể chuyển thành metrics và tracing | `ObservationRegistry`, observations của ChatClient/ChatModel/tool |
-| **Micrometer Tracing** | Abstraction cho traces/spans, span context, sampling và propagation | Trace ID, span ID, quan hệ cha/con |
-| **OpenTelemetry SDK/exporter** | Implementation của tracing và xuất span theo giao thức OTLP | OTLP/HTTP gửi đến collector/backend |
-| **Prometheus** | Định kỳ **scrape metrics** từ app, lưu time series và cung cấp truy vấn | Time series, PromQL, cảnh báo |
-| **Collector + Jaeger/Tempo/OTel backend** | Nhận, xử lý, lưu hoặc chuyển spans; giao diện phân tích traces tùy sản phẩm | Một trace gồm nhiều spans theo cùng request |
-| **Evaluation runner** do ứng dụng viết | Chạy dataset, so expected/actual, gọi relevance/fact checking evaluator | PASS/FAIL/ERROR, retrieval recall, quality report |
+| **Spring Boot Actuator** | Exposes health, info, metrics, Prometheus endpoints and auto-configures management infrastructure | `/actuator/health`, `/actuator/metrics`, `/actuator/prometheus` |
+| **Micrometer Metrics** | `MeterRegistry`, `Timer`, `Counter`, `Gauge`, `DistributionSummary` APIs; adapters for monitoring systems | Request counts, error counts, token counters, durations |
+| **Micrometer Observation** | An abstraction recording operations with low/high cardinality keys; can produce metrics and tracing | `ObservationRegistry`, observations for ChatClient/ChatModel/tools |
+| **Micrometer Tracing** | Abstraction for traces/spans, span context, sampling, and propagation | Trace ID, span ID, parent/child relationships |
+| **OpenTelemetry SDK/exporter** | Tracing implementation and span export over the OTLP protocol | OTLP/HTTP sent to collector/backend |
+| **Prometheus** | Periodically **scrapes metrics** from apps, stores time series, and serves queries | Time series, PromQL, alerts |
+| **Collector + Jaeger/Tempo/OTel backend** | Receives, processes, stores, or forwards spans; trace analysis UI depending on product | One trace comprising multiple spans per request |
+| **Application-written Evaluation runner** | Runs datasets, compares expected/actual, invokes relevance/fact-checking evaluators | PASS/FAIL/ERROR, retrieval recall, quality report |
 
-**Observation** là điểm nối: khi có registry và handlers thích hợp, một observation hoàn tất có thể sinh metric duration; khi có tracer thích hợp, nó cũng có thể tạo span. **Actuator tự nó không phải một hệ thống lưu trữ traces**. Thêm OpenTelemetry starter cũng chưa đồng nghĩa có trace hiển thị nếu chưa có collector/backend, endpoint, sampling và request thực tế.
+**Observation** is the bridge: with the proper registry and handlers, a completed observation produces a duration metric; with a proper tracer, it can also create a span. **Actuator alone is not a trace storage system**. Adding the OpenTelemetry starter does not mean traces appear without a collector/backend, endpoint, sampling, and actual requests.
 
-### Luồng tín hiệu
+### Signal Flow
 
 ~~~mermaid
 flowchart LR
@@ -49,30 +49,30 @@ flowchart LR
   E --> F["Prometheus / dashboards / alerts"]
   D --> G["OpenTelemetry OTLP exporter"]
   G --> H["OTel Collector / Tempo / Jaeger"]
-  A --> I["Kết quả evaluation và run manifest"]
-  I --> J["Báo cáo quality/regression"]
+  A --> I["Evaluation results and run manifest"]
+  I --> J["Quality/regression report"]
   F --> J
   H --> J
 ~~~
 
-Kết quả `relevancePass` hay `factCheckPass` được **evaluation runner tự xác định** dựa trên rubric/dataset, không phải metric tự sinh khi chỉ thêm các starters.
+Results such as `relevancePass` or `factCheckPass` are **computed by the evaluation runner itself** based on the rubric/dataset, not auto-generated metrics from merely adding starters.
 
-## 3. Chọn bộ dependency tương thích
+## 3. Choosing Compatible Dependencies
 
-Ví dụ chính dùng **Spring Boot 4.2.0 + Spring AI 2.1.0 + Java 21**. Với dòng khác, tên starter và cấu hình exporter có thể khác.
+The main example uses **Spring Boot 4.2.0 + Spring AI 2.1.0 + Java 21**. On other release lines, starter names and exporter properties may differ.
 
-| Dependency | Vì sao cần | Bỏ đi thì sao? |
+| Dependency | Why It Is Needed | What Happens If Omitted? |
 |---|---|---|
-| `spring-boot-starter-actuator` | Auto-configure health, metrics, ObservationRegistry và các actuator endpoints | Thiếu phần lớn hạ tầng quản trị/observability của Boot |
-| `micrometer-registry-prometheus` | Expose định dạng metrics để Prometheus scrape | Không có Prometheus registry/endpoint theo cấu hình mẫu |
-| `spring-boot-starter-opentelemetry` | Micrometer Tracing + OpenTelemetry + OTLP exporter trên Boot 4.2 | Có thể vẫn có metrics, nhưng không có đường OTLP tracing đã minh họa |
-| `spring-ai-starter-model-openai` | Tạo model adapter để có AI calls cần quan sát | Không có OpenAI ChatModel auto-configured từ starter này |
-| `spring-boot-starter-webmvc` | Tạo HTTP endpoint dùng trong smoke test | Không có REST handler Spring MVC cho ví dụ |
-| `spring-boot-starter-test` | Test Spring/JUnit | Không có bộ test support Boot trong project ví dụ |
+| `spring-boot-starter-actuator` | Auto-configures health, metrics, ObservationRegistry, and actuator endpoints | Missing most of Boot's management/observability infrastructure |
+| `micrometer-registry-prometheus` | Exposes metrics format for Prometheus scraping | No Prometheus registry/endpoint as configured in the sample |
+| `spring-boot-starter-opentelemetry` | Micrometer Tracing + OpenTelemetry + OTLP exporter on Boot 4.2 | Metrics may still exist, but no OTLP tracing pipeline as shown |
+| `spring-ai-starter-model-openai` | Provides the model adapter so there are AI calls to observe | No auto-configured OpenAI ChatModel from this starter |
+| `spring-boot-starter-webmvc` | Exposes HTTP endpoint for smoke tests | No Spring MVC REST handler for the example |
+| `spring-boot-starter-test` | Spring/JUnit testing | No Boot test support in the example project |
 
-**Không thêm đồng thời nhiều bộ tracer một cách tùy tiện.** Spring Boot hỗ trợ hai hướng phổ biến: **OpenTelemetry + OTLP** qua `spring-boot-starter-opentelemetry`, hoặc **Brave + Zipkin** qua `spring-boot-starter-zipkin`. Bài này chọn **OpenTelemetry/OTLP** vì dễ nối với nhiều backend và collector; không cần gắn thêm Brave/Zipkin chỉ để có tracing.
+**Do not blindly add multiple tracer stacks at once.** Spring Boot supports two common paths: **OpenTelemetry + OTLP** via `spring-boot-starter-opentelemetry`, or **Brave + Zipkin** via `spring-boot-starter-zipkin`. This lesson picks **OpenTelemetry/OTLP** because it connects easily to many backends and collectors; do not add Brave/Zipkin alongside it just to get tracing.
 
-### Ví dụ Maven đầy đủ
+### Complete Maven Example
 
 `pom.xml`:
 
@@ -156,17 +156,17 @@ Ví dụ chính dùng **Spring Boot 4.2.0 + Spring AI 2.1.0 + Java 21**. Với d
 </project>
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. **Spring Boot parent/BOM** quản lý phiên bản phần hạ tầng gồm Actuator, Micrometer và OpenTelemetry starter.
-2. **Spring AI BOM** quản lý các module Spring AI, không tự thay phiên bản Boot hoặc JDK.
-3. Không cần ghi `<version>` lên từng starter nếu phiên bản đã được quản lý.
-4. Một starter Model chỉ tạo **khả năng gọi provider**; cần API key, model có quyền sử dụng và request thật để xuất metric về AI.
-5. Các thư viện trên cho phép **nhìn thấy** request, không tự tạo dataset hay chấm relevance/factuality.
+1. **Spring Boot parent/BOM** manages versions of infrastructure components including Actuator, Micrometer, and the OpenTelemetry starter.
+2. **Spring AI BOM** manages Spring AI modules; it does not upgrade Boot or the JDK.
+3. No `<version>` needs to be written on individual starters once managed.
+4. A model starter only grants the **ability to call the provider**; an API key, authorized model, and real requests are needed to emit AI metrics.
+5. These libraries let you **observe** requests; they do not create datasets or score relevance/factuality automatically.
 
-### Cấu hình Gradle tương đương
+### Equivalent Gradle Configuration
 
-`build.gradle` dùng Gradle native platforms:
+`build.gradle` using Gradle native platforms:
 
 ~~~groovy
 plugins {
@@ -201,11 +201,11 @@ tasks.named('test') {
 }
 ~~~
 
-Dự án Gradle có thể chọn plugin `io.spring.dependency-management` thay cho native platform, nhưng phải hiểu thứ tự import BOM và kiểm tra `dependencyInsight`. Sử dụng Gradle Wrapper phù hợp với dòng Boot; không pha API mẫu Boot 3/AI 1 với starter Boot 4/AI 2.
+Gradle projects can choose the `io.spring.dependency-management` plugin instead of native platforms, but must understand BOM import order and inspect `dependencyInsight`. Use a Gradle Wrapper compatible with the Boot line; do not mix Boot 3/AI 1 sample APIs with Boot 4/AI 2 starters.
 
-## 4. Thiết lập application.yml cho môi trường thực hành
+## 4. Configuring application.yml for the Lab Environment
 
-Các property chính thức được Spring Boot và Spring AI tự đọc; riêng các trường `app.*` (nếu thêm ở phần sau) là cấu hình **do ứng dụng viết code để xử lý**.
+Official properties are read automatically by Spring Boot and Spring AI, whereas `app.*` fields (if added later) are configuration **handled by code your application writes**.
 
 `src/main/resources/application.yml`:
 
@@ -240,7 +240,7 @@ management:
         include: "health,info,metrics,prometheus"
   tracing:
     sampling:
-      probability: 1.0          # Lab có lưu lượng thấp; không áp dụng bừa vào production
+      probability: 1.0          # Low-traffic lab; do not apply blindly to production
   opentelemetry:
     tracing:
       export:
@@ -248,33 +248,33 @@ management:
           endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
 ~~~
 
-**Giải thích từng khối:**
+**Explanation of each block:**
 
-- `spring.application.name` giúp định danh dịch vụ trên dashboards/trace. Trong production nên tách bằng resource attributes hoặc tên service theo deployment cho phù hợp cách tổ chức telemetry.
-- `spring.ai.openai.api-key` lấy từ environment/secrets manager. **Không** thay placeholder bằng khóa thật trong file được commit.
-- `spring.ai.openai.chat.model` là dạng property của **Spring AI 2.1**; các hướng dẫn cũ dùng `spring.ai.openai.chat.options.model` thuộc dòng trước khi API properties được thay đổi. Trước khi nâng cấp phải đối chiếu release notes.
-- Các cờ `log-prompt`, `log-completion`, `include-content` và `log-query-response` tắt việc chủ động xuất nội dung nhạy cảm của prompt/answer/tool/vector.
-- `management.endpoints.web.exposure.include` chỉ phù hợp trong lab hoặc mạng giám sát được bảo vệ. Môi trường sản xuất nên hạn chế endpoints và kiểm soát truy cập/network.
-- `management.tracing.sampling.probability: 1.0` giúp dễ quan sát **mọi trace trong lab**. Mặc định Boot lấy mẫu khoảng **10%**; sampling production phải cân bằng mục tiêu điều tra và chi phí.
-- `management.opentelemetry.tracing.export.otlp.endpoint` là **URL trace-specific đầy đủ** cho OTLP/HTTP. Ví dụ `localhost:4318/v1/traces` chỉ hoạt động nếu collector đang chạy trên host nhìn thấy từ ứng dụng.
+- `spring.application.name` identifies the service on dashboards/traces. In production, separate services via resource attributes or per-deployment service names matching your telemetry organization.
+- `spring.ai.openai.api-key` comes from environment variables/secrets manager. **Never** replace the placeholder with a real key in committed files.
+- `spring.ai.openai.chat.model` is the **Spring AI 2.1** property form; older guides use `spring.ai.openai.chat.options.model` from before API properties changed. Cross-check release notes before upgrading.
+- `log-prompt`, `log-completion`, `include-content`, and `log-query-response` disable proactively exporting sensitive prompt/answer/tool/vector contents.
+- `management.endpoints.web.exposure.include` is only suitable for labs or protected monitoring networks. Production should restrict endpoints and enforce access/network controls.
+- `management.tracing.sampling.probability: 1.0` makes it easy to inspect **every trace in a lab**. Boot defaults to sampling around **10%**; production sampling must balance investigation needs and cost.
+- `management.opentelemetry.tracing.export.otlp.endpoint` is the **full trace-specific URL** for OTLP/HTTP. For example, `localhost:4318/v1/traces` only works if a collector is running on a host reachable from the application.
 
-**Quan trọng về OTLP endpoint:**
+**Important note on OTLP endpoints:**
 
-| Cách cấu hình | Giá trị mẫu | Hành vi |
+| Configuration Method | Sample Value | Behavior |
 |---|---|---|
-| Common endpoint `management.opentelemetry.otlp.endpoint` | `http://collector:4318` | Spring Boot thêm `/v1/traces` khi sử dụng làm fallback HTTP |
-| Trace-specific `management.opentelemetry.tracing.export.otlp.endpoint` | `http://collector:4318/v1/traces` | Dùng nguyên URL; **không** tự nối path lần nữa |
-| Environment `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://collector:4318` | Được map vào property chung nếu được bật; path theo signal |
-| Environment `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `http://collector:4318/v1/traces` | Được map vào trace-specific; dùng nguyên URL |
+| Common endpoint `management.opentelemetry.otlp.endpoint` | `http://collector:4318` | Spring Boot appends `/v1/traces` when used as HTTP fallback |
+| Trace-specific `management.opentelemetry.tracing.export.otlp.endpoint` | `http://collector:4318/v1/traces` | Uses URL as-is; does **not** append path again |
+| Environment `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://collector:4318` | Mapped to common property if enabled; path per signal |
+| Environment `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | `http://collector:4318/v1/traces` | Mapped to trace-specific property; uses URL as-is |
 
-Chọn **một quy ước endpoint rõ ràng** và kiểm tra khi triển khai trên Docker/Kubernetes: `localhost` trong container trỏ về **chính container đó**, không trỏ về collector ở container khác.
+Pick **one clear endpoint convention** and verify it when deploying on Docker/Kubernetes: `localhost` inside a container refers to **that container itself**, not a collector in another container.
 
-### Cấu hình theo môi trường
+### Environment-Specific Configuration
 
-Ở staging và production, tách endpoint, project/provider credential và collector tenant. Ví dụ cấu hình rút gọn:
+In staging and production, separate endpoints, project/provider credentials, and collector tenants. Condensed config example:
 
 ~~~yaml
-# application-prod.yml - chỉ là mẫu tham khảo
+# application-prod.yml - reference sample only
 management:
   endpoints:
     web:
@@ -297,13 +297,13 @@ spring:
           log-completion: false
 ~~~
 
-Trong production, vẫn có thể scrape Prometheus qua management port/private ingress được kiểm soát, nhưng không cần mở công khai `/actuator/prometheus` trên API phục vụ người dùng. Bảo vệ metrics cũng quan trọng vì nhãn và số liệu có thể tiết lộ sơ đồ hệ thống, model đang dùng, lỗi hoặc tải vận hành.
+In production, Prometheus can still scrape over a controlled management port or private ingress without exposing `/actuator/prometheus` publicly on the user-facing API. Protecting metrics also matters because labels and counts can reveal system topology, models in use, errors, or operational load.
 
-## 5. Tạo một lời gọi AI để phát sinh metrics và traces
+## 5. Making an AI Call to Emit Metrics and Traces
 
-Chỉ thêm dependencies và khởi động Spring Boot sẽ tạo một số JVM/HTTP metrics, nhưng **chưa phát sinh metric ChatModel/tool/vector** nếu code chưa đi qua những component này.
+Merely adding dependencies and starting Spring Boot produces some JVM/HTTP metrics, but **does not emit ChatModel/tool/vector metrics** until code traverses those components.
 
-Ví dụ Spring MVC tối thiểu:
+Minimal Spring MVC example:
 
 ~~~java
 package com.example.observabilitylab;
@@ -339,7 +339,7 @@ class AskController {
     AnswerResponse ask(@RequestBody QuestionRequest request) {
         if (request == null || request.question() == null ||
                 request.question().isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không được để trống");
+            throw new IllegalArgumentException("Question must not be blank");
         }
 
         String answer = chatClient.prompt()
@@ -351,13 +351,13 @@ class AskController {
 }
 ~~~
 
-Đoạn minh họa giả định có **một ChatModel thích hợp**, provider đã cấu hình và network/API key hợp lệ. Với nhiều ChatModel beans, cần chọn rõ model và builder phù hợp trước khi inject.
+This snippet assumes **one suitable ChatModel**, a configured provider, and valid network/API key. With multiple ChatModel beans, explicitly select the desired model and builder before injecting.
 
-**Dùng `ChatClient.Builder` do Spring Boot/Spring AI auto-configure** giúp giữ các customizers và observation configuration. Việc tự gọi `ChatClient.builder(model)` bằng một builder hoàn toàn mới có thể bỏ qua các `ChatClientBuilderCustomizer` và một phần observability đã cấu hình.
+**Using the `ChatClient.Builder` auto-configured by Spring Boot/Spring AI** preserves customizers and observation configuration. Calling `ChatClient.builder(model)` manually with a fresh builder can bypass `ChatClientBuilderCustomizer` beans and part of the configured observability.
 
-Ở môi trường thật cần thêm input validation, timeout, error handler và giới hạn kích thước request. Mã ví dụ ưu tiên minh họa trace từ một lời gọi mô hình; chưa phải hệ thống RAG hay chấm điểm.
+Real environments also need input validation, timeouts, error handlers, and request size limits. This sample focuses on illustrating traces from a model call; it is not yet a RAG or scoring system.
 
-### Smoke test bằng lệnh
+### Command-Line Smoke Test
 
 ~~~bash
 java -version
@@ -366,39 +366,39 @@ java -version
 ./mvnw spring-boot:run
 ~~~
 
-Trong terminal thứ hai:
+In a second terminal:
 
 ~~~bash
 curl http://localhost:8080/actuator/health
 
 curl -X POST http://localhost:8080/api/ask \
   -H "Content-Type: application/json" \
-  -d '{"question":"Hãy giải thích RAG trong một câu."}'
+  -d '{"question":"Explain RAG in one sentence."}'
 
 curl http://localhost:8080/actuator/metrics
 curl http://localhost:8080/actuator/prometheus
 ~~~
 
-Trên Windows có thể dùng `mvnw.cmd` và `Invoke-RestMethod` hoặc `curl.exe` thay các lệnh Unix. Nếu `/api/ask` báo **401/403 từ provider**, hãy phân biệt lỗi credential/quota với lỗi metrics/tracing. Nếu trả 200 nhưng không có dấu vết trên trace backend, kiểm tra exporter/collector/sampling trước khi quy về Spring AI.
+On Windows you can use `mvnw.cmd` and `Invoke-RestMethod` or `curl.exe` instead of Unix commands. If `/api/ask` returns **401/403 from the provider**, separate credential/quota issues from metrics/tracing issues. If it returns 200 yet no trace appears in the trace backend, inspect exporter/collector/sampling before blaming Spring AI.
 
-## 6. Metrics nào Spring AI phát ra?
+## 6. Which Metrics Does Spring AI Emit?
 
-Spring AI 2.1 dùng Micrometer để ghi nhận một số operation. Quan hệ tên **observation/metric logic** và tên **time series Prometheus** cần được hiểu đúng:
+Spring AI 2.1 uses Micrometer to record several operations. The relationship between **logical observation/metric names** and **Prometheus time series names** must be understood clearly:
 
-| Thành phần | Observation hoặc metric logic | Dữ liệu hữu ích |
+| Component | Observation or Logical Metric | Useful Data |
 |---|---|---|
-| ChatClient | `spring.ai.chat.client` | Duration toàn bộ `call()`/`stream()`, có thể gồm advisor overhead |
-| Advisor | `spring.ai.advisor` | Thời gian/đường đi của advisors khi thực sự chạy |
-| ChatModel và EmbeddingModel được hỗ trợ | `gen_ai.client.operation` | Độ trễ gọi model; provider, operation và model labels |
-| Token usage | `gen_ai.client.token.usage` | Số input/output/total tokens khi provider trả usage |
-| Tool calling | `spring.ai.tool` | Tên tool, execution duration, kết quả/lỗi |
+| ChatClient | `spring.ai.chat.client` | Duration of full `call()`/`stream()`, potentially including advisor overhead |
+| Advisor | `spring.ai.advisor` | Time/execution path of advisors when actually invoked |
+| Supported ChatModel and EmbeddingModel | `gen_ai.client.operation` | Model call latency; provider, operation, and model labels |
+| Token usage | `gen_ai.client.token.usage` | Input/output/total tokens when reported by the provider |
+| Tool calling | `spring.ai.tool` | Tool name, execution duration, result/error |
 | VectorStore | `db.vector.client.operation` | `query/add/upsert/delete`, DB, duration |
-| HTTP Server (Boot) | `http.server.requests` | HTTP response time, status, route và lỗi |
-| Custom evaluation | `app.ai.evaluation.case` (tự đặt) | Thời gian chạy một case/rubric và loại outcome |
+| HTTP Server (Boot) | `http.server.requests` | HTTP response time, status, route, and errors |
+| Custom evaluation | `app.ai.evaluation.case` (custom) | Execution duration of one case/rubric and outcome type |
 
-**Metric không xuất hiện nếu component tương ứng chưa chạy.** Một câu chat thuần có thể không tạo bất kỳ observation nào về VectorStore hoặc tool.
+**A metric will not appear if the corresponding component has not run.** A plain chat question will not emit any VectorStore or tool observations.
 
-### Ví dụ tên Prometheus
+### Example Prometheus Names
 
 ~~~text
 gen_ai_client_operation_seconds_count
@@ -409,26 +409,26 @@ db_vector_client_operation_seconds_sum
 gen_ai_chat_client_operation_seconds_count
 ~~~
 
-Tên thực tế phụ thuộc tên meter, version và naming convention của exporter. `/actuator/metrics` dùng **tên logic** (chẳng hạn `gen_ai.client.operation`), còn `/actuator/prometheus` xuất tên được chuyển đổi sang dấu gạch dưới, hậu tố counter/timer và labels.
+Actual names depend on meter names, versions, and exporter naming conventions. `/actuator/metrics` uses **logical names** (such as `gen_ai.client.operation`), whereas `/actuator/prometheus` exports names normalized with underscores, counter/timer suffixes, and labels.
 
-### Không cộng đôi token
+### Avoid Double-Counting Tokens
 
-Spring AI có metric logic `gen_ai.client.token.usage`, xuất thành counter `gen_ai_client_token_usage_total`. Series thường có nhãn `gen_ai_token_type` là `input`, `output` hoặc `total`.
+Spring AI has the logical metric `gen_ai.client.token.usage`, exported as counter `gen_ai_client_token_usage_total`. Series typically carry a `gen_ai_token_type` label with `input`, `output`, or `total`.
 
-Nếu tính token tổng, chọn:
+When computing total tokens, choose either:
 
-- `input + output` **hoặc**
-- chỉ `total`,
+- `input + output` **or**
+- `total` only,
 
-không cộng cả ba loại vì sẽ đếm hai lần cùng lượng token.
+never sum all three types, as that double-counts the same tokens.
 
-Với model/provider không cung cấp usage, **counter có thể không tăng**. Việc không có mẫu token không có nghĩa request dùng 0 token; cần ghi trạng thái `USAGE_MISSING` trong report hoặc tính ước lượng với nguồn xác định.
+For models/providers that omit usage, **the counter may stay unchanged**. Missing token samples do not mean a request used 0 tokens; record `USAGE_MISSING` in reports or compute an estimate from a documented source.
 
-## 7. Từ Prometheus metrics sang latency, throughput và error
+## 7. From Prometheus Metrics to Latency, Throughput, and Errors
 
-### Mean latency của model call
+### Mean Latency of Model Calls
 
-PromQL minh họa:
+Illustrative PromQL:
 
 ~~~promql
 sum(rate(gen_ai_client_operation_seconds_sum[5m]))
@@ -436,9 +436,9 @@ sum(rate(gen_ai_client_operation_seconds_sum[5m]))
 sum(rate(gen_ai_client_operation_seconds_count[5m]))
 ~~~
 
-Kết quả là độ trễ trung bình theo **giây**, không phải p95. Cần xác định filter theo `gen_ai_system`, `gen_ai_request_model` hoặc `gen_ai_operation_name` nếu có nhiều provider/mô hình trong cùng ứng dụng.
+The result is average latency in **seconds**, not p95. Filter by `gen_ai_system`, `gen_ai_request_model`, or `gen_ai_operation_name` when multiple providers/models share the same app.
 
-### Số lời gọi model trên giây
+### Model Calls per Second
 
 ~~~promql
 sum by (gen_ai_request_model) (
@@ -446,9 +446,9 @@ sum by (gen_ai_request_model) (
 )
 ~~~
 
-Chỉ số này đo số **operation đã hoàn tất** trong cửa sổ thời gian, không phải request người dùng duy nhất. Một HTTP request có thể gọi model nhiều lần do tool loop, retry, generator và judge.
+This measures **completed operations** within the time window, not unique user requests. One HTTP request can invoke models multiple times due to tool loops, retries, generator, and judge.
 
-### Token input/output theo model
+### Input/Output Tokens by Model
 
 ~~~promql
 sum by (gen_ai_request_model, gen_ai_token_type) (
@@ -458,19 +458,19 @@ sum by (gen_ai_request_model, gen_ai_token_type) (
 ) * 60
 ~~~
 
-Đây là **token/phút** từ các series input/output, không nhân với giá tiền. Để tính chi phí, phải biết đơn giá của model, kiểu token/cache và khoảng thời gian.
+This gives **tokens/minute** from input/output series, not multiplied by price. Calculating cost requires knowing per-model pricing, token/cache type, and effective dates.
 
-### p95 cần histogram
+### p95 Requires Histograms
 
-Một **timer** thường xuất `_seconds_count`, `_seconds_sum` và `_seconds_max`. Chúng **chưa đủ** để tính p95 đúng cho cả cụm.
+A **timer** typically exports `_seconds_count`, `_seconds_sum`, and `_seconds_max`. Those are **not enough** to compute accurate cluster-wide p95.
 
-Trong `application.properties` của môi trường đo:
+In `application.properties` for the measurement environment:
 
 ~~~properties
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
 ~~~
 
-Sau khi bật histogram và có đủ mẫu, Prometheus có thêm series `_seconds_bucket` dùng cho truy vấn:
+After enabling histograms and collecting enough samples, Prometheus receives `_seconds_bucket` series for querying:
 
 ~~~promql
 histogram_quantile(
@@ -481,24 +481,24 @@ histogram_quantile(
 )
 ~~~
 
-Một số nơi chỉ cần percentile/timer riêng với SLO buckets; hãy xem Micrometer/Boot docs và số lượng buckets để kiểm soát **cardinality và chi phí lưu trữ**. Không suy p95 từ `max` hoặc trung bình; p95 trên vài request cũng không đủ tin cậy để kết luận hồi quy.
+Some setups only need percentiles/timers with SLO buckets; consult Micrometer/Boot docs and bucket counts to control **cardinality and storage cost**. Never infer p95 from `max` or the mean; p95 over a handful of requests is also unreliable for declaring a regression.
 
-### Lỗi AI không tương đương lỗi HTTP
+### AI Errors Are Not Equivalent to HTTP Errors
 
-Một request trả HTTP 200 vẫn có thể:
+A request returning HTTP 200 can still:
 
-- Trả lời sai fact checking.
-- Gọi nhầm tool hoặc dùng tham số sai nhưng được bắt lỗi.
-- Retrieving sai tài liệu rồi dựng câu trả lời trôi chảy.
-- Judge timeout nhưng ứng dụng vẫn trả answer cho người dùng.
+- Fail fact checking.
+- Call the wrong tool or pass bad arguments that get caught and handled.
+- Retrieve the wrong documents and produce a fluent hallucination.
+- Time out on the judge while still returning an answer to the user.
 
-Vì thế, metrics HTTP/model/tool chỉ cho biết **vận hành**; **quality outcome** phải đến từ evaluation dataset, deterministic assertions và judge được hiệu chuẩn.
+Thus, HTTP/model/tool metrics only describe **operations**; **quality outcomes** must come from evaluation datasets, deterministic assertions, and calibrated judges.
 
-## 8. Tạo custom observation cho evaluation runner
+## 8. Creating Custom Observations for the Evaluation Runner
 
-Framework chưa biết một case đang chấm `relevance`, `fact_check`, `tool` hay `rag`, cũng không hiểu quy tắc PASS/FAIL của dự án. Ta bổ sung một observation ở tầng chạy evaluation.
+The framework does not know whether a case is scoring `relevance`, `fact_check`, `tool`, or `rag`, nor your project's PASS/FAIL rules. Add an observation in the evaluation runner layer.
 
-Ví dụ dùng `ObservationRegistry` được Boot cấu hình:
+Example using Boot-configured `ObservationRegistry`:
 
 ~~~java
 package com.example.observabilitylab;
@@ -532,11 +532,11 @@ public class EvaluationObservation {
 }
 ~~~
 
-`recordCase(...)` tạo một observation bao quanh **công việc thực sự nằm trong Supplier**. Nếu Supplier chỉ gọi evaluator, metric sẽ đo **judge latency**, không đo toàn bộ pipeline. Muốn đo end-to-end phải bao cả retrieval, generation, judging và report write.
+`recordCase(...)` creates an observation wrapping **whatever work is inside the Supplier**. If the Supplier only invokes the evaluator, the metric measures **judge latency**, not the whole pipeline. To measure end-to-end, wrap retrieval, generation, judging, and report writing.
 
-### Outcome của bài đánh giá là metric riêng
+### Evaluation Outcomes as a Dedicated Metric
 
-Với kết quả từ runner, dùng counter với số lượng nhãn giới hạn:
+For runner results, use a counter with bounded labels:
 
 ~~~java
 package com.example.observabilitylab;
@@ -554,8 +554,8 @@ public class EvaluationOutcomeMetrics {
     }
 
     public void record(String scenario, String outcome) {
-        // Caller chỉ truyền các giá trị từ enum/allowlist;
-        // không truyền câu hỏi, case ID hoặc thông báo lỗi tự do.
+        // Caller must pass values only from an enum/allowlist;
+        // never pass questions, case IDs, or free-form error messages.
         Counter.builder("app.ai.evaluation.outcome")
             .tag("scenario", scenario)
             .tag("outcome", outcome)
@@ -565,44 +565,44 @@ public class EvaluationOutcomeMetrics {
 }
 ~~~
 
-Ở tầng gọi, giới hạn `scenario` trong `rag/tool/no_context`; giới hạn `outcome` trong `pass/fail/evaluation_error/generation_error/skipped`. Nên chuyển `record(String, String)` thành enums hoặc validate tập giá trị trước khi gọi để tránh hàng triệu series mới.
+At the caller layer, restrict `scenario` to `rag/tool/no_context` and `outcome` to `pass/fail/evaluation_error/generation_error/skipped`. Convert `record(String, String)` to enums or validate against an allowlist before calling to avoid creating millions of time series.
 
-Một case có thể có **nhiều trạng thái khác nhau**: retrieval PASS, fact checking FAIL và tool assertion NOT_APPLICABLE. Cần định nghĩa metric per-check/per-rubric hoặc kết quả cuối theo policy đã được version hóa, tránh gộp mù các nhóm lỗi.
+One case can have **multiple distinct states**: retrieval PASS, fact checking FAIL, and tool assertion NOT_APPLICABLE. Define per-check/per-rubric metrics or a final outcome governed by a versioned policy to avoid blindly lumping error groups together.
 
-### Vì sao low cardinality và high cardinality khác nhau?
+### Why Low Cardinality and High Cardinality Differ
 
-| Thuộc tính | Metric label? | Trace attribute hoặc report? |
+| Attribute | Metric Label? | Trace Attribute or Report? |
 |---|---|---|
-| `environment=staging` | Có | Có |
-| `scenario=rag` | Có | Có |
-| `role=generator/judge` | Có | Có |
-| `outcome=pass/fail/error` | Có | Có |
-| `gen_ai.request.model` | Có nếu tập model được kiểm soát | Có |
-| `run_id`, `case_id` | **Không** | Chỉ lưu ở hệ thống được phép, có retention |
-| User ID/order ID/request ID duy nhất | **Không** | Hạn chế tối đa; cân nhắc redaction/pseudonymization |
-| Full prompt, raw document, tool arguments | **Không** | Mặc định không xuất; chỉ trong hệ thống bảo vệ theo chính sách |
-| API key/password/token | **Không** | **Không bao giờ** ghi vào telemetry |
+| `environment=staging` | Yes | Yes |
+| `scenario=rag` | Yes | Yes |
+| `role=generator/judge` | Yes | Yes |
+| `outcome=pass/fail/error` | Yes | Yes |
+| `gen_ai.request.model` | Yes if model set is controlled | Yes |
+| `run_id`, `case_id` | **No** | Store only in authorized systems with retention |
+| Unique User ID / order ID / request ID | **No** | Minimize strictly; consider redaction/pseudonymization |
+| Full prompt, raw documents, tool arguments | **No** | Off by default; only in policy-protected systems |
+| API key / password / token | **No** | **Never** record in telemetry |
 
-Micrometer dùng **low-cardinality key-values** trong metrics và traces; **high-cardinality** chỉ có trên traces. Việc một trường được gọi là high-cardinality **không có nghĩa được phép chứa dữ liệu nhạy cảm**.
+Micrometer uses **low-cardinality key-values** in metrics and traces; **high-cardinality** keys exist only on traces. Calling a field high-cardinality **does not mean it is safe to hold sensitive data**.
 
-## 9. Distributed tracing: quan sát đường đi của RAG và tool calling
+## 9. Distributed Tracing: Observing RAG and Tool Calling Flows
 
-**Trace** là tập các **span** có quan hệ cha/con hoặc liên kết, thường mang một trace ID. Mỗi span ghi tên operation, thời điểm bắt đầu, thời gian, status và các attributes an toàn.
+A **trace** is a collection of **spans** connected by parent/child or link relationships, typically sharing a trace ID. Each span records operation name, start time, duration, status, and safe attributes.
 
-Một luồng kỳ vọng của ứng dụng có RAG:
+Expected flow for a RAG application:
 
 ~~~text
 HTTP POST /api/ask
 └─ ChatClient call
    ├─ Advisor A
    │  └─ VectorStore query
-   │     └─ EmbeddingModel call (nếu embed câu hỏi trong request)
+   │     └─ EmbeddingModel call (if embedding the question during the request)
    ├─ ChatModel call (generator)
-   │  └─ Tool execution (nếu model thực sự yêu cầu)
+   │  └─ Tool execution (if the model actually requests it)
    └─ ChatClient completion
 ~~~
 
-Một evaluation job có thể bổ sung:
+An evaluation job can add:
 
 ~~~text
 Evaluation case (custom Observation)
@@ -612,46 +612,46 @@ Evaluation case (custom Observation)
 └─ Report write
 ~~~
 
-**Đây là sơ đồ logic**. Cây span thực tế phụ thuộc vào advisor, vị trí tạo observations, request đồng bộ/stream, context propagation và provider. Không giả định tất cả thao tác cùng nằm trong một parent span nếu các tác vụ async/queue chưa truyền trace context.
+**This is a logical diagram.** The actual span tree depends on advisors, where observations are created, sync/streaming execution, context propagation, and the provider. Do not assume all steps appear under one parent span if async tasks or queues lack trace context propagation.
 
-### Spring AI ghi nhận các bước nào?
+### Which Steps Does Spring AI Instrument?
 
-- `spring.ai.chat.client`: khi gọi `ChatClient.call()` hoặc `stream()`.
-- `spring.ai.advisor`: khi advisor thực sự được thực thi.
-- `gen_ai.client.operation`: khi gọi ChatModel hoặc EmbeddingModel được hỗ trợ.
-- `spring.ai.tool`: khi tool calling được thực thi trong lời gọi model.
-- `db.vector.client.operation`: khi thực sự tương tác với VectorStore (query/add/upsert/delete).
+- `spring.ai.chat.client`: when calling `ChatClient.call()` or `stream()`.
+- `spring.ai.advisor`: when an advisor actually executes.
+- `gen_ai.client.operation`: when invoking a supported ChatModel or EmbeddingModel.
+- `spring.ai.tool`: when tool calling executes during a model call.
+- `db.vector.client.operation`: when actually interacting with a VectorStore (`query/add/upsert/delete`).
 
-Nếu câu hỏi được trả lời bằng LLM **không truy xuất RAG**, không thấy span vector là hành vi đúng. Nếu model quyết định không dùng tool, không thấy span tool cũng không phải lỗi exporter.
+If a question is answered by the LLM **without RAG retrieval**, seeing no vector span is expected behavior. If the model decides not to use a tool, seeing no tool span is not an exporter failure.
 
-### Tracing xuyên qua service và HTTP client
+### Tracing Across Services and HTTP Clients
 
-Nếu tool service được gọi qua HTTP, sử dụng `RestClient.Builder` hoặc `WebClient.Builder` **được Spring Boot auto-configure** để nhận instrumentation/trace propagation. Tạo HTTP client thủ công từ một builder không được cấu hình có thể làm mất `traceparent` và khiến backend không ghép được spans giữa hai service.
+If a tool service is called over HTTP, use `RestClient.Builder` or `WebClient.Builder` **auto-configured by Spring Boot** to receive instrumentation and trace propagation. Building an HTTP client manually from an unconfigured builder can drop `traceparent` and prevent the backend from linking spans across services.
 
-Với ứng dụng dùng `@Async`, thread pool, Reactor, queue hoặc custom executor, cần kiểm tra propagation của observation/trace context qua ranh giới bất đồng bộ. Một số span rời rạc không đồng nghĩa mô hình AI tự chia thành các lần chạy khác nhau.
+In applications using `@Async`, thread pools, Reactor, queues, or custom executors, verify observation/trace context propagation across async boundaries. Disconnected spans do not mean the AI model split itself into separate runs.
 
-**Giới hạn cụ thể của Spring AI 2.1:** với một số đường streaming OpenAI sử dụng async SDK, HTTP span có thể **không còn là span con** của ChatModel do việc chuyển thread trong SDK; tài liệu chính thức lưu ý sự khác biệt này. Không dùng riêng cấu trúc cha/con của HTTP span để kết luận code của mình sai nếu đang gặp đúng tình huống này.
+**Spring AI 2.1 specific limitation:** on certain OpenAI streaming paths using the async SDK, HTTP spans may **no longer appear as children** of the ChatModel span due to thread switching inside the SDK; official documentation notes this difference. Do not rely solely on HTTP span parent/child nesting to conclude your code is broken if you hit this exact case.
 
-## 10. Quan sát traces qua Collector/Jaeger/Tempo
+## 10. Viewing Traces via Collector/Jaeger/Tempo
 
-Traces đi theo tuyến:
+Traces travel along the path:
 
-`Spring Boot → OTLP exporter → Collector/Backend → UI tìm theo service/trace ID`.
+`Spring Boot → OTLP exporter → Collector/Backend → UI query by service/trace ID`.
 
-Tối thiểu phải có:
+At a minimum you need:
 
-1. App có `spring-boot-starter-opentelemetry`.
-2. Endpoint OTLP/HTTP hoặc OTLP/gRPC phù hợp với collector và protocol cấu hình.
-3. Collector/backend reachable, nhận đúng credentials và TLS nếu yêu cầu.
-4. Sampling rate đủ để quan sát request kiểm thử.
-5. Một request **đã thực sự chạy**.
+1. App includes `spring-boot-starter-opentelemetry`.
+2. OTLP/HTTP or OTLP/gRPC endpoint matching the collector and configured protocol.
+3. Collector/backend reachable, accepting credentials and TLS if required.
+4. Sampling rate high enough to capture test requests.
+5. A request that **has actually executed**.
 
-### Collector tối thiểu cho local lab
+### Minimal Collector for a Local Lab
 
-Đoạn cấu hình OpenTelemetry Collector minh họa chỉ để **kiểm chứng local**. Debug exporter ghi thông tin spans vào logs collector; chỉ dùng dữ liệu tổng hợp/giả lập.
+This illustrative OpenTelemetry Collector config is only for **local verification**. The debug exporter writes span details to collector logs; use only synthetic/mock data.
 
 ~~~yaml
-# otel-collector-config.yml (tạo trong dự án lab riêng)
+# otel-collector-config.yml (create in a separate lab project)
 receivers:
   otlp:
     protocols:
@@ -675,82 +675,82 @@ service:
       exporters: [debug]
 ~~~
 
-**Không dùng debug exporter để ghi toàn bộ prompt, answer hoặc source content trong production.** Để xem traces trên giao diện, thay/nối exporter tương ứng với Jaeger, Tempo hoặc nền tảng OpenTelemetry trong môi trường có phân quyền. Mỗi bản Collector có thể thay đổi cấu hình exporter; nên kiểm tra version và startup logs.
+**Do not use the debug exporter to log full prompts, answers, or source contents in production.** To view traces in a UI, replace/wire the exporter to Jaeger, Tempo, or an OpenTelemetry platform in an authorized environment. Each Collector release can change exporter syntax; check version docs and startup logs.
 
-Trong Kubernetes, dùng service DNS của Collector thay cho `localhost`, ví dụ `http://otel-collector.monitoring.svc:4318/v1/traces` nếu hạ tầng nội bộ được thiết lập đúng; đây chỉ là **địa chỉ minh họa**, không phải một service đang tồn tại.
+In Kubernetes, use the Collector's service DNS instead of `localhost`, e.g., `http://otel-collector.monitoring.svc:4318/v1/traces` when internal infra is configured accordingly; this is only an **illustrative address**, not an existing live service.
 
-### Đọc một trace để tìm bottleneck
+### Reading a Trace to Find Bottlenecks
 
-Giả sử ví dụ giả lập:
+Consider a synthetic example:
 
-| Span | Duration | Gợi ý điều tra |
+| Span | Duration | Investigation Hint |
 |---|---:|---|
 | HTTP `/api/ask` | 3.8 s | User-facing latency |
-| Vector query | 0.9 s | Index, DB connection, filter/top-k |
+| Vector query | 0.9 s | Index, DB connection, filters/top-k |
 | ChatModel generator | 2.5 s | Input tokens, model, network/provider |
-| Tool call | 0.2 s | External API hoặc retry nếu có |
+| Tool call | 0.2 s | External API or retries if present |
 
-Đây là các **số giả lập**. Không cộng tất cả durations để ra thời gian end-to-end nếu spans có quan hệ lồng nhau: thời gian của span cha **đã bao gồm** thời gian các span con. Khi truy tìm nguyên nhân, xem **critical path**, parent-child relationship và mức độ trùng lặp thời gian.
+These are **synthetic numbers**. Do not sum all durations to get end-to-end time when spans are nested: a parent span's duration **already includes** its child spans. When hunting root causes, inspect the **critical path**, parent-child nesting, and concurrency overlap.
 
-## 11. Sampling, volume và độ tin cậy của số liệu
+## 11. Sampling, Volume, and Metric Reliability
 
-Spring Boot mặc định lấy mẫu một phần request (khoảng 10%) cho tracing. Trong lab:
+By default, Spring Boot samples a fraction of requests (around 10%) for tracing. In a lab:
 
 ~~~properties
 management.tracing.sampling.probability=1.0
 ~~~
 
-Trong môi trường nhiều traffic:
+In high-traffic environments:
 
 ~~~properties
 management.tracing.sampling.probability=0.10
 ~~~
 
-Một số hệ thống dùng **head-based sampling** nên có những trace lỗi bị bỏ qua. Nếu muốn quan sát lỗi hiếm hoặc slow requests, cân nhắc chính sách sampling ở SDK/collector/backend, có thể tail sampling tùy hạ tầng; phải đo chi phí và tỷ lệ trace thất lạc.
+Some systems use **head-based sampling**, which can drop error traces. To capture rare errors or slow requests, evaluate sampling policies at the SDK/collector/backend—potentially tail sampling depending on infra—while measuring cost and trace drop rates.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Metrics:** thường tổng hợp mọi lời gọi đã instrument và được cập nhật theo meter, **không phụ thuộc việc trace được lấy mẫu**.
-- **Traces:** chỉ một phần request được lưu nếu sampling thấp.
-- **Logs:** phụ thuộc logging level và pipeline, không tự động dùng cùng chính sách sampling.
-- **Evaluation data:** dataset/case reports có thể ghi đủ kết quả ngay cả khi chỉ giữ một phần traces.
+- **Metrics:** generally aggregate every instrumented call and update meters **regardless of whether the trace was sampled**.
+- **Traces:** only a subset of requests are stored when sampling is below 1.0.
+- **Logs:** depend on logging levels and pipelines, not automatically tied to trace sampling.
+- **Evaluation data:** dataset/case reports can record every case even when only a fraction of traces are kept.
 
-**Không suy tỷ lệ lỗi/chất lượng tuyệt đối từ một tập traces bị sampling thiên lệch**. Tính tỷ lệ quality theo dataset hoặc số liệu tổng hợp có mẫu số, còn traces dùng để điều tra chi tiết từng đường thực thi.
+**Never infer absolute error/quality rates from a biased sampled trace set**. Compute quality rates over datasets or un-sampled aggregated counters, and use traces to inspect specific execution paths.
 
-### Histogram cũng có chi phí
+### Histograms Have Cost Too
 
-Mỗi nhãn `model × scenario × environment × outcome` và mỗi histogram bucket tạo thêm time series. Đặt nhãn ít giá trị, bật histogram cho các timer quan trọng và giới hạn độ dài/tập giá trị model IDs. Việc xuất full request ID hoặc `case_id` lên Prometheus có thể khiến hệ thống giám sát tăng chi phí rất nhanh.
+Every combination of `model × scenario × environment × outcome` and every histogram bucket creates additional time series. Keep label sets small, enable histograms only on key timers, and bound model ID values/lengths. Exporting full request IDs or `case_id` to Prometheus can cause monitoring costs to explode rapidly.
 
-## 12. Phân biệt quality, latency và chi phí
+## 12. Separating Quality, Latency, and Cost
 
-Spring AI Evaluation & Observability cần ít nhất hai nhóm phép đo.
+Spring AI Evaluation & Observability requires at least two measurement groups.
 
-**Chất lượng theo dataset:**
+**Dataset quality:**
 
-- `answer_relevance_pass_rate`: tỷ lệ câu trả lời liên quan theo rubric.
-- `fact_check_pass_rate`: tỷ lệ phát biểu được context hỗ trợ.
-- `retrieval_recall@k`: tỷ lệ tài liệu liên quan tìm thấy trong top-k, nếu có ground truth IDs.
-- `tool_argument_success_rate`: tỷ lệ gọi đúng tool và arguments.
-- `evaluation_coverage`: tỷ lệ mẫu được chấm hợp lệ; tách `EVALUATION_ERROR`.
+- `answer_relevance_pass_rate`: share of answers relevant per rubric.
+- `fact_check_pass_rate`: share of claims supported by context.
+- `retrieval_recall@k`: share of relevant documents found in top-k, when ground truth IDs exist.
+- `tool_argument_success_rate`: share of invocations with right tool and arguments.
+- `evaluation_coverage`: share of cases validly scored; excludes `EVALUATION_ERROR`.
 
-**Vận hành từ metrics và traces:**
+**Operations from metrics and traces:**
 
-- `p50/p95/p99` latency HTTP, retrieval, generator, judge và tool.
-- Input/output tokens, retries, timeouts và 429/5xx.
-- Concurrency, queue/wait time, số lần tool call.
-- Chi phí ước tính theo provider/model, rate card và thời điểm.
+- `p50/p95/p99` latency for HTTP, retrieval, generator, judge, and tools.
+- Input/output tokens, retries, timeouts, and 429/5xx responses.
+- Concurrency, queue/wait time, tool invocation counts.
+- Estimated cost by provider/model, rate card, and timestamp.
 
-| Tình huống | Quality | Observability | Cách diễn giải |
+| Scenario | Quality | Observability | Interpretation |
 |---|---|---|---|
-| Answer đúng nhưng p95 tăng | Đạt | Suy giảm | Điều tra bottleneck trước khi tối ưu prompt/index |
-| Latency giảm nhưng fact check giảm | Suy giảm | Cải thiện | Không được đánh đổi độ đúng mà không có policy |
-| Traces ổn nhưng relevance thấp | Suy giảm | Bình thường | Xem prompt, model, context, dataset/rubric |
-| Nhiều `EVALUATION_ERROR` | Chưa đủ kết luận | Judge/quota/timeout có vấn đề | Sửa hạ tầng chấm trước khi kết luận generator giảm chất lượng |
-| Token tăng cùng top-k | Chưa rõ | Chi phí tăng | So ảnh chụp context, chunking và mức độ cải thiện chất lượng |
+| Answer accurate but p95 rises | Passing | Degrading | Investigate bottleneck before tweaking prompt/index |
+| Latency drops but fact check drops | Degrading | Improving | Never trade correctness away without policy approval |
+| Traces normal but relevance low | Degrading | Normal | Inspect prompt, model, context, dataset/rubric |
+| Many `EVALUATION_ERROR`s | Inconclusive | Judge/quota/timeout trouble | Fix scoring infra before blaming generator quality |
+| Tokens grow with top-k | Unclear | Cost rising | Compare context snapshots, chunking, and quality gain |
 
-### Chi phí không tự suy ra từ một metric token
+### Cost Cannot Be Inferred from One Token Metric Alone
 
-Với giá theo **một triệu token**:
+With pricing per **one million tokens**:
 
 \[
 C_{\text{model call}}
@@ -758,7 +758,7 @@ C_{\text{model call}}
 + \frac{T_{\text{output}}}{10^6}P_{\text{output}}
 \]
 
-Với một case có generator và hai judges:
+For a case with a generator and two judges:
 
 \[
 C_{\text{case}}
@@ -768,18 +768,18 @@ C_{\text{case}}
 + C_{\text{embedding/retrieval/tools}}
 \]
 
-Giá cho cached tokens, reasoning tokens, batch mode hoặc provider thay đổi theo thời gian. Dữ liệu usage có thể thiếu hoặc phải tách categories. Cần giữ **model ID, bảng giá áp dụng, ngày, loại token, retries** và trường `usage_status` trong report; không tự điền chi phí 0 cho request không báo usage.
+Rates for cached tokens, reasoning tokens, batch mode, or providers change over time. Usage data may be missing or split by category. Keep **model ID, applied rate card, date, token type, retries**, and a `usage_status` field in reports; never fill in 0 cost when the provider omits usage.
 
-### Tránh tính đúp thời gian và token
+### Avoid Double-Counting Time and Tokens
 
-- `ChatClient` duration có thể bao gồm advisor và ChatModel calls; đừng cộng thẳng duration cha/con.
-- Generator, relevance judge và fact-check judge có thể là **ba model calls**; chi phí của judge nên tách khỏi user-facing generator cost.
-- Khi có metric token với `input`, `output` và `total`, dùng một phương án đếm tổng để tránh gấp đôi.
-- Chi phí tool/API/database thường tính theo cơ chế riêng, không nằm trong `gen_ai.client.token.usage`.
+- `ChatClient` duration can include advisors and ChatModel calls; do not add parent and child durations together.
+- Generator, relevance judge, and fact-check judge can be **three separate model calls**; keep judge costs separate from user-facing generator costs.
+- When token metrics report `input`, `output`, and `total`, use one summing convention so you do not double-count.
+- Tool/API/database costs are billed separately and do not appear in `gen_ai.client.token.usage`.
 
-## 13. Điều tra hồi quy qua các phiên bản prompt/model/pipeline
+## 13. Investigating Regressions Across Prompt/Model/Pipeline Versions
 
-Không thể so đúng nếu chỉ lưu biểu đồ latency mà không biết cấu hình nào đã chạy. Mỗi lần benchmark/evaluation nên có một **run manifest**:
+You cannot compare runs accurately by looking at latency charts without knowing what configuration produced them. Each benchmark/evaluation run should record a **run manifest**:
 
 ~~~yaml
 run_id: "eval-staging-2026-11-27-001"
@@ -803,36 +803,36 @@ observability:
   metric_schema_revision: "metrics-v1"
 ~~~
 
-Đây là **metadata giả lập**. Không lưu secrets, full prompts, private documents hoặc user identifiers trong manifest; giữ bản nội dung gốc ở kho có quyền phù hợp nếu thực sự cần tái hiện.
+This is **synthetic metadata**. Never store secrets, full prompts, private documents, or user identifiers in manifests; keep raw source contents in an appropriately permissioned store if reproduction is needed.
 
-### Hai lần chạy so sánh
+### Two-Run Comparison
 
-| Biến | Baseline A | Candidate B |
+| Variable | Baseline A | Candidate B |
 |---|---|---|
-| Dataset / rubric | `qa-v5` / `rubric-v2` | Giữ nguyên |
-| Model generator | Model X | Giữ nguyên |
+| Dataset / rubric | `qa-v5` / `rubric-v2` | Unchanged |
+| Generator model | Model X | Unchanged |
 | Retrieval top-k | 5 | 15 |
-| Prompt revision | `prompt-v3` | Giữ nguyên |
-| Observation/trace config | Sampling 100% trong lab | Giữ nguyên |
-| Đo | Recall@k, factuality, tokens, p95 | Cùng cách đo |
+| Prompt revision | `prompt-v3` | Unchanged |
+| Observation/trace config | 100% sampling in lab | Unchanged |
+| Measurements | Recall@k, factuality, tokens, p95 | Same methodology |
 
-Ở ví dụ này chỉ thay top-k. Nếu retrieval latency tăng và input tokens tăng nhưng factuality không tăng, có cơ sở cân nhắc giảm top-k hoặc cải thiện reranking; vẫn cần đối chiếu số lượng mẫu và trace thực tế trước khi kết luận.
+Here only top-k changed. If retrieval latency and input tokens increase while factuality does not improve, you have grounds to reduce top-k or improve reranking; still verify sample counts and real traces before concluding.
 
-### Hướng điều tra theo dấu hiệu
+### Investigation Direction by Symptom
 
-| Dấu hiệu | Ưu tiên xem |
+| Symptom | Check First |
 |---|---|
-| `db.vector.client.operation` chậm | Database/index, filter/top-k, connection pooling, embedding |
-| `gen_ai.client.operation` chậm, token input tăng | Prompt/context length, model, provider, rate limit |
-| `spring.ai.tool` nhiều hoặc lỗi | Tool selection, arguments, downstream API, retry/timeout |
-| Fact checking giảm nhưng metrics ổn | Evidence snapshot, answer, model, rubric, judge calibration |
-| Tỷ lệ error chấm tăng | Judge endpoint, quota, timeout, output parsing |
-| Missing traces, metrics vẫn đầy đủ | Sampling/collector/OTLP endpoint/context propagation |
-| Thiếu token counter nhưng model trả lời | Provider usage semantics, streaming response, version instrumentation |
+| `db.vector.client.operation` slow | Database/index, filters/top-k, connection pooling, embeddings |
+| `gen_ai.client.operation` slow, input tokens rise | Prompt/context length, model, provider, rate limits |
+| `spring.ai.tool` frequent or failing | Tool selection, arguments, downstream APIs, retries/timeouts |
+| Fact checking drops while metrics look steady | Evidence snapshot, answer, model, rubric, judge calibration |
+| Scoring error rate rises | Judge endpoint, quotas, timeouts, output parsing |
+| Missing traces while metrics stay intact | Sampling/collector/OTLP endpoint/context propagation |
+| Missing token counter while model answers | Provider usage semantics, streaming response, instrumentation version |
 
-## 14. Cấu hình bảo vệ dữ liệu quan sát
+## 14. Configuring Observability Data Protection
 
-Traces và logs có thể nhạy cảm như câu trả lời AI, nhất là ở ứng dụng RAG dùng tài liệu nội bộ. Mặc định Spring AI **không chủ động xuất toàn bộ** prompt/completion/tool arguments hoặc vector response; duy trì cấu hình tắt nếu không có mục đích và quyền rõ ràng.
+Traces and logs can be as sensitive as AI answers, especially in RAG apps using internal documents. By default, Spring AI **does not proactively export full** prompt/completion/tool arguments or vector responses; keep these disabled unless explicitly needed and authorized.
 
 ~~~yaml
 spring:
@@ -854,146 +854,146 @@ spring:
         log-query-response: false
 ~~~
 
-Cần kiểm soát thêm:
+Additional controls:
 
-1. **Secrets** (provider key, OTLP bearer, DB password) chỉ ở environment/secret manager; không log headers hay in tất cả Spring properties.
-2. **Prompt injection** từ RAG/tool response có thể làm model sinh hoặc ghi nội dung trái policy; xử lý dữ liệu truy xuất như dữ liệu không đáng tin.
-3. **Metric tags** có danh sách giá trị giới hạn; không thêm `case_id`, `user_id`, prompt hoặc raw document.
-4. **Trace backend** có RBAC, mã hóa đường truyền, retention và tách tenant theo môi trường.
-5. **Actuator endpoints** chỉ mở cho hạ tầng giám sát được phép; không expose `env`, `configprops`, `heapdump` rộng rãi.
-6. **Judge data** chỉ gửi tài liệu/câu hỏi được phép đến provider đánh giá; không giả định mọi dữ liệu production đều được phép dùng cho offline evaluation.
+1. **Secrets** (provider keys, OTLP bearer tokens, DB passwords) stay in env/secrets managers; never log headers or dump all Spring properties.
+2. **Prompt injection** from RAG/tool responses can cause models to emit or log policy-violating content; treat retrieved data as untrusted input.
+3. **Metric tags** use bounded allowlists; never attach `case_id`, `user_id`, prompts, or raw documents.
+4. **Trace backends** enforce RBAC, encryption in transit, retention limits, and per-environment tenant isolation.
+5. **Actuator endpoints** are exposed only to authorized monitoring infra; never broadly expose `env`, `configprops`, or `heapdump`.
+6. **Judge data** sends only authorized documents/questions to the evaluator provider; do not assume all production data is cleared for offline evaluation.
 
-**High cardinality chỉ là phân loại kỹ thuật.** Một `highCardinalityKeyValue("userId", "...")` có thể không thành Prometheus label nhưng vẫn có thể tới tracing backend; muốn giữ riêng tư phải **không gửi** hoặc áp dụng chính sách redaction và kiểm soát truy cập thực tế.
+**High cardinality is purely a technical classification.** A `highCardinalityKeyValue("userId", "...")` may avoid becoming a Prometheus label, yet still reach the tracing backend; to preserve privacy, either **do not send it** or apply redaction and strict access controls.
 
-## 15. Kiểm chứng theo từng tầng
+## 15. Layer-by-Layer Verification
 
-Kiểm chứng có thứ tự giúp xác định chính xác lớp nào bị lỗi.
+Ordered verification pinpoints exactly which layer is broken.
 
-| Bước | Kiểm tra | Tiêu chí đạt |
+| Step | Check | Passing Criteria |
 |---|---|---|
-| 1. Dependency | Maven dependency tree/Gradle dependencyInsight | Boot 4.2 + AI 2.1 đồng dòng, tracing/registry có trên runtime classpath |
-| 2. Startup | Spring context và health | App khởi động; health có trạng thái phù hợp |
-| 3. Metrics nền | `/actuator/metrics`, `/actuator/prometheus` | Có JVM/HTTP hoặc actuator metrics, Prometheus registry hoạt động |
-| 4. Model call | `POST /api/ask` dùng provider test | Có ChatClient/ChatModel operations sau request |
-| 5. Trace export | Collector logs/backend UI | Trace được nhận; trace ID và operation đúng |
-| 6. RAG/tool | Một case có vector query/tool thực tế | Có span/metric tương ứng khi nhánh thực thi |
-| 7. Evaluation | Runner chạy dataset có nhãn | Có PASS/FAIL/ERROR, thời gian, coverage, version |
-| 8. Regression | Cố định dataset/rubric và đổi một tham số | Report liên kết quality với metrics/traces đúng run |
+| 1. Dependencies | Maven dependency tree/Gradle dependencyInsight | Boot 4.2 + AI 2.1 aligned; tracing/registry on runtime classpath |
+| 2. Startup | Spring context and health | App boots cleanly; health reports appropriate status |
+| 3. Base metrics | `/actuator/metrics`, `/actuator/prometheus` | JVM/HTTP or actuator metrics present; Prometheus registry active |
+| 4. Model call | `POST /api/ask` using test provider | ChatClient/ChatModel operations appear after request |
+| 5. Trace export | Collector logs/backend UI | Trace received; trace ID and operations match |
+| 6. RAG/tool | A case with real vector query/tool | Matching spans/metrics appear when branch executes |
+| 7. Evaluation | Runner executes labeled dataset | PASS/FAIL/ERROR, timings, coverage, and versions recorded |
+| 8. Regression | Lock dataset/rubric and vary one parameter | Report links quality with metrics/traces for the exact run |
 
-**Lưu ý:** worker của bước viết kiến thức này chỉ tạo Markdown/YAML theo hướng dẫn. Các lệnh kiểm thử trong bài là chỉ dẫn để người học chạy trên **dự án thực hành có dependency và provider** phù hợp; chưa phải kết quả build được thực thi tại đây.
+**Note:** the author of this knowledge module only creates Markdown/YAML instructional material. Commands in this lesson are guides for learners to run in a **hands-on project with appropriate dependencies and providers**, not build outputs executed here.
 
-### Smoke test với fake model và integration thật
+### Smoke Testing with Fake Models vs. Real Integration
 
-Trong unit tests nên dùng fake/mock cho `ChatModel` và kiểm tra tự động logic evaluator, tool assertions, dataset loading. Một integration test riêng có quyền test provider nên thực hiện **một ít lời gọi thật**, xác nhận instrumentation và policy của environment. Không bắt mọi pull request gọi model tốn tiền chỉ để xem một meter.
+In unit tests, use fakes/mocks for `ChatModel` and automatically verify evaluator logic, tool assertions, and dataset loading. A separate integration test authorized to use test provider credentials should execute **a small number of real calls** to confirm instrumentation and environment policies. Never force every pull request to call paid models just to inspect a meter.
 
-## 16. Lỗi phổ biến khi bổ sung Actuator và tracing
+## 16. Common Pitfalls When Adding Actuator and Tracing
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| `/actuator/health` 404 | Chưa thêm Actuator, sai base path hoặc chưa enable web endpoint | Kiểm tra runtime dependencies và endpoint mapping |
-| `/actuator/prometheus` 404 | Thiếu registry hoặc chưa expose `prometheus` | Thêm `micrometer-registry-prometheus`, kiểm tra `management.endpoints.web.exposure.include` |
-| Metrics có nhưng không có traces | Thiếu tracing starter, sampling thấp hoặc OTLP không kết nối | Kiểm tra `spring-boot-starter-opentelemetry`, exporter endpoint và collector logs |
-| OTLP exporter trả 404 | Trace-specific URL thiếu/sai `/v1/traces` hoặc sai giao thức | Phân biệt common vs trace-specific endpoint; kiểm tra HTTP/gRPC |
-| App gọi model được nhưng không có token usage | Provider/streaming không trả usage | Xem model response metadata; không mặc định 0 token |
-| Không có vector/tool span | Không đi qua VectorStore/tool instrumented | Gọi một ca RAG/tool thật, xác nhận nhánh được thực thi |
-| Traces bị tách rời | Tự tạo HTTP client, async executor hoặc queue không propagate context | Dùng auto-configured builders và cơ chế context propagation |
-| Prometheus không có `_bucket` | Chưa bật histogram cho timer | Cấu hình distribution histogram; gửi đủ request sau khi bật |
-| p95 không ổn định | Quá ít mẫu, nhãn phân mảnh, nhiều cold starts | Dùng workload đủ mẫu, nhóm labels hợp lý và so cùng cửa sổ |
-| Dashboard tăng cost nhưng quality không tăng | Top-k/context dài hơn hoặc retry tăng | So token input/output, model/corpus/index, run manifest |
-| Mất quan sát sau nâng Spring AI | Tên observations/labels thay đổi hoặc API builder khác | Đọc release notes, kiểm tra metric thực và cập nhật dashboard |
-| Trace chứa dữ liệu nhạy cảm | Đã bật prompt/tool/vector content export hoặc SDK logs riêng | Tắt nội dung, kiểm tra mọi export pipeline và retention |
-| Metric series tăng cực lớn | Thêm case ID/user ID/prompt vào low cardinality keys | Chuẩn hóa enum labels, giới hạn model IDs và review meter tags |
+| `/actuator/health` 404 | Actuator not added, wrong base path, or web endpoint disabled | Check runtime dependencies and endpoint mapping |
+| `/actuator/prometheus` 404 | Missing registry or `prometheus` not exposed | Add `micrometer-registry-prometheus`, check `management.endpoints.web.exposure.include` |
+| Metrics exist but no traces | Missing tracing starter, low sampling, or OTLP disconnected | Check `spring-boot-starter-opentelemetry`, exporter endpoint, and collector logs |
+| OTLP exporter returns 404 | Trace-specific URL missing/wrong `/v1/traces` or wrong protocol | Distinguish common vs. trace-specific endpoint; check HTTP/gRPC |
+| Model calls work but no token usage | Provider/streaming omits usage | Inspect model response metadata; do not default to 0 tokens |
+| No vector/tool span | Did not pass through instrumented VectorStore/tool | Run a real RAG/tool case, verify branch execution |
+| Disconnected traces | Manually created HTTP client, async executor, or queue drops context | Use auto-configured builders and context propagation mechanisms |
+| Prometheus lacks `_bucket` | Histogram not enabled for timer | Enable distribution histogram; send enough requests afterward |
+| Unstable p95 | Too few samples, fragmented labels, many cold starts | Use sufficient workload, sensible label grouping, and matching windows |
+| Dashboard cost rises without quality gain | Longer top-k/context or increased retries | Compare input/output tokens, model/corpus/index, and run manifest |
+| Lost observations after Spring AI upgrade | Observation/label names changed or different builder API | Read release notes, inspect live metrics, update dashboards |
+| Traces contain sensitive data | Prompt/tool/vector content export or SDK logs enabled | Disable content logging; audit all export pipelines and retention |
+| Metric series explode | Put case ID/user ID/prompt into low-cardinality keys | Standardize enum labels, bound model IDs, and review meter tags |
 
-### Cách phân biệt “không có metric” với “metric bằng 0”
+### Distinguishing "Missing Metric" from "Zero Metric"
 
-Với Micrometer, nhiều meter chỉ được tạo **sau lần operation đầu tiên**. Nếu gọi `/actuator/metrics` trước mọi lời gọi AI, tên `gen_ai.client.operation` có thể chưa xuất hiện. Nếu provider không trả token usage, counter token cũng có thể không được ghi. Cần thực hiện một case đủ điều kiện rồi mới kiểm tra lần nữa.
+With Micrometer, many meters are only registered **after the first operation runs**. Calling `/actuator/metrics` before any AI call may not show `gen_ai.client.operation` yet. If a provider omits token usage, token counters may also remain absent. Execute a qualifying request first, then check again.
 
-## 17. Thực hành có hướng dẫn
+## 17. Guided Hands-On Lab
 
-### Bài A — Xác nhận hạ tầng quan sát
+### Exercise A — Verify Observability Infrastructure
 
-1. Thêm Actuator, Prometheus registry và Spring Boot OpenTelemetry starter theo Maven/Gradle.
-2. Khởi động app bằng **test provider credentials**, cấu hình sampling 1.0 và local OTLP collector.
-3. Gọi `/actuator/health`, `/actuator/metrics` và `/actuator/prometheus`.
-4. Gửi một `POST /api/ask` hợp lệ; xác nhận có metric ChatModel và một trace được collector nhận.
-5. Ngắt collector rồi gọi lại: nhận diện exporter warning và kiểm tra app có còn trả lời tùy policy (không coi xuất trace là điều kiện phải thành công của request).
+1. Add Actuator, Prometheus registry, and the Spring Boot OpenTelemetry starter via Maven/Gradle.
+2. Start the app with **test provider credentials**, sampling 1.0, and a local OTLP collector.
+3. Call `/actuator/health`, `/actuator/metrics`, and `/actuator/prometheus`.
+4. Send a valid `POST /api/ask`; verify ChatModel metrics appear and a trace reaches the collector.
+5. Stop the collector and call again: observe exporter warnings and verify whether the app still answers per policy (never make trace export a hard failure condition for user requests).
 
-**Kết quả cần ghi:** service name, JDK/Boot/AI versions, model ID, exporter URL **không chứa secret**, trace ID test, danh sách metric names quan sát được.
+**Details to record:** service name, JDK/Boot/AI versions, model ID, exporter URL **without secrets**, test trace ID, and list of observed metric names.
 
-### Bài B — Tìm latency theo từng thành phần
+### Exercise B — Measure Per-Component Latency
 
-Tạo một luồng RAG giả lập trên môi trường test:
+Build a simulated RAG flow in the test environment:
 
-1. Retriever trả về tài liệu tổng hợp có IDs.
-2. Generator nhận đúng context.
-3. Judge chấm relevance và fact checking bằng model test, hoặc mock nếu muốn test chỉ metrics.
-4. Thêm custom observation cho mỗi case và metric outcome.
-5. Kiểm tra span duration: retrieval, ChatModel generator và judge.
+1. Retriever returns synthetic documents with IDs.
+2. Generator receives the exact context.
+3. Judge scores relevance and fact checking using a test model, or a mock if testing metrics only.
+4. Add custom observations per case and outcome metrics.
+5. Inspect span durations: retrieval, ChatModel generator, and judge.
 
-**Kết quả cần ghi:** số mẫu, p50/p95 (nếu đủ mẫu), input/output tokens nếu có, quality PASS/FAIL và `EVALUATION_ERROR` riêng. Không dùng time series metrics để lưu từng câu hỏi.
+**Details to record:** sample count, p50/p95 (if enough samples), input/output tokens if available, quality PASS/FAIL, and separate `EVALUATION_ERROR`. Never store individual questions in time series metrics.
 
-### Bài C — Bật histogram và viết một PromQL
+### Exercise C — Enable Histograms and Write a PromQL Query
 
-1. Bật histogram cho `gen_ai.client.operation` ở môi trường lab.
-2. Gửi đủ request để có phân phối latency không rỗng.
-3. Kiểm tra Prometheus có `gen_ai_client_operation_seconds_bucket`.
-4. Tính p95 bằng `histogram_quantile`, rồi so với `mean` tính từ sum/count.
-5. Giải thích vì sao p95 và mean khác nhau khi có vài request chậm bất thường.
+1. Enable histograms for `gen_ai.client.operation` in the lab environment.
+2. Send enough requests to build a non-empty latency distribution.
+3. Verify Prometheus has `gen_ai_client_operation_seconds_bucket`.
+4. Compute p95 with `histogram_quantile`, then compare it with `mean` derived from sum/count.
+5. Explain why p95 and mean diverge when a few abnormally slow requests occur.
 
-### Bài D — Phát hiện hồi quy giả lập
+### Exercise D — Detect a Simulated Regression
 
-Giữ nguyên dataset, judge/rubric, model và prompt, tăng top-k từ 5 lên 15 trong staging:
+Keep dataset, judge/rubric, model, and prompt constant; raise top-k from 5 to 15 in staging:
 
-- So quality (`retrieval_recall@k`, relevance, fact checking) và coverage.
-- So `db.vector.client.operation`, `gen_ai.client.operation`, token input và p95.
-- Đọc trace của ca chậm nhất; chỉ ra vị trí tăng thời gian có bằng chứng.
-- Viết một đoạn giải thích thay đổi và giới hạn kết luận; nếu judge có sai số, cần human review hoặc chạy lặp lại.
+- Compare quality (`retrieval_recall@k`, relevance, fact checking) and coverage.
+- Compare `db.vector.client.operation`, `gen_ai.client.operation`, input tokens, and p95.
+- Inspect the trace of the slowest case; pinpoint with evidence where extra time went.
+- Write one paragraph explaining the change and conclusion limits; if the judge has error margins, add human review or repeat runs.
 
-**Mục tiêu:** chứng minh khả năng truy nguyên nguyên nhân theo **dữ liệu quality + observability** thay vì chỉ nói “AI chậm hơn”.
+**Goal:** demonstrate root-cause tracing using **quality + observability data** instead of merely saying "AI got slower."
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Thêm `spring-boot-starter-actuator` đã đủ tạo và lưu distributed traces chưa? Vì sao?
-2. Điều kiện nào khiến `/actuator/prometheus` xuất hiện?
-3. Vì sao **spring.ai.chat.client** duration khác **gen_ai.client.operation** duration?
-4. Nếu request chat không gọi tool, có nên xuất `spring.ai.tool` metric không?
-5. Khi nào `gen_ai.client.token.usage` không có dữ liệu? Tại sao không nên ghi 0?
-6. `_seconds_sum / _seconds_count` có phải p95 không?
-7. Tại sao cần histogram buckets trước khi tính p95 bằng `histogram_quantile`?
-8. `run_id`, `case_id` nên đặt ở đâu để liên kết report với tracing mà không tăng metric cardinality?
-9. Vì sao hai môi trường dev và prod nên dùng OTLP tenant/retention riêng?
-10. Một lần nâng judge làm pass rate giảm, nhưng generator/inputs không đổi. Cần điều tra gì?
+1. Is adding `spring-boot-starter-actuator` enough to generate and store distributed traces? Why or why not?
+2. What conditions are needed for `/actuator/prometheus` to appear?
+3. Why does **spring.ai.chat.client** duration differ from **gen_ai.client.operation** duration?
+4. If a chat request invokes no tools, should a `spring.ai.tool` metric appear?
+5. When is `gen_ai.client.token.usage` missing? Why should you not record 0?
+6. Is `_seconds_sum / _seconds_count` the p95 latency?
+7. Why are histogram buckets required before computing p95 with `histogram_quantile`?
+8. Where should `run_id` and `case_id` live to link reports with traces without inflating metric cardinality?
+9. Why should dev and prod environments use separate OTLP tenants and retention?
+10. A judge upgrade lowered pass rates while generator and inputs stayed the same. What should you investigate?
 
-**Gợi ý:** (1) cần tracing starter, SDK/exporter, collector, sampling; (2) Actuator, Prometheus registry và web exposure; (3) ChatClient có advisor overhead; (4) không nếu tool chưa thực thi; (5) provider không trả usage; (6) chỉ là mean; (7) percentile cần phân phối; (8) report store/trace attributes có quyền, không metric labels; (9) cách ly quyền và dữ liệu; (10) judge/rubric drift và calibration với human labels.
+**Hints:** (1) needs tracing starter, SDK/exporter, collector, sampling; (2) Actuator, Prometheus registry, and web exposure; (3) ChatClient includes advisor overhead; (4) no, if no tool executed; (5) provider omits usage; (6) that is only the mean; (7) percentiles require a bucket distribution; (8) authorized report store/trace attributes, not metric labels; (9) access and data isolation; (10) judge/rubric drift and calibration against human labels.
 
-## 18. Checklist trước khi kết thúc bước thiết lập
+## 18. Pre-Completion Setup Checklist
 
-- [ ] Đã chọn đúng bộ phiên bản Java, Spring Boot và Spring AI.
-- [ ] Có `spring-boot-starter-actuator` và Prometheus registry nếu cần Prometheus.
-- [ ] Có **một** bộ tracing phù hợp, ví dụ `spring-boot-starter-opentelemetry` cho OTLP.
-- [ ] Cấu hình OTLP endpoint đúng signal/protocol/path; collector/backend thực sự hoạt động.
-- [ ] Actuator endpoints được expose có chủ đích và bảo vệ theo môi trường.
-- [ ] Đã kiểm tra `health`, `metrics`, `prometheus` sau ít nhất một request AI thật.
-- [ ] Có metric ChatClient/ChatModel, token usage khi provider trả, VectorStore/tool khi nhánh chạy.
-- [ ] Có trace end-to-end với context propagation phù hợp; hiểu trường hợp streaming/async.
-- [ ] Sampling phù hợp, không dùng 100% trên production chỉ vì cần debug.
-- [ ] Metric labels có cardinality thấp, không chứa dữ liệu cá nhân, secret hoặc raw prompts.
-- [ ] Có observation riêng cho evaluation runner và trạng thái lỗi được phân biệt.
-- [ ] Đã bật histogram nếu dashboard thực sự cần percentiles tổng hợp.
-- [ ] Lưu manifest: dataset, rubric, prompt, model, index, framework, telemetry version.
-- [ ] Báo cáo luôn trình bày quality **cùng** latency, token, cost và coverage.
+- [ ] Selected compatible Java, Spring Boot, and Spring AI versions.
+- [ ] Included `spring-boot-starter-actuator` and Prometheus registry if using Prometheus.
+- [ ] Included **one** appropriate tracing stack, e.g., `spring-boot-starter-opentelemetry` for OTLP.
+- [ ] Configured OTLP endpoint with matching signal/protocol/path; collector/backend is actually running.
+- [ ] Actuator endpoints are intentionally exposed and secured per environment.
+- [ ] Verified `health`, `metrics`, and `prometheus` after at least one real AI request.
+- [ ] Confirmed ChatClient/ChatModel metrics, token usage when reported, and VectorStore/tool metrics when branches run.
+- [ ] Verified end-to-end traces with proper context propagation; understand streaming/async caveats.
+- [ ] Sampling is appropriate—never 100% in production purely for debugging.
+- [ ] Metric labels have low cardinality and contain zero PII, secrets, or raw prompts.
+- [ ] Custom observations exist for the evaluation runner with separated error states.
+- [ ] Histograms enabled if dashboards truly require aggregated percentiles.
+- [ ] Manifest saved: dataset, rubric, prompt, model, index, framework, and telemetry versions.
+- [ ] Reports always present quality **alongside** latency, tokens, cost, and coverage.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [Spring Boot 4.2 — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health, exposure, điều kiện endpoint Prometheus và access controls.
-2. [Spring Boot 4.2 — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registries, Prometheus, meter names và histogram distribution properties.
-3. [Spring Boot 4.2 — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): OpenTelemetry/OTLP starter, Zipkin alternative, sampling và trace propagation.
-4. [Spring Boot 4.2 — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `ObservationRegistry`, resource attributes và common/signal-specific OTLP configuration.
-5. [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, Advisor, ChatModel, EmbeddingModel, tool, VectorStore, token metrics và quy định nội dung nhạy cảm.
-6. [Spring AI 2.1 — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus time series, token types và ví dụ PromQL.
-7. [Spring AI 2.x — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): thay đổi cách đặt configuration properties và observability ở dòng 2.x.
-8. [Micrometer — Observation Concepts](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): low/high cardinality, lifecycle của observation và handlers.
-9. [OpenTelemetry — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/): nhận OTLP, processors và exporters.
-10. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): tính percentile từ histogram và những giới hạn của mean/max.
+1. [Spring Boot 4.2 — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): health, exposure, Prometheus endpoint conditions, and access controls.
+2. [Spring Boot 4.2 — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registries, Prometheus, meter names, and histogram distribution properties.
+3. [Spring Boot 4.2 — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): OpenTelemetry/OTLP starter, Zipkin alternative, sampling, and trace propagation.
+4. [Spring Boot 4.2 — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `ObservationRegistry`, resource attributes, and common/signal-specific OTLP configuration.
+5. [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, Advisor, ChatModel, EmbeddingModel, tools, VectorStore, token metrics, and sensitive-content policies.
+6. [Spring AI 2.1 — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus time series, token types, and PromQL examples.
+7. [Spring AI 2.x — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): configuration property and observability changes in the 2.x line.
+8. [Micrometer — Observation Concepts](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): low/high cardinality, observation lifecycle, and handlers.
+9. [OpenTelemetry — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/): OTLP receivers, processors, and exporters.
+10. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): computing percentiles from histograms and limits of mean/max.
 
-> **Ghi nhớ:** **Actuator** mở giao diện quản trị, **Micrometer** thu metrics/observations, **tracing + OTLP** nối các bước xử lý thành traces. Để phát hiện suy giảm chất lượng Spring AI cần liên kết các tín hiệu vận hành đó với **dataset, relevance/fact checking, tool assertions và các phiên bản prompt/model/pipeline**; không có một bộ starter nào tự thay thế việc đánh giá câu trả lời.
+> **Remember:** **Actuator** opens management endpoints, **Micrometer** collects metrics/observations, and **tracing + OTLP** stitches processing steps into traces. To catch Spring AI quality regressions, link those operational signals with **datasets, relevance/fact checking, tool assertions, and prompt/model/pipeline versions**; no single starter set replaces evaluating answers.

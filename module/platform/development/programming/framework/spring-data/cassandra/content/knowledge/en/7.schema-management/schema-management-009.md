@@ -1,74 +1,74 @@
-# Quản lý thay đổi lược đồ riêng cho môi trường production
+# Managing Schema Changes Separately for Production Environments
 
-Trong **Spring Data Cassandra**, các annotation như `@Table`, `@PrimaryKey` và `@Column` cho phép ánh xạ entity Java với bảng của Apache Cassandra. Nhưng khi hệ thống đã vận hành trong **production**, sửa một entity hoặc thêm phương thức repository **không đồng nghĩa** với việc thay đổi bảng Cassandra an toàn. Lược đồ tồn tại trên cluster phân tán, được nhiều phiên bản ứng dụng cùng truy cập và có thể chứa lượng dữ liệu lớn; một thay đổi tưởng nhỏ có thể gây lỗi truy vấn, tăng tải hoặc khiến phiên bản ứng dụng cũ không còn chạy được.
+In **Spring Data Cassandra**, annotations such as `@Table`, `@PrimaryKey`, and `@Column` map Java entities to Apache Cassandra tables. Once a system is running in **production**, however, editing an entity or adding a repository method **does not mean** altering a Cassandra table safely. The schema lives on a distributed cluster, is accessed concurrently by multiple application versions, and may hold large volumes of data; a seemingly minor change can cause query failures, increase load, or break older running application instances.
 
-Vì vậy, cần một quy trình quản lý thay đổi lược đồ **riêng cho production**: lưu lịch sử thay đổi, đánh giá khả năng tương thích, triển khai CQL có kiểm soát, đợi các node thống nhất metadata, phối hợp với bản phát hành ứng dụng và có kế hoạch xử lý lỗi. Đây là chủ đề của chương **Quản lý lược đồ** trong module `SPRING_DATA_CASSANDRA`, đồng thời liên quan trực tiếp đến repository, `CassandraTemplate`, truy vấn CQL, partition key, consistency và hiệu năng của hệ thống dữ liệu phân tán.
+Therefore, you need a schema change management process **dedicated to production**: recording change history, evaluating compatibility, deploying CQL under control, waiting for nodes to agree on metadata, coordinating with application releases, and planning error recovery. This is the focus of the **Schema Management** chapter in the `SPRING_DATA_CASSANDRA` module, and connects directly to repositories, `CassandraTemplate`, CQL queries, partition keys, consistency, and distributed data performance.
 
-## 1. Vì sao production cần quy trình riêng?
+## 1. Why Does Production Need Its Own Process?
 
-Ở môi trường phát triển, có thể xóa keyspace hoặc tạo lại bảng để thử nhanh. Trong production, cùng một hành động có thể xóa dữ liệu thật, chặn luồng ghi hoặc làm một phần ứng dụng không đọc được dữ liệu đang tồn tại. Hơn nữa, thay đổi lược đồ Cassandra được lan truyền qua cluster, nên không nên giả định mọi node thấy metadata mới tại chính xác cùng một thời điểm.
+In a development environment, you can drop a keyspace or recreate tables for quick experiments. In production, the same action can wipe real data, block write paths, or prevent part of the application from reading existing records. Furthermore, Cassandra schema changes propagate across the cluster, so you must never assume every node sees new metadata at the exact same instant.
 
-Các khác biệt cần lưu ý:
+Key differences to note:
 
-| Khía cạnh | Development/test | Production |
+| Aspect | Development / Test | Production |
 | --- | --- | --- |
-| Dữ liệu | Có thể tạo lại dữ liệu giả lập | Cần giữ dữ liệu, chính sách lưu trữ và khả năng khôi phục |
-| Phiên bản ứng dụng | Thường một phiên bản chạy tại một thời điểm | Có thể cùng tồn tại phiên bản cũ/mới trong rolling deployment |
-| Quyền thay đổi schema | Lập trình viên có thể thao tác trực tiếp | Tách quyền DDL khỏi quyền đọc/ghi thông thường |
-| Quy trình | Thử nghiệm và sửa nhanh | Migration có phiên bản, review, thử tải, triển khai từng bước và quan sát |
-| Dung lượng | Dữ liệu nhỏ, ít partition | Partition lớn, replica ở nhiều node/data center, thời gian backfill dài |
-| Lỗi | Có thể làm lại môi trường | Cần tránh downtime và có phương án roll-forward/khôi phục |
+| Data | Can regenerate synthetic data | Must preserve data, retention policies, and recoverability |
+| Application versions | Usually one version running at a time | Old and new versions may coexist during rolling deployments |
+| Schema privileges | Developers may manipulate directly | Separate DDL privileges from regular read/write privileges |
+| Workflow | Rapid experimentation and fixes | Versioned migrations, reviews, load testing, phased rollouts, and observability |
+| Scale | Small data, few partitions | Large partitions, replicas across nodes/datacenters, long backfill windows |
+| Failures | Environment can be rebuilt | Must avoid downtime and provide roll-forward/recovery plans |
 
-Một thay đổi được xem là “an toàn để phát hành” khi **schema, dữ liệu cũ, dữ liệu mới và các phiên bản ứng dụng đang chạy** có thể phối hợp với nhau trong suốt quá trình rollout. Chỉ có cú pháp `ALTER TABLE` hợp lệ là chưa đủ.
+A change is considered "safe to release" when **the schema, legacy data, new data, and all running application versions** can work together throughout the rollout. Valid `ALTER TABLE` syntax alone is not enough.
 
-## 2. Phân chia trách nhiệm: entity mapping, repository và DDL
+## 2. Separation of Responsibilities: Entity Mapping, Repositories, and DDL
 
-Ba lớp trách nhiệm không nên nhập làm một:
+Three layers of responsibility should not be conflated into one:
 
-1. **Migration lược đồ** tạo hoặc thay đổi keyspace, table và các thành phần schema bằng CQL có phiên bản. Đây là thay đổi lên cluster, thường được chạy bằng một job/đường triển khai do nhóm vận hành dữ liệu kiểm soát.
-2. **Entity mapping** mô tả cách Spring Data Cassandra ánh xạ bảng/cột đã tồn tại sang đối tượng Java. `@Table` và `@Column` chỉ cung cấp metadata; chúng không tự bảo đảm schema production đã được nâng cấp đúng.
-3. **Repository/template** thực hiện truy vấn/ghi dữ liệu. `CassandraRepository`, `CassandraTemplate` và `CqlTemplate` đều phụ thuộc schema thực tế, partition key và các quy tắc của CQL.
+1. **Schema migrations** create or alter keyspaces, tables, and schema components using versioned CQL. These are cluster-level changes, typically executed by a job or deployment pipeline controlled by the data operations team.
+2. **Entity mapping** describes how Spring Data Cassandra maps existing tables/columns to Java objects. `@Table` and `@Column` only supply metadata; they do not guarantee the production schema has been upgraded properly.
+3. **Repositories/templates** execute data queries and writes. `CassandraRepository`, `CassandraTemplate`, and `CqlTemplate` all depend on the physical schema, partition keys, and CQL rules.
 
 ```mermaid
 flowchart TD
-    A["Thay đổi yêu cầu nghiệp vụ"] --> Q["Đánh giá query contract / access pattern"]
-    Q --> M["Migration CQL có phiên bản"]
-    Q --> E["Entity + Repository / Template mới"]
-    M --> CI["Kiểm thử và review"]
+    A["Business requirement change"] --> Q["Evaluate query contract / access pattern"]
+    Q --> M["Versioned CQL migration"]
+    Q --> E["New Entity + Repository / Template"]
+    M --> CI["Testing and review"]
     E --> CI
-    CI --> PR["Migration job trên production"]
-    PR --> AG["Kiểm tra schema agreement + cấu trúc bảng"]
-    AG --> DEP["Rolling deploy ứng dụng tương thích"]
-    DEP --> MON["Quan sát, backfill, kiểm tra dữ liệu"]
-    MON --> CL["Dọn schema cũ ở release riêng (nếu cần)"]
+    CI --> PR["Production migration job"]
+    PR --> AG["Verify schema agreement + table structure"]
+    AG --> DEP["Rolling deploy compatible application"]
+    DEP --> MON["Monitor, backfill, verify data"]
+    MON --> CL["Clean up old schema in a separate release (if needed)"]
 ```
 
-Mấu chốt là **triển khai schema có tính đến phiên bản ứng dụng**. Ví dụ, nếu ứng dụng mới thực thi `SELECT source_system` nhưng cột `source_system` chưa tồn tại, CQL sẽ bị từ chối. Ngược lại, thêm cột mới trước khi triển khai mã sử dụng thường tương thích hơn, vì ứng dụng cũ vẫn có thể đọc những cột đang dùng.
+The crux is **deploying schemas with application versions in mind**. For instance, if a new application executes `SELECT source_system` before `source_system` exists, CQL will reject it. Conversely, adding the new column before deploying code that uses it is usually compatible, because the older application continues reading the columns it already uses.
 
-## 3. Quy tắc thay đổi an toàn: expand → migrate → contract
+## 3. Safe Change Rule: Expand → Migrate → Contract
 
-Với sản phẩm cần hạn chế downtime, mô hình thực dụng là chia thay đổi thành nhiều giai đoạn:
+For products that must minimize downtime, the pragmatic model splits changes into phases:
 
-- **Expand:** thêm thành phần schema mới trong khi schema cũ vẫn phục vụ được phiên bản ứng dụng hiện tại, chẳng hạn thêm cột hoặc tạo bảng đọc mới.
-- **Migrate:** triển khai mã có khả năng tương thích, ghi dữ liệu mới, backfill dữ liệu cũ nếu cần, xác minh kết quả và chuyển dần lượt đọc sang cấu trúc mới.
-- **Contract:** chỉ ngừng ghi và xóa cấu trúc cũ sau khi không còn reader/writer nào cần đến và đã hoàn tất quy trình xác nhận, lưu trữ/khôi phục.
+- **Expand:** add new schema elements while the old schema continues serving the current application version, such as adding a column or creating a new read table.
+- **Migrate:** deploy compatible code, write new data, backfill historical data if needed, verify results, and gradually shift reads to the new structure.
+- **Contract:** stop writing to and drop old structures only after no readers or writers depend on them and verification plus archival/recovery procedures are complete.
 
-Đây là cách **phân tách thời điểm bổ sung và loại bỏ**. Không gộp thay đổi có nguy cơ phá vỡ tương thích vào một lần deploy với giả định các service khởi động đồng thời.
+This **separates the moment of addition from the moment of removal**. Never bundle potentially breaking changes into a single deployment assuming all services restart simultaneously.
 
-| Loại thay đổi | Ví dụ | Chiến lược thường phù hợp |
+| Type of Change | Example | Typically Appropriate Strategy |
 | --- | --- | --- |
-| Thêm cột không bắt buộc | `ALTER TABLE ... ADD source_system text` | Thêm schema trước, triển khai code đọc/ghi sau; hỗ trợ giá trị null cũ |
-| Thêm bảng phục vụ truy vấn mới | `audit_events_by_actor_day` | Tạo bảng, thiết lập ghi mới, backfill có kiểm soát, xác minh rồi chuyển đọc |
-| Đổi partition key hoặc clustering key | Từ `(tenant_id, day)` sang `(tenant_id, actor_id, day)` | Tạo **bảng mới** với khóa đúng; di chuyển/copy dữ liệu và đổi đường đọc |
-| Đổi kiểu cột hoặc ý nghĩa dữ liệu | `text` sang cấu trúc khác | Ưu tiên cột/bảng mới và chuyển đổi dần, tránh kỳ vọng sửa kiểu in-place sẽ an toàn |
-| Đổi tên hoặc xóa cột | Bỏ `legacy_status` | Dừng sử dụng và xác nhận dữ liệu trước; xóa ở bản phát hành riêng |
-| Đổi replication/compaction/TTL | Thay chính sách vận hành dữ liệu | Phân tích tác động theo phiên bản Cassandra, dữ liệu và tải; triển khai theo quy trình vận hành |
+| Add optional column | `ALTER TABLE ... ADD source_system text` | Expand schema first, deploy read/write code later; handle legacy null values |
+| Add table for a new query | `audit_events_by_actor_day` | Create table, enable new writes, run controlled backfill, verify, then switch reads |
+| Change partition key or clustering key | From `(tenant_id, day)` to `(tenant_id, actor_id, day)` | Create a **new table** with the right key; migrate/copy data and switch read paths |
+| Change column type or data semantics | `text` to another structure | Prefer a new column/table and gradual conversion rather than expecting safe in-place type alters |
+| Rename or drop a column | Remove `legacy_status` | Stop using and verify data first; remove in a separate release |
+| Change replication/compaction/TTL | Change data operational policies | Analyze impact per Cassandra version, data, and load; apply via operational procedures |
 
-Cassandra không hỗ trợ tùy ý việc sửa trực tiếp các thành phần primary key của bảng đang có. **Thay đổi access pattern thường là tạo bảng mới**, vì partition key và clustering columns là phần cốt lõi của cách dữ liệu được lưu, định tuyến và sắp xếp.
+Cassandra does not support arbitrarily altering primary key components of an existing table in place. **Changing an access pattern usually means creating a new table**, because partition keys and clustering columns are fundamental to how data is stored, routed, and ordered.
 
-## 4. Ví dụ A: thêm cột cho bảng đang chạy
+## 4. Example A: Adding a Column to a Live Table
 
-Giả sử production đã có bảng sự kiện truy vấn theo tenant và ngày:
+Suppose production already has an event table queried by tenant and day:
 
 ```sql
 CREATE TABLE IF NOT EXISTS audit_events_by_tenant_day (
@@ -82,15 +82,15 @@ CREATE TABLE IF NOT EXISTS audit_events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC);
 ```
 
-Ứng dụng cần ghi thêm **hệ thống phát sinh sự kiện** `source_system`. Đây là cột thường, không nằm trong primary key. Một migration mở rộng có thể dùng:
+The application needs to record the **originating system** `source_system`. This is a regular column, not part of the primary key. An expand migration can use:
 
 ```sql
--- Migration V002: bổ sung cột nullable.
+-- Migration V002: add nullable column.
 ALTER TABLE audit_events_by_tenant_day
 ADD source_system text;
 ```
 
-Sau khi migration thành công và schema đã được các node nhận biết, entity mới thêm mapping:
+Once the migration succeeds and the schema is recognized across nodes, the new entity adds the mapping:
 
 ```java
 import java.util.UUID;
@@ -116,36 +116,36 @@ public class AuditEvent {
     private String sourceSystem;
 
     public AuditEvent() {}
-    // Constructor, getter/setter và AuditEventKey được định nghĩa trong dự án.
+    // Constructors, getters/setters, and AuditEventKey are defined in the project.
 }
 ```
 
-`AuditEventKey` ở đây là kiểu khóa ghép cho `tenant_id`, `event_day`, `event_time` được ánh xạ bằng `@PrimaryKeyClass` và `@PrimaryKeyColumn`; ví dụ chỉ nhấn mạnh thay đổi của một cột thường. Không cần thay đổi khóa của entity để thêm `source_system`.
+Here `AuditEventKey` is the composite key class for `tenant_id`, `event_day`, and `event_time` mapped with `@PrimaryKeyClass` and `@PrimaryKeyColumn`; the example focuses solely on changing a regular column. No key change on the entity is needed to add `source_system`.
 
-### 4.1. Vì sao phải xử lý dữ liệu lịch sử?
+### 4.1. Why Must Historical Data Be Handled?
 
-Các hàng được ghi trước migration **không tự có giá trị `source_system`**; khi đọc cột mới, ứng dụng phải chấp nhận giá trị null hoặc áp dụng quy tắc hiển thị thích hợp, ví dụ “không xác định”. Cassandra không tự chạy một lệnh cập nhật toàn bộ dữ liệu cũ sau `ADD`.
+Rows written before the migration **do not automatically carry a `source_system` value**; when reading the new column, the application must accept `null` or apply an appropriate display fallback such as "unknown." Cassandra does not automatically run an update across all existing rows after `ADD`.
 
-Nếu nghiệp vụ yêu cầu `source_system` cho tất cả bản ghi, hãy viết **backfill riêng** với phạm vi, ngân sách tải và quy tắc suy luận dữ liệu rõ ràng. Cần tránh backfill toàn bảng theo `SELECT *` không partition key trong giờ cao điểm. Với nhiều bảng truy vấn theo partition, quá trình quét có thể rất tốn tài nguyên và cần một nguồn liệt kê partition đã biết hoặc pipeline dữ liệu chuyên trách.
+If business rules require `source_system` on all records, write a **dedicated backfill** with a clear scope, load budget, and value-derivation rules. Avoid full-table scans via `SELECT *` without partition keys during peak hours. For partition-keyed tables, scanning can be very expensive and requires a known partition enumeration source or dedicated data pipeline.
 
-### 4.2. Thứ tự triển khai đề xuất
+### 4.2. Recommended Rollout Sequence
 
-1. Kiểm tra schema hiện có, lập migration `ADD` và kiểm thử ở staging với phiên bản ứng dụng đang chạy.
-2. Chạy migration trên production bằng đường triển khai DDL được ủy quyền.
-3. Xác minh schema agreement và cột `source_system` có mặt.
-4. Triển khai ứng dụng mới có mapping và logic ghi `source_system`.
-5. Theo dõi lỗi đọc/ghi, độ trễ, các giá trị null của bản ghi cũ; backfill nếu hợp đồng nghiệp vụ yêu cầu.
+1. Inspect the existing schema, author the `ADD` migration, and test in staging alongside the currently running application version.
+2. Run the migration in production through the authorized DDL deployment path.
+3. Verify schema agreement and confirm the `source_system` column is present.
+4. Deploy the new application with updated mappings and logic writing `source_system`.
+5. Monitor read/write errors, latency, and null values on legacy records; backfill if required by the business contract.
 
-Trong rolling deployment, một số instance cũ có thể tiếp tục ghi các hàng chưa có `source_system`. Logic mới cần chịu được tình trạng đó cho đến khi tất cả writer đã được nâng cấp và việc chuyển đổi dữ liệu hoàn tất.
+During a rolling deployment, older instances may continue writing rows without `source_system`. New logic must tolerate this until all writers are upgraded and data conversion finishes.
 
-## 5. Ví dụ B: thay đổi partition key phải tạo bảng mới
+## 5. Example B: Changing a Partition Key Requires Creating a New Table
 
-Giả sử màn hình mới yêu cầu xem sự kiện của **một người dùng trong một ngày**, mới nhất trước. Bảng `audit_events_by_tenant_day` có partition key `(tenant_id, event_day)`, nên điều kiện `actor_id` không tự trở thành một đường đọc hiệu quả. Đổi một phương thức repository từ `findRecentByTenant` thành `findByActorId` không sửa được schema.
+Suppose a new screen needs to display events for **a single user on a single day**, newest first. Table `audit_events_by_tenant_day` has partition key `(tenant_id, event_day)`, so filtering on `actor_id` cannot become an efficient read path on its own. Renaming a repository method from `findRecentByTenant` to `findByActorId` does not fix the schema.
 
-Một bảng mới phù hợp hơn:
+A new table is more appropriate:
 
 ```sql
--- Migration V003: tạo bảng read model mới.
+-- Migration V003: create new read-model table.
 CREATE TABLE IF NOT EXISTS audit_events_by_actor_day (
     tenant_id   text,
     actor_id    text,
@@ -157,7 +157,7 @@ CREATE TABLE IF NOT EXISTS audit_events_by_actor_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC);
 ```
 
-Truy vấn phục vụ màn hình:
+Query serving the screen:
 
 ```sql
 SELECT event_id, event_time, event_type
@@ -168,48 +168,48 @@ WHERE tenant_id = ?
 LIMIT 50;
 ```
 
-Bảng mới là **bản sao dữ liệu có chủ đích phục vụ access pattern**, không phải bảng “thay thế tự động” cho bảng cũ. Một sự kiện có thể được lưu vào nhiều bảng để đáp ứng nhiều hướng đọc khác nhau.
+The new table is an **intentional data copy serving an access pattern**, not an "automatic replacement" for the old table. A single event may be stored across multiple tables to serve different read directions.
 
-### 5.1. Lộ trình triển khai bảng mới
+### 5.1. Rollout Roadmap for a New Table
 
 ```mermaid
 flowchart TB
-    A["V003: CREATE TABLE mới"] --> B["Xác minh schema + quyền truy cập"]
-    B --> C["Writer ghi cả read model cũ và mới"]
-    C --> D["Backfill lịch sử theo partition / nguồn dữ liệu"]
-    D --> E["Đối soát số lượng, khóa và dữ liệu mẫu"]
-    E --> F["Shadow read / canary từ bảng mới"]
-    F --> G["Chuyển reader sang bảng mới"]
-    G --> H["Theo dõi lỗi, latency, lag và tính đầy đủ"]
-    H --> I["Loại bỏ phụ thuộc cũ ở release riêng"]
+    A["V003: CREATE new TABLE"] --> B["Verify schema + access permissions"]
+    B --> C["Writer writes to both old and new read models"]
+    C --> D["Backfill history by partition / data source"]
+    D --> E["Reconcile counts, keys, and sample data"]
+    E --> F["Shadow read / canary from new table"]
+    F --> G["Switch readers to new table"]
+    G --> H["Monitor errors, latency, lag, and completeness"]
+    H --> I["Remove old dependencies in a separate release"]
 ```
 
-Chi tiết thực hiện:
+Execution details:
 
-- **Schema trước:** tạo bảng khi vẫn chưa có reader production sử dụng để tránh lỗi bảng không tồn tại trong lúc rolling deploy.
-- **Writer trước reader:** writer mới ghi thêm bảng `audit_events_by_actor_day` để dữ liệu phát sinh trong lúc backfill không bị bỏ sót. Nếu cần một điểm cắt, ghi nhận mốc xử lý có thể kiểm chứng.
-- **Backfill theo nguồn có thể liệt kê:** duyệt các tenant/ngày hoặc nguồn event log đã biết, dùng paging và giới hạn song song; tránh quét tùy ý toàn cluster.
-- **Idempotency:** cùng một sự kiện cần được ghi với cùng khóa và cùng giá trị quy ước khi retry. Nếu có TTL hoặc timestamp ghi, cần cân nhắc tác động của việc backfill lên thời gian sống và thứ tự ghi của dữ liệu.
-- **Đối soát:** kiểm tra tính đầy đủ theo bucket/tenant, khóa biên, sự kiện trùng và khoảng thời gian. Đếm mẫu bằng pipeline/đối soát theo partition thích hợp thay vì bắt một truy vấn `COUNT(*)` trên toàn bảng rất lớn.
-- **Canary:** định tuyến một tỷ lệ nhỏ truy vấn sang bảng mới; so sánh kết quả tương đương khi cả hai bảng có dữ liệu tương ứng và ghi nhận khác biệt được chấp nhận.
-- **Cutover có thể đảo chiều ở tầng đọc:** giữ bảng cũ trong thời gian giám sát để có thể chuyển reader về đường đọc cũ khi cần.
+- **Schema first:** create the table while no production reader uses it yet to avoid missing-table errors during rolling deploys.
+- **Writers before readers:** updated writers also write to `audit_events_by_actor_day` so events occurring during backfill are not missed. If a cutover watermark is needed, record an auditable processing boundary.
+- **Backfill from an enumerable source:** iterate over known tenants/days or an event log source, using paging and bounded concurrency; avoid arbitrary cluster-wide scans.
+- **Idempotency:** the same event must be written with the same keys and canonical values on retries. If TTLs or write timestamps apply, account for how backfill affects data lifetime and write ordering.
+- **Reconciliation:** verify completeness per bucket/tenant, boundary keys, duplicate events, and time ranges. Sample counts via partition-scoped pipelines/reconciliation rather than running a `COUNT(*)` query over an entire huge table.
+- **Canary:** route a small fraction of queries to the new table; compare equivalent results once both tables hold matching data and confirm acceptable differences.
+- **Reversible read cutover:** retain the old table during the observation period so readers can fall back to the old read path if needed.
 
-**Không giả định ghi hai bảng là một transaction quan hệ.** Cassandra có các cơ chế batch và tính nguyên tử theo phạm vi nhất định, nhưng batch nhiều partition không nên được dùng tùy tiện như một “giao dịch toàn năng” hoặc cách tăng tốc bulk write. Hãy có chiến lược retry, reconciliation và xử lý khi chỉ một bảng ghi thành công. Nếu yêu cầu nhất quán rất chặt, cần đánh giá lại thiết kế nghiệp vụ và cách phát sự kiện ở cấp hệ thống.
+**Do not assume writing to two tables is a relational transaction.** Cassandra offers batches and atomicity within specific scopes, yet multi-partition batches must not be used indiscriminately as an "all-powerful transaction" or a bulk-write accelerator. Prepare retry, reconciliation, and partial-failure strategies when only one table write succeeds. If strict consistency is mandatory, re-evaluate the business design and event emission at the system level.
 
-### 5.2. Dữ liệu đang được cập nhật đồng thời
+### 5.2. Data Being Updated Concurrently
 
-Backfill và writer mới có thể chạy song song. Do đó phải xác định rõ:
+Backfill and new writers may run in parallel. Clarify upfront:
 
-- Bản ghi nào được backfill, bản ghi nào do writer mới phụ trách?
-- Một bản ghi xuất hiện ở cả hai luồng có dẫn tới trùng khóa, cập nhật ngược dữ liệu mới hay làm TTL thay đổi không?
-- Nếu sự kiện có thể chỉnh sửa/xóa, nguồn nào quyết định phiên bản mới nhất và tác vụ nào phải phát lại?
-- Khi đối soát, tiêu chí “đủ dữ liệu” là theo số lượng, theo ID, theo hash nội dung hay theo watermark của luồng thay đổi?
+- Which records belong to backfill versus which belong to new writers?
+- Can a record appearing in both streams cause key collisions, overwrite newer data with older state, or reset TTLs?
+- If events can be updated or deleted, which source defines the latest version and which task must replay?
+- During reconciliation, is "data completeness" measured by count, IDs, payload hashes, or stream watermarks?
 
-Cassandra xử lý xung đột ghi dựa trên timestamp của cell và các quy tắc nội bộ; **retry với dữ liệu cũ không mặc nhiên vô hại** nếu timestamp, TTL hoặc thuộc tính bản ghi thay đổi. Một migration backfill cần định nghĩa hành vi cập nhật, không chỉ “đọc bảng A rồi insert bảng B”.
+Cassandra resolves write conflicts using cell timestamps and internal rules; **retrying old data is not inherently harmless** when timestamps, TTLs, or attributes change. A backfill migration must define update semantics, not just "read table A and insert into table B."
 
-## 6. Quy ước migration có phiên bản và có thể kiểm tra
+## 6. Versioned and Verifiable Migration Conventions
 
-Trong production, nên lưu CQL thay đổi cùng mã nguồn dưới dạng các migration **có số phiên bản, thứ tự và lịch sử thực thi**. Các tên sau chỉ là ví dụ tổ chức ý tưởng; không nhất thiết một công cụ cụ thể:
+In production, store CQL changes alongside source code as migrations **with version numbers, strict ordering, and execution history**. The names below are just an organizational example; they do not prescribe a specific tool:
 
 ```text
 migrations/cassandra/
@@ -219,21 +219,21 @@ migrations/cassandra/
   V004__review_retirement_of_old_columns.cql
 ```
 
-Một bản ghi migration nên có:
+A migration record should track:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Phiên bản và tên | Xác định thứ tự, phạm vi và mục tiêu thay đổi |
-| Checksum nội dung | Phát hiện file migration đã được chỉnh sửa sau khi phát hành |
-| Trạng thái thực thi | Biết migration nào đã chạy/chưa chạy/thất bại |
-| Môi trường và keyspace | Tránh chạy nhầm staging lên production hoặc nhầm keyspace |
-| Người/đường triển khai và thời điểm | Phục vụ audit và truy nguyên sự cố |
-| Tiêu chí hậu kiểm | Schema agreement, metadata mong đợi, smoke test và hiệu năng |
-| Phương án ứng phó | Roll-forward, tắt feature, quay reader về đường cũ, khôi phục dữ liệu nếu cần |
+| Version and name | Identify ordering, scope, and goal of the change |
+| Content checksum | Detect whether a migration file was edited after release |
+| Execution status | Know which migrations succeeded, remain pending, or failed |
+| Environment and keyspace | Prevent accidentally running staging scripts on production or the wrong keyspace |
+| Deployer/pipeline and timestamp | Support auditing and incident traceability |
+| Post-check criteria | Schema agreement, expected metadata, smoke tests, and performance |
+| Response plan | Roll-forward, feature disable, revert readers to old path, data recovery if needed |
 
-Khi sử dụng một công cụ migration, cần kiểm tra **mức hỗ trợ Cassandra** và cơ chế phối hợp giữa nhiều instance. Không mặc định mọi công cụ có quy trình `up/down` giống cơ sở dữ liệu SQL đều xử lý DDL Cassandra giống nhau.
+When adopting a migration tool, verify **its Cassandra support** and multi-instance coordination mechanism. Do not assume every tool offering SQL-like `up/down` workflows handles Cassandra DDL identically.
 
-Ví dụ kiểm tra metadata bằng CQL:
+Example of verifying metadata via CQL:
 
 ```sql
 SELECT keyspace_name, table_name, column_name, type, kind
@@ -242,39 +242,39 @@ WHERE keyspace_name = 'audit'
   AND table_name = 'audit_events_by_tenant_day';
 ```
 
-Câu truy vấn này giúp xác minh thông tin một bảng cụ thể sau migration; **không thay thế** việc kiểm tra schema agreement toàn cluster, tính tương thích dữ liệu, hoặc việc thử đọc/ghi ở ứng dụng.
+This query verifies details of a specific table after a migration; **it does not replace** cluster-wide schema agreement checks, data compatibility checks, or application read/write tests.
 
-### Cẩn trọng với câu lệnh `IF NOT EXISTS`
+### Be Careful with `IF NOT EXISTS`
 
-`CREATE TABLE IF NOT EXISTS` hữu ích để tránh một số lỗi khi bảng đã tồn tại, nhưng **không xác minh rằng schema hiện có khớp định nghĩa mới**. Nếu bảng trùng tên nhưng sai partition key hoặc cột, lệnh này có thể không làm gì trong khi ứng dụng vẫn lỗi. Migration cần có bước kiểm tra cấu trúc, không chỉ dựa vào việc DDL trả kết quả thành công.
+`CREATE TABLE IF NOT EXISTS` helps avoid errors when a table already exists, yet **does not verify that the existing schema matches the new definition**. If an existing table shares the name with a different partition key or column set, this statement does nothing while the application continues failing. Migrations need structural verification rather than trusting a successful DDL status.
 
-Tương tự, một migration đã ghi “thành công” trong bảng theo dõi nhưng schema thực tế khác mong đợi phải được coi là **schema drift**, cần điều tra trước khi triển khai tiếp.
+Similarly, a migration recorded as "succeeded" in a tracking table while the physical schema differs from expectations must be treated as **schema drift** and investigated before continuing.
 
-## 7. Schema agreement và thứ tự chạy DDL
+## 7. Schema Agreement and DDL Execution Order
 
-Cassandra là hệ thống phân tán: metadata schema được phổ biến giữa các node theo cơ chế cluster. Sau một `CREATE TABLE` hoặc `ALTER TABLE`, không nên lập tức triển khai tất cả reader đang yêu cầu schema mới mà không kiểm tra cluster đã nhất quán về schema.
+Cassandra is distributed: schema metadata propagates across nodes via cluster mechanisms. After a `CREATE TABLE` or `ALTER TABLE`, do not immediately roll out all readers requiring the new schema without checking cluster schema consensus.
 
-Một quy trình vận hành hợp lý:
+A sound operational workflow:
 
-1. **Chỉ định một đường thực thi migration** cho cùng keyspace/cluster. Tránh nhiều instance ứng dụng đồng thời chạy DDL trong lúc startup.
-2. **Chạy từng migration theo thứ tự** có ghi nhận lịch sử và điều kiện đầu vào.
-3. **Chờ xác nhận schema agreement** bằng công cụ/driver phù hợp với phiên bản Cassandra và trạng thái cluster.
-4. **Kiểm tra metadata thực tế**: tên bảng, kiểu cột, partition key, clustering columns và table options có đúng yêu cầu.
-5. **Smoke test truy vấn** bằng phân vùng thử nghiệm và quyền tương ứng của ứng dụng, rồi mới cho reader mới hoạt động.
-6. **Dừng phát hành khi không đạt** hoặc khi có node không sẵn sàng; điều tra thay vì nối tiếp một loạt DDL chưa được xác nhận.
+1. **Designate a single migration execution path** per keyspace/cluster. Avoid multiple app instances running DDL concurrently at startup.
+2. **Execute migrations sequentially** with history tracking and preconditions.
+3. **Wait for schema agreement confirmation** using tools/drivers suited to your Cassandra version and cluster state.
+4. **Verify actual metadata**: table names, column types, partition keys, clustering columns, and table options match requirements.
+5. **Smoke-test queries** using a test partition and the application's actual privileges before enabling new readers.
+6. **Halt the rollout on failure** or when nodes are unavailable; investigate rather than piling unverified DDL on top.
 
-Schema agreement chỉ chứng minh các node có cùng cách hiểu metadata trong điều kiện được kiểm tra. Nó **không chứng minh dữ liệu đã được backfill**, query contract mới đúng, hay hiệu năng đã đạt SLA.
+Schema agreement proves only that nodes share the same metadata view under the checked conditions. It **does not prove data is backfilled**, the new query contract is valid, or performance meets SLA.
 
-Nếu cụm có nhiều data center, cần xem xét trạng thái các node/data center có tham gia phục vụ ứng dụng. Thời gian phát tán schema và khả năng truy cập qua mạng có thể khác nhau; không dựa vào một con số chờ cố định như “sleep 5 giây” để kết luận migration thành công.
+In multi-datacenter clusters, examine the state of nodes/datacenters serving the application. Propagation times and network reachability can vary; never rely on an arbitrary fixed wait such as "sleep 5 seconds" to declare a migration successful.
 
-## 8. Spring Data Cassandra: tách quản lý schema khỏi startup ứng dụng
+## 8. Spring Data Cassandra: Decoupling Schema Management from Application Startup
 
-Spring Data Cassandra có cơ chế `schema-action` để hỗ trợ tạo/điều chỉnh schema theo cấu hình và phiên bản framework. Những hành động mang ý nghĩa **recreate** hoặc loại bỏ schema có thể phù hợp với môi trường thử nghiệm nhưng rất nguy hiểm nếu vô tình áp dụng cho production.
+Spring Data Cassandra provides `schema-action` options to assist with creating/adjusting schemas depending on configuration and framework version. Actions meaning **recreate** or schema removal may fit test environments, yet are dangerous if accidentally enabled in production.
 
-Với ứng dụng **Spring Boot 3.x** sử dụng namespace cấu hình `spring.cassandra`, chính sách production thường là để ứng dụng **không tự thao tác DDL**:
+In **Spring Boot 3.x** applications using the `spring.cassandra` namespace, production policy is typically to prevent the application from running DDL itself:
 
 ```yaml
-# application-prod.yml — minh họa
+# application-prod.yml — illustrative
 spring:
   cassandra:
     contact-points: cassandra.internal.example
@@ -283,159 +283,159 @@ spring:
     schema-action: none
 ```
 
-Tên property và các giá trị `schema-action` cần được đối chiếu **đúng phiên bản Spring Boot/Spring Data Cassandra** đang dùng; các phiên bản cũ có thể sử dụng namespace khác như `spring.data.cassandra.*`. Các địa chỉ và keyspace trong ví dụ chỉ mang tính minh họa.
+Exact property names and `schema-action` values must be checked against **the specific Spring Boot / Spring Data Cassandra version** in use; older versions may use another namespace such as `spring.data.cassandra.*`. Addresses and keyspaces here are illustrative only.
 
-Ý nghĩa quan trọng nhất: **ứng dụng chạy production chỉ ánh xạ và truy vấn schema đã được triển khai bởi migration có kiểm soát**. Không để việc restart một pod hoặc scale-out service trở thành thao tác tạo/xóa bảng.
+The key takeaway: **production applications only map and query schemas already deployed by controlled migrations**. Never let pod restarts or service scale-outs trigger table creation or deletion.
 
-Nếu dự án cấu hình Spring Data Cassandra thủ công bằng `AbstractCassandraConfiguration`, cần kiểm tra phần cấu hình schema action tương ứng của phiên bản đang dùng và bảo đảm chính sách production cũng vô hiệu hóa tự động tạo/phá schema. Đừng giả định property Boot vẫn có tác dụng nếu ứng dụng đã thay thế auto-configuration.
+If your project configures Spring Data Cassandra manually via `AbstractCassandraConfiguration`, check the schema-action method for your version and ensure production policy disables automatic schema creation/destruction as well. Do not assume Boot properties remain active if custom configuration overrides auto-configuration.
 
-### Vì sao không nên cho tất cả instance chạy migration khi khởi động?
+### Why Shouldn't Every Instance Run Migrations on Startup?
 
-Khi hệ thống có nhiều replica ứng dụng:
+When a system runs multiple application replicas:
 
-- Nhiều instance có thể đồng thời thử cùng một DDL, tranh chấp thứ tự và tạo lỗi khởi động khó phân tích.
-- Một instance mới có thể triển khai schema mà phiên bản cũ chưa tương thích.
-- Khởi động lại do health check hoặc auto-scaling trở thành tác nhân thay đổi production không dự kiến.
-- Tài khoản ứng dụng phải có thêm quyền DDL; điều này mở rộng phạm vi tác động nếu cấu hình hoặc mã lỗi.
+- Multiple instances may attempt the same DDL concurrently, racing on order and causing hard-to-diagnose startup failures.
+- A new instance could deploy a schema incompatible with older running instances.
+- Health-check restarts or autoscaling become unplanned triggers for production schema changes.
+- The application account must hold DDL privileges, expanding the blast radius of misconfigurations or bugs.
 
-Tách **migration job** khỏi **application runtime**, chỉ cho migration job quyền DDL cần thiết và cho runtime quyền đọc/ghi phù hợp. Việc thay đổi quyền phải được điều chỉnh theo phương thức xác thực/phân quyền mà cluster đang dùng.
+Separate the **migration job** from **application runtime**, granting required DDL privileges only to the migration job and appropriate read/write privileges to runtime. Adjust privilege separation according to your cluster's authentication/authorization setup.
 
-## 9. Ma trận tương thích giữa schema và ứng dụng
+## 9. Compatibility Matrix Between Schema and Application
 
-Với migration thêm cột `source_system`, hãy nhìn vào khả năng đồng tồn tại:
+For the migration adding `source_system`, examine coexistence states:
 
-| Schema | Ứng dụng cũ | Ứng dụng mới dùng cột mới | Đánh giá |
+| Schema | Old Application | New App Using New Column | Assessment |
 | --- | --- | --- | --- |
-| V1: chưa có cột | Thường hoạt động | Có thể lỗi khi CQL tham chiếu cột chưa tồn tại | Chưa phát hành reader mới |
-| V2: đã thêm cột | Thường tiếp tục hoạt động | Hoạt động nếu mapping và truy vấn đúng | Giai đoạn rolling deploy mong muốn |
-| V2, dữ liệu cũ chưa backfill | Đọc dữ liệu cũ bình thường | Phải xử lý `source_system = null` | Cần tương thích dữ liệu |
-| V2, dữ liệu đã backfill | Hoạt động nếu vẫn dùng cột cũ | Có thể dùng dữ liệu mới đầy đủ hơn | Chỉ khẳng định sau khi đối soát |
+| V1: column absent | Normally works | Can fail when CQL references missing column | Do not release new reader yet |
+| V2: column added | Continues working normally | Works if mapping and queries are valid | Desired rolling-deploy window |
+| V2, legacy data unbackfilled | Reads old data normally | Must handle `source_system = null` | Data compatibility required |
+| V2, data backfilled | Works if still using old columns | Can utilize fuller new data | Confirm only after reconciliation |
 
-Trong trường hợp tạo bảng mới, ma trận còn phải xét **writer và reader** độc lập: reader mới không được yêu cầu dữ liệu lịch sử đầy đủ khi backfill chưa xong, trừ khi API chấp nhận dữ liệu thiếu tạm thời và có cách truyền đạt rõ ràng.
+When creating a new table, the matrix must also consider **writers and readers** independently: new readers must not expect full historical data before backfill finishes, unless the API tolerates temporarily incomplete data and communicates it clearly.
 
-### Feature flag và khả năng đảo chiều
+### Feature Flags and Reversibility
 
-Một feature flag có thể tách ba thao tác: bật writer cho bảng mới, bật backfill/đối soát, và bật reader mới. Khi xảy ra lỗi, có thể **đưa reader về bảng cũ** mà không cần xóa bảng mới ngay. Hãy giữ khả năng tương thích cho cả mã cũ lẫn mã mới trong thời gian đủ để rollout/rollback ở tầng ứng dụng.
+A feature flag can decouple three operations: enabling writers for the new table, running backfill/reconciliation, and enabling new readers. On errors, you can **revert readers to the old table** without immediately dropping the new table. Maintain compatibility for both old and new code long enough to support application-level rollouts and rollbacks.
 
-Rollback **schema** không đơn giản như rollback code. Đặc biệt, `DROP TABLE`, `DROP COLUMN` hoặc thay đổi có mất dữ liệu không nhất thiết đảo ngược được; nếu cần khôi phục, phải có snapshot/backup và quy trình phục hồi được thử nghiệm trước.
+Rolling back a **schema** is rarely as simple as rolling back code. In particular, `DROP TABLE`, `DROP COLUMN`, or data-losing changes are not trivially reversible; recovery requires pre-tested snapshots/backups and restore procedures.
 
-## 10. Dữ liệu, TTL và hiệu năng khi migration
+## 10. Data, TTLs, and Performance During Migrations
 
-Migration schema bản thân thường là thay đổi metadata, nhưng **backfill, ghi song song và đọc đối soát** có thể tạo tải lớn hơn nhiều so với câu DDL. Với Cassandra, cần tính toán theo partition chứ không chỉ theo số hàng toàn bảng.
+Schema migrations themselves are usually metadata changes, yet **backfills, dual-writes, and reconciliation reads** generate far more load than the DDL statement. In Cassandra, budget by partition rather than solely by total table row count.
 
-### 10.1. Ngân sách tải cho backfill
+### 10.1. Backfill Load Budgeting
 
-Giả sử có 40 triệu sự kiện cần copy sang bảng mới; mỗi sự kiện trung bình 1 KiB và quá trình backfill được giới hạn 500 hàng/giây:
+Suppose 40 million events must be copied to a new table; each event averages 1 KiB, and backfill is throttled to 500 rows/second:
 
 \[
-\text{Thời gian lý thuyết} = \frac{40{,}000{,}000}{500}
-= 80{,}000 \text{ giây} \approx 22{,}2 \text{ giờ}
+\text{Theoretical duration} = \frac{40{,}000{,}000}{500}
+= 80{,}000 \text{ seconds} \approx 22.2 \text{ hours}
 \]
 
-Đó chỉ là ước tính lý thuyết chưa tính network, số replica, retry, compaction, tombstone, thời gian quét nguồn và các thời điểm giảm tốc để bảo vệ traffic sản phẩm. Nếu giảm ngân sách xuống 100 hàng/giây để bảo vệ production, thời gian sẽ tăng lên khoảng 111 giờ. Vì vậy backfill cần checkpoint, resume và rate limit, không nên thiết kế như một lệnh chạy một lần không thể tiếp tục.
+This is only a theoretical estimate excluding network overhead, replica count, retries, compaction, tombstones, source scan time, and throttling windows to protect production traffic. Lowering the budget to 100 rows/second to protect production raises duration to roughly 111 hours. Therefore, backfills need checkpoints, resumability, and rate limits—never design them as a single unresumable one-off command.
 
-Các chỉ số cần quan sát: số partition đã xử lý, số hàng ghi thành công/thất bại, backlog, độ trễ p95/p99 của truy vấn sản phẩm, timeout, CPU/IO node, compaction, tombstone và tốc độ xử lý thực tế.
+Metrics to monitor: processed partitions, succeeded/failed row writes, backlog, production p95/p99 query latency, timeouts, node CPU/IO, compaction, tombstones, and actual throughput.
 
-### 10.2. Bảo toàn semantics của dữ liệu
+### 10.2. Preserving Data Semantics
 
-Khi copy dữ liệu từ bảng cũ sang bảng mới:
+When copying data from an old table to a new table:
 
-- **TTL:** nếu dữ liệu cũ còn 10 ngày trước khi hết hạn, ghi lại với TTL mới 90 ngày có thể vô tình kéo dài vòng đời. Cần xác định chính sách dùng TTL còn lại hay TTL mới, phù hợp quy định lưu trữ.
-- **Timestamp và xung đột ghi:** dữ liệu có thể thay đổi trong lúc copy. Nếu cần, bảo toàn version/timestamp có chủ đích để dữ liệu cũ không ghi đè dữ liệu mới.
-- **Delete/tombstone:** bản ghi đã xóa hoặc hết hạn không được “sống lại” do backfill trễ; cần xử lý dòng xóa và quy tắc đồng bộ.
-- **Partition key:** bảng mới có khóa khác, nên chiến lược liệt kê và đọc partition nguồn phải thực tế, tránh fan-out không kiểm soát.
-- **Consistency:** mức consistency của backfill và reader cần được chọn theo mục tiêu độ chính xác, khả năng chịu lỗi và topology; `LOCAL_QUORUM` hay `LOCAL_ONE` đều không tự tạo transaction xuyên hai bảng.
+- **TTL:** if legacy data has 10 days remaining before expiration, rewriting it with a fresh 90-day TTL inadvertently extends its lifetime. Decide whether to preserve remaining TTL or apply a new policy compliant with retention rules.
+- **Timestamps and write conflicts:** data may change during copying. Where necessary, intentionally preserve versions/timestamps so stale backfill data does not overwrite newer updates.
+- **Deletes/tombstones:** deleted or expired records must not "resurrect" due to delayed backfill; handle deletions and synchronization rules explicitly.
+- **Partition keys:** the new table has a different key, so source partition enumeration and reading must be practical and avoid uncontrolled fan-out.
+- **Consistency:** choose backfill and reader consistency levels for accuracy targets, fault tolerance, and topology; neither `LOCAL_QUORUM` nor `LOCAL_ONE` creates a cross-table transaction.
 
-Lỗi được chấp nhận và retry phải có giới hạn, có checkpoint và có cách đối soát cuối cùng. Một migration chỉ “chạy hết vòng lặp” nhưng bỏ qua lỗi ghi hoặc sai TTL chưa thể được coi là hoàn tất.
+Bounded error tolerance, finite retries, checkpoints, and final reconciliation are essential. A migration that merely "finishes the loop" while ignoring write failures or corrupting TTLs is not complete.
 
-## 11. Rủi ro của thay đổi destructive và cách loại bỏ an toàn
+## 11. Risks of Destructive Changes and How to Retire Safely
 
-Một thay đổi như `DROP TABLE audit_events_by_tenant_day` có thể xóa đường đọc và dữ liệu đang được nhiều phiên bản ứng dụng sử dụng. `ALTER TABLE ... DROP legacy_column` cũng có thể gây lỗi với reader cũ và làm mất dữ liệu cột. Đây là thay đổi **destructive**, không nên kết hợp trong cùng lượt triển khai với thay đổi đường đọc mới.
+A change like `DROP TABLE audit_events_by_tenant_day` can destroy read paths and data still used by multiple application versions. `ALTER TABLE ... DROP legacy_column` can likewise break older readers and erase column data. These are **destructive** changes and must never be combined into the same rollout as new read-path changes.
 
-Trước khi loại bỏ một bảng/cột:
+Before removing a table or column:
 
-1. Xác nhận **không còn** bất kỳ reader, writer, job báo cáo, job backfill, service cũ hoặc script vận hành nào phụ thuộc.
-2. Quan sát traffic thực tế trong khoảng thời gian đủ dài, bao gồm job chạy theo ngày/tuần/tháng.
-3. Đã chuyển mọi dữ liệu cần giữ và đối soát kết quả, tuân thủ chính sách retention và yêu cầu audit.
-4. Có backup/snapshot và tài liệu phục hồi phù hợp với khả năng của cluster, đã thử trên môi trường tương đương.
-5. Có bản phát hành hoặc migration riêng, review/approval đúng quy trình, và thông báo ảnh hưởng tới các nhóm sử dụng.
+1. Confirm **zero** remaining dependencies across readers, writers, reporting jobs, backfill jobs, legacy services, or operational scripts.
+2. Observe real traffic over a sufficiently long window, including daily, weekly, and monthly batch cycles.
+3. Migrate and reconcile all data that must be retained, adhering to retention policies and audit requirements.
+4. Hold backups/snapshots and recovery runbooks matching cluster capabilities, verified on an equivalent environment.
+5. Execute in a dedicated release or migration with proper review/approval and notice to consuming teams.
 
-Sau khi đã loại bỏ schema, **không coi việc tạo lại bảng cùng tên là khôi phục dữ liệu**. `CREATE TABLE` chỉ tạo cấu trúc mới; dữ liệu đã bị xóa cần được phục hồi từ nguồn đáng tin cậy nếu còn khả năng.
+Once a schema object is dropped, **never equate recreating a table of the same name with data recovery**. `CREATE TABLE` builds only an empty structure; deleted data must be restored from a trusted source if still possible.
 
-## 12. Quy trình triển khai production có thể áp dụng
+## 12. Applicable Production Deployment Workflow
 
-Quy trình sau minh họa một thay đổi schema phục vụ tính năng mới:
+The following workflow illustrates a schema change for a new feature:
 
-| Bước | Thao tác | Điều kiện để tiếp tục |
+| Step | Action | Gate to Proceed |
 | --- | --- | --- |
-| 1. Phân tích | Chốt truy vấn, khóa, schema cũ/mới, khả năng tương thích và rủi ro | Review thông qua, có kế hoạch dữ liệu |
-| 2. Tạo migration | CQL có version, hậu kiểm metadata, checksum và lịch sử | CI kiểm tra định dạng và thứ tự version |
-| 3. Staging | Chạy migration trên dữ liệu đại diện; kiểm thử bản cũ/mới và rollback ứng dụng | CQL đúng, ứng dụng tương thích, tải chấp nhận được |
-| 4. Chuẩn bị production | Chọn cửa sổ thay đổi, backup/snapshot cần thiết, giới hạn quyền DDL | Đủ quyền và năng lực phục hồi |
-| 5. Expand | Chạy CQL tạo bảng/cột mới, chờ schema agreement, smoke test | Metadata đúng và các node liên quan thống nhất |
-| 6. Migrate | Triển khai writer mới, backfill có rate limit, checkpoint, đối soát | Dữ liệu đạt tiêu chí đầy đủ/đúng |
-| 7. Cutover | Canary và tăng dần reader mới dưới feature flag | Không tăng lỗi/latency, kết quả nhất quán với hợp đồng |
-| 8. Theo dõi | Quan sát nhiều chu kỳ tải, rollback reader khi cần | Đạt tiêu chí vận hành đã định |
-| 9. Contract | Ngừng phụ thuộc và xóa cấu trúc cũ ở release riêng nếu được duyệt | Không còn consumer, đáp ứng retention/audit |
+| 1. Analyze | Finalize queries, keys, old/new schema, compatibility, and risks | Review approved; data plan ready |
+| 2. Author migration | Versioned CQL, metadata post-checks, checksum, and history | CI validates format and version order |
+| 3. Staging | Run migration on representative data; test old/new apps and app rollback | Valid CQL, compatible apps, acceptable load |
+| 4. Prepare production | Schedule change window, take required backup/snapshot, scope DDL rights | Permissions and recovery capability ready |
+| 5. Expand | Run CQL creating new tables/columns, wait for schema agreement, smoke test | Metadata valid and relevant nodes agree |
+| 6. Migrate | Deploy new writers, run rate-limited, checkpointed backfill, reconcile | Data meets completeness/accuracy criteria |
+| 7. Cutover | Canary and gradually ramp new readers under feature flags | No error/latency spikes; results match contract |
+| 8. Monitor | Observe multiple traffic cycles; roll back readers if needed | Operational criteria met |
+| 9. Contract | Remove dependency and drop old structure in a separate release if approved | Zero consumers left; retention/audit satisfied |
 
-Khi một bước chưa đạt tiêu chí, **dừng bước sau**. Ví dụ, backfill chưa đạt 100% trong phạm vi yêu cầu thì không nên bật toàn bộ reader đang kỳ vọng dữ liệu đầy đủ, dù bảng mới đã tồn tại và repository mới đã khởi tạo được.
+When any step fails its gate, **halt subsequent steps**. For example, if backfill has not reached 100% within the required scope, do not switch all readers expecting complete data, even if the new table exists and the new repository starts up cleanly.
 
-## 13. Kiểm tra, phát hiện schema drift và xử lý sự cố
+## 13. Auditing, Detecting Schema Drift, and Incident Response
 
-**Schema drift** xảy ra khi schema production khác schema mong đợi từ lịch sử migration: có người sửa tay, migration thất bại một phần, cấu hình môi trường khác nhau, hoặc thay đổi không được ghi nhận.
+**Schema drift** occurs when the production schema diverges from what migration history expects: manual edits, partially failed migrations, environment config differences, or unrecorded changes.
 
-Để phát hiện sớm:
+To detect drift early:
 
-- Lưu và đối chiếu metadata schema thực tế với cấu trúc đã được review, gồm partition key, clustering order, cột và table options liên quan.
-- Kiểm tra các migration theo thứ tự, checksum và môi trường/keyspace thực thi.
-- Theo dõi log schema change, lỗi chuẩn bị statement, lỗi `Undefined column` / `unconfigured table` và lỗi mapping ở ứng dụng.
-- Sau mỗi thay đổi schema, chạy smoke test đúng query contract, không chỉ thử kết nối `CqlSession`.
-- Khi phát hiện drift, dừng các migration kế tiếp và xác định chính xác trạng thái cluster trước khi sửa.
+- Store and compare actual schema metadata against reviewed definitions, including partition keys, clustering order, columns, and relevant table options.
+- Verify migration ordering, checksums, and target environment/keyspace.
+- Monitor schema-change logs, statement preparation errors, `Undefined column` / `unconfigured table` errors, and application mapping failures.
+- After every schema change, run smoke tests matching real query contracts, not just `CqlSession` connectivity checks.
+- Upon detecting drift, pause subsequent migrations and determine exact cluster state before taking corrective action.
 
-Nếu rollout mới gây lỗi, một thứ tự ứng phó hợp lý là:
+If a new rollout triggers errors, a sound incident response order is:
 
-1. Tắt feature flag hoặc chuyển reader về đường đọc cũ còn hoạt động.
-2. Giảm/tạm dừng backfill hoặc dual-write gây tải vượt ngân sách.
-3. Kiểm tra schema agreement, metadata, quyền truy cập, app version và lỗi CQL cụ thể.
-4. Đưa ra migration **roll-forward** hoặc triển khai lại bản ứng dụng tương thích, tránh vội vàng `DROP` cấu trúc mới.
-5. Chỉ kích hoạt trở lại khi đã xác nhận dữ liệu, tải và truy vấn đạt điều kiện.
+1. Disable the feature flag or revert readers to the still-working old read path.
+2. Throttle or pause backfills or dual-writes exceeding load budgets.
+3. Inspect schema agreement, metadata, permissions, app versions, and exact CQL errors.
+4. Apply a **roll-forward** migration or redeploy a compatible application version; avoid hastily `DROP`ping new structures.
+5. Re-enable only once data, load, and queries satisfy readiness criteria.
 
-Khả năng rollback ở tầng ứng dụng được thiết kế tốt thường đáng tin cậy hơn việc thử “undo” một thay đổi DDL đã làm mất dữ liệu.
+Well-designed application-level rollback is usually far more reliable than trying to "undo" a data-destroying DDL change.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm tốt hơn |
+| Mistake | Why It Is Dangerous | Better Practice |
 | --- | --- | --- |
-| Cho mọi pod chạy tự động tạo/recreate schema khi khởi động | DDL cạnh tranh, nguy cơ xóa bảng, phiên bản lệch nhau | Migration job tách riêng; schema action production an toàn |
-| Sửa `@Table` và deploy như thể bảng tự đổi | Mapping Java và schema thực tế có thể không khớp | Review migration CQL trước khi dùng entity/repository mới |
-| `CREATE TABLE IF NOT EXISTS` rồi kết luận schema đúng | Bảng cũ cùng tên có thể có khóa/cột khác | Đối chiếu metadata mong đợi |
-| Đổi partition key ngay trong bảng đang dùng | Đường đọc và cách phân bố dữ liệu thay đổi căn bản | Tạo bảng mới, đồng bộ và chuyển dần |
-| Mở reader mới trước khi backfill | Thiếu dữ liệu lịch sử hoặc lỗi bảng chưa có | Expand → write/backfill → verify → read cutover |
-| Chạy backfill không throttle | Tăng timeout và latency của traffic sản phẩm | Rate limit, checkpoint, khả năng pause/resume |
-| Dùng `COUNT(*)` toàn bảng để đối soát mọi migration lớn | Có thể tạo truy vấn quét dữ liệu tốn kém | Đối soát theo partition/bucket, pipeline thống kê hoặc sampling có mục tiêu |
-| Xóa cột/bảng ngay sau deploy | Instance cũ và job định kỳ còn phụ thuộc | Ngừng sử dụng trước, giữ thời gian quan sát, contract riêng |
-| Coi schema agreement là hoàn tất migration | Schema đồng bộ không bảo đảm dữ liệu và hiệu năng | Kiểm tra cả dữ liệu, reader/writer và SLA |
+| Letting every pod auto-create/recreate schema on startup | DDL contention, table-drop risk, version skew | Separate migration job; safe production schema action |
+| Editing `@Table` and deploying as if the table auto-updates | Java mappings and actual schema can mismatch | Review CQL migrations before using new entities/repositories |
+| Running `CREATE TABLE IF NOT EXISTS` and assuming schema is valid | An existing table with the same name may have different keys/columns | Reconcile against expected metadata |
+| Changing partition key in place on a live table | Read paths and data distribution change fundamentally | Create a new table, sync, and migrate gradually |
+| Enabling new readers before backfill | Missing historical data or missing-table errors | Expand → write/backfill → verify → read cutover |
+| Running unthrottled backfills | Spikes production timeouts and latency | Rate-limit, checkpoint, and support pause/resume |
+| Using full-table `COUNT(*)` to reconcile every large migration | Triggers expensive full-data scans | Reconcile by partition/bucket, analytics pipelines, or targeted sampling |
+| Dropping columns/tables right after deployment | Older instances and periodic jobs still depend on them | Stop usage first, observe, and contract separately |
+| Treating schema agreement as migration completion | Synchronized schema does not guarantee data or performance | Verify data, readers/writers, and SLAs too |
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-**Tình huống 1 — Thêm trường bắt buộc mới.** Một màn hình cần `source_system` cho mọi sự kiện, nhưng bảng production chứa dữ liệu 2 năm và đang phục vụ hàng nghìn request/giây. Có nên thêm cột rồi lập tức đổi API để từ chối mọi hàng có giá trị null?
+**Scenario 1 — Adding a new required field.** A screen requires `source_system` on every event, while the production table holds 2 years of data serving thousands of requests/second. Should you add the column and immediately update the API to reject any row with null?
 
-**Gợi ý:** Không. Đầu tiên mở rộng schema, cập nhật writer, xác định quy tắc dữ liệu lịch sử và backfill có kiểm soát; chỉ nâng điều kiện bắt buộc khi đã xác minh dữ liệu và tương thích trong quá trình rolling deploy.
+**Hint:** No. Expand the schema first, update writers, define historical data rules, and run a controlled backfill; enforce mandatory validation only after verifying data and compatibility across rolling deployments.
 
-**Tình huống 2 — Truy vấn theo actor.** Repository mới có method `findByActorId` nhưng bảng cũ được phân vùng theo `tenant_id, event_day`. Có nên dùng `ALLOW FILTERING` để phát hành ngay?
+**Scenario 2 — Querying by actor.** A new repository adds `findByActorId`, while the existing table is partitioned by `(tenant_id, event_day)`. Should you enable `ALLOW FILTERING` to ship immediately?
 
-**Gợi ý:** Trước hết xây bảng đọc theo `tenant_id, actor_id, event_day`, tạo migration, thiết lập writer/backfill và đo tải. `ALLOW FILTERING` không tự biến truy vấn thiếu partition key phù hợp thành đường đọc có chi phí dự đoán được.
+**Hint:** First build a read table keyed by `(tenant_id, actor_id, event_day)`, create the migration, set up writers/backfill, and load-test. `ALLOW FILTERING` does not turn a query missing an appropriate partition key into a path with predictable cost.
 
-**Tình huống 3 — Deploy đa instance.** Mỗi instance được cấu hình tự tạo bảng khi khởi động. Một instance mới deploy trong lúc nhiều instance cũ vẫn xử lý request. Bạn sẽ thay đổi quy trình thế nào?
+**Scenario 3 — Multi-instance deployment.** Each instance is configured to create tables at startup. A new instance deploys while older instances still serve requests. How would you change this workflow?
 
-**Gợi ý:** Chuyển DDL sang migration job được kiểm soát, không cho mỗi instance chạy schema change; đợi schema agreement và kiểm tra tương thích trước khi rollout ứng dụng. Giữ đủ khả năng phục vụ của phiên bản cũ trong giai đoạn chuyển tiếp.
+**Hint:** Move DDL into a controlled migration job instead of letting each instance run schema changes; wait for schema agreement and verify compatibility before rolling out the application. Keep older versions fully functional during the transition.
 
-**Tình huống 4 — Rollback.** Đã chạy `DROP TABLE` khi phát hành nhưng phát hiện một job cuối tháng vẫn cần dữ liệu. Redeploy code cũ có giải quyết được không?
+**Scenario 4 — Rollback.** Ran `DROP TABLE` during a release, then discovered an end-of-month batch job still needed that data. Will redeploying old code solve this?
 
-**Gợi ý:** Không tự khôi phục dữ liệu đã mất. Cần kế hoạch phục hồi từ nguồn/backup thích hợp nếu có và phải xử lý sự cố vận hành; lần sau cần kiểm kê consumer định kỳ, giai đoạn contract riêng và bản phục hồi được kiểm thử.
+**Hint:** It will not restore lost data. You need a recovery plan from appropriate sources/backups if available and must handle it as an operational incident; next time, inventory consumers periodically, run a separate contract phase, and test restores beforehand.
 
-## Kết luận
+## Conclusion
 
-Quản lý thay đổi lược đồ Cassandra trong **production** là công việc kết hợp giữa thiết kế dữ liệu, điều phối phiên bản ứng dụng và vận hành cluster. `@Table` và repository mô tả cách Spring Data Cassandra sử dụng bảng; migration CQL quyết định bảng tồn tại và biến đổi như thế nào. Cần ưu tiên thay đổi **có thể tương thích ngược**, chạy DDL riêng với startup ứng dụng, kiểm tra schema agreement, dùng backfill có giới hạn tải, đối soát dữ liệu và giữ khả năng chuyển reader về đường cũ.
+Managing Cassandra schema changes in **production** combines data modeling, application version coordination, and cluster operations. `@Table` and repositories describe how Spring Data Cassandra uses tables; CQL migrations determine how tables exist and evolve. Prioritize **backward-compatible** changes, run DDL separately from application startup, verify schema agreement, run rate-limited backfills, reconcile data, and preserve the ability to revert readers to older paths.
 
-Nguyên tắc thực hành: **thiết kế query contract trước → viết migration có phiên bản → mở rộng schema → triển khai code tương thích → chuyển dữ liệu và kiểm chứng → chỉ loại bỏ schema cũ khi mọi consumer đã ngừng dùng**. Quy trình đó giúp Spring Data Cassandra tiếp tục truy vấn đúng partition key và đạt yêu cầu về tính sẵn sàng, tính nhất quán và hiệu năng trong môi trường phân tán.
+Practical rule: **design the query contract first → author versioned migrations → expand schema → deploy compatible code → migrate and verify data → remove old schemas only once all consumers have stopped using them**. This keeps Spring Data Cassandra querying the right partition keys while meeting availability, consistency, and performance requirements in distributed environments.

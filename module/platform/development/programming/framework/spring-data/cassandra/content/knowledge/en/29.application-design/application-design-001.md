@@ -1,21 +1,21 @@
-# Phân chia Controller, Service, Repository và lớp chuyển đổi DTO
+# Separating Controller, Service, Repository, and DTO Mapper Layers
 
-Khi phát triển ứng dụng Java với **Spring Data Cassandra**, việc gọi `repository.save(entity)` từ một REST Controller có vẻ ngắn gọn. Nhưng cách viết này nhanh chóng gây khó khăn khi hệ thống phải xác thực tenant, tính partition key, kiểm soát dữ liệu đầu vào, chọn consistency level, xử lý retry hoặc thay đổi hợp đồng API mà không làm hỏng schema Cassandra.
+When developing Java applications with **Spring Data Cassandra**, calling `repository.save(entity)` directly from a REST Controller may look concise. However, this approach quickly becomes problematic when the system must authenticate tenants, compute partition keys, validate input data, choose consistency levels, handle retries, or evolve the API contract without breaking the Cassandra schema.
 
-Một cách tổ chức có trách nhiệm rõ ràng là **Controller → Service → Repository**, với **lớp chuyển đổi DTO (Mapper)** nằm ở biên giữa HTTP và mô hình ứng dụng. Controller xử lý giao thức web; Service giữ quy tắc nghiệp vụ và điều phối; Repository truy cập dữ liệu theo khóa và câu truy vấn; Mapper chuyển cấu trúc dữ liệu giữa các lớp. Riêng Cassandra, ranh giới này phải bảo vệ những quyết định về **partition key, clustering key, denormalization, consistency và paging** thay vì che giấu chúng sau các phương thức CRUD chung chung.
+A well-defined separation of responsibilities is **Controller → Service → Repository**, with a **DTO Mapper layer** sitting at the boundary between HTTP and the application model. The Controller handles the web protocol; the Service holds business rules and orchestration; the Repository accesses data by keys and queries; the Mapper transforms data structures across layers. Specifically for Cassandra, this boundary must protect decisions around **partition keys, clustering keys, denormalization, consistency, and paging** rather than hiding them behind generic CRUD methods.
 
-Bài thuộc chương **Thiết kế ứng dụng** của module **SPRING_DATA_CASSANDRA**. Chúng ta xây dựng một API lưu và đọc **sự kiện của tenant theo ngày**, sử dụng entity mapping, `CassandraRepository`, DTO, Service, Controller và các thành phần mở rộng như `CassandraTemplate`/`CqlSession` khi cần. Ví dụ định hướng Spring Boot 3.x, Java 17+ và Spring Data Cassandra 4.x; cần đối chiếu phiên bản dependency và hoàn thiện import/boilerplate phù hợp dự án thật.
+This lesson belongs to the **Application Design** chapter of the **SPRING_DATA_CASSANDRA** module. We will build an API to store and read **tenant events by day**, using entity mapping, `CassandraRepository`, DTOs, Service, Controller, and extension components such as `CassandraTemplate`/`CqlSession` when needed. Examples target Spring Boot 3.x, Java 17+, and Spring Data Cassandra 4.x; verify dependency versions and add imports/boilerplate appropriate for a real project.
 
-## 1. Bốn trách nhiệm không nên trộn
+## 1. Four Responsibilities That Should Not Be Mixed
 
-| Thành phần | Nên chịu trách nhiệm | Không nên chịu trách nhiệm |
+| Component | Should Be Responsible For | Should Not Be Responsible For |
 | --- | --- | --- |
-| **Controller** | HTTP route, request/response, bean validation, lấy identity đã xác thực, mã trạng thái HTTP | Xây CQL, đoán partition key, lưu entity trực tiếp và tự retry database |
-| **Service** | Quy tắc nghiệp vụ, xác định bucket UTC, orchestration, kiểm soát idempotency, chuyển trạng thái và chính sách lỗi | Truy cập trực tiếp `HttpServletRequest` nếu không cần; phụ thuộc chi tiết JSON |
-| **Repository / data access** | CQL hợp lệ theo partition key, mapping entity, chuẩn bị truy vấn và truyền lựa chọn đọc/ghi xuống driver | Quyết định user có quyền tenant nào hoặc trả HTTP status |
-| **DTO Mapper** | Đổi request DTO thành command, kết quả ứng dụng thành response DTO, định dạng/phiên bản public API | Gọi repository, kiểm tra quyền, phát side effect hoặc đặt random ID không có quy tắc |
+| **Controller** | HTTP routes, request/response, bean validation, extracting authenticated identity, HTTP status codes | Building CQL, guessing partition keys, saving entities directly, or handling database retries |
+| **Service** | Business rules, determining UTC buckets, orchestration, idempotency control, state transitions, and error policies | Accessing `HttpServletRequest` directly unless necessary; depending on JSON details |
+| **Repository / data access** | Valid CQL aligned with partition keys, entity mapping, preparing queries, and passing read/write options to the driver | Deciding which tenant a user can access or returning HTTP status codes |
+| **DTO Mapper** | Converting request DTOs to commands, application results to response DTOs, formatting/versioning public APIs | Calling repositories, checking permissions, triggering side effects, or generating arbitrary random IDs |
 
-Một luồng ghi có thể mô tả:
+A write flow can be illustrated as:
 
 ~~~text
 HTTP POST + JWT
@@ -27,9 +27,9 @@ EventController -----> EventDtoMapper.toCommand(request)
        v                       |
 EventService <------------------+
        |
-       +-- kiểm tra business rule
-       +-- tính event_day theo UTC
-       +-- tạo EventKey đầy đủ
+       +-- validate business rules
+       +-- compute event_day in UTC
+       +-- build complete EventKey
        v
 EventRepository.save(EventEntity)
        |
@@ -40,16 +40,16 @@ Cassandra replicas
 EventService -> EventView -> DTO Mapper -> HTTP response
 ~~~
 
-**Nguyên tắc phụ thuộc:** lớp web phụ thuộc vào service/mapper; service phụ thuộc vào repository và mô hình ứng dụng; repository phụ thuộc Cassandra mapping. Lớp dữ liệu không biết gì về HTTP response, cookie hay status code.
+**Dependency rule:** the web layer depends on the service/mapper; the service depends on the repository and application model; the repository depends on Cassandra mapping. The data layer knows nothing about HTTP responses, cookies, or status codes.
 
-## 2. Bắt đầu từ use case và access pattern, không phải từ Controller
+## 2. Start from Use Cases and Access Patterns, Not from the Controller
 
-Ví dụ API cần hai hành vi:
+For example, the API needs two behaviors:
 
-1. **Ghi một sự kiện** cho tenant đang xác thực; client cung cấp `eventId`, `occurredAt`, `eventType` và `payload`.
-2. **Liệt kê sự kiện gần nhất** của tenant trong một ngày, tối đa 50 hàng ở ví dụ cơ bản.
+1. **Write an event** for the authenticated tenant; the client provides `eventId`, `occurredAt`, `eventType`, and `payload`.
+2. **List recent events** for the tenant on a given day, up to 50 rows in the basic example.
 
-Hợp đồng minh họa:
+Illustrative contract:
 
 ~~~http
 POST /api/v1/events
@@ -64,20 +64,20 @@ Content-Type: application/json
 }
 ~~~
 
-Và một GET:
+And a GET request:
 
 ~~~http
 GET /api/v1/events?day=2026-11-25
 Authorization: Bearer <access-token>
 ~~~
 
-**Không đưa `tenantId` vào request body để mặc nhiên tin tưởng.** Tenant được suy ra từ danh tính đã xác thực/ủy quyền (hoặc được kiểm tra quyền rõ ràng nếu API cho phép truy cập nhiều tenant). Service chịu trách nhiệm không cho người dùng đọc/ghi dữ liệu ngoài phạm vi tenant được cấp.
+**Do not put `tenantId` in the request body and trust it implicitly.** The tenant is derived from the authenticated/authorized identity (or explicitly checked for permission if the API allows multi-tenant access). The Service is responsible for preventing users from reading or writing data outside their granted tenant scope.
 
-Giữ `eventId` ổn định giữa những lần client gửi lại cùng lệnh giúp tránh sinh hàng trùng do ID mới. Tuy nhiên **cùng primary key không tự chứng minh request idempotent hoàn toàn**: một payload khác với cùng ID có thể upsert đè dữ liệu cũ, và tác dụng phụ ngoài Cassandra vẫn cần được bảo vệ riêng.
+Keeping `eventId` stable across client retries of the same command helps prevent duplicate rows caused by generating new IDs. However, **sharing the same primary key does not automatically prove a request is completely idempotent**: a different payload with the same ID can upsert and overwrite old data, and side effects outside Cassandra still require separate protection.
 
-## 3. Bảng Cassandra phải khớp đúng hai use case
+## 3. Cassandra Tables Must Match the Two Use Cases Exactly
 
-Chọn partition theo **tenant và ngày UTC**, clustering theo thời điểm sự kiện giảm dần:
+Partition by **tenant and UTC day**, with clustering in descending event timestamp order:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_ks
@@ -99,14 +99,14 @@ CREATE TABLE IF NOT EXISTS activity_ks.events_by_tenant_day (
 );
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Partition key** là `(tenant_id, event_day)`: hai giá trị phải được bind khi đọc lịch sử một ngày.
-- **Clustering columns** là `(occurred_at, event_id)`: xác định hàng và thứ tự bên trong partition; `event_id` xử lý các sự kiện trùng thời điểm.
-- `event_type` và `payload` là cột thường. Với danh sách nhiều hàng, có thể chỉ chọn một projection nhỏ thay vì đọc payload dài.
-- RF=3, tên datacenter `dc1` chỉ minh họa; production cần thiết kế replication theo topology thật.
+- **Partition key** is `(tenant_id, event_day)`: both values must be bound when reading a day's history.
+- **Clustering columns** are `(occurred_at, event_id)`: uniquely identify rows and ordering within the partition; `event_id` disambiguates events with identical timestamps.
+- `event_type` and `payload` are regular columns. For lists with many rows, consider selecting a small projection instead of reading long payloads.
+- RF=3 and datacenter name `dc1` are illustrative only; production must design replication according to the real topology.
 
-GET trên chỉ cần một partition:
+The GET above hits only a single partition:
 
 ~~~sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -117,13 +117,13 @@ WHERE tenant_id = ?
 LIMIT 50;
 ~~~
 
-Nếu tương lai cần tìm sự kiện **theo loại trong toàn tenant**, truy vấn `WHERE event_type = ?` không tự trở thành hiệu quả. Phải xem xét **bảng đọc khác** thiết kế theo truy vấn, index phù hợp hoặc hệ thống tìm kiếm riêng. **Service không nên che một truy vấn scan toàn cluster sau tên method `findAllByType()`.**
+If in the future you need to find events **by type across the entire tenant**, querying `WHERE event_type = ?` does not automatically become efficient. You must consider a **separate read table** designed for that query, an appropriate index, or a dedicated search system. **The Service should not hide a cluster-wide scan behind a method named `findAllByType()`.**
 
-Lựa chọn ngày làm bucket cũng không mặc định phù hợp mọi tenant: cần đo số row/byte, throughput đỉnh, tombstone và hot partition; nếu một ngày quá lớn thì chia giờ/shard với chi phí truy vấn nhiều bucket.
+Choosing day as a bucket is also not automatically suitable for every tenant: measure row/byte counts, peak throughput, tombstones, and hot partitions; if a single day grows too large, shard by hour/bucket at the cost of querying multiple buckets.
 
-## 4. Cấu trúc package gọn, vẫn có ranh giới rõ ràng
+## 4. Clean Package Structure with Clear Boundaries
 
-Một cấu trúc module minh họa:
+An illustrative module structure:
 
 ~~~text
 com.example.activity
@@ -145,13 +145,13 @@ com.example.activity
     └── AppPrincipal.java
 ~~~
 
-Đây là **mô hình gợi ý**, không yêu cầu tạo các file này trong nhiệm vụ viết bài. Có thể chia tiếp thành `port`/`adapter` ở dự án lớn, nhưng không cần dựng kiến trúc quá nhiều interface cho một API đơn giản.
+This is a **suggested layout**, not a requirement to create these files as part of reading this guide. You can further split into `port`/`adapter` in large projects, though there is no need to over-engineer excessive interfaces for a simple API.
 
-**Ranh giới quan trọng hơn tên package:** request DTO không đi xuyên repository, persistence entity không xuất hiện trong JSON public API, và controller không trực tiếp gọi `CqlSession`.
+**Boundaries matter more than package names:** request DTOs do not pass through repositories, persistence entities do not appear in public JSON APIs, and controllers do not call `CqlSession` directly.
 
-## 5. DTO của HTTP: độc lập với @Table và primary key
+## 5. HTTP DTOs: Independent of @Table and Primary Keys
 
-Request DTO thể hiện contract mà client gửi, với validation ở biên:
+The request DTO represents the contract sent by the client, with validation at the boundary:
 
 ~~~java
 package com.example.activity.api;
@@ -186,15 +186,15 @@ public record EventResponse(
 ) {}
 ~~~
 
-Các record trên **không có `@Table`, `@PrimaryKeyColumn`, `@Column`**. Đổi tên JSON field, ẩn cột nội bộ hay thay version API sẽ không bắt buộc sửa schema Cassandra.
+These records have **no `@Table`, `@PrimaryKeyColumn`, or `@Column`**. Renaming a JSON field, hiding an internal column, or changing the API version will not force changes to the Cassandra schema.
 
-Validation `@NotNull` và `@NotBlank` bắt lỗi hình dạng đầu vào. **Nó chưa kiểm tra hết business rule** như mốc sự kiện nằm trong khoảng cho phép, loại event hợp lệ, giới hạn payload sau mã hóa, hoặc tenant có quyền ghi. Những quy tắc đó thuộc service và cơ chế phân quyền.
+`@NotNull` and `@NotBlank` validations catch input shape errors. **They do not check all business rules**, such as whether the event timestamp is within an allowed range, whether the event type is valid, payload limits after encoding, or whether the tenant has write permission. Those rules belong to the service and authorization mechanism.
 
-Với JSON payload thực tế, có thể chọn `JsonNode` hay một DTO riêng thay vì chuỗi JSON lồng trong chuỗi. Bài dùng `String` để giữ ví dụ mapping CQL `text` đơn giản.
+For real JSON payloads, you can choose `JsonNode` or a dedicated DTO instead of a nested JSON string. This lesson uses `String` to keep the CQL `text` mapping example simple.
 
-## 6. Command và kết quả ở tầng application
+## 6. Commands and Results in the Application Layer
 
-Tránh để `EventService` nhận thẳng `HttpServletRequest` hoặc phụ thuộc vào lớp Spring MVC. Một command/value object thuần Java:
+Avoid letting `EventService` accept `HttpServletRequest` directly or depend on Spring MVC classes. Use plain Java command/value objects:
 
 ~~~java
 package com.example.activity.application;
@@ -217,20 +217,20 @@ public record EventView(
 ) {}
 ~~~
 
-Để biên dịch, đặt **mỗi public record vào một file Java riêng**. `CreateEventCommand` là dữ liệu đã được Controller nhận và chuyển thành yêu cầu nghiệp vụ; `EventView` là mô hình kết quả service trả ra. Chúng không cần annotation của Cassandra hay HTTP.
+To compile, place **each public record in its own Java file**. `CreateEventCommand` is the data received by the Controller and translated into a business request; `EventView` is the result model returned by the service. They need neither Cassandra nor HTTP annotations.
 
-Tại sao tạo thêm kiểu này thay vì truyền request DTO thẳng vào service?
+Why create these additional types instead of passing request DTOs straight into the service?
 
-- Service có thể được gọi từ **HTTP, queue consumer, CLI hoặc scheduled job** mà không phụ thuộc JSON contract.
-- Thay đổi API v2 không kéo theo thay đổi chữ ký nghiệp vụ.
-- Các quy tắc bảo mật/tenant/timezone được áp dụng nhất quán ở service.
-- Test service không phải tạo `MockHttpServletRequest` hay giả lập HTTP.
+- The Service can be called from **HTTP, a queue consumer, CLI, or scheduled job** without depending on a JSON contract.
+- Changes in API v2 do not force changes to business method signatures.
+- Security/tenant/timezone rules are enforced consistently in the service.
+- Service tests do not have to construct `MockHttpServletRequest` or mock HTTP.
 
-Với ứng dụng nhỏ, có thể giảm bớt lớp trừu tượng khi thật sự không có yêu cầu tái sử dụng; nhưng luôn nên giữ **entity Cassandra tách biệt public DTO**.
+For small applications, you can reduce abstraction layers when there is genuinely no reuse requirement; however, always keep **Cassandra entities separate from public DTOs**.
 
-## 7. Lớp chuyển đổi DTO không làm nghiệp vụ
+## 7. DTO Mapper Does Not Perform Business Logic
 
-`EventDtoMapper` chỉ chuyển cấu trúc giữa hai biên:
+`EventDtoMapper` only translates structures between the two boundaries:
 
 ~~~java
 package com.example.activity.api;
@@ -262,18 +262,18 @@ public class EventDtoMapper {
 }
 ~~~
 
-Điểm tốt của mapper:
+Strengths of the mapper:
 
-1. **Thuần chuyển đổi**; không query Cassandra, không tạo request ID ngẫu nhiên, không truy vấn authorization.
-2. Có thể test đơn vị dễ dàng bằng dữ liệu giả.
-3. Cho phép response v2 đổi tên/chọn trường mà không động đến entity.
-4. Khi logic ánh xạ trở nên phức tạp, có thể dùng MapStruct với cấu hình rõ ràng, nhưng không nên giấu logic nghiệp vụ trong các expression khó theo dõi.
+1. **Pure transformation**; does not query Cassandra, generate random request IDs, or check authorization.
+2. Easy to unit test with dummy data.
+3. Allows response v2 to rename/select fields without touching the entity.
+4. When mapping logic becomes complex, you can use MapStruct with explicit configuration, while avoiding hiding business logic inside hard-to-follow expressions.
 
-Không nên dùng kiểu `BeanUtils.copyProperties(request, entity)` để chép mù quáng: tên property không đủ diễn đạt partition key, quy tắc UTC, field được phép ghi và giá trị bảo mật nội bộ.
+Avoid patterns like `BeanUtils.copyProperties(request, entity)` to copy blindly: property names are not expressive enough for partition keys, UTC rules, writable fields, and internal security values.
 
-## 8. Entity và khóa tổng hợp của Cassandra
+## 8. Cassandra Entity and Composite Key
 
-Trong data layer, tách `EventKey` khỏi `EventEntity` để phản ánh primary key của CQL:
+In the data layer, separate `EventKey` from `EventEntity` to reflect the CQL primary key:
 
 ~~~java
 package com.example.activity.persistence;
@@ -308,12 +308,12 @@ public class EventKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // No-arg constructor, constructor đầy đủ,
-    // getters/setters và equals/hashCode.
+    // No-arg constructor, full constructor,
+    // getters/setters, and equals/hashCode.
 }
 ~~~
 
-Và entity:
+And the entity:
 
 ~~~java
 package com.example.activity.persistence;
@@ -334,11 +334,11 @@ public class EventEntity {
     private String payload;
 
     // No-arg constructor, constructor,
-    // getters/setters theo Spring Data mapping.
+    // getters/setters per Spring Data mapping.
 }
 ~~~
 
-**Cần hoàn thiện các constructor/accessor được ghi chú** nếu muốn biên dịch ví dụ. Chữ ký ví dụ trong phần service giả định có:
+**You must implement the commented constructors/accessors** to compile the example. Signatures in the service section assume:
 
 ~~~java
 new EventKey(tenantId, day, occurredAt, eventId);
@@ -350,13 +350,13 @@ entity.getEventType();
 entity.getPayload();
 ~~~
 
-Đối với `EventKey`, triển khai `equals/hashCode` dựa trên **toàn bộ thành phần khóa** và giữ thứ tự/kiểu Cassandra nhất quán. Không dùng `@Id` theo suy đoán từ JPA rồi bỏ qua composite partition key.
+For `EventKey`, implement `equals/hashCode` based on **all key components** and keep Cassandra ordering/types consistent. Do not guess with `@Id` from JPA and omit the composite partition key.
 
-**Lưu ý Cassandra-specific:** `event_day` được tính từ `occurred_at` theo UTC ở tầng service, không lấy tùy tiện từ client; `tenant_id` lấy từ quyền đã xác thực, không chép từ body.
+**Cassandra-specific note:** `event_day` is computed from `occurred_at` in UTC in the service layer, not arbitrarily taken from the client; `tenant_id` comes from authenticated permissions, not copied from the body.
 
-## 9. Repository: phương thức phản ánh đường đọc Cassandra
+## 9. Repository: Methods Reflect Cassandra Read Paths
 
-Repository tập trung vào CQL query và entity mapping:
+The Repository focuses on CQL queries and entity mapping:
 
 ~~~java
 package com.example.activity.persistence;
@@ -383,15 +383,15 @@ public interface EventRepository
 }
 ~~~
 
-`CassandraRepository<EventEntity, EventKey>` cung cấp các thao tác cơ bản như `save` và `findById`. Câu `@Query` thể hiện chính xác **điều kiện đọc theo full partition key** và giới hạn số hàng. Để dùng tên bảng không có keyspace prefix, ứng dụng phải được cấu hình keyspace mặc định đúng `activity_ks`.
+`CassandraRepository<EventEntity, EventKey>` provides basic operations such as `save` and `findById`. The `@Query` expresses the exact **read condition using the full partition key** and row limit. To use an unprefixed table name without a keyspace, the application must be configured with `activity_ks` as the default keyspace.
 
-Tại sao không để Repository chứa `findAnyEventByType(...)` rồi dùng `ALLOW FILTERING`? Vì repository không phải cách vượt qua giới hạn data model. Nếu use case thay đổi, cần **thiết kế bảng đọc/index** theo pattern mới.
+Why shouldn't the Repository contain `findAnyEventByType(...)` using `ALLOW FILTERING`? Because the repository is not a way to bypass data model constraints. If use cases change, you must **design a read table/index** for the new pattern.
 
-**Lưu ý về `LIMIT 50`:** ví dụ chỉ phục vụ trang danh sách nhỏ, chưa phải API pagination hoàn chỉnh. Cassandra không có offset SQL thông thường; khi cần các trang tiếp, sử dụng driver paging state/cursor phù hợp và giới hạn kích thước partition.
+**Note on `LIMIT 50`:** this example only serves a small list page, not full API pagination. Cassandra does not have traditional SQL offsets; when subsequent pages are needed, use appropriate driver paging state/cursors and bound partition sizes.
 
-## 10. Service: tính bucket, áp quy tắc và điều phối
+## 10. Service: Compute Buckets, Apply Rules, and Orchestrate
 
-Service nhận command thuần Java, tự xác định partition key, gọi repository và trả kết quả độc lập HTTP:
+The Service receives plain Java commands, determines the partition key itself, calls the repository, and returns HTTP-independent results:
 
 ~~~java
 package com.example.activity.application;
@@ -415,10 +415,10 @@ public class EventService {
 
     public EventView create(UUID tenantId, CreateEventCommand command) {
         if (tenantId == null) {
-            throw new IllegalArgumentException("Tenant là bắt buộc");
+            throw new IllegalArgumentException("Tenant is required");
         }
         if (command.occurredAt() == null || command.eventId() == null) {
-            throw new IllegalArgumentException("Thiếu khóa sự kiện");
+            throw new IllegalArgumentException("Missing event key");
         }
 
         LocalDate day = command.occurredAt()
@@ -439,7 +439,7 @@ public class EventService {
     public List<EventView> findRecent(
             UUID tenantId, LocalDate day) {
         if (tenantId == null || day == null) {
-            throw new IllegalArgumentException("Thiếu tenant hoặc ngày");
+            throw new IllegalArgumentException("Missing tenant or day");
         }
         return repository.findRecentByTenantAndDay(tenantId, day)
             .stream()
@@ -457,13 +457,13 @@ public class EventService {
 }
 ~~~
 
-Đoạn code chủ ý minh họa **nghiệp vụ và orchestration cơ bản**; trong dự án cần bổ sung kiểm soát loại sự kiện, độ dài/độ nhạy cảm của payload, time skew, retention, idempotency và các giới hạn per-tenant. Có thể tách phần `toView` thành `EventPersistenceMapper` khi mapping dữ liệu phức tạp; không để controller tự thao tác với `EventEntity`.
+This snippet intentionally illustrates **basic business logic and orchestration**; in a real project you need to add validation for event types, payload length/sensitivity, time skew, retention, idempotency, and per-tenant limits. You can extract `toView` into an `EventPersistenceMapper` when data mapping becomes complex; do not let the controller manipulate `EventEntity` directly.
 
-**Không đánh đồng việc service chứa hai lệnh repository với transaction SQL.** Cassandra không tự cấp transaction isolation/rollback nhiều bảng chỉ vì method có `@Service` hoặc `@Transactional`. Nếu workflow cần cập nhật nhiều bảng denormalized, phải thiết kế retry, idempotency và reconciliation.
+**Do not equate a service method containing two repository calls with a SQL transaction.** Cassandra does not automatically provide multi-table transaction isolation or rollback just because a method has `@Service` or `@Transactional`. If a workflow must update multiple denormalized tables, you must design retries, idempotency, and reconciliation.
 
-## 11. Controller: chỉ làm giao thức HTTP và ủy quyền biên
+## 11. Controller: HTTP Protocol and Boundary Delegation Only
 
-Ví dụ Controller với Spring MVC:
+Controller example with Spring MVC:
 
 ~~~java
 package com.example.activity.api;
@@ -517,81 +517,81 @@ public class EventController {
 }
 ~~~
 
-`AppPrincipal` là **kiểu principal do ứng dụng tự định nghĩa**, chứa `tenantId()` đã được xác thực và chỉ có mặt khi Spring Security được cấu hình đúng; nó **không tự được Spring tạo ra**. Ở production, phải bảo vệ endpoint bằng authentication/authorization phù hợp (ví dụ JWT Resource Server), từ chối request chưa xác thực và kiểm tra quyền tenant trước khi gọi service. Không lấy tenant từ chuỗi JWT chưa verify hoặc header do client tự tạo.
+`AppPrincipal` is an **application-defined principal type** holding the authenticated `tenantId()` and is only present when Spring Security is properly configured; it is **not generated automatically by Spring**. In production, endpoints must be protected with appropriate authentication/authorization (e.g., JWT Resource Server), rejecting unauthenticated requests and verifying tenant permissions before calling the service. Never extract a tenant from an unverified JWT string or a client-supplied header.
 
-Controller không biết bảng Cassandra được bucket theo ngày hay danh sách được đọc bằng `@Query`. Nó nhận DTO, gọi Service và chuyển `EventView` thành response; vì thế đổi HTTP route không bắt buộc sửa entity/repository.
+The Controller does not know that the Cassandra table is bucketed by day or that the list is queried via `@Query`. It receives DTOs, calls the Service, and converts `EventView` into a response; therefore changing HTTP routes does not require modifying entities or repositories.
 
-## 12. Đọc toàn bộ luồng từ HTTP đến Cassandra
+## 12. Tracing the Full Flow from HTTP to Cassandra
 
-Khi client gọi `POST /api/v1/events`, các bước xảy ra:
+When a client calls `POST /api/v1/events`, the following steps occur:
 
 ~~~text
 1. Spring Security
-   - Xác minh access token/chứng thực
-   - Tạo principal có tenant được phép truy cập
+   - Verify access token/credentials
+   - Build principal with allowed tenant
 
 2. Spring MVC / Controller
    - Deserialize JSON -> CreateEventRequest
-   - Chạy bean validation
-   - Lấy tenantId từ principal
+   - Run bean validation
+   - Extract tenantId from principal
    - Mapper -> CreateEventCommand
 
 3. EventService
-   - Kiểm tra business rule
-   - Tính eventDay = occurredAt theo UTC
-   - Tạo EventKey(tenantId, eventDay, occurredAt, eventId)
-   - Gửi entity sang Repository
+   - Validate business rules
+   - Compute eventDay = occurredAt in UTC
+   - Build EventKey(tenantId, eventDay, occurredAt, eventId)
+   - Pass entity to Repository
 
 4. EventRepository / Java Driver
-   - Mapped write -> INSERT/UPDATE theo schema Cassandra
-   - Định tuyến dựa trên partition key
-   - Thực thi theo consistency level và timeout được cấu hình
+   - Mapped write -> INSERT/UPDATE matching Cassandra schema
+   - Route based on partition key
+   - Execute with configured consistency level and timeout
 
-5. Kết quả
+5. Result
    - Service -> EventView
    - Mapper -> EventResponse
-   - Controller -> HTTP 201 và JSON
+   - Controller -> HTTP 201 and JSON
 ~~~
 
-**Một ranh giới cần bảo vệ:** khi Service tính `eventDay`, hãy dùng **đúng quy tắc UTC** ở mọi đường ghi/đọc. Nếu một consumer bất đồng bộ tính ngày theo timezone JVM còn REST Service dùng UTC, dữ liệu sẽ nằm ở partition khác, và tăng consistency level không sửa được lỗi.
+**A boundary to protect:** when the Service computes `eventDay`, use the **exact same UTC rule** across every write and read path. If an async consumer computes the day using the JVM timezone while the REST Service uses UTC, data will land in different partitions, and raising the consistency level cannot fix that bug.
 
-Đối với GET, Service nhận `tenantId` và `day`, Repository bind **đúng partition key**, sau đó trả entity; Service tạo `EventView` và Mapper chuyển thành response. Không nên để Controller tự điền `WHERE tenant_id = ...` hoặc gắn `ALLOW FILTERING`.
+For GET, the Service receives `tenantId` and `day`, the Repository binds the **exact partition key** and returns entities; the Service builds `EventView` and the Mapper turns it into a response. Never let the Controller fill in `WHERE tenant_id = ...` or attach `ALLOW FILTERING`.
 
-## 13. Ba lớp kiểm tra dữ liệu: cú pháp, nghiệp vụ, phân quyền
+## 13. Three Validation Layers: Syntax, Business Rules, and Authorization
 
-Không nên dồn mọi validation vào một nơi.
+Do not dump all validation into one place.
 
-| Kiểm tra | Ví dụ | Nơi phù hợp |
+| Check | Example | Appropriate Layer |
 | --- | --- | --- |
-| **Hình dạng request** | `eventId` bắt buộc, `occurredAt` đúng định dạng, `eventType` không rỗng | DTO + Bean Validation/Controller |
-| **Quy tắc nghiệp vụ** | Event time không ở tương lai quá xa; event type thuộc tập được hỗ trợ; giới hạn số ngày backfill | Service |
-| **Phân quyền** | Principal có quyền ghi/đọc dữ liệu tenant A, nhưng không phải tenant B | Security layer và policy kiểm tra ở application |
-| **Tính hợp lệ của CQL** | Bind đầy đủ partition key, kiểu `timestamp`/`uuid` phù hợp | Repository/data access |
-| **Ràng buộc vận hành** | Page size tối đa, payload size, rate limit, request deadline | Controller/service/gateway tùy trách nhiệm |
+| **Request shape** | `eventId` required, `occurredAt` well-formed, `eventType` non-empty | DTO + Bean Validation/Controller |
+| **Business rules** | Event time not too far in the future; event type in supported set; backfill day limits | Service |
+| **Authorization** | Principal can read/write tenant A data, but not tenant B | Security layer and application policy checks |
+| **CQL validity** | Bind full partition key, matching `timestamp`/`uuid` types | Repository/data access |
+| **Operational constraints** | Max page size, payload size, rate limit, request deadline | Controller/service/gateway per responsibility |
 
-Một lỗi phổ biến là kiểm tra tenant **chỉ ở Controller** rồi cho queue consumer gọi thẳng service với tenant tùy ý. Nếu nhiều entry point cùng dùng business use case, Service nên nhận một **actor/authorization context đáng tin cậy** hoặc một abstraction chính sách quyền để không lặp logic bảo mật không nhất quán.
+A common mistake is checking tenant permissions **only in the Controller** and then letting a queue consumer invoke the service with an arbitrary tenant. If multiple entry points share a business use case, the Service should receive a **trusted actor/authorization context** or a permission policy abstraction so security logic is not duplicated inconsistently.
 
-Đừng cho client ghi toàn bộ entity dưới dạng JSON chỉ vì entity có các field giống request. Điều đó dễ dẫn tới **mass assignment**: người dùng tự đưa `tenantId`, `eventDay` hoặc metadata nội bộ nhằm ghi sang partition không được phép.
+Do not let clients write an entire entity as JSON simply because the entity shares field names with the request. That easily leads to **mass assignment**: users supplying `tenantId`, `eventDay`, or internal metadata to write into unauthorized partitions.
 
-### Chống sửa đổi dữ liệu từ client
+### Protecting Against Client-Side Tampering
 
-Client có thể tự thay `eventId` giữa các retry hoặc thay `occurredAt` để gây ra hàng khác. Với endpoint cần idempotency nghiêm ngặt, nên dùng `Idempotency-Key`/request ID đã được chuẩn hóa, ánh xạ vào một command ổn định, và xác minh cùng khóa không được dùng với payload khác. Mỗi request vẫn phải xác thực quyền và kiểm tra kích thước dữ liệu.
+A client might change `eventId` across retries or alter `occurredAt` to create a different row. For endpoints requiring strict idempotency, use a normalized `Idempotency-Key`/request ID mapped to a stable command, and verify the same key is not reused with a different payload. Every request must still enforce authorization and size checks.
 
-## 14. Xử lý lỗi ở ranh giới Controller, không rò CQL
+## 14. Handle Errors at the Controller Boundary Without Leaking CQL
 
-Không trả nguyên message của Java Driver hoặc stack trace ra REST response. Một mẫu ánh xạ:
+Never return raw Java Driver messages or stack traces in REST responses. A mapping pattern:
 
-| Tình huống | HTTP thường phù hợp | Lưu ý |
+| Scenario | Typically Appropriate HTTP Status | Notes |
 | --- | --- | --- |
-| JSON sai kiểu, thiếu trường, validation thất bại | `400 Bad Request` | Chỉ ra field sai, không phản chiếu dữ liệu nhạy cảm |
-| Chưa xác thực | `401 Unauthorized` | Security filter xử lý trước Controller |
-| Đã xác thực nhưng không có quyền tenant | `403 Forbidden` hoặc `404` theo chính sách | Không để lộ sự tồn tại tài nguyên |
-| Không tìm thấy entity theo full key | `404 Not Found` | Chỉ thực hiện query theo key hợp lệ |
-| Conflict idempotency key/payload hoặc LWT không áp dụng | `409 Conflict` | Trả mã lỗi nghiệp vụ, không đoán kết quả ghi trước đó |
-| Cassandra không sẵn sàng, thiếu replica | `503 Service Unavailable` | Circuit breaker/rate limit/retry có kiểm soát |
-| Timeout giao tiếp Cassandra | `503` hoặc `504` tùy hợp đồng | **Ghi có thể đã xảy ra**; cần idempotency/reconciliation |
+| Wrong JSON type, missing field, validation failure | `400 Bad Request` | Indicate invalid field without echoing sensitive data |
+| Unauthenticated | `401 Unauthorized` | Handled by security filter before Controller |
+| Authenticated but lacking tenant access | `403 Forbidden` or `404` per policy | Do not leak resource existence |
+| Entity not found by full key | `404 Not Found` | Only query with a valid key |
+| Idempotency key/payload conflict or LWT not applied | `409 Conflict` | Return business error code; do not guess prior write outcome |
+| Cassandra unavailable, insufficient replicas | `503 Service Unavailable` | Circuit breaker/rate limit/controlled retry |
+| Cassandra communication timeout | `503` or `504` per contract | **Write may have succeeded**; requires idempotency/reconciliation |
 
-Với Spring MVC, `@RestControllerAdvice` có thể chuyển exception của Service thành body lỗi thống nhất. Ví dụ xử lý một ngoại lệ nghiệp vụ **do ứng dụng định nghĩa**:
+With Spring MVC, `@RestControllerAdvice` can convert Service exceptions into a consistent error body. Example handling an **application-defined** business exception:
 
 ~~~java
 @RestControllerAdvice
@@ -610,24 +610,24 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Đoạn code cần import từ `org.springframework.http`, `org.springframework.web.bind.annotation`; `InvalidEventException` là class ứng dụng phải tự định nghĩa. Với lỗi hạ tầng, tránh gọi `exception.getMessage()` từ driver để đưa thẳng ra client vì có thể chứa chi tiết nội bộ; log theo request/correlation ID và trả thông báo an toàn.
+This snippet requires imports from `org.springframework.http` and `org.springframework.web.bind.annotation`; `InvalidEventException` must be defined by the application. For infrastructure errors, avoid exposing `exception.getMessage()` from the driver directly to clients because it may contain internal details; log with a request/correlation ID and return a safe message.
 
-**Cẩn thận với timeout ghi:** một HTTP 503/504 không bảo đảm Cassandra chưa áp dụng mutation. Gắn request ID ổn định và cung cấp đường kiểm tra trạng thái hoặc cơ chế reconciliation khi hiệu ứng nghiệp vụ quan trọng.
+**Beware of write timeouts:** an HTTP 503/504 does not guarantee Cassandra did not apply the mutation. Attach a stable request ID and provide a status lookup path or reconciliation mechanism when business effects matter.
 
-## 15. DTO Mapper khác CassandraCustomConversions
+## 15. DTO Mapper vs. CassandraCustomConversions
 
-Hai loại “mapping” rất dễ bị đánh đồng:
+Two kinds of "mapping" are easily confused:
 
-| Mapper | Chuyển đổi gì? | Ví dụ |
+| Mapper | What It Converts | Example |
 | --- | --- | --- |
 | **EventDtoMapper** | Public HTTP DTO ↔ application command/view | `CreateEventRequest → CreateEventCommand` |
-| **Persistence mapper** (tùy ứng dụng) | Application model ↔ persistence entity | `EventView ← EventEntity` |
-| **Spring Data custom conversions** | Java property ↔ kiểu/giá trị CQL | Enum, value object hoặc representation phù hợp Cassandra |
-| **Jackson** | JSON ↔ DTO Java | ISO-8601 string ↔ `Instant` trong HTTP |
+| **Persistence mapper** (application optional) | Application model ↔ persistence entity | `EventView ← EventEntity` |
+| **Spring Data custom conversions** | Java property ↔ CQL type/value | Enum, value object, or Cassandra-friendly representation |
+| **Jackson** | JSON ↔ Java DTO | ISO-8601 string ↔ `Instant` in HTTP |
 
-Mapper API **không phải** nơi ép kiểu `String` thành `LocalDate` cho Cassandra hoặc thực thi `USING TIMESTAMP`. Những việc đó thuộc converter/data-access, với quy tắc schema và phiên bản rõ ràng.
+The API mapper is **not** the place to coerce a `String` into a `LocalDate` for Cassandra or execute `USING TIMESTAMP`. Those belong to converters/data-access, with explicit schema and versioning rules.
 
-Nếu cần mở rộng:
+If you need to expand the pipeline:
 
 ~~~text
 HTTP JSON
@@ -636,28 +636,28 @@ HTTP JSON
   -> EventDtoMapper
   -> CreateEventCommand
   -> EventService
-  -> EventPersistenceMapper (tùy chọn)
+  -> EventPersistenceMapper (optional)
   -> EventEntity
   -> Spring Data Cassandra Mapping / Conversions
   -> CQL bind values
 ~~~
 
-Không đổi converter của một trường khóa mà bỏ qua dữ liệu cũ: nếu writer và reader ánh xạ khác nhau, cùng tenant/event có thể thành các giá trị CQL khác hoặc query không tìm thấy đúng hàng.
+Do not change a key field's converter while ignoring existing data: if writer and reader map differently, the same tenant/event may produce different CQL values or queries will fail to locate the right row.
 
-## 16. Khi nào Repository chưa đủ: CassandraTemplate và CqlSession
+## 16. When Repository Is Not Enough: CassandraTemplate and CqlSession
 
-`CassandraRepository` phù hợp cho CRUD cơ bản và query theo key có thể diễn đạt rõ. Không nên ép mọi yêu cầu vào tên method derived query dài khó kiểm chứng.
+`CassandraRepository` works well for basic CRUD and clearly expressible key queries. Avoid forcing every requirement into long, hard-to-verify derived query method names.
 
-| Nhu cầu | Cách truy cập thường phù hợp |
+| Need | Typically Suitable Access Approach |
 | --- | --- |
-| Lưu/đọc entity theo primary key | `CassandraRepository` |
-| Câu SELECT tường minh theo tenant/day | Repository `@Query` |
-| Tạo điều kiện CQL từ nhiều lựa chọn hợp lệ và dùng mapping entity | `CassandraTemplate` |
-| Chỉ chọn một số cột và ánh xạ kết quả nhỏ | Projection, `CassandraTemplate` hoặc `CqlTemplate` |
-| Cần điều khiển driver paging state, CL, timeout, prepared/bound statement | `CqlSession`/Java Driver hoặc API Spring Data phù hợp |
-| Ghi nhiều mutation có liên quan | `CassandraTemplate.batchOps()`, với giới hạn batch Cassandra |
+| Save/read entity by primary key | `CassandraRepository` |
+| Explicit SELECT by tenant/day | Repository `@Query` |
+| Build CQL conditions from multiple valid options with entity mapping | `CassandraTemplate` |
+| Select only a subset of columns and map small results | Projection, `CassandraTemplate`, or `CqlTemplate` |
+| Control driver paging state, CL, timeouts, prepared/bound statements | `CqlSession`/Java Driver or appropriate Spring Data APIs |
+| Write multiple related mutations | `CassandraTemplate.batchOps()`, within Cassandra batch limits |
 
-Ví dụ tầng data-access bổ sung có thể chọn `CassandraTemplate` cho một lookup theo key:
+An additional data-access layer example can choose `CassandraTemplate` for a key lookup:
 
 ~~~java
 @Repository
@@ -674,34 +674,34 @@ public class EventLookup {
 }
 ~~~
 
-Đây là ví dụ API đồng bộ; cần import `CassandraTemplate` và `@Repository` phù hợp Spring Data/Spring Framework version. Phương thức lookup có thể trả `null` khi không tìm thấy; Service cần chuyển thành `EventNotFound` hoặc một kết quả miền nghiệp vụ có nghĩa.
+This is a synchronous API example; import `CassandraTemplate` and `@Repository` matching your Spring Data/Spring Framework versions. The lookup method may return `null` when not found; the Service must translate that into `EventNotFound` or a meaningful domain result.
 
-**Không đưa `CassandraTemplate` và `CqlSession` vào Controller**. Khi Repository cần sức mạnh thấp tầng, có thể tạo thêm một **data-access adapter** thực thi query, vẫn để Service làm lớp điều phối.
+**Do not put `CassandraTemplate` and `CqlSession` into the Controller.** When a Repository needs lower-level capabilities, create a dedicated **data-access adapter** to run the query while keeping the Service as the orchestration layer.
 
-## 17. Cursor pagination: ranh giới HTTP và trạng thái driver
+## 17. Cursor Pagination: HTTP Boundary and Driver State
 
-Ví dụ `findRecentByTenantAndDay` trả tối đa 50 hàng. Nếu UI cần hàng nghìn sự kiện, không nên tăng `LIMIT` lên hàng trăm nghìn hoặc dùng offset SQL giả.
+The `findRecentByTenantAndDay` example returns at most 50 rows. If the UI needs thousands of events, do not bump `LIMIT` to hundreds of thousands or fake SQL offsets.
 
-Một API thực tế:
+A practical API:
 
 ~~~http
 GET /api/v1/events?day=2026-11-25&limit=25
 GET /api/v1/events?cursor=<opaque-cursor>
 ~~~
 
-Các trách nhiệm nên chia:
+Responsibilities should be split as follows:
 
-- **Controller:** validate `limit`, nhận cursor dạng chuỗi opaque, trả `nextCursor`.
-- **Service:** giữ hợp đồng lọc/tenant/sort bất biến qua các trang; điều phối nhiều bucket nếu cần.
-- **Data access:** tạo bound statement và dùng paging state của Java Driver cho **cùng CQL và tham số**.
-- **Cursor encoder/decoder:** ký HMAC hoặc mã hóa xác thực, gắn tenant/subject, query ID, filter fingerprint, page size và expiry.
-- **Security:** kiểm tra lại quyền tenant trên **mỗi request**, không tin chữ ký cursor là đủ quyền.
+- **Controller:** validate `limit`, accept an opaque string cursor, return `nextCursor`.
+- **Service:** keep filter/tenant/sort contracts invariant across pages; orchestrate multiple buckets if needed.
+- **Data access:** build the bound statement and apply Java Driver paging state for the **exact same CQL and parameters**.
+- **Cursor encoder/decoder:** HMAC-sign or authenticated-encrypt, binding tenant/subject, query ID, filter fingerprint, page size, and expiry.
+- **Security:** re-verify tenant permissions on **every request**; do not treat the cursor signature as sufficient authorization.
 
-Paging state của driver không phải số trang tùy ý và **không phải snapshot giao dịch**. Nếu dữ liệu bị ghi/xóa hoặc TTL hết hạn giữa các request, các trang có thể khác nhau. Với API cần xuất dữ liệu bất biến tại một mốc, phải thiết kế snapshot/export riêng.
+Driver paging state is not an arbitrary page number and **is not a transactional snapshot**. If data is written, deleted, or expires via TTL between requests, pages may shift. For APIs requiring an immutable export at a point in time, design a separate snapshot/export flow.
 
-### Nhiều ngày nghĩa là nhiều partition
+### Multiple Days Mean Multiple Partitions
 
-Ở bảng ví dụ, truy vấn ba ngày cần đọc các partition:
+In the example table, querying three days requires reading these partitions:
 
 ~~~text
 (tenant A, 2026-11-23)
@@ -709,21 +709,21 @@ Paging state của driver không phải số trang tùy ý và **không phải s
 (tenant A, 2026-11-25)
 ~~~
 
-Không lấy paging state của ngày 25 rồi bind ngày 24. Service phải quản lý **bucket hiện tại** và trạng thái đọc của từng partition trong cursor cấp ứng dụng, cùng giới hạn fan-out/latency.
+Do not take the paging state from day 25 and bind day 24. The Service must manage the **current bucket** and per-partition read state in an application-level cursor, along with fan-out/latency limits.
 
-Nếu API tìm theo nhiều tenant hoặc khoảng thời gian rộng, Controller không nên đưa một tham số “unlimited” xuống Repository; Service cần đặt ngưỡng và hợp đồng truy vấn đúng data model.
+If an API searches across multiple tenants or wide time ranges, the Controller must not pass an "unlimited" parameter down to the Repository; the Service must enforce bounds and query contracts matching the data model.
 
-## 18. Consistency, timeout và retry thuộc chính sách nào?
+## 18. Which Policy Owns Consistency, Timeouts, and Retries?
 
-RF được khai báo ở keyspace; CL có thể được cấu hình ở Java Driver/execution profile hoặc mỗi statement. Ví dụ RF=3 trong dc1:
+RF is declared on the keyspace; CL can be configured on the Java Driver/execution profile or per statement. Example with RF=3 in dc1:
 
 ~~~text
-Write LOCAL_QUORUM: cần 2/3 replica cục bộ phản hồi.
-Read  LOCAL_ONE:   cần 1 replica cục bộ phản hồi.
-Read  LOCAL_QUORUM: cần 2/3 replica cục bộ phản hồi.
+Write LOCAL_QUORUM: requires 2/3 local replicas to respond.
+Read  LOCAL_ONE:    requires 1 local replica to respond.
+Read  LOCAL_QUORUM: requires 2/3 local replicas to respond.
 ~~~
 
-Một cấu hình Spring Boot minh họa:
+An illustrative Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -735,9 +735,9 @@ spring:
     schema-action: none
 ~~~
 
-`schema-action: none` giúp tránh ứng dụng tự thay đổi schema khi khởi động; keyspace/table phải được quản lý trước. Endpoint và DC ở đây chỉ là giá trị ví dụ; production cần TLS, authentication và cấu hình cluster phù hợp.
+`schema-action: none` prevents the application from altering the schema on startup; keyspaces/tables must be managed beforehand. Endpoints and DC here are example values only; production requires TLS, authentication, and proper cluster configuration.
 
-Khi một workflow cần CL riêng, có thể cấu hình tại data-access layer:
+When a workflow needs a custom CL, it can be configured at the data-access layer:
 
 ~~~java
 BoundStatement statement = preparedSelect
@@ -748,29 +748,29 @@ BoundStatement statement = preparedSelect
 
 AsyncResultSet page = session.executeAsync(statement)
     .toCompletableFuture()
-    .join(); // Chỉ minh họa; không block trên event loop.
+    .join(); // Illustrative only; do not block on event loops.
 ~~~
 
-Đoạn trên minh họa driver 4.x và yêu cầu import/cấu hình `CqlSession`, `PreparedStatement`, `BoundStatement`, `AsyncResultSet`. **Không dùng `join()` trong luồng reactive hay request thread nếu mục tiêu là non-blocking**; code production có thể trả `CompletionStage` và tiếp tục bất đồng bộ hoặc chọn API đồng bộ phù hợp.
+The snippet above illustrates driver 4.x and requires importing/configuring `CqlSession`, `PreparedStatement`, `BoundStatement`, and `AsyncResultSet`. **Do not call `join()` on reactive threads or request threads if the goal is non-blocking**; production code can return `CompletionStage` and continue asynchronously or choose the appropriate synchronous API.
 
-**Không đặt retry ở ba tầng một cách độc lập** (gateway → Service → driver), vì một thao tác có thể bị thực thi nhiều lần. Service quyết định khi nào lệnh có thể retry về mặt nghiệp vụ; data access áp dụng timeout/idempotency metadata tương ứng; cả hệ thống có backoff, deadline và reconciliation.
+**Do not configure independent retries at all three layers** (gateway → Service → driver), as an operation can be executed many times over. The Service decides when a command is safe to retry semantically; data access applies corresponding timeouts/idempotency metadata; the overall system coordinates backoff, deadlines, and reconciliation.
 
-## 19. Upsert không đồng nghĩa tạo mới duy nhất
+## 19. Upsert Does Not Mean Unique Creation
 
-Ví dụ Service dùng `repository.save(entity)`. Trong Cassandra, thao tác ghi thường có **upsert semantics**: nếu primary key đã tồn tại, có thể ghi đè cell với write timestamp phù hợp.
+The Service example uses `repository.save(entity)`. In Cassandra, writes generally have **upsert semantics**: if the primary key already exists, cells can be overwritten depending on write timestamps.
 
-Điều này tác động trực tiếp tới API:
+This directly impacts API semantics:
 
 ~~~text
 Request A: eventId=E1, occurredAt=T1, payload="A"
 Request B: eventId=E1, occurredAt=T1, payload="B"
 
-Cùng tenant và event_day => cùng full primary key.
-Không thể coi cả hai là hai sự kiện riêng;
-giá trị cell có thể được phân giải theo write timestamp.
+Same tenant and event_day => same full primary key.
+Cannot treat both as two distinct events;
+cell values may be resolved by write timestamp.
 ~~~
 
-Vì vậy **HTTP 201** trong ví dụ minh họa có ý nghĩa “server chấp nhận lưu theo command”, nhưng **chưa bảo đảm bản ghi trước đó chưa tồn tại**. Nếu API cam kết “chỉ tạo một lần”, cần thiết kế điều kiện:
+Therefore **HTTP 201** in the illustrative example means "the server accepted and stored per the command," but **does not guarantee the record did not previously exist**. If the API promises "create once only," a conditional statement is required:
 
 ~~~sql
 INSERT INTO activity_ks.events_by_tenant_day (
@@ -780,64 +780,64 @@ INSERT INTO activity_ks.events_by_tenant_day (
 IF NOT EXISTS;
 ~~~
 
-`IF NOT EXISTS` sử dụng LWT với chi phí riêng; kết quả phải được kiểm tra `[applied]`. Nếu request trước thành công nhưng response mất, lần retry có thể nhận `applied=false`. Service cần kiểm tra **eventId/request ID và fingerprint payload** để phân biệt retry hợp lệ với conflict thực sự.
+`IF NOT EXISTS` uses LWT with its own overhead; the `[applied]` column in the result must be inspected. If a previous request succeeded but the response was lost, a retry may receive `applied=false`. The Service must inspect **eventId/request ID and payload fingerprint** to distinguish a valid retry from a true conflict.
 
-Không tự suy rằng `save()`, `@Transactional` hoặc một batch thông thường đủ để tạo exactly-once effect cho nhiều bảng và hệ thống ngoài Cassandra.
+Do not assume `save()`, `@Transactional`, or an ordinary batch is enough to achieve an exactly-once effect across multiple tables and external systems.
 
-## 20. Khi một nghiệp vụ ghi nhiều bảng đọc (denormalization)
+## 20. When One Operation Writes Multiple Read Tables (Denormalization)
 
-Vì Cassandra thường thiết kế **mỗi bảng theo truy vấn**, cùng một sự kiện có thể được ghi vào:
+Because Cassandra is typically designed **one table per query**, the same event may be written to:
 
 ~~~text
 events_by_tenant_day
-  -> lịch sử theo tenant/ngày
+  -> history by tenant/day
 
 events_by_type_day
-  -> lịch sử theo event_type/ngày
+  -> history by event_type/day
 
 events_by_order
-  -> tìm mọi event của một order
+  -> find all events for an order
 ~~~
 
-Nhiều bảng đọc có thể giúp API nhanh hơn, nhưng thay đổi cách tổ chức Service:
+Multiple read tables can make APIs faster, but change how the Service is structured:
 
-1. Service xác định **command ID ổn định**, các partition keys và dữ liệu cần ghi cho từng access pattern.
-2. Các repository/data-access adapter xử lý CQL của mỗi bảng, **không trả HTTP status**.
-3. Nếu cần gom một số mutation có liên quan, đánh giá `CassandraTemplate.batchOps()` hoặc CQL batch đúng phạm vi; **logged batch không cung cấp isolation kiểu SQL xuyên nhiều partition**.
-4. Timeout có thể khiến kết quả chưa chắc chắn; cần **idempotency, metrics và reconciliation**.
-5. Read model phải biết mức trễ/đồng bộ chấp nhận được, đặc biệt khi dữ liệu bị cập nhật hoặc xóa.
+1. The Service establishes a **stable command ID**, partition keys, and data to write for each access pattern.
+2. Repositories/data-access adapters handle the CQL for each table, **never returning HTTP statuses**.
+3. If grouping related mutations is needed, evaluate `CassandraTemplate.batchOps()` or CQL batches in the right scope; **logged batches do not provide SQL-style isolation across multiple partitions**.
+4. Timeouts can leave outcomes uncertain; **idempotency, metrics, and reconciliation** are required.
+5. Read models must define acceptable staleness/synchronization lag, especially when data is updated or deleted.
 
-Tránh “service method có ba lệnh `save()` nên chắc chắn cả ba cùng commit”. Spring không biến các thao tác Cassandra thành transaction ACID đa bảng chỉ vì code nằm trong cùng một hàm.
+Avoid thinking "a service method has three `save()` calls so all three are guaranteed to commit together." Spring does not turn Cassandra operations into multi-table ACID transactions just because the code sits inside one method.
 
-## 21. Đồng bộ và reactive: chọn một mô hình xuyên các lớp
+## 21. Synchronous vs. Reactive: Choose One Model Across All Layers
 
-Ví dụ từ đầu bài dùng **Spring MVC + CassandraRepository/CassandraTemplate đồng bộ**. Với throughput cao và nhu cầu backpressure, có thể chọn **Spring WebFlux + ReactiveCassandraRepository/ReactiveCassandraTemplate**.
+The example so far uses **Spring MVC + synchronous CassandraRepository/CassandraTemplate**. For high throughput and backpressure needs, you can choose **Spring WebFlux + ReactiveCassandraRepository/ReactiveCassandraTemplate**.
 
-| Tầng | Đồng bộ | Reactive |
+| Layer | Synchronous | Reactive |
 | --- | --- | --- |
-| Controller | Trả `ResponseEntity<T>`/`List<T>` | Trả `Mono<T>`/`Flux<T>` |
-| Service | Gọi repository và trả giá trị trực tiếp | Composing operators trên Publisher |
+| Controller | Returns `ResponseEntity<T>`/`List<T>` | Returns `Mono<T>`/`Flux<T>` |
+| Service | Calls repository and returns values directly | Composes operators on Publishers |
 | Repository | `CassandraRepository` | `ReactiveCassandraRepository` |
 | Template | `CassandraTemplate` | `ReactiveCassandraTemplate` |
-| Quy tắc schema/CL/TTL | Theo CQL Cassandra | **Cùng quy tắc** |
+| Schema/CL/TTL rules | Follows Cassandra CQL | **Same rules** |
 
-Không đưa một repository blocking vào WebFlux event loop rồi cho rằng API tự trở thành non-blocking. Tương tự, không gọi `block()` trong giữa service reactive hoặc tự động dùng `subscribe()` để “kích hoạt ghi” rồi trả HTTP 201 trước khi có kết quả.
+Do not place a blocking repository inside a WebFlux event loop and expect the API to become non-blocking. Likewise, do not call `block()` inside a reactive service or fire `subscribe()` to "trigger a write" and return HTTP 201 before completion.
 
-**Kiến trúc phân tầng vẫn giữ nguyên** khi chuyển sang reactive; chỉ kiểu giá trị và mô hình thực thi thay đổi. Hãy test cancellation, backpressure, timeout, retry và phạm vi bảo mật trên chuỗi reactive.
+**The layered architecture remains the same** when switching to reactive; only value types and the execution model change. Always test cancellation, backpressure, timeouts, retries, and security context propagation across the reactive chain.
 
-## 22. Kiểm thử từng lớp mà không cần khởi động cả cluster
+## 22. Testing Each Layer Without Booting an Entire Cluster
 
-Một lợi ích thực tế của phân tầng là dễ kiểm thử **logic và boundary riêng**:
+A practical benefit of layering is easy testing of **isolated logic and boundaries**:
 
-| Mức test | Đối tượng | Điều cần xác minh |
+| Test Level | Target | What to Verify |
 | --- | --- | --- |
-| Mapper unit test | `EventDtoMapper` | Field mapping, null contract, không tự tạo tenant/id |
-| Service unit test | `EventService` với repository mock | Tính bucket UTC, tạo full primary key, gọi repository đúng dữ liệu |
-| Controller web test | MVC + security test principal | HTTP validation, auth tenant, mã lỗi, response JSON |
-| Repository integration test | Cassandra thật trong test environment | CQL hợp lệ, mapping composite key, thứ tự clustering |
+| Mapper unit test | `EventDtoMapper` | Field mapping, null contract, does not invent tenant/ID |
+| Service unit test | `EventService` with mocked repository | UTC bucket calculation, full primary key creation, repository called with exact data |
+| Controller web test | MVC + security test principal | HTTP validation, tenant auth, error codes, JSON responses |
+| Repository integration test | Real Cassandra in test environment | Valid CQL, composite key mapping, clustering order |
 | End-to-end | HTTP + Spring + Cassandra | Retry/CL/timeout, partition bucket, response, metrics |
 
-Ví dụ test service với JUnit 5 và Mockito:
+Example service test with JUnit 5 and Mockito:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -877,128 +877,128 @@ class EventServiceTest {
 }
 ~~~
 
-Import cần thiết: `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.extension.ExtendWith`, `org.mockito.*`, `org.mockito.junit.jupiter.MockitoExtension`, `java.time.*`, `java.util.UUID` cùng các class ứng dụng; dùng static import cho `when`, `any`, `verify` và `assertEquals`. Snippet này là ví dụ test rút gọn, **không chạy trong STEP 4**.
+Required imports: `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.extension.ExtendWith`, `org.mockito.*`, `org.mockito.junit.jupiter.MockitoExtension`, `java.time.*`, `java.util.UUID`, plus application classes; use static imports for `when`, `any`, `verify`, and `assertEquals`. This snippet is a condensed test example, **not executed in STEP 4**.
 
-Một unit test **không đủ** để chứng minh Cassandra hiểu mapping, CQL `WHERE` hoặc secondary index. Cần integration test trên một cluster thử nghiệm/fixture phù hợp phiên bản, xác minh mapping thực bằng đọc lại theo full key và các edge cases phân vùng ngày.
+A unit test **is not enough** to prove Cassandra understands the mapping, CQL `WHERE` clauses, or secondary indexes. Integration tests against a version-matched test cluster/fixture are required to verify real mapping by reading back with the full key and testing day-partition edge cases.
 
-### Các test edge case quan trọng
+### Important Edge-Case Tests
 
-- Event lúc **23:59:59 UTC** và **00:00:01 UTC** được ghi ở hai partition ngày khác nhau.
-- Hai tenant dùng cùng `eventId` không được đọc chéo dữ liệu.
-- Bỏ `occurredAt` hoặc `eventId` bị từ chối trước khi ghi.
-- Request có payload vượt giới hạn bị từ chối với HTTP 400.
-- Cùng request ID với payload khác được xử lý theo chính sách conflict, không im lặng ghi đè.
-- Query theo tenant/ngày không dùng `ALLOW FILTERING` hoặc scan toàn cluster.
-- Timeout ghi không bị giả định là rollback, có phương án kiểm tra và retry.
-- API cursor không được dùng để đổi tenant/filter hoặc tái sử dụng paging state sai query.
+- Events at **23:59:59 UTC** and **00:00:01 UTC** are written to two different day partitions.
+- Two tenants using the same `eventId` must not read each other's data.
+- Missing `occurredAt` or `eventId` is rejected before writing.
+- Requests with payloads exceeding the limit are rejected with HTTP 400.
+- Same request ID with a different payload is handled according to conflict policy rather than silently overwriting.
+- Queries by tenant/day do not use `ALLOW FILTERING` or scan the entire cluster.
+- Write timeouts are not assumed to be rollbacks; inspection and retry paths exist.
+- Cursor APIs cannot be used to switch tenants/filters or reuse paging state across mismatched queries.
 
-## 23. Observability và vận hành nên đặt ở đâu?
+## 23. Where Do Observability and Operations Belong?
 
-| Quan sát | Tầng nên triển khai | Tránh |
+| Signal | Layer to Implement | Avoid |
 | --- | --- | --- |
-| Correlation/request ID | Gateway/Controller, propagate tới service | Ghi access token nguyên văn |
-| Business command ID và outcome | Service | Log payload nhạy cảm |
-| Query latency, timeout, unavailable | Data access/driver metrics | Chỉ log stack trace, không có metric |
-| Retry count và reconciliation | Service/worker | Retry vô hạn không kiểm soát |
-| HTTP 4xx/5xx và latency | Controller/MVC observability | Gộp hết thành HTTP 500 |
-| Partition size, tombstone, compaction | Cassandra vận hành | Dùng `LIMIT` như giải pháp duy nhất cho partition lớn |
+| Correlation/request ID | Gateway/Controller, propagate to service | Logging raw access tokens |
+| Business command ID and outcome | Service | Logging sensitive payloads |
+| Query latency, timeouts, unavailable | Data access/driver metrics | Logging stack traces without metrics |
+| Retry count and reconciliation | Service/worker | Unbounded blind retries |
+| HTTP 4xx/5xx and latency | Controller/MVC observability | Collapsing everything into HTTP 500 |
+| Partition size, tombstones, compaction | Cassandra operations | Relying on `LIMIT` as the only fix for large partitions |
 
-Các nhãn metric nên có **cardinality thấp**; không dùng `tenantId`, `eventId` hoặc payload làm label cho mọi request. Khi cần debug một request cụ thể, dùng trace/correlation ID được bảo vệ và tuân thủ chính sách lưu giữ.
+Metric labels should have **low cardinality**; do not use `tenantId`, `eventId`, or payloads as labels on every request. When debugging a specific request, rely on protected trace/correlation IDs subject to retention policies.
 
-Sự phân tầng giúp trả lời: lỗi xuất phát từ **input**, **business rule**, **mapping**, **CQL**, **replica/CL** hay **hệ thống ngoài**? Nếu tất cả nằm trong Controller, sẽ rất khó tách và đo từng nguyên nhân.
+Layering helps answer: did the error come from **input**, **business rules**, **mapping**, **CQL**, **replicas/CL**, or **external systems**? If everything lives inside the Controller, isolating and measuring each cause becomes very difficult.
 
-## 24. Anti-pattern và hướng cải thiện
+## 24. Anti-Patterns and Improvements
 
-| Anti-pattern | Vì sao có vấn đề | Hướng sửa |
+| Anti-Pattern | Why It Is Problematic | How to Fix |
 | --- | --- | --- |
-| Controller gọi thẳng `CassandraRepository.save()` | HTTP biết entity, key và business rule | Controller gọi Service, Service điều phối |
-| Trả `EventEntity` trực tiếp thành JSON | Rò field lưu trữ, coupling schema và API | Dùng `EventResponse` và DTO Mapper |
-| Nhận `tenant_id` từ body mà không kiểm quyền | Nguy cơ ghi/đọc chéo tenant | Tenant từ principal/authorization context đáng tin |
-| Mapper gọi DB để lấy tenant hoặc tạo business ID | Side effect và logic ẩn trong mapping | Mapping thuần; quyết định ở Service |
-| Service tạo `HttpStatus` và `ResponseEntity` | Domain logic dính Spring MVC | Trả command result, Controller chọn HTTP status |
-| Repository có `findAllByEventType()` thiếu key | Truy vấn Cassandra không phù hợp schema | Thiết kế bảng đọc/query-driven |
-| Đọc về hàng triệu entity rồi tự cắt list | Heap/network lớn; bỏ qua paging state | CQL paging/cursor và giới hạn query |
-| `@Transactional` bọc nhiều save và giả định rollback | Cassandra không giống SQL transaction | Idempotency, LWT/batch đúng chỗ, reconciliation |
-| `save(entity)` để cập nhật một cột | Có thể ghi đè giá trị từ snapshot cũ | Partial update bằng CQL/Template |
-| Tự retry mọi timeout | Ghi cũ có thể đã áp dụng | Command ID ổn định, retry theo idempotency |
-| Nhét `CqlSession` vào Controller | Business, HTTP, CQL trộn vào nhau | Data-access adapter riêng |
-| Đưa blocking calls vào WebFlux event loop | Chặn luồng xử lý | Dùng reactive access đồng nhất |
-| Cùng converter Java nhưng writer/read khác cách lưu | Không tìm đúng partition, lỗi dữ liệu | Test mapping thực và thống nhất CQL representation |
+| Controller calls `CassandraRepository.save()` directly | HTTP knows entity, keys, and business rules | Controller calls Service; Service orchestrates |
+| Returning `EventEntity` directly as JSON | Leaks storage fields, couples schema and API | Use `EventResponse` and DTO Mapper |
+| Accepting `tenant_id` from body without permission checks | Risk of cross-tenant reads/writes | Derive tenant from trusted principal/authorization context |
+| Mapper calls DB to fetch tenant or generate business IDs | Side effects and hidden logic in mapping | Pure mapping; decisions in Service |
+| Service constructs `HttpStatus` and `ResponseEntity` | Domain logic coupled to Spring MVC | Return command results; Controller chooses HTTP status |
+| Repository has `findAllByEventType()` missing keys | Cassandra query incompatible with schema | Design query-driven read tables |
+| Loading millions of entities and slicing the list in memory | High heap/network usage; ignores paging state | CQL paging/cursors and bounded queries |
+| Wrapping multiple saves in `@Transactional` assuming rollback | Cassandra is not a SQL transaction engine | Idempotency, LWT/batches where appropriate, reconciliation |
+| Calling `save(entity)` to update one column | Can overwrite values from stale snapshots | Partial updates via CQL/Template |
+| Retrying every timeout blindly | Earlier write may already be applied | Stable command IDs, idempotency-aware retries |
+| Injecting `CqlSession` into Controller | Mixes business, HTTP, and CQL | Separate data-access adapter |
+| Putting blocking calls on the WebFlux event loop | Blocks processing threads | Use consistent reactive access end-to-end |
+| Same Java converter but writer/reader store differently | Cannot find right partition, data corruption | Test real mapping and unify CQL representation |
 
-## 25. Checklist thiết kế ứng dụng Spring Data Cassandra
+## 25. Spring Data Cassandra Application Design Checklist
 
-- [ ] Schema được thiết kế từ **API query patterns**, không suy ra từ entity Java giống bảng quan hệ.
-- [ ] Controller chỉ xử lý HTTP, validation cơ bản, security context và DTO mapping.
-- [ ] Service giữ business rules, tenant scope, partition bucket, idempotency, timeout/retry policy.
-- [ ] Repository/data-access giữ CQL, bind đúng partition/clustering key, mapping entity và execution options.
-- [ ] Public API dùng DTO riêng, không serialize trực tiếp `@Table` entity.
-- [ ] Mapper thuần chuyển đổi; không gọi database hoặc phát side effect.
-- [ ] Có quy tắc UTC/timezone cố định khi tính `event_day`.
-- [ ] Có cơ chế authorization tenant ở mọi entry point, không chỉ một Controller.
-- [ ] Đường đọc có partition key đầy đủ; không che full scan bằng repository method.
-- [ ] Dữ liệu cần nhiều access pattern được denormalize có chủ đích, có kế hoạch đồng bộ/reconcile.
-- [ ] Pagination dùng cursor/paging state phù hợp và token có bảo vệ nếu public.
-- [ ] CL, timeout, retry và idempotency phù hợp RF và workflow; không đánh đồng timeout với rollback.
-- [ ] Có test Mapper/Service/Controller và integration test trên Cassandra.
-- [ ] Log/metrics đủ để quan sát lỗi CQL/replica mà không lộ dữ liệu nhạy cảm.
-- [ ] Khi cần reactive, toàn bộ Controller–Service–Repository theo cùng non-blocking model.
+- [ ] Schema is designed from **API query patterns**, not derived from Java entities like relational tables.
+- [ ] Controller handles only HTTP, basic validation, security context, and DTO mapping.
+- [ ] Service owns business rules, tenant scope, partition buckets, idempotency, and timeout/retry policies.
+- [ ] Repository/data access owns CQL, binding full partition/clustering keys, entity mapping, and execution options.
+- [ ] Public API uses dedicated DTOs; `@Table` entities are never serialized directly.
+- [ ] Mapper performs pure conversions without calling the database or triggering side effects.
+- [ ] A fixed UTC/timezone rule is enforced when computing `event_day`.
+- [ ] Tenant authorization exists across all entry points, not just one Controller.
+- [ ] Read paths supply the full partition key; full scans are never hidden behind repository method names.
+- [ ] Data needing multiple access patterns is intentionally denormalized with a sync/reconciliation plan.
+- [ ] Pagination uses appropriate cursors/paging state, with tokens protected when exposed publicly.
+- [ ] CL, timeouts, retries, and idempotency align with RF and workflows; timeouts are never equated with rollbacks.
+- [ ] Tests cover Mapper/Service/Controller plus integration tests against Cassandra.
+- [ ] Logs/metrics provide visibility into CQL/replica errors without exposing sensitive data.
+- [ ] When reactive is required, the entire Controller–Service–Repository stack follows the same non-blocking model.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-**Bài 1 — Phân vai đúng lớp.** Cho các thao tác: parse ngày từ query string, kiểm tra tenant có quyền ghi, tính `event_day`, chạy `SELECT ... WHERE tenant_id=?`, đổi entity thành JSON và kiểm tra payload dài quá 8 KiB. Hãy phân chúng vào Controller/Service/Repository/Mapper và giải thích vì sao.
+**Exercise 1 — Assign Responsibilities to Layers.** Given these operations: parsing a date from a query string, checking whether a tenant has write permission, computing `event_day`, running `SELECT ... WHERE tenant_id=?`, converting an entity to JSON, and checking whether a payload exceeds 8 KiB. Assign them to Controller/Service/Repository/Mapper and explain why.
 
-**Gợi ý:** parsing/bean validation ở HTTP; quyền và bucket ở policy/service; CQL ở data access; entity → response DTO ở mapper. Kích thước payload có thể kiểm tra sơ bộ ở API và giới hạn nghiệp vụ ở service.
+**Hint:** parsing/bean validation in HTTP; permissions and buckets in policy/service; CQL in data access; entity → response DTO in mapper. Payload size can have preliminary checks at the API layer and business limits in the service.
 
-**Bài 2 — Viết test ranh giới UTC.** Tạo hai command với mốc `2026-11-25T23:59:59Z` và `2026-11-26T00:00:01Z`; dùng Mockito capture `EventEntity` để xác nhận chúng thuộc hai `event_day` khác nhau, trong khi tenant được giữ nguyên.
+**Exercise 2 — Write a UTC Boundary Test.** Create two commands with timestamps `2026-11-25T23:59:59Z` and `2026-11-26T00:00:01Z`; use Mockito to capture `EventEntity` and assert that they belong to two different `event_day` partitions while preserving the same tenant.
 
-**Bài 3 — API mới theo loại sự kiện.** Product yêu cầu `GET /events?type=ORDER_PAID&day=...` trên nhiều tenant. Hãy giải thích vì sao thêm derived repository method chưa đủ; phác thảo partition key/bảng đọc `events_by_type_day`, authorization và cơ chế đồng bộ dữ liệu.
+**Exercise 3 — New API by Event Type.** Product requests `GET /events?type=ORDER_PAID&day=...` across multiple tenants. Explain why simply adding a derived repository method is insufficient; sketch the partition key/read table `events_by_type_day`, authorization, and data synchronization mechanism.
 
-**Bài 4 — Retry ghi sự kiện.** Client gửi lại cùng `eventId` nhưng payload khác. Hãy thiết kế chính sách idempotency key, cách phát hiện conflict và cách map sang HTTP 409. Phân biệt upsert thông thường với `INSERT ... IF NOT EXISTS` và kết quả `[applied]`.
+**Exercise 4 — Event Write Retries.** A client resends the same `eventId` with a different payload. Design an idempotency key policy, conflict detection mechanism, and HTTP 409 mapping. Contrast standard upserts with `INSERT ... IF NOT EXISTS` and checking `[applied]`.
 
-**Bài 5 — Cursor nhiều ngày.** API hiển thị lịch sử 7 ngày. Hãy xác định lớp nào quản lý list ngày và giới hạn fan-out, lớp nào quản lý raw paging state và lớp nào ký token cho client. Giải thích vì sao một paging state không dùng được cho nhiều partition với bind ngày khác nhau.
+**Exercise 5 — Multi-Day Cursor.** An API displays 7 days of history. Identify which layer manages the day list and fan-out limits, which layer manages raw paging state, and which layer signs the client token. Explain why a single paging state cannot be reused across multiple partitions with different day binds.
 
-## 27. Tự kiểm tra
+## 27. Self-Check
 
-**Câu 1.** Controller có nên gửi trực tiếp `EventEntity` qua JSON không?
+**Question 1.** Should the Controller send `EventEntity` directly over JSON?
 
-**Đáp án:** Không nên. Entity phụ thuộc schema Cassandra và có thể chứa metadata nội bộ; trả `EventResponse` qua mapper để bảo vệ public contract.
+**Answer:** No. Entities depend on the Cassandra schema and may contain internal metadata; return `EventResponse` through a mapper to protect the public contract.
 
-**Câu 2.** Ai tính `event_day` từ `occurredAt` và vì sao?
+**Question 2.** Who computes `event_day` from `occurredAt` and why?
 
-**Đáp án:** Service với quy tắc timezone thống nhất (ví dụ UTC), vì đây là quyết định phân vùng theo nghiệp vụ/data model. Mapper/Controller không nên tự đưa nhiều quy tắc tính bucket khác nhau.
+**Answer:** The Service using a consistent timezone rule (such as UTC), because partitioning is a business/data-model decision. Mappers and Controllers should not introduce divergent bucket calculations.
 
-**Câu 3.** Ai quyết định tenant ID thật sự được ghi vào partition?
+**Question 3.** Who decides the actual tenant ID written to the partition?
 
-**Đáp án:** Một security/application context đã xác thực và ủy quyền, rồi Service sử dụng giá trị đó. Không tin tenant ID do client tự điền.
+**Answer:** An authenticated and authorized security/application context, which the Service then consumes. Never trust a client-supplied tenant ID.
 
-**Câu 4.** Có thể dùng `@Transactional` để biến hai lần `repository.save()` trên hai bảng Cassandra thành transaction SQL có rollback đầy đủ không?
+**Question 4.** Can `@Transactional` turn two `repository.save()` calls on two Cassandra tables into a SQL transaction with full rollback?
 
-**Đáp án:** Không. Cần hiểu semantics CQL, phân vùng, batch/LWT khi phù hợp và cơ chế retry/reconciliation.
+**Answer:** No. You must understand CQL semantics, partitioning, batches/LWT where appropriate, and retry/reconciliation mechanisms.
 
-**Câu 5.** `EventDtoMapper` có nên gọi `repository.findById()` để bổ sung dữ liệu?
+**Question 5.** Should `EventDtoMapper` call `repository.findById()` to enrich data?
 
-**Đáp án:** Không nên. Mapper nên thuần chuyển đổi; Service/data access thực hiện truy vấn và quyết định dữ liệu được trả.
+**Answer:** No. Mappers should stay pure conversions; the Service/data access layer performs queries and determines what data is returned.
 
-**Câu 6.** Vì sao `GET /events?day=...` có thể đọc hiệu quả với schema ví dụ nhưng `GET /events?type=...` không tự nhiên hiệu quả?
+**Question 6.** Why can `GET /events?day=...` read efficiently with the example schema while `GET /events?type=...` is not inherently efficient?
 
-**Đáp án:** Bảng dùng partition key `(tenant_id, event_day)`; truy vấn theo loại thiếu đường truy cập tương ứng. Cần thiết kế bảng/index/query phù hợp.
+**Answer:** The table uses partition key `(tenant_id, event_day)`; querying by type lacks a matching access path. A dedicated table/index/query design is required.
 
-**Câu 7.** Gọi `repository.save()` hai lần cùng primary key có đảm bảo tạo một sự kiện bất biến duy nhất không?
+**Question 7.** Does calling `repository.save()` twice with the same primary key guarantee a single immutable event?
 
-**Đáp án:** Không. Ghi Cassandra thường upsert và có thể ghi đè cell theo timestamp; muốn create-only/idempotency cần điều kiện và xử lý conflict.
+**Answer:** No. Cassandra writes typically upsert and can overwrite cells by timestamp; create-only/idempotency semantics require conditional writes and conflict handling.
 
-**Câu 8.** Khi một write timeout, Controller có thể khẳng định chắc Cassandra chưa ghi không?
+**Question 8.** When a write times out, can the Controller be certain Cassandra did not persist the write?
 
-**Đáp án:** Không. Kết quả có thể chưa chắc chắn; phải có request ID ổn định, policy retry và cách kiểm tra/reconcile.
+**Answer:** No. The outcome is uncertain; you need stable request IDs, retry policies, and verification/reconciliation paths.
 
-**Câu 9.** Nếu ứng dụng chuyển từ MVC sang WebFlux, có nên giữ repository blocking nhưng gọi `block()`/`subscribe()` trong handler?
+**Question 9.** If an application migrates from MVC to WebFlux, should it keep a blocking repository and call `block()`/`subscribe()` in handlers?
 
-**Đáp án:** Không nên. Chọn mô hình reactive xuyên tầng và để Publisher hoàn tất theo request lifecycle, không tự block event loop hoặc trả thành công trước khi mutation hoàn tất.
+**Answer:** No. Adopt a reactive model across all layers and let the Publisher complete within the request lifecycle without blocking the event loop or returning success before the mutation finishes.
 
-**Câu 10.** Điều gì phải được kiểm tra ngoài unit test Service?
+**Question 10.** What must be verified beyond Service unit tests?
 
-**Đáp án:** Integration test trên Cassandra thực tế để xác minh composite key mapping, CQL hợp lệ, clustering, paging/consistency và hành vi ghi/đọc khi có replica/timeout.
+**Answer:** Integration tests against real Cassandra to verify composite key mapping, valid CQL, clustering order, paging/consistency, and read/write behavior under replicas/timeouts.
 
 ---
 
-**Ghi nhớ:** thiết kế ứng dụng tốt với **Spring Data Cassandra** bắt đầu từ **bảng theo truy vấn và partition key đúng**, sau đó tách **Controller (HTTP/security boundary)**, **Service (nghiệp vụ/orchestration)**, **Repository/data access (CQL/mapping/driver)** và **DTO Mapper (chuyển đổi dữ liệu thuần)**. Không để entity Cassandra thành public JSON, không giấu quét toàn cluster sau tên method, không nhầm `save()` hay `@Transactional` với transaction SQL, và phải coi **consistency, paging, retry, idempotency, tenant authorization** là một phần của thiết kế xuyên các lớp.
+**Key Takeaway:** Good application design with **Spring Data Cassandra** starts with **query-driven tables and proper partition keys**, then separates **Controller (HTTP/security boundary)**, **Service (business logic/orchestration)**, **Repository/data access (CQL/mapping/driver)**, and **DTO Mapper (pure data transformation)**. Never expose Cassandra entities as public JSON, never hide cluster scans behind repository method names, never confuse `save()` or `@Transactional` with SQL transactions, and treat **consistency, paging, retries, idempotency, and tenant authorization** as cross-layer design concerns.

@@ -1,126 +1,126 @@
-# Đo thời gian kết nối, xác thực và tìm kiếm
+# Measuring Connection, Authentication, and Search Time
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **thời gian lấy kết nối/context**, **thời gian xác thực LDAP (bind)** và **thời gian tìm kiếm (search)** trong ứng dụng **Spring Data LDAP / Spring LDAP**.
-2. Đặt điểm đo đúng vị trí khi dùng `ContextSource`, `LdapTemplate` và repository; nhận ra những pha không thể tách chính xác chỉ bằng một lời gọi API.
-3. Dùng `System.nanoTime()` và **Micrometer `Timer`** để thu thập thời lượng, tỷ lệ lỗi và phân vị độ trễ.
-4. Đọc dashboard để phân biệt nghẽn kết nối, vấn đề xác thực và truy vấn chậm; hiểu ảnh hưởng của TLS, connection pool, schema, index và lượng kết quả.
-5. Thiết kế log/metric có giá trị chẩn đoán mà vẫn bảo vệ mật khẩu, DN, filter và dữ liệu người dùng.
+1. Distinguish **context/connection acquisition time**, **LDAP authentication (bind) time**, and **search time** in a **Spring Data LDAP / Spring LDAP** application.
+2. Place measurement points in the right locations when using `ContextSource`, `LdapTemplate`, and repositories; recognize which phases cannot be separated accurately with a single API call.
+3. Use `System.nanoTime()` and **Micrometer `Timer`** to collect duration, error rate, and latency percentiles.
+4. Read dashboards to distinguish connection bottlenecks, authentication issues, and slow queries; understand the impact of TLS, connection pools, schema, indexes, and result volume.
+5. Design logs/metrics with diagnostic value while still protecting passwords, DNs, filters, and user data.
 
-Bài thuộc chương **Quan sát** của module `SPRING_DATA_LDAP`: truy cập LDAP qua repository và ánh xạ entry phân cấp sang đối tượng Java, với các chủ đề liên quan như DN, `objectClass`, schema, `LdapTemplate`, CRUD, filter an toàn, kết nối bảo mật và kiểm thử trên directory.
+This lesson belongs to the **Observability** chapter of the `SPRING_DATA_LDAP` module: accessing LDAP through repositories and mapping hierarchical entries to Java objects, along with related topics such as DNs, `objectClass`, schema, `LdapTemplate`, CRUD, safe filters, secure connections, and testing against a directory.
 
-## 1. Vì sao cần đo theo từng pha?
+## 1. Why Measure by Phase?
 
-Một API đăng nhập có thể chậm 900 ms dù đoạn gọi repository chỉ dài một dòng. Muốn sửa đúng nguyên nhân, chúng ta phải trả lời:
+A login API can take 900 ms even though the repository call is only one line long. To fix the right root cause, we must answer:
 
-- **Lấy context lâu?** Ứng dụng có thể đang chờ một kết nối rảnh, phân giải DNS, mở TCP, thương lượng TLS hoặc bind tài khoản dịch vụ.
-- **Xác thực lâu?** Ứng dụng có thể phải tìm DN của người dùng trước, sau đó dùng mật khẩu để bind; máy chủ cũng có thể bị quá tải hoặc liên hệ directory khác.
-- **Tìm kiếm lâu?** Bộ lọc LDAP, phạm vi tìm kiếm, thuộc tính chưa được lập chỉ mục, server, mạng hoặc số entry/attribute trả về đều có thể góp phần.
-- **Ánh xạ lâu?** Sau khi nhận dữ liệu, Spring Data LDAP vẫn phải tạo object Java, xử lý các giá trị đa trị và hoàn tất luồng gọi ứng dụng.
+- **Is acquiring the context slow?** The application might be waiting for an idle connection, resolving DNS, opening TCP, negotiating TLS, or binding with a service account.
+- **Is authentication slow?** The application might have to search for the user's DN first and then bind using the password; the server might also be overloaded or contacting another directory.
+- **Is searching slow?** The LDAP filter, search scope, unindexed attributes, server, network, or number of returned entries/attributes can all contribute.
+- **Is mapping slow?** After receiving the data, Spring Data LDAP still has to instantiate Java objects, process multi-valued attributes, and complete the application call flow.
 
-Nếu chỉ đo “thời gian API” hoặc “thời gian LDAP” tổng, các nguyên nhân này bị gộp chung, rất khó chẩn đoán.
+If we only measure total "API time" or total "LDAP time", these causes are lumped together, making diagnosis very difficult.
 
-### Một luồng LDAP điển hình
+### A Typical LDAP Flow
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Java"] --> B["ContextSource / pool"]
-    B --> C["DNS + TCP + TLS\nnếu tạo kết nối mới"]
-    C --> D["Bind xác thực"]
+    A["Java Application"] --> B["ContextSource / pool"]
+    B --> C["DNS + TCP + TLS\nif creating new connection"]
+    C --> D["Authentication Bind"]
     D --> E["Search request"]
-    E --> F["Directory server\nlọc + trả entry"]
-    F --> G["Đọc kết quả + ODM mapping"]
+    E --> F["Directory server\nfilter + return entries"]
+    F --> G["Read results + ODM mapping"]
     G --> H["Repository / Service"]
 ```
 
-Sơ đồ mô tả **luồng logic**, không khẳng định rằng API Java nào cũng cung cấp điểm đo cho từng ô. Chẳng hạn JNDI có thể trì hoãn phần thiết lập kết nối cho đến thao tác thật sự sử dụng context; cơ chế pooling cũng làm nhiều bước biến mất khỏi một lần truy vấn cụ thể.
+The diagram describes a **logical flow**; it does not claim that every Java API exposes a measurement point for each box. For example, JNDI may defer part of connection setup until an operation actually uses the context; pooling also makes several steps disappear from any single query execution.
 
-## 2. Định nghĩa ranh giới của các phép đo
+## 2. Defining Measurement Boundaries
 
-Trước khi đặt timer, hãy định nghĩa rõ **bắt đầu**, **kết thúc** và **phần công việc được bao gồm**.
+Before placing timers, clearly define the **start**, **end**, and **scope of work included**.
 
-| Metric đề xuất | Bắt đầu → kết thúc | Bao gồm | Không nên diễn giải là |
+| Proposed Metric | Start → End | Includes | Should Not Be Interpreted As |
 | --- | --- | --- | --- |
-| `context_acquire` | Trước → sau `ContextSource.getReadOnlyContext()` | Lấy/khởi tạo `DirContext`; có thể chờ pool và thực hiện kết nối, TLS, bind | “TCP connect thuần” hoặc “TLS handshake thuần” |
-| `bind_context_total` | Trước → sau `ContextSource.getContext(dn, password)` | Lấy context có danh tính được yêu cầu; thường gồm connect/TLS/bind | Chỉ riêng thời gian xử lý mật khẩu tại server |
-| `authentication_e2e` | Trước → sau toàn bộ luồng xác thực ứng dụng | Có thể gồm tìm entry theo `uid`, lấy DN, bind và logic xác thực | Đồng nghĩa với một lệnh bind |
-| `search_e2e` | Trước → sau `LdapTemplate.search(...)` hoặc lời gọi repository | Lấy context, search, duyệt kết quả, ánh xạ và giải phóng tài nguyên theo API | “LDAP server execution time” thuần |
-| `search_on_context` | Sau khi đã có context → sau khi duyệt hết kết quả | Gửi search, server xử lý, truyền/duyệt kết quả | Không gồm thời gian mạng hoặc thời gian ánh xạ |
-| `directory_request_e2e` | Vào → ra một API nghiệp vụ gọi LDAP | LDAP cùng các bước khác của ứng dụng | Chỉ riêng thời gian LDAP |
+| `context_acquire` | Before → after `ContextSource.getReadOnlyContext()` | Acquiring/initializing `DirContext`; may wait on pool and perform connect, TLS, bind | "Pure TCP connect" or "pure TLS handshake" |
+| `bind_context_total` | Before → after `ContextSource.getContext(dn, password)` | Acquiring a context with the requested identity; usually includes connect/TLS/bind | Only password verification time at the server |
+| `authentication_e2e` | Before → after the full application authentication flow | May include searching entry by `uid`, obtaining DN, binding, and authentication logic | Synonymous with a single bind command |
+| `search_e2e` | Before → after `LdapTemplate.search(...)` or repository call | Acquiring context, searching, iterating results, mapping, and releasing resources per the API | Pure "LDAP server execution time" |
+| `search_on_context` | After context is acquired → after iterating all results | Sending search, server processing, transmitting/iterating results | Excluding network time or mapping time |
+| `directory_request_e2e` | Entry → exit of a business API calling LDAP | LDAP along with other application steps | Only LDAP time |
 
-**Điểm mấu chốt:** `search_e2e` thông thường **đã chứa** thời gian lấy context. Không được cộng trực tiếp số đo `context_acquire` từ một lần probe riêng vào `search_e2e` rồi xem đó là tổng thời gian: khác request, khác trạng thái pool và có thể đếm trùng.
+**Key takeaway:** `search_e2e` normally **already contains** context acquisition time. Do not directly add `context_acquire` measurements from a separate probe to `search_e2e` and treat that as total time: different requests, different pool states, and potential double counting.
 
-### 2.1. “Kết nối” có thể là nhiều bước
+### 2.1. "Connecting" Can Be Multiple Steps
 
-Đối với LDAP qua `ldaps://`, lần kết nối mới có thể gồm:
+For LDAP over `ldaps://`, a new connection may involve:
 
-1. Phân giải hostname sang địa chỉ mạng.
-2. Mở TCP socket.
-3. Thiết lập TLS và kiểm tra chứng chỉ.
-4. Bind bằng tài khoản dịch vụ hoặc tài khoản cần xác thực.
-5. Trả `DirContext` cho Spring LDAP.
+1. Resolving the hostname to a network address.
+2. Opening a TCP socket.
+3. Establishing TLS and verifying certificates.
+4. Binding with a service account or the account being authenticated.
+5. Returning `DirContext` to Spring LDAP.
 
-Với **StartTLS**, thời điểm thương lượng TLS có thể khác luồng LDAPS trực tiếp. Với **connection pooling**, lấy context có thể chỉ là mượn đối tượng đang được kết nối và xác thực. Một số JNDI provider có thể khởi tạo kết nối theo cơ chế trì hoãn; vì thế chỉ đo `getReadOnlyContext()` chưa luôn chứng minh TCP/TLS đã diễn ra.
+With **StartTLS**, the timing of TLS negotiation can differ from direct LDAPS flows. With **connection pooling**, acquiring a context may simply borrow an object that is already connected and authenticated. Some JNDI providers may initialize connections lazily; therefore, measuring only `getReadOnlyContext()` does not always prove that TCP/TLS has already occurred.
 
-Nếu yêu cầu phải tách riêng DNS, TCP, TLS và LDAP bind, cần **thêm thông tin ở tầng mạng/client provider/server**, chẳng hạn sự kiện TLS, telemetry của pool và server logs. Bản thân API repository không cung cấp sẵn đồng hồ đo chính xác cho từng pha đó.
+If it is necessary to separate DNS, TCP, TLS, and LDAP bind, you need **additional telemetry at the network/client provider/server layer**, such as TLS events, pool telemetry, and server logs. The repository API itself does not provide built-in precise stopwatches for each of those phases.
 
-### 2.2. Xác thực thường gồm hai thao tác
+### 2.2. Authentication Often Consists of Two Operations
 
-Một luồng đăng nhập thường là:
+A typical login flow is:
 
 ```text
-username -> search theo (uid=...) -> tìm DN
-         -> bind bằng DN + mật khẩu -> kết quả xác thực
+username -> search by (uid=...) -> find DN
+         -> bind with DN + password -> authentication result
 ```
 
-Phương thức `LdapTemplate.authenticate(LdapQuery, String)` thực hiện việc tìm entry phù hợp trước khi thử bind bằng mật khẩu. Vì vậy đo thời gian gọi phương thức này là **xác thực đầu cuối**, gồm cả tìm DN; nếu dùng `ContextSource.getContext(principal, credentials)` khi DN đã biết, phép đo có phạm vi hẹp hơn nhưng vẫn thường gồm chi phí kết nối/TLS. Tùy phiên bản Spring LDAP, hành vi trả kết quả hoặc ném ngoại lệ của các overload `authenticate` cũng khác nhau; cần theo đúng API dự án.
+The `LdapTemplate.authenticate(LdapQuery, String)` method searches for a matching entry before attempting to bind with the password. Therefore, timing this method measures **end-to-end authentication**, including finding the DN; if you use `ContextSource.getContext(principal, credentials)` when the DN is already known, the measurement has a narrower scope but still usually includes connection/TLS overhead. Depending on the Spring LDAP version, the return behavior or exception throwing of `authenticate` overloads also differs; follow your project's API.
 
-### 2.3. Tìm kiếm kết thúc khi nào?
+### 2.3. When Does a Search End?
 
-Với `LdapTemplate.search(...)` trả về `List<T>`, thời gian lời gọi bao gồm cả việc xử lý kết quả trước khi trả list. Với truy vấn trả stream, cursor hay xử lý phân đoạn nếu có, **không được dừng timer ngay khi nhận đối tượng lazy**; phải xác định lúc duyệt và đóng stream/`NamingEnumeration`. Nếu dùng repository, đo quanh `findBy...` hoặc `findAll...` để nắm độ trễ người gọi thấy, bao gồm chi phí ánh xạ entry LDAP thành object Java.
+With `LdapTemplate.search(...)` returning a `List<T>`, the call duration includes processing results before returning the list. With queries returning streams, cursors, or paged processing if applicable, **do not stop the timer as soon as the lazy object is received**; you must account for iterating and closing the stream/`NamingEnumeration`. When using a repository, measure around `findBy...` or `findAll...` to capture the latency seen by the caller, including the cost of mapping LDAP entries to Java objects.
 
-## 3. Chọn kỹ thuật đo thời gian
+## 3. Choosing a Timing Technique
 
-### 3.1. Dùng đồng hồ đơn điệu cho elapsed time
+### 3.1. Use a Monotonic Clock for Elapsed Time
 
-Trong JVM, sử dụng `System.nanoTime()` để đo khoảng thời gian:
+In the JVM, use `System.nanoTime()` to measure elapsed time intervals:
 
 ```java
 long start = System.nanoTime();
 try {
-    // Gọi LDAP
+    // Call LDAP
 } finally {
     long elapsedNanos = System.nanoTime() - start;
-    // Gửi elapsedNanos tới hệ thống metric.
+    // Send elapsedNanos to the metrics system.
 }
 ```
 
-`System.currentTimeMillis()` hữu ích khi ghi **mốc thời gian sự kiện** trong log, nhưng có thể bị ảnh hưởng bởi điều chỉnh đồng hồ hệ thống; không phải lựa chọn tốt cho elapsed time. Đừng dùng `nanoTime()` như timestamp để so sánh trực tiếp giữa hai JVM.
+`System.currentTimeMillis()` is useful for recording **event timestamps** in logs, but it can be affected by system clock adjustments; it is not a good choice for elapsed time. Do not use `nanoTime()` as a timestamp to compare directly across two JVMs.
 
-### 3.2. Thu thập phân phối thay vì chỉ lấy trung bình
+### 3.2. Collect Distributions Instead of Only Averages
 
-Một request nhanh không chứng minh directory khỏe. Các chỉ số nên quan sát cùng nhau:
+One fast request does not prove a directory is healthy. Metrics that should be observed together:
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| Count / throughput | Mỗi giây có bao nhiêu lời gọi LDAP? |
-| Mean | Tổng quan về thời gian trung bình trong một khoảng đo |
-| p50 | Mức độ trễ thường gặp |
-| p95 / p99 | Có bao nhiêu request gặp độ trễ ở phần đuôi phân phối? |
-| Error rate | Bao nhiêu lời gọi thất bại hoặc trả lỗi hạ tầng? |
-| Timeouts | Kết nối/đọc dữ liệu hoặc search có vượt giới hạn thời gian? |
-| In-use / idle / waiting pool | Có tranh chấp kết nối khi tải tăng không? |
+| Count / throughput | How many LDAP calls happen per second? |
+| Mean | Overview of average duration over a measurement interval |
+| p50 | Typical latency |
+| p95 / p99 | How many requests experience tail latency? |
+| Error rate | How many calls fail or return infrastructure errors? |
+| Timeouts | Are connect/read operations or searches exceeding time limits? |
+| In-use / idle / waiting pool | Is there connection contention as load increases? |
 
-Sử dụng **Micrometer `Timer`** (có thể xuất sang Prometheus qua Spring Boot Actuator) giúp lưu count, total time và, nếu cấu hình histogram/percentiles phù hợp, phân vị độ trễ.
+Using **Micrometer `Timer`** (exportable to Prometheus via Spring Boot Actuator) records count, total time, and—when configured with appropriate histograms/percentiles—latency percentiles.
 
-## 4. Đo thời gian tìm kiếm bằng Micrometer
+## 4. Measuring Search Time with Micrometer
 
-### 4.1. Ví dụ dịch vụ Spring LDAP
+### 4.1. Spring LDAP Service Example
 
-Đo ngay quanh thao tác tìm kiếm bằng `LdapTemplate`. Giả định ứng dụng đã cấu hình Spring LDAP, `LdapTemplate` và `MeterRegistry` (chẳng hạn có Micrometer trong Spring Boot):
+Measure directly around the search operation using `LdapTemplate`. Assume the application already configures Spring LDAP, `LdapTemplate`, and `MeterRegistry` (for instance, with Micrometer in Spring Boot):
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -179,19 +179,19 @@ public final class ObservedPersonSearch {
 }
 ```
 
-**Điểm cần hiểu khi đọc đoạn mã:**
+**Key points when reading this code:**
 
-- `phase=search_e2e` được đo từ **trước khi gọi `LdapTemplate.search` đến lúc hàm kết thúc hoặc lỗi**. Do đó bao gồm việc tìm context, thực hiện search, duyệt entry, ánh xạ `uid` và giải phóng theo cơ chế Spring LDAP.
-- `LdapQueryBuilder.where("uid").is(username)` xử lý giá trị đầu vào qua API tạo filter. Tránh tự ghép chuỗi `"(uid=" + username + ")"` vì có thể dẫn tới LDAP filter injection.
-- `Timer` nhận giá trị tính bằng nanosecond; backend giám sát có thể biểu diễn theo giây. Không chuyển thủ công sai đơn vị.
-- `outcome` chỉ có hai giá trị cố định. Không đặt `uid`, email, DN, mật khẩu hay LDAP filter nguyên văn vào tag; chúng vừa có thể chứa dữ liệu nhạy cảm vừa làm **cardinality** bùng nổ.
-- Ví dụ giả định entry có attribute `uid` và tài khoản có quyền đọc; nếu server ẩn thuộc tính, bước mapping có thể phát sinh lỗi và sẽ được đếm vào `outcome=error`.
+- `phase=search_e2e` is measured from **before calling `LdapTemplate.search` until the method returns or throws**. Thus it includes acquiring the context, executing the search, iterating entries, mapping `uid`, and releasing resources per Spring LDAP's mechanism.
+- `LdapQueryBuilder.where("uid").is(username)` handles the input value through the filter builder API. Avoid manual string concatenation like `"(uid=" + username + ")"`, which can lead to LDAP filter injection.
+- `Timer` accepts values in nanoseconds; the monitoring backend may represent them in seconds. Do not manually convert units incorrectly.
+- `outcome` has only two fixed values. Do not put `uid`, email, DN, password, or raw LDAP filters into tags; they can both contain sensitive data and cause **cardinality** explosion.
+- The example assumes the entry has a `uid` attribute and the account has read permission; if the server hides the attribute, the mapping step may throw an error and will be counted under `outcome=error`.
 
-Trong dự án có lưu lượng lớn, có thể cache các `Timer` đăng ký sẵn cho các tổ hợp tag giới hạn để giảm overhead đăng ký lặp; quy tắc tên và tag phải nhất quán giữa các dịch vụ.
+In high-traffic projects, you can cache pre-registered `Timer` instances for bounded tag combinations to reduce repeated registration overhead; naming and tag conventions must remain consistent across services.
 
-### 4.2. Đo repository theo đúng ranh giới
+### 4.2. Measuring Repositories at the Right Boundary
 
-Khi ứng dụng sử dụng Spring Data LDAP repository để ánh xạ entry sang Java object:
+When the application uses a Spring Data LDAP repository to map entries to Java objects:
 
 ```java
 public PersonEntry findOneByUid(String uid) {
@@ -200,15 +200,15 @@ public PersonEntry findOneByUid(String uid) {
 }
 ```
 
-Đây là mã minh họa với repository giả định đã khai báo `findByUsername(String uid)` phù hợp entity. Timer đo **độ trễ người gọi thấy**, gồm chi phí của Spring Data LDAP và Object-Directory Mapping (ODM); nó không thể tự chỉ ra có bao nhiêu millisecond do server search hay do mapper.
+This is illustrative code with a hypothetical repository declaring `findByUsername(String uid)` matching the entity. The timer measures **caller-observed latency**, including the cost of Spring Data LDAP and Object-Directory Mapping (ODM); it cannot by itself tell how many milliseconds came from the server search versus the mapper.
 
-Nếu một request gọi nhiều repository method, đặt thêm timer ở mức dịch vụ để biết tổng thời gian nghiệp vụ, tránh coi các timer riêng là phép cộng luôn khớp do logic khác xen giữa.
+If a single request calls multiple repository methods, place an additional timer at the service level to capture total business duration, avoiding assuming individual timers sum up cleanly when intervening logic exists.
 
-## 5. Đo thời gian lấy context và bind
+## 5. Measuring Context Acquisition and Bind Time
 
-### 5.1. Đo lấy context
+### 5.1. Measuring Context Acquisition
 
-`ContextSource.getReadOnlyContext()` trả `DirContext` dùng để đọc. Khi đo, phải đóng context để trả kết nối hoặc tài nguyên về nguồn quản lý:
+`ContextSource.getReadOnlyContext()` returns a `DirContext` used for reading. When measuring, you must close the context to return the connection or resources to the managing source:
 
 ```java
 import javax.naming.NamingException;
@@ -247,13 +247,13 @@ public void measureContextAcquisition(
 }
 ```
 
-Ở đây điểm kết thúc của timer nằm **trước phần đóng context**. Vì vậy đây là metric **context acquisition**, không gồm chi phí trả connection về pool. Nếu muốn đo toàn bộ vòng đời mượn/trả, phải đặt một timer ngoài cả hai bước.
+Here, the timer's endpoint lies **before closing the context**. Therefore, this is a **context acquisition** metric and does not include the cost of returning the connection to the pool. If you want to measure the entire borrow/return lifecycle, you must place an outer timer around both steps.
 
-**Giới hạn phép đo:** lấy context nhanh có thể do pool đã có kết nối sẵn; một số provider có thể thực hiện network I/O muộn hơn. Không nên đặt tên metric này là `tcp_connect_ms` hoặc `tls_handshake_ms`.
+**Measurement limitation:** fast context acquisition may occur because the pool already has ready connections; some providers may perform network I/O later. You should not name this metric `tcp_connect_ms` or `tls_handshake_ms`.
 
-### 5.2. Đo xác thực bằng DN đã biết
+### 5.2. Measuring Authentication with a Known DN
 
-`ContextSource.getContext(principal, credentials)` tạo context xác thực bằng thông tin đã cung cấp. Trong một phép thử có kiểm soát, có thể đo như sau:
+`ContextSource.getContext(principal, credentials)` creates an authenticated context using the provided credentials. In a controlled test, you can measure it as follows:
 
 ```java
 import javax.naming.AuthenticationException;
@@ -299,17 +299,17 @@ public boolean checkBind(
 }
 ```
 
-Đoạn mã dành cho **chẩn đoán ranh giới bind** khi đã có DN và được cấp quyền thực hiện. Trong ứng dụng xác thực thực tế, nên tuân thủ cơ chế Spring Security LDAP hoặc luồng xác thực hiện có, tránh tự thiết kế chính sách đăng nhập chỉ từ ví dụ này.
+This snippet is intended for **bind-boundary diagnostics** when the DN is already known and you are authorized to perform the test. In a real authentication application, follow Spring Security LDAP or your existing authentication flow rather than designing a login policy solely from this example.
 
-Ba điểm quan trọng:
+Three important points:
 
-- `invalid_credentials` là một kết quả nghiệp vụ dự kiến; cần **phân loại riêng** với `directory_error` (ví dụ timeout hoặc mất kết nối). Tỷ lệ đăng nhập sai không đồng nghĩa dịch vụ LDAP lỗi.
-- Phép đo `bind_context_total` có thể bao gồm tạo TCP/TLS và không phải chỉ riêng thời gian kiểm tra mật khẩu ở server. Theo tài liệu Spring LDAP, `getContext(principal, credentials)` không dùng native Java LDAP pooling để tránh dùng thông tin xác thực cũ.
-- Không ghi `userDn`, `password`, exception message chứa dữ liệu truy vấn hoặc chi tiết bind nhạy cảm vào metric/log. Nếu cần theo dõi người dùng cụ thể trong điều tra, hãy dùng luồng audit được phân quyền và lưu trữ phù hợp.
+- `invalid_credentials` is an expected business outcome; it should be **classified separately** from `directory_error` (such as timeouts or lost connections). A rate of failed logins does not mean the LDAP service is failing.
+- The `bind_context_total` measurement may include TCP/TLS creation and is not solely the server's password check time. Per Spring LDAP documentation, `getContext(principal, credentials)` does not use native Java LDAP pooling to avoid reusing stale credentials.
+- Do not record `userDn`, `password`, exception messages containing query data, or sensitive bind details in metrics/logs. If you need to track specific users during an investigation, use an appropriately authorized and stored audit stream.
 
-### 5.3. Đo luồng đăng nhập có tìm DN
+### 5.3. Measuring a Login Flow That Searches for DN
 
-Nếu ứng dụng dùng:
+If the application uses:
 
 ```java
 ldapTemplate.authenticate(
@@ -318,25 +318,25 @@ ldapTemplate.authenticate(
 );
 ```
 
-thì timer bọc **toàn bộ lời gọi** nên mang nhãn `authentication_e2e`, vì API có thể tìm DN từ `uid` trước khi bind.
+then the timer wrapping **the entire call** should be labeled `authentication_e2e`, because the API may search for the DN by `uid` before binding.
 
-Ví dụ:
+For example:
 
 ```text
 authentication_e2e
-  = tìm DN theo filter
-  + thiết lập/lấy context cần thiết
-  + bind bằng mật khẩu
-  + phần xử lý phát sinh
+  = search DN by filter
+  + establish/acquire required context
+  + bind with password
+  + resulting overhead/processing
 ```
 
-Đây là **các thành phần logic**, không nhất thiết có timer riêng để cộng lại chính xác. Khi xác thực chậm, hãy đo thêm search dùng để định vị DN và thử bind với DN đã biết trong môi trường kiểm thử để khoanh vùng nguyên nhân; không công bố hay dùng mật khẩu thực cho phép thử tải.
+These are **logical components**, not necessarily separate timers that sum up exactly. When authentication is slow, additionally measure the search used to locate the DN and test binding with a known DN in a test environment to isolate the cause; never expose or use real passwords for load tests.
 
-## 6. Khi cần tách context và search trên cùng một connection
+## 6. When You Need to Separate Context and Search on the Same Connection
 
-Thông thường `LdapTemplate.search(...)` là điểm đo nên dùng trong hệ thống chạy thật. Khi điều tra sâu, có thể thực hiện một **probe JNDI có kiểm soát**, đo thời gian lấy context và thời gian thực hiện search trên chính context đó. Điều này giúp giảm sai lệch do hai phép thử diễn ra ở những lần kết nối khác nhau.
+Normally `LdapTemplate.search(...)` is the measurement point to use in production systems. During deep investigation, you can run a **controlled JNDI probe**, measuring context acquisition time and search execution time on that very same context. This reduces skew caused by two tests running over different connections.
 
-Ví dụ cho Java 17 trở lên:
+Example for Java 17 and above:
 
 ```java
 import javax.naming.NamingEnumeration;
@@ -395,19 +395,19 @@ public final class LdapProbe {
 }
 ```
 
-Lưu ý giới hạn:
+Keep these limitations in mind:
 
-- `contextNanos` đo lấy `DirContext`; nếu provider trì hoãn kết nối, một phần chi phí tạo socket/bind có thể chuyển sang `searchNanos`.
-- `searchNanos` bao gồm gửi yêu cầu, xử lý tại server, truyền response và **duyệt toàn bộ `NamingEnumeration`**. Nó không phản ánh riêng thời gian server thực thi truy vấn và chưa có ODM mapping.
-- Tham số `"(uid={0})"` với `filterArgs` của JNDI xử lý việc thay giá trị trong filter; không nối trực tiếp input vào chuỗi filter.
-- `setCountLimit(50)` đặt giới hạn số entry trả về theo khả năng provider/server; hãy chọn số thực tế theo mục tiêu probe. Nếu truy vấn bị cắt bởi giới hạn, kết quả không đại diện truy vấn trả đủ dữ liệu.
-- Ví dụ này phục vụ **chẩn đoán**; trong production nên dùng API Spring LDAP, chuẩn hóa xử lý lỗi `close()` và giới hạn query phù hợp. Khi probe thất bại, hệ thống thu metric cần ghi cả duration của lần thất bại, không chỉ lần thành công.
+- `contextNanos` measures acquiring `DirContext`; if the provider defers connection creation, part of the socket/bind cost may shift into `searchNanos`.
+- `searchNanos` includes sending the request, server processing, transmitting the response, and **iterating the entire `NamingEnumeration`**. It does not reflect server query execution time alone and excludes ODM mapping.
+- The `"(uid={0})"` parameter with JNDI `filterArgs` safely handles substituting values into the filter; do not concatenate input directly into the filter string.
+- `setCountLimit(50)` limits the number of returned entries according to provider/server capabilities; choose a realistic number for the probe's goal. If the query is truncated by the limit, the result does not represent a full-data query.
+- This example is for **diagnostics**; in production, use Spring LDAP APIs, standardize `close()` error handling, and apply appropriate query limits. When a probe fails, the metrics system should record the duration of failures as well, not only successes.
 
-## 7. Đọc metric trên dashboard
+## 7. Reading Metrics on Dashboards
 
-Giả sử dùng Spring Boot Actuator cùng Prometheus registry và đã bật histogram như trong ví dụ ở mục 4, một số dạng truy vấn PromQL có thể là:
+Assuming you use Spring Boot Actuator with the Prometheus registry and have enabled histograms as in the example in Section 4, some PromQL query patterns might be:
 
-### Độ trễ p95 của tìm kiếm đầu cuối
+### End-to-End Search p95 Latency
 
 ```promql
 histogram_quantile(
@@ -420,7 +420,7 @@ histogram_quantile(
 )
 ```
 
-### Tần suất tìm kiếm theo kết quả
+### Search Rate by Outcome
 
 ```promql
 sum by (outcome) (
@@ -430,115 +430,115 @@ sum by (outcome) (
 )
 ```
 
-Tên metric `ldap.client.duration` có thể được registry đổi thành `ldap_client_duration_seconds_*` khi xuất Prometheus. Hãy kiểm tra tên thật trên endpoint metrics của môi trường đang dùng. Histogram phải được cấu hình cho series đo thì mới có `_bucket`; nếu chỉ thu count/sum, không thể tính p95 chính xác bằng truy vấn này.
+The metric name `ldap.client.duration` may be converted by the registry to `ldap_client_duration_seconds_*` when exported to Prometheus. Check the actual name on your environment's metrics endpoint. A histogram must be configured for the measured series to produce `_bucket`; if only count/sum are collected, p95 cannot be calculated accurately with this query.
 
-Nếu muốn xem p50, p95 và p99, chỉ cần thay tham số đầu tiên của `histogram_quantile` bằng `0.50`, `0.95` hoặc `0.99`.
+To view p50, p95, and p99, simply replace the first argument of `histogram_quantile` with `0.50`, `0.95`, or `0.99`.
 
-### Các chiều quan sát có giá trị
+### Valuable Observation Dimensions
 
-Nên gắn **nhãn có tập giá trị nhỏ, cố định**, ví dụ:
+Attach **labels with a small, fixed set of values**, for example:
 
-| Nhãn | Giá trị ví dụ | Mục đích |
+| Label | Example Values | Purpose |
 | --- | --- | --- |
-| `phase` | `context_acquire`, `bind_context_total`, `search_e2e` | So sánh các ranh giới đã định nghĩa |
-| `outcome` | `success`, `invalid_credentials`, `directory_error` | Tách kết quả hợp lệ khỏi lỗi hạ tầng |
-| `operation` | `lookup_user`, `lookup_group` | Nhận biết loại nghiệp vụ, không chứa input |
-| `directory_cluster` | `primary`, `backup` | Phân biệt cụm directory theo cấu hình tĩnh |
-| `environment` | `dev`, `staging`, `prod` | So sánh kết quả theo môi trường |
+| `phase` | `context_acquire`, `bind_context_total`, `search_e2e` | Compare defined boundaries |
+| `outcome` | `success`, `invalid_credentials`, `directory_error` | Separate valid outcomes from infrastructure errors |
+| `operation` | `lookup_user`, `lookup_group` | Identify business operation type without containing input |
+| `directory_cluster` | `primary`, `backup` | Distinguish directory clusters based on static configuration |
+| `environment` | `dev`, `staging`, `prod` | Compare results across environments |
 
-Không dùng giá trị vô hạn như `uid`, full DN, filter tùy ý hoặc exception message làm nhãn. Số series sẽ tăng theo số tổ hợp nhãn; rò rỉ dữ liệu cũng có thể xảy ra qua hệ thống metrics.
+Do not use unbounded values like `uid`, full DN, arbitrary filters, or exception messages as labels. The number of series will grow with the combinations of label values; data leakage can also occur through the metrics system.
 
-## 8. Từ số đo đến nguyên nhân
+## 8. From Measurements to Root Causes
 
-Bảng sau mô tả các **mẫu chẩn đoán khả dĩ**, không phải quy luật tuyệt đối:
+The following table describes **possible diagnostic patterns**, not absolute rules:
 
-| Quan sát | Giả thuyết nên kiểm tra | Bước xác minh |
+| Observation | Hypothesis to Check | Verification Step |
 | --- | --- | --- |
-| `context_acquire` tăng khi tải tăng | Pool cạn, hàng đợi mượn kết nối dài hoặc mở kết nối mới tốn thời gian | Kiểm tra busy/idle/waiting, pool exhaustion, cấu hình maxTotal, thời gian chờ |
-| `context_acquire` tăng ngay cả khi tải thấp | DNS, TCP, TLS, bind tài khoản dịch vụ hoặc directory network chậm | So sánh cold/warm connection, TLS diagnostics và log server |
-| `authentication_e2e` tăng nhưng bind với DN đã biết ổn | Bước **tìm DN** hoặc phạm vi tìm user có vấn đề | Đo search theo `uid`, xem index, base và số entry khớp |
-| `bind_context_total` tăng nhưng search trên context sẵn có ổn | Chi phí kết nối/TLS hoặc dịch vụ xác thực máy chủ | Đối chiếu sự kiện bind, trạng thái TLS, network và tải server |
-| `search_on_context` tăng, `context_acquire` ổn | Bộ lọc kém chọn lọc, thiếu index, base quá rộng, lượng dữ liệu lớn | So sánh filter, search scope, entry count và log index/slow query |
-| `search_e2e` tăng trong khi server search time ổn | Truyền dữ liệu, mapper, JVM/GC hoặc hàng đợi context | Đo số entry, byte response, thời gian mapper và GC |
-| p50 ổn nhưng p99 tăng mạnh | Một số kết nối hoặc request bị nghẽn, retry/referral hoặc pool cạnh tranh | Phân tích tail latency, timeout, topology và trace mẫu |
-| Tỷ lệ `directory_error` tăng | Mất kết nối, timeout, chứng chỉ, ACL hoặc lỗi server | Nhóm theo loại lỗi đã chuẩn hóa và đối chiếu log bảo mật |
+| `context_acquire` increases as load increases | Pool exhausted, long wait queue to borrow connections, or opening new connections is slow | Check busy/idle/waiting, pool exhaustion, `maxTotal` config, wait time |
+| `context_acquire` is high even under low load | DNS, TCP, TLS, service account bind, or slow directory network | Compare cold/warm connections, TLS diagnostics, and server logs |
+| `authentication_e2e` increases while bind with known DN is fine | The **DN search** step or user search scope has an issue | Measure search by `uid`, check index, base, and number of matching entries |
+| `bind_context_total` increases while search on an existing context is fine | Connection/TLS cost or server authentication service | Correlate bind events, TLS state, network, and server load |
+| `search_on_context` increases, `context_acquire` is stable | Poorly selective filter, missing index, overly broad base, large data volume | Compare filter, search scope, entry count, and index/slow query logs |
+| `search_e2e` increases while server search time is stable | Data transfer, mapper, JVM/GC, or context wait queue | Measure entry count, response bytes, mapper time, and GC |
+| p50 is stable but p99 spikes sharply | Certain connections or requests blocked, retries/referrals, or pool contention | Analyze tail latency, timeouts, topology, and sample traces |
+| `directory_error` rate increases | Connection loss, timeouts, certificates, ACLs, or server errors | Group by normalized error type and correlate with security logs |
 
-**Ví dụ minh họa giả định**: bình thường `search_e2e` có p95 80 ms. Sau khi mở rộng phạm vi từ `ou=people` sang gốc `dc=example,dc=org`, p95 lên 420 ms nhưng `context_acquire` gần như không đổi. Đây là tín hiệu ưu tiên xem xét **search base**, filter, index và số entry trả về. Nó **không** đủ để kết luận do thiếu index nếu chưa đối chiếu dữ liệu server.
+**Hypothetical illustrative example**: normally `search_e2e` has a p95 of 80 ms. After expanding the search base from `ou=people` to the root `dc=example,dc=org`, p95 rises to 420 ms while `context_acquire` stays nearly unchanged. This is a signal to prioritize checking the **search base**, filter, indexes, and number of returned entries. It is **not** sufficient to conclude a missing index without checking server data.
 
-Một dashboard phù hợp nên đặt trên cùng trục thời gian: throughput, p95/p99, error/timeout, metric pool và các sự kiện triển khai. Sự tăng latency chỉ có ý nghĩa chẩn đoán khi biết đồng thời tải và điều kiện truy vấn.
+A good dashboard should align on the same timeline: throughput, p95/p99, errors/timeouts, pool metrics, and deployment events. A latency increase is only meaningful diagnostically when load and query conditions are known at the same time.
 
-## 9. Phân biệt lỗi, timeout và giới hạn server
+## 9. Distinguishing Errors, Timeouts, and Server Limits
 
-Trong quá trình đo, ghi nhận những tình huống khác nhau thay vì gộp tất cả thành một loại “LDAP chậm”:
+During measurement, record distinct situations instead of lumping everything into a single "LDAP is slow" category:
 
-- **Kết nối thất bại**: DNS, TCP, chứng chỉ TLS hoặc directory không sẵn sàng.
-- **Sai mật khẩu**: kết quả xác thực âm tính được dự kiến; báo riêng, không tính như outage.
-- **Bị từ chối truy cập**: bind thành công nhưng không có quyền search/đọc attribute; kết quả có thể bị ẩn theo ACL.
-- **Search không có kết quả**: có thể là kết quả hợp lệ, không nhất thiết lỗi.
-- **Client timeout / read timeout**: ứng dụng dừng chờ phản hồi ở mức network/provider; khác với giới hạn thời gian tìm kiếm tại LDAP server.
-- **Server-side size/time limit**: máy chủ dừng hoặc giới hạn truy vấn theo chính sách; cần biết kết quả đã đầy đủ hay bị cắt.
-- **Mapping exception**: server có thể đã trả dữ liệu nhưng ánh xạ sang Java thất bại.
+- **Connection failure**: DNS, TCP, TLS certificate, or directory unavailable.
+- **Wrong password**: an expected negative authentication result; report separately, do not count as an outage.
+- **Access denied**: bind succeeds, but lacks permission to search/read attributes; results may be hidden by ACLs.
+- **Search returns no results**: can be a valid result, not necessarily an error.
+- **Client timeout / read timeout**: the application stops waiting for a response at the network/provider level; distinct from the search time limit at the LDAP server.
+- **Server-side size/time limit**: the server stops or limits the query by policy; you must know whether results are complete or truncated.
+- **Mapping exception**: the server may have returned data, but mapping to Java failed.
 
-Với JNDI LDAP provider, có các thuộc tính như `com.sun.jndi.ldap.connect.timeout` và `com.sun.jndi.ldap.read.timeout`, được thiết lập tại môi trường kết nối phù hợp. Spring LDAP cũng hỗ trợ cấu hình giới hạn search. **Timeout mạng, time limit truy vấn và timeout HTTP của ứng dụng là các khái niệm khác nhau**; giá trị nào được áp dụng và khi nào phải được kiểm tra theo provider/server cụ thể.
+For the JNDI LDAP provider, properties such as `com.sun.jndi.ldap.connect.timeout` and `com.sun.jndi.ldap.read.timeout` are configured in the appropriate connection environment. Spring LDAP also supports configuring search limits. **Network timeouts, query time limits, and application HTTP timeouts are different concepts**; which values apply and when must be verified for your specific provider/server.
 
-Trong log của ứng dụng nên ghi **tên phase, loại lỗi đã chuẩn hóa, elapsed time, mã tương quan request nội bộ và môi trường**. Nếu cần log ngoại lệ chi tiết, lọc bỏ thông tin xác thực và dữ liệu người dùng theo chính sách bảo mật. Không bật logging giao thức chi tiết chứa bind credentials cho môi trường thật.
+Application logs should record **phase name, normalized error type, elapsed time, internal request correlation ID, and environment**. If detailed exception logging is needed, scrub credentials and user data per security policy. Do not enable verbose protocol logging containing bind credentials in production.
 
-## 10. Connection pool, TLS và cách đo công bằng
+## 10. Connection Pools, TLS, and Fair Measurement
 
-Spring LDAP có hỗ trợ connection pooling; các `DirContext` mượn lại được có thể làm thời gian lấy context giảm đáng kể. Nhưng pooling cũng tạo hàng đợi và yêu cầu xác minh kết nối trước khi mượn; cần đo riêng việc chờ pool nếu thư viện/triển khai cung cấp metrics.
+Spring LDAP supports connection pooling; borrowed `DirContext` instances can substantially reduce context acquisition time. However, pooling also introduces queues and connection validation before borrowing; measure pool wait time separately if your library/implementation provides those metrics.
 
-### So sánh cold và warm
+### Comparing Cold and Warm
 
-| Điều kiện | Ý nghĩa | Cách đo |
+| Condition | Meaning | How to Measure |
 | --- | --- | --- |
-| **Cold**: lần đầu hoặc không có kết nối tái sử dụng | Thấy chi phí DNS/TCP/TLS/bind hoặc khởi tạo | Dùng lượt riêng trong môi trường test, ghi rõ cấu hình |
-| **Warm**: context/connection đã sẵn sàng | Phản ánh tải thường xuyên khi pool hoạt động | Chạy nhiều lượt ổn định, quan sát phân phối |
-| **Tải đồng thời** | Thấy hàng đợi, tranh chấp pool và server | Tăng đồng thời có kiểm soát, đo throughput/p95 và failures |
-| **Tải nhiều entry** | Thấy chi phí truyền/duyệt/ánh xạ dữ liệu | Giữ filter/base và số thuộc tính phù hợp; thay đổi một yếu tố mỗi lần |
+| **Cold**: first time or no reusable connection | Reveals DNS/TCP/TLS/bind or initialization cost | Use dedicated runs in a test environment, clearly documenting configuration |
+| **Warm**: context/connection already ready | Reflects steady-state load when pool is active | Run multiple steady iterations, observe distribution |
+| **Concurrent load** | Reveals queues, pool contention, and server contention | Increase concurrency in a controlled manner, measure throughput/p95 and failures |
+| **Large entry load** | Reveals data transfer/iteration/mapping cost | Keep filter/base and attributes appropriate; change one factor at a time |
 
-Không trộn cold và warm trong cùng một phép so sánh hiệu năng mà không ghi nhãn: độ trễ lần đầu khác bản chất độ trễ sau khi pool đã nóng. Cũng không so sánh một query trả 1 entry với query trả 20.000 entry mà bỏ qua khối lượng dữ liệu.
+Do not mix cold and warm runs in the same performance comparison without labeling them: first-time latency differs fundamentally from latency after the pool is warm. Nor should you compare a query returning 1 entry against one returning 20,000 entries while ignoring data volume.
 
-Với **TLS**, cần giữ nguyên chế độ bảo mật giữa các lần đo. Không tắt xác minh chứng chỉ hoặc chuyển sang LDAP không mã hóa để “tăng tốc”. Nếu TLS handshake chậm, hãy tối ưu đường mạng và khả năng tái sử dụng kết nối trong phạm vi chính sách an toàn.
+For **TLS**, keep the security mode identical across measurement runs. Never disable certificate verification or switch to unencrypted LDAP to "speed things up." If TLS handshakes are slow, optimize network paths and connection reuse within security policy limits.
 
-## 11. Quy trình thực hành chẩn đoán
+## 11. Practical Diagnostic Workflow
 
-Giả định ứng dụng quản lý người dùng sử dụng `PersonRepository` và `LdapTemplate` để tìm theo `uid` trên directory thử nghiệm.
+Assume a user management application uses `PersonRepository` and `LdapTemplate` to search by `uid` against a test directory.
 
-1. **Chốt ranh giới**: đặt timer `search_e2e` quanh lookup và `authentication_e2e` quanh toàn bộ đăng nhập; ghi loại môi trường và phiên bản cấu hình.
-2. **Thu baseline**: đo count, p50, p95, p99, lỗi trong một khoảng tải ổn định; kiểm tra có cả thành công và thất bại.
-3. **Đo context có kiểm soát**: thu `context_acquire` với và không có pool (nếu được phép cấu hình) để biết khác biệt; không tự kết luận đây là TCP connect.
-4. **Tách xác thực**: nếu login chậm, đo search tìm DN và thử bind có DN xác định trong môi trường test; không dùng mật khẩu người dùng thật.
-5. **Tách search**: khi cần, đo JNDI search trên context đã có; duyệt hết kết quả, ghi số entry và thuộc tính được yêu cầu.
-6. **Đối chiếu máy chủ**: xem access log/slow query, index, CPU, giới hạn connection và kết quả kiểm soát truy cập của LDAP server.
-7. **Thay một yếu tố và đo lại**: chẳng hạn thu hẹp base DN hoặc điều chỉnh index theo quy trình quản trị. So sánh dưới cùng mức tải và cùng cấu hình bảo mật.
+1. **Lock down boundaries**: place `search_e2e` around lookup and `authentication_e2e` around the full login; record environment type and configuration version.
+2. **Collect baseline**: measure count, p50, p95, p99, and errors over a steady load interval; ensure both successes and failures are captured.
+3. **Measure context in a controlled way**: collect `context_acquire` with and without pooling (if configurable) to see the difference; do not assume this equals TCP connect.
+4. **Isolate authentication**: if login is slow, measure the DN search and test binding with a known DN in a test environment; do not use real user passwords.
+5. **Isolate search**: when needed, measure JNDI search on an already acquired context; iterate all results, recording entry count and requested attributes.
+6. **Correlate with server**: inspect access logs/slow queries, indexes, CPU, connection limits, and LDAP server access control outcomes.
+7. **Change one factor and re-measure**: for example, narrow the base DN or adjust indexes through administrative processes. Compare under the same load and same security configuration.
 
-### Tình huống kiểm tra kiến thức
+### Knowledge Check Scenarios
 
-**Câu A.** `LdapTemplate.search(...)` mất 250 ms. Có thể kết luận LDAP server xử lý filter trong 250 ms không?
+**Question A.** `LdapTemplate.search(...)` takes 250 ms. Can we conclude the LDAP server spent 250 ms processing the filter?
 
-**Câu B.** Sau khi bật pooling, `context_acquire` giảm từ 120 ms còn 3 ms ở median. Có thể kết luận thời gian TCP connect của mỗi request bằng 3 ms không?
+**Question B.** After enabling pooling, median `context_acquire` drops from 120 ms to 3 ms. Can we conclude each request's TCP connect time is 3 ms?
 
-**Câu C.** `authentication_e2e` tăng mạnh, nhưng phép thử bind với DN đã biết vẫn nhanh. Nên xem bước nào tiếp theo?
+**Question C.** `authentication_e2e` increases sharply, yet binding with a known DN remains fast. Which step should you inspect next?
 
-**Câu D.** Nên chọn tag `uid` hoặc `directory_cluster` cho biểu đồ latency? Vì sao?
+**Question D.** Should you choose `uid` or `directory_cluster` as a tag on a latency chart? Why?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-- **A:** Không. `LdapTemplate.search(...)` có thể gồm lấy context, network, server, duyệt result và mapping; cần dữ liệu riêng từ server hoặc probe sâu.
-- **B:** Không. Thời gian mượn kết nối từ pool thường khác việc mở TCP socket mới.
-- **C:** Đo thao tác tìm DN theo `uid`, kiểm tra base/filter/index và số lượng kết quả.
-- **D:** Chọn `directory_cluster` nếu danh sách giá trị nhỏ, cố định. `uid` có cardinality cao và chứa định danh cá nhân; không đưa vào metric tags.
+- **A:** No. `LdapTemplate.search(...)` can include context acquisition, network, server, result iteration, and mapping; you need separate server data or a deeper probe.
+- **B:** No. Borrowing a connection from a pool is fundamentally different from opening a new TCP socket.
+- **C:** Measure the `uid` search for the DN, and check base/filter/index and result count.
+- **D:** Choose `directory_cluster` if the list of values is small and fixed. `uid` has high cardinality and contains personal identifiers; do not put it in metric tags.
 
-## 12. Ghi nhớ cốt lõi
+## 12. Key Takeaways
 
-Đối với Spring Data LDAP, cần đo ít nhất **xác thực đầu cuối** và **tìm kiếm đầu cuối**, rồi dùng `ContextSource`/pool và dữ liệu LDAP server để chia nhỏ khi chẩn đoán. Đặt tên metric theo **ranh giới thực sự quan sát được**: `getReadOnlyContext()` không luôn tương đương TCP connect; `getContext(dn,password)` không chỉ là bind của server; `LdapTemplate.search(...)` không chỉ là thời gian xử lý filter.
+For Spring Data LDAP, measure at least **end-to-end authentication** and **end-to-end search**, then use `ContextSource`/pool and LDAP server data to break down diagnostics. Name metrics after the **actual observable boundary**: `getReadOnlyContext()` is not always equivalent to TCP connect; `getContext(dn,password)` is not just server bind; `LdapTemplate.search(...)` is not just filter evaluation time.
 
-Timer và histogram giúp phát hiện độ trễ ở phần đuôi; error rate, count, pool và kích thước kết quả giúp giải thích độ trễ. Luôn đo với kết nối bảo mật, query filter an toàn, giới hạn hợp lý và **không đưa credential, DN hoặc dữ liệu người dùng vào telemetry công khai**.
+Timers and histograms expose tail latency; error rates, counts, pool state, and result sizes help explain latency. Always measure with secure connections, safe query filters, reasonable limits, and **never put credentials, DNs, or user data into public telemetry**.
 
-## Tài liệu tham khảo
+## References
 
 1. [Spring LDAP — `ContextSource` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextSource.html).
-2. [Spring LDAP — `LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html), bao gồm `search` và `authenticate`.
-3. [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html) và [Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html).
+2. [Spring LDAP — `LdapTemplate` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html), including `search` and `authenticate`.
+3. [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html) and [Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html).
 4. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html).
 5. [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html).

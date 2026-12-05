@@ -1,48 +1,48 @@
-# Phân quyền publish
+# Publish Authorization
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events cho phép module công bố sự thật nghiệp vụ để các module khác phản ứng mà không cần phụ thuộc trực tiếp vào implementation của nhau. Tuy nhiên, khả năng gọi `publishEvent` không đồng nghĩa với quyền được phép công bố mọi sự kiện. Một ứng dụng an toàn cần xác định ai được yêu cầu hành động nghiệp vụ, module nào sở hữu sự thật được phát ra, tiến trình nào được gửi message đến broker và đích nhận nào được phép tiếp nhận.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow a module to publish business facts so other modules can react without directly depending on each other's implementations. However, being able to call `publishEvent` does not mean being authorized to publish every event. A secure application must determine who may request a business action, which module owns the emitted fact, which process may send messages to the broker, and which destinations may receive them.
 
-Phân quyền publish cần được thực hiện ở đúng ranh giới. Quyền của người dùng hoặc caller được kiểm tra trước khi thực hiện command; quyền sở hữu event được giữ trong kiến trúc module; publisher service identity được giới hạn khi gửi ra broker; broker ACL kiểm soát producer nào được ghi vào destination nào. Các lớp này bổ sung cho nhau và không thay thế lẫn nhau.
+Publish authorization must be enforced at the right boundaries. User or caller permissions are checked before executing a command; event ownership is preserved in the module architecture; publisher service identities are scoped when sending to the broker; and broker ACLs control which producer can write to which destination. These layers complement one another and do not replace one another.
 
-## 1. Phân biệt xác thực và phân quyền
+## 1. Distinguishing Authentication and Authorization
 
-**Authentication (xác thực)** trả lời câu hỏi caller là ai. **Authorization (phân quyền)** quyết định caller đó có được phép thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
+**Authentication** answers who the caller is. **Authorization** decides whether that caller is allowed to perform a specific action on a specific resource.
 
-Ví dụ, một nhân viên đã đăng nhập có thể được xác thực thành công nhưng không có quyền xác nhận mọi đơn hàng. Quyền có thể phụ thuộc vào:
+For example, a signed-in employee may be authenticated successfully yet lack permission to confirm every order. Authorization may depend on:
 
-- Authority hoặc role được cấp.
-- Người dùng có thuộc tenant sở hữu đơn hàng hay không.
-- Người dùng có phải chủ đơn hoặc thành viên nhóm xử lý đơn hay không.
-- Trạng thái hiện tại của đơn có cho phép xác nhận hay không.
-- Hành động có nằm trong phạm vi nghiệp vụ và hạn mức được giao hay không.
+- Granted authorities or roles.
+- Whether the user belongs to the tenant that owns the order.
+- Whether the user is the order owner or a member of the order-processing team.
+- Whether the order's current state allows confirmation.
+- Whether the action falls within the assigned business scope and limits.
 
-Không nên dùng một role chung như `USER` để cho phép publish tất cả event. Quyền cần gắn với hành động nghiệp vụ và phạm vi tài nguyên. Ví dụ `order:confirm` có thể cho phép yêu cầu xác nhận đơn; nó không tự động cấp quyền phát PaymentCaptured hoặc InvoiceIssued.
+Do not use a generic role like `USER` to allow publishing all events. Permissions should be tied to business actions and resource scopes. For example, `order:confirm` may authorize requesting order confirmation; it does not automatically grant permission to emit `PaymentCaptured` or `InvoiceIssued`.
 
-Cũng cần phân biệt quyền nghiệp vụ với quyền kỹ thuật của broker. Người dùng có thể được phép xác nhận đơn qua API nhưng không cần có credential RabbitMQ hoặc Kafka. Ứng dụng kiểm tra quyền người dùng rồi dùng service identity riêng để phát message.
+Business permissions must also be distinguished from technical broker permissions. A user may be permitted to confirm an order via the API without needing RabbitMQ or Kafka credentials. The application verifies the user's permissions and then uses a separate service identity to publish the message.
 
-## 2. Xác định ai có quyền công bố từng loại event
+## 2. Defining Who Is Authorized to Publish Each Event Type
 
-Mỗi event nên có một module sở hữu và một điều kiện phát rõ ràng. Module sở hữu là nơi nắm dữ liệu và quy tắc domain quyết định sự thật đó có xảy ra hay không.
+Every event should have a single owning module and a clear emission condition. The owning module holds the data and domain rules that determine whether that fact actually occurred.
 
-Ví dụ:
+For example:
 
-| Event | Module sở hữu | Điều kiện công bố |
+| Event | Owning Module | Publishing Condition |
 |---|---|---|
-| OrderConfirmed | Orders | Đơn hàng chuyển sang trạng thái được xác nhận hợp lệ |
-| PaymentCaptured | Payments | Nhà cung cấp thanh toán xác nhận đã thu tiền |
-| InventoryReserved | Inventory | Reservation đã được ghi nhận thành công |
-| InvoiceIssued | Invoicing | Hóa đơn đã được phát hành theo quy tắc domain |
-| ShipmentDispatched | Shipping | Lô hàng đã được bàn giao cho đơn vị vận chuyển |
+| OrderConfirmed | Orders | The order transitions to a valid confirmed state |
+| PaymentCaptured | Payments | The payment provider confirms funds were captured |
+| InventoryReserved | Inventory | The reservation was successfully recorded |
+| InvoiceIssued | Invoicing | The invoice was issued according to domain rules |
+| ShipmentDispatched | Shipping | The shipment was handed over to the carrier |
 
-Module khác có thể phát command hoặc yêu cầu module sở hữu thực hiện hành động, nhưng không nên tự tạo event để tuyên bố một sự thật thuộc quyền quyết định của module khác.
+Other modules may issue commands or request the owning module to perform an action, but they should not fabricate events declaring facts governed by another module.
 
-Spring Modulith hỗ trợ tổ chức ranh giới module và kiểm tra một số quy tắc phụ thuộc kiến trúc. Ranh giới module giúp xác định nơi sở hữu event và API được phép gọi. Tuy nhiên, ranh giới module không tự động là cơ chế authorization runtime cho từng người dùng hoặc từng lần gọi `ApplicationEventPublisher`. Ứng dụng vẫn cần kiểm tra quyền ở application service và bảo vệ broker ở lớp transport.
+Spring Modulith helps organize module boundaries and verify architectural dependency rules. Module boundaries clarify where event ownership lives and which APIs may be called. However, module boundaries are not automatically a runtime authorization mechanism for individual users or individual `ApplicationEventPublisher` invocations. Applications still need permission checks in application services and broker protection at the transport layer.
 
-## 3. Kiểm tra quyền trước khi phát application event
+## 3. Checking Permissions Before Publishing Application Events
 
-Quyền của caller cần được kiểm tra tại application service xử lý command. Khi quyền bị từ chối, thao tác domain không được thực hiện và event tương ứng không được phát.
+Caller permissions should be checked in the application service handling the command. When permission is denied, the domain operation must not execute and the corresponding event must not be published.
 
-Ví dụ dùng Spring Security method security:
+Example using Spring Security method security:
 
 ~~~java
 @Configuration
@@ -51,7 +51,7 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Application service kiểm tra quyền xác nhận đơn trước khi thay đổi trạng thái và phát event:
+The application service checks order-confirmation permission before mutating state and publishing the event:
 
 ~~~java
 @Service
@@ -85,139 +85,139 @@ class ConfirmOrderService {
 }
 ~~~
 
-`OrderAuthorization` là policy bean của ứng dụng, kiểm tra cả quyền hành động lẫn phạm vi truy cập tài nguyên. Ví dụ, policy có thể xác nhận người dùng có authority `order:confirm` và đơn hàng thuộc tenant mà người dùng được phép thao tác.
+`OrderAuthorization` is an application policy bean that checks both action permissions and resource access scope. For instance, the policy can verify that the user holds the `order:confirm` authority and that the order belongs to a tenant the user is permitted to act on.
 
-Không nên chỉ kiểm tra role ở controller rồi giả định mọi caller đều đi qua controller đó. Application service có thể được gọi từ REST endpoint, scheduler, message listener hoặc một module khác. Đặt authorization tại ranh giới xử lý command giúp mọi đường gọi đều đi qua cùng chính sách.
+Do not check roles only at the controller and assume every caller enters through that controller. An application service might be invoked from a REST endpoint, scheduler, message listener, or another module. Placing authorization at the command-handling boundary ensures every call path passes through the same policy.
 
-Lưu ý `@PreAuthorize` hoạt động thông qua Spring proxy. Lời gọi nội bộ kiểu self-invocation có thể bỏ qua proxy và không chạy method security. Những đường gọi nội bộ cần được thiết kế để đi qua bean được bảo vệ hoặc thực hiện policy check tường minh.
+Note that `@PreAuthorize` works via Spring proxies. Internal self-invocation calls can bypass the proxy and skip method security. Internal call paths must be designed to go through a proxied bean or perform an explicit policy check.
 
-## 4. Phân biệt quyền caller với quy tắc domain
+## 4. Distinguishing Caller Permissions from Domain Rules
 
-Authorization xác định ai được phép yêu cầu một hành động. Domain invariant xác định hành động đó có hợp lệ với trạng thái nghiệp vụ hiện tại hay không. Cả hai đều cần được kiểm tra.
+Authorization determines who is allowed to request an action. Domain invariants determine whether that action is valid given the current business state. Both must be checked.
 
-Ví dụ, một nhân viên có quyền `order:confirm` nhưng đơn hàng đã bị hủy. Người dùng được phép thực hiện hành động nói chung, song đơn cụ thể không còn đủ điều kiện để xác nhận.
+For example, an employee may have the `order:confirm` permission, yet the order has already been cancelled. The user is permitted to perform the action in general, but that specific order is no longer eligible for confirmation.
 
-Một quy trình phù hợp:
+An appropriate workflow:
 
-1. Xác thực caller và xác định tenant/identity.
-2. Kiểm tra authority và quyền trên tài nguyên.
-3. Tải aggregate từ module sở hữu.
-4. Thực thi domain method để kiểm tra trạng thái và invariant.
-5. Ghi thay đổi trong transaction.
-6. Phát application event biểu đạt kết quả đã xảy ra.
+1. Authenticate the caller and resolve tenant/identity.
+2. Check authorities and resource permissions.
+3. Load the aggregate from the owning module.
+4. Execute the domain method to validate state and invariants.
+5. Persist changes within the transaction.
+6. Publish the application event expressing the resulting fact.
 
-Không phát event trước khi domain chấp nhận chuyển trạng thái. Ví dụ, không phát OrderConfirmed chỉ vì caller có quyền yêu cầu xác nhận; event chỉ được phát sau khi `order.confirm()` thành công và thay đổi được commit theo transaction model đã cấu hình.
+Do not publish the event before the domain accepts the state transition. For example, do not publish `OrderConfirmed` merely because the caller is authorized to request confirmation; publish it only after `order.confirm()` succeeds and changes are committed under the configured transaction model.
 
-## 5. Không cho caller tự chọn event type để publish
+## 5. Never Let Callers Choose Which Event Type to Publish
 
-Một API nguy hiểm là nhận tên event, class hoặc routing destination từ request rồi chuyển thẳng đến publisher:
+A dangerous API accepts an event name, class, or routing destination from a request and passes it straight to the publisher:
 
 ~~~java
-// Không dùng dữ liệu caller để chọn tùy ý event class hoặc destination.
+// Do not use caller data to arbitrarily select an event class or destination.
 publisher.publish(request.eventType(), request.payload());
 ~~~
 
-Nếu caller có thể tự chọn `eventType`, destination hoặc routing key, họ có thể giả mạo sự thật thuộc module khác, phát event không được phép hoặc gửi dữ liệu đến consumer ngoài dự kiến.
+If callers can arbitrarily choose `eventType`, destination, or routing key, they can forge facts belonging to another module, emit unauthorized events, or send data to unintended consumers.
 
-Thay vào đó:
+Instead:
 
-- API nhận command nghiệp vụ có schema cụ thể, ví dụ ConfirmOrderRequest.
-- Application service quyết định event nào được phát sau khi xử lý command.
-- Event type được ánh xạ từ code đã kiểm soát, không lấy trực tiếp từ input.
-- Destination và routing key được cấu hình theo allow-list.
-- Payload được tạo từ dữ liệu domain đã xác minh.
-- Caller không được truyền tùy ý tên class Java, exchange, topic hoặc queue.
+- The API accepts a specific business command schema, such as `ConfirmOrderRequest`.
+- The application service decides which event to publish after handling the command.
+- Event types are mapped from controlled code, never taken directly from input.
+- Destinations and routing keys are configured via an allow-list.
+- Payloads are constructed from verified domain data.
+- Callers must never supply arbitrary Java class names, exchanges, topics, or queues.
 
-Nếu hệ thống cần một publisher facade dùng chung, facade nên nhận các kiểu event đã đăng ký và kiểm tra module/destination được phép. Tuy nhiên, facade không thay thế authorization trên command và domain ownership.
+If a system requires a shared publisher facade, the facade should accept registered event types and verify allowed modules/destinations. Even then, a facade does not replace command-level authorization and domain ownership.
 
-## 6. Quyền publish của service identity
+## 6. Service Identity Publish Permissions
 
-Khi externalize event, ứng dụng kết nối đến broker bằng credential của một service identity. Credential này đại diện cho workload hoặc publisher, không đại diện cho người dùng cuối đang đăng nhập.
+When externalizing events, the application connects to the broker using a service identity credential. This credential represents the workload or publisher, not the logged-in end user.
 
-Nên cấp identity riêng cho từng ứng dụng hoặc nhóm publisher có cùng trách nhiệm. Ví dụ:
+Assign separate identities per application or publisher group sharing the same responsibility. For example:
 
-- Orders publisher chỉ có quyền ghi vào exchange/topic dành cho event đơn hàng.
-- Payments publisher chỉ có quyền ghi event thanh toán.
-- Inventory consumer chỉ có quyền đọc queue dành cho Inventory.
-- Một service chỉ quản lý topology khi thật sự cần quyền configure.
+- The Orders publisher only has write access to the exchange/topic for order events.
+- The Payments publisher only has write access for payment events.
+- The Inventory consumer only has read access to the queue for Inventory.
+- A service manages topology only when it genuinely needs configure permissions.
 
-Không dùng một tài khoản broker dùng chung có toàn quyền cho tất cả service. Khi một credential bị lộ, phạm vi ảnh hưởng cần được giới hạn trong đúng destination mà workload đó phải sử dụng.
+Do not use a single shared broker account with full privileges for all services. When a credential is compromised, the blast radius must be confined to the exact destinations that workload needs to use.
 
-Service identity cần được quản lý như một danh tính workload:
+Service identities must be managed as workload identities:
 
-- Lưu credential trong secret manager hoặc nền tảng quản lý secret.
-- Dùng TLS cho kết nối broker qua mạng.
-- Luân chuyển credential theo quy trình có kiểm soát.
-- Thu hồi quyền hoặc credential khi service ngừng hoạt động.
-- Không ghi username/password, token hoặc private key vào event payload và log.
-- Tách credential giữa môi trường development, staging và production.
+- Store credentials in a secret manager or secret management platform.
+- Use TLS for network connections to the broker.
+- Rotate credentials through a controlled process.
+- Revoke permissions or credentials when a service is decommissioned.
+- Never write usernames/passwords, tokens, or private keys into event payloads or logs.
+- Separate credentials across development, staging, and production environments.
 
-Nếu sử dụng workload identity, client certificate hoặc cơ chế xác thực service-to-service, hãy xác định rõ cách ánh xạ danh tính đó sang quyền publish ở broker.
+If using workload identity, client certificates, or service-to-service authentication mechanisms, clearly define how that identity maps to publish permissions on the broker.
 
-## 7. Giới hạn quyền tại RabbitMQ và Kafka
+## 7. Restricting Permissions in RabbitMQ and Kafka
 
-Broker là lớp thực thi quyền đối với message được publish. Ứng dụng có thể kiểm tra quyền caller đúng nhưng vẫn cần broker từ chối một publisher bị cấu hình sai hoặc credential bị sử dụng trái phép.
+The broker is the enforcement layer for published messages. An application may validate caller permissions properly yet still rely on the broker to reject a misconfigured publisher or unauthorized credential use.
 
 ### RabbitMQ
 
-RabbitMQ quản lý quyền theo virtual host và các quyền configure, write, read. Publisher thường chỉ cần quyền write lên exchange được phép. Nó không cần quyền configure để tạo/xóa exchange hoặc queue, và cũng không cần quyền read queue nếu chỉ gửi message.
+RabbitMQ manages permissions per virtual host using configure, write, and read permissions. A publisher typically only needs write permission on permitted exchanges. It does not need configure permission to create/delete exchanges or queues, nor read permission on queues if it only sends messages.
 
-Nên:
+Recommendations:
 
-- Tách virtual host theo môi trường hoặc ranh giới tin cậy khi phù hợp.
-- Cấp write permission đúng exchange cho publisher.
-- Giới hạn configure permission cho thành phần quản lý topology.
-- Cấp read permission đúng queue cho consumer.
-- Dùng topic permission hoặc cơ chế kiểm soát routing phù hợp nếu cần giới hạn routing key.
-- Kiểm tra quyền thực tế bằng credential của từng service.
+- Separate virtual hosts by environment or trust boundary where appropriate.
+- Grant write permission only on specific exchanges for publishers.
+- Restrict configure permission to topology management components.
+- Grant read permission only on specific queues for consumers.
+- Use topic permissions or appropriate routing controls when routing keys must be restricted.
+- Test effective permissions using each service's actual credentials.
 
-Không cấp quyền rộng trên toàn virtual host chỉ để một publisher gửi được một loại event.
+Do not grant broad permissions across an entire virtual host just so one publisher can send one event type.
 
 ### Apache Kafka
 
-Với Kafka, ACL có thể giới hạn principal được phép ghi vào topic cụ thể. Producer cần quyền Write trên topic và các quyền bổ sung chỉ khi cấu hình hoặc tính năng đang dùng yêu cầu.
+In Kafka, ACLs can restrict which principals are allowed to write to specific topics. A producer needs Write permission on the topic, plus additional permissions only when enabled features or configurations require them.
 
-Nên:
+Recommendations:
 
-- Dùng principal riêng cho mỗi producer.
-- Chỉ cấp Write trên topic mà producer sở hữu.
-- Chỉ cấp Read cho consumer group/topic phù hợp.
-- Giới hạn quyền Create topic và Alter topic cho tài khoản vận hành.
-- Dùng TLS/SASL hoặc cơ chế xác thực workload phù hợp với cluster.
-- Không để producer có quyền ghi vào mọi topic chỉ vì dùng chung cluster.
+- Use a dedicated principal per producer.
+- Grant Write only on topics the producer owns.
+- Grant Read only to appropriate consumer groups/topics.
+- Restrict Create topic and Alter topic permissions to operational accounts.
+- Use TLS/SASL or workload authentication mechanisms suited to the cluster.
+- Never allow a producer to write to every topic simply because it shares the cluster.
 
-Tên quyền và cấu hình ACL cụ thể phụ thuộc phiên bản broker, security plugin và mô hình triển khai. Hãy kiểm tra policy thực tế trên cluster.
+Exact permission names and ACL configurations depend on the broker version, security plugins, and deployment model. Verify the effective policy directly on the cluster.
 
-## 8. Phân quyền theo tenant và dữ liệu event
+## 8. Tenant Authorization and Event Data
 
-Trong hệ thống multi-tenant, quyền publish cần bảo đảm caller chỉ thao tác trong tenant được phép. Không tin tenant ID do client tự gửi nếu chưa đối chiếu với identity đã xác thực.
+In multi-tenant systems, publish authorization must ensure callers operate only within permitted tenants. Do not trust a client-supplied tenant ID without verifying it against the authenticated identity.
 
-Ví dụ, policy cần kiểm tra:
+For example, the policy should check:
 
-- Principal có quyền `order:confirm`.
-- Order thuộc tenant mà principal được phép truy cập.
-- Tenant trong request khớp tenant sở hữu aggregate.
-- Event được tạo với tenant ID lấy từ dữ liệu đã xác minh.
-- Consumer tiếp tục áp dụng tenant boundary khi đọc hoặc cập nhật dữ liệu.
+- The principal holds the `order:confirm` permission.
+- The order belongs to a tenant the principal is allowed to access.
+- The tenant in the request matches the tenant owning the aggregate.
+- The event is constructed with a tenant ID sourced from verified data.
+- Consumers continue enforcing tenant boundaries when reading or updating data.
 
-Tenant ID trong payload chỉ là metadata để định tuyến và xử lý. Nó không phải bằng chứng authorization. Consumer không được tin một event chỉ vì payload chứa tenant ID hoặc actor ID hợp lệ về cú pháp.
+A tenant ID in a payload is merely metadata for routing and processing. It is not proof of authorization. Consumers must never trust an event solely because its payload contains a syntactically valid tenant ID or actor ID.
 
-Chỉ đưa vào event metadata định danh cần thiết như actorId, tenantId, correlationId và causationId. Không đưa access token, cookie, session object hoặc toàn bộ SecurityContext vào event. Những thông tin xác thực đó có thể hết hạn, bị lộ hoặc không còn ý nghĩa khi event được xử lý sau nhiều phút.
+Include only necessary identity metadata in events, such as `actorId`, `tenantId`, `correlationId`, and `causationId`. Do not include access tokens, cookies, session objects, or an entire `SecurityContext` in events. Such credentials can expire, leak, or lose validity by the time an event is processed minutes later.
 
-## 9. Bối cảnh bất đồng bộ và danh tính người thực hiện
+## 9. Asynchronous Context and Actor Identity
 
-Khi listener chạy bất đồng bộ hoặc được phục hồi sau restart, SecurityContext của request ban đầu có thể không còn tồn tại. Không nên phụ thuộc vào thread-local SecurityContext để quyết định quyền cho một công việc đã được xếp hàng.
+When a listener executes asynchronously or recovers after a restart, the original request's `SecurityContext` may no longer exist. Do not rely on a thread-local `SecurityContext` to make authorization decisions for queued work.
 
-Hãy phân biệt hai câu hỏi:
+Distinguish two questions:
 
-1. Caller ban đầu có được phép thực hiện command làm phát sinh event không?
-2. Service đang xử lý event có được phép thực hiện tác vụ của chính nó không?
+1. Was the original caller authorized to execute the command that produced the event?
+2. Is the service processing the event authorized to perform its own task?
 
-Câu hỏi thứ nhất được kiểm tra tại command boundary trước khi event được tạo. Câu hỏi thứ hai được kiểm tra bằng service identity và quyền của consumer đối với tài nguyên mà nó sở hữu.
+The first question is enforced at the command boundary before the event is created. The second question is enforced via the consumer's service identity and its permissions on the resources it owns.
 
-Nếu audit cần biết ai khởi tạo hành động, event có thể mang actorId đã được xác minh, tenantId, thời điểm và correlationId. Consumer dùng thông tin này để ghi audit hoặc áp dụng chính sách nghiệp vụ đã thỏa thuận. Không xem actorId trong payload là credential để consumer mạo danh người dùng.
+If auditing needs to know who initiated the action, the event can carry a verified `actorId`, `tenantId`, timestamp, and `correlationId`. Consumers use this information to record audits or apply agreed business policies. Never treat `actorId` in a payload as a credential allowing the consumer to impersonate the user.
 
-Ví dụ metadata tối thiểu:
+Example minimal metadata:
 
 ~~~java
 public record EventMetadata(
@@ -229,13 +229,13 @@ public record EventMetadata(
 ) {}
 ~~~
 
-Các trường có thể được đặt trong envelope hoặc message header tùy hợp đồng. Cần bảo đảm giá trị actor và tenant được lấy từ context đã xác thực, không sao chép mù quáng từ request.
+These fields can reside in an envelope or message headers depending on the contract. Ensure actor and tenant values are taken from the authenticated context rather than blindly copied from the request.
 
-## 10. Phân quyền và externalization trong Spring Modulith
+## 10. Authorization and Externalization in Spring Modulith
 
-Spring Modulith có thể kết nối application event với externalization qua adapter và cấu hình transport. Việc đánh dấu event để externalize, ví dụ dùng annotation `@Externalized`, chỉ mô tả rằng event được đưa ra ngoài theo cấu hình. Annotation đó không phải authorization policy và không kiểm tra caller có quyền phát event hay không.
+Spring Modulith can connect application events to externalization through adapters and transport configuration. Marking an event for externalization—for example, using `@Externalized`—only declares that the event is routed outward according to configuration. That annotation is not an authorization policy and does not verify whether the caller is authorized to publish the event.
 
-Ví dụ minh họa event được externalize:
+Illustrative externalized event:
 
 ~~~java
 @Externalized("orders")
@@ -247,126 +247,126 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Đích `orders` là tên minh họa; adapter và broker destination phải được cấu hình phù hợp. Quyền caller vẫn phải được kiểm tra ở application service trước khi phát event. Publisher service identity cần được giới hạn quyền ghi tại broker.
+The `orders` destination is an illustrative name; adapters and broker destinations must be configured appropriately. Caller permissions still must be checked in the application service before publishing the event. The publisher service identity must be restricted in its write permissions at the broker.
 
-Event Publication Registry theo dõi publication đến listener trong ứng dụng và hỗ trợ phục hồi theo cấu hình. Registry không thay thế authorization và cũng không quyết định broker principal nào được publish vào destination nào.
+The Event Publication Registry tracks publications to internal listeners and supports recovery as configured. The registry does not replace authorization and does not govern which broker principal may publish to which destination.
 
-## 11. Kiểm tra quyền ở consumer nhận event
+## 11. Verifying Permissions on Event Consumers
 
-Phân quyền publish không đủ nếu consumer tin mọi message nhận được. Broker ACL giới hạn principal có thể gửi message vào destination, nhưng consumer vẫn nên xác thực cấu trúc, event type, schema và nguồn gửi theo trust model của hệ thống.
+Publish authorization is insufficient if consumers blindly trust every message received. Broker ACLs restrict which principals can send messages to a destination, but consumers should still validate structure, event type, schema, and origin according to the system's trust model.
 
-Consumer cần:
+Consumers should:
 
-- Chỉ chấp nhận event type nằm trong allow-list.
-- Kiểm tra schema version và payload bắt buộc.
-- Xác định tenant từ envelope đã được xác minh và kiểm tra quyền truy cập dữ liệu.
-- Không thực thi command đặc quyền chỉ dựa trên trường actorId hoặc role do publisher gửi.
-- Áp dụng idempotency và kiểm tra state transition.
-- Cách ly message sai schema, sai nguồn hoặc không đáp ứng policy.
-- Ghi audit đủ để truy vết mà không log bí mật.
+- Accept only event types on an allow-list.
+- Validate schema versions and required payload fields.
+- Determine the tenant from a verified envelope and enforce data access controls.
+- Never execute privileged commands solely based on an `actorId` or role field sent by a publisher.
+- Enforce idempotency and validate state transitions.
+- Quarantine messages with invalid schemas, invalid origins, or policy violations.
+- Record sufficient audit logs for traceability without logging secrets.
 
-Nếu message đi qua nhiều broker hoặc tổ chức, có thể cần chữ ký message hoặc cơ chế xác minh nguồn gửi ở lớp ứng dụng. Chữ ký chỉ xác thực nguồn và tính toàn vẹn; consumer vẫn phải kiểm tra event có hợp lệ trong ngữ cảnh domain hay không.
+If messages traverse multiple brokers or organizations, application-layer message signatures or origin verification mechanisms may be required. Signatures only authenticate origin and integrity; the consumer must still verify that the event is valid in the domain context.
 
-## 12. Audit quyết định publish
+## 12. Auditing Publish Decisions
 
-Với event quan trọng, cần ghi nhận ai yêu cầu hành động, policy nào được áp dụng và kết quả authorization. Audit giúp điều tra khi event được phát sai hoặc một caller thực hiện hành động vượt quyền.
+For critical events, record who requested the action, which policy was evaluated, and the authorization outcome. Auditing aids investigation when an event is published erroneously or a caller attempts an unauthorized action.
 
-Thông tin audit có thể gồm:
+Audit records may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| actorId/servicePrincipal | Danh tính caller đã xác thực |
-| tenantId | Phạm vi tenant |
-| action | Hành động nghiệp vụ được yêu cầu |
-| resourceId | Tài nguyên được thao tác |
-| eventType | Event được phát sau khi xử lý thành công |
-| authorizationResult | ALLOWED hoặc DENIED |
-| policy/version | Phiên bản policy được áp dụng |
-| correlationId | Liên kết request và event |
-| occurredAt | Thời điểm quyết định |
+| actorId/servicePrincipal | Authenticated caller identity |
+| tenantId | Tenant scope |
+| action | Requested business action |
+| resourceId | Target resource acted upon |
+| eventType | Event published after successful processing |
+| authorizationResult | `ALLOWED` or `DENIED` |
+| policy/version | Evaluated policy version |
+| correlationId | Links request and event |
+| occurredAt | Timestamp of decision |
 
-Không ghi access token, password, private key hoặc toàn bộ payload nhạy cảm vào audit. Với quyết định bị từ chối, ghi đủ thông tin để điều tra nhưng tránh tiết lộ dữ liệu tài nguyên cho caller không có quyền.
+Do not log access tokens, passwords, private keys, or full sensitive payloads in audits. For denied decisions, log enough detail for investigation without leaking resource data to unauthorized callers.
 
-Audit event publish và audit truy cập broker có thể nằm ở hai hệ thống khác nhau. Cần liên kết chúng bằng correlationId hoặc eventId để điều tra từ quyết định nghiệp vụ đến message trên broker.
+Event publish audits and broker access audits may live in separate systems. Correlate them using `correlationId` or `eventId` to trace from the business decision down to the broker message.
 
-## 13. Thu hồi quyền và thay đổi policy
+## 13. Revoking Permissions and Policy Changes
 
-Quyền publish thay đổi theo vòng đời nhân sự, service và hệ thống. Khi một service ngừng hoạt động hoặc credential bị lộ, cần có khả năng thu hồi quyền mà không phải thay đổi mọi producer khác.
+Publish permissions evolve with personnel, service, and system lifecycles. When a service is retired or credentials are compromised, you must be able to revoke permissions without impacting every other producer.
 
-Quy trình quản lý quyền nên gồm:
+Permission management processes should include:
 
-1. Gán owner cho từng service identity và destination.
-2. Cấp quyền tối thiểu theo chức năng thực tế.
-3. Ghi nhận lý do, thời hạn và người phê duyệt khi cấp quyền nhạy cảm.
-4. Định kỳ rà soát quyền không còn sử dụng.
-5. Luân chuyển credential và cập nhật secret an toàn.
-6. Thu hồi quyền khi service bị decommission hoặc có sự cố.
-7. Kiểm tra producer còn hoạt động đúng sau khi policy thay đổi.
+1. Assigning an owner to every service identity and destination.
+2. Granting least privilege based on actual functionality.
+3. Recording justification, expiration, and approver when granting sensitive permissions.
+4. Periodically reviewing unused permissions.
+5. Rotating credentials and updating secrets securely.
+6. Revoking permissions when a service is decommissioned or during incidents.
+7. Verifying producers continue operating properly after policy changes.
 
-Không nên dùng credential production trong môi trường local hoặc test. Môi trường phát triển cần broker identity và destination riêng để lỗi cấu hình không ảnh hưởng dữ liệu production.
+Never use production credentials in local or test environments. Development environments need dedicated broker identities and destinations so misconfigurations do not affect production data.
 
-## 14. Kiểm thử phân quyền publish
+## 14. Testing Publish Authorization
 
-Kiểm thử cần chứng minh cả trường hợp được phép và bị từ chối. Một test chỉ xác nhận event được phát khi người dùng hợp lệ chưa đủ để chứng minh các đường gọi khác không vượt qua policy.
+Tests must verify both allowed and denied cases. A single test confirming an event is published for a valid user does not prove other call paths cannot bypass policy.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-- Người dùng không có authority không thể thực hiện command và không phát event.
-- Người dùng có authority nhưng không thuộc tenant sở hữu tài nguyên bị từ chối.
-- Người dùng có quyền nhưng domain state không hợp lệ thì event không được phát.
-- Caller không thể truyền event type hoặc destination tùy ý.
-- Service identity chỉ publish được vào exchange/topic được cấp.
-- Publisher không có quyền configure/delete topology nếu không cần.
-- Consumer từ chối event type hoặc schema không nằm trong allow-list.
-- Event xử lý bất đồng bộ vẫn có actor/tenant metadata đã xác minh mà không phụ thuộc SecurityContext thread-local.
-- Credential bị thu hồi không thể tiếp tục publish.
-- Message giả mạo actorId hoặc tenantId không vượt qua policy ở consumer.
+- A user lacking the authority cannot execute the command and publishes no event.
+- A user with the authority who does not belong to the resource's tenant is denied.
+- A user with permission cannot trigger an event when the domain state is invalid.
+- Callers cannot pass arbitrary event types or destinations.
+- Service identities can only publish to granted exchanges/topics.
+- Publishers lack configure/delete topology permissions unless required.
+- Consumers reject event types or schemas outside the allow-list.
+- Asynchronously processed events retain verified actor/tenant metadata without relying on a thread-local `SecurityContext`.
+- Revoked credentials cannot continue publishing.
+- Messages forging `actorId` or `tenantId` fail consumer policy checks.
 
-Có thể dùng test Spring Security với MockMvc hoặc method security test support để kiểm tra quyền caller; integration test với broker thật hoặc container phù hợp để xác minh ACL. Mock publisher chỉ chứng minh application service gọi publisher, không chứng minh broker thực sự từ chối credential thiếu quyền.
+Use Spring Security tests with `MockMvc` or method security test support to verify caller permissions, and integration tests with real brokers or suitable containers to verify ACLs. Mocking the publisher only proves the application service invokes the publisher; it does not prove the broker rejects under-privileged credentials.
 
-## 15. Sơ đồ quyết định publish
+## 15. Publish Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Caller gửi command] --> B[Authenticate principal]
-    B --> C{Principal hợp lệ?}
-    C -- Không --> D[Từ chối request]
-    C -- Có --> E[Authorize action và tenant/resource]
-    E --> F{Được phép?}
-    F -- Không --> G[Ghi audit DENIED]
-    F -- Có --> H[Module sở hữu kiểm tra domain invariant]
-    H --> I{Command hợp lệ?}
-    I -- Không --> J[Trả lỗi nghiệp vụ]
-    I -- Có --> K[Commit thay đổi và ghi nhận event]
-    K --> L[Publisher dùng service identity]
-    L --> M{Broker ACL cho phép?}
-    M -- Không --> N[Ghi lỗi giao nhận và cảnh báo]
-    M -- Có --> O[Broker nhận message]
-    O --> P[Consumer validate event và policy]
+    A[Caller sends command] --> B[Authenticate principal]
+    B --> C{Valid principal?}
+    C -- No --> D[Reject request]
+    C -- Yes --> E[Authorize action and tenant/resource]
+    E --> F{Permitted?}
+    F -- No --> G[Log DENIED audit]
+    F -- Yes --> H[Owning module checks domain invariants]
+    H --> I{Valid command?}
+    I -- No --> J[Return business error]
+    I -- Yes --> K[Commit changes and record event]
+    K --> L[Publisher uses service identity]
+    L --> M{Broker ACL permits?}
+    M -- No --> N[Log delivery error and alert]
+    M -- Yes --> O[Broker receives message]
+    O --> P[Consumer validates event and policy]
 ~~~
 
-Sơ đồ mô tả các lớp kiểm soát từ caller đến broker và consumer. Việc publish application event nội bộ và việc gửi message ra broker có thể là hai chặng khác nhau; cần đặt authorization ở command boundary và ACL ở transport boundary tương ứng.
+The diagram illustrates control layers from caller to broker and consumer. Publishing internal application events and sending messages to a broker can be two distinct stages; place authorization at the command boundary and ACLs at the transport boundary accordingly.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Mỗi event có module sở hữu và điều kiện phát rõ ràng.
-- [ ] Caller được xác thực trước khi xử lý command.
-- [ ] Authorization kiểm tra cả action và quyền trên tài nguyên/tenant.
-- [ ] Domain invariant được kiểm tra trước khi phát event.
-- [ ] Không nhận event type, class hoặc destination tùy ý từ caller.
-- [ ] ApplicationEventPublisher không bị xem nhầm là cơ chế authorization tự động.
-- [ ] Publisher dùng service identity riêng và quyền tối thiểu.
-- [ ] Broker ACL giới hạn destination và quyền configure/read/write phù hợp.
-- [ ] Credential được lưu trong secret manager, có TLS và quy trình rotation.
-- [ ] Event chỉ mang actor/tenant metadata đã xác minh, không chứa token hoặc session.
-- [ ] Listener bất đồng bộ không phụ thuộc SecurityContext của request ban đầu.
-- [ ] Consumer validate event type, schema, nguồn và tenant boundary.
-- [ ] Có audit cho quyết định ALLOWED/DENIED và event được phát.
-- [ ] Có kiểm thử quyền caller, broker ACL, thu hồi credential và message giả mạo.
-- [ ] Có owner và quy trình rà soát/thu hồi quyền định kỳ.
+- [ ] Each event has an explicit owning module and publishing condition.
+- [ ] Callers are authenticated before command processing.
+- [ ] Authorization checks both the action and resource/tenant permissions.
+- [ ] Domain invariants are validated before publishing events.
+- [ ] Arbitrary event types, classes, or destinations are never accepted from callers.
+- [ ] `ApplicationEventPublisher` is not mistaken for an automatic authorization mechanism.
+- [ ] Publishers use dedicated service identities with least-privilege permissions.
+- [ ] Broker ACLs restrict destinations and configure/read/write permissions appropriately.
+- [ ] Credentials are stored in a secret manager, with TLS and a rotation procedure.
+- [ ] Events carry only verified actor/tenant metadata, no tokens or sessions.
+- [ ] Asynchronous listeners do not depend on the initial request's `SecurityContext`.
+- [ ] Consumers validate event types, schemas, origins, and tenant boundaries.
+- [ ] Audits exist for `ALLOWED`/`DENIED` decisions and published events.
+- [ ] Tests cover caller permissions, broker ACLs, credential revocation, and forged messages.
+- [ ] Owners and periodic permission review/revocation procedures are established.
 
-## 17. Nguyên tắc phân quyền publish
+## 17. Publish Authorization Principles
 
-Phân quyền publish bắt đầu từ quyền thực hiện command nghiệp vụ và quyền sở hữu sự thật mà event công bố. Caller chỉ được yêu cầu hành động trong phạm vi authority và tài nguyên được phép; module sở hữu kiểm tra domain invariant và phát event sau khi hành động hợp lệ.
+Publish authorization begins with the right to execute a business command and ownership of the fact an event declares. Callers may request actions only within their permitted authorities and resources; the owning module checks domain invariants and publishes the event once the action is valid.
 
-Khi event đi ra broker, publisher dùng service identity riêng với ACL tối thiểu trên destination cần thiết. Spring Modulith giúp tổ chức ranh giới module và publication, còn Spring Security và broker ACL đảm nhiệm các lớp authorization tương ứng. Kết hợp audit, tenant isolation, xác thực event ở consumer và kiểm thử cả trường hợp từ chối sẽ giúp ngăn publisher phát sự kiện vượt quyền mà vẫn giữ được luồng giao tiếp bất đồng bộ đáng tin cậy.
+When events leave for a broker, the publisher uses a dedicated service identity with least-privilege ACLs on required destinations. Spring Modulith organizes module boundaries and publications, while Spring Security and broker ACLs enforce their respective authorization layers. Combining audits, tenant isolation, consumer-side event validation, and negative test cases prevents unauthorized event publishing while maintaining reliable asynchronous communication.

@@ -1,24 +1,24 @@
-# Backpressure, hủy đăng ký và quản lý tài nguyên
+# Backpressure, Cancellation, and Resource Management
 
-## 1. Bài toán: luồng dữ liệu nhanh hơn nơi tiêu thụ
+## 1. The Problem: A Data Stream Faster Than Its Consumer
 
-Một tác vụ xuất danh mục đọc sản phẩm qua reactive repository rồi ghi từng sản phẩm sang một đích khác. Database có thể cung cấp dữ liệu nhanh hơn đích ghi. Người dùng cũng có thể dừng tác vụ khi mới đọc một phần danh mục.
+A catalog export job reads products through a reactive repository and writes each product to another destination. The database may supply data faster than the write destination can absorb it. A user might also stop the job after reading only part of the catalog.
 
-Có ba vấn đề cần giải quyết cùng nhau:
+Three issues must be solved together:
 
-1. Điều tiết số phần tử đang được yêu cầu và giữ trong luồng.
-2. Truyền tín hiệu hủy khi phía tiêu thụ không cần dữ liệu nữa.
-3. Kết thúc vòng đời cursor, connection và các tài nguyên liên quan, kể cả khi không đọc hết dữ liệu.
+1. Regulating how many elements are requested and held in the stream.
+2. Propagating cancellation signals when the consumer no longer needs data.
+3. Ending the lifecycle of cursors, connections, and related resources, even when not all data is read.
 
-Bài thuộc chương **Repository reactive** của module **SPRING_DATA_COMMONS**. Trọng tâm là cách dùng abstraction repository cùng Reactor và Reactive Streams. Cách driver lấy dữ liệu, đóng cursor hoặc trả connection về pool vẫn phụ thuộc module và driver thực tế.
+This lesson belongs to the **Reactive Repositories** chapter of the **SPRING_DATA_COMMONS** module. The focus is on using repository abstractions with Reactor and Reactive Streams. How the driver fetches data, closes cursors, or returns connections to the pool still depends on the actual module and driver.
 
-Một phương thức trả `Flux<Product>` không tự chứng minh ứng dụng có giới hạn bộ nhớ, query được tối ưu hoặc tài nguyên luôn được giải phóng đúng. Cần xét cả pipeline từ nguồn dữ liệu đến người tiêu thụ.
+A method returning `Flux<Product>` does not by itself prove that the application bounds memory, optimizes the query, or always releases resources properly. You must examine the entire pipeline from data source to consumer.
 
-## 2. Backpressure là điều tiết demand
+## 2. Backpressure Is Demand Regulation
 
-Reactive Streams dùng `Subscription.request(n)` để người nhận thể hiện nhu cầu nhận thêm phần tử. Demand được cộng dồn; publisher tuân thủ không được phát `onNext` vượt nhu cầu đã được yêu cầu. `Long.MAX_VALUE` có thể được hiểu là nhu cầu không giới hạn thực tế. [Reactive Streams JVM Specification](https://github.com/reactive-streams/reactive-streams-jvm/blob/v1.0.4/README.md).
+Reactive Streams uses `Subscription.request(n)` for the receiver to signal demand for additional elements. Demand is cumulative; a compliant publisher must not emit `onNext` beyond the requested demand. `Long.MAX_VALUE` may be interpreted as effectively unbounded demand. [Reactive Streams JVM Specification](https://github.com/reactive-streams/reactive-streams-jvm/blob/v1.0.4/README.md).
 
-Hình dung một subscription đơn giản:
+Visualize a simple subscription:
 
 ```text
 Subscriber                    Publisher
@@ -30,49 +30,49 @@ Subscriber                    Publisher
     |<---- product C -------------|
 ```
 
-`request(2)` diễn đạt số phần tử, không phải hai byte, hai giây hoặc hai kết nối. Một sản phẩm nhỏ và một sản phẩm chứa nhiều dữ liệu vẫn đều có thể được tính là một phần tử ở đoạn stream đó.
+`request(2)` expresses element count, not two bytes, two seconds, or two connections. A small product and a product carrying lots of data can both still count as one element at that stream stage.
 
-Cần phân biệt các mục tiêu:
+Distinguish between these goals:
 
-| Mục tiêu | Cơ chế cần xem xét |
+| Goal | Mechanism to Examine |
 | --- | --- |
-| Điều tiết số phần tử được yêu cầu | Demand và operator trong pipeline |
-| Giới hạn số bản ghi của query | Filter, limit hoặc phân trang của store |
-| Giới hạn số tác vụ đang chạy đồng thời | Concurrency của operator và năng lực hệ thống đích |
-| Giới hạn số request mỗi giây | Chính sách điều tiết theo thời gian ở tầng phù hợp |
-| Giới hạn bộ nhớ | Số buffer, kích thước phần tử và các bước gom dữ liệu |
+| Regulating requested element count | Demand and operators in the pipeline |
+| Limiting record count of a query | Store filters, limits, or pagination |
+| Limiting concurrently running tasks | Operator concurrency and target system capacity |
+| Limiting requests per second | Time-based throttling policy at an appropriate layer |
+| Limiting memory | Buffer counts, element sizes, and collection steps |
 
-Backpressure không biến một query quét toàn bộ bảng thành query có index. Nó cũng không tự chia một truy vấn thành các trang nghiệp vụ.
+Backpressure does not turn a full-table scan into an indexed query. Nor does it automatically split a query into business pages.
 
-## 3. Demand có thể thay đổi qua từng operator
+## 3. Demand Can Change Across Each Operator
 
-Demand tại subscriber cuối không nhất thiết đi nguyên dạng đến driver. Các operator có thể gom phần tử, prefetch hoặc mở nhiều publisher con; ví dụ một nhu cầu nhận hai buffer kích thước mười cần được hiểu khác với nhu cầu nhận hai entity. [Reactor: Backpressure and Reshaping Requests](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html).
+Demand at the final subscriber does not necessarily travel unchanged to the driver. Operators can batch elements, prefetch, or subscribe to multiple inner publishers; for example, demand for two buffers of size ten must be understood differently from demand for two entities. [Reactor: Backpressure and Reshaping Requests](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html).
 
-Hãy quan sát từng đoạn của chuỗi:
+Observe each stage of the chain:
 
 ```text
-Repository -> buffer hoặc hàng đợi operator -> xử lý con -> subscriber
-     ^                    ^                        ^
-     |                    |                        |
-  demand A             demand B                 demand C
+Repository -> operator buffer or queue -> inner processing -> subscriber
+     ^                    ^                      ^
+     |                    |                      |
+  demand A             demand B               demand C
 ```
 
-Các nhu cầu này có thể khác nhau mà pipeline vẫn tuân thủ giao thức. Do đó, việc subscriber cuối chỉ xử lý một phần tử tại một thời điểm chưa chứng minh upstream chỉ giữ đúng một phần tử.
+These demands can differ while the pipeline still complies with the protocol. Thus, the final subscriber processing only one element at a time does not prove upstream holds only one element.
 
-### 3.1. limitRate điều tiết request, không giới hạn toàn bộ kết quả
+### 3.1. limitRate Shapes Requests, Not Total Results
 
-`limitRate` chia nhu cầu lớn thành các request nhỏ hơn về phía upstream. Biến thể có `lowTide=0` dùng các đợt request theo mức `highTide`; nó không giới hạn tổng số phần tử của nguồn. [Reactor: Request Reshaping Operators](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html).
+`limitRate` splits large demand into smaller requests upstream. The variant with `lowTide=0` requests in batches of `highTide`; it does not limit the total number of source elements. [Reactor: Request Reshaping Operators](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html).
 
 ```java
 Flux<Product> products = repository.findAll()
         .limitRate(32, 0);
 ```
 
-Con số 32 trong ví dụ là lựa chọn để quan sát hành vi, không phải cấu hình tối ưu cho mọi database. Nó cũng không có nghĩa chỉ đọc 32 sản phẩm rồi kết thúc.
+The number 32 in the example is a value chosen to observe behavior, not an optimal setting for every database. Nor does it mean reading only 32 products and stopping.
 
-### 3.2. Concurrency và prefetch cần được chọn theo bước xử lý
+### 3.2. Concurrency and Prefetch Must Be Chosen per Processing Step
 
-Giả sử `writer.write(product)` trả `Mono<Void>` hoàn tất khi đích ghi đã xử lý sản phẩm:
+Suppose `writer.write(product)` returns a `Mono<Void>` that completes once the write target has processed the product:
 
 ```java
 Mono<Void> sequential = repository.findAll()
@@ -81,45 +81,45 @@ Mono<Void> sequential = repository.findAll()
         .then();
 ```
 
-Mẫu này ghép các lần ghi theo thứ tự, thay vì tự subscribe cho từng phần tử. Tham số prefetch của bước ghép và giới hạn request phía repository là hai lựa chọn riêng.
+This pattern chains writes in order rather than manually subscribing per element. The prefetch parameter of the composition step and the request limit toward the repository are two separate choices.
 
-Nếu chuyển sang xử lý đồng thời, phải đánh giá thêm số tác vụ đang chạy, thứ tự kết quả, connection pool và giới hạn của đích ghi. Không chọn concurrency chỉ từ số lượng sản phẩm cần xuất.
+If switching to concurrent processing, also evaluate the number of in-flight tasks, result ordering, connection pools, and write-target limits. Do not pick concurrency solely from the number of products to export.
 
-## 4. Những cách dùng có thể làm dữ liệu tích tụ
+## 4. Usage Patterns That Can Accumulate Data
 
-Một pipeline reactive vẫn có thể giữ nhiều dữ liệu nếu ứng dụng chủ động yêu cầu gom hoặc sắp xếp toàn bộ kết quả.
+A reactive pipeline can still retain large amounts of data if the application explicitly asks to collect or sort all results.
 
-| Cách dùng | Điều cần đánh giá |
+| Usage | What to Evaluate |
 | --- | --- |
-| `collectList()` trên nguồn lớn | Danh sách tăng theo số phần tử đã đọc |
-| Sorting trong pipeline | Có thể cần giữ dữ liệu để xác định thứ tự |
-| Hàng đợi qua các bước bất đồng bộ | Prefetch, số phần tử đang chờ và kích thước phần tử |
-| Buffer để chờ phía sau | Dung lượng tối đa và chính sách khi không còn chỗ |
-| Subscriber yêu cầu không giới hạn | Các operator trước đó có tiếp tục giới hạn hợp lý không? |
+| `collectList()` on a large source | List grows with the number of elements read |
+| In-pipeline sorting | May need to retain data to determine order |
+| Queues across asynchronous steps | Prefetch, queued element count, and element size |
+| Buffering for a slower downstream | Maximum capacity and policy when full |
+| Unbounded subscriber demand | Do preceding operators maintain reasonable bounds? |
 
-Không thêm `onBackpressureBuffer()` như một cách sửa mặc định cho mọi tình huống đích chậm. Nếu nguồn đang tuân thủ demand, cần hiểu vì sao pipeline vẫn cần buffer và buffer ấy có giới hạn gì.
+Do not add `onBackpressureBuffer()` as a default fix for every slow-destination situation. If the source already honors demand, understand why the pipeline still needs a buffer and what bounds that buffer has.
 
-Với dữ liệu nghiệp vụ, chính sách bỏ phần tử cũng phải có ý nghĩa. Bỏ một cập nhật tồn kho hoặc một dòng chứng từ không giống bỏ một điểm hiển thị trạng thái có thể được thay bằng giá trị mới hơn.
+For business data, drop policies must also make sense. Dropping an inventory update or an accounting voucher line is not the same as dropping a status display sample that can be superseded by a newer value.
 
-Tương tự, `take(20)` ở pipeline không chứng minh database chỉ quét hoặc gửi đúng 20 bản ghi. R2DBC phân biệt flow control với giới hạn kết quả trong query; `fetchSize` còn là gợi ý mà driver có thể không áp dụng. [R2DBC: Performance Hints](https://r2dbc.io/spec/1.0.0.RELEASE/spec/html/#statements.performance).
+Similarly, `take(20)` in the pipeline does not prove the database only scans or sends 20 records. R2DBC distinguishes flow control from query result limits; `fetchSize` is also a hint that a driver may choose not to apply. [R2DBC: Performance Hints](https://r2dbc.io/spec/1.0.0.RELEASE/spec/html/#statements.performance).
 
-## 5. Cancellation khác completion và error
+## 5. Cancellation Differs from Completion and Error
 
-Một subscriber có thể hủy subscription khi không còn cần dữ liệu. Theo Reactive Streams, tác động hủy có thể có độ trễ lan truyền; không được suy rằng lời gọi cancel đã đồng bộ dừng mọi công việc từ xa. [Reactive Streams: Cancellation Rules](https://github.com/reactive-streams/reactive-streams-jvm/blob/v1.0.4/README.md).
+A subscriber can cancel a subscription when it no longer needs data. According to Reactive Streams, cancellation propagation can have latency; do not assume calling cancel synchronously halts all remote work. [Reactive Streams: Cancellation Rules](https://github.com/reactive-streams/reactive-streams-jvm/blob/v1.0.4/README.md).
 
-Ba kết quả cần được phân biệt khi vận hành:
+Three outcomes must be distinguished in operations:
 
-| Tình huống | Ý nghĩa quan sát |
+| Situation | Observed Meaning |
 | --- | --- |
-| Completion | Nguồn đã kết thúc thành công theo hợp đồng của đoạn stream |
-| Error | Đoạn stream kết thúc bằng lỗi |
-| Cancellation | Phía tiêu thụ yêu cầu ngừng subscription |
+| Completion | Source finished successfully per that stream segment's contract |
+| Error | Stream segment terminated with an error |
+| Cancellation | Consumer requested stopping the subscription |
 
-Không đợi `onComplete` như điều kiện duy nhất để giải phóng tài nguyên. Một lượt đọc bị hủy có thể không đi qua nhánh completion của nguồn.
+Do not rely on `onComplete` as the sole condition for releasing resources. A cancelled read may never pass through the source's completion branch.
 
-### 5.1. Hủy tại ranh giới quản lý subscription
+### 5.1. Cancelling at the Subscription Management Boundary
 
-Ở một chương trình nền tự quản lý subscription, Reactor có thể trả `Disposable` để bên gọi giữ và hủy:
+In a background process that manages its own subscription, Reactor can return a `Disposable` for the caller to hold and cancel:
 
 ```java
 reactor.core.Disposable handle = service.readProducts()
@@ -127,31 +127,31 @@ reactor.core.Disposable handle = service.readProducts()
                 product -> System.out.println(product.id()),
                 error -> System.err.println(error.getMessage()));
 
-// Khi tiến trình điều phối xác định không cần kết quả nữa:
+// When the orchestrating process determines results are no longer needed:
 handle.dispose();
 ```
 
-Đây là ví dụ tại ranh giới có chủ thể quản lý subscription. Với một request reactive do framework quản lý, thường trả publisher cho framework để cancellation còn truyền được qua cùng chuỗi.
+This is an example at a boundary with an explicit subscription owner. For a framework-managed reactive request, typically return the publisher to the framework so cancellation propagates through the same chain.
 
-Không tạo một subscription bên trong service chỉ để công việc chạy rồi trả `Mono.empty()` cho bên ngoài. Khi đó, việc hủy publisher được trả về có thể không còn đại diện cho tác vụ đã tách ra.
+Do not create an internal subscription inside a service just to run background work and return `Mono.empty()` outside. In that case, cancelling the returned publisher no longer represents the detached task.
 
-### 5.2. Operator có thể chủ động hủy upstream
+### 5.2. Operators Can Proactively Cancel Upstream
 
-Ví dụ lấy một phần danh mục:
+Example taking part of a catalog:
 
 ```java
 Flux<Product> preview = service.readProducts().take(10);
 ```
 
-Phía nhận `preview` có thể thấy completion sau đủ phần tử, trong khi nguồn phía trước `take` nhận cancellation. Vì thế, phải ghi rõ vị trí đặt hook quan sát khi đọc log complete hoặc cancel.
+The receiver of `preview` sees completion after enough elements, while the source upstream of `take` receives cancellation. Therefore, specify exact observation hook placement when reading complete or cancel logs.
 
-Không suy ra nguyên nhân nghiệp vụ chỉ từ cancellation: có thể người dùng dừng, một operator đã đủ dữ liệu hoặc một bước khác không còn cần nguồn.
+Do not infer business causes solely from cancellation: a user might have stopped, an operator might have received enough data, or another step might no longer need the source.
 
-## 6. Ví dụ repository: giữ luồng đọc và ghi trong cùng pipeline
+## 6. Repository Example: Keeping Read and Write Streams in One Pipeline
 
-Các ví dụ dùng Java 17, Reactor và Spring Data R2DBC có phiên bản tương thích. Mỗi public type đặt trong tệp Java riêng cùng package `example.streaming`; các đoạn mã lược dòng package. Ứng dụng cần cấu hình driver, database, schema và repository scanning tương ứng.
+The examples use Java 17, Reactor, and compatible Spring Data R2DBC. Each public type resides in its own Java file in package `example.streaming`; snippets omit the package line. The application needs matching driver, database, schema, and repository scanning configuration.
 
-### 6.1. Entity và repository
+### 6.1. Entity and Repository
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -176,9 +176,9 @@ public interface ProductRepository
 }
 ```
 
-Mô hình minh họa giả định bảng có các cột `id`, `name`, `price_in_cents` với kiểu phù hợp và dữ liệu cần đọc không null. Mapping cho một store khác cần được thiết kế riêng.
+The illustrative model assumes a table with columns `id`, `name`, and `price_in_cents` of compatible types and non-null read data. Mapping for another store must be designed separately.
 
-### 6.2. Hợp đồng của đích ghi
+### 6.2. Write Target Contract
 
 ```java
 import reactor.core.publisher.Mono;
@@ -189,9 +189,9 @@ public interface ProductWriter {
 }
 ```
 
-`write` phải trả publisher đại diện cho công việc thật. Nếu implementation tự tách một tác vụ nền rồi trả completion ngay, bước ghép phía service không còn chờ được công việc đó.
+`write` must return a publisher representing the actual work. If an implementation spawns a detached background task and returns completion immediately, the service's composition step can no longer await that work.
 
-### 6.3. Service không tự subscribe
+### 6.3. Service Without Self-Subscribing
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -217,10 +217,10 @@ public class ProductExportService {
         return repository.findAll(Sort.by("id"))
                 .doOnRequest(amount -> LOGGER.log(
                         System.Logger.Level.DEBUG,
-                        "Demand tại repository boundary: {0}", amount))
+                        "Demand at repository boundary: {0}", amount))
                 .doOnCancel(() -> LOGGER.log(
                         System.Logger.Level.DEBUG,
-                        "Đã nhận yêu cầu hủy nguồn đọc"))
+                        "Received cancellation request for read source"))
                 .limitRate(32, 0);
     }
 
@@ -233,66 +233,66 @@ public class ProductExportService {
                     .then()
                     .doFinally(signal -> LOGGER.log(
                             System.Logger.Level.DEBUG,
-                            "Export kết thúc: signal={0}, elapsedNanos={1}",
+                            "Export finished: signal={0}, elapsedNanos={1}",
                             signal, System.nanoTime() - startedAt));
         });
     }
 }
 ```
 
-Service nhận repository và writer đã được ứng dụng cung cấp. Nó trả publisher để bên điều phối quan sát được lỗi, completion và truyền cancellation.
+The service accepts a repository and writer provided by the application. It returns publishers so the orchestrator can observe errors, completion, and propagate cancellation.
 
-`doOnRequest` ở đây chỉ quan sát demand tại đúng boundary được đặt hook. Nó không đếm số lần trao đổi network hoặc số row database đã quét.
+`doOnRequest` here only observes demand at the exact boundary where the hook is placed. It does not count network round-trips or database rows scanned.
 
-`doFinally` đo vòng đời của lần export. Log ấy chưa phải xác nhận rằng mọi tài nguyên thấp hơn đã hoàn tất đóng bất đồng bộ.
+`doFinally` measures the lifecycle of the export run. That log does not confirm that all lower-level resources have finished closing asynchronously.
 
-## 7. doFinally dùng để quan sát kết thúc, không thay thế mọi cleanup
+## 7. doFinally Observes Termination; It Does Not Replace All Cleanup
 
-`doFinally` nhận loại tín hiệu khi luồng complete, error hoặc bị cancel. Nó thích hợp với các side effect ngắn như ghi nhận metric hoặc kết thúc phép đo thời gian. [Reactor: Using Resources and Finally](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html#_using_resources_and_the_finally_block).
+`doFinally` receives the signal type when the stream completes, errors, or is cancelled. It suits brief side effects such as recording metrics or finishing timing measurements. [Reactor: Using Resources and Finally](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html#_using_resources_and_the_finally_block).
 
-Cần tránh hai nhầm lẫn:
+Avoid two common mistakes:
 
-1. Chỉ dùng `doOnComplete` rồi bỏ quên lỗi và hủy.
-2. Gọi một API đóng bất đồng bộ trong hook nhưng không ghép publisher đóng vào vòng đời tài nguyên.
+1. Using only `doOnComplete` and forgetting errors and cancellation.
+2. Calling an asynchronous close API inside the hook without composing the closing publisher into the resource lifecycle.
 
-Ví dụ sai về quản lý connection R2DBC, giả sử `connection` đang có trong phạm vi:
+An incorrect R2DBC connection management example, assuming `connection` is in scope:
 
 ```java
 Flux<Product> rows = readRows(connection)
         .doFinally(signal -> connection.close());
 ```
 
-`Connection.close()` trả một publisher. Bỏ qua publisher đó không thể hiện rằng thao tác đóng đã được thực thi và chờ hoàn tất.
+`Connection.close()` returns a publisher. Discarding that publisher does not indicate that the close operation was executed and awaited to completion.
 
-Tự gọi `subscribe()` cho việc đóng trong hook cũng tách cleanup thành một vòng đời khác. Nếu cần gắn công việc bất đồng bộ vào complete, error và cancel, hãy dùng cơ chế quản lý tài nguyên phù hợp như `usingWhen`.
+Calling `subscribe()` manually for the close inside the hook also detaches cleanup into a separate lifecycle. When asynchronous work must be bound to completion, error, and cancellation, use an appropriate resource management mechanism such as `usingWhen`.
 
-Vị trí operator còn ảnh hưởng điều bạn quan sát. Một hook trước `take` có thể thấy cancel trong khi hook sau nó thấy complete; không coi hai log này là mâu thuẫn.
+Operator placement also affects what you observe. A hook before `take` can see cancel while a hook after it sees complete; do not treat those two logs as contradictory.
 
-## 8. Quản lý tài nguyên theo chủ thể sở hữu
+## 8. Managing Resources According to Ownership
 
-Trước khi viết lệnh đóng, cần xác định ai mở và ai có trách nhiệm giải phóng tài nguyên.
+Before writing close logic, determine who opened the resource and who is responsible for releasing it.
 
-| Tài nguyên | Chủ thể cần xem xét |
+| Resource | Owner to Consider |
 | --- | --- |
-| Connection của repository hoặc template đã cấu hình | Hạ tầng Spring và driver tương ứng |
-| Connection do code thấp hơn tự lấy để dùng riêng | Phạm vi code trực tiếp sở hữu connection |
-| Connection gắn với transaction | Transaction manager và cơ chế truy cập tài nguyên của framework |
-| Subscriber do ứng dụng tự tạo | Thành phần giữ subscription handle |
-| Scheduler hoặc client dùng chung | Vòng đời bean hoặc ứng dụng, không mặc định một request |
+| Connection of a configured repository or template | Spring infrastructure and corresponding driver |
+| Connection acquired directly by lower-level code for dedicated use | The code scope directly owning the connection |
+| Connection bound to a transaction | Transaction manager and framework resource-access mechanism |
+| Subscriber created directly by the application | Component holding the subscription handle |
+| Shared scheduler or client | Bean or application lifecycle, not assumed to be one request |
 
-Không lấy connection của framework rồi tự đóng ở mỗi entity như thể đó là connection riêng. Với Spring R2DBC, cơ chế `ConnectionFactoryUtils` hỗ trợ connection gắn với subscriber context; các client Spring dùng cơ chế tương ứng để tham gia transaction. [Spring Framework: Controlling Database Connections](https://docs.spring.io/spring-framework/reference/data-access/r2dbc.html#r2dbc-connections).
+Do not grab a framework connection and close it manually per entity as if it were a private connection. With Spring R2DBC, `ConnectionFactoryUtils` supports connections bound to the subscriber context; Spring clients use corresponding mechanisms to participate in transactions. [Spring Framework: Controlling Database Connections](https://docs.spring.io/spring-framework/reference/data-access/r2dbc.html#r2dbc-connections).
 
-Tương tự, hủy một subscription không phải lý do để đóng toàn bộ `ConnectionFactory`, pool hoặc client dùng chung cho những request khác.
+Similarly, cancelling one subscription is not a reason to close the entire `ConnectionFactory`, pool, or client shared across other requests.
 
-Với connection pool, việc kết thúc quyền sử dụng một connection có thể là trả nó về pool thay vì đóng ngay kết nối vật lý. Khi điều tra rò rỉ, cần quan sát số tài nguyên đang được mượn và cách pool quản lý vòng đời, không chỉ đếm socket còn mở.
+With connection pools, ending usage of a connection may return it to the pool rather than closing the physical socket immediately. When investigating leaks, monitor borrowed resource counts and how the pool manages lifecycles, not merely open socket counts.
 
-Một luồng đọc chậm cũng có thể giữ connection lâu dù không tích tụ nhiều entity. Backpressure giúp điều tiết dữ liệu, nhưng chưa tự giải quyết việc một tác vụ chiếm tài nguyên quá lâu.
+A slow reading stream can also hold a connection for a long time even without accumulating many entities. Backpressure helps regulate data flow, yet does not automatically solve a task holding a resource too long.
 
-## 9. usingWhen cho tài nguyên đóng bất đồng bộ
+## 9. usingWhen for Asynchronously Closed Resources
 
-`Flux.usingWhen` gắn một tài nguyên được cấp theo subscription với publisher sử dụng nó và các nhánh cleanup bất đồng bộ. Biến thể đầy đủ cho phép chỉ rõ complete, error và cancel; các bước còn cần tài nguyên mở phải nằm trong phạm vi sử dụng tài nguyên. [API Flux.usingWhen](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html#usingWhen-org.reactivestreams.Publisher-java.util.function.Function-java.util.function.Function-java.util.function.BiFunction-java.util.function.Function-).
+`Flux.usingWhen` binds a per-subscription acquired resource to the publisher using it and to asynchronous cleanup branches. The full variant lets you specify complete, error, and cancel handlers; steps still needing the open resource must remain inside the resource-usage scope. [Flux.usingWhen API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html#usingWhen-org.reactivestreams.Publisher-java.util.function.Function-java.util.function.Function-java.util.function.BiFunction-java.util.function.Function-).
 
-Ví dụ sau cố ý dùng R2DBC SPI trực tiếp để minh họa **quyền sở hữu connection riêng**, không phải cách tự đóng connection của `ProductRepository`. Nó không được trình bày như một thao tác tham gia transaction Spring đang quản lý.
+The following example intentionally uses the R2DBC SPI directly to illustrate **dedicated connection ownership**, not how `ProductRepository` closes connections manually. It is not presented as an operation participating in a Spring-managed transaction.
 
 ```java
 import io.r2dbc.spi.Connection;
@@ -335,67 +335,67 @@ public class DirectProductReader {
 }
 ```
 
-Ví dụ giả định driver trả các cột số theo kiểu `Long` tương thích với schema đã chọn. Giá trị row được lấy bên trong mapper rồi chuyển thành `Product`; không giữ object row để tiếp tục đọc sau vòng đời result.
+The example assumes the driver returns numeric columns as `Long` compatible with the chosen schema. Row values are extracted inside the mapper and converted into `Product`; do not retain the row object to read after the result lifecycle.
 
-R2DBC yêu cầu đóng connection để giải phóng tài nguyên liên quan; `close()` cung cấp publisher mô tả quá trình ấy. [R2DBC: Closing Connections](https://r2dbc.io/spec/1.0.0.RELEASE/spec/html/#connections.close).
+R2DBC requires closing connections to release associated resources; `close()` provides a publisher describing that process. [R2DBC: Closing Connections](https://r2dbc.io/spec/1.0.0.RELEASE/spec/html/#connections.close).
 
-Ba nhánh cleanup trong mẫu cùng đóng connection vì ví dụ chỉ đọc dữ liệu và không quản lý transaction riêng. Nếu tài nguyên còn có nghĩa commit hoặc rollback, phải thiết kế các nhánh theo hợp đồng transaction tương ứng; không sao chép việc đóng đơn thuần thành một triển khai transaction.
+All three cleanup branches in the sample simply close the connection because the example only reads data and manages no separate transaction. If the resource also involves commit or rollback semantics, design the branches according to the corresponding transaction contract; do not copy simple closing into a transaction implementation.
 
-Cleanup cũng có thể lỗi. Khi vận hành, cần phân biệt lỗi đọc, lỗi hủy và lỗi giải phóng; không coi việc đã gọi hàm cleanup là bằng chứng thao tác đóng đã hoàn tất thành công.
+Cleanup can also fail. In operations, distinguish read errors, cancellation errors, and release errors; do not treat merely invoking a cleanup function as proof that closing completed successfully.
 
-## 10. Timeout, hủy và kết quả ghi dữ liệu
+## 10. Timeouts, Cancellation, and Write Outcomes
 
-Timeout ở tầng Reactor, giới hạn thực thi statement của database và thời gian chờ mượn connection là các chính sách khác nhau.
+Reactor-layer timeouts, database statement execution limits, and connection-acquisition wait times are distinct policies.
 
-Ví dụ:
+For example:
 
 ```java
 Flux<Product> guarded = service.readProducts()
         .timeout(java.time.Duration.ofSeconds(5));
 ```
 
-Với overload `Flux.timeout(Duration)`, khoảng chờ liên quan đến tín hiệu đầu và các phần tử tiếp theo; nó không đơn thuần là deadline tổng cho toàn bộ tác vụ đọc. Khi lựa chọn timeout, hãy nêu rõ bạn đang giới hạn giai đoạn nào của pipeline. [API Flux.timeout](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html#timeout-java.time.Duration-).
+With `Flux.timeout(Duration)`, the wait interval applies to the first signal and subsequent elements; it is not simply an overall deadline for the entire read job. When selecting timeouts, state explicitly which stage of the pipeline you are bounding. [Flux.timeout API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html#timeout-java.time.Duration-).
 
-Nếu subscriber dừng chờ sau một thao tác ghi, không tự kết luận database chưa ghi gì. Công việc có thể đã được gửi hoặc một phần tác dụng đã xảy ra trước khi tín hiệu hủy đến nơi.
+If a subscriber stops waiting after a write operation, do not automatically conclude the database wrote nothing. Work may already have been sent or partial effects may have occurred before the cancel signal arrived.
 
-Với `TransactionalOperator` của Spring, tài liệu mô tả cancellation dẫn đến rollback từ Spring Framework 5.3 và lưu ý các operator như `take`, `next` hoặc `timeout` có thể phát sinh cancellation. Để transaction của một luồng nhiều phần tử hoàn tất, cần xét việc tiêu thụ đầy đủ output của publisher transaction. [Spring Framework: Cancel Signals](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html#tx-prog-operator-cancel).
+For Spring's `TransactionalOperator`, the documentation notes that cancellation triggers rollback since Spring Framework 5.3 and cautions that operators such as `take`, `next`, or `timeout` can emit cancellation. For a multi-element stream's transaction to commit, full consumption of the transactional publisher's output must be considered. [Spring Framework: Cancel Signals](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html#tx-prog-operator-cancel).
 
-Điều đó không đồng nghĩa mọi việc ghi ngoài transaction đều được hoàn tác. Trước khi retry một tác vụ đã bị hủy hoặc timeout, cần biết:
+That does not mean all writes outside a transaction are undone. Before retrying a cancelled or timed-out task, know:
 
-- Thao tác nào đã có thể tạo tác dụng.
-- Transaction có thực sự bao quanh pipeline đó không.
-- Kết quả commit hoặc rollback đã được quan sát bằng cách nào.
-- Command có thể chạy lại an toàn hay cần định danh để tránh thực hiện trùng.
+- Which operations may already have produced side effects.
+- Whether a transaction actually enclosed that pipeline.
+- How commit or rollback outcomes were observed.
+- Whether the command is safe to re-run or needs an identifier to prevent duplicate execution.
 
-Đặc biệt, không thêm `take(1)` xuống cuối một publisher transaction nhiều phần tử chỉ để lấy một giá trị rồi mặc định toàn bộ công việc sẽ commit.
+In particular, do not append `take(1)` onto a multi-element transactional publisher just to grab one value and assume the rest of the work will commit.
 
-## 11. Tài nguyên trong các phần tử bị bỏ và giới hạn bộ nhớ
+## 11. Resources Inside Discarded Elements and Memory Bounds
 
-Ngoài connection, một số pipeline dùng object có vòng đời đặc biệt như buffer đếm tham chiếu hoặc dữ liệu ngoài heap. Với những kiểu đó, phần tử đã được prefetch nhưng bị bỏ khi cancel có thể cần cơ chế cleanup riêng. Reactor có các hook như `doOnDiscard` cho những trường hợp và operator được hỗ trợ. [Reactor: Objects That Need Cleanup](https://projectreactor.io/docs/core/release/reference/advancedFeatures/cleanup.html).
+Besides connections, some pipelines use objects with special lifecycles such as reference-counted buffers or off-heap data. With such types, elements prefetched and then discarded on cancellation may require dedicated cleanup hooks. Reactor provides hooks such as `doOnDiscard` for supported cases and operators. [Reactor: Objects That Need Cleanup](https://projectreactor.io/docs/core/release/reference/advancedFeatures/cleanup.html).
 
-Không áp dụng một lệnh release chung cho mọi entity Java. `Product` trong bài là dữ liệu thông thường; quyền sở hữu connection và quyền sở hữu một buffer đặc biệt là hai chuyện khác nhau.
+Do not apply a blanket release call to ordinary Java entities. `Product` in this lesson is ordinary data; connection ownership and ownership of a specialized buffer are two separate matters.
 
-Khi pipeline có dữ liệu cần giải phóng thủ công, cần làm rõ ai sở hữu phần tử sau mỗi bước và liệu hook có thể được gọi nhiều lần. Một kế hoạch cleanup phải phù hợp loại dữ liệu, tránh cả mất tài nguyên lẫn giải phóng lặp.
+When a pipeline carries data needing manual release, clarify who owns each element after every step and whether hooks can run multiple times. A cleanup plan must fit the data type to avoid both resource leaks and double frees.
 
-Về dung lượng, hãy ước lượng theo toàn bộ đường đi:
+For capacity, estimate across the whole path:
 
 ```text
-Bộ nhớ đang giữ
-+ dữ liệu driver đã lấy hoặc đang đệm
-+ hàng đợi của các operator
-+ dữ liệu trong tác vụ xử lý đang chạy
-+ các tập kết quả do ứng dụng chủ động gom
+Memory currently retained
++ data already fetched or buffered by the driver
++ operator queues
++ data in currently running processing tasks
++ result collections explicitly gathered by the application
 ```
 
-Đây là cách kiểm kê thành phần, không phải công thức bảo đảm số byte chính xác. Kích thước entity, cách mapping và driver sẽ quyết định lượng bộ nhớ thực tế.
+This is a component inventory, not a formula guaranteeing exact byte counts. Entity size, mapping, and driver behavior determine actual memory usage.
 
-## 12. Kiểm thử demand, cancellation và cleanup
+## 12. Testing Demand, Cancellation, and Cleanup
 
-`StepVerifier` cho phép mô tả nhu cầu và các tín hiệu cần quan sát khi publisher được thực thi. Ví dụ kiểm thử nên có giới hạn thời gian và phân biệt việc subscriber đã cancel với thời điểm cleanup thực sự hoàn tất. [Reactor: Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+`StepVerifier` lets you specify demand and the signals to observe when a publisher executes. Test examples should include time limits and distinguish when the subscriber cancelled from when cleanup actually finished. [Reactor: Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
 
-Các đoạn dưới là hướng dẫn thực hành, không phải báo cáo đã chạy trên dự án. Chúng dùng JUnit Jupiter và `reactor-test`; không kèm cấu hình build hoặc driver.
+The snippets below are practice guides, not project test run reports. They use JUnit Jupiter and `reactor-test`; build or driver configurations are omitted.
 
-### 12.1. Yêu cầu một phần dữ liệu rồi hủy
+### 12.1. Requesting Partial Data Then Cancelling
 
 ```java
 import java.time.Duration;
@@ -427,11 +427,11 @@ public class DemandAndCancelTest {
 }
 ```
 
-Nguồn trong test là một `Flux` đồng bộ để quan sát giao thức, không phải database. Test không chứng minh driver thực tế chỉ lấy đúng ba row qua network.
+The source in the test is a synchronous `Flux` for observing the protocol, not a database. The test does not prove a real driver fetches strictly three rows over the network.
 
-### 12.2. Quan sát riêng việc cleanup đã chạy
+### 12.2. Separately Observing That Cleanup Ran
 
-Ví dụ mô phỏng một tài nguyên và nhánh release có tín hiệu riêng:
+An example simulating a resource and a release branch with its own completion signal:
 
 ```java
 import java.time.Duration;
@@ -480,33 +480,33 @@ public class ResourceCancellationTest {
 }
 ```
 
-Đây là mô phỏng cơ chế release, không phải test đóng connection thật. Với cleanup bất đồng bộ thực tế, cần quan sát tín hiệu hoàn tất hoặc metric phù hợp thay vì kết luận ngay sau lời gọi cancel.
+This simulates the release mechanism, not a real connection-close test. With real asynchronous cleanup, observe completion signals or appropriate metrics rather than concluding completion immediately after calling cancel.
 
-### 12.3. Kiểm tra tích hợp với store và pool
+### 12.3. Integration Checks with Store and Pool
 
-| Kịch bản | Bằng chứng cần tìm |
+| Scenario | Evidence to Look For |
 | --- | --- |
-| Đọc hết kết quả | Luồng hoàn tất và tài nguyên đang mượn trở về mức phù hợp |
-| Chỉ lấy một phần rồi hủy | Cancellation truyền đến nguồn và tài nguyên cuối cùng được giải phóng |
-| Mapping hoặc writer báo lỗi | Không giữ connection hoặc tác vụ con vô thời hạn |
-| Người tiêu thụ rất chậm | Hàng đợi, số tác vụ đang chạy và thời gian giữ connection có giới hạn đã chọn |
-| Timeout trước phần tử đầu | Phân biệt chờ pool, chờ query và lỗi kết nối |
-| Cleanup bị lỗi hoặc chậm | Có cách quan sát riêng để chẩn đoán |
-| Hủy trong transaction | Kiểm tra kết quả rollback theo cấu hình thực tế |
-| Nhiều subscription | Mỗi lượt có phạm vi tài nguyên đúng, không dùng lẫn connection riêng |
+| Read all results | Stream completes and borrowed resources return to expected levels |
+| Take partial slice then cancel | Cancellation reaches the source and resources are eventually released |
+| Mapping or writer signals error | Connections or child tasks are not held indefinitely |
+| Very slow consumer | Queues, in-flight tasks, and connection hold times remain bounded as chosen |
+| Timeout before first element | Distinguish pool wait, query wait, and connection errors |
+| Cleanup fails or lags | Dedicated observability exists for diagnosis |
+| Cancel inside a transaction | Verify rollback behavior per actual configuration |
+| Multiple subscriptions | Each run has proper resource scope without mixing private connections |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Xây một tác vụ đọc danh mục qua `ProductRepository`, ghi bằng một `ProductWriter` có độ trễ kiểm soát được và trả publisher cho thành phần điều phối.
+Build a job reading a catalog via `ProductRepository`, writing with a `ProductWriter` having controllable latency, and returning the publisher to an orchestrating component.
 
-Thực hiện ba lượt: đọc hết, dừng sau một phần dữ liệu và cho writer báo lỗi. Với mỗi lượt, ghi lại demand tại boundary đã chọn, số tác vụ đang chạy, tín hiệu kết thúc và việc tài nguyên được giải phóng.
+Run three passes: read to completion, stop partway through the data, and have the writer signal an error. For each pass, record demand at a chosen boundary, active task counts, terminal signals, and resource release.
 
-Sau đó giải thích:
+Then explain:
 
-1. Vì sao `limitRate(32, 0)` không tương đương query chỉ trả 32 sản phẩm?
-2. Vì sao completion sau `take` có thể đi cùng cancellation ở phía nguồn?
-3. Vì sao không dùng riêng `doOnComplete` để quản lý connection?
-4. Khi nào ứng dụng sở hữu việc đóng tài nguyên, khi nào framework sở hữu?
-5. Vì sao timeout một lần ghi chưa đủ để quyết định có thể retry mà không tạo tác dụng trùng?
+1. Why `limitRate(32, 0)` is not equivalent to a query returning only 32 products?
+2. Why completion after `take` can coincide with cancellation at the source?
+3. Why you should not rely solely on `doOnComplete` to manage connections?
+4. When does the application own closing resources versus when does the framework own it?
+5. Why a timeout on a write operation is insufficient by itself to decide retrying will not cause duplicate effects?
 
-Một thiết kế rõ ràng chỉ ra được demand ở từng đoạn, đường đi của cancellation và chủ thể sở hữu tài nguyên. Ba điều đó giúp reactive repository phối hợp đúng với driver và tầng tiêu thụ khi dữ liệu lớn, phía nhận chậm hoặc tác vụ bị dừng giữa chừng.
+A clear design identifies demand at every stage, the path of cancellation, and resource ownership. Those three aspects enable reactive repositories to coordinate properly with drivers and consumer layers when data is large, receivers are slow, or tasks are stopped mid-flight.

@@ -1,22 +1,22 @@
-# Client không biết URI cố định
+# Clients Do Not Hardcode Fixed URIs
 
-Trong một REST API có hypermedia, client chỉ cần biết URI điểm vào của API và ý nghĩa của các quan hệ liên kết. Server trả về những URI cần dùng trong từng phản hồi. Client đọc liên kết rồi đi theo liên kết đó, thay vì tự ghép đường dẫn như `/orders/42/cancellation`.
+In a REST API with hypermedia, the client only needs to know the API's entry point URI and the semantics of link relations. The server returns the URIs to use in each response. The client reads the link and follows it, instead of constructing paths like `/orders/42/cancellation` itself.
 
-Spring HATEOAS giúp xây dựng kiểu hợp đồng này bằng các mô hình tài nguyên có liên kết, công cụ tạo URI từ mapping của controller và các định dạng hypermedia như HAL. Nhờ vậy, server có thể tổ chức lại đường dẫn mà không buộc client phải biết cấu trúc URI nội bộ.
+Spring HATEOAS helps build this style of contract using resource models with links, utilities for generating URIs from controller mappings, and hypermedia formats such as HAL. As a result, the server can reorganize paths without forcing clients to know the internal URI structure.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao client chỉ nên phụ thuộc vào điểm vào và quan hệ liên kết.
-- Dùng `EntityModel`, `CollectionModel` và `RepresentationModel` để biểu diễn tài nguyên có hypermedia.
-- Tạo liên kết từ mapping của Spring MVC bằng `linkTo` và `methodOn`.
-- Trả về liên kết HAL và liên kết hành động theo trạng thái tài nguyên.
-- Hiểu vai trò của affordance và kiểm thử hợp đồng liên kết.
+- Explain why clients should only depend on the entry point and link relations.
+- Use `EntityModel`, `CollectionModel`, and `RepresentationModel` to represent resources with hypermedia.
+- Generate links from Spring MVC mappings using `linkTo` and `methodOn`.
+- Return HAL links and action links based on resource state.
+- Understand the role of affordances and how to test link contracts.
 
-## Vấn đề khi client tự tạo URI
+## The problem when clients construct URIs themselves
 
-Giả sử ứng dụng quản lý đơn hàng cung cấp API với các đường dẫn:
+Suppose an order management application exposes an API with the following paths:
 
 ```text
 GET  /api/orders
@@ -24,32 +24,32 @@ GET  /api/orders/{id}
 POST /api/orders/{id}/cancellation
 ```
 
-Client có thể tự tạo URI để hủy đơn:
+A client might construct the URI to cancel an order itself:
 
 ```java
 URI cancelUri = URI.create(apiBaseUrl + "/api/orders/" + orderId + "/cancellation");
 ```
 
-Cách làm này khiến client phụ thuộc vào cấu trúc URI của server. Nếu server chuyển tài nguyên sang `/sales/orders/{id}` hoặc thay đổi đường dẫn thao tác hủy, client đang ghép URI theo quy ước cũ có thể ngừng hoạt động. Client cũng có thể phải tự suy luận thao tác nào hợp lệ từ trạng thái đơn hàng.
+This approach couples the client to the server's URI structure. If the server moves the resource to `/sales/orders/{id}` or changes the cancellation action path, a client constructing URIs according to the old convention may break. The client may also have to infer which actions are valid from the order status on its own.
 
-Với hypermedia, server gửi liên kết tới tài nguyên và hành động hiện có. Client chỉ cần hiểu quan hệ liên kết, ví dụ `orders` có nghĩa là danh sách đơn hàng và `cancel` có nghĩa là thao tác hủy đơn. Giá trị `href` cho biết URI hiện tại để thực hiện bước tiếp theo.
+With hypermedia, the server sends links to existing resources and available actions. The client only needs to understand link relations—for example, `orders` means the list of orders and `cancel` means the cancel order action. The `href` value specifies the current URI to perform the next step.
 
-## Hợp đồng hypermedia gồm những gì?
+## What makes up a hypermedia contract?
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Điểm vào (entry point) | URI ban đầu mà client được cấu hình để truy cập | `https://api.example.test/` |
-| Quan hệ (relation hoặc `rel`) | Ý nghĩa của liên kết trong ngữ cảnh tài nguyên | `self`, `orders`, `next`, `cancel` |
-| `href` | URI đích do server cung cấp | `https://api.example.test/sales/orders/42` |
-| Media type | Cách client đọc dữ liệu và liên kết | `application/hal+json` |
+| Entry point | Initial URI the client is configured to access | `https://api.example.test/` |
+| Relation (`rel`) | Meaning of the link in the resource's context | `self`, `orders`, `next`, `cancel` |
+| `href` | Target URI provided by the server | `https://api.example.test/sales/orders/42` |
+| Media type | How the client parses data and links | `application/hal+json` |
 
-Client vẫn cần biết điểm vào, media type và ý nghĩa của những quan hệ mà nó sử dụng. Điều thay đổi là client không cần biết trước mọi đường dẫn hoặc tự xây URI từ ID và quy tắc định tuyến.
+The client still needs to know the entry point, media type, and the semantics of the relations it uses. What changes is that the client does not need to know every path in advance or build URIs from IDs and routing conventions.
 
-Các quan hệ chuẩn như `self`, `next` và `prev` có ý nghĩa phổ biến. Quan hệ nghiệp vụ như `orders` hoặc `cancel` cần được mô tả rõ trong hợp đồng API hoặc tài liệu profile để client hiểu đúng. Tên quan hệ là một phần của hợp đồng; không nên đổi ý nghĩa của nó một cách âm thầm.
+Standard relations like `self`, `next`, and `prev` have well-known meanings. Business relations such as `orders` or `cancel` should be clearly documented in the API contract or profile documentation so clients interpret them accurately. Relation names are part of the contract; their meanings should not be changed silently.
 
-## Thêm Spring HATEOAS
+## Adding Spring HATEOAS
 
-Với dự án Spring Boot dùng Gradle, thêm starter:
+For a Spring Boot project using Gradle, add the starter:
 
 ```groovy
 dependencies {
@@ -57,24 +57,24 @@ dependencies {
 }
 ```
 
-Starter cung cấp các lớp mô hình hypermedia và tích hợp với Spring MVC. Spring Boot cũng tự cấu hình hỗ trợ HAL cho ứng dụng sử dụng starter này.
+The starter provides the hypermedia model classes and integration with Spring MVC. Spring Boot also auto-configures HAL support for applications using this starter.
 
-## Biểu diễn tài nguyên bằng model
+## Representing resources with models
 
-Spring HATEOAS cung cấp một số kiểu model thường dùng:
+Spring HATEOAS provides several commonly used model types:
 
-- `RepresentationModel<T>` là lớp cơ sở cho một representation có thể chứa các liên kết.
-- `EntityModel<T>` bọc một tài nguyên đơn lẻ cùng các liên kết của nó.
-- `CollectionModel<T>` biểu diễn một tập hợp tài nguyên cùng các liên kết ở cấp tập hợp.
+- `RepresentationModel<T>` is the base class for a representation that can contain links.
+- `EntityModel<T>` wraps a single resource along with its links.
+- `CollectionModel<T>` represents a collection of resources along with collection-level links.
 
-Ví dụ dưới đây dùng một DTO đơn giản. `OrderService` đại diện cho tầng nghiệp vụ của ứng dụng; các phương thức truy xuất và cập nhật dữ liệu được cài đặt trong tầng đó.
+The example below uses a simple DTO. `OrderService` represents the application's business layer; data retrieval and update methods are implemented in that layer.
 
 ```java
 public record OrderView(long id, String status, boolean cancellable) {
 }
 ```
 
-Controller có thể tạo liên kết dựa trên chính mapping của phương thức:
+The controller can generate links directly from the method mappings:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -143,11 +143,11 @@ class OrderController {
 }
 ```
 
-`methodOn` tạo một lời gọi proxy để Spring HATEOAS xác định phương thức controller cần tham chiếu. `linkTo` kết hợp thông tin mapping của phương thức đó với địa chỉ ứng dụng hiện tại để tạo `Link`. Vì thế, code không phải tự nối chuỗi URI và không lặp lại đường dẫn đã khai báo trong annotation.
+`methodOn` creates a proxy invocation so Spring HATEOAS can identify the controller method to reference. `linkTo` combines that method's mapping metadata with the current application address to create a `Link`. Therefore, the code does not concatenate URI strings manually or duplicate paths declared in annotations.
 
-Trong ví dụ, liên kết `self` trỏ về representation của đơn hàng. Liên kết `orders` cho phép client quay lại tập hợp. Liên kết `cancel` chỉ được thêm khi đơn hàng có thể hủy. Điều kiện nghiệp vụ phải được xác định ở server; client sử dụng sự hiện diện của liên kết để biết hành động nào đang được công bố.
+In the example, the `self` link points to the order's representation. The `orders` link allows the client to navigate back to the collection. The `cancel` link is added only when the order can be canceled. Business conditions must be evaluated on the server; the client uses the presence of the link to know which action is advertised.
 
-Một endpoint điểm vào có thể giới thiệu quan hệ `orders`:
+An entry point endpoint can advertise the `orders` relation:
 
 ```java
 import java.util.Map;
@@ -172,11 +172,11 @@ class ApiEntryPoint {
 }
 ```
 
-Client được cấu hình URI của điểm vào. Từ đó, client tìm `_links.orders.href` trong representation để truy cập danh sách đơn hàng. Nếu server đổi mapping của `OrderController`, Spring HATEOAS tạo liên kết theo mapping mới và điểm vào tiếp tục giới thiệu liên kết đó.
+The client is configured with the entry point URI. From there, the client locates `_links.orders.href` in the representation to access the order list. If the server changes the mapping of `OrderController`, Spring HATEOAS generates the link with the new mapping and the entry point continues advertising it.
 
-## HAL: đưa liên kết vào JSON
+## HAL: embedding links in JSON
 
-HAL là một định dạng JSON biểu diễn tài nguyên và các liên kết. Một representation đơn hàng có thể trông như sau:
+HAL is a JSON format for representing resources and their links. An order representation might look like this:
 
 ```json
 {
@@ -197,7 +197,7 @@ HAL là một định dạng JSON biểu diễn tài nguyên và các liên kế
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc HAL; URI thực tế được tạo từ mapping đang chạy. Với client HTTP, có thể yêu cầu định dạng này bằng header:
+This is an illustrative example of the HAL structure; actual URIs are generated from the running mappings. With an HTTP client, this format can be requested using the header:
 
 ```http
 GET / HTTP/1.1
@@ -205,31 +205,31 @@ Host: api.example.test
 Accept: application/hal+json
 ```
 
-Client đọc `href` của quan hệ `orders`, gửi request tới URI đó, rồi tiếp tục đọc các liên kết trong representation nhận được. Khi cần hủy đơn, client tìm quan hệ `cancel` và dùng URI của liên kết đó. Client không cần ghép `/orders/`, ID và `/cancellation` thành một đường dẫn.
+The client reads the `href` of the `orders` relation, sends a request to that URI, and then continues reading the links in the returned representation. When it needs to cancel the order, the client looks up the `cancel` relation and uses that link's URI. The client never has to concatenate `/orders/`, the ID, and `/cancellation` into a path.
 
-Luồng khám phá tài nguyên có thể hình dung như sau:
+The resource discovery flow can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Spring API
-    C->>S: GET điểm vào
-    S-->>C: HAL với liên kết orders
-    C->>S: GET href của orders
-    S-->>C: Danh sách đơn hàng và liên kết self
-    C->>S: GET href của self
-    S-->>C: Đơn hàng và liên kết cancel nếu khả dụng
-    C->>S: POST href của cancel
+    C->>S: GET entry point
+    S-->>C: HAL with orders link
+    C->>S: GET href of orders
+    S-->>C: Order list and self links
+    C->>S: GET href of self
+    S-->>C: Order and cancel link if available
+    C->>S: POST href of cancel
     S-->>C: 204 No Content
 ```
 
-Sự hiện diện của liên kết thể hiện hành động mà server công bố trong representation hiện tại. Nó không thay thế kiểm tra quyền truy cập hoặc kiểm tra trạng thái ở server: trạng thái có thể thay đổi giữa lúc client đọc liên kết và lúc gửi request.
+The presence of a link indicates an action advertised by the server in the current representation. It does not replace access control checks or state validation on the server: the state may change between the time the client reads the link and when it sends the request.
 
-## Mô tả hành động với affordance
+## Describing actions with affordances
 
-Một `Link` cơ bản cho client biết đích đến và quan hệ của liên kết. Tuy nhiên, chỉ nhìn vào liên kết `cancel`, client chưa chắc biết cần dùng HTTP method nào hoặc phải gửi dữ liệu đầu vào theo cấu trúc nào.
+A basic `Link` tells the client the destination and relation of the link. However, simply looking at a `cancel` link, the client might not know for sure which HTTP method to use or what structure of input data to send.
 
-Spring HATEOAS hỗ trợ `Affordance` để gắn mô tả hành động với liên kết. Ví dụ, có thể gắn thao tác hủy vào liên kết `self`:
+Spring HATEOAS supports `Affordance` to attach action descriptions to a link. For example, the cancel operation can be attached to the `self` link:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -245,13 +245,13 @@ if (order.cancellable()) {
 return EntityModel.of(order, self);
 ```
 
-Affordance được suy ra từ phương thức controller, nên có thể mang thông tin về thao tác như HTTP method và các đầu vào mà endpoint yêu cầu. Để truyền tải mô tả hành động này cho client, ứng dụng cần dùng định dạng hypermedia có hỗ trợ affordance, chẳng hạn HAL-FORMS, và cấu hình thương lượng nội dung phù hợp. HAL JSON thông thường biểu diễn các liên kết trong `_links`; chỉ có một liên kết HAL không đồng nghĩa client đã nhận được schema đầy đủ cho một biểu mẫu hoặc thao tác.
+Affordances are inferred from the controller method, so they can carry operation metadata such as the HTTP method and the inputs required by the endpoint. To convey this action description to the client, the application needs to use a hypermedia format that supports affordances, such as HAL-FORMS, and configure appropriate content negotiation. Plain HAL JSON represents links inside `_links`; having a HAL link alone does not mean the client has received the full schema for a form or operation.
 
-Hãy chọn mức mô tả phù hợp với client. Nếu client đã biết hợp đồng của quan hệ `cancel`, một liên kết có thể đủ để client chọn đúng thao tác. Nếu client cần khám phá cả method và cấu trúc dữ liệu cần gửi, hãy cung cấp affordance qua media type hỗ trợ thông tin đó.
+Choose the level of description appropriate for the client. If the client already knows the contract of the `cancel` relation, a link may be enough for the client to select the right operation. If the client needs to discover both the method and the payload structure to send, provide affordances through a media type that supports that information.
 
-## Kiểm thử hợp đồng liên kết
+## Testing link contracts
 
-Kiểm thử nên xác nhận các quan hệ cần thiết có mặt trong representation và các hành động không khả dụng được ẩn đi. Ví dụ với MockMvc:
+Tests should verify that required relations are present in the representation and unavailable actions are omitted. Example with MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -301,31 +301,31 @@ class OrderControllerTest {
 }
 ```
 
-Trong `@WebMvcTest`, `OrderService` được giả lập để mỗi trường hợp có trạng thái nghiệp vụ rõ ràng. Trong kiểm thử tích hợp của client, nên lấy URI từ `href` của quan hệ rồi gọi URI đó. Cách này xác nhận cả khả năng khám phá và khả năng đi theo liên kết, thay vì chỉ xác nhận một chuỗi đường dẫn cụ thể.
+In `@WebMvcTest`, `OrderService` is mocked so each test case has a clear business state. In client integration tests, you should extract the URI from the relation's `href` and call that URI. This verifies both discoverability and link traversal, rather than only asserting a specific path string.
 
-## Khi server thay đổi URI
+## When the server changes URIs
 
-Giả sử server đổi mapping của controller từ `/orders` sang `/sales/orders`. Các liên kết được tạo bằng `linkTo(methodOn(...))` sẽ phản ánh mapping mới. Nếu URI điểm vào vẫn ổn định và quan hệ `orders` vẫn giữ nguyên ý nghĩa, client có thể tiếp tục đi theo `href` mới mà không cần biết đường dẫn đã thay đổi.
+Suppose the server changes the controller mapping from `/orders` to `/sales/orders`. Links generated with `linkTo(methodOn(...))` will reflect the new mapping. If the entry point URI remains stable and the `orders` relation keeps the same meaning, the client can continue following the new `href` without knowing that the path changed.
 
-Điều này không có nghĩa URI có thể thay đổi tùy ý mà không cần quản lý hợp đồng. Client vẫn phụ thuộc vào:
+This does not mean URIs can change arbitrarily without contract management. Clients still depend on:
 
-- URI điểm vào đã được cung cấp hoặc cấu hình.
-- Media type và cách giải mã representation.
-- Ý nghĩa ổn định của các quan hệ mà client sử dụng.
-- Quy tắc HTTP và dữ liệu đầu vào được mô tả cho từng hành động.
+- The provided or configured entry point URI.
+- The media type and how representations are decoded.
+- Stable semantics of the relations the client uses.
+- HTTP rules and input payloads documented for each action.
 
-Khi thay đổi ý nghĩa của một quan hệ, cấu trúc representation hoặc quy tắc nghiệp vụ, API vẫn cần tài liệu, kiểm thử tương thích và chiến lược phiên bản phù hợp. Hypermedia giúp giảm phụ thuộc vào cách định tuyến; nó không xóa bỏ hợp đồng giữa client và server.
+When changing the meaning of a relation, the structure of a representation, or business rules, the API still needs documentation, compatibility testing, and an appropriate versioning strategy. Hypermedia reduces coupling to routing conventions; it does not eliminate the contract between client and server.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Solution |
 |---|---|---|
-| Client nối chuỗi để tạo URI từ ID | Client phụ thuộc vào cấu trúc đường dẫn | Đọc `href` từ quan hệ liên kết |
-| Dùng tên `rel` như thể đó là một URI | Nhầm ý nghĩa liên kết với địa chỉ đích | Đọc URI trong thuộc tính `href` |
-| Đổi ý nghĩa của quan hệ tùy tiện | Client hiểu sai hành động hoặc tài nguyên | Giữ ngữ nghĩa ổn định và tài liệu hóa quan hệ tùy chỉnh |
-| Cho rằng có liên kết nghĩa là request chắc chắn thành công | Bỏ qua quyền và trạng thái có thể thay đổi | Server luôn xác thực lại quyền và điều kiện nghiệp vụ |
-| Cho rằng HAL link tự mô tả đầy đủ biểu mẫu | Client không biết schema hoặc method cần dùng | Dùng affordance và media type hỗ trợ khi cần mô tả hành động |
+| Client concatenates strings to build URIs from IDs | Client becomes coupled to path structure | Read `href` from the link relation |
+| Treating the `rel` name as if it were a URI | Confuses link semantics with target address | Read the URI from the `href` attribute |
+| Changing a relation's meaning arbitrarily | Client misinterprets the action or resource | Keep semantics stable and document custom relations |
+| Assuming a link's presence guarantees the request will succeed | Ignores permissions and state that may have changed | Server always re-validates permissions and business conditions |
+| Assuming a HAL link fully describes a form | Client does not know the schema or HTTP method to use | Use affordances and a supporting media type when action descriptions are needed |
 
-## Ghi nhớ
+## Key takeaways
 
-Một client dùng hypermedia bắt đầu từ URI điểm vào, đọc quan hệ liên kết và theo `href` do server cung cấp. Spring HATEOAS giúp tạo các liên kết đó từ mapping của controller, đóng gói chúng trong `EntityModel` hoặc `CollectionModel`, và xuất ra định dạng như HAL. Khi cần mô tả chi tiết hơn về thao tác, affordance kết hợp với media type phù hợp có thể cung cấp thêm thông tin cho client. Hợp đồng API vì vậy tập trung vào ý nghĩa của tài nguyên và quan hệ, thay vì buộc client ghi nhớ từng đường dẫn của server.
+A hypermedia client starts from the entry point URI, reads link relations, and follows the `href` provided by the server. Spring HATEOAS helps generate those links from controller mappings, wrap them in `EntityModel` or `CollectionModel`, and serialize them in formats such as HAL. When more detailed operation descriptions are needed, affordances combined with an appropriate media type can provide additional metadata to the client. The API contract therefore centers on the meaning of resources and relations, instead of forcing clients to memorize every server path.

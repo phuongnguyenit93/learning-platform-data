@@ -1,30 +1,30 @@
 # RepresentationModelAssemblerSupport
 
-`RepresentationModelAssemblerSupport<T, D>` là lớp cơ sở tiện ích trong Spring HATEOAS dành cho những assembler chuyển một domain object thành một representation model. Lớp này triển khai hợp đồng `RepresentationModelAssembler<T, D>` và cung cấp các phương thức hỗ trợ khởi tạo model cùng link `self` dựa trên controller và định danh tài nguyên.
+`RepresentationModelAssemblerSupport<T, D>` is a utility base class in Spring HATEOAS for assemblers that convert a domain object into a representation model. This class implements the `RepresentationModelAssembler<T, D>` contract and provides helper methods to instantiate the model along with a `self` link based on the controller and resource identifier.
 
-Khi dùng `RepresentationModelAssembler` trực tiếp, ứng dụng tự tạo model và tự gắn các link cần thiết. Khi kế thừa `RepresentationModelAssemblerSupport`, assembler khai báo controller quản lý resource và kiểu model đích một lần; phương thức `createModelWithId(...)` giúp tạo model kèm self link. Cách này phù hợp khi URI item theo quy ước controller mapping và muốn giảm mã lặp trong từng assembler.
+When using `RepresentationModelAssembler` directly, the application creates the model and attaches the required links itself. When extending `RepresentationModelAssemblerSupport`, the assembler declares the controller managing the resource and the target model type once; the `createModelWithId(...)` method helps create the model along with a self link. This approach is suitable when item URIs follow controller mapping conventions and you want to reduce boilerplate code in each assembler.
 
-## Vai trò của assembler trong Spring HATEOAS
+## Role of the assembler in Spring HATEOAS
 
-Assembler nằm giữa mô hình nghiệp vụ và representation HTTP:
+The assembler sits between the domain model and the HTTP representation:
 
-1. Controller hoặc service lấy domain object, ví dụ `Order`.
-2. Assembler chọn dữ liệu được công bố và chuyển nó thành model, ví dụ `OrderModel`.
-3. Assembler bổ sung link `self` và những link quan hệ khác như `orders` hoặc `customer`.
-4. Controller trả model; Spring HATEOAS và message converter serialize thành HAL JSON hoặc media type hypermedia đã chọn.
+1. The controller or service retrieves the domain object, for example `Order`.
+2. The assembler selects the data to expose and converts it into a model, for example `OrderModel`.
+3. The assembler adds a `self` link and other relation links such as `orders` or `customer`.
+4. The controller returns the model; Spring HATEOAS and the message converter serialize it into HAL JSON or the selected hypermedia media type.
 
-`RepresentationModelAssemblerSupport` hỗ trợ bước tạo model và self link. Nó không thay thế domain service, không quyết định quyền truy cập, không tự thực hiện nghiệp vụ và không tự định nghĩa toàn bộ link hành động của tài nguyên.
+`RepresentationModelAssemblerSupport` assists with the model creation and self-link steps. It does not replace a domain service, decide access permissions, execute business logic itself, or automatically define all action links for the resource.
 
-## Cấu trúc kiểu generic
+## Generic type structure
 
-Lớp có hai tham số kiểu:
+The class has two type parameters:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 | --- | --- | --- |
-| `T` | Kiểu đối tượng nguồn, thường là domain entity hoặc DTO | `Order` |
-| `D` | Kiểu representation model đích, phải kế thừa `RepresentationModel` | `OrderModel` |
+| `T` | Source object type, usually a domain entity or DTO | `Order` |
+| `D` | Target representation model type, must extend `RepresentationModel` | `OrderModel` |
 
-Ví dụ, `RepresentationModelAssemblerSupport<Order, OrderModel>` nhận một `Order` và trả về `OrderModel`. `OrderModel` thường kế thừa `RepresentationModel<OrderModel>` để có thể mang các link hypermedia.
+For example, `RepresentationModelAssemblerSupport<Order, OrderModel>` accepts an `Order` and returns an `OrderModel`. `OrderModel` typically extends `RepresentationModel<OrderModel>` so it can carry hypermedia links.
 
 ```java
 import java.math.BigDecimal;
@@ -58,14 +58,14 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Model này chỉ công bố mã, trạng thái và tổng tiền. Domain entity có thể chứa thêm quan hệ persistence, dữ liệu nội bộ hoặc logic nghiệp vụ; assembler quyết định trường nào được đưa vào representation.
+This model exposes only the ID, status, and total amount. The domain entity may contain additional persistence relationships, internal data, or business logic; the assembler decides which fields are included in the representation.
 
-## Khai báo RepresentationModelAssemblerSupport
+## Declaring RepresentationModelAssemblerSupport
 
-Assembler kế thừa `RepresentationModelAssemblerSupport` và gọi constructor với hai lớp:
+The assembler extends `RepresentationModelAssemblerSupport` and calls the constructor with two classes:
 
-- Controller expose tài nguyên.
-- Kiểu representation model mà assembler tạo ra.
+- The controller exposing the resource.
+- The representation model type that the assembler creates.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -103,38 +103,38 @@ public class OrderModelAssembler
 }
 ```
 
-`createModelWithId(order.getId(), order)` tạo một `OrderModel` bằng `instantiateModel(...)` và thêm link `self` dựa trên controller cùng ID. Sau đó assembler bổ sung link `orders` trỏ tới collection. `instantiateModel(...)` được override để tạo model bằng constructor có tham số; cách này không phụ thuộc vào constructor rỗng của model.
+`createModelWithId(order.getId(), order)` creates an `OrderModel` using `instantiateModel(...)` and adds a `self` link based on the controller and ID. Then the assembler adds the `orders` link pointing to the collection. `instantiateModel(...)` is overridden to create the model using a parameterized constructor; this approach does not depend on the model having a no-arg constructor.
 
-Trong ví dụ, `Order`, `OrderController` và các getter là thành phần của ứng dụng. `OrderController` cần có mapping item tương ứng, thường là `GET /orders/{id}`, và mapping collection `GET /orders`. `methodOn(...)` tạo lời gọi mô phỏng để Spring HATEOAS đọc mapping; nó không thực thi phương thức controller.
+In the example, `Order`, `OrderController`, and the getters are application components. `OrderController` needs a corresponding item mapping, typically `GET /orders/{id}`, and a collection mapping `GET /orders`. `methodOn(...)` creates a mock invocation for Spring HATEOAS to read the mapping; it does not execute the controller method.
 
-## createModelWithId() hoạt động thế nào?
+## How does createModelWithId() work?
 
-`createModelWithId(...)` là phương thức tiện ích quan trọng của lớp support. Về mặt sử dụng, nó thực hiện hai việc:
+`createModelWithId(...)` is the key utility method of the support class. From a usage perspective, it performs two tasks:
 
-1. Tạo instance của kiểu model đích thông qua `instantiateModel(entity)`.
-2. Thêm link `self` tới item resource dựa trên controller đã khai báo trong constructor và ID được truyền vào.
+1. Creates an instance of the target model type via `instantiateModel(entity)`.
+2. Adds a `self` link to the item resource based on the controller declared in the constructor and the ID passed in.
 
-Có hai dạng thường dùng:
+There are two commonly used forms:
 
 ```java
 OrderModel model = createModelWithId(order.getId(), order);
 ```
 
-Khi route item chỉ cần ID của tài nguyên, dùng dạng này.
+Use this form when the item route only needs the resource ID.
 
 ```java
 OrderModel model = createModelWithId(order.getId(), order, customerId);
 ```
 
-Overload có tham số bổ sung dành cho controller mapping cần thêm path variable, chẳng hạn route nằm dưới `/customers/{customerId}/orders/{id}`. Các giá trị bổ sung phải khớp với các biến của mapping controller và thứ tự mà API của phiên bản Spring HATEOAS sử dụng để mở rộng URI. Hãy kiểm tra `href` được tạo trong test khi route có nhiều biến.
+The overload with additional parameters is for controller mappings that require extra path variables, such as routes under `/customers/{customerId}/orders/{id}`. The extra values must match the controller mapping variables and the order that the Spring HATEOAS version's API uses to expand the URI. Verify the generated `href` in tests when a route has multiple variables.
 
-Phương thức này chỉ tạo self link theo quy ước controller và ID. Nó không tự thêm link collection, link `customer`, link `cancel` hoặc affordance nghiệp vụ. Những link đó cần được assembler bổ sung rõ ràng.
+This method only creates the self link according to the controller and ID convention. It does not automatically add a collection link, a `customer` link, a `cancel` link, or business affordances. Those links must be added explicitly by the assembler.
 
-## Vai trò của instantiateModel()
+## Role of instantiateModel()
 
-`instantiateModel(T entity)` là điểm mở rộng cho cách tạo model đích. Cơ chế mặc định khởi tạo kiểu model bằng constructor mặc định; khi model chỉ có constructor có tham số hoặc cần ánh xạ trường theo quy tắc riêng, hãy override phương thức này.
+`instantiateModel(T entity)` is the extension point for creating the target model. The default mechanism instantiates the model type using its default constructor; when the model only has a parameterized constructor or needs custom field mapping rules, override this method.
 
-Ví dụ:
+For example:
 
 ```java
 @Override
@@ -147,16 +147,16 @@ protected OrderModel instantiateModel(Order order) {
 }
 ```
 
-Việc tách `instantiateModel` khỏi `toModel` giúp hai trách nhiệm rõ ràng:
+Separating `instantiateModel` from `toModel` keeps the two responsibilities clear:
 
-- `instantiateModel` tạo representation model từ dữ liệu nguồn.
-- `toModel` quyết định cách hoàn thiện representation, bao gồm self link và các link quan hệ bổ sung.
+- `instantiateModel` creates the representation model from the source data.
+- `toModel` decides how to complete the representation, including the self link and additional relation links.
 
-Không nên đặt truy vấn database hoặc thay đổi trạng thái nghiệp vụ trong `instantiateModel`. Assembler nên tập trung vào việc ánh xạ dữ liệu và xây dựng hypermedia.
+Do not place database queries or mutate business state inside `instantiateModel`. The assembler should focus on data mapping and hypermedia construction.
 
-## Tích hợp assembler vào controller
+## Integrating the assembler into a controller
 
-Controller inject assembler và trả model đã được tạo:
+The controller injects the assembler and returns the created model:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -203,15 +203,15 @@ class OrderController {
 }
 ```
 
-Đoạn controller minh họa endpoint item và collection. `OrderRepository` và `OrderNotFoundException` thuộc ứng dụng. Ví dụ dùng `Collectors.toList()` để tương thích với các phiên bản Java trước khi có `Stream.toList()`.
+The controller snippet illustrates item and collection endpoints. `OrderRepository` and `OrderNotFoundException` belong to the application. The example uses `Collectors.toList()` for compatibility with Java versions prior to `Stream.toList()`.
 
-Mỗi phần tử trong collection được ánh xạ qua cùng assembler, do đó có self link riêng. Collection có link `self` của chính nó. Nếu endpoint cần phân trang, có thể dùng `PagedResourcesAssembler` để tạo `PagedModel` và các link trang; `RepresentationModelAssemblerSupport` vẫn có thể được dùng để ánh xạ từng phần tử.
+Each element in the collection is mapped through the same assembler, so it has its own self link. The collection has its own `self` link. If the endpoint needs pagination, `PagedResourcesAssembler` can be used to create a `PagedModel` and page links; `RepresentationModelAssemblerSupport` can still be used to map each element.
 
-## Mapping controller và đường dẫn lồng nhau
+## Controller mapping and nested paths
 
-Constructor của `RepresentationModelAssemblerSupport` nhận controller class vì lớp support cần biết controller expose item resource. Mapping controller phải nhất quán với cách `createModelWithId` xây self URI.
+The `RepresentationModelAssemblerSupport` constructor takes the controller class because the support class needs to know which controller exposes the item resource. The controller mapping must be consistent with how `createModelWithId` builds the self URI.
 
-Ví dụ route lồng:
+Example of a nested route:
 
 ```java
 @RestController
@@ -220,13 +220,13 @@ class CustomerOrderController {
 
     @GetMapping("/{id}")
     OrderModel one(@PathVariable UUID customerId, @PathVariable UUID id) {
-        // Truy vấn đơn hàng thuộc đúng khách hàng.
+        // Query the order belonging to the right customer.
         return orderService.findModel(customerId, id);
     }
 }
 ```
 
-Assembler có thể truyền thêm giá trị path variable cho `createModelWithId`:
+The assembler can pass additional path variable values to `createModelWithId`:
 
 ```java
 @Override
@@ -237,28 +237,28 @@ public OrderModel toModel(Order order) {
 }
 ```
 
-Ở ví dụ này, `customerId` là path variable bổ sung của route cha. Cần kiểm tra mapping và URI kết quả trong integration test, đặc biệt khi controller có nhiều biến path, base path hoặc API version. Nếu cấu trúc URI quá đặc biệt hoặc không phù hợp với quy ước của lớp support, có thể dùng `RepresentationModelAssembler` trực tiếp cùng `WebMvcLinkBuilder` để kiểm soát link tường minh.
+In this example, `customerId` is an additional path variable of the parent route. Verify the mapping and resulting URI in integration tests, especially when the controller has multiple path variables, a base path, or an API version. If the URI structure is too specialized or does not fit the support class's conventions, you can use `RepresentationModelAssembler` directly with `WebMvcLinkBuilder` for explicit link control.
 
-## So sánh với RepresentationModelAssembler trực tiếp
+## Comparison with using RepresentationModelAssembler directly
 
-Hai cách đều tạo representation model nhưng có mức hỗ trợ khác nhau:
+Both approaches create representation models, but they offer different levels of support:
 
-| Tiêu chí | `RepresentationModelAssembler` | `RepresentationModelAssemblerSupport` |
+| Criterion | `RepresentationModelAssembler` | `RepresentationModelAssemblerSupport` |
 | --- | --- | --- |
-| Cách dùng | Implement interface | Kế thừa lớp cơ sở |
-| Khởi tạo model | Tự viết trong `toModel` | Có thể override `instantiateModel` |
-| Tạo self link | Tự thêm link | Có `createModelWithId` hỗ trợ |
-| Phụ thuộc controller | Không bắt buộc | Khai báo controller trong constructor |
-| Mức kiểm soát | Tường minh, linh hoạt | Tiện lợi theo quy ước controller/item ID |
-| Trường hợp phù hợp | URI đặc biệt, nhiều chiến lược link, logic biểu diễn riêng | Controller mapping rõ ràng và item URI theo ID |
+| Usage | Implement the interface | Extend the base class |
+| Model instantiation | Written manually in `toModel` | Can override `instantiateModel` |
+| Self link creation | Add link manually | Assisted by `createModelWithId` |
+| Controller dependency | Not required | Declare controller in constructor |
+| Level of control | Explicit, flexible | Convenient via controller/item ID convention |
+| Best suited for | Special URIs, multiple link strategies, custom representation logic | Clear controller mapping and ID-based item URI |
 
-Chọn lớp support khi quy ước controller và ID đủ để tạo self link một cách nhất quán. Chọn interface trực tiếp khi muốn kiểm soát hoàn toàn việc khởi tạo model, URI, relation hoặc khi link không thể suy ra từ một controller mapping đơn giản.
+Choose the support class when the controller and ID convention is sufficient to generate the self link consistently. Choose the interface directly when you want full control over model instantiation, URIs, relations, or when links cannot be derived from a simple controller mapping.
 
-`RepresentationModelAssemblerSupport` nằm trong package `org.springframework.hateoas.server.mvc` và được thiết kế quanh cơ chế tạo link cho Spring MVC. Với controller WebFlux, nên implement `RepresentationModelAssembler` trực tiếp và dùng `WebFluxLinkBuilder`, vì builder reactive trả `Mono<Link>` và cần được kết hợp trong pipeline Reactor. Không đưa `WebMvcLinkBuilder` của lớp support vào một controller WebFlux chỉ để dùng lại cùng kiểu assembler.
+`RepresentationModelAssemblerSupport` resides in the `org.springframework.hateoas.server.mvc` package and is designed around the link-building mechanism for Spring MVC. For WebFlux controllers, implement `RepresentationModelAssembler` directly and use `WebFluxLinkBuilder`, because the reactive builder returns `Mono<Link>` and needs to be composed in a Reactor pipeline. Do not introduce the support class's `WebMvcLinkBuilder` into a WebFlux controller just to reuse the same assembler type.
 
-## Kiểm thử RepresentationModelAssemblerSupport
+## Testing RepresentationModelAssemblerSupport
 
-Nên kiểm tra cả model được tạo và HTTP response sau serialization. Unit test có thể xác nhận dữ liệu và self link:
+Both the created model and the HTTP response after serialization should be tested. A unit test can verify the data and self link:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -275,7 +275,7 @@ assertThat(model.getLink(IanaLinkRelations.SELF)).isPresent();
 assertThat(model.getLink("orders")).isPresent();
 ```
 
-Với integration test dùng MockMvc và HAL JSON:
+For an integration test using MockMvc and HAL JSON:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -292,17 +292,17 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ```
 
-Test cần xác nhận self link kết thúc ở đúng route item và ID; collection link trỏ tới đúng collection; dữ liệu được công bố không chứa trường nội bộ; và các path variable bổ sung được mở rộng chính xác. Nếu ứng dụng chạy sau reverse proxy hoặc có context path, hãy kiểm tra base URI công khai trong cấu hình triển khai.
+Tests should confirm that the self link ends at the right item route and ID; the collection link points to the right collection; the exposed data does not contain internal fields; and any additional path variables are expanded accurately. If the application runs behind a reverse proxy or has a context path, check the public base URI in the deployment configuration.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-- **Khai báo sai controller class:** self link được tạo theo controller không quản lý tài nguyên.
-- **Model không thể khởi tạo:** kiểu model cần constructor tham số nhưng không override `instantiateModel` theo cách phù hợp.
-- **Quên gọi `createModelWithId`:** assembler tự tạo model nhưng không có self link như mong đợi.
-- **Giả định có collection link tự động:** `createModelWithId` hỗ trợ self link; các relation khác cần được thêm riêng.
-- **Thiếu path variable bổ sung:** route lồng nhau cần `customerId` nhưng chỉ truyền ID item.
-- **Đưa nghiệp vụ vào assembler:** assembler truy vấn hoặc thay đổi dữ liệu thay vì chỉ ánh xạ representation.
-- **Lặp link:** assembler tự thêm self link lần nữa sau khi `createModelWithId` đã thêm.
-- **Dùng lớp support cho URI quá đặc biệt:** khi quy tắc URI không phù hợp với controller mapping, nên dùng assembler trực tiếp và builder tường minh.
+- **Declaring the wrong controller class:** the self link is generated using a controller that does not manage the resource.
+- **Model cannot be instantiated:** the model type requires a parameterized constructor, but `instantiateModel` is not overridden appropriately.
+- **Forgetting to call `createModelWithId`:** the assembler instantiates the model manually without the expected self link.
+- **Assuming a collection link is added automatically:** `createModelWithId` assists with the self link; other relations must be added separately.
+- **Missing additional path variables:** a nested route needs `customerId`, but only the item ID is passed.
+- **Putting business logic into the assembler:** the assembler queries or mutates data instead of only mapping the representation.
+- **Duplicate links:** the assembler manually adds the self link again after `createModelWithId` has already added it.
+- **Using the support class for overly specialized URIs:** when URI rules do not fit the controller mapping, use the assembler directly with an explicit builder.
 
-`RepresentationModelAssemblerSupport` là lựa chọn tiện lợi khi mỗi domain type có controller expose rõ ràng và URI item có thể được tạo từ ID cùng mapping. Kết hợp `createModelWithId`, override `instantiateModel` khi cần, bổ sung các relation còn lại và kiểm thử response HAL giúp assembler tạo representation nhất quán mà không lặp lại logic dựng self link ở mọi nơi.
+`RepresentationModelAssemblerSupport` is a convenient choice when each domain type has a clearly exposed controller and the item URI can be derived from the ID and mapping. Combining `createModelWithId`, overriding `instantiateModel` when needed, adding the remaining relations, and testing HAL responses enables assemblers to produce consistent representations without repeating self-link construction logic everywhere.

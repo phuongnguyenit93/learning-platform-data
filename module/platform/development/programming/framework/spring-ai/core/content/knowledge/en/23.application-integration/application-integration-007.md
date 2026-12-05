@@ -1,36 +1,36 @@
-# Kết hợp nhiều lời gọi theo chuỗi hoặc song song có giới hạn
+# Chaining Sequential Calls or Bounded Parallel Execution
 
-Một tính năng AI thực tế thường gồm nhiều bước thay vì một lần gọi model duy nhất. Ví dụ, quy trình xử lý hồ sơ có thể trích xuất dữ liệu, kiểm tra tính nhất quán, phân loại và cuối cùng tạo bản tóm tắt. Một số bước cần kết quả của bước trước nên phải chạy theo chuỗi; một số bước độc lập có thể chạy song song để giảm thời gian chờ.
+A real-world AI feature often involves multiple steps rather than a single model call. For example, a case-processing pipeline may extract data, check consistency, classify the request, and finally generate a summary. Some steps depend on the previous step's result and must run sequentially; other independent steps can run in parallel to reduce latency.
 
-Trong Spring AI, ứng dụng có thể kết hợp các lời gọi `ChatClient` hoặc `ChatModel` bằng Reactor (`Mono`, `Flux`) và các operator như `flatMap`, `concatMap`, `zip` và `flatMapSequential`. Tuy nhiên, gọi song song không có nghĩa là tạo concurrency không giới hạn. Provider có rate limit, quota và giới hạn kết nối; ứng dụng cần đặt giới hạn đồng thời, timeout, ngân sách và chính sách lỗi cho toàn bộ workflow.
+In Spring AI, an application can compose `ChatClient` or `ChatModel` calls with Reactor (`Mono`, `Flux`) and operators such as `flatMap`, `concatMap`, `zip`, and `flatMapSequential`. However, parallel execution does not mean unbounded concurrency. Providers impose rate limits, quotas, and connection limits; the application must enforce concurrency bounds, timeouts, budgets, and error policies across the entire workflow.
 
-Bài học này trình bày cách thiết kế dependency graph, chạy các bước tuần tự khi có phụ thuộc, phối hợp các bước độc lập song song có giới hạn, tổng hợp kết quả, xử lý lỗi/cancellation và kiểm thử workflow nhiều lời gọi.
+This lesson explains how to design a dependency graph, run dependent steps sequentially, coordinate independent steps in bounded parallel execution, aggregate results, handle errors/cancellation, and test multi-call workflows.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân tích workflow AI thành các bước và quan hệ phụ thuộc.
-- Chọn cách kết hợp tuần tự hoặc song song theo dependency graph.
-- Dùng `flatMap` để nối các bước phụ thuộc kết quả trước.
-- Dùng `Mono.zip` để phối hợp các lời gọi độc lập.
-- Dùng `concatMap`, `flatMap` có concurrency và `flatMapSequential` cho danh sách tác vụ.
-- Bọc lời gọi blocking của `ChatClient.call()` đúng scheduler.
-- Giới hạn concurrency, rate, token budget và thời gian toàn workflow.
-- Xử lý lỗi từng nhánh, timeout, cancellation và kết quả một phần.
-- Kiểm thử thứ tự, concurrency, lỗi và chi phí của workflow.
+- Break an AI workflow into steps and dependency relationships.
+- Choose sequential or parallel composition based on the dependency graph.
+- Use `flatMap` to chain steps that depend on earlier results.
+- Use `Mono.zip` to coordinate independent calls.
+- Use `concatMap`, concurrency-bounded `flatMap`, and `flatMapSequential` for lists of tasks.
+- Wrap blocking `ChatClient.call()` invocations on the proper scheduler.
+- Bound concurrency, request rates, token budgets, and total workflow duration.
+- Handle per-branch errors, timeouts, cancellation, and partial results.
+- Test workflow ordering, concurrency, errors, and cost.
 
-## 1. Phân tích workflow trước khi viết code
+## 1. Analyze the Workflow Before Writing Code
 
-Hãy bắt đầu bằng việc xác định mỗi bước cần input nào và tạo output gì. Ví dụ quy trình xử lý ticket:
+Start by identifying what input each step needs and what output it produces. Consider a ticket-processing workflow:
 
-1. Chuẩn hóa nội dung ticket.
-2. Phân loại chủ đề.
-3. Trích xuất thực thể như mã đơn hàng và ngày tháng.
-4. Đánh giá mức độ ưu tiên dựa trên kết quả phân loại và thực thể.
-5. Tạo bản tóm tắt cho nhân viên hỗ trợ.
+1. Normalize the ticket text.
+2. Classify the topic.
+3. Extract entities such as order IDs and dates.
+4. Assess priority based on classification and extracted entities.
+5. Generate a summary for the support agent.
 
-Trong ví dụ này, bước 2 và 3 chỉ cần nội dung ticket nên có thể chạy song song. Bước 4 cần kết quả của cả hai nên phải đợi. Bước 5 có thể phụ thuộc vào kết quả đánh giá ưu tiên.
+In this example, steps 2 and 3 only need the ticket text, so they can run in parallel. Step 4 requires both results, so it must wait. Step 5 may depend on the priority assessment.
 
 ```mermaid
 flowchart TD
@@ -43,38 +43,38 @@ flowchart TD
     F --> G[Validate and return]
 ```
 
-### Phân biệt dependency và thứ tự mong muốn
+### Distinguishing Dependencies from Desired Ordering
 
-Hai bước có thể chạy song song nếu:
+Two steps can run in parallel if:
 
-- Không cần output của nhau.
-- Không ghi vào cùng một trạng thái mutable không được đồng bộ.
-- Có thể thực hiện độc lập về quyền, dữ liệu và side effect.
-- Ngân sách provider cho phép chạy đồng thời.
+- Neither needs the other's output.
+- They do not write to the same unsynchronized mutable state.
+- They are independent in terms of permissions, data, and side effects.
+- Provider budgets allow concurrent calls.
 
-Hai bước phải chạy theo chuỗi nếu bước sau cần output của bước trước, hoặc có thứ tự side effect bắt buộc. Không chạy song song chỉ vì các bước có thể được viết thành hai method.
+Two steps must run sequentially if the second needs the first's output or if side effects must happen in a strict order. Do not parallelize steps merely because they can be written as two methods.
 
-### Mô tả từng bước bằng hợp đồng rõ ràng
+### Describing Each Step with a Clear Contract
 
-Với mỗi bước, xác định:
+For each step, specify:
 
-| Thuộc tính | Câu hỏi |
+| Property | Question |
 |---|---|
-| Input | Bước nhận dữ liệu nào? Có cần kết quả bước trước không? |
-| Output | Trả về kiểu dữ liệu nào? Có schema cố định không? |
-| Model | Dùng `ChatClient`, `ChatModel` hay abstraction khác? |
-| Side effect | Có ghi database, gọi tool hoặc phát sinh hành động bên ngoài không? |
-| Timeout | Thời gian tối đa cho bước này là bao lâu? |
-| Budget | Token, số lần gọi và chi phí tối đa là bao nhiêu? |
-| Failure policy | Lỗi làm dừng toàn workflow hay chỉ đánh dấu nhánh lỗi? |
+| Input | What data does the step receive? Does it need a prior step's output? |
+| Output | What type does it return? Does it have a fixed schema? |
+| Model | Does it use `ChatClient`, `ChatModel`, or another abstraction? |
+| Side effects | Does it write to a database, call tools, or trigger external actions? |
+| Timeout | What is the maximum duration for this step? |
+| Budget | What are the maximum tokens, calls, and cost? |
+| Failure policy | Does a failure abort the entire workflow or only mark that branch failed? |
 
-Hợp đồng typed giúp orchestration kiểm soát dữ liệu giữa các bước và giảm việc truyền chuỗi tự do qua toàn bộ workflow.
+Typed contracts help orchestration manage data flow between steps and reduce passing unstructured strings throughout the workflow.
 
-## 2. Tuần tự hóa các lời gọi phụ thuộc nhau
+## 2. Chaining Dependent Calls Sequentially
 
-Khi bước sau cần output của bước trước, dùng `flatMap` để tạo publisher tiếp theo từ kết quả đã nhận. `flatMap` không chặn thread để chờ; nó compose publisher bất đồng bộ.
+When a later step needs the output of an earlier step, use `flatMap` to create the next publisher from the received result. `flatMap` does not block a thread waiting; it composes publishers asynchronously.
 
-Ví dụ: trích xuất thông tin trước, sau đó dùng dữ liệu trích xuất để tạo nhận định:
+Example: extract facts first, then use the extracted data to produce an assessment:
 
 ```java
 public Mono<CaseAssessment> assessCase(String documentText) {
@@ -83,16 +83,16 @@ public Mono<CaseAssessment> assessCase(String documentText) {
 }
 ```
 
-Trong ví dụ, `evaluateCase(...)` chỉ được gọi khi `extractCaseFacts(...)` phát ra kết quả. Nếu bước đầu phát lỗi, bước sau không chạy trừ khi có xử lý lỗi riêng.
+In this example, `evaluateCase(...)` is invoked only after `extractCaseFacts(...)` emits a result. If the first step errors, the next step does not run unless explicitly handled.
 
-### Triển khai một bước gọi ChatClient dạng blocking
+### Implementing a Blocking ChatClient Step
 
-`ChatClient.call()` là API đồng bộ. Khi ghép vào reactive pipeline, không gọi trực tiếp trên event-loop thread. Có thể bọc lời gọi trong `Mono.fromCallable(...)` và chuyển sang `Schedulers.boundedElastic()`:
+`ChatClient.call()` is a synchronous API. When placing it inside a reactive pipeline, never run it directly on an event-loop thread. Wrap the call in `Mono.fromCallable(...)` and schedule it onto `Schedulers.boundedElastic()`:
 
 ```java
 private Mono<CaseFacts> extractCaseFacts(String documentText) {
     return Mono.fromCallable(() -> chatClient.prompt()
-            .system("Trích xuất dữ kiện, không tự suy đoán.")
+            .system("Extract facts only; do not speculate.")
             .user(documentText)
             .call()
             .entity(CaseFacts.class))
@@ -102,7 +102,7 @@ private Mono<CaseFacts> extractCaseFacts(String documentText) {
 
 private Mono<CaseAssessment> evaluateCase(CaseFacts facts) {
     return Mono.fromCallable(() -> assessmentClient.prompt()
-            .user(user -> user.text("Đánh giá hồ sơ sau: {facts}")
+            .user(user -> user.text("Evaluate the following case: {facts}")
                 .param("facts", facts.toString()))
             .call()
             .entity(CaseAssessment.class))
@@ -111,9 +111,9 @@ private Mono<CaseAssessment> evaluateCase(CaseFacts facts) {
 }
 ```
 
-Các record `CaseFacts` và `CaseAssessment` là kiểu dữ liệu do ứng dụng định nghĩa. Ví dụ dùng `.entity(...)` để minh họa structured output; cần xác thực object sau khi convert. `boundedElastic` dành cho công việc blocking có giới hạn tài nguyên; không tạo scheduler mới cho từng request.
+`CaseFacts` and `CaseAssessment` are application-defined record types. The example uses `.entity(...)` to illustrate structured output; validate the converted object afterward. `boundedElastic` is intended for bounded blocking work; do not create a new scheduler per request.
 
-### Nối nhiều bước bằng `flatMap`
+### Chaining Multiple Steps with `flatMap`
 
 ```java
 public Mono<CaseSummary> processCase(String documentText) {
@@ -125,11 +125,11 @@ public Mono<CaseSummary> processCase(String documentText) {
 }
 ```
 
-Mỗi bước chỉ bắt đầu sau khi bước trước hoàn tất. Kiểu dữ liệu trung gian `CaseContext` giúp giữ kết quả có cấu trúc mà không phải ghép JSON hoặc chuỗi thủ công.
+Each step begins only after the preceding step completes. An intermediate type `CaseContext` preserves structured data without manual JSON or string concatenation.
 
-### Khi nào dùng `concatMap`?
+### When to Use `concatMap`?
 
-Nếu có một chuỗi item và mỗi item cần xử lý lần lượt, `concatMap` giữ thứ tự và chỉ xử lý một inner publisher tại một thời điểm:
+If you have a stream of items and each item must be processed one at a time in order, `concatMap` preserves ordering and runs only one inner publisher at a time:
 
 ```java
 Flux<ProcessedDocument> processInOrder(Flux<DocumentInput> documents) {
@@ -137,13 +137,13 @@ Flux<ProcessedDocument> processInOrder(Flux<DocumentInput> documents) {
 }
 ```
 
-Dùng `concatMap` khi thứ tự quan trọng, khi bước có side effect cần tuần tự hoặc khi chỉ muốn một tác vụ active trong pipeline. Nếu các item độc lập và có thể chạy đồng thời, hãy cân nhắc `flatMap` với giới hạn concurrency.
+Use `concatMap` when ordering matters, when steps have sequential side effects, or when only one task should be active in the pipeline. If items are independent and can execute concurrently, consider `flatMap` with a concurrency cap.
 
-## 3. Chạy các lời gọi độc lập song song bằng `Mono.zip`
+## 3. Running Independent Calls in Parallel with `Mono.zip`
 
-Khi nhiều tác vụ cùng cần một input và không phụ thuộc kết quả của nhau, có thể tạo các `Mono` riêng rồi kết hợp bằng `Mono.zip`.
+When multiple tasks share an input and do not depend on one another's results, create separate `Mono` instances and combine them with `Mono.zip`.
 
-Ví dụ phân tích ticket bằng hai tác vụ độc lập:
+Example analyzing a ticket with two independent tasks:
 
 ```java
 public Mono<TicketAnalysis> analyzeTicket(String text) {
@@ -158,9 +158,9 @@ public Mono<TicketAnalysis> analyzeTicket(String text) {
 }
 ```
 
-`Mono.zip` subscribe vào các nguồn khi subscriber subscribe vào publisher tổng hợp. Nếu các nguồn là publisher cold như `Mono.fromCallable`, các lời gọi được khởi động khi subscribe và có thể tiến hành đồng thời. Không gọi `.block()` trước khi truyền vào `zip`, vì như vậy từng lời gọi đã chạy đồng bộ trước khi composition diễn ra.
+`Mono.zip` subscribes to the source publishers when the downstream subscriber subscribes to the zipped publisher. If the sources are cold publishers such as `Mono.fromCallable`, the calls start on subscription and can progress concurrently. Never call `.block()` before passing publishers to `zip`, or each call will run synchronously before composition even happens.
 
-### Ví dụ hai nhánh dùng ChatClient
+### Two-Branch Example Using ChatClient
 
 ```java
 private Mono<SentimentResult> analyzeSentiment(String text) {
@@ -182,17 +182,17 @@ private Mono<EntityResult> extractEntities(String text) {
 }
 ```
 
-Hai nhánh có thể dùng model khác nhau hoặc cùng một provider với profile khác nhau. Hãy tính tổng concurrency và quota trên provider, vì hai lời gọi độc lập vẫn tiêu thụ hai request.
+The two branches can use different models or the same provider with different profiles. Account for combined concurrency and quota on the provider, since two independent calls still consume two requests.
 
-### `zip` không có nghĩa mọi lỗi đều được giữ lại
+### `zip` Does Not Automatically Preserve Every Error
 
-Mặc định, nếu một nguồn trong `Mono.zip` phát lỗi, publisher tổng hợp thường phát lỗi và hủy các nguồn còn lại. Đây là hành vi fail-fast hữu ích khi kết quả cần đầy đủ. Nếu muốn chờ các nhánh kết thúc rồi mới tổng hợp lỗi, có thể cân nhắc `Mono.zipDelayError`.
+By default, if one source in `Mono.zip` errors, the combined publisher emits an error immediately and cancels the remaining sources. This fail-fast behavior is useful when a complete result is required. If you want all branches to finish before aggregating errors, consider `Mono.zipDelayError`.
 
-Nếu từng nhánh có thể thất bại độc lập nhưng workflow vẫn trả kết quả một phần, hãy biểu diễn trạng thái từng nhánh thành kiểu dữ liệu rõ ràng thay vì nuốt lỗi và thay bằng giá trị giả.
+If individual branches may fail independently while the workflow still returns partial results, represent each branch's status in an explicit type rather than swallowing errors and substituting fake values.
 
-## 4. Xử lý lỗi từng nhánh khi cần kết quả một phần
+## 4. Handling Per-Branch Errors for Partial Results
 
-Một workflow có thể cho phép thiếu một phần thông tin. Ví dụ phân tích ticket vẫn có thể trả sentiment nếu entity extraction lỗi. Khi đó, mỗi nhánh có thể chuyển kết quả thành một wrapper thể hiện success/failure:
+A workflow may tolerate missing part of the information. For example, ticket analysis might still return sentiment if entity extraction fails. Each branch can wrap its outcome in a type representing success or failure:
 
 ```java
 public record BranchResult<T>(T value, String errorCode) {
@@ -209,7 +209,7 @@ private <T> Mono<BranchResult<T>> capture(Mono<T> source) {
 }
 ```
 
-Sau đó phối hợp:
+Then compose them:
 
 ```java
 public Mono<TicketAnalysis> analyzeWithPartialResults(String text) {
@@ -223,13 +223,13 @@ public Mono<TicketAnalysis> analyzeWithPartialResults(String text) {
 }
 ```
 
-`TicketAnalysis` trong ví dụ cần khai báo hai trường dạng `BranchResult<SentimentResult>` và `BranchResult<EntityResult>`. Không trả exception message thô cho client; `classifyError(...)` nên ánh xạ sang mã lỗi ổn định, không chứa secret hoặc dữ liệu nhạy cảm.
+In this example, `TicketAnalysis` should declare fields of type `BranchResult<SentimentResult>` and `BranchResult<EntityResult>`. Never return raw exception messages to clients; `classifyError(...)` should map failures to stable error codes without secrets or sensitive data.
 
-Không phải nhánh nào cũng nên cho phép kết quả một phần. Nếu thiếu nhánh kiểm tra quyền, moderation bắt buộc hoặc xác thực dữ liệu, workflow có thể phải dừng. Quyết định này thuộc policy của use case.
+Not every branch should permit partial results. If an authorization check, mandatory moderation step, or data validation branch fails, the workflow may need to abort. That decision belongs to the use case's policy.
 
-## 5. Xử lý danh sách với concurrency có giới hạn
+## 5. Processing Lists with Bounded Concurrency
 
-Khi cần xử lý nhiều tài liệu, không nên gọi tất cả model cùng lúc bằng cách tạo một danh sách publisher không giới hạn. `flatMap` nhận tham số concurrency để giới hạn số inner publisher active.
+When processing many documents, do not fire off every model call at once by building an unbounded list of active publishers. `flatMap` accepts a concurrency parameter to limit active inner publishers.
 
 ```java
 public Flux<DocumentSummary> summarizeDocuments(
@@ -241,11 +241,11 @@ public Flux<DocumentSummary> summarizeDocuments(
 }
 ```
 
-Ở đây tối đa bốn publisher inner được subscribe đồng thời trong operator này. Giá trị `4` chỉ là ví dụ; phải cấu hình theo giới hạn provider, scheduler, ngân sách và đặc điểm tác vụ.
+Here, at most four inner publishers are subscribed to concurrently within this operator. The value `4` is just an example; tune it based on provider limits, scheduler capacity, budget, and task characteristics.
 
-### Giữ thứ tự đầu ra với `flatMapSequential`
+### Preserving Output Order with `flatMapSequential`
 
-`flatMap` cho phép kết quả hoàn tất theo thứ tự bất kỳ. Nếu cần concurrency nhưng muốn phát kết quả theo thứ tự đầu vào, dùng `flatMapSequential`:
+`flatMap` allows results to complete in any order. If you want concurrency while emitting results in input order, use `flatMapSequential`:
 
 ```java
 public Flux<DocumentSummary> summarizeInInputOrder(
@@ -257,37 +257,37 @@ public Flux<DocumentSummary> summarizeInInputOrder(
 }
 ```
 
-Các inner publisher vẫn có thể chạy đồng thời, nhưng kết quả được phát theo thứ tự nguồn. Nếu một tài liệu xử lý lâu, kết quả của tài liệu hoàn tất sau có thể phải chờ trong buffer cho tới khi các phần tử trước được phát. Vì vậy, giữ thứ tự có thể tăng buffering và thời gian chờ quan sát được.
+Inner publishers still run concurrently, while emissions are ordered to match the source sequence. If one document takes a long time, results from later documents wait in a buffer until earlier items are emitted. Thus, preserving order can increase buffering and observed latency.
 
-### Chọn operator theo yêu cầu
+### Choosing the Operator Based on Requirements
 
-| Operator | Concurrency | Thứ tự output | Khi dùng |
-|---|---:|---|---|
-| `concatMap` | 1 inner tại một thời điểm | Giữ thứ tự | Có phụ thuộc/side effect tuần tự |
-| `flatMap(mapper, n)` | Tối đa `n` inner | Có thể thay đổi | Tác vụ độc lập, ưu tiên throughput |
-| `flatMapSequential(mapper, n)` | Tối đa `n` inner | Giữ thứ tự nguồn | Cần concurrency nhưng output có thứ tự |
-| `Mono.zip` | Các nguồn độc lập cùng subscribe | Tuple theo vị trí khai báo | Kết hợp số lượng nhánh cố định |
+| Operator | Concurrency | Output Ordering | When to Use |
+|---|---|---|---|
+| `concatMap` | 1 inner at a time | Preserves order | Sequential dependencies or ordered side effects |
+| `flatMap(mapper, n)` | Up to `n` inner | May reorder | Independent tasks prioritizing throughput |
+| `flatMapSequential(mapper, n)` | Up to `n` inner | Preserves source order | Need concurrency with ordered outputs |
+| `Mono.zip` | Independent sources subscribed together | Tuple in declared positions | Combining a fixed set of branches |
 
-## 6. Phân biệt giới hạn concurrency và rate limit
+## 6. Concurrency Limits vs. Rate Limits
 
-Concurrency giới hạn số request đang chạy cùng thời điểm. Rate limit giới hạn số request trong một khoảng thời gian. Hai giới hạn này khác nhau.
+Concurrency limits the number of requests executing at the same instant. Rate limits cap the number of requests over a time window. These two limits are distinct.
 
-Ví dụ, concurrency bằng 4 có thể vẫn vượt 60 request/phút nếu mỗi request hoàn tất rất nhanh và nguồn dữ liệu liên tục phát item. Ngược lại, rate limit 60 request/phút không ngăn bốn request cùng chạy trong thời gian dài.
+For example, a concurrency of 4 can still exceed 60 requests/minute if each request finishes very quickly and the source continuously emits items. Conversely, a rate limit of 60 requests/minute does not stop four slow requests from running at the same time.
 
-Một hệ thống thường cần kết hợp:
+Systems commonly combine:
 
-- **Concurrency limit**: giới hạn số request active.
-- **Rate limiter**: giới hạn request/giây hoặc request/phút theo provider.
-- **Token budget**: giới hạn input/output token theo request, tenant hoặc ngày.
-- **Cost budget**: giới hạn chi phí dự kiến và chi phí đã dùng.
-- **Queue bound**: giới hạn số tác vụ chờ xử lý.
-- **Deadline**: giới hạn thời gian toàn workflow.
+- **Concurrency limit**: caps active in-flight requests.
+- **Rate limiter**: caps requests/second or requests/minute per provider.
+- **Token budget**: caps input/output tokens per request, tenant, or day.
+- **Cost budget**: caps projected and actual spend.
+- **Queue bound**: caps pending tasks waiting for execution.
+- **Deadline**: caps total workflow duration.
 
-Đặt giới hạn ở tầng phù hợp. Nếu có nhiều instance ứng dụng, semaphore trong một JVM chỉ giới hạn concurrency của instance đó; quota toàn hệ thống cần cơ chế phân tán hoặc gateway/provider quota.
+Enforce limits at the right layer. Across multiple application instances, an in-JVM semaphore only limits that instance's concurrency; cluster-wide quotas require distributed coordination or gateway/provider enforcement.
 
-## 7. Xây dựng orchestrator trong Spring Boot
+## 7. Building an Orchestrator in Spring Boot
 
-Nên tách orchestration khỏi controller. Controller nhận request, xác thực và trả publisher; service chịu trách nhiệm compose các bước và áp dụng policy.
+Keep orchestration separate from controllers. The controller receives requests, authenticates, and returns the publisher; the service composes steps and applies policies.
 
 ```java
 @Service
@@ -357,9 +357,9 @@ public class TicketOrchestrator {
 }
 ```
 
-Đây là skeleton minh họa; cần khai báo các record đầu ra, validate từng kết quả và thay `toString()` bằng serialization/context format có kiểm soát nếu object phức tạp. Đừng đưa object tùy ý vào prompt mà không giới hạn kích thước và lọc trường nhạy cảm.
+This is an illustrative skeleton; declare the output records, validate each result, and replace `toString()` with controlled serialization/context formatting for complex objects. Never pass arbitrary objects into prompts without bounding size and filtering sensitive fields.
 
-Controller WebFlux có thể trả `Mono` trực tiếp:
+A WebFlux controller can return `Mono` directly:
 
 ```java
 @PostMapping("/tickets/analyze")
@@ -368,13 +368,13 @@ public Mono<TicketReport> analyze(@RequestBody TicketRequest request) {
 }
 ```
 
-Không gọi `.block()` trong controller WebFlux. Nếu ứng dụng dùng Spring MVC, cần hiểu cách framework thích nghi với reactive return type và không tự tạo subscription fire-and-forget.
+Never call `.block()` inside a WebFlux controller. If your application uses Spring MVC, understand how the framework adapts reactive return types and avoid launching fire-and-forget subscriptions.
 
-## 8. Sử dụng streaming trong workflow nhiều bước
+## 8. Using Streaming in Multi-Step Workflows
 
-Một số bước có thể trả stream, ví dụ bước cuối tạo câu trả lời dần dần. Các bước phân tích trước đó thường cần kết quả hoàn chỉnh để quyết định bước tiếp theo.
+Some steps can stream, such as a final step that generates an answer incrementally. Prior analysis steps usually need complete results before deciding the next step.
 
-Ví dụ: chạy hai bước phân tích độc lập, sau đó stream bản giải thích cuối:
+Example: run two independent analysis steps, then stream the final explanation:
 
 ```java
 public Flux<String> streamReport(String input) {
@@ -389,20 +389,20 @@ public Flux<String> streamReport(String input) {
 }
 ```
 
-`flatMapMany` chuyển từ `Mono` tổng hợp sang `Flux` đầu ra. Cancellation từ subscriber có thể lan qua pipeline và hủy stream cuối; với các bước blocking đang chạy, việc dừng call provider phụ thuộc interrupt support và adapter/transport. Không giả định cancellation Reactor luôn dừng generation phía provider ngay lập tức.
+`flatMapMany` transitions from the combined `Mono` to a streaming `Flux`. Subscriber cancellation propagates upstream and cancels the final stream; for in-flight blocking steps, stopping provider calls depends on interrupt support and the adapter/transport. Do not assume Reactor cancellation always halts remote provider generation immediately.
 
-Nếu client disconnect trước khi hai nhánh phân tích hoàn tất, subscriber có thể hủy pipeline. Cần xác nhận publisher nguồn hỗ trợ cancellation và không tự `subscribe()` bên trong service, nếu không công việc có thể tách khỏi vòng đời HTTP.
+If the client disconnects before the two analysis branches finish, the subscriber cancels the pipeline. Ensure source publishers support cancellation and never call `subscribe()` inside the service, or the work will detach from the HTTP request lifecycle.
 
-## 9. Timeout và deadline cho toàn workflow
+## 9. Per-Step Timeouts and Overall Workflow Deadlines
 
-Timeout từng bước và timeout tổng có vai trò khác nhau:
+Per-step timeouts and overall deadlines serve different purposes:
 
-- **Per-step timeout** giới hạn thời gian một provider call.
-- **Workflow deadline** giới hạn tổng thời gian từ lúc bắt đầu tới khi có kết quả.
-- **Queue timeout** giới hạn thời gian chờ được cấp slot concurrency.
-- **Provider timeout** giới hạn kết nối/đọc ở HTTP client hoặc SDK.
+- **Per-step timeout** bounds a single provider call.
+- **Workflow deadline** bounds total time from start to final result.
+- **Queue timeout** bounds time spent waiting for a concurrency slot.
+- **Provider timeout** bounds connect/read operations in the HTTP client or SDK.
 
-Ví dụ, ba bước mỗi bước timeout 30 giây không có nghĩa workflow nên được phép chạy 90 giây nếu SLA là 45 giây. Hãy đặt deadline tổng và truyền thời gian còn lại cho các bước tiếp theo nếu hệ thống cần kiểm soát chặt.
+For example, three steps each with a 30-second timeout should not be allowed to run for 90 seconds if the SLA is 45 seconds. Set an overall deadline and propagate remaining time budgets to downstream steps if strict control is required.
 
 ```java
 return firstStep(input)
@@ -411,16 +411,16 @@ return firstStep(input)
     .timeout(Duration.ofSeconds(45));
 ```
 
-Timeout ngoài cùng có thể hủy upstream khi deadline hết. Tuy nhiên, với lời gọi blocking đã gửi tới provider, thread interruption không đảm bảo remote generation bị dừng. Cần timeout ở HTTP client/SDK và xác minh adapter hỗ trợ cancellation.
+The outer timeout cancels upstream when the deadline expires. However, for blocking calls already sent to a provider, thread interruption does not guarantee remote generation stops. Configure timeouts at the HTTP client/SDK level and verify adapter cancellation behavior.
 
-## 10. Cancellation và quyền sở hữu subscription
+## 10. Cancellation and Subscription Ownership
 
-Trong WebFlux, trả về `Mono`/`Flux` để framework quản lý subscription gắn với HTTP response. Nếu client ngắt kết nối, cancellation có thể được lan truyền qua pipeline.
+In WebFlux, returning `Mono`/`Flux` lets the framework tie subscription lifecycle to the HTTP response. If the client disconnects, cancellation propagates through the pipeline.
 
-Tránh cách làm sau trong request-response thông thường:
+Avoid this pattern in normal request-response flows:
 
 ```java
-// Không nên: tự subscribe và tách workflow khỏi caller.
+// Avoid: subscribing directly and detaching the workflow from the caller.
 public void processInBackground(String text) {
     callSentiment(text)
         .flatMap(result -> callSummary(text, result))
@@ -428,165 +428,165 @@ public void processInBackground(String text) {
 }
 ```
 
-Nếu thực sự muốn chạy job nền độc lập với client, hãy thiết kế job có ID, trạng thái, persistence, timeout, retry và API theo dõi/hủy riêng. Không dùng `subscribe()` ngầm để biến một HTTP request thành tác vụ nền không được quản lý.
+If you genuinely need a background job independent of the client connection, design a proper job with an ID, state, persistence, timeouts, retries, and status/cancellation endpoints. Do not use a hidden `subscribe()` call to turn an HTTP request into an unmanaged background task.
 
-Khi dùng `flatMap` song song, lỗi hoặc cancellation từ downstream có thể làm hủy các inner publisher còn lại. Điều này hữu ích để tránh tiếp tục công việc không cần thiết, nhưng mức độ dừng provider phụ thuộc adapter và transport. Với side effect đã hoàn tất ở một nhánh, cancellation không tự rollback thay đổi bên ngoài.
+In parallel `flatMap`, a downstream error or cancellation can cancel remaining inner publishers. This avoids wasted work, though how far the provider call stops depends on the adapter and transport. Any side effects already completed in one branch are not automatically rolled back by cancellation.
 
-## 11. Side effect và tính nhất quán giữa nhiều bước
+## 11. Side Effects and Cross-Step Consistency
 
-Các lời gọi model thường tạo output, nhưng workflow có thể còn ghi database, cập nhật ticket hoặc gọi tool. Không có một transaction ACID chung bao trùm provider AI và hệ thống bên ngoài.
+Model calls usually produce text or structured outputs, yet workflows may also write to databases, update tickets, or invoke tools. There is no single ACID transaction spanning an AI provider and external systems.
 
-Hãy phân loại bước:
+Classify each step:
 
-- **Pure/read-only**: phân loại, trích xuất, tóm tắt; có thể retry nếu idempotency và chi phí được kiểm soát.
-- **Persist result**: lưu kết quả; cần idempotency key và transaction database phù hợp.
-- **External side effect**: gửi email, hoàn tiền, cập nhật đơn hàng; cần authorization, xác nhận và cơ chế chống thực thi trùng.
+- **Pure/read-only**: classification, extraction, summarization; safe to retry if idempotency and cost are bounded.
+- **Persist result**: writing results; requires idempotency keys and proper database transactions.
+- **External side effect**: sending emails, issuing refunds, updating orders; requires authorization, confirmation, and duplicate-execution protection.
 
-Một pattern an toàn là hoàn thành các bước phân tích trước, validate kết quả, rồi mới thực hiện side effect ở bước riêng. Không cho model output trực tiếp kích hoạt hành động quan trọng mà không qua policy và backend authorization.
+A safe pattern is completing analysis steps first, validating results, and only then executing side effects in a dedicated step. Never let model output trigger critical actions directly without policy checks and backend authorization.
 
-### Saga và compensation
+### Sagas and Compensation
 
-Nếu workflow có nhiều side effect, có thể dùng saga: ghi nhận từng bước đã hoàn tất và định nghĩa hành động bù cho các bước có thể đảo ngược. Không phải mọi hành động đều có compensation hoàn hảo; ví dụ email đã gửi không thể thu hồi chắc chắn. Hãy thiết kế trạng thái workflow và xử lý thủ công cho các trường hợp không thể tự khôi phục.
+If a workflow performs multiple side effects, use a saga: record each completed step and define compensating actions for reversible steps. Not every action has clean compensation; a sent email, for example, cannot be reliably recalled. Design workflow states and manual remediation paths for non-recoverable failures.
 
 ### Idempotency
 
-Khi retry hoặc client gửi lại request, cùng một tác vụ có thể tạo nhiều lần gọi model và side effect. Dùng operation ID/idempotency key để tránh lưu trùng hoặc thực hiện hành động nhiều lần. Cần phân biệt idempotency của nghiệp vụ với cache output model: model có thể sinh kết quả khác nhau cho cùng input.
+When retrying or handling client resubmissions, the same operation may trigger duplicate model calls and side effects. Use an operation ID/idempotency key to prevent duplicate writes or repeated actions. Distinguish business idempotency from caching model outputs: models can produce different outputs for identical inputs.
 
-## 12. Giới hạn concurrency theo provider và tenant
+## 12. Limiting Concurrency by Provider and Tenant
 
-Một tham số `flatMap(..., 4)` chỉ giới hạn số inner publisher trong operator đó. Nếu nhiều request HTTP cùng chạy, tổng số lời gọi tới provider vẫn có thể lớn hơn nhiều.
+A `flatMap(..., 4)` parameter only caps inner publishers inside that single operator. When many HTTP requests run concurrently, total calls to the provider can still grow much higher.
 
-Hãy quản lý concurrency ở nhiều cấp:
+Manage concurrency at multiple levels:
 
-- Per workflow: số nhánh song song trong một tác vụ.
-- Per application instance: số provider call active trên một instance.
-- Per provider/model: quota và connection pool riêng.
-- Per tenant: giới hạn sử dụng công bằng.
-- Global: giới hạn tổng theo ngân sách và capacity.
+- Per workflow: parallel branches within one task.
+- Per application instance: active provider calls on one instance.
+- Per provider/model: dedicated quotas and connection pools.
+- Per tenant: fair-usage limits.
+- Global: overall cap aligned with budget and capacity.
 
-Có thể dùng semaphore, bulkhead, rate limiter hoặc queue có giới hạn. Nếu cần giới hạn toàn cluster, dùng cơ chế phân tán hoặc gateway; semaphore trong JVM không kiểm soát các instance khác.
+Use semaphores, bulkheads, rate limiters, or bounded queues. For cluster-wide limits, use distributed mechanisms or an API gateway; an in-JVM semaphore cannot coordinate across instances.
 
-### Tránh queue không giới hạn
+### Avoiding Unbounded Queues
 
-Nếu request đến nhanh hơn khả năng provider xử lý, queue sẽ tăng và latency kéo dài. Đặt queue bound, thời gian chờ tối đa và chính sách từ chối/backpressure. Với tác vụ batch, có thể đưa vào job queue và xử lý theo worker thay vì giữ HTTP connection chờ quá lâu.
+If requests arrive faster than the provider can process them, queues grow and latency spikes. Configure queue bounds, maximum wait times, and rejection/backpressure policies. For batch workloads, route tasks into a durable job queue with workers instead of holding HTTP connections open indefinitely.
 
-## 13. Quản lý token và chi phí ở cấp workflow
+## 13. Managing Tokens and Costs at the Workflow Level
 
-Một workflow gồm nhiều lời gọi có tổng chi phí bằng tổng usage của từng attempt, kể cả nhánh lỗi hoặc fallback nếu provider đã xử lý request. Cần theo dõi từng call theo operation ID.
+A multi-call workflow's total cost equals the sum of usage across every attempt, including failed branches or fallbacks if the provider processed the request. Track each call under an operation ID.
 
-Các cách kiểm soát:
+Cost-control techniques:
 
-- Đặt token budget cho từng bước.
-- Tránh gửi lại toàn bộ input nếu bước sau chỉ cần dữ kiện trích xuất.
-- Dùng typed intermediate result thay vì lặp lại tài liệu dài.
-- Giới hạn số bước và số lần lặp.
-- Đặt cost budget cho toàn workflow.
-- Cắt context theo mức liên quan và giới hạn output.
-- Dừng sớm khi bước kiểm tra bắt buộc thất bại.
+- Assign token budgets per step.
+- Avoid resending full raw inputs when a downstream step only needs extracted facts.
+- Pass typed intermediate results instead of repeating long documents.
+- Cap the number of steps and iterations.
+- Set a cost budget for the entire workflow.
+- Trim context by relevance and cap output length.
+- Fail fast when a mandatory validation step fails.
 
-Ví dụ, nếu bước đầu trích xuất được `CaseFacts`, bước sau chỉ cần các trường liên quan thay vì gửi lại toàn bộ PDF text. Điều này giảm token nhưng cần giữ nguồn/độ tin cậy của dữ kiện.
+For instance, once the first step extracts `CaseFacts`, later steps only need the relevant fields instead of the full PDF text. This lowers token usage while requiring you to preserve provenance/accuracy of those facts.
 
-## 14. Bảo mật dữ liệu giữa các bước
+## 14. Protecting Data Across Steps
 
-Khi kết hợp nhiều model/provider, dữ liệu có thể được gửi qua nhiều hệ thống. Hãy kiểm tra:
+When combining multiple models/providers, data may flow across multiple systems. Verify:
 
-- Mỗi provider có được phép xử lý loại dữ liệu đó không.
-- Có cần che hoặc loại bỏ dữ liệu cá nhân trước từng bước không.
-- Fallback có tuân thủ cùng data residency và retention policy không.
-- Intermediate result có chứa secret hoặc dữ liệu tenant khác không.
-- Log/trace có lưu prompt hoặc response nhạy cảm không.
-- Các tool call và side effect có được backend xác thực lại không.
+- Whether each provider is approved to handle that data classification.
+- Whether personal data must be masked or stripped before specific steps.
+- Whether fallbacks obey the same data residency and retention policies.
+- Whether intermediate results contain secrets or cross-tenant data.
+- Whether logs/traces capture sensitive prompts or responses.
+- Whether tool calls and side effects are re-authorized by the backend.
 
-Không truyền toàn bộ object từ bước trước sang mọi bước sau theo mặc định. Tạo DTO nhỏ nhất cần thiết, lọc trường và giới hạn kích thước. Đối với dữ liệu đa tenant, tenant scope phải được lấy từ identity đã xác thực và giữ xuyên suốt workflow.
+Do not pass entire objects from earlier steps to every subsequent step by default. Create minimal DTOs, filter fields, and cap sizes. In multi-tenant systems, derive tenant scope from authenticated identity and propagate it strictly across the workflow.
 
-## 15. Quan sát workflow nhiều lời gọi
+## 15. Observing Multi-Call Workflows
 
-Tạo một operation ID cho workflow và span riêng cho từng bước. Nên ghi nhận:
+Generate an operation ID for the workflow and individual spans for each step. Record:
 
-- Workflow type, version và operation ID.
-- Bước bắt đầu/kết thúc, trạng thái và thời lượng.
-- Model/provider/profile đã chọn cho từng bước.
-- Input/output token usage và chi phí nếu có.
-- Concurrency hiện tại, queue wait và rate limit.
-- Retry, fallback, timeout, cancellation và lỗi từng nhánh.
-- Kết quả một phần và lý do workflow không hoàn tất.
+- Workflow type, version, and operation ID.
+- Step start/end times, status, and duration.
+- Model/provider/profile selected for each step.
+- Input/output token usage and cost when available.
+- Current concurrency, queue wait time, and rate limits.
+- Retries, fallbacks, timeouts, cancellations, and per-branch failures.
+- Partial results and reasons a workflow did not complete fully.
 
-Không dùng prompt text, user ID hoặc operation ID làm metric label có cardinality cao. Dùng log/trace có kiểm soát cho định danh và giữ metric labels ở tập giá trị hữu hạn như task type, provider, outcome và model profile.
+Never use prompt text, user IDs, or operation IDs as high-cardinality metric labels. Use controlled logs/traces for detailed identifiers and keep metric labels to bounded sets such as task type, provider, outcome, and model profile.
 
-### Phân biệt lỗi nhánh và lỗi workflow
+### Distinguishing Branch Failures from Workflow Status
 
-Một nhánh có thể timeout nhưng workflow vẫn hoàn tất nếu policy cho phép kết quả một phần. Vì vậy, cần có hai cấp trạng thái:
+One branch might time out while the workflow still completes if policy allows partial results. Maintain two status levels:
 
 - **Step status**: `SUCCEEDED`, `FAILED`, `TIMED_OUT`, `CANCELLED`, `SKIPPED`.
 - **Workflow status**: `COMPLETED`, `COMPLETED_WITH_WARNINGS`, `FAILED`, `CANCELLED`, `TIMED_OUT`.
 
-Trạng thái workflow phải phản ánh policy nghiệp vụ, không chỉ là việc publisher đã phát `onComplete`.
+Workflow status must reflect business policy, not merely whether the Reactive publisher emitted `onComplete`.
 
-## 16. Kiểm thử orchestration
+## 16. Testing Orchestration
 
-### Unit test tuần tự
+### Sequential Unit Tests
 
-Dùng mock/fake publisher để xác nhận bước thứ hai chỉ chạy sau khi bước thứ nhất phát kết quả. Kiểm tra khi bước đầu lỗi thì bước sau không được gọi nếu policy là fail-fast.
+Use mock/fake publishers to verify the second step runs only after the first emits a value. Verify that when the first step errors under fail-fast policy, the second step is never invoked.
 
-### Unit test song song
+### Parallel Unit Tests
 
-Dùng publisher có thể điều khiển bằng `Sinks.One`, latch hoặc fake service để xác nhận hai nhánh độc lập được subscribe mà không phải chờ nhau. Tránh dùng `Thread.sleep()` để kiểm tra thứ tự vì test dễ chập chờn.
+Use controllable publishers via `Sinks.One`, latches, or fake services to prove two independent branches are subscribed concurrently without waiting on each other. Avoid `Thread.sleep()` for ordering assertions since it causes flaky tests.
 
-### Kiểm thử giới hạn concurrency
+### Testing Concurrency Bounds
 
-Tạo nguồn nhiều item và inner publisher cập nhật số tác vụ active tối đa. Xác nhận giá trị không vượt quá tham số concurrency đã cấu hình. Kiểm tra riêng `flatMap`, `flatMapSequential` và `concatMap` nếu thứ tự là yêu cầu.
+Feed a source with many items and have the inner publisher track maximum active concurrent tasks. Assert the peak never exceeds the configured concurrency limit. Test `flatMap`, `flatMapSequential`, and `concatMap` separately when ordering is a requirement.
 
-### Kiểm thử lỗi và kết quả một phần
+### Testing Errors and Partial Results
 
-- Một nhánh lỗi trong `Mono.zip` mặc định.
-- Dùng `zipDelayError` khi cần chờ các nguồn kết thúc.
-- Nhánh được bọc `BranchResult` trả lỗi nhưng workflow vẫn tổng hợp.
-- Nhánh bắt buộc lỗi làm workflow thất bại.
-- Timeout một bước và timeout toàn workflow.
-- Cancellation hủy các nhánh còn hoạt động ở mức publisher.
+- One branch failing in default `Mono.zip`.
+- `zipDelayError` when waiting for all sources to finish.
+- A branch wrapped in `BranchResult` fails while the workflow still aggregates results.
+- A mandatory branch fails and causes the workflow to fail.
+- Per-step timeout and overall workflow timeout.
+- Cancellation terminating active branches at the publisher level.
 
-### Integration test
+### Integration Tests
 
-Mock provider hoặc dùng stub server để kiểm tra serialization, options, timeout và lỗi HTTP. Không phụ thuộc vào model thật cho unit test. Với evaluation model thật, dùng dữ liệu tổng hợp và giới hạn chi phí.
+Mock the provider or use a stub server to test serialization, options, timeouts, and HTTP errors. Do not depend on a live model for unit tests. For live-model evaluations, use synthetic data and strict cost caps.
 
-### Kiểm thử side effect
+### Testing Side Effects
 
-Xác nhận retry không tạo bản ghi trùng, tool không thực thi hai lần và compensation được gọi khi bước sau thất bại. Test cancellation sau khi một side effect đã hoàn tất để xác minh trạng thái workflow phản ánh đúng thực tế.
+Verify retries do not create duplicate records, tools do not execute twice, and compensation runs when a later step fails. Test cancellation after a side effect completes to confirm workflow status reflects reality.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chạy song song các bước có phụ thuộc | Dùng dữ liệu thiếu hoặc sai thứ tự | Dùng `flatMap` theo dependency |
-| Dùng `block()` trước `Mono.zip` | Các lời gọi chạy tuần tự và chặn thread | Compose publisher, subscribe một lần ở boundary |
-| Gọi blocking ChatClient trên event loop | Làm nghẽn các request khác | Bọc `fromCallable` và `boundedElastic` hoặc dùng API reactive |
-| Dùng `flatMap` không giới hạn cho batch lớn | Vượt rate limit/quota và cạn tài nguyên | Đặt concurrency, rate và queue bound |
-| Dùng `flatMap` nhưng giả định giữ thứ tự | Output có thể đảo thứ tự | Dùng `flatMapSequential` hoặc `concatMap` |
-| Nuốt mọi lỗi bằng giá trị mặc định | Kết quả giả nhưng được coi là hợp lệ | Dùng kiểu partial result và trạng thái rõ ràng |
-| Retry side effect không idempotent | Gửi email/cập nhật đơn hàng nhiều lần | Idempotency key và workflow state |
-| Không có deadline tổng | Workflow kéo dài qua SLA | Đặt timeout tổng và timeout từng bước |
-| Tự `subscribe()` trong service | Công việc tách khỏi vòng đời caller | Trả `Mono`/`Flux` cho caller compose |
-| Chỉ theo dõi lỗi cuối workflow | Không xác định được nhánh gây lỗi | Trace từng bước và từng attempt |
+| Running dependent steps in parallel | Operates on missing or out-of-order data | Chain dependencies with `flatMap` |
+| Calling `block()` before `Mono.zip` | Calls run sequentially and block threads | Compose publishers and subscribe once at the boundary |
+| Calling blocking `ChatClient` on the event loop | Stalls other requests | Wrap in `fromCallable` + `boundedElastic` or use a reactive API |
+| Unbounded `flatMap` on large batches | Breaches rate limits/quotas and exhausts resources | Set concurrency, rate, and queue bounds |
+| Using `flatMap` while assuming order is kept | Outputs may arrive out of order | Use `flatMapSequential` or `concatMap` |
+| Swallowing all errors with default values | Fake values are treated as valid results | Use explicit partial-result types and statuses |
+| Retrying non-idempotent side effects | Sends duplicate emails or repeats order updates | Enforce idempotency keys and workflow state |
+| No overall deadline | Workflow exceeds SLA | Configure both overall deadlines and per-step timeouts |
+| Calling `subscribe()` inside a service | Work detaches from caller lifecycle | Return `Mono`/`Flux` for the caller to compose |
+| Tracking only final workflow errors | Hard to tell which branch failed | Trace every step and every attempt |
 
-## 18. Quy trình thiết kế workflow nhiều lời gọi
+## 18. Workflow Design Process for Multi-Call Pipelines
 
-Khi triển khai một tính năng Spring AI gồm nhiều bước, có thể làm theo thứ tự:
+When building a multi-step Spring AI feature, follow this sequence:
 
-1. Vẽ dependency graph và xác định bước nào độc lập.
-2. Định nghĩa DTO input/output cho từng bước.
-3. Chọn model/client phù hợp với capability và data policy của từng bước.
-4. Dùng `flatMap` cho bước phụ thuộc, `Mono.zip` cho các nhánh độc lập cố định.
-5. Dùng `concatMap`, `flatMap(..., concurrency)` hoặc `flatMapSequential` cho danh sách tác vụ.
-6. Bọc lời gọi blocking trên scheduler phù hợp; không block event loop.
-7. Đặt concurrency, rate limit, queue bound, token/cost budget và deadline.
-8. Xác định nhánh bắt buộc, nhánh tùy chọn và cách biểu diễn partial result.
-9. Tách side effect, thêm authorization, idempotency và compensation nếu cần.
-10. Để cancellation lan qua pipeline và quản lý cleanup.
-11. Theo dõi operation/step status, usage, latency, retry và lỗi.
-12. Kiểm thử dependency, concurrency, order, failure, timeout, cancellation và side effect.
+1. Draw the dependency graph and identify independent steps.
+2. Define input/output DTOs for each step.
+3. Choose models/clients matching each step's capabilities and data policies.
+4. Use `flatMap` for dependent steps and `Mono.zip` for fixed independent branches.
+5. Use `concatMap`, `flatMap(..., concurrency)`, or `flatMapSequential` for task lists.
+6. Offload blocking calls onto an appropriate scheduler; never block the event loop.
+7. Set concurrency limits, rate limits, queue bounds, token/cost budgets, and deadlines.
+8. Identify mandatory vs. optional branches and how partial results are represented.
+9. Isolate side effects, adding authorization, idempotency, and compensation where needed.
+10. Propagate cancellation through the pipeline and manage cleanup.
+11. Monitor operation/step statuses, usage, latency, retries, and errors.
+12. Test dependencies, concurrency, ordering, failures, timeouts, cancellation, and side effects.
 
-## Kết luận
+## Conclusion
 
-Kết hợp nhiều lời gọi AI hiệu quả bắt đầu từ dependency graph. Dùng `flatMap` khi bước sau cần kết quả bước trước; dùng `Mono.zip` cho một nhóm lời gọi độc lập; dùng `concatMap` khi phải giữ thứ tự tuần tự; và dùng `flatMap`/`flatMapSequential` có concurrency giới hạn cho danh sách tác vụ.
+Composing multiple AI calls effectively begins with a dependency graph. Use `flatMap` when a step depends on a prior result; use `Mono.zip` for a fixed group of independent calls; use `concatMap` when strict sequential ordering is required; and use bounded `flatMap`/`flatMapSequential` for task lists.
 
-Trong Spring AI, cần đặc biệt chú ý lời gọi đồng bộ `ChatClient.call()` khi đặt vào reactive pipeline: bọc nó trong `Mono.fromCallable` và scheduler phù hợp, hoặc dùng API streaming/reactive tương ứng. Giới hạn concurrency không thay thế rate limit, quota hay cost budget. Cuối cùng, hãy định nghĩa rõ lỗi từng nhánh, timeout, cancellation và side effect để workflow có trạng thái đáng tin cậy, dễ quan sát và kiểm thử.
+In Spring AI, pay special attention when placing synchronous `ChatClient.call()` inside a reactive pipeline: wrap it in `Mono.fromCallable` with an appropriate scheduler, or use the corresponding streaming/reactive API. Concurrency limits do not replace rate limits, quotas, or cost budgets. Finally, explicitly define per-branch errors, timeouts, cancellation, and side effects so workflows remain reliable, observable, and testable.

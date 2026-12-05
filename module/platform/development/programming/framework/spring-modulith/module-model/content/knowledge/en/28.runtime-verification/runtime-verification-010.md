@@ -1,38 +1,38 @@
-# Đọc log startup để khoanh vùng
+# Reading Startup Logs to Isolate Issues
 
-## Mục tiêu
+## Objectives
 
-Khi một ứng dụng Spring Boot khởi động không thành công, log startup thường chứa đủ dấu vết để xác định lỗi nằm ở cấu hình, tạo bean, kết nối hạ tầng hay bước kiểm tra kiến trúc. Tuy nhiên, log có thể dài và một ngoại lệ ở cuối stack trace chưa chắc là nguyên nhân đầu tiên. Đọc log theo thứ tự khởi động và theo mối quan hệ giữa các thông báo giúp rút ngắn thời gian tìm lỗi.
+When a Spring Boot application fails to start, the startup logs usually contain enough clues to determine whether the error lies in configuration, bean creation, infrastructure connectivity, or an architectural check. However, logs can be long, and an exception at the end of a stack trace is not always the initial root cause. Reading logs in startup sequence and following the relationships between messages shortens troubleshooting time.
 
-Trong ứng dụng modular monolith sử dụng Spring Modulith, việc khoanh vùng còn cần phân biệt lỗi khởi tạo Spring ApplicationContext với lỗi xác minh mô hình module. `ApplicationModules.verify()` kiểm tra cấu trúc module khi ứng dụng hoặc bài test gọi phương thức này. Spring Boot không tự động chạy kiểm tra kiến trúc đó trong mọi lần khởi động chỉ vì dự án có dependency Spring Modulith. Vì vậy, người đọc log cần biết bước xác minh được gọi ở đâu và vào thời điểm nào.
+In a modular monolith using Spring Modulith, isolation also requires distinguishing Spring `ApplicationContext` initialization errors from module model verification errors. `ApplicationModules.verify()` checks the module structure when the application or a test calls that method. Spring Boot does not automatically run that architectural check on every startup merely because the project has a Spring Modulith dependency. Therefore, anyone reading logs needs to know where and when verification is invoked.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết các mốc chính trong log startup của Spring Boot.
-- Tìm lỗi đầu tiên, lần theo `Caused by` và xác định thành phần khởi tạo thất bại.
-- Phân biệt lỗi cấu hình, bean, kết nối và lỗi từ `ApplicationModules.verify()`.
-- Bật log chi tiết có chọn lọc để thu thập thêm bằng chứng.
-- Dùng tên package, class, profile và thời điểm để khoanh vùng module liên quan.
-- Ghi lại kết quả chẩn đoán có thể lặp lại sau khi sửa lỗi.
+- Recognize key milestones in Spring Boot startup logs.
+- Locate the first error, trace `Caused by` chains, and identify the component that failed to initialize.
+- Distinguish configuration, bean, connectivity, and `ApplicationModules.verify()` errors.
+- Enable detailed logging selectively to gather additional evidence.
+- Use package names, class names, profiles, and timing to isolate the relevant module.
+- Record diagnostic findings that can be reproduced after fixing the issue.
 
-## 1. Hiểu trình tự khởi động trước khi đọc log
+## 1. Understand the startup sequence before reading logs
 
-Một lần khởi động Spring Boot thường đi qua các giai đoạn sau:
+A Spring Boot startup typically progresses through the following phases:
 
-1. JVM chạy phương thức `main` và `SpringApplication.run(...)`.
-2. Spring Boot đọc tham số dòng lệnh, cấu hình, biến môi trường và profile đang hoạt động.
-3. ApplicationContext được tạo và các cấu hình tự động được đánh giá.
-4. Bean được đăng ký, khởi tạo và tiêm phụ thuộc; các callback và listener vòng đời được thực thi.
-5. Web server được khởi động nếu ứng dụng có cấu hình web.
-6. Ứng dụng phát thông báo `Started ...` khi quá trình khởi động hoàn tất.
+1. The JVM executes the `main` method and `SpringApplication.run(...)`.
+2. Spring Boot reads command-line arguments, configuration files, environment variables, and active profiles.
+3. The `ApplicationContext` is created and auto-configurations are evaluated.
+4. Beans are registered, instantiated, and dependency-injected; lifecycle callbacks and listeners are executed.
+5. The web server is started if the application has web configuration.
+6. The application logs `Started ...` when startup completes.
 
-Một thành phần có thể thất bại ở bất kỳ giai đoạn nào. Ví dụ, thiếu biến môi trường có thể làm cấu hình DataSource thất bại trước khi bean nghiệp vụ được tạo. Một bean listener có thể thất bại trong lúc ApplicationContext khởi tạo. Một kiểm tra kiến trúc được gọi từ `ApplicationRunner` có thể thất bại sau khi context đã được tạo nhưng trước khi `SpringApplication.run(...)` trả về.
+A component can fail at any stage. For example, a missing environment variable can cause `DataSource` configuration to fail before business beans are created. A bean listener can fail while `ApplicationContext` is initializing. An architectural check invoked from an `ApplicationRunner` can fail after the context is created but before `SpringApplication.run(...)` returns.
 
-Hãy dùng các mốc trong log để xác định ứng dụng đã đi đến đâu. Nếu có dòng `Started ShopApplication`, context đã hoàn tất quá trình khởi động theo luồng thông thường. Nếu lỗi xuất hiện trước dòng này, hãy tập trung vào giai đoạn khởi tạo. Nếu lỗi xuất hiện sau đó, có thể đó là lỗi của request, tác vụ nền hoặc listener sự kiện trong lúc ứng dụng đang chạy.
+Use milestones in the log to determine how far the application progressed. If a `Started ShopApplication` line appears, the context completed startup through the normal flow. If the error appears before that line, focus on the initialization phase. If it appears afterward, it may be a request error, background task error, or event listener failure while the application is running.
 
-## 2. Nhận diện các dòng log quan trọng
+## 2. Recognizing key log lines
 
-Log mặc định của Spring Boot thường chứa thời gian, mức log, process ID, thread, logger và thông điệp. Ví dụ minh họa:
+Default Spring Boot logs typically include timestamp, log level, process ID, thread, logger, and message. Illustrative example:
 
 ```text
 2026-11-27T08:30:10.125+07:00  INFO 18420 --- [main] c.a.shop.ShopApplication : Starting ShopApplication using Java 21
@@ -41,28 +41,28 @@ Log mặc định của Spring Boot thường chứa thời gian, mức log, pro
 2026-11-27T08:30:12.894+07:00  INFO 18420 --- [main] c.a.shop.ShopApplication : Started ShopApplication in 2.91 seconds
 ```
 
-Các dòng này cho biết:
+These lines show:
 
-- **`Starting ShopApplication`:** tiến trình đã bắt đầu chạy lớp ứng dụng nào.
-- **Java version:** phiên bản JVM đang chạy, hữu ích khi lỗi phụ thuộc vào phiên bản Java.
-- **Profile active:** profile quyết định các cấu hình và bean có điều kiện được sử dụng.
-- **Server initialized:** web server đã được cấu hình và chuẩn bị mở cổng.
-- **`Started ShopApplication`:** mốc khởi động thành công thường dùng để phân biệt lỗi startup với lỗi runtime xảy ra sau đó.
+- **`Starting ShopApplication`:** which application class the process started running.
+- **Java version:** the JVM version in use, useful when errors depend on Java version.
+- **Active profile:** the profile determining which conditional configurations and beans are used.
+- **Server initialized:** the web server has been configured and is ready to open its port.
+- **`Started ShopApplication`:** the successful startup milestone commonly used to separate startup failures from runtime errors occurring afterward.
 
-Đừng chỉ tìm chữ `ERROR`. Một thông báo `WARN` trước đó có thể chỉ ra cấu hình đang dùng giá trị mặc định hoặc một thành phần không được kích hoạt. Ngược lại, một số lỗi nghiêm trọng được in ra dưới dạng stack trace sau thông báo `APPLICATION FAILED TO START`.
+Do not search only for the word `ERROR`. An earlier `WARN` message may indicate that configuration is falling back to defaults or that a component was not activated. Conversely, some severe errors are printed as stack traces after the `APPLICATION FAILED TO START` banner.
 
-## 3. Tìm điểm thất bại và lần theo nguyên nhân gốc
+## 3. Finding the failure point and tracing the root cause
 
-Khi ứng dụng không khởi động, hãy đọc log theo trình tự sau:
+When the application fails to start, read the logs in this order:
 
-1. Tìm thông báo `APPLICATION FAILED TO START` hoặc dòng `ERROR` đầu tiên trong lần chạy.
-2. Đọc phần `Description` và `Action` nếu Spring Boot in ra báo cáo lỗi cấu hình.
-3. Tìm stack trace ngay sau thông báo đó.
-4. Lần theo các đoạn `Caused by:` để tìm ngoại lệ cụ thể nhất giải thích được lỗi.
-5. Ghi lại class, package, bean name hoặc resource được nhắc đến trong ngoại lệ.
-6. Đối chiếu thời điểm lỗi với giai đoạn startup để biết thành phần nào đang được khởi tạo.
+1. Locate the `APPLICATION FAILED TO START` notice or the first `ERROR` line in that run.
+2. Read the `Description` and `Action` sections if Spring Boot prints a configuration failure report.
+3. Find the stack trace immediately following that message.
+4. Follow the `Caused by:` clauses to find the most specific exception explaining the error.
+5. Record the class, package, bean name, or resource mentioned in the exception.
+6. Correlate the timing of the error with the startup phase to see which component was being initialized.
 
-Ví dụ:
+Example:
 
 ```text
 APPLICATION FAILED TO START
@@ -79,47 +79,47 @@ Consider defining a bean of type
 'com.acme.shop.inventory.InventoryReservation' in your configuration.
 ```
 
-Thông báo này cho biết `OrderService` cần một bean `InventoryReservation`, nhưng Spring không tìm thấy bean phù hợp. Đây là lỗi wiring của Spring. Nó có thể liên quan đến việc module `inventory` chưa khai báo implementation, component scan không bao phủ package, profile không kích hoạt bean hoặc cấu hình điều kiện không thỏa mãn. Chỉ riêng thông báo này chưa chứng minh rằng ranh giới module bị vi phạm.
+This message indicates that `OrderService` requires an `InventoryReservation` bean, but Spring could not find a matching bean. This is a Spring wiring error. It could relate to the `inventory` module not declaring an implementation, component scan not covering the package, the active profile not enabling the bean, or an unsatisfied conditional configuration. This message alone does not prove that a module boundary was violated.
 
-### Đọc `Caused by` đúng cách
+### Reading `Caused by` properly
 
-Một ngoại lệ có thể được bọc nhiều lớp. Ví dụ `BeanCreationException` có thể chứa `UnsatisfiedDependencyException`, rồi đến `NoSuchBeanDefinitionException`. Hãy tìm nguyên nhân cụ thể nhất và đọc cả các frame gần nơi lỗi được phát sinh.
+An exception can be wrapped in multiple layers. For example, `BeanCreationException` may wrap `UnsatisfiedDependencyException`, which wraps `NoSuchBeanDefinitionException`. Look for the most specific cause and also read the stack frames near where the error originated.
 
-Không phải lúc nào dòng `Caused by` sâu nhất cũng là nguyên nhân cần sửa. Một `SQLException` có thể là nguyên nhân gốc khi không kết nối được database; nhưng nếu nó xuất hiện vì cấu hình URL sai, thông tin cấu hình mới là điều cần sửa. Hãy kết hợp ngoại lệ với bean hoặc resource đang được tạo tại thời điểm đó.
+The deepest `Caused by` line is not always the cause you need to change. An `SQLException` may be the underlying cause when a database connection fails; however, if it occurs because of an incorrect URL configuration, the configuration property is what needs fixing. Combine the exception with the bean or resource being created at that moment.
 
-## 4. Phân loại lỗi thường gặp từ log startup
+## 4. Classifying common errors from startup logs
 
-| Dấu hiệu | Ý nghĩa thường gặp | Hướng khoanh vùng |
+| Symptom | Common meaning | Isolation direction |
 |---|---|---|
-| `NoSuchBeanDefinitionException` | Không có bean phù hợp với kiểu được yêu cầu | Kiểm tra implementation, component scan, profile và điều kiện tạo bean |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean cùng thỏa mãn kiểu injection | Kiểm tra `@Qualifier`, `@Primary` và các cấu hình khai báo bean |
-| `UnsatisfiedDependencyException` | Một bean không thể nhận đủ dependency | Lần theo constructor hoặc field được nêu và đọc ngoại lệ nguyên nhân bên trong |
-| `BeanCreationException` | Bean thất bại trong lúc khởi tạo | Đọc bean name, factory method và `Caused by` |
-| `BeanCurrentlyInCreationException` | Có thể có vòng tham chiếu trong quá trình tạo bean | Vẽ lại chuỗi bean phụ thuộc và xem xét trách nhiệm giữa các module |
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thiếu class ở classpath hoặc lỗi nạp class | Kiểm tra dependency, phiên bản và runtime classpath |
-| `NoSuchMethodError` | Mã đã biên dịch với API khác phiên bản đang chạy | Kiểm tra dependency tree và xung đột phiên bản |
-| `Connection refused`, timeout hoặc lỗi xác thực | Không kết nối được dịch vụ hạ tầng | Kiểm tra host, port, credential, network và trạng thái dịch vụ |
-| `ApplicationModules` hoặc `Violations` trong stack trace | Có thể bước xác minh mô hình module đã phát hiện vi phạm | Tìm nơi gọi `verify()` và đọc từng vi phạm được liệt kê |
+| `NoSuchBeanDefinitionException` | No bean matches the requested type | Check implementations, component scan, profiles, and bean creation conditions |
+| `NoUniqueBeanDefinitionException` | Multiple beans satisfy the injection type | Check `@Qualifier`, `@Primary`, and configurations declaring beans |
+| `UnsatisfiedDependencyException` | A bean could not receive all required dependencies | Trace the named constructor or field and read the nested cause exception |
+| `BeanCreationException` | Bean failed during initialization | Read the bean name, factory method, and `Caused by` |
+| `BeanCurrentlyInCreationException` | Possible circular reference during bean creation | Map the bean dependency chain and review responsibilities between modules |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Class missing on classpath or class loading error | Check dependencies, versions, and the runtime classpath |
+| `NoSuchMethodError` | Code compiled against a different API version than what is running | Inspect dependency tree and version conflicts |
+| `Connection refused`, timeout, or authentication error | Unable to connect to infrastructure service | Check host, port, credentials, network, and service status |
+| `ApplicationModules` or `Violations` in stack trace | A module model verification step may have detected violations | Locate where `verify()` is called and read every listed violation |
 
-Các dấu hiệu trên là điểm bắt đầu để điều tra, không phải kết luận tự động. Ví dụ `BeanCreationException` có thể do thiếu cấu hình, lỗi truy cập database hoặc lỗi trong constructor của bean. Cần dùng thông tin bean và nguyên nhân lồng bên trong để phân biệt.
+These symptoms are starting points for investigation, not automatic conclusions. For instance, `BeanCreationException` can result from missing configuration, database access errors, or an exception inside a bean constructor. Use the bean details and nested causes to distinguish them.
 
-## 5. Nhận biết lỗi xác minh Spring Modulith
+## 5. Recognizing Spring Modulith verification errors
 
-Spring Modulith cung cấp mô hình module thông qua `ApplicationModules`. Một bài test hoặc một đoạn mã ứng dụng có thể tạo mô hình từ lớp ứng dụng và gọi `verify()`:
+Spring Modulith provides the module model through `ApplicationModules`. A test or piece of application code can build the model from the application class and call `verify()`:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.verify();
 ```
 
-Khi `verify()` phát hiện vi phạm, nó ném lỗi `Violations` chứa thông tin về các vấn đề trong mô hình module. Log hoặc kết quả test có thể cho thấy các loại vấn đề như:
+When `verify()` detects violations, it throws `Violations` containing details about issues in the module model. Logs or test output may show issues such as:
 
-- Module truy cập kiểu thuộc package nội bộ của module khác.
-- Hai hoặc nhiều module tạo thành dependency cycle.
-- Một module phụ thuộc vào module hoặc Named Interface không nằm trong `allowedDependencies`.
-- Cấu trúc package hoặc Named Interface không khớp với hợp đồng kiến trúc đã khai báo.
+- A module accesses types belonging to another module's internal package.
+- Two or more modules form a dependency cycle.
+- A module depends on a module or Named Interface not listed in `allowedDependencies`.
+- Package structure or Named Interfaces do not match the declared architectural contract.
 
-Ví dụ minh họa khi ứng dụng gọi kiểm tra kiến trúc trong một bước startup:
+Illustrative example when an application invokes an architectural check during a startup step:
 
 ```text
 ERROR ... o.s.boot.SpringApplication : Application run failed
@@ -129,15 +129,15 @@ org.springframework.modulith.core.Violations: Module 'orders' depends on ...
     at org.springframework.boot.SpringApplication.callRunner(...)
 ```
 
-Trong ví dụ này, frame `ModuleArchitectureStartupCheck.run(...)` cho biết kiểm tra được gọi từ `ApplicationRunner`. Hãy đọc phần thông báo vi phạm phía trên stack trace để xác định module nguồn, module đích và kiểu/package liên quan.
+In this example, the `ModuleArchitectureStartupCheck.run(...)` frame indicates the check was invoked from an `ApplicationRunner`. Read the violation message above the stack trace to identify the source module, target module, and involved types/packages.
 
-**Lưu ý về thời điểm chạy:** Spring Modulith không tự động gọi `ApplicationModules.verify()` trong mọi lần Spring Boot khởi động chỉ vì dependency đã có mặt. Nhiều dự án chạy kiểm tra này trong JUnit test. Nếu log startup có `Violations`, hãy tìm lời gọi tường minh trong ứng dụng hoặc integration đang chạy. Nếu không có log về `verify()`, không thể kết luận rằng cấu trúc module đã được xác minh thành công.
+**Note on execution timing:** Spring Modulith does not automatically call `ApplicationModules.verify()` on every Spring Boot startup merely because the dependency is present. Many projects run this check inside JUnit tests. If startup logs contain `Violations`, look for an explicit call in the application or running integration. If no logs mention `verify()`, you cannot conclude that the module structure was verified successfully.
 
-### Khi nào nên gọi verify trong startup?
+### When should verify be called during startup?
 
-Thông thường, giữ `ApplicationModules.verify()` trong architecture test để build kiểm tra cấu trúc trước khi triển khai. Trong môi trường phát triển, nhóm có thể muốn chạy kiểm tra khi ứng dụng khởi động để nhận phản hồi ngay. Nếu chọn cách này, hãy làm rõ profile nào kích hoạt nó và hiểu rằng lỗi xác minh sẽ khiến ứng dụng không hoàn tất startup.
+Normally, keep `ApplicationModules.verify()` in architecture tests so the build checks structure before deployment. In development environments, a team might want to run the check when the application starts for immediate feedback. If you choose that approach, make it clear which profile activates it and understand that verification errors will prevent the application from completing startup.
 
-Ví dụ một startup check có điều kiện theo profile:
+Example of a profile-conditional startup check:
 
 ```java
 package com.acme.shop;
@@ -159,19 +159,19 @@ class ModuleArchitectureStartupCheck implements ApplicationRunner {
 }
 ```
 
-Khi bật profile `architecture-check`, runner gọi xác minh sau khi ApplicationContext đã khởi tạo. Có thể kích hoạt cùng profile `dev` khi chạy cục bộ:
+When the `architecture-check` profile is enabled, the runner invokes verification after the `ApplicationContext` has initialized. It can be activated alongside the `dev` profile when running locally:
 
 ```bash
 java -jar app.jar --spring.profiles.active=dev,architecture-check
 ```
 
-Đây là một lựa chọn để minh họa thời điểm kiểm tra. Với pipeline CI, architecture test vẫn là cách rõ ràng để bảo vệ kiến trúc mà không buộc mọi instance production phải quét và xác minh lại mô hình ở mỗi lần khởi động.
+This is an option to illustrate verification timing. For CI pipelines, architecture tests remain a clean way to safeguard architecture without forcing every production instance to rescan and re-verify the model on every startup.
 
-## 6. Bật log chi tiết có chọn lọc
+## 6. Enabling detailed logging selectively
 
-Nếu log mặc định chưa đủ thông tin, tăng mức log cho đúng package thay vì bật DEBUG cho toàn bộ ứng dụng.
+If default logs do not provide enough information, increase the log level for specific packages instead of turning on DEBUG for the entire application.
 
-Trong `application.yml` của môi trường cần chẩn đoán:
+In the `application.yml` of the environment being diagnosed:
 
 ```yaml
 logging:
@@ -183,105 +183,105 @@ logging:
     com.acme.shop: DEBUG
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `root: INFO` giữ mức log chung ở mức vừa phải.
-- `org.springframework.boot` giúp quan sát các thông báo thuộc Spring Boot.
-- `org.springframework.context` có thể bổ sung dấu vết về ApplicationContext và bean lifecycle khi thư viện phát log ở mức tương ứng.
-- `org.springframework.modulith` bật DEBUG cho logger thuộc package Spring Modulith nếu thành phần tương ứng có phát log ở mức này.
-- `com.acme.shop` giúp theo dõi log do chính các module nghiệp vụ ghi ra.
+- `root: INFO` keeps the overall log volume moderate.
+- `org.springframework.boot` lets you observe Spring Boot messages.
+- `org.springframework.context` can add traces about the `ApplicationContext` and bean lifecycle when libraries log at that level.
+- `org.springframework.modulith` enables DEBUG for loggers under the Spring Modulith package if the corresponding components emit logs at that level.
+- `com.acme.shop` helps trace logs written by your business modules themselves.
 
-Việc đặt mức DEBUG không bảo đảm mọi thư viện sẽ in thêm thông tin. Nếu một thành phần không phát log ở mức đó, bạn sẽ không thấy dòng mới. Khi cần biết một bean được tạo từ cấu hình nào, có thể dùng thêm báo cáo điều kiện của Spring Boot.
+Setting the DEBUG level does not guarantee every library will print extra information. If a component does not log at that level, no new lines will appear. When you need to know which configuration created a bean, you can also use Spring Boot's condition evaluation report.
 
-Chạy ứng dụng với `--debug`:
+Run the application with `--debug`:
 
 ```bash
 java -jar app.jar --debug
 ```
 
-Hoặc truyền mức log theo từng package:
+Or pass log levels per package:
 
 ```bash
 java -jar app.jar --logging.level.org.springframework.modulith=DEBUG --logging.level.com.acme.shop=DEBUG
 ```
 
-`--debug` của Spring Boot chủ yếu bật condition evaluation report để giải thích các cấu hình tự động được áp dụng hoặc không được áp dụng. Nó không tương đương với việc đặt mọi logger của ứng dụng và framework thành DEBUG.
+Spring Boot's `--debug` primarily enables the condition evaluation report to explain which auto-configurations matched or did not match. It is not equivalent to setting every application and framework logger to DEBUG.
 
-Sau khi thu thập đủ bằng chứng, đưa logger về mức phù hợp. Log quá chi tiết có thể làm tín hiệu quan trọng bị chìm trong lượng thông tin lớn.
+After gathering enough evidence, return loggers to appropriate levels. Overly verbose logging can bury important signals in noise.
 
-## 7. Lọc log để tìm đúng thông tin
+## 7. Filtering logs to find the right information
 
-Với file log lớn, tìm theo nhóm từ khóa trước rồi đọc vùng dòng xung quanh kết quả. Trên Windows PowerShell có thể dùng `Select-String`:
+For large log files, search by keyword groups first and then inspect the lines surrounding the matches. On Windows PowerShell, you can use `Select-String`:
 
 ```powershell
 Select-String -Path .\logs\application.log -Pattern 'APPLICATION FAILED TO START|Caused by:|Exception|ERROR|ApplicationModules|Violations|Started .*Application'
 ```
 
-Nếu máy đã có ripgrep, có thể dùng:
+If ripgrep is installed, you can use:
 
 ```bash
 rg -n -i "APPLICATION FAILED TO START|Caused by:|Exception|ERROR|ApplicationModules|Violations|Started .*Application" ./logs/application.log
 ```
 
-Sau khi tìm được dòng liên quan:
+After finding a relevant line:
 
-1. Ghi lại số dòng hoặc timestamp.
-2. Đọc một đoạn trước và sau dòng đó để thấy thông báo mở đầu và stack trace đầy đủ.
-3. Tìm lần xuất hiện đầu tiên của bean hoặc class được nhắc đến.
-4. Đối chiếu logger name với package để biết log đến từ Spring Boot, Spring Framework, Spring Modulith hay mã ứng dụng.
-5. Nếu log chứa nhiều lần khởi động, tách theo process ID, container hoặc timestamp để tránh ghép các sự kiện từ những lần chạy khác nhau.
+1. Note the line number or timestamp.
+2. Read a block before and after that line to see the opening message and the full stack trace.
+3. Find the first occurrence of the mentioned bean or class.
+4. Match the logger name to its package to tell whether the log came from Spring Boot, Spring Framework, Spring Modulith, or application code.
+5. If the log file contains multiple startups, separate entries by process ID, container, or timestamp to avoid mixing events from different runs.
 
-Không nên chỉ sao chép một dòng `ERROR` rồi kết luận. Một dòng đơn lẻ thường thiếu nguyên nhân lồng bên trong hoặc thiếu thông tin về profile và bean đang được tạo.
+Do not copy a single `ERROR` line and jump to a conclusion. A single line often lacks nested causes or details about active profiles and the bean under construction.
 
-## 8. Dùng package và profile để khoanh vùng module
+## 8. Using packages and profiles to isolate modules
 
-Trong modular monolith, package thường cho biết module sở hữu lớp. Khi log nhắc đến `com.acme.shop.orders.OrderService`, hãy bắt đầu từ module `orders`. Khi log nhắc đến `com.acme.shop.inventory.internal.StockRepository`, hãy xác định đó là chi tiết nội bộ của `inventory`.
+In a modular monolith, the package typically identifies which module owns a class. When logs mention `com.acme.shop.orders.OrderService`, start with the `orders` module. When logs mention `com.acme.shop.inventory.internal.StockRepository`, identify it as an internal detail of `inventory`.
 
-Tuy nhiên, class được nhắc đến không nhất thiết là nơi gây ra lỗi gốc. Ví dụ `OrderService` có thể thất bại khi tiêm `InventoryReservation`; lỗi có thể nằm ở cấu hình hoặc implementation của `inventory`. Hãy phân biệt:
+However, the class mentioned is not necessarily where the root defect lives. For example, `OrderService` might fail while injecting `InventoryReservation`; the bug could be in `inventory`'s configuration or implementation. Distinguish:
 
-- **Bean yêu cầu dependency:** class có constructor hoặc field đang cần một bean.
-- **Bean cung cấp dependency:** implementation hoặc factory method tạo bean đó.
-- **Nguyên nhân gốc:** lỗi khiến bean cung cấp không được tạo hoặc không được đăng ký.
+- **Bean requiring the dependency:** the class whose constructor or field needs a bean.
+- **Bean providing the dependency:** the implementation or factory method creating that bean.
+- **Root cause:** the error preventing the providing bean from being created or registered.
 
-Profile cũng là bằng chứng quan trọng. Nếu bean chỉ được khai báo với `@Profile("dev")` nhưng log cho thấy profile đang hoạt động là `prod`, Spring sẽ không đăng ký bean đó. Khi thấy `NoSuchBeanDefinitionException`, hãy kiểm tra profile trước khi thay đổi package hoặc thêm một implementation mới.
+Profiles are also critical evidence. If a bean is declared only with `@Profile("dev")` while logs show the active profile is `prod`, Spring will not register that bean. When seeing `NoSuchBeanDefinitionException`, check active profiles before changing packages or adding a new implementation.
 
-Với cấu hình có điều kiện, báo cáo `--debug` giúp xem các auto-configuration nào match hoặc không match. Dùng báo cáo này để kiểm tra giả thuyết, chẳng hạn một DataSource hoặc integration bean không được tạo vì thiếu property.
+For conditional configurations, the `--debug` report shows which auto-configurations matched or did not match. Use this report to test hypotheses, such as whether a `DataSource` or integration bean was skipped due to a missing property.
 
-## 9. Phân biệt lỗi startup với lỗi sau startup
+## 9. Distinguishing startup errors from post-startup errors
 
-Không phải mọi lỗi xuất hiện gần thời điểm khởi động đều là lỗi startup.
+Not every error appearing near startup time is a startup failure.
 
-| Thời điểm và dấu hiệu | Cách hiểu | Hướng xử lý |
+| Timing and symptom | Interpretation | Troubleshooting direction |
 |---|---|---|
-| Trước `Started ...`, có `Application run failed` | Quá trình khởi động thất bại | Đọc ngoại lệ đầu tiên và chuỗi `Caused by` |
-| Có `Started ...`, sau đó request trả lỗi | Ứng dụng đã khởi động; lỗi có thể nằm trong controller, service hoặc dependency runtime | Dùng timestamp, request ID và stack trace của request |
-| Có `Started ...`, sau đó listener ghi lỗi | Lỗi xử lý sự kiện hoặc tác vụ nền | Xác định listener, payload, publication và chính sách phục hồi |
-| Có `Started ...`, sau đó mất kết nối database | Lỗi hạ tầng trong thời gian chạy | Kiểm tra pool, network, credential và trạng thái database |
-| Test thất bại tại `ApplicationModules.verify()` nhưng ứng dụng chạy bình thường | Architecture test phát hiện vi phạm mô hình module | Đọc báo cáo test và sửa cạnh phụ thuộc hoặc hợp đồng module |
+| Before `Started ...`, with `Application run failed` | Startup process failed | Read the first exception and the `Caused by` chain |
+| After `Started ...`, requests return errors | Application started; error likely lies in controller, service, or runtime dependencies | Use timestamp, request ID, and request stack trace |
+| After `Started ...`, listener logs errors | Event handling or background task failure | Identify the listener, payload, publication, and recovery policy |
+| After `Started ...`, database connection lost | Runtime infrastructure failure | Check connection pool, network, credentials, and database status |
+| Test fails at `ApplicationModules.verify()` while application runs normally | Architecture test detected a module model violation | Read the test report and fix the dependency edge or module contract |
 
-Nếu listener bất đồng bộ thất bại sau khi ứng dụng đã chạy, Spring Boot có thể không dừng toàn bộ process. Hãy xem log của listener và cơ chế theo dõi publication mà ứng dụng đã cấu hình. Không coi dòng `Started ...` là bằng chứng mọi luồng nghiệp vụ hoặc listener đều hoạt động đúng.
+If an asynchronous listener fails after the application is running, Spring Boot may not stop the entire process. Inspect listener logs and whatever publication tracking the application has configured. Do not treat a `Started ...` line as proof that all business flows or listeners are working properly.
 
-## 10. Quy trình khoanh vùng có thể lặp lại
+## 10. A repeatable isolation workflow
 
-Áp dụng quy trình này mỗi khi gặp lỗi startup hoặc runtime verification:
+Apply this workflow whenever encountering a startup or runtime verification error:
 
-1. **Ghi nhận môi trường:** phiên bản Java, phiên bản ứng dụng, profile, command line và instance/container đang chạy.
-2. **Xác định mốc:** tìm `Starting`, profile active, server startup, `Started` hoặc `Application run failed`.
-3. **Chọn lỗi đầu tiên có liên quan:** tìm thông báo đầu tiên gắn với lần chạy hiện tại, không chỉ lấy dòng cuối cùng.
-4. **Lần theo nguyên nhân:** đọc bean, class, resource và các đoạn `Caused by`.
-5. **Phân loại:** cấu hình, bean wiring, classpath, hạ tầng, kiểm tra module hay lỗi runtime sau startup.
-6. **Ánh xạ về module:** dùng package và class để xác định module sở hữu; lần tiếp dependency đến bean hoặc API được yêu cầu.
-7. **Tạo giả thuyết cụ thể:** ví dụ profile không kích hoạt bean, component scan sai package, dependency version lệch hoặc module truy cập API nội bộ.
-8. **Thu thập bằng chứng bổ sung:** bật DEBUG có chọn lọc, dùng `--debug` khi cần condition report và lọc log theo timestamp.
-9. **Sửa nguyên nhân:** thay đổi cấu hình, wiring hoặc hợp đồng module tương ứng.
-10. **Chạy lại cùng điều kiện:** giữ nguyên profile và tham số liên quan để xác nhận lỗi biến mất và startup đi đến `Started ...`.
-11. **Kiểm tra hành vi sau startup:** nếu thay đổi liên quan event listener hoặc tác vụ nền, xác nhận kết quả nghiệp vụ và log xử lý tương ứng.
+1. **Record the environment:** Java version, application version, profiles, command line, and running instance/container.
+2. **Identify milestones:** find `Starting`, active profiles, server startup, `Started`, or `Application run failed`.
+3. **Select the first relevant error:** find the earliest message tied to the current run, not just the last line.
+4. **Trace the cause:** inspect the bean, class, resource, and `Caused by` clauses.
+5. **Classify:** configuration, bean wiring, classpath, infrastructure, module verification, or post-startup runtime error.
+6. **Map to modules:** use packages and classes to identify the owning module; trace dependencies further to the requested bean or API.
+7. **Form a concrete hypothesis:** e.g., profile does not activate the bean, component scan misses the package, dependency version mismatch, or module accesses an internal API.
+8. **Gather additional evidence:** enable DEBUG selectively, use `--debug` when a condition report is needed, and filter logs by timestamp.
+9. **Fix the root cause:** adjust the corresponding configuration, wiring, or module contract.
+10. **Re-run under the same conditions:** keep the same profiles and relevant parameters to confirm the error disappears and startup reaches `Started ...`.
+11. **Verify post-startup behavior:** if the change touches event listeners or background tasks, confirm business outcomes and processing logs.
 
-Giữ lại command, profile, thông báo lỗi chính, nguyên nhân gốc và kết quả sau sửa trong ghi chú xử lý sự cố. Điều này giúp người khác tái hiện vấn đề mà không phải đoán lại môi trường.
+Keep the command, profiles, primary error message, root cause, and post-fix outcome in incident notes. This lets others reproduce the issue without guessing the environment.
 
-## 11. Ví dụ phân tích một lỗi hoàn chỉnh
+## 11. Complete error analysis example
 
-Giả sử ứng dụng khởi động với profile `dev` và log có đoạn sau:
+Suppose the application starts with the `dev` profile and the logs show:
 
 ```text
 INFO  ... The following 1 profile is active: "dev"
@@ -293,78 +293,78 @@ Caused by: org.springframework.beans.factory.NoSuchBeanDefinitionException:
   No qualifying bean of type 'com.acme.shop.inventory.InventoryReservation' available
 ```
 
-Một cách phân tích hợp lý:
+A sound analysis:
 
-1. Profile `dev` đã được kích hoạt, nên kiểm tra bean có điều kiện theo profile khác.
-2. ApplicationContext dừng trong lúc khởi tạo, vì vậy đây là lỗi startup.
-3. Bean không khởi tạo được là `orderService`.
-4. `OrderService` yêu cầu `InventoryReservation` nhưng Spring không tìm thấy bean tương ứng.
-5. Kiểm tra module `inventory`: có implementation nào được đăng ký bằng `@Component` hoặc `@Bean` không, implementation có bị giới hạn bởi profile khác không, và package có nằm trong phạm vi component scan không.
-6. Nếu implementation tồn tại nhưng module khác không được phép sử dụng package đó, phân biệt lỗi wiring với lỗi kiến trúc. API công khai nên nằm ở package được module công khai; implementation vẫn thuộc module sở hữu.
-7. Sau khi sửa, chạy lại ứng dụng với cùng profile `dev` và xác nhận có dòng `Started ShopApplication`.
+1. The `dev` profile is active, so check whether the bean is conditional on a different profile.
+2. The `ApplicationContext` stopped during initialization, so this is a startup error.
+3. The bean that failed to initialize is `orderService`.
+4. `OrderService` requires `InventoryReservation`, but Spring could not find a matching bean.
+5. Inspect the `inventory` module: is an implementation registered with `@Component` or `@Bean`, is the implementation restricted to another profile, and is the package within component scan scope?
+6. If the implementation exists but other modules are not allowed to use that package, distinguish a wiring error from an architectural error. Public APIs belong in packages exposed by the module; implementations remain inside the owning module.
+7. After fixing, re-run the application with the same `dev` profile and confirm the `Started ShopApplication` line appears.
 
-Nếu sau đó architecture test vẫn thất bại với `Violations`, đó là một vấn đề khác: cấu trúc phụ thuộc cần được xem xét theo quy tắc Spring Modulith. Một ứng dụng có thể tạo được bean và khởi động thành công nhưng vẫn có kiến trúc module không hợp lệ nếu bài kiểm tra `verify()` chưa được chạy hoặc chưa được đặt đúng trong pipeline.
+If architecture tests subsequently fail with `Violations`, that is a separate issue: the dependency structure must be reviewed against Spring Modulith rules. An application can wire beans and start successfully yet still have an invalid module architecture if `verify()` has not been run or is not wired into the pipeline.
 
-## 12. Mẫu ghi nhận kết quả chẩn đoán
+## 12. Diagnostic recording template
 
-Sau khi khoanh vùng, ghi lại kết quả theo mẫu ngắn sau:
+After isolating the issue, record the results using this short template:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to record |
 |---|---|
-| Thời điểm | Timestamp và timezone của lần chạy lỗi |
-| Môi trường | Java version, application version, profile và instance |
-| Mốc startup | Lỗi xảy ra trước hay sau `Started ...` |
-| Thành phần | Bean, class, package hoặc listener liên quan |
-| Ngoại lệ chính | Loại exception và thông điệp nguyên nhân |
-| Module liên quan | Module sở hữu class và module gọi nó |
-| Giả thuyết | Nguyên nhân cụ thể cần kiểm chứng |
-| Bằng chứng | Dòng log, condition report, stack trace hoặc test result |
-| Cách sửa | Thay đổi cấu hình, wiring hoặc hợp đồng kiến trúc |
-| Kết quả | Log sau sửa và hành vi đã được xác nhận |
+| Timestamp | Timestamp and timezone of the failed run |
+| Environment | Java version, application version, profiles, and instance |
+| Startup milestone | Whether the error occurred before or after `Started ...` |
+| Component | Involved bean, class, package, or listener |
+| Primary exception | Exception type and cause message |
+| Involved modules | Module owning the class and module calling it |
+| Hypothesis | Specific root cause to verify |
+| Evidence | Log lines, condition report, stack trace, or test result |
+| Fix | Configuration, wiring, or architectural contract change |
+| Outcome | Post-fix logs and verified behavior |
 
-Một ghi nhận tốt có thể được người khác dùng để tái hiện và kiểm chứng. Tránh ghi kết luận mơ hồ như “Spring lỗi” hoặc “Modulith không chạy”; hãy chỉ ra class, exception và giai đoạn xảy ra.
+A good record can be used by someone else to reproduce and verify the fix. Avoid vague conclusions like "Spring broke" or "Modulith didn't run"; specify the class, exception, and phase where it happened.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercises
 
-Thực hiện với ứng dụng cửa hàng có package gốc `com.acme.shop` và các module `orders`, `inventory`, `payments`.
+Practice on a shop application with root package `com.acme.shop` and modules `orders`, `inventory`, and `payments`.
 
-**Nhiệm vụ A — Đọc startup thành công**
+**Task A — Reading a successful startup**
 
-1. Chạy ứng dụng với profile `dev`.
-2. Ghi lại dòng `Starting`, profile active, thông báo web server và `Started`.
-3. Giải thích ứng dụng đã đi qua những giai đoạn nào.
+1. Run the application with the `dev` profile.
+2. Record the `Starting` line, active profile, web server notice, and `Started` line.
+3. Explain which phases the application passed through.
 
-**Nhiệm vụ B — Khoanh vùng lỗi bean**
+**Task B — Isolating a bean error**
 
-1. Tạm thời bỏ đăng ký implementation cung cấp `InventoryReservation` trong môi trường thử nghiệm.
-2. Khởi động ứng dụng và tìm `APPLICATION FAILED TO START` hoặc `Application run failed`.
-3. Ghi lại bean yêu cầu dependency, exception nguyên nhân và package liên quan.
-4. Khôi phục bean và xác nhận ứng dụng khởi động thành công.
+1. Temporarily unregister the implementation providing `InventoryReservation` in a test environment.
+2. Start the application and find `APPLICATION FAILED TO START` or `Application run failed`.
+3. Record the bean requiring the dependency, the root cause exception, and the involved package.
+4. Restore the bean and confirm the application starts successfully.
 
-**Nhiệm vụ C — Phân biệt lỗi kiến trúc**
+**Task C — Distinguishing an architectural error**
 
-1. Tạo một architecture test gọi `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Tạm thời tạo một phụ thuộc trái với quy tắc module đã thiết kế.
-3. Chạy test và ghi lại nội dung `Violations`.
-4. Giải thích vì sao lỗi này khác với `NoSuchBeanDefinitionException`.
-5. Sửa phụ thuộc và chạy lại test.
+1. Create an architecture test calling `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Temporarily create a dependency violating the designed module rules.
+3. Run the test and record the `Violations` output.
+4. Explain why this error differs from `NoSuchBeanDefinitionException`.
+5. Fix the dependency and re-run the test.
 
-**Nhiệm vụ D — Bật log có chọn lọc**
+**Task D — Enabling selective logging**
 
-1. Đặt logger `com.acme.shop` và `org.springframework.modulith` ở mức DEBUG trong môi trường phát triển.
-2. Chạy ứng dụng với `--debug` và quan sát condition evaluation report.
-3. Lọc file log theo `ERROR`, `Caused by`, `ApplicationModules` và `Started`.
-4. Ghi lại thông tin mới thu được và giải thích thông tin nào thực sự giúp khoanh vùng.
-5. Đưa mức log về cấu hình bình thường sau khi hoàn thành.
+1. Set loggers `com.acme.shop` and `org.springframework.modulith` to DEBUG in the development environment.
+2. Run the application with `--debug` and observe the condition evaluation report.
+3. Filter the log file by `ERROR`, `Caused by`, `ApplicationModules`, and `Started`.
+4. Record the new information gathered and explain which details actually helped isolate the issue.
+5. Reset log levels back to normal configuration once finished.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion criteria
 
-- Xác định đúng profile, phiên bản Java và mốc startup của lần chạy đang điều tra.
-- Phân biệt được lỗi trước `Started ...` với lỗi runtime xảy ra sau startup.
-- Tìm được bean hoặc class liên quan và ngoại lệ nguyên nhân phù hợp.
-- Phân biệt lỗi Spring wiring với lỗi kiến trúc từ `ApplicationModules.verify()`.
-- Biết bật log chi tiết theo package và hiểu phạm vi của `--debug`.
-- Ánh xạ được class hoặc package về module sở hữu và dependency liên quan.
-- Có ghi nhận chẩn đoán gồm bằng chứng, giả thuyết, cách sửa và kết quả chạy lại.
+- Correctly identify the profile, Java version, and startup milestone of the run under investigation.
+- Distinguish errors before `Started ...` from runtime errors occurring after startup.
+- Locate the involved bean or class and the appropriate root cause exception.
+- Distinguish Spring wiring errors from architectural errors reported by `ApplicationModules.verify()`.
+- Know how to enable detailed logging per package and understand the scope of `--debug`.
+- Map classes or packages to owning modules and related dependencies.
+- Produce a diagnostic record containing evidence, hypothesis, fix, and re-run outcome.
 
-Đọc log startup có hệ thống giúp nhóm xác định ứng dụng dừng ở giai đoạn nào, thành phần nào thất bại và module nào cần được kiểm tra. Khi kết hợp log Spring Boot với kiểm thử `ApplicationModules.verify()`, nhóm có thể tách bạch vấn đề khởi tạo runtime và vấn đề về ranh giới kiến trúc, từ đó sửa đúng nguyên nhân và giữ modular monolith ổn định khi phát triển.
+Reading startup logs systematically helps teams identify at which phase the application stopped, which component failed, and which module needs inspection. By combining Spring Boot logs with `ApplicationModules.verify()` testing, teams can separate runtime initialization issues from architectural boundary issues, fixing the true root cause and keeping the modular monolith stable as it evolves.

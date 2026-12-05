@@ -1,14 +1,14 @@
-# Giữ một tập ca đại diện để kiểm tra kết nối giữa các tầng đã được unit test
+# Keeping a Representative Test Set to Verify Wiring Across Unit-Tested Layers
 
-Trong chương **Tích hợp đầu cuối** của module **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập giúp tạo các ca truy cập được phép hoặc bị từ chối. Nhưng **một tập unit test xanh chưa đủ chứng minh những thành phần đó đã được nối với nhau đúng cách khi nhận HTTP request**.
+In the **End-to-End Integration** chapter of the **SPRING_SECURITY_TESTING** module, we verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC help exercise permitted or rejected access cases. However, **a passing unit test suite is not enough to prove those components are wired together properly when handling an HTTP request**.
 
-Ví dụ: unit test cho `TenantGuard` xác nhận người dùng Alice không được truy cập tenant B; unit test cho `ReportService` xác nhận phương thức trả đúng báo cáo; test controller dùng mock service trả `200`. Cả ba có thể PASS, trong khi ứng dụng thực vẫn có lỗi: quên `@EnableMethodSecurity`, gọi service ngoài Spring proxy, dùng nhầm `SecurityFilterChain`, bộ chuyển đổi role sai hoặc repository truy vấn thiếu điều kiện tenant. Một ca tích hợp đi từ **HTTP → xác thực → phân quyền → controller → service → database → response** sẽ bắt được những lỗi nối tầng đó.
+For example: unit tests for `TenantGuard` confirm Alice cannot access tenant B; unit tests for `ReportService` confirm the method returns the right report; controller tests with a mocked service return `200`. All three can PASS while the real application still has bugs: missing `@EnableMethodSecurity`, calling a service bypassing the Spring proxy, picking the wrong `SecurityFilterChain`, a broken role converter, or a repository query missing a tenant filter. An integration test running from **HTTP → authentication → authorization → controller → service → database → response** catches those wiring failures.
 
-Bài học không khuyến nghị sao chép hàng trăm unit test thành hàng trăm end-to-end test. Ta sẽ giữ **một tập ca đại diện nhỏ, có chủ đích, cho mỗi ranh giới quan trọng**, đồng thời xác định mức kiểm chứng của chúng: vertical integration test trong một ứng dụng, kiểm thử HTTP server thật hay end-to-end có cả dịch vụ ngoài.
+This lesson does not recommend duplicating hundreds of unit tests into hundreds of end-to-end tests. We maintain **a small, intentional representative set for each critical boundary**, while clearly identifying their verification level: vertical integration test inside one app, real HTTP server test, or end-to-end across external services.
 
-## 1. “Đại diện” là chọn rủi ro tích hợp, không chọn ngẫu nhiên
+## 1. "Representative" Means Choosing Integration Risks, Not Picking Randomly
 
-Hãy hình dung một API báo cáo nhiều tenant:
+Imagine a multi-tenant reporting API:
 
 ```mermaid
 flowchart LR
@@ -24,65 +24,65 @@ flowchart LR
     I --> J["HTTP response"]
 ```
 
-Từng ô có thể đã được unit test riêng. Test tích hợp trả lời các câu hỏi khác:
+Each box may already have its own unit tests. Integration tests answer different questions:
 
-- Request thật có đi qua đúng security filter chain và authentication entry point?
-- `Authentication` có được truyền tới rule `@PreAuthorize` trên Spring proxy thực?
-- Quyền được đánh giá với **đúng principal, đúng tenant và đúng resource ID**?
-- Repository có đọc/ghi đúng dữ liệu, hay chỉ một mock trả kết quả “đẹp”?
-- Một request bị từ chối có để lại side effect trong database không?
-- HTTP response có status/body đúng, kể cả nhánh 401, 403 và 404?
+- Do real requests traverse the right security filter chain and authentication entry point?
+- Is `Authentication` propagated to `@PreAuthorize` rules on the real Spring proxy?
+- Are permissions evaluated with **the right principal, right tenant, and right resource ID**?
+- Does the repository read/write real data, rather than a mock returning "pretty" fixtures?
+- Does a rejected request leave behind any database side effects?
+- Does the HTTP response return the right status/body, including `401`, `403`, and `404` branches?
 
-Một ca đại diện tốt phải vượt qua **ít nhất một ranh giới chưa được chứng minh bởi unit test**. Ví dụ dùng `@WithMockUser` để kiểm tra policy service có thể có ích, nhưng không chứng minh HTTP Basic đã xác thực mật khẩu; dùng `.with(jwt())` không chứng minh JWT decoder kiểm tra chữ ký.
+A strong representative test crosses **at least one boundary not already proven by unit tests**. For instance, using `@WithMockUser` to test a policy service can be helpful, yet it does not prove HTTP Basic verified passwords; using `.with(jwt())` does not prove the JWT decoder checked signatures.
 
-## 2. Phân tầng test và ranh giới thực sự được kiểm tra
+## 2. Test Layering and the Actual Boundary Verified
 
-| Lớp test | Thành phần thật | Thành phần giả lập | Lỗi có thể phát hiện |
+| Test layer | Real components | Mocked components | Bugs it can catch |
 | --- | --- | --- | --- |
-| Unit test authorization/service | Một class hoặc hàm | Dependency mock/stub | Toán tử điều kiện, role/scope, tenant rule, exception logic |
-| MVC slice test (`@WebMvcTest`) | Controller, MVC và các filter được nạp trong slice | Service/repository thường mock | Mapping URL, serialization, một số HTTP security rule |
-| **Vertical integration test** | `SecurityFilterChain`, controller, method security, service, repository, DB test | Có thể chỉ giả lập IdP/dịch vụ ngoài | Wiring, proxy, quyền thực sự, data isolation, HTTP 200/401/403/404 |
-| HTTP server integration test | Server thật trên cổng ngẫu nhiên, filter chain và DB | Có thể dùng test IdP/HTTP server giả | Session/cookie, networking, serialization, behavior giữa client và server thread |
-| Full end-to-end test | App + IdP/authorization server + API ngoài + hạ tầng cần thiết | Tối thiểu, tùy mục tiêu | Redirect/login thực, token exchange, trust boundary liên hệ nhiều hệ thống |
+| Authorization/service unit test | Single class or function | Mock/stub dependencies | Conditional operators, role/scope logic, tenant rules, exception logic |
+| MVC slice test (`@WebMvcTest`) | Controller, MVC, and slice-loaded filters | Service/repository usually mocked | URL mappings, serialization, certain HTTP security rules |
+| **Vertical integration test** | `SecurityFilterChain`, controller, method security, service, repository, test DB | May stub only IdP/external services | Wiring, proxies, real permissions, data isolation, HTTP 200/401/403/404 |
+| HTTP server integration test | Real server on random port, filter chain, and DB | May use test IdP/fake HTTP servers | Sessions/cookies, networking, serialization, client-vs-server thread behavior |
+| Full end-to-end test | App + IdP/authorization server + external APIs + required infra | Minimal, depending on goal | Real redirects/login, token exchange, cross-system trust boundaries |
 
-**Thuật ngữ:** `MockMvc` với `@SpringBootTest` và database thật của test kiểm tra đường xử lý ứng dụng **từ đầu request đến tầng persistence**, nhưng không mở cổng mạng và không tự gọi IdP thực. Trong bài này gọi đó là **vertical integration test**, không đánh đồng với một full E2E qua tất cả dịch vụ ngoài.
+**Terminology:** `MockMvc` with `@SpringBootTest` and a real test database exercises the application pipeline **from incoming request down to persistence**, without opening a network port or calling a real IdP. In this lesson, we call that a **vertical integration test**, rather than equating it with full E2E across every external service.
 
-Nguyên tắc phân công công việc:
+Division of labor:
 
-1. Unit test kiểm tra **nhiều tổ hợp input và edge case**: đủ loại claim, quyền, role, tenant, exception.
-2. Integration test giữ **một số đường đi đại diện** chứng minh các tầng kết nối đúng.
-3. Full E2E chỉ thêm cho các trust boundary không thể chứng minh ở mức thấp hơn: đăng nhập OIDC thực, giao thức introspection, gateway, callback hoặc kết nối đối tác.
+1. Unit tests cover **many input combinations and edge cases**: all claim variations, permissions, roles, tenants, and exceptions.
+2. Integration tests keep **a small set of representative paths** proving the layers connect properly.
+3. Full E2E is added only for trust boundaries that cannot be proven lower down: real OIDC login, introspection protocols, gateways, callbacks, or partner integrations.
 
-## 3. Chọn bộ ca tối thiểu theo quyết định bảo mật
+## 3. Selecting a Minimum Set of Cases by Security Decision
 
-Giả sử API có quy tắc:
+Suppose the API has these rules:
 
-- `GET /public/ping` công khai.
-- `GET /api/tenants/{tenantId}/reports/{id}` yêu cầu đăng nhập, role `REPORT_READER` và membership của người dùng trong tenant được yêu cầu.
-- `POST /api/tenants/{tenantId}/reports` áp dụng cùng policy, có thêm yêu cầu CSRF theo cấu hình Servlet ví dụ.
-- Chỉ báo cáo thuộc đúng tenant mới được đọc; bản ghi không tồn tại trả `404`.
+- `GET /public/ping` is public.
+- `GET /api/tenants/{tenantId}/reports/{id}` requires authentication, role `REPORT_READER`, and user membership in the requested tenant.
+- `POST /api/tenants/{tenantId}/reports` applies the same policy, plus CSRF requirements per the illustrative Servlet configuration.
+- Only reports belonging to the matching tenant may be read; nonexistent records return `404`.
 
-Tập đại diện được lựa chọn:
+Selected representative set:
 
-| Ca | Người gọi / dữ liệu | Kỳ vọng | Ranh giới được kiểm tra |
+| Case | Caller / data | Expected | Boundary verified |
 | --- | --- | --- | --- |
-| R1 — Public | Không credential, gọi `/public/ping` | `200` | Matcher `permitAll` và MVC handler |
-| R2 — Anonymous | Không credential, gọi tài nguyên bảo vệ | `401` | HTTP authentication entry point chặn trước service |
-| R3 — Có danh tính, thiếu role | `guest` có `ROLE_GUEST` | `403` | Method security chạy thật, không bị bỏ qua |
-| R4 — Đúng role, sai tenant | `alice` có role nhưng yêu cầu tenant B | `403` | Principal được truyền vào `TenantGuard` dùng database |
-| R5 — Hợp lệ | `alice` đọc báo cáo tenant A | `200` và JSON đúng | HTTP → security → service → repository → DB |
-| R6 — Bản ghi không tồn tại | `alice` đọc ID không có trong tenant A | `404` | Repository và mapping exception |
-| R7 — Ghi trái phép | `alice` tạo bản ghi tenant B, có CSRF hợp lệ | `403` và không phát sinh row | Authorization phải chặn **trước side effect** |
-| R8 — Ghi hợp lệ | `alice` tạo bản ghi tenant A, có CSRF hợp lệ | `201` và row tồn tại | Security + nghiệp vụ + ghi DB + response |
-| R9 — ID thuộc tenant khác | `alice` yêu cầu tenant A nhưng ID báo cáo thuộc tenant B | `404`, không lộ dữ liệu | Repository phải lọc cả tenant và ID |
+| R1 — Public | No credentials, calling `/public/ping` | `200` | `permitAll` matcher and MVC handler |
+| R2 — Anonymous | No credentials, calling protected resource | `401` | HTTP authentication entry point blocks before service |
+| R3 — Authenticated, missing role | `guest` with `ROLE_GUEST` | `403` | Method security runs for real, not bypassed |
+| R4 — Valid role, wrong tenant | `alice` has role but requests tenant B | `403` | Principal passed into DB-backed `TenantGuard` |
+| R5 — Valid | `alice` reads tenant A report | `200` and right JSON | HTTP → security → service → repository → DB |
+| R6 — Missing record | `alice` reads nonexistent ID in tenant A | `404` | Repository and exception mapping |
+| R7 — Unauthorized write | `alice` creates record in tenant B, valid CSRF | `403` and zero rows inserted | Authorization blocks **before side effects** |
+| R8 — Valid write | `alice` creates record in tenant A, valid CSRF | `201` and row exists | Security + business logic + DB write + response |
+| R9 — ID owned by another tenant | `alice` requests tenant A with report ID from tenant B | `404`, no data leakage | Repository filters by both tenant and ID |
 
-Không cần nhân R4 thành hàng chục giá trị tenant nếu `TenantGuard` đã có unit test đầy đủ. R4 ở tầng tích hợp chỉ xác nhận **method security thực sự gọi guard với dữ liệu chính xác**. Đây là cách giảm trùng lặp nhưng vẫn giữ khả năng phát hiện lỗi dây nối.
+There is no need to multiply R4 across dozens of tenant values if `TenantGuard` already has thorough unit tests. At the integration layer, R4 simply confirms **method security actually invokes the guard with the right inputs**. This reduces duplication while retaining the power to catch wiring defects.
 
-## 4. Chuẩn bị một ứng dụng mẫu xuyên suốt nhiều tầng
+## 4. Preparing a Sample App Spanning Multiple Layers
 
-Ví dụ sau dùng Spring Boot 3.x, Spring Security 6.x, Java 17+, JUnit 5, `spring-security-test`, Spring MVC và JDBC. HTTP Basic được chọn để thử **authentication filter thật** mà không cần triển khai IdP cho bài học về lựa chọn ca đại diện. Sau đó ta sẽ so sánh với JWT/OAuth2 và WebFlux.
+The following example uses Spring Boot 3.x, Spring Security 6.x, Java 17+, JUnit 5, `spring-security-test`, Spring MVC, and JDBC. HTTP Basic is chosen to exercise a **real authentication filter** without standing up an IdP for a lesson focused on representative case selection. Afterward, we compare with JWT/OAuth2 and WebFlux.
 
-Các dependency minh họa (Gradle Groovy, phiên bản do Spring Boot BOM quản lý):
+Illustrative dependencies (Gradle Groovy, versions managed by Spring Boot BOM):
 
 ```gradle
 dependencies {
@@ -96,9 +96,9 @@ dependencies {
 }
 ```
 
-Các lớp trong mục 4–7 giả định cùng package `example.securitytesting` và có thể được đặt vào các file Java tương ứng. Test dùng database H2 in-memory **chỉ dành cho kiểm thử**; không sửa database production. Data setup, cleanup nằm ngay trong test class nên không cần sinh thêm script/file để hiểu ví dụ.
+Classes in sections 4–7 assume the same `example.securitytesting` package and can be placed in corresponding Java files. Tests use an in-memory H2 database **exclusively for testing**; never touch a production database. Data setup and cleanup live directly inside the test class so no extra scripts/files are needed to follow the example.
 
-### 4.1. Record dữ liệu và repository thật
+### 4.1. Data records and real repository
 
 ```java
 package example.securitytesting;
@@ -108,9 +108,9 @@ public record ReportView(long id, String tenantId, String title) {}
 public record NewReport(long id, String title) {}
 ```
 
-Hai record trên là các kiểu DTO; trong dự án Java thật, đặt mỗi public top-level record trong một file Java cùng tên hoặc thay bằng các kiểu được tổ chức hợp lệ trong project.
+These two records are DTO types; in a real Java project, place each public top-level record in its own matching Java file or organize them per project conventions.
 
-Repository dùng `JdbcTemplate` và lọc **cả `id` lẫn `tenant_id`** để ngăn đọc nhầm báo cáo giữa các tenant:
+The repository uses `JdbcTemplate` and filters by **both `id` and `tenant_id`** to prevent cross-tenant report reads:
 
 ```java
 package example.securitytesting;
@@ -148,9 +148,9 @@ class ReportRepository {
 }
 ```
 
-Việc repository lọc tenant giúp bảo vệ ở tầng dữ liệu, bổ sung cho method security. Không nên chỉ kiểm tra URL rồi thực hiện `SELECT ... WHERE id = ?` mà bỏ qua tenant.
+Having the repository filter by tenant enforces protection at the data layer, complementing method security. Never verify only the URL and then execute `SELECT ... WHERE id = ?` ignoring the tenant.
 
-### 4.2. Guard đọc membership thật từ database
+### 4.2. Guard reading real membership from the database
 
 ```java
 package example.securitytesting;
@@ -177,9 +177,9 @@ class TenantGuard {
 }
 ```
 
-Trong sản phẩm thực tế, membership có thể gắn với `userId` bất biến thay vì username, có trạng thái hoạt động và hiệu lực theo thời gian. Điều cần giữ trong bài test là **guard sử dụng cùng danh tính đã được xác thực**, không dùng header `X-User` do client tự gửi.
+In a real product, membership may bind to an immutable `userId` instead of username, with active flags and time-based validity. What matters in tests is that **the guard uses the authenticated identity**, not a client-sent `X-User` header.
 
-### 4.3. Service thực với method security
+### 4.3. Real service with method security
 
 ```java
 package example.securitytesting;
@@ -221,9 +221,9 @@ class ReportService {
 }
 ```
 
-Ở đây `@P("tenantId")` làm tên tham số của expression ổn định, kể cả khi compiler không phát metadata tên tham số theo cách test mong đợi. `@PreAuthorize` chỉ có hiệu lực nếu bật method security và method được gọi **qua Spring bean proxy**. Đó chính là ranh giới mà unit test gọi `new ReportService(...)` khó có thể chứng minh.
+Here `@P("tenantId")` stabilizes the expression parameter name even if the compiler omits parameter-name metadata. `@PreAuthorize` takes effect only if method security is enabled and the method is called **through the Spring bean proxy**. That is precisely the boundary a unit test invoking `new ReportService(...)` struggles to prove.
 
-### 4.4. Controller và security filter chain thật
+### 4.4. Controller and real security filter chain
 
 ```java
 package example.securitytesting;
@@ -313,16 +313,16 @@ class ApiSecurity {
 }
 ```
 
-Kết nối bảo mật được thiết kế thành **hai tầng**:
+Security wiring is designed in **two layers**:
 
-- Filter chain yêu cầu có authentication hợp lệ cho `/api/**`, nên request chưa đăng nhập dừng ở HTTP `401`.
-- Method security yêu cầu đồng thời `ROLE_REPORT_READER` **và** membership trong tenant; người đã đăng nhập nhưng không đủ quyền bị chặn `403`.
+- The filter chain requires valid authentication for `/api/**`, so unauthenticated requests stop at HTTP `401`.
+- Method security requires both `ROLE_REPORT_READER` **and** tenant membership; logged-in users lacking permission are blocked with `403`.
 
-Với các request ghi, Spring Security Servlet bật CSRF mặc định; vì vậy test POST phải dùng `csrf()` nếu mục tiêu là kiểm tra role/tenant thay vì cố ý kiểm tra thiếu CSRF. Mật khẩu `{noop}` và user mẫu chỉ thuộc môi trường test, tuyệt đối không sử dụng trong production.
+For write requests, Spring Security Servlet enables CSRF by default; thus POST tests must include `csrf()` when testing role/tenant rules rather than deliberately testing missing CSRF. `{noop}` passwords and sample users are strictly for test environments—never use them in production.
 
-## 5. Một integration test thực sự đi qua các tầng
+## 5. An Integration Test That Genuinely Traverses All Layers
 
-Ví dụ test này chạy **toàn bộ Spring Security, controller, service và JdbcTemplate thật**, dùng H2 in-memory thay cho database production. Không mock `ReportService` hoặc `TenantGuard`: ta muốn phát hiện trường hợp guard không được nối vào method security.
+This test runs **real Spring Security, controller, service, and `JdbcTemplate`**, using in-memory H2 instead of a production database. Never mock `ReportService` or `TenantGuard`: we want to catch cases where the guard is not wired into method security.
 
 ```java
 package example.securitytesting;
@@ -491,8 +491,8 @@ class ReportFlowIT {
     @Test
     void r9_dungTenantNhungIdThuocTenantKhac_tra404()
             throws Exception {
-        // Alice thuộc tenant-a nhưng report 202 là của tenant-b.
-        // Method security cho qua tenant-a; repository phải lọc tenant.
+        // Alice belongs to tenant-a, but report 202 belongs to tenant-b.
+        // Method security allows tenant-a through; the repository must filter by tenant.
         mvc.perform(get("/api/tenants/tenant-a/reports/202")
                 .with(httpBasic("alice", "pw")))
             .andExpect(status().isNotFound());
@@ -507,120 +507,120 @@ class ReportFlowIT {
 }
 ```
 
-**Giới hạn của ví dụ:** dữ liệu H2 dùng các ID cố định, phù hợp khi chạy các method tuần tự trong context test riêng. Nếu chạy song song nhiều test/class cùng database, cần namespace hoặc transaction/cleanup phù hợp để không xóa fixture của nhau. `spring.datasource.generate-unique-name=true` giúp context tạo tên embedded database riêng; nó không thay thế cô lập dữ liệu **giữa các method cùng context**.
+**Limitations of this example:** the H2 data uses fixed IDs, suitable when methods run sequentially inside an isolated test context. If running multiple tests/classes concurrently against the same database, use namespaces or isolated transactions/cleanup so tests never delete each other's fixtures. `spring.datasource.generate-unique-name=true` gives each context a unique embedded database name; it does not replace data isolation **between methods sharing a context**.
 
-Những API như `MockMvcRequestBuilders.get/post`, `SecurityMockMvcRequestPostProcessors.httpBasic/csrf` và `jsonPath` đến từ Spring Test/Spring Security Test. `@AutoConfigureMockMvc` mặc định tích hợp security filters trong Spring Boot context phù hợp. Vì test không thay controller/service/guard bằng mock, nó có thể phát hiện lỗi proxy `@PreAuthorize`, bean naming, JDBC mapping và đường chuyển đổi lỗi `404`.
+APIs like `MockMvcRequestBuilders.get/post`, `SecurityMockMvcRequestPostProcessors.httpBasic/csrf`, and `jsonPath` come from Spring Test/Spring Security Test. `@AutoConfigureMockMvc` integrates security filters by default in a matching Spring Boot context. Because the test keeps the real controller/service/guard without mocks, it can catch `@PreAuthorize` proxy bugs, bean naming mistakes, JDBC mapping issues, and `404` error translation paths.
 
-## 6. Vì sao chỉ chín ca này đã có giá trị?
+## 6. Why Are Just These Nine Cases So Valuable?
 
-Các test trên cố ý kiểm tra **điểm cắt tích hợp**, không tái lập toàn bộ unit test:
+These tests intentionally inspect **integration cut points**, rather than repeating all unit tests:
 
-1. **R1–R2** chứng minh route công khai và route bảo vệ được chọn đúng. Nếu thiếu filter chain, R2 sẽ lộ vấn đề.
-2. **R3** cho thấy `@EnableMethodSecurity` và Spring proxy tham gia thực sự. Nếu chỉ kiểm tra `authenticated()` trên filter chain, người `guest` vẫn được vào service; R3 sẽ phát hiện.
-3. **R4** kết nối `authentication.name` với `TenantGuard` và dữ liệu membership. Một lỗi tên bean `tenantGuard`, SpEL `#tenantId` hoặc mapping principal có thể làm test thất bại.
-4. **R5** chứng minh đường cho phép hoạt động từ HTTP đến repository và trả JSON đúng tenant.
-5. **R6** phân biệt người có quyền nhưng không tìm thấy dữ liệu với lỗi thiếu quyền; tránh biến mọi lỗi thành `403`.
-6. **R7** chứng minh một request trái tenant không tạo bản ghi dù đã có CSRF hợp lệ. Đây là kiểm tra **invariant**, mạnh hơn chỉ assert `403`.
-7. **R8** chứng minh phương thức ghi thật được nối đúng, transaction/database nhận bản ghi và response trả trạng thái `201`.
-8. **R9** xác minh repository vẫn lọc đúng tenant **sau khi method security cho phép**. Nếu chỉ truy vấn theo ID, dữ liệu của tenant B có thể bị lộ qua URL khai báo tenant A.
+1. **R1–R2** prove public and protected routes are matched accurately. If the filter chain is missing, R2 exposes the gap.
+2. **R3** shows `@EnableMethodSecurity` and the Spring proxy are genuinely engaged. If the filter chain only checks `authenticated()`, `guest` still enters the service; R3 catches it.
+3. **R4** connects `authentication.name` to `TenantGuard` and membership data. A typo in bean name `tenantGuard`, SpEL `#tenantId`, or principal mapping fails the test.
+4. **R5** proves the happy path runs from HTTP through the repository and returns accurate tenant JSON.
+5. **R6** distinguishes an authorized user missing data from an authorization failure, preventing every error from collapsing into `403`.
+6. **R7** proves a cross-tenant request inserts zero rows even with valid CSRF. This is an **invariant** check, stronger than asserting `403` alone.
+7. **R8** proves the write method is wired properly, the transaction/database persists the row, and the response returns `201`.
+8. **R9** verifies the repository still filters by tenant **after method security allows access**. Querying solely by ID could leak tenant B's data via a tenant-A URL.
 
-Nếu `ReportService` đã có unit test kiểm tra mười trường hợp tenant, không cần thêm mười integration test tương ứng. Chỉ giữ thêm khi mỗi trường hợp đi qua **một cơ chế tích hợp khác**: method security, converter từ token, custom filter, transaction khác, external API hoặc exception handler khác.
+If `ReportService` already has unit tests covering ten tenant edge cases, there is no need to add ten matching integration tests. Add another integration test only when a case traverses **a different integration mechanism**: method security, token converter, custom filter, different transaction, external API, or different exception handler.
 
-### Một mutation suy nghĩ hữu ích
+### A useful mental mutation check
 
-Để tự đánh giá sức mạnh bộ test, tưởng tượng các thay đổi sai sau:
+To evaluate your test suite's strength, imagine these bugs:
 
-| Thay đổi lỗi | Ca nào nên đỏ? |
+| Injected bug | Which test should turn red? |
 | --- | --- |
-| Xóa `@EnableMethodSecurity` | R3, R4, R7 có thể cho qua request sai quyền |
-| Bỏ `.httpBasic(...)` hoặc filter chain không được áp dụng | R2, R5 hoặc các ca dùng credential |
-| Thay `authentication.name` thành username cố định | R4 hoặc test khác principal |
-| Repository bỏ điều kiện `tenant_id` | R9 phát hiện dù `TenantGuard` đã cho phép tenant A |
-| Controller gọi nhầm service hoặc sai ID | R5 hoặc R6 |
-| Viết DB trước khi kiểm tra tenant | R7 |
-| Quên CSRF trong POST test | R8 trả `403` dù logic quyền có thể đúng |
+| Remove `@EnableMethodSecurity` | R3, R4, R7 may let unauthorized requests through |
+| Remove `.httpBasic(...)` or filter chain not applied | R2, R5, or credential-based cases |
+| Replace `authentication.name` with a hardcoded username | R4 or other multi-principal tests |
+| Repository drops `tenant_id` filter | R9 catches it even though `TenantGuard` passed tenant A |
+| Controller calls wrong service or wrong ID | R5 or R6 |
+| DB write executes before tenant check | R7 |
+| Forget CSRF in POST test | R8 returns `403` even though permission logic works |
 
-Không cần thực sự sửa code production để thử các đột biến trên trong STEP 4. Đây là phương pháp thiết kế test: mỗi ca nên có một **loại hồi quy cụ thể** mà nó ngăn chặn.
+You do not need to actually modify production code to test these mutations in STEP 4. This is a test-design discipline: every test case should have a **specific regression class** it guards against.
 
-## 7. Chọn credential giả hay kiểm thử cơ chế xác thực thật?
+## 7. Mock Credentials or Testing Real Authentication Mechanisms?
 
-Trong `SPRING_SECURITY_TESTING` có nhiều cách dựng danh tính; không nên trộn mục tiêu của chúng:
+In `SPRING_SECURITY_TESTING`, there are multiple ways to establish identity; do not conflate their goals:
 
-| Phương pháp test | Có chạy auth filter thật? | Tốt cho mục tiêu nào? |
+| Test approach | Runs real auth filter? | Best suited for what goal? |
 | --- | --- | --- |
-| `.with(user("alice"))` hoặc `@WithMockUser` | Thường đưa authentication giả vào test | Rule role, method security, mapping principal → service |
-| `.with(jwt())` | Tạo `JwtAuthenticationToken` giả, không chạy JWT decoder | JWT claims, scope/authority đã được cấp, rule tenant |
-| `.with(opaqueToken())` | Tạo principal opaque giả, không gọi introspection | Quyết định phân quyền với attributes/authority cho sẵn |
-| `.with(httpBasic("alice","pw"))` | Gửi HTTP Basic header để filter xác thực với `UserDetailsService` test | Wiring Basic authentication, credential đúng/sai và permission |
-| Gửi Bearer JWT đã ký qua `Authorization` | Chạy resource server decoder nếu được cấu hình | Chữ ký, issuer/audience/exp, mapping claims, HTTP auth |
-| OIDC login với IdP giả | Chạy cơ chế client login tùy mức tích hợp | Redirect, state/nonce, code exchange, ID token validation |
+| `.with(user("alice"))` or `@WithMockUser` | Typically injects mock authentication into the test | Role rules, method security, principal → service mapping |
+| `.with(jwt())` | Builds a mock `JwtAuthenticationToken`, skips JWT decoder | JWT claims, pre-granted scopes/authorities, tenant rules |
+| `.with(opaqueToken())` | Builds a mock opaque principal, skips introspection | Authorization decisions given preset attributes/authorities |
+| `.with(httpBasic("alice","pw"))` | Sends HTTP Basic header for filter to check against test `UserDetailsService` | Basic auth wiring, valid/invalid credentials, and permissions |
+| Sending signed Bearer JWT via `Authorization` | Runs resource server decoder if configured | Signature, issuer/audience/exp, claim mapping, HTTP auth |
+| OIDC login with fake IdP | Runs client login flow depending on integration depth | Redirects, state/nonce, code exchange, ID token validation |
 
-Ví dụ bài này dùng HTTP Basic thật để không phụ thuộc mạng ngoài và chứng minh một điểm cắt authentication. Với API production dùng Bearer JWT, nên có **ít nhất một** integration test gửi token đã ký bằng test key tới `JwtDecoder`/resource server chain thực, thay vì coi `.with(jwt())` là tương đương.
+This lesson's example uses real HTTP Basic to avoid external network dependencies while proving an authentication cut point. For production APIs using Bearer JWTs, include **at least one** integration test sending a test-key-signed token to the real `JwtDecoder`/resource server chain, rather than treating `.with(jwt())` as equivalent.
 
-Không cần kiểm tra mọi tổ hợp JWT claim bằng token có chữ ký nếu unit test validator và converter đã bao phủ chúng. Một ca **JWT hợp lệ được phép**, một ca **chữ ký/issuer/token không hợp lệ bị 401**, và một ca **valid token thiếu quyền bị 403** thường là bộ khởi đầu tốt ở ranh giới Bearer decoder → authorization. Bổ sung ca theo chính sách rủi ro thực tế, ví dụ tenant hoặc audience đặc biệt.
+There is no need to test every JWT claim combination with signed tokens if validator and converter unit tests already cover them. One **valid JWT permitted** case, one **invalid signature/issuer/token returning 401** case, and one **valid token lacking authority returning 403** case usually form a solid starter set at the Bearer decoder → authorization boundary. Add cases matching actual risk policies, such as specific tenants or audiences.
 
-## 8. Những mock nào nên giữ và những mock nào không nên dùng?
+## 8. Which Mocks to Keep and Which Mocks to Avoid?
 
-Không phải integration test lúc nào cũng phải chạy mọi hệ thống:
+An integration test does not always need to run every external system:
 
-- **Giữ thật** `SecurityFilterChain`, controller, method security, service và repository khi mục tiêu là xác minh dây nối giữa các tầng đó.
-- **Mock/stub ở ranh giới ngoài ứng dụng**, ví dụ HTTP API đối tác, email sender, hệ thống thu phí hoặc IdP. Dùng HTTP mock server thay vì mock toàn bộ service nếu muốn xác minh request outbound.
-- Với các bài về authorization server, có thể chạy local IdP/test introspection endpoint hoặc cung cấp decoder/introspector phù hợp để kiểm tra trust boundary; không dùng token production.
-- Với các trường hợp dữ liệu, dùng H2 hoặc database container phù hợp. Nếu production phụ thuộc PostgreSQL-specific SQL, row-level security hay behavior transaction khác H2, một tập integration test nhỏ với **PostgreSQL Testcontainers** có giá trị hơn chỉ thay thế mọi thứ bằng H2.
+- **Keep real** `SecurityFilterChain`, controllers, method security, services, and repositories when the goal is verifying wiring between those layers.
+- **Mock/stub at the external application boundary**, such as partner HTTP APIs, email senders, billing systems, or IdPs. Use an HTTP mock server instead of mocking the entire service if you need to verify outbound requests.
+- For authorization-server scenarios, run a local IdP/test introspection endpoint or wire an appropriate decoder/introspector to test trust boundaries; never use production tokens.
+- For data layers, use H2 or a matching database container. If production relies on PostgreSQL-specific SQL, row-level security, or transaction behaviors differing from H2, a small integration set backed by **PostgreSQL Testcontainers** is far more valuable than replacing everything with H2.
 
-**Anti-pattern:** gắn `@MockBean`/`@MockitoBean` vào `ReportService` hoặc `TenantGuard` của ví dụ rồi tuyên bố “đã test bảo mật tenant đầu cuối”. Khi đó test không biết guard được gọi đúng, SpEL dùng đúng username hay database đã được ràng buộc tenant.
+**Anti-pattern:** putting `@MockBean`/`@MockitoBean` on `ReportService` or `TenantGuard` in this example and claiming "tested end-to-end tenant security." Doing so prevents the test from knowing whether the guard was called properly, whether SpEL passed the right username, or whether the database enforced tenant scoping.
 
-**Anti-pattern ngược lại:** khởi động mọi dependency production cho từng test nhỏ. Nếu mục tiêu là một rule `hasRole`, MockMvc/WebTestClient với principal giả và service mock có thể đủ. Chỉ trả chi phí integration khi nó kiểm chứng thêm một ranh giới có rủi ro.
+**Opposite anti-pattern:** spinning up every production dependency for every small test. When testing a single `hasRole` rule, MockMvc/WebTestClient with a mock principal and mocked service can suffice. Pay the integration cost only when verifying an additional risky boundary.
 
-## 9. Cô lập dữ liệu và tránh test thất thường
+## 9. Isolating Data and Avoiding Flaky Tests
 
-Tập ca đại diện cần **lặp lại được**, đặc biệt khi chạy toàn bộ suite hoặc CI:
+The representative test set must be **repeatable**, especially across full suites and CI runs:
 
 ```mermaid
 flowchart LR
-    A["Seed fixture của test"] --> B["HTTP request thật qua app"]
+    A["Seed test fixtures"] --> B["Real HTTP request through app"]
     B --> C["Assert status + body"]
     C --> D["Assert DB / side effects"]
-    D --> E["Cleanup đúng dữ liệu đã sở hữu"]
+    D --> E["Clean up owned data only"]
 ```
 
-Trong ví dụ, `@BeforeEach` reset hai bảng trong **database test** rồi seed membership/record; `@AfterEach` dọn lại. Các method không phụ thuộc thứ tự chạy.
+In the example, `@BeforeEach` resets both tables in the **test database** and seeds memberships/records; `@AfterEach` cleans up again. Methods have zero execution-order dependencies.
 
-Những điểm cần xem xét:
+Things to watch out for:
 
-- `@Transactional` trên test không bảo đảm rollback tác vụ chạy ở transaction khác, nhất là `@SpringBootTest(webEnvironment = RANDOM_PORT)`, background executor hoặc `REQUIRES_NEW`.
-- `@DirtiesContext` evict Spring context cache; nó **không tự xóa** row đã commit trong database ngoài, Redis hoặc message broker.
-- Không dùng `DELETE FROM` một bảng dùng chung giữa nhiều test worker. Dùng schema/database riêng, fixture có test-run ID hoặc cơ chế điều phối không chạy song song.
-- CSRF trên POST cần được cung cấp khi test điều kiện quyền; thiếu `csrf()` có thể trả `403` trước khi method security được gọi.
-- Không tái sử dụng `MockHttpSession` hoặc `SecurityContext` của người dùng trước trong test anonymous.
-- Nếu test có gửi message hoặc gọi API đối tác, cần assert không phát side effect khi `403`, ngoài việc kiểm tra database.
+- `@Transactional` on a test does not guarantee rolling back work executed in another transaction, especially with `@SpringBootTest(webEnvironment = RANDOM_PORT)`, background executors, or `REQUIRES_NEW`.
+- `@DirtiesContext` evicts the Spring context cache; it **does not automatically delete** rows already committed in external databases, Redis, or message brokers.
+- Never run `DELETE FROM` on a table shared concurrently across test workers. Use separate schemas/databases, test-run IDs in fixtures, or non-parallel scheduling.
+- Provide CSRF on POSTs when testing permission rules; omitting `csrf()` can return `403` before method security is ever reached.
+- Never reuse a previous user's `MockHttpSession` or `SecurityContext` in an anonymous test.
+- If a test emits messages or calls partner APIs, assert zero side effects on `403`, in addition to checking the database.
 
-Không nên dùng `Thread.sleep(...)` để đợi xử lý. Với `Callable`, `DeferredResult` hoặc Reactive pipeline, dùng API kiểm thử async/`StepVerifier` để đồng bộ hóa một cách xác định.
+Do not use `Thread.sleep(...)` to wait for processing. For `Callable`, `DeferredResult`, or Reactive pipelines, use async test utilities/`StepVerifier` for deterministic synchronization.
 
-## 10. Khi cần mở rộng sang HTTP server thật
+## 10. When to Expand to a Real HTTP Server
 
-`MockMvc` không mở cổng mạng, do đó không xác minh mọi thuộc tính của container, proxy, cookie hoặc TLS. Một lớp kiểm thử mỏng khác có thể dùng:
+`MockMvc` does not open a network port, so it does not verify container, proxy, cookie, or TLS properties. Another thin test layer can look like:
 
 ```java
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ReportNetworkIT {
-    // Dùng TestRestTemplate, RestClient hoặc HTTP client thử nghiệm.
-    // Lấy cổng ngẫu nhiên; gửi HTTP Basic/Bearer qua mạng thật.
-    // Seed và cleanup dữ liệu theo transaction của SERVER, không
-    // giả định transaction test ở client sẽ rollback write từ server.
+    // Use TestRestTemplate, RestClient, or a test HTTP client.
+    // Read the random port; send HTTP Basic/Bearer over the real network.
+    // Seed and clean up data per the SERVER's transaction; do not
+    // assume a client-side test transaction rolls back server writes.
 }
 ```
 
-Giữ rất ít smoke test có giá trị mạng: xác thực token/cookie end-to-end, redirect/callback, header từ reverse proxy, security headers hoặc behavior thật của servlet container. Không cần lặp toàn bộ R1–R9 qua network nếu ranh giới mạng không bổ sung rủi ro tương ứng.
+Keep very few network-level smoke tests: end-to-end token/cookie verification, redirects/callbacks, reverse proxy headers, security headers, or real servlet container behavior. You do not need to duplicate all of R1–R9 over the network if the network boundary adds no corresponding risk.
 
-Với một hệ thống có nhiều service, phải xác định từ “end-to-end” bao gồm những gì: gateway, identity provider, API backend, database, broker hay bên thứ ba. Tài liệu và tên test nên mô tả phạm vi thực, tránh khẳng định một `MockMvc` test đã chứng minh khả năng tương tác của mọi hệ thống production.
+In multi-service systems, clarify what "end-to-end" includes: gateway, identity provider, API backend, database, broker, or third parties. Documentation and test names should accurately describe the real scope, avoiding claims that a `MockMvc` test proved interoperability across all production systems.
 
-## 11. Biến thể Reactive: cùng chiến lược, khác hạ tầng
+## 11. Reactive Variant: Same Strategy, Different Infrastructure
 
-Ứng dụng WebFlux sử dụng `WebTestClient`, `SecurityWebFilterChain` và `ReactiveSecurityContextHolder`. Bộ ca đại diện vẫn gồm anonymous `401`, đã xác thực thiếu authority `403`, đủ quyền `200` và kiểm tra dữ liệu/side effect; nhưng **không dùng `MockMvc`** để kiểm tra Reactor context.
+WebFlux applications use `WebTestClient`, `SecurityWebFilterChain`, and `ReactiveSecurityContextHolder`. The representative set still includes anonymous `401`, authenticated missing-authority `403`, authorized `200`, and data/side-effect checks—but **never use `MockMvc`** to test Reactor contexts.
 
-Ví dụ kiểm tra HTTP rule với WebTestClient đã gắn WebFlux security:
+Example checking HTTP rules with `WebTestClient` wired with WebFlux security:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -646,71 +646,71 @@ client.mutateWith(mockUser("alice").roles("REPORT_READER"))
     .exchange().expectStatus().isOk();
 ```
 
-Đây là **đoạn minh họa**, yêu cầu WebFlux context có `/api/reports` và rule tương ứng. `mockUser()` kiểm tra authorization với principal giả; nếu muốn xác minh HTTP Basic/Bearer authentication trong Reactive, hãy gửi header tới `SecurityWebFilterChain` với `ReactiveAuthenticationManager`/decoder thật của test.
+This is an **illustrative snippet**, requiring a WebFlux context with `/api/reports` and matching rules. `mockUser()` tests authorization with a mock principal; to verify HTTP Basic/Bearer authentication in Reactive, send headers to `SecurityWebFilterChain` backed by the test's real `ReactiveAuthenticationManager`/decoder.
 
-Nếu repository dùng R2DBC, transaction reactive và Reactor context cần được kiểm tra trong stack đó. `@Transactional` kiểu JPA không tự bao trùm giao dịch reactive; test dữ liệu nên dùng `R2dbcEntityTemplate`/reactive repository, `StepVerifier` và chiến lược seed/cleanup phù hợp. Đừng coi một `WebTestClient` test chỉ mock service là bằng chứng rằng query R2DBC đã lọc tenant đúng.
+If the repository uses R2DBC, reactive transactions and Reactor Context must be tested within that stack. JPA-style `@Transactional` does not automatically cover reactive transactions; data tests should use `R2dbcEntityTemplate`/reactive repositories, `StepVerifier`, and proper seed/cleanup strategies. Never treat a `WebTestClient` test with a mocked service as proof that an R2DBC query filtered by tenant accurately.
 
-## 12. Khi nào tăng số integration test?
+## 12. When Should You Add More Integration Tests?
 
-Chỉ thêm ca nếu có **một đường tích hợp hoặc trust boundary mới** có khả năng lỗi:
+Add a test only if a **new integration path or trust boundary** introduces failure risk:
 
-| Sự thay đổi trong hệ thống | Ca nên bổ sung |
+| Change in the system | Test to add |
 | --- | --- |
-| Thêm `SecurityFilterChain` riêng cho `/admin/**` | Một ca cho phép và một ca từ chối trên chain mới; xác minh matcher/priority |
-| Bổ sung JWT decoder/claim converter tùy biến | Một Bearer token test thật để chứng minh converter được nối và fail closed |
-| Thêm method security theo owner/tenant | Một ca khác tenant/owner đi từ HTTP đến dữ liệu và một ca hợp lệ |
-| Thêm lệnh ghi, event hoặc message khi request thành công | Một ca được phép và một ca bị từ chối chứng minh không side effect |
-| Thêm OAuth2/OIDC login hoặc introspection | Một ca kiểm tra giao thức/issuer/subject quan trọng với IdP test |
-| Thêm cache quyền hoặc session | Một ca hết hạn/thu hồi hoặc chuyển principal để xác minh state isolation |
-| Thêm backend database có behavior riêng | Một ca DB integration với engine tương ứng |
-| Thêm WebFlux chain/Reactive principal | Một ca WebTestClient đi qua reactive security và data layer |
+| Added a dedicated `SecurityFilterChain` for `/admin/**` | One permitted and one rejected test on the new chain; verify matcher/priority |
+| Added a custom JWT decoder/claim converter | One real Bearer token test proving the converter is wired and fails closed |
+| Added owner/tenant method security | One cross-tenant/owner test from HTTP to data and one valid test |
+| Added writes, events, or messages on request success | One permitted and one rejected test proving zero side effects |
+| Added OAuth2/OIDC login or introspection | One test checking critical protocol/issuer/subject against a test IdP |
+| Added permission or session caching | One expiry/revocation or principal-switching test verifying state isolation |
+| Added a backend database with distinct behavior | One DB integration test with the matching engine |
+| Added a WebFlux chain/Reactive principal | One WebTestClient test traversing reactive security and the data layer |
 
-Nếu chỉ thay đổi logic so sánh role trong `TenantGuard`, trước tiên cập nhật unit test; không nhất thiết thêm mười integration test mới.
+If only the role-comparison logic inside `TenantGuard` changed, update unit tests first; there is no need to add ten new integration tests.
 
-### Bộ tiêu chí để bỏ bớt ca trùng lặp
+### Criteria for trimming duplicate cases
 
-Một ca có thể bị loại khỏi tầng tích hợp khi:
+A test case can be removed from the integration layer when:
 
-- Nó đi qua **chính xác cùng đường filter/service/repository** với ca khác, chỉ thay một giá trị đã được unit test đầy đủ.
-- Nó không tăng độ bao phủ trust boundary, authorization decision hoặc side effect.
-- Nó thường thất bại vì setup dữ liệu/network mà không giúp định vị lỗi rõ hơn.
-- Nó kéo thêm dependency production trong khi một test nhỏ hơn chứng minh chính xác cùng hợp đồng.
+- It traverses **the exact same filter/service/repository path** as another case, varying only a value already thoroughly unit-tested.
+- It adds zero new coverage of trust boundaries, authorization decisions, or side effects.
+- It fails frequently due to data/network setup without helping pinpoint bugs any better.
+- It pulls in heavy production dependencies when a smaller test already proves the exact same contract.
 
-Ngược lại, đừng bỏ ca âm tính `401/403` chỉ vì happy path `200` đã xanh. Chính những ca âm tính thường phát hiện cấu hình bảo mật bị nới lỏng hoặc bypass method security.
+Conversely, never drop negative `401/403` cases simply because the `200` happy path passed. Negative cases are precisely what catch relaxed security settings or bypassed method security.
 
-## 13. Những hiểu lầm dễ dẫn tới “tích hợp xanh giả”
+## 13. Misconceptions That Lead to "False-Green Integration"
 
-**“Unit test guard đã PASS nên HTTP chắc chắn được bảo vệ.”** Chưa chắc: service có thể bị gọi ngoài proxy, quên `@EnableMethodSecurity` hoặc controller dùng method khác. Giữ một ca HTTP thiếu quyền để chứng minh wiring.
+**"Guard unit tests passed, so HTTP is definitely protected."** Not necessarily: the service might be called bypassing its proxy, `@EnableMethodSecurity` might be missing, or the controller might call a different method. Keep an HTTP insufficient-privilege test to prove wiring.
 
-**“Dùng `@WebMvcTest` với `@MockitoBean ReportService` là end-to-end.”** Không phải qua service hoặc database. Hãy gọi đó là MVC slice test và bổ sung vertical test nếu mục tiêu cần kiểm tra dữ liệu thật.
+**"Using `@WebMvcTest` with `@MockitoBean ReportService` is end-to-end."** It never reaches the service or database. Call it an MVC slice test and add a vertical test when real data needs verification.
 
-**“`.with(jwt())` đã kiểm chứng token thật.”** Nó tạo authentication giả cho test. Khi mục tiêu là decoder/issuer/audience/signature, phải gửi signed Bearer JWT qua request và dùng decoder thật/test key.
+**"`.with(jwt())` tested real tokens."** It injects mock authentication for tests. When the goal is decoder/issuer/audience/signature checks, send a signed Bearer JWT in the request backed by a real decoder and test keys.
 
-**“`403` đã đủ chứng minh không có lỗi quyền.”** Cần kiểm tra request bị từ chối **không thay đổi dữ liệu hoặc phát event**. Nếu lỗi đến từ CSRF thay vì tenant policy, `403` đơn lẻ có thể che khuất sai sót.
+**"`403` alone proves there are no permission bugs."** You must verify the rejected request **did not mutate data or emit events**. If the `403` came from CSRF rather than tenant policy, status alone can hide defects.
 
-**“Cứ thêm integration test là an toàn hơn.”** Quá nhiều ca trùng lặp làm suite chậm, dễ flaky và khó tìm nguyên nhân. Chọn theo ranh giới mới thay vì tổ hợp mọi input.
+**"Adding more integration tests is always safer."** Too many duplicate cases make suites slow, flaky, and hard to diagnose. Pick tests by new boundaries rather than combining every input.
 
-**“`@DirtiesContext` xóa sạch dữ liệu.”** Context được dựng lại nhưng row/queue/cache ngoài context có thể vẫn tồn tại. Phải cleanup theo hệ thống sở hữu state.
+**"`@DirtiesContext` wipes all data clean."** The context rebuilds, yet rows/queues/caches outside the context can still remain. Clean up via the system that owns the state.
 
-**“HTTP 404 nghĩa là phân quyền đúng.”** 404 có thể do handler không khớp, record không tồn tại hoặc API cố tình ẩn tài nguyên trái quyền. Test phải biết nguyên nhân mong đợi và assert body/DB khi cần.
+**"HTTP 404 means authorization works."** A 404 can come from an unmatched handler, a missing record, or an API intentionally hiding unauthorized resources. Tests must know the expected cause and check bodies/DB where needed.
 
-**“Một test với H2 phản ánh mọi đặc tính production DB.”** SQL, transaction isolation, row-level security hoặc constraint của PostgreSQL có thể khác. Khi các tính năng này là ranh giới bảo mật, nên có một tập nhỏ chạy với database engine tương ứng.
+**"An H2 test reflects every production DB behavior."** PostgreSQL SQL, transaction isolation, row-level security, and constraints can differ. When those features form a security boundary, keep a small set running on the matching database engine.
 
-**“MockMvc có nghĩa đã kiểm thử server ngoài.”** MockMvc không mở network port. Với TLS, proxy, cookie, redirect nhiều ứng dụng hoặc callback, cần network/system test riêng.
+**"MockMvc means the external server was tested."** MockMvc opens no network ports. For TLS, proxies, cookies, multi-app redirects, or callbacks, dedicated network/system tests are required.
 
-## 14. Checklist thiết kế tập ca đại diện
+## 14. Checklist for Designing a Representative Test Set
 
-- Đã liệt kê các ranh giới cần chứng minh: **HTTP authentication → authorization → controller → service → repository/data**.
-- Biết tầng nào được unit test và không lặp lại mọi tổ hợp input ở integration test.
-- Có ít nhất một ca **không credential**, một ca **đã xác thực thiếu quyền**, một ca **đủ quyền** cho policy quan trọng.
-- Với tài nguyên theo tenant/owner, có ca dùng **đúng role nhưng sai tenant/owner** đi đến policy thực.
-- Với request ghi, có ca bị từ chối và assert không có side effect; cấp CSRF khi cần cô lập lỗi authorization.
-- Có một ca hợp lệ xác minh JSON/body và dữ liệu thực được đọc/ghi đúng.
-- Test không mock tầng mà nó tuyên bố cần kiểm tra: không mock guard nếu đang chứng minh guard được gọi từ method security.
-- Dữ liệu fixture có thể reset, không rò giữa method/class hoặc worker CI; không dùng credential production.
-- Biết rõ mình đang chạy **MVC slice**, **vertical integration**, **HTTP server integration** hay **full E2E**.
-- Nếu ứng dụng dùng Bearer JWT/OAuth2/OIDC, giữ ít nhất một ca trên trust boundary xác thực thật tương ứng với rủi ro của hệ thống.
-- Với WebFlux, dùng `WebTestClient` và reactive security/repository thật khi cần chứng minh dây nối Reactive.
-- Chỉ thêm test mới khi phát sinh **rủi ro tích hợp mới**, không biến integration suite thành bản sao đắt đỏ của unit suite.
+- Listed the boundaries to prove: **HTTP authentication → authorization → controller → service → repository/data**.
+- Know which layers are unit-tested and avoid repeating every input combination in integration tests.
+- Included at least one **unauthenticated** case, one **authenticated lacking authority** case, and one **authorized** case for critical policies.
+- For tenant/owner-scoped resources, included a **valid role but wrong tenant/owner** case reaching the real policy.
+- For write requests, included a rejected case asserting zero side effects; supply CSRF when isolating authorization errors.
+- Included a valid case verifying JSON/body and accurate persisted reads/writes.
+- Tests do not mock the very layer they claim to verify: never mock the guard when proving method security calls the guard.
+- Fixture data can reset cleanly without leaking across methods/classes or CI workers; never use production credentials.
+- Know clearly whether you are running an **MVC slice**, **vertical integration**, **HTTP server integration**, or **full E2E**.
+- If the app uses Bearer JWT/OAuth2/OIDC, keep at least one test on the real authentication trust boundary matching system risk.
+- For WebFlux, use `WebTestClient` and real reactive security/repositories when proving Reactive wiring.
+- Add new tests only when **new integration risk** arises, never turning the integration suite into an expensive duplicate of the unit suite.
 
-**Kết luận:** một tập integration test nhỏ nhưng có chủ đích sẽ chứng minh rằng các phần đã được unit test **thực sự kết nối đúng trong ứng dụng chạy với Spring Security**. Giá trị của tập ca không nằm ở số lượng mà ở khả năng phát hiện bypass authentication, thiếu method-security proxy, sai tenant, lỗi persistence và side effect xảy ra trước khi phân quyền. Giữ các ca đại diện ổn định và nâng mức kiểm thử lên HTTP server/full E2E chỉ khi có ranh giới mới cần kiểm chứng.
+**Conclusion:** A small, intentional set of integration tests proves that unit-tested parts **genuinely connect properly inside an application running with Spring Security**. The set's value lies not in raw test count, but in catching authentication bypasses, missing method-security proxies, cross-tenant leaks, persistence bugs, and side effects occurring before authorization. Keep the representative set stable, escalating to HTTP server or full E2E tests only when a new boundary needs verification.

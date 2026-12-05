@@ -1,45 +1,45 @@
-# Chuyển annotation legacy sang mô hình được phiên bản mới hỗ trợ
+# Migrating Legacy Annotations to the New Version's Supported Model
 
-## 1. Vì sao cần chuyển khỏi annotation legacy?
+## 1. Why Migrate Away from Legacy Annotations?
 
-Spring Shell 3.x có hai mô hình annotation cùng tồn tại. Mô hình legacy dùng `@ShellComponent`, `@ShellMethod` và `@ShellOption`. Mô hình annotation mới dùng `@Command` và `@Option`. Mô hình mới được giới thiệu từ các phiên bản Spring Shell 3.x để thống nhất cách khai báo command với `CommandRegistration` và chuẩn bị cho các thay đổi lớn ở Spring Shell 4.
+Spring Shell 3.x has two annotation models coexisting. The legacy model uses `@ShellComponent`, `@ShellMethod`, and `@ShellOption`. The new annotation model uses `@Command` and `@Option`. The new model was introduced in Spring Shell 3.x versions to unify command declarations with `CommandRegistration` and prepare for major changes in Spring Shell 4.
 
-Spring Shell 4 đã loại bỏ các annotation legacy. Những lớp hoặc method còn dùng `@ShellComponent`, `@ShellMethod`, `@ShellOption` và các annotation liên quan sẽ không biên dịch được sau khi nâng dependency lên 4.x. Ứng dụng cần chuyển sang `@Command`, `@Option`, `@Argument` và các annotation mới trong package `org.springframework.shell.core.command.annotation`.
+Spring Shell 4 removed the legacy annotations. Classes or methods still using `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and related annotations will not compile after upgrading dependencies to 4.x. Applications must migrate to `@Command`, `@Option`, `@Argument`, and the new annotations in package `org.springframework.shell.core.command.annotation`.
 
-Quá trình chuyển đổi có hai mốc cần phân biệt:
+There are two distinct milestones in the transition:
 
-1. Chuyển từ annotation legacy sang annotation model mới ngay trên Spring Shell 3.4.x. Bước này giúp tách việc đổi mô hình command khỏi việc nâng major version.
-2. Khi nâng lên Spring Shell 4.x, cập nhật package, tên thuộc tính và những thay đổi API mới của mô hình annotation.
+1. Migrate from legacy annotations to the new annotation model while still on Spring Shell 3.4.x. This step separates changing the command model from upgrading the major version.
+2. When upgrading to Spring Shell 4.x, update packages, attribute names, and API changes in the new annotation model.
 
-Hướng dẫn migration chính thức khuyến nghị nâng ứng dụng lên bản Spring Shell 3.4.x mới nhất trước khi chuyển sang 4.x. Spring Shell 4 dựa trên Spring Framework 7 và hỗ trợ Spring Boot 4 trở lên.
+The official migration guide recommends upgrading the application to the latest Spring Shell 3.4.x before moving to 4.x. Spring Shell 4 is based on Spring Framework 7 and supports Spring Boot 4 and later.
 
-## 2. Phân biệt ba thế hệ khai báo command
+## 2. Distinguish Three Generations of Command Declaration
 
-| Phiên bản/mô hình | Annotation trên bean | Annotation trên method | Annotation trên tham số |
+| Version/model | Annotation on bean | Annotation on method | Annotation on parameter |
 |---|---|---|---|
 | Legacy, Spring Shell 3.x | `@ShellComponent` | `@ShellMethod(key, value)` | `@ShellOption(value, defaultValue, ...)` |
-| Annotation mới, Spring Shell 3.4 | `@Component`, có thể kết hợp class-level `@Command` | `@Command(command, description, ...)` | `@Option(longNames, shortNames, ...)` |
-| Annotation mới, Spring Shell 4.x | `@Component` hoặc `@CommandGroup` | `@Command(name, description, ...)` | `@Option(longName, shortName, ...)`, `@Argument`, `@Arguments` |
+| New annotations, Spring Shell 3.4 | `@Component`, optionally combined with class-level `@Command` | `@Command(command, description, ...)` | `@Option(longNames, shortNames, ...)` |
+| New annotations, Spring Shell 4.x | `@Component` or `@CommandGroup` | `@Command(name, description, ...)` | `@Option(longName, shortName, ...)`, `@Argument`, `@Arguments` |
 
-Tên annotation `@Command` xuất hiện ở cả Spring Shell 3.4 và 4.x nhưng API không hoàn toàn giống nhau. Đừng chỉ đổi import rồi kỳ vọng source code giữ nguyên. Một số thuộc tính và cách nhóm command đã thay đổi giữa hai phiên bản.
+The `@Command` annotation name appears in both Spring Shell 3.4 and 4.x, but the APIs are not identical. Do not just change imports and expect the source code to stay the same. Several attributes and command grouping mechanisms changed between the two versions.
 
-## 3. Ghi nhận hành vi hiện tại trước khi sửa
+## 3. Record Current Behavior Before Making Changes
 
-Trước khi chuyển annotation, hãy lập danh sách command và ghi lại cú pháp người dùng đang sử dụng. Với mỗi command, kiểm tra:
+Before migrating annotations, list your commands and record the syntax users currently rely on. For each command, check:
 
-- Tên chính, các alias và mô tả hiển thị trong `help`.
-- Tên option, short option, alias option, giá trị mặc định và option bắt buộc.
-- Tham số nào đang được hiểu là named option.
-- Command nào có availability hoặc completion riêng.
-- Command nào phụ thuộc trạng thái đăng nhập, cấu hình hoặc môi trường.
-- Command nào chỉ chạy ở interactive mode hoặc chỉ dùng cho script.
-- Exception và exit code mà script đang dựa vào.
+- Primary name, aliases, and description shown in `help`.
+- Option names, short options, option aliases, default values, and required options.
+- Which parameters are interpreted as named options.
+- Which commands have custom availability or completion.
+- Which commands depend on login state, configuration, or environment.
+- Which commands run only in interactive mode or only in scripts.
+- Exceptions and exit codes that scripts rely on.
 
-Giữ một số lệnh mẫu làm kiểm thử hồi quy. Ví dụ, nếu trước khi chuyển đổi người dùng gọi `project create --name demo -p prod`, sau khi chuyển đổi cú pháp và kết quả cần giữ nguyên, trừ khi phiên bản mới yêu cầu bạn chủ động thay đổi contract.
+Keep several sample commands as regression tests. For example, if users previously ran `project create --name demo -p prod`, after migration the syntax and result should remain unchanged unless the new version requires you to intentionally change the contract.
 
-## 4. Ví dụ legacy trong Spring Shell 3.x
+## 4. Legacy Example in Spring Shell 3.x
 
-Một command theo legacy annotation model có thể được khai báo như sau:
+A command in the legacy annotation model can be declared as follows:
 
 ~~~java
 package com.example.cli.commands;
@@ -53,7 +53,7 @@ public class ProjectCommands {
 
     @ShellMethod(
             key = "project create",
-            value = "Tạo một project mới")
+            value = "Create a new project")
     public String create(
             @ShellOption(value = { "--name", "-n" }) String name,
             @ShellOption(value = "--profile", defaultValue = "dev") String profile) {
@@ -62,18 +62,18 @@ public class ProjectCommands {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `@ShellComponent` vừa đánh dấu component Spring vừa chỉ ra bean có thể chứa shell method.
-- `key` xác định tên command; `value` là mô tả dùng trong help.
-- `@ShellOption` xác định tên option và giá trị mặc định.
-- Hai tên `--name` và `-n` là hai cách gọi cùng một option.
+- `@ShellComponent` both marks a Spring component and indicates a bean that may contain shell methods.
+- `key` specifies the command name; `value` is the description used in help.
+- `@ShellOption` specifies the option name and default value.
+- Both `--name` and `-n` refer to the same option.
 
-Ở legacy model, tham số method được tự động ánh xạ thành option theo tên tham số nếu không khai báo `@ShellOption`. Đừng mặc định rằng tham số của `@ShellMethod` sẽ tự trở thành positional argument theo cú pháp `command value`.
+In the legacy model, method parameters are automatically mapped as options based on parameter names if `@ShellOption` is not declared. Do not assume `@ShellMethod` parameters automatically become positional arguments like `command value`.
 
-## 5. Chuyển sang annotation model mới trên Spring Shell 3.4
+## 5. Migrate to the New Annotation Model on Spring Shell 3.4
 
-Spring Shell 3.4 cho phép thay legacy annotations bằng `@Component`, `@Command` và `@Option` mà chưa cần nâng lên 4.x.
+Spring Shell 3.4 allows replacing legacy annotations with `@Component`, `@Command`, and `@Option` without upgrading to 4.x yet.
 
 ~~~java
 package com.example.cli.commands;
@@ -87,7 +87,7 @@ public class ProjectCommands {
 
     @Command(
             command = "project create",
-            description = "Tạo một project mới",
+            description = "Create a new project",
             group = "Project Commands")
     public String create(
             @Option(longNames = "name", shortNames = 'n', required = true) String name,
@@ -97,15 +97,15 @@ public class ProjectCommands {
 }
 ~~~
 
-Điểm cần chú ý:
+Key points to note:
 
-- Package annotation ở Spring Shell 3.4 là `org.springframework.shell.command.annotation`.
-- `@Command` dùng thuộc tính `command`, chưa phải `name`.
-- `@Option` dùng `longNames` và `shortNames`, cả hai là dạng mảng.
-- `@ShellComponent` được thay bằng stereotype Spring thông thường như `@Component` hoặc `@Service`.
-- Vì `@Option.required` mặc định là `false`, cần đặt `required = true` cho những option trước đây bắt buộc trong legacy command.
+- The annotation package in Spring Shell 3.4 is `org.springframework.shell.command.annotation`.
+- `@Command` uses the `command` attribute, not `name` yet.
+- `@Option` uses `longNames` and `shortNames`, both of which are array-valued.
+- `@ShellComponent` is replaced by a standard Spring stereotype such as `@Component` or `@Service`.
+- Because `@Option.required` defaults to `false`, set `required = true` for options that were previously required in the legacy command.
 
-Mô hình annotation mới của Spring Shell 3.4 cần được kích hoạt bằng `@EnableCommand` hoặc `@CommandScan`, kể cả khi ứng dụng dùng Spring Boot. Ví dụ khai báo tường minh:
+The new annotation model in Spring Shell 3.4 must be enabled with `@EnableCommand` or `@CommandScan`, even when the application uses Spring Boot. Explicit declaration example:
 
 ~~~java
 import com.example.cli.commands.ProjectCommands;
@@ -119,15 +119,15 @@ public class ShellCommandConfiguration {
 }
 ~~~
 
-Có thể dùng `@CommandScan` để quét package thay vì liệt kê từng class. Đảm bảo class command vẫn là Spring bean và không bị loại khỏi component scan.
+You can use `@CommandScan` to scan packages instead of listing each class. Ensure command classes remain Spring beans and are not excluded from component scanning.
 
-### 5.1. Vì sao nên có bước trung gian này?
+### 5.1. Why Take This Intermediate Step?
 
-Nếu chuyển legacy annotation sang mô hình mới khi vẫn ở Spring Shell 3.4, bạn có thể kiểm tra riêng các khác biệt về tên command, option, default value và availability. Khi những test này đã ổn định, bước nâng lên 4.x chủ yếu còn là cập nhật API và những thay đổi major version.
+If you migrate legacy annotations to the new model while still on Spring Shell 3.4, you can independently verify differences in command names, options, default values, and availability. Once those tests are stable, upgrading to 4.x mainly consists of updating APIs and major-version changes.
 
-## 6. Chuyển package và tên thuộc tính khi nâng lên Spring Shell 4
+## 6. Migrate Packages and Attribute Names When Upgrading to Spring Shell 4
 
-Spring Shell 4 chuyển annotation model sang package `org.springframework.shell.core.command.annotation`.
+Spring Shell 4 moves the annotation model to package `org.springframework.shell.core.command.annotation`.
 
 | Spring Shell 3.4 | Spring Shell 4 |
 |---|---|
@@ -138,7 +138,7 @@ Spring Shell 4 chuyển annotation model sang package `org.springframework.shell
 | `@Option(longNames = "name")` | `@Option(longName = "name")` |
 | `@Option(shortNames = 'n')` | `@Option(shortName = 'n')` |
 
-Ví dụ import trong Spring Shell 4:
+Import example in Spring Shell 4:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -149,11 +149,11 @@ import org.springframework.shell.core.command.annotation.EnableCommand;
 import org.springframework.shell.core.command.annotation.Option;
 ~~~
 
-`@Command` trong Spring Shell 4 chỉ được đặt trên method. Không tiếp tục dùng `@Command` ở cấp class như cách đặt prefix mặc định trong annotation model 3.4.
+`@Command` in Spring Shell 4 can only be placed on methods. Do not continue using `@Command` at the class level as a way to set a default prefix as in the 3.4 annotation model.
 
-## 7. Chuyển class-level @Command sang @CommandGroup
+## 7. Migrate Class-Level @Command to @CommandGroup
 
-Trong annotation model Spring Shell 3.4, có thể đặt `@Command` trên class để định nghĩa prefix và group chung cho các method command trong class đó:
+In the Spring Shell 3.4 annotation model, `@Command` could be placed on a class to define a shared prefix and group for command methods in that class:
 
 ~~~java
 // Spring Shell 3.4
@@ -161,19 +161,19 @@ Trong annotation model Spring Shell 3.4, có thể đặt `@Command` trên class
 @Component
 public class ProjectCommands {
 
-    @Command(command = "list", description = "Liệt kê project")
+    @Command(command = "list", description = "List projects")
     public String list() {
         return "project-a, project-b";
     }
 
-    @Command(command = "status", description = "Xem trạng thái project")
+    @Command(command = "status", description = "Show project status")
     public String status() {
         return "ready";
     }
 }
 ~~~
 
-Trong Spring Shell 4, `@Command` không còn hỗ trợ ở cấp class. Dùng `@CommandGroup` để khai báo prefix và tên nhóm:
+In Spring Shell 4, `@Command` is no longer supported at the class level. Use `@CommandGroup` to declare the prefix and group name:
 
 ~~~java
 // Spring Shell 4.0.2+
@@ -185,32 +185,32 @@ import org.springframework.stereotype.Component;
 @CommandGroup(prefix = "project", name = "Project Commands")
 public class ProjectCommands {
 
-    @Command(name = "list", description = "Liệt kê project")
+    @Command(name = "list", description = "List projects")
     public String list() {
         return "project-a, project-b";
     }
 
-    @Command(name = "status", description = "Xem trạng thái project")
+    @Command(name = "status", description = "Show project status")
     public String status() {
         return "ready";
     }
 }
 ~~~
 
-Người dùng vẫn gọi `project list` và `project status`. `@CommandGroup` được bổ sung từ Spring Shell 4.0.2. Nếu ứng dụng đang ở 4.0.0 hoặc 4.0.1, hãy khai báo tên command đầy đủ trên từng method và đặt `group` trên từng `@Command` thay vì dùng `@CommandGroup`.
+Users still invoke `project list` and `project status`. `@CommandGroup` was added in Spring Shell 4.0.2. If your application is on 4.0.0 or 4.0.1, declare the full command name on each method and set `group` on each `@Command` instead of using `@CommandGroup`.
 
-## 8. Chuyển tham số thành option hoặc positional argument có chủ đích
+## 8. Explicitly Convert Parameters into Options or Positional Arguments
 
-Đây là bước dễ làm thay đổi cú pháp nhất. Trong legacy model, tham số method thường được ánh xạ thành option theo tên. Trong mô hình mới Spring Shell 4, hai loại tham số được khai báo tường minh:
+This is the step most likely to change syntax. In the legacy model, method parameters were usually mapped to options by name. In the new Spring Shell 4 model, the two parameter kinds are declared explicitly:
 
-- `@Option` đại diện cho named option, ví dụ `--name demo` hoặc `-n demo`.
-- `@Argument(index = 0)` đại diện cho positional argument, ví dụ `project show demo`.
-- `@Arguments` thu thập nhiều positional argument vào array hoặc collection.
+- `@Option` represents a named option, such as `--name demo` or `-n demo`.
+- `@Argument(index = 0)` represents a positional argument, such as `project show demo`.
+- `@Arguments` collects multiple positional arguments into an array or collection.
 
-Ví dụ giữ nguyên tham số `--name` từ legacy command:
+Example preserving the `--name` parameter from the legacy command:
 
 ~~~java
-@Command(name = "project create", description = "Tạo một project mới")
+@Command(name = "project create", description = "Create a new project")
 public String create(
         @Option(shortName = 'n', longName = "name", required = true) String name,
         @Option(longName = "profile", defaultValue = "dev") String profile) {
@@ -218,65 +218,65 @@ public String create(
 }
 ~~~
 
-Người dùng gọi:
+Users invoke:
 
 ~~~bash
 project create --name demo --profile prod
 project create -n demo
 ~~~
 
-Nếu muốn có cú pháp positional, hãy khai báo rõ ràng:
+If you want positional syntax, declare it explicitly:
 
 ~~~java
-@Command(name = "project show", description = "Xem thông tin project")
+@Command(name = "project show", description = "Show project details")
 public String show(
-        @Argument(index = 0, description = "Mã project") String projectId) {
+        @Argument(index = 0, description = "Project ID") String projectId) {
     return "Project: " + projectId;
 }
 ~~~
 
-Người dùng gọi `project show demo`. Đây là thay đổi contract nếu trước đây command nhận `--project-id demo`; chỉ thực hiện khi đã quyết định thay đổi cú pháp và cập nhật script, tài liệu cũng như test.
+Users invoke `project show demo`. This is a contract change if the command previously accepted `--project-id demo`; only do this when you have decided to change the syntax and updated scripts, documentation, and tests.
 
-Để nhận nhiều tên tệp hoặc nhiều ID:
+To accept multiple filenames or multiple IDs:
 
 ~~~java
 import java.util.List;
 import org.springframework.shell.core.command.annotation.Arguments;
 
-@Command(name = "project remove-files", description = "Xóa các tệp được chỉ định")
+@Command(name = "project remove-files", description = "Remove specified files")
 public String removeFiles(
-        @Arguments(description = "Danh sách đường dẫn") List<String> paths) {
+        @Arguments(description = "List of paths") List<String> paths) {
     return "Received " + paths.size() + " paths";
 }
 ~~~
 
-Đừng chuyển mọi tham số cũ thành `@Argument` chỉ vì tên annotation mới có chữ argument. Hãy kiểm tra cách người dùng đang gọi command và giữ named option bằng `@Option` nếu đó là hành vi cũ.
+Do not convert every old parameter to `@Argument` just because the new annotation name contains the word argument. Check how users currently invoke the command and keep named options with `@Option` if that was the previous behavior.
 
-## 9. Rà soát required, default value và aliases
+## 9. Review Required, Default Values, and Aliases
 
-Các thuộc tính của `@ShellOption` không phải lúc nào cũng có ánh xạ một-một. Dùng bảng sau để rà soát:
+Attributes of `@ShellOption` do not always have a one-to-one mapping. Use the following table to review:
 
-| Legacy | Annotation mới 3.4 | Annotation mới 4.x | Lưu ý |
+| Legacy | New annotation 3.4 | New annotation 4.x | Notes |
 |---|---|---|---|
-| `@ShellOption(value = "--name")` | `@Option(longNames = "name")` | `@Option(longName = "name")` | Bỏ tiền tố `--` khỏi tên trong annotation. |
-| `@ShellOption(value = "-n")` | `@Option(shortNames = 'n')` | `@Option(shortName = 'n')` | Short name là một ký tự. |
-| `@ShellOption(defaultValue = "dev")` | `@Option(defaultValue = "dev")` | `@Option(defaultValue = "dev")` | Kiểm tra kết quả khi người dùng bỏ qua option. |
-| `@ShellOption` bắt buộc | `@Option(required = true)` | `@Option(required = true)` | `required` của mô hình mới mặc định là `false`. |
-| `@ShellOption(defaultValue = ShellOption.NULL)` | `@Option(required = false)` | `@Option(required = false)` | Kiểm tra cách service xử lý giá trị vắng mặt. |
-| `@ShellOption(value = { "--name", "-n" })` | `@Option(longNames = "name", shortNames = 'n')` | `@Option(longName = "name", shortName = 'n')` | 4.x chỉ nhận một long name và một short name cho mỗi option. |
-| `@ShellMethod(key = { "project create", "project new" })` | `@Command(command = "project create", alias = "project new")` | `@Command(name = "project create", alias = "project new")` | Giữ một tên chính và chuyển các tên gọi thay thế thành command alias. |
+| `@ShellOption(value = "--name")` | `@Option(longNames = "name")` | `@Option(longName = "name")` | Omit the `--` prefix from the name in the annotation. |
+| `@ShellOption(value = "-n")` | `@Option(shortNames = 'n')` | `@Option(shortName = 'n')` | Short name is a single character. |
+| `@ShellOption(defaultValue = "dev")` | `@Option(defaultValue = "dev")` | `@Option(defaultValue = "dev")` | Verify the result when users omit the option. |
+| Required `@ShellOption` | `@Option(required = true)` | `@Option(required = true)` | `required` in the new model defaults to `false`. |
+| `@ShellOption(defaultValue = ShellOption.NULL)` | `@Option(required = false)` | `@Option(required = false)` | Check how the service handles missing values. |
+| `@ShellOption(value = { "--name", "-n" })` | `@Option(longNames = "name", shortNames = 'n')` | `@Option(longName = "name", shortName = 'n')` | 4.x only accepts one long name and one short name per option. |
+| `@ShellMethod(key = { "project create", "project new" })` | `@Command(command = "project create", alias = "project new")` | `@Command(name = "project create", alias = "project new")` | Keep one primary name and convert alternative invocations into command aliases. |
 
-Spring Shell 3.4 cho phép nhiều tên long/short trong `@Option`. Spring Shell 4 giới hạn một short name và một long name cho mỗi option. Nếu legacy command có nhiều alias cho cùng một option, hãy chọn một cặp tên chính và lập kế hoạch tương thích cho script đang dùng alias cũ.
+Spring Shell 3.4 allows multiple long/short names in `@Option`. Spring Shell 4 limits each option to one short name and one long name. If a legacy command had multiple aliases for the same option, choose one primary pair of names and plan compatibility for scripts using the old aliases.
 
-Alias của command vẫn có thể khai báo bằng thuộc tính `alias` của `@Command`. Không nhầm alias command với alias của option.
+Command aliases can still be declared using the `alias` attribute of `@Command`. Do not confuse command aliases with option aliases.
 
-Thuộc tính `label` của `@Option` trong mô hình 3.4 cũng đã bị loại bỏ ở 4.x. Nếu label chỉ dùng để trình bày trong help, hãy chuyển nội dung cần thiết sang `description` của option hoặc `help` của command; không dựa vào `label` để sắp xếp hay nhóm option.
+The `label` attribute of `@Option` from the 3.4 model has also been removed in 4.x. If `label` was only used for presentation in help, move the needed content into the option's `description` or command's `help`; do not rely on `label` for sorting or grouping options.
 
-## 10. Chuyển availability và completion
+## 10. Migrate Availability and Completion
 
 ### Availability
 
-Trong annotation model Spring Shell 3, availability có thể được khai báo bằng annotation riêng bên cạnh `@Command`:
+In the Spring Shell 3 annotation model, availability could be declared with a separate annotation alongside `@Command`:
 
 ~~~java
 // Spring Shell 3.x annotation model
@@ -287,7 +287,7 @@ public void downloadCommand() {
 }
 ~~~
 
-Trong Spring Shell 4, tên bean cung cấp availability được đặt ngay trên `@Command`:
+In Spring Shell 4, the bean name providing availability is placed directly on `@Command`:
 
 ~~~java
 @Command(
@@ -298,141 +298,141 @@ public void downloadCommand() {
 }
 ~~~
 
-Giữ nguyên bean availability và kiểm thử cả hai trạng thái: command khả dụng sau khi đăng nhập và command không khả dụng trước khi đăng nhập. `@Command` trong 4.x tập trung các tùy chỉnh command vào một nơi.
+Keep the availability bean unchanged and test both states: the command is available after login and unavailable before login. `@Command` in 4.x consolidates command settings into one place.
 
 ### Completion
 
-Trong Spring Shell 3, `@OptionValues` có thể gắn provider vào một tham số option. Mô hình Spring Shell 4 chuyển sang completion provider ở cấp command qua `@Command(completionProvider = "...")`. Provider mới nhận completion context để có thể xem option hiện tại và các giá trị đã nhập, nhờ đó hỗ trợ gợi ý phụ thuộc lẫn nhau giữa nhiều option.
+In Spring Shell 3, `@OptionValues` could attach a provider to an option parameter. The Spring Shell 4 model moves to a command-level completion provider via `@Command(completionProvider = "...")`. The new provider receives a completion context so it can inspect the current option and already-entered values, supporting interdependent suggestions across multiple options.
 
-Khi chuyển completion:
+When migrating completion:
 
-1. Xác định các option đang có gợi ý riêng.
-2. Gom logic gợi ý vào một `CompletionProvider` phù hợp với command.
-3. Đăng ký provider thành Spring bean.
-4. Gắn tên bean bằng `completionProvider` trên `@Command`.
-5. Kiểm thử gợi ý cho từng option và từng tổ hợp giá trị đã nhập.
+1. Identify which options currently have custom suggestions.
+2. Consolidate suggestion logic into a `CompletionProvider` suited to the command.
+3. Register the provider as a Spring bean.
+4. Attach the bean name via `completionProvider` on `@Command`.
+5. Test suggestions for each option and each combination of entered values.
 
-Không giữ `@OptionValues` trong source code 4.x; annotation này đã bị loại bỏ.
+Do not keep `@OptionValues` in 4.x source code; this annotation has been removed.
 
-## 11. Những thay đổi liên quan đến command cần xử lý cùng lúc
+## 11. Command-Related Changes to Handle Together
 
-Nâng major version còn tác động đến các API xung quanh command. Rà soát các mục sau nếu ứng dụng đang sử dụng chúng:
+Upgrading the major version also affects APIs surrounding commands. Review the following if your application uses them:
 
-| API 3.x | Thay đổi ở 4.x |
+| 3.x API | Change in 4.x |
 |---|---|
-| `@CommandAvailability` | Chuyển cấu hình vào `@Command(availabilityProvider = "...")`. |
-| `@OptionValues` | Dùng `CompletionProvider` ở cấp command. |
-| `InteractionMode` và cấu hình mode trên command | Bị loại bỏ; chọn interactive hoặc non-interactive mode khi khởi chạy shell. |
-| `CommandExceptionResolver` | Thay bằng `ExitStatusExceptionMapper`. |
-| `CommandHandlingResult` và `CommandExitCode` | Mô hình exit status mới dùng `ExitStatus`. |
-| `@CommandScan` | Bị loại bỏ; Spring Boot tự bật command scanning. Ứng dụng không dùng Boot vẫn cần `@EnableCommand`. |
-| Class-level `@Command` | Dùng `@CommandGroup` từ 4.0.2 hoặc khai báo tên đầy đủ trên từng method. |
-| Nhiều short/long option names | Mỗi option trong 4.x chỉ có một short name và một long name. |
+| `@CommandAvailability` | Move configuration into `@Command(availabilityProvider = "...")`. |
+| `@OptionValues` | Use command-level `CompletionProvider`. |
+| `InteractionMode` and mode config on commands | Removed; choose interactive or non-interactive mode when starting the shell. |
+| `CommandExceptionResolver` | Replaced by `ExitStatusExceptionMapper`. |
+| `CommandHandlingResult` and `CommandExitCode` | New exit status model uses `ExitStatus`. |
+| `@CommandScan` | Removed; Spring Boot enables command scanning automatically. Non-Boot apps still need `@EnableCommand`. |
+| Class-level `@Command` | Use `@CommandGroup` from 4.0.2 or declare full names on each method. |
+| Multiple short/long option names | Each option in 4.x has only one short name and one long name. |
 
-Ở Spring Shell 4, command không còn được đánh dấu riêng là interactive hoặc non-interactive. Ứng dụng chọn runner/mode khi khởi động; property `spring.shell.interactive.enabled=false` chuyển sang non-interactive mode. Vì vậy, hãy kiểm tra script tự động và phiên REPL sau khi nâng cấp.
+In Spring Shell 4, commands are no longer individually marked as interactive or non-interactive. The application chooses the runner/mode at startup; the `spring.shell.interactive.enabled=false` property switches to non-interactive mode. Therefore, test both automated scripts and REPL sessions after upgrading.
 
-Nếu ứng dụng tự xử lý exception và exit code, chuyển logic từ `CommandExceptionResolver` sang `ExitStatusExceptionMapper`. Test cần xác nhận mã thoát của các lỗi nghiệp vụ và lỗi hệ thống, vì script bên ngoài có thể đang phụ thuộc vào các mã đó.
+If the application handles exceptions and exit codes itself, migrate logic from `CommandExceptionResolver` to `ExitStatusExceptionMapper`. Tests must verify exit codes for business errors and system errors, because external scripts may depend on those codes.
 
-## 12. Cập nhật module và package khi nâng lên Spring Shell 4
+## 12. Update Modules and Packages When Upgrading to Spring Shell 4
 
-Không chỉ package annotation thay đổi. Spring Shell 4 cũng điều chỉnh cách chia module:
+Not only annotation packages changed. Spring Shell 4 also adjusts module boundaries:
 
-- `spring-shell-core` không còn phụ thuộc Spring Boot. Ứng dụng Spring Boot nên dùng starter Spring Shell hoặc khai báo `spring-shell-core-autoconfigure` phù hợp.
-- `spring-shell-core` không còn phụ thuộc JLine. Nếu cần REPL dựa trên JLine, thêm `spring-shell-jline` hoặc starter cung cấp nó.
-- `spring-shell-standard` và `spring-shell-standard-commands` được gộp vào `spring-shell-core`.
-- `spring-shell-table` được gộp vào `spring-shell-jline`.
-- `spring-shell-autoconfigure` đổi tên thành `spring-shell-core-autoconfigure`.
-- API trong `org.springframework.shell` và `org.springframework.shell.standard` được chuyển vào các package con của `org.springframework.shell.core`.
-- API bảng trong `org.springframework.shell.table` chuyển sang `org.springframework.shell.jline.tui.table`.
+- `spring-shell-core` no longer depends on Spring Boot. Spring Boot applications should use the Spring Shell starter or declare the appropriate `spring-shell-core-autoconfigure`.
+- `spring-shell-core` no longer depends on JLine. If a JLine-based REPL is needed, add `spring-shell-jline` or a starter providing it.
+- `spring-shell-standard` and `spring-shell-standard-commands` are merged into `spring-shell-core`.
+- `spring-shell-table` is merged into `spring-shell-jline`.
+- `spring-shell-autoconfigure` is renamed to `spring-shell-core-autoconfigure`.
+- APIs in `org.springframework.shell` and `org.springframework.shell.standard` moved into subpackages of `org.springframework.shell.core`.
+- Table APIs in `org.springframework.shell.table` moved to `org.springframework.shell.jline.tui.table`.
 
-Nếu ứng dụng dùng starter, tránh thêm dependency cũ chỉ vì source code trước đây từng khai báo module riêng. Kiểm tra dependency tree để loại module đã gộp hoặc đổi tên, đồng thời xác nhận starter có cung cấp console provider mà ứng dụng mong đợi.
+If the application uses a starter, avoid adding old dependencies just because the source code previously declared separate modules. Inspect the dependency tree to remove merged or renamed modules, and verify that the starter provides the console provider your application expects.
 
-Nếu ứng dụng còn dùng programmatic registration qua `CommandRegistration` và `CommandCatalog`, đây là một nhánh migration riêng, không phải phép đổi annotation. Spring Shell 4 dùng `Command`/`Command.Builder` và `CommandRegistry` cho mô hình programmatic mới. Hãy kiểm kê và chuyển những registration này riêng, đồng thời giữ test cho command name, target, availability và exit status.
+If the application also uses programmatic registration via `CommandRegistration` and `CommandCatalog`, that is a separate migration branch rather than an annotation swap. Spring Shell 4 uses `Command`/`Command.Builder` and `CommandRegistry` for the new programmatic model. Inventory and migrate those registrations separately while keeping tests for command names, targets, availability, and exit status.
 
-Với native image/GraalVM, migration guide ghi nhận annotation-based command registration chưa được hỗ trợ ở thời điểm Spring Shell 4.0.0; programmatic command model là hướng được hỗ trợ trong ghi chú đó. Nếu mục tiêu phát hành có native image, hãy xác minh tình trạng hỗ trợ của đúng bản Spring Shell đang dùng trước khi chọn mô hình khai báo.
+For native image/GraalVM, the migration guide notes that annotation-based command registration was not yet supported as of Spring Shell 4.0.0; the programmatic command model was the supported approach in that note. If your release target includes a native image, verify support status for the exact Spring Shell version you are using before choosing a declaration model.
 
-## 13. Lộ trình migration theo từng bước
+## 13. Step-by-Step Migration Roadmap
 
-1. **Kiểm kê command:** ghi lại key, alias, options, default, availability, completion, interaction mode và exit code hiện tại.
-2. **Nâng lên Spring Shell 3.4.x mới nhất:** xử lý deprecation và lỗi tương thích trước khi đổi major version.
-3. **Chuyển legacy annotation sang annotation model 3.4:** đổi `@ShellComponent` thành `@Component`, `@ShellMethod` thành `@Command`, `@ShellOption` thành `@Option`; bật đăng ký bằng `@EnableCommand` hoặc `@CommandScan`.
-4. **Chạy test hồi quy trên 3.4.x:** kiểm tra `help`, tên command, options, default value, validation, availability và completion.
-5. **Nâng nền tảng lên Spring Boot 4 và Spring Shell 4:** cập nhật BOM, starter và các module theo dependency model mới.
-6. **Chuyển package và thuộc tính:** đổi package annotation sang `org.springframework.shell.core.command.annotation`, `command` thành `name`, `longNames`/`shortNames` thành `longName`/`shortName`.
-7. **Chuyển grouping và tham số:** thay class-level `@Command` bằng `@CommandGroup`; phân loại rõ named options và positional arguments.
-8. **Chuyển extension point:** gom availability và completion theo API mới, cập nhật exception mapper và exit status nếu có.
-9. **Kiểm tra runner và dependency:** chọn interactive/non-interactive mode, JLine provider và module phù hợp.
-10. **Chạy test tích hợp và smoke test:** thực thi command từ terminal, script, CI và môi trường triển khai thực tế.
+1. **Inventory commands:** record keys, aliases, options, defaults, availability, completion, interaction mode, and current exit codes.
+2. **Upgrade to latest Spring Shell 3.4.x:** resolve deprecations and compatibility issues before changing major versions.
+3. **Migrate legacy annotations to the 3.4 annotation model:** change `@ShellComponent` to `@Component`, `@ShellMethod` to `@Command`, `@ShellOption` to `@Option`; enable registration with `@EnableCommand` or `@CommandScan`.
+4. **Run regression tests on 3.4.x:** check `help`, command names, options, default values, validation, availability, and completion.
+5. **Upgrade platform to Spring Boot 4 and Spring Shell 4:** update BOM, starter, and modules according to the new dependency model.
+6. **Migrate packages and attributes:** change annotation package to `org.springframework.shell.core.command.annotation`, `command` to `name`, `longNames`/`shortNames` to `longName`/`shortName`.
+7. **Migrate grouping and parameters:** replace class-level `@Command` with `@CommandGroup`; clearly classify named options and positional arguments.
+8. **Migrate extension points:** consolidate availability and completion onto the new APIs, update exception mappers and exit statuses if applicable.
+9. **Verify runners and dependencies:** choose interactive/non-interactive mode, JLine provider, and appropriate modules.
+10. **Run integration and smoke tests:** execute commands from a terminal, scripts, CI, and the real deployment environment.
 
-Không gộp tất cả thay đổi vào một commit lớn nếu ứng dụng có nhiều command. Chuyển theo nhóm chức năng giúp xác định nhanh command nào thay đổi hành vi và giảm rủi ro khi rollback.
+Do not bundle all changes into a single large commit if the application has many commands. Migrating by functional group helps quickly pinpoint which command changed behavior and reduces rollback risk.
 
-## 14. Kiểm thử sau khi chuyển đổi
+## 14. Testing After Migration
 
-Một bộ kiểm thử migration nên xác nhận contract trước và sau khi nâng cấp:
+A migration test suite should verify the contract before and after upgrading:
 
-| Nhóm kiểm tra | Điều cần xác nhận |
+| Test group | What to verify |
 |---|---|
-| Registration | Mọi command nghiệp vụ được phát hiện; không có command bị đăng ký hai lần. |
-| Command name | Tên chính và alias vẫn hoạt động. |
-| Help | Description, group, help text và option được hiển thị đúng. |
-| Required option | Thiếu option bắt buộc tạo lỗi như trước. |
-| Default value | Bỏ qua option vẫn cho giá trị mặc định đúng. |
-| Option alias | Short/long name được giữ hoặc có kế hoạch thay thế alias cũ. |
-| Positional argument | `@Argument` có index đúng; không làm thay đổi cú pháp named option cũ. |
-| Multi-value input | `@Arguments` nhận đủ số token theo thiết kế. |
-| Validation | Constraint vẫn được thực thi trước khi gọi service. |
-| Availability | Command bật/tắt theo trạng thái nghiệp vụ. |
-| Completion | Gợi ý đúng với từng option và tổ hợp giá trị. |
-| Exception/exit status | Message và exit code đúng cho script. |
-| Execution mode | REPL và non-interactive runner khởi động đúng theo cấu hình. |
-| Packaging | Executable JAR khởi động được trên JDK và Spring Boot mục tiêu. |
+| Registration | All business commands are discovered; no command is registered twice. |
+| Command name | Primary names and aliases still work. |
+| Help | Descriptions, groups, help text, and options display properly. |
+| Required option | Missing a required option produces an error as before. |
+| Default value | Omitting an option still yields the right default value. |
+| Option alias | Short/long names are preserved or have a replacement plan for old aliases. |
+| Positional argument | `@Argument` has the right index; does not alter old named option syntax. |
+| Multi-value input | `@Arguments` receives the expected number of tokens per design. |
+| Validation | Constraints are still enforced before calling services. |
+| Availability | Commands enable/disable based on business state. |
+| Completion | Suggestions match each option and value combination. |
+| Exception/exit status | Messages and exit codes are right for scripts. |
+| Execution mode | REPL and non-interactive runners start according to configuration. |
+| Packaging | Executable JAR starts on the target JDK and Spring Boot version. |
 
-Ngoài unit test cho từng command, hãy chạy integration test qua shell test client hoặc khởi động JAR thật rồi gọi các lệnh quan trọng. Một command có thể compile thành công nhưng không được đăng ký do thiếu component scan hoặc cấu hình enable.
+In addition to unit tests for each command, run integration tests via the shell test client or start the real JAR and invoke key commands. A command might compile cleanly yet fail to register due to missing component scanning or enable configuration.
 
-## 15. Lỗi migration thường gặp
+## 15. Common Migration Pitfalls
 
-**Chỉ đổi import nhưng giữ `key` hoặc `command`:** `@Command` của 4.x dùng `name`. Đổi cả package và thuộc tính.
+**Changing only imports while keeping `key` or `command`:** 4.x `@Command` uses `name`. Change both the package and the attribute.
 
-**Giữ `@Command` ở class:** Spring Shell 4 chỉ cho phép `@Command` trên method. Dùng `@CommandGroup` hoặc đặt tên đầy đủ trên từng method.
+**Keeping `@Command` on classes:** Spring Shell 4 only allows `@Command` on methods. Use `@CommandGroup` or set full names on each method.
 
-**Quên đổi `@ShellComponent`:** annotation legacy đã bị loại bỏ. Dùng `@Component` hoặc stereotype Spring phù hợp.
+**Forgetting to replace `@ShellComponent`:** the legacy annotation has been removed. Use `@Component` or an appropriate Spring stereotype.
 
-**Dùng `longNames`/`shortNames` trên 4.x:** đây là tên thuộc tính của `@Option` trong 3.4. 4.x dùng `longName` và `shortName` dạng đơn.
+**Using `longNames`/`shortNames` on 4.x:** those are `@Option` attribute names in 3.4. 4.x uses singular `longName` and `shortName`.
 
-**Đặt `required` sai:** `@Option` mới mặc định không bắt buộc. Nếu option cũ bắt buộc, đặt `required = true` và kiểm thử trường hợp bỏ qua option.
+**Setting `required` wrong:** the new `@Option` defaults to optional. If an old option was required, set `required = true` and test omitting the option.
 
-**Biến named option thành positional argument:** tham số legacy thường được ánh xạ theo tên option. Chỉ dùng `@Argument` khi chủ đích thay đổi cú pháp gọi command.
+**Turning named options into positional arguments:** legacy parameters were typically mapped by option name. Only use `@Argument` when intentionally changing command invocation syntax.
 
-**Quên đăng ký command trong ứng dụng không dùng Boot:** `@EnableCommand` vẫn cần thiết. Spring Boot 4 tự cấu hình scan; `@CommandScan` đã bị loại bỏ.
+**Forgetting command registration in non-Boot apps:** `@EnableCommand` is still required. Spring Boot 4 configures scanning automatically; `@CommandScan` was removed.
 
-**Dùng completion hoặc availability API cũ:** chuyển `@OptionValues` sang `CompletionProvider`, và chuyển availability vào thuộc tính `availabilityProvider` của `@Command`.
+**Using old completion or availability APIs:** migrate `@OptionValues` to `CompletionProvider`, and move availability into the `availabilityProvider` attribute of `@Command`.
 
-**Cho rằng compile thành công nghĩa là migration hoàn tất:** cần kiểm tra help, completion, runner, exit code và command thực thi trong môi trường thật.
+**Assuming successful compilation means migration is done:** you must test help, completion, runners, exit codes, and command execution in a real environment.
 
-## 16. Checklist hoàn tất migration
+## 16. Migration Completion Checklist
 
-- [ ] Ứng dụng đã nâng lên Spring Shell 3.4.x mới nhất trước khi chuyển major version.
-- [ ] Không còn `@ShellComponent`, `@ShellMethod` hoặc `@ShellOption` trong source code dành cho Spring Shell 4.
-- [ ] Các class command được Spring quản lý bằng `@Component`, `@Service` hoặc `@CommandGroup`.
-- [ ] Mọi method command dùng `@Command(name = ...)`.
-- [ ] Tham số named option dùng `@Option(longName, shortName, ...)`.
-- [ ] Positional argument chỉ dùng khi đã xác định rõ cú pháp mới.
-- [ ] Class-level prefix/group đã chuyển sang `@CommandGroup` hoặc tên command đầy đủ.
-- [ ] Registration phù hợp: Boot 4 tự scan; ứng dụng không dùng Boot có `@EnableCommand`.
-- [ ] Availability, completion, exception mapping và exit status đã chuyển API.
-- [ ] Interactive/non-interactive runner được cấu hình và kiểm thử.
-- [ ] Dependency tree không còn module cũ đã bị gộp hoặc đổi tên.
-- [ ] Test hồi quy xác nhận command name, option, help và kết quả không đổi ngoài chủ đích.
-- [ ] JAR hoặc artifact phát hành chạy được trên môi trường mục tiêu.
+- [ ] Application was upgraded to the latest Spring Shell 3.4.x before switching major versions.
+- [ ] No `@ShellComponent`, `@ShellMethod`, or `@ShellOption` remains in Spring Shell 4 source code.
+- [ ] Command classes are Spring-managed via `@Component`, `@Service`, or `@CommandGroup`.
+- [ ] All command methods use `@Command(name = ...)`.
+- [ ] Named option parameters use `@Option(longName, shortName, ...)`.
+- [ ] Positional arguments are only used where the new syntax is explicitly intended.
+- [ ] Class-level prefixes/groups migrated to `@CommandGroup` or full command names.
+- [ ] Registration is configured properly: Boot 4 auto-scans; non-Boot apps have `@EnableCommand`.
+- [ ] Availability, completion, exception mapping, and exit status APIs are migrated.
+- [ ] Interactive/non-interactive runners are configured and tested.
+- [ ] Dependency tree contains no old merged or renamed modules.
+- [ ] Regression tests confirm command names, options, help, and results have no unintended changes.
+- [ ] Executable JAR or release artifact runs on the target environment.
 
-## Kết luận
+## Conclusion
 
-Để chuyển annotation legacy sang mô hình được Spring Shell phiên bản mới hỗ trợ, hãy đi qua annotation model mới của Spring Shell 3.4 trước, sau đó mới nâng lên 4.x. Legacy `@ShellComponent`, `@ShellMethod` và `@ShellOption` được thay bằng bean Spring thông thường, `@Command` và `@Option`. Khi lên 4.x, chuyển package sang `org.springframework.shell.core.command.annotation`, đổi `command` thành `name`, đổi `longNames`/`shortNames` thành `longName`/`shortName`, và dùng `@CommandGroup` thay cho class-level `@Command`. Cuối cùng, xác nhận lại options, positional arguments, registration, availability, completion, runner và exit status bằng test hồi quy.
+To migrate legacy annotations to the model supported by newer Spring Shell versions, pass through Spring Shell 3.4's new annotation model first before upgrading to 4.x. Legacy `@ShellComponent`, `@ShellMethod`, and `@ShellOption` are replaced by standard Spring beans, `@Command`, and `@Option`. When moving to 4.x, switch the package to `org.springframework.shell.core.command.annotation`, change `command` to `name`, change `longNames`/`shortNames` to `longName`/`shortName`, and use `@CommandGroup` instead of class-level `@Command`. Finally, re-verify options, positional arguments, registration, availability, completion, runners, and exit status with regression tests.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
-- [Spring Shell 3.4 – Reading Docs: Legacy và annotation model mới](https://docs.spring.io/spring-shell/reference/3.4/basics/reading.html)
+- [Spring Shell 3.4 – Reading Docs: Legacy and new annotation model](https://docs.spring.io/spring-shell/reference/3.4/basics/reading.html)
 - [Spring Shell 3.4 API – Command annotation](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Command.html)
 - [Spring Shell 3.4 API – Option annotation](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Option.html)
 - [Spring Shell 3.4 API – EnableCommand](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/EnableCommand.html)

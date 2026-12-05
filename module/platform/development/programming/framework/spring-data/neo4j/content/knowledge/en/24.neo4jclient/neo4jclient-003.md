@@ -1,21 +1,21 @@
-# Bind nhiều tham số bằng map hoặc chuyển đổi đối tượng
+# Binding Multiple Parameters with a Map or Object Conversion
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Bind nhiều tham số Cypher cùng lúc bằng `bindAll(Map<String, Object>)`.
-- Phân biệt một Map chứa nhiều tham số với một Map được bind thành một tham số duy nhất.
-- Bind một giá trị đơn bằng `bind(value).to(name)`.
-- Chuyển một domain object thành nhiều tham số bằng `bind(object).with(Function)`.
-- Chuẩn hóa collection và object lồng nhau thành kiểu dữ liệu mà Neo4j Java Driver có thể truyền.
-- Kết hợp nhiều cách bind trong một truy vấn và nhận biết lỗi do tên tham số hoặc giá trị không hợp lệ.
+- Bind multiple Cypher parameters at once using `bindAll(Map<String, Object>)`.
+- Distinguish between a Map containing multiple parameters and a Map bound as a single parameter.
+- Bind a single value with `bind(value).to(name)`.
+- Convert a domain object into multiple parameters using `bind(object).with(Function)`.
+- Normalize collections and nested objects into data types that the Neo4j Java Driver can transmit.
+- Combine multiple binding approaches in one query and recognize errors caused by invalid parameter names or values.
 
-## 1. Vì sao cần bind tham số?
+## 1. Why Bind Parameters?
 
-`Neo4jClient` cho phép thực thi Cypher trực tiếp trong ứng dụng Spring Data Neo4j (SDN). Thay vì ghép giá trị đầu vào vào chuỗi truy vấn, hãy dùng tham số có tên trong Cypher và bind giá trị qua API fluent của client.
+`Neo4jClient` lets you execute Cypher directly in a Spring Data Neo4j (SDN) application. Instead of concatenating input values into the query string, use named parameters in Cypher and bind values via the client's fluent API.
 
-Ví dụ, truy vấn:
+For example, the query:
 
 ```cypher
 MATCH (p:Person)
@@ -24,27 +24,27 @@ WHERE p.name = $name
 RETURN p
 ```
 
-có hai tham số là `name` và `active`. Giá trị thực tế được cung cấp khi xây dựng lời gọi `Neo4jClient`.
+has two parameters: `name` and `active`. The actual values are supplied when constructing the `Neo4jClient` call.
 
-Bind tham số giúp:
+Binding parameters helps you:
 
-- Tách cấu trúc truy vấn khỏi dữ liệu đầu vào.
-- Tránh nối chuỗi giá trị vào Cypher và giảm nguy cơ Cypher injection.
-- Tái sử dụng cùng một câu truy vấn với nhiều bộ dữ liệu.
-- Truyền nhiều giá trị theo nhóm hoặc chuyển domain object thành dữ liệu phù hợp với driver.
+- Separate query structure from input data.
+- Avoid string concatenation in Cypher and reduce the risk of Cypher injection.
+- Reuse the same query with different datasets.
+- Pass multiple values as a group or convert domain objects into driver-compatible data.
 
-Trong SDN có hai client với cùng phong cách API:
+SDN provides two clients with the same API style:
 
-- `Neo4jClient`: thực thi imperative.
-- `ReactiveNeo4jClient`: thực thi reactive.
+- `Neo4jClient`: imperative execution.
+- `ReactiveNeo4jClient`: reactive execution.
 
-Hai client có cách viết tương tự nhưng là hai API riêng, không thể thay thế trực tiếp cho nhau.
+The two clients have similar syntax but are separate APIs and cannot be substituted directly for one another.
 
-## 2. Cấu trúc fluent API khi bind
+## 2. Fluent API Structure for Binding
 
-Một lời gọi cơ bản có dạng:
+A basic call looks like this:
 
-Các ví dụ dưới đây giả sử bean `Neo4jClient` đã được inject vào service hoặc component đang thực thi truy vấn.
+The examples below assume a `Neo4jClient` bean has been injected into the service or component executing the query.
 
 ```java
 client.query("MATCH (p:Person) WHERE p.name = $name RETURN p")
@@ -53,17 +53,17 @@ client.query("MATCH (p:Person) WHERE p.name = $name RETURN p")
     .all();
 ```
 
-Các bước:
+Steps:
 
-1. `query(...)` khai báo câu Cypher.
-2. `bind(value)` bắt đầu bind một giá trị.
-3. `to("name")` gắn giá trị vào tham số Cypher `$name`.
-4. `fetch()` chọn cách lấy kết quả.
-5. `all()` lấy toàn bộ record.
+1. `query(...)` declares the Cypher statement.
+2. `bind(value)` begins binding a value.
+3. `to("name")` attaches the value to the Cypher parameter `$name`.
+4. `fetch()` selects how to retrieve results.
+5. `all()` fetches all records.
 
-Tên truyền cho `to()` là `name`, không có ký tự `$`. Tên đó phải khớp với tham số `$name` trong Cypher.
+The name passed to `to()` is `name`, without the `$` prefix. That name must match the `$name` parameter in Cypher.
 
-Có thể bind nhiều giá trị riêng lẻ trong cùng chuỗi fluent:
+You can bind multiple individual values in the same fluent chain:
 
 ```java
 var people = client
@@ -79,16 +79,16 @@ var people = client
     .all();
 ```
 
-Cách này dễ đọc khi chỉ có một vài tham số. Khi số lượng tham số tăng hoặc đã có sẵn một tập dữ liệu dạng Map, `bindAll()` thường gọn hơn.
+This style is readable when there are only a few parameters. When the parameter count grows or you already have a Map of values, `bindAll()` is usually cleaner.
 
-## 3. Bind nhiều tham số bằng bindAll(Map)
+## 3. Binding Multiple Parameters with bindAll(Map)
 
-`bindAll(Map<String, Object>)` nhận một Map mà:
+`bindAll(Map<String, Object>)` accepts a Map where:
 
-- Key là tên tham số trong Cypher, không có ký tự `$`.
-- Value là giá trị tương ứng mà Neo4j Java Driver có thể chuyển đổi.
+- The key is the parameter name in Cypher, without the `$` prefix.
+- The value is the corresponding value that the Neo4j Java Driver can convert.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Map;
@@ -113,9 +113,9 @@ var people = client
     .all();
 ```
 
-Map chứa ba entry, tương ứng với ba tham số của truy vấn. Ứng dụng không cần gọi `bind().to()` riêng cho từng entry.
+The Map contains three entries, corresponding to the query's three parameters. The application does not need to call `bind().to()` separately for each entry.
 
-Có thể tạo Map trong service từ dữ liệu đầu vào:
+You can build the Map in a service from input data:
 
 ```java
 import java.util.HashMap;
@@ -139,11 +139,11 @@ var result = client
     .all();
 ```
 
-Cách này hữu ích khi request hoặc service đã chuẩn bị một bộ tham số có tên. Nên tạo Map ở nơi dễ kiểm tra, với key rõ ràng và khớp chính xác với Cypher.
+This is useful when a request or service has already prepared a set of named parameters. Construct the Map in an easily inspectable place, with clear keys that match Cypher exactly.
 
-### 3.1. Có thể kết hợp bindAll() và bind().to()
+### 3.1. Combining bindAll() and bind().to()
 
-Không bắt buộc phải chọn duy nhất một cách bind. Có thể bind một tham số quan trọng riêng, rồi dùng Map cho các tham số còn lại:
+You do not have to pick only one binding style. You can bind an important parameter individually and use a Map for the remaining parameters:
 
 ```java
 Map<String, Object> filters = Map.of(
@@ -166,13 +166,13 @@ var result = client
     .all();
 ```
 
-Ở đây, `keyword` được bind riêng, còn `active` và `limit` được bind theo Map. Không được khai báo cùng một tên tham số nhiều lần trong các thao tác bind của cùng query.
+Here, `keyword` is bound individually, while `active` and `limit` are bound via the Map. Do not declare the same parameter name multiple times across binding calls in the same query.
 
-## 4. Phân biệt Map tham số và Map được bind thành một tham số
+## 4. Distinguishing a Parameter Map from a Map Bound as a Single Parameter
 
-Hai cách sau có ý nghĩa khác nhau.
+The following two approaches have different meanings.
 
-**Cách A: Map chứa nhiều tham số riêng**
+**Approach A: Map containing multiple separate parameters**
 
 ```java
 Map<String, Object> parameters = Map.of(
@@ -188,9 +188,9 @@ client.query("""
     .bindAll(parameters);
 ```
 
-Ở đây, Map có hai key, nên client bind hai tham số `$name` và `$active`.
+Here, the Map has two keys, so the client binds two parameters: `$name` and `$active`.
 
-**Cách B: Bind toàn bộ Map thành một tham số**
+**Approach B: Binding the entire Map as a single parameter**
 
 ```java
 Map<String, Object> filters = Map.of(
@@ -207,20 +207,20 @@ client.query("""
     .bind(filters).to("filters");
 ```
 
-Ở cách này, toàn bộ Map là giá trị của một tham số tên `filters`. Cypher truy cập các key bên trong thông qua biểu thức `$filters.minAge` và `$filters.active`.
+In this approach, the entire Map is the value of a single parameter named `filters`. Cypher accesses the inner keys via the expressions `$filters.minAge` and `$filters.active`.
 
-| Cách gọi | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `bindAll(parameters)` | Mỗi entry trở thành một tham số Cypher riêng |
-| `bind(filters).to("filters")` | Cả Map là giá trị của một tham số `$filters` |
+| `bindAll(parameters)` | Each entry becomes a separate Cypher parameter |
+| `bind(filters).to("filters")` | The entire Map is the value of a single `$filters` parameter |
 
-Đây là khác biệt quan trọng khi thiết kế query nhận một nhóm filter hoặc một cấu trúc dữ liệu có tên.
+This distinction is important when designing queries that take a group of filters or a named data structure.
 
-## 5. Khi nào cần chuyển domain object thành tham số?
+## 5. When Do You Need to Convert a Domain Object into Parameters?
 
-Các kiểu dữ liệu đơn giản mà Neo4j Java Driver hỗ trợ có thể được bind trực tiếp. Tuy nhiên, một domain object tùy chỉnh thường không thể được gửi nguyên trạng như một giá trị Bolt.
+Simple data types supported by the Neo4j Java Driver can be bound directly. However, a custom domain object usually cannot be sent as-is as a Bolt value.
 
-Ví dụ, ứng dụng có object `Director` gồm tên đạo diễn và danh sách các object `Movie`:
+For example, suppose the application has a `Director` object containing a director's name and a list of `Movie` objects:
 
 ```java
 import java.util.ArrayList;
@@ -260,28 +260,28 @@ class Movie {
 }
 ```
 
-Câu Cypher cần hai tham số:
+The Cypher statement needs two parameters:
 
-- `$name`: tên đạo diễn.
-- `$movies`: danh sách tiêu đề phim dạng chuỗi.
+- `$name`: the director's name.
+- `$movies`: a list of movie titles as strings.
 
-Domain object lại có cấu trúc khác: `movies` là `List<Movie>`, không phải `List<String>`. Cần chuyển đổi object trước khi bind.
+The domain object has a different structure: `movies` is a `List<Movie>`, not a `List<String>`. The object must be converted before binding.
 
-## 6. Dùng bind(object).with(Function) để chuyển đổi đối tượng
+## 6. Using bind(object).with(Function) to Convert Objects
 
-API `bind(value).with(binder)` cho phép cung cấp một hàm chuyển đổi:
+The `bind(value).with(binder)` API lets you supply a conversion function:
 
 ```java
 .bind(director).with(value -> {
     Map<String, Object> parameters = new HashMap<>();
-    // Chuyển object thành các named parameters
+    // Convert the object into named parameters
     return parameters;
 })
 ```
 
-Hàm binder nhận domain object và trả về `Map<String, Object>`. Mỗi key trong Map tương ứng với một tham số Cypher; mỗi value phải là kiểu mà driver có thể chuyển đổi.
+The binder function takes the domain object and returns a `Map<String, Object>`. Each key in the Map corresponds to a Cypher parameter; each value must be a type that the driver can convert.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 import java.util.HashMap;
@@ -309,7 +309,7 @@ public final class DirectorParameters {
 }
 ```
 
-Sử dụng trong `Neo4jClient`:
+Usage in `Neo4jClient`:
 
 ```java
 import java.util.List;
@@ -336,28 +336,28 @@ ResultSummary summary = client
     .run();
 ```
 
-Hàm `toParameters()` chuyển object thành Map có hai entry:
+The `toParameters()` function converts the object into a Map with two entries:
 
 ```text
 name   -> "Joseph Kosinski"
 movies -> ["Tron Legacy", "Top Gun: Maverick"]
 ```
 
-Sau chuyển đổi, các giá trị đều là kiểu dữ liệu đơn giản mà driver hiểu được. Cypher dùng chúng để tạo hoặc tìm node và relationship.
+After conversion, the values are simple data types that the driver understands. Cypher uses them to create or match nodes and relationships.
 
-### 6.1. Binder phải cung cấp đủ tham số cho truy vấn
+### 6.1. The Binder Must Supply All Required Parameters for the Query
 
-Nếu câu Cypher dùng `$name` và `$movies`, binder cần trả về cả hai key. Nếu thiếu một key, driver sẽ báo lỗi khi thực thi do tham số cần thiết chưa được cung cấp.
+If the Cypher query uses `$name` and `$movies`, the binder must return both keys. If a key is missing, the driver will throw an error at execution time because a required parameter was not provided.
 
-Nên đặt việc chuyển đổi trong một hàm riêng thay vì viết lambda dài ngay trong chuỗi fluent. Hàm riêng có thể được kiểm tra độc lập và tái sử dụng trong nhiều truy vấn.
+Place the conversion in a separate function rather than writing a long lambda inline in the fluent chain. A dedicated function can be unit-tested independently and reused across multiple queries.
 
-Có thể dùng binder cho nhiều loại object khác nhau. Ví dụ, object `OrderRequest` có thể chuyển thành `orderId`, `customerCode`, `itemCodes` và `requestedAt`. Chỉ cần bảo đảm các key trả về khớp với named parameters trong Cypher.
+Binders can be used for many kinds of objects. For instance, an `OrderRequest` object can be converted into `orderId`, `customerCode`, `itemCodes`, and `requestedAt`. Simply ensure the returned keys match the named parameters in Cypher.
 
-## 7. Kết hợp nhiều nguồn dữ liệu tham số
+## 7. Combining Multiple Parameter Data Sources
 
-Một truy vấn có thể nhận tham số từ nhiều nguồn: một giá trị đơn, một Map filter và một domain object.
+A query can receive parameters from multiple sources: a single value, a filter Map, and a domain object.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Map;
@@ -398,28 +398,28 @@ var result = client
     .all();
 ```
 
-Trong ví dụ, binder của `DepartmentFilter` trả về key `departmentCode`. Map `options` cung cấp `active` và `limit`; giá trị đơn cung cấp `keyword`.
+In this example, the binder for `DepartmentFilter` returns the key `departmentCode`. The `options` Map provides `active` and `limit`; the single value provides `keyword`.
 
-Không nên để hai nguồn cùng trả về một key. Nếu một tham số được bind nhiều lần, client ngăn việc sử dụng tên đó hai lần. Hãy phân chia trách nhiệm giữa các nguồn dữ liệu ngay từ đầu.
+Do not let two sources return the same key. If a parameter is bound more than once, the client prevents using that name twice. Partition responsibilities across parameter sources from the start.
 
-## 8. Giá trị nào có thể truyền cho Neo4j Java Driver?
+## 8. Which Values Can Be Passed to the Neo4j Java Driver?
 
-Neo4j Java Driver chỉ nhận các kiểu giá trị mà nó biết cách chuyển đổi thành kiểu dữ liệu Bolt. Các kiểu đơn giản như chuỗi, số, boolean, giá trị thời gian được hỗ trợ và collection phù hợp có thể được bind trực tiếp. Domain class tùy chỉnh cần được chuyển thành cấu trúc dữ liệu được driver hỗ trợ.
+The Neo4j Java Driver only accepts value types that it knows how to convert into Bolt data types. Simple types such as strings, numbers, booleans, supported temporal values, and compatible collections can be bound directly. Custom domain classes must be converted into driver-supported data structures.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Dùng `String`, kiểu số, `Boolean` và các kiểu temporal được driver hỗ trợ cho giá trị đơn.
-- Dùng List hoặc Map có cấu trúc giá trị phù hợp với driver.
-- Chuyển `List<Movie>` thành `List<String>` nếu truy vấn chỉ cần tiêu đề phim.
-- Không giả định driver tự đọc getter hoặc serialize POJO tùy chỉnh.
-- Không truyền trực tiếp object graph chứa entity, relationship hoặc object không được driver hỗ trợ.
-- Kiểm tra cách xử lý null trước khi đưa vào Map; một số factory như `Map.of()` không cho phép value null.
+- Use `String`, numeric types, `Boolean`, and driver-supported temporal types for scalar values.
+- Use Lists or Maps whose value structures are compatible with the driver.
+- Convert `List<Movie>` into `List<String>` if the query only needs movie titles.
+- Do not assume the driver automatically reads getters or serializes custom POJOs.
+- Do not directly pass object graphs containing entities, relationships, or unsupported objects.
+- Check null handling before putting values into a Map; some factories such as `Map.of()` do not allow null values.
 
-Nếu cần truyền một node hoặc relationship đã tồn tại, hãy truyền định danh hoặc property cần thiết rồi tìm node trong Cypher. Không coi một Java entity là giá trị tham số có thể bind trực tiếp thành node Neo4j.
+If you need to pass an existing node or relationship, pass its identifier or required properties and look up the node in Cypher. Do not treat a Java entity as a parameter value that can be bound directly as a Neo4j node.
 
-## 9. Bind tham số và kết quả trả về là hai việc khác nhau
+## 9. Parameter Binding and Result Reading Are Two Separate Concerns
 
-Việc bind dữ liệu đầu vào không quyết định cách ứng dụng đọc kết quả. Sau khi bind, client vẫn cần chọn cách lấy record:
+How input data is bound does not determine how the application reads results. After binding, the client still needs to select how to fetch records:
 
 ```java
 import java.util.Collection;
@@ -436,13 +436,13 @@ Collection<Map<String, Object>> records = client
     .all();
 ```
 
-Ở đây:
+Here:
 
-- `bindAll()` truyền dữ liệu đầu vào.
-- `fetch().all()` lấy các record.
-- Mỗi record được biểu diễn thành Map có key là alias trong `RETURN`, ví dụ `name` và `age`.
+- `bindAll()` passes the input data.
+- `fetch().all()` retrieves the records.
+- Each record is represented as a Map whose keys are the aliases in `RETURN`, such as `name` and `age`.
 
-Nếu muốn ánh xạ record thành DTO, có thể dùng `fetchAs()` và `mappedBy()`:
+If you want to map records into a DTO, you can use `fetchAs()` and `mappedBy()`:
 
 ```java
 import java.util.Collection;
@@ -472,20 +472,20 @@ Collection<PersonSummary> summaries = client
     .all();
 ```
 
-`mappedBy()` là hàm chuyển record trả về thành object Java. Nó khác với `bind(object).with(...)`, vốn chuyển object Java thành các tham số đầu vào.
+`mappedBy()` is a function that converts a returned record into a Java object. It differs from `bind(object).with(...)`, which converts a Java object into input parameters.
 
-## 10. Lưu ý về kiểm tra tên tham số và lỗi binding
+## 10. Notes on Parameter Name Validation and Binding Errors
 
-Neo4jClient hỗ trợ bind named parameters, nhưng không thay thế hoàn toàn việc kiểm tra tham số của driver.
+Neo4jClient supports binding named parameters, but it does not completely replace the driver's parameter validation.
 
-- Client ngăn việc bind cùng một tên tham số hai lần trong một query.
-- Việc thiếu tham số hoặc truyền thừa tham số được giao cho driver kiểm tra khi thực thi.
-- Key trong Map phải khớp với tên tham số Cypher.
-- Giá trị trong Map phải có kiểu driver hỗ trợ.
-- Không đưa ký tự `$` vào key của Map hoặc tên truyền cho `to()`.
-- Không nối trực tiếp dữ liệu đầu vào vào câu Cypher.
+- The client prevents binding the same parameter name twice within one query.
+- Missing or extra parameters are checked by the driver at execution time.
+- Keys in the Map must match the Cypher parameter names.
+- Values in the Map must be driver-supported types.
+- Do not include the `$` character in Map keys or in the name passed to `to()`.
+- Do not concatenate input data directly into the Cypher statement.
 
-Ví dụ lỗi tên:
+Example of a naming mismatch:
 
 ```java
 Map<String, Object> parameters = Map.of(
@@ -493,19 +493,19 @@ Map<String, Object> parameters = Map.of(
 );
 ```
 
-Trong khi Cypher sử dụng:
+While Cypher uses:
 
 ```cypher
 WHERE d.code = $departmentCode
 ```
 
-Hai tên không khớp nhau, nên tham số `$departmentCode` vẫn chưa được bind. Hãy thống nhất quy tắc đặt tên camelCase hoặc snake_case trong toàn bộ truy vấn và binder.
+The two names do not match, so `$departmentCode` remains unbound. Standardize on camelCase or snake_case across all queries and binders.
 
-Ngoài ra, tên label, relationship type và property không phải giá trị tham số thông thường. Nếu cần thay đổi cấu trúc truy vấn theo lựa chọn người dùng, hãy dùng danh sách cho phép (allowlist) và xây dựng phần cấu trúc Cypher từ lựa chọn đã xác thực.
+Furthermore, label names, relationship types, and property keys are not regular parameter values. If you need to vary query structure based on user selection, use an allowlist and construct the structural Cypher parts from validated choices.
 
-## 11. Imperative và reactive binding
+## 11. Imperative and Reactive Binding
 
-Hai client có cách bind tương tự:
+Both clients have similar binding syntax:
 
 ```java
 imperativeClient
@@ -523,69 +523,69 @@ reactiveClient
     .all();
 ```
 
-Nhưng kết quả và thời điểm thực thi khác nhau:
+However, their return types and execution timing differ:
 
-| Client | Kết quả `fetch().all()` | Thời điểm truy vấn |
+| Client | `fetch().all()` return type | Query execution time |
 | --- | --- | --- |
-| `Neo4jClient` | Collection | Thực thi khi gọi terminal operation |
-| `ReactiveNeo4jClient` | `Flux` | Thực thi khi publisher được subscribe |
+| `Neo4jClient` | Collection | Executes when the terminal operation is called |
+| `ReactiveNeo4jClient` | `Flux` | Executes when the publisher is subscribed to |
 
-Với reactive client, chỉ tạo publisher chưa có nghĩa truy vấn đã chạy. Publisher cần được nối vào reactive pipeline và được subscribe bởi framework hoặc subscriber. Không nên gọi `block()` tùy tiện trong luồng reactive chỉ để lấy kết quả đồng bộ.
+With the reactive client, merely creating a publisher does not mean the query has run. The publisher must be wired into a reactive pipeline and subscribed to by the framework or a subscriber. Do not call `block()` casually in a reactive flow just to get synchronous results.
 
-Binder function cũng cần tránh side effect. Hãy xem nó như hàm chuyển đổi dữ liệu đầu vào thành Map tham số, không phải nơi thực hiện thao tác ghi hoặc gọi dịch vụ bên ngoài.
+Binder functions should also avoid side effects. Treat them as pure conversion functions from input data to a parameter Map, not a place to perform writes or external service calls.
 
-## 12. Quy trình thiết kế binding dễ bảo trì
+## 12. Workflow for Designing Maintainable Bindings
 
-Khi xây dựng một custom query, có thể thực hiện theo trình tự:
+When building a custom query, you can follow these steps:
 
-1. Liệt kê tất cả named parameters trong Cypher.
-2. Xác định tham số nào là giá trị đơn, tham số nào phù hợp để gom vào Map.
-3. Xác định domain object nào cần chuyển thành nhiều tham số.
-4. Viết binder function để chuyển object thành Map có key khớp truy vấn.
-5. Kiểm tra tất cả value có kiểu driver hỗ trợ.
-6. Tránh bind trùng tên giữa các nguồn.
-7. Chọn `fetch().one()`, `first()`, `all()` hoặc `run()` theo mục đích.
-8. Nếu dùng reactive client, bảo đảm publisher được subscribe trong pipeline.
+1. List all named parameters in the Cypher query.
+2. Identify which parameters are scalar values and which fit well grouped in a Map.
+3. Identify which domain objects need to be converted into multiple parameters.
+4. Write a binder function to convert each object into a Map with keys matching the query.
+5. Verify that all values have driver-supported types.
+6. Avoid binding duplicate parameter names across sources.
+7. Choose `fetch().one()`, `first()`, `all()`, or `run()` according to your goal.
+8. If using the reactive client, ensure the publisher is subscribed to in the pipeline.
 
-Với truy vấn có nhiều tham số, nên tạo một hằng số hoặc tài liệu ngắn ghi lại hợp đồng tham số. Điều này giúp người bảo trì biết truy vấn cần những key nào và binder nào chịu trách nhiệm cung cấp chúng.
+For queries with many parameters, create a constant or short comment documenting the parameter contract. This helps maintainers know which keys the query expects and which binder is responsible for providing them.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Dùng `bindAll()` nhưng query vẫn thiếu tham số | Key trong Map không khớp tên `$parameter` | So sánh từng key và tên trong Cypher |
-| Nghĩ `bindAll(map)` bind Map thành một tham số | Nhầm Map tham số với giá trị Map | Dùng `bind(map).to("name")` nếu muốn một tham số Map |
-| Bind trực tiếp POJO tùy chỉnh | Driver không biết chuyển đổi object đó | Dùng `bind(object).with(...)` |
-| Binder chỉ trả một phần key cần thiết | Query tham chiếu tham số chưa được cung cấp | Đảm bảo binder trả đủ named parameters |
-| Dùng cùng key trong bind riêng và bindAll | Tên tham số bị bind lặp | Phân chia nguồn tham số không trùng |
-| Đưa `List<Movie>` trực tiếp vào query | Phần tử là POJO tùy chỉnh | Chuyển thành `List<String>` hoặc kiểu driver hỗ trợ |
-| Nối giá trị đầu vào vào Cypher | Query khó an toàn và khó tái sử dụng | Dùng named parameters |
-| Tạo reactive publisher nhưng không subscribe | Truy vấn chưa được thực thi | Nối publisher vào pipeline được subscribe |
-| Dùng `Map.of()` với value null | Factory không cho phép null | Dùng Map có thể thay đổi và xác định chính sách null |
+| Using `bindAll()` yet the query still lacks parameters | Keys in the Map do not match `$parameter` names | Compare each key against the names in Cypher |
+| Thinking `bindAll(map)` binds a Map as one parameter | Confusing a parameter Map with a Map value | Use `bind(map).to("name")` if you want a single Map parameter |
+| Binding a custom POJO directly | The driver does not know how to convert that object | Use `bind(object).with(...)` |
+| Binder only returns a subset of required keys | Query references parameters that were not supplied | Ensure the binder returns all required named parameters |
+| Using the same key in individual bind and `bindAll` | Parameter name bound multiple times | Partition parameter sources without overlap |
+| Passing `List<Movie>` directly into the query | Elements are custom POJOs | Convert to `List<String>` or another driver-supported type |
+| Concatenating input values into Cypher | Query is unsafe and hard to reuse | Use named parameters |
+| Creating a reactive publisher without subscribing | The query is never executed | Connect the publisher to a subscribed pipeline |
+| Using `Map.of()` with null values | The factory forbids nulls | Use a mutable Map and define a clear null policy |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `bindAll(Map<String, Object>)` diễn giải key và value trong Map như thế nào?
-2. Khác biệt giữa `bindAll(map)` và `bind(map).to("filters")` là gì?
-3. Khi nào nên dùng `bind(value).to(name)`?
-4. Vì sao POJO tùy chỉnh thường cần `bind(object).with(Function)`?
-5. Binder function phải trả về kiểu dữ liệu nào?
-6. Nếu query dùng `$name` và `$movies`, binder cần trả về những key nào?
-7. Vì sao nên chuyển `List<Movie>` thành `List<String>` khi Cypher chỉ cần tiêu đề phim?
-8. Client xử lý thế nào khi một tên tham số bị bind hai lần?
-9. Ai kiểm tra trường hợp thiếu hoặc thừa named parameters?
-10. Khác biệt giữa `bind(object).with(...)` và `fetchAs().mappedBy(...)` là gì?
-11. Khi nào reactive query thực sự được thực thi?
+1. How does `bindAll(Map<String, Object>)` interpret keys and values in the Map?
+2. What is the difference between `bindAll(map)` and `bind(map).to("filters")`?
+3. When should you use `bind(value).to(name)`?
+4. Why do custom POJOs usually require `bind(object).with(Function)`?
+5. What data type must a binder function return?
+6. If a query uses `$name` and `$movies`, which keys must the binder return?
+7. Why should you convert `List<Movie>` to `List<String>` when Cypher only needs movie titles?
+8. How does the client handle a parameter name bound twice?
+9. Who validates missing or extra named parameters?
+10. What is the difference between `bind(object).with(...)` and `fetchAs().mappedBy(...)`?
+11. When is a reactive query actually executed?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Neo4jClient.BindSpec API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jClient.BindSpec.html)
 - [Neo4jClient.OngoingBindSpec API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jClient.OngoingBindSpec.html)
 - [Neo4j Java Driver – Values and types](https://neo4j.com/docs/java-manual/current/data-types/)
 
-## Kết luận
+## Conclusion
 
-`bindAll(Map<String, Object>)` giúp bind nhiều named parameters từ một Map; mỗi key tương ứng với một tên tham số trong Cypher. Nếu Map cần được truyền như một giá trị duy nhất, hãy dùng `bind(map).to(name)`. Với một domain object có cấu trúc riêng, `bind(object).with(Function)` cho phép chuyển object thành Map tham số phù hợp với Neo4j Java Driver.
+`bindAll(Map<String, Object>)` lets you bind multiple named parameters from a Map, where each key corresponds to a parameter name in Cypher. If a Map needs to be passed as a single value, use `bind(map).to(name)`. For a custom-structured domain object, `bind(object).with(Function)` converts the object into a parameter Map compatible with the Neo4j Java Driver.
 
-Hãy thiết kế hợp đồng tham số rõ ràng, dùng key khớp với Cypher, chuyển các object và collection thành kiểu dữ liệu driver hỗ trợ, đồng thời tránh bind trùng tên. Khi tách bạch binding đầu vào với mapping kết quả, các custom query qua Neo4jClient sẽ dễ đọc, dễ kiểm tra và dễ tái sử dụng hơn.
+Design clear parameter contracts, use keys that match Cypher, convert objects and collections into driver-supported types, and avoid binding duplicate names. Separating input binding from result mapping makes custom `Neo4jClient` queries easier to read, test, and reuse.

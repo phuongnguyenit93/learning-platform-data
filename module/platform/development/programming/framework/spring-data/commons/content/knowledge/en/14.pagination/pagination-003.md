@@ -1,60 +1,60 @@
-# Page, Slice và chi phí biết tổng số kết quả
+# Page, Slice, and the Cost of Knowing Total Results
 
-## 1. Không phải giao diện nào cũng cần biết tổng
+## 1. Not Every Interface Needs to Know the Total
 
-Một màn hình tìm kiếm có thể cần hiển thị “trang 2 trên 15”, tổng số đơn hàng và nút chuyển đến trang cuối. Một bảng tin chỉ cần trả thêm một nhóm bài viết khi người dùng bấm “Xem thêm”. Hai giao diện cùng lấy dữ liệu có giới hạn nhưng yêu cầu metadata khác nhau.
+A search screen may need to display "page 2 of 15", the total number of orders, and a button to jump to the last page. A feed only needs to return another batch of posts when the user clicks "Load more". Both interfaces fetch bounded data, yet they require different metadata.
 
-Spring Data Commons cung cấp `Page<T>` và `Slice<T>` để diễn đạt sự khác biệt đó:
+Spring Data Commons provides `Page<T>` and `Slice<T>` to express that distinction:
 
-- `Page<T>` cung cấp nội dung trang cùng thông tin tổng số phần tử và tổng số trang.
-- `Slice<T>` cung cấp một phần dữ liệu cùng thông tin điều hướng, đặc biệt là còn phần tiếp theo hay không, mà không yêu cầu biết tổng.
+- `Page<T>` provides page content along with total element count and total page count information.
+- `Slice<T>` provides a slice of data along with navigation information, specifically whether a next slice exists, without requiring a total count.
 
-Biết tổng là một yêu cầu dữ liệu bổ sung. Nó có thể đòi hỏi một truy vấn đếm hoặc công việc tương đương trên kho dữ liệu. Nếu người gọi không sử dụng tổng, chọn kiểu kết quả yêu cầu tổng có thể tạo ra công việc không cần thiết.
+Knowing the total is an additional data requirement. It may require a count query or equivalent work on the data store. If the caller does not use the total, choosing a return type that requires the total can create unnecessary work.
 
-Ngược lại, bỏ tổng khi giao diện vẫn cần tổng không phải tối ưu cùng chức năng. Trước hết cần xác định hợp đồng người gọi thực sự cần.
+Conversely, dropping the total when the interface still needs it is not an optimization of the same functionality. First, identify the contract the caller actually needs.
 
-Trong phạm vi Spring Data Commons, đây là các abstraction chung. Việc áp dụng phân trang, cách đếm và hỗ trợ kiểu trả về phụ thuộc mô-đun kho dữ liệu. Các ví dụ JPA trong bài được ghi rõ phạm vi, không phải query dùng nguyên trạng cho mọi loại repository.
+Within the scope of Spring Data Commons, these are general abstractions. How pagination is applied, how counting works, and which return types are supported depend on the data store module. The JPA examples in this lesson have their scope explicitly noted and are not queries usable as-is for every repository type.
 
-## 2. Page mở rộng Slice nhưng có thêm trách nhiệm
+## 2. Page Extends Slice but Carries Additional Responsibility
 
-Về quan hệ kiểu, `Page<T>` mở rộng `Slice<T>`. Vì vậy, một Page cũng cung cấp các thao tác mà người gọi thường dùng ở Slice.
+In terms of type hierarchy, `Page<T>` extends `Slice<T>`. Therefore, a `Page` also provides the operations callers commonly use on `Slice`.
 
-| Thông tin hoặc thao tác | Slice | Page |
+| Information or operation | Slice | Page |
 | --- | --- | --- |
-| `getContent()` | Danh sách phần tử của lát dữ liệu | Danh sách phần tử của trang |
-| `getNumber()` | Số trang/lát theo yêu cầu phân trang | Có |
-| `getSize()` | Kích thước yêu cầu | Có |
-| `getNumberOfElements()` | Số phần tử thực tế trong kết quả hiện tại | Có |
-| `hasNext()` | Có còn phần tiếp theo không | Có |
-| `hasPrevious()` | Thông tin còn phần trước theo vị trí phân trang | Có |
-| `getTotalElements()` | Không thuộc hợp đồng | Tổng số phần tử phù hợp |
-| `getTotalPages()` | Không thuộc hợp đồng | Tổng số trang theo thông tin tổng |
+| `getContent()` | List of elements in the data slice | List of elements in the page |
+| `getNumber()` | Page/slice number per pagination request | Yes |
+| `getSize()` | Requested size | Yes |
+| `getNumberOfElements()` | Actual number of elements in the current result | Yes |
+| `hasNext()` | Whether there is a next slice | Yes |
+| `hasPrevious()` | Information on whether there is a previous slice by pagination position | Yes |
+| `getTotalElements()` | Not part of the contract | Total number of matching elements |
+| `getTotalPages()` | Not part of the contract | Total number of pages based on total info |
 
-Điều cần phân biệt:
+Distinctions to keep clear:
 
-- `getSize()` không nhất thiết bằng số phần tử thực tế nhận được.
-- `getNumberOfElements()` không phải tổng số bản ghi phù hợp truy vấn.
-- `getContent().size()` cũng chỉ phản ánh nội dung hiện tại.
-- `hasNext()` trả lời về khả năng đi tiếp, không trả tổng số trang còn lại.
+- `getSize()` does not necessarily equal the actual number of elements received.
+- `getNumberOfElements()` is not the total number of records matching the query.
+- `getContent().size()` also reflects only the current content.
+- `hasNext()` answers whether you can continue forward, not the total number of remaining pages.
 
-Ví dụ yêu cầu size 20 nhưng trang cuối chỉ có 7 phần tử: size vẫn là kích thước yêu cầu, còn số phần tử thực tế là 7.
+For example, requesting size 20 when the last page only has 7 elements: size remains the requested size, while the actual number of elements is 7.
 
-### 2.1. Đổi kiểu biến không đổi cách query đã chạy
+### 2.1. Changing the Variable Type Does Not Change How the Query Ran
 
-Nếu repository trả Page, đoạn sau không làm mất chi phí tính tổng:
+If the repository returns `Page`, the following snippet does not eliminate the cost of computing the total:
 
 ```java
 Slice<PurchaseOrder> result = repository.findPageByCustomerIdAndStatus(
         customerId, status, pageable);
 ```
 
-Đối tượng được nhìn qua kiểu Slice nhưng query method vẫn có hợp đồng trả Page. Tương tự, lấy `page.getContent()` rồi bỏ qua total trong controller không chứng minh truy vấn đếm chưa được thực hiện.
+The object is viewed through the `Slice` type, yet the query method still has a contract returning `Page`. Similarly, calling `page.getContent()` and ignoring total in the controller does not prove the count query was not executed.
 
-Muốn thay đổi chiến lược lấy dữ liệu, cần chọn query method hoặc implementation có hợp đồng phù hợp, không chỉ đổi kiểu biến ở phía gọi.
+To change the data retrieval strategy, choose a query method or implementation with the appropriate contract, rather than merely changing the variable type at the call site.
 
-## 3. Pageable xác định phần dữ liệu cần lấy
+## 3. Pageable Specifies Which Slice of Data to Fetch
 
-Một yêu cầu phân trang thường được tạo như sau:
+A pagination request is typically created as follows:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -69,144 +69,144 @@ Pageable pageable = PageRequest.of(
                 Sort.Order.desc("id")));
 ```
 
-Trong mô hình này:
+In this model:
 
-- Số trang bắt đầu từ 0.
-- Size 20 nghĩa là yêu cầu tối đa 20 phần tử nội dung cho một trang hoặc lát.
-- Sort biểu đạt thứ tự cần dùng khi xác định phần dữ liệu.
+- Page numbers start at 0.
+- Size 20 means requesting at most 20 content elements for one page or slice.
+- Sort expresses the ordering to use when determining the data slice.
 
-Với phân trang offset thông thường, offset được tính từ số trang và kích thước trang. Ví dụ trang 3, size 20 có offset 60.
+With standard offset pagination, the offset is computed from the page number and page size. For example, page 3 with size 20 has offset 60.
 
-`Pageable` không tự quyết định người gọi cần tổng hay không. Cùng một yêu cầu Pageable có thể được dùng cho query method trả Page hoặc Slice, nếu mô-đun hỗ trợ.
+`Pageable` does not decide on its own whether the caller needs a total. The same `Pageable` request can be used for a query method returning `Page` or `Slice`, if supported by the module.
 
-Thứ tự cần đủ rõ để phân trang. Nếu nhiều đơn hàng có cùng `createdAt`, khóa phụ `id` giúp phân xử các giá trị bằng nhau. Tuy nhiên, thứ tự xác định trên cùng dữ liệu không tự bảo đảm dữ liệu không đổi giữa hai request.
+The ordering must be unambiguous enough for pagination. If multiple orders share the same `createdAt`, the secondary key `id` breaks ties among equal values. However, a deterministic ordering on unchanged data does not guarantee that data will not change between two requests.
 
-## 4. Page lấy thông tin tổng như thế nào?
+## 4. How Does Page Obtain Total Information?
 
-### 4.1. Query dữ liệu và query đếm
+### 4.1. Data Query and Count Query
 
-Một cách thực thi Page phổ biến trong repository quan hệ gồm:
+A common `Page` execution approach in relational repositories consists of:
 
 ```text
-Query dữ liệu: lấy phần kết quả tại offset và limit được yêu cầu.
-Query đếm: xác định tổng số phần tử phù hợp cùng điều kiện.
+Data query: fetches the result slice at the requested offset and limit.
+Count query: determines the total number of elements matching the same criteria.
 ```
 
-Ví dụ ý tưởng SQL, không cố định cú pháp cho mọi hệ quản trị:
+Conceptual SQL example, without fixing syntax for every database engine:
 
 ```sql
--- Nội dung trang
+-- Page content
 select ...
 from purchase_orders
 where customer_id = :customerId
   and status = :status
 order by created_at desc, id desc
--- áp dụng offset và limit theo hệ quản trị
+-- apply offset and limit per database engine
 
--- Tổng số phần tử phù hợp
+-- Total number of matching elements
 select count(*)
 from purchase_orders
 where customer_id = :customerId
   and status = :status
 ```
 
-Query đếm không chỉ đếm số hàng vừa lấy trong trang. Nếu có 12.500 đơn phù hợp và trang trả 20 đơn, total phải phản ánh 12.500 theo hợp đồng và điều kiện truy vấn, không phải 20.
+The count query does not just count the rows fetched in the current page. If 12,500 orders match and the page returns 20 orders, the total must reflect 12,500 according to the query contract and conditions, not 20.
 
-Giới hạn nội dung trang không tự làm cho việc tính tổng chỉ cần xét cùng 20 hàng đó.
+Limiting the page content does not make the total calculation only consider those same 20 rows.
 
-### 4.2. Không phải mỗi Page luôn chạy đúng hai query
+### 4.2. Not Every Page Always Runs Exactly Two Queries
 
-Một số cách thực thi có thể suy ra tổng từ số phần tử và vị trí trang trong những trường hợp đủ điều kiện, chẳng hạn đã có bằng chứng về phần cuối của kết quả. Khi đó truy vấn đếm riêng có thể được bỏ qua.
+Some execution paths can infer the total from the number of elements and page position in qualifying cases, such as when there is already evidence of the end of the result set. In such cases, a separate count query can be skipped.
 
-Cơ chế cụ thể phụ thuộc mô-đun, phiên bản và dạng query. Vì vậy, hai phát biểu sau đều không nên được dùng như quy tắc tuyệt đối:
+The exact mechanism depends on the module, version, and query form. Therefore, neither of the following statements should be treated as an absolute rule:
 
-- “Trả Page luôn chạy đúng hai câu SQL.”
-- “Trả Page không cần count vì trang hiện tại đã có dữ liệu.”
+- "Returning Page always executes exactly two SQL statements."
+- "Returning Page does not need count because the current page already has data."
 
-Hợp đồng cần biết tổng vẫn tồn tại. Framework chỉ có thể tránh một bước nếu có cơ sở khác để xác định thông tin ấy. Cần quan sát đường thực thi thực tế nếu số query hoặc chi phí là điều đang tối ưu.
+The contract requiring total information still holds. The framework can only skip a step if it has another basis to determine that information. Observe the actual execution path if query count or cost is what you are optimizing.
 
-### 4.3. Total là một phần kết quả, không phải phép đo miễn phí
+### 4.3. Total Is Part of the Result, Not a Free Measurement
 
-Với một bộ lọc nhỏ được hỗ trợ tốt bởi index, count có thể tương đối rẻ. Với join, điều kiện phức tạp, nhiều dữ liệu hoặc tổng hợp, công việc đếm có thể đáng kể.
+With a small filter well supported by indexes, a count may be relatively cheap. With joins, complex predicates, large datasets, or aggregations, the counting work can be significant.
 
-Không nên kết luận mọi count đều quét toàn bộ bảng hoặc luôn chậm hơn query dữ liệu. Cũng không nên mặc định count rẻ chỉ vì không cần tải entity.
+Do not conclude that every count scans the entire table or is always slower than the data query. Nor should you assume count is cheap merely because entities do not need to be loaded.
 
-## 5. Slice xác định còn dữ liệu bằng cách đọc thêm
+## 5. Slice Determines Remaining Data by Reading Ahead
 
-Một cách thực thi Slice phổ biến là yêu cầu tối đa `size + 1` phần tử từ vị trí hiện tại. Phần tử đọc thêm được dùng để xác định `hasNext`, sau đó không xuất hiện trong nội dung trả về.
+A common `Slice` execution pattern is requesting at most `size + 1` elements from the current position. The extra element read is used to determine `hasNext`, and is then omitted from the returned content.
 
-Ví dụ size bằng 3:
+Example with size 3:
 
 ```text
-Đọc tối đa 4 phần tử.
-Nếu nhận 4: trả 3 phần tử đầu và hasNext = true.
-Nếu nhận từ 0 đến 3: trả toàn bộ phần đã nhận và hasNext = false.
+Read at most 4 elements.
+If 4 are received: return the first 3 elements and hasNext = true.
+If 0 to 3 are received: return all received elements and hasNext = false.
 ```
 
-Đây là mẫu thực thi phổ biến, không phải cam kết mọi mô-đun phải có cùng câu query nội bộ. Hợp đồng quan trọng là metadata đi tiếp phải phản ánh cách lấy dữ liệu đúng.
+This is a common execution pattern, not a guarantee that every module uses the exact same internal query. The key contract is that continuation metadata reflects an accurate retrieval strategy.
 
-### 5.1. Minh họa với 7 phần tử
+### 5.1. Illustration with 7 Elements
 
-Giả sử kết quả đã có thứ tự rõ ràng gồm các id từ 101 đến 107, size bằng 3:
+Suppose a clearly ordered result set consists of ids 101 through 107, with size 3:
 
-| Lát | Offset | Dữ liệu có thể đọc để quyết định | Nội dung trả | hasNext |
+| Slice | Offset | Data potentially read to decide | Returned content | hasNext |
 | --- | --- | --- | --- | --- |
 | 0 | 0 | 101, 102, 103, 104 | 101, 102, 103 | true |
 | 1 | 3 | 104, 105, 106, 107 | 104, 105, 106 | true |
 | 2 | 6 | 107 | 107 | false |
 
-Lát 0 có thể biết còn ít nhất một phần tử phía sau, nhưng không biết toàn bộ kết quả có 7 hay 70.000 phần tử.
+Slice 0 can tell there is at least one element following it, but does not know whether the entire result set has 7 or 70,000 elements.
 
-Một phần tử được dùng làm bằng chứng còn dữ liệu có thể được đọc lại khi truy vấn lát kế tiếp. Đó là công việc nhỏ có chủ đích để tránh yêu cầu tổng.
+An element used as evidence of more data may be read again when querying the next slice. That is intentional minor extra work to avoid requiring a total count.
 
-### 5.2. Đủ size không chứng minh còn phần tiếp theo
+### 5.2. Full Size Does Not Prove a Next Slice Exists
 
-Nếu toàn bộ kết quả chỉ có 6 phần tử, lát thứ hai có thể trả đúng 3 phần tử nhưng `hasNext` vẫn là false, vì không có phần tử thứ tư để chứng minh đi tiếp.
+If the entire result set only has 6 elements, the second slice may return exactly 3 elements while `hasNext` is still false, because there is no fourth element to prove continuation.
 
-Vì vậy, một phương thức trả `List<T>` với size 3 không thể chỉ dựa vào `list.size() == 3` để kết luận `hasNext = true`. Cần cơ chế bổ sung như đọc dư một phần tử hoặc một kiểm tra phù hợp khác.
+Therefore, a method returning `List<T>` with size 3 cannot rely solely on `list.size() == 3` to conclude `hasNext = true`. An additional mechanism such as reading one extra element or another suitable check is needed.
 
-### 5.3. Đọc size + 1 không phải vấn đề N+1 query
+### 5.3. Reading size + 1 Is Not the N+1 Query Problem
 
-“Đọc thêm một hàng” ở đây khác vấn đề N+1 khi mỗi entity lại gây một query lấy quan hệ. Slice có thể tránh count nhưng vẫn gặp N+1, lazy loading hoặc các truy vấn bổ sung khác do mapping và cách sử dụng dữ liệu.
+"Reading one extra row" here is different from the N+1 problem where each entity triggers another query to load associations. `Slice` can avoid the count query yet still suffer from N+1, lazy loading, or other additional queries caused by mapping and how data is accessed.
 
-Không nên hứa rằng trả Slice luôn đồng nghĩa đúng một lần truy cập kho dữ liệu cho toàn bộ request.
+Do not promise that returning `Slice` always means exactly one data store access for the entire request.
 
-## 6. So sánh chi phí theo công việc cần làm
+## 6. Comparing Cost by Work Required
 
-Có thể dùng mô hình đơn giản để thảo luận, không coi là công thức thời gian cố định:
+A simple model can be used for discussion, without treating it as a fixed timing formula:
 
 ```text
-Chi phí Page
-  = lấy nội dung
-  + xác định tổng khi cần
-  + ánh xạ và xử lý dữ liệu liên quan
+Page Cost
+  = fetch content
+  + determine total when needed
+  + map and process related data
 
-Chi phí Slice
-  = lấy nội dung và đủ bằng chứng về phần tiếp theo
-  + ánh xạ và xử lý dữ liệu liên quan
+Slice Cost
+  = fetch content and enough evidence of a next slice
+  + map and process related data
 ```
 
-Những yếu tố thường ảnh hưởng:
+Commonly influential factors:
 
-| Yếu tố | Tác động cần xem xét |
+| Factor | Impact to consider |
 | --- | --- |
-| Số bản ghi phù hợp | Count có thể phải xét phạm vi lớn hơn nội dung trang |
-| Join và khử lặp | Tổng entity có thể khác tổng hàng trung gian |
-| Điều kiện lọc | Ảnh hưởng cả query dữ liệu và count |
-| Sort | Query dữ liệu có thể phải làm nhiều công việc dù chỉ trả ít hàng |
-| Offset sâu | Slice dùng offset vẫn có thể tốn chi phí bỏ qua vùng trước |
-| Mapping và quan hệ | Có thể phát sinh thêm query hoặc nhiều dữ liệu được nạp |
-| Tần suất request | Một count không quá đắt nhưng chạy liên tục vẫn có chi phí tích lũy |
+| Matching record count | Count may have to examine a much larger range than page content |
+| Joins and deduplication | Total entities may differ from total intermediate rows |
+| Filter criteria | Affects both the data query and count |
+| Sort | Data query may do substantial work even when returning few rows |
+| Deep offset | Slice using offset can still incur cost skipping preceding regions |
+| Mapping and relationships | May trigger extra queries or load large amounts of data |
+| Request frequency | A moderately cheap count run continuously still accumulates cost |
 
-Chọn Slice có thể loại bỏ yêu cầu tổng khỏi đường gọi. Nó không sửa index, không bỏ join không cần thiết và không tự biến offset thành keyset.
+Choosing `Slice` can remove the total requirement from the call path. It does not fix indexes, eliminate unnecessary joins, or automatically turn offset into keyset.
 
-Nếu số lượng query giảm nhưng thời gian gần như không đổi, có thể phần tốn kém đang nằm ở query dữ liệu hoặc xử lý entity. Cần đo đúng thành phần thay vì chỉ nhìn kiểu trả về.
+If the number of queries drops while latency stays roughly the same, the expensive part may lie in the data query or entity processing. Measure the right component instead of looking only at the return type.
 
-## 7. Repository minh họa: cùng bộ lọc, khác hợp đồng kết quả
+## 7. Illustrative Repository: Same Filters, Different Result Contracts
 
-Giả sử entity `PurchaseOrder` có các thuộc tính `id` kiểu Long, `customerId` kiểu Long, `status` kiểu String, `createdAt` kiểu Instant và `total` kiểu BigDecimal. Entity đã được ánh xạ đúng với mô-đun kho dữ liệu.
+Suppose entity `PurchaseOrder` has properties `id` of type `Long`, `customerId` of type `Long`, `status` of type `String`, `createdAt` of type `Instant`, and `total` of type `BigDecimal`. The entity is properly mapped for the data store module.
 
-Repository có thể công khai ba phương thức khi mô-đun hỗ trợ các kiểu kết quả tương ứng:
+A repository can expose three methods when the module supports the corresponding result types:
 
 ```java
 import java.util.List;
@@ -229,13 +229,13 @@ public interface PurchaseOrderRepository
 }
 ```
 
-`Page`, `Slice` hoặc `List` trong phần tên trước `By` giúp phân biệt các phương thức cho người đọc. Hợp đồng kiểu trả về mới là thông tin quan trọng để chọn cách xử lý kết quả; không phải cứ đặt chữ `Slice` vào tên là một phương thức trả Page sẽ tránh count.
+`Page`, `Slice`, or `List` in the name segment before `By` helps readers distinguish the methods. The return type contract is what actually matters for choosing how the result is handled; putting the word `Slice` in a method name will not make a method returning `Page` skip the count.
 
-Java không cho overload hai phương thức chỉ bằng kiểu trả về. Dùng các tên khác nhau trong ví dụ giúp so sánh rõ ba hợp đồng mà không tạo chữ ký trùng.
+Java does not allow overloading two methods solely by return type. Using distinct names in the example clearly compares the three contracts without creating duplicate signatures.
 
-### 7.1. Service chọn đúng nhu cầu
+### 7.1. Service Choosing the Right Need
 
-Ví dụ service sau dùng cùng một cách kiểm tra và tạo Pageable:
+The following example service uses the same validation and `Pageable` creation:
 
 ```java
 import java.util.Objects;
@@ -271,7 +271,7 @@ public final class OrderReadService {
     private static Pageable request(int page, int size) {
         if (page < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "page phải không âm; size phải trong [1, 100]");
+                    "page must be non-negative; size must be in [1, 100]");
         }
         return PageRequest.of(page, size, Sort.by(
                 Sort.Order.desc("createdAt"),
@@ -280,21 +280,21 @@ public final class OrderReadService {
 }
 ```
 
-Service giả định phạm vi `customerId` đã được xác định hoặc kiểm tra quyền ở ranh giới ứng dụng phù hợp. Một điều kiện customerId không tự thay thế toàn bộ chính sách truy cập.
+The service assumes the `customerId` scope has been established or authorized at an appropriate application boundary. A `customerId` predicate alone does not replace an entire access policy.
 
-Hai phương thức có cùng bộ lọc và thứ tự, nhưng người gọi chủ động chọn có cần thông tin tổng hay không. Đây là một cách thể hiện khác biệt nghiệp vụ trong hợp đồng, thay vì lấy Page ở mọi nơi rồi bỏ total khi không dùng.
+Both methods share the same filters and ordering, while callers explicitly choose whether total information is needed. This is a way of expressing business differences in the contract instead of fetching `Page` everywhere and discarding the total when unused.
 
-### 7.2. List với Pageable chưa đủ thay Slice
+### 7.2. List with Pageable Is Not Enough to Replace Slice
 
-Phương thức trả List có thể phù hợp nếu chỉ cần nội dung có giới hạn. Tuy nhiên, List không cung cấp `hasNext()` và không nói tổng số phần tử phù hợp.
+A method returning `List` may fit if only bounded content is needed. However, `List` does not provide `hasNext()` and does not state the total number of matching elements.
 
-Nếu gọi `findListByCustomerIdAndStatus` với size 20 rồi nhận đúng 20 phần tử, vẫn chưa biết còn hàng thứ 21 hay không. Không thể tự gán một metadata chính xác chỉ từ độ dài ấy.
+If calling `findListByCustomerIdAndStatus` with size 20 returns exactly 20 elements, it is still unknown whether a 21st row exists. Accurate continuation metadata cannot be inferred from that length alone.
 
-## 8. Count phải đếm đúng đối tượng mà trang đang trả
+## 8. Count Must Count the Exact Object the Page Returns
 
-### 8.1. Ví dụ khai báo count riêng trong JPA
+### 8.1. Example Declaring a Separate Count in JPA
 
-Với Spring Data JPA, có thể cung cấp query dữ liệu và query count rõ ràng:
+With Spring Data JPA, both the data query and count query can be provided explicitly:
 
 ```java
 @Query(
@@ -311,55 +311,55 @@ Page<PurchaseOrder> searchWithDeclaredCount(
         Pageable pageable);
 ```
 
-Đây là phương thức đặt trong repository JPA phù hợp, dùng `org.springframework.data.jpa.repository.Query` và `org.springframework.data.repository.query.Param`. Annotation Query này thuộc mô-đun JPA, không phải annotation chung dùng nguyên trạng cho mọi loại kho dữ liệu.
+This method belongs in an appropriate JPA repository, using `org.springframework.data.jpa.repository.Query` and `org.springframework.data.repository.query.Param`. This `@Query` annotation belongs to the JPA module, not a generic annotation usable as-is across every type of data store.
 
-Trong ví dụ, Sort của Pageable cung cấp thứ tự cho query dữ liệu theo khả năng tích hợp của JPA. Query count không cần trả entity và không cần phần sắp xếp của trang.
+In the example, `Pageable`'s `Sort` provides ordering for the data query per JPA's integration capabilities. The count query does not need to return entities and does not need the page's ordering clause.
 
-Khai báo `countQuery` giúp xác định biểu thức dùng khi cần đếm; nó không có nghĩa mọi lần gọi nhất thiết phải thực hiện count riêng bất kể các tối ưu hợp lệ của mô-đun.
+Declaring `countQuery` specifies the expression used when counting is needed; it does not mean every call must execute a separate count regardless of valid module optimizations.
 
-### 8.2. Điều kiện count phải giữ đúng phạm vi
+### 8.2. Count Conditions Must Preserve the Exact Scope
 
-Nếu query dữ liệu lọc theo khách hàng, trạng thái, tenant hoặc quyền xem, count cũng phải đếm cùng phạm vi tương ứng.
+If the data query filters by customer, status, tenant, or visibility permissions, the count must also count the corresponding scope.
 
-Một query lấy đúng 20 đơn của khách hàng hiện tại nhưng count toàn bộ đơn trong hệ thống sẽ tạo metadata sai. Nó còn có thể làm lộ thông tin tổng ngoài phạm vi được phép xem.
+A query fetching 20 orders for the current customer while counting all orders in the system produces incorrect metadata. It can also leak total information outside the permitted viewing scope.
 
-Cần dùng cùng ý nghĩa tham số và bộ lọc. Không chỉ sao chép một phần điều kiện vì cho rằng count là chi tiết phụ của giao diện.
+Use the same parameter semantics and filters. Do not copy only part of the conditions assuming count is a minor UI detail.
 
-### 8.3. Join làm số hàng khác số entity
+### 8.3. Joins Make Row Count Differ from Entity Count
 
-Nếu một đơn có nhiều dòng hàng phù hợp, join có thể tạo nhiều hàng trung gian cho cùng một đơn. Query nội dung có thể trả entity phân biệt, trong khi một count đơn giản lại đếm số hàng join.
+If an order has multiple matching line items, a join can produce multiple intermediate rows for the same order. The content query might return distinct entities, whereas a naive count counts joined rows.
 
-Cần xác định rõ đơn vị kết quả:
+Clarify the result unit:
 
-- Đơn hàng.
-- Dòng hàng.
-- Cặp quan hệ.
-- Nhóm tổng hợp.
+- Order.
+- Line item.
+- Association pair.
+- Aggregated group.
 
-Với mô hình đơn giản có id Long, đếm các đơn phân biệt có thể cần biểu thức như `count(distinct o.id)` trong query thích hợp. Không áp dụng công thức đó máy móc nếu yêu cầu thực sự là đếm nhóm hoặc có cấu trúc khóa khác.
+In a simple model with a `Long` id, counting distinct orders may require an expression like `count(distinct o.id)` in an appropriate query. Do not apply that formula mechanically if the actual requirement is to count groups or if the key structure differs.
 
-Một query tổng hợp có `GROUP BY` cũng cần xác định tổng là số nhóm hay số entity đầu vào. Hai giá trị đó không thay thế nhau.
+An aggregate query with `GROUP BY` also needs to clarify whether the total is the number of groups or the number of input entities. Those two values are not interchangeable.
 
-### 8.4. Count đúng chưa sửa mọi vấn đề của query nội dung
+### 8.4. A Correct Count Does Not Fix Every Content Query Issue
 
-Collection fetch join cùng phân trang có thể gặp vấn đề về số hàng đọc, giới hạn hoặc cách provider xử lý. Viết count riêng đúng không tự làm query dữ liệu đó phù hợp với mọi trường hợp.
+Collection fetch joins combined with pagination can run into problems with rows read, limits, or provider handling. Writing a proper separate count query does not automatically make that data query suitable for all cases.
 
-Có thể cần thay fetch plan, dùng projection hoặc thiết kế hai bước lấy định danh rồi đọc dữ liệu. Mỗi hướng phải giữ thứ tự, bộ lọc và metadata đúng, đồng thời được kiểm chứng với mô-đun và provider thực tế.
+You may need to change the fetch plan, use projections, or design a two-step approach fetching identifiers first and then loading data. Each approach must preserve ordering, filters, and accurate metadata, and be verified with the actual module and provider.
 
-## 9. Tự triển khai Slice trong fragment
+## 9. Implementing Slice Manually in a Fragment
 
-Khi repository đã hỗ trợ query method trả Slice phù hợp, nên dùng cơ chế đó. Với fragment cần điều khiển query riêng, có thể áp dụng mẫu đọc dư một phần tử.
+When the repository already supports a query method returning `Slice`, use that mechanism. For fragments needing custom query control, you can apply the read-one-extra-element pattern.
 
-Các bước về mặt thuật toán:
+Algorithmic steps:
 
-1. Kiểm tra yêu cầu phân trang và giới hạn size theo chính sách.
-2. Áp dụng cùng bộ lọc và thứ tự vào query.
-3. Dùng offset hoặc vị trí tiếp tục phù hợp.
-4. Đọc nhiều nhất size + 1 phần tử theo cơ chế kho dữ liệu.
-5. Dùng phần tử dư để xác định `hasNext`.
-6. Chỉ đưa size phần tử đầu vào nội dung Slice.
+1. Validate the pagination request and enforce size limits per policy.
+2. Apply the same filters and ordering to the query.
+3. Use an appropriate offset or continuation position.
+4. Read at most `size + 1` elements using the data store mechanism.
+5. Use the extra element to determine `hasNext`.
+6. Put only the first `size` elements into the `Slice` content.
 
-Một helper chuyển kết quả đã đọc đúng sang Slice có thể là:
+A helper converting properly fetched results into a `Slice` could look like:
 
 ```java
 import java.util.ArrayList;
@@ -378,7 +378,7 @@ public final class SliceResults {
         Objects.requireNonNull(fetched, "fetched");
         Objects.requireNonNull(pageable, "pageable");
         if (pageable.isUnpaged()) {
-            throw new IllegalArgumentException("Cần yêu cầu phân trang");
+            throw new IllegalArgumentException("A paged request is required");
         }
 
         int size = pageable.getPageSize();
@@ -391,15 +391,15 @@ public final class SliceResults {
 }
 ```
 
-Helper giả định query trước đó đã đọc đúng phần dữ liệu tại vị trí yêu cầu và đã cố đọc thêm một phần tử. Nó không tự truy vấn DB, không tự áp dụng offset, không tự giới hạn query và không kiểm chứng được những việc ấy chỉ từ List đầu vào.
+The helper assumes the preceding query already read the right data slice at the requested position and attempted to read one extra element. It does not query the DB itself, does not apply offset, does not limit the query, and cannot verify those behaviors from the input `List` alone.
 
-Không đọc toàn bộ tập kết quả lớn rồi dùng helper để cắt trong bộ nhớ và gọi đó là tối ưu Slice. Việc tránh count không có nhiều ý nghĩa nếu implementation vẫn nạp toàn bộ dữ liệu.
+Do not read an entire large result set and then use the helper to slice in memory and call that a `Slice` optimization. Avoiding a count means little if the implementation still loads all data.
 
-Cũng không gọi helper với một List chỉ được đọc đúng size rồi kỳ vọng metadata `hasNext` luôn đúng. Khi thiếu bằng chứng phần tử dư, helper không thể biết một hàng chưa được lấy.
+Nor should you call the helper with a `List` limited to exactly `size` and expect `hasNext` metadata to always be accurate. Without evidence of an extra element, the helper cannot know about an unfetched row.
 
-## 10. Hợp đồng API khi trả Page hoặc Slice
+## 10. API Contract When Returning Page or Slice
 
-Một API có thể dùng DTO riêng để thể hiện rõ metadata muốn công khai. Ví dụ với trang đầu có size 2 và tổng 5 đơn:
+An API can use a dedicated DTO to make the exposed metadata explicit. For example, a first page with size 2 and 5 total orders:
 
 ```json
 {
@@ -412,7 +412,7 @@ Một API có thể dùng DTO riêng để thể hiện rõ metadata muốn côn
 }
 ```
 
-Nếu API chỉ cung cấp Slice:
+If the API only provides a `Slice`:
 
 ```json
 {
@@ -423,160 +423,160 @@ Nếu API chỉ cung cấp Slice:
 }
 ```
 
-Không điền `totalElements = 0` chỉ vì không biết tổng. Số 0 có nghĩa có thông tin tổng và tổng bằng 0; nó không phải ký hiệu chung cho “chưa tính”.
+Do not fill in `totalElements = 0` simply because the total is unknown. Zero means total information exists and equals zero; it is not a generic placeholder for "not computed".
 
-Nếu có tổng ước lượng hoặc tổng tính ở thời điểm khác, nên dùng một hợp đồng có tên và ý nghĩa rõ, chẳng hạn trường ước lượng hoặc thời điểm thống kê. Đừng biến một giá trị ước lượng thành total của Page mà để người dùng hiểu là cùng mức chính xác với count hiện tại.
+If an estimated total or a total computed at a different time is available, use a contract with a clear name and meaning, such as an estimated field or statistics timestamp. Do not turn an estimate into `Page`'s total such that users assume the same accuracy as a live count.
 
-### 10.1. Map giữ metadata, filter có thể thay đổi ngữ nghĩa
+### 10.1. Map Preserves Metadata, Filtering Can Alter Semantics
 
-Page và Slice có cơ chế `map` để ánh xạ phần tử. Ví dụ một record DTO dùng Java 17 trở lên:
+`Page` and `Slice` provide a `map` mechanism for transforming elements. For example, a record DTO using Java 17 or higher:
 
 ```java
 public record OrderItem(Long id, BigDecimal total) {
 }
 ```
 
-Ánh xạ Page:
+Mapping a `Page`:
 
 ```java
 Page<OrderItem> result = page.map(order ->
         new OrderItem(order.getId(), order.getTotal()));
 ```
 
-Record cần import `java.math.BigDecimal`. Phép map giữ hợp đồng nội dung và metadata tương ứng; bản thân việc map không yêu cầu một count mới. Cách truy cập dữ liệu trong mapper vẫn cần tránh phát sinh tải quan hệ ngoài ý muốn.
+The record needs to import `java.math.BigDecimal`. Mapping preserves the content contract and corresponding metadata; mapping itself does not require a new count. Data access inside the mapper still needs to avoid triggering unintended relationship loading.
 
-Ngược lại, lấy nội dung rồi lọc bỏ một số đơn có thể làm số lượng hiển thị không còn cùng đơn vị với total hoặc `hasNext`. Nếu đó là điều kiện xác định phần tử được phép trả, thường phải đưa vào query phù hợp trước bước phân trang.
+Conversely, fetching content and then filtering out some orders can cause the displayed count to no longer match the unit of `total` or `hasNext`. If that condition determines which elements are allowed to be returned, it usually belongs in the appropriate query before pagination.
 
-### 10.2. Không dựng Page với một tổng bịa từ Slice
+### 10.2. Do Not Fabricate a Page Total from a Slice
 
-Một Slice có 20 phần tử không chứng minh tổng bằng 20. Việc tạo Page từ nội dung Slice rồi dùng kích thước nội dung làm total có thể làm sai tổng số trang và điều hướng.
+A `Slice` with 20 elements does not prove the total is 20. Building a `Page` from a `Slice`'s content and using the content size as the total will corrupt total page counts and navigation.
 
-Nếu thực sự cần Page, phải có cơ sở xác định tổng tương ứng. Nếu chưa cần tổng, giữ hợp đồng Slice thay vì điền metadata cho đủ hình dạng phản hồi.
+If `Page` is genuinely needed, there must be a sound basis for determining the total. If total is not needed yet, keep the `Slice` contract instead of populating fake metadata just to fill a response shape.
 
-## 11. Tổng chính xác trong bối cảnh dữ liệu thay đổi
+## 11. Exact Totals in the Context of Changing Data
 
-### 11.1. Hai query có thể quan sát hai trạng thái
+### 11.1. Two Queries Can Observe Two States
 
-Query dữ liệu và count có thể chạy ở những thời điểm khác nhau. Nếu dữ liệu được thêm, xóa hoặc đổi trạng thái giữa hai bước, nội dung và total có thể không phản ánh cùng một snapshot.
+The data query and count query may run at different moments. If data is inserted, deleted, or changes status between the two steps, content and total may not reflect the same snapshot.
 
-Một transaction read-only không tự bảo đảm mọi hệ quản trị và mức isolation đều cung cấp cùng một snapshot cho tất cả câu lệnh. Cần xác định hợp đồng transaction và khả năng kho dữ liệu nếu tính nhất quán này quan trọng.
+A read-only transaction does not automatically guarantee every database engine and isolation level provides the same snapshot across all statements. Clarify the transaction contract and data store capabilities if this consistency matters.
 
-Có total không có nghĩa một bản ghi chắc chắn còn tồn tại khi người dùng mở trang tiếp theo hoặc thực hiện thao tác ghi sau đó.
+Having a total does not mean a record is guaranteed to still exist when the user opens the next page or performs a subsequent write operation.
 
-### 11.2. Slice cũng chỉ có thông tin tại lần đọc đó
+### 11.2. Slice Also Holds Information Only at That Read
 
-`hasNext = true` là bằng chứng còn dữ liệu theo cách lấy kết quả tại thời điểm truy vấn. Một request sau vẫn có thể thấy thay đổi nếu các bản ghi đã bị xóa hoặc không còn phù hợp bộ lọc.
+`hasNext = true` is evidence that more data existed under that retrieval mechanism at query time. A subsequent request can still observe changes if records were deleted or no longer match the filter.
 
-Tương tự, `hasNext = false` không khẳng định sẽ không bao giờ có dữ liệu mới được thêm sau đó. Cần đọc metadata trong phạm vi thời điểm và điều kiện truy vấn.
+Similarly, `hasNext = false` does not guarantee new data will never be inserted afterward. Read metadata within the scope of that point in time and query criteria.
 
-### 11.3. Trang vượt phạm vi có thể rỗng dù tổng lớn hơn 0
+### 11.3. Out-of-Bounds Pages Can Be Empty Even When Total > 0
 
-Giả sử có 75 phần tử, size 20, các trang chứa dữ liệu được đánh số 0 đến 3. Nếu người dùng yêu cầu trang 4, nội dung có thể rỗng trong khi một Page vẫn có total 75 khi tổng được xác định.
+Suppose there are 75 elements and size is 20; pages containing data are numbered 0 through 3. If a user requests page 4, the content may be empty while a `Page` still reports total 75 when the total is computed.
 
-Do đó, `page.getContent().isEmpty()` không tự chứng minh toàn bộ bộ lọc không có kết quả. Với Slice không có tổng, một lát rỗng cũng không đủ để phân biệt mọi nguyên nhân như yêu cầu vượt phần cuối hoặc dữ liệu vừa thay đổi.
+Therefore, `page.getContent().isEmpty()` does not prove the entire filter has no matches. With a `Slice` lacking a total, an empty slice is also insufficient to distinguish between causes such as an out-of-bounds request or recently changed data.
 
-API cần quyết định cách xử lý yêu cầu vượt phạm vi: trả nội dung rỗng, báo lỗi theo hợp đồng hoặc hướng người dùng về vị trí phù hợp. Không thể suy ra chính sách ấy chỉ từ kiểu trả về.
+The API must decide how to handle out-of-range requests: return empty content, return a contract-defined error, or guide the user to an appropriate position. That policy cannot be inferred from the return type alone.
 
-## 12. Tránh count không đồng nghĩa tránh offset sâu
+## 12. Avoiding Count Does Not Mean Avoiding Deep Offsets
 
-Một Slice được lấy bằng `PageRequest.of(10000, 20, sort)` vẫn có thể dùng offset lớn. Kho dữ liệu có thể phải làm nhiều công việc để xác định hoặc bỏ qua phần kết quả trước vị trí đó.
+A `Slice` fetched with `PageRequest.of(10000, 20, sort)` can still use a large offset. The data store may have to do considerable work to locate or skip the preceding portion of results.
 
-Vì vậy, cần tách hai mục tiêu:
+Therefore, separate the two goals:
 
-- Không tính tổng khi không cần: xem xét Slice.
-- Tránh chi phí và đặc tính của offset sâu: xem xét cơ chế tiếp tục theo khóa hoặc cursor nếu mô-đun hỗ trợ.
+- Avoiding computing the total when unnecessary: consider `Slice`.
+- Avoiding the cost and characteristics of deep offsets: consider key-based continuation or cursors if supported by the module.
 
-Một Window hoặc cơ chế scrolling phù hợp có thể giải quyết một phần bài toán tiếp tục đọc, nhưng mức hỗ trợ, điều kiện sort và giới hạn thuộc mô-đun. Nó không tự cung cấp tổng chính xác miễn phí.
+An appropriate `Window` or scrolling mechanism can address part of the continuation-reading problem, though support level, sort requirements, and limits belong to the module. It does not provide an exact total for free.
 
-Với tác vụ xử lý toàn bộ dữ liệu, cũng cần xem khả năng dừng, ghi nhận vị trí tiếp tục và ảnh hưởng của dữ liệu đổi trong quá trình chạy. Chỉ thay Page bằng Slice chưa hoàn thành thiết kế một quy trình đọc lớn.
+For jobs processing an entire dataset, also consider pause/resume capability, tracking continuation position, and the effect of data changing during execution. Simply replacing `Page` with `Slice` does not complete the design of a large read workflow.
 
-## 13. Lựa chọn theo nhu cầu sản phẩm
+## 13. Choosing According to Product Needs
 
-| Nhu cầu | Hợp đồng nên xem xét | Chi phí hoặc giới hạn cần chấp nhận |
+| Need | Contract to consider | Costs or limits to accept |
 | --- | --- | --- |
-| Hiển thị tổng, số trang, chuyển trang cuối | Page | Cần xác định tổng đúng, có thể phát sinh count đáng kể |
-| Nút Xem thêm hoặc đọc tiếp một lát | Slice | Không có tổng số trang hoặc tổng phần tử |
-| Chỉ trả một tập con có giới hạn | List với cơ chế giới hạn phù hợp | Không có `hasNext` chính xác chỉ từ việc đủ size |
-| Cần tổng khi người dùng chủ động hỏi | Nội dung và thao tác thống kê riêng theo hợp đồng | Tổng có thời điểm và phạm vi cần làm rõ |
-| Chấp nhận số ước lượng | DTO có metadata ước lượng rõ ràng | Không gọi ước lượng là total chính xác của cùng snapshot |
-| Đọc tiếp ở tập dữ liệu lớn, trang sâu | Scrolling/keyset/cursor được mô-đun hỗ trợ | Có yêu cầu riêng về khóa, sort và khả năng điều hướng |
+| Display total, page count, jump to last page | Page | Must compute accurate total, may incur significant count work |
+| "Load more" button or read next slice | Slice | No total page count or total element count |
+| Return only a bounded subset | List with an appropriate limiting mechanism | No accurate `hasNext` from full size alone |
+| Need total only when user explicitly asks | Separate content and statistics operations per contract | Total has a timestamp and scope to clarify |
+| Approximate numbers acceptable | DTO with explicit estimated metadata | Do not call an estimate the exact total of the same snapshot |
+| Continue reading in large datasets, deep pages | Module-supported scrolling/keyset/cursor | Specific requirements on keys, sort, and navigation capabilities |
 
-Page không phải lựa chọn sai nếu người dùng cần tổng và count có chi phí phù hợp. Slice cũng không phải lựa chọn tốt hơn trong mọi trường hợp: nó bỏ một phần thông tin mà một số giao diện cần.
+`Page` is not the wrong choice if the user needs the total and the count cost is acceptable. Nor is `Slice` the better choice in every scenario: it omits information that some interfaces require.
 
-Có thể dùng Page cho màn hình tìm kiếm quản trị và Slice cho bảng tin trong cùng ứng dụng. Không cần ép toàn bộ repository về một kiểu duy nhất khi câu hỏi người gọi khác nhau.
+You can use `Page` for an admin search screen and `Slice` for a news feed in the same application. There is no need to force every repository into a single return type when callers ask different questions.
 
-## 14. Đánh giá hiệu năng và độ đúng cùng nhau
+## 14. Evaluating Performance and Correctness Together
 
-Trong dự án thực tế, khi so sánh Page và Slice, nên giữ cùng:
+In a real project, when comparing `Page` and `Slice`, keep the following identical:
 
-- Điều kiện lọc và phạm vi truy cập.
-- Thứ tự, kích thước và vị trí yêu cầu.
-- Dạng dữ liệu cần trả và cách tải các quan hệ.
-- Dữ liệu đại diện, gồm số lượng và phân bố các giá trị.
+- Filter criteria and access scope.
+- Requested ordering, size, and position.
+- Shape of returned data and how relationships are loaded.
+- Representative data, including volume and value distribution.
 
-Sau đó mới xác định phần khác biệt mong muốn là việc có hoặc không tính tổng.
+Only then isolate the intended difference: whether the total is computed.
 
-Những điều cần quan sát có thể gồm thời gian query nội dung, count, số hàng xử lý, số query phát sinh do quan hệ và chi phí mapping. Số query ít hơn không tự bảo đảm request nhanh hơn trong mọi tình huống.
+Things worth observing can include content query time, count time, rows processed, additional queries triggered by relationships, and mapping cost. Fewer queries do not guarantee a faster request in all situations.
 
-Không kết luận rằng Slice cải thiện count chỉ bằng một bộ dữ liệu rất nhỏ. Cũng không quy mọi khác biệt cho count nếu hai đường thực thi đang chọn cột, join hoặc kích thước khác nhau.
+Do not conclude `Slice` improves count cost based only on a tiny dataset. Nor attribute every difference to the count if the two execution paths select different columns, joins, or sizes.
 
-Nếu framework bỏ count trong một ca Page cụ thể, hãy xem thêm một ca mà count thực sự cần được xác định. Nếu dữ liệu luôn ít hơn size, chưa đủ bằng chứng cho chi phí của đường tìm kiếm có nhiều trang.
+If the framework skips the count in a specific `Page` case, also test a case where the count truly must be computed. If data is always smaller than size, there is not enough evidence for the cost of a multi-page search path.
 
-## 15. Các ca kiểm chứng có ý nghĩa
+## 15. Meaningful Verification Cases
 
-| Ca | Điều cần bảo vệ |
+| Case | What to protect |
 | --- | --- |
-| Không có phần tử phù hợp | Nội dung rỗng và metadata đúng hợp đồng |
-| Ít hơn size phần tử | Slice không báo đi tiếp khi không có dữ liệu dư |
-| Đúng size phần tử, không còn hàng sau | Không suy ra `hasNext = true` chỉ vì đủ size |
-| Size + 1 phần tử | Nội dung chỉ có size phần tử, `hasNext = true` |
-| Nhiều trang với phần cuối ngắn | Không mất hoặc lặp phần tử trên dữ liệu ổn định và sort xác định |
-| Nhiều giá trị bằng tiêu chí sort chính | Khóa phụ phân xử rõ thứ tự |
-| Query join làm nhân số hàng | Total đếm đúng đơn vị kết quả |
-| Có bộ lọc tenant hoặc quyền xem | Count và nội dung cùng phạm vi |
-| Trang vượt phần cuối | Không nhầm nội dung rỗng với total toàn bộ bằng 0 |
-| Mapping sang DTO | Giữ metadata khi chỉ map một-một |
-| Chuyển Page sang Slice | Hợp đồng API và người tiêu thụ được điều chỉnh phù hợp |
-| Đường query phức tạp | Count sinh tự động hoặc khai báo riêng thực thi đúng trên kho dữ liệu |
+| No matching elements | Empty content and metadata matching the contract |
+| Fewer than size elements | Slice does not report continuation when no extra data exists |
+| Exactly size elements, no trailing rows | Do not infer `hasNext = true` just from matching size |
+| Size + 1 elements | Content has only size elements, `hasNext = true` |
+| Multiple pages with short tail | No lost or duplicate elements on stable data and deterministic sort |
+| Multiple equal primary sort values | Tie-breaker key disambiguates order cleanly |
+| Join query multiplying row count | Total counts the exact result unit |
+| Tenant or visibility filter present | Count and content share the exact same scope |
+| Page beyond the end | Do not confuse empty content with overall total equal to 0 |
+| Mapping to DTO | Preserve metadata when mapping one-to-one |
+| Switching Page to Slice | API contract and consumers adjusted appropriately |
+| Complex query path | Auto-generated or declared count executes accurately on data store |
 
-Kiểm chứng helper Java có thể bảo vệ logic cắt phần tử dư. Nó không chứng minh query trước helper đã áp dụng đúng offset, limit và sort. Những đặc tính ấy cần kiểm chứng tích hợp phù hợp với mô-đun.
+Unit-testing the Java helper can protect the extra-element trimming logic. It does not prove the query before the helper applied offset, limit, and sort correctly. Those properties require integration tests appropriate for the module.
 
-Về hiệu năng, cần quan sát câu truy vấn thực tế và kế hoạch thực thi khi cần, thay vì khóa kiểm thử vào giả định “mọi Page luôn hai query” hoặc “mọi Slice luôn một query”.
+Regarding performance, observe actual queries and execution plans when needed, rather than locking tests to assumptions like "every Page is always two queries" or "every Slice is always one query".
 
-## 16. Tình huống tự đánh giá
+## 16. Self-Assessment Scenarios
 
-### A. Giao diện không dùng total
+### A. Interface Does Not Use Total
 
-Repository trả Page nhưng controller chỉ gửi content và `hasNext`. Nhóm muốn bỏ truy vấn đếm bằng cách đổi kiểu biến trong controller sang Slice.
+The repository returns `Page`, but the controller only sends content and `hasNext`. The team wants to drop the count query by changing the variable type in the controller to `Slice`.
 
-Giải thích vì sao thay đổi này chưa đủ. Nêu nơi cần đổi hợp đồng và những phần API phải kiểm tra lại.
+Explain why this change is insufficient. Identify where the contract must change and which parts of the API need to be rechecked.
 
-### B. Danh sách đầy không chứng minh có trang sau
+### B. Full List Does Not Prove a Next Page
 
-Một phương thức trả List nhận size 20. Người viết đặt `hasNext = list.size() == 20`, trong khi toàn bộ bộ lọc chỉ có đúng 20 kết quả.
+A method returning `List` receives size 20. The author sets `hasNext = list.size() == 20`, while the entire filter has exactly 20 results.
 
-Chỉ ra metadata sai và cách lấy đủ bằng chứng để trả Slice đúng.
+Point out the wrong metadata and how to gather sufficient evidence to return an accurate `Slice`.
 
-### C. Count hàng join thay vì count đơn
+### C. Counting Join Rows Instead of Counting Orders
 
-Một đơn hàng có ba dòng phù hợp bộ lọc. Query nội dung trả mỗi đơn một lần, nhưng count đếm ba hàng join cho đơn ấy.
+An order has three line items matching the filter. The content query returns each order once, but the count counts three joined rows for that order.
 
-Xác định đơn vị cần đếm và cách thiết kế lại count. Giải thích vì sao chỉ tối ưu thời gian count mà không sửa ngữ nghĩa vẫn làm Page sai.
+Identify the unit to count and how to redesign the count. Explain why merely optimizing count latency without fixing its semantics still leaves `Page` wrong.
 
-### D. Slice ở trang rất sâu vẫn chậm
+### D. Slice on a Very Deep Page Is Still Slow
 
-Sau khi chuyển Page sang Slice, request ở trang 10.000 vẫn mất nhiều thời gian dù count đã được bỏ.
+After switching `Page` to `Slice`, a request at page 10,000 still takes a long time even though the count was removed.
 
-Phân biệt chi phí tổng với chi phí offset. Nêu dữ liệu cần quan sát và cơ chế tiếp tục có thể đánh giá theo khả năng mô-đun.
+Distinguish total cost from offset cost. Specify what data to observe and which continuation mechanisms can be evaluated based on module capabilities.
 
-### E. Đặt total bằng kích thước Slice
+### E. Setting Total Equal to Slice Size
 
-Một adapter tạo phản hồi có total từ `slice.getNumberOfElements()` để giữ hình dạng API cũ. Kết quả đầu có 20 phần tử nhưng bộ lọc thực tế có nhiều trang.
+An adapter constructs a response with total from `slice.getNumberOfElements()` to preserve the old API shape. The first result has 20 elements, while the actual filter spans multiple pages.
 
-Giải thích thông tin đã bị bịa và lựa chọn đúng giữa giữ Page với tổng thật hoặc thay hợp đồng API sang Slice.
+Explain what information was fabricated and the right choice between keeping `Page` with a real total or changing the API contract to `Slice`.
 
-### F. Có dữ liệu thay đổi giữa content và count
+### F. Data Changes Between Content and Count
 
-Một đơn được thêm vào sau khi query nội dung chạy nhưng trước khi count chạy. Hai phần metadata không phản ánh cùng trạng thái.
+An order is inserted after the content query runs but before the count runs. The two metadata parts do not reflect the same state.
 
-Xác định yêu cầu nhất quán cần làm rõ. Giải thích vì sao chỉ thêm read-only không đủ để khẳng định mọi môi trường đều có cùng snapshot.
+Identify the consistency requirement to clarify. Explain why merely adding read-only is insufficient to guarantee every environment shares the same snapshot.

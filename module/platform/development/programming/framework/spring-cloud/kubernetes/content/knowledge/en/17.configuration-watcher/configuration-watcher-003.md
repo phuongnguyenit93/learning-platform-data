@@ -1,50 +1,50 @@
-# Chọn ConfigMap và Secret cần theo dõi bằng metadata
+# Selecting ConfigMaps and Secrets to Watch Using Metadata
 
-Trong chương **Configuration Watcher** của module **SPRING_CLOUD_KUBERNETES**, metadata là hợp đồng giúp controller biết nguồn cấu hình nào cần xử lý và ứng dụng nào cần được thông báo. Nếu hợp đồng này thiếu hoặc bị đặt nhầm chỗ, ConfigMap có thể đã thay đổi nhưng ứng dụng vẫn giữ cấu hình cũ; ngược lại, một thay đổi nhỏ có thể gây refresh nhiều dịch vụ ngoài dự kiến.
+In the **Configuration Watcher** chapter of the **SPRING_CLOUD_KUBERNETES** module, metadata is the contract that tells the controller which configuration sources to process and which applications to notify. If this contract is missing or misplaced, a ConfigMap may have changed while applications keep old configuration; conversely, a small change can unexpectedly refresh many services.
 
-Bài dùng ví dụ `order-service` trong namespace `commerce-staging`. ConfigMap `order-runtime` cung cấp cấu hình chạy; Secret `order-partner-credentials` cung cấp credential cho một kết nối đối tác. Watcher chỉ nên xử lý những nguồn được đưa vào phạm vi theo dõi có chủ đích.
+This lesson uses the `order-service` example in the `commerce-staging` namespace. The `order-runtime` ConfigMap provides runtime configuration; the `order-partner-credentials` Secret provides credentials for a partner connection. The watcher should only process sources intentionally included in the watch scope.
 
-Các ví dụ selector tùy chỉnh và annotation chọn đích nâng cao được giới hạn theo **Configuration Watcher 5.0.5**. Một phần riêng đối chiếu cách lọc trong tài liệu nhánh 3.3. Không trộn thuộc tính của hai nhánh chỉ vì chúng có tên gần giống nhau.
+The custom selector examples and advanced target selection annotations are scoped to **Configuration Watcher 5.0.5**. A dedicated section compares filtering in the 3.3 branch documentation. Do not mix properties from the two branches just because their names look similar.
 
-## 1. Tách việc chọn nguồn khỏi việc chọn ứng dụng nhận thông báo
+## 1. Separating Source Selection From Target Application Selection
 
-Một lần cập nhật đi qua các câu hỏi khác nhau:
+An update passes through different questions:
 
 ```mermaid
 flowchart LR
-    A["Nguồn trong namespace được quan sát"] --> B["Loại tài nguyên đã bật theo dõi?"]
-    B --> C["Metadata nguồn khớp điều kiện?"]
-    C --> D["Xác định ứng dụng nhận thông báo"]
-    D --> E["Discovery tìm được instance?"]
-    E --> F["Gửi tín hiệu refresh"]
-    F --> G["Ứng dụng đọc lại và áp dụng"]
+    A["Source in watched namespace"] --> B["Resource type watching enabled?"]
+    B --> C["Source metadata matches condition?"]
+    C --> D["Determine target application to notify"]
+    D --> E["Discovery finds instances?"]
+    E --> F["Send refresh signal"]
+    F --> G["Application reloads and applies"]
 ```
 
-Ba lớp cần phân biệt ngay từ đầu:
+Three layers must be distinguished right from the start:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Phạm vi quan sát | Watcher nhìn vào namespace và loại tài nguyên nào? | ConfigMap trong `commerce-staging`; có bật Secret hay không |
-| Metadata nguồn | ConfigMap hoặc Secret này có được chọn để xử lý không? | Label `spring.cloud.kubernetes.config: "true"` |
-| Metadata định tuyến | Ứng dụng nào cần nhận thông báo cho nguồn đã chọn? | Annotation `spring.cloud.kubernetes.configmap.apps: "order-service"` |
+| Observation scope | Which namespaces and resource types does the watcher look at? | ConfigMaps in `commerce-staging`; whether Secrets are enabled |
+| Source metadata | Is this ConfigMap or Secret selected for processing? | Label `spring.cloud.kubernetes.config: "true"` |
+| Routing metadata | Which application should be notified for the selected source? | Annotation `spring.cloud.kubernetes.configmap.apps: "order-service"` |
 
-Label chọn nguồn không phải selector của Pod. Annotation chọn ứng dụng không phải lệnh để ứng dụng tự mount hay tự import nguồn đó.
+A source selection label is not a Pod selector. An application selection annotation is not an instruction for the application to automatically mount or import that source.
 
-Ví dụ, `order-runtime` có thể được chọn đúng và Watcher gửi refresh tới `order-service`, nhưng ứng dụng vẫn không đổi nếu nó chưa được cấu hình đọc ConfigMap `order-runtime`. Cần kiểm tra cả quan hệ nguồn–consumer, không chỉ metadata của nguồn.
+For example, `order-runtime` may be selected properly and the Watcher may send a refresh to `order-service`, yet the application remains unchanged if it has not been configured to read the `order-runtime` ConfigMap. Both the source–consumer relationship and source metadata must be verified.
 
-## 2. Vai trò của name, namespace, label và annotation
+## 2. Roles of Name, Namespace, Labels, and Annotations
 
-| Metadata | Vai trò trong bài | Điều không tự xảy ra |
+| Metadata | Role in This Lesson | What Does Not Happen Automatically |
 | --- | --- | --- |
-| `metadata.namespace` | Xác định nơi nguồn tồn tại | Không tự mở rộng phạm vi quan sát hoặc quyền của Watcher |
-| `metadata.name` | Định danh nguồn; có thể là tên đích mặc định khi không có annotation ứng dụng | Không tự đổi `spring.application.name` |
-| `metadata.labels` | Chọn nhóm nguồn hoặc nhóm đối tượng bằng các điều kiện nhỏ, có cấu trúc | Không tự chuyển dữ liệu thành property của Spring |
-| `metadata.annotations` | Chứa thông tin định tuyến hoặc mô tả mà một consumer cụ thể hiểu | Annotation tùy đặt không tự có tác dụng với Watcher |
-| `data` hoặc `stringData` | Chứa nội dung cấu hình hoặc bí mật | Không thay thế cho label hay annotation trên metadata |
+| `metadata.namespace` | Identifies where the source resides | Does not expand the watcher's observation scope or permissions |
+| `metadata.name` | Source identifier; can serve as the default target name when no application annotation exists | Does not change `spring.application.name` |
+| `metadata.labels` | Selects groups of sources or objects via small, structured conditions | Does not turn data into Spring properties |
+| `metadata.annotations` | Holds routing or descriptive info understood by a specific consumer | Arbitrary annotations have no effect on the Watcher |
+| `data` or `stringData` | Contains configuration content or secrets | Does not replace labels or annotations on metadata |
 
-Kubernetes dùng labels và selectors để nhận diện tập đối tượng; nhiều điều kiện selector được kết hợp theo yêu cầu của selector. Annotation phù hợp với thông tin mô tả hoặc thông tin cho công cụ xử lý, không phải cơ chế label selection. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/), [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)
+Kubernetes uses labels and selectors to identify sets of objects; multiple selector conditions are combined per selector requirements. Annotations suit descriptive info or data for tooling, not label selection mechanisms. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/), [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)
 
-Các giá trị trong labels và annotations phải được biểu diễn như chuỗi trong manifest:
+Values in labels and annotations must be represented as strings in manifests:
 
 ```yaml
 metadata:
@@ -52,22 +52,22 @@ metadata:
     spring.cloud.kubernetes.config: "true"
 ```
 
-Dùng `"true"` giúp tránh YAML chuyển thành boolean ở vị trí API mong đợi chuỗi. Không coi `"True"`, `"TRUE"` và `"true"` là tương đương trong một selector so sánh chuỗi chính xác.
+Using `"true"` avoids YAML converting it to a boolean where the API expects a string. Do not treat `"True"`, `"TRUE"`, and `"true"` as equivalent in an exact string-matching selector.
 
-Các key chính xác cũng quan trọng. Label ConfigMap dùng phần `config`, còn annotation ứng dụng của ConfigMap dùng phần `configmap`. Viết gần đúng có thể tạo metadata hợp lệ về Kubernetes nhưng không được Watcher hiểu.
+Exact keys also matter. The ConfigMap label uses the segment `config`, whereas the ConfigMap application annotation uses `configmap`. Close approximations may yield valid Kubernetes metadata that the Watcher does not understand.
 
-## 3. Các nhãn opt-in cơ bản
+## 3. Basic Opt-In Labels
 
-Theo tài liệu Watcher nhánh 5.0, ConfigMap được chọn bằng label `spring.cloud.kubernetes.config: "true"`; Secret không được theo dõi mặc định và cần bật riêng, sau đó dùng label `spring.cloud.kubernetes.secret: "true"`. [Configuration Watcher nhánh 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/spring-cloud-kubernetes-configuration-watcher.html)
+Per the Watcher 5.0 branch documentation, ConfigMaps are selected with the label `spring.cloud.kubernetes.config: "true"`; Secrets are not watched by default and must be enabled separately, then selected with `spring.cloud.kubernetes.secret: "true"`. [Configuration Watcher 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/spring-cloud-kubernetes-configuration-watcher.html)
 
-Bộ key cần nhớ:
+Key set to remember:
 
-| Loại nguồn | Label opt-in | Annotation đích theo tên |
+| Source Type | Opt-In Label | Name-Based Target Annotation |
 | --- | --- | --- |
 | ConfigMap | `spring.cloud.kubernetes.config: "true"` | `spring.cloud.kubernetes.configmap.apps` |
 | Secret | `spring.cloud.kubernetes.secret: "true"` | `spring.cloud.kubernetes.secret.apps` |
 
-Ví dụ tối thiểu khi tên nguồn trùng tên dịch vụ đích:
+Minimal example when the source name matches the target service name:
 
 ```yaml
 apiVersion: v1
@@ -85,15 +85,15 @@ data:
         connect-timeout: 2s
 ```
 
-Metadata trên được đặt **trực tiếp trên ConfigMap**. Gắn cùng label vào Deployment, Service hoặc Pod không làm ConfigMap được chọn.
+The metadata above is placed **directly on the ConfigMap**. Attaching the same label to a Deployment, Service, or Pod does not select the ConfigMap.
 
-Khi không chỉ định ứng dụng đích theo tên và không chọn một cơ chế đích khác, tên nguồn là tên đích mặc định của Watcher. Vì vậy, mẫu tối thiểu có ý nghĩa khi discovery tìm được dịch vụ `order-service`. Nó không chứng minh ứng dụng đã import nội dung cấu hình. [Cách tạo đích mặc định trong KubernetesSourceProvider v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/KubernetesSourceProvider.java)
+When no target application is specified by name and no alternative targeting mechanism is chosen, the source name is the Watcher's default target name. Thus, the minimal sample only works when discovery finds a service named `order-service`. It does not prove the application has imported the configuration content. [Default target resolution in KubernetesSourceProvider v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/KubernetesSourceProvider.java)
 
-Với quy ước đặt tên có hậu tố mục đích như `order-runtime`, nên khai báo đích tường minh thay vì mong Watcher tự bỏ hậu tố.
+With naming conventions that include purpose suffixes like `order-runtime`, declare the target explicitly rather than expecting the Watcher to strip the suffix.
 
-## 4. ConfigMap có tên riêng và ứng dụng đích rõ ràng
+## 4. ConfigMap With a Distinct Name and Explicit Target Application
 
-Ví dụ xuyên suốt dùng một ConfigMap không trùng tên ứng dụng:
+The running example uses a ConfigMap whose name differs from the application name:
 
 ```yaml
 apiVersion: v1
@@ -116,24 +116,24 @@ data:
         connect-timeout: 2s
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each piece has a distinct responsibility:
 
-| Key hoặc giá trị | Ý nghĩa |
+| Key or Value | Meaning |
 | --- | --- |
-| `order-runtime` | Tên nguồn cấu hình |
-| `spring.cloud.kubernetes.config` | Nhãn opt-in mà Watcher hiểu |
-| `config.example.com/watch-scope` | Nhãn quy ước của dự án, chỉ có tác dụng lọc khi policy Watcher sử dụng nó |
-| `spring.cloud.kubernetes.configmap.apps` | Đích thông báo theo tên dịch vụ |
-| `config.example.com/change-id` | Thông tin truy vết của dự án; Watcher không tự dùng nó làm revision nghiệp vụ |
-| `order.config-revision` | Property do ứng dụng tự định nghĩa để quan sát cấu hình đã áp dụng |
+| `order-runtime` | Configuration source name |
+| `spring.cloud.kubernetes.config` | Opt-in label recognized by the Watcher |
+| `config.example.com/watch-scope` | Project-specific convention label; filters only when the Watcher policy uses it |
+| `spring.cloud.kubernetes.configmap.apps` | Notification target by service name |
+| `config.example.com/change-id` | Project traceability metadata; the Watcher does not treat it as a business revision |
+| `order.config-revision` | Application-defined property to observe applied configuration |
 
-Annotation `*.apps` nhận một chuỗi các tên được phân tách bằng dấu phẩy, không phải một mảng YAML, URL hay danh sách tên Pod. Không dùng `order-service:8080` hoặc địa chỉ `https://...` làm tên ứng dụng đích ở đây.
+The `*.apps` annotation accepts a comma-separated string of names, not a YAML array, URL, or list of Pod names. Do not use `order-service:8080` or `https://...` as a target application name here.
 
-Trong Kubernetes DiscoveryClient, tên dịch vụ được trả về theo `metadata.name` của Service. Khi thiết kế ví dụ, thống nhất Service và `spring.application.name` cùng là `order-service` để dễ vận hành, nhưng không coi hai giá trị tự đồng bộ. [Định danh dịch vụ trong DiscoveryClient nhánh 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
+In Kubernetes DiscoveryClient, the service name is returned from the Service's `metadata.name`. When designing the example, align both the Service and `spring.application.name` to `order-service` for operational clarity, but do not assume the two values synchronize automatically. [Service IDs in DiscoveryClient 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
 
-### Consumer phải đọc đúng nguồn
+### The Consumer Must Read the Right Source
 
-Một đoạn cấu hình nạp ConfigMap qua API của ứng dụng đích có thể là:
+An API-based ConfigMap loading snippet on the target application might look like:
 
 ```yaml
 spring:
@@ -151,17 +151,17 @@ spring:
         enabled: false
 ```
 
-Đây là phần cấu hình của **ứng dụng đích**, với dependency Config Data Kubernetes tương thích đã có. Nó khác policy chạy của **Watcher** ở phần sau.
+This is configuration for the **target application**, assuming a compatible Kubernetes Config Data dependency is present. It differs from the **Watcher** runtime policy shown later.
 
-Nếu ứng dụng dùng file mount, cần khai báo volume và import file tương ứng thay cho đường nạp qua API. Không thêm đồng thời nhiều đường nạp chỉ để che một tham chiếu sai.
+If the application uses mounted files, declare the volume and file import instead of the API loading path. Do not add multiple loading paths simultaneously just to mask a wrong reference.
 
-Watcher gửi tín hiệu cập nhật, không gửi toàn bộ nội dung ConfigMap vào bean nghiệp vụ. Ứng dụng vẫn cần đường đọc lại nguồn và consumer có khả năng refresh.
+The Watcher sends an update signal, not the entire ConfigMap content directly into business beans. The application still needs a reload path and refresh-capable consumers.
 
-## 5. Secret: opt-in nguồn, bật chức năng và cấp quyền là các bước riêng
+## 5. Secrets: Opt-In, Enabling the Feature, and Granting Permissions Are Separate Steps
 
-Một Secret có metadata đúng chưa đủ nếu controller không tạo bộ theo dõi Secret hoặc không có quyền đọc loại tài nguyên này.
+A Secret with correct metadata is insufficient if the controller does not create a Secret watcher or lacks permission to read that resource type.
 
-Mẫu dưới chỉ dùng credential giả cho môi trường thực hành:
+The sample below uses dummy credentials for a practice environment only:
 
 ```yaml
 apiVersion: v1
@@ -181,36 +181,36 @@ stringData:
   order.partner.password: "REPLACE_WITH_TEST_CREDENTIAL"
 ```
 
-Key annotation của Secret là `spring.cloud.kubernetes.secret.apps`, không phải key dành cho ConfigMap. Mã nguồn dùng hai kiểu nguồn riêng với các key tương ứng. [ConfigMapKubernetesSource v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigMapKubernetesSource.java), [SecretKubernetesSource v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/SecretKubernetesSource.java)
+The annotation key for Secrets is `spring.cloud.kubernetes.secret.apps`, not the ConfigMap key. The source code uses two distinct source types with their respective keys. [ConfigMapKubernetesSource v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigMapKubernetesSource.java), [SecretKubernetesSource v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/SecretKubernetesSource.java)
 
-Trong ví dụ này, consumer cần được cấu hình đọc Secret riêng, qua mount hoặc API theo thiết kế đã chọn. Đoạn consumer ở phần trước đang tắt Secrets PropertySource; thêm metadata vào Secret không tự bật lại loader đó.
+In this example, the consumer must be configured to read the Secret separately, via mount or API per the chosen design. The consumer snippet above has the Secrets PropertySource disabled; adding metadata to the Secret does not re-enable that loader.
 
-Khi muốn theo dõi Secret trong policy minh họa phía dưới, bật rõ hai thuộc tính liên quan:
+To watch Secrets in the illustrative policy below, explicitly enable both related properties:
 
 ```properties
 spring.cloud.kubernetes.secrets.enabled=true
 spring.cloud.kubernetes.reload.monitoring-secrets=true
 ```
 
-Tài liệu nhánh 5.0 hướng dẫn công tắc `SPRING_CLOUD_KUBERNETES_SECRETS_ENABLED=TRUE`; ví dụ dùng thêm cờ monitoring tường minh để thể hiện chủ đích theo dõi. Các giá trị này phải có hiệu lực trong **tiến trình Watcher**, không chỉ trong ứng dụng `order-service`.
+The 5.0 branch documentation describes the `SPRING_CLOUD_KUBERNETES_SECRETS_ENABLED=TRUE` switch; the example also includes the explicit monitoring flag to convey watching intent. These values must take effect in the **Watcher process**, not only in `order-service`.
 
-Nếu thông tin được nạp thành biến môi trường lúc container khởi động, refresh không sửa biến môi trường của tiến trình đó. Nếu credential đã được dùng tạo connection pool hoặc HTTP client, cần thiết kế xoay vòng hoặc tái tạo tài nguyên phù hợp.
+If secrets are loaded as environment variables at container startup, refresh does not modify that process's environment variables. If credentials have already been used to build a connection pool or HTTP client, design an appropriate rotation or resource recreation mechanism.
 
-Không đặt credential, token hoặc URL chứa thông tin xác thực trong label, annotation hay tên tài nguyên. Metadata được dùng cho chọn lọc và truy vết, không phải vùng lưu bí mật.
+Never store credentials, tokens, or URLs containing authentication info inside labels, annotations, or resource names. Metadata is for selection and traceability, not secret storage.
 
-## 6. Thu hẹp tập nguồn bằng selector của Watcher 5.0.5
+## 6. Narrowing the Source Set With Watcher 5.0.5 Selectors
 
-Nhãn opt-in tiêu chuẩn có thể chưa đủ khi một namespace chứa nhiều nhóm cấu hình. Ví dụ, controller phụ trách nhóm đặt hàng chỉ nên xử lý nguồn có:
+The standard opt-in label may not be enough when a namespace contains multiple configuration groups. For instance, a controller responsible for the orders group should only process sources matching:
 
 ```text
 spring.cloud.kubernetes.config=true
-VÀ
+AND
 config.example.com/watch-scope=orders
 ```
 
-Với Secret, điều kiện loại nguồn tương ứng là `spring.cloud.kubernetes.secret=true`, ngoài điều kiện nhóm và công tắc theo dõi Secret.
+For Secrets, the corresponding source-type condition is `spring.cloud.kubernetes.secret=true`, in addition to the group condition and the Secret watching switch.
 
-Một policy minh họa cho tiến trình Watcher:
+An illustrative policy for the Watcher process:
 
 ```yaml
 spring:
@@ -236,33 +236,33 @@ spring:
           - commerce-staging
 ```
 
-Đây là **phần policy cần đưa vào cấu hình hiệu lực của controller**, không phải một Deployment hoàn chỉnh. Watcher vẫn cần image đúng phiên bản, service account, RBAC và các cấu hình thông báo tương ứng.
+This is **the policy portion to place in the controller's effective configuration**, not a complete Deployment. The Watcher still needs the matching image version, service account, RBAC, and notification configuration.
 
-Map label được chuyển thành selector để informer quan sát nguồn. Trong tag 5.0.5, detector ConfigMap đưa selector đó vào request list/watch tới Kubernetes API. [KubernetesClientEventBasedConfigMapChangeDetector v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/reload/KubernetesClientEventBasedConfigMapChangeDetector.java)
+The label map is converted into a selector for the informer to watch sources. In tag 5.0.5, the ConfigMap detector includes that selector in list/watch requests to the Kubernetes API. [KubernetesClientEventBasedConfigMapChangeDetector v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/reload/KubernetesClientEventBasedConfigMapChangeDetector.java)
 
-Dấu ngoặc vuông trong khóa YAML ở map cấu hình giúp giữ nguyên key label có dấu chấm hoặc dấu gạch chéo khi bind map. Nó không phải một phần tên label Kubernetes. Trên ConfigMap thật, key vẫn là `config.example.com/watch-scope`, không có ngoặc. [Quy tắc binding map của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+Square brackets around YAML keys in the configuration map preserve label keys containing dots or slashes during map binding. They are not part of the Kubernetes label name. On the actual ConfigMap, the key remains `config.example.com/watch-scope`, without brackets. [Spring Boot map binding rules](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 
-Mẫu giữ cả nhãn tiêu chuẩn lẫn nhãn nhóm. Trong mã nguồn Watcher 5.0.5, sau bước informer, luồng phát tín hiệu còn kiểm tra nhãn tiêu chuẩn tương ứng loại nguồn. Vì vậy, không bỏ label opt-in tiêu chuẩn rồi giả định một label riêng của dự án sẽ thay thế mọi bước kiểm tra. [Kiểm tra nhãn trước khi phát tín hiệu trong WatcherUtil v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java)
+The sample keeps both the standard label and the group label. In the Watcher 5.0.5 codebase, after the informer step, the signal-emission flow also checks the standard label matching the source type. Therefore, do not drop the standard opt-in label assuming a custom project label will replace every check. [Label check before signal emission in WatcherUtil v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java)
 
-### Namespace nguồn và namespace discovery khác nhau
+### Source Namespaces and Discovery Namespaces Differ
 
-Trong policy trên:
+In the policy above:
 
-- `reload.namespaces` thu hẹp nơi lấy sự kiện ConfigMap/Secret.
-- `discovery.namespaces` thu hẹp nơi tìm dịch vụ đích.
-- RBAC quyết định các thao tác controller thực sự được phép thực hiện.
+- `reload.namespaces` narrows where ConfigMap/Secret events are collected.
+- `discovery.namespaces` narrows where target services are searched.
+- RBAC determines which operations the controller is actually permitted to perform.
 
-Không suy từ việc nguồn nằm trong `commerce-staging` rằng mọi đích discovery cũng tự bị giới hạn ở đó. Khi mở rộng quan sát nhiều namespace, cần xem xét trường hợp dịch vụ trùng tên và phạm vi thông báo rộng hơn dự kiến.
+Do not assume from a source being in `commerce-staging` that all discovery targets are automatically limited to that namespace. When expanding to watch multiple namespaces, account for identically named services and broader notification reach than expected.
 
-### Không bật cùng lúc bộ lọc cũ để cộng thêm điều kiện
+### Do Not Enable the Legacy Filter Simultaneously to Add Conditions
 
-Ở tag 5.0.5, nếu `spring.cloud.kubernetes.reload.enable-reload-filtering` được bật, mã nguồn chọn bộ lọc cũ thay cho map label đã cấu hình, đồng thời ghi cảnh báo deprecation. Nó không kết hợp hai bộ lọc thành phép AND như người dùng có thể đoán. [Cách resolve selector trong v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/reload/KubernetesClientEventBasedChangeDetector.java)
+In tag 5.0.5, if `spring.cloud.kubernetes.reload.enable-reload-filtering` is enabled, the codebase selects the legacy filter instead of the configured label map and logs a deprecation warning. It does not combine the two filters with an AND as users might guess. [Selector resolution in v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/reload/KubernetesClientEventBasedChangeDetector.java)
 
-Vì vậy, policy map tùy chỉnh ở trên để cờ cũ là `false`. Khi cấu hình đến từ nhiều nguồn hoặc biến môi trường, cần kiểm tra giá trị hiệu lực và selector thực tế trong log controller.
+Hence, the custom map policy above leaves the legacy flag as `false`. When configuration comes from multiple sources or environment variables, inspect the effective values and actual selector in controller logs.
 
-## 7. Đối chiếu cách lọc ở nhánh 3.3
+## 7. Comparing Filtering in the 3.3 Branch
 
-Tài liệu Watcher nhánh 3.3 mô tả việc bật lọc informer bằng biến môi trường:
+The Watcher 3.3 branch documentation describes enabling informer filtering via an environment variable:
 
 ```yaml
 env:
@@ -270,7 +270,7 @@ env:
     value: "TRUE"
 ```
 
-Khi dùng cách đó, nguồn cần label bổ sung:
+When using that approach, sources need an additional label:
 
 ```yaml
 metadata:
@@ -279,24 +279,24 @@ metadata:
     spring.cloud.kubernetes.config.informer.enabled: "true"
 ```
 
-Đối với Secret, label opt-in loại nguồn vẫn là `spring.cloud.kubernetes.secret: "true"`. Cách lọc informer không biến label ConfigMap thành label Secret. [Cách lọc trong tài liệu Watcher nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+For Secrets, the source-type opt-in label remains `spring.cloud.kubernetes.secret: "true"`. Informer filtering does not turn a ConfigMap label into a Secret label. [Filtering in Watcher 3.3 documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
-Cần đọc hai label theo hai vai trò:
+Read the two labels according to their two distinct roles:
 
-| Label trong cách dùng 3.3 | Vai trò |
+| Label in 3.3 Usage | Role |
 | --- | --- |
-| `spring.cloud.kubernetes.config.informer.enabled` | Đưa nguồn vào tập quan sát của informer khi bộ lọc này được bật |
-| `spring.cloud.kubernetes.config` hoặc `spring.cloud.kubernetes.secret` | Đánh dấu nguồn tương ứng để phát tín hiệu cập nhật |
+| `spring.cloud.kubernetes.config.informer.enabled` | Includes the source in the informer's watch set when this filter is enabled |
+| `spring.cloud.kubernetes.config` or `spring.cloud.kubernetes.secret` | Marks the corresponding source to emit update signals |
 
-Không mang nguyên đoạn cấu hình này sang policy map tùy chỉnh 5.0.5 rồi kỳ vọng mọi điều kiện cùng được áp dụng. Trước khi nâng cấp, kiểm tra image controller, cấu hình hiệu lực và selector tạo ra; tên phiên bản của ứng dụng đích không xác định thay cho phiên bản controller.
+Do not copy this snippet directly into a 5.0.5 custom map policy expecting all conditions to apply together. Before upgrading, check the controller image, effective configuration, and generated selector; the target application's version does not substitute for the controller version.
 
-Với nhánh 5.0.5 trong bài, dùng các map `config-maps-labels` và `secrets-labels` theo policy đã nêu. Bảng đối chiếu không có nghĩa một key từng có trong tài liệu lịch sử sẽ tiếp tục có cùng tác dụng ở mọi phiên bản tương lai.
+For branch 5.0.5 in this lesson, use the `config-maps-labels` and `secrets-labels` maps per the policy shown. This comparison table does not imply that a key documented historically will continue having the same effect in every future version.
 
-## 8. Một nguồn dùng chung hoặc nguồn theo profile
+## 8. Shared Sources or Profile-Specific Sources
 
-### Nguồn dùng chung cho nhiều ứng dụng
+### A Source Shared Across Multiple Applications
 
-Một ConfigMap dùng chung có thể khai báo nhiều đích:
+A shared ConfigMap can declare multiple targets:
 
 ```yaml
 apiVersion: v1
@@ -316,15 +316,15 @@ data:
       partner-connect-timeout: 2s
 ```
 
-Trước khi dùng cách này, cần xác nhận cả hai ứng dụng thật sự đọc nguồn chung. Annotation chỉ mở rộng tập nhận thông báo, không tự tạo quan hệ import.
+Before using this pattern, confirm that both applications actually read the shared source. The annotation only expands the notification recipient set; it does not create an import relationship.
 
-Cũng cần hiểu phạm vi tác động: thay một khóa chỉ được `order-service` sử dụng vẫn có thể kích hoạt refresh ở cả hai đích được khai báo. Metadata này chọn tài nguyên và consumer, không phải danh sách key cần refresh riêng.
+Also understand the blast radius: changing a key used solely by `order-service` can still trigger a refresh on both declared targets. This metadata selects resources and consumers, not individual keys to refresh.
 
-Nếu hai ứng dụng có lịch phát hành, quyền sở hữu hoặc khả năng áp dụng cấu hình khác nhau, cân nhắc tách nguồn. Tránh gom nhiều cấu hình chỉ để giảm số lượng ConfigMap nhưng làm mỗi thay đổi ảnh hưởng quá rộng.
+If two applications have different release schedules, ownership, or configuration application capabilities, consider splitting the source. Avoid merging unrelated configs merely to reduce ConfigMap count at the cost of overly broad impact per change.
 
-### Tên nguồn có profile hoặc môi trường
+### Source Names With Profiles or Environments
 
-Ví dụ `order-runtime-staging` vẫn có thể thông báo cho `order-service`:
+For example, `order-runtime-staging` can still notify `order-service`:
 
 ```yaml
 metadata:
@@ -337,20 +337,20 @@ metadata:
     spring.cloud.kubernetes.configmap.apps: "order-service"
 ```
 
-Không dựa vào việc Watcher tự tách hậu tố `-staging` để tìm tên ứng dụng. Việc Spring chọn đúng profile và đọc nguồn profile là trách nhiệm của cấu hình loader phía ứng dụng.
+Do not rely on the Watcher automatically stripping the `-staging` suffix to derive the application name. Having Spring select the right profile and read profile-specific sources is the responsibility of the application-side configuration loader.
 
-Một annotation đích tường minh đặc biệt hữu ích khi công cụ triển khai sinh tên ConfigMap có hậu tố phiên bản hoặc hash. Tuy nhiên, tạo một ConfigMap mới không tự làm Pod hiện tại đổi tham chiếu volume hoặc biến môi trường sang nguồn mới. Khi đó có thể cần rollout, không chỉ refresh.
+An explicit target annotation is especially useful when deployment tools generate ConfigMap names with version or hash suffixes. However, creating a new ConfigMap does not automatically switch existing Pods' volume references or environment variables to the new source. In that case, a rollout may be needed rather than just a refresh.
 
-## 9. Chọn đích bằng metadata của instance là một khả năng khác
+## 9. Selecting Targets by Instance Metadata Is Another Option
 
-Ở nhánh 5.0, Watcher còn có annotation chọn đích bằng cặp label:
+In the 5.0 branch, the Watcher also supports annotations for targeting by label pairs:
 
-| Loại nguồn | Annotation đích theo label |
+| Source Type | Label-Based Target Annotation |
 | --- | --- |
 | ConfigMap | `spring.cloud.kubernetes.configmap.labels` |
 | Secret | `spring.cloud.kubernetes.secret.labels` |
 
-Ví dụ metadata nguồn khi **chọn cách đích theo label thay cho đích theo tên**:
+Example source metadata when **choosing label-based targeting instead of name-based targeting**:
 
 ```yaml
 metadata:
@@ -363,9 +363,9 @@ metadata:
     spring.cloud.kubernetes.configmap.labels: "app=order-service,tier=backend"
 ```
 
-Đây không phải điều kiện lọc ConfigMap. Watcher dùng nó để đối chiếu metadata của `ServiceInstance` do DiscoveryClient trả về.
+This is not a ConfigMap filtering condition. The Watcher uses it to match against metadata of `ServiceInstance`s returned by DiscoveryClient.
 
-Với ví dụ này, cần xác nhận instance có các metadata `app=order-service` và `tier=backend`. Có thể bắt đầu từ label trên Service:
+With this example, confirm that instances carry metadata `app=order-service` and `tier=backend`. You can start from labels on the Service:
 
 ```yaml
 apiVersion: v1
@@ -385,71 +385,71 @@ spec:
       targetPort: 8080
 ```
 
-Service selector ở đây chọn Pod có label tương ứng; các Pod đích phải thực sự có label đó. Label `app` trên Service lại phục vụ một quan hệ khác: nó có thể được DiscoveryClient đưa vào metadata instance khi cấu hình discovery cho phép.
+Here, the Service selector picks Pods carrying matching labels; target Pods must actually carry those labels. The `app` label on the Service serves a different relationship: it can be included in instance metadata by DiscoveryClient when discovery configuration permits.
 
-Cần kiểm tra `spring.cloud.kubernetes.discovery.metadata.add-labels` và prefix label nếu có. Không giả định label nhìn thấy trên Pod sẽ tự xuất hiện đúng key ở `ServiceInstance.getMetadata()`. [Metadata trả về bởi DiscoveryClient nhánh 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
+Check `spring.cloud.kubernetes.discovery.metadata.add-labels` and label prefixes if configured. Do not assume labels visible on a Pod automatically appear under the exact same key in `ServiceInstance.getMetadata()`. [Metadata returned by DiscoveryClient 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html)
 
-Ở tag 5.0.5, việc khớp đích yêu cầu tất cả cặp key–value của annotation cùng khớp metadata instance. Chuỗi này là danh sách `key=value` đơn giản; không mặc định hỗ trợ mọi toán tử của Kubernetes label selector như `in` hoặc `notin`. [Hàm khớp metadata đích trong WatcherUtil v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java)
+In tag 5.0.5, target matching requires all key–value pairs in the annotation to match instance metadata simultaneously. This string is a simple `key=value` list; it does not by default support all Kubernetes label selector operators such as `in` or `notin`. [Target metadata matching helper in WatcherUtil v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/WatcherUtil.java)
 
-Không đồng thời khai báo `*.apps` và `*.labels` với suy nghĩ rằng hai nhóm sẽ giao nhau. Trong HTTP trigger của tag 5.0.5, khi bộ label đích không rỗng, luồng chọn đích theo label được ưu tiên; nhánh chọn theo tên không được chạy như một bộ lọc bổ sung. Dùng một cách định tuyến rõ ràng cho mỗi nguồn. [HttpRefreshTrigger v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java)
+Do not declare both `*.apps` and `*.labels` simultaneously assuming the two sets will intersect. In tag 5.0.5's HTTP trigger, when the target label set is non-empty, the label-based targeting branch takes precedence; the name-based branch is not run as an additional filter. Use one explicit routing style per source. [HttpRefreshTrigger v5.0.5](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.0.5/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/HttpRefreshTrigger.java)
 
-Với tập ứng dụng ít và ổn định, annotation `*.apps` thường dễ kiểm tra hơn. Chọn đích theo metadata phù hợp khi có một nhóm đích được quản trị bằng labels và đội vận hành quan sát được metadata discovery thực tế.
+With a small, stable set of applications, the `*.apps` annotation is usually easier to audit. Metadata-based targeting fits better when a group of targets is governed by labels and operations can observe actual discovery metadata.
 
-## 10. Selector không thay thế phân quyền RBAC
+## 10. Selectors Do Not Replace RBAC Authorization
 
-Label chọn nguồn là một chính sách xử lý của controller, không phải một ranh giới bảo mật tự hình thành.
+Source selection labels are a controller processing policy, not a self-enforcing security boundary.
 
-Nếu service account có quyền list/watch Secret trong một namespace, việc controller thường dùng selector hẹp không đồng nghĩa danh tính đó chỉ được phép đọc Secret có label tương ứng. Đừng coi một label do người dùng có thể sửa là cơ chế cấp quyền đọc dữ liệu.
+If a service account has list/watch permissions on Secrets in a namespace, the fact that the controller normally uses a narrow selector does not mean that identity is restricted to reading only Secrets with that label. Do not treat a user-editable label as a data read authorization mechanism.
 
-| Cơ chế | Điều nó kiểm soát |
+| Mechanism | What It Controls |
 | --- | --- |
-| Namespace được cấu hình | Nơi controller dự kiến quan sát hoặc discovery |
-| Label selector | Tập nguồn được request hoặc luồng xử lý lựa chọn |
-| Role và RoleBinding | Những thao tác danh tính được phép thực hiện |
-| Quyền sửa metadata nguồn | Ai có thể đưa nguồn vào hoặc đổi đích thông báo |
-| Bảo vệ endpoint và mạng | Ai có thể gọi refresh và tuyến nào được phép kết nối |
+| Configured namespaces | Where the controller is expected to watch or discover |
+| Label selector | Which subset of sources is chosen by requests or processing flows |
+| Role and RoleBinding | Which operations the identity is permitted to perform |
+| Permission to edit source metadata | Who can bring sources into scope or change notification targets |
+| Endpoint and network protection | Who can call refresh and which network paths are permitted |
 
-Kubernetes RBAC hỗ trợ quy tắc theo tài nguyên, verb và trong một số trường hợp theo tên. Với list/watch bị hạn chế bằng `resourceNames`, client phải gửi field selector tên phù hợp; một label selector không tự thay thế điều kiện đó. [Tài liệu RBAC của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+Kubernetes RBAC supports rules by resource, verb, and in some cases by name. For list/watch restricted via `resourceNames`, the client must send a matching name field selector; a label selector does not satisfy that requirement by itself. [Kubernetes RBAC documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
-Vì vậy, cần xác định request thực tế của Watcher trước khi thêm `resourceNames` vào Role. Một policy nhìn có vẻ hẹp nhưng làm informer không list/watch được sẽ khiến theo dõi ngừng hoạt động.
+Therefore, verify the Watcher's actual requests before adding `resourceNames` to a Role. A policy that looks narrow yet prevents the informer from listing/watching will break monitoring.
 
-Ứng dụng và controller có thể có quyền khác nhau:
+Applications and controllers can hold different permissions:
 
-- Watcher cần quan sát nguồn và có thể cần các tài nguyên discovery tùy cách triển khai.
-- Ứng dụng đọc file mount có thể không cần quyền gọi API chỉ để đọc file.
-- Ứng dụng đọc nguồn qua API cần quyền loader tương ứng.
-- Không cấp quyền ghi Secret hoặc ConfigMap chỉ để nhận thay đổi.
+- The Watcher needs to observe sources and may need discovery resources depending on deployment style.
+- Applications reading mounted files may not need API permissions just to read files.
+- Applications reading sources via the API need the corresponding loader permissions.
+- Do not grant write permissions on Secrets or ConfigMaps solely to receive change events.
 
-Cũng nên quản trị quyền sửa label và annotation như một thay đổi hành vi vận hành. Người có thể đổi annotation từ một dịch vụ sang nhiều dịch vụ có thể mở rộng phạm vi refresh, dù không sửa nội dung cấu hình.
+Also govern permissions to edit labels and annotations as an operational behavior change. Someone able to change an annotation from one service to multiple services can broaden refresh scope without even editing configuration content.
 
-## 11. Kiểm tra metadata mà không in nội dung Secret
+## 11. Inspecting Metadata Without Printing Secret Contents
 
-Các lệnh sau là minh họa cho môi trường đã triển khai, không phải kết quả chạy sẵn. Chúng tập trung vào tập nguồn và các key metadata cần thiết.
+The commands below illustrate a deployed environment, not pre-captured output. They focus on source sets and the required metadata keys.
 
-Liệt kê ConfigMap khớp policy:
+List ConfigMaps matching the policy:
 
 ```shell
 kubectl -n commerce-staging get configmaps -l 'spring.cloud.kubernetes.config=true,config.example.com/watch-scope=orders' --show-labels
 ```
 
-Liệt kê Secret có metadata khớp điều kiện nguồn:
+List Secrets whose metadata matches the source condition:
 
 ```shell
 kubectl -n commerce-staging get secrets -l 'spring.cloud.kubernetes.secret=true,config.example.com/watch-scope=orders' --show-labels
 ```
 
-Lệnh liệt kê Secret không in giá trị credential. Kết quả có nguồn khớp label cũng chưa chứng minh controller đã bật theo dõi Secret.
+Listing Secrets does not print credential values. Seeing resources match the label also does not prove the controller has Secret watching enabled.
 
-Chỉ đọc annotation đích cần kiểm tra:
+Read only the target annotations to be checked:
 
 ```shell
 kubectl -n commerce-staging get configmap order-runtime -o 'jsonpath={.metadata.annotations.spring\.cloud\.kubernetes\.configmap\.apps}'
 kubectl -n commerce-staging get secret order-partner-credentials -o 'jsonpath={.metadata.annotations.spring\.cloud\.kubernetes\.secret\.apps}'
 ```
 
-Không dump toàn bộ Secret hoặc toàn bộ annotations để kiểm tra một annotation đích. Một annotation do công cụ khác lưu có thể chứa dữ liệu không cần công khai, chẳng hạn bản manifest đã được áp dụng trước đó.
+Do not dump the entire Secret or all annotations just to check one target annotation. An annotation stored by another tool may hold data not meant for disclosure, such as a previously applied manifest.
 
-Nếu Watcher chạy với service account `configuration-watcher` trong namespace `platform-system`, người có quyền impersonate có thể kiểm tra quyền của danh tính đó:
+If the Watcher runs with service account `configuration-watcher` in namespace `platform-system`, operators with impersonation rights can verify that identity's permissions:
 
 ```shell
 kubectl auth can-i list configmaps --as=system:serviceaccount:platform-system:configuration-watcher -n commerce-staging
@@ -458,80 +458,80 @@ kubectl auth can-i list secrets --as=system:serviceaccount:platform-system:confi
 kubectl auth can-i watch secrets --as=system:serviceaccount:platform-system:configuration-watcher -n commerce-staging
 ```
 
-Các tên service account và namespace controller phải được thay theo môi trường thực. Quyền `get` cũng cần được đối chiếu nếu client có đường đọc sử dụng verb đó.
+Service account and controller namespace names must be substituted for the actual environment. `get` permission should also be checked if the client has a read path using that verb.
 
-Đối chiếu tiếp với log:
+Cross-check further with logs:
 
 ```shell
 kubectl -n platform-system logs deployment/configuration-watcher --since=10m
 ```
 
-Cần tìm bằng chứng cho từng bước: informer được tạo ở namespace nào, selector nào có hiệu lực, nguồn nào bị bỏ qua, đích discovery nào được chọn và việc gửi thông báo thành công hay thất bại. Không bật log nội dung Secret để tìm những bằng chứng này.
+Look for evidence of each step: in which namespace the informer was created, which selector is active, which sources were skipped, which discovery targets were selected, and whether notification delivery succeeded or failed. Do not enable logging of Secret contents to look for this evidence.
 
-Cuối cùng, kiểm tra revision mà từng Pod ứng dụng thực sự sử dụng. HTTP thành công chỉ xác nhận một phần luồng; consumer vẫn có thể giữ tài nguyên đã tạo với cấu hình cũ.
+Finally, check the revision each application Pod actually uses. HTTP success only confirms part of the flow; a consumer may still hold resources created with old configuration.
 
-## 12. Ma trận hành vi để phát hiện chọn nhầm hoặc bỏ sót
+## 12. Behavior Matrix to Detect Mis-Selection or Omissions
 
-Giả định policy Watcher là policy nhánh 5.0.5 trong bài: chỉ quan sát `commerce-staging`, dùng nhãn nhóm `orders`, bật ConfigMap và chưa bật Secret.
+Assume the Watcher policy is the 5.0.5 policy in this lesson: watching `commerce-staging` only, using group label `orders`, ConfigMaps enabled, and Secrets not yet enabled.
 
-| Nguồn hoặc thay đổi | Kết quả cần đánh giá |
+| Source or Change | Outcome to Evaluate |
 | --- | --- |
-| `order-runtime` có label ConfigMap chuẩn và nhóm `orders` | Nguồn đủ điều kiện chọn; đích theo annotation là `order-service` |
-| ConfigMap cùng namespace nhưng thiếu label chuẩn | Không đủ hợp đồng opt-in nguồn |
-| ConfigMap có label chuẩn nhưng nhóm `billing` | Không khớp selector nhóm |
-| ConfigMap có đủ label nhưng ở `commerce-prod` | Ngoài namespace nguồn được cấu hình |
-| Secret có label Secret chuẩn và nhóm `orders` | Metadata khớp nhưng theo dõi Secret đang tắt |
-| `order-runtime-staging` đủ label nhưng không có annotation đích | Tên đích mặc định có thể là `order-runtime-staging`; không tự chuyển thành `order-service` |
-| Nguồn dùng chung ghi `order-service,invoice-service` | Phải xác nhận cả hai đích và cả hai quan hệ đọc nguồn |
-| Nguồn được chọn nhưng Service đích không xuất hiện trong discovery | Chọn nguồn đúng nhưng chưa có tuyến đích hợp lệ |
-| Tín hiệu đến đúng ứng dụng nhưng loader đọc ConfigMap khác | Chọn và định tuyến đúng, consumer vẫn đọc sai nguồn |
+| `order-runtime` with standard ConfigMap label and `orders` group | Eligible for selection; annotation target is `order-service` |
+| ConfigMap in same namespace missing standard label | Does not satisfy source opt-in contract |
+| ConfigMap with standard label but `billing` group | Does not match group selector |
+| ConfigMap with all labels but in `commerce-prod` | Outside configured source namespaces |
+| Secret with standard Secret label and `orders` group | Metadata matches, but Secret watching is disabled |
+| `order-runtime-staging` with all labels but no target annotation | Default target name may be `order-runtime-staging`; does not automatically resolve to `order-service` |
+| Shared source listing `order-service,invoice-service` | Must verify both targets and both source-reading relationships |
+| Source selected, but target Service absent from discovery | Source selected properly, yet no valid target route exists |
+| Signal reaches right app, yet loader reads another ConfigMap | Selection and routing correct, consumer still reads wrong source |
 
-Bật Secret có chủ đích rồi kiểm tra lại dòng Secret sau khi cấp đúng quyền và chuẩn bị consumer. Không dùng credential thật để làm dữ liệu kiểm tra ban đầu.
+Intentionally enable Secrets and re-test the Secret flow after granting proper permissions and preparing the consumer. Do not use real credentials as initial test data.
 
-Một trình tự thực hành có thể là:
+A practical verification sequence can be:
 
-1. Xác nhận revision ban đầu trên từng Pod đích.
-2. Cập nhật một giá trị không nhạy cảm của nguồn được chọn, giữ nguyên metadata.
-3. Quan sát sự kiện, đích thông báo và revision mới trên từng Pod.
-4. Cập nhật một ConfigMap đối chứng không khớp nhóm, xác nhận không gây refresh ngoài ý muốn.
-5. Kiểm tra trường hợp sai tên đích để phân biệt lỗi selection với lỗi discovery.
-6. Nếu có Secret, thử riêng cơ chế xoay vòng đã được thiết kế, chỉ quan sát thông tin trạng thái cần thiết.
+1. Confirm the initial revision on each target Pod.
+2. Update a non-sensitive value on a selected source while keeping metadata intact.
+3. Observe events, notification targets, and the new revision on each Pod.
+4. Update a control ConfigMap not matching the group, confirming no unintended refresh occurs.
+5. Test a mismatched target name case to distinguish selection errors from discovery errors.
+6. If Secrets are used, separately test the designed rotation mechanism, observing only necessary status info.
 
-Không coi thao tác thêm hoặc xóa label là một lệnh refresh được bảo đảm. Nó có thể làm thay đổi membership trong informer và có sự kiện đang xử lý từ trước. Xóa label cũng không tự xóa property mà ứng dụng đã nạp hay thu hồi credential đang được client giữ.
+Do not treat adding or removing a label as a guaranteed refresh command. It can alter informer membership while prior events are still in flight. Removing a label also does not clear properties already loaded by an application or revoke credentials currently held by a client.
 
-## 13. Các lỗi thường gặp và thứ tự tìm nguyên nhân
+## 13. Common Errors and Troubleshooting Order
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Có label trên Deployment nhưng nguồn bị bỏ qua | Label phải ở metadata của ConfigMap hoặc Secret được theo dõi |
-| ConfigMap được chọn nhưng Secret không có sự kiện | Công tắc Secret, cờ monitoring, quyền API và label loại nguồn |
-| Label nhóm có vẻ đúng nhưng selector không khớp | Key bị biến đổi khi bind map, sai chữ hoa/thường hoặc policy hiệu lực khác bản đang xem |
-| Annotation tồn tại nhưng không có đích | Sai key ConfigMap/Secret, giá trị không phải tên discovery hoặc scope discovery sai |
-| Một nguồn làm nhiều ứng dụng refresh bất ngờ | Annotation nhiều đích, đích theo label quá rộng hoặc nhiều controller cùng quan sát |
-| Tùy chỉnh map label không có tác dụng | Bộ lọc cũ đang bật, nguồn cấu hình khác ghi đè hoặc controller chưa nạp policy mới |
-| Refresh gọi đúng đích nhưng dữ liệu vẫn cũ | Nguồn loader, độ trễ file mount, precedence và khả năng refresh của consumer |
-| Một lần gọi qua Service cho kết quả mới nhưng đôi khi vẫn thấy cũ | Cần quan sát từng Pod; có thể còn instance ở revision cũ |
+| Labels placed on Deployment, yet source is ignored | Labels must be on the metadata of the watched ConfigMap or Secret |
+| ConfigMap selected, yet Secret emits no events | Secret switch, monitoring flag, API permissions, and source-type label |
+| Group label looks right, yet selector does not match | Key mangled during map binding, case mismatch, or effective policy differs from file viewed |
+| Annotation exists, yet no target found | Wrong ConfigMap/Secret key, value is not a discovery name, or wrong discovery scope |
+| One source unexpectedly refreshes multiple apps | Multi-target annotation, overly broad label targeting, or multiple controllers watching |
+| Custom label map has no effect | Legacy filter enabled, overridden by another config source, or controller hasn't loaded new policy |
+| Refresh hits right target, yet data stays stale | Loader source, mounted file delay, precedence, and consumer refreshability |
+| One call via Service shows new result, yet stale values appear occasionally | Must inspect each Pod individually; some instances may remain on the old revision |
 
-Kubernetes không tự đưa giá trị mới từ ConfigMap vào biến môi trường của tiến trình đang chạy. File volume có cơ chế cập nhật riêng và mount `subPath` có giới hạn; metadata chọn đúng không xóa những khác biệt này. [Cách cập nhật nguồn ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/)
+Kubernetes does not push new values from a ConfigMap into environment variables of a running process. Volume files have their own update mechanism, and `subPath` mounts have limitations; proper selection metadata does not eliminate these differences. [How Kubernetes updates ConfigMap sources](https://kubernetes.io/docs/concepts/configuration/configmap/)
 
-Nếu ứng dụng nạp nguồn qua Config Data, một giá trị từ nguồn ưu tiên cao hơn vẫn có thể thắng giá trị vừa cập nhật. Vì vậy, thấy đúng tên ConfigMap chưa đủ để xác nhận giá trị hiệu lực. [Property source precedence của Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/property-source-config.html)
+If the application loads sources via Config Data, a value from a higher-precedence source can still override the newly updated value. Hence, seeing the right ConfigMap name is not enough to confirm the effective value. [Property source precedence in Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/property-source-config.html)
 
-Spring Cloud LoadBalancer có thể giúp chọn instance khi gọi dịch vụ, nhưng không phải bằng chứng rằng mọi instance đã được refresh. Để kiểm tra cập nhật, hãy giữ danh tính Pod hoặc instance trong quan sát và dùng một revision không nhạy cảm.
+Spring Cloud LoadBalancer can help pick an instance during service calls, but it is not proof that every instance has refreshed. To verify updates, preserve Pod or instance identity in observations and use a non-sensitive revision.
 
-## 14. Duy trì hợp đồng metadata trong quy trình triển khai
+## 14. Maintaining the Metadata Contract in Deployment Pipelines
 
-Nên giữ một quy ước ngắn, có thể kiểm tra từ manifest sau render:
+Keep a concise convention verifiable from rendered manifests:
 
-| Nội dung | Quy ước minh họa |
+| Item | Illustrative Convention |
 | --- | --- |
-| Nguồn được phép theo dõi | Có label opt-in loại nguồn và đúng nhóm `orders` |
-| Nguồn tên khác ứng dụng | Khai báo `*.apps` tường minh |
-| Nguồn dùng chung | Ghi rõ consumer và lý do cần nhiều đích |
-| Metadata đích nâng cao | Dùng một kiểu định tuyến và xác nhận metadata discovery |
-| Secret | Chỉ bật theo dõi khi có nhu cầu, quyền và cơ chế áp dụng đã rõ |
-| Thay đổi policy controller | Có quy trình nạp lại hoặc rollout controller phù hợp |
-| Đổi tên hoặc sinh tên bằng hash | Cập nhật đồng thời consumer, annotation đích và kế hoạch rollout khi cần |
+| Watchable sources | Carry source-type opt-in label and matching `orders` group |
+| Source name differs from app | Declare `*.apps` explicitly |
+| Shared sources | Document consumers and why multiple targets are needed |
+| Advanced target metadata | Use a single routing style and verify discovery metadata |
+| Secrets | Enable watching only once need, permissions, and application mechanism are clear |
+| Controller policy changes | Have a proper reload or controller rollout procedure |
+| Renames or hash-generated names | Update consumer, target annotation, and rollout plan together when needed |
 
-Khi xem một thay đổi cấu hình, cần đọc cả nội dung lẫn metadata. Việc vô tình xóa annotation ứng dụng đích hoặc đổi nhãn nhóm có thể làm ngừng cập nhật, dù property bên trong vẫn hợp lệ.
+When reviewing a configuration change, inspect both content and metadata. Accidentally deleting a target application annotation or changing a group label can halt updates even while properties inside remain valid.
 
-Hợp đồng đạt yêu cầu khi có thể chỉ ra bốn quan hệ: nguồn thuộc phạm vi quan sát nào, điều kiện metadata nào chọn nguồn, cơ chế nào xác định đích và consumer nào thực sự đọc rồi áp dụng nội dung. Duy trì rõ các quan hệ đó giúp Configuration Watcher cập nhật đúng phạm vi và giúp đội vận hành xác định lỗi ở đúng bước.
+The contract is sound when you can point to four relationships: which observation scope the source belongs to, which metadata condition selects the source, which mechanism resolves targets, and which consumers actually read and apply the content. Keeping those relationships explicit helps Configuration Watcher update the exact intended scope and helps operations pinpoint failures at the right step.

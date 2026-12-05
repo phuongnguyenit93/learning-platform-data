@@ -1,44 +1,44 @@
-# Phân biệt ưu tiên phía Config Server với ưu tiên phía client
+# Distinguishing Config Server Precedence from Client-Side Precedence
 
-Khi cùng một property được khai báo ở nhiều nơi, giá trị ứng dụng sử dụng phụ thuộc vào thứ tự ưu tiên của các nguồn cấu hình. Với Spring Cloud Config, cần phân tích hai lớp riêng: thứ tự các `propertySources` mà Config Server tổng hợp từ backend, và thứ tự các nguồn trong `Environment` của Config Client sau khi nhận cấu hình từ xa.
+When the same property is declared in multiple places, the value used by the application depends on the precedence order of the configuration sources. With Spring Cloud Config, you must analyze two separate layers: the order of `propertySources` that Config Server aggregates from its backend, and the order of sources in the Config Client's `Environment` after receiving the remote configuration.
 
-Hai lớp này liên quan nhưng không giống nhau. Config Server chỉ trả về các nguồn mà backend của nó cung cấp theo application, profile và label. Client tiếp tục kết hợp các nguồn từ xa với cấu hình local, biến môi trường, JVM system properties và tham số dòng lệnh theo cơ chế nạp cấu hình của Spring Boot cùng chính sách override của Spring Cloud Config. Vì vậy, giá trị trong response Config Server chưa chắc là giá trị cuối cùng mà bean trong ứng dụng đọc được.
+These two layers are related, but they are not the same. Config Server only returns the sources its backend provides for a given application, profile, and label. The client then combines those remote sources with local configuration, environment variables, JVM system properties, and command-line arguments according to Spring Boot's configuration loading mechanism and Spring Cloud Config's override policy. Therefore, the value in the Config Server response is not necessarily the final value read by a bean in the application.
 
-## 1. Hai tầng ưu tiên
+## 1. Two Layers of Precedence
 
 ```mermaid
 flowchart TD
-    A[Git / JDBC / Vault / backend khác] --> B[Config Server Environment]
-    B --> C[Remote propertySources theo thứ tự ưu tiên]
+    A[Git / JDBC / Vault / other backend] --> B[Config Server Environment]
+    B --> C[Remote propertySources in precedence order]
     C --> D[Config Client Environment]
-    E[Local application.yml và profile files] --> D
+    E[Local application.yml and profile files] --> D
     F[Environment variables] --> D
     G[JVM system properties] --> D
     H[Command-line arguments] --> D
-    D --> I[Giá trị hiệu lực khi ứng dụng đọc property]
+    D --> I[Effective value when the application reads the property]
 ```
 
-**Tầng Config Server** trả lời câu hỏi: trong những nguồn từ xa được server tìm thấy, nguồn nào thắng khi nhiều nguồn cùng khai báo một key?
+**The Config Server layer** answers the question: among the remote sources found by the server, which source wins when multiple sources declare the same key?
 
-**Tầng Config Client** trả lời câu hỏi: sau khi remote property sources được đưa vào Spring `Environment` cùng các nguồn local và nguồn lúc khởi chạy, giá trị nào thắng?
+**The Config Client layer** answers the question: once remote property sources are placed into the Spring `Environment` alongside local and startup-time sources, which value wins?
 
-Khi điều tra một giá trị bất ngờ, hãy xác định tầng gây ra khác biệt trước. Nếu response Config Server đã sai, xem backend, application, profile, label và thứ tự remote sources. Nếu response đúng nhưng client dùng giá trị khác, xem override policy và các property sources phía client.
+When investigating an unexpected value, identify which layer causes the discrepancy first. If the Config Server response itself is wrong, inspect the backend, application, profile, label, and remote source order. If the response is right but the client uses a different value, inspect the override policy and client-side property sources.
 
-## 2. Ưu tiên giữa các nguồn tại Config Server
+## 2. Precedence Among Sources at Config Server
 
-Config Server đọc cấu hình theo ba thông tin định tuyến:
+Config Server reads configuration using three routing parameters:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl "http://localhost:8888/order-service/prod/main"
 ```
 
-Giả sử repository có các tệp sau và mỗi tệp khai báo cùng key `orders.timeout`:
+Suppose the repository contains the following files and each declares the same key `orders.timeout`:
 
 ```yaml
 # application.yml
@@ -64,7 +64,7 @@ orders:
   timeout: 5s
 ```
 
-Config Server trả về Environment có danh sách `propertySources`. Ví dụ rút gọn:
+Config Server returns an `Environment` containing a `propertySources` list. Abbreviated example:
 
 ```json
 {
@@ -92,46 +92,46 @@ Config Server trả về Environment có danh sách `propertySources`. Ví dụ 
 }
 ```
 
-Trong danh sách `propertySources` của một Environment, nguồn đứng trước có ưu tiên cao hơn nguồn đứng sau khi cùng chứa một key. Với response minh họa, giá trị remote được phân giải cho `orders.timeout` là `5s`. Các key chỉ có ở nguồn phía sau vẫn được kế thừa; chỉ những key trùng nhau mới cần phân xử theo thứ tự.
+In an `Environment`'s `propertySources` list, an earlier source has higher precedence than a later source when both contain the same key. In the example response, the resolved remote value for `orders.timeout` is `5s`. Keys present only in later sources are still inherited; only overlapping keys require resolution by order.
 
-Thứ tự thực tế phụ thuộc backend, profile, search paths, cách cấu hình repository và phiên bản Spring Cloud Config. Không nên tự suy ra giá trị thắng chỉ từ tên file. Hãy đọc danh sách `propertySources` mà server thực sự trả về.
+The actual order depends on the backend, profiles, search paths, repository configuration, and Spring Cloud Config version. Do not infer the winning value solely from filenames. Inspect the `propertySources` list that the server actually returns.
 
-### 2.1. Backend và composite repositories
+### 2.1. Backends and Composite Repositories
 
-Với Git backend, server tìm các tệp theo application/profile trong repository và label đã chọn. Với JDBC, Vault hoặc backend khác, cách tạo property source có thể khác. Nếu dùng composite environment repository để kết hợp nhiều backend, thứ tự các repository thành phần cũng ảnh hưởng đến thứ tự remote sources. Cần cấu hình thứ tự rõ ràng và kiểm tra response sau khi thay đổi.
+With a Git backend, the server searches for files matching the application/profile in the selected repository and label. With JDBC, Vault, or other backends, how property sources are constructed can differ. When using a composite environment repository to combine multiple backends, the order of the component repositories also affects the order of remote sources. Configure the order explicitly and inspect the response after making changes.
 
-Composite repository không làm mất quy tắc ưu tiên của từng property source. Khi nhiều backend trả cùng một key, backend có ưu tiên cao hơn theo cấu hình composite sẽ cung cấp giá trị thắng. Không phụ thuộc vào thứ tự ngẫu nhiên của truy vấn database hoặc thứ tự triển khai backend.
+A composite repository does not remove per-property-source precedence rules. When multiple backends return the same key, the backend with higher precedence in the composite configuration supplies the winning value. It does not depend on arbitrary database query order or backend startup order.
 
-## 3. Config Server response chưa phải toàn bộ Environment của client
+## 3. The Config Server Response Is Not the Client's Complete Environment
 
-Sau khi Config Client nhận remote Environment, Spring Boot còn có thể đưa vào các nguồn như:
+After the Config Client receives the remote `Environment`, Spring Boot may also include sources such as:
 
-- `application.yml` và `application-{profile}.yml` đóng gói cùng ứng dụng.
-- Biến môi trường của máy, container hoặc deployment platform.
-- JVM system properties truyền bằng `-D`.
-- Tham số dòng lệnh khi chạy ứng dụng.
-- Các nguồn cấu hình khác do Spring Boot, framework hoặc ứng dụng bổ sung.
+- `application.yml` and `application-{profile}.yml` packaged with the application.
+- Environment variables from the host, container, or deployment platform.
+- JVM system properties passed via `-D`.
+- Command-line arguments when launching the application.
+- Other configuration sources added by Spring Boot, frameworks, or the application.
 
-Các nguồn này được tổ chức trong Spring `Environment`. Khi nhiều nguồn chứa cùng key, nguồn có độ ưu tiên cao hơn trong Environment sẽ quyết định giá trị tra cứu. Thứ tự cụ thể của local sources tuân theo quy tắc Spring Boot và cách Config Client nạp remote configuration.
+These sources are organized within the Spring `Environment`. When multiple sources contain the same key, the source with higher precedence in the `Environment` determines the lookup value. The exact ordering of local sources follows Spring Boot's rules and how the Config Client loads remote configuration.
 
-Với Config Data API, client thường khai báo nguồn từ xa bằng `spring.config.import`. Remote property sources được tích hợp trong quá trình nạp Config Data. Spring Cloud Config cũng có các cờ cho phép remote source điều khiển mức độ override của local sources. Vì thế, không nên áp dụng một danh sách thứ tự chung mà bỏ qua phiên bản Spring Boot, cơ chế bootstrap hay override policy của dự án.
+With the Config Data API, clients typically declare the remote source via `spring.config.import`. Remote property sources are integrated during Config Data loading. Spring Cloud Config also provides flags that let the remote source control the degree to which local sources can override. Therefore, do not apply a generic ordering list while ignoring the Spring Boot version, bootstrap mechanism, or project override policy.
 
-## 4. Chính sách override mặc định của Spring Cloud Config
+## 4. Spring Cloud Config's Default Override Policy
 
-Theo mặc định, remote property sources từ Config Server được đặt ở vị trí ưu tiên cao hơn cấu hình local để cấu hình tập trung có thể kiểm soát giá trị ứng dụng. Nếu muốn cho local configuration ghi đè remote values, chính remote configuration phải cấp quyền thông qua `spring.cloud.config.allowOverride=true`.
+By default, remote property sources from Config Server are placed at higher precedence than local configuration so centralized configuration can control application values. If you want local configuration to override remote values, the remote configuration itself must grant permission via `spring.cloud.config.allowOverride=true`.
 
-Các cờ điều khiển thường dùng:
+Common control flags:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.cloud.config.allowOverride` | Cho phép client sources ghi đè remote properties theo chính sách chi tiết bên dưới |
-| `spring.cloud.config.overrideNone` | Khi `true`, cho phép mọi property source phía client ghi đè remote properties |
-| `spring.cloud.config.overrideSystemProperties` | Khi `false`, các nguồn hệ thống như environment variables, JVM system properties và command-line có thể ghi đè remote properties, còn local config files không tự động được ưu tiên |
+| `spring.cloud.config.allowOverride` | Allows client sources to override remote properties according to the detailed policy below |
+| `spring.cloud.config.overrideNone` | When `true`, allows all client-side property sources to override remote properties |
+| `spring.cloud.config.overrideSystemProperties` | When `false`, system sources such as environment variables, JVM system properties, and command-line arguments can override remote properties, while local config files do not automatically take precedence |
 
-Đặt `allowOverride` trong cấu hình từ xa được Config Server cung cấp, ví dụ:
+Set `allowOverride` in the remote configuration supplied by Config Server, for example:
 
 ```yaml
-# application-prod.yml trong Config Repository
+# application-prod.yml in the Config Repository
 spring:
   cloud:
     config:
@@ -139,7 +139,7 @@ spring:
       overrideNone: true
 ```
 
-Với cấu hình này, local sources được phép ghi đè remote properties. Nếu chỉ muốn các nguồn hệ thống như environment variables, JVM system properties và command-line được ghi đè, có thể dùng:
+With this configuration, local sources are allowed to override remote properties. If you only want system sources such as environment variables, JVM system properties, and command-line arguments to override, you can use:
 
 ```yaml
 spring:
@@ -149,57 +149,57 @@ spring:
       overrideSystemProperties: false
 ```
 
-`allowOverride` phải được đặt ở remote property source; đặt nó trong `application.yml` local không cấp quyền override cho client. Các cờ này ảnh hưởng đến cách remote property source được đặt trong Environment, vì vậy cần kiểm tra kết quả thực tế ở client sau khi thay đổi. Tránh bật override rộng hơn nhu cầu: một biến môi trường cũ có thể làm các instance cùng đọc một Git label nhưng sử dụng giá trị khác nhau.
+`allowOverride` must be placed in the remote property source; setting it in the local `application.yml` does not grant override permission to the client. These flags affect how the remote property source is placed in the `Environment`, so verify the actual outcome on the client after changing them. Avoid enabling broader overrides than needed: a stale environment variable can cause instances reading the same Git label to use different values.
 
-## 5. Ví dụ cùng một key ở nhiều nguồn
+## 5. Example: Same Key Across Multiple Sources
 
-Giả sử Config Server trả về:
+Suppose Config Server returns:
 
 ```yaml
 orders:
   timeout: 5s
 ```
 
-Client có cấu hình local:
+The client has local configuration:
 
 ```yaml
-# application-prod.yml của client
+# Client's application-prod.yml
 orders:
   timeout: 6s
 ```
 
-Môi trường triển khai cũng đặt:
+The deployment environment also sets:
 
 ```text
 ORDERS_TIMEOUT=7s
 ```
 
-Và ứng dụng được khởi chạy với:
+And the application is launched with:
 
 ```bash
 java -jar order-service.jar --orders.timeout=9s
 ```
 
-Các giá trị đang tồn tại là:
+The existing values are:
 
-| Nguồn | Giá trị |
+| Source | Value |
 |---|---:|
 | Config Server remote | `5s` |
 | Client `application-prod.yml` | `6s` |
 | Environment variable | `7s` |
 | Command-line argument | `9s` |
 
-Kết quả cần phân tích theo override policy:
+The outcome must be analyzed according to the override policy:
 
-- **Mặc định:** remote source giữ ưu tiên theo chính sách Spring Cloud Config; local file, environment variable và command-line không tự động thắng remote source.
-- **`allowOverride=true`, `overrideNone=true`:** local sources được phép override remote. Nếu nhiều local sources cùng khai báo key, Spring Boot tiếp tục áp dụng thứ tự ưu tiên của chúng; command-line thường có ưu tiên cao hơn environment variable và file cấu hình.
-- **`allowOverride=true`, `overrideSystemProperties=false`:** system properties, environment variables và command-line được phép override remote; local config files không tự động thắng remote.
+- **Default:** the remote source retains precedence per Spring Cloud Config policy; the local file, environment variable, and command-line argument do not automatically beat the remote source.
+- **`allowOverride=true`, `overrideNone=true`:** local sources are allowed to override remote values. When multiple local sources declare the key, Spring Boot continues to apply their precedence order; command-line arguments typically take higher precedence than environment variables and configuration files.
+- **`allowOverride=true`, `overrideSystemProperties=false`:** system properties, environment variables, and command-line arguments are allowed to override remote values; local config files do not automatically beat remote values.
 
-Đây là ví dụ để phân tích phạm vi override, không thay thế việc xem Environment của phiên bản ứng dụng đang chạy. Nếu có nhiều nguồn local cùng chứa key, hãy xác nhận nguồn thắng bằng Actuator hoặc bằng kiểm tra có kiểm soát trong ứng dụng.
+This example illustrates override scoping and does not replace inspecting the `Environment` of the running application instance. If multiple local sources contain the key, confirm the winning source via Actuator or a controlled check inside the application.
 
-## 6. Kiểm tra tầng Config Server
+## 6. Inspecting the Config Server Layer
 
-Trước tiên, gọi endpoint Environment với đúng application, profile và label:
+First, call the Environment endpoint with the exact application, profile, and label:
 
 ```powershell
 $remote = Invoke-RestMethod `
@@ -209,7 +209,7 @@ $remote = Invoke-RestMethod `
 $remote | Select-Object name, profiles, label, version
 ```
 
-In các nguồn có chứa `orders.timeout` theo thứ tự server trả về:
+Print the sources containing `orders.timeout` in the order returned by the server:
 
 ```powershell
 foreach ($source in $remote.propertySources) {
@@ -223,19 +223,19 @@ foreach ($source in $remote.propertySources) {
 }
 ```
 
-Hãy xác minh:
+Verify that:
 
-1. `name` đúng application được yêu cầu.
-2. `profiles` đúng profile.
-3. `label` đúng branch/tag/ref hoặc label backend.
-4. `version` đúng commit nếu backend cung cấp.
-5. `propertySources` có những nguồn mong đợi và nguồn đứng trước có độ ưu tiên cao hơn.
+1. `name` matches the requested application.
+2. `profiles` matches the expected profiles.
+3. `label` matches the branch/tag/ref or backend label.
+4. `version` matches the expected commit if provided by the backend.
+5. `propertySources` contains the expected sources and the higher-precedence source appears first.
 
-Nếu giá trị đã sai ở đây, kiểm tra backend, tệp, query, profile, label, search path hoặc thứ tự repository composite. Chưa cần điều tra biến môi trường phía client ở bước này.
+If the value is already wrong here, check the backend, files, query, profile, label, search paths, or composite repository order. There is no need to investigate client-side environment variables at this step.
 
-## 7. Kiểm tra tầng Config Client
+## 7. Inspecting the Config Client Layer
 
-Để xem giá trị sau khi remote và local sources đã được tổng hợp, có thể dùng Spring Boot Actuator. Thêm Actuator dependency và expose endpoint `env` trong môi trường được bảo vệ:
+To view values after remote and local sources have been combined, you can use Spring Boot Actuator. Add the Actuator dependency and expose the `env` endpoint in a protected environment:
 
 ```yaml
 management:
@@ -248,19 +248,19 @@ management:
       show-values: when-authorized
 ```
 
-Yêu cầu thông tin cho key cụ thể:
+Query information for the specific key:
 
 ```bash
 curl "http://localhost:8080/actuator/env/orders.timeout"
 ```
 
-Endpoint có thể hiển thị danh sách property sources, nguồn chứa key và giá trị mà Spring Environment chọn, tùy quyền truy cập và cấu hình `show-values`. Nếu giá trị bị che, vẫn có thể đối chiếu tên nguồn hoặc tạo một phép kiểm tra nội bộ chỉ trả về giá trị không nhạy cảm.
+The endpoint can show the property source list, which source contains the key, and the value selected by the Spring `Environment`, depending on permissions and the `show-values` setting. If the value is masked, you can still compare source names or create an internal check that only returns non-sensitive values.
 
-Không expose `/actuator/env` công khai. Endpoint có thể tiết lộ cấu hình nội bộ và thông tin nhạy cảm. Giới hạn network, bật xác thực/phân quyền, chỉ hiển thị giá trị cho người được phép và tránh dùng `show-values: always` trong production.
+Do not expose `/actuator/env` publicly. The endpoint can reveal internal configuration and sensitive information. Restrict network access, enable authentication/authorization, expose values only to authorized users, and avoid using `show-values: always` in production.
 
-### 7.1. Kiểm tra bean đã bind
+### 7.1. Inspecting Bound Beans
 
-Spring `Environment` cho biết kết quả tra cứu property. Bean sử dụng cấu hình có thể bind qua `@Value` hoặc `@ConfigurationProperties`:
+The Spring `Environment` shows the property lookup result. Beans consuming configuration can bind via `@Value` or `@ConfigurationProperties`:
 
 ```java
 import java.time.Duration;
@@ -272,36 +272,36 @@ public record OrderProperties(Duration timeout) {
 }
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Nếu Actuator cho thấy giá trị đúng nhưng bean hoạt động khác, kiểm tra prefix, tên key, chuyển đổi kiểu và việc bean đã giữ giá trị từ lúc khởi tạo hay chưa. Một số thành phần sao chép property vào connection pool hoặc HTTP client lúc startup nên không tự thay đổi khi Environment được cập nhật.
+Register properties with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. If Actuator shows the right value but the bean behaves differently, check the prefix, key name, type conversion, and whether the bean cached the value at startup. Some components copy properties into a connection pool or HTTP client at startup and do not automatically change when the `Environment` updates.
 
-## 8. Phân tích theo từng tình huống
+## 8. Troubleshooting by Scenario
 
-| Hiện tượng | Tầng cần kiểm tra trước | Hướng điều tra |
+| Symptom | Layer to Check First | Investigation Direction |
 |---|---|---|
-| Config Server trả sai giá trị | Config Server | Kiểm tra application/profile/label, backend, `propertySources` và thứ tự nguồn |
-| Config Server đúng nhưng client `env` khác | Config Client | Kiểm tra `allowOverride`, `overrideNone`, `overrideSystemProperties` và local sources |
-| Client `env` đúng nhưng bean dùng giá trị khác | Binding/runtime | Kiểm tra cách bind, default trong code, thời điểm tạo bean và tài nguyên đã khởi tạo |
-| Chỉ một số instance dùng giá trị khác | Môi trường từng instance | So sánh profile, label, biến môi trường, JVM args và command-line của từng instance |
-| Sau refresh Environment đổi nhưng hành vi chưa đổi | Vòng đời bean | Kiểm tra `@RefreshScope`, rebind và khả năng cấu hình lại của thư viện |
+| Config Server returns the wrong value | Config Server | Check application/profile/label, backend, `propertySources`, and source order |
+| Config Server is right, but client `env` differs | Config Client | Check `allowOverride`, `overrideNone`, `overrideSystemProperties`, and local sources |
+| Client `env` is right, but the bean uses a different value | Binding/runtime | Check binding mechanism, code defaults, bean creation timing, and initialized resources |
+| Only some instances use a different value | Per-instance environment | Compare profile, label, environment variables, JVM args, and command line across instances |
+| After refresh, Environment changes but behavior does not | Bean lifecycle | Check `@RefreshScope`, rebinding, and whether the library supports reconfiguration |
 
-Một quy trình chẩn đoán hữu ích:
+A useful diagnostic workflow:
 
-1. Ghi nhận key, application, profile và label đang được kiểm tra.
-2. Gọi Config Server và xác định remote value cùng property source thắng.
-3. Kiểm tra override policy do remote configuration cung cấp.
-4. Xem property sources và giá trị hiệu lực ở client.
-5. So sánh biến môi trường, JVM system properties và tham số dòng lệnh giữa các instance.
-6. Kiểm tra bean binding và tài nguyên runtime sử dụng giá trị.
-7. Ghi lại commit/label, remote value, client value và nguồn thắng để truy vết.
+1. Record the key, application, profile, and label under investigation.
+2. Call Config Server and identify the remote value and winning property source.
+3. Check the override policy provided by the remote configuration.
+4. Inspect property sources and effective values on the client.
+5. Compare environment variables, JVM system properties, and command-line arguments across instances.
+6. Verify bean binding and runtime resources using the value.
+7. Record the commit/label, remote value, client value, and winning source for traceability.
 
-## 9. Nguyên tắc thiết kế chính sách ưu tiên
+## 9. Principles for Designing an Override Policy
 
-- Dùng Config Server làm nguồn quản trị tập trung cho các giá trị cần nhất quán giữa nhiều ứng dụng.
-- Chỉ bật local override khi có nhu cầu rõ ràng, chẳng hạn tham số vận hành được nền tảng triển khai cấp riêng cho từng instance.
-- Đặt `allowOverride` trong remote configuration và review thay đổi này như một chính sách bảo mật/vận hành.
-- Không dùng biến môi trường để âm thầm ghi đè các key quan trọng nếu không có quy trình quản lý và quan sát.
-- Tách cấu hình bắt buộc khỏi giá trị mặc định; xác thực key và kiểu dữ liệu khi ứng dụng khởi động.
-- Bảo vệ Actuator `env`, không đưa secret vào log hoặc response chẩn đoán.
-- Kiểm tra cả server response lẫn client Environment sau khi thay đổi backend hoặc override policy.
+- Use Config Server as the centralized source of truth for values that must remain consistent across multiple applications.
+- Enable local overrides only when there is a clear need, such as operational parameters supplied per instance by the deployment platform.
+- Place `allowOverride` in remote configuration and review changes to it as a security/operational policy.
+- Do not use environment variables to silently override critical keys without a management and observability process.
+- Separate required configuration from default values; validate keys and data types at application startup.
+- Protect Actuator `env`, and keep secrets out of logs and diagnostic responses.
+- Verify both the server response and the client `Environment` after changing backends or override policies.
 
-Khi phân biệt rõ thứ tự remote `propertySources` và thứ tự toàn bộ client `Environment`, có thể xác định chính xác tầng nào làm thay đổi giá trị. Config Server giải thích cấu hình từ xa được phân giải ra sao; Config Client cho biết remote values tương tác với local sources thế nào để tạo ra giá trị mà ứng dụng thực sự sử dụng.
+When you clearly separate the ordering of remote `propertySources` from the ordering of the full client `Environment`, you can pinpoint exactly which layer alters a value. Config Server explains how remote configuration is resolved; Config Client shows how remote values interact with local sources to produce the value the application actually uses.

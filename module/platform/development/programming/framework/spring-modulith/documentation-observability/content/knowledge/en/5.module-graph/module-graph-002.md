@@ -1,54 +1,54 @@
-# Base package và ý nghĩa trong dữ liệu quan sát
+# Base Package and Its Meaning in Observability Data
 
-Trong Spring Modulith, **base package** không chỉ là cách đặt tên source code. Nó là điểm xuất phát để xác định các **application module**, từ đó tạo **module graph** và làm cơ sở cho những tính năng hiểu được ranh giới module. Khi bổ sung observability cho ứng dụng Spring Boot, cách hệ thống nhận diện module sẽ ảnh hưởng đến việc ta **gán lời gọi, sự kiện và tín hiệu vận hành cho module nào**.
+In Spring Modulith, a **base package** is not merely a source-code naming convention. It is the starting point for identifying **application modules**, from which the **module graph** is built and upon which module-boundary-aware features rely. When adding observability to a Spring Boot application, how the system recognizes modules affects **which module we attribute calls, events, and operational signals to**.
 
-Ví dụ, ứng dụng bán hàng thực sự có ba module `order`, `inventory` và `billing`. Nếu gốc package được phát hiện quá hẹp, một số module có thể không xuất hiện trong module graph; nếu gốc quá rộng, các package kỹ thuật không mong muốn có thể trở thành module. Điều này khiến bản đồ kiến trúc và dữ liệu quan sát khó đối chiếu, dù REST API vẫn hoạt động bình thường.
+For example, an e-commerce application actually has three modules: `order`, `inventory`, and `billing`. If the discovered root package is too narrow, some modules may not appear in the module graph; if the root is too broad, unintended technical packages can turn into modules. This makes the architectural map and observability data difficult to reconcile, even though the REST API still works normally.
 
-Bài học thuộc chương **Module graph** trong chủ đề `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`: dùng Spring Modulith để tài liệu hóa ranh giới application module và quan sát các tương tác giữa chúng trong Spring Boot, qua Actuator, metrics, tracing và context propagation. Trọng tâm ở đây là **quan hệ nhân quả giữa cách đặt base package, việc phát hiện module và cách diễn giải telemetry**.
+This lesson belongs to the **Module graph** chapter in the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` topic: using Spring Modulith to document application module boundaries and observe interactions between them in Spring Boot through Actuator, metrics, tracing, and context propagation. The focus here is the **causal relationship between how the base package is placed, module detection, and how telemetry is interpreted**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Java package, base package của ứng dụng, phạm vi component scan và base package dùng để phát hiện application module.
-2. Giải thích vì sao các subpackage trực tiếp thường trở thành application module theo cách phát hiện mặc định của Spring Modulith.
-3. Nhận biết việc đặt sai base package làm thiếu, thừa hoặc đổi tên module trong module graph như thế nào.
-4. Phân biệt **module identity** với `service.name` của telemetry và với trace/span ID.
-5. Liên hệ metadata module với các observation, span, metrics, logs và application event trong một yêu cầu thật.
-6. Xây dựng cách kiểm chứng: so module graph trước, kiểm tra các tín hiệu khi chạy sau, xác minh dữ liệu nghiệp vụ cuối cùng.
+1. Distinguish between a Java package, the application's base package, component scan scope, and the base package used to detect application modules.
+2. Explain why direct subpackages typically become application modules under Spring Modulith's default detection strategy.
+3. Recognize how misplacing the base package causes missing, extra, or renamed modules in the module graph.
+4. Distinguish **module identity** from telemetry `service.name` and from trace/span IDs.
+5. Relate module metadata to observations, spans, metrics, logs, and application events within a real request.
+6. Establish a verification workflow: compare the module graph first, inspect runtime signals next, and verify business data last.
 
-## 2. Base package thực sự là gì?
+## 2. What Really Is a Base Package?
 
-Trong Java, `package` là namespace của lớp. Ta thường tổ chức lớp liên quan vào những package như `com.example.shop.order` và `com.example.shop.inventory`. Nhưng trong Spring Boot/Spring Modulith, cụm từ **base package** dễ bị dùng cho các khái niệm khác nhau:
+In Java, a `package` is a class namespace. We usually organize related classes into packages such as `com.example.shop.order` and `com.example.shop.inventory`. However, in Spring Boot/Spring Modulith, the phrase **base package** is easily used for different concepts:
 
-| Khái niệm | Ý nghĩa | Tác động chính |
+| Concept | Meaning | Primary impact |
 | --- | --- | --- |
-| **Java package** | Namespace được khai báo bằng `package ...;` ở đầu file Java | Tên đầy đủ của class, phạm vi truy cập theo package |
-| **Package gốc ứng dụng Spring Boot** | Package chứa lớp cấu hình ứng dụng chính, thường có `@SpringBootApplication` | Thường là gốc mặc định cho component scan và các quy ước framework |
-| **Component scan base packages** | Phạm vi Spring tìm kiếm các thành phần như `@Component`, `@Service` | Bean nào được tạo trong Spring context |
-| **Module detection base package** | Điểm gốc mà Spring Modulith dùng để khám phá các application module | Module nào được đưa vào module graph và được xem xét trong các tính năng hiểu ranh giới module |
-| **Logical module identifier** | Tên định danh của một application module được phát hiện | Cách nhóm module trong tài liệu, kiểm tra phụ thuộc và một số thông tin quan sát |
-| **Telemetry service identity** | Tên dịch vụ/ứng dụng, thường thể hiện qua thuộc tính như `service.name` | Gom trace/metric/log theo tiến trình hoặc dịch vụ, không mặc định là tên application module |
+| **Java package** | Namespace declared with `package ...;` at the top of a Java file | Fully qualified class name, package-private visibility |
+| **Spring Boot application root package** | Package containing the main application configuration class, usually annotated with `@SpringBootApplication` | Usually the default root for component scan and framework conventions |
+| **Component scan base packages** | Scope where Spring searches for components such as `@Component`, `@Service` | Which beans are created in the Spring context |
+| **Module detection base package** | Root point Spring Modulith uses to discover application modules | Which modules are included in the module graph and considered by module-boundary-aware features |
+| **Logical module identifier** | Identifying name of a detected application module | How modules are grouped in documentation, dependency checks, and certain observability info |
+| **Telemetry service identity** | Service/application name, often represented by an attribute such as `service.name` | Groups traces/metrics/logs by process or service, not by default an application module name |
 
-Trong cấu hình thông thường, lớp `@SpringBootApplication` nằm ở gốc package của toàn bộ ứng dụng; Spring Modulith cũng có thể dùng lớp ứng dụng này làm điểm đầu để phát hiện module. Tuy nhiên, **component scan và module detection là hai cơ chế khác nhau**. Mở rộng `scanBasePackages` cho Spring Boot không đồng nghĩa đã thay đổi mọi quy tắc phát hiện module của Spring Modulith.
+In a typical configuration, the `@SpringBootApplication` class resides at the root package of the entire application; Spring Modulith can also use this application class as the starting point for module detection. However, **component scan and module detection are two different mechanisms**. Expanding `scanBasePackages` for Spring Boot does not automatically change Spring Modulith's module detection rules.
 
-**Quy tắc tư duy:** package cho ta cấu trúc code; cấu hình phát hiện biến một phần cấu trúc đó thành module graph; instrumentation và exporter quyết định tín hiệu runtime nào được tạo và gửi đi.
+**Mental model rule:** packages give us code structure; detection configuration turns part of that structure into a module graph; instrumentation and exporters determine which runtime signals are produced and sent.
 
-## 3. Từ cây package đến module graph
+## 3. From Package Tree to Module Graph
 
-Xét cấu trúc dự án mẫu:
+Consider the sample project structure:
 
 ~~~text
 src/main/java/
 └── com/example/shop/
     ├── ShopApplication.java                 # @SpringBootApplication
     ├── order/
-    │   ├── OrderService.java                # API module order
-    │   ├── OrderPlaced.java                 # kiểu sự kiện công khai
+    │   ├── OrderService.java                # order module API
+    │   ├── OrderPlaced.java                 # public event type
     │   └── internal/
-    │       └── OrderRepositoryAdapter.java  # chi tiết nội bộ
+    │       └── OrderRepositoryAdapter.java  # internal detail
     ├── inventory/
-    │   ├── InventoryService.java            # API module inventory
+    │   ├── InventoryService.java            # inventory module API
     │   └── internal/
     │       └── StockJpaRepository.java
     └── billing/
@@ -57,7 +57,7 @@ src/main/java/
             └── PaymentGatewayAdapter.java
 ~~~
 
-Lớp khởi động nằm tại:
+The startup class is located at:
 
 ~~~java
 package com.example.shop;
@@ -73,41 +73,41 @@ public class ShopApplication {
 }
 ~~~
 
-Với cách phát hiện application module **mặc định theo các subpackage trực tiếp** bên dưới gốc `com.example.shop`, Spring Modulith sẽ nhận diện các ranh giới logic như:
+With the **default detection of application modules by direct subpackages** underneath the `com.example.shop` root, Spring Modulith will recognize logical boundaries such as:
 
-| Package | Vai trò khi áp dụng quy ước mặc định |
+| Package | Role under the default convention |
 | --- | --- |
-| `com.example.shop` | Gốc để khám phá module; chứa lớp khởi động |
-| `com.example.shop.order` | Base package của application module `order` |
-| `com.example.shop.inventory` | Base package của application module `inventory` |
-| `com.example.shop.billing` | Base package của application module `billing` |
-| `com.example.shop.order.internal` | Package con bên trong module `order`, không tự thành module ngang hàng |
-| `com.example.shop.inventory.internal` | Package con bên trong module `inventory`, không tự thành module ngang hàng |
+| `com.example.shop` | Root for module discovery; contains the startup class |
+| `com.example.shop.order` | Base package of the `order` application module |
+| `com.example.shop.inventory` | Base package of the `inventory` application module |
+| `com.example.shop.billing` | Base package of the `billing` application module |
+| `com.example.shop.order.internal` | Subpackage inside the `order` module, does not become a peer module on its own |
+| `com.example.shop.inventory.internal` | Subpackage inside the `inventory` module, does not become a peer module on its own |
 
-Một sơ đồ phụ thuộc **giả định** sau khi có những lời gọi được code thực sự khai báo:
+A **hypothetical** dependency diagram once those calls are actually declared in code:
 
 ~~~mermaid
 flowchart LR
-    subgraph Shop["Ứng dụng Spring Boot: com.example.shop"]
+    subgraph Shop["Spring Boot Application: com.example.shop"]
         Order["order"]
         Inventory["inventory"]
         Billing["billing"]
     end
-    Order -->|"gọi API công khai"| Inventory
-    Order -->|"gọi API công khai"| Billing
+    Order -->|"calls public API"| Inventory
+    Order -->|"calls public API"| Billing
 ~~~
 
-**Lưu ý:** sơ đồ này chỉ là ví dụ nếu `order` thực sự tham chiếu API của `inventory` và `billing`. Spring Modulith không tự vẽ một cạnh chỉ vì hai package ở cạnh nhau. Phụ thuộc trong graph phải xuất phát từ quan hệ trong code và quy tắc nhận diện của công cụ.
+**Note:** this diagram is only an example if `order` actually references the APIs of `inventory` and `billing`. Spring Modulith does not draw an edge merely because two packages sit next to each other. Dependencies in the graph must come from relationships in code and the tool's detection rules.
 
-### Module API và phần nội bộ
+### Module API and internal parts
 
-Theo quy ước thông thường, các type ở package gốc của module là phần API được module khác có thể sử dụng; type trong subpackage như `order.internal` thuộc phần nội bộ, trừ khi có cơ chế công khai giao diện bổ sung như **named interface**. Vì thế base package còn gắn với **câu hỏi phụ thuộc nào hợp lệ**.
+By standard convention, types in a module's root package form the API that other modules may use; types in subpackages like `order.internal` belong to internal implementation, unless an additional interface exposure mechanism such as a **named interface** is used. Therefore, the base package is also tied to **which dependencies are valid**.
 
-Một module có thể tồn tại trong graph dù trong thời điểm quan sát không có request nào đi qua nó. Ngược lại, một bean Java có thể chạy nhưng nằm ngoài phạm vi phát hiện module; khi đó không nên mặc định rằng sẽ có span “tương tác module” cho bean ấy.
+A module can exist in the graph even when no request passes through it during observation. Conversely, a Java bean can execute while lying outside the module discovery scope; in that case, you should not assume there will be a “module interaction” span for that bean.
 
-## 4. Kiểm chứng base package bằng Spring Modulith
+## 4. Verifying the Base Package with Spring Modulith
 
-Ta có thể khám phá module từ lớp `ShopApplication`, kiểm tra ràng buộc kiến trúc và sinh tài liệu:
+We can discover modules from the `ShopApplication` class, verify architectural constraints, and generate documentation:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -126,84 +126,84 @@ class ModuleGraphTest {
 }
 ~~~
 
-Trong dự án thật, cần cấu hình dependency Spring Modulith Core, phần hỗ trợ tài liệu (`spring-modulith-docs`), JUnit và bộ quản lý phiên bản tương thích. `ApplicationModules.of(ShopApplication.class)` sử dụng lớp ứng dụng làm điểm xuất phát; `verify()` kiểm tra các ràng buộc mà Spring Modulith hỗ trợ; `Documenter` xuất tài liệu cấu trúc module và các quan hệ giữa chúng. Đường dẫn/định dạng output cụ thể tùy phiên bản và cấu hình.
+In a real project, you need to configure the Spring Modulith Core dependency, documentation support (`spring-modulith-docs`), JUnit, and compatible version management. `ApplicationModules.of(ShopApplication.class)` uses the application class as the starting point; `verify()` checks the constraints supported by Spring Modulith; `Documenter` exports documentation of module structure and relationships between them. Exact output paths and formats depend on the version and configuration.
 
-Điều cần kiểm tra trong kết quả là:
+What to check in the results:
 
-1. Tên các module được phát hiện có đúng `order`, `inventory`, `billing` không?
-2. Phần code mong đợi thuộc module nào? Có package quan trọng nào nằm ngoài graph?
-3. Có package kỹ thuật bất ngờ bị xem là application module không?
-4. Có cạnh phụ thuộc hoặc chu trình ngoài dự kiến không?
-5. Lời gọi sang phần `internal` của module khác có vi phạm ranh giới không?
+1. Do the detected module names match `order`, `inventory`, `billing`?
+2. Which module does the expected code belong to? Is any important package missing from the graph?
+3. Was any unexpected technical package treated as an application module?
+4. Are there unexpected dependency edges or cycles?
+5. Do calls into another module's `internal` package violate boundaries?
 
-Nếu graph chưa phản ánh đúng kiến trúc mong muốn, **chưa nên dùng đồ thị runtime để kết luận về tương tác module**. Hãy làm rõ phạm vi phát hiện trước.
+If the graph does not yet reflect the intended architecture, **do not use runtime graphs to draw conclusions about module interactions**. Clarify the discovery scope first.
 
-## 5. Base package ảnh hưởng đến dữ liệu quan sát như thế nào?
+## 5. How Does the Base Package Affect Observability Data?
 
-Luồng ý tưởng quan trọng:
+Key conceptual flow:
 
 ~~~mermaid
 flowchart TB
-    P["Gốc package / cấu hình phát hiện"] --> D["Spring Modulith khám phá module"]
-    D --> G["Module graph: module ID, API, quan hệ"]
-    D --> I["Tích hợp observability hiểu ranh giới module"]
-    R["Lời gọi thực tế của Spring beans"] --> I
+    P["Package root / detection configuration"] --> D["Spring Modulith discovers modules"]
+    D --> G["Module graph: module ID, API, relationships"]
+    D --> I["Module-boundary-aware observability integration"]
+    R["Actual Spring bean calls"] --> I
     I --> O["Micrometer Observation / tracing context"]
-    O --> S["Span hoặc metric khi handler được bật"]
-    S --> B["Backend observability"]
-    G -. "Đối chiếu kiến trúc dự kiến" .-> B
+    O --> S["Span or metric when handler is enabled"]
+    S --> B["Observability backend"]
+    G -. "Reconcile intended architecture" .-> B
 ~~~
 
-Spring Modulith Insight có thể sử dụng hiểu biết về application module để hỗ trợ quan sát tương tác khi runtime. Vì vậy, **phạm vi phát hiện module là đầu vào để quy chiếu các hành vi được instrument vào module logic**.
+Spring Modulith Insight can use knowledge of application modules to support observing interactions at runtime. Therefore, **the module detection scope is an input for attributing instrumented behavior to logical modules**.
 
-Song cần phân biệt ba mức:
+However, three levels must be distinguished:
 
-- **Có module trong graph**: chứng minh module được nhận diện theo cấu trúc và cấu hình hiện tại.
-- **Có observation/span của module**: chứng minh một điểm instrument liên quan đã chạy và được ghi nhận theo sampling/cấu hình.
-- **Có dữ liệu trong backend**: chứng minh telemetry đã đi qua exporter, mạng, collector (nếu có) và hệ thống lưu trữ đủ để truy vấn.
+- **Module present in graph**: proves the module is recognized under the current structure and configuration.
+- **Module observation/span present**: proves a relevant instrumentation point executed and was recorded according to sampling/configuration.
+- **Data present in backend**: proves telemetry passed through the exporter, network, collector (if any), and storage system sufficiently to be queried.
 
-Không có mối suy luận tự động theo chiều ngược lại. Ví dụ, thiếu span có thể do thiếu instrumentation, trace bị sampling bỏ, exporter lỗi hoặc request chưa đi qua đoạn code đó.
+There is no automatic inference in the reverse direction. For example, a missing span could be due to missing instrumentation, trace sampling drop, exporter failure, or the request never hitting that code path.
 
-### Ví dụ diễn giải trace
+### Trace interpretation example
 
-Giả sử một request tạo đơn gọi API module `inventory`. Trace hiển thị trong backend có thể trông như sau:
+Suppose an order creation request calls the `inventory` module API. The trace displayed in the backend might look like this:
 
 ~~~text
 service.name = shop-application
-traceId      = a71f...  (minh họa)
+traceId      = a71f...  (illustrative)
 
 HTTP POST /orders                    160 ms
 └─ [module: order] placeOrder        120 ms
    └─ [module: inventory] check      35 ms
 ~~~
 
-Đây là **sơ đồ minh họa về cách đọc dữ liệu**, không phải cam kết tên span hay tên tag mặc định của Spring Modulith. Tên span/thuộc tính thực tế phụ thuộc phiên bản, loại instrumentation và cấu hình Micrometer/tracing. Hãy kiểm tra output thật trước khi viết truy vấn hoặc dashboard.
+This is an **illustrative diagram of how to read the data**, not a guarantee of Spring Modulith's default span names or tag names. Actual span/attribute names depend on the version, instrumentation type, and Micrometer/tracing configuration. Always inspect actual output before writing queries or dashboards.
 
-Một dấu vết như trên giúp đặt câu hỏi: “Luồng xử lý của `order` có đi qua API `inventory` không?”. Nó **không thay thế** kiểm tra graph, vì lời gọi runtime được ghi nhận chỉ là một phần lưu lượng, còn graph cho biết quan hệ tĩnh dự kiến.
+A trace like the one above helps answer the question: “Did the `order` processing flow pass through the `inventory` API?”. It **does not replace** checking the graph, because recorded runtime calls represent only a portion of traffic, whereas the graph shows intended static relationships.
 
-## 6. Module ID không phải service.name
+## 6. Module ID Is Not `service.name`
 
-Đây là khác biệt đặc biệt quan trọng khi quan sát **modular monolith**.
+This distinction is especially important when observing a **modular monolith**.
 
-Trong một tiến trình Spring Boot, các module `order`, `inventory` và `billing` thường cùng chạy trong một **ứng dụng/dịch vụ**. Vì vậy:
+In a single Spring Boot process, the `order`, `inventory`, and `billing` modules typically run together in one **application/service**. Therefore:
 
-| Trường hoặc khái niệm | Ví dụ | Ý nghĩa |
+| Field or concept | Example | Meaning |
 | --- | --- | --- |
-| Package gốc ứng dụng | `com.example.shop` | Vị trí trong cấu trúc Java |
-| Module identifier | `inventory` | Ranh giới logic bên trong ứng dụng |
-| Package gốc module | `com.example.shop.inventory` | Phần package mà module sở hữu |
-| Telemetry `service.name` | `shop-application` | Danh tính dịch vụ phát telemetry |
-| Span name | Tên thao tác thực thi được instrument | Dùng đọc hoạt động của một phần request |
-| `traceId` | ID của một trace | Ghép những span cùng ngữ cảnh theo trace |
-| Business ID | `orderId`, `eventId` | Định danh dữ liệu nghiệp vụ, xử lý lặp và đối soát |
+| Application root package | `com.example.shop` | Position in the Java package structure |
+| Module identifier | `inventory` | Logical boundary inside the application |
+| Module base package | `com.example.shop.inventory` | Package subtree owned by the module |
+| Telemetry `service.name` | `shop-application` | Identity of the service emitting telemetry |
+| Span name | Name of the instrumented execution operation | Used to read activity of part of a request |
+| `traceId` | ID of a trace | Correlates spans sharing the same trace context |
+| Business ID | `orderId`, `eventId` | Identifies business data, retries, and reconciliation |
 
-**Không mặc định gán `service.name=inventory`** chỉ vì request đi qua module `inventory`: trong modular monolith, các module thường cùng một service identity. Thuộc tính module (nếu instrumentation cung cấp) hoặc nhãn nghiệp vụ do ứng dụng định nghĩa mới là chỗ phân biệt chúng.
+**Do not assume `service.name=inventory`** just because a request passes through the `inventory` module: in a modular monolith, modules typically share a single service identity. A module attribute (if provided by instrumentation) or an application-defined business label is what distinguishes them.
 
-Tên `service.name` thường được cấu hình qua tài nguyên telemetry hoặc cơ chế tự cấu hình của stack quan sát. Nó **không nhất thiết** giống tên Java package, tên module hay tên artifact Maven.
+`service.name` is usually configured via telemetry resource properties or the observability stack's auto-configuration. It **does not necessarily** match the Java package name, module name, or Maven artifact name.
 
-### Khi tự gắn nhãn module
+### When manually tagging a module
 
-Với một hoạt động chưa được instrumentation tự động ghi nhận, có thể dùng Micrometer Observation và một **tag hữu hạn**:
+For an activity not yet captured by automatic instrumentation, you can use Micrometer Observation with a **bounded tag**:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -224,20 +224,20 @@ class InventoryOperation {
     }
 
     private void doReserve() {
-        // Thực thi nghiệp vụ; đặt xử lý lỗi/transaction phù hợp ở mã thật.
+        // Business execution; place appropriate error/transaction handling in real code.
     }
 }
 ~~~
 
-Ở đây `application.module` là **nhãn do ví dụ chủ động đặt**, không phải tên tag tự động được Spring Modulith bảo đảm tạo ra. Cần thống nhất quy ước nhãn trong ứng dụng để dashboard không chia đôi dữ liệu thành `inventory`, `Inventory`, `com.example.shop.inventory` và những tên tương đương.
+Here `application.module` is a **label explicitly chosen by the example**, not a tag name automatically guaranteed by Spring Modulith. Tag naming conventions must be standardized across the application so dashboards do not split data into `inventory`, `Inventory`, `com.example.shop.inventory`, and equivalent variations.
 
-Không dùng `orderId`, email, `traceId` hoặc đường dẫn chứa ID người dùng làm **low-cardinality metric tags**: các giá trị nhiều biến thể khiến số time series tăng mạnh. Nếu cần truy một đơn riêng, hãy dùng log/trace attributes theo chính sách dữ liệu hoặc truy nguồn dữ liệu nghiệp vụ.
+Do not use `orderId`, email, `traceId`, or URLs containing user IDs as **low-cardinality metric tags**: high-variance values cause the number of time series to explode. If you need to trace a specific order, use log/trace attributes according to your data policy or query the business data source.
 
-## 7. Khi base package đặt sai: ba tình huống dễ gặp
+## 7. When the Base Package Is Misplaced: Three Common Scenarios
 
-### Tình huống A — Lớp ứng dụng nằm quá sâu
+### Scenario A — Application class placed too deep
 
-Thay vì đặt lớp khởi động ở `com.example.shop`, nhóm phát triển chuyển nó xuống `com.example.shop.bootstrap`:
+Instead of putting the startup class in `com.example.shop`, the development team moves it down into `com.example.shop.bootstrap`:
 
 ~~~text
 com.example.shop/
@@ -248,13 +248,13 @@ com.example.shop/
 └── billing/
 ~~~
 
-Nếu cơ chế phát hiện module lấy package chứa `ShopApplication` làm gốc, nó sẽ nhìn từ `com.example.shop.bootstrap` và có thể **không khám phá được các package ngang hàng** như `order`, `inventory`, `billing`. Spring Boot component scan mặc định cũng có thể bỏ qua các sibling packages này.
+If module detection takes the package containing `ShopApplication` as its root, it will look from `com.example.shop.bootstrap` and may **fail to discover sibling packages** such as `order`, `inventory`, and `billing`. Default Spring Boot component scanning may also miss these sibling packages.
 
-**Dấu hiệu:** module graph thiếu module mong đợi, application context thiếu bean nếu scan không mở rộng, hoặc thiếu thông tin module trong observability. Cần kiểm tra discovery và component scan **riêng rẽ**, bởi một cấu hình `scanBasePackages` rộng hơn có thể làm ứng dụng tạo bean mà chưa giải quyết phạm vi module discovery.
+**Symptoms:** the module graph is missing expected modules, the application context lacks beans if scanning is not widened, or module info is missing in observability. Check discovery and component scan **separately**, because a broader `scanBasePackages` configuration can allow the application to create beans without fixing the module discovery scope.
 
-**Cách xử lý thường phù hợp:** đặt lớp ứng dụng ở package cha bao quát các module hoặc cấu hình rõ phạm vi module discovery bằng cơ chế được phiên bản Spring Modulith sử dụng. Sau đó sinh lại graph và so sánh.
+**Usually appropriate fix:** place the application class in a parent package encompassing the modules, or explicitly configure the module discovery scope using the mechanism provided by your Spring Modulith version. Then regenerate the graph and compare.
 
-### Tình huống B — Gốc rộng, package kỹ thuật biến thành module
+### Scenario B — Root too broad, technical packages become modules
 
 ~~~text
 com.example.shop/
@@ -267,13 +267,13 @@ com.example.shop/
 └── persistence/
 ~~~
 
-Với chiến lược xem mỗi subpackage trực tiếp là module, các package `config`, `util`, `persistence` có thể bị nhận diện như module logic. Điều này **không tự chứng minh kiến trúc sai**: đôi khi đó là các module hạ tầng có chủ đích; nhưng nếu chúng chỉ là phần tổ chức kỹ thuật dùng chung, graph có thể trở nên nhiễu.
+With the strategy that treats every direct subpackage as a module, packages like `config`, `util`, and `persistence` can be recognized as logical modules. This **does not by itself prove the architecture is wrong**: sometimes they are intentional infrastructure modules; however, if they are merely shared technical organization, the graph can become noisy.
 
-**Tác động lên dữ liệu quan sát:** các ranh giới hiển thị không phản ánh cách nhóm phát triển phân chia miền nghiệp vụ. Chẳng hạn, thông tin được gắn theo module `persistence` có thể ít hữu ích hơn thông tin theo miền `order`. Không nên sửa bằng cách tùy tiện đổi nhãn telemetry mà chưa thống nhất lại ranh giới module trong code.
+**Impact on observability data:** displayed boundaries do not reflect how the team divides business domains. For example, data tagged under a `persistence` module may be less useful than data grouped under the `order` domain. Do not fix this by arbitrarily renaming telemetry labels without first aligning module boundaries in code.
 
-**Cách xử lý:** thiết kế lại vị trí các package kỹ thuật, xác định rõ module có chủ đích, hoặc cấu hình chiến lược phát hiện/module API tương ứng. Xác minh kết quả bằng graph và test.
+**How to handle:** redesign the placement of technical packages, explicitly define intentional modules, or configure the appropriate detection strategy/module API. Verify results using the graph and tests.
 
-### Tình huống C — Component scan rộng hơn module detection
+### Scenario C — Component scan broader than module detection
 
 ~~~java
 package com.example.shop.bootstrap;
@@ -285,60 +285,60 @@ class ShopApplication {
 }
 ~~~
 
-Cấu hình trên có thể giúp Spring Boot tìm các bean dưới `com.example.shop`; tuy nhiên nó **không bảo đảm** Spring Modulith sẽ suy ra cùng phạm vi base package cho module graph, vì hai chức năng được điều khiển bởi hai cơ chế khác nhau. Không nên xem việc ứng dụng khởi động được là phép kiểm tra cấu hình module graph.
+The configuration above can help Spring Boot find beans under `com.example.shop`; however, it **does not guarantee** that Spring Modulith will infer the same base package scope for the module graph, because the two features are controlled by different mechanisms. Do not treat the fact that the application starts up as a test of module graph configuration.
 
-Trong ba tình huống, giải pháp chung là **kiểm tra kết quả thực tế của module detection**; sau đó mới kết luận về phạm vi instrumentation và telemetry.
+In all three scenarios, the general solution is to **inspect the actual output of module detection**, and only then draw conclusions about instrumentation and telemetry scope.
 
-## 8. Thay đổi package ảnh hưởng gì đến dashboard và alert?
+## 8. How Do Package Changes Affect Dashboards and Alerts?
 
-Giả sử nhóm refactor từ:
+Suppose the team refactors from:
 
 ~~~text
 com.example.shop.inventory/
 ~~~
 
-sang:
+to:
 
 ~~~text
 com.example.shop.stock/
 ~~~
 
-Nếu cách khám phá mặc định nhận diện module qua các subpackage trực tiếp, identifier có thể đổi từ `inventory` sang `stock`. Điều này có thể ảnh hưởng:
+If default discovery identifies modules via direct subpackages, the identifier may change from `inventory` to `stock`. This can affect:
 
-- **Module graph/tài liệu**: nút và cạnh được thể hiện theo tên hoặc ranh giới mới.
-- **Điểm instrumentation hiểu module**: dữ liệu có liên quan tới module cũ/mới có thể được gán khác tùy tích hợp.
-- **Nhãn metric tự định nghĩa**: nếu còn gắn `application.module=inventory` thủ công trong code, dashboard có nguy cơ lệch với module graph mới.
-- **Truy vấn và alert**: bộ lọc theo tên module có thể bỏ sót dữ liệu mới hoặc coi tên mới là một chuỗi riêng.
-- **Log điều tra**: trường module trong log nếu là chuỗi cứng có thể không phản ánh cấu trúc đã refactor.
+- **Module graph/documentation**: nodes and edges are rendered under the new name or boundary.
+- **Module-aware instrumentation points**: data related to the old/new module may be attributed differently depending on the integration.
+- **Custom metric tags**: if `application.module=inventory` is still manually attached in code, dashboards risk diverging from the new module graph.
+- **Queries and alerts**: filters by module name may miss new data or treat the new name as a separate series.
+- **Investigative logs**: hardcoded module fields in logs may no longer reflect the refactored structure.
 
-Tuy nhiên, **không phải mọi thay đổi Java package đều làm đổi mọi tên telemetry**: ví dụ `service.name` có thể giữ nguyên, tên metric thủ công cũng có thể không đổi, và trace ID không có quan hệ cấu trúc với package.
+However, **not every Java package change alters every telemetry name**: for instance, `service.name` may stay the same, manual metric names may stay unchanged, and trace IDs have no structural relationship to packages.
 
-Quy trình refactor hợp lý:
+A sensible refactoring workflow:
 
-1. Xác định module identity mong muốn sau thay đổi.
-2. Đổi package, API và điểm phụ thuộc; chạy xác minh graph.
-3. Kiểm tra instrumentation và những nhãn/tên operation đang xuất thực tế.
-4. Cập nhật dashboard/alert có liên quan và theo dõi giai đoạn dữ liệu mang tên cũ–mới.
-5. Ghi nhận sự thay đổi ngữ nghĩa để người vận hành không nhầm lẫn giữa lỗi hệ thống và đổi tên module.
+1. Determine the desired module identity after the change.
+2. Rename packages, APIs, and dependency points; run graph verification.
+3. Check instrumentation and the actual tags/operation names being emitted.
+4. Update affected dashboards/alerts and monitor the transition period where both old and new names appear in data.
+5. Document the semantic change so operators do not confuse a module rename with a system error.
 
-## 9. Base package, event và context propagation
+## 9. Base Package, Events, and Context Propagation
 
-Một application event là cách giao tiếp giữa các module mà không cần module phát gọi trực tiếp từng consumer. Ví dụ:
+An application event is a way for modules to communicate without the publishing module directly calling each consumer. For example:
 
 ~~~text
-order (phát OrderPlaced)
-   ├── inventory (listener giữ hàng)
-   └── billing   (listener chuẩn bị thanh toán)
+order (publishes OrderPlaced)
+   ├── inventory (stock reservation listener)
+   └── billing   (payment preparation listener)
 ~~~
 
-**Base package giúp xác định module sở hữu lớp phát sự kiện, kiểu event và listener**, thông qua cấu trúc các application module được nhận diện. Tuy nhiên, nó **không tự đảm bảo**:
+**The base package helps identify which module owns the publisher class, event type, and listener** through the structure of recognized application modules. However, it **does not automatically guarantee**:
 
-- Mọi event đều được lưu bền hoặc có event publication registry.
-- Listener chạy thành công hay chạy đúng một lần.
-- Có metrics riêng theo loại event và consumer.
-- Span của listener bất đồng bộ luôn nằm cùng trace với request HTTP.
+- Every event is persisted or backed by an event publication registry.
+- Listeners succeed or execute exactly once.
+- Separate metrics exist per event type and consumer.
+- Asynchronous listener spans always appear in the same trace as the HTTP request.
 
-Ví dụ cùng một request:
+Example within a single request:
 
 ~~~mermaid
 sequenceDiagram
@@ -350,61 +350,61 @@ sequenceDiagram
     O->>T: HTTP/order observation
     O->>O: publish OrderPlaced
     O-->>C: HTTP response
-    Note over O,I: Listener có thể chạy sau commit, trên thread khác
+    Note over O,I: Listener may run after commit, on another thread
     O-->>I: OrderPlaced
     I->>T: listener processing observation
     I->>I: reserve stock
 ~~~
 
-Trong lúc debug, nhóm vận hành có thể biết `inventory` là consumer vì cấu trúc code và graph liên quan; nhưng việc **nối trace** giữa request gốc và listener còn phụ thuộc **context propagation** qua executor hoặc broker. Nếu thiếu propagation, listener có thể sinh trace ID mới; khi đó cần thêm correlation/event ID phù hợp trong log và dữ liệu nghiệp vụ.
+During debugging, the operations team can tell `inventory` is a consumer from the code structure and related graph; however, **connecting the trace** between the original request and the listener also depends on **context propagation** across executors or brokers. Without propagation, the listener can start a new trace ID; in that case, appropriate correlation/event IDs should be added to logs and business data.
 
-Event metrics và publication state cũng là hai thứ khác nhau. Ví dụ, counter `event.processing.failure` chỉ đếm lượt xử lý lỗi được instrument; nó không tự cho biết còn bao nhiêu publication chưa hoàn tất. Nếu dùng Spring Modulith Event Publication Registry, trạng thái publication phải được theo dõi qua phần tích hợp được cấu hình; trong khi metric về lượt chạy consumer có thể do ứng dụng tự xây dựng.
+Event metrics and publication state are also two different things. For example, a `event.processing.failure` counter only counts instrumented processing failures; it does not tell you how many publications remain incomplete. When using the Spring Modulith Event Publication Registry, publication status must be monitored through its configured integration, whereas consumer execution metrics can be built by the application itself.
 
-## 10. Đối chiếu module graph với telemetry: quy trình thực hành
+## 10. Reconciling the Module Graph with Telemetry: Practical Workflow
 
-Giả sử team muốn trả lời: “Vì sao tạo đơn chậm và liệu có tương tác ngoài dự kiến giữa các module?”
+Suppose a team wants to answer: “Why is order creation slow and are there unexpected interactions between modules?”
 
 ~~~mermaid
 flowchart TD
-    Graph["1. Sinh module graph từ đúng base package"] --> Expected["2. Xác định các module / API / phụ thuộc dự kiến"]
-    Expected --> Traffic["3. Tạo request đi qua các module"]
-    Traffic --> Observed["4. Xem trace, metrics và logs"]
-    Observed --> Compare{"5. So khớp được các bước?"}
-    Compare -->|"Có"| Validate["6. Kiểm tra độ trễ, lỗi và kết quả nghiệp vụ"]
-    Compare -->|"Không"| Investigate["Kiểm tra detection, instrumentation, sampling, exporter và propagation"]
+    Graph["1. Generate module graph from correct base package"] --> Expected["2. Identify expected modules / APIs / dependencies"]
+    Expected --> Traffic["3. Generate requests crossing the modules"]
+    Traffic --> Observed["4. Inspect traces, metrics, and logs"]
+    Observed --> Compare{"5. Do steps match?"}
+    Compare -->|"Yes"| Validate["6. Check latency, errors, and business outcomes"]
+    Compare -->|"No"| Investigate["Check detection, instrumentation, sampling, exporter, and propagation"]
     Investigate --> Observed
 ~~~
 
-### Bước 1 — Chốt phạm vi kiến trúc
+### Step 1 — Lock down the architectural scope
 
-Kiểm tra lớp ứng dụng gốc, danh sách application module và module graph sau `ApplicationModules.of(...)`. Không chuyển sang telemetry khi chưa biết chính xác một thao tác thuộc module nào về mặt thiết kế.
+Verify the root application class, the list of application modules, and the module graph from `ApplicationModules.of(...)`. Do not move on to telemetry before knowing accurately which module an operation belongs to by design.
 
-### Bước 2 — Xác định tương tác dự kiến
+### Step 2 — Identify intended interactions
 
-Ghi nhận các tuyến nghiệp vụ và những API công khai được gọi. Nếu `order` gọi `inventory.checkAvailability()`, một tương tác module đã được mô tả trong code; nếu `order` trực tiếp truy cập lớp trong `inventory.internal`, đó là dấu hiệu cần kiểm tra quy tắc ranh giới.
+Document business flows and which public APIs are called. If `order` calls `inventory.checkAvailability()`, a module interaction is described in code; if `order` directly accesses a class in `inventory.internal`, that is a sign to check boundary rules.
 
-### Bước 3 — Kích hoạt observation và xem output thực
+### Step 3 — Enable observations and inspect actual output
 
-Tùy phiên bản, dự án có thể dùng Spring Modulith Insight, Spring Boot Actuator, Micrometer tracing bridge và exporter. Gửi request có kiểm soát để thấy hoạt động ở runtime. Mỗi thành phần có vai trò riêng:
+Depending on the version, a project may use Spring Modulith Insight, Spring Boot Actuator, a Micrometer tracing bridge, and an exporter. Send controlled requests to observe runtime behavior. Each component has a specific role:
 
-| Thành phần | Mục đích kiểm chứng | Điều không nên suy luận |
+| Component | Verification purpose | What not to infer |
 | --- | --- | --- |
-| `ApplicationModules` / `Documenter` | Module có được phát hiện và graph có hợp lý không? | Module ấy chắc chắn đã chạy trong request vừa rồi |
-| Spring Modulith Insight | Có ghi nhận tương tác module trong phạm vi hỗ trợ không? | Mọi method call đều được instrument |
-| Actuator `/actuator/metrics` | Có meter và giá trị đang được ghi trong ứng dụng không? | Tất cả meter đã được scrape và lưu vào Prometheus |
-| Actuator `/actuator/prometheus` (nếu cấu hình) | Ứng dụng có xuất metrics đúng định dạng cho Prometheus không? | Có trace được export |
-| Trace backend | Request đi qua những span nào được instrument/lấy mẫu? | Đã thấy đầy đủ mọi hoạt động, kể cả listener async |
-| Logs và event registry (nếu có) | Lỗi, correlation và trạng thái xử lý event | Có thể thay thế nguồn dữ liệu nghiệp vụ cuối cùng |
+| `ApplicationModules` / `Documenter` | Are modules detected and does the graph make sense? | That the module actually ran in the latest request |
+| Spring Modulith Insight | Are module interactions recorded within supported scope? | That every method call is instrumented |
+| Actuator `/actuator/metrics` | Are meters and values being recorded inside the application? | That all meters have been scraped and stored in Prometheus |
+| Actuator `/actuator/prometheus` (if configured) | Does the application expose metrics in Prometheus format? | That traces are being exported |
+| Trace backend | Which instrumented/sampled spans did the request pass through? | That all activity, including async listeners, is visible |
+| Logs and event registry (if any) | Errors, correlation, and event processing state | That they can replace the authoritative business data source |
 
-### Bước 4 — So kết quả với trạng thái thật
+### Step 4 — Compare results against actual state
 
-Nếu HTTP request trả thành công nhưng listener giữ hàng lỗi, module graph vẫn có thể đúng. Vấn đề nằm ở một luồng nghiệp vụ sau commit. Cần bổ sung số liệu xử lý listener, trace/log tương quan, publication state (nếu có) và dữ liệu giữ hàng thực tế, thay vì quy kết lỗi cho cách đặt package.
+If the HTTP request returns success while the stock reservation listener fails, the module graph can still be correct. The problem lies in a post-commit business flow. You should inspect listener processing metrics, correlated traces/logs, publication state (if any), and actual inventory reservation records, rather than blaming package placement.
 
-## 11. Bài tập minh họa: base package đổi, telemetry hiểu khác ra sao?
+## 11. Illustrative Exercise: Changing Base Package, Changing Telemetry Interpretation
 
-Thực hiện trong môi trường thực hành; không cần có traffic production.
+Perform in a practice environment; production traffic is not needed.
 
-**Lần A — Cấu trúc chuẩn:**
+**Run A — Standard structure:**
 
 ~~~text
 com.example.shop.ShopApplication
@@ -412,9 +412,9 @@ com.example.shop.order.OrderService
 com.example.shop.inventory.InventoryService
 ~~~
 
-Chạy kiểm tra module graph. Dự kiến theo quy ước mặc định: `order` và `inventory` là hai module. Tạo một request đi qua cả hai, rồi quan sát dữ liệu đang được instrument và ghi nhận các tên module thực xuất hiện.
+Run module graph verification. Expected under the default convention: `order` and `inventory` are two modules. Trigger a request passing through both, then inspect the instrumented data and record the module names that actually appear.
 
-**Lần B — Chuyển lớp khởi động xuống package con:**
+**Run B — Move the startup class down into a subpackage:**
 
 ~~~text
 com.example.shop.launcher.ShopApplication
@@ -422,63 +422,63 @@ com.example.shop.order.OrderService
 com.example.shop.inventory.InventoryService
 ~~~
 
-Chạy lại kiểm tra module graph với lớp khởi động làm điểm vào. So sánh tập module; nếu discovery bị hẹp, giải thích vì sao. Đừng chỉ kiểm tra HTTP có phản hồi: component scan và module discovery có thể có phạm vi khác nhau.
+Re-run module graph verification with the startup class as the entry point. Compare the set of modules; if discovery narrows, explain why. Do not only check whether HTTP responds: component scan and module discovery can have different scopes.
 
-**Lần C — Sửa phạm vi phát hiện:**
+**Run C — Fix the discovery scope:**
 
-Đưa lớp khởi động về gốc phù hợp hoặc cấu hình phát hiện module rõ ràng theo phiên bản Spring Modulith đang dùng. Xác minh graph một lần nữa rồi chạy cùng request. So sánh các tín hiệu thực tế của cùng một hành vi nghiệp vụ.
+Return the startup class to an appropriate root or explicitly configure module discovery according to your Spring Modulith version. Verify the graph again and run the same request. Compare the actual signals for the same business behavior.
 
-Ghi kết quả vào bảng:
+Record the results in the table:
 
-| Nội dung so sánh | Lần A | Lần B | Lần C |
+| Comparison item | Run A | Run B | Run C |
 | --- | --- | --- | --- |
-| Package chứa lớp `@SpringBootApplication` | … | … | … |
-| Base package/module detection thực tế | … | … | … |
-| Module graph nhìn thấy | … | … | … |
-| Spring beans có được scan không? | … | … | … |
-| Span/metric/log có module attribution nào? | … | … | … |
-| Phát hiện bất thường hoặc giới hạn quan sát | … | … | … |
+| Package containing `@SpringBootApplication` | … | … | … |
+| Actual base package/module detection | … | … | … |
+| Observed module graph | … | … | … |
+| Are Spring beans scanned? | … | … | … |
+| Which module attribution appears in spans/metrics/logs? | … | … | … |
+| Anomalies or observability limitations found | … | … | … |
 
-Lưu ý: nếu ở lần B ứng dụng không khởi động vì thiếu bean, đó cũng là kết quả có ý nghĩa — bạn cần giải thích bằng **component scan**. Không ép tạo telemetry ở một kịch bản chưa có request chạy thật.
+Note: if in Run B the application fails to start due to missing beans, that is also a meaningful result — explain it in terms of **component scan**. Do not force telemetry generation in a scenario where no request can actually execute.
 
-## 12. Sai lầm thường gặp
+## 12. Common Pitfalls
 
-| Nhận định dễ sai | Điều đúng hơn |
+| Misleading assumption | More accurate view |
 | --- | --- |
-| “Đặt `@SpringBootApplication` ở đâu cũng giống nhau.” | Vị trí ảnh hưởng các quy ước package. Hãy kiểm tra component scan và Modulith module detection riêng. |
-| “Có package là có module.” | Module phụ thuộc gốc phát hiện và chiến lược phát hiện; package con thường thuộc module cha. |
-| “Mọi module đều là một microservice.” | Application module là ranh giới logic; nhiều module có thể cùng một ứng dụng/tiến trình và cùng `service.name`. |
-| “Có module trong graph thì phải có span.” | Span cần lời gọi thực tế được instrument, tracing handler, sampling và đường export phù hợp. |
-| “Không thấy span nghĩa là không gọi module.” | Có thể thiếu instrumentation, context, sampling hoặc exporter. |
-| “Đổi tên package không ảnh hưởng dashboard.” | Có thể đổi module identity và nhãn thống kê; cần đối chiếu dữ liệu thực tế. |
-| “Mở rộng `scanBasePackages` là đủ để Modulith nhận ra module.” | Hai cơ chế có thể độc lập; phải kiểm tra module graph được phát hiện. |
-| “Base package quyết định trace ID.” | Trace ID do tracing context tạo hoặc truyền; base package chủ yếu giúp nhận diện cấu trúc/module. |
-| “Base package bảo đảm event xử lý tin cậy.” | Độ tin cậy event phụ thuộc transaction, publication registry, retry, idempotency và consumer. |
+| “Placing `@SpringBootApplication` anywhere is the same.” | Its location affects package conventions. Check component scan and Modulith module detection separately. |
+| “A package automatically means a module.” | Modules depend on the detection root and strategy; subpackages typically belong to the parent module. |
+| “Every module is a microservice.” | An application module is a logical boundary; many modules can live in the same application/process and share `service.name`. |
+| “A module in the graph guarantees a span.” | Spans require an actual instrumented call, a tracing handler, sampling, and a working export path. |
+| “No span means the module was not called.” | Instrumentation, context, sampling, or the exporter may be missing or failing. |
+| “Renaming a package does not affect dashboards.” | It can change module identity and metric/chart labels; reconcile against actual emitted data. |
+| “Widening `scanBasePackages` is enough for Modulith to recognize modules.” | The two mechanisms can be independent; always inspect the detected module graph. |
+| “The base package determines the trace ID.” | Trace IDs are generated or propagated by the tracing context; base packages primarily help identify structure/modules. |
+| “The base package ensures reliable event processing.” | Event reliability depends on transactions, a publication registry, retries, idempotency, and consumers. |
 
-## 13. Checklist khi thiết kế module observability
+## 13. Checklist for Designing Module Observability
 
-1. **Chốt application root:** lớp ứng dụng chính và các package module có cùng gốc rõ ràng.
-2. **Nhận diện module:** xác nhận mỗi subpackage trực tiếp có đúng là một application module có chủ đích.
-3. **Kiểm thử ranh giới:** chạy `ApplicationModules.verify()` để phát hiện phụ thuộc không hợp lệ trong phạm vi hỗ trợ.
-4. **Sinh tài liệu:** tạo graph, kiểm tra module identifiers, API công khai và cạnh phụ thuộc.
-5. **Chọn điểm đo:** xác định HTTP, lời gọi API module, event listener và thao tác nghiệp vụ quan trọng.
-6. **Đặt nhãn nhất quán:** nếu tự gắn `application.module`, dùng tên module ổn định và tránh high-cardinality metric tags.
-7. **Kiểm tra telemetry:** đối chiếu module graph với trace/metrics/logs sau khi tạo traffic có kiểm soát.
-8. **Kiểm tra async:** xác nhận context propagation qua executor/broker và quan sát riêng lỗi của consumer.
-9. **Quản lý refactor:** khi thay đổi package hoặc module ID, đánh giá ảnh hưởng tới dashboard, alert và tài liệu.
-10. **Kiểm chứng nghiệp vụ:** dùng dữ liệu ứng dụng làm nguồn xác nhận trạng thái cuối cùng, đặc biệt với quy trình event-driven.
+1. **Lock the application root:** ensure the main application class and module packages share a clear root.
+2. **Identify modules:** confirm each direct subpackage is genuinely an intentional application module.
+3. **Test boundaries:** run `ApplicationModules.verify()` to detect invalid dependencies within supported scope.
+4. **Generate documentation:** build the graph and inspect module identifiers, public APIs, and dependency edges.
+5. **Choose measurement points:** identify HTTP endpoints, module API calls, event listeners, and critical business operations.
+6. **Label consistently:** if tagging `application.module` manually, use stable module names and avoid high-cardinality metric tags.
+7. **Inspect telemetry:** reconcile the module graph with traces/metrics/logs after generating controlled traffic.
+8. **Check async paths:** verify context propagation across executors/brokers and monitor consumer failures separately.
+9. **Manage refactors:** when changing packages or module IDs, assess impact on dashboards, alerts, and documentation.
+10. **Verify business outcomes:** use application data as the final source of truth, especially for event-driven workflows.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Tại sao `order.internal` thường không phải một application module ngang hàng với `order`?
-2. Việc đặt `ShopApplication` tại `com.example.shop.bootstrap` có thể ảnh hưởng gì đến module discovery? Điều đó giống hay khác component scan?
-3. Trong modular monolith, tại sao `service.name` có thể giữ nguyên khi yêu cầu đi từ `order` sang `inventory`?
-4. Module graph cho thấy có phụ thuộc từ `order` sang `inventory`, nhưng trace vừa xem không có span của `inventory`. Hãy nêu ít nhất ba nguyên nhân hợp lý.
-5. Khi đổi package `inventory` thành `stock`, cần kiểm tra những gì để dashboard và alert vẫn diễn giải đúng?
-6. Một listener chạy sau commit có thể nhận biết module sở hữu thông qua package; điều gì còn cần thiết để nối trace của listener với request gốc?
+1. Why is `order.internal` typically not an application module alongside `order`?
+2. How can placing `ShopApplication` in `com.example.shop.bootstrap` affect module discovery? How is that similar to or different from component scan?
+3. In a modular monolith, why can `service.name` remain the same when a request flows from `order` to `inventory`?
+4. The module graph shows a dependency from `order` to `inventory`, yet the trace you just inspected has no `inventory` span. State at least three plausible reasons.
+5. When renaming the `inventory` package to `stock`, what must be checked so dashboards and alerts continue to interpret data correctly?
+6. A post-commit listener can identify its owning module via package; what else is needed to connect the listener's trace to the original request?
 
-## 14. Tổng kết
+## 14. Summary
 
-Trong Spring Modulith, **base package là đầu vào quan trọng của quá trình phát hiện application module**. Từ các package con, công cụ xây dựng module graph để diễn đạt ranh giới, API và quan hệ phụ thuộc. Khi bật các tích hợp observability phù hợp, metadata này còn giúp chúng ta diễn giải những lời gọi hoặc sự kiện **được instrument** theo từng module.
+In Spring Modulith, the **base package is a critical input to application module detection**. From subpackages, the tool builds a module graph expressing boundaries, APIs, and dependencies. When appropriate observability integrations are enabled, this metadata also helps interpret **instrumented** calls or events per module.
 
-Phân biệt rõ **package → module identity → instrumentation → telemetry → backend** sẽ giúp tránh các kết luận nhầm lẫn: module không xuất hiện trong graph chưa chắc không có code chạy; module có trong graph chưa chắc đã có span; một ứng dụng có nhiều module vẫn có thể mang cùng `service.name`. Cách làm đáng tin cậy là kiểm chứng cấu trúc bằng Spring Modulith trước, quan sát hành vi runtime sau, và đối chiếu cả hai với kết quả nghiệp vụ thực tế.
+Clearly distinguishing **package → module identity → instrumentation → telemetry → backend** helps avoid mistaken conclusions: a module absent from the graph might still have running code; a module present in the graph might not have spans; and an application with many modules can still share one `service.name`. A reliable approach is to verify structure with Spring Modulith first, observe runtime behavior second, and reconcile both against actual business results.

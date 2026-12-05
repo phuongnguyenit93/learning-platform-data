@@ -1,95 +1,95 @@
-# AuthorizationManager với yêu cầu được phép và bị từ chối
+# AuthorizationManager with Allowed and Denied Requests
 
-## 1. Đặt vấn đề: đăng nhập đúng vẫn có thể bị từ chối
+## 1. Problem Statement: A Valid Login Can Still Be Denied
 
-Giả sử ứng dụng có API đọc báo cáo `GET /api/reports/42` và API tạo báo cáo `POST /api/reports/new`. Tài khoản `lan` đăng nhập thành công nhưng chỉ được phép đọc báo cáo; tài khoản `minh` có quyền tạo báo cáo. Một yêu cầu đã **xác thực** (authentication) chưa chắc đã được **phân quyền** (authorization) để thực hiện mọi thao tác.
+Suppose an application exposes a report-reading API `GET /api/reports/42` and a report-creation API `POST /api/reports/new`. Account `lan` logs in successfully but is only allowed to read reports; account `minh` has permission to create reports. A request that has passed **authentication** is not necessarily granted **authorization** to perform every operation.
 
-Trong Spring Security, `AuthorizationManager` là hợp đồng dùng để đưa ra quyết định cho phép hoặc từ chối truy cập đối với một đối tượng được bảo vệ: một HTTP request, một lời gọi phương thức hoặc một ngữ cảnh khác. Khi viết kiểm thử, cần xác minh cả nhánh **được phép** lẫn **bị từ chối**, đồng thời phân biệt lỗi thiếu thông tin đăng nhập với lỗi thiếu quyền.
+In Spring Security, `AuthorizationManager` is the contract used to decide whether access to a protected object—an HTTP request, a method invocation, or another context—is allowed or denied. When writing tests, verify both **allowed** and **denied** branches, and distinguish missing-credential errors from insufficient-permission errors.
 
-Bài học nằm trong chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun hướng tới kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` cho cả Servlet và Reactive. Vì vậy, bên cạnh kiểm thử trực tiếp `AuthorizationManager`, bài sẽ dùng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và giải thích phạm vi của các tiện ích giả lập JWT/OAuth2/OIDC.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The module targets real verification of authentication, authorization, and HTTP protection using `spring-security-test` for both Servlet and Reactive applications. Alongside testing `AuthorizationManager` directly, this lesson uses `MockMvc`, `WebTestClient`, `@WithMockUser`, and `SecurityContext`, and clarifies the scope of simulated JWT/OAuth2/OIDC helpers.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết quả xác thực danh tính và quyết định phân quyền.
-- Hiểu cách `AuthorizationManager` nhận `Authentication`, đối tượng được bảo vệ và trả quyết định.
-- Viết JUnit test cho các quyền `GrantedAuthority` và vai trò `ROLE_ADMIN`, kể cả trường hợp thiếu quyền.
-- Kiểm thử luật HTTP được khai báo bằng `authorizeHttpRequests(...)` qua `MockMvc`, bao gồm `401`, `403` và CSRF.
-- Nhận biết khi nào `@WithMockUser` là công cụ đúng, khi nào cần kiểm tra xác thực thật bằng HTTP Basic/JWT.
-- Phân biệt kiểm thử phân quyền ở Servlet, Reactive và method security.
+- Distinguish identity authentication results from authorization decisions.
+- Understand how `AuthorizationManager` receives `Authentication`, the protected object, and returns a decision.
+- Write JUnit tests for `GrantedAuthority` permissions and `ROLE_ADMIN` roles, including missing-authority cases.
+- Test HTTP rules declared with `authorizeHttpRequests(...)` via `MockMvc`, covering `401`, `403`, and CSRF.
+- Recognize when `@WithMockUser` is the right tool and when real authentication via HTTP Basic/JWT must be verified.
+- Differentiate authorization testing across Servlet, Reactive, and method security.
 
-## 2. Authentication và authorization là hai bước khác nhau
+## 2. Authentication and Authorization Are Two Separate Steps
 
-`AuthenticationManager`/`AuthenticationProvider` kiểm tra **người dùng là ai** và các bằng chứng xác thực có hợp lệ không. `AuthorizationManager` dùng thông tin đã có về người dùng, quyền và đối tượng truy cập để quyết định **hành động có được phép hay không**.
+`AuthenticationManager`/`AuthenticationProvider` verifies **who the user is** and whether their credentials are valid. `AuthorizationManager` uses the known user information, authorities, and target resource to decide **whether the action is permitted**.
 
-Ví dụ:
+Examples:
 
-| Danh tính và quyền | Yêu cầu | Kết quả kỳ vọng |
+| Identity and Permissions | Request | Expected Result |
 | --- | --- | --- |
-| Chưa xác thực | `GET /api/reports/42` yêu cầu đăng nhập | Bị từ chối; với HTTP Basic thông thường trả `401 Unauthorized` |
-| `lan` có `REPORT_READ` | `GET /api/reports/42` | Được phép, thường trả `200 OK` nếu controller xử lý thành công |
-| `lan` chỉ có `REPORT_READ` | `POST /api/reports/new` yêu cầu `REPORT_WRITE` | Bị từ chối, thường trả `403 Forbidden` khi đã xác thực |
-| `minh` có `REPORT_WRITE` | `POST /api/reports/new` kèm CSRF hợp lệ nếu cần | Được phép, ví dụ trả `201 Created` |
-| `lan` có `REPORT_READ` | `GET /api/admin/status` yêu cầu role `ADMIN` | Bị từ chối, thường trả `403 Forbidden` |
+| Unauthenticated | `GET /api/reports/42` requiring login | Denied; with standard HTTP Basic returns `401 Unauthorized` |
+| `lan` with `REPORT_READ` | `GET /api/reports/42` | Permitted, typically returning `200 OK` if the controller succeeds |
+| `lan` with only `REPORT_READ` | `POST /api/reports/new` requiring `REPORT_WRITE` | Denied, typically returning `403 Forbidden` when authenticated |
+| `minh` with `REPORT_WRITE` | `POST /api/reports/new` with valid CSRF if required | Permitted, e.g., returning `201 Created` |
+| `lan` with `REPORT_READ` | `GET /api/admin/status` requiring role `ADMIN` | Denied, typically returning `403 Forbidden` |
 
-`AuthorizationManager` chỉ quyết định cho phép/từ chối; **nó không tự trả mã HTTP**. Mã HTTP hình thành khi các filter, `ExceptionTranslationFilter` và `AuthenticationEntryPoint`/`AccessDeniedHandler` xử lý kết quả bảo mật. Mã cuối cùng còn phụ thuộc cơ chế đăng nhập và cấu hình ứng dụng: form login có thể chuyển hướng thay vì trả `401`.
+`AuthorizationManager` only makes the allow/deny decision; **it does not produce HTTP status codes itself**. HTTP codes are produced when filters, `ExceptionTranslationFilter`, and `AuthenticationEntryPoint`/`AccessDeniedHandler` handle the security outcome. The final status also depends on the login mechanism and application setup: form login may redirect instead of returning `401`.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B["Security filters lấy hoặc xác minh Authentication"]
-    B --> C{"Đã có Authentication phù hợp?"}
-    C --> D["AuthorizationManager nhận Authentication và request"]
-    D --> E{"Quy tắc truy cập cho phép?"}
-    E -- "Có" --> F["Chuyển đến controller"]
-    E -- "Không" --> G["Ném / xử lý AccessDeniedException"]
-    G --> H{"Người gọi chưa xác thực đầy đủ?"}
-    H -- "Có" --> I["AuthenticationEntryPoint: thường 401 với Basic"]
-    H -- "Không" --> J["AccessDeniedHandler: thường 403"]
-    F --> K["HTTP response của controller"]
+    A["HTTP request"] --> B["Security filters obtain or verify Authentication"]
+    B --> C{"Suitable Authentication present?"}
+    C --> D["AuthorizationManager receives Authentication and request"]
+    D --> E{"Access rule allows?"}
+    E -- "Yes" --> F["Forward to controller"]
+    E -- "No" --> G["Throw / handle AccessDeniedException"]
+    G --> H{"Caller not fully authenticated?"}
+    H -- "Yes" --> I["AuthenticationEntryPoint: typically 401 for Basic"]
+    H -- "No" --> J["AccessDeniedHandler: typically 403"]
+    F --> K["Controller HTTP response"]
 ~~~
 
-Sơ đồ minh họa luồng HTTP thông thường. Thực tế, các filter xác thực/ủy quyền, CSRF và các xử lý ngoại lệ có thứ tự riêng. Một request có thể bị chặn trước khi tới `AuthorizationManager`, ví dụ `POST` thiếu CSRF khi CSRF đang bật.
+The diagram illustrates a typical HTTP flow. In practice, authentication/authorization filters, CSRF, and exception handlers have specific ordering. A request can be rejected before reaching `AuthorizationManager`, such as a `POST` missing CSRF when CSRF protection is active.
 
-## 3. Hợp đồng của AuthorizationManager
+## 3. The AuthorizationManager Contract
 
-`org.springframework.security.authorization.AuthorizationManager<T>` nhận hai loại thông tin:
+`org.springframework.security.authorization.AuthorizationManager<T>` receives two inputs:
 
-- `Supplier<Authentication>`: cung cấp `Authentication` của người gọi; thường chỉ được lấy khi cần.
-- `T object`: đối tượng cần phân quyền, ví dụ `RequestAuthorizationContext` của Servlet hoặc lời gọi phương thức.
+- `Supplier<Authentication>`: supplies the caller's `Authentication`; typically evaluated lazily only when needed.
+- `T object`: the protected target, such as a Servlet `RequestAuthorizationContext` or a method invocation.
 
-Trong API Spring Security hiện đại, phương thức trả quyết định có dạng:
+In modern Spring Security APIs, the decision method has the signature:
 
 ~~~java
 AuthorizationResult authorize(
         Supplier<Authentication> authentication, T object);
 ~~~
 
-Kết quả có thể biểu thị `isGranted() == true` (cho phép) hoặc `false` (từ chối). Một số phiên bản Spring Security còn có `check(...)` trả `AuthorizationDecision`; ở các phiên bản mới, `check(...)` là API cũ và `authorize(...)` được ưu tiên. Nếu sử dụng phiên bản dự án khác, hãy đối chiếu API tương ứng khi biên dịch ví dụ.
+The result can indicate `isGranted() == true` (allowed) or `false` (denied). Some Spring Security versions also have `check(...)` returning `AuthorizationDecision`; in newer versions, `check(...)` is deprecated in favor of `authorize(...)`. If working on a different project version, align with that version's API when compiling examples.
 
-Một số manager cũng có thể trả `null` để không đưa ra quyết định (*abstain*). Khi kết hợp nhiều manager hoặc triển khai manager tùy chỉnh, cần quy định rõ cách xử lý trường hợp này; đừng đánh đồng `null` với cho phép.
+Some managers may also return `null` to abstain from making a decision. When combining multiple managers or implementing a custom manager, define explicitly how `null` is handled; never equate `null` with granted access.
 
-Phương thức `verify(...)` trên `AuthorizationManager` dùng để thực thi quyết định và ném `AccessDeniedException` khi bị từ chối. Vì vậy có thể kiểm thử theo hai cách:
+The `verify(...)` method on `AuthorizationManager` enforces the decision and throws `AccessDeniedException` when denied. Thus you can test in two ways:
 
-1. Gọi `authorize(...)` rồi khẳng định `isGranted()`.
-2. Gọi `verify(...)` rồi khẳng định có hoặc không có ngoại lệ tương ứng.
+1. Call `authorize(...)` and assert `isGranted()`.
+2. Call `verify(...)` and assert that no exception is thrown or that `AccessDeniedException` is thrown.
 
-| Thành phần | Vai trò | Điều nên kiểm thử |
+| Component | Role | What to Test |
 | --- | --- | --- |
-| `Authentication` | Principal và tập `GrantedAuthority` | Test sử dụng đúng danh tính, trạng thái xác thực và authorities |
-| `AuthorizationManager<T>` | Quyết định truy cập cho đối tượng loại `T` | Quyết định đúng cho dữ liệu được phép và bị từ chối |
-| `AuthorityAuthorizationManager<T>` | So khớp authority/role yêu cầu | Đúng authority; thiếu quyền bị từ chối |
-| `RequestAuthorizationContext` | Bao request Servlet và biến đường dẫn nếu có | Test cung cấp đúng ngữ cảnh request |
-| `SecurityFilterChain` | Áp dụng quy tắc vào HTTP request | Đường dẫn, HTTP method, thứ tự matcher, trạng thái phản hồi |
-| Method security | Bảo vệ lời gọi đến phương thức Spring bean | Proxy/interceptor áp dụng đúng quy tắc khi gọi bean |
+| `Authentication` | Principal and set of `GrantedAuthority` | Tests supply the right identity, authenticated state, and authorities |
+| `AuthorizationManager<T>` | Makes access decisions for target type `T` | Correct decisions for both permitted and denied inputs |
+| `AuthorityAuthorizationManager<T>` | Matches required authority/role | Exact authority passes; missing authority is denied |
+| `RequestAuthorizationContext` | Wraps Servlet request and path variables if any | Tests provide the right request context |
+| `SecurityFilterChain` | Applies rules to HTTP requests | Path, HTTP method, matcher ordering, response status |
+| Method security | Protects calls to Spring bean methods | Proxy/interceptor enforces the right rule when calling the bean |
 
-### Role khác authority ra sao?
+### How Do Roles Differ from Authorities?
 
-Spring Security lưu quyền dưới dạng `GrantedAuthority.getAuthority()`. Quy tắc `hasAuthority("REPORT_READ")` so khớp chính xác chuỗi `REPORT_READ`. Trong cấu hình mặc định, `hasRole("ADMIN")` tìm authority `ROLE_ADMIN`, còn `@WithMockUser(roles = "ADMIN")` cũng tạo `ROLE_ADMIN`.
+Spring Security stores permissions as `GrantedAuthority.getAuthority()`. The rule `hasAuthority("REPORT_READ")` matches the exact string `REPORT_READ`. Under default configuration, `hasRole("ADMIN")` looks for the authority `ROLE_ADMIN`, and `@WithMockUser(roles = "ADMIN")` likewise creates `ROLE_ADMIN`.
 
-Không giả định `hasAuthority("ADMIN")` tương đương `hasRole("ADMIN")`. Các ứng dụng có thể cấu hình role prefix riêng; khi đó test cần theo đúng chính sách đã cấu hình.
+Do not assume `hasAuthority("ADMIN")` is equivalent to `hasRole("ADMIN")`. Applications can also configure a custom role prefix; when they do, tests must match the configured policy.
 
-## 4. Kiểm thử component với AuthorityAuthorizationManager
+## 4. Component Testing with AuthorityAuthorizationManager
 
-Để kiểm thử riêng quyết định phân quyền, chưa cần khởi động Spring Boot hoặc server HTTP. Ví dụ sau dùng JUnit Jupiter, AssertJ và các lớp Spring Security. `MockHttpServletRequest` đến từ Spring Test.
+To test the authorization decision alone, you do not need to start Spring Boot or an HTTP server. The following example uses JUnit Jupiter, AssertJ, and Spring Security classes. `MockHttpServletRequest` comes from Spring Test.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -191,13 +191,13 @@ class ReportAuthorizationManagerComponentTest {
 }
 ~~~
 
-Các test này chỉ kiểm tra **quyết định của manager đối với ngữ cảnh đã cung cấp**. `AuthorityAuthorizationManager` trong ví dụ chỉ xét authorities, nên nó không kiểm tra đường dẫn cụ thể; `request("/api/reports/42")` cung cấp một ngữ cảnh giống yêu cầu HTTP, nhưng việc **chọn quy tắc theo URL và HTTP method** là trách nhiệm của cấu hình matcher. Cần kiểm thử tầng HTTP riêng để biết yêu cầu nào được gắn với quy tắc nào.
+These tests only verify the **manager's decision for the supplied context**. `AuthorityAuthorizationManager` here checks only authorities, so it does not inspect the path itself; `request("/api/reports/42")` provides an HTTP-like context, while **selecting which rule applies to a URL and HTTP method** is the responsibility of matcher configuration. Test the HTTP layer separately to confirm which requests map to which rules.
 
-Khi có nhiều role, nên bổ sung trường hợp người dùng vừa có `REPORT_READ` vừa có `REPORT_WRITE`. Đồng thời kiểm tra người dùng với authority gần giống như `REPORT_READER` vẫn bị từ chối nếu quy tắc yêu cầu chính xác `REPORT_READ`.
+When multiple roles exist, add a case where a user holds both `REPORT_READ` and `REPORT_WRITE`. Also verify that a user with a similar-looking authority like `REPORT_READER` is still denied when the rule requires exact `REPORT_READ`.
 
-### Manager tùy chỉnh dựa trên biến đường dẫn
+### Custom Manager Based on Path Variables
 
-Không phải quy tắc nào cũng chỉ dựa vào role. Giả sử người dùng được phép đọc tài nguyên của chính mình tại `/api/users/{owner}/reports`. Một manager có thể lấy thông tin `owner` từ `RequestAuthorizationContext`:
+Not every rule relies solely on roles. Suppose a user is permitted to read their own resources at `/api/users/{owner}/reports`. A manager can read the `owner` variable from `RequestAuthorizationContext`:
 
 ~~~java
 import java.util.function.Supplier;
@@ -229,7 +229,7 @@ final class OwnerAuthorizationManager
 }
 ~~~
 
-Test trực tiếp cần cung cấp map biến đường dẫn trong context:
+Direct tests must provide the path-variable map inside the context:
 
 ~~~java
 OwnerAuthorizationManager manager = new OwnerAuthorizationManager();
@@ -248,11 +248,11 @@ assertThat(manager.authorize(() -> lan, owned).isGranted()).isTrue();
 assertThat(manager.authorize(() -> lan, other).isGranted()).isFalse();
 ~~~
 
-Đây là ví dụ minh họa, với biến `owner` được matcher của ứng dụng cung cấp. Khi tích hợp với HTTP thật, phải kiểm tra matcher có chuyển biến đường dẫn đúng hay không. Trong hệ thống có tenant, quyền sở hữu không nên chỉ dựa vào username trong URL nếu dữ liệu nguồn có quy tắc sở hữu khác; cần xác minh quyền từ nguồn dữ liệu tin cậy.
+This is an illustrative example where the `owner` variable is supplied by the application's matcher. When integrating with real HTTP, test that the matcher extracts path variables properly. In multi-tenant systems, ownership should not rely solely on a username in the URL if underlying data follows separate ownership rules; verify permissions against a trusted data source.
 
-## 5. Khai báo luật HTTP bằng authorizeHttpRequests
+## 5. Declaring HTTP Rules with authorizeHttpRequests
 
-Một `SecurityFilterChain` có thể gắn manager vào từng nhóm request qua DSL `authorizeHttpRequests(...)`. Ví dụ sau dành cho ứng dụng **Servlet** sử dụng HTTP Basic; CSRF giữ mặc định để minh họa việc kiểm thử các request thay đổi trạng thái.
+A `SecurityFilterChain` attaches managers to groups of requests via the `authorizeHttpRequests(...)` DSL. The following example targets a **Servlet** application using HTTP Basic; CSRF remains enabled by default to illustrate testing state-changing requests.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -285,9 +285,9 @@ class ReportSecurityConfig {
 }
 ~~~
 
-**Thứ tự matcher quan trọng.** Quy tắc phù hợp đầu tiên được áp dụng. Các matcher cụ thể nên nằm trước quy tắc bao quát. Với `anyRequest().denyAll()` ở cuối, các đường dẫn chưa được khai báo sẽ không vô tình trở thành public. Quy tắc `permitAll()` dành cho endpoint công khai; rule còn lại phụ thuộc role/authority.
+**Matcher order matters.** The first matching rule wins. Specific matchers should come before broad rules. Ending with `anyRequest().denyAll()` ensures undeclared paths never accidentally become public. `permitAll()` is for public endpoints; remaining rules depend on roles/authorities.
 
-Để các ví dụ HTTP phía dưới có thể chạy, ứng dụng cần có endpoint tương ứng. Đây là controller tối giản:
+For the HTTP tests below to run, the application needs matching endpoints. Here is a minimal controller:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -322,11 +322,11 @@ class ReportController {
 }
 ~~~
 
-Các lớp `ReportSecurityConfig` và `ReportController` cần nằm trong phạm vi quét bean của ứng dụng Spring Boot. Mã nguồn minh họa chỉ phục vụ quy tắc truy cập; một hệ thống thực phải bổ sung kiểm tra dữ liệu, business authorization và các biện pháp bảo vệ khác.
+`ReportSecurityConfig` and `ReportController` must be within the Spring Boot application's bean-scanning scope. This sample code demonstrates access rules only; a production system must add input validation, business-level authorization, and additional safeguards.
 
-## 6. Kiểm thử request được phép và bị từ chối bằng MockMvc
+## 6. Testing Allowed and Denied Requests with MockMvc
 
-Để kiểm thử **authorization**, không nhất thiết phải thử mật khẩu ở mọi test. `spring-security-test` cung cấp `@WithMockUser` để đặt `Authentication` giả lập vào `SecurityContext`, giúp mỗi ca chỉ tập trung vào quyền của người dùng. Với `@SpringBootTest` và `@AutoConfigureMockMvc`, request sẽ chạy qua Spring Security filter chain được cấu hình cho test.
+To test **authorization**, you do not have to test passwords in every case. `spring-security-test` provides `@WithMockUser` to place a simulated `Authentication` into `SecurityContext`, keeping each test focused on user permissions. With `@SpringBootTest` and `@AutoConfigureMockMvc`, requests pass through the configured Spring Security filter chain.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -415,27 +415,27 @@ class ReportHttpAuthorizationTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng Spring Boot có `ReportSecurityConfig` và `ReportController` ở mục 5, cũng như các dependency kiểm thử Spring Boot, Spring Security Test và JUnit Jupiter. Nếu ứng dụng có thêm một `SecurityFilterChain` khác, custom entry point hoặc cấu hình CSRF khác, kết quả có thể thay đổi; khi đó cần áp dụng đúng hợp đồng bảo mật của ứng dụng thực.
+This example assumes the Spring Boot application includes `ReportSecurityConfig` and `ReportController` from Section 5, along with the Spring Boot, Spring Security Test, and JUnit Jupiter test dependencies. If the application defines another `SecurityFilterChain`, a custom entry point, or different CSRF configuration, outcomes may vary; align tests with the real application's security contract.
 
-### Vì sao phải kiểm tra CSRF?
+### Why Must CSRF Be Tested?
 
-Trong ứng dụng Servlet, bảo vệ CSRF thường áp dụng cho request thay đổi trạng thái như `POST`. Nếu CSRF bật, một request `POST` thiếu CSRF token có thể trả `403` **trước khi** kiểm tra `REPORT_WRITE`. Vì vậy:
+In Servlet applications, CSRF protection typically applies to state-changing requests such as `POST`. When CSRF is active, a `POST` request missing a CSRF token can return `403` **before** `REPORT_WRITE` is ever evaluated. Therefore:
 
-- Để chứng minh người dùng **được phép tạo báo cáo**, gửi `.with(csrf())` và kỳ vọng `201` theo controller.
-- Để chứng minh người dùng **thiếu quyền tạo báo cáo**, vẫn gửi `.with(csrf())`, rồi kỳ vọng `403` do authorization.
-- Để kiểm tra **CSRF**, cố ý bỏ token và kỳ vọng `403`, nhưng không diễn giải kết quả đó là bằng chứng rule `hasAuthority("REPORT_WRITE")` hoạt động đúng.
+- To prove a user **is permitted to create a report**, send `.with(csrf())` and expect `201` from the controller.
+- To prove a user **lacks permission to create a report**, still send `.with(csrf())`, then expect `403` from authorization.
+- To test **CSRF**, intentionally omit the token and expect `403`, but do not interpret that result as proof that `hasAuthority("REPORT_WRITE")` works.
 
-`@WithMockUser` không kiểm tra password, `UserDetailsService` hay `AuthenticationProvider`. Nó tạo sẵn danh tính/quyền cho test và giúp cô lập logic truy cập. Khi cần xác minh **thông tin đăng nhập thật** đi qua filter, viết test riêng với `httpBasic(...)` hoặc cơ chế đăng nhập mà ứng dụng thực dùng.
+`@WithMockUser` does not test passwords, `UserDetailsService`, or `AuthenticationProvider`. It pre-populates an identity/authorities for tests so access logic can be isolated. When you need to verify **real credentials** flowing through filters, write separate tests using `httpBasic(...)` or the application's actual login mechanism.
 
-## 7. Khi nào cần kiểm chứng kết hợp authentication và authorization?
+## 7. When Should You Verify Authentication and Authorization Together?
 
-Giả sử tài khoản `lan` thực sự được lưu với `REPORT_READ`. Một bài test dùng `@WithMockUser(authorities = "REPORT_READ")` sẽ xanh ngay cả khi hệ thống đăng nhập thực lấy sai authorities từ CSDL hoặc `PasswordEncoder` bị cấu hình lỗi. Vì vậy nên giữ ít nhất một đường kiểm thử HTTP thực:
+Suppose account `lan` is stored with `REPORT_READ`. A test using `@WithMockUser(authorities = "REPORT_READ")` will pass even if the real login pipeline loads the wrong authorities from the database or `PasswordEncoder` is misconfigured. Hence, keep at least one real HTTP authentication path tested:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.httpBasic;
 
-// Bên trong bài test dùng MockMvc, với UserDetailsService và provider thật:
+// Inside a MockMvc test, with a real UserDetailsService and provider:
 mockMvc.perform(get("/api/reports/42")
                 .with(httpBasic("lan", "correct-password")))
         .andExpect(status().isOk());
@@ -449,21 +449,21 @@ mockMvc.perform(get("/api/reports/42")
         .andExpect(status().isUnauthorized());
 ~~~
 
-Đây là đoạn minh họa bổ sung, chỉ chạy khi ứng dụng cấu hình HTTP Basic, tài khoản `lan` và các quyền tương ứng. Bộ kiểm thử kết hợp giúp chứng minh kết quả phân quyền xuất phát từ `Authentication` thật; nó có chi phí chạy cao hơn test component nên không nhất thiết lặp lại mọi tổ hợp quyền.
+This supplementary snippet only runs when the application configures HTTP Basic, user `lan`, and matching authorities. Combined tests prove that authorization outcomes originate from a real `Authentication`; they are heavier than component tests, so there is no need to repeat every authority combination here.
 
-Khi debug một test thất bại, phân tách rõ:
+When debugging a failing test, isolate each step:
 
-1. Request có đi qua đúng `SecurityFilterChain` không?
-2. Người gọi có được xác thực và có authorities dự kiến không?
-3. Matcher nào đã được chọn cho URL và HTTP method?
-4. `AuthorizationManager` được chọn trả quyết định gì?
-5. Có lớp bảo vệ trước/sau authorization (ví dụ CSRF, method security) thay đổi kết quả không?
+1. Did the request enter the expected `SecurityFilterChain`?
+2. Was the caller authenticated with the expected authorities?
+3. Which matcher was selected for the URL and HTTP method?
+4. What decision did the selected `AuthorizationManager` return?
+5. Did an earlier or later safeguard (such as CSRF or method security) alter the outcome?
 
-## 8. Phân quyền tại phương thức và biểu thức
+## 8. Method Security and Expressions
 
-Rule HTTP thường bảo vệ URL; nhưng dữ liệu nghiệp vụ có thể được truy cập từ nhiều endpoint hoặc qua lời gọi nội bộ. Với method security, Spring Security có thể dùng một `AuthorizationManager` để quyết định việc gọi phương thức được đánh dấu `@PreAuthorize` hoặc `@PostAuthorize`.
+HTTP rules typically protect URLs, yet business data may be reachable through multiple endpoints or internal calls. With method security, Spring Security can use an `AuthorizationManager` to guard methods annotated with `@PreAuthorize` or `@PostAuthorize`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -479,15 +479,15 @@ class ReportService {
 }
 ~~~
 
-Để annotation có hiệu lực, ứng dụng phải bật method security (ví dụ `@EnableMethodSecurity`) và lời gọi phải đi qua Spring proxy/interceptor của bean. Một test chỉ tạo `new ReportService()` rồi gọi `findReport(...)` sẽ **bỏ qua** proxy và không chứng minh được rule hoạt động.
+For the annotation to take effect, the application must enable method security (e.g., `@EnableMethodSecurity`) and calls must pass through the bean's Spring proxy/interceptor. A test that simply runs `new ReportService()` and calls `findReport(...)` **bypasses** the proxy and proves nothing about the rule.
 
-Khi test method security, hãy lấy bean từ Spring context, thiết lập `SecurityContext` bằng `@WithMockUser` và kiểm tra trường hợp có `REPORT_READ` được phép, còn thiếu quyền thì bị từ chối bằng `AccessDeniedException`. Nếu cùng request HTTP đi qua cả URL authorization và method security, kết quả HTTP cuối cùng phụ thuộc vào **cả hai** lớp kiểm tra.
+When testing method security, obtain the bean from the Spring context, set `SecurityContext` with `@WithMockUser`, and verify that having `REPORT_READ` succeeds while lacking it throws `AccessDeniedException`. If an HTTP request passes through both URL authorization and method security, the final HTTP outcome depends on **both** layers.
 
-## 9. Với Spring WebFlux và WebTestClient
+## 9. With Spring WebFlux and WebTestClient
 
-Spring WebFlux sử dụng chuỗi filter Reactive và các hợp đồng `ReactiveAuthorizationManager`. Kiểm thử component của `AuthorizationManager<RequestAuthorizationContext>` trong Servlet **không thay thế** được kiểm thử `ReactiveAuthorizationManager` với ngữ cảnh Reactive.
+Spring WebFlux uses a Reactive filter chain and `ReactiveAuthorizationManager` contracts. Component tests for Servlet's `AuthorizationManager<RequestAuthorizationContext>` **do not substitute** for testing `ReactiveAuthorizationManager` in a Reactive context.
 
-Trong WebFlux, `WebTestClient` có thể gắn vào Spring application context, áp dụng `springSecurity()` rồi giả lập người dùng qua `mockUser(...)`:
+In WebFlux, `WebTestClient` can bind to the Spring application context, apply `springSecurity()`, and simulate users with `mockUser(...)`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -540,49 +540,49 @@ class ReactiveReportAuthorizationTest {
 }
 ~~~
 
-Ví dụ chỉ áp dụng khi test context thực sự là **ứng dụng WebFlux** với các endpoint và rule tương đương được cấu hình trong `SecurityWebFilterChain`. Không áp dụng trực tiếp `SecurityFilterChain` của Servlet ở mục 5 cho Reactive rồi kỳ vọng kết quả tương tự. Một request `POST` Reactive có bật CSRF phải sử dụng cơ chế CSRF test tương ứng, chẳng hạn `SecurityMockServerConfigurers.csrf()`.
+This example only applies when the test context is actually a **WebFlux application** with equivalent endpoints and rules configured in a `SecurityWebFilterChain`. Do not apply the Servlet `SecurityFilterChain` from Section 5 directly to Reactive expecting the same behavior. A Reactive `POST` request with CSRF enabled must use the corresponding CSRF test helper, such as `SecurityMockServerConfigurers.csrf()`.
 
-`mockUser(...)` trong WebFlux và `@WithMockUser` trong Servlet đều rất hữu ích để kiểm tra **authorization trên ngữ cảnh đã xác thực**. Cả hai không có nghĩa mật khẩu thật đã được kiểm tra hoặc token thật đã được xác minh.
+`mockUser(...)` in WebFlux and `@WithMockUser` in Servlet are both very helpful for testing **authorization on an authenticated context**. Neither implies that real passwords were checked or real tokens were verified.
 
-## 10. JWT, OAuth2 và OIDC: phân quyền giả lập khác xác minh token
+## 10. JWT, OAuth2, and OIDC: Simulated Authorization vs. Token Verification
 
-Với resource server sử dụng JWT, quyền truy cập thường dựa trên authorities/claims được ánh xạ từ token. `spring-security-test` cung cấp `jwt()` cho `MockMvc` và cơ chế tương ứng cho `WebTestClient` để dựng ngữ cảnh JWT phù hợp với test. Các phép kiểm thử này có thể khẳng định:
+In a resource server using JWT, access control usually relies on authorities/claims mapped from the token. `spring-security-test` provides `jwt()` for `MockMvc` and an equivalent for `WebTestClient` to construct a test JWT context. Such tests can verify:
 
-- Người dùng có authority `SCOPE_reports.read` truy cập được tài nguyên đọc báo cáo.
-- Người dùng thiếu scope đó nhận `403` khi đã được coi là xác thực.
-- Rule HTTP hoặc method security sử dụng đúng danh sách authorities nhận từ ngữ cảnh giả lập.
+- A user with `SCOPE_reports.read` can access the report-reading resource.
+- A user lacking that scope receives `403` once treated as authenticated.
+- HTTP rules or method security consume the expected list of authorities from the simulated context.
 
-Chúng **không** chứng minh JWT đã được giải mã hoặc xác minh chữ ký, issuer, audience, thời hạn hay mapping claims thật từ `JwtDecoder`. Để kiểm chứng các điểm đó, cần kiểm thử resource server với decoder/validator thực hoặc test riêng phần mapping.
+They **do not** prove that a JWT was decoded or that signatures, issuer, audience, expiration, or real claim mapping via `JwtDecoder` were verified. To verify those aspects, test the resource server with a real decoder/validator or test the mapping logic separately.
 
-Tương tự, `oauth2Login()` và `oidcLogin()` có thể tạo người dùng OAuth2/OIDC giả lập để kiểm tra rule sau đăng nhập. Các tiện ích này không xác nhận luồng authorization code, redirect, callback hoặc phiên giao tiếp với nhà cung cấp định danh thực sự hoạt động.
+Similarly, `oauth2Login()` and `oidcLogin()` create a simulated OAuth2/OIDC user to test post-login rules. These helpers do not confirm that authorization code flows, redirects, callbacks, or identity provider sessions actually work.
 
-## 11. Các lỗi kiểm thử phổ biến
+## 11. Common Testing Mistakes
 
-**Chỉ kiểm tra ca được phép.** Nếu một tài khoản có `REPORT_READ` truy cập được báo cáo, vẫn cần ca thiếu `REPORT_READ` bị từ chối. Nếu không, rule có thể vô tình thành `permitAll()` mà test vẫn xanh.
+**Testing only the allowed case.** If an account with `REPORT_READ` can read a report, you still need a test where missing `REPORT_READ` is denied. Otherwise, a rule could accidentally become `permitAll()` and tests would still pass.
 
-**Nhầm 401 và 403.** Trong HTTP Basic thông thường, chưa xác thực thường trả `401`; đã xác thực nhưng thiếu quyền thường trả `403`. Với form login, entry point tùy chỉnh hoặc API gateway, phản hồi có thể khác. Test nên bám hợp đồng HTTP của ứng dụng.
+**Confusing 401 and 403.** Under standard HTTP Basic, unauthenticated callers typically receive `401`, while authenticated callers lacking permission receive `403`. With form login, custom entry points, or an API gateway, responses can differ. Tests should follow the application's HTTP contract.
 
-**Nhầm lỗi CSRF với thiếu role.** `POST` có thể bị `403` do thiếu CSRF token dù người dùng có quyền ghi. Với test role, cung cấp token CSRF hợp lệ khi chính sách yêu cầu.
+**Confusing a CSRF failure with missing roles.** A `POST` can fail with `403` due to a missing CSRF token even when the user has write permission. For role tests, include a valid CSRF token whenever policy requires one.
 
-**Nhầm hasRole với hasAuthority.** `hasRole("ADMIN")` mặc định yêu cầu `ROLE_ADMIN`; `hasAuthority("ADMIN")` kiểm tra chính xác `ADMIN`. Đừng sửa kết quả bằng cách gán đại nhiều authority cho user giả lập.
+**Confusing hasRole with hasAuthority.** `hasRole("ADMIN")` requires `ROLE_ADMIN` by default; `hasAuthority("ADMIN")` checks for exact `ADMIN`. Do not mask mismatches by throwing extra authorities onto a mock user.
 
-**Chỉ kiểm thử AuthorizationManager trực tiếp.** Điều đó không kiểm tra matcher URL, HTTP method, filter hoặc method proxy. Bổ sung test tầng HTTP hoặc method security khi rule được gắn vào ngữ cảnh thật.
+**Testing only AuthorizationManager directly.** Direct tests do not check URL matchers, HTTP methods, filters, or method proxies. Add HTTP or method-security tests when rules are wired into a real context.
 
-**Chỉ dùng @WithMockUser để khẳng định toàn bộ bảo mật đăng nhập hoạt động.** Annotation tạo sẵn `Authentication`. Muốn kiểm tra password/provider, JWT signature hoặc luồng OIDC thật, cần các test phù hợp với cơ chế xác thực.
+**Using only @WithMockUser to claim login security works.** This annotation pre-builds `Authentication`. To test passwords/providers, JWT signatures, or real OIDC flows, write tests targeting those authentication mechanisms.
 
-**Bỏ qua thứ tự requestMatchers.** Matcher bao quát đặt trước matcher cụ thể có thể nuốt các quy tắc hạn chế hơn. Kiểm thử từng HTTP method, đường dẫn biên và URL ngoài danh sách cho phép.
+**Overlooking requestMatchers order.** A broad matcher placed before a specific one can swallow more restrictive rules. Test each HTTP method, boundary path, and unlisted URL.
 
-**Tin tuyệt đối vào dữ liệu đầu vào khi phân quyền theo chủ sở hữu.** Quy tắc kiểu `owner == username` chỉ an toàn khi owner được xác định từ nguồn đáng tin cậy và danh tính được xác thực. Trong ứng dụng nhiều tenant hoặc có quyền chia sẻ, test cần kiểm tra tenant, quan hệ sở hữu và vai trò phù hợp.
+**Trusting raw input for ownership authorization.** Rules like `owner == username` are only safe when the owner comes from a trusted source and identity is authenticated. In multi-tenant or shared-access apps, tests must verify tenant, ownership relationship, and applicable roles.
 
-**Không kiểm tra SecurityContext đúng với request.** Nếu request dùng người dùng giả lập khác với user được cấu hình trong test context, kết quả có thể xanh ở tầng authorization nhưng thất bại khi gọi HTTP thực. Tách test chính sách quyền và test tích hợp xác thực giúp nhận diện chỗ sai.
+**Failing to align SecurityContext with the request.** If a request uses a simulated user different from the user configured in the test context, authorization tests may pass while real HTTP calls fail. Separating policy tests from authentication integration tests makes mismatches easy to spot.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-1. Mở rộng `ReportAuthorizationManagerComponentTest` bằng tài khoản có cả `REPORT_READ` và `REPORT_WRITE`. Kiểm tra một manager đọc và một manager ghi đều cho phép tài khoản đó.
-2. Với `ReportHttpAuthorizationTest`, thêm ca `GET /api/reports/42` bằng `@WithMockUser(authorities = "REPORT_READER")` và khẳng định `403` để chứng minh không so khớp gần đúng.
-3. Đổi thứ tự matcher để một rule quá rộng đứng trước `GET /api/reports/**`, chạy lại bài test và xác định ca nào báo lỗi. Sau đó khôi phục thứ tự hạn chế đúng.
-4. Viết thêm kiểm thử method security cho `ReportService.findReport(...)` với bean được Spring quản lý. Giải thích vì sao `new ReportService()` bỏ qua bảo vệ của annotation.
-5. So sánh một test `@WithMockUser` với test `httpBasic(...)` dùng `UserDetailsService` và `AuthenticationProvider` thật. Chỉ ra bằng chứng nào về xác thực danh tính mà test đầu không cung cấp.
-6. Với ứng dụng Reactive, tạo hai ca `WebTestClient` cùng endpoint: một người dùng có authority yêu cầu nhận `200`, người dùng thiếu quyền nhận `403`.
+1. Extend `ReportAuthorizationManagerComponentTest` with an account holding both `REPORT_READ` and `REPORT_WRITE`. Verify that both a read manager and a write manager permit that account.
+2. In `ReportHttpAuthorizationTest`, add a `GET /api/reports/42` test using `@WithMockUser(authorities = "REPORT_READER")` and assert `403` to prove there is no fuzzy matching.
+3. Reorder the matchers so an overly broad rule appears before `GET /api/reports/**`, re-run the suite, and identify which tests fail. Then restore the proper restrictive ordering.
+4. Add a method-security test for `ReportService.findReport(...)` using the Spring-managed bean. Explain why `new ReportService()` bypasses the annotation's protection.
+5. Compare a `@WithMockUser` test against an `httpBasic(...)` test using a real `UserDetailsService` and `AuthenticationProvider`. Point out what identity-verification evidence the first test lacks.
+6. For a Reactive application, create two `WebTestClient` tests against the same endpoint: a user with the required authority receives `200`, and a user lacking it receives `403`.
 
-Một bài kiểm thử phân quyền có giá trị khi nó xác minh được **cả yêu cầu phải được cho phép lẫn yêu cầu bắt buộc bị từ chối**, trong đúng ngữ cảnh request hoặc lời gọi phương thức. Kết hợp kiểm thử component của `AuthorizationManager` với kiểm thử HTTP bằng `spring-security-test` giúp phát hiện sai quyền, sai matcher và sai cách xử lý `401/403` trước khi những lỗi này ảnh hưởng người dùng thực.
+An authorization test suite is valuable when it verifies **both requests that must be allowed and requests that must be denied**, within the right request or method-call context. Combining `AuthorizationManager` component tests with `spring-security-test` HTTP tests catches wrong authorities, misordered matchers, and incorrect `401/403` handling before they affect real users.

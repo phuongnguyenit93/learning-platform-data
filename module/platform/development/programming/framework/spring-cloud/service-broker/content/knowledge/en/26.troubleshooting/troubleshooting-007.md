@@ -1,18 +1,18 @@
-# Binding được tạo nhưng ứng dụng không kết nối được dịch vụ
+# Binding Created but Application Cannot Connect to the Service
 
-## Phân biệt bind thành công với kết nối ứng dụng thành công
+## Distinguishing a Successful Bind from Successful Application Connectivity
 
-Trong Open Service Broker API (OSB API), thao tác bind yêu cầu broker tạo thông tin truy cập cho một consumer cụ thể. Broker có thể tạo database role, user, credential, grant hoặc policy rồi trả dữ liệu kết nối trong response `credentials`. Platform nhận response đó và chuyển thông tin đến ứng dụng theo cơ chế riêng của nền tảng.
+In the Open Service Broker API (OSB API), a bind operation asks the broker to create access details for a specific consumer. The broker may create a database role, user, credential, grant, or policy and return connection data in the `credentials` response. The platform receives that response and delivers the details to the application using the platform's own mechanism.
 
-Một binding được tạo thành công chỉ chứng minh rằng bước bind theo hợp đồng broker đã hoàn tất. Nó không tự chứng minh rằng ứng dụng có thể phân giải hostname, mở kết nối mạng, hoàn tất TLS handshake, xác thực với provider hoặc sử dụng đúng database/schema. Lỗi có thể nằm ở bất kỳ mắt xích nào giữa provider, broker, platform và runtime của ứng dụng.
+A successfully created binding only proves that the bind step per the broker contract completed. It does not by itself prove that the application can resolve the hostname, open a network connection, complete the TLS handshake, authenticate with the provider, or access the right database/schema. The failure can sit at any link between the provider, broker, platform, and application runtime.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, broker được xây dựng bằng Spring Cloud Open Service Broker. Khi nhận bind request, ứng dụng broker cần tạo binding gắn với `instance_id` và `binding_id`, lưu mapping cần thiết, rồi trả credentials theo contract của service. Khi ứng dụng không kết nối được, cần kiểm tra toàn bộ đường đi của dữ liệu và kết nối thay vì kết luận rằng bind response thành công đồng nghĩa dịch vụ đã sẵn sàng cho consumer.
+With `SPRING_CLOUD_SERVICE_BROKER`, the broker is built with Spring Cloud Open Service Broker. Upon receiving a bind request, the broker application must create a binding tied to `instance_id` and `binding_id`, persist the required mapping, and return credentials according to the service contract. When the application fails to connect, inspect the entire data and connectivity path instead of assuming a successful bind response means the service is ready for the consumer.
 
-Luồng dữ liệu khái quát:
+Overview of the data flow:
 
 ```mermaid
 flowchart LR
-    APP["Application"] -->|"Đọc env/Secret"| CREDS["Binding credentials"]
+    APP["Application"] -->|"Read env/Secret"| CREDS["Binding credentials"]
     CREDS -->|"host, port, database, user, password, TLS"| CLIENT["Client / driver"]
     CLIENT -->|"DNS + TCP + TLS"| NET["Network / firewall / route"]
     NET --> PROVIDER["Service provider"]
@@ -21,31 +21,31 @@ flowchart LR
     BROKER -->|"Create role / grant"| PROVIDER
 ```
 
-## Thu thập thông tin trước khi thay đổi binding
+## Collecting Information Before Changing the Binding
 
-Trước khi restart, rotate hoặc unbind, hãy ghi lại thông tin định danh để có thể liên kết log ở các lớp:
+Before restarting, rotating, or unbinding, capture identifying details so you can correlate logs across layers:
 
-| Thông tin | Nguồn | Mục đích |
+| Information | Source | Purpose |
 |---|---|---|
-| `service_instance_id` | Platform và broker | Xác định tài nguyên dịch vụ được bind. |
-| `binding_id` | Platform và broker | Xác định consumer binding cụ thể. |
-| Application ID/GUID | Platform | Xác định ứng dụng nhận credentials. |
-| Service/plan ID | Catalog và broker | Xác nhận đúng loại dịch vụ và plan. |
-| Operation/request ID | Broker log và provider request | Ghép sự kiện bind với provider. |
-| Thời điểm tạo/cập nhật binding | Platform, broker, Secret store | Phát hiện credentials cũ hoặc rotation chưa đồng bộ. |
-| Provider resource/role reference | Broker/provider | Kiểm tra user, role, grant và trạng thái tài nguyên. |
+| `service_instance_id` | Platform and broker | Identifies the bound service resource. |
+| `binding_id` | Platform and broker | Identifies the specific consumer binding. |
+| Application ID/GUID | Platform | Identifies the application receiving credentials. |
+| Service/plan ID | Catalog and broker | Confirms the right service type and plan. |
+| Operation/request ID | Broker logs and provider requests | Links the bind event to the provider. |
+| Binding create/update timestamp | Platform, broker, Secret store | Detects stale credentials or unsynchronized rotation. |
+| Provider resource/role reference | Broker/provider | Verifies user, role, grants, and resource state. |
 
-Ghi lại lỗi nguyên văn đã được loại bỏ secret, thời điểm xảy ra, runtime/namespace/space, phiên bản ứng dụng và việc lỗi có xuất hiện với mọi replica hay chỉ một replica. Không dán password, token, private key, toàn bộ `VCAP_SERVICES` hoặc nội dung Secret vào ticket/log/chat.
+Record the exact error message with secrets redacted, timestamp, runtime/namespace/space, application version, and whether the error affects all replicas or only one replica. Never paste passwords, tokens, private keys, full `VCAP_SERVICES`, or Secret contents into tickets, logs, or chat.
 
-Không vội xóa binding đang lỗi. Binding record có thể là đầu mối duy nhất để xác định provider role và credential đã tạo. Xóa binding sớm có thể làm mất mapping cần thiết cho unbind hoặc rotation.
+Do not rush to delete a failing binding. The binding record may be the only clue to identify the provider role and credential created. Deleting the binding early can destroy the mapping needed for unbinding or rotation.
 
-## Bước 1: Xác nhận trạng thái binding ở platform
+## Step 1: Confirm Binding State on the Platform
 
-Đầu tiên xác nhận platform đã ghi nhận đúng binding và liên kết nó với đúng service instance, ứng dụng và namespace/space.
+First confirm the platform recorded the binding properly and linked it to the right service instance, application, and namespace/space.
 
-### Với Cloud Foundry
+### On Cloud Foundry
 
-Kiểm tra service instance và ứng dụng đã bind:
+Check the service instance and bound applications:
 
 ```bash
 cf services
@@ -53,11 +53,11 @@ cf service orders-db
 cf apps
 ```
 
-Nếu cần xem các service được gắn vào ứng dụng, kiểm tra thông tin app trong đúng org/space. `cf service` cho biết trạng thái instance và operation liên quan; việc app có binding không nhất thiết chứng minh app process đã nhận environment mới.
+If you need to see services attached to an app, inspect the app details in the right org/space. `cf service` shows instance status and related operations; an app having a binding does not prove the app process has picked up the new environment.
 
-### Với Kubernetes
+### On Kubernetes
 
-Nếu cluster dùng một integration tạo Kubernetes Secret từ OSB binding, kiểm tra resource binding và Secret trong đúng namespace. Với Kubernetes Service Catalog lịch sử, có thể dùng:
+If the cluster uses an integration that creates a Kubernetes Secret from an OSB binding, inspect the binding resource and Secret in the right namespace. With historical Kubernetes Service Catalog, you can run:
 
 ```bash
 kubectl -n payments get servicebindings
@@ -65,17 +65,17 @@ kubectl -n payments describe servicebinding orders-api-database
 kubectl -n payments get secret orders-database-credentials
 ```
 
-Các resource Service Catalog chỉ tồn tại nếu CRD/controller tương ứng đã được cài. Với integration khác, dùng resource/condition và tên Secret do integration đó quy định. Kiểm tra Secret tồn tại trong cùng namespace mà workload tham chiếu; Secret ở namespace khác không thể được Pod sử dụng trực tiếp bằng `secretKeyRef`.
+Service Catalog resources exist only if the corresponding CRD/controller is installed. For other integrations, use the resource/conditions and Secret names defined by that integration. Confirm the Secret resides in the same namespace referenced by the workload; a Secret in another namespace cannot be consumed directly by a Pod via `secretKeyRef`.
 
-**Kết quả cần xác nhận:** binding có trạng thái hoàn tất, tham chiếu đúng instance, đúng consumer và Secret/environment mapping đã được tạo. Nếu binding chưa hoàn tất hoặc controller còn retry, xử lý operation/binding status trước khi điều tra JDBC hoặc network.
+**Result to verify:** the binding has a completed status, references the right instance and consumer, and the Secret/environment mapping was created. If the binding has not completed or the controller is still retrying, resolve the operation/binding status before investigating JDBC or networking.
 
-## Bước 2: Kiểm tra credentials đã được chuyển đến ứng dụng
+## Step 2: Verify Credentials Were Delivered to the Application
 
-Đây là nguyên nhân phổ biến: broker đã trả credentials nhưng runtime chưa nhận, đang dùng binding cũ hoặc ánh xạ sai tên key.
+This is a common root cause: the broker returned credentials, yet the runtime has not received them, is using an old binding, or maps the wrong key names.
 
-### Kiểm tra hợp đồng credentials của broker
+### Checking the Broker Credentials Contract
 
-Broker quyết định schema của object `credentials`. Ví dụ broker có thể trả:
+The broker defines the schema of the `credentials` object. For example, a broker might return:
 
 ```json
 {
@@ -90,39 +90,39 @@ Broker quyết định schema của object `credentials`. Ví dụ broker có th
 }
 ```
 
-Các key ở ví dụ là hợp đồng riêng của service, không phải tên field bắt buộc chung của OSB API. Ứng dụng và broker phải thống nhất chính xác tên key, kiểu dữ liệu và ý nghĩa. Ví dụ ứng dụng đọc `DB_HOST` trong khi binding chỉ cung cấp `host` thì app sẽ không tự suy ra mapping.
+The keys in this example belong to the service's own contract, not mandatory generic field names in the OSB API. The application and broker must agree on the exact key names, data types, and meanings. For instance, if the app reads `DB_HOST` while the binding only provides `host`, the app will not infer the mapping automatically.
 
-Kiểm tra các trường không nhạy cảm trước:
+Check non-sensitive fields first:
 
-- Hostname và port có đúng endpoint của instance không?
-- Database/schema/service name có khớp với cấu hình ứng dụng không?
-- Username có thuộc binding đang điều tra không?
-- SSL mode có khớp với chính sách provider không?
-- Credentials có được gắn vào đúng application/namespace không?
+- Do hostname and port match the instance's endpoint?
+- Does database/schema/service name match the application config?
+- Does the username belong to the binding under investigation?
+- Does SSL mode match provider policy?
+- Are credentials attached to the right application/namespace?
 
-Chỉ kiểm tra password/token thông qua secret manager hoặc quy trình bảo mật được phê duyệt. So sánh version/reference hoặc fingerprint có kiểm soát thay vì in secret ra terminal.
+Verify passwords/tokens only through a secret manager or an approved security workflow. Compare version/reference or a controlled fingerprint instead of printing secrets to a terminal.
 
-### Cloud Foundry: kiểm tra `VCAP_SERVICES`
+### Cloud Foundry: Checking `VCAP_SERVICES`
 
-Cloud Foundry cung cấp thông tin service binding cho ứng dụng qua biến môi trường `VCAP_SERVICES`. Dùng:
+Cloud Foundry injects service binding info into applications via the `VCAP_SERVICES` environment variable. Use:
 
 ```bash
 cf env orders-api
 ```
 
-Lệnh này có thể hiển thị credentials. Chỉ xem trong terminal được bảo vệ, không copy toàn bộ output vào issue, log hoặc chat. Xác nhận:
+This command can display credentials. View it only in a protected terminal and never copy the full output into issues, logs, or chat. Verify:
 
-- Service label và plan tương ứng với instance mong muốn.
-- Binding xuất hiện trong đúng nhóm service.
-- Các key ứng dụng cần đọc có mặt và đúng kiểu.
-- Host/port/database không trỏ đến môi trường khác.
-- App process đã được restart/restage sau khi binding hoặc environment thay đổi theo cách platform yêu cầu.
+- Service label and plan match the intended instance.
+- The binding appears under the right service group.
+- All keys the application reads are present with the right types.
+- Host/port/database do not point to another environment.
+- The app process was restarted/restaged after binding or environment changes as required by the platform.
 
-Nếu app được bind sau lần staging trước, runtime có thể chưa nạp environment mới. Thực hiện restart/restage theo workflow của Cloud Foundry và loại ứng dụng, sau đó xác minh process mới đọc được binding. Không restage liên tục trước khi xác định app đang dùng biến môi trường nào.
+If the app was bound after its last staging, the runtime may not have loaded the new environment yet. Perform a restart/restage according to your Cloud Foundry workflow and app type, then confirm the new process reads the binding. Do not restage repeatedly before verifying which environment variables the app is actually using.
 
-### Kubernetes: kiểm tra Secret và Pod reference
+### Kubernetes: Checking Secret and Pod References
 
-Kiểm tra tên Secret và key mà Pod tham chiếu:
+Check the Secret name and keys referenced by the Pod:
 
 ```bash
 kubectl -n payments describe secret orders-database-credentials
@@ -130,49 +130,49 @@ kubectl -n payments get deployment orders-api -o yaml
 kubectl -n payments get pods -l app=orders-api
 ```
 
-`describe secret` cho biết các key và kích thước dữ liệu mà không cần in giá trị secret. Kiểm tra `secretKeyRef`/`envFrom.secretRef`, namespace và tên key trong Deployment. Nếu dùng volume mount, kiểm tra `mountPath` và file name được ứng dụng đọc.
+`describe secret` displays key names and byte sizes without printing secret values. Check `secretKeyRef`/`envFrom.secretRef`, namespace, and key names in the Deployment. If using a volume mount, check `mountPath` and the filename read by the application.
 
-Lưu ý về cập nhật Secret:
+Notes on Secret updates:
 
-- Secret được đưa vào container dưới dạng environment variable không tự cập nhật trong process đang chạy. Cần tạo Pod/process mới để nạp giá trị mới.
-- Secret mount dưới dạng volume có cơ chế cập nhật file eventual, nhưng ứng dụng phải đọc lại file; một số kiểu mount như `subPath` không nhận cập nhật theo cách thông thường.
-- Nếu ứng dụng cache credentials hoặc khởi tạo connection pool một lần, cần reload cấu hình hoặc rollout workload phù hợp.
+- A Secret injected into a container as environment variables does not auto-update inside a running process. New Pods/processes must be created to load updated values.
+- A Secret mounted as a volume eventually updates files, yet the application must re-read the file; some mount forms such as `subPath` do not receive updates normally.
+- If the application caches credentials or initializes a connection pool once at startup, reload configuration or roll out the workload appropriately.
 
-Không dùng `kubectl get secret -o yaml` để gửi dữ liệu lên hệ thống ticket; trường `data` chỉ được base64-encode, không phải mã hóa bí mật.
+Do not run `kubectl get secret -o yaml` to paste into a ticketing system; the `data` field is only base64-encoded, not encrypted.
 
-## Bước 3: Xác minh endpoint từ chính môi trường chạy ứng dụng
+## Step 3: Verify the Endpoint from the Application's Actual Runtime Environment
 
-Kiểm tra từ laptop hoặc máy broker không đủ để kết luận network của app. Pod/CF app có thể chạy trong subnet, security group, namespace hoặc egress policy khác.
+Testing from a laptop or the broker host is not enough to draw conclusions about the app's network. A Pod/CF app may run in a different subnet, security group, namespace, or egress policy.
 
-Thực hiện phép thử từ đúng runtime hoặc một debug container được phép chạy cùng network context:
+Run tests from the exact runtime or an authorized debug container running in the same network context:
 
-1. DNS phân giải hostname.
-2. TCP kết nối được đến port.
-3. TLS handshake và certificate validation thành công nếu dùng TLS.
-4. Protocol/client thực hiện được bước xác thực và mở session.
+1. DNS resolves the hostname.
+2. TCP connects to the port.
+3. TLS handshake and certificate validation succeed if TLS is used.
+4. The protocol/client can authenticate and open a session.
 
-### Kiểm tra DNS
+### Checking DNS
 
 ```bash
 getent hosts postgres.internal.example
 ```
 
-Nếu không có `getent`, dùng `nslookup` hoặc `dig` nếu image có cài. Kiểm tra hostname trong credentials, search domain, private DNS zone và DNS policy của namespace/space. Địa chỉ IP thay đổi không nhất thiết là lỗi nếu provider dùng load balancer; không hard-code IP thay cho hostname TLS nếu certificate được phát hành cho DNS name.
+If `getent` is unavailable, use `nslookup` or `dig` if installed in the image. Check the hostname in credentials, search domains, private DNS zones, and namespace/space DNS policy. Changing IP addresses are not necessarily an error if the provider uses a load balancer; do not hard-code an IP instead of a TLS hostname when certificates are issued for the DNS name.
 
-### Kiểm tra TCP
+### Checking TCP
 
 ```bash
 nc -vz postgres.internal.example 5432
 ```
 
-Nếu image không có `nc`, dùng công cụ network được tổ chức phê duyệt hoặc một client test tương ứng. Kết quả:
+If the image lacks `nc`, use an organization-approved network utility or a matching client check. Outcomes:
 
-- `succeeded/open`: TCP handshake thành công, chưa chứng minh database authentication thành công.
-- `connection refused`: host đã trả lời nhưng không có listener/port đúng hoặc firewall chủ động reject.
-- `timed out`: có thể bị drop bởi firewall, route, network policy, security group hoặc provider endpoint không phản hồi.
-- `no route to host`: route/network path không khả dụng từ runtime.
+- `succeeded/open`: TCP handshake succeeded; does not yet prove database authentication works.
+- `connection refused`: host replied, but no listener is on that port or a firewall actively rejected it.
+- `timed out`: packets may be dropped by a firewall, route, network policy, security group, or an unresponsive provider endpoint.
+- `no route to host`: route/network path is unavailable from the runtime.
 
-### Kiểm tra TLS
+### Checking TLS
 
 ```bash
 openssl s_client \
@@ -181,64 +181,64 @@ openssl s_client \
   -verify_return_error
 ```
 
-Lệnh trên minh họa kiểm tra TLS; với PostgreSQL, TLS negotiation có thể cần client mode phù hợp hoặc dùng `psql` với `sslmode=verify-full`. Kiểm tra CA chain, certificate expiry, SAN hostname, SNI và trust store trong image. Không tắt certificate verification như một cách sửa lỗi lâu dài.
+The command above illustrates a TLS check; for PostgreSQL, TLS negotiation may require the appropriate client mode or using `psql` with `sslmode=verify-full`. Check the CA chain, certificate expiry, SAN hostname, SNI, and trust store inside the image. Never disable certificate verification as a long-term workaround.
 
-Nếu TLS handshake lỗi, so sánh CA bundle và SSL mode mà broker trả với yêu cầu provider. `require` chỉ mã hóa đường truyền; `verify-ca`/`verify-full` có kiểm tra certificate theo mức độ tương ứng. Chọn mode theo chính sách bảo mật và endpoint thực tế.
+If the TLS handshake fails, compare the CA bundle and SSL mode returned by the broker against provider requirements. `require` only encrypts traffic; `verify-ca`/`verify-full` validate certificates to corresponding degrees. Pick the mode according to security policy and the real endpoint.
 
-## Bước 4: Kiểm tra network policy và quyền truy cập provider
+## Step 4: Check Network Policies and Provider Access Controls
 
-Khi DNS đúng nhưng TCP timeout/refused, kiểm tra đường đi mạng:
+When DNS works yet TCP times out or is refused, inspect the network path:
 
-- Kubernetes NetworkPolicy có cho phép egress từ Pod đến namespace/IP/port provider không?
-- Cloud Foundry app security group hoặc egress policy có chặn đích không?
-- Firewall/security group của provider có allow source CIDR/NAT gateway của workload không?
-- Private endpoint, VPC peering, VPN hoặc route table đã cấu hình đúng chưa?
-- Provider có allowlist source IP không và egress IP có thay đổi sau scale không?
-- Proxy/service mesh có intercept traffic hoặc yêu cầu cấu hình TLS riêng không?
+- Does the Kubernetes `NetworkPolicy` allow egress from the Pod to the provider's namespace/IP/port?
+- Does a Cloud Foundry app security group or egress policy block the destination?
+- Does the provider's firewall/security group allow the workload's source CIDR/NAT gateway?
+- Are private endpoints, VPC peering, VPN, or route tables configured properly?
+- Does the provider enforce a source IP allowlist and did egress IPs change after scaling?
+- Does a proxy/service mesh intercept traffic or require custom TLS configuration?
 
-Với Kubernetes, NetworkPolicy chỉ có hiệu lực nếu CNI hỗ trợ và policy được áp dụng. Kiểm tra policy ở namespace:
+In Kubernetes, `NetworkPolicy` takes effect only if the CNI supports and enforces it. Check policies in the namespace:
 
 ```bash
 kubectl -n payments get networkpolicy
 kubectl -n payments describe networkpolicy allow-database-egress
 ```
 
-Đừng mở egress toàn bộ cluster chỉ để thử. Tạo rule hẹp theo namespace/pod selector, destination và port cần thiết; sau kiểm thử, giữ đúng policy tối thiểu.
+Do not open cluster-wide egress just to test. Create a narrow rule scoped by namespace/pod selector, destination, and required port; keep only the minimal policy after verification.
 
-Với Cloud Foundry, xác minh app security group và routing/egress policy theo cách triển khai foundation. Kiểm tra source IP thực tế mà provider nhìn thấy, nhất là khi traffic đi qua NAT hoặc proxy.
+In Cloud Foundry, inspect app security groups and routing/egress policies per your foundation setup. Check the actual source IP seen by the provider, especially when traffic traverses NAT or proxies.
 
-## Bước 5: Xác minh user, role và quyền ở provider
+## Step 5: Verify Users, Roles, and Permissions at the Provider
 
-TCP/TLS thành công nhưng database trả `authentication failed`, `permission denied` hoặc `database does not exist` thường cho thấy lỗi nằm ở credentials hoặc provider state.
+When TCP/TLS succeed yet the database returns `authentication failed`, `permission denied`, or `database does not exist`, the issue typically lies in credentials or provider state.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Provider resource/instance vẫn tồn tại và đang sẵn sàng.
-2. Binding user/role tồn tại, chưa bị disable hoặc expire.
-3. User được cấp quyền kết nối đến đúng database/schema.
-4. Password/token trong platform khớp với credential version hiện tại ở provider.
-5. Role có quyền cần thiết (CONNECT, schema usage, table privileges hoặc quyền tương đương).
-6. Provider không giới hạn số connection hoặc session theo user/plan.
-7. Credential chưa bị rotation/revocation bởi thao tác khác.
+1. The provider resource/instance still exists and is ready.
+2. The binding user/role exists and is neither disabled nor expired.
+3. The user is granted access to connect to the right database/schema.
+4. The password/token in the platform matches the current credential version at the provider.
+5. The role holds required privileges (`CONNECT`, schema usage, table privileges, or equivalents).
+6. The provider is not enforcing a per-user/per-plan connection or session limit.
+7. The credential was not rotated/revoked by another operation.
 
-Không cấp quyền admin/root cho ứng dụng để “thử xem có kết nối được không”. Dùng một phép kiểm tra tối thiểu, ví dụ đăng nhập và truy vấn metadata không thay đổi dữ liệu, bằng đúng binding user. Sau đó kiểm tra quyền cụ thể theo chức năng ứng dụng cần.
+Do not grant admin/root privileges to the application "to see if it can connect." Run a minimal check, such as logging in and running a read-only metadata query using the exact binding user. Then verify the specific privileges required by application features.
 
-Nếu broker tạo user thành công nhưng trả sai password hoặc lưu sai mapping `binding_id` sang provider role, lỗi nằm ở bind implementation. Kiểm tra operation log và provider request reference; không ghi secret vào log để so sánh.
+If the broker created the user successfully yet returned the wrong password or saved the wrong mapping from `binding_id` to provider role, the bug is in the bind implementation. Inspect operation logs and provider request references without logging secrets to compare.
 
-## Bước 6: Kiểm tra cấu hình client và connection pool
+## Step 6: Check Client Configuration and Connection Pool
 
-Khi DNS, TCP, TLS và authentication đều thành công, ứng dụng vẫn có thể lỗi do cấu hình driver:
+Once DNS, TCP, TLS, and authentication all succeed, the application can still fail due to driver settings:
 
-- JDBC URL dùng sai scheme hoặc sai tên database.
-- Port/driver version không tương thích.
-- SSL mode bị ghi đè bởi biến môi trường khác.
-- Ứng dụng đọc nhầm `VCAP_SERVICES`/Secret key.
-- Pool giữ connection cũ sau khi credential rotation.
-- Connection timeout, socket timeout hoặc max lifetime không phù hợp.
-- App chạy nhiều replica nhưng provider giới hạn tổng số connection thấp.
-- Transaction hoặc schema migration khiến connection bị giữ quá lâu.
+- JDBC URL uses the wrong scheme or database name.
+- Port/driver version is incompatible.
+- SSL mode is overridden by another environment variable.
+- Application reads the wrong `VCAP_SERVICES`/Secret key.
+- Connection pool holds stale connections after credential rotation.
+- Connection timeout, socket timeout, or max lifetime is misconfigured.
+- App runs multiple replicas while the provider sets a low total connection limit.
+- Long transactions or schema migrations hold connections too long.
 
-Ví dụ cấu hình Spring Boot cho PostgreSQL:
+Example Spring Boot configuration for PostgreSQL:
 
 ```yaml
 spring:
@@ -252,30 +252,30 @@ spring:
       maximum-pool-size: 10
 ```
 
-Đây là ví dụ minh họa. Đảm bảo CA certificate và hostname verification được cấu hình phù hợp với driver. Không ghi password vào URL hoặc source control; lấy secret từ binding environment/Secret store. `maximum-pool-size` cần được tính trên tổng replica ứng dụng và quota provider, không chỉ trên một Pod.
+This is an illustrative example. Ensure CA certificates and hostname verification are configured appropriately for your driver. Never embed passwords in URLs or source control; pull secrets from the binding environment/Secret store. `maximum-pool-size` must be sized across total application replicas and provider quota, not just a single Pod.
 
-Khi nghi connection pool giữ credential cũ, thực hiện rollout/restart có kiểm soát để tạo pool mới. Nếu rotation đang diễn ra, bảo đảm credential mới đã được cấp và truyền đến mọi replica trước khi thu hồi credential cũ.
+When suspecting the connection pool holds stale credentials, perform a controlled rollout/restart to rebuild pools. If rotation is in progress, ensure the new credential has been provisioned and delivered to all replicas before revoking the old credential.
 
-## Bảng triệu chứng và nguyên nhân thường gặp
+## Common Symptoms and Causes Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| `UnknownHostException` / DNS lookup failed | Host sai, private DNS chưa được cấu hình hoặc runtime không truy cập DNS zone. | Resolve hostname từ đúng Pod/CF app. |
-| Connection timeout | Egress policy, firewall, route, allowlist hoặc provider không phản hồi. | TCP test từ workload, kiểm tra flow log/security group. |
-| Connection refused | Port sai, service chưa listen hoặc endpoint không đúng. | Kiểm tra host/port và provider listener. |
-| TLS handshake/certificate error | CA thiếu, cert hết hạn, hostname/SAN không khớp hoặc SSL mode sai. | `openssl s_client`, driver TLS diagnostics và CA bundle. |
-| Authentication failed | Password cũ, username sai, credential rotation chưa đồng bộ hoặc user bị khóa. | Kiểm tra credential version/reference và provider role status. |
-| Database/schema not found | Sai tên database/schema hoặc provider resource chưa provision hoàn tất. | So sánh credentials với provider metadata. |
-| Permission denied | User tồn tại nhưng thiếu CONNECT/schema/table privilege. | Kiểm tra grants bằng provider admin/read-only audit. |
-| Too many connections / pool exhausted | Pool tổng vượt quota, connection leak hoặc connection không được trả. | Provider session count, Hikari active/idle/pending và max replica. |
-| Chỉ một số replica lỗi | Secret/env không đồng nhất, rollout chưa hoàn tất hoặc DNS/cache khác nhau. | So sánh Pod revision, Secret version và runtime config đã che secret. |
-| App không thấy binding mới | App chưa restart/restage hoặc Pod vẫn dùng Secret/env cũ. | Kiểm tra process start time, Deployment revision và binding metadata. |
+| `UnknownHostException` / DNS lookup failed | Wrong host, unconfigured private DNS, or runtime lacks access to DNS zone. | Resolve hostname from inside the exact Pod/CF app. |
+| Connection timeout | Egress policy, firewall, route, allowlist, or unresponsive provider. | Run TCP probe from workload; check flow logs/security groups. |
+| Connection refused | Wrong port, service not listening, or wrong endpoint. | Check host/port and provider listener. |
+| TLS handshake/certificate error | Missing CA, expired cert, hostname/SAN mismatch, or wrong SSL mode. | `openssl s_client`, driver TLS diagnostics, and CA bundle. |
+| Authentication failed | Stale password, wrong username, unsynced rotation, or locked user. | Check credential version/reference and provider role status. |
+| Database/schema not found | Wrong database/schema name or provider resource not finished provisioning. | Compare credentials against provider metadata. |
+| Permission denied | User exists but lacks `CONNECT`/schema/table privileges. | Check grants via provider admin/read-only audit. |
+| Too many connections / pool exhausted | Aggregate pool exceeds quota, connection leaks, or unclosed connections. | Provider session count, Hikari active/idle/pending, and max replicas. |
+| Only some replicas fail | Divergent Secret/env, incomplete rollout, or differing DNS/caches. | Compare Pod revision, Secret version, and redacted runtime config. |
+| App does not see new binding | App not restarted/restaged or Pod still uses old Secret/env. | Check process start time, Deployment revision, and binding metadata. |
 
-## Kiểm tra phía broker bằng operation và binding ledger
+## Checking the Broker Side via Operations and the Binding Ledger
 
-Nếu network và runtime config đúng, quay lại broker để kiểm tra quá trình tạo binding.
+If networking and runtime config are sound, return to the broker to inspect binding creation.
 
-Broker nên lưu các metadata sau:
+The broker should store the following metadata:
 
 ```text
 service_binding
@@ -293,131 +293,131 @@ created_at
 updated_at
 ```
 
-Không lưu password dạng rõ trong binding ledger. `credential_reference` trỏ đến secret store; `credential_version` giúp phát hiện app đang dùng version cũ.
+Do not store plaintext passwords in the binding ledger. `credential_reference` points to the secret store; `credential_version` helps detect apps using an older version.
 
-Kiểm tra:
+Check:
 
-1. Binding ID trong platform có khớp record broker không?
-2. Binding có trỏ đúng instance ID không?
-3. Consumer context/app GUID có đúng ứng dụng không?
-4. Provider role/credential ID có khớp mapping không?
-5. Bind operation đã terminal thành công và kết quả đã persist chưa?
-6. Response credentials có đầy đủ key theo contract service không?
-7. Platform có nhận đúng response và lưu/truyền credentials không?
-8. Credential reference có bị rotation/revoke sau thời điểm bind không?
+1. Does the binding ID in the platform match the broker record?
+2. Does the binding point to the right instance ID?
+3. Do consumer context/app GUID match the right application?
+4. Do the provider role/credential ID match the mapping?
+5. Did the bind operation reach terminal success and persist its result?
+6. Does the `credentials` response contain every key required by the service contract?
+7. Did the platform receive the response properly and store/deliver credentials?
+8. Was the credential reference rotated/revoked after the bind timestamp?
 
-Spring Cloud Open Service Broker cung cấp request/response model và service interface cho binding theo phiên bản thư viện. Phần mapping provider resource, credential store và binding state là trách nhiệm ứng dụng. Không giả định framework tự kiểm tra khả năng kết nối từ application đến provider.
+Spring Cloud Open Service Broker provides the request/response model and binding service interfaces per library version. Mapping provider resources, credential stores, and binding state is the application's responsibility. Do not assume the framework automatically verifies connectivity from applications to providers.
 
-## Khi nào cần unbind và bind lại?
+## When Should You Unbind and Re-Bind?
 
-Rebind có thể hữu ích khi credential bị tạo sai hoặc đã bị thu hồi, nhưng không phải bước đầu tiên cho mọi lỗi kết nối. Trước khi làm, xác định nguyên nhân:
+Rebinding can help when a credential was created incorrectly or revoked, but it is not the first step for every connectivity failure. Identify the root cause first:
 
-- Nếu lỗi DNS/firewall/route, bind lại sẽ trả cùng endpoint và không giải quyết được network.
-- Nếu app chưa nhận Secret/environment mới, rollout app có thể đủ.
-- Nếu provider user thiếu grant, sửa grant hoặc tạo lại binding theo chính sách.
-- Nếu credential bị lộ hoặc không thể xác minh, rotation/rebind có thể cần thiết.
+- For DNS/firewall/route errors, rebinding returns the same endpoint and will not fix networking.
+- If the app has not picked up the new Secret/environment, rolling out the app may suffice.
+- If the provider user lacks grants, fix the grants or recreate the binding per policy.
+- If a credential was exposed or cannot be verified, rotation/rebinding may be necessary.
 
-Quy trình rotation an toàn:
+Safe rotation workflow:
 
-1. Xác nhận provider và broker hỗ trợ rotation hoặc tạo binding mới song song.
-2. Tạo credential mới với quyền tối thiểu và lưu reference/version mới.
-3. Cập nhật platform binding/Secret/environment theo quy trình được hỗ trợ.
-4. Rollout app để tất cả replica dùng credential mới.
-5. Kiểm tra kết nối và lỗi authentication trên toàn bộ replica.
-6. Chỉ sau khi xác nhận consumer đã chuyển, thu hồi credential cũ.
-7. Ghi audit và cập nhật binding ledger.
+1. Confirm both provider and broker support rotation or parallel binding creation.
+2. Create the new credential with least privilege and save the new reference/version.
+3. Update the platform binding/Secret/environment using the supported workflow.
+4. Roll out the app so every replica uses the new credential.
+5. Verify connectivity and check for authentication errors across all replicas.
+6. Only after confirming consumers have switched over, revoke the old credential.
+7. Write an audit log and update the binding ledger.
 
-Không thu hồi credential cũ trước khi app đã chuyển hoàn toàn nếu điều đó gây downtime. Nếu binding mới được tạo bằng binding ID khác, phải theo dõi cả hai binding và cleanup đúng binding cũ bằng unbind.
+Do not revoke the old credential before the app has completely switched over if doing so would cause downtime. If a new binding is created under a new binding ID, track both bindings and clean up the old binding properly via unbind.
 
-## Quy trình chẩn đoán từ ngoài vào trong
+## Outside-In Diagnostic Workflow
 
-Thứ tự dưới đây giúp khoanh vùng mà không thay đổi trạng thái tài nguyên quá sớm:
+The sequence below narrows down the problem without mutating resource state prematurely:
 
-1. **Platform binding:** xác nhận binding đã hoàn tất và đúng instance/consumer.
-2. **Credential delivery:** xác nhận runtime nhận đúng key, endpoint và credential version.
-3. **DNS:** hostname phân giải từ đúng runtime.
-4. **TCP:** kết nối được đến đúng port.
-5. **TLS:** certificate, hostname và trust chain hợp lệ.
-6. **Authentication:** provider chấp nhận đúng binding user/token.
-7. **Authorization:** role có quyền trên database/schema/resource.
-8. **Client config:** driver, URL, SSL mode và connection pool đúng.
-9. **Capacity:** provider quota và tổng connection từ mọi replica không vượt giới hạn.
-10. **Broker consistency:** binding ledger, provider mapping và credential version nhất quán.
+1. **Platform binding:** confirm the binding completed for the right instance and consumer.
+2. **Credential delivery:** confirm the runtime received the right keys, endpoint, and credential version.
+3. **DNS:** hostname resolves from the exact runtime.
+4. **TCP:** connection succeeds to the exact port.
+5. **TLS:** certificate, hostname, and trust chain are valid.
+6. **Authentication:** provider accepts the binding user/token.
+7. **Authorization:** role holds privileges on the database/schema/resource.
+8. **Client config:** driver, URL, SSL mode, and connection pool are right.
+9. **Capacity:** provider quota and total connections across all replicas stay within limits.
+10. **Broker consistency:** binding ledger, provider mapping, and credential version align.
 
-Sau mỗi bước, lưu kết quả và correlation ID. Khi một bước thất bại, xử lý lớp đó rồi lặp lại từ bước phù hợp. Không đổi nhiều cấu hình cùng lúc vì sẽ khó xác định nguyên nhân gốc.
+Record the outcome and correlation ID after each step. When a step fails, fix that layer and re-test from the appropriate step. Do not change multiple settings simultaneously, as doing so obscures the root cause.
 
-## Ví dụ: PostgreSQL bind thành công nhưng ứng dụng báo timeout
+## Example: PostgreSQL Bind Succeeds but Application Reports Timeout
 
-Giả sử Cloud Foundry báo service instance `orders-db` đã được bind với app `orders-api`, nhưng app log có `Connection timed out`.
+Suppose Cloud Foundry reports service instance `orders-db` is bound to app `orders-api`, yet app logs show `Connection timed out`.
 
-1. `cf service orders-db` cho thấy instance đã provision; kiểm tra app binding trong đúng space.
-2. `cf env orders-api` xác nhận `VCAP_SERVICES` có binding tương ứng; không copy credential ra ticket.
-3. Kiểm tra hostname trong binding từ runtime app; DNS phân giải thành IP private dự kiến.
-4. Dùng TCP probe từ app container đến port `5432`; kết nối timeout.
-5. Vì TCP chưa mở, chưa cần rotate password hoặc sửa JDBC URL.
-6. Kiểm tra egress security group/NAT IP và provider firewall allowlist; phát hiện source CIDR của app space chưa được cho phép.
-7. Cập nhật rule hẹp cho đúng source và destination, sau đó kiểm tra TCP lại.
-8. Thực hiện TLS/client connection bằng binding user; xác nhận authentication và database query thành công.
-9. Theo dõi các app instance để bảo đảm mọi replica kết nối được.
+1. `cf service orders-db` shows the instance is provisioned; verify the app binding in the right space.
+2. `cf env orders-api` confirms `VCAP_SERVICES` contains the binding; do not copy credentials into a ticket.
+3. Resolve the hostname from the binding inside the app runtime; DNS resolves to the expected private IP.
+4. Run a TCP probe from the app container to port `5432`; the connection times out.
+5. Because TCP is not open yet, there is no need to rotate passwords or edit the JDBC URL.
+6. Check the egress security group/NAT IP and provider firewall allowlist; discover that the app space's source CIDR is not allowlisted.
+7. Add a narrow rule for the exact source and destination, then re-test TCP.
+8. Test TLS/client connection using the binding user; verify authentication and a database query succeed.
+9. Monitor app instances to confirm every replica connects.
 
-Trong ví dụ này, bind thành công và credentials đúng; lỗi nằm ở network path. Rebind sẽ không sửa được lỗi vì endpoint/credential không thay đổi.
+In this example, the bind succeeded and credentials were valid; the fault lay in the network path. Rebinding would not have fixed the error since endpoint and credentials would remain unchanged.
 
-## Kiểm tra bằng log, metric và trace
+## Inspecting via Logs, Metrics, and Traces
 
-Broker và ứng dụng nên có correlation ID xuyên suốt:
+Broker and application should share end-to-end correlation IDs:
 
 - `instance_id`, `binding_id`, app/consumer reference.
-- OSB request ID hoặc trace ID.
-- Provider request ID và credential version/reference.
-- Timestamp bind, rotation, app restart và lần kết nối đầu tiên.
-- Mã lỗi đã chuẩn hóa: DNS, TCP, TLS, authentication, authorization, quota.
+- OSB request ID or trace ID.
+- Provider request ID and credential version/reference.
+- Timestamps for bind, rotation, app restart, and first connection.
+- Standardized error codes: DNS, TCP, TLS, authentication, authorization, quota.
 
-Metric nên theo dõi:
+Metrics to monitor:
 
-- Số binding create/delete/rotate thành công và thất bại.
-- Thời gian bind operation.
-- Tỷ lệ lỗi kết nối theo provider/plan.
-- DNS/TCP/TLS/auth failure count.
-- Provider active connections và quota usage.
-- Connection pool active/idle/pending, timeout và leak detection.
-- Tuổi credential và số binding đang dùng credential version cũ.
+- Successful and failed binding create/delete/rotate counts.
+- Bind operation duration.
+- Connection error rate by provider/plan.
+- DNS/TCP/TLS/auth failure counts.
+- Provider active connections and quota usage.
+- Connection pool active/idle/pending counts, timeouts, and leak detection.
+- Credential age and number of bindings using older credential versions.
 
-Không đưa `binding_id`, username, hostname tùy biến hoặc tenant ID có cardinality cao vào metric label nếu không cần thiết. Không log credential value hoặc full environment dump. Dùng log/trace có kiểm soát và mask các trường nhạy cảm.
+Do not put `binding_id`, username, arbitrary hostnames, or high-cardinality tenant IDs into metric labels unnecessarily. Do not log credential values or full environment dumps. Use controlled logging/tracing with sensitive fields masked.
 
-## Kiểm thử để ngăn lỗi tái diễn
+## Testing to Prevent Recurrence
 
-Kiểm thử integration nên xác minh cả response bind lẫn khả năng tiêu thụ credentials:
+Integration tests should verify both the bind response and actual credential consumption:
 
-1. Bind trả credentials theo schema đã tài liệu hóa.
-2. Binding ID map đúng với provider role/credential.
-3. Platform chuyển credentials đến app environment hoặc Secret.
-4. App đọc đúng key names và endpoint.
-5. DNS/TCP/TLS test chạy từ network context tương ứng.
-6. Credential có quyền tối thiểu và kết nối thành công.
-7. Rotation cập nhật mọi replica trước khi revoke credential cũ.
-8. Unbind thu hồi đúng credential của binding và không ảnh hưởng binding khác.
-9. Retry bind không tạo user/role trùng.
-10. Secret hoặc environment cũ không bị dùng sau rollout hoàn tất.
+1. Bind returns credentials matching the documented schema.
+2. Binding ID maps accurately to the provider role/credential.
+3. Platform delivers credentials to the app environment or Secret.
+4. App reads the exact key names and endpoint.
+5. DNS/TCP/TLS tests run from the corresponding network context.
+6. Credentials hold least-privilege permissions and connect successfully.
+7. Rotation updates all replicas before revoking the old credential.
+8. Unbind revokes only that binding's credential without affecting other bindings.
+9. Retrying bind does not create duplicate users/roles.
+10. Old Secrets or environment values are no longer used after rollout completes.
 
-Trong test environment, có thể cố ý tạo các lỗi như hostname sai, port đóng, CA không tin cậy, password cũ, grant thiếu và Secret key mismatch để xác nhận log/metric chỉ ra đúng lớp lỗi. Không dùng production credential trong test và không lưu secret vào fixture repository.
+In test environments, intentionally simulate faults such as wrong hostname, closed port, untrusted CA, stale password, missing grants, and Secret key mismatch to confirm logs and metrics pinpoint the right layer. Never use production credentials in tests and never commit secrets into fixture repositories.
 
-## Checklist xử lý sự cố
+## Troubleshooting Checklist
 
-1. Ghi lại instance ID, binding ID, consumer/app ID và thời điểm lỗi.
-2. Xác nhận binding hoàn tất ở platform và broker.
-3. Kiểm tra runtime đã nhận binding mới hay chưa.
-4. So sánh endpoint, port, database và credential version mà không in secret.
-5. Kiểm tra DNS từ đúng workload.
-6. Kiểm tra TCP và route/firewall/network policy.
-7. Kiểm tra TLS CA, certificate, hostname và SSL mode.
-8. Kiểm tra provider user, role, grants và trạng thái credential.
-9. Kiểm tra driver/JDBC URL và connection pool.
-10. Kiểm tra provider connection quota và số replica.
-11. Chỉ rotate/rebind khi nguyên nhân liên quan credential/binding đã được xác nhận.
-12. Rollout app để nạp credentials mới trước khi revoke credentials cũ.
-13. Xác nhận mọi replica kết nối được và ghi audit kết quả.
-14. Giữ secret khỏi log, ticket, terminal capture và chat.
+1. Record instance ID, binding ID, consumer/app ID, and error timestamp.
+2. Confirm binding completed at both platform and broker.
+3. Check whether the runtime received the new binding.
+4. Compare endpoint, port, database, and credential version without printing secrets.
+5. Test DNS from the exact workload.
+6. Check TCP and routes/firewalls/network policies.
+7. Check TLS CA, certificate, hostname, and SSL mode.
+8. Check provider user, role, grants, and credential status.
+9. Check driver/JDBC URL and connection pool settings.
+10. Check provider connection quota and replica count.
+11. Rotate/rebind only after confirming the root cause relates to credentials/bindings.
+12. Roll out the app to load new credentials before revoking old credentials.
+13. Verify all replicas connect and record the audit outcome.
+14. Keep secrets out of logs, tickets, terminal captures, and chat.
 
-## Kết luận
+## Conclusion
 
-Binding được tạo thành công chỉ xác nhận broker đã hoàn tất bước cấp quyền truy cập theo OSB API. Để ứng dụng kết nối được, credentials còn phải được platform chuyển đúng, runtime phải đọc đúng key, network phải phân giải và mở được endpoint, TLS phải hợp lệ, provider phải chấp nhận user và client phải cấu hình đúng. Với Spring Cloud Service Broker, hãy chẩn đoán từ platform binding qua credential delivery, DNS, TCP, TLS, authentication, authorization đến connection pool và provider quota. Chỉ rotate hoặc bind lại khi đã xác định lỗi nằm ở binding/credential; xử lý đúng lớp giúp tránh downtime và không tạo thêm credential hoặc binding không cần thiết.
+A successfully created binding only confirms the broker completed granting access per the OSB API. For an application to connect, credentials must also be delivered properly by the platform, the runtime must read the right keys, the network must resolve and reach the endpoint, TLS must validate, the provider must accept the user, and the client must be configured accurately. With Spring Cloud Service Broker, diagnose from platform binding through credential delivery, DNS, TCP, TLS, authentication, and authorization down to connection pools and provider quotas. Rotate or rebind only after confirming the fault lies in the binding/credential; fixing the right layer avoids downtime and prevents creating unnecessary credentials or bindings.

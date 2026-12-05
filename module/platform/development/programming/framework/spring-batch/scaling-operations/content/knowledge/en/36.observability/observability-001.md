@@ -1,64 +1,64 @@
-# Log theo JobExecution ID
+# Logging by JobExecution ID
 
-## 1. Vì sao log phải gắn với `JobExecution ID`?
+## 1. Why Must Logs Be Tied to `JobExecution ID`?
 
-Một hệ thống Spring Batch có thể chạy hàng chục job đồng thời. Cùng một job cũng có thể chạy nhiều lần: lần đầu thất bại, lần sau được restart, hoặc xử lý lô dữ liệu mới. Khi log chỉ ghi `jobName` hay thông báo “Import started”, người vận hành khó phân biệt dòng log nào thuộc lần thực thi nào.
+A Spring Batch system can run dozens of jobs concurrently. The same job can also run multiple times: the first attempt fails, the next one is restarted, or it processes a new data batch. When logs only record `jobName` or a message like “Import started”, operators struggle to distinguish which log line belongs to which execution.
 
-Trong chương **Observability** của module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu là **liên kết từng dòng log với `JobExecution ID`** để quan sát, chẩn đoán và khôi phục job dữ liệu lớn. Chủ đề này hỗ trợ những kiến trúc multi-threaded step, parallel steps, partitioning và phân tán, nơi log đến từ nhiều luồng hoặc nhiều tiến trình. Nó cũng giúp tìm nút thắt, phát hiện lỗi thread safety, đánh giá retry/restart và điều chỉnh tài nguyên theo tình trạng thực tế.
+In the **Observability** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is to **associate every log line with `JobExecution ID`** to observe, diagnose, and recover large-data jobs. This topic supports multi-threaded step, parallel steps, partitioning, and distributed architectures, where logs come from multiple threads or multiple processes. It also helps locate bottlenecks, detect thread-safety bugs, evaluate retry/restart behavior, and tune resources based on actual runtime conditions.
 
-Ví dụ một job `dailyOrdersImport` gặp deadlock trên worker thứ ba:
+For example, consider a `dailyOrdersImport` job hitting a deadlock on the third worker:
 
 ~~~text
-2026-11-26 09:00:01 INFO  jobExecutionId=2401 stepExecutionId=6801 stepName=ordersWorkerStep:part0 - Đọc 1000 dòng
-2026-11-26 09:00:01 INFO  jobExecutionId=2401 stepExecutionId=6802 stepName=ordersWorkerStep:part1 - Đọc 1000 dòng
-2026-11-26 09:00:02 ERROR jobExecutionId=2401 stepExecutionId=6803 stepName=ordersWorkerStep:part2 - Ghi dữ liệu thất bại: deadlock
-2026-11-26 09:01:20 INFO  jobExecutionId=2402 stepExecutionId=6812 stepName=ordersWorkerStep:part2 - Restart partition lỗi
+2026-11-26 09:00:01 INFO  jobExecutionId=2401 stepExecutionId=6801 stepName=ordersWorkerStep:part0 - Read 1000 rows
+2026-11-26 09:00:01 INFO  jobExecutionId=2401 stepExecutionId=6802 stepName=ordersWorkerStep:part1 - Read 1000 rows
+2026-11-26 09:00:02 ERROR jobExecutionId=2401 stepExecutionId=6803 stepName=ordersWorkerStep:part2 - Data write failed: deadlock
+2026-11-26 09:01:20 INFO  jobExecutionId=2402 stepExecutionId=6812 stepName=ordersWorkerStep:part2 - Restart failed partition
 ~~~
 
-Các ID trên chỉ là ví dụ. `2401` và `2402` là **hai `JobExecution` khác nhau**; nếu `2402` restart lần chạy `2401` thì cả hai thuộc cùng một `JobInstance`. Vì vậy, log hữu ích thường chứa thêm `jobInstanceId` để nối lịch sử nhiều lần restart.
+The IDs above are only examples. `2401` and `2402` are **two different `JobExecution`s**; if `2402` restarts run `2401`, both belong to the same `JobInstance`. Therefore, useful logs often include `jobInstanceId` as well to link the history across multiple restarts.
 
-## 2. Phân biệt các mã định danh để không truy sai
+## 2. Distinguishing Identifiers to Avoid Querying the Wrong Thing
 
-| Trường | Dùng để nhận diện | Thay đổi khi restart? |
+| Field | Used to identify | Changes on restart? |
 |---|---|---|
-| `jobName` | Định nghĩa job, ví dụ `dailyOrdersImport` | Không, nếu giữ nguyên định nghĩa |
-| `jobInstanceId` | Một `JobInstance`: `jobName` và các **identifying JobParameters** | **Không**, nếu restart đúng instance |
-| `jobExecutionId` | Một lần cố gắng chạy `JobInstance` | **Có**, mỗi `JobExecution` mới có ID mới |
-| `stepExecutionId` | Một lần thực thi cụ thể của một step hoặc partition | **Có**, khi tạo `StepExecution` mới |
-| `stepName` | Step hoặc partition, ví dụ `ordersWorkerStep:part2` | Thường giữ nguyên giữa các lần restart |
-| `batchId` / `businessDate` | Lô nghiệp vụ do ứng dụng định nghĩa | Phụ thuộc tham số; không thay thế metadata ID |
-| `traceId` | Một trace phân tán (khi có hệ thống tracing) | Có quy tắc riêng; không mặc nhiên bằng JobExecution ID |
+| `jobName` | Job definition, e.g., `dailyOrdersImport` | No, if the definition stays the same |
+| `jobInstanceId` | A `JobInstance`: `jobName` and **identifying JobParameters** | **No**, if restarting the exact same instance |
+| `jobExecutionId` | One attempt to run a `JobInstance` | **Yes**, each new `JobExecution` gets a new ID |
+| `stepExecutionId` | A specific execution of a step or partition | **Yes**, when a new `StepExecution` is created |
+| `stepName` | Step or partition, e.g., `ordersWorkerStep:part2` | Usually remains the same across restarts |
+| `batchId` / `businessDate` | Business batch defined by the application | Depends on parameters; does not replace metadata IDs |
+| `traceId` | A distributed trace (when a tracing system is present) | Follows its own rules; does not default to JobExecution ID |
 
-Ba câu hỏi vận hành khác nhau dẫn đến ba kiểu tìm kiếm:
+Three different operational questions lead to three search patterns:
 
-- “Lần chạy nào thất bại?” → tra **`jobExecutionId`**.
-- “Các lần restart của cùng lô nằm ở đâu?” → tra **`jobInstanceId`** rồi đối chiếu từng `jobExecutionId`.
-- “Partition nào thất bại trong lần chạy đó?” → lọc thêm **`stepExecutionId`** và **`stepName`**.
+- “Which run failed?” → query **`jobExecutionId`**.
+- “Where are the restarts of the same batch?” → query **`jobInstanceId`** and compare each `jobExecutionId`.
+- “Which partition failed in that run?” → filter further by **`stepExecutionId`** and **`stepName`**.
 
-**Không lấy `JobParameters.run.id` làm `JobExecution ID`.** `run.id` chỉ là một tham số có thể được `RunIdIncrementer` thay đổi để tạo instance mới; nó không đại diện cho ID do JobRepository cấp.
+**Do not use `JobParameters.run.id` as `JobExecution ID`.** `run.id` is merely a parameter that `RunIdIncrementer` may change to create a new instance; it does not represent the ID assigned by JobRepository.
 
-## 3. Cách làm: Structured Logging với SLF4J MDC
+## 3. Approach: Structured Logging with SLF4J MDC
 
-SLF4J **MDC (Mapped Diagnostic Context)** cho phép gắn cặp `key=value` vào ngữ cảnh log trên **luồng hiện tại**. Khi hệ thống dùng Logback, mỗi log event có thể được format với `jobExecutionId`, `jobInstanceId`, `stepExecutionId` và `stepName`.
+SLF4J **MDC (Mapped Diagnostic Context)** allows attaching `key=value` pairs to the logging context on the **current thread**. When the system uses Logback, each log event can be formatted with `jobExecutionId`, `jobInstanceId`, `stepExecutionId`, and `stepName`.
 
 ~~~mermaid
 flowchart LR
-    A["JobRepository cấp JobExecution.id"] --> B["JobExecutionListener"]
+    A["JobRepository assigns JobExecution.id"] --> B["JobExecutionListener"]
     B --> C["MDC: jobExecutionId / jobInstanceId"]
     C --> D["Job / Step logs"]
-    D --> E["Logback console hoặc JSON logs"]
-    E --> F["Log collector / query theo ID"]
+    D --> E["Logback console or JSON logs"]
+    E --> F["Log collector / query by ID"]
     A --> G["BATCH_JOB_EXECUTION"]
     G --> H["BATCH_STEP_EXECUTION"]
-    F --> I["Đối chiếu log với metadata"]
+    F --> I["Correlate logs with metadata"]
     H --> I
 ~~~
 
-MDC hữu ích khi logger tự thêm ID vào mọi dòng trong phạm vi một luồng. Tuy nhiên, **MDC không tự lan truyền an toàn qua thread pool, message queue hay JVM khác**. Vì vậy cần tách cách xử lý cho job thông thường và job thực thi song song.
+MDC is useful because the logger automatically adds the IDs to every line within the scope of a thread. However, **MDC does not automatically propagate safely across thread pools, message queues, or other JVMs**. Therefore, you need separate handling for regular jobs and parallel-executing jobs.
 
-### 3.1. Cấu hình Logback hiển thị ID
+### 3.1. Configuring Logback to Display IDs
 
-Với ứng dụng Spring Boot dùng Logback, có thể đặt trong `src/main/resources/logback-spring.xml`:
+For a Spring Boot application using Logback, you can place this in `src/main/resources/logback-spring.xml`:
 
 ~~~xml
 <configuration>
@@ -74,13 +74,13 @@ Với ứng dụng Spring Boot dùng Logback, có thể đặt trong `src/main/r
 </configuration>
 ~~~
 
-`%X{jobExecutionId:-na}` lấy giá trị MDC theo khóa, dùng `na` khi không có context. Log bên ngoài vòng đời Batch (ví dụ log khởi động ứng dụng) có thể không có `jobExecutionId`; điều này là bình thường.
+`%X{jobExecutionId:-na}` retrieves the MDC value by key, using `na` when no context is set. Logs outside the Batch lifecycle (such as application startup logs) may not have `jobExecutionId`; this is normal.
 
-Trong production, nên dùng **log có cấu trúc dạng JSON** với những trường ID riêng để hệ thống tập trung log lọc chính xác bằng trường, thay vì chỉ tìm chuỗi tự do. Có thể cấu hình JSON encoder theo thư viện logging ứng dụng sử dụng; không nên phụ thuộc tuyệt đối vào một pattern console.
+In production, you should use **JSON structured logging** with dedicated ID fields so the centralized logging system can filter accurately by field rather than relying only on free-text search. You can configure a JSON encoder according to the logging library the application uses; do not depend strictly on a single console pattern.
 
-### 3.2. Gắn `JobExecution ID` bằng listener
+### 3.2. Attaching `JobExecution ID` via Listeners
 
-Đoạn Java dưới đây minh họa **Spring Batch 5.x / Java 17**, với `JobRepository` và `PlatformTransactionManager` được cấu hình sẵn. Listener của job thiết lập MDC ngay sau khi JobRepository đã tạo execution; listener của step bổ sung các ID riêng cho step.
+The Java snippet below illustrates **Spring Batch 5.x / Java 17**, with `JobRepository` and `PlatformTransactionManager` already configured. The job listener sets MDC right after JobRepository creates the execution; the step listener adds step-specific IDs.
 
 ~~~java
 import java.util.Map;
@@ -128,7 +128,7 @@ public class BatchLogCorrelationConfiguration {
         return new StepBuilder("demoImportStep", jobRepository)
                 .tasklet((contribution, chunkContext) -> {
                     LoggerFactory.getLogger("batch.orders")
-                            .info("Đang xử lý lô đơn hàng");
+                            .info("Processing order batch");
                     return RepeatStatus.FINISHED;
                 }, transactionManager)
                 .listener(stepLogMdcListener)
@@ -168,14 +168,14 @@ public class BatchLogCorrelationConfiguration {
             MDC.put("jobInstanceId",
                     String.valueOf(execution.getJobInstance().getId()));
 
-            log.info("Job bắt đầu: jobName={}",
+            log.info("Job started: jobName={}",
                     execution.getJobInstance().getJobName());
         }
 
         @Override
         public void afterJob(JobExecution execution) {
             try {
-                log.info("Job kết thúc: status={} exitCode={}",
+                log.info("Job finished: status={} exitCode={}",
                         execution.getStatus(),
                         execution.getExitStatus().getExitCode());
             } finally {
@@ -206,14 +206,14 @@ public class BatchLogCorrelationConfiguration {
                     String.valueOf(execution.getId()));
             MDC.put("stepName", execution.getStepName());
 
-            log.info("Step bắt đầu");
+            log.info("Step started");
         }
 
         @Override
         public ExitStatus afterStep(StepExecution execution) {
             try {
                 log.info(
-                        "Step kết thúc: status={} readCount={} writeCount={} " +
+                        "Step finished: status={} readCount={} writeCount={} " +
                         "readSkipCount={} processSkipCount={} writeSkipCount={} " +
                         "rollbackCount={}",
                         execution.getStatus(),
@@ -228,26 +228,26 @@ public class BatchLogCorrelationConfiguration {
                 previousContext.remove();
             }
 
-            // null: giữ nguyên ExitStatus hiện có của step.
+            // null: preserve the step's existing ExitStatus.
             return null;
         }
     }
 }
 ~~~
 
-**Vì sao thiết kế theo cách này?**
+**Why design it this way?**
 
-1. `beforeJob` lấy ID **thật** từ `JobExecution`, không tự tạo UUID và không nhầm với `JobParameters`.
-2. `beforeStep` lấy ID từ `StepExecution.getJobExecution()`, nhờ đó step chạy trên một luồng khác vẫn có thể tái lập ngữ cảnh logging **khi listener được gọi trên luồng thực thi step**.
-3. `afterJob` / `afterStep` ghi trạng thái và bộ đếm tổng kết trước khi gỡ MDC.
-4. `ThreadLocal` giữ bản sao MDC đã có trước listener; `restoreMdc` phục hồi ngữ cảnh thay vì xóa nhầm các khóa logging của hệ thống.
-5. Với listener hoạt động trên luồng thực thi thông thường của Spring Batch, `before...` và `after...` tạo cặp mở/đóng hợp lý. Nếu ứng dụng tự chuyển việc thực thi sang luồng khác ở giữa, phải quản lý context tại ranh giới luồng; không được mặc nhiên dựa vào ThreadLocal.
+1. `beforeJob` gets the **real** ID from `JobExecution`, does not generate a custom UUID, and does not confuse it with `JobParameters`.
+2. `beforeStep` gets IDs from `StepExecution.getJobExecution()`, so a step running on a different thread can still rebuild the logging context **when the listener is invoked on the step execution thread**.
+3. `afterJob` / `afterStep` logs the status and summary counters before clearing MDC.
+4. `ThreadLocal` holds a copy of the MDC that existed before the listener; `restoreMdc` restores the previous context instead of accidentally wiping out system logging keys.
+5. For listeners running on Spring Batch's normal execution thread, `before...` and `after...` form a clean open/close pair. If the application switches execution to another thread in the middle, you must manage context at the thread boundary; do not blindly rely on ThreadLocal.
 
-Đây là ví dụ về **Tasklet step chạy đồng bộ**. Đối với chunk step, cách gắn listener tương tự, còn `readCount` / `writeCount` phản ánh khối lượng xử lý thực tế.
+This is an example of a **synchronous Tasklet step**. For a chunk step, attaching the listener works the same way, while `readCount` / `writeCount` reflect the actual processed volume.
 
-### 3.3. Gắn listener vào step chunk đang có
+### 3.3. Attaching the Listener to an Existing Chunk Step
 
-Nếu ứng dụng đã có reader, processor và writer, chỉ cần bổ sung listener:
+If the application already has a reader, processor, and writer, simply add the listener:
 
 ~~~java
 return new StepBuilder("ordersStep", jobRepository)
@@ -259,21 +259,21 @@ return new StepBuilder("ordersStep", jobRepository)
         .build();
 ~~~
 
-`Order`, `reader`, `processor` và `writer` là các thành phần nghiệp vụ đang tồn tại; không cần đổi cơ chế đọc/ghi để bổ sung log correlation.
+`Order`, `reader`, `processor`, and `writer` are existing business components; there is no need to change the read/write mechanism to add log correlation.
 
-## 4. MDC và xử lý song song: chỗ dễ mất `jobExecutionId` nhất
+## 4. MDC and Parallel Processing: Where `jobExecutionId` Is Most Easily Lost
 
-### 4.1. Thread pool không tự kế thừa MDC
+### 4.1. Thread Pools Do Not Automatically Inherit MDC
 
-MDC phổ biến trong SLF4J/Logback sử dụng **ThreadLocal**. Nếu job chạy trên `batch-thread-1` rồi gửi task sang `batch-thread-2`, task mới có thể ghi:
+The standard MDC in SLF4J/Logback uses **ThreadLocal**. If a job runs on `batch-thread-1` and dispatches a task to `batch-thread-2`, the new task may log:
 
 ~~~text
-jobExecutionId=na stepExecutionId=na ... Đã ghi 500 bản ghi
+jobExecutionId=na stepExecutionId=na ... Wrote 500 records
 ~~~
 
-Nguyên nhân không nhất thiết là JobRepository thiếu metadata. Ngữ cảnh logging của luồng cha **không được tự động chuyển sang worker**. Khi thread pool tái sử dụng luồng, MDC cũ còn sót lại cũng có thể khiến log của job A bị gán nhầm cho job B.
+The root cause is not necessarily missing metadata in JobRepository. The parent thread's logging context **is not automatically transferred to workers**. When a thread pool reuses threads, leftover MDC from a previous run can also cause job A's logs to be misattributed to job B.
 
-Với `ThreadPoolTaskExecutor` của Spring, có thể dùng `TaskDecorator` để chụp MDC ngay lúc submit task, truyền vào luồng nhận, rồi **phục hồi** context trước đó trong `finally`:
+With Spring's `ThreadPoolTaskExecutor`, you can use a `TaskDecorator` to capture MDC at task submission time, apply it on the receiving thread, and **restore** the previous context in `finally`:
 
 ~~~java
 import java.util.Map;
@@ -323,21 +323,21 @@ public class BatchExecutorConfiguration {
 }
 ~~~
 
-Executor có thể được đưa vào `.taskExecutor(batchTaskExecutor)` của manager partition step hoặc cấu hình song song phù hợp với kiểu step. Với Spring quản lý bean, vòng đời khởi tạo và đóng pool do container đảm nhiệm.
+The executor can be passed to `.taskExecutor(batchTaskExecutor)` on a manager partition step or the appropriate parallel configuration for the step type. With Spring managing the bean, pool initialization and shutdown lifecycles are handled by the container.
 
-**Giới hạn quan trọng:** `TaskDecorator` chỉ sao chép **ngữ cảnh có tại thời điểm task được submit**. Nếu task được gửi từ một luồng vốn không có ID, bản sao vẫn trống. Khi step thực thi thực sự bắt đầu, `StepExecutionListener` nên gắn lại `jobExecutionId` và `stepExecutionId` từ metadata chính xác; đây là nguồn đáng tin hơn so với MDC được thừa kế.
+**Important limitation:** `TaskDecorator` only copies **the context present at the moment the task is submitted**. If a task is submitted from a thread that does not have the IDs, the copy remains empty. When actual step execution starts, `StepExecutionListener` should re-attach `jobExecutionId` and `stepExecutionId` from the authoritative metadata; this is a more reliable source than inherited MDC.
 
-### 4.2. Multi-threaded step
+### 4.2. Multi-threaded Step
 
-Trong multi-threaded step, `StepExecutionListener.beforeStep` thường chạy ở luồng điều phối step, còn xử lý chunk diễn ra trên các luồng worker. Listener gắn MDC ở luồng điều phối **không đủ** để bảo đảm mọi log bên trong `ItemReader`, `ItemProcessor` hay `ItemWriter` có ID.
+In a multi-threaded step, `StepExecutionListener.beforeStep` usually runs on the step coordinator thread, while chunk processing happens on worker threads. A listener setting MDC on the coordinator thread **is not enough** to guarantee that every log inside `ItemReader`, `ItemProcessor`, or `ItemWriter` carries the IDs.
 
-Khi dùng task executor cho chunk step, cần cơ chế truyền context như ở trên, hoặc một cơ chế gắn lại ID ở ranh giới công việc có bảo đảm truy cập đúng `StepExecution`. Không dùng biến `static` mutable để lưu “currentExecutionId”: hai job chạy cùng lúc sẽ ghi đè ID của nhau.
+When using a task executor for a chunk step, you need context propagation as shown above, or a mechanism to re-attach IDs at the work boundary with guaranteed access to the right `StepExecution`. Never use a mutable `static` variable to store “currentExecutionId”: two jobs running concurrently will overwrite each other's IDs.
 
-Nếu ứng dụng chạy nhiều step song song hoặc có `@Async`, mọi executor liên quan đến logging đều cần đánh giá khả năng truyền và dọn ngữ cảnh. Không giả định một `TaskDecorator` ở một bean sẽ tự áp dụng cho các executor khác.
+If the application runs multiple steps in parallel or uses `@Async`, every executor involved in logging must be evaluated for context propagation and cleanup. Do not assume that a `TaskDecorator` on one bean automatically applies to other executors.
 
-### 4.3. Partitioning cục bộ
+### 4.3. Local Partitioning
 
-Với `PartitionStep`, manager khởi tạo nhiều worker `StepExecution`. Chẳng hạn:
+With `PartitionStep`, the manager creates multiple worker `StepExecution`s. For example:
 
 ~~~text
 jobExecutionId=2401 stepExecutionId=6801 stepName=ordersWorkerStep:part0
@@ -345,15 +345,15 @@ jobExecutionId=2401 stepExecutionId=6802 stepName=ordersWorkerStep:part1
 jobExecutionId=2401 stepExecutionId=6803 stepName=ordersWorkerStep:part2
 ~~~
 
-Mỗi worker có `stepExecutionId` riêng nhưng cùng `jobExecutionId` của lần chạy. Gắn listener vào **worker step** là cách đơn giản để có log ngay ở nơi xử lý. Nếu chỉ gắn listener vào manager step, log trong worker sẽ thiếu ngữ cảnh riêng của partition.
+Each worker has its own `stepExecutionId` but shares the run's `jobExecutionId`. Attaching the listener to the **worker step** is a simple way to have logs right where processing occurs. If you only attach the listener to the manager step, worker logs will lack partition-specific context.
 
-Để chẩn đoán lệch tải (*data skew*), có thể log thêm các giới hạn đã gán cho partition như `minId/maxId` hoặc `dateRange` tại đầu step. Tránh ghi toàn bộ `ExecutionContext` vào log vì nó có thể chứa thông tin nhạy cảm hoặc dữ liệu dài.
+To diagnose data skew, you can also log the bounds assigned to the partition such as `minId/maxId` or `dateRange` at the start of the step. Avoid dumping the entire `ExecutionContext` into logs because it may contain sensitive information or lengthy data.
 
-### 4.4. Remote partitioning và remote chunking
+### 4.4. Remote Partitioning and Remote Chunking
 
-Khi worker ở JVM hoặc host khác, MDC trên manager **không thể tự truyền qua mạng**. Cách làm thích hợp là đưa **correlation metadata** vào message header/payload đã định nghĩa, hoặc sử dụng `StepExecution` mà remote worker nhận được để lấy `JobExecution ID` rồi gắn MDC **tại phía nhận**.
+When workers run on a different JVM or host, MDC on the manager **cannot automatically travel over the network**. The right approach is to put **correlation metadata** in a defined message header/payload, or use the `StepExecution` received by the remote worker to extract `JobExecution ID` and attach MDC **on the receiving side**.
 
-Một thông điệp có thể mang:
+A message might carry:
 
 ~~~json
 {
@@ -364,31 +364,31 @@ Một thông điệp có thể mang:
 }
 ~~~
 
-Đây là **hình dạng ví dụ của metadata ứng dụng**, không phải định dạng wire protocol mặc định của Spring Batch. Không tin tưởng mù quáng các ID nhận từ client bên ngoài; worker phải đối chiếu với metadata công việc hợp lệ. Sau khi xử lý message, xóa hoặc phục hồi MDC trong `finally` để tránh rò ngữ cảnh sang message tiếp theo.
+This is an **example shape of application metadata**, not a default Spring Batch wire protocol format. Do not blindly trust IDs received from external clients; workers must cross-check against valid job metadata. After processing a message, clear or restore MDC in `finally` to avoid leaking context into the next message.
 
-Trong remote chunking, worker có thể xử lý request chunk không mang trực tiếp đầy đủ `StepExecution` của manager; khi đó cần giao ước message rõ ràng cho correlation ID và log ở cả nơi gửi lẫn nơi nhận. Message bị giao lại có thể xuất hiện nhiều lần, vì thế nên ghi cả message ID/attempt khi phân tích lỗi.
+In remote chunking, a worker may process chunk requests that do not directly carry the manager's full `StepExecution`; in that case, establish a clear message contract for the correlation ID and log on both the sending and receiving sides. Redelivered messages may appear multiple times, so log the message ID/attempt as well when analyzing failures.
 
-## 5. Log tại những điểm nào là đủ để điều tra?
+## 5. Which Logging Points Are Enough for Investigation?
 
-Không nên log một dòng cho mỗi item khi xử lý hàng triệu bản ghi: chi phí I/O và dung lượng log có thể trở thành nút thắt. Nên đặt log ở những điểm phản ánh **trạng thái chuyển tiếp** và **khối lượng đã hoàn thành**.
+Do not log a line for every single item when processing millions of records: I/O overhead and log volume can become a bottleneck. Place logs at points reflecting **state transitions** and **completed volume**.
 
-| Điểm ghi log | Nội dung gợi ý | Mức log |
+| Logging point | Suggested content | Log level |
 |---|---|---|
-| Job bắt đầu | `jobExecutionId`, `jobInstanceId`, `jobName`, batch ID đã được kiểm soát | `INFO` |
-| Step/partition bắt đầu | `stepExecutionId`, `stepName`, dải dữ liệu, cấu hình chunk/concurrency | `INFO` |
-| Tiến độ định kỳ | `readCount`, `writeCount`, records/giây, số partition còn chạy | `INFO` với tần suất thấp |
-| Retry tạm thời | Loại exception, số lần thử, step/partition, thao tác lỗi | `WARN` |
-| Lỗi khiến step/job dừng | Exception stack trace, trạng thái, ID tương quan | `ERROR` |
-| Step/job kết thúc | `BatchStatus`, `ExitStatus`, read/write/skip/rollback, duration | `INFO` hoặc `ERROR` theo kết quả |
-| Tài nguyên bất thường | DB pool chờ kết nối, queue backlog, worker treo lâu | Metrics/alert và `WARN` khi vượt ngưỡng |
+| Job started | `jobExecutionId`, `jobInstanceId`, `jobName`, controlled batch ID | `INFO` |
+| Step/partition started | `stepExecutionId`, `stepName`, data range, chunk/concurrency config | `INFO` |
+| Periodic progress | `readCount`, `writeCount`, records/sec, remaining active partitions | `INFO` at low frequency |
+| Transient retry | Exception type, attempt count, step/partition, failed operation | `WARN` |
+| Failure stopping step/job | Exception stack trace, status, correlation IDs | `ERROR` |
+| Step/job finished | `BatchStatus`, `ExitStatus`, read/write/skip/rollback, duration | `INFO` or `ERROR` based on outcome |
+| Abnormal resource pressure | DB pool connection waits, queue backlog, long-hung worker | Metrics/alerts and `WARN` when exceeding threshold |
 
-**Không log toàn bộ dữ liệu nghiệp vụ** để tạo correlation. Tránh mật khẩu, token, thông tin cá nhân, dữ liệu thanh toán và nội dung `ExecutionContext` chưa được lọc. Có thể sử dụng mã lô hoặc mã bản ghi đã được phép ghi log, nhưng ID của metadata Batch thường là đủ để tìm đúng execution.
+**Do not log full business payloads** just to establish correlation. Avoid passwords, tokens, personal information, payment data, and unfiltered `ExecutionContext` contents. You may include an approved batch code or record ID, though Batch metadata IDs are usually sufficient to locate the exact execution.
 
-### 5.1. Đếm tiến độ nhưng tránh spam log
+### 5.1. Counting Progress Without Spamming Logs
 
-Với chunk-oriented step, có thể dùng `ChunkListener` hoặc `StepExecutionListener` để ghi tiến độ theo chu kỳ thời gian hoặc sau một số chunk lớn; nhớ rằng chunk có thể rollback và retry, vì thế đếm “đã xử lý” trong một callback chưa chắc bằng số item **đã commit**.
+For chunk-oriented steps, you can use `ChunkListener` or `StepExecutionListener` to log progress on a time interval or every N large chunks; keep in mind that chunks can roll back and retry, so “processed” counts inside a callback do not necessarily equal **committed** items.
 
-Ví dụ định hướng:
+Illustrative example:
 
 ~~~text
 INFO jobExecutionId=2401 stepExecutionId=6802 stepName=ordersWorkerStep:part1
@@ -396,23 +396,23 @@ INFO jobExecutionId=2401 stepExecutionId=6802 stepName=ordersWorkerStep:part1
      throughputItemsPerSec=833.2
 ~~~
 
-Các trường `committedReadCount` và `throughputItemsPerSec` ở đây **là trường log do ứng dụng định nghĩa**, không phải tên metric tích hợp mặc định. Cần lấy counter phù hợp ở thời điểm checkpoint và xác định mẫu số elapsed time trước khi tính tốc độ; nếu có filter/skip, `readCount` và `writeCount` không bắt buộc bằng nhau.
+The fields `committedReadCount` and `throughputItemsPerSec` here **are application-defined log fields**, not built-in default metric names. Capture the appropriate counters at checkpoint time and clarify the elapsed time denominator before calculating throughput; if filtering/skipping occurs, `readCount` and `writeCount` do not have to be equal.
 
-### 5.2. Phân biệt log, metrics và traces
+### 5.2. Distinguishing Logs, Metrics, and Traces
 
-Ba tín hiệu có vai trò khác nhau:
+The three signals serve different roles:
 
-- **Logs** trả lời “Execution ID này đã làm gì, thất bại ở đâu?” bằng các bản ghi chi tiết có `jobExecutionId`.
-- **Metrics** trả lời “Tỷ lệ lỗi, duration, throughput, backlog và áp lực tài nguyên thay đổi thế nào?” thông qua số đo tổng hợp. Có thể tích hợp Micrometer/Actuator khi có dependency và cấu hình tương ứng.
-- **Traces** trả lời “Thời gian phân bổ qua bước và các lời gọi phụ thuộc như thế nào?” khi ứng dụng có quan sát/tracing phân tán và truyền ngữ cảnh đúng cách.
+- **Logs** answer “What did this Execution ID do, and where did it fail?” via detailed records carrying `jobExecutionId`.
+- **Metrics** answer “How are error rates, duration, throughput, backlog, and resource pressure changing?” via aggregated measurements. You can integrate Micrometer/Actuator when the corresponding dependencies and configuration are in place.
+- **Traces** answer “How is time distributed across steps and downstream calls?” when the application has distributed tracing and propagates context properly.
 
-**Không dùng `jobExecutionId`, `stepExecutionId` hoặc mã bản ghi làm label/tag của Prometheus metric.** Những ID tăng liên tục tạo số lượng time series lớn (*high cardinality*) và gây chi phí bộ nhớ/lưu trữ đáng kể. Đặt ID ở **log field** và liên kết với trace/span khi cấu hình tracing cho phép; metrics nên dùng các label có giá trị giới hạn như `jobName`, `stepName` (cân nhắc partition suffix), trạng thái và môi trường.
+**Do not use `jobExecutionId`, `stepExecutionId`, or record IDs as Prometheus metric labels/tags.** Monotonically increasing IDs create a massive number of time series (*high cardinality*) and incur significant memory/storage costs. Put IDs in **log fields** and link them to traces/spans when tracing configuration permits; metrics should use bounded-value labels such as `jobName`, `stepName` (considering partition suffixes), status, and environment.
 
-## 6. Từ `jobExecutionId` tìm lại JobRepository
+## 6. Looking Up JobRepository from `jobExecutionId`
 
-JobRepository lưu trạng thái thực thi của Spring Batch. Khi người vận hành nhận alert với `jobExecutionId=2401`, có thể truy metadata bằng `JobExplorer` hoặc SQL read-only.
+JobRepository stores Spring Batch execution state. When an operator receives an alert with `jobExecutionId=2401`, they can query metadata using `JobExplorer` or read-only SQL.
 
-Ví dụ SQL minh họa với các bảng metadata chuẩn:
+Illustrative SQL example against the standard metadata tables:
 
 ~~~sql
 SELECT je.JOB_EXECUTION_ID,
@@ -443,9 +443,9 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ~~~
 
-Chỉ cần quyền **đọc** bảng metadata để điều tra. Không sửa trạng thái trực tiếp trong database nhằm “làm job restart được” khi chưa xác nhận tiến trình còn chạy hay không. Tên bảng và khả năng lưu history có thể khác nếu ứng dụng tùy biến JobRepository/schema.
+Only **read** access to the metadata tables is needed for investigation. Do not directly edit status in the database to “make the job restartable” without first confirming whether the process is still running. Table names and history retention may differ if the application customizes JobRepository/schema.
 
-Đoạn code truy bằng API:
+API lookup snippet:
 
 ~~~java
 import org.springframework.batch.core.JobExecution;
@@ -454,7 +454,7 @@ import org.springframework.batch.core.explore.JobExplorer;
 JobExecution execution = jobExplorer.getJobExecution(jobExecutionId);
 if (execution == null) {
     throw new IllegalArgumentException(
-            "Không tìm thấy JobExecution ID=" + jobExecutionId);
+            "JobExecution not found ID=" + jobExecutionId);
 }
 
 System.out.println("instanceId=" +
@@ -465,20 +465,20 @@ execution.getStepExecutions().forEach(step ->
                 step.getStatus()));
 ~~~
 
-`jobExplorer` là bean `JobExplorer` đã được cấu hình hoặc inject; `jobExecutionId` là `long`/`Long` người vận hành cần truy vết. Với job lớn, không cần đọc mọi dòng log rồi mới biết job nào lỗi: dùng metadata để xác định step/partition, sau đó truy log theo các ID tương ứng.
+`jobExplorer` is a configured or injected `JobExplorer` bean; `jobExecutionId` is the `long`/`Long` the operator needs to trace. With large jobs, you do not need to read every log line just to find out which job failed: use metadata to pinpoint the step/partition, then query logs by the corresponding IDs.
 
-## 7. Tìm log trong một sự cố thực tế
+## 7. Finding Logs During a Real Incident
 
-Giả sử dashboard cho thấy `dailyOrdersImport` thất bại lúc 02:15. Alert cung cấp `jobExecutionId=2401`.
+Suppose the dashboard shows `dailyOrdersImport` failed at 02:15. The alert provides `jobExecutionId=2401`.
 
-1. **Tìm execution:** truy `BATCH_JOB_EXECUTION` hoặc `JobExplorer` để xác nhận `STATUS=FAILED`, `JOB_INSTANCE_ID=1003` và `jobName` chính xác.
-2. **Tìm step lỗi:** truy `BATCH_STEP_EXECUTION` theo `JOB_EXECUTION_ID=2401`, xem step `ordersWorkerStep:part2` có `ROLLBACK_COUNT`/`WRITE_SKIP_COUNT` bất thường.
-3. **Lọc log theo ID:** truy `jobExecutionId=2401` và `stepExecutionId=6803`, ưu tiên thời điểm bắt đầu lỗi, exception đầu tiên và log retry, thay vì chỉ đọc stack trace cuối.
-4. **Đối chiếu tài nguyên:** xem DB deadlock/lock wait, pool connection wait, thread pool queue và thời gian transaction quanh cùng thời điểm để xác định nút thắt.
-5. **Khắc phục và restart:** sau khi xác nhận nguyên nhân và tính nhất quán dữ liệu, restart đúng `JobInstance`. Execution mới có ID mới, ví dụ `2402`, nhưng vẫn có `jobInstanceId=1003`.
-6. **Đối soát sau restart:** truy cả hai execution theo `jobInstanceId=1003` để biết partition nào được chạy lại và theo dõi read/write/skip cho đến khi hoàn tất.
+1. **Find the execution:** query `BATCH_JOB_EXECUTION` or `JobExplorer` to confirm `STATUS=FAILED`, `JOB_INSTANCE_ID=1003`, and the exact `jobName`.
+2. **Find the failing step:** query `BATCH_STEP_EXECUTION` by `JOB_EXECUTION_ID=2401`, checking whether `ordersWorkerStep:part2` has abnormal `ROLLBACK_COUNT`/`WRITE_SKIP_COUNT`.
+3. **Filter logs by ID:** query `jobExecutionId=2401` and `stepExecutionId=6803`, prioritizing the timestamp when errors began, the first exception, and retry logs rather than only reading the final stack trace.
+4. **Cross-check resources:** examine DB deadlocks/lock waits, pool connection waits, thread pool queues, and transaction durations around the same timestamp to identify the bottleneck.
+5. **Remediate and restart:** after confirming the root cause and data consistency, restart the exact `JobInstance`. The new execution gets a new ID, e.g., `2402`, while keeping `jobInstanceId=1003`.
+6. **Reconcile after restart:** query both executions by `jobInstanceId=1003` to see which partitions were re-executed and monitor read/write/skip counts until completion.
 
-Ví dụ ý tưởng truy vấn trong hệ thống log có cấu trúc (cú pháp cụ thể phụ thuộc Loki, Elasticsearch, OpenSearch, Splunk...):
+Illustrative query ideas in a structured logging system (exact syntax depends on Loki, Elasticsearch, OpenSearch, Splunk, etc.):
 
 ~~~text
 jobExecutionId = "2401"
@@ -486,32 +486,32 @@ jobExecutionId = "2401" AND stepExecutionId = "6803"
 jobInstanceId = "1003" AND level IN ("ERROR", "WARN")
 ~~~
 
-Những dòng trên là **biểu thức lọc minh họa**, không phải cú pháp truy vấn chung chạy được ở mọi backend. Nếu ứng dụng dùng console pattern, log tập trung phải có pipeline parser để tách các trường trước khi lọc chính xác.
+The lines above are **illustrative filter expressions**, not a universal query syntax guaranteed to run on every backend. If the application uses a console pattern, the centralized log pipeline must have a parser to extract fields before accurate filtering is possible.
 
-## 8. Trường hợp dễ sai và cách kiểm chứng
+## 8. Common Pitfalls and How to Verify
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra / khắc phục |
+| Symptom | Common cause | Check / fix |
 |---|---|---|
-| `jobExecutionId=na` ở tasklet/chunk | MDC chưa được gắn hoặc task chạy sang luồng khác | Kiểm tra `beforeJob/beforeStep`, executor và `TaskDecorator` |
-| Log của job B mang ID job A | Thread pool tái sử dụng luồng còn MDC cũ | Phục hồi/dọn MDC bằng `finally` tại mọi ranh giới task |
-| Chỉ log manager, không có ID worker | Listener chỉ gắn ở manager step | Gắn `StepExecutionListener` trên worker step |
-| Restart vẫn hiện ID của lần chạy cũ | Hardcode `jobExecutionId` hoặc cache trong singleton | Lấy ID mới từ `JobExecution` của lần chạy hiện tại |
-| Trộn log hai partition | Chỉ lọc theo `jobExecutionId` | Lọc thêm `stepExecutionId` hoặc `stepName` |
-| Remote worker thiếu correlation | Header/message không chứa ID hoặc receiver không gắn MDC | Thiết kế metadata truyền ID và khôi phục MDC phía nhận |
-| Log quá nhiều làm giảm throughput | Log INFO từng item và chứa payload lớn | Log định kỳ theo chunk/thời gian; đo I/O log |
-| Dashboard metrics phình to | Gắn execution ID làm label/tags | Chuyển execution ID sang log; metrics dùng tag có cardinality thấp |
-| Log cho thấy `COMPLETED` nhưng dữ liệu thiếu | Job có skip/filter, thống kê không được đối soát | Kiểm tra `read/write/skip` và kết quả nghiệp vụ |
+| `jobExecutionId=na` in tasklet/chunk | MDC not set yet or task switched to another thread | Check `beforeJob/beforeStep`, executor, and `TaskDecorator` |
+| Job B's logs carry Job A's ID | Thread pool reuses a thread with stale MDC | Restore/clear MDC in `finally` at every task boundary |
+| Only manager logs appear, no worker IDs | Listener only attached to the manager step | Attach `StepExecutionListener` on the worker step |
+| Restart still shows old run's ID | Hardcoded `jobExecutionId` or cached in a singleton | Retrieve the new ID from the current run's `JobExecution` |
+| Logs from two partitions mixed together | Filtered only by `jobExecutionId` | Filter additionally by `stepExecutionId` or `stepName` |
+| Remote worker lacks correlation | Header/message omits ID or receiver does not set MDC | Design ID-carrying metadata and restore MDC on the receiving side |
+| Too many logs degrade throughput | `INFO` logging per item with large payloads | Log periodically by chunk/time; measure logging I/O |
+| Metrics dashboard blows up | Execution IDs attached as labels/tags | Move execution IDs to logs; use low-cardinality tags for metrics |
+| Logs show `COMPLETED` but data is missing | Job had skips/filters and counts were not reconciled | Check `read/write/skip` counts and business outputs |
 
-### Checklist kiểm thử
+### Testing Checklist
 
-1. Chạy một job đồng bộ và xác nhận log trong `beforeJob`, tasklet/chunk và `afterJob` cùng có một `jobExecutionId`.
-2. Chạy **hai `JobInstance` đồng thời**: xác nhận hai giá trị ID khác nhau, không có dòng log bị gắn nhầm qua thread pool.
-3. Dùng partitioning 4 worker: xác nhận tất cả worker có cùng `jobExecutionId` nhưng `stepExecutionId` và `stepName` khác nhau.
-4. Cố ý làm một partition thất bại rồi restart: xác nhận `jobInstanceId` giữ nguyên, `jobExecutionId` đổi và log phân biệt chính xác hai lần thực thi.
-5. Thử task bị lỗi sớm (exception trong worker) rồi cho thread pool tái sử dụng luồng: xác nhận `finally` xóa/phục hồi context và không để lọt ID cũ.
-6. Kiểm tra tìm kiếm log tập trung theo execution ID và đối chiếu `BATCH_STEP_EXECUTION`; kiểm tra bản ghi bị skip/filter và kết quả cuối cùng.
-7. Kiểm tra log không chứa dữ liệu nhạy cảm, đồng thời đo overhead ghi log khi tăng worker lên 2, 4, 8 để bảo đảm logging không thành nút thắt mới.
+1. Run a synchronous job and confirm logs in `beforeJob`, tasklet/chunk, and `afterJob` share the same `jobExecutionId`.
+2. Run **two `JobInstance`s concurrently**: confirm two distinct ID values and verify no log line is misattributed across the thread pool.
+3. Use partitioning with 4 workers: confirm all workers share the same `jobExecutionId` while having distinct `stepExecutionId` and `stepName` values.
+4. Intentionally fail one partition and then restart: confirm `jobInstanceId` stays the same, `jobExecutionId` changes, and logs accurately distinguish the two executions.
+5. Test an early-failing task (exception in worker) and let the thread pool reuse that thread: confirm `finally` clears/restores context and leaks no old IDs.
+6. Test centralized log search by execution ID and cross-check `BATCH_STEP_EXECUTION`; verify skipped/filtered records and final outputs.
+7. Verify logs contain no sensitive data, and measure logging overhead as workers scale to 2, 4, and 8 to ensure logging does not become a new bottleneck.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Để log theo **`JobExecution ID`** trong Spring Batch, lấy ID được cấp bởi **JobRepository**, gắn vào **MDC** thông qua `JobExecutionListener` và `StepExecutionListener`, cấu hình Logback/structured logging để xuất trường đó trên mỗi log event. Khi có multi-threaded step, parallel steps hoặc partitioning, cần quản lý **truyền và dọn MDC tại ranh giới luồng**; remote worker phải nhận correlation metadata ở phía nhận. Sử dụng `jobInstanceId` để nối các lần restart, `stepExecutionId` để khoanh vùng worker, và đối chiếu log với metadata, metrics và dữ liệu nghiệp vụ trước khi kết luận job xử lý đúng.
+To log by **`JobExecution ID`** in Spring Batch, obtain the ID assigned by **JobRepository**, attach it to **MDC** via `JobExecutionListener` and `StepExecutionListener`, and configure Logback/structured logging to emit those fields on every log event. When using multi-threaded steps, parallel steps, or partitioning, manage **MDC propagation and cleanup at thread boundaries**; remote workers must establish correlation metadata on the receiving side. Use `jobInstanceId` to link restarts, `stepExecutionId` to isolate workers, and cross-check logs against metadata, metrics, and business data before concluding a job processed correctly.

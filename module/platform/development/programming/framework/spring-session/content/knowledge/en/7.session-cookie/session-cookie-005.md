@@ -1,74 +1,74 @@
-# Secure, HttpOnly và giới hạn bảo vệ của từng thuộc tính
+# Secure, HttpOnly, and the Protection Limits of Each Attribute
 
-Spring Session thường gửi session ID cho trình duyệt bằng một cookie. Trong các request tiếp theo, trình duyệt tự động gửi cookie phù hợp với tên miền, đường dẫn và chính sách bảo mật của nó. Cookie này là chìa khóa để máy chủ tìm phiên tương ứng trong repository, vì vậy việc cấu hình thuộc tính cookie ảnh hưởng trực tiếp đến khả năng chống đánh cắp session ID và chiếm quyền phiên.
+Spring Session typically sends the session ID to the browser in a cookie. On subsequent requests, the browser automatically sends cookies matching its domain, path, and security policies. This cookie is the key the server uses to find the corresponding session in the repository, so configuring cookie attributes directly affects resilience against session ID theft and session hijacking.
 
-Ba thuộc tính thường được nhắc tới là `Secure`, `HttpOnly` và `SameSite`. Chúng bảo vệ trước những tình huống khác nhau:
+Three commonly discussed attributes are `Secure`, `HttpOnly`, and `SameSite`. They protect against different situations:
 
-- `Secure` giới hạn việc gửi cookie qua kết nối an toàn HTTPS.
-- `HttpOnly` ngăn JavaScript phía trình duyệt đọc cookie qua các API như `document.cookie`.
-- `SameSite` điều khiển việc trình duyệt gửi cookie trong các request có nguồn khởi phát từ site khác, giúp giảm một số dạng CSRF.
+- `Secure` restricts cookie transmission to secure HTTPS connections.
+- `HttpOnly` prevents browser-side JavaScript from reading the cookie via APIs such as `document.cookie`.
+- `SameSite` controls whether the browser sends the cookie on requests originating from another site, helping reduce certain forms of CSRF.
 
-Không thuộc tính nào bảo vệ toàn bộ ứng dụng. Cấu hình cookie cần kết hợp HTTPS, chống XSS, CSRF protection, quản lý vòng đời phiên và chính sách xác thực của Spring Security. Bài học này tập trung vào cookie phiên trong ứng dụng Servlet dùng Spring Session, nơi session được quản lý độc lập với một máy chủ và có thể được lưu ở Redis hoặc JDBC.
+No single attribute protects the entire application. Cookie configuration must be combined with HTTPS, XSS prevention, CSRF protection, session lifecycle management, and Spring Security's authentication policies. This lesson focuses on session cookies in Servlet applications using Spring Session, where sessions are managed independently of a single server and can be stored in Redis or JDBC.
 
-## 1. Cookie phiên và session ID
+## 1. Session Cookies and Session IDs
 
-### 1.1. Trình duyệt và máy chủ trao đổi cookie như thế nào?
+### 1.1. How Do the Browser and Server Exchange Cookies?
 
-Khi ứng dụng tạo một phiên, Spring Session cần truyền một định danh để trình duyệt gửi lại ở các request sau. Với cơ chế cookie mặc định, máy chủ trả về header `Set-Cookie`; trình duyệt lưu cookie và tự động gửi header `Cookie` khi request thỏa điều kiện của cookie.
+When an application creates a session, Spring Session needs to pass an identifier for the browser to send back on later requests. With the default cookie mechanism, the server returns a `Set-Cookie` header; the browser stores the cookie and automatically sends a `Cookie` header when a request satisfies the cookie's conditions.
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
-    participant App as Ứng dụng Spring
+    participant Browser as Browser
+    participant App as Spring Application
     participant Repo as SessionRepository
-    Browser->>App: Request đầu tiên
-    App->>Repo: Tạo và lưu session
+    Browser->>App: First request
+    App->>Repo: Create and save session
     Repo-->>App: Session ID
     App-->>Browser: Set-Cookie: SESSION=...
-    Browser->>App: Request tiếp theo + Cookie: SESSION=...
-    App->>Repo: Tìm session theo ID
-    Repo-->>App: Dữ liệu phiên
+    Browser->>App: Subsequent request + Cookie: SESSION=...
+    App->>Repo: Find session by ID
+    Repo-->>App: Session data
     App-->>Browser: Response
 ```
 
-Cookie thường chỉ mang session ID ngẫu nhiên, không nên chứa thông tin cá nhân, vai trò, mật khẩu hoặc dữ liệu nghiệp vụ. Dữ liệu phiên được lưu ở phía máy chủ trong repository. Khi dùng Redis hoặc JDBC dùng chung, nhiều instance có thể tra cùng session ID và lấy cùng trạng thái phiên.
+A cookie should usually carry only a random session ID, not personal information, roles, passwords, or business data. Session data is stored on the server side in the repository. When using a shared Redis or JDBC store, multiple instances can look up the same session ID and retrieve the same session state.
 
-### 1.2. Cookie phiên khác dữ liệu phiên
+### 1.2. Session Cookie vs. Session Data
 
-Cookie và session phía máy chủ có vòng đời riêng:
+The cookie and the server-side session have separate lifecycles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Session ID | Khóa tra cứu phiên | Giá trị ngẫu nhiên trong cookie `SESSION` |
-| Session repository | Lưu trạng thái và thời hạn phiên | Redis hoặc bảng JDBC |
-| Cookie `Max-Age`/`Expires` | Điều khiển thời gian trình duyệt giữ cookie | Cookie tồn tại 8 giờ |
-| Session inactivity timeout | Điều khiển thời gian máy chủ chấp nhận phiên khi không hoạt động | 30 phút |
+| Session ID | Key for looking up the session | Random value in the `SESSION` cookie |
+| Session repository | Stores session state and expiration | Redis or JDBC table |
+| Cookie `Max-Age`/`Expires` | Controls how long the browser keeps the cookie | Cookie persists for 8 hours |
+| Session inactivity timeout | Controls how long the server accepts an inactive session | 30 minutes |
 
-Cookie còn trong trình duyệt không có nghĩa session vẫn hợp lệ. Nếu repository đã đánh dấu phiên hết hạn hoặc bị xóa, session ID cũ không khôi phục được phiên. Ngược lại, trình duyệt có thể xóa cookie trước khi dữ liệu phiên ở máy chủ được dọn.
+A cookie still present in the browser does not mean the session is still valid. If the repository has already marked the session expired or deleted it, the old session ID cannot restore the session. Conversely, the browser may delete the cookie before the server-side session data is cleaned up.
 
-### 1.3. Cookie không phải nơi lưu bí mật ứng dụng
+### 1.3. Cookies Are Not for Storing Application Secrets
 
-Giá trị cookie có thể bị quan sát trong DevTools, trong các công cụ proxy của người dùng hoặc trong quá trình truyền nếu không dùng HTTPS. `HttpOnly` chỉ hạn chế JavaScript đọc cookie; nó không mã hóa giá trị cookie. Không đưa access token dài hạn, refresh token, thông tin định danh cá nhân hoặc dữ liệu nhạy cảm vào cookie phiên nếu thiết kế không yêu cầu và chưa có biện pháp bảo vệ phù hợp.
+Cookie values can be observed in DevTools, in user proxy tools, or in transit if HTTPS is not used. `HttpOnly` only restricts JavaScript from reading the cookie; it does not encrypt the cookie value. Do not place long-lived access tokens, refresh tokens, personally identifiable information, or sensitive data into a session cookie unless required by design and adequately protected.
 
-Session ID phải khó đoán, đủ ngẫu nhiên và được thay đổi theo chính sách bảo vệ session fixation. Sau khi xác thực thành công hoặc nâng quyền, Spring Security cần áp dụng chiến lược bảo vệ session fixation phù hợp để kẻ tấn công không thể ép người dùng tiếp tục dùng một ID phiên đã biết từ trước.
+The session ID must be unpredictable, sufficiently random, and rotated according to session fixation protection policies. After successful authentication or privilege elevation, Spring Security should apply an appropriate session fixation protection strategy so an attacker cannot force a user to keep using a pre-known session ID.
 
-## 2. Thuộc tính `Secure`
+## 2. The `Secure` Attribute
 
-### 2.1. Secure bảo vệ điều gì?
+### 2.1. What Does Secure Protect?
 
-Khi cookie có thuộc tính `Secure`, trình duyệt chỉ gửi cookie qua kết nối được xem là an toàn, thông thường là HTTPS. Nếu người dùng truy cập cùng ứng dụng qua HTTP thuần, trình duyệt không gửi cookie `Secure` trong request đó. Điều này giảm nguy cơ session ID bị nghe lén trên mạng khi truyền qua kết nối không mã hóa.
+When a cookie has the `Secure` attribute, the browser sends the cookie only over connections considered secure, typically HTTPS. If a user accesses the same application over plain HTTP, the browser does not send the `Secure` cookie in that request. This reduces the risk of the session ID being intercepted on the network when transmitted over an unencrypted connection.
 
-Ví dụ header:
+Example header:
 
 ```http
 Set-Cookie: SESSION=opaque-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`Secure` không mã hóa dữ liệu đã lưu ở Redis/JDBC, không bảo vệ máy tính hoặc trình duyệt đã bị xâm nhập và không tự chuyển HTTP sang HTTPS. Ứng dụng vẫn cần bật TLS, chuyển hướng HTTP sang HTTPS ở tầng phù hợp, cấu hình proxy an toàn và tránh phát sinh URL hoặc tài nguyên nhạy cảm qua HTTP.
+`Secure` does not encrypt data already stored in Redis/JDBC, does not protect a compromised computer or browser, and does not automatically redirect HTTP to HTTPS. Applications still need to enable TLS, redirect HTTP to HTTPS at the appropriate layer, configure proxies securely, and avoid serving sensitive URLs or resources over HTTP.
 
-### 2.2. Cấu hình trong Spring Session
+### 2.2. Configuration in Spring Session
 
-Với ứng dụng Servlet dùng Spring Session, có thể cung cấp `CookieSerializer` bean để cấu hình cookie session. `DefaultCookieSerializer` cho phép đặt các thuộc tính thường dùng:
+For Servlet applications using Spring Session, you can provide a `CookieSerializer` bean to configure the session cookie. `DefaultCookieSerializer` lets you set commonly used attributes:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -92,117 +92,117 @@ public class SessionCookieConfiguration {
 }
 ```
 
-Trong ví dụ này, cookie luôn được đánh dấu `Secure`. Đây là lựa chọn phù hợp khi môi trường được phục vụ qua HTTPS. Nếu môi trường phát triển chỉ chạy HTTP, trình duyệt sẽ không gửi cookie này qua HTTP và các request có thể liên tục tạo session mới. Nên dùng HTTPS cho môi trường phát triển hoặc có cấu hình riêng theo profile; tuyệt đối không để profile production vô tình tắt `Secure`.
+In this example, the cookie is always marked `Secure`. This is the right choice when the environment is served over HTTPS. If the development environment runs HTTP only, the browser will not send this cookie over HTTP and requests may repeatedly create new sessions. Use HTTPS in development or separate configurations per profile; never let a production profile accidentally disable `Secure`.
 
-Spring Session có thể suy luận thuộc tính Secure từ request trong một số cấu hình nếu không ép giá trị. Khi ứng dụng chạy sau reverse proxy hoặc load balancer, cần cấu hình xử lý forwarded headers đúng và chỉ tin header từ proxy đáng tin cậy. Nếu ứng dụng nhận sai trạng thái HTTPS, cookie có thể bị phát hành thiếu `Secure` hoặc bị đánh dấu sai. Với cấu hình production yêu cầu chắc chắn, hãy kiểm tra header `Set-Cookie` thực tế qua đường đi của proxy.
+Spring Session can infer the Secure attribute from the request in some configurations if not forced. When the application runs behind a reverse proxy or load balancer, configure forwarded header handling properly and trust headers only from trusted proxies. If the application detects the HTTPS status incorrectly, the cookie may be issued without `Secure` or marked incorrectly. For production setups requiring certainty, inspect the actual `Set-Cookie` header along the proxy path.
 
-### 2.3. Giới hạn của Secure
+### 2.3. Limits of Secure
 
-`Secure` chỉ quyết định điều kiện truyền cookie. Nó không ngăn mã độc trên thiết bị người dùng đọc cookie bằng công cụ có quyền truy cập trình duyệt, không ngăn một XSS thực hiện hành động dưới danh nghĩa người dùng và không bảo vệ cookie nếu ứng dụng vô tình gửi dữ liệu nhạy cảm trong URL hoặc log. Hãy coi đây là một lớp bảo vệ truyền tải, luôn đi cùng HTTPS và các biện pháp bảo vệ ứng dụng khác.
+`Secure` only governs the transport condition for sending the cookie. It does not prevent malware on the user's device from reading cookies via tools with browser access, does not prevent XSS from performing actions on the user's behalf, and does not protect the cookie if the application accidentally exposes sensitive data in URLs or logs. Treat it as a transport protection layer, always paired with HTTPS and other application defenses.
 
-## 3. Thuộc tính `HttpOnly`
+## 3. The `HttpOnly` Attribute
 
-### 3.1. HttpOnly bảo vệ điều gì?
+### 3.1. What Does HttpOnly Protect?
 
-Khi cookie có thuộc tính `HttpOnly`, JavaScript chạy trong trang không thể đọc giá trị cookie qua `document.cookie` hoặc các API trình duyệt thông thường dành cho script. Điều này làm giảm khả năng mã XSS lấy trực tiếp session ID rồi gửi ra ngoài.
+When a cookie has the `HttpOnly` attribute, JavaScript running on the page cannot read the cookie value via `document.cookie` or standard browser script APIs. This reduces the ability of XSS scripts to directly read the session ID and exfiltrate it.
 
-Ví dụ cookie:
+Example cookie:
 
 ```http
 Set-Cookie: SESSION=opaque-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đối với cookie phiên do Spring Session quản lý, `HttpOnly` thường nên được bật. Cookie này là credential dùng để tiếp tục phiên và không có lý do để mã JavaScript của ứng dụng phải đọc giá trị thô của nó.
+For session cookies managed by Spring Session, `HttpOnly` should generally be enabled. This cookie is a credential used to continue a session, and there is no reason for the application's JavaScript code to read its raw value.
 
-### 3.2. HttpOnly không ngăn XSS thực hiện hành động
+### 3.2. HttpOnly Does Not Prevent XSS from Taking Actions
 
-Giới hạn quan trọng là trình duyệt vẫn tự động gửi cookie `HttpOnly` khi JavaScript thực hiện request phù hợp tới ứng dụng. Script độc hại không đọc được session ID, nhưng vẫn có thể gọi `fetch`, gửi form hoặc thao tác giao diện dưới danh nghĩa người dùng nếu XSS chạy trong origin của ứng dụng.
+A critical limitation is that the browser still automatically sends `HttpOnly` cookies when JavaScript makes matching requests to the application. Malicious scripts cannot read the session ID, yet they can still invoke `fetch`, submit forms, or manipulate the UI on the user's behalf if XSS executes within the application's origin.
 
-Ví dụ, script độc hại có thể gửi request thay đổi email hoặc tạo giao dịch nếu endpoint không có biện pháp bảo vệ phù hợp. Vì vậy, `HttpOnly` giảm khả năng đánh cắp cookie trực tiếp nhưng không chữa được XSS.
+For instance, a malicious script can send requests to change an email address or initiate a transaction if endpoints lack appropriate protections. Therefore, `HttpOnly` reduces direct cookie theft but does not fix XSS.
 
-Để giảm XSS, cần encode output theo ngữ cảnh, kiểm tra và làm sạch nội dung HTML do người dùng cung cấp, tránh các API DOM nguy hiểm khi không cần thiết, áp dụng Content Security Policy (CSP) phù hợp và cập nhật thư viện phía client. Các biện pháp này bổ sung cho `HttpOnly`, không thay thế nó.
+To mitigate XSS, perform context-aware output encoding, validate and sanitize user-supplied HTML, avoid dangerous DOM APIs when unnecessary, apply an appropriate Content Security Policy (CSP), and keep client-side libraries updated. These measures complement `HttpOnly` rather than replacing it.
 
-### 3.3. Khi nào không nên bật HttpOnly?
+### 3.3. When Should HttpOnly Not Be Enabled?
 
-Một số cookie được thiết kế để JavaScript đọc, ví dụ một số cách triển khai CSRF token cookie cho SPA. Những cookie đó có thể cần được script truy cập theo thiết kế. Không nên áp dụng quy tắc `HttpOnly` một cách máy móc cho mọi cookie của ứng dụng.
+Some cookies are designed to be read by JavaScript, such as certain CSRF token cookie implementations for SPAs. Those cookies may need to be script-accessible by design. Do not apply an `HttpOnly` rule mechanically to every cookie in the application.
 
-Hãy phân loại cookie theo mục đích:
+Classify cookies by purpose:
 
-- Cookie session ID: thường nên có `HttpOnly`.
-- Cookie chứa CSRF token mà JavaScript cần đọc: có thể cần không đặt `HttpOnly`, tùy cách tích hợp CSRF.
-- Cookie tùy chọn giao diện không nhạy cảm: quyết định dựa trên nhu cầu đọc từ client và chính sách bảo mật.
+- Session ID cookie: should normally have `HttpOnly`.
+- Cookie holding a CSRF token that JavaScript needs to read: may need `HttpOnly` omitted, depending on the CSRF integration approach.
+- Non-sensitive UI preference cookies: decide based on client-reading needs and security policy.
 
-Không dùng cùng một cookie cho cả session ID và CSRF token chỉ để giảm số lượng cookie. Hai giá trị có vai trò và yêu cầu bảo vệ khác nhau.
+Do not use the same cookie for both the session ID and the CSRF token just to reduce the number of cookies. The two values have different roles and protection requirements.
 
-## 4. Thuộc tính `SameSite` và quan hệ với CSRF
+## 4. The `SameSite` Attribute and Its Relationship to CSRF
 
-Mặc dù đề bài tập trung vào `Secure` và `HttpOnly`, cần hiểu thêm `SameSite` để không nhầm hai thuộc tính đó với khả năng chống CSRF.
+Although this lesson focuses on `Secure` and `HttpOnly`, understanding `SameSite` prevents confusing those two attributes with CSRF protection.
 
-`SameSite` điều khiển việc trình duyệt gửi cookie trong một số ngữ cảnh cross-site. Các giá trị thường gặp:
+`SameSite` controls whether the browser sends cookies in certain cross-site contexts. Common values:
 
-| Giá trị | Hành vi khái quát | Cân nhắc |
+| Value | General Behavior | Considerations |
 |---|---|---|
-| `Strict` | Hạn chế cookie trong request khởi phát từ site khác | Bảo vệ mạnh hơn trong nhiều luồng CSRF, nhưng có thể làm gián đoạn điều hướng từ liên kết ngoài hoặc luồng đăng nhập liên kết |
-| `Lax` | Cho phép cookie trong một số điều hướng top-level an toàn, hạn chế nhiều request cross-site khác | Thường là điểm khởi đầu hợp lý cho ứng dụng web thông thường |
-| `None` | Cho phép cookie được gửi trong ngữ cảnh cross-site theo các quy tắc khác | Trình duyệt hiện đại yêu cầu cookie `SameSite=None` phải có `Secure` |
+| `Strict` | Restricts cookies in requests originating from another site | Stronger protection in many CSRF flows, but can disrupt navigation from external links or federated login flows |
+| `Lax` | Allows cookies in some safe top-level navigations, restricts many other cross-site requests | Usually a reasonable starting point for standard web applications |
+| `None` | Allows cookies to be sent in cross-site contexts subject to other rules | Modern browsers require `SameSite=None` cookies to have `Secure` |
 
-SameSite không phải một hệ thống CSRF hoàn chỉnh. Cách xác định site, subdomain, scheme và luồng điều hướng có thể tạo ra những tình huống không hiển nhiên. Nếu ứng dụng dùng cookie để xác thực, cần giữ CSRF protection của Spring Security cho các request thay đổi trạng thái và cấu hình token phù hợp.
+SameSite is not a complete CSRF defense system. How sites, subdomains, schemes, and navigation flows are evaluated can create non-obvious edge cases. If the application uses cookies for authentication, keep Spring Security's CSRF protection enabled for state-changing requests and configure appropriate tokens.
 
-Một số hệ thống có đăng nhập qua identity provider, iframe, cổng thanh toán hoặc frontend và backend ở site khác. Những luồng này có thể cần `SameSite=None; Secure`. Hãy kiểm thử trên trình duyệt mục tiêu và giới hạn CORS, origin, redirect URI cùng CSRF theo đúng mô hình tích hợp.
+Some systems involve login via an identity provider, iframes, payment gateways, or frontends and backends on different sites. Those flows may require `SameSite=None; Secure`. Test on target browsers and restrict CORS, origins, redirect URIs, and CSRF according to the integration model.
 
-### 4.1. Cấu hình SameSite trong Spring Session
+### 4.1. Configuring SameSite in Spring Session
 
-Với `DefaultCookieSerializer`, có thể đặt:
+With `DefaultCookieSerializer`, you can set:
 
 ```java
 serializer.setSameSite("Lax");
 ```
 
-Chọn `Strict`, `Lax` hoặc `None` dựa trên luồng đăng nhập và request thật của ứng dụng. Không đặt `None` nếu cookie không được phát hành qua HTTPS; trình duyệt hiện đại sẽ từ chối cookie cross-site không có `Secure`.
+Choose `Strict`, `Lax`, or `None` based on the application's actual login and request flows. Do not set `None` if the cookie is not issued over HTTPS; modern browsers will reject cross-site cookies without `Secure`.
 
-### 4.2. HttpOnly, Secure và CSRF giải quyết việc gì?
+### 4.2. What Do HttpOnly, Secure, and CSRF Solve?
 
-| Biện pháp | Giảm rủi ro chính | Không giải quyết đầy đủ |
+| Measure | Primary Risk Reduced | Does Not Fully Solve |
 |---|---|---|
-| `Secure` | Cookie bị gửi qua HTTP thuần | XSS, thiết bị bị xâm nhập, session fixation |
-| `HttpOnly` | JavaScript đọc trực tiếp cookie | Script XSS gửi request bằng cookie tự động đính kèm |
-| `SameSite` | Một số request cross-site mang cookie | Mọi dạng CSRF, XSS hoặc request cùng site độc hại |
-| CSRF token và kiểm tra origin | Request giả mạo thay đổi trạng thái | XSS có thể đọc token hoặc thao tác trong origin hợp lệ |
-| HTTPS | Nghe lén/chỉnh sửa dữ liệu trên đường truyền | XSS, CSRF, lộ dữ liệu trong log hoặc thiết bị đầu cuối |
+| `Secure` | Cookie sent over plain HTTP | XSS, compromised devices, session fixation |
+| `HttpOnly` | JavaScript directly reading the cookie | XSS scripts sending requests with auto-attached cookies |
+| `SameSite` | Certain cross-site requests carrying cookies | All forms of CSRF, XSS, or malicious same-site requests |
+| CSRF tokens and origin checks | Forged state-changing requests | XSS reading tokens or acting within a valid origin |
+| HTTPS | Eavesdropping/tampering on data in transit | XSS, CSRF, data exposure in logs or endpoint devices |
 
-## 5. Các thuộc tính cookie khác cần hiểu
+## 5. Other Cookie Attributes to Understand
 
 ### 5.1. `Domain`
 
-Nếu không đặt `Domain`, cookie thường là host-only cookie và chỉ được gửi tới host đã phát hành nó. Nếu đặt `Domain=example.com`, cookie có thể được gửi tới các subdomain phù hợp như `app.example.com` và `admin.example.com`.
+If `Domain` is not set, the cookie is typically a host-only cookie and sent only to the host that issued it. If `Domain=example.com` is set, the cookie can be sent to matching subdomains such as `app.example.com` and `admin.example.com`.
 
-Chia sẻ cookie cho nhiều subdomain có thể cần thiết trong một hệ thống, nhưng cũng mở rộng phạm vi host có thể nhận cookie. Một subdomain yếu bảo mật hoặc bị chiếm quyền có thể làm tăng rủi ro với cookie được chia sẻ. Hãy bỏ `Domain` nếu không có yêu cầu chia sẻ rõ ràng; tránh đặt domain cha quá rộng.
+Sharing cookies across multiple subdomains may be necessary in a system, but it also widens the set of hosts that can receive the cookie. A weakly secured or compromised subdomain can increase risk for shared cookies. Omit `Domain` unless there is an explicit sharing requirement; avoid setting an overly broad parent domain.
 
-`DefaultCookieSerializer` có hỗ trợ cấu hình domain cố định hoặc mẫu domain. Nếu dùng `setDomainNamePattern`, hãy kiểm tra biểu thức chính quy chỉ khớp các host mong muốn và không vô tình chia sẻ cookie với môi trường khác.
+`DefaultCookieSerializer` supports configuring a fixed domain or a domain pattern. If using `setDomainNamePattern`, verify the regular expression matches only the intended hosts and does not accidentally share cookies with other environments.
 
 ### 5.2. `Path`
 
-`Path` xác định phạm vi đường dẫn request mà trình duyệt gửi cookie. `Path=/` làm cookie có hiệu lực trên toàn ứng dụng; một path hẹp hơn có thể phù hợp với ứng dụng được triển khai dưới context path riêng.
+`Path` determines the request path scope for which the browser sends the cookie. `Path=/` makes the cookie valid across the entire application; a narrower path may suit an application deployed under a distinct context path.
 
-Path không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng host. Không nên dựa vào `Path` để cách ly các ứng dụng có mức độ tin cậy khác nhau. Dùng host riêng hoặc cookie prefix phù hợp nếu cần ranh giới rõ hơn.
+Path is not a strong security boundary between applications on the same host. Do not rely on `Path` to isolate applications with different trust levels. Use separate hosts or appropriate cookie prefixes when a clearer boundary is needed.
 
-### 5.3. `Max-Age` và `Expires`
+### 5.3. `Max-Age` and `Expires`
 
-Hai thuộc tính này điều khiển thời gian trình duyệt giữ cookie. Cookie không có `Max-Age` hoặc `Expires` thường là session cookie, nhưng hành vi khôi phục session của trình duyệt có thể làm cookie tồn tại qua lần đóng/mở lại trình duyệt tùy sản phẩm và cài đặt.
+These two attributes control how long the browser keeps the cookie. Cookies without `Max-Age` or `Expires` are typically session cookies, though browser session-restore behavior can keep cookies alive across browser restarts depending on the browser and settings.
 
-Không đồng nhất cookie lifetime với server-side session timeout. Ví dụ, cookie có thể được lưu 8 giờ trong khi session repository chỉ chấp nhận phiên trong 30 phút không hoạt động. Sau khi session hết hạn, cookie cũ vẫn có thể được gửi nhưng máy chủ không tìm thấy phiên hợp lệ.
+Do not equate cookie lifetime with server-side session timeout. For example, a cookie may be stored for 8 hours while the session repository only accepts a session for 30 minutes of inactivity. After the session expires, the old cookie may still be sent, but the server finds no valid session.
 
-### 5.4. Prefix `__Host-`
+### 5.4. The `__Host-` Prefix
 
-Các trình duyệt hỗ trợ cookie prefix có thể áp dụng quy tắc bổ sung cho cookie tên bắt đầu bằng `__Host-`: cookie phải có `Secure`, phải có `Path=/` và không được đặt `Domain`. Prefix này giúp giảm một số rủi ro ghi đè cookie từ subdomain hoặc path khác.
+Browsers supporting cookie prefixes can enforce extra rules for cookies whose names start with `__Host-`: the cookie must have `Secure`, must have `Path=/`, and must not set `Domain`. This prefix helps reduce certain risks of cookie overwriting from subdomains or other paths.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-SESSION=opaque-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Trong Spring Session có thể đặt tên cookie:
+In Spring Session, you can set the cookie name:
 
 ```java
 serializer.setCookieName("__Host-SESSION");
@@ -212,15 +212,15 @@ serializer.setUseHttpOnlyCookie(true);
 serializer.setSameSite("Lax");
 ```
 
-Không cấu hình `Domain` cùng cookie prefix `__Host-`. Nếu ứng dụng cần cookie cho subdomain hoặc context path hẹp hơn `/`, prefix này có thể không phù hợp.
+Do not configure `Domain` together with the `__Host-` cookie prefix. If the application needs cookies for subdomains or a context path narrower than `/`, this prefix may not be suitable.
 
-## 6. Cấu hình cookie phiên trong Spring Session
+## 6. Configuring Session Cookies in Spring Session
 
-### 6.1. Khai báo `CookieSerializer`
+### 6.1. Declaring `CookieSerializer`
 
-Spring Session Servlet dùng `HttpSessionIdResolver` để đọc và ghi session ID. Cấu hình cookie mặc định thường thông qua `CookieHttpSessionIdResolver` cùng `DefaultCookieSerializer`. Ứng dụng có thể cung cấp bean `CookieSerializer` để thay đổi tên cookie và thuộc tính.
+Spring Session Servlet uses `HttpSessionIdResolver` to read and write the session ID. Default cookie configuration typically goes through `CookieHttpSessionIdResolver` with `DefaultCookieSerializer`. Applications can provide a `CookieSerializer` bean to customize the cookie name and attributes.
 
-Ví dụ cấu hình production chạy HTTPS:
+Example production configuration running HTTPS:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -244,53 +244,53 @@ public class SessionCookieConfiguration {
 }
 ```
 
-Ví dụ này không đặt `Domain`, phù hợp với quy tắc `__Host-`. Nếu triển khai dưới context path hoặc cần chia sẻ cookie giữa subdomain, hãy đánh giá lại cookie name, path và domain trước khi sử dụng prefix này.
+This example does not set `Domain`, matching the `__Host-` rules. If deploying under a context path or needing to share cookies across subdomains, re-evaluate cookie name, path, and domain before using this prefix.
 
-### 6.2. Cookie serializer và header resolver
+### 6.2. Cookie Serializer and Header Resolver
 
-`CookieSerializer` chỉ áp dụng khi session ID được truyền qua cookie. Spring Session cũng hỗ trợ resolver truyền session ID qua header, chẳng hạn `HeaderHttpSessionIdResolver`. Với header resolver, trình duyệt hoặc client phải tự gửi header theo giao thức ứng dụng; các thuộc tính cookie như `Secure`, `HttpOnly` và `SameSite` không áp dụng cho header đó.
+`CookieSerializer` applies only when the session ID is transmitted via cookies. Spring Session also supports resolvers that transmit session IDs via headers, such as `HeaderHttpSessionIdResolver`. With a header resolver, the browser or client must send the header itself according to the application protocol; cookie attributes such as `Secure`, `HttpOnly`, and `SameSite` do not apply to that header.
 
-Không nên chuyển sang header resolver chỉ để né cấu hình cookie. Hãy chọn cách truyền session ID dựa trên loại client, mô hình CSRF, khả năng lưu credential và cách API được gọi. Với browser cookie authentication, giữ nguyên các biện pháp CSRF phù hợp.
+Do not switch to a header resolver merely to avoid cookie configuration. Choose the session ID transport mechanism based on client type, CSRF model, credential storage capabilities, and how APIs are invoked. For browser cookie authentication, maintain appropriate CSRF protections.
 
-### 6.3. Quan hệ với cấu hình Spring Boot
+### 6.3. Relationship to Spring Boot Configuration
 
-Spring Boot có các thuộc tính cookie cho session của Servlet container, ví dụ `server.servlet.session.cookie.*`. Khi Spring Session thay thế quản lý `HttpSession` thông qua `SessionRepositoryFilter`, cookie session ID được xử lý bởi Spring Session resolver/serializer. Cách Spring Boot kết nối các thuộc tính server với cookie serializer có thể khác theo phiên bản và cơ chế auto-configuration.
+Spring Boot has cookie properties for Servlet container sessions, such as `server.servlet.session.cookie.*`. When Spring Session replaces `HttpSession` management via `SessionRepositoryFilter`, the session ID cookie is handled by Spring Session's resolver/serializer. How Spring Boot maps server properties to the cookie serializer can vary by version and auto-configuration.
 
-Vì vậy, hãy xác minh tài liệu của đúng phiên bản Spring Boot/Spring Session và kiểm tra header `Set-Cookie` thật trong môi trường chạy. Nếu khai báo `CookieSerializer` bean tùy chỉnh, xem đó là nguồn cấu hình trực tiếp của cookie Spring Session và tránh giả định rằng mọi property của Servlet container vẫn ghi đè được nó.
+Therefore, verify the documentation for your exact Spring Boot/Spring Session version and inspect the actual `Set-Cookie` header in the running environment. If you declare a custom `CookieSerializer` bean, treat it as the direct configuration source for the Spring Session cookie and avoid assuming that Servlet container properties still override it.
 
-## 7. Các giới hạn bảo vệ trong những tình huống thực tế
+## 7. Protection Limits in Real-World Scenarios
 
 ### 7.1. XSS
 
-`HttpOnly` giúp ngăn script đọc session ID, nhưng XSS vẫn có thể thực hiện request cùng origin bằng cookie được trình duyệt tự động gửi. Kẻ tấn công có thể thay đổi dữ liệu, gửi biểu mẫu hoặc đọc dữ liệu phản hồi nếu script chạy trong ngữ cảnh ứng dụng. Cần chống XSS bằng encode output, sanitize input, CSP và quản lý dependency phía client.
+`HttpOnly` helps prevent scripts from reading the session ID, but XSS can still perform same-origin requests using cookies automatically sent by the browser. An attacker can modify data, submit forms, or read response data if scripts execute in the application's context. Defend against XSS with output encoding, input sanitization, CSP, and client-side dependency management.
 
 ### 7.2. CSRF
 
-`Secure` và `HttpOnly` không ngăn CSRF. Trình duyệt tự động đính kèm cookie theo quy tắc cookie, vì thế một trang độc hại có thể cố gửi request tới ứng dụng đang đăng nhập. `SameSite` giảm một số trường hợp nhưng không thay thế CSRF token và kiểm tra request origin. Với Spring Security, không tắt CSRF chỉ vì session cookie có `HttpOnly` hoặc `Secure`.
+`Secure` and `HttpOnly` do not prevent CSRF. Browsers automatically attach cookies according to cookie rules, so a malicious site can attempt to send requests to an authenticated application. `SameSite` mitigates some cases but does not replace CSRF tokens and request origin validation. With Spring Security, do not disable CSRF merely because the session cookie has `HttpOnly` or `Secure`.
 
-### 7.3. Session fixation và session hijacking
+### 7.3. Session Fixation and Session Hijacking
 
-Nếu kẻ tấn công biết hoặc ép nạn nhân dùng một session ID, họ có thể tìm cách tiếp tục dùng phiên sau khi nạn nhân đăng nhập. Spring Security có cơ chế session fixation protection để đổi session ID theo chính sách sau xác thực. Khi session ID bị lộ, `Secure` và `HttpOnly` không thể thu hồi bản sao đã bị lấy; cần invalidate session phía repository và yêu cầu xác thực lại.
+If an attacker knows or forces a victim to use a session ID, they may attempt to continue using the session after the victim logs in. Spring Security provides session fixation protection to change the session ID per policy after authentication. When a session ID is exposed, `Secure` and `HttpOnly` cannot revoke a copy that has already been taken; invalidate the session in the repository and require re-authentication.
 
-### 7.4. TLS kết thúc ở reverse proxy
+### 7.4. TLS Termination at a Reverse Proxy
 
-Trong nhiều hệ thống, TLS kết thúc tại load balancer hoặc reverse proxy rồi request nội bộ tới ứng dụng bằng HTTP. Ứng dụng có thể thấy request không secure nếu forwarded headers chưa được xử lý đúng. Cần cấu hình proxy chỉ định `Forwarded` hoặc `X-Forwarded-Proto`, cấu hình Spring Boot tin cậy proxy phù hợp và chặn client bên ngoài giả mạo các header này. Sau đó kiểm tra `Set-Cookie` trên response công khai để chắc chắn `Secure` có mặt.
+In many systems, TLS terminates at a load balancer or reverse proxy and internal requests reach the application over HTTP. The application may see requests as non-secure if forwarded headers are not handled properly. Configure the proxy to set `Forwarded` or `X-Forwarded-Proto`, configure Spring Boot to trust the appropriate proxy, and block external clients from spoofing these headers. Then inspect `Set-Cookie` on public responses to ensure `Secure` is present.
 
-### 7.5. Cookie trên nhiều subdomain
+### 7.5. Cookies Across Multiple Subdomains
 
-Cookie với `Domain` rộng có thể được gửi đến nhiều subdomain. Nếu một subdomain chạy ứng dụng cũ hoặc ít được bảo vệ, phạm vi cookie rộng có thể làm tăng nguy cơ. Ưu tiên host-only cookie; nếu cần chia sẻ, lập danh sách subdomain tin cậy, tách môi trường và cân nhắc `__Host-` khi kiến trúc cho phép.
+Cookies with a broad `Domain` can be sent to many subdomains. If one subdomain runs a legacy or less-protected application, a wide cookie scope can increase risk. Prefer host-only cookies; if sharing is required, list trusted subdomains, separate environments, and consider `__Host-` when the architecture permits.
 
-## 8. Kiểm thử và xác minh thuộc tính cookie
+## 8. Testing and Verifying Cookie Attributes
 
-### 8.1. Kiểm tra trong trình duyệt
+### 8.1. Inspecting in the Browser
 
-Mở Developer Tools, chọn Network và xem response tạo session. Trong response headers, kiểm tra `Set-Cookie`. Cookie được lưu trong tab Application/Storage có thể hiển thị các thuộc tính `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và `Expires`/`Max-Age`.
+Open Developer Tools, select Network, and inspect the response that creates a session. In the response headers, check `Set-Cookie`. Cookies stored in the Application/Storage tab display attributes such as `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, and `Expires`/`Max-Age`.
 
-Kiểm tra cả request kế tiếp: cookie có được gửi khi qua HTTPS không, có bị trình duyệt chặn vì `SameSite=None` thiếu `Secure` không, và có được gửi tới đúng host/path không. Không chia sẻ ảnh chụp hoặc log chứa session ID thật.
+Also inspect subsequent requests: is the cookie sent over HTTPS, is it blocked by the browser due to `SameSite=None` missing `Secure`, and is it sent to the right host/path? Do not share screenshots or logs containing real session IDs.
 
-### 8.2. Kiểm thử tự động
+### 8.2. Automated Testing
 
-Có thể dùng MockMvc hoặc kiểm thử tích hợp để xác minh header cookie do ứng dụng phát hành. Ví dụ kiểm tra response sau khi endpoint tạo session:
+You can use MockMvc or integration tests to verify cookie headers issued by the application. Example verifying the response after an endpoint creates a session:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -308,54 +308,54 @@ void sessionCookieHasSecurityAttributes() throws Exception {
 }
 ```
 
-Đây là ví dụ minh họa; endpoint phải thực sự tạo session và response phải phát hành cookie. Nếu response có nhiều header `Set-Cookie`, hãy lấy tất cả giá trị và kiểm tra đúng cookie `SESSION` hoặc `__Host-SESSION`, tránh khẳng định dựa trên một cookie khác. Cũng nên kiểm thử profile production và đường đi qua reverse proxy vì test MockMvc không chứng minh proxy đã truyền trạng thái HTTPS chính xác.
+This is an illustrative example; the endpoint must actually create a session and the response must issue the cookie. If a response contains multiple `Set-Cookie` headers, retrieve all values and inspect the specific `SESSION` or `__Host-SESSION` cookie, avoiding assertions based on a different cookie. Also test the production profile and the path through the reverse proxy because MockMvc tests do not prove the proxy forwards HTTPS state accurately.
 
-### 8.3. Ma trận kiểm thử bảo mật
+### 8.3. Security Testing Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Request HTTPS tạo session | Cookie có `Secure` và `HttpOnly` theo cấu hình |
-| JavaScript đọc `document.cookie` | Không thấy cookie session ID có `HttpOnly` |
-| Request HTTP thuần | Trình duyệt không gửi cookie `Secure` |
-| Cookie `SameSite=None` không có `Secure` | Trình duyệt hiện đại từ chối hoặc không gửi cookie theo quy tắc của nó |
-| Request cross-site thay đổi dữ liệu | CSRF protection từ chối request không có token hợp lệ theo chính sách ứng dụng |
-| Cookie `__Host-SESSION` | Có `Secure`, `Path=/`, không có `Domain` |
-| Đăng xuất | Session bị invalidate ở repository và cookie bị hết hạn/xóa ở client |
-| Session ID cũ sau xác thực | ID được thay đổi theo chính sách chống session fixation |
+| HTTPS request creating a session | Cookie has `Secure` and `HttpOnly` as configured |
+| JavaScript reading `document.cookie` | Session ID cookie with `HttpOnly` is not visible |
+| Plain HTTP request | Browser does not send `Secure` cookie |
+| `SameSite=None` cookie without `Secure` | Modern browser rejects or withholds cookie per its rules |
+| Cross-site state-changing request | CSRF protection rejects request without a valid token per application policy |
+| `__Host-SESSION` cookie | Has `Secure`, `Path=/`, and no `Domain` |
+| Logout | Session is invalidated in repository and cookie is expired/deleted on client |
+| Old session ID after authentication | ID is rotated according to session fixation protection policy |
 
-## 9. Những lỗi cấu hình thường gặp
+## 9. Common Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Mỗi request tạo một session mới | Cookie `Secure` nhưng request đi HTTP, cookie path/domain không khớp hoặc trình duyệt chặn cookie | Kiểm tra HTTPS, `Set-Cookie`, `Cookie`, Path, Domain và SameSite |
-| Cookie không có `Secure` ở production | Ứng dụng không nhận diện request HTTPS do proxy hoặc cấu hình serializer chưa ép Secure | Cấu hình forwarded headers và proxy tin cậy; kiểm tra header response công khai |
-| JavaScript không đọc được cookie session | `HttpOnly` đang bật | Đây là hành vi mong muốn cho session ID; không tắt chỉ để debug |
-| XSS vẫn thực hiện được hành động | `HttpOnly` chỉ chặn đọc cookie, không chặn request cùng origin | Sửa XSS, áp dụng CSP và kiểm soát quyền ở server |
-| CSRF vẫn xảy ra | Dựa vào Secure/HttpOnly mà bỏ CSRF protection | Bật CSRF protection, dùng token và kiểm tra origin |
-| Luồng đăng nhập bên ngoài bị mất session | `SameSite=Strict` hoặc Lax không phù hợp với luồng callback cross-site | Đánh giá SameSite, redirect và cookie `None; Secure` khi cần |
-| Cookie bị gửi tới subdomain không mong muốn | Đặt Domain quá rộng | Bỏ Domain để dùng host-only cookie hoặc thu hẹp domain |
-| Cookie prefix `__Host-` không được lưu | Thiếu Secure, Path khác `/` hoặc có Domain | Sửa đủ ba điều kiện của prefix |
+| Every request creates a new session | Cookie is `Secure` but requests use HTTP, cookie path/domain mismatch, or browser blocks cookie | Check HTTPS, `Set-Cookie`, `Cookie`, Path, Domain, and SameSite |
+| Cookie lacks `Secure` in production | Application does not detect HTTPS due to proxy or serializer config does not enforce Secure | Configure forwarded headers and trusted proxies; inspect public response headers |
+| JavaScript cannot read session cookie | `HttpOnly` is enabled | This is expected behavior for a session ID; do not disable just for debugging |
+| XSS can still perform actions | `HttpOnly` blocks reading the cookie, not same-origin requests | Fix XSS, apply CSP, and enforce server-side authorization |
+| CSRF still occurs | Relying on Secure/HttpOnly and omitting CSRF protection | Enable CSRF protection, use tokens, and validate origin |
+| External login flow loses session | `SameSite=Strict` or Lax does not fit cross-site callback flow | Evaluate SameSite, redirects, and `None; Secure` cookie when needed |
+| Cookie sent to unwanted subdomains | Domain set too broadly | Omit Domain for host-only cookie or narrow the domain |
+| `__Host-` prefixed cookie is not stored | Missing Secure, Path other than `/`, or Domain is present | Satisfy all three prefix conditions |
 
-## 10. Quy trình cấu hình an toàn
+## 10. Secure Configuration Workflow
 
-Khi cấu hình cookie phiên cho Spring Session, hãy đi theo trình tự:
+When configuring session cookies for Spring Session, follow this sequence:
 
-1. Xác định session ID được truyền bằng cookie hay header; nếu là cookie, dùng `CookieSerializer` phù hợp.
-2. Trong production, phục vụ ứng dụng qua HTTPS và bật `Secure` cho cookie phiên.
-3. Bật `HttpOnly` cho session ID để JavaScript không đọc trực tiếp credential.
-4. Chọn `SameSite` theo luồng điều hướng, đăng nhập liên kết, iframe và tích hợp cross-site.
-5. Chỉ đặt `Domain` nếu có yêu cầu chia sẻ cookie giữa host; ưu tiên host-only cookie khi có thể.
-6. Chọn `Path` theo phạm vi ứng dụng; không dùng Path như ranh giới bảo mật.
-7. Đồng bộ cookie lifetime với session timeout nhưng hiểu rằng hai thời hạn được thực thi ở hai nơi khác nhau.
-8. Giữ CSRF protection, chống XSS và chính sách session fixation của Spring Security.
-9. Kiểm thử `Set-Cookie` và request thực tế trên trình duyệt, qua proxy và trên nhiều instance.
-10. Khi đăng xuất hoặc thu hồi phiên, invalidate session ở repository và xóa cookie ở trình duyệt.
+1. Determine whether the session ID is transmitted via cookie or header; if by cookie, use an appropriate `CookieSerializer`.
+2. In production, serve the application over HTTPS and enable `Secure` on the session cookie.
+3. Enable `HttpOnly` for the session ID so JavaScript cannot read the credential directly.
+4. Choose `SameSite` based on navigation flows, federated login, iframes, and cross-site integrations.
+5. Set `Domain` only if cross-host cookie sharing is required; prefer host-only cookies whenever possible.
+6. Choose `Path` according to application scope; do not use Path as a security boundary.
+7. Align cookie lifetime with session timeout while understanding the two lifetimes are enforced in different places.
+8. Keep CSRF protection, XSS prevention, and Spring Security's session fixation policy enabled.
+9. Test `Set-Cookie` and real requests in browsers, through proxies, and across multiple instances.
+10. When logging out or revoking sessions, invalidate the session in the repository and delete the cookie in the browser.
 
-`Secure` bảo vệ đường truyền cookie, `HttpOnly` hạn chế JavaScript đọc session ID, còn `SameSite` kiểm soát một phần hành vi gửi cookie cross-site. Các thuộc tính này có giá trị khi được đặt đúng với kiến trúc ứng dụng, nhưng mỗi thuộc tính chỉ xử lý một nhóm rủi ro cụ thể. Một ứng dụng Spring Session an toàn vẫn cần HTTPS, CSRF protection, chống XSS, đổi session ID sau xác thực và quản lý session tập trung trong repository.
+`Secure` protects cookie transport, `HttpOnly` restricts JavaScript from reading the session ID, and `SameSite` partially controls cross-site cookie-sending behavior. These attributes are valuable when configured to fit the application architecture, but each addresses only a specific class of risks. A secure Spring Session application still requires HTTPS, CSRF protection, XSS prevention, post-authentication session ID rotation, and centralized session management in the repository.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Session — CookieHttpSessionIdResolver và DefaultCookieSerializer](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/DefaultCookieSerializer.html)
-- [Spring Session — cấu hình Servlet và HTTP session ID resolver](https://docs.spring.io/spring-session/reference/guides/java-custom-cookie.html)
-- [Spring Security — bảo vệ chống CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
-- [MDN — Set-Cookie và các thuộc tính cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)
+- [Spring Session — CookieHttpSessionIdResolver and DefaultCookieSerializer](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/DefaultCookieSerializer.html)
+- [Spring Session — Servlet Configuration and HTTP Session ID Resolver](https://docs.spring.io/spring-session/reference/guides/java-custom-cookie.html)
+- [Spring Security — CSRF Protection](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
+- [MDN — Set-Cookie and Cookie Attributes](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)

@@ -1,45 +1,45 @@
-# Dựng kho Git cấu hình cùng ứng dụng client tối thiểu
+# Setting Up a Git Configuration Repository with a Minimal Client Application
 
-Bài thực hành này dựng một môi trường Spring Cloud Config nhỏ trên máy phát triển: một repository Git lưu cấu hình, một ứng dụng Config Server đọc repository đó và một ứng dụng Spring Boot đóng vai trò Config Client. Sau khi hoàn thành, client sẽ lấy giá trị từ Git thông qua Config Server và sử dụng giá trị đó trong một REST endpoint.
+This lab sets up a small Spring Cloud Config environment on a development machine: a Git repository storing configuration, a Config Server application reading that repository, and a Spring Boot application acting as a Config Client. When finished, the client will fetch values from Git via Config Server and use those values in a REST endpoint.
 
-Mục tiêu là hiểu được toàn bộ đường đi của cấu hình và biết cách kiểm tra từng chặng khi có lỗi. Môi trường local dùng Git repository trên máy để dễ quan sát; khi đưa lên môi trường dùng chung, có thể thay URI local bằng URL của Git server và cấu hình credential phù hợp.
+The goal is to understand the complete path of configuration and know how to inspect each stage when errors occur. The local environment uses a Git repository on the machine for easy observation; when moving to a shared environment, you can replace the local URI with the Git server URL and configure appropriate credentials.
 
-## 1. Kiến trúc và các thành phần cần chuẩn bị
+## 1. Architecture and Components to Prepare
 
-Ta tạo ba phần độc lập:
+We create three independent parts:
 
-1. `config-repo`: repository Git chứa các tệp YAML dùng chung và riêng cho ứng dụng.
-2. `config-server`: ứng dụng Spring Boot có Spring Cloud Config Server, phục vụ cấu hình qua HTTP tại cổng `8888`.
-3. `sample-client`: ứng dụng Spring Boot có Spring Cloud Config Client, đọc cấu hình từ server và cung cấp endpoint kiểm tra tại cổng `8080`.
+1. `config-repo`: a Git repository containing shared and application-specific YAML files.
+2. `config-server`: a Spring Boot application with Spring Cloud Config Server, serving configuration over HTTP on port `8888`.
+3. `sample-client`: a Spring Boot application with Spring Cloud Config Client, reading configuration from the server and exposing a verification endpoint on port `8080`.
 
 ```mermaid
 flowchart LR
     Git[(config-repo)] -->|Git local URI| Server[Config Server :8888]
     Client[Config Client :8080] -->|GET /sample-client/dev/main| Server
     Server -->|Environment + PropertySources| Client
-    Client -->|GET /greeting| User[Trình duyệt / curl]
+    Client -->|GET /greeting| User[Browser / curl]
 ```
 
-Chuẩn bị các công cụ:
+Tools to prepare:
 
-- JDK phù hợp với phiên bản Spring Boot mà dự án chọn; JDK 17 là mức nền phổ biến cho nhiều dự án Spring Boot 3.x.
-- Git để tạo repository và commit cấu hình.
-- Maven hoặc Gradle để build hai ứng dụng.
-- IDE hoặc editor để tạo project và chỉnh sửa Java/YAML.
-- Cổng `8888` và `8080` chưa bị ứng dụng khác sử dụng.
+- A JDK compatible with the Spring Boot version chosen by the project; JDK 17 is a common baseline for many Spring Boot 3.x projects.
+- Git to initialize the repository and commit configuration.
+- Maven or Gradle to build the two applications.
+- An IDE or editor to create projects and edit Java/YAML.
+- Ports `8888` and `8080` not already in use by other applications.
 
-Khi tạo project, chọn phiên bản Spring Boot và Spring Cloud release train tương thích theo bảng tương thích chính thức của Spring Cloud. Có thể tạo hai project riêng bằng Spring Initializr:
+When creating the projects, select compatible Spring Boot and Spring Cloud release train versions according to the official Spring Cloud compatibility table. You can create two separate projects using Spring Initializr:
 
-| Project | Dependencies cần chọn |
+| Project | Dependencies to Select |
 |---|---|
 | `config-server` | Spring Cloud Config Server |
 | `sample-client` | Spring Web, Config Client |
 
-Hai project phải dùng cùng bộ quản lý phiên bản Spring Boot/Spring Cloud tương thích. Không tự ghép các phiên bản starter khác release train vì có thể gặp lỗi dependency hoặc lỗi khi khởi động.
+Both projects must use the same compatible Spring Boot/Spring Cloud version management set. Do not manually mix starter versions from different release trains, as that can cause dependency errors or startup failures.
 
-## 2. Tạo repository Git chứa cấu hình
+## 2. Creating the Configuration Git Repository
 
-Tạo thư mục `config-repo` ở vị trí dễ tìm. Ví dụ dưới đây dùng PowerShell trên Windows:
+Create a `config-repo` directory in an easy-to-find location. The example below uses PowerShell on Windows:
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\config-repo" | Out-Null
@@ -47,33 +47,33 @@ Set-Location "$HOME\config-repo"
 git init -b main
 ```
 
-Nếu Git cũ không hỗ trợ `git init -b`, dùng `git init` rồi đổi tên nhánh bằng `git branch -M main`.
+If an older version of Git does not support `git init -b`, run `git init` and rename the branch with `git branch -M main`.
 
-Tạo tệp `application.yml` chứa cấu hình dùng chung:
+Create `application.yml` containing shared configuration:
 
 ```yaml
 app:
-  greeting: "Xin chào từ cấu hình tập trung"
+  greeting: "Hello from centralized configuration"
 
 service:
   region: local
 ```
 
-Tạo tệp `sample-client.yml` chứa cấu hình riêng của client:
+Create `sample-client.yml` containing client-specific configuration:
 
 ```yaml
 service:
   name: sample-client
 ```
 
-Tạo tệp `sample-client-dev.yml` chứa giá trị riêng cho profile `dev`:
+Create `sample-client-dev.yml` containing values specific to the `dev` profile:
 
 ```yaml
 app:
-  greeting: "Xin chào từ profile dev"
+  greeting: "Hello from dev profile"
 ```
 
-Cấu trúc repository lúc này:
+Repository structure at this point:
 
 ```text
 config-repo/
@@ -82,13 +82,13 @@ config-repo/
 └── sample-client-dev.yml
 ```
 
-Quy ước tên tệp giúp Config Server tìm cấu hình theo application và profile:
+File naming conventions help Config Server locate configuration by application and profile:
 
-- `application.yml`: áp dụng chung cho các ứng dụng.
-- `sample-client.yml`: áp dụng riêng cho ứng dụng có tên `sample-client`.
-- `sample-client-dev.yml`: áp dụng riêng cho `sample-client` khi profile là `dev`.
+- `application.yml`: applies globally across applications.
+- `sample-client.yml`: applies specifically to the application named `sample-client`.
+- `sample-client-dev.yml`: applies specifically to `sample-client` when the profile is `dev`.
 
-Commit các tệp vào Git:
+Commit the files to Git:
 
 ```powershell
 git add application.yml sample-client.yml sample-client-dev.yml
@@ -96,11 +96,11 @@ git commit -m "Add initial sample client configuration"
 git branch --show-current
 ```
 
-Lệnh cuối cần hiển thị `main`, vì Config Server sẽ được cấu hình dùng label này. Nếu Git yêu cầu danh tính commit, cấu hình `user.name` và `user.email` cho môi trường phát triển rồi commit lại. Không đưa mật khẩu, token, private key hoặc dữ liệu bí mật vào các tệp mẫu này.
+The last command should output `main`, because Config Server will be configured to use this label. If Git asks for a commit identity, configure `user.name` and `user.email` for your development environment and commit again. Do not put passwords, tokens, private keys, or secret data into these sample files.
 
-## 3. Tạo ứng dụng Config Server
+## 3. Creating the Config Server Application
 
-Trong project `config-server`, bảo đảm có dependency `spring-cloud-config-server`. Nếu project được tạo bằng Spring Initializr, dependency management của Spring Cloud thường đã được khai báo theo release train đã chọn. Với Maven, cấu trúc dependency cốt lõi có dạng:
+In the `config-server` project, ensure the `spring-cloud-config-server` dependency is present. If the project was generated with Spring Initializr, Spring Cloud dependency management is typically already declared for the selected release train. With Maven, the core dependency structure looks like this:
 
 ```xml
 <dependencyManagement>
@@ -123,9 +123,9 @@ Trong project `config-server`, bảo đảm có dependency `spring-cloud-config-
 </dependencies>
 ```
 
-`spring-cloud.version` phải được khai báo trong phần `properties` của POM bằng release train tương thích với phiên bản Spring Boot đã chọn. Không dùng đoạn dependency này như một dự án độc lập nếu chưa có parent/plugin và cấu hình build của Spring Boot.
+`spring-cloud.version` must be declared in the POM's `properties` section with a release train compatible with the chosen Spring Boot version. Do not use this dependency snippet as a standalone project without the Spring Boot parent/plugin and build configuration.
 
-Tại lớp khởi động, bật Config Server bằng `@EnableConfigServer`:
+On the startup class, enable Config Server with `@EnableConfigServer`:
 
 ```java
 package com.example.configserver;
@@ -144,7 +144,7 @@ public class ConfigServerApplication {
 }
 ```
 
-Khai báo tên ứng dụng, cổng và Git backend trong `config-server/src/main/resources/application.yml`:
+Declare the application name, port, and Git backend in `config-server/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -162,44 +162,44 @@ spring:
           clone-on-start: true
 ```
 
-Thay `C:/path/to/config-repo` bằng đường dẫn tuyệt đối đến thư mục `config-repo` trên máy Windows. URI dùng dấu `/`, không dùng dấu `\`. Ví dụ nếu repository nằm tại `D:\workspace\config-repo`, URI tương ứng là `file:///D:/workspace/config-repo`.
+Replace `C:/path/to/config-repo` with the absolute path to the `config-repo` directory on your Windows machine. The URI uses `/` slashes, not `\`. For example, if the repository is at `D:\workspace\config-repo`, the corresponding URI is `file:///D:/workspace/config-repo`.
 
-Trên Linux hoặc macOS, có thể dùng đường dẫn tương ứng như `file:///home/user/config-repo`. Khi repository đã được đưa lên Git server, thay URI `file:///...` bằng URL HTTPS hoặc SSH phù hợp và cấp credential cho Config Server qua secret manager hoặc biến môi trường. Không commit credential vào `application.yml`.
+On Linux or macOS, you can use a corresponding path such as `file:///home/user/config-repo`. Once the repository is hosted on a Git server, replace the `file:///...` URI with the appropriate HTTPS or SSH URL and supply credentials to Config Server via a secret manager or environment variables. Do not commit credentials to `application.yml`.
 
-Các thuộc tính quan trọng:
+Key properties:
 
-- `uri`: địa chỉ Git repository mà Config Server đọc.
-- `default-label`: nhánh/tag mặc định khi client không truyền label; ở đây là `main`.
-- `clone-on-start`: yêu cầu server clone repository khi khởi động, giúp phát hiện sớm lỗi URI hoặc quyền truy cập.
+- `uri`: address of the Git repository that Config Server reads.
+- `default-label`: default branch/tag when the client does not pass a label; here it is `main`.
+- `clone-on-start`: tells the server to clone the repository at startup, helping catch URI or access permission errors early.
 
-## 4. Khởi động và kiểm tra Config Server
+## 4. Starting and Verifying Config Server
 
-Chạy ứng dụng Config Server từ thư mục project:
+Run the Config Server application from its project directory:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Nếu dùng Gradle wrapper, chạy `.\gradlew.bat bootRun`. Khi khởi động thành công, server lắng nghe tại `http://localhost:8888`.
+If using the Gradle wrapper, run `.\gradlew.bat bootRun`. When started successfully, the server listens on `http://localhost:8888`.
 
-Gửi yêu cầu lấy cấu hình của `sample-client`, profile `dev`, label `main`:
+Send a request to retrieve configuration for `sample-client`, profile `dev`, label `main`:
 
 ```powershell
 Invoke-RestMethod "http://localhost:8888/sample-client/dev/main" |
     ConvertTo-Json -Depth 10
 ```
 
-Response là một Environment, trong đó có thông tin application/profile/label và danh sách `propertySources`. Các giá trị dự kiến gồm:
+The response is an Environment object containing application/profile/label metadata and the `propertySources` list. Expected values include:
 
-- `app.greeting` có giá trị `Xin chào từ profile dev`.
-- `service.name` có giá trị `sample-client`.
-- `service.region` có giá trị `local`.
+- `app.greeting` has value `Hello from dev profile`.
+- `service.name` has value `sample-client`.
+- `service.region` has value `local`.
 
-Nếu không thấy các key, kiểm tra tên tệp, nhánh Git, URI và commit. Config Server đọc nội dung Git đã commit; thay đổi chưa commit trong thư mục làm việc có thể không được phục vụ như bạn mong đợi. Nếu repository thay đổi sau khi server đã clone, cần bảo đảm server làm mới bản clone theo cơ chế đang dùng hoặc khởi động lại server trong bài thực hành local này.
+If you do not see these keys, check the filenames, Git branch, URI, and commits. Config Server reads committed Git contents; uncommitted changes in the working directory may not be served as you expect. If the repository changes after the server has cloned it, make sure the server refreshes its clone according to the mechanism in use or restart the server in this local lab.
 
-## 5. Tạo ứng dụng Config Client tối thiểu
+## 5. Creating the Minimal Config Client Application
 
-Trong project `sample-client`, thêm dependency `spring-cloud-starter-config` và `spring-boot-starter-web`. Với Maven, phần dependencies cốt lõi:
+In the `sample-client` project, add the `spring-cloud-starter-config` and `spring-boot-starter-web` dependencies. With Maven, the core dependencies section is:
 
 ```xml
 <dependencies>
@@ -215,9 +215,9 @@ Trong project `sample-client`, thêm dependency `spring-cloud-starter-config` v�
 </dependencies>
 ```
 
-Project client cũng cần import cùng Spring Cloud BOM qua `${spring-cloud.version}` như Config Server để dependency được quản lý đồng bộ.
+The client project must also import the same Spring Cloud BOM via `${spring-cloud.version}` as Config Server so dependencies are managed consistently.
 
-Tạo lớp khởi động:
+Create the startup class:
 
 ```java
 package com.example.sampleclient;
@@ -234,7 +234,7 @@ public class SampleClientApplication {
 }
 ```
 
-Khai báo Config Data import trong `sample-client/src/main/resources/application.yml`:
+Declare Config Data import in `sample-client/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -252,11 +252,11 @@ spring:
       label: main
 ```
 
-Với Spring Boot 2.4 trở lên, `spring.config.import` là cách nạp Config Data phổ biến. Nếu Config Server là bắt buộc, giữ `configserver:` để ứng dụng báo lỗi khi không thể lấy cấu hình. Nếu môi trường phát triển cần cho phép chạy khi Config Server tạm thời không sẵn sàng và có giá trị mặc định an toàn, có thể dùng `optional:configserver:http://localhost:8888`.
+With Spring Boot 2.4 and later, `spring.config.import` is the standard way to load Config Data. If Config Server is mandatory, keep `configserver:` so the application reports an error when it cannot fetch configuration. If the development environment needs to allow running when Config Server is temporarily unavailable and safe default values exist, you can use `optional:configserver:http://localhost:8888`.
 
-Các dự án dùng cơ chế bootstrap cũ có thể cần `bootstrap.yml` cùng bootstrap starter. Hãy theo đúng cách cấu hình của phiên bản Spring Boot/Spring Cloud trong project, không trộn bootstrap cũ với Config Data import nếu chưa có chủ đích rõ ràng.
+Projects using the legacy bootstrap mechanism may need `bootstrap.yml` along with the bootstrap starter. Follow the configuration approach for the Spring Boot/Spring Cloud versions in your project, and do not mix legacy bootstrap with Config Data import unless you have a clear reason.
 
-Tạo REST controller đọc property từ `Environment` thông qua `@Value`:
+Create a REST controller that reads properties from `Environment` via `@Value`:
 
 ```java
 package com.example.sampleclient;
@@ -273,7 +273,7 @@ public class GreetingController {
     private final String region;
 
     public GreetingController(
-            @Value("${app.greeting:Chua co loi chao}") String greeting,
+            @Value("${app.greeting:No greeting yet}") String greeting,
             @Value("${service.name:unknown}") String serviceName,
             @Value("${service.region:unknown}") String region) {
         this.greeting = greeting;
@@ -291,110 +291,110 @@ public class GreetingController {
 }
 ```
 
-Các giá trị được inject khi bean được tạo. Bài thực hành này chỉ cần xác nhận cấu hình được lấy lúc khởi động; refresh runtime và cách cập nhật bean sẽ được xử lý ở phần học về refresh.
+Values are injected when the bean is created. This lab only needs to confirm that configuration is fetched at startup; runtime refresh and updating beans will be covered in the refresh section.
 
-## 6. Chạy client và xác minh cấu hình đã được nạp
+## 6. Running the Client and Verifying Loaded Configuration
 
-Giữ Config Server đang chạy. Mở terminal thứ hai, chuyển vào thư mục project `sample-client` và chạy:
+Keep Config Server running. Open a second terminal, navigate to the `sample-client` project directory, and run:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Hoặc dùng Gradle wrapper bằng `.\gradlew.bat bootRun`. Khi client khởi động, log cần thể hiện ứng dụng kết nối Config Server và hoàn tất việc nạp cấu hình. Nếu Config Server không sẵn sàng mà `spring.config.import` không có `optional:`, ứng dụng sẽ báo lỗi trong quá trình khởi động.
+Or use the Gradle wrapper with `.\gradlew.bat bootRun`. As the client starts, the logs should show the application connecting to Config Server and completing configuration loading. If Config Server is unavailable and `spring.config.import` lacks `optional:`, the application will fail during startup.
 
-Gọi endpoint của client:
+Call the client endpoint:
 
 ```powershell
 Invoke-RestMethod "http://localhost:8080/greeting" |
     ConvertTo-Json -Depth 5
 ```
 
-Response mong đợi có dạng:
+The expected response looks like:
 
 ```json
 {
-  "greeting": "Xin chào từ profile dev",
+  "greeting": "Hello from dev profile",
   "serviceName": "sample-client",
   "region": "local"
 }
 ```
 
-Kết quả này xác nhận chuỗi hoạt động cơ bản: Git chứa tệp đã commit, Config Server đọc Git, Config Client yêu cầu đúng application/profile/label, và Spring inject property vào bean.
+This result confirms the basic end-to-end flow: Git holds the committed files, Config Server reads Git, Config Client requests the right application/profile/label, and Spring injects the properties into the bean.
 
-## 7. Thử thay đổi cấu hình và kiểm tra lại
+## 7. Testing a Configuration Change and Re-verifying
 
-Để quan sát cách Git version control cấu hình, sửa `app.greeting` trong `sample-client-dev.yml`:
+To observe how Git version-controls configuration, modify `app.greeting` in `sample-client-dev.yml`:
 
 ```yaml
 app:
-  greeting: "Cau hinh dev da duoc cap nhat"
+  greeting: "Dev configuration has been updated"
 ```
 
-Commit thay đổi:
+Commit the change:
 
 ```powershell
 git add sample-client-dev.yml
 git commit -m "Update sample client greeting"
 ```
 
-Trong môi trường local đơn giản này, khởi động lại Config Server để nó đọc phiên bản repository mới, sau đó khởi động lại Config Client để client yêu cầu cấu hình mới. Gọi lại `/greeting` và xác nhận giá trị đã đổi.
+In this simple local environment, restart Config Server so it reads the new repository version, then restart Config Client so the client requests the updated configuration. Call `/greeting` again and confirm the value changed.
 
-Việc commit vào Git không tự động thay đổi bean trong client đang chạy. Khi chưa cấu hình refresh hoặc webhook/Bus, client chỉ lấy lại cấu hình khi khởi động lại. Đây là hành vi cần hiểu rõ trước khi triển khai hệ thống nhiều instance.
+Committing to Git does not automatically update beans in a running client. Without refresh or webhook/Bus configured, the client only fetches configuration again upon restart. This behavior is important to understand before deploying a multi-instance system.
 
-## 8. Kiểm tra các biến thể application, profile và label
+## 8. Testing Application, Profile, and Label Variants
 
-Thử đổi profile của client từ `dev` sang `default` hoặc tạo một profile khác, ví dụ `test`, bằng cách thêm tệp `sample-client-test.yml` vào Git:
+Try changing the client profile from `dev` to `default`, or create another profile such as `test` by adding `sample-client-test.yml` to Git:
 
 ```yaml
 app:
-  greeting: "Xin chao tu profile test"
+  greeting: "Hello from test profile"
 ```
 
-Commit tệp, đổi `spring.profiles.active` thành `test`, rồi khởi động lại client. Config Server sẽ tìm cấu hình theo application `sample-client`, profile `test` và label `main`.
+Commit the file, change `spring.profiles.active` to `test`, and restart the client. Config Server will look up configuration for application `sample-client`, profile `test`, and label `main`.
 
-Để thử label, tạo nhánh Git khác:
+To test labels, create another Git branch:
 
 ```powershell
 git switch -c experiment
 ```
 
-Thay đổi một giá trị, commit trên nhánh `experiment`, rồi gửi yêu cầu trực tiếp đến Config Server:
+Modify a value, commit on the `experiment` branch, and send a request directly to Config Server:
 
 ```powershell
 Invoke-RestMethod "http://localhost:8888/sample-client/dev/experiment" |
     ConvertTo-Json -Depth 10
 ```
 
-Vì Config Server đang giữ bản clone của repository local từ lần khởi động trước, hãy dừng và chạy lại Config Server sau khi tạo nhánh mới để bản clone nhận được label `experiment`. Trong hệ thống dùng remote Git, cần cấu hình và kiểm tra chu kỳ cập nhật repository phù hợp.
+Because Config Server holds a clone of the local repository from the previous startup, stop and restart Config Server after creating the new branch so its clone picks up the `experiment` label. In a system using remote Git, configure and verify an appropriate repository refresh interval.
 
-Client có thể yêu cầu label này bằng cách đổi `spring.cloud.config.label` thành `experiment`, sau đó khởi động lại. Khi hoàn tất thử nghiệm, có thể quay về nhánh chính bằng `git switch main`. Không dùng nhánh thử nghiệm cho môi trường production nếu chưa qua quy trình review và phát hành cấu hình.
+The client can request this label by changing `spring.cloud.config.label` to `experiment` and restarting. Once finished testing, you can return to the main branch with `git switch main`. Do not use an experimental branch for production without going through a configuration review and release process.
 
-## 9. Sự cố thường gặp và cách xử lý
+## 9. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Config Server không khởi động | Thiếu `@EnableConfigServer`, dependency sai phiên bản hoặc URI Git không hợp lệ | Xem log startup, kiểm tra dependency và `spring.cloud.config.server.git.uri` |
-| Config Server không đọc được repository | Sai đường dẫn, branch không tồn tại, thư mục chưa `git init` hoặc server không có quyền đọc | Chạy `git status`, `git branch --show-current`, kiểm tra URI tuyệt đối và quyền filesystem |
-| Endpoint trả về 404 hoặc thiếu key | Sai application/profile/label hoặc tên tệp không theo quy ước | Gọi endpoint đúng dạng `/{application}/{profile}/{label}` và kiểm tra tên YAML |
-| Client không kết nối được Config Server | Sai host/port, server chưa chạy, firewall hoặc dependency Config Client thiếu | Gọi endpoint server từ cùng máy/container với client; kiểm tra log kết nối |
-| Client khởi động nhưng không có property mong muốn | `spring.application.name`, profile hoặc label sai; cấu hình chưa commit | Kiểm tra application.yml của client và response Environment từ server |
-| Sửa YAML nhưng response vẫn là giá trị cũ | Config Server đang dùng bản clone/cache cũ hoặc commit vào nhánh khác | Xác nhận commit/branch, làm mới repository theo cấu hình hoặc restart server trong lab |
-| Client không tự đổi sau commit | Client chưa đọc lại cấu hình và chưa nhận refresh event | Restart client trong bài lab; tìm hiểu Actuator refresh/Bus ở bài tương ứng |
+| Config Server fails to start | Missing `@EnableConfigServer`, wrong dependency version, or invalid Git URI | Check startup logs, verify dependencies, and check `spring.cloud.config.server.git.uri` |
+| Config Server cannot read repository | Wrong path, branch does not exist, directory lacks `git init`, or server lacks read permissions | Run `git status`, `git branch --show-current`, check the absolute URI and filesystem permissions |
+| Endpoint returns 404 or missing keys | Wrong application/profile/label or filenames do not follow convention | Call the endpoint in the form `/{application}/{profile}/{label}` and check YAML filenames |
+| Client cannot connect to Config Server | Wrong host/port, server not running, firewall, or missing Config Client dependency | Call the server endpoint from the same machine/container as the client; check connection logs |
+| Client starts but lacks expected properties | Wrong `spring.application.name`, profile, or label; uncommitted configuration | Check the client's `application.yml` and the Environment response from the server |
+| Edited YAML still returns old values | Config Server is using an old clone/cache or commit went to a different branch | Verify commit/branch, refresh the repository per configuration, or restart the server in the lab |
+| Client does not update after commit | Client has not re-read configuration and has not received a refresh event | Restart the client in the lab; learn about Actuator refresh/Bus in the corresponding lesson |
 
-Khi chẩn đoán, hãy kiểm tra lần lượt từ nguồn đến nơi sử dụng: Git có commit đúng không, Config Server có trả đúng Environment không, client có yêu cầu đúng application/profile/label không, và bean có đọc đúng key không. Cách tách từng chặng giúp xác định lỗi nằm ở repository, server, client hay cách bind property.
+When diagnosing, inspect step by step from source to consumer: does Git have the right commit, does Config Server return the right Environment, does the client request the right application/profile/label, and does the bean read the right key? Isolating each stage reveals whether the issue is in the repository, server, client, or property binding.
 
-## 10. Đưa cấu hình local sang Git server dùng chung
+## 10. Moving Local Configuration to a Shared Git Server
 
-Khi bài thực hành đã chạy ổn, có thể chuyển repository từ filesystem local lên Git server nội bộ hoặc dịch vụ Git được tổ chức cho phép:
+Once the lab runs cleanly, you can move the repository from the local filesystem to an internal Git server or an organization-approved Git service:
 
-1. Tạo repository riêng cho cấu hình và đẩy các commit lên remote.
-2. Cấu hình quyền đọc tối thiểu cho tài khoản mà Config Server sử dụng.
-3. Thay `spring.cloud.config.server.git.uri` từ `file:///...` sang URL remote.
-4. Lưu credential trong secret manager hoặc biến môi trường được bảo vệ; không ghi credential vào Git.
-5. Chọn branch/tag làm `default-label` và quy định cách phát hành label cho từng môi trường.
-6. Kiểm tra HTTPS/TLS, xác thực client, quyền truy cập endpoint Config Server và chính sách log.
+1. Create a dedicated repository for configuration and push the commits to the remote.
+2. Configure least-privilege read access for the account used by Config Server.
+3. Change `spring.cloud.config.server.git.uri` from `file:///...` to the remote URL.
+4. Store credentials in a secret manager or protected environment variables; never store credentials in Git.
+5. Choose the branch/tag for `default-label` and define how labels are released for each environment.
+6. Verify HTTPS/TLS, client authentication, Config Server endpoint access permissions, and logging policies.
 
-Trong production, nên triển khai Config Server có giám sát và khả năng sẵn sàng phù hợp với mức độ phụ thuộc của các ứng dụng. Không expose endpoint cấu hình hoặc endpoint quản trị ra Internet công cộng. Repository Git nên có review và lịch sử thay đổi; bí mật cần được quản lý qua hệ thống secret riêng.
+In production, deploy Config Server with monitoring and availability appropriate to how heavily applications depend on it. Do not expose configuration endpoints or management endpoints to the public Internet. The Git repository should have code review and change history; secrets should be managed through a dedicated secret management system.
 
-Sau bài thực hành, bạn đã có một kho Git cấu hình, một Config Server đọc kho đó và một Config Client nhận property theo application/profile/label. Đây là môi trường nền để tiếp tục học về thứ tự ưu tiên property source, refresh khi chạy, Spring Cloud Bus, bảo vệ bí mật và quy trình quản trị thay đổi cấu hình.
+After this lab, you have a Git configuration repository, a Config Server reading that repository, and a Config Client receiving properties by application/profile/label. This provides the baseline environment to continue learning about property source precedence, runtime refresh, Spring Cloud Bus, secret protection, and configuration change governance.

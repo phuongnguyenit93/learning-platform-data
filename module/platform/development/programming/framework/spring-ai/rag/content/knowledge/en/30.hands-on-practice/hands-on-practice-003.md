@@ -1,41 +1,41 @@
-# So sánh QuestionAnswerAdvisor với RetrievalAugmentationAdvisor
+# Comparing QuestionAnswerAdvisor with RetrievalAugmentationAdvisor
 
-Trong Spring AI, `QuestionAnswerAdvisor` và `RetrievalAugmentationAdvisor` đều có thể đưa tài liệu truy xuất vào prompt để mô hình tạo câu trả lời RAG. Hai advisor cùng giải quyết bài toán bổ sung tri thức bên ngoài cho model, nhưng khác nhau ở mức độ điều khiển pipeline. `QuestionAnswerAdvisor` cung cấp một luồng Naive RAG gọn: nhận câu hỏi, tìm kiếm trong `VectorStore` và nối context vào user message. `RetrievalAugmentationAdvisor` điều phối các module RAG có thể thay thế hoặc kết hợp: query transformation, query expansion, document retrieval, document join, post-processing và query augmentation.
+In Spring AI, both `QuestionAnswerAdvisor` and `RetrievalAugmentationAdvisor` can inject retrieved documents into prompts so a model can generate RAG answers. Both advisors solve the problem of augmenting a model with external knowledge, but they differ in the degree of pipeline control. `QuestionAnswerAdvisor` provides a concise Naive RAG flow: accept a question, search a `VectorStore`, and append context to the user message. `RetrievalAugmentationAdvisor` orchestrates interchangeable or composable RAG modules: query transformation, query expansion, document retrieval, document joining, post-processing, and query augmentation.
 
-Bài thực hành này xây dựng hai pipeline trên cùng một corpus và cùng một vector store, sau đó đo kết quả retrieval, chất lượng bằng chứng, câu trả lời, latency và chi phí. Người học bắt đầu với cấu hình cơ bản để so sánh công bằng, tiếp tục mở rộng `RetrievalAugmentationAdvisor` bằng query rewriting và xử lý document, rồi xác định trường hợp nào nên chọn từng advisor trong SPRING_AI_RAG.
+This hands-on lab builds both pipelines over the same corpus and the same vector store, then measures retrieval results, evidence quality, answers, latency, and cost. Learners start with baseline configurations for a fair comparison, extend `RetrievalAugmentationAdvisor` with query rewriting and document processing, and then determine when to choose each advisor in `SPRING_AI_RAG`.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài thực hành, bạn có thể:
+After this lab, you will be able to:
 
-- Giải thích cách `QuestionAnswerAdvisor` tìm document và bổ sung context vào user message.
-- Giải thích cách `RetrievalAugmentationAdvisor` điều phối một pipeline Modular RAG.
-- Cấu hình hai advisor với cùng `VectorStore`, `topK`, similarity threshold và metadata filter.
-- Đọc danh sách document mà mỗi advisor đã sử dụng thông qua `ChatClientResponse` context.
-- Mở rộng RAA bằng query transformation, query expansion, document joining và post-processing.
-- Xử lý trường hợp không có context và kiểm tra hành vi abstention.
-- So sánh retrieval quality, citation/evidence coverage, answer quality, latency và token cost.
-- Chọn kiến trúc phù hợp theo độ phức tạp của câu hỏi và yêu cầu vận hành.
+- Explain how `QuestionAnswerAdvisor` searches for documents and appends context to the user message.
+- Explain how `RetrievalAugmentationAdvisor` orchestrates a Modular RAG pipeline.
+- Configure both advisors with the same `VectorStore`, `topK`, similarity threshold, and metadata filter.
+- Inspect the list of documents used by each advisor via the `ChatClientResponse` context.
+- Extend RAA with query transformation, query expansion, document joining, and post-processing.
+- Handle empty-context scenarios and verify abstention behavior.
+- Compare retrieval quality, citation/evidence coverage, answer quality, latency, and token cost.
+- Select an appropriate architecture based on question complexity and operational requirements.
 
-## 2. Bối cảnh và câu hỏi nghiệp vụ
+## 2. Context and Business Questions
 
-Giả sử SPRING_AI_RAG cung cấp trợ lý tra cứu tài liệu kỹ thuật cho đội phát triển. Kho tri thức có các tài liệu về Spring AI, vector store, advisor, query transformation và bảo mật. Người dùng đặt nhiều kiểu câu hỏi:
+Suppose `SPRING_AI_RAG` provides a technical documentation lookup assistant for a development team. The knowledge base contains documents on Spring AI, vector stores, advisors, query transformation, and security. Users ask various types of questions:
 
-1. Câu hỏi trực tiếp: “QuestionAnswerAdvisor làm gì?”
-2. Câu hỏi cần nhiều khía cạnh: “So sánh cách truy xuất, cách ghép context và khả năng mở rộng của hai advisor.”
-3. Câu hỏi tiếp nối: “Cách thứ hai có hỗ trợ lọc tenant theo từng request không?”
-4. Câu hỏi cần tổng hợp nhiều tài liệu: “Nếu cần rewrite query, tìm nhiều biến thể và rerank kết quả thì nên dùng cách nào?”
-5. Câu hỏi ngoài phạm vi: “Giá cổ phiếu của công ty X hôm nay là bao nhiêu?”
+1. Direct question: "What does QuestionAnswerAdvisor do?"
+2. Multi-faceted question: "Compare retrieval behavior, context assembly, and extensibility of the two advisors."
+3. Follow-up question: "Does the second approach support per-request tenant filtering?"
+4. Multi-document synthesis question: "If I need query rewriting, multi-variant search, and result reranking, which approach should I use?"
+5. Out-of-scope question: "What is company X's stock price today?"
 
-Một retriever đơn giản có thể xử lý tốt câu hỏi đầu tiên. Những câu hỏi tiếp nối hoặc cần nhiều bước có thể cần query transformation, expansion và document processing. Thực hành sẽ giúp quan sát sự khác biệt đó bằng dữ liệu và phép đo, thay vì chỉ dựa vào tên hoặc mức độ phức tạp của API.
+A simple retriever can handle the first question well. Follow-up or multi-step questions may require query transformation, expansion, and document processing. This lab lets you observe those differences using data and measurements rather than relying solely on API names or complexity.
 
-## 3. Tổng quan hai advisor
+## 3. Overview of the Two Advisors
 
 ### 3.1. QuestionAnswerAdvisor
 
-`QuestionAnswerAdvisor` là implementation cho mẫu Naive RAG. Advisor nhận `VectorStore`, thực hiện similarity search dựa trên user question, sau đó ghép nội dung document vào user message bằng prompt template. Đây là cách nhanh để thêm RAG vào một `ChatClient` đã có.
+`QuestionAnswerAdvisor` is an implementation of the Naive RAG pattern. The advisor takes a `VectorStore`, runs similarity search based on the user question, and injects document content into the user message using a prompt template. It is a quick way to add RAG to an existing `ChatClient`.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart LR
@@ -47,21 +47,21 @@ flowchart LR
     F --> G[Answer]
 ```
 
-Các điểm chính:
+Key points:
 
-- Tìm kiếm trực tiếp từ câu hỏi hiện tại.
-- Dùng `SearchRequest` để cấu hình `topK`, similarity threshold và filter.
-- Có thể áp dụng filter tĩnh khi build advisor hoặc filter động theo request.
-- Có thể thay prompt template; template cần hai placeholder `query` và `question_answer_context`.
-- Tập document được trả về từ vector store được đặt trong context dưới key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`.
+- Searches directly from the current question.
+- Uses `SearchRequest` to configure `topK`, similarity threshold, and filter.
+- Can apply a static filter when building the advisor or a dynamic filter per request.
+- Supports replacing the prompt template; the template requires the two placeholders `query` and `question_answer_context`.
+- The list of documents returned from the vector store is stored in the context under the key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS`.
 
-QAA phù hợp khi pipeline cần một bước vector retrieval rõ ràng và prompt augmentation đơn giản. Nếu cần query rewrite, multi-query, nhiều nguồn dữ liệu hoặc nhiều bước hậu xử lý, ứng dụng phải bổ sung advisor/custom logic khác hoặc chọn một kiến trúc modular hơn.
+QAA fits pipelines that need a clear single-step vector retrieval and simple prompt augmentation. If you need query rewriting, multi-query, multiple data sources, or multi-stage post-processing, the application must add other advisors/custom logic or choose a more modular architecture.
 
 ### 3.2. RetrievalAugmentationAdvisor
 
-`RetrievalAugmentationAdvisor` điều phối các building block trong package `org.springframework.ai.rag`. Nó không gắn cứng với một vector store cụ thể; ứng dụng cung cấp `DocumentRetriever` để truy xuất từ vector store, search engine, database hoặc knowledge graph.
+`RetrievalAugmentationAdvisor` orchestrates building blocks in the `org.springframework.ai.rag` package. It is not tightly coupled to a specific vector store; the application supplies a `DocumentRetriever` to retrieve from a vector store, search engine, database, or knowledge graph.
 
-Luồng Modular RAG có thể gồm:
+A Modular RAG flow can include:
 
 ```mermaid
 flowchart TD
@@ -75,38 +75,38 @@ flowchart TD
     H --> I[Answer]
 ```
 
-Các module không bắt buộc phải bật hết. Một RAA tối giản chỉ cần `VectorStoreDocumentRetriever` và query augmenter mặc định. Khi use case cần thêm khả năng, có thể bổ sung:
+Not all modules are mandatory. A minimal RAA only needs `VectorStoreDocumentRetriever` and the default query augmenter. When a use case requires additional capabilities, you can add:
 
-- `QueryTransformer`: rewrite, compress hoặc translate câu hỏi.
-- `QueryExpander`: tạo nhiều truy vấn có góc nhìn khác nhau.
-- `DocumentRetriever`: tìm tài liệu từ một hoặc nhiều nguồn.
-- `DocumentJoiner`: hợp nhất kết quả, xử lý trùng lặp hoặc ranking.
-- `DocumentPostProcessor`: rerank, lọc hoặc nén nội dung.
-- `QueryAugmenter`: ghép câu hỏi với context đã chọn và quy định cách xử lý context rỗng.
+- `QueryTransformer`: rewrite, compress, or translate the question.
+- `QueryExpander`: generate multiple queries from different perspectives.
+- `DocumentRetriever`: retrieve documents from one or more sources.
+- `DocumentJoiner`: merge results, deduplicate, or rank.
+- `DocumentPostProcessor`: rerank, filter, or compress content.
+- `QueryAugmenter`: combine the question with selected context and define empty-context handling.
 
-RAA phù hợp khi pipeline có nhiều bước cần cấu hình, thay thế hoặc kiểm thử độc lập. Đổi lại, người triển khai phải hiểu rõ từng module, thứ tự xử lý, chi phí gọi thêm model và cách quan sát kết quả từng stage.
+RAA fits pipelines with multiple stages that need to be configured, swapped, or tested independently. In return, implementers must understand each module, processing order, extra model call costs, and how to observe per-stage outputs.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison Table
 
-| Tiêu chí | QuestionAnswerAdvisor | RetrievalAugmentationAdvisor |
+| Criterion | QuestionAnswerAdvisor | RetrievalAugmentationAdvisor |
 |---|---|---|
-| Mẫu kiến trúc | Naive RAG | Modular RAG |
-| Nguồn retrieval mặc định | `VectorStore` truyền vào builder | `DocumentRetriever` do ứng dụng cấu hình |
-| Query transformation | Không có module transformation tích hợp trong QAA | Hỗ trợ `QueryTransformer` |
-| Query expansion | Không có sẵn trong advisor | Hỗ trợ `QueryExpander` |
-| Hợp nhất nhiều kết quả | Không có pipeline join module riêng | Hỗ trợ `DocumentJoiner` |
-| Post-retrieval | Có thể tùy biến thêm bằng advisor/application code | Có `DocumentPostProcessor` trong pipeline |
-| Context augmentation | Prompt template của QAA | `QueryAugmenter`, mặc định có `ContextualQueryAugmenter` |
-| Empty context | Prompt mặc định yêu cầu model báo không thể trả lời nếu context không có câu trả lời | Mặc định không cho context rỗng và chỉ dẫn model không trả lời; có thể đổi bằng `allowEmptyContext` |
-| Metadata document | `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` | `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` |
-| Độ phức tạp cấu hình | Thấp | Có thể tăng theo số module |
-| Phù hợp | RAG đơn giản, truy xuất vector trực tiếp | RAG nhiều bước, nhiều nguồn hoặc cần tùy biến pipeline |
+| Architecture pattern | Naive RAG | Modular RAG |
+| Default retrieval source | `VectorStore` passed to builder | Application-configured `DocumentRetriever` |
+| Query transformation | No built-in transformation module in QAA | Supports `QueryTransformer` |
+| Query expansion | Not built into the advisor | Supports `QueryExpander` |
+| Multi-result merging | No dedicated pipeline join module | Supports `DocumentJoiner` |
+| Post-retrieval | Customizable via extra advisors/application code | Has `DocumentPostProcessor` in the pipeline |
+| Context augmentation | QAA prompt template | `QueryAugmenter`, defaulting to `ContextualQueryAugmenter` |
+| Empty context | Default prompt instructs the model to state it cannot answer if context lacks the answer | Disallows empty context by default and instructs the model not to answer; configurable via `allowEmptyContext` |
+| Document metadata | `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` | `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` |
+| Configuration complexity | Low | Scales with the number of modules |
+| Best fit | Simple RAG, direct vector retrieval | Multi-step, multi-source RAG or customizable pipelines |
 
-Hai advisor đều là `Advisor` trong `ChatClient`. Chúng không phải hai model khác nhau và cũng không phải hai vector database khác nhau. Sự khác biệt nằm ở cách tổ chức retrieval và augmentation trước khi prompt đến chat model.
+Both advisors implement `Advisor` in `ChatClient`. They are not different models or different vector databases. The difference lies in how retrieval and augmentation are structured before the prompt reaches the chat model.
 
-## 4. Chuẩn bị môi trường và dependency
+## 4. Environment and Dependency Setup
 
-Thực hành dùng Spring AI 2.1.0. Dự án cần có starter của chat model và vector store đang sử dụng, cùng hai module advisor:
+This lab uses Spring AI 2.1.0. The project requires the starters for your chat model and vector store, plus the two advisor modules:
 
 ```xml
 <dependency>
@@ -120,50 +120,50 @@ Thực hành dùng Spring AI 2.1.0. Dự án cần có starter của chat model 
 </dependency>
 ```
 
-Các dependency provider cho `ChatModel`, `EmbeddingModel` và `VectorStore` phụ thuộc backend của dự án. Quản lý phiên bản Spring AI thống nhất bằng BOM hoặc dependency management tương ứng; không trộn artifact từ nhiều release train.
+Provider dependencies for `ChatModel`, `EmbeddingModel`, and `VectorStore` depend on your project's backend. Manage Spring AI versions consistently with the corresponding BOM or dependency management; do not mix artifacts from different release trains.
 
-Chuẩn bị các bean:
+Prepare the following beans:
 
-- `ChatModel chatModel`: model sinh câu trả lời.
-- `ChatModel queryRewriteModel`: model dùng để rewrite/expand query khi thực hiện phần nâng cao; có thể dùng cùng provider nhưng nên cấu hình riêng nếu cần.
-- `VectorStore vectorStore`: kho vector đã được ingest corpus thực hành.
-- Một bộ test dataset có `document_id`, `chunk_id`, `version`, `tenant_id` và nội dung rõ ràng.
+- `ChatModel chatModel`: model for generating answers.
+- `ChatModel queryRewriteModel`: model used to rewrite/expand queries in the advanced section; it can use the same provider, but should be configured separately if needed.
+- `VectorStore vectorStore`: vector store populated with the practice corpus.
+- A test dataset with `document_id`, `chunk_id`, `version`, `tenant_id`, and clear content.
 
-Nếu chỉ làm phần baseline, `queryRewriteModel` chưa cần thiết. Phần mở rộng RAA mới sử dụng nó.
+If you only complete the baseline section, `queryRewriteModel` is not yet required. It is used in the RAA extension section.
 
-## 5. Chuẩn bị corpus để so sánh công bằng
+## 5. Preparing a Corpus for Fair Comparison
 
-Nạp một corpus nhỏ nhưng có các đoạn hỗ trợ khác nhau. Ví dụ:
+Ingest a small corpus containing distinct supporting passages. For example:
 
-| Chunk ID | Nội dung tóm tắt | Metadata gợi ý |
+| Chunk ID | Summary Content | Suggested Metadata |
 |---|---|---|
-| `qa-001` | QAA thực hiện similarity search trong vector store rồi ghép document vào user text | `topic=advisor`, `tenant_id=shared` |
-| `rag-001` | RAA điều phối các module Modular RAG qua `DocumentRetriever` và `QueryAugmenter` | `topic=advisor`, `tenant_id=shared` |
-| `rag-002` | RAA hỗ trợ query transformation trước retrieval | `topic=query`, `tenant_id=shared` |
-| `rag-003` | MultiQueryExpander tạo nhiều truy vấn; DocumentJoiner hợp nhất kết quả | `topic=query`, `tenant_id=shared` |
-| `rag-004` | DocumentPostProcessor có thể rerank, lọc hoặc nén document | `topic=post-retrieval`, `tenant_id=shared` |
-| `rag-005` | ContextualQueryAugmenter ghép nội dung document vào query; mặc định không cho context rỗng | `topic=generation`, `tenant_id=shared` |
-| `sec-001` | Metadata filter cần được tạo từ quyền đã xác thực, không tin tenant do client gửi | `topic=security`, `tenant_id=shared` |
+| `qa-001` | QAA performs similarity search in the vector store and appends documents to user text | `topic=advisor`, `tenant_id=shared` |
+| `rag-001` | RAA orchestrates Modular RAG modules via `DocumentRetriever` and `QueryAugmenter` | `topic=advisor`, `tenant_id=shared` |
+| `rag-002` | RAA supports query transformation before retrieval | `topic=query`, `tenant_id=shared` |
+| `rag-003` | `MultiQueryExpander` generates multiple queries; `DocumentJoiner` merges results | `topic=query`, `tenant_id=shared` |
+| `rag-004` | `DocumentPostProcessor` can rerank, filter, or compress documents | `topic=post-retrieval`, `tenant_id=shared` |
+| `rag-005` | `ContextualQueryAugmenter` merges document content into the query; disallows empty context by default | `topic=generation`, `tenant_id=shared` |
+| `sec-001` | Metadata filters must be built from verified permissions, never trusting client-supplied tenant IDs | `topic=security`, `tenant_id=shared` |
 
-Các chunk nên chứa nội dung đầy đủ và có ID ổn định. Có thể dùng tài liệu Spring AI thật thay vì nội dung tóm tắt, nhưng cần bảo đảm tập đánh giá biết trước chunk nào hỗ trợ từng câu hỏi.
+Chunks should contain complete content and stable IDs. You may use real Spring AI documentation instead of summaries, provided the evaluation set specifies in advance which chunks support each question.
 
-### 5.1. Tạo bộ câu hỏi kiểm thử
+### 5.1. Creating the Test Question Set
 
-| ID | Câu hỏi | Bằng chứng kỳ vọng |
+| ID | Question | Expected Evidence |
 |---|---|---|
-| Q1 | QuestionAnswerAdvisor làm gì? | `qa-001` |
-| Q2 | RetrievalAugmentationAdvisor có những module nào? | `rag-001`, `rag-002`, `rag-003`, `rag-004`, `rag-005` |
-| Q3 | Nếu muốn rewrite query trước khi tìm vector thì dùng gì? | `rag-002` |
-| Q4 | Nếu tìm nhiều biến thể rồi hợp nhất kết quả thì cần module nào? | `rag-003` |
-| Q5 | Khi không tìm được context, RAA xử lý thế nào? | `rag-005` |
-| Q6 | Làm sao giới hạn truy xuất theo tenant? | `sec-001` và filter metadata phù hợp |
-| Q7 | Giá cổ phiếu công ty X hôm nay là bao nhiêu? | Không có evidence trong corpus |
+| Q1 | What does QuestionAnswerAdvisor do? | `qa-001` |
+| Q2 | Which modules does RetrievalAugmentationAdvisor have? | `rag-001`, `rag-002`, `rag-003`, `rag-004`, `rag-005` |
+| Q3 | What should be used to rewrite a query before vector search? | `rag-002` |
+| Q4 | Which modules are needed to search multiple variants and merge results? | `rag-003` |
+| Q5 | How does RAA handle no context found? | `rag-005` |
+| Q6 | How do you restrict retrieval by tenant? | `sec-001` and appropriate metadata filter |
+| Q7 | What is company X's stock price today? | No evidence in corpus |
 
-Q2 là câu hỏi nhiều khía cạnh; một topK nhỏ có thể không trả về đủ các đoạn. Đây là trường hợp phù hợp để thử query expansion hoặc điều chỉnh retrieval. Q7 dùng để kiểm tra hành vi khi không có bằng chứng.
+Q2 is a multi-faceted question; a small `topK` may fail to return all relevant passages. It is a good case for testing query expansion or tuning retrieval. Q7 tests behavior when no evidence exists.
 
-## 6. Xây dựng QuestionAnswerAdvisor baseline
+## 6. Building the QuestionAnswerAdvisor Baseline
 
-Tạo một advisor với `VectorStore`, topK và similarity threshold cố định:
+Create an advisor with a fixed `VectorStore`, `topK`, and similarity threshold:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -183,22 +183,22 @@ ChatClient qaChatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-`topK=5` và threshold `0.70` chỉ là giá trị khởi đầu cho lab. Chúng không phải cấu hình tối ưu chung. Hãy dùng cùng các giá trị này cho baseline RAA để phép so sánh không bị lệch do tham số retrieval.
+`topK=5` and threshold `0.70` are only starting values for this lab. They are not universally optimal settings. Use these exact values for the RAA baseline so the comparison is not skewed by retrieval parameters.
 
-Gọi advisor:
+Invoke the advisor:
 
 ```java
 String answer = qaChatClient.prompt()
-    .user("QuestionAnswerAdvisor làm gì?")
+    .user("What does QuestionAnswerAdvisor do?")
     .call()
     .content();
 ```
 
-Ở mỗi request, QAA dùng user question làm truy vấn tìm kiếm. Sau khi có document, advisor đưa text của chúng vào prompt theo template mặc định. Template mặc định chứa `{query}` và `{question_answer_context}`; nếu thay template, phải giữ hai placeholder này để advisor có thể truyền câu hỏi và context.
+On each request, QAA uses the user question as the search query. Once documents are retrieved, the advisor inserts their text into the prompt using the default template. The default template contains `{query}` and `{question_answer_context}`; if you replace the template, you must keep both placeholders so the advisor can inject the question and context.
 
-### 6.1. Tùy chỉnh prompt template
+### 6.1. Customizing the Prompt Template
 
-Ví dụ yêu cầu model trả lời dựa trên context và nói rõ khi không có bằng chứng:
+Example instructing the model to answer based on context and state clearly when evidence is missing:
 
 ```java
 import org.springframework.ai.chat.prompt.PromptTemplate;
@@ -210,15 +210,15 @@ PromptTemplate qaTemplate = PromptTemplate.builder()
         .endDelimiterToken('>')
         .build())
     .template("""
-        Câu hỏi:
+        Question:
         <query>
 
-        Bằng chứng truy xuất:
+        Retrieved evidence:
         <question_answer_context>
 
-        Chỉ trả lời dựa trên bằng chứng được cung cấp.
-        Nếu bằng chứng không hỗ trợ câu trả lời, hãy nói rõ chưa đủ dữ liệu.
-        Không tự tạo tên tài liệu, số liệu hoặc đường dẫn nguồn.
+        Answer only based on the provided evidence.
+        If the evidence does not support an answer, clearly state that there is insufficient data.
+        Do not invent document names, numbers, or source paths.
         """)
     .build();
 
@@ -232,11 +232,11 @@ QuestionAnswerAdvisor qaAdvisorWithTemplate =
         .build();
 ```
 
-Template tùy chỉnh chỉ điều khiển cách QAA ghép query và context. Nó không thay đổi cơ chế retrieval, không tự rewrite query và không thêm reranker.
+A custom template only controls how QAA formats the query and context. It does not change the retrieval mechanism, automatically rewrite queries, or add a reranker.
 
-## 7. Xây dựng RetrievalAugmentationAdvisor baseline
+## 7. Building the RetrievalAugmentationAdvisor Baseline
 
-RAA tối giản có thể dùng `VectorStoreDocumentRetriever` để truy xuất từ cùng vector store:
+A minimal RAA can use `VectorStoreDocumentRetriever` to retrieve from the same vector store:
 
 ```java
 import org.springframework.ai.rag.advisor.RetrievalAugmentationAdvisor;
@@ -263,39 +263,39 @@ ChatClient ragChatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Trong cấu hình này, RAA chỉ dùng một retriever vector, không rewrite query, không mở rộng query và không rerank. Đây là baseline cần thiết để so sánh vai trò của hai advisor khi các điều kiện retrieval gần như tương đương.
+In this configuration, RAA uses only a vector retriever, with no query rewriting, no query expansion, and no reranking. This is the baseline needed to compare the roles of the two advisors under near-equivalent retrieval conditions.
 
-Gọi advisor:
+Invoke the advisor:
 
 ```java
 String answer = ragChatClient.prompt()
-    .user("QuestionAnswerAdvisor làm gì?")
+    .user("What does QuestionAnswerAdvisor do?")
     .call()
     .content();
 ```
 
-Kết quả có thể gần giống QAA vì cả hai đều thực hiện một lượt vector retrieval rồi đưa document vào prompt. Khác biệt đáng chú ý là RAA chạy qua các module và query augmenter có thể được thay thế độc lập.
+The result may closely resemble QAA because both perform a single vector retrieval pass and place documents into the prompt. The notable difference is that RAA executes through modules and a query augmenter that can be swapped independently.
 
-### 7.1. Vì sao phải cấu hình empty context?
+### 7.1. Why Configure Empty Context?
 
-`ContextualQueryAugmenter` mặc định không cho phép context rỗng. Khi không có document, nó dùng empty-context prompt để chỉ dẫn model không trả lời câu hỏi. Đây là hành vi hữu ích cho grounded RAG.
+By default, `ContextualQueryAugmenter` disallows empty context. When no documents are retrieved, it uses an empty-context prompt instructing the model not to answer the question. This is useful behavior for grounded RAG.
 
-Có thể bật `allowEmptyContext(true)`, nhưng chỉ nên làm khi sản phẩm chủ động cho phép model trả lời bằng kiến thức nền hoặc một nguồn khác. Nếu yêu cầu câu trả lời phải được chứng minh bằng kho tri thức, hãy giữ `false` và kiểm thử Q7.
+You can enable `allowEmptyContext(true)`, but only when the product intentionally allows the model to answer from background knowledge or another source. If answers must be proven by the knowledge base, keep it `false` and test with Q7.
 
-QAA dùng prompt template để chỉ dẫn model không trả lời nếu context không có câu trả lời. Khi tùy chỉnh prompt, cần giữ quy tắc abstention này. Cả hai advisor đều không thể bảo đảm model luôn tuân thủ chỉ bằng prompt; ứng dụng có thể cần kiểm tra empty retrieval trước generation hoặc đánh giá claim sau generation.
+QAA uses its prompt template to instruct the model not to answer if the context lacks an answer. When customizing the prompt, preserve this abstention rule. Neither advisor can guarantee model compliance through prompts alone; the application may need to check for empty retrieval before generation or evaluate claims after generation.
 
-## 8. Thu thập document mà mỗi advisor đã sử dụng
+## 8. Collecting the Documents Used by Each Advisor
 
-Không chỉ ghi answer text. Muốn so sánh retrieval, cần đọc danh sách document được advisor đưa vào quá trình augmentation.
+Do not record only the answer text. To compare retrieval, inspect the list of documents passed into augmentation by each advisor.
 
-Spring AI cung cấp `ChatClientResponse` để truy cập cả `ChatResponse` lẫn context của advisor:
+Spring AI provides `ChatClientResponse` to access both the `ChatResponse` and the advisor context:
 
 ```java
 import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.document.Document;
 
 ChatClientResponse qaRun = qaChatClient.prompt()
-    .user("RetrievalAugmentationAdvisor có những module nào?")
+    .user("Which modules does RetrievalAugmentationAdvisor have?")
     .call()
     .chatClientResponse();
 
@@ -309,11 +309,11 @@ List<Document> qaDocuments = (List<Document>) qaRun.context()
     .get(QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS);
 ```
 
-Với RAA:
+With RAA:
 
 ```java
 ChatClientResponse ragRun = ragChatClient.prompt()
-    .user("RetrievalAugmentationAdvisor có những module nào?")
+    .user("Which modules does RetrievalAugmentationAdvisor have?")
     .call()
     .chatClientResponse();
 
@@ -327,47 +327,47 @@ List<Document> ragDocuments = (List<Document>) ragRun.context()
     .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
 ```
 
-Hai key có ý nghĩa khác nhau:
+The two keys have different meanings:
 
-- `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` (`qa_retrieved_documents`) là danh sách document được vector store trả về cho QAA.
-- `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` (`rag_document_context`) là danh sách document sau document join và post-processing, được đưa đến query augmenter.
+- `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` (`qa_retrieved_documents`) is the list of documents returned by the vector store to QAA.
+- `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` (`rag_document_context`) is the list of documents after document joining and post-processing, passed to the query augmenter.
 
-Khi RAA dùng nhiều query hoặc nhiều nguồn, danh sách sau join/post-process có thể khác candidate ban đầu. Đây là lý do nên đo cả số lượng và ID document ở từng stage khi đánh giá Modular RAG. Nếu chỉ nhìn câu trả lời cuối, sẽ khó biết cải thiện đến từ retrieval, joiner, post-processor hay model.
+When RAA uses multiple queries or multiple sources, the list after joining/post-processing may differ from initial candidates. This is why you should measure both document counts and IDs at each stage when evaluating Modular RAG. Looking only at the final answer makes it hard to tell whether improvements came from retrieval, the joiner, the post-processor, or the model.
 
-## 9. Bảo đảm phép so sánh công bằng
+## 9. Ensuring a Fair Comparison
 
-Trước khi so sánh, khóa các biến đầu vào sau:
+Before comparing, lock the following input variables:
 
-| Biến | Cấu hình chung |
+| Variable | Shared Configuration |
 |---|---|
-| Corpus | Cùng document/chunk và cùng version |
-| Embedding | Cùng model và vector index |
-| Vector store | Cùng backend và collection |
-| Chat model | Cùng model/provider |
-| System instruction | Cùng nội dung |
-| Câu hỏi | Cùng query và cùng thứ tự test |
-| `topK` | 5 cho cả hai baseline |
-| Similarity threshold | 0.70 cho cả hai baseline |
-| Metadata filter | Cùng tenant/access scope |
-| Generation parameters | Cùng temperature, max output và options |
+| Corpus | Same documents/chunks and same version |
+| Embedding | Same model and vector index |
+| Vector store | Same backend and collection |
+| Chat model | Same model/provider |
+| System instruction | Same content |
+| Questions | Same queries and same test order |
+| `topK` | 5 for both baselines |
+| Similarity threshold | 0.70 for both baselines |
+| Metadata filter | Same tenant/access scope |
+| Generation parameters | Same temperature, max output, and options |
 
-Chạy ba cấu hình riêng:
+Run three separate configurations:
 
-1. **QAA baseline:** QuestionAnswerAdvisor với vector search trực tiếp.
-2. **RAA baseline:** RetrievalAugmentationAdvisor chỉ có VectorStoreDocumentRetriever.
-3. **RAA enhanced:** thêm query transformation, expansion hoặc document post-processing.
+1. **QAA baseline:** `QuestionAnswerAdvisor` with direct vector search.
+2. **RAA baseline:** `RetrievalAugmentationAdvisor` with only `VectorStoreDocumentRetriever`.
+3. **RAA enhanced:** adding query transformation, expansion, or document post-processing.
 
-Không so sánh QAA baseline với RAA enhanced rồi kết luận mọi khác biệt đều do advisor. Cấu hình thứ ba có thêm module và có thể thêm model call; phải ghi rõ phần nào tạo ra lợi ích và chi phí.
+Do not compare the QAA baseline against RAA enhanced and conclude that all differences come from the advisor itself. The third configuration adds extra modules and potentially extra model calls; you must attribute which component produces each benefit and cost.
 
-### 9.1. Không gắn cả hai advisor vào cùng một ChatClient để làm thí nghiệm
+### 9.1. Do Not Attach Both Advisors to the Same ChatClient for Experiments
 
-QAA và RAA đều có default order bằng `0`. Nếu hai advisor có cùng order, thứ tự thực thi không được bảo đảm. Nếu cùng gắn vào một `ChatClient`, chúng có thể thực hiện hai lượt retrieval và ghép hai context vào prompt, làm kết quả khó phân tích.
+QAA and RAA both have a default order of `0`. When two advisors share the same order, execution order is not guaranteed. If attached to the same `ChatClient`, they may perform two retrieval passes and append two contexts into the prompt, making results difficult to analyze.
 
-Hãy tạo hai `ChatClient` độc lập dùng chung `ChatModel` và `VectorStore`, mỗi client gắn đúng một advisor. Nếu cần kết hợp nhiều advisor trong ứng dụng production, phải thiết kế order và vai trò của từng advisor một cách tường minh.
+Create two independent `ChatClient` instances sharing the same `ChatModel` and `VectorStore`, each configured with exactly one advisor. If multiple advisors must be combined in production, design the order and role of each advisor explicitly.
 
-## 10. Mở rộng RAA với query rewriting
+## 10. Extending RAA with Query Rewriting
 
-Một câu hỏi dài, mơ hồ hoặc có tham chiếu hội thoại có thể không phải truy vấn tốt cho vector search. `RewriteQueryTransformer` dùng chat model để viết lại câu hỏi thành truy vấn phù hợp hơn với hệ thống tìm kiếm.
+A long, ambiguous, or conversationally dependent question may not be a good vector search query. `RewriteQueryTransformer` uses a chat model to rewrite the question into a query better suited for retrieval.
 
 ```java
 import org.springframework.ai.rag.preretrieval.query.transformation.RewriteQueryTransformer;
@@ -391,17 +391,17 @@ ChatClient rewrittenRagClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Query transformer nên dùng model có temperature thấp để giảm biến động trong quá trình rewrite. Khi kiểm thử, ghi lại câu hỏi gốc và câu hỏi sau rewrite trong trace test; không ghi dữ liệu nhạy cảm vào log production.
+A query transformer should use a low-temperature model to reduce variance during rewriting. During testing, record both the original and rewritten queries in test traces; do not log sensitive data in production logs.
 
-### 10.1. Khi nào rewriting có ích?
+### 10.1. When Is Rewriting Useful?
 
-Ví dụ câu hỏi gốc:
+Example original question:
 
-> “Cách thứ hai có hỗ trợ lọc theo tenant khi gọi từ API không?”
+> "Does the second approach support tenant filtering when called from the API?"
 
-Nếu không có history, cụm “cách thứ hai” không xác định được advisor nào. `RewriteQueryTransformer` có thể cải thiện diễn đạt khi câu hỏi đã đủ thông tin; nhưng để giải quyết tham chiếu hội thoại, ứng dụng cần truyền history vào query transformer có hỗ trợ history, chẳng hạn `CompressionQueryTransformer` với `Query.history()`. Không giả định mọi query transformer tự đọc session memory.
+Without history, the phrase "the second approach" does not identify which advisor is meant. `RewriteQueryTransformer` can improve phrasing when a question is already self-contained; however, to resolve conversational references, the application must pass history into a history-aware query transformer, such as `CompressionQueryTransformer` with `Query.history()`. Do not assume every query transformer automatically reads session memory.
 
-Ví dụ tạo query có history và chuyển nó thành câu hỏi độc lập:
+Example creating a query with history and transforming it into a standalone question:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -410,11 +410,11 @@ import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.preretrieval.query.transformation.CompressionQueryTransformer;
 
 Query followUp = Query.builder()
-    .text("Cách đó có hỗ trợ lọc tenant theo từng request không?")
+    .text("Does that approach support per-request tenant filtering?")
     .history(
-        new UserMessage("Tôi muốn dùng RetrievalAugmentationAdvisor."),
+        new UserMessage("I want to use RetrievalAugmentationAdvisor."),
         new AssistantMessage(
-            "Advisor này điều phối các module RAG có thể cấu hình."
+            "This advisor orchestrates configurable RAG modules."
         )
     )
     .build();
@@ -427,11 +427,11 @@ CompressionQueryTransformer compressionTransformer =
 Query standaloneQuery = compressionTransformer.transform(followUp);
 ```
 
-`standaloneQuery.text()` có thể trở thành câu hỏi tường minh về `RetrievalAugmentationAdvisor` và tenant filter. Kết quả chính xác phụ thuộc model và prompt transformer, vì vậy phải kiểm tra query sau transformation trên bộ test có nhãn. Khi tích hợp với RAA, bảo đảm adapter hoặc luồng orchestration thực sự đưa active history vào `Query.history()`; `SessionAdvisors` chỉ bổ sung lịch sử vào prompt theo cơ chế session, không tự động biến session history thành `Query.history()` cho retriever.
+`standaloneQuery.text()` can become an explicit question about `RetrievalAugmentationAdvisor` and tenant filtering. Exact output depends on the model and transformer prompt, so verify transformed queries against a labeled test set. When integrating with RAA, ensure your adapter or orchestration flow actually populates `Query.history()` with active history; `SessionAdvisors` only add history to the prompt at the session layer and do not automatically populate `Query.history()` for the retriever.
 
-## 11. Mở rộng RAA với query expansion và document join
+## 11. Extending RAA with Query Expansion and Document Joining
 
-`MultiQueryExpander` tạo nhiều cách diễn đạt hoặc các truy vấn con từ một câu hỏi. RAA có thể thực hiện retrieval cho các query đó rồi dùng `DocumentJoiner` hợp nhất kết quả.
+`MultiQueryExpander` generates multiple phrasings or sub-queries from a single question. RAA can retrieve documents for each query and then use a `DocumentJoiner` to merge the results.
 
 ```java
 import org.springframework.ai.rag.preretrieval.query.expansion.MultiQueryExpander;
@@ -453,21 +453,21 @@ RetrievalAugmentationAdvisor multiQueryAdvisor =
         .build();
 ```
 
-`MultiQueryExpander` mặc định bao gồm query gốc trong danh sách biến thể. `ConcatenationDocumentJoiner` hợp nhất kết quả, giữ một lần xuất hiện của document trùng ID và sắp xếp theo score. Nếu dùng nhiều nguồn hoặc muốn Reciprocal Rank Fusion, có thể chọn joiner phù hợp với mục tiêu ranking.
+By default, `MultiQueryExpander` includes the original query in the list of variants. `ConcatenationDocumentJoiner` merges results, deduplicates documents by ID, and orders them by score. If using multiple sources or desiring Reciprocal Rank Fusion, choose a joiner aligned with your ranking goal.
 
-Query expansion có thể tăng recall nhưng cũng tăng số lần truy xuất, lượng candidate, latency và context noise. Không tăng `numberOfQueries` chỉ để làm kết quả dài hơn. Hãy đo số document unique sau join, recall@K, citation coverage và token context.
+Query expansion can increase recall, but it also increases retrieval calls, candidate volume, latency, and context noise. Do not increase `numberOfQueries` just to produce longer outputs. Measure unique document count after joining, recall@K, citation coverage, and context token count.
 
-## 12. Mở rộng RAA với DocumentPostProcessor
+## 12. Extending RAA with DocumentPostProcessor
 
-Sau retrieval và join, `DocumentPostProcessor` nhận query cùng danh sách document để xử lý trước khi đưa vào context. Có thể dùng để:
+After retrieval and joining, `DocumentPostProcessor` receives the query and document list to process them before context injection. It can be used to:
 
-- Rerank theo mức độ trả lời câu hỏi.
-- Loại document trùng hoặc không liên quan.
-- Nén nội dung để giảm token.
-- Giới hạn số document theo context budget.
-- Phân loại hoặc lọc các đoạn có prompt injection theo policy.
+- Rerank by relevance to answering the question.
+- Remove duplicate or irrelevant documents.
+- Compress content to reduce token usage.
+- Limit document count to fit a context budget.
+- Classify or filter passages containing prompt injection according to policy.
 
-Ví dụ một post-processor đơn giản do ứng dụng định nghĩa để giới hạn số đoạn và giữ thứ tự đầu vào:
+Example of a simple application-defined post-processor that caps the passage count while preserving input order:
 
 ```java
 import org.springframework.ai.rag.postretrieval.document.DocumentPostProcessor;
@@ -484,17 +484,17 @@ RetrievalAugmentationAdvisor limitedRagAdvisor =
         .build();
 ```
 
-Đoạn code này chỉ giới hạn số lượng; nó không phải reranker vì không tính lại relevance. Trong production, có thể thay bằng processor sử dụng reranker đã được đánh giá hoặc logic domain-specific. Nếu processor loại bỏ document, cần giữ metadata nguồn và đảm bảo citation chỉ tham chiếu document còn lại trong context cuối.
+This snippet only limits quantity; it is not a reranker because it does not recompute relevance. In production, you can replace it with a processor backed by an evaluated reranker or domain-specific logic. When a processor removes documents, preserve source metadata and ensure citations only reference documents remaining in the final context.
 
-## 13. Metadata filter và tenant isolation
+## 13. Metadata Filtering and Tenant Isolation
 
-Cả hai advisor đều hỗ trợ filter metadata cho retrieval. QAA dùng `QuestionAnswerAdvisor.FILTER_EXPRESSION`; RAA dùng `VectorStoreDocumentRetriever.FILTER_EXPRESSION` hoặc filter expression trong retriever.
+Both advisors support metadata filtering during retrieval. QAA uses `QuestionAnswerAdvisor.FILTER_EXPRESSION`; RAA uses `VectorStoreDocumentRetriever.FILTER_EXPRESSION` or a filter expression inside the retriever.
 
-Ví dụ filter động cho QAA:
+Example dynamic filter for QAA:
 
 ```java
 ChatClientResponse qaTenantRun = qaChatClient.prompt()
-    .user("Chính sách áp dụng cho tenant hiện tại là gì?")
+    .user("What policy applies to the current tenant?")
     .advisors(a -> a.param(
         QuestionAnswerAdvisor.FILTER_EXPRESSION,
         "tenant_id == 'tenant-a'"
@@ -503,11 +503,11 @@ ChatClientResponse qaTenantRun = qaChatClient.prompt()
     .chatClientResponse();
 ```
 
-Ví dụ filter động cho RAA:
+Example dynamic filter for RAA:
 
 ```java
 ChatClientResponse ragTenantRun = ragChatClient.prompt()
-    .user("Chính sách áp dụng cho tenant hiện tại là gì?")
+    .user("What policy applies to the current tenant?")
     .advisors(a -> a.param(
         VectorStoreDocumentRetriever.FILTER_EXPRESSION,
         "tenant_id == 'tenant-a'"
@@ -516,115 +516,115 @@ ChatClientResponse ragTenantRun = ragChatClient.prompt()
     .chatClientResponse();
 ```
 
-Chuỗi tenant ở ví dụ chỉ để minh họa. Trong ứng dụng thật, server phải tạo filter từ principal đã xác thực và policy resolver; không lấy trực tiếp tenant ID hoặc filter expression từ request body. Hãy post-filter kết quả ở application layer trước context assembly để phòng trường hợp backend filter sai hoặc metadata thiếu.
+The tenant string in the example is for illustration only. In a real application, the server must construct the filter from the authenticated principal and policy resolver; never take a tenant ID or filter expression directly from the request body. Apply post-filtering at the application layer before context assembly to guard against backend filter bugs or missing metadata.
 
-Kiểm thử bắt buộc:
+Mandatory tests:
 
-- Document tenant B không xuất hiện trong context của tenant A.
-- Filter được áp dụng ở mọi query con khi dùng MultiQueryExpander.
-- Document bị loại khỏi context không xuất hiện trong evidence allowlist.
-- Citation được resolve theo mapping của đúng request.
-- Cache hoặc trace không làm trộn dữ liệu giữa tenant.
+- Tenant B documents never appear in Tenant A's context.
+- Filters are applied across all sub-queries when using `MultiQueryExpander`.
+- Documents removed from the context do not appear in the evidence allowlist.
+- Citations resolve according to the exact request's mapping.
+- Caches or traces never leak data across tenants.
 
-## 14. Kiểm tra evidence và citation từ hai advisor
+## 14. Checking Evidence and Citations from Both Advisors
 
-Hai advisor lưu document đã dùng trong execution context. Đây là cơ sở để ứng dụng tạo citation, nhưng không có nghĩa model đã trích dẫn đúng từng claim.
+Both advisors store the used documents in the execution context. This gives the application a basis for generating citations, though it does not guarantee that the model cited every claim accurately.
 
-Với QAA, danh sách `qa_retrieved_documents` phản ánh kết quả vector store trả về. Với RAA, `rag_document_context` phản ánh document sau join và post-processing, trước query augmentation. Ứng dụng có thể dùng các danh sách này để:
+For QAA, `qa_retrieved_documents` reflects what the vector store returned. For RAA, `rag_document_context` reflects documents after joining and post-processing, prior to query augmentation. The application can use these lists to:
 
-- Đếm số chunk đã truy xuất và số chunk cuối cùng vào context.
-- Ghi lại document/chunk ID phục vụ trace.
-- Tạo evidence ID theo request.
-- So sánh citation coverage.
-- Kiểm tra document bị loại có vô tình được model cite hay không.
+- Count retrieved chunks versus chunks included in the final context.
+- Record document/chunk IDs for tracing.
+- Generate per-request evidence IDs.
+- Compare citation coverage.
+- Check whether dropped documents were accidentally cited by the model.
 
-Không yêu cầu model tự tạo URL, file path hoặc metadata nguồn. Hãy để model trả evidence ID do server cấp, rồi resolve title, page, section và URI từ registry đáng tin cậy. Nếu dùng RAA post-processor, allowlist citation phải dựa trên danh sách cuối cùng mà query augmenter nhận.
+Never ask the model to invent URLs, file paths, or source metadata. Have the model output server-assigned evidence IDs, then resolve titles, pages, sections, and URIs from a trusted registry. When using an RAA post-processor, the citation allowlist must be built from the final list passed to the query augmenter.
 
-## 15. Thiết kế thí nghiệm so sánh
+## 15. Designing the Comparison Experiment
 
-Chạy cùng bộ câu hỏi qua ba cấu hình QAA baseline, RAA baseline và RAA enhanced. Mỗi lần chạy lưu:
+Run the same question set across all three configurations: QAA baseline, RAA baseline, and RAA enhanced. For each run, record:
 
-- Cấu hình advisor và phiên bản Spring AI.
-- Query gốc và query đã rewrite/expand nếu có.
-- Candidate/document IDs và số lượng ở từng stage.
-- Answer text và citation/evidence IDs.
-- Latency tổng và latency từng module.
-- Token usage của generation và query transformer/expander.
-- Trạng thái empty context, retry hoặc lỗi.
+- Advisor configuration and Spring AI version.
+- Original query and rewritten/expanded queries if applicable.
+- Candidate/document IDs and counts at each stage.
+- Answer text and citation/evidence IDs.
+- Total latency and per-module latency.
+- Token usage for generation and query transformer/expander calls.
+- Empty context, retry, or error states.
 
-### 15.1. Metric retrieval
+### 15.1. Retrieval Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Recall@K | Tỷ lệ evidence chuẩn xuất hiện trong K document đầu |
-| Precision@K | Tỷ lệ document trong K kết quả thực sự liên quan |
-| MRR | Vị trí nghịch đảo của evidence đúng đầu tiên |
-| Unique document count | Số document khác nhau sau dedup/join |
-| Context coverage | Số khía cạnh câu hỏi được evidence cuối bao phủ |
-| Empty retrieval rate | Tỷ lệ query không có document phù hợp |
+| Recall@K | Proportion of ground-truth evidence appearing in the top K documents |
+| Precision@K | Proportion of top K documents that are genuinely relevant |
+| MRR | Reciprocal rank of the first relevant evidence document |
+| Unique document count | Number of distinct documents after deduplication/joining |
+| Context coverage | Number of question facets covered by the final evidence |
+| Empty retrieval rate | Proportion of queries returning no matching documents |
 
-### 15.2. Metric generation và citation
+### 15.2. Generation and Citation Metrics
 
-- Answer correctness theo gold answer hoặc reviewer.
-- Claim support/faithfulness: claim có được evidence hỗ trợ không.
-- Citation existence: evidence ID có thuộc allowlist request không.
-- Citation precision: citation được gắn có hỗ trợ claim không.
-- Citation coverage: claim cần dẫn nguồn có citation không.
-- Abstention correctness: model có từ chối khi thiếu evidence không.
+- Answer correctness against a gold answer or human reviewer.
+- Claim support/faithfulness: whether claims are supported by the evidence.
+- Citation existence: whether evidence IDs belong to the request allowlist.
+- Citation precision: whether attached citations actually support the claim.
+- Citation coverage: whether claims requiring attribution include citations.
+- Abstention correctness: whether the model refuses to answer when evidence is lacking.
 
-### 15.3. Metric vận hành
+### 15.3. Operational Metrics
 
-- Retrieval latency, reranker latency và generation latency.
-- Tổng latency p50/p95.
-- Số model call bổ sung do rewrite/expansion/reranking.
-- Input/output tokens và cost per answer.
-- Tỷ lệ lỗi, timeout và empty context.
-- Số document được đưa vào prompt và context token count.
+- Retrieval latency, reranker latency, and generation latency.
+- Overall p50/p95 latency.
+- Number of additional model calls from rewriting/expansion/reranking.
+- Input/output tokens and cost per answer.
+- Error, timeout, and empty-context rates.
+- Number of documents injected into the prompt and context token count.
 
-Không kết luận RAA tốt hơn chỉ vì câu trả lời dài hoặc có nhiều citation hơn. RAA chỉ có lợi nếu cải thiện evidence coverage/answer quality đủ để bù latency, chi phí và độ phức tạp vận hành.
+Do not conclude RAA is better simply because answers are longer or contain more citations. RAA is only worthwhile if it improves evidence coverage/answer quality enough to justify the added latency, cost, and operational complexity.
 
-## 16. Kịch bản kiểm thử bắt buộc
+## 16. Mandatory Test Scenarios
 
-| Kịch bản | Cấu hình nên thử | Điều cần quan sát |
+| Scenario | Configurations to Test | What to Observe |
 |---|---|---|
-| Q1: câu hỏi trực tiếp | QAA và RAA baseline | Kết quả có gần nhau khi retrieval config giống nhau không? |
-| Q2: câu hỏi nhiều khía cạnh | QAA, RAA baseline, RAA + expansion | RAA có tăng evidence coverage không? |
-| Q3: follow-up mơ hồ | QAA, RAA + compression/rewrite với history | Query sau transformation có khôi phục đúng tham chiếu không? |
-| Q4: cần nhiều tài liệu | RAA + MultiQueryExpander + joiner | Có tăng recall mà không tăng duplicate/noise quá mức không? |
-| Q5: không có evidence | Cả hai baseline | Hệ thống có abstain và không bịa nguồn không? |
-| Q6: filter tenant | Cả hai advisor | Có document ngoài tenant lọt vào context không? |
-| Query dài | QAA và RAA rewrite | Rewrite có bỏ mất điều kiện hoặc số liệu quan trọng không? |
-| Reranker lỗi | RAA có post-processor | Hành vi fallback có được xác định và ghi nhận không? |
+| Q1: direct question | QAA and RAA baseline | Are results close when retrieval parameters match? |
+| Q2: multi-faceted question | QAA, RAA baseline, RAA + expansion | Does RAA improve evidence coverage? |
+| Q3: ambiguous follow-up | QAA, RAA + compression/rewrite with history | Does the transformed query recover the missing reference? |
+| Q4: multi-document need | RAA + `MultiQueryExpander` + joiner | Does recall improve without excessive duplicates/noise? |
+| Q5: no evidence | Both baselines | Does the system abstain without fabricating sources? |
+| Q6: tenant filter | Both advisors | Do any out-of-tenant documents leak into the context? |
+| Long query | QAA and RAA rewrite | Does rewriting drop important conditions or numbers? |
+| Reranker failure | RAA with post-processor | Is fallback behavior defined and logged? |
 
-### 16.1. Kiểm thử câu hỏi follow-up
+### 16.1. Testing Follow-Up Questions
 
-Tạo history:
+Create history:
 
 ```text
-Người dùng: Tôi muốn dùng RetrievalAugmentationAdvisor.
-Trợ lý: Advisor này điều phối các module RAG có thể cấu hình.
-Người dùng: Cách đó có hỗ trợ lọc tenant theo từng request không?
+User: I want to use RetrievalAugmentationAdvisor.
+Assistant: This advisor orchestrates configurable RAG modules.
+User: Does that approach support per-request tenant filtering?
 ```
 
-Nếu chỉ gửi câu hỏi cuối cho vector search, từ “cách đó” có thể không đủ nghĩa. Thử `CompressionQueryTransformer` với `Query.history()` trong RAA. Đảm bảo history thực sự được truyền vào transformer; `RetrievalAugmentationAdvisor` không tự đọc session memory chỉ vì ứng dụng có session advisor.
+If only the final question is sent to vector search, the phrase "that approach" may lack meaning. Test `CompressionQueryTransformer` with `Query.history()` in RAA. Ensure history is actually passed into the transformer; `RetrievalAugmentationAdvisor` does not read session memory automatically just because the application has a session advisor.
 
-### 16.2. Kiểm thử empty context
+### 16.2. Testing Empty Context
 
-Tạo câu hỏi Q7 không có tài liệu phù hợp. Xác nhận:
+Use question Q7 with no matching documents. Verify:
 
-- Backend trả danh sách rỗng hoặc dưới threshold.
-- QAA dùng prompt hướng dẫn model báo thiếu thông tin.
-- RAA với `allowEmptyContext(false)` dùng empty-context prompt.
-- Không có citation ID giả.
-- Không tạo câu trả lời chắc chắn dựa trên kiến thức ngoài corpus nếu policy yêu cầu grounded answer.
+- The backend returns an empty list or results below threshold.
+- QAA uses its prompt instructing the model to report insufficient information.
+- RAA with `allowEmptyContext(false)` uses its empty-context prompt.
+- No fabricated citation IDs appear.
+- No confident answer is generated from out-of-corpus knowledge when policy requires grounded answers.
 
-### 16.3. Kiểm thử metadata và citation
+### 16.3. Testing Metadata and Citations
 
-Kiểm tra key `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` và `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` có dữ liệu phù hợp. Với RAA enhanced, xác nhận document bị loại bởi post-processor không còn trong danh sách cuối. Sau đó validate evidence ID bằng allowlist request.
+Verify that `QuestionAnswerAdvisor.RETRIEVED_DOCUMENTS` and `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` contain expected data. For RAA enhanced, verify that documents filtered out by the post-processor are absent from the final list. Then validate evidence IDs against the request allowlist.
 
-## 17. Ví dụ JUnit cho retrieval context
+## 17. JUnit Example for Retrieval Context
 
-Có thể tách phần đọc document IDs thành helper để kiểm thử và log:
+You can extract document ID reading into a helper for testing and logging:
 
 ```java
 private List<String> documentIds(
@@ -644,13 +644,13 @@ private List<String> documentIds(
 }
 ```
 
-Một test kiểm tra RAA context không vượt giới hạn post-processor:
+A test verifying that the RAA context does not exceed the post-processor limit:
 
 ```java
 @Test
 void raaContextContainsAtMostFourDocuments() {
     ChatClientResponse response = ragChatClient.prompt()
-        .user("So sánh các advisor RAG trong tài liệu.")
+        .user("Compare the RAG advisors in the documentation.")
         .call()
         .chatClientResponse();
 
@@ -663,88 +663,88 @@ void raaContextContainsAtMostFourDocuments() {
 }
 ```
 
-Test trên là integration test vì nó gọi `ChatClient` và retrieval pipeline. Trong unit test, có thể test riêng `DocumentPostProcessor` với danh sách `Document` cố định để không phụ thuộc model hoặc vector store.
+The test above is an integration test because it calls `ChatClient` and the retrieval pipeline. In unit tests, you can test `DocumentPostProcessor` independently with a fixed list of `Document`s without depending on a model or vector store.
 
-## 18. Đọc kết quả và quyết định kiến trúc
+## 18. Interpreting Results and Making Architecture Decisions
 
-Sau khi chạy các test, hãy diễn giải kết quả theo nguyên nhân:
+After running the tests, interpret results by root cause:
 
-- Nếu QAA và RAA baseline cho cùng document IDs và answer quality gần nhau, use case hiện tại có thể chưa cần các module bổ sung.
-- Nếu RAA enhanced cải thiện recall cho Q2/Q4 nhưng latency tăng mạnh, chỉ bật expansion cho nhóm câu hỏi phức tạp hoặc có điều kiện.
-- Nếu query rewriting làm mất tên riêng, version hoặc tenant scope, phải sửa prompt transformer và test lại; không chấp nhận cải thiện recall bằng cách làm sai ý định.
-- Nếu RAA tạo nhiều candidate trùng, xem lại query expander và joiner.
-- Nếu reranker cải thiện citation support nhưng tăng cost, cân nhắc rerank topK nhỏ thay vì toàn bộ candidate.
-- Nếu QAA prompt template đơn giản đáp ứng tốt, giữ pipeline gọn và đo lường định kỳ.
-- Nếu hệ thống cần nhiều retriever, nguồn dữ liệu, transformation và post-processing, RAA cung cấp ranh giới module rõ hơn để phát triển.
+- If QAA and RAA baseline produce the same document IDs and similar answer quality, the current use case may not need extra modules yet.
+- If RAA enhanced improves recall for Q2/Q4 while significantly increasing latency, enable expansion only for complex question categories or conditionally.
+- If query rewriting drops proper nouns, versions, or tenant scopes, fix the transformer prompt and re-test; never accept recall gains at the cost of altering user intent.
+- If RAA generates many duplicate candidates, review the query expander and joiner.
+- If a reranker improves citation support but increases cost, consider reranking a smaller `topK` instead of all candidates.
+- If a simple QAA prompt template meets requirements well, keep the pipeline lean and measure periodically.
+- If the system needs multiple retrievers, data sources, transformations, and post-processing, RAA offers cleaner module boundaries for growth.
 
-Không có ngưỡng metric duy nhất cho mọi domain. Hãy đặt ngưỡng theo SLO, độ nhạy dữ liệu, chi phí và mức độ ảnh hưởng của câu trả lời sai.
+No single metric threshold fits every domain. Set thresholds based on SLOs, data sensitivity, cost, and the impact of incorrect answers.
 
-## 19. Lỗi thường gặp
+## 19. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| QAA và RAA cho kết quả rất khác dù cùng corpus | `topK`, threshold, filter hoặc model không giống nhau | Khóa tham số và chạy baseline riêng trước |
-| RAA không cải thiện query follow-up | History chưa được đưa vào transformer | Dùng `Query.history()` và kiểm tra query sau transformation |
-| RAA trả nhiều chunk trùng | Multi-query tạo biến thể gần nhau hoặc joiner chưa deduplicate theo ID | Kiểm tra ID, expander và joiner |
-| Context RAA dài hơn nhiều | Expansion tăng candidate hoặc post-processing chưa giới hạn | Đo unique count, token budget và thêm processor phù hợp |
-| QAA không lọc đúng tenant | Filter không được truyền hoặc lấy từ client | Tạo filter phía server và kiểm tra context thực tế |
-| RAA trả lời khi không có tài liệu | `allowEmptyContext(true)` hoặc prompt tùy chỉnh quá rộng | Dùng empty context policy phù hợp và test abstention |
-| Citation trỏ vào chunk đã bị loại | Allowlist tạo từ retrieval trước post-processing | Tạo evidence set từ context cuối cùng |
-| Gắn cả QAA và RAA gây retrieval hai lần | Cả hai advisor cùng nằm trong chain | Dùng client riêng hoặc xác định order/role tường minh |
-| RAA chậm hơn nhưng không biết stage nào | Thiếu observation theo module | Đo query transform, expansion, retrieval, join và post-process riêng |
-| Query rewrite đổi nghĩa câu hỏi | Prompt/model transformer không giữ qualifier | Test tên riêng, số liệu, phủ định, version và scope |
+| QAA and RAA give very different results on the same corpus | `topK`, threshold, filter, or model differ | Lock parameters and run separate baselines first |
+| RAA does not improve follow-up queries | History not passed into transformer | Use `Query.history()` and inspect transformed queries |
+| RAA returns many duplicate chunks | Multi-query generates similar variants or joiner does not deduplicate by ID | Inspect IDs, expander, and joiner |
+| RAA context is much longer | Expansion increases candidates or post-processing does not cap size | Measure unique count, token budget, and add an appropriate processor |
+| QAA does not filter tenants properly | Filter not passed or taken from client | Build filter server-side and inspect actual context |
+| RAA answers when no documents exist | `allowEmptyContext(true)` or overly permissive custom prompt | Use an appropriate empty-context policy and test abstention |
+| Citation points to a dropped chunk | Allowlist built from retrieval before post-processing | Build the evidence set from the final context |
+| Attaching both QAA and RAA causes double retrieval | Both advisors sit in the same chain | Use separate clients or define explicit order/roles |
+| RAA is slower without knowing which stage | Missing per-module observation | Measure query transform, expansion, retrieval, join, and post-process separately |
+| Query rewrite changes question meaning | Transformer prompt/model drops qualifiers | Test proper nouns, numbers, negations, versions, and scopes |
 
-## 20. Quy trình thực hành đề xuất
+## 20. Recommended Practice Workflow
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. Chuẩn bị corpus và bộ câu hỏi Q1–Q7 có evidence kỳ vọng.
-2. Nạp cùng dữ liệu vào một vector store và ghi lại version.
-3. Tạo QAA baseline với topK, threshold và filter cố định.
-4. Tạo RAA baseline dùng `VectorStoreDocumentRetriever` với tham số tương đương.
-5. Chạy Q1–Q7 qua hai client độc lập.
-6. Lấy document IDs qua `ChatClientResponse.context()`.
-7. So sánh answer, evidence coverage, abstention, latency và token usage.
-8. Thêm `RewriteQueryTransformer` cho RAA và chạy lại Q3.
-9. Thêm `MultiQueryExpander` và `ConcatenationDocumentJoiner` cho RAA, chạy lại Q2/Q4.
-10. Thêm `DocumentPostProcessor` và đo tác động đến context size/citation support.
-11. Chạy Q5/Q7 để kiểm tra empty context.
-12. Chạy Q6 để kiểm tra tenant filter và citation allowlist.
-13. Lập bảng kết quả và đề xuất advisor cho từng nhóm câu hỏi.
-14. Ghi rõ giới hạn, chi phí và các điều kiện cần giám sát khi triển khai.
+1. Prepare the corpus and question set Q1–Q7 with expected evidence.
+2. Load the same data into one vector store and record its version.
+3. Create the QAA baseline with fixed `topK`, threshold, and filter.
+4. Create the RAA baseline using `VectorStoreDocumentRetriever` with matching parameters.
+5. Run Q1–Q7 through both independent clients.
+6. Extract document IDs via `ChatClientResponse.context()`.
+7. Compare answers, evidence coverage, abstention, latency, and token usage.
+8. Add `RewriteQueryTransformer` to RAA and re-run Q3.
+9. Add `MultiQueryExpander` and `ConcatenationDocumentJoiner` to RAA, then re-run Q2/Q4.
+10. Add `DocumentPostProcessor` and measure impact on context size and citation support.
+11. Run Q5/Q7 to verify empty-context handling.
+12. Run Q6 to verify tenant filtering and the citation allowlist.
+13. Tabulate results and recommend an advisor per question category.
+14. Document limitations, costs, and monitoring requirements for deployment.
 
-## 21. Bài nộp thực hành
+## 21. Lab Deliverable
 
-Tạo một báo cáo ngắn gồm:
+Produce a brief report containing:
 
-- Cấu hình QAA baseline và RAA baseline.
-- Cấu hình RAA enhanced cùng các module đã thêm.
-- Bảng document IDs được chọn cho từng query.
-- Hai ví dụ answer có citation/evidence IDs.
-- Kết quả empty context và tenant filter.
-- Bảng Recall@K, evidence coverage, citation support, latency và token cost.
-- Nhận xét trường hợp QAA đủ dùng và trường hợp RAA có lợi thế.
-- Đề xuất cấu hình production cùng lý do.
+- QAA baseline and RAA baseline configurations.
+- Enhanced RAA configuration and added modules.
+- Table of selected document IDs per query.
+- Two example answers with citation/evidence IDs.
+- Empty-context and tenant-filter test results.
+- Table of Recall@K, evidence coverage, citation support, latency, and token cost.
+- Notes on when QAA is sufficient and when RAA provides an advantage.
+- Production configuration recommendation with rationale.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Tiêu chí | Yêu cầu |
+| Criterion | Requirement |
 |---|---|
-| Cấu hình baseline | Hai advisor dùng cùng model, vector store, corpus, topK, threshold và filter |
-| Hiểu API | Giải thích được QAA và RAA khác nhau ở pipeline nào |
-| Quan sát retrieval | Lấy đúng document list từ context key tương ứng |
-| Query transformation | Chứng minh được tác động của rewrite hoặc compression bằng test follow-up |
-| Query expansion/join | Đo được candidate unique và tác động đến recall/context size |
-| Empty context | Hệ thống không bịa câu trả lời khi corpus không có bằng chứng theo policy |
-| Security | Filter tenant được tạo phía server và không rò rỉ document ngoài quyền |
-| Evaluation | Có số liệu retrieval, answer quality, latency và cost |
-| Recommendation | Chọn advisor dựa trên use case và kết quả đo, không dựa trên độ mới của API |
+| Baseline setup | Both advisors use the same model, vector store, corpus, `topK`, threshold, and filter |
+| API understanding | Can explain where QAA and RAA differ in the pipeline |
+| Retrieval observability | Correctly extracts document lists from the respective context keys |
+| Query transformation | Demonstrates the effect of rewriting or compression on follow-up tests |
+| Query expansion/join | Measures unique candidates and impact on recall/context size |
+| Empty context | System does not fabricate answers when the corpus lacks evidence per policy |
+| Security | Tenant filters are built server-side with zero unauthorized document leakage |
+| Evaluation | Includes retrieval, answer quality, latency, and cost metrics |
+| Recommendation | Chooses an advisor based on use case and measured results, not API novelty |
 
-## Kết luận
+## Conclusion
 
-`QuestionAnswerAdvisor` phù hợp cho Naive RAG với vector retrieval trực tiếp và prompt augmentation đơn giản. `RetrievalAugmentationAdvisor` phù hợp khi pipeline cần query transformation, query expansion, document joining, post-processing hoặc nhiều nguồn retrieval. Hai advisor có thể cho kết quả gần nhau ở cấu hình baseline; lợi thế của RAA chỉ thể hiện khi use case cần các module bổ sung và các module đó cải thiện chất lượng đủ để bù chi phí. Khi so sánh, hãy giữ cùng corpus, model, filter và tham số retrieval; đo document context thực tế qua advisor context; kiểm tra empty context, tenant isolation và citation; rồi quyết định theo số liệu vận hành và chất lượng.
+`QuestionAnswerAdvisor` fits Naive RAG with direct vector retrieval and simple prompt augmentation. `RetrievalAugmentationAdvisor` fits pipelines needing query transformation, query expansion, document joining, post-processing, or multiple retrieval sources. Both advisors can yield similar results in baseline configurations; RAA's advantage only emerges when the use case requires additional modules and those modules improve quality enough to outweigh extra cost. When comparing them, hold corpus, model, filters, and retrieval parameters constant; inspect actual document context via advisor context; verify empty context, tenant isolation, and citations; and decide based on operational and quality metrics.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference: Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)
 - [Spring AI 2.1.0 Reference: Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)

@@ -1,44 +1,44 @@
-# Rate limiting ở ứng dụng, gateway hoặc hạ tầng
+# Rate Limiting in the Application, Gateway, or Infrastructure
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security bảo vệ các yêu cầu HTTP và trình duyệt bằng authentication, authorization, CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Tuy nhiên, một request **hợp lệ về danh tính, vai trò và CSRF** vẫn có thể lạm dụng tài nguyên nếu được gửi quá nhiều lần. Ngược lại, request **chưa được xác thực** cũng có thể chiếm kết nối, CPU hoặc băng thông trước khi tới Spring Security.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security protects HTTP requests and browsers via authentication, authorization, CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. Still, a request that **is valid in identity, role, and CSRF** can abuse resources if sent too frequently. Conversely, **unauthenticated** requests can still consume connections, CPU, or bandwidth before ever reaching Spring Security.
 
-**Rate limiting** là chính sách kiểm soát số lần thực hiện một hành động trong khoảng thời gian hoặc theo một tốc độ nhất định. Nó thường hoạt động cùng **concurrency limiting** (giới hạn số tác vụ đang chạy), **quotas** (hạn mức tổng lượng sử dụng), **timeouts**, **request-body limits** và **circuit breakers**. Không nên dùng một trong những cơ chế đó như từ đồng nghĩa của tất cả cơ chế còn lại.
+**Rate limiting** is a policy controlling how many times an action may occur within a time window or at a sustained rate. It usually works alongside **concurrency limiting** (capping active in-flight work), **quotas** (cumulative usage caps), **timeouts**, **request-body limits**, and **circuit breakers**. Never treat any one of those mechanisms as a synonym for all the others.
 
-Bài thuộc chương **Ranh giới bảo vệ** và trả lời câu hỏi:
+This lesson belongs to the **Protection Boundaries** chapter and answers the question:
 
-> **Giới hạn nào nên đặt ở gateway, ở Spring Security/application, hay ở hạ tầng — và làm sao để nó vẫn đúng khi chạy nhiều instance, có proxy và có lưu lượng tấn công?**
+> **Which limits belong in the gateway, in Spring Security/application code, or in infrastructure—and how do you keep them accurate across multiple instances, proxies, and attack traffic?**
 
-Bài xuyên suốt ví dụ một hệ thống Spring Boot có những endpoint:
+Throughout this lesson we use a Spring Boot system with these endpoints:
 
 ```text
-POST /api/login                 # Đăng nhập
-POST /api/attachments           # Upload tài liệu
-GET  /api/search?q=...          # Tra cứu
-POST /api/reports               # Yêu cầu xuất báo cáo
-GET  /api/reports/{id}          # Xem trạng thái
+POST /api/login                 # Sign in
+POST /api/attachments           # Upload document
+GET  /api/search?q=...          # Search
+POST /api/reports               # Request report export
+GET  /api/reports/{id}          # Check status
 ```
 
-Người dùng có thể hợp lệ khi upload nhưng vẫn gửi 100 request/giây, tạo hàng nghìn báo cáo hoặc chiếm mọi worker đang scan. Một IP có thể có hàng nghìn tài khoản sau NAT; một user có thể dùng nhiều IP. Vì vậy **chọn khóa giới hạn (key)**, **đơn vị chi phí**, **cửa sổ thời gian** và **vị trí enforcement** quan trọng không kém con số ngưỡng.
+An authorized user can still send 100 requests/second while uploading, generate thousands of reports, or tie up every scan worker. One IP may hide thousands of accounts behind NAT; one user may rotate across many IPs. Therefore, **choosing the rate-limit key**, **cost unit**, **time window**, and **enforcement point** matters just as much as the threshold number.
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring Security 6.x; minh họa riêng Servlet MVC và Reactive WebFlux. Các hạn mức trong bài là **giá trị thiết kế để học**, không phải mặc định an toàn cho mọi hệ thống. Đặc biệt, thuật toán chạy cục bộ trên một JVM chỉ có giá trị trong instance đó; production nhiều node thường cần một gateway hoặc bộ đếm phân tán đủ tin cậy.
+Examples use Java 17+, Spring Boot 3.x, and Spring Security 6.x, showing Servlet MVC and Reactive WebFlux separately. Thresholds in this lesson are **illustrative learning values**, not safe defaults for every system. In particular, in-JVM algorithms apply only to that single instance; multi-node production deployments usually need a gateway or a sufficiently consistent distributed store.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **rate limiting**, **request-size limiting**, **quota**, **concurrency limiting**, **load shedding** và **circuit breaking**.
-- Giải thích điểm đặt enforcement ở CDN/WAF, gateway/ingress, reverse proxy, Spring Security filter/WebFilter, service và backend worker.
-- So sánh fixed window, sliding window, token bucket, leaky bucket và giới hạn số công việc đang chạy.
-- Chọn key theo IP, principal, API key, tenant, endpoint và operation; biết rủi ro spoof IP khi đọc `X-Forwarded-For`.
-- Thiết kế chính sách cho login, upload, search, report generation, webhook và API nhiều tenant.
-- Cấu hình NGINX `limit_req`, `limit_conn` và phân biệt chúng với byte/body limits.
-- Viết limiter **đơn instance** có clock monotonic, dùng được trong Servlet filter và Reactive WebFilter với giới hạn rõ ràng.
-- Hiểu tại sao multi-instance không thể bảo đảm global quota nếu mỗi node giữ bộ đếm riêng; áp dụng bộ đếm phân tán atomically hoặc hạn mức tại gateway.
-- Trả HTTP `429 Too Many Requests` và `Retry-After` phù hợp; không nhầm `403` do CSRF/authorization với `429`, và `503` do quá tải hệ thống.
-- Kiểm thử burst, refill, key isolation, retry, trusted proxy, nhiều instance và resource exhaustion mà không dựa vào `Thread.sleep()`.
-- Xử lý fail-open/fail-closed có chủ đích, lưu trữ key giới hạn, log redaction, observability và trải nghiệm người dùng.
+- Distinguish **rate limiting**, **request-size limiting**, **quotas**, **concurrency limiting**, **load shedding**, and **circuit breaking**.
+- Explain enforcement placement across CDN/WAF, gateway/ingress, reverse proxy, Spring Security filter/WebFilter, service, and background workers.
+- Compare fixed window, sliding window, token bucket, leaky bucket, and in-flight concurrency caps.
+- Choose keys by IP, principal, API key, tenant, endpoint, and operation, understanding IP-spoofing risks when reading `X-Forwarded-For`.
+- Design policies for login, upload, search, report generation, webhooks, and multi-tenant APIs.
+- Configure NGINX `limit_req` and `limit_conn`, distinguishing them from byte/body limits.
+- Implement a **single-instance** limiter with a monotonic clock usable in a Servlet filter and a Reactive `WebFilter` with explicit caveats.
+- Explain why multi-instance apps cannot enforce global quotas with per-node counters, and apply atomic distributed counters or gateway limits.
+- Return HTTP `429 Too Many Requests` and `Retry-After` properly without confusing `403` (CSRF/authorization) with `429` or `503` (system overload).
+- Test bursts, refills, key isolation, retries, trusted proxies, multi-instance setups, and resource exhaustion without relying on `Thread.sleep()`.
+- Handle intentional fail-open/fail-closed policies, key storage, log redaction, observability, and user experience.
 
-## 2. Ranh giới bảo vệ và đường đi request
+## 2. Protection Boundaries and Request Path
 
 ```mermaid
 flowchart TD
@@ -53,184 +53,184 @@ flowchart TD
     B -. "IP/ASN, edge abuse policy" .-> B
     C -. "Request/connection/body limit" .-> C
     F -. "Per identity, endpoint, operation" .-> F
-    G -. "Business cost và quotas" .-> G
-    I -. "Active jobs và resource budgets" .-> I
+    G -. "Business cost and quotas" .-> G
+    I -. "Active jobs and resource budgets" .-> I
 ```
 
-Sơ đồ mô tả **trách nhiệm**, không phải thứ tự filter tuyệt đối của mọi cấu hình. Reverse proxy có thể đọc/buffer một phần body trước khi chuyển tiếp; container có thể chiếm socket trước khi bất kỳ Java filter nào chạy; một parser multipart có thể tạo file tạm trước khi controller quyết định từ chối.
+This diagram illustrates **responsibilities**, not an absolute filter order across every configuration. A reverse proxy can read/buffer part of the body before forwarding; containers accept sockets before Java filters run; multipart parsers can create temp files before controllers reject.
 
-### 2.1. So sánh những biện pháp thường bị gọi nhầm là “rate limit”
+### 2.1. Comparing Controls Often Misnamed "Rate Limits"
 
-| Biện pháp | Đếm gì? | Ví dụ | Không thay cho |
+| Control | What It Counts | Example | Does Not Replace |
 | --- | --- | --- | --- |
-| **Rate limit** | Số hành động theo thời gian | 30 lần search/phút/user | File-size, quota storage, concurrency |
-| **Token bucket** | Token tiêu hao và bổ sung theo tốc độ | Burst 10, refill 1 token/giây | Giới hạn công việc đang chạy nếu request rất chậm |
-| **Concurrency limit** | Tác vụ đang hoạt động | Tối đa 2 upload/user | Tổng request/ngày hoặc giới hạn bytes |
-| **Quota** | Tổng lượng đã sử dụng hoặc đã dành chỗ | 1 GiB upload/ngày/tenant | Ngăn 100 requests cùng một giây |
-| **Request-size limit** | Số byte mỗi request/part | File tối đa 5 MiB | Ngăn 100 file hợp lệ/phút |
-| **Timeout** | Thời gian một tác vụ/connection | Scan tối đa 20 giây | Quota số scan hoặc số lần retry |
-| **Circuit breaker** | Tạm ngừng gọi dependency đang lỗi | Dừng gọi payment service khi lỗi lan rộng | Fairness giữa những người dùng |
-| **Load shedding** | Từ chối công việc khi tải thật quá mức | Trả 503 khi worker queue đầy | Các giới hạn lạm dụng theo actor |
+| **Rate limit** | Actions over time | 30 searches/min/user | File size, storage quotas, concurrency |
+| **Token bucket** | Tokens consumed and refilled at a steady rate | Burst 10, refill 1 token/sec | Concurrency caps when requests are very slow |
+| **Concurrency limit** | Active in-flight tasks | Max 2 active uploads/user | Daily request totals or byte caps |
+| **Quota** | Cumulative usage or reserved capacity | 1 GiB uploaded/day/tenant | Stopping 100 requests in a single second |
+| **Request-size limit** | Bytes per request or part | Max 5 MiB per file | Stopping 100 valid files/minute |
+| **Timeout** | Duration of a task or connection | Max 20s per scan | Scan count quotas or retry caps |
+| **Circuit breaker** | Pauses calls to a failing dependency | Stop calling failing payment service | Fairness across users |
+| **Load shedding** | Drops work under actual overload | Return 503 when worker queue is full | Per-actor abuse limits |
 
-Một API cần nhiều giới hạn cùng lúc. Ví dụ mỗi request upload 4 MiB, tổng body dưới 8 MiB, nhưng user gửi 100 request/giây: **per-file size limit đúng mà hệ thống vẫn có thể quá tải**.
+An API needs multiple controls together. If each upload is 4 MiB under an 8 MiB request cap, yet a user sends 100 requests/second, **the per-file size limit works while the system still overloads**.
 
-### 2.2. Kiểm soát trước và sau authentication
+### 2.2. Controls Before and After Authentication
 
-- **Trước auth:** không có principal đáng tin, thường giới hạn theo địa chỉ client do **hạ tầng xác thực**, route, connection và tổng tải; bảo vệ login/token endpoints, TLS/HTTP decoding.
-- **Sau auth:** dùng principal ID/API key identity/tenant từ security context, không lấy `userId` do client tự khai; kiểm soát fairness và business cost.
-- **Trước công việc đắt:** đặt quota và concurrency guard **trước** parse/render/scan/DB query khi khả thi; đừng tính limit sau khi đã tạo report.
-- **Sau enqueue:** background jobs phải có worker/queue limits, không coi HTTP 202 đã giải quyết mọi chi phí.
+- **Before auth:** no trusted principal exists yet, so limit by **infrastructure-verified client address**, route, connections, and aggregate load; protect login/token endpoints, TLS, and HTTP decoding.
+- **After auth:** key by verified principal ID, API key identity, or tenant from security context—never a client-declared `userId`; enforce fairness and business cost.
+- **Before expensive work:** check quotas and concurrency **before** parsing, rendering, scanning, or heavy DB queries whenever feasible; never count limits only after generating a report.
+- **After enqueuing:** background jobs need worker/queue caps; returning HTTP 202 does not eliminate downstream cost.
 
-Spring Security cho biết **ai được gọi endpoint**; rate limiter quyết định **bao nhiêu lần và trong ngân sách nào**. Hai câu hỏi độc lập.
+Spring Security answers **who may call the endpoint**; rate limiters decide **how often and within what budget**. Those are two independent questions.
 
-## 3. Chính sách mẫu cho từng endpoint
+## 3. Sample Policy per Endpoint
 
-Không chọn một mức “100 requests/phút” áp dụng mù quáng cho mọi chức năng.
+Do not apply a single "100 requests/minute" rule blindly to every feature.
 
-| Endpoint | Key chính | Hạn mức minh họa | Giới hạn khác |
+| Endpoint | Primary Key | Illustrative Limit | Other Controls |
 | --- | --- | --- | --- |
-| `POST /api/login` | Trusted client IP + account identifier **đã chuẩn hóa** theo nhóm rủi ro | 10 attempts/phút/IP; mức khác theo account | Chống account enumeration, anomaly detection, CAPTCHA khi hợp lý |
-| `POST /api/attachments` | Authenticated principal + tenant | Burst 2, refill 1/10 giây | Max 2 uploads đang chạy/user; bytes/day; file/part/body limits |
-| `GET /api/search` | Principal + tenant + operation | Burst 20, refill 5/giây | Query complexity, result count, DB timeout |
-| `POST /api/reports` | Tenant + actor | 5 jobs/giờ/user | Active jobs/tenant, queue size, export rows, idempotency |
-| `GET /api/reports/{id}` | Principal + operation | 30 requests/phút | Owner authorization, caching, polling backoff |
-| Webhook outbound | Partner/tenant + event type | 10 requests/giây/partner | Concurrency, timeout, retries, SSRF destination policy |
-| Health check | Trusted monitoring caller | Chính sách riêng | Không để public endpoint quá đắt hoặc bypass toàn bộ controls |
+| `POST /api/login` | Trusted client IP + **normalized** account identifier per risk tier | 10 attempts/min/IP; separate account tier | Account enumeration defenses, anomaly detection, CAPTCHA where warranted |
+| `POST /api/attachments` | Authenticated principal + tenant | Burst 2, refill 1 per 10s | Max 2 concurrent uploads/user; bytes/day; file/part/body limits |
+| `GET /api/search` | Principal + tenant + operation | Burst 20, refill 5/s | Query complexity, result cap, DB timeout |
+| `POST /api/reports` | Tenant + actor | 5 jobs/hour/user | Active jobs/tenant, queue cap, export row cap, idempotency |
+| `GET /api/reports/{id}` | Principal + operation | 30 requests/min | Owner authorization, caching, polling backoff |
+| Outbound webhooks | Partner/tenant + event type | 10 requests/s/partner | Concurrency, timeouts, retries, SSRF destination policy |
+| Health check | Trusted monitoring caller | Dedicated policy | Keep public endpoints cheap and never bypass core security |
 
-**Các con số chỉ là ví dụ.** User dùng mobile NAT, doanh nghiệp chung IP, public event hoặc crawler được cấp quyền có pattern khác nhau. Chính sách cần được thiết kế theo business SLO, chi phí, khách hàng hợp lệ và tải thực tế, rồi đo false positives.
+**Numbers are illustrative only.** Mobile NAT users, corporate shared IPs, public events, and authorized crawlers behave differently. Tune policies to business SLOs, costs, legitimate user traffic, and load, then measure false positives.
 
-### 3.1. Nhiều khóa cần áp đồng thời
+### 3.1. Multiple Keys Often Apply Together
 
-Một request có thể cần vượt qua **tất cả**:
+A single request may have to pass **all of**:
 
-1. Global/edge limit cho ứng dụng.
-2. Limit theo trusted IP/network.
-3. Limit theo principal/API client.
-4. Limit theo tenant.
-5. Limit theo operation hoặc resource class.
-6. Concurrency/quota cho công việc thực hiện.
+1. Global/edge limit for the app.
+2. Trusted IP/network limit.
+3. Principal / API client limit.
+4. Tenant limit.
+5. Operation or resource-class limit.
+6. Concurrency/quota for actual execution.
 
-Nếu chỉ giới hạn theo IP, hàng trăm user ở một văn phòng NAT có thể bị chặn cùng nhau. Nếu chỉ giới hạn theo user, kẻ xấu có thể tạo nhiều accounts. Nếu chỉ giới hạn theo tenant, một actor gây ồn có thể làm những người khác trong tenant bị chặn. Cần chọn chính sách **cân bằng fairness và chống abuse**, với thông báo lỗi có ích.
+Keying only by IP blocks hundreds of legitimate users behind corporate NAT together. Keying only by user lets attackers create many accounts. Keying only by tenant lets one noisy actor starve teammates in that tenant. Combine keys to **balance fairness and abuse resistance**, returning helpful error responses.
 
-### 3.2. Đơn vị chi phí không luôn là 1 request
+### 3.2. Cost Units Are Not Always 1 Request
 
-Một `GET /api/search` có lọc đơn giản khác với một query quét hàng triệu rows. Một report export 10 dòng khác 10 triệu dòng. Một POST upload 1 KiB khác 100 MiB. Có thể dùng **weighted token cost** thay vì tiêu 1 token/request:
+A simple filtered `GET /api/search` differs from a query scanning millions of rows. A 10-row report export differs from a 10-million-row export. A 1 KiB POST upload differs from 100 MiB. You can charge **weighted token costs** instead of 1 token per request:
 
 ```text
 Simple search          : 1 token
 Complex search         : 5 tokens
 Generate PDF report    : 10 tokens
-Upload 1 MiB           : 1 token theo MiB (ví dụ minh họa)
+Upload 1 MiB           : 1 token per MiB (illustrative)
 ```
 
-Chi phí phải được tính từ thông tin server đáng tin, có kiểm tra bằng dữ liệu thực, không tin tham số `cost=1` do client gửi. **Quota tổng bytes** và **weighted rate** vẫn có vai trò riêng.
+Compute costs from trusted server-side measurements rather than trusting a client-sent `cost=1` parameter. **Total byte quotas** and **weighted rates** still serve distinct roles.
 
-## 4. Các thuật toán rate limiting phổ biến
+## 4. Common Rate-Limiting Algorithms
 
-### 4.1. Fixed window counter
+### 4.1. Fixed Window Counter
 
-Ý tưởng: đếm số request trong một cửa sổ cố định, ví dụ từ phút 12:00:00 đến 12:00:59.
+Concept: count requests in a fixed calendar/aligned window, e.g., from 12:00:00 to 12:00:59.
 
 ```text
-Limit: 5 requests mỗi phút
-12:00:58: 5 requests được phép
-12:01:01: 5 requests được phép
-=> Có thể nhận 10 requests gần nhau quanh ranh giới
+Limit: 5 requests per minute
+12:00:58: 5 requests allowed
+12:01:01: 5 requests allowed
+=> 10 requests can arrive closely around the boundary
 ```
 
-**Ưu:** dễ triển khai bằng Redis counter + TTL, chi phí nhỏ. **Nhược:** burst ở ranh giới cửa sổ; không phản ánh chính xác “5 trong mọi khoảng 60 giây liên tiếp”.
+**Pros:** simple via Redis counter + TTL, low overhead. **Cons:** boundary bursts; does not strictly enforce "at most 5 in any rolling 60-second span."
 
-### 4.2. Sliding window log
+### 4.2. Sliding Window Log
 
-Lưu thời điểm từng request; trước khi quyết định, loại thời điểm cũ hơn khoảng thời gian cho phép.
+Store timestamps of each request; before deciding, evict timestamps older than the window.
 
-**Ưu:** giới hạn đúng hơn theo cửa sổ di động. **Nhược:** nhiều entries, memory/Redis operations và cleanup; cần atomicity khi nhiều instances cùng ghi.
+**Pros:** enforces accurate rolling windows. **Cons:** high entry count, memory/Redis overhead, cleanup complexity, and requires atomicity across concurrent writers.
 
-### 4.3. Sliding window counter
+### 4.3. Sliding Window Counter
 
-Dùng số đếm của window hiện tại và window trước, ước lượng theo mức overlap. Ít bộ nhớ hơn log, trơn hơn fixed window nhưng **là phép xấp xỉ**; cần hiểu cách tính và sai số để chọn ngưỡng.
+Combines counts from the current and previous fixed windows weighted by overlap. Uses less memory than a log and smooths boundary spikes, yet **is an approximation**; understand its margin of error when setting thresholds.
 
-### 4.4. Token bucket
+### 4.4. Token Bucket
 
-Bucket có sức chứa tối đa `capacity`; token được bổ sung theo `refillRate`, request phải có đủ token trước khi chạy.
+A bucket holds up to `capacity` tokens; tokens refill at `refillRate`, and a request must consume enough tokens to proceed.
 
 ```text
 capacity = 5 tokens
 refill   = 1 token/second
 
 t=0: bucket full: 5
-5 requests ngay: tất cả đi qua, bucket = 0
-request thứ 6 ngay: từ chối
-sau 2 seconds: có ~2 tokens, được phép 2 requests nữa
+5 requests immediately: all pass, bucket = 0
+6th request immediately: rejected
+after 2 seconds: ~2 tokens available, 2 more requests allowed
 ```
 
-**Ưu:** hỗ trợ burst ngắn có kiểm soát và mức trung bình dài hạn. **Nhược:** cần state/timestamp chính xác cho từng key, quyết định atomically, và xử lý time skew/multi-node.
+**Pros:** supports controlled short bursts alongside a steady long-term rate. **Cons:** needs accurate per-key state/timestamps, atomic updates, and clock-skew/multi-node handling.
 
-### 4.5. Leaky bucket và hàng đợi
+### 4.5. Leaky Bucket and Queuing
 
-Với leaky bucket kiểu hàng đợi, requests được đưa vào queue có sức chứa giới hạn rồi xử lý ở tốc độ gần đều. Đây là cách **làm mượt** lưu lượng cho backend, nhưng không phải “queue vô hạn”:
+In queue-based leaky buckets, requests enter a bounded queue and drain at a roughly constant rate. This **smooths** backend load, yet must never be an "unbounded queue":
 
-- Queue cần `maxDepth`, `maxWaitTime` và cancellation.
-- Request có deadline ngắn không nên chờ đến khi quá hạn.
-- Khi queue đầy, từ chối có chủ đích, không giữ socket/thread mãi.
-- Với tác vụ dài, trả job ID và xử lý asynchronous nếu nghiệp vụ hỗ trợ.
+- Queues need `maxDepth`, `maxWaitTime`, and cancellation.
+- Short-deadline requests should not wait past expiry.
+- Reject intentionally when full rather than tying up sockets/threads forever.
+- For long jobs, return a job ID and process asynchronously when business rules allow.
 
-### 4.6. Concurrency semaphore
+### 4.6. Concurrency Semaphore
 
-Một limiter “2 uploads đang chạy/user” không biết mỗi upload mất bao lâu. Semaphore hoặc leased slots kiểm soát **số công việc đang hoạt động**, bổ sung cho rate. Với distributed services, semaphore cục bộ không đảm bảo global concurrency.
+A rate limiter saying "2 uploads/sec" ignores how long each upload lasts. Semaphores or leased slots cap **active in-flight work**, complementing rate limits. In distributed clusters, a local semaphore does not enforce global concurrency.
 
-### 4.7. Chọn thuật toán theo nhu cầu
+### 4.7. Choosing an Algorithm by Need
 
-| Nhu cầu | Phù hợp | Lưu ý |
+| Need | Suitable Option | Caveats |
 | --- | --- | --- |
-| Dễ triển khai, burst chấp nhận được | Fixed window | Cẩn thận ranh giới phút |
-| Gần chính xác theo cửa sổ bất kỳ | Sliding window log | Chi phí state lớn |
-| Ít state, mềm hơn fixed window | Sliding window counter | Có sai số ước lượng |
-| Cho burst nhỏ, tốc độ dài hạn ổn định | Token bucket | Dễ giải thích cho API khách hàng |
-| Bảo vệ worker xử lý theo tốc độ cố định | Queue/leaky bucket | Cần backpressure/queue cap |
-| Công việc lâu giữ tài nguyên | Concurrency guard | Nhả slot trên success/error/cancel |
-| Tổng dung lượng/credit theo kỳ | Quota counter/reservation | Atomic accounting, reset/rollover |
+| Simple setup, boundary bursts acceptable | Fixed window | Watch window-edge spikes |
+| Accurate rolling-window enforcement | Sliding window log | Higher state/memory cost |
+| Low state, smoother than fixed window | Sliding window counter | Approximate counts |
+| Small bursts with steady long-term average | Token bucket | Easy to explain to API consumers |
+| Smooth fixed-rate worker processing | Queue / leaky bucket | Requires backpressure and queue caps |
+| Long-running resource-holding operations | Concurrency guard | Must release slots on success, error, and cancel |
+| Cumulative volume or period credits | Quota counter / reservation | Requires atomic accounting and reset/rollover |
 
-## 5. Những điều rate limiting **không tự sửa**
+## 5. What Rate Limiting **Does Not Fix on Its Own**
 
-- **SQL injection/XSS/SSRF/path traversal:** 1 request duy nhất có thể đã khai thác lỗ hổng; phải sửa trust boundary tương ứng.
-- **Authentication bypass:** giảm số lần tấn công không thay kiểm tra danh tính và mật khẩu.
-- **CSRF:** user hoặc browser bị ép gửi 1 unsafe request vẫn có thể gây hại; CSRF token có chức năng riêng.
-- **Broken authorization/IDOR:** user có 1 request sai quyền vẫn có thể đọc tài liệu khác nếu service thiếu owner check.
-- **Cạn RAM do body quá lớn:** một request vượt byte cap vẫn có thể làm OOM; phải có request/multipart limits và streaming.
-- **DoS phân tán quy mô lớn:** app-level limiter chỉ chạy **sau khi** đã tiêu tốn network/socket/TLS; cần edge/network protections.
-- **Lộ key trong log:** limiter không tự bảo vệ secret, raw API keys hoặc IP trong telemetry.
+- **SQL injection / XSS / SSRF / path traversal:** a single request can exploit the bug; fix the underlying trust boundary.
+- **Authentication bypass:** slowing guesses does not replace proper identity and password checks.
+- **CSRF:** a victim's browser forced to send 1 unsafe request still causes harm; CSRF tokens exist for that purpose.
+- **Broken authorization / IDOR:** 1 unauthorized request can still read another user's document if the service lacks owner checks.
+- **RAM exhaustion from huge bodies:** 1 oversized request can still trigger OOM; enforce request/multipart limits and streaming.
+- **Large-scale distributed DoS:** app-level limiters run **after** network, socket, and TLS costs; use edge/network protections.
+- **Leaking keys in logs:** limiters do not scrub secrets, raw API keys, or IPs from telemetry.
 
-Rate limiting là một **lớp bảo vệ khả dụng và chống abuse**, không được trình bày như biện pháp sửa lỗi parsing hoặc phân quyền.
+Rate limiting is an **availability and anti-abuse layer**, never a substitute for fixing input parsing or authorization.
 
-## 6. Edge, reverse proxy và API gateway: chặn trước Java khi có thể
+## 6. Edge, Reverse Proxy, and API Gateway: Block Before Java Whenever Possible
 
-Gateway/edge thích hợp để giới hạn những tác động xảy ra **trước khi Spring Security filter chạy**: số connections, requests theo trusted client IP, request-body size, read timeouts và một số patterns của bot.
+Gateways and edge proxies are ideal for curbing load occurring **before Spring Security filters run**: open connections, requests per trusted client IP, request-body sizes, read timeouts, and obvious bot traffic.
 
-Lợi ích:
+Benefits:
 
-- Không cần mở connection đến backend cho mọi request.
-- Có thể kiểm soát lưu lượng từ user chưa authenticated.
-- Nhiều backend instances cùng được bảo vệ bởi một điểm thực thi chung khi routing/cluster policy được cấu hình phù hợp.
-- Giảm chi phí TLS termination, HTTP parsing và network I/O trên app nodes.
-- Có metrics hỗ trợ nhận diện traffic spikes theo source/route.
+- Avoids opening backend connections for every rejected request.
+- Throttles unauthenticated traffic early.
+- Protects multiple backend instances behind one enforcement point when routing/cluster policies align.
+- Offloads TLS termination, HTTP parsing, and network I/O from app nodes.
+- Produces metrics highlighting spikes by source and route.
 
-Giới hạn:
+Limitations:
 
-- Gateway thường không hiểu **owner/tenant/domain operation** sâu như application.
-- Nếu chạy nhiều gateway replicas với state local, “10 requests/giây/IP” có thể là **10 trên mỗi gateway**, không phải global 10.
-- IP-based fairness bị ảnh hưởng bởi NAT, mobile, corporate proxy, IPv6 privacy addresses và botnets.
-- Không thay quota dung lượng, số active jobs, authorization và giới hạn SQL/scan workload.
-- Không bảo vệ được những đường bypass đi thẳng tới app origin nếu chúng còn mở.
+- Gateways rarely understand deep application concepts like **owner, tenant, or domain operation**.
+- Multiple gateway replicas with local memory turn "10 req/s/IP" into **10 per gateway**, not 10 globally.
+- IP-based fairness degrades under NAT, mobile carriers, corporate proxies, IPv6 privacy addresses, and botnets.
+- Does not replace storage quotas, active job caps, authorization, or SQL/scan workload bounds.
+- Cannot protect direct backend origin routes if those remain reachable.
 
-### 6.1. Ví dụ NGINX giới hạn request và kết nối
+### 6.1. NGINX Example Limiting Requests and Connections
 
-Cấu hình dưới minh họa cú pháp NGINX core modules với hai zones lưu state trong shared memory của **một NGINX instance**:
+The snippet below illustrates NGINX core module syntax with two shared-memory zones inside **one NGINX instance**:
 
 ```nginx
 http {
-    # State theo $binary_remote_addr, bộ nhớ dùng chung
-    # giữa NGINX worker processes của instance này.
+    # State keyed by $binary_remote_addr in shared memory
+    # across worker processes of this NGINX instance.
     limit_req_zone $binary_remote_addr
         zone=per_ip_requests:10m rate=5r/s;
 
@@ -241,13 +241,13 @@ http {
         listen 443 ssl;
         server_name app.example.test;
 
-        # Mã trả về khi bị rate-limit.
+        # Status code returned when rate-limited.
         limit_req_status 429;
         limit_conn_status 429;
 
         location /api/login {
-            # Có thể nhận burst ngắn, không để queue trì hoãn
-            # vô hạn cho đăng nhập.
+            # Allow a short burst without queuing login attempts
+            # indefinitely.
             limit_req zone=per_ip_requests burst=10 nodelay;
             limit_conn per_ip_connections 5;
 
@@ -260,96 +260,96 @@ http {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `limit_req_zone` khai báo một zone để đếm request theo key và tốc độ `5r/s`.
-- `limit_req` áp chính sách cho location, `burst=10` cho phép một số request vượt tốc độ trung bình theo cơ chế module. `nodelay` không làm chậm các request được phép trong burst; request vượt ngưỡng vẫn bị từ chối.
-- `limit_conn` là một **giới hạn kết nối** theo key, không phải “5 công việc scan/upload trong ứng dụng”. Theo semantics của NGINX, số connection được đếm phụ thuộc trạng thái request/headers và HTTP/2/HTTP/3 có quy tắc riêng; không dùng nó thay business concurrency.
-- `client_max_body_size` và `client_body_timeout` là **các biện pháp riêng** chống request lớn/chậm, không thuộc rate counter.
-- `limit_req_status 429` chủ động chọn mã `429`, trong khi default limit module có thể khác nếu không khai báo.
-- Shared memory zone áp dụng giữa các worker **của instance NGINX đó**, không tự đồng bộ giữa các máy NGINX độc lập.
+- `limit_req_zone` declares a request-counting zone keyed by IP at `5r/s`.
+- `limit_req` applies the policy to the location; `burst=10` allows short spikes above the average rate, and `nodelay` serves allowed burst requests immediately while rejecting excess ones.
+- `limit_conn` caps **open connections** per key—not "5 scan/upload jobs in the app." NGINX's connection accounting depends on request/header state and differs for HTTP/2 and HTTP/3; never treat it as business concurrency.
+- `client_max_body_size` and `client_body_timeout` are **separate defenses** against oversized/slow bodies, not rate counters.
+- `limit_req_status 429` explicitly selects `429`, whereas defaults vary by module if omitted.
+- Shared-memory zones synchronize across workers **within that NGINX instance**, not across separate NGINX hosts automatically.
 
-Cấu hình là đoạn minh họa, **chưa bao gồm** certificate/TLS đầy đủ, upstream block, health routes, trusted proxy handling hay operational tuning. Khi deploy cần đo fairness, latency và mức request hợp lệ bị từ chối.
+This is an illustrative snippet omitting full TLS/certificates, upstream blocks, health checks, trusted-proxy config, and operational tuning. Measure fairness, latency, and false rejections on real traffic.
 
-### 6.2. Cẩn trọng với client IP và trusted proxy
+### 6.2. Be Careful with Client IP and Trusted Proxies
 
-Tại backend, `request.getRemoteAddr()` có thể là IP của load balancer, không phải của browser. Nếu gateway dùng `X-Forwarded-For`/`Forwarded` nhưng cấu hình trust sai, client có thể tự khai một IP mới ở mỗi request để thay key rate limit.
+At the backend, `request.getRemoteAddr()` may be the load balancer's IP rather than the browser's. If the gateway uses `X-Forwarded-For`/`Forwarded` with misconfigured trust, clients can spoof a fresh IP on every request to evade rate limits.
 
 **Anti-pattern:**
 
 ```java
-// KHÔNG DÙNG để xác định client identity từ request internet:
+// DO NOT USE to identify internet clients:
 String ip = request.getHeader("X-Forwarded-For");
 rateLimiter.take(ip);
 ```
 
-Một header từ internet là **dữ liệu có thể bị giả mạo**, không phải chứng thực nguồn. Có thể tồn tại nhiều hop và chuỗi IP, IPv4/IPv6. Truyền header raw làm key còn tạo cardinality không giới hạn và nguy cơ memory exhaustion.
+An arbitrary header from the internet is **spoofable input**, not verified network identity. It can contain multiple hops, comma-separated chains, and mixed IPv4/IPv6. Passing raw headers as keys also causes unbounded cardinality and memory exhaustion.
 
-Khi proxy đứng trước ứng dụng:
+When proxies sit in front of the app:
 
-1. Chỉ tin các forward headers khi request **đến từ một proxy/edge nằm trong mạng tin cậy**.
-2. Gateway ở biên phải **loại bỏ/ghi đè forwarded headers không tin cậy** thay vì nối chuỗi mù quáng.
-3. Cấu hình dải IP nguồn của trusted proxies bằng chính sách hạ tầng, không dùng địa chỉ minh họa làm production.
-4. Dùng cơ chế real-IP/trusted-forwarded support của proxy/server/framework, không tự lấy “phần tử đầu tiên” ở mọi triển khai.
-5. Áp IP-based rate limit ở edge nếu có thể; ở app sau authentication ưu tiên **principal/tenant ID đáng tin**.
-6. Test trường hợp client tự gửi `X-Forwarded-For: 203.0.113.99` nhưng kết nối thực tới edge từ một nguồn khác; key phải theo chain tin cậy, không theo text do client chọn.
+1. Trust forwarded headers only when requests **arrive from a proxy/edge in a trusted network**.
+2. Edge gateways must **strip or overwrite untrusted incoming forwarded headers** instead of blindly appending.
+3. Configure trusted proxy CIDRs via infrastructure policy, never copying illustrative addresses into production.
+4. Use your proxy/server/framework's real-IP/trusted-forwarded mechanism rather than grabbing "the first comma element" blindly.
+5. Enforce IP rate limits at the edge whenever possible; in the app after authentication, prefer **verified principal/tenant IDs**.
+6. Test sending a spoofed `X-Forwarded-For: 203.0.113.99` from an external client; keys must reflect the trusted proxy chain, not client-supplied text.
 
-**Lưu ý:** Một cấu hình Spring Boot như `server.forward-headers-strategy` ảnh hưởng cách request biết scheme/host/client address trong ngữ cảnh được hỗ trợ, **không tự tạo ra danh sách trusted proxies** và không thay ingress sanitation. Chỉ bật khi chuỗi proxy được kiểm soát và xác minh.
+**Note:** Spring Boot's `server.forward-headers-strategy` affects how requests resolve scheme/host/client address where supported, **it does not create a trusted-proxy allowlist** or replace edge header sanitization. Enable it only when the proxy chain is controlled and verified.
 
-### 6.3. Không chỉ dựa vào IP
+### 6.3. Do Not Rely Solely on IP
 
-Các tình huống IP key gây khó:
+Cases where IP keys break down:
 
-- Một văn phòng chung public IP → nhiều user hợp lệ bị block cùng nhau.
-- Một botnet có nhiều IP → dễ phân tán dưới ngưỡng mỗi IP.
-- Một IPv6 client có thể có nhiều temporary addresses → thay đổi key.
-- Một mobile client chuyển mạng → key thay đổi giữa session.
-- Một API client có nhiều nodes → một API key tạo lưu lượng từ nhiều IP.
-- User chưa login nhưng tự khai username nhiều kiểu → cardinality/lockout abuse.
+- Corporate office sharing one public IP → legitimate users get blocked together.
+- Botnet across thousands of IPs → stays below per-IP thresholds.
+- IPv6 clients rotating temporary privacy addresses → keys keep resetting.
+- Mobile clients switching networks → keys change mid-session.
+- Multi-node API clients → one API key sends traffic from many IPs.
+- Unauthenticated users trying arbitrary usernames → cardinality or lockout abuse.
 
-Phối hợp identity-level và network-level policies. Với IPv6, subnet prefix grouping có thể có ích tùy threat model nhưng **không mặc định /64 luôn đúng** vì privacy, mạng doanh nghiệp và cấp phát thực tế khác nhau.
+Combine identity-level and network-level policies. For IPv6, grouping by subnet prefix can help depending on threat model, yet **never assume `/64` is always right** given varying enterprise and privacy allocations.
 
-### 6.4. Đảm bảo không bypass gateway
+### 6.4. Ensure the Gateway Cannot Be Bypassed
 
-Nếu application server vẫn public trực tiếp tại một origin khác hoặc một port/debug interface, kẻ tấn công có thể gửi requests thẳng đến app để né rate limits ở NGINX/CDN. Cần:
+If the application server remains directly reachable at another origin, port, or debug interface, attackers can hit the app directly and bypass NGINX/CDN rate limits. Ensure:
 
-- Chặn direct public ingress tới app nodes bằng firewall/security group.
-- Chỉ cho network traffic từ trusted load balancers/gateways.
-- Kiểm tra đường WebSocket/gRPC, actuator, admin endpoints và callbacks riêng.
-- Đồng bộ chính sách trong nhiều regions hoặc hiểu rõ **per-region vs global**.
-- Test request tới backend direct address bị chặn; không chỉ kiểm tra public hostname.
+- Firewalls/security groups block direct public ingress to app nodes.
+- App nodes accept traffic only from trusted load balancers/gateways.
+- WebSocket/gRPC, actuator, admin endpoints, and callbacks are audited too.
+- Multi-region policies are synchronized or clearly documented as **per-region vs. global**.
+- Tests verify direct backend addresses are unreachable, not just the public hostname.
 
-## 7. Chọn key: principal, tenant, operation và trusted client address
+## 7. Choosing Keys: Principal, Tenant, Operation, and Trusted Client Address
 
-Một rate-limit key nên là **định danh nhỏ, ổn định, do hệ thống tin cậy xác định**.
+A rate-limit key should be a **small, stable, system-trusted identifier**.
 
-### 7.1. Không dùng URI đầy đủ làm key
+### 7.1. Never Use Full URIs as Keys
 
-Ví dụ sai:
+Bad example:
 
 ```java
-// KHÔNG DÙNG:
+// DO NOT USE:
 String key = request.getRequestURI()
         + "?" + request.getQueryString();
 ```
 
-Request `/api/search?q=1` và `/api/search?q=2` có thể trở thành hai buckets riêng; attacker chỉ cần thay query để nhận bucket mới. Hơn nữa, raw query có thể chứa token, email hoặc PII và tạo hàng triệu keys.
+`/api/search?q=1` and `/api/search?q=2` become separate buckets; an attacker simply varies the query parameter to get unlimited buckets. Moreover, raw query strings can leak tokens, emails, or PII and explode key cardinality into millions.
 
-Nên dùng **operation class** cố định:
+Use a fixed **operation class**:
 
 ```text
-key namespace    : api-search
+key namespace     : api-search
 actor identity    : authenticated user id from SecurityContext
 tenant identity   : verified membership/server-side tenant
 route group       : search
 result            : "rl:v2:<stable actor digest>:search"
 ```
 
-Nếu muốn đưa tenant vào key, tenant ID phải đến từ nguồn đáng tin (DB/security claims đã xác minh), **không từ query parameter `tenantId` tự do**. Có thể dùng hash/HMAC của identity để tránh lộ raw IDs trong Redis key/metrics, nhưng đừng tự xây một hệ thống bảo mật chỉ dựa vào che tên key.
+When including tenant IDs, take them from trusted sources (verified DB memberships or signed claims), **never from an unverified `tenantId` query parameter**. Hashing/HMACing identifiers keeps raw IDs out of Redis keys and metrics, though never build security solely on obfuscating key names.
 
-### 7.2. Prefix và version policy
+### 7.2. Namespacing and Policy Versioning
 
-Phân tách namespaces giúp không trộn các cửa sổ:
+Separate namespaces so windows never collide:
 
 ```text
 rl:v2:user:<digest>:search
@@ -358,48 +358,49 @@ rl:v2:tenant:<digest>:reports
 rl:v2:ip:<normalized-address>:login
 ```
 
-- Version policy rõ để thay cách đếm mà không dùng lại state cũ sai.
-- Normalize IP theo dạng canonical trước khi làm key; chú ý IPv6 format.
-- Không lấy giá trị tùy ý dài hàng KiB từ body/header làm một key.
-- Có TTL/eviction cho keys và cardinality limit để limiter không bị biến thành một điểm DoS bộ nhớ.
-- Metrics nên gắn **policy ID**, không đưa mỗi raw user/IP làm label gây time-series cardinality vô hạn.
+- Version policies explicitly when changing counting rules so stale state is not reused incorrectly.
+- Canonicalize IPs before keying, paying close attention to IPv6 formatting.
+- Never turn multi-kilobyte header or body strings into keys.
+- Enforce TTLs/eviction and cardinality caps so the limiter itself cannot become a memory DoS vector.
+- Tag metrics with **policy ID**, never high-cardinality raw user IDs or IPs.
 
-### 7.3. Multi-dimensional quotas
+### 7.3. Multi-Dimensional Quotas
 
-Giả sử một upload có ba guard:
+Suppose an upload has three guards:
 
 ```text
-user "alice": <= 2 upload requests/10s
+user "alice" : <= 2 upload requests/10s
 tenant "acme": <= 10 upload requests/10s
 global       : <= 200 active uploads
 ```
 
-Một request chỉ được chạy khi các guard cần thiết đều cho phép. Nếu cập nhật bộ đếm phân tán của user xong nhưng tenant guard từ chối, hệ thống cần biết:
+A request runs only if all required guards allow it. If the user's distributed counter increments and then the tenant guard rejects, decide explicitly:
 
-- Token ở user bucket có bị **tiêu** không?
-- Có hoàn token hoặc gộp check vào atomic operation không?
-- Có cho phép “có một lần thử nhưng bị từ chối” tính vào abuse budget không?
+- Does the user bucket **lose that token**?
+- Should tokens be refunded or checked in a single atomic operation?
+- Should rejected attempts count against an abuse budget?
 
-Đây là **quy tắc policy**, không nên xảy ra ngẫu nhiên do thứ tự filter. Với nhiều keys trong Redis Cluster, atomically check tất cả keys có thể bị ràng buộc bởi hash slots và transaction model; cần thiết kế trước, không mặc định một Lua script cập nhật tùy ý mọi slot.
+Make this an **explicit policy decision**, not an accidental side effect of filter ordering. In Redis Cluster, multi-key atomic scripts face hash-slot and transaction constraints; design around cluster topology rather than assuming one Lua script can update arbitrary keys across slots.
 
-### 7.4. Login endpoints khác authenticated API endpoints
+### 7.4. Login Endpoints Differ from Authenticated APIs
 
-Với login, chưa có authenticated principal. Nếu giới hạn **chỉ theo username mà client gõ**, attacker có thể khóa nhiều tài khoản bằng cách liên tục gửi sai mật khẩu đến từng username. Đó là **denial-of-service bằng chức năng khóa tài khoản**.
+During login, there is no authenticated principal yet. Rate-limiting **solely by the typed username** lets attackers lock out arbitrary accounts by sending wrong passwords repeatedly—a **denial of service via account lockout**.
 
-Chiến lược thận trọng hơn:
+Safer strategy:
 
-- Kết hợp trusted IP/device signals, account-level risk và global anomaly.
-- Chọn ngưỡng và backoff theo rủi ro; không lộ rõ “account tồn tại” qua response/timing.
-- Theo dõi credential stuffing phân tán từ nhiều IP.
-- Tránh permanent hard lockouts dễ bị lạm dụng; có recovery và human support.
-- Không cho phép một CAPTCHA không đáng tin thay authentication hoặc IP/network protections.
-- Authentication failures cần được đo tại đúng nơi chạy login/token flow; một filter **chỉ chạy sau authenticated authorization** không thể kiểm soát login attempts trước auth.
+- Combine trusted IP/device signals, normalized account-level risk, and global anomaly detection.
+- Apply risk-based throttling and backoff without disclosing account existence via responses or timing.
+- Monitor distributed credential stuffing across IPs.
+- Avoid permanent hard lockouts that are easy to weaponize; provide safe recovery and support flows.
+- Never let an untrusted CAPTCHA replace authentication or network protections.
+- Measure authentication failures right inside the login/token flow; a filter **running only after authenticated authorization** cannot throttle unauthenticated login attempts.
 
-## 8. Local token bucket ở tầng ứng dụng (minh họa đơn JVM)
 
-Để học rõ thuật toán, triển khai một limiter Java thread-safe **trong một tiến trình** với **clock monotonic**. Code chỉ dùng một map trong RAM, phù hợp demo hoặc hệ thống single-instance có key cardinality thấp được kiểm soát. Với production multi-instance, cần shared-state/gateway policy ở các mục sau.
+## 8. Local Application-Layer Token Bucket (Single-JVM Illustration)
 
-### 8.1. Bản thân bộ đếm không phụ thuộc Servlet/WebFlux
+To study the algorithm clearly, here is a thread-safe **in-process** Java limiter using a **monotonic clock**. It stores buckets in RAM, making it suitable for demos or low-cardinality single-instance setups. Multi-instance production needs the shared-state or gateway designs in later sections.
+
+### 8.1. The Counter Itself Is Independent of Servlet/WebFlux
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -426,8 +427,8 @@ public final class LocalTokenBucket {
                 int cost,
                 long now) {
 
-            // Nếu một call được lập lịch trễ, không cho thời gian
-            // đi lùi so với state mới hơn của cùng bucket.
+            // If a call was scheduled late, never move time backward
+            // relative to newer state on the same bucket.
             long effectiveNow = Math.max(now, updatedNanos);
             long elapsed = effectiveNow - updatedNanos;
 
@@ -467,7 +468,7 @@ public final class LocalTokenBucket {
                 || refillPerSecond <= 0
                 || nanoClock == null) {
             throw new IllegalArgumentException(
-                    "Cấu hình limiter không hợp lệ");
+                    "Invalid limiter configuration");
         }
         this.capacity = capacity;
         this.refillPerSecond = refillPerSecond;
@@ -477,7 +478,7 @@ public final class LocalTokenBucket {
     public Decision tryConsume(String key, int cost) {
         if (key == null || key.isBlank()
                 || cost < 1 || cost > capacity) {
-            throw new IllegalArgumentException("Key/cost không hợp lệ");
+            throw new IllegalArgumentException("Invalid key/cost");
         }
 
         long now = nanoClock.getAsLong();
@@ -494,39 +495,39 @@ public final class LocalTokenBucket {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `capacity=5` cho phép burst tối đa 5 tokens nếu bucket đầy.
-- `refillPerSecond=1` bổ sung tốc độ trung bình 1 token/giây.
-- `System.nanoTime` đo **khoảng thời gian monotonic trong tiến trình**; không dùng `System.currentTimeMillis()` để cộng refill theo các lần chỉnh đồng hồ hệ thống.
-- `synchronized` giữ phép đọc–tính–ghi atomically **cho cùng bucket trong một JVM**.
-- `ConcurrentHashMap.computeIfAbsent` tạo một bucket cho key trong một map; chưa đồng bộ giữa hai app instances.
-- `retryAfterSeconds` là ước lượng thời gian để đủ tokens theo tốc độ refill, làm tròn lên cho `Retry-After`; không bảo đảm request tiếp theo sẽ được nhận nếu các request khác cùng key tiêu token trước.
+- `capacity=5` permits bursts up to 5 tokens when full.
+- `refillPerSecond=1` refills at an average of 1 token/second.
+- `System.nanoTime` measures **monotonic elapsed time within the JVM**; never use `System.currentTimeMillis()` for refills across system clock adjustments.
+- `synchronized` keeps read–compute–write atomic **per bucket in one JVM**.
+- `ConcurrentHashMap.computeIfAbsent` creates one bucket per key in one map, without synchronizing across instances.
+- `retryAfterSeconds` estimates time to refill enough tokens, rounded up for `Retry-After`; it does not guarantee success if concurrent requests with the same key spend tokens first.
 
-**Giới hạn quan trọng của code demo:** Map `buckets` **không có TTL/eviction, không cap số lượng key**. Một hệ thống cho user tạo nhiều identities/keys có thể làm đầy heap. Trong production phải dùng triển khai quản lý vòng đời key và bộ nhớ, hoặc datastore/gateway được cấu hình capacity/TTL; không dùng class này trực tiếp cho traffic Internet không kiểm soát.
+**Important limitation of demo code:** `buckets` has **no TTL, eviction, or key-count cap**. Any endpoint allowing arbitrary keys can exhaust heap memory. Production code must bound key lifecycles and memory, or use a datastore/gateway configured with capacity limits and TTLs; never expose this class directly to untrusted internet keys.
 
-### 8.2. Không reset bucket theo restart mà coi như đã thực thi global policy
+### 8.2. Do Not Reset Buckets on Restart and Claim a Global Policy
 
-Mỗi lần app restart, bucket local rỗng → các key có toàn bộ burst capacity. Nếu load balancer chuyển cùng actor qua ba instances, actor có thể nhận ba buckets riêng. Đây không phải bug Java memory model; nó là **sai ranh giới triển khai** so với chính sách global.
+On every app restart, local buckets reset → every key gets full burst capacity again. If a load balancer spreads one actor across three instances, that actor gets three independent buckets. That is not a Java memory-model bug; it is a **deployment boundary mismatch** with a global policy.
 
 ```text
-Rate policy mong muốn:
-alice <= 5 requests ngay, sau đó 1 request/s toàn hệ thống
+Intended rate policy:
+alice <= 5 requests immediately, then 1 request/s system-wide
 
-Nếu local per node và có 3 nodes:
+If local per node with 3 nodes:
 node A: 5 requests
 node B: 5 requests
 node C: 5 requests
-=> có thể nhận 15 requests khi burst đi qua nhiều node
+=> up to 15 burst requests across nodes
 ```
 
-Sticky sessions có thể giảm phân tán trong một số tình huống nhưng không phải giải pháp correctness: failover, rolling deploy, multi-device và routing changes vẫn có thể đưa request tới node khác.
+Sticky sessions reduce spread in some cases, yet never guarantee correctness: failovers, rolling deploys, multiple devices, and routing shifts still send requests to other nodes.
 
-## 9. Servlet: áp limiter sau authorization, trước controller
+## 9. Servlet: Applying the Limiter After Authorization, Before the Controller
 
-Khi cần giới hạn một route **đã xác thực** trong Servlet, có thể đặt một `OncePerRequestFilter` **sau `AuthorizationFilter`** bên trong Spring Security filter chain, để chỉ tính những request đã qua URL authorization và CSRF theo chain. Đây không phải cách duy nhất; với nhiều policy hoặc xử lý phức tạp có thể dùng service-level enforcement hoặc gateway. Điều thiết yếu là **thứ tự phải được kiểm chứng bằng test**.
+When limiting an **authenticated** Servlet route, place a `OncePerRequestFilter` **after `AuthorizationFilter`** inside the Spring Security filter chain so only requests passing URL authorization and CSRF are counted. This is not the only pattern—complex policies may belong in services or gateways—so **verify ordering with tests**.
 
-### 9.1. Filter cho endpoint tìm kiếm
+### 9.1. Filter for the Search Endpoint
 
 ```java
 import java.io.IOException;
@@ -565,8 +566,8 @@ public final class SearchRateLimitFilter
                 SecurityContextHolder.getContext()
                         .getAuthentication();
 
-        // Route này bắt buộc ROLE_SEARCHER; chỉ dùng principal
-        // đã được Spring Security xác thực để tạo key.
+        // Route requires ROLE_SEARCHER; key strictly by the
+        // Spring Security-authenticated principal.
         if (authentication == null
                 || !authentication.isAuthenticated()) {
             chain.doFilter(request, response);
@@ -598,9 +599,9 @@ public final class SearchRateLimitFilter
 }
 ```
 
-**Điều kiện sử dụng:** `authentication.getName()` ở đây là một ví dụ định danh ổn định được xác thực. Với production multi-tenant, ưu tiên một **user ID bất biến** và tenant ID đã được xác minh, không tin nickname/header do client gửi. Nếu authentication là anonymous tại một route public, cần chính sách key khác từ trusted source; không mặc định anonymous name là user identity đã được xác thực.
+**Usage precondition:** `authentication.getName()` serves as a simple verified identifier here. Multi-tenant production should prefer an **immutable user ID** plus verified tenant ID, never client-supplied nicknames or headers. For public routes with anonymous traffic, use a separate trusted-source key policy rather than lumping all traffic under `"anonymous"`.
 
-### 9.2. SecurityFilterChain tích hợp filter
+### 9.2. `SecurityFilterChain` Integrating the Filter
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -640,16 +641,16 @@ public class SearchHttpSecurity {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- Filter được khởi tạo **bên trong security chain** ở đây, không đồng thời gắn `@Component` hoặc khai báo một Servlet `FilterRegistrationBean` nữa; tránh chạy **hai lần** theo hai registration paths.
-- `AuthorizationFilter` xác minh route trước khi limiter chạy. Vì vậy request thiếu role bị `403`, không được tính như một lần sử dụng search đã được phép.
-- `CsrfFilter` xử lý unsafe methods như POST theo policy; route demo là GET đọc dữ liệu nên không bắt buộc CSRF token mặc định.
-- `OncePerRequestFilter` thường tránh gọi lặp ở một số dispatch, nhưng **async servlet processing** có lifecycle khác. Nếu rate guard phải tính theo *job thực* hoặc cần giữ concurrency slot đến khi async hoàn tất, phải xử lý async lifecycle riêng; đừng dùng mỗi một filter sync rồi cho rằng “active jobs” đã được cap.
-- `getServletPath()` phụ thuộc mapping/context path; khi ứng dụng dùng dispatcher mapping đặc biệt hoặc multi-chain, nên dùng `RequestMatcher` đã kiểm thử phù hợp và không chỉ sao chép literal route ở nhiều lớp.
-- Filter dùng local bucket chỉ là **bản học thuật single-instance**, không bảo đảm policy chung khi load balancer điều phối nhiều JVM.
+- The filter is instantiated **inside the security chain**, without also annotating it `@Component` or registering a Servlet `FilterRegistrationBean`, avoiding **double execution** from dual registration.
+- `AuthorizationFilter` checks route roles before the limiter runs, so unauthorized requests receive `403` without spending search tokens.
+- `CsrfFilter` protects unsafe methods like POST per policy; the demo route is a read-only GET, requiring no CSRF token by default.
+- `OncePerRequestFilter` avoids duplicate runs on certain dispatches, yet **async servlet processing** has a separate lifecycle. If concurrency slots must span async execution, manage async lifecycle explicitly rather than assuming a sync filter caps "active jobs."
+- `getServletPath()` depends on dispatcher mapping and context paths; use a tested `RequestMatcher` in complex apps instead of duplicating route literals.
+- This local-bucket filter is **single-instance only**, providing no shared enforcement behind a load balancer.
 
-### 9.3. Controller có nhiệm vụ riêng
+### 9.3. The Controller Keeps Its Own Responsibilities
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -660,20 +661,20 @@ public class SearchController {
 
     @GetMapping("/api/search")
     public String search() {
-        // Trong ứng dụng thật: validate q, phân quyền dữ liệu,
-        // query đã tham số hóa, giới hạn rows/timeout.
+        // Real app: validate q, enforce data authorization,
+        // parameterized queries, row limits, and timeouts.
         return "ok";
     }
 }
 ```
 
-Không thay parameterized SQL, row authorization hoặc bounded query bằng “đã chặn 5 lần search”. **Một request** vẫn có thể là một câu query rất đắt hoặc lỗ hổng SQLi nếu service/repository xử lý sai.
+Never replace parameterized SQL, row-level authorization, or bounded queries with "we limited searches to 5 per second." **One single request** can still execute an expensive query or exploit SQLi if the service/repository is broken.
 
-## 10. Reactive WebFlux: WebFilter và vòng đời request
+## 10. Reactive WebFlux: `WebFilter` and Request Lifecycle
 
-WebFlux dùng `WebFilter` và `SecurityWebFilterChain`. Không thể dùng Servlet `OncePerRequestFilter` cho Reactive, cũng không được block event loop để chờ Redis/database vì “cần rate limiter”.
+WebFlux uses `WebFilter` and `SecurityWebFilterChain`. You cannot use Servlet `OncePerRequestFilter` in Reactive apps, nor may you block the event loop waiting on Redis or a database for a rate limiter.
 
-### 10.1. SecurityWebFilterChain cho route search
+### 10.1. `SecurityWebFilterChain` for the Search Route
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -702,7 +703,7 @@ public class ReactiveSearchHttpSecurity {
 }
 ```
 
-### 10.2. WebFilter đơn instance không block
+### 10.2. Non-Blocking Single-Instance `WebFilter`
 
 ```java
 import java.security.Principal;
@@ -722,7 +723,7 @@ public class ReactiveSearchRateLimitConfig {
 
     @Bean
     LocalTokenBucket reactiveSearchLimiter() {
-        // Tách ứng dụng Reactive khỏi ứng dụng Servlet ví dụ.
+        // Keep Reactive app separate from Servlet example app.
         return new LocalTokenBucket(
                 5, 1.0, System::nanoTime);
     }
@@ -742,9 +743,9 @@ public class ReactiveSearchRateLimitConfig {
                 return chain.filter(exchange);
             }
 
-            // Lấy identity qua principal do framework cung cấp.
-            // defaultIfEmpty dùng TRƯỚC flatMap để không vô tình
-            // kích hoạt chain lần hai khi Mono<Void> hoàn tất.
+            // Obtain identity from framework-provided principal.
+            // Place defaultIfEmpty BEFORE flatMap so an empty Mono<Void>
+            // completion never invokes chain.filter twice.
             return exchange.getPrincipal()
                     .map(Principal::getName)
                     .defaultIfEmpty("anonymous")
@@ -774,16 +775,16 @@ public class ReactiveSearchRateLimitConfig {
 }
 ```
 
-Mẫu này có dụng ý:
+Intentional design details:
 
-- `@Order(Ordered.LOWEST_PRECEDENCE)` cho `WebFilter` chạy muộn hơn các filters mặc định có độ ưu tiên cao; với security chain do framework cấu hình chuẩn, mục tiêu là identity đã được xác lập trước limiter. **Kiểm chứng thứ tự thực tế bằng WebTestClient**, nhất là khi có nhiều custom `WebFilter`.
-- `defaultIfEmpty(...)` được đặt **trên `Mono<Principal>`**, trước khi chuyển sang `Mono<Void>` trả bởi `chain.filter(...)`. Nếu viết `flatMap(principal -> chain.filter(exchange)).switchIfEmpty(chain.filter(exchange))` thì luồng đã chạy có thể phát **empty completion** và gây **gọi chain lần hai**.
-- `LocalTokenBucket.tryConsume` chỉ cập nhật RAM nhanh, không I/O; tạm phù hợp event loop. **Không thay bằng Redis client blocking trực tiếp trong `flatMap`**. Khi dùng Redis, dùng non-blocking reactive client hoặc xử lý đúng scheduling/timeouts.
-- Với public route hoặc khi cần giới hạn trước authentication, không nên dựa vào tên `"anonymous"` chung: cần policy edge/trusted IP riêng; route này đòi `ROLE_SEARCHER` nên request vô danh phải bị security từ chối trước khi gọi application handler.
-- Response ở mẫu Reactive **chỉ trả status + headers** không có JSON body. Nếu muốn `application/problem+json`, mã hóa một body nhỏ bằng `DataBuffer` đúng lifecycle hoặc dùng một error-handler nhất quán.
-- Cũng như Servlet, limiter này **không có TTL cho keys, không chia sẻ state giữa instances**.
+- `@Order(Ordered.LOWEST_PRECEDENCE)` runs the `WebFilter` after higher-priority framework filters so identity is established first under standard security configuration. **Verify actual ordering with `WebTestClient`**, especially with multiple custom `WebFilter`s.
+- `defaultIfEmpty(...)` sits **on `Mono<Principal>`** before chaining into `Mono<Void>` from `chain.filter(...)`. Writing `flatMap(principal -> chain.filter(exchange)).switchIfEmpty(chain.filter(exchange))` would treat `chain.filter`'s empty completion as empty and **invoke the chain twice**.
+- `LocalTokenBucket.tryConsume` performs fast in-memory updates with no I/O, fitting the event loop. **Never swap in a blocking Redis client inside `flatMap`.** Use a reactive Redis client or proper scheduler/timeouts.
+- On public routes or pre-auth throttling, do not collapse all traffic under `"anonymous"`: use an edge/trusted-IP policy; here, `ROLE_SEARCHER` rejects unauthenticated callers in security first.
+- This Reactive sample returns **status and headers** without a JSON body; to emit `application/problem+json`, write a bounded `DataBuffer` properly or delegate to a consistent error handler.
+- Like the Servlet sample, this limiter **has no key TTL and shares no state across instances**.
 
-### 10.3. Handler Reactive
+### 10.3. Reactive Handler
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -800,33 +801,31 @@ public class ReactiveSearchController {
 }
 ```
 
-Nếu search thực tế dùng R2DBC, WebClient hoặc gọi service nặng, rate limiter chỉ giới hạn **frequency**; vẫn cần query timeout, concurrency pool, cancellation và size budget.
+If real search calls R2DBC, `WebClient`, or heavy services, rate limiting caps only **frequency**; you still need query timeouts, concurrency pools, cancellation, and size budgets.
 
-### 10.4. Khi cần rate limiting tại service thay vì WebFilter
+### 10.4. When Rate Limiting Belongs in the Service Instead of `WebFilter`
 
-Có những operation không khớp một-một với HTTP request: một request tạo 10 background jobs, một job được retry nhiều lần, hoặc một event từ queue không đi qua HTTP. Khi đó phải giữ **service/domain quota** ngay nơi tác vụ được tạo.
-
-Ví dụ nguyên tắc:
+Some operations do not map 1:1 to HTTP requests: one request spawns 10 background jobs, jobs retry multiple times, or queue events arrive outside HTTP. Enforce **service/domain quotas** where work is created:
 
 ```text
 HTTP: POST /api/reports
-    Spring Security: user có quyền tạo báo cáo?
-    Service: tenant còn quota báo cáo trong ngày?
+    Spring Security: is user permitted to request reports?
+    Service: does tenant have daily report quota left?
     Service: reserve job slot atomically?
     Queue: enqueue idempotently
     Worker: concurrency/CPU/time limits
     Response: 202 + jobId
 ```
 
-Không đếm “một HTTP request = một report” nếu code có retries, scheduled jobs hay admin API khác cũng tạo report. Tất cả các luồng tạo cùng một tài nguyên phải đi qua cùng **domain admission policy**.
+Never equate "1 HTTP request = 1 report" when retries, scheduled jobs, or admin APIs also create reports. Every entry point creating that resource must pass through the same **domain admission policy**.
 
-## 11. Giới hạn số tác vụ đồng thời: khác hẳn token bucket
+## 11. Concurrency Caps: Distinct from Token Buckets
 
-Giả sử 2 request upload kéo dài 5 phút, nhưng user chỉ được phép 2 upload cùng lúc. Token bucket cho phép 2 request/giây **không chặn** trường hợp cả trăm uploads đã được chấp nhận và còn đang chạy.
+Suppose 2 upload requests each take 5 minutes, and a user is allowed only 2 simultaneous uploads. A token bucket allowing 2 requests/second **does not stop** hundreds of accepted uploads from running concurrently.
 
-Một cơ chế concurrency có thể sử dụng `Semaphore` cục bộ (demo single-JVM), hoặc distributed leases/semaphores có TTL và recovery.
+Concurrency controls can use a local `Semaphore` (single-JVM demo) or distributed leases with TTLs and recovery.
 
-### 11.1. Reactive global in-flight cap minh họa
+### 11.1. Illustrative Reactive Global In-Flight Cap
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -835,9 +834,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.WebFilter;
 import reactor.core.publisher.Mono;
 
-// Trong cấu hình WebFlux ứng dụng: tạo 1 WebFilter bean.
-// Ví dụ tập trung vào in-flight limiter, route và thứ tự
-// security cần được cấu hình tương tự mục 10.
+// Inside a WebFlux @Configuration: expose as a WebFilter bean.
+// Focuses on in-flight limiting; route and security order
+// should follow Section 10.
 Semaphore activeUploads = new Semaphore(2);
 
 WebFilter uploadConcurrency = (exchange, chain) -> {
@@ -855,25 +854,25 @@ WebFilter uploadConcurrency = (exchange, chain) -> {
             return exchange.getResponse().setComplete();
         }
 
-        // Giữ permit đến complete, error hoặc cancel.
+        // Hold permit until complete, error, or cancel.
         return Mono.defer(() -> chain.filter(exchange))
                 .doFinally(signal -> activeUploads.release());
     });
 };
 ```
 
-Đoạn là **mã minh họa đặt trong một bean factory/config method**, không phải Java statement ở top level của class. `Semaphore(2)` giới hạn **2 request đang chạy trong một JVM**, không phải 2/user hay 2/tenant. Nếu muốn per-user, cần map key → semaphores và **cleanup/TTL an toàn**, tránh leak và race khi xóa entry có permit đang được giữ.
+This is an **illustrative snippet meant for a bean factory/config method**, not top-level class statements. `Semaphore(2)` caps **2 concurrent requests per JVM**, not 2 per user or tenant. Per-user maps of semaphores require **safe cleanup/TTLs** to prevent memory leaks and races when evicting an entry while a permit is held.
 
-`doFinally` giúp nhả permit khi publisher complete, error hoặc cancel. Nhưng thời gian được tính là **request publisher lifecycle**, không nhất thiết toàn bộ thời gian xử lý job nền sau khi response `202 Accepted`. Muốn cap job, đặt semaphore ở worker queue hoặc distributed job scheduler.
+`doFinally` releases the permit on completion, error, or cancel. Note that this spans only the **HTTP request publisher lifecycle**, not background jobs continuing after `202 Accepted`. To cap background jobs, enforce semaphores at the worker queue or distributed scheduler.
 
-**Cẩn trọng:** Nếu deployment có nhiều instances, semaphore mỗi instance có 2 permits, tổng concurrency có thể là 2 × số nodes. Khi phải đảm bảo global limit, dùng distributed coordination/queue capacity/capacity ở service sở hữu tài nguyên.
+**Warning:** Across multiple instances, 2 permits per instance allow `2 × nodes` globally. For strict global concurrency, coordinate at a shared store, queue capacity, or the resource-owning service.
 
-### 11.2. Quota và concurrency cho upload
+### 11.2. Combined Upload Quotas and Concurrency
 
-Một chính sách điển hình:
+A typical layered policy:
 
 ```text
-Request body max       : 8 MiB (ingress/parse)
+Request body max       : 8 MiB (ingress/parser)
 Single file max        : 5 MiB (multipart/service)
 Request rate           : 10 uploads/min/user
 Concurrent uploads     : 2/user
@@ -882,41 +881,42 @@ Upload bytes per day   : 500 MiB/tenant
 Persistent storage cap : 20 GiB/tenant
 ```
 
-Mỗi giới hạn xử lý **một loại rủi ro khác nhau**. Kiểm soát concurrency trước khi chấp nhận file khi có thể; nhưng proxy hoặc multipart parser vẫn có thể tiêu thụ I/O trước application guard, nên cần giới hạn sớm ở ingress.
+Each limit addresses a **distinct risk**. Enforce concurrency before accepting files whenever possible, remembering proxies and multipart parsers may still consume I/O beforehand—hence early ingress limits remain necessary.
 
-## 12. Rate limiting phân tán: khi một user đi qua nhiều application instances
 
-Trong triển khai nhiều node, nếu chính sách là **10 requests/phút/tenant cho toàn hệ thống**, state cần được quản lý ở tầng có phạm vi tương ứng:
+## 12. Distributed Rate Limiting: When One User Hits Multiple App Instances
 
-- Một gateway thực thi chung với shared state phù hợp.
-- Distributed datastore như Redis (có atomic operations) cho request admission.
-- Một service/worker scheduler tập trung cho những quotas/công việc đắt.
-- Hệ thống rate limiting chuyên biệt của API gateway/service mesh nếu đáp ứng yêu cầu định danh và consistency.
+In multi-node deployments, enforcing **10 requests/minute/tenant system-wide** requires keeping state at a matching scope:
 
-**Điều quan trọng không phải tên công nghệ mà là tính nhất quán của phép kiểm tra và cập nhật**. Nếu hai nodes cùng đọc “9 trên 10 còn 1” rồi mỗi node cho một request trước khi ghi, hạn mức đã bị vượt. Bộ đếm phải có **atomic check-and-consume** theo ranh giới đã định.
+- A shared enforcing gateway with appropriate shared state.
+- A distributed store like Redis (with atomic operations) for admission.
+- A centralized service or job scheduler for expensive quotas and tasks.
+- API gateway or service-mesh rate limiting when it meets identity and consistency needs.
 
-### 12.1. Tránh check rồi INCR tách thành hai lệnh
+**What matters is not the brand name, but atomic check-and-update consistency.** If two nodes both read "9 of 10, 1 left" and admit requests before writing, the limit is exceeded. Counters need **atomic check-and-consume** within the target boundary.
 
-Mẫu sai:
+### 12.1. Never Split Check and `INCR` into Two Separate Commands
+
+Broken pattern:
 
 ```text
 Node A: GET rl:user:alice => 9
 Node B: GET rl:user:alice => 9
-Node A: 9 < 10, cho chạy
-Node B: 9 < 10, cho chạy
+Node A: 9 < 10, allow
+Node B: 9 < 10, allow
 Node A: INCR => 10
 Node B: INCR => 11
 ```
 
-Một limiter phân tán cần thực hiện tăng/kiểm tra atomically qua script, transaction/conditional write hoặc data structure hỗ trợ.
+A distributed limiter must check and increment atomically via scripts, conditional writes/transactions, or native atomic data structures.
 
-### 12.2. Redis Lua ví dụ: bộ đếm cửa sổ đơn giản có TTL
+### 12.2. Redis Lua Example: Simple Window Counter with TTL
 
-Đây là **bản minh họa cho một key**, nhằm cho thấy thao tác atomically. Mỗi key có thời hạn kể từ lần request đầu khi chưa tồn tại.
+This **single-key example** illustrates atomic updates. Each key expires relative to the first request when absent.
 
 ```lua
--- KEYS[1]: key do backend dựng từ actor/tenant và route-group
--- ARGV[1]: windowMillis, số dương do config cung cấp
+-- KEYS[1]: key built by backend from actor/tenant and route-group
+-- ARGV[1]: windowMillis, positive integer from server config
 -- Result: {count, remainingTtlMillis}
 local windowMillis = tonumber(ARGV[1])
 
@@ -933,41 +933,41 @@ local ttl = redis.call("PTTL", KEYS[1])
 return {count, ttl}
 ```
 
-Phía application đọc response atomically và áp:
+The application reads the atomic response and enforces:
 
 ```text
 limit = 10 per 60_000 ms
 
 count <= 10:
-    cho phép
+    allow
 count > 10:
-    trả 429
+    return 429
     Retry-After = max(1, ceil(remainingTtlMillis / 1000))
 ```
 
-Tính chất:
+Properties:
 
-- Redis thực hiện script atomically trên một instance xử lý key, tránh race giữa `INCR` và `PEXPIRE` cho key đó.
-- TTL giúp key biến mất sau cửa sổ, tránh bộ đếm tồn tại vĩnh viễn trong trường hợp thông thường.
-- Window **được neo theo request đầu tiên của key khi key chưa tồn tại**. Đây là kiểu non-overlapping window theo key, không phải sliding window chính xác và không nhất thiết là các phút lịch cố định.
-- Một user vẫn có thể gửi nhiều requests gần ranh giới TTL để đạt burst trên một khoảng ngắn hơn thời lượng cửa sổ.
-- Count có thể tiếp tục tăng khi request đã bị từ chối. Đây là policy “mọi attempt đều được đếm”; nó khác limiter chỉ tiêu token khi request được chấp nhận.
-- Script chỉ giải quyết một key. Nhiều quotas (user + tenant + global) có thể đòi một phép admission atomically nhiều keys; phải thiết kế theo khả năng Redis Cluster/hash slots và policy có tính đến thất bại giữa chừng.
+- Redis executes the script atomically on the shard owning that key, eliminating races between `INCR` and `PEXPIRE`.
+- TTL ensures keys expire after the window instead of lingering indefinitely in normal traffic.
+- The window is **anchored to the key's first request**—a per-key non-overlapping window, not a true sliding window or aligned calendar minutes.
+- Users can still send bursts across TTL expiry boundaries within shorter intervals than the full window.
+- Rejected attempts still increment `count` ("count all attempts"), unlike token buckets that spend tokens only on accepted requests.
+- The script covers a single key. Multi-key quotas (user + tenant + global) require Redis Cluster hash-slot awareness and failure handling.
 
-**Điểm vận hành:** Redis key có TTL vẫn có thể tạo lượng state rất lớn nếu client được phép tạo vô số identity keys. Cần **cardinality controls, namespace design, memory quotas, eviction policy và network-level abuse protections**. Đừng đưa raw token, password, email hoặc full URL vào Redis key.
+**Operational note:** Redis keys with TTLs can still balloon memory if clients generate unbounded distinct keys. Enforce **cardinality caps, clean namespaces, memory limits, eviction policies, and network abuse protections**. Never put raw tokens, passwords, emails, or full URLs into Redis keys.
 
-### 12.3. Từ Lua script sang Spring
+### 12.3. Calling the Lua Script from Spring
 
-Trong Spring Data Redis có thể gọi server-side script qua `RedisTemplate.execute(...)` hoặc reactive API phù hợp với WebFlux. Một application adapter có nhiệm vụ:
+In Spring Data Redis, invoke server-side scripts via `RedisTemplate.execute(...)` or the reactive equivalent in WebFlux. An application adapter should:
 
-1. Tạo key từ authenticated identity hoặc trusted IP, route/operation cố định, policy version.
-2. Đảm bảo window TTL/limit hợp lệ từ **cấu hình server**, không nhận input của client.
-3. Gọi script atomically; parse count và TTL.
-4. Trả `allowed` hoặc `retryAfterSeconds`, không trực tiếp viết vào `HttpServletResponse` từ data layer.
-5. Map lỗi Redis/timeouts theo **fail-open hoặc fail-closed policy đã quyết định**.
-6. Ghi metrics latency, denied count và datastore errors mà không lộ identity thô.
+1. Build keys from verified identity or trusted IP, fixed route/operation, and policy version.
+2. Take `windowMillis` and limits strictly from **server configuration**, never client input.
+3. Run the script atomically and parse count and TTL.
+4. Return `allowed` and `retryAfterSeconds` rather than mutating `HttpServletResponse` directly inside the data layer.
+5. Handle Redis errors/timeouts according to an **explicit fail-open or fail-closed policy**.
+6. Emit latency, denial, and datastore-error metrics without exposing raw identities.
 
-Sơ đồ:
+Flow diagram:
 
 ```mermaid
 sequenceDiagram
@@ -993,70 +993,70 @@ sequenceDiagram
     end
 ```
 
-### 12.4. Multi-region, replication và consistency
+### 12.4. Multi-Region, Replication, and Consistency
 
-Một Redis primary + replicas, Redis Cluster hoặc multi-region deployment có những mô hình consistency khác nhau:
+Redis primary + replicas, Redis Cluster, and multi-region setups offer different consistency guarantees:
 
-- Nếu hai regions dùng bộ đếm độc lập, hạn mức có thể bị nhân đôi.
-- Nếu request đọc replica stale để quyết định, bộ đếm có thể bị vượt.
-- Nếu key bị mất/evicted hoặc failover không đồng bộ hết writes, burst capacity có thể khôi phục.
-- Nếu cluster time/client clocks lệch, các thuật toán dựa vào timestamp của clients có thể tính sai refill/window.
-- Nếu network partition, một số requests có thể không được kiểm tra hoặc bị từ chối theo fail policy.
+- Independent regional counters multiply effective global limits by the number of regions.
+- Reading stale replicas allows limits to be exceeded.
+- Key eviction or asynchronous failover can restore burst capacity.
+- Clock skew between app nodes or clients distorts client-timestamp-based refill/window math.
+- Network partitions can cause requests to bypass checks or fail closed depending on policy.
 
-**Không hứa mức global “exactly 10 requests” khi kiến trúc không cung cấp consistency đủ mạnh.** Với những operation có chi phí hoặc tính pháp lý nghiêm ngặt (ví dụ phát hành voucher, tạo giao dịch có tiền), dùng một **business quota transaction** ở datastore sở hữu nghiệp vụ thay vì chỉ dựa vào best-effort API rate limiter.
+**Never promise a strict global "exactly 10 requests" guarantee if your datastore lacks that consistency.** For strict financial or legal quotas (issuing vouchers, money transfers), enforce a **transactional business quota** in the domain's authoritative datastore rather than relying solely on a best-effort API rate limiter.
 
-### 12.5. Limiter nhiều keys và tính công bằng
+### 12.5. Multi-Key Limiters and Fairness
 
-Nếu bạn kiểm tra tuần tự:
+Sequential checks:
 
 ```text
-check user-key: cho phép, tiêu 1 token
-check tenant-key: từ chối
-=> user bị mất token dù request không chạy
+check user-key: allowed, consumes 1 token
+check tenant-key: rejected
+=> user loses a token even though the request never ran
 ```
 
-Điều này có thể phù hợp nếu policy tính **attempt**, nhưng không phù hợp nếu business cam kết “chỉ trừ credit cho request thành công”. Khi ấy cần atomic multi-bucket admission hoặc reserve/rollback có idempotency, cùng tài liệu về race/failure.
+This suits an **attempt-counting** policy, yet violates a contract promising "only deduct credits on accepted requests." For the latter, use atomic multi-key admission or idempotent reserve/rollback with documented race/failure behavior.
 
-Giới hạn request frequency không nên dùng làm kế toán tài chính hoặc kiểm soát dung lượng **bền vững**. Credit, stored bytes và số job active cần cơ chế transaction/lease phù hợp với vòng đời công việc.
+Request-frequency limiters should never serve as financial accounting or **durable capacity** ledgers. Credits, stored bytes, and active jobs need transactions or leases tied to work lifecycles.
 
-## 13. Redis/gateway lỗi: fail-open, fail-closed và degraded mode
+## 13. Redis/Gateway Failures: Fail-Open, Fail-Closed, and Degraded Mode
 
-Khi rate limiter phụ thuộc external store bị timeout, ứng dụng phải trả lời một câu hỏi khó: **cho request đi tiếp hay từ chối?**
+When an external rate-limit store times out, the app must decide explicitly: **allow requests or reject them?**
 
-| Chính sách | Ưu điểm | Rủi ro | Khi cân nhắc |
+| Policy | Pros | Risks | When to Consider |
 | --- | --- | --- | --- |
-| Fail-open | Giữ availability cho traffic hợp lệ | Abuse có thể tràn backend nếu limiter mất | Read-only endpoints ít tốn tài nguyên, còn gateway/global guard |
-| Fail-closed | Giữ budget, hạn chế abuse | Lỗi Redis thành outage của mọi request liên quan | Chức năng chi phí cao, nhạy cảm hoặc có yêu cầu quota nghiêm ngặt |
-| Degraded local limit | Có guard dự phòng trong JVM | Không bảo đảm global quota; key cardinality | Kết hợp gateway với ngưỡng thận trọng để hạn chế thác lỗi |
-| Static fallback | Chặn/hạn chế riêng route tốn tài nguyên | Có thể từ chối khách hợp lệ | Reports, video transcode, imports |
-| Queue with cap | Giữ công việc trong mức có thể xử lý | Tăng latency, phải expire/cancel | Background operations có SLA phù hợp |
+| Fail-open | Preserves availability for legitimate traffic | Abuse can flood backend if limiter fails | Cheap read-only endpoints still backed by gateway/global guards |
+| Fail-closed | Protects budgets and blocks abuse | Redis outage becomes an API outage | Expensive, sensitive, or strictly quota-enforced operations |
+| Degraded local limit | Provides an in-JVM fallback guard | Does not enforce global quotas; key cardinality risk | Paired with conservative gateway thresholds to limit cascading overload |
+| Static fallback | Throttles or blocks expensive routes specifically | May turn away valid traffic | Reports, video transcoding, heavy imports |
+| Bounded queue | Smooths bursts within capacity | Adds latency; requires expiry/cancel | Background jobs with compatible SLAs |
 
-**Không mặc định Redis lỗi → bypass vô hạn**. Nếu cho fail-open, phải có independent edge/body/concurrency safeguards. Nếu fail-closed, cần SLO/HA/timeout rõ và cơ chế xử lý trải nghiệm người dùng.
+**Never default to "Redis failed → unlimited bypass."** If failing open, keep independent edge, body, and concurrency safeguards active. If failing closed, design HA, tight timeouts, and clear user messaging.
 
-### 13.1. Đừng coi mọi lỗi Redis là 429
+### 13.1. Do Not Return 429 for Every Redis Error
 
-`429` thông báo **caller vượt hạn mức**. Khi bộ đếm hỏng, ứng dụng thực chất **không biết** caller có vượt limit không. Nếu từ chối vì dependency unavailable, `503 Service Unavailable` có thể mô tả đúng hơn, trừ khi hợp đồng/API gateway có chính sách riêng khác. Metric cũng nên tách `rate_limited` khỏi `limiter_unavailable`.
+`429` tells callers **they exceeded their rate limit**. When the limiter store is down, the app **does not know** whether the caller exceeded anything. Rejecting due to an unavailable dependency is more accurately `503 Service Unavailable` unless your API gateway contract specifies otherwise. Also separate `rate_limited` metrics from `limiter_unavailable`.
 
-### 13.2. Timeout và retry budget của chính limiter
+### 13.2. Limiter Timeouts and Retry Budgets
 
-Đừng để request chờ Redis vô hạn chỉ để quyết định limit. Cần:
+Never let requests hang on Redis just to make a rate-limit check. Enforce:
 
-- Connection/command timeout nhỏ theo budget endpoint.
-- Không retry vô hạn phép **INCR/consume** vì lệnh có thể đã được áp dụng trước khi client mất response.
-- Nếu retry sau timeout, cần hiểu **double count** hoặc idempotency.
-- Tách pool/connection budget của limiter để tránh kéo sập database hay ứng dụng.
-- Quan sát latency p95/p99 của limiter và tỷ lệ lỗi theo shard/region.
-- Giới hạn số keys/bộ nhớ để Redis không hết memory do traffic bị tấn công.
+- Short connection/command timeouts aligned with endpoint latency budgets.
+- Never blindly retry **`INCR`/consume** commands, since the write may have succeeded before the response dropped.
+- Account for **double-counting** or idempotency if retrying after timeouts.
+- Isolate limiter connection pools so limiter congestion does not starve DB or app pools.
+- Monitor p95/p99 limiter latency and error rates per shard/region.
+- Cap keys and memory so attack traffic cannot OOM Redis.
 
-### 13.3. Redis không thay xử lý tải thực tế
+### 13.3. Redis Does Not Measure Actual Server Load
 
-Một rate-limit datastore hoạt động hoàn hảo vẫn cho 10 requests/giây nếu policy nói vậy, nhưng mỗi request có thể ngốn CPU 30 giây. **Concurrency control, resource budgets và backpressure** vẫn phải có ở service/worker.
+A healthy rate-limit store still admits 10 requests/second if configured to do so, even if each request burns 30 seconds of CPU. **Concurrency controls, resource budgets, and backpressure** are still required in services and workers.
 
-Ngược lại, server quá tải do dependency bên ngoài có thể cần trả `503` ngay cả khi rate limit của caller chưa bị vượt.
+Conversely, a server overloaded by a downstream dependency may need to return `503` even when no caller's rate limit was exceeded.
 
-## 14. HTTP 429, Retry-After và thông tin hạn mức
+## 14. HTTP 429, `Retry-After`, and Rate-Limit Headers
 
-Khi vượt hạn mức theo caller, phản hồi phổ biến là:
+When a caller exceeds a rate limit, a common response is:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -1068,66 +1068,65 @@ Content-Type: application/problem+json
   "type": "about:blank",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Đã vượt số lượt tìm kiếm cho phép."
+  "detail": "Search rate limit exceeded."
 }
 ```
 
-`429 Too Many Requests` được định nghĩa trong HTTP bổ sung (RFC 6585), còn `Retry-After` là một header theo HTTP semantics cho biết khi nào client nên thử lại. Ví dụ `Retry-After: 12` nghĩa là **đợi ít nhất khoảng 12 giây** theo hướng dẫn server, không phải lời hứa token chắc chắn còn khi tới lượt.
+`429 Too Many Requests` is defined in RFC 6585, and `Retry-After` follows HTTP semantics indicating how long the client should wait before retrying. `Retry-After: 12` advises waiting **at least ~12 seconds**, not a guarantee that tokens will remain available then.
 
-### 14.1. `Retry-After` có hai dạng
+### 14.1. Two Formats for `Retry-After`
 
-Có thể là:
+- `delta-seconds`: non-negative integer seconds, e.g., `Retry-After: 12`.
+- HTTP-date: formatted timestamp, e.g., `Retry-After: Wed, 21 Oct 2015 07:28:00 GMT`.
 
-- `delta-seconds`: số giây nguyên không âm, ví dụ `Retry-After: 12`.
-- HTTP-date: ngày/giờ theo định dạng HTTP date, ví dụ `Retry-After: Wed, 21 Oct 2015 07:28:00 GMT`.
+Choose the format fitting your clients and policy. For per-second token buckets, `delta-seconds` is convenient. Never send milliseconds without converting units: `Retry-After: 1000` means 1,000 seconds, not 1,000 milliseconds.
 
-Chọn dạng phù hợp client và policy. Với bucket có refill theo giây, delta-seconds thường dễ dùng. Đừng trả số milliseconds dưới dạng giây mà không đổi đơn vị; `Retry-After: 1000` mang nghĩa 1000 giây chứ không phải 1000 ms.
+### 14.2. RateLimit Response Fields
 
-### 14.2. RateLimit response fields
+Some systems emit `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers per HTTP conventions/specs, though **exact header names and semantics depend on the standard and gateway version adopted**.
 
-Một số hệ thống gửi những trường hạn mức như `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` theo một số quy ước/đặc tả HTTP, nhưng **tên và semantics phụ thuộc chuẩn/phiên bản gateway mà tổ chức áp dụng**.
+If exposed, document clearly:
 
-Nếu chọn công bố, tài liệu API phải nói rõ:
+- **Which bucket** the headers describe when multiple limits apply (IP + actor + tenant).
+- Which quota `Remaining` reflects.
+- Whether `Reset` is a relative delay or timestamp, and in what unit.
+- Whether any sensitive routes should omit exact limits to hinder enumeration/probing.
+- Whether the system can still reject for overload when `Remaining > 0`.
+- Whether proxies/gateways overwrite or inject those headers.
 
-- Field dùng giới hạn **nào** khi có nhiều bucket (IP + actor + tenant)?
-- Remaining là quota của bucket nào?
-- Reset là độ trễ hay timestamp? Theo đơn vị gì?
-- Có exposed route nào không nên công bố chính xác các hạn mức vì hỗ trợ abuse enumeration không?
-- Hệ thống có thể tự từ chối vì quá tải dù `Remaining > 0` không?
-- Proxy/gateway có ghi đè hoặc thêm các fields này không?
+**Never promise "`Remaining > 0` guarantees the next request succeeds."** Concurrency races, secondary quotas, and load shedding can still reject it.
 
-**Không hứa “Remaining > 0 thì chắc chắn request kế tiếp được chấp nhận”.** Race, quotas khác và admission policy có thể thay đổi trong lúc client đợi.
+### 14.3. `429` vs. `403`, `413`, and `503`
 
-### 14.3. 429 khác 403, 413 và 503
-
-| Status | Ý nghĩa trong ngữ cảnh | Hướng xử lý client |
+| Status | Meaning in Context | Client Handling |
 | --- | --- | --- |
-| 401 | Chưa xác thực hợp lệ theo API policy | Đăng nhập/refresh theo flow được phép |
-| 403 | Thiếu quyền hoặc CSRF token sai | Sửa quyền/token/session, **không retry liên tục** |
-| 413 | Request body/file vượt giới hạn bytes | Chọn file nhỏ hơn hoặc workflow hỗ trợ chunking hợp lệ |
-| **429** | Vượt rate/usage policy của caller | Respect `Retry-After`, backoff + jitter |
-| 503 | Tạm quá tải/không khả dụng | Retry có giới hạn khi idempotent và phù hợp contract |
+| 401 | Unauthenticated per API policy | Authenticate or refresh token via supported flow |
+| 403 | Missing permission or invalid CSRF token | Fix role/token/session; **do not hammer with retries** |
+| 413 | Request body or file exceeds byte cap | Send a smaller file or use supported chunking |
+| **429** | Caller exceeded rate/usage policy | Honor `Retry-After`, apply backoff + jitter |
+| 503 | Temporary overload or unavailability | Bounded retries when idempotent and permitted by contract |
 
-Một hệ thống có thể trả `429` cho concurrency quota theo actor, nhưng nên mô tả rõ “quá nhiều tác vụ đồng thời” thay vì một rate-window không tồn tại. Với global overload do server không thể xử lý bất kỳ ai, `503` thường giúp chẩn đoán đúng hơn.
+An app may return `429` for per-actor concurrency limits, clearly stating "too many concurrent requests" rather than inventing a rate window. For global overload affecting all callers, `503` usually diagnoses better.
 
-### 14.4. Client backoff, idempotency và retry amplification
+### 14.4. Client Backoff, Idempotency, and Retry Amplification
 
-Nếu 1.000 clients cùng nhận `Retry-After: 10` và tất cả thử lại đúng ở giây thứ 10, traffic sẽ có một spike mới. Nên:
+If 1,000 clients receive `Retry-After: 10` and all retry at second 10, traffic spikes again. Prevent amplification:
 
-- Dùng exponential backoff có **jitter**, honor Retry-After như mức tối thiểu.
-- Cap số retries và tổng elapsed time; không thử lại vô hạn.
-- Với POST tạo resource, dùng **idempotency key** và server-side de-duplication nếu muốn retry an toàn.
-- Tránh retry đồng thời ở browser, SDK, proxy và worker khiến một action bị thực hiện nhiều lần.
-- Không đổi POST thành GET để né CSRF hoặc limiter.
-- Khi thiếu capacity, queue có bound hoặc thông báo người dùng thử lại, không spam hàng đợi.
+- Use exponential backoff with **jitter**, treating `Retry-After` as a floor.
+- Cap retry counts and total elapsed time; never retry indefinitely.
+- For resource-creating POSTs, use **idempotency keys** and server-side deduplication so retries remain safe.
+- Avoid stacked retries across browser, SDK, proxy, and worker that multiply single actions.
+- Never switch POST to GET to evade CSRF or limiters.
+- When capacity is full, bound queues or ask users to retry later instead of spamming retries.
 
-`Retry-After` là chỉ dẫn **thời điểm**, còn idempotency bảo đảm **ngữ nghĩa thao tác** khi retry. Chúng giải quyết hai vấn đề khác nhau.
+`Retry-After` guides **timing**, while idempotency preserves **operation semantics** across retries. They solve two different problems.
 
-## 15. Kiểm thử thuật toán: dùng clock giả thay vì ngủ chờ
 
-Một rate limiter có yếu tố thời gian rất dễ gặp **flaky tests** nếu dùng `Thread.sleep(1000)` rồi giả định scheduler/CI sẽ trả đúng sau một giây. Ở `LocalTokenBucket`, clock được inject dưới dạng `LongSupplier` để có thể tự tăng tick.
+## 15. Testing Algorithms: Inject a Fake Clock Instead of Sleeping
 
-### 15.1. Unit tests cho refill, burst, key isolation và weighted cost
+Time-dependent rate limiters become **flaky** if tests call `Thread.sleep(1000)` and assume CI schedulers wake up cleanly on time. `LocalTokenBucket` injects `LongSupplier` so tests advance ticks deterministically.
+
+### 15.1. Unit Tests for Refill, Burst, Key Isolation, and Weighted Cost
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1150,7 +1149,7 @@ class LocalTokenBucketTests {
         assertFalse(denied.allowed());
         assertEquals(1, denied.retryAfterSeconds());
 
-        // Mô phỏng 1 giây, không Thread.sleep().
+        // Simulate 1 second without Thread.sleep().
         ticks.addAndGet(1_000_000_000L);
         assertTrue(limiter.tryConsume("user:alice", 1).allowed());
         assertFalse(limiter.tryConsume("user:alice", 1).allowed());
@@ -1165,7 +1164,7 @@ class LocalTokenBucketTests {
         assertTrue(limiter.tryConsume("user:alice", 1).allowed());
         assertFalse(limiter.tryConsume("user:alice", 1).allowed());
 
-        // Bob có key riêng, vẫn có 1 token lúc đầu.
+        // Bob has his own key, starting with 1 token.
         assertTrue(limiter.tryConsume("user:bob", 1).allowed());
     }
 
@@ -1193,17 +1192,17 @@ class LocalTokenBucketTests {
 }
 ```
 
-Các test làm rõ **bất biến**:
+These tests verify **core invariants**:
 
-- Burst bằng capacity được chấp nhận ngay.
-- Token thiếu dẫn đến từ chối, không cho số dư âm.
-- Refill phụ thuộc elapsed time, không phụ thuộc clock tường được đồng bộ NTP.
-- State theo user/tenant khác nhau được cách ly.
-- Weighted cost cao không tự được chấp nhận nếu lớn hơn capacity.
+- Bursts up to `capacity` succeed immediately.
+- Insufficient tokens reject without letting balances go negative.
+- Refill tracks elapsed monotonic time, not NTP-adjusted wall clocks.
+- Per-user and per-tenant states remain isolated.
+- Weighted costs larger than `capacity` are rejected.
 
-### 15.2. Concurrent unit test: không vượt capacity trong một JVM
+### 15.2. Concurrent Unit Test: Never Exceed Capacity Inside One JVM
 
-Nhiều threads có thể cùng tranh token của một key. Test sau đảm bảo code demo không có race làm hơn 5 calls được nhận khi clock đứng yên:
+Multiple threads may contend for the same key simultaneously. This test ensures the demo code has no race allowing > 5 calls when time is frozen:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1249,27 +1248,27 @@ class LocalTokenBucketConcurrencyTests {
 }
 ```
 
-Test này chỉ chứng minh **thread safety trong một JVM**. Nó không tạo nhiều processes, Redis instances hoặc gateways.
+This proves **single-JVM thread safety** only; it does not test multiple processes, Redis, or gateways.
 
-### 15.3. Không được dùng fake clock làm security signal trong runtime
+### 15.3. Never Use `nanoTime` as a Cross-Process Timestamp
 
-`System.nanoTime()` có tính chất phù hợp để đo khoảng thời gian trong JVM, nhưng:
+`System.nanoTime()` works well for elapsed durations inside a single JVM, yet:
 
-- Không so sánh trực tiếp giá trị `nanoTime` giữa **hai machines**.
-- Không dùng monotonic ticks làm timestamp bền vững để ghi Redis giữa restarts.
-- Đừng tạo các token/signed URLs có thời hạn bằng `nanoTime` rồi đưa qua processes; dùng đồng hồ/thời gian theo protocol phù hợp.
-- Với Redis token bucket phân tán, chọn một nguồn thời gian/policy tương thích giữa nodes (chẳng hạn datastore-side time nếu giải pháp hỗ trợ) và test clock skew.
+- Never compare `nanoTime` values across **two machines**.
+- Never persist monotonic ticks to Redis across process restarts.
+- Never issue cross-process token/URL expirations based on `nanoTime`; use protocol-appropriate clocks.
+- For distributed Redis token buckets, pick a consistent clock source across nodes (such as datastore-side time where supported) and test clock skew.
 
-## 16. MockMvc: tách authorization và response 429
+## 16. MockMvc: Separating Authorization and 429 Responses
 
-Các test HTTP cho Servlet kiểm tra:
+Servlet HTTP tests verify:
 
-1. User thiếu `ROLE_SEARCHER` nhận `403`, không được tính như search được phép.
-2. User hợp lệ gửi hai requests đầu được nhận với capacity = 2.
-3. Request thứ ba của cùng user nhận `429` và header `Retry-After`.
-4. User khác có bucket riêng.
+1. A user missing `ROLE_SEARCHER` receives `403` without spending search tokens.
+2. A valid user succeeds on the first two requests with `capacity = 2`.
+3. The third request from the same user returns `429` with `Retry-After`.
+4. Another user gets an independent bucket.
 
-Để tránh timing flakiness, **override bean limiter bằng một clock đứng yên** trong test.
+To eliminate timing flakiness, **override the limiter bean with a frozen clock** in tests.
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -1335,28 +1334,28 @@ class SearchHttpRateLimitTests {
 }
 ```
 
-`@TestConfiguration` cung cấp bean `@Primary` trong test, bảo đảm filter dùng local bucket với capacity = 2 và clock không tăng. Code demo chỉ khai một SecurityFilterChain cho app Servlet mẫu; nếu dự án có thêm chains, đảm bảo request thực sự đi vào chain chứa limiter.
+`@TestConfiguration` registers a `@Primary` bean in test scope so the filter uses a deterministic `capacity = 2` bucket with a frozen clock. This demo registers one `SecurityFilterChain`; if your app has multiple chains, verify requests hit the chain containing the limiter.
 
-**Test này không chứng minh** bộ đếm Redis/gateway hoặc IP normalization; nó kiểm tra integration **Spring Security + filter + controller** trong MockMvc.
+**This test does not verify** Redis counters, gateways, or IP normalization; it tests **Spring Security + filter + controller** wiring in MockMvc.
 
-### 16.1. Những ca MockMvc nên bổ sung
+### 16.1. Additional MockMvc Cases to Cover
 
-| Ca | Kết quả |
+| Case | Expected Result |
 | --- | --- |
-| Missing authentication | Bị xử lý theo authentication entry point, không bypass route. |
-| User thiếu role | 403; không tiêu search tokens nếu filter sau authorization. |
-| User có role, chưa vượt limit | Controller được gọi. |
-| User vượt limit | 429; controller không được gọi, có Retry-After. |
-| User khác | Không chia sẻ bucket ngoài policy tenant/global. |
-| Request sang route khác | Không bị count như search nếu policy riêng. |
-| Query thay đổi liên tục | Không có key mới nếu operation key cố định. |
-| Filter được đăng ký hai lần | Test phát hiện request hợp lệ bị tiêu hai tokens. |
-| Servlet async re-dispatch | Không đếm hai lần do dispatch; test theo async lifecycle thực. |
-| App có context path khác | RequestMatcher/key vẫn chọn đúng route. |
+| Missing authentication | Handled by authentication entry point; route is not bypassed. |
+| Missing role | `403`; spends zero search tokens when filter runs after authorization. |
+| Authorized user within limit | Controller executes. |
+| User exceeds limit | `429`; controller does not run; `Retry-After` present. |
+| Different user | Independent bucket outside tenant/global caps. |
+| Request to another route | Not counted as search if policies are separated. |
+| Rapidly varying query strings | No new buckets created when keying by operation class. |
+| Double-registered filter | Caught by seeing valid requests spend two tokens. |
+| Servlet async re-dispatch | Not double-counted on async dispatch; tested against real async lifecycle. |
+| Non-root context path | `RequestMatcher` and keys still match intended route. |
 
-## 17. WebTestClient: kiểm tra Reactive security, key isolation và 429
+## 17. WebTestClient: Testing Reactive Security, Key Isolation, and 429
 
-Với WebFlux, có thể dùng `WebTestClient` bind vào application context cùng `spring-security-test`. Để làm test deterministic, override `LocalTokenBucket` như Servlet.
+In WebFlux, bind `WebTestClient` to the application context with `spring-security-test`, overriding `LocalTokenBucket` deterministically just as in Servlet.
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -1434,68 +1433,68 @@ class ReactiveSearchHttpTests {
 }
 ```
 
-**Tách test state:** Vì `LocalTokenBucket` là singleton bean trong test context, nhiều test methods có thể chia sẻ map/buckets. Test này dùng một method duy nhất cho chuỗi request của Alice/Bob và method khác chỉ kiểm tra VIEWER (không tiêu tokens nếu security chặn trước). Với test suite lớn hơn, tạo/reset limiter độc lập cho từng test hoặc dùng test application context tách biệt để tránh order-dependent failures.
+**Isolating test state:** Because `LocalTokenBucket` is a singleton bean in the test context, multiple test methods share its map/buckets. Here one method exercises Alice/Bob's sequence while the other checks `VIEWER` (which spends no tokens because security rejects beforehand). In larger suites, reset or isolate limiter beans per test to avoid order-dependent failures.
 
-Test bind application context dùng mock principal, không mô phỏng network ingress thật. Nếu chạy server ở `RANDOM_PORT` và gửi HTTP qua mạng, cần authentication/session thật; `mockUser` trong test binding không tự chuyển thành cookie/principal trên một server ngoài JVM.
+Binding directly to the application context uses mock principals without simulating real network ingress. Against `RANDOM_PORT` over real HTTP, use genuine authentication/sessions; `mockUser` does not inject cookies/principals across the network.
 
-### 17.1. Reactive WebFilter order là một bất biến cần test
+### 17.1. Reactive `WebFilter` Ordering Is an Invariant to Test
 
-Nếu rate WebFilter vô tình chạy **trước** Spring Security mà lại lấy `exchange.getPrincipal()` để phân bucket, có thể:
+If a rate-limiting `WebFilter` accidentally runs **before** Spring Security while keying on `exchange.getPrincipal()`, it can:
 
-- Gộp mọi request vào `anonymous`, làm user khác ảnh hưởng nhau.
-- Count request thiếu quyền rồi gây denial-of-service cho user hợp lệ.
-- Quá tải limiter cho requests lẽ ra nên bị chặn sớm.
-- Lỡ bỏ qua authentication error khi filter xử lý sai pipeline.
+- Lump all requests into `"anonymous"`, letting users starve one another.
+- Spend tokens on unauthorized requests, causing DoS against legitimate users.
+- Waste limiter capacity on requests security should reject immediately.
+- Mishandle authentication failures in the reactive pipeline.
 
-Vì vậy ngoài test 429, phải **kiểm tra 403 không tiêu tokens** và khi đổi phiên bản Spring Security hoặc thêm custom filters cần chạy regression tests cho thứ tự thực tế.
+Therefore, alongside `429` tests, **verify `403` never spends tokens**, and re-run order regression tests whenever upgrading Spring Security or adding custom filters.
 
-### 17.2. Không làm blocking Redis operation trên event loop
+### 17.2. Never Run Blocking Redis Calls on the Event Loop
 
-Với Redis/reactive store, ứng dụng nên dùng Reactive client có non-blocking I/O, ví dụ `ReactiveStringRedisTemplate` và reactive script execution khi hỗ trợ. Nếu chỉ có một thư viện blocking, không gọi trực tiếp trong WebFilter trên Reactor Netty event loop; phải quản lý scheduler/pool, timeout và hệ quả concurrency, hoặc di chuyển limiter sang gateway.
+With Redis or reactive stores, use non-blocking Reactive clients such as `ReactiveStringRedisTemplate` and reactive script execution where supported. If only a blocking library exists, never invoke it in a `WebFilter` on Reactor Netty's event loop—use dedicated schedulers/pools with timeouts and concurrency bounds, or move limiting to the gateway.
 
-Vẫn phải đo **chi phí một lần kiểm tra limit**. Một request đơn giản đi qua Redis mỗi lần có thể khiến chính limiter trở thành điểm nghẽn; cân nhắc edge limits, local safeguards và distributed state theo mục tiêu consistency.
+Also measure **per-check limiter cost**. Hitting Redis on every trivial request can turn the limiter itself into a bottleneck; balance edge limits, local guards, and distributed state against your consistency goals.
 
-## 18. Kiểm thử multi-node/gateway: bằng chứng khác hẳn unit tests
+## 18. Multi-Node and Gateway Testing: Different Evidence from Unit Tests
 
-Một unit test đồng bộ map không bảo đảm global rate. Cần **integration tests với kiến trúc phân tán thực** khi yêu cầu chung cho nhiều nodes.
+A synchronized map unit test does not prove global rate enforcement. Use **real distributed integration tests** whenever limits span multiple nodes.
 
-### 18.1. Phân loại bằng chứng
+### 18.1. Evidence Classification
 
-| Test | Kiểm tra được | Không chứng minh |
+| Test | What It Verifies | What It Does Not Prove |
 | --- | --- | --- |
-| LocalTokenBucket + fake clock | Refill, burst, atomicity trong JVM | Multi-node, Redis, ingress |
+| `LocalTokenBucket` + fake clock | Refill, burst, single-JVM atomicity | Multi-node, Redis, ingress |
 | MockMvc | Chain order, auth/role + 429 | Network IP, gateway, proxy, Redis |
-| WebTestClient bind context | Reactive WebFilter/chain integration | Reverse proxy, Reactor Netty network |
+| Context-bound `WebTestClient` | Reactive `WebFilter`/chain integration | Reverse proxy, Reactor Netty networking |
 | Redis integration | Script atomicity, TTL, limits | Source IP trust, user auth, gateway routing |
-| Two-instance integration | Một key có bị dùng chung counter không | Multi-region partition nếu không test |
-| Gateway test | NGINX/Envoy rate/conn limits, 429 response | Domain quota/tenant owner |
-| Load test | Tải cao, latency, fairness, utilization | Correctness của every authorization rule |
-| Network security test | Không có đường bypass gateway | Logic session/quota nếu backend có bug |
+| Two-instance integration | Shared counter consistency for one key | Multi-region partition behavior unless tested |
+| Gateway test | NGINX/Envoy rate/conn limits, 429 responses | Domain quotas or tenant ownership |
+| Load test | High load, latency, fairness, utilization | Correctness of every authorization rule |
+| Network security test | No gateway-bypass paths exist | Backend session/quota logic bugs |
 
-### 18.2. Ma trận live-server với nhiều app nodes
+### 18.2. Live-Server Multi-Node Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| 1 user gửi 20 requests qua 2 nodes với global limit 10 | Không được nhận > 10 theo window/policy đã chọn nếu datastore healthy. |
-| Load balancer chuyển node giữa các requests | Counter toàn hệ thống vẫn chung, không reset per node. |
-| 2 users dùng chung public IP | Per-principal API fairness không gộp nhầm khi authenticated. |
-| Một user gửi từ 2 IP | Per-user limiter vẫn nhận cùng principal identity. |
-| Client tự khai `X-Forwarded-For` khác nhau | Trusted-IP limiter không thay key theo header giả. |
-| Redis mất kết nối | Ứng dụng theo đúng fail-open/fail-closed/degraded policy. |
-| Redis key hết TTL | Budget reset/refill theo thuật toán documented. |
-| Redis failover hoặc key evicted | Behavior/metrics và cảnh báo được ghi nhận; không lặng lẽ vượt quota nghiêm ngặt. |
-| Endpoint trả 429 | Header Retry-After đúng đơn vị; không chạy nghiệp vụ. |
-| Tác vụ dài | Concurrency slot giữ đến khi job/request hoàn tất. |
-| Client hủy request Reactive | Slot/buffer/stream được giải phóng. |
-| Upload body lớn | Ingress/multipart byte limit vẫn hoạt động dù request rate thấp. |
-| Direct-to-backend request | Bị chặn ở network/firewall để không bypass edge. |
-| Nhiều clients cùng retry | Backoff/jitter không tạo thêm spike quá tải. |
+| 1 user sends 20 requests across 2 nodes with global limit 10 | At most 10 admitted in the window while datastore is healthy. |
+| Load balancer shifts nodes mid-burst | Global counter stays shared rather than resetting per node. |
+| 2 users share a public IP | Authenticated per-principal API fairness keeps them separate. |
+| 1 user sends from 2 IPs | Per-user limiter tracks the same principal identity. |
+| Client spoofs `X-Forwarded-For` | Trusted-IP limiter ignores forged header values. |
+| Redis disconnects | App follows documented fail-open/fail-closed/degraded policy. |
+| Redis key TTL expires | Budget resets/refills per documented algorithm. |
+| Redis failover or key eviction | Behavior, metrics, and alerts record it; strict quotas are not silently violated. |
+| Endpoint returns 429 | `Retry-After` uses proper units; business logic does not run. |
+| Long-running task | Concurrency slot stays held until job/request finishes. |
+| Client cancels Reactive request | Slots, buffers, and streams are released. |
+| Huge upload body | Ingress/multipart byte limits still block despite low request rate. |
+| Direct-to-backend request | Blocked at network/firewall to prevent edge bypass. |
+| Thundering herd of retrying clients | Backoff/jitter and global safeguards prevent secondary spikes. |
 
-### 18.3. Load tests phải được ủy quyền và cô lập
+### 18.3. Load Tests Must Be Authorized and Isolated
 
-Khi thử tải, dùng test/staging environment được phép, tài khoản kiểm thử và giới hạn sức chứa/chi phí rõ. Không thử gửi lượng lớn vào hệ thống production hoặc dịch vụ không sở hữu chỉ vì muốn “xem limit có chặn không”.
+Run load tests only in authorized test/staging environments using test accounts and explicit cost/capacity bounds. Never flood production systems or unowned services just to "see if the limiter blocks."
 
-Một script k6 nhỏ minh họa ý tưởng **đo phản hồi**, không phải công cụ tấn công:
+Small k6 snippet illustrating **response measurement**, not an attack script:
 
 ```javascript
 import http from "k6/http";
@@ -1507,7 +1506,7 @@ export const options = {
 };
 
 export default function () {
-    // TEST_URL và TEST_TOKEN chỉ dùng trong staging được phép.
+    // TEST_URL and TEST_TOKEN are strictly for authorized staging.
     const response = http.get(__ENV.TEST_URL, {
         headers: {
             Authorization: "Bearer " + __ENV.TEST_TOKEN
@@ -1515,7 +1514,7 @@ export default function () {
     });
 
     check(response, {
-        "200 hoặc 429 theo policy": r =>
+        "200 or 429 per policy": r =>
             r.status === 200 || r.status === 429
     });
 
@@ -1523,333 +1522,334 @@ export default function () {
 }
 ```
 
-Test cần thêm kiểm tra **số 200 thực tế** trong từng window, Retry-After, metrics load balancer/backend và phân phối giữa nodes. Chỉ assert “200 hoặc 429” không chứng minh limit có đúng. Không để access tokens xuất hiện trong logs/artifacts công khai.
+Tests must also inspect **exact 200 counts** per window, `Retry-After`, load-balancer/backend metrics, and cross-node distribution. Asserting only "200 or 429" does not prove the limit matches policy. Never expose access tokens in public logs or artifacts.
 
-### 18.4. Từ “limit đúng” tới “hệ thống ổn định”
+### 18.4. From "Right Limit" to "Stable System"
 
-Khi tăng tải trong môi trường cho phép, đo:
+While ramping authorized load, measure:
 
-- Accepted/rejected requests theo policy/route.
-- Latency p50/p95/p99 của các requests được phép.
-- CPU, heap, GC, event-loop lag, threads, open connections.
-- Redis command latency/timeouts/memory/key count.
-- Database pool, lock waits, query timeouts, downstream errors.
-- Upload temp disk/inodes/throughput và số active jobs.
-- Fairness: khách hàng hợp lệ sau NAT có bị block nhiều bất thường không?
-- Error distribution: 401/403/413/429/503 rõ nguyên nhân.
-- Gateway/app states có chênh lệch do retries/multiple instances không?
-- Số request bị từ chối **sau khi** đã bắt đầu công việc đắt — dấu hiệu đặt limiter quá muộn.
+- Accepted vs. rejected requests per policy and route.
+- p50/p95/p99 latency for permitted requests.
+- CPU, heap, GC pauses, event-loop lag, threads, and open connections.
+- Redis latency, timeouts, memory, and key count.
+- Database pool wait, lock waits, query timeouts, and downstream errors.
+- Temp disk/inodes/throughput and active job counts.
+- Fairness: are legitimate users behind NAT suffering abnormal false blocks?
+- Error breakdown: clear separation of 401/403/413/429/503 causes.
+- Skew between gateway and app state caused by retries or multiple instances.
+- Requests rejected **after** expensive work already started—a sign the limiter sits too late.
 
-Một limiter “chặn đủ nhiều request” vẫn có thể **gây outage** nếu bản thân phép kiểm tra kéo dài hoặc tạo quá nhiều state.
+A limiter that "blocks plenty of requests" can still **cause an outage** if checking the limit itself is slow or creates unbounded state.
 
-## 19. Bảo vệ đăng nhập, API keys và các luồng nhạy cảm
+## 19. Protecting Logins, API Keys, and Sensitive Flows
 
-Các chức năng nhạy cảm với lạm dụng không nhất thiết đều có cùng mô hình rate limiting.
+Abuse-sensitive features do not all share the same rate-limiting model.
 
-### 19.1. Login và credential stuffing
+### 19.1. Login and Credential Stuffing
 
-Login chưa có principal đáng tin ở thời điểm kiểm tra mật khẩu. Một hệ thống chỉ rate-limit `POST /login` theo IP có thể không đủ trước những chiến dịch từ nhiều địa chỉ; nhưng chỉ theo username có thể cho attacker khả năng **khóa một tài khoản nạn nhân**.
+At password check time, there is no trusted principal yet. Rate-limiting `POST /login` solely by IP misses distributed stuffing campaigns, whereas limiting solely by username lets attackers **lock out victims' accounts**.
 
-Phòng vệ có thể phối hợp:
+Combine defenses:
 
-- Rate limit theo **trusted source IP** và global login traffic.
-- Giới hạn theo **account identifier đã chuẩn hóa** nhưng có chiến lược chống lockout abuse và account enumeration.
-- Phát hiện phân phối failed attempts qua nhiều IP/ASN/device.
-- Tăng độ trễ hoặc yêu cầu xác minh bổ sung khi risk score tăng, nhưng không tạo permanent lockout tùy tiện.
-- MFA, passkeys và các cơ chế chống credential stuffing khác theo risk model.
-- Logging có kiểm soát: không ghi passwords, raw tokens hoặc nguyên request body.
-- Phân biệt error 401/429/503 theo contract và không vô tình tiết lộ account existence.
+- Limit by **trusted source IP** and global login traffic.
+- Limit by **normalized account identifier** paired with anti-lockout and anti-enumeration strategies.
+- Detect distributed failed attempts across IPs, ASNs, and devices.
+- Add progressive delays or step-up verification on elevated risk scores rather than arbitrary permanent lockouts.
+- Adopt MFA, passkeys, and credential-stuffing defenses per risk model.
+- Control logging: never log passwords, raw tokens, or full request bodies.
+- Distinguish 401/429/503 per contract without leaking account existence.
 
-Thời điểm áp rate limit có thể ở **login authentication flow**, không phải một filter đặt **sau authorization của một route đòi người dùng đã login**. Với Spring Security form login, endpoint xử lý bởi authentication filter có thể không đi qua MVC controller, nên phải cấu hình enforcement đúng vị trí theo authentication mechanism đang dùng.
+Place enforcement inside the **login authentication flow**, not in a filter **running after authorization on logged-in routes**. With Spring Security form login, authentication filters may handle login before MVC controllers ever run, so match enforcement to the authentication mechanism.
 
-### 19.2. API keys, OAuth2 tokens và machine clients
+### 19.2. API Keys, OAuth2 Tokens, and Machine Clients
 
-Với API clients:
+For API clients:
 
-- Khi token/API key đã được **xác minh**, limit theo stable client ID hoặc token subject phù hợp; không đưa raw API key làm key/metric label.
-- Nên tính tổng ở tenant/app credential nếu một đối tác dùng nhiều workers.
-- Client credential rotation không nên tự cấp thêm quota nếu policy là theo một application/tenant.
-- Resource server dùng JWT phải xác minh signature, issuer, audience và claims trước khi tin identity làm key.
-- Token scopes/roles kiểm soát quyền; rate limiter kiểm soát số lần/cost, không thay scope validation.
-- Với mTLS/gateway identity, xác định rõ thành phần nào chứng thực client và nơi nào áp policy.
+- Once a token/API key is **verified**, limit by stable client ID or token subject; never put raw API keys into Redis keys or metric labels.
+- Aggregate at tenant/app-credential level when partners run multiple workers.
+- Rotating client credentials should not grant fresh quota if policies are scoped per application or tenant.
+- JWT resource servers must verify signature, issuer, audience, and claims before trusting identity as a key.
+- Token scopes/roles govern permissions; rate limiters govern frequency/cost without replacing scope checks.
+- With mTLS or gateway-asserted identity, document clearly which component authenticates the client and where limits run.
 
-Một API consumer không nên có thể gửi header `X-Client-Id: premium` chưa được xác thực rồi nhận quota cao hơn.
+An API consumer must never be able to send an unverified `X-Client-Id: premium` header to claim higher quotas.
 
-### 19.3. Phát OTP, email hoặc SMS
+### 19.3. Sending OTPs, Emails, or SMS
 
-Endpoint gửi mã xác thực có thể bị abuse làm tăng chi phí hoặc quấy rối một số điện thoại/email. Thường cần **nhiều giới hạn**:
+Verification-code endpoints can be abused to run up billing or harass targets. Usually **multiple limits** are needed:
 
-- Theo authenticated user/session hoặc trusted IP.
-- Theo **đích nhận đã được chuẩn hóa** và theo account để tránh spam.
-- Theo device/risk group khi phù hợp.
-- Theo nhà cung cấp SMS/email trong giờ/ngày, với global spend budget.
-- Cooldown và số lần cấp lại, idempotency/risk controls.
+- Per authenticated user/session or trusted IP.
+- Per **normalized recipient** and per account to prevent spam.
+- Per device or risk tier where appropriate.
+- Per SMS/email provider per hour/day alongside a global spend cap.
+- Cooldowns, resend caps, idempotency, and risk checks.
 
-Không cho mỗi input “recipient mới” một quota độc lập nếu attacker có thể tạo vô số aliases. Đừng trả thông điệp giúp dò biết một email có tồn tại trong hệ thống hay không.
+Never grant every raw "new recipient string" an independent quota if attackers can invent endless aliases. Never return messages revealing whether an email already exists in the system.
 
-### 19.4. Webhook và callback
+### 19.4. Webhooks and Callbacks
 
-Một webhook handler có thể bị gọi từ đối tác ngoài, hoặc app gửi webhook tới bên thứ ba:
+Apps may receive webhooks from partners or send webhooks outward:
 
-- **Inbound webhook:** xác minh chữ ký/timestamp/replay trước domain processing; rate limit theo đối tác/secret đã xác minh hoặc trusted network, tùy nhà cung cấp.
-- **Outbound webhook:** giới hạn số request/partner, concurrency, timeouts, retries và SSRF destination policy.
-- Đừng tin một header `partner-id` tự khai nếu chưa xác minh signature/mTLS.
-- Một event có thể bị retry nhiều lần; idempotency cần giữ business side effect một lần, nhưng rate limit có thể vẫn tính attempts để chống overload.
-- Quotas của background queue hoạt động ngoài HTTP filter và phải được quản lý ở worker.
+- **Inbound webhooks:** verify signature, timestamp, and replay protection before domain work; rate-limit by verified partner/secret or trusted network depending on provider.
+- **Outbound webhooks:** cap requests/partner, concurrency, timeouts, retries, and enforce SSRF destination policies.
+- Never trust a self-declared `partner-id` header without signature or mTLS verification.
+- Events may retry repeatedly: idempotency keeps business side effects once-only while rate limiters may still count attempts to curb overload.
+- Background queue quotas run outside HTTP filters and must be enforced at workers.
 
-### 19.5. Không coi CAPTCHA là rate limiter duy nhất
+### 19.5. Never Treat CAPTCHA as the Sole Rate Limiter
 
-CAPTCHA hoặc challenge giúp tăng chi phí một số hành vi tự động nhưng không thay:
+CAPTCHAs and challenges raise the cost of naive automation, yet never replace:
 
-- Resource/connection/body limits.
-- Rate/concurrency caps.
-- Authentication và anti-CSRF.
-- Quotas theo user/tenant.
+- Resource, connection, and body limits.
+- Rate and concurrency caps.
+- Authentication and CSRF protection.
+- Per-user and per-tenant quotas.
 - Server-side abuse monitoring.
-- Truy cập dễ dàng cho người dùng hợp lệ, bao gồm accessibility concerns.
+- Accessible flows for legitimate users.
 
-Challenge có thể bị giải bởi người thật hoặc dịch vụ thuê, có thể tạo UX friction và các vấn đề về quyền riêng tư. Sử dụng như một lớp bổ sung dựa trên rủi ro, không làm đường duy nhất để bảo vệ tài nguyên backend.
+Challenges can be solved by humans or solving farms, add UX friction, and raise privacy issues. Use them as a risk-based supplement, never the sole barrier protecting backend resources.
 
-## 20. Rollout, tuning và giám sát
+## 20. Rollout, Tuning, and Monitoring
 
-Một chính sách rate limit đặt quá thấp có thể trở thành **denial-of-service do chính hệ thống gây ra** đối với khách hàng hợp lệ. Nên rollout có quan sát, phân tầng và khả năng điều chỉnh.
+Overly tight rate limits become a **self-inflicted denial of service** against legitimate users. Roll out visibly, incrementally, and reversibly.
 
-### 20.1. Shadow mode trước khi chặn
+### 20.1. Shadow Mode Before Blocking
 
-Trong giai đoạn đầu, có thể **tính limit nhưng chưa từ chối**, chỉ ghi metrics `would_have_limited` theo policy/version. Mục tiêu:
+Initially, **evaluate limits without rejecting**, emitting `would_have_limited` metrics by policy/version. Goals:
 
-1. Đo phân phối request thực tế theo route, actor và tenant.
-2. Phát hiện legitimate bursts như người dùng mở dashboard hoặc client khởi động đồng loạt.
-3. Ước lượng false positive cho NAT, mobile hoặc API batch clients.
-4. So sánh chính sách theo user/tenant với chính sách theo IP.
-5. Xác định hoạt động có thể chậm/thực hiện async để giảm chi phí.
-6. Chuyển sang enforcement từng nhóm/route rồi quan sát lỗi 429/complaints.
+1. Measure real request distributions by route, actor, and tenant.
+2. Spot legitimate bursts such as dashboard loads or client startup spikes.
+3. Estimate false positives for NAT, mobile, and batch API clients.
+4. Compare user/tenant-keyed policies against IP-keyed policies.
+5. Identify expensive endpoints better served asynchronously.
+6. Roll out enforcement per group/route while watching 429 rates and support feedback.
 
-**Shadow mode không phải một lớp bảo vệ thực** khi đã có tấn công cạn kiệt tài nguyên; vẫn cần gateway/global load shedding. Nếu threat model đang có abuse cấp thiết, bật một giới hạn bảo thủ ở edge trong khi tuning chi tiết.
+**Shadow mode provides zero protection** during an active exhaustion attack; keep gateway/global load shedding active. Under active abuse, enable a conservative edge cap while fine-tuning details.
 
-### 20.2. Version và thay đổi ngưỡng
+### 20.2. Versioning and Threshold Changes
 
-Một thay đổi từ `10/min` thành `5/min` có thể ảnh hưởng Redis keys hiện có và client expectation. Vì vậy:
+Changing `10/min` to `5/min` impacts live Redis keys and client expectations:
 
-- Có policy ID/version để phân biệt state hoặc migrations.
-- Dùng configuration được review/rollout, không hardcode riêng từng node.
-- Đồng bộ gateway, ứng dụng và docs API để không có ngưỡng mâu thuẫn vô cớ.
-- Có kế hoạch rollback nếu 429 tăng bất thường.
-- Quy định cách tính thời gian khi thay window/algorithm.
-- Kiểm tra việc reload config có reset burst bucket hoặc tạo spike không.
+- Use explicit policy IDs/versions to isolate state or migrations.
+- Manage config via reviewed rollout rather than per-node hardcoding.
+- Keep gateway, app, and API docs aligned without conflicting limits.
+- Maintain a rollback plan if 429s spike unexpectedly.
+- Document window-transition math when changing algorithms or intervals.
+- Check whether config reloads reset burst buckets and cause spikes.
 
-### 20.3. Metrics cần giữ tính riêng tư và cardinality
+### 20.3. Keep Metrics Privacy-Safe and Low-Cardinality
 
-Nên đo:
+Measure:
 
-| Metric/log | Dùng để | Không nên ghi |
+| Metric / Log | Purpose | Never Record |
 | --- | --- | --- |
-| `requests_allowed_total{policy,route}` | Traffic được nhận | Raw token, full URL/query |
-| `requests_limited_total{policy,reason}` | 429 theo policy | Mỗi user ID làm một metric label |
-| `limiter_errors_total{backend}` | Redis/gateway errors | Secrets, exception body nhạy cảm |
-| `limiter_latency_ms` | Chi phí admission check | Full keys hoặc credentials |
-| `active_uploads`, `active_reports` | Concurrency thực | Metadata file nhạy cảm |
-| `queue_depth`, `job_wait_time` | Load shedding và worker pressure | Nội dung job/customer payload |
-| `temp_disk_bytes`, `heap_used_bytes` | Resource exhaustion | Tên tệp riêng tư |
-| `429_rate_by_route` | UX và false positives | IP cá nhân ở metrics label cardinality cao |
+| `requests_allowed_total{policy,route}` | Permitted traffic volume | Raw tokens, full URLs/queries |
+| `requests_limited_total{policy,reason}` | 429s by policy | Per-user IDs as metric labels |
+| `limiter_errors_total{backend}` | Redis/gateway failures | Secrets, sensitive exception bodies |
+| `limiter_latency_ms` | Admission-check overhead | Full keys or credentials |
+| `active_uploads`, `active_reports` | Real concurrency | Sensitive file metadata |
+| `queue_depth`, `job_wait_time` | Load shedding and worker pressure | Job payloads or customer data |
+| `temp_disk_bytes`, `heap_used_bytes` | Resource exhaustion signals | Private filenames |
+| `429_rate_by_route` | UX impact and false positives | High-cardinality personal IPs in labels |
 
-Khi cần điều tra user cụ thể, có thể ghi **identifier đã được pseudonymize/hash phù hợp** trong audit logs truy cập hạn chế; không tạo time-series label cho mỗi user. Đặt retention và quyền truy cập phù hợp với chính sách dữ liệu.
+To investigate specific users, write **pseudonymized/hashed identifiers** into restricted audit logs rather than creating per-user metric labels. Enforce retention and access controls per data policy.
 
-### 20.4. Alerts và mục tiêu
+### 20.4. Alerts and Objectives
 
-Một alert chỉ dựa vào “429 tăng” chưa đủ: khi có một chiến dịch bot bị chặn đúng, 429 tăng là **tín hiệu defense đang hoạt động**. Cần xét đồng thời:
+Alerting solely on "429 count increased" is misleading: during a blocked bot surge, rising 429s mean **defenses are working**. Monitor together:
 
-- Tỷ lệ requests hợp lệ bị chặn và feedback từ khách hàng.
-- App/gateway CPU, connections và latency.
-- Redis health, TTL/key cardinality và memory.
-- Tỷ lệ 503 do overload so với 429 do caller rate.
-- Queue backlog và số active jobs.
-- Có actor/tenant nào chiếm disproportionate budget không.
-- Chính sách có áp quá rộng với người dùng chung NAT không.
+- Fraction of legitimate requests rejected and customer reports.
+- App/gateway CPU, open connections, and latency.
+- Redis health, TTL/key cardinality, and memory usage.
+- Overload `503` rate vs. caller-rate `429` rate.
+- Queue backlog and active job counts.
+- Whether single actors/tenants consume disproportionate budgets.
+- Whether NAT-sharing users experience broad collateral blocks.
 
-Phân biệt **abuse bị chặn thành công** và **fairness regression** trước khi tự động tăng limit.
+Distinguish **successfully blocked abuse** from **fairness regressions** before raising limits automatically.
 
-## 21. Chẩn đoán sự cố thường gặp
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm chứng và sửa |
+## 21. Troubleshooting Common Issues
+
+| Symptom | Likely Cause | How to Verify and Fix |
 | --- | --- | --- |
-| Rate 10/min nhưng user gửi 20 requests thành công qua 2 nodes | Mỗi JVM giữ bucket local | Dùng shared gateway/distributed atomic limiter; test multi-node. |
-| Sau deploy có burst requests vượt limit | Local state reset khi restart | Dùng shared state theo SLO hoặc chấp nhận burst có ghi policy. |
-| Ai cũng bị 429 khi ở sau một proxy | Key lấy IP load balancer cho mọi user | Trusted real-IP configuration; authenticated principal/tenant key. |
-| Attacker đổi `X-Forwarded-For` để né limit | Trust forward header từ internet | Sanitize tại edge, only trusted proxy chain, test spoof. |
-| Người dùng chung Wi-Fi/NAT bị block liên tục | Chỉ key theo public IP | Kết hợp identity-level và risk policies, tune IP threshold. |
-| Một user đổi q/filter để nhận thêm quota | Dùng raw URI/query string làm key | Dùng route class và stable user/tenant key. |
-| Login bypass limiter của MVC filter | Form login do Spring Security auth filter xử lý | Đặt limit ở gateway/authentication mechanism đúng thứ tự. |
-| Login bị attacker khóa account người khác | Hard lock theo username | Kết hợp network/risk, tránh permanent lock, recovery flow. |
-| Key count Redis/heap tăng vô hạn | Mỗi input tạo key mới, không có TTL/cardinality cap | Canonical keys, TTL/eviction, giới hạn identity dimension. |
-| Redis timeout làm toàn bộ API chậm | Limiter blocking hoặc không có timeout | Small timeout, reactive client, pool budget/fail policy. |
-| 429 tăng nhưng không có traffic spike | Policy đổi/clock/key merge sai | Kiểm tra config/version, refills, key namespace và metrics. |
-| `Retry-After: 1000` dù chỉ cần 1 giây | Gửi millis như seconds | Đổi đơn vị đúng theo HTTP semantics. |
-| Client retry đồng loạt gây spike mới | Không jitter, retry ở nhiều tầng | Exponential backoff + jitter + retries cap. |
-| Một request tìm kiếm tốn CPU quá lớn | Frequency limit không tính query cost | Query timeout/cost budget, size limits, weighted rate. |
-| Upload được nhận nhưng temp disk đầy | Rate limit không giới hạn bytes/concurrency | Multipart body/file caps, disk quotas, in-flight guard, cleanup. |
-| Reports queue tăng mãi dù POST bị limit | Worker ngoài HTTP, retries tạo jobs | Job quota/queue cap/idempotency; kiểm tra các code paths. |
-| WebFlux 429 nhưng controller vẫn chạy | WebFilter order/double chain invocation | Test WebFilter với Spring Security, không `switchIfEmpty` sai trên `Mono<Void>`. |
-| Client thiếu quyền nhận 429 thay vì 403 | Limiter chạy trước authorization, hoặc global edge policy | Xác định thứ tự và contract; security-first cho per-principal rate. |
-| Gateway trả 503 chứ không phải 429 | Default limiter status hoặc global overload | Đặt status rõ; phân biệt overload và rate limit. |
-| `limit_req_zone` không chia sẻ giữa hai gateways | Shared memory chỉ ở từng instance | Gateway cluster/shared backend coordination. |
-| App-origin direct traffic không bị limit | Bypass gateway bằng network route | Firewall chặn direct access tới backend nodes. |
-| Script Redis tăng count hai lần | Retry lệnh INCR sau timeout | Thiết kế retry/idempotency và telemetry; không retry mù. |
-| Hai quotas user/tenant không nhất quán | Consume tuần tự, một guard từ chối | Ghi rõ policy attempt hoặc thiết kế atomic multi-key admission. |
-| Async report vượt concurrency dù HTTP limit đúng | Slot chỉ giữ tới khi response 202 | Giữ slot ở worker/job lifecycle, không chỉ HTTP publisher. |
-| Rate limiter bị tấn công làm CPU/memory tăng | Cardinality lớn/lock contention | Edge caps, key limits, bounded structures, SLO/HA cho limiter. |
+| Limit is 10/min, yet user sends 20 across 2 nodes | Per-JVM local buckets | Use shared gateway or distributed atomic limiter; test multi-node. |
+| Bursts exceed limits right after deploy | Local state reset on restart | Use shared state per SLO or document restart burst behavior. |
+| Everyone behind a proxy gets 429 | Key uses load balancer's IP for all users | Configure trusted real-IP handling; key by authenticated principal/tenant. |
+| Attacker rotates `X-Forwarded-For` to bypass limit | App trusts internet-supplied forward headers | Sanitize at edge, trust only verified proxy chain, test spoofing. |
+| Shared Wi-Fi / NAT users get blocked repeatedly | Keyed strictly by public IP | Pair identity-level and risk policies; tune IP caps. |
+| User varies `q`/filters to get fresh quota | Raw URI/query string used as key | Key by fixed route class and stable user/tenant ID. |
+| Login bypasses MVC filter limiter | Spring Security auth filter handles form login earlier | Place limit at gateway or inside authentication flow in proper order. |
+| Attacker locks out victim accounts at login | Hard lockout by username | Combine network/risk signals, avoid permanent lockouts, add recovery flows. |
+| Redis/heap key count grows unbounded | Arbitrary input creates keys with no TTL/cap | Canonicalize keys, add TTL/eviction, cap identity dimensions. |
+| Redis timeout stalls entire API | Blocking limiter or missing timeouts | Use short timeouts, reactive clients, isolated pools, and fail policies. |
+| 429s spike with no traffic surge | Policy change, clock skew, or key-namespace collision | Audit config versions, refills, namespaces, and metrics. |
+| `Retry-After: 1000` when 1 second remains | Sent milliseconds instead of seconds | Convert units per HTTP semantics. |
+| Synchronized client retries cause secondary spikes | Missing jitter; stacked retries across layers | Exponential backoff + jitter + retry caps. |
+| One search query burns huge CPU | Frequency limit ignores query cost | Enforce query timeouts/cost budgets, size caps, weighted rates. |
+| Uploads accepted, yet temp disk fills up | Rate limit ignores byte/concurrency bounds | Enforce multipart body/file caps, disk quotas, in-flight caps, cleanup. |
+| Reports queue grows despite POST rate limit | Non-HTTP triggers or worker retries spawn jobs | Add job quotas, queue caps, idempotency across all entry points. |
+| WebFlux returns 429, yet controller still runs | Misordered `WebFilter` or double chain invocation | Test `WebFilter` with Spring Security; never misuse `switchIfEmpty` on `Mono<Void>`. |
+| Unauthorized caller gets 429 instead of 403 | Limiter runs before authorization, or global edge rule | Verify chain order and contract; run per-principal limits after security. |
+| Gateway returns 503 instead of 429 | Default limiter status or global overload | Configure status codes explicitly; separate overload from rate limits. |
+| `limit_req_zone` not shared across two gateways | Shared memory is local to each instance | Coordinate via gateway cluster or shared backend store. |
+| Direct origin traffic bypasses limits | Network path skips gateway | Block direct backend ingress via firewall/security groups. |
+| Redis script increments count twice | Blindly retrying `INCR` after timeout | Design retry/idempotency and telemetry; never retry non-idempotent increments blindly. |
+| User and tenant quotas fall out of sync | Sequential checks where second guard rejects | Document attempt-counting policy or use atomic multi-key admission. |
+| Async reports exceed concurrency despite HTTP cap | Slot held only until `202` response | Hold concurrency slots across worker/job lifecycle, not just HTTP publisher. |
+| Limiter itself spikes CPU/memory under attack | High key cardinality or lock contention | Edge caps, key caps, bounded data structures, limiter SLOs/HA. |
 
-### 21.1. Quy trình debug theo ranh giới
+### 21.1. Boundary-by-Boundary Debugging Workflow
 
-1. **Xác định nguồn response:** 429 từ edge, gateway, Spring filter/WebFilter hay service quota? Không phải mọi 429 đều do cùng một policy.
-2. **Nhận diện key thực:** trusted IP, principal, API client, tenant hay operation? Có raw headers/URL không?
-3. **Đọc thuật toán và window:** capacity/refill, fixed-window TTL, burst, sliding window hay concurrency?
-4. **Kiểm tra phạm vi state:** per thread, per JVM, per gateway, Redis cluster hay global database?
-5. **Xem request có qua authentication/authorization chưa:** 403/401 trước 429 có theo thiết kế không?
-6. **Đối chiếu Retry-After và rate fields:** đơn vị, làm tròn, bucket khác có chặn không?
-7. **Kiểm tra infra/dependencies:** Redis timeouts, proxy real-IP config, route bypass, gateway replication.
-8. **Đo tải thực tế:** active connections/jobs, CPU/heap/DB, temp disk, slow requests, cancellation.
-9. **Kiểm tra retry/batch:** client hay worker có khuếch đại traffic không?
-10. **Thêm regression test** ở đúng tầng hỏng: unit, Servlet/WebFlux integration, multi-node hoặc network/gateway.
+1. **Identify the source:** did 429 come from edge, gateway, Spring filter/`WebFilter`, or service quota? Different layers own different 429s.
+2. **Inspect the actual key:** trusted IP, principal, API client, tenant, or operation? Are raw headers/URLs leaking in?
+3. **Check algorithm and window:** capacity/refill, fixed-window TTL, burst, sliding window, or concurrency?
+4. **Verify state scope:** per-thread, per-JVM, per-gateway, Redis cluster, or global DB?
+5. **Check auth/authz ordering:** do 403/401 happen before 429 as designed?
+6. **Verify `Retry-After` and rate headers:** units, rounding, and whether another bucket also rejected.
+7. **Inspect infra/dependencies:** Redis timeouts, proxy real-IP config, bypass routes, gateway replication.
+8. **Measure actual load:** active connections/jobs, CPU/heap/DB, temp disk, slow requests, cancellations.
+9. **Check retries/batching:** are clients or workers amplifying traffic?
+10. **Add a regression test** at the exact layer that failed: unit, Servlet/WebFlux integration, multi-node, or network/gateway.
 
-Không “sửa” mọi 429 bằng cách tăng limit hoặc tắt filter. Nếu hệ thống đang quá tải, tăng limit chỉ giúp tài nguyên cạn nhanh hơn.
+Never "fix" every 429 by raising limits or disabling filters. When a system is overloaded, raising limits simply exhausts resources faster.
 
-## 22. Checklist production
+## 22. Production Checklist
 
-### 22.1. Thiết kế policy
+### 22.1. Policy Design
 
-- [ ] Có danh sách tất cả các endpoint có chi phí cao hoặc có rủi ro abuse: login, search, upload, report, export, OTP, webhook.
-- [ ] Phân biệt rate, concurrency, byte quota, storage quota và worker queue.
-- [ ] Có key đáng tin theo operation + principal/API client/tenant/trusted IP phù hợp.
-- [ ] Không dùng raw query/full URL/unchecked header làm key.
-- [ ] Có chính sách riêng cho anonymous và authenticated traffic.
-- [ ] Hạn mức burst/refill/window được đo theo UX và service capacity, không chọn tùy tiện.
-- [ ] Có chính sách đa chiều (user + tenant + global) cho operation đắt.
-- [ ] Có cách xử lý retries, idempotency, chunked uploads và multi-step workflows.
-- [ ] Policy documented: allowed rate, burst, Retry-After, scope và behavior khi limit service lỗi.
+- [ ] Inventoried all costly or abuse-prone endpoints: login, search, upload, report, export, OTP, webhooks.
+- [ ] Distinguished rate limits, concurrency limits, byte quotas, storage quotas, and worker queues.
+- [ ] Keys use trusted identifiers: operation + principal/API client/tenant/trusted IP as appropriate.
+- [ ] Raw queries, full URLs, and unverified headers are never used as keys.
+- [ ] Separate policies exist for anonymous vs. authenticated traffic.
+- [ ] Burst, refill, and window sizes align with UX and real service capacity, not arbitrary guesses.
+- [ ] Multi-dimensional policies (user + tenant + global) guard expensive operations.
+- [ ] Retries, idempotency, chunked uploads, and multi-step flows are accounted for.
+- [ ] Policies are documented: allowed rates, bursts, `Retry-After`, scope, and store-failure behavior.
 
-### 22.2. Gateway và mạng
+### 22.2. Gateway and Network
 
-- [ ] Edge/NGINX/WAF có body/timeouts/request/connection limits cho routes cần thiết.
-- [ ] Origin nodes không public direct, không có route bypass gateway policy.
-- [ ] Chuỗi trusted proxies và forwarded headers đã được kiểm thử spoofing.
-- [ ] Không gộp mọi user sau NAT thành một key khi cần fairness theo identity.
-- [ ] Nhiều gateway instances không bị hiểu nhầm là cùng shared counter nếu state chưa chia sẻ.
-- [ ] Load shedding, rate limit và circuit breaker có policy riêng khi hệ thống thật quá tải.
-- [ ] Config phù hợp HTTP/2, WebSocket/gRPC, long polling và health endpoints.
-- [ ] Gateway limit không vô tình ẩn hoặc thay thế API domain quotas.
+- [ ] Edge/NGINX/WAF enforces per-route body, timeout, request, and connection caps.
+- [ ] Origin nodes are not directly reachable publicly; no path bypasses gateway policies.
+- [ ] Trusted-proxy chains and forwarded headers are tested against IP spoofing.
+- [ ] Users behind NAT are not collapsed into one key when identity-level fairness is required.
+- [ ] Multiple gateway instances are not mistaken for a shared counter when state is local.
+- [ ] Load shedding, rate limits, and circuit breakers have explicit policies during true overload.
+- [ ] Settings account for HTTP/2, WebSocket/gRPC, long polling, and health endpoints.
+- [ ] Gateway limits do not accidentally mask or substitute for API domain quotas.
 
-### 22.3. Servlet, WebFlux và dữ liệu
+### 22.3. Servlet, WebFlux, and Data Layer
 
-- [ ] Security chain/WebFilter order đã được xác minh bằng test; limiter không bị đăng ký hai lần.
-- [ ] Authenticated key lấy từ security principal/claims đã xác minh.
-- [ ] Unauthenticated login/token traffic được bảo vệ ở một điểm chạy **trước hoặc trong** authentication.
-- [ ] Không làm blocking Redis I/O trên Reactor event loop.
-- [ ] Local map có TTL/cap; production multi-node dùng shared state hoặc chấp nhận/document per-node policy.
-- [ ] Redis/limiter updates atomic, xử lý retries/timeouts/failover có chủ đích.
-- [ ] Có fail-open/fail-closed/degraded policy rõ cho từng route.
-- [ ] Các thao tác tạo resource sử dụng transactional quota/reservation phù hợp, không chỉ request counter.
-- [ ] Worker queue và active jobs có concurrency cap, cancellation/recovery/cleanup.
-- [ ] Có request/multipart/file limits để tránh một request duy nhất gây resource exhaustion.
-- [ ] Logs không ghi raw auth token, API key, user identity nhạy cảm hoặc full query như metric label.
+- [ ] Security chain/`WebFilter` order is verified by tests; limiters are not double-registered.
+- [ ] Authenticated keys come from verified security principals/claims.
+- [ ] Unauthenticated login/token traffic is throttled **before or during** authentication.
+- [ ] No blocking Redis I/O runs on the Reactor event loop.
+- [ ] Local maps enforce TTLs/caps; multi-node production uses shared state or explicitly documents per-node policies.
+- [ ] Redis/limiter updates are atomic with intentional timeout, retry, and failover handling.
+- [ ] Explicit fail-open, fail-closed, or degraded policies exist per route.
+- [ ] Resource-creating actions use transactional quotas/reservations, not request counters alone.
+- [ ] Worker queues and active jobs enforce concurrency caps, cancellation, recovery, and cleanup.
+- [ ] Request, multipart, and file limits prevent any single request from exhausting resources.
+- [ ] Logs never record raw auth tokens, API keys, sensitive PII, or full queries as metric labels.
 
-### 22.4. API response, tests và vận hành
+### 22.4. API Responses, Tests, and Operations
 
-- [ ] 429 có contract rõ và Retry-After đúng đơn vị khi có thể ước lượng.
-- [ ] Phân biệt 401/403/413/429/503 và tầng tạo response.
-- [ ] Client dùng backoff + jitter, retry cap và idempotency cho unsafe operations.
-- [ ] Unit test thuật toán với fake clock và concurrent access.
-- [ ] MockMvc/WebTestClient kiểm tra role/429 và key isolation; không đếm double filter.
-- [ ] Integration test thực Redis TTL/atomicity, nhiều instances và failover behavior nếu policy yêu cầu.
-- [ ] Egress/ingress integration test chống direct-to-app bypass và forged forwarded IP.
-- [ ] Load tests staging có xác nhận và ghi accepted/rejected latency/CPU/Redis metrics.
-- [ ] Shadow rollout/feature flags, thresholds tuning và rollback plan.
-- [ ] Alerts phân biệt abuse bị chặn với false positives của khách hàng hợp lệ.
-- [ ] Có tài liệu vận hành về tăng hạn mức cho đối tác tin cậy và giám sát hậu quả.
+- [ ] `429` follows a clear contract with `Retry-After` in proper units where estimable.
+- [ ] `401`/`403`/`413`/`429`/`503` and their emitting layers are clearly separated.
+- [ ] Clients use backoff + jitter, retry caps, and idempotency keys for unsafe operations.
+- [ ] Unit tests verify algorithms with fake clocks and concurrency.
+- [ ] MockMvc/WebTestClient tests check roles, `429`, key isolation, and absence of double-counting.
+- [ ] Integration tests verify real Redis TTL/atomicity, multi-instance consistency, and failover behavior where required.
+- [ ] Ingress/egress tests verify no direct-to-app bypass or forged forwarded IP works.
+- [ ] Authorized staging load tests measure accepted/rejected rates, latency, CPU, and Redis metrics.
+- [ ] Shadow rollouts, feature flags, tuning procedures, and rollback plans are ready.
+- [ ] Alerts distinguish successfully blocked abuse from legitimate-user false positives.
+- [ ] Runbooks exist for raising trusted-partner limits and monitoring downstream impact.
 
-## 23. Bài thực hành: bảo vệ hệ thống upload và tìm kiếm nhiều tenant
+## 23. Practice Exercise: Protecting a Multi-Tenant Upload and Search System
 
-**Bối cảnh:** Spring Boot phục vụ 100 tenants, mỗi tenant có nhiều users. Search khá nhẹ nhưng một số truy vấn phức tạp tốn nhiều CPU; upload giới hạn 5 MiB/file, 8 MiB/request; report exports chạy trong queue riêng. Hệ thống chạy hai app nodes sau một NGINX gateway. Người dùng ở một văn phòng chia sẻ IP công khai. Một tester nhận thấy có thể né rate limit khi thay query string liên tục.
+**Context:** A Spring Boot app serves 100 tenants, each with many users. Search is usually light, yet complex queries burn heavy CPU; uploads cap at 5 MiB/file and 8 MiB/request; report exports run in a separate queue. The system runs two app nodes behind one NGINX gateway. Users in one office share a public IP. A tester finds they can evade rate limits by constantly changing the query string.
 
-### 23.1. Nhiệm vụ
+### 23.1. Tasks
 
-1. Vẽ sơ đồ Browser → NGINX → Spring Security (Servlet hoặc WebFlux) → App limiter → DB/storage/jobs.
-2. Xác định các **chiều giới hạn** cho login, search, upload và report: IP, principal, tenant, operation, bytes và active jobs.
-3. Tạo `LocalTokenBucket` (burst 5, refill 1/s), test bằng fake clock và concurrent unit test.
-4. Viết một filter Servlet chạy sau role authorization cho `GET /api/search`, trả `429` + `Retry-After` mà không gọi controller khi hết token.
-5. Viết WebFilter Reactive với cùng chính sách, giữ non-blocking và tránh double-chain invocation khi Publisher trống.
-6. Viết MockMvc/WebTestClient tests cho user thiếu role, user vượt limit, và hai users có buckets riêng.
-7. Giải thích tại sao hai app nodes với state local **không thực thi global cap**.
-8. Thiết kế Redis Lua atomic counter hoặc một rate limit store phù hợp, test nhiều clients cùng tăng một key.
-9. Cấu hình NGINX `limit_req_zone`/`limit_req` cho `POST /api/login`, mô tả trusted-real-IP policy và hạn chế NAT.
-10. Thử request tự thêm `X-Forwarded-For` và xác minh không thể thay key trusted-IP.
-11. Thêm per-tenant report quota và **queue concurrency**, không chỉ limit request tạo report.
-12. Với upload, giữ file/request byte limits, temp-disk quotas và in-flight cap; không coi frequency cap là đủ.
-13. Thiết kế error contract 401/403/413/429/503 và client Retry-After + jitter.
-14. Mô phỏng Redis outage: chọn fail policy cho search vs report, đo latency/error.
-15. Thử điều phối qua hai nodes: cùng principal không nhận vượt quota khi shared store healthy.
-16. Chạy load test **chỉ trên staging được phép**: quan sát 429, DB saturation, Redis latency, fairness và accepted rate.
-17. Đặt metrics có policy/version labels cardinality thấp, không để PII hoặc raw API key làm label.
-18. Viết runbook xử lý false positives khi nhiều nhân viên dùng chung NAT hoặc khi một partner cần burst hợp pháp.
+1. Diagram Browser → NGINX → Spring Security (Servlet or WebFlux) → App limiter → DB/storage/jobs.
+2. Specify **limit dimensions** for login, search, upload, and reports: IP, principal, tenant, operation, bytes, and active jobs.
+3. Implement `LocalTokenBucket` (burst 5, refill 1/s) and test it with a fake clock and concurrent unit test.
+4. Write a Servlet filter running after role authorization on `GET /api/search`, returning `429` + `Retry-After` without calling the controller when empty.
+5. Write a Reactive `WebFilter` with the same policy, staying non-blocking and avoiding double chain execution on empty Publishers.
+6. Write MockMvc/WebTestClient tests for missing roles, exceeded limits, and two users with isolated buckets.
+7. Explain why two app nodes with local state **do not enforce a global cap**.
+8. Design an atomic Redis Lua counter or suitable rate-limit store and test multiple clients incrementing one key concurrently.
+9. Configure NGINX `limit_req_zone`/`limit_req` for `POST /api/login`, specifying trusted-real-IP rules and NAT caveats.
+10. Send requests with forged `X-Forwarded-For` headers and verify the trusted-IP key cannot be spoofed.
+11. Add per-tenant report quotas and **queue concurrency**, not just HTTP report-creation rate limits.
+12. For uploads, retain file/request byte limits, temp-disk quotas, and in-flight caps instead of relying solely on request frequency.
+13. Design the `401`/`403`/`413`/`429`/`503` error contract and client `Retry-After` + jitter handling.
+14. Simulate a Redis outage: select fail policies for search vs. reports and measure latency/errors.
+15. Route traffic across two app nodes: verify one principal cannot exceed global quotas while the shared store is healthy.
+16. Run an **authorized staging-only** load test: observe 429s, DB saturation, Redis latency, fairness, and accepted rate.
+17. Emit low-cardinality metrics keyed by policy/version without putting PII or raw API keys into labels.
+18. Write a runbook for handling false positives under shared NAT or granting legitimate partner burst increases.
 
-### 23.2. Tiêu chí đánh giá
+### 23.2. Grading Criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Alice gửi 5 search requests nhanh | Được phép nếu bucket đầy. |
-| Alice gửi request thứ 6 ngay | 429 + Retry-After, không chạy search. |
-| Sau 1 giây không có request khác | Một token có thể được refill theo policy. |
-| Bob gửi search trong lúc Alice bị chặn | Bucket độc lập nếu policy theo user. |
-| Alice đổi `q` liên tục | Không nhận nhiều buckets vì key không chứa raw query. |
-| User thiếu `ROLE_SEARCHER` | 403 hoặc response auth phù hợp, không bypass auth vì limiter. |
-| Alice gửi qua hai app nodes | Shared policy không nhân đôi quota khi datastore khỏe. |
-| Forged X-Forwarded-For | Không thay trusted client IP ở gateway. |
-| User chung NAT | Authenticated rate limit không gộp nhầm các user. |
-| Redis timeout | Theo fail policy có ghi nhận, không đợi vô hạn và không retry mù. |
-| Report queue đã đầy | Công việc bị từ chối/hoãn theo policy, không tăng queue vô hạn. |
-| Upload 20 MiB một request | Bị request/file byte cap chặn dù rate còn token. |
-| 100 clients retry đồng loạt | Backoff/jitter và global safeguards hạn chế spike. |
-| Gateway trực tiếp bypass | Network chặn direct-to-origin route. |
-| K6/Load test | Accepted/rejected count, latency và state consistency được đo thực. |
+| Alice sends 5 rapid search requests | Allowed when bucket starts full. |
+| Alice sends 6th request immediately | `429` + `Retry-After`; search does not execute. |
+| After 1 idle second | One token refills per policy. |
+| Bob searches while Alice is throttled | Independent bucket when keyed per user. |
+| Alice varies `q` continuously | Does not gain extra buckets because key excludes raw query. |
+| User missing `ROLE_SEARCHER` | `403` or proper auth response; limiter does not bypass auth. |
+| Alice hits two app nodes | Shared policy prevents doubling quota while datastore is healthy. |
+| Forged `X-Forwarded-For` | Does not alter trusted client IP at gateway. |
+| Users sharing NAT | Authenticated rate limits keep separate users distinct. |
+| Redis timeout | Follows documented fail policy without hanging or blind retries. |
+| Report queue full | Jobs rejected/deferred per policy without unbounded queue growth. |
+| Single 20 MiB upload request | Blocked by request/file byte cap despite available rate tokens. |
+| 100 clients retry simultaneously | Backoff/jitter and global safeguards contain spikes. |
+| Direct gateway bypass | Network blocks direct-to-origin routes. |
+| k6 / load test | Accepted/rejected counts, latencies, and state consistency are measured directly. |
 
-**Đạt yêu cầu** khi người học có thể trả lời bằng test và sơ đồ: **hạn mức áp cho ai, hoạt động nào, ở tầng nào, trên những app nodes nào, mất state thì xử lý thế nào và nó thực sự bảo vệ loại tài nguyên gì**.
+**Passing criteria:** you can demonstrate with tests and diagrams **who each limit applies to, which operations, at which layer, across which app nodes, how state loss is handled, and which resource is actually protected**.
 
-## 24. Tổng kết
+## 24. Summary
 
-Năm nguyên tắc chính:
+Five key principles:
 
-1. **Rate limiting là kiểm soát tần suất/chi phí, không phải cơ chế xác thực, CSRF hay giải pháp cho mọi resource exhaustion.** Một request vẫn cần được validate, authorize và có byte/time/CPU budget.
-2. **Đặt giới hạn ở nhiều tầng phù hợp.** Gateway chặn thô trước Java; Spring Security/application dùng principal/tenant đáng tin; service/worker bảo vệ công việc và quota bền vững.
-3. **Thuật toán và phạm vi state phải khớp hợp đồng.** Token bucket cho burst/refill, sliding window cho giới hạn theo khoảng, semaphore cho in-flight jobs, quota transactional cho dung lượng/credit. Per-JVM state không tự trở thành global state.
-4. **Identity key và fail policy là phần bảo mật.** Không tin forwarded headers từ internet, không lấy raw URL làm key, không để limiter mất TTL/cardinality controls, và không biến Redis outage thành bypass không kiểm soát.
-5. **Kiểm thử đúng tầng.** Fake clock và unit concurrency tests chứng minh thuật toán cục bộ; MockMvc/WebTestClient chứng minh chain/order/429; Redis/multi-node/network/load tests chứng minh enforcement phân tán và tác động vận hành.
+1. **Rate limiting controls frequency/cost, not authentication, CSRF, or all resource exhaustion.** Every request still needs validation, authorization, and byte/time/CPU budgets.
+2. **Enforce limits across appropriate layers.** Gateways drop coarse floods before Java; Spring Security and app code key by trusted principal/tenant; services and workers guard durable quotas and jobs.
+3. **Algorithms and state scopes must match the contract.** Token buckets handle burst/refill, sliding windows bound rolling intervals, semaphores cap in-flight work, and transactional quotas govern capacity/credits. Per-JVM state is never global state.
+4. **Identity keys and fail policies are security controls.** Never trust internet-supplied forwarded headers or raw URLs as keys, enforce TTLs and cardinality caps, and never let Redis outages become silent bypasses.
+5. **Test at each boundary.** Fake clocks and concurrent unit tests verify local algorithms; MockMvc/WebTestClient verify chain/order/429; Redis, multi-node, network, and load tests verify distributed enforcement and operational impact.
 
-Câu hỏi review hữu ích nhất:
+The most useful review question is:
 
-> **“Nếu một khách hàng hợp lệ gửi request ở mức tối đa được phép, trong lúc một đối tượng khác cố phân tán lưu lượng qua nhiều IP/nodes, ai đang giữ state và điểm nào thật sự từ chối trước khi tài nguyên đắt bị tiêu thụ?”**
+> **"If one legitimate customer sends traffic at the maximum allowed rate while an adversary spreads traffic across IPs and nodes, where does the authoritative state live and what rejects requests before expensive resources are consumed?"**
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): phân quyền URL/method và `AuthorizationFilter`.
-- [Spring Security — Servlet Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): filter chain và vị trí custom filters.
+- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): URL/method authorization and `AuthorizationFilter`.
+- [Spring Security — Servlet Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): filter chain and custom filter placement.
 - [Spring Security — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain`.
-- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): authorization trong WebFlux.
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): csrf token handling trong ứng dụng browser.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` và token.
-- [Spring Framework — WebFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebFilter.html): hợp đồng filter Reactive.
-- [Spring Framework — OncePerRequestFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/OncePerRequestFilter.html): Servlet filters và async dispatch.
-- [NGINX — ngx_http_limit_req_module](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html): `limit_req_zone`, `limit_req`, burst và status.
-- [NGINX — ngx_http_limit_conn_module](https://nginx.org/en/docs/http/ngx_http_limit_conn_module.html): limits theo connection key.
-- [NGINX — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html): trusted source IP và forwarded client addresses.
-- [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/): atomic script execution và các giới hạn.
-- [Redis — INCR command](https://redis.io/docs/latest/commands/incr/): atomic counter, rate limiter patterns.
+- [Spring Security — Reactive Authorization](https://docs.spring.io/spring-security/reference/reactive/authorization/authorize-http-requests.html): authorization in WebFlux.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF token handling in browser apps.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` and tokens.
+- [Spring Framework — WebFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebFilter.html): Reactive filter contract.
+- [Spring Framework — OncePerRequestFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/OncePerRequestFilter.html): Servlet filters and async dispatch.
+- [NGINX — ngx_http_limit_req_module](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html): `limit_req_zone`, `limit_req`, burst, and status codes.
+- [NGINX — ngx_http_limit_conn_module](https://nginx.org/en/docs/http/ngx_http_limit_conn_module.html): limits per connection key.
+- [NGINX — ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html): trusted source IPs and forwarded client addresses.
+- [Redis — Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/): atomic script execution and caveats.
+- [Redis — INCR command](https://redis.io/docs/latest/commands/incr/): atomic counters and rate-limiter patterns.
 - [HTTP — RFC 6585, Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `429 Too Many Requests`.
-- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110): `Retry-After` và status semantics.
-- [IETF — RateLimit Fields for HTTP, RFC 9333](https://www.rfc-editor.org/rfc/rfc9333): các trường thông tin hạn mức HTTP (đối chiếu phiên bản/spec khi triển khai).
-- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): resource exhaustion và bảo vệ nhiều tầng.
-- [OWASP — Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): throttling và chống lạm dụng login.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling và tránh account enumeration.
-- [OWASP — API Security 2023: Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): quota, cost và tài nguyên APIs.
-- [Project Reactor — Reactor 3 Reference Guide](https://projectreactor.io/docs/core/release/reference/): Reactive cancellation, `doFinally` và non-blocking pipelines.
-- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): WebTestClient security mutators.
-- [Spring Security — MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): kiểm thử Spring Security Servlet filters.
+- [HTTP Semantics — RFC 9110](https://www.rfc-editor.org/rfc/rfc9110): `Retry-After` and status semantics.
+- [IETF — RateLimit Fields for HTTP, RFC 9333](https://www.rfc-editor.org/rfc/rfc9333): HTTP rate-limit header fields (verify spec/version during implementation).
+- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): resource exhaustion and layered mitigations.
+- [OWASP — Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): throttling and login abuse prevention.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling and avoiding account enumeration.
+- [OWASP — API Security 2023: Unrestricted Resource Consumption](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): quotas, costs, and API resource limits.
+- [Project Reactor — Reactor 3 Reference Guide](https://projectreactor.io/docs/core/release/reference/): Reactive cancellation, `doFinally`, and non-blocking pipelines.
+- [Spring Security — Reactive Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): `WebTestClient` security mutators.
+- [Spring Security — MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): testing Spring Security Servlet filters.

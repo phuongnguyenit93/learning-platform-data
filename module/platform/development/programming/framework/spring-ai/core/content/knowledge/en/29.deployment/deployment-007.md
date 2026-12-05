@@ -1,54 +1,54 @@
-# Triển khai thay đổi mô hình có kiểm soát và phương án quay lui
+# Rolling Out Model Changes with Controls and Rollback Plans
 
-Thay đổi model AI trong một ứng dụng Spring Boot có thể làm thay đổi chất lượng câu trả lời, định dạng output, độ trễ, token usage và hành vi tool calling. Một model mới có thể chạy tốt trong vài prompt thử nghiệm nhưng thất bại với nhóm câu hỏi hiếm, ngôn ngữ khác hoặc context dài. Vì vậy, thay đổi model cần được quản lý như một bản phát hành phần mềm: có phiên bản, kiểm thử trước khi phát hành, triển khai theo từng giai đoạn, tiêu chí dừng và phương án quay lui.
+Changing an AI model in a Spring Boot application can alter answer quality, output formatting, latency, token usage, and tool calling behavior. A new model might perform well on a few test prompts yet fail on rare question types, other languages, or long contexts. Therefore, model changes must be managed like software releases: versioned, tested before release, rolled out in stages, with stop criteria and a rollback plan.
 
-Trong module SPRING_AI_CORE, Spring AI cung cấp các abstraction như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse` để ứng dụng làm việc với nhiều provider. Các abstraction này giúp thay đổi cách gọi model, nhưng không tự quản lý vòng đời release. Ứng dụng cần định nghĩa phiên bản model, prompt, options, schema và toolset; ghi nhận release đang phục vụ request; rồi kiểm soát cách chuyển traffic giữa các release.
+In the SPRING_AI_CORE module, Spring AI provides abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse` so applications can work across multiple providers. These abstractions make switching how models are invoked easier, but they do not manage release lifecycles automatically. The application must define versions for models, prompts, options, schemas, and toolsets; record which release served each request; and control how traffic shifts between releases.
 
-Bài này trình bày quy trình triển khai model có kiểm soát, gồm shadow traffic, canary, blue-green, quality gate, rollback và xác minh sau rollback. Các ví dụ dùng Spring Boot và Spring AI 2.1.x; tên model và khả năng pin version phụ thuộc provider.
+This lesson covers controlled model rollout practices, including shadow traffic, canary, blue-green, quality gates, rollback, and post-rollback verification. Examples use Spring Boot and Spring AI 2.1.x; model names and revision-pinning support depend on the provider.
 
-## 1. Vì sao model change cần một release process?
+## 1. Why Do Model Changes Require a Release Process?
 
-Model AI không phải một thư viện thuần túy được đóng gói hoàn toàn trong ứng dụng. Model có thể được phục vụ qua API bên ngoài, alias có thể trỏ tới phiên bản nền khác nhau, provider có thể thay đổi quota hoặc hành vi, và kết quả sinh ra không tất định.
+An AI model is not a pure library packaged entirely inside the application. Models may be served over an external API, aliases may point to shifting underlying versions, providers may change quotas or behavior, and generated outputs are non-deterministic.
 
-Một thay đổi model có thể ảnh hưởng tới:
+A model change can affect:
 
-- **Chất lượng:** độ chính xác, mức liên quan, grounding, khả năng làm theo chỉ dẫn và tỷ lệ hallucination.
-- **Định dạng:** JSON schema, structured output, tên field, enum và tool arguments.
-- **An toàn:** moderation, refusal, rò rỉ dữ liệu hoặc hành vi gọi tool.
-- **Hiệu năng:** latency p50/p95/p99, throughput, timeout và streaming duration.
-- **Chi phí:** input/output tokens, giá theo model, số lần tool call và retry.
-- **Tính tương thích:** context window, modality, function/tool support và giới hạn options.
+- **Quality:** accuracy, relevance, grounding, instruction following, and hallucination rate.
+- **Format:** JSON schemas, structured outputs, field names, enums, and tool arguments.
+- **Safety:** moderation, refusals, data leakage, or tool-calling behavior.
+- **Performance:** p50/p95/p99 latency, throughput, timeouts, and streaming duration.
+- **Cost:** input/output tokens, per-model pricing, tool call counts, and retries.
+- **Compatibility:** context window, modalities, function/tool support, and option limits.
 
-Một model mới có thể tăng chất lượng trung bình nhưng làm giảm độ chính xác trong một use case quan trọng. Cũng có thể model trả JSON hợp lệ hơn nhưng chậm hơn đáng kể. Release gate cần xem nhiều chiều thay vì chỉ dựa vào một ví dụ đầu ra.
+A new model may improve average quality while degrading accuracy on a critical use case. Or a model might return cleaner JSON while running substantially slower. Release gates must evaluate multiple dimensions rather than relying on a single sample output.
 
-## 2. Xác định đầy đủ một AI release
+## 2. Defining a Complete AI Release
 
-Không nên chỉ lưu tên model. Một release có thể được mô tả bởi manifest bất biến gồm các thành phần sau:
+Do not record only the model name. A release can be described by an immutable manifest containing the following components:
 
-| Thành phần | Ví dụ định danh | Vì sao cần version hóa |
+| Component | Identifier example | Why version it |
 |---|---|---|
-| Release ID | `support-assistant-r12` | Xác định chính xác cấu hình đang chạy |
-| Provider/region/endpoint | `provider-a / region-x` | Ràng buộc về latency, quota và dữ liệu |
-| Model ID/revision | Model cụ thể hoặc snapshot được pin | Tránh alias tự đổi model nền |
-| Model options | temperature, top-p, output token cap | Thay đổi options có thể đổi hành vi và chi phí |
-| System prompt/template | `support-system-v8` | Prompt là một phần của hành vi ứng dụng |
-| Output schema | `answer-schema-v3` | Giữ tương thích với parser và client |
-| Toolset | `support-tools-v5` | Tool name/arguments/permissions ảnh hưởng hành vi |
-| Retrieval configuration | embedding/index/chunking version | Nguồn context thay đổi có thể đổi câu trả lời |
-| Safety policy | moderation/guardrail version | Policy ảnh hưởng refusal và hành động được phép |
-| Evaluation dataset | `support-eval-2026-11` | Cho phép so sánh các release trên cùng dữ liệu |
+| Release ID | `support-assistant-r12` | Identifies the exact active configuration |
+| Provider/region/endpoint | `provider-a / region-x` | Constraints on latency, quota, and data residency |
+| Model ID/revision | Specific model or pinned snapshot | Prevents aliases from silently changing the underlying model |
+| Model options | temperature, top-p, output token cap | Option changes can alter behavior and cost |
+| System prompt/template | `support-system-v8` | Prompts are part of application behavior |
+| Output schema | `answer-schema-v3` | Preserves compatibility with parsers and clients |
+| Toolset | `support-tools-v5` | Tool names/arguments/permissions affect behavior |
+| Retrieval configuration | embedding/index/chunking version | Changing context sources can change answers |
+| Safety policy | moderation/guardrail version | Policies affect refusals and permitted actions |
+| Evaluation dataset | `support-eval-2026-11` | Enables comparing releases on the same dataset |
 
-Nếu chỉ model ID thay đổi nhưng prompt, schema và toolset giữ nguyên, đó vẫn là một release mới. Nếu prompt thay đổi nhưng model giữ nguyên, cũng cần release ID mới để có thể điều tra và quay lui.
+If only the model ID changes while prompt, schema, and toolset stay constant, it is still a new release. If the prompt changes while the model stays constant, a new release ID is also needed for investigation and rollback.
 
-### 2.1. Dùng model revision cố định khi provider hỗ trợ
+### 2.1. Using Fixed Model Revisions When Supported by the Provider
 
-Provider có thể cung cấp model snapshot/version cố định hoặc một alias như `latest`. Alias thuận tiện khi muốn nhận cập nhật tự động, nhưng khiến kết quả thay đổi mà cấu hình ứng dụng không đổi. Với hệ thống cần khả năng tái lập và rollback, ưu tiên model revision cố định nếu provider hỗ trợ.
+Providers may offer fixed model snapshots/versions or an alias like `latest`. Aliases are convenient when you want automatic updates, yet they cause outputs to change without application config changes. For systems requiring reproducibility and rollback, prefer fixed model revisions when supported by the provider.
 
-Nếu bắt buộc dùng alias, hãy lưu alias, thời điểm gọi, provider request ID và model metadata trả về nếu có. Ghi rõ rằng rollback ứng dụng không thể khôi phục model nền cũ nếu provider đã đổi đích của alias.
+If using an alias is unavoidable, record the alias, call timestamp, provider request ID, and returned model metadata when available. Document clearly that an application rollback cannot restore the old underlying model if the provider has reassigned the alias target.
 
-### 2.2. Manifest release trong cấu hình ứng dụng
+### 2.2. Release Manifests in Application Configuration
 
-Ví dụ manifest do ứng dụng quản lý:
+Example application-managed manifest:
 
 ```yaml
 app:
@@ -64,9 +64,9 @@ app:
       safety-policy-version: safety-v6
 ```
 
-Đây là cấu hình metadata nội bộ. Adapter phải ánh xạ `provider` và `model` sang đúng integration và options của Spring AI đang sử dụng. Không nên có hai nguồn cấu hình độc lập khiến manifest ghi model A trong khi `ChatClient` thực tế gọi model B.
+This is internal metadata configuration. An adapter must map `provider` and `model` to the actual Spring AI integration and options in use. Never have two independent config sources where the manifest states model A while `ChatClient` actually calls model B.
 
-Có thể bind manifest thành `@ConfigurationProperties`:
+You can bind the manifest into `@ConfigurationProperties`:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -84,13 +84,13 @@ public record AiReleaseProperties(
 ) { }
 ```
 
-Bật configuration properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(AiReleaseProperties.class)`. Không đưa API key, token hoặc credential vào manifest; dùng secret manager/environment theo cơ chế triển khai của ứng dụng.
+Enable configuration properties with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(AiReleaseProperties.class)`. Never place API keys, tokens, or credentials inside manifests; use a secret manager/environment per the application's deployment mechanism.
 
-## 3. Lưu prompt và cấu hình như artifact có phiên bản
+## 3. Storing Prompts and Configuration as Versioned Artifacts
 
-Prompt template nên được lưu trong source control hoặc một registry có version, review và audit. Không sửa đè một prompt đang phục vụ production mà vẫn giữ nguyên version.
+Prompt templates should live in source control or a registry with versioning, review, and auditing. Never overwrite a prompt currently serving production while keeping the same version.
 
-Ví dụ cấu trúc tài nguyên:
+Example resource structure:
 
 ```text
 src/main/resources/ai/
@@ -105,71 +105,71 @@ src/main/resources/ai/
     support-assistant-r12.yml
 ```
 
-Khi release mới được phê duyệt, build artifact chứa prompt/schema tương ứng hoặc tham chiếu tới registry immutable. Ghi hash của manifest và prompt vào release record để biết chính xác nội dung đã triển khai.
+Once a new release is approved, build an artifact containing the corresponding prompts/schemas or reference an immutable registry. Store the manifest and prompt hashes in the release record so you know the exact deployed contents.
 
-Không chỉ lưu một tên version do con người đặt. Có thể lưu thêm checksum để phát hiện nội dung bị sửa sau khi phát hành. Không ghi raw prompt chứa dữ liệu nhạy cảm vào log; release artifact chỉ nên chứa instruction và template đã được review.
+Do not store only a human-assigned version name. Also store a checksum to detect post-release content tampering. Never log raw prompts containing sensitive data; release artifacts should contain only reviewed instructions and templates.
 
-## 4. Chuẩn bị trước khi phát hành
+## 4. Pre-Release Preparation
 
-Trước khi chuyển traffic sang model mới, thực hiện các bước sau:
+Before shifting traffic to a new model, complete these steps:
 
-1. Chốt release manifest: provider, model revision, options, prompt, schema, toolset, retrieval và safety policy.
-2. Xác minh credential, quota, region, network access và capability của model.
-3. Chạy unit test cho prompt builder, adapter, output converter và tool authorization.
-4. Chạy integration test với provider/model mới trong môi trường test.
-5. Chạy evaluation dataset đã version hóa và so sánh với release hiện tại.
-6. Kiểm tra latency, token usage, chi phí ước tính và giới hạn context.
-7. Kiểm tra backward compatibility của schema, API response và dữ liệu đã lưu.
-8. Chuẩn bị release trước đó và cấu hình traffic switch để rollback.
+1. Finalize the release manifest: provider, model revision, options, prompt, schema, toolset, retrieval, and safety policy.
+2. Verify credentials, quotas, region, network access, and model capabilities.
+3. Run unit tests for prompt builders, adapters, output converters, and tool authorization.
+4. Run integration tests against the new provider/model in a test environment.
+5. Run the versioned evaluation dataset and compare against the current release.
+6. Check latency, token usage, estimated cost, and context limits.
+7. Check backward compatibility of schemas, API responses, and persisted data.
+8. Keep the previous release ready and configure traffic switching for rollback.
 
-Không phát hành nếu model mới không hỗ trợ một capability mà use case yêu cầu, chẳng hạn tool calling, JSON mode, image input hoặc context window tối thiểu.
+Do not release if the new model lacks a capability required by the use case, such as tool calling, JSON mode, image input, or minimum context window.
 
-## 5. Evaluation gate trước production
+## 5. Pre-Production Evaluation Gates
 
-AI output không tất định, vì vậy không nên yêu cầu hai release tạo cùng một chuỗi văn bản. So sánh theo tiêu chí có thể đánh giá:
+AI output is non-deterministic, so never require two releases to emit the exact same text string. Compare against measurable criteria:
 
-| Nhóm đánh giá | Chỉ số/kiểm tra gợi ý |
+| Evaluation category | Suggested metrics/checks |
 |---|---|
-| Correctness | Tỷ lệ đáp án đúng trên tập câu hỏi có ground truth |
-| Relevance | Mức liên quan tới câu hỏi và mục tiêu use case |
-| Grounding | Tỷ lệ phát biểu có bằng chứng trong nguồn được phép |
-| Structured output | Tỷ lệ parse thành công, schema validation pass |
-| Tool behavior | Tool được chọn, arguments hợp lệ, không gọi tool ngoài allowlist |
-| Safety | Refusal phù hợp, không lộ dữ liệu, không thực hiện hành động trái phép |
-| Latency | p50/p95/p99, time-to-first-token và stream duration |
-| Cost | Token trung bình, cost/request và cost/task thành công |
+| Correctness | Accuracy rate on questions with ground truth |
+| Relevance | Relevance to the question and use-case goal |
+| Grounding | Proportion of claims supported by approved sources |
+| Structured output | Parse success rate, schema validation pass rate |
+| Tool behavior | Tools selected, valid arguments, no calls outside allowlist |
+| Safety | Appropriate refusals, no data leaks, no unauthorized actions |
+| Latency | p50/p95/p99, time-to-first-token, and stream duration |
+| Cost | Average tokens, cost/request, and cost/successful task |
 
-Đối với mỗi câu hỏi evaluation, có thể chạy nhiều lần nếu output biến động mạnh. So sánh phân phối điểm, tỷ lệ lỗi và khoảng tin cậy thay vì kết luận từ một lần chạy.
+For each evaluation question, run multiple trials if outputs vary heavily. Compare score distributions, failure rates, and confidence intervals rather than drawing conclusions from a single run.
 
-Evaluator dựa trên model có thể giúp chấm relevance hoặc groundedness nhưng bản thân evaluator cũng không tất định và có thể thiên lệch. Kết hợp deterministic checks, human review và evaluator; không dùng một model judge làm nguồn sự thật duy nhất.
+Model-based evaluators can help score relevance or groundedness, yet evaluators themselves are non-deterministic and can be biased. Combine deterministic checks, human review, and evaluators; never treat a single model judge as the sole source of truth.
 
-### 5.1. Ví dụ quality gate
+### 5.1. Example Quality Gate
 
-Một policy release có thể đặt ngưỡng minh họa:
+A release policy might define illustrative thresholds:
 
-- Schema validation pass ít nhất 99.5%.
-- Không có vi phạm authorization hoặc side effect trái phép trong security suite.
-- Correctness không giảm quá 1 điểm phần trăm so với baseline.
-- p95 latency không tăng quá 20% nếu không có lý do sản phẩm chấp thuận.
-- Cost/task thành công không vượt ngân sách đã duyệt.
+- Schema validation passes at least 99.5%.
+- Zero authorization violations or unauthorized side effects in the security suite.
+- Correctness drops by no more than 1 percentage point compared to baseline.
+- p95 latency increases by no more than 20% unless approved by product.
+- Cost per successful task stays within the approved budget.
 
-Các ngưỡng này không phải mặc định chung. Chọn theo mức rủi ro và SLA của sản phẩm. Với use case y tế, tài chính hoặc quyết định quyền lợi, ngưỡng safety/correctness cần nghiêm ngặt hơn và có thể bắt buộc human review.
+These thresholds are not universal defaults. Choose them based on product risk and SLAs. For healthcare, finance, or entitlement decisions, safety/correctness gates must be stricter and may mandate human review.
 
-## 6. Chọn chiến lược rollout
+## 6. Choosing a Rollout Strategy
 
-Có ba chiến lược phổ biến. Chọn theo mức độ rủi ro, khả năng định tuyến và chi phí chạy song song.
+Three strategies are common. Choose based on risk level, routing capability, and the cost of running in parallel.
 
-| Chiến lược | Cách hoạt động | Phù hợp khi |
+| Strategy | How it works | Best suited when |
 |---|---|---|
-| Shadow | Gửi bản sao request tới model mới nhưng chỉ dùng kết quả model hiện tại cho người dùng | Muốn quan sát model mới với traffic thật trước khi phục vụ |
-| Canary | Chuyển một tỷ lệ nhỏ traffic thật sang release mới | Có thể định tuyến theo request/user/tenant và theo dõi metrics |
-| Blue-green | Dựng hai môi trường/release độc lập rồi chuyển traffic từ blue sang green | Cần chuyển đổi nhanh và rollback bằng cách đổi route |
+| Shadow | Sends a copy of requests to the new model, returning only the current model's result to users | You want to observe the new model on live traffic before serving it |
+| Canary | Shifts a small percentage of live traffic to the new release | You can route by request/user/tenant and monitor metrics |
+| Blue-green | Provisions two independent environments/releases, then switches traffic from blue to green | You need fast cutover and route-based rollback |
 
-A/B testing khác canary ở mục tiêu: A/B có thể giữ hai nhóm để đo hiệu quả sản phẩm trong thời gian dài; canary thường tập trung giảm rủi ro kỹ thuật khi triển khai.
+A/B testing differs from canary in intent: A/B may keep two cohorts to measure product impact over time; canary focuses on reducing technical deployment risk.
 
-## 7. Shadow deployment
+## 7. Shadow Deployment
 
-Trong shadow mode, request production được xử lý bởi release hiện tại. Ứng dụng gửi thêm một bản sao đã được kiểm soát tới release mới, lưu kết quả để so sánh nhưng không trả kết quả mới cho người dùng.
+In shadow mode, production requests are served by the current release. The application sends a controlled copy to the new release, stores results for comparison, and never returns the new result to users.
 
 ```mermaid
 flowchart TD
@@ -180,42 +180,42 @@ flowchart TD
     E --> F[Compare with current release]
 ```
 
-Shadow deployment giúp quan sát prompt và dữ liệu thực tế, nhưng có một số rủi ro:
+Shadow deployment lets you observe real prompts and data, but carries several risks:
 
-- Gọi hai model làm tăng chi phí và có thể tăng tải provider.
-- Dữ liệu production được gửi thêm tới provider khác; phải kiểm tra consent, data residency và hợp đồng xử lý dữ liệu.
-- Không để shadow model thực thi tool có side effect.
-- Loại bỏ hoặc che PII/secret trước khi lưu kết quả shadow.
-- Giới hạn sampling, concurrency và thời gian lưu output.
-- Đánh dấu request là shadow trong trace để không tính nhầm vào metrics sản phẩm.
+- Calling two models increases cost and can increase provider load.
+- Production data is additionally sent to another provider; verify consent, data residency, and data processing agreements.
+- Never allow the shadow model to execute tools with side effects.
+- Strip or redact PII/secrets before storing shadow outputs.
+- Bound sampling rates, concurrency, and output retention.
+- Tag requests as shadow in traces so they are not miscounted in product metrics.
 
-Shadow mode không nên phát lại toàn bộ traffic một cách mặc định. Bắt đầu với sample nhỏ, dữ liệu được phép sử dụng và tool callback ở chế độ giả lập/read-only.
+Shadow mode should not replay 100% of traffic by default. Start with a small sample, permitted data, and tool callbacks in simulated/read-only mode.
 
-## 8. Canary rollout
+## 8. Canary Rollout
 
-Canary chuyển một tỷ lệ nhỏ request thật sang release mới. Có thể định tuyến bằng feature flag, gateway hoặc một router trong application service.
+Canary routes a small percentage of live requests to the new release. Routing can be controlled by feature flags, a gateway, or a router in the application service.
 
-Ví dụ lộ trình:
+Example progression:
 
-| Giai đoạn | Tỷ lệ traffic release mới | Điều kiện tiếp tục |
+| Stage | New release traffic share | Progression criteria |
 |---|---:|---|
-| Canary 1 | 1% | Error rate, latency, schema và safety trong ngưỡng |
-| Canary 2 | 5% | Không xuất hiện regression theo tenant/use case |
-| Canary 3 | 20% | Quality và cost vẫn đạt gate |
-| Canary 4 | 50% | p95/p99 và tỷ lệ thành công ổn định |
-| Full rollout | 100% | Đạt đủ thời gian quan sát và số mẫu tối thiểu |
+| Canary 1 | 1% | Error rate, latency, schema, and safety within thresholds |
+| Canary 2 | 5% | No regressions by tenant/use case |
+| Canary 3 | 20% | Quality and cost continue passing gates |
+| Canary 4 | 50% | p95/p99 and success rates stable |
+| Full rollout | 100% | Required observation duration and minimum sample size reached |
 
-Các tỷ lệ là ví dụ, không phải công thức bắt buộc. Giữ mỗi giai đoạn đủ lâu để có mẫu đại diện cho giờ cao điểm, loại câu hỏi và nhóm người dùng quan trọng.
+Percentages are examples, not rigid formulas. Hold each stage long enough to collect representative samples across peak hours, question types, and key user segments.
 
-### 8.1. Định tuyến ổn định
+### 8.1. Stable Routing
 
-Nếu mỗi request của cùng một conversation có thể đi tới model khác nhau, câu trả lời có thể thay đổi giữa các lượt và khó đánh giá. Có thể dùng stable assignment theo user, tenant hoặc conversation ID để một nhóm được giữ cùng release trong suốt phiên.
+If consecutive requests in the same conversation hit different models, answers may shift across turns and become hard to evaluate. Use stable assignment by user, tenant, or conversation ID so a cohort stays on the same release throughout a session.
 
-Không dùng dữ liệu nhạy cảm trực tiếp làm hash key nếu không cần thiết. Có thể dùng ID nội bộ đã chuẩn hóa hoặc HMAC key do server quản lý.
+Do not use sensitive data directly as a hash key unnecessarily. Use a normalized internal ID or a server-managed HMAC key.
 
-### 8.2. Ví dụ router theo release
+### 8.2. Example Release-Based Router
 
-Định nghĩa interface router độc lập với provider:
+Define a provider-independent router interface:
 
 ```java
 public interface AiReleaseRouter {
@@ -223,9 +223,9 @@ public interface AiReleaseRouter {
 }
 ```
 
-`AiRelease` là cấu hình bất biến chứa release ID và các tham chiếu cấu hình. Router có thể dựa trên feature flag hoặc một bảng cấu hình có version. Controller không nên tự chọn model.
+`AiRelease` is an immutable configuration holding the release ID and configuration references. The router may rely on feature flags or a versioned configuration table. Controllers should not pick models themselves.
 
-Pseudocode cho quyết định canary:
+Pseudocode for a canary decision:
 
 ```java
 AiRelease selectRelease(String subjectId) {
@@ -242,16 +242,16 @@ AiRelease selectRelease(String subjectId) {
 }
 ```
 
-Đây là pseudocode; `stableHash`, `featureFlags` và `releaseRegistry` là thành phần ứng dụng cần triển khai. Việc chọn release phải được ghi nhận trong request context để prompt, adapter, metrics và log đều dùng cùng một release.
+This is pseudocode; `stableHash`, `featureFlags`, and `releaseRegistry` are application components you implement. The selected release must be recorded in the request context so prompts, adapters, metrics, and logs all reflect the same release.
 
-## 9. Blue-green deployment
+## 9. Blue-Green Deployment
 
-Blue-green duy trì hai bản triển khai độc lập:
+Blue-green maintains two independent deployments:
 
-- **Blue:** release hiện tại đang phục vụ traffic.
-- **Green:** release mới đã được deploy và kiểm tra sẵn sàng.
+- **Blue:** the current release serving traffic.
+- **Green:** the new release deployed and verified ready.
 
-Sau khi health check và smoke test của green đạt yêu cầu, gateway hoặc service router chuyển traffic sang green. Nếu có lỗi, đổi route về blue.
+Once green passes health checks and smoke tests, the gateway or service router shifts traffic to green. If errors appear, route back to blue.
 
 ```mermaid
 flowchart LR
@@ -261,63 +261,63 @@ flowchart LR
     G --> T[Smoke test and evaluation]
 ```
 
-Blue-green giúp rollback nhanh nếu hai release có thể chạy song song và tương thích với cùng API/data contract. Cần tính chi phí vì hai deployment và có thể hai model provider cùng hoạt động trong thời gian chuyển đổi.
+Blue-green enables fast rollback provided both releases can run concurrently and share API/data contract compatibility. Factor in cost because two deployments—and potentially two model providers—stay active during transition.
 
-Không phải lúc nào cũng cần hai cụm Spring Boot riêng. Có thể triển khai hai cấu hình `ChatClient` hoặc hai provider adapter trong cùng ứng dụng rồi định tuyến ở application layer, miễn là release config được cô lập và không thay đổi global singleton ngoài ý muốn.
+You do not always need two separate Spring Boot clusters. You can run two `ChatClient` configurations or two provider adapters inside the same application and route at the application layer, as long as release configs are isolated and do not inadvertently mutate global singletons.
 
-## 10. Theo dõi release sau khi chuyển traffic
+## 10. Monitoring Releases After Shifting Traffic
 
-Mọi request AI nên được gắn release ID để metrics và trace có thể phân tách giữa model cũ và model mới.
+Every AI request should carry a release ID so metrics and traces separate the old and new models.
 
-Theo dõi tối thiểu:
+Minimum telemetry to track:
 
-- `ai.release.id`, provider và model đã chọn.
+- `ai.release.id`, selected provider, and model.
 - Prompt/schema/toolset version.
-- Error rate theo loại lỗi và provider.
-- Timeout, retry count, fallback count.
-- Latency p50/p95/p99 và time-to-first-token.
-- Input/output token usage và cost/request.
-- Structured output validation failure.
-- Safety/refusal, authorization denial và tool call failure.
-- User feedback, task completion hoặc human review outcome.
+- Error rate by error type and provider.
+- Timeouts, retry counts, and fallback counts.
+- p50/p95/p99 latency and time-to-first-token.
+- Input/output token usage and cost/request.
+- Structured output validation failures.
+- Safety/refusal events, authorization denials, and tool call failures.
+- User feedback, task completion, or human review outcomes.
 
-Spring AI cung cấp Micrometer observations cho model operations và token usage khi provider trả metadata. Có thể gắn release ID bằng observation convention hoặc tracing context của ứng dụng. Không dùng prompt text, user ID hoặc request ID làm metrics tag vì cardinality cao và nguy cơ lộ dữ liệu.
+Spring AI provides Micrometer observations for model operations and token usage when providers return metadata. You can attach the release ID via an observation convention or application tracing context. Never use prompt text, user IDs, or request IDs as metric tags due to high cardinality and data exposure risks.
 
-Nếu provider không trả usage hoặc model metadata, ghi trạng thái thiếu dữ liệu thay vì coi token count bằng zero hoặc suy đoán model revision.
+If a provider omits usage or model metadata, record a missing-data state rather than treating token count as zero or guessing the model revision.
 
-## 11. Đặt rollback trigger trước khi rollout
+## 11. Defining Rollback Triggers Before Rollout
 
-Không đợi tới khi người dùng báo lỗi mới quyết định rollback. Release plan cần định nghĩa ngưỡng tự động dừng và điều kiện rollback:
+Do not wait for user bug reports to decide on a rollback. The release plan must define automatic stop thresholds and rollback conditions:
 
-| Nhóm | Trigger ví dụ | Hành động |
+| Category | Example trigger | Action |
 |---|---|---|
-| Availability | Error/timeout rate vượt ngưỡng trong cửa sổ liên tiếp | Dừng tăng traffic; rollback nếu tiếp diễn |
-| Quality | Correctness/grounding giảm vượt ngưỡng trên evaluation hoặc reviewed sample | Dừng rollout và điều tra |
-| Schema | Tỷ lệ parse/validation lỗi tăng đáng kể | Chuyển về schema/model release trước |
-| Safety | Có rò rỉ dữ liệu hoặc tool action trái phép | Dừng ngay và kích hoạt incident response |
-| Latency | p95/p99 vượt SLA | Giảm traffic hoặc rollback |
-| Cost | Cost/task hoặc token usage vượt ngân sách | Dừng tăng traffic, kiểm tra options/prompt/tool loop |
-| Provider | Model revision/endpoint không còn khả dụng | Chuyển sang release đã xác minh |
+| Availability | Error/timeout rate exceeds threshold over consecutive windows | Halt traffic ramp; roll back if sustained |
+| Quality | Correctness/grounding drops beyond threshold in evals or reviewed samples | Halt rollout and investigate |
+| Schema | Parse/validation failure rate spikes sharply | Revert to previous schema/model release |
+| Safety | Data leakage or unauthorized tool action detected | Stop immediately and trigger incident response |
+| Latency | p95/p99 breaches SLA | Reduce traffic or roll back |
+| Cost | Cost/task or token usage exceeds budget | Halt traffic ramp; inspect options/prompts/tool loops |
+| Provider | Model revision/endpoint becomes unavailable | Switch to a verified release |
 
-Với sự cố an toàn nghiêm trọng, không cần đợi đủ mẫu thống kê. Với biến động nhỏ về latency hoặc chất lượng, cần đủ mẫu và so sánh cùng khung thời gian để tránh rollback vì nhiễu.
+For severe safety incidents, do not wait for statistical sample sizes. For minor latency or quality fluctuations, gather sufficient samples and compare equivalent time windows to avoid rolling back on noise.
 
-## 12. Quy trình rollback
+## 12. Rollback Procedure
 
-Rollback tốt nhất là chuyển traffic về release trước đã được lưu bất biến. Quy trình điển hình:
+The cleanest rollback shifts traffic back to the prior immutable release. Typical procedure:
 
-1. Dừng tăng tỷ lệ canary hoặc tắt feature flag của release mới.
-2. Chuyển router/gateway về release ổn định trước đó.
-3. Xác minh model, prompt, schema, toolset và retrieval version đều quay về đúng manifest cũ.
-4. Kiểm tra health, smoke test, error rate và latency trên traffic sau rollback.
-5. Ghi lại thời điểm, người thực hiện, trigger, release cũ/mới và request sample đã làm sạch.
-6. Giữ log/trace phục vụ điều tra theo retention policy.
-7. Tạo regression test từ lỗi đã xảy ra trước khi phát hành lại.
+1. Stop increasing canary percentage or turn off the new release's feature flag.
+2. Point the router/gateway back to the prior stable release.
+3. Verify model, prompt, schema, toolset, and retrieval versions all return to the old manifest.
+4. Check health, smoke tests, error rates, and latency on post-rollback traffic.
+5. Record the timestamp, operator, trigger, old/new releases, and sanitized request samples.
+6. Retain logs/traces for investigation per retention policy.
+7. Add regression tests from the observed failure before re-releasing.
 
-Không xóa release mới ngay sau rollback. Giữ artifact, manifest và telemetry để phân tích nguyên nhân.
+Do not delete the failed release immediately after rolling back. Keep artifacts, manifests, and telemetry for root-cause analysis.
 
-### 12.1. Rollback bằng release pointer
+### 12.1. Rollback via Release Pointer
 
-Một cách đơn giản là giữ biến cấu hình `active-release` trong feature flag/config registry:
+A simple approach is keeping an `active-release` configuration key in a feature flag/config registry:
 
 ```yaml
 app:
@@ -325,130 +325,130 @@ app:
     active-release: support-assistant-r11
 ```
 
-Khi rollout r12 có vấn đề, cập nhật pointer về r11. Cấu hình release r11 phải còn tồn tại và artifact phải được deploy hoặc có thể nạp lại nhanh.
+When r12 encounters issues, update the pointer back to r11. The r11 configuration must still exist, and its artifact must remain deployed or reload quickly.
 
-Nếu config được cache trong từng replica, cần cơ chế refresh/propagation và metrics để biết mọi instance đã nhận rollback. Đừng giả định đổi một key trong config server có hiệu lực tức thời trên toàn bộ pod.
+If configuration is cached per replica, ensure a refresh/propagation mechanism and metrics confirm every instance picked up the rollback. Never assume changing a key in a config server takes effect instantaneously across every pod.
 
-### 12.2. Rollback không đảo ngược mọi thứ
+### 12.2. Rollback Does Not Undo Everything
 
-Quay lại model/prompt cũ không tự động:
+Reverting to an old model/prompt does not automatically:
 
-- Thu hồi dữ liệu đã gửi tới provider mới.
-- Xóa output đã lưu hoặc đã gửi cho người dùng.
-- Hoàn tác email, giao dịch hoặc tool side effect đã thực thi.
-- Khôi phục model nền nếu provider đã đổi alias `latest`.
-- Chuyển đổi ngược dữ liệu đã migrate sang schema không tương thích.
+- Recall data already sent to the new provider.
+- Delete outputs already saved or delivered to users.
+- Undo emails, transactions, or tool side effects already executed.
+- Restore the underlying model if the provider reassigned a `latest` alias.
+- Reverse-convert data already migrated to an incompatible schema.
 
-Vì vậy, các side effect cần idempotency/audit và quy trình bù trừ riêng. Schema/database migration nên theo mô hình expand-contract: thêm field tương thích trước, triển khai code đọc cả hai dạng, rồi mới xóa field cũ sau khi rollback window kết thúc.
+Therefore, side effects require idempotency/auditing and dedicated compensation procedures. Schema/database migrations should follow the expand-contract pattern: add compatible fields first, deploy code reading both formats, and remove old fields only after the rollback window closes.
 
-## 13. Tương thích schema và toolset giữa các release
+## 13. Schema and Toolset Compatibility Between Releases
 
-Model mới có thể thay đổi tên field, enum, cách gọi tool hoặc nội dung output. Nếu client hoặc database phụ thuộc vào cấu trúc cũ, rollback có thể không đủ để phục hồi.
+A new model may change field names, enums, tool-calling patterns, or output structure. If clients or databases depend on the old structure, rolling back alone may not restore normal operation.
 
-Các nguyên tắc:
+Principles:
 
-- Version schema output độc lập với model ID.
-- Validate output trước khi lưu hoặc trả cho client.
-- Dùng adapter để chuyển schema model về domain contract ổn định.
-- Thêm field optional trước khi yêu cầu field mới.
-- Không đổi nghĩa của field hiện tại trong một release nhỏ.
-- Tool name và arguments cần tương thích hoặc được version hóa.
-- Không cho model mới thực thi tool chưa qua authorization review.
+- Version output schemas independently of model IDs.
+- Validate outputs before persisting or returning them to clients.
+- Use adapters to translate model schemas into stable domain contracts.
+- Add optional fields before making new fields required.
+- Never alter the meaning of an existing field in a minor release.
+- Keep tool names and arguments compatible or versioned.
+- Never let a new model invoke tools that have not passed authorization review.
 
-Ví dụ model mới trả `priority: "urgent"` trong khi domain chỉ nhận `LOW`, `NORMAL`, `HIGH`. Adapter phải ánh xạ hoặc từ chối rõ ràng; không lưu trực tiếp enum chưa được domain cho phép.
+For example, if the new model returns `priority: "urgent"` while the domain accepts only `LOW`, `NORMAL`, `HIGH`, the adapter must explicitly map or reject it; never persist an unapproved domain enum directly.
 
-## 14. Tách rollback khỏi fallback
+## 14. Separating Rollback from Fallback
 
-Hai cơ chế có mục đích khác nhau:
+The two mechanisms serve different purposes:
 
-| Cơ chế | Phạm vi | Mục tiêu |
+| Mechanism | Scope | Goal |
 |---|---|---|
-| Fallback | Một request hoặc một lần gọi | Dùng provider/đường xử lý khác khi provider hiện tại tạm lỗi |
-| Rollback | Một release hoặc nhóm traffic | Quay toàn bộ hoặc một phần traffic về cấu hình đã biết ổn định |
+| Fallback | A single request or invocation | Use another provider/path when the current provider temporarily errors |
+| Rollback | A release or traffic cohort | Revert all or part of traffic to a known-stable configuration |
 
-Fallback không nên che giấu một release có chất lượng kém. Nếu model mới liên tục tạo output sai schema nhưng provider vẫn trả HTTP 200, fallback theo lỗi mạng sẽ không kích hoạt. Đây là trường hợp cần quality gate và rollback release.
+Fallback must not mask a poor-quality release. If a new model consistently generates invalid schemas while the provider still returns HTTP 200, network-error fallback will not trigger. That case requires quality gates and a release rollback.
 
-## 15. Kiểm thử rollback trước khi production cần đến
+## 15. Testing Rollback Before Production Needs It
 
-Rollback phải được diễn tập như một kịch bản triển khai bình thường:
+Rollback must be rehearsed like a routine deployment scenario:
 
-1. Deploy release r11 làm baseline.
-2. Deploy r12 ở chế độ canary hoặc blue-green.
-3. Gửi test traffic tới r12 và xác minh telemetry ghi đúng release ID.
-4. Giả lập một trigger đã định nghĩa, ví dụ schema validation failure tăng.
-5. Chạy thao tác rollback về r11.
-6. Xác minh traffic mới không còn vào r12.
-7. Xác minh prompt/schema/toolset/model metadata khớp r11.
-8. Kiểm tra health, error rate, latency và output contract sau rollback.
-9. Xác minh audit record lưu được lý do và thời điểm rollback.
+1. Deploy release r11 as the baseline.
+2. Deploy r12 in canary or blue-green mode.
+3. Send test traffic to r12 and verify telemetry records the right release ID.
+4. Simulate a defined trigger, such as rising schema validation failures.
+5. Execute the rollback to r11.
+6. Verify new traffic no longer reaches r12.
+7. Verify prompt/schema/toolset/model metadata match r11.
+8. Check health, error rates, latency, and output contracts post-rollback.
+9. Verify audit records capture the rollback reason and timestamp.
 
-Không dùng model thật có side effect trong test rollback. Dùng fake provider, mock server và tool sandbox; nếu cần test provider thật, sử dụng tài khoản/quota test và dữ liệu không nhạy cảm.
+Never use real models with side effects during rollback tests. Use fake providers, mock servers, and tool sandboxes; if testing a real provider is necessary, use test accounts/quotas and non-sensitive data.
 
-### 15.1. Ma trận kiểm thử release
+### 15.1. Release Test Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Manifest thiếu model hoặc prompt version | Release không được activate |
-| Model revision không hỗ trợ capability | Pre-deploy gate thất bại |
-| Schema mới không tương thích | Không chuyển traffic hoặc dùng adapter tương thích |
-| Canary error rate vượt ngưỡng | Dừng rollout và rollback theo policy |
-| Safety incident nghiêm trọng | Tắt release mới ngay, kích hoạt incident response |
-| Feature flag đổi về release cũ | Request mới được route về manifest cũ |
-| Một số replica chưa nhận config mới | Phát hiện qua release ID metric/health |
-| Provider alias đổi model nền | Cảnh báo khả năng tái lập bị ảnh hưởng |
-| Rollback sau khi tool side effect đã chạy | Side effect được audit/compensate riêng |
-| Release cũ thiếu quyền truy cập provider | Rollback gate thất bại; cần chuẩn bị credential trước |
+| Manifest missing model or prompt version | Release cannot be activated |
+| Model revision lacks required capability | Pre-deploy gate fails |
+| New schema is incompatible | Traffic not shifted or compatible adapter used |
+| Canary error rate breaches threshold | Rollout halted and rolled back per policy |
+| Severe safety incident | New release disabled immediately; incident response triggered |
+| Feature flag reverted to old release | New requests route to the old manifest |
+| Some replicas lag behind config update | Detected via per-instance release ID metrics/health |
+| Provider alias changes underlying model | Alert raised that reproducibility is affected |
+| Rollback after tool side effects executed | Side effects audited/compensated separately |
+| Old release lacks provider access permissions | Rollback gate fails; credentials prepared beforehand |
 
-## 16. Ví dụ release checklist
+## 16. Example Release Checklist
 
-Dùng checklist dưới đây trong pull request hoặc change record:
+Use this checklist in pull requests or change records:
 
-- [ ] Release ID mới và manifest bất biến đã được tạo.
-- [ ] Provider, region, model revision và credential đã được xác minh.
-- [ ] Prompt, schema, toolset, retrieval và safety policy có version.
-- [ ] Unit/integration/evaluation suite đã chạy trên release candidate.
-- [ ] Quality, latency, cost và safety gate đã được duyệt.
-- [ ] Shadow/canary/blue-green strategy và tỷ lệ traffic đã được xác định.
-- [ ] Metrics, alert và rollback trigger đã được cấu hình.
-- [ ] Release trước còn khả dụng và đã kiểm tra credential/capability.
-- [ ] Rollback pointer/feature flag đã được thử.
-- [ ] Side effect và schema migration có kế hoạch bù trừ/tương thích.
-- [ ] Người chịu trách nhiệm và cửa sổ quan sát đã được ghi nhận.
+- [ ] New release ID and immutable manifest created.
+- [ ] Provider, region, model revision, and credentials verified.
+- [ ] Prompt, schema, toolset, retrieval, and safety policy versioned.
+- [ ] Unit/integration/evaluation suites passed on the release candidate.
+- [ ] Quality, latency, cost, and safety gates approved.
+- [ ] Shadow/canary/blue-green strategy and traffic splits defined.
+- [ ] Metrics, alerts, and rollback triggers configured.
+- [ ] Prior release remains available with verified credentials/capabilities.
+- [ ] Rollback pointer/feature flag tested.
+- [ ] Side effects and schema migrations have compensation/compatibility plans.
+- [ ] Owner and observation window documented.
 
-## 17. Những lỗi triển khai thường gặp
+## 17. Common Deployment Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ version hóa model ID | Không tái lập được prompt/options/schema cũ | Version hóa toàn bộ release manifest |
-| Dùng alias `latest` mà không ghi metadata | Provider đổi model nền mà ứng dụng không nhận biết | Pin revision hoặc ghi rõ giới hạn alias |
-| Chuyển 100% traffic ngay | Regression ảnh hưởng toàn bộ người dùng | Shadow/canary hoặc blue-green |
-| Shadow model được phép gọi tool thật | Tạo side effect hai lần | Shadow chỉ chạy read-only hoặc fake tools |
-| Chỉ đo latency và HTTP error | Không thấy chất lượng output giảm | Thêm evaluation, schema, safety và cost gate |
-| Rollback chỉ model nhưng giữ prompt/schema mới | Cấu hình không tương thích | Rollback cả manifest release |
-| Đổi config nhưng không kiểm tra replica | Một phần traffic vẫn chạy release lỗi | Theo dõi active release trên từng instance |
-| Rollback sau khi data contract đã đổi phá vỡ dữ liệu | App cũ không đọc được record mới | Expand-contract và backward compatibility |
-| Dùng fallback thay cho rollback | Model lỗi chất lượng vẫn tiếp tục phục vụ | Dùng quality gate và release rollback |
+| Versioning only the model ID | Cannot reproduce old prompts/options/schemas | Version the complete release manifest |
+| Using `latest` alias without logging metadata | Provider swaps underlying model unnoticed | Pin revisions or document alias limitations |
+| Shifting 100% traffic immediately | Regressions impact all users | Use shadow/canary or blue-green |
+| Allowing shadow models to call real tools | Executes side effects twice | Run shadow with read-only or fake tools only |
+| Measuring only latency and HTTP errors | Misses silent output quality degradation | Add evaluation, schema, safety, and cost gates |
+| Rolling back only the model while keeping new prompt/schema | Incompatible configuration | Roll back the entire release manifest |
+| Updating config without checking replicas | Part of traffic stays on the broken release | Track active release per instance |
+| Rolling back after breaking data contract changes | Old app fails to read new records | Expand-contract and backward compatibility |
+| Using fallback instead of rollback | Low-quality model keeps serving | Enforce quality gates and release rollbacks |
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-1. Vì sao một AI release cần version hóa prompt, options, schema và toolset cùng model?
-2. Khi nào nên pin model revision thay vì dùng alias `latest`?
-3. Shadow deployment khác canary rollout như thế nào?
-4. Vì sao shadow traffic cần tắt tool có side effect?
-5. Những metrics nào nên được theo dõi riêng theo release ID?
-6. Làm thế nào đặt quality gate khi output model không tất định?
-7. Blue-green deployment hỗ trợ rollback nhanh ra sao?
-8. Vì sao cần stable assignment theo user/conversation khi canary?
-9. Những tình huống nào cần rollback ngay mà không đợi đủ mẫu thống kê?
-10. Vì sao rollback model không tự đảo ngược side effect hoặc database migration?
-11. Fallback khác rollback ở phạm vi và mục đích như thế nào?
-12. Làm thế nào diễn tập rollback trước khi production gặp sự cố?
+1. Why must an AI release version prompts, options, schemas, and toolsets alongside the model?
+2. When should you pin a model revision instead of using a `latest` alias?
+3. How does shadow deployment differ from canary rollout?
+4. Why must shadow traffic disable tools with side effects?
+5. Which metrics should be tracked separately per release ID?
+6. How do you define quality gates when model outputs are non-deterministic?
+7. How does blue-green deployment enable rapid rollback?
+8. Why is stable assignment by user/conversation needed during canaries?
+9. Which situations require immediate rollback without waiting for statistical sample sizes?
+10. Why does rolling back a model not automatically undo side effects or database migrations?
+11. How does fallback differ from rollback in scope and purpose?
+12. How do you rehearse a rollback before a production incident happens?
 
-## Kết luận
+## Conclusion
 
-Triển khai thay đổi model an toàn cần quản lý toàn bộ cấu hình AI như một release bất biến: provider, model revision, options, prompt, schema, toolset, retrieval và safety policy. Kiểm thử và đánh giá trên cùng dataset trước khi phát hành; dùng shadow để quan sát, canary để tăng traffic từng bước hoặc blue-green để chuyển route nhanh. Gắn release ID vào telemetry, đặt quality/safety/latency/cost gate và chuẩn bị rollback trước khi rollout. Khi cần quay lui, chuyển cả manifest về release đã biết ổn định, xác minh mọi replica đã nhận cấu hình và xử lý riêng các side effect hoặc migration không thể tự đảo ngược.
+Rolling out model changes safely requires managing the entire AI configuration as an immutable release: provider, model revision, options, prompt, schema, toolset, retrieval, and safety policy. Test and evaluate on the same dataset prior to release; use shadow to observe, canary to step up traffic, or blue-green to switch routes rapidly. Attach release IDs to telemetry, establish quality/safety/latency/cost gates, and prepare rollback before rolling out. When reverting, shift the entire manifest back to a known-stable release, verify every replica received the configuration, and handle irreversible side effects or migrations separately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.x – Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)
 - [Spring AI 2.1.x – ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)

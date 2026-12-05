@@ -1,35 +1,35 @@
-# Thiết kế API đủ nhỏ để boundary có ý nghĩa
+# Designing an API Small Enough for a Meaningful Boundary
 
-Một application module chỉ có boundary rõ ràng khi module khác biết **đủ những gì cần dùng** và không phải dựa vào chi tiết triển khai bên trong. Vì vậy, API công khai cần đủ để hoàn thành các use case của bên gọi, nhưng không nên phơi bày repository, entity, service nội bộ hoặc những thao tác mà bên ngoài không có lý do nghiệp vụ để sử dụng.
+An application module only has a clear boundary when other modules know **just enough of what they need to use** without relying on internal implementation details. Therefore, the public API should be sufficient to complete callers' use cases, while not exposing repositories, entities, internal services, or operations that external callers have no business reason to invoke.
 
-Trong Spring Modulith, package arrangement giúp thể hiện ranh giới này: type nằm trực tiếp trong base package của module thuộc API mặc định; các sub-package được xem là nội bộ, trừ khi được công khai có chủ đích bằng `@NamedInterface`. Thiết kế API nhỏ và có tính gắn kết làm cho quy ước package trở thành một boundary có ý nghĩa, thay vì chỉ là cách sắp xếp thư mục.
+In Spring Modulith, package layout helps express this boundary: types located directly in the module's base package belong to the default API; subpackages are treated as internal unless deliberately exposed with `@NamedInterface`. Designing a small, cohesive API makes package conventions a meaningful boundary rather than merely a way to organize folders.
 
-## 1. API nhỏ nghĩa là gì?
+## 1. What Does a Small API Mean?
 
-API nhỏ không có nghĩa là một interface chỉ được phép có một method hoặc một module chỉ được công khai một class. API nhỏ là API chỉ chứa những hợp đồng mà consumer thực sự cần để thực hiện trách nhiệm của mình.
+A small API does not mean an interface is only allowed to have one method or a module may only expose one class. A small API is an API that contains only the contracts consumers genuinely need in order to fulfill their own responsibilities.
 
-Một API tốt thường có các đặc điểm:
+A well-designed API typically has these characteristics:
 
-- **Theo use case:** method diễn đạt hành động hoặc truy vấn có ý nghĩa nghiệp vụ.
-- **Có tính gắn kết:** các method và kiểu dữ liệu trong cùng hợp đồng phục vụ một năng lực rõ ràng.
-- **Ít rò rỉ triển khai:** consumer không cần biết module lưu dữ liệu, truy vấn database hay tích hợp framework ra sao.
-- **Ổn định:** thay đổi nội bộ của module ít làm ảnh hưởng đến consumer.
-- **Có chủ sở hữu:** module công khai API chịu trách nhiệm về ý nghĩa, hành vi và khả năng tương thích của hợp đồng đó.
+- **Use-case driven:** methods express actions or queries with business meaning.
+- **Cohesive:** methods and data types in the same contract serve a single clear capability.
+- **Low implementation leakage:** consumers do not need to know how the module stores data, queries the database, or integrates frameworks.
+- **Stable:** internal changes inside the module rarely affect consumers.
+- **Clear ownership:** the module exposing the API is responsible for the semantics, behavior, and compatibility of that contract.
 
-Hãy đánh giá API bằng câu hỏi: nếu thay implementation bên trong module, consumer có còn hoạt động mà không cần sửa code không? Nếu câu trả lời thường xuyên là không, boundary đang để lộ quá nhiều chi tiết.
+Evaluate an API with this question: if the internal implementation of the module is replaced, can consumers still function without modifying their code? If the answer is frequently no, the boundary is leaking too many details.
 
-## 2. Bắt đầu từ nhu cầu của consumer
+## 2. Starting from Consumer Needs
 
-Giả sử hệ thống bán hàng có module `catalog` và module `orders`. Khi tạo đơn hàng, `orders` cần biết sản phẩm có tồn tại và có được phép bán hay không. Nó không cần truy vấn bảng sản phẩm, đọc entity JPA hoặc tự áp dụng quy tắc nội bộ của catalog.
+Suppose an e-commerce system has a `catalog` module and an `orders` module. When placing an order, `orders` needs to know whether a product exists and is eligible for sale. It does not need to query the product table, read JPA entities, or apply catalog's internal rules itself.
 
-Một cấu trúc package có thể như sau:
+A package structure might look like this:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── catalog
-│   ├── ProductCatalog.java          # API công khai
-│   ├── ProductSummary.java          # Dữ liệu công khai
+│   ├── ProductCatalog.java          # Public API
+│   ├── ProductSummary.java          # Public data
 │   └── internal
 │       ├── DefaultProductCatalog.java
 │       ├── ProductEntity.java
@@ -39,7 +39,7 @@ com.example.shop
         └── OrderService.java
 ```
 
-Consumer chỉ cần một hợp đồng mô tả khả năng tra cứu sản phẩm:
+The consumer only needs a contract describing product lookup capability:
 
 ```java
 package com.example.shop.catalog;
@@ -53,7 +53,7 @@ public interface ProductCatalog {
 }
 ```
 
-Kiểu dữ liệu trả về cũng thuộc hợp đồng công khai:
+The returned data type also belongs to the public contract:
 
 ```java
 package com.example.shop.catalog;
@@ -68,14 +68,14 @@ public record ProductSummary(
 }
 ```
 
-`orders` nhận đủ thông tin cần thiết để tạo dòng đơn hàng. Nó không nhận `ProductEntity`, `ProductRepository` hoặc một object persistence chứa cả những trường nội bộ không liên quan.
+`orders` receives enough information to build an order line. It does not receive `ProductEntity`, `ProductRepository`, or a persistence object containing unrelated internal fields.
 
-## 3. Tránh API kiểu “mở toàn bộ module”
+## 3. Avoiding "Open the Whole Module" APIs
 
-Một API quá rộng thường bắt đầu bằng việc đưa service tổng quát hoặc lớp persistence ra package gốc:
+An overly broad API often starts by placing a catch-all service or persistence layer in the root package:
 
 ```java
-// Ví dụ thiết kế không nên công khai
+// Example design that should not be exposed
 public interface CatalogService {
 
     ProductEntity findEntity(UUID id);
@@ -90,15 +90,15 @@ public interface CatalogService {
 }
 ```
 
-Consumer có thể bắt đầu phụ thuộc vào entity, repository và thao tác quản trị mà nó không sở hữu. Sau đó, catalog khó thay đổi cách lưu trữ hoặc quy tắc nghiệp vụ vì nhiều module đã dựa vào những chi tiết này.
+Consumers can start depending on entities, repositories, and administrative operations they do not own. Later, `catalog` struggles to change its storage mechanism or business rules because multiple modules already rely on those details.
 
-Thay vào đó, hãy công khai các hành vi theo nhu cầu thực tế. Ví dụ, `orders` cần tra cứu sản phẩm để xác nhận đơn hàng, nên `ProductCatalog` chỉ cần cung cấp truy vấn phù hợp. Nếu một consumer khác cần kiểm tra khả năng bán, có thể thêm một capability có tên và hợp đồng rõ ràng, hoặc mở rộng hợp đồng hiện tại nếu hai thao tác thực sự thuộc cùng một trách nhiệm.
+Instead, expose behaviors driven by real needs. For instance, `orders` needs to look up products to confirm orders, so `ProductCatalog` only needs to provide the appropriate query. If another consumer needs to check sellability, you can add a clearly named capability and contract, or extend the existing contract if both operations genuinely belong to the same responsibility.
 
-Không nên tách mỗi method thành một interface chỉ để làm API trông nhỏ. Một API tốt cần cân bằng giữa kích thước và tính gắn kết: các thao tác cùng phục vụ một năng lực có thể nằm trong cùng hợp đồng; các năng lực có vòng đời hoặc consumer khác nhau nên được xem xét tách riêng.
+Do not split every single method into its own interface just to make the API look small. A good API balances size and cohesion: operations serving the same capability can live in the same contract; capabilities with different lifecycles or consumers should be considered for separation.
 
-## 4. Giữ implementation trong sub-package
+## 4. Keeping Implementations in Subpackages
 
-Phần triển khai API nên nằm trong sub-package nội bộ:
+The API implementation should reside in an internal subpackage:
 
 ```java
 package com.example.shop.catalog.internal;
@@ -130,7 +130,7 @@ class DefaultProductCatalog implements ProductCatalog {
 }
 ```
 
-Repository và entity cũng thuộc phần nội bộ:
+The repository and entity also belong to the internal part:
 
 ```java
 package com.example.shop.catalog.internal;
@@ -142,9 +142,9 @@ interface ProductRepository extends JpaRepository<ProductEntity, UUID> {
 }
 ```
 
-Lớp `DefaultProductCatalog` có thể là Spring bean nhờ `@Service`, nhưng vẫn là implementation nội bộ về mặt kiến trúc. Việc Spring quản lý một bean không làm cho class đó trở thành API công khai của application module.
+`DefaultProductCatalog` can be a Spring bean via `@Service`, while remaining an internal implementation architecturally. The fact that Spring manages a bean does not make that class a public API of the application module.
 
-Consumer chỉ tham chiếu hợp đồng:
+The consumer references only the contract:
 
 ```java
 package com.example.shop.orders.internal;
@@ -166,37 +166,37 @@ class OrderService {
     void validateProduct(UUID productId) {
         var product = productCatalog.findById(productId)
                 .orElseThrow(() ->
-                        new IllegalArgumentException("Không tìm thấy sản phẩm"));
+                        new IllegalArgumentException("Product not found"));
 
-        // Dùng dữ liệu công khai để tiếp tục xử lý đơn hàng.
+        // Use public data to continue processing the order.
     }
 }
 ```
 
-Nhờ dependency injection, Spring cung cấp implementation tương ứng. Module `orders` không cần biết `catalog` đang dùng JPA, JDBC hay một nguồn dữ liệu khác.
+Through dependency injection, Spring supplies the corresponding implementation. The `orders` module does not need to know whether `catalog` uses JPA, JDBC, or another data source.
 
-## 5. Công khai vừa đủ kiểu dữ liệu
+## 5. Exposing Just Enough Data Types
 
-Một API không chỉ gồm interface hoặc class service. Mọi type xuất hiện trong chữ ký method đều trở thành một phần của hợp đồng mà consumer cần hiểu.
+An API consists of more than interfaces or service classes. Every type appearing in method signatures becomes part of the contract that consumers must understand.
 
-Ví dụ, nếu API trả về `ProductEntity`, consumer có thể bị ràng buộc vào:
+For example, if an API returns `ProductEntity`, consumers can become tied to:
 
-- Tên và cấu trúc bảng hoặc quan hệ persistence.
-- Annotation JPA và quy tắc lazy loading.
-- Các trường nội bộ chỉ phục vụ catalog.
-- Cách module quản lý trạng thái và cập nhật entity.
+- Table names and structures or persistence relationships.
+- JPA annotations and lazy-loading rules.
+- Internal fields serving only `catalog`.
+- How the module manages entity state and updates.
 
-Thay bằng DTO hoặc value type được thiết kế cho use case bên ngoài. DTO nên chỉ chứa dữ liệu consumer cần; không sao chép toàn bộ entity một cách máy móc.
+Replace it with a DTO or value type designed for external use cases. A DTO should contain only the data consumers need; do not mechanically copy the entire entity.
 
-Tương tự, tránh để chữ ký API phụ thuộc trực tiếp vào kiểu framework nếu consumer không cần biết framework đó. Ví dụ, một module thường nên trả về `Optional<ProductSummary>` hoặc một kiểu kết quả nghiệp vụ thay vì trả về `Page<Entity>`, `JpaRepository` hay một kiểu response gắn chặt với tầng web.
+Similarly, avoid making API signatures directly depend on framework types when consumers do not need to know about that framework. For instance, a module should generally return `Optional<ProductSummary>` or a business result type rather than returning `Page<Entity>`, `JpaRepository`, or a response type tightly coupled to the web layer.
 
-Đối với lỗi, hãy chọn hợp đồng rõ ràng: exception nghiệp vụ có ý nghĩa, kiểu kết quả biểu đạt trường hợp không thành công, hoặc một cách xử lý nhất quán của ứng dụng. Đừng để consumer phải diễn giải exception persistence như `DataIntegrityViolationException` để quyết định nghiệp vụ.
+For errors, choose a clear contract: meaningful business exceptions, a result type expressing failure cases, or a consistent application-wide handling convention. Do not force consumers to interpret persistence exceptions like `DataIntegrityViolationException` to make business decisions.
 
-## 6. Dùng base package hoặc named interface có chủ đích
+## 6. Using the Base Package or Named Interfaces Deliberately
 
-Theo quy ước mặc định của Spring Modulith, các type trực tiếp trong base package là API mặc định (unnamed interface). Các sub-package là nội bộ. Vì vậy, API nhỏ có thể được đặt trực tiếp trong base package khi module chỉ có một nhóm hợp đồng đơn giản.
+Under Spring Modulith's default convention, types directly in the base package form the default API (unnamed interface). Subpackages are internal. Thus, a small API can be placed directly in the base package when a module has only one simple contract group.
 
-Nếu module có nhiều nhóm API riêng biệt, hãy dùng named interface để công khai có chọn lọc:
+If a module has multiple distinct API groups, use named interfaces for selective exposure:
 
 ```text
 com.example.shop.catalog
@@ -215,21 +215,21 @@ com.example.shop.catalog
     └── DefaultProductCatalog.java
 ```
 
-Khai báo nhóm API truy vấn:
+Declare the query API group:
 
 ```java
 @org.springframework.modulith.NamedInterface("query")
 package com.example.shop.catalog.query;
 ```
 
-Khai báo nhóm API quản trị:
+Declare the administration API group:
 
 ```java
 @org.springframework.modulith.NamedInterface("administration")
 package com.example.shop.catalog.administration;
 ```
 
-Consumer có thể chỉ được phép phụ thuộc vào nhóm truy vấn:
+A consumer can be permitted to depend only on the query group:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -238,32 +238,32 @@ Consumer có thể chỉ được phép phụ thuộc vào nhóm truy vấn:
 package com.example.shop.orders;
 ```
 
-Điều này thể hiện rõ `orders` chỉ cần hợp đồng tra cứu. Module đó không được phép dùng API quản trị nếu không có lý do và quyền phụ thuộc tương ứng.
+This makes it explicit that `orders` only needs the lookup contract. That module is not allowed to use the administration API without a corresponding reason and dependency permission.
 
-Không cần tạo named interface cho mọi package. Chỉ công khai nhóm API khi có ranh giới consumer hoặc trách nhiệm khác biệt đủ rõ. Những package như `internal`, `persistence`, `adapter` nên tiếp tục được giữ kín.
+You do not need to create a named interface for every package. Only expose an API group when there is a sufficiently clear distinction in consumer boundaries or responsibilities. Packages such as `internal`, `persistence`, and `adapter` should continue to stay private.
 
-## 7. Boundary tốt làm giảm ảnh hưởng của thay đổi
+## 7. Good Boundaries Reduce the Impact of Changes
 
-Hãy xem một số thay đổi có thể xảy ra bên trong `catalog`:
+Consider several changes that can occur inside `catalog`:
 
-| Thay đổi nội bộ | Consumer có cần thay đổi không? |
+| Internal change | Do consumers need to change? |
 |---|---|
-| Chuyển từ JPA sang JDBC | Không, nếu API và ý nghĩa dữ liệu giữ nguyên |
-| Đổi tên `ProductEntity` | Không, nếu entity không xuất hiện trong API |
-| Thay repository bằng client gọi dịch vụ khác | Không, nếu hợp đồng công khai được duy trì |
-| Thay cấu trúc package `internal` | Không, nếu consumer không import sub-package nội bộ |
-| Đổi tên hoặc xóa method công khai | Có thể có, vì đây là thay đổi hợp đồng |
-| Xóa field khỏi `ProductSummary` đang được consumer sử dụng | Có thể có, vì DTO là một phần API |
+| Switching from JPA to JDBC | No, if the API and data semantics remain unchanged |
+| Renaming `ProductEntity` | No, if the entity does not appear in the API |
+| Replacing the repository with a client calling another service | No, if the public contract is maintained |
+| Changing the `internal` package structure | No, if consumers do not import internal subpackages |
+| Renaming or removing a public method | Likely yes, because that is a contract change |
+| Removing a field from `ProductSummary` currently used by consumers | Likely yes, because the DTO is part of the API |
 
-API nhỏ không làm cho mọi thay đổi trở nên miễn phí. Nó giúp giới hạn số thay đổi có thể lan sang consumer và làm rõ những gì module sở hữu cam kết duy trì.
+A small API does not make every change free. It limits how many changes can propagate to consumers and clarifies what the owning module commits to maintaining.
 
-Khi cần thay đổi hợp đồng, hãy cân nhắc khả năng tương thích: thêm method hoặc field có tương thích với consumer hiện tại không, giá trị mới có cần mặc định không, và có cần một giai đoạn chuyển đổi trước khi xóa API cũ không. Với một modular monolith, không nhất thiết phải áp dụng versioning HTTP cho mọi Java API nội bộ, nhưng vẫn cần quản lý thay đổi hợp đồng giữa các module.
+When a contract must change, consider compatibility: is adding a method or field compatible with existing consumers, does a new value need a default, and is a transition phase needed before removing the old API? In a modular monolith, you do not necessarily need HTTP-style versioning for every internal Java API, yet cross-module contract changes still need to be managed.
 
-## 8. Kiểm tra boundary bằng Spring Modulith
+## 8. Verifying Boundaries with Spring Modulith
 
-Trong Java, một class `public` ở sub-package vẫn có thể được import về mặt ngôn ngữ. Vì vậy, visibility của Java không đủ để bảo vệ ranh giới module. Spring Modulith có thể kiểm tra việc module khác truy cập sub-package nội bộ.
+In Java, a `public` class in a subpackage can still be imported at the language level. Therefore, Java visibility alone is not enough to protect module boundaries. Spring Modulith can verify when another module accesses an internal subpackage.
 
-Tạo bài kiểm tra kiến trúc:
+Create an architecture test:
 
 ```java
 package com.example.shop;
@@ -280,9 +280,9 @@ class ModularityTests {
 }
 ```
 
-Nếu `orders` import `com.example.shop.catalog.internal.ProductRepository`, verification có thể báo lỗi vì `orders` đang truy cập package nội bộ của `catalog`. Nếu `orders` chỉ dùng `ProductCatalog` ở base package hoặc named interface đã được cho phép, dependency phù hợp với boundary đã mô hình hóa.
+If `orders` imports `com.example.shop.catalog.internal.ProductRepository`, verification can report an error because `orders` is accessing an internal package of `catalog`. If `orders` only uses `ProductCatalog` in the base package or a permitted named interface, the dependency aligns with the modeled boundary.
 
-Có thể bổ sung test để xác nhận API công khai có chứa type mong đợi:
+You can add a test to confirm the public API contains the expected type:
 
 ```java
 package com.example.shop;
@@ -313,34 +313,34 @@ class CatalogApiTests {
 }
 ```
 
-Test thứ hai kiểm tra type cụ thể thuộc named interface mong đợi. Nó hữu ích khi API package là một phần quan trọng của hợp đồng và nhóm muốn phát hiện việc di chuyển hoặc bỏ annotation ngoài ý muốn.
+The second test checks that a specific type belongs to the expected named interface. It is useful when the API package is a critical part of the contract and the team wants to detect accidental moves or removed annotations.
 
-## 9. Checklist thiết kế API đủ nhỏ
+## 9. Checklist for Designing a Small Enough API
 
-Trước khi công khai một type, hãy kiểm tra:
+Before exposing a type, check:
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is "no" |
 |---|---|
-| Có consumer ngoài module thực sự cần type này không? | Giữ type ở sub-package nội bộ |
-| Type biểu đạt khái niệm hoặc use case ổn định không? | Thiết kế lại hợp đồng theo nhu cầu nghiệp vụ |
-| Consumer có thể dùng type mà không biết persistence/framework nội bộ không? | Thay entity hoặc framework type bằng DTO/value type phù hợp |
-| Các method trong cùng API có cùng trách nhiệm không? | Tách nhóm capability nếu chúng phục vụ mục tiêu khác nhau |
-| Có thể thay implementation mà không sửa consumer không? | Giảm rò rỉ implementation khỏi chữ ký API |
-| Dependency được giới hạn vào đúng named interface cần thiết không? | Thu hẹp `allowedDependencies` |
+| Does a consumer outside the module genuinely need this type? | Keep the type in an internal subpackage |
+| Does the type express a stable concept or use case? | Redesign the contract around business needs |
+| Can consumers use the type without knowing internal persistence/frameworks? | Replace the entity or framework type with a suitable DTO/value type |
+| Do methods in the same API share the same responsibility? | Split capability groups if they serve different goals |
+| Can the implementation be replaced without changing consumers? | Reduce implementation leakage from API signatures |
+| Are dependencies restricted to the exact named interfaces needed? | Narrow `allowedDependencies` |
 
-Không phải mọi module đều cần named interface. Một module nhỏ có thể chỉ có một vài type ở base package. Một module lớn hơn có thể công khai nhiều nhóm API riêng. Điều quyết định là consumer chỉ nhìn thấy hợp đồng cần thiết và các nhóm API có ý nghĩa rõ ràng.
+Not every module needs named interfaces. A small module may only have a few types in its base package. A larger module may expose several distinct API groups. What matters is that consumers see only the contracts they need and that API groups have clear meaning.
 
-## 10. Quy trình thực hành
+## 10. Practical Workflow
 
-Khi thiết kế API cho một application module:
+When designing an API for an application module:
 
-1. Liệt kê các consumer và use case mà họ cần thực hiện.
-2. Xác định những hành vi và dữ liệu tối thiểu để hoàn thành các use case đó.
-3. Thiết kế interface, DTO hoặc value type diễn đạt hợp đồng nghiệp vụ.
-4. Đặt API ở base package hoặc named interface; giữ implementation trong sub-package.
-5. Cập nhật consumer để chỉ phụ thuộc vào API công khai.
-6. Dùng `allowedDependencies` để giới hạn module và named interface mà consumer được phép dùng.
-7. Chạy `ApplicationModules.verify()` và các test hợp đồng cần thiết.
-8. Khi thay đổi API, đánh giá tác động tới consumer và có kế hoạch chuyển đổi phù hợp.
+1. List the consumers and the use cases they need to accomplish.
+2. Identify the minimal behaviors and data needed to fulfill those use cases.
+3. Design interfaces, DTOs, or value types that express the business contract.
+4. Place the API in the base package or a named interface; keep implementations in subpackages.
+5. Update consumers to depend only on the exposed API.
+6. Use `allowedDependencies` to restrict which modules and named interfaces consumers may use.
+7. Run `ApplicationModules.verify()` and necessary contract tests.
+8. When changing an API, assess consumer impact and plan an appropriate migration.
 
-Boundary có ý nghĩa khi API đủ nhỏ để module sở hữu có thể thay đổi implementation độc lập, đồng thời đủ đầy đủ để consumer hoàn thành công việc của mình. Spring Modulith giúp biến boundary đó thành quy tắc có thể kiểm tra; chất lượng của boundary vẫn đến từ việc chọn đúng hợp đồng và quyền sở hữu nghiệp vụ.
+A boundary is meaningful when the API is small enough that the owning module can evolve its implementation independently, yet complete enough for consumers to get their work done. Spring Modulith helps turn that boundary into a verifiable rule; the quality of the boundary still comes from choosing the right contracts and business ownership.

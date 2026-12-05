@@ -1,46 +1,46 @@
-# Cấu hình AbstractReactiveNeo4jConfig và @EnableReactiveNeo4jRepositories
+# Configuring AbstractReactiveNeo4jConfig and @EnableReactiveNeo4jRepositories
 
-Spring Data Neo4j (SDN) cung cấp hai mô hình truy cập dữ liệu: imperative và reactive. Ở mô hình reactive, repository trả về `Mono<T>` hoặc `Flux<T>`, client và template cũng phát hành Reactor publisher, còn transaction được quản lý bởi `ReactiveNeo4jTransactionManager`. Để các thành phần này hoạt động cùng nhau, ứng dụng cần cấu hình đúng Neo4j Driver, mapping context, reactive client, reactive template và cơ chế quét repository.
+Spring Data Neo4j (SDN) provides two data access models: imperative and reactive. In the reactive model, repositories return `Mono<T>` or `Flux<T>`, the client and template also emit Reactor publishers, and transactions are managed by `ReactiveNeo4jTransactionManager`. For these components to work together, the application must properly configure the Neo4j Driver, mapping context, reactive client, reactive template, and repository scanning mechanism.
 
-Khi không dùng Spring Boot, lớp `AbstractReactiveNeo4jConfig` gom phần lớn cấu hình nền tảng vào một Java configuration class. Annotation `@EnableReactiveNeo4jRepositories` kích hoạt việc phát hiện và tạo reactive repository. Hai thành phần có vai trò khác nhau: lớp cấu hình cung cấp hạ tầng truy cập Neo4j; annotation xác định nơi tìm repository và những bean hạ tầng mà repository sẽ sử dụng.
+When not using Spring Boot, the `AbstractReactiveNeo4jConfig` class consolidates most of the foundational setup into a single Java configuration class. The `@EnableReactiveNeo4jRepositories` annotation activates detection and creation of reactive repositories. The two components serve distinct roles: the configuration class provides the Neo4j access infrastructure, while the annotation specifies where to find repositories and which infrastructure beans those repositories will use.
 
-## 1. Các thành phần trong cấu hình reactive
+## 1. Components in a Reactive Configuration
 
-Một cấu hình SDN reactive thường gồm các thành phần sau:
+An SDN reactive configuration typically includes the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Driver` | Kết nối tới Neo4j qua Bolt; là đầu vào cho client và transaction manager |
-| `ReactiveNeo4jClient` | Thực thi Cypher theo reactive API và tham gia reactive transaction của Spring |
-| `Neo4jMappingContext` | Quản lý metadata của entity, node, relationship và mapping property |
-| `Neo4jConversions` | Cung cấp các quy tắc chuyển đổi giữa kiểu Java và kiểu Neo4j |
-| `ReactiveNeo4jTemplate` | API reactive mức thấp hơn repository để đọc, ghi và ánh xạ entity |
-| `ReactiveNeo4jTransactionManager` | Kết nối transaction context của Spring với transaction của Neo4j Driver |
-| `@EnableReactiveNeo4jRepositories` | Quét package và tạo proxy cho các reactive repository interface |
+| `Driver` | Connects to Neo4j over Bolt; serves as input for the client and transaction manager |
+| `ReactiveNeo4jClient` | Executes Cypher using the reactive API and participates in Spring reactive transactions |
+| `Neo4jMappingContext` | Manages metadata for entities, nodes, relationships, and mapped properties |
+| `Neo4jConversions` | Provides conversion rules between Java types and Neo4j types |
+| `ReactiveNeo4jTemplate` | Lower-level reactive API than repositories for reading, writing, and mapping entities |
+| `ReactiveNeo4jTransactionManager` | Bridges Spring's transaction context with Neo4j Driver transactions |
+| `@EnableReactiveNeo4jRepositories` | Scans packages and creates proxies for reactive repository interfaces |
 
-`AbstractReactiveNeo4jConfig` cung cấp các bean hạ tầng chính. Lớp con phải cung cấp `Driver` bằng cách override `driver()`. Các bean `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate`, `Neo4jMappingContext` và reactive transaction manager được xây dựng dựa trên Driver và các cấu hình liên quan.
+`AbstractReactiveNeo4jConfig` supplies the core infrastructure beans. Subclasses must provide the `Driver` by overriding `driver()`. The `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate`, `Neo4jMappingContext`, and reactive transaction manager beans are built on top of the Driver and related settings.
 
-Không có kiểu `ReactiveDriver` riêng cần tạo cho SDN. Cấu hình vẫn trả về `org.neo4j.driver.Driver`; reactive client sử dụng API reactive của Neo4j Java Driver ở phía dưới.
+There is no separate `ReactiveDriver` type to create for SDN. The configuration still returns `org.neo4j.driver.Driver`; the reactive client uses the Neo4j Java Driver's reactive API underneath.
 
-## 2. Khi nào dùng AbstractReactiveNeo4jConfig?
+## 2. When to Use AbstractReactiveNeo4jConfig?
 
-`AbstractReactiveNeo4jConfig` là lớp cấu hình Java dành cho ứng dụng Spring sử dụng SDN reactive, đặc biệt khi không dùng Spring Boot auto-configuration. API này có từ Spring Data Neo4j 6.0 và giúp tránh phải tự tạo, kết nối thủ công từng bean của SDN.
+`AbstractReactiveNeo4jConfig` is a Java configuration class for Spring applications using reactive SDN, especially when not using Spring Boot auto-configuration. This API has been available since Spring Data Neo4j 6.0 and avoids manually creating and wiring every SDN bean.
 
-Lớp cấu hình cung cấp các điểm mở rộng quan trọng:
+The configuration class exposes key extension points:
 
-- `driver()`: bắt buộc override để trả về Neo4j Java Driver.
-- `getMappingBasePackages()`: chọn package chứa entity được ánh xạ; mặc định là package của lớp cấu hình cụ thể.
-- `reactiveDatabaseSelectionProvider()`: chọn database; mặc định dùng database mặc định của Neo4j.
-- `neo4jConversions()`: có thể override nếu ứng dụng cần custom conversion.
-- `cypherDslConfiguration()`: có thể override khi cần cấu hình Cypher DSL.
+- `driver()`: required override returning the Neo4j Java Driver.
+- `getMappingBasePackages()`: selects packages containing mapped entities; defaults to the package of the concrete configuration class.
+- `reactiveDatabaseSelectionProvider()`: selects the database; defaults to Neo4j's default database.
+- `neo4jConversions()`: can be overridden if the application needs custom conversions.
+- `cypherDslConfiguration()`: can be overridden when Cypher DSL configuration is needed.
 
-Các bean như `reactiveNeo4jClient`, `reactiveNeo4jTemplate`, `neo4jMappingContext` và `reactiveTransactionManager` đã được cung cấp. Không cần tự khai báo lại nếu chỉ dùng cấu hình mặc định.
+Beans such as `reactiveNeo4jClient`, `reactiveNeo4jTemplate`, `neo4jMappingContext`, and `reactiveTransactionManager` are already provided. You do not need to redeclare them when using default settings.
 
-## 3. Cấu hình reactive tối thiểu không dùng Spring Boot
+## 3. Minimal Reactive Configuration Without Spring Boot
 
-Giả sử entity nằm trong package `com.example.catalog.domain`, repository nằm trong `com.example.catalog.repository`. Có thể tạo lớp cấu hình như sau:
+Suppose entities live in `com.example.catalog.domain` and repositories live in `com.example.catalog.repository`. You can define the configuration class as follows:
 
-Entity dùng trong ví dụ:
+Entity used in the example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -64,7 +64,7 @@ public class Person {
 }
 ```
 
-Repository reactive:
+Reactive repository:
 
 ```java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -119,23 +119,23 @@ public class ReactiveNeo4jConfiguration extends AbstractReactiveNeo4jConfig {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `driver()` tạo Driver để SDN sử dụng. Đây là bean dùng chung trong application context; không tạo Driver mới cho từng request.
-2. `@EnableReactiveNeo4jRepositories` kích hoạt reactive repository scanning tại package của `PersonRepository`.
-3. `getMappingBasePackages()` chỉ rõ package chứa entity để SDN xây dựng mapping metadata.
-4. `@EnableTransactionManagement` bật xử lý annotation transaction của Spring. `AbstractReactiveNeo4jConfig` cung cấp reactive transaction manager cho các thao tác Neo4j.
+1. `driver()` creates the `Driver` used by SDN. This is a shared bean in the application context; do not create a new `Driver` per request.
+2. `@EnableReactiveNeo4jRepositories` enables reactive repository scanning in the package of `PersonRepository`.
+3. `getMappingBasePackages()` specifies the package containing entities so SDN can build mapping metadata.
+4. `@EnableTransactionManagement` enables Spring's transaction annotation processing. `AbstractReactiveNeo4jConfig` provides the reactive transaction manager for Neo4j operations.
 
-Đây là cấu hình minh họa. Trong ứng dụng thật, URI, username và password cần lấy từ cấu hình môi trường hoặc secret manager; không commit thông tin xác thực vào source code.
+This is an illustrative configuration. In real applications, URI, username, and password should come from environment configuration or a secret manager; do not commit credentials into source code.
 
-## 4. Phân biệt repository scanning và entity mapping scanning
+## 4. Distinguishing Repository Scanning and Entity Mapping Scanning
 
-Hai phạm vi quét có mục đích khác nhau:
+The two scanning scopes serve different purposes:
 
-- `@EnableReactiveNeo4jRepositories` tìm interface repository để tạo proxy.
-- `getMappingBasePackages()` tìm entity được ánh xạ như các lớp có `@Node`.
+- `@EnableReactiveNeo4jRepositories` locates repository interfaces to create proxies.
+- `getMappingBasePackages()` locates mapped entities such as classes annotated with `@Node`.
 
-Ví dụ, nếu repository ở `com.example.catalog.repository` còn entity ở `com.example.catalog.domain`, cấu hình cần bao phủ cả hai package theo đúng cơ chế:
+For example, if repositories are in `com.example.catalog.repository` and entities are in `com.example.catalog.domain`, the configuration must cover both packages using their respective mechanisms:
 
 ```text
 com.example.catalog
@@ -147,7 +147,7 @@ com.example.catalog
     └── MovieRepository.java
 ```
 
-Có thể dùng package cha chung cho mapping nếu các entity đều nằm dưới package đó:
+You can specify a common parent package for mapping if all entities reside under that package:
 
 ```java
 @Override
@@ -156,11 +156,11 @@ protected Collection<String> getMappingBasePackages() {
 }
 ```
 
-Nếu entity nằm ở nhiều package không có package cha phù hợp, trả về danh sách các package cần quét. Không giả định rằng việc quét repository tự động bao phủ mọi package entity.
+If entities live in multiple packages without a suitable common parent package, return a list of the packages to scan. Do not assume repository scanning automatically covers all entity packages.
 
-## 5. Chỉ định package cho @EnableReactiveNeo4jRepositories
+## 5. Specifying Packages for @EnableReactiveNeo4jRepositories
 
-`@EnableReactiveNeo4jRepositories` có từ Spring Data Neo4j 6.0 và hỗ trợ nhiều cách chọn package:
+`@EnableReactiveNeo4jRepositories` has been available since Spring Data Neo4j 6.0 and supports several ways to select packages:
 
 ### basePackages
 
@@ -173,7 +173,7 @@ Nếu entity nằm ở nhiều package không có package cha phù hợp, trả 
 )
 ```
 
-Đây là cách khai báo package dưới dạng chuỗi. Khi refactor hoặc đổi tên package, chuỗi không được compiler kiểm tra nên cần chú ý cập nhật.
+This declares packages as strings. When refactoring or renaming packages, strings are not checked by the compiler, so take care to keep them updated.
 
 ### basePackageClasses
 
@@ -186,37 +186,37 @@ Nếu entity nằm ở nhiều package không có package cha phù hợp, trả 
 )
 ```
 
-Đây là cách type-safe. Spring quét package chứa mỗi class được chỉ định. Có thể dùng một marker interface hoặc class rỗng chuyên để đánh dấu package nếu không muốn phụ thuộc vào repository cụ thể.
+This is the type-safe approach. Spring scans the package containing each specified class. You can use a dedicated marker interface or empty class to mark a package if you do not want to couple to a specific repository.
 
-### Không khai báo package
+### Omitting package declarations
 
 ```java
 @EnableReactiveNeo4jRepositories
 ```
 
-Nếu không truyền `value`, `basePackages` hoặc `basePackageClasses`, Spring quét package của lớp cấu hình được đánh dấu. Cách này thuận tiện khi repository interface nằm cùng package hoặc package con của configuration class.
+If `value`, `basePackages`, and `basePackageClasses` are all omitted, Spring scans the package of the annotated configuration class. This is convenient when repository interfaces live in the same package or subpackages of the configuration class.
 
-`value` là alias của `basePackages`. Chỉ chọn một trong `value` hoặc `basePackages`; dùng `basePackageClasses` nếu muốn chỉ định package theo kiểu Java.
+`value` is an alias for `basePackages`. Choose either `value` or `basePackages`, or use `basePackageClasses` when you want Java-type package specification.
 
-## 6. Các thuộc tính quan trọng của @EnableReactiveNeo4jRepositories
+## 6. Key Attributes of @EnableReactiveNeo4jRepositories
 
-Ngoài package scanning, annotation cho phép chỉ định các bean mà repository được tạo ra sẽ sử dụng:
+In addition to package scanning, the annotation lets you specify the beans that generated repositories will use:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 |---|---|---|
-| `neo4jTemplateRef` | `reactiveNeo4jTemplate` | Tên bean `ReactiveNeo4jTemplate` |
-| `neo4jMappingContextRef` | `neo4jMappingContext` | Tên bean `Neo4jMappingContext` |
-| `transactionManagerRef` | `reactiveTransactionManager` | Tên bean reactive transaction manager |
-| `repositoryFactoryBeanClass` | `ReactiveNeo4jRepositoryFactoryBean` | Factory tạo repository proxy |
-| `repositoryBaseClass` | `DefaultRepositoryBaseClass` | Lớp nền tùy chỉnh cho repository proxy |
-| `repositoryImplementationPostfix` | `Impl` | Hậu tố tìm custom repository implementation |
-| `considerNestedRepositories` | `false` | Có quét repository interface lồng bên trong class hay không |
-| `includeFilters`, `excludeFilters` | Rỗng | Bộ lọc repository interface được quét hoặc loại trừ |
-| `namedQueriesLocation` | Theo mặc định của SDN | Vị trí file named queries |
+| `neo4jTemplateRef` | `reactiveNeo4jTemplate` | Bean name of `ReactiveNeo4jTemplate` |
+| `neo4jMappingContextRef` | `neo4jMappingContext` | Bean name of `Neo4jMappingContext` |
+| `transactionManagerRef` | `reactiveTransactionManager` | Bean name of the reactive transaction manager |
+| `repositoryFactoryBeanClass` | `ReactiveNeo4jRepositoryFactoryBean` | Factory that creates repository proxies |
+| `repositoryBaseClass` | `DefaultRepositoryBaseClass` | Custom base class for repository proxies |
+| `repositoryImplementationPostfix` | `Impl` | Postfix used to locate custom repository implementations |
+| `considerNestedRepositories` | `false` | Whether to scan repository interfaces nested inside classes |
+| `includeFilters`, `excludeFilters` | Empty | Filters for repository interfaces to include or exclude |
+| `namedQueriesLocation` | Per SDN default | Location of the named queries file |
 
-Thông thường không cần đổi các tham chiếu bean mặc định khi dùng `AbstractReactiveNeo4jConfig`. Chỉ cấu hình `neo4jTemplateRef`, `neo4jMappingContextRef` hoặc `transactionManagerRef` khi ứng dụng có nhiều bộ hạ tầng Neo4j hoặc tự đặt tên bean khác.
+Normally, you do not need to change default bean references when using `AbstractReactiveNeo4jConfig`. Only configure `neo4jTemplateRef`, `neo4jMappingContextRef`, or `transactionManagerRef` when an application has multiple Neo4j setups or defines custom bean names.
 
-Ví dụ dùng transaction manager có tên riêng:
+Example using a custom-named transaction manager:
 
 ```java
 @EnableReactiveNeo4jRepositories(
@@ -225,11 +225,11 @@ Ví dụ dùng transaction manager có tên riêng:
 )
 ```
 
-Khi đổi tên bean, bảo đảm bean được tham chiếu có đúng kiểu reactive tương ứng. Không trỏ repository reactive tới `Neo4jTransactionManager` imperative.
+When changing bean names, ensure the referenced bean has the corresponding reactive type. Do not point a reactive repository to an imperative `Neo4jTransactionManager`.
 
-## 7. Reactive database selection
+## 7. Reactive Database Selection
 
-`AbstractReactiveNeo4jConfig` cung cấp `ReactiveDatabaseSelectionProvider`. Mặc định, provider để Neo4j chọn database mặc định. Nếu ứng dụng sử dụng một database cụ thể, override bean này:
+`AbstractReactiveNeo4jConfig` provides a `ReactiveDatabaseSelectionProvider`. By default, the provider lets Neo4j select the default database. If the application targets a specific database, override this bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -243,15 +243,15 @@ protected ReactiveDatabaseSelectionProvider reactiveDatabaseSelectionProvider() 
 }
 ```
 
-Provider reactive trả về `Mono<DatabaseSelection>`. Nếu muốn chọn database theo tenant hoặc theo ngữ cảnh request, có thể triển khai provider trả về lựa chọn database bất đồng bộ. Không gọi `block()` để lấy database name bên trong provider.
+The reactive provider returns `Mono<DatabaseSelection>`. If you want to select a database per tenant or per request context, you can implement a provider that resolves the database selection asynchronously. Do not call `block()` to obtain the database name inside the provider.
 
-Khi cấu hình client và transaction manager thủ công, hãy dùng cùng một `ReactiveDatabaseSelectionProvider` cho cả hai. `AbstractReactiveNeo4jConfig` đã nối provider vào `ReactiveNeo4jClient` và `ReactiveNeo4jTransactionManager` theo cách này.
+When configuring the client and transaction manager manually, use the same `ReactiveDatabaseSelectionProvider` for both. `AbstractReactiveNeo4jConfig` already wires the provider into `ReactiveNeo4jClient` and `ReactiveNeo4jTransactionManager` this way.
 
-Database phải được tạo và cấp quyền trước. SDN chỉ chọn database để truy vấn; nó không tự tạo database mới.
+The database must already be created and granted appropriate permissions. SDN only selects the database to query; it does not create new databases automatically.
 
-## 8. Repository reactive phải dùng đúng interface
+## 8. Reactive Repositories Must Use the Right Interface
 
-Sau khi bật `@EnableReactiveNeo4jRepositories`, repository interface cần kế thừa `ReactiveNeo4jRepository`:
+After enabling `@EnableReactiveNeo4jRepositories`, repository interfaces must extend `ReactiveNeo4jRepository`:
 
 ```java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -264,9 +264,9 @@ public interface PersonRepository
 }
 ```
 
-Các phương thức CRUD reactive trả về `Mono` hoặc `Flux`. Không dùng `Neo4jRepository` imperative nếu muốn repository hoạt động theo reactive API.
+Reactive CRUD methods return `Mono` or `Flux`. Do not use the imperative `Neo4jRepository` if you want the repository to operate via the reactive API.
 
-Một service có thể tiếp tục composition trên publisher:
+A service can continue composing on top of the publisher:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -286,11 +286,11 @@ public class PersonService {
 }
 ```
 
-Không gọi `.block()` hoặc `.subscribe()` trong repository/service chỉ để ép luồng reactive thành imperative. Hãy trả `Mono` hoặc `Flux` cho controller WebFlux hoặc thành phần ở biên ứng dụng để tiếp tục xử lý và quản lý subscription.
+Do not call `.block()` or `.subscribe()` inside repositories or services just to force a reactive flow into an imperative one. Return `Mono` or `Flux` to the WebFlux controller or application-boundary component so it handles downstream processing and subscription management.
 
-## 9. Cấu hình reactive transaction
+## 9. Configuring Reactive Transactions
 
-`AbstractReactiveNeo4jConfig` cung cấp bean `reactiveTransactionManager`. Khi bật `@EnableTransactionManagement`, method service có thể dùng `@Transactional` với reactive return type:
+`AbstractReactiveNeo4jConfig` provides the `reactiveTransactionManager` bean. With `@EnableTransactionManagement` enabled, service methods can use `@Transactional` with reactive return types:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -318,11 +318,11 @@ public class PersonRegistrationService {
 }
 ```
 
-Ví dụ giả định `AuditRepository.recordCreated(...)` cũng trả về publisher reactive và dùng cùng reactive transaction manager. Các thao tác trong cùng Reactor chain có thể tham gia cùng transaction. Transaction reactive gắn với Reactor Context, không dựa trên thread-local như transaction imperative.
+This example assumes `AuditRepository.recordCreated(...)` also returns a reactive publisher and uses the same reactive transaction manager. Operations within the same Reactor chain can participate in the same transaction. Reactive transactions are bound to the Reactor Context rather than thread-locals like imperative transactions.
 
-Với reactive transaction, công việc thực sự được thực thi khi publisher được subscribe. Spring quản lý transaction trong quá trình subscription của `Mono` hoặc `Flux` được method trả về. Vì vậy, method được proxy quản lý cần trả publisher để Spring giữ transaction cho toàn bộ quá trình thực thi.
+With reactive transactions, actual work executes when the publisher is subscribed to. Spring manages the transaction during the subscription of the `Mono` or `Flux` returned by the method. Therefore, a proxy-managed method must return a publisher so Spring keeps the transaction open across the entire execution.
 
-Contract tối thiểu của thành phần ghi audit trong ví dụ:
+Minimal contract for the audit component in the example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -332,22 +332,22 @@ public interface AuditRepository {
 }
 ```
 
-Không tách một phần công việc ra ngoài chain bằng `subscribe()` rồi mong nó vẫn nằm trong transaction của method. Nếu một publisher không được nối vào chuỗi được trả về, Spring không thể bảo đảm nó được hoàn tất trong cùng ranh giới transaction.
+Do not detach part of the work from the chain with `subscribe()` and expect it to remain inside the method's transaction. If a publisher is not chained into the returned publisher, Spring cannot ensure it finishes within the same transaction boundary.
 
-## 10. Dùng Spring Boot hay AbstractReactiveNeo4jConfig?
+## 10. Spring Boot or AbstractReactiveNeo4jConfig?
 
-Hai cách cấu hình phục vụ những môi trường khác nhau:
+The two configuration approaches serve different environments:
 
-| Môi trường | Cách cấu hình |
+| Environment | Configuration Approach |
 |---|---|
-| Spring context không dùng Boot | Kế thừa `AbstractReactiveNeo4jConfig`, override `driver()` và bật `@EnableReactiveNeo4jRepositories` |
-| Spring Boot với `spring-boot-starter-data-neo4j` và Project Reactor | Dùng auto-configuration; reactive style được phát hiện khi Reactor có trên classpath và mặc định quét các auto-configuration packages |
-| Spring Boot cần đổi package repository | Dùng `@EnableReactiveNeo4jRepositories` với `basePackages` hoặc `basePackageClasses` theo nhu cầu |
-| Spring Boot cần reactive transaction | Khai báo `ReactiveNeo4jTransactionManager` bean nếu chưa có; Boot không tự auto-config reactive transaction manager |
+| Plain Spring context without Boot | Extend `AbstractReactiveNeo4jConfig`, override `driver()`, and enable `@EnableReactiveNeo4jRepositories` |
+| Spring Boot with `spring-boot-starter-data-neo4j` and Project Reactor | Use auto-configuration; reactive style is detected when Reactor is on the classpath and scans auto-configuration packages by default |
+| Spring Boot needing custom repository packages | Use `@EnableReactiveNeo4jRepositories` with `basePackages` or `basePackageClasses` as needed |
+| Spring Boot needing reactive transactions | Declare a `ReactiveNeo4jTransactionManager` bean if not present; Boot does not auto-configure a reactive transaction manager |
 
-Trong Spring Boot, Driver thường được cấu hình từ `spring.neo4j.*` properties. Khi tự khai báo `Driver` hoặc `AbstractReactiveNeo4jConfig`, cần hiểu rằng bean tự định nghĩa có thể thay thế hoặc xung đột với bean auto-configured. Không vừa dùng toàn bộ `AbstractReactiveNeo4jConfig` vừa khai báo lại client/template/transaction manager cùng tên mà không có lý do rõ ràng.
+In Spring Boot, `Driver` is normally configured via `spring.neo4j.*` properties. When manually defining `Driver` or `AbstractReactiveNeo4jConfig`, understand that user-defined beans can replace or conflict with auto-configured beans. Do not combine the entire `AbstractReactiveNeo4jConfig` with redeclaring client/template/transaction manager beans of the same name without clear reason.
 
-Ví dụ bổ sung reactive transaction manager trong Spring Boot:
+Example adding a reactive transaction manager in Spring Boot:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -371,18 +371,18 @@ public class ReactiveTransactionConfiguration {
 }
 ```
 
-Nếu ứng dụng chỉ dùng repository reactive nhưng không cần transaction nhiều thao tác, các thao tác repository riêng lẻ vẫn có thể thực thi theo cơ chế của chúng. Khi cần `@Transactional` bao quanh nhiều thao tác reactive, phải có reactive transaction manager tương ứng.
+If an application only uses reactive repositories without multi-operation transactions, individual repository operations can still execute through their own mechanism. When `@Transactional` is needed to span multiple reactive operations, a corresponding reactive transaction manager must be present.
 
-## 11. Tách cấu hình imperative và reactive
+## 11. Separating Imperative and Reactive Configurations
 
-SDN có hai bộ repository infrastructure:
+SDN has two repository infrastructures:
 
-- `@EnableNeo4jRepositories` tạo repository imperative, thường kế thừa `Neo4jRepository` và trả về entity hoặc collection thông thường.
-- `@EnableReactiveNeo4jRepositories` tạo repository reactive, thường kế thừa `ReactiveNeo4jRepository` và trả về `Mono`/`Flux`.
+- `@EnableNeo4jRepositories` creates imperative repositories, typically extending `Neo4jRepository` and returning entities or regular collections.
+- `@EnableReactiveNeo4jRepositories` creates reactive repositories, typically extending `ReactiveNeo4jRepository` and returning `Mono`/`Flux`.
 
-Hai kiểu repository có factory và transaction manager khác nhau. Nếu một ứng dụng cố ý hỗ trợ cả hai, nên phân tách package để mỗi annotation quét đúng interface của nó. Tránh để hai cấu hình quét trùng repository package vì có thể gây đăng ký bean không mong muốn hoặc repository được tạo bởi infrastructure không phù hợp.
+The two repository styles use different factories and transaction managers. If an application intentionally supports both, separate packages so each annotation scans only its intended interfaces. Avoid letting both configurations scan overlapping repository packages, as this can cause unwanted bean registration or repositories backed by the wrong infrastructure.
 
-Ví dụ tổ chức package:
+Example package layout:
 
 ```text
 com.example.catalog
@@ -398,73 +398,73 @@ com.example.catalog
     └── ReactiveNeo4jConfiguration.java
 ```
 
-Nếu ứng dụng chỉ dùng reactive, không cần bật imperative repository infrastructure. Tránh trộn lời gọi imperative và reactive trong cùng một luồng request chỉ vì cả hai cùng dùng Neo4j Driver.
+If an application is purely reactive, there is no need to enable the imperative repository infrastructure. Avoid mixing imperative and reactive calls in the same request flow merely because both use the Neo4j Driver.
 
-## 12. Mapping context và custom conversion
+## 12. Mapping Context and Custom Conversions
 
-`AbstractReactiveNeo4jConfig` tạo `Neo4jMappingContext` dựa trên `Neo4jConversions`. Mapping context dùng package mapping để tìm các entity và xây dựng metadata cho node/relationship.
+`AbstractReactiveNeo4jConfig` creates `Neo4jMappingContext` based on `Neo4jConversions`. The mapping context uses the mapping base packages to discover entities and build node/relationship metadata.
 
-Nếu ứng dụng cần converter tùy chỉnh, có thể override `neo4jConversions()` hoặc đăng ký theo cơ chế conversion của SDN. Hãy bảo đảm custom converter được sử dụng thống nhất bởi reactive client, template và repository thông qua mapping context tương ứng.
+If the application needs custom converters, you can override `neo4jConversions()` or register them via SDN's conversion mechanism. Ensure custom converters are used consistently by the reactive client, template, and repositories through the corresponding mapping context.
 
-Khi có nhiều `Neo4jMappingContext` hoặc `ReactiveNeo4jTemplate`, có thể chỉ định bean phù hợp bằng `neo4jMappingContextRef` và `neo4jTemplateRef` trong `@EnableReactiveNeo4jRepositories`. Việc này hữu ích khi một application context truy cập nhiều graph hoặc dùng nhiều cấu hình mapping độc lập.
+When multiple `Neo4jMappingContext` or `ReactiveNeo4jTemplate` beans exist, you can select the appropriate beans with `neo4jMappingContextRef` and `neo4jTemplateRef` in `@EnableReactiveNeo4jRepositories`. This is helpful when a single application context accesses multiple graphs or uses independent mapping configurations.
 
-## 13. Vòng đời Driver và cấu hình kết nối
+## 13. Driver Lifecycle and Connection Configuration
 
-`Driver` là đối tượng hạ tầng dùng chung, được tạo một lần trong Spring application context. Không tạo Driver trong mỗi repository method hoặc mỗi lần subscribe vào `Mono`/`Flux`.
+`Driver` is a shared infrastructure object created once in the Spring application context. Do not create a `Driver` inside each repository method or on every subscription to a `Mono`/`Flux`.
 
-Khi tạo Driver thủ công:
+When creating a `Driver` manually:
 
-- Dùng URI Bolt đúng môi trường, ví dụ `bolt://localhost:7687` cho kết nối local.
-- Dùng `neo4j+s://` hoặc scheme phù hợp khi kết nối môi trường yêu cầu TLS.
-- Đặt username/password trong secret hoặc biến môi trường.
-- Cấu hình connection pool, timeout và trust theo yêu cầu triển khai.
-- Để Spring quản lý bean lifecycle và đóng Driver khi application context dừng.
+- Use the Bolt URI appropriate for the environment, such as `bolt://localhost:7687` for local connections.
+- Use `neo4j+s://` or the appropriate scheme when connecting to environments requiring TLS.
+- Store username/password in secrets or environment variables.
+- Configure connection pool, timeouts, and trust settings per deployment requirements.
+- Let Spring manage the bean lifecycle and close the `Driver` when the application context shuts down.
 
-Khi dùng Spring Boot, có thể để auto-configuration tạo Driver và đặt URI/credential trong `spring.neo4j.*`. Không tạo thêm Driver thứ hai nếu không có nhu cầu tách cluster hoặc cấu hình kết nối.
+When using Spring Boot, let auto-configuration create the `Driver` and configure URI/credentials in `spring.neo4j.*`. Do not create a second `Driver` unless you need separate clusters or distinct connection configurations.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có reactive repository bean | Thiếu `@EnableReactiveNeo4jRepositories` hoặc package scan sai | Chọn `basePackages`/`basePackageClasses` đúng package |
-| Repository interface không được tạo proxy | Interface kế thừa `Neo4jRepository` thay vì `ReactiveNeo4jRepository` | Dùng reactive repository base interface |
-| Không tìm thấy entity mapping | `getMappingBasePackages()` không bao phủ package có `@Node` | Bổ sung package entity vào mapping base packages |
-| Không inject được `ReactiveNeo4jTemplate` | Chưa dùng `AbstractReactiveNeo4jConfig` hoặc thiếu bean tương ứng | Kiểm tra cấu hình reactive và tên bean `reactiveNeo4jTemplate` |
-| `@Transactional` không tạo reactive transaction | Thiếu `ReactiveNeo4jTransactionManager` hoặc annotation transaction management | Cấu hình reactive manager và bật transaction management phù hợp |
-| Repository dùng nhầm transaction manager | `transactionManagerRef` trỏ tới bean imperative | Trỏ tới `ReactiveNeo4jTransactionManager` |
-| Query chạy trên database mặc định thay vì database mong muốn | Chưa cấu hình `ReactiveDatabaseSelectionProvider` | Override provider và dùng chung với reactive transaction manager |
-| Có nhiều bean Driver hoặc template gây xung đột | Kết hợp Boot auto-configuration với cấu hình thủ công không nhất quán | Chọn một hướng cấu hình và đặt tên/refs rõ ràng |
-| Reactive flow không chạy | Publisher chưa được subscribe ở biên ứng dụng | Trả `Mono`/`Flux` cho WebFlux hoặc consumer phù hợp |
-| Transaction kết thúc trước khi thao tác hoàn tất | Gọi `subscribe()` nội bộ hoặc tách publisher khỏi chain | Nối toàn bộ thao tác vào publisher được trả về |
-| Thread bị chặn trong WebFlux | Gọi `.block()` hoặc API imperative trên event-loop | Dùng reactive repository/client/template xuyên suốt |
+| No reactive repository bean found | Missing `@EnableReactiveNeo4jRepositories` or wrong scan package | Set `basePackages`/`basePackageClasses` to the right package |
+| Repository interface is not proxied | Interface extends `Neo4jRepository` instead of `ReactiveNeo4jRepository` | Use the reactive repository base interface |
+| Entity mapping not found | `getMappingBasePackages()` does not cover the package with `@Node` | Add the entity package to mapping base packages |
+| Cannot inject `ReactiveNeo4jTemplate` | Not using `AbstractReactiveNeo4jConfig` or missing corresponding bean | Check reactive configuration and `reactiveNeo4jTemplate` bean name |
+| `@Transactional` does not start a reactive transaction | Missing `ReactiveNeo4jTransactionManager` or transaction management annotation | Configure the reactive manager and enable transaction management |
+| Repository uses wrong transaction manager | `transactionManagerRef` points to imperative bean | Point it to `ReactiveNeo4jTransactionManager` |
+| Queries run against default database instead of target database | `ReactiveDatabaseSelectionProvider` not configured | Override provider and share it with the reactive transaction manager |
+| Multiple Driver or template beans conflict | Mixing Boot auto-configuration with inconsistent manual config | Choose one configuration approach and set explicit bean names/refs |
+| Reactive flow does not execute | Publisher is not subscribed to at the application boundary | Return `Mono`/`Flux` to WebFlux or an appropriate consumer |
+| Transaction finishes before operations complete | Called `subscribe()` internally or detached publisher from chain | Chain all operations into the returned publisher |
+| Thread blocked in WebFlux | Called `.block()` or imperative API on the event loop | Use reactive repositories/clients/templates end-to-end |
 
-## 15. Quy trình cấu hình
+## 15. Configuration Checklist
 
-1. Xác định ứng dụng dùng Spring Boot hay Spring context thuần.
-2. Nếu không dùng Boot, tạo class kế thừa `AbstractReactiveNeo4jConfig`.
-3. Override `driver()` và tạo một Driver bean dùng chung.
-4. Chọn package entity qua `getMappingBasePackages()`.
-5. Dùng `@EnableReactiveNeo4jRepositories` để chỉ định package repository.
-6. Nếu cần database cụ thể, cấu hình `ReactiveDatabaseSelectionProvider`.
-7. Dùng `ReactiveNeo4jRepository` cho repository reactive.
-8. Bảo đảm `ReactiveNeo4jTransactionManager` được cấu hình nếu dùng `@Transactional` reactive.
-9. Kiểm tra bean `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate`, mapping context và repository được tạo đúng.
-10. Viết integration test xác nhận truy vấn reactive, mapping và transaction hoạt động.
+1. Determine whether the application uses Spring Boot or a plain Spring context.
+2. If not using Boot, create a class extending `AbstractReactiveNeo4jConfig`.
+3. Override `driver()` and provide a shared `Driver` bean.
+4. Select entity packages via `getMappingBasePackages()`.
+5. Use `@EnableReactiveNeo4jRepositories` to specify repository packages.
+6. If a specific database is needed, configure `ReactiveDatabaseSelectionProvider`.
+7. Use `ReactiveNeo4jRepository` for reactive repositories.
+8. Ensure `ReactiveNeo4jTransactionManager` is configured if using reactive `@Transactional`.
+9. Verify `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate`, mapping context, and repository beans are created properly.
+10. Write integration tests confirming reactive queries, mapping, and transactions work.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. `AbstractReactiveNeo4jConfig` cung cấp những bean hạ tầng SDN reactive nào?
-2. Vì sao lớp cấu hình phải override `driver()`?
-3. Khác biệt giữa `getMappingBasePackages()` và `@EnableReactiveNeo4jRepositories(basePackages = ...)` là gì?
-4. Khi không truyền package vào `@EnableReactiveNeo4jRepositories`, Spring sẽ quét ở đâu?
-5. Vì sao `basePackageClasses` thường an toàn hơn tên package dạng chuỗi?
-6. `neo4jTemplateRef` và `transactionManagerRef` dùng để làm gì?
-7. Khi nào cần override `reactiveDatabaseSelectionProvider()`?
-8. Vì sao repository reactive phải kế thừa `ReactiveNeo4jRepository`?
-9. Spring Boot có tự cấu hình `ReactiveNeo4jTransactionManager` không?
-10. Vì sao không nên để imperative và reactive repository infrastructure quét cùng một package khi không có chủ đích?
+1. Which reactive SDN infrastructure beans does `AbstractReactiveNeo4jConfig` provide?
+2. Why must a configuration subclass override `driver()`?
+3. What is the difference between `getMappingBasePackages()` and `@EnableReactiveNeo4jRepositories(basePackages = ...)`?
+4. When no package is passed to `@EnableReactiveNeo4jRepositories`, where does Spring scan?
+5. Why is `basePackageClasses` usually safer than string package names?
+6. What are `neo4jTemplateRef` and `transactionManagerRef` used for?
+7. When should you override `reactiveDatabaseSelectionProvider()`?
+8. Why must a reactive repository extend `ReactiveNeo4jRepository`?
+9. Does Spring Boot automatically configure `ReactiveNeo4jTransactionManager`?
+10. Why should imperative and reactive repository infrastructures not scan the same package unintentionally?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: Reactive infrastructure configuration](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — AbstractReactiveNeo4jConfig API](https://docs.spring.io/spring-data/data-neo4j/reference/api/java/org/springframework/data/neo4j/config/AbstractReactiveNeo4jConfig.html)

@@ -1,12 +1,12 @@
-# CassandraContainer với Testcontainers trong kiểm thử Spring Data Cassandra
+# CassandraContainer with Testcontainers in Spring Data Cassandra Testing
 
-**CassandraContainer** của Testcontainers giúp chạy một phiên bản Apache Cassandra thật trong container Docker để kiểm thử tích hợp các thành phần của **Spring Data Cassandra**: entity mapping, `CassandraRepository`, `CassandraTemplate`, câu lệnh CQL và cách driver kết nối tới keyspace. Bài học thuộc chương **Kiểm thử** của module `SPRING_DATA_CASSANDRA`, tập trung vào cách viết bài test có thể lặp lại và phát hiện lỗi mà mock repository thường bỏ sót.
+Testcontainers' **CassandraContainer** runs a real Apache Cassandra instance inside a Docker container for integration testing **Spring Data Cassandra** components: entity mapping, `CassandraRepository`, `CassandraTemplate`, CQL statements, and how the driver connects to a keyspace. This lesson belongs to the **Testing** chapter of the `SPRING_DATA_CASSANDRA` module, focusing on writing repeatable tests that catch bugs commonly missed by mocked repositories.
 
-Một test dùng Cassandra thật có thể kiểm chứng cấu trúc bảng dựa trên nhu cầu truy vấn, partition key, cột clustering, kiểu dữ liệu, câu CQL và một số thiết lập đọc/ghi. Tuy nhiên, một container Cassandra đơn lẻ không mô phỏng đầy đủ cluster phân tán nhiều node: nó không thay thế các phép thử về replication, mất node, consistency level giữa các replica, paging ở quy mô lớn hay hiệu năng thực tế.
+A test using real Cassandra can verify query-driven table structures, partition keys, clustering columns, data types, CQL statements, and basic read/write settings. However, a single Cassandra container does not fully simulate a multi-node distributed cluster: it does not replace tests for replication, node failures, consistency levels across replicas, large-scale paging, or real-world performance.
 
-## 1. Khi nào dùng CassandraContainer?
+## 1. When to Use CassandraContainer?
 
-Giả sử ứng dụng quản lý tài khoản khách hàng có bảng Cassandra `accounts_by_id`. Unit test mock `AccountRepository` có thể xác nhận service gọi `save()`, nhưng không phát hiện một entity mapping sai tên cột, một bảng chưa tồn tại hoặc cấu hình driver chọn nhầm datacenter. Testcontainers cho phép test chạy qua chuỗi thực tế:
+Suppose an application manages customer accounts with a Cassandra table `accounts_by_id`. A unit test mocking `AccountRepository` can verify that the service calls `save()`, but cannot catch an entity mapping with the wrong column name, a missing table, or a driver configuration selecting the wrong datacenter. Testcontainers allows tests to run through the real stack:
 
 ~~~mermaid
 flowchart LR
@@ -14,37 +14,37 @@ flowchart LR
     S --> D["Spring Data Cassandra"]
     D --> C["Cassandra Java Driver"]
     C --> T["CassandraContainer (Docker)"]
-    T --> K["Keyspace + bảng CQL"]
+    T --> K["Keyspace + CQL tables"]
 ~~~
 
-| Kiểu kiểm thử | Mục đích | Có dùng Cassandra thật? |
+| Test Type | Purpose | Real Cassandra Used? |
 | --- | --- | --- |
-| Unit test với mock | Kiểm tra rẽ nhánh, xử lý lỗi, tương tác giữa các lớp | Không |
-| Integration test với `CassandraContainer` | Kiểm tra kết nối, mapping, schema, CQL và lưu/đọc dữ liệu | Có, thường một node |
-| Test trên cluster gần production | Kiểm tra replication, failover, topology, consistency và tải thực tế | Có, nhiều node |
+| Unit test with mocks | Verify branching, error handling, interactions between classes | No |
+| Integration test with `CassandraContainer` | Verify connections, mapping, schema, CQL, and reading/writing data | Yes, usually single-node |
+| Testing on a production-like cluster | Verify replication, failover, topology, consistency, and real load | Yes, multi-node |
 
-Ví dụ những lỗi mà integration test có thể bắt: annotation `@PrimaryKey` dùng sai tên cột; repository query không khớp partition key; dữ liệu Java không chuyển đổi đúng sang CQL type; `INSERT` hợp lệ nhưng `SELECT` thất bại do bảng hoặc điều kiện `WHERE` sai.
+Examples of bugs an integration test can catch: `@PrimaryKey` annotation using the wrong column name; repository query not matching the partition key; Java data failing to convert properly to a CQL type; `INSERT` succeeding while `SELECT` fails due to a wrong table or `WHERE` clause.
 
-## 2. Điều kiện và quản lý phiên bản
+## 2. Prerequisites and Version Management
 
-Cần có:
+Required items:
 
-- JDK và Spring Boot phù hợp với dự án.
-- JUnit Jupiter (JUnit 5), `spring-boot-starter-test` và `spring-boot-starter-data-cassandra`.
-- Testcontainers cùng module Cassandra và module JUnit Jupiter.
-- Docker Engine hoặc một môi trường container được Testcontainers hỗ trợ, **truy cập được từ tiến trình chạy test**.
-- Đủ RAM/CPU cho Cassandra; quá trình khởi động một database nặng hơn các container dịch vụ nhỏ.
+- JDK and Spring Boot compatible with the project.
+- JUnit Jupiter (JUnit 5), `spring-boot-starter-test`, and `spring-boot-starter-data-cassandra`.
+- Testcontainers along with its Cassandra module and JUnit Jupiter module.
+- Docker Engine or a container runtime supported by Testcontainers, **accessible from the test runner process**.
+- Sufficient RAM/CPU for Cassandra; starting up a database is heavier than lightweight service containers.
 
-**Chú ý khác biệt giữa các nhánh Testcontainers:**
+**Note the differences between Testcontainers branches:**
 
-| Nhánh | Module Gradle/Maven | Java import CassandraContainer |
+| Branch | Gradle/Maven Module | Java Import for CassandraContainer |
 | --- | --- | --- |
 | Testcontainers 1.x | `org.testcontainers:cassandra` | `org.testcontainers.containers.CassandraContainer` |
 | Testcontainers 2.x | `org.testcontainers:testcontainers-cassandra` | `org.testcontainers.cassandra.CassandraContainer` |
 
-Các đoạn Java đầy đủ dưới đây minh họa **API Testcontainers 1.x**, phù hợp với nhiều dự án Spring Boot 3.x đang sử dụng nhánh này. Nếu dự án đã lên Testcontainers 2.x, đổi dependency/import và kiểm tra chữ ký constructor/API theo phiên bản đã khóa. Không trộn module 1.x với 2.x. Nên sử dụng BOM hoặc dependency management thống nhất, không viết hai phiên bản Testcontainers khác nhau cho module Cassandra và module JUnit.
+The complete Java snippets below illustrate the **Testcontainers 1.x API**, fitting many Spring Boot 3.x projects using this branch. If your project is already on Testcontainers 2.x, update dependencies/imports and check constructor/API signatures for your pinned version. Do not mix 1.x and 2.x modules. Use a unified BOM or dependency management rather than specifying two different Testcontainers versions for the Cassandra module and the JUnit module.
 
-Ví dụ Gradle Groovy DSL với Spring Boot đang quản lý version dependencies:
+Example Gradle Groovy DSL with Spring Boot managing dependency versions:
 
 ~~~groovy
 dependencies {
@@ -56,13 +56,13 @@ dependencies {
 }
 ~~~
 
-Với dự án không dùng BOM quản lý các dependency này, phải khai báo version tương thích cho cả bộ Testcontainers. Nếu sử dụng `@ServiceConnection` ở phần mở rộng bên dưới, thêm `org.springframework.boot:spring-boot-testcontainers`.
+For projects not using a BOM to manage these dependencies, declare compatible versions across the entire Testcontainers set. If using `@ServiceConnection` in the variation below, add `org.springframework.boot:spring-boot-testcontainers`.
 
-Để kết quả ổn định theo thời gian, khóa **phiên bản Cassandra image** đã được xác minh với ứng dụng, ví dụ `cassandra:4.1` cho ví dụ này; trong CI dài hạn, cân nhắc ghim tag bản vá cụ thể hoặc digest đã phê duyệt. Tag chỉ có major/minor có thể đổi nội dung khi nhà phát hành cập nhật image. Hãy dùng phiên bản phù hợp với Cassandra trong production, vì thay đổi CQL, schema và driver có thể khiến test trả kết quả khác nhau giữa các phiên bản.
+For stable results over time, pin the **Cassandra image version** verified with your application, such as `cassandra:4.1` in this example; in long-lived CI, consider pinning a specific patch tag or approved digest. Tags containing only major/minor versions can change contents when the publisher updates the image. Use a version matching Cassandra in production, as CQL, schema, and driver changes can cause tests to behave differently across versions.
 
-## 3. Thiết kế schema thử nghiệm dựa trên truy vấn
+## 3. Designing a Query-Driven Test Schema
 
-Giả sử yêu cầu là: lấy số dư của một tài khoản bằng `account_id`. Bảng tương ứng:
+Suppose the requirement is: retrieve an account's balance by `account_id`. The corresponding table is:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS shop_test
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS shop_test.accounts_by_id (
 );
 ~~~
 
-Ở đây `account_id` là **partition key**. Truy vấn sau phù hợp với cấu trúc bảng:
+Here `account_id` is the **partition key**. The following query matches the table structure:
 
 ~~~sql
 SELECT account_id, balance_cents
@@ -85,13 +85,13 @@ FROM shop_test.accounts_by_id
 WHERE account_id = 11111111-1111-1111-1111-111111111111;
 ~~~
 
-Đây là schema tối thiểu để minh họa phép thử, không phải một thiết kế thanh toán thực tế. Mỗi account có một partition theo ID. Chúng ta không cần `ALLOW FILTERING` để đọc theo key; `SimpleStrategy` với replication factor 1 chỉ phù hợp cho môi trường một node trong ví dụ. Môi trường production nhiều datacenter thường cần chiến lược replication phù hợp như `NetworkTopologyStrategy`.
+This is a minimal schema to illustrate the test, not a real payment design. Each account has a partition by ID. We do not need `ALLOW FILTERING` to read by key; `SimpleStrategy` with replication factor 1 is only suitable for a single-node environment in the example. Multi-datacenter production environments typically need an appropriate replication strategy such as `NetworkTopologyStrategy`.
 
-Lưu script trên tại **`src/test/resources/cassandra/schema.cql`** trong dự án thật. Testcontainers sẽ đọc resource từ classpath để khởi tạo schema. Giữ script test có kiểm soát và nhất quán với migration/schema của ứng dụng; nếu production schema thay đổi, test phải được cập nhật hoặc áp dụng cùng cơ chế migration để tránh lệch hợp đồng dữ liệu.
+Save the script above at **`src/test/resources/cassandra/schema.cql`** in a real project. Testcontainers reads the resource from the classpath to initialize the schema. Keep the test script controlled and consistent with application migrations/schema; if the production schema changes, tests must be updated or apply the same migration mechanism to avoid data contract drift.
 
-## 4. Entity và repository mẫu
+## 4. Sample Entity and Repository
 
-Một entity Spring Data Cassandra ánh xạ bảng trên:
+A Spring Data Cassandra entity mapping the table above:
 
 ~~~java
 import java.util.UUID;
@@ -134,7 +134,7 @@ public class Account {
 }
 ~~~
 
-Repository tương ứng:
+Corresponding repository:
 
 ~~~java
 import java.util.UUID;
@@ -145,11 +145,11 @@ public interface AccountRepository
 }
 ~~~
 
-Sử dụng `Long` thay vì `double` cho số tiền quy về đơn vị nhỏ nhất giúp tránh lỗi biểu diễn số thực. Trong ứng dụng thật còn cần quy tắc cập nhật số dư nhất quán; test dưới đây chỉ kiểm tra khả năng ánh xạ và đọc/ghi cơ bản.
+Using `Long` instead of `double` for monetary amounts expressed in minor units avoids floating-point representation bugs. Real applications also need consistent balance-update rules; the test below only checks basic mapping and read/write capabilities.
 
-## 5. Integration test đầy đủ với JUnit 5 và @DynamicPropertySource
+## 5. Complete Integration Test with JUnit 5 and @DynamicPropertySource
 
-Ý tưởng quan trọng nhất là **để Testcontainers cấp host và mapped port lúc runtime**, rồi truyền các giá trị đó vào Spring Boot. Không giả định mọi máy và mọi CI runner đều có Cassandra ở `localhost:9042`.
+The most important idea is **letting Testcontainers provide the host and mapped port at runtime**, then passing those values into Spring Boot. Do not assume every developer laptop and CI runner has Cassandra listening on `localhost:9042`.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -223,32 +223,32 @@ class AccountRepositoryIT {
 }
 ~~~
 
-Lớp `AccountRepositoryIT` và entity/repository phải nằm trong phạm vi Spring Boot có thể tìm thấy, hoặc phải cấu hình scanning/test context phù hợp. Ví dụ dùng `@SpringBootTest` nên tải phần lớn application context; với project lớn có thể dùng test slice hoặc cấu hình context tối thiểu nếu framework/version đang dùng hỗ trợ.
+`AccountRepositoryIT` and the entity/repository must be within Spring Boot's discovery scope, or scanning/test context must be configured appropriately. The example uses `@SpringBootTest`, which loads most of the application context; for large projects, you can use a test slice or minimal context configuration if supported by your framework/version.
 
-### Vì sao cấu hình như vậy?
+### Why Configure It This Way?
 
-- `@Testcontainers`: bật JUnit Jupiter extension của Testcontainers để quản lý lifecycle.
-- `@Container static ...`: một container được tạo một lần cho cả test class, thay vì khởi động Cassandra trước mỗi test method. JUnit extension dừng nó sau khi test class kết thúc.
-- `withInitScript(...)`: chạy schema từ resource khi container được khởi tạo. Nếu tạo keyspace/bảng thất bại, test sẽ không đạt yêu cầu trước khi thao tác repository.
-- `getHost()` và `getMappedPort(9042)`: lấy endpoint truy cập từ JVM của test. Cổng bên ngoài thường là cổng động; `9042` là cổng CQL **bên trong** container.
-- `getLocalDatacenter()`: cung cấp tên datacenter mà driver nên dùng cho chính Cassandra container.
-- `spring.cassandra.keyspace-name`: chỉ định keyspace có trong script.
-- `spring.cassandra.schema-action=NONE`: tránh để Spring tự đổi schema trong test này; schema được tạo chủ động qua CQL script.
-- `UUID.randomUUID()`: mỗi test có primary key riêng để hạn chế va chạm dữ liệu. Khối `finally` xóa bản ghi ngay cả khi assertion thất bại, phù hợp khi container được tái sử dụng trong phạm vi test class.
+- `@Testcontainers`: enables Testcontainers' JUnit Jupiter extension to manage lifecycle.
+- `@Container static ...`: a single container is created once for the entire test class instead of starting Cassandra before each test method. The JUnit extension stops it after the test class completes.
+- `withInitScript(...)`: executes the schema from the resource when the container initializes. If keyspace/table creation fails, the test fails before repository operations run.
+- `getHost()` and `getMappedPort(9042)`: retrieves the endpoint reachable from the test JVM. The external port is typically dynamic; `9042` is the CQL port **inside** the container.
+- `getLocalDatacenter()`: provides the datacenter name the driver should use for this Cassandra container.
+- `spring.cassandra.keyspace-name`: specifies the keyspace defined in the script.
+- `spring.cassandra.schema-action=NONE`: prevents Spring from modifying the schema during this test; the schema is created explicitly via the CQL script.
+- `UUID.randomUUID()`: gives each test its own primary key to minimize data collisions. The `finally` block deletes the record even if an assertion fails, which is appropriate when the container is reused within a test class.
 
-Với Spring Boot 3.x, các cấu hình được dùng ở đây có prefix `spring.cassandra.*`. Nếu dự án dùng nhánh Boot cũ, phải kiểm tra prefix tương ứng trong phiên bản đó. Điều này khác với cấu hình driver thuần và không nên trộn tên property của các thế hệ Spring Boot.
+In Spring Boot 3.x, the properties used here have the `spring.cassandra.*` prefix. If a project uses an older Boot branch, check the corresponding prefix for that version. This differs from pure driver configuration, and property names from different Spring Boot generations should not be mixed.
 
-### Về việc kiểm chứng test
+### On Verifying the Test
 
-Phép thử xác nhận được đường đi entity → repository → CQL → Cassandra và CassandraTemplate → entity. Nếu mapping `account_id` thành tên cột sai, thao tác lưu/đọc sẽ cho thấy lỗi thật thay vì chỉ xác minh mock được gọi. Tuy nhiên, nó **chưa** chứng minh logic nghiệp vụ cập nhật số dư là an toàn dưới concurrent writes.
+The test confirms the entity → repository → CQL → Cassandra and CassandraTemplate → entity paths. If `account_id` is mapped to the wrong column name, the save/read operation surfaces a real error instead of just verifying a mock call. However, it **does not** yet prove that business logic for updating balances is safe under concurrent writes.
 
-Đừng viết test chỉ assert `applicationContext` tải thành công rồi xem đó là bằng chứng mapping đúng. Hãy thực hiện một câu đọc/ghi đại diện và assert dữ liệu trả về.
+Never write a test that only asserts `applicationContext` loads successfully and treat that as proof of valid mapping. Perform a representative read/write and assert the returned data.
 
-## 6. Biến thể @ServiceConnection với Spring Boot 3.1+
+## 6. `@ServiceConnection` Variation with Spring Boot 3.1+
 
-Khi sử dụng Spring Boot hỗ trợ **Testcontainers service connections**, ta có thể dùng `@ServiceConnection` để Spring Boot tự tạo các connection details cần thiết từ CassandraContainer. Điều này làm gọn phần khai báo host, port và cấu hình driver.
+When using a Spring Boot version that supports **Testcontainers service connections**, you can use `@ServiceConnection` so Spring Boot automatically generates the required connection details from `CassandraContainer`. This simplifies declaring host, port, and driver configuration.
 
-Ví dụ biến thể của phần khởi tạo container trong cùng test class:
+Example variation of container setup in the same test class:
 
 ~~~java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -271,17 +271,17 @@ class AccountRepositoryServiceConnectionIT {
             DockerImageName.parse("cassandra:4.1")
         ).withInitScript("cassandra/schema.cql");
 
-    // Tiêm repository và đặt các @Test tương tự ví dụ trước.
+    // Inject repository and add @Test methods similar to the previous example.
 }
 ~~~
 
-Cần có dependency test `spring-boot-testcontainers` và phiên bản Spring Boot hỗ trợ Cassandra connection details. Nếu dùng biến thể này, thông thường **không cần** khai báo lại `@DynamicPropertySource` chỉ để truyền host/port/datacenter. Tuy nhiên, `@ServiceConnection` không tự động tạo schema nghiệp vụ hoặc chọn keyspace thay cho ứng dụng, nên vẫn cần script khởi tạo và `spring.cassandra.keyspace-name` như ví dụ.
+This requires the `spring-boot-testcontainers` test dependency and a Spring Boot version supporting Cassandra connection details. When using this variation, you generally **do not** need to re-declare `@DynamicPropertySource` just to pass host/port/datacenter. However, `@ServiceConnection` does not automatically create business schemas or select a keyspace for the application, so the init script and `spring.cassandra.keyspace-name` are still needed as shown.
 
-Chọn **một** cách cấp connection details nhất quán trong một test class để tránh khó truy nguồn cấu hình. Trong ứng dụng có cấu hình `CqlSession` tùy biến, cần bảo đảm cấu hình đó sử dụng chính endpoint của container.
+Choose **one** consistent way to supply connection details per test class to avoid confusion about configuration sources. In applications with a customized `CqlSession` configuration, verify that it actually uses the container's endpoint.
 
-## 7. Test truy vấn theo partition key và composite primary key
+## 7. Testing Partition Key and Composite Primary Key Queries
 
-Cassandra khuyến khích **thiết kế bảng theo truy vấn**. Nếu nghiệp vụ cần truy xuất toàn bộ đơn hàng của khách hàng, bảng có thể dùng partition key `customer_id` và clustering column `order_id`:
+Cassandra encourages **query-driven table design**. If business logic needs to retrieve all orders for a customer, the table can use partition key `customer_id` and clustering column `order_id`:
 
 ~~~sql
 CREATE TABLE shop_test.orders_by_customer (
@@ -292,7 +292,7 @@ CREATE TABLE shop_test.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (order_id DESC);
 ~~~
 
-Với schema này:
+With this schema:
 
 ~~~sql
 SELECT order_id, total_cents
@@ -300,137 +300,136 @@ FROM shop_test.orders_by_customer
 WHERE customer_id = ?;
 ~~~
 
-Truy vấn theo `customer_id` được hỗ trợ tự nhiên. Truy vấn toàn bộ đơn hàng chỉ theo `order_id` thì **không** đúng mô hình truy vấn này nếu không có bảng bổ sung hoặc cơ chế index thích hợp. Tách test riêng để kiểm chứng repository/template tạo đúng CQL theo key.
+Querying by `customer_id` is supported naturally. Querying all orders solely by `order_id` does **not** fit this query model without an additional table or an appropriate index mechanism. Write separate tests to verify that the repository/template emits valid CQL for the key.
 
-Một test tốt cho composite key nên xác nhận:
+A good test for a composite key should verify:
 
-1. Entity dùng `@PrimaryKeyClass`, `@PrimaryKeyColumn` và thứ tự `ordinal` đúng như primary key trong schema.
-2. Hai order thuộc cùng customer được đọc đúng khi truy vấn theo partition key.
-3. Kết quả có thứ tự clustering như yêu cầu khi dùng đúng query.
-4. Query không dựa vào `ALLOW FILTERING` để che một thiết kế partition key sai.
-5. Khi thêm cột cần đọc, phép chuyển đổi kiểu dữ liệu trong entity vẫn khớp schema.
+1. The entity uses `@PrimaryKeyClass`, `@PrimaryKeyColumn`, and `ordinal` values matching the schema's primary key.
+2. Two orders belonging to the same customer are read accurately when querying by partition key.
+3. Results follow the required clustering order when using the right query.
+4. Queries do not rely on `ALLOW FILTERING` to mask a broken partition key design.
+5. When columns to be read are added, entity data type conversions still match the schema.
 
-Lưu ý: `order_id timeuuid` phù hợp nếu cần định danh mang thông tin thời gian và muốn sắp xếp theo thời gian. Một `UUID.randomUUID()` thông thường sinh UUID version 4, **không thể dùng thay thế một giá trị timeuuid version 1**. Trong test, hãy tạo giá trị `timeuuid` bằng API phù hợp hoặc chọn loại `uuid` trong schema nếu nhu cầu không đòi hỏi timeuuid.
+Note: `order_id timeuuid` is suitable if you need a time-bearing identifier and want time-based ordering. A standard `UUID.randomUUID()` generates a version 4 UUID, **which cannot substitute for a version 1 timeuuid value**. In tests, generate `timeuuid` values using an appropriate API or use type `uuid` in the schema if timeuuid semantics are not required.
 
-## 8. Dữ liệu test, isolation và thứ tự thực thi
+## 8. Test Data, Isolation, and Execution Order
 
-Nếu các test dùng chung container và keyspace, tránh dựa vào thứ tự chạy giữa các phương thức. Các kỹ thuật phổ biến:
+When tests share a container and keyspace, avoid relying on execution order between methods. Common techniques:
 
-| Chiến lược | Ưu điểm | Điểm cần lưu ý |
+| Strategy | Advantage | Caveat |
 | --- | --- | --- |
-| UUID mới cho mỗi case | Đơn giản, ít xung đột giữa test chạy song song | Phải dọn dữ liệu hoặc dùng container ngắn hạn |
-| Dọn các row theo primary key trong `finally` / `@AfterEach` | Không ảnh hưởng dữ liệu của test khác | Phải lưu lại key đã tạo |
-| `TRUNCATE` bảng trước/sau test | Đảm bảo bảng sạch ở bài test tuần tự | Dễ phá dữ liệu của test chạy song song; chi phí cao |
-| Container/keyspace riêng theo nhóm test | Cách ly mạnh | Tốn thời gian và tài nguyên |
-| Reuse container giữa nhiều test class | Giảm khởi động lặp lại | Dữ liệu có thể sót giữa các lớp; phải quản lý isolation |
+| Fresh UUID per case | Simple, minimal conflict between parallel tests | Must clean up data or use short-lived containers |
+| Delete rows by primary key in `finally` / `@AfterEach` | Does not affect other tests' data | Must track created keys |
+| `TRUNCATE` table before/after test | Guarantees clean table for sequential tests | Easily destroys parallel tests' data; high cost |
+| Dedicated container/keyspace per test group | Strong isolation | Higher time and resource overhead |
+| Reuse container across multiple test classes | Reduces repeated startups | Data may linger across classes; must manage isolation |
 
-Trong ví dụ chính, mỗi test dùng UUID riêng và xóa row trong `finally`. Với tập test chạy song song và nhiều nhóm bảng, một keyspace riêng theo suite hoặc container riêng theo nhóm có thể đáng tin cậy hơn `TRUNCATE` toàn bộ.
+In the main example, each test uses a unique UUID and deletes the row in `finally`. For parallel test suites and multiple table groups, a separate keyspace per suite or dedicated container per group may be more reliable than truncating everything.
 
-**Cassandra không hỗ trợ transaction rollback theo cách mà các test Spring trên RDBMS thường dựa vào.** Vì vậy, thêm `@Transactional` không có nghĩa mọi ghi CQL được tự động rollback khi test kết thúc. Phải chủ động thiết kế dữ liệu test độc lập và có chiến lược cleanup.
+**Cassandra does not support transaction rollbacks the way Spring tests on RDBMS typically rely on.** Thus, adding `@Transactional` does not automatically roll back CQL writes when a test ends. You must actively design independent test data and a cleanup strategy.
 
-Cũng cần nhớ rằng `@Container static` được JUnit quản lý **trên phạm vi một test class**, còn Spring có cơ chế cache application context giữa các test class. Nếu context được tái sử dụng sau khi container cũ đã dừng nhưng connection details vẫn trỏ tới mapped port cũ, test có thể thất bại khó hiểu. Giữ lifecycle của container và lifecycle của context tương thích; khi cần dùng chung container cho nhiều class, quản lý container ở một phạm vi ổn định hoặc điều chỉnh context caching có chủ đích.
+Remember also that `@Container static` is managed by JUnit **for the scope of a single test class**, while Spring caches application contexts across test classes. If a context is reused after an old container has stopped while connection details still point to the old mapped port, tests can fail mysteriously. Keep container lifecycles and context lifecycles aligned; when sharing a container across multiple classes, manage the container in a stable scope or adjust context caching deliberately.
 
-## 9. Kiểm thử paging, consistency và giới hạn của container một node
+## 9. Testing Paging, Consistency, and Limitations of a Single-Node Container
 
 ### Paging
 
-Cassandra phân trang dựa trên paging state của driver, không hoạt động giống phân trang SQL dựa vào `OFFSET`. Khi kiểm thử, nên tạo đủ dữ liệu trong một partition phù hợp, cấu hình page size nhỏ và duyệt qua nhiều trang, sau đó kiểm chứng **tập ID đã đọc, thứ tự và không bị lặp/mất row**.
+Cassandra paginates using the driver's paging state, not like SQL pagination based on `OFFSET`. When testing, seed enough data inside an appropriate partition, configure a small page size, iterate across multiple pages, and verify **the set of read IDs, ordering, and absence of duplicate/missing rows**.
 
-Ví dụ kế hoạch test:
+Example test plan:
 
-- Tạo 23 row vào cùng một partition, với clustering key xác định.
-- Đọc theo thứ tự clustering với page size 10.
-- Duyệt tiếp bằng cơ chế paging phù hợp của Spring Data Cassandra/Java Driver đang dùng.
-- Assert nhận đủ 23 row, không trùng lặp, đúng thứ tự.
+- Insert 23 rows into the same partition with deterministic clustering keys.
+- Read in clustering order with page size 10.
+- Continue iterating using the appropriate paging mechanism for your Spring Data Cassandra / Java Driver version.
+- Assert all 23 rows are received, with no duplicates, in the right order.
 
-Tránh giả định mọi repository đều trả kiểu `Page` với tổng số dòng và offset như Spring Data JPA. Tùy API Spring Data Cassandra, ta có thể nhận `Slice` hoặc sử dụng paging state của driver. Nếu test đồng thời có ghi/xóa dữ liệu, kết quả các trang có thể thay đổi theo thời gian; để test có tính quyết định, nên cố định dữ liệu trong suốt quá trình duyệt.
+Avoid assuming every repository returns a `Page` with total row count and offset as in Spring Data JPA. Depending on the Spring Data Cassandra API, you may receive a `Slice` or use driver paging state. If a test concurrently writes or deletes data, page results may shift over time; for deterministic tests, keep data static during traversal.
 
 ### Consistency
 
-Trong script một node dùng replication factor 1, các mức như `ONE` và `LOCAL_QUORUM` không chứng minh hành vi của cluster nhiều replica. Integration test một node giúp xác nhận driver phát được câu lệnh với một consistency level hợp lệ, nhưng không kiểm chứng được:
+In a single-node script using replication factor 1, levels like `ONE` and `LOCAL_QUORUM` do not prove multi-replica cluster behavior. Single-node integration tests confirm the driver sends statements with a valid consistency level, but do not verify:
 
-- Read/write consistency khi một replica bị chậm hoặc mất mạng.
-- Chuyển coordinator, failover hoặc quyết định routing giữa nhiều node.
-- Phân phối partition, tác động của replication factor lớn hơn 1.
-- Độ trễ, throughput hoặc cân bằng tải của cluster production.
+- Read/write consistency when a replica is slow or unreachable over the network.
+- Coordinator switching, failover, or routing decisions across multiple nodes.
+- Partition distribution and the effects of a replication factor greater than 1.
+- Latency, throughput, or load balancing of a production cluster.
 
-Muốn đánh giá các đặc điểm đó, cần môi trường test nhiều node được cấu hình topology, keyspace replication và mạng phù hợp; mô hình cluster đó nằm ngoài phạm vi một `CassandraContainer` đơn lẻ.
+Evaluating those characteristics requires a multi-node test environment configured with appropriate topology, keyspace replication, and networking; that cluster model is beyond the scope of a single `CassandraContainer`.
 
-### Hiệu năng
+### Performance
 
-Không dùng thời gian của một test Testcontainers để kết luận latency production vì startup Docker, máy CI, số node và storage khác môi trường thật. Nên tách **thời gian khởi động container** khỏi thời gian query khi đo; nếu muốn đánh giá paging hoặc hot partition, cần benchmark có warmup, lượng dữ liệu và topology đại diện.
+Do not use the execution time of a Testcontainers test to infer production latency because Docker startup, CI runners, node counts, and storage differ from production. Separate **container startup time** from query time when measuring; to evaluate paging or hot partitions, run benchmarks with warmup, representative data volumes, and representative topology.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi / triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Error / Symptom | Causes to Check | How to Handle |
 | --- | --- | --- |
-| Testcontainers báo không tìm được Docker environment | Docker chưa chạy, runner không cấp runtime, permission/socket không khả dụng | Xác nhận Docker từ chính tiến trình chạy test và cấu hình CI |
-| Cassandra startup timeout | Image cần thêm thời gian, host thiếu RAM/CPU, init CQL lỗi | Xem container logs, tài nguyên và script; điều chỉnh thời hạn khởi động nếu thực sự cần |
-| `AllNodesFailedException` / connection refused | Hard-code `localhost:9042`, sai mapped port, container đã dừng | Dùng `getHost()`/`getMappedPort(9042)`, kiểm tra lifecycle |
-| `NoNodeAvailableException` hoặc lỗi chọn node | Contact point, DNS, local datacenter không khớp | Lấy datacenter từ container và kiểm tra driver |
-| Keyspace/table không tồn tại | Chưa chạy init script hoặc file không nằm trên test classpath | Kiểm tra đường dẫn `src/test/resources`, nội dung và log khởi tạo |
-| Mapping exception khi đọc dữ liệu | Tên cột, type, primary key annotation sai | Đối chiếu entity với CQL schema thật |
-| Test chạy riêng đạt nhưng chạy cùng suite thất bại | Dữ liệu dùng chung, `TRUNCATE` cạnh tranh, container/context cache khác lifecycle | Dùng key riêng, cleanup theo key, thống nhất cách chia sẻ container |
-| Test rất chậm | Mỗi test method/class mở container mới không cần thiết | Dùng `static @Container` theo class, tổ chức suite hợp lý |
+| Testcontainers reports Docker environment not found | Docker not running, runner lacks runtime, permissions/socket unavailable | Verify Docker from the test runner process and CI configuration |
+| Cassandra startup timeout | Image needs more time, host lacks RAM/CPU, CQL init error | Check container logs, resources, and script; increase startup timeout if genuinely needed |
+| `AllNodesFailedException` / connection refused | Hardcoded `localhost:9042`, wrong mapped port, container already stopped | Use `getHost()`/`getMappedPort(9042)` and inspect lifecycle |
+| `NoNodeAvailableException` or node selection failure | Contact point, DNS, local datacenter mismatch | Obtain datacenter from the container and verify driver config |
+| Keyspace/table does not exist | Init script did not run or file is not on test classpath | Check `src/test/resources` path, contents, and init logs |
+| Mapping exception when reading data | Wrong column name, type, or primary key annotations | Cross-check entity against the actual CQL schema |
+| Tests pass alone but fail as a suite | Shared data, competing `TRUNCATE`, mismatched container/context cache lifecycles | Use unique keys, key-based cleanup, align container sharing |
+| Very slow tests | Unnecessarily starting a new container per test method/class | Use class-level `static @Container`, organize test suites sensibly |
 
-Nếu test thất bại khi dùng `withInitScript()`, hãy đọc **nguyên nhân lỗi khởi tạo CQL** thay vì chỉ đọc stack trace repository. Một dấu chấm phẩy bị thiếu, sai tên keyspace hoặc kiểu dữ liệu không hợp lệ trong script có thể khiến toàn bộ integration test chưa sẵn sàng.
+If a test fails while using `withInitScript()`, read **the CQL initialization failure cause** instead of just the repository stack trace. A missing semicolon, wrong keyspace name, or invalid data type in the script can prevent the entire integration test from starting cleanly.
 
-Khi chẩn đoán kết nối, nên xác định ranh giới lỗi: Docker startup → container ready → kết nối TCP/CQL → chọn datacenter → khởi tạo keyspace/schema → repository query. Thứ tự này giúp phân biệt lỗi test environment với lỗi mapping hay truy vấn nghiệp vụ.
+When diagnosing connections, identify the failure boundary: Docker startup → container ready → TCP/CQL connection → datacenter selection → keyspace/schema initialization → repository query. This order helps distinguish test environment issues from mapping or business query bugs.
 
-## 11. Tích hợp CI và tối ưu thời gian chạy
+## 11. CI Integration and Runtime Optimization
 
-Một pipeline CI có kiểm thử Cassandra thực thường cần:
+A CI pipeline running real Cassandra tests typically needs:
 
-1. Docker hoặc runtime container mà Testcontainers hỗ trợ.
-2. Khả năng kéo image Cassandra từ registry cho phép.
-3. CPU, RAM và timeout đủ cho quá trình Cassandra bootstrap.
-4. Test task chạy integration tests sau khi mã và dependencies được build.
-5. Báo cáo JUnit và container logs khi test lỗi.
+1. Docker or a container runtime supported by Testcontainers.
+2. Ability to pull the Cassandra image from an allowed registry.
+3. Sufficient CPU, RAM, and timeouts for Cassandra bootstrap.
+4. A test task running integration tests after code and dependencies build.
+5. JUnit reports and container logs collected on test failures.
 
-Có thể tách test nhanh và test tích hợp theo convention của dự án, ví dụ tên lớp kết thúc bằng `IT`. **Tên `IT` tự nó không đảm bảo Gradle/Maven sẽ chạy hay bỏ qua class đó**; cần cấu hình test task hoặc plugin phù hợp. Trong Maven có thể dùng cơ chế Surefire/Failsafe tùy quy ước; trong Gradle có thể tạo test suite/task integration test.
+Fast tests and integration tests can be separated by project convention, such as class names ending in `IT`. **The `IT` suffix alone does not guarantee Gradle/Maven will run or skip that class**; configure the appropriate test task or plugin. In Maven you can use Surefire/Failsafe per convention; in Gradle you can configure a dedicated test suite/task for integration tests.
 
-Không bật `withReuse(true)` một cách tùy tiện trong CI: container tái sử dụng giữa các lần chạy có thể giữ lại dữ liệu và làm test phụ thuộc trạng thái trước đó. Việc reuse có thể hữu ích cho máy phát triển khi được cấu hình có chủ đích, nhưng CI nên ưu tiên môi trường lặp lại được và dễ truy vết.
+Do not carelessly enable `withReuse(true)` in CI: a container reused across runs can retain stale data and make tests depend on prior state. Reuse can be helpful on developer machines when configured intentionally, whereas CI should prioritize repeatable, traceable environments.
 
-Nếu muốn giảm thời gian, tối ưu bằng cách nhóm các case liên quan vào một test class với container static, tái sử dụng cấu hình Spring hợp lý, và giữ test data nhỏ. Không cần khởi động Cassandra để kiểm tra một phép biến đổi Java thuần túy có thể test bằng unit test.
+To reduce runtime, optimize by grouping related cases into a test class with a static container, reusing Spring configurations sensibly, and keeping test data small. You do not need to start Cassandra to test a pure Java transformation that can be verified with a unit test.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-### Bài tập 1 — Xác định lỗi môi trường
+### Exercise 1 — Identifying an Environment Error
 
-Một test sử dụng `new CassandraContainer<>("cassandra:4.1")` chạy trên laptop nhưng CI báo connection refused ở `localhost:9042`. CI đã khởi động container thành công.
+A test using `new CassandraContainer<>("cassandra:4.1")` passes on a laptop, but CI fails with connection refused on `localhost:9042`. CI started the container successfully.
 
-**Gợi ý đáp án:** Test đang dùng cổng mặc định của host thay vì mapped port do Testcontainers cấp. Lấy host từ `getHost()`, cổng từ `getMappedPort(9042)` và truyền vào Spring Boot bằng `@DynamicPropertySource` hoặc dùng `@ServiceConnection` nếu phiên bản hỗ trợ.
+**Suggested answer:** The test is using the default host port instead of the mapped port assigned by Testcontainers. Retrieve the host from `getHost()` and port from `getMappedPort(9042)`, and pass them to Spring Boot via `@DynamicPropertySource`, or use `@ServiceConnection` if supported by your version.
 
-### Bài tập 2 — Kiểm tra thiết kế theo truy vấn
+### Exercise 2 — Checking Query-Driven Design
 
-Bảng `orders_by_customer` có primary key `((customer_id), order_id)`. Repository chỉ truyền `order_id` vào điều kiện `WHERE`, rồi yêu cầu `ALLOW FILTERING` để query chạy.
+Table `orders_by_customer` has primary key `((customer_id), order_id)`. The repository passes only `order_id` in the `WHERE` clause, and then adds `ALLOW FILTERING` to make the query run.
 
-**Gợi ý đáp án:** Kiểm tra lại yêu cầu truy vấn và thiết kế bảng. Query theo `customer_id` phù hợp với partition key hiện có; nếu nghiệp vụ thực sự cần tra cứu theo `order_id`, có thể cần một bảng denormalized khác được tổ chức theo `order_id`, được cập nhật theo chiến lược nhất quán của ứng dụng. Testcontainers sẽ giúp phát hiện câu CQL không phù hợp nhưng không thay người thiết kế quyết định mô hình bảng.
+**Suggested answer:** Revisit the query requirement and table design. Querying by `customer_id` matches the current partition key; if the business genuinely needs lookup by `order_id`, you may need another denormalized table keyed by `order_id`, updated according to the application's consistency strategy. Testcontainers helps catch unsuitable CQL, though it does not replace the designer in choosing the table model.
 
-### Bài tập 3 — Dữ liệu test bị rò rỉ
+### Exercise 3 — Leaking Test Data
 
-Hai test cùng `TRUNCATE shop_test.accounts_by_id` trong `@BeforeEach` và chạy song song. Một test đôi khi không tìm thấy row vừa ghi.
+Two tests both `TRUNCATE shop_test.accounts_by_id` in `@BeforeEach` and run in parallel. One test occasionally cannot find the row it just wrote.
 
-**Gợi ý đáp án:** Test này có thể xóa dữ liệu của test kia. Dùng ID độc lập, cleanup theo primary key hoặc tách keyspace/container theo nhóm. Không giả định `@Transactional` sẽ rollback mọi thao tác CQL.
+**Suggested answer:** One test may be wiping the other test's data. Use independent IDs, primary-key-based cleanup, or separate keyspaces/containers per group. Do not assume `@Transactional` will roll back CQL operations.
 
-### Bài tập 4 — Kết quả consistency
+### Exercise 4 — Interpreting Consistency Results
 
-Integration test một container với RF=1 đạt khi đọc bằng consistency `LOCAL_QUORUM`. Nhóm phát triển muốn từ đó kết luận hệ thống vẫn đọc chính xác khi một node trong cụm 3 replica bị hỏng.
+A single-container integration test with RF=1 passes when reading with `LOCAL_QUORUM`. The development team wants to conclude from this that the system will still read accurately when one node in a 3-replica cluster fails.
 
-**Gợi ý đáp án:** Kết luận không hợp lệ. RF=1 trong một node không tạo kịch bản quorum của ba replica. Cần thử trên cluster nhiều node, với replication strategy, consistency level và fault injection phản ánh mục tiêu kiểm thử.
+**Suggested answer:** The conclusion is invalid. RF=1 on one node does not reproduce a three-replica quorum scenario. You need to test on a multi-node cluster with a replication strategy, consistency level, and fault injection reflecting the test goal.
 
-## 13. Checklist trước khi coi integration test đủ tin cậy
+## 13. Checklist Before Trusting Integration Tests
 
-- [ ] Phiên bản Testcontainers, Cassandra image, Spring Boot và Java Driver tương thích; dependency/import thống nhất.
-- [ ] Docker và tài nguyên đủ để Cassandra khởi động trong môi trường local và CI.
-- [ ] Chỉ dùng host/port do container cung cấp, không hard-code cổng publish.
-- [ ] Cấu hình local datacenter, keyspace và schema khớp Cassandra đang chạy.
-- [ ] Schema CQL được khởi tạo có kiểm soát và đại diện cho schema ứng dụng.
-- [ ] Test thực sự lưu, đọc và assert dữ liệu bằng repository hoặc `CassandraTemplate`.
-- [ ] Test có dữ liệu độc lập, cleanup rõ ràng, không phụ thuộc thứ tự.
-- [ ] Test query đúng partition key; paging và consistency được hiểu trong giới hạn một node.
-- [ ] Lifecycle Spring context và CassandraContainer không gây stale connection giữa test class.
-- [ ] CI thu thập đủ log khi container hoặc CQL init thất bại.
+- [ ] Testcontainers, Cassandra image, Spring Boot, and Java Driver versions are compatible; dependencies/imports are consistent.
+- [ ] Docker and resources are sufficient for Cassandra startup in both local and CI environments.
+- [ ] Only host/port supplied by the container are used; published ports are never hardcoded.
+- [ ] Local datacenter, keyspace, and schema configuration match the running Cassandra instance.
+- [ ] CQL schema is initialized in a controlled manner and represents the application schema.
+- [ ] Tests actually write, read, and assert data using a repository or `CassandraTemplate`.
+- [ ] Tests have independent data, clear cleanup, and no order dependencies.
+- [ ] Queries use proper partition keys; paging and consistency are interpreted within single-node limits.
+- [ ] Spring context and `CassandraContainer` lifecycles do not cause stale connections across test classes.
+- [ ] CI collects sufficient logs when container startup or CQL initialization fails.
 
-**Ghi nhớ:** Giá trị của `CassandraContainer` là đưa Cassandra thật vào vòng kiểm thử Spring Data Cassandra một cách có thể lặp lại. Hãy bắt đầu từ một schema được thiết kế theo truy vấn, để Testcontainers cung cấp endpoint lúc runtime, thực hiện thao tác repository/template có assertion và làm sạch dữ liệu test. Khi cần chứng minh khả năng chịu lỗi hay tính nhất quán của hệ phân tán, phải chuyển sang môi trường kiểm thử nhiều node phù hợp.
-
+**Key takeaway:** the value of `CassandraContainer` is bringing real Cassandra into the Spring Data Cassandra test loop in a repeatable way. Start with a query-driven schema, let Testcontainers provide the endpoint at runtime, execute repository/template operations with assertions, and clean up test data. When you need to prove fault tolerance or distributed consistency, move to an appropriate multi-node test environment.

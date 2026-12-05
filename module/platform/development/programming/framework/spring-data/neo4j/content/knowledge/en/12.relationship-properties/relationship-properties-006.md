@@ -1,14 +1,14 @@
-# Cập nhật thuộc tính relationship mà giữ đúng định danh
+# Updating Relationship Properties While Preserving Identity
 
-Trong Neo4j, relationship là một phần tử riêng của đồ thị. Nó có điểm đầu, điểm cuối, type và có thể có nhiều property mô tả chính mối liên kết đó. Khi cập nhật một property như `role`, `status` hoặc `joinedAt`, ứng dụng thường muốn thay đổi đúng relationship hiện có, giữ nguyên hai node đầu cuối và các property còn lại.
+In Neo4j, a relationship is a distinct element of the graph. It has a start node, an end node, a type, and can have multiple properties describing the link itself. When updating a property such as `role`, `status`, or `joinedAt`, the application usually wants to modify the exact existing relationship, keeping both endpoint nodes and the remaining properties intact.
 
-Spring Data Neo4j (SDN) hỗ trợ ánh xạ relationship có property bằng `@RelationshipProperties`, `@TargetNode` và `@RelationshipId`. Hiểu vai trò của định danh relationship giúp tránh vô tình xóa rồi tạo lại liên kết, cập nhật nhầm một trong nhiều relationship song song hoặc làm mất dữ liệu đi kèm relationship.
+Spring Data Neo4j (SDN) supports mapping relationships with properties using `@RelationshipProperties`, `@TargetNode`, and `@RelationshipId`. Understanding the role of relationship identity helps prevent accidentally deleting and recreating links, updating the wrong relationship among parallel relationships, or losing data attached to a relationship.
 
-## 1. Relationship có định danh riêng với hai node đầu cuối
+## 1. Relationships Have Their Own Identity Beyond the Two Endpoint Nodes
 
-Một relationship được xác định trong graph bởi node nguồn, node đích và relationship type, nhưng Neo4j vẫn cho phép nhiều relationship cùng type nối cùng một cặp node. Mỗi relationship có thể mang bộ property riêng.
+A relationship is identified in the graph by its source node, target node, and relationship type, yet Neo4j still allows multiple relationships of the same type connecting the same pair of nodes. Each relationship can carry its own set of properties.
 
-Ví dụ, một người dùng có thể tham gia cùng một nhóm với các vai trò khác nhau theo từng chương trình thành viên:
+For example, a user can belong to the same group with different roles under different membership programs:
 
 ```cypher
 CREATE (u:User {userId: 'U-101', name: 'Lan'})
@@ -25,7 +25,7 @@ CREATE (u)-[:MEMBER_OF {
 }]->(g);
 ```
 
-Hai relationship `MEMBER_OF` có cùng node nguồn, node đích và type, nhưng là hai liên kết khác nhau. Property `membershipKey` là khóa nghiệp vụ do ứng dụng định nghĩa để phân biệt từng lần tham gia. Nếu chỉ tìm theo `User`, `Group` và type, truy vấn sẽ khớp cả hai relationship.
+Both `MEMBER_OF` relationships have the same source node, target node, and type, yet they are two distinct links. The `membershipKey` property is an application-defined business key used to distinguish each membership instance. Matching only by `User`, `Group`, and type will match both relationships.
 
 ```mermaid
 graph LR
@@ -33,11 +33,11 @@ graph LR
     U -->|MEMBER_OF M-1002: REVIEWER| G
 ```
 
-Khi cần cập nhật một relationship cụ thể, phải xác định đúng relationship đó. Việc chỉ xác định được hai node đầu cuối chưa chắc đã đủ.
+When you need to update a specific relationship, you must identify that exact relationship. Identifying only the two endpoint nodes may not be enough.
 
-## 2. Ánh xạ relationship properties trong SDN
+## 2. Mapping Relationship Properties in SDN
 
-SDN dùng `@RelationshipProperties` để ánh xạ các property của relationship thành một lớp Java. `@TargetNode` chỉ node ở đầu kia của liên kết; `@RelationshipId` giữ định danh kỹ thuật mà SDN dùng để nhận diện relationship đã được nạp.
+SDN uses `@RelationshipProperties` to map a relationship's properties into a Java class. `@TargetNode` points to the node at the other end of the link; `@RelationshipId` holds the technical identifier that SDN uses to recognize a loaded relationship.
 
 ```java
 import java.time.LocalDate;
@@ -84,7 +84,7 @@ public class Membership {
 }
 ```
 
-Entity `User` khai báo collection các relationship properties:
+The `User` entity declares a collection of relationship properties:
 
 ```java
 import java.util.ArrayList;
@@ -122,34 +122,34 @@ public class User {
 }
 ```
 
-Các annotation có vai trò riêng:
+Each annotation has a distinct role:
 
-- `@RelationshipProperties` đánh dấu lớp mô tả relationship có property.
-- `@RelationshipId` giữ định danh kỹ thuật của relationship để SDN nhận biết liên kết đã được nạp.
-- `@TargetNode` tham chiếu entity ở đầu kia của relationship.
-- `@Relationship` trên entity root khai báo relationship type và hướng duyệt.
-- `membershipKey` là khóa nghiệp vụ do ứng dụng quản lý; nó khác với `id` kỹ thuật của SDN.
+- `@RelationshipProperties` marks the class describing a relationship with properties.
+- `@RelationshipId` holds the relationship's technical identifier so SDN recognizes a loaded link.
+- `@TargetNode` references the entity at the other end of the relationship.
+- `@Relationship` on the root entity declares the relationship type and traversal direction.
+- `membershipKey` is an application-managed business key; it is distinct from SDN's technical `id`.
 
-Không tự gán `id` được đánh dấu `@RelationshipId` như thể đó là mã nghiệp vụ. SDN quản lý giá trị này khi đọc và ghi relationship. Với các phiên bản SDN/Neo4j hiện đại, internal relationship id là chi tiết kỹ thuật; không dùng nó làm định danh bền vững cho API hoặc dữ liệu nghiệp vụ. Nếu cần tham chiếu lâu dài, hãy dùng property khóa nghiệp vụ như `membershipKey`.
+Do not manually assign the `id` annotated with `@RelationshipId` as if it were a business code. SDN manages this value when reading and writing relationships. In modern SDN/Neo4j versions, the internal relationship id is a technical detail; do not use it as a durable identifier for APIs or business data. If a long-lived reference is needed, use a business key property such as `membershipKey`.
 
-## 3. Vì sao phải giữ đúng định danh relationship?
+## 3. Why Must Relationship Identity Be Preserved?
 
-Giả sử một `User` đã có relationship `MEMBER_OF` với `Group`, kèm `membershipKey`, `joinedAt`, `role` và một số property khác. Khi chỉ đổi `role`, mục tiêu là cập nhật đúng relationship hiện tại.
+Suppose a `User` already has a `MEMBER_OF` relationship with `Group`, carrying `membershipKey`, `joinedAt`, `role`, and several other properties. When changing only `role`, the goal is to update the exact existing relationship.
 
-Nếu entity được nạp từ graph, wrapper `Membership` mang theo `@RelationshipId`. Khi thay đổi property trên chính wrapper đó rồi lưu entity root, SDN có thể nhận diện relationship đã tồn tại và đồng bộ thay đổi lên đúng relationship.
+If the entity is loaded from the graph, the `Membership` wrapper carries `@RelationshipId`. When modifying a property on that exact wrapper and saving the root entity, SDN can recognize the existing relationship and synchronize the change to the right relationship.
 
 ```java
 user.changeMembershipRole("M-1001", "ADMIN");
 userRepository.save(user);
 ```
 
-Trong thao tác này, cần giữ lại instance relationship đã được nạp và các dữ liệu cần thiết của aggregate. Tránh thay toàn bộ collection bằng các wrapper mới không có định danh kỹ thuật nếu ý định chỉ là sửa property. Một wrapper mới có thể được xem như một relationship mới; tùy trạng thái collection và mapping, các relationship cũ không còn trong graph object có thể bị loại bỏ khi đồng bộ.
+During this operation, preserve the loaded relationship instance and the required aggregate data. Avoid replacing the entire collection with new wrappers that lack technical identifiers if the intent is only to modify a property. A new wrapper may be treated as a new relationship; depending on collection state and mapping, old relationships no longer present in the object graph may be removed during synchronization.
 
-Điều này đặc biệt quan trọng khi có nhiều relationship cùng type nối cùng hai node. Node đích `Group G-01` không đủ để phân biệt `M-1001` với `M-1002`; khóa nghiệp vụ hoặc định danh relationship đã được SDN nạp giúp xác định đúng liên kết.
+This is especially important when multiple relationships of the same type connect the same two nodes. The target node `Group G-01` is not enough to distinguish `M-1001` from `M-1002`; the business key or the relationship identifier loaded by SDN helps pinpoint the exact link.
 
-## 4. Cập nhật property bằng Cypher mà giữ nguyên relationship
+## 4. Updating Properties with Cypher While Keeping the Relationship Intact
 
-Cypher dùng `SET` để thay đổi property trên relationship đang được khớp. Nếu chỉ cần sửa `role`, không cần xóa và tạo relationship mới:
+Cypher uses `SET` to modify properties on a matched relationship. If you only need to change `role`, there is no need to delete and recreate the relationship:
 
 ```cypher
 MATCH (u:User {userId: $userId})
@@ -163,20 +163,20 @@ RETURN r.membershipKey AS membershipKey,
        r.updatedAt AS updatedAt;
 ```
 
-`MATCH` xác định relationship bằng node nguồn, type, khóa nghiệp vụ và node đích. `SET` thay đổi hai property được chỉ định; các property khác như `joinedAt` và `membershipKey` vẫn được giữ nguyên. Vì câu lệnh không dùng `DELETE` hoặc tạo relationship mới, nó cập nhật đúng relationship đã khớp.
+`MATCH` identifies the relationship by source node, type, business key, and target node. `SET` modifies the two specified properties; other properties such as `joinedAt` and `membershipKey` remain intact. Because the statement does not use `DELETE` or create a new relationship, it updates the exact matched relationship.
 
-Nếu khóa nghiệp vụ chỉ duy nhất trong phạm vi một user, điều kiện kết hợp `userId` và `membershipKey` là đủ theo quy ước đó. Nếu khóa chỉ duy nhất trong phạm vi một cặp user/group, hãy bổ sung điều kiện node đích. Thiết kế phạm vi khóa nhất quán và kiểm tra số lượng relationship khớp trước khi cập nhật trong các thao tác quản trị quan trọng.
+If the business key is unique within a single user, the combined condition on `userId` and `membershipKey` is sufficient under that convention. If the key is only unique within a user/group pair, add the target node condition. Design consistent key scopes and check the number of matched relationships before updating in critical administrative operations.
 
-### Tránh cập nhật nhiều relationship ngoài ý muốn
+### Avoiding Unintended Multi-Relationship Updates
 
-Truy vấn sau quá rộng nếu có nhiều relationship `MEMBER_OF` giữa cùng hai node:
+The following query is too broad if there are multiple `MEMBER_OF` relationships between the same two nodes:
 
 ```cypher
 MATCH (u:User {userId: $userId})-[r:MEMBER_OF]->(g:Group {groupId: $groupId})
 SET r.role = $newRole;
 ```
 
-Truy vấn này cập nhật mọi relationship cùng type nối cặp node đã chọn. Nếu chỉ muốn cập nhật một lần tham gia, hãy thêm `membershipKey` hoặc tiêu chí nhận diện nghiệp vụ tương đương:
+This query updates every relationship of the same type connecting the selected pair of nodes. If you only want to update one membership instance, add `membershipKey` or equivalent business-identifying criteria:
 
 ```cypher
 MATCH (u:User {userId: $userId})
@@ -185,11 +185,11 @@ MATCH (u:User {userId: $userId})
 SET r.role = $newRole;
 ```
 
-Không nên dùng `LIMIT 1` để che đi việc điều kiện `MATCH` chưa đủ cụ thể. Nếu có nhiều kết quả, chọn một kết quả tùy ý có thể cập nhật nhầm relationship.
+Do not use `LIMIT 1` to mask an insufficiently specific `MATCH` condition. If multiple results match, picking an arbitrary one can update the wrong relationship.
 
-## 5. Cập nhật qua entity đã nạp trong Spring Data Neo4j
+## 5. Updating Through Loaded Entities in Spring Data Neo4j
 
-Khi thao tác thuộc mô hình domain, có thể nạp entity root cùng các relationship cần thiết, thay đổi property trên relationship object và lưu root trong transaction.
+When operating through the domain model, you can load the root entity together with the required relationships, modify properties on the relationship object, and save the root within a transaction.
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -198,7 +198,7 @@ public interface UserRepository extends Neo4jRepository<User, String> {
 }
 ```
 
-Service tìm đúng wrapper bằng khóa nghiệp vụ và thay đổi thuộc tính:
+The service finds the right wrapper by business key and changes the attribute:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -224,13 +224,13 @@ public class MembershipService {
 }
 ```
 
-Ví dụ giả định repository load được collection `memberships` cần thay đổi. Hãy kiểm tra độ sâu và graph mapping thực tế của truy vấn nạp entity trong phiên bản SDN đang dùng. Nếu relationship không được nạp, không thể tìm wrapper hiện có để cập nhật. Khi aggregate lớn, có thể dùng custom query hoặc phương thức đọc riêng để nạp đúng các relationship cần thiết.
+The example assumes the repository loads the `memberships` collection to be modified. Check the actual fetch depth and graph mapping of the entity-loading query in your SDN version. If the relationship is not loaded, the existing wrapper cannot be found for updating. When the aggregate is large, a custom query or dedicated read method can be used to load only the needed relationships.
 
-`@Transactional` giúp các thao tác đọc và ghi trong use case được thực hiện trong cùng transaction Neo4j khi transaction manager đã được cấu hình. Không trộn một entity cũ trong bộ nhớ với thay đổi relationship được cập nhật trực tiếp bằng Cypher rồi tiếp tục lưu entity đó mà chưa đồng bộ lại trạng thái.
+`@Transactional` ensures read and write operations in the use case execute within the same Neo4j transaction when a transaction manager is configured. Do not mix an in-memory stale entity with relationship changes updated directly via Cypher and then continue saving that entity without re-synchronizing its state.
 
-## 6. Cập nhật bằng Neo4jClient
+## 6. Updating with Neo4jClient
 
-Với thao tác cập nhật tập trung vào một relationship cụ thể, `Neo4jClient` cho phép thực hiện Cypher có tham số mà không cần nạp toàn bộ object graph:
+For updates focused on a specific relationship, `Neo4jClient` lets you execute parameterized Cypher without loading the entire object graph:
 
 ```java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -267,36 +267,36 @@ public class MembershipWriter {
 }
 ```
 
-Giá trị trả về cho biết số relationship được khớp. Với quy tắc một `membershipKey` chỉ xuất hiện một lần trong phạm vi user, kết quả mong đợi là `1`; `0` nghĩa là không tìm thấy liên kết phù hợp. Nếu kết quả lớn hơn `1`, cần xem lại phạm vi khóa và dữ liệu. Nếu cần phân biệt không tìm thấy với dữ liệu bị trùng, có thể kiểm tra count và phát sinh lỗi nghiệp vụ thay vì chỉ trả về số lượng.
+The return value indicates the number of matched relationships. With a rule that one `membershipKey` appears only once per user, the expected result is `1`; `0` means no matching link was found. If the result is greater than `1`, review the key scope and data. If you need to distinguish not-found from duplicate data, check the count and raise a business error instead of merely returning the count.
 
-`SET` cập nhật property trên relationship hiện có. Cách này phù hợp cho thao tác cập nhật hẹp, nhưng nếu domain có invariant phức tạp liên quan đến nhiều field hoặc nhiều relationship, hãy đặt kiểm tra nghiệp vụ ở service/domain layer trước khi chạy câu lệnh.
+`SET` updates properties on the existing relationship. This approach suits narrow updates, but if the domain has complex invariants spanning multiple fields or multiple relationships, place business validation in the service/domain layer before running the statement.
 
-## 7. Phân biệt định danh kỹ thuật và khóa nghiệp vụ
+## 7. Distinguishing Technical Identifiers and Business Keys
 
-Trong ví dụ `Membership`, có hai loại định danh:
+In the `Membership` example, there are two kinds of identifiers:
 
-| Định danh | Ví dụ | Mục đích |
+| Identifier | Example | Purpose |
 |---|---|---|
-| `@RelationshipId` | `Long id` | Định danh kỹ thuật SDN dùng để nhận diện relationship đã được nạp |
-| `membershipKey` | `M-1001` | Khóa nghiệp vụ dùng để tìm, tham chiếu và trao đổi dữ liệu relationship |
+| `@RelationshipId` | `Long id` | Technical identifier used by SDN to recognize a loaded relationship |
+| `membershipKey` | `M-1001` | Business key used to look up, reference, and exchange relationship data |
 
-Không dùng internal ID như mã nghiệp vụ vì nó phụ thuộc vào cơ chế lưu trữ và không phải hợp đồng định danh lâu dài của domain. Không tự tạo giá trị cho `@RelationshipId`. Nếu API cần một mã quan hệ ổn định, hãy lưu property riêng như `membershipKey` và xác định quy tắc duy nhất của nó.
+Do not use the internal ID as a business code because it depends on the storage mechanism and is not a durable domain identification contract. Do not manually generate values for `@RelationshipId`. If an API needs a stable relationship code, store a separate property such as `membershipKey` and define its uniqueness rules.
 
-Neo4j có hàm `elementId()` để lấy định danh phần tử trong database. Giá trị này hữu ích trong một số thao tác kỹ thuật hoặc chẩn đoán, nhưng không nên lưu làm khóa nghiệp vụ lâu dài hoặc dùng làm định danh công khai. Hãy ưu tiên khóa domain được ứng dụng kiểm soát.
+Neo4j provides the `elementId()` function to retrieve an element's identifier in the database. This value is useful in certain technical or diagnostic operations, but should not be stored as a long-term business key or exposed as a public identifier. Prefer domain keys controlled by the application.
 
-## 8. Transaction và cập nhật đồng thời
+## 8. Transactions and Concurrent Updates
 
-Khi nhiều request có thể cập nhật cùng relationship, transaction giúp mỗi câu lệnh ghi có tính nguyên tử. Tuy nhiên, transaction không tự giải quyết xung đột nghiệp vụ giữa hai request cùng đọc một giá trị cũ rồi ghi đè lẫn nhau.
+When multiple requests can update the same relationship, transactions ensure each write statement is atomic. However, transactions do not automatically resolve business conflicts between two requests that both read an old value and overwrite each other.
 
-Một số cách kiểm soát:
+Some ways to control this:
 
-1. Giới hạn cập nhật bằng khóa relationship cụ thể, không match rộng theo hai node.
-2. Đọc trạng thái hiện tại trong transaction nếu quy tắc mới phụ thuộc vào trạng thái cũ.
-3. Dùng điều kiện cập nhật có kiểm tra phiên bản hoặc giá trị hiện tại nếu cần optimistic concurrency.
-4. Kiểm tra số relationship được cập nhật và xử lý trường hợp không tìm thấy hoặc nhiều hơn một kết quả.
-5. Tránh thay toàn bộ collection relationship nếu use case chỉ sửa một property trên một liên kết.
+1. Scope the update with a specific relationship key rather than matching broadly by the two nodes.
+2. Read the current state inside the transaction if the new rule depends on the prior state.
+3. Use an update condition checking a version or current value if optimistic concurrency is needed.
+4. Inspect the count of updated relationships and handle cases where zero or more than one result is matched.
+5. Avoid replacing the entire relationship collection when the use case only modifies one property on a single link.
 
-Ví dụ cập nhật có điều kiện theo trạng thái hiện tại:
+Example of a conditional update based on current state:
 
 ```cypher
 MATCH (u:User {userId: $userId})
@@ -306,24 +306,24 @@ SET r.role = 'ADMIN'
 RETURN count(r) AS updatedCount;
 ```
 
-Điều kiện `role: 'MEMBER'` khiến truy vấn chỉ chuyển role nếu giá trị hiện tại còn là `MEMBER`. Nếu một request khác đã thay đổi role trước đó, truy vấn không cập nhật relationship. Ứng dụng cần diễn giải kết quả `0` như một xung đột hoặc trạng thái không còn phù hợp, tùy quy tắc use case.
+The `role: 'MEMBER'` condition causes the query to switch the role only if the current value is still `MEMBER`. If another request has already changed the role beforehand, the query does not update the relationship. The application must interpret a `0` result as a conflict or a no-longer-valid state, depending on the use case rules.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Chỉ match theo hai node và relationship type | Cập nhật nhiều relationship song song | Thêm khóa nghiệp vụ hoặc điều kiện phân biệt rõ ràng |
-| Tạo wrapper mới khi chỉ muốn sửa property | SDN có thể xem đó là relationship mới hoặc đồng bộ collection khác với mong muốn | Cập nhật wrapper đã nạp, giữ `@RelationshipId` do SDN quản lý |
-| Tự gán `@RelationshipId` | Can thiệp vào định danh kỹ thuật của persistence mapping | Để SDN quản lý internal relationship id |
-| Dùng internal ID làm mã nghiệp vụ | Liên kết API/domain với chi tiết lưu trữ | Tạo property khóa nghiệp vụ ổn định |
-| Xóa rồi tạo relationship mới để đổi một property | Có thể mất property khác, thay đổi identity và phát sinh tác dụng phụ | Dùng `SET r.property = ...` |
-| Dùng `LIMIT 1` cho pattern mơ hồ | Có thể cập nhật một liên kết bất kỳ | Làm điều kiện `MATCH` đủ cụ thể và kiểm tra số kết quả |
-| Cập nhật Cypher rồi lưu object graph cũ | Trạng thái entity trong bộ nhớ có thể ghi đè thay đổi vừa thực hiện | Tải lại entity hoặc tách rõ đường ghi trong transaction |
-| Bỏ qua cập nhật đồng thời | Request sau có thể ghi đè quyết định mới hơn | Dùng điều kiện trạng thái/phiên bản và xử lý kết quả cập nhật |
+| Matching only by two nodes and relationship type | Updates multiple parallel relationships | Add a business key or clear distinguishing criteria |
+| Creating a new wrapper when only intending to edit a property | SDN may treat it as a new relationship or synchronize the collection unexpectedly | Update the loaded wrapper, preserving the SDN-managed `@RelationshipId` |
+| Manually assigning `@RelationshipId` | Interferes with technical persistence-mapping identity | Let SDN manage the internal relationship id |
+| Using the internal ID as a business code | Couples APIs/domain to storage details | Create a stable business key property |
+| Deleting and recreating a relationship just to change one property | May lose other properties, change identity, and cause side effects | Use `SET r.property = ...` |
+| Using `LIMIT 1` on an ambiguous pattern | May update an arbitrary link | Make the `MATCH` condition sufficiently specific and check the result count |
+| Updating via Cypher and then saving a stale object graph | In-memory entity state may overwrite the changes just made | Reload the entity or keep write paths separated in the transaction |
+| Ignoring concurrent updates | A later request may overwrite a newer decision | Use state/version conditions and handle the update count |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-Tạo user, group và hai relationship song song:
+Create a user, a group, and two parallel relationships:
 
 ```cypher
 CREATE (u:User {userId: 'U-201', name: 'Minh'})
@@ -336,18 +336,18 @@ CREATE (u)-[:MEMBER_OF {
 }]->(g);
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Viết lớp `Membership` với `@RelationshipProperties`, `@RelationshipId`, `@TargetNode`, `membershipKey`, `role` và `joinedAt`.
-2. Viết entity `User` với collection `List<Membership>` được đánh dấu `@Relationship`.
-3. Nạp user, thay đổi role của `M-201` thành `ADMIN` trên wrapper hiện có và lưu user.
-4. Truy vấn lại graph để xác nhận `M-201` đổi role còn `M-202` vẫn giữ nguyên.
-5. Dùng `Neo4jClient` cập nhật `M-202` và kiểm tra số relationship được cập nhật.
-6. Thử bỏ `membershipKey` khỏi điều kiện `MATCH` để quan sát vì sao hai relationship có thể cùng bị cập nhật.
-7. Thử điều kiện cập nhật theo role hiện tại và giải thích trường hợp trả về `updatedCount = 0`.
+1. Write the `Membership` class with `@RelationshipProperties`, `@RelationshipId`, `@TargetNode`, `membershipKey`, `role`, and `joinedAt`.
+2. Write the `User` entity with a `List<Membership>` collection annotated with `@Relationship`.
+3. Load the user, change the role of `M-201` to `ADMIN` on the existing wrapper, and save the user.
+4. Query the graph again to confirm `M-201` changed its role while `M-202` remained unchanged.
+5. Use `Neo4jClient` to update `M-202` and check the updated relationship count.
+6. Try removing `membershipKey` from the `MATCH` condition to observe why both relationships can be updated together.
+7. Try a conditional update based on the current role and explain the case that returns `updatedCount = 0`.
 
-Sau bài tập, cần giải thích được vì sao hai relationship có cùng endpoints vẫn là hai liên kết riêng, vai trò của `@RelationshipId` trong SDN và vì sao khóa nghiệp vụ giúp chọn đúng relationship trong Cypher.
+After the exercise, you should be able to explain why two relationships with the same endpoints are still two distinct links, the role of `@RelationshipId` in SDN, and why business keys help select the right relationship in Cypher.
 
-## Kết luận
+## Conclusion
 
-Muốn cập nhật property mà giữ đúng relationship, hãy xác định chính xác liên kết cần sửa và dùng `SET` trên relationship hiện có hoặc thay đổi wrapper đã được SDN nạp. `@RelationshipId` giúp SDN nhận diện relationship về mặt kỹ thuật; khóa nghiệp vụ như `membershipKey` giúp ứng dụng định vị liên kết ổn định. Tránh tạo wrapper mới hoặc xóa rồi tạo lại relationship khi chỉ cần thay đổi một property. Kết hợp transaction, điều kiện match đủ cụ thể và kiểm tra số kết quả để bảo vệ dữ liệu khi có nhiều relationship song song hoặc cập nhật đồng thời.
+To update a property while preserving the right relationship, identify the exact link to modify and use `SET` on the existing relationship or mutate the wrapper loaded by SDN. `@RelationshipId` helps SDN recognize the relationship technically; a business key like `membershipKey` helps the application locate the link reliably. Avoid creating a new wrapper or deleting and recreating a relationship when you only need to change a property. Combine transactions, sufficiently specific match conditions, and result-count checks to protect data when parallel relationships or concurrent updates occur.

@@ -1,14 +1,14 @@
-# Truy vấn bằng điều kiện bằng, phủ định, And và Or
+# Querying with Equality, Negation, And, and Or Conditions
 
-Trong module **SPRING_DATA_KEY_VALUE**, repository không chỉ cung cấp các thao tác CRUD theo ID. Spring Data còn có thể phân tích tên phương thức truy vấn để tạo điều kiện tìm kiếm dựa trên thuộc tính entity. Với Spring Data KeyValue, ta có thể khai báo các phương thức như `findByStatus`, `findByStatusNot`, `findByFirstNameAndLastName` hoặc `findByFirstNameOrLastName` trong repository.
+In the **SPRING_DATA_KEY_VALUE** module, a repository provides more than just ID-based CRUD operations. Spring Data can also parse query method names to generate search conditions based on entity properties. With Spring Data KeyValue, you can declare methods such as `findByStatus`, `findByStatusNot`, `findByFirstNameAndLastName`, or `findByFirstNameOrLastName` in a repository.
 
-Tên phương thức thể hiện thuộc tính và phép kết hợp; tham số truyền vào cung cấp giá trị cần so sánh. Spring Data phân tích tên phương thức khi tạo repository và chuyển điều kiện thành truy vấn cho adapter. Cú pháp method name cần khớp tên thuộc tính của entity, còn khả năng thực thi và hiệu năng phụ thuộc adapter đang sử dụng.
+The method name expresses the properties and combination operators; the passed parameters supply the values to compare against. Spring Data parses the method name when creating the repository and translates the condition into a query for the adapter. The method name syntax must match the entity's property names, while execution capabilities and performance depend on the adapter in use.
 
-## 1. Truy vấn dẫn xuất từ tên phương thức
+## 1. Queries Derived from Method Names
 
-Derived query là truy vấn được Spring Data suy ra từ tên phương thức repository. Thay vì tự tạo `KeyValueQuery` và `Criteria` trong từng service, ta đặt điều kiện ngay trong tên phương thức.
+A derived query is a query inferred by Spring Data from a repository method name. Instead of manually building `KeyValueQuery` and `Criteria` inside each service, you declare the conditions directly in the method name.
 
-Ví dụ, entity `Person` có các thuộc tính `firstName`, `lastName`, `status` và `active`:
+For example, a `Person` entity has properties `firstName`, `lastName`, `status`, and `active`:
 
 ```java
 @KeySpace("people")
@@ -48,7 +48,7 @@ public class Person {
 }
 ```
 
-Repository có thể khai báo các phương thức truy vấn theo thuộc tính:
+The repository can declare property-based query methods:
 
 ```java
 public interface PersonRepository
@@ -68,25 +68,25 @@ public interface PersonRepository
 }
 ```
 
-Các phương thức này được khai báo thêm bên cạnh CRUD kế thừa từ `KeyValueRepository`. `Person` là kiểu entity, `String` là kiểu ID; các kiểu tham số của query phải phù hợp với thuộc tính tương ứng.
+These methods are declared alongside the CRUD methods inherited from `KeyValueRepository`. `Person` is the entity type, `String` is the ID type; query parameter types must match the corresponding properties.
 
-## 2. Điều kiện bằng với tên phương thức `findBy...`
+## 2. Equality Conditions with `findBy...` Method Names
 
-Điều kiện bằng là dạng truy vấn dẫn xuất đơn giản nhất. Phần sau `By` chỉ ra thuộc tính cần so sánh; tham số đầu tiên tương ứng với thuộc tính đó.
+An equality condition is the simplest form of derived query. The part after `By` specifies the property to compare; the first parameter corresponds to that property.
 
 ```java
 Iterable<Person> findByFirstName(String firstName);
 ```
 
-Spring Data hiểu phương thức trên là tìm những `Person` có `firstName` bằng giá trị `firstName` được truyền vào.
+Spring Data interprets this method as finding `Person` entities whose `firstName` equals the passed `firstName` value.
 
-Ví dụ gọi repository:
+Repository call example:
 
 ```java
 Iterable<Person> people = personRepository.findByFirstName("Lan");
 ```
 
-Tương tự, có thể tìm theo trạng thái:
+Similarly, you can search by status:
 
 ```java
 Iterable<Person> findByStatus(String status);
@@ -94,91 +94,91 @@ Iterable<Person> findByStatus(String status);
 Iterable<Person> activePeople = personRepository.findByStatus("ACTIVE");
 ```
 
-Tên thuộc tính trong method name phải khớp với property của entity. Nếu entity có `firstName`, dùng `findByFirstName`; không tùy tiện dùng tên cột hoặc tên hiển thị như `findByFirst_name`.
+The property name in the method name must match the entity property. If the entity has `firstName`, use `findByFirstName`; do not arbitrarily use a column or display name like `findByFirst_name`.
 
-## 3. Điều kiện phủ định với `Not`
+## 3. Negation Conditions with `Not`
 
-Thêm từ khóa `Not` sau tên thuộc tính để tạo điều kiện khác giá trị được truyền vào:
+Append the `Not` keyword after the property name to create a condition where the value differs from the passed argument:
 
 ```java
 Iterable<Person> findByStatusNot(String status);
 ```
 
-Gọi phương thức:
+Calling the method:
 
 ```java
 Iterable<Person> notActive =
         personRepository.findByStatusNot("ACTIVE");
 ```
 
-Về ý nghĩa, truy vấn yêu cầu `status` khác `ACTIVE`. Từ khóa `Not` là toán tử trong tên phương thức; nó không phải một thuộc tính entity và cũng không phải một lời gọi Java riêng.
+Semantically, the query requires `status` to be different from `ACTIVE`. The `Not` keyword is an operator in the method name; it is neither an entity property nor a separate Java call.
 
-Không nhầm `Not` với điều kiện kiểm tra null. Ví dụ `findByStatusNot("ACTIVE")` diễn đạt phép phủ định giá trị truyền vào; cách xử lý field không tồn tại hoặc có giá trị null phụ thuộc query engine và adapter. Nếu nghiệp vụ cần kiểm tra null, hãy dùng keyword null tương ứng khi adapter hỗ trợ và kiểm thử hành vi cụ thể.
+Do not confuse `Not` with a null check. For example, `findByStatusNot("ACTIVE")` expresses negation of the passed value; how missing fields or null values are handled depends on the query engine and adapter. If business logic requires checking for null, use the appropriate null keyword when supported by the adapter and test the specific behavior.
 
-Tránh truyền `null` vào một phương thức `Not` để biểu đạt mọi trường hợp “không có giá trị”. Hãy xác định rõ nghiệp vụ cần tìm giá trị khác, giá trị null hay thuộc tính chưa được gán.
+Avoid passing `null` into a `Not` method to represent every "no value" case. Clarify whether the business logic needs a different value, a null value, or an unassigned property.
 
-## 4. Kết hợp điều kiện bằng `And`
+## 4. Combining Conditions with `And`
 
-Từ khóa `And` kết hợp các điều kiện theo logic AND. Một entity chỉ khớp khi tất cả điều kiện thành phần đều thỏa mãn.
+The `And` keyword combines conditions using logical AND. An entity matches only when all component conditions are satisfied.
 
 ```java
 Iterable<Person> findByFirstNameAndLastName(
         String firstName, String lastName);
 ```
 
-Lời gọi:
+Call:
 
 ```java
 Iterable<Person> people =
         personRepository.findByFirstNameAndLastName("Lan", "Nguyen");
 ```
 
-Điều kiện tương đương về mặt logic:
+Logically equivalent condition:
 
 ```text
 firstName = "Lan" AND lastName = "Nguyen"
 ```
 
-Thứ tự tham số theo thứ tự thuộc tính xuất hiện trong tên phương thức: `firstName` nhận tham số thứ nhất, `lastName` nhận tham số thứ hai.
+Parameter order follows the order properties appear in the method name: `firstName` takes the first parameter, `lastName` takes the second parameter.
 
-Có thể nối thêm điều kiện:
+Additional conditions can be chained:
 
 ```java
 Iterable<Person> findByFirstNameAndLastNameAndActive(
         String firstName, String lastName, boolean active);
 ```
 
-Khi đó cả ba điều kiện phải đúng. Tên phương thức dài có thể khó đọc; nếu có nhiều điều kiện phức tạp, hãy cân nhắc query object hoặc API truy vấn phù hợp thay vì tạo một tên phương thức quá dài.
+In this case, all three conditions must hold. Long method names can become hard to read; if there are many complex conditions, consider a query object or an appropriate query API rather than creating an overly long method name.
 
-## 5. Kết hợp điều kiện bằng `Or`
+## 5. Combining Conditions with `Or`
 
-Từ khóa `Or` kết hợp hai nhánh điều kiện theo logic OR. Entity chỉ cần khớp ít nhất một nhánh để được chọn.
+The `Or` keyword combines two condition branches using logical OR. An entity only needs to match at least one branch to be selected.
 
 ```java
 Iterable<Person> findByFirstNameOrLastName(
         String firstName, String lastName);
 ```
 
-Lời gọi:
+Call:
 
 ```java
 Iterable<Person> people =
         personRepository.findByFirstNameOrLastName("Lan", "Nguyen");
 ```
 
-Điều kiện tương đương:
+Equivalent condition:
 
 ```text
 firstName = "Lan" OR lastName = "Nguyen"
 ```
 
-Vì là OR, kết quả có thể chứa người chỉ khớp tên, người chỉ khớp họ hoặc người khớp cả hai. Đừng xử lý kết quả như thể tất cả bản ghi đều phải thỏa mãn đồng thời mọi điều kiện.
+Because it is OR, results may include people matching only the first name, people matching only the last name, or people matching both. Do not process the results as if every record must satisfy all conditions simultaneously.
 
-## 6. Kết hợp And và Or trong cùng phương thức
+## 6. Combining And and Or in the Same Method
 
-Spring Data phân tích phần điều kiện thành các nhóm OR; trong mỗi nhóm, các phần nối bằng AND được kết hợp với nhau. Vì vậy, AND có phạm vi trong từng nhánh trước khi các nhánh được nối bằng OR.
+Spring Data parses the predicate into OR groups; within each group, parts joined by AND are combined together. Thus, AND binds within each branch before branches are joined by OR.
 
-Ví dụ:
+Example:
 
 ```java
 Iterable<Person> findByFirstNameAndActiveOrLastNameAndActive(
@@ -186,7 +186,7 @@ Iterable<Person> findByFirstNameAndActiveOrLastNameAndActive(
         String lastName, boolean lastActive);
 ```
 
-Điều kiện có dạng:
+The condition takes the form:
 
 ```text
 (firstName = ? AND active = ?)
@@ -194,7 +194,7 @@ OR
 (lastName = ? AND active = ?)
 ```
 
-Thứ tự tham số được xác định từ trái sang phải theo các thuộc tính trong tên phương thức. Khi gọi:
+Parameter order is determined from left to right according to the properties in the method name. When calling:
 
 ```java
 Iterable<Person> people =
@@ -202,25 +202,25 @@ Iterable<Person> people =
                 "Lan", true, "Nguyen", true);
 ```
 
-Truy vấn trả về người có tên `Lan` và đang active, hoặc người có họ `Nguyen` và đang active.
+The query returns people whose first name is `Lan` and who are active, or people whose last name is `Nguyen` and who are active.
 
-Do method name không cho phép viết ngoặc tùy ý như biểu thức Java, hãy đặt tên sao cho nhóm điều kiện dễ đọc và kiểm tra lại logic sau khi phân tích. Nếu biểu thức có nhiều nhánh, lồng nhóm hoặc yêu cầu ưu tiên đặc biệt, dùng `KeyValueQuery`/`Criteria` hoặc một abstraction truy vấn rõ ràng hơn.
+Because method names do not allow arbitrary parentheses like Java expressions, name methods so that condition groups are easy to read and verify the logic after parsing. If an expression has many branches, nested groups, or requires special precedence, use `KeyValueQuery`/`Criteria` or a clearer query abstraction.
 
-## 7. Bảng tổng hợp cú pháp
+## 7. Syntax Summary Table
 
-| Method name | Ý nghĩa logic | Tham số |
+| Method name | Logical meaning | Parameters |
 |---|---|---|
-| `findByStatus(status)` | `status = ?` | Một giá trị status |
-| `findByStatusNot(status)` | `status != ?` | Một giá trị status |
-| `findByFirstNameAndLastName(first, last)` | `firstName = ? AND lastName = ?` | Tên, họ |
-| `findByFirstNameOrLastName(first, last)` | `firstName = ? OR lastName = ?` | Tên, họ |
-| `findByFirstNameAndActiveOrLastNameAndActive(...)` | `(firstName = ? AND active = ?) OR (lastName = ? AND active = ?)` | Bốn giá trị theo thứ tự |
+| `findByStatus(status)` | `status = ?` | One status value |
+| `findByStatusNot(status)` | `status != ?` | One status value |
+| `findByFirstNameAndLastName(first, last)` | `firstName = ? AND lastName = ?` | First name, last name |
+| `findByFirstNameOrLastName(first, last)` | `firstName = ? OR lastName = ?` | First name, last name |
+| `findByFirstNameAndActiveOrLastNameAndActive(...)` | `(firstName = ? AND active = ?) OR (lastName = ? AND active = ?)` | Four values in order |
 
-Các ví dụ sử dụng `findBy` và các toán tử được yêu cầu. Spring Data có nhiều keyword truy vấn khác, nhưng chỉ nên dùng keyword mà module và query engine của adapter hỗ trợ.
+The examples use `findBy` and the requested operators. Spring Data provides many other query keywords, but you should only use keywords supported by the module and the adapter's query engine.
 
-## 8. Kiểu dữ liệu của tham số phải khớp với thuộc tính
+## 8. Parameter Data Types Must Match Properties
 
-Tham số của phương thức truy vấn nên có kiểu tương thích với thuộc tính entity. Giả sử entity có thêm các thuộc tính sau:
+Query method parameters should have types compatible with the entity properties. Suppose the entity adds the following properties:
 
 ```java
 private Integer age;
@@ -228,7 +228,7 @@ private Boolean verified;
 private Instant createdAt;
 ```
 
-Các phương thức có thể khai báo tương ứng:
+Corresponding methods can be declared as:
 
 ```java
 Iterable<Person> findByAge(Integer age);
@@ -238,13 +238,13 @@ Iterable<Person> findByVerified(Boolean verified);
 Iterable<Person> findByCreatedAt(Instant createdAt);
 ```
 
-Nếu tham số đến từ request HTTP, hãy chuyển đổi và xác thực trước khi gọi repository. Không truyền chuỗi `"18"` vào query cho thuộc tính `Integer age` rồi kỳ vọng mọi adapter tự chuyển đổi giống nhau.
+If parameters come from an HTTP request, convert and validate them before calling the repository. Do not pass the string `"18"` to a query for an `Integer age` property and expect every adapter to convert it identically.
 
-Với enum, UUID, ngày giờ hoặc kiểu tùy chỉnh, hãy thống nhất cách biểu diễn giữa entity, tham số và adapter. Nếu cần converter, cấu hình và kiểm thử converter cùng query method.
+For enums, UUIDs, dates/times, or custom types, keep the representation consistent across the entity, parameters, and adapter. If a converter is needed, configure and test the converter together with the query method.
 
-## 9. Khai báo Repository và bật Map repository scanning
+## 9. Declaring the Repository and Enabling Map Repository Scanning
 
-Repository cụ thể cho Spring Data KeyValue nên kế thừa `KeyValueRepository`:
+A concrete repository for Spring Data KeyValue should extend `KeyValueRepository`:
 
 ```java
 public interface PersonRepository
@@ -262,7 +262,7 @@ public interface PersonRepository
 }
 ```
 
-Với Map adapter, bật repository scanning và trỏ đến `KeyValueTemplate`:
+With the Map adapter, enable repository scanning and point to `KeyValueTemplate`:
 
 ```java
 @Configuration
@@ -274,11 +274,11 @@ public class PeopleRepositoryConfiguration {
 }
 ```
 
-Đảm bảo package repository nằm trong `basePackages`, tên template trong `keyValueTemplateRef` tồn tại và entity có metadata ID/keyspace hợp lệ. Cú pháp và khả năng query derivation cần khớp phiên bản Spring Data Map/KeyValue mà dự án đang dùng.
+Ensure the repository package is inside `basePackages`, the template name in `keyValueTemplateRef` exists, and the entity has valid ID/keyspace metadata. Query derivation syntax and capabilities must match the Spring Data Map/KeyValue version used by the project.
 
-## 10. Gọi truy vấn từ Service
+## 10. Calling Queries from a Service
 
-Service có thể gọi các method truy vấn như những phương thức Java thông thường:
+A service can invoke query methods just like ordinary Java methods:
 
 ```java
 @Service
@@ -302,26 +302,26 @@ public class PeopleSearchService {
 }
 ```
 
-Repository che giấu việc phân tích query và truy cập adapter. Service vẫn cần xác thực đầu vào, áp dụng quyền truy cập và quyết định cách tiêu thụ kết quả.
+The repository hides query parsing and adapter access. The service still needs to validate inputs, enforce access permissions, and decide how to consume the results.
 
-## 11. Giới hạn và lưu ý khi dùng Map adapter
+## 11. Limitations and Considerations When Using the Map Adapter
 
-Derived query làm cho mã repository ngắn gọn, nhưng không tự tạo chỉ mục cho các thuộc tính. Với Map adapter, truy vấn theo thuộc tính có thể phải duyệt các entity trong keyspace và kiểm tra điều kiện. Vì vậy, chi phí có thể tăng theo số lượng bản ghi.
+Derived queries keep repository code concise, but they do not automatically create indexes for properties. With the Map adapter, property-based queries may need to iterate through entities in the keyspace and evaluate conditions. Consequently, cost can grow with the number of records.
 
-Một số điểm cần lưu ý:
+Key points to note:
 
-- Truy vấn bằng ID có thể dùng trực tiếp cấu trúc Map; truy vấn theo thuộc tính có thể tốn nhiều công hơn.
-- `And` và `Or` mô tả logic điều kiện, không bảo đảm adapter có index cho các field liên quan.
-- Không giả định kết quả được sắp xếp nếu method không yêu cầu thứ tự và adapter không cam kết.
-- Không mặc định `Not` xử lý giá trị null giống nhau trên mọi adapter.
-- `Iterable` không đồng nghĩa với phân trang hoặc streaming từ backend.
-- Truy vấn trong Map adapter chỉ nhìn thấy dữ liệu trong adapter/tiến trình đang sử dụng.
+- ID lookups can use the Map structure directly; property-based queries can be more expensive.
+- `And` and `Or` describe condition logic; they do not guarantee that the adapter has indexes for the involved fields.
+- Do not assume results are sorted if the method does not request ordering and the adapter does not guarantee it.
+- Do not assume `Not` handles null values identically across all adapters.
+- `Iterable` does not imply backend paging or streaming.
+- Queries in the Map adapter only see data within the adapter/process currently in use.
 
-Nếu dữ liệu lớn hoặc query có nhiều điều kiện thường xuyên được gọi, hãy đo hiệu năng và cân nhắc backend có khả năng index, lọc và phân trang phù hợp. Nếu nhiều template dùng adapter riêng, cùng một repository method có thể trả về các tập kết quả khác nhau tùy template được inject.
+If the dataset is large or multi-condition queries are called frequently, measure performance and consider a backend with appropriate indexing, filtering, and paging capabilities. If multiple templates use separate adapters, the same repository method can return different result sets depending on which template is injected.
 
-## 12. Kiểm thử logic And, Or và Not
+## 12. Testing And, Or, and Not Logic
 
-Kiểm thử nên xác nhận cả các trường hợp khớp và không khớp, đặc biệt khi kết hợp nhiều toán tử. Ví dụ, với dữ liệu:
+Tests should verify both matching and non-matching cases, especially when combining multiple operators. For example, given the data:
 
 | ID | First name | Last name | Status | Active |
 |---|---|---|---|---|
@@ -330,15 +330,15 @@ Kiểm thử nên xác nhận cả các trường hợp khớp và không khớp
 | `p-3` | Minh | Nguyen | ACTIVE | true |
 | `p-4` | Hoa | Le | SUSPENDED | true |
 
-Các kết quả mong đợi theo logic:
+Expected logical results:
 
-- `findByStatus("ACTIVE")` khớp `p-1` và `p-3`.
-- `findByStatusNot("ACTIVE")` khớp các giá trị status khác `ACTIVE`, với dữ liệu mẫu là `p-2` và `p-4`.
-- `findByFirstNameAndLastName("Lan", "Nguyen")` chỉ khớp `p-1`.
-- `findByFirstNameOrLastName("Lan", "Nguyen")` khớp `p-1`, `p-2` và `p-3`.
-- `findByFirstNameAndActiveOrLastNameAndActive("Lan", true, "Nguyen", true)` khớp `p-1` và `p-3`.
+- `findByStatus("ACTIVE")` matches `p-1` and `p-3`.
+- `findByStatusNot("ACTIVE")` matches status values other than `ACTIVE`, which in the sample data are `p-2` and `p-4`.
+- `findByFirstNameAndLastName("Lan", "Nguyen")` matches only `p-1`.
+- `findByFirstNameOrLastName("Lan", "Nguyen")` matches `p-1`, `p-2`, and `p-3`.
+- `findByFirstNameAndActiveOrLastNameAndActive("Lan", true, "Nguyen", true)` matches `p-1` and `p-3`.
 
-Khi viết test, nên chuyển `Iterable` sang một collection nhỏ để so sánh tập ID, không phụ thuộc thứ tự kết quả:
+When writing tests, collect `Iterable` into a small collection to compare ID sets without depending on result order:
 
 ```java
 Set<String> ids = new HashSet<>();
@@ -348,31 +348,31 @@ personRepository.findByFirstNameOrLastName("Lan", "Nguyen")
 assertEquals(Set.of("p-1", "p-2", "p-3"), ids);
 ```
 
-Ngoài ra, hãy kiểm tra repository được khởi tạo đúng và query method được phân tích thành công khi Spring context khởi động. Nếu method name chứa property sai hoặc kiểu tham số không phù hợp, lỗi có thể xuất hiện ngay lúc tạo repository hoặc khi thực thi tùy hạ tầng.
+In addition, verify that the repository initializes properly and query methods are parsed successfully when the Spring context starts. If a method name contains a wrong property or mismatched parameter type, errors may appear at repository creation time or at execution time depending on the infrastructure.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Repository không khởi động | Tên property trong method không tồn tại | Đối chiếu method name với entity |
-| Truy vấn không có kết quả | Giá trị hoặc kiểu tham số không khớp dữ liệu | Kiểm tra dữ liệu mẫu, kiểu Java và converter |
-| Dùng `Not` nhưng kết quả với null ngoài dự kiến | Ngữ nghĩa null khác với giả định | Tạo test riêng cho null và dùng keyword null phù hợp nếu được hỗ trợ |
-| `And`/`Or` trả kết quả quá rộng hoặc quá hẹp | Hiểu sai cách nhóm điều kiện | Viết lại biểu thức logic và kiểm thử từng nhánh |
-| Tham số bị đảo | Thứ tự tham số không khớp thứ tự property trong method name | Đối chiếu chữ ký và lời gọi |
-| Truy vấn chậm khi dữ liệu tăng | Adapter phải duyệt nhiều entity hoặc thiếu index | Đo workload và cân nhắc backend/query phù hợp |
-| Kết quả khác giữa hai service | Service dùng template/adapter khác nhau | Kiểm tra repository bean và `keyValueTemplateRef` |
+| Repository fails to start | Property name in the method does not exist | Cross-check the method name against the entity |
+| Query returns no results | Parameter value or type does not match data | Check sample data, Java types, and converters |
+| Using `Not` yields unexpected null results | Null semantics differ from assumption | Write dedicated tests for null and use an appropriate null keyword if supported |
+| `And`/`Or` returns results that are too broad or too narrow | Misunderstood condition grouping | Rewrite the logical expression and test each branch |
+| Parameters are swapped | Parameter order does not match property order in method name | Cross-check signature and call site |
+| Query slows down as data grows | Adapter must scan many entities or lacks indexes | Measure workload and consider a suitable backend/query |
+| Results differ between two services | Services use different templates/adapters | Check repository bean and `keyValueTemplateRef` |
 
-## 14. Quy trình xây dựng truy vấn Repository
+## 14. Workflow for Building Repository Queries
 
-Khi tạo query method cho Spring Data KeyValue, thực hiện theo trình tự:
+When creating a query method for Spring Data KeyValue, follow this sequence:
 
-1. Xác định thuộc tính entity cần tìm và kiểu dữ liệu của từng thuộc tính.
-2. Chọn phép so sánh: bằng, phủ định, kết hợp AND hoặc OR.
-3. Đặt tên method theo property và keyword mà Spring Data hỗ trợ.
-4. Khai báo tham số theo đúng thứ tự xuất hiện trong method name.
-5. Chọn kiểu trả về phù hợp, thường dùng `Iterable<Entity>` khi chỉ cần duyệt kết quả.
-6. Bật đúng repository scanning và gắn với `KeyValueTemplate` mong muốn.
-7. Kiểm thử từng nhánh logic, giá trị biên, null và kiểu dữ liệu.
-8. Đo hiệu năng với kích thước keyspace thực tế nếu query được dùng thường xuyên.
+1. Identify the entity properties to search by and each property's data type.
+2. Choose the comparison operators: equality, negation, AND, or OR combinations.
+3. Name the method using the properties and keywords supported by Spring Data.
+4. Declare parameters in the exact order they appear in the method name.
+5. Choose an appropriate return type, often `Iterable<Entity>` when you only need to iterate over results.
+6. Enable the proper repository scanning and bind it to the intended `KeyValueTemplate`.
+7. Test every logical branch, boundary value, null case, and data type.
+8. Measure performance with realistic keyspace sizes if the query is used frequently.
 
-Điều kiện bằng, `Not`, `And` và `Or` giúp diễn đạt nhiều truy vấn phổ biến ngay trong interface repository. Hãy giữ method name rõ nghĩa, đồng bộ kiểu tham số với entity và kiểm thử logic nhóm điều kiện. Với biểu thức phức tạp hoặc yêu cầu hiệu năng cao, chọn API query hoặc adapter có khả năng phù hợp thay vì kéo dài method name không kiểm soát.
+Equality, `Not`, `And`, and `Or` conditions allow expressing many common queries directly in the repository interface. Keep method names meaningful, align parameter types with entity properties, and test condition grouping logic. For complex expressions or high-performance requirements, choose an appropriate query API or adapter rather than letting method names grow out of control.

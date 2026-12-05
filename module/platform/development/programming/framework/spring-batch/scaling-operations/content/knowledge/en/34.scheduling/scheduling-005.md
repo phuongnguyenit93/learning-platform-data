@@ -1,43 +1,43 @@
-# Chờ resource sẵn sàng trước khi chạy: thiết kế scheduling an toàn cho Spring Batch
+# Waiting for Resource Readiness Before Running: Safe Scheduling Design for Spring Batch
 
-Một job nhập dữ liệu dự kiến bắt đầu lúc 01:00, nhưng đến 01:00 file đầu vào mới tải được 80%, database báo thiếu connection và API đối tác đang trả HTTP `429`. Nếu scheduler cứ gọi `JobLauncher.run(...)` theo giờ cố định, job có thể thất bại trước khi xử lý item đầu tiên, rồi những lần retry càng làm hệ thống ngoài quá tải. Nếu chờ bằng một vòng `while (!ready) Thread.sleep(...)` vô hạn, batch lại có thể kẹt qua cửa sổ SLA mà không ai biết.
+An import job is scheduled to start at 01:00, yet at 01:00 the input file is only 80% uploaded, the database reports connection exhaustion, and the partner API is returning HTTP `429`. If the scheduler blindly calls `JobLauncher.run(...)` on a fixed clock, the job may fail before processing the first item, and retries will overload external systems even further. On the other hand, waiting in an infinite `while (!ready) Thread.sleep(...)` loop can stall the batch right past its SLA window without anyone noticing.
 
-**Chờ resource sẵn sàng trước khi chạy** là cơ chế *readiness gate* hoặc *admission control*: scheduler chỉ cho một logical business run được bắt đầu khi các điều kiện bắt buộc đã thỏa, còn đủ ngân sách tài nguyên và không có execution trùng đang sở hữu công việc. Việc chờ phải **có giới hạn, quan sát được, có backoff và phục hồi sau scheduler restart**.
+**Waiting for resource readiness before running** is a *readiness gate* or *admission control* mechanism: the scheduler permits a logical business run to start only when mandatory preconditions are satisfied, sufficient resource budget exists, and no duplicate execution owns the work. Waiting must be **bounded, observable, backoff-driven, and recoverable across scheduler restarts**.
 
-Bài thuộc chương **Scheduling**, module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời bảo đảm thread safety, retry/restart và vận hành theo khả năng CPU, database, broker, API thực tế. Ví dụ sử dụng tư duy Spring Batch 5.x / Spring Boot 3.x; các điểm phụ thuộc thư viện, broker hoặc orchestrator phải được xác minh trên phiên bản đang chạy.
+This lesson belongs to the **Scheduling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch for high-volume data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing while ensuring thread safety, retry/restart, and operation within real CPU, database, broker, and API limits. Examples reflect Spring Batch 5.x / Spring Boot 3.x concepts; any library, broker, or orchestrator specifics must be verified against your target version.
 
-> **Mục tiêu:** Một business run chỉ được *admit* khi đủ điều kiện; khi chưa sẵn sàng, scheduler không bỏ dữ liệu, không tạo vô hạn JobExecutions và không dùng `run.id` mới để né duplicate. Khi quá hạn, job phải có trạng thái chờ/escalation rõ ràng để người vận hành ra quyết định.
+> **Goal:** A business run is *admitted* only when eligible; when not ready, the scheduler neither drops data, creates endless `JobExecution`s, nor mints a new `run.id` to dodge duplicates. Past the deadline, the job must enter an explicit waiting/escalated state so operators can act.
 
-## 1. Vì sao giờ chạy không đồng nghĩa “được phép chạy”?
+## 1. Why Trigger Time Does Not Equal "Permission to Run"
 
-Một cron expression chỉ nói **khi nào đánh thức scheduler**, không chứng minh dependencies đã sẵn sàng. Trong batch data platform, một cửa sổ xử lý có thể phụ thuộc:
+A cron expression only states **when to wake up the scheduler**; it does not prove dependencies are ready. In a batch data platform, a processing window may depend on:
 
-- File đầu vào hoàn tất upload, có manifest và checksum đúng.
-- Bảng nguồn đã chốt snapshot/watermark để pagination không đổi giữa chừng.
-- Database nguồn/đích đã sẵn sàng **đọc/ghi theo quyền thực của job**.
-- Connection pool có chỗ cho workload sau khi launch.
-- External HTTP API phục hồi, có quota và không còn circuit breaker mở.
-- Broker exchange/topic/consumer group đã được cấu hình, đủ capacity tiếp nhận.
-- Upstream batch đã tạo dữ liệu và hoàn tất thật, không chỉ báo “request đã gửi”.
-- Không có JobExecution khác đang thực hiện cùng business run.
-- Còn đủ thời gian trước deadline để đạt SLA.
+- Input files fully uploaded with a valid manifest and checksum.
+- Source tables having a sealed snapshot/watermark so pagination will not shift mid-run.
+- Source/target databases ready for **reads/writes under the job's real credentials**.
+- Connection pools having capacity for the post-launch workload.
+- External HTTP APIs healthy, within quota, and without an open circuit breaker.
+- Broker exchanges, topics, and consumer groups configured with sufficient capacity.
+- Upstream batch jobs having actually produced and finalized data, not merely logged "request sent".
+- No other `JobExecution` currently owning the same business run.
+- Enough time remaining before the deadline to meet the SLA.
 
-**Sẵn sàng để nhận job ≠ chắc chắn job sẽ thành công.** Gate chỉ giảm nguy cơ khởi chạy sai thời điểm. Dependency vẫn có thể hỏng vài giây sau lần kiểm tra; worker còn cần timeout, backpressure, idempotency và retry/restart.
+**Ready to launch ≠ guaranteed to succeed.** A gate only lowers the risk of launching at the wrong moment. Dependencies can still fail seconds after the check; workers still need timeouts, backpressure, idempotency, and retry/restart.
 
-## 2. Phân biệt readiness, liveness, capacity và completeness
+## 2. Distinguishing Readiness, Liveness, Capacity, and Completeness
 
-| Loại kiểm tra | Câu hỏi | Ví dụ đúng | Bẫy cần tránh |
+| Check Type | Question | Good Example | Trap to Avoid |
 | --- | --- | --- | --- |
-| **Liveness** | Process/service còn sống? | HTTP health trả 200, container running | Sống chưa có nghĩa xử lý được workload |
-| **Readiness** | Đường phục vụ cần thiết hiện hoạt động? | Query bằng account thật, endpoint nghiệp vụ đáp ứng | Ping TCP không chứng minh quyền, schema hoặc capacity |
-| **Capacity** | Có headroom đủ để thêm một job? | DB connection budget, pending pool thấp, API quota còn | Một snapshot 0 pending không bảo đảm cho 24 worker |
-| **Data completeness** | Input đã hoàn chỉnh và bất biến chưa? | Manifest FINALIZED, checksum, expected count | File tồn tại không nghĩa upload xong |
-| **Ownership** | Có quyền duy nhất chạy business identity này? | Atomic reservation + kiểm tra JobRepository | Một boolean local trên mỗi pod không chặn chạy trùng |
-| **Business deadline** | Chờ thêm còn hợp SLA? | ETA từ throughput an toàn nhỏ hơn thời gian còn lại | Chờ đến hết ngày rồi vẫn nói “tạm thời pending” |
+| **Liveness** | Is the process/service alive? | HTTP health returns 200, container running | Being alive does not mean it can process workload |
+| **Readiness** | Are required serving paths currently working? | Query with real credentials, business endpoint responds | TCP ping does not prove permissions, schema, or capacity |
+| **Capacity** | Is there headroom for one more job? | DB connection budget, low pool pending, API quota left | A single 0-pending snapshot does not guarantee capacity for 24 workers |
+| **Data completeness** | Is input complete and immutable? | `FINALIZED` manifest, checksum, expected count | File existence does not mean upload finished |
+| **Ownership** | Exclusive right to run this business identity? | Atomic reservation + `JobRepository` check | A local boolean per pod does not block duplicates |
+| **Business deadline** | Is waiting further still SLA-compliant? | ETA at safe throughput is under remaining time | Waiting all day and still reporting "temporarily pending" |
 
-Một hệ thống tốt không chỉ trả Boolean `ready/not ready`. Nó cần **reason code**, thời điểm kiểm tra, độ mới của kết quả và hành động tiếp theo.
+A well-designed gate does not merely return a Boolean `ready/not ready`. It returns a **reason code**, check timestamp, freshness of the check, and next action.
 
-Ví dụ phản hồi logic:
+Example logical response:
 
 ```json
 {
@@ -53,36 +53,36 @@ Ví dụ phản hồi logic:
 }
 ```
 
-Đây là schema **do hệ thống điều phối thiết kế**, không phải đối tượng mặc định của Spring Batch.
+This is an **orchestrator-defined schema**, not a built-in Spring Batch object.
 
-## 3. Ba mốc thời gian phải đo riêng
+## 3. Three Timestamps to Measure Separately
 
-Khi một run được lên lịch vào 01:00 nhưng bắt đầu xử lý lúc 01:20:
+When a run scheduled for 01:00 starts processing at 01:20:
 
-1. **Scheduled time:** 01:00 — thời điểm nghiệp vụ muốn job bắt đầu.
-2. **Admission/start time:** 01:20 — dependency được phép nhận tải và job đã được launch.
-3. **Finish time:** 02:05 — JobExecution kết thúc, kết quả được đối soát.
+1. **Scheduled time:** 01:00 — the business-intended start time.
+2. **Admission/start time:** 01:20 — dependencies could accept load and the job launched.
+3. **Finish time:** 02:05 — `JobExecution` ended and outputs were reconciled.
 
-**Waiting latency** từ scheduled đến launch là khoảng 20 phút. **Processing latency** từ launch đến hoàn tất là 45 phút. **End-to-end time** là 65 phút. Nếu SLA yêu cầu hoàn tất lúc 02:00, job trượt SLA **dù thời gian xử lý nội bộ không đổi**.
+**Waiting latency** from scheduled to launch is ~20 minutes. **Processing latency** from launch to completion is 45 minutes. **End-to-end time** is 65 minutes. If the SLA requires completion by 02:00, the job breaches SLA **even though internal processing speed never changed**.
 
 \[
 T_{\mathrm{endToEnd}} =
 T_{\mathrm{waitForReady}} + T_{\mathrm{execution}} + T_{\mathrm{validation}}
 \]
 
-Đây là phân rã vận hành; nếu có các giai đoạn chồng nhau hoặc job asynchronous, phải định nghĩa chính xác boundary để không cộng lặp thời gian.
+This is an operational decomposition; if phases overlap or jobs run asynchronously, define exact boundaries to avoid double-counting time.
 
-**Không lấy `JobExecution.START_TIME` làm thời điểm scheduler bắt đầu chờ**: repository chỉ theo dõi lifecycle job đã được tạo/launch, không biết mọi quyết định WAITING trước đó của scheduler.
+**Do not treat `JobExecution.START_TIME` as when the scheduler began waiting**: the repository tracks a created/launched job's lifecycle and has no visibility into prior scheduler `WAITING` decisions.
 
-## 4. Readiness gate nằm ở đâu trong kiến trúc?
+## 4. Where Does the Readiness Gate Fit in the Architecture?
 
 ```mermaid
 flowchart LR
     S["Cron / external scheduler"] --> D["Durable business-run registry"]
     D --> G{"Readiness + capacity gate"}
-    G -->|"Chưa đủ"| W["WAITING: nextCheckAt / reason"]
+    G -->|"Not ready"| W["WAITING: nextCheckAt / reason"]
     W --> D
-    G -->|"Đủ + quyền sở hữu"| A["Atomic admission reservation"]
+    G -->|"Ready + ownership"| A["Atomic admission reservation"]
     A --> L["JobLauncher / JobOperator"]
     L --> JR[("JDBC JobRepository")]
     L --> X["Reader / Processor / Writer"]
@@ -92,44 +92,44 @@ flowchart LR
     OBS --> D
 ```
 
-Vai trò:
+Responsibilities:
 
-- **Scheduler** phát hiện business run đến hạn, không nhất thiết trực tiếp gọi JobLauncher.
-- **Run registry/coordinator** lưu WAITING, lý do, deadline, reservation và thông tin execution, tồn tại qua restart.
-- **Readiness probes** kiểm tra dependencies bằng truy vấn nhỏ, deadline hữu hạn.
-- **Admission** bảo đảm chỉ có một coordinator được quyền launch cùng run key.
-- **JobRepository** xử lý lifecycle Spring Batch, restart metadata và chống trùng JobInstance theo identifying parameters.
-- **Workers** tiếp tục xử lý lỗi runtime; gate không bảo đảm dependency luôn khỏe.
+- **Scheduler** detects due business runs without necessarily calling `JobLauncher` directly.
+- **Run registry/coordinator** persists `WAITING`, reason, deadline, reservation, and execution links across restarts.
+- **Readiness probes** inspect dependencies via lightweight queries with bounded deadlines.
+- **Admission** ensures at most one coordinator earns the right to launch a given run key.
+- **`JobRepository`** manages Spring Batch lifecycle, restart metadata, and `JobInstance` deduplication by identifying parameters.
+- **Workers** still handle runtime errors; the gate does not guarantee dependencies stay healthy.
 
-Có thể dùng orchestration như Airflow, Control-M hoặc Kubernetes Jobs để giữ registry/scheduling; nếu chọn scheduler tự viết, phải chịu trách nhiệm tương đương về durability, concurrency và audit.
+You can use orchestrators like Airflow, Control-M, or Kubernetes Jobs for registry/scheduling; if building a custom scheduler, you take on full responsibility for durability, concurrency, and auditing.
 
-## 5. Định nghĩa hợp đồng readiness trước khi viết code
+## 5. Define the Readiness Contract Before Writing Code
 
-Với mỗi resource, ghi rõ:
+For every resource, specify:
 
-| Trường hợp | Điều kiện “đủ” cụ thể | Khi thất bại |
+| Case | Concrete "Ready" Condition | On Failure |
 | --- | --- | --- |
-| Source PostgreSQL | Login đúng quyền, snapshot manifest READY, query nhỏ đáp ứng | WAITING, ghi `SOURCE_DB_UNAVAILABLE` hoặc `SNAPSHOT_MISSING` |
-| Target database | Connection còn ngân sách, schema/version phù hợp, thao tác health không phá dữ liệu | WAITING hoặc BLOCKED nếu cấu hình sai |
-| External API | Endpoint có xác thực, latency/429 đáp ứng quota contract | WAITING, tôn trọng Retry-After, không gửi request nghiệp vụ để probe |
-| SFTP | Directory/manifest hoàn tất, checksum hợp lệ | WAITING, không mở file upload dở |
-| Broker | Topic/queue/binding sẵn sàng, producer/consumer path khỏe, lag có thể xử lý | WAITING hoặc DEGRADED |
-| Upstream job | Output manifest/chốt watermark, producer job hoàn tất theo business contract | WAITING, không chỉ nhìn trạng thái STARTED/COMPLETED thiếu output |
-| Metadata DB | JobRepository DB có schema, credentials và capacity launch/checkpoint | BLOCKED hoặc WAITING tùy lỗi |
-| Downstream capacity | Có số connections/permits/quota cho concurrency tối thiểu | DEFER hoặc chạy nhỏ hơn nếu kiến trúc cho phép |
+| Source PostgreSQL | Valid login/permissions, snapshot manifest READY, small query responds | `WAITING`, record `SOURCE_DB_UNAVAILABLE` or `SNAPSHOT_MISSING` |
+| Target database | Connection budget available, matching schema/version, non-destructive health check | `WAITING`, or `BLOCKED` if misconfigured |
+| External API | Authenticated endpoint responds, latency/429 within quota contract | `WAITING`, honor `Retry-After`, never send business mutations as probes |
+| SFTP | Directory/manifest finalized, valid checksum | `WAITING`, never open partially uploaded files |
+| Broker | Topic/queue/binding exists, producer/consumer path healthy, lag manageable | `WAITING` or `DEGRADED` |
+| Upstream job | Output manifest/watermark sealed, producer met business contract | `WAITING`, do not check `STARTED`/`COMPLETED` status without output verification |
+| Metadata DB | `JobRepository` DB has schema, credentials, and launch/checkpoint capacity | `BLOCKED` or `WAITING` depending on error |
+| Downstream capacity | Connections/permits/quotas available for minimum concurrency | `DEFER` or run at reduced concurrency if architecture allows |
 
-Một **probe trả Boolean** dễ che lý do failure: thiếu file là lỗi business, còn timeout kết nối là lỗi hạ tầng. Nên ghi **loại lỗi, retryability, timestamp và evidence** để quyết định backoff/escalation.
+A **Boolean probe** easily masks failure causes: a missing file is a business delay, whereas a connection timeout is an infrastructure fault. Record **error class, retryability, timestamp, and evidence** to drive backoff and escalation.
 
-## 6. Readiness của database: không chỉ SELECT 1
+## 6. Database Readiness: More Than `SELECT 1`
 
-`SELECT 1` là phép kiểm tra connectivity rẻ, nhưng chưa chứng minh rằng bảng nguồn đã sẵn sàng hoặc user có quyền đọc đúng dữ liệu.
+`SELECT 1` is a cheap connectivity check, but it does not prove source tables are populated or that the job's DB user has read permissions on the right data.
 
-Một chiến lược hợp lý gồm hai lớp:
+A sound two-layer strategy:
 
-1. **Infrastructure readiness:** Kết nối thành công, query nhỏ có timeout.
-2. **Data readiness:** Dataset/snapshot manifest đã ở trạng thái `FINALIZED` với business date, expected record count và checksum/version.
+1. **Infrastructure readiness:** Connection succeeds and a lightweight query completes within timeout.
+2. **Data readiness:** The dataset/snapshot manifest is `FINALIZED` for the business date with expected record count and checksum/version.
 
-Ví dụ schema **nghiệp vụ do ứng dụng định nghĩa**, không nằm trong các bảng `BATCH_*`:
+Example **application-defined business table** (not one of the `BATCH_*` tables):
 
 ```sql
 SELECT
@@ -142,57 +142,57 @@ WHERE business_date = :businessDate
   AND state = 'FINALIZED';
 ```
 
-Cần xác minh snapshot thực sự **bất biến** trong suốt job, không chỉ row manifest đã cập nhật. Nếu pipeline sử dụng file object storage, manifest cũng nên chỉ tới version/file checksum tương ứng.
+Verify the snapshot remains **immutable** throughout the job, not merely that the manifest row updated. If the pipeline reads object-storage files, the manifest should also pin exact version IDs and file checksums.
 
-**Không thực hiện UPDATE để “thử DB có ghi được không” tại mỗi phút polling**. Nếu cần kiểm tra quyền ghi, dùng readiness endpoint/cơ chế được vận hành phê duyệt, hoặc một test transaction hoàn toàn độc lập, an toàn và có giới hạn — không được ghi vào bảng business thật tùy tiện.
+**Never execute an `UPDATE` every polling minute to "test if the DB is writable"**. If write permissions must be checked, use an operationally approved readiness endpoint or a strictly isolated, bounded test—never mutate real business tables arbitrarily.
 
-**Nếu query mất 30 giây vì pool cạn**, probe phải có timeout và không chiếm toàn bộ scheduler/executor. Một probe hỏng không được biến thành chuỗi transaction dài giữ khóa.
+**If a probe query takes 30 seconds due to pool exhaustion**, the probe must time out quickly and avoid tying up scheduler/executor threads. A failing probe must never turn into long-lived lock-holding transactions.
 
-## 7. Readiness của API và quota: 200 OK chưa đủ
+## 7. API and Quota Readiness: `200 OK` Is Not Enough
 
-Một endpoint `/health` trả 200 chỉ chứng minh endpoint ấy trả 200. Nó không nói request `POST /settlements` sẽ thành công với credential của batch, quota có còn hay không, hoặc payload/schema đúng phiên bản.
+A `/health` endpoint returning 200 only proves `/health` returned 200. It does not tell you whether `POST /settlements` will succeed with batch credentials, whether rate-limit quota remains, or whether the payload schema version matches.
 
-Có thể kiểm tra:
+Check:
 
-- DNS/TLS/authentication trên đúng route và account dùng khi chạy.
-- Endpoint readiness được upstream thiết kế để **không gây side effect**.
-- Service degradation indicator, quota/rate remaining, circuit breaker state.
-- P95/P99 hoặc tỷ lệ 429/503 trong cửa sổ gần đây.
-- Bulkhead availability, HTTP pool pending, số active calls toàn cluster.
-- Thời điểm `Retry-After` nếu upstream yêu cầu tạm dừng.
+- DNS, TLS, and authentication along the exact route and credentials used at runtime.
+- A readiness endpoint designed by upstream to be **side-effect-free**.
+- Service degradation indicators, remaining quota/rate budget, and circuit-breaker state.
+- Recent window p95/p99 latency or 429/503 error rate.
+- Bulkhead availability, pending HTTP pool connections, and cluster-wide active calls.
+- `Retry-After` timestamp if upstream requested a pause.
 
-**Đừng gửi POST thật để làm readiness probe**, vì một scheduler chạy mỗi phút có thể tạo dữ liệu ngoài ý muốn. Nếu upstream không có health/quota API, dùng SLI của traffic gần đây và connection path check nhỏ, rồi đánh giá mức độ chắc chắn thay vì giả định ready tuyệt đối.
+**Never send real `POST` mutations as readiness probes**, because polling every minute can create unintended data. If upstream provides no health/quota API, evaluate recent traffic SLIs plus a lightweight connection-path check rather than assuming absolute readiness.
 
-Một gate có thể báo `API_UNKNOWN` khi không thể kiểm tra. Nếu API gây side effect nghiêm trọng, nên **fail closed** và escalate; với upstream không bắt buộc, policy có thể cho chế độ degraded nếu business contract đồng ý.
+A gate can report `API_UNKNOWN` when unable to probe. For APIs with critical side effects, **fail closed** and escalate; for optional enrichment upstreams, policy may permit a degraded mode if the business contract allows it.
 
-## 8. Readiness của broker: TCP connect không bảo đảm xử lý được message
+## 8. Broker Readiness: TCP Connect Does Not Guarantee Message Processing
 
-Broker sẵn sàng có nghĩa nhiều hơn socket mở:
+Broker readiness means more than an open socket:
 
-- Topic/exchange/queue/binding tồn tại đúng tên/version và quyền publish/consume.
-- Consumer group/channels hoạt động với concurrency hợp lệ.
-- Durable retention hoặc DLQ được cấu hình đúng.
-- Broker lag, unacked messages hoặc oldest message age không vượt budget.
-- Reply route và correlation path hoạt động nếu remote chunking/partitioning cần phản hồi.
-- Không có broker outage đang khiến manager phát request nhưng worker không nhận.
-- Message serializer/schema version tương thích manager và workers.
+- Topic, exchange, queue, and bindings exist with expected names/versions and publish/consume permissions.
+- Consumer groups/channels are active with valid concurrency.
+- Durable retention or DLQs are properly configured.
+- Broker lag, unacked messages, and oldest-message age remain within budget.
+- Reply routes and correlation paths work when remote chunking/partitioning expects replies.
+- No broker outage is causing the manager to send requests that workers never receive.
+- Message serializers and schema versions match between manager and workers.
 
-Với Kafka, `AdminClient` có thể xác nhận metadata/topic/partitions trong timeout hữu hạn, nhưng không chứng minh consumer business logic đang khỏe. Với RabbitMQ, management API và queue stats có thể phản ánh backlog/unacked, nhưng không khẳng định writer downstream đã commit.
+With Kafka, `AdminClient` can confirm metadata/topics/partitions within a bounded timeout, but does not prove consumer business logic is healthy. With RabbitMQ, the management API and queue stats show backlog/unacked counts, but cannot guarantee downstream writers are committing.
 
-**Không dùng một “ping broker” để khẳng định end-to-end readiness**. Với job cần reply, phải kiểm chứng topology request/reply tương thích và có cách theo dõi reply timeout.
+**Never rely on a single "broker ping" to claim end-to-end readiness.** For reply-based jobs, verify compatible request/reply topology and monitor reply timeouts.
 
-## 9. File readiness: sentinel, manifest, checksum và atomic publish
+## 9. File Readiness: Sentinels, Manifests, Checksums, and Atomic Publish
 
-Kiểm tra `Files.exists(path)` đơn thuần rất nguy hiểm khi producer đang stream một file vài gigabyte: file đã tồn tại từ phút đầu tiên, nhưng chưa hoàn chỉnh.
+Simply calling `Files.exists(path)` is dangerous while a producer is streaming a multi-gigabyte file: the file exists from the very first second, yet remains incomplete.
 
-Một giao ước an toàn hơn:
+A safer protocol:
 
-1. Producer upload vào tên tạm hoặc object key chưa công bố.
-2. Producer đóng hoàn toàn stream, xác nhận flush/storage durability theo platform.
-3. Producer tạo manifest có version, expected size/count, checksum và business date.
-4. Producer publish manifest hoặc atomically rename/mark FINALIZED theo khả năng storage.
-5. Consumer chỉ đọc **version được manifest chốt**, không scan toàn thư mục.
-6. Restart dùng lại cùng version/checksum, không đổi source giữa chừng.
+1. Producer uploads to a temporary name or unpublished object key.
+2. Producer closes the stream completely and confirms flush/storage durability per platform semantics.
+3. Producer generates a manifest containing version, expected size/count, checksum, and business date.
+4. Producer publishes the manifest or atomically renames/marks `FINALIZED` as supported by the storage layer.
+5. Consumer reads **only the version sealed by the manifest**, never scanning the whole directory.
+6. Restarts reuse the exact same version/checksum without switching sources mid-flight.
 
 ```text
 incoming/2026-11-26/items.csv.uploading
@@ -200,13 +200,13 @@ incoming/2026-11-26/items.csv
 incoming/2026-11-26/manifest.json  (FINALIZED)
 ```
 
-Nếu object store không có atomic rename theo ý muốn, dùng **manifest object được publish cuối cùng** và version IDs; không giả định filesystem POSIX semantics áp dụng cho S3/GCS/Blob storage.
+If object storage lacks atomic rename semantics, rely on **the final published manifest object** and immutable version IDs; never assume POSIX filesystem semantics apply to S3/GCS/Blob storage.
 
-**Tình huống TOCTOU:** Gate thấy manifest READY ở 01:03 nhưng producer sửa file trước khi worker đọc 01:05. Vì vậy cần immutable file version/ETag/checksum và worker **xác minh lại** thứ nó đọc, không chỉ tin vào một check thoáng qua.
+**TOCTOU hazard:** The gate sees the manifest `READY` at 01:03, yet the producer overwrites the file before the worker reads at 01:05. Enforce immutable file versions/ETags/checksums and have workers **re-verify** what they read rather than trusting a fleeting check.
 
-## 10. Nhiều dependencies: AND, OR, quorum và mức degraded
+## 10. Multiple Dependencies: AND, OR, Quorum, and Degraded Modes
 
-Với một job cần đủ ba nguồn A, B, C, cách biểu diễn đơn giản:
+For a job requiring all three sources A, B, and C, the basic expression is:
 
 \[
 \mathrm{READY}=
@@ -217,101 +217,101 @@ C_{\mathrm{ready}}\land
 \mathrm{ownershipOK}
 \]
 
-Không được biến điều kiện AND thành OR vì muốn chạy sớm hơn, trừ khi business contract cho phép xử lý thiếu nguồn.
+Never relax `AND` into `OR` just to start earlier unless the business contract explicitly allows partial-source runs.
 
-Một số patterns:
+Common patterns:
 
-| Pattern | Khi phù hợp | Điều phải ghi rõ |
+| Pattern | When Appropriate | Must Specify Explicitly |
 | --- | --- | --- |
-| **All mandatory** (AND) | Đối soát cần đủ mọi dòng dữ liệu | Đúng phiên bản/mốc cutoff cho tất cả |
-| **Any replica** (OR) | Hai replica tương đương dữ liệu và consistency | Replication lag, data correctness |
-| **Quorum** | Distributed store có semantics quorum | Không tự thiết kế quorum trên file sources không tương đương |
-| **Partial/degraded** | Báo cáo tạm hoặc một enrichment tùy chọn | Output có flag thiếu dữ liệu và bước bổ sung |
-| **Stage-based** | Step A có thể chạy, Step B cần nguồn khác | Ranh giới restart/partial outputs rõ |
+| **All mandatory** (AND) | Reconciliation requiring complete inputs | Exact version/cutoff across all sources |
+| **Any replica** (OR) | Two replicas with equivalent data and consistency | Replication lag, data correctness |
+| **Quorum** | Distributed stores with quorum semantics | Never invent quorum across non-equivalent file sources |
+| **Partial/degraded** | Preliminary reports or optional enrichment | Output carries partial-data flag and follow-up backfill |
+| **Stage-based** | Step A can run while Step B waits on another source | Clear restart and partial-output boundaries |
 
-Một readiness check cần trả **reason theo resource**, không chỉ một chuỗi message tổng hợp. Điều này hỗ trợ metrics và playbook.
+A readiness check should emit **per-resource reasons**, not just a single concatenated message string. This enables actionable metrics and playbooks.
 
-## 11. State machine của business run: WAITING khác Spring Batch STARTED
+## 11. Business Run State Machine: `WAITING` Is Not Spring Batch `STARTED`
 
-Trạng thái chờ trước JobLauncher nên tồn tại ở **run registry/orchestrator riêng**:
+Pre-`JobLauncher` waiting states should live in a **dedicated run registry/orchestrator**:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PLANNED
-    PLANNED --> WAITING: Chưa đủ dependencies
+    PLANNED --> WAITING: Dependencies not ready
     WAITING --> WAITING: Poll / reschedule
-    PLANNED --> RESERVED: Đã ready + admission
-    WAITING --> RESERVED: Đã ready + admission
-    RESERVED --> LAUNCHING: Có launch intent
-    LAUNCHING --> RUNNING: JobExecution đã tạo
+    PLANNED --> RESERVED: Ready + admission won
+    WAITING --> RESERVED: Ready + admission won
+    RESERVED --> LAUNCHING: Launch intent recorded
+    LAUNCHING --> RUNNING: JobExecution created
     RUNNING --> COMPLETED: Job + output verified
     RUNNING --> RECOVERY: FAILED / uncertain
-    LAUNCHING --> RECOVERY: Không rõ có launch chưa
-    RECOVERY --> WAITING: Safe retry sau reconcile
-    WAITING --> ESCALATED: Quá deadline / permanent blocker
+    LAUNCHING --> RECOVERY: Launch status uncertain
+    RECOVERY --> WAITING: Safe retry after reconcile
+    WAITING --> ESCALATED: Past deadline / permanent blocker
     RECOVERY --> ESCALATED: Unknown outcome
     COMPLETED --> [*]
     ESCALATED --> [*]
 ```
 
-`WAITING`, `RESERVED`, `LAUNCHING`, `RECOVERY` ở đây là **trạng thái tự thiết kế** của orchestration, **không phải `BatchStatus` mới được Spring Batch hỗ trợ**. Đừng sửa `BATCH_JOB_EXECUTION.STATUS` thành WAITING rồi mong framework hiểu.
+`WAITING`, `RESERVED`, `LAUNCHING`, and `RECOVERY` here are **custom orchestration states**, **not new `BatchStatus` values supported by Spring Batch**. Never mutate `BATCH_JOB_EXECUTION.STATUS` to `WAITING` expecting the framework to understand it.
 
-**Tại sao cần durable state?** Scheduler có thể restart khi job đang WAITING hoặc khi vừa gọi JobLauncher nhưng chưa ghi nhận ID. Một bảng trạng thái bền vững giúp phục hồi quyết định, audit và tránh “mỗi pod cùng chờ rồi cùng launch”.
+**Why is durable state required?** The scheduler can restart while a job is `WAITING` or right after calling `JobLauncher` before saving the execution ID. A persistent state table recovers decisions, preserves audit trails, and prevents "every pod waiting and launching together".
 
-## 12. Readiness check có độ trễ: tránh kiểm tra kiểu busy-loop
+## 12. Delayed Readiness Checks: Avoid Busy-Loop Polling
 
-Một vòng lặp liên tục:
+A tight polling loop:
 
 ```java
-// PHẢN VÍ DỤ: busy wait, giữ thread, không deadline và không audit.
+// ANTI-PATTERN: busy wait, pins a thread, no deadline, no audit trail.
 while (!dependenciesReady()) {
     Thread.sleep(100);
 }
 jobLauncher.run(job, parameters);
 ```
 
-Các vấn đề:
+Problems:
 
-- Một scheduler thread bị chiếm rất lâu, không điều phối được các run khác.
-- Poll mỗi 100 ms gây load lên DB/API/broker dù upstream chưa sẵn sàng.
-- Không có deadline, escalation hoặc trạng thái durable qua restart.
-- Khi 20 pods cùng chạy, tạo **thundering herd** tới dependencies.
-- Nếu được gọi bên trong transaction, có thể giữ connection/lock trong lúc chờ.
-- Không giải quyết duplicate launch khi nhiều scheduler cùng thấy READY.
+- Pins a scheduler thread for a long time, starving other runs.
+- Polling every 100 ms hammers DBs, APIs, and brokers while upstream is still unready.
+- No deadline, escalation, or durable state across restarts.
+- Across 20 pods, creates a **thundering herd** against dependencies.
+- If invoked inside a transaction, holds DB connections and locks while sleeping.
+- Does not prevent duplicate launches when multiple schedulers observe `READY` simultaneously.
 
-**Tốt hơn:** Lưu `nextCheckAt` và retry count trong registry. Scheduler poll những run đã đến hạn; khi chưa sẵn sàng, cập nhật nextCheck theo backoff và trả quyền điều khiển. Nếu framework có event/webhook đáng tin, dùng event làm trigger, nhưng vẫn giữ periodic reconciliation vì event có thể mất.
+**Better:** Store `nextCheckAt` and retry count in the registry. The scheduler polls runs that are due; when unready, it updates `nextCheckAt` with backoff and yields control. If reliable events/webhooks exist, use events as fast wakeups while keeping periodic reconciliation in case events are dropped.
 
-## 13. Backoff, jitter và deadline của lần chờ
+## 13. Backoff, Jitter, and Waiting Deadlines
 
-Một chính sách polling minh họa:
+An illustrative polling policy:
 
 \[
 d_n=\min(d_{\max},d_0 2^n)
 \]
 
-Sau đó cộng/trừ jitter có giới hạn, đồng thời không vượt thời điểm business deadline. Ví dụ:
+Add/subtract bounded jitter while never overshooting the business deadline. For example:
 
-| Số lần kiểm tra lỗi | Delay danh nghĩa | Hành động |
+| Failed Check Count | Nominal Delay | Action |
 | --- | --- | --- |
-| 0 | 30 giây | Tái kiểm tra một lần sớm khi vừa thiếu resource |
-| 1 | 60 giây | Theo dõi upstream |
-| 2 | 120 giây | Tăng backoff |
-| 3 | 240 giây | Giảm áp lực polling |
-| 4+ | Tối đa 5 phút | Duy trì giám sát, escalate khi gần deadline |
+| 0 | 30 seconds | Quick recheck when a resource just missed readiness |
+| 1 | 60 seconds | Monitor upstream |
+| 2 | 120 seconds | Increase backoff |
+| 3 | 240 seconds | Reduce polling pressure |
+| 4+ | Max 5 minutes | Continue monitoring; escalate as deadline approaches |
 
-Không dùng một thời gian duy nhất cho tất cả lỗi:
+Do not use one identical cadence for every failure mode:
 
-- Input file chưa finalize có thể poll 1–2 phút hoặc đợi event.
-- API 429 nên tôn trọng `Retry-After` nếu có.
-- Database credential sai là lỗi **configuration/permanent**: không polling 10 lần/giây đến hết ngày.
-- Pool saturation có thể cần giảm concurrency trước khi probe lại.
-- Job đã RUNNING không cần scheduler “thử launch lại” mỗi phút.
+- Unfinalized input files can poll every 1–2 minutes or wait for an event.
+- HTTP 429 APIs should honor `Retry-After` when provided.
+- Wrong database credentials are a **configuration/permanent error**: do not poll 10 times a second all day.
+- Pool saturation may require lowering concurrency before probing again.
+- A job already `RUNNING` does not need the scheduler to "retry launching" every minute.
 
-**Deadline:** Một run đã đợi quá `latestStartAt` nên chuyển ESCALATED hoặc áp dụng phương án nghiệp vụ khác. Không tự chạy lúc 11 giờ khi input chỉ có giá trị trong window 01–03 giờ.
+**Deadline:** A run waiting past `latestStartAt` should move to `ESCALATED` or follow an alternative business fallback. Do not auto-launch at 11:00 when inputs are only valid for a 01:00–03:00 window.
 
-## 14. Java: @Scheduled chỉ đánh thức coordinator, không chờ bên trong
+## 14. Java: `@Scheduled` Only Wakes the Coordinator, Never Waits Inside
 
-Ví dụ Spring Boot 3 / Spring Batch 5. Có một `BatchLaunchCoordinator` chịu trách nhiệm state/lock/readiness, scheduler chỉ gọi hàm ngắn rồi trở về:
+Spring Boot 3 / Spring Batch 5 example. A `BatchLaunchCoordinator` owns state, locking, and readiness, while the scheduler executes a short check and returns:
 
 ```java
 import java.time.LocalDate;
@@ -330,7 +330,7 @@ public final class InventoryImportSchedule {
 
     @Scheduled(cron = "0 */2 * * * *", zone = "UTC")
     public void checkDueRun() {
-        // Ví dụ: ngày nghiệp vụ đã khép lại theo UTC.
+        // Example: business day already closed in UTC.
         LocalDate businessDate = LocalDate.now(ZoneOffset.UTC)
                 .minusDays(1);
 
@@ -339,15 +339,15 @@ public final class InventoryImportSchedule {
 }
 ```
 
-Để Spring `@Scheduled` hoạt động phải bật `@EnableScheduling` hoặc scheduling auto-configuration tương ứng. Với ứng dụng có nhiều pods, method này **có thể chạy trên mỗi pod**; coordinator phải có **cluster-safe admission**, không dựa vào synchronized local hoặc một field `boolean jobRunning`.
+For Spring `@Scheduled` to run, `@EnableScheduling` or the corresponding scheduling configuration must be active. In multi-pod deployments, this method **may execute on every pod**; the coordinator must enforce **cluster-safe admission** instead of relying on local `synchronized` blocks or a `boolean jobRunning` field.
 
-**Lưu ý:** Công thức “hôm qua theo UTC” chỉ là giả định để minh họa. Với business calendar, cutoff, ngày nghỉ, timezone địa phương, backfill và missed schedules phải xác định đúng ngày kinh doanh từ registry, không luôn tính `now().minusDays(1)`.
+**Note:** "Yesterday in UTC" is only an illustrative assumption. Real business calendars, cutoffs, holidays, local timezones, backfills, and missed schedules must resolve the exact business date from the registry rather than always calling `now().minusDays(1)`.
 
-Khi scheduler nắm quyền launch, cần kiểm tra Spring Boot batch auto-launch và thường cấu hình `spring.batch.job.enabled=false` để không vô tình chạy job khi ứng dụng khởi động.
+When the scheduler manages launches, verify Spring Boot batch auto-run settings and typically set `spring.batch.job.enabled=false` so jobs do not accidentally run at application startup.
 
-## 15. Java: contract của readiness probe và coordinator
+## 15. Java: Readiness Probe and Coordinator Contracts
 
-Một contract nhỏ, tách kiểm tra read-only với quyết định launch:
+A compact contract separating read-only probing from launch decisions:
 
 ```java
 import java.time.LocalDate;
@@ -365,19 +365,19 @@ public interface DependencyReadiness {
 }
 
 public interface BatchLaunchCoordinator {
-    // Kiểm tra due run; khi không ready phải reschedule bền vững.
-    // Khi ready phải atomic reserve + launch/reconcile.
+    // Check due run; when not ready, durably reschedule.
+    // When ready, atomically reserve + launch/reconcile.
     void considerRun(String jobName, LocalDate businessDate);
 }
 ```
 
-Ứng dụng thật cần thêm `snapshotVersion`, deadline, environment, tenant, ready-evidence validity và triage category. `reasonCodes` nên là tập giá trị hữu hạn như `INPUT_NOT_FINALIZED`, `SOURCE_DB_UNAVAILABLE`, `API_QUOTA_LOW`, `BROKER_NOT_READY`, `METADATA_POOL_BUSY`, `ALREADY_RUNNING` và `PERMANENT_CONFIG_ERROR`.
+Production systems should add `snapshotVersion`, deadline, environment, tenant, ready-evidence validity, and triage category. `reasonCodes` should be a bounded vocabulary such as `INPUT_NOT_FINALIZED`, `SOURCE_DB_UNAVAILABLE`, `API_QUOTA_LOW`, `BROKER_NOT_READY`, `METADATA_POOL_BUSY`, `ALREADY_RUNNING`, and `PERMANENT_CONFIG_ERROR`.
 
-**Một nguyên tắc quan trọng:** Probe phải có **timeout hữu hạn và không gây side effect**. Không gọi `@Transactional` kéo dài bao trùm cả HTTP check, chờ broker và JobLauncher. Việc giữ resource trong lúc chờ chỉ tạo thêm overload.
+**Crucial rule:** Probes must have **bounded timeouts and zero side effects**. Never wrap HTTP checks, broker checks, and `JobLauncher` inside a single long `@Transactional` method. Holding resources while waiting only worsens overload.
 
-## 16. Java: gọi JobLauncher với identity ổn định
+## 16. Java: Calling `JobLauncher` with Stable Identity
 
-Một hàm launch trong coordinator, được gọi **chỉ sau khi có admission reservation**:
+A launch helper in the coordinator, called **only after winning an admission reservation**:
 
 ```java
 import java.time.LocalDate;
@@ -400,7 +400,7 @@ public final class GuardedJobStarter {
             throws Exception {
 
         JobParameters parameters = new JobParametersBuilder()
-                // Định danh business run, không thay bằng run.id tùy tiện.
+                // Identifies the business run; never swap for arbitrary run.id.
                 .addString("businessDate",
                         businessDate.toString(), true)
                 .toJobParameters();
@@ -410,17 +410,17 @@ public final class GuardedJobStarter {
 }
 ```
 
-**Mẫu này cố ý không tự cấp reservation**. Điều kiện trước lời gọi là coordinator đã kiểm tra readiness, giữ quyền launch duy nhất và có khả năng reconcile trạng thái khi crash. Cần đánh giá `JobExecutionAlreadyRunningException`, `JobInstanceAlreadyCompleteException`, `JobRestartException` và lỗi metadata DB; **không tự tạo identifying parameter mới để tránh lỗi**.
+**This sample intentionally does not acquire reservations itself.** Preconditions are that the coordinator already verified readiness, holds exclusive launch ownership, and can reconcile crash states. Evaluate `JobExecutionAlreadyRunningException`, `JobInstanceAlreadyCompleteException`, `JobRestartException`, and metadata DB errors explicitly; **never generate a fresh identifying parameter to dodge errors**.
 
-`JobLauncher.run(...)` có thể chạy synchronous hoặc trả về khi job còn hoạt động tùy cấu hình `TaskExecutorJobLauncher`. Không được hiểu “method đã return” đồng nghĩa job đã `COMPLETED`; theo dõi `JobExecution` qua repository và đối soát output.
+`JobLauncher.run(...)` may execute synchronously or return while the job is still running depending on `TaskExecutorJobLauncher` configuration. Never equate "method returned" with `COMPLETED`; monitor `JobExecution` via the repository and reconcile outputs.
 
-Nếu snapshot version **xác định business identity**, nó cũng cần được giữ cố định trong parameters/registry khi restart. Nếu là execution-specific diagnostic, tránh biến nó thành identifying parameter không kiểm soát.
+If snapshot version **defines business identity**, keep it immutable in parameters/registry across restarts. If it is only an execution-specific diagnostic, avoid turning it into an uncontrolled identifying parameter.
 
-## 17. Admission phân tán: reserve một business run bằng atomic DB operation
+## 17. Distributed Admission: Reserving a Business Run Atomically in the DB
 
-Nhiều pods có thể cùng kiểm tra thấy READY. Để chặn duplicate launch, lưu run key trong registry có **unique constraint** và dùng atomic compare-and-set/lease.
+Multiple pods can check readiness and all see `READY`. To block duplicate launches, store the run key in a registry with a **unique constraint** and use atomic compare-and-set/leases.
 
-Bảng minh họa riêng của scheduler (không phải bảng Spring Batch):
+Illustrative scheduler table (not a Spring Batch table):
 
 ```sql
 CREATE TABLE batch_launch_gate (
@@ -434,7 +434,7 @@ CREATE TABLE batch_launch_gate (
 );
 ```
 
-Khi một business run mới được phát hiện:
+When a new business run is discovered:
 
 ```sql
 INSERT INTO batch_launch_gate (run_key, state)
@@ -442,7 +442,7 @@ VALUES (:runKey, 'WAITING')
 ON CONFLICT (run_key) DO NOTHING;
 ```
 
-Nếu prerequisites đã ready, coordinator **có thể** reserve:
+Once prerequisites are ready, a coordinator **can** attempt reservation:
 
 ```sql
 UPDATE batch_launch_gate
@@ -457,54 +457,54 @@ WHERE run_key = :runKey
 RETURNING run_key, generation;
 ```
 
-Một row RETURNING chứng minh **coordinator này đã giành được reservation** theo SQL transaction; không có row thì không được launch. Tuy nhiên, đây mới là **một phần** của orchestration:
+A row returned by `RETURNING` proves **this coordinator won the reservation** in that SQL transaction; zero rows means do not launch. However, this is only **part** of orchestration:
 
-- `generation` là token dùng cho compare-and-set/fencing tại registry; khi update state chỉ owner/generation hiện tại được quyền ghi.
-- Không tự coi lease hết hạn nghĩa là job đã dừng. Nó có thể đã được launch và còn chạy trong JobRepository.
-- Nếu coordinator chết **sau khi gọi JobLauncher nhưng trước khi lưu job_execution_id**, trạng thái có thể bị kẹt ở LAUNCHING; cần tra JobExplorer theo identity để reconcile trước khi cấp quyền lại.
-- Nếu DB registry và JobRepository thuộc hai transaction độc lập, không có atomic commit tự động giữa reservation và createJobExecution.
-- Nếu business writer có nguy cơ double side effect, cần fencing/idempotency **ở write path**, không chỉ locking ở scheduler.
-- Đặt owner heartbeat/lease renewal và expiration theo thiết kế, không để cùng run giữ trạng thái RESERVED vĩnh viễn.
+- `generation` acts as a compare-and-set/fencing token in the registry; subsequent state transitions must match the current owner/generation.
+- Never assume lease expiration means the job stopped. It may already have launched and still be running in `JobRepository`.
+- If the coordinator dies **after calling `JobLauncher` but before persisting `job_execution_id`**, state can be stuck in `LAUNCHING`; query `JobExplorer` by identity to reconcile before granting ownership again.
+- If the registry DB and `JobRepository` execute in two separate transactions, reservation and `createJobExecution` are not jointly atomic.
+- If business writers risk duplicate side effects, enforce fencing/idempotency **on the write path**, not solely in scheduler locks.
+- Implement owner heartbeats/lease renewal and expiration cleanly so a run never stays stuck in `RESERVED` forever.
 
-Không copy các SQL này thành hệ thống leader election production khi chưa có state transitions, optimistic CAS, reconciliation và fault tests hoàn chỉnh.
+Do not copy these SQL statements into a production leader-election system without complete state transitions, optimistic CAS, reconciliation, and fault-injection tests.
 
-## 18. Những khoảng lỗi giữa reserve và launch
+## 18. Failure Windows Between Reserve and Launch
 
-Một reservation ở registry riêng không làm thao tác JobLauncher trở thành atomic với scheduler. Các **failure windows** cần được xử lý chủ động:
+A reservation in an external registry does not make `JobLauncher` calls atomic with the scheduler. Explicitly handle these **failure windows**:
 
-| Điểm hỏng | Registry có thể chứa | JobRepository có thể chứa | Recovery đúng |
+| Failure Point | Registry May Hold | JobRepository May Hold | Proper Recovery |
 | --- | --- | --- | --- |
-| Trước khi reserve | WAITING | Chưa có JobExecution | Poll lại, reserve khi ready |
-| Sau reserve, trước gọi JobLauncher | RESERVED | Chưa có execution | Reconcile, cho reserve lại sau xác nhận owner hết hiệu lực |
-| Trong lúc `JobLauncher.run` tạo metadata | LAUNCHING hoặc RESERVED | Có thể đã tạo JobExecution | Query JobExplorer theo identity, không suy đã/ chưa launch từ timeout |
-| Sau JobLauncher trả về, trước ghi execution ID | LAUNCHING | Execution đã tồn tại | Liên kết execution hiện có; không tạo run.id mới |
-| Khi job đang RUNNING | RUNNING hoặc registry stale | STARTED/STARTING | Không relaunch, theo dõi lifecycle + worker |
-| Job COMPLETED, registry chưa cập nhật | RUNNING/LAUNCHING | COMPLETED | Reconcile status và output trước đóng run |
-| Job FAILED sau side effect | RECOVERY/FAILED | FAILED | Xác định restartability + idempotent replay |
+| Before reserve | `WAITING` | No `JobExecution` | Poll again, reserve when ready |
+| After reserve, before `JobLauncher` | `RESERVED` | No execution | Reconcile, allow re-reserve after confirming old owner expired |
+| While `JobLauncher.run` creates metadata | `LAUNCHING` or `RESERVED` | May already have created `JobExecution` | Query `JobExplorer` by identity; never guess launch status from timeouts |
+| After `JobLauncher` returns, before saving execution ID | `LAUNCHING` | Execution exists | Link existing execution; never mint a new `run.id` |
+| While job is `RUNNING` | `RUNNING` or stale registry | `STARTED`/`STARTING` | Do not relaunch; monitor lifecycle + workers |
+| Job `COMPLETED`, registry unupdated | `RUNNING`/`LAUNCHING` | `COMPLETED` | Reconcile status and outputs before closing run |
+| Job `FAILED` after side effects | `RECOVERY`/`FAILED` | `FAILED` | Verify restartability + idempotent replay |
 
-Có một điểm dễ bỏ qua: **lease hết hạn không đồng nghĩa JobExecution hết chạy**. Khi lease của coordinator hết hạn, một pod khác có thể được phép *kiểm tra và điều phối*, nhưng không được tự động phát một job gây side effect trùng.
+An easily missed detail: **lease expiry does not imply `JobExecution` stopped running**. When a coordinator lease expires, another pod may be authorized to *inspect and coordinate*, never to blindly fire a duplicate job causing duplicate side effects.
 
-Nếu hai pods cùng gọi `JobLauncher.run` với **identifying parameters giống hệt nhau**, JDBC JobRepository có các cơ chế bảo vệ lifecycle, isolation và ràng buộc schema. Nhưng chúng **không thay thế** distributed ownership của các hệ thống ngoài JobRepository, ví dụ hai JobInstances vô tình dùng tham số khác nhau mà cùng đọc một business date.
+If two pods call `JobLauncher.run` with **identical identifying parameters**, JDBC `JobRepository` uses lifecycle checks, transaction isolation, and schema constraints to arbitrate. Still, it **cannot replace** distributed ownership outside `JobRepository`—for instance, two `JobInstance`s accidentally using different parameters while reading the same business date.
 
-## 19. Reconciliation sau khi coordinator bị crash
+## 19. Reconciliation After a Coordinator Crash
 
-Một worker điều phối khôi phục nên thực hiện:
+A recovery coordinator routine should:
 
-1. Tìm run registry record có trạng thái `RESERVED/LAUNCHING/RUNNING` quá hạn.
-2. Tìm đúng `JobInstance` theo job name và **identifying JobParameters** trong JobExplorer/JobRepository.
-3. Liệt kê các `JobExecution` đã tồn tại, statuses và event timestamps.
-4. Xác minh có worker/remote partition cũ còn tạo tác dụng phụ hay không.
-5. Nếu có JobExecution đang chạy, liên kết registry với nó và tiếp tục giám sát — **không launch mới**.
-6. Nếu execution FAILED/STOPPED, kiểm tra restartability, checkpoint, business output và current resource readiness trước khi quyết định restart.
-7. Nếu COMPLETED, xác nhận expected output và đánh dấu logical business run đã hoàn tất.
-8. Nếu không có execution, chỉ được reserve/launch lại sau khi xác minh không có launch đang in-flight và quyền sở hữu hợp lệ.
-9. Nếu outcome không xác định, giữ trạng thái `RECOVERY/ESCALATED`, không “đoán” bằng heartbeat cũ.
+1. Find registry rows stuck past expiry in `RESERVED`/`LAUNCHING`/`RUNNING`.
+2. Look up the exact `JobInstance` by job name and **identifying `JobParameters`** in `JobExplorer`/`JobRepository`.
+3. List all existing `JobExecution`s, statuses, and event timestamps.
+4. Check whether any old worker/remote partition is still active and producing side effects.
+5. If a `JobExecution` is running, link the registry row to it and resume monitoring—**never launch a new one**.
+6. If `FAILED`/`STOPPED`, verify restartability, checkpoints, business outputs, and current resource readiness before deciding to restart.
+7. If `COMPLETED`, verify expected outputs and mark the logical business run complete.
+8. If no execution exists, re-reserve/launch only after verifying no launch is in flight and ownership is valid.
+9. If outcome is uncertain, hold in `RECOVERY`/`ESCALATED` rather than "guessing" from stale heartbeats.
 
-**Idempotency key của business write phải tồn tại qua mọi JobExecution**, thường dựa vào business date + record ID/version. Không dùng JobExecution ID làm khóa duy nhất cho side effect cần giữ ổn định sau restart.
+**Idempotency keys for business writes must persist across all `JobExecution`s**, typically keyed by business date + record ID/version. Never use `JobExecution` ID as the unique key for side effects that must survive restarts.
 
-## 20. Kubernetes CronJob không thay thế business readiness
+## 20. Kubernetes CronJob Does Not Replace Business Readiness
 
-Một Kubernetes CronJob có thể tạo một Job pod đúng lịch:
+A Kubernetes CronJob can spawn a Job pod on schedule:
 
 ```yaml
 apiVersion: batch/v1
@@ -533,44 +533,44 @@ spec:
                 - "--batch.launch.mode=coordinator"
 ```
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- `--batch.launch.mode=coordinator` là **cấu hình custom**: phải có code ứng dụng biến nó thành một lần reconcile/gate/launch phù hợp. Không có code đó thì container không tự chạy JobLauncher.
-- `concurrencyPolicy: Forbid` chỉ hạn chế các Jobs do **chính CronJob này** tạo chồng lên nhau; nó không bảo đảm một JobInstance không bị chạy từ CronJob khác, pod chạy tay hoặc ứng dụng scheduler khác.
-- `startingDeadlineSeconds` giới hạn việc controller bắt lại lịch bị lỡ, **không phải** deadline business run trong registry.
-- Pod/job có thể bị retry hoặc redeploy; phải giữ run identity ổn định, không sinh run.id khác theo pod UID.
-- Nếu coordinator chỉ kiểm tra một lần rồi thoát khi chưa ready, một cron chạy **mỗi ngày** có thể không kiểm tra lại ngày đó. Phải có cơ chế poll/reschedule durable hoặc controller chuyên dụng.
-- K8s readinessProbe/livenessProbe của pod khác với readiness của **dataset và quota** để nhận một batch run. Không dùng một HTTP health của container làm bằng chứng manifest đã FINALIZED.
+- `--batch.launch.mode=coordinator` is a **custom configuration**: application code must translate it into the appropriate reconcile/gate/launch flow. Without that code, the container will not invoke `JobLauncher`.
+- `concurrencyPolicy: Forbid` only prevents overlap among Jobs created by **this specific CronJob**; it does not stop a `JobInstance` from being launched by another CronJob, a manual pod, or another scheduler app.
+- `startingDeadlineSeconds` bounds how late the controller may catch up a missed schedule—**not** the business-run deadline in your registry.
+- Pods/jobs may be retried or redeployed; keep run identity deterministic rather than deriving a new `run.id` from pod UID.
+- If the coordinator checks once and exits when unready, a **daily** cron will not recheck later that day. You need durable polling/rescheduling or a dedicated controller.
+- Pod `readinessProbe`/`livenessProbe` in K8s is completely different from **dataset and quota readiness** to admit a batch run. Never use container HTTP health as proof that a manifest is `FINALIZED`.
 
-Với Kubernetes CronJob, các resource requests/limits cũng quan trọng: thiếu CPU/memory có thể khiến coordinator/worker bị throttle/OOM, nhưng chúng không làm tăng quota database/API.
+For Kubernetes CronJobs, CPU/memory requests and limits also matter: insufficient resources can throttle or OOM coordinators/workers, yet adding pod resources does not raise database or API quotas.
 
-## 21. Event-driven scheduling và polling: chọn cách kết hợp
+## 21. Event-Driven Scheduling vs. Polling: How to Combine Them
 
-Có thể kích hoạt readiness check khi nhận event như `INPUT_FINALIZED`, `UPSTREAM_JOB_COMPLETED` hoặc `BROKER_RECOVERED` thay vì chờ vòng poll.
+You can trigger a readiness evaluation upon events like `INPUT_FINALIZED`, `UPSTREAM_JOB_COMPLETED`, or `BROKER_RECOVERED` instead of waiting for the next poll cycle.
 
-| Chiến lược | Lợi ích | Rủi ro |
+| Strategy | Benefit | Risk |
 | --- | --- | --- |
-| Poll mỗi 2 phút | Dễ vận hành, tự phục hồi nếu event mất | Tăng load, trễ tối đa gần chu kỳ poll |
-| Event-driven | Bắt đầu gần khi resource sẵn sàng | Event mất/duplicate/out-of-order |
-| Event + periodic reconciliation | Phản ứng nhanh và phát hiện event bị bỏ lỡ | Cần registry/identity và logic dedup |
-| Scheduler có dependency DAG | Hiển thị phụ thuộc/rerun trực quan | Không thay thế side-effect safety |
-| External orchestrator | Có dashboard, backfill, retries, lineage | Phải kiểm chứng semantics giữa orchestrator và JobRepository |
+| Poll every 2 minutes | Simple to operate, self-heals if events drop | Extra load, up to ~1 poll-interval delay |
+| Event-driven | Starts promptly when resources become ready | Lost, duplicate, or out-of-order events |
+| Event + periodic reconciliation | Fast reaction plus catch-up for missed events | Needs registry/identity and deduplication |
+| Dependency-DAG scheduler | Clear visualization of dependencies and reruns | Does not replace side-effect safety |
+| External orchestrator | Dashboards, backfill, retries, lineage | Must align semantics between orchestrator and `JobRepository` |
 
-Mẫu ổn định là **event thức dậy để đánh giá readiness**, còn **database registry mới là nguồn trạng thái durable**. Một event `FILE_READY` có thể gửi hai lần; hai triggers phải cùng tìm một run key và đi qua atomic admission.
+A robust pattern is **events wake up readiness checks**, while **the database registry remains the durable source of state**. A `FILE_READY` event may arrive twice; both triggers must resolve to the exact same run key and pass through atomic admission.
 
-Không để event consumer xử lý blocking readiness check hàng chục phút rồi giữ broker message unacked. Lưu intent, ACK theo contract, và cho scheduler worker kiểm tra với deadline riêng.
+Never let an event consumer block inside a readiness check for tens of minutes holding a broker message unacked. Persist the intent, ACK per contract, and let scheduler workers evaluate with bounded deadlines.
 
-## 22. Upstream batch dependency và DAG phải dựa trên dữ liệu thật
+## 22. Upstream Batch Dependencies and DAGs Must Verify Real Data
 
-Nếu job B phụ thuộc kết quả job A, chỉ kiểm tra A có JobExecution `COMPLETED` vẫn có thể thiếu thông tin:
+If Job B depends on Job A, checking only that Job A has a `COMPLETED` `JobExecution` can still miss critical facts:
 
-- A completed nhưng output file upload/publish chưa xong nếu publish chạy async.
-- A completed cho business date khác B.
-- A completed với filter/skip không được business chấp nhận.
-- A đã hoàn tất nhưng schema/version output không tương thích B.
-- A completed vào một môi trường hoặc tenant khác.
+- A completed, yet asynchronous output file upload/publish has not finished.
+- A completed for a different business date than B expects.
+- A completed with skips/filters unacceptable to business rules.
+- A completed with an output schema/version incompatible with B.
+- A completed in a different environment or tenant.
 
-Một contract tốt hơn:
+A stronger contract:
 
 ```text
 producerJob = loadDailyOrders
@@ -583,13 +583,13 @@ schemaVersion = 4
 completedAt = ...
 ```
 
-Bài toán DAG yêu cầu điều kiện **dataset identity + completeness + version**. Scheduler B kiểm tra manifest và deadline, không chỉ tra status của A. Nếu có nhiều producers, dùng snapshot cutoff thống nhất để không ghép dữ liệu giữa các ngày.
+DAG coordination requires **dataset identity + completeness + version**. Job B's scheduler checks the manifest and deadline, not solely A's job status. With multiple producers, enforce a unified snapshot cutoff so dates are never mixed.
 
-**Run-specific identity:** `businessDate` nên là identifying parameter hoặc một business run key ổn định. Việc thay đổi version input có thể đòi **một business run mới được phê duyệt** hoặc quy trình correction; không âm thầm tạo JobInstance thứ hai cùng ngày để lách restart.
+**Run-specific identity:** `businessDate` should be an identifying parameter or stable business run key. An input version change may warrant **an approved new business run** or correction process—never silently create a second `JobInstance` for the same date to dodge restart rules.
 
-## 23. Capacity readiness: connection pool rảnh chưa chắc đủ chạy
+## 23. Capacity Readiness: Idle Connections Are Not Always Enough
 
-Nếu sắp mở 20 workers mỗi worker có JDBC pool 8 connections, trần lý thuyết là 160 connections. Database có thể chỉ cho 180 connections trên toàn instance, nhưng còn dashboard, ứng dụng online và admin sessions.
+If you are about to spin up 20 workers, each with an 8-connection JDBC pool, the theoretical ceiling is 160 connections. The database instance may cap total connections at 180 while also serving dashboards, online apps, and admin sessions.
 
 \[
 P_{\mathrm{cluster,max}}=
@@ -597,137 +597,137 @@ P_{\mathrm{cluster,max}}=
 \times\mathrm{poolMax}_i
 \]
 
-Trước admission, phải tính:
+Before admission, account for:
 
-- Tổng connection budget của database nguồn, đích và JobRepository; có thể là cùng physical server.
-- HTTP pool connections, in-flight calls và requests/s quota **toàn API key**.
-- Broker consumer capacity, unacked messages, backlog và reply path.
-- Số active partitions/threads hiện tại và throughput committed.
-- Kế hoạch HPA/rolling deployment làm tăng replicas tạm thời.
-- Thời gian còn lại trong SLA, mức tải còn chịu được.
+- Aggregate connection budgets across source DB, target DB, and `JobRepository` (which may share one physical server).
+- HTTP pool connections, in-flight calls, and requests/s quotas **across the entire API key**.
+- Broker consumer capacity, unacked messages, backlog, and reply paths.
+- Currently active partitions/threads and committed throughput.
+- HPA/rolling deployments temporarily inflating replica counts.
+- Remaining SLA time and tolerable system load.
 
-**Không đòi tất cả pools phải idle hoàn toàn**. Một database đang hoạt động bình thường luôn có active connections. Chỉ cần headroom đủ cho **concurrency mới được đề xuất**, có cơ chế từ chối/giảm tải khi vượt ngưỡng.
+**Do not demand every pool be completely idle.** A healthy database always has active connections. You simply need enough headroom for **the proposed additional concurrency**, plus throttling/rejection when thresholds are crossed.
 
-Nếu job có thể chạy với 4 workers thay vì 20 mà vẫn trong SLA, coordinator có thể chọn **profile concurrency được phép** theo policy. Nếu bắt buộc cần 20 nhưng hiện chỉ còn 4 slots, nên WAITING/ESCALATED thay vì launch gây deadlock/pool exhaustion.
+If a job can finish within SLA using 4 workers instead of 20, the coordinator can select an **allowed concurrency profile** per policy. If 20 workers are strictly required while only 4 slots exist, stay `WAITING`/`ESCALATED` instead of launching into deadlocks and pool exhaustion.
 
-## 24. TOCTOU: resource có thể hỏng sau khi gate trả READY
+## 24. TOCTOU: Resources Can Fail Right After the Gate Returns READY
 
-TOCTOU (*time of check to time of use*) có nghĩa:
+TOCTOU (*time of check to time of use*) means:
 
-1. 01:10:00 gate kiểm tra PostgreSQL và thấy sẵn sàng.
-2. 01:10:01 JobLauncher tạo JobExecution.
-3. 01:10:03 database failover hoặc API trả 503.
-4. 01:10:04 worker bắt đầu đọc/ghi và gặp lỗi.
+1. 01:10:00 the gate checks PostgreSQL and sees it ready.
+2. 01:10:01 `JobLauncher` creates `JobExecution`.
+3. 01:10:03 database fails over or API returns 503.
+4. 01:10:04 workers start reading/writing and hit errors.
 
-Gate **không tạo được cam kết resource sẽ khỏe trong suốt job**. Vì thế cần:
+The gate **cannot guarantee resources stay healthy for the whole job**. Therefore you still need:
 
-- Reader/writer có retry/rollback đúng scope và deadline hữu hạn.
-- External POST idempotent hoặc reconciliation khi timeout sau commit.
-- Connection pool/bulkhead/rate limit bảo vệ từ thời điểm gọi thật.
-- Recheck input snapshot/file version ngay khi mở reader.
-- Có thể dùng **preflight step** ngắn để kiểm tra điều kiện còn đúng sau launch, nhưng nó đã là một StepExecution có thể fail/restart — không phải WAITING trước launch.
-- Không giữ một DB transaction/lock dài chỉ để “khóa resource” xuyên toàn batch run.
-- Nếu dependency là độc quyền (một dataset chỉ một consumer), dùng **resource lease/fencing tại write/read path**, không chỉ Boolean readiness.
+- Properly scoped reader/writer retries, rollbacks, and bounded deadlines.
+- Idempotent external POSTs or reconciliation after commit/timeout ambiguity.
+- Connection pools, bulkheads, and rate limiters enforced at real call time.
+- Re-checking input snapshot/file version when opening the reader.
+- Optionally a short **preflight step** verifying conditions post-launch, noting it is already a `StepExecution` subject to fail/restart—not pre-launch `WAITING`.
+- Never holding a long DB transaction/lock just to "reserve resources" across the whole batch run.
+- For exclusive dependencies (one consumer per dataset), enforce **resource leases/fencing on the read/write path**, not merely a Boolean readiness check.
 
-Một availability probe **không thể thay thế business isolation**. Hãy thiết kế fail-safe trong step ngay cả khi mọi preflight đều báo xanh.
+An availability probe **never replaces business isolation**. Design steps to fail safely even when every preflight check turns green.
 
-## 25. Khi nào nên để scheduler chờ, khi nào cho job FAIL?
+## 25. When Should the Scheduler Wait vs. Let the Job FAIL?
 
-| Tình huống | Hướng thường thích hợp | Tại sao |
+| Scenario | Typically Appropriate Path | Why |
 | --- | --- | --- |
-| Input manifest chưa có, producer vẫn đúng SLA | **WAITING ngoài JobRepository** | Không tạo hàng loạt JobExecutions FAILED vô ích |
-| API 429 ngắn, có Retry-After | WAITING và đặt nextCheckAt | Giảm tải, tránh retry storm |
-| Database credentials sai, schema thiếu | BLOCKED/ESCALATED | Lỗi cấu hình không tự hết khi chờ |
-| Capacity không đủ ở 20 workers nhưng đủ ở 4 | Chọn lower concurrency nếu policy cho phép | Dùng headroom mà không vượt quota |
-| Quá latestStartAt, không thể đạt deadline | ESCALATED | Cần quyết định SLA/window, không chờ vô hạn |
-| Resource hỏng **sau khi job đã chạy** | Retry có giới hạn hoặc FAIL có kiểm soát | Runtime failure, checkpoint/restart cần nhất quán |
-| Input đổi version khi reader đang chạy | FAIL/quarantine và đối soát | Không trộn hai snapshots |
-| Cùng JobInstance đang RUNNING | Không launch nữa; monitor | Ngăn duplicate business work |
-| Job FAILED sau partial output | Restart đúng JobInstance khi an toàn | Giữ checkpoint và idempotency |
+| Input manifest missing, producer still within SLA | **`WAITING` outside `JobRepository`** | Avoids cluttering metadata with pointless `FAILED` `JobExecution`s |
+| Brief HTTP 429 with `Retry-After` | `WAITING` with updated `nextCheckAt` | Sheds load and prevents retry storms |
+| Wrong DB credentials, missing schema | `BLOCKED`/`ESCALATED` | Configuration errors do not self-heal by waiting |
+| Insufficient capacity for 20 workers, enough for 4 | Pick lower concurrency if policy permits | Uses available headroom without breaching quotas |
+| Past `latestStartAt`, deadline unreachable | `ESCALATED` | Requires SLA/window decision instead of waiting forever |
+| Resource fails **after job already started** | Bounded retry or controlled `FAIL` | Runtime failure; checkpoints/restarts must stay consistent |
+| Input version changes while reader is running | `FAIL`/quarantine and reconcile | Never mix two snapshots |
+| Same `JobInstance` already `RUNNING` | Do not launch; monitor | Prevents duplicate business work |
+| Job `FAILED` after partial output | Restart same `JobInstance` when safe | Preserves checkpoints and idempotency |
 
-Nếu cần ghi lại từng lần từ chối launch để kiểm toán, dùng **run registry/audit table**, không tạo một JobExecution FAILED cho mỗi lần poll trừ khi business workflow cố ý coi đó là một lần chạy thực.
+If every launch deferral must be audited, log to **your run registry/audit table** rather than creating a `FAILED` `JobExecution` on every poll unless the business workflow intentionally models each poll as a real run.
 
-## 26. Retry scheduling khác retry một item
+## 26. Scheduling Retry vs. Item Retry
 
-**Scheduler retry** đánh giá lại điều kiện được nhận job. Nó không được thực hiện business side effect.
+**Scheduler retry** re-evaluates eligibility to admit a job. It must never perform business side effects.
 
-**Job restart** tạo JobExecution mới cho cùng JobInstance theo lifecycle Spring Batch, tiếp tục từ checkpoint khi cấu hình phù hợp.
+**Job restart** creates a new `JobExecution` for the same `JobInstance` per Spring Batch lifecycle, resuming from checkpoints when configured appropriately.
 
-**Item retry** có thể xảy ra trong chunk step với `.faultTolerant().retry(...).retryLimit(...)`, được áp dụng cho đường read/process/write theo semantics framework.
+**Item retry** occurs inside a chunk step via `.faultTolerant().retry(...).retryLimit(...)`, governed by framework read/process/write semantics.
 
-| Scope | Điều được thử lại | Nguy cơ nếu nhầm |
+| Scope | What Is Retried | Risk If Confused |
 | --- | --- | --- |
-| Readiness poll | Query manifest, quota, DB readiness | Chạy các query quá dày hoặc chờ vô hạn |
-| Launch/admission | Tạo JobExecution của logical run | Duplicate launcher và JobInstance identity sai |
-| Step restart | Chạy lại phần chưa hoàn tất theo checkpoint | Business side effect có thể đã commit trước checkpoint |
-| Item retry | Một thao tác read/process/write transient | Retry storm, trùng POST |
-| Broker redelivery | Một chunk/partition message | At-least-once, lost reply sau commit |
+| Readiness poll | Querying manifest, quota, DB readiness | Polling too aggressively or waiting forever |
+| Launch/admission | Creating `JobExecution` for a logical run | Duplicate launchers and wrong `JobInstance` identity |
+| Step restart | Re-running incomplete work from checkpoints | Side effects may already have committed before checkpoint |
+| Item retry | Transient read/process/write operation | Retry storms, duplicate POSTs |
+| Broker redelivery | Chunk/partition message | At-least-once delivery, lost reply after commit |
 
-Một lỗi không lấy được connection ở **readiness probe** chỉ cần reschedule gate. Nó **không bắt buộc** phải tạo một JobExecution để thất bại rồi restart. Ngược lại, khi job đã chạy và DB chết, scheduler không thể “xóa trạng thái cũ rồi bắt đầu từ đầu” một cách an toàn.
+A connection failure in a **readiness probe** only reschedules the gate. It **does not require** creating a `JobExecution` just to fail and restart. Conversely, once a job is running and the DB dies, the scheduler cannot safely "wipe old state and start over".
 
-## 27. Multi-threaded step, parallel steps và distributed workers
+## 27. Multi-Threaded Steps, Parallel Steps, and Distributed Workers
 
-Mỗi mô hình tạo áp lực tài nguyên khác nhau:
+Each scaling model imposes distinct resource pressures:
 
-| Mô hình | Cần readiness cho | Điều không được quên |
+| Model | Readiness Needed For | Must Not Forget |
 | --- | --- | --- |
-| Chunk step đơn | Source/target resource, đủ transaction/connections | Chunk commit, checkpoint và restart |
-| Multi-threaded step | Tổng active chunks, reader/writer thread safety, pool budget | Một StepExecution, có shared mutable state |
-| Parallel steps | Tổng nhu cầu các flow cùng chạy | Flow A và B có thể tranh một DB/API |
-| Local partitioning | Số partitions active và executor queue | `gridSize` không nhất thiết bằng concurrency |
-| Remote partitioning | Worker replicas, shared JobRepository, broker và external quota | Per-JVM pools nhân lên thành cluster budget |
-| Remote chunking | Manager reader, worker capacity, broker request/reply | In-flight chunks/redelivery và output idempotency |
+| Single chunk step | Source/target resources, sufficient transactions/connections | Chunk commits, checkpoints, and restarts |
+| Multi-threaded step | Active chunk concurrency, reader/writer thread safety, pool budget | Single `StepExecution`, shared mutable state risks |
+| Parallel steps | Combined demand of concurrent flows | Flow A and B may contend on the same DB/API |
+| Local partitioning | Active partitions and executor queue | `gridSize` does not always equal concurrency |
+| Remote partitioning | Worker replicas, shared `JobRepository`, broker, external quotas | Per-JVM pools multiply into cluster-wide load |
+| Remote chunking | Manager reader, worker capacity, broker request/reply | In-flight chunks/redelivery and output idempotency |
 
-Đặc biệt với remote partitioning: nếu gate lúc launch thấy 8 workers khỏe, nhưng scheduler/HPA sau đó scale thành 20, **quota có thể vượt ngân sách**. Phải có limiter/admission guard ở worker/cluster, không chỉ một phép kiểm tra trước JobLauncher.
+With remote partitioning specifically: if the launch gate sees 8 healthy workers yet HPA scales to 20 afterward, **quotas can exceed budget**. Enforce cluster/worker-level rate limiters and admission guards, not only pre-`JobLauncher` checks.
 
-Với remote chunking: broker ready không chứng minh worker đủ capacity; cần xét pending/in-flight chunks, manager dispatch và downstream writer. Manager có thể là nút thắt đọc dữ liệu, trong khi tăng worker chỉ tạo thêm consumers không có việc.
+With remote chunking: a ready broker does not prove workers have enough capacity; evaluate pending/in-flight chunks, manager dispatch rate, and downstream writers. The manager itself may be the read bottleneck, where adding more workers simply creates idle consumers.
 
-**Không launch song song hai business runs cùng tranh một upstream chỉ vì mỗi run riêng lẻ vượt qua gate**. Admission cần tính **tổng tài nguyên đã đặt trước của các runs đang hoạt động**.
+**Never launch two parallel business runs sharing an upstream resource just because each passed the gate individually.** Admission must account for **total resources already reserved by active runs**.
 
-## 28. Deadline, SLA và quyết định “không launch”
+## 28. Deadlines, SLAs, and Deciding "Do Not Launch"
 
-Giả sử job phải xử lý `N` item trước `deadlineAt`. Khi gate mở, còn `T_remaining` giây cho launch, processing, retries và validation.
+Suppose a job must process `N` items before `deadlineAt`. When the gate opens, `T_remaining` seconds remain for launch, processing, retries, and validation.
 
 \[
 R_{\mathrm{required}}=
 \frac{N_{\mathrm{remaining}}}{T_{\mathrm{remaining}}}
 \]
 
-Nếu throughput committed an toàn thực tế là `R_safe`, điều kiện khả thi sơ bộ:
+If measured safe committed throughput is `R_safe`, the preliminary feasibility condition is:
 
 \[
 R_{\mathrm{safe}}\times T_{\mathrm{remaining}}
 \ge N_{\mathrm{remaining}}
 \]
 
-**Không được dùng `readCount` thay cho committed business output** khi có rollback/filter/side effect ở hệ ngoài. Đừng chỉ dùng throughput lý tưởng CPU nếu API quota hoặc DB write capacity thấp hơn.
+**Never substitute `readCount` for committed business output** when rollbacks, filters, or external side effects exist. Never assume ideal CPU throughput if API quotas or DB write throughput are lower.
 
-Một quyết định “không launch” là đúng về mặt vận hành nếu job đã không thể hoàn tất trong window và việc khởi chạy sẽ gây rủi ro: báo ESCALATED với lý do `INSUFFICIENT_SLA_HEADROOM` và cho chủ sở hữu lựa chọn kéo dài window, giảm scope có phê duyệt hoặc tăng quota/capacity.
+Deciding "do not launch" is operationally right when the job can no longer finish inside its window and launching creates risk: move to `ESCALATED` with reason `INSUFFICIENT_SLA_HEADROOM` and give owners options to extend the window, approve scope reduction, or raise capacity/quotas.
 
-**Không chờ vô thời hạn:** Mỗi logical run cần `latestStartAt`, `deadlineAt`, escalation owner và policy xử lý run quá hạn.
+**Never wait indefinitely:** Every logical run needs `latestStartAt`, `deadlineAt`, an escalation owner, and an overdue-run policy.
 
-## 29. Quan sát: readiness wait phải hiện lên dashboard
+## 29. Observability: Readiness Waits Must Appear on Dashboards
 
-Một dashboard cho scheduling/resource gate nên có:
+A scheduling/resource-gate dashboard should include:
 
-| Metric/thuộc tính | Loại | Mục đích |
+| Metric / Property | Type | Purpose |
 | --- | --- | --- |
-| `batch.launch.pending.runs` | Gauge theo job type | Có bao nhiêu business runs đang WAITING |
+| `batch.launch.pending.runs` | Gauge by job type | How many business runs are currently `WAITING` |
 | `batch.launch.wait.duration` | Timer/histogram | Scheduled-to-admitted delay P50/P95/P99 |
-| `batch.launch.ready.probe.duration` | Timer theo resource type | Probe nào chậm hoặc timeout |
-| `batch.launch.ready.failures` | Counter theo reason code | Vì sao không chạy được |
-| `batch.launch.attempts` | Counter | Số lần coordinator yêu cầu launch |
-| `batch.launch.reservation.conflicts` | Counter | Bao nhiêu pod tranh cùng run |
-| `batch.launch.deadline.missed` | Counter | Runs vượt latestStartAt/deadline |
-| `batch.job.active.executions` | Gauge | Jobs thực tế đang active |
-| DB/Hikari pending + HTTP 429 | Infrastructure metrics | Capacity làm gate chặn run có hợp lý? |
-| `committed items/s` | Business metric | Sau launch có đạt throughput cần thiết? |
+| `batch.launch.ready.probe.duration` | Timer by resource type | Which probes are slow or timing out |
+| `batch.launch.ready.failures` | Counter by reason code | Why runs could not start |
+| `batch.launch.attempts` | Counter | Coordinator launch attempts |
+| `batch.launch.reservation.conflicts` | Counter | How many pods contended for the same run |
+| `batch.launch.deadline.missed` | Counter | Runs exceeding `latestStartAt`/`deadline` |
+| `batch.job.active.executions` | Gauge | Truly active job executions |
+| DB/Hikari pending + HTTP 429 | Infrastructure metrics | Whether capacity gates blocked runs appropriately |
+| `committed items/s` | Business metric | Post-launch throughput sufficiency |
 
-Đây là **tên metrics minh họa do application thiết kế**, không phải những series mặc định Spring Batch phát ra.
+These are **illustrative application-designed metric names**, not built-in Spring Batch series.
 
-Tags nên giới hạn vào `job_type`, `resource_type`, `reason_code` và `outcome`. **Không gắn business date/run ID, raw URL, token hoặc exception message vào mọi time series** vì high cardinality và rò rỉ dữ liệu; dùng structured logs và trace/correlation cho một run cụ thể.
+Restrict tags to `job_type`, `resource_type`, `reason_code`, and `outcome`. **Never put business dates/run IDs, raw URLs, tokens, or exception messages into metric labels**, which causes high cardinality and data leaks; use structured logs and traces/correlation for individual runs.
 
-### Structured log khi chưa sẵn sàng
+### Structured Log When Not Ready
 
 ```json
 {
@@ -741,11 +741,11 @@ Tags nên giới hạn vào `job_type`, `resource_type`, `reason_code` và `outc
 }
 ```
 
-Log chứa businessRunKey phục vụ điều tra, nhưng metric labels không nên chứa mỗi giá trị runKey riêng.
+Logs include `businessRunKey` for troubleshooting, whereas metric labels should not carry per-run values.
 
-## 30. SQL cho đội vận hành: xem run đang chờ và execution tương ứng
+## 30. SQL for Operations: Inspecting Waiting Runs and Corresponding Executions
 
-Với registry minh họa ở mục 17, query read-only:
+For the illustrative registry in Section 17, read-only query:
 
 ```sql
 SELECT
@@ -762,9 +762,9 @@ ORDER BY updated_at ASC
 LIMIT 100;
 ```
 
-Nếu `RESERVED/LAUNCHING` lâu, trước hết tra JobRepository. Không đổi state thành WAITING chỉ vì `lease_until` đã qua. Một launch đã có thể được tạo.
+If stuck in `RESERVED`/`LAUNCHING`, inspect `JobRepository` first. Never flip state back to `WAITING` merely because `lease_until` passed—a launch may already exist.
 
-Tra JobExecutions theo job name:
+Query `JobExecution`s by job name:
 
 ```sql
 SELECT
@@ -784,53 +784,53 @@ ORDER BY je.JOB_EXECUTION_ID DESC
 LIMIT 50;
 ```
 
-Các câu trên **không cung cấp đầy đủ JobParameters**; để đối chiếu cùng business identity cần tra parameters theo schema/version hoặc dùng `JobExplorer` với identifying parameters, không suy chỉ dựa trên job name.
+These queries **do not display full `JobParameters`**; to match a specific business identity, join parameter tables per your schema/version or query `JobExplorer` with identifying parameters instead of inferring from job name alone.
 
-Nếu metadata DB không truy cập được, không thể kết luận job chưa từng launch. Khôi phục DB trước khi quyết định tiếp tục.
+If the metadata DB is unreachable, never conclude the job never launched. Restore DB access before deciding next steps.
 
-## 31. Kiểm thử cần có: không chỉ happy path READY
+## 31. Required Testing: Beyond the READY Happy Path
 
-Để xác nhận readiness gate hoạt động đúng, phải kiểm thử cả state machine, concurrency và failure windows:
+To verify the readiness gate works properly, test the state machine, concurrency, and failure windows:
 
-| Kịch bản | Điều tạo trong test | Tiêu chí đạt |
+| Scenario | Test Setup | Pass Criteria |
 | --- | --- | --- |
-| File chưa FINALIZED | File tồn tại nhưng manifest thiếu | Không launch, reason rõ ràng |
-| Source DB tạm lỗi | Query nhỏ timeout | WAITING/backoff, không block scheduler vô hạn |
-| Credentials/schema sai | Auth error/table missing | BLOCKED/ESCALATED, không retry dày |
-| API 429 + Retry-After | Stub trả 429 tạm thời | Deferred đúng, không phát business POST |
-| Broker up nhưng reply route sai | Broker TCP khỏe, queue binding lỗi | Không launch remote chunking |
-| Resources lần lượt sẵn sàng | Snapshot ready, API ready sau 5 phút | Launch một lần khi tất cả mandatory pass |
-| Two scheduler pods | Hai threads/pods cùng evaluate READY | Chỉ một reservation/launch hợp lệ |
-| Crash sau reserve | Kill coordinator trước JobLauncher | Recovery không mất run, eventual launch an toàn |
-| Crash sau JobLauncher | Kill trước khi registry ghi executionId | Reconcile JobExplorer, không tạo run.id mới |
-| Lease hết hạn khi job RUNNING | Force registry lease expiry | Không launch lại cùng business run |
-| Job COMPLETED nhưng registry stale | Lỗi update registry | Reconcile và đóng run đúng |
-| Input đổi sau readiness | Producer đổi object version | Reader fail/stop có kiểm soát, không trộn snapshots |
-| Pool bão hòa sau launch | DB pending, HTTP 503 | Worker retry/restart an toàn |
-| Deadline không còn đủ | T_required lớn hơn window | ESCALATED, không launch gây overload |
-| Rolling deploy 4 → 12 pods | Concurrency tăng khi poll | Không vượt upstream budget |
-| Outage rồi event duplicate | Gửi nhiều READY events | Dedup identity, không launch trùng |
+| File not `FINALIZED` | File exists but manifest missing | Does not launch, clear reason recorded |
+| Transient source DB fault | Probe query times out | `WAITING`/backoff, does not block scheduler indefinitely |
+| Bad credentials/schema | Auth failure or missing table | `BLOCKED`/`ESCALATED`, no tight retry loop |
+| HTTP 429 + `Retry-After` | Stub returns transient 429 | Properly deferred, no business POSTs sent |
+| Broker up but bad reply route | Broker TCP healthy, broken queue binding | Remote chunking does not launch |
+| Resources become ready sequentially | Snapshot ready, API ready 5 min later | Launches once all mandatory checks pass |
+| Two scheduler pods | Two threads/pods evaluate `READY` together | Exactly one valid reservation/launch |
+| Crash after reserve | Kill coordinator before `JobLauncher` | Recovery preserves run, eventual launch succeeds safely |
+| Crash after `JobLauncher` | Kill before registry saves `executionId` | Reconciles via `JobExplorer`, never mints new `run.id` |
+| Lease expires while `RUNNING` | Force registry lease expiration | Does not relaunch same business run |
+| Job `COMPLETED`, stale registry | Fail registry update | Reconciles and closes run cleanly |
+| Input changes after readiness | Producer swaps object version | Reader fails/stops cleanly without mixing snapshots |
+| Pool saturation post-launch | DB pending, HTTP 503 | Worker retries/restarts safely |
+| Remaining deadline insufficient | `T_required` exceeds window | `ESCALATED`, does not launch into overload |
+| Rolling deploy 4 → 12 pods | Concurrency rises during polling | Upstream budgets stay respected |
+| Outage followed by duplicate events | Emit multiple `READY` events | Deduplicated by identity, no duplicate launches |
 
-Cần test trên PostgreSQL/broker tương đương production, dùng latch/barrier cho concurrency race và fault-injection hooks cho crash giữa các bước state. Đừng gây outage/tranh khóa nhân tạo trên production để xác minh.
+Test against production-equivalent PostgreSQL/brokers, using latches/barriers for concurrency races and fault-injection hooks for mid-state crashes. Never induce artificial outages or lock contention in production to test.
 
-**Đồng thời đối soát business output** sau retry/restart: metadata COMPLETED không đủ nếu writer có side effect ngoài transaction hoặc skip không theo business rule.
+**Also reconcile business outputs** after retry/restart: `COMPLETED` metadata is insufficient if writers have external side effects or non-compliant skips.
 
-## 32. Case study: chờ dữ liệu giúp tránh launch sai nhưng làm thiếu SLA
+## 32. Case Study: Waiting for Data Avoids Bad Launches Yet Breaches SLA
 
-Một job enrich **7.200.000 item** được lên lịch lúc **01:00**, deadline **03:00**. Nó cần dữ liệu ngày đã chốt, một PostgreSQL nguồn, HTTP Partner API và broker cho remote chunking.
+A job enriching **7,200,000 items** is scheduled at **01:00** with a **03:00** deadline. It requires finalized daily data, a source PostgreSQL DB, a Partner HTTP API, and a broker for remote chunking.
 
-**Dữ liệu minh họa:**
+**Illustrative timeline:**
 
-| Resource | Đến lúc nào mới sẵn sàng? | Bằng chứng |
+| Resource | When Ready? | Evidence |
 | --- | --- | --- |
-| Metadata DB | 01:00 | Repository có schema/connection |
-| Source PostgreSQL | 01:03 | Kết nối, snapshot/version xác nhận |
-| Input manifest | 01:22 | `FINALIZED`, expected 7,2 triệu, checksum đúng |
-| Broker request/reply | 01:08 | Queue/binding, consumers, reply route khỏe |
-| Partner API | 01:32 | 503/429 ngừng tăng, quota phục hồi |
-| Readiness admission | 01:34 | Tất cả mandatory pass và reservation hợp lệ |
+| Metadata DB | 01:00 | Repository schema/connections healthy |
+| Source PostgreSQL | 01:03 | Connected, snapshot/version confirmed |
+| Input manifest | 01:22 | `FINALIZED`, expected 7.2M, checksum valid |
+| Broker request/reply | 01:08 | Queues/bindings, consumers, reply route healthy |
+| Partner API | 01:32 | 503/429 stopped rising, quota recovered |
+| Readiness admission | 01:34 | All mandatory checks pass and reservation won |
 
-Từ 01:34 đến 03:00 còn **86 phút**, tức 5.160 giây. Throughput business tối thiểu:
+From 01:34 to 03:00, **86 minutes** (5,160 seconds) remain. Minimum required business throughput:
 
 \[
 R_{\mathrm{required}}=
@@ -838,13 +838,13 @@ R_{\mathrm{required}}=
 \approx1.395,35\text{ items/s}
 \]
 
-Nhưng API contract giới hạn **1.400 requests/s**, mỗi item cần một request và xác suất transient failure là 5% mỗi attempt (giả định độc lập), tối đa 3 attempts. Số attempts kỳ vọng/item:
+However, the API contract caps throughput at **1,400 requests/s**, each item takes one request, and transient failure probability is 5% per attempt (assumed independent), max 3 attempts. Expected attempts per item:
 
 \[
 E[\mathrm{attempts}]=1+0,05+0,05^2=1,0525
 \]
 
-Công suất business tối đa do quota:
+Maximum business throughput under quota:
 
 \[
 R_{\mathrm{business,max}}\approx
@@ -852,127 +852,127 @@ R_{\mathrm{business,max}}\approx
 \approx1.330,17\text{ items/s}
 \]
 
-Thời gian payload lý tưởng là:
+Ideal payload duration:
 
 \[
 T_{\mathrm{payload}}\gtrsim
 \frac{7.200.000}{1.330,17}
 \approx5.413\text{ s}
-\approx90,2\text{ phút}
+\approx90,2\text{ minutes}
 \]
 
-Vậy **đã quá 86 phút còn lại**, ngay cả khi bỏ qua startup, checkpoint, queue và validation. **Gate phải báo nguy cơ SLA không khả thi**, không nên cứ tăng workers hoặc retryLimit khi API quota là nút thắt.
+That **already exceeds the 86 minutes remaining**, even ignoring startup, checkpoints, queueing, and validation. **The gate must flag an infeasible SLA risk** rather than spinning up more workers or raising `retryLimit` when API quota is the bottleneck.
 
-### Quyết định của đội vận hành
+### Operations Team Decisions
 
-1. Giữ run ở `WAITING/ESCALATED` với reason `INSUFFICIENT_SLA_HEADROOM` và alert người phụ trách.
-2. Đề nghị tăng quota có kiểm soát (ví dụ thêm 15%) hoặc giảm số requests/item bằng bulk endpoint/cache đúng business version.
-3. Nếu quota tăng lên 1.610 requests/s, công suất lý tưởng khoảng `1.610 / 1,0525 ≈ 1.529,7 item/s`, cần khoảng **78,4 phút** cho payload — có khoảng 7,6 phút headroom nhưng vẫn phải load-test.
-4. Nếu không thể tăng capacity, đề xuất window muộn hơn hoặc giảm scope có phê duyệt; không âm thầm bỏ item.
-5. Khi được phê duyệt, launch cùng business identity, giới hạn remote consumers/rate và đối soát 7,2 triệu expected keys.
+1. Keep the run in `WAITING`/`ESCALATED` with reason `INSUFFICIENT_SLA_HEADROOM` and alert owners.
+2. Request a controlled quota increase (e.g., +15%) or reduce requests per item via a bulk endpoint or version-safe cache.
+3. If quota rises to 1,610 requests/s, ideal throughput is roughly `1,610 / 1.0525 ≈ 1,529.7 items/s`, requiring ~**78.4 minutes** for payload—leaving ~7.6 minutes of headroom, which still requires load testing.
+4. If capacity cannot be raised, propose a later deadline or approved scope reduction; never silently drop items.
+5. Once approved, launch with the exact business identity, cap remote consumers/rate, and reconcile all 7.2 million expected keys.
 
-**Bài học:** Chờ đến khi resource sẵn sàng là cần thiết nhưng **chưa đủ**; còn phải kiểm tra khi nào bắt đầu vẫn có thể đáp ứng SLA và tính đúng dữ liệu.
+**Lesson:** Waiting until resources are ready is necessary but **not sufficient**; you must also verify that starting then can still satisfy the SLA and produce accurate data.
 
-## 33. Runbook khi job “đến giờ nhưng chưa chạy”
+## 33. Runbook When a Job Is "Due But Has Not Started"
 
-**Bước 1 — Xác định logical run.** Ghi job name, identifying JobParameters, business date, latestStartAt và deadlineAt. Không tạo run.id mới.
+**Step 1 — Identify the logical run.** Record job name, identifying `JobParameters`, business date, `latestStartAt`, and `deadlineAt`. Never create a new `run.id`.
 
-**Bước 2 — Xem registry.** Trạng thái WAITING/RESERVED/LAUNCHING/RECOVERY, owner, lease, lastChecked, nextCheckAt và reason code.
+**Step 2 — Inspect the registry.** Check `WAITING`/`RESERVED`/`LAUNCHING`/`RECOVERY` state, owner, lease, `lastChecked`, `nextCheckAt`, and reason code.
 
-**Bước 3 — Kiểm tra dependencies.** Manifest/snapshot, DB query/pool, API quota/429, broker request/reply, upstream job output.
+**Step 3 — Verify dependencies.** Manifest/snapshot, DB query/pool, API quota/429, broker request/reply, upstream job output.
 
-**Bước 4 — Kiểm tra quyền chạy.** Có JobExecution nào cùng identity đang STARTED/STOPPING hoặc worker cũ còn active không? Nếu không rõ, reconcile trước.
+**Step 4 — Check run eligibility.** Is any `JobExecution` with the same identity `STARTED`/`STOPPING`, or is an old worker still active? If unclear, reconcile first.
 
-**Bước 5 — Xem polling/backoff.** Probe có timeout, nextCheckAt có nằm tương lai, event có bị mất hay duplicate không? Nếu scheduler chết có cơ chế resume durable không?
+**Step 5 — Inspect polling/backoff.** Are probes timing out, is `nextCheckAt` in the future, were events dropped or duplicated? If the scheduler died, is durable resume working?
 
-**Bước 6 — Kiểm tra resource capacity.** Tính toàn cluster: replicas × pool/concurrency, DB headroom, broker backlog, HPA/canary.
+**Step 6 — Check resource capacity.** Compute cluster-wide demand: replicas × pool/concurrency, DB headroom, broker backlog, HPA/canary deployments.
 
-**Bước 7 — Tính SLA.** Dùng committed throughput đã benchmark và remaining window. Nếu không khả thi, escalate với lựa chọn rõ ràng.
+**Step 7 — Evaluate SLA.** Use benchmarked committed throughput and remaining window. If infeasible, escalate with clear options.
 
-**Bước 8 — Quyết định.** WAITING tiếp, BLOCKED vì lỗi vĩnh viễn, ESCALATED quá hạn, hoặc reserve/launch hợp lệ.
+**Step 8 — Decide.** Keep `WAITING`, mark `BLOCKED` on permanent errors, `ESCALATED` past deadline, or reserve/launch validly.
 
-**Bước 9 — Theo dõi sau launch.** JobExecution status, StepExecution, worker concurrency, retries, resource metrics, broker in-flight và data correctness.
+**Step 9 — Monitor post-launch.** `JobExecution` status, `StepExecution`s, worker concurrency, retries, resource metrics, in-flight broker messages, and data correctness.
 
-**Bước 10 — Đóng run.** Chỉ khi metadata lifecycle phù hợp và business outputs đã được đối soát; lưu audit timeline, lý do chờ và kết quả SLA.
+**Step 10 — Close the run.** Only when metadata lifecycle is terminal and business outputs are reconciled; record audit timeline, wait reasons, and SLA outcome.
 
-**Không xóa bảng `BATCH_*` hoặc sửa `STATUS/VERSION`** để giải phóng scheduler. Khi state registry và JobRepository lệch nhau, phải reconciliation có bằng chứng, không ghi đè một bên bằng SQL tùy tiện.
+**Never delete `BATCH_*` rows or edit `STATUS`/`VERSION`** to unblock the scheduler. When registry state and `JobRepository` diverge, perform evidence-backed reconciliation rather than overwriting either side with ad-hoc SQL.
 
-## 34. Những anti-pattern thường gặp
+## 34. Common Anti-Patterns
 
-1. **Đồng nhất cron trigger với dependency ready**, launch khi file còn upload.
-2. **Kiểm tra mỗi `Files.exists()`** rồi đọc dữ liệu chưa FINALIZED.
-3. **Ping DB bằng SELECT 1** rồi kết luận schema, business snapshot và quota đã ổn.
-4. **Dùng /health 200** để chứng minh API có thể xử lý hàng triệu POST.
-5. **Đợi bằng while/sleep vô hạn** trên scheduler thread hoặc trong transaction.
-6. **Polling nhiều pod mỗi 100 ms**, tạo thundering herd vào database.
-7. **Không lưu WAITING state bền vững**, scheduler restart làm mất run.
-8. **Tạo JobExecution FAILED mỗi lần resource chưa sẵn sàng**, gây nhiễu metadata.
-9. **Mỗi scheduler pod dùng synchronized riêng** và tưởng có distributed lock.
-10. **Lease hết hạn → launch ngay**, dù worker/job cũ vẫn đang ghi.
-11. **Sinh run.id mới sau JobExecutionAlreadyRunningException**, làm trùng business run.
-12. **Tin JobLauncher.run return là Job COMPLETED**, trong khi launcher có thể async.
-13. **Giữ DB transaction mở khi gọi HTTP readiness**, tăng lock/connection hold.
-14. **Gửi HTTP POST thật để probe**, gây side effect từ kiểm tra.
-15. **Đánh đồng Kubernetes readinessProbe với batch data readiness**.
-16. **Cho rằng concurrencyPolicy Forbid bảo vệ mọi CronJobs/pods**, sai scope.
-17. **Chỉ kiểm tra readiness một lần ở 01:00**, không có reschedule cho input đến muộn.
-18. **Không có latestStartAt/deadline**, job chạy vào ngày hôm sau với dữ liệu cũ.
-19. **Bỏ qua clock/timezone/DST**, xác định nhầm business date.
-20. **Tăng workers khi API quota là bottleneck**, làm 429 và retry storm tăng.
-21. **Không tính pool max toàn cluster**, autoscale vượt ngân sách DB.
-22. **Chỉ dựa vào upstream JobExecution COMPLETED**, không xác minh data manifest.
-23. **Không xác minh lại version nguồn khi reader mở**, mắc TOCTOU.
-24. **Sửa StepExecution trạng thái thủ công khi scheduler thấy stale**, phá restart.
-25. **Không phân biệt scheduler retry và item retry**, replay side effect không idempotent.
-26. **Chỉ tối ưu startup latency**, quên committed throughput và job SLA.
-27. **Không load-test crash giữa reservation và launch**, tạo run mồ côi.
-28. **Dùng raw run ID làm metric label**, làm monitoring high-cardinality.
+1. **Equating a cron trigger with dependency readiness**, launching while files are still uploading.
+2. **Checking only `Files.exists()`** and reading unfinalized data.
+3. **Pinging DB with `SELECT 1`** and concluding schema, business snapshot, and quota are fine.
+4. **Using `/health` 200** as proof an API can handle millions of POSTs.
+5. **Waiting with infinite `while`/`sleep`** on a scheduler thread or inside a transaction.
+6. **Polling every 100 ms across pods**, causing a thundering herd on the database.
+7. **Not persisting `WAITING` state durably**, losing runs on scheduler restarts.
+8. **Creating a `FAILED` `JobExecution` whenever resources aren't ready**, polluting metadata.
+9. **Using local `synchronized` per pod** and mistaking it for a distributed lock.
+10. **Lease expired → launching immediately**, while old workers/jobs are still writing.
+11. **Generating a new `run.id` after `JobExecutionAlreadyRunningException`**, duplicating business runs.
+12. **Assuming `JobLauncher.run` returning means `COMPLETED`**, even when async.
+13. **Holding a DB transaction open during HTTP readiness probes**, extending lock/connection hold times.
+14. **Sending real HTTP POSTs as probes**, causing side effects from health checks.
+15. **Confusing Kubernetes `readinessProbe` with batch data readiness**.
+16. **Assuming `concurrencyPolicy: Forbid` protects across all CronJobs/pods**—wrong scope.
+17. **Checking readiness once at 01:00**, without rescheduling for late-arriving inputs.
+18. **Missing `latestStartAt`/deadline**, letting yesterday's job run the next afternoon on stale data.
+19. **Ignoring clocks/timezones/DST**, computing the wrong business date.
+20. **Adding workers when API quota is the bottleneck**, amplifying 429s and retry storms.
+21. **Ignoring cluster-wide max pool size**, autoscaling past DB budgets.
+22. **Checking only upstream `JobExecution` `COMPLETED`**, without verifying data manifests.
+23. **Skipping source version re-verification when opening the reader**, hitting TOCTOU bugs.
+24. **Manually editing `StepExecution` status when the scheduler looks stale**, breaking restarts.
+25. **Confusing scheduler retries with item retries**, replaying non-idempotent side effects.
+26. **Optimizing startup latency alone**, forgetting committed throughput and job SLAs.
+27. **Never load-testing crashes between reservation and launch**, leaving orphaned runs.
+28. **Putting raw run IDs into metric labels**, creating high-cardinality monitoring blowups.
 
-## 35. Checklist production readiness
+## 35. Production Readiness Checklist
 
-- [ ] Mỗi scheduled run có business identity và identifying JobParameters ổn định.
-- [ ] Có data contract cho file/snapshot/manifest, version, checksum và expected rows.
-- [ ] Có readiness rõ cho source DB, target DB, metadata DB, external APIs và broker.
-- [ ] Phân biệt liveness, readiness, capacity và data completeness.
-- [ ] Mọi probe read-only, deadline hữu hạn, không gây side effect.
-- [ ] WAITING/nextCheckAt/reason/deadline được lưu bền vững ngoài JobRepository.
-- [ ] Có backoff/jitter và không dùng busy loop hoặc transaction chờ kéo dài.
-- [ ] Có latestStartAt, SLA deadline và escalation khi không còn đủ thời gian.
-- [ ] Multi-pod scheduling có atomic admission/owner/fencing và cơ chế reconciliation.
-- [ ] Reservation hết hạn không trực tiếp cho phép duplicate launch.
-- [ ] Coordinator crash sau JobLauncher được giải quyết bằng JobExplorer identity.
-- [ ] Không tăng run.id để tránh AlreadyRunning/AlreadyComplete.
-- [ ] Biết synchronous/asynchronous JobLauncher semantics và theo dõi execution lifecycle.
-- [ ] Đã tắt/điều chỉnh Spring Boot auto-launch khi scheduler tự điều phối jobs.
-- [ ] Với Kubernetes, hiểu concurrencyPolicy chỉ áp trong một CronJob.
-- [ ] Có event-driven trigger nếu cần và periodic reconciliation khi event mất.
-- [ ] Có guardrails pool/HTTP quota toàn cluster, bao gồm HPA/rolling pods.
-- [ ] Với parallel steps/partitioning/remote chunking, tính tổng resource demand.
-- [ ] Worker revalidate immutable input versions và chịu được resource outage sau READY.
-- [ ] Writer idempotent hoặc reconciliation khi remote write commit rồi mất reply.
-- [ ] Có metric waiting duration, failure reasons, reservation conflicts và missed SLA.
-- [ ] Có structured logs với run key/correlation nhưng không high-cardinality metrics.
-- [ ] Đã test two-pod race, timeout, broker outage, API 429, snapshot drift và crash windows.
-- [ ] Đã thử job restart với same JobInstance và business output đầy đủ/không trùng.
-- [ ] Có runbook và escalation owner cho resource chưa sẵn sàng hoặc quá hạn.
-- [ ] Không UPDATE `BATCH_*` để lách lifecycle hoặc xóa metadata khi run bị chờ.
+- [ ] Every scheduled run has a stable business identity and identifying `JobParameters`.
+- [ ] Data contract exists for files/snapshots/manifests, versions, checksums, and expected rows.
+- [ ] Readiness checks defined for source DB, target DB, metadata DB, external APIs, and brokers.
+- [ ] Clear separation among liveness, readiness, capacity, and data completeness.
+- [ ] All probes are read-only, bounded by timeouts, and side-effect-free.
+- [ ] `WAITING`/`nextCheckAt`/reason/deadline persisted durably outside `JobRepository`.
+- [ ] Backoff/jitter implemented without busy loops or long waiting transactions.
+- [ ] `latestStartAt`, SLA deadline, and escalation configured when time runs out.
+- [ ] Multi-pod scheduling enforces atomic admission/ownership/fencing and reconciliation.
+- [ ] Expired reservations never blindly authorize duplicate launches.
+- [ ] Coordinator crashes after `JobLauncher` are resolved via `JobExplorer` identity lookups.
+- [ ] Never increment `run.id` to bypass `AlreadyRunning`/`AlreadyComplete`.
+- [ ] Team understands sync/async `JobLauncher` semantics and monitors execution lifecycles.
+- [ ] Spring Boot auto-run disabled/configured when the scheduler orchestrates jobs.
+- [ ] For Kubernetes, `concurrencyPolicy` scope (per CronJob) is well understood.
+- [ ] Event-driven triggers paired with periodic reconciliation for dropped events.
+- [ ] Cluster-wide DB pool/HTTP quota guardrails cover HPA and rolling deployments.
+- [ ] Parallel steps, partitioning, and remote chunking factor into total resource demand.
+- [ ] Workers revalidate immutable input versions and tolerate resource outages after `READY`.
+- [ ] Writers are idempotent or reconciled when remote writes commit before lost replies.
+- [ ] Metrics track waiting durations, failure reasons, reservation conflicts, and missed SLAs.
+- [ ] Structured logs include run keys/correlation without high-cardinality metric labels.
+- [ ] Tested two-pod races, timeouts, broker outages, API 429s, snapshot drift, and crash windows.
+- [ ] Tested job restarts with the same `JobInstance` verifying complete, duplicate-free business outputs.
+- [ ] Runbooks and escalation owners exist for unready or overdue runs.
+- [ ] Never `UPDATE` `BATCH_*` tables to bypass lifecycle or clear metadata on waiting runs.
 
-## 36. Tài liệu tham khảo
+## 36. References
 
-- [Spring Batch Reference — Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): JobInstance, identifying JobParameters và JobExecution.
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): JDBC repository, transactions và launch semantics.
-- [Spring Batch Reference — Configuring a JobLauncher](https://docs.spring.io/spring-batch/reference/job/configuring-launcher.html): JobLauncher, task executor và synchronous/asynchronous behavior.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning và remote chunking.
-- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): quan sát Job/Step và metrics.
-- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): các bảng `BATCH_*` và execution metadata.
-- [Spring Batch 5.2 API — JobExplorer](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/explore/JobExplorer.html): read-only lookup để reconcile execution.
+- [Spring Batch Reference — Domain Language](https://docs.spring.io/spring-batch/reference/domain.html): `JobInstance`, identifying `JobParameters`, and `JobExecution`.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): JDBC repository, transactions, and launch semantics.
+- [Spring Batch Reference — Configuring a JobLauncher](https://docs.spring.io/spring-batch/reference/job/configuring-launcher.html): `JobLauncher`, task executors, and sync/async behavior.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, partitioning, and remote chunking.
+- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): Job/Step observability and metrics.
+- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_*` tables and execution metadata.
+- [Spring Batch 5.2 API — JobExplorer](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/explore/JobExplorer.html): read-only lookup for execution reconciliation.
 - [Spring Batch 5.2 API — JobOperator](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/launch/JobOperator.html): restart/stop lifecycle.
-- [Spring Framework — Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Scheduled`, cron, TaskScheduler và executor.
-- [Spring Boot — Batch](https://docs.spring.io/spring-boot/reference/io/spring-batch.html): job auto-run, runner configuration và bootstrap.
-- [Kubernetes — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): concurrencyPolicy, schedule, missed starts và lifecycle.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): locks, concurrent reservations và transactions.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): sessions, DB headroom và transaction pressure.
-- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): tại sao tăng pool không phải luôn giúp.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): latency histograms và low-cardinality metrics.
+- [Spring Framework — Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@Scheduled`, cron, `TaskScheduler`, and executors.
+- [Spring Boot — Batch](https://docs.spring.io/spring-boot/reference/io/spring-batch.html): job auto-run, runner configuration, and bootstrap.
+- [Kubernetes — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): `concurrencyPolicy`, schedule, missed starts, and lifecycle.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): locks, concurrent reservations, and transactions.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): sessions, DB headroom, and transaction pressure.
+- [HikariCP — About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing): why larger pools do not always help.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): latency histograms and low-cardinality metrics.
 
-> **Ghi nhớ:** **Chờ resource sẵn sàng trước khi chạy** phải là một quy trình scheduling có **state bền vững, kiểm tra có giới hạn, admission phân tán và deadline rõ ràng**, không phải vòng `sleep` chặn thread. Thẩm định **input completeness, database/API/broker readiness, capacity toàn cluster và JobInstance ownership** trước khi launch; nhưng vẫn cần worker retry/restart vì resource có thể hỏng ngay sau READY. Không sinh JobInstances mới để né duplicate, không nhầm lẫn pod health với business readiness và không chờ vô hạn qua SLA. Một job chỉ thực sự thành công khi **được khởi chạy đúng lúc, xử lý đúng dữ liệu, checkpoint nhất quán và committed throughput đáp ứng batch window**.
+> **Key Takeaway:** **Waiting for resource readiness before running** must be a scheduling workflow with **durable state, bounded checks, distributed admission, and explicit deadlines**, not a thread-blocking `sleep` loop. Validate **input completeness, database/API/broker readiness, cluster-wide capacity, and `JobInstance` ownership** before launch, while keeping worker retries/restarts because resources can fail right after `READY`. Never spawn new `JobInstance`s to dodge duplicates, never confuse pod health with business readiness, and never wait indefinitely past the SLA. A job only truly succeeds when it **launches on time, reads valid data, checkpoints consistently, and sustains committed throughput within the batch window**.

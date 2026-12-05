@@ -1,32 +1,32 @@
-# MapId và truy cập entity có nhiều thành phần khóa
+# MapId and Accessing Entities with Multi-Component Keys
 
-## 1. Bài toán: một hàng Cassandra có thể được định danh bằng nhiều giá trị
+## 1. Problem: A Cassandra Row Can Be Identified by Multiple Values
 
-Trong **Spring Data Cassandra**, entity mapping cho phép ánh xạ một hàng của bảng Apache Cassandra thành đối tượng Java. Với bảng có khóa chính đơn, repository thường nhận một giá trị `UUID` hoặc `String` để tìm hàng. Nhưng Cassandra thường sử dụng **composite primary key** gồm nhiều thành phần: một hoặc nhiều **partition key columns** và có thể thêm các **clustering columns**.
+In **Spring Data Cassandra**, entity mapping maps a row in an Apache Cassandra table to a Java object. For tables with a simple primary key, a repository typically takes a single `UUID` or `String` to locate a row. Yet Cassandra frequently uses a **composite primary key** with multiple components: one or more **partition key columns** plus optional **clustering columns**.
 
-Ví dụ hệ thống thu thập sự kiện cần đáp ứng hai truy vấn:
+For example, an event collection system needs to support two queries:
 
-- Lấy **20 sự kiện mới nhất của một tenant trong tháng** để hiển thị trang lịch sử.
-- Lấy **đúng một sự kiện** khi đã có đủ tenant, tháng, thời điểm và mã sự kiện để xem hoặc sửa nội dung.
+- Fetch the **20 latest events for a tenant in a month** to render a history page.
+- Fetch **one exact event** when tenant, month, timestamp, and event ID are all known, in order to view or edit details.
 
-Hai truy vấn có điểm chung là schema phải thiết kế theo truy vấn. Điểm khác là chúng dùng **những phần khác nhau của khóa chính**:
+Both queries share the requirement that the schema must be query-driven. They differ in that they use **different parts of the primary key**:
 
-| Truy vấn | Đầu vào | Số hàng dự kiến | Cách truy cập phù hợp |
+| Query | Input | Expected Rows | Appropriate Access Method |
 | --- | --- | --- | --- |
-| Đọc chính xác một sự kiện | Toàn bộ primary key | Tối đa một hàng | `MapId` với `findById`/`selectOneById` hoặc khóa Java có kiểu |
-| Đọc danh sách sự kiện của tenant/tháng | Toàn bộ partition key; không bắt buộc đủ clustering key | Nhiều hàng | CQL/`@Query` hoặc `CassandraTemplate`, hỗ trợ paging |
-| Tìm sự kiện toàn hệ thống theo loại | Chỉ `event_type` | Có thể nhiều partition | Cần bảng/chỉ mục hoặc thiết kế tìm kiếm riêng; không phải truy vấn theo ID |
+| Read one exact event | Full primary key | At most one row | `MapId` with `findById`/`selectOneById` or a typed Java key |
+| Read a tenant/month event list | Full partition key; clustering key optional | Multiple rows | CQL/`@Query` or `CassandraTemplate`, with paging support |
+| Search events system-wide by type | Only `event_type` | Potentially many partitions | Needs a dedicated table/index or search design; not an ID lookup |
 
-**Mục tiêu bài học** là dùng `MapId` để biểu diễn một khóa chính gồm nhiều cặp tên cột và giá trị, sau đó truy cập entity qua repository hoặc template. Bên cạnh API, ta cần hiểu khóa Cassandra để tránh dùng `MapId` như một bộ lọc tùy ý.
+The **goal of this lesson** is to use `MapId` to represent a primary key as multiple column-name/value pairs, then access entities through a repository or template. Alongside the API, we need to understand Cassandra keys so we avoid abusing `MapId` as an arbitrary filter.
 
-Bài dùng Spring Data Cassandra/Java Driver hiện đại, với các API `org.springframework.data.cassandra.*` và `com.datastax.oss.driver.api.core.*`. Chữ ký cụ thể nên được đối chiếu với phiên bản Spring Data trong dự án. Các ví dụ giả định keyspace và bảng đã được tạo trước khi ứng dụng chạy.
+This lesson uses modern Spring Data Cassandra and Java Driver APIs (`org.springframework.data.cassandra.*` and `com.datastax.oss.driver.api.core.*`). Verify exact signatures against your project's Spring Data version. Examples assume the keyspace and table already exist before the application starts.
 
-## 2. Nhắc lại mô hình khóa chính của Cassandra
+## 2. Reviewing Cassandra's Primary Key Model
 
-Giả sử cụm học tập có một node thuộc data center `dc1`. Trong `cqlsh`, tạo keyspace và bảng:
+Suppose a learning cluster has one node in data center `dc1`. In `cqlsh`, create the keyspace and table:
 
 ```sql
--- Cấu hình học tập một node; production cần RF/DC theo topology thực tế.
+-- Single-node lab configuration; production requires RF/DC matching actual topology.
 CREATE KEYSPACE IF NOT EXISTS learning
 WITH replication = {
     'class': 'NetworkTopologyStrategy',
@@ -44,17 +44,17 @@ CREATE TABLE IF NOT EXISTS learning.events_by_bucket (
 ) WITH CLUSTERING ORDER BY (occurred DESC, event ASC);
 ```
 
-Các cột có vai trò:
+Column roles:
 
-| Cột | Kiểu CQL | Vai trò |
+| Column | CQL Type | Role |
 | --- | --- | --- |
-| `tenant` | `uuid` | Thành phần thứ nhất của **partition key** |
-| `bucket` | `int` | Thành phần thứ hai của **partition key**, ví dụ `202611` |
-| `occurred` | `timestamp` | **Clustering column** thứ nhất, sắp xếp giảm dần |
-| `event` | `uuid` | **Clustering column** thứ hai, phân biệt sự kiện có cùng thời điểm |
-| `event_type`, `detail` | `text` | Dữ liệu thông thường, không thuộc primary key |
+| `tenant` | `uuid` | First component of the **partition key** |
+| `bucket` | `int` | Second component of the **partition key**, e.g. `202611` |
+| `occurred` | `timestamp` | First **clustering column**, sorted descending |
+| `event` | `uuid` | Second **clustering column**, distinguishing events with identical timestamps |
+| `event_type`, `detail` | `text` | Regular data columns, not part of the primary key |
 
-**Primary key đầy đủ** của một hàng là bộ bốn giá trị:
+The **full primary key** of a row is the four-value tuple:
 
 ```text
 (tenant, bucket, occurred, event)
@@ -63,9 +63,9 @@ Các cột có vai trò:
    (tenant, bucket)    (occurred, event)
 ```
 
-Trong CQL, cặp `(tenant, bucket)` xác định **partition**; `(occurred, event)` xác định vị trí/hàng bên trong partition. Cassandra tính token từ partition key để chọn tập replica, sau đó dùng clustering key để sắp xếp và định danh hàng. Spring Data chỉ ánh xạ cấu trúc ấy sang Java; mapping không thay đổi cách Cassandra định tuyến.
+In CQL, `(tenant, bucket)` identifies the **partition**; `(occurred, event)` identifies the row/position inside the partition. Cassandra hashes the partition key into a token to select replicas, then uses the clustering key to sort and identify rows. Spring Data merely maps that structure to Java; mapping does not alter how Cassandra routes requests.
 
-Ví dụ ghi hai sự kiện:
+Example inserting two events:
 
 ```sql
 INSERT INTO learning.events_by_bucket (
@@ -76,7 +76,7 @@ INSERT INTO learning.events_by_bucket (
     '2026-11-25T08:00:00Z',
     22222222-2222-2222-2222-222222222222,
     'ORDER_CREATED',
-    'Tạo đơn'
+    'Order created'
 );
 
 INSERT INTO learning.events_by_bucket (
@@ -87,11 +87,11 @@ INSERT INTO learning.events_by_bucket (
     '2026-11-24T08:00:00Z',
     33333333-3333-3333-3333-333333333333,
     'ORDER_PAID',
-    'Thanh toán'
+    'Paid'
 );
 ```
 
-Có thể đọc **một hàng** với đủ bốn thành phần:
+You can read **one row** with all four components:
 
 ```sql
 SELECT tenant, bucket, occurred, event, event_type, detail
@@ -102,7 +102,7 @@ WHERE tenant = 11111111-1111-1111-1111-111111111111
   AND event = 22222222-2222-2222-2222-222222222222;
 ```
 
-Hoặc đọc **cả partition, có giới hạn kết quả**:
+Or read **across a partition with a limit**:
 
 ```sql
 SELECT tenant, bucket, occurred, event, event_type, detail
@@ -112,13 +112,13 @@ WHERE tenant = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Hai truy vấn đều hợp lý nhưng **không thể thay cho nhau**: đọc một hàng theo ID cần đủ thành phần khóa; đọc danh sách theo partition key có thể trả về nhiều hàng và cần kiểm soát page size, `LIMIT` và kích thước partition.
+Both queries are valid, yet **they are not interchangeable**: reading a single row by ID requires every key component; reading a list by partition key can return many rows and requires controlling page size, `LIMIT`, and partition size.
 
-## 3. MapId là gì?
+## 3. What Is MapId?
 
-`MapId` là cách biểu diễn **ID nhiều thành phần bằng các cặp tên khóa và giá trị** trong Spring Data Cassandra. `BasicMapId` cung cấp cách tạo `MapId` thuận tiện, ví dụ dùng phương thức xây dựng `id(...).with(...)`.
+`MapId` is Spring Data Cassandra's way of representing a **multi-component ID as key-name/value pairs**. `BasicMapId` provides a convenient way to construct a `MapId`, such as using the `id(...).with(...)` builder methods.
 
-Giả sử ID của hàng là:
+Suppose a row's ID is:
 
 ```text
 tenant   = 11111111-1111-1111-1111-111111111111
@@ -127,7 +127,7 @@ occurred = 2026-11-25T08:00:00Z
 event    = 22222222-2222-2222-2222-222222222222
 ```
 
-Có thể hình dung `MapId` như một cấu trúc ánh xạ:
+You can picture `MapId` as a key-value structure:
 
 ```text
 {
@@ -138,19 +138,19 @@ Có thể hình dung `MapId` như một cấu trúc ánh xạ:
 }
 ```
 
-Đây là **định danh của một hàng**, không phải điều kiện `WHERE` linh hoạt cho mọi cột. Không đưa `event_type` hoặc `detail` vào `MapId` để lọc theo nội dung vì chúng không thuộc primary key.
+This is a **single-row identifier**, not a flexible `WHERE` filter over arbitrary columns. Do not put `event_type` or `detail` into `MapId` to filter by payload, because they are not part of the primary key.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- **Tên thành phần** phải tương ứng với các thuộc tính khóa mà Spring Data Cassandra mapping. Trong bài, tên Java, tên mapped column và tên CQL đều là `tenant`, `bucket`, `occurred` và `event` để tránh nhầm lẫn. Nếu dùng Java camelCase cùng `@PrimaryKeyColumn(name = "...")`, cần kiểm tra rõ tên property/column mà API của phiên bản sử dụng.
-- **Giá trị phải đúng kiểu Java** mà converter/driver chấp nhận: `UUID` cho `uuid`, `Integer` cho `int`, `Instant` cho `timestamp` theo mapping được chọn. Không nên thay chúng bằng các chuỗi chỉ vì có thể in ra được.
-- **Đủ các thành phần của ID** khi muốn tìm đúng một hàng. Thiếu một clustering column không còn biểu diễn ID đầy đủ theo mô hình của bảng.
-- **Không tái sử dụng một MapId rồi sửa khóa trong nhiều luồng**. Tạo ID mới theo mỗi thao tác và coi bộ giá trị khóa là bất biến ở tầng nghiệp vụ.
-- `MapId` thuận tiện cho mã truy cập động hoặc generic; khi khóa là một khái niệm nghiệp vụ quan trọng, một class `@PrimaryKeyClass` có kiểu thường dễ kiểm soát hơn.
+- **Component names** must match the key properties mapped by Spring Data Cassandra. Here, Java field names, mapped column names, and CQL names are all `tenant`, `bucket`, `occurred`, and `event` to avoid confusion. If using camelCase in Java with `@PrimaryKeyColumn(name = "...")`, verify whether your Spring Data version's API expects property names or column names.
+- **Values must have valid Java types** accepted by converters/drivers: `UUID` for `uuid`, `Integer` for `int`, `Instant` for `timestamp` per your mapping setup. Do not substitute strings merely because they can be printed.
+- **Include all ID components** when looking up an exact row. Omitting a clustering column no longer represents a complete ID for this table model.
+- **Do not reuse and mutate a `MapId` across threads**. Create a fresh ID per operation and treat key values as immutable in business logic.
+- `MapId` is handy for dynamic or generic access; when a key is an important domain concept, a typed `@PrimaryKeyClass` is usually easier to safeguard.
 
-## 4. Ánh xạ entity bằng nhiều @PrimaryKeyColumn
+## 4. Mapping an Entity with Multiple @PrimaryKeyColumn Annotations
 
-Cách đơn giản để dùng `MapId` là khai báo các thành phần khóa trực tiếp trong entity. Đoạn code sau dùng **tên field giống chính xác tên cột CQL**.
+A straightforward way to use `MapId` is declaring key components directly on the entity. The code below uses **field names identical to the CQL column names**.
 
 ```java
 package com.example.events.domain;
@@ -225,22 +225,22 @@ public class EventRow {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `@Table("events_by_bucket")` ánh xạ entity sang bảng tương ứng trong **keyspace mà session đang chọn**, ví dụ `learning`.
-2. Hai trường `tenant` và `bucket` có `PrimaryKeyType.PARTITIONED`; thứ tự `ordinal` phân biệt vị trí trong composite partition key.
-3. Hai trường `occurred`, `event` có `PrimaryKeyType.CLUSTERED`, dùng `ordering` để biểu diễn cách sắp xếp khi khai báo/đối chiếu schema.
-4. `@Column("event_type")` ánh xạ `eventType` sang cột snake_case. Trường `detail` giữ nguyên tên.
-5. Constructor rỗng và getter/setter giúp ví dụ dễ dùng với cơ chế mapping thông thường. Entity phục vụ ứng dụng lớn có thể dùng bất biến/constructor binding nếu phiên bản Spring Data hỗ trợ và được kiểm thử.
-6. Các thành phần khóa cần có giá trị hợp lệ trước khi lưu; primary key của Cassandra không chấp nhận giá trị `null` trong thao tác ghi. Đổi khóa của entity là thay **định danh hàng**, không phải cập nhật thuộc tính thường.
+1. `@Table("events_by_bucket")` maps the entity to the table in the **session's active keyspace**, such as `learning`.
+2. `tenant` and `bucket` carry `PrimaryKeyType.PARTITIONED`; `ordinal` distinguishes their positions in the composite partition key.
+3. `occurred` and `event` carry `PrimaryKeyType.CLUSTERED`, using `ordering` to reflect clustering sort direction when declaring/verifying the schema.
+4. `@Column("event_type")` maps `eventType` to the snake_case column. `detail` keeps the same name.
+5. A no-arg constructor and getters/setters keep the example easy to follow with standard mapping. Large applications can use immutable entities/constructor binding if supported and verified on your Spring Data version.
+6. Key components must have valid values before saving; Cassandra primary keys do not accept `null` on writes. Changing an entity's key alters **row identity**, not a regular attribute update.
 
-**Lưu ý về schema:** Bảng đã được tạo bằng CQL ở phần 2. Nên để Spring Boot dùng `schema-action: NONE` khi schema do migration/script quản lý, tránh việc mapping tình cờ làm thay đổi schema production.
+**Schema note:** The table was created via CQL in Section 2. Set Spring Boot to `schema-action: NONE` when migrations/scripts manage the schema, avoiding unintended mapping-driven changes in production.
 
-## 5. Tạo MapId và đọc một hàng với CassandraTemplate
+## 5. Building a MapId and Reading One Row with CassandraTemplate
 
-### 5.1. Xây dựng đầy đủ khóa
+### 5.1. Constructing the Full Key
 
-`BasicMapId` cung cấp factory để tạo `MapId` theo các thuộc tính khóa:
+`BasicMapId` provides factories to construct a `MapId` from key properties:
 
 ```java
 import java.time.Instant;
@@ -263,13 +263,13 @@ MapId id = BasicMapId.id("tenant", tenantId)
     .with("event", eventId);
 ```
 
-Khi CQL và Java dùng cùng tên bốn cột khóa như ví dụ, không có vấn đề phải chuyển `customerId` sang `customer_id`. Trong schema thực tế có `@PrimaryKeyColumn(name = "...")`, hãy đối chiếu mapping metadata và kiểm thử ID được tạo theo API của phiên bản Spring Data đang dùng; lỗi tên/kiểu thành phần có thể khiến thao tác select/delete chạy sai hoặc bị Cassandra từ chối.
+When CQL and Java share identical names for all four key columns as in this example, there is no translation gap like `customerId` vs. `customer_id`. In real schemas using `@PrimaryKeyColumn(name = "...")`, check mapping metadata and test constructed IDs on your Spring Data version; mismatched component names or types can cause selects/deletes to behave incorrectly or be rejected by Cassandra.
 
-**Không cần thêm các trường dữ liệu thường** `event_type` và `detail` vào ID. Chúng có thể thay đổi mà không thay đổi định danh của sự kiện.
+**Do not include regular columns** `event_type` and `detail` in the ID. They can change without altering the event's identity.
 
-### 5.2. Đọc bằng CassandraTemplate
+### 5.2. Reading with CassandraTemplate
 
-Inject `CassandraTemplate` được tạo từ cấu hình Spring Data Cassandra:
+Inject the `CassandraTemplate` configured by Spring Data Cassandra:
 
 ```java
 package com.example.events.service;
@@ -318,25 +318,25 @@ public class EventLookupService {
 }
 ```
 
-`selectOneById` thể hiện **truy cập hàng có khóa đầy đủ**. Khi không tồn tại hàng, method trả `null` ở các phiên bản có hợp đồng phù hợp; ở ví dụ, chuyển sang `Optional` để caller xử lý rõ ràng. `deleteById` xóa đúng hàng tương ứng nếu ID hợp lệ; thao tác xóa trong Cassandra tạo tombstone, vì vậy không dùng delete hàng loạt mà không tính đến tải và chính sách retention.
+`selectOneById` performs a **full-key single-row lookup**. When no row exists, it returns `null` under standard API contracts; here it is wrapped in `Optional` for explicit caller handling. `deleteById` deletes the exact row if the ID is valid; deletes in Cassandra create tombstones, so avoid bulk deletes without accounting for read load and retention policies.
 
-### 5.3. Vì sao ID chỉ chứa partition key chưa đủ?
+### 5.3. Why Is an ID Containing Only the Partition Key Not Enough?
 
-Đây là một ý tưởng dễ mắc lỗi:
+Here is a common pitfall:
 
 ```java
-// Không dùng như ID của một hàng khi bảng còn clustering columns.
+// Do not use as a single-row ID when the table also has clustering columns.
 MapId partial = BasicMapId.id("tenant", tenantId)
     .with("bucket", 202611);
 ```
 
-`partial` xác định **partition**; nó không xác định duy nhất sự kiện trong partition. Nó phù hợp để hình dung **điều kiện truy vấn theo partition**, nhưng không đáp ứng hợp đồng `findById`/`selectOneById` của một entity có primary key gồm bốn thành phần.
+`partial` identifies the **partition**, not a unique event within that partition. It represents a **partition-level query condition**, and does not satisfy the `findById`/`selectOneById` contract of an entity with a four-component primary key.
 
-Nếu mục tiêu là “20 sự kiện mới nhất”, dùng phương thức query phù hợp thay vì lạm dụng ID chưa đầy đủ. Khi query có cả partition key, Cassandra có thể giới hạn công việc đọc trong đúng partition; vẫn cần `LIMIT`, paging và kiểm soát kích thước partition.
+If the goal is "the 20 latest events", use an appropriate query method rather than misusing an incomplete ID. When a query provides the full partition key, Cassandra bounds its work to that single partition; you still need `LIMIT`, paging, and partition-size limits.
 
-## 6. Truy cập MapId qua CassandraRepository
+## 6. Accessing MapId via CassandraRepository
 
-Repository giúp lớp service không phải trực tiếp gọi template cho thao tác CRUD. Với entity khai báo nhiều `@PrimaryKeyColumn` như phần 4, ID của repository có thể là `MapId`:
+Repositories shield service layers from calling templates directly for basic CRUD. For an entity with multiple `@PrimaryKeyColumn` fields as in Section 4, the repository's ID type can be `MapId`:
 
 ```java
 package com.example.events.repository;
@@ -359,7 +359,7 @@ public interface EventRepository
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 import java.time.Instant;
@@ -386,22 +386,22 @@ Optional<EventRow> exactRow = repository.findById(id);
 List<EventRow> latestRows = repository.findLatestInBucket(tenantId, 202611);
 ```
 
-| API | Cần thành phần khóa nào? | Khi nào dùng? |
+| API | Required Key Components | When to Use |
 | --- | --- | --- |
-| `repository.findById(id)` | **Toàn bộ** khóa hàng gồm partition + clustering | Xem một sự kiện cụ thể |
-| `repository.existsById(id)` | Toàn bộ khóa hàng | Kiểm tra hàng theo ID, lưu ý đọc phân tán và CL |
-| `repository.deleteById(id)` | Toàn bộ khóa hàng | Xóa chính xác hàng, cân nhắc tombstone |
-| `repository.save(entity)` | Entity có đầy đủ giá trị primary key | Ghi/upsert hàng theo khóa |
-| `findLatestInBucket(tenant, bucket)` | Đủ **partition key** | Đọc danh sách trong partition, có giới hạn |
-| `CassandraTemplate` hoặc CQL tùy chỉnh | Theo truy vấn cụ thể và giới hạn CQL | Query động, paging, cấu hình statement chi tiết |
+| `repository.findById(id)` | **Full** row key (partition + clustering) | Fetch one specific event |
+| `repository.existsById(id)` | Full row key | Check row existence by ID; mind distributed reads and CL |
+| `repository.deleteById(id)` | Full row key | Delete an exact row; consider tombstones |
+| `repository.save(entity)` | Entity with all primary key values populated | Write/upsert a row by key |
+| `findLatestInBucket(tenant, bucket)` | Full **partition key** | Read a bounded list within a partition |
+| `CassandraTemplate` or custom CQL | Per specific query and CQL rules | Dynamic queries, paging, fine-grained statement tuning |
 
-Khi `repository.save(entity)` được gọi, Cassandra ghi theo **primary key của entity**, còn `MapId` giúp biểu diễn khóa để tìm/xóa. Các hoạt động lưu dữ liệu không tự tạo ra transaction ACID nhiều bảng, không đảm bảo unique theo nghiệp vụ giữa các partition và không giúp truy vấn thiếu partition key nhanh hơn.
+When `repository.save(entity)` is called, Cassandra writes using the **entity's primary key**, while `MapId` serves to specify the key for lookups and deletions. Saving rows does not create multi-table ACID transactions, enforce cross-partition business uniqueness, or speed up queries missing a partition key.
 
-**Chú ý:** `CassandraRepository`, các method của `CassandraTemplate` và một số lựa chọn ID phụ thuộc phiên bản Spring Data Cassandra. Khi nâng cấp phiên bản, cần kiểm tra API của phiên bản đang chạy và chạy integration test trên schema thật. Ý nghĩa của **khóa đầy đủ** và **partition key** không đổi.
+**Note:** `CassandraRepository`, `CassandraTemplate` methods, and some ID options vary across Spring Data Cassandra versions. When upgrading, check the API of your target version and run integration tests against a real schema. The semantics of a **full key** versus a **partition key** remain constant.
 
-## 7. So sánh MapId và @PrimaryKeyClass có kiểu
+## 7. Comparing MapId and Typed @PrimaryKeyClass
 
-`MapId` không phải cách duy nhất biểu diễn khóa nhiều thành phần. Spring Data Cassandra còn hỗ trợ **composite primary key class**. Khi domain cần một kiểu khóa rõ ràng, có thể khai báo:
+`MapId` is not the only way to represent a multi-component key. Spring Data Cassandra also supports **composite primary key classes**. When the domain calls for an explicit key type, you can declare:
 
 ```java
 import java.io.Serializable;
@@ -440,11 +440,11 @@ public class EventKey implements Serializable {
     )
     private UUID event;
 
-    // Bổ sung constructor, getter/setter, equals và hashCode.
+    // Add constructors, getters/setters, equals, and hashCode.
 }
 ```
 
-Entity tương ứng với cách này khai báo một trường `@PrimaryKey`:
+The matching entity declares a single `@PrimaryKey` field:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.PrimaryKey;
@@ -458,55 +458,55 @@ public class EventWithTypedKey {
 
     private String detail;
 
-    // Bổ sung constructor, getter/setter và field khác khi dùng thực tế.
+    // Add constructors, getters/setters, and other fields in real usage.
 }
 ```
 
-Khi dùng typed key, repository tương ứng sẽ dùng `CassandraRepository<EventWithTypedKey, EventKey>`. Hai kiểu entity `EventRow` (nhiều `@PrimaryKeyColumn` trực tiếp) và `EventWithTypedKey` (một `@PrimaryKey`) là **hai ví dụ mapping thay thế cho cùng schema**; không đăng ký và sử dụng cả hai mà không xác định rõ trách nhiệm. Trong dự án thật, chọn một cách biểu diễn nhất quán và hoàn thiện code cho kiểu đã chọn.
+With a typed key, the repository uses `CassandraRepository<EventWithTypedKey, EventKey>`. The two entities `EventRow` (multiple `@PrimaryKeyColumn` directly) and `EventWithTypedKey` (a single `@PrimaryKey`) are **two alternative mappings for the same schema**; do not register and mix both without clear boundaries. In a real project, pick one consistent style and flesh it out completely.
 
-| Tiêu chí | `MapId` | `@PrimaryKeyClass` |
+| Criterion | `MapId` | `@PrimaryKeyClass` |
 | --- | --- | --- |
-| Khóa biểu diễn bằng | Cặp tên thuộc tính và giá trị | Một kiểu Java có field xác định |
-| Kiểm tra của Java compiler | Không phát hiện mọi lỗi thiếu/sai tên khóa khi biên dịch | Type safety tốt hơn cho phần tên và kiểu field |
-| Phù hợp khi | Truy cập generic/dynamic, một số tiện ích repository/template | Domain có composite key thường xuyên sử dụng, cần API rõ ràng |
-| Đổi tên một thành phần | Phải sửa các chuỗi tạo ID và kiểm thử | Refactor field/class rõ hơn, nhưng vẫn phải đồng bộ CQL |
-| Tính dễ đọc ở service | Tường minh khi ít trường; dài dòng khi nhiều trường | Gọn khi có constructor/factory hợp lệ |
-| Chi phí thiết kế | Không cần thêm class khóa riêng | Cần thiết kế constructor, equality và lifecycle của khóa |
+| Key representation | Property name and value pairs | Dedicated Java class with typed fields |
+| Java compiler checks | Cannot catch missing or misspelled key names at compile time | Stronger type safety for field names and types |
+| Best suited for | Generic/dynamic access and quick repository/template utilities | Domains with heavily reused composite keys needing explicit APIs |
+| Renaming a component | Must update all string key-building sites and tests | Cleaner field/class refactoring, though still must sync with CQL |
+| Readability in services | Explicit with few fields; verbose with many fields | Concise when paired with clean constructors/factories |
+| Design overhead | No extra key class needed | Must design constructors, equality, and key lifecycle |
 
-**Khuyến nghị thiết kế:** Với khóa gồm nhiều thành phần được truyền qua nhiều lớp, typed key thường giúp giới hạn sai sót tốt hơn. `MapId` phù hợp để hiểu cách Spring Data mô tả identity và cho các thao tác trực tiếp hoặc trường hợp generic. Lựa chọn là ở API Java; nó không đổi cấu trúc vật lý của Cassandra.
+**Design recommendation:** When a multi-component key flows across multiple layers, a typed key usually prevents more bugs. `MapId` is useful for understanding how Spring Data models row identity and for direct or generic operations. The choice lives at the Java API layer and does not change Cassandra's physical layout.
 
-## 8. Các lỗi MapId phổ biến và cách sửa
+## 8. Common MapId Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `findById` không tìm thấy hàng dù CQL thấy dữ liệu | Thiếu/sai một thành phần khóa; timestamp không đúng; keyspace/CL khác. | In thông tin khóa ở mức an toàn; đối chiếu đủ bốn giá trị, kiểu và keyspace trong CQL. |
-| CQL báo `InvalidQueryException` hoặc lỗi restriction | ID thiếu khóa, tên property không khớp, query lọc sai clustering columns. | Đọc `PRIMARY KEY` bằng `DESCRIBE TABLE`; so sánh với `MapId` và mapping. |
-| Lỗi chuyển đổi kiểu | `String` dùng thay `UUID`/`Instant`; sai custom converter. | Tạo giá trị typed rõ ràng và kiểm tra mapping converter. |
-| Repository bean không tạo được | Sai package `@EnableCassandraRepositories` hoặc mapping metadata không hợp lệ. | Xem cấu hình scan repository/entity và lỗi startup. |
-| Đọc danh sách quá chậm | Dùng truy vấn ngoài partition key, partition quá rộng hoặc nhiều tombstone. | Đo query, kích thước partition, page size và cải thiện mô hình bảng. |
-| Sau `save` có thêm hàng thay vì cập nhật hàng cũ | Thay đổi một trong các thành phần primary key. | Giữ ID ổn định; muốn chuyển khóa phải coi đó là ghi khóa mới và xử lý hàng cũ. |
-| Xóa nhiều hàng làm đọc chậm | Nhiều tombstone phát sinh từ thao tác delete/TTL. | Xem retention, số lần xóa, compaction/repair với nhóm vận hành. |
-| Đọc thấy dữ liệu cũ hoặc timeout | Replica chưa đồng bộ, CL không đáp ứng hoặc node chậm. | Kiểm tra read/write CL, RF/DC, latency và retry, không đổ lỗi ngay cho `MapId`. |
+| `findById` finds nothing even though CQL shows the row | Missing/wrong key component; timestamp mismatch; different keyspace/CL | Safely log key components; verify all four values, types, and keyspace in CQL |
+| CQL throws `InvalidQueryException` or restriction error | Incomplete ID, mismatched property name, or invalid clustering filters | Inspect `PRIMARY KEY` via `DESCRIBE TABLE`; compare with `MapId` and mapping |
+| Type conversion error | Passing `String` instead of `UUID`/`Instant`; wrong custom converter | Construct properly typed values and inspect mapping converters |
+| Repository bean fails to initialize | Wrong `@EnableCassandraRepositories` package or invalid mapping metadata | Check repository/entity scan config and startup logs |
+| List reads are very slow | Query lacks partition key, oversized partition, or heavy tombstones | Measure query execution, partition size, page size, and improve table model |
+| `save` creates a new row instead of updating the old one | One of the primary key components was changed | Keep IDs immutable; moving a key requires writing the new row and deleting the old one |
+| Deleting many rows slows reads | Tombstones accumulated from deletes/TTL | Review retention, delete volume, and compaction/repair with operations |
+| Stale reads or timeouts | Unsynced replicas, unmet CL, or slow nodes | Check read/write CL, RF/DC, latency, and retries before blaming `MapId` |
 
-### Hai lỗi thiết kế cần tránh
+### Two Design Mistakes to Avoid
 
-**Lỗi 1 — Xem MapId là cơ chế truy vấn tự do:** Tạo `MapId` với chỉ `event_type` rồi kỳ vọng Cassandra tìm tất cả sự kiện theo loại. `event_type` không phải primary key, nên yêu cầu đó cần **mô hình bảng hoặc chỉ mục thích hợp**.
+**Mistake 1 — Treating MapId as a free-form query builder:** Creating a `MapId` with only `event_type` expecting Cassandra to find all events of that type. `event_type` is not part of the primary key, so that query requires an **appropriate table model or index**.
 
-**Lỗi 2 — Nhầm định danh hàng với định danh partition:** Cặp `(tenant, bucket)` đủ để xác định một partition, nhưng **chưa đủ** để xác định hàng khi `occurred` và `event` là clustering columns. Để đọc danh sách trong partition, dùng CQL query có predicate và paging; để đọc/xóa hàng cụ thể, cung cấp đủ ID.
+**Mistake 2 — Confusing row identity with partition identity:** `(tenant, bucket)` is sufficient to locate a partition, yet **insufficient** to identify a row when `occurred` and `event` are clustering columns. To read a list within a partition, use a CQL query with predicates and paging; to read or delete a specific row, supply the complete ID.
 
-## 9. Paging, consistency và hiệu năng với khóa tổng hợp
+## 9. Paging, Consistency, and Performance with Composite Keys
 
-### 9.1. Phân trang nằm ở truy vấn danh sách, không nằm ở MapId
+### 9.1. Pagination Lives on List Queries, Not in MapId
 
-`findById` không phải API tải danh sách và không cần page size theo nghĩa nhiều hàng. Ngược lại, truy vấn `findLatestInBucket(tenant, bucket)` có thể trả nhiều hàng theo `occurred DESC`. Khi dữ liệu tăng, cần:
+`findById` is not a list-loading API and does not use multi-row page sizes. By contrast, `findLatestInBucket(tenant, bucket)` can return many rows ordered by `occurred DESC`. As data grows:
 
-- Giới hạn dữ liệu mỗi query bằng `LIMIT` phù hợp với nhu cầu, nhưng không coi `LIMIT` là cơ chế phân trang tự động.
-- Cấu hình **fetch page size** và dùng **paging state** của Java Driver/Spring Data khi cần lấy trang kế tiếp.
-- Không giả lập `OFFSET` như SQL quan hệ: Cassandra không tối ưu nhảy qua một lượng hàng lớn bằng offset.
-- Đo kích thước partition và phân bucket theo tải thực tế, không chỉ theo tháng một cách máy móc.
-- Tránh đọc/xóa quá nhiều dữ liệu có tombstone vì có thể làm độ trễ tăng mạnh.
+- Cap rows per query using `LIMIT` suited to the use case, without treating `LIMIT` as automatic pagination.
+- Configure **fetch page size** and use the Java Driver/Spring Data **paging state** to fetch subsequent pages.
+- Do not emulate relational SQL `OFFSET`: Cassandra is not optimized for skipping large numbers of rows via offset.
+- Measure partition size and choose bucketing based on real load, not blindly by month.
+- Avoid reading or deleting across large piles of tombstones, which sharply increases latency.
 
-Ví dụ query theo partition với Java Driver:
+Example partition query with the Java Driver:
 
 ```java
 import java.util.UUID;
@@ -538,25 +538,25 @@ public final class EventPageReader {
 }
 ```
 
-`LIMIT 100` đặt **số hàng tối đa** trả về của query, còn `setPageSize(20)` điều khiển **số hàng trong một lần fetch**. Tùy phiên bản Java Driver, việc lặp `ResultSet` có thể tự tải các trang kế tiếp; API bất đồng bộ và paging thủ công sẽ có cơ chế lưu/khôi phục paging state khác. Không gửi raw paging state cho client mà không kiểm soát và không dùng nó như một khóa phân trang ổn định vĩnh viễn.
+`LIMIT 100` sets the **maximum rows** returned by the query, whereas `setPageSize(20)` controls **rows fetched per network page**. Depending on the Java Driver version, iterating `ResultSet` fetches subsequent pages automatically; async APIs and manual paging use explicit paging state persistence/restoration. Never expose raw paging states to untrusted clients or treat them as permanent pagination cursors.
 
-### 9.2. Consistency level không thuộc MapId
+### 9.2. Consistency Level Does Not Belong to MapId
 
-`MapId` chỉ biểu diễn ID. Số replica cần phản hồi phụ thuộc vào **RF**, **read/write CL** và topology. Ví dụ trong một DC có RF = 3, đọc `LOCAL_QUORUM` cần hai replica ở local DC trả về phản hồi phù hợp; nếu một replica mất kết nối nhưng hai replica còn lại đáp ứng, request vẫn có thể thành công.
+`MapId` only represents an ID. How many replicas must respond depends on **RF**, **read/write CL**, and topology. For example, in a DC with RF = 3, a `LOCAL_QUORUM` read needs two replicas in the local DC to respond compatibly; if one replica goes down while two remain reachable, the request can still succeed.
 
-- Chọn CL theo yêu cầu nghiệp vụ: đọc sau ghi, khả năng chịu lỗi, latency và topology.
-- Giữ định danh event và idempotency key ổn định nếu phải retry thao tác ghi.
-- Hiểu `WriteTimeout` có thể xảy ra sau khi một số replica đã áp dụng mutation; timeout không chứng minh chưa ghi.
-- Đánh giá đọc/ghi concurrent, timestamps và LWT nếu cần thao tác điều kiện; ID nhiều thành phần không tự tạo tính linearizable.
-- Với môi trường học một node RF = 1, không suy ra các bảo đảm phân tán của cluster RF = 3.
+- Choose CL based on business requirements: read-after-write, fault tolerance, latency, and topology.
+- Keep event IDs and idempotency keys stable across write retries.
+- Understand that `WriteTimeout` can occur after some replicas already applied the mutation; a timeout does not prove the write failed everywhere.
+- Evaluate concurrent reads/writes, timestamps, and LWT when conditional operations are required; a multi-component ID does not provide linearizability on its own.
+- On a single-node RF = 1 lab environment, do not extrapolate distributed guarantees of an RF = 3 cluster.
 
-### 9.3. Composite key không làm mọi truy vấn đều tốt
+### 9.3. A Composite Key Does Not Make Every Query Fast
 
-Thậm chí với ID đầy đủ, một số thao tác vẫn có thể bị ảnh hưởng bởi network, consistency level và node chậm. Khi query nhiều hàng, việc chọn partition key không cân bằng cũng tạo **hot partition**. Không dùng số lượng thành phần khóa làm thước đo hiệu năng; hãy dựa trên mẫu truy vấn, phân bố dữ liệu, cardinality, kích thước partition và metrics.
+Even with a complete ID, operations can still suffer from network issues, consistency levels, or slow nodes. On multi-row reads, an unbalanced partition key also creates **hot partitions**. Do not judge performance by the number of key components; rely on query patterns, data distribution, cardinality, partition sizes, and metrics.
 
-## 10. Thực hành đối chiếu CQL, repository và template
+## 10. Hands-On Verification Across CQL, Repository, and Template
 
-Có thể kiểm tra bằng một Cassandra lab với keyspace `learning`, bảng đã tạo và dữ liệu từ phần 2. Spring Boot 3.x có thể cấu hình kết nối như sau:
+You can verify everything in a lab Cassandra instance with the `learning` keyspace, table, and seed data from Section 2. Spring Boot 3.x can configure the connection as:
 
 ```yaml
 spring:
@@ -568,33 +568,33 @@ spring:
     schema-action: NONE
 ```
 
-Nếu ứng dụng chạy bên trong cùng Docker network với Cassandra, thay `127.0.0.1` bằng tên service Cassandra theo Compose network. Driver cần local DC khớp `system.local`; `schema-action: NONE` giúp tránh tạo/sửa bảng ngoài kế hoạch.
+If the app runs on the same Docker network as Cassandra, replace `127.0.0.1` with the Compose service name. The driver's local DC must match `system.local`; `schema-action: NONE` prevents accidental table creation or alteration.
 
-Kiểm thử theo thứ tự:
+Test in order:
 
-1. Chạy `DESCRIBE TABLE learning.events_by_bucket;` trong `cqlsh`, ghi lại chính xác partition/clustering key và kiểu cột.
-2. Chạy `SELECT` có đủ bốn giá trị khóa, xác nhận trả về một hàng `ORDER_CREATED`.
-3. Tạo `MapId` bằng `BasicMapId` với bốn giá trị tương ứng và gọi `CassandraTemplate.selectOneById`, so sánh kết quả với CQL.
-4. Gọi `repository.findById(id)` để xác nhận repository dùng cùng mapping.
-5. Gọi `repository.findLatestInBucket(tenant, 202611)` để đọc hai sự kiện theo `occurred DESC`. Giải thích vì sao method này **không cần** `occurred` và `event`.
-6. Thử tạo `MapId` thiếu `event` **chỉ trong môi trường lab**; quan sát kết quả/lỗi và ghi nhận rằng đây không phải định danh hàng đầy đủ.
-7. Kiểm tra khi ID có timestamp khác một mili giây với dữ liệu đã lưu: do giá trị clustering key khác, đó là một định danh khác.
-8. Nếu cần cập nhật `detail`, giữ nguyên cả bốn thành phần primary key. Xác minh không tạo thêm hàng với khóa mới.
-9. Tạo thêm dữ liệu ở một bucket khác; xác minh query partition với `bucket = 202611` không trả về bucket kia.
+1. Run `DESCRIBE TABLE learning.events_by_bucket;` in `cqlsh` and note the exact partition/clustering keys and column types.
+2. Run a `SELECT` with all four key values and confirm it returns the `ORDER_CREATED` row.
+3. Build a `MapId` with `BasicMapId` using those four values, call `CassandraTemplate.selectOneById`, and compare against CQL.
+4. Call `repository.findById(id)` to confirm the repository uses the same mapping.
+5. Call `repository.findLatestInBucket(tenant, 202611)` to read both events in `occurred DESC` order. Explain why this method **does not require** `occurred` or `event`.
+6. **Only in the lab environment**, try building a `MapId` omitting `event`; observe the error/behavior and confirm it is not a complete row identifier.
+7. Test an ID whose timestamp differs by one millisecond from stored data: because the clustering key differs, it represents a different key.
+8. To update `detail`, keep all four primary key components identical. Confirm no extra row is created under a new key.
+9. Insert data into another bucket and confirm a partition query for `bucket = 202611` does not return rows from the other bucket.
 
-**Lưu ý về thời gian:** CQL `timestamp` lưu độ chính xác tới mili giây. Khi tạo `Instant` từ nguồn có nano giây, phải xác định quy tắc làm tròn/cắt về mili giây khi mapping và khớp key truy vấn; không dùng thời gian hiện tại để dựng lại một clustering key đã được lưu nếu nghiệp vụ cần đọc đúng một hàng.
+**Timestamp note:** CQL `timestamp` stores millisecond precision. When constructing `Instant` from nanosecond sources, define a truncation/rounding rule during mapping and key construction; never use the current time to reconstruct a stored clustering key when looking up a specific row.
 
-### Checklist cho code review
+### Code Review Checklist
 
-- [ ] Đã xác định **đầy đủ partition key và clustering columns** từ DDL.
-- [ ] Các trường `@PrimaryKeyColumn` có `PrimaryKeyType` và `ordinal` đúng với schema.
-- [ ] `MapId` sử dụng đúng tên mapped properties và đúng kiểu giá trị; không chứa cột không thuộc khóa.
-- [ ] Đọc/xóa một hàng bằng `findById`/`selectOneById` có **đủ tất cả thành phần khóa**.
-- [ ] Đọc danh sách dùng query theo partition key, có `LIMIT` và paging khi cần.
-- [ ] Dùng typed key `@PrimaryKeyClass` khi muốn API domain có type safety tốt hơn.
-- [ ] Không đổi primary key như cập nhật thông thường; có kế hoạch khi cần chuyển khóa.
-- [ ] Read/write CL, timeout, retry và idempotency được quyết định theo yêu cầu nghiệp vụ.
-- [ ] Có test trên schema CQL thực tế, không chỉ unit test tạo map giá trị.
-- [ ] Có theo dõi partition size, tombstone và latency cho truy vấn thực tế.
+- [ ] **Full partition key and clustering columns** verified from DDL.
+- [ ] `@PrimaryKeyColumn` fields have `PrimaryKeyType` and `ordinal` aligned with the schema.
+- [ ] `MapId` uses the exact mapped property names and value types, with no non-key columns.
+- [ ] Single-row reads/deletes via `findById`/`selectOneById` include **all key components**.
+- [ ] List reads use partition-key queries with `LIMIT` and paging where needed.
+- [ ] Typed `@PrimaryKeyClass` is chosen when domain APIs benefit from stronger type safety.
+- [ ] Primary keys are not mutated like regular updates; key moves have an explicit workflow.
+- [ ] Read/write CL, timeouts, retries, and idempotency are chosen around business needs.
+- [ ] Tested against a real CQL schema, not only unit tests constructing value maps.
+- [ ] Partition sizes, tombstones, and latencies are monitored for real queries.
 
-**Kết luận:** `MapId` là công cụ Spring Data Cassandra giúp diễn đạt **identity của một hàng có composite primary key** bằng nhiều giá trị. Để sử dụng đúng, phải hiểu ranh giới giữa **partition key** và **clustering columns**: tìm một hàng cần đủ định danh, còn đọc danh sách cần một truy vấn được thiết kế theo partition và được kiểm soát về paging, consistency lẫn hiệu năng.
+**Conclusion:** `MapId` is Spring Data Cassandra's tool for expressing the **identity of a composite-primary-key row** using multiple values. To use it effectively, keep a clear boundary between **partition keys** and **clustering columns**: fetching a single row requires the full key, whereas reading lists requires a partition-scoped query with controlled paging, consistency, and performance.

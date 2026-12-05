@@ -1,23 +1,23 @@
-# Header do trình duyệt quản lý và dữ liệu client có thể cung cấp
+# Browser-Managed Headers and Client-Suppliable Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một request HTTP, có những header do **trình duyệt tự xây dựng và kiểm soát**, những header mã JavaScript **có thể chủ động đặt**, và những header do **proxy hoặc server trung gian** thêm vào. Sự khác biệt này quan trọng khi thiết kế phòng vệ **CORS**, **CSRF**, bảo vệ cookie/session, xử lý HTTPS và quyết định tin cậy thông tin nguồn request.
+In an HTTP request, there are headers **constructed and controlled by the browser itself**, headers that JavaScript code **can actively set**, and headers added by **proxies or intermediary servers**. This distinction matters when designing **CORS**, **CSRF**, cookie/session protection, HTTPS handling, and decisions about trusting request-source information.
 
-Bài thuộc chương **Nền tảng trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**. Phạm vi ứng dụng là Spring Security với các lớp bảo vệ HTTP và trình duyệt — từ CSRF, CORS, security headers, CSP, HSTS tới HTTP firewall và bảo vệ session — trên cả **Servlet** và **Reactive (WebFlux)**.
+This lesson belongs to the **Browser Foundations** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. Its scope is Spring Security's HTTP and browser defense layers—from CSRF, CORS, security headers, CSP, and HSTS to the HTTP firewall and session protection—on both **Servlet** and **Reactive (WebFlux)**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt request header browser quản lý, request header JavaScript có thể cung cấp, và response header server kiểm soát.
-2. Giải thích vì sao JavaScript thông thường không thể tự đặt **Cookie**, **Host**, **Origin**, **Content-Length**, **Sec-Fetch-*** bằng Fetch API, nhưng có thể đặt **Authorization**, **Content-Type** và custom headers theo điều kiện.
-3. Đọc đúng vai trò của **Referer**, **Origin**, **Sec-Fetch-Site/Mode/Dest/User**, **Access-Control-Request-*** và các header CORS ở response.
-4. Hiểu ranh giới tin cậy: **header browser quản lý không phải bằng chứng xác thực**, vì client ngoài trình duyệt hoặc proxy không đáng tin vẫn có thể tạo các header tương tự.
-5. Thiết kế phòng vệ CSRF/CORS, session, HTTPS và xử lý reverse proxy hợp lý trong Spring Security Servlet/WebFlux.
-6. Dùng DevTools, Fetch API và curl để xác minh request thực, preflight, cookie và header bị bỏ qua.
+1. Distinguish browser-managed request headers, request headers JavaScript can supply, and server-controlled response headers.
+2. Explain why normal JavaScript cannot directly set **Cookie**, **Host**, **Origin**, **Content-Length**, or **Sec-Fetch-*** via the Fetch API, yet can set **Authorization**, **Content-Type**, and custom headers under conditions.
+3. Correctly interpret the roles of **Referer**, **Origin**, **Sec-Fetch-Site/Mode/Dest/User**, **Access-Control-Request-***, and CORS response headers.
+4. Understand the trust boundary: **browser-managed headers are not authentication proof**, because non-browser clients or untrusted proxies can forge similar headers.
+5. Design sensible CSRF/CORS, session, HTTPS, and reverse-proxy handling in Spring Security Servlet/WebFlux.
+6. Use DevTools, the Fetch API, and curl to verify actual requests, preflights, cookies, and ignored headers.
 
-## 1. Header xuất hiện trong request bằng cách nào?
+## 1. How Do Headers Appear in a Request?
 
-Khi một trang ở **https://app.example.com** thực hiện:
+When a page at **https://app.example.com** executes:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -29,7 +29,7 @@ const response = await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Trình duyệt có thể xây dựng request HTTP tương tự:
+The browser may construct an HTTP request similar to:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -43,31 +43,31 @@ Sec-Fetch-Mode: cors
 Sec-Fetch-Dest: empty
 ~~~
 
-Đây là **ví dụ minh họa**, không phải cam kết rằng mọi browser, mọi phiên bản HTTP và mọi request đều có chính xác những header đó. Cookie chỉ xuất hiện khi nó đã tồn tại và đủ điều kiện gửi; request với custom header có thể còn **OPTIONS preflight** trước GET thực.
+This is an **illustrative example**, not a guarantee that every browser, HTTP version, and request carries those exact headers. Cookie appears only when it already exists and is eligible to be sent; a request with a custom header may also trigger an **OPTIONS preflight** before the actual GET.
 
-Trong ví dụ:
+In the example:
 
-- **Accept** và **X-Client-Request-Id** do mã ứng dụng khai báo trong đối tượng headers.
-- **Host** (hoặc **:authority** trong HTTP/2/HTTP/3), **Origin** và **Sec-Fetch-*** do browser hoặc tầng mạng xây dựng theo ngữ cảnh.
-- **Cookie** do cơ chế cookie của browser quản lý theo URL, chính sách cookie và credentials mode.
-- Server nhận kết quả request nhưng không nên tự suy ra rằng tất cả các header đều được sinh ra từ một browser trung thực.
+- **Accept** and **X-Client-Request-Id** are declared by application code in the headers object.
+- **Host** (or **:authority** in HTTP/2/HTTP/3), **Origin**, and **Sec-Fetch-*** are constructed by the browser or transport layer based on context.
+- **Cookie** is managed by the browser's cookie mechanism according to URL, cookie policy, and credentials mode.
+- The server receives the resulting request yet must never assume all headers were produced by an honest browser.
 
-### 1.1. Ba nhóm dữ liệu cần tách biệt
+### 1.1. Three Data Groups to Separate
 
-| Nhóm | Ví dụ | Ai thường quyết định? | Điểm an toàn cần nhớ |
+| Group | Examples | Who typically decides? | Key security point |
 | --- | --- | --- | --- |
-| **Browser / giao thức quản lý** | Host, Cookie, Origin, Sec-Fetch-Site, Content-Length, Connection | Browser và tầng giao thức khi dùng trang web thông thường | JavaScript không thể tùy ý gán chúng qua Fetch; server vẫn không được coi chúng là danh tính đã xác thực. |
-| **JavaScript ứng dụng có thể cung cấp** | Accept, Content-Type, Authorization, X-CSRF-TOKEN, X-Client-Request-Id | Mã trang hoặc thư viện fetch/XHR, chịu các hạn chế API/CORS | Giá trị mang tính dữ liệu client, phải được kiểm tra đúng mục đích. |
-| **Server / proxy bổ sung** | X-Forwarded-For, Forwarded, X-Forwarded-Proto; response CSP/HSTS/CORS | Proxy tin cậy hoặc server, nếu được cấu hình đúng | Chỉ tin header chuyển tiếp do proxy được tin cậy làm sạch và thiết lập; không tin mặc định chuỗi do client gửi. |
+| **Browser / protocol managed** | Host, Cookie, Origin, Sec-Fetch-Site, Content-Length, Connection | Browser and protocol layer during normal web page usage | JavaScript cannot arbitrarily assign them via Fetch; the server still must not treat them as authenticated identity. |
+| **Suppliable by application JavaScript** | Accept, Content-Type, Authorization, X-CSRF-TOKEN, X-Client-Request-Id | Page script or fetch/XHR library, subject to API/CORS rules | Values are client-supplied data and must be validated for their exact purpose. |
+| **Added by server / proxy** | X-Forwarded-For, Forwarded, X-Forwarded-Proto; response CSP/HSTS/CORS | Trusted proxy or server, if configured properly | Only trust forwarded headers sanitized and set by a trusted proxy; never trust client-sent strings by default. |
 
-Tên header không chứng minh nguồn gốc. Ví dụ, một client dòng lệnh có thể tạo **Origin** hoặc **Sec-Fetch-Site** với giá trị do chính nó chọn. Đây là lý do server cần phân biệt **tín hiệu hỗ trợ bảo vệ trong mô hình trình duyệt** và **bằng chứng xác thực thực sự**.
+A header name does not prove provenance. For example, a command-line client can construct **Origin** or **Sec-Fetch-Site** with values of its own choosing. That is why servers must separate **signals aiding defense within the browser model** from **actual authentication proof**.
 
-### 1.2. Request header khác response header
+### 1.2. Request Headers Differ from Response Headers
 
-- **Request header** đi từ client tới server, ví dụ **Cookie**, **Authorization**, **Content-Type**, **Origin**.
-- **Response header** do server/proxy trả về, ví dụ **Set-Cookie**, **Access-Control-Allow-Origin**, **Content-Security-Policy**, **Strict-Transport-Security**.
+- **Request headers** travel from client to server, e.g. **Cookie**, **Authorization**, **Content-Type**, **Origin**.
+- **Response headers** are returned by the server/proxy, e.g. **Set-Cookie**, **Access-Control-Allow-Origin**, **Content-Security-Policy**, **Strict-Transport-Security**.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -79,34 +79,34 @@ Strict-Transport-Security: max-age=31536000
 Vary: Origin
 ~~~
 
-**Access-Control-Allow-Origin là response header**; JavaScript không thể tự cấp quyền CORS cho chính mình bằng cách thêm header đó vào request. Tương tự, **Set-Cookie** có ý nghĩa khi xuất hiện ở response hợp lệ; không phải một cách mã frontend tự đặt cookie thông qua request header.
+**Access-Control-Allow-Origin is a response header**; JavaScript cannot grant itself CORS permission by adding that header to a request. Likewise, **Set-Cookie** takes effect when returned in a valid response; it is not a way for frontend code to set cookies via a request header.
 
-## 2. Forbidden request headers: tên nào JavaScript không được đặt trực tiếp?
+## 2. Forbidden Request Headers: Which Names May JavaScript Not Set Directly?
 
-Trong Fetch API, trình duyệt hạn chế mã trang sửa một số request header vì chúng ảnh hưởng trực tiếp đến **kết nối, cookie, định tuyến hoặc ngữ cảnh bảo mật**. Chúng thường được gọi là **forbidden request-header names**.
+In the Fetch API, browsers forbid page code from modifying certain request headers because they directly affect **connections, cookies, routing, or security context**. These are commonly called **forbidden request-header names**.
 
-Những ví dụ quan trọng:
+Important examples:
 
-| Header hoặc nhóm | Mã JavaScript trong trình duyệt đặt trực tiếp qua fetch/XHR? | Vì sao cần do browser quản lý? |
+| Header or group | Can browser JavaScript set it directly via fetch/XHR? | Why must the browser manage it? |
 | --- | --- | --- |
-| **Cookie** | Không | Browser chọn cookie theo domain/path, Secure, SameSite, thời hạn và credentials. |
-| **Host** | Không | Host/authority phải phù hợp URL và giao thức kết nối. |
-| **Origin** | Không | Browser tính origin nguồn theo ngữ cảnh request. |
-| **Content-Length** | Không | Tầng HTTP tính kích thước/truyền body thích hợp. |
-| **Accept-Encoding** | Không | Tầng mạng quyết định encoding có thể giải mã. |
-| **Connection**, **Transfer-Encoding**, **Upgrade** | Không | Thuộc quản lý kết nối/giao thức; ý nghĩa còn phụ thuộc HTTP version. |
-| **Access-Control-Request-Method / Headers** | Không | Browser tạo khi gửi CORS preflight. |
-| **Referer** | Không được gán như request header tùy ý | Browser tính theo referrer policy; Fetch có các tùy chọn kiểm soát hạn chế. |
-| **Sec-*** | Không | Tiền tố dành riêng cho header do nền tảng kiểm soát, ví dụ Sec-Fetch-*. |
-| **Proxy-*** | Không | Tiền tố bị bảo vệ để tránh mã trang điều khiển các cơ chế proxy. |
+| **Cookie** | No | Browser selects cookies by domain/path, Secure, SameSite, expiration, and credentials. |
+| **Host** | No | Host/authority must match the URL and connection protocol. |
+| **Origin** | No | Browser computes the source origin from the request context. |
+| **Content-Length** | No | HTTP layer computes proper body size/framing. |
+| **Accept-Encoding** | No | Network layer determines decodable encodings. |
+| **Connection**, **Transfer-Encoding**, **Upgrade** | No | Belongs to connection/protocol management; semantics also depend on HTTP version. |
+| **Access-Control-Request-Method / Headers** | No | Generated by browser when sending CORS preflight. |
+| **Referer** | Cannot be assigned as an arbitrary request header | Computed by browser per referrer policy; Fetch provides constrained control options. |
+| **Sec-*** | No | Reserved prefix for platform-controlled headers, e.g. Sec-Fetch-*. |
+| **Proxy-*** | No | Protected prefix to keep page scripts from controlling proxy mechanisms. |
 
-Danh sách đầy đủ được định nghĩa bởi các quy tắc Fetch và có thể thay đổi theo tiêu chuẩn/triển khai. Đây là **những ví dụ nổi bật**, không phải bản sao đầy đủ của đặc tả.
+The full list is defined by Fetch rules and may evolve across standards and implementations. These are **prominent examples**, not an exhaustive copy of the specification.
 
-Một số header có xử lý riêng giữa các trình duyệt, ví dụ **User-Agent**: thường do browser tạo nhưng không nên dựa vào khẳng định đơn giản rằng nó luôn bị cấm theo cùng một cách ở mọi phiên bản Fetch. Browser có thể bỏ qua giá trị được script gán; trong mọi trường hợp **User-Agent không phải bằng chứng người gọi đáng tin**.
+Some headers have nuanced browser handling—for example, **User-Agent**: normally generated by the browser, though one should not rely on a simplistic claim that it is forbidden identically in every Fetch version. Browsers may ignore script-assigned values; in all cases **User-Agent is never proof of a trusted caller**.
 
-### 2.1. Không thể tự gán Cookie header trong fetch
+### 2.1. Cannot Manually Assign the Cookie Header in fetch
 
-Ví dụ mã không nên sử dụng:
+Example code not to use:
 
 ~~~javascript
 await fetch("/api/me", {
@@ -116,25 +116,25 @@ await fetch("/api/me", {
 });
 ~~~
 
-Browser có thể bỏ qua hoặc từ chối nỗ lực đặt forbidden header, tùy API và hoàn cảnh. Đừng kỳ vọng request trên sẽ mang cookie do JavaScript tự chọn.
+The browser may ignore or reject attempts to set a forbidden header, depending on API and context. Do not expect the request above to carry a cookie chosen by JavaScript.
 
-Để request dùng cookie browser đã lưu, hãy dựa vào **credentials mode**:
+To have requests use cookies stored by the browser, rely on **credentials mode**:
 
 ~~~javascript
-// Request cùng origin: credentials mặc định "same-origin".
+// Same-origin request: default credentials "same-origin".
 await fetch("/api/me");
 
-// API khác origin: cho phép browser cân nhắc credentials.
+// Cross-origin API: allow browser to consider credentials.
 await fetch("https://api.example.com/api/me", {
   credentials: "include"
 });
 ~~~
 
-Việc dùng include **không ép browser gửi mọi cookie**. Cookie vẫn phải thỏa điều kiện Domain, Path, Secure, SameSite, thời hạn và chính sách cookie bên thứ ba.
+Using include **does not force the browser to send every cookie**. Cookies must still meet Domain, Path, Secure, SameSite, expiration, and third-party cookie policies.
 
-### 2.2. Không thể tự khai báo Origin hoặc Sec-Fetch-Site
+### 2.2. Cannot Manually Declare Origin or Sec-Fetch-Site
 
-Ví dụ có ý định đánh lừa chính sách nguồn:
+Example attempting to spoof origin policy:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -145,32 +145,32 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Mã trang thông thường **không thể dùng những thuộc tính này để giả mạo ngữ cảnh origin**. Trình duyệt tự tính header thích hợp theo ngữ cảnh và có thể bỏ qua các giá trị giả lập trong headers.
+Normal page code **cannot use these properties to forge an origin context**. The browser computes the proper headers from context and can ignore spoofed values in headers.
 
-Tuy nhiên, server nhận request trực tiếp từ curl, script backend hoặc một proxy không tin cậy **không có bảo đảm tương tự**. Nếu server chỉ kiểm tra Sec-Fetch-Site: same-origin để cho phép truy cập dữ liệu mật, một HTTP client tùy ý vẫn có thể gửi chuỗi đó. Header bảo vệ theo ngữ cảnh browser **không thay thế authentication**.
+However, a server receiving requests directly from curl, backend scripts, or an untrusted proxy **has no equivalent guarantee**. If the server merely checks Sec-Fetch-Site: same-origin to grant access to confidential data, any arbitrary HTTP client can send that string. Browser-context defense headers **do not replace authentication**.
 
-### 2.3. Content-Length, Host và giao thức
+### 2.3. Content-Length, Host, and Protocol
 
-Browser kiểm soát việc biểu diễn request body và định tuyến tới URL:
+The browser controls request body framing and routing to the URL:
 
 ~~~text
-URL trong fetch:
+URL in fetch:
   https://api.example.com/orders
 
 HTTP/1.1:
   Host: api.example.com
 
-HTTP/2 hoặc HTTP/3:
+HTTP/2 or HTTP/3:
   :authority: api.example.com
 ~~~
 
-Bên gửi không được tùy tiện sửa Host hoặc Content-Length từ script để làm request đi tới địa chỉ khác URL hoặc khiến browser gửi kích thước body sai.
+The sender cannot arbitrarily alter Host or Content-Length from script to steer requests to a different address than the URL or make the browser emit a wrong body length.
 
-**Không tin Host tuyệt đối ở server**: một HTTP client trực tiếp vẫn có thể tạo Host tùy ý. Cần cấu hình trusted hosts, proxy, redirect target và URL tuyệt đối đúng, nhất là với ứng dụng tạo liên kết email, callback hoặc URL bảo mật.
+**Do not blindly trust Host on the server**: a direct HTTP client can supply an arbitrary Host. Configure trusted hosts, proxies, redirect targets, and absolute URLs properly—especially for apps generating email links, callbacks, or security URLs.
 
-## 3. Header JavaScript được quyền thêm không có nghĩa server được tin
+## 3. Headers JavaScript Is Allowed to Add Are Not Automatically Trusted by the Server
 
-JavaScript có thể tạo nhiều header ứng dụng:
+JavaScript can set many application headers:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/orders", {
@@ -186,25 +186,25 @@ const response = await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-Trong ví dụ này **csrfToken phải được ứng dụng cấp hợp lệ**; nó không phải biến browser tự sinh. Tất cả các giá trị request header do mã client cung cấp đều cần được server xử lý như dữ liệu đầu vào.
+In this example **csrfToken must be validly issued by the application**; it is not a browser-generated variable. All request header values provided by client code must be treated by the server as untrusted input.
 
-### 3.1. Phân biệt ba nhóm header JavaScript có thể gửi
+### 3.1. Distinguishing Three Groups of Headers JavaScript Can Send
 
-| Header | Mục đích hợp lệ | Rủi ro nếu server tin mù quáng |
+| Header | Valid purpose | Risk if server trusts blindly |
 | --- | --- | --- |
-| **Accept** | Đề nghị định dạng response. | Client có thể yêu cầu định dạng không mong muốn; server phải kiểm soát nội dung được hỗ trợ. |
-| **Content-Type** | Khai báo kiểu body request. | Client có thể khai sai; server cần parser và media type validation. |
-| **Authorization** | Gửi credential do ứng dụng chủ động gắn. | Chuỗi Bearer không tự đúng; phải kiểm tra token, hiệu lực, đối tượng và quyền. |
-| **X-CSRF-TOKEN** | Cung cấp token chống CSRF được server cấp. | Không chỉ kiểm tra header tồn tại; phải kiểm tra **giá trị token**. |
-| **X-Client-Request-Id** | Liên kết log và trace. | ID có thể chứa giá trị giả hoặc payload log injection nếu không giới hạn/ký tự hóa. |
-| **X-Tenant-Id** | Gợi ý tenant được client chọn, nếu hợp đồng cho phép. | Không dùng riêng header này để xác định quyền truy cập tenant. |
-| **X-Requested-With** | Gợi ý request từ một thư viện AJAX. | Client có thể tự đặt; không phải chứng chỉ hợp lệ của browser hoặc user. |
+| **Accept** | Requests response format. | Client may request unwanted formats; server must restrict supported media types. |
+| **Content-Type** | Declares request body type. | Client may misdeclare it; server needs strict parser and media type validation. |
+| **Authorization** | Sends application-attached credentials. | A Bearer string is not valid by itself; must verify token, validity, subject, and permissions. |
+| **X-CSRF-TOKEN** | Supplies server-issued anti-CSRF token. | Never check only header existence; must verify the **token value**. |
+| **X-Client-Request-Id** | Correlates logs and traces. | ID can hold spoofed values or log-injection payloads if unbounded/unescaped. |
+| **X-Tenant-Id** | Hints client-selected tenant, if contract allows. | Never use this header alone to decide tenant access permissions. |
+| **X-Requested-With** | Hints request came from an AJAX library. | Client can set it itself; not a valid credential of browser or user. |
 
-**Authorization là request header mà JavaScript có thể chủ động thêm**, khác với Cookie và Origin. Với API khác origin, Authorization thường khiến request **cần CORS preflight**, nhưng preflight không xác minh token.
+**Authorization is a request header JavaScript can actively add**, unlike Cookie and Origin. For cross-origin APIs, Authorization usually causes the request to **require a CORS preflight**, yet preflight does not verify the token.
 
-### 3.2. Quyền truy cập không được quyết định bằng custom header đơn độc
+### 3.2. Access Permissions Must Never Be Decided by a Custom Header Alone
 
-Giả sử API hỗ trợ:
+Suppose an API supports:
 
 ~~~http
 GET /api/tenant/orders HTTP/1.1
@@ -212,21 +212,21 @@ Host: api.example.com
 X-Tenant-Id: tenant-b
 ~~~
 
-Giá trị X-Tenant-Id là **dữ liệu client cung cấp**. Server có thể dùng nó để xác định tenant mà người dùng muốn làm việc, nhưng phải kiểm tra **người dùng đã xác thực có thuộc hoặc được phép truy cập tenant-b hay không**.
+The X-Tenant-Id value is **client-supplied data**. The server may use it to identify which tenant the user wishes to work with, yet must verify **whether the authenticated user belongs to or is permitted to access tenant-b**.
 
-Không nên viết logic tương đương:
+Do not write logic equivalent to:
 
 ~~~java
-// Sai về bảo mật: giá trị header tự cấp quyền tenant.
+// Security flaw: header value grants tenant access on its own.
 String tenant = request.getHeader("X-Tenant-Id");
 return orderRepository.findAllByTenantId(tenant);
 ~~~
 
-Thay vào đó, cần liên kết tenant được yêu cầu với danh tính đã xác thực, quyền hiện tại và phạm vi dữ liệu được phép. Đây là nguyên tắc phân quyền, không phải vấn đề CORS.
+Instead, bind the requested tenant to the authenticated identity, current permissions, and permitted data scope. This is an authorization rule, not a CORS concern.
 
-### 3.3. X-CSRF-TOKEN khác sự hiện diện của custom header
+### 3.3. X-CSRF-TOKEN Differs from Mere Presence of a Custom Header
 
-Một mô hình chống CSRF phổ biến là server cấp token và frontend gửi lại trong header:
+A common anti-CSRF pattern is for the server to issue a token and the frontend to send it back in a header:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -234,13 +234,13 @@ Content-Type: application/json
 X-CSRF-TOKEN: token-issued-by-server
 ~~~
 
-Spring Security cần **so khớp token** theo CSRF repository và request handler được cấu hình. Nếu server chỉ kiểm tra “có X-CSRF-TOKEN” mà không xác minh token, phòng vệ có thể không có ý nghĩa.
+Spring Security must **match the token** against the configured CSRF repository and request handler. If the server only checks "X-CSRF-TOKEN is present" without verifying the token, the defense may be meaningless.
 
-Thực tế, việc thêm custom header X-CSRF-TOKEN vào fetch cross-origin thường làm phát sinh preflight. Nhưng **preflight không phải bằng chứng CSRF token hợp lệ**.
+In practice, adding a custom X-CSRF-TOKEN header to a cross-origin fetch typically triggers a preflight. However, **preflight is not proof of a valid CSRF token**.
 
-### 3.4. Header custom ảnh hưởng CORS preflight
+### 3.4. Custom Headers Affect CORS Preflight
 
-Ví dụ:
+Example:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -250,7 +250,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token,x-client-request-id
 ~~~
 
-Các giá trị trong Access-Control-Request-Headers là **tên header request**, không phải giá trị của X-CSRF-TOKEN hoặc X-Client-Request-Id. Server có thể công bố những header cho phép:
+The values in Access-Control-Request-Headers are **request header names**, not the values of X-CSRF-TOKEN or X-Client-Request-Id. The server can advertise allowed headers:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -261,70 +261,70 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-**Cho phép header qua CORS không có nghĩa giá trị header được server tin.** Tầng CORS, authentication, authorization và CSRF giải quyết những câu hỏi riêng.
+**Allowing a header via CORS does not mean the server trusts the header's value.** The CORS, authentication, authorization, and CSRF layers answer separate questions.
 
-## 4. Origin, Referer và Fetch Metadata: tín hiệu ngữ cảnh browser
+## 4. Origin, Referer, and Fetch Metadata: Browser Context Signals
 
-Server có thể sử dụng một số header browser quản lý để hỗ trợ xác định nguồn/ngữ cảnh request. Trong mô hình tấn công từ một website bên ngoài chạy trong browser, các header này có giá trị bảo vệ nhất định vì **JavaScript của trang ngoài không tùy ý gán chúng**.
+Servers can use certain browser-managed headers to help identify request source/context. In an attack model from an external website running in a browser, these headers carry defensive value because **external page JavaScript cannot arbitrarily assign them**.
 
-Tuy nhiên, cần hai giới hạn:
+However, keep two limitations in mind:
 
-1. Header có thể **vắng mặt**, có giá trị **null**, bị ảnh hưởng bởi privacy policy, loại request, redirect hoặc browser.
-2. Bất kỳ client ngoài browser nào cũng có thể tạo HTTP request và **tự đặt các chuỗi header tương tự**. Chúng không phải chứng chỉ danh tính.
+1. Headers may be **absent**, have value **null**, or be affected by privacy policies, request types, redirects, or browsers.
+2. Any non-browser client can craft HTTP requests and **set identical header strings itself**. They are not identity credentials.
 
-### 4.1. Origin: so sánh chính xác scheme, host và port
+### 4.1. Origin: Exact Comparison of Scheme, Host, and Port
 
-Header Origin ở request CORS và một số request khác có thể là:
+The Origin header in CORS and certain other requests may be:
 
 ~~~http
 Origin: https://app.example.com
 ~~~
 
-Origin chứa **scheme, host, port** theo quy tắc origin; không chứa path, query, fragment.
+Origin contains **scheme, host, port** per origin rules; it does not contain path, query, or fragment.
 
-Không dùng logic chứa chuỗi:
+Do not use substring logic:
 
 ~~~text
-Nếu Origin chứa "example.com" → cho phép
+If Origin contains "example.com" → allow
 ~~~
 
-Vì **https://example.com.attacker.test** cũng chứa chuỗi example.com. Thay vào đó, khi xác định một origin đáng tin, hãy so sánh **đúng giá trị origin** với allowlist như:
+Because **https://example.com.attacker.test** also contains the string example.com. Instead, when checking trusted origins, compare the **exact origin value** against an allowlist such as:
 
 ~~~text
 https://app.example.com
 https://admin.example.com
 ~~~
 
-Nếu cần nhiều môi trường, liệt kê chính xác origin theo cấu hình. Tránh phản chiếu mọi Origin một cách không kiểm soát rồi trả **Access-Control-Allow-Credentials: true**.
+If multiple environments are needed, list exact origins via configuration. Avoid reflecting any Origin indiscriminately and returning **Access-Control-Allow-Credentials: true**.
 
-Một số request có thể có **Origin: null** do opaque origin, ví dụ các tài liệu sandbox hoặc ngữ cảnh riêng; đừng coi null là “origin nội bộ” hoặc một domain đáng tin. Một số request hợp lệ cũng không có Origin; chính sách phải có cách xử lý phù hợp với từng endpoint/method.
+Some requests may have **Origin: null** due to opaque origins, such as sandboxed documents or special contexts; never treat null as an "internal origin" or a trusted domain. Some legitimate requests also lack Origin; policies must handle each endpoint/method appropriately.
 
-### 4.2. Referer: có thể chứa URL nguồn nhưng không bảo đảm luôn có
+### 4.2. Referer: May Contain Source URL, Yet Not Guaranteed Present
 
-Header **Referer** (đúng tên HTTP lịch sử là Referer) có thể cho biết URL nguồn:
+The **Referer** header (historically spelled Referer in HTTP) can indicate the source URL:
 
 ~~~http
 Referer: https://app.example.com/dashboard
 ~~~
 
-Khác Origin, Referer có thể chứa path theo referrer policy của browser và ngữ cảnh. Trình duyệt có thể giảm chi tiết chỉ còn origin hoặc không gửi Referer, ví dụ do chính sách quyền riêng tư, liên kết có noreferrer, chuyển từ kết nối an toàn sang không an toàn, hoặc trường hợp khác.
+Unlike Origin, Referer can include a path depending on browser referrer policy and context. Browsers may strip it down to origin or omit Referer altogether, e.g., due to privacy policies, noreferrer links, downgrades from secure to insecure connections, or other cases.
 
-Trong JavaScript, không thể tùy ý tạo request header Referer qua đối tượng headers. Fetch cung cấp những tùy chọn **referrer** và **referrerPolicy** trong phạm vi các ràng buộc, nhưng không có nghĩa trang được tự ý mạo danh một URL cross-origin bất kỳ.
+In JavaScript, you cannot arbitrarily set the Referer request header via the headers object. Fetch provides **referrer** and **referrerPolicy** options within constraints, yet that does not mean a page can spoof an arbitrary cross-origin URL.
 
-Nếu sử dụng Referer làm tín hiệu bổ trợ chống CSRF, phải xử lý **thiếu header**, chuẩn hóa giá trị và không dựa trên so khớp substring.
+If using Referer as a supplementary anti-CSRF signal, handle **missing headers**, normalize values, and never rely on substring matching.
 
 ### 4.3. Sec-Fetch-Site
 
-Trình duyệt hiện đại thường gửi **Sec-Fetch-Site** với những giá trị:
+Modern browsers typically send **Sec-Fetch-Site** with values:
 
-| Giá trị | Ý nghĩa thường gặp |
+| Value | Typical meaning |
 | --- | --- |
-| **same-origin** | Request khởi tạo từ ngữ cảnh cùng origin với đích. |
-| **same-site** | Khác origin nhưng cùng site (theo cách browser xác định). |
-| **cross-site** | Nguồn và đích khác site. |
-| **none** | Không có site khởi tạo thông thường, như một số điều hướng do người dùng khởi phát trực tiếp. |
+| **same-origin** | Request initiated from a context with the same origin as the target. |
+| **same-site** | Different origin, yet same site as the target (as determined by browser). |
+| **cross-site** | Source and target belong to different sites. |
+| **none** | No regular initiating site, such as certain user-initiated direct navigations. |
 
-Ví dụ frontend **https://app.example.com** gọi API **https://api.example.com**:
+Example frontend **https://app.example.com** calling API **https://api.example.com**:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -335,17 +335,17 @@ Sec-Fetch-Mode: cors
 Sec-Fetch-Dest: empty
 ~~~
 
-Đây là yêu cầu **same-site nhưng cross-origin**, do app và api khác host. **Sec-Fetch-Site: same-site không chứng minh request đáng tin**, vì subdomain cùng site có thể bị chiếm quyền hoặc vận hành bởi bên không đáng tin.
+This is a **same-site yet cross-origin** request, because app and api have different hosts. **Sec-Fetch-Site: same-site does not prove a request is trustworthy**, since a same-site subdomain may be compromised or operated by an untrusted party.
 
-### 4.4. Sec-Fetch-Mode, Dest và User
+### 4.4. Sec-Fetch-Mode, Dest, and User
 
-| Header | Ví dụ | Công dụng hỗ trợ |
+| Header | Examples | Supporting purpose |
 | --- | --- | --- |
-| **Sec-Fetch-Mode** | cors, no-cors, navigate, same-origin | Cho biết cách browser thực hiện request. |
-| **Sec-Fetch-Dest** | empty, document, image, script, iframe | Nêu loại tài nguyên mà request nhắm tới. |
-| **Sec-Fetch-User** | ?1 | Xuất hiện trong một số điều hướng có kích hoạt bởi người dùng, không phải mọi request. |
+| **Sec-Fetch-Mode** | cors, no-cors, navigate, same-origin | Indicates how the browser initiated the request. |
+| **Sec-Fetch-Dest** | empty, document, image, script, iframe | States the resource type targeted by the request. |
+| **Sec-Fetch-User** | ?1 | Appears in some user-activated navigations, not every request. |
 
-Một request điều hướng tài liệu có thể khác một request fetch API:
+A document navigation request differs from an API fetch request:
 
 ~~~http
 GET /account HTTP/1.1
@@ -356,29 +356,29 @@ Sec-Fetch-Site: none
 Sec-Fetch-User: ?1
 ~~~
 
-Đây là **ví dụ có thể xảy ra**, không bảo đảm mọi browser luôn gửi toàn bộ header đúng như vậy. Sec-Fetch-User không phải chứng cứ cho biết người dùng đồng ý với một giao dịch; nó chỉ giúp mô tả một loại ngữ cảnh khởi tạo request.
+This is a **plausible example**, not a guarantee that every browser sends all headers identically. Sec-Fetch-User is not proof that a user consented to a transaction; it merely helps describe one kind of request initiation context.
 
-### 4.5. Dùng Fetch Metadata như một lớp bổ sung
+### 4.5. Using Fetch Metadata as a Supplementary Layer
 
-Một ứng dụng có thể áp dụng **Fetch Metadata resource isolation policy** để từ chối một số request **cross-site** không được hỗ trợ, ví dụ request ghi dữ liệu từ website ngoài hệ thống. Nhưng cần lưu ý:
+An application can apply a **Fetch Metadata resource isolation policy** to reject certain unsupported **cross-site** requests, such as write requests from external websites. However, keep in mind:
 
-- Không từ chối mù quáng tất cả cross-site: điều hướng từ email, thanh toán, đăng nhập liên kết hoặc tài nguyên công khai có thể hợp lệ.
-- Không cho mọi same-site đi qua như request đáng tin tuyệt đối: subdomain cùng site có thể không đáng tin.
-- Header có thể thiếu với một số client/browser, và có thể bị giả bởi client ngoài browser.
-- **Authentication, authorization và CSRF token** vẫn là lớp bắt buộc theo mô hình session/credential.
+- Do not blindly reject all cross-site requests: navigations from emails, payments, federated login, or public resources may be valid.
+- Do not let all same-site requests pass as unconditionally trusted: a same-site subdomain may be untrusted.
+- Headers may be absent on some clients/browsers, and can be forged by non-browser clients.
+- **Authentication, authorization, and CSRF tokens** remain mandatory under the session/credential model.
 
-Một chính sách an toàn nên xác định rõ những endpoint cần bảo vệ, những ngoại lệ hợp lệ và cách xử lý fallback khi các header Fetch Metadata vắng mặt.
+A sound policy clearly defines which endpoints need protection, legitimate exceptions, and fallback handling when Fetch Metadata headers are absent.
 
-## 5. Cookie, Set-Cookie và những gì JavaScript nhìn thấy
+## 5. Cookie, Set-Cookie, and What JavaScript Can See
 
-Cookie là ví dụ quan trọng nhất về **thông tin do trình duyệt quản lý**. API có thể gửi:
+Cookies are the most important example of **browser-managed information**. An API may send:
 
 ~~~http
 HTTP/1.1 200 OK
 Set-Cookie: __Host-session=opaque-session-id; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Browser quyết định lưu cookie theo chính sách, và tự chọn những cookie đủ điều kiện cho các request tiếp theo:
+The browser decides whether to store the cookie per policy and automatically selects eligible cookies for subsequent requests:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -386,19 +386,19 @@ Host: api.example.com
 Cookie: __Host-session=opaque-session-id
 ~~~
 
-Không cần JavaScript đọc hoặc chèn session ID để browser gửi cookie. Trên thực tế, dùng **HttpOnly** chính là cách ngăn script thông thường đọc trực tiếp mã phiên qua document.cookie.
+JavaScript does not need to read or insert the session ID for the browser to send cookies. In fact, using **HttpOnly** is specifically how normal scripts are blocked from reading the session ID directly via document.cookie.
 
-### 5.1. Cookie và Set-Cookie có hai hướng truyền khác nhau
+### 5.1. Cookie and Set-Cookie Have Two Different Directions
 
-| Header / API | Hướng sử dụng | JavaScript nhìn thấy hoặc thao tác được gì? |
+| Header / API | Direction of use | What can JavaScript see or manipulate? |
 | --- | --- | --- |
-| **Set-Cookie** response header | Server yêu cầu browser lưu/cập nhật cookie | Bị lọc khỏi những response header mà JavaScript đọc qua fetch Response.headers; browser vẫn có thể xử lý theo policy. |
-| **Cookie** request header | Browser gửi tên=giá trị cookie phù hợp cho server | JavaScript không được tự gán Cookie header qua Fetch API. |
-| **document.cookie** | API JavaScript quản lý một phần cookie của origin/tài liệu | Có thể đọc/ghi cookie không HttpOnly trong phạm vi chính sách; không xem được cookie HttpOnly. |
-| **HttpOnly** | Thuộc tính Set-Cookie của server | JavaScript không thể bỏ qua HttpOnly để đọc cookie phiên. |
-| **credentials: include** | Tùy chọn Fetch API | Cho phép browser xét gửi credentials cross-origin, không vượt qua chính sách cookie. |
+| **Set-Cookie** response header | Server instructs browser to store/update cookie | Filtered out of response headers JavaScript reads via fetch Response.headers; browser can still process it per policy. |
+| **Cookie** request header | Browser sends matching cookie name=value pairs to server | JavaScript cannot assign the Cookie header via the Fetch API. |
+| **document.cookie** | JavaScript API managing a subset of origin/document cookies | Can read/write non-HttpOnly cookies within policy scope; cannot see HttpOnly cookies. |
+| **HttpOnly** | Server Set-Cookie attribute | JavaScript cannot bypass HttpOnly to read session cookies. |
+| **credentials: include** | Fetch API option | Lets browser consider sending cross-origin credentials; does not bypass cookie policies. |
 
-Ví dụ:
+Example:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/login", {
@@ -408,43 +408,43 @@ const response = await fetch("https://api.example.com/api/login", {
   body: JSON.stringify({ username: "demo", password: "example-only" })
 });
 
-// Không dùng response.headers.get("set-cookie") để lấy mã phiên.
-console.log(response.headers.get("set-cookie")); // Thường là null
+// Do not use response.headers.get("set-cookie") to extract the session ID.
+console.log(response.headers.get("set-cookie")); // Usually null
 ~~~
 
-Đoạn code chỉ minh họa API đọc header, **không phải luồng đăng nhập hoàn chỉnh**: trong hệ thống session, POST đăng nhập có thể cần CSRF token theo cấu hình, và response cross-origin cần CORS thích hợp để JavaScript đọc. Mã phiên nên được bảo vệ bằng cookie HttpOnly thay vì trả trực tiếp cho mã frontend không cần thiết.
+This snippet illustrates the header-reading API, **not a complete login flow**: in session-based systems, a login POST may require a CSRF token depending on configuration, and cross-origin responses need appropriate CORS for JavaScript to read them. Session IDs should be protected with HttpOnly cookies rather than returned unnecessarily to frontend scripts.
 
-### 5.2. Cookie đủ điều kiện gửi phụ thuộc nhiều yếu tố
+### 5.2. Cookie Eligibility Depends on Multiple Factors
 
-Các thuộc tính và điều kiện quan trọng:
+Key attributes and conditions:
 
-- **Domain hoặc host-only:** xác định host nào có thể nhận cookie.
-- **Path:** xác định phạm vi đường dẫn.
-- **Secure:** yêu cầu kênh được browser xem là an toàn theo quy tắc cookie, thông thường HTTPS.
-- **SameSite:** giới hạn gửi cookie trong các ngữ cảnh cross-site; Strict, Lax và None có ý nghĩa khác nhau.
-- **Max-Age/Expires:** quyết định thời hạn của cookie.
-- **Cookie partitioning và chính sách third-party:** có thể tiếp tục hạn chế cookie khi nhúng tài nguyên.
-- **Fetch/XHR credentials mode:** quyết định request do API JavaScript tạo có được sử dụng credentials cross-origin hay không.
+- **Domain or host-only:** determines which hosts may receive the cookie.
+- **Path:** determines path scope.
+- **Secure:** requires a channel the browser considers secure under cookie rules, typically HTTPS.
+- **SameSite:** restricts sending cookies in cross-site contexts; Strict, Lax, and None carry different semantics.
+- **Max-Age/Expires:** determines cookie lifetime.
+- **Cookie partitioning and third-party policy:** can further restrict cookies in embedded resources.
+- **Fetch/XHR credentials mode:** determines whether requests from JavaScript APIs may use cross-origin credentials.
 
-**HttpOnly không chặn browser gửi cookie.** Cookie có HttpOnly vẫn tham gia yêu cầu hợp lệ và vẫn có thể bị lợi dụng trong CSRF nếu server không có phòng vệ phù hợp.
+**HttpOnly does not prevent the browser from sending cookies.** HttpOnly cookies still participate in matching requests and can still be abused in CSRF if the server lacks proper defenses.
 
-Một cookie dành cho **api.example.com** có thể được gửi đến API khi frontend ở **app.example.com** tạo request có credentials: include, bởi cookie được chọn theo **host đích** và ngữ cảnh. Điều đó không trao cho JavaScript ở app.example.com quyền đọc cookie HttpOnly của api.example.com.
+A cookie belonging to **api.example.com** can be sent to the API when a frontend at **app.example.com** makes a request with credentials: include, because cookies are selected by **target host** and context. That does not grant JavaScript at app.example.com permission to read api.example.com's HttpOnly cookie.
 
-### 5.3. JavaScript có thể ghi một số cookie nhưng không thay browser quản lý
+### 5.3. JavaScript Can Write Some Cookies, Yet Does Not Replace Browser Management
 
-Tại origin phù hợp, JavaScript có thể tạo một cookie không HttpOnly:
+On a matching origin, JavaScript can create a non-HttpOnly cookie:
 
 ~~~javascript
 document.cookie = "theme=dark; Path=/; Secure; SameSite=Lax";
 ~~~
 
-Browser vẫn kiểm tra phạm vi cookie, Secure, SameSite và các ràng buộc khác. JavaScript không thể tự tạo cookie **HttpOnly** bằng document.cookie. Browser không cho script của một origin tùy ý đặt cookie cho mọi domain khác.
+The browser still checks cookie scope, Secure, SameSite, and other constraints. JavaScript cannot create **HttpOnly** cookies via document.cookie. Browsers do not allow scripts from one origin to arbitrarily set cookies for unrelated domains.
 
-Đừng dùng một cookie JavaScript tự đặt để làm bằng chứng danh tính. Giá trị cookie phía client là đầu vào cần xác minh, không phải quyền do browser cấp.
+Never use a JavaScript-set cookie as proof of identity. Client-side cookie values are input that must be verified, not browser-granted authority.
 
-### 5.4. CORS có credentials không chấp nhận Allow-Origin wildcard
+### 5.4. Credentialed CORS Rejects Wildcard Allow-Origin
 
-Với fetch cross-origin có cookie:
+For cross-origin fetch with cookies:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -452,7 +452,7 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-API thường cần trả:
+The API typically must return:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -460,18 +460,18 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Không dùng:
+Do not use:
 
 ~~~http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ~~~
 
-trong phản hồi CORS muốn được đọc với credentials. Browser không chấp nhận wildcard Allow-Origin cho ngữ cảnh đó. Mặt khác, **CORS không ép cookie phải được gửi**; nó điều chỉnh quyền đọc response và cơ chế preflight, còn cookie policy quyết định credential.
+in a CORS response intended to be read with credentials. Browsers reject wildcard Allow-Origin in that context. Conversely, **CORS does not force cookies to be sent**; it governs response read permission and preflight, while cookie policies govern credentials.
 
-### 5.5. Response header được phơi bày cũng có giới hạn
+### 5.5. Exposed Response Headers Also Have Limits
 
-Với API cross-origin, JavaScript không nhất thiết đọc được mọi response header ngay cả khi response được CORS cho phép. Server có thể dùng **Access-Control-Expose-Headers** cho các response header ứng dụng cần công bố, ví dụ X-Request-Id:
+With cross-origin APIs, JavaScript cannot necessarily read every response header even when the response is allowed by CORS. The server can use **Access-Control-Expose-Headers** for application response headers it wants to expose, e.g. X-Request-Id:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -480,18 +480,18 @@ Access-Control-Expose-Headers: X-Request-Id
 X-Request-Id: backend-trace-42
 ~~~
 
-Frontend có thể đọc X-Request-Id khi CORS và expose policy phù hợp:
+Frontend can read X-Request-Id when CORS and expose policies align:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me");
 console.log(response.headers.get("x-request-id"));
 ~~~
 
-**Set-Cookie là response header bị cấm phơi bày cho frontend (forbidden response-header name)**; không dùng Access-Control-Expose-Headers để kỳ vọng script đọc giá trị Set-Cookie. Không nhầm **request header bị cấm JavaScript đặt** với **response header bị cấm JavaScript đọc**.
+**Set-Cookie is a forbidden response-header name for frontend exposure**; never use Access-Control-Expose-Headers expecting scripts to read Set-Cookie values. Do not confuse **request headers forbidden for JavaScript to set** with **response headers forbidden for JavaScript to read**.
 
-## 6. Preflight: những header JavaScript cung cấp được hỏi trước khi gửi
+## 6. Preflight: JavaScript-Supplied Headers Are Queried Before Sending
 
-Một request khác origin có thể cần **OPTIONS preflight** nếu có method hoặc header không thuộc CORS safelist. Ví dụ:
+A cross-origin request may need an **OPTIONS preflight** if it has a method or header outside the CORS safelist. Example:
 
 ~~~javascript
 await fetch("https://api.example.com/api/orders", {
@@ -506,9 +506,9 @@ await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-Ở đây csrfToken phải do ứng dụng cấp hợp lệ. **Content-Type application/json** và các custom headers khiến request CORS thông thường cần preflight.
+Here csrfToken must be validly issued by the application. **Content-Type application/json** and custom headers cause a normal CORS request to require a preflight.
 
-Browser tạo:
+The browser constructs:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -518,9 +518,9 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token,x-client-request-id
 ~~~
 
-Lưu ý: browser gửi **tên** các header dự kiến, **không gửi giá trị CSRF token**, không gửi JSON body của POST, và thông thường **không mang cookie phiên** ở preflight.
+Note: the browser sends the **names** of intended headers, **not the CSRF token value**, not the POST JSON body, and normally **no session cookies** on preflight.
 
-API có thể trả:
+The API may return:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -532,19 +532,19 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ~~~
 
-Sau preflight hợp lệ, browser mới gửi POST thực. **POST vẫn phải được Spring Security kiểm tra CSRF token, authentication và authorization**. Response POST thực còn cần CORS header hợp lệ để JavaScript đọc kết quả.
+Only after a valid preflight does the browser send the actual POST. **The POST must still be checked by Spring Security for CSRF token, authentication, and authorization**. The actual POST response also needs valid CORS headers for JavaScript to read the result.
 
-### 6.1. Những request headers thuộc safelist
+### 6.1. Safelisted Request Headers
 
-Các CORS-safelisted request headers phổ biến là **Accept**, **Accept-Language**, **Content-Language**, **Content-Type** với MIME type essence giới hạn và **Range** với cú pháp phù hợp. Tên được safelist chưa đủ: **giá trị và một số điều kiện bổ sung** cũng phải phù hợp.
+Common CORS-safelisted request headers are **Accept**, **Accept-Language**, **Content-Language**, **Content-Type** with restricted MIME type essences, and **Range** with valid syntax. A safelisted name alone is not enough: **values and additional conditions** must also comply.
 
-CORS-safelisted methods thường gồm **GET, HEAD và POST**. POST với Content-Type request là **application/json** thường preflight, trong khi POST truyền form dạng **application/x-www-form-urlencoded**, **multipart/form-data** hoặc **text/plain** có thể không preflight nếu không có yếu tố khác.
+CORS-safelisted methods generally include **GET, HEAD, and POST**. POST with request Content-Type **application/json** typically preflights, whereas POST carrying forms as **application/x-www-form-urlencoded**, **multipart/form-data**, or **text/plain** may skip preflight if no other factor triggers it.
 
-**Không cần preflight không có nghĩa an toàn trước CSRF.** Một form POST có thể tới server mà website ngoài không cần đọc response. Bảo vệ CSRF không được phụ thuộc vào việc browser có gửi OPTIONS hay không.
+**Not needing a preflight does not mean safe against CSRF.** A form POST can reach the server without the external website needing to read the response. CSRF defense must never depend on whether the browser sends OPTIONS.
 
-### 6.2. Không dùng request header Access-Control-Allow-Origin để “sửa CORS”
+### 6.2. Do Not Put Access-Control-Allow-Origin in Requests to "Fix CORS"
 
-Ví dụ sai về phía frontend:
+Wrong frontend example:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -554,13 +554,13 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-**Access-Control-Allow-Origin có hiệu lực trong response của server**, không phải một phép cấp quyền do client tự khai báo. Request header được JavaScript thêm vào có thể còn kích hoạt preflight không cần thiết; nó không khiến browser bỏ qua CORS.
+**Access-Control-Allow-Origin takes effect in the server's response**, not as a self-declared client permission. Adding that header in JavaScript can even trigger an unnecessary preflight; it will not make the browser bypass CORS.
 
-Cách đúng: server hoặc proxy được phép cấu hình response CORS và giới hạn origin, method, headers theo hợp đồng API.
+The right approach: an authorized server or proxy configures CORS responses and restricts origins, methods, and headers per the API contract.
 
-### 6.3. Authorization và việc gửi token
+### 6.3. Authorization and Token Sending
 
-JavaScript có thể chủ động thêm Bearer:
+JavaScript can actively attach Bearer:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -570,7 +570,7 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Header Authorization **không thuộc CORS safelist**, nên một GET cross-origin có thể vẫn phải preflight:
+The Authorization header **is not on the CORS safelist**, so a cross-origin GET may still require a preflight:
 
 ~~~http
 OPTIONS /api/me HTTP/1.1
@@ -579,18 +579,18 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: authorization
 ~~~
 
-Server cấp quyền gửi header Authorization qua CORS **không xác thực token**. Token phải được xác thực ở request thực, với kiểm tra hiệu lực, chữ ký nếu áp dụng, scope và quyền truy cập.
+The server permitting the Authorization header via CORS **does not validate the token**. The token must be validated on the actual request, checking expiration, signature where applicable, scope, and access permissions.
 
-## 7. Cơ chế tin cậy ở reverse proxy và header chuyển tiếp
+## 7. Reverse Proxy Trust Boundaries and Forwarded Headers
 
-Trong hệ thống production, Spring Boot có thể chạy sau CDN, reverse proxy, load balancer hoặc API gateway:
+In production systems, Spring Boot may run behind a CDN, reverse proxy, load balancer, or API gateway:
 
 ~~~text
-Browser → HTTPS reverse proxy → HTTP nội bộ → Spring Boot
+Browser → HTTPS reverse proxy → Internal HTTP → Spring Boot
            (public host)          (backend)
 ~~~
 
-Các header như:
+Headers such as:
 
 ~~~http
 Forwarded: for=198.51.100.10;proto=https;host=app.example.com
@@ -599,48 +599,48 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: app.example.com
 ~~~
 
-có thể được tầng proxy tin cậy bổ sung để backend biết host, scheme và client IP bên ngoài. Nhưng nếu proxy chỉ **chuyển nguyên** những header X-Forwarded-* do client tự gửi mà không làm sạch, backend có thể nhận giá trị giả.
+can be added by a trusted proxy layer so the backend knows the external host, scheme, and client IP. However, if a proxy simply **passes through** client-sent X-Forwarded-* headers without sanitizing them, the backend can receive spoofed values.
 
-**Không nên tin mặc định Forwarded/X-Forwarded-* chỉ vì tên header có chữ Forwarded.**
+**Never trust Forwarded/X-Forwarded-* by default merely because the header name says Forwarded.**
 
-### 7.1. Ranh giới tin cậy phải được thiết lập tại hạ tầng
+### 7.1. Trust Boundaries Must Be Configured in Infrastructure
 
-Các nguyên tắc:
+Principles:
 
-1. Định nghĩa rõ **proxy nào được tin cậy** và kết nối nào có thể đến trực tiếp backend.
-2. Cấu hình proxy **loại bỏ/ghi đè** những header chuyển tiếp do client ngoài tin cậy cung cấp, rồi thiết lập thông tin chính xác.
-3. Chỉ bật cơ chế xử lý forwarded headers trên Spring Boot khi có **chuỗi proxy và chính sách tin cậy phù hợp**.
-4. Giới hạn các host public hợp lệ để tránh Host header poisoning, redirect sai host hoặc sinh URL callback độc hại.
-5. Kiểm tra phản hồi redirect, cookie Secure và absolute URL khi triển khai HTTPS ở proxy.
+1. Clearly define **which proxies are trusted** and which connections can reach the backend directly.
+2. Configure the proxy to **strip/overwrite** forwarded headers supplied by untrusted external clients, then set accurate information.
+3. Enable forwarded header handling in Spring Boot only when a **proper proxy chain and trust policy** exist.
+4. Restrict valid public hosts to prevent Host header poisoning, open/wrong-host redirects, or malicious callback URL generation.
+5. Verify redirect responses, Secure cookies, and absolute URLs when terminating HTTPS at a proxy.
 
-Một thiết lập Spring Boot liên quan là:
+A related Spring Boot setting is:
 
 ~~~yaml
 server:
   forward-headers-strategy: framework
 ~~~
 
-**Đây không phải một nút “tin mọi proxy an toàn”.** Cấu hình trên cần được dùng cùng cách ly backend và chính sách làm sạch header chuyển tiếp ở hạ tầng. Cách cấu hình cụ thể tùy servlet container, WebFlux, proxy và môi trường.
+**This is not a "trust all proxies safely" toggle.** It must be used alongside backend network isolation and infrastructure header sanitization. Specific configuration details depend on servlet container, WebFlux, proxy, and environment.
 
-### 7.2. IP client không nên lấy từ X-Forwarded-For tùy ý
+### 7.2. Do Not Read Client IP Arbitrarily from X-Forwarded-For
 
-Không dùng logic:
+Do not write logic like:
 
 ~~~java
-// Không an toàn khi header do client bất kỳ cung cấp.
+// Unsafe when the header can be supplied by any client.
 String userIp = request.getHeader("X-Forwarded-For");
 if ("trusted-ip".equals(userIp)) {
-    // Cấp quyền nhạy cảm.
+    // Grant sensitive privileges.
 }
 ~~~
 
-X-Forwarded-For có thể do client ngoài tự gửi hoặc có nhiều địa chỉ qua các proxy. Kiểm tra IP nếu có phải dựa trên chuỗi proxy đáng tin, cách phân tích địa chỉ đúng và chính sách bổ sung; **không thay authentication/authorization bằng một request header tự khai**.
+X-Forwarded-For can be sent by an external client or contain multiple addresses across proxies. Any IP check must rely on a trusted proxy chain, proper address parsing, and supplementary policy; **never replace authentication/authorization with a self-declared request header**.
 
-Tương tự, header X-User-Id hoặc X-Authenticated-User chỉ được coi là bằng chứng danh tính khi nó là một phần của **kiến trúc xác thực gateway được bảo vệ rõ ràng**, có loại bỏ header giả từ client, xác thực kết nối và giới hạn quyền truy cập trực tiếp backend. Nếu không, đó chỉ là dữ liệu client.
+Likewise, headers like X-User-Id or X-Authenticated-User should be treated as identity proof only when part of an **explicitly protected gateway authentication architecture** that strips spoofed client headers, authenticates the proxy-to-backend connection, and blocks direct backend access. Otherwise, they are just client data.
 
-## 8. Spring Security Servlet: CORS, CSRF và header không đáng tin
+## 8. Spring Security Servlet: CORS, CSRF, and Untrusted Headers
 
-Ví dụ API servlet dùng cookie/session và được frontend tại **https://app.example.com** truy cập cross-origin. Cấu hình dưới đây dành cho Spring Security 6.x.
+Example servlet API using cookies/sessions and accessed cross-origin by a frontend at **https://app.example.com**. The configuration below targets Spring Security 6.x.
 
 ~~~java
 import java.util.List;
@@ -664,7 +664,7 @@ class ServletSecurityConfig {
                 .cors(Customizer.withDefaults())
                 .authorizeHttpRequests(auth ->
                         auth.anyRequest().authenticated())
-                // Giữ bảo vệ CSRF mặc định cho ứng dụng session.
+                // Keep default CSRF protection for session-based apps.
                 .build();
     }
 
@@ -686,19 +686,19 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Cấu hình này:
+This configuration:
 
-- Giới hạn CORS cho origin cụ thể; không tự tin mọi subdomain có chuỗi example.com.
-- Cho phép các header ứng dụng phù hợp với API; việc cho phép header không có nghĩa server tin giá trị.
-- Để CORS được xử lý trước khi preflight không có cookie bị cơ chế xác thực chặn.
-- Giữ CSRF protection mặc định cho những method thay đổi trạng thái thuộc phạm vi bảo vệ.
-- Không cấp quyền tài nguyên chỉ dựa vào Origin, User-Agent, X-Client-Request-Id hoặc Sec-Fetch-Site.
+- Restricts CORS to the exact origin; does not blindly trust any subdomain containing example.com.
+- Permits application headers matching the API; allowing a header does not mean the server trusts its value.
+- Lets CORS run before unauthenticated preflights are rejected by authentication checks.
+- Keeps default CSRF protection for state-changing methods within scope.
+- Never grants resource permissions based solely on Origin, User-Agent, X-Client-Request-Id, or Sec-Fetch-Site.
 
-Đây là ví dụ chính sách CORS, không chứa toàn bộ cơ chế đăng nhập, phân quyền từng nghiệp vụ hoặc endpoint cấp CSRF token. Với SPA dùng cookie/session, cần thiết kế luồng cấp và gửi CSRF token thật.
+This is a CORS policy example; it does not include full login mechanisms, per-business authorization, or a CSRF token endpoint. For cookie/session SPAs, design a real flow to issue and send CSRF tokens.
 
-### 8.1. Đọc header trong Servlet chỉ là nhận dữ liệu
+### 8.1. Reading Headers in Servlet Is Just Receiving Data
 
-Một endpoint minh họa quan sát request:
+An illustrative controller observing request headers:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -720,19 +720,19 @@ class RequestContextController {
 }
 ~~~
 
-Chỉ dùng endpoint như trên **trong môi trường chẩn đoán được bảo vệ và cấp quyền thích hợp**, không mở công khai ở production để phơi bày chi tiết request không cần thiết. Kể cả khi getHeader trả giá trị Sec-Fetch-Site: same-origin, nó chỉ là một chuỗi HTTP tại server; không phải principal đã được xác thực.
+Use an endpoint like this **only in protected and properly authorized diagnostic environments**, never exposed publicly in production to leak unnecessary request details. Even if getHeader returns Sec-Fetch-Site: same-origin, it is merely an HTTP string on the server, not an authenticated principal.
 
-Nếu muốn xác định người dùng, lấy **Authentication/Principal đã được Spring Security xác thực**, rồi kiểm tra authorization. Không dùng request.getHeader("X-User-Id") thay cho danh tính thực.
+To identify the user, obtain the **Authentication/Principal verified by Spring Security**, then check authorization. Never use request.getHeader("X-User-Id") in place of real identity.
 
-### 8.2. Không tắt CSRF chỉ vì frontend dùng custom header
+### 8.2. Do Not Disable CSRF Just Because the Frontend Uses a Custom Header
 
-Một SPA có thể gửi X-CSRF-TOKEN khi POST và khiến browser preflight. Nhưng Spring Security cần xác minh token qua CSRF repository/handler thích hợp.
+An SPA may send X-CSRF-TOKEN on POST and cause the browser to preflight. Still, Spring Security must verify the token via an appropriate CSRF repository/handler.
 
-CORS preflight có thể đạt trong khi POST vẫn bị 403 do token sai. Đây là kết quả cần thiết, không phải bằng chứng CORS hỏng. Không sửa bằng cách tắt CSRF trên toàn bộ /api/** khi API vẫn dựa vào cookie/session.
+CORS preflight may pass while POST still gets 403 due to a wrong token. That is the intended result, not proof that CORS is broken. Never fix it by disabling CSRF across all of /api/** when the API still relies on cookies/sessions.
 
-## 9. Spring Security Reactive/WebFlux: cùng ranh giới tin cậy
+## 9. Spring Security Reactive/WebFlux: Same Trust Boundaries
 
-Trong WebFlux, dùng **ServerHttpSecurity** và CORS classes thuộc gói **org.springframework.web.cors.reactive**.
+In WebFlux, use **ServerHttpSecurity** and the CORS classes in the **org.springframework.web.cors.reactive** package.
 
 ~~~java
 import java.util.List;
@@ -756,7 +756,7 @@ class ReactiveSecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeExchange(auth ->
                         auth.anyExchange().authenticated())
-                // Giữ CSRF mặc định cho WebSession/cookie.
+                // Keep default CSRF for WebSession/cookies.
                 .build();
     }
 
@@ -778,7 +778,7 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Phía WebFlux có thể đọc request headers thông qua **ServerWebExchange**:
+On the WebFlux side, request headers can be read via **ServerWebExchange**:
 
 ~~~java
 import org.springframework.web.server.ServerWebExchange;
@@ -791,15 +791,15 @@ String clientId = exchange.getRequest()
         .getHeaders().getFirst("X-Client-Request-Id");
 ~~~
 
-Đoạn thứ hai chỉ minh họa việc đọc bên trong một handler/filter đã có biến **exchange**; không phải hàm hoàn chỉnh. Các giá trị trên **không tự trao quyền**. Trong code reactive, danh tính và quyền phải đến từ cơ chế **ReactiveSecurityContext/Principal** do Spring Security xác thực phù hợp.
+The second snippet only illustrates reading inside a handler/filter where **exchange** is already in scope; it is not a complete method. The values above **do not grant permissions**. In reactive code, identity and permissions must come from **ReactiveSecurityContext/Principal** properly authenticated by Spring Security.
 
-**Không trộn** CorsConfigurationSource của Servlet với WebFlux. Hai đoạn cấu hình tương ứng **hai stack riêng**, chọn đoạn phù hợp với ứng dụng thực tế.
+**Do not mix** Servlet and WebFlux CorsConfigurationSource classes. The two configurations belong to **two separate stacks**; pick the one matching your actual application.
 
-## 10. Kiểm thử: browser tự đặt gì, JavaScript đặt được gì?
+## 10. Testing: What Does the Browser Set vs. What Can JavaScript Set?
 
-### 10.1. Kiểm tra browser bằng DevTools
+### 10.1. Inspecting Browser Behavior with DevTools
 
-Với trang thử nghiệm ở **https://app.example.com** và API tại **https://api.example.com**, mở **DevTools → Network** rồi thực hiện:
+With a test page at **https://app.example.com** and API at **https://api.example.com**, open **DevTools → Network** and run:
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/me", {
@@ -813,16 +813,16 @@ const response = await fetch("https://api.example.com/api/me", {
 console.log(response.status);
 ~~~
 
-Quan sát:
+Observe:
 
-1. Browser có tự thêm **Origin** hay **Sec-Fetch-Site/Mode/Dest** không?
-2. Có OPTIONS preflight vì **X-Client-Request-Id** là custom header không thuộc safelist không?
-3. OPTIONS có **Access-Control-Request-Headers: x-client-request-id** không?
-4. Request GET thực có mang Cookie không? Nếu không, kiểm tra credentials và cookie policy.
-5. Response thực có Allow-Origin/Allow-Credentials phù hợp không?
-6. X-Client-Request-Id có xuất hiện đúng không, nhưng server có **giới hạn độ dài/ký tự** khi ghi log không?
+1. Does the browser automatically add **Origin** and **Sec-Fetch-Site/Mode/Dest**?
+2. Is there an OPTIONS preflight because **X-Client-Request-Id** is a non-safelisted custom header?
+3. Does OPTIONS carry **Access-Control-Request-Headers: x-client-request-id**?
+4. Does the actual GET carry Cookie? If not, inspect credentials and cookie policy.
+5. Does the actual response have matching Allow-Origin/Allow-Credentials?
+6. Does X-Client-Request-Id appear properly, and does the server enforce **length/character limits** when logging it?
 
-Ví dụ **không nên dựa vào**:
+Example **not to rely on**:
 
 ~~~javascript
 await fetch("https://api.example.com/api/me", {
@@ -834,11 +834,11 @@ await fetch("https://api.example.com/api/me", {
 });
 ~~~
 
-Trong trình duyệt, các header đó không thể được script gán tùy ý. Không nên dùng Console ở client làm nguồn duy nhất để xác nhận: **Network request thực tế** mới cho thấy browser đã gửi gì.
+In a browser, those headers cannot be arbitrarily set by script. Never use the client Console as the sole source of truth: **actual Network requests** reveal what the browser really sent.
 
-### 10.2. Thử bằng curl để thấy ranh giới tin cậy server
+### 10.2. Testing with curl to See the Server Trust Boundary
 
-Trong **môi trường kiểm thử do bạn kiểm soát**, client ngoài browser có thể tự đặt:
+In a **test environment you control**, a non-browser client can manually set:
 
 ~~~bash
 curl -i "https://api.example.com/api/diagnostics/request" \
@@ -847,11 +847,11 @@ curl -i "https://api.example.com/api/diagnostics/request" \
   -H "X-Client-Request-Id: fake-client-id"
 ~~~
 
-Điều này chứng minh các chuỗi header **không phải bằng chứng không thể giả mạo từ phía server**. API phải tiếp tục yêu cầu authentication/authorization ngay cả khi Origin hoặc Sec-Fetch-Site trông hợp lệ.
+This proves header strings **are not unforgeable evidence on the server**. APIs must still enforce authentication/authorization even when Origin or Sec-Fetch-Site looks legitimate.
 
-Nếu endpoint được bảo vệ, curl không có credentials có thể nhận 401/403 và bạn không cần tắt bảo mật để quan sát hiện tượng. Có thể dùng một endpoint kiểm thử riêng hoặc log đã được kiểm soát quyền phù hợp. Không thử trên hệ thống của bên thứ ba khi chưa được cho phép.
+If the endpoint is protected, curl without credentials can receive 401/403 without needing to disable security to observe it. Use a dedicated test endpoint or properly access-controlled logs. Never test against third-party systems without authorization.
 
-### 10.3. Kiểm tra OPTIONS preflight
+### 10.3. Checking OPTIONS Preflight
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/orders" \
@@ -860,128 +860,128 @@ curl -i -X OPTIONS "https://api.example.com/api/orders" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Kết quả cần kiểm tra:
+Verify in the output:
 
-- HTTP status của OPTIONS.
-- Access-Control-Allow-Origin có đúng **origin cụ thể** không.
-- Allow-Methods có bao gồm POST không.
-- Allow-Headers có cho phép Content-Type và X-CSRF-TOKEN không.
-- Phản hồi có cho phép credentials nếu API thực sự dùng cookie/session không.
+- HTTP status of OPTIONS.
+- Whether Access-Control-Allow-Origin matches the **exact specific origin**.
+- Whether Allow-Methods includes POST.
+- Whether Allow-Headers permits Content-Type and X-CSRF-TOKEN.
+- Whether the response permits credentials if the API actually uses cookies/sessions.
 
-Dùng thêm một **Origin không được phép** trong môi trường test để kiểm tra API không phản chiếu tùy ý origin. **curl không thực thi SOP hoặc CORS như browser**, nên sau đó phải kiểm tra tiếp bằng DevTools.
+Also test with a **disallowed Origin** in your test environment to verify the API does not reflect arbitrary origins. **curl does not enforce SOP or CORS like a browser**, so follow up with DevTools testing.
 
-### 10.4. Kiểm tra Origin vắng mặt hoặc null
+### 10.4. Testing Absent or Null Origin
 
-Không phải mọi request đều có Origin; một số có thể có **Origin: null**. Hãy thiết kế test cho:
+Not every request has Origin; some may carry **Origin: null**. Design tests for:
 
 ~~~text
-Origin: https://app.example.com  → origin được phép cho tích hợp hợp lệ
-Origin: https://evil.test        → origin không được phép
-Origin: null                     → nguồn opaque/null, không mặc định tin
-Không có Origin                  → dùng chính sách fallback theo endpoint
+Origin: https://app.example.com  → allowed origin for valid integration
+Origin: https://evil.test        → disallowed origin
+Origin: null                     → opaque/null source, do not trust by default
+No Origin                        → apply endpoint-specific fallback policy
 ~~~
 
-Nếu server triển khai kiểm tra Origin để phòng vệ CSRF, phải xác định rõ khi nào thiếu header được chấp nhận và cần kiểm tra bổ sung nào. Không suy ra request không có Origin là “chắc chắn từ browser an toàn”, cũng không mặc định mọi client hợp lệ đều có Origin.
+If the server validates Origin for CSRF defense, clearly specify when missing headers are acceptable and what extra checks are required. Never assume a request without Origin "must be from a safe browser", nor assume every valid client sends Origin.
 
-## 11. Ma trận chẩn đoán
+## 11. Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation approach |
 | --- | --- | --- |
-| JavaScript cố thêm Cookie nhưng Network không có giá trị đó. | Cookie là forbidden request header. | Dùng cookie jar/credentials, kiểm tra Domain/Path/SameSite/Secure. |
-| JavaScript gán Sec-Fetch-Site giả nhưng browser gửi giá trị khác. | Tiền tố Sec- do browser quản lý. | Kiểm tra ngữ cảnh request thực, không cố ghi đè. |
-| GET cross-origin có X-Client-Request-Id xuất hiện OPTIONS. | Custom header không thuộc CORS safelist. | Cho phép header qua CORS khi cần và xử lý preflight. |
-| OPTIONS trả 401/403. | CORS chưa được xử lý trước auth, hoặc Origin/method/header bị từ chối. | Kiểm tra security filter chain, gateway và policy CORS. |
-| OPTIONS đạt, POST trả 403. | CSRF token hoặc authorization không hợp lệ. | Kiểm tra POST thực, token và quyền, không chỉ CORS. |
-| POST chạy ở server nhưng frontend báo CORS. | Actual response thiếu Allow-Origin/Allow-Credentials. | Kiểm tra response thực; tránh retry tạo tác dụng phụ. |
-| Response có Set-Cookie nhưng response.headers.get không thấy. | Set-Cookie bị lọc khỏi API đọc response headers. | Kiểm tra cookie bằng DevTools Storage/Network, không đọc trực tiếp header từ JS. |
-| Fetch credentials: include nhưng cookie không gửi. | Cookie không đủ điều kiện hoặc bị chặn bởi browser. | Kiểm tra host, Domain/Path/Secure/SameSite, site ngữ cảnh và policy browser. |
-| Backend nhìn thấy X-Forwarded-Proto giả dẫn đến redirect sai. | Proxy không làm sạch header, hoặc backend tin header không đúng nguồn. | Kiểm tra trusted proxy, chiến lược forwarded headers và direct access. |
-| Dùng X-Tenant-Id để truy cập tài nguyên người khác. | Server coi header client khai là quyền truy cập. | Xác thực principal và phân quyền tenant/tài nguyên. |
-| User-Agent có vẻ là browser đáng tin, nhưng API bị gọi từ script backend. | User-Agent dễ giả từ client HTTP. | Không cấp quyền dựa trên User-Agent; dùng auth và bảo vệ endpoint. |
-| Browser báo lỗi trước request do CSP connect-src. | CSP chặn đích trước/sát giai đoạn fetch. | Kiểm tra CSP và Console, không sửa CORS khi nguyên nhân ở CSP. |
+| JavaScript tries to add Cookie, yet Network lacks that value. | Cookie is a forbidden request header. | Use cookie jar/credentials; check Domain/Path/SameSite/Secure. |
+| JavaScript sets fake Sec-Fetch-Site, yet browser sends another value. | Sec- prefix is browser-managed. | Inspect real request context; do not try to override. |
+| Cross-origin GET with X-Client-Request-Id triggers OPTIONS. | Custom header is not on the CORS safelist. | Permit header via CORS if needed and handle preflight. |
+| OPTIONS returns 401/403. | CORS not handled before auth, or Origin/method/header rejected. | Check security filter chain, gateway, and CORS policy. |
+| OPTIONS passes, POST returns 403. | Invalid CSRF token or authorization. | Inspect actual POST, token, and permissions, not just CORS. |
+| POST ran on server, yet frontend reports CORS. | Actual response missing Allow-Origin/Allow-Credentials. | Inspect actual response; avoid retries that duplicate side effects. |
+| Response has Set-Cookie, yet response.headers.get sees nothing. | Set-Cookie is filtered from response-header reading APIs. | Inspect cookies in DevTools Storage/Network rather than reading header from JS. |
+| Fetch credentials: include, yet cookie not sent. | Cookie ineligible or blocked by browser. | Check host, Domain/Path/Secure/SameSite, site context, and browser policy. |
+| Backend sees fake X-Forwarded-Proto causing wrong redirects. | Proxy failed to strip headers, or backend trusts untrusted source. | Check trusted proxies, forwarded-header strategy, and direct access. |
+| Using X-Tenant-Id to access another user's resources. | Server treats client-declared header as authorization. | Authenticate principal and authorize tenant/resource access. |
+| User-Agent looks like a trusted browser, yet API called from backend script. | User-Agent is trivial to spoof from HTTP clients. | Never authorize based on User-Agent; enforce auth and endpoint protection. |
+| Browser errors before request due to CSP connect-src. | CSP blocks destination before/at fetch stage. | Inspect CSP and Console; do not tweak CORS when CSP is the cause. |
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercises
 
-### Tình huống A — Thêm Cookie bằng fetch
+### Scenario A — Adding Cookie via fetch
 
-SPA cố truyền Cookie: session=abc trong headers của fetch. Có thể dựa vào cách này để gửi cookie phiên không?
+An SPA tries to pass Cookie: session=abc in fetch headers. Can you rely on this to send session cookies?
 
-**Đáp án:** Không. Cookie là forbidden request header đối với JavaScript trong browser. Browser tự quyết định gửi cookie đã lưu theo URL, credentials mode và chính sách cookie.
+**Answer:** No. Cookie is a forbidden request header for JavaScript in browsers. The browser decides which stored cookies to send based on URL, credentials mode, and cookie policies.
 
-### Tình huống B — Mạo danh Origin
+### Scenario B — Spoofing Origin
 
-Mã ở **https://attacker.test** cố truyền Origin: https://app.example.com trong request fetch. Có thay đổi được Origin browser tính ra không?
+Code at **https://attacker.test** tries to pass Origin: https://app.example.com in a fetch request. Does that change the Origin computed by the browser?
 
-**Đáp án:** Không theo cách gán header trực tiếp qua Fetch API trong browser. Nhưng client ngoài browser có thể tự đặt header Origin nên server vẫn phải xác thực người dùng độc lập.
+**Answer:** Not via direct header assignment in the browser's Fetch API. However, non-browser clients can set the Origin header themselves, so the server must still authenticate users independently.
 
-### Tình huống C — Sec-Fetch-Site là same-site
+### Scenario C — Sec-Fetch-Site Is same-site
 
-API thấy Sec-Fetch-Site: same-site đến từ một subdomain không đáng tin. Có thể bỏ qua CSRF token không?
+An API sees Sec-Fetch-Site: same-site coming from an untrusted subdomain. Can CSRF token validation be skipped?
 
-**Đáp án:** Không. Same-site khác same-origin và không chứng minh subdomain đáng tin. Với session cookie và hành động thay đổi trạng thái, vẫn cần CSRF protection thích hợp.
+**Answer:** No. Same-site differs from same-origin and does not prove a subdomain is trustworthy. With session cookies and state-changing actions, proper CSRF protection is still required.
 
-### Tình huống D — GET có Authorization
+### Scenario D — GET with Authorization
 
-SPA gọi GET API khác origin và chủ động thêm Authorization: Bearer token. Browser có thể gửi OPTIONS dù method là GET không?
+An SPA calls a cross-origin GET API and explicitly adds Authorization: Bearer token. Can the browser send OPTIONS even though the method is GET?
 
-**Đáp án:** Có. Authorization không thuộc CORS safelist; preflight hỏi server có cho phép header này không. Token vẫn phải được server xác minh ở request GET thực.
+**Answer:** Yes. Authorization is not on the CORS safelist; preflight asks the server whether that header is permitted. The server must still validate the token on the actual GET request.
 
-### Tình huống E — X-Tenant-Id do frontend gửi
+### Scenario E — X-Tenant-Id Sent by Frontend
 
-Client tự gán X-Tenant-Id: tenant-admin. Backend chỉ dựa vào header để truy xuất dữ liệu tenant đó. Có an toàn không?
+A client manually sets X-Tenant-Id: tenant-admin. The backend relies solely on that header to fetch that tenant's data. Is this safe?
 
-**Đáp án:** Không. Header là dữ liệu do client khai. Backend phải đối chiếu tenant được yêu cầu với danh tính đã xác thực và quyền của user.
+**Answer:** No. Headers are client-supplied data. The backend must verify the requested tenant against the authenticated identity and the user's permissions.
 
-### Tình huống F — Referer trống
+### Scenario F — Empty Referer
 
-Một request hợp lệ không có Referer do referrer policy hoặc ngữ cảnh browser. Có thể coi thiếu Referer là chứng cứ xác thực thất bại không?
+A valid request lacks Referer due to referrer policy or browser context. Can missing Referer be treated as proof of authentication failure?
 
-**Đáp án:** Không thể kết luận chỉ dựa vào Referer. Chính sách cần quy định fallback rõ ràng theo endpoint, có thể kết hợp Origin và CSRF token; authentication vẫn độc lập.
+**Answer:** You cannot conclude that from Referer alone. The policy must define clear endpoint-specific fallback handling, optionally combining Origin and CSRF tokens; authentication remains independent.
 
-### Tình huống G — Origin null
+### Scenario G — Null Origin
 
-Một request mang Origin: null từ tài liệu có opaque origin. Server có nên tự coi đây là origin nội bộ đáng tin không?
+A request carries Origin: null from an opaque-origin document. Should the server automatically treat this as a trusted internal origin?
 
-**Đáp án:** Không. null không đại diện cho một domain nội bộ được xác thực. Nếu ứng dụng không có nhu cầu đặc biệt đã được đánh giá, không nên đưa null vào allowlist có credentials.
+**Answer:** No. null does not represent an authenticated internal domain. Unless the application has an assessed special requirement, never put null in a credentialed allowlist.
 
-### Tình huống H — Set-Cookie không đọc được bằng JavaScript
+### Scenario H — Set-Cookie Unreadable in JavaScript
 
-Browser lưu cookie từ response nhưng response.headers.get("set-cookie") trả null. Có phải server chưa gửi Set-Cookie?
+The browser stores a cookie from the response, yet response.headers.get("set-cookie") returns null. Did the server fail to send Set-Cookie?
 
-**Đáp án:** Không nhất thiết. Set-Cookie là forbidden response-header name với API đọc response headers của browser. Cần kiểm tra Network và Storage; việc cookie có được lưu còn phụ thuộc chính sách của browser.
+**Answer:** Not necessarily. Set-Cookie is a forbidden response-header name for browser response-header reading APIs. Inspect Network and Storage; whether the cookie is saved also depends on browser policy.
 
-### Tình huống I — X-Forwarded-For bị giả
+### Scenario I — Spoofed X-Forwarded-For
 
-API lấy IP từ X-Forwarded-For của mọi request trực tiếp và cấp quyền quản trị nếu IP nằm trong allowlist. Vấn đề gì?
+An API reads the IP from X-Forwarded-For on every direct request and grants admin access if the IP is in an allowlist. What is the problem?
 
-**Đáp án:** Client có thể tự đặt X-Forwarded-For. Chỉ tin dữ liệu do proxy đã được xác thực/giới hạn và làm sạch, đồng thời không thay thế phân quyền quản trị bằng header do client gửi.
+**Answer:** Clients can set X-Forwarded-For themselves. Trust forwarded data only from verified/restricted proxies that sanitize headers, and never replace admin authorization with client-supplied headers.
 
-### Tình huống J — Preflight đạt nhưng CSRF token sai
+### Scenario J — Preflight Passes, Yet CSRF Token Is Wrong
 
-OPTIONS trả 204 với Allow-Origin và Allow-Headers đúng, POST có X-CSRF-TOKEN nhưng giá trị sai. Có nên cho POST thực hiện để “phù hợp CORS” không?
+OPTIONS returns 204 with valid Allow-Origin and Allow-Headers; POST includes X-CSRF-TOKEN with a wrong value. Should POST be allowed to run to "comply with CORS"?
 
-**Đáp án:** Không. CORS chỉ cho phép một loại request cross-origin. CSRF token phải được kiểm tra ở POST thực; giá trị sai cần bị từ chối.
+**Answer:** No. CORS only permits a category of cross-origin request. The CSRF token must be validated on the actual POST; invalid values must be rejected.
 
-### Tình huống K — Allow-Origin trong request
+### Scenario K — Allow-Origin in Request
 
-Frontend tự thêm Access-Control-Allow-Origin: * vào request để chữa lỗi CORS. Có đúng không?
+A frontend adds Access-Control-Allow-Origin: * to its own request to fix a CORS error. Does that work?
 
-**Đáp án:** Không. Browser quyết định quyền đọc phản hồi từ **Access-Control-Allow-Origin ở response** do server trả. Gắn header đó vào request không sửa được policy.
+**Answer:** No. The browser evaluates read permission from **Access-Control-Allow-Origin in the server's response**. Attaching that header to a request will not alter policy.
 
-### Tình huống L — Header log bị chèn dòng
+### Scenario L — Log-Injecting Header
 
-Một client đặt X-Client-Request-Id bằng giá trị dài, chứa ký tự điều khiển hoặc chuỗi giả dạng log. Nếu backend ghi nguyên giá trị này vào log thì sao?
+A client sets X-Client-Request-Id to a long value containing control characters or fake log lines. What happens if the backend logs that value verbatim?
 
-**Đáp án:** Có thể gây nhiễu hoặc log injection tùy hệ thống ghi log. Hãy giới hạn độ dài, ký tự hợp lệ và dùng logging có escaping/structured fields; không tin custom header chỉ vì nó đến từ frontend được CORS cho phép.
+**Answer:** It can cause noise or log injection depending on the logging system. Enforce length and character validation and use escaping/structured logging; never trust custom headers merely because they came from a CORS-allowed frontend.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **Browser quản lý một số request header** như Cookie, Host, Origin, Content-Length và Sec-Fetch-*. Mã JavaScript trang web không được tùy ý ghi đè chúng qua fetch/XHR.
-- **JavaScript có thể đặt nhiều request header khác** như Accept, Content-Type, Authorization, X-CSRF-TOKEN và custom X-*; các giá trị này vẫn là đầu vào không đáng tin của server.
-- **Header browser quản lý không phải bằng chứng xác thực ở server**: HTTP client ngoài browser hoặc proxy không đáng tin có thể tự tạo các chuỗi Origin, User-Agent, Sec-Fetch-Site và X-Forwarded-*.
-- **Referer có thể thiếu hoặc bị rút gọn**; **Origin có thể vắng mặt hoặc null**; **Sec-Fetch-*** mô tả ngữ cảnh request trong những browser hỗ trợ, không chứng minh quyền thao tác.
-- **Cookie có thể tự được browser gửi**, kể cả khi HttpOnly ngăn JavaScript đọc nó. CORS không thay thế SameSite hoặc CSRF token.
-- **Set-Cookie là response header browser có thể xử lý nhưng JavaScript không đọc trực tiếp qua Fetch Response.headers**; Access-Control-Expose-Headers không làm Set-Cookie trở thành header được đọc tự do.
-- **CORS preflight** xin phép method/header trước request thực; thành công ở preflight không có nghĩa token hợp lệ, người dùng đủ quyền hoặc frontend chắc chắn đọc được response thực.
-- Trong **Spring Security Servlet và Reactive**, cấu hình CORS chính xác, giữ CSRF khi dùng session/cookie, lấy danh tính từ SecurityContext/Principal và phân quyền server-side.
-- **Chỉ tin Forwarded/X-Forwarded-*** sau khi đã thiết lập chuỗi proxy đáng tin và làm sạch header từ client, nhất là với HTTPS, redirect, Host và IP.
+- **Browsers manage certain request headers** such as Cookie, Host, Origin, Content-Length, and Sec-Fetch-*. Page JavaScript cannot arbitrarily overwrite them via fetch/XHR.
+- **JavaScript can set many other request headers** such as Accept, Content-Type, Authorization, X-CSRF-TOKEN, and custom X-*; these values remain untrusted input on the server.
+- **Browser-managed headers are not proof of authentication on the server**: non-browser HTTP clients or untrusted proxies can forge Origin, User-Agent, Sec-Fetch-Site, and X-Forwarded-* strings.
+- **Referer can be missing or truncated**; **Origin can be absent or null**; **Sec-Fetch-*** describes request context in supporting browsers, not authorization to act.
+- **Cookies can be sent automatically by the browser**, even when HttpOnly blocks JavaScript from reading them. CORS does not replace SameSite or CSRF tokens.
+- **Set-Cookie is a response header the browser can process yet JavaScript cannot read directly via Fetch Response.headers**; Access-Control-Expose-Headers does not make Set-Cookie readable.
+- **CORS preflight** requests permission for methods/headers before the actual request; preflight success does not mean the token is valid, the user is authorized, or the frontend will definitely be allowed to read the actual response.
+- In **Spring Security Servlet and Reactive**, configure CORS accurately, keep CSRF when using sessions/cookies, obtain identity from SecurityContext/Principal, and enforce server-side authorization.
+- **Trust Forwarded/X-Forwarded-* only** after establishing a trusted proxy chain and sanitizing client headers, especially for HTTPS, redirects, Host, and client IP.

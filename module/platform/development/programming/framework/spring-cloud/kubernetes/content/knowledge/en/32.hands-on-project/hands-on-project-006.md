@@ -1,33 +1,33 @@
-# Triển khai watcher và kiểm chứng cập nhật trên tất cả bản sao
+# Deploying Watcher and Verifying Updates Across All Replicas
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_CLOUD_KUBERNETES**, bài này triển khai Spring Cloud Kubernetes Configuration Watcher và kiểm chứng một thay đổi ConfigMap đến được cả ba replica của ứng dụng.
+In this **Comprehensive Hands-On Project** for the **SPRING_CLOUD_KUBERNETES** module, you will deploy Spring Cloud Kubernetes Configuration Watcher and verify that a ConfigMap change reaches all three replicas of an application.
 
-Kết quả cần chứng minh là: mỗi Pod đang chạy trả về phiên bản cấu hình mới, UID Pod và định danh tiến trình giữ nguyên, số lần restart không tăng. Một log “đã gửi refresh” hoặc vài request qua Service chưa đủ để kết luận mọi replica đã cập nhật.
+The outcome to prove is: every running Pod returns the new configuration version, Pod UIDs and process identifiers remain unchanged, and restart counts do not increase. A single log line saying "refresh sent" or a few requests through a Service is insufficient to conclude all replicas updated.
 
-Bài dùng cơ chế **HTTP refresh**, không cần message broker. Ứng dụng đọc ConfigMap qua API để cô lập độ trễ cập nhật volume. Các manifest và script dưới đây là nội dung thực hành, chưa phải kết quả đã chạy trên cluster của bạn.
+This lesson uses the **HTTP refresh** mechanism and requires no message broker. The application reads the ConfigMap via the API to isolate volume update propagation delays. The manifests and scripts below are hands-on material, not results already executed on your cluster.
 
-## 1. Chuẩn bị môi trường và phạm vi
+## 1. Preparing the Environment and Scope
 
-Bộ minh họa được ghim theo Spring Cloud Kubernetes/Watcher **3.3.3**. Ứng dụng dùng Java 17 trở lên, Spring Boot 3.5.x và Spring Cloud BOM tương thích thuộc nhánh 2025.0.x; bản BOM 2025.0.3 bao gồm Kubernetes 3.3.3. Ghi lại patch Boot, BOM và image digest thực tế để tái hiện kết quả. [Release notes Spring Cloud 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2025.0-Release-Notes/da235e57370c0eb323cee9c6bb0acf56ffd78d22)
+The demo stack is pinned to Spring Cloud Kubernetes/Watcher **3.3.3**. The application uses Java 17 or higher, Spring Boot 3.5.x, and a compatible Spring Cloud BOM from the 2025.0.x line; BOM 2025.0.3 includes Kubernetes 3.3.3. Record the actual resolved Boot patch, BOM, and image digest to reproduce results. [Spring Cloud 2025.0.3 Release Notes](https://github.com/spring-cloud/spring-cloud-release/wiki/Spring-Cloud-2025.0-Release-Notes/da235e57370c0eb323cee9c6bb0acf56ffd78d22)
 
-Cần có:
+Prerequisites:
 
-- Cluster thử nghiệm, namespace riêng `watcher-lab` và công cụ `kubectl`.
-- Bash 4 trở lên, `jq` và quyền quản trị tài nguyên trong namespace học tập.
-- Công cụ build Java/container và registry hoặc cơ chế nạp image cho cluster.
-- CNI thực thi NetworkPolicy để giới hạn cổng quản trị trong bài.
-- Quyền operator đọc Pod và sử dụng Pod proxy cho bước kiểm chứng từng replica.
+- A test cluster, dedicated namespace `watcher-lab`, and `kubectl`.
+- Bash 4 or higher, `jq`, and permissions to manage resources in the learning namespace.
+- Java/container build tools and a registry or image-loading mechanism for the cluster.
+- A CNI that enforces NetworkPolicy to restrict the management port in this lab.
+- Operator permissions to read Pods and use Pod proxy for per-replica verification.
 
-Các file được nhắc bên dưới là file người học chuẩn bị trong project thực hành. Image `registry.example.com/learning/orders-api:watcher-lab` là tên mẫu cần thay bằng image đã build và cluster kéo được.
+The files mentioned below are created by you in your hands-on project. The image `registry.example.com/learning/orders-api:watcher-lab` is a placeholder name you must replace with an image you built and your cluster can pull.
 
-Bài chỉ chứa dữ liệu giả. Không đưa Secret thật vào namespace này: Watcher 3.3.3 có cấu hình theo dõi Secret mặc định, nên Role Watcher trong mẫu cho phép đọc/theo dõi cả Secret trong namespace học tập.
+This lab contains only dummy data. Never put real Secrets into this namespace: Watcher 3.3.3 enables Secret watching by default, so the sample Watcher Role grants read/watch permissions on Secrets inside the learning namespace.
 
-## 2. Hiểu luồng cần quan sát
+## 2. Understanding the Flow to Observe
 
 ```mermaid
 flowchart LR
     C["ConfigMap orders-live"] --> W["Configuration Watcher"]
-    K["Kubernetes Services / Endpoints / Pods"] --> D["DiscoveryClient trong Watcher"]
+    K["Kubernetes Services / Endpoints / Pods"] --> D["DiscoveryClient in Watcher"]
     D --> W
     W -->|"POST Pod A:9090/actuator/refresh"| A["Replica A"]
     W -->|"POST Pod B:9090/actuator/refresh"| B["Replica B"]
@@ -37,29 +37,29 @@ flowchart LR
     P --> RC["GET /snapshot: UID, processId, v2"]
 ```
 
-Trong chế độ HTTP, Watcher tìm các instance của ứng dụng qua DiscoveryClient rồi gửi request đến từng instance. Nó không chỉ gọi một lần vào Service và trông chờ cân bằng tải phân phối đủ đến mọi Pod.
+In HTTP mode, Watcher discovers application instances via DiscoveryClient and sends a request to each instance. It does not merely send one call to the Service and hope load balancing reaches every Pod.
 
-Các định danh của bài được cố ý tách rõ:
+Identifiers in this lesson are intentionally kept distinct:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | Namespace | `watcher-lab` |
-| Tên ứng dụng Spring và Service | `orders-api` |
-| ConfigMap chứa dữ liệu | `orders-live` |
-| Annotation chọn ứng dụng đích | `spring.cloud.kubernetes.configmap.apps: orders-api` |
-| Cổng ứng dụng | `8080` |
-| Cổng quản trị | `9090` |
-| Số replica | `3` |
+| Spring application and Service name | `orders-api` |
+| ConfigMap holding data | `orders-live` |
+| Annotation targeting destination app | `spring.cloud.kubernetes.configmap.apps: orders-api` |
+| Application port | `8080` |
+| Management port | `9090` |
+| Replicas | `3` |
 
-Label nguồn kích hoạt sự kiện, annotation chọn ứng dụng và Service selector có vai trò khác nhau. Tên ConfigMap không tự trở thành tên ứng dụng nếu không có ánh xạ phù hợp. [Định tuyến và HTTP implementation của Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+Event-triggering source labels, application-targeting annotations, and Service selectors serve different roles. A ConfigMap's name does not automatically become the target application name without proper mapping. [Watcher routing and HTTP implementation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
-## 3. Chuẩn bị ứng dụng có thể quan sát được refresh
+## 3. Preparing an Application with Observable Refresh
 
-Ứng dụng cần các starter Spring MVC, Actuator và `spring-cloud-starter-kubernetes-fabric8-config`, được BOM quản lý. Không cần starter DiscoveryClient hay Spring Cloud LoadBalancer trong ứng dụng đích chỉ để nhận refresh; Watcher thực hiện discovery từ bên ngoài.
+The application needs Spring MVC, Actuator, and `spring-cloud-starter-kubernetes-fabric8-config`, managed by the BOM. You do not need DiscoveryClient or Spring Cloud LoadBalancer starters in the target application merely to receive refreshes; Watcher performs discovery externally.
 
-### 3.1. Bean chứa cấu hình có thể được tạo lại
+### 3.1. Bean Holding Recreated Configuration
 
-Tạo lớp sau trong package ứng dụng:
+Create the following class in your application package:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -90,11 +90,11 @@ public class LiveMessage {
 }
 ```
 
-`LiveMessage` không khai báo `final`, để proxy theo lớp của refresh scope hoạt động. DTO `View` là record chứa dữ liệu trả về, không phải một record `@ConfigurationProperties` cần refresh.
+`LiveMessage` is not declared `final` so the refresh-scope class proxy works. The `View` DTO is a response record, not a `@ConfigurationProperties` record needing refresh.
 
-Spring Cloud có thể làm mất hiệu lực instance được cache trong refresh scope; lần gọi sau tạo instance với cấu hình mới. Đây là lý do không giữ giá trị cấu hình trong một singleton thông thường rồi kỳ vọng nó tự đổi. [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#_refresh_scope)
+Spring Cloud invalidates the cached instance in refresh scope; the next call creates a new instance with the updated configuration. This is why you should not store configuration values in an ordinary singleton and expect them to update automatically. [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#_refresh_scope)
 
-### 3.2. Endpoint trả về cấu hình cùng định danh replica
+### 3.2. Endpoint Returning Configuration with Replica Identity
 
 ```java
 import java.util.UUID;
@@ -139,7 +139,7 @@ public class SnapshotController {
 }
 ```
 
-Đặt hai lớp cùng package hoặc dưới package được lớp `@SpringBootApplication` quét. Nếu tạo project mới, lớp main tối thiểu là:
+Place both classes in the same package or under a package scanned by the `@SpringBootApplication` class. If creating a new project, a minimal main class is:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -153,13 +153,13 @@ public class WatcherLabApplication {
 }
 ```
 
-Controller là singleton bình thường; refresh bean `LiveMessage` không tạo lại `processId`. Vì vậy `processId` giúp phát hiện trường hợp cấu hình mới xuất hiện do tiến trình khởi động lại.
+The controller is an ordinary singleton; refreshing `LiveMessage` does not regenerate `processId`. Thus, `processId` catches cases where new configuration appeared due to a process restart.
 
-Endpoint này chỉ xuất dữ liệu giả của bài. Không biến nó thành endpoint trả tất cả cấu hình hay Secret trong ứng dụng thật.
+This endpoint only exposes dummy data for this exercise. Never turn it into an endpoint dumping all configuration or Secrets in a real application.
 
-### 3.3. Cấu hình ứng dụng
+### 3.3. Application Configuration
 
-Đặt trong `application.yaml`:
+Put in `application.yaml`:
 
 ```yaml
 server:
@@ -201,19 +201,19 @@ management:
         add-additional-paths: true
 ```
 
-Mẫu dùng Config Data và không bật legacy bootstrap. Không khai báo `lab.version` hoặc `lab.message` bằng biến môi trường, vì nguồn có ưu tiên cao hơn có thể làm thay đổi ConfigMap không còn tác dụng. [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
+The sample uses Config Data and does not enable legacy bootstrap. Do not declare `lab.version` or `lab.message` as environment variables, because a higher-precedence source would prevent ConfigMap updates from taking effect. [Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
 
-Các probe bổ sung `/livez`, `/readyz` được cung cấp trên cổng ứng dụng 8080; Actuator chính nằm ở 9090. [Probe trên cổng ứng dụng](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
+The additional probes `/livez` and `/readyz` are exposed on application port 8080; the main Actuator endpoints listen on 9090. [Probes on application port](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes)
 
-Bài tối giản không thêm Spring Security; refresh được giới hạn bằng cổng riêng và NetworkPolicy trong namespace học tập. Không tạo Ingress hoặc Service công khai cho cổng 9090. Với ứng dụng có xác thực HTTP/CSRF, phải thiết kế credential và khả năng gọi của Watcher tương ứng; mẫu không tự vượt qua các lớp bảo vệ đó.
+This minimal lab omits Spring Security; refresh is restricted by a dedicated port and NetworkPolicy inside the learning namespace. Do not create a public Ingress or Service for port 9090. For applications with HTTP auth/CSRF protection, you must design corresponding credentials and Watcher call capabilities; this sample does not bypass those protections.
 
-Build ứng dụng bằng quy trình của project, tạo image và đẩy vào registry hoặc nạp image vào cluster trước khi áp dụng Deployment.
+Build the application using your project workflow, build the container image, and push it to a registry or load it into the cluster before applying the Deployment.
 
-## 4. Tạo ConfigMap và RBAC riêng cho từng thành phần
+## 4. Creating ConfigMap and Dedicated RBAC per Component
 
-Các manifest trong bài có thể được lưu vào những file mang tên minh họa ở các lệnh apply.
+The manifests in this lesson can be saved into files matching the illustrative names in the `apply` commands.
 
-### 4.1. ConfigMap nguồn: configmap.yaml
+### 4.1. Source ConfigMap: configmap.yaml
 
 ```yaml
 apiVersion: v1
@@ -227,12 +227,12 @@ metadata:
     spring.cloud.kubernetes.configmap.apps: "orders-api"
 data:
   lab.version: "v1"
-  lab.message: "Xin chào từ v1"
+  lab.message: "Hello from v1"
 ```
 
-Hai trường dữ liệu sẽ được đổi trong cùng một lệnh patch để biểu diễn một phiên bản logic. Đây là quy ước quan sát của bài; không dùng `resourceVersion` của API server như phiên bản nghiệp vụ trong bean.
+Both data fields will be updated in the same patch command to represent one logical version. This is an observation convention for this lesson; do not use the API server's `resourceVersion` as a business version inside beans.
 
-### 4.2. ServiceAccount, Role và RoleBinding: rbac.yaml
+### 4.2. ServiceAccount, Role, and RoleBinding: rbac.yaml
 
 ```yaml
 apiVersion: v1
@@ -296,15 +296,15 @@ roleRef:
   name: configuration-watcher-reader
 ```
 
-Ứng dụng chỉ cần đọc nguồn của nó; Watcher cần theo dõi nguồn và tìm instance. Không dùng chung ServiceAccount để tránh làm mờ ranh giới quyền.
+The application only needs to read its source; Watcher needs to watch sources and discover instances. Do not share a single ServiceAccount, which blurs permission boundaries.
 
-Image Watcher 3.3.3 bật theo dõi Secret trong cấu hình đóng gói, nên mẫu Role giữ quyền tương ứng trong namespace chỉ có dữ liệu giả. `list/watch secrets` có thể trả dữ liệu Secret, không chỉ metadata. Nếu muốn bỏ quyền này, cần vô hiệu hóa đúng phần theo dõi và kiểm chứng image thực tế; tắt Secret PropertySource của ứng dụng đích không tắt theo dõi Secret của Watcher. [Cấu hình đóng gói của Watcher 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application.yml)
+The Watcher 3.3.3 image enables Secret watching in its packaged configuration, so the sample Role retains corresponding permissions in a namespace holding only dummy data. `list/watch secrets` can return Secret payloads, not just metadata. To remove this permission, you must explicitly disable Secret watching and verify the actual image; disabling Secret PropertySource in the target application does not disable Secret watching in Watcher. [Packaged configuration of Watcher 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/resources/application.yml)
 
-Bài dùng discovery mặc định qua `Endpoints` của nhánh 3.3. Nếu đổi sang EndpointSlice, cần bật cấu hình tương ứng và cấp quyền trên `discovery.k8s.io/endpointslices`; không chỉ sửa Role mà quên chế độ client. [DiscoveryClient và EndpointSlice](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html)
+This lesson uses the 3.3 branch's default `Endpoints`-based discovery. If switching to EndpointSlices, enable the corresponding setting and grant permissions on `discovery.k8s.io/endpointslices`; do not edit the Role while forgetting the client mode. [DiscoveryClient and EndpointSlices](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html)
 
-## 5. Triển khai ba replica và Service
+## 5. Deploying Three Replicas and the Service
 
-Lưu thành `application-deployment.yaml`, thay image bằng image của bạn:
+Save as `application-deployment.yaml`, replacing the image with yours:
 
 ```yaml
 apiVersion: apps/v1
@@ -374,15 +374,15 @@ spec:
       targetPort: http
 ```
 
-Downward API cấp tên và UID Pod cho endpoint quan sát. [Đưa thông tin Pod vào biến môi trường](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/)
+The Downward API injects Pod name and UID for the observation endpoint. [Expose Pod Information to Containers Through Environment Variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/)
 
-Service chọn cả ba replica bằng label `app`; label `refresh-enabled` dùng riêng cho NetworkPolicy ở mục sau. Annotation `boot.spring.io/actuator` giúp Watcher dùng cổng quản trị 9090 thay vì cổng HTTP 8080 của Service.
+The Service selects all three replicas via the `app` label; the `refresh-enabled` label is used specifically by the NetworkPolicy in the next section. The `boot.spring.io/actuator` annotation tells Watcher to target management port 9090 instead of the Service's HTTP port 8080.
 
-Ứng dụng không bật DiscoveryClient vẫn có thể được Watcher phát hiện qua tài nguyên Service/Endpoints. Cũng không cần mở một Service quản trị riêng chỉ để Watcher gọi Pod.
+An application without DiscoveryClient enabled can still be discovered by Watcher via Service/Endpoints resources. You also do not need a separate management Service just for Watcher to call Pods.
 
-## 6. Giới hạn cổng quản trị bằng NetworkPolicy
+## 6. Restricting the Management Port with NetworkPolicy
 
-Lưu thành `network-policy.yaml`:
+Save as `network-policy.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -421,15 +421,15 @@ spec:
           port: 9090
 ```
 
-Policy đầu cho phép vào cổng ứng dụng 8080, gồm endpoint quan sát và probe. Policy thứ hai cho phép Pod Watcher cùng namespace vào 9090 của các replica có label phù hợp.
+The first policy allows ingress on application port 8080, including the observation endpoint and probes. The second policy allows same-namespace Watcher Pods to reach port 9090 on replicas carrying the matching label.
 
-NetworkPolicy cộng các quyền cho phép từ các policy chọn Pod; một policy “deny” bổ sung không tự ghi đè một rule allow khác. CNI phải thực thi policy và cần kiểm tra không có policy khác mở rộng quyền ngoài dự kiến. [Ngữ nghĩa NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+NetworkPolicies are additive across all policies selecting a Pod; adding a "deny" policy does not override another allow rule. The CNI must enforce policies, and you should verify no other policy grants unintended access. [NetworkPolicy semantics](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 
-Các label dùng để cấp đường quản trị phải nằm dưới quyền kiểm soát của người vận hành; người được tùy ý tạo/sửa Pod trong namespace không thể bị xem như một đối tượng hoàn toàn không tin cậy trong thiết kế đơn giản này.
+Labels granting management access must remain under operator control; a user permitted to freely create or edit Pods in the namespace cannot be treated as completely untrusted in this simple design.
 
-## 7. Triển khai Configuration Watcher
+## 7. Deploying Configuration Watcher
 
-Lưu thành `watcher-deployment.yaml`:
+Save as `watcher-deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -479,11 +479,11 @@ spec:
             periodSeconds: 3
 ```
 
-Không bật profile `bus-amqp` hoặc `bus-kafka` vì bài dùng HTTP. Một Watcher đủ cho bài học; không mặc định rằng tăng số replica Watcher tự tạo cơ chế xử lý đúng một lần.
+Do not enable the `bus-amqp` or `bus-kafka` profiles because this lesson uses HTTP. One Watcher suffices for this exercise; do not assume scaling Watcher replicas automatically provides exactly-once processing.
 
-`REFRESHDELAY=1000` đặt độ trễ trước gửi sự kiện là 1000 ms, không phải cam kết toàn bộ replica hội tụ trong một giây. Với nguồn mount, còn phải tính độ trễ chiếu dữ liệu; bài đọc API để giảm một biến số.
+`REFRESHDELAY=1000` sets a 1000 ms delay before dispatching events, not a guarantee that all replicas converge within one second. With mounted sources, you must also account for volume projection delay; this lesson reads via the API to eliminate one variable.
 
-Áp dụng tài nguyên bằng Bash trong thư mục manifest thực hành:
+Apply the resources using Bash in your manifests directory:
 
 ```bash
 kubectl create namespace watcher-lab
@@ -496,9 +496,9 @@ kubectl apply -f watcher-deployment.yaml
 kubectl rollout status deployment/configuration-watcher -n watcher-lab --timeout=180s
 ```
 
-Nếu namespace đã tồn tại, bỏ lệnh tạo namespace. Không đặt ConfigMap nghiệp vụ và Pod Watcher vào các namespace khác nhau mà giữ nguyên RBAC hoặc cấu hình discovery của ví dụ.
+If the namespace already exists, skip the namespace creation command. Do not place the business ConfigMap and Watcher Pod in different namespaces while keeping the example's RBAC or discovery configuration unchanged.
 
-Kiểm tra:
+Verify:
 
 ```bash
 kubectl get pods -n watcher-lab -o wide
@@ -507,11 +507,11 @@ kubectl get endpoints orders-api -n watcher-lab
 kubectl logs deployment/configuration-watcher -n watcher-lab -c watcher --tail=100
 ```
 
-Phải thấy ba replica ứng dụng Ready, một Watcher Ready và các địa chỉ đích tương ứng trong discovery. Tài nguyên Service mô tả tập backend; một lần gọi qua Service không bao quát chắc chắn cả tập đó. [Service và backend](https://kubernetes.io/docs/concepts/services-networking/service/)
+You should see three Ready application replicas, one Ready Watcher, and matching target addresses in discovery. A Service resource describes a set of backends; a single call through the Service does not prove the entire set is covered. [Services and backends](https://kubernetes.io/docs/concepts/services-networking/service/)
 
-## 8. Kiểm tra quyền trước khi thay đổi dữ liệu
+## 8. Checking Permissions Before Mutating Data
 
-Nếu operator có quyền impersonation, kiểm tra tối thiểu:
+If the operator has impersonation permissions, run at minimum:
 
 ```bash
 kubectl auth can-i list configmaps -n watcher-lab --as=system:serviceaccount:watcher-lab:orders-api
@@ -522,21 +522,21 @@ kubectl auth can-i list services -n watcher-lab --as=system:serviceaccount:watch
 kubectl auth can-i list endpoints -n watcher-lab --as=system:serviceaccount:watcher-lab:configuration-watcher
 ```
 
-Theo Role mẫu, ứng dụng được đọc ConfigMap nhưng không đọc Secret API; Watcher có các quyền nêu trên. Kiểm tra thêm `pods`, `secrets` và các verb khác nếu log client cho thấy chúng được sử dụng.
+Per the sample Role, the application can read ConfigMaps but cannot read the Secret API; Watcher holds the permissions listed above. Also check `pods`, `secrets`, and other verbs if client logs indicate they are used.
 
-Nếu quyền được cấp qua nhóm, đánh giá cả các nhóm ServiceAccount tương ứng. Lỗi thiếu quyền impersonation của operator không phải bằng chứng ứng dụng bị từ chối đúng chính sách. [Lệnh kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+If permissions are granted via groups, evaluate the ServiceAccount's groups as well. An operator lacking impersonation permissions is not proof that the application is properly restricted by policy. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
 
-Script sau đọc endpoint ứng dụng qua Pod proxy bằng danh tính operator. Kiểm tra quyền của operator:
+The script below reads the application endpoint through Pod proxy using the operator's identity. Check the operator's permission:
 
 ```bash
 kubectl auth can-i get pods --subresource=proxy -n watcher-lab
 ```
 
-Đường proxy phục vụ thu thập bằng chứng; nó không thay thế phép thử đường mạng Watcher tới cổng 9090.
+The proxy path is for gathering evidence; it does not substitute for testing Watcher's network path to port 9090.
 
-## 9. Kiểm chứng trực tiếp từng Pod và không cho restart che kết quả
+## 9. Verifying Each Pod Directly Without Letting Restarts Mask Results
 
-Chạy script Bash sau trong cùng một phiên. Script dùng biến trong bộ nhớ, chụp tập Pod trước cập nhật, xác nhận v1, patch sang v2 rồi đợi mọi Pod trả về v2.
+Run the following Bash script in a single session. It keeps variables in memory, snapshots the Pod set before updating, confirms v1, patches to v2, and waits until every Pod returns v2.
 
 ```bash
 set -u
@@ -570,7 +570,7 @@ PODS_JSON=$(kubectl get pods -n "$NS" -l "$SELECTOR" -o json) || exit 1
 BASELINE=$(printf '%s' "$PODS_JSON" | inventory) || exit 1
 
 if [ "$(printf '%s' "$BASELINE" | jq 'length')" -ne "$EXPECTED_REPLICAS" ]; then
-  echo "FAIL: tập Pod ban đầu không có đúng ba replica"
+  echo "FAIL: initial Pod set does not have exactly three replicas"
   exit 1
 fi
 
@@ -580,7 +580,7 @@ if ! printf '%s' "$PODS_JSON" | jq -e '
     and any(.status.conditions[]?; .type == "Ready" and .status == "True")
   )
 ' >/dev/null; then
-  echo "FAIL: chưa có đủ Pod Ready để chụp mốc ban đầu"
+  echo "FAIL: not all Pods are Ready to capture initial baseline"
   exit 1
 fi
 
@@ -596,7 +596,7 @@ verify_all() {
   current=$(printf '%s' "$pods_json" | inventory) || return 2
 
   if [ "$current" != "$BASELINE" ]; then
-    echo "FAIL: tập Pod, UID, thời điểm chạy hoặc restartCount đã đổi"
+    echo "FAIL: Pod set, UID, start time, or restartCount changed"
     return 2
   fi
 
@@ -605,13 +605,13 @@ verify_all() {
       any(.status.conditions[]?; .type == "Ready" and .status == "True")
     )
   ' >/dev/null; then
-    echo "WAIT: có replica chưa Ready"
+    echo "WAIT: a replica is not Ready yet"
     return 1
   fi
 
   while IFS=$'\t' read -r name uid; do
     if ! body=$(kubectl --request-timeout=5s get --raw "/api/v1/namespaces/$NS/pods/${name}:8080/proxy/snapshot"); then
-      echo "WAIT: chưa đọc được $name"
+      echo "WAIT: unable to read $name yet"
       failed=1
       continue
     fi
@@ -623,7 +623,7 @@ verify_all() {
         and .message == $message
         and (.processId | type == "string" and length > 0)
       ' >/dev/null; then
-      printf 'WAIT: %s chưa trả đúng %s\n' "$name" "$expected_version"
+      printf 'WAIT: %s has not returned %s yet\n' "$name" "$expected_version"
       failed=1
       continue
     fi
@@ -632,7 +632,7 @@ verify_all() {
     if [ -z "${PROCESS_IDS[$name]+present}" ]; then
       PROCESS_IDS[$name]=$process_id
     elif [ "${PROCESS_IDS[$name]}" != "$process_id" ]; then
-      echo "FAIL: processId của $name đã đổi"
+      echo "FAIL: processId of $name changed"
       return 2
     fi
 
@@ -642,29 +642,29 @@ verify_all() {
   return "$failed"
 }
 
-if ! verify_all v1 "Xin chào từ v1"; then
-  echo "FAIL: không xác nhận được v1 trên toàn bộ tập ban đầu"
+if ! verify_all v1 "Hello from v1"; then
+  echo "FAIL: could not confirm v1 across the entire initial set"
   exit 1
 fi
 
-kubectl patch configmap orders-live -n "$NS" --type merge   -p '{"data":{"lab.version":"v2","lab.message":"Xin chào từ v2"}}' || exit 1
+kubectl patch configmap orders-live -n "$NS" --type merge   -p '{"data":{"lab.version":"v2","lab.message":"Hello from v2"}}' || exit 1
 
 deadline=$((SECONDS + 90))
 while true; do
-  if verify_all v2 "Xin chào từ v2"; then
-    echo "PASS: mọi replica đã hội tụ về v2, không restart hoặc thay Pod"
+  if verify_all v2 "Hello from v2"; then
+    echo "PASS: all replicas converged to v2 without restarts or Pod replacement"
     break
   else
     result=$?
   fi
 
   if [ "$result" -eq 2 ]; then
-    echo "FAIL: bằng chứng so sánh không còn hợp lệ"
+    echo "FAIL: comparison baseline is no longer valid"
     exit 1
   fi
 
   if [ "$SECONDS" -ge "$deadline" ]; then
-    echo "FAIL: hết thời gian chờ toàn bộ replica nhận v2"
+    echo "FAIL: timed out waiting for all replicas to receive v2"
     exit 1
   fi
 
@@ -672,36 +672,36 @@ while true; do
 done
 ```
 
-Script yêu cầu Bash, không phải PowerShell hoặc `sh`. Các lần gọi API có timeout; thời điểm kết thúc vòng đợi còn phụ thuộc thời gian request đang chạy.
+The script requires Bash, not PowerShell or `sh`. API calls have timeouts; loop termination also depends on the duration of in-flight requests.
 
-Điểm cần đọc trong kết quả:
+Key points to read in the output:
 
-- Mỗi vòng PASS đầy đủ có ba tên Pod khác nhau.
-- Response của từng Pod phải khớp UID đã lấy từ Kubernetes.
-- `version` và `message` phải khớp cùng phiên bản logic.
-- `processId`, UID và thông tin restart giữ nguyên.
-- Việc một Pod cũ biến mất không được coi là “đã cập nhật”; script dừng để chụp lại một phép thử có phạm vi rõ ràng.
+- Every full PASS iteration shows three distinct Pod names.
+- Each Pod's response matches the UID retrieved from Kubernetes.
+- `version` and `message` match the same logical version.
+- `processId`, UID, and restart info remain unchanged.
+- An old Pod disappearing must not be treated as "updated"; the script halts to preserve a clearly scoped test.
 
-Trong thời gian phép thử, giữ nguyên replicas, không rollout và không bật HPA thay đổi tập Pod. Nếu có sự cố hạ tầng hoặc rollout song song, ghi nhận phép thử bị gián đoạn; không dùng tập Pod mới để âm thầm thay thế tập cần chứng minh.
+During the test, keep replicas fixed, do not trigger rollouts, and do not enable an HPA that alters the Pod set. If infrastructure disruption or a concurrent rollout occurs, record the test as interrupted; never silently replace the target set with new Pods.
 
-Kết quả kỳ vọng, chỉ để minh họa định dạng:
+Expected output, shown only to illustrate format:
 
 ```text
 PASS orders-api-...-aaa  <uid-a>  <process-a>  v2
 PASS orders-api-...-bbb  <uid-b>  <process-b>  v2
 PASS orders-api-...-ccc  <uid-c>  <process-c>  v2
-PASS: mọi replica đã hội tụ về v2, không restart hoặc thay Pod
+PASS: all replicas converged to v2 without restarts or Pod replacement
 ```
 
-Đây là kiểm chứng hội tụ trong một cửa sổ quan sát, không phải bằng chứng mọi Pod chuyển đổi cùng một thời điểm. Trong giai đoạn chuyển tiếp, một số Pod có thể trả v1 trong khi Pod khác đã trả v2.
+This verifies convergence within an observation window, not proof that all Pods switch at the exact same instant. During the transition, some Pods may return v1 while others already return v2.
 
-## 10. Gây lỗi để chứng minh phép kiểm tra phát hiện được replica bị bỏ sót
+## 10. Injecting Failures to Prove Verification Catches Missed Replicas
 
-Chỉ thực hiện sau khi v2 đã hội tụ và không còn phép cập nhật trước đang diễn ra.
+Execute this only after v2 has converged and no previous update is still in progress.
 
-### 10.1. Chặn refresh đến một replica
+### 10.1. Blocking Refresh to One Replica
 
-Chọn một Pod thực tế từ danh sách:
+Pick an actual Pod from the list:
 
 ```bash
 kubectl get pods -n watcher-lab -l app=orders-api
@@ -709,77 +709,77 @@ TARGET_POD=orders-api-xxxxxxxxxx-yyyyy
 
 kubectl label pod "$TARGET_POD" -n watcher-lab refresh-enabled=false --overwrite
 
-kubectl patch configmap orders-live -n watcher-lab --type merge   -p '{"data":{"lab.version":"v3","lab.message":"Xin chào từ v3"}}'
+kubectl patch configmap orders-live -n watcher-lab --type merge   -p '{"data":{"lab.version":"v3","lab.message":"Hello from v3"}}'
 ```
 
-Thay tên mẫu bằng Pod được chọn. Policy cho cổng 8080 vẫn áp dụng, nên có thể tiếp tục đọc `/snapshot`; policy cho cổng 9090 không còn chọn Pod đó.
+Replace the placeholder name with your chosen Pod. The port 8080 policy still applies, so `/snapshot` remains readable; the port 9090 policy no longer selects that Pod.
 
-Dùng `verify_all v3 "Xin chào từ v3"` trong phiên Bash đang giữ baseline để quan sát. Khi CNI thực thi đúng policy và không có rule khác mở 9090, kết quả dự kiến là các replica nhận được refresh chuyển sang v3, replica bị chặn còn v2. Log Watcher có thể báo timeout hoặc lỗi kết nối đến đích đó.
+Run `verify_all v3 "Hello from v3"` inside the Bash session holding the baseline to observe. When the CNI enforces policies properly and no other rule opens port 9090, expect the replicas that receive refresh to move to v3 while the blocked replica stays on v2. Watcher logs may report a timeout or connection error to that target.
 
-Không khẳng định các replica còn lại chắc chắn cập nhật chỉ từ log gửi: đọc response của từng Pod. Nếu tất cả vẫn nhận v3, kiểm tra CNI, policy khác, đường quản trị thực tế hoặc nguyên nhân tiến trình đã được cập nhật ngoài phép thử.
+Do not claim the remaining replicas definitely updated solely from send logs: read each Pod's response. If all Pods still receive v3, inspect the CNI, other policies, the actual management path, or whether processes updated outside the test.
 
-Khôi phục label rồi tạo một thay đổi mới:
+Restore the label and create a new change:
 
 ```bash
 kubectl label pod "$TARGET_POD" -n watcher-lab refresh-enabled=true --overwrite
 
-kubectl patch configmap orders-live -n watcher-lab --type merge   -p '{"data":{"lab.version":"v4","lab.message":"Xin chào từ v4"}}'
+kubectl patch configmap orders-live -n watcher-lab --type merge   -p '{"data":{"lab.version":"v4","lab.message":"Hello from v4"}}'
 ```
 
-Chạy lại kiểm chứng toàn bộ với v4. Không giả định việc mở lại đường mạng tự phát lại mọi sự kiện đã bỏ lỡ; patch mới tạo mốc kiểm tra rõ ràng.
+Re-run full verification with v4. Do not assume reopening the network path automatically replays missed events; a fresh patch establishes a clean verification checkpoint.
 
-### 10.2. Bỏ label kích hoạt của ConfigMap
+### 10.2. Removing the Trigger Label from the ConfigMap
 
-Một bài thử khác là bỏ label `spring.cloud.kubernetes.config`, rồi đổi dữ liệu sang một phiên bản thử mới. Ứng dụng vẫn có thể đọc dữ liệu mới khi được refresh bằng một con đường khác, nhưng Watcher không được kỳ vọng phát thông báo theo quy tắc label của bài.
+Another test is to remove the `spring.cloud.kubernetes.config` label and then update data to a new test version. The application can still read new data if refreshed via another path, but Watcher is not expected to emit notifications under this lesson's label rules.
 
-Xác nhận mọi replica giữ phiên bản cũ trong khoảng quan sát; sau đó khôi phục label và đổi sang một phiên bản tiếp theo để kiểm chứng lại. Tách các mốc, không chạy đồng thời với thử chặn mạng.
+Confirm all replicas keep the old version during the observation window; then restore the label and change to a subsequent version to re-verify. Keep checkpoints separate and do not run concurrently with the network-blocking test.
 
-### 10.3. Đặt sai bean cập nhật
+### 10.3. Misconfiguring the Updatable Bean
 
-Có thể bỏ `@RefreshScope` khỏi `LiveMessage` trong một image thử riêng rồi lặp lại bài. Khi đó phân biệt:
+You can remove `@RefreshScope` from `LiveMessage` in a separate test image and repeat the exercise. Then distinguish:
 
-- Request refresh đã đến ứng dụng.
-- `Environment` có thể đã được tải lại.
-- Bean singleton giữ giá trị từ constructor vẫn trả dữ liệu cũ.
+- Refresh requests reached the application.
+- `Environment` may have reloaded.
+- The singleton bean holding constructor values still returns old data.
 
-Tình huống này cho thấy HTTP 200 chưa chứng minh hành vi nghiệp vụ đã sử dụng cấu hình mới.
+This scenario shows that HTTP 200 does not prove business behavior is using the new configuration.
 
-## 11. Chẩn đoán theo từng chặng
+## 11. Diagnosing by Stage
 
-| Bằng chứng | Chặng nên kiểm tra |
+| Evidence | Stage to Check |
 | --- | --- |
-| Watcher nhận 403 từ API server | ServiceAccount, resource/verb, namespace và RoleBinding của Watcher |
-| Không có thông báo sau patch | Namespace theo dõi, label nguồn, bộ lọc và dữ liệu thay đổi |
-| Watcher không tìm thấy instance | Annotation apps, tên Service, selector, Endpoints và trạng thái Ready |
-| Refresh đi vào 8080 hoặc sai path | Annotation Actuator hoặc cấu hình cổng/path của Watcher |
-| Timeout tới một replica | Pod IP, cổng 9090, NetworkPolicy và kết nối từ Watcher |
-| HTTP 401/403 từ ứng dụng | Cơ chế xác thực, vai trò và CSRF của endpoint quản trị |
-| HTTP 404 | Endpoint có được cung cấp/expose, path và cổng thực tế |
-| HTTP 200 nhưng snapshot vẫn cũ | Nguồn có hiệu lực, bean refresh scope và dữ liệu mới có được tải |
-| Chỉ vài response qua Service có v2 | Chưa có bằng chứng trên từng replica |
-| v2 xuất hiện cùng UID/processId mới | Có khởi động lại hoặc thay Pod; chưa chứng minh refresh tại chỗ |
+| Watcher receives 403 from API server | Watcher's ServiceAccount, resources/verbs, namespace, and RoleBinding |
+| No notification after patch | Watched namespace, source label, filters, and whether data actually changed |
+| Watcher finds no instances | Apps annotation, Service name, selector, Endpoints, and Ready status |
+| Refresh hits 8080 or wrong path | Actuator annotation or Watcher port/path configuration |
+| Timeout to one replica | Pod IP, port 9090, NetworkPolicy, and connectivity from Watcher |
+| HTTP 401/403 from application | Management endpoint auth mechanism, roles, and CSRF |
+| HTTP 404 | Whether endpoint is enabled/exposed, actual path, and port |
+| HTTP 200 but snapshot still stale | Effective source, refresh-scope bean, and whether new data loaded |
+| Only some Service responses show v2 | Lacks per-replica proof |
+| v2 appears with new UID/processId | Restart or Pod replacement occurred; in-place refresh not proven |
 
-Khi cần bật DEBUG, giới hạn vào các logger Watcher được tài liệu phiên bản hỗ trợ và chỉ dùng dữ liệu giả. Thu hồi cấu hình log tạm sau khi đã có bằng chứng.
+When DEBUG logging is needed, scope it to Watcher loggers documented for your version and use only dummy data. Revert temporary log settings once evidence is collected.
 
-Nếu chuyển bài sang ConfigMap/Secret mount, cần bổ sung kiểm tra thời điểm tệp cập nhật, tránh `subPath` nếu cần cập nhật tự động và điều chỉnh refresh delay theo cluster. Tệp đổi không tự bảo đảm bean đã bind lại. [Cập nhật ConfigMap được mount](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
+If switching this exercise to mounted ConfigMaps/Secrets, add checks for file update propagation time, avoid `subPath` if automatic updates are needed, and tune the refresh delay for your cluster. File updates alone do not guarantee beans have rebound. [Updating mounted ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically)
 
-Không dùng refresh làm giải pháp cho mọi cấu hình: đổi cổng server, tài nguyên không hỗ trợ refresh hoặc credential của một số pool có thể cần quy trình rollout riêng.
+Do not treat refresh as a universal solution for all configuration: changing server ports, non-refreshable resources, or certain pool credentials may require a dedicated rollout workflow.
 
-## 12. Bằng chứng nộp bài và hoàn trả môi trường
+## 12. Submission Evidence and Environment Restoration
 
-Báo cáo tối thiểu gồm:
+Minimum report contents:
 
-| Nội dung | Bằng chứng cần lưu |
+| Item | Evidence to Save |
 | --- | --- |
-| Phiên bản thực hành | Boot, BOM, Watcher image tag/digest, image ứng dụng |
-| Mốc ban đầu | Ba tên Pod, UID, processId, restartCount, v1 |
-| Lần cập nhật thành công | Thời điểm patch, phiên bản logic, kết quả trên từng Pod |
-| Ca lỗi một replica | Pod bị chặn, trạng thái các replica, lỗi ở Watcher |
-| Lần khôi phục | Label được trả lại, phiên bản mới và hội tụ đủ ba replica |
-| Phạm vi kết luận | Refresh tại chỗ đạt hay phép thử bị gián đoạn bởi restart/rollout |
+| Lab versions | Boot, BOM, Watcher image tag/digest, application image |
+| Initial baseline | Three Pod names, UIDs, processIds, restartCounts, v1 |
+| Successful update | Patch timestamp, logical version, per-Pod results |
+| Single-replica failure case | Blocked Pod, replica states, Watcher errors |
+| Recovery run | Restored label, new version, convergence across all three replicas |
+| Conclusion scope | Whether in-place refresh passed or test was invalidated by restart/rollout |
 
-Không coi `kubectl rollout status` hoặc Watcher Ready là bằng chứng cấu hình đã đồng bộ. Không sửa Deployment trong phép thử rồi dùng restart làm cách đạt yêu cầu.
+Do not treat `kubectl rollout status` or Watcher Ready as proof that configuration synchronized. Do not edit the Deployment during the test and rely on a restart to satisfy expectations.
 
-Sau thực hành, trả lại label bị thay đổi, dừng port-forward nếu có và xóa đúng các tài nguyên đã tạo trong namespace học tập bằng các manifest tương ứng. Chỉ xóa cả namespace khi nó được tạo riêng cho bài và không chứa tài nguyên cần giữ.
+After practicing, restore modified labels, stop any port-forwards, and delete only the resources created in the learning namespace using their corresponding manifests. Only delete the entire namespace if it was created solely for this exercise and holds no resources to preserve.
 
-Bài đạt khi cả ba replica trong tập đã chụp nhận cùng phiên bản cấu hình mới, vẫn là cùng Pod và tiến trình, các quyền được tách theo vai trò, cổng refresh được giới hạn đúng, đồng thời ca lỗi chứng minh được phép kiểm tra phát hiện một replica chưa cập nhật.
+The lab passes when all three replicas in the captured set receive the same new configuration version while remaining the exact same Pods and processes, permissions are separated by role, the refresh port is properly restricted, and the failure test proves your check detects an un-updated replica.

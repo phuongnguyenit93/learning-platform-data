@@ -1,61 +1,61 @@
-# URI kết nối trực tiếp và URI có định tuyến
+# Direct Connection URIs and Routing URIs
 
-Spring Data Neo4j (SDN) sử dụng Neo4j Java Driver để mở kết nối Bolt, chạy Cypher và làm việc với node cùng relationship. Khi ứng dụng kết nối tới một máy Neo4j đơn lẻ, địa chỉ máy chủ thường là đủ. Khi database chạy trong causal cluster, ứng dụng cần chọn cách kết nối để driver có thể gửi thao tác tới đúng thành viên và tiếp tục hoạt động khi topology thay đổi.
+Spring Data Neo4j (SDN) uses the Neo4j Java Driver to open Bolt connections, run Cypher, and work with nodes and relationships. When an application connects to a single Neo4j machine, the server address is usually enough. When the database runs in a causal cluster, the application needs to choose how to connect so the driver can send operations to the right member and continue operating when the topology changes.
 
-Neo4j Java Driver cung cấp hai nhóm URI chính: **URI trực tiếp** dùng scheme `bolt` và **URI có định tuyến** dùng scheme `neo4j`. Hậu tố bảo mật `+s` hoặc `+ssc` có thể kết hợp với cả hai nhóm. Khác biệt giữa direct và routing nằm ở cách driver chọn máy chủ; hậu tố bảo mật quyết định cách mã hóa và xác thực chứng chỉ TLS.
+The Neo4j Java Driver provides two main URI groups: **direct URIs** using the `bolt` scheme and **routing URIs** using the `neo4j` scheme. The security suffixes `+s` or `+ssc` can be combined with either group. The difference between direct and routing lies in how the driver selects a server; the security suffix determines how TLS encryption and certificate verification are handled.
 
-Bài học này giải thích cách chọn URI cho standalone và cluster, cách routing driver khám phá topology, cách phân biệt read/write routing, cách cấu hình Spring Boot và các lỗi thường gặp khi dùng SDN trong môi trường nhiều máy.
+This lesson explains how to choose URIs for standalone and cluster deployments, how the routing driver discovers topology, how to distinguish read/write routing, how to configure Spring Boot, and common errors when using SDN in a multi-machine environment.
 
-## Cấu trúc và các nhóm URI
+## URI Structure and Groups
 
-Một connection URI có dạng tổng quát:
+A connection URI has the general form:
 
 ~~~text
 <scheme>://<host>[:<port>]
 ~~~
 
-- `scheme` chọn direct driver hay routing driver, đồng thời có thể quy định TLS.
-- `host` là địa chỉ đầu vào ban đầu để driver kết nối.
-- `port` là cổng Bolt, mặc định thường là `7687` nếu không chỉ định.
+- `scheme` selects either the direct driver or the routing driver, and may also specify TLS.
+- `host` is the initial entry address the driver connects to.
+- `port` is the Bolt port, defaulting to `7687` if not specified.
 
-Các scheme Java Driver hiện hành thường dùng:
+Commonly used current Java Driver schemes:
 
-| URI scheme | Kiểu kết nối | Bảo mật |
+| URI scheme | Connection type | Security |
 |---|---|---|
-| `bolt://` | Trực tiếp tới host được chỉ định | Không mã hóa theo scheme |
-| `bolt+s://` | Trực tiếp tới host được chỉ định | TLS, xác minh chứng chỉ CA |
-| `bolt+ssc://` | Trực tiếp tới host được chỉ định | TLS, chấp nhận chứng chỉ tự ký |
-| `neo4j://` | Có định tuyến qua routing table | Không mã hóa theo scheme |
-| `neo4j+s://` | Có định tuyến qua routing table | TLS, xác minh chứng chỉ CA |
-| `neo4j+ssc://` | Có định tuyến qua routing table | TLS, chấp nhận chứng chỉ tự ký |
+| `bolt://` | Direct to the specified host | Unencrypted by scheme |
+| `bolt+s://` | Direct to the specified host | TLS, CA certificate verification |
+| `bolt+ssc://` | Direct to the specified host | TLS, accepts self-signed certificates |
+| `neo4j://` | Routed via routing table | Unencrypted by scheme |
+| `neo4j+s://` | Routed via routing table | TLS, CA certificate verification |
+| `neo4j+ssc://` | Routed via routing table | TLS, accepts self-signed certificates |
 
-Hai trục cần nhớ:
+Two axes to remember:
 
-- `bolt` so với `neo4j` quyết định driver kết nối thẳng một máy hay sử dụng routing table.
-- `+s` và `+ssc` quyết định chế độ TLS và trust certificate.
+- `bolt` vs. `neo4j` determines whether the driver connects directly to a single machine or uses a routing table.
+- `+s` and `+ssc` determine the TLS mode and certificate trust behavior.
 
-Không nên chọn URI chỉ dựa trên tên scheme. Server phải được cấu hình để hỗ trợ đúng giao thức và chứng chỉ tương ứng. Nếu không chắc chắn, cần xác nhận URI do quản trị viên database hoặc nhà cung cấp dịch vụ cấp.
+Do not choose a URI based solely on the scheme name. The server must be configured to support the corresponding protocol and certificate. When unsure, confirm the URI provided by the database administrator or service provider.
 
-## URI trực tiếp với bolt
+## Direct URIs with bolt
 
-URI `bolt://host:7687` tạo direct driver. Driver kết nối tới đúng host và cổng được chỉ định, không lấy routing table để chuyển transaction sang thành viên khác.
+The URI `bolt://host:7687` creates a direct driver. The driver connects to the exact host and port specified, without fetching a routing table to forward transactions to other members.
 
-Ví dụ:
+Example:
 
 ~~~text
 bolt://db01.internal.example:7687
 ~~~
 
-Cách này phù hợp khi:
+This approach is suitable when:
 
-- Ứng dụng cần kết nối tới một Neo4j standalone.
-- Một tác vụ quản trị phải nhắm tới một máy cụ thể.
-- Hạ tầng bên ngoài đã chịu trách nhiệm chọn node đích và cung cấp endpoint phù hợp.
-- Cần kết nối tới một thành viên cluster cụ thể để phục vụ một mục đích vận hành có chủ đích.
+- The application needs to connect to a standalone Neo4j instance.
+- An administrative task must target a specific machine.
+- External infrastructure is already responsible for selecting the target node and providing an appropriate endpoint.
+- Connecting to a specific cluster member is needed for an intentional operational purpose.
 
-Direct driver không tự phát hiện topology cluster, không tự chuyển sang primary khác nếu host đích gặp sự cố và không phân phối read transaction tới các secondary. Nếu host đó dừng hoạt động, ứng dụng cần cơ chế failover bên ngoài hoặc cấu hình lại endpoint.
+A direct driver does not automatically discover cluster topology, does not automatically fail over to another primary if the target host fails, and does not distribute read transactions to secondaries. If that host stops operating, the application needs an external failover mechanism or endpoint reconfiguration.
 
-### Ví dụ Java Driver với direct URI
+### Java Driver Example with Direct URI
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -91,51 +91,51 @@ public class DirectConnectionExample {
 }
 ~~~
 
-`GraphDatabase.driver(...)` tạo Driver và connection pool; việc tạo object Driver chưa nhất thiết mở kết nối mạng ngay. `verifyConnectivity()` chủ động xác minh kết nối và thông tin xác thực. `executeRead(...)` khai báo thao tác đọc trong transaction, nhưng vì driver là direct nên thao tác vẫn chạy trên host được chỉ định.
+`GraphDatabase.driver(...)` creates the `Driver` and connection pool; creating the `Driver` object does not necessarily open a network connection immediately. `verifyConnectivity()` actively verifies the connection and authentication credentials. `executeRead(...)` declares a read operation in a transaction, but because the driver is direct, the operation still runs on the specified host.
 
-Driver là thread-safe và tốn tài nguyên để khởi tạo. Ứng dụng nên tạo một instance dùng chung thay vì tạo Driver mới cho mỗi request. Đóng Driver khi ứng dụng dừng để giải phóng connection pool.
+`Driver` is thread-safe and expensive to initialize. Applications should create a single shared instance instead of creating a new `Driver` for each request. Close the `Driver` when the application stops to release the connection pool.
 
-## URI có định tuyến với neo4j
+## Routing URIs with neo4j
 
-URI `neo4j://host:7687` tạo routing driver. Driver kết nối tới địa chỉ đầu vào, nhận routing table từ server rồi sử dụng các địa chỉ trong bảng để gửi transaction tới thành viên phù hợp.
+The URI `neo4j://host:7687` creates a routing driver. The driver connects to the entry address, receives a routing table from the server, and then uses the addresses in the table to send transactions to the appropriate member.
 
-Ví dụ:
+Example:
 
 ~~~text
 neo4j://cluster-entry.internal.example:7687
 ~~~
 
-Routing driver có thể sử dụng với causal cluster và cả một số cấu hình standalone hỗ trợ routing interface. Khi kết nối cluster, driver khám phá các thành viên và vai trò của chúng, sau đó chọn server theo access mode của transaction.
+The routing driver can be used with a causal cluster as well as some standalone configurations that support the routing interface. When connecting to a cluster, the driver discovers the members and their roles, then selects a server according to the transaction's access mode.
 
-Luồng tổng quát:
+General flow:
 
 ~~~text
-Ứng dụng SDN
+SDN Application
     |
     v
 Neo4j Java Driver
     |
-    | Kết nối tới URI đầu vào
+    | Connects to entry URI
     v
 Cluster entry point
     |
-    | Trả routing table
+    | Returns routing table
     v
-Driver cập nhật topology
+Driver updates topology
     |
-    +------> Primary: transaction ghi
+    +------> Primary: write transactions
     |
-    +------> Secondary/read replica: transaction đọc
+    +------> Secondary/read replica: read transactions
     |
     v
-Driver refresh routing table theo chu kỳ
+Driver periodically refreshes routing table
 ~~~
 
-URI đầu vào là điểm bắt đầu khám phá cluster, không nhất thiết là máy sẽ xử lý mọi query. Sau khi nhận routing table, driver có thể kết nối trực tiếp tới các địa chỉ được quảng bá trong bảng.
+The entry URI is the starting point for cluster discovery, not necessarily the machine that will handle every query. After receiving the routing table, the driver can connect directly to the addresses advertised in the table.
 
-Routing driver hỗ trợ failover tốt hơn direct driver vì có thể làm mới routing table và chọn thành viên khác khi topology thay đổi. Tuy nhiên, nó không bảo đảm ứng dụng luôn kết nối thành công nếu toàn bộ cluster không khả dụng, routing table không truy cập được hoặc các địa chỉ được quảng bá không thể truy cập từ mạng client.
+The routing driver supports failover better than the direct driver because it can refresh the routing table and pick another member when topology changes. However, it does not guarantee the application will always connect successfully if the entire cluster is unavailable, the routing table is unreachable, or the advertised addresses cannot be reached from the client network.
 
-### Ví dụ Java Driver với routing URI
+### Java Driver Example with Routing URI
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -176,60 +176,60 @@ public class RoutingConnectionExample {
 }
 ~~~
 
-Trong ví dụ, `executeRead(...)` đánh dấu transaction là đọc để routing driver có thể chọn server đọc phù hợp. Với thao tác ghi, dùng `executeWrite(...)`. Nếu ứng dụng chỉ dùng transaction mặc định mà không khai báo access mode phù hợp, driver có thể xem đó là transaction read/write và gửi tới primary.
+In the example, `executeRead(...)` marks the transaction as read so the routing driver can choose an appropriate read server. For write operations, use `executeWrite(...)`. If the application only uses default transactions without declaring the appropriate access mode, the driver may treat it as a read/write transaction and send it to the primary.
 
-Một routing URI cũng có thể kết nối tới một địa chỉ thuộc cluster bất kỳ làm entry point. Tuy nhiên, nếu chỉ khai báo một entry point và máy đó không sẵn sàng, driver không thể lấy routing table mới từ chính entry point ấy. Có thể tăng khả năng khám phá bằng DNS có nhiều địa chỉ A/AAAA, custom address resolver hoặc một endpoint đầu vào ổn định được hạ tầng quản lý.
+A routing URI can also connect to any cluster address as an entry point. However, if only one entry point is declared and that machine is unavailable, the driver cannot obtain a new routing table from that entry point itself. Discovery resilience can be improved using DNS with multiple A/AAAA records, a custom address resolver, or a stable entry endpoint managed by infrastructure.
 
-## Direct và routing khác nhau ở đâu?
+## How Do Direct and Routing Differ?
 
-| Tiêu chí | Direct URI (`bolt`) | Routing URI (`neo4j`) |
+| Criterion | Direct URI (`bolt`) | Routing URI (`neo4j`) |
 |---|---|---|
-| Máy đích ban đầu | Host trong URI | Host trong URI để khám phá |
-| Routing table | Không sử dụng | Có |
-| Chuyển transaction theo vai trò cluster | Không | Có |
-| Tự khám phá thành viên khác | Không | Có |
-| Phân phối read/write theo access mode | Không | Có |
-| Failover theo topology cluster | Cần cơ chế ngoài driver | Driver có thể refresh routing table và chọn server khác |
-| Phù hợp nhất | Standalone hoặc một host cụ thể | Causal cluster hoặc deployment hỗ trợ routing |
+| Initial target machine | Host in URI | Host in URI for discovery |
+| Routing table | Not used | Used |
+| Routes transactions by cluster role | No | Yes |
+| Auto-discovers other members | No | Yes |
+| Distributes read/write by access mode | No | Yes |
+| Failover on cluster topology changes | Requires mechanism outside the driver | Driver can refresh routing table and select another server |
+| Best suited for | Standalone or a specific host | Causal cluster or deployment supporting routing |
 
-Một điểm dễ nhầm: `neo4j://` không chỉ dành riêng cho cluster. Neo4j 4.x trở lên cung cấp routing interface cho cả standalone; routing driver có thể lấy routing table từ một instance đơn lẻ. Vì vậy, với standalone Neo4j hiện đại, cả `bolt://` và `neo4j://` có thể hoạt động. Chọn `bolt://` khi cần nhắm trực tiếp một host; chọn `neo4j://` khi muốn dùng cơ chế routing của driver.
+A common point of confusion: `neo4j://` is not exclusively for clusters. Neo4j 4.x and later provide a routing interface even for standalone instances; a routing driver can obtain a routing table from a single instance. Therefore, with modern standalone Neo4j, both `bolt://` and `neo4j://` can work. Choose `bolt://` when you need to target a specific host directly; choose `neo4j://` when you want to use the driver's routing mechanism.
 
-Với Neo4j 3.x standalone, routing interface chưa có như các phiên bản mới, do đó `bolt://` là lựa chọn phù hợp. Scheme lịch sử `bolt+routing://` đã được thay thế bởi `neo4j://` trong dòng driver/Neo4j 4.x; không dùng nó cho cấu hình mới.
+With Neo4j 3.x standalone, the routing interface does not exist as in newer versions, so `bolt://` is the appropriate choice. The historical `bolt+routing://` scheme has been replaced by `neo4j://` in the 4.x driver/Neo4j line; do not use it in new configurations.
 
-## TLS: +s và +ssc
+## TLS: +s and +ssc
 
-Direct và routing URI đều có biến thể bảo mật. Hậu tố TLS không làm thay đổi việc driver có routing hay không:
+Both direct and routing URIs have secure variants. The TLS suffix does not change whether the driver performs routing:
 
-- `bolt+s://`: direct connection, bật TLS và xác minh chứng chỉ theo CA đáng tin cậy.
-- `bolt+ssc://`: direct connection, bật TLS và chấp nhận chứng chỉ tự ký.
-- `neo4j+s://`: routing connection, bật TLS và xác minh chứng chỉ theo CA đáng tin cậy.
-- `neo4j+ssc://`: routing connection, bật TLS và chấp nhận chứng chỉ tự ký.
+- `bolt+s://`: direct connection, enables TLS and verifies certificates against a trusted CA.
+- `bolt+ssc://`: direct connection, enables TLS and accepts self-signed certificates.
+- `neo4j+s://`: routing connection, enables TLS and verifies certificates against a trusted CA.
+- `neo4j+ssc://`: routing connection, enables TLS and accepts self-signed certificates.
 
-Ví dụ với Aura:
+Example with Aura:
 
 ~~~text
 neo4j+s://<instance-id>.databases.neo4j.io
 ~~~
 
-Aura thường cung cấp URI `neo4j+s://` vì kết nối dùng TLS với chứng chỉ được xác minh. Dùng chính URI trong thông tin kết nối của instance thay vì tự đoán hostname hoặc đổi scheme.
+Aura typically provides a `neo4j+s://` URI because the connection uses TLS with a verified certificate. Use the exact URI from the instance's connection details rather than guessing the hostname or changing the scheme.
 
-Ví dụ môi trường nội bộ dùng chứng chỉ CA:
+Example for an internal environment using a CA certificate:
 
 ~~~text
 neo4j+s://graph-cluster.example.com:7687
 ~~~
 
-`+ssc` hữu ích cho môi trường thử nghiệm dùng chứng chỉ tự ký. Không nên chọn nó chỉ để né lỗi chứng chỉ trong production; hãy cài CA certificate đúng cách và dùng `+s` khi có thể.
+`+ssc` is useful for test environments using self-signed certificates. Do not choose it merely to bypass certificate errors in production; install the CA certificate properly and use `+s` whenever possible.
 
-Không trộn cấu hình trust/encryption trong Driver Config một cách tùy tiện với scheme URI đã quy định TLS. Scheme URI xác định hành vi bảo mật của kết nối; nếu cần trust strategy đặc biệt, hãy theo đúng hướng dẫn của Java Driver cho phiên bản đang dùng.
+Do not arbitrarily mix trust/encryption settings in Driver Config with a URI scheme that already specifies TLS. The URI scheme determines the connection's security behavior; if a special trust strategy is needed, follow the Java Driver documentation for the exact version in use.
 
-## Cấu hình URI trong Spring Boot và Spring Data Neo4j
+## Configuring URIs in Spring Boot and Spring Data Neo4j
 
-Spring Boot tự cấu hình Neo4j Driver từ các property `spring.neo4j.*`. SDN sử dụng Driver này cho repository, `Neo4jTemplate` và `Neo4jClient`.
+Spring Boot auto-configures the Neo4j Driver from `spring.neo4j.*` properties. SDN uses this Driver for repositories, `Neo4jTemplate`, and `Neo4jClient`.
 
-### Kết nối trực tiếp tới một máy
+### Direct Connection to a Single Machine
 
-Ví dụ `application.properties` cho một instance nội bộ:
+Example `application.properties` for a local instance:
 
 ~~~properties
 spring.neo4j.uri=bolt://localhost:7687
@@ -237,11 +237,11 @@ spring.neo4j.authentication.username=neo4j
 spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 ~~~
 
-Trong môi trường production, cung cấp password qua biến môi trường hoặc secret manager, không commit thông tin xác thực vào repository.
+In production environments, supply the password via an environment variable or secret manager; do not commit credentials to the repository.
 
-### Kết nối routing tới cluster
+### Routing Connection to a Cluster
 
-Chỉ cần đổi URI sang scheme routing và host entry point:
+Simply change the URI to the routing scheme and entry point host:
 
 ~~~properties
 spring.neo4j.uri=neo4j://cluster-entry.internal.example:7687
@@ -249,7 +249,7 @@ spring.neo4j.authentication.username=neo4j
 spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 ~~~
 
-Với cluster bật TLS và dùng chứng chỉ CA:
+For a cluster with TLS enabled using a CA certificate:
 
 ~~~properties
 spring.neo4j.uri=neo4j+s://cluster-entry.internal.example:7687
@@ -257,11 +257,11 @@ spring.neo4j.authentication.username=neo4j
 spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 ~~~
 
-Không cần tạo riêng một Driver bean chỉ để dùng routing nếu Spring Boot đã auto-configure Driver. Các repository SDN và Neo4jClient sẽ sử dụng Driver do Spring quản lý. Nếu tự khai báo Driver bean, cần đảm bảo nó thay thế cấu hình mặc định đúng cách và được đóng theo vòng đời ứng dụng.
+There is no need to create a separate Driver bean just to use routing if Spring Boot already auto-configures the Driver. SDN repositories and `Neo4jClient` will use the Spring-managed Driver. If you define a Driver bean manually, make sure it replaces the default configuration properly and is closed with the application lifecycle.
 
-### Kiểm tra kết nối khi ứng dụng khởi động
+### Verifying Connectivity on Application Startup
 
-Có thể inject Driver để kiểm tra kết nối và lấy thông tin server:
+You can inject the Driver to verify connectivity and inspect server information:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -279,13 +279,13 @@ public class Neo4jConnectionCheck {
 }
 ~~~
 
-`verifyConnectivity()` giúp phát hiện sớm URI, credential, TLS hoặc network không hợp lệ. Nó không thay thế health check liên tục cho cluster và cũng không chứng minh mọi thành viên trong routing table đều truy cập được từ ứng dụng. Hãy kiểm tra log driver và cấu hình advertised address khi kết nối khởi tạo được nhưng query tới thành viên khác thất bại.
+`verifyConnectivity()` helps detect invalid URIs, credentials, TLS, or network issues early. It does not replace continuous cluster health checks, nor does it prove every member in the routing table is reachable from the application. Check driver logs and advertised address configuration if the initial connection succeeds but queries to other members fail.
 
-## Routing read và write trong cluster
+## Read and Write Routing in a Cluster
 
-Trong causal cluster, primary có thể xử lý cả read và write. Secondary/read replica phục vụ read và nhận dữ liệu được đồng bộ từ primary; secondary không xử lý write transaction thông thường. Routing driver dùng access mode để chọn nhóm server phù hợp.
+In a causal cluster, the primary can handle both reads and writes. Secondaries/read replicas serve reads and receive data replicated from the primary; secondaries do not handle regular write transactions. The routing driver uses the access mode to select the appropriate server group.
 
-Với Neo4j Java Driver:
+With the Neo4j Java Driver:
 
 ~~~java
 long count = session.executeRead(tx ->
@@ -306,9 +306,9 @@ String created = session.executeWrite(tx ->
 );
 ~~~
 
-Trong SDN, cần đánh dấu các thao tác đọc bằng transaction read-only khi muốn driver route chúng tới secondary. SDN và Java Driver không phân tích Cypher để tự suy ra query nào chỉ đọc; vì vậy, một query đọc qua custom method không tự động được coi là read-only trong mọi trường hợp.
+In SDN, read operations need to be marked with a read-only transaction when you want the driver to route them to secondaries. SDN and the Java Driver do not parse Cypher to infer which queries are read-only; therefore, a read query via a custom method is not automatically treated as read-only in every case.
 
-Repository minh họa:
+Example repository:
 
 ~~~java
 import java.util.List;
@@ -320,7 +320,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Ví dụ service SDN:
+SDN service example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -342,41 +342,41 @@ public class PersonQueryService {
 }
 ~~~
 
-Các repository method đọc dựng sẵn như `findById`, `findAllById`, `findAll` và các method existence được định nghĩa sẵn có thể được đánh dấu read-only theo mặc định. Với custom service/query, hãy kiểm tra transaction metadata và khai báo `@Transactional(readOnly = true)` khi phù hợp.
+Built-in repository read methods such as `findById`, `findAllById`, `findAll`, and predefined existence methods may be marked read-only by default. For custom services/queries, verify transaction metadata and declare `@Transactional(readOnly = true)` when appropriate.
 
-Read routing có thể trả về dữ liệu hơi trễ hơn primary do replication. Nếu use case yêu cầu đọc ngay những gì vừa ghi, cần bảo đảm causal consistency; không tùy tiện bỏ read-only chỉ để ép tất cả truy vấn vào primary nếu không có yêu cầu nhất quán như vậy.
+Read routing may return slightly stale data compared to the primary due to replication. If a use case requires reading immediately what was just written, causal consistency must be ensured; do not arbitrarily remove read-only just to force all queries onto the primary if such consistency is not required.
 
-## URI routing không thay thế bookmark
+## Routing URIs Do Not Replace Bookmarks
 
-Routing và bookmark giải quyết hai vấn đề khác nhau:
+Routing and bookmarks solve two different problems:
 
-- **Routing URI** giúp driver khám phá cluster và chọn máy chủ theo access mode.
-- **Bookmark** mang thông tin causal consistency để transaction tiếp theo có thể chờ dữ liệu từ transaction trước đã được áp dụng.
+- **Routing URIs** help the driver discover the cluster and select servers by access mode.
+- **Bookmarks** carry causal consistency information so a subsequent transaction can wait until data from a previous transaction has been applied.
 
-Một routing driver có thể gửi read transaction tới secondary. Nếu thao tác đọc phải nhìn thấy dữ liệu vừa commit ở transaction trước, bookmark cho phép driver duy trì thứ tự nhân quả. SDN quản lý bookmark nội bộ cho các transaction liên tiếp trong cùng thread hoặc cùng reactive stream; ứng dụng SDN thông thường không cần tự truyền bookmark cho mỗi lời gọi repository.
+A routing driver can send read transactions to a secondary. If a read operation must see data just committed in a prior transaction, bookmarks allow the driver to preserve causal ordering. SDN manages bookmarks internally for consecutive transactions on the same thread or within the same reactive stream; typical SDN applications do not need to pass bookmarks manually on each repository call.
 
-Đối với ứng dụng dùng nhiều Driver/session hoặc trao đổi bookmark qua nhiều tiến trình, cần tìm hiểu bookmark manager và bookmark API của Java Driver. Không giả định chỉ cần đổi từ `bolt://` sang `neo4j://` là mọi lần đọc ở mọi session sẽ tự động có read-your-own-writes.
+For applications using multiple Drivers/sessions or exchanging bookmarks across multiple processes, look into the Java Driver's bookmark manager and bookmark APIs. Do not assume that merely switching from `bolt://` to `neo4j://` automatically gives read-your-own-writes across all sessions.
 
-## DNS, advertised address và khả năng truy cập mạng
+## DNS, Advertised Addresses, and Network Reachability
 
-Routing driver nhận routing table từ server. Bảng này chứa địa chỉ của các thành viên mà driver cần kết nối. Vì thế, việc chỉ truy cập được host entry point chưa đủ.
+The routing driver receives a routing table from the server. This table contains the addresses of the members that the driver needs to connect to. Therefore, being able to reach only the entry point host is not enough.
 
-Các vấn đề triển khai thường gặp:
+Common deployment issues:
 
-- Server quảng bá hostname nội bộ chỉ phân giải được trong subnet khác.
-- Firewall cho phép kết nối tới entry point nhưng chặn các Bolt address trong routing table.
-- Container hoặc Kubernetes pod phân giải DNS khác với máy chạy Neo4j.
-- Certificate không chứa hostname được quảng bá trong subject alternative name.
-- Chỉ một entry point được khai báo và entry point đó ngừng hoạt động.
-- Cấu hình advertised address trả về IP riêng không thể truy cập từ client ngoài mạng.
+- The server advertises internal hostnames that only resolve in a different subnet.
+- The firewall allows connections to the entry point but blocks the Bolt addresses listed in the routing table.
+- Containers or Kubernetes pods resolve DNS differently from the machines running Neo4j.
+- The certificate does not include the advertised hostname in its Subject Alternative Name (SAN).
+- Only one entry point is configured and that entry point goes down.
+- Advertised address configuration returns private IPs unreachable from external client networks.
 
-Trong cluster self-managed, quản trị viên cần cấu hình routing listen/advertised address để client nhận được endpoint có thể truy cập. Driver custom resolver có thể giúp ánh xạ địa chỉ entry point sang một tập địa chỉ ban đầu, nhưng resolver không tự sửa các địa chỉ được server quảng bá trong routing table. Vì vậy, cần cấu hình server/network đúng thay vì chỉ sửa client.
+In a self-managed cluster, administrators must configure routing listen/advertised addresses so clients receive reachable endpoints. A driver custom resolver can help map an entry point address to an initial set of addresses, but a resolver does not automatically fix addresses advertised by the server in the routing table. Therefore, fix the server/network configuration properly instead of patching only the client.
 
-Nếu các thành viên cluster được công bố qua DNS có nhiều bản ghi A/AAAA, driver có thể sử dụng các địa chỉ đó làm entry point. Nếu dùng resolver, các địa chỉ phải là host hợp lệ và có cổng Bolt tương ứng. Không đưa HTTP endpoint hoặc địa chỉ browser vào connection URI của Java Driver.
+If cluster members are published via DNS with multiple A/AAAA records, the driver can use those addresses as entry points. If using a resolver, the addresses must be valid hosts with corresponding Bolt ports. Do not put HTTP endpoints or browser addresses into the Java Driver connection URI.
 
-## Chẩn đoán kết nối và lỗi thường gặp
+## Connection Diagnostics and Common Errors
 
-Có thể xác minh kết nối trực tiếp bằng Java Driver:
+Connectivity can be verified directly using the Java Driver:
 
 ~~~java
 try (Driver driver = GraphDatabase.driver(
@@ -388,59 +388,58 @@ try (Driver driver = GraphDatabase.driver(
 }
 ~~~
 
-Nếu `verifyConnectivity()` thành công nhưng query trong cluster vẫn lỗi, hãy kiểm tra routing table, advertised address, DNS, firewall, certificate hostname và quyền truy cập database. `verifyConnectivity()` xác nhận driver kết nối được tới database theo URI; nó không chứng minh mọi địa chỉ cluster đã quảng bá đều có thể truy cập.
+If `verifyConnectivity()` succeeds but queries in the cluster still fail, check the routing table, advertised addresses, DNS, firewall, certificate hostnames, and database permissions. `verifyConnectivity()` confirms the driver can connect to the database via the URI; it does not prove that every advertised cluster address is reachable.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Kết nối direct được nhưng routing thất bại | Client không truy cập được địa chỉ trong routing table | Kiểm tra advertised address, DNS và firewall |
-| Write transaction thất bại khi direct vào secondary | Direct driver không tự route write sang primary | Dùng `neo4j://` hoặc kết nối đúng primary khi có lý do vận hành |
-| Read không được phân phối sang replica | Transaction bị xem là read/write | Dùng `executeRead` hoặc `@Transactional(readOnly = true)` |
-| Driver không failover khi host dừng | Dùng `bolt://` direct hoặc chỉ có entry point không sẵn sàng | Dùng routing URI và nhiều entry point/DNS phù hợp |
-| Lỗi certificate sau khi bật TLS | Hostname không khớp certificate hoặc CA chưa được trust | Kiểm tra SAN, trust store và chọn `+s` đúng cách |
-| Aura từ chối URI | Dùng sai host hoặc scheme | Dùng URI `neo4j+s://` do Aura cung cấp |
-| Neo4j 3.x standalone không dùng được `neo4j://` | Server không cung cấp routing interface | Dùng `bolt://` hoặc nâng cấp server |
-| Dùng `bolt+routing://` trong cấu hình mới | Scheme lịch sử đã được thay thế | Dùng `neo4j://` |
-| App kết nối được entry point nhưng lỗi khi query | Routing table chứa địa chỉ không thể truy cập | Sửa server routing advertised address và network |
+| Direct connection works but routing fails | Client cannot reach addresses in the routing table | Check advertised addresses, DNS, and firewall |
+| Write transaction fails when connecting directly to a secondary | Direct driver does not automatically route writes to primary | Use `neo4j://` or connect directly to the primary when operationally required |
+| Reads are not distributed to replicas | Transaction is treated as read/write | Use `executeRead` or `@Transactional(readOnly = true)` |
+| Driver does not fail over when a host stops | Using direct `bolt://` or only having an unavailable entry point | Use a routing URI and multiple entry points / appropriate DNS |
+| Certificate error after enabling TLS | Hostname does not match certificate or CA is not trusted | Check SAN, trust store, and choose `+s` properly |
+| Aura rejects URI | Wrong host or scheme used | Use the `neo4j+s://` URI provided by Aura |
+| Neo4j 3.x standalone cannot use `neo4j://` | Server does not provide a routing interface | Use `bolt://` or upgrade the server |
+| Using `bolt+routing://` in new configuration | Historical scheme has been superseded | Use `neo4j://` |
+| App connects to entry point but fails on query | Routing table contains unreachable addresses | Fix server routing advertised address and network |
 
-## Quy trình chọn URI
+## URI Selection Workflow
 
-Khi cấu hình một ứng dụng SDN mới:
+When configuring a new SDN application:
 
-1. Xác định database là standalone hay causal cluster.
-2. Xác định server version và giao thức TLS được cung cấp.
-3. Nếu cần kết nối một host cụ thể, chọn `bolt`, `bolt+s` hoặc `bolt+ssc`.
-4. Nếu muốn driver tự khám phá topology và route read/write, chọn `neo4j`, `neo4j+s` hoặc `neo4j+ssc`.
-5. Cấu hình URI, username và password trong `spring.neo4j.*`.
-6. Kiểm tra kết nối bằng `Driver.verifyConnectivity()`.
-7. Với cluster, xác nhận mọi advertised address đều truy cập được từ ứng dụng.
-8. Đánh dấu read-only transaction cho các truy vấn đọc cần route tới secondary.
-9. Kiểm tra bookmark/causal consistency cho use case cần đọc dữ liệu vừa ghi.
-10. Kiểm thử khi một entry point hoặc một thành viên cluster tạm thời không khả dụng.
+1. Determine whether the database is standalone or a causal cluster.
+2. Determine the server version and TLS protocol provided.
+3. If you need to connect to a specific host, choose `bolt`, `bolt+s`, or `bolt+ssc`.
+4. If you want the driver to auto-discover topology and route read/write, choose `neo4j`, `neo4j+s`, or `neo4j+ssc`.
+5. Configure the URI, username, and password in `spring.neo4j.*`.
+6. Verify connectivity using `Driver.verifyConnectivity()`.
+7. For a cluster, confirm all advertised addresses are reachable from the application.
+8. Mark read-only transactions for read queries that should be routed to secondaries.
+9. Verify bookmarks/causal consistency for use cases that require reading newly written data.
+10. Test behavior when an entry point or a cluster member becomes temporarily unavailable.
 
-## Bài tập thực hành
+## Practice Exercises
 
-Với ứng dụng Spring Data Neo4j quản lý `Person`, `Department` và relationship `WORKS_IN`, hãy thực hiện:
+With a Spring Data Neo4j application managing `Person`, `Department`, and the `WORKS_IN` relationship, perform the following:
 
-1. Kết nối một Neo4j standalone bằng `bolt://localhost:7687`.
-2. Đổi sang `neo4j://localhost:7687` trên phiên bản Neo4j có routing interface và quan sát hành vi kết nối.
-3. Dùng Java Driver với `executeRead` để đếm Person.
-4. Dùng `executeWrite` để tạo Person và kiểm tra node được lưu.
-5. Kết nối một cluster bằng `neo4j://` và quan sát routing table/driver log.
-6. Thử kết nối một thành viên cụ thể bằng `bolt://` và giải thích vì sao thao tác không tự chuyển sang server khác.
-7. Cấu hình Spring Boot với `spring.neo4j.uri` cho direct URI và routing URI.
-8. Bật TLS trong môi trường test, so sánh `+s` và `+ssc` với chứng chỉ CA và chứng chỉ tự ký.
-9. Đánh dấu một service method `@Transactional(readOnly = true)` và kiểm tra routing của query đọc trong cluster.
-10. Tạo một transaction ghi rồi đọc tiếp trong SDN, quan sát cơ chế bookmark nội bộ.
-11. Thử cấu hình advertised address không thể truy cập và đọc lỗi từ driver log.
-12. Viết tài liệu cấu hình kết nối cho local, staging và production, nêu rõ lý do chọn scheme và yêu cầu mạng/TLS.
+1. Connect to a standalone Neo4j instance using `bolt://localhost:7687`.
+2. Switch to `neo4j://localhost:7687` on a Neo4j version with a routing interface and observe connection behavior.
+3. Use the Java Driver with `executeRead` to count `Person` nodes.
+4. Use `executeWrite` to create a `Person` and verify the node is saved.
+5. Connect to a cluster using `neo4j://` and inspect the routing table/driver logs.
+6. Try connecting to a specific member using `bolt://` and explain why operations do not automatically move to another server.
+7. Configure Spring Boot with `spring.neo4j.uri` for both a direct URI and a routing URI.
+8. Enable TLS in a test environment, comparing `+s` and `+ssc` with a CA certificate and a self-signed certificate.
+9. Mark a service method with `@Transactional(readOnly = true)` and verify read query routing in a cluster.
+10. Run a write transaction followed by a read in SDN and observe the internal bookmark mechanism.
+11. Try configuring an unreachable advertised address and read the error from driver logs.
+12. Write connection configuration documentation for local, staging, and production, stating clearly the rationale for scheme choices and network/TLS requirements.
 
-Khi triển khai SDN với Neo4j, hãy chọn `bolt://` nếu cần nhắm trực tiếp một máy và `neo4j://` nếu muốn driver khám phá cluster, route read/write và cập nhật topology. Kết hợp hậu tố TLS phù hợp với chứng chỉ của server, cấu hình read-only transaction cho truy vấn đọc trong cluster và kiểm tra advertised address từ đúng mạng chạy ứng dụng.
+When deploying SDN with Neo4j, choose `bolt://` if you need to target a single machine directly and `neo4j://` if you want the driver to discover the cluster, route reads/writes, and update topology. Combine the TLS suffix matching the server's certificate, configure read-only transactions for read queries in a cluster, and verify advertised addresses from the actual network running the application.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Neo4j Java Driver Manual - Connection](https://neo4j.com/docs/java-manual/current/connect/)
 - [Neo4j Java Driver Manual - Advanced connection information](https://neo4j.com/docs/java-manual/current/connect-advanced/)
 - [Neo4j Operations Manual - Routing and load balancing](https://neo4j.com/docs/operations-manual/current/clustering/setup/routing/)
 - [Spring Boot - Connecting to a Neo4j database](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Spring Data Neo4j FAQ - Using a cluster](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
-

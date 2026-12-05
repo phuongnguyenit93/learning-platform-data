@@ -1,37 +1,37 @@
-# Đo riêng chi phí Neo4j, driver và ánh xạ đối tượng
+# Measuring Neo4j, Driver, and Object Mapping Costs Separately
 
-Khi một thao tác đọc bằng Spring Data Neo4j (SDN) chậm, thời gian người dùng chờ không chỉ là thời gian Neo4j chạy Cypher. Tổng thời gian có thể gồm lấy connection, routing tới server, gửi query qua Bolt, thực thi và đọc graph, truyền records về JVM, ánh xạ records thành entity hoặc projection, xử lý nghiệp vụ và tạo response.
+When a read operation via Spring Data Neo4j (SDN) is slow, the time a user waits is not limited to Neo4j executing Cypher. Total latency can include acquiring a connection, routing to a server, sending the query over Bolt, executing and reading the graph, streaming records back to the JVM, mapping records into entities or projections, running business logic, and building the response.
 
-Muốn tối ưu đúng chỗ, hãy đo từng lớp bằng công cụ phù hợp. Dùng timer ở application để biết thời gian end-to-end, dùng summary của Neo4j Java Driver để quan sát thời gian server, dùng `EXPLAIN`/`PROFILE` để hiểu query plan và DB hits, rồi so sánh entity mapping với projection có cùng query shape để ước lượng chi phí ánh xạ. Một con số duy nhất từ log không đủ để kết luận toàn bộ độ trễ đến từ database.
+To optimize the right layer, measure each layer with the appropriate tool. Use application timers for end-to-end duration, Neo4j Java Driver summaries to observe server timings, `EXPLAIN`/`PROFILE` to examine query plans and DB hits, and compare entity mapping against a projection with the exact same query shape to estimate mapping cost. A single number from a log is never enough to blame the database for all latency.
 
-## 1. Phân rã thời gian của một lần đọc
+## 1. Breaking Down a Read Operation's Time
 
 ~~~mermaid
 flowchart LR
     A[HTTP request] --> B[Service / repository]
-    B --> C[Driver: connection và Bolt]
-    C --> D[Neo4j: lập kế hoạch và chạy Cypher]
-    D --> E[Trả records]
+    B --> C[Driver: connection and Bolt]
+    C --> D[Neo4j: planning and Cypher execution]
+    D --> E[Returning records]
     E --> F[SDN mapping]
-    F --> G[Business logic và response]
+    F --> G[Business logic and response]
     G --> H[HTTP response]
 ~~~
 
-| Lớp | Công việc | Công cụ đo phù hợp |
+| Layer | Work Performed | Suitable Measurement Tools |
 |---|---|---|
-| Application | Thời gian service hoặc repository hoàn tất | Micrometer `Timer`, trace |
-| Driver và mạng | Session/connection, routing, round trip, nhận records | Driver summary, driver logs, trace |
-| Neo4j server | Lập kế hoạch, index/page cache, duyệt graph, thực thi operator | `EXPLAIN`, `PROFILE`, query log, server metrics |
-| SDN mapping | Chuyển records thành entity, relationship, collection và projection | So sánh cùng query với mapping khác nhau, JFR/profiler |
-| Xử lý ứng dụng | Business logic, gom collection, serialize JSON | Timer quanh từng boundary, HTTP metrics |
+| Application | Time for service or repository call to finish | Micrometer `Timer`, tracing |
+| Driver and network | Session/connection, routing, round trips, receiving records | Driver summary, driver logs, tracing |
+| Neo4j server | Planning, index/page cache, graph traversal, operator execution | `EXPLAIN`, `PROFILE`, query log, server metrics |
+| SDN mapping | Converting records into entities, relationships, collections, and projections | Comparing identical queries across mappings, JFR/profiler |
+| Application processing | Business logic, collecting results, JSON serialization | Timers around boundaries, HTTP metrics |
 
-Các lớp có thể chồng lấp. Timer quanh repository bao gồm thời gian chờ kết quả, truyền records và mapping entity. Vì vậy, không thể lấy timer repository trừ `resultAvailableAfter` rồi gọi phần chênh lệch là “mapping time”. Phần chênh lệch còn có thể chứa connection acquisition, network, result streaming, transaction và scheduling.
+Layers can overlap. A timer around a repository includes waiting for results, transferring records, and entity mapping. Consequently, you cannot subtract `resultAvailableAfter` from a repository timer and call the difference "mapping time." That remainder can also contain connection acquisition, network transit, result streaming, transactions, and thread scheduling.
 
-## 2. Đo end-to-end ở application
+## 2. Measuring End-to-End at the Application Layer
 
-Đặt timer quanh đúng boundary muốn quan sát. Timer quanh service cho biết thời gian toàn use case; timer quanh repository thu hẹp phạm vi tới persistence operation.
+Place timers around the exact boundary you want to observe. A timer around a service captures the whole use case; a timer around a repository narrows down to the persistence operation.
 
-Ví dụ imperative với Micrometer:
+Imperative example with Micrometer:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -60,9 +60,9 @@ public class PersonQueryService {
 }
 ~~~
 
-Timer trên đo toàn bộ lời gọi repository, gồm cả việc SDN nhận và ánh xạ kết quả. Nó không chỉ đo thời gian server chạy Cypher.
+This timer measures the entire repository call, including SDN receiving and mapping results. It does not measure only server-side Cypher execution.
 
-Với reactive repository, timer phải bắt đầu khi publisher được subscribe và dừng khi publisher kết thúc. Không tạo một `Timer.Sample` dùng chung ở ngoài publisher vì nhiều subscription có thể chạy ở các thời điểm khác nhau:
+With reactive repositories, the timer must start when the publisher is subscribed to and stop when the publisher terminates. Do not create a single shared `Timer.Sample` outside the publisher since multiple subscriptions can run at different times:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -96,18 +96,18 @@ public class ReactivePersonQueryService {
 }
 ~~~
 
-Timer reactive dừng khi publisher kết thúc, lỗi hoặc bị hủy. Nếu downstream yêu cầu kết quả chậm, backpressure có thể kéo dài thời gian hoàn tất; hãy ghi rõ boundary đang đo và tránh so sánh với timer đo riêng server.
+The reactive timer stops when the publisher completes, errors, or cancels. If downstream requests items slowly, backpressure can extend completion time; clearly document the boundary being measured and avoid comparing it directly with server-only timers.
 
-Theo dõi số lần gọi, throughput, median, p95/p99, tỷ lệ lỗi, timeout, cancellation và số records trả về. Không tạo metric tag từ `personKey`, email, query text hoặc request ID vì cardinality cao làm tăng số time series và có thể lộ dữ liệu. Dùng trace/span để giữ định danh của từng request.
+Track call counts, throughput, median, p95/p99, error rates, timeouts, cancellations, and returned record counts. Never build metric tags from `personKey`, email, query text, or request IDs, as high cardinality explodes time-series counts and risks leaking data. Use traces/spans to carry per-request identifiers.
 
-## 3. Đọc thời gian server từ ResultSummary của Driver
+## 3. Reading Server Timing from the Driver's ResultSummary
 
-Neo4j Java Driver trả về `ResultSummary` sau khi toàn bộ records được tiêu thụ. Hai trường thời gian quan trọng:
+The Neo4j Java Driver returns `ResultSummary` once all records are consumed. Two key timing fields are:
 
-- `resultAvailableAfter`: thời gian server cần để kết quả sẵn sàng cho client bắt đầu tiêu thụ.
-- `resultConsumedAfter`: thời gian server cần để tiêu thụ xong kết quả.
+- `resultAvailableAfter`: time the server needed to make results ready for the client to start consuming.
+- `resultConsumedAfter`: time the server needed to finish consuming the results.
 
-Hai giá trị này do server cung cấp. Chúng hữu ích để quan sát query, nhưng không phải thời gian end-to-end của JVM và không bao gồm toàn bộ chi phí mapping entity của SDN.
+Both values are reported by the server. They are helpful for observing queries, but they are not JVM end-to-end durations and exclude SDN's entity mapping cost.
 
 ~~~java
 import java.util.List;
@@ -150,48 +150,48 @@ public class DriverQueryMeasurement {
 }
 ~~~
 
-Ví dụ dùng Driver trực tiếp để quan sát server summary và số records; nó không chạy qua SDN entity mapper. `result.list()` tiêu thụ records về JVM, còn `consume()` lấy summary sau khi kết quả đã được tiêu thụ. Với kết quả lớn, `list()` giữ toàn bộ records trong bộ nhớ; không dùng cách này như benchmark streaming cho dataset rất lớn.
+This example uses the Driver directly to inspect server summaries and record counts; it bypasses SDN's entity mapper. `result.list()` consumes records into the JVM, while `consume()` retrieves the summary afterward. For large results, `list()` retains all records in memory; do not use this pattern as a streaming benchmark for huge datasets.
 
-Nếu chỉ cần server summary mà không cần nội dung kết quả, có thể gọi `consume()` trực tiếp. Khi muốn đo chi phí xử lý từng record ở client, hãy đọc records theo stream và đặt timer riêng quanh bước chuyển đổi.
+If you only want the server summary without reading record contents, call `consume()` directly. To measure per-record client processing costs, stream records via the cursor and wrap the transformation step in its own timer.
 
-## 4. Phân biệt server time với client wall-clock
+## 4. Distinguishing Server Time from Client Wall-Clock Time
 
-Một query có thể có `resultAvailableAfter` thấp nhưng application timer cao. Một số nguyên nhân:
+A query can report a low `resultAvailableAfter` while the application timer is high. Common reasons include:
 
-- Driver phải chờ connection khả dụng trong pool.
-- Driver phải cập nhật routing table hoặc thiết lập kết nối mới.
-- Network latency giữa application và Neo4j cao.
-- Result stream có nhiều records hoặc payload lớn.
-- JVM cần giải mã Bolt values và cấp phát object.
-- SDN cần ánh xạ node, relationship, property và collection.
-- Application xử lý kết quả trước khi publisher hoặc method hoàn tất.
+- The Driver had to wait for an available connection from the pool.
+- The Driver had to refresh the routing table or open a new connection.
+- High network latency between the application and Neo4j.
+- A result stream carrying many records or a large payload.
+- The JVM spending time decoding Bolt values and allocating objects.
+- SDN mapping nodes, relationships, properties, and collections.
+- Application logic processing results before the publisher or method finishes.
 
-Ngược lại, server time cao cùng với application time cao thường là dấu hiệu nên kiểm tra query plan, index, cardinality, page cache hoặc tải server.
+Conversely, high server time alongside high application time usually signals that you should inspect query plans, indexes, cardinality, page cache, or server load.
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to Check |
 |---|---|
-| Server time cao, client time cũng cao | Cypher, index, DB hits, lock contention, server resource |
-| Server time thấp, client time cao | Network, pool wait, routing, streaming, mapping hoặc application |
-| `resultAvailableAfter` thấp nhưng `resultConsumedAfter` cao | Kết quả lớn hoặc server mất thời gian tạo/stream phần còn lại |
-| Repository entity chậm hơn custom projection với cùng query | Có thể có chi phí mapping entity hoặc graph object lớn |
-| Lần đầu chậm, các lần sau nhanh | JVM warm-up, connection setup, page cache hoặc query plan cache |
+| High server time, high client time | Cypher, indexes, DB hits, lock contention, server resources |
+| Low server time, high client time | Network, pool wait, routing, streaming, mapping, or application logic |
+| Low `resultAvailableAfter` yet high `resultConsumedAfter` | Large result or server spends time generating/streaming remaining rows |
+| Repository entity slower than custom projection for same query | Entity mapping overhead or oversized hydrated object graph |
+| Slow on first run, fast afterward | JVM warm-up, connection setup, page cache, or query plan cache |
 
-Đây là hướng điều tra, không phải kết luận tự động. Hãy đo lặp lại và kiểm tra thêm các lớp liên quan.
+These are starting hypotheses, not automatic conclusions. Repeat measurements and inspect neighboring layers.
 
-## 5. Dùng EXPLAIN và PROFILE để đo phần việc của Cypher
+## 5. Using EXPLAIN and PROFILE to Measure Cypher Work
 
-`EXPLAIN` yêu cầu Neo4j lập execution plan nhưng không chạy query. Nó cung cấp số hàng ước tính và các operator dự kiến.
+`EXPLAIN` asks Neo4j to produce an execution plan without running the query. It reports estimated row counts and planned operators.
 
-`PROFILE` thực thi query và trả execution plan kèm số liệu thực tế:
+`PROFILE` executes the query and returns the execution plan with actual runtime statistics:
 
-- `Rows`: số hàng thực tế đi qua operator.
-- `DB Hits`: số thao tác truy cập storage engine.
-- `Memory (Bytes)`: bộ nhớ peak do operator sử dụng.
-- `Page Cache Hits/Misses`: thông tin page cache khi edition và runtime hỗ trợ.
-- `Time (ms)`: thời gian ở pipeline/operator trong các runtime có hỗ trợ.
-- `Indexes Used`: index mà query thực sự sử dụng.
+- `Rows`: actual rows passing through an operator.
+- `DB Hits`: storage engine access operations.
+- `Memory (Bytes)`: peak memory used by an operator.
+- `Page Cache Hits/Misses`: page cache stats when supported by edition and runtime.
+- `Time (ms)`: pipeline/operator time in runtimes that support it.
+- `Indexes Used`: indexes actually utilized by the query.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 PROFILE
@@ -200,27 +200,27 @@ OPTIONAL MATCH (p)-[:MEMBER_OF]->(team:Team)
 RETURN p.personKey, p.name, collect(team.name) AS teams;
 ~~~
 
-Khi đọc plan:
+When reading a plan:
 
-1. Xem operator đầu tiên có dùng index seek hay phải scan nhiều node.
-2. So sánh `Estimated Rows` với `Rows` thực tế để phát hiện ước lượng cardinality sai lệch.
-3. Tìm operator có nhiều DB hits hoặc tạo nhiều rows trung gian.
-4. Kiểm tra `Expand(All)`, `CartesianProduct`, `Sort`, `EagerAggregation` và các operator tiêu tốn bộ nhớ.
-5. Xác nhận query trả đúng số records và đúng dữ liệu nghiệp vụ sau khi tối ưu.
+1. Check whether the first operator uses an index seek or scans many nodes.
+2. Compare `Estimated Rows` against actual `Rows` to detect inaccurate cardinality estimates.
+3. Locate operators with high DB hits or large intermediate row counts.
+4. Inspect `Expand(All)`, `CartesianProduct`, `Sort`, `EagerAggregation`, and memory-heavy operators.
+5. Verify the query still returns the exact record count and business data after optimization.
 
-`PROFILE` thực sự chạy câu lệnh. Nếu query có `CREATE`, `MERGE`, `SET` hoặc `DELETE`, nó có thể thay đổi dữ liệu. Chỉ chạy profiling trên dữ liệu thử nghiệm hoặc query có thể thực thi an toàn; không đưa `PROFILE` vào luồng request production. Profiling cũng tiêu tốn thêm tài nguyên nên chỉ dùng khi đang điều tra.
+`PROFILE` actually executes the statement. If the query contains `CREATE`, `MERGE`, `SET`, or `DELETE`, it can mutate data. Only profile on test data or safe read queries; never inject `PROFILE` into production request paths. Profiling also adds runtime overhead, so use it strictly during investigation.
 
-Tài liệu chính thức: [Understanding query plans](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/).
+Official documentation: [Understanding query plans](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/).
 
-## 6. Tách chi phí ánh xạ entity khỏi chi phí query
+## 6. Separating Entity Mapping Cost from Query Cost
 
-Timer quanh repository đo cả query, truyền dữ liệu và mapping. Để kiểm tra phần mapping, hãy dùng cùng một query và cùng result shape, rồi so sánh:
+A timer around a repository measures query execution, data transfer, and mapping combined. To examine the mapping portion, keep the exact same query and result shape, then compare:
 
-- SDN repository trả về entity đầy đủ.
-- `Neo4jClient` trả về projection/DTO tối giản.
-- Mapping function chạy trên records đã lấy về trong bộ nhớ nếu cần benchmark riêng chi phí chuyển đổi object.
+- SDN repository returning full entities.
+- `Neo4jClient` returning a minimal projection/DTO.
+- An in-memory mapping function running over pre-fetched records if you want to isolate pure object-conversion cost.
 
-Ví dụ custom projection với `Neo4jClient`:
+Custom projection example with `Neo4jClient`:
 
 ~~~java
 import java.util.List;
@@ -258,13 +258,13 @@ public class PersonReadProjection {
 }
 ~~~
 
-Khi so sánh với repository, hãy giữ nguyên điều kiện lọc, parameter, database, số records, property trả về và trạng thái cache. Nếu repository load thêm relationship trong khi projection chỉ trả hai scalar property, phép đo phản ánh cả khác biệt về lượng dữ liệu, không chỉ chi phí mapper.
+When comparing against a repository, keep filters, parameters, database, record counts, returned properties, and cache state identical. If the repository also loads relationships while the projection returns only two scalar properties, the measurement reflects data-volume differences too, not just mapper overhead.
 
-`Neo4jClient` vẫn dùng Driver và vẫn có chi phí network/record decoding. So sánh này giúp đánh giá overhead của đường mapping trong một use case gần thực tế; nó không phải phép đo thuần CPU của mapper.
+`Neo4jClient` still uses the Driver and incurs network/record-decoding costs. This comparison evaluates mapping-path overhead in a realistic scenario; it is not a pure CPU measurement of the mapper.
 
-## 7. Benchmark riêng mapping function trong bộ nhớ
+## 7. Microbenchmarking the Mapping Function in Memory
 
-Khi cần biết chi phí tạo object, có thể lấy một tập records đại diện rồi benchmark mapping function mà không gọi database trong vòng đo. JMH phù hợp cho microbenchmark CPU và allocation:
+When you want to measure object-creation cost in isolation, take a representative set of records and benchmark the mapping function without hitting the database inside the measurement loop. JMH fits CPU and allocation microbenchmarks well:
 
 ~~~java
 import java.util.List;
@@ -304,43 +304,43 @@ public class PersonMappingBenchmark {
 }
 ~~~
 
-Đoạn mã minh họa cấu trúc benchmark; dự án benchmark cần thêm JMH dependency và cấu hình runner phù hợp. Dùng dataset đủ lớn và giống phân bố thực tế. JMH nên được chạy ngoài production với cấu hình JVM và warm-up phù hợp.
+This snippet shows benchmark structure; a benchmark project needs JMH dependencies and proper runner configuration. Use a dataset large enough and shaped like real data. Run JMH outside production with proper JVM settings and warm-up iterations.
 
-Benchmark này chỉ đo việc tạo DTO từ object đã có trong bộ nhớ. Nó không đo SDN metadata lookup, driver decoding, relationship mapping, transaction hoặc Neo4j. Để điều tra allocation và CPU trong ứng dụng thật, có thể dùng Java Flight Recorder hoặc profiler tương đương.
+This benchmark measures only constructing DTOs from objects already in memory. It does not measure SDN metadata lookups, driver decoding, relationship mapping, transactions, or Neo4j. To inspect allocations and CPU in a running application, use Java Flight Recorder or an equivalent profiler.
 
-## 8. Các yếu tố làm chi phí mapping tăng
+## 8. Factors That Increase Mapping Cost
 
-Chi phí mapping thường phụ thuộc vào kích thước kết quả và độ phức tạp của object graph:
+Mapping cost typically scales with result size and object graph complexity:
 
-- Số records được trả về.
-- Số property trên mỗi node/relationship.
-- Số relationship cần ánh xạ.
-- Fan-out của relationship và số entity duy nhất được tạo.
-- Kiểu dữ liệu cần chuyển đổi, ví dụ temporal, spatial hoặc collection.
-- Constructor, converter và custom mapping function.
-- Số object trung gian và lượng allocation/GC.
+- Number of returned records.
+- Number of properties per node/relationship.
+- Number of relationships to map.
+- Relationship fan-out and number of distinct entities instantiated.
+- Data types requiring conversion, such as temporal, spatial, or collection types.
+- Constructors, converters, and custom mapping functions.
+- Intermediate object churn and allocation/GC pressure.
 
-Một query trả 100 `Person` với vài scalar property thường khác đáng kể với query trả 100 `Person`, mỗi người có hàng trăm `Order` và nhiều relationship properties.
+A query returning 100 `Person` nodes with a few scalar properties behaves very differently from one returning 100 `Person` nodes each linked to hundreds of `Order` nodes with relationship properties.
 
-Hãy chỉ trả những dữ liệu use case cần. Với màn hình danh sách, projection nhỏ thường phù hợp hơn việc hydrate toàn bộ aggregate. Với use case nghiệp vụ cần thay đổi graph, load entity đầy đủ có thể là lựa chọn đúng dù chi phí mapping cao hơn.
+Return only the data the use case needs. For list views, small projections are generally better than hydrating entire aggregates. For business operations that mutate the graph, loading full entities may be the right choice despite higher mapping cost.
 
-## 9. Tránh đo nhầm do result size và relationship fan-out
+## 9. Avoiding Misleading Measurements from Result Size and Relationship Fan-Out
 
-Hai query có thời gian server tương đương vẫn có thể tạo chi phí client khác nhau nếu một query trả nhiều records hoặc payload lớn hơn.
+Two queries with similar server durations can still impose very different client costs if one returns more records or a larger payload.
 
-Ví dụ query có `collect()` có thể trả ít records nhưng mỗi record chứa một list lớn. Query không `collect()` có thể trả nhiều records nhỏ. Hãy ghi nhận:
+For example, a query using `collect()` may return few records while each record holds a huge list. A query without `collect()` may return many small records. Record:
 
-- Số records ở top-level.
-- Kích thước collection được trả trong mỗi record.
-- Số node/relationship được materialize.
-- Dung lượng payload gần đúng.
-- Số object được tạo và lượng heap sau khi xử lý.
+- Top-level record count.
+- Size of collections returned inside each record.
+- Number of materialized nodes/relationships.
+- Approximate payload size.
+- Objects allocated and heap impact after processing.
 
-Đừng chỉ nhìn số hàng trả về để kết luận mapping nhẹ. Một record chứa hàng nghìn relationship cũng có thể tạo object graph lớn.
+Do not judge mapping cost from returned row count alone. A single record carrying thousands of relationships can still instantiate a massive object graph.
 
-## 10. Kiểm tra logging của Spring Data Neo4j
+## 10. Inspecting Spring Data Neo4j Logging
 
-Từ Spring Data Neo4j 7.1.5, SDN cung cấp logger `org.springframework.data.neo4j.cypher` cho các statement được SDN gọi và các notification do server gửi về. Các logger con cho phép phân loại notification:
+Starting in Spring Data Neo4j 7.1.5, SDN provides the `org.springframework.data.neo4j.cypher` logger for executed statements and server notifications. Sub-loggers categorize notifications:
 
 - `org.springframework.data.neo4j.cypher.performance`
 - `org.springframework.data.neo4j.cypher.hint`
@@ -351,7 +351,7 @@ Từ Spring Data Neo4j 7.1.5, SDN cung cấp logger `org.springframework.data.ne
 - `org.springframework.data.neo4j.cypher.security`
 - `org.springframework.data.neo4j.cypher.topology`
 
-Có thể bật log có chọn lọc ở môi trường development hoặc staging:
+You can enable logging selectively in development or staging environments:
 
 ~~~yaml
 logging:
@@ -361,101 +361,101 @@ logging:
     org.springframework.data.neo4j.cypher.deprecation: WARN
 ~~~
 
-Điều chỉnh level theo logging backend và phiên bản SDN của dự án. Không bật log quá chi tiết lâu dài trong production nếu chưa đánh giá dung lượng log, tác động hiệu năng và nguy cơ lộ query/parameter nhạy cảm.
+Adjust levels for your logging backend and SDN version. Avoid leaving detailed logging enabled long-term in production without evaluating log volume, performance impact, and risk of exposing sensitive queries/parameters.
 
-Tài liệu: [Spring Data Neo4j – Logging](https://docs.spring.io/spring-data/neo4j/reference/appendix/logging.html).
+Documentation: [Spring Data Neo4j – Logging](https://docs.spring.io/spring-data/neo4j/reference/appendix/logging.html).
 
-## 11. Theo dõi phía Neo4j server
+## 11. Monitoring the Neo4j Server Side
 
-Khi application timer và driver summary cho thấy server là phần chậm, hãy quan sát thêm tài nguyên Neo4j:
+When application timers and driver summaries point to the server as the slow part, inspect Neo4j server resources:
 
-- CPU và memory của server.
-- Heap, garbage collection và số thread.
-- Bolt connections và tải request.
-- Page cache hit/miss và eviction.
-- Transaction đang hoạt động, lock wait và deadlock.
+- Server CPU and memory.
+- Heap, garbage collection, and thread counts.
+- Bolt connections and request load.
+- Page cache hits/misses and evictions.
+- Active transactions, lock waits, and deadlocks.
 - Database operation metrics.
-- Query log và các query có thời gian thực thi cao.
+- Query log and long-running queries.
 
-Neo4j Operations Manual có các metric cho Bolt, page cache, GC, thread, database operation, web server và JVM. Việc xuất metrics và một số nhóm metric phụ thuộc edition/cấu hình. Đối chiếu metric server với timestamp và trace của request ứng dụng để tránh ghép nhầm hai khoảng thời gian.
+The Neo4j Operations Manual covers metrics for Bolt, page cache, GC, threads, database operations, web server, and JVM. Metric export and availability of certain metric groups depend on edition and configuration. Align server metrics with timestamps and application request traces so you never compare mismatched time windows.
 
-Tài liệu: [Neo4j Operations Manual – Metrics](https://neo4j.com/docs/operations-manual/current/monitoring/metrics/).
+Documentation: [Neo4j Operations Manual – Metrics](https://neo4j.com/docs/operations-manual/current/monitoring/metrics/).
 
-## 12. Thiết kế benchmark công bằng
+## 12. Designing Fair Benchmarks
 
-Để so sánh hai cách truy cập SDN, hãy cố định các yếu tố:
+To compare two SDN access strategies, hold these variables constant:
 
-1. Cùng Neo4j instance, database, user và topology.
-2. Cùng dataset, index, constraint và trạng thái page cache.
-3. Cùng Cypher logic, parameters và số records đầu ra.
-4. Cùng số lượng request đồng thời và giới hạn connection pool.
-5. Có warm-up JVM và query plan trước khi ghi số liệu steady-state.
-6. Chạy đủ nhiều lần để tính median, p95 và p99.
-7. Tách kết quả cold start với warm steady-state.
-8. Đo allocation/GC nếu nghi ngờ mapping tạo nhiều object.
-9. Lưu query plan, server summary và application timer cho cùng lượt đo.
-10. Xác nhận kết quả dữ liệu giống nhau trước khi so sánh tốc độ.
+1. Same Neo4j instance, database, user, and topology.
+2. Same dataset, indexes, constraints, and page cache state.
+3. Same Cypher logic, parameters, and output record counts.
+4. Same concurrent request count and connection pool limits.
+5. Warm up the JVM and query plan cache before recording steady-state metrics.
+6. Run enough iterations to compute median, p95, and p99.
+7. Separate cold-start measurements from warm steady-state measurements.
+8. Measure allocations/GC if mapping object churn is suspected.
+9. Save query plans, server summaries, and application timers from the same test run.
+10. Verify identical returned data before comparing speed.
 
-Không lấy lần chạy đầu của một phương án so với lần chạy thứ mười của phương án khác. Lần đầu có thể bao gồm thiết lập connection, tải page cache, JIT compilation hoặc compile query plan.
+Never compare the first run of one approach against the tenth run of another. A first run can include connection setup, page cache loading, JIT compilation, or query plan compilation.
 
-## 13. Đọc kết quả và chọn bước tối ưu
+## 13. Interpreting Results and Picking the Next Optimization Step
 
-| Dấu hiệu | Bước điều tra tiếp theo |
+| Symptom | Next Investigation Step |
 |---|---|
-| `PROFILE` cho thấy scan lớn hoặc DB hits cao | Kiểm tra label/property predicate, index, relationship pattern và cardinality |
-| Estimated Rows lệch xa Rows thực tế | Kiểm tra statistics, index và hình dạng query |
-| Server time tốt nhưng repository chậm | Đo connection/pool, result transfer, entity mapping và business logic |
-| Entity mapping chậm hơn projection rõ rệt | Kiểm tra số property/relationship được hydrate và custom converter |
-| Heap allocation/GC cao khi đọc graph | Giảm result size, projection, collection fan-out hoặc batch size |
-| p95 tăng khi concurrency tăng | Kiểm tra connection pool, server saturation, lock contention và backpressure |
-| Lần đầu chậm, sau đó nhanh | Tách cold start, page cache, query plan cache và JVM warm-up |
+| `PROFILE` shows large scans or high DB hits | Check label/property predicates, indexes, relationship patterns, and cardinality |
+| Estimated Rows diverges sharply from actual Rows | Check statistics, indexes, and query shape |
+| Server time is healthy yet repository is slow | Measure connection/pool waits, result transfer, entity mapping, and business logic |
+| Entity mapping is noticeably slower than projection | Inspect hydrated properties/relationships and custom converters |
+| High heap allocation/GC during graph reads | Shrink result size, projections, collection fan-out, or batch sizes |
+| p95 climbs as concurrency rises | Inspect connection pool, server saturation, lock contention, and backpressure |
+| Slow first run, fast subsequent runs | Separate cold start, page cache, query plan cache, and JVM warm-up |
 
-Chỉ tối ưu một lớp sau khi có số đo cho thấy lớp đó là bottleneck. Nếu query plan cho thấy Neo4j đang scan hàng triệu node, chuyển sang custom DTO mapper sẽ không giải quyết nguyên nhân chính. Nếu query server rất nhanh nhưng object graph khổng lồ được tạo ở JVM, thêm index có thể không cải thiện đáng kể.
+Optimize a layer only after measurements prove that layer is the bottleneck. If the query plan shows Neo4j scanning millions of nodes, switching to a custom DTO mapper will not fix the primary cause. If the server query is super fast yet constructs a massive object graph in the JVM, adding an index will not bring dramatic improvement.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng thời gian repository làm thời gian Cypher | Đổ nhầm chi phí driver và mapping cho Neo4j | Đối chiếu application timer với Driver summary và `PROFILE` |
-| Dùng `resultAvailableAfter` như tổng thời gian request | Bỏ qua result streaming, mapping và application | Đo wall-clock ở application riêng |
-| So sánh hai query trả số lượng property khác nhau | Không thể cô lập chi phí mapper | Giữ query shape và result size tương đương |
-| Chỉ đo một lần | Bị ảnh hưởng bởi cache, JIT và connection setup | Warm-up và đo nhiều lần |
-| Dùng `PROFILE` cho write query trên production | Có thể thay đổi dữ liệu và tăng tải | Profile trên môi trường thử nghiệm với dữ liệu an toàn |
-| Materialize kết quả rất lớn bằng `list()` | Tăng heap và GC, có thể OOM | Dùng streaming/backpressure hoặc batch có giới hạn |
-| Bật log Cypher chi tiết lâu dài | Tăng dung lượng log và nguy cơ lộ thông tin | Bật có chọn lọc trong thời gian điều tra |
-| Gắn tag metric bằng ID hoặc query text | Cardinality tăng mạnh | Dùng operation name có tập giá trị hữu hạn |
-| Cho rằng DTO luôn nhanh hơn entity | Có thể bỏ qua nhu cầu nghiệp vụ hoặc query shape khác | Đo với cùng dữ liệu và yêu cầu đầu ra |
-| Tối ưu mapper khi server query đang scan lớn | Không tác động bottleneck chính | Tối ưu query plan và index trước |
+| Treating repository time as Cypher time | Wrongly blames Neo4j for driver and mapping overhead | Cross-check application timer with Driver summary and `PROFILE` |
+| Treating `resultAvailableAfter` as total request time | Ignores result streaming, mapping, and application work | Measure wall-clock time separately in the application |
+| Comparing two queries returning different property counts | Cannot isolate mapper cost | Keep query shapes and result sizes comparable |
+| Measuring only once | Skewed by cache, JIT, and connection setup | Warm up and measure many iterations |
+| Running `PROFILE` on write queries in production | Can alter data and add load | Profile in test environments on safe data |
+| Materializing huge results via `list()` | Increases heap and GC, risking OOM | Use streaming/backpressure or bounded batches |
+| Leaving detailed Cypher logging enabled long-term | Bloats logs and risks exposing sensitive info | Enable selectively during investigation |
+| Tagging metrics with IDs or query text | Cardinality explodes | Use bounded-cardinality operation names |
+| Assuming DTOs are always faster than entities | May overlook business needs or differing query shapes | Measure with identical data and output requirements |
+| Tuning the mapper while server queries do huge scans | Misses the main bottleneck | Optimize query plans and indexes first |
 
-## 15. Quy trình đo và điều tra hiệu năng
+## 15. Performance Measurement and Investigation Workflow
 
-1. Đặt timer ở service và repository boundary để biết thời gian end-to-end.
-2. Ghi nhận số records, payload size, throughput, median và p95/p99.
-3. Lấy `ResultSummary` từ Driver cho query đại diện để quan sát `resultAvailableAfter` và `resultConsumedAfter`.
-4. Chạy `EXPLAIN` để xem plan ước tính; dùng `PROFILE` có kiểm soát để đo rows, DB hits, memory và index usage.
-5. Bật SDN Cypher notification logging có chọn lọc trong môi trường phù hợp.
-6. So sánh entity mapping với `Neo4jClient` projection trên cùng query và result shape.
-7. Nếu cần cô lập CPU mapping, benchmark mapper trong bộ nhớ bằng JMH hoặc dùng JFR/profiler.
-8. Đối chiếu với Neo4j server metrics, Bolt connections, page cache, CPU và GC.
-9. Thay đổi một yếu tố mỗi lần, chạy lại cùng workload và xác nhận kết quả nghiệp vụ.
-10. Ghi lại baseline, query plan và cấu hình để so sánh sau các lần nâng cấp.
+1. Place timers at service and repository boundaries to capture end-to-end duration.
+2. Record record counts, payload sizes, throughput, median, and p95/p99.
+3. Capture `ResultSummary` from the Driver on representative queries to inspect `resultAvailableAfter` and `resultConsumedAfter`.
+4. Run `EXPLAIN` to view estimated plans; run controlled `PROFILE` to measure rows, DB hits, memory, and index usage.
+5. Enable SDN Cypher notification logging selectively in appropriate environments.
+6. Compare entity mapping against `Neo4jClient` projections on the same query and result shape.
+7. To isolate mapper CPU, microbenchmark the mapper in memory with JMH or profile with JFR/profiler.
+8. Cross-reference Neo4j server metrics, Bolt connections, page cache, CPU, and GC.
+9. Change one factor at a time, re-run the exact same workload, and verify business outputs.
+10. Save baselines, query plans, and configurations for post-upgrade comparisons.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao thời gian gọi repository không đồng nghĩa thời gian Neo4j chạy Cypher?
-2. `resultAvailableAfter` và `resultConsumedAfter` đo những gì?
-3. Vì sao phải tiêu thụ hết records trước khi lấy `ResultSummary`?
-4. `EXPLAIN` khác `PROFILE` ở việc thực thi query như thế nào?
-5. Vì sao `PROFILE` có thể làm thay đổi dữ liệu?
-6. Làm thế nào so sánh chi phí entity mapping với custom projection công bằng?
-7. Vì sao số records không đủ để ước lượng kích thước object graph?
-8. Khi nào nên dùng JMH và khi nào nên dùng integration benchmark?
-9. Các dấu hiệu nào cho thấy bottleneck nằm ở driver/network thay vì Neo4j server?
-10. Vì sao cần so sánh median và percentile thay vì chỉ nhìn trung bình?
+1. Why does repository call duration not equal Neo4j Cypher execution time?
+2. What do `resultAvailableAfter` and `resultConsumedAfter` measure?
+3. Why must all records be consumed before reading `ResultSummary`?
+4. How do `EXPLAIN` and `PROFILE` differ in executing the query?
+5. Why can `PROFILE` modify data?
+6. How do you fairly compare entity mapping cost against a custom projection?
+7. Why is record count alone insufficient to estimate object graph size?
+8. When should you use JMH versus an integration benchmark?
+9. What signs suggest the bottleneck lies in the driver/network rather than the Neo4j server?
+10. Why compare medians and percentiles instead of relying solely on averages?
 
-Đo hiệu năng SDN hiệu quả cần tách ba góc nhìn: thời gian end-to-end ở application, thời gian server và query plan từ Neo4j, cùng chi phí nhận records và ánh xạ thành object trong JVM. Dùng cùng query, dữ liệu và điều kiện chạy khi so sánh; chỉ tối ưu lớp đã được số liệu xác nhận là bottleneck.
+Effective SDN performance measurement separates three perspectives: application end-to-end duration, Neo4j server timings and query plans, and the cost of receiving records and mapping objects in the JVM. Keep queries, data, and execution conditions identical when comparing; optimize only the layer verified by measurements to be the bottleneck.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Data Neo4j – Logging](https://docs.spring.io/spring-data/neo4j/reference/appendix/logging.html)
 - [Spring Data Neo4j – Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)

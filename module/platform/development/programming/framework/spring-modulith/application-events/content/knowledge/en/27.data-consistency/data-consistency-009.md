@@ -1,48 +1,48 @@
-# Thông báo trạng thái tạm thời
+# Communicating interim statuses
 
-Trong một ứng dụng xử lý nghiệp vụ bất đồng bộ, yêu cầu của người dùng có thể được tiếp nhận trước khi toàn bộ công việc hoàn tất. Ví dụ, người dùng gửi yêu cầu tạo đơn hàng; hệ thống ghi nhận yêu cầu, sau đó lần lượt giữ chỗ hàng, xác nhận thanh toán và tạo vận đơn. Những bước này có thể chạy ở các module khác nhau và mất vài giây hoặc lâu hơn. Nếu API trả về ngay một kết quả như thể đơn hàng đã hoàn tất, người dùng sẽ nhìn thấy trạng thái không đúng với dữ liệu thực tế.
+In an application that processes business workflows asynchronously, a user's request may be accepted before all work is finished. For example, a user submits an order creation request; the system records the request and then sequentially reserves stock, confirms payment, and creates a shipment. These steps may execute in different modules and take several seconds or longer. If the API immediately returns a result as though the order were already completed, the user sees a state that does not match actual data.
 
-Thông báo trạng thái tạm thời giúp giao diện thể hiện tiến trình đang diễn ra: yêu cầu đã được tiếp nhận, đang kiểm tra, đang chờ thanh toán, đang chuẩn bị giao hoặc đang xử lý bù trừ. Trong Spring Modulith, application events giúp các module thông báo kết quả của từng bước; một thành phần theo dõi tiến trình cập nhật trạng thái bền vững để API, giao diện và kênh thông báo cùng đọc được một nguồn dữ liệu nhất quán.
+Communicating interim statuses lets the UI show ongoing progress: the request has been received, is being validated, is awaiting payment, is preparing shipment, or is running compensation. In Spring Modulith, application events let modules report the outcome of each step; a progress-tracking component updates durable state so the API, UI, and notification channels all read from one consistent source of truth.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt yêu cầu đã được tiếp nhận với nghiệp vụ đã hoàn tất.
-- Thiết kế vòng đời trạng thái tạm thời và trạng thái kết thúc.
-- Lưu trạng thái tiến trình như một nguồn dữ liệu có thể truy vấn sau restart.
-- Dùng application events để cập nhật trạng thái giữa các module.
-- Trả `202 Accepted` cùng mã theo dõi và cung cấp API truy vấn trạng thái.
-- Phát thông báo qua polling, Server-Sent Events hoặc WebSocket mà không phụ thuộc vào một kết nối đang mở.
-- Xử lý event trùng, event đến trễ, thứ tự cập nhật và thông báo thất bại.
-- Kiểm thử và quan sát tính nhất quán của trạng thái được hiển thị.
+- Distinguish an accepted request from a completed business workflow.
+- Design a lifecycle of interim statuses and terminal statuses.
+- Persist progress state as a queryable data source across restarts.
+- Use application events to update statuses across modules.
+- Return `202 Accepted` with a tracking ID and provide a status query API.
+- Push updates via polling, Server-Sent Events, or WebSocket without relying on a single open connection.
+- Handle duplicate events, late events, update ordering, and notification failures.
+- Test and observe consistency of displayed statuses.
 
-## 1. Vì sao cần thông báo trạng thái tạm thời?
+## 1. Why communicate interim statuses?
 
-Trong xử lý đồng bộ, client thường chờ một request kết thúc và nhận kết quả cuối cùng. Nhưng khi công việc cần nhiều bước hoặc phải chờ hệ thống khác, giữ HTTP request mở quá lâu sẽ làm tăng timeout, chiếm connection và khiến client khó biết công việc còn chạy hay đã thất bại.
+In synchronous processing, a client typically waits for one request to finish and receives the final outcome. However, when work requires multiple steps or waits on external systems, keeping an HTTP request open too long increases timeouts, ties up connections, and makes it hard for clients to tell whether work is still running or failed.
 
-Một cách phù hợp là tách việc tiếp nhận yêu cầu khỏi việc hoàn tất nghiệp vụ. API xác nhận hệ thống đã nhận và lưu yêu cầu; các bước xử lý tiếp tục bất đồng bộ. Client nhận một mã định danh để truy vấn tiến trình. Trong thời gian đó, hệ thống có thể phát các cập nhật trạng thái ngắn gọn.
+A suitable approach is separating request acceptance from business completion. The API confirms the system has received and saved the request; processing steps continue asynchronously. The client receives an identifier to query progress. Meanwhile, the system can emit concise status updates.
 
-Ví dụ vòng đời một đơn hàng:
+Example order lifecycle:
 
-| Trạng thái | Ý nghĩa với người dùng | Loại trạng thái |
+| Status | Meaning to the user | Status kind |
 |---|---|---|
-| `RECEIVED` | Hệ thống đã nhận yêu cầu | Tạm thời |
-| `VALIDATING` | Đang kiểm tra thông tin đơn hàng | Tạm thời |
-| `RESERVING_INVENTORY` | Đang giữ chỗ sản phẩm | Tạm thời |
-| `AWAITING_PAYMENT` | Đang chờ xác nhận thanh toán | Tạm thời |
-| `PREPARING_SHIPMENT` | Đang chuẩn bị giao hàng | Tạm thời |
-| `COMPLETED` | Đơn hàng đã hoàn tất bước xử lý cần thiết | Kết thúc thành công |
-| `FAILED` | Yêu cầu không thể hoàn tất | Kết thúc thất bại |
-| `CANCELLED` | Quy trình đã được hủy | Kết thúc theo yêu cầu hoặc quy tắc nghiệp vụ |
-| `COMPENSATING` | Đang thực hiện các hành động bù trừ | Tạm thời, nhánh phục hồi |
-| `MANUAL_INTERVENTION_REQUIRED` | Cần người vận hành xử lý | Trạng thái cần can thiệp |
+| `RECEIVED` | System has received the request | Interim |
+| `VALIDATING` | Validating order information | Interim |
+| `RESERVING_INVENTORY` | Reserving product stock | Interim |
+| `AWAITING_PAYMENT` | Waiting for payment confirmation | Interim |
+| `PREPARING_SHIPMENT` | Preparing shipment | Interim |
+| `COMPLETED` | Order has completed all required processing steps | Terminal success |
+| `FAILED` | Request could not be completed | Terminal failure |
+| `CANCELLED` | Workflow was canceled | Terminal by request or business rule |
+| `COMPENSATING` | Executing compensating actions | Interim, recovery branch |
+| `MANUAL_INTERVENTION_REQUIRED` | Operator intervention required | Intervention required |
 
-Không phải quy trình nào cũng cần hiển thị mọi trạng thái kỹ thuật. Hãy chọn các trạng thái có ý nghĩa với người dùng và tránh làm giao diện nhấp nháy vì quá nhiều cập nhật nhỏ. Trạng thái kỹ thuật chi tiết có thể được lưu trong lịch sử hoặc log; trạng thái hiển thị nên diễn đạt điều người dùng cần biết.
+Not every workflow needs to expose every technical state. Choose statuses meaningful to users and avoid UI flicker caused by too many tiny updates. Detailed technical states can live in history or logs; displayed statuses should convey what users need to know.
 
-## 2. Phân biệt tiếp nhận, xử lý và hoàn tất
+## 2. Distinguishing acceptance, processing, and completion
 
-HTTP `202 Accepted` phù hợp khi server đã tiếp nhận yêu cầu để xử lý nhưng kết quả nghiệp vụ chưa sẵn sàng. Phản hồi nên chứa mã theo dõi hoặc URL để client lấy trạng thái hiện tại:
+HTTP `202 Accepted` is appropriate when the server has accepted a request for processing while the business outcome is not yet ready. The response should include a tracking ID or URL for the client to fetch the current status:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -56,25 +56,25 @@ Content-Type: application/json
 }
 ```
 
-Phản hồi này xác nhận yêu cầu đã được tiếp nhận. Nó không xác nhận thanh toán đã thành công, hàng đã được giữ hoặc vận đơn đã được tạo. Khi client truy vấn `statusUrl`, server trả trạng thái đã lưu tại thời điểm truy vấn.
+This response confirms the request was accepted. It does not confirm payment succeeded, stock was reserved, or a shipment was created. When the client queries `statusUrl`, the server returns the persisted status at query time.
 
-Một hợp đồng trạng thái nên làm rõ:
+A status contract should make clear:
 
-- `operationId`: định danh ổn định để theo dõi một lần xử lý.
-- `status`: trạng thái hiện tại theo state machine đã định nghĩa.
-- `message`: mô tả ngắn, có thể bản địa hóa ở tầng API hoặc giao diện.
-- `updatedAt`: thời điểm trạng thái được cập nhật.
-- `version` hoặc `sequence`: số thứ tự tăng đơn điệu để phát hiện cập nhật cũ.
-- `completedAt`: có giá trị khi quy trình đã kết thúc.
-- `failureCode`: mã lỗi an toàn để client xử lý hoặc hiển thị.
+- `operationId`: stable identifier for tracking one execution.
+- `status`: current state per the defined state machine.
+- `message`: concise description, localizable at the API or UI layer.
+- `updatedAt`: timestamp when the status was updated.
+- `version` or `sequence`: monotonically increasing sequence number to detect stale updates.
+- `completedAt`: populated once the workflow reaches a terminal state.
+- `failureCode`: safe error code for clients to handle or display.
 
-Không đưa stack trace, thông tin xác thực, dữ liệu cá nhân hoặc chi tiết nội bộ của module vào response trạng thái. Client cần một mô tả có thể hành động, không cần toàn bộ exception.
+Do not expose stack traces, credentials, personal data, or internal module details in status responses. Clients need an actionable description, not the full exception.
 
-## 3. Lưu trạng thái tạm thời một cách bền vững
+## 3. Persisting interim statuses durably
 
-Trạng thái tiến trình cần tồn tại độc lập với HTTP request và instance ứng dụng. Không giữ trạng thái duy nhất trong biến bộ nhớ, session của một server hoặc một `SseEmitter` đang mở. Người dùng có thể đóng trình duyệt, mất mạng hoặc kết nối tới instance khác; ứng dụng cũng có thể restart trong lúc xử lý.
+Progress state must exist independently of HTTP requests and application instances. Never store the sole copy of state in an in-memory variable, a single server's session, or an open `SseEmitter`. Users may close the browser, lose network connectivity, or hit a different instance; the application may also restart mid-processing.
 
-Một bảng theo dõi operation có thể gồm:
+An operation tracking table can include:
 
 ```text
 OperationStatus
@@ -91,7 +91,7 @@ OperationStatus
   failureCode
 ```
 
-Nếu cần audit hoặc tái dựng tiến trình, lưu thêm lịch sử chuyển trạng thái:
+If auditing or reconstructing progress is needed, also store transition history:
 
 ```text
 OperationStatusHistory
@@ -104,13 +104,13 @@ OperationStatusHistory
   recordedAt
 ```
 
-`OperationStatus` phục vụ truy vấn nhanh trạng thái hiện tại. `OperationStatusHistory` giữ dấu vết các chuyển đổi đã được chấp nhận. Có thể dùng một projection cập nhật từ event thay vì cập nhật trực tiếp bảng nghiệp vụ, miễn là xác định rõ projection có độ trễ eventual consistency và có cách phục hồi.
+`OperationStatus` serves fast queries for current status. `OperationStatusHistory` preserves a trail of accepted transitions. You can use a projection updated from events rather than updating business tables directly, provided you explicitly account for the projection's eventual consistency lag and recovery mechanism.
 
-Nếu operation status và dữ liệu nghiệp vụ nằm trong cùng database, cập nhật chúng trong transaction phù hợp. Nếu trạng thái được xây từ event bất đồng bộ, hãy chấp nhận rằng nó có thể trễ hơn dữ liệu nguồn một khoảng ngắn; giao diện cần thể hiện `updatedAt` hoặc trạng thái đang chờ để người dùng không hiểu nhầm.
+If operation status and business data reside in the same database, update them inside an appropriate transaction. If status is built from asynchronous events, accept that it may briefly lag behind source data; the UI should show `updatedAt` or a pending state so users are not misled.
 
-## 4. Dùng application events để cập nhật tiến trình
+## 4. Using application events to update progress
 
-Module tiếp nhận yêu cầu có thể phát event sau khi đã lưu yêu cầu. Event nên mang định danh operation và dữ liệu tối thiểu để consumer tiếp tục xử lý:
+The request-accepting module can publish an event after persisting the request. The event should carry the operation identifier and minimal data for consumers to continue processing:
 
 ```java
 import java.time.Instant;
@@ -123,7 +123,7 @@ public record OrderSubmissionReceived(
 ) {}
 ```
 
-Service tiếp nhận yêu cầu:
+Request-accepting service:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -168,9 +168,9 @@ class OrderSubmissionService {
 }
 ```
 
-Trong ví dụ, đơn hàng ở trạng thái pending, operation status và publication event được tạo trong cùng transaction. Nếu transaction rollback, cả dữ liệu tiếp nhận và publication tương ứng đều không được xem là đã commit. Khi Event Publication Registry được cấu hình với persistence phù hợp, publication được ghi nhận cùng transaction để hỗ trợ phục hồi listener chưa hoàn tất.
+In this example, the pending order, operation status, and event publication are created within the same transaction. If the transaction rolls back, neither the accepted record nor its publication is treated as committed. When the Event Publication Registry is configured with suitable persistence, the publication is recorded in the same transaction to support recovery of incomplete listeners.
 
-Controller trả `202 Accepted` sau khi service commit thành công:
+The controller returns `202 Accepted` after the service commits successfully:
 
 ```java
 import java.net.URI;
@@ -201,11 +201,11 @@ class OrderController {
 }
 ```
 
-Các kiểu `CreateOrderRequest`, `AcceptedOperation` và repository trong ví dụ là kiểu ứng dụng tự định nghĩa. Với hệ thống có khả năng client gửi lại POST khi timeout, nên hỗ trợ idempotency key để một yêu cầu lặp không tạo nhiều operation hoặc nhiều đơn hàng.
+`CreateOrderRequest`, `AcceptedOperation`, and the repositories in this example are application-defined types. For systems where clients might resend POST requests on timeout, support an idempotency key so duplicate requests do not create multiple operations or orders.
 
-## 5. Cập nhật trạng thái từ listener và process manager
+## 5. Updating status from listeners and process managers
 
-Các module phát event khi hoàn tất bước thuộc trách nhiệm của mình. Ví dụ:
+Modules emit events when completing their assigned step. For example:
 
 ```java
 public record InventoryReserved(
@@ -227,7 +227,7 @@ public record PaymentAuthorizationCompleted(
 ) {}
 ```
 
-Một process manager hoặc status projector nhận các event và chuyển trạng thái operation:
+A process manager or status projector receives events and transitions the operation status:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -257,31 +257,31 @@ class OrderProgressProjector {
 }
 ```
 
-`transition` phải kiểm tra trạng thái hiện tại và version trong cùng transaction, chỉ chấp nhận chuyển đổi hợp lệ. Không cập nhật status bằng một lệnh ghi đè đơn giản nếu event cũ có thể đến sau event mới.
+`transition` must verify the current state and version inside the same transaction, allowing only valid transitions. Never update status with a blind overwrite if older events might arrive after newer ones.
 
-`@ApplicationModuleListener` phù hợp khi muốn xử lý event theo cơ chế listener của Spring Modulith, bao gồm xử lý bất đồng bộ và transaction riêng. Một listener cập nhật status projection có thể thất bại và được phục hồi qua Event Publication Registry nếu registry được cấu hình phù hợp. Nếu có nhiều listener độc lập, mỗi publication có trạng thái riêng; việc projector thành công không chứng minh notification gateway hoặc module khác đã hoàn tất.
+`@ApplicationModuleListener` fits when you want Spring Modulith's listener semantics, including asynchronous processing and an independent transaction. A listener updating a status projection can fail and be recovered via the Event Publication Registry if configured appropriately. When multiple independent listeners exist, each publication has its own state; projector success does not prove that a notification gateway or another module has completed.
 
-## 6. Thiết kế state machine để tránh trạng thái sai
+## 6. Designing a state machine to prevent invalid states
 
-Không nên cho phép mọi trạng thái chuyển sang mọi trạng thái khác. Một state machine rõ ràng ngăn event đến trễ làm operation quay ngược từ `COMPLETED` về `PROCESSING`, hoặc từ `FAILED` về `AWAITING_PAYMENT` mà không có một quy trình retry mới.
+Never allow arbitrary transitions from any state to any other state. An explicit state machine prevents late events from regressing an operation from `COMPLETED` back to `PROCESSING`, or from `FAILED` back to `AWAITING_PAYMENT` without a fresh retry workflow.
 
-Ví dụ các chuyển đổi được phép:
+Example allowed transitions:
 
-| Trạng thái hiện tại | Event/kết quả | Trạng thái kế tiếp |
+| Current status | Event/outcome | Next status |
 |---|---|---|
-| `RECEIVED` | Bắt đầu kiểm tra | `VALIDATING` |
-| `VALIDATING` | Hợp lệ | `RESERVING_INVENTORY` |
-| `VALIDATING` | Dữ liệu không hợp lệ | `FAILED` |
-| `RESERVING_INVENTORY` | Giữ chỗ thành công | `AWAITING_PAYMENT` |
-| `RESERVING_INVENTORY` | Không đủ hàng | `FAILED` hoặc nhánh xử lý nghiệp vụ khác |
-| `AWAITING_PAYMENT` | Thanh toán thành công | `PREPARING_SHIPMENT` |
-| `AWAITING_PAYMENT` | Thanh toán thất bại sau khi có tác động trước đó | `COMPENSATING` |
-| `PREPARING_SHIPMENT` | Tạo vận đơn thành công | `COMPLETED` |
-| `COMPENSATING` | Các bước bù trừ hoàn tất | `CANCELLED` hoặc trạng thái kết thúc tương ứng |
+| `RECEIVED` | Validation started | `VALIDATING` |
+| `VALIDATING` | Valid | `RESERVING_INVENTORY` |
+| `VALIDATING` | Invalid data | `FAILED` |
+| `RESERVING_INVENTORY` | Reservation succeeded | `AWAITING_PAYMENT` |
+| `RESERVING_INVENTORY` | Insufficient stock | `FAILED` or another business branch |
+| `AWAITING_PAYMENT` | Payment succeeded | `PREPARING_SHIPMENT` |
+| `AWAITING_PAYMENT` | Payment failed after prior side effects | `COMPENSATING` |
+| `PREPARING_SHIPMENT` | Shipment created | `COMPLETED` |
+| `COMPENSATING` | Compensation steps completed | `CANCELLED` or corresponding terminal status |
 
-Trạng thái hiển thị và trạng thái nội bộ có thể khác nhau. Ví dụ, một số bước nội bộ như kiểm tra fraud hoặc tính thuế có thể được gộp thành “Đang xử lý”. Giữ state machine chi tiết trong backend và ánh xạ sang nhãn hiển thị ở API để có thể thay đổi giao diện mà không làm thay đổi hợp đồng event.
+Display statuses and internal statuses can differ. For instance, internal steps such as fraud checks or tax calculation can be grouped under "Processing". Keep the detailed state machine in the backend and map it to display labels at the API boundary so you can evolve the UI without breaking event contracts.
 
-Với cập nhật cạnh tranh, dùng optimistic locking hoặc câu lệnh cập nhật có điều kiện:
+For concurrent updates, use optimistic locking or a conditional update statement:
 
 ```sql
 UPDATE operation_status
@@ -293,11 +293,11 @@ WHERE operation_id = :operation_id
   AND status = :expected_status;
 ```
 
-Nếu số dòng cập nhật bằng 0, trạng thái đã thay đổi hoặc event không còn hợp lệ. Consumer cần đọc lại bản ghi, phân loại event trùng/đến trễ và quyết định có thể bỏ qua hay cần xử lý bù. Không tự động retry vô hạn một xung đột trạng thái vĩnh viễn.
+If zero rows are updated, the status has already changed or the event is no longer applicable. The consumer must re-read the record, classify duplicate/late events, and decide whether to ignore them or run compensation. Never retry a permanent state conflict indefinitely.
 
-## 7. Cung cấp API truy vấn trạng thái
+## 7. Providing a status query API
 
-Một endpoint GET nên trả trạng thái hiện tại từ kho dữ liệu bền vững:
+A GET endpoint should return the current status from durable storage:
 
 ```java
 @RestController
@@ -319,15 +319,15 @@ class OperationStatusController {
 }
 ```
 
-Endpoint cần kiểm tra người gọi có quyền xem operation tương ứng. Biết `operationId` không nên tự động cấp quyền truy cập dữ liệu của người khác. Với operation không tồn tại hoặc không thuộc người gọi, chọn phản hồi phù hợp với chính sách bảo mật của API.
+The endpoint must verify the caller is authorized to view the operation. Knowing an `operationId` must not grant access to another user's data. For nonexistent operations or those not owned by the caller, choose the response consistent with your API's security policy.
 
-Client có thể poll endpoint theo khoảng thời gian tăng dần, ví dụ ban đầu mỗi 1–2 giây rồi giãn ra khi tiến trình kéo dài. Dừng polling khi nhận trạng thái kết thúc. Dùng `ETag`, `If-None-Match` hoặc version để giảm payload khi trạng thái chưa đổi. Đặt giới hạn thời gian polling và cho phép người dùng rời trang rồi quay lại truy vấn sau.
+Clients can poll the endpoint with increasing intervals, such as every 1–2 seconds initially and backing off if the workflow runs longer. Stop polling upon reaching a terminal status. Use `ETag`, `If-None-Match`, or version checks to shrink payloads when status has not changed. Cap total polling duration and allow users to leave the page and return later to query again.
 
-## 8. Đẩy cập nhật bằng SSE hoặc WebSocket
+## 8. Pushing updates with SSE or WebSocket
 
-Polling đơn giản và chịu được mất kết nối, nhưng có thể tạo nhiều request nếu số lượng operation lớn. Server-Sent Events (SSE) phù hợp khi server chỉ cần đẩy cập nhật một chiều tới trình duyệt. WebSocket phù hợp khi client và server cần trao đổi hai chiều liên tục.
+Polling is simple and resilient to connection drops, but can generate excessive requests at high operation volumes. Server-Sent Events (SSE) fit when the server only needs one-way updates pushed to the browser. WebSocket fits when client and server need continuous bidirectional communication.
 
-Một SSE stream có thể gửi sự kiện trạng thái:
+An SSE stream can emit status events:
 
 ```text
 id: 12
@@ -336,138 +336,138 @@ data: {"operationId":"8e039b9a-2b77-4d61-a2c9-bc7d23c9e4f0","status":"AWAITING_P
 
 ```
 
-Client nhận event và cập nhật giao diện. Nếu kết nối bị ngắt, trình duyệt có thể gửi `Last-Event-ID` khi kết nối lại; server cần có khả năng truy vấn lại các cập nhật sau ID đó hoặc gửi trạng thái hiện tại. Không nên chỉ giữ event trong bộ nhớ của instance vì client có thể kết nối tới instance khác.
+The client receives the event and updates the UI. If the connection drops, the browser can send `Last-Event-ID` upon reconnecting; the server must be able to query updates after that ID or send the current state. Avoid storing events only in a single instance's memory because clients may reconnect to another instance.
 
-SSE/WebSocket là kênh phân phối thông báo, không phải nguồn dữ liệu có thẩm quyền. Hãy lưu trạng thái trước, sau đó phát tín hiệu cho client. Nếu tín hiệu bị mất, client vẫn có thể GET trạng thái hiện tại. Nếu cần phát lại từng cập nhật, lưu lịch sử status event hoặc dùng một broker/stream có retention phù hợp.
+SSE/WebSocket is a notification delivery channel, not the authoritative data source. Persist the status first, then signal the client. If a signal is lost, the client can still GET the current status. If individual updates must be replayed, store status event history or use a broker/stream with appropriate retention.
 
-Không mở một kết nối SSE/WebSocket cho mỗi event nội bộ trong hệ thống mà không có giới hạn. Có thể dùng một gateway notification gom cập nhật theo user hoặc operation, quản lý số kết nối, heartbeat, timeout và xác thực quyền truy cập.
+Do not open an unbounded SSE/WebSocket connection per internal system event. Use a notification gateway that multiplexes updates by user or operation and manages connection limits, heartbeats, timeouts, and authorization.
 
-## 9. Đảm bảo thứ tự, idempotency và xử lý trùng
+## 9. Ensuring ordering, idempotency, and duplicate handling
 
-Application events có thể được xử lý bất đồng bộ. Một listener có thể nhận lại publication khi phục hồi; các event khác nhau có thể đến không đúng thứ tự dự kiến nếu xử lý song song hoặc qua nhiều transport. Status projector cần bảo vệ trạng thái khỏi cập nhật lặp hoặc lùi version.
+Application events may be processed asynchronously. A listener can receive a publication again during recovery; distinct events may arrive out of expected order when processed concurrently or over multiple transports. Status projectors must guard state against duplicate updates or version regressions.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Mỗi event có event ID duy nhất và operation ID ổn định.
-- Mỗi chuyển đổi trạng thái có version hoặc sequence tăng đơn điệu.
-- Lưu event ID đã áp dụng hoặc dùng unique constraint để loại trùng.
-- Chỉ chấp nhận chuyển đổi hợp lệ theo state machine.
-- Event cũ không được ghi đè trạng thái mới hơn.
-- Nếu event bị bỏ qua vì đã áp dụng, listener nên hoàn tất bình thường để publication không bị retry vô ích.
-- Nếu event cho thấy một tác động nghiệp vụ phát sinh muộn, process manager phải xử lý theo quy tắc nghiệp vụ thay vì chỉ bỏ qua vì sequence cũ.
+- Give every event a unique event ID and a stable operation ID.
+- Give every state transition a monotonically increasing version or sequence.
+- Store applied event IDs or use a unique constraint to deduplicate.
+- Accept only valid transitions per the state machine.
+- Older events must never overwrite newer states.
+- If an event is skipped because it was already applied, the listener should complete normally so the publication is not retried needlessly.
+- If an event indicates a late-arriving business effect, the process manager must handle it according to business rules rather than blindly ignoring it due to an older sequence.
 
-Ví dụ, `InventoryReserved` có sequence 4 đến sau `PaymentAuthorizationCompleted` sequence 5. Projector không nên đưa trạng thái từ `PREPARING_SHIPMENT` quay lại `AWAITING_PAYMENT`. Có thể ghi nhận event đến trễ trong history và kiểm tra liệu nó phản ánh một tác động thực tế cần bù trừ hay chỉ là thông báo trùng.
+For example, `InventoryReserved` with sequence 4 arrives after `PaymentAuthorizationCompleted` sequence 5. The projector should not regress status from `PREPARING_SHIPMENT` back to `AWAITING_PAYMENT`. You can record the late event in history and check whether it reflects a real side effect needing compensation or merely a duplicate notification.
 
-## 10. Event Publication Registry và ranh giới nhất quán
+## 10. Event Publication Registry and consistency boundaries
 
-Event Publication Registry theo dõi publication của application event tới listener trong ứng dụng. Với kho lưu trữ bền vững, registry hỗ trợ xác định publication chưa hoàn tất và phục hồi việc xử lý sau restart. Nó hữu ích để bảo vệ các bước cập nhật status projection hoặc process manager khỏi việc event bị bỏ quên sau khi transaction nguồn commit.
+The Event Publication Registry tracks application event publications to listeners within the application. With a durable store, the registry helps identify incomplete publications and recover processing after restarts. It is helpful for protecting status-projection or process-manager steps against forgotten events after the source transaction commits.
 
-Registry không bảo đảm người dùng đã nhìn thấy thông báo. Một listener notification có thể hoàn tất khi gửi yêu cầu tới gateway, trong khi trình duyệt đang offline. Nếu cần biết client đã nhận hoặc xác nhận thông báo, đó là một trạng thái delivery riêng và phải được thiết kế riêng; thường không nên làm transaction nghiệp vụ phụ thuộc vào việc người dùng đang online.
+The registry does not guarantee that users have seen notifications. A notification listener may finish as soon as it hands a request to a gateway while the browser is offline. If you need to know whether a client received or acknowledged a notification, that is a separate delivery state and must be modeled independently; normally business transactions should not depend on whether the user is online.
 
-Một luồng có thể được tổ chức như sau:
+A flow can be structured as follows:
 
-1. Transaction tiếp nhận lưu operation và event publication.
-2. Listener xử lý nghiệp vụ cập nhật dữ liệu và phát event kết quả.
-3. Status projector cập nhật trạng thái hiện tại và lịch sử.
-4. Notification adapter phát tín hiệu SSE/WebSocket hoặc thông báo push.
-5. Client nhận tín hiệu hoặc truy vấn lại API trạng thái.
+1. The acceptance transaction persists the operation and event publication.
+2. Business listeners process steps, update data, and emit outcome events.
+3. The status projector updates current status and history.
+4. The notification adapter sends SSE/WebSocket signals or push notifications.
+5. The client receives the signal or queries the status API.
 
-Nếu notification gateway là hệ thống ngoài, hãy xác định retry và idempotency cho việc gửi thông báo. Có thể dùng outbox cho notification delivery nếu cần bảo đảm publication trạng thái và yêu cầu gửi thông báo được ghi nhận cùng transaction. Không dùng Event Publication Registry như một bằng chứng end-to-end rằng thiết bị đã hiển thị thông báo.
+If the notification gateway is an external system, define retries and idempotency for sending notifications. You can use an outbox for notification delivery if you must guarantee status publication and notification send intent are recorded in the same transaction. Never treat the Event Publication Registry as end-to-end proof that a user's device displayed the notification.
 
-## 11. Thiết kế nội dung thông báo an toàn và hữu ích
+## 11. Designing safe and helpful notification content
 
-Thông báo trạng thái nên ngắn, rõ và không tiết lộ chi tiết nội bộ. Ví dụ:
+Status messages should be concise, clear, and free of internal details. For example:
 
-| Mã trạng thái | Thông báo hiển thị |
+| Status code | Displayed message |
 |---|---|
-| `RECEIVED` | Yêu cầu đã được tiếp nhận |
-| `VALIDATING` | Đang kiểm tra thông tin |
-| `RESERVING_INVENTORY` | Đang xác nhận sản phẩm |
-| `AWAITING_PAYMENT` | Đang chờ xác nhận thanh toán |
-| `PREPARING_SHIPMENT` | Đang chuẩn bị giao hàng |
-| `COMPENSATING` | Đang xử lý điều chỉnh cho yêu cầu |
-| `COMPLETED` | Yêu cầu đã hoàn tất |
-| `FAILED` | Chưa thể hoàn tất yêu cầu. Vui lòng thử lại hoặc liên hệ hỗ trợ |
+| `RECEIVED` | Request received |
+| `VALIDATING` | Validating details |
+| `RESERVING_INVENTORY` | Confirming product availability |
+| `AWAITING_PAYMENT` | Awaiting payment confirmation |
+| `PREPARING_SHIPMENT` | Preparing shipment |
+| `COMPENSATING` | Processing adjustment for request |
+| `COMPLETED` | Request completed |
+| `FAILED` | Unable to complete request. Please try again or contact support |
 
-API có thể trả `statusCode` ổn định và `messageKey` để client bản địa hóa. Tránh gửi trực tiếp thông báo lấy từ exception vì chúng có thể chứa tên bảng, địa chỉ nội bộ, dữ liệu người dùng hoặc chi tiết bảo mật.
+The API can return a stable `statusCode` and `messageKey` for client localization. Avoid forwarding raw exception messages, as they may leak table names, internal addresses, user data, or security details.
 
-Chỉ hiển thị phần trăm tiến độ khi có thể tính một cách có ý nghĩa. Nếu các bước có thời lượng biến động lớn, một con số như 80% có thể tạo kỳ vọng sai. Trong trường hợp đó, nhãn trạng thái và thời điểm cập nhật thường trung thực hơn.
+Show progress percentages only when they can be calculated meaningfully. If steps vary widely in duration, a figure like 80% can create false expectations. In such cases, status labels and the last-updated timestamp are usually more honest.
 
-Nếu operation chờ một hệ thống ngoài lâu hơn ngưỡng dự kiến, hãy thông báo “Đang chờ xác nhận” và có thể cho biết lần cập nhật gần nhất. Đừng liên tục gửi cùng một thông báo nếu trạng thái không đổi; dùng version hoặc so sánh giá trị trước khi phát notification.
+If an operation waits on an external system longer than expected, show "Awaiting confirmation" and optionally the last update time. Avoid repeatedly pushing identical notifications when status has not changed; check version or compare values before sending notifications.
 
-## 12. Kiểm thử thông báo trạng thái tạm thời
+## 12. Testing interim status communication
 
-Kiểm thử cần xác nhận cả dữ liệu bền vững và trải nghiệm client. Một số tình huống nên có:
+Tests should verify both durable state and client experience. Important scenarios include:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| POST tiếp nhận thành công | Trả `202`, operation ID và status URL |
-| Transaction tiếp nhận rollback | Không tồn tại operation đã commit hoặc publication tương ứng |
-| Listener bắt đầu xử lý | Status chuyển sang trạng thái tạm thời hợp lệ |
-| Các module hoàn tất từng bước | Status cập nhật theo state machine và version tăng |
-| Event bị giao lại | Không tạo notification hoặc tác động trùng |
-| Event đến sai thứ tự | Status không lùi về phiên bản cũ |
-| Client polling | GET trả trạng thái đã lưu mới nhất và kiểm tra quyền truy cập |
-| Client mất kết nối SSE | Có thể reconnect và lấy trạng thái hiện tại hoặc event còn thiếu |
-| Notification gateway lỗi | Trạng thái nghiệp vụ vẫn được lưu; notification có thể retry độc lập |
-| Operation kết thúc | Client dừng polling và hiển thị kết quả cuối |
-| Người dùng khác truy vấn operation ID | Không đọc được dữ liệu không thuộc quyền của mình |
-| Ứng dụng restart | Operation pending và publication chưa hoàn tất được khôi phục |
+| POST accepted successfully | Returns `202`, operation ID, and status URL |
+| Acceptance transaction rolls back | No committed operation or corresponding publication exists |
+| Listener starts processing | Status transitions to a valid interim state |
+| Modules finish each step | Status updates per state machine and version increments |
+| Event redelivered | No duplicate notifications or duplicate side effects |
+| Out-of-order event | Status does not regress to an older version |
+| Client polling | GET returns latest persisted state and enforces authorization |
+| Client loses SSE connection | Can reconnect and retrieve current status or missed events |
+| Notification gateway fails | Business state stays persisted; notifications can retry independently |
+| Operation finishes | Client stops polling and renders final outcome |
+| Another user queries operation ID | Cannot read data they do not own |
+| Application restarts | Pending operations and incomplete publications recover |
 
-Trong unit test, kiểm tra state machine và mapping status sang message key. Trong integration test, khởi chạy application context, publish event và kiểm tra status repository cùng Event Publication Registry. Với SSE/WebSocket, kiểm thử reconnect, authorization và việc lấy trạng thái hiện tại sau khi bỏ lỡ event. Không dùng `Thread.sleep` cố định để chờ listener; dùng điều kiện chờ có timeout.
+In unit tests, test the state machine and status-to-message-key mapping. In integration tests, start the application context, publish events, and verify both the status repository and the Event Publication Registry. For SSE/WebSocket, test reconnection, authorization, and fetching current state after missed events. Never use fixed `Thread.sleep` calls to wait for listeners; use timeout-bounded wait conditions.
 
-## 13. Quan sát và vận hành
+## 13. Observability and operations
 
-Trạng thái tạm thời có thể trở thành vấn đề vận hành nếu operation bị kẹt mà không ai nhận biết. Theo dõi tối thiểu:
+Interim statuses become an operational hazard if operations get stuck unnoticed. Monitor at minimum:
 
-- Số operation theo từng trạng thái.
-- Tuổi của operation lâu nhất ở mỗi trạng thái tạm thời.
-- Thời gian từ `RECEIVED` đến trạng thái kết thúc.
-- Tỷ lệ operation hoàn tất, thất bại, bị hủy và cần can thiệp.
-- Số publication chưa hoàn tất theo listener.
-- Độ trễ từ event nghiệp vụ tới status projection.
-- Số notification gửi lỗi, retry hoặc bị bỏ qua vì version cũ.
-- Số client SSE/WebSocket đang kết nối và tỷ lệ reconnect.
+- Operation counts by status.
+- Age of the oldest operation in each interim status.
+- Duration from `RECEIVED` to terminal status.
+- Rates of completed, failed, canceled, and intervention-required operations.
+- Incomplete publication counts per listener.
+- Lag from business event to status projection.
+- Failed, retried, or stale-version-skipped notifications.
+- Connected SSE/WebSocket client counts and reconnect rates.
 
-Log và trace nên chứa operation ID, business ID, event ID, listener, status trước/sau, version và correlation ID. Không dùng operation ID làm metric label có cardinality cao; dùng nó trong log/trace và nhóm metric theo operation type, status, module và outcome.
+Logs and traces should include operation ID, business ID, event ID, listener, prior/next status, version, and correlation ID. Avoid using operation ID as a high-cardinality metric label; keep it in logs/traces and group metrics by operation type, status, module, and outcome.
 
-Đặt cảnh báo khi một trạng thái tạm thời vượt thời gian dự kiến, publication registry có backlog tăng, hoặc notification gateway liên tục lỗi. Cần có thao tác vận hành để tra cứu operation, xem lịch sử chuyển trạng thái và xác định bước nào đang chờ. Nếu cần can thiệp thủ công, ghi nhận người thực hiện, lý do và kết quả để giữ audit trail.
+Set alerts when an interim status exceeds expected duration, the publication registry backlog grows, or the notification gateway fails repeatedly. Provide operational tooling to look up an operation, inspect transition history, and identify which step is pending. When manual intervention is needed, record the operator, reason, and outcome to preserve an audit trail.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả `200 OK` như thể nghiệp vụ đã xong khi chỉ mới nhận yêu cầu | Client hiểu nhầm trạng thái | Dùng `202 Accepted` và status URL cho xử lý bất đồng bộ |
-| Giữ trạng thái chỉ trong bộ nhớ | Restart hoặc đổi instance làm mất tiến trình | Lưu operation status bền vững |
-| Xem SSE/WebSocket là nguồn dữ liệu chính | Client offline sẽ mất cập nhật | Lưu status trước, push chỉ là tín hiệu |
-| Cho phép event cũ ghi đè trạng thái mới | Giao diện hiển thị lùi tiến trình | Dùng version, sequence và state machine |
-| Phát thông báo cho mọi thay đổi kỹ thuật | Giao diện nhiễu và notification spam | Ánh xạ sang trạng thái có ý nghĩa với người dùng |
-| Đánh đồng listener hoàn tất với người dùng đã nhận thông báo | Báo cáo delivery sai | Theo dõi notification delivery riêng nếu cần |
-| Không kiểm tra quyền truy vấn operation | Lộ trạng thái của người dùng khác | Kiểm tra quyền theo chủ sở hữu operation |
-| Không có ngưỡng cho trạng thái tạm thời | Operation bị kẹt không được phát hiện | Theo dõi tuổi trạng thái và cảnh báo |
+| Returning `200 OK` as though work is done upon request receipt | Client misunderstands state | Use `202 Accepted` and a status URL for async processing |
+| Storing status only in memory | Restarts or instance switches lose progress | Persist operation status durably |
+| Treating SSE/WebSocket as primary data source | Offline clients miss updates | Persist status first; push is only a signal |
+| Allowing old events to overwrite newer status | UI shows backward progress | Use versions, sequences, and a state machine |
+| Emitting notifications for every technical step | Noisy UI and notification spam | Map to user-meaningful statuses |
+| Equating listener completion with user notification receipt | Inaccurate delivery reporting | Track notification delivery separately if required |
+| Missing authorization checks on status queries | Exposes other users' statuses | Enforce ownership checks on operations |
+| No threshold for interim statuses | Stuck operations go undetected | Monitor status age and alert |
 
-## 15. Quy trình tổng thể
+## 15. End-to-end flow
 
 ```mermaid
 flowchart TD
-    A[Client gửi yêu cầu] --> B[API lưu operation và trạng thái RECEIVED]
-    B --> C[Commit transaction và ghi publication]
-    C --> D[Trả 202 cùng operation ID]
-    C --> E[Application event được listener xử lý]
-    E --> F[Module cập nhật kết quả bước]
-    F --> G[Status projector kiểm tra state machine/version]
-    G --> H[Lưu trạng thái mới]
-    H --> I[Notification gateway phát tín hiệu]
-    I --> J[Client cập nhật giao diện hoặc GET status]
-    J --> K{Đã ở trạng thái kết thúc?}
-    K -->|Chưa| L[Tiếp tục chờ/poll/reconnect]
+    A[Client submits request] --> B[API saves operation and RECEIVED status]
+    B --> C[Commit transaction and record publication]
+    C --> D[Return 202 with operation ID]
+    C --> E[Application event handled by listener]
+    E --> F[Module updates step outcome]
+    F --> G[Status projector checks state machine/version]
+    G --> H[Persist new status]
+    H --> I[Notification gateway emits signal]
+    I --> J[Client updates UI or GETs status]
+    J --> K{In terminal status?}
+    K -->|No| L[Continue waiting/polling/reconnecting]
     L --> J
-    K -->|Rồi| M[Hiển thị kết quả cuối]
+    K -->|Yes| M[Display final outcome]
 ```
 
-Thông báo trạng thái tạm thời là một phần của hợp đồng nhất quán giữa backend và người dùng. Hãy xác nhận yêu cầu trước, lưu operation ID và trạng thái bền vững, dùng application events để cập nhật từng bước, kiểm soát chuyển đổi bằng state machine và version, rồi cung cấp API truy vấn làm nguồn dữ liệu chính. Polling, SSE hoặc WebSocket có thể giúp người dùng thấy tiến trình nhanh hơn; chúng không thay thế dữ liệu đã lưu, Event Publication Registry hay quy trình phục hồi khi listener và notification gateway gặp lỗi.
+Communicating interim statuses is part of the consistency contract between backend and users. Confirm acceptance first, persist operation IDs and statuses durably, use application events to update step progress, guard transitions with a state machine and versioning, and expose a query API as the primary source of truth. Polling, SSE, or WebSocket help users see progress sooner; they do not replace persisted state, the Event Publication Registry, or recovery workflows when listeners and notification gateways fail.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)

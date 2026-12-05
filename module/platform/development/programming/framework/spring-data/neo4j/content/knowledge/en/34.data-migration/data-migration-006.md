@@ -1,19 +1,19 @@
-# Dùng UNWIND với dữ liệu theo lô và ID ổn định
+# Using UNWIND with Batched Data and Stable IDs
 
-Khi nhập hàng nghìn hoặc hàng triệu bản ghi vào Neo4j, gửi một truy vấn cho từng bản ghi thường tạo nhiều round trip và làm tăng chi phí transaction. Cypher có `UNWIND` để biến một list tham số thành các hàng đầu vào; ứng dụng có thể gửi một batch gồm nhiều map trong một lần gọi, sau đó dùng `MERGE` và `SET` để tạo hoặc cập nhật node, relationship.
+When importing thousands or millions of records into Neo4j, sending one query per record typically creates excessive round trips and increases transaction overhead. Cypher provides `UNWIND` to turn a parameter list into input rows; the application can send a batch of maps in a single call, then use `MERGE` and `SET` to create or update nodes and relationships.
 
-Để migration có thể chạy lại sau timeout, crash hoặc retry, mỗi bản ghi cần một định danh ổn định lấy từ nguồn dữ liệu. Dùng định danh đó làm khóa của `MERGE`, đặt uniqueness constraint tương ứng và thiết kế thao tác ghi theo hướng idempotent. Batch chỉ giúp giảm chi phí xử lý; ID ổn định và transaction boundary mới giúp quá trình migration có thể tiếp tục an toàn.
+To allow a migration to resume after a timeout, crash, or retry, each record needs a stable identifier taken from the data source. Use that identifier as the `MERGE` key, place a corresponding uniqueness constraint, and design write operations to be idempotent. Batching only reduces processing overhead; stable IDs and transaction boundaries are what allow a migration to resume safely.
 
-## 1. UNWIND biến list thành các hàng
+## 1. UNWIND Turns a List into Rows
 
-`UNWIND` nhận một list và tạo một hàng cho mỗi phần tử. Mỗi phần tử được gán vào biến trong mệnh đề `AS`:
+`UNWIND` takes a list and produces one row for each element. Each element is bound to the variable in the `AS` clause:
 
 ```cypher
 UNWIND ["Lan", "Minh", "Hoa"] AS name
 RETURN name;
 ```
 
-Kết quả có ba hàng, mỗi hàng chứa một giá trị `name`. Với dữ liệu migration, list thường được truyền dưới dạng tham số thay vì viết trực tiếp vào Cypher:
+The result has three rows, each containing one `name` value. For migration data, the list is usually passed as a parameter rather than hardcoded into Cypher:
 
 ```cypher
 UNWIND $rows AS row
@@ -21,15 +21,15 @@ RETURN row.externalId AS externalId,
        row.name AS name;
 ```
 
-`$rows` là tham số chứa danh sách map. `row` đại diện cho một phần tử, có thể đọc các key như `row.externalId`, `row.name` hoặc `row.email`.
+`$rows` is a parameter holding a list of maps. `row` represents one element, from which keys such as `row.externalId`, `row.name`, or `row.email` can be read.
 
-`UNWIND` rất hữu ích khi ứng dụng đã đọc dữ liệu từ CSV, API hoặc hệ thống cũ và muốn gửi nhiều bản ghi trong một request Neo4j. Cần chia dữ liệu thành các batch vừa phải thay vì gửi một list không giới hạn.
+`UNWIND` is very useful when the application has read data from CSV, an API, or a legacy system and wants to send multiple records in a single Neo4j request. Split data into moderately sized batches instead of sending an unbounded list.
 
-## 2. Dùng ID ổn định làm khóa MERGE
+## 2. Using a Stable ID as the MERGE Key
 
-Giả sử dữ liệu nguồn có bảng khách hàng với mã `legacyCustomerId`. Mã này ổn định qua các lần import và duy nhất trong hệ thống nguồn. Ta có thể ánh xạ nó thành `externalId` trên node `Customer`.
+Suppose the source data has a customer table with a `legacyCustomerId` code. This code is stable across imports and unique in the source system. You can map it to `externalId` on the `Customer` node.
 
-Trước khi import, tạo uniqueness constraint:
+Before importing, create a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_external_id_unique IF NOT EXISTS
@@ -37,9 +37,9 @@ FOR (c:Customer)
 REQUIRE c.externalId IS UNIQUE;
 ```
 
-Constraint bảo vệ invariant dữ liệu ngay cả khi hai transaction đồng thời ghi cùng một external ID. Kiểm tra dữ liệu hiện có trước khi tạo constraint nếu graph đã chứa Customer cũ.
+The constraint protects the data invariant even when two concurrent transactions write the same external ID. Inspect existing data before creating the constraint if the graph already contains legacy `Customer` nodes.
 
-Truy vấn upsert theo ID ổn định:
+Upsert query by stable ID:
 
 ```cypher
 UNWIND $rows AS row
@@ -50,13 +50,13 @@ SET c.name = row.name,
     c.updatedAt = datetime();
 ```
 
-`MERGE` tìm node có cùng `externalId`; nếu chưa có thì tạo node mới. `SET` cập nhật các thuộc tính còn lại. Khi cùng batch được chạy lại, truy vấn tìm lại node cũ thay vì tạo một node mới.
+`MERGE` finds the node with the matching `externalId`; if it does not exist yet, it creates a new node. `SET` updates the remaining properties. When the same batch is re-run, the query matches the existing node instead of creating a duplicate.
 
-Chỉ đưa khóa ổn định vào pattern `MERGE`. Không đưa các thuộc tính có thể thay đổi như tên, email hoặc địa chỉ vào pattern, vì khi chúng đổi, Neo4j có thể không tìm thấy node cũ và tạo node mới.
+Include only the stable key in the `MERGE` pattern. Do not put mutable properties such as name, email, or address inside the pattern, because when they change, Neo4j will fail to find the existing node and will create a new one.
 
-### Không dùng ID ngẫu nhiên mới ở mỗi lần retry
+### Do Not Generate a New Random ID on Every Retry
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Map<String, Object> row = Map.of(
@@ -64,13 +64,13 @@ Map<String, Object> row = Map.of(
         "name", source.name());
 ```
 
-Nếu tạo UUID mới mỗi lần retry, cùng một bản ghi nguồn sẽ có ID khác nhau và `MERGE` không nhận ra nó là bản ghi cũ. Hãy dùng khóa nguồn ổn định hoặc tạo một UUID đúng một lần rồi lưu lại để tái sử dụng ở mọi lần thử.
+If a new UUID is generated on every retry, the same source record receives different IDs and `MERGE` fails to recognize it as the existing record. Use a stable source key or generate a UUID exactly once and persist it for reuse across all attempts.
 
-Không dùng `id(node)` hoặc `elementId(node)` làm khóa migration lâu dài. Internal ID do Neo4j quản lý, có ý nghĩa trong phạm vi database và vòng đời node; chúng không thay thế khóa nghiệp vụ ổn định từ hệ thống nguồn.
+Do not use `id(node)` or `elementId(node)` as long-term migration keys. Internal IDs are managed by Neo4j and are meaningful within the database and node lifecycle; they do not replace a stable business key from the source system.
 
-## 3. Chuẩn bị và kiểm tra dữ liệu trước khi gửi batch
+## 3. Preparing and Validating Data Before Sending a Batch
 
-Một batch nên có cấu trúc nhất quán. Ví dụ Java record cho dòng khách hàng nguồn:
+A batch should have a consistent structure. Example Java record for a source customer row:
 
 ```java
 public record CustomerRow(
@@ -81,20 +81,20 @@ public record CustomerRow(
 }
 ```
 
-Trước khi chuyển record thành map để bind, kiểm tra:
+Before converting records to maps for binding, verify:
 
-- `externalId` không null, không rỗng và đúng định dạng.
-- Các ID không bị trùng trong cùng batch.
-- `sourceSystem` được lấy từ danh sách nguồn đã cấu hình.
-- Các trường bắt buộc đã có giá trị.
-- Các trường tùy chọn có quy tắc rõ ràng khi null hoặc rỗng.
-- Dữ liệu được chuẩn hóa nhất quán, ví dụ trim mã nguồn hoặc chuẩn hóa chữ hoa/thường theo quy tắc nghiệp vụ.
+- `externalId` is non-null, non-empty, and properly formatted.
+- IDs are not duplicated within the same batch.
+- `sourceSystem` comes from a configured list of sources.
+- Required fields have values.
+- Optional fields have clear rules when null or empty.
+- Data is normalized consistently, such as trimming source codes or normalizing casing according to business rules.
 
-Nếu một batch chứa hai hàng cùng `externalId` nhưng khác `name`, kết quả cuối có thể phụ thuộc thứ tự xử lý. Hãy loại trùng hoặc áp dụng quy tắc chọn bản ghi thắng trước khi gửi dữ liệu. Không dùng thứ tự đầu vào làm quy tắc ngầm cho dữ liệu xung đột.
+If a batch contains two rows with the same `externalId` but different `name` values, the final outcome may depend on processing order. Deduplicate or apply a winner-selection rule before sending the data. Do not rely on input order as an implicit rule for conflicting data.
 
-## 4. Bind danh sách map bằng Neo4jClient
+## 4. Binding a List of Maps with Neo4jClient
 
-`Neo4jClient` cho phép bind một collection map vào named parameter `$rows`:
+`Neo4jClient` lets you bind a collection of maps to the named parameter `$rows`:
 
 ```java
 import java.util.Collection;
@@ -133,21 +133,21 @@ public class CustomerBatchWriter {
 }
 ```
 
-Mỗi lần gọi `writeBatch` gửi cả batch qua một truy vấn. `ResultSummary` cung cấp counter như số node tạo mới và số property được đặt. Đây là số liệu hữu ích để ghi log migration và phát hiện batch không tạo ra thay đổi như dự kiến.
+Each call to `writeBatch` sends the entire batch in one query. `ResultSummary` provides counters such as nodes created and properties set. These metrics are useful for logging migration progress and detecting batches that did not produce the expected changes.
 
-Ví dụ giả định các map có key `externalId`, `name`, `email` và `sourceSystem` tương ứng với Cypher. Nên tập trung việc chuyển DTO thành map tại một mapper riêng và kiểm tra schema đầu vào trước khi gọi repository.
+The example assumes maps contain keys `externalId`, `name`, `email`, and `sourceSystem` matching the Cypher query. Centralize DTO-to-map conversion in a dedicated mapper and validate the input schema before calling the repository.
 
-### Lưu ý về giá trị null
+### Note on Null Values
 
-Trong Cypher, gán `null` cho property sẽ xóa property đó. Vì vậy, câu lệnh `SET c.email = row.email` có nghĩa là nếu `row.email` là null thì property `email` trên node sẽ bị gỡ bỏ. Điều này phù hợp nếu null trong nguồn có nghĩa là xóa giá trị; nếu null có nghĩa là “không cập nhật field này”, cần thiết kế query khác để giữ property cũ.
+In Cypher, assigning `null` to a property removes that property. Therefore, `SET c.email = row.email` means that if `row.email` is null, the `email` property on the node will be removed. This is appropriate if null in the source means deleting the value; if null means "do not update this field," design a different query to preserve the existing property.
 
-Không dùng `SET c += row` một cách máy móc nếu map có key không mong muốn hoặc null mang ý nghĩa không rõ ràng. Hãy whitelist các field được phép ghi và quy định rõ cách xử lý null cho từng field.
+Do not mechanically use `SET c += row` if maps might contain unexpected keys or ambiguous null semantics. Whitelist allowed fields and explicitly define null handling for each field.
 
-## 5. Chia dữ liệu thành batch trong Java
+## 5. Splitting Data into Batches in Java
 
-Batch size là số hàng được gửi trong một transaction hoặc một lần xử lý. Batch quá nhỏ làm tăng số round trip; batch quá lớn làm tăng bộ nhớ, thời gian giữ lock và lượng công việc phải rollback khi lỗi.
+Batch size is the number of rows sent in one transaction or processing unit. Batches that are too small increase round trips; batches that are too large increase memory usage, lock hold times, and the amount of work rolled back on failure.
 
-Có thể chia list thành các phần bằng nhau:
+You can split a list into equal-sized chunks:
 
 ```java
 import java.util.List;
@@ -172,7 +172,7 @@ public final class Batches {
 }
 ```
 
-Ví dụ chọn 500 hàng mỗi batch:
+Example picking 500 rows per batch:
 
 ```java
 for (List<CustomerRow> batch : Batches.split(rows, 500)) {
@@ -180,15 +180,15 @@ for (List<CustomerRow> batch : Batches.split(rows, 500)) {
 }
 ```
 
-`500` chỉ là giá trị khởi đầu để thử nghiệm, không phải giới hạn tối ưu cho mọi graph. Hãy đo thời gian mỗi batch, heap, transaction duration, lock contention và kích thước payload trên dữ liệu gần production. Có thể bắt đầu với batch nhỏ rồi tăng dần cho đến khi throughput ổn định.
+`500` is only a starting point for testing, not an optimal limit for every graph. Measure batch duration, heap usage, transaction duration, lock contention, and payload size on production-like data. You can start with small batches and gradually increase until throughput stabilizes.
 
-Nếu nguồn dữ liệu lớn, không cần tải toàn bộ file vào `List` trước khi chia. Hãy đọc theo stream hoặc page từ nguồn và chỉ giữ một batch trong bộ nhớ tại một thời điểm.
+If the data source is large, there is no need to load the entire file into a `List` before splitting. Stream or page from the source and keep only one batch in memory at a time.
 
-## 6. Đặt transaction boundary theo từng batch
+## 6. Setting Transaction Boundaries per Batch
 
-Với migration dài, thường nên commit từng batch để có thể tiếp tục từ batch đã hoàn tất nếu batch sau gặp lỗi. Mỗi batch là một transaction độc lập; batch thành công được giữ lại, batch lỗi được retry hoặc xử lý riêng.
+For long migrations, it is usually best to commit per batch so you can resume from the last completed batch if a later batch fails. Each batch is an independent transaction; successful batches are preserved, while a failed batch is retried or handled separately.
 
-Trong Spring, có thể đặt method ghi một batch ở một bean riêng và đánh dấu `@Transactional`:
+In Spring, you can place the single-batch write method in a separate bean annotated with `@Transactional`:
 
 ```java
 import java.util.Collection;
@@ -214,7 +214,7 @@ public class TransactionalCustomerBatchWriter {
 }
 ```
 
-Orchestrator gọi `writeOneBatch` qua bean Spring cho từng batch:
+The orchestrator calls `writeOneBatch` through the Spring bean for each batch:
 
 ```java
 for (List<CustomerRow> batch : batches) {
@@ -223,13 +223,13 @@ for (List<CustomerRow> batch : batches) {
 }
 ```
 
-Không đặt `@Transactional` trên toàn bộ orchestrator nếu mục tiêu là mỗi batch commit riêng; khi đó mọi lời gọi repository có thể tham gia cùng transaction dài của orchestrator. Cũng tránh self-invocation: gọi method transactional qua một bean khác để lời gọi đi qua Spring proxy.
+Do not put `@Transactional` on the entire orchestrator if the goal is for each batch to commit separately; otherwise every repository call could join the orchestrator's single long transaction. Also avoid self-invocation: call the transactional method through another bean so the call goes through the Spring proxy.
 
-Nếu checkpoint nằm trong cùng Neo4j database và cần tính nguyên tử với dữ liệu batch, hãy cập nhật checkpoint trong cùng transaction với batch. Nếu checkpoint ở hệ thống ngoài, có thể có cửa sổ crash sau khi batch commit nhưng trước khi checkpoint được ghi; khi chạy lại, batch đó sẽ được gửi lại. `MERGE` theo stable ID và phép `SET` xác định giúp lần chạy lại không tạo node trùng.
+If the checkpoint resides in the same Neo4j database and requires atomicity with batch data, update the checkpoint in the same transaction as the batch. If the checkpoint lives in an external system, a crash window exists after the batch commits and before the checkpoint is saved; on restart, that batch will be re-sent. `MERGE` on a stable ID and deterministic `SET` ensure re-running does not create duplicate nodes.
 
-## 7. Dùng CALL { ... } IN TRANSACTIONS cho import lớn
+## 7. Using CALL { ... } IN TRANSACTIONS for Large Imports
 
-Cypher hỗ trợ `CALL { ... } IN TRANSACTIONS OF n ROWS` để xử lý các hàng đầu vào theo các transaction con. Cách này hữu ích khi dữ liệu được đưa vào bởi một truy vấn lớn hoặc `LOAD CSV`:
+Cypher supports `CALL { ... } IN TRANSACTIONS OF n ROWS` to process input rows in sub-transactions. This is useful when data is ingested by a single large query or `LOAD CSV`:
 
 ```cypher
 UNWIND $rows AS row
@@ -242,20 +242,20 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS;
 ```
 
-Neo4j gom các hàng đầu vào thành nhóm 500 và chạy phần subquery trong các transaction con. Mỗi nhóm commit độc lập; nếu một nhóm lỗi, các nhóm đã commit trước đó không tự rollback theo nhóm lỗi.
+Neo4j groups input rows into chunks of 500 and runs the subquery in sub-transactions. Each group commits independently; if one group fails, previously committed groups do not automatically roll back with it.
 
-**Quan trọng:** `CALL { ... } IN TRANSACTIONS` chỉ chạy trong implicit transaction (auto-commit). Không chạy câu lệnh này bên trong explicit transaction như `Driver.executeWrite(...)` hoặc một phương thức SDN `@Transactional` đang mở transaction. Khi gọi từ Neo4j Browser, cần dùng chế độ auto-commit phù hợp; khi gọi qua driver, dùng `session.run(...)` trực tiếp thay vì transaction callback tường minh. Kiểm tra execution mode của client đang sử dụng trước khi áp dụng.
+**Important:** `CALL { ... } IN TRANSACTIONS` only runs inside an implicit transaction (auto-commit). Do not run this statement inside an explicit transaction such as `Driver.executeWrite(...)` or an SDN `@Transactional` method that already opened a transaction. When calling from Neo4j Browser, use the appropriate auto-commit mode; when calling via the driver, use `session.run(...)` directly instead of an explicit transaction callback. Check the execution mode of your client before applying this pattern.
 
-Chọn một trong hai cách chia batch:
+Choose one of two batching approaches:
 
-- **Chia batch ở ứng dụng:** ứng dụng gửi mỗi list qua một transaction SDN riêng. Cách này dễ tích hợp với repository, checkpoint và xử lý lỗi theo từng batch.
-- **Chia transaction trong Cypher:** một truy vấn đầu vào lớn dùng `CALL { ... } IN TRANSACTIONS`. Cách này giảm orchestration ở ứng dụng nhưng yêu cầu implicit transaction và cần hiểu rõ hành vi commit từng nhóm.
+- **Application-side batching:** the application sends each list in its own SDN transaction. This integrates easily with repositories, checkpoints, and per-batch error handling.
+- **In-Cypher transaction batching:** one large input query uses `CALL { ... } IN TRANSACTIONS`. This reduces application-level orchestration, but requires implicit transactions and a clear understanding of per-chunk commit behavior.
 
-Không lồng cả hai cách mà không có lý do; transaction boundary phải rõ ràng để tránh tưởng rằng toàn bộ migration là nguyên tử trong khi một phần đã commit.
+Do not nest both approaches without a compelling reason; transaction boundaries must be clear so you do not mistakenly assume the whole migration is atomic when part of it has already committed.
 
-## 8. Dùng UNWIND để tạo relationship theo ID ổn định
+## 8. Using UNWIND to Create Relationships by Stable IDs
 
-Migration thường cần tạo node trước rồi nối chúng bằng relationship. Ví dụ mỗi hàng chứa `customerExternalId` và `orderExternalId`. Cả hai node được tìm theo khóa ổn định, sau đó relationship được `MERGE`:
+Migrations often need to create nodes first and then connect them with relationships. For example, each row contains `customerExternalId` and `orderExternalId`. Both nodes are looked up by stable keys, then the relationship is created via `MERGE`:
 
 ```cypher
 UNWIND $rows AS row
@@ -265,13 +265,13 @@ MERGE (c)-[r:PLACED {sourceRelationId: row.relationId}]->(o)
 SET r.createdAt = datetime(row.createdAt);
 ```
 
-`sourceRelationId` là ID ổn định của liên kết trong nguồn dữ liệu. Nếu không có ID quan hệ riêng, có thể dùng cặp khóa nguồn cùng loại relationship làm identity khi nghiệp vụ bảo đảm mỗi cặp chỉ có một liên kết. Nếu cùng hai node có thể có nhiều relationship cùng loại nhưng khác ý nghĩa, cần một khóa quan hệ rõ ràng.
+`sourceRelationId` is the link's stable ID in the data source. If there is no separate relationship ID, you can use the pair of source keys plus relationship type as the identity when the domain guarantees at most one link per pair. If the same two nodes can have multiple relationships of the same type with distinct meanings, an explicit relationship key is required.
 
-`MATCH` không tìm thấy một trong hai node thì hàng đó không tạo relationship. Vì vậy, migration nên có bước kiểm tra các endpoint bị thiếu và ghi lại số hàng không được nối; không âm thầm coi batch đã hoàn tất nếu số lượng relationship tạo ra thấp hơn dự kiến.
+If `MATCH` does not find either node, that row does not create a relationship. Therefore, the migration should include a check for missing endpoints and record the count of unlinked rows; do not silently treat a batch as complete if fewer relationships were created than expected.
 
-## 9. UNWIND không bảo đảm thứ tự hàng
+## 9. UNWIND Does Not Guarantee Row Order
 
-Neo4j không bảo đảm các hàng do `UNWIND` tạo ra được xử lý theo thứ tự của list đầu vào. Nếu kết quả cần thứ tự xác định, hãy dùng `ORDER BY`:
+Neo4j does not guarantee that rows produced by `UNWIND` are processed in the order of the input list. If results or execution require a deterministic order, use `ORDER BY`:
 
 ```cypher
 UNWIND $rows AS row
@@ -281,25 +281,25 @@ MERGE (c:Customer {externalId: row.externalId})
 SET c.name = row.name;
 ```
 
-Sắp xếp theo stable key còn hữu ích khi nhiều batch hoặc transaction cạnh tranh cập nhật cùng tập node. Tuy nhiên, `ORDER BY` chỉ kiểm soát thứ tự hàng trong luồng truy vấn đó; nó không thay thế thiết kế transaction và không bảo đảm mọi luồng ghi khác trong hệ thống cũng dùng cùng thứ tự.
+Sorting by a stable key is also helpful when multiple batches or competing transactions update the same set of nodes. However, `ORDER BY` only controls row order within that query stream; it does not replace transaction design and does not guarantee that other writers in the system follow the same ordering.
 
-Nếu một batch có nhiều hàng cùng external ID, hãy loại trùng hoặc gom chúng theo quy tắc nghiệp vụ trước khi chạy. Không dựa vào thứ tự `UNWIND` để quyết định hàng nào ghi đè hàng nào.
+If a batch contains multiple rows with the same external ID, deduplicate or aggregate them according to business rules before running. Do not rely on `UNWIND` order to decide which row overwrites which.
 
-## 10. Thiết kế migration có thể tiếp tục sau sự cố
+## 10. Designing Resumable Migrations After Failures
 
-Một migration có thể dừng do network timeout, process crash, lỗi dữ liệu hoặc Neo4j tạm thời quá tải. Hãy lưu tiến độ và thiết kế mỗi batch có thể chạy lại.
+A migration can halt due to a network timeout, process crash, data error, or temporary Neo4j overload. Persist progress and design each batch to be re-runnable.
 
-Các nguyên tắc:
+Principles:
 
-1. Mỗi hàng có stable ID được giữ nguyên giữa mọi lần chạy.
-2. `MERGE` chỉ dựa trên khóa ổn định, được bảo vệ bằng uniqueness constraint.
-3. Các phép `SET` gán giá trị xác định từ nguồn thay vì cộng dồn ngoài ý muốn.
-4. Mỗi batch có transaction boundary rõ ràng.
-5. Checkpoint chỉ được ghi sau khi batch commit; nếu có thể, ghi checkpoint cùng transaction với dữ liệu.
-6. Lưu số hàng đọc, số hàng hợp lệ, số hàng bị bỏ qua, số node/relationship tạo mới và số hàng cập nhật.
-7. Ghi lại ID hoặc nguyên nhân của hàng lỗi để có thể sửa dữ liệu và chạy lại.
+1. Every row has a stable ID preserved across all runs.
+2. `MERGE` relies solely on the stable key, protected by a uniqueness constraint.
+3. `SET` assigns deterministic values from the source instead of unintended increments.
+4. Every batch has a clear transaction boundary.
+5. Checkpoints are recorded only after a batch commits; if possible, record checkpoints in the same transaction as the data.
+6. Log rows read, valid rows, skipped rows, newly created nodes/relationships, and updated rows.
+7. Record IDs or failure reasons for erroneous rows so data can be fixed and re-run.
 
-### Phân biệt thao tác idempotent và không idempotent
+### Distinguishing Idempotent vs. Non-Idempotent Operations
 
 Idempotent:
 
@@ -309,20 +309,20 @@ SET c.name = row.name,
     c.email = row.email;
 ```
 
-Chạy lại với cùng row sẽ đưa node về cùng trạng thái mong muốn.
+Re-running with the same row brings the node to the exact same desired state.
 
-Không idempotent:
+Non-idempotent:
 
 ```cypher
 MATCH (c:Customer {externalId: row.externalId})
 SET c.importCount = coalesce(c.importCount, 0) + 1;
 ```
 
-Mỗi lần retry lại tăng `importCount`; kết quả thay đổi theo số lần chạy. Nếu cần đếm số lần nguồn phát event, dùng event ID riêng và deduplicate trước khi tăng bộ đếm.
+Every retry increments `importCount` again; the outcome varies with execution count. If you need to count source events, use a dedicated event ID and deduplicate before incrementing counters.
 
-## 11. Retry transaction và xử lý lỗi theo batch
+## 11. Transaction Retries and Per-Batch Error Handling
 
-Với transient error như mất kết nối tạm thời hoặc deadlock, có thể retry batch. Nếu dùng Neo4j Java Driver managed transaction, callback của `executeWrite` có thể được gọi lại bởi Driver. Vì vậy, callback chỉ nên chứa thao tác database và phải an toàn khi chạy lại:
+For transient errors such as temporary connection drops or deadlocks, a batch can be retried. When using Neo4j Java Driver managed transactions, the `executeWrite` callback may be invoked multiple times by the Driver. Therefore, the callback must contain only database operations and be safe to re-run:
 
 ```java
 try (var session = driver.session()) {
@@ -334,57 +334,57 @@ try (var session = driver.session()) {
 }
 ```
 
-Không gửi email, publish message hoặc cập nhật hệ thống ngoài trong callback transaction có thể retry. Nếu cần side effect, ghi outbox trong cùng transaction rồi xử lý sau commit.
+Do not send emails, publish messages, or update external systems inside a retryable transaction callback. If side effects are required, write an outbox record in the same transaction and process it after commit.
 
-Phân loại lỗi:
+Error classification:
 
-- **Transient:** deadlock, lỗi tạm thời về kết nối hoặc leader/server có thể phục hồi; retry với giới hạn và backoff.
-- **Permanent:** ID thiếu, dữ liệu sai định dạng, constraint violation do dữ liệu trùng; ghi nhận hàng lỗi và sửa nguồn trước khi retry.
-- **Unknown outcome:** client timeout sau khi server có thể đã commit; chạy lại batch an toàn nhờ stable ID và idempotent upsert.
+- **Transient:** deadlocks, temporary connectivity or recoverable leader/server errors; retry with bounded attempts and backoff.
+- **Permanent:** missing IDs, malformed data, constraint violations from duplicate data; record the failing rows and fix the source before retrying.
+- **Unknown outcome:** client timeout after the server may have already committed; re-running the batch is safe thanks to stable IDs and idempotent upserts.
 
-Không retry vô hạn. Ghi nhận số lần thử, thời gian, batch ID và nguyên nhân lỗi. Khi vượt ngưỡng, chuyển batch sang trạng thái cần can thiệp để tránh làm nghẽn toàn bộ migration.
+Do not retry indefinitely. Record attempt counts, timestamps, batch IDs, and failure causes. Once the threshold is exceeded, move the batch to a state requiring intervention to avoid blocking the entire migration.
 
-## 12. Đo hiệu năng và chọn batch size
+## 12. Benchmarking Performance and Choosing Batch Size
 
-Không có một batch size tối ưu cho mọi graph. Cần đo trên dữ liệu và hạ tầng gần production. Các yếu tố ảnh hưởng:
+No single batch size is optimal for every graph. Measure on production-like data and infrastructure. Influencing factors include:
 
-- Kích thước mỗi map và tổng payload gửi qua Bolt.
-- Số property cập nhật và số relationship tạo ra trên mỗi hàng.
-- Index/constraint được dùng để tìm node khi `MERGE`.
-- Mức độ nhiều batch cùng cập nhật một node hoặc vùng graph.
-- Thời gian transaction, lock contention và lượng heap phía ứng dụng.
-- Chi phí retry khi một batch lỗi.
+- Size of each map and total payload sent over Bolt.
+- Number of properties updated and relationships created per row.
+- Indexes/constraints used to locate nodes during `MERGE`.
+- Degree to which multiple batches update the same nodes or graph regions.
+- Transaction duration, lock contention, and application-side heap usage.
+- Retry cost when a batch fails.
 
-Quy trình thực nghiệm:
+Empirical workflow:
 
-1. Bắt đầu với batch nhỏ, ví dụ 100 hoặc 250 hàng.
-2. Đo throughput, latency và bộ nhớ.
-3. Tăng dần batch size khi transaction ổn định.
-4. Theo dõi lock contention và thời gian rollback khi cố ý tạo lỗi trong môi trường test.
-5. Chọn kích thước cân bằng throughput, khả năng retry và thời gian phục hồi.
+1. Start with a small batch, such as 100 or 250 rows.
+2. Measure throughput, latency, and memory.
+3. Gradually increase batch size while transactions remain stable.
+4. Monitor lock contention and rollback time when intentionally injecting errors in a test environment.
+5. Pick a size balancing throughput, retryability, and recovery time.
 
-Trước khi tối ưu batch size, bảo đảm `MERGE` có thể tìm node bằng index hoặc uniqueness constraint phù hợp. Nếu không, mỗi batch có thể quét nhiều node và throughput sẽ giảm khi graph lớn dần.
+Before tuning batch size, make sure `MERGE` can locate nodes using an appropriate index or uniqueness constraint. Otherwise, every batch may scan many nodes and throughput will degrade as the graph grows.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `CREATE` khi migration có thể chạy lại | Tạo node trùng sau retry | Dùng `MERGE` theo stable ID và uniqueness constraint |
-| Dùng UUID mới ở mỗi lần chạy | Cùng bản ghi nguồn trở thành nhiều node | Giữ external ID hoặc UUID đã lưu từ lần đầu |
-| Đưa thuộc tính mutable vào pattern `MERGE` | Thay đổi thuộc tính có thể tạo node mới | Chỉ dùng khóa identity trong `MERGE`, cập nhật field bằng `SET` |
-| Không tạo uniqueness constraint | Các transaction cạnh tranh có thể tạo dữ liệu trùng | Tạo constraint trước migration và xử lý duplicate hiện có |
-| Gửi toàn bộ dữ liệu trong một batch | Payload lớn, transaction dài và khó retry | Chia batch, commit từng phần |
-| Batch quá nhỏ | Nhiều round trip và overhead transaction | Đo và tăng batch size phù hợp |
-| Nghĩ `UNWIND` giữ thứ tự list | Kết quả hoặc thứ tự ghi không xác định | Dùng `ORDER BY` nếu thứ tự quan trọng |
-| Không quy định null semantics | Property cũ có thể bị xóa ngoài ý muốn | Chuẩn hóa dữ liệu và thiết kế quy tắc null rõ ràng |
-| Ghi checkpoint trước khi commit | Có thể bỏ qua batch chưa lưu thành công | Ghi checkpoint sau commit hoặc cùng transaction |
-| Dùng `CALL { ... } IN TRANSACTIONS` trong `@Transactional` | Lỗi vì subquery transaction cần implicit transaction | Chạy bằng auto-commit hoặc chia batch ở ứng dụng |
-| Retry cả lỗi dữ liệu cố định | Tốn tài nguyên mà không thể thành công | Phân loại transient và permanent error |
-| Đặt side effect bên ngoài trong retry callback | Email/message có thể bị gửi nhiều lần | Dùng transactional outbox và consumer idempotent |
+| Using `CREATE` when a migration can re-run | Creates duplicate nodes after retries | Use `MERGE` on stable IDs with a uniqueness constraint |
+| Generating a new UUID on every run | Same source record becomes multiple nodes | Keep external IDs or persist the UUID from the first run |
+| Putting mutable properties in the `MERGE` pattern | Property changes cause new nodes to be created | Put only identity keys in `MERGE`, update fields via `SET` |
+| Omitting uniqueness constraints | Concurrent transactions can create duplicate data | Create constraints before migrating and clean existing duplicates |
+| Sending all data in a single batch | Huge payloads, long transactions, hard to retry | Split into batches, commit incrementally |
+| Batches too small | Many round trips and transaction overhead | Measure and increase batch size appropriately |
+| Assuming `UNWIND` preserves list order | Non-deterministic results or write ordering | Use `ORDER BY` when order matters |
+| Undefined null semantics | Old properties may be unexpectedly deleted | Normalize data and define explicit null rules |
+| Recording checkpoint before commit | Risk of skipping batches that never saved | Record checkpoints after commit or in the same transaction |
+| Using `CALL { ... } IN TRANSACTIONS` inside `@Transactional` | Fails because transactional subqueries require implicit transactions | Run in auto-commit or batch in the application |
+| Retrying permanent data errors | Wastes resources without any chance of success | Separate transient and permanent errors |
+| Performing external side effects inside a retry callback | Emails/messages may be sent multiple times | Use a transactional outbox and idempotent consumers |
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercise
 
-Giả sử file nguồn có các dòng khách hàng:
+Suppose a source file has the following customer rows:
 
 ```json
 [
@@ -394,26 +394,26 @@ Giả sử file nguồn có các dòng khách hàng:
 ]
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Tạo uniqueness constraint cho `Customer.externalId`.
-2. Viết truy vấn `UNWIND $rows` để `MERGE` Customer theo external ID và cập nhật tên, email.
-3. Bind một collection map bằng `Neo4jClient`.
-4. Chia 1.000 hàng thành các batch 100 hoặc 250 hàng và ghi từng batch.
-5. Chạy lại cùng batch hai lần; xác nhận số node không tăng sau lần chạy thứ hai.
-6. Thử một hàng thiếu external ID và xác nhận validation từ chối trước khi ghi.
-7. Thử email null và xác định property có được xóa hay cần giữ giá trị cũ theo chính sách migration.
-8. Tạo relationship từ Customer đến Order bằng ID ổn định của hai endpoint và relation ID.
-9. Mô phỏng crash sau khi batch commit nhưng trước checkpoint; chạy lại và xác nhận dữ liệu không trùng.
-10. So sánh chia batch ở Java với `CALL { ... } IN TRANSACTIONS` chạy trong implicit transaction.
+1. Create a uniqueness constraint on `Customer.externalId`.
+2. Write an `UNWIND $rows` query to `MERGE` Customers by external ID and update name and email.
+3. Bind a collection of maps using `Neo4jClient`.
+4. Split 1,000 rows into batches of 100 or 250 rows and write each batch.
+5. Re-run the same batch twice; confirm the node count does not increase after the second run.
+6. Test a row missing an external ID and verify validation rejects it before writing.
+7. Test a null email and determine whether the property should be deleted or retained according to migration policy.
+8. Create relationships from Customer to Order using stable IDs of both endpoints and a relation ID.
+9. Simulate a crash after batch commit but before checkpointing; re-run and verify no duplicate data is created.
+10. Compare Java-side batching against `CALL { ... } IN TRANSACTIONS` executed in an implicit transaction.
 
-Sau bài tập, hãy giải thích được vai trò của `UNWIND`, `MERGE`, stable ID, uniqueness constraint, transaction boundary, checkpoint và vì sao một batch cần có khả năng chạy lại an toàn.
+After the exercise, explain the role of `UNWIND`, `MERGE`, stable IDs, uniqueness constraints, transaction boundaries, checkpoints, and why a batch must be safe to re-run.
 
-## Kết luận
+## Conclusion
 
-`UNWIND` biến list tham số thành các hàng để Neo4j xử lý nhiều bản ghi trong một truy vấn. Dùng `MERGE` theo stable ID và uniqueness constraint để tránh tạo node trùng khi retry; cập nhật thuộc tính bằng `SET` xác định để thao tác có thể chạy lại. Chia dữ liệu thành batch có transaction boundary và checkpoint rõ ràng, kiểm soát null, loại trùng đầu vào và không dựa vào thứ tự mặc định của `UNWIND`. Với import lớn, chọn chia batch ở ứng dụng hoặc `CALL { ... } IN TRANSACTIONS` theo đúng execution mode. Đo batch size trên dữ liệu thực tế và thiết kế retry chỉ cho lỗi có thể phục hồi.
+`UNWIND` turns a parameter list into rows so Neo4j can process multiple records in a single query. Use `MERGE` on stable IDs with uniqueness constraints to avoid creating duplicate nodes on retries; update properties with deterministic `SET` so operations remain re-runnable. Split data into batches with clear transaction boundaries and checkpoints, control null handling, deduplicate inputs, and do not rely on default `UNWIND` ordering. For large imports, choose application-side batching or `CALL { ... } IN TRANSACTIONS` with the proper execution mode. Measure batch sizes on realistic data and design retries only for recoverable errors.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – UNWIND](https://neo4j.com/docs/cypher-manual/current/clauses/unwind/)
 - [Neo4j Cypher Manual – MERGE](https://neo4j.com/docs/cypher-manual/current/clauses/merge/)

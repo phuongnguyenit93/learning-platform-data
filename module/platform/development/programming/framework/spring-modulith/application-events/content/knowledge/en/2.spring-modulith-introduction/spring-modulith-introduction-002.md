@@ -1,43 +1,43 @@
-# Application module là gì trong Spring Modulith?
+# What Is an Application Module in Spring Modulith?
 
-## 1. Từ một ứng dụng Spring Boot đến các module nghiệp vụ
+## 1. From a Spring Boot Application to Business Modules
 
-Trong một ứng dụng Spring Boot, các lớp Java thường được tổ chức vào package. Khi số lượng tính năng tăng lên, chỉ chia package thành `controller`, `service`, `repository` là chưa đủ để trả lời những câu hỏi quan trọng: *mã nguồn nào chịu trách nhiệm cho việc đặt hàng, ai được phép gọi vào phần tồn kho, và thay đổi ở một chức năng sẽ ảnh hưởng đến những chức năng nào?*
+In a Spring Boot application, Java classes are typically organized into packages. As the number of features grows, splitting packages merely into `controller`, `service`, and `repository` is no longer enough to answer critical questions: *which code is responsible for placing orders, who is allowed to call into inventory, and which features will be affected when one feature changes?*
 
-**Application module** (module ứng dụng) trong **Spring Modulith** là một đơn vị tổ chức **theo năng lực nghiệp vụ** bên trong cùng một ứng dụng. Mỗi module sở hữu mã nguồn và quy tắc của một phần nghiệp vụ, xác định những gì có thể được module khác sử dụng, đồng thời giới hạn các phụ thuộc đi vào chi tiết nội bộ. Các module thường chạy cùng một tiến trình và cùng được đóng gói, triển khai như một ứng dụng Spring Boot.
+An **application module** in **Spring Modulith** is an organizational unit **aligned with a business capability** inside the same application. Each module owns the source code and rules for a slice of the business domain, defines what can be used by other modules, and restricts dependencies reaching into internal details. Modules typically run in the same process and are packaged and deployed together as a single Spring Boot application.
 
-Ví dụ, một hệ thống bán hàng có các năng lực:
+For example, an e-commerce system has these capabilities:
 
-- `catalog`: quản lý sản phẩm và thông tin hiển thị.
-- `ordering`: tiếp nhận, xử lý và quản lý đơn hàng.
-- `inventory`: quản lý số lượng tồn kho.
-- `notification`: gửi thông báo cho khách hàng.
+- `catalog`: manages products and display information.
+- `ordering`: receives, processes, and manages orders.
+- `inventory`: manages stock quantities.
+- `notification`: sends notifications to customers.
 
-Mỗi năng lực có thể là một application module. Từ đó, hệ thống vẫn là **modular monolith** (một ứng dụng triển khai thống nhất nhưng có ranh giới module rõ ràng), thay vì buộc phải tách thành nhiều microservice chỉ để phân chia trách nhiệm.
+Each capability can be an application module. As a result, the system remains a **modular monolith** (a single deployable application with clear module boundaries), instead of being forced to split into multiple microservices solely to separate responsibilities.
 
-> **Điểm cốt lõi:** Application module là ranh giới kiến trúc và nghiệp vụ. Package Java giúp biểu diễn ranh giới ấy; Spring Modulith giúp phát hiện, mô tả, kiểm tra và hỗ trợ cách các module cộng tác với nhau.
+> **Key point:** An application module is an architectural and business boundary. Java packages help represent that boundary; Spring Modulith helps detect, describe, verify, and support how modules collaborate with one another.
 
-## 2. Spring Modulith nhận diện một module như thế nào?
+## 2. How Does Spring Modulith Detect a Module?
 
-Ở cách tổ chức mặc định, Spring Modulith xem các package con **trực tiếp** nằm dưới package gốc của ứng dụng Spring Boot là các application module. Các package sâu hơn thường thuộc phần nội bộ của module tương ứng.
+In the default organization style, Spring Modulith treats **direct** subpackages under the Spring Boot application's root package as application modules. Deeper packages usually belong to the internal portion of the corresponding module.
 
-Ví dụ:
+For example:
 
 ```text
 com.example.shop
 ├── ShopApplication.java                 <- @SpringBootApplication
 ├── catalog/                             <- application module: catalog
-│   ├── ProductCatalog.java              <- API công khai
+│   ├── ProductCatalog.java              <- public API
 │   └── internal/
-│       └── JpaProductRepository.java    <- triển khai nội bộ
+│       └── JpaProductRepository.java    <- internal implementation
 ├── ordering/                            <- application module: ordering
-│   ├── Ordering.java                    <- API công khai
-│   ├── OrderPlaced.java                 <- sự kiện công khai
+│   ├── Ordering.java                    <- public API
+│   ├── OrderPlaced.java                 <- public event
 │   └── internal/
 │       ├── OrderApplicationService.java
 │       └── OrderRepository.java
 ├── inventory/                           <- application module: inventory
-│   ├── Inventory.java                   <- API công khai
+│   ├── Inventory.java                   <- public API
 │   └── internal/
 │       └── StockManagement.java
 └── notification/                        <- application module: notification
@@ -45,7 +45,7 @@ com.example.shop
         └── OrderNotificationListener.java
 ```
 
-Ví dụ về lớp khởi động:
+Example of the main application class:
 
 ```java
 package com.example.shop;
@@ -61,30 +61,30 @@ public class ShopApplication {
 }
 ```
 
-Trong cấu trúc này, `com.example.shop.ordering` là module; `com.example.shop.ordering.internal` **không tự động trở thành một module ngang hàng**. Nó là package con của `ordering`.
+In this structure, `com.example.shop.ordering` is a module; `com.example.shop.ordering.internal` **does not automatically become a peer module**. It is a subpackage of `ordering`.
 
-Điều này dẫn tới hai cấp độ cần phân biệt:
+This leads to two levels that need to be distinguished:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Application module | Đơn vị kiến trúc theo chức năng nghiệp vụ | `ordering`, `inventory` |
-| Package gốc của module | Điểm đặt các kiểu mà module khác có thể sử dụng theo mặc định | `com.example.shop.ordering` |
-| Package nội bộ | Chứa triển khai mà module khác không nên tham chiếu trực tiếp | `com.example.shop.ordering.internal` |
-| API của module | Hợp đồng mà module chủ động cung cấp cho bên ngoài | `Ordering`, `OrderPlaced` |
+| Application module | Architectural unit aligned with a business function | `ordering`, `inventory` |
+| Module root package | Location for types that other modules can use by default | `com.example.shop.ordering` |
+| Internal package | Contains implementation that other modules should not reference directly | `com.example.shop.ordering.internal` |
+| Module API | Contract that the module intentionally exposes to the outside | `Ordering`, `OrderPlaced` |
 
-Một ứng dụng có thể tùy chỉnh cách xác định module; quy tắc package con trực tiếp ở trên là **cách mặc định dễ bắt đầu nhất**, không phải quy tắc bất biến cho mọi dự án.
+An application can customize how modules are identified; the direct-subpackage rule above is the **easiest default starting point**, not an immutable rule for every project.
 
-## 3. Một application module cần có những gì?
+## 3. What Should an Application Module Contain?
 
-### 3.1. Trách nhiệm nghiệp vụ tập trung
+### 3.1. Focused Business Responsibility
 
-`ordering` chịu trách nhiệm đặt hàng, lưu trạng thái và thực thi các điều kiện liên quan đến đơn hàng. `notification` chịu trách nhiệm gửi thông báo; nó không được tự ý chỉnh sửa trạng thái đơn hàng qua repository của `ordering`.
+`ordering` is responsible for placing orders, persisting state, and enforcing order-related rules. `notification` is responsible for sending notifications; it must not arbitrarily modify order state through `ordering`'s repository.
 
-Khi phân chia theo năng lực nghiệp vụ, những thay đổi thường gặp của một tính năng sẽ nằm trong cùng module. Điều này giảm việc phải chỉnh sửa đồng thời nhiều package kỹ thuật rải rác trong toàn ứng dụng.
+When organized by business capability, common changes to a feature stay within the same module. This reduces having to simultaneously edit multiple technical packages scattered across the entire application.
 
-### 3.2. API công khai và triển khai nội bộ
+### 3.2. Public API and Internal Implementation
 
-Giả sử `ordering` muốn cho các module khác tạo đơn hàng qua một hợp đồng đơn giản:
+Suppose `ordering` wants to let other modules create orders via a simple contract:
 
 ```java
 // com/example/shop/ordering/PlaceOrder.java
@@ -106,7 +106,7 @@ public interface Ordering {
 }
 ```
 
-Phần triển khai đặt trong package con `internal`:
+The implementation goes in the `internal` subpackage:
 
 ```java
 // com/example/shop/ordering/internal/OrderApplicationService.java
@@ -142,30 +142,30 @@ class OrderApplicationService implements Ordering {
 }
 ```
 
-Trong ví dụ, `OrderRepository` là interface hạ tầng **do module `ordering` tự định nghĩa**; phần cài đặt và cấu hình lưu trữ được lược bỏ để tập trung vào ranh giới module. Các đoạn mã dùng làm minh họa kiến trúc, không phải toàn bộ dự án có thể chạy độc lập.
+In the example, `OrderRepository` is an infrastructure interface **defined by the `ordering` module itself**; storage implementation and configuration are omitted to keep the focus on module boundaries. The code snippets serve as architectural illustrations rather than a complete standalone runnable project.
 
-`Ordering` và `PlaceOrder` nằm ở package gốc nên là các kiểu được đưa ra cho module khác dùng. `OrderApplicationService` và `OrderRepository` ở `internal` nên là chi tiết riêng của `ordering`. Từ khóa `public` của Java và khái niệm *API công khai của application module* là hai điều khác nhau: ngay cả một lớp `public` bên trong `internal` cũng không nên trở thành điểm phụ thuộc từ module khác.
+`Ordering` and `PlaceOrder` reside in the root package, so they are exposed for other modules to use. `OrderApplicationService` and `OrderRepository` are in `internal`, making them private details of `ordering`. Java's `public` keyword and the concept of an *application module's public API* are two different things: even a `public` class inside `internal` should not become a dependency target for another module.
 
-### 3.3. Phụ thuộc có chủ đích
+### 3.3. Intentional Dependencies
 
-Giả sử `notification` cần đọc thông tin đơn hàng để tạo nội dung email. Nó có thể gọi một API đã công bố của `ordering` hoặc nhận sự kiện nghiệp vụ do `ordering` phát ra. Nó **không nên** gọi trực tiếp `ordering.internal.OrderRepository`.
+Suppose `notification` needs to read order information to build an email body. It can call a published API of `ordering` or receive business events published by `ordering`. It **should not** directly call `ordering.internal.OrderRepository`.
 
 ```mermaid
 flowchart LR
     O[ordering] -->|OrderPlaced| N[notification]
-    I[inventory] -->|API công khai khi cần| O
-    N -.->|Không tham chiếu trực tiếp| R[ordering.internal]
+    I[inventory] -->|public API when needed| O
+    N -.->|Do not reference directly| R[ordering.internal]
 ```
 
-Mũi tên thể hiện hướng giao tiếp hoặc phụ thuộc ở mức kiến trúc, không đồng nghĩa hai module triển khai độc lập hay gọi qua HTTP. Với ứng dụng Spring Boot đơn khối, lời gọi phương thức và phát sự kiện đều có thể diễn ra trong cùng JVM.
+The arrows show communication or dependency direction at the architectural level, not that the two modules are deployed independently or communicate over HTTP. In a monolithic Spring Boot application, both method calls and event publishing can take place within the same JVM.
 
-## 4. Module giao tiếp bằng application events
+## 4. Modules Communicating via Application Events
 
-Một trong những lý do nên xác định rõ application module là để **giảm phụ thuộc trực tiếp** giữa các chức năng. Với Spring Modulith, một module có thể công bố một sự kiện cho biết điều đã xảy ra; module quan tâm tự đăng ký listener của mình.
+One reason to clearly define application modules is to **reduce direct dependencies** between features. With Spring Modulith, a module can publish an event indicating what happened; interested modules register their own listeners.
 
-### 4.1. Module phát sự kiện
+### 4.1. Event-Publishing Module
 
-`ordering` khai báo một kiểu sự kiện ở phần API của module:
+`ordering` declares an event type in the module's API section:
 
 ```java
 // com/example/shop/ordering/OrderPlaced.java
@@ -176,17 +176,17 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Trong phương thức `place()` ở trên, sau khi ghi đơn hàng, `ordering` gọi:
+In the `place()` method above, after recording the order, `ordering` calls:
 
 ```java
 events.publishEvent(new OrderPlaced(orderId));
 ```
 
-`OrderPlaced` diễn đạt một **sự kiện đã xảy ra**. Nó mô tả sự thật nghiệp vụ, thay vì đưa ra lệnh cụ thể như `SendConfirmationEmail`. Bởi vậy `ordering` không cần biết có bao nhiêu module sẽ phản ứng với sự kiện đó và từng module xử lý như thế nào.
+`OrderPlaced` expresses an **event that has occurred**. It describes a business fact rather than issuing a specific command like `SendConfirmationEmail`. Consequently, `ordering` does not need to know how many modules will react to that event or how each module handles it.
 
-### 4.2. Module nhận sự kiện
+### 4.2. Event-Receiving Module
 
-`notification` có thể lắng nghe sự kiện bằng `@ApplicationModuleListener`:
+`notification` can listen to the event using `@ApplicationModuleListener`:
 
 ```java
 // com/example/shop/notification/internal/OrderNotificationListener.java
@@ -211,9 +211,9 @@ class OrderNotificationListener {
 }
 ```
 
-`ConfirmationSender` là thành phần riêng của `notification` dùng để gửi thông báo; phần cài đặt được lược bỏ. Listener thuộc **module nhận**, trong khi kiểu sự kiện thuộc **API module phát**.
+`ConfirmationSender` is a private component of `notification` used to send notifications; its implementation is omitted. The listener belongs to the **receiving module**, while the event type belongs to the **publishing module's API**.
 
-Luồng xử lý có thể nhìn như sau:
+The execution flow can be viewed as follows:
 
 ```mermaid
 sequenceDiagram
@@ -222,35 +222,35 @@ sequenceDiagram
     participant DB as Database
     participant N as notification
     Client->>O: place(PlaceOrder)
-    O->>DB: Lưu đơn hàng
+    O->>DB: Save order
     O->>O: publishEvent(OrderPlaced)
     O-->>Client: orderId
-    Note over O,N: Listener sau commit với @ApplicationModuleListener
+    Note over O,N: Post-commit listener with @ApplicationModuleListener
     O-->>N: OrderPlaced(orderId)
-    N->>N: Gửi xác nhận
+    N->>N: Send confirmation
 ```
 
-Trong Spring Modulith, `@ApplicationModuleListener` là lựa chọn dành cho lắng nghe sự kiện giữa các module: nó kết hợp xử lý theo sự kiện giao dịch với thực thi bất đồng bộ và giao dịch của listener. Theo mô hình phổ biến ở ví dụ này, listener được kích hoạt **sau khi giao dịch đặt hàng commit thành công**. Nhờ vậy phần gửi thông báo không cần nằm trong cùng giao dịch nghiệp vụ của `ordering`.
+In Spring Modulith, `@ApplicationModuleListener` is the go-to choice for cross-module event listening: it combines transactional event handling with asynchronous execution and a dedicated listener transaction. Under the common pattern shown in this example, the listener is triggered **after the order placement transaction commits successfully**. As a result, notification sending does not need to live inside `ordering`'s business transaction.
 
-Hãy phân biệt ba lựa chọn thường gặp:
+Let's distinguish three common options:
 
-| Cơ chế | Đặc điểm chính | Phù hợp khi |
+| Mechanism | Key Characteristics | Best Suited When |
 | --- | --- | --- |
-| Gọi API module trực tiếp | Bên gọi biết hợp đồng, nhận kết quả hoặc lỗi ngay | Cần thông tin hoặc quyết định ngay để hoàn thành nghiệp vụ |
-| `@EventListener` | Lắng nghe application event thông thường, mặc định xử lý đồng bộ theo thời điểm publish nếu không cấu hình khác | Tác vụ đơn giản, không cần tách theo ranh giới transaction |
-| `@ApplicationModuleListener` | Listener theo giao dịch, thường chạy bất đồng bộ sau commit trong giao dịch riêng | Phản ứng sau một thay đổi đã hoàn tất, chẳng hạn gửi thông báo |
+| Direct module API call | Caller knows the contract and receives the result or error immediately | Immediate information or a decision is needed to complete the business operation |
+| `@EventListener` | Standard application event listener; synchronous at publish time by default unless configured otherwise | Simple tasks that do not need separation across transaction boundaries |
+| `@ApplicationModuleListener` | Transactional listener, typically running asynchronously after commit in its own transaction | Reacting to an already-completed change, such as sending notifications |
 
-**Lưu ý về độ tin cậy:** Phát sự kiện nội bộ không tự biến ứng dụng thành một hệ thống giao sự kiện *exactly once*. Nếu tiến trình dừng giữa lúc commit và xử lý listener, hoặc listener gặp lỗi, cần cơ chế theo dõi và hoàn tất lại. Spring Modulith hỗ trợ **Event Publication Registry** để ghi nhận những sự kiện được phát tới transactional listener và theo dõi lần xử lý chưa hoàn tất; việc lưu bền vững, retry/resubmission và tính idempotent phải được cấu hình, thiết kế và kiểm thử theo nhu cầu. Một listener gửi email hoặc cập nhật dữ liệu nên chịu được khả năng xử lý lại.
+**Note on reliability:** Publishing internal events does not automatically turn an application into an *exactly-once* event delivery system. If the process stops between commit and listener execution, or if the listener fails, a mechanism is needed to track and finish reprocessing. Spring Modulith provides the **Event Publication Registry** to record events published to transactional listeners and track incomplete executions; durable persistence, retry/resubmission, and idempotency must be configured, designed, and tested according to your needs. A listener that sends emails or updates data should be resilient to reprocessing.
 
-Đây là nền tảng để đi sâu hơn vào publisher, listener, `AFTER_COMMIT`, registry, retry, kiểm thử và quan sát sự kiện trong các bài tiếp theo của module học.
+This forms the foundation for diving deeper into publishers, listeners, `AFTER_COMMIT`, the registry, retries, testing, and event observability in subsequent lessons of this learning module.
 
-## 5. Spring Modulith bảo vệ ranh giới module như thế nào?
+## 5. How Does Spring Modulith Protect Module Boundaries?
 
-Việc đặt tên package rõ ràng mới chỉ tạo cấu trúc ban đầu. Khi các lập trình viên vô tình import một lớp `internal` từ module khác, ứng dụng Java có thể vẫn biên dịch. Spring Modulith cung cấp mô hình module để **kiểm tra các quy tắc kiến trúc**.
+Clear package naming only establishes the initial structure. When developers accidentally import an `internal` class from another module, the Java application can still compile. Spring Modulith provides a module model to **verify architectural rules**.
 
-### 5.1. Kiểm tra phụ thuộc giữa các module
+### 5.1. Verifying Inter-Module Dependencies
 
-Ví dụ về một phép kiểm tra kiến trúc:
+Example of an architecture test:
 
 ```java
 package com.example.shop;
@@ -267,20 +267,20 @@ class ModulithArchitectureTest {
 }
 ```
 
-`ApplicationModules.of(...)` xây dựng mô hình module dựa trên ứng dụng. `verify()` kiểm tra các quy tắc như phụ thuộc vòng giữa các module và truy cập không hợp lệ vào các kiểu nội bộ, cùng những giới hạn đã cấu hình. Bài kiểm tra này cần các dependency của Spring Modulith và JUnit phù hợp trong dự án.
+`ApplicationModules.of(...)` builds the module model from the application. `verify()` checks rules such as cyclic dependencies between modules and invalid access to internal types, along with configured restrictions. This test requires the appropriate Spring Modulith and JUnit dependencies in the project.
 
-Ví dụ phụ thuộc sai:
+Example of an invalid dependency:
 
 ```java
-// Bên trong notification: không nên làm như sau.
+// Inside notification: avoid doing the following.
 import com.example.shop.ordering.internal.OrderRepository;
 ```
 
-`notification` sẽ bị buộc chặt vào cách `ordering` lưu trữ dữ liệu. Thay đổi repository có thể kéo theo thay đổi ở module khác; kiểm tra ranh giới module giúp phát hiện vấn đề này sớm.
+`notification` would become tightly coupled to how `ordering` stores data. Changing the repository could force changes in other modules; module boundary checks help catch this issue early.
 
-### 5.2. Giới hạn module được phép phụ thuộc
+### 5.2. Restricting Allowed Module Dependencies
 
-Có thể dùng `@ApplicationModule` tại `package-info.java` để mô tả thêm module và khai báo các module được phép phụ thuộc:
+You can use `@ApplicationModule` in `package-info.java` to add module metadata and declare allowed module dependencies:
 
 ```java
 // com/example/shop/notification/package-info.java
@@ -289,13 +289,13 @@ Có thể dùng `@ApplicationModule` tại `package-info.java` để mô tả th
 package com.example.shop.notification;
 ```
 
-Khi khai báo như vậy, phụ thuộc giữa `notification` và các module khác sẽ được kiểm tra theo danh sách `allowedDependencies`. Đây là cách biến quy ước kiến trúc thành quy tắc có thể xác minh. `allowedDependencies` **không** cấp quyền tự động vào `ordering.internal`; API của module đích vẫn phải được tôn trọng.
+When declared this way, dependencies between `notification` and other modules are checked against the `allowedDependencies` list. This turns architectural conventions into verifiable rules. `allowedDependencies` **does not** automatically grant access to `ordering.internal`; the target module's API must still be respected.
 
-Một dự án nên đưa các kiểm tra này vào test/CI để phát hiện vi phạm ngay khi có thay đổi mã nguồn.
+A project should include these checks in its test/CI pipeline to catch violations as soon as code changes are made.
 
-### 5.3. Named interface khi cần công bố một phần package con
+### 5.3. Named Interfaces When Exposing Part of a Subpackage
 
-Mặc định, API công khai chủ yếu nằm ở package gốc của module. Đôi khi module có nhiều nhóm hợp đồng, ví dụ `ordering.events` chuyên chứa sự kiện. Spring Modulith cho phép công bố một **named interface** thay vì buộc tất cả kiểu công khai vào cùng package:
+By default, the public API lives primarily in the module's root package. Sometimes a module has multiple contract groups, such as `ordering.events` dedicated to events. Spring Modulith allows exposing a **named interface** instead of forcing all public types into the same package:
 
 ```java
 // com/example/shop/ordering/events/package-info.java
@@ -303,33 +303,33 @@ Mặc định, API công khai chủ yếu nằm ở package gốc của module. 
 package com.example.shop.ordering.events;
 ```
 
-Khi đó, một module được giới hạn dependency có thể tham chiếu named interface theo tên dạng `ordering::events`. Đây là công cụ thiết kế API, chỉ nên dùng khi cấu trúc hợp đồng thực sự cần tách rõ; đối với module nhỏ, các kiểu công khai ở package gốc thường dễ hiểu hơn.
+Then, a module with restricted dependencies can reference the named interface using a name like `ordering::events`. This is an API design tool and should only be used when contracts genuinely need clear separation; for small modules, keeping public types in the root package is usually easier to understand.
 
-## 6. Application module khác gì package, Maven module và microservice?
+## 6. How Does an Application Module Differ from a Package, Maven Module, and Microservice?
 
-| Khía cạnh | Java package | Maven/Gradle module | Spring Modulith application module | Microservice |
+| Aspect | Java package | Maven/Gradle module | Spring Modulith application module | Microservice |
 | --- | --- | --- | --- | --- |
-| Mục tiêu chính | Nhóm các kiểu Java theo namespace | Tổ chức build và dependency giữa artifact | Xác định ranh giới năng lực nghiệp vụ trong ứng dụng | Tách chức năng thành dịch vụ triển khai độc lập |
-| Đơn vị quản lý | Namespace/package | Project hoặc subproject build | Module được Spring Modulith phát hiện/mô tả | Process/service riêng |
-| Triển khai | Không quyết định cách deploy | Có thể tạo JAR riêng | Thường chung ứng dụng Spring Boot | Thường deploy riêng |
-| Cách cộng tác | Import, gọi phương thức | Dependency giữa artifact | API công khai, named interface, application event | HTTP, messaging, gRPC... |
-| Kiểm soát kiến trúc | Chủ yếu qua Java visibility, convention | Build dependency | Kiểm tra quan hệ và ranh giới module | Contract và kiểm soát khi chạy qua mạng |
+| Primary goal | Group Java types by namespace | Organize builds and dependencies between artifacts | Define business capability boundaries within an application | Split functionality into independently deployable services |
+| Management unit | Namespace/package | Build project or subproject | Module detected/described by Spring Modulith | Separate process/service |
+| Deployment | Does not dictate deployment model | Can produce a separate JAR | Usually shares a Spring Boot application | Usually deployed independently |
+| Collaboration | Imports, method calls | Dependencies between artifacts | Public API, named interfaces, application events | HTTP, messaging, gRPC, etc. |
+| Architectural control | Mainly via Java visibility and conventions | Build dependencies | Checks module relationships and boundaries | Network contracts and runtime controls |
 
-Các khái niệm này có thể **kết hợp**, không loại trừ lẫn nhau. Một ứng dụng Spring Modulith vẫn dùng package Java; dự án có thể dùng một hoặc nhiều Maven/Gradle module. Nếu sau này một nhóm nghiệp vụ cần tách thành service riêng, ranh giới được xác định rõ sẽ giúp việc đánh giá và tách dịch vụ dễ hơn, nhưng Spring Modulith **không tự động chuyển** module thành microservice.
+These concepts can be **combined**; they are not mutually exclusive. A Spring Modulith application still uses Java packages; a project may use one or more Maven/Gradle modules. If a business group later needs to be extracted into a separate service, well-defined boundaries make evaluating and extracting that service easier, though Spring Modulith **does not automatically convert** modules into microservices.
 
-## 7. Thiết kế module tốt: chọn ranh giới theo thay đổi nghiệp vụ
+## 7. Good Module Design: Choosing Boundaries Around Business Changes
 
-Xét hai cách sắp xếp cùng một hệ thống:
+Consider two ways of organizing the same system:
 
 ```text
-# Dễ tạo phụ thuộc chéo khi hệ thống mở rộng
+# Prone to cross-dependencies as the system grows
 com.example.shop
 ├── controllers/
 ├── services/
 ├── repositories/
 └── entities/
 
-# Nhóm theo năng lực nghiệp vụ
+# Grouped by business capability
 com.example.shop
 ├── ordering/
 │   └── internal/
@@ -339,45 +339,45 @@ com.example.shop
     └── internal/
 ```
 
-Với cách đầu, xử lý đơn hàng có thể trải khắp các package `controllers`, `services`, `repositories` và `entities`. Với cách thứ hai, các thành phần phục vụ riêng cho đơn hàng nằm cùng khu vực `ordering`, dễ nhìn thấy ai sở hữu nghiệp vụ và module nào được phép phụ thuộc.
+With the first approach, order processing can spread across `controllers`, `services`, `repositories`, and `entities`. With the second approach, components dedicated to ordering live together in the `ordering` area, making it easy to see who owns the business capability and which modules are allowed to depend on it.
 
-Tuy nhiên, chỉ đổi tên package là chưa đủ. Cần quyết định rõ:
+However, renaming packages alone is not enough. You need clear decisions on:
 
-1. **Ai sở hữu dữ liệu?** Ví dụ, `ordering` sở hữu vòng đời đơn hàng; `inventory` sở hữu lượng tồn kho.
-2. **Điều gì phải xảy ra ngay?** Nếu không kiểm tra được tồn kho thì không thể xác nhận đơn hàng, có thể cần API trả lời trực tiếp hoặc thiết kế giao dịch phù hợp.
-3. **Điều gì có thể xử lý sau?** Email xác nhận, cập nhật chỉ số hoặc xây dựng báo cáo thường phù hợp với application event.
-4. **Các module phải biết đến những kiểu nào?** Chỉ xuất bản các interface, request/result và event cần thiết; giấu entity và repository nội bộ nếu có thể.
-5. **Làm thế nào xác minh ranh giới?** Viết bài kiểm tra `ApplicationModules.verify()` và chạy cùng bộ kiểm thử thông thường.
+1. **Who owns the data?** For example, `ordering` owns the order lifecycle; `inventory` owns stock levels.
+2. **What must happen immediately?** If an order cannot be confirmed without checking stock, a synchronous API or appropriate transaction design may be needed.
+3. **What can be processed later?** Confirmation emails, metric updates, or report building are usually good fits for application events.
+4. **Which types must other modules know about?** Only publish necessary interfaces, request/result types, and events; hide internal entities and repositories whenever possible.
+5. **How are boundaries verified?** Write an `ApplicationModules.verify()` test and run it alongside regular tests.
 
-**Không nên dùng event cho mọi lời gọi.** Khi module gọi cần kết quả đồng bộ để quyết định tính hợp lệ của nghiệp vụ, API trực tiếp có thể rõ ràng và phù hợp hơn. Event đặc biệt hữu ích để công bố điều đã xảy ra cho những module tự quyết định phản ứng tiếp theo.
+**Do not use events for every call.** When a calling module needs a synchronous result to decide business validity, a direct API may be clearer and more appropriate. Events are especially useful for announcing what happened so other modules can independently decide their reactions.
 
-## 8. Những hiểu nhầm thường gặp
+## 8. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu đúng |
+| Common Misconception | Accurate Understanding |
 | --- | --- |
-| “Mỗi package Java là một application module.” | Theo cách mặc định, Spring Modulith xem package con trực tiếp của package ứng dụng là module; package con sâu hơn thường là nội bộ. |
-| “Lớp `public` nào cũng là API module.” | Java visibility không đồng nghĩa với API kiến trúc; kiểu ở package nội bộ không nên bị module khác phụ thuộc. |
-| “Dùng application module nghĩa là phải tách deploy.” | Nhiều application module vẫn có thể chạy chung trong một ứng dụng Spring Boot. |
-| “Phát event là chắc chắn người nhận xử lý đúng một lần.” | Phải quan tâm commit, registry, xử lý lỗi, retry và idempotency; không mặc định có đảm bảo exactly once. |
-| “Spring Modulith tự ngăn biên dịch mọi phụ thuộc sai.” | Các quy tắc kiến trúc cần được xác minh, thường thông qua `ApplicationModules.verify()` trong test/CI. |
-| “Càng nhiều module càng tốt.” | Ranh giới nên phản ánh năng lực và mức độ độc lập thực tế; chia quá nhỏ có thể tạo thêm phụ thuộc khó quản lý. |
+| “Every Java package is an application module.” | By default, Spring Modulith treats direct subpackages of the application package as modules; deeper subpackages are usually internal. |
+| “Any `public` class is part of the module API.” | Java visibility is not synonymous with architectural API; types in internal packages should not be depended upon by other modules. |
+| “Using application modules means you must deploy separately.” | Multiple application modules can still run together inside a single Spring Boot application. |
+| “Publishing an event guarantees the receiver processes it exactly once.” | You must consider commits, the registry, error handling, retries, and idempotency; exactly-once is not guaranteed by default. |
+| “Spring Modulith prevents compiling all invalid dependencies automatically.” | Architectural rules need to be verified, typically via `ApplicationModules.verify()` in tests/CI. |
+| “The more modules, the better.” | Boundaries should reflect actual capabilities and independence; splitting too finely can create hard-to-manage dependencies. |
 
-## 9. Bài tập áp dụng
+## 9. Hands-On Exercise
 
-Giả sử cần bổ sung chức năng **gửi thông báo sau khi đơn hàng được đặt thành công** cho một ứng dụng Spring Boot có `ordering`, `inventory` và `notification`.
+Suppose you need to add a feature to **send a notification after an order is successfully placed** in a Spring Boot application containing `ordering`, `inventory`, and `notification`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Đặt interface phục vụ đặt hàng ở package gốc `ordering` và giữ repository trong `ordering.internal`.
-2. Định nghĩa `OrderPlaced` như một record bất biến thuộc API `ordering`.
-3. Phát `OrderPlaced` trong thao tác đặt hàng có transaction.
-4. Đặt listener ở `notification.internal`, sử dụng `@ApplicationModuleListener` để phản ứng sau khi giao dịch đặt hàng hoàn tất.
-5. Viết kiểm tra `ApplicationModules.of(ShopApplication.class).verify()`.
-6. Thử tạo một tham chiếu từ `notification` đến `ordering.internal` và quan sát kết quả kiểm tra kiến trúc; sau đó sửa bằng API công khai hoặc event.
-7. Mô tả cách xử lý nếu gửi thông báo thất bại: hành vi retry, theo dõi event publication chưa hoàn tất và bảo vệ listener khỏi gửi trùng.
+1. Place the order-placement interface in the `ordering` root package and keep the repository in `ordering.internal`.
+2. Define `OrderPlaced` as an immutable record belonging to the `ordering` API.
+3. Publish `OrderPlaced` inside a transactional order-placement operation.
+4. Place the listener in `notification.internal`, using `@ApplicationModuleListener` to react after the order transaction completes.
+5. Write an `ApplicationModules.of(ShopApplication.class).verify()` test.
+6. Try adding a reference from `notification` to `ordering.internal` and observe the architecture test result; then fix it using the public API or an event.
+7. Describe how to handle notification delivery failures: retry behavior, tracking incomplete event publications, and protecting the listener against duplicate sends.
 
-**Tiêu chí hoàn thành:** Có thể chỉ ra trách nhiệm của từng module, liệt kê những hợp đồng công khai giữa module, giải thích thời điểm listener được gọi, và xác nhận bằng kiểm thử rằng module không phụ thuộc vào chi tiết nội bộ của module khác.
+**Completion criteria:** You can identify each module's responsibilities, list the public contracts between modules, explain when the listener is invoked, and confirm via tests that no module depends on another module's internal details.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Một application module trong Spring Modulith đại diện cho **một phần nghiệp vụ có ranh giới rõ ràng** ngay bên trong ứng dụng Spring Boot. Package gốc là nơi công bố API; package con lưu phần triển khai nội bộ. Các module cộng tác qua hợp đồng trực tiếp khi cần phản hồi ngay hoặc qua application events khi muốn thông báo một sự kiện nghiệp vụ mà không ràng buộc bên phát với bên nhận. Spring Modulith bổ sung khả năng phát hiện, kiểm tra ranh giới, hỗ trợ sự kiện giao dịch, giúp tiến hóa một ứng dụng đơn khối theo hướng có cấu trúc và dễ bảo trì hơn.
+An application module in Spring Modulith represents **a well-bounded slice of business functionality** right inside a Spring Boot application. The root package is where the API is exposed; subpackages store internal implementation details. Modules collaborate via direct contracts when immediate responses are needed, or via application events when announcing a business event without coupling the publisher to receivers. Spring Modulith adds module detection, boundary verification, and transactional event support, helping evolve a monolithic application into a structured and maintainable system.

@@ -1,69 +1,69 @@
-# Tránh vòng phụ thuộc khi thuộc tính cần thiết cho chính quá trình nạp
+# Avoiding Dependency Cycles When Properties Are Required by the Loading Process Itself
 
-## Mục tiêu và bối cảnh
+## Objective and Context
 
-Trong module SPRING_CLOUD_KUBERNETES, ứng dụng Spring tích hợp với Kubernetes qua DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher. Trước khi những thành phần này sử dụng cấu hình, ứng dụng phải xác định nguồn cần đọc: có nhập cấu hình Kubernetes không, đọc tài nguyên nào, ở namespace nào và với danh tính nào.
+In the `SPRING_CLOUD_KUBERNETES` module, a Spring application integrates with Kubernetes through DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher. Before those components can use configuration, the application must determine which sources to read: whether to import Kubernetes configuration, which resources to read, in which namespace, and under which identity.
 
-Một lỗi thiết kế thường gặp là đặt thông tin cần để tìm nguồn cấu hình vào chính nguồn đó. Ví dụ: muốn biết tên ConfigMap phải đọc ConfigMap; muốn đọc Secret lấy token truy cập API phải có token ấy trước. Thay đổi thứ tự ưu tiên không tự giải quyết được quan hệ phụ thuộc này.
+A common design flaw is placing the information needed to locate a configuration source inside that very source. For example: needing to read a ConfigMap in order to learn that ConfigMap's name; or needing to read a Secret to obtain the API token required to read that Secret. Changing precedence order cannot resolve this dependency relationship on its own.
 
-Bài học giúp bạn nhận diện các vòng phụ thuộc, chọn nguồn độc lập cho đầu vào ban đầu và xây dựng đường nạp cấu hình có thể giải thích được. Ví dụ sử dụng **Spring Boot 3.5.x** và **Spring Cloud Kubernetes 3.3.x**, theo cơ chế Config Data. Dependency cần được quản lý bằng Spring Cloud BOM tương thích; nếu dự án dùng nhánh khác, đối chiếu tài liệu của nhánh đó.
+This lesson helps you recognize dependency cycles, choose independent sources for early inputs, and construct an explainable configuration-loading path. Examples use **Spring Boot 3.5.x** and **Spring Cloud Kubernetes 3.3.x** with the Config Data mechanism. Dependencies should be managed via a compatible Spring Cloud BOM; if your project uses a different branch, check that branch's documentation.
 
-## 1. Độ ưu tiên và thời điểm có dữ liệu là hai trục khác nhau
+## 1. Precedence and Data Availability Time Are Two Different Axes
 
-Giả sử hai nguồn cùng cung cấp `orders.retry-count`. Sau khi cả hai được đọc, Spring dùng thứ tự ưu tiên để quyết định giá trị có hiệu lực.
+Suppose two sources both define `orders.retry-count`. Once both have been read, Spring uses precedence order to decide the effective value.
 
-Nhưng với `spring.cloud.kubernetes.config.name`, bộ nạp có thể cần giá trị trước khi gửi yêu cầu đọc ConfigMap. Nếu thuộc tính chỉ xuất hiện trong tài nguyên chưa tìm được, chưa có dữ liệu để tham gia so sánh ưu tiên.
+However, for `spring.cloud.kubernetes.config.name`, the loader may need the value before sending the request to read the ConfigMap. If the property exists only inside the resource that has not yet been located, there is no data yet to participate in precedence comparison.
 
-| Câu hỏi | Điều cần phân tích |
+| Question | What to analyze |
 | --- | --- |
-| Hai nguồn đã được đọc cùng khai báo một key; nguồn nào thắng? | Thứ tự ưu tiên |
-| Muốn đọc nguồn A cần key X; X có ở đâu trước lúc ấy? | Thời điểm và quan hệ phụ thuộc |
-| Nguồn A chưa được nạp vì profile chưa active? | Điều kiện kích hoạt |
-| Giá trị có trong Environment nhưng bộ nạp đã quyết định nguồn trước đó? | Thời điểm thành phần sử dụng thuộc tính |
+| Two already-loaded sources both declare a key; which wins? | Precedence order |
+| Reading source A requires key X; where does X exist before that step? | Timing and dependency relationship |
+| Source A was not loaded because the profile was not active yet? | Activation condition |
+| Value exists in `Environment`, yet the loader already chose its source earlier? | When the component consumes the property |
 
-Có thể hình dung giá trị dùng cho một bước nạp là giá trị từ các nguồn **đã sẵn có tại bước ấy**, không phải từ tất cả nguồn mà ứng dụng hy vọng sẽ đọc sau này.
+You can think of the value used by a loading step as coming from sources **already available at that step**, not from every source the application hopes to read later.
 
-Spring Boot quy định thứ tự PropertySource, đồng thời lưu ý một số nguồn được bổ sung quá muộn cho những quyết định khởi động nhất định. Xem [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+Spring Boot defines `PropertySource` ordering while also noting that certain sources are added too late for specific startup decisions. See [Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-## 2. Vẽ đồ thị phụ thuộc của quá trình nạp
+## 2. Drawing the Loading Dependency Graph
 
-Quy ước mũi tên `A -> B` nghĩa là phải có A trước khi thực hiện B.
+By convention, an arrow `A -> B` means A must be available before B can execute.
 
-Một đường đi hợp lệ:
+A valid path:
 
 ```mermaid
 flowchart LR
-    D["Deployment và dữ liệu Pod"] --> E["Profile, namespace, danh tính ban đầu"]
-    J["application.yaml có sẵn trong image"] --> I["Khai báo import và tên nguồn"]
-    E --> R["Bộ nạp xác định ConfigMap/Secret"]
+    D["Deployment and Pod metadata"] --> E["Initial profile, namespace, identity"]
+    J["application.yaml packaged in image"] --> I["Import and source name declarations"]
+    E --> R["Loader identifies ConfigMap/Secret"]
     I --> R
-    R --> K["Đọc cấu hình Kubernetes"]
-    K --> B["Bind thuộc tính nghiệp vụ"]
-    B --> A["Tạo bean và client ứng dụng"]
+    R --> K["Read Kubernetes configuration"]
+    K --> B["Bind business properties"]
+    B --> A["Create application beans and clients"]
 ```
 
-Một vòng phụ thuộc:
+A dependency cycle:
 
 ```mermaid
 flowchart LR
-    C["Đọc ConfigMap cần chọn"] --> N["Lấy tên ConfigMap từ dữ liệu vừa đọc"]
+    C["Read target ConfigMap"] --> N["Obtain ConfigMap name from newly read data"]
     N --> C
 ```
 
-Không có nút nào trong vòng cung cấp điểm bắt đầu độc lập. Thực tế ứng dụng có thể báo lỗi, chọn tên mặc định hoặc đọc một tài nguyên ngoài dự kiến. Không phải mọi trường hợp đều xuất hiện một exception có chữ “circular”.
+No node in the cycle supplies an independent starting point. In practice, the application may throw an error, fall back to a default name, or read an unintended resource. Not every case produces an exception containing the word "circular".
 
-Muốn phá vòng, chuyển ít nhất một đầu vào ra nguồn có sẵn trước bước cần nó. Với ví dụ trên, có thể đặt tên ConfigMap trong `application.yaml` đóng gói cùng image hoặc biến môi trường của Pod.
+To break the cycle, move at least one input to a source available prior to the step that requires it. In the example above, you can place the ConfigMap name in `application.yaml` packaged with the image or in a Pod environment variable.
 
-### Phân biệt vòng nạp với vòng placeholder
+### Distinguishing Loading Cycles from Placeholder Cycles
 
-Hai cấu hình dưới gây vấn đề khác nhau:
+The two configurations below cause different problems:
 
 ```yaml
 loader:
   target-name: ${settings.target-name}
 ```
 
-Nếu `settings.target-name` chỉ có trong nguồn mà `loader.target-name` dùng để tìm, đây là phụ thuộc giữa các bước nạp.
+If `settings.target-name` exists only in the source that `loader.target-name` is supposed to locate, this is a dependency across loading steps.
 
 ```yaml
 settings:
@@ -71,35 +71,35 @@ settings:
   second: ${settings.first}
 ```
 
-Ở ví dụ thứ hai, ngay cả khi tài liệu đã được đọc, hai placeholder vẫn tham chiếu vòng. Cần sửa chính quan hệ giá trị, không chỉ đổi nguồn chứa tài liệu.
+In the second example, even after the document has been read, the two placeholders refer to each other circularly. You must fix the value relationship itself, not merely move which source holds the document.
 
-Tên `loader.target-name` trong ví dụ là ký hiệu minh họa, không phải một thuộc tính chuẩn của Spring Cloud Kubernetes.
+The name `loader.target-name` in the example is an illustrative symbol, not a standard Spring Cloud Kubernetes property.
 
-## 3. Lập danh sách đầu vào phải có trước khi tìm nguồn
+## 3. Listing Inputs Required Before Locating Sources
 
-Không phải mọi thuộc tính có prefix `spring.` đều cùng được đọc tại một thời điểm. Hãy gắn từng thuộc tính với thành phần cần nó.
+Not every property prefixed with `spring.` is read at the same moment. Map each property to the component that needs it.
 
-| Nhóm đầu vào | Ví dụ | Nguồn thích hợp cho quyết định ban đầu |
+| Input group | Example | Suitable source for the initial decision |
 | --- | --- | --- |
-| Tìm file cấu hình ban đầu | `spring.config.name`, `spring.config.location`, `spring.config.additional-location` | Biến môi trường, Java system property, đối số khởi chạy |
-| Khai báo nguồn nhập | `spring.config.import` | Tài liệu đã đọc được hoặc nguồn khởi chạy sẵn có |
-| Chọn profile mở tài liệu chứa import | `spring.profiles.active`, profile group | Deployment hoặc tài liệu không phụ thuộc vào chính import ấy |
-| Chọn tài nguyên Kubernetes | `spring.cloud.kubernetes.config.name`, `sources` | Cấu hình local hoặc thông tin triển khai sẵn có |
-| Chọn namespace | `config.namespace`, `secrets.namespace` hoặc namespace của client | Cấu hình độc lập, Downward API hoặc cơ chế namespace của client |
-| Kết nối và xác thực API | Địa chỉ API, CA, danh tính ServiceAccount | Môi trường chạy hoặc file được nền tảng cấp trước |
-| Cấu hình nghiệp vụ sau khi nguồn đã đọc | Retry, timeout, feature flag, credential dịch vụ đích | ConfigMap, Secret hoặc nguồn đã chọn |
+| Initial config file discovery | `spring.config.name`, `spring.config.location`, `spring.config.additional-location` | Environment variables, Java system properties, launch arguments |
+| Import source declaration | `spring.config.import` | An already-readable document or available launch source |
+| Selecting the profile that unlocks an import document | `spring.profiles.active`, profile groups | Deployment or a document independent of that import itself |
+| Selecting Kubernetes resources | `spring.cloud.kubernetes.config.name`, `sources` | Local configuration or available deployment inputs |
+| Selecting namespace | `config.namespace`, `secrets.namespace`, or client namespace | Independent config, Downward API, or client namespace resolution |
+| API connection and authentication | API address, CA, ServiceAccount identity | Runtime environment or platform-mounted files provisioned upfront |
+| Business configuration after sources are read | Retries, timeouts, feature flags, downstream service credentials | ConfigMap, Secret, or chosen source |
 
-`spring.config.name`, `spring.config.location` và `spring.config.additional-location` được dùng rất sớm để tìm file. Đặt chúng trong một file mà chính chúng phải giúp tìm thường không đạt mục đích. Quy tắc này được mô tả trong [phần vị trí cấu hình của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+`spring.config.name`, `spring.config.location`, and `spring.config.additional-location` are used very early to locate files. Putting them inside a file that they themselves are meant to locate usually fails to take effect. This rule is covered in [Spring Boot's config location documentation](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Một `spring.config.import` trong tài liệu đã đọc được có thể hợp lệ. Tài liệu được import cũng có thể khai báo import tiếp theo. Vấn đề là mỗi bước phải có đủ đầu vào từ phần đã tiếp cận được, và không quay lại đòi dữ liệu chỉ tồn tại ở bước chưa thể thực hiện.
+A `spring.config.import` inside an already-read document can be valid. An imported document can also declare further imports. The key requirement is that each step has sufficient inputs from what is already reachable, without circling back to demand data that exists only in a step not yet executable.
 
-Đừng chỉ nhìn các import được viết từ trên xuống rồi kết luận mọi thuộc tính của import trước chắc chắn sẵn cho mọi resolver phía sau. Cơ chế resolve/load và extension cụ thể phải hỗ trợ quan hệ đó. Khi thiết kế đầu vào quan trọng, nguồn độc lập ban đầu dễ kiểm chứng hơn một chuỗi import dựa vào tác dụng phụ.
+Do not simply read imports top-to-bottom and assume every property from an earlier import is guaranteed to be available to every resolver below. The specific resolution/loading mechanism and extension must support that relationship. When designing critical inputs, an independent initial source is far easier to verify than a chain of imports relying on side effects.
 
-## 4. Bốn tình huống vòng phụ thuộc điển hình
+## 4. Four Typical Dependency Cycle Scenarios
 
-### 4.1. Tên ứng dụng hoặc tên ConfigMap chỉ nằm trong ConfigMap cần tìm
+### 4.1. Application Name or ConfigMap Name Exists Only Inside the Target ConfigMap
 
-Một nhóm tạo ConfigMap `orders-settings` rồi đặt vào đó:
+A team creates ConfigMap `orders-settings` and puts inside it:
 
 ```yaml
 data:
@@ -108,17 +108,17 @@ data:
   orders.retry-count: "5"
 ```
 
-Họ kỳ vọng ứng dụng tự tìm được tài nguyên này. Nhưng bộ nạp cần biết tên tài nguyên trước khi đọc các key trên. Nếu chưa có lựa chọn độc lập, nó có thể tìm theo tên ứng dụng đã biết hoặc tên mặc định khác.
+They expect the application to discover this resource by itself. Yet the loader needs the resource name before reading those keys. Without an independent selection, it may search using an already-known application name or another default name.
 
-Spring Cloud Kubernetes hỗ trợ chọn ConfigMap theo tên cấu hình, tên ứng dụng và mặc định tương ứng; cũng có danh sách `sources` để chọn tường minh. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes supports selecting ConfigMaps by config name, application name, and corresponding defaults; it also provides the `sources` list for explicit selection. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Cách sửa: đưa định danh ứng dụng và tên nguồn cần chọn ra cấu hình local hoặc Deployment. ConfigMap được chọn chỉ chứa thuộc tính nghiệp vụ trong thiết kế này.
+The fix: move the application identifier and target source name into local configuration or the Deployment. In this design, the selected ConfigMap holds only business properties.
 
-Một giá trị `spring.application.name` có thể xuất hiện trong nguồn cấu hình khác theo yêu cầu của dự án. Điều cần tránh là dựa vào giá trị **chưa đọc được** để quyết định nguồn ban đầu. Một lần chạy tình cờ thành công nhờ tên mặc định trùng tên tài nguyên không chứng minh thiết kế không có vấn đề.
+A `spring.application.name` value may appear in another configuration source depending on project requirements. What must be avoided is relying on an **unread** value to decide the initial source. An accidental success where a default name happens to match the resource name does not prove the design is sound.
 
-### 4.2. Namespace cần tìm chỉ có trong tài nguyên của namespace đó
+### 4.2. Target Namespace Exists Only Inside a Resource in That Namespace
 
-Ví dụ local:
+Local example:
 
 ```yaml
 spring:
@@ -129,15 +129,15 @@ spring:
         namespace: ${platform.config-namespace}
 ```
 
-Nếu `platform.config-namespace` chỉ nằm trong `orders-settings`, chưa thể hoàn thành việc chọn namespace.
+If `platform.config-namespace` exists only inside `orders-settings`, namespace selection cannot complete.
 
-Cách sửa: cung cấp `platform.config-namespace` từ Deployment, hoặc dùng trực tiếp một giá trị được lấy độc lập từ metadata của Pod. Spring Cloud Kubernetes cũng có cơ chế tìm namespace qua cấu hình client và file namespace của ServiceAccount; không nhất thiết phải dùng một key từ ConfigMap. Xem [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
+The fix: supply `platform.config-namespace` from the Deployment, or directly use a value derived independently from Pod metadata. Spring Cloud Kubernetes also resolves namespaces via client configuration and the ServiceAccount namespace file; you do not have to pull a key from a ConfigMap. See [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
 
-Không dùng một namespace dự phòng tùy ý để làm mất lỗi placeholder. Ứng dụng có thể đọc nhầm cấu hình của môi trường khác thay vì dừng ở lỗi đầu vào.
+Do not add an arbitrary fallback namespace just to silence the placeholder error. The application could read configuration from the wrong environment instead of failing on missing input.
 
-### 4.3. Profile mở đường import chỉ được bật trong nguồn đang bị khóa bởi profile
+### 4.3. The Profile Unlocking an Import Is Enabled Only Inside the Profile-Gated Source
 
-Giả sử chỉ `application-k8s.yaml` có:
+Suppose only `application-k8s.yaml` contains:
 
 ```yaml
 spring:
@@ -145,9 +145,9 @@ spring:
     import: "kubernetes:"
 ```
 
-Nhưng `spring.profiles.active=k8s` chỉ được đặt trong ConfigMap mà import này sẽ đọc. Tài liệu chứa import chưa active, nên đường đi đến ConfigMap chưa được mở.
+Yet `spring.profiles.active=k8s` is placed only inside the ConfigMap that this import would read. The document declaring the import is not active yet, so the path to the ConfigMap is never opened.
 
-Cách sửa:
+The fix:
 
 ```yaml
 env:
@@ -155,27 +155,27 @@ env:
     value: "k8s"
 ```
 
-Hoặc khai báo cơ chế profile phù hợp trong tài liệu gốc không phụ thuộc import đó. Không đặt `spring.profiles.active` vào một tài liệu có điều kiện `spring.config.activate.on-profile` để tài liệu tự kích hoạt chính mình.
+Or declare an appropriate profile mechanism in a root document independent of that import. Never place `spring.profiles.active` inside a document conditioned on `spring.config.activate.on-profile` hoping the document activates itself.
 
-Spring Boot chỉ cho phép `spring.profiles.active` và `spring.profiles.default` trong tài liệu không chuyên biệt theo profile; `include` và `group` cũng có giới hạn tương ứng. Xem [Profiles của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
+Spring Boot permits `spring.profiles.active` and `spring.profiles.default` only in profile-independent documents; `include` and `group` carry corresponding restrictions. See [Spring Boot Profiles](https://docs.spring.io/spring-boot/3.5/reference/features/profiles.html).
 
-Điều này không có nghĩa mọi cấu hình remote đều bị cấm cung cấp profile. Thiết kế phải tuân thủ quy tắc tài liệu và phải có đường đọc ban đầu độc lập; không dựa vào một nguồn chưa thể đọc để mở chính nguồn ấy.
+This does not mean remote configuration is forbidden from ever influencing profiles. The design must obey document rules and possess an independent initial reading path; never rely on an unreadable source to unlock itself.
 
-### 4.4. Credential đọc Kubernetes API chỉ lấy được qua chính API đó
+### 4.4. Credentials to Read the Kubernetes API Are Obtainable Only via That Same API
 
-Ứng dụng cần token T để đọc Secret S, nhưng T chỉ được lưu trong S. Retry không tạo ra danh tính ban đầu.
+The application needs token T to read Secret S, yet T is stored only inside S. Retrying will not conjure an initial identity.
 
-Trong Pod, có thể dùng danh tính ServiceAccount do nền tảng cấp và RBAC tương ứng. Một file credential được nền tảng mount trước khi tiến trình chạy cũng có thể là đầu vào độc lập, nếu client được cấu hình sử dụng nó.
+Inside a Pod, you can use the platform-provided ServiceAccount identity with matching RBAC. A credential file mounted by the platform before the process starts can also serve as an independent input if the client is configured to use it.
 
-Tính độc lập được xét từ góc nhìn tiến trình đọc cấu hình. Kubelet cấp một volume cho container là đường khác với việc Java tự gọi API bằng credential chưa có. Không đưa token vào một nguồn đọc qua chính client đang thiếu token ấy.
+Independence is evaluated from the perspective of the config-reading process. Kubelet provisioning a volume for a container is a different path from Java calling an API using credentials it does not yet have. Never store a token inside a source read by the very client lacking that token.
 
-## 5. Thiết kế một đường nạp rõ ràng cho orders-service
+## 5. Designing a Clean Loading Path for `orders-service`
 
-Ví dụ này dùng Config Data và một nguồn ConfigMap được đặt tên tường minh. Không bật nguồn Secret để giữ bài thực hành tập trung vào quan hệ nạp.
+This example uses Config Data and an explicitly named ConfigMap source. Secret sources are left disabled so the lab stays focused on loading dependencies.
 
-### 5.1. Dependency đã sẵn trên classpath
+### 5.1. Dependency Already on the Classpath
 
-Ví dụ chọn Fabric8:
+The example chooses Fabric8:
 
 ```xml
 <dependency>
@@ -184,11 +184,11 @@ Ví dụ chọn Fabric8:
 </dependency>
 ```
 
-Version được quản lý bằng BOM phù hợp. Không ghép starter Fabric8 với starter dùng Kubernetes Java Client trong cùng ví dụ.
+The version is managed via an aligned BOM. Do not combine the Fabric8 starter with a Kubernetes Java Client starter in the same example.
 
-Khai báo `spring.config.import: "kubernetes:"` không tự tải dependency còn thiếu. Resolver cần tồn tại trên classpath trước khi xử lý loại nguồn này. Cơ chế import Kubernetes được mô tả trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Declaring `spring.config.import: "kubernetes:"` does not fetch a missing dependency. The resolver must already exist on the classpath before processing that import type. The Kubernetes import mechanism is described in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-### 5.2. application.yaml có trong image
+### 5.2. `application.yaml` Packaged in the Image
 
 ```yaml
 spring:
@@ -212,19 +212,19 @@ orders:
   retry-count: 2
 ```
 
-Ở đây:
+Here:
 
-- Image đã cung cấp tên ứng dụng, cơ chế import và tên ConfigMap.
-- `POD_NAMESPACE` phải có trước khi bộ nạp cần chọn namespace.
-- Nguồn theo profile được tắt để ví dụ chỉ chọn một ConfigMap.
-- `orders.retry-count` là mặc định nghiệp vụ, không phải thông tin dùng để tìm nguồn.
-- `fail-fast` thể hiện chủ đích dừng khi có lỗi tải, nhưng vẫn cần kiểm chứng các thuộc tính nghiệp vụ bắt buộc sau khi nạp.
+- The image already provides the application name, import mechanism, and ConfigMap name.
+- `POD_NAMESPACE` must exist before the loader needs to resolve the namespace.
+- Profile-specific sources are disabled so the example selects only one ConfigMap.
+- `orders.retry-count` is a business default, not information used to locate the source.
+- `fail-fast` expresses intent to stop on loading errors, though required business properties should still be validated after loading.
 
-Ví dụ không dùng giá trị mặc định cho `POD_NAMESPACE` để tránh âm thầm chọn namespace khác khi Deployment thiếu đầu vào.
+The example omits a default value for `POD_NAMESPACE` to avoid silently choosing another namespace when the Deployment lacks the input.
 
-### 5.3. Deployment cung cấp dữ liệu độc lập
+### 5.3. Deployment Supplies Independent Inputs
 
-Fragment bên trong container:
+Fragment inside the container spec:
 
 ```yaml
 env:
@@ -236,11 +236,11 @@ env:
         fieldPath: metadata.namespace
 ```
 
-Downward API đưa namespace của Pod vào biến môi trường trước khi Java cần đọc cấu hình. Nó không yêu cầu Java đọc `orders-settings` để tìm namespace. Xem [cấp thông tin Pod qua biến môi trường](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
+The Downward API places the Pod's namespace into an environment variable before Java needs to read configuration. It does not require Java to read `orders-settings` to discover the namespace. See [Expose Pod Information to Containers Through Environment Variables](https://kubernetes.io/docs/tasks/inject-data-application/environment-variable-expose-pod-information/).
 
-Ví dụ giả định Pod chạy trong namespace `training`, sử dụng ServiceAccount có quyền đọc ConfigMap theo cách client thực tế truy cập và có thể kết nối API server. Những điều kiện này phải được chuẩn bị riêng; một trường YAML không tự cấp RBAC.
+The example assumes the Pod runs in the `training` namespace, uses a ServiceAccount permitted to read ConfigMaps as the actual client accesses them, and can reach the API server. Those prerequisites must be provisioned separately; a YAML field does not grant RBAC by itself.
 
-### 5.4. ConfigMap chỉ chứa dữ liệu cần sau khi đã tìm được nguồn
+### 5.4. ConfigMap Contains Only Data Needed After Locating the Source
 
 ```yaml
 apiVersion: v1
@@ -254,26 +254,26 @@ data:
   orders.config-marker: "training-settings-v1"
 ```
 
-Các key này không quyết định lại tên ConfigMap, namespace hoặc profile mở đường import. `orders.config-marker` là dấu mốc không nhạy cảm dành cho bài thực hành.
+These keys do not re-determine the ConfigMap name, namespace, or profile that opened the import path. `orders.config-marker` is a non-sensitive marker for the hands-on exercise.
 
-Với giả định không có nguồn khác ghi đè, ứng dụng mong đợi nhận các giá trị remote và marker trên. Biến môi trường hoặc đối số khởi chạy vẫn có thể ghi đè thuộc tính; điều đó là bài toán precedence sau khi nguồn đã nạp, không phải cơ chế phá vòng.
+Assuming no other source overrides them, the application expects to receive these remote values and marker. Environment variables or launch arguments can still override properties; that is a post-load precedence concern, not a cycle-breaking mechanism.
 
-### 5.5. Bảng đầu vào của đường nạp
+### 5.5. Input Table for the Loading Path
 
-| Giá trị cần biết | Ai cấp? | Có phải đọc orders-settings trước không? |
+| Needed value | Who supplies it? | Must `orders-settings` be read first? |
 | --- | --- | --- |
-| Loại nguồn `kubernetes:` | `application.yaml` trong image | Không |
-| Resolver Kubernetes | Dependency trên classpath | Không |
-| Tên `orders-settings` | `application.yaml` trong image | Không |
-| Namespace `training` | Downward API qua `POD_NAMESPACE` | Không |
-| Danh tính và quyền API | ServiceAccount, RBAC và client | Không |
-| Retry và batch size | ConfigMap đã chọn | Có, vì đây là kết quả cần nạp |
+| Source type `kubernetes:` | `application.yaml` in the image | No |
+| Kubernetes resolver | Dependency on the classpath | No |
+| Name `orders-settings` | `application.yaml` in the image | No |
+| Namespace `training` | Downward API via `POD_NAMESPACE` | No |
+| API identity and permissions | ServiceAccount, RBAC, and client | No |
+| Retries and batch size | Selected ConfigMap | Yes, because this is the target data to load |
 
-Dòng cuối là phụ thuộc hợp lệ: nghiệp vụ cần cấu hình remote. Không có mũi tên quay từ kết quả ấy về một đầu vào còn thiếu của chính bước đọc.
+The final row is a valid dependency: business logic needs the remote configuration. No arrow points backward from that output to a missing input of the reading step itself.
 
-## 6. Tổ chức profile mà không tự khóa đường nạp
+## 6. Organizing Profiles Without Self-Locking the Loading Path
 
-Một nhóm profile có thể được định nghĩa trong tài liệu local không chuyên biệt theo profile:
+A profile group can be defined in a profile-independent local document:
 
 ```yaml
 spring:
@@ -284,9 +284,9 @@ spring:
         - metrics
 ```
 
-Deployment kích hoạt `production`. Các profile thành viên có thể mở tài liệu tương ứng, chẳng hạn `application-k8s.yaml` chứa import. Như vậy, dữ liệu mở đường nằm trong Deployment và tài liệu gốc đã tiếp cận được.
+The Deployment activates `production`. Member profiles can unlock matching documents, such as `application-k8s.yaml` containing the import. Thus, the unlocking inputs reside in the Deployment and an already-reachable root document.
 
-Một tài liệu có điều kiện cũng có thể chứa import:
+A conditional document can also contain an import:
 
 ```yaml
 spring:
@@ -296,112 +296,112 @@ spring:
     import: "kubernetes:"
 ```
 
-Tài liệu này cần profile `k8s` được xác định từ một đường độc lập phù hợp. `on-profile` là điều kiện áp dụng tài liệu, không phải lệnh bật profile.
+This document requires the `k8s` profile to be established through an appropriate independent path. `on-profile` is a document applicability condition, not an instruction to enable the profile.
 
-Không đưa `spring.profiles.active` vào chính tài liệu có điều kiện ấy. Cũng không dựa vào một ConfigMap theo profile để bật profile cần thiết cho việc đọc nó.
+Do not place `spring.profiles.active` inside that conditional document itself. Also do not rely on a profile-specific ConfigMap to activate the profile needed to read it.
 
-Khi chuyển từ ví dụ import vô điều kiện ở mục 5 sang import theo profile, hãy kiểm tra hành vi chạy local: nếu không kích hoạt profile tương ứng, ứng dụng có thể không thử đọc Kubernetes. Đây có thể là chủ đích hợp lệ, nhưng cần phân biệt với tình huống triển khai thiếu biến profile.
+When switching from the unconditional import in section 5 to a profile-gated import, verify local execution behavior: without the matching profile active, the application may not attempt to read Kubernetes. That can be valid intent, yet must be distinguished from a deployment missing its profile variable.
 
-## 7. Những thay đổi không giải quyết được vòng phụ thuộc
+## 7. Changes That Do Not Resolve Dependency Cycles
 
-### Tăng độ ưu tiên của nguồn chưa đọc được
+### Raising Precedence of an Unreadable Source
 
-Không có giá trị nào từ ConfigMap chưa được tìm thấy để đưa lên ưu tiên cao hơn. Trước hết phải mở đường đến nguồn bằng đầu vào đã có.
+There is no value from an unlocated ConfigMap to elevate in precedence. You must first open the path to the source using already-available inputs.
 
-Nếu một key xuất hiện sau khi nạp, không giả định mọi thành phần đã sử dụng giá trị cũ sẽ tự chạy lại. Cần xem chính thành phần đó đọc thuộc tính khi nào.
+If a key appears only after loading, do not assume every component that already read an old value will re-run automatically. Inspect when that component reads the property.
 
-### Thêm retry hoặc tăng timeout
+### Adding Retries or Increasing Timeouts
 
-Retry hữu ích khi đầu vào đã đúng nhưng API tạm thời chưa khả dụng. Nó không tạo tên ConfigMap, namespace, resolver hoặc danh tính đang thiếu.
+Retries help when inputs are right but the API is temporarily unavailable. They do not invent a missing ConfigMap name, namespace, resolver, or identity.
 
-### Thêm optional: để ứng dụng bỏ qua lỗi
+### Adding `optional:` to Ignore Errors
 
-`optional:` dành cho tình huống chấp nhận nguồn không tồn tại theo cơ chế tương ứng. Nó không phải cam kết bỏ qua mọi lỗi placeholder, tài liệu không hợp lệ hoặc lỗi kết nối của mọi extension.
+`optional:` is meant for cases where a missing source is acceptable under that mechanism. It is not a guarantee to suppress every placeholder failure, malformed document, or connection error across every extension.
 
-Nếu nguồn chứa cấu hình bắt buộc, làm ứng dụng khởi động với mặc định thiếu hoặc sai có thể chỉ chuyển lỗi sang bước nghiệp vụ.
+If the source holds mandatory configuration, allowing the application to start with missing or wrong defaults may merely defer the failure to a business step.
 
-### Dùng @DependsOn hoặc sửa vòng bean
+### Using `@DependsOn` or Allowing Circular Bean References
 
-`@DependsOn` điều khiển phụ thuộc khi tạo bean. Vấn đề trong bài nằm ở việc quyết định và đọc Config Data trước đó. Cho phép vòng tham chiếu bean không cung cấp dữ liệu còn thiếu cho bộ nạp.
+`@DependsOn` controls bean creation ordering. The issue in this lesson lies earlier, in resolving and reading Config Data. Allowing circular bean references does not supply missing inputs to the config loader.
 
-### Set thuộc tính trong @PostConstruct hoặc ApplicationRunner
+### Setting Properties in `@PostConstruct` or `ApplicationRunner`
 
-Các hook này chạy sau những bước khởi động đã cần cấu hình nguồn. Chúng phù hợp để kiểm chứng kết quả hoặc làm việc nghiệp vụ, không phải cách sửa đầu vào đã thiếu lúc chọn import.
+These hooks run after startup phases that already needed source configuration. They are suitable for verifying outcomes or performing business work, not for fixing inputs missing during import resolution.
 
-Tương tự, một `@PropertySource` được thêm trong giai đoạn refresh context không phải giải pháp chung cho các thuộc tính dùng rất sớm.
+Likewise, a `@PropertySource` added during context refresh is not a general solution for properties consumed very early.
 
-### Trộn legacy bootstrap với Config Data
+### Mixing Legacy Bootstrap with Config Data
 
-Trong nhánh Spring Cloud Kubernetes được dùng ở đây, chọn một cơ chế: legacy bootstrap hoặc `spring.config.import`. Không thêm `spring-cloud-starter-bootstrap` để thử buộc mọi cấu hình “đọc sớm hơn” trong khi vẫn giữ cấu hình Config Data tương ứng. Giới hạn này được nêu trong [tài liệu PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+In the Spring Cloud Kubernetes branch used here, pick one mechanism: legacy bootstrap or `spring.config.import`. Do not add `spring-cloud-starter-bootstrap` to try forcing everything to "load earlier" while keeping the matching Config Data configuration. This limitation is noted in the [PropertySource documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-## 8. Chẩn đoán bằng dữ liệu của từng giai đoạn
+## 8. Diagnosing with Stage-by-Stage Evidence
 
-Trước khi thay cấu hình, lập bảng cho thuộc tính đang thiếu:
+Before changing configuration, build a table for the missing property:
 
-| Thuộc tính | Thành phần cần | Nguồn được kỳ vọng | Nguồn đã sẵn ở lúc cần chưa? |
+| Property | Consuming component | Expected source | Ready when needed? |
 | --- | --- | --- | --- |
-| `POD_NAMESPACE` | Chọn namespace | Downward API | Cần kiểm tra Pod template |
-| `spring.cloud.kubernetes.config.name` | Chọn ConfigMap | File trong image | Cần kiểm tra đúng image/cấu hình khởi chạy |
-| `spring.profiles.active` | Mở tài liệu theo profile | Deployment | Cần kiểm tra biến môi trường hoặc đối số |
-| Token đọc API | Kubernetes client | ServiceAccount hoặc nguồn độc lập | Cần kiểm tra cơ chế cấp danh tính |
-| `orders.batch-size` | Bean nghiệp vụ | ConfigMap đã chọn | Chỉ có sau bước đọc remote |
+| `POD_NAMESPACE` | Namespace selection | Downward API | Check Pod template |
+| `spring.cloud.kubernetes.config.name` | ConfigMap selection | File in image | Check exact image/launch config |
+| `spring.profiles.active` | Unlock profile documents | Deployment | Check env vars or args |
+| API read token | Kubernetes client | ServiceAccount or independent source | Check identity provisioning |
+| `orders.batch-size` | Business bean | Selected ConfigMap | Available only after remote read |
 
-Quy trình khoanh vùng:
+Isolation workflow:
 
-1. Xác nhận cơ chế Config Data hay legacy bootstrap đang được dùng.
-2. Xác nhận đầu vào rất sớm và profile từ lệnh khởi chạy, Pod template, file đã đóng gói.
-3. Xác định chính xác tên và namespace của nguồn dự kiến.
-4. Kiểm tra sự tồn tại của tài nguyên, kết nối và RBAC.
-5. Sau khi nguồn được đọc, kiểm tra binding và thứ tự ưu tiên của các key nghiệp vụ.
+1. Confirm whether Config Data or legacy bootstrap is active.
+2. Confirm very early inputs and profiles from launch command, Pod template, and packaged files.
+3. Determine the exact name and namespace of the intended source.
+4. Check resource existence, network connectivity, and RBAC.
+5. After the source is read, inspect binding and precedence of business keys.
 
-Phân biệt một số nhóm lỗi:
+Distinguish common failure categories:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation direction |
 | --- | --- |
-| Placeholder tên nguồn/namespace không phân giải | Đầu vào chỉ nằm ở nguồn chưa đọc hoặc Deployment thiếu biến |
-| Không nhận diện loại import Kubernetes | Dependency/resolver hoặc cú pháp import |
-| Profile mong đợi không active | Đường kích hoạt profile, tài liệu chứa import |
-| Tìm sai tên hoặc sai namespace | Giá trị đang có ở lúc resolver chạy, mặc định ngoài dự kiến |
-| API trả `403` | Danh tính và quyền, không tự kết luận do precedence |
-| API timeout | Kết nối hoặc dịch vụ API, không tự kết luận do vòng phụ thuộc |
-| Bean thiếu thuộc tính dù đã đọc được nguồn | Key, kiểu binding, tập nguồn hoặc ghi đè |
+| Source name/namespace placeholder fails to resolve | Input resides only in unread source or Deployment lacks variable |
+| Kubernetes import type unrecognized | Missing dependency/resolver or wrong import syntax |
+| Expected profile is not active | Profile activation path, document containing the import |
+| Searches wrong name or wrong namespace | Value present when resolver runs, unexpected defaults |
+| API returns `403` | Identity and permissions; do not blame precedence |
+| API times out | Connectivity or API server availability; do not blame a dependency cycle |
+| Bean lacks property despite source being read | Key name, binding type, source set, or overrides |
 
-Nếu bật log chi tiết cho quá trình nạp, thực hiện trong môi trường chẩn đoán có kiểm soát và kiểm tra dữ liệu được xuất. Chỉ cần ghi tên nguồn, giai đoạn và trạng thái; không in token hoặc toàn bộ Secret.
+If enabling verbose logging for the loading phase, do so in a controlled diagnostic environment and inspect what gets emitted. Log only source names, stages, and statuses; never print tokens or entire Secrets.
 
-Một `ApplicationRunner` thành công có thể kiểm tra marker nghiệp vụ. Nhưng khi lỗi xảy ra trước lúc context tạo được runner, việc runner không có log không giúp phân biệt được nguyên nhân; phải xem giai đoạn nạp trước đó.
+A successful `ApplicationRunner` can verify business markers. However, when an error occurs before the context creates the runner, the absence of runner logs does not distinguish root causes; inspect the earlier loading stage instead.
 
-## 9. Thực hành chứng minh đầu vào độc lập
+## 9. Hands-on Exercises Proving Independent Inputs
 
-Thực hiện các tình huống dưới trong môi trường học tập với image, dependency và quyền đã chuẩn bị. Các đoạn cấu hình là nội dung để đưa vào dự án thực hành, không phải các tài nguyên được tự động tạo ra bởi bài viết.
+Execute the scenarios below in a learning environment with image, dependencies, and permissions prepared. The snippets are configuration to place in your practice project, not resources automatically created by this article.
 
-### Tình huống A: đường nạp đầy đủ
+### Scenario A: Complete Loading Path
 
-Dùng cấu hình ở mục 5 và ConfigMap `training/orders-settings`.
+Use the configuration from section 5 and ConfigMap `training/orders-settings`.
 
-Kỳ vọng:
+Expectations:
 
-- Namespace được lấy từ Pod, không từ ConfigMap.
-- Bộ nạp có tên nguồn trước khi gọi API.
-- Sau khi nạp, ứng dụng đọc được `orders.config-marker`.
-- Không có lỗi phân giải đầu vào ban đầu.
+- Namespace comes from the Pod, not from the ConfigMap.
+- The loader knows the source name before calling the API.
+- After loading, the application reads `orders.config-marker`.
+- No initial input resolution errors occur.
 
-Nếu bổ sung một kiểm tra lúc khởi động, yêu cầu marker đúng với giá trị không nhạy cảm đã chuẩn bị. Điều này giúp phân biệt thành công có đọc remote với khởi động chỉ bằng giá trị mặc định.
+If you add a startup check, require the marker to match the prepared non-sensitive value. This distinguishes a successful remote read from starting solely with defaults.
 
-### Tình huống B: xóa đầu vào namespace ở Deployment
+### Scenario B: Removing the Namespace Input from the Deployment
 
-Bỏ biến `POD_NAMESPACE` nhưng giữ `namespace: ${POD_NAMESPACE}`. Dù đặt key `POD_NAMESPACE` trong ConfigMap, không coi đó là cách sửa: quá trình tìm tài nguyên vẫn cần đầu vào ấy trước.
+Remove `POD_NAMESPACE` while keeping `namespace: ${POD_NAMESPACE}`. Even if you put a `POD_NAMESPACE` key inside the ConfigMap, do not treat that as a fix: resource lookup still needs that input beforehand.
 
-Kỳ vọng là phát hiện cấu hình đầu vào thiếu; thông báo cụ thể phụ thuộc cơ chế phân giải và phiên bản. Khôi phục Downward API thay vì thêm fallback tùy ý.
+The expected outcome is detecting missing input configuration; the exact message depends on the resolution mechanism and version. Restore the Downward API rather than adding an arbitrary fallback.
 
-### Tình huống C: giấu import sau một profile chưa active
+### Scenario C: Hiding the Import Behind an Inactive Profile
 
-Chuyển khai báo import sang `application-k8s.yaml`. Giữ profile `k8s` chỉ trong ConfigMap remote và không có đường kích hoạt độc lập.
+Move the import declaration into `application-k8s.yaml`. Keep the `k8s` profile solely inside the remote ConfigMap with no independent activation path.
 
-Nếu ứng dụng không thử đọc remote, đó là điều phù hợp với điều kiện chưa được mở. Sửa bằng cách kích hoạt profile ở Deployment hoặc thiết kế tài liệu gốc phù hợp, rồi kiểm chứng lại marker.
+If the application does not attempt to read remote sources, that aligns with the condition never opening. Fix it by activating the profile in the Deployment or designing an appropriate root document, then re-verify the marker.
 
-### Tình huống D: ưu tiên thay đổi nhưng đường nạp vẫn đúng
+### Scenario D: Precedence Changes While the Loading Path Stays Valid
 
-Sau khi cấu hình nguồn hoạt động, thêm một biến môi trường:
+Once source configuration works, add an environment variable:
 
 ```yaml
 env:
@@ -409,30 +409,30 @@ env:
     value: "7"
 ```
 
-Tên này theo quy tắc binding biến môi trường cho `orders.retry-count`: dấu chấm thành gạch dưới, dấu gạch nối bị loại bỏ và chữ được viết hoa.
+This name follows environment-variable binding rules for `orders.retry-count`: dots become underscores, hyphens are stripped, and letters become uppercase.
 
-Với giả định không có nguồn ưu tiên cao hơn khác, retry count có thể bị ghi đè thành `7` trong khi ConfigMap vẫn được đọc đúng. Marker remote giúp chứng minh hai việc này độc lập: đọc nguồn thành công và chọn giá trị cuối cùng.
+Assuming no higher-precedence source exists, retry count can be overridden to `7` while the ConfigMap is still read properly. The remote marker helps prove these two things independently: source reading succeeded and final value selection applied.
 
-Đây là bài toán precedence, không phải vòng nạp. Bỏ biến ghi đè sau khi hoàn tất tình huống thực hành nếu muốn quay lại giá trị remote.
+This is a precedence matter, not a loading cycle. Remove the override variable after completing the practice scenario if you want to return to the remote value.
 
-## 10. Giữ ổn định hợp đồng đầu vào qua các đợt triển khai
+## 10. Keeping the Input Contract Stable Across Deployments
 
-Với mỗi ứng dụng, nên ghi rõ:
+For each application, document explicitly:
 
 ```text
-Cơ chế nạp: Config Data
-Nguồn khai báo import: application.yaml trong image
-Profile do Deployment quyết định: prod
-Tên ConfigMap ban đầu: orders-settings
-Namespace ban đầu: metadata.namespace qua POD_NAMESPACE
-Danh tính API: ServiceAccount của workload
-Dữ liệu remote: chỉ các thuộc tính nghiệp vụ đã quy định
-Dấu hiệu đọc remote: orders.config-marker
-Hành vi khi thiếu đầu vào: dừng và báo lỗi phù hợp
+Loading mechanism: Config Data
+Import declaration source: application.yaml in image
+Profile decided by Deployment: prod
+Initial ConfigMap name: orders-settings
+Initial namespace: metadata.namespace via POD_NAMESPACE
+API identity: Workload's ServiceAccount
+Remote data: only the designated business properties
+Remote read marker: orders.config-marker
+Behavior when input is missing: fail and report an appropriate error
 ```
 
-ConfigMap hoặc Secret có thể được cập nhật sau khi ứng dụng chạy, nhưng Configuration Watcher không thay thế thiết kế đầu vào ban đầu. Không mặc định một lần refresh sẽ tự thay toàn bộ cơ chế import, classpath, profile hoặc danh tính client.
+ConfigMaps or Secrets can be updated after the application starts, yet Configuration Watcher does not replace upfront input design. Do not assume a refresh will alter the import mechanism, classpath, profiles, or client identity.
 
-Nếu cần đổi tên nguồn, namespace hay cách xác thực, xử lý như thay đổi cấu hình triển khai có chủ đích: cập nhật nguồn đầu vào, kiểm tra quyền và xác minh lại một lần khởi động đầy đủ.
+If you need to change source names, namespace, or authentication method, treat it as an intentional deployment configuration change: update input sources, verify permissions, and re-verify a full startup.
 
-Một đường nạp dễ vận hành có điểm bắt đầu độc lập, các bước tiến về phía cấu hình nghiệp vụ và hành vi rõ ràng khi đầu vào không có. Khi có thể chỉ ra nguồn của từng thuộc tính tại đúng thời điểm nó được cần đến, việc phân tích profile và ưu tiên mới có căn cứ.
+An operable loading path has an independent starting point, progresses forward toward business configuration, and exhibits clear failure behavior when inputs are missing. Only when you can pinpoint each property's source at the exact moment it is needed does analyzing profiles and precedence stand on solid ground.

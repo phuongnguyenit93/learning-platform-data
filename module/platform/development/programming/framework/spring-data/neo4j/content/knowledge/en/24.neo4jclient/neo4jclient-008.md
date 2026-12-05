@@ -1,44 +1,44 @@
-# Chọn database cho một thao tác client
+# Selecting a Database for a Client Operation
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn database đích cho một câu query cụ thể bằng Neo4jClient.
-- Phân biệt database selection với tham số Cypher dùng để lọc property.
-- Dùng cùng một client để chạy các query trên những database khác nhau.
-- Áp dụng lựa chọn database cho thao tác đọc, ghi và luồng reactive.
-- Quản lý tên database đầu vào bằng danh sách cho phép.
-- Hiểu mối liên hệ giữa database selection, transaction và DatabaseSelectionProvider.
+- Select a target database for a specific query using Neo4jClient.
+- Distinguish database selection from Cypher parameters used for property filtering.
+- Use a single client to execute queries across different databases.
+- Apply database selection to read operations, write operations, and reactive flows.
+- Validate database name inputs using an allowlist.
+- Understand the relationship between database selection, transactions, and DatabaseSelectionProvider.
 
-## 1. Vì sao một ứng dụng cần chọn database theo từng thao tác?
+## 1. Why Does an Application Need Per-Operation Database Selection?
 
-Neo4j hỗ trợ nhiều database trên cùng một DBMS. Một ứng dụng có thể dùng database riêng cho từng tenant, tách dữ liệu vận hành và lưu trữ, hoặc đọc dữ liệu từ một database danh mục dùng chung.
+Neo4j supports multiple databases on the same DBMS. An application may use a separate database per tenant, separate operational and archival data, or read data from a shared catalog database.
 
-Ví dụ một nền tảng có ba database:
+Suppose a platform has three databases:
 
-| Database | Dữ liệu |
+| Database | Data |
 |---|---|
-| tenant_north | Người dùng và đơn hàng của tenant phía Bắc |
-| tenant_south | Người dùng và đơn hàng của tenant phía Nam |
-| catalog | Danh mục sản phẩm dùng chung |
+| tenant_north | Users and orders for the northern tenant |
+| tenant_south | Users and orders for the southern tenant |
+| catalog | Shared product catalog |
 
-Nếu mọi query đều sử dụng database mặc định, ứng dụng không thể chủ động chọn nơi đọc hoặc ghi theo tenant hay mục đích nghiệp vụ.
+If every query runs against the default database, the application cannot actively choose where to read or write based on tenant or business intent.
 
-Spring Data Neo4j cung cấp Neo4jClient để chạy Cypher trực tiếp. Fluent API của client cho phép gắn một query với database đích bằng phương thức **in(String databaseName)**.
+Spring Data Neo4j provides Neo4jClient to run Cypher directly. The client's fluent API lets you target a query to a specific database using **in(String databaseName)**.
 
-Điểm quan trọng: database được chọn cho một query là thông tin ở cấp client/session. Nó khác với tham số Cypher như **$personId**, **$city** hoặc **$status**, vốn chỉ cung cấp giá trị cho điều kiện truy vấn.
+Key point: the database selected for a query is client/session-level information. It differs from Cypher parameters like **$personId**, **$city**, or **$status**, which only supply values for query predicates.
 
-## 2. Cách dùng in(databaseName)
+## 2. How to Use in(databaseName)
 
-Luồng cơ bản:
+Basic flow:
 
-1. Gọi **client.query(...)** để khai báo Cypher.
-2. Gọi **in(databaseName)** để chọn database cho query đó.
-3. Bind các tham số Cypher nếu cần.
-4. Gọi **fetch()** để đọc kết quả hoặc **run()** để thực thi query không cần record trả về.
+1. Call **client.query(...)** to declare the Cypher query.
+2. Call **in(databaseName)** to select the database for that query.
+3. Bind Cypher parameters if needed.
+4. Call **fetch()** to read results or **run()** to execute a query when no returned records are needed.
 
-Ví dụ:
+Example:
 
 ~~~java
 Collection<Map<String, Object>> people = client
@@ -52,18 +52,18 @@ Collection<Map<String, Object>> people = client
     .all();
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **query(...)** tạo một query tìm Person.
-- **in("tenant_north")** chọn database tenant_north.
-- **fetch().all()** lấy tất cả record.
-- Client imperative trả về Collection của Map, mỗi Map tương ứng một record Cypher.
+- **query(...)** creates a query finding Person nodes.
+- **in("tenant_north")** selects the tenant_north database.
+- **fetch().all()** retrieves all records.
+- The imperative client returns a Collection of Maps, each Map corresponding to one Cypher record.
 
-Phương thức **in(...)** được gọi sau khi khai báo query và trước bước thực thi. Một query chỉ được gắn với một database đích. API chuyển sang kiểu query specification đã gắn database, vì vậy không dùng **in(...)** lần nữa để đổi database cho cùng query.
+**in(...)** is called after declaring the query and before execution. A single query can only target one database. The API transitions into a database-bound query specification, so do not call **in(...)** a second time to switch databases on the same query.
 
-### Không gọi in khi muốn dùng database mặc định
+### Omit in When Using the Default Database
 
-Nếu không chỉ định database, client sử dụng database mặc định theo cấu hình và ngữ cảnh kết nối:
+If no database is specified, the client uses the default database based on connection configuration and context:
 
 ~~~java
 Collection<Map<String, Object>> people = client
@@ -72,7 +72,7 @@ Collection<Map<String, Object>> people = client
     .all();
 ~~~
 
-Có thể truyền **null** vào **in(null)** để chọn database mặc định:
+You can pass **null** to **in(null)** to select the default database:
 
 ~~~java
 Collection<Map<String, Object>> people = client
@@ -82,15 +82,15 @@ Collection<Map<String, Object>> people = client
     .all();
 ~~~
 
-Không truyền chuỗi rỗng **""**; tên database rỗng không hợp lệ. Khi muốn dùng database mặc định, cách rõ ràng nhất thường là bỏ qua **in(...)**.
+Do not pass an empty string **""**; an empty database name is invalid. When you want the default database, omitting **in(...)** is usually the clearest approach.
 
-Nếu biết database đích, chỉ định tên rõ ràng giúp driver tránh phải hỏi máy chủ để xác định home database trong một số cấu hình kết nối.
+When the target database is known, specifying its name explicitly helps the driver avoid querying the server to resolve the home database in some connection setups.
 
-## 3. Truyền tham số Cypher độc lập với database
+## 3. Passing Cypher Parameters Independently of Database Selection
 
-Tên database không phải tham số property trong Cypher. Không viết query kiểu **MATCH (p:Person) WHERE p.database = $database** để lựa chọn database vật lý. Điều kiện đó chỉ lọc một property tên database nếu dữ liệu có property như vậy.
+A database name is not a property parameter in Cypher. Do not write a query like **MATCH (p:Person) WHERE p.database = $database** to pick a physical database. That condition merely filters a property named database if the data happens to have one.
 
-Ví dụ một service chọn database theo tenant và tìm Person theo thành phố:
+Example of a service that selects a database by tenant and finds Person nodes by city:
 
 ~~~java
 import java.util.Collection;
@@ -127,20 +127,20 @@ public class TenantPeopleReader {
 }
 ~~~
 
-Ở đây có hai loại đầu vào riêng biệt:
+Here there are two distinct kinds of input:
 
-| Giá trị | Cách truyền | Vai trò |
+| Value | How it is passed | Role |
 |---|---|---|
-| databaseName | **.in(databaseName)** | Chọn database thực thi query |
-| city | **.bind(city).to("city")** | Tham số Cypher dùng trong điều kiện WHERE |
+| databaseName | **.in(databaseName)** | Selects the database to execute the query against |
+| city | **.bind(city).to("city")** | Cypher parameter used in the WHERE clause |
 
-Tách riêng hai khái niệm này giúp query an toàn và dễ đọc. Không ghép tên database hoặc giá trị người dùng trực tiếp vào chuỗi Cypher.
+Keeping these two concepts separate makes queries safe and readable. Do not concatenate database names or user input directly into Cypher strings.
 
-## 4. Chọn database theo tenant một cách có kiểm soát
+## 4. Controlled Per-Tenant Database Selection
 
-Trong ứng dụng nhiều tenant, request có thể mang tenant key. Không nên chuyển thẳng một chuỗi tùy ý từ request thành database name. Hãy tra tenant key qua cấu hình hoặc registry đáng tin cậy.
+In a multi-tenant application, a request may carry a tenant key. Do not turn an arbitrary string from a request directly into a database name. Look up the tenant key through trusted configuration or a registry.
 
-Ví dụ dùng danh sách cho phép:
+Example using an allowlist:
 
 ~~~java
 private static final Map<String, String> TENANT_DATABASES = Map.of(
@@ -159,7 +159,7 @@ private String resolveDatabase(String tenantKey) {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 public Collection<Map<String, Object>> findPeople(
@@ -180,17 +180,17 @@ public Collection<Map<String, Object>> findPeople(
 }
 ~~~
 
-Cách làm này có ba lợi ích:
+This approach offers three benefits:
 
-- Người gọi chỉ chọn tenant key mà ứng dụng công nhận.
-- Tên database được quản lý ở một nơi.
-- Ứng dụng có thể kiểm tra quyền truy cập tenant trước khi chạy query.
+- Callers can only select tenant keys recognized by the application.
+- Database names are managed in one place.
+- The application can check tenant authorization before executing the query.
 
-**Neo4jClient.verifyDatabaseName(...)** có thể giúp kiểm tra và chuẩn hóa định dạng tên database theo yêu cầu của driver. Tuy nhiên, kiểm tra định dạng không chứng minh database đã tồn tại hoặc tài khoản kết nối có quyền truy cập. Ứng dụng vẫn phải kiểm tra tenant và quyền truy cập theo quy tắc của mình.
+**Neo4jClient.verifyDatabaseName(...)** can help validate and normalize database name formatting according to driver requirements. However, format validation does not prove that the database exists or that the connection account has access to it. The application must still enforce tenant checks and authorization according to its own rules.
 
-## 5. Dùng cùng một Neo4jClient cho nhiều database
+## 5. Using the Same Neo4jClient for Multiple Databases
 
-Không cần tạo một Neo4jClient mới cho từng database. Có thể dùng cùng client bean và chọn database trên từng query:
+There is no need to create a separate Neo4jClient for each database. You can reuse the same client bean and pick the database per query:
 
 ~~~java
 Collection<Map<String, Object>> northPeople = client
@@ -212,13 +212,13 @@ Collection<Map<String, Object>> products = client
     .all();
 ~~~
 
-Mỗi chuỗi gọi **query(...).in(...).fetch()** là một thao tác độc lập với database được chỉ định trong thao tác đó. Việc chọn tenant_north không thay đổi database mặc định của Neo4jClient và cũng không làm các query tiếp theo tự động chuyển sang tenant_north.
+Each **query(...).in(...).fetch()** call chain is an independent operation using the database specified for that operation. Selecting tenant_north does not mutate the default database of Neo4jClient and does not cause subsequent queries to target tenant_north automatically.
 
-Đây là cách phù hợp khi một service cần đọc dữ liệu tenant và danh mục chung bằng cùng một kết nối Driver.
+This fits cleanly when a service needs to read tenant data and a shared catalog using the same Driver connection.
 
-## 6. Chọn database cho thao tác ghi
+## 6. Selecting a Database for Write Operations
 
-**in(...)** áp dụng cho cả query đọc và query ghi. Ví dụ cập nhật thông tin Person trong database của tenant:
+**in(...)** applies to both read queries and write queries. Example updating a Person in a tenant's database:
 
 ~~~java
 import org.neo4j.driver.ResultSummary;
@@ -239,20 +239,20 @@ public ResultSummary renamePerson(
 }
 ~~~
 
-**run()** thực thi query và trả về **ResultSummary**, phù hợp với thao tác không cần đọc record. Summary có thể cung cấp counters để biết có bao nhiêu node, relationship hoặc property đã bị thay đổi.
+**run()** executes the query and returns **ResultSummary**, suited for operations that do not need to read records. The summary provides counters showing how many nodes, relationships, or properties were modified.
 
-Chú ý chọn đúng database trước khi chạy lệnh ghi. Nếu chọn nhầm database, câu Cypher vẫn có thể hợp lệ nhưng dữ liệu sẽ được cập nhật ở nơi khác với mong muốn.
+Be careful to select the right database before running a write command. If the wrong database is chosen, the Cypher statement may still be valid, yet data will be updated in an unintended place.
 
-## 7. Chọn database với ReactiveNeo4jClient
+## 7. Selecting a Database with ReactiveNeo4jClient
 
-SDN có hai API client:
+SDN provides two client APIs:
 
-- **Neo4jClient** cho luồng imperative.
-- **ReactiveNeo4jClient** cho luồng reactive.
+- **Neo4jClient** for imperative flows.
+- **ReactiveNeo4jClient** for reactive flows.
 
-Cả hai có fluent API tương tự để khai báo query, bind tham số và chọn database. Tuy nhiên, hai interface không tương thích trực tiếp với nhau.
+Both share a similar fluent API for declaring queries, binding parameters, and selecting a database. However, the two interfaces are not directly compatible with each other.
 
-Ví dụ reactive:
+Reactive example:
 
 ~~~java
 Flux<Map<String, Object>> people = reactiveClient
@@ -267,20 +267,20 @@ Flux<Map<String, Object>> people = reactiveClient
     .all();
 ~~~
 
-Điểm khác biệt là reactive query chỉ thực sự tương tác với database khi publisher được subscribe. Vì vậy, việc tạo biến Flux chưa có nghĩa dữ liệu đã được lấy.
+The difference is that a reactive query only interacts with the database when the publisher is subscribed to. Therefore, creating a Flux variable does not mean data has already been fetched.
 
-Không gọi block hoặc subscribe tùy tiện bên trong một luồng reactive đang được quản lý. Hãy trả publisher về tầng gọi hoặc kết hợp nó với pipeline reactive của ứng dụng.
+Do not call block or subscribe arbitrarily inside a managed reactive stream. Return the publisher to the caller or compose it into the application's reactive pipeline.
 
-## 8. Quan hệ giữa database selection và transaction
+## 8. Relationship Between Database Selection and Transactions
 
-Neo4jClient được thiết kế để tham gia transaction do Spring quản lý. Khi dùng **@Transactional**, cần lưu ý:
+Neo4jClient is designed to participate in Spring-managed transactions. When using **@Transactional**, keep in mind:
 
-- Client phải dùng cùng instance Driver với Neo4jTransactionManager để có thể đồng bộ với transaction đang mở.
-- Transaction được mở cho một database cụ thể; không coi **in(...)** là thao tác chuyển một transaction đang chạy sang database khác.
-- Nếu service dùng database theo tenant, hãy bảo đảm database được chọn cho query nhất quán với database mà transaction manager đã chọn.
-- Nếu một nghiệp vụ cần thao tác trên nhiều database, hãy thiết kế ranh giới transaction và xử lý nhất quán riêng cho từng database; không giả định một transaction Neo4j thông thường sẽ bao trùm tất cả database.
+- The client must use the same Driver instance as Neo4jTransactionManager so it can synchronize with an open transaction.
+- A transaction is opened against a specific database; do not treat **in(...)** as switching an active transaction to another database.
+- If a service routes by tenant database, ensure the database selected for the query matches the database selected by the transaction manager.
+- If a business flow needs operations across multiple databases, design transaction boundaries and consistency handling separately per database; do not assume a regular Neo4j transaction spans all databases.
 
-Ví dụ service đọc dữ liệu trong transaction:
+Example service reading data inside a transaction:
 
 ~~~java
 import org.springframework.transaction.annotation.Transactional;
@@ -302,27 +302,27 @@ public Collection<Map<String, Object>> findTenantPeople(
 }
 ~~~
 
-Ví dụ này giả định transaction được cấu hình để làm việc với chính databaseName đó. Với hệ thống tenant, việc xác định database nên diễn ra trước khi mở transaction và được truyền nhất quán qua service/repository.
+This example assumes the transaction is configured to work against that same databaseName. In multi-tenant systems, resolving the database should happen before opening the transaction and be passed consistently through the service/repository layers.
 
-Nếu ứng dụng dùng Spring Boot starter, thường nên inject bean Neo4jClient do starter cung cấp. Không tạo Driver mới cho từng query; việc tạo client với Driver khác có thể làm mất khả năng tham gia transaction hiện có.
+If the application uses the Spring Boot starter, inject the starter-provided Neo4jClient bean. Do not instantiate a new Driver per query; creating a client with a different Driver can break participation in the active transaction.
 
-## 9. Phân biệt in(...) với DatabaseSelectionProvider
+## 9. Comparing in(...) and DatabaseSelectionProvider
 
-Hai cơ chế đều liên quan đến database selection nhưng phục vụ phạm vi khác nhau:
+Both mechanisms relate to database selection but serve different scopes:
 
-| Cơ chế | Phạm vi | Khi nên dùng |
+| Mechanism | Scope | When to use |
 |---|---|---|
-| **Neo4jClient.query(...).in(databaseName)** | Một query cụ thể của client | Một thao tác cần chọn database đích rõ ràng |
-| **DatabaseSelectionProvider** | Lựa chọn database mặc định cho repository/template và cho client nếu được cấu hình provider | Ứng dụng muốn SDN chọn database theo ngữ cảnh cho nhiều thao tác |
-| Không chỉ định database | Database mặc định theo cấu hình client/driver và server | Ứng dụng chỉ dùng database mặc định |
+| **Neo4jClient.query(...).in(databaseName)** | One specific client query | A single operation needs an explicit target database |
+| **DatabaseSelectionProvider** | Default database selection for repositories/templates and for the client if configured with a provider | Application wants SDN to choose a database contextually across many operations |
+| No database specified | Default database per client/driver and server configuration | Application only uses the default database |
 
-**DatabaseSelectionProvider** có thể trả về database cố định hoặc chọn database theo ngữ cảnh. Với repository và template, provider được hỏi trước mỗi lần tương tác với server; client cũng có thể được cấu hình với provider làm lựa chọn mặc định. Nếu ngữ cảnh thay đổi không nhất quán, ứng dụng có thể đọc thiếu dữ liệu hoặc ghi vào database ngoài ý muốn.
+**DatabaseSelectionProvider** can return a fixed database or select a database based on context. For repositories and templates, the provider is consulted before each server interaction; the client can also be configured with a provider as its default selection. If the context changes inconsistently, the application may read incomplete data or write to an unintended database.
 
-Khi chỉ cần chọn database cho một query Neo4jClient, **in(...)** thể hiện ý định ngay tại nơi thực thi và dễ kiểm tra hơn.
+When you only need to pick a database for one Neo4jClient query, **in(...)** expresses intent right at the execution site and is easier to inspect.
 
-## 10. Không dùng USE thay cho lựa chọn database của client
+## 10. Do Not Use USE Instead of Client Database Selection
 
-Có thể gặp cú pháp Cypher:
+You may encounter Cypher syntax like:
 
 ~~~cypher
 USE tenant_north
@@ -330,58 +330,58 @@ MATCH (p:Person)
 RETURN p
 ~~~
 
-Tuy nhiên, khi dùng Neo4jClient, hãy ưu tiên chọn database bằng **.in("tenant_north")**. Database selection ở client/session giúp driver định tuyến đến database đích. Trong môi trường cluster, dùng USE có thể yêu cầu server-side routing và khiến truy vấn phải được định tuyến lại.
+However, when using Neo4jClient, prefer selecting the database via **.in("tenant_north")**. Client/session-level database selection lets the driver route directly to the target database. In a clustered environment, using USE can require server-side routing and force the query to be re-routed.
 
-Ngoài ra, tên database là thành phần chọn session, không phải một giá trị property để bind bằng **$database**. Hãy giữ tên database ngoài chuỗi Cypher và chọn nó qua API client.
+Additionally, a database name is part of session selection, not a property value to bind with **$database**. Keep database names outside the Cypher string and select them via the client API.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 |---|---|---|
-| Query chạy trên database không mong muốn | Bỏ qua in(...) và client dùng database mặc định | Chỉ định database rõ ràng cho query |
-| Query không thể chọn database | Truyền chuỗi rỗng | Dùng tên hợp lệ hoặc bỏ qua in(...) để dùng mặc định |
-| Không tìm thấy dữ liệu | Chọn nhầm database hoặc tenant key ánh xạ sai | Kiểm tra tenant registry và database đích |
-| Không thể truy cập database | Database không tồn tại hoặc tài khoản thiếu quyền | Kiểm tra database và quyền của tài khoản kết nối |
-| Dùng in(...) hai lần | Cố đổi database sau khi query đã được gắn database | Tạo query specification mới cho database khác |
-| Query có $database nhưng không chuyển database | Dùng tham số Cypher như thể đó là session database | Gọi .in(databaseName) |
-| Transaction không tham gia như mong đợi | Client dùng Driver khác hoặc database không khớp transaction | Dùng chung Driver và đồng bộ database selection |
-| Reactive query chưa chạy | Publisher chưa được subscribe | Kết hợp publisher vào pipeline reactive |
-| Dữ liệu tenant bị lẫn | Lấy database name trực tiếp từ request mà không kiểm tra | Dùng tenant registry/allowlist và kiểm tra quyền |
+| Query runs on an unintended database | Omitted in(...) and client uses the default database | Explicitly specify the target database for the query |
+| Query fails to select database | Passed an empty string | Use a valid name or omit in(...) to use the default |
+| No data found | Selected the wrong database or tenant key mapped incorrectly | Check the tenant registry and target database |
+| Cannot access database | Database does not exist or account lacks privileges | Verify the database and connection account permissions |
+| Called in(...) twice | Attempted to change database after the query was already bound to one | Start a new query specification for the other database |
+| Query has $database yet does not switch database | Used a Cypher parameter as if it were the session database | Call .in(databaseName) |
+| Transaction does not participate as expected | Client uses a different Driver or database mismatches the transaction | Share the same Driver and align database selection |
+| Reactive query never executes | Publisher has not been subscribed to | Compose the publisher into a reactive pipeline |
+| Tenant data gets mixed | Took database name directly from request without validation | Use a tenant registry/allowlist and verify permissions |
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Giả sử DBMS có hai database **tenant_north** và **tenant_south**. Mỗi database có các node Person với property personId, fullName và city.
+Suppose the DBMS has two databases: **tenant_north** and **tenant_south**. Each database contains Person nodes with properties personId, fullName, and city.
 
-Thực hiện:
+Tasks:
 
-1. Inject một Neo4jClient vào service.
-2. Viết query tìm Person theo city và chọn tenant_north bằng in(...).
-3. Thực hiện cùng query trên tenant_south.
-4. So sánh kết quả và giải thích vì sao cùng câu Cypher có thể trả dữ liệu khác nhau.
-5. Bind city bằng .bind(city).to("city"); không ghép giá trị vào chuỗi query.
-6. Viết query cập nhật fullName và gọi .run() trên database được chọn.
-7. Thử bỏ in(...) để quan sát database mặc định.
-8. Thử truyền tên database không hợp lệ và quan sát lỗi.
-9. Tạo tenant registry để chỉ cho phép tenant key đã biết.
-10. Nếu dùng @Transactional, xác định database mà transaction manager chọn và bảo đảm client query sử dụng cùng database.
+1. Inject a Neo4jClient into a service.
+2. Write a query to find Person nodes by city and select tenant_north using in(...).
+3. Run the same query against tenant_south.
+4. Compare the results and explain why the identical Cypher statement returns different data.
+5. Bind city with .bind(city).to("city"); do not concatenate values into the query string.
+6. Write an update query for fullName and call .run() on the selected database.
+7. Try omitting in(...) to observe the default database behavior.
+8. Try passing an invalid database name and observe the error.
+9. Create a tenant registry to allow only known tenant keys.
+10. If using @Transactional, identify which database the transaction manager selects and ensure client queries target the same database.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- in(databaseName) được gọi ở giai đoạn nào của fluent API?
-- Vì sao tên database không thể bind như một property parameter?
-- Điều gì xảy ra nếu bỏ qua in(...)?
-- Có thể dùng cùng một Neo4jClient cho nhiều database không?
-- DatabaseSelectionProvider khác in(...) ở phạm vi nào?
-- Vì sao không nên lấy trực tiếp tên database từ request?
-- Một transaction đang mở có thể được chuyển database chỉ bằng cách gọi in(...) hay không?
+- At what stage of the fluent API is in(databaseName) called?
+- Why can't a database name be bound like a property parameter?
+- What happens if in(...) is omitted?
+- Can one Neo4jClient instance be used across multiple databases?
+- How does DatabaseSelectionProvider differ from in(...) in scope?
+- Why should a database name not be taken directly from a request?
+- Can an already open transaction switch databases simply by calling in(...) ?
 
-## Kết luận
+## Conclusion
 
-Để chọn database cho một thao tác Neo4jClient, khai báo query rồi gọi .in(databaseName) trước khi bind tham số và thực thi. Nếu không chỉ định database, client dùng lựa chọn mặc định; in(null) cũng chọn mặc định, còn chuỗi rỗng không hợp lệ.
+To select a database for a Neo4jClient operation, declare the query and call .in(databaseName) before binding parameters and executing. If no database is specified, the client uses the default selection; in(null) also selects the default, while an empty string is invalid.
 
-Hãy dùng tenant registry hoặc allowlist để ánh xạ tenant key sang database được phép truy cập. Giữ tên database tách khỏi tham số Cypher, dùng cùng Driver với transaction manager, và bảo đảm query trong một transaction nhắm đến database phù hợp. Nếu cần lựa chọn database mặc định cho nhiều thao tác repository hoặc template, hãy tìm hiểu DatabaseSelectionProvider; còn với một query client riêng lẻ, in(...) là cách trực tiếp và rõ ràng.
+Use a tenant registry or allowlist to map tenant keys to permitted databases. Keep database names separate from Cypher parameters, share the same Driver with the transaction manager, and ensure queries within a transaction target the appropriate database. When you need default database selection across many repository or template operations, look into DatabaseSelectionProvider; for an individual client query, in(...) is direct and explicit.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2: Neo4jClient — Selecting the target database](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Spring Data Neo4j API: Neo4jClient.UnboundRunnableSpec.in](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/Neo4jClient.UnboundRunnableSpec.html)

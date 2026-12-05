@@ -1,39 +1,39 @@
-# In mô hình để quan sát cấu trúc
+# Printing the Model to Inspect Structure
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo mô hình `ApplicationModules` của ứng dụng và **in trực tiếp mô hình** bằng `System.out.println(modules)` để khảo sát cấu trúc.
-2. Đọc các nhóm thông tin thường xuất hiện trong biểu diễn văn bản: tên module, base package, API được công bố, phụ thuộc trực tiếp và các Spring bean.
-3. Chỉ in một `ApplicationModule` khi cần điều tra một phần nghiệp vụ cụ thể.
-4. Tự tạo một **báo cáo có thứ tự ổn định** từ API của Spring Modulith để so sánh cấu trúc giữa các lần chạy.
-5. Dùng kết quả quan sát để điều tra module bị thiếu, package bị gộp, phụ thuộc bất thường; sau đó chuyển các quy tắc quan trọng thành kiểm thử `verify()` và assertion trong CI.
+1. Create the application's `ApplicationModules` model and **print the model directly** using `System.out.println(modules)` to inspect its structure.
+2. Read the groups of information that typically appear in the text representation: module name, base package, exposed APIs, direct dependencies, and Spring beans.
+3. Print only a single `ApplicationModule` when investigating a specific business area.
+4. Build a **deterministically ordered report** from Spring Modulith APIs to compare structure across runs.
+5. Use inspection results to investigate missing modules, merged packages, and unexpected dependencies; then turn key rules into `verify()` tests and assertions in CI.
 
-Bài học thuộc chương **ApplicationModules** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. In mô hình là bước quan sát hữu ích khi bắt đầu kiểm chứng ranh giới kiến trúc; nó cho thấy **Spring Modulith đang hiểu mã nguồn của ứng dụng như thế nào**, trước khi dùng `@ApplicationModuleTest`, kiểm thử sự kiện hoặc kiểm thử tích hợp database.
+This lesson belongs to the **ApplicationModules** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** track. Printing the model is a helpful observational step when starting architectural boundary verification; it shows **how Spring Modulith currently understands the application's source code**, before moving on to `@ApplicationModuleTest`, event testing, or database integration testing.
 
-## 1. Tại sao cần in mô hình?
+## 1. Why Print the Model?
 
-Lập trình viên có thể nhìn cây thư mục rồi cho rằng `orders`, `catalog`, `payments` là ba module độc lập. Nhưng Spring Modulith nhận diện module theo **package gốc, chiến lược phát hiện và cấu hình ứng dụng**. Cây thư mục trong IDE không tự chứng minh rằng mô hình module đã khớp thiết kế.
+Developers might look at a folder tree and assume `orders`, `catalog`, and `payments` are three independent modules. However, Spring Modulith detects modules based on **the root package, detection strategy, and application configuration**. A folder tree in an IDE does not by itself prove that the module model matches the design.
 
-Ví dụ, nếu tất cả nằm dưới `com.acme.store.business` thì cách phát hiện mặc định có thể xem `business` là một module lớn. Nếu tạo `ApplicationModules` từ lớp ở package quá sâu, kết quả có thể bỏ sót nhiều phần nghiệp vụ.
+For example, if everything sits under `com.acme.store.business`, default detection may treat `business` as one large module. If `ApplicationModules` is built from a class in a package nested too deep, the result may miss several business areas.
 
-In mô hình giúp trả lời các câu hỏi thực tế:
+Printing the model helps answer practical questions:
 
-| Câu hỏi | Thông tin nên quan sát |
+| Question | What to Inspect |
 | --- | --- |
-| Spring Modulith đã tìm thấy những module nào? | Tên logic và danh sách module |
-| Ranh giới của mỗi module bắt đầu tại đâu? | Base package |
-| Module công bố API nào cho module khác? | Named interfaces và các kiểu công khai |
-| Có mũi tên phụ thuộc ngoài dự kiến không? | Direct module dependencies |
-| Kiểu nào được nhận diện là Spring bean? | Phần Spring beans trong mô hình |
-| Tại sao module test chạy kèm nhiều bean? | Quan sát mô hình, sau đó xem chế độ `@ApplicationModuleTest` và quan hệ phụ thuộc |
+| Which modules did Spring Modulith find? | Logical names and the module list |
+| Where does each module's boundary start? | Base package |
+| Which APIs does a module expose to other modules? | Named interfaces and public types |
+| Are there unexpected dependency arrows? | Direct module dependencies |
+| Which types are recognized as Spring beans? | The Spring beans section in the model |
+| Why does a module test load multiple beans? | Inspect the model, then check the `@ApplicationModuleTest` mode and dependency relationships |
 
-**Phân biệt rõ:** In mô hình là một thao tác **quan sát**. Nó không tự kiểm chứng tính đúng đắn của từng dependency và không khởi chạy các luồng nghiệp vụ.
+**Distinguish clearly:** Printing the model is an **observational** operation. It does not automatically verify the correctness of each dependency, nor does it execute business flows.
 
-## 2. Tạo một ứng dụng mẫu có ranh giới rõ ràng
+## 2. Creating a Sample Application with Clear Boundaries
 
-Xét ứng dụng bán hàng với package gốc `com.acme.store`:
+Consider an e-commerce application with the root package `com.acme.store`:
 
 ```text
 src/main/java/com/acme/store/
@@ -53,7 +53,7 @@ src/main/java/com/acme/store/
         └── PaymentListener.java
 ```
 
-Đặt lớp Spring Boot ở package gốc:
+Place the Spring Boot class in the root package:
 
 ```java
 // src/main/java/com/acme/store/StoreApplication.java
@@ -71,20 +71,20 @@ public class StoreApplication {
 }
 ```
 
-Mô hình mong đợi theo cách phát hiện mặc định:
+Expected model under default detection:
 
 ```mermaid
 flowchart TB
     R["com.acme.store<br/>StoreApplication"] --> C["catalog"]
     R --> O["orders"]
     R --> P["payments"]
-    O -->|"sử dụng ProductCatalog"| C
-    P -->|"lắng nghe OrderPlaced"| O
+    O -->|"uses ProductCatalog"| C
+    P -->|"listens to OrderPlaced"| O
 ```
 
-Trong ví dụ, `orders.internal.OrderService` dùng API công khai `catalog.ProductCatalog`, còn `payments.internal.PaymentListener` lắng nghe `orders.OrderPlaced`. Do đó mũi tên phụ thuộc **mô hình tĩnh** là `orders → catalog` và `payments → orders`. Đây là một kiến trúc mẫu; kết quả thực tế chỉ xuất hiện nếu các kiểu Java tương ứng đã được khai báo và có tham chiếu trong mã.
+In this example, `orders.internal.OrderService` uses the public API `catalog.ProductCatalog`, while `payments.internal.PaymentListener` listens to `orders.OrderPlaced`. Therefore, the **static model** dependency arrows are `orders → catalog` and `payments → orders`. This is a sample architecture; actual results appear only when the corresponding Java types are declared and referenced in code.
 
-Ví dụ một API ở package module đích:
+Example of an API in the target module's package:
 
 ```java
 // src/main/java/com/acme/store/catalog/ProductCatalog.java
@@ -95,7 +95,7 @@ public interface ProductCatalog {
 }
 ```
 
-Một service thuộc module `orders` tham chiếu kiểu trên:
+A service in the `orders` module referencing that type:
 
 ```java
 // src/main/java/com/acme/store/orders/internal/OrderService.java
@@ -119,7 +119,7 @@ class OrderService {
 }
 ```
 
-Nếu muốn quan sát mũi tên `payments → orders` qua sự kiện, bổ sung:
+To observe the `payments → orders` arrow via an event, add:
 
 ```java
 // src/main/java/com/acme/store/orders/OrderPlaced.java
@@ -146,11 +146,11 @@ class PaymentListener {
 }
 ```
 
-Hướng mũi tên được xác định từ **kiểu trong module nguồn** tới **kiểu được tham chiếu thuộc module đích**. Khi listener nằm trong `payments` và nhận `OrderPlaced` ở `orders`, `payments` là module có tham chiếu tĩnh tới `orders`. Việc sự kiện có thực sự được publish/consume đúng lúc chạy cần một bài test sự kiện riêng.
+The arrow direction runs from **the type in the source module** to **the referenced type belonging to the target module**. When a listener resides in `payments` and accepts `OrderPlaced` in `orders`, `payments` is the module with a static reference to `orders`. Whether the event is actually published and consumed properly at runtime requires a separate event test.
 
-## 3. In toàn bộ `ApplicationModules` bằng `toString()`
+## 3. Printing the Entire `ApplicationModules` via `toString()`
 
-Cách ngắn nhất để khảo sát mô hình:
+The shortest way to inspect the model:
 
 ```java
 package com.acme.store;
@@ -170,25 +170,25 @@ class ModuleStructurePrintTests {
 }
 ```
 
-`System.out.println(modules)` gọi `modules.toString()`. Spring Modulith cung cấp biểu diễn văn bản của mô hình, giúp xem nhanh các thông tin quan trọng. Có thể viết tường minh:
+`System.out.println(modules)` invokes `modules.toString()`. Spring Modulith provides a text representation of the model, making it easy to review key details quickly. You can also write it explicitly:
 
 ```java
 String modelText = modules.toString();
 System.out.println(modelText);
 ```
 
-**Không cần `@SpringBootTest`** cho bài kiểm thử này: `ApplicationModules.of(...)` phân tích cấu trúc code và tạo mô hình kiến trúc, không cần khởi động `ApplicationContext`. Bài test đọc thông tin từ những kiểu Java hiện diện trong classpath kiểm thử.
+**`@SpringBootTest` is not required** for this test: `ApplicationModules.of(...)` analyzes code structure and builds an architectural model without starting an `ApplicationContext`. The test reads information from the Java types present on the test classpath.
 
-### Dạng kết quả thường thấy
+### Common Output Format
 
-Văn bản in ra có thể có nhiều khối, mỗi khối tương ứng một module. Minh họa rút gọn dưới đây mô tả các loại dữ liệu thường gặp, **không phải bản chụp nguyên văn cố định** của mọi phiên bản Spring Modulith:
+The printed text can contain multiple blocks, one per module. The abbreviated illustration below shows common kinds of data, **not a fixed verbatim snapshot** across every Spring Modulith version:
 
 ```text
 # Orders
 > Logical name: orders
 > Base package: com.acme.store.orders
 > Named interfaces:
-  + ... API mặc định ...
+  + ... default API ...
 > Direct module dependencies:
   - catalog
 > Spring beans:
@@ -198,28 +198,28 @@ Văn bản in ra có thể có nhiều khối, mỗi khối tương ứng một 
 > Logical name: payments
 > Base package: com.acme.store.payments
 > Named interfaces:
-  + ... API mặc định ...
+  + ... default API ...
 > Direct module dependencies:
   - orders
 > Spring beans:
   + ... PaymentListener ...
 ```
 
-Tên hiển thị, ký hiệu ở đầu dòng, thứ tự, cách rút gọn tên kiểu và mức chi tiết của `toString()` có thể khác nhau theo phiên bản hoặc cấu hình phát hiện module. Hãy đọc **ý nghĩa các phần**, không dùng cả chuỗi trên làm tiêu chuẩn bắt buộc trong test.
+Display names, leading symbols, ordering, type name abbreviations, and level of detail in `toString()` may vary by version or module detection configuration. Read **the meaning of each section**, and do not use the entire string above as a strict standard in tests.
 
-| Thành phần output | Cách hiểu |
+| Output Section | How to Interpret |
 | --- | --- |
-| Tiêu đề module / logical name | Module nào đang được mô tả và tên logic để tra cứu |
-| Base package | Package nền mà module sở hữu |
-| Named interfaces | Các kiểu được công bố qua API mặc định hoặc named interface |
-| Direct module dependencies | Các module khác mà mã của module hiện tại tham chiếu trực tiếp |
-| Spring beans | Các kiểu/bean được nhận diện trong phạm vi module |
+| Module heading / logical name | Which module is being described and its logical name for lookup |
+| Base package | The base package owned by the module |
+| Named interfaces | Types exposed via the default API or named interfaces |
+| Direct module dependencies | Other modules directly referenced by code in the current module |
+| Spring beans | Types/beans recognized within the module's scope |
 
-Một kiểu nằm trong phần `Spring beans` **không đồng nghĩa** đã được cho phép truy cập từ module khác. Quyền truy cập vẫn phải xem xét theo API mặc định, named interfaces và các quy tắc phụ thuộc.
+A type appearing in the `Spring beans` section **does not mean** it is allowed to be accessed from other modules. Access rights must still be evaluated against the default API, named interfaces, and dependency rules.
 
-## 4. In một `ApplicationModule` để điều tra tập trung
+## 4. Printing a Single `ApplicationModule` for Focused Investigation
 
-Khi ứng dụng có hàng chục module, in toàn bộ `ApplicationModules` sẽ tạo log dài. Có thể tra cứu module cần xem rồi chỉ in nó:
+When an application has dozens of modules, printing the entire `ApplicationModules` produces long logs. You can look up the module you want to inspect and print only that module:
 
 ```java
 package com.acme.store;
@@ -243,9 +243,9 @@ class ModuleStructurePrintTests {
 }
 ```
 
-`ApplicationModule.toString()` giúp quan sát một module cụ thể. Cách này phù hợp khi cần giải thích vì sao một package không được công bố, vì sao module xuất hiện dependency mới, hoặc vì sao kết quả thử nghiệm không giống sơ đồ thiết kế.
+`ApplicationModule.toString()` lets you inspect a specific module. This approach is helpful when explaining why a package is not exposed, why a module gained a new dependency, or why test results differ from the design diagram.
 
-Nếu không tìm thấy `orders`, `orElseThrow()` làm bài test thất bại rõ ràng, có ích khi module đó là phần bắt buộc của kiến trúc. Khi điều tra thủ công, có thể in toàn bộ danh sách ID trước để kiểm tra định danh thực tế:
+If `orders` is not found, `orElseThrow()` fails the test clearly, which is useful when that module is a mandatory part of the architecture. During manual investigation, you can print the full list of IDs first to check actual identifiers:
 
 ```java
 modules.stream()
@@ -254,13 +254,13 @@ modules.stream()
         .forEach(System.out::println);
 ```
 
-Đừng tra cứu bằng tên hiển thị nếu nó khác định danh logic. Trong một dự án có cấu hình tên module đầy đủ hoặc chiến lược phát hiện riêng, khóa tra cứu có thể không phải phần cuối của package.
+Do not look up by display name if it differs from the logical identifier. In a project with fully qualified module names or custom detection strategies, the lookup key may not be the last segment of the package.
 
-## 5. Tạo báo cáo cấu trúc ngắn và có thứ tự ổn định
+## 5. Producing a Short, Deterministically Ordered Structure Report
 
-`toString()` được thiết kế để người đọc xem nhanh. Khi muốn một báo cáo nhất quán để lưu trong log CI hoặc so sánh hai lần chạy, có thể xây dựng chuỗi từ các trường API có ý nghĩa.
+`toString()` is designed for quick human reading. When you want a consistent report to store in CI logs or compare two runs, you can construct strings from meaningful API fields.
 
-Ví dụ chỉ gồm ID, package và các đích phụ thuộc trực tiếp:
+Example containing only ID, package, and direct dependency targets:
 
 ```java
 package com.acme.store;
@@ -299,7 +299,7 @@ class ModuleStructureReportTests {
 }
 ```
 
-Trong mô hình minh họa ở mục 2, báo cáo dự kiến:
+In the illustrative model from section 2, the expected report is:
 
 ```text
 id=catalog  | package=com.acme.store.catalog  | direct=[]
@@ -307,13 +307,13 @@ id=orders   | package=com.acme.store.orders   | direct=[catalog]
 id=payments | package=com.acme.store.payments | direct=[orders]
 ```
 
-Các khoảng trắng được căn ở ví dụ chỉ nhằm dễ đọc, vì code `printf` không tự căn cột. Thứ tự được kiểm soát bằng hai bước `sorted()`: một lần với module nguồn và một lần với danh sách module đích.
+Padding spaces in the example are only for readability, since the `printf` code does not auto-align columns. Order is controlled by two `sorted()` steps: once on source modules and once on the list of target modules.
 
-`uniqueModules()` tránh in trùng tên module đích khi nhiều kiểu Java khác nhau cùng tham chiếu đến module đó. Nếu cần biết **chính xác class nào đã tạo một dependency**, phải duyệt từng `ApplicationModuleDependency` thay vì chỉ dùng danh sách đích duy nhất.
+`uniqueModules()` avoids printing duplicate target module names when multiple different Java types reference the same module. If you need to know **which exact class created a dependency**, you must iterate through each `ApplicationModuleDependency` rather than using only the unique target list.
 
-### Tạo bản tóm tắt chỉ chứa ID và base package
+### Creating a Minimal Summary with Only ID and Base Package
 
-Khi cần output tối giản:
+When a minimal output is needed:
 
 ```java
 ApplicationModules modules =
@@ -328,24 +328,24 @@ modules.stream()
                 module.getBasePackage().getName()));
 ```
 
-Cách này hữu ích khi nghi ngờ nhiều phần nghiệp vụ đang bị gộp chung dưới cùng một package. Nó cũng tránh phụ thuộc vào cách `toString()` của framework định dạng dữ liệu.
+This is useful when you suspect multiple business areas are being merged under the same package. It also avoids depending on how the framework's `toString()` formats data.
 
-## 6. Đọc kết quả để chẩn đoán thay đổi kiến trúc
+## 6. Reading Output to Diagnose Architectural Changes
 
-### Trường hợp 1: Thiếu module `payments`
+### Case 1: Missing `payments` Module
 
-Nếu chỉ in thấy `catalog` và `orders`, cần kiểm tra:
+If only `catalog` and `orders` are printed, check:
 
-- Lớp `StoreApplication` có nằm trong package gốc `com.acme.store` không?
-- `payments` có thực sự nằm dưới vùng package được quét không?
-- Các kiểu của `payments` có trong classpath đang chạy test không?
-- Dự án có dùng chiến lược phát hiện module tùy chỉnh hoặc loại trừ package không?
+- Is `StoreApplication` located in the root package `com.acme.store`?
+- Does `payments` actually reside under the scanned package region?
+- Are `payments` types on the classpath running the test?
+- Does the project use a custom module detection strategy or exclude packages?
 
-Khi chưa giải quyết được phạm vi mô hình, một lần gọi `verify()` thành công vẫn có thể bỏ sót phần mã không nằm trong mô hình.
+Until the model scope is resolved, a passing `verify()` call can still miss code that is outside the model.
 
-### Trường hợp 2: Chỉ xuất hiện module `business`
+### Case 2: Only a `business` Module Appears
 
-Nếu cấu trúc được đổi thành:
+If the structure is changed to:
 
 ```text
 com/acme/store/
@@ -355,34 +355,34 @@ com/acme/store/
     └── payments/
 ```
 
-với phát hiện mặc định theo package con trực tiếp, Spring Modulith có thể nhận diện một module `business`. Log lúc này giúp phát hiện vấn đề: các package nghiệp vụ chỉ là package con **bên trong** `business` thay vì ba module ngang hàng.
+with default detection by direct sub-packages, Spring Modulith may detect a single `business` module. The log immediately reveals the issue: the business packages are only sub-packages **inside** `business` instead of three sibling modules.
 
-Giải pháp phải phản ánh thiết kế mong muốn: điều chỉnh cấu trúc package hoặc cấu hình phát hiện module có chủ đích. Không nên sửa test chỉ để chấp nhận mô hình sai ranh giới.
+The fix should reflect the intended design: adjust the package structure or intentionally configure module detection. Do not modify tests merely to accept a model with wrong boundaries.
 
-### Trường hợp 3: Xuất hiện dependency ngược
+### Case 3: Reversed Dependency Appears
 
-Kỳ vọng thiết kế là `orders → catalog`, nhưng báo cáo lại có `catalog → orders`. Hãy kiểm tra mã trong `catalog` đang tham chiếu kiểu nào của `orders`, ví dụ qua trường, constructor, interface được triển khai hoặc chữ ký phương thức.
+The design expects `orders → catalog`, yet the report shows `catalog → orders`. Check which type of `orders` code in `catalog` is referencing—for example via fields, constructors, implemented interfaces, or method signatures.
 
-Một mũi tên trong báo cáo nói về **phụ thuộc tĩnh giữa các kiểu**. Nó không nhất thiết diễn tả chiều gọi nghiệp vụ khi runtime. Với sự kiện, module listener thường phụ thuộc tĩnh vào kiểu sự kiện của module phát, kể cả khi module phát không biết listener.
+An arrow in the report represents a **static dependency between types**. It does not necessarily describe the business call direction at runtime. With events, a listener module usually has a static dependency on the publisher module's event type, even when the publisher knows nothing about the listener.
 
-### Trường hợp 4: Có Spring bean ngoài dự kiến
+### Case 4: Unexpected Spring Bean Appears
 
-Một bean thuộc package `orders.internal` được in trong module `orders` có thể hoàn toàn hợp lệ. Khi bean thuộc module khác xuất hiện trong `@ApplicationModuleTest`, cần xem thêm **chế độ bootstrap của test**, các module phụ thuộc và test configuration. Chỉ nhìn tên bean trong báo cáo kiến trúc chưa đủ để kết luận một bean đã được tạo trong Spring test context.
+A bean in `orders.internal` printed under the `orders` module can be completely valid. When a bean from another module appears in `@ApplicationModuleTest`, also check **the test's bootstrap mode**, dependent modules, and test configuration. Looking only at a bean name in the architectural report is not enough to conclude whether a bean is instantiated in the Spring test context.
 
-| Dấu hiệu | Điều cần xác nhận | Bước kế tiếp |
+| Symptom | What to Confirm | Next Step |
 | --- | --- | --- |
-| Thiếu tên module | Root package, classpath, cách phát hiện module | Chỉnh phạm vi quét rồi in lại |
-| Một module lớn không như thiết kế | Các phần nghiệp vụ có bị đặt dưới một package cấp một? | Xem lại cây package |
-| Module xuất hiện thêm ngoài dự kiến | Có package kỹ thuật mới nằm cùng cấp module nghiệp vụ? | Quyết định ranh giới cho package mới |
-| Dependency lạ | Kiểu nguồn và kiểu đích thực tế | Kiểm tra import/tham chiếu và API công khai |
-| Named interface thiếu | Vị trí `@NamedInterface`, kiểu được công bố | Kiểm tra annotation/package và `getNamedInterfaces()` |
-| `verify()` thất bại | Vòng phụ thuộc, truy cập nội bộ, `allowedDependencies` | Đọc violation rồi sửa chiều phụ thuộc |
+| Missing module name | Root package, classpath, module detection method | Fix scan scope and reprint |
+| One large module instead of the design | Are business areas placed under a single top-level package? | Review the package tree |
+| Unexpected extra module appears | Is a new technical package placed alongside business module packages? | Decide the boundary for the new package |
+| Unfamiliar dependency | Actual source type and target type | Check imports/references and public APIs |
+| Missing named interface | `@NamedInterface` placement, exposed types | Check annotation/package and `getNamedInterfaces()` |
+| `verify()` fails | Cyclic dependency, internal access, `allowedDependencies` | Read the violation and fix dependency direction |
 
-## 7. Bổ sung sơ đồ và tài liệu với `Documenter`
+## 7. Supplementing Diagrams and Docs with `Documenter`
 
-Khi mô hình lớn, văn bản `toString()` vẫn có ích nhưng khó thể hiện toàn bộ các mũi tên. Spring Modulith cung cấp `org.springframework.modulith.docs.Documenter` để sinh sơ đồ module và *Application Module Canvas*.
+When the model grows large, `toString()` text remains helpful but struggles to convey all arrows clearly. Spring Modulith provides `org.springframework.modulith.docs.Documenter` to generate module diagrams and *Application Module Canvases*.
 
-Với dependency `spring-modulith-docs` ở phạm vi kiểm thử, có thể viết:
+With the `spring-modulith-docs` dependency in test scope, you can write:
 
 ```java
 package com.acme.store;
@@ -406,23 +406,23 @@ class ModuleDocumentationTests {
 }
 ```
 
-Các phương thức tạo những đầu ra phục vụ mục đích khác nhau:
+The methods produce outputs serving different purposes:
 
-| Phương thức | Kết quả |
+| Method | Result |
 | --- | --- |
-| `writeModulesAsPlantUml()` | Sơ đồ tổng quan quan hệ giữa các module |
-| `writeIndividualModulesAsPlantUml()` | Sơ đồ của từng module với các phụ thuộc liên quan |
-| `writeModuleCanvases()` | Bảng mô tả thành phần nổi bật như Spring bean, aggregate root, sự kiện, cấu hình |
+| `writeModulesAsPlantUml()` | Overview diagram of relationships between modules |
+| `writeIndividualModulesAsPlantUml()` | Diagram of each individual module with its relevant dependencies |
+| `writeModuleCanvases()` | Tables describing notable components such as Spring beans, aggregate roots, events, and configuration |
 
-Theo cấu hình mặc định, các tài liệu sinh ra được đặt trong thư mục `spring-modulith-docs` dưới thư mục build của Maven/Gradle. Đây là **file sinh bởi test** để xem và đưa vào tài liệu kỹ thuật; không đồng nghĩa với việc hệ thống đã vượt qua mọi quy tắc kiến trúc.
+Under default configuration, generated docs are placed in the `spring-modulith-docs` directory under Maven/Gradle's build folder. These are **test-generated files** for inspection and inclusion in technical documentation; generating them does not imply the system has passed all architectural rules.
 
-Với bài toán đơn giản, `System.out.println(modules)` là đủ. Với hệ thống có nhiều module và dependency, sử dụng thêm `Documenter` giúp mọi người trong nhóm đọc sơ đồ dễ hơn. Lựa chọn phụ thuộc cách nhóm sử dụng tài liệu.
+For simple problems, `System.out.println(modules)` is enough. For systems with many modules and dependencies, also using `Documenter` makes diagrams easier for everyone on the team to read. The choice depends on how the team uses documentation.
 
-## 8. Từ quan sát sang quality gate
+## 8. From Observation to Quality Gate
 
-Một báo cáo đẹp chỉ mô tả hiện trạng. Muốn ngăn hồi quy, cần chuyển những kỳ vọng quan trọng thành **assertion** và chạy `verify()`.
+A clean report only describes the current state. To prevent regressions, turn critical expectations into **assertions** and run `verify()`.
 
-Ví dụ, nhóm đã chốt ba module và muốn giữ nguyên danh sách:
+For example, the team has finalized three modules and wants to preserve the list:
 
 ```java
 package com.acme.store;
@@ -457,21 +457,21 @@ class ModuleArchitectureContractTests {
 }
 ```
 
-Test thứ nhất xác minh **Spring Modulith nhìn thấy đúng danh sách module được thống nhất**; test thứ hai kiểm tra **quy tắc kiến trúc** như phụ thuộc vòng, truy cập phần nội bộ và các giới hạn `allowedDependencies` đã khai báo.
+The first test verifies that **Spring Modulith sees the agreed module list**; the second test checks **architectural rules** such as cyclic dependencies, internal access, and declared `allowedDependencies` constraints.
 
-Trong CI, có thể chạy bộ kiểm thử JUnit qua công cụ build của dự án:
+In CI, you can run the JUnit test suite through the project's build tool:
 
 ```bash
 ./gradlew test
 ```
 
-hoặc:
+or:
 
 ```bash
 ./mvnw test
 ```
 
-Với Gradle, nếu `System.out.println` trong test không hiện trên console, nguyên nhân có thể là test runner chỉ hiển thị output khi được cấu hình. Có thể bật tiêu chuẩn xuất log cho tác vụ test ở Gradle Groovy DSL:
+With Gradle, if `System.out.println` in tests does not appear on the console, the reason may be that the test runner only shows output when configured. You can enable standard stream logging for test tasks in Gradle Groovy DSL:
 
 ```groovy
 tasks.withType(Test).configureEach {
@@ -481,54 +481,54 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Với Maven Surefire, log của test có thể nằm trong các báo cáo tại `target/surefire-reports`, tùy cấu hình chuyển hướng output. Đừng đánh giá `ApplicationModules.of(...)` là không tìm ra module chỉ vì console không in dòng nào khi runner đang giữ lại stdout.
+With Maven Surefire, test logs may end up in reports under `target/surefire-reports`, depending on output redirection settings. Do not assume `ApplicationModules.of(...)` failed to find modules just because the console printed nothing while the runner buffered stdout.
 
-**Không dùng chuỗi `toString()` làm snapshot assertion.** Việc thay đổi định dạng, thứ tự in hoặc cách viết tên kiểu theo phiên bản Spring Modulith có thể làm snapshot sai dù kiến trúc không đổi. Khi cần quality gate, so sánh **ID, base package hoặc tập phụ thuộc** được trích từ API rồi sắp xếp/chuẩn hóa.
+**Do not use `toString()` strings as snapshot assertions.** Formatting changes, print order changes, or type name rendering changes across Spring Modulith versions can break snapshots even when the architecture has not changed. When a quality gate is needed, compare **IDs, base packages, or dependency sets** extracted from the API and sorted/normalized.
 
-### Bài test tĩnh và test runtime bảo vệ các lớp khác nhau
+### Static Tests and Runtime Tests Protect Different Layers
 
-| Loại kiểm tra | Câu hỏi được trả lời |
+| Check Type | Question Answered |
 | --- | --- |
-| `System.out.println(modules)` | Mô hình hiện tại trông như thế nào? |
-| Assertion inventory / metadata | Mô hình có đúng tập module và package đã thống nhất? |
-| `ApplicationModules.verify()` | Phụ thuộc giữa các module có vi phạm quy tắc kiến trúc? |
-| `@ApplicationModuleTest` | Một module vận hành thế nào trong Spring test context phù hợp? |
-| Kiểm thử sự kiện/database/tích hợp | Publish/consume sự kiện, giao dịch và kết nối runtime có chạy đúng? |
+| `System.out.println(modules)` | What does the current model look like? |
+| Inventory / metadata assertions | Does the model have the agreed set of modules and packages? |
+| `ApplicationModules.verify()` | Do dependencies between modules violate architectural rules? |
+| `@ApplicationModuleTest` | How does a module behave in an appropriately scoped Spring test context? |
+| Event / database / integration tests | Do event publishing/consumption, transactions, and runtime connections work properly? |
 
-Vì mô hình `ApplicationModules` là mô hình tĩnh, việc in ra có một event listener không chứng minh rằng listener được đăng ký trong runtime, nhận sự kiện thành công hoặc cập nhật database chính xác.
+Because the `ApplicationModules` model is static, seeing an event listener printed does not prove that the listener is registered at runtime, receives events successfully, or updates the database accurately.
 
-## 9. Bài thực hành
+## 9. Hands-On Exercise
 
-**Bối cảnh:** Nhóm đang thêm quality gate cho hệ thống `com.acme.store` gồm `catalog`, `orders`, `payments`. Sau một lần di chuyển package, nhóm không chắc Spring Modulith còn nhìn thấy ranh giới đúng hay không.
+**Context:** The team is adding a quality gate for the `com.acme.store` system consisting of `catalog`, `orders`, and `payments`. After moving packages, the team is unsure whether Spring Modulith still sees the right boundaries.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo các package và lớp `StoreApplication` ở mục 2; bảo đảm mỗi package nghiệp vụ có ít nhất một kiểu Java.
-2. Viết test gọi `ApplicationModules.of(StoreApplication.class)` và `System.out.println(modules)`. Chỉ ra trong output ID module, base package, API được công bố, phụ thuộc và Spring bean.
-3. Tạo `OrderService` tham chiếu `ProductCatalog`, đồng thời tạo listener trong `payments` nhận `OrderPlaced`. Quan sát hai cạnh `orders → catalog` và `payments → orders`.
-4. Dùng `getModuleByName("orders")` để in riêng module `orders`; giải thích lợi ích khi debug một module lớn.
-5. Viết báo cáo có thứ tự ổn định bằng `stream()`, `getIdentifier()`, `getBasePackage().getName()` và `getDirectDependencies(modules).uniqueModules()`.
-6. Chuyển `catalog` và `orders` xuống dưới `business` trong một nhánh thử nghiệm; in lại mô hình và giải thích thay đổi ranh giới, sau đó khôi phục.
-7. Thêm `ModuleArchitectureContractTests` với assertion tập module và `verify()`, chạy qua Maven hoặc Gradle.
-8. Nếu có `spring-modulith-docs`, tạo sơ đồ qua `Documenter` và so sánh khả năng đọc của sơ đồ với log văn bản.
+1. Create the packages and `StoreApplication` class from section 2; ensure each business package contains at least one Java type.
+2. Write a test calling `ApplicationModules.of(StoreApplication.class)` and `System.out.println(modules)`. Point out the module ID, base package, exposed APIs, dependencies, and Spring beans in the output.
+3. Create `OrderService` referencing `ProductCatalog`, and create a listener in `payments` receiving `OrderPlaced`. Observe the two edges `orders → catalog` and `payments → orders`.
+4. Use `getModuleByName("orders")` to print only the `orders` module; explain the benefit when debugging a large module.
+5. Write a deterministically ordered report using `stream()`, `getIdentifier()`, `getBasePackage().getName()`, and `getDirectDependencies(modules).uniqueModules()`.
+6. Move `catalog` and `orders` under `business` in a practice branch; reprint the model and explain the boundary change, then restore.
+7. Add `ModuleArchitectureContractTests` with module set assertions and `verify()`, and run it via Maven or Gradle.
+8. If `spring-modulith-docs` is available, generate diagrams with `Documenter` and compare the readability of diagrams against text logs.
 
-**Tiêu chí hoàn thành:** Bạn có thể nhận diện đúng các phần của output, chỉ ra khác biệt giữa cây package dự kiến và mô hình phát hiện, tự tạo báo cáo ổn định và giải thích vì sao phải dùng thêm assertion, `verify()`, `@ApplicationModuleTest` cùng kiểm thử sự kiện/database để có quality gate đầy đủ.
+**Completion Criteria:** You can accurately identify the sections of the output, point out differences between the expected package tree and the detected model, create deterministic reports, and explain why assertions, `verify()`, `@ApplicationModuleTest`, and event/database tests must all be combined for a complete quality gate.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. `System.out.println(modules)` gọi phương thức nào của `ApplicationModules`?
-2. Vì sao không nên dùng toàn bộ kết quả `toString()` làm chuỗi snapshot bắt buộc trong CI?
-3. Nếu output có `orders` nhưng không có `payments`, có thể kiểm tra những nguyên nhân nào trước khi kết luận module đã bị xóa?
-4. Nếu `payments` lắng nghe `OrderPlaced` của `orders`, chiều phụ thuộc tĩnh nào được phát hiện?
-5. Tại sao một Spring bean nằm trong phần `Spring beans` không mặc nhiên là API được module khác gọi?
-6. Khi nào nên dùng `Documenter` bên cạnh log văn bản?
-7. `verify()` thành công có đủ để kết luận sự kiện đã được giao nhận đúng và transaction database đã commit không? Vì sao?
+1. Which method of `ApplicationModules` does `System.out.println(modules)` invoke?
+2. Why should the full `toString()` output not be used as a mandatory snapshot string in CI?
+3. If the output shows `orders` but not `payments`, which causes can you check before concluding the module was deleted?
+4. If `payments` listens to `OrderPlaced` from `orders`, which static dependency direction is detected?
+5. Why is a Spring bean listed under `Spring beans` not automatically an API callable by other modules?
+6. When should `Documenter` be used alongside text logs?
+7. Is a passing `verify()` enough to conclude that events are delivered properly and database transactions commit? Why or why not?
 
-## Tổng kết
+## Summary
 
-Để **in mô hình và quan sát cấu trúc** Spring Modulith, tạo `ApplicationModules.of(StoreApplication.class)` và gọi `System.out.println(modules)`. Dùng `getModuleByName(...)` rồi in một `ApplicationModule` khi cần tập trung. Học cách đọc tên logic, base package, các giao diện công khai, phụ thuộc trực tiếp và Spring bean; sau đó dùng API để tạo báo cáo có thứ tự ổn định nếu cần so sánh giữa các lần chạy. Cuối cùng, chuyển những kỳ vọng quan trọng thành assertion và `verify()` trong CI, kết hợp `@ApplicationModuleTest` và kiểm thử sự kiện, cơ sở dữ liệu, tích hợp để bảo vệ cả **ranh giới kiến trúc** lẫn **hành vi runtime**.
+To **print the model and inspect structure** in Spring Modulith, create `ApplicationModules.of(StoreApplication.class)` and call `System.out.println(modules)`. Use `getModuleByName(...)` and print a single `ApplicationModule` when you need focus. Learn to read logical names, base packages, public interfaces, direct dependencies, and Spring beans; then use the API to build deterministically ordered reports when comparing across runs. Finally, turn key expectations into assertions and `verify()` in CI, combining `@ApplicationModuleTest` and event, database, and integration tests to protect both **architectural boundaries** and **runtime behavior**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)
 - [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

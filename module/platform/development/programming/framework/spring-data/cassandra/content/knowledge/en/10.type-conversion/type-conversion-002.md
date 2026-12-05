@@ -1,58 +1,58 @@
-# Phân biệt Spring Converter với TypeCodec của Java Driver
+# Distinguishing Spring Converter from Java Driver TypeCodec
 
-## 1. Bài toán chuyển đổi kiểu trong Spring Data Cassandra
+## 1. The type conversion problem in Spring Data Cassandra
 
-Ứng dụng **Spring Data Cassandra** lưu dữ liệu vào Apache Cassandra thông qua entity mapping, repository, `CassandraTemplate` hoặc câu lệnh CQL. Ở phía Java, một thuộc tính có thể là kiểu nghiệp vụ như `EmailAddress`, `Money`, `OrderStatus` hoặc một value object do dự án định nghĩa. Trong bảng Cassandra, giá trị tương ứng thường là một kiểu CQL như `text`, `decimal`, `uuid` hoặc UDT.
+A **Spring Data Cassandra** application stores data in Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, or CQL statements. On the Java side, a property may be a domain type such as `EmailAddress`, `Money`, `OrderStatus`, or a project-defined value object. In the Cassandra table, the corresponding value is typically a CQL type such as `text`, `decimal`, `uuid`, or a UDT.
 
-Giữa **đối tượng nghiệp vụ Java** và **các byte truyền qua native protocol** tồn tại hai tầng chuyển đổi có trách nhiệm khác nhau:
+Between the **Java domain object** and the **bytes transmitted over the native protocol**, there are two conversion layers with distinct responsibilities:
 
 ```mermaid
 flowchart LR
-    A["Domain object<br/>EmailAddress"] -->|Spring Converter| B["Java type có thể lưu<br/>String"]
-    B -->|Java Driver TypeCodec| C["Giá trị CQL trên wire<br/>text bytes"]
-    C --> D["Bảng Cassandra<br/>email text"]
+    A["Domain object<br/>EmailAddress"] -->|Spring Converter| B["Storable Java type<br/>String"]
+    B -->|Java Driver TypeCodec| C["CQL value on the wire<br/>text bytes"]
+    C --> D["Cassandra table<br/>email text"]
     D -->|Driver TypeCodec decode| E["String"]
-    E -->|Spring Converter đọc| F["EmailAddress"]
+    E -->|Spring Converter read| F["EmailAddress"]
 ```
 
-Khi cần **biến một value object thành kiểu Java mà Spring Data Cassandra đã hiểu để ánh xạ entity**, thường dùng `org.springframework.core.convert.converter.Converter` và đăng ký với **Spring Data Cassandra custom conversions**. Khi cần **quy định Java Driver mã hóa/giải mã một kiểu Java ứng với một kiểu CQL ở cấp giao thức**, dùng `com.datastax.oss.driver.api.core.type.codec.TypeCodec`.
+When you need to **transform a value object into a Java type that Spring Data Cassandra already understands for entity mapping**, you typically use `org.springframework.core.convert.converter.Converter` and register it with **Spring Data Cassandra custom conversions**. When you need to **define how the Java Driver encodes/decodes a Java type corresponding to a CQL type at the protocol level**, you use `com.datastax.oss.driver.api.core.type.codec.TypeCodec`.
 
-Hai cơ chế không thay thế nhau trong mọi tình huống. Chúng giải quyết hai ranh giới khác nhau trong chuỗi đọc/ghi; lựa chọn sai tầng có thể khiến repository không nhận kiểu, `CqlSession` không tìm được codec, hoặc giá trị được chuyển đổi hai lần.
+These two mechanisms are not interchangeable in every situation. They address two different boundaries in the read/write pipeline; choosing the wrong layer can cause the repository to fail to recognize the type, `CqlSession` to fail to find a codec, or values to be converted twice.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick comparison table
 
-| Tiêu chí | Spring `Converter<S, T>` | Java Driver `TypeCodec<T>` |
+| Criterion | Spring `Converter<S, T>` | Java Driver `TypeCodec<T>` |
 | --- | --- | --- |
-| Thuộc thư viện | Spring Core / Spring Data Cassandra | Apache Cassandra Java Driver 4.x |
-| Nơi sử dụng chính | Mapping entity ↔ kiểu Java được Cassandra hỗ trợ | Java value ↔ binary representation của **CQL type** |
-| Ngữ cảnh | `MappingCassandraConverter`, repository, `CassandraTemplate` | `CqlSession`, bound statement, `Row`, driver |
-| Hợp đồng chính | `T convert(S source)` | `getCqlType`, `getJavaType`, `encode`, `decode`, `format`, `parse` |
-| Có cần tự xử lý `ByteBuffer`? | Không | Có thể cần; thường nên ủy quyền cho codec có sẵn |
-| Hiểu annotation entity? | Có thể tham gia quá trình mapping theo metadata của Spring Data | Không biết `@Table`, `@Column`, `@PrimaryKey` |
-| Đăng ký | `CassandraCustomConversions` / cấu hình Spring Data | `CqlSessionBuilder.addTypeCodecs(...)` hoặc cấu hình codec registry phù hợp |
-| Phạm vi ảnh hưởng | Những đường ghi/đọc đi qua mapping của Spring Data | Những đường tương tác driver mà registry chọn codec |
-| Trường hợp điển hình | `EmailAddress ↔ String`, `Money ↔ BigDecimal` | Tùy biến ánh xạ CQL `text` ↔ `EmailAddress` khi dùng driver trực tiếp |
+| Library | Spring Core / Spring Data Cassandra | Apache Cassandra Java Driver 4.x |
+| Primary use | Mapping entity ↔ Cassandra-supported Java type | Java value ↔ binary representation of a **CQL type** |
+| Context | `MappingCassandraConverter`, repositories, `CassandraTemplate` | `CqlSession`, bound statements, `Row`, driver |
+| Main contract | `T convert(S source)` | `getCqlType`, `getJavaType`, `encode`, `decode`, `format`, `parse` |
+| Need to handle `ByteBuffer` manually? | No | Possibly; usually delegate to a built-in codec |
+| Understands entity annotations? | Can participate in mapping via Spring Data metadata | Unaware of `@Table`, `@Column`, `@PrimaryKey` |
+| Registration | `CassandraCustomConversions` / Spring Data configuration | `CqlSessionBuilder.addTypeCodecs(...)` or appropriate codec registry config |
+| Scope of effect | Read/write paths going through Spring Data mapping | Driver interaction paths where the registry selects a codec |
+| Typical cases | `EmailAddress ↔ String`, `Money ↔ BigDecimal` | Customizing CQL `text` ↔ `EmailAddress` mapping when using the driver directly |
 
-**Không nên đánh đồng** `CassandraCustomConversions` với `CodecRegistry` của driver. Đăng ký Spring `Converter` không tự làm cho `row.get("email", EmailAddress.class)` ở driver hiểu `EmailAddress`. Ngược lại, chỉ đăng ký driver `TypeCodec<EmailAddress>` cũng **không bảo đảm** Spring Data nhận `EmailAddress` là một simple property và tự ánh xạ entity đúng; còn phụ thuộc vào metadata mapping và cấu hình chuyển đổi của Spring Data đang dùng.
+**Do not equate** `CassandraCustomConversions` with the driver's `CodecRegistry`. Registering a Spring `Converter` does not automatically make `row.get("email", EmailAddress.class)` in the driver understand `EmailAddress`. Conversely, registering only a driver `TypeCodec<EmailAddress>` **does not guarantee** that Spring Data treats `EmailAddress` as a simple property and maps the entity correctly; that still depends on the mapping metadata and Spring Data conversion configuration in use.
 
-## 3. Mô hình ví dụ: value object `EmailAddress`
+## 3. Example model: `EmailAddress` value object
 
-Giả sử ứng dụng quản lý liên hệ. Email là kiểu dữ liệu nghiệp vụ: không muốn mọi service dùng chuỗi tự do, nên định nghĩa một value object.
+Suppose an application manages contacts. Email is a domain type: instead of letting every service use raw strings, we define a value object.
 
 ```java
 public record EmailAddress(String value) {
 
     public EmailAddress {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Email không được rỗng");
+            throw new IllegalArgumentException("Email must not be blank");
         }
     }
 }
 ```
 
-`record` ở đây minh họa **Java 17+**. Quy tắc kiểm tra email đầy đủ trong hệ thống thật có thể chặt chẽ hơn. Mục tiêu của bài là chuyển đổi kiểu, không phải xây bộ xác thực địa chỉ email hoàn chỉnh.
+The `record` here illustrates **Java 17+**. Full email validation rules in a real system may be stricter. The goal of this lesson is type conversion, not building a complete email address validator.
 
-Lược đồ CQL:
+CQL schema:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS demo_conversion
@@ -68,15 +68,15 @@ CREATE TABLE IF NOT EXISTS demo_conversion.contacts_by_id (
 );
 ```
 
-`SimpleStrategy` và replication factor 1 **chỉ để thực hành trên Cassandra local một node**. Trong cluster triển khai thực tế, chọn `NetworkTopologyStrategy` và replication phù hợp topology.
+`SimpleStrategy` and replication factor 1 are **only for practicing on a local single-node Cassandra instance**. In an actual deployment cluster, choose `NetworkTopologyStrategy` and replication appropriate for your topology.
 
-Mục tiêu lưu một `EmailAddress("user@example.com")` vào cột CQL `email text`, rồi đọc lại thành `EmailAddress` mà không buộc phần nghiệp vụ phải thao tác với `String` ở mọi nơi.
+The goal is to store an `EmailAddress("user@example.com")` in the CQL column `email text`, then read it back as `EmailAddress` without forcing business logic to handle `String` everywhere.
 
-Hai cách dưới đây là **hai phương án minh họa riêng**. Không cần áp dụng đồng thời cho cùng một thuộc tính.
+The two approaches below are **two separate illustrative options**. You do not need to apply both simultaneously to the same property.
 
-## 4. Phương án A: Spring Converter cho entity mapping
+## 4. Approach A: Spring Converter for entity mapping
 
-### 4.1. Tạo converter ghi `EmailAddress → String`
+### 4.1. Create the write converter `EmailAddress → String`
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -93,9 +93,9 @@ public final class EmailAddressWriteConverter
 }
 ```
 
-Đầu vào là **kiểu domain**, đầu ra là `String` Java. Driver đã có codec cho `String ↔ text`, vì vậy Spring Converter **không cần biết** byte encoding hay native protocol.
+The input is the **domain type**, and the output is a Java `String`. The driver already has a codec for `String ↔ text`, so the Spring Converter **does not need to know** about byte encoding or the native protocol.
 
-### 4.2. Tạo converter đọc `String → EmailAddress`
+### 4.2. Create the read converter `String → EmailAddress`
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -112,13 +112,13 @@ public final class EmailAddressReadConverter
 }
 ```
 
-`@WritingConverter` và `@ReadingConverter` giúp phân biệt **hướng chuyển đổi** của converter trong Spring Data, nhất là khi các kiểu nguồn/đích có thể dùng ở nhiều ngữ cảnh. Chúng không phải annotation của Java Driver và không làm converter tự xuất hiện trong registry Cassandra nếu dự án chưa đăng ký.
+`@WritingConverter` and `@ReadingConverter` help distinguish the **conversion direction** of a converter in Spring Data, especially when source/target types can be used in multiple contexts. They are not Java Driver annotations and do not automatically register the converter in Cassandra's registry unless the project explicitly registers it.
 
-Spring conversion thông thường không gọi `convert` cho `null`; khi dữ liệu đọc có thể thiếu, cần thiết kế entity, validation và xử lý giá trị null ở tầng phù hợp. Không nên giả định conversion sẽ biến một ô CQL `null` thành `new EmailAddress(null)` rồi thành công.
+Spring conversion typically does not invoke `convert` for `null`; when data being read may be missing, design entity validation and null handling at the appropriate layer. Do not assume conversion will turn a `null` CQL cell into `new EmailAddress(null)` and succeed.
 
-### 4.3. Đăng ký với CassandraCustomConversions
+### 4.3. Register with CassandraCustomConversions
 
-Trong một ứng dụng Spring Boot có Spring Data Cassandra, cấu hình có thể tạo bean chuyển đổi dành riêng cho Cassandra:
+In a Spring Boot application using Spring Data Cassandra, the configuration can define a Cassandra-specific conversions bean:
 
 ```java
 import java.util.List;
@@ -140,11 +140,11 @@ public class CassandraConversionConfiguration {
 }
 ```
 
-Trong đoạn này, hai converter được đăng ký **với Spring Data Cassandra**; Spring Boot có thể cung cấp `MappingCassandraConverter` và repository sử dụng cấu hình đó. Nếu dự án đã có bean `CassandraCustomConversions`, hãy **gộp converter vào bean hiện có** thay vì tạo các bean cạnh tranh hoặc ghi đè cấu hình tùy biến đang chạy.
+In this snippet, the two converters are registered **with Spring Data Cassandra**; Spring Boot can provide `MappingCassandraConverter` and repositories that use that configuration. If the project already has a `CassandraCustomConversions` bean, **merge the converters into the existing bean** rather than creating competing beans or overriding active custom configuration.
 
-API xây dựng và tùy biến `CassandraCustomConversions` có thể có thêm lựa chọn ở các thế hệ Spring Data khác nhau. Khi dùng một bản cụ thể, đối chiếu reference của bản đó và kiểm tra trong integration test rằng converter thật sự được áp dụng cho entity.
+The APIs for constructing and customizing `CassandraCustomConversions` may offer additional options across different Spring Data generations. When using a specific version, check its reference documentation and verify in an integration test that the converters are actually applied to the entity.
 
-### 4.4. Entity và repository sử dụng value object
+### 4.4. Entity and repository using the value object
 
 ```java
 import java.util.UUID;
@@ -190,7 +190,7 @@ public class Contact {
 }
 ```
 
-`@CassandraType(type = CassandraType.Name.TEXT)` nêu rõ **kiểu CQL mong đợi** cho thuộc tính được ánh xạ. Việc property là `EmailAddress` hay `String` vẫn cần converter ở tầng Spring Data như trên; annotation không tự cài một `TypeCodec` mới vào driver.
+`@CassandraType(type = CassandraType.Name.TEXT)` specifies the **expected CQL type** for the mapped property. Whether the property is `EmailAddress` or `String`, it still requires the Spring Data layer converter shown above; the annotation does not automatically install a new `TypeCodec` into the driver.
 
 ```java
 import java.util.UUID;
@@ -201,60 +201,60 @@ public interface ContactRepository
 }
 ```
 
-Với keyspace mặc định `demo_conversion`, service có thể dùng:
+With the default keyspace `demo_conversion`, a service can use:
 
 ```java
 UUID id = UUID.randomUUID();
 
 repository.save(new Contact(
-    id, new EmailAddress("user@example.com"), "Người dùng A"
+    id, new EmailAddress("user@example.com"), "User A"
 ));
 
 Contact loaded = repository.findById(id).orElseThrow();
 EmailAddress email = loaded.getEmail();
 ```
 
-Trong đường ghi, Spring Data chuyển `EmailAddress → String`, Java Driver mã hóa `String → text`. Đường đọc thực hiện ngược lại. Đó là **trường hợp điển hình chọn Spring Converter** vì yêu cầu chủ yếu nằm ở entity/repository.
+On the write path, Spring Data converts `EmailAddress → String`, and the Java Driver encodes `String → text`. The read path does the reverse. This is the **typical case for choosing a Spring Converter** because the requirement is primarily at the entity/repository level.
 
-### 4.5. Spring Converter tác động đến gì và không tác động đến gì?
+### 4.5. What does Spring Converter affect and not affect?
 
-Nó có thể tác động đến:
+It can affect:
 
-- Thuộc tính `EmailAddress` của entity qua Spring Data Cassandra mapping.
-- Các thao tác tương ứng trong repository hoặc `CassandraTemplate` khi sử dụng entity mapping.
-- Cách Spring Data xây/đọc giá trị thông qua các đường chuyển đổi đã đăng ký.
+- The `EmailAddress` property of an entity through Spring Data Cassandra mapping.
+- Corresponding operations in repositories or `CassandraTemplate` when using entity mapping.
+- How Spring Data constructs/reads values through registered conversion paths.
 
-Nó **không** tự thay đổi:
+It does **not** automatically change:
 
-- Cột CQL `email text` thành một kiểu mới ở Cassandra.
-- Codec mặc định `text ↔ String` của Java Driver.
-- Cách đọc `Row` bằng Java Driver trực tiếp với yêu cầu kiểu `EmailAddress`.
-- Partition key, clustering order, consistency level hoặc giới hạn số partition cần đọc.
+- The CQL column `email text` into a new Cassandra type.
+- The Java Driver's default `text ↔ String` codec.
+- Direct Java Driver `Row` reads requesting the `EmailAddress` type.
+- Partition keys, clustering order, consistency levels, or the number of partitions read.
 
-Ví dụ `row.getString("email")` trong code Java Driver trực tiếp vẫn trả `String` như thường lệ. Spring custom conversions không mặc nhiên tham gia vào lời gọi đó.
+For example, `row.getString("email")` in direct Java Driver code still returns a `String` as usual. Spring custom conversions do not implicitly participate in that call.
 
-## 5. Phương án B: Java Driver TypeCodec cho việc mã hóa/giải mã
+## 5. Approach B: Java Driver TypeCodec for encoding/decoding
 
-### 5.1. Vì sao driver cần TypeCodec?
+### 5.1. Why does the driver need TypeCodec?
 
-Java Driver biết cách chuyển giữa **kiểu CQL** và **kiểu Java** mà driver hỗ trợ. Khi gửi một bound statement, driver phải mã hóa giá trị thành dạng nhị phân theo protocol; khi nhận dữ liệu từ Cassandra, nó giải mã byte thành kiểu Java.
+The Java Driver knows how to convert between **CQL types** and **supported Java types**. When sending a bound statement, the driver must encode values into binary form according to the protocol; when receiving data from Cassandra, it decodes bytes into Java types.
 
-Các mapping phổ biến **đã có codec mặc định**:
+Common mappings **already have default codecs**:
 
-| Kiểu CQL | Kiểu Java thường dùng | Có cần custom TypeCodec? |
+| CQL type | Common Java type | Need a custom TypeCodec? |
 | --- | --- | --- |
-| `text` | `String` | Thông thường không |
-| `uuid`, `timeuuid` | `UUID` | Thông thường không |
-| `timestamp` | `Instant` | Thông thường không |
-| `decimal` | `BigDecimal` | Thông thường không |
-| `list<text>` | `List<String>` | Thông thường không, nếu dùng kiểu mặc định |
-| `text` | `EmailAddress` | Có thể cần nếu muốn driver trực tiếp đọc/ghi bằng `EmailAddress` |
+| `text` | `String` | Usually no |
+| `uuid`, `timeuuid` | `UUID` | Usually no |
+| `timestamp` | `Instant` | Usually no |
+| `decimal` | `BigDecimal` | Usually no |
+| `list<text>` | `List<String>` | Usually no, if using default types |
+| `text` | `EmailAddress` | May be needed if you want the driver to read/write `EmailAddress` directly |
 
-**TypeCodec không phải trình quản lý schema.** Đăng ký codec cho `text ↔ EmailAddress` không thay đổi cột `email` thành một CQL type mới. Schema vẫn là `text`; codec chỉ cho driver biết chuyển đổi giá trị như thế nào.
+**TypeCodec is not a schema manager.** Registering a codec for `text ↔ EmailAddress` does not change the `email` column into a new CQL type. The schema remains `text`; the codec simply tells the driver how to convert values.
 
-### 5.2. Những phương thức chính của TypeCodec
+### 5.2. Key methods of TypeCodec
 
-Một `TypeCodec<T>` của Java Driver 4.x thường cung cấp:
+A `TypeCodec<T>` in Java Driver 4.x typically provides:
 
 ```java
 DataType getCqlType();
@@ -265,18 +265,18 @@ String format(T value);
 T parse(String value);
 ```
 
-Trong đó:
+Where:
 
-- `getCqlType()` nói codec phục vụ **kiểu CQL nào**.
-- `getJavaType()` nói codec phục vụ **kiểu Java nào**, kể cả thông tin generic type nếu cần.
-- `encode` / `decode` xử lý **dạng nhị phân của native protocol**.
-- `format` / `parse` xử lý **biểu diễn literal CQL dạng văn bản**, khác hoàn toàn với quá trình encode/decode byte trên wire.
+- `getCqlType()` states **which CQL type** the codec serves.
+- `getJavaType()` states **which Java type** the codec serves, including generic type information if needed.
+- `encode` / `decode` handle the **binary format of the native protocol**.
+- `format` / `parse` handle **textual CQL literal representations**, which are completely separate from encoding/decoding bytes on the wire.
 
-Không nên tự viết thao tác `UTF-8`, xử lý byte order hoặc binary layout cho kiểu CQL đã có codec chuẩn, trừ khi thực sự có yêu cầu giao thức đặc biệt. Có thể **ủy quyền** cho codec chuẩn rồi chỉ chuyển đổi domain type ở ranh giới ngoài cùng.
+Do not hand-write `UTF-8` manipulation, byte order handling, or binary layouts for a CQL type that already has a standard codec unless there is a genuine special protocol requirement. You can **delegate** to the standard codec and only convert the domain type at the outer boundary.
 
-### 5.3. Viết custom codec bằng cách ủy quyền cho `TypeCodecs.TEXT`
+### 5.3. Writing a custom codec by delegating to `TypeCodecs.TEXT`
 
-Ví dụ sau là **một phương án thay thế** cho Spring custom conversions ở trên khi làm việc trực tiếp với Java Driver.
+The following example is **an alternative approach** to the Spring custom conversions above when working directly with the Java Driver.
 
 ```java
 import java.nio.ByteBuffer;
@@ -328,37 +328,37 @@ public final class EmailAddressCodec implements TypeCodec<EmailAddress> {
 }
 ```
 
-Ở đây, **codec chuẩn `TypeCodecs.TEXT`** lo binary/literal encoding của kiểu CQL `text`, còn `EmailAddressCodec` chỉ thêm việc tạo hoặc bóc value object. Cách này giảm rủi ro tự triển khai sai giao thức.
+Here, the **standard codec `TypeCodecs.TEXT`** handles binary/literal encoding of the CQL `text` type, while `EmailAddressCodec` only adds wrapping or unwrapping of the value object. This reduces the risk of implementing the protocol incorrectly.
 
-Một số nguyên tắc khi hiện thực codec:
+Guidelines when implementing a codec:
 
-1. **Null:** `encode(null)` có thể trả `null` để biểu diễn SQL/CQL null; `decode(null)` phải trả giá trị thích hợp. Tránh tạo đối tượng nghiệp vụ không hợp lệ từ null.
-2. **Stateless:** codec thường được chia sẻ giữa nhiều request; giữ bất biến, an toàn khi truy cập đồng thời.
-3. **Kiểu và biểu diễn:** `getCqlType()` phải khớp cột thật; `getJavaType()` phải khớp kiểu Java mà statement/row yêu cầu.
-4. **Literal:** `format`/`parse` phải xử lý đúng cú pháp literal CQL, dấu nháy và escaping; dùng codec chuẩn để tránh lỗi.
-5. **Giá trị bất thường:** kiểm thử chuỗi Unicode, rỗng, ký tự đặc biệt, `null`, giá trị không hợp lệ và dữ liệu cũ.
+1. **Null:** `encode(null)` can return `null` to represent SQL/CQL null; `decode(null)` must return an appropriate value. Avoid constructing an invalid domain object from null.
+2. **Stateless:** codecs are typically shared across multiple requests; keep them immutable and thread-safe.
+3. **Type and representation:** `getCqlType()` must match the actual column; `getJavaType()` must match the Java type requested by statements/rows.
+4. **Literals:** `format`/`parse` must properly handle CQL literal syntax, quotes, and escaping; delegate to standard codecs to avoid mistakes.
+5. **Edge values:** test Unicode strings, empty strings, special characters, `null`, invalid values, and legacy data.
 
-### 5.4. Đăng ký codec trên `CqlSession`
+### 5.4. Registering the codec on `CqlSession`
 
-Khi **tự tạo session** bằng Java Driver:
+When **creating a session manually** with the Java Driver:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
 
 try (CqlSession session = CqlSession.builder()
         .addTypeCodecs(new EmailAddressCodec())
-        // Bổ sung contact points, local DC và auth phù hợp môi trường.
+        // Add contact points, local DC, and auth appropriate for the environment.
         .build()) {
 
-    // Thực hiện các thao tác Java Driver trực tiếp tại đây.
+    // Perform direct Java Driver operations here.
 }
 ```
 
-Trong ứng dụng Spring Boot đang dùng **auto-configured `CqlSession`**, không nên vô tình tạo thêm một session chỉ để cài codec. Hãy cấu hình builder/driver theo **điểm mở rộng được Boot hỗ trợ trong phiên bản dự án**, để codec nằm trong **chính session mà Spring Data sử dụng**. Tên hook và thứ tự cấu hình tùy phiên bản Boot/driver; cần kiểm tra integration test, không suy đoán một customizer tự động được gọi.
+In a Spring Boot application using an **auto-configured `CqlSession`**, avoid accidentally creating an extra session just to install a codec. Configure the builder/driver via the **extension point supported by Boot in your project's version**, so the codec lives in the **exact session used by Spring Data**. The hook name and configuration order depend on the Boot/driver version; verify with an integration test rather than assuming a customizer is automatically invoked.
 
-### 5.5. Dùng codec trong prepared statement và Row
+### 5.5. Using the codec in prepared statements and Row
 
-Giả sử `CqlSession` đã có codec `EmailAddressCodec`, một thao tác driver trực tiếp có thể dùng:
+Assuming `CqlSession` has `EmailAddressCodec` registered, direct driver operations can use:
 
 ```java
 import java.util.UUID;
@@ -389,111 +389,111 @@ EmailAddress readBack = row == null
     : row.get("email", EmailAddress.class);
 ```
 
-Tại `.set(1, email, EmailAddress.class)` và `.get("email", EmailAddress.class)`, **Java Driver** tìm codec tương ứng kiểu CQL và kiểu Java được yêu cầu. Nếu chưa đăng ký codec hoặc session không dùng registry đã cấu hình, việc chuyển đổi trực tiếp này có thể báo không tìm thấy codec phù hợp.
+At `.set(1, email, EmailAddress.class)` and `.get("email", EmailAddress.class)`, the **Java Driver** looks up the codec matching the CQL type and the requested Java type. If the codec is not registered or the session does not use the configured registry, this direct conversion can fail with a missing codec error.
 
-Ngược lại, `.getString("email")` hoặc `.get("email", String.class)` có thể sử dụng codec `text ↔ String` có sẵn. Không cần codec riêng chỉ để đọc `String`.
+Conversely, `.getString("email")` or `.get("email", String.class)` can use the built-in `text ↔ String` codec. No custom codec is needed just to read a `String`.
 
-## 6. Một kiểu nghiệp vụ, hai con đường — chọn đường nào?
+## 6. One domain type, two paths — which one to choose?
 
-Với `EmailAddress`, ta có hai đường đi khác nhau:
+For `EmailAddress`, we have two different paths:
 
 ```text
-Phương án A — Spring Data mapping:
+Approach A — Spring Data mapping:
 Contact.email (EmailAddress)
     -> Spring WritingConverter<EmailAddress, String>
     -> driver codec TEXT<String>
     -> Cassandra column: email text
 
-Phương án B — Java Driver trực tiếp:
+Approach B — Direct Java Driver:
 EmailAddress
     -> EmailAddressCodec (TEXT<EmailAddress>)
     -> Cassandra column: email text
 ```
 
-| Nhu cầu thực tế | Cơ chế nên cân nhắc | Lý do |
+| Practical need | Mechanism to consider | Reason |
 | --- | --- | --- |
-| Entity có field value object và đọc/ghi chủ yếu bằng repository | **Spring Converter** | Tập trung vào domain-to-persistence mapping |
-| `CassandraTemplate` ánh xạ entity chứa kiểu nghiệp vụ riêng | **Spring Converter** | Được tích hợp ở tầng Spring Data mapping |
-| Dùng `CqlSession`/`Row`/bound statement trực tiếp với kiểu Java mới | **TypeCodec** | Đòi hỏi driver tự chuyển kiểu khi bind và đọc |
-| Cần ánh xạ Java ↔ biểu diễn CQL mà driver chưa có codec | **TypeCodec** | Đây là nhiệm vụ của driver codec registry |
-| Cột CQL chỉ là `text`, entity dùng `String` bình thường | **Không cần custom conversion** | Driver đã có codec; Spring Data đã hiểu `String` |
-| Enum/domain type dùng trong một vài entity | Thường bắt đầu từ **Spring Converter** hoặc cách mapping được Spring Data hỗ trợ | Không cần can thiệp native protocol nếu không có lý do |
-| UDT/collection phức tạp với entity Spring Data | Ưu tiên khả năng mapping/annotation UDT được framework hỗ trợ; chỉ viết converter/codec khi cần | Tránh thay thế toàn bộ codec/UDT mapping đã có |
+| Entity has a value object field and is read/written primarily via repository | **Spring Converter** | Focuses on domain-to-persistence mapping |
+| `CassandraTemplate` maps an entity containing a custom domain type | **Spring Converter** | Integrated at the Spring Data mapping layer |
+| Direct use of `CqlSession`/`Row`/bound statements with a new Java type | **TypeCodec** | Requires the driver itself to convert types when binding and reading |
+| Need Java ↔ CQL mapping where the driver has no codec | **TypeCodec** | This is the responsibility of the driver codec registry |
+| CQL column is `text` and entity uses plain `String` | **No custom conversion needed** | Driver already has the codec; Spring Data already understands `String` |
+| Enum/domain type used in a few entities | Usually start with **Spring Converter** or framework-supported mapping | No need to intervene in the native protocol without reason |
+| Complex UDT/collections in a Spring Data entity | Prefer framework-supported UDT mapping/annotations; only write converter/codec when needed | Avoids replacing existing codec/UDT mapping infrastructure |
 
-### Vì sao không nên đăng ký cả hai cho cùng value object theo thói quen?
+### Why should you not register both for the same value object out of habit?
 
-Giả sử đã có `WritingConverter<EmailAddress, String>`. Khi Spring Data ghi entity, driver nhận **`String`** và codec chuẩn `TEXT` xử lý. Nếu đồng thời đăng ký một `TypeCodec<EmailAddress>` vào driver, codec đó có thể **không hề được dùng** trên đường entity vì giá trị đã được chuyển thành `String` trước đó.
+Suppose you already have `WritingConverter<EmailAddress, String>`. When Spring Data writes the entity, the driver receives a **`String`** and the standard `TEXT` codec handles it. If you simultaneously register a `TypeCodec<EmailAddress>` with the driver, that codec might **never be used** on the entity path because the value was already converted to `String` beforehand.
 
-Trong một cấu hình khác, Spring Data có thể xem một kiểu custom là simple type của driver và đường mapping thay đổi. Nếu không xác nhận thứ tự chuyển đổi, dự án có thể gặp lỗi codec không khớp, chuyển đổi bị bỏ qua hoặc mapping sai. Cách chắc chắn là **chọn một ranh giới chuyển đổi chính**, kiểm tra kết quả bind/readback và tài liệu đúng phiên bản Spring Data/Driver.
+In another configuration, Spring Data might treat a custom type as a driver simple type and alter the mapping path. Without confirming conversion order, the project may encounter codec mismatch errors, skipped conversions, or incorrect mapping. The reliable approach is to **choose one primary conversion boundary**, verify bind/readback results, and check the documentation for your exact Spring Data/Driver versions.
 
-Điều này càng quan trọng khi làm với **UDT**. Spring Data Cassandra có cơ chế mapping UDT riêng; việc tự viết `TypeCodec` để xử lý UDT rồi lại viết converter UDT ↔ domain có thể tạo hai con đường khác nhau rất khó bảo trì. Trước khi tùy biến, kiểm tra `@UserDefinedType`/mapping được framework hỗ trợ, hình dạng CQL UDT và nhu cầu thay đổi schema.
+This is even more important when working with **UDTs**. Spring Data Cassandra has its own UDT mapping mechanism; writing a custom `TypeCodec` to handle a UDT and also writing a UDT ↔ domain converter can create two different paths that are very hard to maintain. Before customizing, check `@UserDefinedType`/framework-supported mapping, the CQL UDT shape, and schema evolution requirements.
 
-## 7. Phân biệt Converter, codec với các cơ chế dễ nhầm
+## 7. Distinguishing Converter and codec from easily confused mechanisms
 
-### 7.1. `ConversionService` không đồng nghĩa với `CassandraCustomConversions`
+### 7.1. `ConversionService` is not the same as `CassandraCustomConversions`
 
-Spring có hệ thống chuyển đổi kiểu tổng quát (`ConversionService`) được dùng ở nhiều nơi: binding HTTP, cấu hình, validation, serialization hoặc thành phần khác. Trong Spring Data Cassandra, những converter dùng cho entity persistence phải được **đăng ký vào `CassandraCustomConversions`** hoặc điểm cấu hình tương đương mà framework sử dụng.
+Spring has a general-purpose type conversion system (`ConversionService`) used in many places: HTTP binding, configuration, validation, serialization, or other components. In Spring Data Cassandra, converters used for entity persistence must be **registered in `CassandraCustomConversions`** or the equivalent configuration point used by the framework.
 
-Không nên chỉ thêm `@Component` cho `Converter` rồi mặc định kết luận mọi repository đã sử dụng converter đó. Tương tự, đăng ký một `Converter` cho Spring MVC request binding **không bảo đảm** nó được dùng khi đọc/ghi cột CQL.
+Do not simply add `@Component` to a `Converter` and assume all repositories already use it. Similarly, registering a `Converter` for Spring MVC request binding **does not guarantee** it is used when reading/writing CQL columns.
 
-### 7.2. Jackson JSON không phải Java Driver TypeCodec
+### 7.2. Jackson JSON is not a Java Driver TypeCodec
 
-Nếu ứng dụng chọn lưu JSON trong cột `text`, việc serialize domain object thành JSON có thể xảy ra bên trong một Spring converter hoặc service. Nhưng Driver cuối cùng vẫn mã hóa **chuỗi JSON như một giá trị CQL `text`**. Jackson quyết định cấu trúc JSON; `TypeCodecs.TEXT` quyết định bytes cho chuỗi CQL.
+If an application chooses to store JSON in a `text` column, serializing a domain object to JSON may happen inside a Spring converter or service. However, the driver ultimately still encodes the **JSON string as a CQL `text` value**. Jackson determines the JSON structure; `TypeCodecs.TEXT` determines the bytes for the CQL string.
 
-Thay đổi cấu trúc JSON không tự cập nhật schema hay chỉ mục Cassandra. Một cột JSON `text` không cho phép truy vấn hiệu quả tùy ý theo từng field JSON như database tài liệu. Thiết kế bảng theo query vẫn là ưu tiên.
+Changing the JSON structure does not automatically update the Cassandra schema or indexes. A JSON `text` column does not allow arbitrary efficient queries by JSON field like a document database. Query-driven table design remains the priority.
 
-### 7.3. `@CassandraType` không thay thế codec hoặc converter
+### 7.3. `@CassandraType` does not replace a codec or converter
 
-`@CassandraType(type = CassandraType.Name.TEXT)` là **metadata kiểu CQL** cho mapping. Nó giúp xác định kiểu dữ liệu mong đợi ở cột, nhưng:
+`@CassandraType(type = CassandraType.Name.TEXT)` is **CQL type metadata** for mapping. It helps identify the expected data type on the column, but:
 
-- Không tự biến `EmailAddress` thành `String`.
-- Không tự đăng ký `TypeCodec<EmailAddress>`.
-- Không sửa bảng CQL đã tồn tại.
-- Không tạo chỉ mục, partition key hay đổi quy tắc clustering.
+- It does not automatically turn `EmailAddress` into `String`.
+- It does not automatically register `TypeCodec<EmailAddress>`.
+- It does not alter an existing CQL table.
+- It does not create indexes, partition keys, or change clustering rules.
 
-### 7.4. `TypeCodec` không phải phương thức kiểm soát hiệu năng truy vấn
+### 7.4. `TypeCodec` is not a query performance control mechanism
 
-Một codec tối ưu có thể giảm chi phí encode/decode trên từng hàng, nhưng **không** làm cho `WHERE` thiếu partition key trở thành truy vấn tốt. Nếu API đọc 1.000 partition để lấy 20 kết quả, vấn đề chính vẫn nằm ở schema, CQL, fan-out, tombstone hoặc paging — không phải chuyển đổi domain type.
+An optimized codec can reduce per-row encode/decode overhead, but it does **not** make a `WHERE` clause missing a partition key a good query. If an API reads 1,000 partitions to get 20 results, the main issue still lies in the schema, CQL, fan-out, tombstones, or paging — not domain type conversion.
 
-## 8. Xử lý null, collection, generic và lỗi chuyển đổi
+## 8. Handling null, collections, generics, and conversion errors
 
-### Null và dữ liệu cũ
+### Nulls and legacy data
 
-Trong Cassandra, một cột thường có thể không có giá trị hoặc đã bị xóa. Với field `EmailAddress`, cần quyết định rõ:
+In Cassandra, a column can often have no value or have been deleted. For an `EmailAddress` field, decide clearly:
 
-- `email` có bắt buộc ở tầng nghiệp vụ hay không?
-- Đọc một hàng cũ thiếu `email` thì trả `null`, bỏ qua, hay báo dữ liệu không hợp lệ?
-- `EmailAddressReadConverter` có nên validate chuỗi khi đọc? Nếu dữ liệu cũ không hợp lệ, quy trình migration/sửa dữ liệu là gì?
+- Is `email` required at the business layer?
+- When reading an old row missing `email`, should it return `null`, be skipped, or report invalid data?
+- Should `EmailAddressReadConverter` validate the string on read? If legacy data is invalid, what is the data migration/remediation process?
 
-Đừng cố ép `null` vào value object có constructor không nhận null. Trong `TypeCodec`, handling null cần phù hợp với hợp đồng driver. Trong Spring Converter, có thể hệ thống mapping bỏ qua lời gọi converter khi nguồn null.
+Do not try to force `null` into a value object whose constructor rejects null. In `TypeCodec`, null handling must follow the driver contract. In Spring Converter, the mapping layer may skip invoking the converter when the source is null.
 
-### Collection và generic type
+### Collections and generic types
 
-Giả sử cột CQL là `list<text>`. Java Driver đã biết codec cho `List<String>`, nhưng ứng dụng muốn `List<EmailAddress>`:
+Suppose the CQL column is `list<text>`. The Java Driver already has a codec for `List<String>`, but the application wants `List<EmailAddress>`:
 
-- **Ở Spring Data:** cân nhắc mapping/converter dành cho phần tử hoặc collection tùy khả năng của phiên bản framework; kiểm tra kết quả đọc/ghi một list có nhiều phần tử.
-- **Ở Java Driver:** có thể cần codec có `GenericType<List<EmailAddress>>` tương ứng, hoặc chuyển từng phần tử trước khi bind `List<String>`.
+- **In Spring Data:** consider element-level or collection-level mapping/converters depending on your framework version's capabilities; verify reading/writing a list with multiple elements.
+- **In the Java Driver:** you may need a codec with a matching `GenericType<List<EmailAddress>>`, or convert each element before binding `List<String>`.
 
-Không giả định `TypeCodec<EmailAddress>` đơn lẻ tự động được ghép vào codec cho `List<EmailAddress>` trong mọi phiên bản hoặc mọi cách bind. Java generic type bị type erasure khi chỉ có `Class<List>`; driver dùng `GenericType` để phân biệt khi cần.
+Do not assume a standalone `TypeCodec<EmailAddress>` is automatically composed into a codec for `List<EmailAddress>` across every version or every bind method. Java generic types undergo type erasure when only `Class<List>` is available; the driver uses `GenericType` to distinguish them when needed.
 
-### Lỗi chuyển đổi phải được nhìn nhận theo tầng
+### Conversion errors must be diagnosed by layer
 
-| Triệu chứng | Tầng cần kiểm tra đầu tiên | Ví dụ nguyên nhân |
+| Symptom | Layer to inspect first | Example causes |
 | --- | --- | --- |
-| Repository báo không thể convert `EmailAddress` | Spring Data mapping | Converter chưa đăng ký, hướng converter sai, metadata type không khớp |
-| `Row.get(..., EmailAddress.class)` báo không tìm thấy codec | Java Driver | Chưa cài `EmailAddressCodec` vào session hoặc type pair không khớp |
-| Lỗi encode/decode dữ liệu CQL | Driver codec / schema | Codec khai báo nhầm `DataTypes`, byte format không hợp lệ |
-| Đọc entity trả sai `email` | Spring Data và schema | Sai tên cột, đọc sai field, converter bị bypass hoặc dữ liệu cũ |
-| Chỉ một phần bản ghi trong collection bị lỗi | Mapping generic / dữ liệu | Phần tử không hợp lệ, collection codec không tương thích |
-| Chậm khi quét lịch sử dù converter đúng | Query/data model | Hot partition, fan-out, tombstone, clustering range không phù hợp |
+| Repository reports inability to convert `EmailAddress` | Spring Data mapping | Converter not registered, wrong converter direction, mismatched metadata type |
+| `Row.get(..., EmailAddress.class)` reports missing codec | Java Driver | `EmailAddressCodec` not registered on session or type pair mismatch |
+| Error encoding/decoding CQL data | Driver codec / schema | Codec declares wrong `DataTypes`, invalid byte format |
+| Reading entity returns wrong `email` | Spring Data and schema | Wrong column name, wrong field read, converter bypassed, or legacy data |
+| Only some elements in a collection fail | Generic mapping / data | Invalid element, incompatible collection codec |
+| Slow when scanning history despite correct converter | Query/data model | Hot partition, fan-out, tombstones, unsuitable clustering range |
 
-## 9. Kiểm thử chuyển đổi để tránh lỗi chỉ xuất hiện khi deploy
+## 9. Testing conversions to avoid deployment-only surprises
 
-Nên kiểm thử ở **hai mức**, phù hợp với ranh giới mà dự án tùy biến.
+You should test at **two levels**, matching the boundaries your project customizes.
 
-### 9.1. Kiểm thử converter/codec ở mức đơn vị
+### 9.1. Unit testing converters/codecs
 
-Với Spring converter:
+For a Spring converter:
 
 ```java
 EmailAddress source = new EmailAddress("user@example.com");
@@ -506,7 +506,7 @@ assert cqlJavaValue.equals("user@example.com");
 assert restored.equals(source);
 ```
 
-Với Java Driver codec:
+For a Java Driver codec:
 
 ```java
 import com.datastax.oss.driver.api.core.ProtocolVersion;
@@ -521,58 +521,58 @@ assert restored.equals(source);
 assert codec.getCqlType().equals(DataTypes.TEXT);
 ```
 
-`assert` trong các đoạn trên chỉ để minh họa ý tưởng; trong dự án nên dùng JUnit/AssertJ theo convention của nhóm. Thử thêm null, ký tự Unicode, chuỗi dài, chuỗi có dấu nháy và giá trị invalid.
+`assert` in the snippets above merely illustrates the idea; in a project, use JUnit/AssertJ per your team's conventions. Also test null, Unicode characters, long strings, strings with quotes, and invalid values.
 
-### 9.2. Integration test với Cassandra thật
+### 9.2. Integration testing against real Cassandra
 
-Với phương án Spring Converter:
+For the Spring Converter approach:
 
-1. Tạo keyspace, bảng `contacts_by_id` và cấu hình session chỉ đến keyspace đúng.
-2. Lưu `Contact(UUID, EmailAddress, ...)` qua repository.
-3. Đọc lại qua repository và xác minh thuộc tính Java là `EmailAddress` có giá trị đúng.
-4. Đọc trực tiếp bằng CQL `SELECT email ... WHERE contact_id = ?`, xác minh cột thực sự lưu dạng `text` và nội dung mong muốn.
-5. Thử hàng cũ có `email` null hoặc thiếu, xem ánh xạ có đáp ứng quy tắc nghiệp vụ không.
+1. Create the keyspace, the `contacts_by_id` table, and configure the session to point to the right keyspace.
+2. Save `Contact(UUID, EmailAddress, ...)` via the repository.
+3. Read it back via the repository and verify the Java property is an `EmailAddress` with the expected value.
+4. Query directly with CQL `SELECT email ... WHERE contact_id = ?`, verifying the column is actually stored as `text` with the expected content.
+5. Test a legacy row with null or missing `email` to check whether mapping satisfies business rules.
 
-Với phương án Java Driver TypeCodec:
+For the Java Driver TypeCodec approach:
 
-1. Tạo `CqlSession` **có registry codec đúng**.
-2. Bind `EmailAddress` vào prepared statement bằng `set(..., EmailAddress.class)`.
-3. Đọc bằng `row.get("email", EmailAddress.class)`, so sánh object.
-4. Đọc bằng `row.getString("email")` để xác nhận biểu diễn CQL vẫn là chuỗi.
-5. Cố tình chạy cùng thao tác trên session **không đăng ký custom codec** để xác nhận lỗi giúp nhận biết khi cấu hình bị thiếu.
+1. Create a `CqlSession` **with the proper codec registry**.
+2. Bind `EmailAddress` into a prepared statement via `set(..., EmailAddress.class)`.
+3. Read via `row.get("email", EmailAddress.class)` and compare objects.
+4. Read via `row.getString("email")` to confirm the CQL representation is still a string.
+5. Intentionally run the same operation on a session **without the custom codec registered** to confirm the failure mode that helps detect missing configuration.
 
-Nếu dự án dùng đồng thời repository và driver trực tiếp, hãy kiểm thử **mỗi đường đọc/ghi**. Một integration test chỉ qua repository không chứng minh code driver trực tiếp đã đăng ký codec và ngược lại.
+If a project uses both repositories and the direct driver simultaneously, test **each read/write path**. An integration test through the repository alone does not prove direct driver code has the codec registered, and vice versa.
 
-### 9.3. Kiểm thử tính nhất quán và giới hạn vận hành
+### 9.3. Testing consistency and operational boundaries
 
-Đặc biệt khi `Converter` mã hóa dữ liệu thành JSON hoặc chuỗi tùy biến, hãy kiểm tra thay đổi phiên bản biểu diễn có phá khả năng đọc dữ liệu cũ không. Với các bảng phi chuẩn hóa, bảo đảm cùng một kiểu domain được ánh xạ nhất quán ở mọi đường ghi.
+Especially when a `Converter` encodes data into JSON or a custom string format, check whether representation changes break reading older data. With denormalized tables, ensure the same domain type is mapped consistently across all write paths.
 
-Codec và converter đúng về mặt kỹ thuật **không bảo đảm** dữ liệu vừa ghi đã được đọc ngay ở mọi replica hoặc các bảng đã đồng bộ. Vẫn phải chọn consistency level phù hợp topology, dùng paging state đúng truy vấn và thiết kế bảng theo partition key/clustering columns. Đo số hàng đọc, fan-out và p95/p99 trước khi quy lỗi hiệu năng cho chuyển đổi kiểu.
+Technically correct codecs and converters **do not guarantee** that newly written data is immediately readable from every replica or that tables stay synchronized. You must still select a consistency level appropriate for the topology, use paging state properly for queries, and design tables around partition keys and clustering columns. Measure rows read, fan-out, and p95/p99 latency before blaming type conversion for performance issues.
 
-## 10. Bài tập tình huống
+## 10. Scenario exercises
 
-**Bài 1 — Domain value object:** Bảng `accounts_by_id` có cột `account_id uuid PRIMARY KEY` và `currency_code text`. Entity dùng `CurrencyCode` thay cho `String`. Hãy viết `CurrencyCodeWriteConverter`, `CurrencyCodeReadConverter`, đăng ký bằng `CassandraCustomConversions` và giải thích vì sao không cần viết `TypeCodec` mới.
+**Exercise 1 — Domain value object:** The `accounts_by_id` table has columns `account_id uuid PRIMARY KEY` and `currency_code text`. The entity uses `CurrencyCode` instead of `String`. Write `CurrencyCodeWriteConverter`, `CurrencyCodeReadConverter`, register them via `CassandraCustomConversions`, and explain why no new `TypeCodec` is needed.
 
-**Bài 2 — Driver trực tiếp:** Ứng dụng dùng `CqlSession` để ghi `IPAddress` vào một cột CQL `text`; lập trình viên muốn gọi `.set(..., IPAddress.class)` và `row.get(..., IPAddress.class)`. Hãy chỉ ra cần một `TypeCodec<IPAddress>` như thế nào, dùng codec `TEXT` sẵn có ra sao và phải đăng ký ở đâu.
+**Exercise 2 — Direct driver:** An application uses `CqlSession` to write `IPAddress` into a CQL `text` column; a developer wants to call `.set(..., IPAddress.class)` and `row.get(..., IPAddress.class)`. Explain what `TypeCodec<IPAddress>` is needed, how to leverage the built-in `TEXT` codec, and where it must be registered.
 
-**Bài 3 — Converter không được dùng:** Repository trả `String` thay vì value object mong đợi, trong khi nhóm chỉ đặt `@Component` trên hai Spring converters. Hãy đề xuất bước kiểm tra bean `CassandraCustomConversions`, mapping của thuộc tính và integration test để xác nhận đường conversion.
+**Exercise 3 — Converter not applied:** A repository returns `String` instead of the expected value object, even though the team put `@Component` on two Spring converters. Propose steps to inspect the `CassandraCustomConversions` bean, property mapping, and integration tests to verify the conversion path.
 
-**Bài 4 — Đổi schema:** Nhóm muốn thay `email text` bằng Cassandra UDT gồm `local_part` và `domain`. Việc sửa `TypeCodec` hoặc `Converter` có tự đổi CQL schema không? Hãy mô tả những thay đổi cần xem xét ở DDL, migration dữ liệu, mapping và compatibility với hàng cũ.
+**Exercise 4 — Schema change:** The team wants to replace `email text` with a Cassandra UDT containing `local_part` and `domain`. Does changing a `TypeCodec` or `Converter` automatically update the CQL schema? Describe the changes to consider across DDL, data migration, mapping, and compatibility with old rows.
 
-**Bài 5 — Hiệu năng:** Một API đọc hàng trăm partition để tìm 20 giao dịch mới nhất; nhóm muốn viết `TypeCodec` tối ưu hơn. Hãy xác định vì sao ưu tiên trước tiên phải là bảng theo truy vấn, phân trang và số partition cần đọc; khi nào đo encode/decode mới đáng làm.
+**Exercise 5 — Performance:** An API reads hundreds of partitions to find the 20 latest transactions; the team wants to write a faster `TypeCodec`. Explain why the first priorities must be query-driven table design, pagination, and reducing the number of partitions read, and when measuring encode/decode actually becomes worthwhile.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Spring Converter và Java Driver TypeCodec nằm ở những ranh giới nào trong đường ghi và đường đọc?
-2. Khi entity chứa `EmailAddress` nhưng bảng lưu `text`, cơ chế nào thường thích hợp nhất?
-3. Vì sao thêm Spring `Converter` không tự cho phép `Row.get("email", EmailAddress.class)`?
-4. `TypeCodec.getCqlType()` và `getJavaType()` có vai trò gì trong chọn codec?
-5. `encode/decode` khác `format/parse` ở điểm nào?
-6. Vì sao không cần custom codec cho CQL `uuid` khi thuộc tính Java là `UUID`?
-7. Vì sao `@CassandraType` không tự tạo schema và không thay thế custom conversion?
-8. Một value object có nhiều field được lưu dưới dạng UDT nên được xem xét thế nào trước khi tự viết codec?
-9. Những test nào giúp xác nhận repository và đường driver trực tiếp đều đọc/ghi đúng?
+1. At which boundaries on the write and read paths do Spring Converter and Java Driver TypeCodec sit?
+2. When an entity contains `EmailAddress` while the table stores `text`, which mechanism is usually most appropriate?
+3. Why does adding a Spring `Converter` not automatically enable `Row.get("email", EmailAddress.class)`?
+4. What roles do `TypeCodec.getCqlType()` and `getJavaType()` play in codec selection?
+5. How do `encode/decode` differ from `format/parse`?
+6. Why is no custom codec needed for CQL `uuid` when the Java property is `UUID`?
+7. Why does `@CassandraType` neither create schemas nor replace custom conversions?
+8. How should a multi-field value object stored as a UDT be evaluated before writing a custom codec?
+9. Which tests confirm that both the repository and direct driver paths read and write properly?
 
-## Kết luận
+## Conclusion
 
-**Spring Converter** xử lý việc **biến đổi giá trị ở tầng Spring Data entity mapping**; **Java Driver TypeCodec** xử lý **ánh xạ giữa kiểu Java và kiểu CQL ở tầng giao thức/driver**. Với value object lưu trong cột CQL đơn giản và thao tác chủ yếu qua repository hoặc `CassandraTemplate`, thường bắt đầu từ `@WritingConverter`, `@ReadingConverter` và `CassandraCustomConversions`. Khi code dùng `CqlSession`, `Row` hoặc bound statement trực tiếp cần đọc/ghi kiểu Java mới, dùng `TypeCodec` và đăng ký trên đúng session. Chỉ tùy biến một tầng khi tầng đó thật sự cần; kiểm tra cả đường ghi lẫn đường đọc, tránh double conversion và vẫn thiết kế schema, partition key, paging, consistency theo nhu cầu truy vấn của Cassandra phân tán.
+**Spring Converter** handles **value transformation at the Spring Data entity mapping layer**; **Java Driver TypeCodec** handles **mapping between Java types and CQL types at the protocol/driver layer**. For value objects stored in simple CQL columns and accessed primarily through repositories or `CassandraTemplate`, typically start with `@WritingConverter`, `@ReadingConverter`, and `CassandraCustomConversions`. When code using `CqlSession`, `Row`, or bound statements directly needs to read/write a new Java type, use `TypeCodec` and register it on the right session. Customize only the layer that genuinely needs it; test both write and read paths, avoid double conversion, and continue designing schemas, partition keys, paging, and consistency levels according to distributed Cassandra query patterns.

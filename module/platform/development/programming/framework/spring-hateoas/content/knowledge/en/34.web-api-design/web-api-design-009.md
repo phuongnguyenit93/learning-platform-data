@@ -1,26 +1,26 @@
-# Tài liệu API có hypermedia
+# Documenting Hypermedia APIs
 
-Một API HATEOAS tự mô tả một phần cách client khám phá và sử dụng tài nguyên thông qua link, relation và affordance. Tuy nhiên, response có link không có nghĩa API đã có tài liệu đầy đủ cho con người. Đội tích hợp vẫn cần biết ý nghĩa của từng relation, điều kiện link xuất hiện, dữ liệu đầu vào, media type, lỗi có thể gặp và quy tắc bảo mật.
+A HATEOAS API partially documents how clients discover and consume resources through links, relations, and affordances. However, a response containing links does not mean the API has complete documentation for human developers. Integration teams still need to know the meaning of each relation, conditions under which links appear, expected inputs, media types, possible errors, and security rules.
 
-Spring HATEOAS cung cấp các abstraction để tạo representation và affordance; HAL công bố link trong `_links`; HAL-FORMS có thể mô tả template cùng property đầu vào; ALPS mô tả semantics của resource và các state transition. Spring Data REST có thể công bố profile/ALPS tự động. Spring REST Docs bổ sung tài liệu cho con người bằng cách tạo snippet từ các HTTP test thực tế.
+Spring HATEOAS provides abstractions for building representations and affordances; HAL advertises links in `_links`; HAL-FORMS can describe templates along with input properties; ALPS describes resource semantics and state transitions. Spring Data REST can expose profiles/ALPS automatically. Spring REST Docs complements this with human-readable documentation by generating snippets from real HTTP tests.
 
-Bài học này thuộc chương **Web API design** trong module **SPRING_HATEOAS**, tập trung vào cách thiết kế tài liệu cho API có hypermedia, kết hợp runtime discoverability với tài liệu dành cho nhà phát triển, mô tả relation và affordance, công bố profile ALPS và tạo link documentation có kiểm thử bằng Spring REST Docs.
+This lesson belongs to the **Web API design** chapter in the **SPRING_HATEOAS** module, focusing on how to design documentation for hypermedia APIs—combining runtime discoverability with developer docs, documenting relations and affordances, exposing ALPS profiles, and generating tested link documentation with Spring REST Docs.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt hypermedia runtime metadata với tài liệu API dành cho con người.
-- Xây dựng bảng mô tả relation và điều kiện xuất hiện của link.
-- Sử dụng `profile` link và ALPS để mô tả semantics của resource.
-- Phân biệt vai trò của HAL, HAL-FORMS và ALPS.
-- Mô tả affordance, HTTP method, input/output và validation.
-- Tạo snippet link bằng Spring REST Docs và MockMvc.
-- Dùng `optional()`, `ignored()` và `relaxedLinks()` đúng ngữ cảnh.
-- Kiểm thử tài liệu đồng bộ với response thực tế.
-- Tổ chức tài liệu về authentication, authorization, lỗi và deprecation.
+- Distinguish runtime hypermedia metadata from human-readable API documentation.
+- Build a table describing relations and link presence conditions.
+- Use `profile` links and ALPS to describe resource semantics.
+- Distinguish the roles of HAL, HAL-FORMS, and ALPS.
+- Document affordances, HTTP methods, inputs/outputs, and validation.
+- Generate link snippets using Spring REST Docs and MockMvc.
+- Use `optional()`, `ignored()`, and `relaxedLinks()` in the right contexts.
+- Test that documentation stays in sync with actual responses.
+- Organize documentation covering authentication, authorization, errors, and deprecation.
 
-## 1. Hypermedia không thay thế toàn bộ tài liệu API
+## 1. Hypermedia Does Not Replace Full API Documentation
 
-Một response HAL có thể công bố các link:
+A HAL response might advertise links like this:
 
 ```json
 {
@@ -34,93 +34,93 @@ Một response HAL có thể công bố các link:
 }
 ```
 
-Client có thể khám phá URI bằng relation `self`, `customer` và `cancel`. Nhưng chỉ nhìn response này, một nhà phát triển tích hợp vẫn chưa biết:
+Clients can discover URIs using the `self`, `customer`, and `cancel` relations. Yet looking only at this response, an integration developer still does not know:
 
-- `customer` trả về loại representation nào và cần quyền gì.
-- `cancel` dùng `POST`, `DELETE` hay một method khác.
-- Request hủy có cần body, media type hoặc trường `reason` không.
-- Link `cancel` chỉ xuất hiện khi đơn hàng đang `PENDING` hay trong mọi trạng thái.
-- Server phản hồi thế nào nếu đơn hàng đã được giao hoặc người dùng không có quyền hủy.
-- Client cần xử lý những status code và lỗi nghiệp vụ nào.
+- What kind of representation `customer` returns and what permissions it requires.
+- Whether `cancel` uses `POST`, `DELETE`, or another HTTP method.
+- Whether a cancellation request requires a body, media type, or `reason` field.
+- Whether the `cancel` link appears only when the order is `PENDING` or in all states.
+- How the server responds if the order has already shipped or the user lacks permission to cancel.
+- Which status codes and business errors the client needs to handle.
 
-Vì vậy, nên xem tài liệu API có hypermedia gồm hai lớp bổ trợ:
+Therefore, hypermedia API documentation should be viewed as two complementary layers:
 
-| Lớp | Mục đích | Ví dụ |
+| Layer | Purpose | Examples |
 |---|---|---|
-| Runtime hypermedia | Cho client biết có thể điều hướng hoặc thực hiện thao tác nào tại thời điểm nhận response | `_links`, relation, URI template, affordance, HAL-FORMS template. |
-| Tài liệu dành cho con người | Giải thích semantics, điều kiện, payload, lỗi, bảo mật, ví dụ và quy trình tích hợp | ALPS profile, Spring REST Docs snippets, guide và bảng hợp đồng. |
+| Runtime hypermedia | Tells the client where it can navigate or which actions are available at the moment a response is received | `_links`, relations, URI templates, affordances, HAL-FORMS templates. |
+| Human-readable documentation | Explains semantics, conditions, payloads, errors, security, examples, and integration workflows | ALPS profiles, Spring REST Docs snippets, guides, and contract tables. |
 
-Hypermedia giúp client giảm phụ thuộc vào URL hard-code. Tài liệu dành cho con người giúp đội tích hợp hiểu hợp đồng, thiết kế client và xử lý các trường hợp mà response runtime không thể giải thích đầy đủ.
+Hypermedia helps clients reduce dependence on hardcoded URLs. Human-readable documentation helps integration teams understand the contract, design clients, and handle cases that runtime responses alone cannot fully explain.
 
-## 2. Những nội dung cần có trong tài liệu hypermedia
+## 2. What Hypermedia Documentation Should Include
 
-Với mỗi resource, tài liệu nên trả lời các câu hỏi sau:
+For each resource, documentation should answer the following questions:
 
-1. **Resource là gì?** Nêu mục đích, danh tính, media type và cách client khám phá resource.
-2. **Representation có gì?** Mô tả field quan trọng, kiểu dữ liệu, ý nghĩa và các field có thể vắng mặt.
-3. **Có relation nào?** Ghi tên relation, ý nghĩa, đích, điều kiện xuất hiện và link có bắt buộc hay không.
-4. **Có affordance nào?** Mô tả method, target, input, output, content type và điều kiện thực hiện.
-5. **Lỗi nào có thể xảy ra?** Nêu status code, mã lỗi nghiệp vụ và cách client khôi phục.
-6. **Quyền nào cần có?** Mô tả authentication, authorization và những giới hạn dữ liệu.
-7. **Thay đổi hợp đồng ra sao?** Ghi nhận deprecation, profile, phiên bản và quy tắc tương thích.
+1. **What is the resource?** State its purpose, identity, media types, and how clients discover it.
+2. **What is in the representation?** Describe key fields, data types, meanings, and fields that may be absent.
+3. **Which relations exist?** Record relation names, meanings, targets, presence conditions, and whether links are required.
+4. **Which affordances exist?** Describe methods, targets, inputs, outputs, content types, and preconditions.
+5. **What errors can occur?** Specify status codes, business error codes, and client recovery steps.
+6. **What permissions are required?** Document authentication, authorization, and data-scoping restrictions.
+7. **How does the contract evolve?** Record deprecations, profiles, versions, and compatibility rules.
 
-Một bảng relation nên có ít nhất các cột sau:
+A relation table should contain at least the following columns:
 
-| Relation | Ý nghĩa | Khi nào xuất hiện | Đích/ghi chú |
+| Relation | Meaning | When it appears | Target / notes |
 |---|---|---|---|
-| `self` | URI của đơn hàng hiện tại | Luôn có trên item representation | Dùng để tải lại resource. |
-| `customer` | Khách hàng liên quan | Khi đơn hàng có khách hàng | GET resource khách hàng. |
-| `cancel` | Điểm truy cập thao tác hủy | Khi đơn hàng có thể hủy và người dùng được phép thấy thao tác | Có thể đi kèm affordance POST với input `reason`. |
-| `invoice` | Hóa đơn của đơn hàng | Sau khi hóa đơn được phát hành | GET tài liệu hóa đơn; có thể có `type=application/pdf`. |
+| `self` | URI of the current order | Always present on item representations | Used to reload the resource. |
+| `customer` | Associated customer | When the order has a customer | GET the customer resource. |
+| `cancel` | Entry point for the cancel operation | When the order is cancellable and the user is permitted to see the action | May carry a POST affordance with input `reason`. |
+| `invoice` | Order invoice | After the invoice is issued | GET the invoice document; may include `type=application/pdf`. |
 
-Relation mô tả semantics ổn định; `href` là URI cụ thể. Đừng đưa URL đầy đủ vào tài liệu như một giá trị client phải ghép lại. Hãy chỉ rõ client cần theo relation nào và dùng `href` từ response.
+Relations express stable semantics; `href` is the concrete URI. Do not put full URLs in documentation as values clients are expected to assemble manually. Specify which relations clients should follow and instruct them to use `href` from responses.
 
-## 3. Tài liệu relation và link
+## 3. Documenting Relations and Links
 
-Relation cần được mô tả theo ngữ nghĩa, không theo tên method hoặc cấu trúc controller. Ví dụ `cancel` có nghĩa là điểm truy cập để hủy đơn hàng; client không cần biết controller tên `OrderCancellationController`.
+Relations should be documented by semantics, not by Java method names or controller structures. For example, `cancel` means the entry point to cancel an order; clients do not need to know the controller is named `OrderCancellationController`.
 
-Khi tài liệu một relation, hãy mô tả:
+When documenting a relation, describe:
 
-- Tên relation và URI định danh nếu là extension relation.
-- Ý nghĩa và resource hoặc hành động mà nó đại diện.
-- Điều kiện server công bố link.
-- HTTP method và media type nếu link gắn với affordance.
-- Dữ liệu đầu vào và kết quả dự kiến.
-- Link có thể vắng mặt trong trạng thái nào.
-- Link có thể bị deprecated hay không và tài liệu thay thế ở đâu.
+- The relation name and identifying URI if it is an extension relation.
+- Its meaning and the resource or action it represents.
+- Conditions under which the server advertises the link.
+- HTTP method and media type if the link carries an affordance.
+- Input data and expected outcome.
+- States in which the link may be absent.
+- Whether the link is deprecated and where replacement docs live.
 
-Ví dụ mô tả relation `cancel`:
+Example documentation for the `cancel` relation:
 
-| Thuộc tính | Nội dung |
+| Attribute | Details |
 |---|---|
-| Relation | `https://api.example.com/rels/cancel` hoặc CURIE `acme:cancel` trong HAL. |
-| Ý nghĩa | Bắt đầu yêu cầu hủy đơn hàng. |
-| Điều kiện | Đơn hàng ở trạng thái `PENDING` và người dùng có quyền hủy. |
-| Method | `POST` theo affordance được công bố. |
-| Input | `application/json`, trường `reason` bắt buộc. |
-| Thành công | Trả representation đơn hàng với trạng thái mới. |
-| Lỗi | `409 Conflict` nếu trạng thái không còn cho phép hủy; `403 Forbidden` nếu thiếu quyền. |
+| Relation | `https://api.example.com/rels/cancel` or CURIE `acme:cancel` in HAL. |
+| Meaning | Initiates an order cancellation request. |
+| Condition | Order is in `PENDING` state and caller has cancel permission. |
+| Method | `POST` per advertised affordance. |
+| Input | `application/json`, required field `reason`. |
+| Success | Returns the order representation with its updated state. |
+| Errors | `409 Conflict` if state no longer allows cancellation; `403 Forbidden` if unauthorized. |
 
-Nếu relation là extension relation, dùng URI ổn định và tài liệu hóa semantics tại URI đó hoặc trong profile. Nếu dùng CURIE, ghi rõ prefix được mở rộng thành URI nào. Không đổi relation chỉ vì URL hoặc tên class Java thay đổi.
+If a relation is an extension relation, use a stable URI and document its semantics at that URI or in a profile. If using a CURIE, state clearly which URI the prefix expands to. Never rename a relation merely because a URL or Java class name changed.
 
-## 4. HAL công bố link; ALPS mô tả semantics
+## 4. HAL Advertises Links; ALPS Describes Semantics
 
-HAL mô tả cấu trúc representation và các link điều hướng. Một HAL resource thường có `_links` và có thể có `_embedded`. Tuy nhiên, một link HAL đơn giản không tự mô tả đầy đủ method, schema request hoặc validation.
+HAL describes representation structure and navigation links. A HAL resource typically contains `_links` and may contain `_embedded`. However, a plain HAL link does not describe methods, request schemas, or validation on its own.
 
-ALPS (*Application-Level Profile Semantics*) là định dạng metadata dùng để mô tả semantics của resource theo cách độc lập với media type biểu diễn. Một ALPS profile có thể mô tả:
+ALPS (*Application-Level Profile Semantics*) is a metadata format for describing resource semantics independently of the presentation media type. An ALPS profile can describe:
 
-- Các thuộc tính mang ý nghĩa trong representation.
-- Các relation hoặc descriptor liên quan.
-- Các state transition mà API hỗ trợ.
-- Kiểu transition như `SAFE`, `IDEMPOTENT`, `UNSAFE`.
-- Liên kết giữa transition và resource type bằng `rt`.
-- Tài liệu giải thích bằng descriptor `doc`.
+- Semantic properties inside representations.
+- Related relations or descriptors.
+- State transitions supported by the API.
+- Transition types such as `SAFE`, `IDEMPOTENT`, and `UNSAFE`.
+- Links between transitions and resource types via `rt`.
+- Explanatory documentation via `doc` descriptors.
 
-ALPS không thay thế HAL. HAL là representation mà client đọc để điều hướng; ALPS là profile mô tả semantics của representation và các thao tác.
+ALPS does not replace HAL. HAL is the representation clients parse to navigate; ALPS is the profile describing the semantics of representations and operations.
 
-## 5. Khám phá profile link trong Spring Data REST
+## 5. Discovering Profile Links in Spring Data REST
 
-Spring Data REST cung cấp ALPS document cho các repository được export. Ở root resource, client có thể thấy link `profile`:
+Spring Data REST provides ALPS documents for exported repositories. At the root resource, clients can see a `profile` link:
 
 ```json
 {
@@ -132,7 +132,7 @@ Spring Data REST cung cấp ALPS document cho các repository được export. �
 }
 ```
 
-Client theo `/profile` để khám phá profile của từng resource:
+Clients follow `/profile` to discover profiles for individual resources:
 
 ```json
 {
@@ -144,20 +144,20 @@ Client theo `/profile` để khám phá profile của từng resource:
 }
 ```
 
-Sau đó client theo link `orders` để lấy ALPS metadata cho resource đơn hàng. Collection resource cũng có thể công bố link `profile` trỏ tới profile tương ứng.
+Clients then follow the `orders` link to retrieve ALPS metadata for the order resource. Collection resources can also advertise a `profile` link pointing to their respective profile.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /profile/orders HTTP/1.1
 Accept: application/alps+json
 ```
 
-Response có media type `application/alps+json`, khác với `application/hal+json`. Root `profile` link là một entry duy nhất; `/profile` cung cấp các link riêng cho từng resource type.
+The response uses the `application/alps+json` media type, distinct from `application/hal+json`. The root `profile` link serves as a single entry point; `/profile` provides dedicated links for each resource type.
 
-## 6. Đọc ALPS descriptor
+## 6. Reading ALPS Descriptors
 
-Một ALPS document có thể mô tả representation và các transition. Ví dụ rút gọn:
+An ALPS document can describe representations and transitions. Abbreviated example:
 
 ```json
 {
@@ -187,24 +187,24 @@ Một ALPS document có thể mô tả representation và các transition. Ví d
 }
 ```
 
-Các type thường gặp:
+Common descriptor types:
 
-| ALPS type | Ý nghĩa | Ví dụ thao tác |
+| ALPS type | Meaning | Example operations |
 |---|---|---|
-| `SEMANTIC` | Thuộc tính hoặc phần tử ngữ nghĩa trong representation | `status`, `total`, `customerId`. |
-| `SAFE` | Transition an toàn, không làm thay đổi trạng thái server | `GET`, `HEAD`. |
-| `IDEMPOTENT` | Transition có thể thay đổi trạng thái nhưng lặp lại cùng request có hiệu ứng tương đương | `PUT`, `DELETE`. |
-| `UNSAFE` | Transition không an toàn và không đảm bảo idempotent | `POST` tạo yêu cầu hủy hoặc tạo thanh toán. |
+| `SEMANTIC` | Semantic property or element in a representation | `status`, `total`, `customerId`. |
+| `SAFE` | Safe transition that does not modify server state | `GET`, `HEAD`. |
+| `IDEMPOTENT` | Transition that may modify state where repeating the same request has equivalent effect | `PUT`, `DELETE`. |
+| `UNSAFE` | Unsafe transition that is not guaranteed idempotent | `POST` creating a cancellation request or payment. |
 
-`id` định danh descriptor; `name` nêu tên semantics hoặc transition; `type` mô tả loại descriptor; `rt` tham chiếu resource type mà transition trả về hoặc liên quan tới. `descriptor` lồng nhau có thể mô tả các thuộc tính hoặc lựa chọn của một transition. `doc` cung cấp thông tin giải thích cho descriptor.
+`id` identifies the descriptor; `name` gives the semantic or transition name; `type` describes the descriptor kind; `rt` references the resource type returned or targeted by the transition. Nested `descriptor` arrays can describe properties or options of a transition. `doc` provides explanatory text for a descriptor.
 
-ALPS là metadata ngữ nghĩa, không phải schema validation đầy đủ. Đừng suy ra mọi ràng buộc kiểu, giới hạn độ dài hoặc quy tắc bảo mật chỉ từ descriptor. Hãy bổ sung tài liệu payload và lỗi tương ứng.
+ALPS is semantic metadata, not a full validation schema. Do not infer every type constraint, length limit, or security rule from descriptors alone. Complement ALPS with payload and error documentation.
 
-## 7. Tạo ALPS profile bằng Spring HATEOAS
+## 7. Creating ALPS Profiles with Spring HATEOAS
 
-Spring HATEOAS cung cấp kiểu `Alps` và builder để tạo ALPS document. Không cần kích hoạt một hypermedia type riêng chỉ để trả `Alps`; controller MVC hoặc WebFlux có thể trả kiểu này với media type `application/alps+json`.
+Spring HATEOAS provides the `Alps` type and builders for constructing ALPS documents. You do not need to enable a special hypermedia type solely to return `Alps`; MVC or WebFlux controllers can return it with the `application/alps+json` media type.
 
-Ví dụ khung controller:
+Controller skeleton example:
 
 ```java
 import java.util.List;
@@ -247,22 +247,22 @@ class OrderProfileController {
 }
 ```
 
-Ví dụ minh họa cách ghép descriptor; các kiểu `Descriptor` và `Type` thuộc API ALPS của Spring HATEOAS và cần import từ package `org.springframework.hateoas.mediatype.alps`. Với profile lớn, nên tách hàm tạo descriptor và kiểm thử JSON output. Có thể thêm `doc` và `ext` để liên kết tới tài liệu giải thích hoặc semantics mở rộng.
+This example demonstrates composing descriptors; `Descriptor` and `Type` belong to Spring HATEOAS's ALPS API and must be imported from `org.springframework.hateoas.mediatype.alps`. For large profiles, extract descriptor factory methods and test the serialized JSON output. You can add `doc` and `ext` to link to explanatory documentation or extended semantics.
 
-Nếu dùng Spring Data REST, framework đã cung cấp profile cho repository được export. Chỉ tự tạo profile controller khi cần metadata riêng, hoặc khi API không dựa trên repository exporter.
+If you use Spring Data REST, the framework already generates profiles for exported repositories. Create custom profile controllers only when custom metadata is needed or when the API is not backed by repository exporters.
 
-## 8. HAL-FORMS mô tả form và dữ liệu đầu vào
+## 8. HAL-FORMS Describes Forms and Input Data
 
-ALPS mô tả semantics và transition ở mức profile. HAL-FORMS mô tả chi tiết hơn cách thực hiện một transition bằng `_templates`, bao gồm:
+ALPS describes semantics and transitions at the profile level. HAL-FORMS describes how to execute a transition in greater detail using `_templates`, including:
 
-- `title`: nhãn của thao tác.
+- `title`: label for the operation.
 - `method`: HTTP method.
-- `target`: URI nhận request.
-- `contentType`: media type của request body.
-- `properties`: danh sách field đầu vào.
-- `required`, `readOnly`, `type`, `value`, `options` và constraints.
+- `target`: URI receiving the request.
+- `contentType`: media type of the request body.
+- `properties`: list of input fields.
+- `required`, `readOnly`, `type`, `value`, `options`, and constraints.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -271,14 +271,14 @@ Ví dụ:
   },
   "_templates": {
     "cancelOrder": {
-      "title": "Hủy đơn hàng",
+      "title": "Cancel order",
       "method": "POST",
       "target": "/orders/42/cancellation",
       "contentType": "application/json",
       "properties": [
         {
           "name": "reason",
-          "prompt": "Lý do hủy",
+          "prompt": "Cancellation reason",
           "type": "text",
           "required": true,
           "maxLength": 500
@@ -289,11 +289,11 @@ Ví dụ:
 }
 ```
 
-Client có thể tạo form từ template thay vì đoán method và request body. HAL-FORMS vẫn không thay thế tài liệu nghiệp vụ: tài liệu nên giải thích khi nào được hủy, ý nghĩa của `reason`, lỗi có thể gặp và trạng thái mới sau khi hủy.
+Clients can build forms from templates rather than guessing methods and request bodies. Still, HAL-FORMS does not replace business documentation: docs should explain when cancellation is allowed, what `reason` means, possible errors, and the resulting state after cancellation.
 
-## 9. Mô tả affordance bằng Spring HATEOAS
+## 9. Describing Affordances with Spring HATEOAS
 
-Spring HATEOAS cho phép gắn nhiều affordance vào một link. Ví dụ một self link có thể liên quan tới `GET`, `PUT` và `PATCH`:
+Spring HATEOAS lets you attach multiple affordances to a single link. For example, a self link might relate to `GET`, `PUT`, and `PATCH`:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -315,17 +315,17 @@ EntityModel<Order> one(@PathVariable Long id) {
 }
 ```
 
-Đây là phần thân của một method controller; ví dụ giả định `orderService` đã được inject và `update(...)`, `patch(...)` được khai báo trong cùng controller với `@PutMapping` và `@PatchMapping`. Các method này cần request body và response type rõ ràng. Spring HATEOAS phân tích metadata của controller để media type cụ thể có thể biểu diễn affordance.
+This is the body of a controller method; the example assumes `orderService` is injected and `update(...)` and `patch(...)` are declared in the same controller with `@PutMapping` and `@PatchMapping`. Those methods need explicit request body and response types. Spring HATEOAS inspects controller metadata so specific media types can render the affordances.
 
-Affordance là mô tả khả năng của link. Nó không tự động tạo endpoint hoặc đảm bảo người dùng có quyền thực hiện. Endpoint vẫn phải xác thực, phân quyền và kiểm tra trạng thái domain khi nhận request.
+An affordance describes a capability of a link. It does not automatically create an endpoint or guarantee that the user is authorized to execute it. Endpoints must still authenticate, authorize, and check domain state on incoming requests.
 
-## 10. Tạo tài liệu link có kiểm thử bằng Spring REST Docs
+## 10. Generating Tested Link Documentation with Spring REST Docs
 
-Spring REST Docs tạo snippet tài liệu từ request/response thực tế của test. Với hypermedia, `links(...)` và `linkWithRel(...)` tạo bảng mô tả link trong response. Khi response dùng `application/hal+json`, REST Docs tự nhận diện cấu trúc `_links`.
+Spring REST Docs generates documentation snippets from actual HTTP requests and responses executed in tests. For hypermedia, `links(...)` and `linkWithRel(...)` generate a table documenting links in the response. When the response uses `application/hal+json`, REST Docs automatically recognizes the `_links` structure.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
-Trong module test, thêm `spring-restdocs-mockmvc` với phiên bản tương thích với Spring REST Docs đang dùng. Nếu dự án dùng Spring Boot dependency management, để BOM quản lý phiên bản; nếu không, khai báo phiên bản Spring REST Docs đồng bộ cho các artifact.
+In your test module, add `spring-restdocs-mockmvc` with a version compatible with the Spring REST Docs release in use. If the project uses Spring Boot dependency management, let the BOM manage versions; otherwise declare consistent Spring REST Docs versions across artifacts.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -356,56 +356,56 @@ class OrderApiDocumentationTests {
                 .andExpect(status().isOk())
                 .andDo(document("orders/get-order",
                         links(
-                                linkWithRel("self").description("URI của đơn hàng hiện tại"),
-                                linkWithRel("customer").description("Khách hàng sở hữu đơn hàng"),
-                                linkWithRel("cancel").description("Điểm truy cập yêu cầu hủy đơn hàng").optional()
+                                linkWithRel("self").description("URI of the current order"),
+                                linkWithRel("customer").description("Customer owning the order"),
+                                linkWithRel("cancel").description("Entry point to request order cancellation").optional()
                         )));
     }
 }
 ```
 
-Test cần có fixture để response `/orders/42` chứa các link `self` và `customer`; link `cancel` có thể vắng mặt nên descriptor được đánh dấu `optional()`. Snippet tạo ra thường có tên `links.adoc` trong thư mục `orders/get-order` dưới output directory.
+The test needs fixtures so the `/orders/42` response includes `self` and `customer` links; the `cancel` link may be absent, so its descriptor is marked `optional()`. The generated snippet is normally named `links.adoc` inside `orders/get-order` under the output directory.
 
-Nếu một link có `title`, có thể bỏ description trong descriptor để Spring REST Docs dùng title. Nếu cả description và title đều không có, việc tạo snippet sẽ thất bại.
+If a link already carries a `title`, you can omit the description in the descriptor and let Spring REST Docs use the title. If both description and title are absent, snippet generation fails.
 
-## 11. REST Docs giúp phát hiện tài liệu lệch với API
+## 11. REST Docs Catches Drift Between Docs and the API
 
-Mặc định, `links(...)` kiểm tra hai chiều:
+By default, `links(...)` enforces two-way checks:
 
-- Response có link nhưng không có descriptor tương ứng: test thất bại.
-- Descriptor bắt buộc nhưng response không có link: test thất bại.
+- A link is present in the response without a matching descriptor: the test fails.
+- A required descriptor is declared while the response lacks that link: the test fails.
 
-Đây là cơ chế hữu ích để phát hiện API thêm hoặc xóa relation mà tài liệu chưa cập nhật. Với relation xuất hiện theo trạng thái, có thể:
+This is an effective safeguard for catching relations added to or removed from the API without updating docs. For state-dependent relations, you can:
 
-- Dùng `.optional()` nếu link có thể vắng mặt trong scenario test.
-- Dùng `.ignored()` cho link chung không cần lặp lại trong mọi trang tài liệu.
-- Dùng `relaxedLinks(...)` nếu snippet chỉ tập trung vào một tập link và chấp nhận các link khác trong response.
+- Use `.optional()` if the link may be absent in the test scenario.
+- Use `.ignored()` for common links that do not need repeating on every documentation page.
+- Use `relaxedLinks(...)` if a snippet focuses on a subset of links and intentionally permits other links in the response.
 
-Ví dụ bỏ qua link phổ biến `self` và `curies`:
+Example ignoring common `self` and `curies` links:
 
 ```java
 links(
         linkWithRel("self").ignored().optional(),
         linkWithRel("curies").ignored(),
-        linkWithRel("customer").description("Khách hàng của đơn hàng"),
-        linkWithRel("cancel").description("Yêu cầu hủy đơn hàng").optional()
+        linkWithRel("customer").description("Customer for the order"),
+        linkWithRel("cancel").description("Request order cancellation").optional()
 )
 ```
 
-Nên tài liệu hóa link chung một lần trong phần tổng quan, sau đó bỏ qua chúng ở các snippet chi tiết. Tránh dùng `relaxedLinks` cho toàn bộ tài liệu nếu mục tiêu là phát hiện link mới chưa được giải thích.
+Document common links once in an overview section, then ignore them in detailed snippets. Avoid using `relaxedLinks` everywhere if your goal is to detect newly added undocumented links.
 
-## 12. Chọn LinkExtractor phù hợp
+## 12. Choosing the Right LinkExtractor
 
-Spring REST Docs hiểu hai định dạng link mặc định:
+Spring REST Docs understands two link formats out of the box:
 
-| Định dạng | Vị trí link | Cách trích xuất |
+| Format | Link location | Extraction |
 |---|---|---|
-| HAL | Map `_links` | Tự nhận diện khi `Content-Type` tương thích `application/hal+json`; có thể chỉ định `halLinks()`. |
-| Atom | Array `links` | Tự nhận diện theo content type tương ứng; có thể chỉ định `atomLinks()`. |
+| HAL | `_links` map | Auto-detected when `Content-Type` is compatible with `application/hal+json`; can specify `halLinks()`. |
+| Atom | `links` array | Auto-detected for matching content types; can specify `atomLinks()`. |
 
-Nếu response dùng cấu trúc link khác, có thể truyền `LinkExtractor` tùy chỉnh vào `links(...)`. Không nên giả định REST Docs sẽ hiểu mọi định dạng hypermedia chỉ bằng cách nhìn tên field.
+If responses use a different link structure, pass a custom `LinkExtractor` to `links(...)`. Do not assume REST Docs understands arbitrary hypermedia formats merely by field name.
 
-Ví dụ khi response dùng content type riêng nhưng payload theo HAL:
+Example when a response uses a custom content type with a HAL payload structure:
 
 ```java
 import static org.springframework.restdocs.hypermedia.HypermediaDocumentation.halLinks;
@@ -415,76 +415,76 @@ import static org.springframework.restdocs.mockmvc.MockMvcRestDocumentation.docu
 
 document("orders/get-order",
         links(halLinks(),
-                linkWithRel("self").description("Đơn hàng hiện tại"),
-                linkWithRel("customer").description("Khách hàng liên quan")));
+                linkWithRel("self").description("Current order"),
+                linkWithRel("customer").description("Associated customer")));
 ```
 
-Nếu API sử dụng media type riêng, hãy kiểm thử `LinkExtractor` trên response thực tế trước khi tin rằng snippet đã mô tả đủ relation.
+If your API uses a custom media type, test the `LinkExtractor` against real responses before assuming generated snippets cover all relations.
 
-## 13. Kết hợp link snippets với payload documentation
+## 13. Combining Link Snippets with Payload Documentation
 
-Tài liệu API không chỉ có link. Spring REST Docs còn có thể tạo snippet cho request fields, response fields, path parameters, query parameters, request/response parts và HTTP headers.
+API documentation covers more than links. Spring REST Docs can also generate snippets for request fields, response fields, path parameters, query parameters, request/response parts, and HTTP headers.
 
-Với một endpoint hủy đơn hàng, tài liệu nên có:
+For an order cancellation endpoint, documentation should include:
 
-- Link snippet của resource đơn hàng để giải thích relation `cancel`.
-- Request fields để giải thích `reason` và validation.
-- Response fields hoặc response body snippet để mô tả trạng thái mới.
-- Path/query parameter snippet nếu endpoint có tham số.
-- Header snippet để giải thích media type và authentication.
-- Error response snippets cho `400`, `403`, `404`, `409`.
+- The order resource's link snippet explaining the `cancel` relation.
+- Request fields explaining `reason` and its validation constraints.
+- Response fields or response body snippet describing the updated state.
+- Path/query parameter snippets if the endpoint accepts parameters.
+- Header snippets explaining media types and authentication.
+- Error response snippets for `400`, `403`, `404`, and `409`.
 
-Các snippet có thể được include vào một trang AsciiDoc tổng hợp:
+Snippets can be included into a consolidated AsciiDoc page:
 
 ```adoc
 = Order API
 
-== Đọc đơn hàng
+== Reading an order
 
 include::{snippets}/orders/get-order/http-request.adoc[]
 include::{snippets}/orders/get-order/http-response.adoc[]
 include::{snippets}/orders/get-order/links.adoc[]
 
-== Hủy đơn hàng
+== Cancelling an order
 
 include::{snippets}/orders/cancel-order/http-request.adoc[]
 include::{snippets}/orders/cancel-order/request-fields.adoc[]
 include::{snippets}/orders/cancel-order/http-response.adoc[]
 ```
 
-Đường dẫn snippet phụ thuộc identifier truyền vào `document(...)` và output directory của Spring REST Docs. Hãy include đúng tên snippet được build sinh ra.
+Snippet paths depend on the identifier passed to `document(...)` and Spring REST Docs' output directory. Include the exact snippet filenames produced by the build.
 
-## 14. Tài liệu lỗi và bảo mật
+## 14. Documenting Errors and Security
 
-Hypermedia không thay thế tài liệu về lỗi hoặc bảo mật. Với mỗi thao tác, nên ghi rõ:
+Hypermedia does not replace documentation for errors or security. For every operation, document clearly:
 
-| Chủ đề | Nội dung cần tài liệu hóa |
+| Topic | Content to document |
 |---|---|
-| Authentication | Cơ chế gửi credential, token expiry và cách refresh nếu có. |
-| Authorization | Role/scope cần thiết và điều kiện link có thể bị ẩn. |
-| Validation | Field bắt buộc, kiểu dữ liệu, giới hạn và lỗi validation. |
-| Domain conflict | Các trạng thái nghiệp vụ khiến thao tác bị từ chối, thường là `409 Conflict`. |
-| Not found | Resource không tồn tại hoặc không còn truy cập được. |
-| Rate limiting | Giới hạn request và cách xử lý `429 Too Many Requests` nếu API áp dụng. |
-| Retry | Thao tác nào an toàn để retry; cách dùng idempotency key nếu có. |
+| Authentication | How credentials are sent, token expiration, and refresh flows if applicable. |
+| Authorization | Required roles/scopes and conditions under which links may be omitted. |
+| Validation | Required fields, data types, limits, and validation error formats. |
+| Domain conflict | Business states that reject the operation, typically `409 Conflict`. |
+| Not found | Resource does not exist or is no longer accessible. |
+| Rate limiting | Request quotas and how to handle `429 Too Many Requests` if enforced. |
+| Retries | Which operations are safe to retry; how to use idempotency keys if supported. |
 
-Link chỉ cho biết server công bố khả năng hoặc điểm điều hướng trong representation hiện tại. Nó không phải bằng chứng rằng request chắc chắn thành công hoặc người dùng được phép thực hiện. Server phải kiểm tra quyền và trạng thái ở mỗi request.
+A link only indicates that the server advertises a capability or navigation target in the current representation. It is not a guarantee that the request will succeed or that the caller is authorized to perform it. The server must enforce permissions and state checks on every request.
 
-Nếu một link bị ẩn vì quyền, tài liệu nên giải thích nguyên tắc chung mà không làm lộ dữ liệu hoặc policy nhạy cảm. Không mô tả một link như public chỉ vì nó xuất hiện trong ví dụ test.
+If a link is hidden due to permissions, documentation should explain the general rule without leaking sensitive data or policies. Never document a link as public simply because it appears in a test example.
 
-## 15. Tài liệu hóa deprecation và tiến hóa hợp đồng
+## 15. Documenting Deprecation and Contract Evolution
 
-API hypermedia có thể thay đổi route mà không làm client phụ thuộc trực tiếp vào URL, nhưng relation và semantics vẫn cần được quản lý ổn định.
+A hypermedia API can change routes without breaking clients that avoid coupling directly to URLs, yet relations and semantics still require stable management.
 
-Khi relation cũ được thay thế:
+When an old relation is being replaced:
 
-1. Công bố relation mới và tài liệu semantics tương ứng.
-2. Nếu có thể, giữ relation cũ trong giai đoạn chuyển tiếp.
-3. Dùng metadata `deprecation` của link để trỏ tới tài liệu giải thích thay đổi.
-4. Ghi rõ thời điểm ngừng hỗ trợ, hành vi thay thế và client cần cập nhật gì.
-5. Kiểm thử cả representation cũ và mới trong giai đoạn tương thích.
+1. Publish the new relation and document its semantics.
+2. Keep the old relation during a transition window whenever possible.
+3. Use link `deprecation` metadata to point to documentation explaining the change.
+4. State the end-of-support timeline, replacement behavior, and what clients need to update.
+5. Test both old and new representations during the compatibility window.
 
-Ví dụ link deprecated:
+Deprecated link example:
 
 ```java
 Link legacy = Link.of("/legacy/orders/42")
@@ -492,11 +492,11 @@ Link legacy = Link.of("/legacy/orders/42")
         .withDeprecation("https://docs.example.com/deprecations/legacy-order");
 ```
 
-`deprecation` là URI dẫn tới tài liệu giải thích, không phải ngày hết hạn hoặc cờ boolean. Tài liệu tại URI đó cần mô tả lý do, replacement relation, thời gian chuyển đổi và tác động tới client.
+`deprecation` is a URI pointing to explanatory documentation, not an expiration date or a boolean flag. The document at that URI should describe the reason, replacement relation, migration timeline, and client impact.
 
-## 16. Tổ chức tài liệu cho một API lớn
+## 16. Organizing Documentation for a Large API
 
-Với API có nhiều resource, nên tổ chức tài liệu theo resource và workflow thay vì chỉ theo controller hoặc package Java:
+For an API with many resources, organize documentation by resource and workflow rather than mirroring controllers or Java packages:
 
 ```text
 api-docs/
@@ -519,65 +519,65 @@ api-docs/
     └── customers-alps.json
 ```
 
-Phần overview giới thiệu base entry point, media type, authentication và cách client khám phá link. Trang resource mô tả representation và relation. Trang workflow giải thích chuỗi transition nghiệp vụ. Profile ALPS hoặc schema có thể được công bố riêng và liên kết từ resource tương ứng.
+The overview introduces the base entry point, media types, authentication, and how clients discover links. Resource pages describe representations and relations. Workflow pages explain sequences of business transitions. ALPS profiles or schemas can be published separately and linked from their corresponding resources.
 
-Không cần sao chép mọi relation chung vào mọi trang. Có thể định nghĩa `self`, `profile`, `curies` một lần trong overview rồi dùng snippet chung để bỏ qua chúng ở các endpoint khác.
+There is no need to duplicate common relations on every page. Define `self`, `profile`, and `curies` once in the overview, then use shared snippets or ignore them in individual endpoint docs.
 
-## 17. Quy trình tài liệu hóa một workflow hypermedia
+## 17. Workflow for Documenting a Hypermedia Flow
 
-Ví dụ workflow thanh toán đơn hàng:
+Example order payment workflow:
 
-1. Client theo `orders` từ API root và lấy collection.
-2. Client theo `self` của item đơn hàng.
-3. Representation công bố relation `payment` khi đơn hàng cần thanh toán.
-4. Affordance hoặc HAL-FORMS template mô tả `POST`, target, content type và input.
-5. Client gửi request và nhận representation mới.
-6. Representation mới có thể công bố `receipt` và không còn `payment`.
+1. The client follows `orders` from the API root and retrieves the collection.
+2. The client follows `self` on an order item.
+3. The representation advertises the `payment` relation when the order requires payment.
+4. An affordance or HAL-FORMS template describes `POST`, target, content type, and inputs.
+5. The client submits the request and receives an updated representation.
+6. The new representation may advertise `receipt` and omit `payment`.
 
-Tài liệu workflow nên ghi rõ từng bước, relation cần theo, trạng thái trước/sau, input và lỗi có thể xảy ra. REST Docs test từng bước để đảm bảo link và payload thực tế khớp với snippet.
+Workflow documentation should spell out each step, the relation to follow, pre/post states, inputs, and potential errors. REST Docs tests each step to ensure actual links and payloads match the snippets.
 
-Ví dụ bảng workflow:
+Example workflow table:
 
-| Bước | Resource/Relation | Điều kiện | Kết quả |
+| Step | Resource / Relation | Condition | Outcome |
 |---|---|---|---|
-| 1 | API root → `orders` | Client đã xác thực | URI collection đơn hàng. |
-| 2 | Order item → `payment` | Đơn hàng ở trạng thái `AWAITING_PAYMENT` | Điểm truy cập thanh toán. |
-| 3 | Affordance `POST` | Client có quyền thanh toán | Request tạo giao dịch. |
-| 4 | Payment response → `receipt` | Thanh toán thành công | Link tới biên nhận. |
+| 1 | API root → `orders` | Client is authenticated | Orders collection URI. |
+| 2 | Order item → `payment` | Order is in `AWAITING_PAYMENT` state | Payment entry point. |
+| 3 | `POST` affordance | Client has payment permission | Request creating a transaction. |
+| 4 | Payment response → `receipt` | Payment succeeded | Link to the receipt. |
 
-Client không cần dựa vào đường dẫn cố định của từng bước. Tài liệu dùng relation và semantics để giải thích; response runtime cung cấp href và affordance thực tế.
+Clients do not need to rely on fixed paths for each step. Documentation uses relations and semantics to explain the flow, while runtime responses provide actual `href` values and affordances.
 
-## 18. Lỗi thường gặp khi tài liệu hóa hypermedia
+## 18. Common Mistakes When Documenting Hypermedia
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ công bố JSON sample mà không giải thích relation | Client biết URL nhưng không biết semantics. | Mô tả từng relation và điều kiện xuất hiện. |
-| Coi `_links` là tài liệu đầy đủ cho con người | Thiếu method, payload, lỗi và bảo mật. | Kết hợp ALPS, HAL-FORMS và tài liệu hướng dẫn. |
-| Coi ALPS là JSON Schema | Client kỳ vọng validation mà profile không cung cấp. | Dùng ALPS cho semantics; mô tả schema/constraints riêng. |
-| Giả định link luôn xuất hiện | Client lỗi khi state hoặc quyền thay đổi. | Ghi rõ điều kiện và test từng trạng thái. |
-| Dùng `relaxedLinks` cho mọi snippet | Link mới có thể lọt qua mà chưa được giải thích. | Ưu tiên strict `links()` cho hợp đồng chính. |
-| Không đánh dấu link optional | Test thất bại khi link hợp lệ vắng mặt theo trạng thái. | Dùng `.optional()` và test các state riêng. |
-| Tài liệu hóa URL hard-code | Client phụ thuộc route nội bộ. | Tài liệu relation và hướng dẫn follow `href`. |
-| Không kiểm thử link thực tế | Tài liệu dần lệch response. | Tạo snippets từ HTTP test. |
-| Nhầm affordance với authorization | Client nghĩ có link là chắc chắn được phép. | Server luôn kiểm tra quyền khi thực hiện request. |
-| Không tài liệu hóa deprecation | Client không có lộ trình chuyển đổi. | Dùng deprecation URI và migration guide. |
+| Publishing only JSON samples without explaining relations | Clients see URLs but do not know semantics. | Document each relation and its presence conditions. |
+| Treating `_links` as complete human documentation | Missing methods, payloads, errors, and security rules. | Combine ALPS, HAL-FORMS, and developer guides. |
+| Treating ALPS as JSON Schema | Clients expect validation rules profiles do not provide. | Use ALPS for semantics; document schemas/constraints separately. |
+| Assuming links are always present | Clients fail when state or permissions change. | Document conditions clearly and test each state. |
+| Using `relaxedLinks` for every snippet | New links slip through undocumented. | Prefer strict `links()` for core contracts. |
+| Failing to mark optional links | Tests fail when links are legitimately absent by state. | Use `.optional()` and test distinct states separately. |
+| Documenting hardcoded URLs | Clients couple to internal routes. | Document relations and instruct clients to follow `href`. |
+| Not testing actual links | Documentation drifts out of sync with responses. | Generate snippets from HTTP tests. |
+| Confusing affordances with authorization | Clients assume having a link guarantees permission. | Always enforce permissions on the server per request. |
+| Failing to document deprecation | Clients have no migration path. | Provide a deprecation URI and migration guide. |
 
-## 19. Quy trình xây dựng tài liệu API có hypermedia
+## 19. Workflow for Building Hypermedia API Documentation
 
-1. Xác định resource, representation và media type được công bố.
-2. Liệt kê relation chuẩn và extension relation; định nghĩa semantics ổn định.
-3. Ghi điều kiện xuất hiện của từng link theo trạng thái và quyền.
-4. Dùng HAL cho link, ALPS cho profile semantics và HAL-FORMS/affordance khi cần mô tả thao tác.
-5. Viết hướng dẫn cho con người về input, output, lỗi, authentication và retry.
-6. Dùng Spring REST Docs để mô tả link và payload từ HTTP test.
-7. Dùng strict link snippets để phát hiện relation mới hoặc relation bị thiếu.
-8. Test các trạng thái resource khác nhau, bao gồm link optional và thao tác bị từ chối.
-9. Include snippets vào tài liệu tổng hợp và kiểm tra chúng được build sinh ra.
-10. Quản lý profile, deprecation và migration guide khi hợp đồng thay đổi.
+1. Identify the resources, representations, and media types exposed by the API.
+2. List standard and extension relations; define stable semantics for each.
+3. Record presence conditions for every link by state and permission.
+4. Use HAL for links, ALPS for profile semantics, and HAL-FORMS/affordances where operations need descriptions.
+5. Write human-focused guides covering inputs, outputs, errors, authentication, and retries.
+6. Use Spring REST Docs to document links and payloads from HTTP tests.
+7. Use strict link snippets to catch undocumented or missing relations.
+8. Test multiple resource states, including optional links and rejected operations.
+9. Include generated snippets into consolidated docs and verify the build produces them.
+10. Maintain profiles, deprecation notices, and migration guides as the contract evolves.
 
-Tài liệu API có hypermedia tốt kết hợp khả năng tự khám phá của response với phần giải thích đủ sâu cho nhà phát triển. Relation cho client biết nên đi đâu, affordance cho biết có thể làm gì, profile mô tả semantics, còn tài liệu được sinh từ test giúp bảo đảm lời giải thích vẫn khớp với API đang chạy.
+Good hypermedia API documentation pairs the runtime discoverability of responses with clear explanations for developers. Relations tell clients where to go, affordances tell them what they can do, profiles describe semantics, and test-generated documentation keeps explanations aligned with the live API.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS – ALPS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.alps)

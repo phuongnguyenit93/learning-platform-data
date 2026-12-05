@@ -1,47 +1,47 @@
-# Khai báo tên ngắn, tên dài và mô tả cho option
+# Declaring Short Names, Long Names, and Descriptions for Options
 
-Một command dễ sử dụng cần có tên option nhất quán và phần mô tả đủ rõ để người dùng biết mỗi option làm gì. Trong Spring Shell, một option có thể có tên dài như `--output` và tên ngắn như `-o`; cả hai tên có thể cùng ánh xạ đến một tham số Java. Phần mô tả của command và mô tả của từng option được dùng để tạo trợ giúp, giúp người dùng khám phá cú pháp ngay trong shell.
+An easy-to-use command needs consistent option names and descriptions clear enough for users to know what each option does. In Spring Shell, an option can have a long name like `--output` and a short name like `-o`; both names can map to the same Java parameter. The command description and each option's description are used to generate help output, helping users discover the syntax right inside the shell.
 
-Bài học tập trung vào cách khai báo tên ngắn, tên dài, bí danh và mô tả bằng annotation trong Spring Shell 3.x. Các ví dụ dùng `@Command` và `@Option`; cuối bài có phần đối chiếu cách khai báo programmatic và lưu ý API ở các dòng phiên bản khác.
+This lesson focuses on declaring short names, long names, aliases, and descriptions using annotations in Spring Shell 3.x. The examples use `@Command` and `@Option`; at the end, there is a comparison with programmatic declaration and API notes for other version lines.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên dài, tên ngắn và bí danh của một option.
-- Khai báo `longNames`, `shortNames` và `description` bằng `@Option`.
-- Hiểu cách nhiều tên cùng ánh xạ đến một tham số command.
-- Viết mô tả cho command và cho từng option để trợ giúp dễ hiểu.
-- Phân biệt `description` với `label`, `required` và `defaultValue`.
-- Tránh xung đột tên, tên khó nhớ và mô tả gây hiểu nhầm.
-- Kiểm tra cách các tên option xuất hiện trong trợ giúp và hoạt động khi gọi command.
+- Distinguish between long names, short names, and aliases of an option.
+- Declare `longNames`, `shortNames`, and `description` using `@Option`.
+- Understand how multiple names map to a single command parameter.
+- Write clear descriptions for commands and individual options to make help output understandable.
+- Distinguish `description` from `label`, `required`, and `defaultValue`.
+- Avoid name conflicts, hard-to-remember names, and misleading descriptions.
+- Verify how option names appear in help output and behave when invoking commands.
 
-## 1. Option có tên dài và tên ngắn
+## 1. Options with Long Names and Short Names
 
-Option là dữ liệu có tên mà người dùng truyền cho command. Spring Shell 3.x hỗ trợ hai dạng tên phổ biến:
+Options are named inputs that users pass to a command. Spring Shell 3.x supports two common name forms:
 
-- **Tên dài** (*long name*) bắt đầu bằng hai dấu gạch ngang, ví dụ `--output`, `--format`, `--customer-id`.
-- **Tên ngắn** (*short name*) bắt đầu bằng một dấu gạch ngang, thường là một ký tự, ví dụ `-o`, `-f`, `-i`.
+- **Long name**: starts with two hyphens, e.g., `--output`, `--format`, `--customer-id`.
+- **Short name**: starts with one hyphen, usually a single character, e.g., `-o`, `-f`, `-i`.
 
-Hai tên có thể là hai cách gọi của cùng một option:
+Both names can be two ways to invoke the same option:
 
 ```text
 report export --output report.csv
 report export -o report.csv
 ```
 
-Trong cả hai dòng, người dùng truyền cùng giá trị cho option `output`. Tên ngắn giúp gõ nhanh trong phiên tương tác; tên dài giúp command dễ đọc và tự mô tả trong script.
+In both lines, the user passes the same value for the `output` option. Short names allow fast typing in interactive sessions; long names make commands readable and self-documenting in scripts.
 
-Một option không bắt buộc phải có cả hai dạng. Có thể chỉ khai báo tên dài nếu muốn cú pháp rõ ràng, hoặc chỉ khai báo tên ngắn trong trường hợp đặc biệt. Với CLI dùng lâu dài, tên dài thường nên là tên chính; tên ngắn là cách viết tắt thuận tiện.
+An option is not required to have both forms. You can declare only a long name if you want explicit syntax, or only a short name in special cases. For a long-lived CLI, the long name should generally be the primary name; the short name is a convenient shorthand.
 
-## 2. Khai báo bằng `@Option`
+## 2. Declaring with `@Option`
 
-Trong mô hình annotation của Spring Shell 3.x, `@Option` được đặt trên tham số phương thức command. Hai thuộc tính chính để khai báo tên là:
+In the Spring Shell 3.x annotation model, `@Option` is placed on command method parameters. The two main attributes for declaring names are:
 
-- `longNames`: mảng chuỗi chứa tên dài, không bao gồm tiền tố `--`.
-- `shortNames`: mảng ký tự chứa tên ngắn, không bao gồm tiền tố `-`.
+- `longNames`: a string array containing long names, excluding the `--` prefix.
+- `shortNames`: a character array containing short names, excluding the `-` prefix.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -51,54 +51,54 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReportCommands {
 
-    @Command(command = "report export", description = "Xuất báo cáo ra tệp")
+    @Command(command = "report export", description = "Export report to a file")
     public String export(
             @Option(
                     longNames = "output",
                     shortNames = 'o',
-                    description = "Đường dẫn tệp đầu ra") String output) {
-        return "Đã xuất báo cáo tới " + output;
+                    description = "Output file path") String output) {
+        return "Exported report to " + output;
     }
 }
 ```
 
-Ở đây:
+Here:
 
-- `longNames = "output"` tạo tên dài `--output`.
-- `shortNames = 'o'` tạo tên ngắn `-o`.
-- `description` giải thích ý nghĩa của option trong trợ giúp.
-- Tham số Java `output` nhận giá trị dù người dùng gọi bằng tên dài hay tên ngắn.
+- `longNames = "output"` creates the long name `--output`.
+- `shortNames = 'o'` creates the short name `-o`.
+- `description` explains the meaning of the option in help.
+- The Java parameter `output` receives the value whether the user invokes it by long name or short name.
 
-Các cách gọi tương đương:
+Equivalent invocations:
 
 ```text
 shell:> report export --output report.csv
-Đã xuất báo cáo tới report.csv
+Exported report to report.csv
 
 shell:> report export -o report.csv
-Đã xuất báo cáo tới report.csv
+Exported report to report.csv
 ```
 
-Khi khai báo annotation, chỉ ghi phần tên như `output` hoặc ký tự `o`. Spring Shell tự xử lý tiền tố hiển thị và cú pháp gọi. Không viết `longNames = "--output"` hoặc `shortNames = '-'`.
+When declaring the annotation, only write the name part such as `output` or the character `o`. Spring Shell handles the display prefix and invocation syntax automatically. Do not write `longNames = "--output"` or `shortNames = '-'`.
 
-## 3. Một option có thể có nhiều tên
+## 3. An Option Can Have Multiple Names
 
-`longNames` và `shortNames` đều là mảng. Spring Shell cho phép khai báo nhiều tên cho cùng một option; tên đầu tiên là tên chính, các tên tiếp theo là bí danh (*alias*).
+Both `longNames` and `shortNames` are arrays. Spring Shell allows declaring multiple names for the same option; the first name is the primary name, and subsequent names are **aliases**.
 
-Ví dụ:
+Example:
 
 ```java
-@Command(command = "customer find", description = "Tìm khách hàng theo tên")
+@Command(command = "customer find", description = "Find customer by name")
 public String find(
         @Option(
                 longNames = {"name", "customer-name"},
                 shortNames = {'n', 'c'},
-                description = "Tên hoặc bí danh khách hàng") String name) {
-    return "Đang tìm khách hàng: " + name;
+                description = "Customer name or alias") String name) {
+    return "Finding customer: " + name;
 }
 ```
 
-Các cách gọi sau cùng ánh xạ đến tham số `name`:
+The following invocations all map to the `name` parameter:
 
 ```text
 customer find --name Lan
@@ -107,49 +107,49 @@ customer find -n Lan
 customer find -c Lan
 ```
 
-Trong ví dụ, `name` là tên dài chính, `customer-name` là bí danh dài; `n` là tên ngắn chính, `c` là bí danh ngắn. Người dùng có thể dùng tên phù hợp với ngữ cảnh, còn command method chỉ cần nhận một tham số.
+In this example, `name` is the primary long name and `customer-name` is a long alias; `n` is the primary short name and `c` is a short alias. Users can use whichever name fits their context, while the command method only needs to accept a single parameter.
 
-Không nên tạo quá nhiều bí danh cho một option. Mỗi bí danh là một cú pháp mà nhóm phát triển cần duy trì và tài liệu hóa. Bí danh có ích khi phải tương thích với script cũ hoặc khi người dùng quen một thuật ngữ khác, nhưng số lượng lớn sẽ làm help khó đọc và tăng nguy cơ xung đột.
+Avoid creating too many aliases for an option. Every alias is a syntax that the development team has to maintain and document. Aliases are useful when maintaining compatibility with legacy scripts or when users are familiar with another term, but a large number of them makes help harder to read and increases the risk of conflicts.
 
-## 4. Phân biệt tên option với tên tham số Java
+## 4. Distinguishing Option Names from Java Parameter Names
 
-Tên tham số Java và tên option có liên quan nhưng không nhất thiết giống nhau. `@Option` cho phép khai báo tên CLI độc lập với tên biến trong phương thức.
+Java parameter names and option names are related, but they do not have to be identical. `@Option` lets you declare CLI names independently from variable names inside the method.
 
 ```java
-@Command(command = "customer find", description = "Tìm khách hàng")
+@Command(command = "customer find", description = "Find customer")
 public String find(
         @Option(longNames = "customer-id", shortNames = 'i',
-                description = "Mã định danh khách hàng") Long id) {
+                description = "Customer identifier") Long id) {
     return "Customer ID: " + id;
 }
 ```
 
-Người dùng nhập `--customer-id` hoặc `-i`, còn code Java làm việc với biến `id`. Cách tách biệt này hữu ích khi tên option cần theo quy ước CLI nhưng tên biến cần ngắn gọn hoặc theo quy ước Java.
+The user enters `--customer-id` or `-i`, while the Java code works with the `id` variable. This separation is helpful when option names need to follow CLI conventions while variable names need to be concise or follow Java conventions.
 
-Đối với option được khai báo rõ ràng, nên đặt tên dài phản ánh ý nghĩa mà người dùng hiểu được. Tránh phụ thuộc vào tên tham số Java như một hợp đồng CLI lâu dài: đổi tên biến trong refactor có thể vô tình làm thay đổi cách gọi nếu tên option được suy ra theo quy ước mặc định của mô hình đang dùng.
+For explicitly declared options, choose long names that reflect a meaning users understand. Avoid relying on Java parameter names as a long-term CLI contract: renaming a variable during refactoring could inadvertently change how the command is invoked if option names are inferred by the default conventions of the model in use.
 
-## 5. Mô tả command và mô tả option
+## 5. Command Description and Option Description
 
-Một CLI có hai cấp mô tả cần được phân biệt.
+A CLI has two levels of descriptions that should be distinguished.
 
-**Mô tả command** giải thích hành động tổng thể. Trong Spring Shell 3.x, có thể khai báo bằng thuộc tính `description` của `@Command`:
+**Command description** explains the overall action. In Spring Shell 3.x, it can be declared using the `description` attribute of `@Command`:
 
 ```java
 @Command(
         command = "report export",
-        description = "Xuất báo cáo theo định dạng và đường dẫn đã chọn")
+        description = "Export a report in the selected format and path")
 ```
 
-**Mô tả option** giải thích ý nghĩa của một giá trị đầu vào cụ thể. Mô tả này được khai báo bằng thuộc tính `description` của `@Option`:
+**Option description** explains the meaning of a specific input value. This description is declared using the `description` attribute of `@Option`:
 
 ```java
 @Option(
         longNames = "format",
         shortNames = 'f',
-        description = "Định dạng báo cáo: csv hoặc json") String format
+        description = "Report format: csv or json") String format
 ```
 
-Một command hoàn chỉnh có thể khai báo cả hai cấp:
+A complete command can declare both levels:
 
 ```java
 @Component
@@ -157,187 +157,187 @@ public class ReportCommands {
 
     @Command(
             command = "report export",
-            description = "Xuất báo cáo ra tệp theo định dạng được chọn")
+            description = "Export report to a file in the selected format")
     public String export(
             @Option(
                     longNames = "format",
                     shortNames = 'f',
-                    description = "Định dạng báo cáo: csv hoặc json") String format,
+                    description = "Report format: csv or json") String format,
             @Option(
                     longNames = "output",
                     shortNames = 'o',
-                    description = "Đường dẫn tệp đầu ra") String output) {
-        return "Đã xuất báo cáo " + format + " tới " + output;
+                    description = "Output file path") String output) {
+        return "Exported " + format + " report to " + output;
     }
 }
 ```
 
-Mô tả command trả lời câu hỏi “lệnh này làm gì?”. Mô tả option trả lời “giá trị này điều khiển phần nào?”. Không nên lặp lại cùng một câu ở cả hai nơi.
+The command description answers "what does this command do?". The option description answers "which part does this value control?". Avoid repeating the same sentence in both places.
 
-## 6. Mô tả xuất hiện trong trợ giúp như thế nào?
+## 6. How Descriptions Appear in Help
 
-Trợ giúp là một phần của giao diện CLI. Khi người dùng xem trợ giúp command, họ cần biết tên command, công dụng, các option có thể truyền và ý nghĩa của từng option.
+Help is part of the CLI interface. When users view command help, they need to know the command name, its purpose, the options they can pass, and the meaning of each option.
 
-Với khai báo ở phần trước, thông tin có thể được trình bày theo dạng minh họa:
+With the declaration in the previous section, the information may be presented in an illustrative form like this:
 
 ```text
 NAME
-    report export - Xuất báo cáo ra tệp theo định dạng được chọn
+    report export - Export report to a file in the selected format
 
 OPTIONS
     --format, -f
-        Định dạng báo cáo: csv hoặc json
+        Report format: csv or json
 
     --output, -o
-        Đường dẫn tệp đầu ra
+        Output file path
 ```
 
-Đây là ví dụ giản lược để minh họa nội dung, không phải bản sao cố định của output help. Cách căn lề, thứ tự và nhãn có thể khác theo phiên bản, cấu hình hoặc help renderer của ứng dụng.
+This is a simplified example to illustrate the content, not a fixed verbatim copy of help output. Alignment, ordering, and labels may vary depending on the version, configuration, or the application's help renderer.
 
-Một mô tả tốt nên:
+A good description should:
 
-- Dùng động từ cụ thể như “Đường dẫn tệp đầu ra”, “Số bản ghi tối đa” hoặc “Định dạng báo cáo”.
-- Nêu đơn vị hoặc tập giá trị hợp lệ khi điều đó giúp người dùng chọn đúng.
-- Ngắn gọn nhưng đủ phân biệt option với các option khác.
-- Tránh lặp lại tên option mà không giải thích thêm.
-- Không ghi thông tin chỉ đúng trong môi trường phát triển nếu command được phát hành cho người dùng khác.
+- Use concrete phrases such as "Output file path", "Maximum number of records", or "Report format".
+- State units or valid value sets when that helps users choose correctly.
+- Be concise yet sufficient to distinguish the option from other options.
+- Avoid repeating the option name without explaining anything further.
+- Omit details that only apply to the development environment if the command is distributed to other users.
 
-## 7. Phân biệt `description` với `label`
+## 7. Distinguishing `description` from `label`
 
-`description` và `label` đều có thể xuất hiện trong trợ giúp nhưng phục vụ hai mục đích khác nhau.
+`description` and `label` can both appear in help output, but they serve two different purposes.
 
-| Thuộc tính | Mục đích | Ví dụ |
+| Attribute | Purpose | Example |
 |---|---|---|
-| `description` | Giải thích option dùng để làm gì | `Đường dẫn tệp đầu ra` |
-| `label` | Đặt tên gợi ý cho giá trị option trong synopsis/help | `FILE` |
-| `required` | Cho biết option có bắt buộc hay không | `true` |
-| `defaultValue` | Giá trị dùng khi người dùng không truyền option, theo quy tắc binding | `report.csv` |
+| `description` | Explains what the option is used for | `Output file path` |
+| `label` | Sets a hint name for the option value in synopsis/help | `FILE` |
+| `required` | Indicates whether the option is mandatory | `true` |
+| `defaultValue` | Value used when the user does not pass the option, per binding rules | `report.csv` |
 
-Ví dụ:
+Example:
 
 ```java
 @Option(
         longNames = "output",
         shortNames = 'o',
-        description = "Đường dẫn tệp đầu ra",
+        description = "Output file path",
         label = "FILE",
         required = true) String output
 ```
 
-Trong help, `label` có thể làm synopsis dễ đọc hơn, ví dụ `--output FILE`. `label` không thay thế description và không tự thay đổi hành vi command. Nó là nhãn trình bày cho kiểu hoặc nội dung value.
+In help output, `label` can make the synopsis easier to read, such as `--output FILE`. `label` does not replace `description` and does not change command behavior on its own. It is a display label for the type or content of the value.
 
-Tương tự, `required` và `defaultValue` ảnh hưởng đến quy tắc nhận input; chúng không phải phần mô tả. Khi người dùng xem help, cần giữ thông tin bắt buộc và mặc định nhất quán với cách command thực thi.
+Similarly, `required` and `defaultValue` affect input acceptance rules; they are not descriptive prose. When users inspect help, keep requirement and default information consistent with how the command actually executes.
 
-## 8. Chọn tên dài tốt
+## 8. Choosing Good Long Names
 
-Tên dài thường là cách viết dễ đọc nhất trong script và tài liệu. Hãy chọn tên dựa trên ý nghĩa của dữ liệu, không dựa vào chi tiết triển khai bên trong.
+Long names are usually the most readable way to write options in scripts and documentation. Choose names based on the meaning of the data, not internal implementation details.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Dùng từ mô tả rõ, ví dụ `--output`, `--format`, `--customer-id`.
-- Dùng kebab-case cho tên gồm nhiều từ, thống nhất trong toàn bộ CLI.
-- Tránh tên quá chung như `--value`, `--data` hoặc `--type` nếu có thể chọn tên cụ thể hơn.
-- Không dùng cùng một tên dài cho hai option khác nhau trong cùng command.
-- Giữ tên ổn định vì script và tài liệu bên ngoài có thể phụ thuộc vào chúng.
+- Use clear descriptive words, e.g., `--output`, `--format`, `--customer-id`.
+- Use kebab-case for multi-word names, consistently across the entire CLI.
+- Avoid overly generic names like `--value`, `--data`, or `--type` if a more specific name can be chosen.
+- Do not use the same long name for two different options in the same command.
+- Keep names stable because external scripts and documentation may depend on them.
 
-So sánh:
+Comparison:
 
-| Tên khó hiểu | Tên dễ hiểu hơn | Lý do |
+| Confusing name | Clearer name | Reason |
 |---|---|---|
-| `--p` | `--page-size` | Nêu rõ giá trị điều khiển |
-| `--out` | `--output` | Dễ đoán và nhất quán |
-| `--id` | `--customer-id` | Tránh mơ hồ khi command có nhiều loại ID |
-| `--fmt` | `--format` | Rõ nghĩa với người dùng mới |
+| `--p` | `--page-size` | Clearly states the controlled value |
+| `--out` | `--output` | Predictable and consistent |
+| `--id` | `--customer-id` | Avoids ambiguity when a command has multiple ID types |
+| `--fmt` | `--format` | Clear meaning for new users |
 
-Không cần kéo dài tên option bằng cách lặp lại toàn bộ tên command. Chọn mức chi tiết vừa đủ để tránh nhầm lẫn trong phạm vi command đó.
+There is no need to lengthen option names by repeating the entire command name. Choose just enough detail to avoid confusion within the scope of that command.
 
-## 9. Chọn tên ngắn tốt
+## 9. Choosing Good Short Names
 
-Tên ngắn chủ yếu phục vụ thao tác nhanh. Vì chỉ có một ký tự, chúng dễ xung đột hơn tên dài.
+Short names mainly serve quick operations. Because they are only a single character, they collide more easily than long names.
 
-Ví dụ:
+Example:
 
 ```text
 report export -f csv -o report.csv
 ```
 
-Một số quy tắc hữu ích:
+Some useful rules:
 
-- Chọn ký tự dễ liên tưởng đến tên dài, chẳng hạn `-f` cho `--format`, `-o` cho `--output`.
-- Giữ ý nghĩa của một ký tự nhất quán giữa các command liên quan nếu có thể.
-- Tránh gán cùng một short name cho hai option trong cùng command.
-- Chỉ thêm short name khi nó thực sự giúp thao tác nhanh.
-- Không cố tạo short name cho mọi option nếu ký tự dễ nhớ đã được dùng.
+- Choose a character easy to associate with the long name, such as `-f` for `--format`, `-o` for `--output`.
+- Keep the meaning of a character consistent across related commands whenever possible.
+- Avoid assigning the same short name to two options in the same command.
+- Only add a short name when it genuinely speeds up usage.
+- Do not force a short name for every option if the intuitive letter is already taken.
 
-Tên ngắn thường được khai báo dưới dạng một ký tự, ví dụ `shortNames = 'o'`. Trong khi đó tên dài là chuỗi, ví dụ `longNames = "output"`.
+Short names are normally declared as a single character, e.g., `shortNames = 'o'`. Meanwhile, long names are strings, e.g., `longNames = "output"`.
 
-### 9.1. Tổ hợp short option
+### 9.1. Short Option Combining
 
-Spring Shell hỗ trợ cách kết hợp một số short option theo quy tắc POSIX, đặc biệt hữu ích với các cờ boolean. Ví dụ, các cờ `-a`, `-b`, `-c` có thể được kết hợp thành `-abc` khi chúng được định nghĩa là boolean flag.
+Spring Shell supports combining certain short options according to POSIX rules, which is especially useful for boolean flags. For example, flags `-a`, `-b`, `-c` can be combined into `-abc` when they are defined as boolean flags.
 
-Không nên giả định mọi short option nhận giá trị đều có thể kết hợp an toàn. Với option nhận chuỗi hoặc số, cách phân tích token kết hợp có thể khác và dễ gây mơ hồ. Hãy dùng cú pháp tách rõ ràng như `-o report.csv` và kiểm thử parser của phiên bản đang dùng.
+Do not assume every short option that takes a value can be safely combined. For options accepting strings or numbers, how combined tokens are parsed can differ and easily cause ambiguity. Use explicit separate syntax like `-o report.csv` and test the parser for the version you are using.
 
-## 10. Bí danh và tương thích ngược
+## 10. Aliases and Backward Compatibility
 
-Bí danh có ích khi tên option đã được sử dụng trong script hoặc tài liệu cũ. Ví dụ, một phiên bản CLI trước đây dùng `--out`, còn phiên bản mới muốn chuẩn hóa thành `--output`.
+Aliases are useful when an option name is already used in old scripts or documentation. For example, a previous CLI version used `--out`, while the new version wants to standardize on `--output`.
 
-Có thể giữ cả hai tên trong một khoảng thời gian:
+You can keep both names for a transition period:
 
 ```java
 @Option(
         longNames = {"output", "out"},
         shortNames = 'o',
-        description = "Đường dẫn tệp đầu ra") String output
+        description = "Output file path") String output
 ```
 
-Khi đó `--output`, `--out` và `-o` cùng ánh xạ đến một tham số. Tên đầu tiên trong `longNames` là tên chính, các tên sau là alias. Tương tự, phần tử đầu tiên trong `shortNames` là tên ngắn chính.
+Then `--output`, `--out`, and `-o` all map to the same parameter. The first name in `longNames` is the primary name, and the following names are aliases. Similarly, the first element in `shortNames` is the primary short name.
 
-Nếu cần loại bỏ alias cũ:
+If an old alias needs to be removed:
 
-1. Ghi nhận alias nào đang được sử dụng.
-2. Thông báo tên mới trong help và tài liệu phát hành.
-3. Duy trì alias trong giai đoạn chuyển tiếp nếu cần tương thích.
-4. Xóa alias sau khi đã có kế hoạch nâng cấp cho script và người dùng.
+1. Identify which aliases are currently in use.
+2. Announce the new name in help and release notes.
+3. Maintain the alias during a transition period if compatibility is required.
+4. Remove the alias after there is an upgrade plan for scripts and users.
 
-Không đổi tên option một cách âm thầm. CLI thường được gọi từ script tự động, nên một thay đổi tên có thể làm pipeline hoặc lịch chạy bị lỗi dù ứng dụng vẫn khởi động bình thường.
+Never rename an option silently. CLIs are often invoked from automated scripts, so a name change can break pipelines or scheduled jobs even though the application still starts normally.
 
-## 11. Khai báo option bằng `CommandRegistration`
+## 11. Declaring Options with `CommandRegistration`
 
-Ngoài annotation, Spring Shell 3.x cho phép xây dựng metadata option theo cách programmatic bằng `CommandRegistration`. Cách này hữu ích khi command được tạo từ cấu hình hoặc cần đăng ký động.
+Beyond annotations, Spring Shell 3.x allows building option metadata programmatically with `CommandRegistration`. This approach is useful when commands are generated from configuration or need dynamic registration.
 
 ```java
 import org.springframework.shell.command.CommandRegistration;
 
 CommandRegistration registration = CommandRegistration.builder()
         .command("report export")
-        .description("Xuất báo cáo ra tệp")
+        .description("Export report to a file")
         .withTarget()
             .function(context -> {
                 String format = context.getOptionValue("format");
                 String output = context.getOptionValue("output");
-                return "Đã xuất " + format + " tới " + output;
+                return "Exported " + format + " to " + output;
             })
             .and()
         .withOption()
             .longNames("format")
             .shortNames('f')
-            .description("Định dạng báo cáo: csv hoặc json")
+            .description("Report format: csv or json")
             .required()
             .and()
         .withOption()
             .longNames("output", "out")
             .shortNames('o')
-            .description("Đường dẫn tệp đầu ra")
+            .description("Output file path")
             .required()
             .and()
         .build();
 ```
 
-Trong cách khai báo này, `longNames(...)`, `shortNames(...)` và `description(...)` thiết lập metadata cho từng option. Command-level `.description(...)` mô tả thao tác tổng thể. Các quy tắc về tên chính và alias vẫn cần được tổ chức nhất quán.
+In this declaration style, `longNames(...)`, `shortNames(...)`, and `description(...)` configure metadata for each option. Command-level `.description(...)` describes the overall operation. Rules for primary names and aliases still need to be organized consistently.
 
-## 12. Lưu ý với mô hình annotation legacy
+## 12. Notes on the Legacy Annotation Model
 
-Một số ứng dụng Spring Shell 3.x vẫn sử dụng mô hình annotation cũ `@ShellMethod` và `@ShellOption`. Trong mô hình này, tên option được khai báo qua thuộc tính `value`:
+Some Spring Shell 3.x applications still use the legacy annotation model `@ShellMethod` and `@ShellOption`. In this model, option names are declared via the `value` attribute:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -347,23 +347,23 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class LegacyReportCommands {
 
-    @ShellMethod(key = "report-export", value = "Xuất báo cáo ra tệp")
+    @ShellMethod(key = "report-export", value = "Export report to a file")
     public String export(
             @ShellOption(value = {"--output", "-o"}) String output) {
-        return "Đã xuất báo cáo tới " + output;
+        return "Exported report to " + output;
     }
 }
 ```
 
-Ở mô hình legacy, mảng `value` chứa các cách gọi option, bao gồm tiền tố `--` và `-`. Cách khai báo này khác với `@Option` của annotation model mới, nơi `longNames` và `shortNames` chỉ nhận phần tên không có tiền tố.
+In the legacy model, the `value` array contains the option invocation forms, including the `--` and `-` prefixes. This declaration style differs from `@Option` in the new annotation model, where `longNames` and `shortNames` take only the name without prefixes.
 
-Không trộn import của hai mô hình trong cùng ví dụ. Khi dự án dùng `@ShellMethod`, hãy theo tài liệu API của legacy annotation; khi dùng `@Command` và `@Option`, dùng đúng package `org.springframework.shell.command.annotation`.
+Do not mix imports from the two models in the same example. When a project uses `@ShellMethod`, follow the legacy annotation API documentation; when using `@Command` and `@Option`, use the exact package `org.springframework.shell.command.annotation`.
 
-### 12.1. Khác biệt thuộc tính trong Spring Shell 4.x
+### 12.1. Attribute Differences in Spring Shell 4.x
 
-Ở Spring Shell 4.x, annotation `@Option` mới dùng thuộc tính số ít `longName` và `shortName` thay cho hai mảng `longNames` và `shortNames` của 3.x. Package annotation cũng chuyển sang `org.springframework.shell.core.command.annotation`.
+In Spring Shell 4.x, the new `@Option` annotation uses singular attributes `longName` and `shortName` instead of the two arrays `longNames` and `shortNames` from 3.x. The annotation package also moved to `org.springframework.shell.core.command.annotation`.
 
-Ví dụ theo API 4.x:
+Example using the 4.x API:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -373,119 +373,119 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReportCommands {
 
-    @Command(name = "report export", description = "Xuất báo cáo ra tệp")
+    @Command(name = "report export", description = "Export report to a file")
     public String export(
             @Option(
                     longName = "output",
                     shortName = 'o',
-                    description = "Đường dẫn tệp đầu ra") String output) {
-        return "Đã xuất báo cáo tới " + output;
+                    description = "Output file path") String output) {
+        return "Exported report to " + output;
     }
 }
 ```
 
-Đây là API khác với ví dụ 3.x ở trên. Khi nâng cấp, cần cập nhật import và tên thuộc tính theo phiên bản thực tế; không sao chép nguyên `longNames` hoặc `shortNames` từ 3.x sang 4.x.
+This is a different API from the 3.x example above. When upgrading, update imports and attribute names according to the actual version; do not copy `longNames` or `shortNames` directly from 3.x to 4.x.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-### Ghi cả tiền tố vào `longNames` hoặc `shortNames`
+### Including prefixes in `longNames` or `shortNames`
 
-Với annotation model mới, dùng `longNames = "output"` và `shortNames = 'o'`. Không đưa `--` hoặc `-` vào giá trị annotation vì framework đảm nhiệm tiền tố.
+In the new annotation model, use `longNames = "output"` and `shortNames = 'o'`. Do not include `--` or `-` in the annotation values because the framework handles prefixes.
 
-### Dùng kiểu dữ liệu sai cho tên ngắn
+### Using the wrong data type for short names
 
-`shortNames` là mảng ký tự, vì vậy khai báo một ký tự như `'o'`, không phải chuỗi `"o"`. `longNames` là mảng chuỗi.
+`shortNames` is a character array, so declare a character like `'o'`, not a string `"o"`. `longNames` is a string array.
 
-### Hai option có cùng tên
+### Two options having the same name
 
-Nếu cùng một command có hai tham số đăng ký `--format`, parser không thể xác định rõ tham số đích. Hãy kiểm tra tên dài, tên ngắn và alias của tất cả option trong command.
+If two parameters on the same command register `--format`, the parser cannot unambiguously determine the target parameter. Check long names, short names, and aliases of all options on the command.
 
-### Mô tả command quá chung chung
+### Command description is too generic
 
-Mô tả như “Chạy lệnh” hoặc “Xử lý dữ liệu” không giúp người dùng hiểu hành động. Hãy nêu đối tượng và kết quả chính, ví dụ “Xuất báo cáo doanh thu ra tệp”.
+Descriptions like "Run command" or "Process data" do not help users understand the action. State the main target and outcome, e.g., "Export revenue report to a file".
 
-### Mô tả option lặp lại tên option
+### Option description repeats the option name
 
-Mô tả `--output: output` không giải thích giá trị. Nên viết “Đường dẫn tệp đầu ra” hoặc “Thư mục lưu báo cáo”.
+A description like `--output: output` does not explain the value. Write "Output file path" or "Directory to save report".
 
-### Dùng `label` thay cho `description`
+### Using `label` instead of `description`
 
-`label` chỉ đặt nhãn value trong help/synopsis. Nó không giải thích mục đích option. Hãy khai báo cả hai khi cần.
+`label` only sets the value label in help/synopsis. It does not explain the purpose of the option. Declare both when needed.
 
-### Thay tên chính nhưng quên alias cũ
+### Changing the primary name while forgetting old aliases
 
-Script cũ có thể ngừng hoạt động. Nếu đổi tên option, hãy cân nhắc duy trì alias trong thời gian chuyển tiếp và cập nhật tài liệu.
+Old scripts may stop working. If renaming an option, consider keeping an alias during a transition period and updating documentation.
 
-## 14. Kiểm thử tên và mô tả option
+## 14. Testing Option Names and Descriptions
 
-Kiểm thử nên xác nhận cả hành vi binding lẫn thông tin trợ giúp.
+Testing should verify both binding behavior and help information.
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Gọi bằng tên dài | Giá trị được truyền đúng vào tham số |
-| Gọi bằng tên ngắn | Cùng tham số nhận được giá trị tương đương |
-| Gọi bằng alias dài | Alias được chấp nhận như tên chính |
-| Gọi bằng alias ngắn | Alias ngắn được nhận diện đúng |
-| Hai option khác nhau | Không có xung đột tên hoặc alias |
-| Xem help command | Mô tả command và option dễ hiểu |
-| Option có label | Label xuất hiện đúng ở phần synopsis nếu renderer hỗ trợ |
-| Tên option thay đổi | Script và tài liệu cũ được kiểm tra tương thích |
+| Invoke by long name | Value is passed correctly to the parameter |
+| Invoke by short name | The same parameter receives the equivalent value |
+| Invoke by long alias | Alias is accepted just like the primary name |
+| Invoke by short alias | Short alias is recognized properly |
+| Two different options | No conflicts in names or aliases |
+| View command help | Command and option descriptions are clear |
+| Option with label | Label appears properly in synopsis if supported by the renderer |
+| Option name changed | Existing scripts and docs are checked for compatibility |
 
-Ví dụ kiểm thử đơn vị cho phương thức command:
+Unit test example for the command method:
 
 ```java
 @Test
 void returnsOutputPath() {
     String result = commands.export("report.csv");
 
-    assertEquals("Đã xuất báo cáo tới report.csv", result);
+    assertEquals("Exported report to report.csv", result);
 }
 ```
 
-Kiểm thử trên chỉ xác nhận logic phương thức. Để xác nhận `--output`, `-o` và alias được parser nhận diện, cần chạy command qua Spring Shell runtime hoặc lớp kiểm thử command phù hợp với phiên bản dự án. Cũng nên kiểm tra help thực tế để bảo đảm metadata đã được đưa vào giao diện.
+The test above only verifies method logic. To confirm that `--output`, `-o`, and aliases are recognized by the parser, run the command through the Spring Shell runtime or a command test class appropriate for the project's version. You should also inspect the actual help output to ensure metadata is surfaced in the interface.
 
-## 15. Checklist thiết kế tên option
+## 15. Option Naming Design Checklist
 
-- [ ] Mỗi option có tên dài rõ nghĩa nếu người dùng cần gọi trong script.
-- [ ] Tên ngắn dễ nhớ và không xung đột với option khác.
-- [ ] `longNames` không chứa tiền tố `--`.
-- [ ] `shortNames` là ký tự và không chứa tiền tố `-`.
-- [ ] Bí danh được dùng có chủ đích; tên đầu tiên là tên chính.
-- [ ] Mô tả command giải thích hành động tổng thể.
-- [ ] Mô tả option giải thích ý nghĩa của value.
-- [ ] `label`, `required` và `defaultValue` được dùng đúng mục đích.
-- [ ] Help hiển thị nội dung dễ hiểu và phù hợp với cú pháp thực tế.
-- [ ] Script hiện có được kiểm tra khi thay đổi tên option.
+- [ ] Every option has a meaningful long name if users need to call it in scripts.
+- [ ] Short names are memorable and do not conflict with other options.
+- [ ] `longNames` does not contain the `--` prefix.
+- [ ] `shortNames` uses characters and does not contain the `-` prefix.
+- [ ] Aliases are used intentionally; the first name is the primary name.
+- [ ] The command description explains the overall action.
+- [ ] Option descriptions explain the meaning of the value.
+- [ ] `label`, `required`, and `defaultValue` are used for their intended purposes.
+- [ ] Help output displays understandable content that matches actual syntax.
+- [ ] Existing scripts are verified when changing option names.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-**Câu 1.** `longNames = "output"` và `shortNames = 'o'` tạo ra những cách gọi nào?
+**Question 1.** What invocation forms do `longNames = "output"` and `shortNames = 'o'` create?
 
-**Gợi ý trả lời:** `--output` và `-o`; cả hai cùng ánh xạ đến tham số được đánh dấu `@Option`.
+**Suggested answer:** `--output` and `-o`; both map to the parameter annotated with `@Option`.
 
-**Câu 2.** Nếu `longNames = {"output", "out"}`, tên nào là tên chính?
+**Question 2.** If `longNames = {"output", "out"}`, which name is the primary name?
 
-**Gợi ý trả lời:** `output` là tên chính vì đứng đầu mảng; `out` là bí danh.
+**Suggested answer:** `output` is the primary name because it is first in the array; `out` is an alias.
 
-**Câu 3.** `description` của `@Command` khác `description` của `@Option` như thế nào?
+**Question 3.** How does `description` on `@Command` differ from `description` on `@Option`?
 
-**Gợi ý trả lời:** Mô tả command giải thích hành động tổng thể; mô tả option giải thích ý nghĩa của một giá trị đầu vào.
+**Suggested answer:** The command description explains the overall action; the option description explains the meaning of a specific input value.
 
-**Câu 4.** `label = "FILE"` có thay thế được `description = "Đường dẫn tệp đầu ra"` không?
+**Question 4.** Can `label = "FILE"` replace `description = "Output file path"`?
 
-**Gợi ý trả lời:** Không. Label là nhãn hiển thị cho value trong help/synopsis; description giải thích mục đích của option.
+**Suggested answer:** No. Label is a display label for the value in help/synopsis; description explains the purpose of the option.
 
-**Câu 5.** Khi đổi tên `--out` thành `--output`, vì sao nên cân nhắc giữ alias cũ?
+**Question 5.** When renaming `--out` to `--output`, why should you consider keeping the old alias?
 
-**Gợi ý trả lời:** Script và người dùng hiện tại có thể đang phụ thuộc vào tên cũ. Alias giúp duy trì tương thích trong giai đoạn chuyển đổi.
+**Suggested answer:** Existing scripts and users may depend on the old name. Keeping the alias maintains compatibility during the transition period.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Shell 3.x, `@Option` cho phép khai báo tên dài bằng `longNames`, tên ngắn bằng `shortNames` và mô tả option bằng `description`. Nhiều tên có thể cùng ánh xạ đến một tham số; phần tử đầu tiên trong mỗi mảng là tên chính, các phần tử sau là bí danh. Mô tả của `@Command` giải thích hành động tổng thể, còn mô tả của `@Option` giải thích từng giá trị đầu vào.
+In Spring Shell 3.x, `@Option` lets you declare long names with `longNames`, short names with `shortNames`, and option descriptions with `description`. Multiple names can map to the same parameter; the first element in each array is the primary name, and the remaining elements are aliases. The `@Command` description explains the overall action, while the `@Option` description explains each input value.
 
-Hãy chọn tên dài rõ nghĩa, tên ngắn dễ nhớ, giới hạn alias ở mức cần thiết và viết mô tả hướng đến người sử dụng CLI. Kiểm tra help cùng cách gọi thực tế để bảo đảm metadata đã khai báo trở thành một giao diện command nhất quán.
+Choose clear long names, memorable short names, limit aliases to what is necessary, and write descriptions oriented toward CLI users. Check the help output alongside real invocations to ensure the declared metadata forms a consistent command interface.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4 — `@Option` API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/annotation/Option.html)
 - [Spring Shell 3.4 — Short Format](https://docs.spring.io/spring-shell/reference/3.4/options/short.html)

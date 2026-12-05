@@ -1,65 +1,65 @@
-# Role-based affordance
+# Role-based Affordances
 
-Một resource HATEOAS có thể công bố những link và thao tác khác nhau tùy theo người dùng đang đăng nhập, quyền được cấp và trạng thái nghiệp vụ của resource. Ví dụ, nhân viên xử lý đơn hàng có thể thấy link `cancel`, quản lý có thể thấy `approve`, còn người chỉ có quyền đọc chỉ thấy `self` và `customer`. Đây là **role-based affordance**: representation phản ánh những khả năng mà server sẵn sàng công bố cho principal hiện tại.
+A HATEOAS resource can advertise different links and operations depending on the logged-in user, granted permissions, and the business state of the resource. For example, an order processor may see the `cancel` link, a manager may see `approve`, while a read-only user sees only `self` and `customer`. This is a **role-based affordance**: the representation reflects the capabilities the server is willing to advertise to the current principal.
 
-Spring HATEOAS cho phép thêm link và affordance có điều kiện khi xây representation. Spring Security cung cấp `Authentication`, authorities, roles và method security để bảo vệ endpoint thực thi thao tác. Hai phần cần dùng cùng một chính sách nghiệp vụ: representation chỉ công bố affordance khi phù hợp, còn server vẫn phải xác thực và phân quyền lại ở request thực tế.
+Spring HATEOAS lets you add links and affordances conditionally when building representations. Spring Security provides `Authentication`, authorities, roles, and method security to protect the endpoints that execute operations. Both parts must share the same business policy: representations advertise affordances only when appropriate, and the server still re-authenticates and re-authorizes on actual requests.
 
-Bài học này thuộc chương **Security links** trong module **SPRING_HATEOAS**, tập trung vào cách công bố link theo role/authority, ownership và trạng thái domain; tích hợp `Authentication`, `@PreAuthorize` và Spring HATEOAS affordance; xử lý cache theo người dùng; và kiểm thử cả link visibility lẫn endpoint authorization.
+This lesson belongs to the **Security links** chapter of the **SPRING_HATEOAS** module, focusing on how to advertise links by role/authority, ownership, and domain state; integrating `Authentication`, `@PreAuthorize`, and Spring HATEOAS affordances; handling user-specific caching; and testing both link visibility and endpoint authorization.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt role, authority và quyền trên từng resource.
-- Công bố link và affordance có điều kiện theo `Authentication`.
-- Dùng `@EnableMethodSecurity` và `@PreAuthorize` để bảo vệ action endpoint.
-- Kết hợp quyền với ownership, tenant và trạng thái nghiệp vụ.
-- Dùng cùng policy khi tạo representation và thực thi thao tác.
-- Hiểu khác biệt giữa link HAL và affordance được biểu diễn bằng HAL-FORMS.
-- Tránh xem việc ẩn link là cơ chế bảo mật.
-- Cấu hình cache phù hợp khi representation thay đổi theo người dùng.
-- Kiểm thử quyền bằng MockMvc, `@WithMockUser` và Spring Security Test.
+- Distinguish roles, authorities, and resource-level permissions.
+- Advertise links and affordances conditionally based on `Authentication`.
+- Use `@EnableMethodSecurity` and `@PreAuthorize` to protect action endpoints.
+- Combine permissions with ownership, tenant, and business state.
+- Use the same policy when building representations and executing operations.
+- Understand the difference between HAL links and affordances represented with HAL-FORMS.
+- Avoid treating link hiding as a security mechanism.
+- Configure caching appropriately when representations vary by user.
+- Test permissions using MockMvc, `@WithMockUser`, and Spring Security Test.
 
-## 1. Role-based affordance là gì?
+## 1. What is a role-based affordance?
 
-Affordance mô tả một hành động có thể thực hiện liên quan tới resource. Khi quyền của người dùng khác nhau, các hành động được công bố cũng có thể khác nhau.
+An affordance describes an action that can be performed in relation to a resource. When users hold different permissions, the advertised actions can also differ.
 
-Ví dụ cùng một đơn hàng ở trạng thái `PENDING`:
+Example for the same order in `PENDING` state:
 
-| Người dùng | Quyền | Link/affordance có thể được công bố |
+| User | Permissions | Links/affordances that can be advertised |
 |---|---|---|
-| Chủ đơn hàng | `ORDER_READ`, `ORDER_CANCEL` | `self`, `customer`, `cancel` |
-| Nhân viên chỉ đọc | `ORDER_READ` | `self`, `customer` |
-| Quản lý | `ORDER_READ`, `ROLE_ADMIN` | `self`, `customer`, `cancel`, `approve` |
-| Người chưa đăng nhập | Không có principal hợp lệ | Tùy chính sách đọc công khai; không có action cần đăng nhập. |
+| Order owner | `ORDER_READ`, `ORDER_CANCEL` | `self`, `customer`, `cancel` |
+| Read-only employee | `ORDER_READ` | `self`, `customer` |
+| Manager | `ORDER_READ`, `ROLE_ADMIN` | `self`, `customer`, `cancel`, `approve` |
+| Unauthenticated user | No valid principal | Depends on public read policy; no login-required actions. |
 
-Server có thể chọn không đưa relation `cancel` vào representation nếu người dùng không đủ điều kiện. Client từ đó không hiển thị nút hủy hoặc không đề xuất thao tác đó.
+The server can choose to omit the `cancel` relation from the representation if the user does not meet the conditions. The client then avoids rendering a cancel button or offering that operation.
 
-Việc công bố affordance là một phần của trải nghiệm hypermedia. Nó không thay thế kiểm tra bảo mật ở endpoint. Client có thể tự tạo request hoặc gọi URI đã biết từ nơi khác; server phải từ chối request không được phép ngay cả khi link không xuất hiện.
+Advertising affordances is part of the hypermedia experience. It does not replace endpoint security checks. Clients can craft requests themselves or call a URI learned elsewhere; the server must reject unauthorized requests even when the link does not appear.
 
-## 2. Role, authority và quyền trên resource
+## 2. Roles, authorities, and resource-level permissions
 
-Spring Security dùng `GrantedAuthority` để biểu diễn quyền mà một `Authentication` sở hữu. Role thường là một quy ước đặt tên trên authority, còn authority có thể mô tả một quyền cụ thể.
+Spring Security uses `GrantedAuthority` to represent permissions held by an `Authentication`. A role is usually a naming convention built on authorities, whereas an authority can describe a specific permission.
 
-| Khái niệm | Ví dụ | Cách kiểm tra |
+| Concept | Example | How to check |
 |---|---|---|
 | Role | `ROLE_ADMIN`, `ROLE_OPERATOR` | `hasRole("ADMIN")`, `hasRole("OPERATOR")` |
 | Authority | `ORDER_READ`, `ORDER_CANCEL`, `ORDER_APPROVE` | `hasAuthority("ORDER_CANCEL")` |
-| Quyền theo resource | Người dùng được hủy đơn hàng `42` vì là chủ đơn | Policy kiểm tra principal, entity, tenant và trạng thái. |
+| Resource-level permission | User may cancel order `42` because they are the owner | Policy checks principal, entity, tenant, and state. |
 
-`hasRole("ADMIN")` mặc định kiểm tra authority `ROLE_ADMIN` do role prefix `ROLE_`. Không truyền `ROLE_ADMIN` vào `hasRole` nếu không thay đổi role prefix. `hasAuthority("ROLE_ADMIN")` so sánh chính xác chuỗi authority.
+By default, `hasRole("ADMIN")` checks the `ROLE_ADMIN` authority due to the `ROLE_` role prefix. Do not pass `ROLE_ADMIN` into `hasRole` unless you have changed the role prefix. `hasAuthority("ROLE_ADMIN")` compares the exact authority string.
 
-Một role như `ADMIN` có thể đại diện cho nhóm quyền lớn; authority như `ORDER_CANCEL` diễn tả một thao tác cụ thể. Ứng dụng nên chọn cách đặt tên nhất quán và tránh trộn lẫn hai quy ước trong cùng một policy.
+A role such as `ADMIN` can represent a broad group of permissions; an authority such as `ORDER_CANCEL` expresses a specific operation. Applications should pick a consistent naming convention and avoid mixing both conventions arbitrarily in the same policy.
 
-Quyền trên resource thường cần nhiều hơn role. Một người có authority `ORDER_CANCEL` vẫn có thể chỉ được hủy đơn hàng do mình tạo. Policy thực tế có thể kết hợp:
+Resource-level permissions usually require more than a role. Someone with the `ORDER_CANCEL` authority might still only be allowed to cancel orders they created. A real policy can combine:
 
-- Authority hoặc role của principal.
-- Owner hoặc người được ủy quyền trên resource.
-- Tenant/organization sở hữu resource.
-- Trạng thái hiện tại của resource.
-- Quy tắc nghiệp vụ như thời hạn hủy hoặc trạng thái thanh toán.
+- The principal's authorities or roles.
+- The owner or delegated user on the resource.
+- The tenant/organization owning the resource.
+- The current state of the resource.
+- Business rules such as cancellation deadlines or payment status.
 
-## 3. Bật method security
+## 3. Enabling method security
 
-Spring Security method security cho phép bảo vệ method bằng annotation như `@PreAuthorize`:
+Spring Security method security lets you protect methods with annotations like `@PreAuthorize`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -71,9 +71,9 @@ class MethodSecurityConfiguration {
 }
 ```
 
-`@EnableMethodSecurity` bật các interceptor method security. Nếu ứng dụng đã bật method security trong một cấu hình khác, không cần khai báo lặp lại.
+`@EnableMethodSecurity` activates method security interceptors. If the application already enables method security in another configuration class, you do not need to declare it twice.
 
-Ví dụ endpoint hủy đơn hàng chỉ cho phép principal có authority `ORDER_CANCEL` hoặc role `ADMIN` đi vào method:
+Example of an order-cancellation endpoint allowing only principals with authority `ORDER_CANCEL` or role `ADMIN` to enter the method:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -86,15 +86,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 OrderResponse cancel(
         @PathVariable Long id,
         @RequestBody CancelOrderRequest request) {
-    // Gọi service để kiểm tra policy trên đơn hàng và thực hiện hủy.
+    // Call service to evaluate the order policy and perform cancellation.
 }
 ```
 
-Method security bảo vệ đường gọi method qua Spring proxy. Request-level authorization trong `SecurityFilterChain` vẫn cần được cấu hình phù hợp để quyết định endpoint nào public, endpoint nào cần đăng nhập và cách trả về `401`/`403`.
+Method security protects method invocations routed through the Spring proxy. Request-level authorization in `SecurityFilterChain` still needs proper configuration to determine which endpoints are public, which require login, and how `401`/`403` responses are returned.
 
-## 4. Lấy Authentication trong request
+## 4. Obtaining Authentication in a request
 
-Trong controller MVC, Spring Security lưu `Authentication` hiện tại trong `SecurityContext`. Có thể nhận nó như một method argument:
+In an MVC controller, Spring Security stores the current `Authentication` in `SecurityContext`. You can accept it as a method argument:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -111,15 +111,15 @@ EntityModel<OrderResponse> one(
 }
 ```
 
-Spring MVC có thể resolve `Authentication` từ security context của request. Cách này giúp truyền principal một cách tường minh tới assembler hoặc policy.
+Spring MVC can resolve `Authentication` from the request's security context. This makes passing the principal to an assembler or policy explicit.
 
-Không nên lưu `Authentication` vào field của singleton assembler hoặc service. Mỗi request có principal riêng; giữ authentication trong field có thể làm rò rỉ trạng thái giữa người dùng. Truyền authentication qua tham số method hoặc đọc từ `SecurityContextHolder` trong đúng request scope.
+Do not store `Authentication` in a field of a singleton assembler or service. Every request has its own principal; keeping authentication in a field can leak state across users. Pass authentication via method parameters or read from `SecurityContextHolder` within the proper request scope.
 
-Với code chạy ngoài request thread, không giả định `SecurityContextHolder` luôn có principal. Background job nên nhận một định danh actor hoặc service identity tường minh, cùng chính sách ủy quyền phù hợp.
+For code running outside a request thread, do not assume `SecurityContextHolder` always holds a principal. Background jobs should receive an explicit actor identifier or service identity, along with an appropriate delegation policy.
 
-## 5. Viết policy kết hợp authority, ownership và trạng thái
+## 5. Writing a policy combining authority, ownership, and state
 
-Không nên lặp điều kiện quyền trong nhiều controller và assembler. Tạo một policy service để xác định người dùng có thể thực hiện hành động trên resource hay không:
+Avoid duplicating permission conditions across multiple controllers and assemblers. Create a policy service to determine whether a user can perform an action on a resource:
 
 ```java
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -154,13 +154,13 @@ class OrderAccessPolicy {
 }
 ```
 
-Policy này chỉ cho phép hủy khi đơn hàng `PENDING`, đồng thời người dùng là quản trị viên hoặc có authority `ORDER_CANCEL` và là chủ đơn. `AnonymousAuthenticationToken` được loại trừ rõ ràng vì anonymous authentication có thể báo `isAuthenticated() == true`.
+This policy permits cancellation only when the order is `PENDING` and the user is either an administrator or holds `ORDER_CANCEL` and owns the order. `AnonymousAuthenticationToken` is explicitly excluded because anonymous authentication can report `isAuthenticated() == true`.
 
-Trong hệ thống multi-tenant, policy cần kiểm tra tenant của principal trùng tenant của đơn hàng. Không dựa vào `ownerUsername` nếu định danh người dùng có thể đổi; nên dùng immutable user ID hoặc subject claim ổn định.
+In a multi-tenant system, the policy must also verify that the principal's tenant matches the order's tenant. Do not rely on `ownerUsername` if usernames can change; prefer an immutable user ID or stable subject claim.
 
-## 6. Công bố link có điều kiện trong assembler
+## 6. Advertising conditional links in an assembler
 
-Assembler tạo representation và chỉ thêm link `cancel` khi policy cho phép:
+The assembler builds the representation and adds the `cancel` link only when the policy permits:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -203,13 +203,13 @@ class OrderModelAssembler {
 }
 ```
 
-Ví dụ giả định `OrderController.one(Long id, Authentication authentication)` và `OrderController.cancel(Long id, CancelOrderRequest request)` có mapping tương ứng. `methodOn(...)` chỉ cung cấp metadata mapping để dựng URI; nó không thực thi method controller. Nếu controller signature thực tế khác, điều chỉnh invocation proxy theo đúng tham số của method.
+The example assumes `OrderController.one(Long id, Authentication authentication)` and `OrderController.cancel(Long id, CancelOrderRequest request)` have corresponding mappings. `methodOn(...)` only provides mapping metadata to build URIs; it does not invoke the controller method. If your actual controller signature differs, adjust the proxy invocation to match the method parameters.
 
-Khi người dùng không đủ điều kiện, representation không có relation `cancel`. Các relation như `self` vẫn có thể xuất hiện theo chính sách đọc của ứng dụng.
+When the user does not qualify, the representation omits the `cancel` relation. Relations such as `self` can still appear according to the application's read policy.
 
-## 7. Gắn affordance vào link
+## 7. Attaching affordances to links
 
-Link chỉ công bố URI và relation. Affordance bổ sung mô tả hành động như HTTP method, input và output. Với Spring HATEOAS, có thể gắn affordance từ controller method:
+A link advertises a URI and relation. An affordance adds action descriptions such as HTTP method, input, and output. With Spring HATEOAS, you can attach an affordance from a controller method:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -226,17 +226,17 @@ if (accessPolicy.canCancel(authentication, order)) {
 }
 ```
 
-Method `cancel` cần khai báo mapping như `@PostMapping`, request body và response type phù hợp. Spring HATEOAS đọc metadata mapping để xây affordance.
+The `cancel` method must declare mappings such as `@PostMapping`, the request body, and the appropriate response type. Spring HATEOAS inspects the mapping metadata to construct the affordance.
 
-Affordance chỉ nên được thêm khi policy cho phép. Nếu thêm affordance cho mọi người nhưng chỉ ẩn link ở một nơi khác, client có thể nhận thông tin hành động không phù hợp với principal hiện tại.
+Affordances should only be added when the policy allows. If you add an affordance for everyone and only hide the link elsewhere, clients may still receive action metadata inappropriate for the current principal.
 
-Khi áp dụng cách này vào assembler ở mục 6, thay block tạo `cancel` link đơn giản bằng block gắn affordance; không cần thêm cả hai link cùng relation nếu hợp đồng không yêu cầu hai link riêng.
+When applying this approach to the assembler in Section 6, replace the simple `cancel` link block with the affordance-attached block; there is no need to add two links with the same relation unless your contract specifically requires two separate links.
 
-## 8. HAL link và HAL-FORMS template
+## 8. HAL links and HAL-FORMS templates
 
-HAL công bố link trong `_links`. Một relation `cancel` có thể cho client biết URI đích, nhưng HAL cơ bản không mô tả đầy đủ form nhập liệu.
+HAL advertises links under `_links`. A `cancel` relation can inform the client of the target URI, but plain HAL does not fully describe the input form.
 
-Khi response được serialize bằng HAL-FORMS, affordance có thể được biểu diễn thành template trong `_templates`, ví dụ:
+When the response is serialized with HAL-FORMS, the affordance can be rendered as a template in `_templates`, for example:
 
 ```json
 {
@@ -262,13 +262,13 @@ Khi response được serialize bằng HAL-FORMS, affordance có thể được 
 }
 ```
 
-Đây là cấu trúc minh họa; tên template và các property thực tế phụ thuộc affordance model và serializer. Client cần gửi `Accept` phù hợp với media type HAL-FORMS nếu muốn nhận metadata template. Nếu chỉ nhận `application/hal+json`, client có thể thấy link nhưng không có mô tả form chi tiết.
+This structure is illustrative; actual template names and properties depend on the affordance model and serializer. The client must send an `Accept` header compatible with the HAL-FORMS media type to receive template metadata. If it accepts only `application/hal+json`, the client sees the link without detailed form descriptions.
 
-Không xem template là bằng chứng quyền vẫn còn hiệu lực. Quyền có thể thay đổi sau khi response được tạo; server phải kiểm tra lại khi client gửi request.
+Do not treat a template as proof that permission is still valid. Permissions can change after the response is built; the server must re-check when the client sends the request.
 
-## 9. Bảo vệ endpoint thực thi hành động
+## 9. Protecting action-executing endpoints
 
-Ẩn link giúp client biết thao tác không được công bố trong ngữ cảnh hiện tại. Endpoint phải tự bảo vệ độc lập:
+Hiding links helps the client know an operation is not advertised in the current context. The endpoint must still protect itself independently:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -292,7 +292,7 @@ ResponseEntity<EntityModel<OrderResponse>> cancel(
 }
 ```
 
-Service cần tải lại resource và gọi cùng policy trước khi thay đổi trạng thái:
+The service must reload the resource and invoke the same policy before changing state:
 
 ```java
 Order cancel(Authentication authentication, Long id, CancelOrderRequest request) {
@@ -300,7 +300,7 @@ Order cancel(Authentication authentication, Long id, CancelOrderRequest request)
             .orElseThrow(() -> new OrderNotFoundException(id));
 
     if (!accessPolicy.canCancel(authentication, order)) {
-        throw new AccessDeniedException("Không được phép hủy đơn hàng này");
+        throw new AccessDeniedException("Not permitted to cancel this order");
     }
 
     order.cancel(request.reason());
@@ -308,58 +308,58 @@ Order cancel(Authentication authentication, Long id, CancelOrderRequest request)
 }
 ```
 
-`@PreAuthorize` chặn principal không có authority/role cơ bản. Service kiểm tra lại ownership, tenant và trạng thái để bảo vệ cả những đường gọi service khác trong ứng dụng. Nếu trạng thái đã thay đổi sau khi client đọc link, service từ chối thao tác thay vì tin vào representation cũ.
+`@PreAuthorize` blocks principals lacking the baseline authority/role. The service re-checks ownership, tenant, and state to protect all other call paths to the service inside the application. If the state changed after the client read the link, the service rejects the operation rather than trusting the stale representation.
 
-Trong ứng dụng thực tế, xử lý exception nên ánh xạ `AccessDeniedException` và lỗi domain sang response HTTP phù hợp, ví dụ `403 Forbidden` hoặc `409 Conflict`. Không trả thông tin nội bộ của policy trong error body nếu điều đó làm lộ dữ liệu.
+In a real application, exception handling should map `AccessDeniedException` and domain errors to appropriate HTTP responses, such as `403 Forbidden` or `409 Conflict`. Do not return internal policy details in the error body if doing so leaks data.
 
-## 10. Quyền theo resource không chỉ là role
+## 10. Resource-level permissions are more than roles
 
-Một người có authority `ORDER_CANCEL` không nhất thiết được hủy mọi đơn hàng. Ví dụ:
+Having the `ORDER_CANCEL` authority does not necessarily grant permission to cancel every order. For example:
 
-| Điều kiện | Kết quả |
+| Condition | Result |
 |---|---|
-| Có `ORDER_CANCEL`, là owner, trạng thái `PENDING` | Có thể hủy. |
-| Có `ORDER_CANCEL`, không phải owner, không phải admin | Không thể hủy. |
-| Có `ROLE_ADMIN`, trạng thái `PENDING` | Có thể hủy theo policy mẫu. |
-| Có `ROLE_ADMIN`, trạng thái `SHIPPED` | Không thể hủy theo policy mẫu. |
-| Có `ORDER_CANCEL`, là owner, trạng thái `CANCELLED` | Không thể hủy lần nữa. |
+| Has `ORDER_CANCEL`, is owner, state `PENDING` | Can cancel. |
+| Has `ORDER_CANCEL`, not owner, not admin | Cannot cancel. |
+| Has `ROLE_ADMIN`, state `PENDING` | Can cancel per sample policy. |
+| Has `ROLE_ADMIN`, state `SHIPPED` | Cannot cancel per sample policy. |
+| Has `ORDER_CANCEL`, is owner, state `CANCELLED` | Cannot cancel again. |
 
-Điều này cho thấy authorization là quyết định trên principal và resource, không chỉ là so sánh một role. Với quyền theo tenant, project hoặc organization, hãy đưa các điều kiện đó vào policy/service và kiểm thử riêng.
+This demonstrates that authorization is a decision over both principal and resource, not just matching a single role. For tenant, project, or organization permissions, place those conditions in the policy/service and test them separately.
 
-## 11. Không đưa tên role vào relation
+## 11. Do not put role names into relations
 
-Relation nên mô tả semantics của hành động hoặc tài nguyên, ví dụ `approve`, `cancel`, `refund`. Không tạo relation kiểu `admin-cancel` chỉ vì chỉ admin mới thấy link.
+Relations should describe the semantics of the action or resource, such as `approve`, `cancel`, or `refund`. Do not create relations like `admin-cancel` simply because only admins see the link.
 
-Ví dụ, cùng relation `approve` có thể được công bố cho nhiều role khác nhau nếu họ có cùng khả năng nghiệp vụ. Client không cần biết tên role nội bộ của server; client chỉ cần biết thao tác nào được công bố.
+For instance, the same `approve` relation can be advertised to different roles if they share the same business capability. The client does not need to know the server's internal role names; the client only needs to know which operations are advertised.
 
-Tên role và authority là chi tiết của policy bảo mật. Relation là hợp đồng hypermedia. Giữ hai khái niệm tách biệt giúp server thay đổi mô hình phân quyền mà không phải đổi relation và code client.
+Role and authority names are details of the security policy. Relations are the hypermedia contract. Keeping the two concepts separate allows the server to evolve its authorization model without changing relations or client code.
 
-## 12. Xử lý người dùng anonymous
+## 12. Handling anonymous users
 
-Một endpoint đọc có thể public trong khi action yêu cầu đăng nhập. Khi đó representation dành cho anonymous user có thể chứa `self` và các link công khai nhưng không chứa `cancel` hoặc `approve`.
+A read endpoint may be public while an action requires login. In that case, a representation for an anonymous user can include `self` and public links while omitting `cancel` or `approve`.
 
-Khi kiểm tra authentication, cần lưu ý anonymous authentication của Spring Security có thể được biểu diễn bằng `AnonymousAuthenticationToken` và `isAuthenticated()` vẫn có thể là `true`. Policy mẫu ở mục 5 đã loại trừ token anonymous.
+When checking authentication, remember that Spring Security's anonymous authentication can be represented by `AnonymousAuthenticationToken` and `isAuthenticated()` can still return `true`. The sample policy in Section 5 already excludes anonymous tokens.
 
-Nếu API không cho phép anonymous đọc resource, request có thể bị từ chối ở security filter trước khi controller tạo representation. Khi đó client nhận `401 Unauthorized` hoặc hành vi authentication entry point đã cấu hình, thay vì một representation thiếu action link.
+If the API does not allow anonymous users to read the resource, the request can be rejected in the security filter before the controller builds a representation. The client then receives `401 Unauthorized` or the configured authentication entry point behavior, rather than a representation missing action links.
 
-## 13. Cache response thay đổi theo người dùng
+## 13. Caching responses that vary by user
 
-Nếu cùng một URL trả link khác nhau tùy principal, response là user-specific representation. Shared cache không được dùng response của người dùng A cho người dùng B.
+If the same URL returns different links depending on the principal, the response is a user-specific representation. Shared caches must not serve User A's response to User B.
 
-Với dữ liệu nhạy cảm hoặc affordance phụ thuộc quyền, cân nhắc:
+For sensitive data or permission-dependent affordances, consider:
 
-- `Cache-Control: private` để ngăn shared proxy cache lưu response cho nhiều người dùng.
-- `Cache-Control: no-store` khi response không nên được lưu ở bất kỳ cache nào.
-- `Vary: Authorization` nếu representation phụ thuộc header Authorization và cache có thể lưu response theo header đó.
-- Với session cookie, cấu hình cache theo cơ chế xác thực thực tế; `Vary: Cookie` có thể tạo nhiều cache variant và cần cân nhắc cẩn thận.
+- `Cache-Control: private` to prevent shared proxy caches from storing responses across multiple users.
+- `Cache-Control: no-store` when responses should not be stored in any cache.
+- `Vary: Authorization` if representations depend on the Authorization header and caches can store responses keyed by that header.
+- With session cookies, configure caching according to your actual authentication mechanism; `Vary: Cookie` can create many cache variants and requires careful consideration.
 
-Không mặc định rằng thêm `Vary: Authorization` là đủ cho mọi hệ thống. Hãy kiểm tra cache layer thực tế, cookie/session, CDN và reverse proxy. Với response nhạy cảm, `private, no-store` thường là lựa chọn rõ ràng hơn.
+Do not assume adding `Vary: Authorization` alone is sufficient for every system. Verify the behavior of actual cache layers, cookies/sessions, CDNs, and reverse proxies. For sensitive responses, `private, no-store` is usually a clearer choice.
 
-Nếu cache response theo user, kiểm thử header cache và xác nhận hai principal khác nhau không nhận cùng một representation đã cache. Không cache representation có affordance nhạy cảm trong shared cache nếu chưa có cơ chế phân vùng cache đáng tin cậy.
+If caching responses per user, test cache headers and confirm two different principals never receive the same cached representation. Do not cache representations with sensitive affordances in a shared cache unless you have a reliable cache partitioning mechanism.
 
-## 14. Kiểm thử role-based link bằng MockMvc
+## 14. Testing role-based links with MockMvc
 
-Spring Security Test cung cấp `@WithMockUser` để thiết lập principal và authorities cho test. Ví dụ chủ đơn hàng có quyền hủy:
+Spring Security Test provides `@WithMockUser` to configure principals and authorities for tests. Example for an order owner with cancellation permission:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -407,11 +407,11 @@ class OrderRoleAffordanceTest {
 }
 ```
 
-Test giả định fixture của đơn hàng `42` có owner là `alice` và trạng thái `PENDING`. `bob` có cùng authority `ORDER_CANCEL` nhưng không phải owner nên policy không công bố link. Nếu dùng `roles = "ADMIN"`, Spring Security tạo authority `ROLE_ADMIN` theo role prefix mặc định.
+The tests assume the fixture for order `42` has owner `alice` and state `PENDING`. `bob` holds the same `ORDER_CANCEL` authority but is not the owner, so the policy does not advertise the link. If using `roles = "ADMIN"`, Spring Security creates authority `ROLE_ADMIN` with the default role prefix.
 
-## 15. Kiểm thử endpoint dù link bị ẩn
+## 15. Testing endpoints even when links are hidden
 
-Một test quan trọng là gọi trực tiếp endpoint với principal không có quyền. Kết quả phải bị từ chối ngay cả khi client biết URL:
+An important test is calling the endpoint directly with an unauthorized principal. The request must be rejected even when the client knows the URL:
 
 ```java
 import org.springframework.http.MediaType;
@@ -430,30 +430,30 @@ void readOnlyUserCannotCallCancelEndpointDirectly() throws Exception {
 }
 ```
 
-`csrf()` được thêm vì Spring Security bật CSRF protection cho các request thay đổi trạng thái trong cấu hình mặc định. Nếu ứng dụng cấu hình CSRF khác, test phải phản ánh cấu hình thực tế. Nếu authentication entry point hoặc access denied handler trả response tùy chỉnh, hãy kiểm tra status và error body theo hợp đồng đã công bố.
+`csrf()` is added because Spring Security enables CSRF protection for state-changing requests in its default configuration. If your application configures CSRF differently, tests must match the actual configuration. If a custom authentication entry point or access denied handler returns a custom response, verify status and error body against the published contract.
 
-Nên có test riêng cho người có authority nhưng không phải owner: method-level `@PreAuthorize` cho qua authority cơ bản, nhưng policy ở service phải trả `403`. Điều đó chứng minh ownership được kiểm tra tại thao tác thực tế.
+Include a separate test for a user who holds the authority but is not the owner: method-level `@PreAuthorize` allows the baseline authority through, yet the service policy must return `403`. That proves ownership is enforced on the actual operation.
 
-## 16. Kiểm thử trạng thái domain
+## 16. Testing domain state
 
-Ngay cả principal có quyền cũng không được thấy link khi trạng thái không phù hợp:
+Even an authorized principal must not see the link when the state is ineligible:
 
 ```java
 @Test
 @WithMockUser(username = "alice", authorities = {"ORDER_READ", "ORDER_CANCEL"})
 void ownerDoesNotSeeCancelLinkAfterShipment() throws Exception {
-    // Fixture đặt đơn hàng 42 ở trạng thái SHIPPED.
+    // Fixture sets order 42 to SHIPPED state.
     mockMvc.perform(get("/orders/42").accept(MediaTypes.HAL_JSON))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$._links.cancel").doesNotExist());
 }
 ```
 
-Kiểm thử tối thiểu nên bao gồm owner hợp lệ, user không phải owner, user thiếu authority, admin, anonymous (nếu endpoint đọc public) và resource ở trạng thái không cho phép. Nếu policy có tenant, thêm scenario cùng tenant và khác tenant.
+At minimum, tests should cover a valid owner, a non-owner, a user lacking authority, an admin, an anonymous user (if the read endpoint is public), and a resource in a disallowed state. If the policy includes tenants, add same-tenant and cross-tenant scenarios.
 
-## 17. Kiểm thử affordance trong HAL-FORMS
+## 17. Testing affordances in HAL-FORMS
 
-Nếu API công bố form template, test cần yêu cầu media type HAL-FORMS và xác nhận template chỉ xuất hiện với principal phù hợp:
+If the API advertises form templates, tests should request the HAL-FORMS media type and confirm templates appear only for eligible principals:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -468,39 +468,39 @@ mockMvc.perform(get("/orders/42")
                 .value(endsWith("/orders/42/cancellation")));
 ```
 
-Đây là assertion cho user đủ quyền và trạng thái `PENDING`. Với user không có quyền, test cần xác nhận template `cancel` không được công bố. Nếu serializer đặt template dưới tên khác hoặc dùng template mặc định, hãy kiểm tra cấu trúc response thực tế và giữ test đồng bộ với hợp đồng HAL-FORMS của ứng dụng.
+These assertions cover an authorized user when the state is `PENDING`. For an unauthorized user, the test should verify that the `cancel` template is not advertised. If the serializer places templates under another name or uses the default template, inspect the actual response structure and keep tests aligned with your application's HAL-FORMS contract.
 
-## 18. Những lỗi thường gặp
+## 18. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 |---|---|---|
-| Chỉ ẩn link mà không bảo vệ endpoint | Người dùng vẫn có thể gọi URI trực tiếp. | Dùng request authorization, `@PreAuthorize` và kiểm tra policy ở service. |
-| Chỉ kiểm tra role, bỏ qua ownership | Người có role thao tác trên resource không thuộc quyền. | Kiểm tra principal với owner, tenant và resource state. |
-| Lưu Authentication trong field singleton | Có thể rò rỉ principal giữa request. | Truyền Authentication qua tham số hoặc đọc request context đúng lúc. |
-| Dùng `hasRole("ROLE_ADMIN")` | Role prefix có thể bị thêm hai lần. | Dùng `hasRole("ADMIN")` hoặc `hasAuthority("ROLE_ADMIN")`. |
-| Nhầm role với authority | Policy không khớp chuỗi GrantedAuthority thực tế. | Chọn `hasRole` hoặc `hasAuthority` nhất quán. |
-| Công bố affordance không điều kiện | Client thấy thao tác mà principal không đủ quyền. | Dùng policy trước khi thêm link/affordance. |
-| Tin representation cũ | Quyền hoặc trạng thái có thể thay đổi sau khi link được tạo. | Re-authorize ở mỗi request thực thi. |
-| Cache chung response theo người dùng | User khác có thể nhận affordance nhạy cảm. | Dùng private/no-store và cấu hình cache variation phù hợp. |
-| Dùng relation mang tên role | Client bị gắn với mô hình phân quyền nội bộ. | Đặt relation theo semantics hành động. |
-| Chỉ test link, không test endpoint | Không phát hiện lỗ hổng direct invocation. | Test cả visibility và request bị từ chối. |
+| Hiding links without protecting endpoints | Users can still call URIs directly. | Use request authorization, `@PreAuthorize`, and service policy checks. |
+| Checking only roles and skipping ownership | Users with a role act on resources outside their authority. | Check principal against owner, tenant, and resource state. |
+| Storing Authentication in a singleton field | Can leak principals across requests. | Pass Authentication as a parameter or read request context on demand. |
+| Using `hasRole("ROLE_ADMIN")` | Role prefix may be applied twice. | Use `hasRole("ADMIN")` or `hasAuthority("ROLE_ADMIN")`. |
+| Confusing roles and authorities | Policy fails to match the actual GrantedAuthority string. | Choose `hasRole` or `hasAuthority` consistently. |
+| Advertising affordances unconditionally | Clients see operations the principal lacks permission for. | Evaluate policy before adding links/affordances. |
+| Trusting stale representations | Permissions or state may change after links were generated. | Re-authorize on every execution request. |
+| Shared caching of user-specific responses | Another user may receive sensitive affordances. | Use private/no-store and configure proper cache variations. |
+| Using role names in relations | Clients become coupled to internal permission models. | Name relations after action semantics. |
+| Testing only links, not endpoints | Direct invocation vulnerabilities go undetected. | Test both visibility and rejected requests. |
 
-## 19. Quy trình thiết kế role-based affordance
+## 19. Workflow for designing role-based affordances
 
-1. Xác định hành động và relation semantics, ví dụ `cancel`, `approve`, `refund`.
-2. Xác định quyền cần thiết bằng role hoặc authority.
-3. Xác định điều kiện resource: owner, tenant, trạng thái và các giới hạn nghiệp vụ.
-4. Tập trung điều kiện vào access policy có thể tái sử dụng.
-5. Truyền `Authentication` tới assembler và chỉ thêm link khi policy cho phép.
-6. Gắn affordance khi cần mô tả method, input và output; chọn media type có khả năng biểu diễn phù hợp.
-7. Bảo vệ endpoint bằng request authorization và method security.
-8. Kiểm tra policy lại trong service trước khi thay đổi domain state.
-9. Cấu hình cache để không chia sẻ representation phụ thuộc người dùng giữa các principal.
-10. Kiểm thử link cho từng role, owner, tenant và trạng thái; đồng thời gọi trực tiếp endpoint để xác nhận server từ chối đúng.
+1. Identify the action and relation semantics, such as `cancel`, `approve`, or `refund`.
+2. Identify required permissions using roles or authorities.
+3. Identify resource conditions: owner, tenant, state, and business limits.
+4. Centralize conditions into a reusable access policy.
+5. Pass `Authentication` to the assembler and add links only when policy permits.
+6. Attach affordances when needed to describe method, input, and output; choose a media type capable of expressing them.
+7. Protect endpoints with request authorization and method security.
+8. Re-check policy in the service before modifying domain state.
+9. Configure caching so user-dependent representations are never shared across principals.
+10. Test links for each role, owner, tenant, and state, while also calling endpoints directly to confirm proper rejection.
 
-Role-based affordance giúp representation phản ánh những hành động phù hợp với người dùng và resource hiện tại. Khi link visibility dùng chung policy với service authorization, còn endpoint luôn kiểm tra quyền khi nhận request, hypermedia trở thành một lớp hướng dẫn điều hướng đáng tin cậy mà không làm suy yếu ranh giới bảo mật của ứng dụng.
+Role-based affordances make representations reflect actions appropriate for the current user and resource. When link visibility shares the same policy as service authorization and endpoints always verify permissions upon receiving requests, hypermedia becomes a reliable navigation guide without weakening the application's security boundary.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security – Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security – Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)

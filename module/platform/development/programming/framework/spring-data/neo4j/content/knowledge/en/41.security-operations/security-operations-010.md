@@ -1,12 +1,12 @@
-# Tuần tự hóa DTO để tránh vòng lặp, lộ thông tin và payload quá rộng
+# DTO Serialization to Prevent Cycles, Data Leakage, and Oversized Payloads
 
-Entity trong Spring Data Neo4j mô tả graph để lưu trữ và truy vấn; JSON response lại là hợp đồng dữ liệu dành cho client. Nếu trả thẳng entity có relationship hai chiều, Jackson có thể đi từ `Person` sang `Movie`, rồi quay lại `Person` và tiếp tục đệ quy cho tới `StackOverflowError`. Nếu entity còn chứa email nội bộ, password hash, token hoặc thuộc tính vận hành, những trường đó có thể vô tình xuất hiện trong response. Nếu entity mang theo nhiều relationship, API còn có thể trả một graph rất lớn dù màn hình chỉ cần vài trường. Cách kiểm soát tốt là thiết kế DTO đầu ra theo từng use case, lấy đúng dữ liệu bằng projection/query phù hợp và kiểm tra quyền trước khi tạo response.
+An entity in Spring Data Neo4j models the graph for persistence and querying; a JSON response, by contrast, is a data contract for clients. If you return an entity with bidirectional relationships directly, Jackson can traverse from `Person` to `Movie`, back to `Person`, and recurse indefinitely until throwing a `StackOverflowError`. If the entity also holds internal emails, password hashes, tokens, or operational attributes, those fields can accidentally appear in the response. If the entity carries many relationships, the API can return a massive graph even when the screen needs only a few fields. The right way to control this is to design output DTOs per use case, fetch only the needed data with appropriate projections/queries, and enforce authorization before building the response.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ta dùng `Person`, `Movie` và `ACTED_IN` để hiểu vòng lặp object graph, phân biệt entity với DTO, chọn SDN projection, kiểm soát Jackson serialization, bảo vệ trường nhạy cảm và giới hạn payload.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. We use `Person`, `Movie`, and `ACTED_IN` to understand object graph cycles, distinguish entities from DTOs, choose SDN projections, control Jackson serialization, protect sensitive fields, and bound payloads.
 
-## 1. Entity graph không phải JSON contract
+## 1. Entity Graphs Are Not JSON Contracts
 
-Một entity có thể chứa nhiều thông tin cần cho persistence:
+An entity can hold many details needed for persistence:
 
 ```java
 @Node("Person")
@@ -38,7 +38,7 @@ public class Movie {
 }
 ```
 
-Trong graph, `Person` liên kết tới `Movie` qua `ACTED_IN`; phía `Movie` cũng có thể tham chiếu ngược về `Person`. Mô hình hai chiều giúp domain code điều hướng graph thuận tiện. Nhưng khi Jackson serialize `Person`, nó có thể duyệt `movies`, rồi mỗi `Movie` duyệt `actors`, rồi lại quay về `Person`.
+In the graph, `Person` connects to `Movie` via `ACTED_IN`; the `Movie` side can also reference back to `Person`. Bidirectional modeling makes graph navigation convenient in domain code. However, when Jackson serializes `Person`, it walks `movies`, then for each `Movie` walks `actors`, and circles back to `Person`.
 
 ```mermaid
 flowchart LR
@@ -47,15 +47,15 @@ flowchart LR
     P -->|movies / ACTED_IN| M
 ```
 
-Jackson không tự hiểu rằng đây là cùng một graph node đã được thăm. Mặc định, nó tuần tự hóa theo cây object được truy cập qua getter/field. Với tham chiếu vòng, quá trình có thể lặp vô hạn và ném `StackOverflowError`.
+Jackson does not automatically recognize that this is the same visited graph node. By default, it serializes along the object tree reached via getters/fields. With circular references, this process can loop endlessly and throw `StackOverflowError`.
 
-Vòng lặp object graph cũng có thể ảnh hưởng tới log và equality nếu entity dùng Lombok `@Data` hoặc tự sinh `toString()`, `equals()` và `hashCode()` bao gồm relationship hai chiều. Với entity graph, hãy viết các method này có chủ đích hoặc loại relationship khỏi `toString`/`equals`/`hashCode`; không đưa toàn bộ graph vào log để debug.
+Object graph cycles can also affect logging and equality if entities use Lombok `@Data` or generated `toString()`, `equals()`, and `hashCode()` methods that include bidirectional relationships. For graph entities, implement these methods intentionally or exclude relationships from `toString`/`equals`/`hashCode`; never dump the full graph into debug logs.
 
-Ngay cả khi không có vòng lặp, trả entity trực tiếp cũng có thể làm lộ các property nội bộ và mở rộng response theo mọi relationship được Jackson nhìn thấy. Vì vậy, hãy coi entity là mô hình persistence/domain, còn DTO là mô hình request/response của API.
+Even without cycles, returning entities directly can expose internal properties and expand the response across every relationship visible to Jackson. Treat entities as persistence/domain models, and DTOs as API request/response models.
 
-## 2. Thiết kế DTO theo nhu cầu của endpoint
+## 2. Designing DTOs Around Endpoint Needs
 
-DTO nên chứa đúng những trường mà một use case cần trả về. Ví dụ trang chi tiết người chỉ cần ID nghiệp vụ, tên và danh sách phim rút gọn:
+DTOs should contain only the fields a use case needs to return. For example, a person detail page may need only the business ID, name, and a concise list of movies:
 
 ```java
 public record MovieItemResponse(
@@ -71,7 +71,7 @@ public record PersonDetailResponse(
 }
 ```
 
-DTO không chứa `passwordHash`, email riêng tư, tenant nội bộ, toàn bộ danh sách actor hay reference ngược từ `Movie` về `Person`. Response có hình dạng hữu hạn:
+The DTO omits `passwordHash`, private emails, internal tenant metadata, full actor lists, and back-references from `Movie` to `Person`. The response has a bounded shape:
 
 ```json
 {
@@ -87,9 +87,9 @@ DTO không chứa `passwordHash`, email riêng tư, tenant nội bộ, toàn b�
 }
 ```
 
-Service chuyển entity sang DTO:
+The service maps the entity to the DTO:
 
-Ví dụ mapping dưới đây giả định collection `movies` đã được giới hạn bởi projection/query phù hợp. Nếu `person.getMovies()` chứa hàng nghìn phần tử đã tải về, việc map sang DTO chỉ làm JSON nhỏ hơn; nó không giảm chi phí đọc graph. Phần tiếp theo trình bày cách giới hạn dữ liệu ngay ở SDN.
+The mapping example below assumes the `movies` collection was already bounded by an appropriate projection/query. If `person.getMovies()` holds thousands of preloaded elements, mapping to a DTO only shrinks the JSON; it does not reduce graph read costs. The next section shows how to bound data directly in SDN.
 
 ```java
 public PersonDetailResponse toResponse(Person person) {
@@ -109,7 +109,7 @@ public PersonDetailResponse toResponse(Person person) {
 }
 ```
 
-Controller chỉ trả DTO:
+The controller returns only DTOs:
 
 ```java
 @RestController
@@ -129,11 +129,11 @@ public class PersonController {
 }
 ```
 
-Spring MVC/WebFlux sẽ dùng message converter để serialize giá trị controller trả về thành response body. Việc trả DTO khiến hình dạng JSON trở thành hợp đồng rõ ràng, không phụ thuộc vào việc entity được mở rộng thêm relationship hoặc property persistence trong tương lai.
+Spring MVC/WebFlux uses a message converter to serialize the controller's return value into the response body. Returning DTOs makes the JSON shape an explicit contract independent of future persistence properties or relationships added to the entity.
 
-## 3. Tách DTO đầu vào và DTO đầu ra
+## 3. Separating Input DTOs from Output DTOs
 
-Không dùng một class cho cả request body và response. Client có thể gửi một số trường để tạo/cập nhật, nhưng không được tự quyết định trường nội bộ như `tenantId`, role, trạng thái kiểm duyệt hoặc `passwordHash`.
+Do not reuse one class for both request bodies and responses. Clients may send fields for creation or updates, yet must never set internal fields such as `tenantId`, roles, moderation status, or `passwordHash`.
 
 ```java
 public record CreatePersonRequest(
@@ -148,7 +148,7 @@ public record PersonResponse(
 }
 ```
 
-Service tự băm password và xác định tenant từ security context đã xác thực:
+The service hashes the password itself and resolves the tenant from the authenticated security context:
 
 ```java
 public PersonResponse create(CreatePersonRequest request) {
@@ -164,13 +164,13 @@ public PersonResponse create(CreatePersonRequest request) {
 }
 ```
 
-Không nhận `passwordHash` từ request và không trả password hoặc password hash về response. Một DTO đầu vào chỉ chứa trường được phép ghi; DTO đầu ra chỉ chứa trường được phép đọc. Đây là allow-list rõ ràng hơn việc nhận cả entity rồi cố gắng loại bỏ các trường không mong muốn.
+Never accept `passwordHash` from the request and never return passwords or password hashes in the response. An input DTO contains only writable fields; an output DTO contains only readable fields. This explicit allow-list is clearer and safer than accepting an entire entity and trying to strip unwanted fields.
 
-## 4. Dùng SDN projection để giới hạn dữ liệu lấy từ graph
+## 4. Using SDN Projections to Limit Data Fetched from the Graph
 
-Chuyển entity sang DTO ở service ngăn lộ dữ liệu trong JSON, nhưng nếu repository đã tải một graph lớn thì ứng dụng vẫn phải trả chi phí đọc, mapping và giữ object trong heap. Spring Data Neo4j hỗ trợ interface-based và DTO-based projections. Cả hai loại projection ảnh hưởng trực tiếp tới property và relationship được truy vấn/truyền về, nhờ đó có thể giảm lượng dữ liệu lấy từ database.
+Converting entities to DTOs in the service prevents data leaks in JSON, yet if the repository loaded a large graph, the application still pays the cost of reading, mapping, and holding objects on the heap. Spring Data Neo4j supports interface-based and DTO-based projections. Both directly shape which properties and relationships are queried and transferred, reducing the volume of data fetched from the database.
 
-Ví dụ interface projection chỉ đọc các trường cần cho màn hình:
+Example interface projection reading only fields needed for the screen:
 
 ```java
 public interface PersonSummaryProjection {
@@ -198,13 +198,13 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Các accessor trong projection phải khớp với property của entity: `personId`, `name`, `movies`, `movieId`, `title`, `released`. Projection lồng nhau giới hạn độ sâu quan hệ mà use case cần. Ở đây response không cần `Movie.actors`, nên projection không yêu cầu đường tham chiếu ngược.
+Accessors in the projection must match entity properties: `personId`, `name`, `movies`, `movieId`, `title`, `released`. Nested projections bound the relationship depth needed by the use case. Here the response does not need `Movie.actors`, so the projection does not request the reverse path.
 
-SDN hỗ trợ multi-level projections và logic projection tạo query không đi theo chu trình vô hạn. Tuy nhiên, cần thiết kế các mức lồng nhau có chủ đích; projection ba hoặc bốn tầng vẫn có thể tạo lượng dữ liệu lớn nếu mỗi node có nhiều relationship.
+SDN supports multi-level projections, and projection generation avoids infinite cyclic queries. Still, design nesting depth deliberately; a three- or four-level projection can still yield huge payloads if each node has many relationships.
 
-## 5. DTO projection với custom Cypher
+## 5. DTO Projections with Custom Cypher
 
-Với endpoint chỉ cần vài property và dữ liệu tổng hợp, custom query có thể trả trực tiếp một DTO projection:
+For endpoints needing only a few properties and aggregated data, a custom query can return a DTO projection directly:
 
 ```java
 public record PersonMovieTitles(
@@ -217,7 +217,7 @@ public record PersonMovieTitles(
 ```java
 import org.springframework.data.repository.query.Param;
 
-// Ví dụ repository riêng cho DTO projection.
+// Separate repository example for DTO projection.
 public interface PersonRepository extends Neo4jRepository<Person, String> {
 
     @Query("""
@@ -231,15 +231,15 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Nếu kết hợp với interface repository ở phần projection trước, hãy thêm method `findMovieTitles` vào cùng interface thay vì tạo hai interface trùng tên trong một package.
+If combining with the repository interface from the previous projection section, add `findMovieTitles` to the same interface instead of creating two interfaces with the same name in one package.
 
-Trong DTO projection, SDN dùng property của domain type để điền dữ liệu tương ứng; các thuộc tính bổ sung có thể được lấy từ record của custom query nếu tên khớp chính xác. Kiểu bổ sung cần thuộc nhóm simple types hoặc persistent entities đã biết; collection được hỗ trợ nhưng `Map` không phải kiểu bổ sung được hỗ trợ cho cơ chế này. Hãy đặt alias Cypher đúng với tên constructor property của DTO.
+In DTO projections, SDN uses properties of the domain type to populate matching data; additional properties can be populated from custom query records if names match exactly. Additional property types must be simple types or known persistent entities; collections are supported, whereas `Map` is not a supported additional property type in this mechanism. Name Cypher aliases identically to the DTO constructor parameter names.
 
-Ví dụ trên trả danh sách title thay vì trả cả node `Movie` cùng các relationship của nó. Nếu một endpoint cần thêm `movieId` và `released`, có thể trả một DTO row hoặc projection lồng phù hợp. Tránh trả cả graph node khi API chỉ cần một chuỗi.
+The example above returns a list of titles rather than full `Movie` nodes and their relationships. If an endpoint also needs `movieId` and `released`, return an appropriate row DTO or nested projection. Avoid returning entire graph nodes when the API needs only a string.
 
-## 6. Dùng DTO row và phân trang relationship
+## 6. Using Row DTOs and Relationship Pagination
 
-Một người có thể tham gia hàng nghìn phim. Không nên mặc định trả toàn bộ phim trong một response. Có thể tạo DTO cho từng dòng phim:
+One person may have acted in thousands of movies. Never return every movie in a single response by default. Define a DTO for each movie row:
 
 ```java
 public record MovieSummaryRow(
@@ -249,10 +249,10 @@ public record MovieSummaryRow(
 }
 ```
 
-Query giới hạn số dòng và sắp xếp ổn định:
+Query limiting row count with deterministic ordering:
 
 ```java
-// Thêm method này vào PersonRepository ở phần trước.
+// Add this method to the PersonRepository from the previous section.
 @Query("""
     MATCH (p:Person {personId: $personId})-[:ACTED_IN]->(m:Movie)
     RETURN m.movieId AS movieId,
@@ -269,32 +269,32 @@ List<MovieSummaryRow> findMoviePage(
 );
 ```
 
-`movieId` được thêm làm tie-breaker để thứ tự ổn định khi nhiều phim có cùng năm phát hành. Query trả từng row DTO nhỏ thay vì trả một object graph lồng nhau. API có thể trả `PersonResponse` riêng cùng `movies` page và thông tin phân trang.
+`movieId` is added as a tie-breaker so ordering stays deterministic when multiple movies share a release year. The query returns compact row DTOs rather than a nested object graph. The API can return `PersonResponse` separately alongside a paginated `movies` list and pagination metadata.
 
-`LIMIT` ở query này giới hạn số relationship row được trả về cho một người. Nếu query có nhiều người, `LIMIT` tổng không có nghĩa là giới hạn số phim trên mỗi người. Khi cần phân trang theo từng parent, hãy thiết kế subquery/endpoint riêng theo khả năng Cypher của phiên bản Neo4j đang dùng và đo query plan.
+`LIMIT` in this query caps the relationship rows returned for one person. If the query spans multiple people, a top-level `LIMIT` does not mean a per-person cap. When per-parent pagination is required, design subqueries or dedicated endpoints suited to your Neo4j version's Cypher capabilities and inspect the query plan.
 
-Không dùng `collect()` trên một tập relationship không giới hạn rồi mới cắt list ở Java. Khi đó payload HTTP có thể nhỏ nhưng server và ứng dụng vẫn phải xử lý tập dữ liệu lớn. Hãy giới hạn dữ liệu càng gần query càng tốt.
+Do not run `collect()` over an unbounded relationship set and slice the list in Java afterward. That may shrink the HTTP payload, yet the server and application still process the oversized dataset. Bound data as close to the query as possible.
 
-## 7. Phân biệt SDN projection và API response DTO
+## 7. Distinguishing SDN Projections from API Response DTOs
 
-Hai loại DTO/projection có mục đích gần nhau nhưng nằm ở hai ranh giới khác nhau:
+These two DTO/projection forms share related goals yet sit at different architectural boundaries:
 
-| Thành phần | Mục đích | Kiểm soát |
+| Component | Purpose | What It Controls |
 |---|---|---|
-| SDN projection | Giới hạn property/relationship được tải từ Neo4j | Query shape, mapping và chi phí đọc database |
-| API response DTO | Định nghĩa dữ liệu được serialize cho client | Hợp đồng JSON, field được phép công khai, cấu trúc response |
-| Request DTO | Định nghĩa dữ liệu client được phép gửi | Input validation và mass-assignment boundary |
-| Domain entity | Mô hình nghiệp vụ và persistence | State, relationship và quy tắc domain |
+| SDN projection | Limits properties/relationships fetched from Neo4j | Query shape, mapping, and database read cost |
+| API response DTO | Defines data serialized to the client | JSON contract, public fields, response shape |
+| Request DTO | Defines data clients are allowed to submit | Input validation and mass-assignment boundary |
+| Domain entity | Business and persistence model | State, relationships, and domain rules |
 
-Có thể dùng một DTO projection làm kiểu trả về ở repository rồi chuyển sang API response DTO trong service. Cách này tách việc database cần đọc khỏi việc API cần công khai. Với ứng dụng nhỏ, hai cấu trúc có thể giống nhau; nhưng không nên để hợp đồng HTTP vô tình phụ thuộc vào entity hoặc schema graph.
+You can use a DTO projection as the repository return type and map it to an API response DTO in the service. This separates what the database reads from what the API exposes. For small applications, the two shapes may look identical; still, avoid coupling the HTTP contract accidentally to domain entities or graph schema.
 
-## 8. Các annotation Jackson để xử lý vòng lặp
+## 8. Jackson Annotations for Handling Cycles
 
-DTO là lựa chọn chính khi thiết kế response. Trong một số hệ thống cũ phải serialize entity trực tiếp, Jackson cung cấp annotation để điều khiển reference. Chúng giải quyết vấn đề serialization, không thay thế thiết kế API.
+DTOs are the primary choice when designing responses. In legacy systems that must serialize entities directly, Jackson provides annotations to control references. These solve serialization issues—they do not replace proper API design.
 
-### 8.1. @JsonIgnore
+### 8.1. `@JsonIgnore`
 
-Đơn giản nhất là bỏ qua property tạo vòng lặp hoặc property không được phép serialize:
+The simplest option is ignoring the property that creates a cycle or must not be serialized:
 
 ```java
 @Node("Movie")
@@ -311,29 +311,29 @@ public class Movie {
 }
 ```
 
-Khi Jackson serialize `Movie`, property `actors` không được đi theo, nên không quay ngược về `Person`. Có thể dùng `@JsonIgnore` cho `passwordHash`, token hoặc field nội bộ nếu entity buộc phải xuất hiện trong serialization.
+When Jackson serializes `Movie`, it skips `actors`, so it never loops back to `Person`. `@JsonIgnore` can also be applied to `passwordHash`, tokens, or internal fields if an entity must be serialized directly.
 
-`@JsonIgnore` tác động tới property trong quá trình Jackson xử lý; theo mặc định, việc bỏ qua có thể ảnh hưởng cả serialization và deserialization. Nếu cần nhận một giá trị nhưng không xuất nó, hãy dùng DTO request riêng hoặc cấu hình access phù hợp như `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` sau khi hiểu rõ contract.
+`@JsonIgnore` affects how Jackson processes the property; by default, ignoring it can affect both serialization and deserialization. If you need to accept a value on input without emitting it on output, use a dedicated request DTO or configure appropriate access such as `@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)` after verifying the contract.
 
-### 8.2. @JsonIgnoreProperties
+### 8.2. `@JsonIgnoreProperties`
 
-Có thể bỏ qua một hoặc nhiều property ở cấp class/property:
+You can ignore one or more properties at the class or property level:
 
 ```java
 @JsonIgnoreProperties({"actors"})
 @Node("Movie")
 public class Movie {
-    // Properties và relationships.
+    // Properties and relationships.
 }
 ```
 
-Trên `Person`, nếu vẫn phải serialize entity cũ, có thể bỏ qua các property của chính entity đó bằng `@JsonIgnoreProperties({"passwordHash", "tenantId"})`. Đặt annotation trên đúng class sở hữu các property cần bỏ qua.
+On `Person`, if a legacy entity must still be serialized, you can ignore its own properties with `@JsonIgnoreProperties({"passwordHash", "tenantId"})`. Place the annotation on the exact class owning the ignored properties.
 
-Annotation này thuận tiện khi cần loại bỏ một nhóm property trong một mô hình cũ. Tuy nhiên, danh sách bỏ qua có thể bị quên cập nhật khi entity được thêm field mới. Với yêu cầu bảo mật, allow-list DTO vẫn rõ ràng hơn block-list annotation.
+This annotation is handy for suppressing a group of properties on a legacy model. However, ignore lists can easily be forgotten when new fields are added to the entity. For security requirements, an allow-list DTO remains clearer and safer than block-list annotations.
 
-### 8.3. @JsonManagedReference và @JsonBackReference
+### 8.3. `@JsonManagedReference` and `@JsonBackReference`
 
-Hai annotation này biểu diễn một cặp parent/child: phía managed được serialize, phía back reference không được serialize theo chiều ngược lại.
+These two annotations model a parent/child pair: the managed side is serialized, while the back-reference side is omitted in the reverse direction.
 
 ```java
 public class Department {
@@ -349,11 +349,11 @@ public class Employee {
 }
 ```
 
-Đây là mô hình cha-con một chiều rõ ràng. Graph Neo4j thường là many-to-many, có nhiều loại relationship và có thể có nhiều đường đi giữa các node. `@JsonManagedReference`/`@JsonBackReference` không phải công cụ tổng quát để serialize mọi graph; nếu dùng cho nhiều cặp quan hệ, cần đặt tên reference riêng và kiểm tra deserialization.
+This models a clear one-way parent-child hierarchy. Neo4j graphs are commonly many-to-many, with multiple relationship types and multiple paths between nodes. `@JsonManagedReference`/`@JsonBackReference` are not general-purpose tools for serializing arbitrary graphs; when used across multiple relationship pairs, assign distinct reference names and verify deserialization.
 
-### 8.4. @JsonIdentityInfo
+### 8.4. `@JsonIdentityInfo`
 
-Jackson có thể biểu diễn object identity: lần xuất hiện đầu serialize object đầy đủ kèm ID, các lần tham chiếu sau dùng ID thay cho việc mở rộng object lần nữa.
+Jackson can represent object identity: the first occurrence serializes the full object with its ID, and subsequent references emit the ID instead of expanding the object again.
 
 ```java
 @JsonIdentityInfo(
@@ -364,17 +364,17 @@ Jackson có thể biểu diễn object identity: lần xuất hiện đầu seri
 public class Person {
     @Id
     private String personId;
-    // Các property và relationship khác.
+    // Other properties and relationships.
 }
 ```
 
-Nếu dùng cách này cho `Movie`, hãy chọn property ID phù hợp như `movieId`. Object ID phải ổn định và duy nhất trong phạm vi mà Jackson xử lý. JSON sẽ chứa giá trị tham chiếu thay cho object lặp lại; client phải hiểu định dạng đó.
+If used on `Movie`, pick an appropriate ID property such as `movieId`. The object ID must be stable and unique across the scope Jackson processes. The JSON output will contain reference values instead of repeated objects; clients must understand that format.
 
-`@JsonIdentityInfo` có thể ngăn lặp vô hạn nhưng không tự giới hạn độ sâu graph hoặc số lượng node được serialize. Object đầu tiên vẫn có thể rất lớn. Vì vậy, không xem object identity là biện pháp thay thế DTO/projection.
+`@JsonIdentityInfo` prevents infinite recursion, but does not limit graph depth or the number of serialized nodes. The initial object can still be huge. Therefore, do not treat object identity as a substitute for DTOs/projections.
 
-## 9. @JsonView và @JsonInclude có vai trò gì?
+## 9. What Roles Do `@JsonView` and `@JsonInclude` Play?
 
-Spring hỗ trợ Jackson `@JsonView` để chỉ render một tập property nhất định:
+Spring supports Jackson's `@JsonView` to render only a specific subset of properties:
 
 ```java
 public class PersonViews {
@@ -399,7 +399,7 @@ public class PersonResponseCandidate {
 }
 ```
 
-Controller có thể chọn view:
+The controller can choose the view:
 
 ```java
 @GetMapping("/{personId}")
@@ -409,23 +409,23 @@ public PersonResponseCandidate getPerson(@PathVariable String personId) {
 }
 ```
 
-`@JsonView` hữu ích khi một model có các nhóm serialization được xác định rõ. Tuy nhiên, view không tự kiểm tra quyền của người gọi. Nếu chọn nhầm view hoặc cấu hình default inclusion không như dự kiến, dữ liệu có thể xuất hiện ngoài ý muốn. Với response có quyền truy cập khác nhau, các DTO riêng theo use case thường dễ review và an toàn hơn.
+`@JsonView` is useful when one model has clearly defined serialization groups. However, views do not enforce caller permissions on their own. Choosing the wrong view or unexpected default inclusion settings can expose unintended data. For responses with different access levels, separate use-case DTOs are usually easier to audit and safer.
 
-`@JsonInclude(JsonInclude.Include.NON_NULL)` loại bỏ property null khỏi JSON. Nó không che một property có giá trị, không kiểm tra quyền và không ngăn lộ thông tin. Không dùng việc ẩn null làm biện pháp bảo mật.
+`@JsonInclude(JsonInclude.Include.NON_NULL)` omits null properties from JSON. It does not hide a non-null property, enforce permissions, or prevent data leaks. Never rely on hiding nulls as a security control.
 
-## 10. Bảo vệ thông tin nhạy cảm ở service và query
+## 10. Protecting Sensitive Information in Services and Queries
 
-Tuần tự hóa chỉ là bước cuối. Nếu caller không có quyền đọc một thông tin, ứng dụng không nên tải hoặc đưa thông tin đó vào response ngay từ đầu.
+Serialization is only the final step. If a caller lacks permission to read a piece of data, the application should never load or place that data into the response model in the first place.
 
-Các trường cần xem xét kỹ:
+Fields to scrutinize carefully:
 
-- `password`, `passwordHash`, API key, refresh token, reset token.
-- Email cá nhân, số điện thoại, địa chỉ hoặc dữ liệu định danh.
-- `tenantId`, internal database ID, quyền quản trị, cờ moderation.
-- Ghi chú nội bộ, trạng thái fraud/risk, dữ liệu billing.
-- Relationship metadata chỉ dành cho nội bộ như `createdBy`, `reviewedBy`, `moderationReason`.
+- `password`, `passwordHash`, API keys, refresh tokens, reset tokens.
+- Personal emails, phone numbers, addresses, or identifying data.
+- `tenantId`, internal database IDs, admin privileges, moderation flags.
+- Internal notes, fraud/risk states, billing records.
+- Internal-only relationship metadata such as `createdBy`, `reviewedBy`, `moderationReason`.
 
-Có thể bảo vệ service method bằng method security:
+Service methods can be protected with method security:
 
 ```java
 @Service
@@ -433,14 +433,14 @@ public class PersonQueryService {
 
     @PreAuthorize("hasAuthority('person:read')")
     public PersonDetailResponse findDetail(String personId) {
-        // Load dữ liệu phù hợp với quyền và map sang response DTO.
+        // Load data matching permissions and map to response DTO.
     }
 }
 ```
 
-Method security cần được bật bằng `@EnableMethodSecurity` trong cấu hình ứng dụng. Quyền truy cập ở service không thay thế điều kiện lọc dữ liệu theo owner/tenant. Nếu người dùng chỉ được đọc dữ liệu trong tenant của mình, tenant phải được lấy từ principal đã xác thực và đưa vào điều kiện query; không tin một `tenantId` tùy ý do client gửi lên.
+Method security must be enabled via `@EnableMethodSecurity` in application configuration. Service-level access checks do not replace owner/tenant data filtering. If a user may read only data within their own tenant, obtain the tenant from the authenticated principal and enforce it in the query predicate; never trust an arbitrary client-supplied `tenantId`.
 
-Ví dụ repository query theo tenant:
+Example tenant-scoped repository query:
 
 ```java
 @Query("""
@@ -450,32 +450,32 @@ Ví dụ repository query theo tenant:
 Optional<Person> findInTenant(String personId, String tenantId);
 ```
 
-Service lấy `tenantId` từ authenticated context rồi gọi repository. Không để endpoint nhận `tenantId` từ request và dùng trực tiếp làm ranh giới phân quyền nếu chưa kiểm tra quyền của tenant đó.
+The service retrieves `tenantId` from the authenticated context and calls the repository. Never let an endpoint accept `tenantId` from the request and use it directly as an authorization boundary without verifying access rights to that tenant.
 
-## 11. Đừng dùng annotation serialization thay cho authorization
+## 11. Do Not Substitute Serialization Annotations for Authorization
 
-Một số sai lầm thường gặp:
+Common mistakes:
 
-- Thêm `@JsonIgnore` vào `passwordHash` nhưng vẫn trả entity chứa email, tenant và admin flag.
-- Dùng `@JsonView(Public.class)` rồi cho rằng view là chính sách phân quyền.
-- Dùng `@JsonInclude(NON_NULL)` để mong field nhạy cảm biến mất.
-- Ẩn property trong JSON nhưng query vẫn tải toàn bộ graph lớn.
-- Lọc relationship ở controller sau khi đã tải dữ liệu của tenant khác.
+- Adding `@JsonIgnore` to `passwordHash` while still returning an entity containing email, tenant, and admin flags.
+- Using `@JsonView(Public.class)` and treating views as an authorization policy.
+- Using `@JsonInclude(NON_NULL)` hoping sensitive fields will disappear.
+- Hiding properties in JSON while the query still loads an oversized graph.
+- Filtering relationships in the controller after loading another tenant's data.
 
-Phân quyền phải được kiểm tra ở tầng service và query/data access. DTO chỉ quyết định hình dạng dữ liệu được phép trả về sau khi authorization đã thành công.
+Authorization must be enforced at the service and query/data-access layers. DTOs merely shape the data allowed to be returned after authorization succeeds.
 
-## 12. Giới hạn payload theo độ sâu và số lượng relationship
+## 12. Bounding Payloads by Depth and Relationship Count
 
-Một endpoint cần thông tin người và vài phim gần đây không cần serialize mọi người liên quan tới các phim đó, rồi mọi phim khác của những người đó. Hãy đặt giới hạn rõ:
+An endpoint showing a person and a few recent movies does not need to serialize everyone connected to those movies and every other movie those people acted in. Set clear bounds:
 
-- Chọn số tầng relationship cần cho màn hình.
-- Giới hạn số phần tử trong collection.
-- Phân trang relationship có thể tăng rất lớn.
-- Chọn property ngắn gọn, không trả metadata nội bộ không cần thiết.
-- Tránh trả nguyên node/relationship object nếu DTO chỉ cần vài trường.
-- Dùng query aggregate có kiểm soát; không `collect()` toàn bộ graph không giới hạn.
+- Choose the exact relationship depth needed by the UI.
+- Cap collection sizes.
+- Paginate relationships that can grow very large.
+- Pick concise properties without returning unnecessary internal metadata.
+- Avoid returning whole node/relationship objects when the DTO needs only a few fields.
+- Use controlled aggregate queries; never run an unbounded `collect()` across the whole graph.
 
-Ví dụ lấy một trang phim của một người:
+Example fetching one page of a person's movies:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[:ACTED_IN]->(m:Movie)
@@ -487,13 +487,13 @@ SKIP $skip
 LIMIT $pageSize;
 ```
 
-Query chỉ trả các cột cần cho `MovieSummaryRow`, không trả `Person`, `Movie.actors` hoặc các relationship khác. Với endpoint cần person header, có thể lấy thông tin person riêng hoặc thiết kế query trả header cùng page row bằng cách phù hợp với result mapping.
+The query returns only columns required by `MovieSummaryRow`, omitting `Person`, `Movie.actors`, and other relationships. For endpoints needing a person header, fetch person details separately or design a query returning the header with page rows in a way compatible with result mapping.
 
-Giới hạn payload và giới hạn công việc database là hai việc khác nhau. Nếu ứng dụng tải toàn bộ entity graph rồi chỉ lấy ba trường để tạo DTO, response nhỏ nhưng database/network/memory cost có thể vẫn lớn. Hãy dùng projection/query để giảm dữ liệu đọc và DTO để giảm dữ liệu serialize.
+Bounding the serialized payload and bounding database work are two different tasks. If the application loads the full entity graph and picks only three fields for the DTO, the response is small while database, network, and memory costs remain high. Use projections/queries to shrink data read and DTOs to shrink data serialized.
 
-## 13. Kiểm tra JSON response thực tế
+## 13. Verifying Actual JSON Responses
 
-Đừng chỉ kiểm tra DTO bằng mắt. Hãy serialize bằng `ObjectMapper` được cấu hình giống ứng dụng:
+Do not inspect DTOs by eye alone. Serialize them using an `ObjectMapper` configured like your application:
 
 ```java
 @SpringBootTest
@@ -519,13 +519,13 @@ class PersonResponseSerializationTest {
 }
 ```
 
-Với controller integration test, dùng `MockMvc` hoặc `WebTestClient` để kiểm tra response body thực tế. Xác nhận cả HTTP status, property name, trường không được phép xuất hiện, độ sâu lồng nhau và giới hạn phần tử.
+For controller integration tests, use `MockMvc` or `WebTestClient` to inspect the actual response body. Verify HTTP status, property names, forbidden fields, nesting depth, and element limits.
 
-Nếu API có các quyền khác nhau, viết test cho từng role/authority. Test response công khai phải chứng minh user không có quyền không thể nhận field nội bộ; test quyền quản trị cần xác nhận chỉ đúng role mới nhận response mở rộng.
+If the API serves different permission levels, write tests for each role/authority. Public-response tests must prove unauthorized users cannot receive internal fields; privileged tests must confirm only authorized roles receive extended fields.
 
-## 14. Kiểm tra vòng lặp và kích thước response
+## 14. Testing for Cycles and Response Size
 
-Một số kiểm tra hữu ích:
+Useful assertions:
 
 ```java
 String json = objectMapper.writeValueAsString(response);
@@ -536,64 +536,64 @@ assertThat(response.movies()).hasSizeLessThanOrEqualTo(20);
 assertThat(json.length()).isLessThan(20_000);
 ```
 
-Ngưỡng 20.000 ký tự ở đây chỉ là ví dụ cho một response nhỏ; hãy đặt ngưỡng dựa trên hợp đồng API và dữ liệu thật. Với payload production, đo byte UTF-8 sau serialization hoặc HTTP response size thay vì dùng số ký tự làm số byte chính xác.
+The 20,000-character threshold here is just an example for a compact response; set thresholds based on your API contract and real data. For production payloads, measure UTF-8 byte length after serialization or HTTP response size rather than treating character count as exact bytes.
 
-Đối với entity cũ vẫn phải serialize trực tiếp, hãy có test regression cho trường hợp relationship hai chiều. Tạo một graph nhỏ có `Person -> Movie -> Person` và xác nhận serialization không ném `StackOverflowError`. Tuy nhiên, test này chỉ chứng minh annotation/config hiện tại không lặp; nó không chứng minh response an toàn hoặc nhỏ.
+For legacy entities that must still be serialized directly, maintain regression tests covering bidirectional relationships. Construct a small `Person -> Movie -> Person` graph and verify serialization does not throw `StackOverflowError`. Keep in mind this test only proves current annotations/config do not recurse endlessly; it does not prove the response is safe or compact.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `StackOverflowError` khi trả entity | Relationship hai chiều tạo vòng lặp object | Dùng DTO/projection; hoặc bỏ qua một phía reference khi phải serialize entity |
-| JSON chứa `passwordHash` hoặc `tenantId` | Trả trực tiếp entity và Jackson phát hiện property | Dùng response DTO allow-list; kiểm tra JSON thực tế |
-| Response có quá nhiều relationship | Entity/projection lấy graph sâu hoặc collection không giới hạn | Giới hạn projection depth, query và pagination |
-| Đã thêm `@JsonIgnore` nhưng query vẫn chậm | Annotation chỉ tác động serialization, không đảm bảo giảm dữ liệu fetch | Dùng SDN projection hoặc custom query |
-| Dùng `@JsonIdentityInfo` nhưng JSON vẫn rất lớn | Object đầu tiên vẫn serialize đầy đủ và graph vẫn rộng | Giới hạn DTO/projection và số relationship |
-| `@JsonManagedReference` không xử lý được graph many-to-many | Annotation hướng tới cặp parent/child | Dùng DTO hoặc object identity có kiểm soát |
-| DTO projection không được map field bổ sung | Alias Cypher không khớp chính xác constructor property | Đồng bộ tên field/alias và kiểu dữ liệu |
-| DTO projection khai báo `Map` không được hỗ trợ | SDN DTO projection không hỗ trợ map bổ sung theo cơ chế này | Dùng DTO scalar/collection hoặc `Neo4jClient` với mapper thủ công |
-| `@JsonView` vẫn để lộ dữ liệu | View được chọn hoặc default inclusion không như dự kiến | Dùng DTO riêng và test role cụ thể |
-| API nhận được `tenantId` do client tự gửi | Tin input làm ranh giới phân quyền | Lấy tenant từ authenticated principal và lọc trong query |
-| `collect()` tạo payload lớn | Thu thập không giới hạn trước khi serialize | Giới hạn query, phân trang và chọn trường cần thiết |
-| Thêm field vào entity làm thay đổi JSON ngoài ý muốn | API contract phụ thuộc persistence model | Chỉ expose response DTO đã được thiết kế |
+| `StackOverflowError` when returning an entity | Bidirectional relationships create an object cycle | Use DTOs/projections; or ignore one reference side when entity serialization is unavoidable |
+| JSON contains `passwordHash` or `tenantId` | Returning the entity directly and Jackson discovers properties | Use an allow-list response DTO; verify actual JSON output |
+| Response contains too many relationships | Entity/projection fetches a deep graph or unbounded collection | Bound projection depth, queries, and pagination |
+| Added `@JsonIgnore` yet query stays slow | Annotation only affects serialization, not fetched data | Use SDN projections or custom queries |
+| Used `@JsonIdentityInfo` yet JSON stays huge | First object still serializes fully and graph remains wide | Bound DTOs/projections and relationship counts |
+| `@JsonManagedReference` fails on many-to-many graphs | Annotation targets parent/child pairs | Use DTOs or controlled object identity |
+| DTO projection misses additional fields | Cypher alias does not match constructor property exactly | Align field/alias names and data types |
+| DTO projection declares unsupported `Map` | SDN DTO projections do not support extra maps via this mechanism | Use scalar/collection DTOs or `Neo4jClient` with a manual mapper |
+| `@JsonView` still exposes data | Unexpected active view or default inclusion setting | Use dedicated DTOs and test specific roles |
+| API accepts client-supplied `tenantId` | Trusting input as an authorization boundary | Obtain tenant from authenticated principal and filter in queries |
+| `collect()` creates oversized payloads | Unbounded collection before serialization | Bound queries, paginate, and select only needed fields |
+| Adding an entity field alters JSON unexpectedly | API contract coupled to persistence model | Expose only explicitly designed response DTOs |
 
-## 16. Checklist trước khi trả graph data qua REST
+## 16. Checklist Before Returning Graph Data over REST
 
-- Controller trả response DTO thay vì domain entity.
-- Request DTO và response DTO được tách riêng.
-- DTO chỉ chứa field được phép công khai cho use case.
-- Không trả password hash, token, secret, tenant/internal metadata hoặc relationship metadata nhạy cảm.
-- Dùng SDN interface/DTO projection để giới hạn property và relationship được tải.
-- Projection nested chỉ đi tới độ sâu cần thiết và không yêu cầu reference ngược vô ích.
-- Custom DTO query dùng alias khớp chính xác tên property/constructor.
-- Không dùng `Map` như property bổ sung của SDN DTO projection.
-- Relationship collection có pagination hoặc giới hạn rõ ràng.
-- Không dùng `collect()` không giới hạn rồi mới cắt payload ở Java.
-- Authorization được kiểm tra ở service/query; serializer không phải lớp phân quyền.
-- Tenant/owner filter lấy từ principal đã xác thực, không tin input tùy ý.
-- Jackson annotations chỉ dùng như biện pháp điều khiển serialization có chủ đích.
-- Kiểm tra response JSON thực tế bằng ObjectMapper và controller integration test.
-- Có test cho vòng lặp, field nhạy cảm, số phần tử và payload size.
+- Controllers return response DTOs instead of domain entities.
+- Request DTOs and response DTOs are kept separate.
+- DTOs contain only fields permitted to be exposed for the use case.
+- Never return password hashes, tokens, secrets, tenant/internal metadata, or sensitive relationship metadata.
+- Use SDN interface/DTO projections to limit fetched properties and relationships.
+- Nested projections go only as deep as needed and avoid unnecessary back-references.
+- Custom DTO queries use aliases matching property/constructor names exactly.
+- Do not use `Map` as an additional property on SDN DTO projections.
+- Relationship collections have pagination or explicit upper bounds.
+- Never run an unbounded `collect()` and slice the payload in Java afterward.
+- Authorization is enforced at the service/query layer; serialization is not an authorization layer.
+- Tenant/owner filters come from the authenticated principal, never untrusted input.
+- Jackson annotations are used only as deliberate serialization controls.
+- Actual JSON responses are verified via `ObjectMapper` and controller integration tests.
+- Tests cover cycles, sensitive fields, element counts, and payload sizes.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-1. Tạo entity `Person` và `Movie` có relationship hai chiều; trả entity trực tiếp và quan sát lỗi serialize vòng lặp.
-2. Tạo `PersonDetailResponse` và `MovieItemResponse`; map entity sang DTO và xác nhận JSON không có `actors`.
-3. Thêm `passwordHash`, `tenantId` và `adminNote` vào entity; viết test bảo đảm các field này không xuất hiện trong response.
-4. Tạo interface projection có nested `MovieSummaryProjection`; kiểm tra repository chỉ tải property cần thiết.
-5. Tạo DTO projection `PersonMovieTitles` với custom Cypher alias; cố ý đổi alias sai để quan sát lỗi mapping.
-6. Tạo query trả `MovieSummaryRow` với `SKIP`/`LIMIT`; xác nhận page size và thứ tự ổn định.
-7. Thử `@JsonIgnore` ở phía relationship ngược; so sánh JSON và lưu ý rằng annotation không tự giới hạn query fetch.
-8. Tạo ví dụ parent/child với `@JsonManagedReference` và `@JsonBackReference`; giải thích vì sao nó không phù hợp cho mọi graph many-to-many.
-9. Dùng `@JsonIdentityInfo` cho `Person` và `Movie`; quan sát JSON reference ID và so sánh kích thước với DTO.
-10. Dùng `@JsonView` cho public/internal response; viết test xác nhận view không được xem là authorization.
-11. Thêm `@PreAuthorize` và tenant filter lấy từ principal; kiểm tra người dùng tenant khác không đọc được dữ liệu.
-12. Đo byte JSON UTF-8 của response trước/sau khi chuyển sang DTO và giới hạn relationship.
-13. Viết controller test bằng MockMvc hoặc WebTestClient kiểm tra status, field allow-list và payload shape.
+1. Create `Person` and `Movie` entities with a bidirectional relationship; return the entity directly and observe the cyclic serialization failure.
+2. Create `PersonDetailResponse` and `MovieItemResponse`; map the entity to the DTO and confirm `actors` does not appear in JSON.
+3. Add `passwordHash`, `tenantId`, and `adminNote` to the entity; write tests ensuring these fields never appear in responses.
+4. Create an interface projection with a nested `MovieSummaryProjection`; verify the repository fetches only required properties.
+5. Create a `PersonMovieTitles` DTO projection with custom Cypher aliases; intentionally mismatch an alias to observe the mapping error.
+6. Create a query returning `MovieSummaryRow` with `SKIP`/`LIMIT`; verify page size and deterministic ordering.
+7. Try `@JsonIgnore` on the reverse relationship side; compare JSON output and note that the annotation does not restrict query fetching on its own.
+8. Build a parent/child example with `@JsonManagedReference` and `@JsonBackReference`; explain why it does not fit arbitrary many-to-many graphs.
+9. Apply `@JsonIdentityInfo` to `Person` and `Movie`; inspect JSON reference IDs and compare payload size against DTOs.
+10. Apply `@JsonView` for public/internal responses; write a test confirming views are not authorization.
+11. Add `@PreAuthorize` and a principal-derived tenant filter; verify users from another tenant cannot read the data.
+12. Measure UTF-8 JSON bytes of responses before and after switching to DTOs and relationship limits.
+13. Write controller tests using `MockMvc` or `WebTestClient` checking status, field allow-lists, and payload shape.
 
-Khi hoàn thành, bạn cần biết entity graph phục vụ persistence còn DTO phục vụ hợp đồng API. Hãy dùng DTO để kiểm soát chính xác trường công khai, dùng SDN projection/query để tránh tải graph thừa, áp dụng authorization trước serialization và giới hạn relationship theo nhu cầu endpoint. Jackson annotations có thể hỗ trợ xử lý reference trong mô hình cũ, nhưng không thay thế DTO, phân quyền hay kiểm soát kích thước dữ liệu.
+Once finished, you should understand that entity graphs serve persistence while DTOs serve API contracts. Use DTOs to strictly control exposed fields, SDN projections/queries to avoid fetching excess graph data, authorization before serialization, and relationship bounds tailored to each endpoint. Jackson annotations can help manage references in legacy models, but they never replace DTOs, authorization, or payload size controls.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2 — Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j — Repository Projections](https://docs.spring.io/spring-data/neo4j/reference/repositories/projections.html)

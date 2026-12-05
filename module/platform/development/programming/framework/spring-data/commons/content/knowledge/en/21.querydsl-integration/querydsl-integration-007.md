@@ -1,97 +1,97 @@
-# Đối chiếu phiên bản Querydsl cùng nhánh thư viện tương thích
+# Cross-Checking Querydsl Versions and Compatible Library Lines
 
-Tích hợp Querydsl với Spring Data không chỉ là chọn một số phiên bản rồi thêm dependency. Một cấu hình hoạt động cần đồng thời phù hợp với release train Spring Data, module lưu trữ, nhánh phân phối Querydsl, namespace persistence, annotation processor và JDK của dự án.
+Integrating Querydsl with Spring Data is not just picking a version number and adding a dependency. A working setup must align simultaneously with the project's Spring Data release train, store module, Querydsl distribution branch, persistence namespace, annotation processor, and JDK.
 
-Hai dependency có cùng tên artifact hoặc cùng số phiên bản chưa đủ để kết luận tương thích. Ngược lại, việc import Java vẫn bắt đầu bằng `com.querydsl` cũng không chứng minh JAR đến từ cùng một nhánh phân phối.
+Two dependencies having the same artifact name or the same version number are not enough to conclude compatibility. Conversely, Java imports still starting with `com.querydsl` do not prove the JARs come from the same distribution branch either.
 
-Bài học này hướng dẫn lập ma trận tương thích và nhận diện các điểm lệch giữa lúc sinh Q-type, biên dịch và chạy repository. Các ký hiệu phiên bản trong ví dụ là chỗ cần điền từ bộ dependency đã được xác minh, không phải khuyến nghị một phiên bản mới nhất dùng chung cho mọi dự án.
+This lesson guides building a compatibility matrix and spotting mismatches across Q-type generation, compilation, and repository execution. Version placeholders in the examples are slots to fill from a verified dependency set, not a recommendation for a single latest version across all projects.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản Spring Data với phiên bản Querydsl.
-- Nhận diện nhánh artifact gốc và nhánh fork qua tọa độ dependency.
-- Đối chiếu namespace `javax.persistence` và `jakarta.persistence` trong tích hợp JPA.
-- Đồng bộ core, adapter và annotation processor theo bộ phát hành phù hợp.
-- Giải thích vì sao build thành công trên IDE chưa chứng minh runtime và CI dùng cùng bộ thư viện.
-- Chọn đúng bằng chứng khi xử lý lỗi thiếu Q-type, thiếu lớp hoặc sai chữ ký phương thức.
+- Distinguish Spring Data versions from Querydsl versions.
+- Identify the original artifact branch and fork branches via dependency coordinates.
+- Cross-check the `javax.persistence` and `jakarta.persistence` namespaces in JPA integration.
+- Align core, adapter, and annotation processor to a suitable release set.
+- Explain why a successful IDE build does not prove runtime and CI use the same library set.
+- Pick the right evidence when troubleshooting missing Q-types, missing classes, or mismatched method signatures.
 
-Phạm vi dùng chung thuộc Spring Data Commons gồm các abstraction như `QuerydslPredicateExecutor`, predicate và cơ chế repository. Việc thực thi Querydsl do module lưu trữ hỗ trợ; không suy ra mọi module Spring Data đều có cùng khả năng tích hợp.
+The shared scope belonging to Spring Data Commons includes abstractions such as `QuerydslPredicateExecutor`, predicates, and repository infrastructure. Querydsl execution is supported by the store module; do not assume every Spring Data module has the same integration capabilities.
 
-Phần namespace EntityManager và classifier JPA trong bài chỉ áp dụng cho tích hợp JPA. Querydsl SQL hay một adapter cho loại kho khác cần đối chiếu chính bộ artifact của nó.
+The sections on EntityManager namespaces and JPA classifiers apply only to JPA integration. Querydsl SQL or an adapter for another store type must be cross-checked against its own artifact set.
 
-## 2. Những phiên bản nào phải được đối chiếu?
+## 2. Which Versions Must Be Cross-Checked?
 
-Một dự án có thể chứa nhiều hệ phiên bản độc lập:
+A project may contain several independent version systems:
 
-| Thành phần | Cần xác định điều gì? | Vì sao liên quan? |
+| Component | What to Identify? | Why It Matters? |
 | --- | --- | --- |
-| Spring Boot, nếu có | Phiên bản và dependency management được áp dụng | Có thể quản lý phiên bản Spring Data cùng các dependency khác |
-| Spring Data release train | Bộ phát hành mà dự án chọn | Giữ các module Spring Data trong bộ tương thích |
-| Spring Data Commons | Phiên bản thực tế được resolve | Cung cấp hợp đồng repository và tích hợp chung |
-| Module lưu trữ | Ví dụ module JPA hoặc module khác đang dùng | Cung cấp implementation và phạm vi hỗ trợ Querydsl |
-| Querydsl | Group, artifact, version và classifier | Xác định đúng thư viện biểu thức và adapter |
-| Annotation processor | Nhánh, phiên bản và cấu hình processor path | Sinh Q-type từ domain |
-| Persistence API và provider | Namespace cùng phiên bản thích hợp | Quyết định kiểu EntityManager và annotation được dùng |
-| JDK và build tool | Phiên bản dùng ở máy lập trình và CI | Ảnh hưởng biên dịch và annotation processing |
+| Spring Boot, if used | Version and dependency management applied | May manage Spring Data versions alongside other dependencies |
+| Spring Data release train | Release set selected by the project | Keeps Spring Data modules within a compatible set |
+| Spring Data Commons | Actual resolved version | Provides repository contracts and shared integration |
+| Store module | For example, JPA module or another module in use | Provides implementation and Querydsl support scope |
+| Querydsl | Group, artifact, version, and classifier | Identifies the exact expression library and adapter |
+| Annotation processor | Branch, version, and processor path configuration | Generates Q-types from the domain |
+| Persistence API and provider | Appropriate namespace and version | Determines EntityManager type and annotations used |
+| JDK and build tool | Versions used on developer machines and CI | Affects compilation and annotation processing |
 
-Không chọn Querydsl bằng cách lấy cùng số major với Spring Data. Các dự án có chu kỳ phát hành và cách đánh số riêng.
+Do not pick Querydsl by matching Spring Data's major version number. The projects have separate release cycles and versioning schemes.
 
-Nếu dùng Spring Boot, bắt đầu từ dependency management cùng tài liệu của phiên bản Boot đang sử dụng. Không mặc định BOM quản lý mọi artifact của mọi fork hoặc mọi dependency trên processor path.
+If using Spring Boot, start from the dependency management and documentation of the Boot version in use. Do not assume the BOM manages every artifact of every fork or every dependency on the processor path.
 
-Nếu không dùng Boot, vẫn cần một bộ phiên bản Spring Data nhất quán theo cơ chế quản lý dependency phù hợp. Tránh tự chọn từng module Spring Data chỉ theo tiêu chí mỗi module đều có một bản phát hành mới.
+If not using Boot, you still need a consistent Spring Data version set via an appropriate dependency management mechanism. Avoid picking individual Spring Data modules merely because each has a newer standalone release.
 
-## 3. Phân biệt nhánh artifact và package Java
+## 3. Distinguishing Artifact Branches and Java Packages
 
-### 3.1. Tọa độ dependency xác định nguồn phân phối
+### 3.1. Dependency Coordinates Identify the Distribution Source
 
-Hai họ tọa độ cần nhận diện trong hệ sinh thái Querydsl:
+Two coordinate families to recognize in the Querydsl ecosystem:
 
-| Họ phân phối | Group thường gặp | Artifact minh họa |
+| Distribution Family | Common Group | Sample Artifacts |
 | --- | --- | --- |
-| Querydsl gốc | `com.querydsl` | `querydsl-core`, `querydsl-jpa`, `querydsl-apt` |
-| Fork OpenFeign Querydsl | `io.github.openfeign.querydsl` | Các artifact Querydsl tương ứng được nhánh đó phát hành |
+| Original Querydsl | `com.querydsl` | `querydsl-core`, `querydsl-jpa`, `querydsl-apt` |
+| OpenFeign Querydsl fork | `io.github.openfeign.querydsl` | Corresponding Querydsl artifacts released by that branch |
 
-Việc một release Spring Data hỗ trợ hoặc kiểm thử với họ nào, ở mức nào, phải được đối chiếu với tài liệu và release note của chính release đó. Không suy từ việc một fork tồn tại thành việc mọi phiên bản Spring Data đều hỗ trợ toàn bộ tính năng của fork.
+Which family a Spring Data release supports or is tested against, and to what extent, must be checked in that specific release's documentation and release notes. Do not infer from a fork's existence that every Spring Data version supports all of the fork's features.
 
-Cũng không so sánh số phiên bản của hai nhánh như thể chúng cùng một trục phát hành. Số lớn hơn ở một nhánh không tự chứng minh nó thay thế trực tiếp mọi bản của nhánh khác.
+Nor should you compare version numbers across two branches as if they shared a single release axis. A higher number on one branch does not by itself prove it directly replaces every version on another branch.
 
-### 3.2. Group khác không có nghĩa package Java khác
+### 3.2. A Different Group Does Not Mean Different Java Packages
 
-Fork có thể giữ các package Java tương thích như:
+A fork may preserve compatible Java packages such as:
 
 ```java
 import com.querydsl.core.types.Predicate;
 import com.querydsl.core.types.dsl.BooleanExpression;
 ```
 
-Vì vậy, đổi group dependency sang `io.github.openfeign.querydsl` không đồng nghĩa phải đổi import thành một package Java cùng tên group mới.
+Therefore, switching a dependency group to `io.github.openfeign.querydsl` does not mean changing imports to a Java package named after the new group.
 
-Package và chữ ký API phải được xác định từ thư viện thực tế. Một tên lớp giữ nguyên chỉ cho thấy cùng định danh lớp; nó chưa chứng minh mọi constructor, phương thức và hành vi đều giống nhau.
+Packages and API signatures must be verified against the actual library. An unchanged class name only indicates the same class identifier; it does not prove every constructor, method, and behavior is identical.
 
-### 3.3. Trộn hai nhánh có thể gây trùng lớp
+### 3.3. Mixing Two Branches Can Cause Duplicate Classes
 
-Xét một đồ thị dependency có:
+Consider a dependency graph containing:
 
 ```text
 com.querydsl:querydsl-core:VERSION_A
 io.github.openfeign.querydsl:querydsl-core:VERSION_B
 ```
 
-Hai tọa độ khác group nên công cụ quản lý dependency không mặc nhiên xem chúng là hai phiên bản của cùng một module để chọn một và loại một.
+Because the two coordinates have different groups, dependency management tools do not automatically treat them as two versions of the same module to pick one and evict the other.
 
-Nếu cả hai JAR chứa cùng tên lớp đầy đủ, classpath có thể bị trùng lớp. Tùy cách đóng gói và nạp lớp, ứng dụng có thể dùng một lớp khác với lớp được kỳ vọng.
+If both JARs contain the same fully qualified class names, the classpath can suffer class duplication. Depending on packaging and classloading order, the application might load a different class from the one expected.
 
-Hệ quả có thể là lỗi biên dịch, cảnh báo trùng lớp hoặc lỗi liên kết lúc chạy như `NoSuchMethodError`. Không dựa vào thứ tự classpath để làm cấu hình “tạm chạy được”.
+Consequences can include compilation errors, duplicate-class warnings, or runtime linkage errors such as `NoSuchMethodError`. Never rely on classpath ordering as a "works for now" configuration.
 
-Nguyên tắc là chọn một họ Querydsl phù hợp cho bộ tích hợp, rồi kiểm soát các dependency bắc cầu đưa họ còn lại vào. Một ngoại lệ kết hợp chỉ nên dựa trên tương thích được xác nhận rõ, không dựa vào việc ứng dụng đã khởi động một lần.
+The rule is to choose one Querydsl family appropriate for your integration stack, then control transitive dependencies that pull the other family in. Any combined exception must rest on verified compatibility, not on the fact that the application started once.
 
-## 4. Namespace JPA là một trục tương thích riêng
+## 4. The JPA Namespace Is a Separate Compatibility Axis
 
-### 4.1. javax.persistence và jakarta.persistence là hai kiểu khác nhau
+### 4.1. javax.persistence and jakarta.persistence Are Two Different Types
 
-Hai import sau không biểu diễn cùng một kiểu Java:
+These two imports do not represent the same Java type:
 
 ```java
 import javax.persistence.EntityManager;
@@ -101,134 +101,134 @@ import javax.persistence.EntityManager;
 import jakarta.persistence.EntityManager;
 ```
 
-Một API Querydsl JPA được biên dịch với EntityManager thuộc namespace này không tự nhận EntityManager thuộc namespace còn lại chỉ vì tên ngắn giống nhau.
+A Querydsl JPA API compiled against EntityManager from one namespace does not automatically accept an EntityManager from the other namespace merely because their short names match.
 
-Cần đối chiếu đồng thời:
+Cross-check all of these together:
 
-- Annotation entity, chẳng hạn `Entity` và `Id`.
-- Persistence API trên compile classpath.
-- Provider JPA và tích hợp của module Spring Data JPA.
-- Biến thể `querydsl-jpa` đang được dùng.
-- Annotation processor nhận diện annotation entity tương ứng.
+- Entity annotations, such as `Entity` and `Id`.
+- The persistence API on the compile classpath.
+- The JPA provider and Spring Data JPA module integration.
+- The `querydsl-jpa` variant in use.
+- The annotation processor recognizing the corresponding entity annotations.
 
-Không chữa lỗi namespace bằng cách thêm cả hai persistence API vào classpath rồi coi đó là đã chuyển đổi tương thích. Làm vậy có thể che bớt lỗi thiếu lớp nhưng vẫn giữ hai hệ kiểu không tương thích.
+Do not fix namespace errors by adding both persistence APIs to the classpath and calling it a compatible migration. Doing so can hide missing-class errors while leaving two incompatible type systems in place.
 
-### 4.2. Classifier hoặc cách đóng gói phụ thuộc nhánh và phiên bản
+### 4.2. Classifiers or Packaging Depend on Branch and Version
 
-Một số bản phân phối Querydsl cung cấp biến thể Jakarta qua classifier. Ví dụ tọa độ có dạng:
+Some Querydsl distributions provide the Jakarta variant via a classifier. Example coordinates look like:
 
 ```text
 com.querydsl:querydsl-jpa:Q_VERSION:jakarta
 com.querydsl:querydsl-apt:Q_VERSION:jakarta
 ```
 
-Đây là mẫu dành cho các bản thực sự công bố biến thể đó. Cần kiểm tra artifact và classifier của phiên bản được chọn; không sao chép quy ước classifier từ nhánh này sang mọi phiên bản hoặc mọi fork.
+This is a pattern for releases that actually publish those variants. Check the artifacts and classifiers of your chosen version; do not copy classifier conventions from one branch blindly to every version or every fork.
 
-Tương tự, không gắn classifier `jakarta` cho mọi artifact một cách máy móc. Core biểu thức và adapter JPA có vai trò khác nhau, và danh sách biến thể được công bố phải được xem theo từng artifact.
+Similarly, do not mechanically attach the `jakarta` classifier to every artifact. The expression core and the JPA adapter have different roles, and published variants must be checked per artifact.
 
-Ma trận đối chiếu nên thể hiện:
+Your cross-check matrix should capture:
 
-| Domain và provider | Adapter cần khớp | Processor cần khớp |
+| Domain and Provider | Matching Adapter | Matching Processor |
 | --- | --- | --- |
-| Hệ JPA dùng javax.persistence | Biến thể nhận kiểu JPA javax | Biến thể nhận diện annotation javax tương ứng |
-| Hệ JPA dùng jakarta.persistence | Biến thể nhận kiểu JPA jakarta | Biến thể nhận diện annotation jakarta tương ứng |
-| Tích hợp không dùng JPA | Adapter của loại kho đang dùng | Cơ chế sinh mã phù hợp, nếu cần |
+| JPA stack using javax.persistence | Variant accepting javax JPA types | Variant recognizing corresponding javax annotations |
+| JPA stack using jakarta.persistence | Variant accepting jakarta JPA types | Variant recognizing corresponding jakarta annotations |
+| Non-JPA integration | Adapter for the store type in use | Suitable code generation mechanism, if needed |
 
-Các hàng trên mô tả điều kiện tương thích, không gán một số phiên bản cố định cho mọi dự án.
+The rows above describe compatibility conditions, not a single fixed version number for all projects.
 
-## 5. Annotation processor phải đi cùng bộ thư viện đã chọn
+## 5. The Annotation Processor Must Match the Chosen Library Set
 
-Q-type như `QCustomer` thường được sinh trong bước annotation processing. Đây là một lớp tương thích riêng, không chỉ là chuyện có dependency runtime.
+Q-types such as `QCustomer` are typically generated during the annotation processing step. This is a separate compatibility layer, not merely a matter of having runtime dependencies.
 
-Có ít nhất ba tập thành phần cần phân biệt:
+At least three component sets must be distinguished:
 
-| Tập thành phần | Vai trò |
+| Component Set | Role |
 | --- | --- |
-| Application compile classpath | Biên dịch domain, repository và mã dùng Q-type |
-| Annotation processor path | Nạp processor cùng dependency để sinh mã |
-| Runtime classpath | Chạy ứng dụng và implementation truy vấn |
+| Application compile classpath | Compiles domain, repositories, and code using Q-types |
+| Annotation processor path | Loads processor and its dependencies to generate code |
+| Runtime classpath | Runs the application and query implementations |
 
-Ba tập này có thể được resolve riêng. Việc ứng dụng có đúng persistence API trên compile classpath chưa bảo đảm processor nhìn thấy API đó.
+These three sets can be resolved independently. Having the right persistence API on the application's compile classpath does not guarantee the processor sees that API.
 
-Cần xác định:
+Verify:
 
-1. Processor thuộc họ Querydsl nào.
-2. Phiên bản processor có phù hợp với bộ core và adapter không.
-3. Processor nhận diện annotation domain thuộc namespace nào.
-4. Processor có đủ dependency cần cho chính nó trên processor path.
-5. Thư mục generated sources có được đưa vào source set biên dịch không.
+1. Which Querydsl family the processor belongs to.
+2. Whether the processor version matches the core and adapter set.
+3. Which namespace's domain annotations the processor recognizes.
+4. Whether the processor has all dependencies it needs on the processor path.
+5. Whether the generated sources directory is included in the compilation source set.
 
-### 5.1. Không dựa vào việc processor luôn tự được phát hiện
+### 5.1. Do Not Rely on the Processor Always Being Auto-Discovered
 
-Cách kích hoạt annotation processing phụ thuộc JDK, build tool và plugin biên dịch. Cần cấu hình processor path hoặc cơ chế tương ứng rõ ràng theo bộ công cụ đang dùng.
+How annotation processing is triggered depends on the JDK, build tool, and compiler plugin. Configure the processor path or equivalent mechanism explicitly according to your toolchain.
 
-IDE có thể tự chạy một processor hoặc giữ Q-type từ lần build trước. Vì vậy, việc IDE không báo lỗi chưa chứng minh một môi trường CI sạch sẽ sinh được mã.
+An IDE might run a processor on its own or retain Q-types from an earlier build. Therefore, an error-free IDE does not prove a clean CI environment will generate code.
 
-Một build sạch có giá trị khi nó tái tạo Q-type từ source và cấu hình đã khai báo, thay vì vô tình dùng lại output cũ.
+A clean build is meaningful when it recreates Q-types from source and declared configuration rather than accidentally reusing stale output.
 
-### 5.2. Q-type cũ có thể che lệch phiên bản
+### 5.2. Stale Q-types Can Mask Version Mismatches
 
-Sau khi đổi nhánh, namespace hoặc phiên bản liên quan đến sinh mã, cần tạo lại Q-type bằng bộ processor đã chọn.
+After switching branches, namespaces, or versions involved in code generation, regenerate Q-types using the selected processor set.
 
-Không sửa tay hàng loạt Q-type để làm chúng có vẻ khớp với dependency mới. Lần sinh tiếp theo sẽ ghi đè thay đổi, còn cấu hình sai vẫn tồn tại.
+Do not manually bulk-edit Q-types to make them appear compatible with new dependencies. The next generation pass will overwrite those edits while the broken configuration remains.
 
-Generated source là đầu ra của một quy trình. Muốn kết quả ổn định, phải giữ được đầu vào, processor và phiên bản của quy trình đó.
+Generated source is the output of a pipeline. For stable results, preserve the inputs, processor, and versions of that pipeline.
 
-### 5.3. Annotation Generated không đủ để nhận diện namespace JPA
+### 5.3. The Generated Annotation Is Not Enough to Identify the JPA Namespace
 
-Có thể thấy trong mã sinh:
+You may see in generated code:
 
 ```java
 import javax.annotation.processing.Generated;
 ```
 
-Đây là annotation thuộc API xử lý annotation của JDK, không phải Entity hoặc EntityManager của JPA. Sự xuất hiện của tên `javax` ở đây không tự chứng minh dự án Jakarta đang dùng sai biến thể JPA.
+This annotation belongs to the JDK's annotation processing API, not JPA's Entity or EntityManager. Seeing `javax` here does not by itself prove a Jakarta project is using the wrong JPA variant.
 
-Hãy kiểm tra đúng các kiểu persistence liên quan. Không thay tất cả import bắt đầu bằng `javax` thành `jakarta`; nhiều package có lịch sử và vai trò khác nhau.
+Inspect the actual persistence types involved. Do not blindly replace every import starting with `javax` with `jakarta`; many packages have different histories and roles.
 
-## 6. Lập một ma trận tương thích có bằng chứng
+## 6. Building an Evidence-Based Compatibility Matrix
 
-Thay vì ghi một dòng “Querydsl phiên bản X tương thích”, hãy lập bảng đủ ngữ cảnh:
+Instead of writing a single line "Querydsl version X is compatible," build a table with full context:
 
-| Trục đối chiếu | Giá trị cần ghi | Bằng chứng cần có |
+| Cross-Check Axis | Value to Record | Required Evidence |
 | --- | --- | --- |
-| Nền tảng | Boot hoặc cơ chế quản lý dependency khác | Parent/BOM và effective dependency management |
-| Spring Data | Release train, Commons và module cụ thể | Phiên bản thực tế đã resolve |
-| Phạm vi hỗ trợ | Module hỗ trợ kiểu tích hợp nào | Tài liệu và release note đúng phiên bản |
-| Họ Querydsl | Group artifact đã chọn | Tọa độ đầy đủ trong dependency graph |
-| Bộ Querydsl | Core, adapter và processor | Version cùng classifier được resolve ở từng classpath |
-| Namespace JPA | javax hoặc jakarta, nếu dùng JPA | Import domain, API và provider thực tế |
-| JDK/build | JDK, toolchain và plugin biên dịch | Cấu hình dùng ở build chính thức và CI |
-| Q-type | Cách sinh và đưa vào biên dịch | Generated source được tạo từ một build sạch |
-| Runtime | Bộ JAR được đóng gói | Nội dung dependency runtime và kết quả chạy tối thiểu |
+| Platform | Boot or other dependency management mechanism | Parent/BOM and effective dependency management |
+| Spring Data | Release train, Commons, and specific module | Actual resolved versions |
+| Support scope | Which integration patterns the module supports | Version-matched documentation and release notes |
+| Querydsl family | Chosen artifact group | Full coordinates in the dependency graph |
+| Querydsl stack | Core, adapter, and processor | Versions and classifiers resolved on each classpath |
+| JPA namespace | javax or jakarta, if using JPA | Domain imports, APIs, and actual provider |
+| JDK/build | JDK, toolchain, and compiler plugin | Configuration used in official build and CI |
+| Q-types | How they are generated and compiled | Generated sources created from a clean build |
+| Runtime | Packaged JAR set | Runtime dependency contents and minimal run result |
 
-Với một thành phần chưa có bằng chứng, ghi rõ chưa xác định thay vì điền theo suy đoán từ tên framework.
+For any component lacking evidence, mark it explicitly as unverified rather than filling it in by guessing from framework names.
 
-### 6.1. Thứ tự đối chiếu tài liệu
+### 6.1. Order for Reviewing Documentation
 
-Một quy trình hợp lý:
+A sound sequence:
 
-1. Xác định release nền tảng và module đang sử dụng.
-2. Đọc tài liệu hoặc release note của đúng release đó để nhận diện phạm vi hỗ trợ Querydsl.
-3. Đối chiếu tài liệu của nhánh Querydsl tương ứng về JDK, adapter, classifier và processor.
-4. Kiểm tra BOM hoặc dependency management có thực sự quản lý các tọa độ đang khai báo.
-5. Đối chiếu với dependency graph đã resolve và classpath thực tế.
+1. Identify the platform release and module in use.
+2. Read documentation or release notes for that exact release to determine Querydsl support scope.
+3. Cross-check the corresponding Querydsl branch's documentation for JDK, adapter, classifier, and processor.
+4. Verify whether the BOM or dependency management actually manages the declared coordinates.
+5. Cross-check against the resolved dependency graph and actual classpaths.
 
-Tài liệu đang hiển thị mặc định phiên bản mới nhất có thể mô tả một bộ khác với dự án. Lưu lại phiên bản tài liệu hoặc release tương ứng khi ghi nhận quyết định kỹ thuật.
+Documentation defaulting to the latest version may describe a different stack from your project's. Record the matching documentation or release version when documenting technical decisions.
 
-Một ví dụ từ dự án khác chỉ là gợi ý tìm hiểu. Nếu khác release train, namespace hoặc nhánh Querydsl, ví dụ đó chưa phải bằng chứng tương thích.
+An example from another project is only a lead to investigate. If it differs in release train, namespace, or Querydsl branch, that example is not compatibility evidence.
 
-### 6.2. Tọa độ đầy đủ quan trọng hơn số phiên bản đứng riêng
+### 6.2. Full Coordinates Matter More Than a Standalone Version Number
 
-Ghi đủ các thành phần:
+Record all components:
 
 ```text
-groupId : artifactId : version : classifier nếu có
+groupId : artifactId : version : classifier (if any)
 ```
 
-Cần quan sát cả kiểu đóng gói nếu cơ chế resolve của dự án phân biệt các biến thể theo thông tin đó.
+Also inspect packaging type if the project's resolution mechanism distinguishes variants by that attribute.
 
-Ví dụ một bộ mô tả cấu trúc cho bản Querydsl gốc có biến thể Jakarta tương ứng:
+Example structural descriptor for an original Querydsl release with a corresponding Jakarta variant:
 
 ```text
 Compile/runtime:
@@ -237,76 +237,76 @@ Compile/runtime:
 
 Annotation processor path:
   com.querydsl:querydsl-apt:Q_VERSION:jakarta
-  Persistence API và dependency mà processor cần
+  Persistence API and dependencies required by the processor
 ```
 
-`Q_VERSION` phải được thay bằng phiên bản đã đối chiếu. Sơ đồ này không chứng nhận một phiên bản bất kỳ và không áp nguyên xi cho cách đóng gói của mọi fork.
+`Q_VERSION` must be replaced with a verified version. This layout does not certify any specific version and does not apply verbatim to the packaging of every fork.
 
-Với bộ phát hành đồng bộ, nên giữ core, adapter và processor cùng bộ tương thích đã được công bố. Nếu có lý do dùng khác phiên bản, cần bằng chứng cụ thể về tương thích, không chỉ thấy cả ba artifact đều resolve được.
+Within a synchronized release set, keep core, adapter, and processor on the same published compatible set. If there is a reason to mix versions, gather concrete compatibility evidence—do not rely merely on all three artifacts resolving.
 
-### 6.3. Hai biến thể namespace cũng có thể gây trùng lớp
+### 6.3. Two Namespace Variants Can Also Cause Duplicate Classes
 
-Không chỉ khác group mới có rủi ro. Hai biến thể như:
+Risk is not limited to differing groups. Two variants such as:
 
 ```text
-Một querydsl-jpa mặc định của bộ phát hành
-Một querydsl-jpa có classifier dành cho namespace khác
+A default querydsl-jpa from the release
+A querydsl-jpa with a classifier for another namespace
 ```
 
-có thể cùng chứa các lớp Querydsl JPA có tên giống nhau.
+can both contain Querydsl JPA classes with identical names.
 
-Nếu bộ quản lý dependency coi chúng là các tọa độ hoặc biến thể khác nhau, cả hai có thể xuất hiện trên classpath. Cần kiểm tra đúng artifact cùng classifier, thay vì chỉ đếm có một số phiên bản Querydsl hay không.
+If the dependency manager treats them as distinct coordinates or variants, both can land on the classpath. Inspect exact artifacts together with classifiers rather than just counting whether a single Querydsl version number appears.
 
-## 7. Kiểm tra phiên bản đã resolve, không chỉ phiên bản đã khai báo
+## 7. Check Resolved Versions, Not Just Declared Versions
 
-File khai báo dependency mô tả ý định. Kết quả cuối có thể chịu ảnh hưởng của:
+Dependency declaration files express intent. The final result can be affected by:
 
-- BOM, parent và constraint.
-- Dependency bắc cầu.
-- Override phiên bản.
-- Exclusion và quy tắc thay thế dependency.
-- Lockfile hoặc cấu hình resolve.
-- Classpath riêng của annotation processor và test.
+- BOMs, parents, and constraints.
+- Transitive dependencies.
+- Version overrides.
+- Exclusions and dependency substitution rules.
+- Lockfiles or resolution configurations.
+- Separate classpaths for annotation processors and tests.
 
-Ví dụ, dự án có thể khai báo adapter theo một họ nhưng một thư viện trung gian lại đưa core của họ khác vào runtime. Đọc đúng một dòng khai báo adapter sẽ bỏ sót vấn đề này.
+For example, a project might declare the adapter from one family while an intermediate library pulls core from another family into runtime. Reading only the declared adapter line misses this issue.
 
-Khi xem dependency graph, trả lời các câu hỏi cụ thể:
+When inspecting the dependency graph, answer concrete questions:
 
-1. Có artifact Querydsl nào xuất hiện dưới cả hai group không?
-2. Core và adapter đến từ bộ nào?
-3. Có cả hai biến thể JPA không?
-4. Processor path có cùng nhánh và namespace với compile classpath không?
-5. Runtime đóng gói có khác compile hoặc test classpath không?
-6. Có dependency nào bị thay thế, bị loại hoặc bị ép phiên bản không?
+1. Does any Querydsl artifact appear under both groups?
+2. Which set do core and adapter come from?
+3. Are both JPA variants present?
+4. Do the processor path and compile classpath share the same branch and namespace?
+5. Does packaged runtime differ from compile or test classpaths?
+6. Have any dependencies been substituted, excluded, or forced?
 
-Một quy tắc hội tụ dependency chỉ kiểm tra cùng group và artifact có thể không nhận diện được hai JAR khác group nhưng trùng package. Khi cần, phải dùng khả năng kiểm tra trùng lớp hoặc kiểm tra nội dung classpath thích hợp.
+A dependency convergence rule checking only matching group and artifact can fail to detect two JARs with different groups but overlapping packages. When needed, use duplicate-class checks or inspect classpath contents directly.
 
-Annotation processor thường chỉ cần ở thời điểm biên dịch. Đưa nó cùng toàn bộ dependency của nó vào runtime không phải cách thay thế cho cấu hình processor path đúng, và có thể kéo thêm các thư viện ngoài dự kiến.
+The annotation processor is usually needed only at compile time. Putting it and all its dependencies into runtime is not a substitute for configuring the processor path properly, and can drag in unintended libraries.
 
-## 8. Chẩn đoán lỗi theo đúng lớp nguyên nhân
+## 8. Diagnosing Failures by Root-Cause Layer
 
-Một triệu chứng có thể có nhiều nguyên nhân. Bảng dưới đây chỉ định hướng điều cần kiểm tra:
+One symptom can have multiple causes. The table below points to what needs inspection:
 
-| Triệu chứng | Khả năng cần kiểm tra | Bằng chứng cần thu thập |
+| Symptom | Possibilities to Check | Evidence to Gather |
 | --- | --- | --- |
-| Không tìm thấy QCustomer khi biên dịch | Processor chưa chạy, không nhận diện annotation, sai output hoặc source set | Cấu hình APT và generated sources của build sạch |
-| Processor không tìm thấy kiểu persistence | Processor path thiếu API hoặc dùng sai namespace | Dependency riêng của processor và annotation domain |
-| Không truyền được EntityManager vào API Querydsl JPA | Adapter và ứng dụng dùng hai namespace khác nhau | Kiểu đầy đủ của tham số cùng constructor thực tế |
-| NoClassDefFoundError liên quan javax/persistence hoặc jakarta/persistence | Thiếu thư viện runtime hoặc nạp biến thể không phù hợp | Runtime dependency graph và JAR chứa lớp gọi |
-| NoSuchMethodError trong lớp Querydsl | Lớp lúc chạy khác API đã dùng để biên dịch | Bộ JAR thực tế ở compile và runtime |
-| Có lớp trùng package Querydsl | Trộn nhánh hoặc trộn biến thể | Danh sách JAR chứa cùng tên lớp |
-| IDE chạy được nhưng CI sạch lỗi | Dùng output cũ, JDK khác hoặc cấu hình processor khác | Toolchain, cấu hình build và output được tạo lại |
-| Repository không khởi tạo được | Module thiếu hỗ trợ hoặc cấu hình tích hợp chưa đúng | Lỗi gốc và phạm vi hỗ trợ của module đúng phiên bản |
+| `QCustomer` not found at compile time | Processor did not run, annotations not recognized, wrong output or source set | APT config and generated sources from a clean build |
+| Processor cannot find persistence types | Processor path missing API or wrong namespace used | Processor-specific dependencies and domain annotations |
+| Cannot pass EntityManager into Querydsl JPA API | Adapter and application use two different namespaces | Full parameter types and actual constructors |
+| `NoClassDefFoundError` involving javax/persistence or jakarta/persistence | Missing runtime library or wrong variant loaded | Runtime dependency graph and JAR containing caller class |
+| `NoSuchMethodError` in a Querydsl class | Runtime class differs from API compiled against | Actual JAR sets at compile time and runtime |
+| Duplicate classes in Querydsl packages | Mixed branches or mixed variants | List of JARs containing the same class names |
+| Works in IDE but fails on clean CI | Uses stale output, different JDK, or different processor config | Toolchain, build config, and regenerated output |
+| Repository fails to initialize | Module lacks support or integration misconfigured | Root cause error and module support scope for exact version |
 
-Không xử lý mọi lỗi bằng cách tăng phiên bản Querydsl. Một dependency còn tồn tại dưới group khác, một classifier sai hoặc một processor path thiếu API sẽ không tự được sửa chỉ vì số phiên bản tăng lên.
+Do not treat every error by bumping the Querydsl version. A lingering dependency under another group, a wrong classifier, or a processor path missing an API will not fix itself simply because the version number increases.
 
-### 8.1. Phân biệt lỗi thiếu lớp với lỗi sai chữ ký
+### 8.1. Distinguishing Missing-Class Errors from Signature Mismatches
 
-`NoClassDefFoundError` gợi ý một lớp cần thiết không nạp được, nhưng phải xem đầy đủ nguyên nhân và lớp nào đang tham chiếu tới nó.
+`NoClassDefFoundError` indicates a required class could not be loaded, though you must examine the full cause and which class is referencing it.
 
-`NoSuchMethodError` thường cho thấy mã đã được biên dịch với một API nhưng lớp được nạp lúc chạy không cung cấp chữ ký đó. Đây là lý do cần kiểm tra runtime thay vì chỉ nhìn dependency khai báo trực tiếp.
+`NoSuchMethodError` usually indicates code compiled against one API, while the class loaded at runtime does not provide that signature. This is why inspecting runtime matters rather than looking only at directly declared dependencies.
 
-Nếu cần xác định nguồn của một lớp trong môi trường chẩn đoán, có thể kiểm tra thông tin code source:
+If you need to locate the source of a class in a diagnostic environment, you can inspect code source information:
 
 ```java
 Class<?> type = com.querydsl.core.types.Predicate.class;
@@ -316,68 +316,68 @@ java.security.CodeSource source =
 
 System.out.println(
     source == null
-        ? "Không có thông tin code source"
+        ? "No code source information"
         : source.getLocation()
 );
 ```
 
-Thông tin này hỗ trợ xác định nơi nạp lớp trong môi trường cụ thể. Nó không thay thế việc xem toàn bộ dependency graph, nhất là với cách đóng gói hoặc classloader đặc biệt.
+This helps identify where a class is loaded from in a specific environment. It does not replace inspecting the entire dependency graph, especially with special packaging or classloaders.
 
-### 8.2. Kiểm tra import đúng đối tượng
+### 8.2. Verify You Imported the Right Type
 
-Các tên ngắn giống nhau có thể gây hiểu nhầm:
+Identical short names can mislead:
 
 ```text
-Predicate của Querydsl
-    khác Predicate của java.util.function
+Querydsl's Predicate
+    differs from java.util.function's Predicate
 
-EntityManager của javax.persistence
-    khác EntityManager của jakarta.persistence
+javax.persistence's EntityManager
+    differs from jakarta.persistence's EntityManager
 ```
 
-Lỗi do import nhầm không nhất thiết là lỗi phiên bản. Cần xác định tên lớp đầy đủ trước khi thay đổi dependency.
+Errors from wrong imports are not necessarily version errors. Check fully qualified class names before changing dependencies.
 
-## 9. Quy trình chọn hoặc nâng cấp một bộ tương thích
+## 9. Process for Selecting or Upgrading a Compatible Stack
 
-### Bước 1: xác định nền tảng cần giữ
+### Step 1: Identify the Target Platform to Keep
 
-Ghi rõ JDK, release train Spring Data và module lưu trữ mà ứng dụng sẽ dùng. Nếu nâng cấp nền tảng, xác định bộ đích trước khi chọn các artifact Querydsl.
+Specify the JDK, Spring Data release train, and store module the application will use. If upgrading the platform, pin down the target stack before choosing Querydsl artifacts.
 
-### Bước 2: chọn họ Querydsl được bộ đích hỗ trợ
+### Step 2: Choose a Querydsl Family Supported by the Target Stack
 
-Đối chiếu đúng tài liệu release. Ghi đầy đủ group, version và phạm vi hỗ trợ của module.
+Consult the exact release documentation. Record full group, version, and module support scope.
 
-Không đổi họ chỉ vì nhìn thấy một ví dụ có số phiên bản cao hơn. Quyết định cần dựa trên tương thích và nhu cầu thực tế của dự án.
+Do not switch families merely because you saw an example with a higher version number. Base decisions on compatibility and actual project needs.
 
-### Bước 3: thống nhất adapter và namespace
+### Step 3: Align Adapter and Namespace
 
-Với JPA, đối chiếu domain, provider, API persistence và biến thể Querydsl JPA. Với loại kho khác, dùng ma trận của adapter tương ứng.
+For JPA, align domain, provider, persistence API, and Querydsl JPA variant. For other store types, use the matrix for the corresponding adapter.
 
-### Bước 4: đồng bộ processor và classpath
+### Step 4: Synchronize Processor and Classpaths
 
-Chọn core, adapter, processor cùng bộ đã được xác minh. Kiểm tra các dependency bắc cầu, classifier và processor path độc lập.
+Pick core, adapter, and processor from the same verified set. Check transitive dependencies, classifiers, and the standalone processor path.
 
-Nếu loại artifact của họ cũ, kiểm tra các đường đưa nó vào dependency graph thay vì chỉ đổi một dependency trực tiếp.
+When removing artifacts from an old family, trace every path pulling them into the dependency graph rather than only editing one direct dependency.
 
-### Bước 5: tạo lại Q-type bằng quy trình build chuẩn
+### Step 5: Regenerate Q-types via the Standard Build Process
 
-Tạo lại generated sources từ cấu hình đã khai báo. Đảm bảo CI có thể thực hiện cùng quy trình với JDK và toolchain dự kiến.
+Regenerate sources from declared configuration. Ensure CI can run the exact same process with the intended JDK and toolchain.
 
-Không coi việc các Q-type cũ còn biên dịch là bằng chứng đầy đủ cho bộ processor mới.
+Do not take the fact that old Q-types still compile as sufficient proof for a new processor set.
 
-### Bước 6: kiểm tra tích hợp thực tế theo module
+### Step 6: Verify Actual Integration per Module
 
-Việc biên dịch chứng minh được một phần tương thích API ở compile time. Việc khởi tạo repository và thực thi truy vấn tối thiểu cung cấp bằng chứng cho đường tích hợp runtime.
+Compilation proves partial compile-time API compatibility. Repository initialization and executing a minimal query provide evidence for the runtime integration path.
 
-Sau đó kiểm tra những khả năng ứng dụng thực sự dùng, chẳng hạn predicate trên trường lồng nhau, sắp xếp, phân trang hoặc projection. Một truy vấn đơn giản thành công không chứng minh toàn bộ API đều được hỗ trợ.
+Then verify capabilities the application actually uses, such as nested-field predicates, sorting, pagination, or projections. A single simple query succeeding does not prove the entire API is supported.
 
-### Bước 7: ghi lại bộ cuối cùng
+### Step 7: Record the Final Set
 
-Ghi quyết định phiên bản và các dependency đã resolve theo quy ước dự án. Bộ cuối cần có đủ thông tin để tái tạo trên CI, thay vì phụ thuộc cache IDE hoặc thứ tự classpath tình cờ.
+Document version decisions and resolved dependencies according to project conventions. The final set must contain enough detail to reproduce in CI rather than relying on IDE caches or accidental classpath ordering.
 
-## 10. Ví dụ kiểm tra đường tích hợp Commons
+## 10. Example: Verifying the Commons Integration Path
 
-Giả sử domain Customer có thuộc tính country và QCustomer đã được sinh đúng.
+Assume domain `Customer` has a `country` property and `QCustomer` has been generated properly.
 
 Repository:
 
@@ -391,7 +391,7 @@ public interface CustomerRepository
 }
 ```
 
-Đoạn truy vấn trong một thành phần đã được cung cấp repository:
+Query snippet inside a component injected with the repository:
 
 ```java
 import com.querydsl.core.types.Predicate;
@@ -404,66 +404,66 @@ boolean found =
     customerRepository.exists(inVietnam);
 ```
 
-Đường kiểm tra này liên quan tới:
+This verification path touches:
 
-1. Q-type được tạo và biên dịch.
-2. Kiểu Predicate có mặt với API phù hợp.
-3. Repository implementation của module được cấu hình.
-4. Adapter có thể dịch và thực thi điều kiện trên kho.
+1. Q-type generated and compiled.
+2. Predicate type present with the right API.
+3. Module repository implementation configured.
+4. Adapter able to translate and execute the condition on the store.
 
-Kết quả true hay false phụ thuộc dữ liệu; cả hai đều có thể hợp lệ. Mục tiêu ở đây là kiểm tra đường tích hợp, không khẳng định một tập dữ liệu cụ thể phải tồn tại.
+Whether the result is true or false depends on data; either can be valid. The goal here is testing the integration path, not asserting a specific dataset must exist.
 
-Đây không phải cách kiểm tra mọi tính năng Querydsl. Nếu ứng dụng cần truy vấn trực tiếp bằng API của adapter, projection đặc biệt hoặc các cấu trúc truy vấn sâu hơn, cần xác minh thêm đúng đường sử dụng đó.
+This is not a test of every Querydsl feature. If the application needs direct queries via the adapter's API, custom projections, or deeper query constructs, verify those exact usage paths additionally.
 
-## 11. Ba tình huống đối chiếu
+## 11. Three Cross-Check Scenarios
 
-### Tình huống A: domain Jakarta, adapter còn dùng javax
+### Scenario A: Jakarta Domain, Adapter Still Using javax
 
-Dấu hiệu có thể là constructor không nhận EntityManager của ứng dụng, hoặc lỗi nạp lớp persistence lúc chạy.
+Symptoms might be a constructor rejecting the application's EntityManager, or persistence classloading errors at runtime.
 
-Hướng giải quyết:
+Resolution path:
 
-- Xác nhận namespace của domain và provider.
-- Chọn biến thể adapter phù hợp trong nhánh đã được hỗ trợ.
-- Đối chiếu lại processor và dependency persistence.
-- Tạo lại Q-type cùng bộ cấu hình mới.
+- Confirm the namespace of domain and provider.
+- Select the matching adapter variant within a supported branch.
+- Re-check processor and persistence dependencies.
+- Regenerate Q-types with the new configuration set.
 
-Thêm cả hai persistence API chỉ để làm biến mất lỗi thiếu lớp chưa giải quyết sự khác nhau giữa hai kiểu EntityManager.
+Adding both persistence APIs just to make missing-class errors disappear does not resolve the mismatch between two EntityManager types.
 
-### Tình huống B: đã đổi group adapter nhưng runtime còn core của nhánh cũ
+### Scenario B: Adapter Group Changed, but Runtime Still Holds Old-Branch Core
 
-Import vẫn bắt đầu bằng com.querydsl nên mã nguồn nhìn có vẻ nhất quán. Nhưng dependency graph có thể chứa hai JAR định nghĩa cùng lớp.
+Imports still start with com.querydsl so source code looks consistent. Yet the dependency graph may hold two JARs defining the same classes.
 
-Hướng giải quyết là tìm đường dependency đưa artifact còn lại vào, điều chỉnh quản lý dependency hoặc exclusion có chủ đích, rồi xác minh lại cả compile, processor và runtime.
+The resolution path is to locate the dependency path bringing in the lingering artifact, adjust dependency management or intentional exclusions, and then re-verify compile, processor, and runtime classpaths.
 
-Đổi import hàng loạt theo group artifact mới không giải quyết vấn đề trùng lớp.
+Bulk-changing imports to match the new artifact group will not solve duplicate classes.
 
-### Tình huống C: chạy được trên IDE nhưng không sinh Q-type trên CI
+### Scenario C: Works in IDE, but Fails to Generate Q-types on CI
 
-Khả năng cần kiểm tra gồm processor không được kích hoạt, thiếu dependency trên processor path, JDK khác hoặc generated sources cũ che khuất lỗi.
+Possibilities to check include processor not triggered, missing dependencies on the processor path, a different JDK, or stale generated sources masking errors.
 
-Hướng giải quyết là làm cho quy trình build chính thức khai báo đủ đầu vào và tạo lại mã trên môi trường sạch. Chọn lại phiên bản chỉ có ý nghĩa sau khi xác định có lệch tương thích thật sự.
+The resolution path is to make the official build declare all required inputs and regenerate code in a clean environment. Choosing another version only makes sense after confirming a real compatibility mismatch.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercise
 
-1. Hai artifact có cùng số phiên bản nhưng khác group có chắc là cùng nhánh Querydsl không?
-2. Vì sao fork có group io.github.openfeign.querydsl vẫn có thể dùng import com.querydsl?
-3. Nếu domain dùng jakarta.persistence, có thể truyền EntityManager đó vào một API chỉ nhận javax.persistence.EntityManager không?
-4. Tại sao đúng dependency runtime vẫn chưa đủ để bảo đảm Q-type được sinh?
-5. Sự xuất hiện của javax.annotation.processing.Generated trong Q-type có tự chứng minh dùng sai JPA namespace không?
-6. Vì sao cần xem classifier khi kiểm tra trùng artifact?
-7. Build trên IDE thành công nhưng CI sạch lỗi cho thấy cần kiểm tra những gì?
-8. QuerydslPredicateExecutor biên dịch được có bảo đảm mọi module lưu trữ đều thực thi được không?
+1. Are two artifacts with the same version number but different groups guaranteed to belong to the same Querydsl branch?
+2. Why can a fork with group io.github.openfeign.querydsl still use `import com.querydsl`?
+3. If the domain uses jakarta.persistence, can that EntityManager be passed into an API accepting only `javax.persistence.EntityManager`?
+4. Why are correct runtime dependencies still not enough to guarantee Q-type generation?
+5. Does the appearance of `javax.annotation.processing.Generated` in a Q-type automatically prove the wrong JPA namespace is used?
+6. Why should classifiers be checked when looking for duplicate artifacts?
+7. What should be checked when an IDE build succeeds but clean CI fails?
+8. Does `QuerydslPredicateExecutor` compiling guarantee every store module can execute it?
 
-Gợi ý đáp án:
+Suggested answers:
 
-1. Không. Cần xác định họ phân phối và tọa độ đầy đủ.
-2. Vì group dependency và package Java là hai định danh khác nhau; fork có thể giữ package.
-3. Không. Đó là hai kiểu Java khác nhau.
-4. Processor có classpath, dependency và cấu hình kích hoạt riêng.
-5. Không. Annotation đó thuộc API xử lý annotation của JDK.
-6. Các biến thể có thể chứa cùng tên lớp nhưng được resolve như các tọa độ khác nhau.
-7. JDK, toolchain, processor path, cấu hình APT, source set và generated output được tạo lại.
-8. Không. Module cần có implementation và hỗ trợ tương ứng.
+1. No. Distribution family and full coordinates must be identified.
+2. Because dependency group and Java package are separate identifiers; a fork can preserve packages.
+3. No. Those are two distinct Java types.
+4. The processor has its own classpath, dependencies, and activation configuration.
+5. No. That annotation belongs to the JDK's annotation processing API.
+6. Variants can contain identical class names while resolving as distinct coordinates.
+7. JDK, toolchain, processor path, APT configuration, source sets, and regenerated output.
+8. No. The module must provide the corresponding implementation and support.
 
-Nguyên tắc chọn bộ thư viện là đối chiếu theo toàn bộ chuỗi từ nền tảng, nhánh Querydsl và namespace đến sinh mã và runtime. Một cấu hình tương thích phải tái tạo được bằng quy trình build rõ ràng và thực thi được những đường truy vấn mà ứng dụng sử dụng.
+The guiding principle for selecting a library set is cross-checking the entire chain from platform, Querydsl branch, and namespace down to code generation and runtime. A compatible configuration must be reproducible via an explicit build process and capable of executing the query paths the application uses.

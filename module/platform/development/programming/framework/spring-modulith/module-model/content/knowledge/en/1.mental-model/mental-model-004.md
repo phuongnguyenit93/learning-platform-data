@@ -1,28 +1,28 @@
-# Quan hệ giữa package, bean Spring, application event và module
+# Relationship Between Packages, Spring Beans, Application Events, and Modules
 
-Trong một ứng dụng Spring Boot được tổ chức theo Spring Modulith, bốn khái niệm **package**, **Spring bean**, **application event** và **application module** liên quan chặt chẽ nhưng không đồng nghĩa với nhau. Package tạo ra cấu trúc mã nguồn để Spring Modulith nhận diện module. Bean là đối tượng do Spring quản lý và kết nối khi ứng dụng chạy. Application event là hợp đồng giao tiếp giữa các thành phần. Module là ranh giới kiến trúc gom các lớp cùng phục vụ một năng lực nghiệp vụ và quy định phần nào được phép sử dụng từ bên ngoài.
+In a Spring Boot application organized with Spring Modulith, the four concepts of **package**, **Spring bean**, **application event**, and **application module** are closely related yet not synonymous. Packages create the source code structure for Spring Modulith to identify modules. Beans are objects managed and wired by Spring at runtime. Application events are communication contracts between components. A module is an architectural boundary that groups classes serving a business capability and defines which parts are permitted to be used from the outside.
 
-Hiểu đúng quan hệ này giúp ta trả lời bốn câu hỏi khi thiết kế modular monolith:
+Understanding this relationship properly helps us answer four questions when designing a modular monolith:
 
-- Mã nguồn thuộc về module nghiệp vụ nào?
-- Thành phần nào được phép gọi trực tiếp thành phần nào?
-- Khi hai module cần phối hợp, chúng nên dùng API hay event?
-- Làm thế nào để kiểm tra các ranh giới đó vẫn được giữ khi ứng dụng phát triển?
+- Which business module does the source code belong to?
+- Which components are allowed to call which components directly?
+- When two modules need to collaborate, should they use an API or an event?
+- How do we verify that those boundaries remain intact as the application evolves?
 
-## 1. Bốn khái niệm ở bốn góc nhìn
+## 1. Four Concepts from Four Perspectives
 
-| Khái niệm | Vai trò | Câu hỏi chính |
+| Concept | Role | Primary Question |
 |---|---|---|
-| Package | Tổ chức lớp và namespace trong mã nguồn | Lớp này nằm ở đâu? |
-| Spring bean | Đối tượng được Spring tạo, cấu hình và quản lý vòng đời | Đối tượng nào được Spring quản lý và tiêm vào đâu? |
-| Application event | Thông điệp mô tả một sự kiện đã xảy ra trong ứng dụng | Module khác cần biết điều gì đã xảy ra? |
-| Application module | Ranh giới nghiệp vụ và kiến trúc được suy ra từ cấu trúc package | Module nào sở hữu chức năng và API này? |
+| Package | Organizes classes and namespaces in source code | Where does this class live? |
+| Spring bean | Object created, configured, and lifecycle-managed by Spring | Which objects are managed by Spring and injected where? |
+| Application event | Message describing an event that occurred in the application | What do other modules need to know happened? |
+| Application module | Business and architectural boundary inferred from package structure | Which module owns this functionality and API? |
 
-Một package có thể chứa nhiều loại lớp: service, repository, entity, DTO, event hoặc lớp tiện ích. Không phải mọi lớp trong package đều là bean. Ngược lại, một module thường chứa nhiều package con và nhiều bean. Event cũng không phải module: nó là một hợp đồng mà module phát hành có thể cung cấp cho module khác sử dụng.
+A package can contain many kinds of classes: services, repositories, entities, DTOs, events, or utility classes. Not every class in a package is a bean. Conversely, a module typically contains multiple subpackages and multiple beans. An event is not a module either: it is a contract that a publishing module can provide for other modules to consume.
 
-## 2. Package là nền tảng để hình thành module
+## 2. Packages Are the Foundation for Forming Modules
 
-Spring Modulith dùng package của ứng dụng làm cơ sở xây dựng application module model. Với cấu trúc mặc định, các package con trực tiếp của package gốc ứng dụng được nhận diện là các application module. Ví dụ, nếu lớp khởi động nằm trong `com.acme.shop`, các package `order`, `inventory` và `notification` có thể trở thành ba module.
+Spring Modulith uses the application's packages as the basis for building the application module model. With the default structure, direct subpackages of the application's root package are recognized as application modules. For example, if the startup class resides in `com.acme.shop`, the `order`, `inventory`, and `notification` packages can become three modules.
 
 ```text
 com.acme.shop
@@ -43,43 +43,43 @@ com.acme.shop
         └── SendOrderConfirmation.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `order` là module quản lý đơn hàng.
-- `inventory` là module quản lý tồn kho.
-- `notification` là module gửi thông báo.
-- `internal` là package con chứa chi tiết triển khai của module tương ứng.
+- `order` is the module managing orders.
+- `inventory` is the module managing stock.
+- `notification` is the module sending notifications.
+- `internal` is the subpackage containing implementation details of the corresponding module.
 
-Theo quy ước mặc định của Spring Modulith, package gốc của một module là phần được công khai; các package con được xem là nội bộ. Vì vậy, `OrderManagement` và `OrderPlaced` đặt trực tiếp trong `order` có thể đóng vai trò API công khai của module `order`, trong khi `OrderRepository` và `OrderEntity` trong `order.internal` là chi tiết triển khai.
+By Spring Modulith's default convention, a module's root package is the exposed part; subpackages are considered internal. Therefore, `OrderManagement` and `OrderPlaced` placed directly in `order` can serve as the public API of the `order` module, while `OrderRepository` and `OrderEntity` in `order.internal` are implementation details.
 
-Quy ước này tạo ra một ranh giới có thể kiểm tra được. Một lớp ở module `inventory` nên gọi API công khai của `order`, thay vì import trực tiếp repository hoặc entity nội bộ của `order`.
+This convention creates a verifiable boundary. A class in the `inventory` module should call `order`'s public API rather than directly importing `order`'s internal repository or entity.
 
-### Package nội bộ không tự động bị Java hoặc Spring khóa lại
+### Internal Packages Are Not Automatically Locked Down by Java or Spring
 
-Từ `internal` trong tên package không tạo ra cơ chế bảo mật hay quyền truy cập đặc biệt của Java. Nếu một lớp là `public`, mã nguồn ở package khác vẫn có thể import nó khi quy tắc truy cập của Java cho phép. Spring component scanning cũng có thể phát hiện bean nằm trong package con được quét.
+The word `internal` in a package name does not create a special Java security or access-control mechanism. If a class is `public`, source code in another package can still import it whenever Java access rules allow. Spring component scanning can also detect beans located inside scanned subpackages.
 
-Do đó, có hai góc nhìn cần phân biệt:
+Therefore, there are two perspectives to distinguish:
 
-- **Java và Spring** quyết định lớp có thể được truy cập, tạo instance và tiêm phụ thuộc như thế nào.
-- **Spring Modulith** mô hình hóa package nào thuộc module nào, phần nào là API và phần nào là nội bộ, rồi kiểm tra các quan hệ phụ thuộc theo mô hình đó.
+- **Java and Spring** govern how classes can be accessed, instantiated, and dependency-injected.
+- **Spring Modulith** models which package belongs to which module, which parts are API and which parts are internal, and then verifies dependency relationships against that model.
 
-Đặt lớp vào package `internal` là cách thể hiện ý định kiến trúc. Việc giữ ý định đó cần được kiểm tra bằng quy tắc module, thay vì chỉ dựa vào tên package hoặc sự tự giác của lập trình viên.
+Placing a class in an `internal` package is a way of expressing architectural intent. Upholding that intent requires verification through module rules, rather than relying solely on package names or developer discipline.
 
-## 3. Bean Spring nằm bên trong module
+## 3. Spring Beans Reside Inside Modules
 
-Spring bean là đối tượng do IoC container quản lý. Các stereotype như `@Component`, `@Service`, `@Repository`, `@Controller` hoặc các phương thức `@Bean` trong `@Configuration` có thể đăng ký bean vào `ApplicationContext`.
+A Spring bean is an object managed by the IoC container. Stereotypes such as `@Component`, `@Service`, `@Repository`, `@Controller`, or `@Bean` methods in `@Configuration` can register beans into the `ApplicationContext`.
 
-Một module có thể chứa nhiều bean cùng các lớp không phải bean. Ví dụ, module `order` có thể có:
+A module can contain many beans alongside non-bean classes. For example, the `order` module might have:
 
-- `OrderManagement`: facade công khai để module khác yêu cầu tạo hoặc tra cứu đơn hàng.
-- `OrderService`: bean nội bộ điều phối nghiệp vụ.
-- `OrderRepository`: bean nội bộ truy cập dữ liệu.
-- `OrderEntity`: lớp biểu diễn dữ liệu, thường không phải bean Spring.
-- `OrderPlaced`: kiểu dữ liệu event, thường cũng không phải bean.
+- `OrderManagement`: public facade for other modules to request creating or looking up orders.
+- `OrderService`: internal bean orchestrating business logic.
+- `OrderRepository`: internal bean for data access.
+- `OrderEntity`: data representation class, typically not a Spring bean.
+- `OrderPlaced`: event data type, also typically not a bean.
 
-Khi một bean của module A tiêm một bean thuộc module B, mã nguồn của A phải tham chiếu kiểu của B. Quan hệ tiêm phụ thuộc đó tạo ra một quan hệ phụ thuộc giữa hai module ở góc nhìn mã nguồn. Điều quan trọng là kiểu được tham chiếu phải thuộc API mà module B chủ động công khai.
+When a bean in module A injects a bean belonging to module B, A's source code must reference B's type. That dependency injection relationship creates a dependency relationship between the two modules from a source-code perspective. What matters is that the referenced type belongs to the API that module B deliberately exposes.
 
-Ví dụ, một bean trong `inventory` có thể phụ thuộc vào `OrderManagement` nếu lớp này là API của `order`:
+For example, a bean in `inventory` can depend on `OrderManagement` if that class is part of `order`'s API:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -96,30 +96,30 @@ class InventoryAdjustmentService {
         this.orderManagement = orderManagement;
     }
 
-    // Các thao tác nghiệp vụ của inventory sử dụng API công khai của order.
+    // Inventory business operations using order's public API.
 }
 ```
 
-Ở đây Spring chịu trách nhiệm cung cấp bean `OrderManagement` cho `InventoryAdjustmentService`. Spring Modulith quan tâm đến quan hệ kiến trúc được tạo ra bởi việc module `inventory` tham chiếu kiểu thuộc module `order`.
+Here Spring is responsible for providing the `OrderManagement` bean to `InventoryAdjustmentService`. Spring Modulith cares about the architectural relationship created by the `inventory` module referencing a type belonging to the `order` module.
 
-Nếu `InventoryAdjustmentService` import `com.acme.shop.order.internal.OrderRepository`, ứng dụng có thể vẫn biên dịch và Spring có thể vẫn khởi tạo được bean. Tuy nhiên, quan hệ đó đi xuyên qua phần nội bộ của module `order`, làm mất khả năng thay đổi repository mà không ảnh hưởng đến module khác. Đây chính là loại phụ thuộc mà mô hình module cần phát hiện.
+If `InventoryAdjustmentService` imports `com.acme.shop.order.internal.OrderRepository`, the application may still compile and Spring may still instantiate the bean. However, that relationship cuts into the internals of the `order` module, eliminating the ability to change the repository without affecting other modules. This is precisely the kind of dependency that the module model needs to detect.
 
-## 4. Application event là hợp đồng giao tiếp giữa các module
+## 4. Application Events Are Communication Contracts Between Modules
 
-Khi một module cần thông báo cho module khác về một sự kiện nghiệp vụ, application event giúp bên phát không phải gọi trực tiếp bean của từng bên nhận.
+When a module needs to notify other modules about a business event, application events save the publisher from having to directly call beans of each recipient.
 
-Ví dụ, sau khi đơn hàng được tạo, module `order` phát event `OrderPlaced`. Module `inventory` lắng nghe để giữ hàng; module `notification` lắng nghe để gửi xác nhận. Module `order` chỉ công bố sự kiện và không cần biết có bao nhiêu listener đang xử lý nó.
+For example, after an order is created, the `order` module publishes an `OrderPlaced` event. The `inventory` module listens to reserve stock; the `notification` module listens to send a confirmation. The `order` module simply publishes the event and does not need to know how many listeners are handling it.
 
 ```mermaid
 flowchart LR
-    O[Module order] -->|phát OrderPlaced| E((Application event))
+    O[Module order] -->|publishes OrderPlaced| E((Application event))
     E -->|listener| I[Module inventory]
     E -->|listener| N[Module notification]
 ```
 
-### Event type phải là hợp đồng được công khai
+### The Event Type Must Be an Exposed Contract
 
-Nếu module khác cần nhận event, kiểu event phải nằm trong phần API mà module phát công khai. Với cấu trúc mặc định, có thể đặt event trong package gốc của module phát:
+If other modules need to receive the event, the event type must reside in the API surface exposed by the publishing module. With the default structure, you can place the event in the publishing module's root package:
 
 ```java
 package com.acme.shop.order;
@@ -136,11 +136,11 @@ public record OrderPlaced(
 }
 ```
 
-Event nên mô tả một sự kiện nghiệp vụ đã xảy ra, chẳng hạn `OrderPlaced`, `PaymentCaptured` hoặc `ShipmentDispatched`. Payload nên chứa dữ liệu cần thiết để bên nhận xử lý, thường là định danh và các giá trị bất biến. Tránh đưa entity JPA, repository hoặc kiểu dữ liệu thuộc package nội bộ vào payload, vì như vậy sẽ kéo chi tiết triển khai của module phát sang module nhận.
+An event should describe a business occurrence that has already happened, such as `OrderPlaced`, `PaymentCaptured`, or `ShipmentDispatched`. Its payload should contain the data recipients need for processing, typically identifiers and immutable values. Avoid putting JPA entities, repositories, or types from internal packages into the payload, as doing so leaks implementation details from the publishing module to receiving modules.
 
-### Module phát event
+### Event-Publishing Module
 
-Bean nội bộ của `order` có thể dùng `ApplicationEventPublisher` để phát event:
+An internal bean of `order` can use `ApplicationEventPublisher` to publish the event:
 
 ```java
 package com.acme.shop.order.internal;
@@ -164,17 +164,17 @@ class OrderService {
 
     @Transactional
     void placeOrder(UUID orderId, List<OrderPlaced.OrderLine> lines) {
-        // Kiểm tra và lưu đơn hàng.
+        // Validate and persist the order.
         events.publishEvent(new OrderPlaced(orderId, lines));
     }
 }
 ```
 
-Đoạn mã minh họa vị trí phát event trong luồng nghiệp vụ. Trong ứng dụng thực tế, `orderId` và `lines` được tạo hoặc lấy từ kết quả xử lý đơn hàng trước khi event được phát.
+This snippet illustrates where the event is published in the business flow. In a real application, `orderId` and `lines` are generated or obtained from order processing results before the event is published.
 
-### Module nhận event
+### Event-Receiving Module
 
-Bean trong `inventory` có thể đăng ký listener bằng `@EventListener` hoặc `@TransactionalEventListener`:
+A bean in `inventory` can register a listener using `@EventListener` or `@TransactionalEventListener`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -189,42 +189,42 @@ class ReserveInventoryOnOrderPlaced {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void on(OrderPlaced event) {
-        // Yêu cầu giữ hàng dựa trên orderId và lines trong event.
+        // Request stock reservation based on orderId and lines in the event.
     }
 }
 ```
 
-`@TransactionalEventListener` cho phép gắn thời điểm xử lý listener với một pha của transaction. Trong ví dụ, listener chạy sau khi transaction phát event commit thành công. Điều này hữu ích khi phần xử lý tiếp theo cần đọc dữ liệu đã được commit. Nếu dùng `@EventListener` thông thường, listener mặc định được gọi đồng bộ trong luồng phát event; thời điểm và transaction xử lý vì thế có thể khác với listener gắn pha transaction.
+`@TransactionalEventListener` lets you bind when the listener executes to a transaction phase. In the example, the listener runs after the event-publishing transaction commits successfully. This is useful when subsequent processing needs to read already-committed data. If you use a standard `@EventListener`, the listener is invoked synchronously by default on the event-publishing thread; the execution timing and transaction context may therefore differ from a transaction-phase-bound listener.
 
-### Event giảm phụ thuộc trực tiếp nhưng không xóa mọi phụ thuộc
+### Events Reduce Direct Coupling but Do Not Eliminate All Dependencies
 
-Ở luồng chạy, `order` phát event và các listener của `inventory`, `notification` phản ứng. Tuy nhiên, ở góc nhìn mã nguồn, listener vẫn phải tham chiếu kiểu `OrderPlaced`. Vì vậy, module nhận vẫn phụ thuộc vào hợp đồng event do module `order` sở hữu.
+At runtime, `order` publishes the event and the listeners of `inventory` and `notification` react. However, from a source-code perspective, listeners still have to reference the `OrderPlaced` type. Therefore, receiving modules still depend on the event contract owned by the `order` module.
 
-Có thể diễn đạt hai hướng này như sau:
+You can express these two directions as follows:
 
-- **Luồng điều khiển lúc chạy:** `order` phát sự kiện; các module đăng ký listener được gọi.
-- **Phụ thuộc mã nguồn:** `inventory` và `notification` tham chiếu kiểu event được công khai bởi `order`.
+- **Runtime control flow:** `order` publishes the event; modules with registered listeners are invoked.
+- **Source-code dependency:** `inventory` and `notification` reference the event type exposed by `order`.
 
-Event giúp module phát không phụ thuộc vào các listener cụ thể. Nó không làm cho hợp đồng event biến mất và cũng không tự động biến ứng dụng thành hệ thống message broker phân tán. Spring application event là cơ chế giao tiếp trong cùng ứng dụng; nếu cần độ bền, retry hoặc giao tiếp qua tiến trình khác, cần thiết kế cơ chế lưu và chuyển giao phù hợp.
+Events keep the publishing module from depending on specific listeners. They do not make the event contract disappear, nor do they automatically turn the application into a distributed message broker system. Spring application events are an in-application communication mechanism; if durability, retries, or cross-process communication are required, an appropriate persistence and delivery mechanism must be designed.
 
-## 5. Named Interface mở rộng API mà không công khai toàn bộ package con
+## 5. Named Interfaces Extend the API Without Exposing an Entire Subpackage
 
-Đôi khi một module cần giữ phần lớn package con ở trạng thái nội bộ nhưng vẫn muốn công khai một nhóm kiểu có mục đích rõ ràng. Spring Modulith hỗ trợ named interface để đánh dấu package con là một giao diện được công khai có tên.
+Sometimes a module needs to keep most subpackages internal while still exposing a group of types with a clear purpose. Spring Modulith supports named interfaces to mark a subpackage as a named, publicly exposed interface.
 
-Ví dụ, module `order` có thể đặt hợp đồng tích hợp trong `order.spi`:
+For example, the `order` module can place integration contracts in `order.spi`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Module khác khi đó có thể phụ thuộc vào named interface `spi` theo cấu hình module, thay vì truy cập tùy ý mọi package con của `order`. Khi dùng `allowedDependencies`, tên module và tên named interface được khai báo theo dạng `order::spi`.
+Other modules can then depend on the `spi` named interface per module configuration, instead of arbitrarily accessing every subpackage of `order`. When using `allowedDependencies`, the module name and named interface name are declared in the form `order::spi`.
 
-Named interface phù hợp khi muốn phân biệt các nhóm API, chẳng hạn API nghiệp vụ chính và SPI dành cho tích hợp. Không nên tạo named interface cho mọi package; mỗi giao diện công khai bổ sung đều là một cam kết mà module phải duy trì.
+Named interfaces are suitable when distinguishing between API groups, such as a primary business API and an SPI for integration extensions. Do not create a named interface for every package; every additional exposed interface is a commitment that the module must maintain.
 
-## 6. Spring Modulith kiểm tra quan hệ giữa các module như thế nào?
+## 6. How Does Spring Modulith Verify Relationships Between Modules?
 
-`ApplicationModules` xây dựng mô hình module từ package gốc của ứng dụng và phân tích các quan hệ phụ thuộc giữa các thành phần. Có thể dùng `verify()` trong một bài kiểm tra kiến trúc để kiểm tra mô hình:
+`ApplicationModules` builds the module model from the application's root package and analyzes dependency relationships between components. You can use `verify()` in an architectural test to check the model:
 
 ```java
 import com.acme.shop.ShopApplication;
@@ -240,13 +240,13 @@ class ModularityTests {
 }
 ```
 
-Việc kiểm tra giúp phát hiện những vấn đề kiến trúc như:
+Verification helps detect architectural issues such as:
 
-- Một module truy cập package nội bộ của module khác.
-- Các module tạo thành vòng phụ thuộc.
-- Một module phụ thuộc vào module hoặc named interface không được cho phép theo quy tắc đã khai báo.
+- A module accessing another module's internal package.
+- Modules forming a dependency cycle.
+- A module depending on a module or named interface not permitted by declared rules.
 
-Ví dụ, module `inventory` có thể khai báo chỉ được phụ thuộc vào module `order`:
+For example, the `inventory` module can declare that it is only allowed to depend on the `order` module:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -255,45 +255,45 @@ Ví dụ, module `inventory` có thể khai báo chỉ được phụ thuộc v�
 package com.acme.shop.inventory;
 ```
 
-Khi cần giới hạn phụ thuộc vào named interface, có thể khai báo `order::spi`. Cấu hình này làm rõ module nào được phép sử dụng hợp đồng nào, đồng thời giúp bài kiểm tra kiến trúc có thể phát hiện phụ thuộc ngoài dự kiến.
+When you need to restrict the dependency to a named interface, you can declare `order::spi`. This configuration clarifies which module is permitted to use which contract, while enabling architectural tests to catch unexpected dependencies.
 
-Lưu ý rằng `verify()` kiểm tra mô hình kiến trúc được suy ra từ mã nguồn và cấu hình. Nó không thay thế kiểm thử nghiệp vụ, kiểm thử transaction hoặc kiểm thử việc listener thực sự thực hiện đúng tác vụ.
+Note that `verify()` checks the architectural model inferred from source code and configuration. It does not replace business logic testing, transaction testing, or testing that listeners actually perform the right work.
 
-## 7. Cách lựa chọn giữa gọi bean và phát event
+## 7. Choosing Between Calling a Bean and Publishing an Event
 
-Không phải mọi giao tiếp giữa module đều cần event. Chọn cơ chế dựa trên ý nghĩa của tương tác:
+Not all inter-module communication requires events. Choose the mechanism based on the semantics of the interaction:
 
-| Tình huống | Cách giao tiếp thường phù hợp | Lý do |
+| Scenario | Usually Appropriate Communication | Reason |
 |---|---|---|
-| Cần yêu cầu module khác thực hiện một thao tác và nhận kết quả ngay | Gọi API công khai qua bean | Bên gọi cần kết quả hoặc cần biết thao tác có thành công không |
-| Cần thông báo một sự kiện đã xảy ra để một hoặc nhiều module phản ứng | Application event | Bên phát không cần biết danh sách bên nhận |
-| Cần chia sẻ một kiểu dữ liệu hoặc hợp đồng ổn định | API công khai hoặc named interface | Hợp đồng được đặt ở vị trí có chủ sở hữu rõ ràng |
-| Cần truy cập repository, entity hoặc service nội bộ của module khác | Thiết kế lại API hoặc event | Truy cập nội bộ làm rò rỉ chi tiết triển khai |
+| Need to ask another module to perform an operation and get an immediate result | Call public API via bean | The caller needs the result or needs to know whether the operation succeeded |
+| Need to announce an occurrence so one or more modules can react | Application event | The publisher does not need to know the list of recipients |
+| Need to share a data type or stable contract | Public API or named interface | The contract is placed where ownership is clear |
+| Need to access another module's repository, entity, or internal service | Redesign API or event | Internal access leaks implementation details |
 
-Một quy tắc thực tế là: dùng lời gọi API khi cần hỏi hoặc yêu cầu; dùng event khi muốn thông báo một sự kiện nghiệp vụ đã xảy ra. Đừng phát event chỉ để né việc thiết kế API, và đừng gọi trực tiếp bean của module khác nếu bên gọi không thực sự cần kết quả đồng bộ.
+A practical rule is: use an API call when you need to ask or command; use an event when you want to announce that a business event has happened. Do not publish events merely to avoid designing an API, and do not directly call another module's bean if the caller does not genuinely need a synchronous result.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-**Cho rằng mỗi package là một module.** Trong cấu trúc mặc định, module được nhận diện từ các package con trực tiếp của package gốc ứng dụng. Các package sâu hơn thường là một phần bên trong module, trừ khi được đánh dấu là named interface.
+**Assuming every package is a module.** In the default structure, modules are identified from direct subpackages of the application's root package. Deeper packages are normally internal to a module unless marked as a named interface.
 
-**Cho rằng một lớp `public` đương nhiên là API module.** `public` là mức truy cập của Java. API module còn phụ thuộc vị trí package và mô hình module của Spring Modulith. Một lớp `public` nằm trong package nội bộ vẫn là chi tiết triển khai theo ranh giới module.
+**Assuming a `public` class is automatically a module API.** `public` is Java's access level. A module's API also depends on package location and Spring Modulith's module model. A `public` class inside an internal package remains an implementation detail with respect to module boundaries.
 
-**Cho rằng bean Spring chính là module.** Bean là đối tượng được container quản lý; module là ranh giới kiến trúc. Một module có thể có nhiều bean, còn một bean không tạo ra module mới.
+**Assuming a Spring bean is itself a module.** A bean is an object managed by the container; a module is an architectural boundary. One module can contain many beans, whereas one bean does not create a new module.
 
-**Cho rằng event loại bỏ mọi phụ thuộc.** Listener vẫn tham chiếu kiểu event. Event làm giảm phụ thuộc vào triển khai và danh sách người nhận, nhưng hợp đồng event vẫn cần được công khai và quản lý.
+**Assuming events eliminate all dependencies.** Listeners still reference the event type. Events reduce dependencies on implementations and recipient lists, yet the event contract still needs to be exposed and managed.
 
-**Cho rằng application event mặc nhiên được chuyển giao bền vững.** Cơ chế event trong bộ nhớ không tự bảo đảm retry sau khi tiến trình dừng hoặc chuyển thông điệp sang ứng dụng khác. Yêu cầu giao nhận bền vững cần giải pháp lưu trữ và xử lý lỗi tương ứng.
+**Assuming application events are inherently delivered durably.** The in-memory event mechanism does not automatically guarantee retries after a process stops or message delivery across different applications. Durable delivery requirements need corresponding persistence and error-handling solutions.
 
-## 9. Checklist khi thiết kế một module
+## 9. Checklist When Designing a Module
 
-Khi thêm một chức năng vào modular monolith, hãy lần lượt kiểm tra:
+When adding a feature to a modular monolith, check in order:
 
-1. Chức năng thuộc năng lực nghiệp vụ nào và nên nằm trong package module nào?
-2. Lớp nào là API công khai; lớp nào phải nằm trong package nội bộ?
-3. Các bean có đang tham chiếu trực tiếp vào API của module khác không?
-4. Tương tác là một yêu cầu cần kết quả hay là thông báo về sự kiện đã xảy ra?
-5. Event type và payload có nằm trong hợp đồng công khai, không kéo theo entity hoặc lớp nội bộ không?
-6. Các quan hệ phụ thuộc có tạo vòng lặp hoặc vượt qua `allowedDependencies` không?
-7. Bài kiểm tra `ApplicationModules.of(...).verify()` có chạy trong quy trình kiểm tra của dự án không?
+1. Which business capability does the feature belong to, and which module package should it live in?
+2. Which classes are public API, and which classes belong in internal packages?
+3. Are beans directly referencing only the APIs of other modules?
+4. Is the interaction a request needing a result or a notification about an event that occurred?
+5. Are the event type and payload within the public contract, without dragging in entities or internal classes?
+6. Do dependency relationships create cycles or exceed `allowedDependencies`?
+7. Does the `ApplicationModules.of(...).verify()` check run in the project's test workflow?
 
-Khi package, bean và event được đặt đúng vai trò, module trở thành đơn vị nghiệp vụ có ranh giới rõ: package thể hiện cấu trúc, bean thực thi hành vi, API và event xác định hợp đồng giao tiếp, còn Spring Modulith cung cấp mô hình để kiểm tra các hợp đồng đó theo thời gian.
+When packages, beans, and events are placed in their proper roles, a module becomes a business unit with clear boundaries: packages express structure, beans execute behavior, APIs and events define communication contracts, and Spring Modulith provides the model to verify those contracts over time.

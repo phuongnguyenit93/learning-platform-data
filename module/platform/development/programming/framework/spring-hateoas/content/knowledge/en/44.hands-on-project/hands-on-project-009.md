@@ -1,22 +1,22 @@
-# Dự án thực hành: Cấu hình HAL với Spring HATEOAS
+# Hands-on Project: Configuring HAL with Spring HATEOAS
 
-Trong dự án này, bạn sẽ cấu hình một REST API Spring Boot để trả representation theo HAL JSON. API có entry point, collection đơn hàng và resource đơn; mỗi response công bố relation trong _links, collection dùng _embedded và client khám phá URL từ response thay vì tự ghép đường dẫn.
+In this project, you will configure a Spring Boot REST API to return representations in HAL JSON. The API has an entry point, an orders collection, and a single-order resource; each response exposes relations in _links, the collection uses _embedded, and clients discover URLs from responses instead of assembling paths manually.
 
-Mục tiêu không chỉ là thêm dependency để JSON xuất hiện trường _links. Bạn sẽ cấu hình đúng cơ chế hypermedia cho Spring MVC, chọn media type, đặt tên relation ổn định, tạo link bằng controller mapping, kiểm tra nội dung HAL qua MockMvc và xử lý các lỗi cấu hình thường gặp. Ví dụ dùng một service in-memory để tập trung vào cấu hình và representation; sau khi hoàn thành, có thể thay service bằng Spring Data mà không đổi nguyên tắc tạo HAL.
+The goal is not merely adding a dependency so JSON contains a `_links` field. You will properly configure the hypermedia infrastructure for Spring MVC, choose media types, establish stable relation names, build links from controller mappings, verify HAL content via MockMvc, and troubleshoot common configuration mistakes. The example uses an in-memory service to focus on configuration and representations; once finished, you can swap in Spring Data without changing the HAL link-building principles.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, API có thể:
+Upon completion, the API can:
 
-- Trả entry point tại /api với relation orders.
-- Trả collection đơn hàng dưới relation _embedded.orders.
-- Trả resource đơn hàng với self link và link quay về collection.
-- Dùng application/hal+json khi client yêu cầu HAL.
-- Tạo href dựa trên Spring MVC mapping bằng WebMvcLinkBuilder.
-- Giữ tên item relation và collection relation ổn định.
-- Kiểm thử status, Content-Type, _links và _embedded.
+- Return an entry point at `/api` with the `orders` relation.
+- Return the orders collection under the `_embedded.orders` relation.
+- Return an order resource with a `self` link and a link back to the collection.
+- Use `application/hal+json` when clients request HAL.
+- Generate `href`s based on Spring MVC mappings using `WebMvcLinkBuilder`.
+- Keep item relation and collection relation names stable.
+- Test status, `Content-Type`, `_links`, and `_embedded`.
 
-Luồng khám phá dự kiến:
+Expected discovery flow:
 
 ~~~mermaid
 flowchart TD
@@ -25,11 +25,11 @@ flowchart TD
     C -->|orders| B
 ~~~
 
-Client chỉ cần biết entry point và relation names đã được tài liệu hóa. Href cụ thể được server công bố ở runtime.
+Clients only need to know the entry point and documented relation names. Concrete hrefs are advertised by the server at runtime.
 
-## 2. Chuẩn bị project và dependency
+## 2. Project Setup and Dependencies
 
-Tạo một Spring Boot project dùng Java phù hợp với phiên bản Spring Boot mà dự án đang chọn. Thêm các dependency:
+Create a Spring Boot project using a Java version matching the Spring Boot version your project selects. Add these dependencies:
 
 ~~~xml
 <dependencies>
@@ -51,13 +51,13 @@ Tạo một Spring Boot project dùng Java phù hợp với phiên bản Spring 
 </dependencies>
 ~~~
 
-Để Spring Boot dependency management quản lý version cho các starter. Không khai báo một version Spring HATEOAS riêng lệch khỏi dependency set do Spring Boot quản lý, trừ khi dự án chủ động override và đã kiểm tra compatibility.
+Let Spring Boot dependency management manage starter versions. Do not declare a separate Spring HATEOAS version diverging from the Spring Boot-managed dependency set, unless the project intentionally overrides it and has verified compatibility.
 
-Starter hateoas ở ví dụ này dành cho Spring MVC. Nếu ứng dụng dùng WebFlux, không ghép spring-boot-starter-hateoas với spring-boot-starter-webflux; dùng dependency org.springframework.hateoas:spring-hateoas cùng starter WebFlux và cấu hình stack tương ứng.
+The hateoas starter in this example targets Spring MVC. If the application uses WebFlux, do not pair `spring-boot-starter-hateoas` with `spring-boot-starter-webflux`; use `org.springframework.hateoas:spring-hateoas` directly alongside the WebFlux starter and configure the corresponding stack.
 
-## 3. Cấu trúc package của project
+## 3. Project Package Structure
 
-Có thể tổ chức mã nguồn như sau:
+You can organize the source code as follows:
 
 ~~~text
 src/main/java/com/example/orders/
@@ -78,13 +78,13 @@ src/test/java/com/example/orders/
   OrderHalIntegrationTest.java
 ~~~
 
-Tách DTO representation và assembler khỏi service giúp phần truy vấn không phải biết về HTTP link. Controller chỉ điều phối request và trả hypermedia model; Spring HATEOAS cùng message converter chịu trách nhiệm serialize model thành HAL.
+Separating representation DTOs and assemblers from the service keeps the query layer unaware of HTTP links. The controller simply coordinates requests and returns hypermedia models; Spring HATEOAS and message converters handle serializing models to HAL.
 
-## 4. Cấu hình Spring Boot auto-configuration
+## 4. Configuring Spring Boot Auto-Configuration
 
-Với Spring Boot, dependency spring-boot-starter-hateoas kích hoạt auto-configuration cho Spring HATEOAS. Boot đăng ký hạ tầng cần thiết để serialize RepresentationModel theo hypermedia format, cung cấp LinkDiscoverers và cấu hình JsonMapper phù hợp.
+With Spring Boot, the `spring-boot-starter-hateoas` dependency activates auto-configuration for Spring HATEOAS. Boot registers the infrastructure needed to serialize `RepresentationModel` in hypermedia formats, provides `LinkDiscoverers`, and configures the appropriate `JsonMapper`.
 
-Vì vậy, ứng dụng Spring Boot thông thường không cần thêm @EnableHypermediaSupport. Hãy bắt đầu với application class đơn giản:
+Therefore, a standard Spring Boot application does not need `@EnableHypermediaSupport`. Start with a simple application class:
 
 ~~~java
 @SpringBootApplication
@@ -96,21 +96,21 @@ public class OrdersApplication {
 }
 ~~~
 
-Không tự tạo một ObjectMapper/JsonMapper bằng constructor mặc định để serialize EntityModel hoặc CollectionModel. Mapper tự tạo có thể thiếu module và cấu hình hypermedia mà Boot đã đăng ký. Nếu cần tùy chỉnh Jackson, ưu tiên các thuộc tính spring.jackson.* hoặc builder customizer phù hợp với dòng Spring Boot đang dùng (JsonMapperBuilderCustomizer ở Boot mới, Jackson2ObjectMapperBuilderCustomizer ở các dòng Boot cũ hơn) để giữ lại cấu hình auto-configuration.
+Do not instantiate an `ObjectMapper`/`JsonMapper` with its default constructor to serialize `EntityModel` or `CollectionModel`. A manually constructed mapper may lack the hypermedia modules and configuration registered by Boot. If Jackson customization is needed, prefer `spring.jackson.*` properties or the builder customizer matching your Spring Boot line (`JsonMapperBuilderCustomizer` in newer Boot, `Jackson2ObjectMapperBuilderCustomizer` in older Boot lines) to preserve auto-configuration.
 
-## 5. Chọn chính sách media type cho HAL
+## 5. Choosing a Media Type Policy for HAL
 
-HAL JSON dùng media type application/hal+json. Spring Boot mặc định cho phép request chấp nhận application/json nhận response HAL khi ứng dụng dùng Spring HATEOAS. Hành vi này tiện cho migration, nhưng có thể làm client không nhận ra rằng response chứa hypermedia controls.
+HAL JSON uses the `application/hal+json` media type. Spring Boot by default allows requests accepting `application/json` to receive HAL responses when the application uses Spring HATEOAS. This behavior is convenient for migration, though it can keep clients from noticing that responses include hypermedia controls.
 
-Trong project thực hành này, controller khai báo produces = MediaTypes.HAL_JSON_VALUE và các ví dụ request gửi Accept: application/hal+json để thể hiện rõ contract. Cấu hình mặc định của Boot vẫn cho phép một client chỉ gửi Accept: application/json nhận HAL.
+In this hands-on project, controllers declare `produces = MediaTypes.HAL_JSON_VALUE` and example requests send `Accept: application/hal+json` to make the contract explicit. Boot's default configuration still allows a client sending only `Accept: application/json` to receive HAL.
 
-Nếu API muốn tắt hành vi mặc định đó, có thể đặt spring.hateoas.use-hal-as-default-json-media-type thành false. Khi chủ động tắt, cần cung cấp HypermediaMappingInformation hoặc HalConfiguration phù hợp để Spring HATEOAS biết mapping representation cần dùng. Không chỉ đặt property false rồi cho rằng mọi cấu hình HAL khác sẽ tự suy ra.
+If an API wants to disable that default behavior, set `spring.hateoas.use-hal-as-default-json-media-type` to `false`. When explicitly disabling it, supply an appropriate `HypermediaMappingInformation` or `HalConfiguration` so Spring HATEOAS knows which representation mappings to use. Do not merely set the property to `false` and assume all other HAL configuration will be inferred automatically.
 
-Nếu API hiện tại có client phụ thuộc vào hành vi application/json nhận HAL, hãy đánh giá compatibility trước khi đổi thuộc tính và kiểm thử consumer.
+If the existing API has clients depending on `application/json` returning HAL, evaluate compatibility before changing the property and run consumer tests.
 
-## 6. Tạo representation DTO và đặt tên relation
+## 6. Creating the Representation DTO and Naming Relations
 
-Tạo OrderSummary chỉ chứa dữ liệu đơn hàng được phép công bố:
+Create `OrderSummary` containing only order data allowed to be exposed:
 
 ~~~java
 package com.example.orders.representation;
@@ -129,18 +129,18 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Annotation Relation chỉ rõ:
+The `Relation` annotation specifies:
 
-- itemRelation = order: relation của một item trong collection.
-- collectionRelation = orders: tên relation được dùng cho collection embedded.
+- `itemRelation = order`: relation for a single item in a collection.
+- `collectionRelation = orders`: relation name used for the embedded collection.
 
-Đặt tên relation một cách có chủ đích để client không phụ thuộc vào pluralization ngẫu nhiên hoặc tên class Java. Nếu đổi relation name sau khi client đã sử dụng, đó là thay đổi contract cần đánh giá tương thích.
+Name relations intentionally so clients do not depend on accidental pluralization or Java class names. Changing a relation name after clients rely on it is a contract change requiring compatibility review.
 
-Không thêm các field như selfUrl hoặc cancelUrl vào DTO. Các URL sẽ được tạo thành Link trong assembler.
+Do not add fields such as `selfUrl` or `cancelUrl` to the DTO. URLs will be built as `Link`s in the assembler.
 
-## 7. Tạo service cung cấp dữ liệu mẫu
+## 7. Creating a Service Providing Sample Data
 
-Để project chạy độc lập, tạo service in-memory:
+To keep the project self-contained, create an in-memory service:
 
 ~~~java
 package com.example.orders.application;
@@ -196,11 +196,11 @@ public class OrderQueryService {
 }
 ~~~
 
-Service chỉ trả dữ liệu. Nó không biết endpoint nào tạo self link, không import Link và không phụ thuộc vào Servlet request.
+The service only returns data. It does not know which endpoint generates the `self` link, does not import `Link`, and does not depend on Servlet requests.
 
-## 8. Tạo RepresentationModelAssembler
+## 8. Creating RepresentationModelAssembler
 
-Assembler chuyển OrderSummary thành EntityModel và thêm link:
+The assembler converts `OrderSummary` into an `EntityModel` and adds links:
 
 ~~~java
 package com.example.orders.representation;
@@ -234,13 +234,13 @@ public class OrderModelAssembler implements
 }
 ~~~
 
-methodOn tạo một controller method invocation proxy để Spring HATEOAS đọc mapping và tham số. Nó không gửi HTTP request và không thực thi logic nghiệp vụ của controller. linkTo dùng mapping đó để tạo href.
+`methodOn` creates a controller method invocation proxy so Spring HATEOAS can inspect mappings and parameters. It does not send HTTP requests and does not execute controller business logic. `linkTo` uses that mapping to build the href.
 
-Mỗi item có self relation trỏ tới chính đơn hàng và orders relation trỏ lại collection. Nếu muốn relation collection chỉ xuất hiện ở cấp collection, có thể bỏ link orders khỏi item; ví dụ này giữ nó để minh họa khả năng điều hướng hai chiều.
+Each item has a `self` relation pointing to the order itself and an `orders` relation pointing back to the collection. If you only want the collection relation at the collection level, you can omit the `orders` link from individual items; this example keeps it to illustrate bidirectional navigation.
 
-## 9. Tạo collection controller
+## 9. Creating the Collection Controller
 
-Controller khai báo media type HAL và trả CollectionModel:
+The controller declares the HAL media type and returns `CollectionModel`:
 
 ~~~java
 package com.example.orders.api;
@@ -295,11 +295,11 @@ public class OrderController {
 }
 ~~~
 
-CollectionModel giữ các item model trong collection và link self ở cấp collection. Tên embedded relation orders được lấy từ @Relation trên OrderSummary. Endpoint chỉ sản xuất HAL JSON; client gửi Accept không tương thích sẽ không được trả về representation HAL theo mapping này.
+`CollectionModel` holds the item models in the collection and a collection-level `self` link. The embedded relation name `orders` comes from `@Relation` on `OrderSummary`. The endpoints produce HAL JSON only; clients sending an incompatible `Accept` header will not receive a HAL representation under this mapping.
 
-## 10. Tạo entry point API
+## 10. Creating the API Entry Point
 
-Client nên có một URI gốc để bắt đầu traversal. Tạo model rỗng có links:
+Clients should have a root URI to start traversal. Create an empty model with links:
 
 ~~~java
 package com.example.orders.api;
@@ -328,18 +328,18 @@ public class ApiRootController {
 }
 ~~~
 
-Root response không cần chứa dữ liệu đơn hàng. Nó chỉ công bố entry relation orders. Client đọc href trong relation này rồi mới gọi collection.
+The root response does not need order data. It only exposes the `orders` entry relation. Clients read the `href` in this relation and then call the collection.
 
-## 11. Kiểm tra response HAL dự kiến
+## 11. Inspecting Expected HAL Responses
 
-Gọi entry point:
+Call the entry point:
 
 ~~~http
 GET /api
 Accept: application/hal+json
 ~~~
 
-Response có dạng:
+The response looks like:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -354,14 +354,14 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Gọi collection:
+Call the collection:
 
 ~~~http
 GET /api/orders
 Accept: application/hal+json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -408,33 +408,33 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Đây là ví dụ minh họa; host có thể khác theo môi trường, reverse proxy hoặc cấu hình forwarded headers. Client không nên so sánh chuỗi href với localhost mà nên theo relation và href nhận được.
+This is an illustrative example; the host may differ depending on environment, reverse proxy, or forwarded headers configuration. Clients should not compare href strings against localhost, but instead follow the relations and hrefs received.
 
-Gọi một item bằng self href của item. Response đơn lẻ có payload order cùng _links.self và _links.orders. Như vậy client có thể đi từ root tới collection, từ collection tới item và từ item quay lại collection.
+Call a single item using the item's self href. The single-item response has the order payload along with `_links.self` and `_links.orders`. Thus, clients can move from root to collection, from collection to item, and from item back to collection.
 
-## 12. Xác nhận content negotiation
+## 12. Verifying Content Negotiation
 
-Request sau là cách rõ ràng nhất để client yêu cầu HAL:
+The following request is the clearest way for clients to request HAL:
 
 ~~~http
 GET /api/orders
 Accept: application/hal+json
 ~~~
 
-Server trả 200 và Content-Type application/hal+json. Với cấu hình Spring Boot mặc định, client chỉ gửi Accept: application/json cũng có thể nhận application/hal+json. Nếu API muốn tắt hành vi này, hãy cấu hình property cùng HypermediaMappingInformation hoặc HalConfiguration và kiểm thử chính sách mới.
+The server returns 200 and `Content-Type` `application/hal+json`. With Spring Boot's default configuration, clients sending only `Accept: application/json` can also receive `application/hal+json`. If an API wants to disable this behavior, configure the property along with `HypermediaMappingInformation` or `HalConfiguration` and test the new policy.
 
-Nếu endpoint chỉ công bố HAL mà client gửi một media type không được hỗ trợ, ví dụ:
+If an endpoint only produces HAL and a client sends an unsupported media type, for example:
 
 ~~~http
 GET /api/orders
 Accept: application/xml
 ~~~
 
-endpoint có thể trả 406 Not Acceptable. Nếu API muốn hỗ trợ thêm media type, cần cấu hình mapping/converter và contract cho từng representation; không chỉ đổi header để tuyên bố hỗ trợ mà không có serializer tương ứng.
+the endpoint can return `406 Not Acceptable`. If an API wants to support additional media types, configure the corresponding mappings/converters and representation contracts; do not merely change headers to claim support without a real serializer.
 
-## 13. Tùy chọn: cấu hình HAL không dùng Spring Boot
+## 13. Optional: Configuring HAL Without Spring Boot
 
-Nếu ứng dụng dùng Spring Framework MVC thuần và không có Spring Boot auto-configuration, hãy bật hypermedia support:
+If the application uses plain Spring Framework MVC without Spring Boot auto-configuration, enable hypermedia support:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -449,32 +449,32 @@ class HypermediaWebConfiguration {
 }
 ~~~
 
-Annotation đăng ký các Jackson modules và hạ tầng cần thiết để render RepresentationModel theo HAL. Nó cũng có thể đăng ký LinkDiscoverer khi JSONPath có trên classpath và các relation providers liên quan.
+The annotation registers the Jackson modules and infrastructure needed to render `RepresentationModel` as HAL. It can also register `LinkDiscoverer` when JSONPath is on the classpath along with the related relation providers.
 
-Chọn cơ chế cấu hình phù hợp với kiểu ứng dụng. Trong Spring Boot thông thường, để auto-configuration xử lý là đủ. Khi chủ động dùng @EnableHypermediaSupport để kiểm soát cấu hình, lưu ý rằng điều này tắt một phần JsonMapper customization mà Boot cung cấp.
+Choose the configuration mechanism matching your application style. In standard Spring Boot, letting auto-configuration handle it is sufficient. When explicitly using `@EnableHypermediaSupport` to take control of configuration, note that this disables some of Boot's `JsonMapper` customizations.
 
-## 14. Tùy chọn: mở rộng relation bằng CURIE
+## 14. Optional: Extending Relations with CURIEs
 
-Khi API có nhiều extension relation, CURIE giúp công bố tên ngắn cùng URI template để client tra cứu relation đầy đủ. Ví dụ API có relation ex:cancel và prefix ex trỏ tới URI template của tài liệu relation.
+When an API has many extension relations, CURIEs help publish short names alongside a URI template so clients can resolve full relations. For example, an API may have relation `ex:cancel` and prefix `ex` pointing to a relation documentation URI template.
 
-Spring HATEOAS hỗ trợ CurieProvider. Một ứng dụng chỉ nên đăng ký một CurieProvider cho mỗi application scope. Cấu hình này chỉ cần thiết khi API thật sự dùng CURIE; không thêm CURIE nếu relation set nhỏ và tên relation đã rõ.
+Spring HATEOAS supports `CurieProvider`. An application should register only one `CurieProvider` per application scope. This configuration is only needed when the API truly uses CURIEs; do not add CURIEs if the relation set is small and relation names are already clear.
 
-Nếu bật CURIE, kiểm tra response có relation curies chứa prefix, href template và templated = true. Tài liệu API phải giải thích cách client mở rộng prefix thành URI relation đầy đủ.
+If CURIEs are enabled, verify responses include the `curies` relation containing the prefix, href template, and `templated = true`. API documentation must explain how clients expand prefixes into full relation URIs.
 
-## 15. Phân biệt HAL với HAL-FORMS
+## 15. Distinguishing HAL from HAL-FORMS
 
-HAL cung cấp links để client khám phá resource. HAL-FORMS mở rộng mô hình đó bằng form templates mô tả input và method cho action. Hai media type không thể thay thế cho nhau.
+HAL provides links so clients can discover resources. HAL-FORMS extends that model with form templates describing inputs and methods for actions. The two media types are not interchangeable.
 
-| Định dạng | Media type | Thành phần chính |
+| Format | Media type | Key components |
 | --- | --- | --- |
-| HAL | application/hal+json | Payload, _links và _embedded. |
-| HAL-FORMS | application/prs.hal-forms+json | HAL-like links cùng _templates mô tả form/action. |
+| HAL | application/hal+json | Payload, _links, and _embedded. |
+| HAL-FORMS | application/prs.hal-forms+json | HAL-like links plus _templates describing forms/actions. |
 
-Nếu project cần HAL-FORMS, phải bật support tương ứng và kiểm thử Accept header application/prs.hal-forms+json. Không chỉ thêm _templates thủ công vào JSON HAL rồi gọi response đó là HAL-FORMS.
+If the project needs HAL-FORMS, enable the corresponding support and test the `Accept` header `application/prs.hal-forms+json`. Do not manually add `_templates` to HAL JSON and call that response HAL-FORMS.
 
-## 16. Kiểm thử cấu hình HAL bằng MockMvc
+## 16. Testing HAL Configuration with MockMvc
 
-Tạo integration test chạy toàn bộ Spring Boot context:
+Create an integration test running the full Spring Boot context:
 
 ~~~java
 package com.example.orders;
@@ -524,11 +524,11 @@ class OrderHalIntegrationTest {
 }
 ~~~
 
-Test thứ nhất xác nhận entry point được serialize thành HAL và có relation orders. Test thứ hai khóa collection relation là orders, kiểm tra link self ở collection và item. Nếu relation name bị đổi ngoài ý muốn, test sẽ phát hiện.
+The first test verifies that the entry point serializes as HAL and contains the `orders` relation. The second test locks the collection relation to `orders` and checks `self` links on both the collection and items. If a relation name changes accidentally, the test will catch it.
 
-## 17. Kiểm thử content negotiation và lỗi
+## 17. Testing Content Negotiation and Errors
 
-Vì endpoint chỉ công bố HAL JSON, có thể xác nhận client yêu cầu XML bị từ chối:
+Because the endpoint only produces HAL JSON, you can verify that clients requesting XML are rejected:
 
 ~~~java
 @Test
@@ -539,106 +539,106 @@ void rejectsUnsupportedAcceptHeader() throws Exception {
 }
 ~~~
 
-Test này kiểm tra endpoint chỉ sản xuất HAL JSON. Nếu API có thêm representation XML, hãy cập nhật test theo content negotiation thực tế của endpoint.
+This test verifies that the endpoint only produces HAL JSON. If the API later adds an XML representation, update the test to match the endpoint's actual content negotiation.
 
-Với resource không tồn tại, test status 404. Nếu API có @RestControllerAdvice và Problem Details, bổ sung assertion content type application/problem+json và type/code theo error contract.
+For non-existent resources, test status 404. If the API uses `@RestControllerAdvice` and Problem Details, add assertions for content type `application/problem+json` and `type`/`code` according to the error contract.
 
-## 18. Chạy project và kiểm tra bằng HTTP client
+## 18. Running the Project and Testing with an HTTP Client
 
-Chạy ứng dụng:
+Run the application:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Gọi entry point:
+Call the entry point:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" http://localhost:8080/api
 ~~~
 
-Gọi collection:
+Call the collection:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" http://localhost:8080/api/orders
 ~~~
 
-Gọi một resource theo href lấy từ response collection:
+Call a single resource using the href obtained from the collection response:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" http://localhost:8080/api/orders/11111111-1111-1111-1111-111111111111
 ~~~
 
-Trong thực tế, bước cuối nên lấy URL từ _links.self.href thay vì hard-code. URL viết trực tiếp ở đây chỉ để minh họa cách kiểm tra endpoint bằng terminal.
+In practice, the last step should read the URL from `_links.self.href` rather than hardcoding it. The URL written directly here is just to illustrate testing the endpoint from a terminal.
 
-## 19. Checklist xác nhận HAL đã được cấu hình đúng
+## 19. Checklist for Confirming HAL Configuration
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 | --- | --- |
-| Starter | Có spring-boot-starter-hateoas trong project MVC. |
-| Auto-configuration | Spring Boot khởi tạo hypermedia infrastructure. |
-| Media type | Request HAL nhận Content-Type application/hal+json. |
-| Root | Có relation orders. |
-| Item | Có _links.self.href. |
-| Collection | Có _embedded.orders và _links.self. |
-| Relation naming | Item relation và collection relation ổn định. |
-| Link building | href được tạo từ controller mapping. |
-| Serialization | Không tự tạo ObjectMapper làm mất HAL modules. |
-| Tests | MockMvc xác nhận body, headers và content negotiation. |
+| Starter | `spring-boot-starter-hateoas` is present in the MVC project. |
+| Auto-configuration | Spring Boot initializes hypermedia infrastructure. |
+| Media type | HAL requests receive `Content-Type` `application/hal+json`. |
+| Root | Contains the `orders` relation. |
+| Item | Contains `_links.self.href`. |
+| Collection | Contains `_embedded.orders` and `_links.self`. |
+| Relation naming | Item relation and collection relation are stable. |
+| Link building | `href`s are built from controller mappings. |
+| Serialization | No manually created `ObjectMapper` drops HAL modules. |
+| Tests | MockMvc verifies body, headers, and content negotiation. |
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Mistakes and Troubleshooting
 
-**Response không có _links.** Kiểm tra controller có trả EntityModel/CollectionModel/PagedModel hay DTO thuần. Kiểm tra dependency và hypermedia auto-configuration đã được kích hoạt.
+**Response has no _links.** Check whether the controller returns `EntityModel`/`CollectionModel`/`PagedModel` or a plain DTO. Verify dependencies and that hypermedia auto-configuration is active.
 
-**Response có link nhưng Content-Type là application/json.** Kiểm tra Accept header, produces mapping và thuộc tính use-hal-as-default-json-media-type. Không dựa vào Content-Type đoán từ body.
+**Response has links but Content-Type is application/json.** Check the `Accept` header, `produces` mapping, and `use-hal-as-default-json-media-type`. Do not rely on guessing Content-Type from the body.
 
-**Request trả 406.** Client có thể gửi Accept không tương thích với produces. Gửi application/hal+json hoặc cấu hình thêm representation media type có serializer thực sự.
+**Request returns 406.** The client may have sent an `Accept` header incompatible with `produces`. Send `application/hal+json` or configure another representation media type with a real serializer.
 
-**Embedded relation có tên ngoài dự kiến.** Kiểm tra @Relation trên representation type và collectionRelation/itemRelation. Khóa tên bằng contract test.
+**Embedded relation has an unexpected name.** Check `@Relation` on the representation type and its `collectionRelation`/`itemRelation`. Lock the name with a contract test.
 
-**Href chứa host hoặc scheme sai.** Kiểm tra reverse proxy và forwarded headers. Không hard-code base URL trong assembler; dùng controller mapping để Spring HATEOAS xây link theo request context.
+**Href contains the wrong host or scheme.** Check reverse proxies and forwarded headers. Do not hardcode base URLs in assemblers; use controller mappings so Spring HATEOAS builds links from the request context.
 
-**Tự tạo ObjectMapper khiến _links serialize sai.** Không dùng new ObjectMapper() thay thế mapper do Boot cấu hình. Dùng spring.jackson.* hoặc JsonMapperBuilderCustomizer khi cần tùy chỉnh.
+**Manually creating ObjectMapper breaks _links serialization.** Do not use `new ObjectMapper()` to replace Boot's configured mapper. Use `spring.jackson.*` or `JsonMapperBuilderCustomizer` when customization is required.
 
-**Thêm @EnableHypermediaSupport vào ứng dụng Boot mà không hiểu tác động.** Annotation này cho phép kiểm soát cấu hình nhưng có thể tắt JsonMapper customization của Boot. Chỉ dùng khi có yêu cầu rõ ràng.
+**Adding @EnableHypermediaSupport to a Boot app without understanding the impact.** This annotation enables manual configuration control but can disable Boot's `JsonMapper` customizations. Use it only when explicitly needed.
 
-**Dùng starter HATEOAS với WebFlux.** Starter này dành cho Spring MVC. Với WebFlux, dùng spring-hateoas trực tiếp cùng starter WebFlux và cấu hình hypermedia cho stack đó.
+**Using the HATEOAS starter with WebFlux.** This starter is for Spring MVC. For WebFlux, use `spring-hateoas` directly alongside the WebFlux starter and configure hypermedia for that stack.
 
-**Nhầm HAL với HAL-FORMS.** Kiểm tra media type và cấu trúc tương ứng. HAL không tự mô tả form input; HAL-FORMS dùng media type và templates riêng.
+**Confusing HAL with HAL-FORMS.** Check the corresponding media types and structures. HAL does not self-describe form inputs; HAL-FORMS uses its own media type and templates.
 
-## 21. Mở rộng dự án sau khi hoàn thành
+## 21. Extending the Project After Completion
 
-Sau khi HAL cơ bản hoạt động, có thể mở rộng theo các hướng:
+Once basic HAL works, you can extend in the following directions:
 
-1. Thay in-memory service bằng Spring Data repository và DTO projection.
-2. Dùng PagedModel cùng PagedResourcesAssembler để thêm pagination links.
-3. Thêm search relation và URI template cho filter/sort.
-4. Thêm relation customer hoặc items và quyết định link hay embedded.
-5. Thêm affordance/HAL-FORMS cho cancel hoặc update action.
-6. Thêm CURIE nếu API có nhiều extension relations.
-7. Thêm Problem Details cho lỗi và link help/describedby.
-8. Kiểm thử compatibility của relation names và media types trong CI.
+1. Replace the in-memory service with a Spring Data repository and DTO projections.
+2. Use `PagedModel` with `PagedResourcesAssembler` to add pagination links.
+3. Add a `search` relation and URI template for filtering/sorting.
+4. Add `customer` or `items` relations and decide between links or embedded items.
+5. Add affordances/HAL-FORMS for cancel or update actions.
+6. Add CURIEs if the API has many extension relations.
+7. Add Problem Details for errors and `help`/`describedby` links.
+8. Test compatibility of relation names and media types in CI.
 
-Mỗi bước mở rộng cần giữ nguyên nguyên tắc: dữ liệu resource nằm trong payload, quan hệ và điều hướng nằm trong links, action metadata nằm trong affordance khi được hỗ trợ, còn HTTP metadata nằm trong status và headers.
+Each extension step should preserve the core principle: resource data stays in the payload, relationships and navigation live in links, action metadata lives in affordances when supported, and HTTP metadata belongs in status codes and headers.
 
-## 22. Bài tập tự đánh giá
+## 22. Self-Assessment Exercises
 
-1. Vì sao ứng dụng Spring Boot có spring-boot-starter-hateoas thường không cần @EnableHypermediaSupport?
-2. Media type nào được dùng cho HAL JSON?
-3. Khác biệt giữa itemRelation và collectionRelation là gì?
-4. Vì sao nên dùng methodOn thay vì tự nối URL trong assembler?
-5. Điều gì có thể xảy ra nếu tự tạo ObjectMapper?
-6. Vì sao không nên coi HAL và HAL-FORMS là cùng một media type?
-7. Khi nào nên đặt use-hal-as-default-json-media-type thành false?
-8. Những assertion nào chứng minh response collection là HAL thay vì JSON phẳng?
+1. Why doesn't a Spring Boot application with `spring-boot-starter-hateoas` normally need `@EnableHypermediaSupport`?
+2. Which media type is used for HAL JSON?
+3. What is the difference between `itemRelation` and `collectionRelation`?
+4. Why should you use `methodOn` instead of concatenating URLs in an assembler?
+5. What can happen if you instantiate an `ObjectMapper` manually?
+6. Why shouldn't HAL and HAL-FORMS be treated as the same media type?
+7. When should `use-hal-as-default-json-media-type` be set to `false`?
+8. Which assertions prove a collection response is HAL rather than flat JSON?
 
-## Tiêu chí hoàn thành dự án
+## Project Completion Criteria
 
-Dự án được xem là hoàn thành khi ứng dụng khởi động thành công; GET /api và GET /api/orders trả HAL JSON; collection relation là orders; item có self link; client có thể theo href để mở resource; content negotiation tuân thủ chính sách đã chọn; và MockMvc tests xác nhận media type cùng cấu trúc HAL.
+The project is considered complete when the application starts cleanly; `GET /api` and `GET /api/orders` return HAL JSON; the collection relation is `orders`; items have `self` links; clients can follow hrefs to open resources; content negotiation follows the chosen policy; and MockMvc tests verify media types along with HAL structure.
 
-Bạn đã cấu hình HAL khi có thể giải thích cả phần hạ tầng serialization lẫn contract mà client nhìn thấy. Một cấu hình đúng không chỉ làm xuất hiện _links; nó còn giữ relation ổn định, link được tạo từ mapping thật, media type được công bố rõ và các response có thể được kiểm chứng tự động.
+You have configured HAL properly when you can explain both the serialization infrastructure and the contract clients see. Proper configuration does more than make `_links` appear; it keeps relations stable, builds links from real mappings, advertises media types clearly, and allows responses to be verified automatically.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Boot – Spring HATEOAS auto-configuration](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html)
 - [Spring HATEOAS – Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)

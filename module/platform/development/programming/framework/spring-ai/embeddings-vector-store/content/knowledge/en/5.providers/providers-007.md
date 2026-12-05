@@ -1,82 +1,82 @@
-# Kiểm soát việc cắt ngắn văn bản và phát hiện mất thông tin đầu vào
+# Controlling Text Truncation and Detecting Input Information Loss
 
-Chất lượng embedding phụ thuộc trực tiếp vào văn bản mà mô hình thực sự nhận được. Một tài liệu có thể bị mất phần cuối, mất bảng, rơi tiêu đề hoặc bị cắt giữa một câu trong quá trình trích xuất, làm sạch, chia chunk hay gửi tới nhà cung cấp embedding. Nếu ứng dụng chỉ lưu vector mà không kiểm tra đầu vào, lỗi này có thể âm thầm làm giảm chất lượng tìm kiếm.
+Embedding quality depends directly on the text the model actually receives. A document can lose its ending, drop tables, omit headings, or get split mid-sentence during extraction, cleaning, chunking, or transmission to the embedding provider. If the application stores vectors without validating the inputs, this flaw can silently degrade search quality.
 
-Trong Spring AI, **EmbeddingModel** nhận văn bản và tạo vector, còn **VectorStore** lưu vector cùng nội dung và metadata để truy xuất. Hai abstraction này không tự bảo đảm rằng nội dung đã được trích xuất đầy đủ hoặc luôn nằm trong giới hạn token của nhà cung cấp. Ứng dụng cần chủ động kiểm tra dữ liệu trước khi nhúng, ghi nhận kết quả xử lý và xử lý rõ ràng khi đầu vào vượt giới hạn.
+In Spring AI, **EmbeddingModel** accepts text and produces vectors, while **VectorStore** stores vectors alongside content and metadata for retrieval. Neither abstraction guarantees on its own that content was extracted completely or fits within the provider's token limits. The application must proactively validate data before embedding, log processing outcomes, and handle oversized inputs explicitly.
 
-## 1. Cắt ngắn văn bản xảy ra ở đâu?
+## 1. Where Does Text Truncation Occur?
 
-Một pipeline xử lý tài liệu có nhiều bước, và mỗi bước đều có thể làm mất thông tin:
+A document processing pipeline spans multiple steps, and each step can drop information:
 
-1. **Trích xuất nguồn:** đọc PDF, HTML, DOCX hoặc dữ liệu từ hệ thống khác. Parser có thể bỏ sót trang, bảng, cột, ký tự hoặc nội dung trong ảnh.
-2. **Làm sạch:** loại bỏ header, footer, khoảng trắng, ký tự lỗi và phần không liên quan. Quy tắc quá rộng có thể xóa cả nội dung quan trọng.
-3. **Chuẩn hóa:** chuyển đổi Unicode, dấu câu, khoảng trắng hoặc định dạng. Thao tác sai có thể làm thay đổi mã, số liệu và ký hiệu.
-4. **Chia chunk:** giới hạn độ dài đoạn để phù hợp với mô hình. Chunking thiếu kiểm tra có thể cắt câu, bỏ phần nối giữa các đoạn hoặc làm rơi phần cuối tài liệu.
-5. **Tạo embedding:** mô hình hoặc API của nhà cung cấp áp dụng giới hạn đầu vào theo token. Tùy dịch vụ và cấu hình, đầu vào quá dài có thể bị từ chối hoặc xử lý theo chính sách riêng.
-6. **Lưu trữ:** ứng dụng có thể lưu nội dung đã xử lý khác với nội dung đã gửi đi nhúng, khiến dữ liệu hiển thị không khớp vector.
+1. **Source extraction:** reading PDF, HTML, DOCX, or external system exports. Parsers may skip pages, tables, columns, characters, or text inside images.
+2. **Cleaning:** stripping headers, footers, whitespace, corrupted characters, and boilerplate. Overly broad rules can delete critical content.
+3. **Normalization:** converting Unicode, punctuation, whitespace, or formatting. Faulty transformations can alter codes, numbers, and symbols.
+4. **Chunking:** bounding passage lengths to fit the model. Unchecked chunking can slice sentences, drop transitions between sections, or discard the end of a document.
+5. **Embedding generation:** the model or provider API enforces token-based input limits. Depending on the service and settings, oversized inputs may be rejected or handled per provider policy.
+6. **Storage:** the application might store processed text that differs from the text sent for embedding, causing displayed content to mismatch the vector.
 
-Vì vậy, cần phân biệt lỗi mất dữ liệu trong pipeline với giới hạn độ dài của mô hình. Hai lỗi có thể dẫn tới biểu hiện giống nhau: kết quả tìm kiếm không tìm thấy một thông tin vốn có trong tài liệu nguồn.
+Therefore, distinguish data loss inside your pipeline from model length limits. Both failures can produce the same symptom: search results fail to surface information that exists in the source document.
 
-## 2. Phân biệt ký tự, byte và token
+## 2. Distinguishing Characters, Bytes, and Tokens
 
-Giới hạn của embedding model thường được quy định theo token, không phải số ký tự hoặc số byte. Token là đơn vị mà tokenizer của mô hình sử dụng để biểu diễn văn bản. Một từ có thể được chia thành nhiều token; dấu câu, chữ số, mã định danh, ký tự Unicode và ngôn ngữ khác nhau cũng có thể tạo ra số token khác nhau.
+Embedding model limits are typically defined in tokens, not character counts or byte counts. A token is the unit used by the model's tokenizer to represent text. One word can split into multiple tokens; punctuation, digits, identifiers, Unicode characters, and different languages also yield varying token counts.
 
-Ví dụ, hai đoạn có cùng số ký tự chưa chắc có cùng số token:
+For example, two passages of similar character length do not necessarily have the same token count:
 
 ~~~text
-Đoạn A:
+Passage A:
 The service accepts requests within the configured timeout.
 
-Đoạn B:
+Passage B:
 Dịch vụ tiếp nhận yêu cầu trong thời hạn đã được cấu hình.
 ~~~
 
-Không thể dùng một quy tắc cố định như “một token bằng bốn ký tự” để bảo đảm mọi đầu vào đều nằm trong giới hạn. Tỷ lệ token trên ký tự thay đổi theo tokenizer, ngôn ngữ và nội dung. Đặc biệt, văn bản tiếng Việt có dấu, chuỗi mã, URL, bảng và nội dung trích xuất từ PDF cần được đo bằng tokenizer phù hợp.
+You cannot rely on a fixed rule of thumb like “one token equals four characters” to guarantee every input stays within bounds. The token-to-character ratio varies by tokenizer, language, and content. In particular, accented Vietnamese text, code strings, URLs, tables, and PDF-extracted text must be measured using an appropriate tokenizer.
 
-| Đại lượng | Dùng để làm gì | Có thể thay thế token count không? |
+| Quantity | What it is used for | Can it replace token count? |
 |---|---|---|
-| Số ký tự | Thống kê, giới hạn giao diện hoặc kiểm tra văn bản bất thường | Không |
-| Số byte | Ước lượng kích thước truyền tải và lưu trữ | Không |
-| Số token | Kiểm tra giới hạn đầu vào theo tokenizer | Là chỉ số phù hợp, nếu tokenizer tương thích |
-| Số từ tách theo khoảng trắng | Thống kê đơn giản cho một số ngôn ngữ | Không |
+| Character count | Statistics, UI limits, or anomaly checks on text | No |
+| Byte count | Estimating network transfer and storage sizes | No |
+| Token count | Checking input limits per tokenizer | Suitable metric, if tokenizer matches |
+| Whitespace-split word count | Simple statistics for certain languages | No |
 
-Nên dùng tokenizer tương ứng với mô hình embedding đang chạy. Nếu nhà cung cấp thay đổi tokenizer hoặc mô hình, phải cập nhật cách ước lượng và kiểm tra lại giới hạn.
+Use the tokenizer corresponding to your active embedding model. If a provider updates its tokenizer or model, update your estimation logic and re-verify limits.
 
-## 3. Hiểu giới hạn đầu vào của nhà cung cấp
+## 3. Understanding Provider Input Limits
 
-Mỗi mô hình có giới hạn đầu vào riêng, thường được mô tả bằng số token tối đa cho một input. Một số API còn có giới hạn số lượng input trong một request, tổng token của batch hoặc kích thước payload. Các giới hạn này có thể khác nhau giữa mô hình, phiên bản và nhà cung cấp.
+Each model has its own input limit, typically specified as maximum tokens per input. Some APIs also enforce caps on inputs per request, total tokens per batch, or payload size. These limits vary across models, versions, and providers.
 
-Không nên lấy giới hạn của một mô hình rồi áp dụng cho tất cả provider. Ví dụ, **text-embedding-3-small** có giới hạn đầu vào riêng theo tài liệu OpenAI; mô hình embedding chạy qua Ollama hoặc nhà cung cấp khác có thể có context length và hành vi khác. Luôn xác định:
+Never take one model's limit and apply it across all providers. For example, **text-embedding-3-small** has its own input limit per OpenAI documentation; an embedding model running via Ollama or another provider may have a different context length and behavior. Always identify:
 
-- Tên và phiên bản mô hình đang gọi.
-- Số token tối đa cho mỗi input.
-- Giới hạn tổng token và số input của một batch, nếu có.
-- Nhà cung cấp trả lỗi khi quá giới hạn hay có cơ chế cắt ngắn.
-- Tùy chọn truncate, nếu có, đang bật hay tắt.
-- API có trả thông tin usage hoặc token count để đối chiếu hay không.
+- Exact name and version of the invoked model.
+- Maximum tokens per input.
+- Total token and item limits per batch, if applicable.
+- Whether the provider errors on overflow or truncates automatically.
+- Whether a truncate option, if available, is enabled or disabled.
+- Whether the API returns usage or token counts for reconciliation.
 
-Hành vi khi vượt giới hạn không giống nhau ở mọi dịch vụ. Có API từ chối request bằng lỗi; có SDK hoặc pipeline có thể cắt văn bản trước khi gửi; một số dịch vụ có tùy chọn xử lý đầu vào dài. Không giả định rằng request thành công đồng nghĩa toàn bộ nội dung đã được mô hình sử dụng.
+Overflow behavior differs across services. Some APIs reject the request with an error; some SDKs or pipelines truncate text before sending; some services expose options for long inputs. Never assume a successful request means the model consumed the entire text.
 
-## 4. Chọn chính sách khi đầu vào quá dài
+## 4. Choosing a Policy for Oversized Inputs
 
-Khi một đoạn vượt giới hạn token, ứng dụng cần có chính sách rõ ràng. Các lựa chọn thường gặp:
+When a passage exceeds the token limit, the application needs an explicit policy. Common choices:
 
-| Chính sách | Cách hoạt động | Khi phù hợp |
+| Policy | How it works | When suitable |
 |---|---|---|
-| Từ chối và báo lỗi | Không gửi đầu vào vượt giới hạn; trả lỗi có định danh nguồn | Dữ liệu cần đầy đủ, không được phép mất phần nội dung |
-| Chia thành nhiều chunk | Chia văn bản thành các đoạn nhỏ, tạo embedding riêng | Tài liệu dài cần tìm kiếm theo từng phần |
-| Cắt theo quy tắc nghiệp vụ | Chỉ giữ phần được xác định là cần thiết | Trường dữ liệu có cấu trúc, giới hạn nội dung có chủ đích |
-| Dùng tùy chọn truncate của provider | Để provider xử lý phần vượt giới hạn theo cấu hình | Chỉ khi nghiệp vụ chấp nhận mất nội dung và có cơ chế ghi nhận |
+| Reject and report error | Do not send oversized inputs; fail with source identifier | Data must remain complete with zero content loss |
+| Split into multiple chunks | Divide text into smaller passages and embed each | Long documents requiring passage-level search |
+| Trim per business rules | Retain only fields designated as essential | Structured fields with intentional content bounds |
+| Use provider truncation option | Let the provider truncate excess input per config | Only when business rules accept content loss and log it |
 
-Với hệ thống tri thức hoặc RAG, chia chunk thường là lựa chọn phù hợp hơn vì mỗi vector đại diện cho một đơn vị nội dung cụ thể. Tuy nhiên, chia chunk phải giữ ngữ cảnh và không làm mất các điều kiện quan trọng. Nếu nghiệp vụ yêu cầu mọi nội dung đều được lưu, hãy từ chối hoặc đưa tài liệu vào hàng đợi xử lý lỗi khi không thể chia an toàn.
+For knowledge bases or RAG systems, chunking is usually preferable because each vector represents a specific unit of content. However, chunking must preserve context and avoid dropping critical conditions. If business rules require storing all content without loss, reject or route documents to an error-handling queue when safe splitting fails.
 
-Không nên âm thầm lấy N ký tự đầu tiên của văn bản để ép vừa giới hạn. Cách đó có thể cắt giữa câu, bỏ mất phần cuối chứa ngoại lệ hoặc điều kiện, và không phản ánh giới hạn token thật của mô hình.
+Never silently slice the first N characters just to fit under the cap. Doing so can cut mid-sentence, discard trailing exceptions or conditions, and misrepresent the model's true token limit.
 
-## 5. Đo token trước khi gọi EmbeddingModel
+## 5. Measuring Tokens Before Calling EmbeddingModel
 
-Một bước kiểm tra trước khi gửi giúp phát hiện sớm input vượt giới hạn. Bộ đếm phải dùng tokenizer phù hợp với model. Nếu thư viện tokenizer không có sẵn trong dự án, có thể gọi bộ đếm từ SDK hoặc dịch vụ của provider, hoặc xây dựng adapter riêng.
+A pre-flight validation step catches oversized inputs early. The counter must use a tokenizer compatible with the model. If no local tokenizer library is available in the project, invoke a counting endpoint from the provider's SDK/service or build a dedicated adapter.
 
-Ví dụ dưới đây minh họa một cổng kiểm tra độc lập với nhà cung cấp:
+The example below illustrates a provider-independent validation gate:
 
 ~~~java
 public interface TokenCounter {
@@ -119,104 +119,104 @@ public class EmbeddingInputValidator {
 }
 ~~~
 
-**TokenCounter** là abstraction do ứng dụng định nghĩa; cần cài đặt bằng tokenizer tương thích với mô hình thực tế. **maxInputTokens** phải lấy từ cấu hình theo từng model, không dùng một con số cố định cho tất cả nhà cung cấp. Trong môi trường production, exception nên được chuyển thành trạng thái ingest có thể quan sát và xử lý lại, thay vì làm mất cả lô tài liệu.
+**TokenCounter** is an application-defined abstraction; implement it with a tokenizer compatible with the actual model. **maxInputTokens** must come from per-model configuration rather than a hardcoded constant shared across all providers. In production, translate validation exceptions into observable, retryable ingestion states instead of failing an entire batch of documents.
 
-Khi đã xác thực, ứng dụng mới gửi văn bản tới **EmbeddingModel** hoặc thêm **Document** vào **VectorStore**. Nếu **VectorStore** tự tạo embedding, hãy đặt bước xác thực trước lệnh add để tránh phụ thuộc vào việc backend có tự kiểm tra độ dài hay không.
+Only after validation should the application send text to **EmbeddingModel** or add **Document** items to **VectorStore**. When **VectorStore** handles embedding internally, place validation ahead of the add call so you do not rely on backend length checks.
 
-## 6. Chia chunk theo token và giữ nguyên nguồn
+## 6. Token-Aware Chunking with Source Provenance
 
-Chunking cần dựa trên số token hoặc một chiến lược có giới hạn token đã được kiểm chứng. Mỗi chunk nên có kích thước thấp hơn giới hạn của model một khoảng dự phòng để dành chỗ cho tiêu đề, nhãn trường hoặc ngữ cảnh được ghép thêm.
+Chunking should rely on token counts or a verified token-bounded strategy. Each chunk should target a size safely below the model's limit to leave headroom for prepended titles, field labels, or surrounding context.
 
-Một quy trình chunking an toàn có thể gồm:
+A safe chunking workflow can follow these steps:
 
-1. Chia tài liệu theo cấu trúc tự nhiên như tiêu đề, đoạn văn, mục hoặc hàng bảng.
-2. Đếm token từng phần bằng tokenizer của mô hình.
-3. Ghép các phần liền kề cho tới khi gần ngưỡng chunk mục tiêu.
-4. Nếu một phần riêng lẻ vẫn quá dài, chia nhỏ theo câu hoặc ranh giới phù hợp.
-5. Thêm overlap vừa đủ để giữ liên hệ giữa các đoạn khi cần.
-6. Đếm lại token sau khi ghép tiêu đề, metadata ngữ nghĩa hoặc prefix.
-7. Ghi nhận vị trí chunk trong tài liệu nguồn.
+1. Split the document along natural boundaries such as headings, paragraphs, sections, or table rows.
+2. Count tokens for each segment using the model's tokenizer.
+3. Merge adjacent segments up to the target chunk threshold.
+4. If an individual segment still exceeds the limit, split further along sentence or safe boundaries.
+5. Add moderate overlap to preserve continuity between passages where needed.
+6. Re-count tokens after prepending titles, semantic metadata, or prefixes.
+7. Record each chunk's position within the source document.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tài liệu nguồn: refund-policy.pdf
+Source document: refund-policy.pdf
 
 Chunk 0:
-Tiêu đề: Chính sách hoàn tiền
-Nội dung: Khách hàng có thể gửi yêu cầu trong vòng bảy ngày...
+Title: Refund Policy
+Content: Customers may submit a request within seven days...
 Metadata: documentId=refund-policy, chunkIndex=0, pageStart=1
 
 Chunk 1:
-Tiêu đề: Chính sách hoàn tiền - Điều kiện
-Nội dung: Sản phẩm phải còn nguyên trạng và có hóa đơn...
+Title: Refund Policy - Conditions
+Content: Products must remain in original condition with a receipt...
 Metadata: documentId=refund-policy, chunkIndex=1, pageStart=1
 
 Chunk 2:
-Tiêu đề: Chính sách hoàn tiền - Cách gửi yêu cầu
-Nội dung: Khách hàng gửi yêu cầu qua...
+Title: Refund Policy - How to Submit a Request
+Content: Customers submit requests via...
 Metadata: documentId=refund-policy, chunkIndex=2, pageStart=2
 ~~~
 
-Các chunk có thể có phần overlap để giữ ngữ cảnh, nhưng không nên lặp quá nhiều vì sẽ tăng số lần tạo embedding, dung lượng lưu trữ và nguy cơ kết quả tìm kiếm trả về nhiều đoạn gần trùng nhau.
+Chunks may include overlap to preserve context, but avoid excessive repetition, which inflates embedding calls, storage usage, and the risk of returning near-duplicate results.
 
-### 6.1. Lưu dấu vết vị trí
+### 6.1. Preserving Positional Traces
 
-Mỗi chunk nên lưu metadata như **documentId**, **chunkIndex**, **pageStart**, **pageEnd**, **startOffset**, **endOffset** hoặc định danh tương ứng với định dạng nguồn. Nhờ đó, hệ thống có thể xác định đoạn nào đã được xử lý, phát hiện khoảng trống trong chuỗi chunk và trích dẫn đúng phần tài liệu.
+Each chunk should store metadata such as **documentId**, **chunkIndex**, **pageStart**, **pageEnd**, **startOffset**, **endOffset**, or identifiers matching the source format. This enables verifying which segments were processed, spotting gaps in chunk sequences, and citing the exact source passage.
 
-Offset phải dùng cùng quy ước với pipeline tạo văn bản, chẳng hạn chỉ số ký tự Unicode trong chuỗi đã chuẩn hóa hoặc vị trí byte trong nội dung nguồn. Không trộn offset trước và sau khi chuẩn hóa mà không ghi rõ quy ước.
+Offsets must follow a single convention matching the text pipeline—such as Unicode character indices in normalized strings or byte offsets in raw source content. Do not mix pre-normalization and post-normalization offsets without explicitly documenting the convention.
 
-## 7. Phát hiện mất thông tin trước và sau khi tạo embedding
+## 7. Detecting Information Loss Before and After Embedding
 
-Vector là biểu diễn số có tính nén ngữ nghĩa; không thể nhìn vào một vector đơn lẻ để khôi phục nguyên văn hoặc chứng minh rằng mọi câu trong nguồn đã được nhúng. Do đó, phát hiện mất thông tin cần dựa vào kiểm tra văn bản và dấu vết xử lý, không dựa vào việc quan sát vài thành phần của vector.
+Vectors are semantically compressed numerical representations; you cannot inspect a vector alone to reconstruct verbatim text or prove every sentence from the source was embedded. Therefore, loss detection must rely on text checks and processing traces rather than inspecting vector components.
 
-### 7.1. Kiểm tra ngay sau trích xuất
+### 7.1. Checks Immediately After Extraction
 
-Đối chiếu kết quả trích xuất với nguồn:
+Compare extracted output against the source:
 
-- Số trang hoặc số bản ghi đã đọc có khớp với nguồn không?
-- Có trang rỗng bất thường, đoạn bị lặp hoặc phần văn bản đột ngột kết thúc không?
-- Tiêu đề, bảng, danh sách và chú thích có được giữ lại không?
-- Có ký tự thay thế, lỗi mã hóa hoặc chuỗi bất thường không?
-- Với tài liệu có cấu trúc, số mục hoặc số hàng quan trọng có giảm bất thường không?
+- Does the count of read pages or records match the source?
+- Are there unexpectedly blank pages, duplicated blocks, or text ending abruptly?
+- Were headings, tables, lists, and footnotes preserved?
+- Are there replacement characters, encoding corruptions, or anomalous strings?
+- For structured documents, did section counts or key row counts drop unexpectedly?
 
-Với PDF dạng scan, parser chỉ trích xuất text có thể không lấy được nội dung ảnh. Cần OCR hoặc bước xử lý riêng nếu phần thông tin đó thuộc phạm vi tìm kiếm.
+For scanned PDFs, text-only parsers cannot read text embedded in images. Add OCR or a dedicated pipeline step if that content falls within search scope.
 
-### 7.2. Kiểm tra sau làm sạch và chunking
+### 7.2. Checks After Cleaning and Chunking
 
-Ghi lại kích thước và số token ở các giai đoạn:
+Record sizes and token counts at each stage:
 
-| Giai đoạn | Thông tin nên ghi |
+| Stage | Metrics to record |
 |---|---|
-| Nguồn | Định danh, số trang, số byte hoặc checksum |
-| Sau trích xuất | Số ký tự, số đoạn, số trang có text |
-| Sau làm sạch | Số ký tự/token, số mục bị loại theo quy tắc |
-| Sau chunking | Số chunk, token từng chunk, vị trí bắt đầu/kết thúc |
-| Trước khi gửi provider | Model, tokenizer, token count và giới hạn áp dụng |
-| Sau khi gửi | Trạng thái request, lỗi, usage nếu provider trả về, số vector nhận được |
+| Source | Identifier, page count, byte size, or checksum |
+| Post-extraction | Character count, paragraph count, pages containing text |
+| Post-cleaning | Character/token count, items dropped by rules |
+| Post-chunking | Chunk count, tokens per chunk, start/end positions |
+| Pre-provider call | Model, tokenizer, token count, and enforced limit |
+| Post-provider call | Request status, errors, usage if returned, vector count received |
 
-Nếu văn bản sau làm sạch ngắn bất thường so với đầu vào, hoặc có khoảng trống lớn giữa các offset chunk, hãy đánh dấu để kiểm tra. Một số phép đo như tỷ lệ ký tự giữ lại hoặc số token trên mỗi trang có thể giúp phát hiện bất thường, nhưng không tự chứng minh nội dung nào đã bị mất. Cần đặt ngưỡng theo từng loại tài liệu và điều tra các trường hợp lệch.
+If cleaned text is unusually short compared to the input, or large gaps appear between chunk offsets, flag the document for inspection. Metrics such as retained character ratio or tokens per page help spot anomalies, though they do not prove which specific content was lost. Set thresholds per document type and investigate outliers.
 
-### 7.3. Kiểm tra kết quả từ provider
+### 7.3. Verifying Provider Responses
 
-Nếu API hoặc SDK trả số token đã xử lý, hãy lưu usage và so sánh với số token dự kiến. Nếu provider trả lỗi do input quá dài, ghi nhận lỗi cùng model, sourceId và token count để đưa tài liệu vào quy trình xử lý lại.
+If the API or SDK returns processed token counts, log usage and compare against expected token counts. If the provider fails due to oversized input, record the error with the model, sourceId, and token count so the document enters reprocessing.
 
-Không phải mọi abstraction hoặc provider đều trả usage chi tiết qua cùng một API. Nếu **EmbeddingModel** đang dùng không cung cấp thông tin đó, có thể ghi nhận số token ước lượng trước request, trạng thái thành công/thất bại và số vector trả về. Không được diễn giải một request thành công là bằng chứng tuyệt đối rằng provider đã sử dụng toàn bộ văn bản nếu hành vi cắt ngắn chưa được xác minh.
+Not every abstraction or provider returns granular usage through the same API. When your **EmbeddingModel** does not expose token usage, record the pre-request estimated token count, success/failure status, and returned vector count. Never treat a successful request as definitive proof that the provider used the entire text if truncation behavior has not been verified.
 
-## 8. Ghi nhận và xử lý trường hợp đầu vào bị cắt
+## 8. Recording and Handling Truncated or Failed Inputs
 
-Mỗi lần ingest nên có trạng thái đủ rõ để nhóm vận hành phân biệt:
+Each ingestion run should assign statuses clear enough for operations teams to distinguish:
 
-- **ACCEPTED:** nội dung hợp lệ và nằm trong giới hạn.
-- **CHUNKED:** tài liệu dài đã được chia thành các chunk hợp lệ.
-- **REJECTED_TOO_LONG:** đầu vào vượt giới hạn và chưa được xử lý.
-- **EXTRACTION_INCOMPLETE:** quá trình trích xuất có dấu hiệu thiếu nội dung.
-- **PROVIDER_ERROR:** nhà cung cấp từ chối hoặc gặp lỗi khi tạo embedding.
-- **EMBEDDED:** đã nhận đủ vector dự kiến và lưu thành công.
+- **ACCEPTED:** content is valid and within bounds.
+- **CHUNKED:** long document was split into valid chunks.
+- **REJECTED_TOO_LONG:** input exceeded limits and was not processed.
+- **EXTRACTION_INCOMPLETE:** extraction showed signs of missing content.
+- **PROVIDER_ERROR:** provider rejected or errored while generating embeddings.
+- **EMBEDDED:** all expected vectors were received and stored successfully.
 
-Tên trạng thái trên là ví dụ cho mô hình trạng thái nghiệp vụ của ứng dụng, không phải enum có sẵn của Spring AI.
+The status names above illustrate an application-level business state model, not a built-in Spring AI enum.
 
-Một bản ghi theo dõi có thể chứa:
+A tracking record might look like:
 
 ~~~json
 {
@@ -232,78 +232,78 @@ Một bản ghi theo dõi có thể chứa:
 }
 ~~~
 
-Các giá trị số trong ví dụ chỉ minh họa cấu trúc log. Giới hạn phải lấy từ tài liệu của model đang dùng. Không ghi toàn bộ văn bản nhạy cảm vào log để điều tra lỗi; ưu tiên source ID, checksum, số liệu, offset và mã lỗi.
+Numeric values in the example illustrate log structure only. Limits must come from documentation for the active model. Never log full sensitive document text for debugging; log source IDs, checksums, counts, offsets, and error codes instead.
 
-Nếu chỉ một chunk thất bại, có thể retry chunk đó theo chính sách retry có giới hạn. Nếu provider báo input quá dài, chia nhỏ lại thay vì retry nguyên văn nhiều lần. Với lỗi xác thực, cấu hình hoặc quota, retry liên tục thường không giải quyết được nguyên nhân.
+If only a single chunk fails, retry that chunk under a bounded retry policy. If the provider reports input too long, re-chunk smaller rather than retrying the exact same payload repeatedly. For authentication, configuration, or quota errors, repeated retries rarely resolve the root cause.
 
-## 9. Kiểm thử hành vi cắt ngắn của provider
+## 9. Testing Provider Truncation Behavior
 
-Trước khi đưa một embedding provider vào production, tạo bộ kiểm thử với các input có độ dài tăng dần:
+Before promoting an embedding provider to production, build a test suite with inputs of increasing length:
 
-1. Input ngắn hơn nhiều so với giới hạn.
-2. Input gần giới hạn.
-3. Input vừa vượt giới hạn.
-4. Input có tiếng Việt, mã định danh, URL, dấu câu và ký tự Unicode.
-5. Input có thông tin quan trọng ở phần đầu, giữa và cuối.
+1. Input well below the limit.
+2. Input near the limit.
+3. Input slightly over the limit.
+4. Input containing Vietnamese, identifiers, URLs, punctuation, and Unicode characters.
+5. Input placing critical facts at the beginning, middle, and end.
 
-Ghi lại mã trạng thái, loại lỗi, token usage nếu có và số vector trả về. Xác minh provider từ chối, cắt ngắn hay xử lý theo tùy chọn nào. Thực hiện lại khi đổi model, phiên bản SDK, starter hoặc cấu hình.
+Record status codes, error types, token usage where available, and returned vector counts. Verify whether the provider rejects, truncates, or applies a configurable option. Re-run this verification whenever changing models, SDK versions, starters, or configuration.
 
-Để kiểm tra pipeline nội bộ, có thể chèn các dấu mốc nội dung ở đầu, giữa và cuối tài liệu trong môi trường thử nghiệm, sau đó xác minh văn bản sau trích xuất và chunking vẫn chứa đủ các mốc. Cách này giúp phát hiện lỗi ở pipeline văn bản; nó không chứng minh trực tiếp mô hình đã dùng từng token, nên vẫn cần kiểm tra hành vi provider bằng tài liệu và usage mà dịch vụ cung cấp.
+To test the internal pipeline, insert sentinel markers at the start, middle, and end of test documents in staging, then verify the post-extraction and post-chunking text still retains every marker. This catches text-pipeline drops; it does not directly prove the model consumed every token, so still check provider behavior via documentation and returned usage.
 
-## 10. Tối ưu chi phí mà vẫn giữ đủ thông tin
+## 10. Controlling Costs Without Losing Information
 
-Cắt ngắn đầu vào làm giảm token nhưng có thể loại bỏ thông tin quan trọng. Tăng chunk overlap hoặc thêm quá nhiều tiêu đề cũng làm số token và số vector tăng. Tối ưu cần cân bằng chất lượng truy xuất, chi phí và độ trễ.
+Truncating inputs lowers token counts at the risk of discarding vital facts. Increasing chunk overlap or injecting excessive headings also inflates tokens and vectors. Optimization must balance retrieval quality, cost, and latency.
 
-Các cách thường hữu ích:
+Practical techniques:
 
-- Loại bỏ header/footer lặp, menu điều hướng và phần boilerplate sau khi xác nhận chúng không mang thông tin cần tìm.
-- Giữ tiêu đề và ngữ cảnh ngắn, thay vì ghép toàn bộ cây mục lục vào mọi chunk.
-- Chia theo ranh giới câu, đoạn, mục hoặc bảng để hạn chế cắt giữa ý.
-- Chọn chunk size và overlap bằng tập truy vấn đại diện.
-- Xử lý theo batch trong giới hạn số input và tổng token của provider.
-- Không tạo lại embedding nếu nội dung và phiên bản pipeline không thay đổi.
-- Lưu checksum hoặc hash nội dung đã chuẩn hóa để phát hiện tài liệu không đổi.
-- Theo dõi token trung bình, token tối đa, tỷ lệ lỗi quá giới hạn và chi phí theo nguồn.
+- Strip repeated headers/footers, navigation menus, and boilerplate once verified to carry no searchable information.
+- Keep titles and concise context rather than prepending the entire table of contents to every chunk.
+- Split at sentence, paragraph, section, or table boundaries to avoid slicing mid-thought.
+- Tune chunk size and overlap using a representative query set.
+- Batch within the provider's item and total token limits.
+- Skip re-embedding when content and pipeline version have not changed.
+- Store checksums or hashes of normalized content to detect unchanged documents.
+- Monitor average tokens, max tokens, overflow error rates, and cost per source.
 
-Không nên xóa các điều kiện, ngoại lệ, ngày hiệu lực hoặc con số chỉ để giảm token. Trong tài liệu chính sách, hợp đồng hay hướng dẫn kỹ thuật, một câu ngắn ở cuối có thể thay đổi ý nghĩa của toàn bộ quy tắc.
+Never strip conditions, exceptions, effective dates, or figures solely to save tokens. In policy documents, contracts, or technical guides, a single short sentence at the end can alter the meaning of an entire rule.
 
-## 11. Quy trình kiểm soát đầu vào đề xuất
+## 11. Recommended Input-Control Workflow
 
-Một luồng ingest có thể được tổ chức như sau:
+An ingestion pipeline can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Trích xuất văn bản"]
-    B --> C["Kiểm tra tính đầy đủ"]
-    C -->|Thiếu hoặc lỗi| X["Đánh dấu cần xử lý lại"]
-    C -->|Hợp lệ| D["Làm sạch có kiểm soát"]
-    D --> E["Chia đoạn theo cấu trúc"]
-    E --> F["Đếm token từng chunk"]
-    F --> G{"Tất cả chunk trong giới hạn?"}
-    G -->|Không| H["Chia nhỏ hoặc từ chối"]
+    A["Source document"] --> B["Extract text"]
+    B --> C["Verify completeness"]
+    C -->|Missing or corrupted| X["Flag for reprocessing"]
+    C -->|Valid| D["Controlled cleaning"]
+    D --> E["Split structurally"]
+    E --> F["Count tokens per chunk"]
+    F --> G{"All chunks within limit?"}
+    G -->|No| H["Split smaller or reject"]
     H --> F
-    G -->|Có| I["Tạo embedding"]
-    I --> J{"Provider thành công?"}
-    J -->|Không| K["Ghi lỗi và retry phù hợp"]
-    J -->|Có| L["Lưu vector, text và metadata"]
-    L --> M["Đối chiếu số chunk và dấu vết nguồn"]
-    M --> N["Đánh dấu hoàn tất"]
+    G -->|Yes| I["Generate embeddings"]
+    I --> J{"Provider succeeded?"}
+    J -->|No| K["Log error and retry appropriately"]
+    J -->|Yes| L["Store vector, text, and metadata"]
+    L --> M["Reconcile chunk count and source trace"]
+    M --> N["Mark complete"]
 ~~~
 
-Ở mỗi bước, giữ lại định danh nguồn và phiên bản pipeline. Khi có lỗi, hệ thống có thể xử lý lại đúng tài liệu hoặc chunk mà không phải nạp lại toàn bộ kho tri thức.
+At every step, preserve the source identifier and pipeline version. When an error occurs, the system can reprocess the exact affected document or chunk without re-ingesting the entire knowledge base.
 
-## 12. Nguyên tắc triển khai với Spring AI
+## 12. Implementation Principles with Spring AI
 
-Khi dùng **EmbeddingModel** và **VectorStore**, nên duy trì các nguyên tắc sau:
+When using **EmbeddingModel** and **VectorStore**, uphold these principles:
 
-1. Lấy giới hạn token theo đúng model và provider; không suy ra từ số ký tự.
-2. Dùng tokenizer tương thích để kiểm tra trước khi gửi request.
-3. Chia tài liệu dài thành chunk có ranh giới ngữ nghĩa và có khoảng dự phòng dưới giới hạn.
-4. Lưu định danh nguồn, vị trí chunk và phiên bản pipeline để truy vết.
-5. Kiểm tra văn bản sau trích xuất, làm sạch và chunking để phát hiện mất nội dung.
-6. Ghi nhận lỗi provider, usage và số vector nhận được khi thông tin đó khả dụng.
-7. Không dùng vector để kết luận rằng văn bản nguồn đã được nhúng đầy đủ; kiểm tra văn bản và dấu vết xử lý.
-8. Retry theo nguyên nhân lỗi; chia nhỏ input quá dài thay vì gửi lại cùng input.
-9. Đo chất lượng truy xuất sau khi thay đổi tokenizer, model, chunk size hoặc quy tắc làm sạch.
+1. Obtain token limits from the exact model and provider; never infer them from character counts.
+2. Use a compatible tokenizer to validate inputs before sending requests.
+3. Split long documents into semantically bounded chunks with safety headroom below the limit.
+4. Store source identifiers, chunk positions, and pipeline versions for traceability.
+5. Inspect text after extraction, cleaning, and chunking to catch missing content.
+6. Log provider errors, usage, and returned vector counts whenever available.
+7. Never use vectors to conclude that source text was fully embedded; verify text and processing traces instead.
+8. Retry according to error cause; split oversized inputs rather than resending the same payload.
+9. Re-measure retrieval quality after changing tokenizers, models, chunk sizes, or cleaning rules.
 
-Embedding chỉ có thể đại diện cho nội dung mà pipeline thực sự chuyển tới mô hình. Khi kiểm soát được độ dài theo token, bảo toàn ranh giới chunk và ghi lại dấu vết xử lý, ứng dụng Spring AI có thể phát hiện sớm dữ liệu bị thiếu, xử lý đầu vào vượt giới hạn có chủ đích và giữ chất lượng truy xuất ổn định.
+Embeddings can only represent the content your pipeline actually delivers to the model. By enforcing token-aware length controls, preserving chunk boundaries, and recording processing traces, a Spring AI application can catch missing data early, handle oversized inputs deliberately, and maintain stable retrieval quality.

@@ -1,12 +1,12 @@
-# Thêm shard vào khóa và chi phí đọc nhiều partition
+# Adding shards to the key and the cost of reading multiple partitions
 
-Trong **Spring Data Cassandra**, việc thiết kế khóa chính quyết định cách ứng dụng phân bố dữ liệu, đọc dữ liệu và chịu tải trên Apache Cassandra. Khi một partition nhận quá nhiều bản ghi hoặc quá nhiều thao tác trong thời gian ngắn, một giải pháp thường được cân nhắc là **thêm shard vào partition key** để tách luồng ghi thành nhiều partition. Đổi lại, một truy vấn vốn đọc một partition có thể phải đọc **tất cả các shard**, gộp và sắp xếp kết quả tại ứng dụng.
+In **Spring Data Cassandra**, primary key design determines how the application distributes data, reads records, and absorbs load on Apache Cassandra. When one partition receives too many rows or too many operations in a short period, a commonly considered solution is **adding a shard to the partition key** to split the write stream across multiple partitions. In return, a query that previously read one partition may have to read **all shards**, merge, and sort results in the application.
 
-Đây là bài học trong chương **Khóa và phân vùng**. Nội dung tập trung vào việc quyết định *khi nào cần shard, chọn shard như thế nào, lợi ích ghi và chi phí đọc là bao nhiêu*, sau đó thể hiện thiết kế bằng CQL, entity mapping và repository của Spring Data Cassandra. Các vấn đề như consistency, paging và khả năng mở rộng cần được xem xét cùng thiết kế bảng, không thể giải quyết chỉ bằng cách đổi `Repository` sang `CassandraTemplate` hay `CqlTemplate`.
+This is a lesson in the **Keys and Partitioning** chapter. It focuses on deciding *when sharding is needed, how to choose a shard, and what the write benefits and read costs are*, then expresses the design in CQL, entity mapping, and repositories in Spring Data Cassandra. Concerns such as consistency, paging, and scalability must be evaluated alongside table design; they cannot be solved merely by switching from `Repository` to `CassandraTemplate` or `CqlTemplate`.
 
-## 1. Ôn lại: partition key khác clustering column
+## 1. Recap: partition key vs. clustering column
 
-Xét bảng lưu sự kiện mới nhất của một tenant trong một giờ:
+Consider a table storing the newest events for a tenant within an hour:
 
 ```sql
 CREATE TABLE events_by_tenant_hour (
@@ -20,11 +20,11 @@ CREATE TABLE events_by_tenant_hour (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-- **Partition key** là `(tenant_id, bucket_hour)`. Cassandra băm toàn bộ khóa phân vùng để xác định token và nơi lưu các replica tương ứng. Với mỗi tenant và giờ, các bản ghi thuộc cùng một partition logic.
-- **Clustering columns** là `occurred_at` và `event_id`. Chúng xác định thứ tự hàng *bên trong* partition, đồng thời cho phép nhiều bản ghi có cùng thời điểm mà vẫn mang khóa hàng riêng.
-- **Khóa chính** gồm partition key và clustering columns. Đổi clustering columns có thể thay đổi cách lấy kết quả theo thứ tự; đổi partition key còn thay đổi cách dữ liệu phân bố trên cluster và cách truy vấn phải định tuyến.
+- **Partition key** is `(tenant_id, bucket_hour)`. Cassandra hashes the entire partition key to determine the token and where the corresponding replicas reside. For each tenant and hour, records belong to the same logical partition.
+- **Clustering columns** are `occurred_at` and `event_id`. They define row order *inside* the partition, while also allowing multiple records at the same timestamp to keep distinct row keys.
+- **Primary key** consists of the partition key and clustering columns. Changing clustering columns can alter ordered result retrieval; changing the partition key also changes how data distributes across the cluster and how queries must route.
 
-Câu truy vấn dưới đây biết toàn bộ partition key, nên đường đọc có phạm vi rõ ràng:
+The query below supplies the full partition key, so the read path has a clear scope:
 
 ```sql
 SELECT * FROM events_by_tenant_hour
@@ -32,27 +32,27 @@ WHERE tenant_id = ? AND bucket_hour = ?
 LIMIT 20;
 ```
 
-Đối với tenant có lưu lượng vừa phải, bảng này có thể đáp ứng cả ghi và danh sách sự kiện mới nhất. Nhưng nếu một tenant tạo lượng sự kiện rất lớn, tất cả sự kiện cùng giờ tập trung vào một partition; replica sở hữu partition phải xử lý lượng ghi và đọc cao. Đó là một dạng **hot partition**.
+For tenants with moderate traffic, this table can handle both writes and the latest-events list. However, if one tenant generates massive event volume, all events in the same hour converge on one partition; the replicas owning that partition must absorb heavy write and read load. That is a form of **hot partition**.
 
-## 2. Khi nào cần thêm shard?
+## 2. When is adding a shard needed?
 
-**Shard ở đây là một giá trị do ứng dụng tính**, được đưa vào partition key để tạo thêm các partition logic. Nó không phải shard vật lý do Cassandra tự quản lý, cũng không đồng nghĩa với token của Cassandra.
+**A shard here is an application-computed value** placed into the partition key to create extra logical partitions. It is not a physical shard managed automatically by Cassandra, nor is it synonymous with a Cassandra token.
 
-Một số dấu hiệu đáng đánh giá:
+Several symptoms worth evaluating:
 
-| Triệu chứng | Cần kiểm tra | Shard giúp gì? |
+| Symptom | What to inspect | How does a shard help? |
 | --- | --- | --- |
-| Một tenant ghi nhiều hơn hẳn tenant khác | Tốc độ ghi theo từng partition, phân bố tenant lớn nhất | Chia ghi của một khóa nóng thành nhiều partition |
-| Partition lớn do giữ dữ liệu lâu | Số hàng, kích thước partition, TTL và bucket thời gian | Giảm hàng/dung lượng trên mỗi partition nếu phân phối đều |
-| Độ trễ tăng ở các partition rất nóng | Latency theo access pattern, tải replica, hàng đợi và compaction | Phân tán tải, nhưng phải đo trên cluster |
-| Một API đã phải đọc nhiều ngày/giờ | Số bucket cần đọc trong một request | Thêm shard có thể **làm fan-out tệ hơn** |
-| Tốc độ ghi cao nhưng mỗi sự kiện cần tìm theo ID | Có biết bucket và shard khi đọc lại không? | Chỉ tốt nếu hệ thống định tuyến được tới partition đúng |
+| One tenant writes far more than others | Write rate per partition, largest-tenant distribution | Splits writes of a hot key across multiple partitions |
+| Large partition due to long retention | Row count, partition size, TTL, and time bucket | Reduces rows/bytes per partition if uniformly distributed |
+| Latency rises on very hot partitions | Latency by access pattern, replica load, queues, and compaction | Spreads load, though must be benchmarked on cluster |
+| An API already reads multiple days/hours | Number of buckets read per request | Adding shards can **worsen fan-out** |
+| High write rate, yet events are looked up by ID | Are bucket and shard known on readback? | Only effective if the system can route to the exact partition |
 
-Không có số shard tối ưu cho mọi hệ thống. Nếu nguyên nhân chậm thực tế là payload quá lớn, truy vấn không có partition key, retry quá nhiều hoặc thiếu dung lượng toàn cluster, thêm shard có thể không giúp và còn làm tăng số lần đọc.
+There is no single optimal shard count for every system. If the real cause of slowness is oversized payloads, queries missing the partition key, excessive retries, or cluster-wide capacity exhaustion, adding shards may not help and can even increase read operations.
 
-## 3. Thêm shard vào partition key
+## 3. Adding a shard to the partition key
 
-Từ bảng ban đầu, bổ sung `shard_id` vào **nhóm partition key**:
+From the initial table, add `shard_id` to the **partition key group**:
 
 ```sql
 CREATE TABLE events_by_tenant_hour_shard (
@@ -70,11 +70,11 @@ CREATE TABLE events_by_tenant_hour_shard (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Với `shard_id` trong khoảng `0..15`, một tenant trong một giờ có thể sử dụng **16 partition** thay vì một partition. `occurred_at` và `event_id` vẫn chỉ sắp xếp *bên trong từng shard*.
+With `shard_id` in `0..15`, one tenant in one hour can use **16 partitions** instead of one. `occurred_at` and `event_id` still sort *only inside each shard*.
 
 ```mermaid
 flowchart TB
-    W["Ghi sự kiện của tenant A trong giờ H"] --> H["shard = hash(eventId) mod 16"]
+    W["Write event for tenant A in hour H"] --> H["shard = hash(eventId) mod 16"]
     H --> P0["(A, H, 0)"]
     H --> P1["(A, H, 1)"]
     H --> PX["..."]
@@ -83,20 +83,20 @@ flowchart TB
     P1 --> DB
     PX --> DB
     P15 --> DB
-    Q["Đọc 20 sự kiện mới nhất của A trong H"] --> F["Đọc các shard 0..15"]
+    Q["Read 20 newest events of A in H"] --> F["Read shards 0..15"]
     F --> P0
     F --> P1
     F --> PX
     F --> P15
-    F --> M["Gộp theo occurred_at + event_id"]
-    M --> OUT["Trả tối đa 20 sự kiện"]
+    F --> M["Merge by occurred_at + event_id"]
+    M --> OUT["Return up to 20 events"]
 ```
 
-Trong sơ đồ, `hash(eventId) mod 16` là **phép định tuyến logic phía ứng dụng**. Sau khi ứng dụng chọn `shard_id`, Cassandra tiếp tục áp dụng cơ chế partitioner của cluster lên **partition key ghép** `(tenant_id, bucket_hour, shard_id)` để đặt replica. Hai phép băm phục vụ hai mục đích khác nhau.
+In the diagram, `hash(eventId) mod 16` is **application-side logical routing**. After the application selects `shard_id`, Cassandra still applies the cluster's partitioner to the **composite partition key** `(tenant_id, bucket_hour, shard_id)` for replica placement. The two hashes serve two different purposes.
 
-### 3.1. Định tuyến ghi phải ổn định
+### 3.1. Write routing must be deterministic
 
-Với mỗi sự kiện, cùng một ID và cùng cấu hình shard phải dẫn tới cùng `shard_id`. Cách minh họa đơn giản khi ID là UUID ngẫu nhiên phiên bản 4:
+For every event, the same ID and the same shard configuration must produce the same `shard_id`. A simple illustrative implementation when IDs are random version-4 UUIDs:
 
 ```java
 import java.time.Instant;
@@ -117,14 +117,14 @@ public final class EventPartitioning {
 
     public static int shardFor(UUID eventId, int shardCount) {
         if (shardCount <= 0) {
-            throw new IllegalArgumentException("shardCount phải > 0");
+            throw new IllegalArgumentException("shardCount must be > 0");
         }
         return Math.floorMod(eventId.hashCode(), shardCount);
     }
 }
 ```
 
-Ví dụ ghi một sự kiện:
+Example writing an event:
 
 ```java
 UUID eventId = UUID.randomUUID();
@@ -132,29 +132,29 @@ Instant occurredAt = Instant.now();
 String bucketHour = EventPartitioning.hourBucket(occurredAt);
 int shardId = EventPartitioning.shardFor(eventId, 16);
 
-// Lưu tenantId, bucketHour, shardId, occurredAt,
-// eventId.toString(), eventType và payload vào bảng.
+// Persist tenantId, bucketHour, shardId, occurredAt,
+// eventId.toString(), eventType, and payload into the table.
 ```
 
-`UUID.hashCode()` ổn định cho cùng UUID. Ví dụ này giả định ID là UUID v4 phân bố tương đối đều; nếu ID đến từ nguồn có quy luật hoặc nhiều kiểu khác nhau, nên dùng **hàm băm ổn định, có khả năng phân bố tốt** và đo tỷ lệ sự kiện thực tế trên từng shard. Không dùng `hash(tenantId)` nếu mục tiêu là chia tải *một tenant nóng*: cùng tenant sẽ luôn được đưa vào cùng một shard.
+`UUID.hashCode()` is deterministic for the same UUID. This example assumes IDs are well-distributed v4 UUIDs; if IDs come from patterned sources or mixed formats, use a **stable, well-distributed hash function** and measure actual event distribution across shards. Do not use `hash(tenantId)` if the goal is splitting load for *one hot tenant*: the same tenant would always map to the same shard.
 
-Cần tạo `eventId`, `occurredAt` và `shardId` **một lần cho sự kiện**, rồi tái sử dụng khi retry để tránh ghi thành nhiều hàng không mong muốn. Với schema CQL dùng `timestamp`, hệ thống cũng cần thống nhất độ chính xác thời gian ở mức millisecond khi tạo key/cursor.
+Generate `eventId`, `occurredAt`, and `shardId` **once per event**, then reuse them on retries to avoid creating unwanted duplicate rows. With CQL schemas using `timestamp`, the system must also standardize millisecond precision when building keys/cursors.
 
-### 3.2. Shard theo ID, người dùng hay theo thời gian?
+### 3.2. Shard by ID, user, or time?
 
-| Cách chọn shard | Ưu điểm | Đánh đổi |
+| Shard strategy | Advantage | Trade-off |
 | --- | --- | --- |
-| `hash(eventId) mod S` | Các sự kiện ID phân bố đều thường được rải đều | Danh sách sự kiện theo tenant/giờ phải đọc S partition |
-| `hash(actorId) mod S` | Truy vấn cho một actor có thể tìm shard nhanh | Actor quá nóng có thể tạo hot shard; dữ liệu nhiều actor có thể lệch |
-| Shard ngẫu nhiên | Có thể trải tải ghi | Muốn đọc lại đúng hàng phải lưu hoặc tìm được shard đã chọn; retry phải ổn định |
-| Bucket giờ/ngày, không thêm shard | Đơn giản; đọc một khoảng bucket xác định | Không đủ nếu lưu lượng tập trung trong một bucket vẫn quá cao |
-| Bucket thời gian **và** shard theo ID | Chặn tăng trưởng theo thời gian và phân tán tải trong bucket | Truy vấn qua B bucket có thể phải đọc `B × S` partition |
+| `hash(eventId) mod S` | Well-distributed event IDs typically spread evenly | Listing events by tenant/hour must read S partitions |
+| `hash(actorId) mod S` | Queries for one actor can find the shard fast | A hyperactive actor can create a hot shard; uneven across actors |
+| Random shard | Can spread write load | Reading back a specific row requires storing or knowing the chosen shard; retries must stay stable |
+| Hourly/daily bucket, no shard | Simple; reads a bounded set of buckets | Insufficient if traffic within a single bucket remains too high |
+| Time bucket **and** ID-based shard | Caps growth over time and spreads load within a bucket | Querying across B buckets may touch `B × S` partitions |
 
-Không nên xem shard là bước bắt buộc. Ưu tiên thay đổi **bucket thời gian** nếu nguyên nhân chủ yếu là partition lớn do lưu quá lâu và việc đọc chỉ cần một khoảng thời gian nhỏ. Thêm shard khi **cùng một bucket vẫn nóng**, đồng thời chấp nhận chi phí đọc tăng.
+Do not treat sharding as mandatory. Prefer adjusting the **time bucket** first if the main issue is oversized partitions from long retention and reads only need a narrow time window. Add shards when **a single bucket still runs hot**, while accepting higher read costs.
 
-## 4. Chi phí đọc nhiều partition: fan-out
+## 4. The cost of reading multiple partitions: fan-out
 
-Khi không có shard, truy vấn “20 sự kiện mới nhất của tenant A trong giờ H” chỉ cần một partition:
+Without shards, the query "20 newest events for tenant A in hour H" hits a single partition:
 
 ```sql
 SELECT * FROM events_by_tenant_hour
@@ -162,10 +162,10 @@ WHERE tenant_id = ? AND bucket_hour = ?
 LIMIT 20;
 ```
 
-Khi `shard_id` trở thành một thành phần partition key, truy vấn thiếu shard không còn là đường đọc một partition hợp lệ của thiết kế. Ứng dụng phải xác định các shard cần đọc, ví dụ:
+Once `shard_id` becomes part of the partition key, a query without a shard is no longer a valid single-partition read in this design. The application must specify the shards to read, for example:
 
 ```sql
--- Lặp trên shard_id = 0, 1, ... 15; truyền đủ khóa cho mỗi lệnh.
+-- Loop over shard_id = 0, 1, ... 15; pass the full key for each statement.
 SELECT tenant_id, bucket_hour, shard_id,
        occurred_at, event_id, event_type, payload
 FROM events_by_tenant_hour_shard
@@ -175,65 +175,65 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Sau đó ứng dụng **merge** các danh sách đã sắp xếp, lấy 20 sự kiện đứng đầu toàn cục. Vì mỗi shard có clustering order riêng, không thể chỉ lấy kết quả của shard `0` hoặc ghép mảng theo thứ tự shard. Sắp xếp trong một partition **không đồng nghĩa** với sắp xếp toàn bộ S partition.
+Then the application **merges** the sorted lists to take the global top 20 events. Because each shard has its own clustering order, you cannot simply take shard `0`'s results or concatenate arrays in shard order. Ordering inside one partition **does not equal** ordering across all S partitions.
 
-### 4.1. Ước lượng fan-out
+### 4.1. Estimating fan-out
 
-Gọi:
+Let:
 
-- `S`: số shard cho mỗi bucket.
-- `B`: số bucket thời gian cần truy vấn.
-- `K`: số kết quả cần trả về cho client.
-- `N`: số partition được đọc.
+- `S`: number of shards per bucket.
+- `B`: number of time buckets to query.
+- `K`: number of results to return to the client.
+- `N`: number of partitions read.
 
-Với mô hình mỗi bucket có S shard:
+In a model where each bucket has S shards:
 
 \[
 N = B \times S
 \]
 
-Để tính **top K** chính xác trên tập dữ liệu ổn định, mỗi partition có thể trả tối đa K hàng trước khi merge; từ đó:
+To compute an exact **top K** over a stable dataset, each partition can return at most K rows before merging; hence:
 
 \[
-\text{Số hàng ứng dụng có thể nhận} \le B \times S \times K
+\text{Rows the application may receive} \le B \times S \times K
 \]
 
-Đây là **giới hạn trên**, không phải mọi truy vấn đều có đủ hàng trong mỗi shard. Logic là: một bản ghi xếp ngoài top K của chính shard đó không thể thuộc top K toàn cục, vì ít nhất K bản ghi trong cùng shard đã đứng trước nó. Do vậy, lấy tối đa K ứng viên từ mỗi shard rồi merge là đủ để chọn top K, miễn truy vấn dùng cùng tiêu chí sắp xếp tổng quát và các partition được đọc thành công. Với dữ liệu ghi đồng thời, đây không phải một snapshot xuyên partition.
+This is an **upper bound**; not every query has K rows in every shard. The reasoning is: a record ranked outside a shard's own top K cannot belong to the global top K, because at least K records in that same shard already precede it. Therefore, fetching up to K candidates from each shard and merging suffices to find the top K, provided all queries share the exact global sort criteria and every partition succeeds. Under concurrent writes, this does not constitute a cross-partition snapshot.
 
-Ví dụ:
+Examples:
 
-| Yêu cầu | Bucket `B` | Shard `S` | Top `K` | Partition cần đọc | Ứng viên tối đa |
+| Requirement | Buckets `B` | Shards `S` | Top `K` | Partitions read | Max candidates |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 20 sự kiện mới nhất của 1 giờ, chưa shard | 1 | 1 | 20 | 1 | 20 |
-| 20 sự kiện mới nhất của 1 giờ, 16 shard | 1 | 16 | 20 | 16 | 320 |
-| 20 sự kiện mới nhất trong 24 giờ, 16 shard/giờ | 24 | 16 | 20 | 384 | 7.680 |
+| 20 newest events in 1 hour, unsharded | 1 | 1 | 20 | 1 | 20 |
+| 20 newest events in 1 hour, 16 shards | 1 | 16 | 20 | 16 | 320 |
+| 20 newest events in 24 hours, 16 shards/hour | 24 | 16 | 20 | 384 | 7,680 |
 
-Trường hợp cuối rất đáng chú ý: một API chỉ muốn trả **20 bản ghi** nhưng về lý thuyết có thể đọc tới **384 partition và 7.680 ứng viên** trước khi chọn kết quả. Đây là chi phí đánh đổi khi thiết kế ưu tiên phân tán tải ghi.
+The last case is striking: an API returning only **20 records** could theoretically read up to **384 partitions and 7,680 candidates** before picking the results. That is the trade-off when designing primarily to spread write load.
 
-### 4.2. Những chi phí không xuất hiện trong kết quả API
+### 4.2. Costs hidden from the API output
 
-1. **Số request và round trip:** mỗi partition cần được định tuyến, thực thi và trả dữ liệu; một request nghiệp vụ có thể tạo nhiều request CQL.
-2. **Độ trễ đuôi (tail latency):** nếu cần đủ dữ liệu từ tất cả shard, shard chậm nhất có thể chi phối thời gian trả kết quả. Chạy song song giúp giảm thời gian so với chạy tuần tự, nhưng không xóa được rủi ro fan-out.
-3. **Tải trên client/cluster:** số statement đang thực thi, kết nối, bộ nhớ chứa ứng viên, network và việc phối trộn kết quả đều tăng.
-4. **Retry và lỗi một phần:** nếu một shard timeout, danh sách top K có thể thiếu hàng đứng đầu. Cần chính sách retry có giới hạn và cách báo kết quả không đầy đủ, hoặc cho phép toàn bộ yêu cầu thất bại.
-5. **Phân trang phức tạp:** muốn tiếp tục đọc đúng vị trí của nhiều shard cần quản lý cursor cho từng shard hoặc một cơ chế cursor tổng hợp.
-6. **Phân quyền tenant:** service phải tự ràng buộc `tenant_id` từ context đã xác thực và kiểm soát số shard/bucket mà client được phép yêu cầu.
+1. **Request count and round trips:** each partition must be routed, executed, and returned; one business request can generate many CQL requests.
+2. **Tail latency:** when data from all shards is required, the slowest shard can dominate response time. Parallel execution helps compared to sequential calls, yet does not eliminate fan-out risk.
+3. **Client/cluster load:** in-flight statements, connections, memory buffering candidates, network traffic, and merge CPU all increase.
+4. **Retries and partial failures:** if one shard times out, the top-K list may miss leading entries. You need bounded retry policies and a clear contract to either flag partial results or fail the entire request.
+5. **Complex pagination:** resuming from the exact position across multiple shards requires per-shard cursors or a composite cursor mechanism.
+6. **Tenant authorization:** the service must bind `tenant_id` from authenticated context and cap the number of shards/buckets a client can request.
 
-Không dùng số shard càng lớn càng tốt. Lợi ích giảm tải ghi trên một partition sẽ giảm dần trong khi chi phí đọc thường tăng theo số partition phải mở.
+Never assume more shards is always better. The write-load reduction per partition yields diminishing returns while read cost generally scales with the number of partitions touched.
 
-## 5. Ví dụ ước lượng kích thước và throughput
+## 5. Size and throughput estimation example
 
-Giả sử một tenant lớn tạo **160 sự kiện/giây**, trung bình **1 KiB dữ liệu thô/sự kiện**, và ứng dụng có chức năng xem sự kiện mới nhất:
+Suppose a large tenant generates **160 events/second**, averaging **1 KiB raw payload/event**, and the application provides a latest-events view:
 
-| Thiết kế | Sự kiện/partition trong khoảng thời gian được chọn | Dữ liệu thô ước lượng/partition | Tốc độ ghi trung bình/partition |
+| Design | Events/partition in the chosen window | Estimated raw data/partition | Average write rate/partition |
 | --- | ---: | ---: | ---: |
-| 1 partition/tenant/ngày | 13.824.000/ngày | ~13,2 GiB | 160 sự kiện/giây |
-| 1 partition/tenant/giờ | 576.000/giờ | ~562,5 MiB | 160 sự kiện/giây |
-| 16 shard/tenant/giờ | ~36.000/giờ/shard | ~35,2 MiB | ~10 sự kiện/giây |
+| 1 partition/tenant/day | 13,824,000/day | ~13.2 GiB | 160 events/sec |
+| 1 partition/tenant/hour | 576,000/hour | ~562.5 MiB | 160 events/sec |
+| 16 shards/tenant/hour | ~36,000/hour/shard | ~35.2 MiB | ~10 events/sec |
 
-Các con số chỉ minh họa phép chia đều trong điều kiện tải ổn định, **chưa tính overhead, index, compression, replica, tombstone hay đỉnh tải**. Cassandra không có một ngưỡng kích thước partition “an toàn” áp dụng cho mọi workload; phải thử tải trên schema và cluster đại diện.
+These numbers merely illustrate uniform division under steady load, **excluding overhead, indexes, compression, replicas, tombstones, or peak bursts**. Cassandra has no single "safe" partition size threshold for all workloads; load-test against a representative schema and cluster.
 
-Ước lượng bước đầu:
+Initial estimation formulas:
 
 \[
 \text{Rows/shard/bucket} \approx
@@ -242,14 +242,14 @@ Các con số chỉ minh họa phép chia đều trong điều kiện tải ổn
 
 \[
 \text{Writes/second/shard} \approx
-\frac{\text{Writes/second của khóa nóng}}{S}
+\frac{\text{Writes/second of hot key}}{S}
 \]
 
-Nếu một partition cần giữ dưới một ngân sách tải hoặc kích thước do thử nghiệm xác định, chọn S để đáp ứng **cả hai ràng buộc**, rồi kiểm tra lại tổng fan-out của các truy vấn nóng. Phép chia trên không bảo đảm tỷ lệ shard cân bằng hoàn hảo; cần đo phân bố thực tế và p95/p99 của từng đường đọc.
+If a partition must stay below a load or size budget determined by testing, pick S to satisfy **both constraints**, then re-check the total fan-out of hot queries. The division above does not guarantee perfectly balanced shard ratios; measure real distribution and per-read-path p95/p99.
 
-## 6. Mapping vào Spring Data Cassandra
+## 6. Mapping in Spring Data Cassandra
 
-Giữ nguyên cấu trúc CQL ở mục 3, dùng `@PrimaryKeyClass` để ánh xạ toàn bộ khóa ghép. Ba cột đầu thuộc **partition key** và hai cột sau thuộc **clustering key**:
+Keeping the CQL structure from section 3, use `@PrimaryKeyClass` to map the entire composite key. The first three columns belong to the **partition key** and the last two belong to the **clustering key**:
 
 ```java
 import java.io.Serializable;
@@ -286,7 +286,7 @@ public class EventKey implements Serializable {
 
     public EventKey() {}
 
-    // Hoàn thiện constructor, getters/setters, equals() và hashCode().
+    // Complete constructors, getters/setters, equals(), and hashCode().
 }
 ```
 
@@ -308,13 +308,13 @@ public class EventRecord {
 
     public EventRecord() {}
 
-    // Hoàn thiện constructor và getters/setters, bao gồm getKey().
+    // Complete constructors and getters/setters, including getKey().
 }
 ```
 
-Các đoạn mã là phần khung ánh xạ, cần hoàn thiện những phương thức được ghi chú trước khi biên dịch. `EventKey` phải có `equals()` và `hashCode()` theo giá trị vì là khóa của entity. Hai cột `occurred_at` và `event_id` cùng tạo thứ tự giảm dần; `event_id` được lưu dạng chữ thường theo chuẩn UUID nhằm tạo một khóa phụ nhất quán khi nhiều sự kiện có cùng millisecond.
+These snippets are mapping skeletons; complete the noted methods before compiling. `EventKey` must implement value-based `equals()` and `hashCode()` as the entity key. Both `occurred_at` and `event_id` share descending order; `event_id` is stored as a lowercase canonical UUID string to ensure consistent tie-breaking when multiple events share the same millisecond.
 
-### 6.1. Repository buộc người gọi cung cấp shard
+### 6.1. Repository requires callers to supply the shard
 
 ```java
 import java.util.List;
@@ -333,11 +333,11 @@ public interface EventRepository
 }
 ```
 
-Phương thức nhận đủ `tenantId`, `bucketHour` và `shardId`, tức toàn bộ partition key. Spring Data ánh xạ hàng trả về thành `EventRecord`; nó **không tự tìm các shard còn lại** nếu service cần kết quả của cả tenant. Cũng không nên đặt một phương thức `findByTenantIdAndBucketHour(...)` mà giả định bỏ `shardId` vẫn đọc hiệu quả một partition.
+The method takes all of `tenantId`, `bucketHour`, and `shardId`—the full partition key. Spring Data maps returned rows into `EventRecord`; it **does not automatically query remaining shards** when the service needs tenant-wide results. Nor should you define a `findByTenantIdAndBucketHour(...)` method assuming omitting `shardId` still reads one partition efficiently.
 
-### 6.2. Service fan-out rồi chọn top K
+### 6.2. Service fan-out and top-K selection
 
-Một triển khai minh họa đơn giản:
+A simple illustrative implementation:
 
 ```java
 import java.util.ArrayList;
@@ -359,7 +359,7 @@ public class EventFeedService {
 
         if (shardCount < 1 || shardCount > 128
                 || limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Cấu hình đọc không hợp lệ");
+            throw new IllegalArgumentException("Invalid read configuration");
         }
 
         List<EventRecord> candidates = new ArrayList<>();
@@ -382,112 +382,112 @@ public class EventFeedService {
 }
 ```
 
-Ví dụ chỉ trình bày logic **truy vấn từng shard → gom ứng viên → sắp xếp → cắt top K**. Giả định `occurred_at` có độ chính xác millisecond nhất quán khi ghi/đọc và `event_id` là chuỗi UUID chuẩn hóa, để thứ tự Java tương ứng với hai clustering column đã định nghĩa trong CQL.
+This example only shows the **query each shard → gather candidates → sort → slice top K** logic. It assumes `occurred_at` maintains consistent millisecond precision across writes/reads and `event_id` is a normalized UUID string, so Java ordering matches the two CQL clustering columns.
 
-Triển khai trên gọi từng shard **tuần tự**, phù hợp để giải thích thuật toán chứ chưa phù hợp với fan-out lớn. Khi đưa vào production, cần:
+The implementation above queries shards **sequentially**, suitable for explaining the algorithm rather than large production fan-out. For production, you need to:
 
-- Hạn chế mức độ đồng thời và dùng driver async/reactive có kiểm soát, thay vì tạo vô hạn request song song.
-- Cân nhắc **k-way merge** trên các dòng kết quả đã sắp xếp để giảm công việc và bộ nhớ so với gom rồi sort toàn bộ `S × K` ứng viên.
-- Đặt timeout/retry phù hợp và xác định rõ một shard lỗi thì API trả lỗi hay kết quả có đánh dấu không đầy đủ.
-- Đọc `shardCount` từ cấu hình đáng tin cậy **ứng với bucket đó**, không nhận tùy ý từ client; giới hạn `limit` và số bucket được truy vấn.
-- Xác minh hiệu quả với dữ liệu và tải gần thực tế; shard nhiều có thể khiến chi phí network/CPU tăng nhanh.
+- Bound concurrency and use controlled async/reactive driver calls rather than firing unbounded parallel requests.
+- Consider a **k-way merge** over already-sorted streams to cut work and memory compared to collecting and sorting all `S × K` candidates.
+- Configure proper timeouts/retries and decide explicitly whether a failed shard fails the API or returns a flagged incomplete result.
+- Read `shardCount` from trusted configuration **for that specific bucket**, never blindly from client input; cap `limit` and queried bucket count.
+- Verify performance under realistic data and load; many shards can rapidly escalate network/CPU costs.
 
-`CassandraTemplate` có thể thực hiện những lệnh đọc từng partition thông qua `Query`/`Criteria`, còn `CqlTemplate` hay `CqlSession` phù hợp khi cần kiểm soát statement, page size hoặc tùy chọn driver. **Đổi tầng API không xóa chi phí fan-out** vì tất cả vẫn phải đọc các partition tương ứng.
+`CassandraTemplate` can run these per-partition reads via `Query`/`Criteria`, while `CqlTemplate` or `CqlSession` fits when fine-grained control over statements, page size, or driver options is needed. **Switching API layers does not remove fan-out cost**, because every layer still reads the same partitions.
 
-## 7. Paging qua nhiều shard: vấn đề thường bị bỏ sót
+## 7. Paging across multiple shards: an often-overlooked challenge
 
-Với một partition, Cassandra hỗ trợ cơ chế **paging state** để tiếp tục đọc; không có cơ chế `OFFSET N` tùy ý như SQL truyền thống. Khi kết quả nằm ở nhiều shard, việc phân trang còn phải giữ thứ tự **toàn cục**.
+For a single partition, Cassandra supports **paging state** to resume reading; there is no arbitrary `OFFSET N` as in traditional SQL. When results span multiple shards, pagination must also preserve **global** ordering.
 
-Giả sử trang đầu có 20 sự kiện. Để trả trang thứ hai chính xác:
+Suppose page one contains 20 events. To return page two accurately:
 
-1. Biết khóa sắp xếp cuối cùng của trang đầu, ví dụ cặp `(occurred_at, event_id)`, hoặc lưu vị trí đã tiêu thụ của từng shard.
-2. Tiếp tục đọc dữ liệu ở vị trí phù hợp của **tất cả shard** còn có thể chứa kết quả mới.
-3. Merge theo đúng comparator chung và trả 20 bản ghi tiếp theo.
-4. Ràng buộc cursor với tenant, bucket, version cấu hình shard, các filter và quyền của người gọi.
+1. Know the last sort key of page one, such as `(occurred_at, event_id)`, or store each shard's consumed position.
+2. Resume reading from the proper position across **all shards** that could still hold newer results.
+3. Merge using the shared comparator and return the next 20 records.
+4. Bind the cursor to the tenant, bucket, shard config version, filters, and caller permissions.
 
-Một cursor tổng hợp có thể chứa **trạng thái tiếp tục của từng shard**, nhưng không được nhầm một paging state của Cassandra với trạng thái của cả truy vấn liên-shard. Khi phân trang bằng khóa thời gian, cần **tie-breaker ổn định**: chỉ nhớ `occurred_at` sẽ bỏ sót hoặc lặp sự kiện nếu nhiều bản ghi cùng millisecond. Với mô hình clustering `(occurred_at, event_id)`, hãy giữ cả cặp khóa và dùng điều kiện tiếp tục phù hợp với thứ tự CQL đã chọn.
+A composite cursor can encapsulate **per-shard continuation state**, but never confuse one Cassandra paging state with the state of an entire cross-shard query. When paginating by time key, use a **stable tie-breaker**: tracking only `occurred_at` skips or duplicates events when multiple records share the same millisecond. With `(occurred_at, event_id)` clustering, retain both key components and apply continuation predicates matching the chosen CQL order.
 
-Lưu ý thêm:
+Additional notes:
 
-- Không có snapshot nguyên tử xuyên nhiều partition: sự kiện mới đến giữa các trang có thể thay đổi tập kết quả. Cần thống nhất UX là **feed cập nhật liên tục** hay **kết quả cố định tại một mốc thời gian**.
-- Nếu yêu cầu kết quả nhất quán tại một mốc, có thể chốt ranh giới thời gian của feed từ trang đầu; điều này hạn chế nhưng không giải quyết mọi vấn đề về đồng bộ và clock skew.
-- `LIMIT K` giới hạn hàng trả về của một câu CQL; `page size` của driver điều chỉnh từng lần lấy dữ liệu qua mạng. Chúng không thay cho thuật toán phân trang toàn cục.
-- Với `B × S` lớn, trả “nhảy tới trang 1000” thường là một hợp đồng API đắt đỏ; xem lại UX hoặc mô hình dữ liệu.
+- There is no atomic cross-partition snapshot: new events arriving between pages can shift the result set. Agree on whether UX expects a **live-updating feed** or **results anchored to a point in time**.
+- If point-in-time consistency is desired, you can anchor the upper time bound from page one; this mitigates but does not eliminate all concurrency and clock-skew issues.
+- `LIMIT K` caps rows returned by a single CQL query; the driver's `page size` tunes network fetch chunks. Neither replaces a global pagination algorithm.
+- With large `B × S`, supporting "jump to page 1000" is usually an expensive API contract; revisit the UX or data model.
 
-## 8. Consistency và lỗi khi đọc fan-out
+## 8. Consistency and failures during fan-out reads
 
-Mỗi truy vấn tới một partition chịu **consistency level** của statement/driver như `LOCAL_ONE`, `LOCAL_QUORUM` tùy cấu hình. Ví dụ, chọn `LOCAL_QUORUM` có thể đòi hỏi nhiều replica trong local data center phản hồi hơn `LOCAL_ONE`. Lựa chọn đúng phụ thuộc replication factor, topology, SLA và yêu cầu đọc sau ghi.
+Each single-partition query uses the statement/driver **consistency level**, such as `LOCAL_ONE` or `LOCAL_QUORUM` per configuration. For example, choosing `LOCAL_QUORUM` may require more replicas in the local datacenter to respond than `LOCAL_ONE`. The right choice depends on replication factor, topology, SLA, and read-after-write requirements.
 
-Tuy nhiên, **consistency ở từng câu đọc không tạo snapshot nhất quán xuyên nhiều shard**. Nếu các sự kiện đang liên tục được ghi, các shard có thể được đọc tại những thời điểm hơi khác nhau. Hệ quả là:
+However, **per-query consistency does not create a consistent cross-shard snapshot**. If events are continuously written, different shards may be read at slightly different instants. Consequently:
 
-- Top K trả về có thể phản ánh nhiều thời điểm đọc, nhất là khi fan-out lớn và có retry.
-- Nếu một shard trả lỗi nhưng các shard khác thành công, không thể tự khẳng định tập top K đã đầy đủ.
-- Khi ghi dữ liệu vào nhiều bảng để phục vụ các access pattern khác nhau, cần idempotency, phương án xử lý ghi một phần và reconciliation phù hợp; batch không phải giao dịch ACID tùy ý giữa mọi bảng.
+- The returned top K can reflect slightly staggered read times, especially with wide fan-out and retries.
+- If one shard fails while others succeed, you cannot assume the top-K set is complete.
+- When writing data to multiple tables for different access patterns, you need idempotency, partial-write handling, and reconciliation; batches are not arbitrary ACID transactions across all tables.
 
-Vì vậy, chọn consistency và xử lý lỗi là một phần của **hợp đồng truy vấn**, không phải quyết định sau cùng khi đã tạo repository.
+Therefore, choosing consistency and failure handling is part of the **query contract**, not an afterthought once repositories are written.
 
-## 9. Thay đổi số shard: nguy cơ định tuyến sai dữ liệu cũ
+## 9. Changing shard count: risk of misrouting old data
 
-Giả sử ngày đầu cấu hình `S = 8`, sau đó tăng lên `S = 16`. Công thức:
+Suppose day one uses `S = 8`, and later increases to `S = 16`. The formula:
 
 ```text
 shard = hash(eventId) mod S
 ```
 
-cho phép cùng `eventId` có kết quả **khác nhau** khi S thay đổi. Nếu code mới dùng S=16 để tìm một sự kiện cũ được ghi theo S=8, nó có thể chọn partition sai. Đồng thời, feed lịch sử chỉ đọc 16 shard theo hiểu biết mới có thể vẫn bắt gặp một số bản ghi cũ do các shard 0–7 trùng tên, nhưng không thể coi đó là chiến lược định tuyến ghi/đọc theo ID được kiểm soát.
+produces **different** outcomes for the same `eventId` when S changes. If new code uses S=16 to look up an old event written under S=8, it can target the wrong partition. Meanwhile, a history feed reading all 16 shards might still stumble upon some old records in overlapping shard names 0–7, yet that cannot be relied upon as a controlled ID-based read/write routing strategy.
 
-Các cách quản lý rõ ràng hơn:
+Clearer management strategies:
 
-| Chiến lược | Cách thực hiện | Điều cần quản lý |
+| Strategy | Implementation | What must be managed |
 | --- | --- | --- |
-| Cố định S cho mỗi bucket | Ví dụ `bucket_hour=2026112509` luôn dùng 8 shard; bucket mới dùng 16 | Cấu hình S lịch sử của mỗi bucket, áp dụng thống nhất cho writer và reader |
-| Đặt version định tuyến trong partition key | Ví dụ thêm `shard_epoch` hoặc dùng namespace phân tách version | Khi đọc khoảng thời gian qua nhiều epoch, phải đọc các partition của từng version |
-| Lưu địa chỉ partition theo ID | Bảng tra cứu `eventId → bucket, shard, version` | Ghi/đọc thêm một bảng, xử lý eventual consistency và retry |
-| Chuyển dữ liệu có kiểm soát | Repartition/backfill dữ liệu sang key mới | Chi phí migration, giai đoạn dual-write/dual-read và việc xác nhận hoàn tất |
+| Fix S per bucket | E.g. `bucket_hour=2026112509` always uses 8 shards; new buckets use 16 | Historical S config per bucket, applied consistently by writers and readers |
+| Put routing version in partition key | E.g. add `shard_epoch` or namespace versions separately | Reading time spans across epochs requires querying each version's partitions |
+| Store partition address by ID | Lookup table `eventId → bucket, shard, version` | Extra table writes/reads, eventual consistency, and retries |
+| Controlled data migration | Repartition/backfill data into new keys | Migration cost, dual-write/dual-read phase, and completion verification |
 
-Với dữ liệu dạng chuỗi thời gian, thường dễ quản lý nhất khi **chốt S cho một bucket**, chỉ đổi ở bucket mới và lưu thông tin cấu hình qua các lần triển khai. Nếu hệ thống có các writer cùng chạy nhiều phiên bản, cần tránh để chúng chọn S khác nhau cho cùng bucket.
+For time-series data, it is usually easiest to **pin S per bucket**, change S only on future buckets, and persist config across deployments. If multiple writer versions run concurrently, prevent them from choosing different S values for the same bucket.
 
-## 10. Khi nào nên đổi cách đọc thay vì tăng số shard?
+## 10. When should you change the read model instead of adding shards?
 
-Nếu API “xem 20 sự kiện mới nhất trong 30 ngày” được gọi thường xuyên, thiết kế `tenant × hour × shard` có thể phải đọc hàng nghìn partition. Khi đó cần đánh giá lại **access pattern**:
+If an API for "20 newest events in 30 days" is called frequently, a `tenant × hour × shard` design could touch thousands of partitions. Re-evaluate the **access pattern**:
 
-- **Tạo bảng feed phục vụ đọc riêng:** duy trì một danh sách sự kiện gần đây có giới hạn hoặc được bucket theo cửa sổ thích hợp, chấp nhận chi phí đồng bộ ghi và kiểm soát khả năng nóng của feed.
-- **Giới hạn khoảng thời gian:** UI mặc định một giờ/ngày và cho phép mở rộng bằng thao tác có chủ đích.
-- **Chỉ đọc bucket gần nhất trước:** khi cần top K của chuỗi thời gian, có thể đọc các bucket theo thứ tự thời gian và dừng có điều kiện nếu đã chứng minh không còn bản ghi cũ nào có thể vượt top K hiện tại; không được dừng chỉ vì đã đủ K từ một vài shard mà chưa xét shard còn lại của cùng bucket.
-- **Tổ chức truy vấn bất đồng bộ:** tác vụ export hoặc báo cáo lớn dùng job nền thay vì đồng bộ hàng trăm partition trong một HTTP request.
-- **Chọn shard theo access pattern khác:** nếu màn hình chủ yếu đọc theo `actorId`, một bảng có partition key `(tenant_id, actor_id, bucket)` có thể hợp lý hơn bảng shard theo event ID, với điều kiện không gây nóng theo actor.
+- **Create a dedicated read-feed table:** maintain a bounded recent-events list or one bucketed on a wider window, accepting write-sync cost and monitoring feed hotness.
+- **Limit the default time span:** default the UI to an hour/day and require explicit user action to expand.
+- **Read newest buckets first:** for time-series top K, read buckets chronologically and stop early once proven no older record can beat the current top K; never stop just because a few shards gave K items without checking remaining shards in the same bucket.
+- **Move heavy queries async:** large exports or reports belong in background jobs rather than scanning hundreds of partitions in one synchronous HTTP request.
+- **Shard by a different access dimension:** if screens mainly query by `actorId`, a table keyed by `(tenant_id, actor_id, bucket)` may make more sense than event-ID sharding, provided actors themselves do not run hot.
 
-Mỗi lựa chọn thay đổi cân bằng giữa **write amplification** (một sự kiện được ghi vào bao nhiêu bảng), **read amplification** (một thao tác phải đọc bao nhiêu partition/hàng) và độ phức tạp vận hành.
+Each option shifts the balance between **write amplification** (how many tables receive each event), **read amplification** (how many partitions/rows an operation touches), and operational complexity.
 
-## 11. Checklist quyết định trước khi triển khai
+## 11. Pre-implementation decision checklist
 
-1. **Đo đúng partition nóng:** biết tenant/bucket nào gây vấn đề, nguyên nhân là tốc độ ghi, số hàng, payload hay truy vấn thiếu khóa.
-2. **Thử đổi bucket trước nếu phù hợp:** bucket nhỏ hơn thường giảm kích thước partition nhưng làm tăng số bucket cần đọc khi truy vấn lịch sử.
-3. **Chọn S dựa trên tải và phân bố dữ liệu:** xác định ngân sách ghi/kích thước từng partition, đo mức lệch của thuật toán hash; không dùng số shard “chuẩn” cho mọi hệ thống.
-4. **Định tuyến ghi xác định:** cùng ID, cùng bucket và cùng phiên bản cấu hình phải sinh cùng shard, kể cả khi retry.
-5. **Kiểm tra mọi đường đọc:** truy vấn biết shard có thể giữ một partition; truy vấn thiếu shard phải tính `B × S` và khả năng merge.
-6. **Thiết kế top K và cursor:** comparator phải khớp clustering order, có tie-breaker và trạng thái tiếp tục qua tất cả shard.
-7. **Giới hạn đồng thời và xử lý lỗi:** timeout, retry, backpressure, policy cho shard lỗi và số request CQL từ một request API.
-8. **Quy hoạch đổi S/migration:** giữ cấu hình lịch sử để định tuyến đúng dữ liệu cũ.
-9. **Đo hiệu năng hai chiều:** p95/p99 đọc và ghi, số partition/request, số hàng tải về/request, partition size, tombstone, timeout và tải node sau thay đổi.
-10. **Giữ ràng buộc tenant/consistency:** giá trị shard do server tính và chính sách truy cập luôn được thực thi ở service.
+1. **Measure the actual hot partition:** identify which tenant/bucket causes trouble and whether the bottleneck is write rate, row count, payload size, or missing-key queries.
+2. **Try adjusting bucket width first if suitable:** smaller buckets shrink partitions but increase bucket count for historical reads.
+3. **Choose S from load and data distribution:** set per-partition write/size budgets and measure hash skew; avoid picking a generic "standard" shard count.
+4. **Make write routing deterministic:** the same ID, bucket, and config version must always map to the same shard, including on retries.
+5. **Verify every read path:** shard-aware lookups hit one partition; shard-less feeds must account for `B × S` and merging.
+6. **Design top-K and cursors:** comparator must match clustering order, include a tie-breaker, and preserve continuation across all shards.
+7. **Cap concurrency and handle failures:** timeouts, retries, backpressure, partial-shard error policy, and CQL requests per API call.
+8. **Plan S changes/migrations:** retain historical configuration to route older data accurately.
+9. **Measure both read and write performance:** read/write p95/p99, partitions/request, rows fetched/request, partition size, tombstones, timeouts, and node load after changes.
+10. **Enforce tenant/consistency boundaries:** server-computed shard values and access policies must always be enforced in the service.
 
-## 12. Bài tập suy luận
+## 12. Reasoning exercises
 
-**Bài tập 1.** Một bảng dùng `PRIMARY KEY ((tenant_id, event_day, shard_id), occurred_at)`, `S=32`. API cần 10 sự kiện mới nhất trong 7 ngày. Nếu mỗi ngày đều phải đọc đủ 32 shard và mỗi shard trả tối đa 10 hàng, có bao nhiêu partition và tối đa bao nhiêu ứng viên?
+**Exercise 1.** A table uses `PRIMARY KEY ((tenant_id, event_day, shard_id), occurred_at)` with `S=32`. An API needs the 10 newest events over 7 days. If every day reads all 32 shards and each shard returns up to 10 rows, how many partitions and at most how many candidates are read?
 
-**Đáp án:** `B × S = 7 × 32 = 224` partition; tối đa `224 × 10 = 2.240` ứng viên trước khi chọn 10 kết quả. Đây là giới hạn trên, chưa kể trang tiếp theo hoặc những bảng phục vụ truy vấn khác.
+**Answer:** `B × S = 7 × 32 = 224` partitions; at most `224 × 10 = 2,240` candidates before selecting 10 results. That is the upper bound, excluding subsequent pages or other query-serving tables.
 
-**Bài tập 2.** Một developer dùng `shard = tenantId.hashCode() mod 16` với mục tiêu giảm nóng cho tenant A. Cách làm có đạt mục tiêu không?
+**Exercise 2.** A developer uses `shard = tenantId.hashCode() mod 16` aiming to cool down tenant A. Does this achieve the goal?
 
-**Đáp án:** Không. Mọi sự kiện của tenant A luôn có cùng `tenantId`, do đó cùng shard. Cần chọn giá trị thay đổi theo từng sự kiện (chẳng hạn UUID v4 của sự kiện) hoặc một chiến lược phân phối có độ lệch được kiểm soát.
+**Answer:** No. Every event for tenant A shares the same `tenantId`, hence the same shard. Choose a value that varies per event (such as an event's v4 UUID) or a distribution strategy with controlled skew.
 
-**Bài tập 3.** Hệ thống đổi S từ 8 thành 16 trong lúc tất cả writer đang chạy, nhưng không lưu version hay shardCount của dữ liệu cũ. Vấn đề nào có thể xuất hiện?
+**Exercise 3.** A system changes S from 8 to 16 while all writers are running, without storing version or shardCount for older data. What problems can arise?
 
-**Đáp án:** Reader tính lại shard theo S mới có thể không tìm thấy bản ghi được ghi với S cũ; các writer cũng có thể ghi cùng một sự kiện vào các partition khác nhau. Cần cố định cấu hình theo bucket/epoch hoặc xây dựng kế hoạch định tuyến và migration tương thích.
+**Answer:** Readers recomputing shards under the new S can miss records written under the old S; concurrent writers can also write the same event to different partitions. Pin configuration per bucket/epoch or build a compatible routing and migration plan.
 
-## Kết luận
+## Conclusion
 
-**Thêm shard vào partition key** là một kỹ thuật phân tán tải và giới hạn kích thước partition khi một khóa trở nên quá nóng. Nó chỉ thực sự có lợi nếu chiến lược băm ổn định, số shard phù hợp với lưu lượng và các truy vấn đọc chấp nhận được chi phí fan-out. Với S shard và B bucket, một yêu cầu có thể phải đọc `B × S` partition rồi merge kết quả; phân trang, timeout, consistency và thay đổi số shard đều trở nên phức tạp hơn.
+**Adding a shard to the partition key** is a technique for spreading load and bounding partition size when a key grows too hot. It only pays off if the hashing strategy is deterministic, the shard count matches traffic, and read queries can tolerate the fan-out cost. With S shards and B buckets, one request may have to read `B × S` partitions and merge results; pagination, timeouts, consistency, and changing shard counts all become more complex.
 
-Trong Spring Data Cassandra, hãy **thiết kế query contract và khóa trước**, sau đó mới tạo entity, repository hoặc truy vấn template. Câu hỏi quan trọng không phải “có chia nhỏ partition được không?” mà là **“đã giảm được bao nhiêu tải ghi, đổi lại mỗi lần đọc phải truy cập bao nhiêu partition và hệ thống có chịu được chi phí ấy không?”**
+In Spring Data Cassandra, **design the query contract and keys first**, and only then build entities, repositories, or template queries. The critical question is not "can we split partitions?" but **"how much write load did we reduce, at the cost of how many partitions touched per read, and can the system sustain that cost?"**

@@ -1,12 +1,12 @@
-# Invalidation khi state đổi
+# Invalidation on state changes
 
-Cache giúp REST API giảm truy vấn database, giảm thời gian serialize representation và giảm tải cho service phía sau. Nhưng một representation chỉ còn đúng khi dữ liệu và trạng thái mà nó mô tả chưa thay đổi. Khi đơn hàng chuyển từ PENDING sang APPROVED, response HAL đã cache có thể vẫn chứa trạng thái cũ, link approve đã hết hiệu lực hoặc thiếu link ship vừa trở nên khả dụng. Vì vậy, thiết kế cache phải đi cùng chiến lược invalidation (vô hiệu hóa cache) khi state thay đổi.
+Caching helps a REST API reduce database queries, representation serialization time, and load on downstream services. However, a representation remains accurate only as long as the data and state it describes have not changed. When an order transitions from PENDING to APPROVED, a cached HAL response may still contain the old status, an expired approve link, or omit the newly available ship link. Therefore, cache design must be paired with an invalidation strategy whenever state changes.
 
-Trong Spring HATEOAS, cần xem cả dữ liệu lẫn hypermedia metadata là một phần của representation. Một state transition có thể làm thay đổi field, link relation, affordance, collection membership, kết quả tìm kiếm và các resource tổng hợp. Xóa cache của một key đơn lẻ thường chưa đủ.
+In Spring HATEOAS, both data and hypermedia metadata must be treated as parts of the representation. A single state transition can change fields, link relations, affordances, collection membership, search results, and aggregate resources. Evicting a single cache key is rarely enough.
 
-## Cache nào đang giữ representation?
+## Which caches hold the representation?
 
-Một request GET có thể đi qua nhiều lớp cache:
+A GET request can pass through multiple cache layers:
 
 ~~~text
 Client / browser
@@ -23,37 +23,37 @@ Spring MVC + Spring HATEOAS
 Repository / database
 ~~~
 
-Các lớp này có cơ chế và phạm vi invalidation khác nhau:
+These layers have different invalidation mechanisms and scopes:
 
-| Loại cache | Ví dụ | Cách invalidation thường dùng |
+| Cache type | Example | Common invalidation mechanism |
 | --- | --- | --- |
-| HTTP cache ở client | Browser cache response GET | Cache-Control, ETag, Last-Modified và revalidation. |
-| Shared HTTP cache | CDN, reverse proxy, gateway | TTL, purge API, surrogate key/tag hoặc revalidation. |
-| Application cache | Spring Cache với Caffeine, Redis hoặc provider khác | Evict key, evict toàn bộ region hoặc cập nhật value. |
-| Data/query cache | Hibernate second-level cache, cache kết quả truy vấn | Cơ chế invalidation của persistence provider và transaction. |
+| Client-side HTTP cache | Browser caching GET responses | Cache-Control, ETag, Last-Modified, and revalidation. |
+| Shared HTTP cache | CDN, reverse proxy, gateway | TTL, purge API, surrogate keys/tags, or revalidation. |
+| Application cache | Spring Cache with Caffeine, Redis, or another provider | Evict key, evict entire region, or update value. |
+| Data/query cache | Hibernate second-level cache, query result cache | Persistence provider and transaction invalidation mechanisms. |
 
-Annotation @CacheEvict của Spring Cache chỉ tác động đến cache manager mà ứng dụng cấu hình. Nó không tự xóa response đã lưu ở browser, CDN hay reverse proxy. Tương tự, Cache-Control: no-cache không gọi Redis để xóa key application cache. Cần xác định mỗi representation được cache ở đâu và giao trách nhiệm invalidation cho đúng lớp.
+Spring Cache's @CacheEvict annotation only affects the cache manager configured in the application. It does not automatically remove responses stored in browsers, CDNs, or reverse proxies. Likewise, Cache-Control: no-cache does not call Redis to delete application cache keys. Identify where each representation is cached and assign invalidation responsibility to the appropriate layer.
 
-## State transition làm thay đổi những representation nào?
+## Which representations change on a state transition?
 
-Giả sử order o-42 chuyển từ PENDING sang APPROVED. Các response phụ thuộc vào state đó có thể gồm:
+Suppose order o-42 transitions from PENDING to APPROVED. Responses depending on that state can include:
 
-| Representation | Thay đổi có thể xảy ra |
+| Representation | Potential changes |
 | --- | --- |
-| /api/orders/o-42 | Field status, updatedAt, ETag và các link hành động thay đổi. |
-| /api/orders | Order có thể đổi vị trí, đổi nhóm hoặc không còn thuộc filter hiện tại. |
-| /api/orders?status=PENDING | Order cần biến mất khỏi kết quả. |
-| /api/orders?status=APPROVED | Order cần xuất hiện trong kết quả. |
-| /api/customers/c-7/orders | Thống kê hoặc danh sách order của khách hàng thay đổi. |
-| /api/dashboard | Tổng số order chờ duyệt và đã duyệt thay đổi. |
+| /api/orders/o-42 | Status field, updatedAt, ETag, and action links change. |
+| /api/orders | Order may change position, change group, or fall out of the current filter. |
+| /api/orders?status=PENDING | Order must disappear from the results. |
+| /api/orders?status=APPROVED | Order must appear in the results. |
+| /api/customers/c-7/orders | Customer statistics or order list changes. |
+| /api/dashboard | Counts of pending and approved orders change. |
 
-Đây là quan hệ phụ thuộc giữa dữ liệu domain và các representation. Trước khi chọn cache key, hãy lập danh sách URI hoặc cache tag bị ảnh hưởng bởi mỗi loại state transition.
+This is the dependency relationship between domain data and representations. Before choosing cache keys, list the URIs or cache tags affected by each type of state transition.
 
-Không phải mọi endpoint đều cần purge đồng bộ. Một danh sách ít quan trọng có thể chấp nhận stale trong vài giây; màn hình phê duyệt hoặc số dư tài chính có thể yêu cầu revalidation ngay. Chính sách phụ thuộc mức độ nhạy cảm và tác động của dữ liệu.
+Not every endpoint needs synchronous purging. A low-priority list may tolerate a few seconds of staleness; an approval screen or financial balance may require immediate revalidation. Policy depends on data sensitivity and business impact.
 
-## Hypermedia cũng có thể stale
+## Hypermedia can also go stale
 
-Giả sử order đang ở trạng thái PENDING. Server công bố:
+Suppose an order is in the PENDING state. The server advertises:
 
 ~~~json
 {
@@ -73,7 +73,7 @@ Giả sử order đang ở trạng thái PENDING. Server công bố:
 }
 ~~~
 
-Sau khi order được phê duyệt, representation mới có thể là:
+After the order is approved, the new representation might be:
 
 ~~~json
 {
@@ -90,50 +90,50 @@ Sau khi order được phê duyệt, representation mới có thể là:
 }
 ~~~
 
-Nếu cache vẫn trả response cũ, client có thể hiển thị hành động approve đã hết hiệu lực và không biết hành động ship mới. Vì vậy, cache invalidation của Spring HATEOAS phải tính đến _links, _embedded, affordances và page metadata, không chỉ các field trong DTO.
+If a cache keeps serving the old response, the client may display an invalid approve action and fail to discover the new ship action. Hence, Spring HATEOAS cache invalidation must account for _links, _embedded, affordances, and page metadata, not merely DTO fields.
 
-Link cũ không được xem là quyền thực hiện hành động. Endpoint vẫn phải xác thực, kiểm tra authorization và kiểm tra state tại thời điểm command. Nếu client theo một link cũ, server có thể trả 409 Conflict khi state không còn cho phép transition đó.
+A stale link must never be treated as permission to perform an action. The endpoint must still authenticate, authorize, and verify state at command execution time. If a client follows a stale link, the server can return 409 Conflict when the current state no longer allows that transition.
 
-## HTTP cache tự invalidation được đến đâu?
+## How much can HTTP caches invalidate automatically?
 
-HTTP caching có một quy tắc quan trọng: khi cache nhận response thành công cho một request dùng method không an toàn (ví dụ POST, PUT, PATCH hoặc DELETE), cache phải invalidation URI mục tiêu của request đó theo RFC 9111. Cache có thể invalidation thêm URI trong Location hoặc Content-Location khi đáp ứng điều kiện cùng origin.
+HTTP caching has an important rule: when a cache receives a successful response to an unsafe request method (such as POST, PUT, PATCH, or DELETE), the cache must invalidate the target URI of that request per RFC 9111. The cache may also invalidate URIs in Location or Content-Location if they satisfy the same-origin condition.
 
-Quy tắc này hữu ích nhưng có phạm vi giới hạn. Nếu client gọi:
+This rule is useful but limited in scope. If a client calls:
 
 ~~~http
 POST /api/orders/o-42/approval HTTP/1.1
 Host: shop.example
 Content-Type: application/json
 
-{"comment":"Đã kiểm tra"}
+{"comment":"Reviewed"}
 ~~~
 
-cache có thể invalidation URI /api/orders/o-42/approval. Nó không tự biết rằng các URI /api/orders/o-42, /api/orders, /api/orders?status=PENDING và /api/dashboard cũng đã thay đổi. HTTP cache không hiểu quan hệ domain giữa các resource.
+the cache may invalidate the URI /api/orders/o-42/approval. It does not automatically know that /api/orders/o-42, /api/orders, /api/orders?status=PENDING, and /api/dashboard have also changed. HTTP caches do not understand domain relationships across resources.
 
-Do đó, không nên kỳ vọng một POST tự động xóa mọi GET representation liên quan. Với các URI phụ thuộc state, cần dùng một hoặc kết hợp các cơ chế:
+Therefore, do not expect a POST to automatically clear every related GET representation. For state-dependent URIs, use one or a combination of:
 
-- Response không cache hoặc yêu cầu revalidation cho resource nhạy cảm.
-- Purge URI/tag ở CDN hoặc reverse proxy sau khi transaction commit.
-- Evict application cache keys liên quan.
-- Dùng ETag/Last-Modified để client phát hiện representation đã đổi.
-- Dùng TTL ngắn làm giới hạn thời gian stale khi purge bị trễ.
+- Non-cacheable responses or mandatory revalidation for sensitive resources.
+- Purging URIs/tags at the CDN or reverse proxy after transaction commit.
+- Evicting related application cache keys.
+- Using ETag/Last-Modified so clients detect changed representations.
+- Using short TTLs as an upper bound on staleness when purges are delayed.
 
-## Chọn chính sách Cache-Control
+## Choosing a Cache-Control policy
 
-Cache-Control quyết định client và shared cache có thể lưu, dùng lại hay phải kiểm tra lại response:
+Cache-Control decides whether clients and shared caches may store, reuse, or must revalidate a response:
 
-| Directive | Ý nghĩa thực tế | Trường hợp thường dùng |
+| Directive | Practical meaning | Common use case |
 | --- | --- | --- |
-| max-age=60 | Response còn fresh trong 60 giây theo cache freshness model. | Dữ liệu công khai ít thay đổi. |
-| private | Chỉ private cache được lưu; shared cache không được dùng response này. | Representation phụ thuộc người dùng. |
-| no-cache | Có thể lưu nhưng phải revalidate trước khi dùng lại. | Resource cần kiểm tra freshness mỗi lần tái sử dụng. |
-| no-store | Cache không được lưu response. | Dữ liệu nhạy cảm hoặc không chấp nhận lưu trữ. |
-| must-revalidate | Khi stale, cache phải revalidate trước khi dùng lại. | Dữ liệu cần tránh phục vụ stale response theo điều kiện directive. |
-| s-maxage=30 | Freshness lifetime cho shared cache. | Điều khiển CDN/proxy riêng với private cache. |
+| max-age=60 | Response stays fresh for 60 seconds under the cache freshness model. | Public, infrequently changing data. |
+| private | Only private caches may store; shared caches must not reuse this response. | User-dependent representations. |
+| no-cache | May be stored, but must revalidate before reuse. | Resources requiring freshness checks on every reuse. |
+| no-store | Caches must not store the response. | Sensitive data or responses that must not be stored. |
+| must-revalidate | Once stale, caches must revalidate before reuse. | Data that must avoid stale serving per directive rules. |
+| s-maxage=30 | Freshness lifetime for shared caches. | Controlling CDN/proxy separately from private caches. |
 
-no-cache không đồng nghĩa với no-store: response vẫn có thể được lưu nhưng phải revalidate. private cũng không có nghĩa response không stale; nó chỉ giới hạn shared cache. Chọn directive theo dữ liệu và mô hình cache thực tế.
+no-cache is not synonymous with no-store: the response may still be stored, but must be revalidated. Nor does private mean the response never goes stale; it only restricts shared caches. Choose directives based on your data and actual caching topology.
 
-Ví dụ Spring MVC đặt response private và bắt buộc revalidation:
+Example of Spring MVC marking a response private and requiring revalidation:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -165,13 +165,13 @@ class AccountController {
 }
 ~~~
 
-Trong ví dụ, AccountService và AccountModel là kiểu ứng dụng do dự án định nghĩa; service được inject qua constructor. Representation của tài khoản có thể khác theo principal, vì vậy response không được dùng trong shared cache. max-age=0 khiến response hết freshness ngay và cần revalidation khi private cache muốn dùng lại. Nếu dữ liệu không nên được lưu trên thiết bị, dùng CacheControl.noStore() thay vì chỉ đặt private.
+In the example, AccountService and AccountModel are application-defined types; the service is constructor-injected. Account representations can vary by principal, so the response must not be served from shared caches. max-age=0 makes the response immediately stale and requires revalidation whenever the private cache wants to reuse it. If the data should not be stored on the device, use CacheControl.noStore() instead of only setting private.
 
-## ETag và revalidation sau state change
+## ETag and revalidation after state changes
 
-ETag là validator định danh một phiên bản representation. Client lưu response cùng ETag, sau đó gửi If-None-Match trong request GET. Nếu representation chưa đổi, server có thể trả 304 Not Modified; nếu đã đổi, server trả representation mới và ETag mới.
+ETag is a validator identifying a version of a representation. The client stores the response alongside its ETag, then sends If-None-Match on subsequent GET requests. If the representation is unchanged, the server can return 304 Not Modified; if changed, the server returns the new representation and new ETag.
 
-Ví dụ response trước khi order đổi state:
+Example response before the order changes state:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -185,7 +185,7 @@ ETag: "order-o-42-v7"
 }
 ~~~
 
-Client revalidate:
+Client revalidates:
 
 ~~~http
 GET /api/orders/o-42 HTTP/1.1
@@ -194,7 +194,7 @@ If-None-Match: "order-o-42-v7"
 Accept: application/hal+json
 ~~~
 
-Sau khi order chuyển sang APPROVED, validator cần thay đổi. Server trả 200 OK với body và ETag mới thay vì 304:
+After the order transitions to APPROVED, the validator must change. The server returns 200 OK with the new body and new ETag instead of 304:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -207,11 +207,11 @@ ETag: "order-o-42-v8"
 }
 ~~~
 
-ETag phải thay đổi khi bất kỳ phần nào của representation thay đổi. Nếu ETag chỉ dựa trên version của order nhưng link còn phụ thuộc cấu hình route, quyền người dùng hoặc trạng thái liên quan khác, ETag có thể không còn đại diện đầy đủ cho representation. Với representation cá nhân hóa, hãy bảo đảm validator được tạo riêng cho biến thể tương ứng hoặc tắt shared caching.
+The ETag must change whenever any part of the representation changes. If the ETag is based solely on the order's version while links also depend on route config, user permissions, or other related state, the ETag may fail to fully represent the representation. For personalized representations, ensure validators are generated per variant or disable shared caching.
 
-Một cách đơn giản cho strong ETag là hash bytes representation sau serialize. Cách này chính xác với nội dung được serialize nhưng có thể tốn CPU và chỉ phát hiện thay đổi sau khi đã dựng body. Một ETag dựa trên aggregate version hiệu quả hơn nếu mọi thay đổi ảnh hưởng representation đều tăng version đó và các dependency bên ngoài được kiểm soát.
+A simple approach for a strong ETag is hashing the serialized representation bytes. This accurately matches serialized content, though it consumes CPU and detects changes only after building the body. An ETag based on an aggregate version is more efficient if every change affecting the representation increments that version and external dependencies are controlled.
 
-Ví dụ controller dùng revision của aggregate làm ETag:
+Example controller using an aggregate revision as the ETag:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -245,13 +245,13 @@ class OrderController {
 }
 ~~~
 
-Ví dụ này chỉ đúng khi order.getVersion() tăng mỗi lần bất kỳ dữ liệu hoặc link/affordance nào trong representation phụ thuộc vào order thay đổi. Nếu representation chứa thông tin từ customer, shipment hoặc policy có version độc lập, cần kết hợp validator của các dependency hoặc hash representation hoàn chỉnh.
+This example is only accurate when order.getVersion() increments whenever any data or link/affordance in the representation depending on the order changes. If the representation includes information from customer, shipment, or policies with independent versions, combine the dependency validators or hash the complete representation.
 
-Spring MVC có thể xử lý conditional request với ETag/Last-Modified qua WebRequest.checkNotModified(...) hoặc các cơ chế tương ứng. Khi dùng, hãy kiểm tra validator trước khi thực hiện công việc dựng body tốn kém và bảo đảm validator phản ánh đúng representation mà client được nhận.
+Spring MVC can handle conditional requests with ETag/Last-Modified via WebRequest.checkNotModified(...) or equivalent mechanisms. When using it, check the validator before performing expensive body-building work and ensure the validator reflects the exact representation the client receives.
 
-## Spring Cache và invalidation theo key
+## Spring Cache and key-based invalidation
 
-Application cache có thể lưu dữ liệu hoặc representation để tránh truy vấn và mapping lặp lại. Ví dụ cache một order theo ID:
+Application caching can store data or representations to avoid repeated queries and mapping. Example of caching an order by ID:
 
 ~~~java
 import java.util.UUID;
@@ -276,7 +276,7 @@ class OrderQueryService {
 }
 ~~~
 
-Khi state thay đổi, evict key tương ứng:
+When state changes, evict the corresponding key:
 
 ~~~java
 import java.util.UUID;
@@ -304,11 +304,11 @@ class OrderCommandServiceWithCacheEvict {
 }
 ~~~
 
-Đây là một cách minh họa riêng cho evict bằng annotation. Khi dùng cùng transaction, cần kiểm tra thứ tự advisor như phần trên; ví dụ transactional event ở phần tiếp theo là lựa chọn khác khi muốn ràng buộc invalidation vào AFTER_COMMIT. Không khai báo hai lớp cùng tên trong một package.
+This illustrates annotation-based eviction on its own. When combined with transactions, verify advisor ordering as noted above; the transactional event example in the next section is another option when you want to bind invalidation to AFTER_COMMIT. Do not declare two classes with the same name in one package.
 
-@CacheEvict mặc định evict sau khi method invocation thành công (beforeInvocation = false). Tuy nhiên, nếu method đang chạy trong transaction, thứ tự advisor của cache và transaction có thể khiến eviction xảy ra trước khi transaction commit. Với yêu cầu invalidation chỉ sau commit, không nên dựa vào thứ tự interceptor mặc định; hãy dùng event listener ở phase AFTER_COMMIT hoặc cơ chế đồng bộ transaction rõ ràng.
+@CacheEvict defaults to evicting after successful method invocation (beforeInvocation = false). However, if the method runs within a transaction, advisor ordering between cache and transaction aspects can cause eviction to occur before transaction commit. When invalidation must occur strictly after commit, do not rely on default interceptor ordering; use an event listener in the AFTER_COMMIT phase or explicit transaction synchronization.
 
-Nếu cache lưu collection/search result, một thay đổi order có thể ảnh hưởng nhiều key. Có thể evict cả cache region:
+If a cache stores collection/search results, a single order change can affect multiple keys. You can evict the entire cache region:
 
 ~~~java
 @CacheEvict(cacheNames = "orderSearch", allEntries = true)
@@ -316,23 +316,23 @@ public void invalidateOrderSearchResults() {
 }
 ~~~
 
-Đoạn trên minh họa thao tác evict region; trong ứng dụng thực tế nên gọi nó từ một Spring bean riêng hoặc dùng CacheManager trong listener. allEntries = true đơn giản nhưng có thể xóa nhiều dữ liệu hơn cần thiết. Với hệ thống lớn, tag hoặc dependency index giúp invalidation có mục tiêu hơn.
+The snippet illustrates region eviction; in a real application, invoke it from a separate Spring bean or use CacheManager inside a listener. allEntries = true is simple, but may clear more entries than necessary. In larger systems, tags or dependency indexes make invalidation more targeted.
 
-Lưu ý: Spring Cache annotations hoạt động qua Spring proxy. Gọi một method @CacheEvict từ method khác trong cùng instance (self-invocation) thường không đi qua proxy, nên annotation không được áp dụng như mong đợi. Tách thao tác cache ra bean được inject hoặc dùng CacheManager trực tiếp.
+Note: Spring Cache annotations work via Spring proxies. Calling a @CacheEvict method from another method in the same instance (self-invocation) typically bypasses the proxy, so the annotation will not apply as expected. Separate cache operations into an injected bean or use CacheManager directly.
 
-## Chỉ invalidation sau khi transaction commit
+## Invalidate only after transaction commit
 
-Nếu evict cache trước khi transaction commit, request GET đồng thời có thể đọc database state cũ rồi nạp lại giá trị cũ vào cache ngay sau eviction. Kết quả là transaction commit xong nhưng cache vẫn chứa state cũ.
+If a cache is evicted before the transaction commits, a concurrent GET request can read the stale database state and repopulate the cache with the old value immediately after eviction. As a result, the transaction commits while the cache still holds the old state.
 
-Luồng an toàn hơn:
+Safer flow:
 
-1. Command tải aggregate và kiểm tra state hiện tại.
-2. Command thay đổi state và lưu dữ liệu trong transaction.
-3. Transaction commit thành công.
-4. Event listener evict application cache và gửi yêu cầu purge HTTP cache.
-5. Request đọc tiếp theo lấy state mới và tạo representation mới.
+1. Command loads the aggregate and validates current state.
+2. Command changes state and persists data within a transaction.
+3. Transaction commits successfully.
+4. Event listener evicts application caches and dispatches HTTP cache purge requests.
+5. Subsequent read requests fetch the new state and build the new representation.
 
-Spring hỗ trợ transactional event:
+Spring supports transactional events:
 
 ~~~java
 import java.util.UUID;
@@ -343,7 +343,7 @@ public record OrderStateChanged(
 }
 ~~~
 
-Command phát event trong transaction:
+Command publishes the event inside the transaction:
 
 ~~~java
 import org.springframework.context.ApplicationEventPublisher;
@@ -375,7 +375,7 @@ class OrderCommandService {
 }
 ~~~
 
-Listener xử lý sau commit:
+Listener handles post-commit invalidation:
 
 ~~~java
 import org.springframework.cache.CacheManager;
@@ -402,22 +402,22 @@ class OrderCacheInvalidator {
 }
 ~~~
 
-Listener chỉ chạy sau khi transaction commit. Nếu transaction rollback, listener không thực hiện invalidation. Trong production, kiểm tra cache region có tồn tại trước khi evict hoặc khai báo đầy đủ cache names trong cấu hình.
+The listener runs only after the transaction commits. If the transaction rolls back, the listener does not perform invalidation. In production, verify the cache region exists before evicting or declare all cache names explicitly in configuration.
 
-Transactional application event không phải message bền vững và chỉ được phát trong process hiện tại. Nếu ứng dụng chạy nhiều instance với local cache như Caffeine, listener trên một node không tự xóa cache của các node còn lại. Hãy dùng cache phân tán, publish invalidation tới mọi node hoặc phát sự kiện qua message broker.
+Transactional application events are not durable messages and are only published within the current process. If the application runs multiple instances with local caches such as Caffeine, a listener on one node does not automatically clear caches on other nodes. Use a distributed cache, broadcast invalidation to all nodes, or publish events via a message broker.
 
-Nếu tiến trình chết sau khi database commit nhưng trước khi listener hoàn thành, invalidation có thể bị mất. Với hệ thống cần bảo đảm event không bị thất lạc, hãy ghi một outbox record trong cùng transaction với thay đổi domain; worker đọc outbox, thực hiện evict/purge và đánh dấu event đã xử lý. Event cần idempotent để có thể retry an toàn.
+If the process crashes after database commit but before the listener finishes, invalidation can be lost. For systems requiring guaranteed event delivery, write an outbox record within the same transaction as the domain change; a worker reads the outbox, executes evict/purge, and marks the event processed. Events should be idempotent so retries are safe.
 
-## Invalidation CDN và reverse proxy
+## CDN and reverse proxy invalidation
 
-Spring Cache không điều khiển CDN. Nếu response được lưu ở CDN, ứng dụng cần cơ chế purge mà CDN hỗ trợ, ví dụ:
+Spring Cache does not control CDNs. If responses are stored on a CDN, the application needs a purge mechanism supported by that CDN, for example:
 
-- Purge một URL cụ thể.
-- Purge theo surrogate key hoặc cache tag.
-- Gắn tag order-o-42, customer-c-7, orders vào response; sau transition purge các tag liên quan.
-- Đặt TTL ngắn và dùng revalidation nếu provider không hỗ trợ purge chính xác.
+- Purging a specific URL.
+- Purging by surrogate key or cache tag.
+- Attaching tags order-o-42, customer-c-7, orders to responses; after transitions, purging related tags.
+- Setting short TTLs and relying on revalidation if the provider lacks precise purging.
 
-Ví dụ về ý tưởng tag (header cụ thể phụ thuộc CDN):
+Example of the tag concept (exact header depends on the CDN):
 
 ~~~http
 HTTP/1.1 200 OK
@@ -426,13 +426,13 @@ Cache-Control: public, max-age=30, s-maxage=120
 Surrogate-Key: order-o-42 customer-c-7 orders
 ~~~
 
-Khi order đổi state, publisher gửi purge cho order-o-42, customer-c-7 và các tag collection/search liên quan. Đây là extension riêng của CDN, không phải header HTTP chuẩn mà mọi cache đều hiểu.
+When an order changes state, the publisher sends purges for order-o-42, customer-c-7, and related collection/search tags. This is a CDN-specific extension, not a standard HTTP header understood by every cache.
 
-Nếu API trả representation phụ thuộc quyền, không đưa nó vào shared cache công khai chỉ để dễ purge. Hãy dùng private/no-store hoặc cấu hình shared cache key và authorization rất cẩn thận. Purge không thay thế phân quyền.
+If an API returns permission-dependent representations, never put them in a public shared cache just to make purging convenient. Use private/no-store or configure shared cache keys and authorization very carefully. Purging does not replace authorization.
 
-## Invalidation bằng dependency tags
+## Invalidation using dependency tags
 
-Khi một resource xuất hiện trong nhiều representation, có thể mô hình hóa dependency:
+When a resource appears across multiple representations, dependencies can be modeled as:
 
 ~~~text
 Order o-42 changes
@@ -450,51 +450,51 @@ Order o-42 changes
    +--> /api/dashboard
 ~~~
 
-Nếu mỗi URI có cache key độc lập, application cần biết key nào bị ảnh hưởng. Hai cách phổ biến:
+If each URI has an independent cache key, the application needs to know which keys are affected. Two common approaches:
 
-**Evict theo key cụ thể:** event mang order ID, customer ID và các aggregate liên quan. Listener evict cache key tương ứng. Cách này hiệu quả khi dependency rõ và số key nhỏ.
+**Evict by specific keys:** the event carries order ID, customer ID, and related aggregates. The listener evicts the corresponding cache keys. This works well when dependencies are clear and key counts are small.
 
-**Evict theo region/tag:** event mang tag, cache index tìm mọi key chứa tag đó rồi purge. Cách này linh hoạt cho nhiều query/filter nhưng cần quản lý index và dọn tag cũ.
+**Evict by region/tag:** the event carries tags, and a cache index finds every key associated with that tag and purges it. This scales flexibly across many queries/filters, but requires maintaining the index and cleaning up stale tags.
 
-Không nên tạo tag quá rộng cho mọi state change nếu cache có traffic lớn; purge toàn bộ collection có thể làm cache stampede khi nhiều client đồng thời tải lại. Có thể stagger refresh, dùng TTL ngắn, stale-while-revalidate ở nơi chấp nhận được hoặc chủ động warm các key phổ biến sau commit.
+Do not create overly broad tags for every state change under high traffic; purging entire collections can trigger a cache stampede as many clients reload simultaneously. You can stagger refreshes, use short TTLs, use stale-while-revalidate where acceptable, or proactively warm hot keys after commit.
 
-## Cache stampede và request đồng thời
+## Cache stampede and concurrent requests
 
-Khi evict một key phổ biến, nhiều request có thể cùng truy vấn database và dựng representation mới. Đây là cache stampede. Một số biện pháp:
+When a popular key is evicted, many requests may hit the database simultaneously and rebuild the new representation. This is a cache stampede. Mitigations include:
 
-- Dùng single-flight/request coalescing để một request nạp cache, các request khác chờ kết quả.
-- Dùng refresh-ahead hoặc stale-while-revalidate cho dữ liệu không nhạy cảm.
-- Thêm jitter vào TTL để tránh nhiều key hết hạn cùng lúc.
-- Warm cache sau commit cho một số representation có traffic cao.
-- Giới hạn concurrency và bảo vệ database bằng timeout/bulkhead.
+- Using single-flight/request coalescing so one request populates the cache while others wait for the result.
+- Using refresh-ahead or stale-while-revalidate for non-sensitive data.
+- Adding jitter to TTLs to prevent many keys from expiring simultaneously.
+- Warming caches after commit for select high-traffic representations.
+- Limiting concurrency and protecting the database with timeouts/bulkheads.
 
-Không giữ stale hypermedia action quá lâu nếu hành động có thể gây tác động nghiệp vụ. Với representation có affordance quan trọng, revalidation hoặc TTL ngắn thường phù hợp hơn stale-while-revalidate kéo dài.
+Do not retain stale hypermedia actions for too long if the action carries business impact. For representations with critical affordances, revalidation or short TTLs are usually more appropriate than extended stale-while-revalidate.
 
-## Cache key phải tính đến biến thể representation
+## Cache keys must account for representation variants
 
-Cùng một resource URI có thể trả representation khác nhau theo:
+The same resource URI can return different representations depending on:
 
-- Accept (HAL, HAL-FORMS hoặc JSON khác).
-- Ngôn ngữ qua Accept-Language.
-- Principal/tenant nếu field hoặc link phụ thuộc quyền.
-- Query parameter như filter, sort, page và projection.
-- Host/proxy prefix nếu absolute link được tạo theo forwarded headers.
+- Accept (HAL, HAL-FORMS, or another JSON format).
+- Language via Accept-Language.
+- Principal/tenant if fields or links depend on permissions.
+- Query parameters such as filters, sort, page, and projection.
+- Host/proxy prefix if absolute links are generated from forwarded headers.
 
-Cache key phải phân biệt những biến thể ảnh hưởng body. HTTP cache dùng Vary để chỉ ra request headers liên quan, ví dụ:
+Cache keys must distinguish variants that alter the body. HTTP caches use Vary to declare relevant request headers, for example:
 
 ~~~http
 Vary: Accept, Accept-Language
 ~~~
 
-Không dùng Vary thay cho thiết kế cache key của Spring Cache; application cache phải tự bao gồm mọi input ảnh hưởng kết quả. Với representation cá nhân hóa, ưu tiên Cache-Control: private hoặc no-store trừ khi shared cache được cấu hình rõ để phân tách người dùng/tenant.
+Do not rely on Vary as a substitute for Spring Cache key design; the application cache must explicitly include every input affecting the result. For personalized representations, prefer Cache-Control: private or no-store unless shared caches are explicitly configured to partition by user/tenant.
 
-Nếu query result cache chỉ key theo status nhưng bỏ tenantId, dữ liệu tenant này có thể được trả cho tenant khác. Đây là lỗi phân tách dữ liệu nghiêm trọng, không chỉ là vấn đề stale data.
+If a query result cache keys only by status while omitting tenantId, one tenant's data can be returned to another tenant. That is a severe data-isolation breach, not merely a stale-data issue.
 
-## Xử lý state transition và optimistic locking
+## Handling state transitions and optimistic locking
 
-Hai command đồng thời có thể cùng đọc order PENDING. Một request phê duyệt, request còn lại hủy. Nếu cả hai đều thành công dựa trên state cũ, cache invalidation sau đó không thể sửa được lỗi nghiệp vụ.
+Two concurrent commands may both read a PENDING order. One request approves while the other cancels. If both succeed based on stale state, subsequent cache invalidation cannot fix the resulting business corruption.
 
-Domain command cần bảo vệ transition bằng transaction và concurrency control. Ví dụ entity dùng optimistic locking:
+Domain commands must protect transitions with transactions and concurrency control. Example entity using optimistic locking:
 
 ~~~java
 import java.util.UUID;
@@ -512,15 +512,15 @@ class Order {
     @Version
     private long version;
 
-    // Domain state và các phương thức transition.
+    // Domain state and transition methods.
 }
 ~~~
 
-@Version giúp persistence provider phát hiện cập nhật đồng thời. Khi conflict xảy ra, ứng dụng cần trả lỗi phù hợp, thường là 409 Conflict hoặc 412 Precondition Failed nếu client dùng If-Match. Chỉ publish event invalidation sau khi transaction commit thành công; transaction rollback không được phát event state change như thể đã cập nhật.
+@Version lets the persistence provider detect concurrent updates. When a conflict occurs, the application must return an appropriate error, typically 409 Conflict or 412 Precondition Failed if the client used If-Match. Only publish invalidation events after the transaction commits successfully; rolled-back transactions must never emit state-change events as if the update succeeded.
 
-## Kiểm thử invalidation
+## Testing invalidation
 
-Test cần chứng minh cache được nạp, state thay đổi, cache cũ bị evict sau commit và request tiếp theo thấy representation mới. Có thể dùng Spring Cache với cache manager test:
+Tests should prove the cache is populated, state changes, the stale cache is evicted after commit, and the next request sees the new representation. You can use Spring Cache with a test cache manager:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -562,11 +562,11 @@ class OrderCacheInvalidationTest {
 }
 ~~~
 
-Test giả định fixture orderId tồn tại ở trạng thái PENDING và transaction của command commit trước khi assertion chạy. Không đánh dấu test method @Transactional nếu muốn kiểm tra listener AFTER_COMMIT theo transaction thực của command; test transaction bao ngoài có thể trì hoãn commit đến cuối test và làm kết quả khác kỳ vọng.
+The test assumes the orderId fixture exists in PENDING state and the command's transaction commits before assertions run. Do not annotate the test method with @Transactional if you want to verify the AFTER_COMMIT listener on the command's real transaction; an enclosing test transaction can defer commit until the end of the test and alter expected results.
 
-Order, OrderStatus, OrderRepository, OrderNotFoundException, OrderModel, AccountService và các DTO trong ví dụ là kiểu domain/ứng dụng do dự án định nghĩa. Các đoạn code được tách theo từng tình huống; không ghép những lớp cùng tên thành nhiều khai báo trong một package.
+Order, OrderStatus, OrderRepository, OrderNotFoundException, OrderModel, AccountService, and DTOs in the examples are project-defined domain/application types. Code snippets are separated by scenario; do not combine classes of the same name into multiple declarations within a single package.
 
-Test cho HTTP cache cần kiểm tra validator và cache headers:
+HTTP cache tests should verify validators and cache headers:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -580,49 +580,49 @@ mockMvc.perform(get("/api/orders/o-42")
     .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-cache")));
 ~~~
 
-Sau state transition, test nên gửi If-None-Match với ETag cũ và xác nhận server không trả 304 cho representation mới. Nếu response là personalized, kiểm tra private hoặc no-store theo chính sách.
+After a state transition, tests should send If-None-Match with the old ETag and verify the server does not return 304 for the new representation. If the response is personalized, verify private or no-store per policy.
 
-Với CDN purge hoặc outbox, kiểm tra event chứa đúng các tag/URI phụ thuộc, retry không purge sai tenant và event chỉ được phát sau commit. Không cần gọi CDN thật trong unit test; dùng adapter giả lập và kiểm tra command gửi đến provider.
+For CDN purges or outboxes, verify that events contain the right dependent tags/URIs, retries do not purge the wrong tenant, and events are only emitted after commit. Do not call a real CDN in unit tests; use a mock adapter and inspect the commands sent to the provider.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Problem | Consequence | How to fix |
 | --- | --- | --- |
-| Nghĩ POST tự xóa mọi GET liên quan | Collection, search và dashboard vẫn stale. | Purge các URI/tag phụ thuộc sau commit. |
-| Dùng @CacheEvict để xóa CDN | Browser/proxy cache không thay đổi. | Tách application cache invalidation và HTTP cache purge. |
-| Evict trước khi transaction commit | GET đồng thời có thể nạp lại state cũ. | Xử lý event ở AFTER_COMMIT hoặc dùng outbox. |
-| Chỉ cache DTO field, bỏ qua link | Affordance cũ vẫn xuất hiện sau state transition. | Invalidate toàn bộ representation có hypermedia metadata. |
-| ETag chỉ dựa trên entity version trong khi link phụ thuộc dữ liệu khác | Client nhận 304 cho representation đã thay đổi. | Validator phải bao phủ mọi dependency ảnh hưởng body. |
-| Dùng cache key thiếu tenant/filter/projection | Trả nhầm dữ liệu hoặc kết quả truy vấn. | Đưa mọi biến thể ảnh hưởng representation vào cache key. |
-| Xóa toàn bộ cache cho mọi command | Cache miss tăng và có thể tạo stampede. | Evict key/tag có mục tiêu khi có thể. |
-| Dựa vào TTL dài để giải quyết mọi invalidation | Client tiếp tục thấy link/action đã lỗi thời. | Chọn TTL theo rủi ro và kết hợp revalidation/purge. |
-| Phát event trước commit | Transaction rollback nhưng cache đã bị xóa hoặc consumer nhận state chưa tồn tại. | Publish event trong transaction và xử lý sau commit. |
+| Assuming POST clears all related GETs | Collections, search, and dashboards remain stale. | Purge dependent URIs/tags after commit. |
+| Using @CacheEvict to clear a CDN | Browser/proxy caches remain unchanged. | Separate application cache invalidation from HTTP cache purging. |
+| Evicting before transaction commit | Concurrent GETs may reload stale state. | Handle events in AFTER_COMMIT or use an outbox. |
+| Caching only DTO fields, ignoring links | Old affordances still appear after state transition. | Invalidate the entire representation including hypermedia metadata. |
+| Basing ETag solely on entity version when links depend on other data | Clients receive 304 for a changed representation. | Validator must cover every dependency affecting the body. |
+| Using cache keys missing tenant/filter/projection | Returns wrong data or query results. | Include every variant affecting the representation in the cache key. |
+| Clearing entire caches on every command | Cache misses spike and may cause stampedes. | Evict targeted keys/tags whenever possible. |
+| Relying on long TTLs for all invalidation | Clients keep seeing obsolete links/actions. | Pick TTLs by risk and combine with revalidation/purging. |
+| Emitting events before commit | Transaction rolls back yet caches are cleared or consumers see non-existent state. | Publish events inside the transaction and process after commit. |
 
-## Quy trình thiết kế invalidation
+## Invalidation design workflow
 
-Với mỗi command làm thay đổi state, hãy thực hiện các bước:
+For every state-changing command, follow these steps:
 
-1. Xác định aggregate và state transition có thể xảy ra.
-2. Liệt kê detail, collection, search, projection và dashboard representation phụ thuộc.
-3. Xác định lớp cache của từng representation: Spring Cache, browser, CDN hay proxy.
-4. Chọn chính sách freshness: TTL, no-cache, private, no-store, ETag hoặc Last-Modified.
-5. Sau commit, evict application keys và phát purge event cho shared HTTP cache khi cần.
-6. Bảo đảm event bền vững bằng outbox nếu invalidation phân tán cần độ tin cậy cao.
-7. Kiểm thử state mới, ETag mới, link/affordance mới và các URI collection/search bị ảnh hưởng.
-8. Theo dõi cache hit/miss, purge latency, stale response và lỗi nạp lại sau eviction.
+1. Identify the aggregate and possible state transitions.
+2. List dependent detail, collection, search, projection, and dashboard representations.
+3. Identify the cache layer of each representation: Spring Cache, browser, CDN, or proxy.
+4. Choose freshness policy: TTL, no-cache, private, no-store, ETag, or Last-Modified.
+5. After commit, evict application keys and emit purge events for shared HTTP caches when needed.
+6. Ensure event durability via an outbox if distributed invalidation requires high reliability.
+7. Test new state, new ETag, updated links/affordances, and affected collection/search URIs.
+8. Monitor cache hit/miss ratios, purge latency, stale responses, and reload errors after eviction.
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Xem link, affordance và embedded resources là một phần của representation cần invalidation.
-- Lập dependency giữa domain state và mọi URI/representation phụ thuộc.
-- Phân biệt Spring Cache với HTTP cache ở browser, proxy và CDN.
-- Không kỳ vọng unsafe HTTP method tự invalidation mọi URI liên quan.
-- Dùng ETag/Last-Modified để revalidate; validator phải phản ánh mọi thay đổi của representation.
-- Evict application cache sau transaction commit, không trước khi dữ liệu được xác nhận.
-- Dùng transactional outbox khi invalidation phân tán cần độ tin cậy cao.
-- Dùng tag/purge có mục tiêu cho collection, search và aggregate response ở shared cache.
-- Thiết kế cache key theo tenant, principal, media type, filter và projection khi chúng ảnh hưởng body.
-- Giữ endpoint command kiểm tra lại quyền và state dù client đang dùng link đã cache.
-- Đặt TTL làm giới hạn stale cuối cùng và theo dõi độ trễ invalidation.
+- Treat links, affordances, and embedded resources as part of the representation needing invalidation.
+- Map dependencies between domain state and every dependent URI/representation.
+- Distinguish Spring Cache from HTTP caches in browsers, proxies, and CDNs.
+- Do not expect unsafe HTTP methods to automatically invalidate all related URIs.
+- Use ETag/Last-Modified to revalidate; validators must reflect every change to the representation.
+- Evict application caches after transaction commit, never before data is committed.
+- Use a transactional outbox when distributed invalidation requires high reliability.
+- Use targeted tags/purges for collection, search, and aggregate responses in shared caches.
+- Design cache keys with tenant, principal, media type, filters, and projections whenever they affect the body.
+- Keep command endpoints re-validating permissions and state even when clients follow cached links.
+- Set TTL as a final staleness bound and monitor invalidation latency.
 
-Invalidation khi state đổi bảo đảm cache không tiếp tục đại diện cho một trạng thái nghiệp vụ đã lỗi thời. Với Spring HATEOAS, điều đó bao gồm cả dữ liệu, link và affordance được công bố cho client. Khi xác định đúng dependency, phân biệt các lớp cache, evict sau commit và dùng validator hoặc purge phù hợp, API có thể giữ hiệu năng mà vẫn phản ánh đúng khả năng hiện tại của resource.
+Invalidation on state changes ensures caches do not continue representing an outdated business state. With Spring HATEOAS, that includes data, links, and affordances advertised to clients. By mapping dependencies accurately, separating cache layers, evicting after commit, and using proper validators or purges, an API can maintain high performance while accurately reflecting current resource capabilities.

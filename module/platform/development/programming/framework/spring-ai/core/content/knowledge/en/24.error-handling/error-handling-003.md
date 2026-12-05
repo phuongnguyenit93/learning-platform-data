@@ -1,55 +1,55 @@
-# Xử lý giới hạn tốc độ, hết hạn mức và dịch vụ tạm gián đoạn
+# Handling Rate Limits, Quota Exhaustion, and Temporary Service Outages
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot thường gọi mô hình thông qua `ChatModel` hoặc `ChatClient`. Các lời gọi này phụ thuộc vào quota, rate limit, năng lực xử lý và tình trạng mạng của provider. Ngay cả khi prompt và cấu hình đúng, request vẫn có thể bị từ chối vì gửi quá nhanh, dùng hết ngân sách, provider đang quá tải hoặc dịch vụ tạm thời không khả dụng.
+In the **SPRING_AI_CORE** module, Spring Boot applications typically call models through `ChatModel` or `ChatClient`. These calls depend on the provider's quota, rate limits, processing capacity, and network conditions. Even with a valid prompt and configuration, requests can still be rejected due to sending too fast, exhausting budget, provider overload, or temporary service unavailability.
 
-Ứng dụng cần phân biệt các tình huống đó để chọn cách xử lý phù hợp. Rate limit thường có thể thử lại sau một khoảng chờ; quota/billing exhaustion thường cần thay đổi ngân sách hoặc cấu hình; lỗi dịch vụ tạm thời có thể cần retry có giới hạn hoặc circuit breaker. Nếu coi mọi lỗi là một loại và retry ngay, hệ thống có thể làm tình trạng quá tải nặng hơn, tăng chi phí và giữ request người dùng chờ quá lâu.
+Applications must distinguish these situations to choose the appropriate response. Rate limits can typically be retried after a delay; quota/billing exhaustion usually requires changing budget or configuration; temporary service errors may call for bounded retries or a circuit breaker. Treating all errors identically and retrying immediately can worsen overload, raise costs, and keep user requests waiting too long.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt rate limit, quota exhaustion, billing limit và provider outage.
-- Nhận diện các mã lỗi thường gặp như `429`, `503`, `502`, `504` và mã riêng của provider.
-- Đọc `Retry-After` và áp dụng backoff có jitter.
-- Thiết kế retry có giới hạn theo deadline và loại request.
-- Dùng rate limiter, concurrency limit, bulkhead và circuit breaker để bảo vệ ứng dụng.
-- Xây dựng fallback hoặc chuyển provider có kiểm soát.
-- Phân loại lỗi trong service Spring AI, quan sát và kiểm thử các kịch bản giới hạn.
+- Distinguish rate limits, quota exhaustion, billing limits, and provider outages.
+- Identify common error codes such as `429`, `503`, `502`, `504`, and provider-specific codes.
+- Parse `Retry-After` and apply backoff with jitter.
+- Design bounded retries constrained by deadline and request type.
+- Use rate limiters, concurrency limits, bulkheads, and circuit breakers to protect the application.
+- Implement controlled fallbacks or provider switching.
+- Classify errors in Spring AI services, observe them, and test limit scenarios.
 
-## 1. Phân biệt rate limit, quota và gián đoạn dịch vụ
+## 1. Distinguishing Rate Limits, Quotas, and Service Outages
 
-Các thuật ngữ thường xuất hiện cùng nhau nhưng không có cùng cách khắc phục:
+These terms often appear together but do not share the same resolution:
 
-| Tình huống | Ý nghĩa | Hành động thường phù hợp |
+| Situation | Meaning | Typical Appropriate Action |
 |---|---|---|
-| Request rate limit | Gửi quá nhiều request trong một khoảng thời gian. | Chờ theo hướng dẫn của provider, giảm tốc độ hoặc phân phối tải. |
-| Token rate limit | Lượng token đầu vào/đầu ra vượt ngân sách trong một cửa sổ thời gian. | Giảm token/request, giới hạn concurrency hoặc chờ cửa sổ quota làm mới. |
-| Concurrency limit | Có quá nhiều request đang chạy đồng thời. | Giảm số request song song, xếp hàng có giới hạn hoặc thử lại sau. |
-| Project/organization quota | Dự án hoặc tổ chức đã dùng hết hạn mức được cấp trong kỳ. | Kiểm tra quota, cấu hình project và yêu cầu tăng hạn mức nếu cần. |
-| Billing exhaustion | Tài khoản hết số dư, ngân sách hoặc bị giới hạn thanh toán. | Kiểm tra billing và cấu hình tài khoản; retry ngay không giải quyết được. |
-| Provider overload/outage | Dịch vụ provider đang quá tải hoặc không khả dụng. | Backoff, circuit breaker, fallback đã phê duyệt hoặc thông báo tạm gián đoạn. |
-| Network/gateway failure | Kết nối, DNS, TLS, proxy hoặc gateway gặp lỗi. | Phân loại lỗi, kiểm tra hạ tầng và retry có giới hạn nếu lỗi tạm thời. |
+| Request rate limit | Sending too many requests within a time window. | Wait per provider guidance, throttle rate, or distribute load. |
+| Token rate limit | Input/output token volume exceeds budget within a time window. | Reduce tokens/request, limit concurrency, or wait for the quota window to reset. |
+| Concurrency limit | Too many requests running simultaneously. | Reduce parallel requests, use a bounded queue, or retry later. |
+| Project/organization quota | The project or organization has exhausted its allocated period quota. | Check quota, project configuration, and request a quota increase if needed. |
+| Billing exhaustion | Account ran out of credits, budget, or hit a billing cap. | Check billing and account configuration; immediate retries will not help. |
+| Provider overload/outage | Provider service is overloaded or unavailable. | Backoff, circuit breaker, approved fallback, or report temporary disruption. |
+| Network/gateway failure | Connection, DNS, TLS, proxy, or gateway failure. | Classify error, check infrastructure, and perform bounded retry if transient. |
 
-Một số provider trả `429 Too Many Requests` cho cả rate limit lẫn quota/billing limit. Do đó, chỉ nhìn HTTP status `429` chưa đủ để quyết định retry. Cần đọc mã lỗi, error type hoặc thông điệp máy đọc được theo hợp đồng API của provider. Không phân tích chuỗi thông báo tự do như cách duy nhất để quyết định.
+Some providers return `429 Too Many Requests` for both rate limits and quota/billing limits. Consequently, checking only the `429` HTTP status is insufficient to decide whether to retry. You must read the error code, error type, or machine-readable fields defined by the provider's API contract. Do not rely on parsing free-form message strings as the sole decision basis.
 
-## 2. Nhận diện các mã lỗi thường gặp
+## 2. Recognizing Common Error Codes
 
-Mã HTTP là tín hiệu đầu tiên; chi tiết cuối cùng phụ thuộc provider và endpoint:
+HTTP codes are the first signal; final details depend on the provider and endpoint:
 
-| Mã/trạng thái | Ý nghĩa phổ biến | Cách diễn giải trong ứng dụng |
+| Code/Status | Common Meaning | Application Interpretation |
 |---|---|---|
-| `429` | Rate limit hoặc quota-related rejection. | Xác định đây là giới hạn tạm thời hay quota/billing đã hết. |
-| `503` | Service unavailable hoặc provider overload. | Có thể thử lại sau nếu request an toàn và còn deadline. |
-| `502` | Gateway nhận phản hồi không hợp lệ từ upstream. | Có thể là sự cố tạm thời ở provider/proxy; ghi nhận nguồn lỗi. |
-| `504` | Gateway/provider timeout. | Request đã vượt thời gian chờ; retry cần cân nhắc chi phí và khả năng provider vẫn xử lý. |
-| `500` | Lỗi nội bộ phía server. | Không mặc định mọi `500` đều retry; phân loại theo mã lỗi và tần suất. |
-| `400` | Payload, tham số hoặc model không hợp lệ. | Sửa request/configuration; không retry nguyên request. |
-| `401` / `403` | Credential, quyền hoặc project không hợp lệ. | Kiểm tra secret, quyền và cấu hình; không retry cùng thông tin. |
-| `529` hoặc mã riêng | Một số provider dùng mã riêng để báo overload. | Ánh xạ theo tài liệu provider; không coi đây là mã chuẩn chung. |
+| `429` | Rate limit or quota-related rejection. | Determine whether it is a temporary limit or exhausted quota/billing. |
+| `503` | Service unavailable or provider overload. | May retry later if the request is safe and deadline permits. |
+| `502` | Gateway received an invalid response from upstream. | May be a temporary provider/proxy issue; record error source. |
+| `504` | Gateway/provider timeout. | Request exceeded wait time; retrying must weigh cost and the possibility the provider still processed it. |
+| `500` | Server-side internal error. | Do not assume every `500` is retryable; classify by error code and frequency. |
+| `400` | Invalid payload, parameters, or model. | Fix request/configuration; do not retry the request as-is. |
+| `401` / `403` | Invalid credentials, permissions, or project. | Check secrets, permissions, and configuration; do not retry with the same credentials. |
+| `529` or custom code | Some providers use custom codes to report overload. | Map per provider documentation; do not treat as a universal standard code. |
 
-HTTP status có thể bị proxy hoặc gateway thay đổi. Khi có thể, lưu cả status, provider error code, endpoint/model và response ID; loại bỏ credential hoặc payload nhạy cảm khỏi log.
+HTTP statuses can be altered by proxies or gateways. Whenever possible, retain the status, provider error code, endpoint/model, and response ID; scrub credentials or sensitive payloads from logs.
 
-## 3. Phân loại lỗi ở ranh giới provider
+## 3. Classifying Errors at the Provider Boundary
 
-Các exception Spring AI/provider integration có thể khác nhau theo phiên bản và starter. Không nên để toàn bộ domain service phụ thuộc vào một tập exception riêng của từng provider. Hãy chuyển lỗi tại lớp adapter thành nhóm lỗi nội bộ ổn định:
+Spring AI/provider integration exceptions can vary across versions and starters. Do not let the entire domain service depend on each provider's specific exception set. Translate errors at the adapter layer into a stable internal error taxonomy:
 
 ```java
 import java.time.Duration;
@@ -76,13 +76,13 @@ public record AiProviderFailure(
 ) {}
 ```
 
-`AiProviderFailure` là kiểu do ứng dụng định nghĩa. Adapter nhận exception từ `ChatClient` hoặc HTTP client, đọc status/header/error code nếu có, rồi ánh xạ sang `AiFailureKind`. Không giả định mọi exception Spring AI đều cung cấp trực tiếp header `Retry-After`; có thể cần đọc metadata từ cause/provider response hoặc lớp HTTP client bên dưới.
+`AiProviderFailure` is an application-defined type. The adapter catches exceptions from `ChatClient` or the HTTP client, extracts status/headers/error codes if available, and maps them to `AiFailureKind`. Do not assume every Spring AI exception directly exposes the `Retry-After` header; you may need to read metadata from the cause, provider response, or underlying HTTP client layer.
 
-Một quy tắc phân loại tham khảo:
+A reference classification rule:
 
 ```java
 AiProviderFailure classify(ProviderException exception) {
-    // Pseudocode: dùng status và error code theo API provider cụ thể.
+    // Pseudocode: use status and error code according to the specific provider API.
     if (exception.isQuotaExhausted()) {
         return failure(AiFailureKind.QUOTA_EXHAUSTED, false);
     }
@@ -99,13 +99,13 @@ AiProviderFailure classify(ProviderException exception) {
 }
 ```
 
-Đây là pseudocode mô tả cách phân loại, không phải API exception có sẵn của Spring AI. Các phương thức `isQuotaExhausted()` và `failure(...)` cần được thay bằng logic của adapter thực tế. Nếu không xác định được loại lỗi, xử lý thận trọng: không retry liên tục và ghi nhận `UNKNOWN` để điều tra.
+This is pseudocode illustrating classification, not a built-in Spring AI exception API. Methods like `isQuotaExhausted()` and `failure(...)` must be replaced by real adapter logic. If the error kind cannot be determined, handle it conservatively: do not retry continuously and record `UNKNOWN` for investigation.
 
-## 4. Đọc Retry-After
+## 4. Reading Retry-After
 
-Một số response rate limit hoặc overload cung cấp header `Retry-After`. Header này có thể biểu diễn số giây cần chờ hoặc một thời điểm HTTP-date. Nếu provider gửi hướng dẫn này, ứng dụng nên ưu tiên tôn trọng nó thay vì retry ngay.
+Some rate limit or overload responses include a `Retry-After` header. This header may specify a number of seconds to wait or an HTTP-date timestamp. When a provider supplies this hint, the application should prioritize respecting it instead of retrying immediately.
 
-Ví dụ parse giá trị header:
+Example header value parser:
 
 ```java
 import java.time.Duration;
@@ -138,52 +138,52 @@ public Duration parseRetryAfter(String value, Instant now) {
 }
 ```
 
-Nếu header thiếu hoặc không hợp lệ, ứng dụng có thể dùng backoff nội bộ. Nếu `Retry-After` vượt deadline hoặc thời gian tối đa người dùng có thể chờ, không giữ request mở vô hạn; trả lỗi tạm thời hoặc chuyển sang xử lý nền. Không rút ngắn một thời gian chờ bắt buộc của provider chỉ để thử lại nhanh hơn.
+If the header is missing or invalid, the application can fall back to internal backoff. If `Retry-After` exceeds the deadline or the maximum time a user can wait, do not keep the request open indefinitely; return a temporary error or move to background processing. Do not shorten a mandatory provider wait duration just to retry faster.
 
-## 5. Backoff và jitter để tránh retry đồng loạt
+## 5. Backoff and Jitter to Avoid Thundering Herd Retries
 
-Retry ngay sau `429` hoặc `503` có thể khiến nhiều instance cùng gửi lại request tại một thời điểm, tạo đợt tải mới. Exponential backoff tăng dần thời gian chờ giữa các lần thử:
+Retrying immediately after `429` or `503` can cause multiple instances to resend requests at the exact same moment, creating a new traffic spike. Exponential backoff progressively increases the wait time between attempts:
 
 \[
 delay_n = \min(maxDelay, baseDelay \times 2^n)
 \]
 
-Jitter thêm một độ ngẫu nhiên để phân tán thời điểm retry. Một cách thường dùng là full jitter:
+Jitter adds randomness to spread out retry timing. A common approach is full jitter:
 
 \[
 actualDelay_n \sim Uniform(0, delay_n)
 \]
 
-Ví dụ, với `baseDelay = 500 ms`, các cửa sổ backoff trước khi áp dụng giới hạn có thể là 500 ms, 1 giây, 2 giây, 4 giây. Full jitter chọn một thời gian ngẫu nhiên trong từng cửa sổ. Giá trị cụ thể phải dựa trên SLA, provider guidance và deadline của ứng dụng.
+For example, with `baseDelay = 500 ms`, the backoff windows before capping are 500 ms, 1 second, 2 seconds, and 4 seconds. Full jitter picks a random duration within each window. Specific values must be based on your SLA, provider guidance, and application deadline.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Giới hạn số lần retry, thường chỉ một vài lần cho request đồng bộ.
-- Áp dụng jitter để các instance không retry cùng nhịp.
-- Tôn trọng `Retry-After` nếu có.
-- Không retry sau khi deadline đã hết.
-- Không retry lỗi request, authentication, permission hoặc quota/billing cố định.
-- Ghi nhận attempt riêng để tính đúng chi phí và chẩn đoán.
+- Cap the number of retries, typically just a few attempts for synchronous requests.
+- Apply jitter so instances do not retry in lockstep.
+- Respect `Retry-After` when present.
+- Do not retry after the deadline has expired.
+- Do not retry request, authentication, permission, or fixed quota/billing errors.
+- Record each attempt separately for accurate cost accounting and diagnostics.
 
-## 6. Chỉ retry khi request phù hợp
+## 6. Retry Only When the Request Is Suitable
 
-Một lỗi tạm thời không tự động có nghĩa request có thể gửi lại an toàn. Cần xem xét tác động của lần gọi trước:
+A transient error does not automatically mean the request can be safely resent. Evaluate the impact of the previous attempt:
 
-| Request/tình huống | Chính sách retry |
+| Request/Scenario | Retry Policy |
 |---|---|
-| Lời gọi chat chỉ sinh câu trả lời, lỗi trước khi nhận response | Có thể retry có giới hạn nếu còn deadline. Lần sinh lại có thể tạo nội dung khác và phát sinh chi phí mới. |
-| Timeout sau khi provider có thể đã xử lý | Không biết chắc provider đã hoàn tất hay chưa; cân nhắc request ID/idempotency nếu API hỗ trợ. |
-| Tool chỉ đọc dữ liệu | Có thể retry nếu thao tác đọc an toàn, giới hạn tải và deadline. |
-| Tool ghi dữ liệu hoặc thực hiện giao dịch | Chỉ retry khi backend có idempotency và kiểm tra trạng thái giao dịch. |
-| Quota/billing exhausted | Không retry tự động; cần thay đổi quota, billing hoặc cấu hình. |
-| Authentication/permission error | Không retry cùng credential hoặc quyền. |
-| Model trả nội dung không phù hợp policy | Không retry để tìm một câu trả lời khác nhằm né chính sách. |
+| Chat call only generating a response, failed before receiving response | May perform bounded retry if deadline remains. Regeneration may produce different content and incur new cost. |
+| Timeout after the provider may have processed | Uncertain whether the provider finished; consider request ID/idempotency if the API supports it. |
+| Read-only tool | May retry if the read operation is safe, within load limits and deadline. |
+| Data-writing or transactional tool | Retry only when the backend is idempotent and verifies transaction state. |
+| Quota/billing exhausted | Do not auto-retry; requires changing quota, billing, or configuration. |
+| Authentication/permission error | Do not retry with the same credentials or permissions. |
+| Model returns policy-violating content | Do not retry to fish for a different response that evades policy. |
 
-Nếu `ChatClient` được cấu hình tool calling, một lần gọi model có thể dẫn đến side effect ở tool callback. Retry toàn bộ request có nguy cơ gọi tool lần nữa. Tool ghi dữ liệu cần idempotency key, transaction và kiểm tra trạng thái ở backend; không dựa vào việc model có nhớ lần trước hay không.
+If `ChatClient` is configured with tool calling, a model call can trigger side effects in tool callbacks. Retrying the entire request risks invoking the tool again. Data-writing tools require idempotency keys, transactions, and backend state checks; do not rely on the model remembering the prior attempt.
 
-## 7. Minh họa retry có giới hạn ở tầng ứng dụng
+## 7. Illustrating Bounded Retries at the Application Layer
 
-Không nên đặt một vòng retry rộng bao quanh mọi exception của `ChatClient`. Tầng điều phối cần dựa trên kết quả phân loại:
+Do not wrap every `ChatClient` exception in a broad retry loop. The orchestration layer should act on the classification result:
 
 ```java
 import java.time.Duration;
@@ -218,171 +218,171 @@ public String answer(String question) {
 }
 ```
 
-Đây là cấu trúc minh họa; `failureClassifier`, `retryPolicy`, `deadline`, `retrySleeper` và các exception là thành phần do ứng dụng định nghĩa. Trong service đồng bộ, `retrySleeper.sleep(...)` giữ thread trong lúc chờ. Với tải cao, nên dùng thư viện resilience đã cấu hình hoặc chuyển sang xử lý reactive/job nền thay vì tự xây dựng vòng chờ không giới hạn.
+This is an illustrative structure; `failureClassifier`, `retryPolicy`, `deadline`, `retrySleeper`, and the exceptions are application-defined components. In a synchronous service, `retrySleeper.sleep(...)` blocks the thread while waiting. Under high load, use a configured resilience library or switch to reactive/background job processing instead of building an unbounded sleep loop.
 
-`maxAttempts = 3` nghĩa là tối đa ba lần gọi tổng cộng trong ví dụ, không phải ba lần retry cộng thêm lần đầu. Hãy thống nhất cách đếm attempts trong metric và tài liệu vận hành.
+`maxAttempts = 3` means at most three total calls in this example, not three retries on top of the initial call. Standardize how attempts are counted in metrics and operations documentation.
 
-## 8. Rate limiter và concurrency limiter
+## 8. Rate Limiters and Concurrency Limiters
 
-Retry xử lý sau khi provider đã từ chối request. Rate limiter giúp ứng dụng chủ động kiểm soát tốc độ trước khi gửi request ra ngoài.
+Retries react after the provider has rejected a request. Rate limiters help the application proactively control throughput before sending requests externally.
 
-Hai cơ chế khác nhau:
+Two distinct mechanisms:
 
-- **Rate limiter:** giới hạn số request hoặc lượng token được phép gửi trong một cửa sổ thời gian.
-- **Concurrency limiter/bulkhead:** giới hạn số request đang chạy đồng thời.
+- **Rate limiter:** caps the number of requests or volume of tokens allowed within a time window.
+- **Concurrency limiter/bulkhead:** caps the number of requests executing concurrently.
 
-Ví dụ, provider cho phép một mức request mỗi phút và một mức token mỗi phút. Nếu chỉ giới hạn request count, một prompt rất dài vẫn có thể vượt token quota. Ứng dụng nên ước lượng token đầu vào, đặt output budget và theo dõi usage thực tế để điều chỉnh.
+For instance, a provider may allow a certain requests-per-minute and tokens-per-minute quota. If you only limit request count, a very long prompt can still breach the token quota. The application should estimate input tokens, set an output budget, and monitor actual usage to adjust.
 
-Các cấp kiểm soát nên cân nhắc:
+Control levels to consider:
 
-1. Theo người dùng hoặc tenant để một người không chiếm hết quota chung.
-2. Theo tính năng để tác vụ tốn kém có ngân sách riêng.
-3. Theo provider/model/project vì mỗi endpoint có quota khác nhau.
-4. Toàn hệ thống để bảo vệ kết nối, thread, bộ nhớ và ngân sách tổng.
+1. Per user or tenant so one consumer cannot exhaust shared quota.
+2. Per feature so expensive workloads have a dedicated budget.
+3. Per provider/model/project because each endpoint has separate quotas.
+4. System-wide to protect connections, threads, memory, and total budget.
 
-Nếu chạy nhiều instance, limiter chỉ nằm trong bộ nhớ từng instance không thể bảo đảm quota toàn tổ chức. Cần bộ điều phối phân tán hoặc phân bổ ngân sách giữa các instance. Khi không có hệ thống phân tán, có thể chia quota bảo thủ cho từng instance và chấp nhận mức sử dụng thấp hơn.
+When running multiple instances, an in-memory limiter on each instance cannot enforce organization-wide quotas. A distributed coordinator or per-instance budget allocation is needed. Without a distributed system, you can conservatively partition quota per instance and accept lower utilization.
 
-## 9. Circuit breaker khi provider gián đoạn
+## 9. Circuit Breakers During Provider Outages
 
-Circuit breaker tạm ngừng gửi request đến một dependency khi tỷ lệ lỗi vượt ngưỡng, giúp tránh tiếp tục tạo tải lên provider đang lỗi và tránh chiếm tài nguyên ứng dụng.
+A circuit breaker temporarily stops sending requests to a dependency when the failure rate crosses a threshold, avoiding piling extra load onto a failing provider and preventing resource exhaustion in the application.
 
-Các trạng thái phổ biến:
+Common states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Tỷ lệ lỗi vượt ngưỡng
-    Open --> HalfOpen: Hết thời gian chờ
-    HalfOpen --> Closed: Probe thành công
-    HalfOpen --> Open: Probe tiếp tục thất bại
+    Closed --> Open: Error rate exceeds threshold
+    Open --> HalfOpen: Wait time expires
+    HalfOpen --> Closed: Probe succeeds
+    HalfOpen --> Open: Probe continues to fail
 ```
 
-| Trạng thái | Hành vi |
+| State | Behavior |
 |---|---|
-| Closed | Request được phép đi qua; circuit breaker ghi nhận kết quả. |
-| Open | Request bị từ chối nhanh, không gọi provider. |
-| Half-open | Cho phép một số request thăm dò để kiểm tra provider đã phục hồi chưa. |
+| Closed | Requests are allowed through; the circuit breaker records outcomes. |
+| Open | Requests fail fast without calling the provider. |
+| Half-open | Permits a limited number of probe requests to test whether the provider has recovered. |
 
-Circuit breaker không thay thế retry hoặc rate limiter. Retry xử lý một attempt; rate limiter kiểm soát tốc độ; circuit breaker ngăn gọi dependency liên tục khi lỗi kéo dài. Cấu hình cửa sổ đo, số call tối thiểu, tỷ lệ lỗi và thời gian open theo traffic thực tế. Nếu đặt quá nhạy, breaker có thể mở chỉ vì một vài lỗi lẻ tẻ.
+A circuit breaker does not replace a retry or rate limiter. Retry handles a single attempt; a rate limiter governs throughput; a circuit breaker prevents repeatedly calling a dependency during prolonged failures. Tune the measurement window, minimum call count, failure rate threshold, and open duration based on real traffic. If configured too aggressively, the breaker may trip on a few isolated errors.
 
-Khi circuit đang open, ứng dụng có thể trả `503 Service Unavailable`, dùng fallback an toàn hoặc chuyển provider theo policy. Không giả lập một câu trả lời thành công nếu không có dữ liệu đủ tin cậy.
+While the circuit is open, the application can return `503 Service Unavailable`, use a safe fallback, or fail over per policy. Never fabricate a successful answer when reliable data is unavailable.
 
-## 10. Fallback và chuyển provider có kiểm soát
+## 10. Controlled Fallback and Provider Failover
 
-Fallback có thể là:
+Fallbacks can take several forms:
 
-- Trả thông báo tạm thời và yêu cầu người dùng thử lại sau.
-- Trả nội dung cache còn hiệu lực nếu tác vụ cho phép dữ liệu cũ.
-- Chuyển sang model/provider dự phòng đã được cấu hình và đánh giá trước.
-- Chuyển tác vụ sang hàng đợi để xử lý sau.
-- Hạ cấp chức năng, ví dụ chỉ trả kết quả truy xuất xác định thay vì yêu cầu model tổng hợp.
+- Return a temporary message asking the user to try again later.
+- Return valid cached content if the task permits stale data.
+- Switch to a pre-configured and pre-evaluated backup model/provider.
+- Enqueue the task for deferred processing.
+- Degrade functionality, such as returning deterministic retrieval results instead of asking the model to synthesize.
 
-Chuyển provider không phải lúc nào cũng an toàn. Trước khi failover, kiểm tra:
+Switching providers is not always safe. Before failing over, verify:
 
-- Provider dự phòng có hỗ trợ cùng modality, tool calling, structured output và options cần thiết không?
-- Prompt và output schema có tương thích không?
-- Dữ liệu có được phép gửi sang provider/khu vực dự phòng không?
-- Quota dự phòng còn đủ và có nguy cơ tạo một đợt quá tải mới không?
-- Có thể ghi nhận provider/model thực tế đã xử lý request không?
+- Does the backup provider support the same required modalities, tool calling, structured output, and options?
+- Are the prompt and output schema compatible?
+- Is the data permitted to be sent to the backup provider/region?
+- Does the backup have sufficient quota, and could failover trigger a new overload there?
+- Can you record which actual provider/model processed the request?
 
-Không tự động chuyển dữ liệu nhạy cảm sang provider khác nếu chính sách dữ liệu chưa cho phép. Không chuyển sang model yếu hơn rồi âm thầm trả kết quả không đáp ứng hợp đồng nghiệp vụ. Nếu fallback không đủ năng lực, hãy trả trạng thái không khả dụng rõ ràng.
+Do not automatically route sensitive data to another provider unless data policy permits it. Do not fail over to a weaker model and silently return results that violate the business contract. If no fallback has sufficient capability, return a clear unavailable status.
 
-## 11. Xử lý quota và billing exhaustion
+## 11. Handling Quota and Billing Exhaustion
 
-Quota hết khác với rate limit tạm thời. Một project có thể đã dùng hết ngân sách theo ngày/tháng, hết hạn mức được cấp hoặc chưa bật billing. Những trường hợp này thường không thể giải quyết bằng cách đợi vài giây rồi retry.
+Exhausted quota differs from a temporary rate limit. A project may have depleted its daily/monthly budget, hit an allocated cap, or lack active billing. These cases generally cannot be resolved by waiting a few seconds and retrying.
 
-Ứng dụng nên:
+The application should:
 
-- Phân biệt quota exhaustion với request rate limit bằng provider error code.
-- Gắn provider, project, model và environment vào cảnh báo vận hành.
-- Theo dõi usage và chi phí gần thời gian thực nếu provider cung cấp.
-- Đặt ngân sách nội bộ theo tenant/tính năng và cảnh báo trước ngưỡng.
-- Có quy trình thay đổi quota/billing qua người có quyền quản trị.
-- Không để client liên tục retry lỗi quota cố định.
+- Distinguish quota exhaustion from request rate limits using provider error codes.
+- Include provider, project, model, and environment in operational alerts.
+- Track usage and cost near real time if provided by the provider.
+- Set internal budgets per tenant/feature and alert before hitting limits.
+- Maintain a workflow for authorized administrators to adjust quota/billing.
+- Prevent clients from continuously retrying fixed quota errors.
 
-Không đưa thông tin billing nội bộ, project ID nhạy cảm hoặc chi tiết tài khoản provider vào response API công khai. Client chỉ cần mã lỗi như `AI_QUOTA_EXHAUSTED` và thông báo phù hợp; thông tin vận hành đầy đủ thuộc log/alert có kiểm soát.
+Do not expose internal billing details, sensitive project IDs, or provider account specifics in public API responses. Clients only need an error code such as `AI_QUOTA_EXHAUSTED` and an appropriate message; full operational details belong in controlled logs/alerts.
 
-## 12. Ánh xạ lỗi thành response HTTP
+## 12. Mapping Errors to HTTP Responses
 
-Tầng API nên cung cấp lỗi ổn định, không phụ thuộc trực tiếp mã lỗi của từng provider:
+The API layer should expose stable error contracts without depending directly on individual provider error codes:
 
-| Lỗi nội bộ | HTTP status gợi ý | Mã lỗi API gợi ý |
+| Internal Error | Suggested HTTP Status | Suggested API Error Code |
 |---|---:|---|
-| Rate limit của provider, chưa thể thử lại ngay | `503` hoặc `429` theo hợp đồng API | `AI_RATE_LIMITED` |
-| Quota/billing exhausted | `503` hoặc mã lỗi domain phù hợp | `AI_QUOTA_EXHAUSTED` |
+| Provider rate limit, cannot retry immediately | `503` or `429` per API contract | `AI_RATE_LIMITED` |
+| Quota/billing exhausted | `503` or matching domain error code | `AI_QUOTA_EXHAUSTED` |
 | Provider overload/unavailable | `503` | `AI_PROVIDER_UNAVAILABLE` |
 | Provider timeout | `504` | `AI_PROVIDER_TIMEOUT` |
-| Request/model option không hợp lệ | `400` hoặc `422` | `AI_INVALID_REQUEST` |
-| Credential/permission của server sai | `502`/`503` ở API phụ thuộc | `AI_PROVIDER_CONFIGURATION_ERROR` |
+| Invalid request/model option | `400` or `422` | `AI_INVALID_REQUEST` |
+| Invalid server credentials/permissions | `502`/`503` on dependent API | `AI_PROVIDER_CONFIGURATION_ERROR` |
 | Circuit breaker open | `503` | `AI_TEMPORARILY_UNAVAILABLE` |
 
-Việc chọn `429` hay `503` cho rate limit phụ thuộc ý nghĩa API công khai: `429` thường dùng khi chính client vượt quota của chính ứng dụng; `503` có thể phù hợp khi dependency phía server đang giới hạn ứng dụng. Nếu trả `Retry-After` cho client, chỉ gửi thời gian mà ứng dụng thực sự có thể chấp nhận.
+Choosing `429` versus `503` for rate limits depends on the public API semantics: `429` is typically used when the client exceeds the application's own quota; `503` may fit better when an upstream server dependency is throttling the application. If returning `Retry-After` to the client, only send a wait duration the application can genuinely honor.
 
-Không trả nguyên response body của provider, header xác thực, stack trace hoặc thông tin billing. Dùng `ProblemDetail` hoặc response error DTO có `code`, `message`, `requestId` và `retryable` nếu phù hợp.
+Do not return raw provider response bodies, authentication headers, stack traces, or billing details. Use `ProblemDetail` or an error response DTO containing `code`, `message`, `requestId`, and `retryable` where appropriate.
 
-## 13. Quan sát và cảnh báo
+## 13. Observability and Alerting
 
-Để phát hiện vấn đề trước khi người dùng báo lỗi, theo dõi các chỉ số:
+To detect issues before users report errors, monitor these metrics:
 
-- Số request theo provider/model và endpoint.
-- Tỷ lệ `429`, quota exhaustion, `5xx`, timeout và lỗi mạng.
-- Tỷ lệ retry, attempts trung bình và số request bị circuit breaker từ chối.
-- Thời gian chờ `Retry-After`, backoff và thời gian tổng request.
-- Token input/output, usage thực tế và chi phí ước tính.
-- Số request bị rate limiter nội bộ từ chối.
-- Concurrency, queue depth, thread pool và số kết nối đang dùng.
-- Tỷ lệ thành công của provider dự phòng và fallback.
+- Request counts by provider/model and endpoint.
+- Rates of `429`, quota exhaustion, `5xx`, timeouts, and network errors.
+- Retry rate, average attempts, and requests rejected by the circuit breaker.
+- `Retry-After` wait durations, backoff durations, and total request latency.
+- Input/output tokens, actual usage, and estimated cost.
+- Requests rejected by internal rate limiters.
+- Concurrency, queue depth, thread pools, and active connections.
+- Success rate of backup providers and fallbacks.
 
-Log/trace nên chứa correlation ID, provider/model, loại lỗi, status, error code, attempt number và response ID nếu có. Không ghi API key, Authorization header, toàn bộ prompt hoặc nội dung nhạy cảm. Metric tag cần cardinality thấp; tránh user ID, request ID và văn bản prompt làm label.
+Logs/traces should include correlation ID, provider/model, error kind, status, error code, attempt number, and response ID if available. Do not log API keys, Authorization headers, full prompts, or sensitive content. Metric tags need low cardinality; avoid using user ID, request ID, or prompt text as labels.
 
-Thiết lập cảnh báo theo xu hướng và mức độ ảnh hưởng, ví dụ tỷ lệ `429` tăng nhanh, circuit breaker mở kéo dài, quota còn ít hoặc chi phí vượt ngân sách. Một vài lỗi đơn lẻ không nhất thiết cần cảnh báo khẩn cấp; cần kết hợp tỷ lệ, số lượng request và thời gian kéo dài.
+Configure alerts based on trends and impact, such as a rapidly rising `429` rate, a circuit breaker stuck open, low remaining quota, or budget overruns. Isolated errors do not necessarily warrant urgent pages; combine error rate, request volume, and sustained duration.
 
-## 14. Kiểm thử các kịch bản giới hạn và gián đoạn
+## 14. Testing Limit and Outage Scenarios
 
-Nên kiểm thử ở cả tầng adapter, policy và service:
+Test across the adapter, policy, and service layers:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| `429` rate limit có `Retry-After` | Ứng dụng chờ đúng khoảng, không retry sớm hơn hướng dẫn. |
-| `429` do quota/billing | Không retry tự động; trả mã lỗi và phát cảnh báo vận hành. |
-| `503` overload | Backoff có jitter và số lần thử bị giới hạn. |
-| `502`/`504` | Phân loại lỗi gateway/timeout; không tạo vòng retry vô hạn. |
-| `401`/`403` | Không retry cùng credential; không tiết lộ secret. |
-| Circuit breaker open | Request bị từ chối nhanh, fallback/response đúng policy. |
-| Provider dự phòng không tương thích | Không chuyển dữ liệu hoặc trả kết quả sai hợp đồng. |
-| Timeout sau tool side effect | Idempotency ngăn thực hiện thao tác hai lần. |
-| Nhiều instance cùng retry | Jitter và limiter tránh tạo đợt tải đồng loạt. |
+| `429` rate limit with `Retry-After` | Application waits the specified duration and does not retry early. |
+| `429` due to quota/billing | Does not auto-retry; returns error code and fires operational alert. |
+| `503` overload | Backoff includes jitter and attempt count is capped. |
+| `502`/`504` | Classified as gateway/timeout error; does not trigger infinite retry loops. |
+| `401`/`403` | Does not retry with same credentials; does not leak secrets. |
+| Circuit breaker open | Requests fail fast; fallback/response follows policy. |
+| Incompatible backup provider | Does not forward data or return contract-violating results. |
+| Timeout after tool side effect | Idempotency prevents executing the action twice. |
+| Multiple instances retrying together | Jitter and limiters prevent synchronized traffic spikes. |
 
-Unit test dùng exception giả lập và clock/random được kiểm soát để xác minh retry policy. Integration test có thể dùng HTTP server giả lập để trả status/header theo kịch bản. Chỉ cần gọi provider thật trong test chuyên biệt, với credential riêng, quota giới hạn và dữ liệu không nhạy cảm.
+Unit tests use mocked exceptions and controlled clocks/random generators to verify retry policies. Integration tests can use a mock HTTP server to return scripted statuses and headers. Call real providers only in dedicated tests using isolated credentials, capped quotas, and non-sensitive data.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Request bị `429` liên tục dù đã retry | Đây là quota/billing limit hoặc retry quá sớm. | Đọc error code và `Retry-After`; phân biệt rate limit với quota exhaustion. |
-| Nhiều instance retry cùng lúc | Dùng fixed delay hoặc không có jitter. | Dùng exponential backoff với jitter và limiter phân tán. |
-| Chi phí tăng sau outage | Retry nhiều lần hoặc fallback gọi thêm model. | Giới hạn attempts, deadline và theo dõi từng provider call. |
-| Circuit breaker mở liên tục | Ngưỡng quá nhạy hoặc provider có lỗi kéo dài. | Đánh giá cửa sổ, số call tối thiểu và trạng thái half-open. |
-| Quota hết nhưng API vẫn báo “try again” | Không phân biệt quota cố định với rate limit tạm thời. | Ánh xạ error code riêng và chuyển quy trình quản trị quota. |
-| Fallback trả kết quả không đúng | Model dự phòng khác capability hoặc schema. | Kiểm tra tương thích và validate output như provider chính. |
-| Retry gây tool action lặp | Không có idempotency hoặc không kiểm tra trạng thái giao dịch. | Thiết kế idempotency ở backend cho tool có side effect. |
-| Log không đủ để điều tra | Không lưu status, error code, attempt và provider/model. | Bổ sung metadata chẩn đoán nhưng không ghi secret/nội dung nhạy cảm. |
+| Requests keep getting `429` despite retries | It is a quota/billing limit or retries happen too soon. | Read the error code and `Retry-After`; distinguish rate limits from quota exhaustion. |
+| Multiple instances retry simultaneously | Fixed delay or missing jitter. | Use exponential backoff with jitter and distributed limiters. |
+| Costs spike after an outage | Repeated retries or fallbacks calling extra models. | Cap attempts, set deadlines, and track every provider call. |
+| Circuit breaker opens continuously | Threshold too sensitive or provider has prolonged outage. | Review the sliding window, minimum calls, and half-open behavior. |
+| Quota exhausted yet API says "try again" | Failing to separate fixed quota from temporary rate limits. | Map specific error codes and route to quota management workflow. |
+| Fallback returns wrong results | Backup model differs in capabilities or schema. | Verify compatibility and validate output just like the primary provider. |
+| Retries cause duplicate tool actions | Missing idempotency or lack of transaction state checks. | Implement backend idempotency for tools with side effects. |
+| Logs insufficient for investigation | Status, error code, attempt, and provider/model not recorded. | Add diagnostic metadata without logging secrets or sensitive content. |
 
-## 16. Checklist vận hành rate limit và provider outage
+## 16. Operations Checklist for Rate Limits and Provider Outages
 
-- [ ] Adapter phân biệt request rate limit, token limit, concurrency, quota và billing exhaustion.
-- [ ] Status, provider error code và response metadata được giữ đủ để chẩn đoán.
-- [ ] `Retry-After` được đọc khi có và không bị rút ngắn tùy tiện.
-- [ ] Retry dùng backoff, jitter, max attempts và overall deadline.
-- [ ] Không retry lỗi request, authentication, permission hoặc quota cố định.
-- [ ] Request có tool side effect được bảo vệ bằng idempotency và kiểm tra trạng thái.
-- [ ] Rate limiter và concurrency limiter được áp dụng ở các cấp phù hợp.
-- [ ] Multi-instance quota được điều phối hoặc phân bổ có kiểm soát.
-- [ ] Circuit breaker có ngưỡng, thời gian open và half-open phù hợp.
-- [ ] Fallback/provider failover tương thích capability, schema và chính sách dữ liệu.
-- [ ] Quota/billing có cảnh báo và quy trình xử lý riêng.
-- [ ] HTTP error response ổn định, không tiết lộ chi tiết provider nhạy cảm.
-- [ ] Metrics/logs theo dõi status, attempts, usage, latency và breaker state.
-- [ ] Có test cho `429`, `503`, `Retry-After`, quota exhaustion, timeout và outage.
+- [ ] Adapter distinguishes request rate limits, token limits, concurrency limits, quota, and billing exhaustion.
+- [ ] Status, provider error code, and response metadata are preserved for diagnostics.
+- [ ] `Retry-After` is parsed when present and not arbitrarily shortened.
+- [ ] Retries use backoff, jitter, max attempts, and an overall deadline.
+- [ ] Request, authentication, permission, and fixed quota errors are not retried.
+- [ ] Requests with tool side effects are protected by idempotency and state checks.
+- [ ] Rate limiters and concurrency limiters are enforced at appropriate levels.
+- [ ] Multi-instance quotas are coordinated or allocated in a controlled manner.
+- [ ] Circuit breakers have appropriate thresholds, open durations, and half-open settings.
+- [ ] Fallbacks/provider failovers are compatible in capabilities, schemas, and data policies.
+- [ ] Quota/billing issues have dedicated alerts and remediation workflows.
+- [ ] HTTP error responses are stable and do not leak sensitive provider details.
+- [ ] Metrics/logs track status, attempts, usage, latency, and breaker state.
+- [ ] Tests cover `429`, `503`, `Retry-After`, quota exhaustion, timeouts, and outages.
 
-Rate limit, quota exhaustion và provider outage cần các chiến lược khác nhau. Khi adapter phân loại lỗi đúng, ứng dụng tôn trọng `Retry-After`, retry có giới hạn, điều tiết concurrency và dùng circuit breaker/fallback có kiểm soát, hệ thống Spring AI sẽ phục hồi tốt hơn mà không tạo thêm tải hoặc chi phí ngoài dự kiến.
+Rate limits, quota exhaustion, and provider outages require distinct strategies. When the adapter classifies errors accurately, the application honors `Retry-After`, retries within bounds, throttles concurrency, and applies controlled circuit breakers and fallbacks, a Spring AI system recovers more reliably without generating unexpected load or cost.

@@ -1,12 +1,12 @@
-# Truy cập thuộc tính khi so sánh và xử lý giá trị null
+# Property Access During Comparison and Null Value Handling
 
-Khi sắp xếp kết quả trong Spring Data KeyValue, `Sort` mô tả thứ tự theo tên property của entity. Query engine phải truy cập được property đó để lấy giá trị và so sánh giữa các đối tượng. Nếu property không tồn tại, không truy cập được, có kiểu dữ liệu không tương thích hoặc chứa `null`, kết quả sắp xếp có thể khác với điều bạn mong đợi.
+When sorting results in Spring Data KeyValue, `Sort` describes ordering by entity property name. The query engine must access that property to retrieve its value and compare objects. If the property does not exist, is inaccessible, has an incompatible data type, or contains `null`, the sort result may differ from what you expect.
 
-Spring Data cung cấp `Sort.Order` với các lựa chọn xử lý null như `nullsFirst()` và `nullsLast()`. Đây là chỉ dẫn về thứ tự null; adapter hoặc query engine quyết định cách thực thi và mức độ hỗ trợ. Vì vậy, cần phân biệt giá trị của property cuối cùng là null với trường hợp object trung gian trong một property path lồng nhau đã null, đồng thời kiểm thử trên adapter thực tế.
+Spring Data provides `Sort.Order` with null-handling options such as `nullsFirst()` and `nullsLast()`. These are hints regarding null ordering; the adapter or query engine determines execution and level of support. Therefore, distinguish between a null leaf property value and a null intermediate object in a nested property path, and test on the actual adapter.
 
-## 1. Sort truy cập property của entity
+## 1. Sort Accesses Entity Properties
 
-Giả sử entity `Person` có các property `firstname`, `lastname` và `age`:
+Suppose the `Person` entity has properties `firstname`, `lastname`, and `age`:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -27,11 +27,11 @@ public class Person {
     public String getLastname() { return lastname; }
     public Integer getAge() { return age; }
 
-    // Constructor và setter được lược bỏ.
+    // Constructors and setters omitted.
 }
 ```
 
-Để sắp xếp theo họ tăng dần, có thể tạo `Sort` như sau:
+To sort by last name ascending, you can create a `Sort` as follows:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -39,7 +39,7 @@ import org.springframework.data.domain.Sort;
 Sort sort = Sort.by(Sort.Order.asc("lastname"));
 ```
 
-Khi dùng với `KeyValueTemplate`, truyền sort vào `KeyValueQuery`:
+When using `KeyValueTemplate`, attach the sort to `KeyValueQuery`:
 
 ```java
 import java.util.List;
@@ -52,11 +52,11 @@ query.setSort(Sort.by(Sort.Order.asc("lastname")));
 List<Person> people = template.find(query, Person.class);
 ```
 
-Tên `lastname` là tên property của entity. Nó không phải tên getter `getLastname()`, cũng không nhất thiết là tên cột hoặc tên field vật lý của backend. Hãy dùng tên property theo mô hình Java và mapping của Spring Data.
+The name `lastname` is the entity's property name. It is not the getter name `getLastname()`, nor is it necessarily a column name or physical backend field name. Use property names according to the Java model and Spring Data mapping.
 
-## 2. Property được truy cập như thế nào?
+## 2. How Are Properties Accessed?
 
-Để sắp xếp theo một property, query engine cần lấy được giá trị property trên từng entity. Trong mô hình JavaBean thông thường, property được thể hiện qua getter/setter:
+To sort by a property, the query engine needs to retrieve the property value on each entity. In the standard JavaBean model, properties are exposed via getters/setters:
 
 ```java
 public String getLastname() {
@@ -64,28 +64,28 @@ public String getLastname() {
 }
 ```
 
-Khi dùng property access, `Sort.Order.asc("lastname")` yêu cầu đọc property `lastname`. Không truyền tên phương thức `getLastname`, vì đó là tên accessor chứ không phải tên property.
+When using property access, `Sort.Order.asc("lastname")` requests reading the `lastname` property. Do not pass the method name `getLastname`, because that is the accessor name, not the property name.
 
-Một số nguyên tắc cần kiểm tra:
+Some principles to verify:
 
-- Tên property phải đúng với entity, bao gồm chữ hoa/chữ thường.
-- Property phải có thể được truy cập theo cơ chế mapping/property accessor mà query engine sử dụng.
-- Giá trị cần so sánh phải có kiểu phù hợp với thứ tự sắp xếp.
-- Không nhầm tên property Java với tên cột hoặc key vật lý do backend sử dụng.
-- Nếu entity dùng accessor tùy chỉnh hoặc mapping đặc biệt, cần kiểm thử việc đọc property qua query engine.
+- The property name must match the entity, including letter casing.
+- The property must be accessible via the mapping/property accessor mechanism used by the query engine.
+- Values being compared must have a type compatible with sort ordering.
+- Do not confuse Java property names with column names or physical keys used by the backend.
+- If the entity uses custom accessors or special mapping, test reading the property through the query engine.
 
-Ví dụ, nếu entity khai báo `private Integer age`, hãy sort theo `"age"`; không dùng `"getAge"`. Nếu property thực tế tên `createdAt`, dùng `"createdAt"` thay vì tên cột database được ánh xạ ở backend khác.
+For example, if the entity declares `private Integer age`, sort by `"age"`; do not use `"getAge"`. If the actual property is named `createdAt`, use `"createdAt"` instead of a database column name mapped in another backend.
 
-## 3. Sắp xếp tăng dần và giảm dần
+## 3. Ascending and Descending Sorting
 
-`Sort.Order.asc(property)` biểu diễn thứ tự tăng dần; `Sort.Order.desc(property)` biểu diễn thứ tự giảm dần.
+`Sort.Order.asc(property)` represents ascending order; `Sort.Order.desc(property)` represents descending order.
 
 ```java
 Sort oldestFirst = Sort.by(Sort.Order.asc("age"));
 Sort youngestFirst = Sort.by(Sort.Order.desc("age"));
 ```
 
-Có thể sắp xếp theo nhiều property. Property sau được dùng khi các giá trị ở property trước bằng nhau:
+You can sort by multiple properties. Subsequent properties are used when values in preceding properties are equal:
 
 ```java
 Sort sort = Sort.by(
@@ -95,13 +95,13 @@ Sort sort = Sort.by(
 );
 ```
 
-Trong ví dụ này, kết quả được xếp theo họ, sau đó theo tên, cuối cùng theo ID. Thêm một tiêu chí phân xử như ID giúp thứ tự ổn định hơn khi nhiều entity có cùng họ và tên. Điều này đặc biệt hữu ích khi kết quả được chia thành nhiều trang: nếu thứ tự không xác định giữa các bản ghi bằng nhau, một entity có thể xuất hiện ở trang khác sau những lần truy vấn kế tiếp.
+In this example, results are sorted by last name, then first name, and finally by ID. Adding a tie-breaker criterion like ID makes ordering more stable when multiple entities have the same last and first name. This is especially helpful when results are split across multiple pages: if ordering among equal records is undefined, an entity can appear on a different page in subsequent queries.
 
-Không nên giả định thứ tự tự nhiên của Map hoặc backend luôn ổn định. Nếu thứ tự là một phần của yêu cầu nghiệp vụ, hãy khai báo `Sort` tường minh.
+Do not assume the natural order of a Map or backend is always stable. If ordering is part of a business requirement, declare `Sort` explicitly.
 
-## 4. Sắp xếp theo property lồng nhau
+## 4. Sorting by Nested Properties
 
-Entity có thể chứa object lồng nhau, ví dụ `Person` có một `Address`:
+An entity may contain nested objects, for example `Person` has an `Address`:
 
 ```java
 public class Address {
@@ -114,7 +114,7 @@ public class Address {
 }
 ```
 
-Nếu query engine hỗ trợ truy cập property path lồng nhau, có thể mô tả đường dẫn như `address.city`:
+If the query engine supports nested property path access, you can specify a path such as `address.city`:
 
 ```java
 Sort sort = Sort.by(
@@ -123,19 +123,19 @@ Sort sort = Sort.by(
 );
 ```
 
-Đường dẫn này yêu cầu query engine lấy `address` trước rồi đọc `city`. Khả năng hỗ trợ nested property path và cú pháp chính xác phụ thuộc property accessor/query engine của adapter đang sử dụng. Hãy xác minh bằng test; không suy ra rằng mọi backend có thể sort theo mọi đường dẫn lồng nhau chỉ vì `Sort` nhận một chuỗi property.
+This path instructs the query engine to fetch `address` first and then read `city`. Support for nested property paths and exact syntax depend on the property accessor/query engine of the adapter in use. Verify with tests; do not infer that every backend can sort by any nested path just because `Sort` accepts a property string.
 
-Nếu nested sort không được hỗ trợ hoặc gây chi phí lớn, có thể cân nhắc một property dẫn xuất như `addressCity` trong read model. Khi đó, ứng dụng phải cập nhật property dẫn xuất mỗi khi địa chỉ thay đổi để tránh dữ liệu sắp xếp bị cũ.
+If nested sorting is unsupported or incurs high cost, consider a derived property such as `addressCity` in a read model. In that case, the application must update the derived property whenever the address changes to prevent stale sort data.
 
-## 5. Giá trị null trong property được sắp xếp
+## 5. Null Values in Sorted Properties
 
-Một property có thể null. Ví dụ, một số người chưa khai báo nickname:
+A property can be null. For example, some people have not provided a nickname:
 
 ```java
 private String nickname;
 ```
 
-Khi sort theo `nickname`, ứng dụng cần xác định null nên xuất hiện trước hay sau các giá trị khác. `Sort.Order` cung cấp các phương thức:
+When sorting by `nickname`, the application must decide whether nulls should appear before or after other values. `Sort.Order` provides these methods:
 
 ```java
 Sort.Order nullFirst = Sort.Order.asc("nickname").nullsFirst();
@@ -143,19 +143,19 @@ Sort.Order nullLast = Sort.Order.asc("nickname").nullsLast();
 Sort.Order nativeNullOrder = Sort.Order.asc("nickname").nullsNative();
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Cấu hình | Ý định |
+| Configuration | Intent |
 |---|---|
-| `nullsFirst()` | Yêu cầu giá trị null đứng trước các giá trị khác. |
-| `nullsLast()` | Yêu cầu giá trị null đứng sau các giá trị khác. |
-| `nullsNative()` | Để cách xử lý null theo mặc định của datastore/query engine. |
+| `nullsFirst()` | Requests null values to be placed before other values. |
+| `nullsLast()` | Requests null values to be placed after other values. |
+| `nullsNative()` | Leaves null handling to the datastore/query engine's default. |
 
-Spring Data biểu diễn lựa chọn này qua `Sort.NullHandling`. Đây là chỉ dẫn cho datastore, không phải lời bảo đảm rằng mọi adapter đều thực thi giống nhau. Một query engine có thể tôn trọng chỉ dẫn, một engine khác có thể dùng thứ tự mặc định hoặc không hỗ trợ đầy đủ.
+Spring Data represents this choice via `Sort.NullHandling`. It is a hint to the datastore, not a guarantee that all adapters execute it identically. One query engine may honor the hint, while another may use its default ordering or lack full support.
 
-### 5.1. Kết hợp null handling với nhiều tiêu chí sort
+### 5.1. Combining Null Handling with Multiple Sort Criteria
 
-Ví dụ đưa người chưa có nickname xuống cuối danh sách, sau đó sắp xếp theo họ và ID:
+Example placing people without a nickname at the end of the list, then sorting by last name and ID:
 
 ```java
 Sort sort = Sort.by(
@@ -165,65 +165,65 @@ Sort sort = Sort.by(
 );
 ```
 
-Đọc thứ tự từ trái sang phải: trước hết so sánh nickname và áp dụng chỉ dẫn null; nếu hai nickname tương đương theo comparator, tiếp tục so sánh họ; nếu vẫn bằng nhau, dùng ID làm tiêu chí cuối.
+Read the order from left to right: first compare nicknames and apply the null hint; if two nicknames are equivalent according to the comparator, compare last names next; if still equal, use ID as the final criterion.
 
-Nếu adapter không hỗ trợ null ordering như mong muốn, cần kiểm tra kết quả và chọn chiến lược khác, chẳng hạn chuẩn hóa null thành một giá trị thay thế phù hợp với miền hoặc sắp xếp ở tầng ứng dụng trên tập kết quả đã được giới hạn.
+If the adapter does not support null ordering as desired, check the results and pick another strategy, such as normalizing nulls into a domain-appropriate substitute value or sorting at the application layer on a bounded result set.
 
-## 6. Null ở property cuối khác null ở object trung gian
+## 6. Leaf Property Null vs. Intermediate Object Null
 
-Đây là hai tình huống khác nhau:
+These are two distinct situations:
 
-**Property cuối null:** object `Person` tồn tại, object `address` tồn tại, nhưng `address.city == null`.
+**Leaf property null:** the `Person` object exists, the `address` object exists, yet `address.city == null`.
 
-**Object trung gian null:** `Person.address == null`, nên query engine không có object để tiếp tục đọc `city`.
+**Intermediate object null:** `Person.address == null`, so the query engine has no object from which to continue reading `city`.
 
-Ví dụ dữ liệu:
+Example data:
 
 | Person | address | city |
 |---|---|---|
 | P1 | Address object | `Hanoi` |
 | P2 | Address object | `null` |
-| P3 | `null` | không áp dụng |
+| P3 | `null` | not applicable |
 
-Khi sort theo `address.city`, P2 có property cuối null. P3 có object trung gian null. `nullsFirst()` hoặc `nullsLast()` mô tả cách xử lý giá trị sort null; nó không tự bảo đảm rằng việc truy cập `address.city` sẽ an toàn khi `address` là null.
+When sorting by `address.city`, P2 has a null leaf property. P3 has a null intermediate object. `nullsFirst()` or `nullsLast()` describes how to handle null sort values; it does not automatically guarantee that accessing `address.city` is safe when `address` is null.
 
-Tùy cách property accessor và query engine đánh giá path, nested access qua object null có thể trả về null hoặc phát sinh lỗi evaluation. Không giả định hành vi giống nhau giữa các adapter. Hãy tạo test riêng cho cả P2 và P3.
+Depending on how the property accessor and query engine evaluate paths, nested access through a null object may return null or throw an evaluation error. Do not assume identical behavior across adapters. Write dedicated tests for both P2 and P3.
 
-Các hướng xử lý khi object trung gian có thể null:
+Approaches when an intermediate object can be null:
 
-- Khởi tạo object con rỗng nếu mô hình miền cho phép và điều đó có ý nghĩa đúng.
-- Chuẩn hóa dữ liệu trước khi lưu để đảm bảo invariant của object graph.
-- Dùng property dẫn xuất có giá trị đã được tính an toàn.
-- Nếu query engine hỗ trợ, sử dụng accessor hoặc query riêng có xử lý null tường minh.
-- Nếu không thể xử lý ở datastore, tách truy vấn và xử lý có kiểm soát ở tầng ứng dụng với tập dữ liệu giới hạn.
+- Initialize an empty child object if the domain model allows it and it makes semantic sense.
+- Normalize data before saving to enforce object graph invariants.
+- Use a derived property whose value is computed safely.
+- If the query engine supports it, use an accessor or custom query with explicit null handling.
+- If it cannot be handled in the datastore, split the query and handle it under controlled bounds at the application layer.
 
-Không nên tạo object Address giả chỉ để tránh lỗi sort nếu điều đó làm thay đổi ý nghĩa nghiệp vụ của “không có địa chỉ”.
+Do not create a dummy Address object solely to avoid sort errors if doing so alters the business meaning of "no address".
 
-## 7. Null, chuỗi rỗng và giá trị mặc định
+## 7. Null, Empty Strings, and Default Values
 
-Null không giống chuỗi rỗng, số 0 hoặc giá trị boolean `false`:
+Null is not the same as an empty string, the number 0, or the boolean value `false`:
 
 ```java
-person.setNickname(null); // chưa có giá trị
-person.setNickname("");   // chuỗi rỗng
-person.setAge(0);         // số 0, nếu dùng kiểu primitive hoặc giá trị tương ứng
+person.setNickname(null); // no value yet
+person.setNickname("");   // empty string
+person.setAge(0);         // number 0, if using a primitive type or corresponding value
 ```
 
-Khi sắp xếp, chuỗi rỗng vẫn là một chuỗi có thể so sánh; nó không tự động được xử lý như null. Nếu nghiệp vụ muốn gom các trạng thái “không có nickname”, hãy chuẩn hóa chúng theo quy tắc rõ ràng trước khi lưu hoặc dùng một property dẫn xuất.
+When sorting, an empty string is still a comparable string; it is not automatically treated as null. If business logic wants to group "no nickname" states together, normalize them according to clear rules before saving or use a derived property.
 
-Với kiểu primitive như `int` hoặc `boolean`, property không thể mang null. Nếu cần phân biệt “chưa biết” với `0` hoặc `false`, dùng wrapper `Integer`/`Boolean` hoặc một kiểu biểu diễn trạng thái phù hợp.
+For primitive types like `int` or `boolean`, a property cannot hold null. If you need to distinguish "unknown" from `0` or `false`, use wrapper types `Integer`/`Boolean` or an appropriate state representation.
 
-## 8. Giá trị được so sánh phải có kiểu tương thích
+## 8. Compared Values Must Have Compatible Types
 
-Sort dựa trên giá trị mà property accessor trả về. Nếu cùng một property có dữ liệu không nhất quán về kiểu, comparator có thể không so sánh được hoặc cho kết quả không như dự kiến.
+Sorting relies on values returned by the property accessor. If the same property holds inconsistent types of data, the comparator may fail to compare them or yield unexpected results.
 
-Ví dụ, lưu tuổi khi thì dưới dạng `Integer`, khi thì dưới dạng `String` có thể làm việc sắp xếp không còn nhất quán. Chuỗi `"100"` và `"20"` được so sánh theo quy tắc chuỗi, không phải theo giá trị số. Hãy giữ kiểu property thống nhất và chuyển đổi dữ liệu đầu vào trước khi lưu.
+For example, storing age sometimes as `Integer` and sometimes as `String` can make sorting inconsistent. Strings `"100"` and `"20"` are compared using string rules, not numeric values. Keep property types uniform and convert input data before saving.
 
-Với String, thứ tự mặc định thường dựa trên cách comparator so sánh chuỗi; nó không tự động tương đương thứ tự ngôn ngữ theo locale, cũng không mặc định bỏ qua chữ hoa/thường. Nếu nghiệp vụ cần collation, case-insensitive hoặc chuẩn hóa Unicode, hãy xác định quy tắc và dùng backend/comparator hỗ trợ, hoặc lưu thêm khóa sắp xếp đã chuẩn hóa.
+With String, default ordering typically depends on how the comparator compares strings; it is not automatically equivalent to locale-based language ordering, nor does it ignore case by default. If business logic needs collation, case-insensitivity, or Unicode normalization, define the rules and use a supported backend/comparator, or store an additional normalized sort key.
 
-## 9. Sort khi phân trang
+## 9. Sorting During Pagination
 
-Khi kết quả được chia thành nhiều trang, sort cần tạo thứ tự đủ xác định để tránh các bản ghi bằng nhau đổi vị trí giữa các lần truy vấn. Ví dụ:
+When results are split into multiple pages, sorting must produce a sufficiently deterministic order to prevent equal records from swapping positions between queries. For example:
 
 ```java
 Sort sort = Sort.by(
@@ -232,15 +232,15 @@ Sort sort = Sort.by(
 );
 ```
 
-ID được thêm làm tiêu chí cuối để phân biệt những người có cùng họ. Nếu chỉ sort theo `lastname`, nhiều entity có cùng giá trị có thể không có thứ tự tương đối ổn định.
+ID is added as the final criterion to distinguish people with the same last name. If sorting only by `lastname`, multiple entities sharing the same value may lack a stable relative order.
 
-API phân trang và cách kết hợp `Pageable` với sort phụ thuộc repository/adapter đang sử dụng. Hãy xác minh adapter có hỗ trợ paging ở backend hay phải cắt tập kết quả ở tầng ứng dụng. Dù phân trang được thực hiện ở đâu, thứ tự sort cần nhất quán và property sort phải truy cập được.
+The pagination API and how `Pageable` combines with sort depend on the repository/adapter in use. Verify whether the adapter supports backend paging or whether the result set must be sliced at the application layer. Regardless of where pagination happens, sort order must be consistent and sort properties must be accessible.
 
-Offset pagination cũng có thể thay đổi kết quả giữa các trang khi dữ liệu được thêm/xóa trong lúc người dùng đang duyệt. Sort ổn định giúp xác định thứ tự trong một snapshot dữ liệu, nhưng không tự cung cấp snapshot isolation hay cursor pagination.
+Offset pagination can also change page results when data is added/deleted while the user is browsing. Stable sorting establishes order within a single data snapshot, but does not by itself provide snapshot isolation or cursor pagination.
 
-## 10. Ví dụ tổng hợp với KeyValueTemplate
+## 10. Combined Example with KeyValueTemplate
 
-Ví dụ sau sắp xếp người trưởng thành theo nickname, đưa null xuống cuối và dùng ID để phân xử:
+The following example sorts adults by nickname, puts nulls last, and uses ID as a tie-breaker:
 
 ```java
 import java.util.List;
@@ -269,66 +269,66 @@ public class PersonDirectory {
 }
 ```
 
-Đây là ví dụ cấu hình sort ở mức `KeyValueQuery`. Kết quả null ordering và property access cần được xác minh với query engine/adapter thực tế. Nếu adapter không hỗ trợ nested property hoặc null ordering theo mong đợi, hãy chọn chiến lược khác thay vì dựa vào kết quả ngầm.
+This is an example of configuring sort at the `KeyValueQuery` level. Null ordering results and property access must be verified against the actual query engine/adapter. If the adapter does not support nested properties or null ordering as expected, choose a different strategy rather than relying on implicit behavior.
 
-## 11. Kiểm thử property access và null ordering
+## 11. Testing Property Access and Null Ordering
 
-Tạo dữ liệu kiểm thử có nhiều trường hợp:
+Create test data covering multiple cases:
 
 | ID | nickname | address | city |
 |---|---|---|---|
 | `p-1` | `"Zed"` | Address | `Hanoi` |
 | `p-2` | `null` | Address | `HCMC` |
 | `p-3` | `"Amy"` | Address | `null` |
-| `p-4` | `"Amy"` | `null` | không áp dụng |
+| `p-4` | `"Amy"` | `null` | not applicable |
 | `p-5` | `"Amy"` | Address | `Danang` |
 
-Kiểm tra lần lượt:
+Check sequentially:
 
-1. Sort theo `nickname` tăng dần và quan sát vị trí null với mặc định của adapter.
-2. Sort theo `nickname` với `nullsFirst()`.
-3. Sort theo `nickname` với `nullsLast()`.
-4. Sort theo `address.city` khi object Address có tồn tại.
-5. Sort theo `address.city` khi city null.
-6. Sort theo `address.city` khi address null và ghi nhận hành vi thực tế.
-7. Thêm `id` làm tiêu chí phụ và chạy lại nhiều lần để kiểm tra thứ tự giữa các bản ghi có cùng nickname.
-8. Lặp lại với backend khác nếu ứng dụng hỗ trợ nhiều adapter.
+1. Sort by `nickname` ascending and observe null placement under the adapter's default.
+2. Sort by `nickname` with `nullsFirst()`.
+3. Sort by `nickname` with `nullsLast()`.
+4. Sort by `address.city` when the Address object exists.
+5. Sort by `address.city` when city is null.
+6. Sort by `address.city` when address is null and record actual behavior.
+7. Add `id` as a secondary criterion and re-run multiple times to verify ordering among records with the same nickname.
+8. Repeat with another backend if the application supports multiple adapters.
 
-Không chỉ kiểm tra danh sách có đúng số phần tử; hãy xác nhận thứ tự ID thực tế và kiểm tra exception nếu property path không truy cập được.
+Do not merely check that the list has the right element count; assert the exact ID order and check for exceptions if a property path is inaccessible.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Dùng `getLastname` trong Sort | Truyền tên getter thay vì property | Dùng `lastname`. |
-| Property không truy cập được | Tên sai hoặc accessor/mapping không phù hợp | Kiểm tra property và getter theo entity. |
-| Nested sort lỗi khi address null | Object trung gian không tồn tại | Test riêng và chuẩn hóa hoặc xử lý null tường minh. |
-| Null xuất hiện sai vị trí mong đợi | Adapter không tôn trọng `NullHandling` hoặc dùng mặc định khác | Kiểm thử `nullsFirst`/`nullsLast` trên adapter thật. |
-| Sort theo chuỗi số cho thứ tự sai | Giá trị được so sánh như String thay vì số | Dùng kiểu số thống nhất. |
-| Trang kết quả thay đổi thứ tự giữa các lần gọi | Sort thiếu tiêu chí phân xử hoặc dữ liệu thay đổi | Thêm ID làm tiêu chí cuối và đánh giá yêu cầu snapshot. |
-| Dựa vào thứ tự mặc định của Map | Thứ tự không phải hợp đồng nghiệp vụ | Khai báo Sort tường minh. |
+| Using `getLastname` in Sort | Passing getter name instead of property name | Use `lastname`. |
+| Property is inaccessible | Wrong name or incompatible accessor/mapping | Check property and getter on the entity. |
+| Nested sort fails when address is null | Intermediate object does not exist | Test separately and normalize or handle nulls explicitly. |
+| Null appears in unexpected position | Adapter ignores `NullHandling` or uses a different default | Test `nullsFirst`/`nullsLast` on the real adapter. |
+| Sorting numeric strings yields wrong order | Values compared as String instead of numbers | Use a consistent numeric type. |
+| Result pages change order between calls | Sort lacks a tie-breaker criterion or data changed | Add ID as final criterion and evaluate snapshot requirements. |
+| Relying on Map's default order | Iteration order is not a business contract | Declare Sort explicitly. |
 
-## 13. Bài tập và checklist
+## 13. Exercises and Checklist
 
-**Bài 1 — Property đơn:** sort Person theo `lastname` tăng dần và `age` giảm dần. Xác nhận tên property dùng trong `Sort`.
+**Exercise 1 — Single property:** sort Person by `lastname` ascending and `age` descending. Verify property names used in `Sort`.
 
-**Bài 2 — Null ordering:** lưu các Person có nickname null và không null; so sánh `nullsFirst()`, `nullsLast()` và `nullsNative()`.
+**Exercise 2 — Null ordering:** save Persons with null and non-null nicknames; compare `nullsFirst()`, `nullsLast()`, and `nullsNative()`.
 
-**Bài 3 — Nested property:** sort theo `address.city`; kiểm tra riêng trường hợp address tồn tại với city null và address null.
+**Exercise 3 — Nested property:** sort by `address.city`; test separately when address exists with null city and when address is null.
 
-**Bài 4 — Thứ tự ổn định:** tạo nhiều Person có cùng lastname, thêm ID làm tiêu chí cuối và quan sát kết quả qua nhiều lần truy vấn.
+**Exercise 4 — Stable ordering:** create multiple Persons with the same lastname, add ID as the final criterion, and observe results across multiple queries.
 
-**Bài 5 — Kiểu dữ liệu:** thử sắp xếp một property có dữ liệu không nhất quán kiểu số và chuỗi; giải thích vì sao cần chuẩn hóa kiểu.
+**Exercise 5 — Data types:** try sorting a property with inconsistent numeric and string data; explain why types must be normalized.
 
-**Bài 6 — Phân trang:** kết hợp sort xác định với cơ chế paging mà adapter hỗ trợ; thêm/xóa dữ liệu giữa các lần lấy trang và ghi nhận giới hạn của offset pagination.
+**Exercise 6 — Pagination:** combine deterministic sorting with the paging mechanism supported by the adapter; add/remove data between page fetches and note the limitations of offset pagination.
 
-- [ ] Tôi dùng tên property thay vì tên getter trong `Sort`.
-- [ ] Tôi biết query engine cần truy cập property để so sánh.
-- [ ] Tôi khai báo được thứ tự tăng/giảm và nhiều tiêu chí sort.
-- [ ] Tôi hiểu `nullsFirst`, `nullsLast` và `nullsNative` là chỉ dẫn cần adapter hỗ trợ.
-- [ ] Tôi phân biệt property cuối null với object trung gian null.
-- [ ] Tôi giữ kiểu dữ liệu nhất quán cho property được sort.
-- [ ] Tôi thêm ID hoặc khóa duy nhất làm tiêu chí phân xử khi cần thứ tự ổn định.
-- [ ] Tôi kiểm thử sort và null ordering trên adapter thực tế.
+- [ ] I use property names instead of getter names in `Sort`.
+- [ ] I understand the query engine needs to access properties for comparison.
+- [ ] I can declare ascending/descending order and multiple sort criteria.
+- [ ] I understand `nullsFirst`, `nullsLast`, and `nullsNative` are hints requiring adapter support.
+- [ ] I distinguish a null leaf property from a null intermediate object.
+- [ ] I maintain consistent data types for sorted properties.
+- [ ] I add ID or a unique key as a tie-breaker when stable ordering is required.
+- [ ] I test sorting and null ordering on the actual adapter.
 
-Khi sắp xếp dữ liệu, hãy xác định property nào được đọc, giá trị đó có thể null ở cấp nào và adapter thực thi thứ tự ra sao. `Sort.Order` giúp biểu đạt ý định về thứ tự và null handling, còn query engine/backend chịu trách nhiệm thực hiện. Kiểm thử property đơn, nested path, null và tie-breaker sẽ giúp kết quả nhất quán hơn, nhất là khi kết hợp phân trang.
+When sorting data, determine which property is being read, at which level the value can be null, and how the adapter enforces ordering. `Sort.Order` expresses intent for ordering and null handling, while the query engine/backend is responsible for execution. Testing single properties, nested paths, nulls, and tie-breakers will make results more consistent, especially when combined with pagination.

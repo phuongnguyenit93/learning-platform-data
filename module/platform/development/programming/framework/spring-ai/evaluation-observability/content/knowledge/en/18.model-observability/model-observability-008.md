@@ -1,48 +1,48 @@
-# Quan sát mô hình: Giới hạn dữ liệu được cung cấp bởi mô hình cục bộ hoặc endpoint tương thích
+# Model Observability: Data Limitations of Local Models and Compatible Endpoints
 
-## 1. Vì sao telemetry có thể không đầy đủ?
+## 1. Why Can Telemetry Be Incomplete?
 
-Khi chuyển từ API mô hình được quản lý sang model chạy trên máy cá nhân, máy chủ nội bộ hoặc gateway tương thích OpenAI, ứng dụng thường vẫn gọi được model qua Spring AI. Tuy nhiên, **khả năng gửi và nhận request không đồng nghĩa với khả năng quan sát giống nhau**.
+When moving from managed model APIs to models running on a personal machine, internal servers, or OpenAI-compatible gateways, an application can usually still call the model through Spring AI. However, **being able to send and receive requests does not mean having identical observability**.
 
-Một endpoint có thể trả văn bản và hỗ trợ streaming nhưng không trả token usage. Endpoint khác trả input/output token count nhưng không có rate-limit headers, cache breakdown, reasoning metadata hoặc model revision. Một số runtime trả thời gian nạp model và xử lý prompt; server khác chỉ trả thời gian HTTP tổng. Một trường có trong response native cũng chưa chắc được adapter ánh xạ vào metadata chuẩn của Spring AI.
+One endpoint may return text and support streaming yet omit token usage. Another endpoint may return input/output token counts without rate-limit headers, cache breakdowns, reasoning metadata, or model revisions. Some runtimes report model load time and prompt evaluation duration; other servers report only total HTTP duration. Even when a field exists in the native response, the adapter might not map it into Spring AI's standard metadata.
 
-Bài học thuộc chương **Quan sát mô hình** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân thay đổi qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Model Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests, while measuring metrics, traces, cost, and latency to isolate root causes of changes across prompt, model, and pipeline versions.
 
-Mục tiêu là phân biệt **trường nào provider cam kết, trường nào adapter chuyển đổi, trường nào chỉ có ở API riêng và trường nào không được cung cấp**. Nếu không phân biệt các nguồn này, dashboard có thể hiển thị số 0 giả, so sánh hai model theo hai định nghĩa khác nhau hoặc kết luận sai về chi phí và chất lượng.
+The goal is to distinguish **which fields the provider guarantees, which fields the adapter converts, which fields exist only in proprietary APIs, and which fields are omitted**. Without separating these sources, dashboards risk showing fake zeros, comparing two models under two different definitions, or drawing wrong conclusions about cost and quality.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt local deployment, OpenAI-compatible và observability support.
-- Hiểu dữ liệu chuẩn trong **ChatResponseMetadata**, **Usage** và **ChatGenerationMetadata**.
-- Đọc token counts, finish reason, model identity và runtime timings từ Ollama.
-- Hiểu giới hạn của OpenAI-compatible endpoint khi dùng **OpenAiChatModel**.
-- Phân biệt trường thiếu, số 0, giá trị fallback và trường không được adapter ánh xạ.
-- Đọc usage trong streaming mà không cộng lặp các chunks.
-- Tách model telemetry khỏi HTTP, GPU, CPU, memory và chi phí hạ tầng.
-- Thiết kế contract tests để xác minh khả năng thực tế của từng server.
-- Kết hợp telemetry với relevance, fact checking và dataset để đánh giá pipeline RAG.
+- Distinguish local deployment, OpenAI-compatibility, and observability support.
+- Understand standard data in **ChatResponseMetadata**, **Usage**, and **ChatGenerationMetadata**.
+- Read token counts, finish reasons, model identity, and runtime timings from Ollama.
+- Understand the limitations of OpenAI-compatible endpoints when using **OpenAiChatModel**.
+- Distinguish missing fields, zeros, fallback values, and fields not mapped by the adapter.
+- Read streaming usage without double-counting chunks.
+- Separate model telemetry from HTTP, GPU, CPU, memory, and infrastructure costs.
+- Design contract tests to verify each server's actual capabilities.
+- Combine telemetry with relevance, fact checking, and datasets to evaluate RAG pipelines.
 
-## 2. Bốn khả năng độc lập: local, compatible, streaming và observability
+## 2. Four Independent Capabilities: Local, Compatible, Streaming, and Observability
 
-Spring AI 2.1.0 có bảng so sánh Chat Models với các cột riêng cho streaming, retry, observability, local deployment và OpenAI API compatibility. Đây là các khả năng độc lập; không thể suy ra một cột từ cột khác.
+Spring AI 2.1.0 includes a Chat Models comparison table with separate columns for streaming, retry, observability, local deployment, and OpenAI API compatibility. These are independent capabilities; you cannot infer one column from another.
 
-| Khả năng | Câu hỏi cần trả lời | Điều không thể suy ra |
+| Capability | Question to Answer | What Cannot Be Inferred |
 | --- | --- | --- |
-| **Local** | Model có thể chạy trên máy hoặc hạ tầng do đội ngũ quản lý không? | Không có nghĩa API trả đủ metrics |
-| **OpenAI-compatible** | Service có chấp nhận một phần giao thức/JSON của OpenAI API không? | Không có nghĩa mọi field, option và error semantics giống OpenAI |
-| **Streaming** | Server có thể gửi response theo nhiều phần không? | Không có nghĩa chunk nào cũng mang usage hoặc finish reason |
-| **Observability** | Adapter Spring AI có instrument model operation và cung cấp metrics/traces không? | Không có nghĩa mọi trường native của server đều được xuất |
+| **Local** | Can the model run on a local machine or team-managed infrastructure? | Does not mean the API returns full metrics |
+| **OpenAI-compatible** | Does the service accept a subset of the OpenAI API protocol/JSON? | Does not mean all fields, options, and error semantics match OpenAI |
+| **Streaming** | Can the server deliver responses in multiple chunks? | Does not mean every chunk carries usage or finish reason |
+| **Observability** | Does the Spring AI adapter instrument model operations and emit metrics/traces? | Does not mean every native server field is exported |
 
-Ví dụ trong bảng Spring AI 2.1.0:
+Examples from the Spring AI 2.1.0 table:
 
-- **Ollama** được đánh dấu có hỗ trợ local, OpenAI-compatible, streaming và observability.
-- **DeepSeek qua OpenAI proxy** được đánh dấu hỗ trợ local deployment và OpenAI compatibility trong bảng so sánh; cách triển khai cụ thể vẫn phụ thuộc model/server bạn chọn.
-- **Groq** được đánh dấu OpenAI-compatible nhưng không phải local deployment; **Mistral, NVIDIA và Perplexity** cũng có thể được dùng qua tích hợp tương thích với những giới hạn riêng.
-- **Amazon Bedrock Converse** có observability trong adapter Bedrock, nhưng không phải OpenAI-compatible endpoint.
+- **Ollama** is marked as supporting local deployment, OpenAI-compatibility, streaming, and observability.
+- **DeepSeek via OpenAI proxy** is marked as supporting local deployment and OpenAI compatibility in the comparison table; concrete deployment still depends on your chosen model/server.
+- **Groq** is marked OpenAI-compatible rather than local deployment; **Mistral, NVIDIA, and Perplexity** can also be accessed through compatible integrations with their own limitations.
+- **Amazon Bedrock Converse** has observability in the Bedrock adapter, yet it is not an OpenAI-compatible endpoint.
 
-Bảng mô tả mức hỗ trợ của các tích hợp Spring AI. Nó không phải cam kết mọi server cùng nhóm có response metadata giống nhau. Khi triển khai, cần kiểm tra cả model adapter, server/runtime, model version và cấu hình endpoint.
+The table describes support levels of Spring AI integrations. It does not guarantee that every server in the same category returns identical response metadata. When deploying, inspect the model adapter, server/runtime, model version, and endpoint configuration.
 
-## 3. Ba lớp dữ liệu: native response, Spring AI metadata và host telemetry
+## 3. Three Data Layers: Native Response, Spring AI Metadata, and Host Telemetry
 
 ~~~mermaid
 flowchart TD
@@ -57,44 +57,44 @@ flowchart TD
     CONTRACT --> APP
 ~~~
 
-### 3.1. Native response
+### 3.1. Native Response
 
-Đây là những trường server gửi qua HTTP hoặc SDK, ví dụ:
+These are the fields the server sends over HTTP or an SDK, such as:
 
-- **prompt_eval_count**, **eval_count** và **done_reason** của Ollama.
-- **reasoning_content** của một số inference server tương thích OpenAI.
-- **thought_signature** hoặc extra fields trong tool-call payload.
-- **load_duration**, **eval_duration** và thông tin runtime khác.
-- Các HTTP headers riêng của gateway.
+- Ollama's **prompt_eval_count**, **eval_count**, and **done_reason**.
+- **reasoning_content** from certain OpenAI-compatible inference servers.
+- **thought_signature** or extra fields inside tool-call payloads.
+- **load_duration**, **eval_duration**, and other runtime timings.
+- Gateway-specific HTTP headers.
 
-Native response là bằng chứng về những gì server đã gửi. Nhưng dữ liệu chỉ hữu ích nếu client/adapter giữ lại và ứng dụng có cách truy cập.
+The native response is evidence of what the server sent. However, that data is only usable if the client/adapter retains it and the application has a way to access it.
 
-### 3.2. Spring AI metadata
+### 3.2. Spring AI Metadata
 
-Spring AI cung cấp giao diện chung như:
+Spring AI provides common interfaces such as:
 
-- **ChatResponseMetadata**: response ID, model, rate limit, usage và prompt metadata.
-- **Usage**: prompt tokens, completion tokens, total tokens và native usage nếu adapter hỗ trợ.
-- **ChatGenerationMetadata**: finish reason và finish reason category.
-- **ChatModel observations**: thời lượng model operation và các thuộc tính theo convention.
+- **ChatResponseMetadata**: response ID, model, rate limit, usage, and prompt metadata.
+- **Usage**: prompt tokens, completion tokens, total tokens, and native usage if supported by the adapter.
+- **ChatGenerationMetadata**: finish reason and finish reason category.
+- **ChatModel observations**: model operation duration and convention attributes.
 
-Adapter có thể chuẩn hóa một số trường, bỏ qua trường khác hoặc chuyển dữ liệu riêng vào metadata. Hai provider có cùng **ChatResponse** type không có nghĩa chúng cung cấp cùng mức chi tiết.
+Adapters may normalize some fields, omit others, or place proprietary data into metadata. Two providers sharing the **ChatResponse** type does not mean they deliver the same level of detail.
 
-### 3.3. Host/runtime telemetry
+### 3.3. Host/Runtime Telemetry
 
-Các dữ liệu sau thường nằm ngoài **ChatResponse**:
+The following data typically lives outside **ChatResponse**:
 
-- CPU utilization, GPU utilization và GPU memory.
-- RAM, VRAM, disk I/O và network throughput.
-- Số model đang được nạp, số request đang chờ và queue depth.
-- Container throttling, process restart, OOM và lỗi driver.
-- Điện năng, chi phí máy chủ và mức sử dụng phần cứng.
+- CPU utilization, GPU utilization, and GPU memory.
+- RAM, VRAM, disk I/O, and network throughput.
+- Loaded model count, queued requests, and queue depth.
+- Container throttling, process restarts, OOMs, and driver errors.
+- Power draw, server cost, and hardware utilization.
 
-**gen_ai.client.operation** đo thao tác model ở tầng Spring AI. Nó không tự động trở thành bộ giám sát GPU hoặc hệ điều hành. Muốn điều tra tài nguyên local, cần exporter hoặc telemetry riêng của host, container và inference runtime.
+**gen_ai.client.operation** measures model operations at the Spring AI layer. It does not automatically act as a GPU or OS monitor. Investigating local resource usage requires dedicated exporters or telemetry from the host, container, and inference runtime.
 
-## 4. Đọc dữ liệu chuẩn từ ChatResponse
+## 4. Reading Standard Data from ChatResponse
 
-Spring AI cung cấp **ChatResponseMetadata** để đọc metadata mà provider adapter đã ánh xạ:
+Spring AI provides **ChatResponseMetadata** to read metadata mapped by the provider adapter:
 
 ~~~java
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -122,11 +122,11 @@ Integer totalTokens = usage != null
         : null;
 ~~~
 
-Đoạn code minh họa đường đọc metadata chung. Các getter có thể không có giá trị hữu ích nếu provider không gửi thông tin hoặc adapter không hỗ trợ mapping tương ứng.
+This snippet illustrates the standard metadata reading path. Getters may lack useful values if the provider omits the information or the adapter does not support the mapping.
 
-### 4.1. Phân biệt raw finish reason và category
+### 4.1. Distinguishing Raw Finish Reason and Category
 
-**ChatGenerationMetadata** chứa raw finish reason theo tên provider và category chuẩn hóa:
+**ChatGenerationMetadata** contains the provider-specific raw finish reason and normalized category:
 
 ~~~java
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
@@ -141,45 +141,45 @@ FinishReasonCategory category =
         generationMetadata.getFinishReasonCategory();
 ~~~
 
-Các category chung trong Spring AI gồm:
+Common categories in Spring AI include:
 
-| Category | Ý nghĩa |
+| Category | Meaning |
 | --- | --- |
-| **COMPLETED** | Model hoàn tất câu trả lời |
-| **TRUNCATED** | Câu trả lời bị cắt do giới hạn độ dài/token |
-| **TOOL_CALL** | Model yêu cầu thực thi tool |
-| **FILTERED** | Safety filter hoặc refusal dừng câu trả lời |
-| **OTHER** | Raw reason không có nghĩa chung giữa các provider hoặc Spring AI chưa nhận diện |
-| **UNSPECIFIED** | Provider không cung cấp lý do |
+| **COMPLETED** | Model finished generating the answer |
+| **TRUNCATED** | Answer cut off by length/token limit |
+| **TOOL_CALL** | Model requested tool execution |
+| **FILTERED** | Safety filter or refusal stopped the answer |
+| **OTHER** | Raw reason has no cross-provider meaning or is unrecognized by Spring AI |
+| **UNSPECIFIED** | Provider did not supply a reason |
 
-Raw finish reason vẫn cần được lưu khi điều tra provider cụ thể. Category giúp tổng hợp liên provider, nhưng không thể giữ toàn bộ ngữ nghĩa native.
+Raw finish reasons should still be stored when investigating a specific provider. Categories help aggregate across providers, yet cannot retain all native semantics.
 
-Một provider có thể dùng cùng raw reason STOP cho cả câu trả lời bình thường và tool call. Adapter có thể cần xem cả response payload để phân loại chính xác. Vì vậy không nên viết quy tắc chung kiểu “finish reason stop thì luôn COMPLETED”.
+A provider may use the same raw reason `STOP` for both normal answers and tool calls. Adapters may need to inspect the response payload as well to classify accurately. Therefore, never write a blanket rule like "finish reason stop is always COMPLETED."
 
-## 5. Ollama: dữ liệu runtime có thể giàu hơn usage chuẩn
+## 5. Ollama: Runtime Data Can Be Richer Than Standard Usage
 
-Ollama cung cấp API chat native và API tương thích OpenAI. Spring AI có adapter riêng **OllamaChatModel**, đồng thời có thể dùng **OpenAiChatModel** để gọi Ollama qua endpoint tương thích.
+Ollama offers both a native chat API and an OpenAI-compatible API. Spring AI provides a dedicated **OllamaChatModel** adapter, and you can also use **OpenAiChatModel** to call Ollama via its compatible endpoint.
 
-API native của Ollama có thể trả những trường sau trong response cuối:
+Ollama's native API can return the following fields in the final response:
 
-| Trường Ollama | Ý nghĩa | Đơn vị |
+| Ollama Field | Meaning | Unit |
 | --- | --- | --- |
-| **model** | Tên model được sử dụng | Chuỗi |
-| **created_at** | Thời điểm tạo response | Timestamp |
-| **done** | Đã kết thúc response/stream hay chưa | Boolean |
-| **done_reason** | Lý do kết thúc theo runtime | Chuỗi |
-| **prompt_eval_count** | Số token prompt được xử lý | Token |
-| **eval_count** | Số token output được sinh | Token |
-| **total_duration** | Thời gian xử lý tổng theo runtime | Nanosecond |
-| **load_duration** | Thời gian nạp model | Nanosecond |
-| **prompt_eval_duration** | Thời gian xử lý prompt | Nanosecond |
-| **eval_duration** | Thời gian sinh output | Nanosecond |
+| **model** | Model name used | String |
+| **created_at** | Response creation time | Timestamp |
+| **done** | Whether response/stream finished | Boolean |
+| **done_reason** | Runtime stop reason | String |
+| **prompt_eval_count** | Prompt tokens processed | Tokens |
+| **eval_count** | Output tokens generated | Tokens |
+| **total_duration** | Total runtime processing time | Nanoseconds |
+| **load_duration** | Model loading time | Nanoseconds |
+| **prompt_eval_duration** | Prompt evaluation time | Nanoseconds |
+| **eval_duration** | Output generation time | Nanoseconds |
 
-Các trường này là **Ollama API fields**, không phải bộ trường bắt buộc của OpenAI-compatible protocol.
+These are **Ollama API fields**, not mandatory fields of the OpenAI-compatible protocol.
 
-### 5.1. Cách đọc thời gian và tốc độ sinh token
+### 5.1. Reading Durations and Token Generation Speed
 
-Giả sử một response mẫu có:
+Suppose a sample response contains:
 
 ~~~json
 {
@@ -195,16 +195,16 @@ Giả sử một response mẫu có:
 }
 ~~~
 
-Đây là dữ liệu giả lập để minh họa. Từ đó có thể tính:
+This is simulated data for illustration. From it you can calculate:
 
 ~~~text
 Prompt tokens       = 800
 Output tokens       = 120
 
-Load duration       = 0.30 giây
-Prompt eval         = 0.70 giây
-Generation duration = 2.80 giây
-Total duration      = 4.20 giây
+Load duration       = 0.30 seconds
+Prompt eval         = 0.70 seconds
+Generation duration = 2.80 seconds
+Total duration      = 4.20 seconds
 
 Output tokens/second =
     eval_count / eval_duration * 1,000,000,000
@@ -212,11 +212,11 @@ Output tokens/second =
   ≈ 42.86 tokens/second
 ~~~
 
-Không lấy **eval_count / total_duration** rồi gọi đó là tốc độ generation nếu muốn so sánh với công thức runtime Ollama. **total_duration** có thể bao gồm thời gian load và xử lý khác. Hãy giữ nguyên tên metric và công thức khi so sánh.
+Do not divide **eval_count / total_duration** and call it generation speed if comparing against Ollama's runtime formula. **total_duration** can include model loading and other overhead. Keep metric names and formulas consistent when comparing.
 
-### 5.2. Dedicated OllamaChatModel ánh xạ dữ liệu nào?
+### 5.2. What Does Dedicated OllamaChatModel Map?
 
-Với **OllamaChatModel**, Spring AI chuyển token counts thành **Usage** chuẩn. Adapter cũng đưa một số thông tin runtime vào **ChatResponseMetadata** dưới dạng key-value metadata, ví dụ:
+With **OllamaChatModel**, Spring AI maps token counts into standard **Usage**. The adapter also places several runtime details into **ChatResponseMetadata** as key-value metadata, such as:
 
 - **created-at**
 - **total-duration**
@@ -227,9 +227,9 @@ Với **OllamaChatModel**, Spring AI chuyển token counts thành **Usage** chu�
 - **eval-count**
 - **done**
 
-Tên key và cách ánh xạ là chi tiết adapter. Khi nâng Spring AI, cần kiểm tra API/source của đúng version thay vì giả định các key này sẽ giống ở mọi provider.
+Exact key names and mapping behavior are adapter details. When upgrading Spring AI, check the API/source for that exact version instead of assuming these keys exist across all providers.
 
-Có thể đọc các trường metadata theo kiểu an toàn:
+You can read metadata fields in a type-safe manner:
 
 ~~~java
 import java.time.Duration;
@@ -254,11 +254,11 @@ Duration totalDuration =
         totalValue instanceof Duration d ? d : null;
 ~~~
 
-Không ép mọi metadata value thành **Duration**: provider khác có thể không có key này hoặc dùng kiểu dữ liệu khác.
+Do not force every metadata value into a **Duration**: another provider may omit these keys or use different value types.
 
-### 5.3. Ollama stream: thống kê thường nằm ở final chunk
+### 5.3. Ollama Streams: Stats Usually Arrive in the Final Chunk
 
-Ollama streaming API gửi các JSON objects theo thời gian. Những chunk trung gian thường chứa message delta và **done=false**; response cuối có **done=true** và có thể mang token counts, durations cùng finish reason.
+Ollama's streaming API emits JSON objects over time. Intermediate chunks typically carry message deltas and **done=false**; the final response has **done=true** and can include token counts, durations, and finish reason.
 
 ~~~mermaid
 sequenceDiagram
@@ -272,29 +272,29 @@ sequenceDiagram
     App->>App: Aggregate message and metadata
 ~~~
 
-Khi quan sát streaming:
+When observing streaming:
 
-- Không giả định mỗi chunk đều có **prompt_eval_count** hoặc **eval_count**.
-- Không cộng các giá trị usage lặp lại nếu chúng là số cộng dồn của response.
-- Không kết luận token usage bằng 0 khi subscriber hủy trước final chunk.
-- Nếu dùng **MessageAggregator** hoặc đường tổng hợp của adapter, đọc response cuối đã tổng hợp theo contract của adapter.
-- Nếu tự xử lý raw Ollama stream, giữ trạng thái **USAGE_PENDING** cho tới khi nhận final event.
+- Do not assume every chunk has **prompt_eval_count** or **eval_count**.
+- Do not sum repeated usage values if they represent response totals.
+- Do not conclude token usage is 0 if the subscriber cancels before the final chunk.
+- When using **MessageAggregator** or the adapter's aggregation path, read the final aggregated response per the adapter's contract.
+- When processing raw Ollama streams directly, keep status as **USAGE_PENDING** until the final event arrives.
 
-### 5.4. Local runtime timings không phải host metrics
+### 5.4. Local Runtime Timings Are Not Host Metrics
 
-**load_duration** giúp nhận diện thời gian nạp model, còn **prompt_eval_duration** và **eval_duration** giúp tách prefill khỏi generation. Nhưng các số liệu này không cho biết đầy đủ:
+**load_duration** helps identify model loading time, while **prompt_eval_duration** and **eval_duration** separate prefill from generation. However, these figures do not show everything:
 
-- GPU utilization trung bình và peak.
-- VRAM còn trống hoặc memory fragmentation.
-- CPU throttling hoặc số thread thực sự chạy.
-- Queue depth và thời gian request chờ trước khi được xử lý.
-- Tình trạng nhiều model cạnh tranh cùng tài nguyên.
+- Average and peak GPU utilization.
+- Available VRAM or memory fragmentation.
+- CPU throttling or actual active threads.
+- Queue depth and how long a request waited before processing.
+- Multiple models competing for shared hardware resources.
 
-Để hiểu vì sao một local model chậm, cần ghép response metadata với host/container/runtime metrics. Một model call có thể chậm do model load, context dài, phần cứng bận hoặc queueing; chỉ nhìn **total_duration** không đủ phân biệt.
+To understand why a local model is slow, pair response metadata with host/container/runtime metrics. A model call can be slow due to model loading, long context, busy hardware, or queueing; **total_duration** alone cannot separate them.
 
-## 6. OpenAI-compatible endpoint: giao thức chung nhưng semantics riêng
+## 6. OpenAI-Compatible Endpoints: Shared Protocol, Distinct Semantics
 
-Spring AI cho phép cấu hình **OpenAiChatModel** trỏ tới một endpoint khác OpenAI, ví dụ Ollama, vLLM hoặc inference gateway. Trong Spring Boot, cấu hình base URL và model có thể có dạng:
+Spring AI lets you point **OpenAiChatModel** at an endpoint other than OpenAI, such as Ollama, vLLM, or an inference gateway. In Spring Boot, configuring the base URL and model can look like:
 
 ~~~properties
 spring.ai.openai.base-url=http://localhost:8000
@@ -302,13 +302,13 @@ spring.ai.openai.api-key=
 spring.ai.openai.chat.model=meta-llama/Llama-3-8B-Instruct
 ~~~
 
-Một số local server yêu cầu hậu tố **/v1**; URL chính xác phải theo tài liệu của server. Empty API key chỉ phù hợp khi server thực sự không yêu cầu authentication.
+Some local servers require a **/v1** suffix; check the server's documentation for the exact URL. An empty API key is only valid when the server genuinely requires no authentication.
 
-### 6.1. extraBody chuyển tham số riêng của server
+### 6.1. extraBody Passes Server-Specific Parameters
 
-Một server có thể hỗ trợ **top_k**, **repetition_penalty**, **min_p** hoặc **num_predict** dù OpenAI API chuẩn không định nghĩa các trường đó.
+A server may support **top_k**, **repetition_penalty**, **min_p**, or **num_predict** even though the standard OpenAI API does not define those fields.
 
-Spring AI cung cấp **extraBody** để gửi các tham số này:
+Spring AI provides **extraBody** to send such parameters:
 
 ~~~java
 import java.util.Map;
@@ -324,110 +324,110 @@ OpenAiChatOptions options = OpenAiChatOptions.builder()
         .build();
 
 ChatResponse response = openAiChatModel.call(
-        new Prompt("Tóm tắt nội dung sau...", options));
+        new Prompt("Summarize the following content...", options));
 ~~~
 
-**extraBody** được làm phẳng vào top-level JSON request. Spring AI không xác thực các key này theo schema của inference server; chúng được gửi tới server. Vì vậy:
+**extraBody** is flattened into the top-level JSON request. Spring AI does not validate these keys against the inference server's schema; they are sent directly to the server. Consequently:
 
-- Key đúng với vLLM chưa chắc đúng với Ollama.
-- Một server có thể bỏ qua key không hỗ trợ.
-- Server khác có thể trả HTTP 400.
-- Không dùng **extraBody** với API OpenAI chính thức nếu gửi các trường không được API chấp nhận.
+- A key valid for vLLM may not be valid for Ollama.
+- One server might silently ignore unsupported keys.
+- Another server might return HTTP 400.
+- Never use **extraBody** with the official OpenAI API if it sends fields rejected by the API.
 
-### 6.2. OpenAI-compatible không có nghĩa mọi response field giống nhau
+### 6.2. OpenAI-Compatible Does Not Mean All Response Fields Match
 
-Một server có thể tương thích ở request/response cơ bản nhưng khác về:
+A server may be compatible for basic requests/responses yet differ in:
 
-- Usage fields và cách tính input/output tokens.
-- **finish_reason** và cách biểu diễn safety/refusal.
-- Tool call IDs, tool argument deltas và extra payload.
+- Usage fields and input/output token calculation.
+- **finish_reason** and safety/refusal representation.
+- Tool call IDs, tool argument deltas, and extra payloads.
 - Reasoning content.
-- JSON mode hoặc provider-native structured output.
+- JSON mode or provider-native structured output.
 - Multimodal input/output.
 - Rate-limit headers.
-- Error body, retryable status và timeout behavior.
+- Error bodies, retryable status codes, and timeout behavior.
 
-Ví dụ, một server có thể trả **reasoning_content**, server khác không trả dù cả hai chạy reasoning-capable model. Một số endpoint yêu cầu replay reasoning trong hội thoại tiếp theo; endpoint khác từ chối trường đó và trả HTTP 400.
+For example, one server might return **reasoning_content** while another omits it even though both run a reasoning-capable model. Some endpoints require replaying reasoning in follow-up turns; others reject that field with HTTP 400.
 
-**API-compatible là mức tương thích giao thức, không phải cam kết tương đương chức năng hoặc telemetry.**
+**API-compatible describes protocol compatibility, not a guarantee of equivalent features or telemetry.**
 
-## 7. Những giới hạn thường gặp ở endpoint tương thích
+## 7. Common Limitations on Compatible Endpoints
 
-### 7.1. Token usage không được trả hoặc không được ánh xạ
+### 7.1. Token Usage Omitted or Unmapped
 
-Một số inference server không trả **usage** trong response; một số chỉ trả usage ở final stream chunk; một số trả field riêng như **prompt_eval_count** và **eval_count**.
+Some inference servers omit **usage** in responses; some return usage only in the final stream chunk; others return proprietary fields like **prompt_eval_count** and **eval_count**.
 
-Khi adapter không nhận được usage:
+When the adapter receives no usage:
 
-- **ChatResponseMetadata.getUsage()** có thể thiếu hoặc chỉ có dữ liệu fallback.
-- **gen_ai.client.token.usage** có thể không tăng.
-- Timer model operation vẫn có thể được ghi.
-- Dashboard token không tăng không chứng minh model không tiêu token.
+- **ChatResponseMetadata.getUsage()** may be missing or contain only fallback data.
+- **gen_ai.client.token.usage** may stay flat.
+- The model operation timer can still record calls.
+- A flat token dashboard does not prove the model consumed zero tokens.
 
-Nếu cần thống kê usage, hãy kiểm tra response raw và mapping của adapter. Đừng tự ước lượng token từ số ký tự rồi lưu như số provider đã báo.
+If usage tracking is required, inspect the raw response and adapter mapping. Never estimate tokens from character count and store it as provider-reported data.
 
-### 7.2. Finish reason không nhất quán
+### 7.2. Inconsistent Finish Reasons
 
-Một server có thể dùng **stop**, server khác dùng **end_turn**, **length**, **tool_calls** hoặc giá trị riêng. Có trường hợp **stop** chỉ nói stream đã dừng, không nói tại sao dừng theo nghĩa nghiệp vụ.
+One server may use **stop**, while another uses **end_turn**, **length**, **tool_calls**, or custom values. Sometimes **stop** only indicates the stream ended rather than conveying the business stop reason.
 
-Spring AI có **FinishReasonCategory** để chuẩn hóa những trường hợp có thể phân loại. Tuy nhiên, nếu provider không gửi finish reason hoặc adapter không biết cách diễn giải, category có thể là **UNSPECIFIED** hoặc **OTHER**.
+Spring AI provides **FinishReasonCategory** to normalize classifiable cases. However, if the provider omits a finish reason or the adapter cannot interpret it, the category may be **UNSPECIFIED** or **OTHER**.
 
-Hãy lưu cả raw reason và category. Khi provider có tool-call fields hoặc refusal fields riêng, kiểm tra adapter có dùng chúng để phân loại hay không.
+Store both the raw reason and the category. When a provider uses custom tool-call or refusal fields, verify whether the adapter inspects them during classification.
 
-### 7.3. Reasoning content có thể thiếu hoặc không thể replay
+### 7.3. Reasoning Content May Be Missing or Non-Replayable
 
-Với OpenAI-compatible server, **reasoning_content** là trường do inference server quyết định có xuất hay không. Spring AI có thể ánh xạ trường này thành **ReasoningPart**, nhưng không thể tạo ra dữ liệu mà server không gửi.
+With OpenAI-compatible servers, **reasoning_content** is emitted at the inference server's discretion. Spring AI can map it into **ReasoningPart**, yet cannot invent data the server never sent.
 
-Có hai tình huống quan trọng:
+Two critical situations:
 
-- Một số endpoint reasoning như DeepSeek thinking mode yêu cầu gửi lại reasoning content trong assistant history; thiếu field có thể bị HTTP 400.
-- Một số endpoint khác như Groq từ chối **reasoning_content**; khi đó cần tắt replay qua thuộc tính **spring.ai.openai.chat.replay-reasoning-content=false**.
+- Some reasoning endpoints such as DeepSeek thinking mode require replaying reasoning content in assistant history; omitting it can trigger HTTP 400.
+- Other endpoints such as Groq reject **reasoning_content**; in that case disable replay via **spring.ai.openai.chat.replay-reasoning-content=false**.
 
-Nếu reasoning không có, không kết luận model không reasoning. Có thể server ẩn nội dung, chỉ trả token count, không hỗ trợ trường hoặc adapter không ánh xạ.
+If reasoning is absent, do not assume the model performed no reasoning. The server may hide the text, report only token counts, omit the field, or the adapter may not map it.
 
-### 7.4. Tool call có thể cần extra fields
+### 7.4. Tool Calls May Require Extra Fields
 
-Một số OpenAI-compatible provider thêm trường vào tool-call object. Ví dụ Google Gemini OpenAI-compatible endpoint có thể gửi **thought_signature** trong extra payload; field này cần được giữ khi gửi tiếp lịch sử tool call.
+Some OpenAI-compatible providers attach extra fields to tool-call objects. For instance, Google Gemini's OpenAI-compatible endpoint may include **thought_signature** in an extra payload; this field must be preserved when replaying tool-call history.
 
-Spring AI có cơ chế giữ extra properties ở tool-call object trong **OpaquePayload** và replay chúng ở request sau. Tuy nhiên, tài liệu giới hạn cơ chế này cho extra fields **trên tool-call object**; extra fields nằm sâu bên trong nested function object không được bảo toàn theo cùng cách.
+Spring AI can retain extra properties on tool-call objects inside **OpaquePayload** and replay them in subsequent requests. However, the documentation limits this mechanism to extra fields **on the tool-call object**; extra fields nested deeper inside the function object are not preserved in the same way.
 
-Khi một tool loop hoạt động ở lượt đầu nhưng HTTP 400 ở lượt tiếp theo, hãy kiểm tra tool-call history và provider-specific payload, không chỉ xem tên function và arguments.
+When a tool loop succeeds on the first turn yet returns HTTP 400 on the next turn, inspect tool-call history and provider-specific payloads—not just function names and arguments.
 
-### 7.5. Rate-limit metadata có thể không có
+### 7.5. Rate-Limit Metadata May Be Absent
 
-**ChatResponseMetadata.getRateLimit()** chỉ hữu ích khi provider/server trả headers tương ứng và adapter ánh xạ chúng. Một local server có thể không có quota hoặc rate-limit headers theo contract chung.
+**ChatResponseMetadata.getRateLimit()** is only useful when the provider/server returns the corresponding headers and the adapter maps them. A local server may have no quotas or rate-limit headers under the common contract.
 
-Spring AI dùng **EmptyRateLimit** khi thông tin rate limit không khả dụng; các accessor của nó trả 0. Cần kiểm tra **instanceof EmptyRateLimit** trước khi diễn giải số 0 là hạn mức thật hoặc số request còn lại bằng 0.
+Spring AI uses **EmptyRateLimit** when rate-limit info is unavailable; its accessors return 0. Check **instanceof EmptyRateLimit** before interpreting zero as an actual quota or zero remaining requests.
 
-Gateway nội bộ có thể áp quota riêng dù model chạy local. Nếu gateway có rate limit, cần instrument ở tầng gateway hoặc cung cấp adapter metadata tương ứng.
+An internal gateway may still enforce its own quotas even if the underlying model runs locally. If a gateway enforces rate limits, instrument at the gateway layer or expose corresponding adapter metadata.
 
-### 7.6. Cache metrics có thể không được chuẩn hóa
+### 7.6. Cache Metrics May Not Be Standardized
 
-Trong Spring AI 2.1.0, bảng usage cache metrics đánh dấu Ollama là không hỗ trợ unified cache read/write getters. Điều đó nói về **mapping trong adapter**, không chứng minh runtime không có bất kỳ cơ chế cache nội bộ nào.
+In Spring AI 2.1.0, the cache usage metrics table marks Ollama as not supporting unified cache read/write getters. That refers to **adapter mapping**, not proving the runtime lacks any internal caching mechanism.
 
-Không gán **cacheReadTokens = 0** chỉ vì **getCacheReadInputTokens()** không có dữ liệu. Nếu runtime có trường cache riêng, đọc native metadata hoặc runtime API, rồi lưu với nguồn dữ liệu riêng.
+Never set **cacheReadTokens = 0** merely because **getCacheReadInputTokens()** returns nothing. If the runtime exposes proprietary cache fields, read native metadata or runtime APIs and store them with a distinct provenance label.
 
-## 8. Bảng giới hạn dữ liệu và cách diễn giải
+## 8. Data Limitations and Interpretation Guide
 
-| Nhóm dữ liệu | Có thể có ở local/compatible server? | Giới hạn thường gặp | Cách xử lý |
+| Data Category | Available on Local/Compatible Servers? | Common Limitation | How to Handle |
 | --- | --- | --- | --- |
-| Model name | Có | Có thể là alias hoặc tag latest | Lưu requested model và reported model |
-| Model digest/revision | Tùy runtime | Không phải ChatResponse nào cũng có | Lưu digest/runtime version từ model inventory |
-| Prompt/output tokens | Tùy API | Có thể thiếu hoặc chỉ có ở final chunk | Ghi REPORTED, MISSING hoặc PARTIAL |
-| Total tokens | Tùy API/adapter | Có thể được Spring AI tính từ input + output | Lưu cách tính và nguồn |
-| Finish reason | Tùy response | Raw values khác nhau | Lưu raw reason và normalized category |
-| Reasoning content | Tùy model/server/parser | Có thể bị ẩn hoặc không hỗ trợ | Không suy ra từ nội dung rỗng |
-| Tool call metadata | Tùy server | Extra fields có thể cần replay | Contract test multi-turn tool loop |
-| HTTP status/error | Tùy transport | Error body có schema riêng | Thu HTTP span/log đã redaction |
-| Rate limits | Tùy server/gateway | Có thể không có header | Phân biệt EmptyRateLimit với quota thật |
-| Cache read/write | Tùy runtime/adapter | Unified getters có thể null | Giữ UNKNOWN, kiểm tra native API |
-| Load/prefill/generation duration | Một số local runtime có | Tên, đơn vị và điểm bắt đầu khác nhau | Ghi provider-native timing riêng |
-| CPU/GPU/VRAM | Không nằm trong ChatResponse chung | Cần host/runtime exporter | Ghép theo timestamp/instance |
-| Pricing/billing | Local thường không có billing token | Compute cost nằm ở hạ tầng | Ước tính từ thời gian/tài nguyên và bảng giá nội bộ |
+| Model name | Yes | May be an alias or `latest` tag | Store both requested model and reported model |
+| Model digest/revision | Depends on runtime | Not every `ChatResponse` includes it | Record digest/runtime version from model inventory |
+| Prompt/output tokens | Depends on API | May be missing or trailing-chunk only | Record `REPORTED`, `MISSING`, or `PARTIAL` |
+| Total tokens | Depends on API/adapter | May be computed by Spring AI from input + output | Store calculation method and provenance |
+| Finish reason | Depends on response | Raw values differ | Store raw reason and normalized category |
+| Reasoning content | Depends on model/server/parser | May be hidden or unsupported | Do not infer from empty content |
+| Tool call metadata | Depends on server | Extra fields may require replay | Contract-test multi-turn tool loops |
+| HTTP status/error | Depends on transport | Error bodies have custom schemas | Collect HTTP spans and redacted logs |
+| Rate limits | Depends on server/gateway | Headers may be absent | Distinguish `EmptyRateLimit` from real quotas |
+| Cache read/write | Depends on runtime/adapter | Unified getters may be null | Keep `UNKNOWN`, inspect native APIs |
+| Load/prefill/generation duration | Present on some local runtimes | Names, units, and start points vary | Store provider-native timings separately |
+| CPU/GPU/VRAM | Not inside general `ChatResponse` | Requires host/runtime exporters | Join by timestamp/instance |
+| Pricing/billing | Local usually lacks per-token billing | Compute cost sits in infrastructure | Estimate from time/resources and internal rates |
 
-## 9. Java: tạo snapshot telemetry có provenance
+## 9. Java: Creating Telemetry Snapshots with Provenance
 
-Một lớp ứng dụng nên giữ **giá trị** cùng **trạng thái dữ liệu** và **nguồn dữ liệu**. Ví dụ sau minh họa cách đọc một response mà không ép trường thiếu thành số 0:
+An application class should preserve **values** alongside **data status** and **data source**. The following example reads a response without coercing missing fields into zero:
 
 ~~~java
 import java.time.Duration;
@@ -503,11 +503,11 @@ public record ModelTelemetry(
 }
 ~~~
 
-Đây là ví dụ cho Spring AI 2.1.x với các metadata key runtime của Ollama. Với provider khác, các key duration có thể không tồn tại; **null** là kết quả đúng khi không có dữ liệu.
+This example targets Spring AI 2.1.x using Ollama's runtime metadata keys. For other providers, duration keys may not exist; **null** is the right value when data is absent.
 
-### 9.1. Thêm trạng thái usage rõ ràng
+### 9.1. Adding Explicit Usage Status
 
-Nếu ứng dụng cần phân tích coverage, hãy lưu thêm trạng thái:
+If the application needs coverage analysis, also record an explicit status:
 
 ~~~java
 public enum DataStatus {
@@ -519,48 +519,48 @@ public enum DataStatus {
 }
 ~~~
 
-Gợi ý phân loại:
+Suggested classification:
 
-| Trạng thái | Khi sử dụng |
+| Status | When to Use |
 | --- | --- |
-| REPORTED | Provider/adapter trả đủ trường theo contract |
-| PARTIAL | Có một số trường nhưng thiếu trường khác |
-| MISSING | Không có trường hoặc không có usage object |
-| FALLBACK | Adapter hoặc ứng dụng tự thay giá trị mặc định |
-| INVALID | Giá trị sai kiểu, âm hoặc vi phạm ràng buộc |
+| REPORTED | Provider/adapter returned all expected fields per contract |
+| PARTIAL | Some fields present while others are missing |
+| MISSING | No fields or no usage object present |
+| FALLBACK | Adapter or application substituted default values |
+| INVALID | Wrong type, negative value, or constraint violation |
 
-**EmptyUsage** và **EmptyRateLimit** có các getter trả 0. Nếu không kiểm tra loại object, dashboard có thể nhầm fallback với số liệu thật. Với adapter khác, null từ raw response có thể được chuyển thành 0 trước khi tạo Usage; cần kiểm tra mapping của version đang chạy.
+**EmptyUsage** and **EmptyRateLimit** have getters returning 0. Without checking the object type, dashboards can confuse fallbacks with real measurements. In other adapters, `null` in the raw response might be converted to 0 before constructing `Usage`; check the mapping of the version you run.
 
-## 10. Streaming: lấy metadata đúng thời điểm
+## 10. Streaming: Reading Metadata at the Right Time
 
-### 10.1. Không phải mọi chunk đều có usage
+### 10.1. Not Every Chunk Has Usage
 
-Ollama native stream gửi message deltas trước. Final chunk có thể mang usage và durations. Một OpenAI-compatible endpoint khác có thể không gửi usage cuối, hoặc chỉ gửi khi bật tùy chọn riêng của server.
+Ollama's native stream sends message deltas first. The final chunk can carry usage and durations. Another OpenAI-compatible endpoint might omit trailing usage or emit it only when a server-specific option is enabled.
 
-Một ứng dụng streaming nên theo dõi:
+A streaming application should track:
 
-- Thời điểm bắt đầu subscribe.
-- Thời điểm nhận chunk đầu tiên có text.
-- Các text/reasoning/tool-call deltas.
-- Final chunk hoặc terminal event.
-- onComplete, onError và cancel.
-- Usage status cuối cùng.
+- Subscription start timestamp.
+- Timestamp when the first chunk with text arrives.
+- Text/reasoning/tool-call deltas.
+- Final chunk or terminal event.
+- `onComplete`, `onError`, and `cancel`.
+- Final usage status.
 
-### 10.2. Không cộng usage nếu chunk chứa số tích lũy
+### 10.2. Do Not Sum Usage If Chunks Carry Cumulative Totals
 
-Giả sử một server phát cùng số prompt_tokens trên nhiều chunk hoặc chỉ phát usage ở final event. Nếu cộng mọi chunk, bạn sẽ đếm trùng.
+Suppose a server emits the same `prompt_tokens` across multiple chunks or emits usage only on the final event. Summing every chunk will double-count.
 
-Cách xử lý:
+How to handle:
 
-1. Xác định usage trong chunk là **delta** hay **cumulative**.
-2. Chỉ cộng delta khi contract nói đó là delta.
-3. Nếu usage chỉ có ở final chunk, đọc final chunk hoặc aggregate response.
-4. Nếu stream bị cancel trước final event, đánh dấu PARTIAL hoặc MISSING.
-5. Không suy ra usage từ số ký tự hoặc số chunks.
+1. Determine whether chunk usage is a **delta** or **cumulative**.
+2. Sum deltas only when the contract explicitly specifies deltas.
+3. If usage appears only on the final chunk, read the final chunk or aggregated response.
+4. If the stream is canceled before the final event, mark `PARTIAL` or `MISSING`.
+5. Never infer usage from character count or chunk count.
 
-### 10.3. Đo TTFT và full duration riêng
+### 10.3. Measuring TTFT and Full Duration Separately
 
-**total_duration** của Ollama không giống TTFT. TTFT là khoảng thời gian từ khi bắt đầu request/subscribe tới chunk đầu tiên có nội dung người dùng nhìn thấy.
+Ollama's **total_duration** is not TTFT. TTFT is the elapsed time from starting the request/subscription until the first chunk containing user-visible content arrives.
 
 ~~~text
 request_started_at
@@ -571,39 +571,39 @@ TTFT = first_visible_chunk_at - request_started_at
 Full stream duration = stream_completed_at - request_started_at
 ~~~
 
-Nếu stream không có chunk hiển thị, TTFT có thể là null hoặc trạng thái không hoàn tất. Đừng ghi 0.
+If a stream emits no visible chunks, TTFT may be `null` or an incomplete status. Never record 0.
 
-## 11. Metrics và traces: dữ liệu chung vẫn có thể thiếu
+## 11. Metrics and Traces: Shared Telemetry Can Still Have Gaps
 
-Spring AI có thể tạo model observation **gen_ai.client.operation** và token counter **gen_ai.client.token.usage** cho các provider được hỗ trợ. Metric model duration vẫn có thể tồn tại khi token usage không được provider trả.
+Spring AI can emit the **gen_ai.client.operation** model observation and **gen_ai.client.token.usage** token counter for supported providers. The model duration metric can still exist even when the provider omits token usage.
 
-| Telemetry | Có thể quan sát ở Spring AI | Giới hạn |
+| Telemetry | Observable in Spring AI | Limitation |
 | --- | --- | --- |
-| Model operation duration | Có ở adapter có observability | Không tự chia load/prefill/generation |
-| Model/provider tags | Có | Model tag có thể là alias |
-| Input/output/total token counter | Khi usage có dữ liệu | Không có usage thì counter không tăng |
-| Finish reason | Khi adapter nhận và ánh xạ | Raw reason có thể khác provider |
-| HTTP request span | Phụ thuộc adapter/transport | Không suy ra mọi local endpoint dùng cùng HTTP span name |
-| Host/GPU metrics | Không phải model observation chung | Cần exporter riêng |
-| Cache metrics | Phụ thuộc provider mapping | Không có getter không đồng nghĩa cache runtime không tồn tại |
+| Model operation duration | Yes on instrumented adapters | Does not automatically split load/prefill/generation |
+| Model/provider tags | Yes | Model tag may be an alias |
+| Input/output/total token counter | When usage data is present | Counter stays flat if usage is missing |
+| Finish reason | When adapter receives and maps it | Raw reasons may vary by provider |
+| HTTP request span | Depends on adapter/transport | Do not assume all local endpoints share one HTTP span name |
+| Host/GPU metrics | Not a general model observation | Requires dedicated exporters |
+| Cache metrics | Depends on provider mapping | Missing getter does not mean runtime cache does not exist |
 
-### 11.1. Tách model operation khỏi endpoint request
+### 11.1. Separating Model Operations from Endpoint Requests
 
-Một request của người dùng có thể gọi model nhiều lần do tool loop, retry hoặc evaluator. Cũng có thể một model operation tạo nhiều HTTP attempts do retry nội bộ SDK.
+One user request can invoke the model multiple times due to tool loops, retries, or evaluators. Conversely, one model operation can make multiple HTTP attempts due to internal SDK retries.
 
-Khi làm dashboard:
+When designing dashboards:
 
-- ChatClient operation: đếm workflow ở tầng framework.
-- gen_ai.client.operation: đếm model invocations.
-- HTTP client observation: đếm HTTP attempts nếu adapter có instrument.
-- spring.ai.tool: đếm tool executions.
-- Host metrics: đo tài nguyên runtime/instance.
+- ChatClient operation: counts framework-layer workflows.
+- `gen_ai.client.operation`: counts model invocations.
+- HTTP client observation: counts HTTP attempts if instrumented by the adapter.
+- `spring.ai.tool`: counts tool executions.
+- Host metrics: measure runtime/instance resources.
 
-Không dùng số model calls thay cho số user requests. Không cộng duration parent-child. Không so HTTP attempt count của hai provider nếu một bên có HTTP instrumentation riêng còn bên kia không có.
+Never substitute model call counts for user request counts. Never sum parent-child durations. Never compare HTTP attempt counts between two providers if one has dedicated HTTP instrumentation and the other does not.
 
-### 11.2. Theo dõi usage coverage
+### 11.2. Tracking Usage Coverage
 
-Một counter ứng dụng có thể giúp thấy bao nhiêu model calls thực sự có usage:
+An application counter can show how many model calls actually reported usage:
 
 ~~~text
 application.model.usage.calls{status="REPORTED"}
@@ -612,9 +612,9 @@ application.model.usage.calls{status="MISSING"}
 application.model.usage.calls{status="FALLBACK"}
 ~~~
 
-Các tên trên là metric do ứng dụng tự định nghĩa, không phải metric mặc định Spring AI. Dùng tags có cardinality thấp như provider, model_family, transport và status; tránh request ID, user ID hoặc raw model alias do người dùng nhập.
+These names are application-defined metrics, not default Spring AI metrics. Use low-cardinality tags such as `provider`, `model_family`, `transport`, and `status`; avoid request IDs, user IDs, or arbitrary user-supplied model aliases.
 
-Nếu counter được xuất thành **application_model_usage_calls_total** với label **provider** và **status**, có thể tính tỷ lệ calls có usage như sau:
+If the counter is exported as **application_model_usage_calls_total** with labels **provider** and **status**, you can calculate usage coverage as:
 
 ~~~promql
 sum by (provider) (
@@ -628,28 +628,28 @@ sum by (provider) (
 )
 ~~~
 
-Đây là tỷ lệ coverage của bộ đếm ứng dụng, không phải metric có sẵn của Spring AI. Nếu mẫu số bằng 0 hoặc không có series, dashboard phải hiển thị “không đủ dữ liệu” thay vì 0%.
+This is the coverage ratio of an application counter, not a built-in Spring AI metric. When the denominator is 0 or the series is absent, dashboards must show "insufficient data" rather than 0%.
 
-## 12. Kiểm thử contract cho từng endpoint
+## 12. Contract Testing for Each Endpoint
 
-Đừng chỉ kiểm thử rằng **chatModel.call()** trả về một chuỗi. Hãy kiểm tra contract dữ liệu mà pipeline quan sát cần.
+Do not test only that **chatModel.call()** returns a string. Verify the data contract that your observability pipeline depends on.
 
-### 12.1. Bộ fixture response
+### 12.1. Response Fixture Suite
 
-| Fixture | Nội dung cần có |
+| Fixture | Required Contents |
 | --- | --- |
-| Success đầy đủ | Model name, usage, finish reason, response ID |
-| Success thiếu usage | Text có nhưng không có input/output counts |
-| Usage một phần | Chỉ có input hoặc output |
-| Finish reason không chuẩn | Raw reason riêng của server |
-| Tool call | Tool-call ID, name, arguments và extra fields nếu có |
-| Reasoning | Có/không có reasoning_content hoặc native thinking |
-| Stream hoàn tất | Các delta và final usage event |
-| Stream hủy | Chỉ có một phần chunks, không có final event |
-| HTTP error | Status code và error body của server |
-| Rate limit | Có/không có rate-limit headers |
+| Complete success | Model name, usage, finish reason, response ID |
+| Success missing usage | Text present without input/output counts |
+| Partial usage | Input only or output only |
+| Non-standard finish reason | Server-specific raw reason |
+| Tool call | Tool-call ID, name, arguments, and extra fields if any |
+| Reasoning | With/without `reasoning_content` or native thinking |
+| Completed stream | Deltas and final usage event |
+| Canceled stream | Partial chunks only, no final event |
+| HTTP error | Server status code and error body |
+| Rate limit | With/without rate-limit headers |
 
-### 12.2. Ví dụ kiểm tra usage không bị giả thành 0
+### 12.2. Example Test Ensuring Missing Usage Is Not Faked as Zero
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -667,168 +667,168 @@ class UsageCoverageTest {
         assertThat(usage.getPromptTokens()).isZero();
         assertThat(usage.getCompletionTokens()).isZero();
 
-        // Zero từ EmptyUsage không phải bằng chứng provider
-        // thực sự đã báo một lượt tiêu thụ bằng zero.
+        // Zeros from EmptyUsage are not proof that the provider
+        // actually reported zero consumption.
         assertThat(usage).isInstanceOf(EmptyUsage.class);
     }
 }
 ~~~
 
-Test này xác nhận semantics của EmptyUsage; integration test cần xác minh adapter/server thật có trả usage hay không.
+This test verifies `EmptyUsage` semantics; integration tests are still required to check whether the real adapter/server returns usage.
 
-### 12.3. Contract test cho endpoint tương thích
+### 12.3. Contract Tests for Compatible Endpoints
 
-Với local inference server hoặc gateway, kiểm tra:
+For a local inference server or gateway, verify:
 
-1. Request body có các trường chuẩn mà server yêu cầu.
-2. extraBody có được chuyển tới đúng top-level key không.
-3. Server phản hồi HTTP 400 khi nhận một key không hỗ trợ hay bỏ qua nó.
-4. ChatResponseMetadata.getModel() có phản ánh model được báo hay chỉ là alias cấu hình.
-5. Usage có đủ prompt/output/total hay không.
-6. Finish reason được ánh xạ đúng category.
-7. Tool-call history có giữ các extra fields cần thiết không.
-8. Streaming có final usage event không.
-9. Timeout, retry và HTTP errors được quan sát đúng.
-10. RateLimit/Cache fields có dữ liệu hay chỉ là placeholder.
+1. The request body includes standard fields required by the server.
+2. `extraBody` is serialized to the right top-level keys.
+3. Whether the server returns HTTP 400 on unsupported keys or ignores them.
+4. Whether `ChatResponseMetadata.getModel()` reflects the reported model or only the configured alias.
+5. Whether usage includes prompt/output/total.
+6. Whether finish reasons map to the expected category.
+7. Whether tool-call history preserves required extra fields.
+8. Whether streaming emits a final usage event.
+9. Whether timeouts, retries, and HTTP errors are observed properly.
+10. Whether RateLimit/Cache fields carry real data or only placeholders.
 
-Nếu dùng Testcontainers hoặc Docker Compose, có thể chạy inference server trong môi trường CI để kiểm tra contract ở mỗi lần nâng phiên bản. Giữ lại raw fixture đã redaction để so sánh thay đổi response schema.
+Using Testcontainers or Docker Compose, you can spin up the inference server in CI to verify the contract on every version upgrade. Retain redacted raw fixtures to diff response schema changes.
 
-## 13. Xây capability matrix theo server thực tế
+## 13. Building a Capability Matrix per Actual Server
 
-Một bảng cấu hình nên ghi rõ khả năng đã kiểm thử thay vì chỉ ghi tên model:
+A configuration table should document tested capabilities rather than just model names:
 
-| Provider/endpoint | Transport | Usage | Finish reason | Stream usage | Reasoning | Tool extras | Host metrics |
+| Provider/Endpoint | Transport | Usage | Finish Reason | Stream Usage | Reasoning | Tool Extras | Host Metrics |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Ollama native | Ollama API | Prompt/eval counts nếu response có | done_reason | Final event | Thinking tùy model/runtime | Tool fields theo API | Exporter host/runtime |
-| Ollama OpenAI-compatible | OpenAI Chat Completions | Phụ thuộc compatibility mapping | Raw reason tùy server | Phụ thuộc server | Có thể có reasoning field | Có thể khác native API | Exporter host/runtime |
-| vLLM | OpenAI-compatible | Theo cấu hình/version server | Theo API/parser | Theo streaming contract | Có parser thì có thể trả reasoning | Extra fields tùy version | vLLM + host metrics |
-| DeepSeek endpoint | OpenAI-compatible | Theo response/API model | Theo provider | Theo endpoint | Thinking mode có thể yêu cầu replay | Theo API contract | Provider/gateway metrics |
-| Custom gateway | Contract riêng | Do gateway chuyển tiếp/chuẩn hóa | Do gateway chuyển tiếp/chuẩn hóa | Do gateway | Có thể redaction/loại bỏ | Có thể mất payload | Gateway exporter |
+| Ollama native | Ollama API | Prompt/eval counts if in response | `done_reason` | Final event | Thinking depends on model/runtime | Tool fields per API | Host/runtime exporter |
+| Ollama OpenAI-compatible | OpenAI Chat Completions | Depends on compatibility mapping | Raw reason per server | Depends on server | May include reasoning field | May differ from native API | Host/runtime exporter |
+| vLLM | OpenAI-compatible | Per server config/version | Per API/parser | Per streaming contract | Parser may emit reasoning | Extra fields per version | vLLM + host metrics |
+| DeepSeek endpoint | OpenAI-compatible | Per model response/API | Per provider | Per endpoint | Thinking mode may require replay | Per API contract | Provider/gateway metrics |
+| Custom gateway | Custom contract | Forwarded/normalized by gateway | Forwarded/normalized by gateway | Depends on gateway | May be redacted/stripped | Payload may be dropped | Gateway exporter |
 
-Bảng là mẫu để điền bằng kết quả integration test. Không coi các ô “tùy server” là lỗi; đó là lời nhắc cần xác minh trước khi đưa field vào dashboard hoặc cost calculation.
+This table is a template to populate from integration test results. Do not treat "depends on server" cells as failures; they are reminders to verify before feeding fields into dashboards or cost formulas.
 
-## 14. Gắn model identity và runtime version vào kết quả
+## 14. Attaching Model Identity and Runtime Version to Results
 
-Tên model có thể là alias hoặc tag di động như latest. Khi model local được cập nhật, cùng alias có thể trỏ tới weights, quantization hoặc template khác.
+Model names can be aliases or moving tags like `latest`. When a local model is updated, the same alias can point to different weights, quantization, or templates.
 
-Nên lưu tối thiểu:
+At minimum, record:
 
-- provider: ollama, vllm, custom gateway...
-- endpoint_id: tên cấu hình endpoint, không phải URL chứa secret.
-- requested_model: model string gửi trong request.
-- reported_model: model string server trả về.
-- model_digest hoặc revision nếu runtime cung cấp.
-- quantization và context settings nếu có.
-- runtime_version: phiên bản Ollama/vLLM/gateway.
-- spring_ai_version: phiên bản adapter.
-- prompt_version, retriever_version, dataset_version.
-- transport: native provider API hay OpenAI-compatible.
+- `provider`: `ollama`, `vllm`, `custom gateway`, etc.
+- `endpoint_id`: endpoint config name, never a URL containing secrets.
+- `requested_model`: model string sent in the request.
+- `reported_model`: model string returned by the server.
+- `model_digest` or revision if supplied by the runtime.
+- Quantization and context settings if available.
+- `runtime_version`: Ollama/vLLM/gateway version.
+- `spring_ai_version`: adapter version.
+- `prompt_version`, `retriever_version`, `dataset_version`.
+- `transport`: native provider API or OpenAI-compatible.
 
-Những trường này giúp phân biệt suy giảm chất lượng do prompt, weights, quantization, runtime hoặc adapter upgrade.
+These fields help distinguish quality regressions caused by prompts, weights, quantization, runtime updates, or adapter upgrades.
 
-## 15. Liên hệ với relevance, fact checking và chi phí RAG
+## 15. Connecting to Relevance, Fact Checking, and RAG Cost
 
-Model telemetry cho biết một lần gọi sử dụng bao nhiêu token và mất bao lâu theo số liệu được cung cấp. Nó **không đánh giá** câu trả lời có liên quan, có căn cứ hay có đúng sự thật.
+Model telemetry tells you how many tokens a call used and how long it took based on reported figures. It **does not evaluate** whether the answer is relevant, grounded, or factually accurate.
 
-Khi so sánh một local model với endpoint tương thích, giữ cùng dataset và rubric:
+When comparing a local model against a compatible endpoint, keep the dataset and rubric constant:
 
-| Chỉ số | Nguồn | Câu hỏi |
+| Metric | Source | Question |
 | --- | --- | --- |
-| Input/output tokens | Provider usage hoặc adapter mapping | Mỗi model call dùng bao nhiêu token? |
-| Prompt eval/generation duration | Runtime native metadata nếu có | Thời gian nằm ở prefill hay decode? |
-| P95/P99 latency | Model observations | Phân phối thời gian có thay đổi không? |
-| Relevance pass rate | Relevancy evaluator | Câu trả lời có tập trung vào câu hỏi không? |
-| Fact-check pass rate | Grounding/evaluator dataset | Các khẳng định có được hỗ trợ bởi nguồn không? |
-| Retrieval coverage | Vector store/retrieval traces | Context có chứa tài liệu cần thiết không? |
-| Host resource usage | CPU/GPU/memory exporter | Model có bị giới hạn tài nguyên không? |
-| Estimated compute cost | Bảng giá nội bộ và runtime metrics | Chi phí local cho mỗi case là bao nhiêu? |
+| Input/output tokens | Provider usage or adapter mapping | How many tokens did each model call consume? |
+| Prompt eval/generation duration | Native runtime metadata if available | Was time spent in prefill or decode? |
+| P95/P99 latency | Model observations | Did the latency distribution shift? |
+| Relevance pass rate | Relevancy evaluator | Did the answer stay focused on the question? |
+| Fact-check pass rate | Grounding/evaluator dataset | Are claims supported by the sources? |
+| Retrieval coverage | Vector store/retrieval traces | Did context include the necessary documents? |
+| Host resource usage | CPU/GPU/memory exporter | Was the model resource-constrained? |
+| Estimated compute cost | Internal rate sheet and runtime metrics | What is the local cost per case? |
 
-Với local model, có thể không có hóa đơn theo token. Nhưng chi phí không bằng 0: cần tính chi phí máy chủ/GPU, điện năng, khấu hao, vận hành và concurrency. Hãy ghi rõ đó là **ước lượng nội bộ**, không phải provider billing.
+With local models, there may be no per-token invoice. However, cost is not zero: account for server/GPU costs, electricity, depreciation, operations, and concurrency. Explicitly label this an **internal estimate**, not provider billing.
 
-Một pipeline RAG có thể có nhiều model calls: embedding, answer, tool call, judge và fact-check. Usage của answer không tự bao gồm các lượt judge hoặc embedding độc lập. Tách role trước khi cộng tổng chi phí cho một evaluation case.
+A RAG pipeline can execute multiple model calls: embedding, answering, tool calls, judge, and fact checking. Answer usage does not automatically include separate judge or embedding calls. Separate roles before summing the total cost of an evaluation case.
 
-## 16. Các lỗi diễn giải thường gặp
+## 16. Common Interpretation Mistakes
 
-| Triệu chứng | Kết luận sai dễ gặp | Cách hiểu đúng |
+| Symptom | Common Wrong Conclusion | Correct Interpretation |
 | --- | --- | --- |
-| getUsage() thiếu | Model không dùng token | Provider/adapter không cung cấp usage |
-| Token count bằng 0 | Request miễn phí hoặc prompt rỗng | Kiểm tra EmptyUsage, fallback và raw response |
-| Không có cache getter | Runtime không dùng cache | Adapter không map unified cache metrics |
-| Không có rate-limit headers | Server không giới hạn request | Gateway có thể áp quota riêng |
-| HTTP 200 | Câu trả lời đúng | Chỉ chứng minh HTTP request thành công |
-| finish_reason=stop | Câu trả lời luôn hoàn chỉnh | Xem tool calls, refusal và provider mapping |
-| Không có reasoning content | Model không reasoning | Server có thể ẩn hoặc không xuất trường |
-| Stream không có usage | Stream không tiêu token | Final event có thể thiếu hoặc subscriber hủy sớm |
-| total_duration cao | Model decode chậm | Có thể do load, prefill, queue hoặc host contention |
-| Model name không đổi | Weights không đổi | Alias có thể trỏ tới revision khác |
-| Không thấy GPU metrics trong trace | Model không dùng GPU | Host metrics nằm ngoài ChatResponse |
-| Endpoint OpenAI-compatible | Mọi option hoạt động như OpenAI | Server có subset và extension riêng |
-| Tool call lần đầu chạy được, lượt tiếp theo lỗi | Tool schema sai | Có thể mất provider-specific payload trong history |
+| `getUsage()` missing | Model used zero tokens | Provider/adapter did not supply usage |
+| Token count is 0 | Request was free or prompt was empty | Check `EmptyUsage`, fallbacks, and raw response |
+| No cache getters | Runtime uses no caching | Adapter does not map unified cache metrics |
+| No rate-limit headers | Server enforces no request limits | Gateway may enforce its own quotas |
+| HTTP 200 | Answer is correct | Only proves the HTTP request succeeded |
+| `finish_reason=stop` | Answer is always complete | Check tool calls, refusals, and provider mapping |
+| No reasoning content | Model did no reasoning | Server may hide or omit the field |
+| Stream lacks usage | Stream consumed no tokens | Final event may be missing or subscriber canceled early |
+| High `total_duration` | Model decoding is slow | May be due to loading, prefill, queueing, or host contention |
+| Model name unchanged | Weights unchanged | Alias may point to a new revision |
+| No GPU metrics in trace | Model is not using GPU | Host metrics live outside `ChatResponse` |
+| Endpoint is OpenAI-compatible | Every option works like OpenAI | Server supports a subset and custom extensions |
+| First tool call works, next turn fails | Tool schema is wrong | Provider-specific payload may be lost in history |
 
-## 17. Quy trình điều tra khi telemetry local thiếu
+## 17. Investigation Workflow When Local Telemetry Is Missing
 
-1. Xác định adapter đang dùng: OllamaChatModel, OpenAiChatModel với local base URL hay custom provider.
-2. Ghi phiên bản Spring AI, runtime và model revision.
-3. Lưu một raw response fixture đã redaction từ call thành công.
-4. Kiểm tra các trường raw có trong response hay không.
-5. Kiểm tra adapter có ánh xạ trường đó vào ChatResponseMetadata, Usage hoặc ChatGenerationMetadata không.
-6. Với streaming, kiểm tra final chunk và trạng thái subscriber.
-7. Phân biệt null, EmptyUsage, EmptyRateLimit, fallback và số 0 được provider báo.
-8. Kiểm tra HTTP status, retry, timeout và error schema.
-9. Bổ sung host/runtime metrics nếu cần điều tra CPU/GPU/memory.
-10. Chạy contract tests trước khi thay đổi dashboard hoặc cost model.
-11. Gắn usage_status và telemetry_source vào bản ghi evaluation.
-12. Chỉ kết luận “không có dữ liệu” hoặc “server không hỗ trợ” khi đã kiểm tra cả native response và adapter mapping.
+1. Identify the active adapter: `OllamaChatModel`, `OpenAiChatModel` with a local base URL, or a custom provider.
+2. Record the Spring AI version, runtime version, and model revision.
+3. Save a redacted raw response fixture from a successful call.
+4. Check whether the raw fields exist in the response.
+5. Check whether the adapter maps those fields into `ChatResponseMetadata`, `Usage`, or `ChatGenerationMetadata`.
+6. For streaming, inspect the final chunk and subscriber termination state.
+7. Distinguish `null`, `EmptyUsage`, `EmptyRateLimit`, fallbacks, and provider-reported zeros.
+8. Inspect HTTP status codes, retries, timeouts, and error schemas.
+9. Add host/runtime metrics when investigating CPU/GPU/memory bottlenecks.
+10. Run contract tests before updating dashboards or cost models.
+11. Attach `usage_status` and `telemetry_source` to evaluation records.
+12. Conclude "no data" or "unsupported by server" only after inspecting both the native response and adapter mapping.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài 1. So sánh Ollama native và OpenAI-compatible
+### Exercise 1. Comparing Native Ollama and OpenAI-Compatible
 
-Chạy cùng model Ollama qua OllamaChatModel và OpenAiChatModel trỏ tới endpoint tương thích. So sánh ChatResponseMetadata, Usage, finish reason, runtime durations và trace attributes. Ghi lại trường nào có ở một đường gọi nhưng thiếu ở đường còn lại.
+Run the same Ollama model through both `OllamaChatModel` and `OpenAiChatModel` pointed at the compatible endpoint. Compare `ChatResponseMetadata`, `Usage`, finish reasons, runtime durations, and trace attributes. Note which fields appear in one path but are missing in the other.
 
-### Bài 2. Kiểm tra streaming final chunk
+### Exercise 2. Inspecting the Streaming Final Chunk
 
-Gọi Ollama bằng stream=true. Ghi các chunk trung gian và final event. Xác nhận token counts/durations chỉ xuất hiện ở đâu, rồi so sánh với response aggregate của Spring AI. Thử cancel trước final event và kiểm tra usage status.
+Call Ollama with `stream=true`. Capture intermediate chunks and the final event. Confirm where token counts and durations appear, then compare with Spring AI's aggregated response. Test canceling before the final event and check the usage status.
 
-### Bài 3. Endpoint vLLM với extraBody
+### Exercise 3. vLLM Endpoint with extraBody
 
-Cấu hình top_k, repetition_penalty và một custom key bằng extraBody. Xác minh server chấp nhận, bỏ qua hay từ chối key không hợp lệ. Ghi rõ request options nào là chuẩn và options nào là extension của server.
+Configure `top_k`, `repetition_penalty`, and a custom key via `extraBody`. Verify whether the server accepts, ignores, or rejects invalid keys. Document which request options are standard versus server extensions.
 
-### Bài 4. Reasoning và multi-turn history
+### Exercise 4. Reasoning and Multi-Turn History
 
-Dùng một endpoint có reasoning mode và một endpoint không hỗ trợ reasoning. Kiểm tra AssistantMessage.getReasoning(), replay reasoning ở lượt tiếp theo và hành vi HTTP 400 khi field bắt buộc bị thiếu hoặc bị endpoint từ chối. Không dùng sự vắng mặt của reasoning text làm thước đo chất lượng.
+Use one endpoint with reasoning mode and one without reasoning support. Inspect `AssistantMessage.getReasoning()`, reasoning replay on subsequent turns, and HTTP 400 behavior when required fields are missing or rejected. Never use the absence of reasoning text as a quality metric.
 
-### Bài 5. Tool-call extra payload
+### Exercise 5. Tool-Call Extra Payload
 
-Dùng endpoint tương thích có extra field như thought_signature. Thực hiện tool loop nhiều lượt, xác minh payload còn trong assistant message history và được gửi lại. Thử fixture mất extra fields để quan sát lỗi.
+Use a compatible endpoint with an extra field such as `thought_signature`. Run a multi-turn tool loop, verifying the payload remains in assistant message history and is replayed. Test a fixture missing extra fields to observe the failure.
 
-### Bài 6. Usage coverage dashboard
+### Exercise 6. Usage Coverage Dashboard
 
-Tạo metrics ứng dụng cho REPORTED, PARTIAL, MISSING, FALLBACK. So sánh token usage theo provider nhưng chỉ tính mean/cost trên tập có coverage hợp lệ. Hiển thị coverage bên cạnh token totals.
+Create application metrics for `REPORTED`, `PARTIAL`, `MISSING`, and `FALLBACK`. Compare token usage by provider, computing means/costs only over the subset with valid coverage. Display coverage alongside token totals.
 
-### Bài 7. RAG evaluation
+### Exercise 7. RAG Evaluation
 
-Chạy cùng dataset với một local model và một hosted/compatible endpoint. Giữ prompt, retriever, topK, judge model và rubric cố định. So relevance, fact-check pass rate, latency, input/output usage và host resources. Giải thích trường hợp token usage thiếu mà vẫn có model duration.
+Run the same dataset against a local model and a hosted/compatible endpoint. Keep prompt, retriever, `topK`, judge model, and rubric constant. Compare relevance, fact-check pass rate, latency, input/output usage, and host resources. Explain cases where token usage is missing yet model duration is present.
 
-## 19. Tổng kết
+## 19. Summary
 
-Khi dùng mô hình cục bộ hoặc endpoint tương thích, giới hạn quan trọng nhất là **dữ liệu quan sát phụ thuộc vào response contract và adapter mapping**:
+When using local models or compatible endpoints, the most important constraint is that **observable data depends on the response contract and adapter mapping**:
 
-- Local deployment, OpenAI compatibility, streaming và observability là các khả năng độc lập.
-- ChatResponseMetadata, Usage và ChatGenerationMetadata chỉ cung cấp dữ liệu mà provider/adapter đã trả và ánh xạ.
-- Ollama có thể trả token counts và runtime durations ở final response; các trường đó không thay thế host/GPU telemetry.
-- OpenAI-compatible endpoint có thể hỗ trợ một phần giao thức, nhưng reasoning, tool payload, usage, finish reason và extra parameters vẫn phụ thuộc server.
-- null, EmptyUsage, EmptyRateLimit, fallback và số 0 phải được phân biệt.
-- Không có token usage hoặc cache fields không có nghĩa model không tiêu thụ tài nguyên.
-- Để so sánh local model và endpoint tương thích, hãy lưu model/runtime versions, chạy contract tests và công khai coverage của telemetry.
-- Kết hợp vận hành với relevance, fact checking, retrieval coverage và dataset để đánh giá chất lượng thực.
+- Local deployment, OpenAI compatibility, streaming, and observability are independent capabilities.
+- `ChatResponseMetadata`, `Usage`, and `ChatGenerationMetadata` only surface data returned by the provider/server and mapped by the adapter.
+- Ollama can return token counts and runtime durations in the final response; those fields do not replace host/GPU telemetry.
+- OpenAI-compatible endpoints may support a protocol subset, while reasoning, tool payloads, usage, finish reasons, and extra parameters still depend on the server.
+- `null`, `EmptyUsage`, `EmptyRateLimit`, fallbacks, and zero must be kept distinct.
+- Missing token usage or cache fields does not mean the model consumed no resources.
+- To compare local models and compatible endpoints, store model/runtime versions, run contract tests, and publish telemetry coverage.
+- Combine operational telemetry with relevance, fact checking, retrieval coverage, and datasets to evaluate true quality.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Chat Models Comparison](https://docs.spring.io/spring-ai/reference/api/chat/comparison.html): các cột observability, local deployment, streaming và OpenAI API compatibility.
-- [Spring AI 2.1.0 — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html): OllamaChatModel, cấu hình, streaming, reasoning và structured output.
-- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): local OpenAI-compatible endpoint, extraBody, reasoning content, tool-call extra properties và HTTP observations.
-- [Spring AI 2.1.0 — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): ChatResponseMetadata, Usage, RateLimit, EmptyRateLimit và cache usage support.
-- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): ChatClient/ChatModel observations, metrics, token usage và privacy defaults.
-- [Ollama API — Chat completion](https://github.com/ollama/ollama/blob/main/docs/api.md): native response fields, streaming final event, prompt/eval counts và runtime durations.
-- [Ollama API — OpenAPI schema](https://github.com/ollama/ollama/blob/main/docs/openapi.yaml): schema của chat/generate response và các trường runtime.
+- [Spring AI 2.1.0 — Chat Models Comparison](https://docs.spring.io/spring-ai/reference/api/chat/comparison.html): columns for observability, local deployment, streaming, and OpenAI API compatibility.
+- [Spring AI 2.1.0 — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html): `OllamaChatModel`, configuration, streaming, reasoning, and structured output.
+- [Spring AI 2.1.0 — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): local OpenAI-compatible endpoints, `extraBody`, reasoning content, tool-call extra properties, and HTTP observations.
+- [Spring AI 2.1.0 — Chat Response Metadata](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata`, `Usage`, `RateLimit`, `EmptyRateLimit`, and cache usage support.
+- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `ChatClient`/`ChatModel` observations, metrics, token usage, and privacy defaults.
+- [Ollama API — Chat completion](https://github.com/ollama/ollama/blob/main/docs/api.md): native response fields, streaming final event, prompt/eval counts, and runtime durations.
+- [Ollama API — OpenAPI schema](https://github.com/ollama/ollama/blob/main/docs/openapi.yaml): chat/generate response schema and runtime fields.

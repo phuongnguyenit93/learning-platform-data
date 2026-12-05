@@ -1,20 +1,20 @@
-# `@Import` trong module test
+# `@Import` in Module Tests
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Khi dùng `@ApplicationModuleTest` trong Spring Modulith, ta thường muốn khởi động phần ứng dụng thuộc một module cụ thể, chẳng hạn `orders`, để kiểm tra logic của module mà không phụ thuộc vào toàn bộ hệ thống. Tuy nhiên, một service của `orders` có thể yêu cầu `PaymentGateway` do module `payments` công bố. Ở chế độ bootstrap mặc định, implementation thật của `payments` không tự được đưa vào context. Khi không có bean thay thế, Spring không thể tạo service cần kiểm thử.
+When using `@ApplicationModuleTest` in Spring Modulith, we often want to start the application slice belonging to a specific module—such as `orders`—to test module logic without depending on the entire system. However, a service in `orders` might require `PaymentGateway`, published by the `payments` module. In the default bootstrap mode, the real implementation from `payments` is not automatically included in the context. Without a substitute bean, Spring cannot instantiate the service under test.
 
-`@Import` của Spring Framework giúp **đưa một hoặc nhiều thành phần cấu hình được chỉ định rõ vào `ApplicationContext` của bài test**. Dùng đúng cách, nó tạo ra một vùng kiểm thử xác định: giữ bean nghiệp vụ của module đích, bổ sung fake hoặc cấu hình hạ tầng đúng nhu cầu và quan sát kết quả. Dùng thiếu kiểm soát, `@Import` có thể kéo theo nhiều bean ngoài module, làm mất mục tiêu cô lập mà `@ApplicationModuleTest` đang phục vụ.
+Spring Framework's `@Import` lets you **explicitly bring one or more designated configuration components into the test's `ApplicationContext`**. Used properly, it establishes a well-defined test boundary: retaining the target module's business beans, supplying fakes or infrastructure configuration as needed, and observing outcomes. Used indiscriminately, `@Import` can pull in many beans from outside the module, undermining the isolation `@ApplicationModuleTest` provides.
 
-Trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`, kỹ thuật này gắn với ba nhiệm vụ: thực hành module test, xác minh phụ thuộc kiến trúc bằng `ApplicationModules`, và thiết kế quality gate CI để phát hiện lỗi ranh giới, sự kiện, dữ liệu và tích hợp.
+In the `SPRING_MODULITH_VERIFICATION_TESTING` learning module, this technique ties into three tasks: practicing module tests, verifying architectural dependencies with `ApplicationModules`, and designing CI quality gates to catch boundary, event, data, and integration failures.
 
-Sau bài học, bạn cần hiểu `@Import` nạp gì, đặt ở đâu, phối hợp thế nào với `BootstrapMode`, và khi nào nên dùng fake, mock hay dependency thật.
+After this lesson, you should understand what `@Import` loads, where to place it, how it interacts with `BootstrapMode`, and when to choose a fake, a mock, or a real dependency.
 
-## 2. `@Import` làm gì trong Spring?
+## 2. What Does `@Import` Do in Spring?
 
-`@Import` thuộc package `org.springframework.context.annotation`. Annotation này cho phép một lớp cấu hình hoặc lớp thành phần nhập trực tiếp các loại cấu hình/bean được chỉ định.
+`@Import` belongs to the `org.springframework.context.annotation` package. This annotation lets a configuration or component class directly import specified configuration/bean types.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 import org.springframework.context.annotation.Import;
@@ -24,7 +24,7 @@ class ExampleTest {
 }
 ```
 
-Khi Spring xử lý cấu hình của bài test, nó có thể đăng ký những bean được khai báo trong `ExampleTestConfiguration` vào cùng `ApplicationContext` của test. `@Import` có thể nhận nhiều class:
+When Spring processes the test configuration, it can register the beans declared in `ExampleTestConfiguration` into the same `ApplicationContext` of the test. `@Import` accepts multiple classes:
 
 ```java
 @Import({
@@ -35,23 +35,23 @@ class ExampleTest {
 }
 ```
 
-Không chỉ có `@Configuration`: ở mức Spring Framework, `@Import` còn hỗ trợ nhập class thông thường làm bean, `ImportSelector` và `ImportBeanDefinitionRegistrar`. Trong module test, trường hợp dễ đọc và ít bất ngờ nhất là **nhập một lớp `@TestConfiguration` nhỏ, chuyên cung cấp các bean cần thiết cho test**.
+It is not limited to `@Configuration`: at the Spring Framework level, `@Import` also supports importing regular classes as beans, `ImportSelector`, and `ImportBeanDefinitionRegistrar`. In module tests, the clearest and least surprising option is **importing a small `@TestConfiguration` class dedicated to providing the required test beans**.
 
-Phân biệt các cơ chế sau:
+Distinguish the following mechanisms:
 
-| Cơ chế | Quyết định điều gì? | Ví dụ |
+| Mechanism | What does it decide? | Example |
 | --- | --- | --- |
-| `@ApplicationModuleTest` | Tạo Spring Boot test context theo module chứa test | Test nằm trong package `orders` |
-| `BootstrapMode` | Các application module nào được chọn để bootstrap | `STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES` |
-| `@Import` | Những cấu hình/bean nào được bổ sung tường minh vào context | `@Import(FakePaymentsConfiguration.class)` |
-| `@MockitoBean` | Bean nào được thay bằng/tạo thành Mockito mock trong context test, theo phiên bản Spring Test | Mock API `PaymentGateway` |
-| `ApplicationModules.verify()` | Các quan hệ phụ thuộc giữa module có đúng quy tắc kiến trúc không? | Chặn việc gọi vào package internal của module khác |
+| `@ApplicationModuleTest` | Creates a Spring Boot test context based on the module containing the test | Test located in the `orders` package |
+| `BootstrapMode` | Which application modules are selected for bootstrapping | `STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES` |
+| `@Import` | Which configurations/beans are explicitly added to the context | `@Import(FakePaymentsConfiguration.class)` |
+| `@MockitoBean` | Which bean is replaced by or created as a Mockito mock in the test context, per Spring Test version | Mocking the `PaymentGateway` API |
+| `ApplicationModules.verify()` | Whether inter-module dependency relationships follow architectural rules | Blocking calls into another module's internal package |
 
-**Điểm mấu chốt:** `@Import` thêm cấu hình cho Spring Test; nó không tự thay đổi `BootstrapMode` hoặc biến module được import thành một dependency kiến trúc hợp lệ.
+**Key point:** `@Import` adds configuration for Spring Test; it does not change `BootstrapMode` by itself or turn an imported module into an architecturally valid dependency.
 
-## 3. Bối cảnh ví dụ: `orders` cần API từ `payments`
+## 3. Sample Scenario: `orders` Needs an API from `payments`
 
-Xét một ứng dụng bán hàng có package gốc `com.example.shop`:
+Consider an e-commerce application with the root package `com.example.shop`:
 
 ```text
 src/main/java/com/example/shop/
@@ -59,10 +59,10 @@ src/main/java/com/example/shop/
 ├── orders/
 │   └── OrderService.java           // @Service
 ├── payments/
-│   ├── PaymentGateway.java         // public API của payments
-│   └── RemotePaymentGateway.java   // implementation thật
+│   ├── PaymentGateway.java         // public API of payments
+│   └── RemotePaymentGateway.java   // real implementation
 └── notifications/
-    └── OrderPlacedListener.java    // xử lý sự kiện đơn hàng
+    └── OrderPlacedListener.java    // handles order events
 
 src/test/java/com/example/shop/
 ├── orders/
@@ -71,15 +71,15 @@ src/test/java/com/example/shop/
     └── FakePaymentsConfiguration.java
 ```
 
-Với mô hình module theo các package con trực tiếp của package ứng dụng, `orders`, `payments` và `notifications` là các application module. Giả sử `orders` sử dụng API công khai của `payments` nhưng `notifications` không phải dependency của `orders`.
+With the module model derived from direct sub-packages of the application package, `orders`, `payments`, and `notifications` are application modules. Suppose `orders` uses `payments`'s public API while `notifications` is not a dependency of `orders`.
 
 ```mermaid
 flowchart LR
     O[orders] -->|PaymentGateway API| P[payments]
-    N[notifications] -.->|xử lý sự kiện OrderPlaced| O
+    N[notifications] -.->|handles OrderPlaced event| O
 ```
 
-`PaymentGateway` là contract do `payments` công bố:
+`PaymentGateway` is the contract published by `payments`:
 
 ```java
 package com.example.shop.payments;
@@ -89,7 +89,7 @@ public interface PaymentGateway {
 }
 ```
 
-Service thật trong module `orders`:
+The real service in the `orders` module:
 
 ```java
 package com.example.shop.orders;
@@ -116,13 +116,13 @@ class OrderService {
 }
 ```
 
-Giả sử `RemotePaymentGateway` là bean `@Service` nằm trong module `payments`. Trong bài test `orders` sử dụng `@ApplicationModuleTest` mặc định, bean nghiệp vụ của `payments` không được chọn để bootstrap theo phạm vi `STANDALONE`. Nếu không có bean `PaymentGateway` do test cung cấp, việc tạo `OrderService` thường thất bại với `UnsatisfiedDependencyException` trước khi chạy `@Test`.
+Suppose `RemotePaymentGateway` is a `@Service` bean located in the `payments` module. In an `orders` test using the default `@ApplicationModuleTest`, business beans of `payments` are not selected for bootstrapping under the `STANDALONE` scope. Without a test-supplied `PaymentGateway` bean, creating `OrderService` typically fails with `UnsatisfiedDependencyException` before `@Test` runs.
 
-Ta có thể giữ `STANDALONE` và dùng `@Import` để cung cấp một fake ở đúng ranh giới API.
+We can keep `STANDALONE` and use `@Import` to supply a fake right at the API boundary.
 
-## 4. Ví dụ hoàn chỉnh: nhập một `@TestConfiguration` để kiểm thử module
+## 4. Complete Example: Importing a `@TestConfiguration` to Test a Module
 
-Đầu tiên tạo cấu hình dành riêng cho test, nằm trong `src/test/java`:
+First, create a test-specific configuration in `src/test/java`:
 
 ```java
 // src/test/java/com/example/shop/testsupport/FakePaymentsConfiguration.java
@@ -143,9 +143,9 @@ public class FakePaymentsConfiguration {
 }
 ```
 
-Cấu hình này tạo đúng một bean `PaymentGateway` là fake, không truy cập mạng hoặc cơ sở dữ liệu. Nó xác nhận giao dịch với mã đơn bắt đầu bằng `OK-` và số tiền dương.
+This configuration creates a single fake `PaymentGateway` bean without touching the network or database. It approves transactions whose order ID starts with `OK-` and whose amount is positive.
 
-Sau đó import cấu hình ở lớp module test:
+Next, import the configuration on the module test class:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTest.java
@@ -182,34 +182,34 @@ class OrdersModuleTest {
 }
 ```
 
-Cách đoạn test này hoạt động:
+How this test works:
 
-1. Spring Modulith xác định module mục tiêu là `orders` từ package chứa `OrdersModuleTest`.
-2. `@ApplicationModuleTest` chọn `STANDALONE` vì không chỉ định `mode` khác.
-3. `@Import(FakePaymentsConfiguration.class)` đưa cấu hình fake vào cùng test context.
-4. Phương thức `@Bean` tạo một `PaymentGateway` đủ để constructor của `OrderService` được thỏa mãn.
-5. Hai phép kiểm tra xác minh hành vi chấp nhận/từ chối đơn hàng với `OrderService` thật.
+1. Spring Modulith identifies `orders` as the target module from the package containing `OrdersModuleTest`.
+2. `@ApplicationModuleTest` picks `STANDALONE` because no other `mode` is specified.
+3. `@Import(FakePaymentsConfiguration.class)` brings the fake configuration into the same test context.
+4. The `@Bean` method creates a `PaymentGateway` sufficient to satisfy `OrderService`'s constructor.
+5. The two tests verify order acceptance/rejection behavior using the real `OrderService`.
 
-`OrderService` là bean thật của module `orders`; `PaymentGateway` là fake do test cung cấp. Vì vậy, bài kiểm thử **không chứng minh** `RemotePaymentGateway` thật hoặc hệ thống thanh toán bên ngoài hoạt động. Sự phân biệt này cần được ghi rõ khi đặt tên test và thiết kế chất lượng kiểm thử.
+`OrderService` is a real bean from the `orders` module; `PaymentGateway` is a fake supplied by the test. Consequently, this test **does not prove** that the real `RemotePaymentGateway` or an external payment system works. Keep this distinction explicit when naming tests and designing test quality.
 
-### Minh họa cấu trúc context
+### Context Structure Illustration
 
 ```mermaid
 flowchart TB
     T[OrdersModuleTest] --> M[@ApplicationModuleTest: orders]
     T --> I[@Import FakePaymentsConfiguration]
-    M --> C[ApplicationContext của bài test]
+    M --> C[Test ApplicationContext]
     I --> C
-    C --> S[OrderService thật]
-    C --> F[PaymentGateway fake]
+    C --> S[Real OrderService]
+    C --> F[Fake PaymentGateway]
     S -->|constructor injection| F
 ```
 
-Cả bean nghiệp vụ và bean fake tồn tại trong **một** test context. `@Import` không tạo một container con độc lập.
+Both the business bean and the fake bean live inside **one** test context. `@Import` does not create a separate child container.
 
-## 5. Đặt `@Import` ở đâu? Phân biệt nested và top-level
+## 5. Where to Put `@Import`? Nested vs. Top-Level
 
-Khi cấu hình chỉ dùng cho một lớp test, có thể định nghĩa `@TestConfiguration` **static nested** ngay trong lớp test:
+When configuration is used by only a single test class, you can define a **`static` nested `@TestConfiguration`** directly inside the test class:
 
 ```java
 package com.example.shop.orders;
@@ -247,24 +247,24 @@ class OrdersWithLocalFakeTest {
 }
 ```
 
-Spring Boot test thường nhận diện lớp `static nested @TestConfiguration` và bổ sung vào cấu hình của test, do đó trường hợp này **không cần thêm `@Import` chỉ để nạp cấu hình lồng**.
+Spring Boot test typically detects a `static nested @TestConfiguration` class and adds it to the test's configuration, so this case **does not require an extra `@Import` just to load the nested configuration**.
 
-Ngược lại, `FakePaymentsConfiguration` là một lớp top-level trong `src/test/java/com/example/shop/testsupport`. Spring Boot thường loại những lớp top-level `@TestConfiguration` khỏi component scanning thông thường. Nếu test muốn dùng nó, cần một cơ chế nhập rõ ràng như `@Import`.
+Conversely, `FakePaymentsConfiguration` is a top-level class in `src/test/java/com/example/shop/testsupport`. Spring Boot typically excludes top-level `@TestConfiguration` classes from ordinary component scanning. If a test wants to use it, an explicit import mechanism such as `@Import` is needed.
 
-| Vị trí khai báo | Cách nạp thường dùng | Khi nên chọn |
+| Declaration location | Typical loading mechanism | When to choose |
 | --- | --- | --- |
-| `static nested @TestConfiguration` trong test class | Spring Boot test phát hiện tự động | Fake/fixture nhỏ chỉ phục vụ một lớp |
-| Top-level `@TestConfiguration` bên cạnh test | `@Import` | Muốn tách một cấu hình dài khỏi code test |
-| Top-level `@TestConfiguration` trong `testsupport` | `@Import` ở từng test sử dụng | Nhiều lớp test cùng cần một fake stateless |
-| `@Configuration` trong `src/main/java` | Cơ chế bootstrap/configuration production | Bean phục vụ vận hành thật, không phải fake test |
+| `static nested @TestConfiguration` in test class | Auto-detected by Spring Boot test | Small fake/fixture serving only one class |
+| Top-level `@TestConfiguration` alongside test | `@Import` | Separating a lengthy configuration from test code |
+| Top-level `@TestConfiguration` in `testsupport` | `@Import` on each test that uses it | Multiple test classes sharing a stateless fake |
+| `@Configuration` in `src/main/java` | Production bootstrap/configuration mechanism | Beans for real runtime operation, not test fakes |
 
-**Đặt class trong cùng package hoặc trong `src/test/java` chưa đủ để class trở thành bean.** Phải có cơ chế phát hiện hoặc nhập cấu hình tương ứng. Đối với cấu hình test top-level, `@Import` thể hiện rõ nhất ý định dùng cấu hình nào.
+**Placing a class in the same package or in `src/test/java` is not enough for it to become a bean.** There must be a corresponding discovery or import mechanism. For top-level test configurations, `@Import` most clearly expresses which configuration is being used.
 
-Một cấu hình test dùng chung nên ưu tiên bean **không giữ trạng thái thay đổi**. Spring Test có thể cache `ApplicationContext` giữa các test có cấu hình tương thích; singleton fake có trạng thái nếu không reset có thể khiến test bị ảnh hưởng bởi thứ tự chạy.
+A shared test configuration should favor beans that **do not hold mutable state**. Spring Test can cache the `ApplicationContext` across tests with compatible configurations; a stateful singleton fake that is never reset can make test outcomes depend on execution order.
 
-## 6. `@Import` trực tiếp một class thông thường khác gì import configuration?
+## 6. How Does Directly `@Import`-ing a Plain Class Differ from Importing a Configuration?
 
-`@Import` không giới hạn ở lớp có `@Configuration`. Spring Framework có thể đăng ký một class thông thường được import như một bean. Ví dụ một fake cụ thể đặt trong test source:
+`@Import` is not restricted to `@Configuration` classes. Spring Framework can register an imported plain class as a bean. For example, a concrete fake placed in test sources:
 
 ```java
 // src/test/java/com/example/shop/testsupport/FixedPaymentGateway.java
@@ -281,7 +281,7 @@ public class FixedPaymentGateway implements PaymentGateway {
 }
 ```
 
-Bài test có thể khai báo:
+The test can declare:
 
 ```java
 import com.example.shop.testsupport.FixedPaymentGateway;
@@ -291,25 +291,25 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 @ApplicationModuleTest
 @Import(FixedPaymentGateway.class)
 class OrdersAlwaysAuthorizedTest {
-    // Spring có thể đăng ký FixedPaymentGateway làm bean.
+    // Spring can register FixedPaymentGateway as a bean.
 }
 ```
 
-Tuy nhiên, đây thường là lựa chọn ít tường minh hơn `@TestConfiguration` khi cần nhiều bean, cần tên bean riêng hoặc cần điều kiện cấu hình. Một lớp cấu hình test cho phép reviewer nhìn rõ `@Bean` nào được cung cấp và tại sao. Khi sử dụng direct class import, vẫn phải bảo đảm constructor/dependency của class đó có thể được Spring tạo thành công.
+However, this is usually less explicit than `@TestConfiguration` when multiple beans, custom bean names, or conditional configuration are needed. A test configuration class lets reviewers immediately see which `@Bean` is provided and why. When using direct class imports, you must still ensure that the class's constructor and dependencies can be satisfied by Spring.
 
-`@Import` còn có thể nhận `ImportSelector` và `ImportBeanDefinitionRegistrar`. Hai cơ chế này cho phép đăng ký bean theo logic tự chọn, nhưng phù hợp cấu hình framework hoặc tình huống nâng cao hơn. Với module test cần vài fake hoặc fixture, **tránh thêm tầng đăng ký động không cần thiết**.
+`@Import` also accepts `ImportSelector` and `ImportBeanDefinitionRegistrar`. Those two mechanisms allow programmatic bean registration, but they fit framework configuration or advanced scenarios. For module tests needing a few fakes or fixtures, **avoid adding unnecessary dynamic registration layers**.
 
-## 7. `@Import` không đồng nghĩa mở rộng `BootstrapMode`
+## 7. `@Import` Does Not Mean Expanding `BootstrapMode`
 
-Spring Modulith Test cho phép chọn các phạm vi sau:
+Spring Modulith Test offers the following scopes:
 
-| `BootstrapMode` | Application module được chọn khi test `orders` | Vai trò của `@Import` |
+| `BootstrapMode` | Application modules selected when testing `orders` | Role of `@Import` |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | `orders` | Bổ sung riêng fake hoặc bean test; không tự nạp toàn bộ `payments` |
-| `DIRECT_DEPENDENCIES` | `orders` và các module `orders` phụ thuộc trực tiếp | Có thể thêm một số test bean; những dependency thật vẫn được lựa chọn theo đồ thị module |
-| `ALL_DEPENDENCIES` | `orders` và các dependency module trực tiếp/bắc cầu | Có thể thêm cấu hình test cho các integration case đặc biệt |
+| `STANDALONE` (default) | `orders` | Supplements with specific fakes or test beans; does not automatically load all of `payments` |
+| `DIRECT_DEPENDENCIES` | `orders` and modules `orders` directly depends on | May add specific test beans; real dependencies are still selected from the module graph |
+| `ALL_DEPENDENCIES` | `orders` and direct/transitive module dependencies | May add test configurations for special integration cases |
 
-Ví dụ kiểm thử tương tác với module `payments` thật:
+Example testing interaction with the real `payments` module:
 
 ```java
 package com.example.shop.orders;
@@ -325,24 +325,24 @@ class OrdersPaymentsIntegrationTest {
 
     @Test
     void placesOrderUsingRealPaymentAdapter() {
-        // Chuẩn bị test server/database và các fixture cần thiết.
-        // Gọi OrderService; assert kết quả hoặc tác động tích hợp.
+        // Set up test server/database and required fixtures.
+        // Invoke OrderService; assert result or integration side effects.
     }
 }
 ```
 
-Đây là bộ khung để minh họa lựa chọn context. Nó chưa phải bài integration test hoàn chỉnh khi chưa có setup và assertion cụ thể. Nếu `payments` là dependency trực tiếp được Spring Modulith nhận diện, `DIRECT_DEPENDENCIES` có thể đưa các bean của module này vào context. Nhưng để khởi động thành công adapter thật, vẫn cần các cấu hình phụ thuộc, máy chủ giả lập hoặc database phù hợp.
+This is a skeleton illustrating context selection. It is not a complete integration test yet without concrete setup and assertions. If `payments` is a direct dependency recognized by Spring Modulith, `DIRECT_DEPENDENCIES` can bring its beans into the context. Still, starting the real adapter successfully requires appropriate dependent configurations, mock servers, or databases.
 
-Phân biệt hai tình huống:
+Distinguish the two cases:
 
-- `@Import(FakePaymentsConfiguration.class)` trong `STANDALONE`: **cung cấp một test bean** đáp ứng interface, giữ phạm vi ứng dụng chủ yếu là `orders`.
-- `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`: **mở rộng tập application module** được bootstrap theo dependency graph; bean thật của module liên quan có thể được tạo.
+- `@Import(FakePaymentsConfiguration.class)` in `STANDALONE`: **supplies a test bean** satisfying the interface, keeping application scope centered on `orders`.
+- `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`: **expands the set of bootstrapped application modules** along the dependency graph; real beans of the related modules can be instantiated.
 
-Không nên dùng `@Import` để kéo toàn bộ `PaymentsProductionConfiguration` vào một test `orders` chỉ để tránh `UnsatisfiedDependencyException`. Cấu hình đó có thể đăng ký HTTP client, repository, queue consumer và nhiều dependency bắc cầu mà bài test không cần.
+Do not use `@Import` to pull an entire `PaymentsProductionConfiguration` into an `orders` test just to dodge `UnsatisfiedDependencyException`. That configuration might register HTTP clients, repositories, queue consumers, and numerous transitive dependencies the test does not want.
 
-## 8. Vì sao `@Import` có thể làm rò rỉ phạm vi kiểm thử?
+## 8. Why Can `@Import` Leak Test Scope?
 
-Giả sử module `payments` có cấu hình:
+Suppose the `payments` module has a configuration:
 
 ```java
 package com.example.shop.payments;
@@ -353,11 +353,11 @@ import org.springframework.context.annotation.ComponentScan;
 @Configuration
 @ComponentScan("com.example.shop.payments")
 public class PaymentsProductionConfiguration {
-    // Ví dụ một cấu hình production quét nhiều adapter.
+    // Example of a production configuration scanning multiple adapters.
 }
 ```
 
-Nếu test `orders` viết:
+If an `orders` test writes:
 
 ```java
 @ApplicationModuleTest
@@ -366,38 +366,38 @@ class OrdersTest {
 }
 ```
 
-Spring được yêu cầu xử lý **cấu hình production của `payments`**. Nếu cấu hình này quét cả package hoặc import thêm các cấu hình khác, nó có thể đăng ký nhiều bean mà `STANDALONE` vốn không chủ động chọn. Kết quả phụ thuộc cụ thể vào quy tắc lọc, điều kiện bean và cấu hình của phiên bản Spring Modulith/Spring Boot đang dùng, nên phải xác minh context thực tế.
+Spring is instructed to process **`payments`'s production configuration**. If that configuration scans the whole package or imports additional configurations, it can register many beans that `STANDALONE` intentionally excluded. Exact behavior depends on filtering rules, bean conditions, and the configuration of your Spring Modulith/Spring Boot version, so verify the actual context.
 
-Hệ quả có thể gặp:
+Potential consequences:
 
-1. Context khởi động chậm hơn và phụ thuộc vào dịch vụ bên ngoài.
-2. Một bean bất ngờ xuất hiện khiến test trông có vẻ tích hợp thật dù không chủ đích.
-3. Hai bean cùng kiểu xung đột với fake do test khai báo.
-4. Một listener hoặc scheduled component được đăng ký và có side effect.
-5. Test chạy khác nhau giữa máy cá nhân và CI vì profile hoặc hạ tầng chưa đồng nhất.
+1. Slower context startup and reliance on external services.
+2. Unexpected beans appearing, making the test look like real integration even when unintended.
+3. Two beans of the same type conflicting with a test-declared fake.
+4. A listener or scheduled component getting registered and causing side effects.
+5. Tests behaving differently locally versus on CI because profiles or infrastructure are inconsistent.
 
-`@Import` là công cụ cấu hình Spring, **không phải cơ chế tự động bảo vệ ranh giới Spring Modulith**. Nếu mục tiêu là kiểm thử module phụ thuộc thật, chọn `BootstrapMode` phù hợp và kiểm tra behavior của adapter thật sẽ minh bạch hơn.
+`@Import` is a Spring configuration tool, **not an automatic Spring Modulith boundary guard**. If your goal is to test a real dependent module, selecting the matching `BootstrapMode` and testing the real adapter's behavior is much more transparent.
 
-## 9. Lỗi phổ biến: bean không có, trùng tên, trùng kiểu
+## 9. Common Errors: Missing Beans, Duplicate Names, Duplicate Types
 
-### 9.1. Đã tạo `@TestConfiguration` nhưng bean vẫn thiếu
+### 9.1. Created `@TestConfiguration` Yet the Bean Is Still Missing
 
-Giả sử cấu hình `FakePaymentsConfiguration` đặt top-level, nhưng test chỉ có:
+Suppose `FakePaymentsConfiguration` is a top-level class, yet the test only has:
 
 ```java
 @ApplicationModuleTest
 class OrdersWithoutImportTest {
-    // Thiếu @Import(FakePaymentsConfiguration.class)
+    // Missing @Import(FakePaymentsConfiguration.class)
 }
 ```
 
-Spring Boot không nhất thiết tự phát hiện cấu hình top-level trong `src/test/java`. Nếu không có bean `PaymentGateway` khác, context sẽ không tạo được `OrderService`.
+Spring Boot does not automatically pick up top-level configurations in `src/test/java`. Without another `PaymentGateway` bean, the context cannot create `OrderService`.
 
-**Cách xử lý:** thêm `@Import` đúng class; kiểm tra package/classpath; xem bean có bị ràng buộc bởi `@Profile`, `@Conditional` hoặc dependency khác không.
+**How to fix:** add `@Import` with the right class; verify package/classpath; check whether the bean is gated by `@Profile`, `@Conditional`, or another dependency.
 
-### 9.2. Có hai bean `PaymentGateway`
+### 9.2. Two `PaymentGateway` Beans Exist
 
-Nếu đã bootstrap `payments` thật, đồng thời import một fake:
+If you bootstrap the real `payments` module while also importing a fake:
 
 ```java
 @ApplicationModuleTest(
@@ -408,11 +408,11 @@ class AmbiguousPaymentsTest {
 }
 ```
 
-Khi bean thật và fake đều tồn tại với cùng type `PaymentGateway`, tiêm theo type có thể bị `NoUniqueBeanDefinitionException`. Nếu hai bean dùng cùng tên `paymentGateway`, còn có nguy cơ lỗi trùng bean definition hoặc override không mong muốn.
+When both the real bean and the fake exist with the same `PaymentGateway` type, type-based injection can fail with `NoUniqueBeanDefinitionException`. If both beans share the same name `paymentGateway`, you also risk duplicate bean definition errors or unintended overrides.
 
-Các hướng xử lý gồm: chỉ dùng một cách cung cấp dependency; chọn bean bằng `@Qualifier`; dùng `@Primary` cho bean ưu tiên nếu hợp lý; hoặc sử dụng cơ chế override của Spring Test khi thực sự cần thay bean production.
+Ways to resolve this include: providing the dependency through only one source; selecting a bean with `@Qualifier`; marking a preferred bean `@Primary` when appropriate; or using Spring Test's override mechanism when you genuinely need to replace a production bean.
 
-Ví dụ `@Primary` trong một cấu hình test **chỉ ưu tiên lựa chọn khi có nhiều bean hợp lệ theo kiểu**, không xóa bean thật:
+Example of `@Primary` in a test configuration **only prioritizing selection when multiple type-compatible beans exist**, without deleting the real bean:
 
 ```java
 import com.example.shop.payments.PaymentGateway;
@@ -431,19 +431,19 @@ public class PreferredFakePaymentConfiguration {
 }
 ```
 
-Đừng dùng `@Primary` để che lỗi một cấu hình import sai phạm vi. Hãy hỏi vì sao có hai bean, test nào cần implementation nào, và tên bean có bị trùng không.
+Never use `@Primary` to paper over a mis-scoped import configuration. Ask why two beans exist, which test needs which implementation, and whether bean names collide.
 
-### 9.3. Import thành công nhưng lỗi ở dependency cấp sau
+### 9.3. Import Succeeds, Yet Fails on a Downstream Dependency
 
-`@Import` của một configuration không tự khởi tạo mọi thứ hoàn chỉnh. Ví dụ bean được import cần `DataSource`, `EntityManager` hoặc một HTTP client nhưng các dependency này chưa được cấu hình. Ngoại lệ gốc có thể chuyển từ thiếu `PaymentGateway` sang thiếu bean hạ tầng khác. Đây là dấu hiệu cần xem lại **độ lớn của cấu hình được import** và mục tiêu kiểm thử.
+`@Import`-ing a configuration does not automatically initialize everything completely. For example, an imported bean might require a `DataSource`, `EntityManager`, or HTTP client that has not been configured. The root exception may shift from a missing `PaymentGateway` to another missing infrastructure bean. This is a cue to re-evaluate **the size of the imported configuration** and the test's objective.
 
-### 9.4. Annotation đặt sai nơi
+### 9.4. Annotation Placed in the Wrong Spot
 
-`@Import` dùng được trên lớp cấu hình/test theo cơ chế xử lý annotation của Spring; nó không có tác dụng chỉ vì xuất hiện trong một class không được framework nạp. Ví dụ thêm `@Import` trên một helper class mà test không tham chiếu không khiến helper đó tự được phát hiện.
+`@Import` works on configuration/test classes processed by Spring's annotation handling; it has no effect merely by appearing on a class the framework never loads. For instance, putting `@Import` on an unreferenced helper class will not cause that helper to be auto-discovered.
 
-## 10. Dùng mock thay cho `@Import` khi nào?
+## 10. When to Use a Mock Instead of `@Import`?
 
-Nếu chỉ cần định nghĩa kết quả trả về theo từng tình huống, không nhất thiết tạo một fake bằng `@TestConfiguration`. Với Spring Framework 6.2 trở lên, Spring Test hỗ trợ `@MockitoBean`:
+If you only need to define return values per test scenario, you do not necessarily need to write a fake with `@TestConfiguration`. With Spring Framework 6.2+, Spring Test supports `@MockitoBean`:
 
 ```java
 package com.example.shop.orders;
@@ -477,21 +477,21 @@ class OrdersWithMockTest {
 }
 ```
 
-Ở các stack Spring Boot cũ, có thể gặp `@MockBean`. Chọn annotation phù hợp với phiên bản thực tế của dự án.
+On older Spring Boot stacks, you may encounter `@MockBean`. Choose the annotation matching your project's actual stack version.
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Fake có hành vi ổn định và được dùng lại nhiều bài test | `@Import` một `@TestConfiguration` |
-| Muốn stub kết quả theo từng test/verify lời gọi | `@MockitoBean` (hoặc `@MockBean` khi stack yêu cầu) |
-| Muốn một clock cố định hoặc adapter in-memory | `@TestConfiguration` và `@Import` |
-| Muốn chạy code thật của module phụ thuộc | `BootstrapMode` thích hợp + hạ tầng integration test |
-| Muốn kiểm tra tính hợp lệ của chiều phụ thuộc module | `ApplicationModules.verify()` |
+| A fake with stable behavior reused across many tests | `@Import` a `@TestConfiguration` |
+| Stubbing outcomes per test / verifying calls | `@MockitoBean` (or `@MockBean` if the stack requires it) |
+| Fixed clock or in-memory adapter | `@TestConfiguration` and `@Import` |
+| Running real code of dependent modules | Appropriate `BootstrapMode` + integration test infrastructure |
+| Checking validity of module dependency direction | `ApplicationModules.verify()` |
 
-Trong cùng một context, không nên vừa import fake vừa mock cùng một API mà không có lý do rõ ràng. Đọc test phải xác định ngay bean thực sự được dùng cho assertion là fake, mock hay adapter production.
+Within a single context, avoid both importing a fake and mocking the same API without an explicit reason. Reading a test should make immediately clear whether assertions exercise a fake, a mock, or a production adapter.
 
-## 11. Kiểm chứng `@Import` đã đăng ký đúng bean
+## 11. Verifying That `@Import` Registered the Right Bean
 
-Một bài kiểm thử có thể tiêm `ApplicationContext` để quan sát bean được nạp. Dưới đây là test độc lập, vẫn nhập cấu hình fake từ ví dụ ở phần 4:
+A test can inject `ApplicationContext` to inspect loaded beans. Below is a standalone test that still imports the fake configuration from Section 4's example:
 
 ```java
 package com.example.shop.orders;
@@ -525,37 +525,37 @@ class ImportedBeanVisibilityTest {
 }
 ```
 
-Assertion `hasSize(1)` giả định context chỉ có fake `PaymentGateway`, không có thêm bean cùng kiểu từ các cấu hình khác. Nếu test thực tế có nhiều bean, kiểm tra danh sách bean, `@Import`, profile và qualifier trước khi chốt kỳ vọng.
+The `hasSize(1)` assertion assumes the context contains only the fake `PaymentGateway`, with no other beans of that type from other configurations. If an actual test has multiple beans, inspect the bean list, `@Import`, profiles, and qualifiers before fixing expectations.
 
-Có thể truy vấn thêm:
+You can also query:
 
-- `context.getBeanNamesForType(PaymentGateway.class)` để xem các bean theo type.
-- `context.getBean(PaymentGateway.class).getClass()` để xem runtime class (lưu ý proxy và mock).
-- `ConfigurableApplicationContext.getBeanFactory().getBeanDefinition(...)` để truy nguyên nguồn đăng ký nếu cần chẩn đoán nâng cao.
+- `context.getBeanNamesForType(PaymentGateway.class)` to inspect beans by type.
+- `context.getBean(PaymentGateway.class).getClass()` to inspect the runtime class (keep proxies and mocks in mind).
+- `ConfigurableApplicationContext.getBeanFactory().getBeanDefinition(...)` to trace registration origin when deeper diagnostics are needed.
 
-**Không suy chỉ từ kiểu Java của bean** rằng module sở hữu kiểu đó đã được bootstrap. Fake `PaymentGateway` của test có cùng interface với adapter production, nhưng mục đích và nguồn đăng ký khác nhau.
+**Do not infer from a bean's Java type alone** that the module owning that type was bootstrapped. The test's fake `PaymentGateway` shares the same interface as the production adapter, but its purpose and registration origin differ.
 
-## 12. `@Import` trong kiểm thử sự kiện, dữ liệu và tích hợp
+## 12. `@Import` in Event, Data, and Integration Testing
 
-### 12.1. Kiểm thử phát sự kiện từ module
+### 12.1. Testing Event Publication from a Module
 
-Module `orders` có thể phát `OrderPlaced` khi đặt đơn thành công. Nếu mục tiêu là xác minh payload được phát, Spring Modulith Test cung cấp `PublishedEvents` và các tiện ích `Scenario`. Một `@Import` cung cấp fake `PaymentGateway` có thể giúp đặt đơn thành công theo kịch bản mà không cần hệ thống thanh toán thật.
+The `orders` module may publish `OrderPlaced` upon placing an order. If the goal is to verify the emitted payload, Spring Modulith Test provides `PublishedEvents` and `Scenario` utilities. An `@Import` supplying a fake `PaymentGateway` can let the order placement scenario succeed without a real payment system.
 
-Nhưng event listener thuộc `notifications` không tự xuất hiện vì ta import fake gateway. Nếu cần xác minh listener thật nhận và xử lý event, hãy tạo một bài tích hợp có listener thật nằm trong context và điều kiện xử lý event phù hợp. `@Import` một fake listener chỉ chứng minh hành vi giả lập đó, không chứng minh listener production hoạt động.
+However, an event listener belonging to `notifications` does not appear automatically just because we imported a fake gateway. To verify that the real listener receives and processes the event, create an integration test with the real listener in the context and proper event-handling conditions. `@Import`-ing a fake listener only proves that stubbed behavior, not that the production listener works.
 
-### 12.2. Kiểm thử JPA/database
+### 12.2. Testing JPA/Database
 
-Một module test có thể import test configuration cung cấp database-related properties hoặc adapter in-memory. Khi kiểm thử Spring Data/JPA thật, cần bảo đảm `DataSource`, migration, transaction, schema, fixture và cleanup phù hợp. `@Import` không tự cung cấp database hay tự cô lập dữ liệu giữa các test.
+A module test may import a test configuration providing database-related properties or an in-memory adapter. When testing real Spring Data/JPA, ensure proper `DataSource`, migrations, transactions, schema, fixtures, and cleanup. `@Import` does not automatically supply a database or isolate data between tests.
 
-Nếu import fake repository vào bài test mang tên “database integration”, test có thể chạy xanh dù JPA mapping hoặc SQL thật đang lỗi. Hãy đặt assertion và cấu hình đúng với tầng đang kiểm tra.
+If you import a fake repository into a test named “database integration”, the test can pass even while JPA mappings or real SQL are broken. Align assertions and configuration with the layer under test.
 
-### 12.3. Kiểm thử phụ thuộc qua module
+### 12.3. Testing Cross-Module Dependencies
 
-Nếu mục tiêu là kiểm tra contract thật giữa `orders` và `payments`, việc thay adapter bằng fake chỉ kiểm chứng cách `orders` sử dụng API. Cần thêm integration test với bean thật theo `BootstrapMode` phù hợp, hoặc contract test cho adapter. Các test này bổ trợ nhau vì chúng kiểm chứng những rủi ro khác nhau.
+If the goal is to test the real contract between `orders` and `payments`, substituting the adapter with a fake only verifies how `orders` consumes the API. Add an integration test with real beans under an appropriate `BootstrapMode`, or a contract test for the adapter. These tests complement each other because they target different risks.
 
-## 13. Kết hợp với kiểm chứng kiến trúc và quality gate CI
+## 13. Combining with Architecture Verification and CI Quality Gates
 
-Một module test có `@Import` và fake đúng có thể chạy xanh trong khi code production vẫn truy cập lớp `internal` của một module khác, vi phạm ranh giới kiến trúc. Vì vậy, hãy chạy cả phép xác minh module:
+A module test with `@Import` and a valid fake can pass while production code still accesses an `internal` class of another module, violating architectural boundaries. Therefore, also run module verification:
 
 ```java
 package com.example.shop;
@@ -572,53 +572,53 @@ class ApplicationArchitectureTest {
 }
 ```
 
-Phép kiểm tra này làm việc với mô hình application module và các quy tắc phụ thuộc; nó **không phải** phép khởi động Spring test context. Ngược lại, `@ApplicationModuleTest` có thể xác minh bootstrap, wiring và assertion hành vi trong context được chọn; test xanh không tự động bảo đảm mọi quan hệ module đều hợp lệ.
+This check operates on the application module model and dependency rules; it is **not** a Spring test context startup. Conversely, `@ApplicationModuleTest` verifies bootstrapping, wiring, and behavioral assertions within the selected context; a passing test does not automatically guarantee all module relationships are valid.
 
-Một quality gate CI phù hợp gồm:
+A well-structured CI quality gate includes:
 
-1. Chạy `ApplicationModules.verify()` để phát hiện phụ thuộc sai chiều hoặc truy cập trái quy tắc module.
-2. Chạy các module test ở phạm vi nhỏ với `@Import`/mock hợp lý để kiểm chứng logic cốt lõi.
-3. Chạy integration test trọng yếu để kiểm chứng adapter thật, cơ sở dữ liệu, giao dịch và xử lý event.
-4. Gắn từng lỗi với tầng cần sửa: sai phụ thuộc kiến trúc, lỗi tạo bean/configuration, hay hồi quy hành vi/tích hợp.
+1. Running `ApplicationModules.verify()` to catch inverted dependencies or illegal module access.
+2. Running narrow module tests with appropriate `@Import`/mocks to verify core logic.
+3. Running critical integration tests to verify real adapters, databases, transactions, and event handling.
+4. Mapping each failure to the layer that needs fixing: architectural dependency violation, bean/configuration wiring issue, or behavioral/integration regression.
 
-Việc cấu hình CI cụ thể phụ thuộc Maven/Gradle, môi trường test và cách dự án chia test suite. Điều quan trọng là mọi lớp test mang trách nhiệm rõ ràng, tránh để fake che khuất lỗi trong luồng tích hợp thật.
+Exact CI wiring depends on Maven/Gradle, test environments, and how the project splits test suites. What matters is giving every test layer a clear responsibility so fakes never mask failures in real integration flows.
 
-## 14. Quy trình chẩn đoán khi dùng `@Import`
+## 14. Diagnostic Workflow When Using `@Import`
 
-Khi test không khởi động hoặc cho kết quả khác kỳ vọng, lần lượt kiểm tra:
+When a test fails to start or behaves unexpectedly, check in order:
 
-1. **Module đích:** lớp test thuộc package nào? `@ApplicationModuleTest` đang nhận diện module gì?
-2. **Bootstrap mode:** có đang dùng `STANDALONE` hay đã thêm module phụ thuộc?
-3. **Vị trí cấu hình:** class test configuration là nested `static` hay top-level? Với top-level, `@Import` đã chỉ đúng class chưa?
-4. **Các bean được đăng ký:** phương thức `@Bean` có thực sự được kích hoạt không? Có `@Profile`/`@Conditional` ngăn bean xuất hiện không?
-5. **Trùng bean:** context có nhiều bean cùng type/tên không? Một `@Primary`, `@Qualifier` hay mock override có đang quyết định bean nào được tiêm?
-6. **Phụ thuộc bắc cầu:** bean được import cần thêm database, HTTP client hoặc listener nào?
-7. **Mục tiêu test:** assertion đang chạy trên service thật + fake, hay đang yêu cầu tương tác thật giữa các module?
-8. **Ranh giới kiến trúc:** `ApplicationModules.verify()` có chạy và phát hiện phụ thuộc production nào sai không?
+1. **Target module:** Which package is the test class in? Which module is `@ApplicationModuleTest` detecting?
+2. **Bootstrap mode:** Is it using `STANDALONE` or adding dependent modules?
+3. **Configuration placement:** Is the test configuration class `static` nested or top-level? If top-level, does `@Import` reference the right class?
+4. **Registered beans:** Is the `@Bean` method actually active? Are `@Profile`/`@Conditional` annotations preventing the bean from appearing?
+5. **Bean collisions:** Does the context have multiple beans of the same type/name? Is `@Primary`, `@Qualifier`, or a mock override deciding which bean gets injected?
+6. **Transitive dependencies:** Does the imported bean require an extra database, HTTP client, or listener?
+7. **Test goal:** Are assertions running on the real service + fake, or expecting real cross-module interaction?
+8. **Architectural boundaries:** Does `ApplicationModules.verify()` run and catch any invalid production dependencies?
 
-### Ngộ nhận thường gặp
+### Common Misconceptions
 
-| Ngộ nhận | Giải thích chính xác |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “`@Import` đổi `STANDALONE` thành `ALL_DEPENDENCIES`.” | `@Import` chỉ đưa cấu hình/bean chỉ định vào test context; mode vẫn do `@ApplicationModuleTest` quyết định. |
-| “Class top-level `@TestConfiguration` trong `src/test/java` tự động được nạp.” | Thường cần `@Import` tường minh; khác với nested `static @TestConfiguration`. |
-| “Có `PaymentGateway` là đã bootstrap module `payments`.” | Bean có thể là fake hoặc mock được đăng ký từ test. |
-| “`@Import` bất kỳ cấu hình production nào cũng an toàn cho module test.” | Một cấu hình production có thể kéo thêm scan, adapter, repository và side effect ngoài dự định. |
-| “`@Primary` xóa bean production.” | Nó chỉ ưu tiên candidate cho injection khi phù hợp; không xóa bean cũ. |
-| “Module test với fake chạy xanh là chứng minh được toàn bộ kiến trúc.” | Cần kiểm chứng riêng bằng `ApplicationModules.verify()` và integration test cho các luồng thật. |
+| “`@Import` turns `STANDALONE` into `ALL_DEPENDENCIES`.” | `@Import` only adds specified configurations/beans into the test context; mode is still controlled by `@ApplicationModuleTest`. |
+| “A top-level `@TestConfiguration` class in `src/test/java` is auto-loaded.” | Usually requires explicit `@Import`; unlike a nested `static @TestConfiguration`. |
+| “Having `PaymentGateway` means the `payments` module bootstrapped.” | The bean may be a fake or mock registered by the test. |
+| “Importing any production configuration is safe for a module test.” | A production configuration can pull in extra scans, adapters, repositories, and unintended side effects. |
+| “`@Primary` deletes the production bean.” | It only gives precedence to a candidate during injection when applicable; it does not remove the existing bean. |
+| “A passing module test with fakes proves the entire architecture.” | You still need `ApplicationModules.verify()` and integration tests for real flows. |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercise
 
-Với module `orders` phụ thuộc API `PaymentGateway` của `payments`, hãy trả lời:
+Given module `orders` depending on `payments`'s `PaymentGateway` API, answer:
 
-1. Tại sao `@ApplicationModuleTest` ở `STANDALONE` có thể báo thiếu bean `PaymentGateway` dù project có class `RemotePaymentGateway`?
-2. Khi `FakePaymentsConfiguration` là top-level class trong `src/test/java`, thêm annotation nào để module test dùng được fake?
-3. Nếu class cấu hình là `static nested @TestConfiguration`, có luôn cần `@Import` không?
-4. `@Import(FakePaymentsConfiguration.class)` có làm `orders` được phép truy cập package internal của `payments` không?
-5. Nếu chuyển sang `DIRECT_DEPENDENCIES` mà vẫn import fake cùng interface với implementation thật, cần chú ý vấn đề gì?
-6. Nếu một bài test cần kiểm chứng listener thật của `notifications` xử lý `OrderPlaced`, import fake `PaymentGateway` đã đủ chưa?
-7. Hai nhóm kiểm tra nào nên cùng xuất hiện trong CI để vừa bắt lỗi kiến trúc vừa bắt lỗi runtime/integration?
+1. Why can `@ApplicationModuleTest` in `STANDALONE` report a missing `PaymentGateway` bean even though `RemotePaymentGateway` exists in the project?
+2. When `FakePaymentsConfiguration` is a top-level class in `src/test/java`, which annotation must be added so the module test can use the fake?
+3. If the configuration class is a `static nested @TestConfiguration`, is `@Import` always required?
+4. Does `@Import(FakePaymentsConfiguration.class)` allow `orders` to access `payments`'s internal package?
+5. If you switch to `DIRECT_DEPENDENCIES` while still importing a fake sharing the interface with the real implementation, what issue should you watch out for?
+6. If a test needs to verify that `notifications`'s real listener handles `OrderPlaced`, is importing a fake `PaymentGateway` enough?
+7. Which two groups of checks should both appear in CI to catch architectural bugs as well as runtime/integration bugs?
 
-**Đáp án gợi ý:** (1) `STANDALONE` không tự nạp bean nghiệp vụ của module ngoài, mặc dù class có trên classpath; (2) `@Import(FakePaymentsConfiguration.class)`; (3) thông thường không, Spring Boot test tự nhận diện cấu hình lồng tĩnh; (4) không, quy tắc kiến trúc độc lập với cấu hình bổ sung trong test; (5) có thể xảy ra trùng bean hoặc tiêm nhầm fake, cần xác định rõ bean được dùng; (6) chưa, phải có listener thật trong context và assertion của luồng xử lý; (7) `ApplicationModules.verify()` cùng module test/integration test với assertion rõ ràng.
+**Suggested answers:** (1) `STANDALONE` does not automatically load business beans of external modules, even though the class is on the classpath; (2) `@Import(FakePaymentsConfiguration.class)`; (3) normally no, Spring Boot test auto-detects static nested configurations; (4) no, architectural rules are independent of supplemental test configuration; (5) duplicate beans or injecting the fake by mistake—clearly specify which bean is used; (6) no, the real listener must be in the context along with assertions on the handling flow; (7) `ApplicationModules.verify()` together with module tests/integration tests containing clear assertions.
 
-**Ghi nhớ:** `@Import` là cách **đăng ký tường minh bean/cấu hình bổ trợ trong test context**. `BootstrapMode` chọn **tập application module** mà bài test bootstrap. `ApplicationModules.verify()` kiểm chứng **quy tắc kiến trúc**. Giữ ba tầng này tách bạch giúp kiểm thử module ổn định, dễ chẩn đoán và có giá trị trong quality gate CI.
+**Takeaway:** `@Import` is the mechanism to **explicitly register supplemental beans/configurations in a test context**. `BootstrapMode` selects **the set of application modules** the test bootstraps. `ApplicationModules.verify()` verifies **architectural rules**. Keeping these three layers distinct yields module tests that are stable, easy to diagnose, and valuable in CI quality gates.

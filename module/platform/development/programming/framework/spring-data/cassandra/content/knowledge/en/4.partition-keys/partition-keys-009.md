@@ -1,30 +1,30 @@
-# Khóa nghiệp vụ, UUID và timeuuid theo nhu cầu định danh
+# Business keys, UUIDs, and timeuuids for identity needs
 
-Trong **Spring Data Cassandra**, việc chọn ID cho một thực thể không chỉ là chọn kiểu dữ liệu cho một trường Java. Cassandra phân phối dữ liệu theo **partition key**, sắp xếp các hàng bên trong partition theo **clustering columns**, và nhận diện một hàng bằng **toàn bộ primary key**. Vì vậy, ID nghiệp vụ, UUID và timeuuid có ý nghĩa khác nhau tùy cách ứng dụng cần tra cứu, sắp xếp và cập nhật dữ liệu.
+In **Spring Data Cassandra**, choosing an ID for an entity is not merely picking a Java field type. Cassandra distributes data by **partition key**, orders rows inside a partition by **clustering columns**, and identifies a row by its **entire primary key**. Consequently, business IDs, UUIDs, and timeuuids carry different implications depending on how the application looks up, sorts, and updates data.
 
-Bài thuộc chương **Khóa và phân vùng**. Chúng ta sẽ áp dụng nguyên tắc **thiết kế bảng theo truy vấn** vào ba nhu cầu: tìm sản phẩm theo mã nghiệp vụ, tìm đơn hàng theo ID được sinh tự động và đọc nhật ký sự kiện theo thời gian. Ví dụ sử dụng CQL, entity mapping, repository và `CassandraTemplate` trong Spring Data Cassandra; đồng thời đề cập tính nhất quán, paging và hiệu năng của hệ phân tán.
+This lesson belongs to the **Keys and Partitioning** chapter. We apply **query-driven table design** principles to three needs: looking up products by business code, looking up orders by generated ID, and reading event logs chronologically. Examples use CQL, entity mapping, repositories, and `CassandraTemplate` in Spring Data Cassandra, while also covering consistency, pagination, and distributed system performance.
 
-## 1. Ba câu hỏi cần trả lời trước khi chọn khóa
+## 1. Three questions to answer before choosing a key
 
-Khi thiết kế một bảng Cassandra, hãy tách ba câu hỏi:
+When designing a Cassandra table, separate three questions:
 
-1. **Định danh nào ổn định cho nghiệp vụ?** Ví dụ mã SKU trong một tenant, ID đơn hàng sinh bởi hệ thống hoặc ID của sự kiện.
-2. **Ứng dụng sẽ truy vấn theo thông tin nào?** Ví dụ `(tenant_id, sku)`, `(tenant_id, order_id)` hoặc `(device_id, day_bucket)`. Các giá trị thường xuất hiện trong điều kiện `WHERE` sẽ quyết định partition key.
-3. **Trong một partition, các hàng cần có thứ tự nào?** Ví dụ theo thời điểm sự kiện mới nhất trước. Thứ tự này thường quyết định clustering columns, không phải chỉ kiểu ID.
+1. **Which identifier is stable for the business?** For example, an SKU code within a tenant, a system-generated order ID, or an event ID.
+2. **How will the application query the data?** For example, `(tenant_id, sku)`, `(tenant_id, order_id)`, or `(device_id, day_bucket)`. Values routinely appearing in `WHERE` clauses determine the partition key.
+3. **What order must rows have within a partition?** For example, newest event timestamp first. That order determines clustering columns, not merely the ID type.
 
-Ví dụ hai truy vấn khác nhau trên cùng một đơn hàng:
+Example of two different queries on the same order domain:
 
 ~~~text
 GET /tenants/{tenantId}/orders/{orderId}
-  → tìm một đơn theo tenant và ID
+  → look up one order by tenant and ID
 
 GET /tenants/{tenantId}/orders?month=2026-11&limit=20
-  → liệt kê 20 đơn gần nhất trong tháng
+  → list the 20 latest orders in a month
 ~~~
 
-Một ID có thể rất tốt để tìm **một** đơn nhưng không tự đáp ứng truy vấn **danh sách** theo thời gian. Cassandra thường dùng hai bảng truy cập (read models) có cách tổ chức khóa khác nhau cho hai nhu cầu này.
+One ID can work great for looking up **one** order yet fail to satisfy a time-ordered **list** query. Cassandra typically uses two access tables (read models) with different key structures for these two needs.
 
-### 1.1. Phân biệt ba loại khóa trong Cassandra
+### 1.1. Distinguishing key concepts in Cassandra
 
 ~~~sql
 CREATE TABLE events_by_device_day (
@@ -37,36 +37,36 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ~~~
 
-| Khái niệm | Trong bảng mẫu | Tác dụng |
+| Concept | In the sample table | Effect |
 |---|---|---|
-| Partition key | `(device_id, day_bucket)` | Xác định partition và nơi lưu dữ liệu |
-| Clustering column | `event_id` | Phân biệt và sắp xếp các hàng trong partition |
-| Toàn bộ primary key | `(device_id, day_bucket, event_id)` | Định danh duy nhất một hàng trong bảng |
-| Định danh nghiệp vụ | Có thể là `device_id` hoặc một mã bên ngoài | Giúp hệ thống và người dùng nhận biết đối tượng |
+| Partition key | `(device_id, day_bucket)` | Identifies the partition and storage placement |
+| Clustering column | `event_id` | Distinguishes and orders rows inside the partition |
+| Full primary key | `(device_id, day_bucket, event_id)` | Uniquely identifies a single row in the table |
+| Business identifier | Could be `device_id` or an external code | Helps systems and users recognize the domain object |
 
-Hai event của cùng một thiết bị trong cùng ngày **không phải cùng hàng** nếu `event_id` khác nhau. Nhưng nếu ghi lại **cùng toàn bộ primary key**, Cassandra thực hiện kiểu **upsert**: các giá trị cột được cập nhật theo quy tắc xử lý timestamp của Cassandra, không tự tạo một hàng thứ hai.
+Two events for the same device on the same day **are not the same row** if `event_id` differs. However, writing **the exact same full primary key** performs an **upsert**: column values are updated according to Cassandra's timestamp resolution rules rather than creating a second row.
 
-**Quan trọng:** tên trường `id` hoặc `@PrimaryKey` trong Java không tự quyết định partition key. Chính định nghĩa CQL `PRIMARY KEY` và mapping tương ứng mới quyết định cách lưu và truy vấn.
+**Important:** a Java field named `id` or annotated with `@PrimaryKey` does not decide the partition key by itself. The CQL `PRIMARY KEY` definition and matching mapping determine how data is stored and queried.
 
-## 2. So sánh khóa nghiệp vụ, UUID và timeuuid
+## 2. Comparing business keys, UUIDs, and timeuuids
 
-| Loại định danh | Ví dụ | Ưu điểm | Giới hạn cần lưu ý |
+| Identifier type | Example | Advantages | Limitations to note |
 |---|---|---|---|
-| **Khóa nghiệp vụ (natural/business key)** | `(tenant_id, sku)`, `(country_code, tax_id)` | Có ý nghĩa nghiệp vụ; gọi API dễ nếu đã có mã | Có thể thay đổi, trùng giữa tenant hoặc phải chuẩn hóa |
-| **UUID ngẫu nhiên (thường là v4)** | `UUID.randomUUID()` | Khả năng va chạm cực thấp nếu sinh đúng; không cần cấp phát ID tập trung | Không mang thứ tự thời gian; không hỗ trợ tự nhiên cho truy vấn theo thời gian |
-| **timeuuid (UUID phiên bản 1)** | `Uuids.timeBased()`, CQL `now()` | Mang thành phần thời gian; hữu ích làm clustering key cho sự kiện | Không là đồng hồ toàn cục; thứ tự có thể ảnh hưởng bởi lệch đồng hồ và thời điểm sinh |
+| **Business (natural) key** | `(tenant_id, sku)`, `(country_code, tax_id)` | Business meaning; convenient API calls when code is already known | May change, collide across tenants, or require normalization |
+| **Random UUID (typically v4)** | `UUID.randomUUID()` | Extremely low collision probability if properly generated; no central ID allocator needed | Carries no time ordering; does not natively support chronological queries |
+| **timeuuid (UUID version 1)** | `Uuids.timeBased()`, CQL `now()` | Embeds a timestamp component; useful as an event clustering key | Not a global clock; ordering can be affected by clock skew and generation timing |
 
-Trong CQL:
+In CQL:
 
-- `uuid` là kiểu lưu UUID tổng quát; ứng dụng thường tạo UUID v4 cho ID kỹ thuật.
-- `timeuuid` chỉ chấp nhận **UUID phiên bản 1**, có thành phần timestamp và được Cassandra so sánh theo ngữ nghĩa timeuuid.
-- Hai kiểu có liên quan nhưng **không hoán đổi tùy ý**: một UUID v4 không hợp lệ để chèn vào cột `timeuuid`.
+- `uuid` is a general UUID storage type; applications typically generate v4 UUIDs for technical IDs.
+- `timeuuid` only accepts **version-1 UUIDs**, which carry a timestamp component and are compared by Cassandra using timeuuid semantics.
+- The two types are related but **not interchangeable**: a v4 UUID is invalid for inserting into a `timeuuid` column.
 
-Đừng kết luận “dùng `timeuuid` thì mọi bảng tự được sắp xếp theo thời gian”. Chỉ khi cột `timeuuid` được đặt ở **vị trí clustering phù hợp** và truy vấn cung cấp partition key, Cassandra mới có đường đọc theo thứ tự đó.
+Do not conclude "using `timeuuid` automatically sorts every table chronologically." Only when a `timeuuid` column sits in an **appropriate clustering position** and queries supply the partition key does Cassandra have an ordered read path.
 
-## 3. Khóa nghiệp vụ: phù hợp khi người gọi biết mã ổn định
+## 3. Business keys: suited when callers know a stable code
 
-Giả sử phần mềm bán hàng đa tenant quản lý sản phẩm theo mã SKU. SKU `BOOK-001` có thể tồn tại ở cả tenant A và tenant B. Khóa nghiệp vụ hợp lý là **cặp** `(tenant_id, sku)`, không phải riêng `sku`.
+Suppose a multi-tenant retail platform manages products by SKU. SKU `BOOK-001` might exist in both tenant A and tenant B. A sound business key is the **pair** `(tenant_id, sku)`, not `sku` alone.
 
 ~~~sql
 CREATE TABLE products_by_tenant_sku (
@@ -84,21 +84,21 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND sku = 'BOOK-001';
 ~~~
 
-`(tenant_id, sku)` là **composite partition key**: cả hai thành phần được dùng để tính token phân vùng. Mỗi cặp ở ví dụ này tương ứng một hàng. Truy vấn theo **chỉ tenant** không thể tự liệt kê hiệu quả mọi SKU bằng bảng này vì thiếu thành phần partition key `sku`.
+`(tenant_id, sku)` is a **composite partition key**: both components are hashed to compute the partitioning token. Each pair in this example corresponds to one row. Querying by **tenant alone** cannot efficiently list all SKUs using this table because the `sku` partition key component is missing.
 
-Để hỗ trợ danh sách sản phẩm của một tenant, cần đánh giá một đường đọc khác, chẳng hạn bảng `products_by_tenant_category` với partition key theo tenant và nhóm sản phẩm, clustering theo tên hoặc SKU; hoặc một index/search phù hợp nếu yêu cầu thực tế cho phép. Không nên thêm `ALLOW FILTERING` để mặc định xử lý truy vấn không đúng khóa.
+To support listing a tenant's products, evaluate another read path—such as a `products_by_tenant_category` table partitioned by tenant and product category and clustered by name or SKU, or an appropriate index/search solution if real requirements permit. Do not add `ALLOW FILTERING` as a default workaround for key-mismatched queries.
 
-### 3.1. Điều kiện để khóa nghiệp vụ là lựa chọn tốt
+### 3.1. Conditions for a good business key
 
-- **Ổn định:** mã được định nghĩa ít thay đổi. Nếu SKU thường xuyên bị đổi tên, ID kỹ thuật riêng có thể giúp giữ quan hệ với các sự kiện lịch sử.
-- **Phạm vi duy nhất rõ ràng:** mã có thể duy nhất trong tenant nhưng không duy nhất toàn hệ thống; phải mang theo `tenant_id` trong hợp đồng API và trong khóa.
-- **Chuẩn hóa đầu vào:** quyết định cách xử lý chữ hoa/chữ thường, khoảng trắng, Unicode và dấu phân tách **trước khi ghi**. `BOOK-001` và `book-001` là hai chuỗi khác nhau nếu không chuẩn hóa.
-- **Không nhạy cảm:** email, số điện thoại hoặc số giấy tờ có thể thay đổi và nhạy cảm; thường không phải lựa chọn tốt để làm khóa lưu trữ lâu dài. Có thể đặt một ID kỹ thuật ổn định và lập đường tra cứu riêng theo giá trị nghiệp vụ.
-- **Phân bố đủ tốt:** nếu chỉ dùng khóa rất ít giá trị như `status` hoặc `country` làm partition key, dễ tạo partition lớn hoặc nóng dù đó là trường nghiệp vụ hợp lệ.
+- **Stability:** the code rarely changes. If SKUs are frequently renamed, a separate technical ID helps preserve links with historical events.
+- **Clear uniqueness scope:** a code may be unique within a tenant but not globally; carry `tenant_id` in both the API contract and the key.
+- **Input normalization:** decide uppercase/lowercase, whitespace, Unicode, and separator rules **before writing**. `BOOK-001` and `book-001` are distinct strings without normalization.
+- **Non-sensitive:** emails, phone numbers, or government IDs can change and are sensitive; they are usually poor choices for long-term storage keys. You can assign a stable technical ID and create a separate lookup path by business value.
+- **Sufficient distribution:** using low-cardinality business fields like `status` or `country` alone as a partition key easily creates large or hot partitions even though they are valid business fields.
 
-### 3.2. Đổi khóa nghiệp vụ không giống sửa một cột thường
+### 3.2. Changing a business key is not like updating a regular column
 
-Nếu `sku` nằm trong primary key, thay `BOOK-001` thành `BOOK-002` đồng nghĩa **ghi hàng mới ở khóa mới** và **xóa hàng ở khóa cũ**. Cassandra không cập nhật primary key của hàng tại chỗ.
+If `sku` is in the primary key, changing `BOOK-001` to `BOOK-002` means **inserting a new row at the new key** and **deleting the row at the old key**. Cassandra does not update a row's primary key in place.
 
 ~~~text
 (tenant-A, BOOK-001)  --delete-->  tombstone
@@ -106,11 +106,11 @@ Nếu `sku` nằm trong primary key, thay `BOOK-001` thành `BOOK-002` đồng n
           +--insert--> (tenant-A, BOOK-002)
 ~~~
 
-Cần cân nhắc việc cập nhật các bảng tra cứu khác, liên kết bên ngoài, retry khi thao tác thất bại giữa chừng và quy tắc giữ mã cũ. Nếu mã thường đổi, hãy chọn `product_id uuid` làm định danh bền vững của sản phẩm rồi tạo `product_id_by_tenant_sku` như một **đường tra cứu** theo mã.
+Consider updating other lookup tables, external references, partial-failure retries, and policies for retaining old codes. If codes change often, choose `product_id uuid` as the durable product identifier and create `product_id_by_tenant_sku` as a **lookup path** by code.
 
-## 4. Ánh xạ composite business key với Spring Data Cassandra
+## 4. Mapping a composite business key with Spring Data Cassandra
 
-`@PrimaryKeyClass` mô tả các thành phần của khóa; `@PrimaryKeyColumn` chỉ ra phần nào là partition key và thứ tự của chúng.
+`@PrimaryKeyClass` describes the key's components; `@PrimaryKeyColumn` indicates which parts form the partition key and their order.
 
 ~~~java
 import java.io.Serializable;
@@ -158,7 +158,7 @@ public class ProductKey implements Serializable {
 }
 ~~~
 
-Entity giữ khóa như một đối tượng:
+Entity holding the key as an object:
 
 ~~~java
 import java.math.BigDecimal;
@@ -182,11 +182,11 @@ public class Product {
     private Instant updatedAt;
 
     public Product() {}
-    // Bổ sung constructor và getters/setters cho các field.
+    // Add constructors and getters/setters for the fields.
 }
 ~~~
 
-Repository làm việc với **đúng kiểu khóa**:
+Repository operating with the **exact key type**:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -195,18 +195,18 @@ public interface ProductRepository
         extends CassandraRepository<Product, ProductKey> {
 }
 
-// Ví dụ trong service có ProductRepository repository:
+// Example in a service injecting ProductRepository repository:
 ProductKey key = new ProductKey(tenantId, "BOOK-001");
 Optional<Product> product = repository.findById(key);
 ~~~
 
-Trong đó `tenantId` là `UUID` đã xác thực từ ngữ cảnh người gọi. Spring Data Cassandra ánh xạ `ProductKey` sang composite partition key; `findById` cung cấp cả hai thành phần nên phù hợp với bảng.
+Here `tenantId` is a `UUID` authenticated from the caller's context. Spring Data Cassandra maps `ProductKey` to the composite partition key; `findById` supplies both components, matching the table.
 
-**Ranh giới trách nhiệm:** repository giúp gọi CQL và chuyển dữ liệu thành entity, còn chuẩn hóa SKU, kiểm tra quyền tenant và quyết định một sản phẩm có được đổi mã hay không vẫn thuộc lớp nghiệp vụ.
+**Boundary of responsibilities:** the repository executes CQL and maps rows to entities, while SKU normalization, tenant authorization, and deciding whether a product code can change remain in the business layer.
 
-## 5. UUID: ID kỹ thuật độc lập với tên và thời điểm tạo
+## 5. UUID: technical ID independent of name and creation time
 
-Giả sử đơn hàng có `external_order_no` do người mua hoặc đối tác cung cấp. Mã này có thể trùng giữa hệ thống hoặc thay đổi định dạng. Sử dụng `order_id uuid` làm ID kỹ thuật giúp hệ thống giữ định danh ổn định.
+Suppose orders have an `external_order_no` supplied by buyers or partners. That code may collide across systems or change format. Using `order_id uuid` as a technical ID gives the system a stable identifier.
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -219,28 +219,28 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Khóa là **cặp** `(tenant_id, order_id)`; `order_id` ở đây không tự đủ để truy vấn bảng nếu thiếu `tenant_id`.
+The key is the **pair** `(tenant_id, order_id)`; `order_id` alone is insufficient to query this table without `tenant_id`.
 
 ~~~java
 import java.util.UUID;
 
-UUID orderId = UUID.randomUUID(); // UUID v4 trong Java.
-// Sinh một lần khi tạo đơn và lưu cùng thao tác nghiệp vụ.
-// Dùng lại chính orderId đó khi retry cùng yêu cầu.
+UUID orderId = UUID.randomUUID(); // UUID v4 in Java.
+// Generate once when creating the order and persist with the business operation.
+// Reuse that exact orderId when retrying the same request.
 ~~~
 
-UUID v4 phù hợp khi cần phát sinh ID ở nhiều service mà không phải gọi bộ cấp phát số thứ tự tập trung. Nếu ID là partition key hoặc một phần partition key và giá trị đủ phân tán, Cassandra có thể rải tải qua nhiều token tốt hơn so với một khóa tuần tự tập trung vào rất ít partition.
+UUID v4 fits when multiple services generate IDs independently without calling a centralized sequence allocator. When the ID is a partition key (or part of one) and values are well distributed, Cassandra can spread load across tokens better than a sequential key concentrating into very few partitions.
 
-Tuy nhiên:
+However:
 
-- `uuid` **không nói lên thứ tự tạo**. Không dùng `ORDER BY order_id` để thay cho `ORDER BY created_at`; Cassandra cũng không cho phép sắp xếp tùy ý trên một cột không phải clustering column.
-- UUID **không giải quyết mọi truy vấn**. Muốn liệt kê đơn mới nhất theo tenant/tháng, cân nhắc bảng `orders_by_tenant_month` có clustering key `created_at` hoặc `timeuuid`.
-- UUID có xác suất va chạm rất thấp nhưng **không phải đảm bảo độc nhất bởi cơ sở dữ liệu**. Tính duy nhất ở cấp hàng phụ thuộc toàn bộ primary key; nếu cần cơ chế “chỉ tạo khi chưa tồn tại”, phải thiết kế thêm kiểm tra và atomic compare-and-set phù hợp.
-- UUID ngẫu nhiên là **định danh**, không phải secret. Không coi một URL chứa UUID khó đoán là cơ chế phân quyền; vẫn kiểm tra quyền truy cập với tenant và người gọi.
+- `uuid` **does not express creation order**. Never use `ORDER BY order_id` in place of `ORDER BY created_at`; Cassandra also disallows arbitrary ordering on non-clustering columns.
+- UUIDs **do not solve every query**. To list the newest orders by tenant/month, consider an `orders_by_tenant_month` table with a `created_at` or `timeuuid` clustering key.
+- UUIDs have extremely low collision probability, yet **are not database-enforced uniqueness guarantees**. Row-level uniqueness depends on the full primary key; if you need "create only if absent", design explicit checks and appropriate atomic compare-and-set.
+- A random UUID is an **identifier**, not a secret. Do not treat an unguessable UUID in a URL as authorization; always enforce tenant and caller access checks.
 
-### 5.1. UUID trong entity mapping
+### 5.1. UUID in entity mapping
 
-Với bảng chỉ có một UUID làm partition key:
+For a table with a single UUID as partition key:
 
 ~~~sql
 CREATE TABLE users_by_id (
@@ -249,7 +249,7 @@ CREATE TABLE users_by_id (
 );
 ~~~
 
-Spring Data Cassandra có thể ánh xạ trực tiếp:
+Spring Data Cassandra can map it directly:
 
 ~~~java
 import java.util.UUID;
@@ -264,7 +264,7 @@ public class UserById {
     private String displayName;
 
     public UserById() {}
-    // Bổ sung constructor và getters/setters.
+    // Add constructors and getters/setters.
 }
 
 public interface UserRepository
@@ -272,14 +272,14 @@ public interface UserRepository
 }
 ~~~
 
-Ở đây `UUID` là **toàn bộ primary key**, nên `findById(userId)` là truy vấn đúng partition. Trong `orders_by_id`, khóa lại là **hai trường**: cần `@PrimaryKeyClass` và repository sử dụng kiểu composite key tương ứng.
+Here `UUID` is the **entire primary key**, so `findById(userId)` queries the exact partition. In `orders_by_id`, the key has **two fields**, requiring `@PrimaryKeyClass` and a repository parameterized with that composite key type.
 
-### 5.2. ID đơn hàng và mã đơn hàng bên ngoài
+### 5.2. Order ID and external order number
 
-Một hệ thống có thể cần cả hai đường đọc:
+A system may need both read paths:
 
 ~~~sql
--- Đọc theo ID kỹ thuật:
+-- Read by technical ID:
 -- orders_by_id: PRIMARY KEY ((tenant_id, order_id))
 
 CREATE TABLE order_id_by_external_no (
@@ -290,13 +290,13 @@ CREATE TABLE order_id_by_external_no (
 );
 ~~~
 
-Bảng `order_id_by_external_no` là **bảng tra cứu phụ**, trả về `order_id` để đọc dữ liệu chính. Nếu một external number được phép đổi hoặc tái sử dụng, phải có chính sách xóa/cập nhật ánh xạ cũ. Nếu business yêu cầu external number duy nhất trong tenant, phải có quy trình kiểm soát xung đột tại lúc tạo, không chỉ dựa vào một lần `SELECT` rồi `INSERT` thông thường.
+The `order_id_by_external_no` table is a **secondary lookup table**, returning `order_id` to read primary data. If an external number can change or be reused, define a policy for deleting/updating old mappings. If business rules require external numbers to be unique within a tenant, enforce conflict control at creation time rather than relying on a plain `SELECT` followed by `INSERT`.
 
-## 6. timeuuid: dùng thời gian để tổ chức dòng sự kiện
+## 6. timeuuid: using time to organize an event stream
 
-`timeuuid` là UUID phiên bản 1 có thành phần thời gian. Cassandra so sánh `timeuuid` theo thứ tự phù hợp với timestamp bên trong, giúp đặt một ID sự kiện vừa **phân biệt hàng** vừa **làm khóa sắp xếp gần theo thời điểm sinh**.
+`timeuuid` is a version-1 UUID containing a timestamp component. Cassandra compares `timeuuid` values in an order aligned with their embedded timestamp, making a single event ID both **distinguish rows** and **act as a sort key approximating generation time**.
 
-Ví dụ bảng nhật ký:
+Example event log table:
 
 ~~~sql
 CREATE TABLE events_by_device_day (
@@ -309,7 +309,7 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ~~~
 
-Để thêm sự kiện:
+To append an event:
 
 ~~~sql
 INSERT INTO events_by_device_day
@@ -318,21 +318,21 @@ VALUES
     (?, ?, now(), 'TEMPERATURE_ALERT', ?);
 ~~~
 
-Hàm CQL `now()` tạo **timeuuid** mới từ thời điểm thực thi. Nó phù hợp với ví dụ về sự kiện mới phát sinh khi ghi, nhưng có một đánh đổi lớn: **thực thi lại INSERT có `now()` sẽ sinh ID mới**, dễ tạo hai hàng cho cùng một sự kiện nghiệp vụ khi retry.
+The CQL `now()` function generates a fresh **timeuuid** at execution time. It fits an event emitted right at write time, but carries a major trade-off: **re-executing an INSERT with `now()` generates a new ID**, easily creating two rows for one business event on retries.
 
-Thực tế, nhiều hệ thống nên tạo ID **một lần ở lớp ứng dụng** và tái sử dụng trong mọi lần thử ghi:
+In practice, many systems should generate the ID **once at the application layer** and reuse it across all write attempts:
 
 ~~~java
 import java.util.UUID;
 import com.datastax.oss.driver.api.core.uuid.Uuids;
 
-UUID eventId = Uuids.timeBased(); // UUID v1 dùng cho cột CQL timeuuid.
-// Lưu eventId trong message/request trước khi retry.
+UUID eventId = Uuids.timeBased(); // UUID v1 for a CQL timeuuid column.
+// Persist eventId in the message/request before retrying.
 ~~~
 
-`Uuids.timeBased()` thuộc Java Driver 4 của Cassandra. Với driver/phiên bản khác, phải kiểm tra API cung cấp timeuuid tương ứng; không đưa `UUID.randomUUID()` (thường v4) vào cột CQL `timeuuid`.
+`Uuids.timeBased()` belongs to Cassandra Java Driver 4. With other drivers/versions, check the corresponding timeuuid generation API; never insert `UUID.randomUUID()` (typically v4) into a CQL `timeuuid` column.
 
-### 6.1. Truy vấn sự kiện mới nhất
+### 6.1. Querying the newest events
 
 ~~~sql
 SELECT event_id, event_type, payload
@@ -342,9 +342,9 @@ WHERE device_id = ?
 LIMIT 50;
 ~~~
 
-Vì `event_id` là clustering column với thứ tự `DESC`, các hàng đầu tiên trong partition tương ứng các **timeuuid mới hơn**. `LIMIT 50` có ích vì ứng dụng không cần đọc cả lịch sử trong ngày.
+Because `event_id` is a clustering column ordered `DESC`, the leading rows in the partition correspond to **newer timeuuids**. `LIMIT 50` helps avoid reading the entire day's history.
 
-CQL còn cung cấp các hàm `minTimeuuid`/`maxTimeuuid` để tạo **giá trị ranh giới** cho truy vấn khoảng thời gian:
+CQL also provides `minTimeuuid`/`maxTimeuuid` functions to construct **boundary values** for time-range queries:
 
 ~~~sql
 SELECT event_id, event_type
@@ -355,19 +355,19 @@ WHERE device_id = ?
   AND event_id <  minTimeuuid('2026-11-25 10:00:00+0000');
 ~~~
 
-Đây là khoảng **[09:00, 10:00)** theo UTC và chỉ tìm trong một partition. Các giá trị do `minTimeuuid`/`maxTimeuuid` tạo ra dùng để **so sánh ranh giới**, không dùng làm ID thực tế để chèn vào bảng.
+This represents the **[09:00, 10:00)** UTC interval within a single partition. Values produced by `minTimeuuid`/`maxTimeuuid` are for **boundary comparisons**, not for inserting as actual row IDs.
 
-### 6.2. timeuuid không thay thế thời gian nghiệp vụ
+### 6.2. timeuuid does not replace business event time
 
-Có ít nhất ba mốc thời gian cần phân biệt:
+At least three timestamps should be distinguished:
 
-| Mốc thời gian | Ý nghĩa | Có thể khác nhau khi nào? |
+| Timestamp | Meaning | When can they diverge? |
 |---|---|---|
-| **Event time** | Thời điểm sự kiện thực sự diễn ra | Thiết bị gửi muộn hoặc gửi dữ liệu lịch sử |
-| **ID generation time** | Thời điểm tạo timeuuid | Retry, pipeline, lệch đồng hồ máy phát ID |
-| **Write time** | Thời điểm Cassandra nhận/ghi mutation | Hàng đợi mạng, tải cluster, retry |
+| **Event time** | When the event actually occurred | Device sends late or backfills historical data |
+| **ID generation time** | When the timeuuid was created | Retries, pipelines, clock skew on the ID generator |
+| **Write time** | When Cassandra receives/writes the mutation | Network queues, cluster load, retries |
 
-Nếu thiết bị ghi nhận sự kiện lúc 09:00 nhưng gửi lên lúc 11:00, `timeuuid` sinh lúc 11:00 sẽ sắp xếp nó gần các event 11:00. Muốn hiển thị đúng theo **event time**, hãy dùng cột `event_time timestamp` làm clustering key (kèm `event_id` để tránh trùng khi nhiều sự kiện cùng thời điểm), rồi lưu UUID riêng làm định danh.
+If a device records an event at 09:00 but uploads it at 11:00, a `timeuuid` generated at 11:00 orders it alongside 11:00 events. To display accurately by **event time**, use an `event_time timestamp` column as the clustering key (along with `event_id` to avoid collisions when multiple events share a timestamp), and keep a separate UUID as the identifier.
 
 ~~~sql
 CREATE TABLE events_by_device_event_time (
@@ -380,11 +380,11 @@ CREATE TABLE events_by_device_event_time (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-`timeuuid` hữu ích cho **thứ tự theo thời điểm sinh ID**, nhưng không đảm bảo thứ tự nhân quả tuyệt đối giữa nhiều máy hoặc nhiều datacenter: đồng hồ có thể lệch, sự kiện đến trễ và các bộ sinh ID khác nhau không chia sẻ một đồng hồ logic thống nhất. Nếu nghiệp vụ cần thứ tự chính xác, hãy thiết kế thêm sequence/version được cấp phát và kiểm soát phù hợp.
+`timeuuid` is useful for **ordering by ID generation time**, yet does not guarantee strict causal ordering across machines or datacenters: clocks can skew, events arrive late, and different ID generators do not share one unified logical clock. If business logic requires strict ordering, design an allocated and controlled sequence/version.
 
-## 7. timeuuid trong Spring Data Cassandra
+## 7. timeuuid in Spring Data Cassandra
 
-Java Driver biểu diễn cả CQL `uuid` và `timeuuid` thông qua `java.util.UUID`; **kiểu CQL ở schema** mới quyết định điều kiện phiên bản UUID. Trong Spring Data Cassandra, khóa ghép với clustering `timeuuid` có thể được ánh xạ:
+The Java Driver represents both CQL `uuid` and `timeuuid` via `java.util.UUID`; the **CQL column type in the schema** enforces the UUID version constraint. In Spring Data Cassandra, a composite key with a `timeuuid` clustering column can be mapped as:
 
 ~~~java
 import java.io.Serializable;
@@ -410,12 +410,12 @@ public class DeviceEventKey implements Serializable {
     private UUID eventId;
 
     public DeviceEventKey() {}
-    // Bổ sung constructor, getters/setters, equals/hashCode
-    // trên đầy đủ ba thành phần trước khi dùng trong ứng dụng.
+    // Add constructors, getters/setters, and equals/hashCode
+    // covering all three components before using in an application.
 }
 ~~~
 
-Entity và repository:
+Entity and repository:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -436,7 +436,7 @@ public class DeviceEvent {
     private String payload;
 
     public DeviceEvent() {}
-    // Bổ sung constructor và getters/setters.
+    // Add constructors and getters/setters.
 }
 
 public interface DeviceEventRepository
@@ -448,15 +448,15 @@ public interface DeviceEventRepository
 }
 ~~~
 
-Đoạn code trình bày cấu trúc mapping và đường truy vấn; cần bổ sung accessor/constructor phù hợp và import `UUID`/`LocalDate` trong tập tin thực tế. Điều kiện CQL đi qua **đầy đủ partition key** trước khi Cassandra trả các hàng theo clustering order.
+The snippet shows mapping structure and query path; add accessors/constructors and `UUID`/`LocalDate` imports in real files. CQL criteria pass through **the full partition key** before Cassandra returns rows in clustering order.
 
-Với `CassandraTemplate`, cùng truy vấn có thể viết:
+With `CassandraTemplate`, the same query can be written:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.Criteria;
 import org.springframework.data.cassandra.core.query.Query;
 
-// Trong service đã inject CassandraTemplate template:
+// Inside a service injecting CassandraTemplate template:
 Query query = Query.query(Criteria.where("device_id").is(deviceId))
         .and(Criteria.where("day_bucket").is(dayBucket))
         .limit(50);
@@ -464,15 +464,15 @@ Query query = Query.query(Criteria.where("device_id").is(deviceId))
 List<DeviceEvent> result = template.select(query, DeviceEvent.class);
 ~~~
 
-Ở đây `deviceId` là `UUID`, `dayBucket` là `LocalDate` và `List` thuộc `java.util`. Repository và template mang lại hai cách thể hiện truy vấn; chúng không làm thay đổi cách Cassandra xác định partition.
+Here `deviceId` is `UUID`, `dayBucket` is `LocalDate`, and `List` is from `java.util`. Repositories and templates provide two ways to express queries; neither alters how Cassandra determines partitions.
 
-Khi cần đọc nhiều hàng, nên dùng **paging state** qua cơ chế paging phù hợp của repository/template/driver thay vì trả một danh sách không giới hạn. Với nhiều ngày, phải truy vấn nhiều `(device_id, day_bucket)` rồi ghép dữ liệu; paging state của một partition không tự trở thành con trỏ hợp lệ cho partition ngày khác.
+When reading many rows, use **paging state** via the appropriate repository/template/driver paging API instead of returning an unbounded list. Across multiple days, query multiple `(device_id, day_bucket)` partitions and merge results; one partition's paging state does not become a valid cursor for another day's partition.
 
-## 8. Những bẫy khi chọn partition key
+## 8. Pitfalls when choosing a partition key
 
-### 8.1. Định danh duy nhất không đảm bảo phân bố tải tốt
+### 8.1. A unique identifier does not guarantee good load distribution
 
-Giả sử mỗi yêu cầu đọc đều dùng:
+Suppose every read uses:
 
 ~~~sql
 SELECT *
@@ -481,9 +481,9 @@ WHERE device_id = ?
   AND day_bucket = ?;
 ~~~
 
-Dù `device_id` là UUID và các thiết bị được phân phối đều, một thiết bị gửi hàng triệu sự kiện trong cùng một ngày có thể tạo **hot/large partition**. UUID của thiết bị có khả năng duy nhất nhưng không làm giảm số hàng trong partition `(device_id, day_bucket)`.
+Even if `device_id` is a UUID and devices are evenly spread, a single device emitting millions of events on the same day can create a **hot/large partition**. Device UUID uniqueness does not shrink the row count inside partition `(device_id, day_bucket)`.
 
-Giải pháp có thể là bucket theo giờ, thêm shard xác định hoặc thay đổi cách truy vấn:
+Potential fixes include hourly buckets, deterministic sharding, or changing the query design:
 
 ~~~sql
 CREATE TABLE events_by_device_hour (
@@ -495,11 +495,11 @@ CREATE TABLE events_by_device_hour (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ~~~
 
-Bucket giờ giúp giới hạn thời lượng mà một partition tích lũy dữ liệu, nhưng không tự bảo đảm một partition luôn nhỏ: thiết bị rất nóng vẫn có thể ghi quá nhiều sự kiện trong một giờ. Thêm shard tăng khả năng phân tán ghi nhưng bắt buộc fan-out khi đọc và phải trộn kết quả theo thời gian.
+Hourly buckets cap how long one partition accumulates data, yet do not guarantee every partition stays small: an extremely hot device can still write too many events in one hour. Adding shards improves write spread, but forces fan-out on reads and chronological merging.
 
-### 8.2. Chọn một khóa có ít giá trị gây nóng
+### 8.2. Choosing a low-cardinality key causes hotspots
 
-Ví dụ không tốt cho bảng sự kiện lớn:
+Bad example for a large event table:
 
 ~~~sql
 CREATE TABLE events_by_status (
@@ -510,13 +510,13 @@ CREATE TABLE events_by_status (
 );
 ~~~
 
-`status` chỉ có vài giá trị như `OPEN` và `CLOSED`. Một trạng thái phổ biến có thể tạo một partition cực lớn. Cũng không có partition theo tenant hoặc theo thời gian. Hãy xuất phát từ truy vấn thực tế và cân nhắc `(tenant_id, status, day_bucket, shard)` khi cần truy vấn trạng thái theo phạm vi có giới hạn; shard là lựa chọn có chi phí đọc riêng, không mặc định cần ở mọi bảng.
+`status` has only a handful of values such as `OPEN` and `CLOSED`. A common status can grow a massive partition. Nor is it partitioned by tenant or time. Start from real queries and consider `(tenant_id, status, day_bucket, shard)` when bounded-scope status queries are needed; sharding carries its own read cost and is not needed on every table by default.
 
-### 8.3. Đừng nhầm uniqueness với quan hệ giữa nhiều bảng
+### 8.3. Do not confuse row uniqueness with cross-table relationships
 
-Cassandra đảm bảo các mutation tới cùng primary key được hợp nhất theo cơ chế ghi của Cassandra; điều đó **không** tự đảm bảo một mã ngoài chỉ tồn tại ở đúng một bảng hay một cập nhật cùng lúc ở nhiều partition là giao dịch ACID.
+Cassandra ensures mutations to the same primary key merge under Cassandra's write rules; it does **not** automatically guarantee an external code exists in only one table or that simultaneous updates across multiple partitions form an ACID transaction.
 
-Nếu nhiều writer có thể cùng đăng ký một SKU hoặc external order number, có thể cần một phép ghi có điều kiện:
+If multiple writers might register the same SKU or external order number concurrently, you may need a conditional write:
 
 ~~~sql
 INSERT INTO order_id_by_external_no
@@ -525,111 +525,111 @@ VALUES (?, ?, ?)
 IF NOT EXISTS;
 ~~~
 
-`IF NOT EXISTS` là **lightweight transaction (LWT)**, giúp một thao tác có điều kiện trên hàng/partition tương ứng tránh kiểu race condition “đọc không có rồi cả hai cùng ghi”. LWT có thêm chi phí và không tự tạo giao dịch nhiều bảng. Ứng dụng cần xem kết quả **[applied]** của statement, phân biệt trường hợp mã đã tồn tại với timeout chưa rõ kết quả, rồi áp dụng quy trình đối soát phù hợp.
+`IF NOT EXISTS` is a **lightweight transaction (LWT)**, enabling a conditional operation on the target row/partition to prevent "read absent, then both write" race conditions. LWTs incur extra cost and do not create multi-table transactions. The application must inspect the statement's **[applied]** outcome, distinguish already-existing codes from ambiguous timeouts, and apply appropriate reconciliation workflows.
 
-### 8.4. Thời điểm sinh ID và retry
+### 8.4. ID generation timing and retries
 
-| Cách sinh ID | Retry cùng một sự kiện | Hệ quả |
+| ID generation approach | Retrying the same event | Consequence |
 |---|---|---|
-| `UUID.randomUUID()` bên trong mỗi lần gọi lại | Sinh ID mới nếu chạy lại code | Có thể tạo bản ghi trùng nghiệp vụ |
-| `Uuids.timeBased()` ở đầu mỗi lần thử | Sinh timeuuid mới | Có thể tạo thêm một hàng theo thời gian mới |
-| Sinh ID một lần, lưu trong request/event và tái sử dụng | Dùng lại cùng primary key | Có cơ sở để ghi idempotent theo khóa, vẫn phải kiểm soát payload/phiên bản |
-| Dùng `now()` ngay trong CQL khi retry | Cassandra sinh timeuuid mới mỗi lần | Không an toàn cho sự kiện cần exactly-once về mặt nghiệp vụ |
+| `UUID.randomUUID()` inside each retry call | Generates a new ID if code re-runs | Can create business-level duplicate records |
+| `Uuids.timeBased()` at start of each attempt | Generates a new timeuuid | Can insert an extra row at a newer timestamp |
+| Generate ID once, store in request/event, and reuse | Reuses the exact primary key | Foundation for key-idempotent writes; still manage payload/versioning |
+| Call `now()` directly in CQL on retries | Cassandra generates a new timeuuid every time | Unsafe for events needing business-level exactly-once semantics |
 
-Một request có idempotency key riêng và trạng thái thực hiện có thể cần thiết nếu hệ thống yêu cầu **một hành động nghiệp vụ chỉ được áp dụng một lần**. Một UUID giữ nguyên giúp tránh tạo thêm khóa mới, nhưng không đủ để xử lý toàn bộ tranh chấp, cập nhật khác phiên bản hoặc nhiều projection.
+A request with its own idempotency key and execution state may be required if the system needs **a business action applied only once**. Keeping the same UUID avoids creating extra keys, yet is insufficient on its own for handling all contention, out-of-order version updates, or multiple projections.
 
-## 9. Quy tắc chọn khóa theo yêu cầu API
+## 9. Rules for choosing keys by API requirement
 
-| Câu hỏi nghiệp vụ | Định danh nên cân nhắc | Thiết kế bảng/khóa | Lưu ý |
+| Business question | Identifier to consider | Table/key design | Notes |
 |---|---|---|---|
-| Tìm sản phẩm theo mã SKU của tenant | Khóa nghiệp vụ `(tenant_id, sku)` | `PRIMARY KEY ((tenant_id, sku))` | Chuẩn hóa SKU, thay đổi mã |
-| Tìm một user theo ID kỹ thuật | UUID v4 | `PRIMARY KEY (user_id)` | Không có thứ tự thời gian |
-| Tìm đơn hàng theo ID trong tenant | UUID v4 + tenant | `PRIMARY KEY ((tenant_id, order_id))` | API phải có tenant ID |
-| Tra đơn qua mã do đối tác gửi | Khóa nghiệp vụ tra cứu → UUID | Bảng `order_id_by_external_no` riêng | Giải quyết race condition và cập nhật ánh xạ |
-| 50 event gần nhất của thiết bị trong ngày | timeuuid làm clustering column | `PRIMARY KEY ((device_id, day_bucket), event_id)` | Thứ tự theo lúc sinh ID |
-| Event đến trễ nhưng cần xếp theo lúc xảy ra | UUID + `timestamp` nghiệp vụ | `PRIMARY KEY ((device_id, day), event_time, event_id)` | Thời điểm sinh ID khác event time |
-| Báo cáo toàn bộ event theo tháng | Không giải bằng đổi kiểu ID | Bảng tổng hợp hoặc hệ phân tích | Tránh quét quá nhiều partition |
+| Look up product by tenant SKU | Business key `(tenant_id, sku)` | `PRIMARY KEY ((tenant_id, sku))` | SKU normalization, code changes |
+| Look up user by technical ID | UUID v4 | `PRIMARY KEY (user_id)` | No chronological ordering |
+| Look up order by ID within tenant | UUID v4 + tenant | `PRIMARY KEY ((tenant_id, order_id))` | API must supply tenant ID |
+| Look up order by partner-supplied code | Lookup business key → UUID | Separate `order_id_by_external_no` table | Handle race conditions and mapping updates |
+| 50 latest events for a device in a day | timeuuid as clustering column | `PRIMARY KEY ((device_id, day_bucket), event_id)` | Ordered by ID generation time |
+| Late-arriving events ordered by occurrence time | UUID + business `timestamp` | `PRIMARY KEY ((device_id, day), event_time, event_id)` | ID generation time differs from event time |
+| Monthly report across all events | Not solved by changing ID type | Summary table or analytics engine | Avoid scanning too many partitions |
 
-Trình tự quyết định hữu ích:
+A useful decision flow:
 
 ~~~mermaid
 flowchart TD
-    A[Đọc hợp đồng truy vấn] --> B{Có mã nghiệp vụ ổn định và duy nhất trong phạm vi?}
-    B -->|Có| C[Đánh giá business key + phạm vi tenant]
-    B -->|Không| D[Chọn ID kỹ thuật UUID]
-    C --> E{Có cần liệt kê nhiều hàng theo thứ tự thời gian?}
+    A[Read query contract] --> B{Is there a stable, scope-unique business code?}
+    B -->|Yes| C[Evaluate business key + tenant scope]
+    B -->|No| D[Choose technical UUID]
+    C --> E{Need to list multiple rows chronologically?}
     D --> E
-    E -->|Không| F[Thiết kế bảng tra cứu theo đúng partition key]
-    E -->|Có| G{Thứ tự là lúc sinh ID hay event time nghiệp vụ?}
-    G -->|Lúc sinh ID| H[timeuuid làm clustering key]
-    G -->|Event time| I[timestamp + UUID phá hòa]
-    H --> J[Chọn bucket, paging, kiểm tra hot partition]
+    E -->|No| F[Design lookup table with exact partition key]
+    E -->|Yes| G{Is order by ID generation time or business event time?}
+    G -->|ID generation time| H[timeuuid as clustering key]
+    G -->|Event time| I[timestamp + tie-breaker UUID]
+    H --> J[Choose bucket, paging, check hot partitions]
     I --> J
-    F --> K[Đo truy vấn, uniqueness và chi phí cập nhật]
+    F --> K[Benchmark queries, uniqueness, and update cost]
     J --> K
 ~~~
 
-## 10. Tính nhất quán và hiệu năng liên quan tới khóa
+## 10. Consistency and performance related to keys
 
-### 10.1. Chọn consistency level theo yêu cầu, không theo kiểu ID
+### 10.1. Choose consistency level by requirement, not by ID type
 
-`LOCAL_ONE` hoặc `LOCAL_QUORUM` quyết định mức xác nhận replica trong datacenter cục bộ đối với thao tác nhất định, tùy cấu hình replication. Chúng không đổi việc `uuid` là ID ngẫu nhiên hay `timeuuid` chứa timestamp; cũng không biến nhiều bảng truy cập thành một giao dịch thống nhất.
+`LOCAL_ONE` or `LOCAL_QUORUM` sets the replica acknowledgment requirement in the local datacenter for a given operation, depending on replication configuration. They do not change whether a `uuid` is random or a `timeuuid` embeds a timestamp; nor do they merge multiple access tables into a single atomic transaction.
 
-Nếu bảng `orders_by_id` và `order_id_by_external_no` được ghi qua hai statement, reader có thể tạm thấy bảng này đã có dữ liệu trong khi bảng kia chưa cập nhật. Phải thiết kế quy trình đồng bộ, retry, idempotency và đối soát theo mức nhất quán nghiệp vụ yêu cầu.
+If `orders_by_id` and `order_id_by_external_no` are written in two separate statements, readers may momentarily observe data in one table before the other is updated. Design synchronization, retries, idempotency, and reconciliation to match the required business consistency.
 
-### 10.2. Theo dõi số hàng, tốc độ ghi và paging
+### 10.2. Monitor row counts, write rates, and pagination
 
-Không có “ngưỡng số hàng an toàn” cố định cho mọi partition. Cần đo theo kích thước hàng, lưu lượng ghi, khả năng node và SLA. Những chỉ số cần quan sát gồm:
+There is no fixed "safe row-count threshold" for all partitions. Measure against row sizes, write throughput, node capacity, and SLAs. Metrics to watch include:
 
-- Kích thước và phân bố partition: trung vị, các partition lớn nhất và hot key.
-- Độ trễ `p50/p95/p99` cho đọc theo partition và cho fan-out nhiều partition.
-- Timeout, số request đang xử lý, retry, heap/GC và lưu lượng giữa node.
-- Tombstones khi đổi business key hoặc di chuyển dữ liệu giữa bảng trạng thái.
-- Số trang đọc, fetch size, dung lượng phản hồi và số hàng thực sự trả về.
+- Partition size and distribution: median, largest partitions, and hot keys.
+- `p50/p95/p99` latency for single-partition reads and multi-partition fan-out.
+- Timeouts, in-flight requests, retries, heap/GC, and inter-node traffic.
+- Tombstones from business key changes or moving rows between status tables.
+- Page count read, fetch size, response payload size, and actual rows returned.
 
-**Chìa khóa:** chọn UUID ngẫu nhiên cho ID của từng hàng chỉ giúp phân bố tải nếu UUID thực sự tham gia partition key theo cách phù hợp. Nếu partition key cố định theo một `device_id` quá nóng, thay đổi clustering column từ `uuid` sang `timeuuid` **không chia nhỏ partition**.
+**Key insight:** choosing random UUIDs for row IDs only helps spread load if the UUID participates in the partition key appropriately. If the partition key is fixed on a hot `device_id`, changing the clustering column from `uuid` to `timeuuid` **does not split the partition**.
 
-## 11. Bài tập tình huống
+## 11. Case study exercise
 
-Một nền tảng logistics nhận các yêu cầu:
+A logistics platform receives these requirements:
 
-1. Tra kiện hàng theo mã vận đơn `tracking_no` mà đối tác cung cấp. Mã có thể trùng giữa các đối tác.
-2. Tra kiện hàng bằng ID kỹ thuật, giữ nguyên ngay cả khi đối tác sửa mã vận đơn.
-3. Hiển thị 100 lần quét mã gần nhất của một kiện trong ngày.
-4. Cảm biến có thể gửi bản ghi lúc 10:00 vào 13:00; giao diện phải sắp xếp theo **lúc quét thực tế**.
-5. Một đối tác gửi cùng event ba lần vì timeout mạng.
+1. Look up a package by partner-provided `tracking_no`. Codes may collide across partners.
+2. Look up a package by a technical ID that stays unchanged even if the partner updates the tracking number.
+3. Display the 100 most recent barcode scans of a package in a day.
+4. Sensors may upload a 10:00 scan at 13:00; the UI must sort by **actual scan time**.
+5. A partner sends the same event three times due to network timeouts.
 
-**Gợi ý giải:**
+**Suggested solution:**
 
-1. Đường tra cứu theo `(partner_id, tracking_no)`; chuẩn hóa mã và kiểm soát xung đột theo quy tắc nghiệp vụ.
-2. Sinh `package_id uuid` một lần; bảng `packages_by_id` lưu dữ liệu chính, bảng tra theo tracking number lưu ánh xạ.
-3. Nếu xem theo thời điểm phát sinh/ghi event, dùng `PRIMARY KEY ((package_id, day_bucket), event_id)` với `event_id timeuuid` và `DESC`; đo khả năng partition quá lớn.
-4. Dùng `scan_time timestamp` làm clustering column, thêm `event_id uuid` để phân biệt nhiều event tại cùng timestamp. timeuuid sinh lúc 13:00 không phản ánh sự kiện lúc 10:00.
-5. Sinh và giữ `event_id` ổn định qua các lần gửi lại; bổ sung quy trình idempotency và đối soát khi chưa rõ kết quả của lần ghi trước.
+1. Lookup path by `(partner_id, tracking_no)`; normalize codes and handle conflicts per business rules.
+2. Generate `package_id uuid` once; `packages_by_id` holds primary data, while a tracking-number lookup table holds the mapping.
+3. If viewing by event emission/write time, use `PRIMARY KEY ((package_id, day_bucket), event_id)` with `event_id timeuuid` and `DESC`; monitor for oversized partitions.
+4. Use `scan_time timestamp` as the clustering column, adding `event_id uuid` to distinguish multiple events at the same timestamp. A timeuuid generated at 13:00 does not reflect a 10:00 event.
+5. Generate and preserve a stable `event_id` across retries; add idempotency and reconciliation when prior write outcomes are uncertain.
 
-### Tự kiểm tra
+### Self-check
 
-1. Vì sao bảng `PRIMARY KEY ((tenant_id, sku))` không tự hỗ trợ liệt kê toàn bộ sản phẩm theo `tenant_id`?
-2. Một UUID v4 có thể chèn trực tiếp vào cột `timeuuid` không?
-3. Đặt `event_id timeuuid` làm cột thường có tự cho phép `ORDER BY event_id DESC` không?
-4. Tại sao đổi SKU nằm trong primary key đòi hỏi hàng mới và xử lý hàng cũ?
-5. Vì sao `UUID.randomUUID()` gọi lại khi retry có thể dẫn tới dữ liệu trùng nghiệp vụ?
+1. Why doesn't a `PRIMARY KEY ((tenant_id, sku))` table automatically support listing all products by `tenant_id`?
+2. Can a UUID v4 be inserted directly into a `timeuuid` column?
+3. Does making `event_id timeuuid` a regular column enable `ORDER BY event_id DESC`?
+4. Why does changing an SKU inside a primary key require a new row and handling the old row?
+5. Why can calling `UUID.randomUUID()` again on retries produce business-level duplicate data?
 
-**Đáp án ngắn:** (1) thiếu thành phần partition key `sku`; (2) không, `timeuuid` yêu cầu UUID v1; (3) không, thứ tự truy vấn phụ thuộc clustering columns; (4) primary key bất biến tại vị trí lưu; (5) mỗi retry có khóa mới nên Cassandra xem đó là hàng khác.
+**Short answers:** (1) missing the `sku` partition key component; (2) no, `timeuuid` requires UUID v1; (3) no, query ordering depends on clustering columns; (4) primary keys are immutable at their storage location; (5) each retry gets a new key, so Cassandra treats it as a distinct row.
 
-## 12. Checklist khi thiết kế định danh Cassandra
+## 12. Checklist when designing Cassandra identifiers
 
-- [ ] Đã xác định rõ khóa nghiệp vụ, ID kỹ thuật và những truy vấn cần hỗ trợ.
-- [ ] Phân biệt **toàn bộ primary key**, **partition key** và **clustering columns**.
-- [ ] Mã nghiệp vụ có phạm vi duy nhất, chuẩn hóa và chính sách đổi mã rõ ràng.
-- [ ] Phân biệt CQL `uuid` (có thể lưu nhiều phiên bản UUID, thường dùng v4 để định danh ngẫu nhiên) với `timeuuid` (yêu cầu UUID v1 hợp lệ).
-- [ ] Biết rõ thứ tự cần theo **lúc sinh ID** hay **thời gian nghiệp vụ**.
-- [ ] Mỗi truy vấn trả dữ liệu trong phạm vi có thể đo được; có bucket/paging khi cần.
-- [ ] ID được giữ ổn định qua retry; đã xác định yêu cầu uniqueness/LWT nếu có.
-- [ ] Đã đánh giá hot partition, dữ liệu trùng giữa access table, TTL/tombstone và consistency.
-- [ ] Đã thử query pattern với dữ liệu đại diện và đo p95/p99 cùng số partition bị truy cập.
+- [ ] Clearly defined business keys, technical IDs, and required queries.
+- [ ] Distinguished **full primary key**, **partition key**, and **clustering columns**.
+- [ ] Business codes have a clear uniqueness scope, normalization rules, and change policy.
+- [ ] Distinguished CQL `uuid` (can store multiple UUID versions, typically v4 for random IDs) from `timeuuid` (requires valid UUID v1).
+- [ ] Clarified whether ordering follows **ID generation time** or **business event time**.
+- [ ] Every query returns bounded data; buckets/paging are applied where needed.
+- [ ] IDs stay stable across retries; uniqueness/LWT needs are identified if applicable.
+- [ ] Evaluated hot partitions, duplicated data across access tables, TTL/tombstones, and consistency.
+- [ ] Tested query patterns with representative data and measured p95/p99 alongside partitions touched.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/index.html).
 - [Apache Cassandra — CQL Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html).

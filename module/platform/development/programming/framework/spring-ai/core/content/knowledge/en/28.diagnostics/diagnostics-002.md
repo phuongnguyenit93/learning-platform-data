@@ -1,58 +1,58 @@
-# Chẩn đoán sai API key, địa chỉ dịch vụ hoặc tên mô hình
+# Diagnosing Invalid API Keys, Service Endpoints, or Model Names
 
-Khi ứng dụng Spring Boot gọi model qua Spring AI nhưng request thất bại, ba nguyên nhân thường gặp là credential không hợp lệ, endpoint trỏ sai dịch vụ hoặc model/deployment name không tồn tại trong tài khoản đang dùng. Những lỗi này có thể trông giống nhau ở giao diện người dùng, nhưng cách khắc phục khác nhau. Cần xác định request đã đến được provider chưa, provider từ chối ở bước nào và cấu hình thực tế mà ứng dụng đã nạp là gì.
+When a Spring Boot application calls a model through Spring AI and the request fails, three common causes are invalid credentials, an endpoint pointing to the wrong service, or a model/deployment name that does not exist in the active account. These failures may look similar in the user interface, yet each requires a different fix. You need to determine whether the request reached the provider, at which step the provider rejected it, and what runtime configuration the application actually loaded.
 
-Spring AI cung cấp các abstraction như ChatModel và ChatClient để ứng dụng gọi model theo một API thống nhất. Tuy nhiên, API key, base URL, model ID, deployment name, region và quyền truy cập vẫn do provider quy định. Bài này hướng dẫn kiểm tra các lớp cấu hình và kết nối theo thứ tự, đồng thời tránh làm lộ secret trong log hoặc khi chia sẻ lỗi.
+Spring AI provides abstractions such as ChatModel and ChatClient so applications can invoke models through a unified API. However, the API key, base URL, model ID, deployment name, region, and access permissions remain governed by the provider. This lesson walks through inspecting configuration and connectivity layers in order while avoiding leaking secrets in logs or when sharing errors.
 
-## 1. Nhận diện ba nhóm cấu hình
+## 1. Identifying the Three Configuration Groups
 
-Một lời gọi model cần ít nhất ba thông tin:
+A model call requires at least three pieces of information:
 
-| Thành phần | Vai trò | Ví dụ lỗi |
+| Component | Role | Example Errors |
 |---|---|---|
-| API key / credential | Xác thực project, organization hoặc resource | 401, 403, invalid credential |
-| Base URL / endpoint | Chỉ đến API host, deployment hoặc region đúng | DNS error, TLS error, 404 route, 405 |
-| Model ID / deployment name | Chọn model mà credential và endpoint được phép dùng | model not found, deployment not found, model unavailable |
+| API key / credential | Authenticates the project, organization, or resource | 401, 403, invalid credential |
+| Base URL / endpoint | Points to the right API host, deployment, or region | DNS error, TLS error, 404 route, 405 |
+| Model ID / deployment name | Selects a model that the credential and endpoint are allowed to use | model not found, deployment not found, model unavailable |
 
-Ngoài ba giá trị này, request còn phụ thuộc provider, phiên bản API, model options, quota và network policy. Không nên thay đổi cả key, URL và model cùng lúc vì sẽ khó biết thay đổi nào đã giải quyết vấn đề.
+Beyond these three values, a request also depends on the provider, API version, model options, quotas, and network policies. Do not change the key, URL, and model all at once, as it becomes hard to tell which change resolved the issue.
 
-## 2. Bắt đầu từ thông báo lỗi
+## 2. Starting from the Error Message
 
-Hãy lưu lại status code, provider error code, request ID và thời điểm xảy ra lỗi. Xóa hoặc che API key, Authorization header, prompt nhạy cảm và thông tin tài khoản trước khi chia sẻ log.
+Record the status code, provider error code, request ID, and timestamp of the failure. Remove or mask API keys, Authorization headers, sensitive prompts, and account details before sharing logs.
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm tra đầu tiên |
+| Symptom | Common Cause | First Check |
 |---|---|---|
-| 401 Unauthorized | Key thiếu, sai, hết hạn, bị thu hồi hoặc không được gửi | Xác minh secret mà tiến trình đang đọc |
-| 403 Forbidden | Key được nhận diện nhưng không có quyền, project/resource sai hoặc policy chặn | Kiểm tra scope, project, region và quyền model |
-| 404 Not Found | Sai path/endpoint, model ID hoặc deployment name | Kiểm tra URL đầy đủ và tên model |
-| 400 Bad Request | Body không hợp lệ, model/options không hỗ trợ | Đọc provider error code và request parameters |
-| 405 Method Not Allowed | Gọi nhầm route hoặc HTTP method | Kiểm tra endpoint path và method |
-| 429 Too Many Requests | Rate limit, quota hoặc billing limit | Kiểm tra usage, quota và Retry-After |
-| 5xx | Provider/gateway gặp lỗi hoặc endpoint trung gian lỗi | Kiểm tra request ID, status và tình trạng dịch vụ |
-| UnknownHost / DNS | Hostname sai hoặc DNS/network không phân giải được | Kiểm tra hostname, DNS và egress |
-| Connect timeout | Firewall, route mạng, proxy hoặc endpoint không phản hồi | Kiểm tra outbound connectivity và timeout |
-| SSLHandshakeException | TLS interception, truststore hoặc chứng chỉ | Kiểm tra certificate chain và cấu hình TLS |
+| 401 Unauthorized | Key missing, wrong, expired, revoked, or not sent | Verify the secret the process is reading |
+| 403 Forbidden | Key recognized, but lacks permissions, wrong project/resource, or blocked by policy | Check scope, project, region, and model permissions |
+| 404 Not Found | Wrong path/endpoint, model ID, or deployment name | Check the full URL and model name |
+| 400 Bad Request | Invalid body, unsupported model/options | Read the provider error code and request parameters |
+| 405 Method Not Allowed | Wrong route or HTTP method | Check the endpoint path and method |
+| 429 Too Many Requests | Rate limit, quota, or billing limit | Check usage, quota, and Retry-After |
+| 5xx | Provider/gateway failure or intermediary endpoint error | Check request ID, status, and service health |
+| UnknownHost / DNS | Wrong hostname or DNS/network cannot resolve | Check hostname, DNS, and egress |
+| Connect timeout | Firewall, network route, proxy, or unresponsive endpoint | Check outbound connectivity and timeouts |
+| SSLHandshakeException | TLS interception, truststore, or certificate issue | Check certificate chain and TLS configuration |
 
-Status code chỉ là dấu hiệu ban đầu. Provider có thể trả cùng một mã HTTP cho nhiều nguyên nhân, hoặc mã khác nhau cho cùng một loại lỗi. Hãy đọc cả error type/code trong response body và tài liệu provider.
+A status code is only an initial clue. Providers may return the same HTTP code for different causes, or different codes for the same class of error. Read the error type/code in the response body alongside the provider documentation.
 
-## 3. Kiểm tra cấu hình mà Spring Boot thực sự nạp
+## 3. Checking What Spring Boot Actually Loaded
 
-Một giá trị đúng trong file YAML không có nghĩa tiến trình đang dùng giá trị đó. Spring Boot có nhiều nguồn cấu hình và thứ tự ưu tiên. Biến môi trường, command-line argument, profile, external config hoặc secret injection có thể ghi đè giá trị trong application.yaml.
+A valid value in a YAML file does not guarantee the running process is using it. Spring Boot has multiple configuration sources and precedence rules. Environment variables, command-line arguments, profiles, external config files, or secret injection may override values in application.yaml.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Profile nào đang active?
-2. Ứng dụng chạy trong IDE, container, Kubernetes hay máy chủ?
-3. API key có được inject vào đúng process không?
-4. Có biến môi trường trùng tên nhưng giá trị cũ không?
-5. Có file cấu hình external hoặc command-line argument ghi đè không?
-6. Có nhiều ChatModel/ChatClient hoặc nhiều provider bean khiến ứng dụng inject nhầm bean không?
+1. Which profile is active?
+2. Is the application running in an IDE, container, Kubernetes, or host server?
+3. Was the API key injected into the exact running process?
+4. Is there an older environment variable with the same name?
+5. Is an external config file or command-line argument overriding it?
+6. Are there multiple ChatModel/ChatClient or provider beans causing the wrong bean to be injected?
 
-Đừng chỉ kiểm tra file cấu hình trong repository. Hãy kiểm tra cấu hình ở runtime và nguồn secret của đúng môi trường đang lỗi.
+Do not inspect only the configuration files in the repository. Inspect the runtime configuration and the secret source of the exact failing environment.
 
-## 4. Cấu hình provider trong application.yaml
+## 4. Provider Configuration in application.yaml
 
-Ví dụ với OpenAI starter của Spring AI:
+Example with Spring AI's OpenAI starter:
 
 ~~~yaml
 spring:
@@ -65,31 +65,31 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- OPENAI_API_KEY được lấy từ secret hoặc environment variable.
-- OPENAI_BASE_URL là host API đã được chọn; giá trị mặc định là host dịch vụ OpenAI.
-- OPENAI_CHAT_MODEL là model ID mà tài khoản được phép sử dụng.
+- OPENAI_API_KEY comes from a secret or environment variable.
+- OPENAI_BASE_URL is the chosen API host; the default value is the OpenAI service host.
+- OPENAI_CHAT_MODEL is the model ID that the account is permitted to use.
 
-Tên property cụ thể phụ thuộc provider starter và phiên bản Spring AI. Với provider khác, namespace, endpoint và cách chọn model có thể hoàn toàn khác. Không sao chép cấu hình OpenAI sang Azure OpenAI hoặc một dịch vụ tương thích OpenAI mà không kiểm tra tài liệu tích hợp tương ứng.
+Exact property names depend on the provider starter and Spring AI version. With other providers, namespaces, endpoints, and model selection may differ completely. Do not copy OpenAI configuration to Azure OpenAI or an OpenAI-compatible service without checking the corresponding integration documentation.
 
-Với một số provider tương thích OpenAI, base URL có thể trỏ đến host riêng hoặc gateway nội bộ. Hãy xác minh cách starter ghép base URL với path API. Tránh thêm /v1 hoặc /chat/completions hai lần nếu property của starter đã tự thêm path.
+With some OpenAI-compatible providers, the base URL may point to a custom host or internal gateway. Verify how the starter combines the base URL with the API path. Avoid appending /v1 or /chat/completions twice if the starter property already appends the path.
 
-## 5. Kiểm tra biến môi trường và profile
+## 5. Checking Environment Variables and Profiles
 
-Spring Boot hỗ trợ relaxed binding từ tên property sang biến môi trường. Ví dụ với namespace OpenAI:
+Spring Boot supports relaxed binding from property names to environment variables. Example for the OpenAI namespace:
 
-| Property | Biến môi trường tương ứng |
+| Property | Corresponding Environment Variable |
 |---|---|
 | spring.ai.openai.api-key | SPRING_AI_OPENAI_API_KEY |
 | spring.ai.openai.base-url | SPRING_AI_OPENAI_BASE_URL |
 | spring.ai.openai.chat.options.model | SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL |
 
-Nếu application.yaml dùng placeholder OPENAI_API_KEY, tiến trình cần có biến OPENAI_API_KEY. Nếu cấu hình trực tiếp bằng SPRING_AI_OPENAI_API_KEY, Spring Boot có thể bind biến đó theo relaxed binding.
+If application.yaml uses the OPENAI_API_KEY placeholder, the process needs the OPENAI_API_KEY variable. If configured directly via SPRING_AI_OPENAI_API_KEY, Spring Boot can bind that variable using relaxed binding.
 
-Hai cách này không nên bị trộn mà không có chủ đích. Hãy thống nhất một quy ước cho từng môi trường và kiểm tra nguồn giá trị được dùng. Biến môi trường trong terminal hiện tại không tự động có mặt trong tiến trình IDE, service manager hoặc container đã chạy từ trước.
+Do not mix these two approaches unintentionally. Standardize on one convention per environment and verify the value source being used. An environment variable set in your current terminal is not automatically present in an IDE, service manager, or previously started container.
 
-Profile cũng có thể thay endpoint hoặc model:
+Profiles can also change the endpoint or model:
 
 ~~~yaml
 # application-staging.yaml
@@ -102,27 +102,27 @@ spring:
           model: ${STAGING_AI_MODEL}
 ~~~
 
-Khi chạy với profile staging, xác minh STAGING_AI_BASE_URL và STAGING_AI_MODEL được cấp cho đúng process. Không commit API key thật vào application-local.yaml hoặc file profile khác.
+When running with the staging profile, verify that STAGING_AI_BASE_URL and STAGING_AI_MODEL are supplied to the right process. Do not commit real API keys to application-local.yaml or other profile files.
 
-## 6. Xác minh API key
+## 6. Verifying the API Key
 
-Khi gặp 401 hoặc 403, kiểm tra theo thứ tự:
+When encountering 401 or 403, check in order:
 
-1. Secret có tồn tại trong môi trường chạy không?
-2. Tên biến môi trường có khớp với placeholder/property không?
-3. Key có bị dính dấu nháy, khoảng trắng đầu/cuối hoặc ký tự xuống dòng khi copy không?
-4. Key có thuộc đúng provider, project, organization hoặc resource không?
-5. Key có hết hạn, bị thu hồi hoặc đã được rotate không?
-6. Key có quyền gọi API/model cần dùng không?
-7. Có policy IP allowlist, private network hoặc region restriction không?
+1. Does the secret exist in the runtime environment?
+2. Does the environment variable name match the placeholder/property?
+3. Did copying introduce quotes, leading/trailing whitespace, or newline characters?
+4. Does the key belong to the right provider, project, organization, or resource?
+5. Has the key expired, been revoked, or been rotated?
+6. Does the key have permission to call the required API/model?
+7. Is there an IP allowlist, private network, or region restriction policy?
 
-API key thường là secret dạng bearer credential. Không log key, không in toàn bộ Environment, không đưa key vào exception message và không chụp màn hình cấu hình có chứa key. Khi kiểm tra biến môi trường, chỉ ghi nhận biến có tồn tại và không rỗng; không in giá trị.
+An API key is usually a bearer credential secret. Do not log the key, do not print the entire Environment, do not include the key in exception messages, and do not take screenshots of configuration containing the key. When checking environment variables, record only whether the variable exists and is non-empty; never print its value.
 
-Nếu nghi ngờ key bị lộ, hãy thu hồi/rotate theo quy trình provider và cập nhật secret store. Không gửi key qua chat, ticket công khai hoặc commit. Sau khi rotate, restart hoặc reload đúng tiến trình nếu secret được đọc lúc startup.
+If you suspect a key was leaked, revoke/rotate it following the provider's procedure and update the secret store. Do not send keys via chat, public tickets, or commits. After rotation, restart or reload the appropriate process if secrets are read at startup.
 
-### 6.1. Kiểm tra sự tồn tại của cấu hình mà không in secret
+### 6.1. Checking Configuration Presence Without Printing Secrets
 
-Có thể log trạng thái boolean của property:
+You can log the boolean presence of properties:
 
 ~~~java
 import org.springframework.core.env.Environment;
@@ -149,7 +149,7 @@ public class AiConfigurationCheck {
         boolean modelPresent = StringUtils.hasText(
             environment.getProperty("spring.ai.openai.chat.options.model"));
 
-        // Chỉ ghi trạng thái cấu hình, tuyệt đối không ghi giá trị secret.
+        // Log configuration presence only; never log the secret value.
         System.out.printf(
             "AI config presence: apiKey=%s, baseUrl=%s, model=%s%n",
             apiKeyPresent, baseUrlPresent, modelPresent);
@@ -157,44 +157,44 @@ public class AiConfigurationCheck {
 }
 ~~~
 
-Đây là ví dụ kiểm tra sự hiện diện của ba property, không xác minh key có được provider chấp nhận hay model có khả dụng. Trong ứng dụng production, dùng logger và health/diagnostic component phù hợp thay cho System.out; không đưa các giá trị nhạy cảm vào log.
+This example only checks for the presence of three properties; it does not verify whether the key is accepted by the provider or whether the model is available. In production applications, use an appropriate logger and health/diagnostic component instead of System.out; never put sensitive values into logs.
 
-## 7. Kiểm tra base URL và endpoint
+## 7. Checking the Base URL and Endpoint
 
-Base URL và endpoint đầy đủ không phải lúc nào cũng là một chuỗi giống nhau. Spring AI/provider starter có thể ghép base URL, path API và phiên bản API theo cấu hình. Một gateway tương thích OpenAI có thể dùng path khác với endpoint chính thức của provider.
+The base URL and full endpoint are not always identical strings. Spring AI or a provider starter may combine the base URL, API path, and API version according to configuration. An OpenAI-compatible gateway may use a different path than the provider's official endpoint.
 
-Hãy xác minh:
+Verify:
 
-- Scheme là https trong môi trường production.
-- Hostname đúng với provider, resource và region.
-- Port đúng và được firewall cho phép.
-- Base path có đúng không.
-- API version/path có bị thiếu hoặc lặp không.
-- Không trộn endpoint chat completions với endpoint embeddings hoặc audio.
-- Proxy/gateway có rewrite path hoặc yêu cầu header riêng không.
+- The scheme is https in production environments.
+- The hostname matches the provider, resource, and region.
+- The port is correct and allowed by the firewall.
+- The base path is correct.
+- The API version/path is neither missing nor duplicated.
+- Chat completions endpoints are not mixed with embeddings or audio endpoints.
+- Any proxy/gateway does not rewrite paths or require custom headers.
 
-Ví dụ, nếu log cho thấy request gửi đến đường dẫn có hai đoạn /v1/v1, có thể base URL và completions path cùng thêm version. Nếu request đi đến host mặc định trong khi mong muốn gateway nội bộ, kiểm tra profile và property precedence.
+For example, if logs show requests hitting a path with duplicate segments like /v1/v1, both the base URL and completions path may be adding the version. If requests go to the default host when an internal gateway was expected, check profile and property precedence.
 
-Không tự thay endpoint bằng địa chỉ IP để “thử cho nhanh”. Việc này có thể phá TLS hostname verification, routing theo region và cơ chế cân bằng tải. Sửa DNS hoặc cấu hình endpoint đúng thay vì bỏ xác minh chứng chỉ.
+Do not substitute an IP address for the endpoint "to test quickly." Doing so can break TLS hostname verification, region-based routing, and load balancing. Fix DNS or configure the correct endpoint instead of disabling certificate verification.
 
-## 8. Phân biệt sai endpoint với sai model
+## 8. Distinguishing a Wrong Endpoint from a Wrong Model
 
-404 có thể đến từ endpoint path hoặc model name. Cách phân biệt:
+A 404 can come from either the endpoint path or the model name. How to tell them apart:
 
-1. Kiểm tra host và path có đúng API operation mà starter gọi hay không.
-2. Kiểm tra HTTP method.
-3. Xác minh model ID/deployment name trong console hoặc tài liệu provider.
-4. Xác minh model thuộc project/resource/region mà API key đang dùng.
-5. Kiểm tra model có hỗ trợ loại request đang gửi, ví dụ chat, embedding, image hoặc audio.
-6. Kiểm tra model alias có bị ngừng hỗ trợ hoặc yêu cầu tên phiên bản cụ thể không.
+1. Check whether the host and path match the API operation the starter calls.
+2. Check the HTTP method.
+3. Verify the model ID/deployment name in the provider console or documentation.
+4. Verify that the model belongs to the project/resource/region used by the API key.
+5. Check whether the model supports the request type being sent, such as chat, embedding, image, or audio.
+6. Check whether a model alias was deprecated or requires a specific versioned name.
 
-Một tên model hợp lệ ở project khác vẫn có thể không khả dụng với credential hiện tại. Một deployment name của Azure OpenAI không nhất thiết giống tên model nền tảng. Một model ID trong catalog của provider cũng có thể không phải tên deployment được cấu hình ở resource.
+A model name that is valid in another project may still be unavailable to the current credentials. An Azure OpenAI deployment name does not necessarily match the underlying base model name. A model ID in the provider's catalog may also differ from the deployment name configured on your resource.
 
-Đừng đổi model sang một tên gần giống chỉ dựa trên suy đoán. Xác minh tên chính xác, quyền truy cập và capability trước khi thay đổi.
+Do not swap in a similar-looking model name based on guesswork. Verify the exact name, access permissions, and capabilities before changing it.
 
-## 9. Kiểm tra kết nối HTTP độc lập với Spring AI
+## 9. Testing HTTP Connectivity Independently of Spring AI
 
-Khi cần phân biệt lỗi cấu hình Spring với lỗi provider/network, có thể gửi một request tối thiểu trực tiếp đến endpoint đã được xác nhận. Ví dụ sau chỉ dành cho API tương thích OpenAI dùng chat completions. Hãy đặt endpoint đầy đủ theo tài liệu provider và dùng credential thử nghiệm có quyền tối thiểu.
+When you need to separate a Spring configuration issue from a provider/network issue, you can send a minimal request directly to the verified endpoint. The following example is only for an OpenAI-compatible API using chat completions. Set the full endpoint per the provider documentation and use test credentials with minimal privileges.
 
 ~~~bash
 export AI_CHAT_ENDPOINT="https://provider.example/v1/chat/completions"
@@ -212,79 +212,79 @@ curl --silent --show-error --fail-with-body \
   }'
 ~~~
 
-Các chuỗi provider.example và YOUR_MODEL_ID là placeholder, không phải endpoint hay model thật. Không chạy ví dụ này với key được ghi trực tiếp trong command history. Nạp secret qua secret manager hoặc cơ chế môi trường an toàn. Trên hệ điều hành và shell khác, cách export biến môi trường có thể khác.
+The strings provider.example and YOUR_MODEL_ID are placeholders, not real endpoints or models. Do not run this example with a key written directly into command history. Load secrets via a secret manager or secure environment mechanism. Across operating systems and shells, exporting environment variables may differ.
 
-Nếu request trực tiếp thành công nhưng Spring AI thất bại, tập trung kiểm tra property binding, base URL/path composition, model options, bean được inject và phiên bản starter. Nếu request trực tiếp cũng thất bại, tập trung vào credential, endpoint, quyền, region, quota và network.
+If the direct request succeeds while Spring AI fails, focus on property binding, base URL/path composition, model options, injected beans, and starter version. If the direct request also fails, focus on credentials, endpoint, permissions, region, quota, and network.
 
-Không dùng request mẫu này cho Azure OpenAI hoặc provider có API contract khác nếu chưa điều chỉnh URL, header, API version và body theo tài liệu của họ.
+Do not use this sample request for Azure OpenAI or providers with a different API contract without adjusting the URL, headers, API version, and body according to their documentation.
 
-## 10. Kiểm tra model name và model capability
+## 10. Checking the Model Name and Model Capabilities
 
-Tên model đúng chưa đảm bảo request hợp lệ. Model có thể không hỗ trợ một số capability hoặc options:
+A valid model name does not guarantee a valid request. The model may not support certain capabilities or options:
 
-- Chat completion hoặc response API cụ thể.
+- Specific chat completion or response APIs.
 - Streaming.
 - Tool/function calling.
 - JSON/structured output.
 - Vision/image input.
 - Audio input/output.
-- Context window hoặc output token limit.
+- Context window or output token limits.
 
-Nếu provider trả lỗi model not found, kiểm tra ID. Nếu trả lỗi unsupported parameter/capability, model có thể tồn tại nhưng không hỗ trợ option được gửi. Thử một request tối thiểu chỉ dùng message văn bản và options cơ bản; sau đó thêm từng tính năng một.
+If the provider returns model not found, check the ID. If it returns unsupported parameter/capability, the model may exist but not support the option sent. Try a minimal request with a plain text message and basic options, then add features one at a time.
 
-Đối với Azure OpenAI, cấu hình thường cần deployment name và endpoint của resource, cùng API version theo integration. Đối với provider tương thích OpenAI, model name có thể là tên do gateway ánh xạ. Hãy theo đúng tài liệu của starter và tài khoản cụ thể.
+For Azure OpenAI, configuration typically requires the deployment name and resource endpoint along with the integration's API version. For OpenAI-compatible providers, the model name may be mapped by a gateway. Follow the documentation for your specific starter and account.
 
-## 11. Chẩn đoán theo status code chi tiết
+## 11. Detailed Diagnostics by Status Code
 
 ### 401 Unauthorized
 
-Kiểm tra key bị thiếu, sai, thu hồi hoặc gửi sai header. Với bearer authentication, request thường cần header Authorization theo định dạng provider quy định. Đừng giả định mọi provider đều dùng cùng cơ chế header; một số dịch vụ dùng API key header riêng.
+Check for a missing, wrong, revoked key, or an incorrectly formatted header. With bearer authentication, requests generally require an Authorization header formatted as specified by the provider. Do not assume all providers use the same header mechanism; some services use a dedicated API key header.
 
 ### 403 Forbidden
 
-Credential có thể hợp lệ nhưng thiếu quyền truy cập model, project hoặc resource. Kiểm tra role, project association, organization, subscription, region restriction và policy mạng. Không giải quyết bằng cách tạo key mới liên tục nếu nguyên nhân là quyền.
+The credential may be valid but lack permission to access the model, project, or resource. Check roles, project association, organization, subscription, region restrictions, and network policies. Do not attempt to fix this by repeatedly generating new keys if the root cause is permissions.
 
 ### 404 Not Found
 
-Kiểm tra URL path, API version, resource name, model ID hoặc deployment name. Nếu host đúng nhưng route sai, request có thể đến gateway nhưng không đến operation cần thiết.
+Check the URL path, API version, resource name, model ID, or deployment name. If the host is right but the route is wrong, the request may reach the gateway without reaching the intended operation.
 
 ### 400 Bad Request
 
-Đọc provider error code và field được chỉ ra. Kiểm tra model options, role/message format, context limit, content type, multimodal payload và tool schema. Hãy thử request tối thiểu rồi thêm cấu hình từng bước.
+Read the provider error code and indicated field. Check model options, role/message format, context limits, content type, multimodal payload, and tool schemas. Try a minimal request and add configuration step by step.
 
 ### 429 Too Many Requests
 
-Phân biệt rate limit theo tốc độ với quota/billing limit. Kiểm tra Retry-After, token/request quota, concurrency và usage của project. Retry cần backoff và giới hạn số lần; retry liên tục không khắc phục quota đã cạn.
+Distinguish rate limits (requests/tokens per time window) from quota/billing limits. Check Retry-After, token/request quotas, concurrency, and project usage. Retries require backoff and a maximum attempt limit; retrying continuously will not fix an exhausted quota.
 
-### 5xx và lỗi mạng
+### 5xx and Network Errors
 
-Ghi request ID, timestamp, region, status và thời gian chờ. Kiểm tra provider status page và gateway nội bộ. Nếu lỗi chỉ xuất hiện từ một subnet hoặc một môi trường, điều tra proxy, DNS, firewall, TLS và outbound route trước khi đổi model.
+Record the request ID, timestamp, region, status, and latency. Check the provider status page and internal gateways. If errors occur only from one subnet or environment, investigate proxies, DNS, firewalls, TLS, and outbound routes before changing models.
 
-## 12. Kiểm tra DNS, proxy và TLS
+## 12. Checking DNS, Proxy, and TLS
 
-Nếu ứng dụng không nhận được HTTP response, lỗi có thể xảy ra trước khi request đến provider:
+If the application receives no HTTP response, the failure may occur before the request reaches the provider:
 
-1. Phân giải hostname từ chính môi trường chạy ứng dụng.
-2. Kiểm tra outbound port và firewall rule.
-3. Kiểm tra proxy environment/configuration và proxy authentication.
-4. Kiểm tra TLS truststore và certificate chain.
-5. Kiểm tra đồng hồ hệ thống nếu TLS certificate bị báo chưa hiệu lực hoặc hết hạn.
-6. Kiểm tra network policy của container/Kubernetes.
+1. Resolve the hostname from the exact environment running the application.
+2. Check outbound ports and firewall rules.
+3. Check proxy environment/configuration and proxy authentication.
+4. Check the TLS truststore and certificate chain.
+5. Check the system clock if TLS certificates are reported as not yet valid or expired.
+6. Check container/Kubernetes network policies.
 
-Không tắt TLS certificate validation trong production để vượt lỗi handshake. Không hard-code IP của provider vì IP có thể thay đổi và certificate vẫn cần xác minh hostname. Nếu doanh nghiệp dùng TLS inspection, hãy cấu hình truststore theo quy trình bảo mật nội bộ.
+Do not disable TLS certificate validation in production to bypass handshake errors. Do not hard-code provider IP addresses, because IPs can change and certificates still require hostname verification. If your organization uses TLS inspection, configure the truststore according to internal security procedures.
 
-## 13. Kiểm tra bean và provider starter
+## 13. Checking Beans and Provider Starters
 
-Trong ứng dụng có nhiều provider, hãy xác minh ChatClient đang dùng đúng ChatModel:
+In applications with multiple providers, verify that ChatClient is using the right ChatModel:
 
-- Có nhiều ChatModel bean không?
-- Có bean nào được đánh dấu Primary khiến injection chọn nhầm không?
-- Constructor có dùng Qualifier đúng tên bean không?
-- ChatClient.Builder được auto-configure từ provider nào?
-- Có custom ChatModel hoặc wrapper đang thay endpoint/model không?
-- Có cấu hình test/mock vô tình active trong profile staging/production không?
+- Are there multiple ChatModel beans?
+- Is any bean marked Primary causing injection to pick the wrong one?
+- Does the constructor use Qualifier with the exact bean name?
+- Which provider auto-configured ChatClient.Builder?
+- Is a custom ChatModel or wrapper altering the endpoint/model?
+- Is a test/mock configuration accidentally active in the staging/production profile?
 
-Ví dụ tạo ChatClient từ một ChatModel cụ thể:
+Example creating a ChatClient from a specific ChatModel:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -304,11 +304,11 @@ public class AiClientConfiguration {
 }
 ~~~
 
-Tên bean supportChatModel là ví dụ do ứng dụng đặt. Hãy xác minh bean đó được tạo từ đúng provider starter, endpoint và credential. Khi có nhiều model, đừng dựa vào thứ tự component scan để chọn provider.
+The bean name supportChatModel is an application-defined example. Verify that the bean is created from the right provider starter, endpoint, and credentials. When multiple models exist, do not rely on component scan order to choose a provider.
 
-## 14. Thử một request tối thiểu qua ChatClient
+## 14. Testing a Minimal Request via ChatClient
 
-Sau khi xác minh cấu hình, hãy chạy một request đơn giản với prompt không nhạy cảm:
+After verifying configuration, run a simple request with a non-sensitive prompt:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -332,87 +332,87 @@ public class AiConnectivityProbe {
 }
 ~~~
 
-Đây là probe chủ động có thể tiêu thụ quota và phát sinh chi phí. Chỉ chạy theo yêu cầu chẩn đoán hoặc trong integration test, không gọi liên tục trong mỗi health check. Nếu ứng dụng có nhiều ChatClient, inject client đã được xác định rõ thay vì builder mặc định.
+This is an active probe that can consume quota and incur cost. Run it only for on-demand diagnostics or in integration tests—not repeatedly inside every health check. If the application has multiple ChatClients, inject the explicitly qualified client instead of the default builder.
 
-Probe thành công xác nhận một đường đi cơ bản hoạt động tại thời điểm thử. Nó không chứng minh mọi model option, streaming, tool calling, embedding hoặc multimodal request đều hoạt động.
+A successful probe confirms a basic path works at the time of testing. It does not prove that all model options, streaming, tool calling, embeddings, or multimodal requests work.
 
-## 15. Tạo health check mà không làm tăng chi phí
+## 15. Building Health Checks Without Increasing Cost
 
-Phân biệt:
+Distinguish between:
 
-- **Liveness:** tiến trình có còn hoạt động không?
-- **Readiness:** ứng dụng đã sẵn sàng nhận traffic chưa?
-- **Provider connectivity diagnostic:** có thể gọi provider tại thời điểm kiểm tra không?
+- **Liveness:** Is the process still alive?
+- **Readiness:** Is the application ready to receive traffic?
+- **Provider connectivity diagnostic:** Can the provider be reached at the moment of inspection?
 
-Không nên gọi model thật trong mỗi liveness probe. Orchestrator có thể gọi probe thường xuyên và nhiều replica cùng lúc, làm phát sinh chi phí hoặc rate limit. Readiness có thể dựa trên cấu hình bắt buộc đã được kiểm tra lúc startup, hoặc một probe có kiểm soát với cache kết quả, timeout ngắn và tần suất giới hạn.
+Do not call real models inside every liveness probe. Orchestrators may invoke probes frequently across many replicas simultaneously, incurring cost or triggering rate limits. Readiness can rely on mandatory configuration verified at startup, or a controlled probe with cached results, short timeouts, and bounded frequency.
 
-Nếu provider tạm thời không sẵn sàng, quyết định readiness phụ thuộc use case. Một ứng dụng có thể tiếp tục phục vụ chức năng không dùng AI, hoặc đưa request AI vào queue. Không để health check tự tạo vòng retry không giới hạn.
+If the provider is temporarily unavailable, readiness decisions depend on the use case. An application might continue serving non-AI features or queue AI requests. Never allow health checks to create unbounded retry loops.
 
-## 16. Log và chia sẻ lỗi an toàn
+## 16. Logging and Sharing Errors Safely
 
-Một log chẩn đoán hữu ích nên có:
+A useful diagnostic log should include:
 
-- Timestamp và correlation ID.
-- Provider/starter và model ID đã chọn (nếu không nhạy cảm).
-- Host/route đã chuẩn hóa, không chứa credential hoặc query nhạy cảm.
-- HTTP status và provider error code.
-- Exception class và root cause đã được lọc.
-- Active profile và tên config source khi cần.
-- Request ID do provider trả về.
+- Timestamp and correlation ID.
+- Selected provider/starter and model ID (if non-sensitive).
+- Normalized host/route without credentials or sensitive query parameters.
+- HTTP status and provider error code.
+- Filtered exception class and root cause.
+- Active profile and config source name when needed.
+- Provider-returned request ID.
 
-Không log:
+Do not log:
 
-- API key, Authorization header hoặc secret manager response.
-- Toàn bộ Environment hoặc object cấu hình có secret.
-- Prompt/response chứa dữ liệu cá nhân nếu chưa có phê duyệt.
-- URL có chữ ký hoặc token trong query.
-- Stack trace đầy đủ trong response gửi người dùng cuối.
+- API keys, Authorization headers, or secret manager responses.
+- The entire Environment or configuration objects containing secrets.
+- Prompts/responses containing personal data without approval.
+- URLs with signatures or tokens in query parameters.
+- Full stack traces in responses sent to end users.
 
-Khi gửi log cho nhóm hỗ trợ, hãy redact key, email, account ID, prompt và dữ liệu khách hàng. Request ID của provider thường hữu ích hơn việc chia sẻ credential hoặc toàn bộ request body.
+When sending logs to support teams, redact keys, emails, account IDs, prompts, and customer data. A provider request ID is usually far more helpful than sharing credentials or full request bodies.
 
-## 17. Quy trình chẩn đoán theo thứ tự
+## 17. Ordered Diagnostic Workflow
 
-Thực hiện từng bước và ghi lại kết quả để tránh thay đổi nhiều biến cùng lúc:
+Follow each step and record the outcome to avoid changing multiple variables at once:
 
-1. Ghi nhận status code, provider error code, request ID và timestamp.
-2. Xác định đúng provider starter và ChatModel đang được sử dụng.
-3. Kiểm tra active profile và nguồn cấu hình runtime.
-4. Xác nhận API key có mặt mà không in giá trị.
-5. Xác minh key thuộc đúng project/resource, còn hiệu lực và có quyền cần thiết.
-6. Xác minh hostname, base URL, API path, version và region.
-7. Xác minh model ID hoặc deployment name và capability.
-8. Gửi một request HTTP tối thiểu đến endpoint chính xác nếu được phép.
-9. Chạy một request tối thiểu qua ChatClient.
-10. Thêm lần lượt model options, streaming, tools hoặc multimodal input.
-11. Ghi lại thay đổi đã giải quyết lỗi và cập nhật cấu hình/secret store.
-12. Thu hồi key bị lộ, dọn log nhạy cảm theo quy trình và kiểm tra lại sau khi rotate.
+1. Record the status code, provider error code, request ID, and timestamp.
+2. Identify the exact provider starter and ChatModel in use.
+3. Check the active profile and runtime configuration sources.
+4. Confirm the API key is present without printing its value.
+5. Verify the key belongs to the right project/resource, is still valid, and has required permissions.
+6. Verify the hostname, base URL, API path, version, and region.
+7. Verify the model ID or deployment name and its capabilities.
+8. Send a minimal HTTP request to the exact endpoint if permitted.
+9. Run a minimal request through ChatClient.
+10. Reintroduce model options, streaming, tools, or multimodal inputs one by one.
+11. Document the change that resolved the issue and update the configuration/secret store.
+12. Revoke any exposed key, purge sensitive logs per policy, and retest after rotation.
 
-## 18. Bảng quyết định nhanh
+## 18. Quick Decision Table
 
-| Kết quả kiểm tra | Hướng xử lý tiếp |
+| Check Result | Next Action |
 |---|---|
-| API key property rỗng | Sửa secret injection, placeholder hoặc tên biến môi trường |
-| Key có mặt nhưng 401 | Kiểm tra key value ở secret store, expiry, revocation và header |
-| 403 với key hợp lệ | Kiểm tra scope, project, role, resource và region policy |
-| DNS/TLS thất bại | Kiểm tra hostname, proxy, firewall, truststore và network route |
-| HTTP 404 từ đúng host | Kiểm tra API path/version, model ID và deployment name |
-| HTTP 400 với model hợp lệ | Kiểm tra request body, options và capability |
-| Direct HTTP thành công, Spring AI thất bại | Kiểm tra binding, path composition, starter version và bean injection |
-| ChatClient probe thành công nhưng use case lỗi | Kiểm tra prompt, context size, tool, RAG và model options của use case |
-| Chỉ một profile bị lỗi | So sánh config source và secret injection giữa các profile |
+| API key property is empty | Fix secret injection, placeholder, or environment variable name |
+| Key is present but returns 401 | Check key value in secret store, expiry, revocation, and header |
+| 403 with a valid key | Check scope, project, role, resource, and region policy |
+| DNS/TLS failure | Check hostname, proxy, firewall, truststore, and network route |
+| HTTP 404 from the right host | Check API path/version, model ID, and deployment name |
+| HTTP 400 with a valid model | Check request body, options, and capabilities |
+| Direct HTTP succeeds, Spring AI fails | Check binding, path composition, starter version, and bean injection |
+| ChatClient probe succeeds but use case fails | Check prompt, context size, tools, RAG, and use-case model options |
+| Only one profile fails | Compare config sources and secret injection across profiles |
 
-## 19. Checklist trước khi kết thúc xử lý
+## 19. Pre-Closure Checklist
 
-- [ ] Đã xác định provider và starter thực tế.
-- [ ] Đã xác nhận cấu hình runtime, active profile và nguồn property.
-- [ ] API key được nạp và không xuất hiện trong log.
-- [ ] Key thuộc đúng project/resource và có quyền phù hợp.
-- [ ] Base URL, path, API version và region đúng theo tài liệu provider.
-- [ ] Model ID hoặc deployment name chính xác và được phép sử dụng.
-- [ ] Một request tối thiểu hoạt động qua endpoint và ChatClient.
-- [ ] Các options nâng cao được thêm lại từng bước.
-- [ ] Không tắt TLS validation hoặc ghi secret vào file source.
-- [ ] Log/chia sẻ lỗi đã được redact.
-- [ ] Key bị nghi lộ đã được rotate và tiến trình đã nhận secret mới.
+- [ ] Identified the actual provider and starter.
+- [ ] Confirmed runtime configuration, active profile, and property sources.
+- [ ] API key is loaded and does not appear in logs.
+- [ ] Key belongs to the right project/resource and has appropriate permissions.
+- [ ] Base URL, path, API version, and region match provider documentation.
+- [ ] Model ID or deployment name is exact and permitted.
+- [ ] A minimal request works via both the endpoint and ChatClient.
+- [ ] Advanced options were re-added step by step.
+- [ ] TLS validation was not disabled and secrets were not written into source files.
+- [ ] Logs/shared error details were redacted.
+- [ ] Any suspected exposed key was rotated and the process picked up the new secret.
 
-Chẩn đoán lỗi API key, endpoint và model name hiệu quả nhất khi kiểm tra theo từng lớp: cấu hình runtime, credential, network/endpoint, model capability và bean Spring AI. Status code giúp khoanh vùng nhưng cần đọc thêm provider error code và request ID. Sau khi một request tối thiểu hoạt động, hãy thêm dần các tính năng của ứng dụng để xác định chính xác cấu hình gây lỗi, đồng thời giữ secret và dữ liệu người dùng ngoài log.
+Diagnosing API key, endpoint, and model name errors is most effective when checking layer by layer: runtime configuration, credentials, network/endpoint, model capabilities, and Spring AI beans. Status codes narrow down the area, but you should also read provider error codes and request IDs. Once a minimal request succeeds, gradually add application features back to pinpoint the exact failing configuration while keeping secrets and user data out of logs.

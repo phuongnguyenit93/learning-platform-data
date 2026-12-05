@@ -1,38 +1,38 @@
-# Distinct, OrderBy, First và Top theo khả năng của phiên bản
+# Distinct, OrderBy, First, and Top Based on Version Capabilities
 
-Spring Data Neo4j cho phép tạo nhiều truy vấn repository từ tên phương thức. Ngoài phần điều kiện sau `By`, tên phương thức còn có thể mô tả cách loại bỏ kết quả trùng, thứ tự sắp xếp và số lượng kết quả tối đa. Bốn từ khóa `Distinct`, `OrderBy`, `First` và `Top` giúp diễn đạt những yêu cầu thường gặp mà không cần viết Cypher cho từng trường hợp.
+Spring Data Neo4j lets you create many repository queries from method names. Beyond the condition clause after `By`, a method name can also specify deduplication, sorting order, and maximum result count. The four keywords `Distinct`, `OrderBy`, `First`, and `Top` express these common requirements without needing custom Cypher for every case.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ví dụ dùng `Person`, `Movie` và relationship `ACTED_IN` để tìm người theo phim đã tham gia, sắp xếp phim theo năm phát hành và lấy một số kết quả đứng đầu.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. The examples use `Person`, `Movie`, and the `ACTED_IN` relationship to find people by the movies they acted in, sort movies by release year, and fetch the top few results.
 
-Các từ khóa này được Spring Data Commons phân tích theo quy tắc tên phương thức, nhưng khả năng thực thi cụ thể phụ thuộc store và phiên bản Spring Data Neo4j (SDN) mà ứng dụng đang dùng. Tài liệu tham khảo ổn định hiện hành của SDN 8.1.x mô tả `Distinct`, `OrderBy`, `First` và `Top`; khi dự án dùng phiên bản khác, hãy đối chiếu đúng tài liệu của phiên bản đó và kiểm thử repository lúc khởi động. [Defining Query Methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html) · [Repository Query Keywords](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-keywords-reference.html)
+These keywords are parsed by Spring Data Commons according to method-naming rules, while exact execution capabilities depend on the store and the Spring Data Neo4j (SDN) version your application uses. The current stable SDN 8.1.x reference documentation describes `Distinct`, `OrderBy`, `First`, and `Top`; when your project uses a different version, check the documentation for that specific version and test repository initialization at startup. [Defining Query Methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html) · [Repository Query Keywords](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-keywords-reference.html)
 
-## 1. Cấu trúc tên phương thức derived query
+## 1. Derived query method name structure
 
-Một tên phương thức truy vấn thường có hai phần:
+A query method name typically has two parts:
 
 ```text
-find [phần mô tả và từ khóa ở subject] By [điều kiện lọc] [sắp xếp]
+find [descriptive part and subject keywords] By [filter conditions] [sorting]
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Movie> findByReleasedGreaterThanOrderByReleasedDescTitleAsc(Integer year);
 ```
 
-Có thể đọc tên này theo thứ tự:
+This name can be read in order:
 
-1. `find`: phương thức truy vấn và trả về kết quả.
-2. `ByReleasedGreaterThan`: chỉ lấy phim có `released` lớn hơn tham số `year`.
-3. `OrderByReleasedDescTitleAsc`: sắp xếp năm phát hành giảm dần, sau đó tiêu đề tăng dần.
+1. `find`: query and return results.
+2. `ByReleasedGreaterThan`: select only movies whose `released` is greater than the `year` parameter.
+3. `OrderByReleasedDescTitleAsc`: sort by release year descending, then by title ascending.
 
-`By` đầu tiên phân chia phần subject và predicate. `Distinct`, `First` hoặc `Top` có thể xuất hiện trong phần subject trước `By`; `OrderBy` theo sau điều kiện để khai báo thứ tự tĩnh. Tên property trong phương thức dựa trên property của mô hình Java và đường dẫn property mà Spring Data nhận diện, không phải tên biến Cypher tùy ý.
+The first `By` separates the subject and the predicate. `Distinct`, `First`, or `Top` can appear in the subject before `By`; `OrderBy` follows the conditions to declare a static ordering. Property names in the method are based on Java model properties and property paths recognized by Spring Data, not arbitrary Cypher variable names.
 
-## 2. Distinct: chỉ trả về kết quả duy nhất
+## 2. Distinct: returning only unique results
 
-`Distinct` yêu cầu truy vấn trả về các kết quả duy nhất. Từ khóa này hữu ích khi một truy vấn duyệt qua relationship có thể tạo nhiều dòng cho cùng node gốc.
+`Distinct` asks the query to return unique results. This keyword is useful when a query traversing relationships might produce multiple rows for the same root node.
 
-Ví dụ, một người có thể tham gia nhiều phim. Khi truy vấn theo đường đi từ `Person` qua `actedIn` đến `Movie`, cùng một `Person` có thể xuất hiện nhiều lần nếu có nhiều relationship khớp điều kiện.
+For example, a person can act in multiple movies. When querying along the path from `Person` through `actedIn` to `Movie`, the same `Person` could appear multiple times if multiple relationships match the condition.
 
 ```java
 @Node("Person")
@@ -49,7 +49,7 @@ public class Person {
 }
 ```
 
-Repository có thể khai báo:
+The repository can declare:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -58,9 +58,9 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-`ActedInTitle` mô tả đường dẫn property `actedIn.title`. `Distinct` yêu cầu kết quả `Person` không lặp lại khi nhiều đường đi khớp cùng một người.
+`ActedInTitle` describes the `actedIn.title` property path. `Distinct` ensures `Person` results are not duplicated when multiple paths match the same person.
 
-Một số dạng tên khác cũng có thể dùng:
+Other naming variants can also be used:
 
 ```java
 List<Person> findDistinctPeopleByNameContaining(String fragment);
@@ -68,50 +68,50 @@ List<Person> findDistinctPeopleByNameContaining(String fragment);
 List<Person> findPeopleDistinctByNameContaining(String fragment);
 ```
 
-Các từ như `People` trong subject có thể chỉ mang tính mô tả; `Distinct` mới là từ khóa thay đổi cách truy vấn. Hãy ưu tiên tên dễ đọc và thống nhất quy ước đặt tên trong nhóm.
+Words like `People` in the subject are purely descriptive; `Distinct` is the keyword that changes how the query behaves. Prefer readable names and follow a consistent naming convention across the team.
 
-### 2.1. Distinct không phải uniqueness constraint
+### 2.1. Distinct is not a uniqueness constraint
 
-`Distinct` chỉ ảnh hưởng đến kết quả của truy vấn. Nó không:
+`Distinct` affects only the query results. It does not:
 
-- Tạo uniqueness constraint trong Neo4j.
-- Ngăn ứng dụng tạo hai node có cùng `name`.
-- Thay thế `count(DISTINCT ...)` trong một truy vấn tổng hợp Cypher tùy chỉnh.
-- Có nghĩa là chỉ trả về một giá trị property duy nhất nếu kiểu kết quả repository là entity.
+- Create a uniqueness constraint in Neo4j.
+- Prevent the application from creating two nodes with the same `name`.
+- Replace `count(DISTINCT ...)` in a custom Cypher aggregation query.
+- Mean returning only distinct property values if the repository return type is an entity.
 
-Nếu cần bảo đảm mỗi `Person` có `personId` duy nhất, hãy tạo constraint ở Neo4j. Nếu cần trả về danh sách tên duy nhất hoặc một projection tùy chỉnh, hãy kiểm tra kiểu projection được hỗ trợ hoặc viết Cypher bằng `@Query`.
+If you need to guarantee that each `Person` has a unique `personId`, create a constraint in Neo4j. If you need to return a list of distinct names or a custom projection, check supported projection types or write Cypher with `@Query`.
 
-### 2.2. Distinct khi kết hợp First hoặc Top
+### 2.2. Distinct combined with First or Top
 
-Spring Data hỗ trợ kết hợp từ khóa giới hạn với `Distinct` cho store hỗ trợ distinct query. Ví dụ:
+Spring Data supports combining limiting keywords with `Distinct` for stores that support distinct queries. Example:
 
 ```java
 List<Person> findDistinctTop5ByActedInTitleOrderByNameAsc(String title);
 ```
 
-Ý định là lấy tối đa năm `Person` duy nhất có tham gia phim theo tiêu đề, sắp xếp tên tăng dần. Vì khả năng distinct là đặc điểm cần xác nhận theo store và phiên bản, hãy kiểm tra method được tạo truy vấn đúng trong dự án SDN cụ thể. Nếu không hỗ trợ hoặc kết quả cần định nghĩa khác, dùng `@Query` với `RETURN DISTINCT` tường minh.
+The intent is to retrieve at most five unique `Person` entities who acted in movies matching the title, sorted ascending by name. Because distinct support must be confirmed per store and version, verify that the method generates a valid query in your specific SDN project. If unsupported or if results need a different definition, use `@Query` with an explicit `RETURN DISTINCT`.
 
-## 3. OrderBy: sắp xếp tĩnh trong tên phương thức
+## 3. OrderBy: static sorting in the method name
 
-`OrderBy` khai báo thứ tự cố định cho một derived query. Cú pháp cơ bản:
+`OrderBy` declares a fixed sort order for a derived query. Basic syntax:
 
 ```text
 OrderBy<Property>Asc
 OrderBy<Property>Desc
 ```
 
-Có thể kết hợp nhiều tiêu chí:
+Multiple criteria can be combined:
 
 ```java
 List<Movie> findByReleasedGreaterThanOrderByReleasedDescTitleAsc(Integer year);
 ```
 
-Truy vấn lọc phim có năm phát hành lớn hơn `year`, sau đó:
+The query filters movies with a release year greater than `year`, then:
 
-1. Sắp xếp `released` giảm dần (`Desc`) để phim mới hơn đứng trước.
-2. Nếu cùng năm phát hành, sắp xếp `title` tăng dần (`Asc`) để có thứ tự phụ ổn định.
+1. Sorts `released` descending (`Desc`) so newer movies come first.
+2. When release years are tied, sorts `title` ascending (`Asc`) for a stable secondary order.
 
-Repository ví dụ:
+Repository example:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -122,94 +122,94 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Nếu không ghi `Asc` hoặc `Desc`, không nên dựa vào thứ tự ngầm định. Hãy chỉ định hướng sắp xếp để tên phương thức thể hiện rõ yêu cầu.
+If you omit `Asc` or `Desc`, do not rely on an implicit default order. Specify the sort direction so the method name clearly communicates the requirement.
 
-### 3.1. Nhiều tiêu chí sắp xếp
+### 3.1. Multiple sort criteria
 
-Thứ tự được áp dụng từ trái sang phải. Ví dụ:
+Ordering is applied from left to right. Example:
 
 ```java
 List<Movie> findByReleasedGreaterThanOrderByReleasedDescTitleAscMovieIdAsc(
         Integer year);
 ```
 
-Thứ tự ưu tiên là `released DESC`, tiếp theo `title ASC`, rồi `movieId ASC`. Tiêu chí phụ hữu ích khi nhiều bản ghi có cùng giá trị ở tiêu chí chính, nhất là khi truy vấn còn giới hạn số kết quả.
+The precedence is `released DESC`, then `title ASC`, then `movieId ASC`. Tie-breaker criteria are helpful when multiple records share the same primary sort value, especially when the query also limits the number of results.
 
-Tên method có thể dài nếu có nhiều tiêu chí. Nếu quy tắc sắp xếp thay đổi theo màn hình hoặc tham số request, dùng `Sort` thay vì tạo nhiều method gần giống nhau.
+Method names can grow long with many criteria. If sort rules vary by screen or request parameter, use `Sort` instead of creating numerous nearly identical methods.
 
-## 4. First và Top: giới hạn số kết quả
+## 4. First and Top: limiting the number of results
 
-`First` và `Top` có thể dùng thay thế cho nhau để giới hạn kết quả. Có thể thêm số ngay sau từ khóa để xác định số lượng tối đa. Nếu không ghi số, giới hạn mặc định là một kết quả.
+`First` and `Top` can be used interchangeably to limit results. A number can be placed immediately after the keyword to specify the maximum count. If no number is given, the default limit is one result.
 
-| Tên method | Giới hạn |
+| Method name | Limit |
 |---|---:|
 | `findFirstByTitle(String title)` | 1 |
 | `findTopByTitle(String title)` | 1 |
 | `findFirst5ByTitle(String title)` | 5 |
 | `findTop10ByTitle(String title)` | 10 |
 
-Ví dụ tìm một phim mới nhất trong số các phim có cùng tiêu đề:
+Example finding the newest movie among movies sharing a title:
 
 ```java
 Optional<Movie> findFirstByTitleOrderByReleasedDesc(String title);
 ```
 
-Vì có `OrderByReleasedDesc`, phim phát hành gần nhất được chọn. Dùng `Optional<Movie>` thể hiện rõ trường hợp không tìm thấy kết quả.
+Because `OrderByReleasedDesc` is present, the most recently released movie is chosen. Using `Optional<Movie>` clearly expresses the case where no result is found.
 
-Ví dụ lấy ba phim mới nhất sau một năm nhất định:
+Example retrieving the three newest movies after a given year:
 
 ```java
 List<Movie> findTop3ByReleasedGreaterThanOrderByReleasedDescTitleAsc(
         Integer year);
 ```
 
-`Top3` giới hạn tối đa ba kết quả; `OrderBy` quyết định ba kết quả nào đứng đầu.
+`Top3` caps the results at three; `OrderBy` determines which three come first.
 
-### 4.1. Vì sao First/Top nên đi cùng OrderBy?
+### 4.1. Why First/Top should pair with OrderBy
 
-Nếu dùng:
+If you write:
 
 ```java
 Optional<Movie> findFirstByTitle(String title);
 ```
 
-thì method giới hạn kết quả còn một, nhưng không mô tả phim nào cần được chọn nếu có nhiều phim cùng tiêu đề. Không nên dựa vào thứ tự tự nhiên của node trong Neo4j.
+then the method limits the result to one, but does not specify which movie should be selected when multiple movies share the same title. Do not rely on the natural order of nodes in Neo4j.
 
-Nếu nghiệp vụ muốn phim mới nhất, viết:
+If business rules want the newest movie, write:
 
 ```java
 Optional<Movie> findFirstByTitleOrderByReleasedDescMovieIdAsc(String title);
 ```
 
-`released DESC` chọn năm mới nhất; `movieId ASC` làm tiêu chí phụ khi nhiều phim có cùng năm. Quy tắc này giúp kết quả có tính xác định hơn.
+`released DESC` picks the latest year; `movieId ASC` acts as a tie-breaker when multiple movies share the same year. This rule makes results deterministic.
 
-## 5. Kết hợp Distinct, OrderBy, First và Top
+## 5. Combining Distinct, OrderBy, First, and Top
 
-Các từ khóa có thể kết hợp trong cùng method subject và predicate nếu store hỗ trợ các tính năng tương ứng:
+These keywords can be combined in the same method subject and predicate if the store supports the corresponding features:
 
 ```java
 List<Person> findDistinctTop5ByActedInTitleOrderByNameAsc(String title);
 ```
 
-Có thể diễn giải:
+This can be read as:
 
-- `find`: truy vấn danh sách.
-- `Distinct`: loại bỏ kết quả Person trùng.
-- `Top5`: tối đa năm kết quả.
-- `ByActedInTitle`: lọc qua relationship `actedIn` tới property `title` của Movie.
-- `OrderByNameAsc`: sắp xếp tên tăng dần.
+- `find`: query a list.
+- `Distinct`: remove duplicate `Person` results.
+- `Top5`: at most five results.
+- `ByActedInTitle`: filter through the `actedIn` relationship to Movie's `title` property.
+- `OrderByNameAsc`: sort by name ascending.
 
-Để chọn đúng năm người theo tên, thứ tự sắp xếp cần được xác định rõ. Nếu chỉ viết `Top5` mà không có `OrderBy`, tập kết quả được giới hạn nhưng thứ tự lựa chọn không được bảo đảm theo yêu cầu nghiệp vụ.
+To pick the right five people by name, the sort order must be clearly defined. Writing `Top5` without `OrderBy` caps the result set, but selection order is not guaranteed per business requirements.
 
-## 6. Phân biệt OrderBy tĩnh với Sort động
+## 6. Distinguishing static OrderBy from dynamic Sort
 
-`OrderBy` ghi cố định tiêu chí sắp xếp trong tên method. `Sort` cho phép caller truyền thứ tự lúc gọi:
+`OrderBy` hardcodes the sort criteria in the method name. `Sort` lets the caller pass the ordering at invocation time:
 
 ```java
 List<Movie> findByReleasedGreaterThan(Integer year, Sort sort);
 ```
 
-Service có thể gọi:
+A service can call it as:
 
 ```java
 List<Movie> newestFirst = movieRepository.findByReleasedGreaterThan(
@@ -221,15 +221,15 @@ List<Movie> newestFirst = movieRepository.findByReleasedGreaterThan(
 );
 ```
 
-Chọn `OrderBy` khi thứ tự là quy tắc cố định của truy vấn. Chọn `Sort` khi nhiều màn hình hoặc use case cần sắp xếp khác nhau. Tên property trong `Sort` cần khớp property Java được mapping.
+Choose `OrderBy` when the ordering is a fixed rule of the query. Choose `Sort` when different screens or use cases require different orderings. Property names in `Sort` must match mapped Java properties.
 
-Không truyền đồng thời `Sort` và `Pageable` vào cùng method vì `Pageable` đã bao gồm thông tin sắp xếp. Các kiểu tham số đặc biệt cũng có quy tắc kết hợp riêng theo phiên bản Spring Data.
+Do not pass both `Sort` and `Pageable` to the same method because `Pageable` already includes sorting information. Special parameter types also have specific combination rules depending on the Spring Data version.
 
-## 7. Kết hợp First/Top với Pageable và Limit
+## 7. Combining First/Top with Pageable and Limit
 
-Từ SDN 8.1.x, tài liệu query methods mô tả các tham số `Pageable`, `Sort` và `Limit`. `Top` có thể kết hợp với `Pageable`: `Top` đặt giới hạn tổng thể, còn `Pageable` có thể giới hạn thêm phạm vi trang. Không kết hợp `Pageable` với `Limit` vì cả hai đều mang thông tin giới hạn; `First`/`Top` cũng không trộn với tham số `Limit` trong cùng method.
+Starting in SDN 8.1.x, query methods documentation describes `Pageable`, `Sort`, and `Limit` parameters. `Top` can be combined with `Pageable`: `Top` sets an overall cap, while `Pageable` further restricts the page slice. Do not combine `Pageable` with `Limit` because both carry limit semantics; likewise, `First`/`Top` must not be mixed with a `Limit` parameter in the same method.
 
-Ví dụ:
+Example:
 
 ```java
 Page<Movie> queryTop20ByReleasedGreaterThan(
@@ -237,41 +237,41 @@ Page<Movie> queryTop20ByReleasedGreaterThan(
         Pageable pageable);
 ```
 
-`Top20` giới hạn tập kết quả tối đa 20; `Pageable` chọn trang trong phạm vi đó. Nếu chỉ cần duyệt trang tiếp theo và không cần tổng số trang, `Slice<Movie>` có thể phù hợp hơn `Page<Movie>` vì `Page` có thể cần thêm count query để tính tổng số kết quả.
+`Top20` caps the total result set at 20; `Pageable` selects a page within that cap. If you only need to check for a next page without needing total page counts, `Slice<Movie>` can be more suitable than `Page<Movie>`, since `Page` may require an extra count query to compute total results.
 
-Nếu phiên bản SDN của dự án chưa hỗ trợ tham số `Limit`, hoặc API hiện tại khác với tài liệu mới, hãy dùng cú pháp `First`/`Top` và `Pageable` được phiên bản đó công bố. Không sao chép một method signature từ tài liệu mới vào dự án cũ mà chưa kiểm tra dependency.
+If your project's SDN version does not yet support the `Limit` parameter, or its current API differs from newer documentation, use the `First`/`Top` and `Pageable` syntax documented for that version. Never copy a method signature from newer documentation into an older project without checking dependency compatibility.
 
-## 8. Cách đọc và kiểm tra tên method
+## 8. Reading and verifying method names
 
-Khi tên method dài, hãy phân tích từng phần trước khi viết code:
+When a method name is long, break it down piece by piece before writing code:
 
 ```java
 List<Movie> findTop3ByReleasedGreaterThanOrderByReleasedDescTitleAsc(
         Integer year);
 ```
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `find` | Truy vấn entity |
-| `Top3` | Giới hạn tối đa ba kết quả |
-| `By` | Bắt đầu phần điều kiện |
+| `find` | Query entities |
+| `Top3` | Limit to at most three results |
+| `By` | Start of condition clause |
 | `ReleasedGreaterThan` | `released > year` |
-| `OrderByReleasedDesc` | Năm phát hành giảm dần |
-| `TitleAsc` | Tiêu đề tăng dần khi năm bằng nhau |
+| `OrderByReleasedDesc` | Release year descending |
+| `TitleAsc` | Title ascending when years are equal |
 
-Spring Data phân tích method khi repository infrastructure khởi tạo. Property path không hợp lệ hoặc cú pháp không được hỗ trợ có thể khiến application context thất bại ngay lúc startup. Vì vậy, hãy tạo repository method từng bước và kiểm tra lỗi khởi động thay vì chờ đến khi request đầu tiên chạy.
+Spring Data parses methods when the repository infrastructure initializes. Invalid property paths or unsupported syntax can cause the application context to fail right at startup. Therefore, add repository methods incrementally and verify startup rather than waiting until the first request runs.
 
-## 9. Khi nào nên dùng @Query thay cho derived query?
+## 9. When should you use @Query instead of a derived query?
 
-Derived query phù hợp khi điều kiện lọc, thứ tự và giới hạn có thể diễn đạt rõ bằng property của entity. Nên chuyển sang `@Query` hoặc `Neo4jClient` khi:
+Derived queries are suitable when filter conditions, ordering, and limits can be expressed clearly via entity properties. Switch to `@Query` or `Neo4jClient` when:
 
-- Câu truy vấn cần nhiều nhánh `MATCH`, `OPTIONAL MATCH` hoặc pattern graph phức tạp.
-- Cần aggregation, `collect`, `count(DISTINCT ...)` hoặc projection tùy chỉnh.
-- Cần điều khiển chính xác vị trí `DISTINCT`, `ORDER BY`, `SKIP`, `LIMIT` trong Cypher.
-- Cần truy vấn một relationship có property riêng hoặc nhiều bước `WITH`.
-- Tên method trở nên dài, khó đọc hoặc phụ thuộc vào hành vi parser khó nhận biết.
+- The query needs multiple `MATCH` or `OPTIONAL MATCH` branches or complex graph patterns.
+- Aggregations, `collect`, `count(DISTINCT ...)`, or custom projections are required.
+- Exact placement of `DISTINCT`, `ORDER BY`, `SKIP`, and `LIMIT` in Cypher must be controlled.
+- You need to query a relationship that has its own properties or multiple `WITH` steps.
+- The method name becomes long, hard to read, or relies on subtle parser behavior.
 
-Ví dụ truy vấn Cypher tường minh:
+Example explicit Cypher query:
 
 ```java
 @Query("""
@@ -284,49 +284,49 @@ Ví dụ truy vấn Cypher tường minh:
 List<Person> findTopFiveDistinctActorsForMovie(String title);
 ```
 
-Trong `@Query`, ta kiểm soát trực tiếp Cypher được gửi tới Neo4j. Cần bảo đảm phần `RETURN` tương thích với kiểu kết quả Java và các biến được tham số hóa đúng cách.
+With `@Query`, you directly control the Cypher sent to Neo4j. Ensure the `RETURN` clause is compatible with the Java return type and variables are properly parameterized.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Dùng `Top` hoặc `First` mà không có `OrderBy` | Kết quả được giới hạn nhưng không xác định theo thứ tự nghiệp vụ | Thêm tiêu chí sắp xếp và tiêu chí phụ khi cần |
-| Nhầm `Distinct` với uniqueness constraint | Vẫn có thể tạo node trùng property trong database | Tạo constraint riêng cho ID/property nghiệp vụ |
-| Dùng tên property database thay cho property Java | Parser không tìm thấy property path | Dùng tên property trong entity và mapping metadata |
-| Viết sai đường dẫn relationship | Method không được parse hoặc truy vấn sai | Đối chiếu field relationship và property của node đích |
-| Dùng `First` với return type không phù hợp | Khó biểu diễn trường hợp không có kết quả | Dùng entity đơn, `Optional<T>` hoặc collection theo nhu cầu |
-| Kết hợp `Pageable` và `Sort` | Tham số đặc biệt xung đột | Đặt `Sort` trong `Pageable` |
-| Kết hợp `Pageable` và `Limit` | Hai tham số cùng giới hạn kết quả | Chọn một cơ chế giới hạn phù hợp |
-| Giả định mọi phiên bản đều hỗ trợ cùng cú pháp | Repository có thể lỗi khi khởi tạo | Đối chiếu tài liệu đúng phiên bản và kiểm thử startup |
-| Dùng derived query cho graph traversal quá phức tạp | Method name khó bảo trì, khó kiểm soát Cypher | Dùng `@Query` hoặc `Neo4jClient` |
+| Using `Top` or `First` without `OrderBy` | Results are capped, but order is undefined for business rules | Add sort criteria and tie-breakers when needed |
+| Confusing `Distinct` with a uniqueness constraint | Duplicate-property nodes can still be created in the database | Create separate constraints for IDs/business properties |
+| Using database property names instead of Java properties | Parser cannot find the property path | Use property names from the entity and mapping metadata |
+| Writing an incorrect relationship path | Method fails to parse or queries the wrong path | Check the relationship field and target node property |
+| Using `First` with an inappropriate return type | Hard to represent missing results | Use a single entity, `Optional<T>`, or collection as needed |
+| Combining `Pageable` and `Sort` | Special parameters conflict | Put `Sort` inside `Pageable` |
+| Combining `Pageable` and `Limit` | Two parameters both limit results | Pick one appropriate limiting mechanism |
+| Assuming all versions support the same syntax | Repository may fail at initialization | Check version-specific docs and test startup |
+| Using derived queries for overly complex graph traversals | Method name is hard to maintain, Cypher is hard to control | Use `@Query` or `Neo4jClient` |
 
-## 11. Checklist trước khi sử dụng
+## 11. Pre-use checklist
 
-- Kiểm tra phiên bản Spring Data Neo4j thực tế được resolve trong dự án.
-- Xác nhận `Distinct`, `OrderBy`, `First` và `Top` nằm trong khả năng của phiên bản/store.
-- Dùng đúng tên property Java và đường dẫn relationship đã mapping.
-- Thêm `OrderBy` rõ ràng khi dùng `First` hoặc `Top`.
-- Thêm tiêu chí phụ để kết quả ổn định khi giá trị sắp xếp chính bằng nhau.
-- Chọn return type phù hợp: `Optional<T>`, `T` hoặc `List<T>`.
-- Không nhầm `Distinct` với uniqueness constraint ở database.
-- Không kết hợp các tham số đặc biệt bị loại trừ như `Pageable` với `Sort` riêng hoặc `Limit`.
-- Kiểm tra repository được tạo thành công khi application context khởi động.
-- Dùng `@Query` khi cần kiểm soát Cypher chi tiết hơn.
+- Check the actual Spring Data Neo4j version resolved in your project.
+- Confirm `Distinct`, `OrderBy`, `First`, and `Top` are supported by your version/store.
+- Use exact Java property names and mapped relationship paths.
+- Add an explicit `OrderBy` when using `First` or `Top`.
+- Add tie-breaker sort fields so results stay deterministic when primary sort values match.
+- Pick the right return type: `Optional<T>`, `T`, or `List<T>`.
+- Do not confuse `Distinct` with a database uniqueness constraint.
+- Do not combine mutually exclusive special parameters like `Pageable` with a separate `Sort` or `Limit`.
+- Verify the repository initializes cleanly when the application context starts.
+- Use `@Query` when finer Cypher control is needed.
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercises
 
-1. Viết `findDistinctByActedInTitle(String title)` để tìm danh sách người duy nhất tham gia một phim.
-2. Viết `findByReleasedGreaterThanOrderByReleasedDescTitleAsc(Integer year)` để sắp xếp phim theo năm và tiêu đề.
-3. Viết `findFirstByTitleOrderByReleasedDesc(String title)` trả về `Optional<Movie>` và giải thích phim nào được chọn.
-4. Viết `findTop3ByReleasedGreaterThanOrderByReleasedDescTitleAsc(Integer year)` để lấy ba phim mới nhất.
-5. Kết hợp `Distinct` và `Top` cho truy vấn người theo đường dẫn relationship; kiểm tra method trên đúng phiên bản SDN.
-6. Thay `OrderBy` tĩnh bằng tham số `Sort` để cho phép caller chọn thứ tự.
-7. Tạo truy vấn `@Query` có `RETURN DISTINCT`, `ORDER BY` và `LIMIT`; so sánh độ rõ ràng với derived query.
-8. Cố ý viết sai tên property trong method, quan sát lỗi khi repository khởi tạo và sửa lại.
+1. Write `findDistinctByActedInTitle(String title)` to find a unique list of people who acted in a movie.
+2. Write `findByReleasedGreaterThanOrderByReleasedDescTitleAsc(Integer year)` to sort movies by year and title.
+3. Write `findFirstByTitleOrderByReleasedDesc(String title)` returning `Optional<Movie>` and explain which movie is selected.
+4. Write `findTop3ByReleasedGreaterThanOrderByReleasedDescTitleAsc(Integer year)` to fetch the three newest movies.
+5. Combine `Distinct` and `Top` to query people across a relationship path; verify the method on your exact SDN version.
+6. Replace static `OrderBy` with a `Sort` parameter to let callers choose the ordering.
+7. Create a `@Query` method with `RETURN DISTINCT`, `ORDER BY`, and `LIMIT`; compare its readability with a derived query.
+8. Intentionally misspell a property name in a method, observe the repository startup error, and fix it.
 
-Khi hoàn thành, bạn cần phân tích được subject và predicate của tên method, hiểu `Distinct` loại bỏ kết quả trùng, `OrderBy` xác định thứ tự và `First`/`Top` giới hạn số dòng trả về. Quan trọng hơn, bạn biết đối chiếu khả năng của phiên bản SDN đang dùng để chọn derived query phù hợp hoặc chuyển sang Cypher tường minh khi cần kiểm soát sâu hơn.
+Upon completion, you should be able to break down the subject and predicate of a method name, understand how `Distinct` removes duplicate results, how `OrderBy` specifies ordering, and how `First`/`Top` limit returned rows. More importantly, you know how to check your SDN version's capabilities to choose an appropriate derived query or switch to explicit Cypher when deeper control is required.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Defining Query Methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)
 - [Spring Data Neo4j — Repository Query Keywords](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-keywords-reference.html)

@@ -1,158 +1,158 @@
-# Heartbeat, phát hiện mất kết nối và thời gian phục hồi
+# Heartbeat, Disconnection Detection, and Recovery Time
 
-Trong một hệ thống dùng **RabbitMQ và Spring AMQP**, kết nối giữa ứng dụng và broker có thể mất bất cứ lúc nào: broker khởi động lại, mạng đứt ngắn hạn, thiết bị mạng âm thầm loại bỏ kết nối TCP nhàn rỗi, JVM bị dừng lâu do GC, hoặc broker không kịp phản hồi khi tài nguyên cạn. Một socket còn mở ở phía ứng dụng **không đồng nghĩa** đường truyền tới broker vẫn hoạt động.
+In a system using **RabbitMQ and Spring AMQP**, the connection between the application and the broker can drop at any time: broker restarts, brief network interruptions, network appliances silently dropping idle TCP connections, long JVM GC pauses, or an exhausted broker failing to respond promptly. An open socket on the application side **does not mean** the path to the broker is still working.
 
-Vấn đề vận hành không dừng ở “ứng dụng có kết nối lại được không”. Cần biết **khi nào phát hiện lỗi, bao lâu bắt đầu thử lại, khi nào consumer thực sự nhận message trở lại, và các message đang gửi hoặc đang xử lý có kết quả gì**. Những khoảng thời gian và trạng thái không chắc chắn này quyết định độ tin cậy đầu cuối.
+Operational reliability does not end at "can the application reconnect?" You need to know **when failures are detected, how long until retries begin, when consumers actually start receiving messages again, and what happened to messages that were in-flight or being processed**. These intervals and uncertainty windows determine end-to-end reliability.
 
-Bài thuộc chương **Phục hồi kết nối** của module **SPRING_AMQP**. Nội dung liên kết cơ chế heartbeat RabbitMQ với `CachingConnectionFactory`, `RabbitTemplate`, `@RabbitListener`, exchange–queue–binding, publisher confirms, acknowledgment, retry, dead-letter và quan sát hệ thống. Mục tiêu là thiết kế phục hồi kết nối có thể đo lường, đồng thời xử lý an toàn nguy cơ **mất message, gửi lại trùng và xử lý trùng**.
+This lesson belongs to the **Connection Recovery** chapter of the **SPRING_AMQP** module. It connects RabbitMQ's heartbeat mechanism with `CachingConnectionFactory`, `RabbitTemplate`, `@RabbitListener`, exchanges–queues–bindings, publisher confirms, acknowledgments, retries, dead-lettering, and system observability. The goal is to design measurable connection recovery while safely handling risks of **lost messages, duplicate publishes, and duplicate processing**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao TCP có thể rơi vào trạng thái *half-open* và heartbeat AMQP giúp phát hiện kết nối không còn hoạt động.
-2. Phân biệt **heartbeat timeout**, **connection timeout**, **thời gian chờ thử kết nối lại**, **consumer recovery** và **message retry**.
-3. Cấu hình heartbeat cho RabbitMQ/Spring Boot; hiểu cách hai phía thương lượng giá trị heartbeat.
-4. Nêu rõ vai trò của Spring AMQP trong phục hồi connection, channel, listener và khai báo topology; tránh cấu hình hai cơ chế recovery chồng chéo.
-5. Xây timeline đo **thời gian gián đoạn đầu cuối**, không đánh đồng thời gian mở lại socket với thời gian xử lý trở lại.
-6. Nhận diện kết quả publish chưa xác định sau mất kết nối và thiết kế publisher confirms/returns cùng outbox.
-7. Giải thích vì sao consumer có thể nhận lại message sau DB commit nhưng trước ACK, rồi sử dụng idempotency để ngăn tác dụng phụ trùng.
-8. Kiểm thử restart broker, mất mạng, heartbeat false positive và phục hồi topology bằng các thước đo cụ thể.
+1. Explain why TCP can enter a *half-open* state and how AMQP heartbeats help detect dead connections.
+2. Distinguish **heartbeat timeout**, **connection timeout**, **reconnect retry delay**, **consumer recovery**, and **message retry**.
+3. Configure heartbeats for RabbitMQ/Spring Boot; understand how both sides negotiate the heartbeat value.
+4. State Spring AMQP's role in recovering connections, channels, listeners, and topology declarations; avoid configuring two overlapping recovery mechanisms.
+5. Build a timeline to measure **end-to-end downtime**, without equating socket reopening time with processing recovery time.
+6. Identify uncertain publish outcomes after connection loss and design publisher confirms/returns together with an outbox.
+7. Explain why a consumer may receive a message again after DB commit but before ACK, and use idempotency to prevent duplicate side effects.
+8. Test broker restarts, network blackholes, heartbeat false positives, and topology recovery with concrete metrics.
 
-## 2. Tình huống: kết nối trông vẫn bình thường nhưng message ngừng đi
+## 2. Scenario: The Connection Looks Healthy, Yet Messages Stop Flowing
 
-Giả sử dịch vụ Order có hai thành phần:
+Suppose the Order service has two components:
 
-- `RabbitTemplate` publish sự kiện `OrderPaid` đến `orders.events.exchange` theo routing key `order.paid`.
-- `@RabbitListener` của Inventory đọc từ `inventory.order-paid.queue` và cập nhật tồn kho.
+- `RabbitTemplate` publishes the `OrderPaid` event to `orders.events.exchange` with routing key `order.paid`.
+- Inventory's `@RabbitListener` reads from `inventory.order-paid.queue` and updates stock.
 
-Một thiết bị mạng làm mất đường truyền trong lúc không có dữ liệu trao đổi. Ở thời điểm đó, cả JVM lẫn broker có thể chưa biết ngay rằng phía kia đã không còn liên lạc được.
+A network appliance drops the path while no traffic is being exchanged. At that moment, neither the JVM nor the broker may immediately realize the other side is unreachable.
 
 ~~~mermaid
 sequenceDiagram
     participant P as Spring AMQP application
     participant N as Network
     participant B as RabbitMQ
-    P->>B: Kết nối AMQP đã hoạt động
-    Note over N: Đường truyền lỗi / half-open
-    P--xB: TCP traffic không tới được broker
-    Note over P,B: Heartbeat định kỳ hoặc traffic khác
-    Note over P,B: Một phía phát hiện mất hoạt động
-    P->>P: Đóng connection/channel lỗi
-    P->>B: Thử thiết lập kết nối mới
-    B-->>P: Kết nối AMQP mới thành công
-    P->>P: Khôi phục listener và consumer
-    B->>P: Delivery tiếp tục
+    P->>B: AMQP connection active
+    Note over N: Path broken / half-open
+    P--xB: TCP traffic cannot reach broker
+    Note over P,B: Periodic heartbeat or other traffic
+    Note over P,B: One side detects inactivity
+    P->>P: Close broken connection/channel
+    P->>B: Attempt to establish new connection
+    B-->>P: New AMQP connection succeeds
+    P->>P: Restore listeners and consumers
+    B->>P: Delivery resumes
 ~~~
 
-Nếu không có heartbeat, một kết nối TCP half-open có thể tồn tại khá lâu tùy hệ điều hành và thiết bị mạng. **TCP keepalive** có thể hỗ trợ, nhưng các khoảng thời gian mặc định ở tầng hệ điều hành thường không được thiết kế cho phát hiện nhanh mất kết nối ứng dụng. Heartbeat AMQP là một công cụ bổ sung để nhận biết kết nối không còn trao đổi frame.
+Without heartbeats, a half-open TCP connection can linger for quite a long time depending on the operating system and network equipment. **TCP keepalive** can help, but default OS intervals are rarely tuned for fast detection of dead application connections. AMQP heartbeats act as a complementary mechanism to detect when a connection is no longer exchanging frames.
 
-**Lưu ý:** không phải sự cố nào cũng chờ tới heartbeat. Lỗi socket rõ ràng, broker chủ động đóng connection, exception khi publish hoặc kết nối bị reset có thể được phát hiện ngay. Heartbeat chủ yếu giúp nhận diện trường hợp kết nối im lặng mà ứng dụng chưa nhận được tín hiệu đóng.
+**Note:** Not every failure waits for a heartbeat. Explicit socket errors, active broker connection closures, publish exceptions, or connection resets can be detected immediately. Heartbeats mainly catch silent outages where the application has received no close signal.
 
-## 3. Heartbeat AMQP là gì?
+## 3. What Is an AMQP Heartbeat?
 
-RabbitMQ hỗ trợ **heartbeat** ở cấp **AMQP connection**. Sau khi connection được mở, hai phía có thể trao đổi heartbeat frames để chứng minh đường truyền còn hoạt động. Các frame AMQP thông thường cũng được tính là hoạt động của connection; khi liên tục có traffic, không nhất thiết phải gửi riêng một frame heartbeat đúng mỗi chu kỳ.
+RabbitMQ supports **heartbeats** at the **AMQP connection** level. Once a connection is open, both peers can exchange heartbeat frames to prove the link is alive. Regular AMQP frames also count as connection activity; when traffic is continuous, separate heartbeat frames do not necessarily need to be sent every cycle.
 
-Một cách hiểu cơ bản:
+Basic mental model:
 
-- **Heartbeat timeout** là khoảng thời gian phát hiện mất hoạt động được các phía thương lượng, tính bằng giây.
-- Heartbeat frames thường được gửi xấp xỉ **mỗi nửa heartbeat timeout** khi connection không có traffic khác.
-- Nếu hai chu kỳ heartbeat liên tiếp không có tín hiệu hoạt động phù hợp, phía giám sát có thể kết luận peer không phản hồi và đóng connection.
-- Thời gian phát hiện thực tế phụ thuộc vào thời điểm traffic cuối cùng, scheduler, tải hệ thống và tình huống mạng; **không phải một deadline chính xác tuyệt đối**.
+- **Heartbeat timeout** is the negotiated inactivity detection interval, measured in seconds.
+- Heartbeat frames are typically sent approximately **every half of the heartbeat timeout** when the connection has no other traffic.
+- If two consecutive heartbeat cycles pass with no valid activity, the monitoring peer may conclude the other side is unresponsive and close the connection.
+- Actual detection time depends on the timestamp of the last traffic, scheduler behavior, system load, and network conditions; it is **not an exact hard deadline**.
 
-Ví dụ, nếu negotiated heartbeat timeout là 30 giây thì heartbeat có thể được gửi khoảng 15 giây một lần trong thời gian nhàn rỗi. Đừng đọc cấu hình `30` thành “cứ 30 giây mới gửi một heartbeat” hoặc “chắc chắn phát hiện mọi lỗi sau đúng 30 giây”.
+For example, if the negotiated heartbeat timeout is 30 seconds, heartbeats may be sent roughly every 15 seconds while idle. Do not interpret a setting of `30` as "a heartbeat is only sent once every 30 seconds" or "every failure is guaranteed to be detected in exactly 30 seconds."
 
-### 3.1. Giá trị heartbeat được thương lượng
+### 3.1. Negotiated Heartbeat Value
 
-RabbitMQ server và AMQP client đều có giá trị heartbeat đề xuất. Theo quy tắc thương lượng thường dùng của RabbitMQ:
+Both the RabbitMQ server and the AMQP client propose a heartbeat value. Under RabbitMQ's standard negotiation rules:
 
-- Nếu **cả hai giá trị khác 0**, chọn giá trị **nhỏ hơn**.
-- Nếu **một phía bằng 0**, phía còn lại khác 0, dùng giá trị khác 0.
-- Nếu **cả hai đều bằng 0**, heartbeat được tắt.
+- If **both values are non-zero**, the **smaller** value is chosen.
+- If **one side is 0** and the other is non-zero, the non-zero value is used.
+- If **both are 0**, heartbeats are disabled.
 
-Bởi vậy, đặt heartbeat phía client bằng 30 giây **không nhất thiết** khiến connection dùng đúng 30 giây nếu phía server đề xuất một giá trị dương nhỏ hơn. Cần kiểm tra negotiated value trên connection thực, thay vì chỉ nhìn file cấu hình.
+Thus, setting a 30-second client heartbeat **does not guarantee** the connection uses 30 seconds if the server proposes a smaller positive value. Always inspect the negotiated value on the live connection instead of reading config files alone.
 
-| Client đề xuất | Broker đề xuất | Heartbeat được thương lượng |
+| Client Proposed | Broker Proposed | Negotiated Heartbeat |
 | ---: | ---: | ---: |
 | 30 s | 60 s | 30 s |
 | 60 s | 20 s | 20 s |
 | 0 s | 60 s | 60 s |
-| 0 s | 0 s | Tắt |
+| 0 s | 0 s | Disabled |
 
-**Không nên tắt heartbeat** chỉ để che một sự cố thời gian chờ. Khi cả hai phía đặt 0, kết nối half-open có thể khó được nhận diện hơn, làm thời gian khôi phục tăng mạnh.
+**Do not disable heartbeats** just to mask a timeout issue. When both sides set 0, half-open connections become harder to detect, greatly increasing recovery time.
 
-### 3.2. Vì sao heartbeat quá thấp có thể phản tác dụng?
+### 3.2. Why Can Too Low a Heartbeat Backfire?
 
-Một timeout quá ngắn có thể làm RabbitMQ/người tiêu thụ báo mất kết nối trong khi mạng chỉ chậm tạm thời. Nguyên nhân thường gặp:
+An overly short timeout can cause RabbitMQ or consumers to report connection loss when the network is merely experiencing brief latency. Common triggers include:
 
-- JVM có các đợt **stop-the-world GC** kéo dài hoặc thread bị nghẽn CPU.
-- Máy chạy container bị **CPU throttling**; ứng dụng không được lập lịch kịp để xử lý frame.
-- Network packet bị trễ hoặc mất theo burst.
-- Broker quá tải, I/O chậm hoặc tiến trình không được lập lịch đều.
-- Hệ thống đang tạm bị nghẽn hoặc flow control, cần phân biệt với lỗi kết nối thật.
+- Long JVM **stop-the-world GC** pauses or CPU-starved threads.
+- Container **CPU throttling** preventing the application from being scheduled in time to process frames.
+- Bursty network packet delays or loss.
+- An overloaded broker, slow I/O, or uneven process scheduling.
+- Temporary congestion or flow control, which must be distinguished from an actual connection drop.
 
-Một heartbeat timeout quá thấp dễ gây vòng **disconnect → reconnect → redeclare/consumer recovery → disconnect**, làm sự cố nặng hơn. Giá trị cực nhỏ như 1–2 giây thường có nguy cơ *false positive* cao trong hệ thống thông thường.
+Too low a heartbeat timeout easily triggers a **disconnect → reconnect → redeclare/consumer recovery → disconnect** cycle, making the incident worse. Very small values like 1–2 seconds carry a high risk of *false positives* in ordinary environments.
 
-Ngược lại, timeout quá cao làm tăng thời gian phát hiện đứt đường truyền im lặng. Cần chọn theo **đặc điểm mạng, thời gian GC, tải broker, yêu cầu failover và độ trễ khôi phục thực tế**. Các giá trị như 20–60 giây là điểm bắt đầu thực dụng để thử nghiệm tùy môi trường, không phải cam kết chung cho mọi hệ thống.
+Conversely, an overly high timeout delays detection of silent link drops. Choose based on **network characteristics, GC pause durations, broker load, failover requirements, and practical recovery latency**. Values around 20–60 seconds are a pragmatic starting point for environment testing, not a universal guarantee.
 
-### 3.3. Heartbeat không phải health check nghiệp vụ
+### 3.3. Heartbeats Are Not Business Health Checks
 
-Heartbeat chỉ cho biết **connection còn trao đổi được AMQP frames**. Nó không chứng minh:
+Heartbeats only prove that **the connection can still exchange AMQP frames**. They do not prove that:
 
-- Exchange và binding đúng.
-- Message đã route tới queue đích.
-- Listener vẫn xử lý đủ nhanh.
-- Database đích còn hoạt động.
-- Có ACK cho mọi message nghiệp vụ.
-- Queue không bị backlog hoặc DLQ không tăng.
+- Exchanges and bindings are correct.
+- Messages are routed to the target queue.
+- Listeners are processing fast enough.
+- The target database is healthy.
+- Every business message is getting ACKed.
+- Queues have no backlog or DLQs are not growing.
 
-Do đó cần đo heartbeat/connection **cùng với** publish confirm, consumer trạng thái, message lag và lỗi nghiệp vụ.
+Therefore, monitor heartbeat/connection metrics **alongside** publish confirms, consumer states, message lag, and business errors.
 
-## 4. Phân biệt các khoảng thời gian liên quan phục hồi
+## 4. Distinguishing Recovery-Related Time Intervals
 
-Trong tài liệu vận hành, chữ “timeout” dễ bị dùng cho nhiều cơ chế không giống nhau:
+In operational docs, the word "timeout" is easily overloaded for very different mechanisms:
 
-| Thông số/cơ chế | Bắt đầu khi nào? | Ý nghĩa chính |
+| Parameter/Mechanism | When Does It Start? | Primary Meaning |
 | --- | --- | --- |
-| **Heartbeat timeout** | Trong connection AMQP đã thiết lập | Phát hiện peer không còn trao đổi frame |
-| **Connection timeout** | Khi client cố mở TCP connection đến broker | Giới hạn thời gian mở một kết nối mới |
-| **Connection retry/backoff** | Sau một lần thử mở kết nối hoặc khôi phục thất bại | Quy định khi nào thử lại và có thể tăng khoảng cách thử |
-| **Listener recovery interval** | Khi listener container không thể tiếp tục tiêu thụ và cần recovery | Khoảng cách giữa các lần container phục hồi, tùy loại container |
-| **Publisher confirm timeout** | Sau publish đang chờ xác nhận từ broker | Giới hạn thời gian caller chờ kết quả publish; timeout không suy ra chắc chắn broker chưa nhận |
-| **Reply timeout** | Với `convertSendAndReceive()` hoặc request–reply | Thời gian client chờ reply của một request |
-| **Message retry backoff** | Sau khi business handler xử lý message thất bại | Tạm chờ trước khi thử lại xử lý message |
+| **Heartbeat timeout** | On an established AMQP connection | Detects that the peer is no longer exchanging frames |
+| **Connection timeout** | When the client attempts to open a TCP connection to the broker | Time limit for establishing a single new connection |
+| **Connection retry/backoff** | After a failed connection or recovery attempt | Governs when to retry and optionally increases retry spacing |
+| **Listener recovery interval** | When a listener container cannot continue consuming and needs recovery | Spacing between container recovery attempts, depending on container type |
+| **Publisher confirm timeout** | After publishing while awaiting broker confirmation | How long the caller waits for publish confirmation; timeout does not prove the broker never received it |
+| **Reply timeout** | With `convertSendAndReceive()` or request–reply | How long the client waits for a request reply |
+| **Message retry backoff** | After a business handler fails to process a message | Pause before retrying message processing |
 
-**Heartbeat/reconnect retry không thay thế message retry.** Ví dụ kết nối hoạt động tốt nhưng database đích lỗi thì đó là **lỗi xử lý message**; còn consumer không thể mở socket đến broker là **lỗi connection**. Một cấu hình retry nghiệp vụ `RetryInterceptorBuilder` không tự giảm thời gian phát hiện mạng đứt.
+**Heartbeat/reconnect retries do not replace message retries.** For instance, if the connection is healthy while the target database is down, that is a **message processing error**; if a consumer cannot open a socket to the broker, that is a **connection error**. A business retry config like `RetryInterceptorBuilder` will not shorten network outage detection time.
 
-## 5. Kiến trúc Spring AMQP khi kết nối bị mất
+## 5. Spring AMQP Architecture During Connection Loss
 
-Trong ứng dụng Spring Boot dùng `spring-boot-starter-amqp`, thành phần phổ biến là:
+In a Spring Boot app using `spring-boot-starter-amqp`, the common components are:
 
-- **`CachingConnectionFactory`**: quản lý RabbitMQ connection/channel và cache tài nguyên để tái sử dụng khi còn hợp lệ.
-- **`RabbitTemplate`**: mở hoặc dùng channel phù hợp để publish/request–reply.
-- **`SimpleMessageListenerContainer`** hoặc **`DirectMessageListenerContainer`**: tạo consumer, quản lý delivery, ACK và phục hồi tiêu thụ.
-- **`RabbitAdmin`**: có thể tự khai báo lại các bean exchange, queue và binding được quản lý khi tạo connection mới.
-- **RabbitMQ Java client**: tầng giao thức/socket mà Spring AMQP sử dụng.
+- **`CachingConnectionFactory`**: manages RabbitMQ connections/channels and caches resources for reuse while valid.
+- **`RabbitTemplate`**: acquires or uses an appropriate channel for publishing/request–reply.
+- **`SimpleMessageListenerContainer`** or **`DirectMessageListenerContainer`**: creates consumers, manages deliveries, ACKs, and consumption recovery.
+- **`RabbitAdmin`**: can re-declare managed exchange, queue, and binding beans when a new connection is created.
+- **RabbitMQ Java client**: the protocol/socket layer used by Spring AMQP.
 
-### 5.1. Ai chịu trách nhiệm recovery?
+### 5.1. Who Owns Recovery?
 
-RabbitMQ Java client có tính năng **automatic connection/topology recovery** riêng. Spring AMQP cũng có các cơ chế quản lý và phục hồi connection, consumer, topology của chính framework.
+The RabbitMQ Java client has its own **automatic connection/topology recovery** feature. Spring AMQP also has its own framework mechanisms for managing and recovering connections, consumers, and topology.
 
-Khi dùng Spring AMQP theo cách thông thường, **để framework quản lý recovery** thay vì bật thêm một lớp auto-recovery độc lập rồi giả định hai lớp luôn phối hợp đúng. Spring AMQP thường vô hiệu hóa chức năng automatic recovery của RabbitMQ Java client khi quản lý connection qua `CachingConnectionFactory`. Cách hoạt động cụ thể cần kiểm chứng với phiên bản Spring AMQP/RabbitMQ Java client thực tế.
+In standard Spring AMQP usage, **let the framework manage recovery** instead of enabling a second independent auto-recovery layer and assuming both always coordinate cleanly. Spring AMQP typically disables the RabbitMQ Java client's automatic recovery when managing connections via `CachingConnectionFactory`. Verify exact behavior against your specific Spring AMQP and RabbitMQ Java client versions.
 
-Hệ quả thực tiễn:
+Practical consequences:
 
-1. Khi connection hỏng, connection factory phải loại bỏ/không dùng lại connection/channel lỗi.
-2. Listener container phát hiện consumer không còn hợp lệ và thử mở consumer/channel lại.
-3. RabbitTemplate có thể tạo connection/channel mới cho các lần publish tiếp theo khi broker sẵn sàng.
-4. RabbitAdmin (nếu được cấu hình/cho phép) có thể khai báo lại topology được quản lý.
-5. Ứng dụng phải xử lý **kết quả publish/ACK không chắc chắn** và những message có thể được giao lại.
+1. When a connection breaks, the connection factory must discard/avoid reusing broken connections and channels.
+2. The listener container detects invalid consumers and attempts to reopen consumers/channels.
+3. `RabbitTemplate` can create a new connection/channel for subsequent publishes once the broker is ready.
+4. `RabbitAdmin` (when configured/enabled) can re-declare managed topology.
+5. The application must handle **uncertain publish/ACK outcomes** and messages that may be redelivered.
 
-**Recovery không phải “tiếp tục chính xác vị trí cũ”.** Channel mới có delivery tag mới; bản tin chưa ACK có thể redeliver; confirm đang chờ trên channel cũ không thể mặc định là confirm thành công.
+**Recovery does not mean "resuming from the exact prior position."** A new channel has a fresh delivery tag sequence; unacked messages may be redelivered; confirms pending on an old channel cannot be assumed successful.
 
-### 5.2. Cấu hình ví dụ trong Spring Boot
+### 5.2. Example Configuration in Spring Boot
 
-Ví dụ cấu hình cho Spring Boot 3.x; property cụ thể cần đối chiếu với phiên bản framework đang dùng:
+Example configuration for Spring Boot 3.x; verify exact property names against your framework version:
 
 ~~~yaml
 spring:
@@ -160,14 +160,14 @@ spring:
     host: localhost
     port: 5672
 
-    # Duration. Client yêu cầu heartbeat 30 giây;
-    # giá trị thực vẫn phải thương lượng với RabbitMQ.
+    # Duration. Client requests a 30-second heartbeat;
+    # actual value is still negotiated with RabbitMQ.
     requested-heartbeat: 30s
 
-    # Giới hạn một lần thiết lập TCP connection.
+    # Limit for a single TCP connection establishment attempt.
     connection-timeout: 5s
 
-    # Phục vụ phát hiện publish không chắc chắn/sai routing.
+    # Used to detect uncertain publishes and routing failures.
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
@@ -181,11 +181,11 @@ spring:
         max-concurrency: 4
 ~~~
 
-Phần này **không** đặt `listener.simple.retry.enabled` vì retry xử lý message là một quyết định riêng. Thời gian connection recovery của listener có thể cần cấu hình qua container factory nếu mục tiêu là thử lại theo một lịch khác mặc định.
+This snippet **omits** `listener.simple.retry.enabled` because message-processing retry is a separate decision. Listener connection recovery timing may need to be configured on the container factory if you want a custom retry schedule instead of the default.
 
-Nếu ứng dụng lấy địa chỉ broker từ nhiều node, load balancer hoặc cluster service, cần kiểm tra cơ chế DNS/định tuyến của môi trường. Reconnect vào cùng địa chỉ không chứng minh rằng broker đã sẵn sàng accept AMQP hoặc queue đã có leader hoạt động.
+If the application resolves broker addresses across multiple nodes, a load balancer, or a cluster service, verify the environment's DNS/routing behavior. Reconnecting to the same address does not prove the broker is ready to accept AMQP traffic or that a queue has an active leader.
 
-### 5.3. Listener factory với recovery interval có chủ đích
+### 5.3. Listener Factory with Explicit Recovery Interval
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -209,41 +209,41 @@ public class RabbitListenerRecoveryConfig {
         factory.setPrefetchCount(20);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // Khoảng cách giữa các lần consumer/container
-        // thử khôi phục, không phải heartbeat timeout.
+        // Interval between consumer/container recovery attempts,
+        // NOT the heartbeat timeout.
         factory.setRecoveryInterval(5_000L);
         return factory;
     }
 }
 ~~~
 
-Ví dụ trên dùng **Simple** listener container. Với `DirectMessageListenerContainer`, chiến lược quản lý consumer và các setter recovery khác, nên không sao chép tham số từ Simple container sang Direct container mà không kiểm tra API.
+The example above uses the **Simple** listener container. With `DirectMessageListenerContainer`, consumer management strategies and recovery setters differ, so do not copy settings from Simple to Direct without checking the API.
 
-**Một điều quan trọng:** `recoveryInterval=5_000 ms` không có nghĩa “mất mạng đúng 5 giây là consumer hoạt động lại”. Nó chỉ tham gia lịch thử recovery, trong khi phát hiện lỗi, mở socket, AMQP handshake, topology và broker readiness cần thêm thời gian.
+**Important:** `recoveryInterval=5_000 ms` does not mean "if the network drops for 5 seconds, the consumer is back in 5 seconds." It only controls the recovery attempt schedule, while failure detection, socket setup, AMQP handshakes, topology checks, and broker readiness take additional time.
 
-## 6. Phân rã thời gian phục hồi đầu cuối
+## 6. Breaking Down End-to-End Recovery Time
 
-Có thể chia thời gian gián đoạn từ lúc đường truyền thực sự hỏng đến khi một message mới được xử lý và commit thành công thành các đoạn:
+We can divide the outage duration—from the moment the link actually breaks until a new message is processed and committed successfully—into distinct segments:
 
 ~~~text
-t0: Đường truyền hỏng
+t0: Link fails
   |
-  +-- T_detect ------> Ứng dụng nhận biết connection/channel không còn dùng được
+  +-- T_detect ------> Application detects connection/channel is unusable
   |
-  +-- T_backoff -----> Tới lượt thử recovery
+  +-- T_backoff -----> Recovery attempt begins
   |
-  +-- T_connect -----> TCP + TLS (nếu có) + AMQP handshake thành công
+  +-- T_connect -----> TCP + TLS (if used) + AMQP handshake succeeds
   |
-  +-- T_topology ----> Exchange/queue/binding cần thiết đã sẵn sàng
+  +-- T_topology ----> Required exchanges/queues/bindings are ready
   |
-  +-- T_consumer ----> Consumer đăng ký và bắt đầu nhận delivery
+  +-- T_consumer ----> Consumer registers and begins receiving deliveries
   |
-  +-- T_process -----> Message được xử lý và DB commit
+  +-- T_process -----> Message is processed and DB commits
   v
-t1: Luồng nghiệp vụ hoạt động trở lại
+t1: Business flow is operating again
 ~~~
 
-Để lập ngân sách thời gian (time budget), có thể ước tính:
+For time budgeting, you can estimate:
 
 \[
 T_{\text{end-to-end}} \approx T_{\text{detect}} +
@@ -252,81 +252,81 @@ T_{\text{topology}} + T_{\text{consumer}} +
 T_{\text{process}}
 \]
 
-Đây là mô hình để **phân tích**, không phải công thức bảo đảm thời gian khôi phục tuyệt đối. Các giai đoạn có thể chồng lấn, lặp lại hoặc chịu ảnh hưởng của nhiều retry. Nếu broker chưa sẵn sàng, `T_backoff + T_connect` có thể xảy ra nhiều vòng.
+This is a model for **analysis**, not an exact recovery-time guarantee. Phases may overlap, repeat, or span multiple retries. While the broker remains unavailable, `T_backoff + T_connect` can repeat for several cycles.
 
-### 6.1. Một ví dụ đo được
+### 6.1. A Measurable Example
 
-Giả sử hệ thống đo thấy, trong **một lần thử nghiệm**:
+Suppose a system records the following during **one test run**:
 
-| Mốc đo | Giá trị minh họa |
+| Milestone | Illustrative Value |
 | --- | ---: |
-| Network failure xảy ra | `t=0s` |
-| Ứng dụng phát hiện failure | `t=24s` |
-| Recovery attempt phù hợp bắt đầu | `t=27s` |
-| AMQP connection mới hoạt động | `t=29s` |
-| Consumer mới có delivery | `t=31s` |
-| Transaction đầu tiên sau phục hồi commit | `t=32s` |
+| Network failure occurs | `t=0s` |
+| Application detects failure | `t=24s` |
+| Eligible recovery attempt starts | `t=27s` |
+| New AMQP connection opens | `t=29s` |
+| New consumer receives first delivery | `t=31s` |
+| First post-recovery transaction commits | `t=32s` |
 
-Trong lần thử này, mất khoảng **32 giây** để phục hồi đường xử lý nghiệp vụ. Không thể kết luận từ đó “heartbeat=30s nghĩa là downtime luôn 32s”; đây chỉ là số liệu của một scenario với tải và thời điểm ngắt mạng cụ thể.
+In this run, it took roughly **32 seconds** to restore the business processing pipeline. You cannot conclude from this that "heartbeat=30s always means 32s downtime"; these numbers belong to one scenario with its specific traffic and disconnect timing.
 
-Nên ghi riêng:
+Track these separately:
 
 - `time_to_detect_connection_failure`;
 - `time_to_open_new_connection`;
 - `time_to_first_consumer_delivery`;
 - `time_to_first_successful_processing`;
-- `oldest_queued_message_age` sau khi khôi phục.
+- `oldest_queued_message_age` after recovery.
 
-Nếu queue tích backlog lớn khi ngắt mạng, thời gian **xử lý hết backlog** còn dài hơn thời gian có delivery đầu tiên.
+If a large backlog builds up during the outage, the time to **drain the backlog** will exceed the time to first delivery.
 
-### 6.2. Downtime và thời gian bắt kịp backlog
+### 6.2. Downtime and Backlog Catch-Up Time
 
-Giả sử trong lúc mất kết nối, producer vẫn gửi vào broker được với tốc độ 100 message/s và consumer ngừng 30 giây. Queue tích thêm khoảng:
+Suppose during the outage, producers continue publishing to the broker at 100 messages/s while consumers are down for 30 seconds. The queue accumulates roughly:
 
 \[
-B = 100 \times 30 = 3{,}000\ \text{message}
+B = 100 \times 30 = 3{,}000\ \text{messages}
 \]
 
-Khi consumer phục hồi và xử lý 150 message/s, trong khi producer vẫn gửi 100 message/s, tốc độ xử lý phần tồn đọng ròng chỉ là 50 message/s. Thời gian lý tưởng để xóa backlog:
+Once consumers recover and process at 150 messages/s while producers keep sending 100 messages/s, the net drain rate is only 50 messages/s. Ideal time to drain the backlog:
 
 \[
 T_{\text{drain}} \approx \frac{3{,}000}{150 - 100}
-= 60\ \text{giây}
+= 60\ \text{seconds}
 \]
 
-Do đó, **phát hiện và kết nối lại nhanh** chưa chắc đã làm message trở về độ trễ bình thường ngay. Cần đo backlog, throughput, thời gian xử lý DB và khả năng scale consumer.
+Hence, **fast detection and reconnection** do not immediately return message latency to normal. You must account for backlog size, throughput, DB processing time, and consumer scaling capacity.
 
-## 7. Điều gì xảy ra với message đang publish khi connection chết?
+## 7. What Happens to In-Flight Publishes When a Connection Dies?
 
-Đây là cửa sổ không chắc chắn quan trọng nhất phía producer:
+This is the most critical uncertainty window on the producer side:
 
 ~~~text
-Ứng dụng gửi PUBLISH(eventId=E42)
+Application sends PUBLISH(eventId=E42)
                |
-               +---- Có thể broker đã nhận và route được
+               +---- Broker may already have received and routed it
                |
-       Connection mất trước khi ứng dụng nhận publisher confirm
+       Connection drops before application receives publisher confirm
                |
-       Caller không biết chắc kết quả
+       Caller cannot be sure of the outcome
 ~~~
 
-Có hai cách xử lý cực đoan đều nguy hiểm:
+Both extreme responses are dangerous:
 
-- **Coi là thành công** dù chưa có bằng chứng: có thể làm mất event nếu broker chưa nhận.
-- **Gửi một event hoàn toàn mới với eventId khác**: có thể tạo hai tác dụng nghiệp vụ vì lần publish đầu thực ra đã thành công.
+- **Assuming success** without evidence: can lose the event if the broker never received it.
+- **Sending a brand-new event with a different eventId**: can cause two business effects because the first publish actually succeeded.
 
-Đường đi phù hợp là giữ **một eventId ổn định**, dùng **publisher confirms** để biết broker ACK/NACK publish, dùng **publisher returns** để phát hiện message không route được, và lưu nguồn event bền vững để có thể thử lại.
+The right path is to preserve **one stable eventId**, use **publisher confirms** to learn broker ACK/NACK outcomes, use **publisher returns** to catch unroutable messages, and persist the source event durably so retries are safe.
 
-### 7.1. Publisher confirm khác consumer ACK
+### 7.1. Publisher Confirms vs. Consumer ACKs
 
-- **Publisher confirm**: broker xác nhận đã xử lý publish theo điều kiện bảo đảm của broker/queue.
-- **Publisher return**: với `mandatory=true` và returns bật, publisher được thông báo khi message không thể route tới queue theo các điều kiện áp dụng.
-- **Consumer ACK**: broker biết một delivery đã được consumer xác nhận xử lý.
-- **Business commit**: tác dụng nghiệp vụ được DB hoặc hệ thống đích ghi lại.
+- **Publisher confirm**: the broker confirms it processed the publish under broker/queue durability guarantees.
+- **Publisher return**: with `mandatory=true` and returns enabled, the publisher is notified when a message cannot be routed to any queue under applicable rules.
+- **Consumer ACK**: the broker learns that a delivery was acknowledged as processed by the consumer.
+- **Business commit**: business state changes are recorded by the DB or target system.
 
-Một exchange có thể chấp nhận publish và xác nhận bằng confirm ACK, trong khi message **không route được** nếu không có binding phù hợp. Khi `mandatory` được bật, publisher return là bằng chứng cần xem thêm. Confirm ACK **không thay cho** business commit.
+An exchange can accept a publish and emit a confirm ACK even while the message is **unroutable** due to no matching binding. With `mandatory` enabled, publisher returns provide the missing signal. A confirm ACK **does not replace** a business commit.
 
-### 7.2. Ví dụ dùng CorrelationData khi publish
+### 7.2. Example Using CorrelationData When Publishing
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -344,7 +344,7 @@ public final class ReliablePublisher {
     }
 
     public void send(OrderEvent event) throws Exception {
-        // eventId phải ổn định khi retry cùng sự kiện.
+        // eventId must stay stable when retrying the same event.
         String id = event.eventId().toString();
         var correlation = new CorrelationData(id);
 
@@ -370,7 +370,7 @@ public final class ReliablePublisher {
 
         if (correlation.getReturned() != null) {
             throw new IllegalStateException(
-                    "Publish không route được tới queue");
+                    "Publish could not be routed to any queue");
         }
     }
 
@@ -381,23 +381,23 @@ public final class ReliablePublisher {
 }
 ~~~
 
-Ví dụ này cần `RabbitTemplate` được cấu hình converter phù hợp với DTO, `publisher-confirm-type: correlated`, `publisher-returns: true` và `template.mandatory: true` như ở trên. Nó minh họa cách **kiểm tra kết quả publish**, không phải một outbox hoàn chỉnh.
+This example requires `RabbitTemplate` configured with an appropriate DTO converter, `publisher-confirm-type: correlated`, `publisher-returns: true`, and `template.mandatory: true` as shown earlier. It demonstrates how to **inspect publish results**, not a complete outbox.
 
-**Quan trọng:** timeout của `correlation.getFuture().get(...)` tạo ra **unknown outcome**. Khi mất kết nối sau publish, không khẳng định chắc chắn event chưa tới queue. Nếu event có ý nghĩa nghiệp vụ cần phát lại, phải giữ một bản bền vững cùng `eventId`, chẳng hạn transactional outbox.
+**Important:** a timeout on `correlation.getFuture().get(...)` produces an **unknown outcome**. When the connection drops after publishing, never assume the event failed to reach the queue. If the event carries business significance requiring redelivery, keep a durable record with the same `eventId`, such as a transactional outbox.
 
-### 7.3. Transactional outbox khi không thể mất event
+### 7.3. Transactional Outbox When Events Cannot Be Lost
 
-Nếu ứng dụng cập nhật đơn hàng trong database rồi phát sự kiện, cần xử lý cửa sổ:
+If the application updates an order in the database and then emits an event, it must guard against this window:
 
 ~~~text
 COMMIT orders.status='PAID'
-        ↓ ứng dụng crash
-PUBLISH OrderPaid chưa hề xảy ra
+        ↓ application crashes
+PUBLISH OrderPaid never happened
 ~~~
 
-Một **transactional outbox** lưu `orders` và `outbox_events` **trong cùng DB transaction**. Relay lấy event từ outbox và publish. Chỉ đánh dấu đã phát khi nhận kết quả publish phù hợp. Nếu relay crash sau broker confirm nhưng trước khi đánh dấu, event có thể được publish lại; người nhận phải idempotent.
+A **transactional outbox** stores `orders` and `outbox_events` **within the same DB transaction**. A relay reads events from the outbox and publishes them, marking an event published only upon a valid publish outcome. If the relay crashes after broker confirmation but before marking the row, the event may be published again; consumers must be idempotent.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -406,20 +406,20 @@ sequenceDiagram
     participant R as Outbox relay
     participant B as RabbitMQ
     O->>DB: BEGIN / update order / insert eventId=E42 / COMMIT
-    R->>DB: Đọc E42 chưa publish
-    R->>B: Publish E42 với CorrelationData
-    Note over R,B: Mất kết nối hoặc confirm không tới
-    R->>DB: Giữ E42 để retry
-    R->>B: Publish lại CÙNG E42
-    B-->>R: Confirm + routing hợp lệ
+    R->>DB: Read unpublished E42
+    R->>B: Publish E42 with CorrelationData
+    Note over R,B: Connection lost or confirm never arrives
+    R->>DB: Keep E42 for retry
+    R->>B: Republish SAME E42
+    B-->>R: Confirm + valid routing
     R->>DB: Mark published
 ~~~
 
-Phương án này hướng tới **at-least-once publish**, không phải exactly-once. Dữ liệu outbox phải được giữ đủ lâu, có cảnh báo bản ghi kẹt và có cách xử lý khi publish liên tục thất bại.
+This approach targets **at-least-once publishing**, not exactly-once. Outbox rows must be retained appropriately, stuck rows must trigger alerts, and persistent publish failures need an operational handling path.
 
-## 8. Điều gì xảy ra với message consumer đã nhận khi connection chết?
+## 8. What Happens to Consumed Messages When a Connection Dies?
 
-Mất connection khiến channel gắn với delivery không còn hợp lệ. Message đã giao nhưng **chưa được broker ACK** thường có thể được broker đưa về trạng thái sẵn sàng và redeliver cho consumer sau khi phục hồi, miễn queue/message chưa bị loại theo các chính sách khác.
+Losing a connection invalidates the channel holding the delivery. Messages already delivered but **not yet ACKed by the broker** can generally be returned to ready state by the broker and redelivered to a consumer after recovery, provided the queue/message was not dropped by other policies.
 
 ~~~mermaid
 sequenceDiagram
@@ -429,33 +429,33 @@ sequenceDiagram
 
     B->>C: Delivery E42
     C->>DB: BEGIN / update / COMMIT
-    Note over B,C: Connection đứt trước khi ACK tới broker
-    Note over B: E42 chưa được ACK
-    B->>C: Sau recovery: redelivery E42
-    C->>DB: Kiểm tra eventId E42
-    DB-->>C: Đã xử lý; bỏ qua side effect
+    Note over B,C: Connection drops before ACK reaches broker
+    Note over B: E42 remains unacked
+    B->>C: After recovery: redelivery E42
+    C->>DB: Check eventId E42
+    DB-->>C: Already processed; skip side effect
     C-->>B: ACK
 ~~~
 
-Có ba cửa sổ cơ bản:
+There are three basic failure windows:
 
-| Thời điểm lỗi | Trạng thái nghiệp vụ có thể xảy ra | Xử lý đúng |
+| Failure Timing | Possible Business State | Proper Handling |
 | --- | --- | --- |
-| Trước DB commit và trước ACK | Transaction có thể rollback; delivery chưa được ACK | Redelivery xử lý lại |
-| Sau DB commit nhưng trước ACK broker nhận | Side effect đã xảy ra, message có thể redeliver | Dedup theo `eventId`; không áp dụng hai lần |
-| ACK được gửi **trước** DB commit | Broker có thể loại message dù database rollback | **Tránh ACK sớm**; commit trước ACK |
+| Before DB commit and before ACK | Transaction may roll back; delivery remains unacked | Redelivery reprocesses it |
+| After DB commit but before broker receives ACK | Side effect occurred; message may be redelivered | Deduplicate by `eventId`; never apply twice |
+| ACK sent **before** DB commit | Broker may discard message even if database rolls back | **Avoid early ACK**; commit before ACK |
 
-Vì vậy cơ chế recovery thành công **không** đảm bảo “mỗi message chỉ chạy một lần”. Thiết kế nên chấp nhận duplicate delivery mà vẫn bảo vệ business effect.
+Therefore, successful connection recovery **does not** guarantee "each message runs only once." Design for duplicate deliveries while protecting business effects.
 
-### 8.1. Phân biệt ACK mode của Spring AMQP
+### 8.1. Distinguishing Spring AMQP ACK Modes
 
-| Mode | Thời điểm/đơn vị ACK | Lưu ý |
+| Mode | Timing/Unit of ACK | Notes |
 | --- | --- | --- |
-| `AcknowledgeMode.AUTO` | Listener container ACK sau khi listener xử lý thành công theo cơ chế container | Không phải auto-ack vô điều kiện của RabbitMQ Java client |
-| `AcknowledgeMode.MANUAL` | Code ứng dụng tự `basicAck`, `basicNack` hoặc `basicReject` | Dễ ACK sớm hoặc quên ACK nếu xử lý exception không đầy đủ |
-| `AcknowledgeMode.NONE` | Broker coi delivery được ACK khi giao theo auto-ack | Không phù hợp khi cần redelivery lúc consumer chưa xử lý xong |
+| `AcknowledgeMode.AUTO` | Listener container ACKs after listener completes successfully per container rules | Not RabbitMQ Java client's unconditional auto-ack |
+| `AcknowledgeMode.MANUAL` | Application code explicitly calls `basicAck`, `basicNack`, or `basicReject` | Easy to ACK early or forget ACK if exception handling is incomplete |
+| `AcknowledgeMode.NONE` | Broker treats delivery as ACKed immediately upon dispatch (auto-ack) | Unsuitable when redelivery is needed if consumer fails mid-processing |
 
-Ví dụ listener đồng bộ nhận sự kiện và gọi service transactional:
+Example synchronous listener receiving an event and invoking a transactional service:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -474,36 +474,36 @@ public class InventoryListener {
             queues = "inventory.order-paid.queue",
             containerFactory = "rabbitListenerContainerFactory")
     public void onOrderPaid(OrderEvent event) {
-        // Chờ transaction của service kết thúc trước khi return.
+        // Wait for the service transaction to finish before returning.
         inventoryService.applyOnce(event);
     }
 }
 ~~~
 
-Ở đây `InventoryService.applyOnce()` cần dùng một database transaction để vừa cập nhật dữ liệu vừa ghi marker xử lý theo khóa `(consumerName, eventId)` có unique constraint. Nếu marker đã tồn tại, service kết thúc mà không thực hiện side effect lần nữa. Listener **chỉ return sau khi service đã commit**, để container `AUTO` có thể ACK sau đó.
+Here `InventoryService.applyOnce()` should use a single database transaction to both update business data and insert a processing marker keyed by `(consumerName, eventId)` with a unique constraint. If the marker already exists, the service returns without repeating side effects. The listener **returns only after the service commits**, so the `AUTO` container ACKs afterward.
 
-Nếu listener gọi `executor.submit(...)` rồi return ngay, ACK có thể đến trước khi tác vụ nền kết thúc. Đây là một lỗi thiết kế đặc biệt nguy hiểm khi mạng không ổn định.
+If a listener calls `executor.submit(...)` and returns immediately, the ACK can fire before background work finishes—an especially dangerous bug on unstable networks.
 
-### 8.2. ACK trên channel cũ không thể gửi lại tùy tiện
+### 8.2. ACKs on an Old Channel Cannot Be Arbitrarily Resent
 
-Delivery tag chỉ có ý nghĩa **trên channel mà RabbitMQ đã giao delivery đó**. Khi channel bị đóng và được tạo mới, không thể dùng một delivery tag cũ để ACK trên channel mới. Với `AcknowledgeMode.AUTO`, container quản lý channel/tag; trong chế độ MANUAL, code phải đặc biệt thận trọng với lifecycle của channel và exception khi ACK.
+A delivery tag is meaningful **only on the channel on which RabbitMQ delivered that message**. Once that channel closes and a new one is opened, you cannot use the old delivery tag to ACK on the new channel. In `AcknowledgeMode.AUTO`, the container manages channels/tags; in `MANUAL` mode, code must handle channel lifecycles and ACK exceptions very carefully.
 
-Một ACK bị mất không phải lý do để “tạo ACK mới bằng số tag đã nhớ”. Hãy để broker redeliver và để handler idempotent xác minh event đã được xử lý.
+A lost ACK is not a reason to "craft a new ACK using a remembered tag." Let the broker redeliver and let an idempotent handler verify whether the event was already processed.
 
-## 9. Exchange, queue, binding có tự phục hồi không?
+## 9. Do Exchanges, Queues, and Bindings Recover Automatically?
 
-Khôi phục connection chỉ là một bước. Producer còn cần exchange/routing, consumer còn cần queue và quyền subscribe.
+Connection recovery is only one step. Producers still need exchanges/routing, and consumers still need queues and subscribe permissions.
 
-Spring AMQP có `RabbitAdmin` để khai báo exchange, queue và binding theo bean ứng dụng khi điều kiện cho phép; cơ chế này thường chạy khi tạo được connection và có thể khai báo lại topology trên connection mới. Nhưng đừng coi `RabbitAdmin` là phép sửa mọi sai lệch topology:
+Spring AMQP provides `RabbitAdmin` to declare exchanges, queues, and bindings from application beans when conditions permit; this typically runs when a connection is established and can re-declare topology on new connections. Do not treat `RabbitAdmin` as a magic fixer for every topology mismatch:
 
-- **Durable queue/exchange** có thể vẫn tồn tại sau restart broker; không nhất thiết phải tạo mới trong mỗi lần reconnect.
-- **Exclusive/auto-delete queue** có vòng đời đặc biệt; sau disconnect có thể bị xóa và tạo lại, đồng thời message cũ không mặc nhiên được bảo toàn.
-- **Queue arguments không tương đương** (queue type, DLX, quorum arguments…) có thể khiến redeclare thất bại với lỗi protocol. Recovery lặp lại sẽ không sửa được mâu thuẫn cấu hình.
-- **Binding không đúng routing key** có thể gây publisher return hoặc message không tới queue dù connection đã healthy.
-- **Quyền truy cập, virtual host, credentials, TLS** sai vẫn làm recovery thất bại cho tới khi cấu hình được sửa.
-- Nếu một queue đã bị xóa vì lỗi vận hành, tự khai báo lại không phục hồi những message cũ vốn đã mất.
+- **Durable queues/exchanges** usually survive broker restarts and do not need recreation on every reconnect.
+- **Exclusive/auto-delete queues** have special lifecycles; after disconnect they may be deleted and recreated, and old messages are not automatically preserved.
+- **Incompatible queue arguments** (queue type, DLX, quorum arguments, etc.) cause redeclaration to fail with a protocol error. Repeated recovery will not resolve configuration conflicts.
+- **Wrong routing key bindings** can cause publisher returns or messages missing the queue even when the connection is healthy.
+- **Wrong permissions, virtual host, credentials, or TLS** will keep failing recovery until fixed.
+- If a queue was deleted due to an operational mistake, re-declaring it will not recover lost messages that were inside it.
 
-Ví dụ topology durable:
+Example durable topology:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -537,61 +537,61 @@ public class OrderEventsTopology {
 }
 ~~~
 
-Trong hệ thống production có DLX/DLQ, cần khai báo queue lỗi và binding tương ứng; nếu listener reject một message không requeue, nó phải có đường điều tra phù hợp. **DLX không chữa được lỗi không có kết nối**: dead-letter chỉ xảy ra khi broker có message và có sự kiện dead-letter tương ứng.
+In production systems with DLX/DLQ, declare the error queue and its binding as well; if a listener rejects a message without requeuing, it needs a clear inspection path. **A DLX cannot fix missing connections**: dead-lettering only occurs when the broker already holds the message and a dead-letter event triggers.
 
-## 10. Kết hợp heartbeat với các cơ chế phòng mất và trùng
+## 10. Combining Heartbeats with Loss and Duplicate Prevention
 
-Một kiến trúc recovery đáng tin cậy gồm nhiều lớp:
+A reliable recovery architecture consists of multiple layers:
 
-| Lớp | Công cụ | Vấn đề được giải quyết |
+| Layer | Tool | Problem Solved |
 | --- | --- | --- |
-| Phát hiện lỗi liên lạc | AMQP heartbeat, TCP/socket errors | Nhận biết connection không còn dùng được |
-| Kết nối lại | Spring AMQP connection factory + listener container | Mở lại connection/channel/consumer |
-| Khôi phục định tuyến | RabbitAdmin/topology được quản lý | Có exchange, queue, binding phù hợp |
-| Xác nhận publish | Publisher confirms + mandatory returns | Phân biệt broker xác nhận và không route được |
-| Giữ sự kiện nguồn | Transactional outbox | Không mất event sau DB commit và trước publish |
-| Bảo toàn delivery | Durable queue, persistent message, consumer ACK | Message chưa xử lý có cơ hội redeliver trong phạm vi bảo đảm của queue |
-| Xử lý trùng | Inbox/unique constraint + idempotent handler | Redelivery hoặc republish không gây side effect hai lần |
-| Xử lý lỗi nghiệp vụ | Retry budget, DLX và terminal DLQ | Không tạo vòng xử lý poison message vô hạn |
-| Quan sát và đối soát | Metrics, logs, trace, reconciliation | Biết khi nào phục hồi thật sự và dữ liệu có bị lệch không |
+| Link failure detection | AMQP heartbeat, TCP/socket errors | Recognizes when a connection is no longer usable |
+| Reconnection | Spring AMQP connection factory + listener container | Reopens connections, channels, and consumers |
+| Routing restoration | Managed `RabbitAdmin`/topology | Ensures exchanges, queues, and bindings exist |
+| Publish verification | Publisher confirms + mandatory returns | Distinguishes broker acceptance from unroutable publishes |
+| Source event persistence | Transactional outbox | Prevents losing events after DB commit and before publish |
+| Delivery durability | Durable queues, persistent messages, consumer ACK | Allows unprocessed messages to redeliver within queue guarantees |
+| Duplicate handling | Inbox/unique constraint + idempotent handler | Ensures redeliveries or republishes never apply side effects twice |
+| Business error handling | Retry budget, DLX, and terminal DLQ | Prevents infinite poison-message loops |
+| Observability & reconciliation | Metrics, logs, traces, reconciliation | Confirms true recovery and detects data drift |
 
-**Không gộp tất cả vào từ “recovery”.** Việc tạo connection mới chỉ giải quyết khả năng liên lạc. Khôi phục message đang gửi, đang ACK hoặc nghiệp vụ đã commit cần những cơ chế khác.
+**Do not lump everything under the word "recovery."** Opening a new connection only restores communication. Protecting in-flight publishes, pending ACKs, and committed business state requires separate mechanisms.
 
-## 11. Giám sát: đo mất kết nối và phục hồi như thế nào?
+## 11. Monitoring: How to Measure Disconnection and Recovery
 
-Nên đo ít nhất **ba góc nhìn**: AMQP connection, consumer và tiến độ nghiệp vụ.
+Measure at least **three perspectives**: AMQP connections, consumers, and business progress.
 
-### 11.1. Chỉ số về connection và channel
+### 11.1. Connection and Channel Indicators
 
-| Chỉ số/sự kiện | Mục đích |
+| Metric/Event | Purpose |
 | --- | --- |
-| Connection open/close và nguyên nhân | Biết recovery có thực sự bắt đầu hay không |
-| Channel shutdown / protocol exception | Phân biệt lỗi socket với lỗi channel/topology |
-| Heartbeat timeout / missed heartbeat | Nhận diện failure hoặc false positive |
-| Connection attempts, failures, success | Quan sát chu kỳ retry/backoff |
-| Negotiated heartbeat và thời gian sống connection | Kiểm chứng cấu hình đang có hiệu lực |
-| Broker connection count, channel count, churn | Phát hiện reconnect storm |
-| Resource alarms, disk/memory pressure, network latency | Tránh chẩn đoán nhầm quá tải thành lỗi heartbeat đơn thuần |
+| Connection open/close and reason | Shows whether recovery actually started |
+| Channel shutdown / protocol exceptions | Separates socket errors from channel/topology errors |
+| Heartbeat timeouts / missed heartbeats | Identifies genuine failures or false positives |
+| Connection attempts, failures, successes | Tracks retry/backoff cycles |
+| Negotiated heartbeat and connection lifetime | Verifies effective runtime configuration |
+| Broker connection count, channel count, churn | Detects reconnect storms |
+| Resource alarms, disk/memory pressure, network latency | Avoids misdiagnosing overload as a simple heartbeat failure |
 
-### 11.2. Chỉ số về producer và consumer
+### 11.2. Producer and Consumer Indicators
 
-| Chỉ số | Phát hiện |
+| Metric | What It Detects |
 | --- | --- |
-| `publish_confirm_ack`, `publish_confirm_nack`, `confirm_timeout` | Publish thành công hoặc trạng thái chưa rõ |
-| `publisher_return_count` theo exchange/routing key | Binding/route không hợp lệ |
-| `consumer_count` và listener state | Consumer đã đăng ký sau reconnect chưa |
-| `messages_ready`, `messages_unacknowledged` | Queue backlog và delivery chưa ACK |
-| Redelivery rate | Crash/ACK thất lạc hoặc requeue lặp |
-| Time to first delivery/commit | Độ trễ phục hồi thực tế ở tầng nghiệp vụ |
-| Outbox pending age | Event nguồn đang chờ publish |
-| DLQ size/oldest age | Lỗi nghiệp vụ vẫn tồn tại sau recovery |
-| Deduplication hits | Số message trùng đã được chặn |
+| `publish_confirm_ack`, `publish_confirm_nack`, `confirm_timeout` | Successful publishes or uncertain outcomes |
+| `publisher_return_count` by exchange/routing key | Invalid bindings or routing |
+| `consumer_count` and listener state | Whether consumers re-registered after reconnect |
+| `messages_ready`, `messages_unacknowledged` | Queue backlog and unacked deliveries |
+| Redelivery rate | Crashes, lost ACKs, or repeated requeues |
+| Time to first delivery/commit | Actual recovery latency at the business layer |
+| Outbox pending age | Source events waiting to be published |
+| DLQ size/oldest age | Ongoing business failures after recovery |
+| Deduplication hits | Number of duplicate messages safely blocked |
 
-Tên metric cụ thể phụ thuộc Micrometer, RabbitMQ management/Prometheus exporter và instrumentation của ứng dụng; những tên mô tả ở đây là **khái niệm cần đo**, không phải cam kết mọi metric đều được Spring Boot xuất sẵn.
+Exact metric names depend on Micrometer, the RabbitMQ management/Prometheus exporter, and application instrumentation; the names listed here represent **concepts to measure**, not guaranteed built-in Spring Boot metric names.
 
-### 11.3. Log theo mốc thời gian
+### 11.3. Timestamped Timeline Logging
 
-Nên ghi các thời điểm có nghĩa:
+Record meaningful timestamps:
 
 ~~~text
 2026-11-26T10:00:00.000+07:00 connection_unreachable broker=rabbit-1
@@ -602,150 +602,150 @@ Nên ghi các thời điểm có nghĩa:
 2026-11-26T10:00:31.700+07:00 first_event_committed eventId=E42
 ~~~
 
-Đây là **log ví dụ**, không phải định dạng Spring AMQP phát tự động. Trường `cause` phải lấy từ exception/diagnostics thực; không tự gắn nhãn heartbeat timeout cho mọi lần disconnect.
+This is an **example log**, not a format emitted automatically by Spring AMQP. The `cause` field must come from actual exceptions/diagnostics; do not label every disconnect as a heartbeat timeout.
 
-Khi log từng event, dùng `eventId`, queue, routing key, correlation, thời gian publish/receive/commit. Không log nguyên payload có dữ liệu nhạy cảm chỉ để điều tra connection.
+When logging individual events, include `eventId`, queue, routing key, correlation ID, and publish/receive/commit timestamps. Do not dump full payloads containing sensitive data solely to debug connection issues.
 
-## 12. Liveness, readiness và thời điểm cho instance nhận traffic
+## 12. Liveness, Readiness, and When to Serve Traffic
 
-Khi dùng Kubernetes hoặc hệ thống orchestration, phải phân biệt hai câu hỏi:
+In Kubernetes or other orchestrators, separate two distinct questions:
 
-- **Liveness**: tiến trình còn hoạt động và có khả năng tự phục hồi hay không?
-- **Readiness**: instance hiện có đáp ứng được loại traffic nghiệp vụ dự kiến hay không?
+- **Liveness**: is the process alive and still capable of recovering on its own?
+- **Readiness**: is the instance currently able to serve its expected business traffic?
 
-Không nên mặc định **một lần mất kết nối RabbitMQ làm liveness fail rồi restart mọi pod**. Nếu Spring AMQP đang phục hồi bình thường, restart liên tục có thể kéo dài downtime, tạo vòng kết nối mới và gây reconnect storm.
+Do not make **a single RabbitMQ disconnect fail liveness and restart every pod**. While Spring AMQP is recovering normally, constant restarts can extend downtime, trigger fresh connection cycles, and cause reconnect storms.
 
-Với HTTP endpoint phụ thuộc hoàn toàn vào publish đồng bộ sang RabbitMQ, readiness có thể cân nhắc phản ánh broker chưa sẵn sàng. Với một worker chỉ nhận từ queue, không có HTTP traffic để load balancer điều hướng, readiness cần được thiết kế theo mục đích orchestration thực tế; kiểm tra connection bằng một ping độc lập cũng không chứng minh listener đang tiêu thụ message.
+For HTTP endpoints that strictly depend on synchronous RabbitMQ publishing, readiness may reflect broker unavailability. For a pure queue worker with no load-balanced HTTP traffic, design readiness around your actual orchestration needs; pinging a connection independently still does not prove listeners are actively consuming messages.
 
-Chỉ báo sẵn sàng nên dựa trên nhu cầu sản phẩm: có connection phù hợp, listener đã đăng ký, queue đúng, backlog trong giới hạn và dịch vụ phụ thuộc đáp ứng. Liveness nên kiểm tra tiến trình có bị deadlock hoặc không còn khả năng tự phục hồi, thay vì biến mỗi lỗi mạng ngắn hạn thành yêu cầu restart.
+Readiness checks should reflect product needs: valid connection, registered listeners, expected queues, bounded backlog, and responsive dependencies. Liveness checks should detect deadlocked or unrecoverable processes rather than turning every brief network blip into a restart loop.
 
-## 13. Kịch bản kiểm thử phục hồi
+## 13. Recovery Test Scenarios
 
-Cần thực hiện ở môi trường thử nghiệm với RabbitMQ và Spring Boot thật. Dùng cùng `eventId` từ producer tới consumer để theo dõi hậu quả. Đo riêng **T_detect**, **T_connect**, **T_first_delivery** và **T_first_commit**.
+Run these in a test environment with real RabbitMQ and Spring Boot instances. Use the same `eventId` from producer to consumer to trace outcomes. Measure **T_detect**, **T_connect**, **T_first_delivery**, and **T_first_commit** separately.
 
-### Kịch bản A — broker restart có chủ đích
+### Scenario A — Controlled Broker Restart
 
-1. Tạo exchange, queue durable và binding như mục 9.
-2. Khởi động producer/consumer, gửi event thử và xác nhận đã commit.
-3. Restart RabbitMQ broker trong môi trường thử nghiệm.
-4. Quan sát connection/channel đóng, listener thử recovery và consumer đăng ký lại.
-5. Publish event mới sau khi broker sẵn sàng; xác minh xử lý thành công.
+1. Create the exchange, durable queue, and binding as in section 9.
+2. Start the producer/consumer, send a test event, and confirm it commits.
+3. Restart the RabbitMQ broker in the test environment.
+4. Observe connection/channel closures, listener recovery attempts, and consumer re-registration.
+5. Publish a new event once the broker is ready; verify processing succeeds.
 
-**Kỳ vọng:** ứng dụng tự nối lại và có delivery mới. Thời gian đo được bao gồm cả thời gian broker khởi động và sẵn sàng, không chỉ recovery interval.
+**Expected:** the application reconnects automatically and receives new deliveries. Measured downtime includes broker startup and readiness time, not just the recovery interval.
 
-### Kịch bản B — mạng blackhole (half-open)
+### Scenario B — Blackhole Network (Half-Open)
 
-1. Cho connection hoạt động bình thường và ở trạng thái ít traffic.
-2. Trong môi trường thử nghiệm, chặn traffic ở tầng mạng nhưng không gửi TCP FIN/RST.
-3. Quan sát mất bao lâu client/broker phát hiện connection không còn hoạt động.
-4. Khôi phục đường truyền và đo thời gian consumer nhận/commit message mới.
+1. Run the connection normally under low traffic.
+2. In the test environment, drop network traffic without sending TCP FIN/RST.
+3. Observe how long it takes the client/broker to detect the dead connection.
+4. Restore connectivity and measure how long it takes the consumer to receive and commit a new message.
 
-**Kỳ vọng:** heartbeat giúp phát hiện kết nối im lặng không còn sử dụng được. Kết quả có thể chênh lệch so với một lỗi `connection refused` tức thì.
+**Expected:** heartbeats detect silent dead connections. Detection timing can differ noticeably from an immediate `connection refused` error.
 
-### Kịch bản C — heartbeat quá thấp và tải hệ thống
+### Scenario C — Heartbeat Too Low Under Load
 
-1. Đo heartbeat đang thương lượng.
-2. Trên môi trường thử, thử một cấu hình heartbeat ngắn hơn bình thường.
-3. Tạo tải CPU/GC hoặc network latency có kiểm soát.
-4. Quan sát disconnect false positive, reconnect rate và backlog.
-5. Trả lại giá trị phù hợp đã kiểm chứng.
+1. Measure the currently negotiated heartbeat.
+2. In the test environment, configure an abnormally short heartbeat.
+3. Induce controlled CPU/GC load or network latency.
+4. Observe false-positive disconnects, reconnect rates, and backlog growth.
+5. Restore a validated heartbeat value.
 
-**Kỳ vọng:** thấy trade-off giữa thời gian phát hiện và độ ổn định; không chọn heartbeat thấp chỉ để đẹp biểu đồ failover.
+**Expected:** observe the trade-off between detection speed and stability; never pick a tiny heartbeat just to make failover charts look fast.
 
-### Kịch bản D — publish thành công nhưng mất confirm
+### Scenario D — Publish Succeeds but Confirm Is Lost
 
-1. Lưu event `E42` trong outbox.
-2. Cho relay publish E42; mô phỏng mất connection ở thời điểm không nhận được confirm.
-3. Khởi động relay, cho phép thử lại **cùng E42**.
-4. Quan sát event có thể xuất hiện hơn một lần.
-5. Xác minh consumer idempotent chỉ áp dụng side effect một lần.
+1. Save event `E42` in the outbox.
+2. Have the relay publish `E42`; simulate connection loss before the confirm arrives.
+3. Restart/resume the relay and let it retry the **same E42**.
+4. Observe that the event may appear more than once.
+5. Verify the idempotent consumer applies side effects only once.
 
-**Kỳ vọng:** không mất event do unknown outcome; không tạo duplicate effect.
+**Expected:** no lost events from unknown outcomes; no duplicate business effects.
 
-### Kịch bản E — sai routing sau recovery
+### Scenario E — Missing Route After Recovery
 
-1. Trong môi trường thử, cố tình bỏ binding `order.paid`.
-2. Publish với mandatory/returns đã bật.
-3. Xác minh publisher return hoặc giám sát nhận biết route lỗi, dù connection và broker vẫn healthy.
-4. Khôi phục binding rồi thử lại.
+1. In the test environment, intentionally remove the `order.paid` binding.
+2. Publish with `mandatory`/returns enabled.
+3. Verify publisher returns or monitoring flags the routing failure even though the connection and broker remain healthy.
+4. Restore the binding and retry.
 
-**Kỳ vọng:** phân biệt recovery của connection với tính đúng đắn của topology.
+**Expected:** clearly separate connection recovery from topology correctness.
 
-### Kịch bản F — consumer crash sau DB commit, trước ACK
+### Scenario F — Consumer Crash After DB Commit, Before ACK
 
-1. Consumer nhận `E43`, ghi marker inbox và side effect trong cùng transaction.
-2. Mô phỏng crash sau commit nhưng trước khi ACK tới broker.
-3. Cho container/instance khác phục hồi và nhận lại E43.
-4. Kiểm tra unique constraint chặn side effect lần hai.
+1. Consumer receives `E43` and writes the inbox marker plus side effects in one transaction.
+2. Simulate a crash after commit but before the ACK reaches the broker.
+3. Let the container or another instance recover and redeliver `E43`.
+4. Verify the unique constraint blocks a second side effect.
 
-**Kỳ vọng:** có thể duplicate delivery nhưng không duplicate business effect.
+**Expected:** duplicate delivery can happen without duplicate business effects.
 
-### Kịch bản G — broker chưa sẵn sàng trong nhiều chu kỳ recovery
+### Scenario G — Broker Unavailable Across Multiple Recovery Cycles
 
-1. Tắt broker trong khoảng thời gian đủ để listener thử lại nhiều lần.
-2. Theo dõi số lần attempt, khoảng backoff và mức độ log spam.
-3. Khởi động broker trở lại.
-4. Xác minh listener khôi phục mà không phải restart ứng dụng.
+1. Stop the broker long enough for the listener to retry multiple times.
+2. Track attempt counts, backoff intervals, and log volume.
+3. Start the broker back up.
+4. Verify listeners recover without restarting the application.
 
-**Kỳ vọng:** quá trình retry ổn định, có cảnh báo nhưng không gây busy loop hoặc reconnect storm ngoài tầm kiểm soát.
+**Expected:** steady retry behavior with clear warnings, without busy loops or uncontrolled reconnect storms.
 
-### Kịch bản H — queue arguments không tương đương
+### Scenario H — Incompatible Queue Arguments
 
-1. Tạo queue với một bộ arguments.
-2. Thay đổi bean khai báo queue cùng tên sang một bộ arguments khác không tương thích.
-3. Cho ứng dụng reconnect/redeclare.
-4. Quan sát lỗi channel/precondition failure và việc consumer không thể sẵn sàng.
-5. Khôi phục topology theo kế hoạch migration thích hợp.
+1. Create a queue with one set of arguments.
+2. Change the queue bean with the same name to incompatible arguments.
+3. Trigger application reconnect/redeclare.
+4. Observe channel/precondition failure errors and verify the consumer cannot become ready.
+5. Restore valid topology via a proper migration plan.
 
-**Kỳ vọng:** không đánh đồng “AMQP connection open” với “topology hợp lệ”.
+**Expected:** never equate "AMQP connection open" with "valid topology."
 
-### Kịch bản I — backlog sau gián đoạn
+### Scenario I — Backlog After Outage
 
-1. Dừng consumer nhưng giữ producer tiếp tục publish vào queue bền vững.
-2. Đo backlog tạo ra theo thời gian.
-3. Cho consumer recovery; đo time to first delivery và time to drain backlog.
-4. So sánh với latency SLO của event.
+1. Stop consumers while keeping producers publishing into a durable queue.
+2. Measure backlog growth over time.
+3. Recover consumers; measure time to first delivery and time to drain the backlog.
+4. Compare against the event's latency SLO.
 
-**Kỳ vọng:** đánh giá được khôi phục ở tầng giao thức lẫn ở tầng nghiệp vụ.
+**Expected:** evaluate recovery at both protocol and business layers.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Socket đang mở nên RabbitMQ chắc còn kết nối tốt” | TCP half-open có thể chưa được phát hiện; heartbeat là một tín hiệu hoạt động |
-| “Heartbeat 30s là chắc chắn reconnect xong trong 30s” | Heartbeat chủ yếu phát hiện mất liên lạc; còn backoff, handshake, topology, consumer và DB |
-| “Heartbeat thấp nhất sẽ luôn tốt nhất” | Timeout quá ngắn có thể gây false positive và reconnect storm |
-| “Mất mạng thì RabbitTemplate sẽ tự phát lại tất cả publish chưa confirm” | Kết quả publish có thể không xác định; ứng dụng cần outbox/confirm/retry phù hợp |
-| “Publisher confirm ACK nghĩa là consumer đã xử lý” | Confirm publish và consumer ACK là hai ranh giới độc lập |
-| “Reconnected nghĩa là mọi queue và binding đã đúng” | Topology có thể sai, bị xóa hoặc redeclare thất bại |
-| “AUTO ACK của Spring AMQP giống autoAck=true ở RabbitMQ client” | AUTO của listener container ACK sau khi listener hoàn tất thành công |
-| “Đã xử lý E42 một lần thì E42 không thể tới lần nữa” | DB commit trước ACK có thể tạo redelivery khi connection chết |
-| “Retry business message giúp mở lại connection nhanh hơn” | Retry handler và retry connection là hai cơ chế khác nhau |
-| “Restart pod là cách tốt nhất khi broker chập chờn” | Restart có thể phá chu kỳ tự phục hồi và tăng áp lực hạ tầng |
-| “Queue rỗng tức là không mất message” | Publish có thể chưa từng được route hoặc consumer có thể ACK sớm |
-| “Connection hồi phục là SLO hồi phục” | Cần đo first committed event và thời gian drain backlog |
+| "The socket is open, so RabbitMQ must still be connected fine." | A half-open TCP link may go undetected; heartbeats provide an liveness signal |
+| "Heartbeat 30s guarantees reconnecting finishes in 30s." | Heartbeats mainly detect link loss; backoff, handshake, topology, consumers, and DB still take time |
+| "The lowest heartbeat is always best." | Too short a timeout causes false positives and reconnect storms |
+| "On network loss, RabbitTemplate automatically resends all unconfirmed publishes." | Publish outcomes can be unknown; apps need outbox/confirms/retries |
+| "A publisher confirm ACK means the consumer processed the event." | Publish confirms and consumer ACKs are two independent boundaries |
+| "Reconnected means every queue and binding is valid." | Topology can be wrong, deleted, or failing redeclaration |
+| "Spring AMQP AUTO ACK is like autoAck=true in the RabbitMQ client." | Listener container AUTO mode ACKs after the listener finishes successfully |
+| "Once E42 is processed, E42 can never arrive again." | A DB commit before ACK can lead to redelivery on connection loss |
+| "Business message retries help reopen the connection faster." | Handler retries and connection retries are completely separate mechanisms |
+| "Restarting the pod is best whenever the broker flickers." | Restarts disrupt self-recovery cycles and increase infrastructure load |
+| "An empty queue means no messages were lost." | Publishes may never have routed or consumers may have ACKed prematurely |
+| "Connection recovered equals SLO recovered." | Measure first committed event and backlog drain time |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Biết RabbitMQ/Spring Boot đang chạy phiên bản nào và cơ chế recovery nào thực sự quản lý connection, listener, topology.
-- [ ] Đã chọn `requested-heartbeat` dựa trên thời gian GC/network và đo **giá trị negotiated**, không chỉ dựa trên YAML.
-- [ ] Có `connection-timeout`, listener recovery interval/backoff và log ở mức đủ để xác định các lần thử.
-- [ ] Không bật hai cơ chế auto-recovery chồng chéo nếu chưa hiểu hệ quả.
-- [ ] Exchange, queue, binding, vhost, credentials, TLS và queue arguments đã được xác minh sau restart.
-- [ ] Queue/message dùng durability phù hợp yêu cầu; publisher confirms, returns và mandatory được thiết lập khi cần.
-- [ ] Event phát sau DB commit có transactional outbox hoặc cơ chế tương đương để không mất trong cửa sổ chưa publish.
-- [ ] Khi publish timeout/connection reset, ứng dụng giữ `eventId` và xử lý **unknown outcome** an toàn.
-- [ ] Consumer ACK sau business transaction; có inbox/dedup unique constraint để chịu redelivery.
-- [ ] Retry nghiệp vụ có giới hạn; DLX/DLQ không tạo vòng lặp và được giám sát.
-- [ ] Đo T_detect, T_connect, T_first_delivery, T_first_commit và T_drain_backlog riêng.
-- [ ] Readiness/liveness phù hợp vòng đời ứng dụng; broker outage tạm thời không tự gây restart loop.
-- [ ] Có cảnh báo cho reconnect storm, publisher return, outbox backlog, redelivery và tuổi message.
-- [ ] Đã thực hiện test broker restart, network blackhole, missed confirm, ACK lost và lỗi topology.
+- [ ] Know which RabbitMQ and Spring Boot versions are running and which recovery layers own connections, listeners, and topology.
+- [ ] Choose `requested-heartbeat` based on GC/network behavior and verify the **negotiated value**, not just YAML settings.
+- [ ] Configure `connection-timeout`, listener recovery interval/backoff, and sufficient logging to trace attempts.
+- [ ] Do not enable two overlapping auto-recovery mechanisms without understanding their interaction.
+- [ ] Verify exchanges, queues, bindings, vhost, credentials, TLS, and queue arguments after restarts.
+- [ ] Configure queue/message durability appropriately; enable publisher confirms, returns, and `mandatory` when needed.
+- [ ] Use a transactional outbox (or equivalent) for events emitted after DB commits so none are lost in the pre-publish window.
+- [ ] On publish timeouts/connection resets, keep `eventId` and handle **unknown outcomes** safely.
+- [ ] Consumer ACKs occur after business transactions; use an inbox/dedup unique constraint to survive redelivery.
+- [ ] Bound business retries; monitor DLX/DLQ without creating loops.
+- [ ] Measure `T_detect`, `T_connect`, `T_first_delivery`, `T_first_commit`, and `T_drain_backlog` separately.
+- [ ] Align readiness/liveness with application lifecycle; brief broker outages should not trigger restart loops.
+- [ ] Alert on reconnect storms, publisher returns, outbox backlog, redeliveries, and message age.
+- [ ] Test broker restarts, network blackholes, missed confirms, lost ACKs, and topology errors.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Heartbeat** giúp RabbitMQ và client phát hiện connection AMQP không còn trao đổi frame, nhất là khi TCP rơi vào trạng thái im lặng. Nhưng thời gian phục hồi có nhiều đoạn: **phát hiện lỗi → đợi retry → mở connection mới → có topology hợp lệ → đăng ký consumer → xử lý/commit message → bắt kịp backlog**. Vì vậy, mục tiêu vận hành phải dựa trên thời gian **nghiệp vụ hoạt động trở lại**, không chỉ log “connected”.
+**Heartbeats** help RabbitMQ and clients detect AMQP connections that are no longer exchanging frames, especially when TCP goes silent. However, total recovery time spans multiple phases: **failure detection → retry wait → new connection → valid topology → consumer registration → message processing/commit → backlog catch-up**. Operational targets must therefore be grounded in **when business processing resumes**, not just a "connected" log entry.
 
-Trong **SPRING_AMQP**, `CachingConnectionFactory` và listener container giúp phục hồi connection/consumer, còn `RabbitAdmin` hỗ trợ quản lý topology. Tuy nhiên, recovery cấp connection **không thể giải quyết kết quả publish chưa rõ hoặc ACK bị mất**. Muốn xử lý bất đồng bộ đáng tin cậy, vẫn phải kết hợp **publisher confirms/returns, transactional outbox, consumer idempotency, ACK sau commit, retry/DLQ và giám sát đầu cuối**.
+In **SPRING_AMQP**, `CachingConnectionFactory` and listener containers recover connections and consumers, while `RabbitAdmin` supports topology management. Yet connection-level recovery **cannot resolve uncertain publish outcomes or lost ACKs**. Reliable asynchronous processing still requires combining **publisher confirms/returns, transactional outbox, consumer idempotency, post-commit ACKs, retry/DLQ, and end-to-end observability**.
 
-Khi trả lời được ba câu hỏi — *mất bao lâu để phát hiện? bao lâu để xử lý message trở lại? và message đang ở giữa chừng được bảo vệ như thế nào?* — hệ thống mới có một chiến lược phục hồi kết nối đủ rõ để kiểm thử, đo lường và vận hành.
+Only when you can answer three questions—*how long to detect? how long until message processing resumes? and how are in-flight messages protected?*—does your system have a connection recovery strategy clear enough to test, measure, and operate.

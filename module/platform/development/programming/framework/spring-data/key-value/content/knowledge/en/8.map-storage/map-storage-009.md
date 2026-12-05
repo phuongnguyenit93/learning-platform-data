@@ -1,14 +1,14 @@
-# Giải phóng dữ liệu và tài nguyên khi gọi `destroy`
+# Releasing Data and Resources When Calling `destroy`
 
-`destroy()` là thao tác kết thúc vòng đời của adapter lưu trữ và dọn dẹp store mà adapter quản lý. Với `MapKeyValueAdapter`, dữ liệu được giữ trong các vùng Map theo keyspace; khi adapter bị destroy, store Map tương ứng được dọn để giải phóng các entry và tham chiếu mà nó đang giữ. Đây là thao tác ở phạm vi adapter/store, có thể ảnh hưởng tới toàn bộ entity trong các keyspace được store quản lý.
+`destroy()` is the operation that ends the lifecycle of a storage adapter and cleans up the store managed by that adapter. With `MapKeyValueAdapter`, data is held in per-keyspace Map regions; when the adapter is destroyed, the corresponding Map store is cleared to release the entries and references it holds. This is an adapter/store-level operation that can affect all entities across every keyspace managed by the store.
 
-Vì vậy, cần phân biệt `destroy()` với thao tác xóa một entity. `delete(id, keyspace)` nhắm tới một entry cụ thể; `destroy()` kết thúc vòng đời adapter và dọn store. Hãy gọi nó ở thời điểm ứng dụng thực sự đóng hoặc khi chủ sở hữu store chủ động kết thúc vòng đời. Không gọi `destroy()` như một thao tác nghiệp vụ thông thường trong lúc ứng dụng còn phục vụ request.
+Therefore, you must distinguish `destroy()` from deleting a single entity. `delete(id, keyspace)` targets one specific entry; `destroy()` ends the adapter lifecycle and cleans up the store. Call it when the application is actually shutting down or when the store owner intentionally terminates its lifecycle. Do not call `destroy()` as a routine business operation while the application is still serving requests.
 
-## 1. `destroy()` giải quyết việc gì?
+## 1. What Does `destroy()` Handle?
 
-Một Map adapter giữ dữ liệu thông qua một `KeySpaceStore`. Store tổ chức các Map theo keyspace; adapter dùng chúng để đọc, ghi và xóa entity. Khi ứng dụng kết thúc, những object Map không còn được tham chiếu có thể được garbage collector thu hồi. Gọi `destroy()` giúp thực hiện bước dọn dẹp có chủ đích theo lifecycle contract của adapter.
+A Map adapter holds data via a `KeySpaceStore`. The store organizes Maps by keyspace; the adapter uses them to read, write, and delete entities. When the application exits, unreferenced Map objects can be reclaimed by the garbage collector. Calling `destroy()` performs intentional cleanup according to the adapter's lifecycle contract.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TB
@@ -20,39 +20,39 @@ flowchart TB
     STORE --> KS3[Map: feature-flags]
     SHUTDOWN[Application shutdown] --> DESTROY[adapter.destroy()]
     DESTROY --> CLEAN[Store cleanup]
-    CLEAN --> RELEASE[Giải phóng entry và tham chiếu]
+    CLEAN --> RELEASE[Release entries and references]
 ```
 
-Ở Map store mặc định, dọn dẹp có nghĩa là xóa nội dung trong bộ nhớ do store quản lý. Sau đó, adapter không còn là nơi để ứng dụng tiếp tục đọc lại những entry cũ. Nếu ứng dụng tạo adapter/store mới, vùng Map mới bắt đầu theo trạng thái ban đầu.
+With the default Map store, cleanup means clearing the in-memory contents managed by the store. Afterward, the adapter is no longer a place from which the application can continue reading old entries. If the application creates a new adapter/store, the new Map region starts in its initial state.
 
-`destroy()` không phải cơ chế backup hay ghi dữ liệu xuống đĩa. Nếu dữ liệu cần được giữ lại, hãy sao lưu hoặc chuyển dữ liệu sang backend bền vững trước khi destroy. Với store tùy biến có file, database connection hoặc tài nguyên ngoài heap, việc giải phóng tài nguyên cụ thể phụ thuộc vào implementation của store và adapter; không nên giả định thao tác xóa Map tự động đóng mọi tài nguyên ngoài bộ nhớ.
+`destroy()` is not a backup mechanism or a flush-to-disk operation. If data needs to be preserved, back it up or migrate it to a durable backend before destroying. With a custom store holding files, database connections, or off-heap resources, exact resource release depends on the store and adapter implementation; do not assume clearing Maps automatically closes every external resource.
 
-## 2. Phân biệt `delete`, `clear` và `destroy`
+## 2. Distinguishing `delete`, `clear`, and `destroy`
 
-Các thao tác dọn dữ liệu có phạm vi khác nhau:
+Cleanup operations have different scopes:
 
-| Thao tác | Phạm vi | Mục đích |
+| Operation | Scope | Purpose |
 | --- | --- | --- |
-| `delete(id, keyspace)` | Một entry trong một keyspace | Xóa một entity theo định danh. |
-| Xóa toàn bộ entry của một keyspace (nếu store/adapter cung cấp thao tác tương ứng) | Một vùng dữ liệu logic | Dọn dữ liệu của một loại entity. |
-| `clear()` trên store hỗ trợ thao tác này | Nội dung của store | Xóa các entry mà store quản lý, theo hợp đồng của store. |
-| `destroy()` trên adapter | Vòng đời adapter và store mà nó sở hữu/quản lý | Thực hiện cleanup khi adapter không còn được sử dụng. |
+| `delete(id, keyspace)` | One entry in one keyspace | Delete a single entity by identifier. |
+| Delete all entries of a keyspace (if the store/adapter provides the corresponding operation) | One logical data region | Clean up data of one entity type. |
+| `clear()` on a store supporting this operation | Contents of the store | Remove entries managed by the store, per the store's contract. |
+| `destroy()` on the adapter | Lifecycle of the adapter and the store it owns/manages | Perform cleanup when the adapter is no longer in use. |
 
-Ví dụ, nếu chỉ muốn xóa một phiên đăng nhập, dùng repository hoặc template để xóa theo ID:
+For example, if you only want to delete one login session, use a repository or template to delete by ID:
 
 ```java
 sessionRepository.deleteById("session-42");
 ```
 
-Nếu cần xóa dữ liệu của một keyspace, hãy dùng API xóa theo keyspace mà adapter/store cụ thể hỗ trợ. Không gọi `destroy()` chỉ để dọn một nhóm entity, vì destroy có thể ảnh hưởng đến mọi keyspace nằm trong store của adapter.
+If you need to delete all data of one keyspace, use the keyspace deletion API supported by that specific adapter/store. Never call `destroy()` just to clean up one entity group, because destroy can affect every keyspace residing in the adapter's store.
 
-Ví dụ, một adapter được chia sẻ bởi repository của `sessions`, `customers` và `feature-flags`. Nếu gọi destroy khi service phiên đăng nhập kết thúc, dữ liệu của hai nhóm còn lại cũng có thể bị dọn theo. Quyền sở hữu adapter vì thế cần rộng bằng phạm vi các repository sử dụng nó.
+For example, suppose one adapter is shared by repositories for `sessions`, `customers`, and `feature-flags`. Calling destroy when the session service finishes can wipe out the data of the other two groups as well. Ownership of the adapter must therefore be as broad as all repositories using it.
 
-## 3. Quản lý lifecycle khi adapter là Spring bean
+## 3. Lifecycle Management When the Adapter Is a Spring Bean
 
-Trong ứng dụng Spring, adapter nên được tạo và quản lý bởi `ApplicationContext`. Khi context đóng, Spring thực hiện các callback hủy bean theo lifecycle contract mà bean hỗ trợ, chẳng hạn `DisposableBean.destroy()` hoặc destroy method được khai báo trong `@Bean`.
+In a Spring application, the adapter should be created and managed by the `ApplicationContext`. When the context closes, Spring executes bean destruction callbacks according to the lifecycle contract supported by the bean, such as `DisposableBean.destroy()` or a destroy method declared on `@Bean`.
 
-Ví dụ cấu hình Map adapter như một bean:
+Example configuring the Map adapter as a bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -76,21 +76,21 @@ public class KeyValueConfiguration {
 }
 ```
 
-Ở cấu hình thực tế, hãy xác nhận `MapKeyValueAdapter` được Spring quản lý theo lifecycle contract của phiên bản đang dùng. Nếu implementation không tự tham gia lifecycle của Spring, khai báo destroy method phù hợp trên bean definition. Không cần gọi `adapter.destroy()` thủ công trong từng service khi adapter đã thuộc quyền quản lý của context.
+In an actual configuration, confirm that `MapKeyValueAdapter` is managed by Spring under the lifecycle contract of the version in use. If the implementation does not participate in Spring's lifecycle automatically, declare an appropriate destroy method on the bean definition. There is no need to call `adapter.destroy()` manually inside individual services when the adapter is owned by the context.
 
-Khi ứng dụng đóng context, các bean dùng adapter nên kết thúc công việc trước khi adapter bị destroy. Một trình tự shutdown hợp lý là:
+When the application closes its context, beans using the adapter should finish their work before the adapter is destroyed. A sensible shutdown sequence is:
 
-1. Ngừng nhận request mới và chuyển ứng dụng sang trạng thái shutdown.
-2. Chờ hoặc hủy có kiểm soát các tác vụ đang dùng repository/template.
-3. Nếu dữ liệu cần được giữ, xuất hoặc sao lưu dữ liệu sang nơi lưu trữ khác trước khi dọn store.
-4. Đóng `ApplicationContext` để Spring hủy các bean theo lifecycle đã cấu hình.
-5. Xác nhận tài nguyên do adapter/store sở hữu đã được giải phóng.
+1. Stop accepting new requests and transition the application into shutdown state.
+2. Wait for or cleanly cancel in-flight tasks using repositories/templates.
+3. If data must be retained, export or back up data to another store before cleaning up the store.
+4. Close `ApplicationContext` so Spring destroys beans according to the configured lifecycle.
+5. Verify that resources owned by the adapter/store have been released.
 
-Map store mặc định không có thao tác flush dữ liệu ra đĩa. Vì vậy, bước xuất dữ liệu chỉ cần thiết khi ứng dụng có yêu cầu giữ lại nội dung; nó không phải một phần tự động của `destroy()`.
+The default Map store has no flush-to-disk step. Thus, the data export step is only needed when the application requires retaining contents; it is not an automatic part of `destroy()`.
 
-## 4. Khi tự tạo adapter, ứng dụng phải quản lý vòng đời
+## 4. When Creating the Adapter Manually, the Application Must Manage Its Lifecycle
 
-Nếu tạo adapter bằng `new` bên ngoài Spring context, ứng dụng tự chịu trách nhiệm gọi cleanup đúng một lần sau khi ngừng sử dụng adapter:
+If you instantiate the adapter with `new` outside a Spring context, the application itself is responsible for calling cleanup exactly once after ceasing to use the adapter:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -104,8 +104,8 @@ public class StandaloneKeyValueExample {
         KeyValueOperations keyValues = new KeyValueTemplate(adapter);
 
         try {
-            // Thực hiện thao tác với keyValues trong phạm vi sở hữu adapter.
-            // Ví dụ: insert, findById hoặc delete.
+            // Perform operations with keyValues within the adapter ownership scope.
+            // For example: insert, findById, or delete.
         } finally {
             adapter.destroy();
         }
@@ -113,36 +113,36 @@ public class StandaloneKeyValueExample {
 }
 ```
 
-Khối `finally` bảo đảm cleanup được gọi khi luồng xử lý kết thúc bình thường hoặc phát sinh exception. Trong ví dụ, `keyValues` không được dùng sau khi adapter đã bị destroy.
+The `finally` block ensures cleanup is called whether the flow finishes normally or throws an exception. In the example, `keyValues` must not be used after the adapter has been destroyed.
 
-Không gọi `destroy()` hai lần từ hai nơi quản lý vòng đời khác nhau. Nếu Spring sở hữu adapter, hãy để Spring thực hiện callback. Nếu một factory hoặc container riêng sở hữu adapter, nơi đó chịu trách nhiệm cleanup. Quyền sở hữu duy nhất giúp tránh cleanup lặp, thao tác trên store đã đóng và khó xác định thành phần nào đang kiểm soát tài nguyên.
+Do not call `destroy()` twice from two different lifecycle managers. If Spring owns the adapter, let Spring invoke the callback. If a custom factory or container owns the adapter, that owner is responsible for cleanup. Single ownership avoids duplicate cleanup, operations on a closed store, and ambiguity over which component controls the resource.
 
-## 5. Điều gì xảy ra với dữ liệu sau khi destroy?
+## 5. What Happens to Data After Destroy?
 
-Với Map store trong bộ nhớ, destroy dọn các entry trong store được quản lý. Những tham chiếu tới entity được giữ bởi store được loại bỏ; các object chỉ được giữ bởi những tham chiếu khác trong ứng dụng vẫn có thể tồn tại cho tới khi những tham chiếu đó được giải phóng.
+With an in-memory Map store, destroy cleans up the entries in the managed store. References to entities held by the store are dropped; objects still referenced elsewhere in the application can continue to exist until those references are released.
 
-Điều này có nghĩa:
+This means:
 
-- Một biến Java vẫn đang giữ reference tới entity không tự biến mất chỉ vì adapter bị destroy.
-- Repository/template còn giữ reference tới adapter đã destroy không nên tiếp tục được dùng như một store hoạt động bình thường.
-- Tạo một Map adapter mới thường tạo store mới; dữ liệu cũ không tự được nạp lại.
-- Dữ liệu đã được sao chép sang một backend hoặc file độc lập vẫn tồn tại theo lifecycle của nơi nhận dữ liệu đó.
-- Destroy không tự tạo bản backup, snapshot hay bản ghi audit.
+- A Java variable still holding a reference to an entity does not vanish simply because the adapter was destroyed.
+- A repository/template still holding a reference to a destroyed adapter should not continue to be used as an active store.
+- Creating a new Map adapter typically creates a fresh store; old data is not automatically reloaded.
+- Data already copied to an independent backend or file persists according to the lifecycle of that destination.
+- Destroy does not automatically produce a backup, snapshot, or audit record.
 
-Ví dụ, nếu ứng dụng đã đọc một `Customer` ra biến local, rồi destroy adapter, biến local vẫn có thể tham chiếu tới object đó. Tuy nhiên, thao tác `findById` qua adapter đã dọn store không thể dựa vào entry cũ để trả về entity như trước.
+For instance, if the application already read a `Customer` into a local variable and then destroyed the adapter, the local variable can still reference that object. However, calling `findById` through the cleared adapter can no longer rely on the old entry to return the entity as before.
 
-## 6. Store tùy biến và tài nguyên ngoài bộ nhớ
+## 6. Custom Stores and Off-Memory Resources
 
-Spring Data KeyValue tách adapter khỏi cách tổ chức store. Một `KeySpaceStore` tùy biến có thể sử dụng cấu trúc Map khác hoặc kết nối tới một thư viện lưu trữ riêng. Khi store sở hữu tài nguyên ngoài heap, người triển khai cần xác định rõ hai việc:
+Spring Data KeyValue decouples the adapter from how the store is organized. A custom `KeySpaceStore` may use a different Map structure or connect to a separate storage library. When a store owns off-heap resources, the implementer must clearly distinguish two responsibilities:
 
-1. **Dọn dữ liệu:** xóa entry, keyspace hoặc dữ liệu tạm theo semantics mà ứng dụng mong muốn.
-2. **Đóng tài nguyên:** đóng file handle, database connection, transaction, executor hoặc resource handle mà store đã mở.
+1. **Data cleanup:** clearing entries, keyspaces, or temporary data according to the semantics the application expects.
+2. **Resource closing:** closing file handles, database connections, transactions, executors, or resource handles opened by the store.
 
-Hai việc này không phải lúc nào cũng giống nhau. Ví dụ, `clear()` có thể xóa entry nhưng vẫn giữ kết nối đang mở để tái sử dụng; `close()` có thể đóng kết nối nhưng không xóa dữ liệu bền vững; `destroy()` có thể điều phối cả hai hoặc chỉ gọi một trong số đó tùy implementation.
+These two tasks are not always identical. For example, `clear()` might remove entries while keeping a connection open for reuse; `close()` might close connections without erasing durable data; `destroy()` might coordinate both or invoke only one depending on the implementation.
 
-Khi tự triển khai store, nên định nghĩa rõ lifecycle contract và bảo đảm adapter gọi đúng callback. Một cách tổ chức phổ biến là để store triển khai `AutoCloseable` hoặc `DisposableBean` nếu phù hợp, rồi adapter gọi cleanup tương ứng khi bị destroy. Nếu adapter và store đều được Spring quản lý độc lập, cần tránh cả hai cùng đóng một resource theo cách gây lỗi; xác định rõ bên nào sở hữu resource và bên nào chỉ sử dụng nó.
+When implementing your own store, clearly define the lifecycle contract and ensure the adapter invokes the right callbacks. A common pattern is having the store implement `AutoCloseable` or `DisposableBean` where appropriate, with the adapter calling the corresponding cleanup on destroy. If both the adapter and the store are independently managed by Spring, avoid having both close the same resource in an error-prone way; make clear which side owns the resource and which side merely uses it.
 
-Ví dụ minh họa một store có tài nguyên cần đóng:
+Example illustrating a store with a resource to close:
 
 ```java
 public final class ResourceBackedStore implements AutoCloseable {
@@ -164,25 +164,25 @@ public final class ResourceBackedStore implements AutoCloseable {
 }
 ```
 
-`ResourceHandle` ở đây là API giả định của thư viện lưu trữ cụ thể. Khi áp dụng, thay nó bằng resource thực tế và xác minh semantics của thư viện. Không sao chép ví dụ này như một API có sẵn của Spring Data KeyValue.
+`ResourceHandle` here is a hypothetical API of a specific storage library. When applying this pattern, replace it with the actual resource and verify the library's semantics. Do not copy this example assuming it is a built-in Spring Data KeyValue API.
 
-## 7. Không gọi destroy trong luồng request
+## 7. Do Not Call Destroy Inside a Request Flow
 
-Adapter thường được nhiều repository và service dùng chung trong toàn ứng dụng. Nếu một request gọi destroy, các request khác có thể đồng thời đang đọc hoặc ghi cùng store. Kết quả có thể là dữ liệu biến mất bất ngờ, lỗi truy cập hoặc trạng thái không nhất quán.
+An adapter is typically shared across multiple repositories and services throughout the application. If one request calls destroy, other requests may concurrently be reading from or writing to the same store. The outcome can be unexpected data disappearance, access errors, or inconsistent state.
 
-Các tình huống cần tránh:
+Scenarios to avoid:
 
-- Gọi `adapter.destroy()` sau mỗi lần xử lý request.
-- Gọi destroy trong `@Service` chỉ vì một nghiệp vụ đã hoàn tất.
-- Destroy adapter dùng chung khi chỉ muốn xóa dữ liệu của một người dùng.
-- Đóng store trong khi scheduled job hoặc background worker còn sử dụng repository.
-- Gọi cleanup từ nhiều callback mà không có quy tắc sở hữu rõ ràng.
+- Calling `adapter.destroy()` after handling each request.
+- Calling destroy inside a `@Service` simply because one business workflow completed.
+- Destroying a shared adapter when you only meant to delete a single user's data.
+- Closing the store while scheduled jobs or background workers are still using repositories.
+- Invoking cleanup from multiple callbacks without clear ownership rules.
 
-Nếu yêu cầu là xóa dữ liệu của một khách hàng, hãy xóa các entry liên quan bằng API repository/template. Nếu yêu cầu là dừng ứng dụng, hãy để lifecycle của ứng dụng điều phối việc dừng request, background task và cuối cùng mới dọn adapter.
+If the requirement is deleting one customer's data, remove the related entries via the repository/template API. If the requirement is stopping the application, let the application lifecycle coordinate stopping requests, background tasks, and finally cleaning up the adapter.
 
-## 8. Kiểm thử hành vi cleanup
+## 8. Testing Cleanup Behavior
 
-Nên kiểm tra cả hành vi dữ liệu và lifecycle callback. Với Map adapter mặc định, có thể viết một integration test tạo adapter riêng cho test, chèn dữ liệu rồi gọi destroy:
+Test both data behavior and lifecycle callbacks. With the default Map adapter, you can write an integration test that creates an isolated adapter, inserts data, and calls destroy:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -223,35 +223,35 @@ class MapKeyValueDestroyTest {
             adapter.destroy();
         }
 
-        // Không tiếp tục dùng operations sau khi adapter đã bị destroy.
+        // Do not continue using operations after the adapter has been destroyed.
     }
 }
 ```
 
-Đoạn test trên xác nhận entry được đọc thành công trước cleanup và bảo đảm `destroy()` chạy trong `finally`. Không tiếp tục gọi repository/template sau destroy nếu API không cam kết hỗ trợ thao tác đó. Với store tùy biến, dùng một test double hoặc spy để xác nhận các callback `clear` và `close` được gọi đúng theo lifecycle contract.
+The test above verifies the entry is read successfully before cleanup and guarantees `destroy()` runs in `finally`. Do not keep calling repositories/templates after destroy unless the API guarantees support for such operations. With a custom store, use a test double or spy to confirm `clear` and `close` callbacks are invoked according to the lifecycle contract.
 
-Với store tùy biến, bổ sung test để xác nhận file handle/connection được đóng, callback chỉ chạy đúng số lần, và thao tác sau khi đóng được xử lý theo hợp đồng đã công bố. Với Spring context test, đóng context và xác nhận bean lifecycle callback được gọi; tránh tự gọi destroy lần nữa nếu Spring đã sở hữu bean.
+With custom stores, add tests to verify file handles/connections are closed, callbacks execute the exact expected number of times, and post-close operations are handled per the published contract. With Spring context tests, close the context and verify bean lifecycle callbacks run; avoid calling destroy manually again if Spring already owns the bean.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Dữ liệu của nhiều keyspace cùng biến mất | Gọi destroy trên adapter quản lý chung store | Chỉ destroy khi kết thúc vòng đời adapter; dùng delete cho từng entry. |
-| Repository không còn đọc được dữ liệu | Adapter đã bị destroy hoặc store đã bị dọn | Tạo lại context/store theo lifecycle mới hoặc khôi phục dữ liệu từ backend có persistence. |
-| Resource ngoài heap vẫn mở | Cleanup chỉ xóa entry mà chưa đóng resource | Bổ sung close/dispose cho store và nối vào lifecycle adapter. |
-| Cleanup chạy hai lần | Spring và code ứng dụng cùng quản lý adapter | Chỉ định một chủ sở hữu lifecycle. |
-| Dữ liệu không thể phục hồi sau destroy | Nhầm destroy với snapshot hoặc backup | Sao lưu/chuyển dữ liệu trước cleanup nếu cần giữ lại. |
-| Request khác gặp lỗi khi đang chạy | Destroy được gọi trong lúc adapter còn được chia sẻ | Chuyển cleanup về giai đoạn shutdown sau khi ngừng các tác vụ sử dụng store. |
+| Data across multiple keyspaces vanishes together | Called destroy on an adapter managing a shared store | Call destroy only at the end of the adapter's lifecycle; use delete for individual entries. |
+| Repository can no longer read data | Adapter was destroyed or store was cleared | Recreate context/store under a new lifecycle or restore data from a persistent backend. |
+| Off-heap resources remain open | Cleanup only cleared entries without closing resources | Add close/dispose to the store and wire it into the adapter lifecycle. |
+| Cleanup runs twice | Both Spring and application code manage the adapter | Designate a single lifecycle owner. |
+| Data cannot be recovered after destroy | Confused destroy with snapshot or backup | Back up/migrate data before cleanup if retention is needed. |
+| Other requests fail while running | Destroy was called while the adapter was still shared | Move cleanup to the shutdown phase after tasks using the store have stopped. |
 
-## 10. Checklist trước khi gọi `destroy()`
+## 10. Checklist Before Calling `destroy()`
 
-- Xác định chính xác adapter và store nào sẽ bị dọn.
-- Kiểm tra repository/service nào còn sử dụng adapter đó.
-- Ngừng request và background task có thể truy cập store.
-- Sao lưu hoặc chuyển dữ liệu trước cleanup nếu nghiệp vụ cần giữ lại.
-- Xác định ai sở hữu lifecycle: Spring context hay code tự quản lý.
-- Đảm bảo cleanup dữ liệu và đóng resource ngoài heap đều được xử lý.
-- Không gọi destroy theo từng request hoặc từng thao tác nghiệp vụ.
-- Kiểm thử cleanup, callback và hành vi khi đóng context.
+- Identify the exact adapter and store that will be cleaned up.
+- Check which repositories/services are still using that adapter.
+- Stop requests and background tasks that might access the store.
+- Back up or migrate data before cleanup if business rules require retaining it.
+- Clarify lifecycle ownership: Spring context or manually managed code.
+- Ensure both data cleanup and off-heap resource closing are handled.
+- Do not call destroy per request or per business operation.
+- Test cleanup, callbacks, and behavior when closing the context.
 
-`destroy()` là điểm kết thúc vòng đời của adapter/store, vì vậy phạm vi tác động của nó phải khớp với phạm vi sở hữu tài nguyên. Khi quản lý đúng lifecycle, ứng dụng có thể dọn dữ liệu tạm và đóng tài nguyên có kiểm soát; nếu cần giữ dữ liệu sau shutdown, hãy chuyển dữ liệu sang một backend bền vững trước khi thực hiện cleanup.
+`destroy()` marks the end of the adapter/store lifecycle, so its impact scope must match resource ownership. With proper lifecycle management, the application can clean up temporary data and close resources cleanly; if data must survive shutdown, migrate it to a durable backend before performing cleanup.

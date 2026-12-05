@@ -1,23 +1,23 @@
-# Dọn tài nguyên mồ côi theo cơ chế orphan mitigation
+# Cleaning Up Orphaned Resources via Orphan Mitigation
 
-Trong Open Service Broker API (OSB API), platform là nguồn dữ liệu chuẩn về những service instance và service binding đang được quản lý. Service broker phải bảo đảm các tài nguyên mà platform ghi nhận đã được tạo đúng, đồng thời không để lại tài nguyên mà platform không còn biết hoặc không thể xác nhận đã tạo thành công. Khi một request provision hoặc binding có kết quả không chắc chắn, tài nguyên phía provider có thể đã được tạo dù platform xem request là thất bại. Những tài nguyên như vậy được gọi là **orphaned resources**.
+In the Open Service Broker API (OSB API), the platform is the source of truth for managed service instances and service bindings. The service broker must ensure resources recorded by the platform are provisioned properly, while not leaving behind resources that the platform no longer knows about or cannot confirm succeeded. When a provision or binding request has an uncertain outcome, provider-side resources may have already been created even though the platform considers the request failed. Such resources are called **orphaned resources**.
 
-OSB gọi quá trình xử lý tình huống này là **orphan mitigation**. Platform gửi yêu cầu xóa bù để broker thu hồi service instance hoặc binding có thể đã được tạo dở dang. Broker cần xử lý các yêu cầu xóa theo cách an toàn khi request được gửi lặp, khi tài nguyên đã biến mất hoặc khi thao tác tạo vẫn đang chạy.
+OSB calls the process of handling this situation **orphan mitigation**. The platform sends compensating delete requests so the broker reclaims a service instance or binding that may have been partially created. The broker must handle delete requests safely when requests are retried, when resources have already vanished, or while creation operations are still running.
 
-Ví dụ: platform gửi `PUT /v2/service_instances/pg-orders-01`. Broker đã tạo database PostgreSQL nhưng response bị mất do timeout. Platform không biết database đã tồn tại và đánh dấu provision thất bại. Nếu không có orphan mitigation, database có thể tiếp tục tiêu thụ dung lượng và chi phí dù platform không quản lý được nó. Platform sẽ gửi `DELETE` cho cùng instance ID để broker dọn database đó.
+Example: the platform sends `PUT /v2/service_instances/pg-orders-01`. The broker creates the PostgreSQL database, but the response is lost due to a timeout. The platform does not know the database exists and marks provisioning failed. Without orphan mitigation, the database could continue consuming capacity and incurring costs even though the platform cannot manage it. The platform will send `DELETE` for the same instance ID so the broker cleans up that database.
 
-## 1. Orphaned resource hình thành như thế nào?
+## 1. How do orphaned resources form?
 
-Orphan không nhất thiết là tài nguyên không có bản ghi trong database của broker. Nó là tài nguyên mà platform không thể xác nhận đã được tạo thành công hoặc không còn có thể quản lý nhất quán. Nguyên nhân thường xuất phát từ việc hai hệ thống không thể hoàn tất cùng một giao dịch phân tán.
+An orphan is not necessarily a resource missing from the broker's database. It is a resource that the platform cannot confirm succeeded or can no longer manage consistently. The root cause usually stems from two systems being unable to complete a single distributed transaction together.
 
-OSB mô tả một số tình huống chính:
+OSB describes several primary scenarios:
 
-1. Broker không trả response trước khi request timeout ở platform (thường khoảng 60 giây). Broker có thể tiếp tục tạo tài nguyên thành công sau khi platform đã xem request là thất bại.
-2. Request provision đồng bộ thất bại sau khi broker đã tạo một phần hoặc toàn bộ tài nguyên ở provider.
-3. Provision bất đồng bộ kết thúc với `state: failed` khi platform polling `last_operation`.
-4. Request tạo binding đồng bộ thất bại sau khi broker có thể đã tạo credentials hoặc quyền truy cập.
-5. Binding bất đồng bộ kết thúc với `state: failed` khi platform polling trạng thái operation.
-6. Platform gặp lỗi nội bộ khi tạo instance hoặc binding, ví dụ broker đã provision thành công nhưng platform không ghi được bản ghi tương ứng vào database của nó.
+1. The broker fails to return a response before the platform request times out (typically around 60 seconds). The broker may continue creating the resource successfully after the platform already considered the request failed.
+2. A synchronous provision request fails after the broker already created part or all of the resources at the provider.
+3. Asynchronous provisioning ends with `state: failed` when the platform polls `last_operation`.
+4. A synchronous binding creation request fails after the broker may have already created credentials or access permissions.
+5. Asynchronous binding ends with `state: failed` when the platform polls operation status.
+6. The platform encounters an internal error while creating an instance or binding—for example, the broker provisioned successfully, yet the platform failed to write the corresponding record to its database.
 
 ```mermaid
 sequenceDiagram
@@ -28,234 +28,234 @@ sequenceDiagram
     participant R as Resource provider
 
     P->>B: PUT /v2/service_instances/pg-orders-01
-    B->>DB: Lưu PROVISIONING
-    B->>R: Tạo database
-    R-->>B: Database đã tạo
-    B->>DB: Lưu provider_resource_id, ACTIVE
-    Note over B,P: Response bị mất hoặc platform timeout
-    P->>P: Đánh dấu provision thất bại
+    B->>DB: Save PROVISIONING
+    B->>R: Create database
+    R-->>B: Database created
+    B->>DB: Save provider_resource_id, ACTIVE
+    Note over B,P: Response lost or platform timeout
+    P->>P: Mark provision failed
     P->>B: DELETE /v2/service_instances/pg-orders-01
-    B->>DB: Tra cứu và đánh dấu DELETING
-    B->>R: Xóa database
-    R-->>B: Xác nhận tài nguyên đã biến mất
-    B->>DB: Lưu DELETED
-    B-->>P: 200 OK hoặc 202 Accepted
+    B->>DB: Look up and mark DELETING
+    B->>R: Delete database
+    R-->>B: Confirm resource gone
+    B->>DB: Save DELETED
+    B-->>P: 200 OK or 202 Accepted
 ```
 
-Điểm quan trọng là broker có thể đã hoàn tất side effect trong khi platform không nhận được response. Do đó, chỉ ghi log lỗi HTTP hoặc đánh dấu request timeout không đủ để kết luận tài nguyên chưa được tạo. Broker phải lưu trạng thái operation và có cách thu hồi tài nguyên theo ID mà platform đã cấp.
+The crucial point is that the broker may have completed side effects while the platform never received the response. Hence, merely logging an HTTP error or noting a request timeout is insufficient to conclude no resource was created. The broker must persist operation state and support reclaiming resources by the ID supplied by the platform.
 
-## 2. Ai chịu trách nhiệm orphan mitigation?
+## 2. Who is responsible for orphan mitigation?
 
-OSB xác định platform là nguồn dữ liệu chuẩn cho service instance và service binding. Platform biết tài nguyên nào được ghi nhận trong marketplace của nó. Vì vậy, platform **SHOULD** gửi yêu cầu xóa đối với những tài nguyên mà nó không thể chắc chắn đã được tạo thành công, và **SHOULD** tiếp tục thử xóa cho đến khi broker trả về kết quả thành công.
+OSB designates the platform as the source of truth for service instances and service bindings. The platform knows which resources are registered in its marketplace. Therefore, the platform **SHOULD** issue delete requests for resources it cannot confirm were successfully created, and **SHOULD** keep retrying deletion until the broker returns a successful result.
 
-Service broker cũng **MAY** tự động xóa những tài nguyên mà nó có đủ căn cứ để xác định là orphan. Đây là cơ chế bổ sung phía broker, ví dụ dọn tài nguyên được tạo dở dang sau khi operation kết thúc thất bại. Việc tự động dọn phải dựa trên trạng thái operation và bằng chứng về quyền sở hữu tài nguyên; không nên xóa chỉ vì một instance lâu ngày không có request.
+The service broker **MAY** also automatically delete resources it has sufficient grounds to identify as orphans. This is a complementary broker-side mechanism—for example, cleaning up partially created resources after an operation terminates in failure. Automatic cleanup must rely on operation state and resource ownership evidence; never delete simply because an instance has had no requests for a long time.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Platform | Quyết định tài nguyên nào cần orphan mitigation; gửi unbind hoặc deprovision; tiếp tục theo dõi cho đến khi broker xác nhận thành công |
-| Service broker | Thực hiện yêu cầu xóa đúng tài nguyên; hỗ trợ request lặp; trả trạng thái đồng bộ hoặc bất đồng bộ chính xác |
-| Resource provider | Xóa database, user, cluster, volume, namespace hoặc tài nguyên thật mà broker đã tạo |
-| Broker state store | Lưu liên kết ID, trạng thái và operation để có thể tiếp tục cleanup sau timeout hoặc restart |
+| Platform | Decides which resources need orphan mitigation; sends unbind or deprovision; keeps tracking until the broker confirms success |
+| Service broker | Executes deletion on the right resources; supports duplicate requests; returns accurate synchronous or asynchronous status |
+| Resource provider | Deletes databases, users, clusters, volumes, namespaces, or actual resources created by the broker |
+| Broker state store | Stores ID mappings, states, and operations so cleanup can resume after timeouts or restarts |
 
-Platform có thể cho phép người dùng quyết định thời điểm chạy orphan mitigation để họ điều tra nguyên nhân trước khi tài nguyên bị thu hồi. Khi thiết kế tính năng này, cần thể hiện rõ tài nguyên đang ở trạng thái chưa xác định và khả năng vẫn phát sinh chi phí.
+Platforms may allow users to decide when to run orphan mitigation so they can investigate causes before resources are reclaimed. When designing such a feature, clearly indicate that the resource is in an indeterminate state and may still incur costs.
 
-## 3. Khi nào platform nên thực hiện orphan mitigation?
+## 3. When should the platform perform orphan mitigation?
 
-Không phải mọi response lỗi đều có nghĩa tài nguyên có thể đã được tạo. OSB v2.17 đưa ra ma trận quyết định dựa trên loại request và response của broker. Bảng sau tóm tắt hành vi được khuyến nghị trong đặc tả.
+Not every error response means a resource might have been created. OSB v2.17 provides a decision matrix based on request type and broker response. The following table summarizes the behavior recommended by the specification.
 
-| Request / kết quả | Platform hiểu response như thế nào? | Dọn service instance? | Dọn service binding? |
+| Request / outcome | How does the platform interpret the response? | Clean up service instance? | Clean up service binding? |
 |---|---|---:|---:|
-| Bất kỳ request nào trả `200 OK` hợp lệ | Thành công đồng bộ | Không | Không |
-| `200 OK` nhưng response body sai định dạng | Thất bại | Không | Không |
-| Poll `last_operation` của provision/deprovision trả `state: failed` | Operation instance thất bại | Có | Không |
-| Poll `last_operation` của bind/unbind trả `state: failed` | Operation binding thất bại | Không | Có |
-| Bất kỳ request nào trả `201 Created` hợp lệ | Thành công | Không | Không |
-| Provision trả `201` nhưng response sai định dạng | Thất bại | Có | Không |
-| Binding trả `201` nhưng response sai định dạng | Thất bại | Không | Có |
-| Bất kỳ request nào trả `202 Accepted` hợp lệ | Đã tiếp nhận operation bất đồng bộ | Không ngay lập tức | Không ngay lập tức |
-| Provision trả `202` nhưng response sai định dạng | Thất bại | Có | Không |
-| Binding trả `202` nhưng response sai định dạng | Thất bại | Không | Có |
-| Provision/deprovision trả mã `2xx` khác được định nghĩa | Thất bại | Có | Không |
-| Binding/unbinding trả mã `2xx` khác được định nghĩa | Thất bại | Không | Có |
-| Update instance trả mã `2xx` khác được định nghĩa | Thất bại | Không | Không |
-| Bất kỳ request nào trả `408 Request Timeout` | Server báo request chưa được nhận | Không | Không |
-| Bất kỳ request nào trả `4xx` khác | Request bị từ chối | Không | Không |
-| Provision/deprovision trả `5xx` | Lỗi broker; kết quả có thể không chắc chắn | Có | Không |
-| Binding/unbinding trả `5xx` | Lỗi broker; kết quả có thể không chắc chắn | Không | Có |
-| Update instance trả `5xx` | Lỗi update | Không | Không |
-| Platform timeout khi chờ response provision | Không biết broker đã tạo tài nguyên hay chưa | Có | Không |
-| Platform timeout khi chờ response binding | Không biết broker đã tạo binding hay chưa | Không | Có |
-| Platform timeout với request khác | Không thuộc các trường hợp cleanup provision/binding | Không | Không |
+| Any request returning a valid `200 OK` | Synchronous success | No | No |
+| `200 OK` with malformed response body | Failure | No | No |
+| Provision/deprovision `last_operation` poll returning `state: failed` | Instance operation failed | Yes | No |
+| Bind/unbind `last_operation` poll returning `state: failed` | Binding operation failed | No | Yes |
+| Any request returning a valid `201 Created` | Success | No | No |
+| Provision returning `201` with malformed response | Failure | Yes | No |
+| Binding returning `201` with malformed response | Failure | No | Yes |
+| Any request returning a valid `202 Accepted` | Asynchronous operation accepted | Not immediately | Not immediately |
+| Provision returning `202` with malformed response | Failure | Yes | No |
+| Binding returning `202` with malformed response | Failure | No | Yes |
+| Provision/deprovision returning another defined `2xx` code | Failure | Yes | No |
+| Binding/unbinding returning another defined `2xx` code | Failure | No | Yes |
+| Update instance returning another defined `2xx` code | Failure | No | No |
+| Any request returning `408 Request Timeout` | Server reports request was not received | No | No |
+| Any request returning another `4xx` | Request rejected | No | No |
+| Provision/deprovision returning `5xx` | Broker error; outcome may be uncertain | Yes | No |
+| Binding/unbinding returning `5xx` | Broker error; outcome may be uncertain | No | Yes |
+| Update instance returning `5xx` | Update error | No | No |
+| Platform timeout waiting for provision response | Unknown whether broker created resource | Yes | No |
+| Platform timeout waiting for binding response | Unknown whether broker created binding | No | Yes |
+| Platform timeout on other requests | Outside provision/binding cleanup cases | No | No |
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-- `202 Accepted` hợp lệ chỉ cho biết broker đã nhận operation. Platform phải polling `last_operation`; nếu operation kết thúc với `failed`, khi đó mới thực hiện cleanup tương ứng.
-- `408 Request Timeout` trong bảng là response cho biết request chưa được nhận ở server. Nó khác với việc client tự timeout và không nhận được response. Với timeout phía client trong lúc provision hoặc binding, platform không thể biết broker đã xử lý đến đâu nên cần orphan mitigation.
-- Các lỗi `4xx` khác thường cho biết broker đã từ chối request. Platform không nên suy luận rằng tài nguyên mới đã được tạo từ một request bị từ chối.
-- Lỗi `ConcurrencyError` là trường hợp đặc biệt được OSB nêu rõ: khi broker từ chối do operation khác đang sửa cùng tài nguyên, platform **MUST NOT** thực hiện orphan mitigation dựa trên response này.
-- `200 OK` với response sai định dạng được bảng OSB xử lý khác `201` hoặc `202` sai định dạng. Cần tuân thủ ma trận thay vì gom mọi malformed response thành cùng một quy tắc.
+- A valid `202 Accepted` only indicates the broker accepted the operation. The platform must poll `last_operation`; if the operation terminates with `failed`, only then does it perform corresponding cleanup.
+- `408 Request Timeout` in the table is a server response indicating the request was not received at the server. It differs from a client-side timeout where no response is received. On a client-side timeout during provision or binding, the platform cannot tell how far the broker progressed, so orphan mitigation is required.
+- Other `4xx` errors generally indicate the broker rejected the request. The platform should not infer that a new resource was created from a rejected request.
+- The `ConcurrencyError` error is a special case explicitly called out by OSB: when the broker rejects because another operation is modifying the same resource, the platform **MUST NOT** perform orphan mitigation based on that response.
+- `200 OK` with a malformed response is treated differently by the OSB matrix from malformed `201` or `202` responses. Follow the matrix rather than collapsing all malformed responses into a single rule.
 
-Ma trận này áp dụng cho quyết định của platform. Broker nên thiết kế các endpoint xóa sao cho có thể nhận và xử lý an toàn những yêu cầu bù mà platform gửi đến.
+This matrix governs platform decisions. The broker should design its delete endpoints to safely receive and handle the compensating requests sent by the platform.
 
-## 4. Hai endpoint dùng để dọn tài nguyên
+## 4. Two endpoints used to clean up resources
 
-Orphan mitigation sử dụng chính các thao tác xóa trong OSB API. Không có endpoint riêng tên `/orphan_mitigation`.
+Orphan mitigation uses the existing delete operations in the OSB API. There is no separate `/orphan_mitigation` endpoint.
 
-### 4.1. Xóa binding: unbind
+### 4.1. Deleting a binding: unbind
 
-Nếu request tạo binding thất bại hoặc platform không chắc binding đã được tạo hay chưa, platform gửi:
+If a binding creation request failed or the platform is unsure whether the binding was created, the platform sends:
 
 ```http
 DELETE /v2/service_instances/pg-orders-01/service_bindings/bind-orders-api?service_id=postgresql&plan_id=standard&accepts_incomplete=true
 X-Broker-API-Version: 2.17
 ```
 
-Query `service_id` và `plan_id` là bắt buộc cho endpoint unbind. `accepts_incomplete=true` cho phép broker thực hiện thao tác bất đồng bộ nếu platform hỗ trợ. Request không cần JSON body.
+Query parameters `service_id` and `plan_id` are required for the unbind endpoint. `accepts_incomplete=true` allows the broker to execute asynchronously if supported by the platform. The request requires no JSON body.
 
-Broker phải thu hồi các tài nguyên được tạo cho binding, chẳng hạn database user, token, ACL hoặc quyền truy cập. Nếu credentials đã được cấp, sau khi unbind hoàn tất, các credentials đó không còn được sử dụng để xác thực thành công.
+The broker must revoke resources created for the binding, such as database users, tokens, ACLs, or access permissions. If credentials were issued, once unbinding completes, those credentials must no longer authenticate successfully.
 
-Response quan trọng:
+Important responses:
 
-| HTTP status | Ý nghĩa |
+| HTTP status | Meaning |
 |---|---|
-| `200 OK` | Binding đã được xóa đồng bộ |
-| `202 Accepted` | Unbind đang chạy; platform polling binding `last_operation` |
-| `410 Gone` | Binding không còn tồn tại; platform có thể xem mục tiêu xóa đã đạt |
-| `422 Unprocessable Entity` + `AsyncRequired` | Broker chỉ hỗ trợ async nhưng request không cho phép async |
-| `422 Unprocessable Entity` + `ConcurrencyError` | Binding đang được operation khác xử lý |
+| `200 OK` | Binding deleted synchronously |
+| `202 Accepted` | Unbind in progress; platform polls binding `last_operation` |
+| `410 Gone` | Binding no longer exists; platform can treat deletion goal as achieved |
+| `422 Unprocessable Entity` + `AsyncRequired` | Broker only supports async, but request disallows async |
+| `422 Unprocessable Entity` + `ConcurrencyError` | Binding is currently being processed by another operation |
 
-Khi binding không tồn tại, broker phải trả `410 Gone`. Đây là phản hồi xác nhận trạng thái mong muốn đã đạt: không còn binding để thu hồi. Không trả `404 Not Found` cho trường hợp này vì `404` được dùng cho fetch binding không tồn tại, còn delete binding không tồn tại có mã `410`.
+When a binding does not exist, the broker must return `410 Gone`. This response confirms the desired state is achieved: no binding remains to revoke. Do not return `404 Not Found` in this case, because `404` is for fetching a non-existent binding, whereas deleting a non-existent binding uses `410`.
 
-### 4.2. Xóa service instance: deprovision
+### 4.2. Deleting a service instance: deprovision
 
-Sau khi các binding liên quan đã được xóa, platform có thể dọn instance:
+After associated bindings have been deleted, the platform can clean up the instance:
 
 ```http
 DELETE /v2/service_instances/pg-orders-01?service_id=postgresql&plan_id=standard&accepts_incomplete=true
 X-Broker-API-Version: 2.17
 ```
 
-`service_id` và `plan_id` là query parameter bắt buộc. `instance_id` nằm trong path. Request không có JSON body.
+`service_id` and `plan_id` are required query parameters. `instance_id` is in the path. The request has no JSON body.
 
-Broker phải xóa các tài nguyên đã tạo trong quá trình provision, ví dụ database, cluster, volume, namespace hoặc tài khoản SaaS. Nếu broker nhận deprovision trong lúc provision đang chạy và chấp nhận xử lý request đó, kết quả cuối cùng phải dừng quá trình tạo và xóa các tài nguyên đã được tạo cho instance.
+The broker must delete resources created during provisioning, such as databases, clusters, volumes, namespaces, or SaaS accounts. If the broker receives deprovision while provisioning is running and accepts the request, the final outcome must halt creation and delete any resources already created for the instance.
 
-Response quan trọng:
+Important responses:
 
-| HTTP status | Ý nghĩa |
+| HTTP status | Meaning |
 |---|---|
-| `200 OK` | Instance đã được xóa đồng bộ |
-| `202 Accepted` | Deprovision đang chạy; platform polling instance `last_operation` |
-| `410 Gone` | Instance không còn tồn tại; platform có thể xem mục tiêu xóa đã đạt |
-| `422 Unprocessable Entity` + `AsyncRequired` | Broker chỉ hỗ trợ async nhưng request không cho phép async |
-| `422 Unprocessable Entity` + `ConcurrencyError` | Instance đang được operation khác xử lý |
+| `200 OK` | Instance deleted synchronously |
+| `202 Accepted` | Deprovision in progress; platform polls instance `last_operation` |
+| `410 Gone` | Instance no longer exists; platform can treat deletion goal as achieved |
+| `422 Unprocessable Entity` + `AsyncRequired` | Broker only supports async, but request disallows async |
+| `422 Unprocessable Entity` + `ConcurrencyError` | Instance is currently being processed by another operation |
 
-Nếu broker không còn biết instance ID đó, phải trả `410 Gone`. Khi platform nhận được phản hồi này, nó có thể xóa bản ghi tài nguyên tương ứng khỏi trạng thái quản lý của mình.
+If the broker no longer recognizes that instance ID, it must return `410 Gone`. Upon receiving this response, the platform can delete the corresponding resource record from its managed state.
 
-### 4.3. Thứ tự xóa binding và instance
+### 4.3. Order of deleting bindings and instances
 
-Platform **MUST** xóa tất cả service binding của một instance trước khi deprovision instance. Thứ tự này ngăn database hoặc cluster bị xóa trong khi ứng dụng vẫn giữ credentials hoặc quyền truy cập.
+The platform **MUST** delete all service bindings of an instance before deprovisioning the instance. This ordering prevents a database or cluster from being deleted while applications still hold credentials or access rights.
 
 ```mermaid
 flowchart TD
-    START[Platform quyết định cleanup]
-    BINDINGS{Còn binding của instance?}
-    UNBIND[DELETE từng binding]
-    POLLB[Poll binding last_operation nếu 202]
+    START[Platform decides to clean up]
+    BINDINGS{Any bindings remain on instance?}
+    UNBIND[DELETE each binding]
+    POLLB[Poll binding last_operation if 202]
     INSTANCE[DELETE service instance]
-    POLLI[Poll instance last_operation nếu 202]
-    DONE[Broker xác nhận xóa thành công hoặc 410 Gone]
-    RETRY[Giữ trạng thái và xử lý lại theo kết quả]
+    POLLI[Poll instance last_operation if 202]
+    DONE[Broker confirms deletion success or 410 Gone]
+    RETRY[Keep state and retry based on outcome]
 
     START --> BINDINGS
-    BINDINGS -->|Có| UNBIND
+    BINDINGS -->|Yes| UNBIND
     UNBIND -->|202| POLLB
     POLLB -->|Succeeded| BINDINGS
-    UNBIND -->|200 hoặc 410| BINDINGS
-    UNBIND -->|Lỗi cần xử lý| RETRY
-    BINDINGS -->|Không| INSTANCE
+    UNBIND -->|200 or 410| BINDINGS
+    UNBIND -->|Error needing handling| RETRY
+    BINDINGS -->|No| INSTANCE
     INSTANCE -->|202| POLLI
     POLLI -->|Succeeded / 410 Gone| DONE
-    INSTANCE -->|200 hoặc 410| DONE
-    INSTANCE -->|Lỗi cần xử lý| RETRY
+    INSTANCE -->|200 or 410| DONE
+    INSTANCE -->|Error needing handling| RETRY
 ```
 
-Nếu chỉ binding bị orphan trong khi instance đã được platform ghi nhận bình thường, platform chỉ cần unbind binding đó. Không deprovision instance đang được các consumer khác sử dụng.
+If only a binding was orphaned while the instance was recorded normally by the platform, the platform only needs to unbind that binding. Never deprovision an instance still used by other consumers.
 
-## 5. Xử lý thao tác xóa bất đồng bộ
+## 5. Handling asynchronous delete operations
 
-Tài nguyên lớn hoặc provider có API eventual consistency có thể cần thời gian để thu hồi. Khi request có `accepts_incomplete=true`, broker có thể trả `202 Accepted` và một operation ID.
+Large resources or providers with eventually consistent APIs may need time to reclaim resources. When the request includes `accepts_incomplete=true`, the broker can return `202 Accepted` and an operation ID.
 
 Platform polling:
 
 - Instance: `GET /v2/service_instances/{instance_id}/last_operation`.
 - Binding: `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation`.
 
-Response polling sử dụng các trạng thái `in progress`, `succeeded` hoặc `failed`. Khi xóa bất đồng bộ thành công, OSB cho phép endpoint last operation trả `410 Gone`; platform phải xem đây là thành công và xóa tài nguyên khỏi database của nó. `410 Gone` trong polling chỉ phù hợp với asynchronous delete operation.
+Polling responses use the states `in progress`, `succeeded`, or `failed`. When asynchronous deletion succeeds, OSB allows the last operation endpoint to return `410 Gone`; the platform must treat this as success and remove the resource from its database. `410 Gone` during polling is appropriate only for asynchronous delete operations.
 
-Trong Spring Cloud Open Service Broker 4.4.1, builder response có cờ `deleteOperation(true)`. Khi operation state là `SUCCEEDED` và cờ này là `true`, framework ánh xạ response polling thành HTTP `410 Gone`.
+In Spring Cloud Open Service Broker 4.4.1, response builders include the `deleteOperation(true)` flag. When the operation state is `SUCCEEDED` and this flag is `true`, the framework maps the polling response to HTTP `410 Gone`.
 
-Ví dụ cho last operation của instance:
+Example for instance last operation:
 
 ```java
 return Mono.just(GetLastServiceOperationResponse.builder()
         .operationState(OperationState.SUCCEEDED)
-        .description("Đã thu hồi toàn bộ tài nguyên của service instance")
+        .description("All service instance resources have been reclaimed")
         .deleteOperation(true)
         .build());
 ```
 
-Ví dụ cho last operation của binding:
+Example for binding last operation:
 
 ```java
 return Mono.just(GetLastServiceBindingOperationResponse.builder()
         .operationState(OperationState.SUCCEEDED)
-        .description("Đã thu hồi credentials của binding")
+        .description("Binding credentials have been revoked")
         .deleteOperation(true)
         .build());
 ```
 
-Nếu operation vẫn chạy, trả `OperationState.IN_PROGRESS` và `deleteOperation(true)`; framework vẫn trả `200 OK` với body state `in progress`. Chỉ khi operation đã thành công, response mới trở thành `410 Gone`.
+If the operation is still running, return `OperationState.IN_PROGRESS` and `deleteOperation(true)`; the framework still returns `200 OK` with body state `in progress`. Only when the operation has succeeded does the response become `410 Gone`.
 
-Nếu operation thất bại, trả `OperationState.FAILED` và mô tả rõ tình trạng. Với deprovision thất bại, broker nên cung cấp `instance_usable` phù hợp nếu có thể xác định instance còn sử dụng được hay không. Nếu instance đã không còn usable, platform **SHOULD NOT** tạo binding mới cho instance đó.
+If the operation fails, return `OperationState.FAILED` with a clear status description. For a failed deprovision, the broker should supply `instance_usable` appropriately if it can determine whether the instance remains usable. If the instance is no longer usable, the platform **SHOULD NOT** create new bindings for that instance.
 
-## 6. Broker cần làm gì để xử lý orphan an toàn?
+## 6. What does the broker need to do to handle orphans safely?
 
-Broker không thể dựa vào việc request chỉ đến một lần. Platform có thể gửi lại cùng DELETE sau timeout, sau khi worker xử lý xong nhưng response bị mất hoặc khi người vận hành chạy cleanup lại. Vì vậy, deprovision và unbind cần có hiệu ứng idempotent.
+The broker cannot rely on a request arriving only once. The platform may resend the same DELETE after a timeout, after a worker finishes processing while the response is lost, or when an operator re-runs cleanup. Therefore, deprovision and unbind must have idempotent effects.
 
-### 6.1. Ghi nhận trạng thái và định danh tài nguyên
+### 6.1. Recording state and resource identifiers
 
-Khi provision hoặc bind, broker nên lưu mối liên hệ giữa ID OSB và tài nguyên provider:
+When provisioning or binding, the broker should store the relationship between OSB IDs and provider resources:
 
-| Bản ghi | Dữ liệu nên lưu |
+| Record | Data to persist |
 |---|---|
-| Service instance | `platform_instance_id`, `service_instance_id`, `service_id`, `plan_id`, provider resource ID, trạng thái, operation ID |
-| Service binding | `platform_instance_id`, `service_instance_id`, `binding_id`, consumer, provider credential/user ID hoặc secret reference, trạng thái, operation ID |
-| Operation | Operation ID, loại operation, ID instance/binding, trạng thái, thời điểm bắt đầu/kết thúc và lỗi cuối cùng |
+| Service instance | `platform_instance_id`, `service_instance_id`, `service_id`, `plan_id`, provider resource ID, state, operation ID |
+| Service binding | `platform_instance_id`, `service_instance_id`, `binding_id`, consumer, provider credential/user ID or secret reference, state, operation ID |
+| Operation | Operation ID, operation type, instance/binding ID, state, start/end timestamps, and last error |
 
-Nếu broker phục vụ nhiều platform, phạm vi khóa định danh cần bao gồm `platform_instance_id` hoặc một định danh tenant tương đương. Không được để một DELETE từ platform này xóa nhầm tài nguyên thuộc platform khác.
+If the broker serves multiple platforms, identifier key scoping must include `platform_instance_id` or an equivalent tenant identifier. Never let a DELETE from one platform accidentally delete resources belonging to another platform.
 
-Nên lưu cả provider resource ID và trạng thái nội bộ. Nếu broker chỉ lưu instance ID nhưng không lưu ID database/cluster/user do provider tạo, việc thu hồi sau restart hoặc sau timeout sẽ khó xác định đúng tài nguyên.
+Persist both the provider resource ID and internal state. If the broker saves only the instance ID without storing the database/cluster/user ID created by the provider, reclaiming after a restart or timeout will make identifying the exact resource difficult.
 
-### 6.2. Thiết kế DELETE có tính idempotent
+### 6.2. Designing idempotent DELETEs
 
-Một luồng deprovision có thể thực hiện như sau:
+A deprovision flow can proceed as follows:
 
-1. Xác thực platform, API version, `service_id`, `plan_id` và instance ID.
-2. Tra cứu bản ghi theo platform scope và instance ID.
-3. Nếu instance không tồn tại, trả `ServiceInstanceDoesNotExistException`; Spring Cloud Open Service Broker ánh xạ exception này thành `410 Gone` khi xử lý delete instance.
-4. Nếu instance đang được xóa, trả `202 Accepted` với cùng operation ID cho đến khi thao tác hoàn tất.
-5. Nếu provision vẫn đang chạy, dừng hoặc hủy bước tạo còn lại và xóa các tài nguyên đã tạo. Nếu broker không thể xử lý request đồng thời, trả `ServiceBrokerConcurrencyException` với error code `ConcurrencyError` theo contract.
-6. Xóa tài nguyên provider theo thứ tự phụ thuộc, cập nhật trạng thái bền vững và chỉ trả thành công khi đã đạt trạng thái không còn tài nguyên.
+1. Authenticate the platform, API version, `service_id`, `plan_id`, and instance ID.
+2. Look up the record by platform scope and instance ID.
+3. If the instance does not exist, throw `ServiceInstanceDoesNotExistException`; Spring Cloud Open Service Broker maps this exception to `410 Gone` when handling instance deletion.
+4. If the instance is currently being deleted, return `202 Accepted` with the same operation ID until the operation finishes.
+5. If provisioning is still running, stop or cancel remaining creation steps and delete any resources already created. If the broker cannot process concurrent requests, throw `ServiceBrokerConcurrencyException` with error code `ConcurrencyError` per the contract.
+6. Delete provider resources in dependency order, durably update state, and return success only once no resources remain.
 
-Tương tự, khi binding không tồn tại, `ServiceInstanceBindingDoesNotExistException` được Spring ánh xạ thành `410 Gone` trong thao tác delete binding. Nếu binding đang được xóa bất đồng bộ, request lặp phải nhận lại `202 Accepted` và operation ID tương ứng cho đến khi hoàn tất.
+Similarly, when a binding does not exist, `ServiceInstanceBindingDoesNotExistException` is mapped by Spring to `410 Gone` during binding deletion. If the binding is being deleted asynchronously, duplicate requests must receive `202 Accepted` and the corresponding operation ID until completion.
 
-Không xóa bản ghi operation ngay khi provider trả thành công. Giữ tombstone hoặc thông tin operation trong một khoảng thời gian phù hợp giúp broker nhận diện request lặp, trả kết quả nhất quán và hỗ trợ điều tra.
+Do not delete the operation record immediately when the provider returns success. Keeping a tombstone or operation details for an appropriate period helps the broker recognize duplicate requests, return consistent outcomes, and aid investigations.
 
-### 6.3. Xử lý race giữa provision và deprovision
+### 6.3. Handling races between provision and deprovision
 
-Một trường hợp khó là platform timeout trong khi provider vẫn đang tạo tài nguyên. Sau đó platform gửi DELETE, nhưng lệnh tạo đã được gửi đến provider và có thể hoàn tất muộn.
+A difficult scenario is when the platform times out while the provider is still creating the resource. Afterward, the platform sends DELETE, while the create command already reached the provider and may complete late.
 
-Broker nên ghi nhận delete intent bền vững và dùng một cơ chế đồng bộ theo instance ID. Nếu create worker nhận kết quả provider sau khi instance đã chuyển sang `DELETING`, worker không được đánh dấu instance `ACTIVE`; nó phải chuyển tài nguyên vừa tạo vào nhánh cleanup. Nếu không, tài nguyên có thể xuất hiện sau khi deprovision đã trả thành công.
+The broker should durably record delete intent and use a synchronization mechanism keyed by instance ID. If the create worker receives a provider result after the instance transitioned to `DELETING`, the worker must not mark the instance `ACTIVE`; it must route the newly created resource into the cleanup branch. Otherwise, a resource could materialize after deprovisioning already returned success.
 
 ```mermaid
 sequenceDiagram
@@ -268,25 +268,25 @@ sequenceDiagram
     P->>B: PUT provision
     B->>DB: state=PROVISIONING
     B->>W: Start create
-    W->>R: Create resource (đang chờ)
+    W->>R: Create resource (pending)
     Note over P,B: Platform timeout
-    P->>B: DELETE cùng instance ID
-    B->>DB: Ghi delete intent, state=DELETING
+    P->>B: DELETE same instance ID
+    B->>DB: Record delete intent, state=DELETING
     B-->>P: 202 Accepted + delete operation
-    R-->>W: Resource vừa được tạo
-    W->>DB: Kiểm tra delete intent
-    W->>R: Xóa resource vừa tạo
-    R-->>W: Xác nhận đã xóa
+    R-->>W: Resource just created
+    W->>DB: Check delete intent
+    W->>R: Delete newly created resource
+    R-->>W: Confirm deleted
     W->>DB: state=DELETED
     P->>B: GET last_operation
     B-->>P: 410 Gone (delete succeeded)
 ```
 
-Không nên chỉ dựa vào một cờ trong bộ nhớ của một replica. Khi broker chạy nhiều instance, delete intent và trạng thái operation phải được lưu trong kho dùng chung hoặc cơ chế điều phối có tính bền vững.
+Do not rely solely on an in-memory flag inside one replica. When running multiple broker instances, delete intent and operation state must reside in a shared store or durable coordination mechanism.
 
-## 7. Triển khai trong Spring Cloud Open Service Broker
+## 7. Implementing in Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp controller OSB và ánh xạ request HTTP vào các service interface. Phần nghiệp vụ cần triển khai nằm ở:
+Spring Cloud Open Service Broker provides OSB controllers and maps HTTP requests to service interfaces. Business logic to implement resides in:
 
 | Operation | Interface method | Request/response model |
 |---|---|---|
@@ -295,7 +295,7 @@ Spring Cloud Open Service Broker cung cấp controller OSB và ánh xạ request
 | Unbind | `ServiceInstanceBindingService.deleteServiceInstanceBinding()` | `DeleteServiceInstanceBindingRequest`, `DeleteServiceInstanceBindingResponse` |
 | Poll unbind | `ServiceInstanceBindingService.getLastOperation()` | `GetLastServiceBindingOperationRequest`, `GetLastServiceBindingOperationResponse` |
 
-Ví dụ skeleton cho deprovision:
+Skeleton example for deprovision:
 
 ```java
 @Service
@@ -333,9 +333,9 @@ public class ExampleServiceInstanceService implements ServiceInstanceService {
 }
 ```
 
-`InstanceCleanupUseCase` và kiểu `CleanupResult` là abstraction do ứng dụng định nghĩa. Trong ví dụ, kết quả rỗng có nghĩa broker không tìm thấy instance và framework ánh xạ exception thành `410 Gone`; kết quả đồng bộ thành công trả `200 OK`; kết quả đang chạy trả `202 Accepted` cùng operation ID.
+`InstanceCleanupUseCase` and `CleanupResult` are application-defined abstractions. In this example, an empty result means the broker could not find the instance and the framework maps the exception to `410 Gone`; synchronous success returns `200 OK`; in-progress returns `202 Accepted` with an operation ID.
 
-Ví dụ skeleton cho unbind:
+Skeleton example for unbind:
 
 ```java
 @Service
@@ -373,70 +373,70 @@ public class ExampleServiceInstanceBindingService
 }
 ```
 
-Hai ví dụ là skeleton tập trung vào luồng xóa; class triển khai thực tế còn phải cung cấp các phương thức bắt buộc khác của interface. Nếu repository đã có bản ghi nhưng provider báo tài nguyên không tồn tại, use case nên coi trạng thái đích đã đạt, cập nhật broker state và trả thành công đồng bộ. Nếu broker không có bản ghi hoặc không thể xác định tài nguyên tương ứng, dùng exception theo đúng ngữ nghĩa endpoint.
+These two examples are skeletons focused on the deletion flow; real implementation classes must also implement the remaining required interface methods. If the repository holds a record yet the provider reports the resource does not exist, the use case should treat the target state as achieved, update broker state, and return synchronous success. If the broker has no record or cannot identify the corresponding resource, throw the exception matching the endpoint semantics.
 
-### 7.1. Phân biệt 410 Gone với 404 Not Found
+### 7.1. Distinguishing 410 Gone from 404 Not Found
 
-Trong Spring Cloud Open Service Broker 4.4.1, cùng một exception có thể được ánh xạ thành status khác nhau tùy endpoint:
+In Spring Cloud Open Service Broker 4.4.1, the same exception can map to different statuses depending on the endpoint:
 
 | Exception | Fetch | Delete |
 |---|---:|---:|
-| `ServiceInstanceDoesNotExistException` | `404 Not Found` khi fetch instance | `410 Gone` khi deprovision instance |
-| `ServiceInstanceBindingDoesNotExistException` | `404 Not Found` khi fetch binding | `410 Gone` khi unbind |
+| `ServiceInstanceDoesNotExistException` | `404 Not Found` when fetching instance | `410 Gone` when deprovisioning instance |
+| `ServiceInstanceBindingDoesNotExistException` | `404 Not Found` when fetching binding | `410 Gone` when unbinding |
 
-Điều này giúp cùng exception thể hiện đúng ý nghĩa của request. Với GET, tài nguyên không tồn tại là not found. Với DELETE, tài nguyên đã không còn là trạng thái thành công của yêu cầu thu hồi.
+This allows the same exception to express the exact semantics of the request. For GET, a non-existent resource is not found. For DELETE, an already-absent resource represents a successful outcome for the reclamation request.
 
-### 7.2. Theo dõi trạng thái delete operation
+### 7.2. Tracking delete operation status
 
-Nếu deprovision hoặc unbind bất đồng bộ, broker phải triển khai last operation tương ứng. Lưu operation ID, loại operation, trạng thái và kết quả cuối cùng trong repository. Khi platform gửi lại DELETE trong lúc operation còn chạy, trả cùng operation ID và trạng thái `202 Accepted`.
+If deprovision or unbind is asynchronous, the broker must implement the corresponding last operation endpoint. Store the operation ID, operation type, state, and final outcome in the repository. When the platform resends DELETE while the operation is running, return the same operation ID and `202 Accepted` status.
 
-Khi operation hoàn tất:
+When the operation finishes:
 
 ```java
 GetLastServiceOperationResponse response = GetLastServiceOperationResponse.builder()
         .operationState(OperationState.SUCCEEDED)
         .deleteOperation(true)
-        .description("Service instance đã được thu hồi")
+        .description("Service instance has been deprovisioned")
         .build();
 ```
 
-Với binding, dùng `GetLastServiceBindingOperationResponse.builder()` và cũng đặt `deleteOperation(true)`. Trong cả hai trường hợp, `deleteOperation(true)` kết hợp với `OperationState.SUCCEEDED` khiến framework trả `410 Gone` cho platform.
+For bindings, use `GetLastServiceBindingOperationResponse.builder()` and likewise set `deleteOperation(true)`. In both cases, `deleteOperation(true)` combined with `OperationState.SUCCEEDED` causes the framework to return `410 Gone` to the platform.
 
-## 8. Broker tự động phát hiện và dọn orphan
+## 8. Broker-side automatic orphan detection and cleanup
 
-OSB cho phép broker tự động dọn tài nguyên mà broker tin là orphan. Một số nguồn tín hiệu có thể dùng:
+OSB allows the broker to automatically clean up resources it believes are orphaned. Signals that can be used include:
 
-- Operation provision/binding đã kết thúc `FAILED` nhưng provider resource ID đã được ghi nhận.
-- Bản ghi cleanup đã chuyển sang `CLEANUP_PENDING` do provider tạm thời không phản hồi.
-- Một tiến trình tạo bị hủy nhưng provider trả kết quả tạo tài nguyên muộn.
-- Tài nguyên provider có tag/label do broker gắn, trỏ về instance hoặc binding ID đã được đánh dấu xóa.
+- A provision/binding operation finished `FAILED`, yet a provider resource ID was already recorded.
+- A cleanup record moved to `CLEANUP_PENDING` because the provider temporarily failed to respond.
+- A creation task was canceled, yet the provider returned a late resource creation result.
+- A provider resource carries broker-attached tags/labels pointing to an instance or binding ID already marked deleted.
 
-Một reconciliation worker có thể chạy theo lịch:
+A scheduled reconciliation worker can:
 
-1. Đọc các operation đã kết thúc thất bại hoặc cleanup đang chờ.
-2. Xác minh tài nguyên thuộc đúng platform, tenant, instance hoặc binding.
-3. Kiểm tra trạng thái hiện tại để tránh xóa tài nguyên đã được một operation mới nhận quyền sở hữu.
-4. Gửi lệnh xóa idempotent đến provider.
-5. Ghi nhận kết quả; nếu provider lỗi tạm thời, giữ `CLEANUP_PENDING` và retry với backoff.
-6. Ghi tombstone và audit record sau khi xác nhận tài nguyên đã biến mất.
+1. Read operations that ended in failure or pending cleanup.
+2. Verify the resource belongs to the right platform, tenant, instance, or binding.
+3. Check current state to avoid deleting a resource claimed by a newer operation.
+4. Send an idempotent delete command to the provider.
+5. Record the outcome; on transient provider errors, keep `CLEANUP_PENDING` and retry with backoff.
+6. Write a tombstone and audit record after confirming the resource has vanished.
 
-Không nên xem một instance là orphan chỉ vì nó không có traffic, không có binding hoặc đã lâu không được truy cập. Một database có thể được provision trước và chỉ bind vào một thời điểm sau. Tuổi của tài nguyên không chứng minh platform đã bỏ quản lý nó.
+Do not treat an instance as orphaned simply because it has no traffic, no bindings, or has not been accessed in a long time. A database might be provisioned ahead of time and bound later. Resource age does not prove the platform abandoned managing it.
 
-Broker cũng không nên xóa tài nguyên chỉ vì nhận timeout từ platform. Timeout không cho biết platform đã lưu instance hay chưa. Khi platform gửi DELETE có định danh rõ ràng, đó là tín hiệu cleanup có thẩm quyền; nếu broker tự động dọn trước thời điểm đó, cần có bằng chứng đủ mạnh và cơ chế bảo đảm không xóa nhầm tài nguyên hợp lệ.
+Nor should the broker delete resources simply because it observed a platform timeout. A timeout does not indicate whether the platform persisted the instance. When the platform sends DELETE with explicit identifiers, that is the authoritative cleanup signal; if the broker cleans up automatically beforehand, it needs strong evidence and safeguards against deleting valid resources.
 
-## 9. Vận hành, retry và quan sát
+## 9. Operations, retries, and observability
 
-Orphan mitigation là một phần của vòng đời tài nguyên và có thể kéo dài khi provider gặp sự cố. Broker nên:
+Orphan mitigation is part of the resource lifecycle and can span extended durations during provider incidents. The broker should:
 
-- Lưu trạng thái `DELETING` hoặc `CLEANUP_PENDING` cùng operation ID để tiến trình khác có thể tiếp tục sau restart.
-- Dùng retry có backoff và giới hạn tốc độ để không làm quá tải provider.
-- Giữ request identity, platform ID, instance ID, binding ID và provider resource ID trong audit log.
-- Không ghi credentials, token hoặc secret vào log; chỉ log secret reference nếu cần.
-- Phân biệt lỗi tạm thời của provider với lỗi vĩnh viễn như tài nguyên không tồn tại.
-- Có dashboard hoặc metric cho số cleanup đang chờ, số lần retry, tuổi cleanup lâu nhất và số operation thất bại.
-- Giữ operation history đủ lâu để platform polling lại sau khi nhận `succeeded` hoặc `failed`.
+- Persist `DELETING` or `CLEANUP_PENDING` state along with the operation ID so another process can resume after restart.
+- Use retries with backoff and rate limiting to avoid overloading the provider.
+- Record request identity, platform ID, instance ID, binding ID, and provider resource ID in audit logs.
+- Never write credentials, tokens, or secrets to logs; log only secret references if needed.
+- Distinguish transient provider errors from terminal errors like non-existent resources.
+- Provide dashboards or metrics for pending cleanups, retry counts, oldest cleanup age, and failed operations.
+- Retain operation history long enough for the platform to poll again after receiving `succeeded` or `failed`.
 
-Các trạng thái nội bộ có thể dùng:
+Internal states that can be used:
 
 ```text
 PROVISIONING -> ACTIVE -> DELETING -> DELETED
@@ -453,66 +453,66 @@ BINDING -> BOUND -> UNBINDING -> UNBOUND
 BIND_FAILED        CLEANUP_PENDING
 ```
 
-Đây là mô hình gợi ý của ứng dụng, không phải danh sách state bắt buộc của OSB. API chỉ yêu cầu broker phản ánh đúng trạng thái operation qua `last_operation`.
+This is a suggested application model, not a mandatory OSB state list. The API only requires the broker to report operation state accurately via `last_operation`.
 
-## 10. Kiểm thử orphan mitigation
+## 10. Testing orphan mitigation
 
-Nên kiểm thử cả response đồng bộ, bất đồng bộ và những race condition có thể xảy ra giữa platform, broker và provider.
+Test synchronous responses, asynchronous responses, and potential race conditions between platform, broker, and provider.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected result |
 |---|---|
-| Provider đã tạo database nhưng platform timeout | DELETE cùng instance ID thu hồi database |
-| Provision trả `5xx` sau khi tạo tài nguyên | Platform có thể gửi deprovision; broker xóa tài nguyên |
-| Provision async trả `state: failed` | Platform thực hiện cleanup instance |
-| Binding async trả `state: failed` | Platform thực hiện cleanup binding |
-| Platform gửi DELETE hai lần sau khi xóa xong | Lần sau trả `410 Gone`, không tạo side effect mới |
-| DELETE lặp trong khi cleanup đang chạy | Trả `202 Accepted` cùng operation ID |
-| DELETE đến trong khi provision đang chạy | Nếu nhận xử lý, dừng create và dọn tài nguyên đã tạo; nếu không thể xử lý đồng thời, trả `ConcurrencyError` đúng contract |
-| Provider đã xóa tài nguyên nhưng broker mất response | Retry xác minh tài nguyên đã mất và hoàn tất trạng thái cleanup |
-| Unbind hoàn tất nhưng deprovision chưa chạy | Binding đã bị thu hồi; instance vẫn còn cho đến khi có DELETE riêng |
-| Instance có nhiều binding | Xóa tất cả binding trước khi deprovision instance |
-| Request trả `422 ConcurrencyError` | Không xem đây là tín hiệu orphan mitigation |
-| Client timeout khi provision, so với HTTP 408 | Client timeout cần cleanup; 408 báo request chưa tới server thì không |
-| Broker restart khi operation đang xóa | Worker/replica khác tiếp tục từ operation record bền vững |
+| Provider created database but platform timed out | DELETE with same instance ID reclaims the database |
+| Provision returns `5xx` after creating resource | Platform can send deprovision; broker deletes resource |
+| Async provision returns `state: failed` | Platform performs instance cleanup |
+| Async binding returns `state: failed` | Platform performs binding cleanup |
+| Platform sends DELETE twice after deletion finishes | Second call returns `410 Gone`, no new side effects |
+| Duplicate DELETE while cleanup is running | Returns `202 Accepted` with the same operation ID |
+| DELETE arrives while provision is running | If accepted, halts creation and cleans up created resources; if concurrency cannot be handled, returns `ConcurrencyError` per contract |
+| Provider deleted resource but broker lost response | Retry verifies resource is absent and completes cleanup state |
+| Unbind completed while deprovision not yet run | Binding revoked; instance remains until separate DELETE |
+| Instance has multiple bindings | Deletes all bindings before deprovisioning instance |
+| Request returns `422 ConcurrencyError` | Not treated as an orphan mitigation trigger |
+| Client timeout during provision vs. HTTP 408 | Client timeout triggers cleanup; 408 indicating request never reached server does not |
+| Broker restarts while delete operation is running | Another worker/replica resumes from durable operation record |
 
-Ngoài unit test cho use case, nên có integration test với controller để xác minh:
+In addition to unit tests for use cases, include controller integration tests to verify:
 
-- `DELETE` đúng path/query và `X-Broker-API-Version`.
-- Mã `200`, `202`, `410`, `422` và error body đúng với từng tình huống.
-- Polling delete operation trả `410 Gone` khi trạng thái đã `SUCCEEDED` và `deleteOperation=true`.
-- Provider mock nhận đúng resource ID và lệnh xóa không bị gọi lặp theo cách tạo side effect nguy hiểm.
+- `DELETE` uses exact path/query and `X-Broker-API-Version`.
+- `200`, `202`, `410`, `422` codes and error bodies match each scenario.
+- Polling a delete operation returns `410 Gone` when state is `SUCCEEDED` and `deleteOperation=true`.
+- Mock provider receives the right resource ID and delete commands are not repeated in a way causing unsafe side effects.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Xem mọi HTTP 4xx/5xx là cùng một loại lỗi | Có thể xóa nhầm tài nguyên hợp lệ hoặc bỏ sót orphan | Áp dụng decision matrix OSB theo status và operation |
-| Chỉ dọn orphan instance mà quên binding | Credentials hoặc quyền truy cập vẫn tồn tại | Dùng DELETE binding cho orphan binding và xóa binding trước instance |
-| Trả `404` khi DELETE tài nguyên đã biến mất | Platform có thể không nhận được tín hiệu xóa thành công chuẩn OSB | Trả `410 Gone` |
-| Trả `200` ngay khi mới gửi lệnh xóa đến provider | Platform xóa bản ghi dù tài nguyên vẫn còn | Chỉ trả đồng bộ khi provider đã hoàn tất; nếu đang chạy trả `202` |
-| Mỗi DELETE tạo operation ID mới | Platform polling không theo dõi cùng operation | Dùng lại operation ID khi request lặp trong lúc đang chạy |
-| Không ghi delete intent khi provision đang chạy | Worker có thể tạo tài nguyên sau khi cleanup đã hoàn tất | Lưu delete intent và kiểm tra trước khi đánh dấu ACTIVE |
-| Xóa theo tuổi tài nguyên | Có thể xóa instance hợp lệ nhưng ít được sử dụng | Dựa trên operation state và bằng chứng sở hữu |
-| Không lưu provider resource ID | Không biết cần xóa tài nguyên nào sau timeout/restart | Lưu mapping ID và tag/label resource |
-| Trả `ConcurrencyError` nhưng platform hiểu là orphan | Có thể khởi động cleanup xung đột với operation đang chạy | Tuân thủ quy tắc không orphan mitigation khi nhận `ConcurrencyError` |
+| Treating every HTTP 4xx/5xx as the same error type | May accidentally delete valid resources or miss orphans | Apply the OSB decision matrix by status and operation |
+| Cleaning up only orphan instances and forgetting bindings | Credentials or access rights persist | Use DELETE binding for orphan bindings and delete bindings before instances |
+| Returning `404` when deleting an already-absent resource | Platform may fail to receive the standard OSB deletion success signal | Return `410 Gone` |
+| Returning `200` immediately after sending delete to provider | Platform deletes its record while resources still exist | Return sync only after provider completes; if running, return `202` |
+| Generating a new operation ID on every DELETE | Platform polling stops tracking the same operation | Reuse operation ID when duplicate requests arrive while running |
+| Not persisting delete intent while provision runs | Worker may create resources after cleanup finished | Save delete intent and check before marking ACTIVE |
+| Deleting by resource age | May delete valid low-traffic instances | Rely on operation state and ownership evidence |
+| Not storing provider resource IDs | Unable to know what to delete after timeout/restart | Persist ID mappings and resource tags/labels |
+| Returning `ConcurrencyError` yet platform treats it as orphan | May trigger cleanup conflicting with running operation | Enforce rule not to run orphan mitigation upon receiving `ConcurrencyError` |
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Xác định rõ các tình huống provision/binding có thể tạo orphan theo OSB.
-- [ ] Áp dụng ma trận response để quyết định khi nào cleanup instance hoặc binding.
-- [ ] Hỗ trợ DELETE deprovision và DELETE unbind theo đúng path/query OSB.
-- [ ] Xóa tất cả binding trước khi deprovision instance.
-- [ ] Trả `410 Gone` nếu instance hoặc binding đã không còn tồn tại.
-- [ ] Xử lý request DELETE lặp theo cách idempotent.
-- [ ] Khi delete bất đồng bộ, lưu operation ID và triển khai polling status.
-- [ ] Dùng `deleteOperation(true)` khi trả last operation đã xóa thành công.
-- [ ] Nếu nhận DELETE trong lúc provision đang chạy, dừng create và dọn các tài nguyên đã tạo nếu broker nhận xử lý.
-- [ ] Lưu trạng thái operation và provider resource ID bền vững.
-- [ ] Giới hạn cleanup theo đúng platform/tenant và xác thực request.
-- [ ] Chỉ chạy broker-side orphan sweeper khi có bằng chứng đáng tin cậy.
-- [ ] Kiểm thử timeout, 5xx, malformed response, concurrency, retry và provider lỗi.
+- [ ] Clearly identify provision/binding scenarios that can produce orphans per OSB.
+- [ ] Apply the response matrix to decide when to clean up instances or bindings.
+- [ ] Support DELETE deprovision and DELETE unbind per exact OSB path/query.
+- [ ] Delete all bindings before deprovisioning an instance.
+- [ ] Return `410 Gone` if the instance or binding no longer exists.
+- [ ] Handle duplicate DELETE requests idempotently.
+- [ ] For asynchronous deletes, persist the operation ID and implement status polling.
+- [ ] Use `deleteOperation(true)` when returning a successfully deleted last operation.
+- [ ] If DELETE arrives while provision runs, halt creation and clean up created resources if the broker accepts processing.
+- [ ] Durably persist operation state and provider resource IDs.
+- [ ] Scope cleanup strictly by platform/tenant and authenticate requests.
+- [ ] Run broker-side orphan sweepers only with reliable evidence.
+- [ ] Test timeouts, 5xx, malformed responses, concurrency, retries, and provider errors.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Open Service Broker API v2.17 Specification — Orphan Mitigation](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md#orphan-mitigation)
 - [Open Service Broker API v2.17 Specification — Unbinding](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md#unbinding)
@@ -523,4 +523,4 @@ Ngoài unit test cho use case, nên có integration test với controller để 
 - [GetLastServiceOperationResponse Builder API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/GetLastServiceOperationResponse.GetLastServiceOperationResponseBuilder.html)
 - [GetLastServiceBindingOperationResponse Builder API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/binding/GetLastServiceBindingOperationResponse.GetLastServiceBindingOperationResponseBuilder.html)
 
-Ma trận response và các từ khóa MUST/SHOULD/MAY trong bài dựa trên OSB API v2.17. Ví dụ Java dựa trên Spring Cloud Open Service Broker 4.4.1; cần đối chiếu phiên bản framework mà ứng dụng đang dùng khi triển khai.
+The response matrix and MUST/SHOULD/MAY keywords in this article are based on OSB API v2.17. Java examples are based on Spring Cloud Open Service Broker 4.4.1; verify against the framework version your application uses when implementing.

@@ -1,52 +1,52 @@
-# Giới hạn dữ liệu cá nhân trong kết quả, sự kiện và log với Spring Data Cassandra
+# Limiting Personal Data in Results, Events, and Logs with Spring Data Cassandra
 
-Một ứng dụng sử dụng **Spring Data Cassandra** có thể lưu họ tên, email, số điện thoại hoặc thông tin đặt chỗ để phục vụ nghiệp vụ. Vấn đề bảo mật phát sinh khi ứng dụng đọc đúng hàng trong Apache Cassandra nhưng sau đó đưa **quá nhiều thông tin** vào phản hồi API, message sự kiện, log, trace hoặc chỉ số vận hành. Việc kết nối TLS, xác thực Cassandra và dùng repository đúng cú pháp không tự ngăn được dạng lộ lọt này.
+An application using **Spring Data Cassandra** may store full names, emails, phone numbers, or booking details to serve business workflows. A security problem arises when the application reads the right row from Apache Cassandra yet subsequently puts **too much information** into API responses, event messages, logs, traces, or operational metrics. TLS connections, Cassandra authentication, and syntactically valid repository queries do not automatically prevent this class of exposure.
 
-Trong chương **Bảo mật**, bài học tập trung vào nguyên tắc **chỉ đưa dữ liệu cá nhân đến nơi thật sự cần**, từ lúc thiết kế bảng theo truy vấn và partition key đến lúc xuất dữ liệu qua REST, sự kiện và công cụ quan sát. Các ví dụ dùng entity mapping, repository, `CassandraTemplate` và CQL trong module `SPRING_DATA_CASSANDRA`; đồng thời xem xét paging, các bảng được nhân bản theo mục đích đọc, TTL và tính nhất quán của mô hình dữ liệu phân tán.
+In the **Security** chapter, this lesson focuses on the principle of **sending personal data only where genuinely needed**, from query-driven table and partition-key design through outputting data via REST, events, and observability tools. Examples use entity mapping, repositories, `CassandraTemplate`, and CQL in the `SPRING_DATA_CASSANDRA` module, while accounting for paging, read-optimized replicated tables, TTLs, and consistency in a distributed data model.
 
-## 1. Mục tiêu và ranh giới cần bảo vệ
+## 1. Goals and Boundaries to Protect
 
-Sau bài này, người học cần biết cách:
+After this lesson, you should know how to:
 
-1. Xác định thông tin nào là dữ liệu cá nhân, kể cả **định danh gián tiếp** và dữ liệu có thể liên kết với cá nhân qua hệ thống khác.
-2. Chọn đúng cột, đúng partition và đúng đối tượng được phép truy cập trước khi tạo DTO phản hồi.
-3. Thiết kế event có **hợp đồng dữ liệu tối thiểu**, tránh lan truyền payload chứa dữ liệu nhạy cảm sang nhiều consumer, topic và dead-letter queue (DLQ).
-4. Ghi log, metric và trace đủ để chẩn đoán lỗi Cassandra nhưng hạn chế giá trị nhạy cảm, cardinality quá cao và dữ liệu được giữ lâu.
-5. Kiểm thử dữ liệu **thật sự rời khỏi ứng dụng**, không chỉ kiểm tra annotation trên entity.
+1. Identify what qualifies as personal data, including **indirect identifiers** and data linkable to individuals across other systems.
+2. Select only the right columns, partitions, and authorized objects before constructing response DTOs.
+3. Design events with a **minimal data contract**, avoiding spreading sensitive payloads across many consumers, topics, and dead-letter queues (DLQs).
+4. Emit logs, metrics, and traces sufficient to diagnose Cassandra failures while limiting sensitive values, excessive cardinality, and prolonged retention.
+5. Test data **actually leaving the application**, rather than checking only entity annotations.
 
-### 1.1. Dữ liệu cá nhân không chỉ là tên hoặc email
+### 1.1. Personal Data Is More Than Names or Emails
 
-| Loại dữ liệu | Ví dụ trong ứng dụng đặt chỗ | Rủi ro khi phát tán |
+| Data Category | Example in a Booking App | Risk When Exposed |
 | --- | --- | --- |
-| Định danh trực tiếp | Họ tên, email, số điện thoại, địa chỉ | Xác định hoặc liên hệ được cá nhân |
-| Định danh liên kết | `customer_id`, `user_id`, mã đặt chỗ, `tenant_id` | Kết hợp với dữ liệu khác có thể suy ra người dùng hoặc hành vi |
-| Nội dung nhạy cảm theo ngữ cảnh | Ghi chú đặc biệt, lịch đến/đi, vị trí, thông tin yêu cầu hỗ trợ | Tiết lộ lịch trình, nhu cầu cá nhân hoặc thông tin riêng tư |
-| Thông tin xác thực và bí mật | Access token, session token, API key, mật khẩu | Có thể bị dùng để truy cập trái phép; không bao giờ đưa nguyên văn vào log/event thông thường |
-| Dữ liệu vận hành có thể liên kết | IP, user-agent, request ID, trace ID khi gắn với tài khoản | Cho phép liên hệ nhiều hành động và có thể tái nhận diện |
+| Direct identifiers | Full name, email, phone number, address | Identifies or contacts an individual directly |
+| Linkable identifiers | `customer_id`, `user_id`, booking code, `tenant_id` | Combined with other data, can infer users or behaviors |
+| Context-sensitive content | Special notes, arrival/departure schedule, location, support request details | Reveals schedules, personal needs, or private information |
+| Credentials and secrets | Access token, session token, API key, password | Can be abused for unauthorized access; never put raw values in normal logs/events |
+| Linkable operational data | IP, user-agent, request ID, trace ID when tied to an account | Enables correlating multiple actions and potential re-identification |
 
-Một `UUID` được tạo ngẫu nhiên thường ít nhạy cảm hơn email, nhưng **không tự trở thành dữ liệu vô danh**: nếu hệ thống có thể tra UUID về khách hàng, nó vẫn là định danh liên kết. Việc thay email bằng hash thông thường cũng không bảo đảm ẩn danh, nhất là khi không gian giá trị nhỏ và có thể thử đoán.
+A randomly generated `UUID` is typically less sensitive than an email, yet **does not automatically become anonymous data**: if a system can resolve the UUID back to a customer, it remains a linkable identifier. Replacing emails with plain hashes does not guarantee anonymity either, especially when the value space is small enough to guess.
 
-### 1.2. Nhìn theo luồng dữ liệu
+### 1.2. Viewing the Data Flow
 
 ```mermaid
 flowchart TD
-    A[Người dùng đã xác thực] --> B[Service kiểm tra tenant và quyền]
-    B --> C[Cassandra: chỉ đọc cột cần dùng]
-    C --> D[Ánh xạ sang DTO đã cho phép]
-    D --> E[Phản hồi API]
-    D --> F[Event tối thiểu]
-    B --> G[Log / trace / metric có cấu trúc]
-    C --> H[Bảng đọc nhân bản và bản sao lưu]
+    A[Authenticated user] --> B[Service checks tenant and permissions]
+    B --> C[Cassandra: read only needed columns]
+    C --> D[Map to allowed DTO]
+    D --> E[API response]
+    D --> F[Minimal event]
+    B --> G[Structured log / trace / metric]
+    C --> H[Denormalized read tables and backups]
     F --> I[Broker / consumer / DLQ]
 ```
 
-Điểm kiểm soát không chỉ ở JSON cuối cùng. Dữ liệu có thể thoát qua exception message, câu CQL kèm bind values, debug log từ framework/driver, metadata sự kiện, bản ghi outbox, trace attribute hoặc metric label.
+Control points are not limited to the final JSON payload. Data can leak via exception messages, CQL statements with bound values, framework/driver debug logs, event metadata, outbox rows, trace attributes, or metric labels.
 
-## 2. Thiết kế quyền truy cập từ partition key và truy vấn
+## 2. Designing Access Controls from Partition Keys and Queries
 
-Cassandra được tối ưu cho **truy vấn biết trước**. Một bảng thường phục vụ một nhóm đường đọc xác định, nên dữ liệu cá nhân dễ được nhân bản sang nhiều bảng để đáp ứng nhu cầu tìm kiếm. Nếu không thiết kế ranh giới từ đầu, cùng một thông tin có thể xuất hiện ở nhiều nơi với chính sách quyền và thời hạn lưu khác nhau.
+Cassandra is optimized for **known queries**. One table typically serves a specific set of read paths, so personal data is easily duplicated across multiple tables to satisfy search needs. Without clear boundaries from the start, the same information can appear in multiple places with different access policies and retention lifetimes.
 
-Giả sử bảng nguồn của dịch vụ đặt chỗ là:
+Suppose the source table for a booking service is:
 
 ```sql
 CREATE TABLE bookings_by_id (
@@ -63,33 +63,33 @@ CREATE TABLE bookings_by_id (
 );
 ```
 
-`(tenant_id, booking_id)` là **composite partition key**. Để đọc một booking, service cần đủ hai thành phần khóa. Cột `owner_id` dùng kiểm tra quyền truy cập; các cột `customer_*` và `private_note` không có lý do xuất hiện trong phản hồi trạng thái đơn giản.
+`(tenant_id, booking_id)` is a **composite partition key**. To read a booking, the service needs both key components. `owner_id` supports access checks; `customer_*` and `private_note` have no reason to appear in a simple status response.
 
-Các quy tắc an toàn cần được định nghĩa rõ:
+Security rules must be defined explicitly:
 
-- **Xác định tenant từ danh tính đã được xác thực** (token/session đã kiểm tra chữ ký và quyền), không mù quáng tin `tenantId` người gọi truyền trong URL/body.
-- Dùng **đầy đủ partition key** và kiểm tra quyền trên booking nếu nhiều người trong cùng tenant có quyền khác nhau.
-- Phân biệt “được xem booking” và “được xem chi tiết liên hệ khách hàng”; hai quyền có thể khác nhau.
-- Không dùng `ALLOW FILTERING` để tìm dữ liệu một tenant rồi lọc quyền sau khi đã quét phạm vi quá rộng.
-- Nếu bổ sung bảng `bookings_by_owner`, `bookings_by_day` hoặc `customers_by_email`, hãy xem mỗi bảng là **một bản sao dữ liệu cần kiểm soát** về quyền, TTL, xóa và sao lưu.
+- **Determine tenant from authenticated identity** (signature- and permission-verified token/session), never blindly trusting a caller-supplied `tenantId` in URL/body.
+- Use the **full partition key** and enforce object-level permissions on the booking when different users inside the same tenant have distinct permissions.
+- Distinguish "allowed to view booking" from "allowed to view customer contact details"; those two permissions may differ.
+- Never use `ALLOW FILTERING` to query one tenant's data and filter permissions only after scanning an overly broad range.
+- When adding `bookings_by_owner`, `bookings_by_day`, or `customers_by_email` tables, treat every table as a **data copy requiring control** over permissions, TTL, deletion, and backups.
 
-**Lưu ý:** phân quyền Cassandra theo role/keyspace/table không tự cung cấp quyền theo từng tenant hoặc từng hàng. Logic tenant isolation và object authorization thường phải đặt ở tầng ứng dụng hoặc một kiến trúc cách ly dữ liệu được thiết kế rõ ràng. Quyền database tối thiểu là lớp bảo vệ bổ sung, không thay thế kiểm tra quyền ở service.
+**Note:** Cassandra authorization by role/keyspace/table does not automatically provide per-tenant or per-row permissions. Tenant isolation and object authorization logic usually belong in the application layer or an explicitly designed isolation architecture. Minimal database permissions are an additional defense layer, not a replacement for service-layer authorization checks.
 
-## 3. Giới hạn dữ liệu trong kết quả API
+## 3. Limiting Data in API Responses
 
-### 3.1. Không trả thẳng entity Cassandra
+### 3.1. Never Return Cassandra Entities Directly
 
-Giả sử entity có đủ trường `customerEmail`, `customerPhone`, `privateNote`. Cách trả trực tiếp này tiềm ẩn lộ lọt khi người khác bổ sung một thuộc tính vào entity:
+Suppose an entity carries `customerEmail`, `customerPhone`, and `privateNote`. Returning it directly risks accidental leaks whenever someone adds a field to the entity:
 
 ```java
-// Mẫu cần tránh trong endpoint trả dữ liệu cho người dùng:
+// Anti-pattern to avoid in user-facing endpoints:
 @GetMapping("/bookings/{id}")
 public BookingEntity getBooking(@PathVariable UUID id) {
     return repository.findById(...).orElseThrow();
 }
 ```
 
-Entity là mô hình **lưu trữ**, không phải hợp đồng dữ liệu được phép công bố. `@JsonIgnore` hoặc `@JsonView` có thể là lớp bảo vệ phụ, nhưng dễ bị bỏ sót ở serializer, DTO mới hoặc luồng sự kiện khác. Ưu tiên DTO có các trường **được cho phép rõ ràng**:
+Entities are **storage** models, not approved public data contracts. `@JsonIgnore` or `@JsonView` can act as secondary safeguards, but are easily overlooked in serializers, new DTOs, or other event flows. Prefer DTOs with **explicitly allowed** fields:
 
 ```java
 public record BookingSummary(
@@ -99,7 +99,7 @@ public record BookingSummary(
 ) {}
 ```
 
-Phản hồi hợp lệ cho màn hình xem trạng thái:
+Valid response for a status screen:
 
 ```json
 {
@@ -109,11 +109,11 @@ Phản hồi hợp lệ cho màn hình xem trạng thái:
 }
 ```
 
-Ví dụ này không chứa email, số điện thoại hay ghi chú. Tuy vậy, `bookingId` vẫn có thể là định danh liên kết và cần giới hạn đối tượng được phép xem. Nếu nghiệp vụ yêu cầu hiển thị tên khách hàng, tạo **DTO khác cho đúng vai trò/endpoint**, không thêm đại trà vào mọi phản hồi.
+This example contains no email, phone number, or notes. Even so, `bookingId` remains a linkable identifier and must be restricted to authorized viewers. If a workflow needs to display the customer's name, create a **separate DTO for that specific role/endpoint**, rather than adding it broadly to every response.
 
-### 3.2. Đọc đúng cột bằng CQL
+### 3.2. Reading Only Required Columns with CQL
 
-Không bắt buộc phải `SELECT *` rồi mới lọc ở bộ chuyển JSON. CQL hỗ trợ chọn các cột phục vụ quyền và phản hồi:
+You do not need to run `SELECT *` and filter fields later in JSON serialization. CQL supports selecting only the columns required for authorization and the response:
 
 ```sql
 SELECT booking_id, owner_id, status, starts_at
@@ -121,7 +121,7 @@ FROM bookings_by_id
 WHERE tenant_id = ? AND booking_id = ?;
 ```
 
-Ở đây service cần `owner_id` để **kiểm tra quyền**, nhưng không trả nó trong DTO. Với Java Driver 4 được sử dụng cùng Spring Data Cassandra:
+Here the service needs `owner_id` to **check permissions**, without returning it in the DTO. Using Java Driver 4 alongside Spring Data Cassandra:
 
 ```java
 public BookingSummary getSummary(UUID bookingId, AuthenticatedActor actor) {
@@ -150,42 +150,42 @@ public BookingSummary getSummary(UUID bookingId, AuthenticatedActor actor) {
 }
 ```
 
-`AuthenticatedActor`, `BookingNotFoundException` và quyền `canViewAllBookings()` là lớp domain minh họa, cần được định nghĩa trong ứng dụng. Để tránh lộ sự tồn tại của đối tượng, một số sản phẩm cố tình trả `404` thay vì `403` khi người dùng không có quyền; lựa chọn này phải nhất quán với chính sách API. Không đưa `ownerId`, nội dung truy vấn hoặc thông tin khách hàng vào message lỗi gửi cho client.
+`AuthenticatedActor`, `BookingNotFoundException`, and `canViewAllBookings()` are illustrative domain types that must be defined in the application. To avoid disclosing object existence, some products intentionally return `404` instead of `403` when a user lacks permission; this choice must remain consistent with API policy. Never include `ownerId`, query details, or customer information in error messages sent to clients.
 
-Nếu dùng **Spring Data Cassandra repository** hoặc `CassandraTemplate`, vẫn nên ánh xạ sang DTO và thực hiện kiểm tra quyền trong service. Khi muốn giảm lượng dữ liệu đọc thực tế, chọn cách truy vấn projection/column selection tương thích phiên bản Spring Data đang dùng; không mặc định cho rằng đổi return type của repository sẽ khiến driver chỉ đọc các cột xuất hiện trong DTO.
+When using **Spring Data Cassandra repositories** or `CassandraTemplate`, still map to DTOs and enforce authorization in the service. To reduce the actual columns fetched from Cassandra, choose projection/column-selection approaches compatible with your Spring Data version; never assume changing a repository method's return type automatically causes the driver to fetch only the DTO's columns.
 
-### 3.3. Đầu vào an toàn và dữ liệu ngoài ý muốn
+### 3.3. Safe Inputs and Unintended Data Exposure
 
-Gắn giá trị vào placeholder như `?` hoặc `PreparedStatement` thay vì nối chuỗi từ người dùng vào CQL. Việc bind parameter giúp giảm nguy cơ injection và tạo hợp đồng kiểu dữ liệu rõ ràng. Nhưng **bind parameter không tự làm dữ liệu an toàn để log**: email hoặc token vẫn có thể lộ nếu ghi `statement.get...`, `row.toString()` hoặc bật logging nhạy cảm ở driver.
+Bind values to placeholders like `?` or `PreparedStatement` instead of concatenating user strings into CQL. Parameter binding reduces injection risk and establishes a clear data-type contract. However, **parameter binding does not automatically make data safe to log**: emails or tokens can still leak if you log `statement.get...`, `row.toString()`, or enable sensitive driver logging.
 
-Ví dụ cần tránh:
+Examples to avoid:
 
 ```java
-log.debug("Request: {}", request);           // Có thể chứa thông tin cá nhân
-log.debug("Cassandra row: {}", row);        // Có thể chứa cột nhạy cảm
-return ResponseEntity.ok(bookingEntity);    // Có thể serialize mọi trường
+log.debug("Request: {}", request);           // May contain personal data
+log.debug("Cassandra row: {}", row);        // May contain sensitive columns
+return ResponseEntity.ok(bookingEntity);    // May serialize every field
 ```
 
-Ví dụ tốt hơn: ghi loại hành động, trạng thái, mã lỗi và correlation ID đã kiểm soát; DTO chỉ chứa trường có trong hợp đồng.
+Better practice: log action type, status, error code, and controlled correlation IDs; DTOs include only fields defined in the contract.
 
-## 4. Phân trang và tìm kiếm cũng phải giữ ranh giới
+## 4. Pagination and Search Must Also Hold Boundaries
 
-Khi truy vấn danh sách, điều kiện truy cập phải đúng **trước khi lấy trang dữ liệu**. Với Cassandra, thiết kế một bảng `bookings_by_owner` theo khóa owner (và bucket nếu cần hạn chế partition) có thể phù hợp hơn việc đọc danh sách cả tenant rồi lọc trong bộ nhớ. Bảng này nên chỉ chứa các cột cần hiển thị cho danh sách.
+When querying lists, access conditions must hold **before fetching a page of data**. In Cassandra, designing a `bookings_by_owner` table keyed by owner (and a bucket if needed to bound partitions) can fit better than reading a whole tenant list and filtering in memory. That table should hold only the columns needed for list display.
 
-| Thiết kế | Rủi ro | Hướng xử lý |
+| Design | Risk | Mitigation |
 | --- | --- | --- |
-| Truy vấn tất cả booking của tenant rồi lọc theo người dùng | Có thể đọc quá nhiều dữ liệu, tạo nguy cơ lộ qua cache/log và làm sai paging | Thiết kế bảng theo chủ sở hữu hoặc quyền truy cập; kiểm tra quyền tại điểm truy vấn |
-| Trang danh sách chứa email/địa chỉ để “tiện dùng” | Mọi người xem danh sách có thể thấy trường không cần thiết | Chỉ trả trạng thái, thời điểm và mã hiển thị cần dùng |
-| Continuation token được coi là quyền truy cập | Token bị chia sẻ có thể bị dùng trong ngữ cảnh khác | Kiểm tra xác thực/tenant/quyền **mỗi lần** gọi trang; gắn token với truy vấn/người dùng nếu cần |
-| Trả tổng số hoặc kết quả tìm kiếm quá chi tiết | Có thể suy ra sự tồn tại hoặc hành vi của người khác | Giới hạn phạm vi tìm kiếm và chi tiết hiển thị theo vai trò |
+| Query all tenant bookings then filter by user | Can read excessive data, risk cache/log exposure, and break paging | Design table by owner or access scope; enforce permissions at query time |
+| List view includes email/address for "convenience" | Everyone viewing the list sees unnecessary fields | Return only status, timestamp, and required display codes |
+| Treating continuation tokens as access grants | Shared tokens can be replayed in a different context | Re-verify auth/tenant/permissions on **every** page request; bind token to query/user as needed |
+| Returning exact totals or overly detailed search hits | Can infer existence or activity of others | Scope search fields and displayed details by role |
 
-Paging state của Cassandra không phải cơ chế xác thực, cũng không tự tạo snapshot dữ liệu xuyên các lần đọc. Khi dữ liệu thay đổi trong lúc phân trang, API phải định nghĩa kỳ vọng về kết quả và tiếp tục kiểm tra quyền ở từng trang. Nếu phát hành continuation token công khai, cần bảo vệ tính toàn vẹn và tránh để token bộc lộ thông tin triển khai/khóa truy vấn hoặc bị sử dụng ở tenant khác.
+Cassandra paging state is neither an authentication mechanism nor an immutable snapshot across reads. When data changes during pagination, the API must define result expectations and continue verifying permissions on every page. If issuing public continuation tokens, protect integrity and prevent tokens from leaking deployment/query-key details or being reused across tenants.
 
-## 5. Thiết kế sự kiện theo hợp đồng dữ liệu tối thiểu
+## 5. Designing Events with Minimal Data Contracts
 
-### 5.1. Sự kiện nói điều gì đã xảy ra?
+### 5.1. What Fact Happened in an Event?
 
-Một sự kiện `BookingConfirmed` nên đại diện cho **thực tế nghiệp vụ**: booking đã xác nhận. Nhiều consumer chỉ cần biết ID để xử lý tiếp, không cần họ tên, email, số điện thoại hoặc ghi chú riêng tư.
+A `BookingConfirmed` event should represent a **business fact**: the booking was confirmed. Many consumers only need the ID to proceed—they do not need full names, emails, phone numbers, or private notes.
 
 ```json
 {
@@ -198,9 +198,9 @@ Một sự kiện `BookingConfirmed` nên đại diện cho **thực tế nghi�
 }
 ```
 
-Đây là ví dụ sự kiện tối thiểu. `tenantId` và `bookingId` là định danh liên kết, không phải giá trị vô danh; vẫn cần quyền đọc topic, retention và kiểm soát consumer. Nếu một consumer thật sự cần email để gửi thông báo, có thể gọi một dịch vụ dữ liệu có phân quyền và lấy đúng giá trị cần cho nhiệm vụ đó; consumer phải có cơ chế xác thực service-to-service và chính sách xử lý riêng. Việc **mọi consumer cùng nhận email từ đầu** thường làm phạm vi lộ lọt lớn hơn mức cần thiết.
+This is an example of a minimal event. `tenantId` and `bookingId` are linkable identifiers, not anonymous values; topic read permissions, retention, and consumer controls are still required. If a consumer genuinely needs an email to send a notification, it can call an authorized data service to retrieve only the value needed for that task, using service-to-service authentication and its own handling policies. Broadcasting **email to every consumer from the start** typically widens exposure far beyond what is needed.
 
-Ví dụ record Java dùng làm event contract:
+Example Java record serving as an event contract:
 
 ```java
 public record BookingConfirmedEvent(
@@ -213,56 +213,56 @@ public record BookingConfirmedEvent(
 ) {}
 ```
 
-Hạn chế dùng một đối tượng `BookingEntity` làm payload publish. Một lần bổ sung `customerPhone` vào entity để phục vụ truy vấn có thể vô tình làm tăng dữ liệu trong mọi message. DTO/event schema **được chọn trường chủ đích** giúp review thay đổi trước khi công bố.
+Avoid publishing a `BookingEntity` object directly as the payload. Adding `customerPhone` to the entity later for a new query could silently inflate every published message. An **intentionally field-selected** DTO/event schema makes changes easy to review before release.
 
-### 5.2. Ranh giới event producer, broker và consumer
+### 5.2. Event Producer, Broker, and Consumer Boundaries
 
-Mỗi sự kiện có thể được ghi lại nhiều nơi:
+Every event may be persisted in multiple places:
 
 ```text
-Service phát sự kiện
+Event-emitting service
   -> outbox / CDC / queue producer
-  -> broker topic và replica
-  -> consumer chính
+  -> broker topic and replicas
+  -> primary consumer
   -> retry topic / dead-letter queue
-  -> dashboard, log và archive
+  -> dashboards, logs, and archives
 ```
 
-Nếu payload có email, nó có thể được giữ trong topic, DLQ, archive và log của nhiều đội, kể cả khi producer đã xóa dữ liệu gốc. Cần kiểm soát:
+If a payload contains an email, it can remain in topics, DLQs, archives, and logs across multiple teams long after the producer deletes the source record. Control:
 
-1. **Schema:** danh sách trường được duyệt; thay đổi schema có review quyền riêng tư và khả năng tương thích.
-2. **Quyền đọc:** role/service account chỉ được subscribe những topic thực sự cần.
-3. **Retention:** hạn giữ dữ liệu, bản sao và DLQ; dữ liệu lỗi không được giữ vô hạn vì quên cleanup.
-4. **Retry:** consumer không log nguyên văn message khi parse lỗi hoặc deserialize thất bại.
-5. **Khả năng truy vết:** dùng event ID/correlation ID; không dùng email làm khóa tra log hoặc metric label.
-6. **Xóa dữ liệu:** xác định trách nhiệm của từng downstream consumer với dữ liệu đã nhân bản.
+1. **Schema:** an approved field list; schema changes undergo privacy and compatibility reviews.
+2. **Read permissions:** roles/service accounts may subscribe only to topics they genuinely need.
+3. **Retention:** retention limits on data, replicas, and DLQs; failed messages must not linger indefinitely due to missing cleanup.
+4. **Retries:** consumers must not log raw message bodies on parse or deserialization failures.
+5. **Traceability:** use event IDs/correlation IDs; never use emails as log lookup keys or metric labels.
+6. **Data deletion:** define each downstream consumer's responsibility for replicated data.
 
-### 5.3. Outbox và CDC trong mô hình Cassandra
+### 5.3. Outbox and CDC in the Cassandra Model
 
-Ở hệ thống có khả năng mất mạng, xuất bản message trực tiếp sau `repository.save()` có thể thất bại dù mutation Cassandra đã thành công. Dùng outbox, CDC hoặc workflow đối soát có thể giảm rủi ro bỏ sót sự kiện, nhưng phải hiểu tính chất phân tán:
+In systems subject to network failures, publishing a message right after `repository.save()` can fail even after the Cassandra mutation succeeds. Using an outbox, CDC, or reconciliation workflow reduces missed events, provided you understand the distributed trade-offs:
 
-- Cassandra không cung cấp **giao dịch nguyên tử tổng quát** giữa bảng nguồn, bảng outbox ở partition khác và message broker.
-- LWT với `IF` chỉ giải quyết điều kiện cập nhật trong phạm vi được hỗ trợ; nó không bao gồm việc publish ra broker.
-- CDC và consumer thường cần xử lý **at-least-once**; có thể gặp sự kiện lặp, lệch thứ tự hoặc phải replay.
-- Không đưa cả entity chứa PII vào outbox “cho tiện phục hồi”. Outbox nên giữ event contract tối thiểu và hạn lưu trữ riêng.
-- `eventId` giúp deduplicate, nhưng không thay thế kiểm tra nghiệp vụ nếu sự kiện đến sau khi booking bị hủy hoặc hết hiệu lực.
+- Cassandra does not provide **general atomic transactions** spanning a source table, an outbox table in another partition, and a message broker.
+- LWT with `IF` only resolves conditional updates within its supported scope; it does not cover publishing to a broker.
+- CDC and consumers typically operate under **at-least-once** delivery; duplicates, out-of-order events, or replays can occur.
+- Never put an entire PII-heavy entity into the outbox "for easy recovery." Outboxes should keep minimal event contracts with dedicated retention bounds.
+- `eventId` helps deduplicate, but does not replace business checks if an event arrives after a booking was canceled or expired.
 
-Một sự kiện nhỏ không tự đảm bảo nhất quán: consumer vẫn phải kiểm tra trạng thái nguồn hoặc áp dụng quy tắc idempotency khi kết quả ảnh hưởng quyền, thanh toán hoặc đặt chỗ.
+A small event does not guarantee consistency by itself: consumers must still check source state or enforce idempotency rules when outcomes affect permissions, payments, or reservations.
 
-## 6. Bảo vệ log, exception và dữ liệu quan sát
+## 6. Protecting Logs, Exceptions, and Observability Data
 
-### 6.1. Logging theo danh sách trường cho phép
+### 6.1. Allowlist-Based Logging
 
-Thay vì dùng `toString()` trên request/entity/result set, chọn thuộc tính vận hành có ích. Ví dụ:
+Instead of calling `toString()` on requests/entities/result sets, log only useful operational attributes. Example:
 
 ```java
 log.info("booking_confirm outcome={} requestId={} durationMs={}",
          outcomeCode, validatedRequestId, elapsedMillis);
 ```
 
-`outcomeCode` là enum/mã lỗi giới hạn tập giá trị; `validatedRequestId` là định danh được tạo hoặc được kiểm tra định dạng, không chèn nguyên văn header không tin cậy; `elapsedMillis` là số đo. Khi cần tra cứu một booking cụ thể, sử dụng log có kiểm soát truy cập hoặc một cơ chế tra theo ID trong hệ thống vận hành đã được cấp quyền, thay vì đưa toàn bộ thông tin khách hàng lên tất cả log.
+`outcomeCode` is a bounded enum/error code; `validatedRequestId` is a generated or format-checked identifier, never raw untrusted header text; `elapsedMillis` is a measurement. When investigating a specific booking, use access-controlled logs or an authorized ID lookup tool in operations rather than dumping customer details into every log line.
 
-Mẫu nên tránh:
+Patterns to avoid:
 
 ```java
 log.info("Booking created: {}", bookingEntity);
@@ -271,37 +271,37 @@ log.error("Cassandra failed for email={}", customerEmail, ex);
 log.debug("CQL={} params={}", cql, bindValues);
 ```
 
-Các log này có thể đưa PII lên nhiều hệ thống: stdout container, agent thu thập log, search index, dashboard và backup. Một thông tin đã vào log thường khó xóa hơn dữ liệu trong bảng Cassandra ban đầu.
+These logs push PII into many systems: container stdout, log collectors, search indexes, dashboards, and backups. Data once written to logs is usually much harder to purge than rows in the original Cassandra table.
 
-**Structured logging** không đồng nghĩa tự động bảo mật. JSON log có thể chứa chính những trường nhạy cảm nếu chọn sai schema. Chính sách nên dựa trên **allowlist** các trường log, thay vì chỉ cố xóa chuỗi khớp regex sau khi log đã được tạo.
+**Structured logging** does not automatically equal security. JSON logs can contain the exact same sensitive fields if the schema is poorly chosen. Policies should rely on an **allowlist** of log fields rather than relying solely on regex scrubbing after logs are emitted.
 
-### 6.2. Cẩn trọng với log từ driver và framework
+### 6.2. Beware of Driver and Framework Logs
 
-Java Driver, Spring Web, validation, serialization, SQL/CQL tracing và middleware có thể log dữ liệu mà code nghiệp vụ không ghi trực tiếp. Cần xem lại cấu hình theo phiên bản thư viện:
+The Java Driver, Spring Web, validation, serialization, SQL/CQL tracing, and middleware can log data that business code never explicitly prints. Review configurations for your library versions:
 
-- Không bật log DEBUG/TRACE của repository, driver hoặc HTTP request/response ở production mà chưa kiểm tra nội dung thực tế.
-- Không log **bound CQL values**, full row hoặc execution context chứa token/email khi xử lý lỗi.
-- Kiểm tra công cụ APM có tự thu request body, query string, headers, user attributes hoặc stack locals không.
-- Loại bỏ `Authorization`, cookie, session token, credentials và trường form nhạy cảm khỏi log/access log/trace.
-- Nếu cần truy vết truy vấn chậm, ưu tiên operation name, table, CL, latency và **truy vấn chuẩn hóa** không chứa giá trị đầu vào.
+- Do not enable DEBUG/TRACE logging for repositories, the driver, or HTTP requests/responses in production without inspecting actual output.
+- Never log **bound CQL values**, full rows, or execution contexts containing tokens/emails during error handling.
+- Check whether APM agents automatically capture request bodies, query strings, headers, user attributes, or stack locals.
+- Strip `Authorization`, cookies, session tokens, credentials, and sensitive form fields from logs, access logs, and traces.
+- When tracing slow queries, prefer operation name, table, CL, latency, and **normalized queries** without input values.
 
-Một tham số bind qua `?` an toàn hơn nối chuỗi CQL từ người dùng, nhưng vẫn là dữ liệu nhạy cảm trong bộ nhớ và các công cụ instrumentation. Khi điều tra sự cố, không mở logging toàn bộ payload trừ khi đã có biện pháp giới hạn truy cập, thời hạn, phạm vi và phương án dọn dữ liệu.
+Binding a parameter via `?` is safer than concatenating user strings into CQL, yet it remains sensitive data in memory and instrumentation tools. During incident debugging, never turn on full-payload logging unless strict access controls, expiration, scope limits, and purge procedures are in place.
 
-### 6.3. Exception mapping và thông báo lỗi cho client
+### 6.3. Exception Mapping and Client Error Messages
 
-Exception có thể chứa tên bảng, query, giá trị đầu vào, lỗi mapping hoặc chuỗi từ SDK. API nên trả mã lỗi ổn định và thông điệp an toàn:
+Exceptions can expose table names, queries, input values, mapping errors, or SDK strings. APIs should return stable error codes and safe messages:
 
 ```json
 {
   "code": "BOOKING_UNAVAILABLE",
-  "message": "Không thể tải thông tin đặt chỗ lúc này",
+  "message": "Unable to load booking information at this time",
   "requestId": "req-7f91c2"
 }
 ```
 
-Tầng xử lý lỗi giữ chi tiết kỹ thuật trong hệ thống quan sát **được phân quyền**, nhưng ngay cả log kỹ thuật cũng cần giới hạn các thông tin được ghi. Không gộp `404` với Cassandra timeout: “không tìm thấy bản ghi” khác với “không thể xác nhận có bản ghi hay không”. Cũng không trả nguyên văn `ex.getMessage()` hoặc stack trace cho client.
+The error-handling layer keeps technical details in an **authorized** observability system, while even technical logs must limit what they record. Do not conflate `404` with Cassandra timeouts: "record not found" differs from "unable to confirm whether the record exists." Never return raw `ex.getMessage()` or stack traces to clients.
 
-Với Spring Boot, có thể cấu hình để phản hồi lỗi mặc định không đưa chi tiết nội bộ ra ngoài (kiểm tra khóa theo phiên bản đang sử dụng):
+With Spring Boot, configure default error responses not to leak internal details (verify keys for your version):
 
 ```yaml
 server:
@@ -311,32 +311,32 @@ server:
     include-stacktrace: never
 ```
 
-Cấu hình này **không thay thế** thiết kế `@ControllerAdvice`, exception response DTO hay test; một handler tùy biến vẫn có thể tự trả dữ liệu nhạy cảm nếu dùng message hoặc object sai.
+This configuration **does not replace** `@ControllerAdvice` design, exception response DTOs, or tests; custom handlers can still return sensitive data if they use the wrong message or object.
 
-## 7. Metric, trace và audit: cần thông tin gì để vận hành?
+## 7. Metrics, Traces, and Audits: What Information Is Needed for Operations?
 
-### 7.1. Metric nên dùng nhãn hữu hạn
+### 7.1. Metrics Must Use Bounded Labels
 
-Ví dụ những nhãn phù hợp với Micrometer/Prometheus:
+Examples of suitable labels for Micrometer/Prometheus:
 
-| Chỉ số | Nhãn hữu hạn phù hợp | Nhãn nên tránh |
+| Metric | Suitable Bounded Labels | Labels to Avoid |
 | --- | --- | --- |
 | `booking_read_total` | `result=success/forbidden/not_found/error`, `route` | `customerEmail`, `bookingId`, `userId` |
-| `cassandra_request_seconds` | `operation`, `consistency`, `errorClass` | CQL kèm bind values, partition key đầy đủ |
-| `booking_event_publish_total` | `eventType`, `status` | Toàn bộ payload, tên khách hàng |
-| `booking_authz_denied_total` | `action`, `reasonCode` | Tên/địa chỉ/email người bị từ chối |
+| `cassandra_request_seconds` | `operation`, `consistency`, `errorClass` | CQL with bound values, full partition key |
+| `booking_event_publish_total` | `eventType`, `status` | Full payload, customer name |
+| `booking_authz_denied_total` | `action`, `reasonCode` | Denied user's name/address/email |
 
-Nhãn chứa ID riêng của mỗi request hoặc người dùng gây **high cardinality**, làm tăng chi phí và có thể tạo dữ liệu liên kết nhạy cảm trong hệ thống metric. Khi cần truy vết một yêu cầu cụ thể, dùng tracing/log với quyền và thời hạn lưu phù hợp thay vì metric label.
+Labels containing per-request or per-user IDs cause **high cardinality**, inflating costs and creating sensitive linkable data inside metrics backends. When tracing a specific request, use access- and retention-controlled traces/logs rather than metric labels.
 
-### 7.2. Trace và correlation ID cũng có chính sách dữ liệu
+### 7.2. Traces and Correlation IDs Also Need Data Policies
 
-Trace nên mô tả span như `booking.load`, `cassandra.select`, `booking.authorize` cùng thời gian, trạng thái và loại lỗi. Không tạo span attribute kiểu `customer.email`, `private_note`, token hoặc body nguyên văn. Trace ID ngẫu nhiên có thể giúp đối chiếu luồng xử lý nhưng vẫn phải hạn chế nơi phổ biến, truy cập và retention.
+Traces should describe spans like `booking.load`, `cassandra.select`, and `booking.authorize` along with duration, status, and error class. Never add span attributes like `customer.email`, `private_note`, tokens, or raw bodies. Random trace IDs help correlate execution flows, yet still require controlling where they are propagated, who can read them, and retention.
 
-Ở đường phân trang, metric về kích thước trang, số lần fetch, timeout và consistency level hữu ích hơn việc log từng row. Khi Cassandra có tombstone, hot partition hoặc LWT conflict, quan sát số lượng và thời gian xử lý là đủ để tìm hướng điều tra ban đầu; chi tiết một partition riêng lẻ nên nằm trong quy trình chẩn đoán có giới hạn truy cập.
+On pagination paths, metrics for page size, fetch count, timeouts, and consistency levels are far more useful than logging individual rows. When Cassandra hits tombstones, hot partitions, or LWT conflicts, aggregate counts and latencies suffice for initial triage; details for a single partition belong in an access-restricted diagnostic workflow.
 
-### 7.3. Audit log khác application debug log
+### 7.3. Audit Logs Differ from Application Debug Logs
 
-Audit phục vụ trả lời **ai đã thực hiện loại hành động gì, khi nào, trên phạm vi nào, kết quả ra sao**. Một sự kiện audit có thể chứa `actorId` dạng định danh liên kết và `resourceId`, nên bản thân audit cũng là dữ liệu cần bảo vệ. Audit không cần lưu toàn bộ giá trị cũ/mới của email hoặc bản sao request body.
+Audits answer **who performed what action, when, within what scope, and with what outcome**. An audit event may include a linkable `actorId` and `resourceId`, so audit logs themselves are sensitive data requiring protection. Audits do not need full old/new email values or copies of request bodies.
 
 ```json
 {
@@ -348,89 +348,89 @@ Audit phục vụ trả lời **ai đã thực hiện loại hành động gì, 
 }
 ```
 
-Nếu dùng pseudonym ổn định để đối chiếu audit, vẫn cần quản lý khóa ánh xạ, giới hạn người có quyền giải mã/tra ngược, TTL/retention và quy trình xử lý yêu cầu quyền riêng tư. **Pseudonymization không bằng anonymization**; dữ liệu còn có thể liên kết lại với chủ thể.
+If using stable pseudonyms to correlate audits, still manage the mapping keys, restrict who can reverse-resolve them, enforce TTL/retention, and support privacy request workflows. **Pseudonymization is not anonymization**; data can still be linked back to individuals.
 
-## 8. Giảm dữ liệu trên bản sao và trong vòng đời lưu trữ
+## 8. Minimizing Data Across Copies and Storage Lifecycles
 
-### 8.1. Cassandra nhân bản dữ liệu theo truy vấn và replica
+### 8.1. Cassandra Replicates Data by Query and Replica
 
-Cùng một email có thể tồn tại trong `customers_by_id`, `customers_by_email`, `bookings_by_owner` và event/outbox. Mỗi bảng lại được Cassandra sao chép theo RF, có thể hiện diện ở nhiều datacenter. Bảo vệ dữ liệu cá nhân vì vậy cần bản kê:
+The same email might live in `customers_by_id`, `customers_by_email`, `bookings_by_owner`, and events/outboxes. Each table is also replicated by Cassandra according to RF, potentially across multiple datacenters. Protecting personal data therefore requires an inventory:
 
-| Vị trí | Câu hỏi phải trả lời |
+| Location | Question to Answer |
 | --- | --- |
-| Bảng nguồn | Những cột nào thực sự cần lưu và phục vụ nghiệp vụ? |
-| Bảng đọc denormalized | Có đang nhân bản email/phone chỉ để tiết kiệm một lần tra cứu? |
-| Replica/đa DC | Dữ liệu nằm ở DC nào, ai có quyền vận hành và đọc? |
-| Snapshot/backup | Bản sao giữ bao lâu, khôi phục có đưa dữ liệu đã xóa trở lại không? |
-| Outbox, broker, DLQ | Payload và metadata có trường nhạy cảm nào, retention bao lâu? |
-| Log/metric/trace | Có log request/row/bind values hay ID liên kết không? |
-| Cache, index, export | Ai có thể truy cập và có đường xóa/thu hồi không? |
+| Source table | Which columns are genuinely needed for storage and business logic? |
+| Denormalized read tables | Are email/phone duplicated merely to save a single lookup? |
+| Replicas / multi-DC | Which DCs hold the data, and who has operational and read access? |
+| Snapshots / backups | How long are copies kept, and can restores resurrect deleted data? |
+| Outbox, broker, DLQ | Which sensitive fields appear in payloads/metadata, and what is their retention? |
+| Logs / metrics / traces | Are requests, rows, bound values, or linkable IDs logged? |
+| Caches, indexes, exports | Who can access them, and is there a deletion/revocation path? |
 
-Thiết kế theo query không phải lý do tự động sao chép mọi trường. Nếu một màn hình chỉ cần `status` và `starts_at`, bảng phục vụ màn hình đó có thể chỉ chứa đúng những cột ấy và khóa truy vấn cần thiết.
+Query-driven design is not a reason to automatically copy every field. If a screen only needs `status` and `starts_at`, the table backing that screen can store only those columns and the required query keys.
 
-### 8.2. TTL không phải biện pháp xóa bí mật ngay lập tức
+### 8.2. TTL Is Not Instant Secret Deletion
 
-Cassandra hỗ trợ TTL cho những ô dữ liệu được ghi. Khi TTL hết hạn, dữ liệu không còn được trả về theo cơ chế đọc thông thường, nhưng quá trình tombstone/compaction và lưu trữ vật lý có các bước riêng. `DELETE` cũng không đồng nghĩa ngay lập tức xóa tất cả replica, snapshot, backup hoặc event đã xuất bản.
+Cassandra supports TTLs on written cells. Once a TTL expires, data is no longer returned by normal reads, yet tombstones, compaction, and physical storage follow separate lifecycles. `DELETE` likewise does not instantaneously erase all replicas, snapshots, backups, or published events.
 
-Vì thế, khi có yêu cầu xóa hoặc giới hạn thời gian lưu PII:
+Therefore, when deleting or time-bounding PII retention:
 
-1. Xác định chính xác các bảng và cột, bao gồm bảng đọc và bản sao liên quan.
-2. Lập kế hoạch xóa/thu hồi đồng bộ với mọi bên tiêu thụ dữ liệu; chấp nhận và kiểm soát khoảng trễ theo yêu cầu nghiệp vụ.
-3. Đặt retention cho log, trace, audit, broker, DLQ, snapshot và backup; không hứa có thể thu hồi tức thì ở nơi mà hệ thống không hỗ trợ.
-4. Đối soát các mutation đã lỗi/timeout, vì dữ liệu ở một bảng có thể còn trong khi bảng khác đã được xóa.
-5. Kiểm tra khả năng phục hồi của dữ liệu đã xóa khi node cũ trở lại sau thời gian dài; vận hành repair và `gc_grace_seconds` phải tuân theo hướng dẫn Cassandra phù hợp.
+1. Identify exact tables and columns, including read tables and related copies.
+2. Coordinate deletion/revocation across all data consumers; acknowledge and bound propagation lag per business requirements.
+3. Set retention on logs, traces, audits, brokers, DLQs, snapshots, and backups; never promise instant erasure where underlying systems do not support it.
+4. Reconcile failed/timed-out mutations, since data may remain in one table while removed from another.
+5. Account for deleted data resurrection if an old node rejoins after prolonged downtime; repairs and `gc_grace_seconds` must follow appropriate Cassandra operational guidance.
 
-Đừng mô tả `status=DELETED` là “đã xóa dữ liệu cá nhân”; xóa mềm chỉ thay đổi trạng thái nghiệp vụ. Một chính sách retention hợp lệ cần định nghĩa việc ẩn khỏi API, dọn dữ liệu sống và xử lý bản sao/backup theo yêu cầu áp dụng.
+Never describe `status=DELETED` as "personal data deleted"; soft deletes only alter business status. A valid retention policy defines API hiding, live data purging, and handling of replicas/backups per applicable requirements.
 
-### 8.3. Hash, mask và mã hóa phục vụ các mục đích khác nhau
+### 8.3. Hashing, Masking, and Encryption Serve Different Purposes
 
-- **Masking:** chỉ hiển thị một phần email/số điện thoại khi vai trò cho phép; dữ liệu bị che vẫn có thể mang thông tin liên kết. Mask theo ngữ cảnh, không hiển thị toàn bộ cho mọi endpoint.
-- **Hash thông thường:** phù hợp một số kiểm tra toàn vẹn, nhưng hash email không có khóa dễ bị dò qua từ điển; không mặc định là ẩn danh.
-- **HMAC với khóa bí mật:** có thể tạo định danh tra cứu hạn chế đoán giá trị hơn so với hash thuần; cần bảo vệ khóa, chiến lược xoay khóa và cách xử lý trùng lặp/collision theo thiết kế.
-- **Mã hóa at rest và TLS:** bảo vệ dữ liệu trên đĩa hoặc đường truyền; **không ngăn** service được cấp quyền trả nguyên văn PII vào JSON/log/event.
+- **Masking:** displays only part of an email/phone number when the role allows; masked values can still carry linkable information. Mask by context rather than exposing full values across all endpoints.
+- **Plain hashing:** suits certain integrity checks, yet unsalted/unkeyed email hashes are vulnerable to dictionary attacks; never assume anonymity.
+- **HMAC with a secret key:** produces lookup identifiers much harder to guess than plain hashes; requires key protection, rotation strategies, and collision handling by design.
+- **Encryption at rest and TLS:** protects data on disk or in transit; **does not stop** an authorized service from writing raw PII into JSON/logs/events.
 
-Không dùng tên cột `encrypted_email` hoặc `masked_phone` làm bằng chứng an toàn nếu không có chính sách quản lý khóa, quyền giải mã, cách truy vấn và kiểm thử đầu ra.
+Never treat column names like `encrypted_email` or `masked_phone` as proof of security without key-management policies, decryption permissions, query patterns, and output testing.
 
-## 9. Tính nhất quán và bảo mật trong hệ phân tán
+## 9. Consistency and Security in Distributed Systems
 
-### 9.1. Quyền truy cập thay đổi trong lúc dữ liệu còn ở nhiều nơi
+### 9.1. Permissions Change While Data Exists in Multiple Places
 
-Một khách hàng vừa thu hồi quyền chia sẻ booking. Một bảng đọc hoặc cache tại service khác chưa nhận cập nhật có thể vẫn chứa bản ghi cũ. Dù request dùng `LOCAL_QUORUM`, Cassandra cũng không tự tạo giao dịch nguyên tử giữa các partition/bảng đọc phục vụ những truy vấn khác nhau.
+A customer revokes booking-sharing access. A read table or cache in another service that has not received the update may still hold the stale record. Even if a request uses `LOCAL_QUORUM`, Cassandra does not create atomic transactions across partitions/read tables serving different queries.
 
-Đối với hành động nhạy cảm như xem thông tin liên hệ, tải giấy tờ hoặc xuất dữ liệu, service nên kiểm tra **nguồn quyền truy cập đang có hiệu lực** tại điểm sử dụng. Khi yêu cầu bảo đảm chặt hơn, cần thiết kế mức consistency và protocol cập nhật quyền tương ứng; không coi việc bảng danh sách đã lọc dữ liệu là đủ để ủy quyền.
+For sensitive actions such as viewing contact details, downloading documents, or exporting data, services should check the **authoritative active permissions** at the point of use. When stronger guarantees are needed, design matching consistency levels and permission-update protocols; never treat a filtered list table as sufficient authorization.
 
-### 9.2. LWT và optimistic locking bảo vệ trạng thái, không quyết định ai được xem
+### 9.2. LWT and Optimistic Locking Protect State, Not Who Can View
 
-LWT `IF status = ...` hoặc entity `@Version` có thể phát hiện chuyển trạng thái cạnh tranh. Chúng **không tự động** xác thực actor, tenant hay trường nào được đưa vào event. Kiểm tra quyền phải đứng trước hành động và được đánh giá lại nếu có khả năng thay đổi trong khoảng thời gian giữa đọc và ghi.
+LWT `IF status = ...` or entity `@Version` detects concurrent state transitions. They **do not automatically** verify the actor, tenant, or which fields enter an event. Permission checks must precede the action and be re-evaluated if permissions might change between read and write.
 
-Nếu một lệnh ghi quan trọng timeout, tránh log toàn bộ entity để “đối soát”. Dùng `commandId`, mã trạng thái, version và một quy trình đọc nguồn có phân quyền. Chỉ ghi những trường cần để phân biệt **đã áp dụng**, **xung đột xác định** và **chưa biết kết quả**.
+If an important write times out, avoid logging the entire entity for "reconciliation." Use `commandId`, status code, version, and an authorized source-read workflow. Log only the fields needed to distinguish **applied**, **confirmed conflict**, and **unknown outcome**.
 
-### 9.3. Không dựa vào consistency level để thay thế tenant isolation
+### 9.3. Never Rely on Consistency Levels Instead of Tenant Isolation
 
-CL `ONE`, `LOCAL_QUORUM` hay `ALL` nói về số replica cần phản hồi, không nói người dùng được phép thấy cột nào. Một truy vấn `SELECT *` dùng CL mạnh hơn vẫn có thể trả dữ liệu không đúng quyền nếu service serialize entity sai. Bảo mật kết quả cần **quyền truy cập + chọn cột + DTO + hợp đồng đầu ra**; CL là một yếu tố hỗ trợ độ mới dữ liệu trong thiết kế đó.
+CL `ONE`, `LOCAL_QUORUM`, or `ALL` specifies how many replicas must respond, not which columns a user may see. A `SELECT *` query with stronger CL can still return unauthorized data if the service serializes the wrong entity. Output security requires **access permissions + column selection + DTOs + output contracts**; CL is a parameter supporting data freshness within that design.
 
-## 10. Quy trình triển khai từng bước
+## 10. Step-by-Step Implementation Workflow
 
-Giả sử yêu cầu: “API danh sách booking chỉ hiển thị trạng thái và thời gian; sự kiện xác nhận chỉ thông báo mã booking; log đủ điều tra lỗi Cassandra”. Một quy trình thực hiện:
+Suppose the requirement is: "The booking list API shows only status and timestamps; confirmation events announce only the booking ID; logs are sufficient to investigate Cassandra errors." Implementation workflow:
 
-| Bước | Việc làm | Bằng chứng hoàn thành |
+| Step | Action | Proof of Completion |
 | --- | --- | --- |
-| 1. Lập bản đồ dữ liệu | Liệt kê mọi cột PII và điểm xuất ra ngoài Cassandra | Có sơ đồ dòng dữ liệu, owner của từng đầu ra |
-| 2. Chốt quyền | Định nghĩa tenant/owner/role và mục đích xem từng nhóm trường | Test cho authorized/unauthorized/cross-tenant |
-| 3. Thiết kế truy vấn | Chọn partition key và chỉ cột cần đọc, tránh bảng chứa thừa PII | CQL/projection theo use case |
-| 4. Định nghĩa DTO API | Dùng allowlist trường được công bố | Schema review và snapshot JSON an toàn |
-| 5. Định nghĩa event | Chỉ giữ event type, event ID, resource ID, timestamp cần thiết | Schema kiểm tra không chứa email/phone/private note |
-| 6. Giới hạn quan sát | Cấu trúc log/metric/trace, redaction ở tầng thu thập và cấu hình driver | Test log/trace canary, kiểm tra runtime config |
-| 7. Kiểm soát retention | Xác định TTL/lifecycle cho bảng nguồn, bảng đọc, broker, log và backup | Bảng retention và quy trình xóa/đối soát |
-| 8. Kiểm thử hồi quy | Chạy các ca quyền, schema, lỗi và sự kiện từ đầu đến cuối | CI chặn field mới không được duyệt |
+| 1. Map data | List all PII columns and egress points outside Cassandra | Data-flow diagram and owner for every output |
+| 2. Lock down permissions | Define tenant/owner/role and viewing purpose per field group | Tests for authorized, unauthorized, and cross-tenant cases |
+| 3. Design queries | Choose partition keys and only needed columns, avoiding excess PII in tables | Per-use-case CQL/projections |
+| 4. Define API DTOs | Use an allowlist of published fields | Schema review and safe JSON snapshots |
+| 5. Define events | Keep only event type, event ID, resource ID, and necessary timestamp | Schema check confirming no email/phone/private note |
+| 6. Limit observability | Structure logs/metrics/traces, collector redaction, and driver config | Canary log/trace tests, runtime config review |
+| 7. Control retention | Define TTL/lifecycle for source tables, read tables, brokers, logs, and backups | Retention table and purge/reconciliation procedures |
+| 8. Regression testing | Run end-to-end tests for permissions, schemas, errors, and events | CI blocks unapproved new fields |
 
-Một chiến lược **allowlist theo hợp đồng** giúp review thay đổi rõ hơn blacklist. Khi thêm trường mới vào `BookingEntity`, API summary và event không thay đổi trừ khi có một thay đổi có chủ đích ở DTO/event schema.
+An **allowlist-by-contract** strategy makes changes far easier to review than a blacklist. When a new field is added to `BookingEntity`, summary APIs and events stay unchanged unless an intentional DTO/event schema change is made.
 
-## 11. Kiểm thử dữ liệu thực sự đi ra ngoài
+## 11. Testing Data That Actually Leaves the Application
 
-### 11.1. Test serialization bằng dữ liệu canary
+### 11.1. Testing Serialization with Canary Data
 
-Tạo dữ liệu test có chuỗi dễ nhận diện ở các trường nhạy cảm, ví dụ `private-test-value-UNIQUE`. Sau đó kiểm tra cả **tên trường** và **giá trị** có xuất hiện trong API/event/log hay không. Ví dụ JUnit với Jackson cho DTO đã định nghĩa:
+Seed test data with easily recognizable strings in sensitive fields, such as `private-test-value-UNIQUE`. Then check whether **field names** or **values** appear in APIs/events/logs. JUnit example with Jackson for the defined DTO:
 
 ```java
 @Test
@@ -452,84 +452,84 @@ void bookingSummaryDoesNotExposeContactFields() throws Exception {
 }
 ```
 
-Đây là **unit test của DTO**: nó không chứng minh endpoint đã xác thực hay không có middleware nào bổ sung dữ liệu. Trong integration test phải gọi controller thật, dùng identity có và không có quyền, đọc JSON trả ra, đồng thời kiểm tra schema log/event được phát sinh trong thao tác đó. `ObjectMapper` phải được cấu hình giống ứng dụng để tránh lệch định dạng hoặc module.
+This is a **DTO unit test**: it does not prove the endpoint authenticates callers or that middleware does not inject extra fields. In integration tests, call the real controller with authorized and unauthorized identities, inspect returned JSON, and check schemas of logs/events emitted during that operation. Configure `ObjectMapper` identically to the application to avoid format or module mismatches.
 
-### 11.2. Test phân quyền theo tenant và owner
+### 11.2. Testing Tenant and Owner Authorization
 
-Các tình huống tối thiểu:
+Minimum scenarios:
 
-1. Tenant A, owner đúng, quyền xem summary: endpoint trả đúng các trường công khai.
-2. Tenant A, actor khác owner và không có quyền mở rộng: không trả dữ liệu booking.
-3. Tenant B thử cùng `bookingId`: không thể đọc bằng khóa tenant khác hoặc qua bảng danh sách của tenant A.
-4. Actor có quyền xem summary nhưng không có quyền xem contact: endpoint detail/contact từ chối hoặc giới hạn trường.
-5. Dữ liệu vừa bị thu hồi quyền: đường đọc nhạy cảm kiểm tra trạng thái quyền có hiệu lực, không dựa duy nhất vào cache/danh sách trễ.
-6. Thử phân trang và dùng continuation token của actor khác: không vượt qua kiểm tra tenant/role.
+1. Tenant A, true owner, summary permission: endpoint returns only the public fields.
+2. Tenant A, different user without broad permissions: returns no booking data.
+3. Tenant B attempts the same `bookingId`: cannot read via another tenant's key or tenant A's list table.
+4. Actor allowed to view summary but not contact details: detail/contact endpoint denies or restricts fields.
+5. Access recently revoked: sensitive read paths verify active permissions rather than relying solely on stale caches/lists.
+6. Pagination and replay of another actor's continuation token: fails tenant/role checks.
 
-Với Cassandra nhiều node, có thể bổ sung bài test consistency khi thay đổi quyền và dữ liệu đồng thời; test một node chỉ chứng minh hành vi ở môi trường đó. Dùng định danh mới cho mỗi ca và tránh các test phụ thuộc thứ tự chạy.
+With multi-node Cassandra, add consistency tests under concurrent permission and data updates; single-node tests only prove behavior in that environment. Use fresh identifiers per case and avoid order-dependent tests.
 
-### 11.3. Test sự kiện, retry topic và DLQ
+### 11.3. Testing Events, Retry Topics, and DLQs
 
-Kiểm tra serialize `BookingConfirmedEvent`, sau đó mô phỏng consumer parse lỗi và retry. Dữ liệu cần quan sát không chỉ là message ban đầu mà cả:
+Test serializing `BookingConfirmedEvent`, then simulate consumer parse errors and retries. Inspect not only the initial message, but also:
 
-- Nội dung bản ghi trên broker và DLQ.
-- Log của producer, middleware, consumer khi deserialize thất bại.
-- Event được replay khi xử lý lại `commandId` hoặc timeout.
-- Những trường một schema mới vô tình thêm vào khi entity được mở rộng.
-- Thời hạn lưu event và bản sao lỗi; tiêu chí dọn dữ liệu sau khi hết hạn.
+- Records sitting on the broker and DLQ.
+- Producer, middleware, and consumer logs on deserialization failure.
+- Replayed events when reprocessing `commandId` or timeouts.
+- Fields accidentally added by a new schema when an entity expands.
+- Retention limits on events and error copies; cleanup criteria after expiry.
 
-Một test event chỉ kiểm tra “không có `customerEmail` trong JSON” có thể chưa đủ nếu payload đưa dữ liệu vào trường khác như `metadata`, `raw`, `description` hoặc một nested object. Nên dùng schema allowlist kết hợp chuỗi canary và so sánh với hợp đồng đã duyệt.
+An event test checking only "no `customerEmail` in JSON" may miss data stuffed into `metadata`, `raw`, `description`, or a nested object. Combine schema allowlists with canary strings and compare against the approved contract.
 
-### 11.4. Test log, trace và lỗi hạ tầng
+### 11.4. Testing Logs, Traces, and Infrastructure Errors
 
-Chạy các tình huống **xác thực thất bại**, **CQL lỗi**, **read timeout**, **LWT conflict** và **serialization thất bại**. Thu log/trace bằng appender/test exporter trong môi trường kiểm thử rồi dò canary ở nội dung đã thu. Đảm bảo:
+Exercise **authentication failures**, **CQL errors**, **read timeouts**, **LWT conflicts**, and **serialization failures**. Capture logs/traces with a test appender/exporter and scan captured output for canary strings. Verify:
 
-- Không xuất hiện email, số điện thoại, token, `private_note` hoặc body gốc.
-- Error response không chứa CQL, bảng nội bộ, credential hay stack trace.
-- Metric label không có `userId`, `bookingId`, email hoặc request ID duy nhất.
-- Vẫn có đủ `operation`, `errorClass`, `requestId` và thời gian xử lý để chẩn đoán.
-- Khi driver logging đổi phiên bản hoặc mức DEBUG/TRACE, bộ kiểm tra bảo mật được chạy lại trước khi bật trên production.
+- Zero occurrences of email, phone, token, `private_note`, or raw body.
+- Error responses omit CQL, internal table names, credentials, and stack traces.
+- Metric labels omit `userId`, `bookingId`, email, and unique request IDs.
+- Diagnostic fields such as `operation`, `errorClass`, `requestId`, and latency remain available.
+- Whenever driver logging versions or DEBUG/TRACE levels change, re-run security tests before enabling in production.
 
-Lọc chuỗi canary chỉ là một lớp kiểm tra: nếu dữ liệu nhạy cảm được mã hóa hoặc biến đổi thì chuỗi gốc có thể không còn xuất hiện nhưng vẫn có khả năng bị nhận diện. Kết hợp test dữ liệu với **review schema và các điểm xuất dữ liệu**.
+Canary-string scanning is only one verification layer: if sensitive data is encoded or transformed, the raw string might vanish yet remain identifiable. Combine data tests with **schema and egress-point reviews**.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Trả `@Table` entity trực tiếp từ controller | Thêm cột vào entity có thể tự xuất hiện trong JSON | DTO chỉ chứa trường được phép; test serializer/API |
-| Truy vấn `SELECT *` trong mọi endpoint | Đọc nhiều PII không cần dùng, tăng cơ hội xuất qua log/cache | Chọn cột phù hợp use case và quyền |
-| Chỉ kiểm tra `tenantId` do client gửi | Có thể vượt ranh giới tenant | Lấy tenant từ identity đã xác thực; kiểm tra object authorization |
-| Dựa vào role Cassandra để bảo vệ từng hàng | Cassandra role không tự thực hiện phân quyền tenant ở application level | Dùng service authorization và schema cách ly thích hợp |
-| Publish nguyên entity làm event | Dữ liệu bị nhân bản tới broker, DLQ và consumer | Event schema tối thiểu, review thay đổi |
-| Log request/entity/`Row` bằng `toString()` | Dễ đưa PII vào log tập trung và backup | Structured log với trường allowlist |
-| Gắn email/user ID vào nhãn Prometheus | Vừa lộ định danh vừa tăng cardinality rất lớn | Nhãn hữu hạn, trace/log có kiểm soát |
-| Cho rằng hash email là vô danh | Có thể tra từ điển và nối với bảng khác | Chọn HMAC/kiến trúc hạn chế truy cập theo mục tiêu, vẫn coi là dữ liệu liên kết |
-| Coi TLS/encryption at rest là đủ | Service hợp lệ vẫn có thể trả PII sai chỗ | Quyền, chọn cột, DTO và kiểm thử đầu ra |
-| Coi TTL/xóa mềm là xóa ngay mọi bản sao | Replica, snapshot, broker và log có vòng đời riêng | Inventory retention và quy trình xóa/đối soát |
-| Dùng LWT/`@Version` thay kiểm tra quyền | CAS giải quyết cạnh tranh phiên bản, không xác thực actor | Tách authorization, domain rule và concurrency control |
+| Returning `@Table` entities straight from controllers | Adding columns to the entity can auto-expose them in JSON | DTOs containing only approved fields; test serializers/APIs |
+| Running `SELECT *` in every endpoint | Reads unneeded PII, increasing log/cache exposure | Select columns matching the use case and permissions |
+| Trusting only client-supplied `tenantId` | Allows crossing tenant boundaries | Derive tenant from authenticated identity; enforce object authorization |
+| Relying on Cassandra roles to protect rows | Cassandra roles do not enforce app-level per-tenant rows | Use service authorization and appropriate isolation schemas |
+| Publishing whole entities as events | Duplicates data into brokers, DLQs, and consumers | Minimal event schemas, review every change |
+| Logging requests/entities/`Row` with `toString()` | Leaks PII into centralized logs and backups | Structured logs with allowlisted fields |
+| Putting emails/user IDs into Prometheus labels | Exposes identifiers and explodes cardinality | Bounded labels; access-controlled traces/logs |
+| Assuming hashed emails are anonymous | Vulnerable to dictionary lookup and cross-table linking | Use HMAC/access-limited architectures; still treat as linkable data |
+| Treating TLS/encryption at rest as sufficient | Authorized services can still leak PII into JSON/logs/events | Permissions, column selection, DTOs, and output testing |
+| Treating TTL/soft deletes as instant global erasure | Replicas, snapshots, brokers, and logs have separate lifecycles | Inventory retention and purge/reconciliation workflows |
+| Using LWT/`@Version` instead of authorization | CAS resolves version races, not actor authorization | Separate authorization, domain rules, and concurrency control |
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-**Bối cảnh:** một nền tảng cho thuê dùng Spring Data Cassandra để quản lý booking. Bảng nguồn lưu `customer_name`, `customer_email`, `customer_phone`, `private_note`, `status` và thời gian đặt. Có ba đường xuất dữ liệu:
+**Context:** a rental platform uses Spring Data Cassandra to manage bookings. The source table stores `customer_name`, `customer_email`, `customer_phone`, `private_note`, `status`, and booking timestamps. There are three data egress paths:
 
-1. API `GET /bookings/{id}` dành cho người thuê: chỉ được thấy ID, trạng thái và thời gian.
-2. Sự kiện `BOOKING_CONFIRMED` cho dịch vụ gửi thông báo: producer không nên phát tán toàn bộ entity.
-3. Dashboard vận hành: cần biết tỷ lệ timeout Cassandra, tỉ lệ truy cập bị từ chối và độ trễ xuất sự kiện, nhưng không được chứa PII trong metric labels.
+1. `GET /bookings/{id}` API for renters: may show only ID, status, and timestamps.
+2. `BOOKING_CONFIRMED` event for a notification service: the producer must not broadcast the entire entity.
+3. Operations dashboard: needs Cassandra timeout rates, access-denied rates, and event-publish latency, without PII in metric labels.
 
-Hãy xây dựng một thiết kế gồm: bảng/truy vấn theo partition key, service kiểm tra quyền từ identity đã xác thực, `BookingSummary` DTO, `BookingConfirmedEvent` schema, các trường log/metric được phép và retention cho bảng đọc, broker, DLQ. Viết ít nhất năm ca test thể hiện **không có PII trong đầu ra**, kể cả khi CQL hoặc event consumer phát sinh lỗi.
+Design a solution covering: query-driven tables/partition keys, a service checking permissions from verified identity, a `BookingSummary` DTO, a `BookingConfirmedEvent` schema, allowed log/metric fields, and retention for read tables, brokers, and DLQs. Write at least five test cases demonstrating **zero PII in outputs**, even when CQL or event consumers throw errors.
 
-Sau khi hoàn thành, tự trả lời: nếu ngày mai thêm `customer_date_of_birth` vào entity, API summary, event và log có tự xuất trường đó không? Nếu có, ranh giới dữ liệu của thiết kế chưa đủ chặt.
+After finishing, ask yourself: if tomorrow someone adds `customer_date_of_birth` to the entity, will the summary API, event, or logs automatically emit that field? If yes, the design's data boundaries are not tight enough.
 
-## 14. Checklist trước khi đưa vào sản xuất
+## 14. Pre-Production Checklist
 
-- Xác định mọi trường PII trực tiếp/gián tiếp và nơi dữ liệu được nhân bản.
-- Mỗi endpoint có hợp đồng DTO riêng và chỉ trả đúng cột/trường cần theo vai trò.
-- Tenant và object authorization được thực thi ở service, không dựa vào tham số do client tùy ý truyền.
-- Bảng Cassandra được thiết kế theo truy vấn và quyền; paging không trở thành đường vượt qua authorization.
-- Event schema được duyệt theo allowlist; không serialize trực tiếp entity hoặc request body.
-- Broker, consumer, retry, DLQ và outbox có quyền đọc/retention rõ ràng.
-- Log, trace, metric không chứa token, bind values, body, `Row` hoặc định danh nhạy cảm vượt nhu cầu.
-- Error response có mã lỗi ổn định, không lộ stack trace, tên bảng/CQL hoặc dữ liệu người dùng.
-- TTL/xóa mềm, snapshot, backup và denormalized tables được đưa vào vòng đời dữ liệu có kiểm chứng.
-- Kiểm thử API, event, log và lỗi hạ tầng với canary; review lại khi thay đổi dependency, schema hoặc log level.
+- Identify all direct/indirect PII fields and every place data is replicated.
+- Each endpoint has its own DTO contract and returns only columns/fields required by role.
+- Tenant and object authorization are enforced in the service layer, never trusting arbitrary client parameters.
+- Cassandra tables are designed around queries and permissions; pagination cannot bypass authorization.
+- Event schemas are allowlist-reviewed; never serialize entities or request bodies directly.
+- Brokers, consumers, retry topics, DLQs, and outboxes have explicit read permissions and retention.
+- Logs, traces, and metrics contain no tokens, bound values, bodies, `Row`s, or unnecessary sensitive identifiers.
+- Error responses use stable codes without exposing stack traces, table names/CQL, or user data.
+- TTLs/soft deletes, snapshots, backups, and denormalized tables are covered by a verified data lifecycle.
+- API, event, log, and infrastructure-error paths are tested with canaries; re-reviewed whenever dependencies, schemas, or log levels change.
 
-**Kết luận:** bảo vệ dữ liệu cá nhân trong Spring Data Cassandra không dừng ở việc mã hóa đường truyền hay giới hạn quyền truy cập database. Cần **thiết kế đúng bảng theo truy vấn, xác thực quyền trên từng đối tượng, chỉ chọn cột và DTO cần thiết, giữ event nhỏ, giới hạn log/trace/metric và quản lý bản sao theo vòng đời dữ liệu**. Khi các ranh giới này được kiểm thử trực tiếp, ứng dụng vừa phục vụ nghiệp vụ vừa giảm phạm vi lộ lọt trong môi trường Cassandra phân tán.
+**Conclusion:** protecting personal data in Spring Data Cassandra does not stop at encrypting transport or restricting database access. It requires **designing tables properly around queries, verifying per-object permissions, selecting only needed columns and DTOs, keeping events small, bounding logs/traces/metrics, and managing copies across the data lifecycle**. When these boundaries are tested directly, the application serves business workflows while shrinking exposure surfaces in a distributed Cassandra environment.

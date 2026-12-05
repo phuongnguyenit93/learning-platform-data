@@ -1,30 +1,30 @@
-# Thay đổi cấu hình ghi log và giới hạn áp dụng động
+# Dynamically Updating Logging Configuration and Rate Limits
 
-Trong vận hành Spring Boot, có những thông số cần thay đổi khi ứng dụng đang chạy. Nhóm vận hành có thể tăng mức log lên `DEBUG` để điều tra lỗi trong thời gian ngắn, sau đó trả về `INFO`. Một dịch vụ cũng có thể cần giảm hoặc tăng giới hạn request theo tải thực tế mà không phải build lại image.
+In Spring Boot operations, certain parameters need to change while an application is running. An operations team may temporarily raise a log level to `DEBUG` to investigate an issue, then revert it to `INFO`. A service may also need to lower or raise request limits according to live traffic without rebuilding the image.
 
-Spring Cloud Config cung cấp cấu hình tập trung; Spring Cloud Context hỗ trợ refresh Environment và các bean có vòng đời phù hợp. Spring Boot Actuator cung cấp endpoint quản lý mức log trực tiếp. Kết hợp các cơ chế này đúng cách giúp thay đổi cấu hình có kiểm soát, đồng thời cần hiểu rõ trạng thái nào được làm mới, trạng thái nào bị reset và cách xác nhận từng instance đã áp dụng giá trị mới.
+Spring Cloud Config provides centralized configuration; Spring Cloud Context supports refreshing the Environment and beans with compatible lifecycles. Spring Boot Actuator provides an endpoint to manage log levels directly. Combining these mechanisms properly enables controlled configuration changes, while requiring clarity on which state is refreshed, which state is reset, and how to confirm every instance has applied the new values.
 
-Bài viết dùng hai ví dụ xuyên suốt: thay đổi mức log của package `com.example.orders` và thay đổi giới hạn request của `orders-service`. Các ví dụ giả định Spring Boot 3.x, Spring Cloud release train tương thích và Java 17 trở lên.
+This article uses two running examples: changing the log level of the `com.example.orders` package and changing the request limit of `orders-service`. The examples assume Spring Boot 3.x, a compatible Spring Cloud release train, and Java 17 or higher.
 
-## 1. Phân biệt refresh cấu hình với thao tác runtime
+## 1. Distinguishing Configuration Refresh from Runtime Operations
 
-Không phải mọi thay đổi runtime đều đi qua cùng một cơ chế.
+Not all runtime changes go through the same mechanism.
 
-| Nhu cầu | Cơ chế phù hợp | Tác dụng |
+| Requirement | Appropriate mechanism | Effect |
 | --- | --- | --- |
-| Lấy lại cấu hình từ Config Server | `POST /actuator/refresh` | Làm mới Environment của một client |
-| Phát refresh đến nhiều instance | Spring Cloud Bus, thường qua `/actuator/busrefresh` | Phát sự kiện để các client cùng refresh |
-| Thay đổi log level ngay | Actuator `loggers` endpoint | Cập nhật logger trong LoggingSystem của instance |
-| Làm mới bean giữ cấu hình | `@RefreshScope` hoặc cơ chế rebind | Tạo lại target bean hoặc cập nhật thuộc tính |
-| Thay đổi trạng thái bên ngoài ứng dụng | API của hệ thống tương ứng | Cập nhật tài nguyên thực tế, ví dụ gateway hoặc distributed rate limiter |
+| Re-fetch configuration from Config Server | `POST /actuator/refresh` | Refreshes a single client's Environment |
+| Broadcast refresh to multiple instances | Spring Cloud Bus, typically via `/actuator/busrefresh` | Broadcasts an event so clients refresh together |
+| Change log level immediately | Actuator `loggers` endpoint | Updates the logger in the instance's LoggingSystem |
+| Refresh beans holding configuration | `@RefreshScope` or rebinding mechanism | Recreates target bean or updates properties |
+| Change state external to the application | API of the corresponding system | Updates actual resources, e.g., gateway or distributed rate limiter |
 
-Refresh không tự động làm mới mọi trạng thái trong JVM. Environment có thể đã nhận giá trị mới trong khi một singleton vẫn giữ bản sao cấu hình cũ. Ngược lại, thao tác đổi logger trực tiếp có thể tác động tức thì nhưng không thay đổi file cấu hình nguồn trong Git.
+Refresh does not automatically refresh all state in the JVM. The Environment may already have received the new value while a singleton still holds a stale copy of the configuration. Conversely, changing a logger directly takes immediate effect but does not modify the source configuration file in Git.
 
-Vì vậy, hãy xác định rõ thay đổi nào là cấu hình mong muốn lâu dài, thay đổi nào chỉ là thao tác điều tra tạm thời và thành phần nào phải được tạo lại hoặc cập nhật.
+Therefore, clarify which changes are long-term desired configuration, which are temporary diagnostic actions, and which components must be recreated or updated.
 
-## 2. Đặt cấu hình log và rate limit trong Config Server
+## 2. Placing Logging and Rate Limit Configuration in Config Server
 
-Ví dụ file `orders-service-prod.yml` trong Git repository:
+Example `orders-service-prod.yml` file in the Git repository:
 
 ```yaml
 logging:
@@ -39,16 +39,16 @@ api:
     refill-period: 1m
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Logger của toàn ứng dụng bắt đầu ở mức `INFO`.
-- Package `com.example.orders` ghi log ở mức `INFO`.
-- Package client được giới hạn ở mức `WARN`.
-- Bộ giới hạn request có dung lượng 100 token và nạp đầy trong một phút.
+- The application-wide logger starts at `INFO`.
+- The `com.example.orders` package logs at `INFO`.
+- The client package is restricted to `WARN`.
+- The request limiter has a capacity of 100 tokens and refills over one minute.
 
-Tên thuộc tính và cấu trúc có thể được tổ chức theo chuẩn nội bộ của dự án. Điều quan trọng là các giá trị có một nguồn quản lý rõ ràng, được review và gắn với application/profile/label phù hợp.
+Property names and structure can follow the project's internal conventions. What matters is that values have a clearly managed source, are reviewed, and are bound to the appropriate application/profile/label.
 
-Config Client khai báo kết nối Config Server:
+The Config Client declares its Config Server connection:
 
 ```yaml
 spring:
@@ -60,15 +60,15 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Khi triển khai container, địa chỉ Config Server phải là hostname mà client truy cập được trên mạng triển khai, không dùng `localhost` trừ khi server thực sự nằm trong cùng network namespace.
+When deploying in containers, the Config Server address must be a hostname reachable by the client on the deployment network; do not use `localhost` unless the server is genuinely in the same network namespace.
 
-Sau khi thay đổi file cấu hình, commit vào Git và xác nhận Config Server trả đúng revision. Việc commit chỉ cập nhật nguồn; các client đang chạy vẫn cần refresh hoặc nhận sự kiện Bus.
+After modifying the configuration file, commit to Git and confirm the Config Server returns the right revision. Committing only updates the source; running clients still need a refresh or Bus event.
 
-## 3. Thay đổi log level bằng Actuator Loggers endpoint
+## 3. Changing Log Levels via the Actuator Loggers Endpoint
 
-Spring Boot Actuator cung cấp endpoint `loggers` để đọc và thay đổi mức log của một logger đang chạy. Endpoint này tác động trực tiếp lên LoggingSystem của instance.
+Spring Boot Actuator provides the `loggers` endpoint to read and change the log level of a running logger. This endpoint acts directly on the instance's LoggingSystem.
 
-Cần có dependency Actuator:
+The Actuator dependency is required:
 
 ```xml
 <dependency>
@@ -77,7 +77,7 @@ Cần có dependency Actuator:
 </dependency>
 ```
 
-Expose endpoint trong cấu hình client:
+Expose the endpoint in the client configuration:
 
 ```yaml
 management:
@@ -87,15 +87,15 @@ management:
         include: health,info,loggers,refresh
 ```
 
-Mặc định, không nên expose tất cả endpoint Actuator. Chỉ mở những endpoint cần thiết và bảo vệ bằng Spring Security, mạng quản trị hoặc gateway nội bộ.
+By default, do not expose all Actuator endpoints. Open only the necessary endpoints and protect them with Spring Security, a management network, or an internal gateway.
 
-Đọc mức log hiện tại:
+Read the current log level:
 
 ```bash
 curl http://localhost:8080/actuator/loggers/com.example.orders
 ```
 
-Đổi package sang `DEBUG`:
+Switch the package to `DEBUG`:
 
 ```bash
 curl -X POST \
@@ -104,7 +104,7 @@ curl -X POST \
   http://localhost:8080/actuator/loggers/com.example.orders
 ```
 
-Có thể đổi logger cụ thể hơn để tránh tạo quá nhiều log:
+You can change a more specific logger to avoid generating excessive logs:
 
 ```bash
 curl -X POST \
@@ -113,7 +113,7 @@ curl -X POST \
   http://localhost:8080/actuator/loggers/com.example.orders.repository
 ```
 
-Khi kết thúc điều tra, khôi phục mức log kế thừa từ cấu hình cha bằng cách gửi `null`:
+When the investigation ends, restore inheritance from the parent configuration by sending `null`:
 
 ```bash
 curl -X POST \
@@ -122,13 +122,13 @@ curl -X POST \
   http://localhost:8080/actuator/loggers/com.example.orders
 ```
 
-GET endpoint trả thông tin như `configuredLevel` và `effectiveLevel`. `configuredLevel` là mức được đặt trực tiếp cho logger; `effectiveLevel` là mức thực tế sau khi xét quan hệ kế thừa logger.
+The GET endpoint returns fields such as `configuredLevel` and `effectiveLevel`. `configuredLevel` is the level explicitly set for the logger; `effectiveLevel` is the actual level after accounting for logger inheritance.
 
-Đổi log level trực tiếp qua Actuator rất hữu ích khi cần điều tra một instance cụ thể. Tuy nhiên, đây là thay đổi runtime của instance, không tự ghi ngược vào Git. Khi ứng dụng restart, giá trị có thể trở lại theo cấu hình khởi động.
+Changing log levels directly via Actuator is very useful when investigating a specific instance. However, this is a runtime change on the instance and is not written back to Git. When the application restarts, the value may revert to the startup configuration.
 
-## 4. Thay đổi log level qua Config Server và refresh
+## 4. Changing Log Levels via Config Server and Refresh
 
-Nếu muốn mức log là cấu hình có thể review và áp dụng đồng nhất, thay đổi `logging.level` trong Git:
+If you want the log level to be reviewable and uniformly applied configuration, update `logging.level` in Git:
 
 ```yaml
 # orders-service-prod.yml
@@ -138,25 +138,25 @@ logging:
     com.example.orders.client: INFO
 ```
 
-Sau đó:
+Then:
 
-1. Review và commit thay đổi.
-2. Xác nhận Config Server trả giá trị mới cho đúng application/profile/label.
-3. Gọi refresh trên client hoặc phát sự kiện Bus.
-4. Kiểm tra logger bằng `GET /actuator/loggers/{logger-name}`.
-5. Sau khi điều tra xong, commit giá trị log level cần khôi phục và refresh lần nữa.
+1. Review and commit the change.
+2. Confirm the Config Server returns the new values for the right application/profile/label.
+3. Call refresh on the client or broadcast a Bus event.
+4. Check the logger via `GET /actuator/loggers/{logger-name}`.
+5. After finishing the investigation, commit the restored log level and refresh again.
 
-Spring Cloud Context có cơ chế lắng nghe `EnvironmentChangeEvent` để cập nhật mức log từ các thuộc tính `logging.level.*` thông qua `LoggingRebinder`. Nhờ đó, thay đổi log level đến từ Environment có thể được áp dụng sau refresh mà không cần restart toàn bộ ứng dụng. Hãy kiểm tra hành vi trên release train thực tế và xác nhận bằng endpoint `loggers`, vì logger backend, cấu hình tùy biến hoặc cách nạp cấu hình có thể ảnh hưởng kết quả.
+Spring Cloud Context has a mechanism that listens to `EnvironmentChangeEvent` to update log levels from `logging.level.*` properties via `LoggingRebinder`. As a result, log level changes from the Environment can be applied after refresh without restarting the whole application. Verify behavior on your actual release train and confirm via the `loggers` endpoint, since logger backends, custom configurations, or configuration loading styles can affect the outcome.
 
-Có thể dùng Actuator `loggers` cho một thao tác tạm thời, còn Git/Config Server là nguồn mong muốn lâu dài. Nếu dùng cả hai, hãy có quy tắc rõ ràng để lần refresh tiếp theo không bất ngờ ghi đè thao tác điều tra hoặc giữ lại mức log quá chi tiết.
+You can use Actuator `loggers` for a temporary operation while keeping Git/Config Server as the long-term desired source. If using both, establish clear rules so the next refresh does not unexpectedly overwrite an ongoing investigation or leave overly verbose logging enabled.
 
-Không bật `DEBUG` hoặc `TRACE` diện rộng trong thời gian dài. Log có thể chứa thông tin request, định danh người dùng, header hoặc dữ liệu nhạy cảm; cần kiểm tra nội dung log, giới hạn phạm vi logger và thời gian áp dụng.
+Do not leave `DEBUG` or `TRACE` enabled broadly for extended periods. Logs may contain request payloads, user identifiers, headers, or sensitive data; audit log contents, limit logger scope, and bound duration.
 
-## 5. Refresh một Config Client
+## 5. Refreshing a Config Client
 
-Config Client cần các dependency tương thích, thường gồm Config Client và Actuator. Spring Cloud Context được đưa vào thông qua các dependency Spring Cloud tương ứng.
+The Config Client requires compatible dependencies, typically including Config Client and Actuator. Spring Cloud Context is brought in through the corresponding Spring Cloud dependencies.
 
-Expose endpoint refresh:
+Expose the refresh endpoint:
 
 ```yaml
 management:
@@ -166,25 +166,25 @@ management:
         include: health,info,refresh,loggers
 ```
 
-Sau khi Config Server đã trả giá trị mới, gửi request:
+Once the Config Server returns the new values, send a request:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Endpoint thường trả về danh sách key có thay đổi trong Environment. Request này yêu cầu client làm mới cấu hình từ xa và phát sự kiện thay đổi môi trường. Các bean cấu hình được hỗ trợ rebind; bean thuộc `@RefreshScope` được đánh dấu để target cũ bị loại khỏi cache và tạo lại khi có lần truy cập tiếp theo.
+The endpoint typically returns the list of keys changed in the Environment. This request instructs the client to reload remote configuration and publish an environment change event. Supported configuration beans are rebound; `@RefreshScope` beans are marked so old targets are evicted from the cache and recreated on the next access.
 
-Refresh không đồng nghĩa restart process. Các thread, connection pool, cache hoặc object tự giữ state không tự động được thay thế trừ khi chúng được thiết kế để tham gia vòng đời refresh hoặc có cơ chế cập nhật riêng.
+Refresh does not mean restarting the process. Threads, connection pools, caches, or stateful objects are not automatically replaced unless they are designed to participate in the refresh lifecycle or have a dedicated update mechanism.
 
-Khi endpoint không được expose hoặc bị chặn bởi security, request sẽ không thành công. Chỉ expose refresh cho nhóm vận hành được phân quyền; không mở endpoint này công khai.
+When the endpoint is not exposed or is blocked by security, the request will not succeed. Expose refresh only to authorized operational groups; do not open this endpoint publicly.
 
-## 6. Áp dụng rate limit động bằng RefreshScope
+## 6. Applying Dynamic Rate Limits with RefreshScope
 
-Giới hạn request thường được dùng trong API gateway, filter hoặc interceptor. Ví dụ một token bucket có dung lượng 100 token và nạp lại theo thời gian. Thay đổi `capacity` hoặc `refill-period` cần cập nhật chính sách mà thành phần giới hạn request đang sử dụng.
+Request limiting is commonly used in API gateways, filters, or interceptors. Consider a token bucket with a capacity of 100 tokens that refills over time. Changing `capacity` or `refill-period` requires updating the policy used by the rate-limiting component.
 
-Có thể tạo một bean rate limiter thuộc `@RefreshScope`. Khi refresh, target bean cũ bị loại bỏ; lần gọi tiếp theo tạo target mới với giá trị được đọc từ Environment mới.
+You can place a rate limiter bean in `@RefreshScope`. On refresh, the old target bean is evicted; the next call creates a new target with values read from the new Environment.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 api:
@@ -193,7 +193,7 @@ api:
     refill-period: 1m
 ```
 
-Một triển khai token bucket minh họa:
+An illustrative token bucket implementation:
 
 ```java
 package com.example.orders.limiter;
@@ -222,11 +222,11 @@ public class LocalRateLimiter {
 
         if (capacity < 1) {
             throw new IllegalArgumentException(
-                    "api.rate-limit.capacity phải lớn hơn 0");
+                    "api.rate-limit.capacity must be greater than 0");
         }
         if (refillPeriod.isZero() || refillPeriod.isNegative()) {
             throw new IllegalArgumentException(
-                    "api.rate-limit.refill-period phải lớn hơn 0");
+                    "api.rate-limit.refill-period must be greater than 0");
         }
 
         this.capacity = capacity;
@@ -275,7 +275,7 @@ public class LocalRateLimiter {
 }
 ```
 
-Bean được inject vào filter hoặc service như một proxy:
+The bean is injected into a filter or service as a proxy:
 
 ```java
 @Component
@@ -293,31 +293,31 @@ public class OrderRequestGuard {
 }
 ```
 
-Ở tầng HTTP, nếu `allow(...)` trả về `false`, ứng dụng có thể trả mã `429 Too Many Requests` và header `Retry-After` nếu xác định được thời gian chờ phù hợp. Key giới hạn nên lấy từ danh tính client đã xác thực hoặc tenant ID đáng tin cậy, không dùng một header tùy ý do người gọi tự đặt.
+At the HTTP layer, if `allow(...)` returns `false`, the application can return `429 Too Many Requests` and a `Retry-After` header if an appropriate wait time can be determined. The limiting key should come from an authenticated client identity or a trusted tenant ID, not an arbitrary caller-supplied header.
 
-Ví dụ trên minh họa cơ chế làm mới policy, không phải một thư viện rate limiting hoàn chỉnh. Nó lưu bucket trong bộ nhớ của một JVM, map không tự giới hạn số lượng key và không chia sẻ trạng thái giữa các instance.
+The example above illustrates the policy refresh mechanism, not a complete rate-limiting library. It stores buckets in memory within a single JVM, the map does not bound key count automatically, and it does not share state across instances.
 
-## 7. Những tác động cần hiểu khi refresh rate limiter
+## 7. Effects to Understand When Refreshing a Rate Limiter
 
-Khi `LocalRateLimiter` được refresh, target cũ và map bucket của nó bị loại bỏ. Target mới tạo map rỗng; bucket mới bắt đầu với đầy đủ token theo capacity mới. Điều này có thể tạo một đợt request được phép tăng đột biến ngay sau refresh.
+When `LocalRateLimiter` is refreshed, the old target and its bucket map are discarded. The new target creates an empty map; new buckets start full with tokens according to the new capacity. This can cause a sudden burst of allowed requests immediately after refresh.
 
-Ngoài ra:
+In addition:
 
-- Nếu ứng dụng chạy nhiều replica, mỗi replica có bucket riêng; giới hạn thực tế có thể nhân lên theo số instance.
-- Restart hoặc refresh có thể reset trạng thái token bucket.
-- Một key riêng cho mỗi người gọi có thể làm map tăng không giới hạn nếu không có eviction.
-- Việc thay đổi capacity và refill period cần được validate để tránh giá trị bằng zero, âm hoặc quá lớn.
-- Bean khác giữ tham chiếu trực tiếp tới object cũ thay vì proxy có thể tiếp tục dùng policy cũ.
+- If the application runs multiple replicas, each replica has its own buckets; the effective limit scales with the number of instances.
+- Restarts or refreshes can reset token bucket state.
+- A distinct key per caller can cause unbounded map growth without eviction.
+- Capacity and refill period changes must be validated to prevent zero, negative, or excessively large values.
+- Other beans holding a direct reference to the old object instead of the proxy may continue using the old policy.
 
-Với giới hạn theo tenant hoặc API key trên nhiều instance, nên dùng API gateway hoặc rate limiter có kho trạng thái dùng chung như Redis. Khi cập nhật policy, cần xác định cách cập nhật cấu hình và trạng thái bucket trong hệ thống đó. Không nên coi việc refresh một bean cục bộ là cơ chế đồng bộ giới hạn toàn cụm.
+For per-tenant or per-API-key limits across multiple instances, use an API gateway or a rate limiter backed by a shared state store such as Redis. When updating policies, define how configuration and bucket state are updated in that system. Do not treat refreshing a local bean as a cluster-wide limit synchronization mechanism.
 
-Nếu muốn giữ trạng thái bucket qua refresh, có thể tách policy khỏi state: refresh chỉ thay đổi policy object; limiter dùng chung cập nhật capacity/refill cho các bucket hiện có theo quy tắc đã định nghĩa. Cách này phức tạp hơn vì phải quyết định xử lý token đang có, bucket đang vượt capacity và request đang chạy dở. Hãy chọn một quy tắc nhất quán và kiểm thử trước khi áp dụng production.
+If you want to preserve bucket state across refreshes, separate policy from state: refresh updates only the policy object, while a shared limiter updates capacity/refill for existing buckets according to defined rules. This approach is more complex because you must decide how to handle existing tokens, buckets exceeding capacity, and in-flight requests. Choose a consistent rule and test it before applying in production.
 
-## 8. Phát refresh đến nhiều instance bằng Spring Cloud Bus
+## 8. Broadcasting Refresh to Multiple Instances with Spring Cloud Bus
 
-Khi một dịch vụ có nhiều replica, gọi `/actuator/refresh` trên từng instance có thể tốn công và dễ bỏ sót. Spring Cloud Bus dùng message broker để phát sự kiện refresh đến các ứng dụng đã tham gia Bus.
+When a service has multiple replicas, calling `/actuator/refresh` on each instance is labor-intensive and error-prone. Spring Cloud Bus uses a message broker to broadcast refresh events to applications connected to the Bus.
 
-Ví dụ với RabbitMQ, các ứng dụng cần dependency:
+For example, with RabbitMQ, applications need the dependency:
 
 ```xml
 <dependency>
@@ -326,7 +326,7 @@ Ví dụ với RabbitMQ, các ứng dụng cần dependency:
 </dependency>
 ```
 
-Cấu hình kết nối broker:
+Broker connection configuration:
 
 ```yaml
 spring:
@@ -337,7 +337,7 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Các client phải kết nối cùng broker và có cấu hình Bus tương thích. Expose endpoint trên một điểm quản trị được bảo vệ:
+Clients must connect to the same broker and have compatible Bus configurations. Expose the endpoint on a secured management endpoint:
 
 ```yaml
 management:
@@ -347,94 +347,93 @@ management:
         include: health,info,busrefresh
 ```
 
-Sau khi Git đã có cấu hình mới và Config Server có thể trả revision mới, phát refresh event:
+Once Git has the new configuration and the Config Server can return the new revision, broadcast a refresh event:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/busrefresh
 ```
 
-Sự kiện được phân phối đến các ứng dụng tham gia Bus; mỗi client nhận sự kiện sẽ làm mới Environment và refresh các bean phù hợp. Theo dõi log của từng instance để xác nhận event đã được nhận và xử lý. Bus không bảo đảm một bean không hỗ trợ refresh tự thay đổi state.
+The event is distributed to applications participating in the Bus; each client receiving the event refreshes its Environment and eligible beans. Monitor logs on each instance to confirm the event was received and processed. Bus does not guarantee that beans lacking refresh support will update their state automatically.
 
-Một số phiên bản Spring Cloud Bus hỗ trợ giới hạn đích bằng tham số destination, cho phép refresh một service hoặc nhóm instance thay vì toàn bộ. Cú pháp và cách định tuyến cần xác minh theo phiên bản đang dùng. Trước khi phát sự kiện diện rộng, thử trên một nhóm nhỏ và xác nhận kết quả.
+Some versions of Spring Cloud Bus support limiting targets via a destination parameter, allowing refresh of a specific service or group of instances rather than everything. Verify syntax and routing behavior for your specific version. Before broadcasting cluster-wide, test on a small group and verify the outcome.
 
-## 9. Kiểm thử thay đổi log và rate limit
+## 9. Testing Logging and Rate Limit Changes
 
-Một quy trình kiểm thử có thể thực hiện trên môi trường staging:
+A test workflow can be executed in staging:
 
-1. Ghi nhận log level hiện tại bằng `GET /actuator/loggers/com.example.orders`.
-2. Ghi nhận rate limit hiện tại, ví dụ capacity 100 token trong một phút.
-3. Commit cấu hình mới với log level `DEBUG` và capacity 50.
-4. Gọi endpoint Config Server để xác nhận application, profile, label và revision.
-5. Gửi `POST /actuator/refresh` cho một instance hoặc phát `busrefresh`.
-6. Đọc lại log level và kiểm tra logger thực sự áp dụng `DEBUG`.
-7. Gửi request theo cùng client key để kiểm tra giới hạn mới.
-8. Xác nhận log không chứa secret và mã 429 xuất hiện đúng khi bucket hết token.
-9. Thử refresh lần nữa với cấu hình khôi phục và xác nhận trạng thái quay về mong muốn.
+1. Record the current log level via `GET /actuator/loggers/com.example.orders`.
+2. Record the current rate limit, e.g., capacity of 100 tokens per minute.
+3. Commit the new configuration with log level `DEBUG` and capacity 50.
+4. Call the Config Server endpoint to confirm application, profile, label, and revision.
+5. Send `POST /actuator/refresh` to one instance or broadcast `busrefresh`.
+6. Re-read the log level and verify the logger actually applies `DEBUG`.
+7. Send requests using the same client key to verify the new limit.
+8. Confirm logs contain no secrets and `429` appears accurately when the bucket runs out of tokens.
+9. Test refreshing again with the restored configuration and confirm state returns as expected.
 
-Có thể kiểm tra logger:
+You can check the logger:
 
 ```bash
 curl http://localhost:8080/actuator/loggers/com.example.orders
 ```
 
-Có thể kiểm tra Config Server trả đúng property source:
+You can verify the Config Server returns the right property sources:
 
 ```bash
 curl http://config-server:8888/orders-service/prod/main
 ```
 
-Đối với rate limiter, không nên chỉ kiểm tra giá trị trong Environment. Cần kiểm tra hành vi của component đang thực thi giới hạn, vì bean có thể chưa được refresh, một object khác có thể đang giữ state cũ hoặc limiter thực tế nằm ở gateway bên ngoài ứng dụng.
+For the rate limiter, do not check only the value in the Environment. Verify the behavior of the component enforcing the limit, because the bean may not have refreshed, another object may hold old state, or the actual limiter may live in an external gateway.
 
-Integration test nên bao gồm ít nhất hai tình huống: thay đổi capacity/refill period rồi refresh và xác nhận bean mới sử dụng policy mới; đồng thời kiểm tra trạng thái token bucket được xử lý đúng theo quy tắc reset hoặc giữ state đã chọn.
+Integration tests should cover at least two scenarios: changing capacity/refill period, refreshing, and verifying the new bean uses the new policy; and verifying token bucket state is handled accurately according to the chosen reset or preserve-state rule.
 
-## 10. Bảo vệ endpoint và giới hạn tác động
+## 10. Securing Endpoints and Limiting Impact
 
-Các endpoint `refresh`, `busrefresh` và `loggers` có thể thay đổi hành vi ứng dụng đang chạy. Nếu người không có quyền gọi được endpoint, họ có thể bật log quá chi tiết, làm lộ dữ liệu hoặc thay đổi giới hạn request.
+The `refresh`, `busrefresh`, and `loggers` endpoints can alter running application behavior. If unauthorized callers can invoke them, they could enable overly verbose logging, leak data, or alter request limits.
 
-Một số biện pháp cần áp dụng:
+Measures to apply:
 
-- Chỉ expose endpoint cần dùng; không expose toàn bộ Actuator.
-- Bảo vệ bằng xác thực và phân quyền theo vai trò vận hành.
-- Giới hạn truy cập qua mạng quản trị hoặc gateway nội bộ.
-- Ghi audit ai thay đổi logger, key cấu hình, thời điểm và phạm vi instance.
-- Không log password, token, header nhạy cảm hoặc toàn bộ Environment.
-- Đặt thời hạn cho mức log DEBUG/TRACE và có bước khôi phục rõ ràng.
-- Validate rate limit trước khi áp dụng; không cho phép giá trị không hợp lệ.
-- Thử thay đổi trên một instance hoặc nhóm nhỏ trước khi phát tán toàn cụm.
-- Theo dõi metric request, tỷ lệ 429, log volume và lỗi sau refresh.
+- Expose only required endpoints; do not expose all of Actuator.
+- Protect with authentication and role-based operational authorization.
+- Restrict access via a management network or internal gateway.
+- Audit who changed loggers, configuration keys, timestamps, and target instance scope.
+- Do not log passwords, tokens, sensitive headers, or the entire Environment.
+- Set a time limit for `DEBUG`/`TRACE` log levels with a clear restoration step.
+- Validate rate limits before applying; disallow invalid values.
+- Test changes on a single instance or small group before cluster-wide broadcast.
+- Monitor request metrics, 429 rate, log volume, and errors after refresh.
 
-Nếu cần thay đổi khẩn cấp qua Actuator loggers, hãy ghi nhận đây là thao tác runtime ngoài Git và đồng bộ lại desired state sau đó. Nếu không, lần restart hoặc refresh tiếp theo có thể đưa ứng dụng về mức log khác với trạng thái operator đang quan sát.
+If an emergency change via Actuator loggers is needed, record that it is an out-of-band runtime change outside Git and synchronize desired state afterward. Otherwise, the next restart or refresh may revert the application to a log level different from what operators observed.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| POST refresh trả 404 | Endpoint chưa được expose hoặc Actuator không có trên classpath | Kiểm tra dependency và `management.endpoints.web.exposure.include` |
-| POST refresh trả 401/403 | Security policy không cho phép caller | Kiểm tra role và rule bảo vệ endpoint |
-| Config Server có giá trị mới nhưng bean vẫn cũ | Bean giữ state và không thuộc refresh scope/rebind | Kiểm tra annotation và proxy bean |
-| Log level không đổi sau refresh | Logger property chưa được áp dụng hoặc logger backend tùy biến | GET Actuator loggers và kiểm tra LoggingSystem |
-| Actuator đổi log nhưng restart lại mất | Runtime logger override không được ghi vào nguồn cấu hình | Commit desired log level vào Git nếu cần duy trì |
-| Một số replica chưa đổi cấu hình | Bus event không đến được tất cả client hoặc client chưa kết nối broker | Kiểm tra broker, subscription và log từng instance |
-| Rate limit tăng đột biến sau refresh | Bucket state bị reset và bắt đầu đầy token | Kiểm tra lifecycle của limiter và chính sách giữ/reset state |
-| Giới hạn khác nhau giữa các replica | Mỗi JVM giữ bucket cục bộ riêng | Dùng gateway hoặc store phân tán nếu cần quota toàn cụm |
-| Bộ nhớ tăng theo số client key | Map bucket không có eviction | Giới hạn cardinality hoặc dùng thư viện có cache/expiry |
+| POST refresh returns 404 | Endpoint not exposed or Actuator not on classpath | Check dependencies and `management.endpoints.web.exposure.include` |
+| POST refresh returns 401/403 | Security policy blocks the caller | Check roles and endpoint protection rules |
+| Config Server has new value, but bean stays old | Bean holds state and is outside refresh scope/rebind | Check annotations and bean proxying |
+| Log level does not change after refresh | Logger property not applied or custom logger backend | GET Actuator loggers and check LoggingSystem |
+| Actuator changed log level, lost on restart | Runtime logger override not saved to configuration source | Commit desired log level to Git if persistence is needed |
+| Some replicas did not update config | Bus event did not reach all clients or client disconnected from broker | Check broker, subscriptions, and per-instance logs |
+| Rate limit spikes right after refresh | Bucket state was reset and refilled to full capacity | Check limiter lifecycle and preserve/reset state policy |
+| Limits differ across replicas | Each JVM maintains its own local buckets | Use a gateway or distributed store if cluster-wide quota is needed |
+| Memory grows with client key count | Bucket map has no eviction | Bound cardinality or use a library with cache/expiry |
 
-Khi điều tra, tách ba câu hỏi: Config Server có trả giá trị mới không; client đã cập nhật Environment chưa; component thực thi có đang dùng policy mới không. Kiểm tra theo thứ tự này giúp xác định lỗi ở nguồn cấu hình, cơ chế refresh hay state của thành phần runtime.
+When investigating, separate three questions: does the Config Server return the new value; has the client updated its Environment; and is the enforcing component using the new policy. Checking in this order isolates failures to the configuration source, the refresh mechanism, or runtime component state.
 
-## 12. Quy trình thay đổi an toàn
+## 12. Safe Change Workflow
 
-Với một thay đổi log level hoặc rate limit, quy trình vận hành nên có:
+For a log level or rate limit change, the operational workflow should include:
 
-1. Xác định mục tiêu và phạm vi: một logger, một service hay toàn bộ instance.
-2. Xác định thay đổi là tạm thời hay mong muốn lâu dài.
-3. Chọn Actuator loggers cho thao tác chẩn đoán tức thời; chọn Git/Config Server cho cấu hình mong muốn có review.
-4. Review giá trị rate limit, giới hạn trên/dưới và tác động tải.
-5. Commit cấu hình và xác nhận Config Server trả đúng revision.
-6. Refresh một instance hoặc nhóm nhỏ; kiểm tra logger và hành vi rate limiter.
-7. Mở rộng rollout qua Bus nếu kết quả đúng.
-8. Theo dõi log volume, latency, throughput và tỷ lệ 429.
-9. Ghi nhận thay đổi runtime và khôi phục cấu hình sau khi hết thời gian điều tra.
-10. Lưu lại revision, người thực hiện và kết quả kiểm tra để phục vụ audit.
+1. Identify target and scope: one logger, one service, or all instances.
+2. Determine whether the change is temporary or long-term desired state.
+3. Choose Actuator loggers for immediate diagnostics; choose Git/Config Server for reviewed desired configuration.
+4. Review rate limit values, upper/lower bounds, and traffic impact.
+5. Commit configuration and confirm the Config Server returns the right revision.
+6. Refresh one instance or a small group; verify loggers and rate limiter behavior.
+7. Expand rollout via Bus if results are valid.
+8. Monitor log volume, latency, throughput, and 429 rate.
+9. Record runtime changes and restore configuration once the investigation window ends.
+10. Record revision, operator, and verification results for auditing.
 
-Thay đổi cấu hình động giúp giảm restart và rút ngắn thời gian phản ứng khi vận hành, nhưng chỉ an toàn khi mỗi thành phần có vòng đời cập nhật rõ ràng. Actuator loggers thay đổi mức log của instance; refresh cập nhật Environment và các bean hỗ trợ refresh; Spring Cloud Bus phân phối sự kiện đến nhiều client. Với rate limiter có trạng thái, phải quyết định rõ cách xử lý token và dữ liệu đang chạy khi policy thay đổi. Khi xác nhận được cả nguồn cấu hình, giá trị hiệu lực và hành vi thực tế, nhóm có thể điều chỉnh logging và giới hạn request nhất quán mà vẫn kiểm soát được tác động.
-
+Dynamic configuration changes reduce restarts and shorten operational response times, but they are only safe when each component has a clear update lifecycle. Actuator loggers change an instance's log level; refresh updates the Environment and refresh-capable beans; Spring Cloud Bus distributes events to multiple clients. For stateful rate limiters, explicitly decide how tokens and active data are handled when policies change. When the configuration source, effective values, and actual behavior are all verified, teams can tune logging and request limits consistently while keeping impact under control.

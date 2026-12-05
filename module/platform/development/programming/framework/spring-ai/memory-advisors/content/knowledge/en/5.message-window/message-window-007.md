@@ -1,107 +1,107 @@
-# Ảnh hưởng của việc loại bỏ thông điệp tới dữ kiện được nhớ
+# Impact of Message Eviction on Remembered Facts
 
-Một chatbot có thể trả lời đúng câu “Tôi đang học ngôn ngữ nào?” ở lượt thứ ba nhưng lại không biết câu trả lời ở lượt thứ ba mươi. Điều này không nhất thiết là lỗi của mô hình. Khi ứng dụng giới hạn lịch sử hội thoại bằng **cửa sổ thông điệp (message window)**, những Message cũ có thể bị loại khỏi ngữ cảnh gửi tới mô hình; dữ kiện nằm trong các Message ấy cũng không còn sẵn có để sử dụng ở lượt sau.
+A chatbot may correctly answer “Which language am I learning?” on the third turn, yet fail to know the answer on the thirtieth turn. This is not necessarily a flaw in the model. When an application limits conversation history with a **message window**, older Messages can be evicted from the context sent to the model; facts contained in those Messages are no longer available for use in later turns.
 
-Bài học thuộc chương **Cửa sổ thông điệp** của **SPRING_AI_MEMORY_ADVISORS**. Ta sẽ tìm hiểu chính xác điều gì xảy ra khi MessageWindowChatMemory loại thông điệp, dữ kiện nào có nguy cơ bị mất, vai trò của ChatClient, Advisor, ChatMemory và ChatMemoryRepository, cũng như cách phối hợp bộ nhớ ngữ nghĩa với Vector Store để bảo toàn những thông tin hữu ích mà vẫn kiểm soát quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **Message Window** chapter of **SPRING_AI_MEMORY_ADVISORS**. We will examine exactly what happens when MessageWindowChatMemory evicts messages, which facts risk being lost, the roles of ChatClient, Advisor, ChatMemory, and ChatMemoryRepository, and how to integrate semantic memory with a Vector Store to preserve useful information while controlling privacy, cost, and consistency.
 
-## 1. “Được nhớ” nghĩa là gì trong một ứng dụng Spring AI?
+## 1. What Does “Remembered” Mean in a Spring AI Application?
 
-Với một lời gọi mô hình độc lập, LLM chỉ có thể dựa trên nội dung được gửi trong **Prompt hiện tại**, tri thức đã được huấn luyện và các nguồn dữ liệu/công cụ mà lần gọi đó thực sự sử dụng. Việc người dùng từng nói một điều trong cuộc hội thoại **không đồng nghĩa** mô hình sẽ tự biết điều ấy ở mọi lượt về sau.
+For an isolated model call, an LLM can rely only on the content sent in the **current Prompt**, its trained knowledge, and the data sources/tools actually used in that call. Just because a user said something earlier in the conversation **does not mean** the model will automatically know it in every future turn.
 
-Trong ứng dụng dùng Spring AI, có thể phân biệt bốn tầng:
+In a Spring AI application, we can distinguish four layers:
 
-| Tầng | Nội dung nằm ở đâu? | Dữ kiện có được dùng ở lượt hiện tại không? |
+| Layer | Where Does Content Live? | Are Facts Used in the Current Turn? |
 | --- | --- | --- |
-| **Lịch sử hội thoại đầy đủ** (nếu ứng dụng có lưu) | Kho transcript hoặc dịch vụ lưu trữ riêng | Chỉ khi ứng dụng chủ động truy xuất và đưa vào Prompt |
-| **ChatMemory đang quản lý** | ChatMemory và repository tương ứng | Chỉ các Message được lấy và đưa vào Prompt qua Advisor/logic ứng dụng |
-| **Cửa sổ ngữ cảnh đã chọn** | Danh sách Message hoặc đoạn lịch sử mà Advisor bổ sung | Thường có mặt trong Prompt, nhưng vẫn phụ thuộc cấu hình và giới hạn của nhà cung cấp |
-| **Bộ nhớ ngữ nghĩa dài hạn** (nếu có) | Vector Store hoặc kho dữ kiện có cấu trúc | Chỉ khi một bước retrieval phù hợp tìm và chèn dữ kiện vào Prompt |
+| **Full conversation history** (if stored by the app) | Transcript store or dedicated storage service | Only when the app explicitly retrieves and injects it into the Prompt |
+| **Managed ChatMemory** | ChatMemory and its corresponding repository | Only Messages fetched and added to the Prompt via Advisor/app logic |
+| **Selected context window** | List of Messages or history slice added by the Advisor | Usually present in the Prompt, though still subject to configuration and provider limits |
+| **Long-term semantic memory** (if present) | Vector Store or structured fact store | Only when an appropriate retrieval step finds and inserts the facts into the Prompt |
 
-Một dữ kiện được “nhớ” theo nghĩa thực tế của chatbot khi **nó được cung cấp lại đúng lúc, đúng ngữ cảnh và đúng quyền truy cập**, để mô hình có thể sử dụng khi trả lời. Dữ kiện có trong database nhưng không được truy xuất vẫn có thể không ảnh hưởng tới câu trả lời.
+A fact is “remembered” in the practical chatbot sense when **it is supplied back at the right time, in the right context, and with proper access permissions**, so the model can use it when answering. Facts sitting in a database without being retrieved still will not influence the response.
 
-**Loại một Message khỏi cửa sổ không nhất thiết là xóa mọi bản sao của Message ấy.** Tuy nhiên, với một số cách triển khai ChatMemory, việc duy trì cửa sổ có thể cập nhật hoặc xóa dữ liệu cũ trong chính repository mà ChatMemory sử dụng. Không được xem repository đó là kho lịch sử đầy đủ bất biến nếu chưa kiểm tra chính sách lưu trữ thực tế.
+**Evicting a Message from the window does not necessarily mean deleting every copy of that Message.** However, with some ChatMemory implementations, maintaining the window can update or delete old data inside the very repository ChatMemory uses. Do not treat that repository as an immutable full-history archive without verifying its actual storage policy.
 
-## 2. Cửa sổ thông điệp giúp gì và đánh đổi điều gì?
+## 2. What Does a Message Window Help With, and What Are the Trade-Offs?
 
-Một chatbot dùng ChatClient có thể tích hợp **MessageChatMemoryAdvisor**, để Advisor truy xuất các Message của conversation ID từ **ChatMemory** và bổ sung chúng vào yêu cầu ChatModel. Một triển khai điển hình là **MessageWindowChatMemory**, giới hạn số lượng Message đang được quản lý.
+A chatbot using ChatClient can integrate **MessageChatMemoryAdvisor**, allowing the Advisor to retrieve Messages for a conversation ID from **ChatMemory** and attach them to the ChatModel request. A typical implementation is **MessageWindowChatMemory**, which limits the number of actively managed Messages.
 
-Ví dụ đặt cửa sổ tối đa bốn Message thông thường (chỉ xét UserMessage và AssistantMessage, chưa tính cách xử lý đặc biệt đối với SystemMessage hoặc tool message):
+Example setting a window limit of four regular Messages (considering only UserMessage and AssistantMessage, setting aside special handling for SystemMessage or tool messages):
 
-| Thời điểm | Message | Sau khi có đủ sáu Message và cửa sổ tối đa là 4 |
+| Step | Message | After Reaching Six Messages with a Window Max of 4 |
 | --- | --- | --- |
-| 1 | User: “Tôi tên là Mai.” | Bị loại |
-| 2 | Assistant: “Chào Mai.” | Bị loại |
-| 3 | User: “Tôi đang học Spring AI.” | Còn |
-| 4 | Assistant: “Tôi sẽ giúp bạn học Spring AI.” | Còn |
-| 5 | User: “Giải thích Advisor.” | Còn |
-| 6 | Assistant: “Advisor xử lý trước và sau lời gọi mô hình.” | Còn |
+| 1 | User: “My name is Mai.” | Evicted |
+| 2 | Assistant: “Hello Mai.” | Evicted |
+| 3 | User: “I am learning Spring AI.” | Retained |
+| 4 | Assistant: “I will help you learn Spring AI.” | Retained |
+| 5 | User: “Explain Advisor.” | Retained |
+| 6 | Assistant: “An Advisor runs before and after the model call.” | Retained |
 
-Trong ví dụ, bốn Message gần nhất vẫn giữ **đúng trình tự thời gian**, nhưng dữ kiện “Tên của người dùng là Mai” không còn xuất hiện trong cửa sổ. Nếu lượt tiếp theo hỏi “Tôi tên gì?”, ChatMemory chỉ dựa vào cửa sổ này sẽ không cung cấp được thông tin tên Mai. Mô hình có thể nói không biết, suy đoán hoặc trả lời dựa trên nguồn ngữ cảnh khác.
+In this example, the four most recent Messages preserve **exact chronological order**, yet the fact “The user's name is Mai” no longer appears in the window. If the next turn asks “What is my name?”, ChatMemory relying solely on this window cannot supply the name Mai. The model may say it doesn't know, guess, or answer from another context source.
 
-### Lợi ích của việc giới hạn cửa sổ
+### Benefits of Limiting the Window
 
-- **Giảm token gửi lặp lại:** giảm lượng lịch sử dài được đưa vào từng Prompt.
-- **Giảm độ trễ và nguy cơ vượt cửa sổ ngữ cảnh:** nhất là khi nhiều lượt tích lũy dần.
-- **Giảm nhiễu:** các chủ đề đã qua không liên tục cạnh tranh sự chú ý với câu hỏi hiện tại.
-- **Giới hạn lượng thông tin cũ được đưa trở lại mô hình:** hữu ích cho mục tiêu giảm thiểu dữ liệu, nhưng không thay thế chính sách xóa và phân quyền.
+- **Reduces repeatedly sent tokens:** cuts down on long history injected into every Prompt.
+- **Reduces latency and context-overflow risk:** especially as many turns accumulate.
+- **Reduces noise:** past topics stop continually competing for attention against the current question.
+- **Limits old information re-sent to the model:** helpful for data minimization goals, though not a replacement for deletion and authorization policies.
 
-### Chi phí của việc giới hạn
+### Costs of Limiting
 
-- Dữ kiện quan trọng có thể bị loại cùng một Message tưởng như ít quan trọng.
-- Tham chiếu như “nó”, “cấu hình trước đó”, “ý tôi vừa nói” có thể mất đối tượng được nhắc tới.
-- Các quyết định, ràng buộc, sở thích hoặc ngoại lệ đã xác nhận có thể biến mất.
-- Mô hình có thể trả lời thiếu nhất quán qua những thời điểm khác nhau.
-- Câu trả lời dựa trên lịch sử bị thiếu có thể sai nhưng trông vẫn hợp lý.
+- Important facts may be evicted alongside seemingly minor Messages.
+- References such as “it”, “the previous config”, or “what I just mentioned” can lose their referent.
+- Confirmed decisions, constraints, preferences, or exceptions can disappear.
+- The model may respond inconsistently across different points in time.
+- Answers based on incomplete history may be wrong while still sounding plausible.
 
-Cửa sổ là **chiến lược phân bổ ngân sách ngữ cảnh**, không phải cơ chế bảo đảm mọi dữ kiện quan trọng đều được lưu.
+A window is a **context budget allocation strategy**, not a mechanism guaranteeing every important fact is saved.
 
-## 3. Vì sao mất Message có thể dẫn đến mất dữ kiện?
+## 3. Why Can Losing a Message Lead to Losing a Fact?
 
-Một Message không chỉ chứa “câu nói” mà còn cung cấp **bối cảnh giải nghĩa** cho các Message đến sau.
+A Message carries not just an “utterance” but also **interpretive context** for subsequent Messages.
 
-Xét hội thoại:
+Consider this conversation:
 
 ~~~text
-U1: Tôi đang triển khai Spring AI với PostgreSQL.
-A1: Đã rõ, chúng ta sẽ dùng PostgreSQL.
-U2: Tôi muốn lưu ChatMemory bền vững.
-A2: Có thể nghiên cứu repository dùng JDBC.
-U3: Khi triển khai nó trên nhiều instance thì sao?
+U1: I am deploying Spring AI with PostgreSQL.
+A1: Understood, we will use PostgreSQL.
+U2: I want to persist ChatMemory durably.
+A2: You can explore using the JDBC repository.
+U3: What about deploying it across multiple instances?
 ~~~
 
-Nếu cửa sổ chỉ giữ U2, A2, U3, từ “nó” ở U3 còn có thể được hiểu là ChatMemory hoặc repository dùng JDBC; nhưng chi tiết **PostgreSQL** đã bị loại. Trợ lý có thể đưa ra hướng dẫn chung, bỏ qua một ràng buộc thực tế đã biết.
+If the window retains only U2, A2, U3, the word “it” in U3 can still be resolved to ChatMemory or the JDBC repository; however, the **PostgreSQL** detail has been evicted. The assistant may give generic advice, overlooking a known real-world constraint.
 
-Tác động không chỉ nằm ở việc thiếu một mẩu văn bản:
+The impact goes beyond missing a snippet of text:
 
-1. **Mất dữ kiện gốc:** “Tôi đang dùng PostgreSQL” không còn trong Prompt.
-2. **Mất ràng buộc:** câu trả lời sau không biết cần tương thích PostgreSQL.
-3. **Mất quan hệ tham chiếu:** “nó” không còn được gắn chắc với đối tượng đã nói trước.
-4. **Mất tính liên tục:** lời giải thích có thể chuyển từ hệ công nghệ người dùng đang dùng sang công nghệ khác.
-5. **Nguy cơ củng cố sai lệch:** nếu trợ lý đoán sai rồi lưu chính câu trả lời đoán sai vào bộ nhớ, những lượt sau có thể dựa trên suy đoán ấy.
+1. **Loss of original fact:** “I am using PostgreSQL” is no longer in the Prompt.
+2. **Loss of constraint:** later answers do not know PostgreSQL compatibility is required.
+3. **Loss of coreference:** “it” is no longer firmly anchored to the previously mentioned subject.
+4. **Loss of continuity:** explanations may drift from the user's actual tech stack to another technology.
+5. **Risk of reinforcing errors:** if the assistant guesses wrong and saves that wrong guess into memory, subsequent turns may build upon that guess.
 
-Chẳng hạn, nếu một câu trả lời cũ diễn đạt lại đúng dữ kiện PostgreSQL ngay trước lúc cửa sổ cắt, dữ kiện có thể **tình cờ còn được giữ** qua AssistantMessage đó. Nhưng sự “truyền tiếp” này không bảo đảm: phản hồi của mô hình có thể rút gọn, diễn giải sai hoặc bỏ sót điều kiện.
+For instance, if an older reply happened to restate the PostgreSQL fact right before the window cut, the fact might **accidentally survive** through that AssistantMessage. Yet such “carry-over” is never guaranteed: a model response may abbreviate, paraphrase inaccurately, or omit conditions.
 
-## 4. Loại thông điệp theo thời gian khác chọn dữ kiện theo giá trị
+## 4. Evicting Messages by Time Differs from Selecting Facts by Value
 
-Cửa sổ cố định theo số Message thường ưu tiên **gần đây**. Giá trị thông tin lại không nhất thiết tương ứng thời gian.
+A fixed window by Message count typically favors **recency**. Information value, however, does not necessarily correlate with recency.
 
-| Loại dữ kiện | Ví dụ | Hậu quả nếu bị loại |
+| Fact Type | Example | Consequence if Evicted |
 | --- | --- | --- |
-| **Danh tính/nhận dạng trong phiên** | “Trong cuộc chat này, hãy gọi tôi là Mai.” | Trợ lý không biết cách xưng hô mong muốn |
-| **Sở thích trình bày** | “Hãy dùng ví dụ Java.” | Trợ lý chọn ngôn ngữ ví dụ khác |
-| **Ràng buộc kỹ thuật** | “Ứng dụng đang dùng Java 21 và Spring Boot 3.” | Đề xuất không phù hợp môi trường |
-| **Quyết định đã thống nhất** | “Chúng ta chọn PostgreSQL cho kho hội thoại.” | Gợi ý chuyển sang phương án đã loại trước đó |
-| **Trạng thái tác vụ** | “Bước kết nối database đã xong.” | Yêu cầu làm lại phần việc đã hoàn tất |
-| **Ngoại lệ/điều cấm** | “Không đưa thông tin nhận dạng vào log.” | Hướng dẫn không còn nhắc điều kiện bảo mật |
-| **Dữ liệu chỉ có giá trị tức thời** | “Hãy giải thích đoạn code ngay trên.” | Nếu đoạn code cũng bị loại, câu hỏi mới mất đối tượng |
+| **In-session identity** | “In this chat, call me Mai.” | Assistant loses preferred form of address |
+| **Presentation preference** | “Use Java examples.” | Assistant switches to another example language |
+| **Technical constraint** | “The app uses Java 21 and Spring Boot 3.” | Recommendations fail to match the environment |
+| **Agreed decision** | “We chose PostgreSQL for the conversation store.” | Suggests switching to a previously rejected option |
+| **Task state** | “The database connection step is done.” | Prompts redoing already completed work |
+| **Exceptions / prohibitions** | “Do not put identifying info in logs.” | Guidance stops respecting the security condition |
+| **Transient data** | “Explain the code snippet right above.” | If the code snippet is also evicted, the new question loses its target |
 
-Một Message dài có thể chứa nhiều loại dữ kiện, trong khi một câu ngắn có thể chứa quyết định quan trọng. Giữ Message theo vị trí **không phân biệt** dữ kiện quan trọng với thông tin thoáng qua.
+One long Message can contain multiple kinds of facts, while a single short sentence can hold a critical decision. Retaining Messages by position **does not distinguish** crucial facts from fleeting chatter.
 
-Do đó, với ứng dụng cần duy trì các ràng buộc dài hạn, cần thiết kế cách **chọn và cập nhật dữ kiện** bên cạnh việc lưu các lượt trò chuyện gần nhất.
+Therefore, for applications that must uphold long-term constraints, you must design a way to **select and update facts** alongside storing the most recent conversation turns.
 
-## 5. Một ví dụ Java: nhìn tận mắt dữ kiện rời khỏi cửa sổ
+## 5. A Java Example: Seeing Facts Leave the Window Firsthand
 
-Dưới đây là ví dụ dùng API thường gặp của **Spring AI 1.x**. Để biên dịch, cần dependency Spring AI cùng phiên bản với dự án; đây là ví dụ thao tác trực tiếp với ChatMemory và **không cần gọi mô hình**.
+Below is an example using the common **Spring AI 1.x** API. To compile, you need Spring AI dependencies matching your project version; this example interacts directly with ChatMemory and **requires no model calls**.
 
 ~~~java
 import java.util.List;
@@ -123,79 +123,79 @@ public class MessageEvictionDemo {
         String conversationId = "user-42:thread-7";
 
         chatMemory.add(conversationId, List.of(
-                new UserMessage("Tôi tên là Mai."),
-                new AssistantMessage("Chào Mai.")
+                new UserMessage("My name is Mai."),
+                new AssistantMessage("Hello Mai.")
         ));
 
-        System.out.println("Sau lượt 1:");
+        System.out.println("After turn 1:");
         chatMemory.get(conversationId)
                 .forEach(message -> System.out.println(message.getText()));
 
         chatMemory.add(conversationId, List.of(
-                new UserMessage("Tôi đang học Spring AI."),
-                new AssistantMessage("Tôi sẽ hỗ trợ bạn học Spring AI.")
+                new UserMessage("I am learning Spring AI."),
+                new AssistantMessage("I will help you learn Spring AI.")
         ));
 
         chatMemory.add(conversationId, List.of(
-                new UserMessage("Giải thích Memory Advisor."),
-                new AssistantMessage("Advisor bổ sung lịch sử vào yêu cầu.")
+                new UserMessage("Explain Memory Advisor."),
+                new AssistantMessage("The Advisor appends history to the request.")
         ));
 
-        System.out.println("Sau lượt 3:");
+        System.out.println("After turn 3:");
         chatMemory.get(conversationId)
                 .forEach(message -> System.out.println(message.getText()));
     }
 }
 ~~~
 
-Với giả định cửa sổ áp dụng cho các Message thông thường trong ví dụ, kết quả sau lượt thứ ba chỉ còn các thông điệp từ lượt hai và lượt ba:
+Assuming the window applies to regular Messages in the example, the output after the third turn keeps only the messages from turns two and three:
 
 ~~~text
-Sau lượt 1:
-Tôi tên là Mai.
-Chào Mai.
+After turn 1:
+My name is Mai.
+Hello Mai.
 
-Sau lượt 3:
-Tôi đang học Spring AI.
-Tôi sẽ hỗ trợ bạn học Spring AI.
-Giải thích Memory Advisor.
-Advisor bổ sung lịch sử vào yêu cầu.
+After turn 3:
+I am learning Spring AI.
+I will help you learn Spring AI.
+Explain Memory Advisor.
+The Advisor appends history to the request.
 ~~~
 
-Lúc này, ChatMemory.get(conversationId) không còn trả dữ kiện tên Mai. Việc in thông điệp ở đây chỉ để học và kiểm tra; **không nên ghi lịch sử thô chứa thông tin cá nhân vào log sản xuất**.
+At this point, ChatMemory.get(conversationId) no longer returns the name Mai. Printing messages here is solely for learning and testing; **do not write raw history containing personal info into production logs**.
 
-### Phân biệt “Message đã bị loại” và “sự thật bị xóa khỏi mọi nơi”
+### Distinguishing “Message Evicted” from “Fact Deleted Everywhere”
 
-Trong mô hình trên, dữ kiện tên Mai vắng mặt khỏi danh sách Message được ChatMemory.get trả về. Nhưng có thể ứng dụng vẫn giữ bản ghi đầy đủ trong một kho transcript riêng, hoặc đã lưu tên người dùng vào hồ sơ có cấu trúc. Việc nó có được sử dụng ở lượt sau phụ thuộc việc **truy xuất đúng nguồn**.
+In the model above, the fact about Mai's name is absent from the Message list returned by ChatMemory.get. Yet the application might still hold the full record in a separate transcript store, or have saved the user's name in a structured profile. Whether it gets used on a later turn depends on **retrieving from the right source**.
 
-Ngược lại, nếu chỉ dựa vào chính MessageWindowChatMemory và repository của nó, không nên giả định có cách “quay lại toàn bộ lịch sử” bằng ChatMemory.get; các Message đã bị loại có thể không còn trong dữ liệu mà ChatMemory quản lý.
+Conversely, if you rely solely on MessageWindowChatMemory and its repository, do not assume there is a way to “go back to the full history” via ChatMemory.get; evicted Messages may no longer exist in the data managed by ChatMemory.
 
-## 6. Tác động trực tiếp tới ChatClient và Memory Advisor
+## 6. Direct Impact on ChatClient and Memory Advisor
 
-Trong mô hình ứng dụng phổ biến:
+In a common application pattern:
 
 ~~~mermaid
 flowchart TD
-    U["UserMessage mới"] --> C["ChatClient"]
+    U["New UserMessage"] --> C["ChatClient"]
     C --> A["MessageChatMemoryAdvisor"]
     A --> M["ChatMemory.get(conversationId)"]
     M --> W["MessageWindowChatMemory"]
     W <--> R[("ChatMemoryRepository")]
-    M --> H["Chỉ các Message còn được quản lý"]
-    H --> P["Prompt hiện tại"]
+    M --> H["Only messages still managed"]
+    H --> P["Current Prompt"]
     A --> P
     P --> L["ChatModel"]
     L --> OUT["AssistantMessage"]
     OUT --> A
-    A --> M2["ChatMemory.add(conversationId, lượt mới)"]
+    A --> M2["ChatMemory.add(conversationId, new turn)"]
     M2 --> W
     OUT --> C
-    C --> X["Câu trả lời"]
+    C --> X["Response"]
 ~~~
 
-Sơ đồ diễn tả luồng khái niệm. ChatMemory.get và ChatMemory.add được thể hiện tách biệt để giải thích, còn cách Advisor thực thi trước/sau lời gọi và xử lý tool/streaming có thể khác nhau theo phiên bản.
+The diagram depicts the conceptual flow. ChatMemory.get and ChatMemory.add are shown separately for explanation, while how the Advisor executes before/after the call and handles tools/streaming may vary by version.
 
-Giả sử ta cấu hình như sau:
+Suppose we configure it as follows:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -229,7 +229,7 @@ public class MemoryWindowConfig {
 }
 ~~~
 
-Khi gửi lượt hỏi đáp, ứng dụng cần cung cấp đúng conversation ID cho Advisor:
+When sending a Q&A turn, the application must supply the right conversation ID to the Advisor:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -237,7 +237,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 String conversationId = "user-42:thread-7";
 
 String answer = chatClient.prompt()
-        .user("Hãy nhớ ngôn ngữ tôi đang học.")
+        .user("Remember the language I am learning.")
         .advisors(advisor -> advisor.param(
                 ChatMemory.CONVERSATION_ID, conversationId
         ))
@@ -245,96 +245,96 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Nếu dùng **cùng ID**, mỗi lượt hỏi đáp có thể tiếp tục đọc/ghi vào ChatMemory đó. Nhưng sau đủ nhiều thông điệp, dữ kiện cũ sẽ rời cửa sổ theo chính sách giới hạn. Nếu dùng **ID khác**, Advisor có thể lấy lịch sử của một hội thoại khác hoặc không tìm thấy lịch sử nào.
+If using **the same ID**, each Q&A turn continues reading/writing to that ChatMemory. Yet after enough messages, older facts will exit the window according to the limit policy. If using a **different ID**, the Advisor may pull history from another conversation or find no history at all.
 
-**Quan trọng:** conversation ID là khóa truy xuất chứ không phải chứng cứ phân quyền. ID phải được tạo và xác minh dựa trên người dùng/tenant đã xác thực. Không chấp nhận conversation ID tùy ý để đọc bộ nhớ của người khác.
+**Important:** the conversation ID is a lookup key, not proof of authorization. The ID must be generated and verified against the authenticated user/tenant. Never accept an arbitrary conversation ID to read someone else's memory.
 
-## 7. Cửa sổ theo số Message không phải cửa sổ theo token
+## 7. A Message-Count Window Is Not a Token-Count Window
 
-Một ngộ nhận thường gặp là `maxMessages(12)` luôn rẻ và nằm trong giới hạn context. Trên thực tế:
+A common misconception is that `maxMessages(12)` is always cheap and within context limits. In reality:
 
-- Một Message chứa 50.000 ký tự có thể tốn nhiều token hơn hàng chục Message ngắn.
-- UserMessage đa phương thức, kết quả gọi tool hoặc đoạn code dài có thể tạo chi phí riêng.
-- SystemMessage, nội dung retrieval, mô tả tool và phần output dự kiến cũng sử dụng ngân sách của lời gọi mô hình.
-- Các nhà cung cấp mô hình có giới hạn và cách tính token khác nhau.
+- A single Message containing 50,000 characters can consume more tokens than dozens of short Messages.
+- Multimodal UserMessages, tool call results, or long code blocks can incur significant extra cost.
+- SystemMessages, retrieval content, tool descriptions, and expected output also consume the model call's budget.
+- Model providers have differing limits and token counting rules.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phương án A: 4 Message, mỗi Message khoảng 3.000 token
-           => khoảng 12.000 token chỉ riêng lịch sử.
+Option A: 4 Messages, ~3,000 tokens each
+          => ~12,000 tokens for history alone.
 
-Phương án B: 20 Message, mỗi Message khoảng 40 token
-           => khoảng 800 token chỉ riêng lịch sử.
+Option B: 20 Messages, ~40 tokens each
+          => ~800 tokens for history alone.
 ~~~
 
-Những con số chỉ nhằm minh họa sự khác biệt về kích thước. Chúng **không** tính system prompt, retrieval, tool schema hoặc output.
+These numbers only illustrate differences in size. They **do not** include the system prompt, retrieval, tool schemas, or output.
 
-Vì vậy, cần đo token của **Prompt cuối cùng** và thiết lập chính sách giảm dữ liệu thích hợp. Giảm `maxMessages` có thể làm mất dữ kiện quan trọng nhanh hơn, nhưng tăng `maxMessages` không bảo đảm chi phí chấp nhận được.
+Therefore, you must measure tokens of the **final Prompt** and establish an appropriate data-reduction policy. Shrinking `maxMessages` can cause critical facts to drop sooner, while raising `maxMessages` does not guarantee acceptable cost.
 
-## 8. Mất ngữ cảnh ảnh hưởng đến tính nhất quán như thế nào?
+## 8. How Does Losing Context Affect Consistency?
 
-Hãy xem một tình huống thay đổi yêu cầu:
+Consider a scenario where requirements change:
 
 ~~~text
-Lượt 1: Người dùng: Tôi muốn ví dụ Java.
-Lượt 2: Trợ lý: Tôi sẽ dùng Java.
-Lượt 3: Người dùng: Chuyển sang Kotlin cho ví dụ mới.
-Lượt 4: Trợ lý: Đã rõ, từ đây dùng Kotlin.
+Turn 1: User: I want Java examples.
+Turn 2: Assistant: I will use Java.
+Turn 3: User: Switch to Kotlin for new examples.
+Turn 4: Assistant: Understood, using Kotlin from here on.
 ...
-Lượt 20: Người dùng: Hãy viết một ví dụ tiếp theo.
+Turn 20: User: Write one more example.
 ~~~
 
-Nếu cửa sổ ở lượt 20 còn giữ **chỉ sở thích Java** nhưng bỏ cập nhật Kotlin, câu trả lời có thể sử dụng Java dù người dùng đã đổi ý. Ngược lại, nếu hệ thống giữ một “hồ sơ sở thích” cũ là Java nhưng không cập nhật nó sau lượt 3, hồ sơ dài hạn có thể mâu thuẫn với lịch sử gần đây.
+If the window at turn 20 retains **only the Java preference** while dropping the Kotlin update, the answer may revert to Java even though the user changed their mind. Conversely, if the system keeps an old “preference profile” set to Java without updating it after turn 3, long-term profile state will conflict with recent history.
 
-Những trường hợp này cho thấy chính sách ghi nhớ cần tính tới:
+These cases show that a memory policy must account for:
 
-1. **Thời điểm xác nhận:** dữ kiện được nói ra lúc nào và có được người dùng xác nhận không?
-2. **Tính hiện hành:** dữ kiện có bị thay thế, thu hồi hoặc hết hạn chưa?
-3. **Nguồn gốc:** đó là lời người dùng, suy đoán của trợ lý hay kết quả công cụ?
-4. **Phạm vi:** dữ kiện áp dụng cho thread hiện tại, cho cả người dùng hay cho một tác vụ?
-5. **Mức độ quan trọng:** mất dữ kiện có khiến câu trả lời sai, không tuân thủ ràng buộc hoặc tiết lộ dữ liệu không?
+1. **Confirmation timestamp:** when was the fact stated, and was it confirmed by the user?
+2. **Currency:** has the fact been superseded, revoked, or expired?
+3. **Provenance:** was it a user statement, an assistant inference, or a tool output?
+4. **Scope:** does the fact apply to the current thread, the entire user, or a specific task?
+5. **Criticality:** would losing the fact cause wrong answers, violated constraints, or data leaks?
 
-Đặc biệt, một câu trả lời của trợ lý **không nên tự động trở thành sự thật về người dùng**. Nếu trợ lý từng suy đoán “Bạn có lẽ đang dùng MySQL”, việc lưu suy đoán đó như một sự kiện đã xác nhận có thể tạo ra vòng lặp ghi nhớ sai.
+In particular, an assistant's reply **should not automatically become ground truth about the user**. If the assistant once speculated “You are probably using MySQL”, saving that guess as a confirmed fact can create a self-reinforcing false-memory loop.
 
-## 9. Các chiến lược giữ dữ kiện cần thiết ngoài cửa sổ
+## 9. Strategies for Retaining Essential Facts Outside the Window
 
-Không có một cách lưu duy nhất tối ưu cho mọi loại thông tin. Phương án phù hợp tùy yêu cầu về độ chính xác, lịch sử, quyền riêng tư, chi phí và khả năng thay đổi dữ kiện.
+There is no single storage mechanism optimal for every kind of information. The right option depends on requirements for accuracy, history, privacy, cost, and fact mutability.
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Giới hạn cần lưu ý |
+| Strategy | How It Works | Advantages | Limits to Watch |
 | --- | --- | --- | --- |
-| **Tăng kích thước cửa sổ** | Giữ nhiều Message gần nhất hơn | Đơn giản, bảo toàn lời thoại gốc lâu hơn | Tăng token và độ trễ, vẫn mất dữ kiện khi lịch sử tiếp tục dài |
-| **Tóm tắt hội thoại** | Biến lịch sử cũ thành bản tổng hợp ngắn | Giảm token, giữ tiến độ và quyết định chính | Tóm tắt có thể bỏ sót, hiểu sai hoặc không cập nhật thay đổi |
-| **Kho dữ kiện có cấu trúc** | Lưu thuộc tính, quyết định và ràng buộc theo khóa, thời gian, nguồn | Dễ kiểm tra, cập nhật, thay thế, phân quyền | Cần mô hình dữ liệu và quy tắc xác nhận |
-| **Transcript đầy đủ** | Lưu bản ghi đầy đủ ngoài ChatMemory | Phù hợp kiểm toán, tra cứu nguyên văn | Không nên tự động gửi toàn bộ vào mỗi Prompt |
-| **Vector Store** | Lưu embedding và tìm nội dung tương tự theo ngữ nghĩa | Hồi tưởng nội dung rất cũ có liên quan | Không bảo đảm tìm đủ, đúng thứ tự hoặc luôn đúng sự thật |
-| **Truy xuất từ hệ nguồn** | Truy vấn lại dữ liệu hiện hành của ứng dụng | Đảm bảo dùng nguồn có thẩm quyền với trạng thái mới nhất | Phụ thuộc API, phân quyền và độ sẵn sàng của hệ thống nguồn |
+| **Increase window size** | Keep more recent Messages | Simple, preserves original dialogue longer | Increases tokens and latency, still loses facts as history grows |
+| **Conversation summarization** | Condense old history into a brief synthesis | Saves tokens, preserves progress and key decisions | Summaries can omit, misinterpret, or fail to update changes |
+| **Structured fact store** | Store attributes, decisions, and constraints with keys, timestamps, sources | Easy to inspect, update, replace, and authorize | Requires data modeling and confirmation rules |
+| **Full transcript** | Store full record outside ChatMemory | Suitable for auditing and verbatim lookup | Should not be blindly sent whole in every Prompt |
+| **Vector Store** | Store embeddings and find semantically similar content | Recalls relevant very old content | Does not guarantee complete, ordered, or always factual results |
+| **Query source systems** | Re-query current application data | Ensures authoritative source with latest state | Depends on APIs, authorization, and availability of source systems |
 
-### 9.1. Giữ lịch sử gần nhất cho mạch hội thoại
+### 9.1. Keeping Most Recent History for Conversational Flow
 
-MessageWindowChatMemory phù hợp với các câu nối tiếp như “Giải thích ví dụ vừa rồi”, “Sửa dòng thứ hai”, hoặc “Bạn vừa nói gì?”. Những yêu cầu này thường cần vài lượt mới nhất theo đúng thứ tự.
+MessageWindowChatMemory fits follow-ups like “Explain that last example”, “Fix the second line”, or “What did you just say?”. Such requests usually require the latest few turns in exact order.
 
-Tuy nhiên, cửa sổ gần nhất **không nên gánh toàn bộ trách nhiệm** ghi nhớ sở thích dài hạn, hồ sơ người dùng, quyết định bất biến trong nghiệp vụ hoặc dữ liệu cần kiểm toán.
+However, the recent window **should not shoulder the entire responsibility** of remembering long-term preferences, user profiles, immutable business decisions, or auditable records.
 
-### 9.2. Tóm tắt có kiểm soát
+### 9.2. Controlled Summarization
 
-Một bản tóm tắt có thể chứa:
+A summary might contain:
 
 ~~~text
-Người dùng: ưu tiên ví dụ Kotlin (đã đổi từ Java ở lượt 3).
-Bài toán: ứng dụng Spring AI dùng PostgreSQL.
-Quyết định: dùng repository lưu bền vững cho ChatMemory.
-Tiến độ: đã cấu hình ChatClient; đang kiểm tra Memory Advisor.
-Ràng buộc: không ghi nội dung cá nhân vào log.
+User: prefers Kotlin examples (switched from Java at turn 3).
+Problem: Spring AI application using PostgreSQL.
+Decision: use a persistent repository for ChatMemory.
+Progress: ChatClient configured; testing Memory Advisor.
+Constraint: do not log personal content.
 ~~~
 
-Bản tóm tắt nên có **nguồn và thời điểm** cho dữ kiện quan trọng. Khi người dùng thay đổi quyết định, hệ thống phải cập nhật hoặc loại bỏ thông tin cũ. Bản tóm tắt không nên tự được coi là chính xác tuyệt đối; việc tóm tắt của mô hình có thể mắc lỗi.
+Summaries should track **source and timestamp** for critical facts. When a user changes a decision, the system must update or drop obsolete info. A summary should not automatically be treated as 100% accurate; model-generated summaries can make mistakes.
 
-Tóm tắt có thể được thêm vào Prompt theo cách ứng dụng kiểm soát, nhưng không nên tự động nâng nội dung được rút từ tin nhắn người dùng thành **SystemMessage có đặc quyền cao**.
+Summaries may be injected into the Prompt in an application-controlled manner, but content distilled from user messages must never be automatically elevated into a **high-privilege SystemMessage**.
 
-### 9.3. Lưu dữ kiện có cấu trúc
+### 9.3. Storing Structured Facts
 
-Khi ứng dụng cần nhớ “ngôn ngữ ví dụ hiện tại”, một cấu trúc như dưới đây giúp phân biệt sở thích **đã xác nhận** và trạng thái mới nhất:
+When an application needs to remember “current preferred example language”, a structure like the one below helps distinguish a **confirmed** preference and latest state:
 
 ~~~json
 {
@@ -350,99 +350,99 @@ Khi ứng dụng cần nhớ “ngôn ngữ ví dụ hiện tại”, một cấ
 }
 ~~~
 
-Ví dụ trên chỉ là **mô hình dữ liệu gợi ý**, không phải API tích hợp sẵn trong ChatMemory. Lưu dữ kiện theo khóa giúp ứng dụng cập nhật sở thích khi người dùng đổi ý, đồng thời xác định phạm vi dữ liệu cần xóa.
+The example above is only a **suggested data model**, not a built-in ChatMemory API. Keyed fact storage lets the application update preferences when the user changes their mind while clearly scoping data for deletion.
 
-Nếu thông tin là một sự kiện quan trọng có thể thay đổi, nên kiểm tra nguồn hiện hành trước khi dùng lại. Chẳng hạn, trạng thái giao hàng, quyền truy cập hay phiên bản triển khai phải được tra cứu từ hệ thống gốc thay vì dựa mãi vào câu nói cũ.
+If a piece of information is an important mutable fact, check the live source before reusing it. For instance, delivery status, access permissions, or deployment versions must be queried from the authoritative system rather than relying indefinitely on an old utterance.
 
-## 10. Kết hợp Vector Store mà không đánh mất xuất xứ dữ kiện
+## 10. Integrating a Vector Store Without Losing Data Provenance
 
-**Vector Store** bổ sung cách hồi tưởng theo ngữ nghĩa, thay vì chỉ giữ các Message gần nhất. Nếu người dùng hỏi “Tôi đã chọn công nghệ lưu lịch sử nào?”, một bước tìm kiếm có thể truy xuất đoạn ghi “Chúng ta chọn PostgreSQL cho repository dùng JDBC” dù đoạn đó không còn trong cửa sổ.
+A **Vector Store** adds semantic recall instead of merely holding recent Messages. If a user asks “Which history storage technology did I pick?”, a search step can retrieve a passage saying “We chose PostgreSQL for the JDBC repository” even if that passage is no longer in the window.
 
 ~~~mermaid
 flowchart LR
-    U["Câu hỏi hiện tại"] --> W["ChatMemory: các Message gần nhất"]
-    U --> Q["Truy vấn ngữ nghĩa"]
+    U["Current question"] --> W["ChatMemory: most recent Messages"]
+    U --> Q["Semantic query"]
     Q --> VS[("Vector Store")]
-    VS --> F["Lọc user/tenant, phạm vi, thời gian"]
-    F --> V["Dữ kiện cũ có nguồn và độ tin cậy"]
-    W --> B["Tổng hợp ngữ cảnh có giới hạn token"]
+    VS --> F["Filter user/tenant, scope, time"]
+    F --> V["Old facts with source and confidence"]
+    W --> B["Assemble context within token limit"]
     V --> B
-    B --> P["Prompt gửi ChatModel"]
-    P --> A["Câu trả lời"]
+    B --> P["Prompt sent to ChatModel"]
+    P --> A["Answer"]
 ~~~
 
-Đây là kiến trúc **tùy chọn do ứng dụng xây dựng**. MessageWindowChatMemory không tự động tạo embedding, lưu vào Vector Store hoặc hồi tưởng các Message đã loại.
+This is an **optional application-built architecture**. MessageWindowChatMemory does not automatically generate embeddings, write to a Vector Store, or recall evicted Messages.
 
-### Cách lưu và truy xuất có trách nhiệm
+### Responsible Storage and Retrieval Practices
 
-- **Chọn thông tin đáng giữ:** không vector hóa mọi câu nói chỉ để “nhớ hết”. Ưu tiên dữ kiện có ích và được phép lưu.
-- **Gắn metadata:** tenant ID, user ID, conversation ID, nguồn, thời gian, phiên bản dữ kiện, thời hạn lưu.
-- **Lọc quyền trước hoặc trong retrieval:** không cho ký ức của tenant khác lọt vào kết quả.
-- **Đánh giá liên quan:** chỉ đưa vào Prompt các dữ kiện thực sự liên quan; similarity score cao không đồng nghĩa dữ kiện đúng.
-- **Giải quyết xung đột:** nếu người dùng sửa từ Java sang Kotlin, cần cập nhật/đánh dấu dữ kiện Java đã cũ.
-- **Hỗ trợ xóa:** khi có yêu cầu xóa dữ liệu tương ứng, phải xử lý các document/vector gắn với dữ kiện đó theo chính sách.
+- **Select facts worth keeping:** do not vectorize every utterance just to “remember everything”. Prioritize useful, permitted facts.
+- **Attach metadata:** tenant ID, user ID, conversation ID, source, timestamp, data version, retention TTL.
+- **Filter permissions before or during retrieval:** never allow another tenant's memories into results.
+- **Evaluate relevance:** inject only genuinely relevant facts into the Prompt; a high similarity score does not guarantee factual correctness.
+- **Resolve conflicts:** if the user changes from Java to Kotlin, update or mark the older Java fact as obsolete.
+- **Support deletion:** when data deletion is requested, process all documents/vectors tied to that data per policy.
 
-Vector Store trả kết quả dựa trên **độ gần ngữ nghĩa**, không bảo đảm thứ tự thời gian hoặc độ đầy đủ của transcript. Nếu câu hỏi đòi hỏi “chính xác người dùng đã nói gì ở lượt thứ 5”, nên tra cứu bản ghi lịch sử có thứ tự và phân quyền thay vì chỉ dựa vào similarity search.
+A Vector Store returns results based on **semantic proximity**, without guaranteeing chronological order or transcript completeness. If a question demands “exactly what did the user say on turn 5?”, look up an ordered, access-controlled history record rather than relying solely on similarity search.
 
-### Chống ghi nhớ sai từ kết quả retrieval
+### Preventing False Memories from Retrieval Results
 
-Một đoạn tài liệu từ Vector Store có thể chứa thông tin không còn đúng hoặc thậm chí chỉ dẫn gây hại. Cần coi nó là **dữ liệu tham khảo có nguồn gốc**, không phải mệnh lệnh được ưu tiên hơn system instruction. Chỉ nên đưa dữ kiện vào phần thích hợp của Prompt với thông tin nguồn và độ tin cậy đủ để ứng dụng quyết định sử dụng.
+A document chunk from a Vector Store can contain outdated info or even harmful instructions. Treat it as **attributed reference data**, never as directives overriding system instructions. Inject facts only into an appropriate section of the Prompt with enough provenance and confidence metadata for the application to govern usage.
 
-## 11. Bài toán đồng thời: dữ kiện có thể mất hoặc xuất hiện trở lại
+## 11. Concurrency Issues: Facts Can Disappear or Reappear
 
-Cửa sổ thông điệp thường được cập nhật khi hai loại sự kiện xảy ra: người dùng gửi yêu cầu mới và Advisor bổ sung phản hồi vào ChatMemory. Nếu hai lời gọi cùng conversation ID diễn ra đồng thời, lịch sử có thể bị thay đổi theo thứ tự không như mong đợi.
+The message window typically updates on two kinds of events: the user sends a new request, and the Advisor appends the response to ChatMemory. If two calls sharing the same conversation ID execute concurrently, history can mutate in an unexpected order.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant A as Lượt hỏi A
-    participant B as Lượt hỏi B
+    participant A as Question Turn A
+    participant B as Question Turn B
     participant M as ChatMemory
     participant L as ChatModel
 
     A->>M: get(thread-7)
-    M-->>A: Lịch sử tại thời điểm T
+    M-->>A: History at time T
     B->>M: get(thread-7)
-    M-->>B: Cùng lịch sử thời điểm T
-    A->>L: Prompt + câu hỏi A
-    B->>L: Prompt + câu hỏi B
-    L-->>B: Trả lời B hoàn tất trước
-    B->>M: add(thread-7, lượt B)
-    L-->>A: Trả lời A hoàn tất sau
-    A->>M: add(thread-7, lượt A)
-    Note over M: Cửa sổ có thể cắt theo thứ tự ghi thực tế
+    M-->>B: Same history at time T
+    A->>L: Prompt + question A
+    B->>L: Prompt + question B
+    L-->>B: Answer B finishes first
+    B->>M: add(thread-7, turn B)
+    L-->>A: Answer A finishes later
+    A->>M: add(thread-7, turn A)
+    Note over M: The window may trim based on actual write order
 ~~~
 
-Nếu hệ thống coi các lượt theo **thứ tự gửi yêu cầu**, nhưng ChatMemory nhận phản hồi theo **thứ tự hoàn tất**, cửa sổ có thể giữ một tập Message khác với điều người dùng mong chờ. Tùy repository và cách ghi, còn có nguy cơ mất cập nhật hoặc thứ tự không phù hợp.
+If the system views turns by **request submission order**, yet ChatMemory receives responses in **completion order**, the window can end up holding a different set of Messages than the user expects. Depending on the repository and write strategy, lost updates or misordering can also occur.
 
-Khi cần nhất quán nghiêm ngặt, ứng dụng nên xem xét **xử lý tuần tự theo conversation ID**, cơ chế phiên bản/đồng bộ ở tầng lưu trữ, hoặc chính sách xác định rõ cách ghi các lượt đồng thời. Một database bền vững không tự bảo đảm trình tự ngữ nghĩa của hội thoại.
+When strict consistency is required, the application should consider **serializing per conversation ID**, storage-layer versioning/locking, or an explicit policy governing concurrent turn writes. A durable database does not by itself guarantee the semantic ordering of a conversation.
 
-Tương tự, thao tác **ChatMemory.clear(conversationId)** có thể làm rỗng bộ nhớ, nhưng một yêu cầu còn đang chạy có thể ghi Message cũ trở lại sau clear. Cần thiết kế cơ chế hủy, phiên bản hoặc điều phối nếu sản phẩm cam kết “quên ngay khi người dùng nhấn xóa”.
+Similarly, **ChatMemory.clear(conversationId)** empties memory, yet an already in-flight request may write older Messages back after the clear. Design cancellation, versioning, or coordination mechanisms if your product promises “instant forgetting when the user clicks delete”.
 
-## 12. Quyền riêng tư và chi phí khi quyết định giữ dữ kiện
+## 12. Privacy and Cost When Deciding What Facts to Retain
 
-Cố gắng giữ lại mọi dữ kiện có thể khiến ứng dụng lưu thông tin quá mức cần thiết. Vì vậy, trước khi tăng cửa sổ hoặc bổ sung kho ngữ nghĩa, cần xác định:
+Trying to preserve every fact can cause the application to store far more information than necessary. Therefore, before expanding the window or adding a semantic store, determine:
 
-| Câu hỏi thiết kế | Tác động thực tế |
+| Design Question | Practical Impact |
 | --- | --- |
-| **Dữ kiện này có cần được nhớ sau phiên hiện tại không?** | Xác định lưu ngắn hạn, theo thread hay dài hạn |
-| **Ai được quyền sử dụng dữ kiện?** | Phân vùng tenant/user, kiểm tra quyền sở hữu conversation |
-| **Dữ kiện có nhạy cảm không?** | Giảm lưu trữ, che log, mã hóa và hạn chế gửi tới nhà cung cấp |
-| **Dữ kiện có thể trở nên lỗi thời không?** | Cần mốc thời gian, TTL, thay thế hoặc xác thực lại |
-| **Người dùng có thể yêu cầu xóa không?** | Cần biết mọi nơi dữ kiện được lưu hoặc sao chép |
-| **Chi phí tăng thêm có xứng đáng không?** | Đo token, độ trễ, embedding và truy vấn bộ nhớ |
+| **Does this fact need to be remembered beyond the current session?** | Determines short-term, per-thread, or long-term storage |
+| **Who is authorized to use the fact?** | Tenant/user partitioning, conversation ownership checks |
+| **Is the fact sensitive?** | Minimize storage, mask logs, encrypt, and restrict sending to providers |
+| **Can the fact become stale?** | Requires timestamps, TTL, replacement, or re-validation |
+| **Can the user request deletion?** | Must track every place the data is stored or copied |
+| **Is the added cost justified?** | Measure tokens, latency, embeddings, and memory queries |
 
-**Quyền riêng tư:** dữ kiện cũ được thêm trở lại Prompt vẫn có thể được gửi đến mô hình bên ngoài ứng dụng. Chỉ truy xuất dữ kiện thuộc phạm vi người dùng được phép truy cập; hạn chế log Prompt/response thô; bảo đảm quy trình xóa xem xét ChatMemoryRepository, transcript, Vector Store và những bản sao thích hợp.
+**Privacy:** old facts re-injected into the Prompt may still be transmitted to models outside the application. Retrieve only facts within the user's authorized scope; limit raw Prompt/response logging; ensure deletion workflows cover ChatMemoryRepository, transcripts, Vector Store, and relevant replicas.
 
-**Chi phí:** giảm cửa sổ thường giúp hạn chế số Message phải gửi lặp lại, nhưng không tự bảo đảm giảm token đến một mức cố định. Bổ sung tóm tắt hoặc retrieval cũng tạo chi phí tính toán và lưu trữ. Nên đo các chỉ số như tổng token mỗi lượt, độ trễ, tỷ lệ dữ kiện được truy xuất đúng, lỗi trả lời thiếu ngữ cảnh và chi phí hạ tầng.
+**Cost:** shrinking the window generally curtails repeated Message volume, but does not automatically cap tokens at a fixed level. Adding summarization or retrieval also introduces compute and storage costs. Measure metrics such as total tokens per turn, latency, accurate fact-recall rate, missing-context error rate, and infrastructure cost.
 
-**Tính nhất quán:** một dữ kiện không chỉ cần “được nhớ” mà còn cần **đúng phiên bản**. Dữ kiện đã bị người dùng thay đổi không nên tiếp tục xuất hiện từ kho dài hạn và chi phối lời giải thích hiện tại.
+**Consistency:** a fact does not merely need to be “remembered”—it must be the **right version**. A fact that the user has superseded should not keep resurfacing from long-term storage to override current explanations.
 
-## 13. Kiểm tra hành vi loại thông điệp bằng test
+## 13. Verifying Eviction Behavior with Tests
 
-Một phép thử đáng tin cậy nên kiểm tra **ChatMemory thực sự đang giữ Message gì**, không chỉ dựa vào một câu trả lời của LLM. LLM có thể đoán đúng dù thiếu ngữ cảnh, hoặc đoán sai dù có ngữ cảnh.
+A reliable test should inspect **which Messages ChatMemory actually holds**, rather than relying solely on an LLM response. An LLM might guess right despite missing context, or guess wrong despite having context.
 
 ~~~java
 import java.util.List;
@@ -469,18 +469,18 @@ class MessageWindowEvictionTest {
 
         String thread = "thread-1";
         memory.add(thread, List.of(
-                new UserMessage("Mã bí danh trong ví dụ: ALPHA"),
-                new AssistantMessage("Tôi đã thấy mã ALPHA.")
+                new UserMessage("Code alias in example: ALPHA"),
+                new AssistantMessage("I saw code ALPHA.")
         ));
 
         memory.add(thread, List.of(
-                new UserMessage("Tôi muốn ví dụ Java."),
-                new AssistantMessage("Tôi sẽ dùng Java.")
+                new UserMessage("I want Java examples."),
+                new AssistantMessage("I will use Java.")
         ));
 
         memory.add(thread, List.of(
-                new UserMessage("Giải thích Advisor."),
-                new AssistantMessage("Advisor hỗ trợ xử lý yêu cầu.")
+                new UserMessage("Explain Advisor."),
+                new AssistantMessage("The Advisor helps process requests.")
         ));
 
         List<String> texts = memory.get(thread).stream()
@@ -494,57 +494,57 @@ class MessageWindowEvictionTest {
 }
 ~~~
 
-Test dùng dữ kiện giả **ALPHA** thay cho dữ liệu cá nhân. Nó xác minh cơ chế cửa sổ bằng các Message thông thường và giới hạn bốn Message. Chính sách cụ thể cho SystemMessage, ToolResponseMessage và các tình huống phức tạp cần được kiểm tra riêng theo phiên bản Spring AI sử dụng.
+The test uses the dummy fact **ALPHA** in place of personal data. It verifies the window mechanism using ordinary Messages and a four-Message limit. Specific policies for SystemMessage, ToolResponseMessage, and complex cases must be tested separately against the Spring AI version in use.
 
-### Ma trận tình huống cần kiểm tra
+### Scenario Matrix to Test
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected Observation |
 | --- | --- |
-| Chưa đạt ngưỡng `maxMessages` | Các Message đã thêm vẫn nằm trong cửa sổ |
-| Vượt ngưỡng sau nhiều lượt | Các Message cũ được loại theo chính sách; Message gần nhất còn lại |
-| Dữ kiện quan trọng chỉ có trong Message bị loại | ChatMemory.get không còn chứa dữ kiện đó |
-| Dữ kiện cũ cũng xuất hiện trong Message mới | Dữ kiện có thể còn trong cửa sổ do được nhắc lại |
-| Hai conversation ID khác nhau | Cửa sổ được quản lý riêng, không trộn dữ liệu |
-| Có SystemMessage hoặc tool call | Xác minh quy tắc chuyên biệt, tránh suy từ ví dụ chỉ có User/Assistant |
-| Có kho dữ kiện hoặc Vector Store | Dữ kiện bị loại khỏi ChatMemory chỉ có thể được dùng nếu retrieval bổ sung phù hợp |
-| Người dùng sửa dữ kiện cũ | Nguồn thông tin hiện hành không bị bản ghi cũ ghi đè |
-| Gửi yêu cầu đồng thời | Thứ tự ghi và chính sách cắt không làm mất dữ kiện bất ngờ |
-| Xóa hội thoại | Dữ liệu thuộc thread bị xóa theo phạm vi chức năng; không ảnh hưởng thread khác |
+| Below `maxMessages` threshold | Added Messages remain in the window |
+| Threshold exceeded after multiple turns | Old Messages evicted per policy; most recent Messages remain |
+| Key fact appeared only in evicted Message | ChatMemory.get no longer contains that fact |
+| Old fact also appears in a new Message | Fact may stay in the window due to being restated |
+| Two different conversation IDs | Windows managed independently, no data mixing |
+| SystemMessage or tool calls present | Verify specialized rules, avoid extrapolating from User/Assistant-only examples |
+| Structured fact store or Vector Store present | Facts evicted from ChatMemory can only be used if retrieval properly supplements them |
+| User updates an old fact | Current info source is not overwritten by stale records |
+| Concurrent requests sent | Write ordering and trimming policy do not unexpectedly drop facts |
+| Conversation deleted | Thread data deleted within feature scope; unrelated threads unaffected |
 
-## 14. Bài thực hành: từ mất dữ kiện đến giữ dữ kiện có kiểm soát
+## 14. Practice Exercise: From Losing Facts to Controlled Fact Retention
 
-Hãy xây dựng một chatbot Spring AI dùng ChatClient, MessageChatMemoryAdvisor và MessageWindowChatMemory với `maxMessages(6)`.
+Build a Spring AI chatbot using ChatClient, MessageChatMemoryAdvisor, and MessageWindowChatMemory with `maxMessages(6)`.
 
-**Giai đoạn A — Quan sát dữ kiện bị loại**
+**Phase A — Observe Evicted Facts**
 
-1. Ở lượt đầu, cho người dùng nói “Tôi thích ví dụ Kotlin”.
-2. Tiếp tục ít nhất bốn lượt hỏi đáp ở các chủ đề khác.
-3. Gọi ChatMemory.get(conversationId), xác định lời nói về Kotlin còn trong cửa sổ không.
-4. Hỏi “Tôi thích ví dụ bằng ngôn ngữ nào?”; so sánh câu trả lời với nội dung ChatMemory đã truy xuất. Không coi mô hình đoán đúng là bằng chứng nó còn lịch sử.
+1. On the first turn, have the user say “I prefer Kotlin examples”.
+2. Continue for at least four Q&A turns on unrelated topics.
+3. Call ChatMemory.get(conversationId) and check whether the Kotlin statement remains in the window.
+4. Ask “Which language do I prefer for examples?”; compare the reply against the retrieved ChatMemory contents. Do not treat a lucky guess by the model as proof that it still has history.
 
-**Giai đoạn B — Bổ sung bộ nhớ dài hạn có phạm vi**
+**Phase B — Add Scoped Long-Term Memory**
 
-1. Xác định dữ kiện “ngôn ngữ ví dụ ưa thích” có phù hợp để lưu dài hạn và được người dùng cho phép không.
-2. Lưu thuộc tính này trong một kho dữ kiện theo user/thread có source và timestamp, hoặc thiết kế cách truy xuất phù hợp từ Vector Store.
-3. Khi người dùng hỏi lại, truy xuất dữ kiện theo quyền rồi đưa vào phần ngữ cảnh tham khảo của Prompt.
-4. Cho người dùng sửa sở thích từ Kotlin sang Java; xác minh dữ kiện hiện hành được cập nhật, không trả về hai sở thích mâu thuẫn.
-5. Thử một conversation ID khác và bảo đảm dữ kiện không bị lộ ngoài phạm vi được phép.
+1. Determine whether the fact “preferred example language” is appropriate for long-term storage and permitted by the user.
+2. Store this attribute in a per-user/thread fact store with source and timestamp, or design appropriate retrieval from a Vector Store.
+3. When the user asks again, retrieve the fact subject to permissions and place it in the reference context section of the Prompt.
+4. Have the user update their preference from Kotlin to Java; verify the current fact is updated rather than returning two conflicting preferences.
+5. Test with a different conversation ID and ensure the fact does not leak beyond its authorized scope.
 
-**Giai đoạn C — Đánh giá đánh đổi**
+**Phase C — Evaluate Trade-Offs**
 
-Đo kích thước Prompt, độ trễ, chi phí mô hình và khả năng trả lời các câu hỏi phụ thuộc ngữ cảnh ở ba cấu hình: cửa sổ nhỏ, cửa sổ lớn và cửa sổ nhỏ kết hợp retrieval. Lặp các tình huống có dữ kiện đã cập nhật, dữ kiện rất cũ và dữ kiện nhạy cảm; chọn phương án phù hợp với yêu cầu thực tế.
+Measure Prompt size, latency, model cost, and answer accuracy on context-dependent questions across three setups: small window, large window, and small window combined with retrieval. Repeat scenarios with updated facts, very old facts, and sensitive facts; choose the approach that fits real requirements.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao việc Message bị loại khỏi cửa sổ có thể khiến mô hình không biết một dữ kiện từng được người dùng nói?
-2. Vì sao “dữ kiện còn trong database” chưa đủ để kết luận trợ lý có thể nhớ dữ kiện đó?
-3. Tại sao tăng `maxMessages` không đồng nghĩa kiểm soát được token?
-4. Điều gì làm dữ kiện “ưu tiên Kotlin” khác một thông tin thoáng qua như “giải thích đoạn code này”?
-5. Tại sao bản tóm tắt cần lưu thời điểm, nguồn gốc và dữ kiện nào đã bị thay thế?
-6. Truy xuất theo vector khác truy xuất các Message theo thứ tự thời gian ở điểm nào?
-7. Vì sao không nên tự động coi câu trả lời suy đoán của trợ lý là sự thật mới?
-8. Cách nào giúp tránh dữ kiện của người dùng khác lọt vào Prompt?
-9. Vì sao hai lời gọi đồng thời có thể làm cửa sổ lưu Message theo trình tự bất ngờ?
-10. Kiểm tra nào đáng tin cậy hơn: ChatMemory.get sau khi vượt ngưỡng hay câu trả lời do LLM sinh ra?
+1. Why can a Message being evicted from the window cause the model not to know a fact the user previously stated?
+2. Why is “the fact is still in the database” insufficient to conclude the assistant can remember that fact?
+3. Why does increasing `maxMessages` not equate to controlling tokens?
+4. What makes a fact like “prefer Kotlin” different from a transient detail like “explain this code snippet”?
+5. Why should a summary record timestamps, provenance, and which facts were superseded?
+6. How does vector-based retrieval differ from chronological Message retrieval?
+7. Why should an assistant's speculative response not automatically be treated as a new fact?
+8. What practices prevent another user's facts from entering the Prompt?
+9. Why can two concurrent calls cause the window to store Messages in an unexpected sequence?
+10. Which check is more reliable: inspecting ChatMemory.get after exceeding the threshold, or inspecting an LLM-generated reply?
 
-**Ghi nhớ:** loại bỏ Message giúp giới hạn chi phí và giảm nhiễu, nhưng đồng thời có thể làm rơi dữ kiện, ràng buộc và quyết định quan trọng. MessageWindowChatMemory không tự đánh giá giá trị của từng dữ kiện; nó quản lý Message theo chính sách cửa sổ. Muốn chatbot nhớ những gì thực sự cần thiết, ứng dụng phải xác định **dữ kiện nào được phép giữ, lưu ở đâu, còn hiệu lực không, ai được truy xuất và cách đưa đúng dữ kiện trở lại Prompt**.
+**Key takeaway:** evicting Messages helps cap costs and reduce noise, while simultaneously risking the loss of important facts, constraints, and decisions. MessageWindowChatMemory does not evaluate the importance of individual facts; it manages Messages strictly by window policy. For a chatbot to remember what truly matters, the application must define **which facts may be kept, where they live, whether they are still valid, who may retrieve them, and how to inject the right facts back into the Prompt**.

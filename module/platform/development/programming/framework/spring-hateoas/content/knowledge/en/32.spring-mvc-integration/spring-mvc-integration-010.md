@@ -1,12 +1,12 @@
-# Cấu hình MVC liên quan
+# Related MVC Configuration
 
-Spring HATEOAS tạo representation model và link, còn Spring MVC tiếp nhận HTTP request, chọn controller, xử lý request context và serialize response. Vì vậy, một API có link đúng trong Java object vẫn có thể trả JSON sai định dạng hoặc URI sai host nếu lớp MVC chưa được cấu hình phù hợp.
+Spring HATEOAS creates representation models and links, while Spring MVC receives HTTP requests, selects controllers, manages the request context, and serializes responses. Consequently, an API with valid links inside Java objects can still return malformed JSON or URIs with the wrong host if the MVC layer is not configured properly.
 
-Khi tích hợp Spring HATEOAS với Spring MVC, cần hiểu bốn nhóm cấu hình: bật hỗ trợ hypermedia, cấu hình message converter và content negotiation, tạo link dựa trên request hiện tại, và xử lý thông tin proxy khi ứng dụng chạy sau load balancer hoặc reverse proxy. Cấu hình đúng giúp `EntityModel`, `CollectionModel` và `PagedModel` được serialize theo media type đã chọn, đồng thời tạo link có host, scheme và context path mà client bên ngoài thực sự truy cập.
+When integrating Spring HATEOAS with Spring MVC, you need to understand four areas of configuration: enabling hypermedia support, configuring message converters and content negotiation, building links based on the current request, and handling proxy information when the application runs behind a load balancer or reverse proxy. Proper configuration ensures `EntityModel`, `CollectionModel`, and `PagedModel` serialize in the selected media type while producing links with the host, scheme, and context path that external clients actually access.
 
-## Vai trò của Spring MVC trong một API HATEOAS
+## Role of Spring MVC in a HATEOAS API
 
-Một request đi qua các thành phần chính sau:
+A request passes through the following primary components:
 
 ```text
 HTTP request
@@ -33,24 +33,24 @@ HttpMessageConverter + Jackson hypermedia module
 HAL / HAL-FORMS response
 ```
 
-Các thành phần MVC liên quan có trách nhiệm khác nhau:
+The MVC-related components carry distinct responsibilities:
 
-| Thành phần | Vai trò trong tích hợp HATEOAS |
+| Component | Role in HATEOAS integration |
 | --- | --- |
-| `DispatcherServlet` | Điều phối request đến controller và xử lý response. |
-| `@RequestMapping`, `@GetMapping`, `@PathVariable`, `@RequestParam` | Khai báo URI, method và cách bind dữ liệu request. |
-| `WebMvcLinkBuilder` | Đọc mapping controller và request context để xây URI cho link. |
-| `HttpMessageConverter` | Chọn cách đọc/ghi body theo media type. |
-| Jackson hypermedia module | Serialize representation model thành cấu trúc HAL hoặc định dạng hypermedia được bật. |
-| Servlet filter | Xử lý thông tin request trước khi controller và link builder sử dụng. |
+| `DispatcherServlet` | Routes requests to controllers and handles responses. |
+| `@RequestMapping`, `@GetMapping`, `@PathVariable`, `@RequestParam` | Declares URIs, HTTP methods, and how request data is bound. |
+| `WebMvcLinkBuilder` | Reads controller mappings and request context to build link URIs. |
+| `HttpMessageConverter` | Selects how to read/write bodies according to media type. |
+| Jackson hypermedia module | Serializes representation models into HAL or another enabled hypermedia format. |
+| Servlet filter | Processes request details before controllers and link builders use them. |
 
-Hãy kiểm tra toàn bộ đường đi từ request đến JSON cuối cùng. Việc assembler tạo đúng `Link` chưa chứng minh message converter sẽ serialize link và embedded resource theo HAL.
+Verify the entire path from incoming request to final JSON. An assembler producing the right `Link` does not prove the message converter will serialize links and embedded resources as HAL.
 
-## Cấu hình với Spring Boot
+## Configuration with Spring Boot
 
-Trong ứng dụng Spring Boot dùng Spring MVC, cách phổ biến là thêm starter HATEOAS tương thích với phiên bản Boot đang sử dụng. Boot cung cấp auto-configuration cho Spring HATEOAS, đăng ký các bean cần thiết như link discoverer và mapper được cấu hình để serialize representation model.
+In a Spring Boot application using Spring MVC, the standard approach is to add the HATEOAS starter compatible with your Boot version. Boot provides auto-configuration for Spring HATEOAS, registering required beans such as link discoverers and a mapper configured to serialize representation models.
 
-Với cấu hình Boot thông thường, không cần tự thêm `@EnableHypermediaSupport`. Boot cũng cấu hình mặc định để request chấp nhận `application/json` có thể nhận HAL JSON. Nếu muốn yêu cầu client gửi rõ `Accept: application/hal+json`, có thể tắt hành vi mặc định này:
+With standard Boot configuration, you do not need to add `@EnableHypermediaSupport`. Boot also configures a default behavior where requests accepting `application/json` can receive HAL JSON. If you want clients to explicitly send `Accept: application/hal+json`, you can disable this default behavior:
 
 ```yaml
 spring:
@@ -58,17 +58,17 @@ spring:
     use-hal-as-default-json-media-type: false
 ```
 
-Sau khi tắt, ứng dụng cần cấu hình hypermedia media type phù hợp để endpoint trả đúng định dạng mà client yêu cầu. Hãy kiểm thử cả trường hợp `Accept: application/hal+json` và `Accept: application/json` vì hành vi content negotiation ảnh hưởng trực tiếp đến hợp đồng API.
+After disabling it, the application must configure appropriate hypermedia media types so endpoints return the exact format requested by clients. Test both `Accept: application/hal+json` and `Accept: application/json`, because content negotiation behavior directly impacts the API contract.
 
-### Không bật lại cấu hình thủ công một cách không cần thiết
+### Avoid re-enabling manual configuration unnecessarily
 
-Spring Boot auto-configuration đã chuẩn bị mapper và các thành phần hỗ trợ hypermedia. Nếu thêm `@EnableHypermediaSupport` để tự điều khiển cấu hình, Boot chuyển quyền cấu hình cho annotation này và một số tùy biến `JsonMapper` mà Boot cung cấp sẽ không còn được áp dụng như trước.
+Spring Boot auto-configuration already prepares the mapper and hypermedia support components. If you add `@EnableHypermediaSupport` to take manual control, Boot hands configuration control over to that annotation, and some `JsonMapper` customizations provided by Boot will no longer be applied as before.
 
-Vì vậy, trước khi thêm annotation, hãy xác định rõ lý do cần tự cấu hình, ví dụ ứng dụng không dùng Boot auto-configuration hoặc cần chọn web stack/media type cụ thể. Không bật đồng thời nhiều cấu hình chỉ để “chắc chắn HAL hoạt động”, vì có thể tạo converter hoặc mapper trùng lặp.
+Therefore, before adding the annotation, verify a clear reason for manual configuration—for example, the application does not use Boot auto-configuration or needs to pick a specific web stack/media type. Do not enable multiple configurations simultaneously just to "make sure HAL works", as doing so can create duplicate converters or mappers.
 
-## Cấu hình thủ công với Spring MVC
+## Manual configuration with Spring MVC
 
-Trong ứng dụng Spring Framework không dùng Boot auto-configuration, có thể bật Spring MVC và hypermedia support bằng Java configuration:
+In a Spring Framework application without Boot auto-configuration, Spring MVC and hypermedia support can be enabled via Java configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -87,28 +87,28 @@ class WebConfiguration {
 }
 ```
 
-`@EnableWebMvc` bật hạ tầng Spring MVC trong ứng dụng Java configuration thuần. `@EnableHypermediaSupport` đăng ký hạ tầng cần thiết để các representation model được serialize theo HAL. `stacks = WebStack.WEBMVC` giới hạn cấu hình cho Servlet MVC.
+`@EnableWebMvc` enables Spring MVC infrastructure in a pure Java-configuration application. `@EnableHypermediaSupport` registers the infrastructure needed to serialize representation models as HAL. `stacks = WebStack.WEBMVC` restricts the configuration to Servlet MVC.
 
-Nếu dùng nhiều định dạng hypermedia, chọn các `HypermediaType` mà phiên bản Spring HATEOAS hỗ trợ. Không giả định tên enum hoặc danh sách media type giống nhau giữa mọi phiên bản; hãy kiểm tra API tương ứng với dependency của dự án.
+If using multiple hypermedia formats, select the `HypermediaType` values supported by your Spring HATEOAS version. Do not assume enum names or supported media type lists are identical across all versions; check the API matching your project's dependencies.
 
-### Khi classpath có cả Spring MVC và WebFlux
+### When both Spring MVC and WebFlux are on the classpath
 
-Một ứng dụng MVC có thể dùng `WebClient` của WebFlux để gọi dịch vụ khác. Khi đó, việc có WebFlux trên classpath không có nghĩa controller server đang chạy bằng WebFlux. Nếu bật `@EnableHypermediaSupport`, chỉ rõ `WebStack.WEBMVC` khi muốn cấu hình hypermedia cho Servlet MVC.
+An MVC application may use WebFlux's `WebClient` to call external services. In that case, having WebFlux on the classpath does not mean server controllers run on WebFlux. When enabling `@EnableHypermediaSupport`, specify `WebStack.WEBMVC` when you intend to configure hypermedia for Servlet MVC.
 
-`spring-boot-starter-hateoas` dành cho Spring MVC. Ứng dụng server chạy WebFlux cần cấu hình dependency và link builder tương ứng với WebFlux; không ghép hai stack một cách tùy tiện. `WebMvcLinkBuilder` dành cho MVC, còn WebFlux có `WebFluxLinkBuilder`.
+`spring-boot-starter-hateoas` targets Spring MVC. A server application running WebFlux must configure dependencies and link builders for WebFlux; do not mix the two stacks arbitrarily. `WebMvcLinkBuilder` is for MVC, whereas WebFlux has `WebFluxLinkBuilder`.
 
-## Content negotiation và media type
+## Content negotiation and media types
 
-Spring MVC chọn representation dựa trên request, đặc biệt là header `Accept`, và các media type mà endpoint/converter hỗ trợ.
+Spring MVC selects representations based on the request—especially the `Accept` header—and the media types supported by endpoints and converters.
 
-Ví dụ client yêu cầu HAL:
+Example client requesting HAL:
 
 ```http
 GET /api/orders/ord-1042 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Response có thể chứa `_links` và `_embedded`:
+The response may contain `_links` and `_embedded`:
 
 ```http
 HTTP/1.1 200 OK
@@ -125,7 +125,7 @@ Content-Type: application/hal+json
 }
 ```
 
-Nếu endpoint cần giới hạn rõ định dạng, có thể khai báo `produces`:
+If an endpoint needs to restrict the format explicitly, declare `produces`:
 
 ```java
 import java.util.UUID;
@@ -149,35 +149,35 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định controller đã inject `orderAssembler` và `orderService`. Khi khai báo `produces`, client cần gửi `Accept` tương thích; nếu API muốn hỗ trợ nhiều representation, hãy cấu hình và kiểm thử danh sách media type tương ứng.
+The example assumes the controller already has `orderAssembler` and `orderService` injected. When `produces` is declared, clients must send a compatible `Accept` header; if the API aims to support multiple representations, configure and test the corresponding list of media types.
 
-### Phân biệt application/json và application/hal+json
+### Distinguishing application/json and application/hal+json
 
-`application/json` chỉ xác định JSON nói chung. `application/hal+json` xác định cấu trúc HAL với quy ước cho link và embedded resource. Một JSON object có trường tên `_links` chưa tự động trở thành HAL hợp lệ nếu cấu trúc và media type không khớp.
+`application/json` identifies JSON in general. `application/hal+json` identifies the HAL structure with conventions for links and embedded resources. A JSON object with a field named `_links` does not automatically become valid HAL if the structure and media type do not match.
 
-Trong cấu hình Spring Boot mặc định, `application/json` có thể được ánh xạ đến HAL JSON. Nếu tắt hành vi đó, hãy bảo đảm client yêu cầu media type HAL rõ ràng. Tránh để một endpoint trả HAL cho client yêu cầu JSON thuần mà không có quy ước tương thích được công bố.
+In the default Spring Boot configuration, `application/json` may be mapped to HAL JSON. If that behavior is disabled, ensure clients explicitly request the HAL media type. Avoid having an endpoint return HAL to a client requesting plain JSON without a documented compatibility convention.
 
-## Message converter và Jackson
+## Message converters and Jackson
 
-Spring MVC dùng `HttpMessageConverter` để chuyển Java object thành response body. Với HAL, converter phải sử dụng Jackson module và cấu hình hypermedia phù hợp để serialize `EntityModel`, `CollectionModel`, `PagedModel` và các link.
+Spring MVC uses `HttpMessageConverter` to convert Java objects into response bodies. For HAL, the converter must use the Jackson module and hypermedia configuration to serialize `EntityModel`, `CollectionModel`, `PagedModel`, and links.
 
-Trong cấu hình Boot, hãy để auto-configuration quản lý mapper khi có thể. Nếu cần tùy biến Jackson, dùng cơ chế builder/customizer mà phiên bản Boot hỗ trợ để giữ các module Spring HATEOAS đã đăng ký.
+In a Boot configuration, let auto-configuration manage the mapper whenever possible. If Jackson customization is needed, use the builder/customizer mechanism supported by your Boot version to preserve registered Spring HATEOAS modules.
 
-Không nên tạo một `new ObjectMapper()` độc lập rồi dùng nó để serialize `EntityModel` trong controller hoặc service:
+Do not create a standalone `new ObjectMapper()` and use it to serialize `EntityModel` in a controller or service:
 
 ```java
-// Không nên dùng mapper độc lập như thế này cho HAL:
+// Do not use a standalone mapper like this for HAL:
 ObjectMapper mapper = new ObjectMapper();
 String json = mapper.writeValueAsString(entityModel);
 ```
 
-Mapper mới không tự có các module và cấu hình hypermedia mà Spring MVC đã chuẩn bị. Kết quả có thể khác response do `HttpMessageConverter` tạo ra hoặc làm mất cấu trúc HAL mong đợi.
+A new mapper lacks the hypermedia modules and configuration prepared by Spring MVC. The result may differ from the response produced by `HttpMessageConverter` or lose the expected HAL structure.
 
-Nếu phải đăng ký converter tùy chỉnh, hãy bảo đảm converter đó vẫn dùng mapper có đầy đủ module Spring HATEOAS và không chiếm ưu tiên trước converter HAL theo cách làm hỏng content negotiation. Chỉ thêm converter sau khi đã xác định converter mặc định không đáp ứng một yêu cầu cụ thể.
+If you must register a custom converter, make sure it still uses a mapper with all Spring HATEOAS modules and does not take precedence ahead of the HAL converter in a way that breaks content negotiation. Only add a converter after confirming the default converters cannot meet a specific requirement.
 
-## Mapping controller ảnh hưởng đến link
+## How controller mappings affect links
 
-`WebMvcLinkBuilder` dựa vào mapping Spring MVC để tạo URI. Hãy khai báo mapping rõ ràng và dùng annotation tường minh cho path/query parameter:
+`WebMvcLinkBuilder` relies on Spring MVC mappings to build URIs. Declare mappings clearly and use explicit annotations for path/query parameters:
 
 ```java
 import java.util.UUID;
@@ -199,7 +199,7 @@ class OrderController {
 }
 ```
 
-Assembler có thể tạo self link từ mapping method:
+The assembler can build the self link from the method mapping:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -211,27 +211,27 @@ Link self = linkTo(methodOn(OrderController.class).one(order.getId()))
     .withSelfRel();
 ```
 
-`methodOn(...)` tạo proxy để ghi nhận lời gọi method và tham số cần cho mapping. Nó không thực thi controller method hoặc service. `@PathVariable` cung cấp giá trị để tạo path segment; các query parameter được xử lý theo metadata của mapping và quy tắc URI template.
+`methodOn(...)` creates a proxy to record the method invocation and parameters needed for the mapping. It does not execute the controller method or service. `@PathVariable` supplies the value for building the path segment; query parameters are handled according to mapping metadata and URI template rules.
 
-Đặt tên path variable tường minh giúp mapping ổn định khi refactor tên tham số Java. Tương tự, dùng `@RequestParam(name = "status")` cho query parameter công khai. Không hard-code cùng một route trong controller, assembler và service vì một lần đổi mapping có thể làm link bị lệch.
+Naming path variables explicitly keeps mappings stable when Java parameter names are refactored. Similarly, use `@RequestParam(name = "status")` for public query parameters. Do not hardcode the same route across controllers, assemblers, and services because a single mapping change can cause links to drift out of sync.
 
-## Base URI và request context
+## Base URI and request context
 
-`WebMvcLinkBuilder` sử dụng `ServletUriComponentsBuilder` để lấy thông tin URI cơ sở từ request hiện tại, sau đó ghép mapping controller. Base URI có thể bao gồm:
+`WebMvcLinkBuilder` uses `ServletUriComponentsBuilder` to obtain base URI information from the current request, then appends the controller mapping. The base URI can include:
 
-- Scheme: `http` hoặc `https`.
-- Host: tên miền mà request đang sử dụng.
-- Port: cổng công khai.
-- Context path hoặc prefix của ứng dụng.
-- Servlet path và mapping controller.
+- Scheme: `http` or `https`.
+- Host: the domain name used by the request.
+- Port: the public port.
+- Context path or application prefix.
+- Servlet path and controller mapping.
 
-Ví dụ ứng dụng chạy nội bộ tại `http://localhost:8080` nhưng client bên ngoài truy cập qua `https://api.example.com/shop`. Nếu MVC chỉ nhìn thấy request nội bộ, link được tạo có thể trỏ nhầm về `http://localhost:8080/api/orders/...`. Khi xử lý forwarded headers đúng cách, link có thể dùng địa chỉ công khai `https://api.example.com/shop/api/orders/...`.
+For example, suppose an application runs internally at `http://localhost:8080`, while external clients access it through `https://api.example.com/shop`. If MVC only sees the internal request, generated links could mistakenly point to `http://localhost:8080/api/orders/...`. When forwarded headers are handled properly, links use the public address `https://api.example.com/shop/api/orders/...`.
 
-Trong code controller đang xử lý request, ưu tiên `WebMvcLinkBuilder` thay vì tự ghép scheme, host, port hoặc context path. Nếu tạo link ngoài request context, chẳng hạn trong batch job hoặc message consumer, không nên giả định `ServletUriComponentsBuilder` có request hiện tại; hãy dùng public base URI được cấu hình rõ ràng và tạo `Link` từ URI đó.
+In controller code handling a request, prefer `WebMvcLinkBuilder` over manually concatenating scheme, host, port, or context path. When building links outside a request context—such as in a batch job or message consumer—do not assume `ServletUriComponentsBuilder` has a current request; use an explicitly configured public base URI and construct `Link` instances from that URI.
 
-## Xử lý forwarded headers khi chạy sau proxy
+## Handling forwarded headers behind a proxy
 
-Reverse proxy hoặc load balancer có thể kết thúc TLS, đổi host, port hoặc loại bỏ path prefix trước khi chuyển request đến ứng dụng. Proxy có thể gửi các header như:
+A reverse proxy or load balancer may terminate TLS, change host/port, or strip a path prefix before forwarding requests to the application. The proxy may send headers such as:
 
 ```http
 Forwarded: proto=https;host=api.example.com
@@ -241,11 +241,11 @@ X-Forwarded-Port: 443
 X-Forwarded-Prefix: /shop
 ```
 
-Spring HATEOAS dựa trên request URI của Spring Framework để xây link. Nếu ứng dụng không xử lý forwarded headers, link có thể chứa host nội bộ, scheme `http` hoặc thiếu prefix công khai.
+Spring HATEOAS relies on Spring Framework's request URI to build links. If the application does not process forwarded headers, links may contain internal hosts, an `http` scheme, or lack the public prefix.
 
-### Cấu hình Spring Boot 4.x
+### Spring Boot 4.x configuration
 
-Với Spring Boot 4.x hiện hành, có thể bật xử lý forwarded headers qua cấu hình server:
+In current Spring Boot 4.x, forwarded header handling can be enabled via server configuration:
 
 ```yaml
 server:
@@ -256,22 +256,22 @@ server:
         use-prefix: true
 ```
 
-`strategy: framework` dùng hỗ trợ forwarded header của Spring Framework. `use-prefix: true` bật xử lý `X-Forwarded-Prefix` khi proxy dùng header này để thông báo path prefix đã bị loại bỏ trước khi request đến ứng dụng.
+`strategy: framework` enables Spring Framework's forwarded header support. `use-prefix: true` enables processing `X-Forwarded-Prefix` when the proxy uses this header to indicate a path prefix was stripped before reaching the application.
 
-### Cấu hình Spring Boot 3.x
+### Spring Boot 3.x configuration
 
-Ở các phiên bản Spring Boot 3.x, thuộc tính thường dùng là:
+In Spring Boot 3.x versions, the commonly used property is:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Tên thuộc tính forwarded-header đã thay đổi giữa các thế hệ Boot. Hãy dùng cấu hình thuộc phiên bản thực tế trong dự án; không sao chép đồng thời cả hai cấu hình vào một ứng dụng.
+Forwarded-header property names changed across Boot generations. Use the configuration belonging to your project's actual Boot version; do not copy both configurations into one application simultaneously.
 
-### Cấu hình Spring Framework MVC không dùng Boot
+### Spring Framework MVC configuration without Boot
 
-Trong ứng dụng Servlet MVC không có Boot auto-configuration, cần đăng ký `ForwardedHeaderFilter` với Servlet container. Nếu dự án dùng `AbstractAnnotationConfigDispatcherServletInitializer`, có thể thêm filter vào danh sách filter của initializer:
+In a Servlet MVC application without Boot auto-configuration, `ForwardedHeaderFilter` must be registered with the Servlet container. If the project uses `AbstractAnnotationConfigDispatcherServletInitializer`, you can add the filter to the initializer's filter list:
 
 ```java
 import jakarta.servlet.Filter;
@@ -283,34 +283,34 @@ protected Filter[] getServletFilters() {
 }
 ```
 
-Đây là phần override trong lớp kế thừa `AbstractAnnotationConfigDispatcherServletInitializer`; lớp initializer vẫn cần triển khai các phương thức cấu hình root context, servlet context và servlet mapping của ứng dụng. Có thể đăng ký filter tương đương trong `web.xml`. Filter cần được áp dụng trước các thành phần downstream đọc request, để controller và link builder nhìn thấy scheme/host/prefix đã được điều chỉnh. Nếu dùng Spring Boot và đã cấu hình forwarded strategy, không đăng ký thêm filter thứ hai một cách tùy tiện.
+This is an override inside a subclass of `AbstractAnnotationConfigDispatcherServletInitializer`; the initializer class still needs to implement the methods configuring the application's root context, servlet context, and servlet mappings. An equivalent filter can also be registered in `web.xml`. The filter must run before downstream components read the request so controllers and link builders see the adjusted scheme/host/prefix. If using Spring Boot with a configured forwarded strategy, do not arbitrarily register a second filter.
 
-## Bảo mật forwarded headers
+## Security of forwarded headers
 
-Forwarded headers có thể làm thay đổi host, scheme, port và prefix mà ứng dụng dùng để tạo link. Nếu ứng dụng tin mọi giá trị do client gửi, kẻ tấn công có thể giả mạo host hoặc scheme để tạo link độc hại trong response.
+Forwarded headers can alter the host, scheme, port, and prefix the application uses to build links. If the application trusts any value sent by a client, an attacker can spoof the host or scheme to produce malicious links in responses.
 
-Chỉ xử lý forwarded headers khi request đi qua proxy đáng tin cậy. Proxy ở ranh giới tin cậy cần xóa hoặc ghi đè cả `Forwarded` và các header `X-Forwarded-*` do client bên ngoài tự gửi, sau đó tự thêm giá trị đúng. Cấu hình ứng dụng chỉ nhận thông tin từ các proxy được kiểm soát.
+Only process forwarded headers when requests arrive through a trusted proxy. The proxy at the trust boundary must strip or overwrite both `Forwarded` and `X-Forwarded-*` headers sent by external clients, and then add its own accurate values. Configure the application to accept this information only from controlled proxies.
 
-Không bật forwarded-header handling một cách máy móc trong môi trường mà ứng dụng nhận request trực tiếp từ Internet. Nếu không có proxy đáng tin cậy, hãy giữ chế độ xử lý phù hợp với môi trường và không tin các header này.
+Do not blindly enable forwarded-header handling in environments where the application receives requests directly from the Internet. If no trusted proxy exists, keep a processing mode suited to the environment and do not trust these headers.
 
-## Context path, servlet path và prefix
+## Context path, servlet path, and prefix
 
-Ứng dụng có thể được triển khai dưới context path, ví dụ `/orders-app`, hoặc nằm sau proxy công bố prefix `/shop`. Hai giá trị này có nguồn gốc khác nhau:
+An application may be deployed under a context path such as `/orders-app`, or sit behind a proxy exposing a `/shop` prefix. These values come from different sources:
 
-| Giá trị | Nguồn | Ví dụ |
+| Value | Source | Example |
 | --- | --- | --- |
-| Context path | Cấu hình servlet container/ứng dụng | `/orders-app` |
-| Servlet path | Mapping của DispatcherServlet | `/mvc` |
-| Forwarded prefix | Proxy thông báo prefix công khai đã strip | `/shop` |
-| Controller mapping | `@RequestMapping` trong code | `/api/orders` |
+| Context path | Servlet container / application configuration | `/orders-app` |
+| Servlet path | DispatcherServlet mapping | `/mvc` |
+| Forwarded prefix | Proxy reporting a stripped public prefix | `/shop` |
+| Controller mapping | `@RequestMapping` in code | `/api/orders` |
 
-Link cuối cùng cần phản ánh đúng đường đi mà client có thể gọi từ bên ngoài. Không tự thêm prefix vào controller mapping nếu proxy hoặc servlet container đã thêm prefix vào request; làm vậy có thể tạo đường dẫn lặp như `/shop/shop/api/orders`.
+The final link must reflect the exact path external clients can call. Do not manually add a prefix to controller mappings if the proxy or servlet container already applies that prefix to the request; doing so can produce duplicated paths like `/shop/shop/api/orders`.
 
-## CORS và hypermedia links
+## CORS and hypermedia links
 
-CORS quyết định trình duyệt có được phép đọc response hoặc gửi một số loại request cross-origin hay không. CORS không tạo link và không sửa `href` trong HAL.
+CORS determines whether a browser is allowed to read responses or send certain cross-origin requests. CORS does not generate links and does not modify `href` values in HAL.
 
-Nếu browser client chạy ở origin khác, có thể cấu hình CORS bằng `WebMvcConfigurer`:
+If browser clients run on a different origin, CORS can be configured with `WebMvcConfigurer`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -330,13 +330,13 @@ class CorsConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Thay origin và method theo client thực tế. Nếu API dùng HTTP `Link` hoặc `Location` header và browser cần đọc chúng, cấu hình `exposedHeaders` tương ứng. Link nằm trong JSON body không cần expose header CORS riêng, nhưng request theo link vẫn phải tuân thủ CORS của endpoint đích.
+Adjust origins and methods to match actual clients. If the API uses HTTP `Link` or `Location` headers and browsers need to read them, configure `exposedHeaders` accordingly. Links inside the JSON body do not need separate CORS header exposure, though requests following those links must still comply with the target endpoint's CORS rules.
 
-## Kiểm thử cấu hình MVC và HAL
+## Testing MVC and HAL configuration
 
-Kiểm thử cần xác nhận media type, cấu trúc HAL và URI được tạo theo request. Đừng chỉ kiểm tra assembler trả về một object có link; hãy kiểm tra response đã qua Spring MVC message converter.
+Tests should verify media types, HAL structure, and request-derived URIs. Do not only verify that an assembler returns an object containing links; verify the response after passing through Spring MVC message converters.
 
-### Kiểm tra content negotiation
+### Testing content negotiation
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -353,11 +353,11 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Test xác nhận MVC chọn converter hypermedia và trả cấu trúc HAL có self link.
+This test confirms MVC selects the hypermedia converter and returns a HAL structure with a self link.
 
-### Kiểm tra URI sau reverse proxy
+### Testing URIs behind a reverse proxy
 
-Khi test có đăng ký `ForwardedHeaderFilter`, có thể gửi forwarded headers:
+When the test registers `ForwardedHeaderFilter`, you can send forwarded headers:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -371,47 +371,47 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
             "https://api.example.com/")));
 ```
 
-Nếu proxy dùng `X-Forwarded-Prefix`, hãy kiểm tra link có prefix đúng một lần. Test này chỉ có ý nghĩa khi filter/strategy forwarded headers thật sự được bật trong test context.
+If the proxy uses `X-Forwarded-Prefix`, verify that the link includes the prefix exactly once. This test is meaningful only when the forwarded-headers filter or strategy is genuinely enabled in the test context.
 
-### Các trường hợp nên có trong bộ test
+### Cases to include in the test suite
 
-- `Accept: application/hal+json` trả HAL với `Content-Type` tương thích.
-- `Accept: application/json` tuân theo chính sách default HAL hoặc JSON thuần đã cấu hình.
-- Link `self` phản ánh context path và mapping controller.
-- Link không chứa host nội bộ khi chạy sau proxy.
-- Scheme HTTPS, host, port và forwarded prefix được xử lý đúng.
-- Query parameter và path variable được encode đúng trong link.
-- Endpoint không hỗ trợ media type yêu cầu trả lỗi content negotiation phù hợp.
-- Không có forwarded header từ nguồn không tin cậy nào được dùng để tạo host tùy ý.
+- `Accept: application/hal+json` returns HAL with a compatible `Content-Type`.
+- `Accept: application/json` follows the configured default HAL or plain JSON policy.
+- The `self` link reflects the context path and controller mapping.
+- Links do not contain internal hosts when running behind a proxy.
+- HTTPS scheme, host, port, and forwarded prefix are processed accurately.
+- Query parameters and path variables are properly encoded in links.
+- Endpoints that do not support the requested media type return an appropriate content negotiation error.
+- No forwarded header from an untrusted source is used to construct an arbitrary host.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thêm `@EnableHypermediaSupport` dù Boot đã auto-configure | Có thể thay đổi cách Boot tùy biến mapper hoặc tạo cấu hình trùng. | Dùng auto-configuration mặc định; chỉ bật thủ công khi cần kiểm soát rõ ràng. |
-| Dùng `@EnableWebMvc` trong ứng dụng Boot mà không chủ đích | Làm mất một phần MVC auto-configuration của Boot. | Chỉ dùng trong cấu hình Spring MVC thuần hoặc khi chủ động thay thế auto-config. |
-| Tự tạo `ObjectMapper` không có module HATEOAS | `EntityModel` có thể serialize sai cấu trúc HAL. | Dùng mapper/converter do Boot hoặc Spring HATEOAS cấu hình. |
-| Converter Jackson tùy chỉnh đứng trước converter HAL | Content negotiation có thể trả JSON không có `_links` đúng chuẩn. | Giữ hypermedia modules và kiểm tra thứ tự converter. |
-| Không xử lý forwarded headers sau proxy | Link chứa `http`, host nội bộ hoặc thiếu prefix. | Cấu hình forwarded strategy/filter phù hợp với Boot và proxy. |
-| Tin forwarded headers từ mọi client | Có thể tạo link với host/scheme do attacker giả mạo. | Chỉ tin proxy kiểm soát; proxy phải strip/overwrite header từ bên ngoài. |
-| Ghép host hoặc context path bằng chuỗi | Link sai khi đổi domain, port, context path hoặc proxy. | Dùng `WebMvcLinkBuilder` trong request context. |
-| Dùng WebMvcLinkBuilder trong tác vụ nền không có request | Không có request context để suy ra base URI. | Dùng public base URI được cấu hình rõ ràng. |
-| Nhầm CORS với link generation | CORS được bật nhưng `href` vẫn sai hoặc không truy cập được. | Kiểm tra CORS và URI generation như hai cấu hình riêng. |
+| Adding `@EnableHypermediaSupport` when Boot already auto-configures | May alter Boot's mapper customizations or create duplicate config. | Use default auto-configuration; enable manually only when explicit control is needed. |
+| Using `@EnableWebMvc` in a Boot app unintentionally | Disables parts of Boot's MVC auto-configuration. | Use only in pure Spring MVC configuration or when intentionally replacing auto-config. |
+| Creating a custom `ObjectMapper` without HATEOAS modules | `EntityModel` may serialize without proper HAL structure. | Use the mapper/converter configured by Boot or Spring HATEOAS. |
+| Custom Jackson converter ordered before the HAL converter | Content negotiation may return JSON lacking standard `_links`. | Preserve hypermedia modules and verify converter ordering. |
+| Ignoring forwarded headers behind a proxy | Links contain `http`, internal host, or miss prefix. | Configure forwarded strategy/filter suited to Boot and the proxy. |
+| Trusting forwarded headers from any client | Attackers can forge host/scheme in generated links. | Trust only controlled proxies; proxies must strip/overwrite external headers. |
+| Concatenating host or context path as strings | Links break when changing domain, port, context path, or proxy. | Use `WebMvcLinkBuilder` inside the request context. |
+| Using WebMvcLinkBuilder in background tasks without a request | No request context available to derive the base URI. | Use an explicitly configured public base URI. |
+| Confusing CORS with link generation | CORS is enabled yet `href` remains wrong or unreachable. | Inspect CORS and URI generation as two separate configurations. |
 
-## Ghi nhớ
+## Key takeaways
 
-- Spring MVC chịu trách nhiệm mapping, request context, content negotiation và serialize representation model.
-- Spring Boot thường tự cấu hình Spring HATEOAS; không thêm `@EnableHypermediaSupport` nếu chưa cần kiểm soát thủ công.
-- Trong Spring MVC thuần, bật `@EnableHypermediaSupport(type = HypermediaType.HAL, stacks = WebStack.WEBMVC)` cùng cấu hình MVC phù hợp.
-- `HttpMessageConverter` và Jackson hypermedia module quyết định `EntityModel`/`CollectionModel` được serialize thành HAL như thế nào.
-- Dùng `Accept: application/hal+json` để yêu cầu HAL rõ ràng; hiểu chính sách ánh xạ `application/json` của ứng dụng.
-- `WebMvcLinkBuilder` lấy base URI từ request hiện tại và mapping controller; dùng `methodOn(...)` để tham chiếu method.
-- Xử lý forwarded headers để link phản ánh scheme, host, port và prefix công khai khi chạy sau proxy.
-- Chỉ tin forwarded headers do proxy đáng tin cậy tạo; chặn header giả mạo từ client bên ngoài.
-- Không tự ghép host/path hoặc tạo mapper/converter mới thiếu module HATEOAS.
-- Kiểm thử response HAL sau MVC serialization, content negotiation, context path và forwarded headers bằng MockMvc.
+- Spring MVC handles mappings, request context, content negotiation, and representation model serialization.
+- Spring Boot normally auto-configures Spring HATEOAS; do not add `@EnableHypermediaSupport` unless manual control is required.
+- In pure Spring MVC, enable `@EnableHypermediaSupport(type = HypermediaType.HAL, stacks = WebStack.WEBMVC)` alongside appropriate MVC configuration.
+- `HttpMessageConverter` and Jackson hypermedia modules determine how `EntityModel`/`CollectionModel` serialize to HAL.
+- Use `Accept: application/hal+json` to explicitly request HAL; understand the application's `application/json` mapping policy.
+- `WebMvcLinkBuilder` derives the base URI from the current request and controller mapping; use `methodOn(...)` to reference methods.
+- Process forwarded headers so links reflect public scheme, host, port, and prefix behind a proxy.
+- Trust only forwarded headers generated by trusted proxies; block forged headers from external clients.
+- Avoid manually concatenating hosts/paths or creating new mappers/converters lacking HATEOAS modules.
+- Test HAL responses after MVC serialization, content negotiation, context path, and forwarded headers using MockMvc.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Configuration](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#configuration)
 - [Spring HATEOAS Reference Documentation – Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.mvc.link-builder)

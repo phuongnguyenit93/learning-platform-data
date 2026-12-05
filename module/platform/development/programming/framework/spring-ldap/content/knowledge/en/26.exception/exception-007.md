@@ -1,23 +1,23 @@
-# CommunicationException, timeout và lỗi mạng
+# CommunicationException, Timeouts, and Network Errors
 
-Một ứng dụng **Spring LDAP** có thể truy vấn đúng DN, đúng filter và dùng tài khoản bind hợp lệ nhưng vẫn thất bại vì DNS, kết nối TCP, TLS, quá thời gian chờ hoặc LDAP server không sẵn sàng. Những lỗi này cần được phân biệt với “không tìm thấy entry” và “sai mật khẩu”: nếu trả danh sách rỗng khi thực tế thư mục đang mất kết nối, ứng dụng có thể đưa ra quyết định nghiệp vụ hoặc phân quyền sai.
+A **Spring LDAP** application can query the exact right DN, use a valid filter, and bind with a valid account, yet still fail due to DNS, TCP connections, TLS, timeouts, or an unavailable LDAP server. These errors must be distinguished from "entry not found" and "wrong password": returning an empty list when the directory is actually disconnected can cause the application to make incorrect business or authorization decisions.
 
-Bài thuộc chương **Exception** của module **SPRING_LDAP**, tập trung vào `CommunicationException`, các loại timeout và sự cố mạng khi làm việc với `ContextSource`, `LdapTemplate`, `LdapClient` hoặc Object–Directory Mapping (ODM). Người học sẽ biết cách nhận diện nguồn lỗi, cấu hình giới hạn chờ, thiết kế retry và failover, xử lý trạng thái không xác định sau thao tác ghi, bảo vệ kết nối TLS và kiểm thử các tình huống mất khả dụng.
+This lesson belongs to the **Exception** chapter of the **SPRING_LDAP** module, focusing on `CommunicationException`, timeout types, and network failures when working with `ContextSource`, `LdapTemplate`, `LdapClient`, or Object–Directory Mapping (ODM). Learners will see how to identify error sources, configure wait limits, design retries and failover, handle indeterminate state after write operations, protect TLS connections, and test outage scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `javax.naming.CommunicationException` của JNDI và `org.springframework.ldap.CommunicationException` của Spring LDAP.
-2. Phân biệt **connect timeout**, **read/response timeout**, **search time limit** và giới hạn thời gian tổng của một request.
-3. Nhận diện những nhóm lỗi thường gặp: DNS, TCP, TLS/StartTLS, server busy/unavailable, kết nối cũ trong pool, referral và thao tác tìm kiếm nặng.
-4. Cấu hình timeout cho JNDI LDAP provider thông qua `LdapContextSource`/`ContextSource`, hiểu giới hạn của cấu hình này.
-5. Quyết định khi nào retry có giới hạn, khi nào phải sửa cấu hình, và vì sao mất kết nối sau `bind`/`modifyAttributes`/`unbind` không chứng minh lệnh ghi chưa thành công.
-6. Xây quy trình chẩn đoán, ghi log an toàn và kiểm thử lỗi mạng mà không làm lộ credential hoặc che giấu lỗi thư mục.
+1. Distinguish JNDI's `javax.naming.CommunicationException` from Spring LDAP's `org.springframework.ldap.CommunicationException`.
+2. Distinguish **connect timeout**, **read/response timeout**, **search time limit**, and the overall request deadline.
+3. Identify common failure categories: DNS, TCP, TLS/StartTLS, server busy/unavailable, stale pooled connections, referrals, and heavy search operations.
+4. Configure timeouts for the JNDI LDAP provider through `LdapContextSource`/`ContextSource`, and understand the limits of this configuration.
+5. Decide when to perform bounded retries, when to fix configuration, and why losing connection after `bind`/`modifyAttributes`/`unbind` does not prove the write failed.
+6. Build diagnostic workflows, safe logging, and network error tests without exposing credentials or masking directory failures.
 
-## 2. Vòng đời một yêu cầu LDAP: lỗi xảy ra ở đâu?
+## 2. Lifecycle of an LDAP Request: Where Do Errors Occur?
 
-Một thao tác điển hình khi dùng `LdapTemplate`:
+A typical operation using `LdapTemplate`:
 
 ```text
 Service / Repository
@@ -26,49 +26,49 @@ Service / Repository
 LdapTemplate / LdapClient / ODM
         │
         ▼
-ContextSource: lấy hoặc tạo DirContext
+ContextSource: acquire or create DirContext
         │
-        ├── Phân giải DNS / chọn endpoint
-        ├── Mở TCP connection
-        ├── Đàm phán TLS/LDAPS hoặc StartTLS (nếu dùng)
-        └── LDAP bind xác thực tài khoản kết nối
+        ├── Resolve DNS / select endpoint
+        ├── Open TCP connection
+        ├── Negotiate TLS/LDAPS or StartTLS (if enabled)
+        └── LDAP bind to authenticate connection account
         │
         ▼
 LDAP request: Search / Add / Modify / Delete / Compare ...
         │
         ▼
-Chờ LDAP response
+Wait for LDAP response
         │
         ▼
-Ánh xạ dữ liệu, trả kết quả, đóng/trả context về pool phù hợp
+Map data, return result, close/return context to appropriate pool
 ```
 
-Không thể suy ra chính xác nguyên nhân chỉ từ câu “LDAP timeout”. Cần xác định lỗi phát sinh **trước khi gửi request**, **trong khi server xử lý**, **khi đọc phản hồi** hay **sau khi server có thể đã thay đổi dữ liệu**.
+You cannot deduce the exact root cause from the phrase "LDAP timeout" alone. You need to determine whether the failure happened **before sending the request**, **while the server was processing**, **while reading the response**, or **after the server may have already mutated data**.
 
-| Giai đoạn | Ví dụ dấu hiệu | Câu hỏi điều tra |
+| Stage | Example Symptoms | Investigation Questions |
 | --- | --- | --- |
-| DNS | Không phân giải được hostname | FQDN, DNS resolver, mạng và cấu hình endpoint có đúng không? |
-| TCP connect | Connection refused, unreachable hoặc connect timeout | Host/port, firewall, route, load balancer, server đang lắng nghe? |
-| TLS/StartTLS | `SSLHandshakeException`, certificate/truststore failure | Certificate chain, hostname verification, truststore và phiên bản TLS có phù hợp? |
-| Bind xác thực | LDAP `49` hoặc lỗi cơ chế xác thực | Principal, secret, account policy hay yêu cầu bảo mật kênh? |
-| Gửi/đợi phản hồi | Read timeout, connection reset, server unavailable | Server đã nhận/xử lý request chưa? Query nặng hay mạng gián đoạn? |
-| Xử lý tìm kiếm | LDAP time limit `3`, size limit `4` | Base DN, scope, index, filter, giới hạn server và tính đầy đủ của kết quả? |
-| Dùng lại context | Kết nối idle bị server/network đóng | Pool có kiểm tra kết nối cũ, có kết nối theo từng danh tính không? |
+| DNS | Hostname cannot be resolved | Are FQDN, DNS resolver, network, and endpoint config correct? |
+| TCP connect | Connection refused, unreachable, or connect timeout | Are host/port, firewall, route, load balancer ok, and is the server listening? |
+| TLS/StartTLS | `SSLHandshakeException`, certificate/truststore failure | Are certificate chain, hostname verification, truststore, and TLS version compatible? |
+| Authentication bind | LDAP `49` or auth mechanism error | Is it principal, secret, account policy, or channel security requirement? |
+| Sending/awaiting response | Read timeout, connection reset, server unavailable | Did the server receive/process the request? Heavy query or network drop? |
+| Search processing | LDAP time limit `3`, size limit `4` | Base DN, scope, indexes, filter, server limits, and result completeness? |
+| Context reuse | Idle connection closed by server/network | Does the pool validate stale connections, are connections scoped per identity? |
 
-Trong môi trường có load balancer hoặc nhiều LDAP replica, việc một endpoint lỗi không đồng nghĩa mọi server đều lỗi. Ngược lại, tìm thấy một endpoint phản hồi cũng không chứng minh dữ liệu đã được đồng bộ hoặc cùng quyền truy cập với endpoint khác.
+In environments with load balancers or multiple LDAP replicas, one endpoint failing does not mean all servers are down. Conversely, finding one responsive endpoint does not prove its data is synced or that it shares the same access permissions as another endpoint.
 
-## 3. `CommunicationException` của JNDI và Spring LDAP
+## 3. JNDI and Spring LDAP `CommunicationException`
 
-### 3.1. Hai lớp cùng tên, hai package khác nhau
+### 3.1. Same Class Name, Two Different Packages
 
-| Lớp | Đặc điểm | Thường gặp khi |
+| Class | Characteristics | Commonly Encountered When |
 | --- | --- | --- |
-| `javax.naming.CommunicationException` | **Checked exception**, kế thừa `javax.naming.NamingException` | Gọi JNDI `DirContext` trực tiếp |
-| `org.springframework.ldap.CommunicationException` | **Runtime exception**, kế thừa `org.springframework.ldap.NamingException` | Dùng `LdapTemplate` và các API Spring LDAP chuyển lỗi JNDI |
-| `org.springframework.ldap.ServiceUnavailableException` | Runtime exception LDAP | Server báo bận/không khả dụng hoặc provider chuyển từ JNDI |
-| `org.springframework.ldap.TimeLimitExceededException` | Runtime exception LDAP | Search vượt thời hạn theo phản hồi hoặc cơ chế JNDI tương ứng |
+| `javax.naming.CommunicationException` | **Checked exception**, extends `javax.naming.NamingException` | Calling JNDI `DirContext` directly |
+| `org.springframework.ldap.CommunicationException` | **Runtime exception**, extends `org.springframework.ldap.NamingException` | Using `LdapTemplate` and Spring LDAP APIs that translate JNDI errors |
+| `org.springframework.ldap.ServiceUnavailableException` | Runtime LDAP exception | Server reports busy/unavailable or provider translates from JNDI |
+| `org.springframework.ldap.TimeLimitExceededException` | Runtime LDAP exception | Search exceeds time limit per response or corresponding JNDI mechanism |
 
-Spring LDAP cung cấp `LdapUtils.convertLdapException(javax.naming.NamingException)` và chuyển checked exception của JNDI sang hệ runtime của mình trong các đường gọi phù hợp. Vì vậy, đoạn sau bắt **đúng package** quanh `LdapTemplate`:
+Spring LDAP provides `LdapUtils.convertLdapException(javax.naming.NamingException)` and translates JNDI checked exceptions into its runtime hierarchy on appropriate call paths. Thus, the snippet below catches the **right package** around `LdapTemplate`:
 
 ```java
 import org.springframework.ldap.CommunicationException;
@@ -85,115 +85,115 @@ public final class DirectoryProbe {
         try {
             ldapTemplate.lookup(relativeDn);
         } catch (CommunicationException ex) {
-            // Lỗi giao tiếp với LDAP, không phải bằng chứng DN không tồn tại.
-            throw new IllegalStateException("Không liên lạc được với LDAP", ex);
+            // LDAP communication error, not proof that the DN does not exist.
+            throw new IllegalStateException("Unable to reach LDAP", ex);
         }
     }
 }
 ```
 
-Nếu code dùng JNDI trực tiếp thì exception phù hợp là `javax.naming.CommunicationException`. Bắt `org.springframework.dao.DataAccessException` quanh `LdapTemplate` **không mặc định bắt được** các exception thuộc `org.springframework.ldap.NamingException`; muốn có hợp đồng DAO chung phải chuyển đổi rõ ràng tại adapter.
+If code calls JNDI directly, the matching exception is `javax.naming.CommunicationException`. Catching `org.springframework.dao.DataAccessException` around `LdapTemplate` **does not by default catch** exceptions under `org.springframework.ldap.NamingException`; achieving a unified DAO contract requires explicit translation in an adapter.
 
-### 3.2. `CommunicationException` không luôn có LDAP result code
+### 3.2. `CommunicationException` Does Not Always Have an LDAP Result Code
 
-LDAP result code là phản hồi ở tầng **giao thức LDAP**. Khi TCP connection không thể mở, DNS sai hoặc TLS handshake thất bại, có thể **chưa có LDAP response** nào để chứa result code.
+An LDAP result code is a response at the **LDAP protocol** layer. When a TCP connection fails to open, DNS fails, or a TLS handshake fails, there may be **no LDAP response yet** to carry a result code.
 
-Ví dụ:
+Examples:
 
 ```text
 TCP connection refused
   └── JNDI NamingException / CommunicationException
       └── java.net.ConnectException
 
-Mở TCP thành công, TLS certificate không tin cậy
+TCP established, untrusted TLS certificate
   └── JNDI NamingException / CommunicationException
       └── javax.net.ssl.SSLHandshakeException
 
-Đã gửi request, hết thời gian chờ phản hồi
+Request sent, response timed out
   └── JNDI NamingException / CommunicationException
-      └── java.net.SocketTimeoutException (có thể là cause)
+      └── java.net.SocketTimeoutException (possible cause)
 ```
 
-Cấu trúc chính xác của chuỗi `cause` phụ thuộc JDK, LDAP provider và giai đoạn lỗi. Ví dụ ở trên mô tả **những nguyên nhân thường gặp**, không phải quy tắc ánh xạ tuyệt đối. Khi bắt lỗi cần đọc cả exception ở tầng Spring và `getCause()`/nguyên nhân gốc, thay vì dựa vào việc thông điệp chứa một chuỗi cố định.
+The exact structure of the `cause` chain depends on the JDK, LDAP provider, and failure stage. The examples above describe **common root causes**, not rigid mapping guarantees. When catching errors, inspect both the Spring-layer exception and `getCause()`/root cause rather than relying on substring matches in messages.
 
-### 3.3. Phân biệt các exception dễ bị gộp
+### 3.3. Distinguishing Exceptions Commonly Lumped Together
 
-| Exception Spring LDAP | Nguyên nhân thường gặp | Hướng xử lý |
+| Spring LDAP Exception | Common Causes | Handling Direction |
 | --- | --- | --- |
-| `CommunicationException` | Socket, DNS, TLS, connection reset, timeout chờ phản hồi | Kiểm tra root cause, endpoint và tình trạng request; retry có điều kiện |
-| `ServiceUnavailableException` | Server trả `busy (51)` hoặc `unavailable (52)` trong trường hợp provider ánh xạ tương ứng | Kiểm tra khả dụng/tải server, chính sách failover và hạn mức |
-| `TimeLimitExceededException` | Search quá thời gian cho phép; LDAP `timeLimitExceeded (3)` là trường hợp điển hình | Thu hẹp filter/scope, dùng index, xem time limit phía server/client |
-| `SizeLimitExceededException` | Số entry vượt giới hạn, LDAP `sizeLimitExceeded (4)` | Phân trang hoặc thay đổi phạm vi truy vấn; không mặc định chấp nhận dữ liệu thiếu |
-| `AuthenticationException` | LDAP bind không được chấp nhận, thường `49` | Kiểm tra identity/credential và chính sách tài khoản |
-| `NoPermissionException` | LDAP `insufficientAccessRights (50)` | Kiểm tra ACL của bind identity |
-| `NameNotFoundException` | DN đích hoặc search base không tồn tại, thường `32` | Kiểm tra DN/base; không quy thành lỗi mạng |
+| `CommunicationException` | Socket, DNS, TLS, connection reset, response timeout | Check root cause, endpoint, and request state; conditional retry |
+| `ServiceUnavailableException` | Server returns `busy (51)` or `unavailable (52)` when mapped by provider | Check server availability/load, failover policy, and quotas |
+| `TimeLimitExceededException` | Search exceeded allowed time; LDAP `timeLimitExceeded (3)` is typical | Narrow filter/scope, add indexes, check client/server time limits |
+| `SizeLimitExceededException` | Entry count exceeded limit, LDAP `sizeLimitExceeded (4)` | Paginate or narrow query scope; do not silently accept incomplete data |
+| `AuthenticationException` | LDAP bind rejected, usually `49` | Check identity/credentials and account policy |
+| `NoPermissionException` | LDAP `insufficientAccessRights (50)` | Check bind identity ACLs |
+| `NameNotFoundException` | Target DN or search base does not exist, usually `32` | Check DN/base; do not misclassify as network error |
 
-Trạng thái “server không khả dụng” và “mạng không kết nối được” có thể dẫn tới hành động vận hành tương tự, nhưng **không phải cùng exception**. Tránh chỉ bắt `CommunicationException` rồi mặc định đã bao phủ mọi lỗi liên quan đến availability.
+"Server unavailable" and "network unreachable" may trigger similar operational responses, yet they are **not the same exception**. Avoid catching only `CommunicationException` and assuming every availability failure is covered.
 
-## 4. Bốn loại giới hạn thời gian cần phân biệt
+## 4. Four Time Limits to Distinguish
 
-Trong thực tế, từ *timeout* thường chỉ một trong các giới hạn:
+In practice, the term *timeout* usually refers to one of these limits:
 
-| Loại | Bắt đầu tính khi nào? | Dùng để bảo vệ | Dấu hiệu khi vượt |
+| Type | When Does It Start Counting? | What It Protects Against | Signs When Exceeded |
 | --- | --- | --- | --- |
-| **Connect timeout** | Khi cố thiết lập kết nối TCP đến LDAP endpoint | Không chờ vô hạn khi host không phản hồi | Lỗi kết nối; có thể được bọc thành `CommunicationException` |
-| **Read / response timeout** | Khi client chờ dữ liệu từ kết nối LDAP | Không đợi phản hồi mãi khi server hoặc mạng treo | Có thể là `SocketTimeoutException` được bọc trong lỗi JNDI/Spring LDAP |
-| **LDAP search time limit** | Trong một thao tác Search theo giới hạn được client/server áp dụng | Tránh search chạy quá thời gian cho phép | Có thể nhận `TimeLimitExceededException` hoặc LDAP `3` |
-| **Request deadline tổng** | Từ khi service bắt đầu xử lý tới khi phải trả kết quả | Giữ SLA của API và ngân sách retry | Do lớp ứng dụng/gateway/framework quản lý; không tự suy từ một property LDAP |
+| **Connect timeout** | When attempting to establish a TCP connection to the LDAP endpoint | Waiting indefinitely when a host is unresponsive | Connection error; may be wrapped as `CommunicationException` |
+| **Read / response timeout** | When the client awaits data from the LDAP connection | Hanging forever when the server or network stalls | May be `SocketTimeoutException` wrapped in a JNDI/Spring LDAP error |
+| **LDAP search time limit** | During a Search operation per client/server-enforced limit | Runaway searches consuming excessive time | May receive `TimeLimitExceededException` or LDAP `3` |
+| **Overall request deadline** | From when the service begins processing until it must return a response | Preserving API SLAs and retry budgets | Managed by application/gateway/framework; not derived from one LDAP property |
 
-Các giới hạn này **không thay thế nhau**. Ví dụ connect timeout 3 giây không giới hạn một search đã mở kết nối; server-side search time limit cũng không đảm bảo TLS handshake hoặc bind hoàn thành trước một deadline của HTTP request.
+These limits **do not replace each other**. For instance, a 3-second connect timeout does not bound a search once the connection is open; a server-side search time limit does not guarantee TLS handshake or bind finishes before an HTTP request deadline.
 
-### 4.1. Connect timeout
+### 4.1. Connect Timeout
 
-Với JNDI LDAP provider phổ biến của Oracle/OpenJDK, property:
+For the standard Oracle/OpenJDK JNDI LDAP provider, the property:
 
 ```properties
 com.sun.jndi.ldap.connect.timeout=3000
 ```
 
-thường được hiểu là **3.000 mili giây** để chờ mở kết nối. Đây là **property đặc thù của provider JNDI**, không phải tên property chuẩn của giao thức LDAP. Nó không thay thế kiểm tra DNS, firewall, truststore hay timeout ở lớp gateway. Các giai đoạn DNS/TLS, lựa chọn endpoint và connection pooling có thể làm thời gian thực tế khác ngân sách lý thuyết.
+is typically interpreted as **3,000 milliseconds** to wait for connection establishment. This is a **JNDI provider-specific property**, not a standard LDAP protocol setting. It does not replace DNS checks, firewalls, truststore validation, or gateway timeouts. DNS/TLS stages, endpoint selection, and connection pooling can make real elapsed time differ from the theoretical budget.
 
-### 4.2. Read timeout
+### 4.2. Read Timeout
 
-Với cùng provider:
+With the same provider:
 
 ```properties
 com.sun.jndi.ldap.read.timeout=5000
 ```
 
-giới hạn khoảng chờ phản hồi của JNDI LDAP client theo cơ chế provider. Đây **không phải tổng deadline của toàn bộ nghiệp vụ**: một API có thể thực hiện nhiều LDAP request, lấy context từ pool hoặc chạy logic Java trước/sau search. Thêm retry có thể làm tổng thời gian vượt ngân sách HTTP dù mỗi lần chờ đều nằm trong giới hạn.
+bounds how long the JNDI LDAP client waits for a response per provider mechanics. This is **not the overall deadline for the entire business operation**: an API may run multiple LDAP calls, borrow contexts from a pool, or execute Java logic before/after searching. Adding retries can push total latency well past the HTTP budget even when every single call fits within its read timeout.
 
-Timeout khi chờ phản hồi **không khẳng định server chưa xử lý request**. Điều này đặc biệt quan trọng khi Add, Modify hoặc Delete entry.
+Timing out while waiting for a response **does not confirm the server did not process the request**. This is critical for Add, Modify, and Delete operations.
 
-### 4.3. Search time limit
+### 4.3. Search Time Limit
 
-LDAP Search có giới hạn thời gian riêng. Server có thể trả `timeLimitExceeded (3)` khi truy vấn vượt mức được phép. Ngoài ra, JNDI `SearchControls` cung cấp `setTimeLimit(int)` với đơn vị **mili giây** cho thao tác search. Cách provider chuyển/áp giới hạn này phụ thuộc triển khai; nó **không thay thế** read timeout ở tầng socket.
+LDAP Search has its own dedicated time limit. The server may return `timeLimitExceeded (3)` when a query exceeds its allowance. Additionally, JNDI `SearchControls` provides `setTimeLimit(int)` in **milliseconds** for the search operation. How the provider propagates/enforces this limit depends on the implementation; it **does not replace** socket-level read timeouts.
 
 ```java
 import javax.naming.directory.SearchControls;
 
 SearchControls controls = new SearchControls();
 controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
-controls.setTimeLimit(2000); // mili giây, dành cho search
-controls.setCountLimit(100); // giới hạn số kết quả theo SearchControls
+controls.setTimeLimit(2000); // milliseconds, for search
+controls.setCountLimit(100); // result count limit per SearchControls
 ```
 
-Nếu query quá rộng, chỉ tăng timeout sẽ che vấn đề hiệu năng. Nên kiểm tra search base, scope, filter, index của server, kích thước kết quả, số attribute trả về và paging (khi server hỗ trợ).
+If a query is too broad, merely raising timeouts hides a performance defect. Review search base, scope, filter, server indexes, result size, returned attribute count, and paging (when supported by the server).
 
-### 4.4. Deadline tổng và retry
+### 4.4. Overall Deadline and Retries
 
-Giả sử service có ngân sách 6 giây để đáp ứng HTTP nhưng cấu hình mỗi lần read timeout là 5 giây và retry tối đa 3 lần. Ngay cả khi từng lần kết nối hoạt động đúng theo timeout, tổng thời gian có thể vượt xa 6 giây nếu không giới hạn từ trên xuống.
+Suppose a service has a 6-second HTTP response budget, yet configures a 5-second read timeout per attempt and up to 3 retries. Even if every attempt respects its individual timeout, total elapsed time can far exceed 6 seconds without a top-down cap.
 
-Một chính sách thực tế cần có:
+A practical policy requires:
 
-- Deadline tổng cho request và ngân sách dành cho LDAP.
-- Connect/read timeout **nhỏ hơn hoặc tương thích với ngân sách còn lại**.
-- Số lần retry hữu hạn, backoff/jitter và điều kiện rõ ràng.
-- Giới hạn đồng thời khi LDAP server chậm để tránh dồn hàng chờ và khuếch đại sự cố.
+- An overall request deadline and a budget allocated to LDAP.
+- Connect/read timeouts **smaller than or aligned with the remaining budget**.
+- Bounded retry count, backoff/jitter, and explicit retry conditions.
+- Concurrency limits when the LDAP server slows down, avoiding queue buildup and cascading outages.
 
-## 5. Cấu hình timeout trong `LdapContextSource`
+## 5. Configuring Timeouts in `LdapContextSource`
 
-Ví dụ Java dùng `LdapContextSource`. Tham số `ldapUrl` có thể là một endpoint `ldaps://` đã được cấu hình TLS tin cậy. Credential được cung cấp từ hệ cấu hình/secret management, không nhúng trong mã:
+Java example using `LdapContextSource`. The `ldapUrl` parameter can be an `ldaps://` endpoint configured with trusted TLS. Credentials come from configuration/secret management rather than hardcoded strings:
 
 ```java
 import java.util.HashMap;
@@ -222,8 +222,8 @@ public final class DirectoryConfiguration {
         env.put("com.sun.jndi.ldap.read.timeout", "5000");
         source.setBaseEnvironmentProperties(env);
 
-        // Nếu do Spring IoC quản lý, framework sẽ gọi lifecycle hook.
-        // Khi tự khởi tạo thủ công, cần khởi tạo ContextSource:
+        // If managed by Spring IoC, the framework invokes the lifecycle hook.
+        // When instantiating manually, initialize ContextSource:
         source.afterPropertiesSet();
 
         return new LdapTemplate(source);
@@ -231,21 +231,21 @@ public final class DirectoryConfiguration {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `LdapTemplate` sử dụng `ContextSource` nên các cấu hình provider ở trên áp dụng cho các context được tạo qua nguồn này khi provider hỗ trợ.
-2. Giá trị `"3000"` và `"5000"` là **chuỗi mili giây** theo yêu cầu của JNDI LDAP provider phổ biến; hãy kiểm tra phiên bản JDK/provider thực tế.
-3. `setBase("dc=example,dc=org")` đặt search base; các DN truyền vào `LdapTemplate` thường tương đối với base đã cấu hình. Mã ví dụ nhận `baseDn` từ ngoài để tránh ghi cứng môi trường.
-4. `setUserDn` và `setPassword` là credential của **tài khoản dịch vụ** dùng mở context. Nếu sai, có thể nhận lỗi xác thực (`49`); tăng timeout sẽ không sửa được.
-5. Cách tạo thủ công nhằm minh họa API. Trong Spring Boot/IoC, thường để framework quản lý lifecycle và lấy thông tin nhạy cảm từ nguồn secret phù hợp. Không ghi log cấu hình chứa password.
+1. `LdapTemplate` uses `ContextSource`, so the provider properties above apply to contexts created via this source when supported by the provider.
+2. `"3000"` and `"5000"` are **millisecond strings** as required by the standard JNDI LDAP provider; verify against your actual JDK/provider version.
+3. `setBase("dc=example,dc=org")` sets the search base; DNs passed to `LdapTemplate` are normally relative to this configured base. The example takes `baseDn` as a parameter to avoid hardcoding environment values.
+4. `setUserDn` and `setPassword` are credentials for the **service account** opening contexts. If invalid, you may receive an authentication error (`49`); increasing timeouts will not fix it.
+5. Manual instantiation illustrates the API. In Spring Boot/IoC, let the framework manage lifecycle and retrieve sensitive values from an appropriate secret store. Never log configuration containing passwords.
 
-### 5.1. Có cần đặt timeout trong `LdapTemplate`?
+### 5.1. Should You Set a Timeout on `LdapTemplate`?
 
-`LdapTemplate` xử lý các thao tác LDAP và chuyển đổi exception, còn **kết nối và read timeout** thường thuộc cấu hình `ContextSource`/JNDI provider. Search có thể có giới hạn riêng qua `SearchControls` hoặc API query. Không nên tìm một “timeout tổng” duy nhất trên `LdapTemplate` rồi giả định nó bao trùm DNS, TLS, bind, search, retry và logic ứng dụng.
+`LdapTemplate` executes LDAP operations and translates exceptions, whereas **connection and read timeouts** generally belong to `ContextSource`/JNDI provider configuration. Searches can have per-query limits via `SearchControls` or the query API. Do not search for a single "global timeout" property on `LdapTemplate` assuming it covers DNS, TLS, bind, search, retries, and application logic.
 
-### 5.2. Lập giới hạn cho từng search
+### 5.2. Setting Limits Per Search
 
-Đoạn mã sau đặt `SearchControls` cho một truy vấn cụ thể và sử dụng filter cố định để tập trung vào giới hạn thời gian. Khi nhận filter từ input người dùng, phải dùng builder để escape đúng cú pháp, không ghép chuỗi trực tiếp.
+The following snippet configures `SearchControls` for a specific query and uses a fixed filter to focus on time limits. When building filters from user input, always use a builder for proper escaping rather than raw string concatenation.
 
 ```java
 import java.util.List;
@@ -280,11 +280,11 @@ public final class BoundedDirectorySearch {
 }
 ```
 
-Đây là ví dụ tìm kiếm; **không bảo đảm trả toàn bộ dữ liệu** khi giới hạn số lượng hoặc thời gian bị chạm. API cần diễn đạt rõ tính đầy đủ, thay đổi phạm vi hoặc sử dụng paging khi server hỗ trợ. Nếu `cn` là thuộc tính bắt buộc của hợp đồng nghiệp vụ, việc trả `null` khi không có `cn` cần được thay bằng một lỗi dữ liệu rõ ràng.
+This is a search example; it **does not guarantee returning all data** if count or time limits are hit. The API must clearly express completeness, narrow the scope, or use paging when supported by the server. If `cn` is mandatory in the business contract, returning `null` when `cn` is absent should be replaced with an explicit data error.
 
-## 6. Xử lý lỗi ở tầng service: kết quả rỗng khác lỗi mạng
+## 6. Service-Layer Error Handling: Empty Results vs. Network Errors
 
-Giả sử ứng dụng tìm một nhân viên theo `uid`. DN được tạo bằng `LdapNameBuilder` để escape RDN; khi DN không tồn tại có thể trả `Optional.empty()`. Còn lỗi kết nối, server unavailable và timeout phải được giữ thành những kết quả lỗi riêng:
+Suppose an application looks up an employee by `uid`. The DN is constructed with `LdapNameBuilder` to escape the RDN; when the DN does not exist, `Optional.empty()` can be returned. Meanwhile, connection errors, server unavailability, and timeouts must be preserved as distinct error outcomes:
 
 ```java
 import java.util.Optional;
@@ -308,7 +308,7 @@ public final class DirectoryPersonReader {
 
     public Optional<String> findCommonName(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -322,19 +322,19 @@ public final class DirectoryPersonReader {
                         Attribute attribute = attrs.get("cn");
                         if (attribute == null) {
                             throw new IllegalStateException(
-                                    "Entry tồn tại nhưng thiếu cn");
+                                    "Entry exists but is missing cn");
                         }
                         return attribute.get().toString();
                     });
             return Optional.ofNullable(cn);
         } catch (NameNotFoundException ex) {
-            return Optional.empty(); // Chỉ DN không tồn tại.
+            return Optional.empty(); // Only when DN does not exist.
         } catch (CommunicationException | ServiceUnavailableException ex) {
             throw new DirectoryUnavailableException(
-                    "Thư mục LDAP không khả dụng", ex);
+                    "LDAP directory is unavailable", ex);
         } catch (TimeLimitExceededException ex) {
             throw new DirectoryQueryTimeoutException(
-                    "Truy vấn LDAP vượt giới hạn thời gian", ex);
+                    "LDAP query exceeded time limit", ex);
         }
     }
 
@@ -352,151 +352,151 @@ public final class DirectoryPersonReader {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `NameNotFoundException` của **lookup theo DN cụ thể** có thể được diễn giải là không có entry, nhưng `search` với base bị thiếu lại là lỗi cấu hình — cùng exception, khác ý nghĩa.
-- Timeout mạng có thể đi qua `CommunicationException` hoặc một wrapper khác tùy provider; `TimeLimitExceededException` thường liên quan giới hạn Search chứ không bao phủ mọi read timeout.
-- Không bắt toàn bộ `NamingException` và trả `Optional.empty()`: như vậy sẽ che lỗi xác thực, ACL, TLS và schema.
-- `DirectoryUnavailableException` / `DirectoryQueryTimeoutException` là exception **miền ứng dụng ví dụ**, không phải lớp có sẵn của Spring LDAP. Chúng giữ `cause` để hệ thống log/giám sát phân loại chính xác.
-- `LdapClient` và ODM cũng có thể sử dụng cơ chế exception Spring LDAP; kiểm tra hợp đồng API đúng phiên bản đang chạy khi đặt bộ xử lý tại ranh giới repository/service.
+- `NameNotFoundException` on a **specific DN lookup** can be interpreted as entry absent, whereas `search` with a missing base is a configuration error — same exception, different meaning.
+- Network timeouts may arrive via `CommunicationException` or another wrapper depending on provider; `TimeLimitExceededException` normally reflects Search limits rather than every socket read timeout.
+- Never catch all `NamingException`s and return `Optional.empty()`: doing so hides authentication, ACL, TLS, and schema failures.
+- `DirectoryUnavailableException` / `DirectoryQueryTimeoutException` are **example application domain exceptions**, not built-in Spring LDAP classes. They preserve `cause` so logging/monitoring systems classify them accurately.
+- `LdapClient` and ODM can also use Spring LDAP's exception mechanism; verify the API contract for the exact version running when placing handlers at repository/service boundaries.
 
-### 6.1. Mapping ra HTTP theo ngữ cảnh
+### 6.1. Context-Aware HTTP Mapping
 
-| Lỗi nội bộ | Gợi ý trả HTTP nếu endpoint phụ thuộc LDAP | Vì sao |
+| Internal Error | Suggested HTTP Status If Endpoint Depends on LDAP | Why |
 | --- | --- | --- |
-| Lookup DN không có, resource thực sự không tồn tại | `404 Not Found` | Tùy hợp đồng truy vấn một tài nguyên |
-| Search filter không khớp, search base hợp lệ | `200 OK` + `[]` | Kết quả hợp lệ, không phải outage |
-| LDAP tạm thời không khả dụng | `503 Service Unavailable` | Có thể thể hiện lỗi phụ thuộc hạ tầng |
-| LDAP query vượt timeout/deadline | `504 Gateway Timeout` hoặc mã lỗi nội bộ phù hợp | Tùy vai trò backend/gateway và hợp đồng API |
-| Tài khoản kỹ thuật bind sai credential | `500`/`503` tùy kiến trúc | Lỗi cấu hình dịch vụ, không phải client nhập sai mật khẩu |
-| LDAP báo thiếu quyền tài khoản kỹ thuật | Lỗi hạ tầng/cấu hình | Không suy ra HTTP caller cần `403` |
+| Lookup DN absent, resource genuinely does not exist | `404 Not Found` | Depends on single-resource lookup contract |
+| Search filter matches nothing, valid search base | `200 OK` + `[]` | Valid result, not an outage |
+| LDAP temporarily unavailable | `503 Service Unavailable` | Can signal infrastructure dependency failure |
+| LDAP query exceeded timeout/deadline | `504 Gateway Timeout` or appropriate internal error code | Depends on backend/gateway role and API contract |
+| Technical account bind uses wrong credentials | `500`/`503` depending on architecture | Service config failure, not client entering wrong password |
+| LDAP reports technical account lacks permission | Infrastructure/config error | Does not imply the HTTP caller deserves `403` |
 
-Đây là **gợi ý có điều kiện**, không phải bảng ánh xạ chuẩn bắt buộc cho tất cả hệ thống. Không gửi nguyên `cause`, endpoint nội bộ, DN đầy đủ hay thông điệp SSL/JNDI đến client. Nếu backend trực tiếp gọi LDAP và không đóng vai trò gateway, mã `504` có thể không phù hợp; chọn mã nhất quán với API thực tế.
+These are **conditional suggestions**, not a mandatory standard table for every system. Never expose raw `cause`, internal endpoints, full DNs, or SSL/JNDI messages to clients. If a backend calls LDAP directly rather than acting as a gateway, `504` may be inappropriate; pick codes consistent with the actual API.
 
-## 7. Retry an toàn: khi nào có thể và khi nào phải dừng?
+## 7. Safe Retries: When to Retry and When to Stop?
 
-Retry chỉ hữu ích khi có cơ sở rằng sự cố **tạm thời**. Cùng loại `CommunicationException` có thể xuất phát từ kết nối bị ngắt thoáng qua hoặc truststore sai cố định; không thể phân biệt bằng tên exception đơn lẻ.
+Retries only help when there is reason to believe an issue is **transient**. The exact same `CommunicationException` can stem from a momentary connection drop or a permanently misconfigured truststore; they cannot be told apart by exception name alone.
 
-| Tình huống | Có nên retry tự động? | Lý do |
+| Scenario | Auto-Retry? | Reason |
 | --- | --- | --- |
-| DNS sai hostname cấu hình | Không | Retry cùng hostname không giải quyết cấu hình sai |
-| Certificate hết hạn/truststore thiếu CA | Không | Cần sửa TLS/configuration |
-| Mạng gián đoạn ngắn khi đọc | Có điều kiện | Retry ít lần, có deadline tổng, backoff và jitter |
-| LDAP server bận/không sẵn sàng | Có điều kiện | Có thể thử failover hoặc chờ phục hồi, tránh gây quá tải |
-| Read timeout của một search rất nặng | Thường không lặp nguyên query | Thu hẹp filter, index, scope hoặc tối ưu search |
-| LDAP `timeLimitExceeded (3)` | Không retry cùng truy vấn vô hạn | Tối ưu query/giới hạn phía server |
-| LDAP `invalidCredentials (49)` | Không với cùng credential | Cần sửa principal/secret hoặc xử lý chính sách tài khoản |
-| LDAP `insufficientAccessRights (50)` | Không | Cần thay đổi quyền/cấu hình, không phải lỗi thời gian |
-| Mất phản hồi sau Add/Modify/Delete | Không tự động nếu chưa biết kết quả | Server có thể đã áp dụng thay đổi |
+| Misconfigured DNS hostname | No | Retrying the same hostname cannot fix bad config |
+| Expired certificate / truststore missing CA | No | TLS/configuration fix required |
+| Brief network blip during read | Conditionally | Few retries, overall deadline, backoff, and jitter |
+| LDAP server busy/unavailable | Conditionally | Can try failover or wait for recovery without overloading |
+| Read timeout on a very heavy search | Usually do not repeat exact query | Narrow filter, add index, reduce scope, or optimize search |
+| LDAP `timeLimitExceeded (3)` | Do not retry same query indefinitely | Optimize query / server-side limits |
+| LDAP `invalidCredentials (49)` | Not with same credentials | Fix principal/secret or handle account policy |
+| LDAP `insufficientAccessRights (50)` | No | Permissions/config change needed, not a timing issue |
+| Lost response after Add/Modify/Delete | Not automatically when outcome is unknown | Server may already have applied the change |
 
-Một chính sách retry có kiểm soát thường gồm **tối đa vài lần thử**, backoff tăng dần, jitter, deadline tổng và một cơ chế ngắt/circuit breaker khi tỷ lệ lỗi cao. Các giá trị cụ thể phải dựa trên yêu cầu độ trễ, tải LDAP và trạng thái server; không dùng một bộ thời gian cho mọi hệ thống.
+A controlled retry policy usually combines **at most a few attempts**, exponential backoff, jitter, an overall deadline, and a circuit breaker when error rates spike. Specific timings must reflect latency requirements, LDAP load, and server state; do not copy one timeout set across every system.
 
-### 7.1. Vì sao thao tác ghi đặc biệt nguy hiểm khi timeout?
+### 7.1. Why Are Write Operations Especially Dangerous on Timeout?
 
-Giả sử ứng dụng thực hiện Add người dùng qua `LdapTemplate.bind(dn, null, attrs)`:
+Suppose an application performs a user Add via `LdapTemplate.bind(dn, null, attrs)`:
 
 ```text
-Ứng dụng                                LDAP server
+Application                             LDAP server
     │                                         │
     ├────── Add(uid=an,ou=people) ───────────>│
-    │                                         ├── Đã tạo entry
-    │<────── Phản hồi bị mất ──────────────────X
+    │                                         ├── Entry created
+    │<────── Response lost ───────────────────X
     │
     ├── CommunicationException / timeout
     │
-    └────── Nếu gửi lại Add ─────────────────>│
-                                              └── Có thể nhận LDAP 68
+    └────── If resending Add ────────────────>│
+                                              └── May receive LDAP 68
                                                   (entryAlreadyExists)
 ```
 
-Nhận `CommunicationException` **không chứng minh Add thất bại**. Retry có thể tạo xung đột; nếu lệnh là Modify, thay đổi có thể bị áp dụng hai lần hoặc ghi đè giá trị của một writer khác.
+Receiving `CommunicationException` **does not prove Add failed**. Retrying can cause conflicts; for Modify commands, changes could be applied twice or overwrite another writer's updates.
 
-Với thao tác ghi:
+For write operations:
 
-1. Xác định có bằng chứng request chưa được gửi hay không; khi không chắc phải coi trạng thái là **chưa xác định**.
-2. Đọc lại DN/trạng thái trên nguồn có tính nhất quán phù hợp, nếu có quyền.
-3. Đối chiếu các trường định danh, version, trạng thái nghiệp vụ hoặc idempotency key nếu kiến trúc có hỗ trợ.
-4. Chỉ retry khi thao tác được thiết kế idempotent hoặc trạng thái đã được xác minh an toàn.
-5. Nếu không thể xác định kết quả, báo một trạng thái cần đối soát thay vì khẳng định “thất bại hoàn toàn” hoặc tự động ghi đè.
+1. Check whether there is evidence the request was never sent; when uncertain, treat the state as **indeterminate**.
+2. Re-read the DN/state from a source with appropriate consistency, if authorized.
+3. Cross-check identifying fields, versions, business state, or idempotency keys if supported by the architecture.
+4. Only retry when the operation is designed to be idempotent or state has been safely verified.
+5. If the outcome cannot be determined, report a state needing reconciliation instead of asserting "complete failure" or silently overwriting.
 
-Đọc trên **replica khác** có thể chưa thấy cập nhật do replication lag. Một lookup ngay sau timeout thấy “chưa có” chưa đủ để kết luận Add lần đầu không được thực hiện.
+Reading on **another replica** may miss recent updates due to replication lag. A lookup finding "absent" right after a timeout is insufficient proof that the first Add failed.
 
-### 7.2. Retry cho tìm kiếm không có nghĩa bỏ qua lỗi
+### 7.2. Retrying Searches Does Not Mean Ignoring Errors
 
-Đọc dữ liệu thường dễ thử lại hơn ghi, nhưng vẫn có giới hạn:
+Reads are generally safer to retry than writes, yet limits still apply:
 
-- Một request HTTP phải tuân thủ deadline của chính nó; retry nhiều lần có thể khiến client timeout trước.
-- Truy vấn tìm kiếm có referral hoặc nhiều trang có thể đã trả một phần dữ liệu. Khi retry phải quy định rõ liệu cần làm lại từ đầu, theo tiếp trang, hay báo kết quả chưa đầy đủ.
-- Một số thông tin danh mục hoặc quyền truy cập có thể thay đổi giữa hai lần tìm kiếm; kết quả retry không nhất thiết là snapshot nhất quán.
-- Khi LDAP gặp sự cố diện rộng, retry đồng loạt từ nhiều instance có thể tạo *retry storm*. Giới hạn đồng thời và dùng circuit breaker/bulkhead khi phù hợp.
+- An HTTP request must obey its own deadline; multiple retries can cause the client to time out first.
+- Queries using referrals or multiple pages may have returned partial data. Retry logic must define whether to restart from scratch, resume pagination, or report incomplete results.
+- Directory data or permissions can change between attempts; retried results are not guaranteed to form a single consistent snapshot.
+- During widespread LDAP outages, synchronized retries across instances can trigger a *retry storm*. Bound concurrency and apply circuit breakers/bulkheads where appropriate.
 
-## 8. TLS, StartTLS và pooling: nguồn lỗi hay bị chẩn đoán nhầm
+## 8. TLS, StartTLS, and Pooling: Frequently Misdiagnosed Error Sources
 
-### 8.1. LDAPS và StartTLS
+### 8.1. LDAPS and StartTLS
 
-**LDAPS** tạo kết nối được bảo vệ TLS ngay khi thiết lập giao tiếp; **StartTLS** nâng một kết nối LDAP thông thường lên kênh TLS theo quy trình protocol. Cả hai cách đều yêu cầu xác minh server certificate và chính sách TLS phù hợp.
+**LDAPS** establishes a TLS-protected connection from the start; **StartTLS** upgrades a plain LDAP connection to TLS via a protocol negotiation step. Both require server certificate validation and sound TLS policy.
 
-Những nguyên nhân thường gặp:
+Common causes of failure:
 
-- Chứng chỉ của server không được truststore tin cậy hoặc thiếu chứng chỉ trung gian.
-- Tên host dùng kết nối không khớp định danh mà chứng chỉ thể hiện.
-- Certificate hết hạn hoặc bị thay đổi mà client chưa cập nhật truststore.
-- Server/client không thống nhất phiên bản TLS hoặc cipher suites được cho phép.
-- Endpoint/port sai, proxy hoặc load balancer can thiệp vào quá trình handshake.
+- Server certificate is not trusted by the truststore, or an intermediate certificate is missing.
+- Connection hostname does not match the identity presented in the certificate.
+- Certificate expired or rotated before the client updated its truststore.
+- Server/client fail to agree on enabled TLS versions or cipher suites.
+- Wrong endpoint/port, or a proxy/load balancer interferes with the handshake.
 
-Lỗi như `SSLHandshakeException` có thể nằm trong chuỗi `cause` của lỗi JNDI/Spring LDAP. Cấu hình retry nhiều lần **không sửa** certificate/truststore. Không tắt xác minh certificate, không dùng trust manager “tin mọi chứng chỉ” để làm hệ thống trông có vẻ khỏe; kết nối LDAP có thể chứa credential và dữ liệu quyền truy cập nhạy cảm.
+Errors like `SSLHandshakeException` may sit inside the JNDI/Spring LDAP `cause` chain. Configuring more retries **never fixes** a broken certificate or truststore. Never disable certificate verification or install a "trust all certificates" trust manager to make systems look healthy; LDAP connections carry credentials and sensitive access-control data.
 
-### 8.2. Pool kết nối và stale connection
+### 8.2. Connection Pooling and Stale Connections
 
-Pooling có thể giảm chi phí mở TCP/TLS và bind nhiều lần, nhưng đồng thời tạo ra một nhóm lỗi khó thấy:
+Pooling reduces the overhead of opening TCP/TLS connections and binding repeatedly, yet introduces a subtle class of failures:
 
 ```text
-Ứng dụng lấy DirContext từ pool
+Application acquires DirContext from pool
                │
-               ├── Kết nối còn sống → thao tác hoạt động
-               └── Kết nối đã bị server/LB đóng khi idle
+               ├── Connection alive → operation succeeds
+               └── Connection closed by server/LB while idle
                           │
                           ▼
-                    I/O failure, reset hoặc read timeout
+                    I/O failure, reset, or read timeout
 ```
 
-Kiểm tra:
+Check:
 
-- Pool có giới hạn kích thước, thời gian giữ idle và cách loại bỏ connection lỗi phù hợp không?
-- Server hoặc load balancer có idle timeout ngắn hơn thời gian pool giữ connection không?
-- Có nhiều endpoint/replica, nên một số connection đang trỏ tới server đã rời cluster không?
-- Có vô tình **chia sẻ context đã xác thực bằng danh tính người dùng** giữa các request không? Việc này có thể ảnh hưởng nghiêm trọng đến phân quyền.
+- Does the pool enforce size limits, idle eviction, and bad-connection removal properly?
+- Does the server or load balancer enforce a shorter idle timeout than the pool keeps connections open?
+- Are there multiple endpoints/replicas where some pooled connections still point to a server removed from the cluster?
+- Is a **user-authenticated context accidentally shared** across requests? This can severely compromise authorization.
 
-Cơ chế pooling của JNDI và Spring LDAP/LDAP integration có thể có lựa chọn cấu hình và giới hạn khác nhau theo phiên bản. Không nên tự động bật pooling cho mọi kiểu context, đặc biệt các trường hợp StartTLS hoặc bind theo từng người dùng, trước khi kiểm tra hướng dẫn bảo mật của provider. Khi thử giải quyết lỗi stale connection, cần xác định thời điểm lấy/trả context và xử lý kết nối hỏng, thay vì chỉ tăng read timeout.
+Pooling mechanisms in JNDI and Spring LDAP/integration libraries have version-specific options and limitations. Do not blindly enable pooling for every context type—especially StartTLS or per-user binds—before reviewing provider security guidance. When troubleshooting stale connections, examine pool borrow/return validation and bad-connection eviction instead of just increasing read timeout.
 
-### 8.3. Failover và nhiều LDAP endpoint
+### 8.3. Failover and Multiple LDAP Endpoints
 
-Failover chỉ an toàn nếu các endpoint có:
+Failover is only safe if all endpoints share:
 
-- Quy tắc bind, ACL và schema tương thích cho thao tác cần thực hiện.
-- Trạng thái dữ liệu/replication đủ đáp ứng yêu cầu nhất quán của ứng dụng.
-- TLS certificate và trust configuration hợp lệ cho từng hostname.
-- Chính sách ghi rõ ràng: nơi nào được phép write, trường hợp nào read-only hoặc có referral.
+- Compatible bind rules, ACLs, and schemas for the target operations.
+- Data/replication freshness sufficient for the application's consistency needs.
+- Valid TLS certificates and trust configuration for every hostname.
+- Explicit write policy: where writes are allowed, which nodes are read-only, or how referrals behave.
 
-Không giả định cấu hình nhiều URL tự cung cấp chuyển đổi tức thời và chính xác trong mọi tình huống. Phải kiểm tra semantics của `ContextSource`/provider, DNS/load balancer và cách xử lý request đang dang dở. Đặc biệt, failover sau timeout của thao tác ghi có thể khiến cùng yêu cầu được gửi tới một server khác khi chưa biết server cũ đã thực hiện hay chưa.
+Never assume listing multiple URLs automatically delivers instant, accurate failover in every scenario. Verify `ContextSource`/provider semantics, DNS/load balancer behavior, and in-flight request handling. In particular, failing over after a write timeout can dispatch the same request to a second server while the first server's outcome remains unknown.
 
-## 9. Quy trình chẩn đoán khi LDAP chậm hoặc mất kết nối
+## 9. Diagnostic Workflow When LDAP Slows Down or Disconnects
 
-Khi vận hành thực tế, hãy điều tra theo thứ tự:
+In production operations, investigate in order:
 
-1. **Xác định thao tác và thời điểm:** bind, lookup, search, Add, Modify hay Delete? Lỗi trước kết nối hay trong lúc đợi phản hồi?
-2. **Đọc exception và root cause:** phân biệt `org.springframework.ldap.CommunicationException`, `ServiceUnavailableException`, `TimeLimitExceededException`; tìm `ConnectException`, `SocketTimeoutException`, `UnknownHostException`, `SSLHandshakeException` nếu có.
-3. **Kiểm tra endpoint:** hostname/DNS, port, route, firewall, health của LDAP server, tình trạng load balancer và môi trường triển khai. Dùng công cụ chẩn đoán kết nối trong môi trường được phép mà không đưa credential vào command/log công khai.
-4. **Kiểm tra TLS:** certificate chain, truststore, hostname, phiên bản TLS, LDAPS/StartTLS và cấu hình credential. Không giảm bảo mật để bỏ qua lỗi handshake.
-5. **Kiểm tra timeout theo từng lớp:** connect timeout, read timeout, search time limit, deadline request, queue/pool wait và số lần retry.
-6. **Kiểm tra truy vấn:** search base, scope, filter, chỉ mục, số lượng entry, attribute cần tải, paging và referral; search chậm có thể do query chứ không do mạng.
-7. **Kiểm tra pooling/failover:** stale connection, idle timeout, kích thước pool, server đích sau chuyển tuyến và replication lag.
-8. **Xác định tác dụng phụ:** với thao tác ghi, cần đối soát trạng thái trước khi retry.
-9. **Theo dõi xu hướng:** ghi metric độ trễ p50/p95/p99, tỷ lệ connect/read/search timeout, số connection đang dùng, các retry và tỷ lệ lỗi theo endpoint, không chỉ tổng lượng lỗi.
+1. **Identify the operation and stage:** bind, lookup, search, Add, Modify, or Delete? Failed before connecting or while awaiting response?
+2. **Read exception and root cause:** distinguish `org.springframework.ldap.CommunicationException`, `ServiceUnavailableException`, `TimeLimitExceededException`; look for `ConnectException`, `SocketTimeoutException`, `UnknownHostException`, `SSLHandshakeException` if present.
+3. **Inspect the endpoint:** hostname/DNS, port, route, firewall, LDAP server health, load balancer state, and deployment environment. Use network diagnostic tools where permitted without putting credentials into public commands/logs.
+4. **Verify TLS:** certificate chain, truststore, hostname, TLS version, LDAPS/StartTLS, and credential setup. Do not weaken security to bypass handshake errors.
+5. **Inspect timeouts per layer:** connect timeout, read timeout, search time limit, request deadline, queue/pool wait, and retry count.
+6. **Inspect the query:** search base, scope, filter, indexes, entry count, requested attributes, paging, and referrals; slow searches may be query bugs rather than network bugs.
+7. **Inspect pooling/failover:** stale connections, idle timeouts, pool size, destination server after failover, and replication lag.
+8. **Assess side effects:** for write operations, reconcile state before retrying.
+9. **Monitor trends:** track p50/p95/p99 latency, connect/read/search timeout rates, active connection counts, retries, and per-endpoint error rates rather than total error count alone.
 
-### 9.1. Dữ liệu log nào hữu ích?
+### 9.1. What Log Data Is Useful?
 
-Ví dụ **log có cấu trúc** (không chứa credential hoặc DN nguyên vẹn):
+Example **structured log** (containing no credentials or full DNs):
 
 ```json
 {
@@ -512,53 +512,53 @@ Ví dụ **log có cấu trúc** (không chứa credential hoặc DN nguyên v�
 }
 ```
 
-Giá trị trong ví dụ chỉ để minh họa cấu trúc log, không phải phép đo thực tế. Tránh ghi password, bind secret, token, full DN, giá trị attribute hoặc filter chứa dữ liệu cá nhân. Nếu cần liên hệ một entry trong quá trình chẩn đoán, dùng ID nội bộ hoặc thông tin đã được che/băm phù hợp chính sách dữ liệu. Không trả diagnostic message hoặc stack trace nguyên vẹn cho người dùng HTTP.
+Values in the example illustrate log structure only, not real measurements. Avoid logging passwords, bind secrets, tokens, full DNs, attribute values, or filters containing personal data. If an entry must be correlated during diagnostics, use an internal ID or masked/hashed identifier per data policy. Never return raw diagnostic messages or full stack traces to HTTP callers.
 
-### 9.2. Một số tình huống vận hành
+### 9.2. Common Operational Scenarios
 
-**A. Chuyển từ LDAP thường sang LDAPS rồi tất cả kết nối thất bại**
+**A. Switching from plain LDAP to LDAPS causes all connections to fail**
 
-Nếu root cause là `SSLHandshakeException`, kiểm tra chain/truststore/hostname và endpoint trước; đổi mật khẩu hoặc tăng retry sẽ không sửa lỗi certificate.
+If the root cause is `SSLHandshakeException`, check the chain/truststore/hostname and endpoint first; changing passwords or increasing retries will not fix certificate errors.
 
-**B. Chỉ một phần request bị lỗi sau khi để hệ thống idle lâu**
+**B. Only a subset of requests fail after long idle periods**
 
-Có thể pool trả connection đã bị firewall/load balancer hoặc server đóng. Kiểm tra idle timeout, chính sách validation/loại bỏ connection lỗi, việc tạo lại context và đối chiếu thời điểm sự cố.
+The pool may be handing out connections already closed by a firewall/load balancer or server. Check idle timeouts, bad-connection validation/eviction policies, context recreation, and correlate failure timestamps.
 
-**C. Search người dùng chạy lâu rồi trả `TimeLimitExceededException`**
+**C. User search runs slowly and throws `TimeLimitExceededException`**
 
-Kiểm tra filter có dùng thuộc tính được index, scope có quá rộng, base có đúng, server đang tải nặng và time limit phía server/client. Không chỉ tăng giới hạn rồi chấp nhận kết quả thiếu hoặc bỏ qua exception.
+Check whether the filter uses indexed attributes, whether scope is overly broad, whether the base is right, whether the server is under heavy load, and client/server time limits. Do not merely raise limits and accept partial results or ignore the exception.
 
-**D. Một số LDAP node trả `ServiceUnavailableException`, node khác vẫn hoạt động**
+**D. Some LDAP nodes return `ServiceUnavailableException` while others work**
 
-Kiểm tra tải node, referral, failover và replication. Với thao tác đọc có thể chuyển sang endpoint khỏe theo chính sách; với thao tác ghi phải xem node nào có quyền và có thể đã xử lý request trước khi mất kết nối.
+Check node load, referrals, failover, and replication. Read operations can shift to healthy endpoints per policy; write operations must consider which nodes permit writes and whether the request already executed before disconnect.
 
-**E. Sau khi tạo entry, API trả timeout; retry trả “entry already exists”**
+**E. After creating an entry, API times out; retry returns "entry already exists"**
 
-Đây có thể là Add lần đầu đã thành công nhưng phản hồi thất lạc. Đọc lại entry và đối chiếu nguồn tạo/idempotency theo khả năng hệ thống, không mặc định coi là tạo thất bại hoặc do request mới tạo.
+The initial Add may have succeeded with a lost response. Re-read the entry and reconcile provenance/idempotency per system capabilities rather than assuming creation failed or attributing it to the new request.
 
-## 10. Kiểm thử timeout và lỗi mạng
+## 10. Testing Timeouts and Network Failures
 
-Unit test kiểm tra service phân loại đúng exception; integration test trên LDAP server cô lập hoặc môi trường kiểm thử kiểm soát được có thể xác minh kết nối, certificate, search limit và tình huống server thật. Không sử dụng credential thật hoặc chủ động làm gián đoạn LDAP production để thử lỗi.
+Unit tests verify that the service classifies exceptions properly; integration tests against an isolated LDAP server or controlled test environment verify connectivity, certificates, search limits, and real server behavior. Never use real credentials or intentionally disrupt production LDAP to test error handling.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Lookup DN tồn tại, kết nối khỏe | Trả dữ liệu đúng |
-| Lookup DN không tồn tại | Trả not found theo hợp đồng; không báo outage |
-| Search filter không khớp, base tồn tại | Danh sách rỗng, không tự ném lỗi mạng |
-| JNDI/Spring LDAP `CommunicationException` | Service báo lỗi phụ thuộc hạ tầng; không chuyển thành `Optional.empty()` |
-| `ServiceUnavailableException` | Phân loại availability; retry nếu và chỉ nếu phù hợp |
-| `TimeLimitExceededException` | Báo timeout/search limit; xem tối ưu query và tính đầy đủ |
-| DNS sai hoặc TCP port không nghe | Nhận diện root cause; không retry vô hạn |
-| TLS certificate không tin cậy | Từ chối kết nối và báo lỗi cấu hình, không tắt certificate validation |
-| Read timeout khi đang chờ Search | Không bỏ qua và giả định kết quả đã đầy đủ |
-| Pool trả connection cũ đã đóng | Phát hiện, loại bỏ và tái tạo context theo cơ chế pool |
-| Hai request đọc cùng timeout | Retry hữu hạn không làm quá tải LDAP server |
-| Timeout sau LDAP Add/Modify thành công | Không tự phát lại thao tác ghi khi chưa đối soát trạng thái |
-| Failover giữa hai replica chưa đồng bộ | Không coi ngay “entry chưa có” là bằng chứng lần ghi trước thất bại |
+| Lookup existing DN, healthy connection | Returns accurate data |
+| Lookup non-existent DN | Returns not-found per contract; does not report outage |
+| Search filter matches nothing, existing base | Empty list, does not emit network error |
+| JNDI/Spring LDAP `CommunicationException` | Service reports infrastructure dependency failure; does not convert to `Optional.empty()` |
+| `ServiceUnavailableException` | Classified as availability issue; retried if and only if appropriate |
+| `TimeLimitExceededException` | Reports timeout/search limit; prompts query optimization and completeness review |
+| Wrong DNS or closed TCP port | Identifies root cause; does not retry infinitely |
+| Untrusted TLS certificate | Rejects connection and reports config error without disabling validation |
+| Read timeout while awaiting Search | Does not ignore and assume results are complete |
+| Pool returns stale closed connection | Detects, evicts, and recreates context per pool mechanics |
+| Two concurrent read timeouts | Bounded retries do not overload LDAP server |
+| Timeout after successful LDAP Add/Modify | Does not replay write operation before reconciling state |
+| Failover between two unsynced replicas | Does not immediately treat "entry absent" as proof the earlier write failed |
 
-### 10.1. Unit test minh họa phân loại lỗi
+### 10.1. Unit Test Illustrating Error Classification
 
-Ví dụ JUnit và Mockito: khi `LdapTemplate.lookup` ném `CommunicationException`, service phải đưa ra lỗi availability. Constructor exception Spring LDAP nhận nguyên nhân JNDI:
+JUnit and Mockito example: when `LdapTemplate.lookup` throws `CommunicationException`, the service must raise an availability error. The Spring LDAP exception constructor accepts the JNDI cause:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -591,63 +591,63 @@ class DirectoryPersonReaderTest {
 }
 ```
 
-Đây là unit test về **quyết định xử lý**, không chứng minh socket/LDAP server sẽ ném đúng loại exception trong mọi tình huống. Thử nghiệm thật cần kiểm soát nguồn lỗi, timeout và provider. Nếu bản Spring LDAP được dùng có overload khác, cần khớp đúng chữ ký `lookup` và cách stub generic của Mockito tại phiên bản đang dùng.
+This is a unit test of **handling decisions**, not proof that sockets or the LDAP server throw the exact exception type in every situation. Real testing requires controlling fault injection, timeouts, and providers. If your Spring LDAP version has different overloads, match the exact `lookup` signature and Mockito generic stubbing rules for that version.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **`catch (Exception)` rồi trả danh sách rỗng:** biến outage thành “không có dữ liệu”, có thể làm sai quyết định quyền truy cập.
-2. **Bắt `javax.naming.CommunicationException` trực tiếp quanh `LdapTemplate`:** Spring LDAP thường đã chuyển thành runtime exception thuộc `org.springframework.ldap`.
-3. **Coi mọi timeout là `TimeLimitExceededException`:** connect/read timeout và giới hạn Search có thể xuất hiện dưới các loại/cause khác nhau.
-4. **Coi mọi `CommunicationException` đều có thể retry:** TLS truststore sai hoặc hostname sai cần sửa cấu hình.
-5. **Đặt connect timeout rồi tưởng đã giới hạn toàn bộ request:** chờ đọc phản hồi, search limit và retry còn tách biệt.
-6. **Tăng timeout cho query thiếu index:** làm tăng độ trễ nhưng không giải quyết nguyên nhân.
-7. **Nuốt `SizeLimitExceededException` hoặc partial result để trả một danh sách:** có thể gây sai lệch vì dữ liệu không đầy đủ.
-8. **Retry thao tác ghi sau mất phản hồi mà không đối soát:** server có thể đã áp dụng Add/Modify/Delete.
-9. **Bật pooling mà không kiểm tra connection idle và danh tính bind:** dễ gặp stale connection hoặc nguy cơ dùng sai context.
-10. **Tắt xác minh certificate để sửa lỗi LDAPS:** làm suy giảm an toàn của credential và dữ liệu thư mục.
-11. **Dựa vào HTTP `503` để kết luận nguyên nhân:** HTTP là ánh xạ ứng dụng, cần kiểm tra root cause phía LDAP.
-12. **Dùng một timeout cố định cho mọi endpoint mà bỏ qua deadline tổng:** retry có thể làm tăng hàng chờ và khuếch đại outage.
+1. **`catch (Exception)` and returning an empty list:** turns outages into "no data", risking wrong authorization decisions.
+2. **Catching `javax.naming.CommunicationException` directly around `LdapTemplate`:** Spring LDAP normally converts it to the `org.springframework.ldap` runtime exception.
+3. **Treating every timeout as `TimeLimitExceededException`:** connect/read timeouts and Search limits can surface under different types/causes.
+4. **Assuming every `CommunicationException` is retryable:** wrong TLS truststores or hostnames require configuration fixes.
+5. **Setting connect timeout and assuming the whole request is bounded:** reading responses, search limits, and retries remain separate.
+6. **Increasing timeouts for queries missing indexes:** increases latency without solving the root cause.
+7. **Swallowing `SizeLimitExceededException` or partial results to return a list:** creates silent inaccuracies due to incomplete data.
+8. **Retrying write operations after lost responses without reconciliation:** the server may have already applied Add/Modify/Delete.
+9. **Enabling pooling without checking idle connections and bind identity:** risks stale connections or leaking wrong authenticated contexts.
+10. **Disabling certificate verification to fix LDAPS errors:** compromises credential and directory data security.
+11. **Relying on HTTP `503` to diagnose root cause:** HTTP is an application mapping; inspect the LDAP-side root cause.
+12. **Using a single fixed timeout across every endpoint while ignoring overall deadlines:** retries can grow queues and amplify outages.
 
-## 12. Câu hỏi tự đánh giá
+## 12. Self-Assessment Questions
 
-**Câu 1.** `CommunicationException` của Spring LDAP có phải checked exception không?
+**Question 1.** Is Spring LDAP's `CommunicationException` a checked exception?
 
-**Đáp án:** Không; `org.springframework.ldap.CommunicationException` là runtime exception. `javax.naming.CommunicationException` của JNDI là checked exception.
+**Answer:** No; `org.springframework.ldap.CommunicationException` is a runtime exception. JNDI's `javax.naming.CommunicationException` is a checked exception.
 
-**Câu 2.** Kết nối TCP thành công nhưng TLS certificate không được tin cậy, retry liên tục có giúp không?
+**Question 2.** TCP connection succeeds, but the TLS certificate is untrusted; will repeated retries help?
 
-**Đáp án:** Không. Cần kiểm tra certificate chain, truststore, hostname và chính sách TLS; timeout/retry không thay thế việc xác minh certificate.
+**Answer:** No. Check the certificate chain, truststore, hostname, and TLS policy; timeouts/retries cannot replace certificate validation.
 
-**Câu 3.** Connect timeout, read timeout và search time limit có giống nhau không?
+**Question 3.** Are connect timeout, read timeout, and search time limit the same thing?
 
-**Đáp án:** Không. Connect timeout bảo vệ giai đoạn mở kết nối, read timeout bảo vệ giai đoạn chờ phản hồi theo provider, search time limit áp dụng cho xử lý truy vấn Search.
+**Answer:** No. Connect timeout bounds connection establishment, read timeout bounds provider response waiting, and search time limit applies to Search query processing.
 
-**Câu 4.** Mã LDAP `timeLimitExceeded (3)` có nhất thiết được nhận mỗi khi client gặp `SocketTimeoutException` không?
+**Question 4.** Is LDAP code `timeLimitExceeded (3)` guaranteed to be received whenever a client hits `SocketTimeoutException`?
 
-**Đáp án:** Không. Client có thể timeout ở socket trước khi nhận bất kỳ LDAP response nào; không có result code từ server để đọc.
+**Answer:** No. The client can time out at the socket before receiving any LDAP response; there may be no server result code to read.
 
-**Câu 5.** Vì sao một API read-only có thể retry có giới hạn, còn Add/Modify/Delete cần cẩn thận hơn?
+**Question 5.** Why can a read-only API use bounded retries, while Add/Modify/Delete require extra caution?
 
-**Đáp án:** Thao tác ghi có thể đã tạo tác dụng phụ dù phản hồi thất lạc. Cần đối soát trạng thái hoặc dùng thiết kế idempotent trước khi gửi lại.
+**Answer:** Write operations may have already produced side effects even when the response is lost. State reconciliation or an idempotent design is needed before resending.
 
-**Câu 6.** `ServiceUnavailableException` và `CommunicationException` có đồng nghĩa không?
+**Question 6.** Are `ServiceUnavailableException` and `CommunicationException` synonymous?
 
-**Đáp án:** Không. Chúng đại diện cho những nhóm lỗi LDAP khác nhau, dù có thể đều khiến phụ thuộc LDAP không khả dụng với ứng dụng.
+**Answer:** No. They represent distinct LDAP error categories, even though both can render the LDAP dependency unavailable to the application.
 
-**Câu 7.** Khi search không trả entry và khi LDAP server không kết nối được, có nên cùng trả `Optional.empty()` không?
+**Question 7.** Should an empty search result and an unreachable LDAP server both return `Optional.empty()`?
 
-**Đáp án:** Không. “Không có entry” là trạng thái nghiệp vụ hợp lệ trong phạm vi truy vấn, còn lỗi kết nối phải được báo và giám sát riêng.
+**Answer:** No. "No matching entry" is a valid business outcome within the query scope, whereas connection failures must be surfaced and monitored separately.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): cấu hình `ContextSource`, `LdapTemplate`, tìm kiếm và exception.
-- [Spring LDAP API — `CommunicationException`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/CommunicationException.html): exception Spring LDAP liên quan giao tiếp.
-- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): thao tác lookup/search/modify và chuyển đổi exception.
-- [Spring LDAP API — `LdapContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/LdapContextSource.html): cấu hình và vòng đời nguồn LDAP context.
-- [Java SE JNDI — `javax.naming.CommunicationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/CommunicationException.html): checked exception ở tầng JNDI.
-- [Java SE JNDI — `SearchControls`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): cấu hình scope, count limit và time limit.
-- [Oracle JNDI LDAP Provider Guide](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap.html): các property đặc thù của JNDI LDAP provider, gồm kết nối và read timeout.
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): thông điệp Search và resultCode như `timeLimitExceeded`, `busy`, `unavailable`.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): bảo mật xác thực LDAP và bảo vệ kết nối.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource` configuration, `LdapTemplate`, querying, and exceptions.
+- [Spring LDAP API — `CommunicationException`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/CommunicationException.html): Spring LDAP communication exception.
+- [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): lookup/search/modify operations and exception translation.
+- [Spring LDAP API — `LdapContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/LdapContextSource.html): configuration and lifecycle of the LDAP context source.
+- [Java SE JNDI — `javax.naming.CommunicationException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/CommunicationException.html): JNDI-layer checked exception.
+- [Java SE JNDI — `SearchControls`](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/SearchControls.html): configuring scope, count limit, and time limit.
+- [Oracle JNDI LDAP Provider Guide](https://docs.oracle.com/javase/8/docs/technotes/guides/jndi/jndi-ldap.html): JNDI LDAP provider-specific properties, including connect and read timeouts.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search messages and resultCodes such as `timeLimitExceeded`, `busy`, and `unavailable`.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): LDAP authentication security and connection protection.
 
-**Ghi nhớ:** `CommunicationException` là tín hiệu cần điều tra đường giao tiếp với LDAP; **timeout** là một nhóm hiện tượng với nhiều giai đoạn và nguyên nhân. Phân biệt connect/read/search timeout, truy ngược root cause, đặt deadline và retry có giới hạn, bảo vệ TLS/pooling, và luôn đối soát kết quả trước khi thử lại thao tác ghi đã có thể được server thực hiện.
+**Remember:** `CommunicationException` is a signal to investigate the communication path to LDAP; **timeouts** encompass multiple stages and causes. Distinguish connect/read/search timeouts, trace the root cause, enforce overall deadlines and bounded retries, secure TLS/pooling, and always reconcile state before retrying write operations that the server may have already executed.

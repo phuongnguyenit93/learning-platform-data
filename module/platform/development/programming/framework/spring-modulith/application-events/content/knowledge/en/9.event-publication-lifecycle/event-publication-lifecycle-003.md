@@ -1,57 +1,57 @@
-# Nhận event
+# Receiving Events
 
-Trong Spring Modulith, một module có thể phát sự kiện nghiệp vụ bằng `ApplicationEventPublisher`, nhưng **được phát không đồng nghĩa với đã được nhận và xử lý thành công**. Việc nhận event phụ thuộc vào loại listener, transaction của producer, cơ chế gọi đồng bộ hay bất đồng bộ và trạng thái của tiến trình. Khi nhiều module cùng nghe một event, mỗi module nhận có kết quả xử lý độc lập.
+In Spring Modulith, a module can publish a business event using `ApplicationEventPublisher`, but **being published does not mean it has been received and processed successfully**. Event reception depends on the listener type, the producer's transaction, synchronous vs. asynchronous invocation, and process state. When multiple modules listen to the same event, each receiving module has an independent processing outcome.
 
-Bài này thuộc chương **Chu kỳ phát hành** của **SPRING_MODULITH_APPLICATION_EVENTS**. Trọng tâm là **bước nhận event** trong quá trình giao tiếp giữa các module Spring Modulith: listener được lựa chọn và gọi như thế nào; khi nào nó chạy sau commit; cách Event Publication Registry hỗ trợ khôi phục lần giao chưa hoàn tất; và làm sao kiểm thử, quan sát, chống xử lý trùng khi event được giao lại. Những cơ chế này giúp giảm phụ thuộc giữa module mà vẫn bảo vệ ranh giới nghiệp vụ.
+This lesson belongs to the **Event Publication Lifecycle** chapter of **SPRING_MODULITH_APPLICATION_EVENTS**. The focus is on the **event reception step** in inter-module communication with Spring Modulith: how listeners are selected and invoked; when they run after commit; how the Event Publication Registry supports recovering incomplete deliveries; and how to test, observe, and prevent duplicate processing when an event is redelivered. These mechanisms help reduce coupling between modules while protecting business boundaries.
 
-Sau khi học, bạn cần phân biệt rõ **publish → đủ điều kiện được giao → listener bắt đầu → ghi hiệu ứng nghiệp vụ → publication hoàn tất**. Bạn cũng cần nhận diện lúc nào có thể nói một listener đã xử lý thành công, điều gì còn thiếu khi chỉ nhìn log “event received”, và làm thế nào chứng minh khả năng khôi phục khi consumer gặp lỗi.
+After studying this lesson, you should clearly distinguish **publish → eligible for delivery → listener starts → business effect committed → publication completed**. You should also recognize when a listener can be considered to have succeeded, what is missing if you only see an "event received" log, and how to prove recoverability when a consumer fails.
 
-## 1. “Nhận event” nghĩa là gì?
+## 1. What does "receiving an event" mean?
 
-Giả sử module `orders` công bố `OrderPaid` sau khi một đơn được ghi nhận thanh toán. Hai module `loyalty` và `notifications` có listener tương ứng. Các hành động sau là **những mốc khác nhau**:
+Suppose the `orders` module publishes `OrderPaid` after a payment is recorded for an order. Two modules, `loyalty` and `notifications`, have corresponding listeners. The following actions are **distinct milestones**:
 
-| Mốc | Bên thực hiện | Điều có thể khẳng định |
+| Milestone | Performing party | What can be asserted |
 | --- | --- | --- |
-| **Tạo event** | `orders` | Có đối tượng `OrderPaid` trong bộ nhớ; transaction chưa chắc commit |
-| **Publish event** | `orders` gọi `publishEvent` | Event được chuyển cho cơ chế phân phối sự kiện trong ứng dụng |
-| **Đủ điều kiện giao** | Spring chọn listener theo loại event và phase | Listener có cơ hội được gọi theo quy tắc cấu hình |
-| **Listener bắt đầu** | `loyalty` hoặc `notifications` | Một lần thực thi consumer đã bắt đầu; chưa chứng minh hiệu ứng hoàn tất |
-| **Hiệu ứng nghiệp vụ commit** | Consumer | Dữ liệu hoặc yêu cầu gửi của consumer đã được ghi thành công theo transaction tương ứng |
-| **Publication được đánh dấu hoàn tất** | Hạ tầng publication, nếu được cấu hình | Registry đã ghi nhận listener tương ứng hoàn tất |
+| **Event created** | `orders` | An `OrderPaid` object exists in memory; transaction may not have committed yet |
+| **Event published** | `orders` calls `publishEvent` | The event is handed to the application's event distribution mechanism |
+| **Eligible for delivery** | Spring selects listeners by event type and phase | The listener has an opportunity to be invoked according to configured rules |
+| **Listener starts** | `loyalty` or `notifications` | A consumer execution has begun; does not prove the effect completed |
+| **Business effect commits** | Consumer | Consumer data or outbound request has been written successfully in its corresponding transaction |
+| **Publication marked completed** | Publication infrastructure, if configured | The registry has recorded that the corresponding listener completed |
 
-**Nhận event** trong nghĩa hẹp là *listener bắt đầu được gọi với payload phù hợp*. Trong nghĩa vận hành, người ta thường muốn biết thêm *listener có xử lý thành công hay không*. Hai việc này không thể đồng nhất.
+**Receiving an event** in the narrow sense means *a listener begins being invoked with a matching payload*. In an operational sense, teams usually also want to know *whether the listener processed it successfully*. These two things cannot be equated.
 
-Một listener có thể nhận `OrderPaid`, ghi log rồi ném exception khi cập nhật cơ sở dữ liệu. Khi đó log chứng minh **có lời gọi vào consumer**, nhưng không chứng minh điểm thưởng đã được cộng. Ngay cả khi consumer đã commit hiệu ứng, tiến trình vẫn có thể dừng trước khi hạ tầng kịp ghi nhận publication hoàn tất, dẫn đến khả năng giao lại.
+A listener can receive `OrderPaid`, write a log, and then throw an exception when updating the database. In that case, the log proves **the consumer was invoked**, not that loyalty points were granted. Even after the consumer commits its effect, the process may still stop before infrastructure records publication completion, leading to potential redelivery.
 
 ~~~mermaid
 flowchart TD
-    A["Producer tạo OrderPaid"] --> B["publishEvent(OrderPaid)"]
-    B --> C{"Listener có phù hợp<br/>và phase được kích hoạt?"}
-    C -->|Không| X["Listener không được gọi"]
-    C -->|Có| D["Listener bắt đầu nhận"]
-    D --> E{"Xử lý nghiệp vụ thành công?"}
-    E -->|Có| F["Transaction consumer commit"]
-    F --> G["Publication được ghi hoàn tất<br/>nếu có registry"]
-    E -->|Không| H["Lỗi hoặc publication chưa hoàn tất"]
-    H --> I["Khôi phục/resubmit khi đã cấu hình"]
+    A["Producer creates OrderPaid"] --> B["publishEvent(OrderPaid)"]
+    B --> C{"Listener matches<br/>and phase triggers?"}
+    C -->|No| X["Listener is not invoked"]
+    C -->|Yes| D["Listener starts receiving"]
+    D --> E{"Business processing succeeds?"}
+    E -->|Yes| F["Consumer transaction commits"]
+    F --> G["Publication marked completed<br/>if registry is configured"]
+    E -->|No| H["Failure or incomplete publication"]
+    H --> I["Recovery/resubmission when configured"]
     I --> D
 ~~~
 
-Sơ đồ thể hiện **một nhánh listener**, không phải quy tắc toàn bộ ứng dụng phải chạy tuần tự. Hai consumer của cùng event có thể thực thi song song và kết thúc tại những thời điểm khác nhau.
+The diagram illustrates **one listener branch**, not a rule that the whole application runs sequentially. Two consumers of the same event may execute concurrently and finish at different times.
 
-## 2. Ai quyết định listener nào nhận event?
+## 2. Who decides which listener receives an event?
 
-Trong Spring, `ApplicationEventPublisher` phát application event. Hạ tầng sự kiện tìm và gọi các listener tương ứng đã được đăng ký trong **application context**, chẳng hạn phương thức có `@EventListener` hoặc `@TransactionalEventListener`. Spring Modulith dựa trên cơ chế này và bổ sung những tiện ích cho giao tiếp giữa các module.
+In Spring, `ApplicationEventPublisher` emits application events. The event infrastructure locates and invokes matching listeners registered in the **application context**, such as methods annotated with `@EventListener` or `@TransactionalEventListener`. Spring Modulith builds on this mechanism and adds capabilities for inter-module communication.
 
-Một listener chỉ có thể nhận event nếu đáp ứng các điều kiện căn bản:
+A listener can only receive an event if it meets these fundamental conditions:
 
-1. Bean chứa listener đã được Spring phát hiện, khởi tạo và quản lý trong application context.
-2. Phương thức listener được đăng ký đúng annotation, chữ ký và kiểu sự kiện.
-3. Event được publish qua đúng application context chứa listener đó.
-4. Với transactional listener, phase của transaction tương ứng thực sự xảy ra.
-5. Không có cấu hình lọc hoặc điều kiện nào loại bỏ lời gọi dành cho listener.
+1. The bean containing the listener has been discovered, instantiated, and managed by Spring in the application context.
+2. The listener method is registered with the right annotation, signature, and event type.
+3. The event is published through the same application context that holds the listener.
+4. For transactional listeners, the corresponding transaction phase actually occurs.
+5. No filter or condition excludes invocation for that listener.
 
-Ví dụ nhận đồng bộ đơn giản:
+Example of a simple synchronous listener:
 
 ~~~java
 package com.example.shop.reporting.internal;
@@ -70,13 +70,13 @@ class OrderPaidLogListener {
 }
 ~~~
 
-Nếu `orders` phát một đối tượng `OrderPaid`, listener trên là ứng viên phù hợp theo kiểu tham số. Với cấu hình multicaster mặc định của Spring, listener `@EventListener` thông thường chạy **đồng bộ trong luồng publish**. Nếu một listener đồng bộ ném exception, lỗi có thể truyền ngược về producer và ảnh hưởng transaction đang chạy.
+If `orders` publishes an `OrderPaid` object, the listener above is a matching candidate by parameter type. With Spring's default multicaster configuration, a plain `@EventListener` runs **synchronously on the publisher's thread**. If a synchronous listener throws an exception, the error can propagate back to the producer and affect the active transaction.
 
-Đừng dùng `System.out.println` ở ví dụ trên làm bằng chứng đạt yêu cầu giao sự kiện đáng tin cậy: nó chỉ cho thấy lời gọi vào listener, còn dữ liệu đã commit hay publication đã hoàn tất phải kiểm tra riêng.
+Do not use `System.out.println` from the example above as evidence of reliable event delivery: it only shows that the listener was entered, whereas committed data and completed publications must be verified separately.
 
-### Có nhiều consumer cùng nhận thì sao?
+### What if multiple consumers receive the same event?
 
-Giả sử có ba listener:
+Suppose there are three listeners:
 
 ~~~text
 orders publishes OrderPaid
@@ -88,33 +88,33 @@ orders publishes OrderPaid
     +--> reporting.on(OrderPaid)
 ~~~
 
-Đây là kiểu **fan-out**: ba consumer quan tâm cùng một sự kiện, và mỗi consumer sở hữu phản ứng của mình. Không giống **competing consumers** trong một hàng đợi chia tải, việc `loyalty` nhận event không khiến `notifications` mất quyền nhận event đó.
+This is a **fan-out** pattern: three consumers are interested in the same event, and each owns its own reaction. Unlike **competing consumers** on a work-sharing queue, `loyalty` receiving the event does not deprive `notifications` of receiving it.
 
-| Tình huống | Kết quả cần hiểu |
+| Scenario | Outcome to understand |
 | --- | --- |
-| Ba listener phù hợp kiểu `OrderPaid` | Cả ba có thể được gọi theo cơ chế listener đã cấu hình |
-| Chỉ `loyalty` lỗi | Không suy ra `notifications` cũng lỗi; trạng thái thực tế tùy kiểu xử lý |
-| Thêm `fraud-monitoring` listener | Producer có thể tiếp tục publish cùng contract mà không import implementation mới |
-| Không có listener nào phù hợp | Publish có thể kết thúc mà không có hiệu ứng consumer |
-| Listener nằm ngoài application context hoặc bean chưa được quét | Annotation trong source code không đủ để đăng ký nhận |
+| Three listeners match `OrderPaid` | All three can be invoked according to the configured listener mechanism |
+| Only `loyalty` fails | Do not assume `notifications` also failed; actual state depends on the processing mode |
+| Add a `fraud-monitoring` listener | Producer can keep publishing the same contract without importing the new implementation |
+| No matching listener exists | Publish may finish with no consumer effect |
+| Listener is outside the application context or bean is not scanned | An annotation in source code is not enough to register reception |
 
-Với listener đồng bộ thông thường, exception có thể khiến quá trình phân phối bị ngắt; đừng hứa rằng mọi listener phía sau chắc chắn đã được gọi. Với các listener hậu commit bất đồng bộ, lịch thực thi và trạng thái của từng consumer được tách hơn; vẫn phải dựa vào bằng chứng khi khẳng định đã hoàn tất.
+With plain synchronous listeners, an exception can interrupt dispatching; do not promise that every subsequent listener was definitely called. With asynchronous after-commit listeners, each consumer's execution schedule and state are more isolated; even then, rely on concrete evidence when claiming completion.
 
-## 3. Nhận trong lúc publish hay sau khi commit?
+## 3. Receive during publish or after commit?
 
-Đây là quyết định ảnh hưởng trực tiếp tới tính đúng đắn của luồng event. Một event có thể được tạo và publish **trong transaction nguồn**, nhưng listener được gọi trước hay sau commit phụ thuộc vào annotation.
+This decision directly affects the correctness of an event flow. An event may be created and published **inside the source transaction**, but whether a listener runs before or after commit depends on its annotation.
 
-| Cơ chế | Thời điểm nhận thường gặp | Có bảo đảm sau commit? | Có tự mở transaction mới? |
+| Mechanism | Typical reception timing | Guaranteed after commit? | Automatically opens a new transaction? |
 | --- | --- | --- | --- |
-| `@EventListener` | Ngay khi publish, đồng bộ với multicaster mặc định | **Không** | **Không** |
-| `@TransactionalEventListener` mặc định | `AFTER_COMMIT` của transaction nguồn | **Có**, nếu thực sự có transaction và commit | **Không** |
-| `@TransactionalEventListener(phase = BEFORE_COMMIT)` | Trước commit | **Không** | **Không** |
-| `@TransactionalEventListener(phase = AFTER_ROLLBACK)` | Sau rollback | Dành cho nhánh rollback | **Không** |
-| `@ApplicationModuleListener` | Sau commit, bất đồng bộ, trong transaction riêng | **Có** theo cấu hình chuẩn | **Có**, với `REQUIRES_NEW` |
+| `@EventListener` | Immediately on publish, synchronously with default multicaster | **No** | **No** |
+| Default `@TransactionalEventListener` | `AFTER_COMMIT` of the source transaction | **Yes**, if a transaction exists and commits | **No** |
+| `@TransactionalEventListener(phase = BEFORE_COMMIT)` | Before commit | **No** | **No** |
+| `@TransactionalEventListener(phase = AFTER_ROLLBACK)` | After rollback | For the rollback branch | **No** |
+| `@ApplicationModuleListener` | After commit, asynchronously, in its own transaction | **Yes** under standard configuration | **Yes**, with `REQUIRES_NEW` |
 
-`@ApplicationModuleListener` là annotation tiện ích của Spring Modulith, kết hợp xử lý sự kiện transactional, bất đồng bộ và transaction mới cho consumer. Nó phù hợp với nhiều phản ứng độc lập giữa module, ví dụ cộng điểm sau khi đơn đã commit.
+`@ApplicationModuleListener` is a Spring Modulith convenience annotation combining transactional event handling, asynchronous execution, and a fresh transaction for the consumer. It fits independent cross-module reactions, such as awarding points after an order commits.
 
-### Khi transaction nguồn rollback
+### When the source transaction rolls back
 
 ~~~mermaid
 sequenceDiagram
@@ -124,18 +124,18 @@ sequenceDiagram
     participant Tx as @ApplicationModuleListener
     participant DB as Database
 
-    P->>DB: Bắt đầu T1, lưu trạng thái PAID
+    P->>DB: Start T1, save PAID status
     P->>Spring: publishEvent(OrderPaid)
-    Spring->>Sync: Gọi listener đồng bộ
-    Sync-->>Spring: Đã chạy trước commit
-    P->>DB: Rollback T1
-    Note over Spring,Tx: Không có pha AFTER_COMMIT
-    Note over Tx: Listener hậu commit không chạy
+    Spring->>Sync: Invoke synchronous listener
+    Sync-->>Spring: Ran before commit
+    P->>DB: Roll back T1
+    Note over Spring,Tx: No AFTER_COMMIT phase occurs
+    Note over Tx: After-commit listener does not run
 ~~~
 
-Nếu email được gửi ngay trong `@EventListener`, email đã gửi không thể được rollback theo database. Nếu email chỉ được gửi từ `@ApplicationModuleListener` sau commit, luồng rollback sẽ không kích hoạt phản ứng đó.
+If an email is sent immediately inside `@EventListener`, the sent email cannot be rolled back along with the database. If the email is sent only from `@ApplicationModuleListener` after commit, the rollback path will not trigger that reaction.
 
-### Khi transaction nguồn commit
+### When the source transaction commits
 
 ~~~mermaid
 sequenceDiagram
@@ -144,26 +144,26 @@ sequenceDiagram
     participant Spring as Spring event infrastructure
     participant L as loyalty / Consumer
 
-    P->>DB: Cập nhật đơn trong T1
+    P->>DB: Update order in T1
     P->>Spring: publishEvent(OrderPaid)
     P->>DB: Commit T1
-    Spring-->>L: Gọi listener sau commit
-    L->>DB: Ghi ledger trong transaction T2
+    Spring-->>L: Invoke after-commit listener
+    L->>DB: Write ledger in transaction T2
     DB-->>L: Commit T2
-    L-->>Spring: Listener trả về thành công
+    L-->>Spring: Listener returns successfully
 ~~~
 
-Mốc **listener trả về** chưa chắc là cùng mốc với **registry ghi nhận publication hoàn tất**. Nếu có hạ tầng registry, việc cập nhật completion là một bước riêng; nếu không có registry, ứng dụng cần cơ chế khác để theo dõi hiệu ứng hậu commit.
+The point when **the listener returns** is not necessarily the same moment **the registry records publication completion**. If registry infrastructure is present, updating completion is a separate step; without a registry, the application needs another mechanism to track after-commit effects.
 
-### Khi publish ngoài transaction
+### When published outside a transaction
 
-`@TransactionalEventListener` mặc định không thực thi nếu không có transaction phù hợp. Tùy mục tiêu, có thể bật `fallbackExecution` để listener chạy khi không có transaction; tuy nhiên khi đó phải hiểu rõ rằng nhánh fallback **không được bảo vệ bởi cam kết “transaction nguồn đã commit”**.
+`@TransactionalEventListener` does not execute by default when there is no active transaction. Depending on requirements, `fallbackExecution` can be enabled to run without a transaction; however, understand that the fallback branch is **not protected by the guarantee that "the source transaction committed."**
 
-Vì vậy, trước khi điều tra một listener “không nhận event”, hãy xác minh **đường gọi producer thực sự chạy trong transaction**. Ví dụ phương thức `@Transactional` bị gọi nội bộ theo self-invocation mà proxy giao dịch không được áp dụng có thể khiến giả định về transaction sai.
+Therefore, before investigating why a listener "is not receiving events," verify that **the producer call path truly runs inside a transaction**. For example, an internal self-invocation of a `@Transactional` method bypassing the transaction proxy can invalidate assumptions about an active transaction.
 
-## 4. Chuẩn bị event contract để consumer nhận đúng dữ liệu
+## 4. Preparing the event contract so consumers receive the right data
 
-Mọi consumer đều cần một hợp đồng rõ ràng. Trong ví dụ bán hàng, `orders` sở hữu `OrderPaid`; các module nhận không nên phụ thuộc vào JPA entity hoặc repository nội bộ của `orders`.
+Every consumer needs a clear contract. In the e-commerce example, `orders` owns `OrderPaid`; receiving modules should not depend on `orders`' internal JPA entities or repositories.
 
 ~~~java
 package com.example.shop.orders.events;
@@ -180,14 +180,14 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Có thể công bố package chứa event bằng named interface:
+You can expose the event package via a named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ~~~
 
-Đối với module `loyalty`, có thể giới hạn quyền phụ thuộc:
+For the `loyalty` module, you can restrict allowed dependencies:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -196,25 +196,25 @@ package com.example.shop.orders.events;
 package com.example.shop.loyalty;
 ~~~
 
-`orders::events` là định danh minh họa khi module có tên mặc định `orders`. Nếu project thay đổi tên module, cần dùng đúng định danh đã được Spring Modulith nhận diện. `@NamedInterface` và `allowedDependencies` giúp **kiểm soát phụ thuộc mã nguồn**; chúng không tự chọn phase, không biến event thành message ngoài JVM và không bảo đảm delivery.
+`orders::events` is an illustrative identifier when the module has the default name `orders`. If a project customizes module names, use the exact identifier recognized by Spring Modulith. `@NamedInterface` and `allowedDependencies` **enforce source-code dependency rules**; they do not choose the transaction phase, turn events into out-of-JVM messages, or guarantee delivery.
 
-### Những gì contract nên cung cấp
+### What the contract should provide
 
-| Field | Ý nghĩa | Consumer sử dụng để |
+| Field | Meaning | Used by consumers to |
 | --- | --- | --- |
-| `eventId` | Một lần xảy ra event | Correlation, chống nhận trùng, liên kết publication |
-| `orderId` | Aggregate nguồn | Liên hệ nghiệp vụ và truy vết |
-| `customerId` | Khách hàng liên quan | Xác định sổ điểm hoặc đối tượng thông báo |
-| `paymentId` | Giao dịch đã được xác thực | Đối chiếu với khóa nghiệp vụ; hỗ trợ chống ghi nhận thanh toán lặp |
-| `occurredAt` | Lúc producer tạo event cho transition được chấp nhận | Đo độ trễ và giải thích mốc nghiệp vụ |
+| `eventId` | A single event occurrence | Correlate, prevent duplicate reception, link publications |
+| `orderId` | Source aggregate | Connect business context and trace |
+| `customerId` | Associated customer | Identify loyalty ledger or notification recipient |
+| `paymentId` | Verified transaction | Cross-check business key; help prevent duplicate payment recording |
+| `occurredAt` | When the producer created the event for an accepted transition | Measure latency and explain business timing |
 
-Không truyền entity JPA đang ở trạng thái managed, session hoặc các đối tượng nội bộ vào event. Một listener chạy bất đồng bộ sau commit không nên phụ thuộc vào lazy loading qua persistence context của producer, vốn có thể đã đóng.
+Do not pass managed JPA entities, sessions, or internal objects inside an event. An asynchronous after-commit listener must not rely on lazy loading through the producer's persistence context, which may already be closed.
 
-**`occurredAt` không phải `receivedAt` hay `processedAt`.** Một lần retry sẽ tạo thời điểm nhận mới, nhưng vẫn là cùng occurrence nghiệp vụ, cùng `eventId`.
+**`occurredAt` is not `receivedAt` or `processedAt`.** A retry creates a new reception timestamp, yet it remains the same business occurrence with the same `eventId`.
 
-## 5. Producer gửi event để consumer nhận sau commit
+## 5. Producer emits an event for after-commit consumer reception
 
-Một producer mẫu:
+An example producer:
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -247,7 +247,7 @@ public class OrderPaymentService {
     public void recordVerifiedPayment(UUID orderId, UUID paymentId) {
         Order order = orders.findById(orderId).orElseThrow();
 
-        // Domain method minh họa: false nếu paymentId đã được ghi nhận.
+        // Illustrative domain method: returns false if paymentId was already recorded.
         if (!order.markPaidIfNew(paymentId)) {
             return;
         }
@@ -265,15 +265,15 @@ public class OrderPaymentService {
 }
 ~~~
 
-`Order`, `OrderRepository` và `markPaidIfNew` là thành phần nghiệp vụ minh họa cần tự xây dựng; đoạn code giả định payment đã được xác thực bằng nguồn đáng tin. `@Transactional` phải được Spring áp dụng thật, các thao tác lưu và publication phải tham gia transaction dự kiến.
+`Order`, `OrderRepository`, and `markPaidIfNew` are illustrative business components that must be implemented; the snippet assumes payment has been verified from a trusted source. `@Transactional` must actually be applied by Spring, and both persistence and publication must participate in the intended transaction.
 
-**Điểm then chốt:** producer phát event **sau khi xác định transition hợp lệ** nhưng **trước khi transaction commit**. Nếu transaction rollback, listener hậu commit không chạy. Nếu application event được lưu bằng publication registry trong cùng transaction, bản ghi publication cũng không được commit khi T1 rollback.
+**Key point:** the producer publishes the event **after confirming a valid transition** and **before the transaction commits**. If the transaction rolls back, after-commit listeners do not run. If the application event is stored by the publication registry in the same transaction, the publication record does not commit either when T1 rolls back.
 
-Không nên đợi “đã gửi email xong” mới xem transition thanh toán là hợp lệ, nếu email vốn chỉ là phản ứng phụ trợ. Ngược lại, nếu một bước là bất biến bắt buộc trước khi xác nhận thanh toán, hãy tổ chức bước đó đồng bộ hoặc dùng quy trình trạng thái được điều phối rõ ràng.
+Do not wait until "email has been sent" before considering the payment transition valid if the email is purely an ancillary reaction. Conversely, if a step is a mandatory invariant before confirming payment, execute that step synchronously or use an explicitly orchestrated state workflow.
 
-## 6. Consumer nhận và xử lý event bằng `@ApplicationModuleListener`
+## 6. Consumer receives and processes the event with `@ApplicationModuleListener`
 
-Bây giờ triển khai module `loyalty`. Một listener tốt có trách nhiệm nhỏ: nhận contract, gọi service nghiệp vụ của module mình, và cho hạ tầng biết việc xử lý thành công **chỉ khi hiệu ứng thật sự hoàn tất theo định nghĩa của consumer**.
+Now implement the `loyalty` module. A well-structured listener has a focused job: accept the contract, invoke its module's business service, and signal success to infrastructure **only when the effect has genuinely completed according to the consumer's definition**.
 
 ~~~java
 package com.example.shop.loyalty.internal;
@@ -302,9 +302,9 @@ class AwardPointsOnOrderPaid {
 }
 ~~~
 
-`LoyaltyLedger.grantOnce` là phương thức **minh họa của module loyalty**, không phải API mặc định của Spring Modulith. Nó cần giao dịch và ràng buộc dữ liệu để chống cộng điểm trùng khi cùng event được nhận lại.
+`LoyaltyLedger.grantOnce` is an **illustrative method of the `loyalty` module**, not a built-in Spring Modulith API. It requires transactions and data constraints to prevent granting points twice when the same event is received again.
 
-Một listener thuộc module `notifications` có thể làm việc khác, độc lập với loyalty:
+A listener in the `notifications` module can do different work independently of `loyalty`:
 
 ~~~java
 package com.example.shop.notifications.internal;
@@ -333,38 +333,38 @@ class PaymentNotificationOnOrderPaid {
 }
 ~~~
 
-`enqueueOnce` nên tạo yêu cầu gửi thông báo có định danh và trạng thái trong storage của `notifications`. Nếu việc gửi email thực tế chạy ở bước sau, phải **phân biệt hoàn tất của listener “đã tạo yêu cầu gửi” với việc email provider đã gửi xong**. Đặt đúng tiêu chí thành công giúp tránh báo rằng người dùng đã nhận email khi ứng dụng mới ghi một yêu cầu gửi.
+`enqueueOnce` should create a notification request with an identifier and status in `notifications`' storage. If actual email sending runs in a subsequent step, **distinguish listener completion ("delivery request recorded") from the email provider having finished sending**. Setting the right completion criterion prevents reporting that the user already received an email when the application has only persisted an outbound request.
 
-### Consumer nhận event nhưng không nhất thiết xử lý ngay
+### The consumer receives the event, but does not necessarily process it immediately
 
-Vì `@ApplicationModuleListener` chạy bất đồng bộ, API gọi producer có thể trả kết quả khi `loyalty` chưa cập nhật điểm. Đây là **eventual consistency**.
+Because `@ApplicationModuleListener` runs asynchronously, the API invoking the producer may return before `loyalty` has updated points. This is **eventual consistency**.
 
-Ở thời điểm `orders` đã commit, có thể xảy ra:
+At the moment `orders` commits, you might observe:
 
 ~~~text
 orders: PAID
-loyalty: chưa có điểm
-notifications: đã có yêu cầu gửi
-reporting: đang đợi xử lý
+loyalty: points not added yet
+notifications: delivery request recorded
+reporting: waiting to process
 ~~~
 
-Đó có thể là trạng thái hợp lệ trong khoảng thời gian ngắn nếu nghiệp vụ chấp nhận độ trễ. Giao diện người dùng nên thể hiện trạng thái rõ ràng, chẳng hạn “điểm thưởng đang được cập nhật”. Không nên kiểm tra bảng loyalty ngay sau HTTP response rồi kết luận event “không nhận” nếu listener vốn được xử lý bất đồng bộ.
+This can be a completely valid state for a brief window if business requirements tolerate the delay. The user interface should reflect the status clearly, such as "reward points are being updated." Do not query the loyalty table right after the HTTP response and conclude the event "was not received" if the listener is designed to run asynchronously.
 
-## 7. Event Publication Registry: được giao, còn chờ và hoàn tất
+## 7. Event Publication Registry: delivered, pending, and completed
 
-**Event Publication Registry** hỗ trợ theo dõi các publication dành cho những transactional listener phù hợp. Khi được cấu hình với một repository bền vững (ví dụ tích hợp JDBC hoặc JPA thích hợp), registry có thể ghi nhận ý định giao event cho từng listener trong transaction của publisher và đánh dấu hoàn tất sau khi listener xử lý thành công.
+The **Event Publication Registry** helps track publications destined for matching transactional listeners. When configured with a durable repository (such as an appropriate JDBC or JPA integration), the registry can record the intent to deliver an event to each listener inside the publisher's transaction and mark it completed once the listener succeeds.
 
-Quan trọng: **trạng thái “đã nhận” trong mô tả sau là một mốc logic**, không phải lời khẳng định mọi phiên bản hoặc repository Spring Modulith đều có cột/enum `RECEIVED`. Schema và API trạng thái cụ thể phụ thuộc phiên bản và integration được chọn.
+Important: **the "received" status described below is a logical milestone**, not a claim that every Spring Modulith version or repository has a `RECEIVED` column or enum. Exact schemas and status APIs depend on the chosen version and integration.
 
-| Mốc logic | Ý nghĩa cho một publication | Điều gì có thể xảy ra tiếp? |
+| Logical milestone | Meaning for a publication | What can happen next? |
 | --- | --- | --- |
-| **Dự kiến giao** | Registry ghi ý định giao cho listener khi publisher phát event trong transaction | Transaction nguồn có thể commit hoặc rollback |
-| **Đã commit và còn chờ** | Bản ghi publication tồn tại bền vững sau commit | Listener được kích hoạt hoặc tiến trình bị dừng |
-| **Đã bắt đầu xử lý** | Listener được gọi với payload | Có thể thành công, lỗi hoặc bị dừng giữa chừng |
-| **Hoàn tất** | Listener trả về thành công theo cơ chế theo dõi và registry ghi completion | Công việc của publication đó được xem là hoàn thành |
-| **Chưa hoàn tất sau lỗi/crash** | Không có bằng chứng completion | Cần điều tra và có thể resubmit theo chiến lược phục hồi |
+| **Scheduled for delivery** | Registry records intent to deliver to a listener when the publisher emits the event inside a transaction | Source transaction may commit or roll back |
+| **Committed and pending** | Publication record exists durably after commit | Listener is triggered or process stops |
+| **Processing started** | Listener is invoked with the payload | May succeed, fail, or be interrupted midway |
+| **Completed** | Listener returns successfully per tracking mechanism and registry records completion | Work for that publication is considered done |
+| **Incomplete after failure/crash** | No completion recorded | Needs investigation and can be resubmitted per recovery strategy |
 
-Một event có **nhiều transactional listener** có thể dẫn đến **nhiều publication tương ứng**. Khi `loyalty` thành công nhưng `notifications` lỗi, trạng thái hoàn tất của `loyalty` không thể được dùng để coi `notifications` cũng đã xử lý.
+One event with **multiple transactional listeners** can produce **multiple corresponding publications**. When `loyalty` succeeds while `notifications` fails, `loyalty`'s completed status cannot be used to assume `notifications` also processed it.
 
 ~~~mermaid
 sequenceDiagram
@@ -374,48 +374,48 @@ sequenceDiagram
     participant L as loyalty listener
     participant N as notifications listener
 
-    O->>DB: Cập nhật Order (T1)
+    O->>DB: Update Order (T1)
     O->>R: publishEvent(OrderPaid)
-    R->>DB: Ghi publication cho L và N trong T1
+    R->>DB: Write publications for L and N in T1
     O->>DB: Commit T1
-    par Sau commit
-        R-->>L: Giao OrderPaid
-        L->>DB: Ghi điểm (T2)
-        L-->>R: Hoàn tất thành công
-        R->>DB: Đánh dấu publication L hoàn tất
+    par After commit
+        R-->>L: Deliver OrderPaid
+        L->>DB: Record points (T2)
+        L-->>R: Complete successfully
+        R->>DB: Mark publication L completed
     and
-        R-->>N: Giao OrderPaid
-        N-->>R: Lỗi trước khi hoàn tất
-        Note over R,N: Publication N còn chưa hoàn tất
+        R-->>N: Deliver OrderPaid
+        N-->>R: Failure before completion
+        Note over R,N: Publication N remains incomplete
     end
 ~~~
 
-Sơ đồ thể hiện mô hình có registry bền vững **đã được cấu hình phù hợp**. Các lời gọi đến listener sau commit không nhất thiết xảy ra trước hoặc sau HTTP response theo một thứ tự cố định.
+The diagram shows the model with a durable registry **properly configured**. After-commit listener invocations do not necessarily occur in a fixed order before or after the HTTP response.
 
-**Không tự động đánh đồng registry với broker:** registry theo dõi việc giao trong cơ chế Spring Modulith; nó không phải một Kafka topic, không có cùng ngữ nghĩa offset/partition/consumer group, và không tự chuyển `OrderPaid` đến ứng dụng khác chạy ngoài JVM.
+**Do not equate the registry with a broker:** the registry tracks delivery within Spring Modulith's mechanism; it is not a Kafka topic, does not carry offset/partition/consumer-group semantics, and does not automatically forward `OrderPaid` to another application running outside the JVM.
 
-### Khoảng trống quan trọng: listener làm xong nhưng registry chưa kịp ghi
+### Critical gap: listener finishes, but the registry has not recorded it yet
 
-Giả sử `loyalty` đã commit điểm thưởng, nhưng JVM dừng **trước khi bản ghi publication được đánh dấu hoàn tất**. Khi khởi động lại, registry có thể vẫn xem publication đó còn chờ. Một lần resubmit sẽ giao **cùng event** cho listener lần nữa.
+Suppose `loyalty` committed the reward points, but the JVM stops **before the publication record is marked completed**. Upon restart, the registry may still view that publication as pending. A resubmission will deliver **the same event** to the listener again.
 
-Vì vậy:
+Therefore:
 
-- Hoàn tất business side effect và ghi completion của registry **có thể là hai thao tác không nguyên tử với nhau**.
-- **At-least-once** là mô hình thiết kế an toàn khi có cơ chế giao lại.
-- Consumer phải được thiết kế **idempotent** để lần giao lại không tạo thêm tác động.
-- Nếu side effect là email hoặc HTTP ngoài hệ thống, phải đánh giá khả năng đã thành công bên ngoài nhưng chưa được ghi nhận ở trong.
+- Completing the business side effect and recording completion in the registry **can be non-atomic operations with respect to each other**.
+- **At-least-once** is the safe design model when a redelivery mechanism exists.
+- Consumers must be designed to be **idempotent** so redelivery causes no duplicate effect.
+- If the side effect is an external email or HTTP call, evaluate the case where it succeeded externally without being recorded internally.
 
-## 8. Vì sao nhận event cần idempotency?
+## 8. Why does receiving events require idempotency?
 
-Cùng `OrderPaid(eventId = E1)` có thể đến consumer hai lần. Một cách làm sai là tăng số điểm trực tiếp ở mỗi lần gọi:
+The same `OrderPaid(eventId = E1)` can reach a consumer twice. A flawed implementation increments points directly on every invocation:
 
 ~~~java
 void on(OrderPaid event) {
-    balance.addPoints(10); // Nhận lại E1 sẽ cộng thêm 10 điểm.
+    balance.addPoints(10); // Receiving E1 again adds 10 more points.
 }
 ~~~
 
-Consumer đúng hơn cần một dấu hiệu đã xử lý **được lưu bền vững**. Ví dụ một ledger:
+A safer consumer requires a **durably persisted** processed marker. For example, a ledger table:
 
 ~~~sql
 CREATE TABLE loyalty_awards (
@@ -427,49 +427,49 @@ CREATE TABLE loyalty_awards (
 );
 ~~~
 
-Trong **một transaction consumer**, xử lý cần bảo đảm rằng chỉ một lần chèn ledger cho `source_event_id` có thể dẫn tới cập nhật điểm. Có thể dùng cơ chế insert có xử lý xung đột của database hoặc unique constraint với nhánh “đã có thì bỏ qua”, đồng thời giữ thao tác ghi điểm trong cùng transaction.
+Within **a single consumer transaction**, processing must ensure that only one ledger insert for `source_event_id` can lead to a points update. You can use a database conflict-handling insert or a unique constraint with an "already exists, ignore" path while keeping the points update inside the same transaction.
 
 ~~~text
 on(OrderPaid E1):
     BEGIN TRANSACTION
-    thử ghi ledger với source_event_id = E1.eventId
-    nếu đã có:
-        kết thúc an toàn (hiệu ứng đã được xử lý)
-    nếu chèn mới thành công:
-        áp dụng điểm thưởng theo quy tắc
+    attempt to insert ledger row with source_event_id = E1.eventId
+    if already present:
+        finish safely (effect was already processed)
+    if new insert succeeded:
+        apply reward points per rules
     COMMIT
 ~~~
 
-Đây là **pseudocode**, không phải API Spring Modulith. Các thao tác phải được triển khai có tính nguyên tử theo database thực tế. Chỉ thực hiện `SELECT exists` rồi `INSERT` mà không có unique constraint vẫn có race condition khi hai worker xử lý trùng đồng thời.
+This is **pseudocode**, not a Spring Modulith API. Operations must be implemented atomically according to the actual database. Performing only `SELECT exists` followed by `INSERT` without a unique constraint still leaves a race condition when two workers process duplicates concurrently.
 
-### Hai kiểu trùng phải phân biệt
+### Two types of duplication to distinguish
 
-| Loại trùng | Ví dụ | Nơi xử lý chính |
+| Duplication type | Example | Primary place to handle |
 | --- | --- | --- |
-| **Cùng event được giao lại** | `eventId = E1` xuất hiện lần hai sau resubmit | Consumer chống trùng theo eventId/handler hoặc khóa hiệu ứng |
-| **Hai event khác nhau cho cùng nghiệp vụ** | Webhook thanh toán lặp làm producer phát `E1`, `E2` cho cùng paymentId | Producer chống transition lặp; consumer có thể thêm khóa nghiệp vụ nếu phù hợp |
+| **Same event redelivered** | `eventId = E1` arrives a second time after resubmission | Consumer deduplicates by `eventId`/handler or effect key |
+| **Two different events for the same business action** | Duplicate payment webhook causes producer to emit `E1`, `E2` for the same `paymentId` | Producer prevents duplicate transitions; consumer can add a business key if appropriate |
 
-Chống trùng bằng `eventId` không tự bảo vệ trường hợp producer tạo ra hai eventId khác nhau cho cùng thanh toán. Vì vậy ở producer cũng cần kiểm soát input lặp và transition dựa trên payment reference hoặc một khóa nghiệp vụ phù hợp.
+Deduplicating by `eventId` does not protect against a producer generating two distinct `eventId` values for the same payment. Therefore, the producer must also guard against duplicate inputs and transitions using a payment reference or an appropriate business key.
 
-Đối với `notifications`, nếu listener chỉ ghi **yêu cầu gửi** thì có thể chống trùng trong database riêng. Khi gửi email thật, nhà cung cấp có thể đã chấp nhận email nhưng tiến trình ngắt trước lúc lưu trạng thái; cần idempotency key nếu provider hỗ trợ, hoặc chiến lược reconciliation và công bố rõ giới hạn giao hàng trùng.
+For `notifications`, if the listener only records a **delivery request**, deduplication can live in its own database. When actually sending emails, the provider may accept the email right before the process crashes prior to saving status; use an idempotency key if the provider supports one, or a reconciliation strategy while clearly documenting duplicate-delivery boundaries.
 
-## 9. Lỗi khi nhận và xử lý: ai chịu trách nhiệm?
+## 9. Errors during reception and processing: who is responsible?
 
-Các lỗi thường gặp không giống nhau, nên cần phân loại trước khi retry.
+Common failures are not all alike, so classify them before retrying.
 
-| Tình huống | Dấu hiệu | Hướng xử lý |
+| Situation | Symptom | Mitigation |
 | --- | --- | --- |
-| **Listener không được đăng ký** | Không thấy phương thức nhận được gọi; có thể không có publication phù hợp | Kiểm tra bean scan, annotation, kiểu tham số và application context |
-| **Không có transaction phù hợp** | `@TransactionalEventListener` không chạy | Kiểm tra producer có transaction thật, phase và fallbackExecution |
-| **Producer rollback** | Không có phản ứng hậu commit | Đây là hành vi mong muốn; kiểm tra nguyên nhân rollback |
-| **Consumer thiếu dữ liệu/hợp đồng sai** | Deserialize hoặc logic nghiệp vụ lỗi, nếu có lớp lưu/đọc event | Sửa contract, dữ liệu hoặc cách diễn giải; tránh retry vô hạn lỗi vĩnh viễn |
-| **Database consumer tạm mất kết nối** | Listener ném exception sau commit | Giữ publication chưa hoàn tất và retry sau khi khôi phục |
-| **Side effect đã xảy ra nhưng completion lỗi** | Event có thể bị giao lại | Idempotency; kiểm tra trạng thái tác động thực tế |
-| **Consumer xử lý rất chậm** | Publication còn mở lâu, độ trễ tăng | Theo dõi bottleneck, giới hạn đồng thời và cảnh báo |
-| **Event bị giao lệch thứ tự** | Projection nhận trạng thái mới trước trạng thái cũ | Thiết kế version/transition guard hoặc điều phối thứ tự |
-| **Exception bị bắt rồi bỏ qua** | Registry có thể đánh dấu thành công dù nghiệp vụ thất bại | Chỉ trả thành công khi tiêu chí hoàn tất đã đạt; ném lỗi cần retry |
+| **Listener not registered** | Receiving method never called; no matching publication exists | Check bean scanning, annotations, parameter types, and application context |
+| **No active transaction** | `@TransactionalEventListener` never runs | Verify producer actually runs in a transaction, phase, and `fallbackExecution` |
+| **Producer rolled back** | No after-commit reaction | Expected behavior; investigate why the source rolled back |
+| **Consumer missing data / contract mismatch** | Deserialization or business logic failure, if events are persisted/read | Fix contract, data, or interpretation; avoid infinite retries on permanent errors |
+| **Consumer database temporarily unreachable** | Listener throws exception after commit | Keep publication incomplete and retry after recovery |
+| **Side effect succeeded, completion failed** | Event may be redelivered | Idempotency; verify actual state of the effect |
+| **Consumer processes very slowly** | Publications stay open long, latency climbs | Investigate bottlenecks, concurrency limits, and alerts |
+| **Events delivered out of order** | Projection receives newer state before older state | Add version/transition guards or explicit ordering orchestration |
+| **Exception caught and swallowed** | Registry may mark success despite business failure | Return normally only when completion criteria are met; propagate errors needing retry |
 
-Ví dụ **không nên làm**:
+Example of **what not to do**:
 
 ~~~java
 @ApplicationModuleListener
@@ -478,95 +478,95 @@ void on(OrderPaid event) {
         ledger.grantOnce(event.eventId(), event.orderId(), event.customerId());
     } catch (Exception failure) {
         log.warn("Cannot award points", failure);
-        // Nuốt lỗi: hạ tầng có thể coi listener đã hoàn thành.
+        // Swallowing the error: infrastructure may consider the listener completed.
     }
 }
 ~~~
 
-Với lỗi khiến điểm thưởng chưa được ghi, cần cho phép exception được ghi nhận như một lần xử lý thất bại, hoặc chuyển công việc sang một hàng đợi/yêu cầu bền vững thuộc consumer theo quy trình được định nghĩa. Đừng nuốt exception rồi hy vọng registry vẫn biết phải retry.
+When an error prevents reward points from being recorded, let the exception be recorded as a failed processing attempt, or route the work to a durable consumer-owned queue/request according to a defined workflow. Never swallow the exception and hope the registry still knows to retry.
 
-### Retry không đồng nghĩa tự động, vô hạn và an toàn
+### Retry does not mean automatic, infinite, and safe
 
-Spring Modulith hỗ trợ theo dõi publication chưa hoàn tất, nhưng **cần cấu hình lưu trữ và chính sách phục hồi/resubmit phù hợp**. Cách kích hoạt resubmission, các API vận hành, cấu hình khởi động lại và hành vi mặc định có thể thay đổi theo phiên bản, vì vậy phải kiểm tra dependency đang dùng.
+Spring Modulith supports tracking incomplete publications, yet **requires appropriate persistence and recovery/resubmission policies**. How resubmission is triggered, operational APIs, startup behavior, and defaults can vary across versions, so check the dependency version in use.
 
-Một chính sách vận hành nên trả lời:
+An operational policy should answer:
 
-1. Publication lỗi được phát hiện từ đâu và sau bao lâu?
-2. Lỗi nào có thể thử lại ngay, lỗi nào nên chờ với backoff, lỗi nào phải sửa dữ liệu?
-3. Ai chịu trách nhiệm giới hạn retry để không gây quá tải?
-4. Khi nào cảnh báo hoặc đưa publication vào luồng xử lý thủ công?
-5. Cách xác minh side effect trước khi giao lại nếu trạng thái hoàn tất không chắc chắn?
-6. Dấu hiệu nào chứng minh resubmit đã xử lý xong mà không tạo tác động trùng?
+1. Where are failed publications detected, and after how long?
+2. Which errors can be retried immediately, which should wait with backoff, and which require data repair?
+3. Who enforces retry limits to avoid overload?
+4. When do alerts fire or publications move to manual handling?
+5. How are side effects verified before redelivery if completion state is uncertain?
+6. What signal proves resubmission finished without creating duplicate effects?
 
-**Không sửa thủ công trạng thái publication thành “hoàn tất” chỉ để xóa cảnh báo** khi chưa xác định kết quả nghiệp vụ.
+**Never manually change a publication's status to "completed" just to clear an alert** without verifying the business outcome.
 
-## 10. Nhận event không mặc định bảo đảm thứ tự
+## 10. Receiving events does not guarantee ordering by default
 
-Giả sử `orders` lần lượt phát `OrderPaid` rồi `OrderRefunded`. Consumer `reporting` có thể nhận các event với độ trễ khác nhau vì bất đồng bộ, lỗi hoặc retry. Một publication cũ được giao lại sau khi publication mới đã được xử lý.
+Suppose `orders` emits `OrderPaid` followed by `OrderRefunded`. The `reporting` consumer may receive these events with differing delays due to async execution, failures, or retries. An older publication can be redelivered after a newer publication has already been processed.
 
 ~~~mermaid
 sequenceDiagram
     participant O as orders
     participant R as reporting listener
     O-->>R: OrderPaid (version 2)
-    Note over R: Tạm lỗi; chưa hoàn tất
+    Note over R: Temporary failure; incomplete
     O-->>R: OrderRefunded (version 3)
-    R->>R: Cập nhật trạng thái REFUNDED
+    R->>R: Update status to REFUNDED
     O-->>R: Resubmit OrderPaid (version 2)
-    R->>R: Bỏ qua cập nhật trạng thái cũ không hợp lệ
+    R->>R: Ignore invalid stale state update
 ~~~
 
-Đây là kịch bản minh họa rủi ro **out-of-order**, không phải cam kết Spring Modulith luôn đảo thứ tự. Nếu dữ liệu của consumer yêu cầu một tiến trình tuyến tính, dùng version tăng dần theo aggregate, điều kiện transition, optimistic locking hoặc workflow có điều phối rõ ràng. `occurredAt` giúp phân tích nhưng **timestamp một mình không đủ để bảo đảm thứ tự** khi đồng hồ lệch, độ phân giải thấp hoặc transaction commit theo thứ tự khác.
+This scenario illustrates the risk of **out-of-order delivery**, not a guarantee that Spring Modulith always reorders events. If consumer data requires linear progression, use monotonically increasing per-aggregate versions, transition guards, optimistic locking, or an explicitly orchestrated workflow. `occurredAt` helps analysis, but **timestamps alone cannot guarantee ordering** when clocks skew, resolution is coarse, or transactions commit in a different order.
 
-Không nên ngầm dựa vào thứ tự chạy của listener, tên method hay tốc độ thread để thực thi một bất biến nghiệp vụ.
+Do not implicitly rely on listener execution order, method names, or thread scheduling speed to enforce a business invariant.
 
-## 11. Quan sát việc nhận: log nào thực sự có giá trị?
+## 11. Observing reception: which logs actually matter?
 
-Một dòng log `Received event E1` hữu ích để biết listener đã bắt đầu, nhưng không đủ chẩn đoán vì sao sau đó khách hàng không có điểm thưởng. Nên quan sát xuyên các mốc.
+A log line like `Received event E1` helps confirm the listener started, but is not enough to diagnose why a customer did not receive points afterward. Observe across milestones.
 
-| Tín hiệu | Ghi ở đâu? | Câu hỏi nó trả lời |
+| Signal | Where to record | Question it answers |
 | --- | --- | --- |
-| `eventId`, `eventType`, `orderId` | Producer và mỗi consumer | Sự kiện nào đang được xét? |
-| `publishedAt` hoặc timestamp publication | Hạ tầng/event log | Publish xảy ra khi nào? |
-| `listenerName`, `receivedAt`, `attempt` | Consumer | Ai đã nhận, ở lần thứ mấy? |
-| `processedAt`, `outcome` | Consumer/ledger | Hiệu ứng đã hoàn tất chưa? |
-| Publication chưa hoàn tất | Registry/storage | Những listener nào còn công việc? |
-| Tuổi publication cũ nhất | Monitoring | Có công việc bị kẹt lâu không? |
-| Retry/error count theo listener | Log và metric | Lỗi nào lặp lại và ở đâu? |
-| Duplicate suppressed | Consumer | Idempotency có đang chặn nhận trùng? |
-| Correlation/trace ID | Các điểm giao nhận | Có thể lần theo một request tới từng consumer không? |
+| `eventId`, `eventType`, `orderId` | Producer and each consumer | Which event is under inspection? |
+| `publishedAt` or publication timestamp | Infrastructure/event log | When did publication happen? |
+| `listenerName`, `receivedAt`, `attempt` | Consumer | Who received it, and on which attempt? |
+| `processedAt`, `outcome` | Consumer/ledger | Did the effect complete? |
+| Incomplete publications | Registry/storage | Which listeners still have pending work? |
+| Oldest incomplete publication age | Monitoring | Is any work stuck for too long? |
+| Retry/error count per listener | Logs and metrics | Which errors repeat and where? |
+| Duplicate suppressed | Consumer | Is idempotency blocking duplicate reception? |
+| Correlation/trace ID | Delivery and reception points | Can a single request be traced to each consumer? |
 
-Hạn chế log toàn bộ payload có dữ liệu cá nhân hoặc dữ liệu thanh toán. `eventId` và định danh nghiệp vụ có quyền truy cập phù hợp thường đủ để tìm kiếm, đặc biệt khi có structured logging và tracing.
+Avoid logging full payloads containing personal or payment data. `eventId` and properly access-controlled business identifiers are usually sufficient for lookups, especially with structured logging and tracing.
 
-### Ba mức xác nhận nên phân biệt trong dashboard
+### Three confirmation levels to distinguish in dashboards
 
-- **Published**: producer đã đưa event tới cơ chế publish; chưa chứng minh nguồn commit hoặc consumer thành công.
-- **Received/started**: listener đã bắt đầu lần xử lý; chưa chứng minh hiệu ứng.
-- **Completed**: tiêu chí thành công của listener đã đạt và nếu dùng registry, publication tương ứng đã được đánh dấu hoàn tất.
+- **Published**: the producer handed the event to the publish mechanism; does not prove source commit or consumer success.
+- **Received/started**: the listener began a processing attempt; does not prove the effect.
+- **Completed**: the listener's success criteria were satisfied and, if using a registry, the corresponding publication was marked completed.
 
-Nếu ứng dụng cần phân biệt **đã ghi yêu cầu gửi email** với **email provider đã chấp nhận** và **người nhận đã nhận email**, phải đặt tên trạng thái chính xác. Listener hoàn tất không tự chứng minh email đã đến hộp thư.
+If the application needs to distinguish **email send request persisted** from **email provider accepted** and **recipient received email**, name those states precisely. Listener completion alone does not prove an email reached the inbox.
 
-## 12. Kiểm thử việc nhận event
+## 12. Testing event reception
 
-Kiểm thử cần chứng minh cả **bạn đã phát đúng event**, **listener thực thi đúng pha** và **hiệu ứng consumer đúng kể cả khi giao lại**. Có thể dùng các công cụ Spring Modulith như `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và `ApplicationModules.verify()` theo phiên bản/phụ thuộc của dự án.
+Tests must prove that **you emitted the right event**, **listeners run in the right phase**, and **consumer effects are correct even under redelivery**. You can use Spring Modulith tools such as `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and `ApplicationModules.verify()` according to your project's version and dependencies.
 
-### Ma trận tối thiểu
+### Minimum test matrix
 
-| Bài kiểm thử | Cách thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 | --- | --- | --- |
-| Đăng ký listener | Khởi chạy Spring context chứa consumer | Listener phù hợp được phát hiện |
-| Producer phát event | Thanh toán hợp lệ lần đầu | Có một `OrderPaid` đúng ID/contract |
-| Input trùng | Gửi lại cùng paymentId | Không có transition mới hoặc eventId nghiệp vụ mới sai |
-| `@EventListener` đồng bộ | Publish khi T1 chưa commit | Listener được gọi theo cấu hình đồng bộ |
-| Rollback | Publish rồi chủ động rollback T1 | Listener `AFTER_COMMIT` không tạo side effect |
-| Commit | Cho T1 commit thật | Listener `@ApplicationModuleListener` xử lý trong transaction phù hợp |
-| Consumer lỗi | Ném exception khi ghi ledger | T1 vẫn commit; publication có thể vẫn chưa hoàn tất khi registry được cấu hình |
-| Giao lại cùng event | Resubmit cùng eventId hai lần | Chỉ một hiệu ứng điểm thưởng |
-| Crash trước completion | Hoàn tất side effect rồi mất kết nối trước completion | Recovery không cộng điểm lần hai |
-| Nhiều listener | Cho notifications thành công, loyalty lỗi | Trạng thái hai consumer được quan sát riêng |
-| Module boundary | Consumer thử import kiểu internal của producer | `ApplicationModules.verify()` phát hiện vi phạm |
+| Listener registration | Start Spring context containing consumer | Matching listener is discovered |
+| Producer emits event | First valid payment | One `OrderPaid` with expected ID/contract |
+| Duplicate input | Resend same `paymentId` | No new transition or spurious new business `eventId` |
+| Synchronous `@EventListener` | Publish before T1 commits | Listener is invoked synchronously per configuration |
+| Rollback | Publish then intentionally roll back T1 | `AFTER_COMMIT` listener produces no side effects |
+| Commit | Let T1 commit for real | `@ApplicationModuleListener` processes in its appropriate transaction |
+| Consumer failure | Throw exception when writing ledger | T1 still commits; publication remains incomplete when registry is configured |
+| Redelivery of same event | Resubmit same `eventId` twice | Only one points-award effect |
+| Crash before completion | Commit side effect then lose connection before completion | Recovery does not award points a second time |
+| Multiple listeners | Let `notifications` succeed and `loyalty` fail | Both consumers' states are observed independently |
+| Module boundaries | Consumer tries importing producer internal type | `ApplicationModules.verify()` flags violation |
 
-Ví dụ kiểm tra kiến trúc:
+Example architecture verification test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -581,105 +581,104 @@ class ShopArchitectureTests {
 }
 ~~~
 
-`ShopApplication` là lớp ứng dụng minh họa nằm ở package gốc phù hợp. Kiểm tra cấu trúc giúp xác nhận consumer chỉ dùng API công khai, nhưng không chứng minh việc giao event sau commit hay registry hoạt động.
+`ShopApplication` is an illustrative application class in the appropriate root package. Structural checks confirm consumers only use public APIs, though they do not prove after-commit event delivery or registry behavior.
 
-### Hai bẫy kiểm thử phổ biến
+### Two common testing traps
 
-**Bẫy 1 — Transaction test tự rollback.** Test có `@Transactional` ở cấp phương thức/lớp thường được rollback khi kết thúc. Listener `AFTER_COMMIT` có thể không bao giờ được gọi. Muốn kiểm chứng sau commit, hãy tạo kịch bản khiến transaction nguồn **thực sự commit** và kiểm tra hiệu ứng sau đó.
+**Trap 1 — Test transactions auto-roll back.** Tests annotated with `@Transactional` at the method or class level usually roll back on completion. `AFTER_COMMIT` listeners may never be invoked. To verify after-commit behavior, design scenarios where the source transaction **genuinely commits** and assert the effects afterward.
 
-**Bẫy 2 — Dùng thời gian ngủ cố định.** Listener `@ApplicationModuleListener` bất đồng bộ nên `Thread.sleep(100)` có thể khiến test lúc pass lúc fail. Hãy dùng công cụ chờ theo **điều kiện nghiệp vụ với timeout**, chẳng hạn hỗ trợ kiểm thử kịch bản của Spring Modulith khi phù hợp, hoặc polling có giới hạn thời gian.
+**Trap 2 — Using fixed sleep durations.** Because `@ApplicationModuleListener` is asynchronous, `Thread.sleep(100)` makes tests flaky. Wait on **business conditions with a timeout**, such as Spring Modulith's scenario testing support where appropriate, or bounded polling.
 
-Muốn chứng minh Event Publication Registry bền vững, cần test tích hợp với storage thật hoặc tương đương: publication được ghi khi commit; không được ghi khi rollback; listener lỗi để lại publication chưa hoàn tất; resubmit sau khi sửa lỗi hoàn tất mà không nhân đôi tác dụng. Mock riêng `ApplicationEventPublisher` không thể chứng minh các tính chất này.
+To prove a durable Event Publication Registry works, write integration tests with real or equivalent storage: a publication is stored on commit; not stored on rollback; a failing listener leaves an incomplete publication; resubmitting after fixing the error completes without duplicating effects. Mocking `ApplicationEventPublisher` alone cannot prove these properties.
 
-## 13. Khi listener không nhận event: quy trình chẩn đoán
+## 13. When a listener does not receive an event: diagnostic workflow
 
-Một sự cố “publish nhưng không nhận” nên được chẩn đoán theo các lớp, bắt đầu từ sự thật gần nhất có thể quan sát.
+A "published but not received" incident should be diagnosed in layers, starting from the closest observable fact.
 
 ~~~mermaid
 flowchart TD
-    A["Có bằng chứng producer publish đúng loại?"] -->|Không| B["Kiểm tra transition, điều kiện và đường gọi producer"]
-    A -->|Có| C{"Bean listener có được đăng ký?"}
-    C -->|Không| D["Kiểm tra component scan, annotation, kiểu tham số"]
-    C -->|Có| E{"Listener transactional?"}
-    E -->|Không| F["Kiểm tra multicaster và exception đồng bộ"]
-    E -->|Có| G{"Transaction nguồn commit thật?"}
-    G -->|Không| H["Kiểm tra rollback / publish ngoài transaction"]
-    G -->|Có| I{"Listener đã bắt đầu?"}
-    I -->|Không| J["Kiểm tra cấu hình async, executor và publication"]
-    I -->|Có| K{"Consumer commit hiệu ứng?"}
-    K -->|Không| L["Xem lỗi business/DB, publication chưa hoàn tất"]
-    K -->|Có| M["Xem completion registry và idempotency"]
+    A["Evidence producer published the right type?"] -->|No| B["Check transition, conditions, and producer call path"]
+    A -->|Yes| C{"Listener bean registered?"}
+    C -->|No| D["Check component scan, annotation, parameter type"]
+    C -->|Yes| E{"Transactional listener?"}
+    E -->|No| F["Check multicaster and synchronous exceptions"]
+    E -->|Yes| G{"Source transaction actually committed?"}
+    G -->|No| H["Check rollback / publishing outside transaction"]
+    G -->|Yes| I{"Listener started?"}
+    I -->|No| J["Check async config, executor, and publications"]
+    I -->|Yes| K{"Consumer committed effect?"}
+    K -->|No| L["Inspect business/DB errors, incomplete publication"]
+    K -->|Yes| M["Inspect registry completion and idempotency"]
 ~~~
 
-Thứ tự kiểm tra thực tế:
+Practical check order:
 
-1. Xác định **eventId**, loại event, `orderId` và đường gọi producer. Bảo đảm producer thực sự tạo event cho một transition hợp lệ.
-2. Kiểm tra listener là **Spring bean**, có annotation và chữ ký đúng; package nhận được component scan.
-3. Phân biệt `@EventListener` với transactional listener, kiểm tra transaction nguồn có tồn tại và commit hay không.
-4. Xem hạ tầng async/executor nếu listener chạy bất đồng bộ, cùng lỗi khởi tạo bean hoặc cấu hình event.
-5. Với registry, kiểm tra publication tương ứng có tồn tại, đã hoàn tất hay còn chờ. Đừng dùng việc thiếu publication để khẳng định Spring không phát nếu registry chưa được cấu hình.
-6. Nếu listener có log bắt đầu nhưng không có hiệu ứng, tập trung vào transaction consumer, exception, idempotency và storage của consumer.
-7. Nếu listener đã tạo side effect nhưng completion còn chờ, tránh phát lại mù quáng: xác minh idempotency rồi mới resubmit theo chính sách vận hành.
+1. Identify **`eventId`**, event type, `orderId`, and the producer call path. Ensure the producer actually constructed the event for a valid transition.
+2. Verify the listener is a **Spring bean** with the right annotation and signature, and its package is component-scanned.
+3. Distinguish `@EventListener` from transactional listeners; verify whether a source transaction exists and commits.
+4. Check async/executor infrastructure if the listener runs asynchronously, along with bean initialization or event configuration errors.
+5. With a registry, check whether the corresponding publication exists, completed, or is still pending. Do not treat a missing publication as proof Spring did not publish if the registry is not configured.
+6. If logs show the listener started but produced no effect, focus on the consumer's transaction, exceptions, idempotency, and consumer storage.
+7. If the listener produced its side effect while completion remains pending, avoid blind replay: verify idempotency first, then resubmit per operational policy.
 
-**Không nên sửa bằng cách chuyển hết listener sang `@EventListener` đồng bộ** chỉ để nhìn thấy log ngay. Điều đó có thể thay đổi thời điểm xử lý, làm lỗi lan về producer và tạo side effect trước commit.
+**Do not "fix" this by switching all listeners to synchronous `@EventListener`** just to see logs immediately. Doing so alters execution timing, propagates errors back to the producer, and causes pre-commit side effects.
 
-## 14. Bài thực hành: chứng minh nhận event và khôi phục sau lỗi
+## 14. Hands-on exercise: proving event reception and failure recovery
 
-### Đề bài
+### Problem statement
 
-Ứng dụng đặt vé có module `payments`, `tickets`, `notifications`. Khi thanh toán được xác nhận và transaction nguồn commit, `payments` phát `PaymentCompleted`. `tickets` tạo vé, `notifications` tạo yêu cầu gửi email.
+A ticketing application has modules `payments`, `tickets`, and `notifications`. When a payment is confirmed and the source transaction commits, `payments` emits `PaymentCompleted`. `tickets` issues the ticket, and `notifications` creates an email delivery request.
 
-Yêu cầu: không phát hành vé cho transaction rollback; không phát hành vé hai lần nếu cùng event được giao lại; khi `tickets` lỗi sau commit, hệ thống biết có publication chưa hoàn tất và có khả năng xử lý lại.
+Requirements: do not issue tickets for rolled-back transactions; do not issue a ticket twice if the same event is redelivered; when `tickets` fails after commit, the system knows a publication is incomplete and can reprocess it.
 
-### Các bước thực hiện
+### Implementation steps
 
-1. **Thiết kế contract:** tạo `PaymentCompleted(eventId, paymentId, reservationId, occurredAt)` ở public API của `payments`. Ghi rõ event chỉ hợp lệ khi thanh toán đã được xác nhận.
-2. **Tạo producer:** dùng `ApplicationEventPublisher` trong phương thức transaction, sau khi thật sự chuyển trạng thái thanh toán. Chống callback trùng theo `paymentId`.
-3. **Tạo hai listener:** `@ApplicationModuleListener` tại `tickets` và `notifications`. Mỗi listener chỉ import contract công khai từ `payments`.
-4. **Định nghĩa “hoàn tất” riêng:** `tickets` hoàn tất khi vé và khóa xử lý được commit; `notifications` hoàn tất khi yêu cầu gửi được lưu hợp lệ.
-5. **Thử rollback:** ném exception trước commit tại producer; xác nhận không có vé và không có yêu cầu email từ listener hậu commit.
-6. **Bật publication persistence:** cấu hình một integration registry bền vững được hỗ trợ bởi phiên bản Spring Modulith đang dùng.
-7. **Gây lỗi consumer:** để `tickets` ném exception sau commit; xác minh `payments` vẫn hoàn tất nghiệp vụ, `notifications` có thể thành công và publication của `tickets` chưa hoàn tất.
-8. **Khôi phục:** sửa lỗi, resubmit theo cơ chế được cấu hình; kiểm tra vé được phát hành và publication hoàn tất.
-9. **Thử nhận trùng:** đưa cùng `eventId` vào consumer hai lần; kiểm tra ràng buộc idempotency không tạo vé thứ hai.
-10. **Quan sát:** lưu eventId, listener name, thời điểm nhận, trạng thái xử lý, tuổi publication chưa hoàn tất và số lần thử.
+1. **Design the contract:** create `PaymentCompleted(eventId, paymentId, reservationId, occurredAt)` in `payments`' public API. Document that the event is valid only once payment is confirmed.
+2. **Build the producer:** use `ApplicationEventPublisher` inside a transactional method after genuinely transitioning payment state. Guard against duplicate callbacks by `paymentId`.
+3. **Create two listeners:** `@ApplicationModuleListener` in `tickets` and `notifications`. Each listener imports only the public contract from `payments`.
+4. **Define separate "completion" criteria:** `tickets` completes when the ticket and processing key commit; `notifications` completes when the delivery request is validly persisted.
+5. **Test rollback:** throw an exception before commit in the producer; verify no ticket and no email request come from after-commit listeners.
+6. **Enable publication persistence:** configure a durable registry integration supported by your Spring Modulith version.
+7. **Induce consumer failure:** make `tickets` throw an exception after commit; verify `payments` remains committed, `notifications` can succeed, and `tickets`' publication remains incomplete.
+8. **Recover:** fix the error and resubmit using the configured mechanism; verify the ticket is issued and the publication completes.
+9. **Test duplicate reception:** feed the same `eventId` into the consumer twice; verify the idempotency constraint does not create a second ticket.
+10. **Observe:** record `eventId`, listener name, reception timestamp, processing status, incomplete publication age, and attempt count.
 
-### Tình huống suy luận
+### Reasoning scenario
 
-Giả sử event `PaymentCompleted(E42)` được publish trong transaction T1. T1 commit lúc 10:00:01. `tickets` nhận E42 lúc 10:00:02, commit vé lúc 10:00:03 nhưng JVM dừng trước khi publication được đánh dấu hoàn tất. Sau restart, E42 được giao lại lúc 10:01:00.
+Suppose `PaymentCompleted(E42)` is published inside transaction T1. T1 commits at 10:00:01. `tickets` receives E42 at 10:00:02 and commits the ticket at 10:00:03, but the JVM stops before the publication is marked completed. After restart, E42 is redelivered at 10:01:00.
 
-**Câu hỏi 1: Lần đầu đã “nhận” event chưa?** Có, listener đã được gọi và đã tạo hiệu ứng nghiệp vụ. Tuy vậy registry có thể chưa ghi nhận completion.
+**Question 1: Was the event "received" the first time?** Yes, the listener was invoked and already produced its business effect. However, the registry may not have recorded completion yet.
 
-**Câu hỏi 2: Có nên tạo một vé mới khi nhận lại E42 không?** Không. `tickets` phải nhận ra hiệu ứng đã tồn tại nhờ khóa bền vững như `paymentId`, `reservationId` hoặc `eventId` theo quy tắc phát hành, và kết thúc an toàn.
+**Question 2: Should a new ticket be created when E42 arrives again?** No. `tickets` must detect that the effect already exists via a durable key such as `paymentId`, `reservationId`, or `eventId` per issuance rules, and finish safely.
 
-**Câu hỏi 3: Cùng lúc `notifications` đã hoàn tất thì có phải làm lại thông báo không?** Không thể suy ra như vậy. Mỗi listener cần được theo dõi theo publication riêng; tác vụ đã hoàn tất nên được giữ nguyên.
+**Question 3: Since `notifications` already completed at the same time, should the notification be redone?** No, that does not follow. Each listener is tracked via its own publication; already-completed work should remain untouched.
 
-**Câu hỏi 4: Nếu T1 rollback, lý do gì khiến listener hậu commit không tạo vé?** Vì pha AFTER_COMMIT không xảy ra; publication ghi trong transaction nguồn cùng rollback khi storage được cấu hình phù hợp.
+**Question 4: If T1 rolls back, why does the after-commit listener not issue a ticket?** Because the `AFTER_COMMIT` phase never occurs; publications written inside the source transaction roll back alongside it when storage is properly configured.
 
-**Câu hỏi 5: Nếu ứng dụng không bật registry bền vững, sau crash có chắc tìm lại được E42 không?** Không. Chỉ có event trong bộ nhớ và annotation listener không đủ để bảo đảm phục hồi sau restart.
+**Question 5: If the application does not enable a durable registry, is E42 guaranteed to be recovered after a crash?** No. In-memory events and listener annotations alone do not guarantee recovery across restarts.
 
-## 15. Checklist khi thiết kế và kiểm tra bước nhận event
+## 15. Checklist for designing and verifying event reception
 
-- [ ] Producer chỉ phát event cho một sự thật nghiệp vụ có ý nghĩa và đúng transition.
-- [ ] Event contract được công bố qua API module; consumer không import dữ liệu nội bộ của producer.
-- [ ] Listener là Spring bean được quét và được đăng ký đúng loại event.
-- [ ] Biết rõ listener chạy đồng bộ, sau commit hay bất đồng bộ.
-- [ ] Không dùng `publishEvent()` trả về làm chứng cứ mọi consumer đã xử lý.
-- [ ] Có transaction nguồn đúng khi dùng transactional listener.
-- [ ] Có test rollback chứng minh consumer hậu commit không tạo side effect.
-- [ ] Consumer dùng transaction phù hợp và xác định rõ tiêu chí hoàn tất.
-- [ ] Phân biệt listener bắt đầu với side effect commit và publication completion.
-- [ ] Có storage Event Publication Registry khi cần khôi phục công việc sau crash.
-- [ ] Có chính sách phát hiện/resubmit publication chưa hoàn tất; không mặc định retry vô hạn.
-- [ ] Có idempotency cho cùng event được giao lại và producer chống transition nghiệp vụ lặp.
-- [ ] Không phụ thuộc thứ tự listener bất đồng bộ khi nghiệp vụ cần thứ tự chặt chẽ.
-- [ ] Ghi log/metric theo eventId, listener, trạng thái, retry và độ trễ.
-- [ ] Kiểm thử nhiều consumer trong tình huống một bên thành công, một bên thất bại.
-- [ ] Không nhầm cơ chế nhận event nội bộ với message broker liên tiến trình.
+- [ ] Producer emits an event only for a meaningful business fact and valid transition.
+- [ ] Event contract is exposed through the module API; consumers do not import producer internals.
+- [ ] Listener is a scanned Spring bean registered for the right event type.
+- [ ] You know clearly whether the listener runs synchronously, after commit, or asynchronously.
+- [ ] `publishEvent()` returning is not treated as proof every consumer finished.
+- [ ] A genuine source transaction exists when using transactional listeners.
+- [ ] Rollback tests prove after-commit consumers create no side effects.
+- [ ] Consumers use appropriate transactions and define clear completion criteria.
+- [ ] Listener start, side-effect commit, and publication completion are distinguished.
+- [ ] Durable Event Publication Registry storage is configured when post-crash recovery is required.
+- [ ] Policy exists to detect/resubmit incomplete publications; infinite automatic retries are not assumed.
+- [ ] Idempotency handles redelivery of the same event, and producers guard against duplicate business transitions.
+- [ ] Logic does not depend on async listener ordering when strict ordering is required by business rules.
+- [ ] Logs/metrics capture `eventId`, listener, status, retries, and latency.
+- [ ] Multiple consumers are tested in partial-failure scenarios where one succeeds and one fails.
+- [ ] Internal event reception is not confused with an inter-process message broker.
 
-## Ghi nhớ
+## Key takeaways
 
-Trong **chu kỳ phát hành** của Spring Modulith, bước **nhận event** bắt đầu khi một listener phù hợp được gọi với event đã publish. `@EventListener` thường nhận đồng bộ trong lúc publish; `@TransactionalEventListener` có thể đợi một pha transaction; `@ApplicationModuleListener` hỗ trợ xử lý sau commit, bất đồng bộ và trong transaction riêng. Vì vậy cần biết rõ **listener nhận lúc nào** trước khi quyết định một side effect có an toàn hay không.
+In Spring Modulith's **publication lifecycle**, the **event reception** step begins when a matching listener is invoked with a published event. `@EventListener` typically receives synchronously at publish time; `@TransactionalEventListener` can wait for a transaction phase; `@ApplicationModuleListener` supports after-commit, asynchronous execution in its own transaction. Therefore, you must know **when a listener receives** before deciding whether a side effect is safe.
 
-Độ tin cậy còn phụ thuộc vào những gì xảy ra **sau khi listener bắt đầu**. Event Publication Registry, khi có storage bền vững và cơ chế khôi phục phù hợp, giúp theo dõi publication chưa hoàn tất; retry có thể giao lại event; idempotency giúp consumer không nhân đôi tác động. Kiểm thử commit/rollback, lỗi sau commit và phục hồi, cùng observability theo từng consumer, là cơ sở để khẳng định giao tiếp giữa các module được thực hiện đáng tin cậy.
-
+Reliability also depends on what happens **after the listener starts**. The Event Publication Registry, when backed by durable storage and an appropriate recovery mechanism, helps track incomplete publications; retries can redeliver events; idempotency prevents consumers from duplicating effects. Testing commit/rollback, post-commit failures, and recovery—alongside per-consumer observability—is the foundation for asserting that inter-module communication is reliable.

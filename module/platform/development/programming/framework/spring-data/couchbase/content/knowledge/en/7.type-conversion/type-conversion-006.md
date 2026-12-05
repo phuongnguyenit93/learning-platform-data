@@ -1,55 +1,55 @@
-# Phân biệt chuyển đổi một trường và thay đổi biểu diễn toàn tài liệu
+# Distinguishing Single-Field Conversion from Whole-Document Restructuring
 
-## 1. Đặt vấn đề
+## 1. Problem Statement
 
-Trong module **SPRING_DATA_COUCHBASE**, tầng truy cập lưu các entity Java vào document JSON, có thể thao tác qua repository, `CouchbaseTemplate` hoặc API reactive và tìm kiếm bằng SQL++. Khi nhu cầu mới xuất hiện, một nhóm phát triển thường hỏi: "Có thể viết custom converter để thay đổi dữ liệu được lưu hay không?". Trước khi viết code, phải xác định **phạm vi thay đổi**.
+In the **SPRING_DATA_COUCHBASE** module, the access layer persists Java entities into JSON documents, operable via repositories, `CouchbaseTemplate`, or reactive APIs, and searchable via SQL++. When new requirements emerge, teams often ask: "Can we write a custom converter to transform the stored data?". Before writing code, you must determine the **scope of change**.
 
-Có hai bài toán khác nhau về bản chất:
+There are two fundamentally different problems:
 
-- **Chuyển đổi giá trị một trường**: giữ nguyên cấu trúc document và tên các field, chỉ thay cách biểu diễn giá trị của một property. Chẳng hạn `SkuCode` của Java được lưu dưới dạng JSON string.
-- **Thay đổi biểu diễn toàn tài liệu**: đổi cách phân bố dữ liệu giữa nhiều field, đổi cấu trúc lồng nhau/thành phẳng, thêm discriminator/schema version, đổi document key hoặc thậm chí tách một document thành nhiều document. Các việc này phải xem như thay đổi schema và đường truy cập dữ liệu.
+- **Single-value/field conversion**: keeps the document structure and field names intact, changing only how a property's value is represented. For instance, Java `SkuCode` is stored as a JSON string.
+- **Whole-document representation change**: redistributes data across multiple fields, changes nesting/flattening, adds a discriminator/schema version, changes the document key, or even splits one document into several. These must be treated as schema and data-access-path changes.
 
-Một converter chuyên xử lý `Money → String` có thể làm field `total` đổi từ object sang chuỗi, nhưng **không mặc nhiên tự tách `total` thành hai field cùng cấp `total_minor` và `currency`**. Đó là lý do cần phân biệt value conversion với document transformation.
+A converter handling `Money → String` can change the `total` field from an object to a string, but it **does not automatically split `total` into two top-level fields `total_minor` and `currency`**. That is why value conversion must be distinguished from document transformation.
 
-Sau bài, bạn sẽ có khả năng:
+After this lesson, you will be able to:
 
-1. Phân biệt **type-based conversion**, **property-based conversion** và **document-level mapping**.
-2. Chọn `Converter<S,T>` / `CouchbaseCustomConversions` khi muốn đổi biểu diễn một kiểu giá trị.
-3. Chọn `PropertyValueConverter` khi chỉ một property cụ thể có quy tắc lưu/đọc riêng, trong phiên bản Spring Data Couchbase hỗ trợ.
-4. Chọn persistence DTO + mapper hoặc quy trình tái cấu trúc có kiểm soát khi cần đổi schema toàn document.
-5. Đánh giá hậu quả của thay đổi đối với `@Id`, `@Version`/CAS, TTL, `_class`, SQL++, index, transaction và client reactive/SDK.
-6. Thiết kế migration và kiểm chứng round-trip mà không làm thay đổi dữ liệu cũ ngoài ý muốn.
+1. Distinguish **type-based conversion**, **property-based conversion**, and **document-level mapping**.
+2. Choose `Converter<S,T>` / `CouchbaseCustomConversions` when changing the representation of a value type.
+3. Choose `PropertyValueConverter` when only one specific property has custom read/write rules, in supported Spring Data Couchbase versions.
+4. Choose persistence DTOs + mappers or controlled restructuring workflows when changing the whole document schema.
+5. Evaluate the impact of changes on `@Id`, `@Version`/CAS, TTL, `_class`, SQL++, indexes, transactions, and reactive/SDK clients.
+6. Design migrations and round-trip tests without unintentionally corrupting legacy data.
 
-## 2. Hiểu ba cấp chuyển đổi
+## 2. Understanding the Three Conversion Levels
 
-| Cấp thay đổi | Đơn vị bị tác động | Cơ chế thường dùng | Ví dụ |
+| Change Level | Unit Affected | Typical Mechanism | Example |
 | --- | --- | --- | --- |
-| **Theo kiểu (type-based)** | Mọi property phù hợp với một cặp kiểu nguồn/đích trong pipeline mapping | `@WritingConverter`, `@ReadingConverter`, `CouchbaseCustomConversions` | Mọi `SkuCode` được ghi thành JSON string |
-| **Theo property (property-based)** | Một property được khai báo/đăng ký cụ thể | `PropertyValueConverter`, `@ValueConverter` hoặc đăng ký property conversions tùy phiên bản | Chỉ `Customer.secretCode` mã hóa/biến đổi theo quy tắc riêng |
-| **Toàn document (document-level)** | Cấu trúc nhiều field, metadata và hợp đồng document | Persistence DTO + mapper, lifecycle có kiểm soát hoặc cơ chế ánh xạ root tùy hỗ trợ; khi dùng SDK raw phải tự xử lý phần liên quan | `total.amountMinor` + `total.currency` đổi thành `total_minor` + `currency` |
+| **Type-based** | Every property matching a source/target type pair in the mapping pipeline | `@WritingConverter`, `@ReadingConverter`, `CouchbaseCustomConversions` | Every `SkuCode` is written as a JSON string |
+| **Property-based** | One specifically declared/registered property | `PropertyValueConverter`, `@ValueConverter`, or property conversion registration depending on version | Only `Customer.secretCode` is encrypted/transformed with a custom rule |
+| **Document-level** | Multi-field structure, metadata, and document contract | Persistence DTO + mapper, controlled lifecycle, or root mapping mechanism if supported; with raw SDK, handle relevant parts manually | `total.amountMinor` + `total.currency` become `total_minor` + `currency` |
 
-**Cảnh báo về tên gọi:** "Chuyển đổi một trường" không có nghĩa là cứ dùng một `Converter<A,B>` thì chỉ ảnh hưởng **một property duy nhất**. Converter được đăng ký theo **kiểu** có thể ảnh hưởng mọi field, phần tử collection hoặc nested object tương thích. Nếu chỉ muốn tác động tới một property, cần cơ chế property-based hoặc persistence model/mapper chuyên biệt.
+**Naming warning:** "Single-field conversion" does not mean using a `Converter<A,B>` affects **only one single property**. A converter registered by **type** can affect every matching field, collection element, or nested object. If you want to target only one property, you need a property-based mechanism or a dedicated persistence model/mapper.
 
-### 2.1. Luồng tổng quát
+### 2.1. Overall Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Domain object"] --> B{"Có đổi cấu trúc document?"}
-    B -->|"Không"| C{"Cùng quy tắc cho mọi property cùng kiểu?"}
-    C -->|"Có"| D["Type-based Converter + CustomConversions"]
-    C -->|"Không"| E["PropertyValueConverter hoặc DTO field chuyên biệt"]
-    B -->|"Có"| F["Persistence DTO + mapping / migration"]
+    A["Domain object"] --> B{"Change document structure?"}
+    B -->|"No"| C{"Same rule for every property of same type?"}
+    C -->|"Yes"| D["Type-based Converter + CustomConversions"]
+    C -->|"No"| E["PropertyValueConverter or dedicated DTO field"]
+    B -->|"Yes"| F["Persistence DTO + mapping / migration"]
     D --> G["MappingCouchbaseConverter"]
     E --> G
     F --> G
-    G --> H["CouchbaseDocument → JSON trong Couchbase"]
+    G --> H["CouchbaseDocument → JSON in Couchbase"]
 ```
 
-`MappingCouchbaseConverter` đảm nhiệm ánh xạ entity với `CouchbaseDocument`. `CouchbaseCustomConversions` cung cấp conversion theo kiểu và có cơ chế đăng ký converter theo property ở những phiên bản hỗ trợ. `CouchbaseDocument` là biểu diễn trung gian; nó không phải SDK operation và `write` của converter không phải `repository.save`.
+`MappingCouchbaseConverter` handles mapping between entities and `CouchbaseDocument`. `CouchbaseCustomConversions` supplies type-based conversions and offers property-based converter registration in supported versions. `CouchbaseDocument` is an intermediate representation; it is not an SDK operation, and converter `write` is not `repository.save`.
 
-## 3. Ví dụ ban đầu: một đơn hàng được lưu như thế nào?
+## 3. Starting Example: How Is an Order Stored?
 
-Giả sử model nghiệp vụ:
+Suppose the domain model is:
 
 ```java
 public record Money(long amountMinor, String currency) {
@@ -76,9 +76,9 @@ public record Order(
 ) {}
 ```
 
-Lưu ý `amountMinor` nghĩa là số **đơn vị tiền tệ nhỏ nhất** theo quy tắc của từng loại tiền. Không mặc định mọi currency đều có 100 đơn vị nhỏ trên một đơn vị lớn; quy tắc scale và rounding phải có hợp đồng riêng.
+Note that `amountMinor` means the count of the **smallest currency unit** according to each currency's rules. Never assume every currency has 100 minor units per major unit; scale and rounding rules need an explicit contract.
 
-Tầng persistence có thể bắt đầu bằng entity được mapping:
+The persistence layer can begin with a mapped entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -94,7 +94,7 @@ public record OrderDocument(
 ) {}
 ```
 
-Nếu mapping mặc định xử lý `SkuCode` và `Money` như object lồng nhau, một body JSON minh họa là:
+If default mapping treats `SkuCode` and `Money` as nested objects, an illustrative JSON body is:
 
 ```json
 {
@@ -104,23 +104,23 @@ Nếu mapping mặc định xử lý `SkuCode` và `Money` như object lồng nh
     "amountMinor": 155000,
     "currency": "VND"
   },
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ```
 
-`_class` ở ví dụ là type hint trong cấu hình thông dụng, còn document key là `order::42` nằm ngoài body. JSON thực tế có thể có type hint lồng nhau hoặc alias tùy mapping context/cấu hình, vì thế hãy kiểm tra `CouchbaseDocument.export()` trong ứng dụng.
+`_class` in the example is the type hint under typical configuration, while the document key `order::42` sits outside the body. Real JSON may include nested type hints or aliases depending on mapping context/configuration, so inspect `CouchbaseDocument.export()` in your application.
 
-Bây giờ xét ba yêu cầu khác nhau:
+Now consider three different requirements:
 
-1. "Mọi `SkuCode` đều phải lưu như string" → **type-based**.
-2. "Chỉ property `legacySku` phải có định dạng riêng; `sku` còn lại giữ nguyên" → **property-based**.
-3. "Tách `total` thành `total_minor` và `currency` ở cùng cấp với `sku`, thêm `schema_version`" → **document-level**.
+1. "Every `SkuCode` must be stored as a string" → **type-based**.
+2. "Only the `legacySku` property must use a special format; the remaining `sku` stays unchanged" → **property-based**.
+3. "Split `total` into `total_minor` and `currency` at the same level as `sku`, and add `schema_version`" → **document-level**.
 
-Mỗi yêu cầu cần điểm mở rộng khác nhau.
+Each requirement calls for a different extension point.
 
-## 4. Cấp 1 — Type-based conversion của một giá trị
+## 4. Level 1 — Type-Based Conversion of a Single Value
 
-Một value object `SkuCode` có thể được ánh xạ thành string bằng hai converter:
+A `SkuCode` value object can be mapped to a string using two converters:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -148,7 +148,7 @@ public final class SkuReadConverter
 }
 ```
 
-Đăng ký tường minh trong một cấu hình kế thừa `AbstractCouchbaseConfiguration`:
+Register them explicitly in a configuration extending `AbstractCouchbaseConfiguration`:
 
 ```java
 @Override
@@ -158,9 +158,9 @@ protected void additionalConverters(List<Object> converters) {
 }
 ```
 
-Đoạn override trên nằm **bên trong lớp cấu hình**; cần import `java.util.List` và đảm bảo cấu hình đó đang được Spring context sử dụng. Chỉ khai báo hai class không đủ để mapping converter tự tìm thấy chúng.
+This override belongs **inside the configuration class**; import `java.util.List` and verify that the configuration is active in the Spring context. Declaring the two classes alone is not enough for the mapping converter to discover them automatically.
 
-Sau khi đăng ký và xác minh, JSON mong muốn là:
+After registration and verification, the desired JSON is:
 
 ```json
 {
@@ -169,40 +169,40 @@ Sau khi đăng ký và xác minh, JSON mong muốn là:
     "amountMinor": 155000,
     "currency": "VND"
   },
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ```
 
-### 4.1. Những gì thay đổi và không đổi
+### 4.1. What Changes and What Stays the Same
 
-**Thay đổi:** kiểu JSON của **giá trị** `sku` từ object sang string.
+**Changes:** the JSON type of the `sku` **value** changes from object to string.
 
-**Không đổi bởi converter `SkuCode → String`:** tên field `sku`, field `total`, field `note`, ID, TTL, CAS hoặc cấu trúc tổng thể của document. Những thành phần đó tiếp tục do mapping, entity và API truy cập điều khiển.
+**Unchanged by `SkuCode → String`:** field name `sku`, field `total`, field `note`, ID, TTL, CAS, or the overall structure of the document. Those continue to be governed by mapping, the entity, and the access API.
 
-**Phạm vi ảnh hưởng:** converter áp dụng dựa trên cặp kiểu, nên các property `SkuCode` khác, kể cả ở entity khác, có thể cùng đổi biểu diễn. Đây vẫn là "conversion một giá trị", nhưng **không nhất thiết chỉ một field**.
+**Impact scope:** the converter applies based on the type pair, so other `SkuCode` properties—even on other entities—can also change representation. This is still "single-value conversion", but **not necessarily single-field**.
 
-### 4.2. Vì sao không dùng converter quá rộng?
+### 4.2. Why Avoid Overly Broad Converters?
 
-Một `Converter<String, String>` viết để chuẩn hóa riêng `note` có thể ảnh hưởng hàng loạt string khác, chẳng hạn mã khách hàng, địa chỉ, URL hoặc secret. Một `Converter<String, Long>` có nguy cơ làm mất số 0 đầu của mã định danh. Trường hợp cả hai đầu là kiểu lưu trữ đơn giản cũng gây nhập nhằng hướng; luôn cân nhắc `@ReadingConverter`/`@WritingConverter` và giới hạn kiểu nguồn/đích.
+A `Converter<String, String>` written solely to normalize `note` can affect numerous other strings, such as customer codes, addresses, URLs, or secrets. A `Converter<String, Long>` risks stripping leading zeros from identifiers. Having simple storage types on both ends also creates directional ambiguity; always consider `@ReadingConverter`/`@WritingConverter` and narrow source/target types.
 
-**Quy tắc lựa chọn:** nếu quy tắc đúng cho **mọi giá trị của một domain type**, type-based converter phù hợp. Nếu chỉ đúng cho **một property**, chuyển sang cơ chế property-based.
+**Selection rule:** if a rule holds for **every value of a domain type**, a type-based converter fits. If it holds for **only one property**, switch to a property-based mechanism.
 
-## 5. Cấp 2 — Property-based conversion cho một trường cụ thể
+## 5. Level 2 — Property-Based Conversion for a Specific Field
 
-Spring Data có giao diện `PropertyValueConverter<DV,SV,C>` để chuyển giá trị của một property được chọn theo **cả hai chiều**. Khác với converter theo kiểu, nó nhận thêm conversion context gắn với property; ngoài `read` và `write` còn có các hook `readNull`/`writeNull`.
+Spring Data provides the `PropertyValueConverter<DV,SV,C>` interface to convert the value of a selected property in **both directions**. Unlike a type-based converter, it also receives a conversion context bound to the property; beyond `read` and `write`, it includes `readNull`/`writeNull` hooks.
 
-Các phiên bản Spring Data Couchbase hiện đại cung cấp `CouchbaseConversionContext` và `CouchbasePropertyValueConverterFactory`; `CouchbaseCustomConversions.CouchbaseConverterConfigurationAdapter` có điểm mở rộng `configurePropertyConversions(...)` và `setPropertyValueConversions(...)`.
+Modern versions of Spring Data Couchbase provide `CouchbaseConversionContext` and `CouchbasePropertyValueConverterFactory`; `CouchbaseCustomConversions.CouchbaseConverterConfigurationAdapter` exposes `configurePropertyConversions(...)` and `setPropertyValueConversions(...)` extension points.
 
-Đây là cơ chế dành cho **field có quy tắc riêng**, không nên dùng nó như một cách vô hình để tái cấu trúc nhiều property không liên quan.
+This mechanism is meant for **fields with individual rules**; do not use it as an invisible way to restructure multiple unrelated properties.
 
-### 5.1. Ví dụ: chỉ một property cần mã lưu trữ có tiền tố
+### 5.1. Example: Only One Property Needs a Prefixed Storage Code
 
-Giả sử Java dùng `ReferenceCode` ở hai property:
+Suppose Java uses `ReferenceCode` on two properties:
 
-- `normalCode` phải lưu nguyên văn.
-- `externalCode` phải lưu với tiền tố `EXT:` để tương thích với hệ thống ngoài.
+- `normalCode` must be stored verbatim.
+- `externalCode` must be stored with prefix `EXT:` for compatibility with an external system.
 
-Nếu dùng type-based `ReferenceCode → String` có thêm tiền tố, cả hai property đều bị thay đổi. Thay vào đó, định nghĩa một property converter:
+Using a type-based `ReferenceCode → String` that adds the prefix would alter both properties. Instead, define a property converter:
 
 ```java
 public record ReferenceCode(String value) {
@@ -239,7 +239,7 @@ public final class ExternalReferenceConverter
 }
 ```
 
-Một ví dụ dùng annotation `@ValueConverter` trên field cần quy tắc riêng:
+Example using the `@ValueConverter` annotation on the field needing the custom rule:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -259,17 +259,17 @@ public class ReferenceDocument {
     @ValueConverter(ExternalReferenceConverter.class)
     private ReferenceCode externalCode;
 
-    // Constructor và getter/setter phục vụ entity mapping.
+    // Constructor and getters/setters for entity mapping.
 }
 ```
 
-Ở đây, đoạn class minh họa cấu hình field; cần bổ sung constructor/accessor theo mô hình entity thực tế. Khi version mapping đã bật support property converters và converter factory nhận `@ValueConverter`, property `externalCode` dùng phép đổi có tiền tố, trong khi `normalCode` tiếp tục theo quy tắc mặc định hoặc type converter khác đã đăng ký.
+Here, the class snippet illustrates field configuration; add constructors/accessors as needed for your entity model. When the mapping version enables property converter support and the converter factory recognizes `@ValueConverter`, `externalCode` applies the prefixed conversion while `normalCode` continues following default rules or another registered type converter.
 
-Vì `normalCode` là một value object, nếu muốn nó lưu scalar `"ABC-42"`, bạn vẫn cần quy tắc dành cho nó (ví dụ type-based converter không thêm tiền tố hoặc một property converter khác). Không nên suy từ `@ValueConverter` trên `externalCode` rằng framework tự biết xử lý mọi property `ReferenceCode` còn lại.
+Because `normalCode` is a value object, if you want it stored as scalar `"ABC-42"`, you still need a rule for it (such as a non-prefixing type-based converter or another property converter). Do not infer from `@ValueConverter` on `externalCode` that the framework automatically knows how to handle every other `ReferenceCode` property.
 
-### 5.2. Kết quả mô phỏng
+### 5.2. Simulated Output
 
-Với hai mã Java đều có giá trị `"ABC-42"`, tài liệu mong muốn khi **cả hai property được cấu hình đầy đủ** có thể là:
+Given both Java codes equal to `"ABC-42"`, the desired document when **both properties are properly configured** can be:
 
 ```json
 {
@@ -278,23 +278,23 @@ Với hai mã Java đều có giá trị `"ABC-42"`, tài liệu mong muốn khi
 }
 ```
 
-Kết quả chỉ đáng tin sau khi kiểm tra đúng phiên bản Spring Data Couchbase và conversion configuration. `@ValueConverter` là annotation thuộc Spring Data Commons, còn việc nhận annotation và tạo instance converter phụ thuộc factory/cấu hình của store.
+Results are only trustworthy after verifying against your exact Spring Data Couchbase version and conversion configuration. `@ValueConverter` is a Spring Data Commons annotation, while annotation discovery and converter instantiation depend on the store's factory/configuration.
 
-### 5.3. Conversion context và cách xử lý null
+### 5.3. Conversion Context and Null Handling
 
-`PropertyValueConverter` có thể đọc metadata property thông qua `CouchbaseConversionContext`. Tuy nhiên, dùng context để thay đổi field anh em hoặc metadata cấp document là một dạng coupling khó kiểm soát; các thao tác nhiều field nên đặt ở document mapper.
+`PropertyValueConverter` can inspect property metadata via `CouchbaseConversionContext`. However, using the context to mutate sibling fields or document-level metadata creates hard-to-control coupling; multi-field operations belong in a document mapper.
 
-Khác với `Converter<S,T>` thông thường, property converter có hook `readNull`/`writeNull`. Điều đó **không có nghĩa mọi field MISSING sẽ được tự động gửi vào converter với null**: việc property có tồn tại trong JSON và cách materialize entity còn phụ thuộc pipeline mapping. Hãy kiểm tra riêng ba trường hợp `MISSING`, JSON `null` và giá trị có thật.
+Unlike a plain `Converter<S,T>`, a property converter provides `readNull`/`writeNull` hooks. That **does not mean every `MISSING` field is automatically passed to the converter as null**: whether a property exists in JSON and how the entity is materialized also depend on the mapping pipeline. Test `MISSING`, JSON `null`, and actual values separately.
 
-### 5.4. Khi nào cần đăng ký programmatically?
+### 5.4. When to Register Programmatically?
 
-Ngoài annotation, có thể cấu hình property conversions thông qua `CouchbaseCustomConversions.create(adapter -> adapter.configurePropertyConversions(...))`. API này cho phép đăng ký theo property path và converter tương ứng nhưng chi tiết signature có thể khác theo nhánh Spring Data. Chỉ sử dụng sau khi kiểm tra tài liệu API của phiên bản dự án và tích hợp bean custom conversions vào mapping converter mà repository/template thực sự dùng.
+In addition to annotations, property conversions can be configured via `CouchbaseCustomConversions.create(adapter -> adapter.configurePropertyConversions(...))`. This API allows registering converters by property path, though exact method signatures can vary across Spring Data branches. Use it only after checking the API documentation for your project's version and wiring the resulting custom conversions bean into the mapping converter actually used by repositories/templates.
 
-Lợi thế của đăng ký programmatically là quản lý conversion tại một nơi mà không buộc domain class phụ thuộc annotation store, nhưng đánh đổi bằng cấu hình phức tạp hơn. Đối với quy tắc đơn giản, một persistence DTO có property dạng string cũng là lựa chọn rõ ràng.
+The benefit of programmatic registration is centralizing conversion rules without forcing domain classes to depend on store annotations, at the cost of more complex setup. For simple rules, a persistence DTO with a string property is also a clean option.
 
-## 6. Cấp 3 — Thay đổi biểu diễn **toàn tài liệu**
+## 6. Level 3 — Changing the Representation of the **Entire Document**
 
-Giả sử doanh nghiệp muốn chuyển từ schema V1:
+Suppose the business wants to migrate from schema V1:
 
 ```json
 {
@@ -303,11 +303,11 @@ Giả sử doanh nghiệp muốn chuyển từ schema V1:
     "amountMinor": 155000,
     "currency": "VND"
   },
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ```
 
-sang schema V2:
+to schema V2:
 
 ```json
 {
@@ -315,17 +315,17 @@ sang schema V2:
   "sku": "BOOK-01",
   "total_minor": 155000,
   "currency": "VND",
-  "note": "Giao giờ hành chính"
+  "note": "Deliver during business hours"
 }
 ```
 
-Thay đổi này không chỉ là "kiểu của `total`". Hai field `total_minor` và `currency` được tạo ở cấp gốc; field `total` bị loại bỏ; thêm `schema_version`. Một `Converter<Money,String>` hoặc `Converter<Money,Long>` không giải quyết được việc di chuyển giá trị sang **hai field có quan hệ**.
+This change is not merely "the type of `total`". Two fields `total_minor` and `currency` are created at the root level; the `total` field is removed; `schema_version` is added. A `Converter<Money,String>` or `Converter<Money,Long>` cannot distribute values across **two related fields**.
 
-Đây là **document-level transformation** cần được mô hình hóa như một thay đổi schema, có versioning, migration và cập nhật đường query/index.
+This is a **document-level transformation** that must be modeled as a schema change, with versioning, migration, and updates to query/index paths.
 
-### 6.1. Hướng an toàn: persistence DTO + mapper tường minh
+### 6.1. Safe Approach: Persistence DTO + Explicit Mapper
 
-Tạo một persistence entity đúng cấu trúc lưu trữ mới:
+Create a persistence entity matching the new storage structure:
 
 ```java
 package com.example.orders;
@@ -345,7 +345,7 @@ public record OrderRecordV2(
 ) {}
 ```
 
-Định nghĩa mapper từ model nghiệp vụ `Order` sang persistence DTO:
+Define a mapper from the domain model `Order` to the persistence DTO:
 
 ```java
 public final class OrderRecordMapper {
@@ -377,70 +377,70 @@ public final class OrderRecordMapper {
 }
 ```
 
-Tầng service/repository adapter dùng `OrderRecordMapper.toRecord(order)` trước khi gọi repository của `OrderRecordV2`, rồi dùng `toDomain(record)` sau khi đọc. Khác với global converter, mapper này thể hiện rõ **thứ tự và quan hệ của nhiều field**.
+The service/repository adapter invokes `OrderRecordMapper.toRecord(order)` before calling the `OrderRecordV2` repository, and `toDomain(record)` after reading. Unlike a global converter, this mapper makes the **layout and relationship of multiple fields** explicit.
 
-**Lưu ý:** `schemaVersion` là version dữ liệu do ứng dụng quản lý, **khác với** `@Version`/CAS của Couchbase dùng optimistic locking. Không dùng CAS làm version schema.
+**Note:** `schemaVersion` is an application-managed data version, **distinct from** Couchbase's `@Version`/CAS used for optimistic locking. Never use CAS as a schema version.
 
-### 6.2. Lợi ích và chi phí của persistence DTO
+### 6.2. Benefits and Costs of a Persistence DTO
 
-Ưu điểm:
+Benefits:
 
-- Cấu trúc document, tên field, đơn vị tiền và schema version đều được nhìn thấy trong code.
-- Giữ domain model độc lập với định dạng lưu trữ và annotation persistence.
-- Dễ viết mapper V1/V2 độc lập, kiểm tra migration và rollback.
-- Repository/template vẫn tiếp tục quản lý các metadata thông thường của entity persistence.
+- Document structure, field names, currency units, and schema version are all explicit in code.
+- Keeps the domain model independent of storage formats and persistence annotations.
+- Easy to write separate V1/V2 mappers and test migrations and rollbacks.
+- Repositories/templates continue managing standard entity persistence metadata.
 
-Chi phí:
+Costs:
 
-- Phải duy trì mapper hai chiều và kiểm tra mọi trường.
-- Nếu domain model thay đổi, mapper cần cập nhật tương ứng.
-- Cần test cả mapping domain ↔ DTO và DTO ↔ Couchbase JSON.
+- Must maintain bidirectional mappers and verify every field.
+- When the domain model changes, the mapper must be updated accordingly.
+- Requires testing both domain ↔ DTO and DTO ↔ Couchbase JSON mappings.
 
-Với thay đổi phức tạp hoặc schema cần nhiều client ngoài Java, chi phí này thường đáng để đổi lấy hợp đồng rõ ràng.
+For complex restructurings or schemas shared with non-Java clients, this cost is usually well worth the explicit contract.
 
-## 7. Có thể dùng custom converter cho nguyên entity không?
+## 7. Can a Custom Converter Be Used for an Entire Entity?
 
-Tài liệu Spring Data Couchbase cho phép converter viết ra **kiểu đơn giản, map/list hoặc `CouchbaseDocument`/`CouchbaseList`** phù hợp với cơ chế translation. Điều đó mở đường cho những chuyển đổi có cấu trúc khi thực sự cần thiết. Tuy nhiên, **không được suy rằng chỉ cần đăng ký `Converter<Order, JsonObject>` là repository sẽ tự áp dụng như một serializer root và tự bảo toàn mọi metadata của Spring Data**.
+Spring Data Couchbase documentation allows converters to emit **simple types, maps/lists, or `CouchbaseDocument`/`CouchbaseList`** compatible with its translation mechanism. That opens the door for structured conversions when genuinely needed. However, **do not assume that merely registering `Converter<Order, JsonObject>` makes the repository apply it as a root serializer while preserving all Spring Data metadata**.
 
-Khi thay đổi toàn entity, phải kiểm chứng những vấn đề sau:
+When transforming an entire entity, verify the following:
 
-1. Converter có được gọi ở root entity hay chỉ được dùng khi mapping một nested value?
-2. Quy tắc `@Id`, key generation, `@Version`/CAS và expiry/TTL còn được áp dụng đúng không?
-3. Type hint `_class` hoặc `@TypeAlias` có được ghi/đọc đủ để dựng subtype không?
-4. Lifecycle callbacks/events, auditing, dirty checks và optimistic locking còn hoạt động theo mong đợi không?
-5. Các field mới và cũ có được mapping hai chiều và query/index đúng không?
-6. Có đường đọc tương thích khi document chưa được migrate không?
+1. Is the converter invoked for the root entity, or only when mapping a nested value?
+2. Are `@Id`, key generation, `@Version`/CAS, and expiry/TTL rules still applied properly?
+3. Are `_class` or `@TypeAlias` type hints written/read adequately to reconstruct subtypes?
+4. Do lifecycle callbacks/events, auditing, dirty checks, and optimistic locking still behave as expected?
+5. Are both new and legacy fields mapped bidirectionally and queried/indexed accurately?
+6. Is there a compatible read path for documents not yet migrated?
 
-Với thay đổi cấu trúc nhiều field, **persistence DTO + mapper** thường là lựa chọn minh bạch hơn. Custom root converter chỉ nên dùng khi hiểu và đã kiểm chứng đầy đủ hợp đồng của framework/phiên bản hiện hành.
+For multi-field structural changes, **persistence DTO + mapper** is usually the more transparent choice. Root custom converters should only be used when you fully understand and have verified the contract of your current framework version.
 
-### 7.1. Tại sao không trực tiếp can thiệp vào `CouchbaseDocument` trong mọi trường hợp?
+### 7.1. Why Not Manipulate `CouchbaseDocument` Directly Everywhere?
 
-`CouchbaseDocument` là cấu trúc trung gian có field body và metadata, không đơn thuần là một `Map<String,Object>`. Việc chỉnh một field bằng converter không đồng nghĩa có thể tự ý thay ID/CAS/expiry hoặc serialize tùy ý. Với `CouchbaseTemplate` và repository, tầng metadata còn tham gia khi lưu document trên server.
+`CouchbaseDocument` is an intermediate structure holding body fields and metadata, not merely a `Map<String,Object>`. Adjusting a field with a converter does not mean you can freely alter ID/CAS/expiry or serialize arbitrarily. With `CouchbaseTemplate` and repositories, the metadata layer also participates when persisting documents on the server.
 
-Việc dùng SDK `JsonObject` trực tiếp trao cho bạn toàn quyền xây JSON, nhưng đổi lại **bạn chịu trách nhiệm** tạo khóa document, chọn collection, quy tắc TTL/CAS, validation, schema version, xử lý dữ liệu trùng lặp và read/write compatibility. Annotation Spring Data trên entity sẽ không tự được áp dụng khi bạn tự gọi SDK raw.
+Using SDK `JsonObject` directly gives you complete control over building JSON, but in return **you are responsible for** generating document keys, selecting collections, TTL/CAS rules, validation, schema versioning, handling duplicates, and read/write compatibility. Spring Data annotations on entities do not automatically apply when calling the raw SDK directly.
 
-## 8. Ranh giới giữa document body và metadata Couchbase
+## 8. Boundary Between Document Body and Couchbase Metadata
 
-| Thông tin | Vị trí thông thường | Ai quản lý |
+| Information | Typical Location | Managed By |
 | --- | --- | --- |
-| `sku`, `total_minor`, `currency` | Body JSON | Entity mapping, converter và schema nghiệp vụ. |
-| `schema_version` | Body JSON | Phiên bản schema do ứng dụng quy định. |
-| `_class` | Body JSON khi type mapper sử dụng | Spring Data type mapping / alias. |
-| Document key | Metadata/định danh trong collection | `@Id` và thao tác KV/template/repository. |
-| CAS | Metadata server | Couchbase và `@Version` khi dùng optimistic locking. |
-| Expiry/TTL | Metadata server | Couchbase, `@Document`/tùy chọn thao tác. |
-| Bucket, scope, collection | Vị trí lưu dữ liệu | Cấu hình và API truy cập. |
-| Index SQL++ | Cấu trúc index của cluster | Thiết kế truy vấn và vận hành, không do converter tạo. |
+| `sku`, `total_minor`, `currency` | JSON body | Entity mapping, converters, and business schema. |
+| `schema_version` | JSON body | Application-defined schema version. |
+| `_class` | JSON body when type mapper is active | Spring Data type mapping / alias. |
+| Document key | Collection metadata/identifier | `@Id` and KV/template/repository operations. |
+| CAS | Server metadata | Couchbase and `@Version` when using optimistic locking. |
+| Expiry/TTL | Server metadata | Couchbase, `@Document`/operation options. |
+| Bucket, scope, collection | Storage location | Configuration and access API. |
+| SQL++ index | Cluster index structure | Query design and operations, not created by converters. |
 
-Nếu chỉ thay kiểu một property, thông thường không có lý do thay document key, collection, TTL hoặc CAS. Nếu tái cấu trúc toàn document, phải quyết định rõ điều gì giữ nguyên và điều gì cần thay, nhưng **đừng trộn chuyển đổi body với metadata mà không hiểu tác động**.
+If you only change one property's type, there is normally no reason to change the document key, collection, TTL, or CAS. If you restructure the whole document, explicitly decide what stays the same and what changes, and **never mix body conversion with metadata without understanding the consequences**.
 
-Ví dụ, ghi một document V2 bằng SDK `upsert` không tự có cùng chính sách CAS/TTL như `repository.save`. Trong khi đó, mapper V2 rồi lưu bằng repository vẫn cho phép tầng Spring Data quản lý metadata theo cấu hình tương ứng.
+For example, writing a V2 document with raw SDK `upsert` does not automatically apply the same CAS/TTL policies as `repository.save`. By contrast, mapping to V2 and saving via a repository still lets Spring Data manage metadata per configuration.
 
-## 9. Tác động tới truy vấn SQL++ và chỉ mục
+## 9. Impact on SQL++ Queries and Indexes
 
-Giả sử bucket `shop`, scope `sales` và collection `orders` đang chứa dữ liệu cũ.
+Suppose bucket `shop`, scope `sales`, and collection `orders` contain legacy data.
 
-### 9.1. Trước khi đổi schema
+### 9.1. Before the Schema Change
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -451,7 +451,7 @@ WHERE o.total.currency = "VND"
   AND o.total.amountMinor >= 100000;
 ```
 
-Index minh họa cho schema V1:
+Illustrative index for schema V1:
 
 ```sql
 CREATE INDEX ix_orders_total_v1
@@ -461,7 +461,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-### 9.2. Sau khi đổi schema
+### 9.2. After the Schema Change
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -472,7 +472,7 @@ WHERE o.currency = "VND"
   AND o.total_minor >= 100000;
 ```
 
-Index minh họa cho schema V2:
+Illustrative index for schema V2:
 
 ```sql
 CREATE INDEX ix_orders_total_v2
@@ -482,9 +482,9 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Truy vấn SQL++ nhìn **field và giá trị JSON thực tế**. Nó không biết rằng Java `Money` có field `amountMinor`. Khi đổi từ object lồng nhau sang field phẳng, mọi query, index, projection, job ETL và dashboard có thể phải cập nhật.
+SQL++ queries see **actual JSON fields and values**. They do not know that Java `Money` has an `amountMinor` field. When changing from a nested object to flat fields, every query, index, projection, ETL job, and dashboard may need updating.
 
-### 9.3. Phát hiện document đang lẫn schema
+### 9.3. Detecting Mixed-Schema Documents
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -496,45 +496,45 @@ WHERE o.schema_version IS MISSING
    OR o.schema_version != 2;
 ```
 
-Điều kiện trên là một gợi ý kiểm tra **dữ liệu cần rà soát**. Phải điều chỉnh nếu có tài liệu hợp lệ không dùng `schema_version` hoặc kiểu dữ liệu khác. `MISSING` khác JSON `null`; metadata `META(o).id` được truy vấn từ Couchbase, không phải property body tên `id`.
+This condition is a starting point for spotting **documents that need review**. Adjust it if valid documents omit `schema_version` or use a different data type. `MISSING` differs from JSON `null`; metadata `META(o).id` is queried from Couchbase rather than a body property named `id`.
 
-Nếu collection có cả V1 và V2, query V2 thuần sẽ bỏ qua hoặc trả thiếu dữ liệu V1. Có thể dùng đường đọc tương thích theo schemaVersion hoặc migration trước khi bỏ query cũ; tránh viết predicate phức tạp vô hạn chỉ để che giấu thay đổi schema chưa hoàn tất.
+If a collection holds both V1 and V2 documents, pure V2 queries will skip or return incomplete V1 records. Use a `schemaVersion`-aware compatible read path or migrate data before retiring old queries; avoid writing endlessly complex predicates just to hide an unfinished schema change.
 
-## 10. Chuyển đổi theo property có thể gây thay đổi schema không?
+## 10. Can Property-Level Conversion Cause a Schema Change?
 
-Có. "Chuyển đổi một field" không đồng nghĩa thay đổi luôn an toàn. Ví dụ `sku` trước đây là object:
+Yes. "Converting one field" does not automatically mean the change is harmless. For example, `sku` was previously an object:
 
 ```json
 { "sku": { "value": "BOOK-01" } }
 ```
 
-Sau khi converter ghi thành string:
+After a converter writes it as a string:
 
 ```json
 { "sku": "BOOK-01" }
 ```
 
-Tên field không đổi, nhưng **kiểu JSON và đường dẫn truy vấn** đã đổi. Truy vấn cũ `WHERE sku.value = "BOOK-01"` và index trên `sku.value` không còn phù hợp. Các client SDK khác cũng có thể kỳ vọng object cũ.
+The field name did not change, yet **the JSON type and query path** changed. The old query `WHERE sku.value = "BOOK-01"` and an index on `sku.value` no longer fit. Other SDK clients may also expect the old object.
 
-So sánh mức độ tác động:
+Comparing impact levels:
 
-| Thay đổi | Mức ảnh hưởng điển hình | Ví dụ |
+| Change | Typical Impact | Example |
 | --- | --- | --- |
-| Chuẩn hóa giá trị nhưng vẫn giữ kiểu JSON | Hợp đồng giá trị đổi, query equality có thể thay đổi | `"abc"` → `"ABC"` |
-| Đổi kiểu JSON của một field | Converter, SQL++, index, client cần cập nhật | Object `sku` → string `sku` |
-| Đổi tên một field | Query, index, DTO/projection cần cập nhật | `customerName` → `customer_name` |
-| Đổi nesting/flatten nhiều field | Mapper/schema version và migration rộng hơn | `total.amountMinor` → `total_minor` |
-| Đổi document key hoặc collection | Ảnh hưởng đường truy cập, uniqueness, quan hệ và vận hành | `order::42` → `tenant::7::order::42` |
-| Đổi TTL/CAS policy | Ảnh hưởng thời hạn dữ liệu và concurrency | Ghi mới không giữ expiry cũ |
+| Normalizing value while keeping JSON type | Value contract changes; equality queries may shift | `"abc"` → `"ABC"` |
+| Changing a field's JSON type | Converter, SQL++, indexes, clients need updates | Object `sku` → string `sku` |
+| Renaming a field | Queries, indexes, DTOs/projections need updates | `customerName` → `customer_name` |
+| Changing nesting/flattening across fields | Broader mapper/schema version and migration | `total.amountMinor` → `total_minor` |
+| Changing document key or collection | Affects access paths, uniqueness, relations, and ops | `order::42` → `tenant::7::order::42` |
+| Changing TTL/CAS policy | Affects data lifetime and concurrency | New writes do not preserve prior expiry |
 
-Cần đánh giá **tác động dữ liệu**, không chỉ kích thước class converter.
+Evaluate **data impact**, not just the size of the converter class.
 
-## 11. Null, missing và giá trị default
+## 11. Null, Missing, and Default Values
 
-Một field có ba trạng thái JSON đáng phân biệt:
+A field has three distinct JSON states:
 
 ```json
-{"note": "Giao giờ hành chính"}
+{"note": "Deliver during business hours"}
 ```
 
 ```json
@@ -545,70 +545,70 @@ Một field có ba trạng thái JSON đáng phân biệt:
 {}
 ```
 
-Trong SQL++, các trạng thái tương ứng là string, `NULL` và `MISSING`. Spring Data Couchbase thường bỏ qua property Java null khi ghi entity theo cách mapping mặc định; document do SDK/import có thể có null tường minh.
+In SQL++, these correspond to string, `NULL`, and `MISSING`. Spring Data Couchbase typically skips `null` Java properties when writing entities under default mapping; documents written via SDK/imports may contain explicit `null`.
 
-Với `PropertyValueConverter`, interface cho phép `readNull`/`writeNull`, nhưng **không tự bảo đảm field MISSING sẽ được chuyển qua các hook như trường hợp JSON null**. Với DTO mapper, người viết phải quyết định default và migration cho cả null lẫn missing.
+With `PropertyValueConverter`, the interface provides `readNull`/`writeNull`, but **it does not automatically guarantee `MISSING` fields are routed through those hooks like JSON `null`**. With a DTO mapper, the author must decide defaults and migration rules for both `null` and `missing`.
 
-**Ví dụ cần xử lý cẩn trọng:** khi đổi `Money total` thành `total_minor` và `currency`, một document cũ thiếu `total.currency` không nên bị gán mặc định `"VND"` nếu nguồn dữ liệu có thể dùng nhiều currency. Những giá trị thiếu có ý nghĩa nghiệp vụ phải được kiểm tra hoặc migrate có kiểm soát.
+**Case requiring care:** when changing `Money total` into `total_minor` and `currency`, an old document missing `total.currency` should not silently default to `"VND"` if the data source can contain multiple currencies. Missing values with business significance must be audited or migrated in a controlled manner.
 
-## 12. Migration khi thay cấu trúc toàn document
+## 12. Migrating When Restructuring the Whole Document
 
-Một thay đổi schema lớn cần lộ trình rõ ràng. Đề xuất:
+A major schema change needs a clear roadmap. Recommended steps:
 
-1. **Khảo sát dữ liệu thật.** Đếm document V1/V2, kiểu của `total`, các field thiếu, giá trị currency sai và các reader đang dùng collection.
-2. **Chốt hợp đồng V2.** Định nghĩa `schema_version`, tên field, đơn vị tiền, required/nullable fields, type hint, document key và TTL policy.
-3. **Triển khai reader tương thích.** Có thể đọc V1 và V2 bằng mapper khác nhau. Reader cần fail rõ khi gặp version lạ, không tự phỏng đoán số tiền.
-4. **Triển khai writer V2.** Ghi dữ liệu mới bằng DTO V2; bảo đảm các producer khác (SDK/raw import/service ngoại ngữ) hiểu cùng schema.
-5. **Backfill idempotent.** Migrate các document V1 theo lô, có ghi nhận lỗi, retry và bảo vệ cập nhật đồng thời bằng CAS hoặc transaction phù hợp.
-6. **Cập nhật query và index.** Tạo index V2 trước khi cắt đường đọc cũ nếu khối lượng dữ liệu yêu cầu; đo `EXPLAIN` và latency.
-7. **Theo dõi thực tế.** Thống kê tỷ lệ document V1 còn lại, lỗi đọc và timeout, đối chiếu giá trị tiền trước/sau.
-8. **Gỡ đường cũ có kế hoạch.** Chỉ bỏ V1 reader/index sau khi mọi client và rollback strategy đã sẵn sàng.
+1. **Audit live data.** Count V1/V2 documents, `total` types, missing fields, invalid currency values, and active readers on the collection.
+2. **Finalize the V2 contract.** Define `schema_version`, field names, currency units, required/nullable fields, type hints, document keys, and TTL policy.
+3. **Deploy a compatible reader.** Support reading V1 and V2 via separate mappers. Readers should fail clearly on unknown versions rather than guessing monetary values.
+4. **Deploy the V2 writer.** Write new records via V2 DTOs; ensure other producers (SDK/raw imports/non-Java services) follow the same schema.
+5. **Run idempotent backfills.** Migrate V1 documents in batches, logging errors, retrying safely, and protecting concurrent updates with CAS or appropriate transactions.
+6. **Update queries and indexes.** Create V2 indexes before cutting over old read paths if volume demands; measure `EXPLAIN` and latency.
+7. **Monitor in production.** Track remaining V1 document ratio, read errors, and timeouts, and reconcile monetary totals before/after.
+8. **Retire legacy paths on schedule.** Remove V1 readers/indexes only after all clients and rollback plans are ready.
 
-**Đặc biệt quan trọng:** `@Version` dùng CAS để bảo vệ optimistic locking, còn `schema_version` dùng để phân biệt hình dạng JSON. Hai loại version độc lập nhau.
+**Especially important:** `@Version` uses CAS for optimistic locking, whereas `schema_version` distinguishes JSON payload shapes. These two versions are independent.
 
-### 12.1. Chuyển đổi và tính nguyên tử
+### 12.1. Conversion and Atomicity
 
-Nếu vẫn lưu **một document** trong cùng collection và dùng một thao tác KV update phù hợp, quá trình ghi body V2 có thể mang tính nguyên tử ở cấp document. Nếu chuyển dữ liệu qua **nhiều document hoặc collection**, yêu cầu nhất quán nghiệp vụ sẽ phức tạp hơn và có thể cần transaction, idempotency hoặc chiến lược đồng bộ khác. Không mặc định một custom converter tự tạo transaction.
+If data remains in **one document** in the same collection using an appropriate KV update operation, writing the V2 body can be atomic at the document level. If migrating data across **multiple documents or collections**, business consistency becomes more complex and may require transactions, idempotency, or other synchronization strategies. Never assume a custom converter creates transactions automatically.
 
-Đối với update cạnh tranh, việc đọc V1, chuyển sang V2 rồi ghi lại mà không kiểm tra CAS có thể ghi đè thay đổi vừa xảy ra. Hãy dùng API hỗ trợ optimistic locking/versioning, hoặc các cơ chế concurrency của SDK tùy đường truy cập.
+Under concurrent updates, reading V1, transforming to V2, and writing back without checking CAS can overwrite a concurrent change. Use APIs supporting optimistic locking/versioning or SDK concurrency controls depending on the access path.
 
-## 13. Kiểm thử đúng phạm vi chuyển đổi
+## 13. Testing at the Right Conversion Scope
 
-### 13.1. Kiểm thử property/value conversion
+### 13.1. Testing Property/Value Conversion
 
-Khi đổi `SkuCode` thành string:
+When converting `SkuCode` to a string:
 
-- Kiểm tra converter `SkuCode → String` và `String → SkuCode`.
-- Dùng bean `MappingCouchbaseConverter` thực sự được cấu hình để `write/read`.
-- Kiểm tra `CouchbaseDocument.export()`: field `sku` là string.
-- Thử các document cũ có `sku` dạng object, `null` hoặc `MISSING`.
-- Xác minh các property khác **không đổi cấu trúc**, nếu đây là một property converter.
-- Kiểm tra một entity khác cũng có `SkuCode` để phát hiện converter type-wide bị áp dụng ngoài mong đợi.
+- Test `SkuCode → String` and `String → SkuCode` converters.
+- Use the actually configured `MappingCouchbaseConverter` bean for `write/read`.
+- Inspect `CouchbaseDocument.export()`: confirm `sku` is a string.
+- Test legacy documents where `sku` is an object, `null`, or `MISSING`.
+- Confirm other properties **do not change structure**, if this is a property converter.
+- Check another entity that also uses `SkuCode` to catch unintended type-wide conversion.
 
-### 13.2. Kiểm thử document-level transformation
+### 13.2. Testing Document-Level Transformation
 
-Với DTO V2:
+With DTO V2:
 
-- Domain `Order` → `OrderRecordV2`: đối chiếu ID, amount, currency, sku, note và schemaVersion.
-- DTO V2 → JSON: kiểm tra **sự hiện diện đúng field phẳng** và vắng mặt field `total` cũ.
-- JSON → DTO V2 → domain: khôi phục giá trị chính xác, validation chạy lại.
-- V1 document → migration → V2: so sánh tổng tiền và tiền tệ trước/sau.
-- Kiểm tra `_class`, ID, CAS, TTL và trạng thái update khi dùng repository/template.
-- Kiểm tra SQL++ trên V1, V2 và mixed dataset; đo index thực tế.
-- Thử rollback: reader cũ sẽ xử lý V2 thế nào?
+- Domain `Order` → `OrderRecordV2`: verify ID, amount, currency, sku, note, and schemaVersion.
+- DTO V2 → JSON: confirm **exact presence of flat fields** and absence of old `total` field.
+- JSON → DTO V2 → domain: verify exact value restoration and re-execution of validation.
+- V1 document → migration → V2: compare monetary totals and currencies before/after.
+- Verify `_class`, ID, CAS, TTL, and update behavior via repository/template.
+- Test SQL++ across V1, V2, and mixed datasets; measure real index usage.
+- Test rollback: how will older readers handle V2?
 
-### 13.3. Ví dụ kiểm tra mapping in-memory
+### 13.3. In-Memory Mapping Verification Example
 
 ```java
-// converter là bean MappingCouchbaseConverter được Spring cấu hình.
+// converter is a Spring-configured MappingCouchbaseConverter bean.
 OrderRecordV2 persisted = OrderRecordMapper.toRecord(order);
 
 CouchbaseDocument target = new CouchbaseDocument();
 converter.write(persisted, target);
 
 System.out.println(target.export());
-// Kiểm tra "total_minor", "currency", "schema_version".
-// Không còn nested property "total".
+// Verify "total_minor", "currency", "schema_version".
+// Nested property "total" is no longer present.
 
 OrderRecordV2 restored =
     converter.read(OrderRecordV2.class, target);
@@ -616,93 +616,92 @@ OrderRecordV2 restored =
 Order domainAgain = OrderRecordMapper.toDomain(restored);
 ```
 
-Phép thử này minh họa conversion **trong bộ nhớ**; cần thêm integration test qua repository/template và Couchbase thật nếu muốn xác minh CAS, TTL, query/index và dữ liệu trên server.
+This test demonstrates **in-memory conversion**; add integration tests through repositories/templates against real Couchbase if you need to verify CAS, TTL, queries/indexes, and server-side state.
 
-## 14. Nhận diện lỗi thường gặp
+## 14. Identifying Common Errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng chẩn đoán |
+| Symptom | Possible Causes | Diagnostic Direction |
 | --- | --- | --- |
-| Cứ thêm converter là tất cả field `SkuCode` cùng đổi | `Converter<SkuCode,String>` là type-based | Dùng `PropertyValueConverter` hoặc DTO field riêng nếu cần chỉ một property. |
-| `@ValueConverter` không có hiệu lực | Store/version/converter factory chưa nhận annotation hoặc cấu hình khác đang được dùng | Xác minh API phiên bản, wiring và `CouchbaseDocument.export()`. |
-| Property khác bị đổi bất ngờ | Global converter quá rộng như `String → Long` | Thu hẹp thành domain type hoặc property-specific conversion. |
-| Muốn tách một object thành hai field nhưng converter chỉ ra một string | Value converter chỉ trả về một biểu diễn giá trị | Dùng persistence DTO + mapper hoặc custom root mapping đã được kiểm chứng. |
-| Entity mới đọc được nhưng query cũ không thấy dữ liệu | JSON field/path đổi, index chưa cập nhật | Kiểm tra JSON raw, predicate SQL++ và `EXPLAIN`. |
-| Writer V2 đọc lỗi trên reader V1 | Mất tương thích schema | Triển khai reader tương thích theo schemaVersion trước khi bật writer V2. |
-| Đổi document key khiến mất liên kết | Key nằm ngoài body và thuộc API lưu trữ | Xây migration key/collection riêng, không giao việc này cho converter field. |
-| CAS conflict hoặc ghi đè khi backfill | Không dùng optimistic locking/conditional write | Dùng CAS/retry/idempotency và quan sát xung đột. |
-| `schema_version` bị hiểu như CAS | Nhầm version hợp đồng dữ liệu với metadata server | Phân biệt `schema_version` và `@Version`. |
-| SDK raw ghi khác repository | SDK không qua Spring Data mapping | Thống nhất JSON contract giữa tất cả producer. |
-| Reactive repository trả dữ liệu khác | Query/projection/schema hoặc cấu hình khác nhau | So sánh dữ liệu JSON và converter thực sự ở từng đường. |
-| Test chỉ gọi converter pass nhưng runtime sai | Converter chưa đăng ký hoặc repository sử dụng mapping khác | Test bean converter từ Spring context và round-trip qua repository. |
+| Adding a converter changes every `SkuCode` field | `Converter<SkuCode,String>` is type-based | Use `PropertyValueConverter` or a separate DTO field if only one property should change. |
+| `@ValueConverter` has no effect | Store/version/converter factory does not pick up annotation or another config is active | Check version APIs, wiring, and `CouchbaseDocument.export()`. |
+| Unrelated properties change unexpectedly | Overly broad global converter like `String → Long` | Narrow to domain types or property-specific conversion. |
+| Wanted to split an object into two fields, but converter outputs one string | Value converter returns only a single value representation | Use persistence DTO + mapper or a verified custom root mapping. |
+| New entity reads fine, but old query finds nothing | JSON field/path changed, index not updated | Inspect raw JSON, SQL++ predicates, and `EXPLAIN`. |
+| V2 writer breaks V1 reader | Schema incompatibility | Deploy a `schemaVersion`-aware compatible reader before enabling V2 writer. |
+| Changing document key breaks links | Key lives outside body and belongs to storage API | Build dedicated key/collection migration; do not delegate this to field converters. |
+| CAS conflict or overwrites during backfill | Missing optimistic locking/conditional writes | Use CAS/retry/idempotency and monitor conflicts. |
+| `schema_version` confused with CAS | Mixing up data-contract version with server metadata | Distinguish `schema_version` from `@Version`. |
+| Raw SDK writes differ from repository | SDK bypasses Spring Data mapping | Standardize JSON contract across all producers. |
+| Reactive repository returns different data | Different queries/projections/schemas or config | Compare JSON payloads and active converters on each path. |
+| Direct converter test passes, runtime fails | Converter not registered or repository uses another mapping bean | Test converter bean from Spring context and repository round-trips. |
 
-Một quy trình debug hữu ích là quan sát **domain → persistence DTO (nếu có) → `CouchbaseDocument.export()` → JSON server → SQL++ projection → DTO/domain sau đọc**. Ghi rõ lớp đầu tiên xuất hiện sai lệch để không sửa nhầm SQL++ khi lỗi ở mapper, hoặc sửa mapper khi lỗi do dữ liệu đã cũ.
+A useful debugging workflow is inspecting **domain → persistence DTO (if any) → `CouchbaseDocument.export()` → server JSON → SQL++ projection → DTO/domain after read**. Pinpoint the first layer where divergence appears so you do not patch SQL++ when the bug is in the mapper, or patch the mapper when the issue is legacy data.
 
-## 15. Quy tắc lựa chọn trong dự án
+## 15. Project Decision Rules
 
-Có thể áp dụng các câu hỏi quyết định:
+Apply these decision questions:
 
-1. **Chỉ muốn đổi biểu diễn của một kiểu Java, và quy tắc hợp lệ ở mọi nơi?** Dùng type-based `@ReadingConverter`/`@WritingConverter`, đăng ký qua `CouchbaseCustomConversions`.
-2. **Chỉ một field cần quy tắc riêng?** Dùng property converter với `@ValueConverter`/đăng ký property-level nếu phiên bản hỗ trợ, hoặc một persistence DTO phù hợp.
-3. **Cần đổi tên, tách/gộp nhiều field, đổi nesting hoặc discriminator?** Dùng persistence DTO + mapper và migration.
-4. **Cần đổi ID, collection hoặc TTL policy?** Thiết kế ở tầng repository/template/SDK và vận hành migration, không coi là trách nhiệm của conversion một giá trị.
-5. **Cần tương thích nhiều ngôn ngữ/client?** Công bố JSON schema tường minh và test từ ít nhất hai đường ghi/đọc.
-6. **Dữ liệu cũ đã tồn tại?** Thiết kế đường đọc tương thích/backfill trước khi bật writer mới.
+1. **Only changing one Java type's representation, and the rule applies everywhere?** Use type-based `@ReadingConverter`/`@WritingConverter` registered via `CouchbaseCustomConversions`.
+2. **Only one field needs a custom rule?** Use a property converter with `@ValueConverter`/property-level registration if supported, or an appropriate persistence DTO.
+3. **Need to rename, split/merge fields, change nesting, or add discriminators?** Use persistence DTO + mapper and migration.
+4. **Need to change IDs, collections, or TTL policy?** Design at the repository/template/SDK layer and run migrations, rather than treating it as single-value conversion.
+5. **Need multi-language/multi-client compatibility?** Publish an explicit JSON schema and test from at least two read/write paths.
+6. **Legacy data already exists?** Build a compatible reader/backfill before enabling the new writer.
 
-### Ma trận lựa chọn tóm tắt
+### Summary Decision Matrix
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 | --- | --- |
-| `SkuCode` luôn lưu string | Type converter hai chiều. |
-| Chỉ `externalCode` có tiền tố `EXT:` | Property converter / persistence field riêng. |
-| `Money` vẫn lưu object `{amountMinor,currency}` | Mapping nested object mặc định. |
-| `Money` bị tách thành hai field cấp gốc | Persistence DTO + mapper. |
-| Từ đơn hàng V1 sang V2 có schemaVersion | DTO V1/V2, migration, query/index tương ứng. |
-| Dịch ID/collection của document | Chiến lược lưu trữ và migration ở tầng truy cập. |
-| Ghi raw JSON bằng SDK | Tự đảm bảo schema và metadata; test tương thích Spring Data. |
+| `SkuCode` always stored as string | Bidirectional type converter. |
+| Only `externalCode` carries prefix `EXT:` | Property converter / separate persistence field. |
+| `Money` stays `{amountMinor,currency}` object | Default nested object mapping. |
+| `Money` split into two root-level fields | Persistence DTO + mapper. |
+| Moving Order V1 to V2 with `schemaVersion` | V1/V2 DTOs, migration, corresponding queries/indexes. |
+| Moving document ID/collection | Access-layer storage and migration strategy. |
+| Writing raw JSON with SDK | Enforce schema and metadata manually; test Spring Data compatibility. |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Type converter hay property converter?
+### Exercise 1 — Type Converter or Property Converter?
 
-Tạo `ReferenceCode` và entity có hai field `normalCode`, `externalCode`. Yêu cầu `normalCode` lưu `"ABC-42"` và `externalCode` lưu `"EXT:ABC-42"`. Thử đăng ký type converter chung, quan sát tại sao không đủ. Sau đó sử dụng property conversion cho `externalCode`; kiểm tra hai chiều và behavior với dữ liệu thiếu.
+Create `ReferenceCode` and an entity with two fields `normalCode` and `externalCode`. Require `normalCode` to store `"ABC-42"` and `externalCode` to store `"EXT:ABC-42"`. Try registering a general type converter and observe why it falls short. Then use property conversion for `externalCode`; test both directions and missing-data behavior.
 
-### Bài 2 — Từ nested object sang scalar
+### Exercise 2 — From Nested Object to Scalar
 
-Tạo `SkuCode` với JSON V1 `{"sku":{"value":"BOOK-01"}}`. Đăng ký converter `SkuCode ↔ String` rồi ghi V2 `{"sku":"BOOK-01"}`. Viết hai câu SQL++ tương ứng, kiểm tra những document cũ vẫn tồn tại và đề xuất migration không làm mất dữ liệu.
+Create `SkuCode` with V1 JSON `{"sku":{"value":"BOOK-01"}}`. Register `SkuCode ↔ String` converters and write V2 `{"sku":"BOOK-01"}`. Write the two corresponding SQL++ queries, inspect legacy documents still present, and propose a lossless migration.
 
-### Bài 3 — Tái cấu trúc toàn document
+### Exercise 3 — Whole-Document Restructuring
 
-Tạo `Order`, `OrderRecordV2` và `OrderRecordMapper` theo mục 6. Ghi qua repository vào collection thử nghiệm, kiểm tra JSON phẳng, schema version và ID. Đọc lại, so sánh amount và currency. Kiểm thử một document V1 chưa chuyển đổi và xử lý lỗi version rõ ràng.
+Create `Order`, `OrderRecordV2`, and `OrderRecordMapper` per Section 6. Save via repository into a test collection and inspect the flat JSON, schema version, and ID. Read back and compare amount and currency. Test an unmigrated V1 document and handle the version error explicitly.
 
-### Bài 4 — Tác động tới index và concurrency
+### Exercise 4 — Impact on Indexes and Concurrency
 
-Với dữ liệu V1 và V2 trong một collection, tạo truy vấn lọc đơn hàng VND có tổng tiền từ 100000 đơn vị nhỏ nhất. So sánh index cũ/mới bằng `EXPLAIN`. Mô phỏng hai luồng cùng cập nhật một document, thiết kế CAS/retry phù hợp cho backfill và giải thích vì sao converter không giải quyết tự động xung đột này.
+With both V1 and V2 data in one collection, write a query filtering VND orders totaling at least 100000 minor units. Compare old/new indexes with `EXPLAIN`. Simulate two threads updating the same document concurrently, design CAS/retry for backfill, and explain why a converter does not automatically resolve this conflict.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Type-based converter có chỉ ảnh hưởng một field duy nhất không?
-2. `PropertyValueConverter` khác `Converter<S,T>` ở phạm vi và context thế nào?
-3. Tại sao `@ValueConverter` cần sự hỗ trợ của store converter factory/cấu hình?
-4. Converter `Money → String` có tự tách thành hai field `total_minor` và `currency` không?
-5. Những metadata nào ngoài body JSON không nên được xử lý như field nghiệp vụ?
-6. `schema_version` và `@Version` dùng CAS khác nhau thế nào?
-7. Thay đổi kiểu JSON của `sku` dù giữ nguyên tên field vẫn ảnh hưởng gì tới SQL++?
-8. Vì sao dùng persistence DTO giúp rõ ràng khi schema có nhiều field tương quan?
-9. Khi nào cần migration V1/V2 và reader tương thích?
-10. Vì sao một converter chạy trong unit test chưa bảo đảm repository dùng nó?
-11. Vì sao SDK raw JSON và `CouchbaseRepository` có thể sinh ra body khác nhau?
-12. Nếu dùng reactive repository, JSON contract có tự đổi theo reactive stream không?
+1. Does a type-based converter affect only a single field?
+2. How does `PropertyValueConverter` differ from `Converter<S,T>` in scope and context?
+3. Why does `@ValueConverter` depend on store converter factory/configuration support?
+4. Does a `Money → String` converter automatically split into two fields `total_minor` and `currency`?
+5. Which metadata outside the JSON body should not be treated as ordinary business fields?
+6. How do `schema_version` and CAS-backed `@Version` differ?
+7. How does changing the JSON type of `sku` while keeping the same field name still affect SQL++?
+8. Why does a persistence DTO make schemas with interrelated fields clearer?
+9. When are V1/V2 migrations and compatible readers necessary?
+10. Why does a converter passing unit tests not guarantee the repository uses it?
+11. Why can raw SDK JSON and `CouchbaseRepository` produce different document bodies?
+12. If using a reactive repository, does the JSON contract change automatically because of reactive streams?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): mapping entity, đọc/ghi property và các giới hạn custom conversions.
-- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): type-based converters, đăng ký tường minh và định hướng đọc/ghi.
-- [`CouchbaseCustomConversions` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): cấu hình converter cho Couchbase.
-- [`CouchbaseConverterConfigurationAdapter` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.CouchbaseConverterConfigurationAdapter.html): `configurePropertyConversions` và `setPropertyValueConversions`.
-- [`PropertyValueConverter` API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/convert/PropertyValueConverter.html): chuyển đổi theo property, context, hook `readNull`/`writeNull`.
-- [`CouchbaseConversionContext` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseConversionContext.html): context conversion của Couchbase.
-- [`CouchbasePropertyValueConverterFactory` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbasePropertyValueConverterFactory.html): hỗ trợ converter theo property.
-- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html) và [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): biểu diễn JSON, truy vấn và index.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping, property reading/writing, and custom conversion boundaries.
+- [Spring Data Couchbase — Custom Conversions](https://docs.spring.io/spring-data/couchbase/reference/data-commons/custom-conversions.html): type-based converters, explicit registration, and read/write directionality.
+- [`CouchbaseCustomConversions` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): Couchbase converter configuration.
+- [`CouchbaseConverterConfigurationAdapter` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.CouchbaseConverterConfigurationAdapter.html): `configurePropertyConversions` and `setPropertyValueConversions`.
+- [`PropertyValueConverter` API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/convert/PropertyValueConverter.html): property-level conversion, context, and `readNull`/`writeNull` hooks.
+- [`CouchbaseConversionContext` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbaseConversionContext.html): Couchbase conversion context.
+- [`CouchbasePropertyValueConverterFactory` API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/convert/CouchbasePropertyValueConverterFactory.html): property-level converter support.
+- [Couchbase Server — SQL++ Data Types](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html) and [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): JSON representation, queries, and indexes.
 
-> **Ghi nhớ:** Chọn điểm mở rộng theo **phạm vi thay đổi của hợp đồng dữ liệu**: một giá trị, một property hay cả cấu trúc document. Khi động đến nhiều field, metadata hoặc query/index, hãy thiết kế migration và test round-trip như một thay đổi schema thực sự, thay vì kỳ vọng một converter đơn giản tự xử lý toàn bộ.
-
+> **Remember:** Choose the extension point according to the **scope of change in the data contract**: a single value, a single property, or the entire document structure. When touching multiple fields, metadata, or queries/indexes, design migrations and round-trip tests as a true schema change rather than expecting a simple converter to handle everything.

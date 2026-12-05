@@ -1,14 +1,14 @@
-# Khi nào cần nhiều ChatModel trong cùng ứng dụng
+# When Multiple ChatModels Are Needed in the Same Application
 
-Một ứng dụng Spring Boot có thể cần nhiều chat model vì các tác vụ có yêu cầu khác nhau về chất lượng, tốc độ, chi phí, khả năng đa phương thức hoặc nơi xử lý dữ liệu. Ví dụ, model nhỏ và nhanh có thể phù hợp để phân loại ticket; model mạnh hơn có thể xử lý phân tích dài; model chạy nội bộ có thể dùng cho dữ liệu không được phép gửi ra ngoài. Spring AI cho phép ứng dụng làm việc với nhiều implementation `ChatModel`, sau đó tạo `ChatClient` riêng hoặc định tuyến request đến model phù hợp.
+A Spring Boot application may need multiple chat models because different tasks have different requirements for quality, speed, cost, multimodal capabilities, or data processing location. For example, a small and fast model may be suitable for classifying tickets; a stronger model may handle long-form analysis; an on-premises model may be used for data that is not permitted to leave the organization. Spring AI enables an application to work with multiple `ChatModel` implementations, then create separate `ChatClient` instances or route requests to the appropriate model.
 
-Không phải cứ có nhiều chức năng AI là phải có nhiều model. Một `ChatModel` có thể phục vụ nhiều prompt và nhiều `ChatClient` với system instruction/options khác nhau. Chỉ thêm model khi có yêu cầu rõ ràng mà một model duy nhất không đáp ứng tốt về capability, chất lượng, hiệu năng, chi phí, độ tin cậy hoặc chính sách dữ liệu.
+Having multiple AI features does not automatically mean you need multiple models. A single `ChatModel` can serve multiple prompts and multiple `ChatClient` instances with different system instructions/options. Only add models when there is a clear requirement that a single model cannot adequately satisfy in terms of capability, quality, performance, cost, reliability, or data policy.
 
-## 1. ChatModel và ChatClient trong kiến trúc nhiều model
+## 1. ChatModel and ChatClient in a Multi-Model Architecture
 
-`ChatModel` là abstraction thực hiện lời gọi đến một chat model/provider và trả về `ChatResponse`. `ChatClient` là API fluent giúp xây dựng prompt, cấu hình options/advisors và gọi một `ChatModel` cụ thể.
+`ChatModel` is the abstraction that executes calls to a chat model/provider and returns a `ChatResponse`. `ChatClient` is the fluent API that helps build prompts, configure options/advisors, and call a specific `ChatModel`.
 
-Một `ChatClient` được tạo từ một `ChatModel` sẽ sử dụng model đó làm backend. Tạo nhiều `ChatClient` từ cùng một `ChatModel` giúp tách prompt, default system message hoặc advisor theo tác vụ; việc này không tự tạo thêm model mới. Muốn dùng hai model/provider khác nhau, ứng dụng cần hai bean `ChatModel` khác nhau và gắn đúng client với từng bean.
+A `ChatClient` created from a `ChatModel` uses that model as its backend. Creating multiple `ChatClient` instances from the same `ChatModel` separates prompts, default system messages, or advisors by task; this does not create new models. To use two different models/providers, the application needs two separate `ChatModel` beans and must wire the right client to each bean.
 
 ```mermaid
 flowchart TD
@@ -24,56 +24,56 @@ flowchart TD
     H --> K[Provider C]
 ```
 
-Sơ đồ là một kiến trúc minh họa. Các model có thể đến từ nhiều provider, nhiều deployment của cùng provider hoặc nhiều model ID trong cùng một hệ thống. Capability thực tế phụ thuộc model, endpoint, region và phiên bản starter, không chỉ phụ thuộc tên provider.
+The diagram shows an illustrative architecture. Models can come from multiple providers, multiple deployments of the same provider, or multiple model IDs within the same system. Actual capabilities depend on the model, endpoint, region, and starter version, not just the provider name.
 
-## 2. Khi nào một ChatModel là đủ?
+## 2. When Is One ChatModel Enough?
 
-Một model duy nhất thường đủ nếu các tác vụ có yêu cầu gần nhau và model đó đáp ứng được:
+A single model is usually enough if tasks have similar requirements and that model meets:
 
-- Chất lượng đầu ra đạt ngưỡng cho các tác vụ chính.
-- Độ trễ và throughput đáp ứng tải dự kiến.
-- Chi phí nằm trong ngân sách.
-- Context window và giới hạn output phù hợp.
-- Provider hỗ trợ các capability cần dùng như streaming, structured output, tool calling hoặc image input.
-- Chính sách dữ liệu cho phép gửi nội dung đến endpoint đó.
+- Output quality reaches the threshold for the primary tasks.
+- Latency and throughput meet the expected load.
+- Cost stays within budget.
+- Context window and output limits are appropriate.
+- The provider supports required capabilities such as streaming, structured output, tool calling, or image input.
+- Data policies allow sending content to that endpoint.
 
-Nếu khác biệt giữa tác vụ chỉ nằm ở prompt hoặc định dạng output, có thể tạo nhiều `ChatClient` từ cùng `ChatModel`. Ví dụ một client tóm tắt, một client phân loại và một client giải thích có thể dùng chung backend model nhưng có system instruction, advisor và output contract riêng.
+If differences between tasks are only in the prompt or output format, you can create multiple `ChatClient` instances from the same `ChatModel`. For instance, a summarization client, a classification client, and an explanation client can share the same backend model while having their own system instructions, advisors, and output contracts.
 
-## 3. Những lý do phổ biến để dùng nhiều ChatModel
+## 3. Common Reasons to Use Multiple ChatModels
 
-### 3.1. Chia tác vụ theo mức độ phức tạp
+### 3.1. Splitting Tasks by Complexity
 
-Tác vụ đơn giản như phân loại, trích xuất trường hoặc chuẩn hóa câu có thể dùng model nhanh và tiết kiệm. Tác vụ cần tổng hợp nhiều tài liệu, xử lý yêu cầu dài hoặc phân tích nhiều bước có thể cần model mạnh hơn.
+Simple tasks such as classification, field extraction, or sentence normalization can use a fast, cost-effective model. Tasks that require synthesizing multiple documents, handling long requests, or multi-step analysis may need a stronger model.
 
-Không nên gửi mọi request đến model đắt nhất nếu chất lượng tăng thêm không mang lại giá trị tương xứng. Hãy xác định nhóm tác vụ và tiêu chí chất lượng trước khi phân tuyến.
+Do not send every request to the most expensive model if the incremental quality does not provide commensurate value. Define task groups and quality criteria before routing.
 
-### 3.2. Capability khác nhau
+### 3.2. Different Capabilities
 
-Một model có thể hỗ trợ image input, tool calling hoặc structured output theo schema; model khác có thể chỉ hỗ trợ text chat. Nếu ứng dụng có tác vụ phân tích ảnh, tác vụ chat văn bản và tác vụ cần gọi tool, có thể chọn model theo capability thực tế.
+One model may support image input, tool calling, or schema-based structured output; another model may only support text chat. If an application has image analysis tasks, text chat tasks, and tasks requiring tool calls, you can select models based on actual capabilities.
 
-Đừng suy luận capability từ provider chung. Kiểm tra model ID, endpoint và API version. Một provider có thể có model text-only và model đa phương thức với giới hạn khác nhau.
+Do not infer capabilities from the general provider. Check the model ID, endpoint, and API version. A single provider may have text-only models and multimodal models with different limits.
 
-### 3.3. Cân bằng chi phí và độ trễ
+### 3.3. Balancing Cost and Latency
 
-Model nhỏ có thể rẻ và phản hồi nhanh hơn, trong khi model lớn có thể tạo kết quả tốt hơn cho một số tác vụ. Có thể dùng model nhỏ cho bước sàng lọc, rồi chỉ chuyển những trường hợp khó đến model mạnh hơn.
+Small models can be cheaper and respond faster, while large models can produce better results for certain tasks. You can use a small model for a screening step and only escalate difficult cases to a stronger model.
 
-Đo cả chi phí theo request, token usage, độ trễ chunk đầu tiên và thời gian hoàn tất. Không chỉ so sánh giá niêm yết; prompt dài, output dài, retry và tool calls cũng ảnh hưởng tổng chi phí.
+Measure cost per request, token usage, time to first chunk, and total completion time. Do not compare list prices alone; long prompts, long outputs, retries, and tool calls also affect total cost.
 
-### 3.4. Yêu cầu về bảo mật và nơi xử lý dữ liệu
+### 3.4. Security and Data Processing Location Requirements
 
-Một số dữ liệu có thể được gửi đến dịch vụ cloud đã phê duyệt; dữ liệu khác có thể cần xử lý bằng model nội bộ hoặc deployment riêng. Dùng nhiều model giúp tách luồng theo phân loại dữ liệu, nhưng backend phải thực thi policy trước khi chọn model.
+Some data can be sent to an approved cloud service; other data may need to be processed by an internal model or dedicated deployment. Using multiple models helps separate flows by data classification, but the backend must enforce the policy before choosing a model.
 
-Không cho model tự quyết định dữ liệu có thể rời khỏi hệ thống. Kiểm tra quyền, tenant, vùng xử lý và cấu hình provider trong service/router.
+Do not let a model decide on its own whether data may leave the system. Check permissions, tenant, processing region, and provider configuration in the service/router.
 
-### 3.5. Dự phòng khi provider gặp sự cố
+### 3.5. Fallback When a Provider Fails
 
-Một model/provider dự phòng có thể giúp duy trì dịch vụ khi model chính lỗi hoặc bị giới hạn quota. Fallback cần được thiết kế rõ ràng: model dự phòng phải đáp ứng capability tối thiểu, policy dữ liệu và output contract của tác vụ.
+A fallback model/provider can help maintain service availability when the primary model fails or hits quota limits. Fallback must be explicitly designed: the fallback model must satisfy the minimum capabilities, data policies, and output contract of the task.
 
-Fallback không phải lúc nào cũng an toàn. Nếu model chính lỗi vì request không hợp lệ, moderation block hoặc dữ liệu vượt giới hạn, chuyển sang provider khác thường không giải quyết được nguyên nhân. Chỉ fallback cho nhóm lỗi tạm thời phù hợp như timeout hoặc một số lỗi dịch vụ.
+Fallback is not always safe. If the primary model fails due to an invalid request, moderation block, or data exceeding limits, switching to another provider usually does not solve the root cause. Only fall back for appropriate transient errors such as timeouts or certain service errors.
 
-## 4. Nhiều ChatClient không đồng nghĩa nhiều ChatModel
+## 4. Multiple ChatClients Do Not Mean Multiple ChatModels
 
-Ví dụ một model dùng cho hai tác vụ:
+Example of one model used for two tasks:
 
 ```java
 @Configuration
@@ -82,28 +82,28 @@ class SingleModelClientsConfiguration {
     @Bean("summaryClient")
     ChatClient summaryClient(ChatModel chatModel) {
         return ChatClient.builder(chatModel)
-                .defaultSystem("Tóm tắt ngắn gọn, giữ nguyên dữ kiện quan trọng.")
+                .defaultSystem("Summarize concisely, preserving key facts.")
                 .build();
     }
 
     @Bean("classificationClient")
     ChatClient classificationClient(ChatModel chatModel) {
         return ChatClient.builder(chatModel)
-                .defaultSystem("Phân loại nội dung theo đúng taxonomy được cung cấp.")
+                .defaultSystem("Classify the content according to the exact taxonomy provided.")
                 .build();
     }
 }
 ```
 
-Hai client có prompt mặc định khác nhau nhưng cùng nhận một bean `ChatModel`. Cách này hữu ích khi cần tách cấu hình theo tác vụ mà không cần thêm provider/model.
+The two clients have different default prompts but receive the same `ChatModel` bean. This approach is useful when you need to separate configuration by task without adding another provider/model.
 
-Nếu chỉ thay đổi model ID trong request options, hành vi phụ thuộc provider và cách adapter hỗ trợ lựa chọn model. Cách đó không tương đương với việc cấu hình nhiều `ChatModel` độc lập, nhất là khi các model nằm ở provider khác nhau hoặc có credential, endpoint và capability riêng.
+If you only change the model ID in request options, behavior depends on the provider and how the adapter supports model selection. That approach is not equivalent to configuring multiple independent `ChatModel` beans, especially when the models reside on different providers or have separate credentials, endpoints, and capabilities.
 
-## 5. Đăng ký nhiều ChatModel bean
+## 5. Registering Multiple ChatModel Beans
 
-Khi cần nhiều backend model, hãy tạo bean `ChatModel` riêng và đặt tên rõ ràng. Mỗi bean được cấu hình với provider/model/options tương ứng. Sau đó tạo `ChatClient` từ đúng model.
+When multiple backend models are needed, create separate `ChatModel` beans and name them clearly. Each bean is configured with its corresponding provider/model/options. Then create each `ChatClient` from the appropriate model.
 
-Ví dụ minh họa tầng client:
+Illustrative example at the client layer:
 
 ```java
 @Configuration
@@ -123,13 +123,13 @@ class MultiChatModelClientConfiguration {
 }
 ```
 
-`fastChatModel` và `reasoningChatModel` là hai bean `ChatModel` mà ứng dụng cần cấu hình từ provider starter hoặc khởi tạo bằng provider-specific API. Đoạn code tập trung vào cách gắn model với client; nó không giả định một constructor/provider-specific builder chung cho mọi implementation.
+`fastChatModel` and `reasoningChatModel` are two `ChatModel` beans that the application needs to configure from a provider starter or instantiate using a provider-specific API. The code snippet focuses on how models are wired to clients; it does not assume a single common constructor/provider-specific builder across all implementations.
 
-Trong một số phiên bản/cấu hình Spring AI, auto-configuration có thể tự tạo một model mặc định khi có starter tương ứng. Khi thêm nhiều provider hoặc tự khai báo bean, cần kiểm tra điều kiện auto-configuration và tránh vô tình tạo hai bean không có qualifier rõ ràng. Cách khởi tạo `ChatModel` cụ thể phụ thuộc provider và phiên bản dependency.
+In some Spring AI versions/configurations, auto-configuration may automatically create a default model when a corresponding starter is present. When adding multiple providers or declaring beans manually, check the auto-configuration conditions and avoid accidentally creating two beans without explicit qualifiers. The exact way to instantiate a `ChatModel` depends on the provider and dependency version.
 
-### 5.1. Dùng Qualifier khi inject
+### 5.1. Using Qualifier When Injecting
 
-Khi Spring context có nhiều bean cùng kiểu `ChatModel`, injection chỉ bằng kiểu có thể gây lỗi do không xác định được bean phù hợp. Dùng `@Qualifier` để chọn đúng bean:
+When the Spring context contains multiple beans of type `ChatModel`, injecting by type alone can cause an error because a unique bean cannot be resolved. Use `@Qualifier` to select the right bean:
 
 ```java
 @Service
@@ -142,17 +142,17 @@ class AnalysisService {
 }
 ```
 
-`@Primary` có thể đánh dấu một bean mặc định cho những điểm injection không chỉ định qualifier. Nó không phải cơ chế định tuyến và không thay thế việc chọn model rõ ràng ở các tác vụ cần model khác.
+`@Primary` can mark a default bean for injection points that do not specify a qualifier. It is not a routing mechanism and does not replace explicit model selection for tasks that require a different model.
 
-### 5.2. Tách cấu hình theo model
+### 5.2. Separating Configuration by Model
 
-Mỗi model có thể cần model ID, endpoint, credential, timeout và options riêng. Dùng cấu hình có namespace rõ ràng hoặc property class riêng để tránh nhầm lẫn. Secret phải lấy từ environment/secret manager; không commit API key vào source hoặc file cấu hình.
+Each model may require its own model ID, endpoint, credentials, timeout, and options. Use clearly namespaced configuration or separate property classes to avoid confusion. Secrets must come from environment variables/secret managers; never commit API keys into source code or configuration files.
 
-Không tái sử dụng một `ChatOptions` object cho các model nếu provider-specific fields hoặc semantics khác nhau. Hãy xác định option nào là generic và option nào phụ thuộc implementation.
+Do not reuse a single `ChatOptions` object across models if provider-specific fields or semantics differ. Identify which options are generic and which depend on the implementation.
 
-## 6. Định tuyến tác vụ đến ChatModel phù hợp
+## 6. Routing Tasks to the Appropriate ChatModel
 
-Không nên để controller tự chọn bean theo chuỗi tùy ý. Tạo một service/router trung tâm, nhận loại tác vụ đã được backend xác định và chọn client tương ứng.
+Controllers should not select beans using arbitrary strings. Create a central service/router that accepts a backend-determined task type and selects the corresponding client.
 
 ```java
 public enum AiTask {
@@ -187,19 +187,19 @@ class AiTaskRouter {
 }
 ```
 
-Đây là ví dụ định tuyến theo loại tác vụ do ứng dụng xác định. Nếu người dùng được chọn chế độ, hãy ánh xạ lựa chọn vào enum/allowlist và kiểm tra quyền, quota trước khi gọi. Không nhận trực tiếp tên bean, endpoint hoặc tên model tùy ý từ request.
+This is an example of routing by an application-defined task type. If users are allowed to choose a mode, map the choice to an enum/allowlist and verify permissions and quotas before calling the model. Never accept arbitrary bean names, endpoints, or model names directly from the request.
 
-### 6.1. Định tuyến theo capability
+### 6.1. Routing by Capability
 
-Có thể mô hình hóa yêu cầu tác vụ bằng capability như text, vision, tool calling, structured output hoặc streaming. Router kiểm tra capability đã khai báo của model rồi chọn một model phù hợp. Capability registry cần được cấu hình và kiểm chứng; không nên suy ra rằng model hỗ trợ mọi tính năng chỉ vì provider hỗ trợ tính năng đó ở một model khác.
+You can model task requirements using capabilities such as text, vision, tool calling, structured output, or streaming. The router inspects each model's declared capabilities and selects an eligible model. The capability registry must be configured and verified; do not assume a model supports every feature just because the provider supports that feature on a different model.
 
-### 6.2. Định tuyến theo policy dữ liệu
+### 6.2. Routing by Data Policy
 
-Trước khi chọn model, phân loại dữ liệu theo policy: public, internal, confidential hoặc restricted theo taxonomy của ứng dụng. Mỗi loại dữ liệu chỉ được phép đi đến các model/deployment đã được phê duyệt. Router cần nhận thông tin phân loại đáng tin cậy từ backend, không yêu cầu model tự đánh giá quyền gửi dữ liệu.
+Before selecting a model, classify data by policy: public, internal, confidential, or restricted according to the application's taxonomy. Each data class is only permitted to go to approved models/deployments. The router must receive trustworthy classification metadata from the backend, not ask the model itself to evaluate whether data can be sent.
 
-## 7. Fallback và dự phòng có kiểm soát
+## 7. Controlled Fallback and Redundancy
 
-Có thể tạo một luồng gọi model chính, sau đó fallback đến model dự phòng khi lỗi tạm thời:
+You can build a flow that calls the primary model, then falls back to a backup model on transient errors:
 
 ```java
 String answerWithFallback(String input) {
@@ -217,143 +217,143 @@ String answerWithFallback(String input) {
 }
 ```
 
-`TransientAiException` là exception minh họa do ứng dụng định nghĩa để biểu diễn nhóm lỗi có thể retry/fallback; Spring AI/provider có thể ném các loại exception khác nhau. Cần phân loại exception thực tế trước khi ánh xạ vào nhóm này.
+`TransientAiException` is an illustrative application-defined exception representing errors eligible for retry/fallback; Spring AI/providers may throw different exception types. Classify actual exceptions before mapping them to this group.
 
-Không fallback cho mọi exception. Những trường hợp sau thường cần dừng và xử lý riêng:
+Do not fall back on every exception. The following cases usually require stopping and handling separately:
 
-- Input không hợp lệ hoặc vượt giới hạn.
-- Authentication/authorization thất bại.
-- Moderation từ chối nội dung.
-- Output không đạt validation nghiệp vụ.
-- Capability cần thiết không tồn tại ở model dự phòng.
+- Invalid input or input exceeding limits.
+- Authentication/authorization failure.
+- Content rejected by moderation.
+- Output failing business validation.
+- Required capability missing on the fallback model.
 
-Fallback có thể làm thay đổi chất lượng, format hoặc cách model diễn giải prompt. Cần kiểm tra model dự phòng bằng cùng bộ đánh giá và xác minh nó có thể đáp ứng output contract. Với tool calling hoặc side effect, dùng idempotency và không thực hiện hành động hai lần chỉ vì lời gọi model timeout.
+Fallback can change quality, formatting, or how the prompt is interpreted. Test the fallback model against the same evaluation suite and verify that it can satisfy the output contract. For tool calling or side effects, enforce idempotency and do not execute an action twice merely because a model call timed out.
 
-## 8. Circuit breaker, timeout và giới hạn tải
+## 8. Circuit Breakers, Timeouts, and Load Limiting
 
-Khi có nhiều model, mỗi provider có thể có giới hạn quota, latency và trạng thái sức khỏe khác nhau. Có thể dùng timeout, retry có giới hạn, circuit breaker và bulkhead theo model/provider.
+When running multiple models, each provider may have different quota limits, latencies, and health states. You can apply timeouts, bounded retries, circuit breakers, and bulkheads per model/provider.
 
-- **Timeout:** giới hạn thời gian chờ cho từng tác vụ.
-- **Retry:** chỉ retry lỗi tạm thời, dùng backoff và giới hạn số lần.
-- **Circuit breaker:** tạm ngừng gọi backend đang lỗi liên tục để tránh khuếch đại sự cố.
-- **Bulkhead/concurrency limit:** giới hạn số request đồng thời cho từng provider.
-- **Fallback:** chọn backend dự phòng khi policy cho phép.
+- **Timeout:** limits wait time for each task.
+- **Retry:** only retries transient errors, using backoff and a maximum retry count.
+- **Circuit breaker:** temporarily stops calling a consistently failing backend to avoid amplifying outages.
+- **Bulkhead/concurrency limit:** caps concurrent requests per provider.
+- **Fallback:** selects a backup backend when policy permits.
 
-Không cấu hình một timeout/retry giống nhau cho mọi model nếu đặc tính khác nhau. Model tạo ảnh, model reasoning dài và model phân loại ngắn có profile thời gian khác nhau. Theo dõi lỗi và latency theo model để điều chỉnh.
+Do not configure the same timeout/retry for every model if their characteristics differ. Image generation models, long reasoning models, and short classification models have different latency profiles. Track errors and latencies per model to tune them.
 
-## 9. So sánh model bằng dữ liệu đánh giá
+## 9. Comparing Models Using Evaluation Data
 
-Trước khi thêm model, hãy xác định lý do và đo lường lợi ích. Một bảng đánh giá có thể gồm:
+Before adding a model, define the rationale and measure the benefit. An evaluation matrix can include:
 
-| Tiêu chí | Cách đo |
+| Criterion | How to Measure |
 |---|---|
-| Chất lượng | Rubric hoặc bộ dữ liệu có nhãn theo từng tác vụ |
-| Độ trễ | Thời gian đến response/chunk đầu tiên và tổng thời gian |
-| Chi phí | Token usage, giá provider, retry và chi phí phụ trợ |
-| Reliability | Tỷ lệ thành công, timeout, rate limit và lỗi parse |
-| Capability | Structured output, vision, tools, streaming theo model cụ thể |
-| Bảo mật/dữ liệu | Region, retention, encryption và policy đã phê duyệt |
-| Vận hành | Quota, giới hạn concurrency, SLA và khả năng fallback |
+| Quality | Rubric or labeled dataset per task |
+| Latency | Time to first response/chunk and total duration |
+| Cost | Token usage, provider pricing, retries, and auxiliary costs |
+| Reliability | Success rate, timeouts, rate limits, and parse errors |
+| Capability | Structured output, vision, tools, streaming per specific model |
+| Security/data | Region, retention, encryption, and approved policies |
+| Operations | Quotas, concurrency limits, SLA, and fallback readiness |
 
-Không chọn model chỉ vì một ví dụ trả lời tốt. Dùng tập input đại diện, đánh giá nhiều lần nếu đầu ra không tất định và so sánh theo từng loại tác vụ. Khi đổi model version hoặc provider, chạy lại regression evaluation.
+Do not pick a model based on a single good example response. Use a representative input set, evaluate multiple runs when outputs are non-deterministic, and compare per task type. When changing model versions or providers, re-run regression evaluations.
 
-## 10. Giữ hợp đồng đầu ra ổn định giữa các model
+## 10. Keeping Output Contracts Stable Across Models
 
-Hai model có thể diễn đạt khác nhau hoặc hỗ trợ structured output khác nhau. Nếu nhiều model cùng phục vụ một API nghiệp vụ, service nên chuẩn hóa kết quả về DTO/schema của ứng dụng.
+Two models may phrase responses differently or support structured output differently. If multiple models serve the same business API, the service should normalize results into the application's DTO/schema.
 
-Ví dụ, mọi model phân loại ticket đều cần trả `TicketClassification` có category, urgency và summary. Sau khi nhận kết quả, backend validate enum, trường bắt buộc, độ dài và quy tắc nghiệp vụ. Nếu model dự phòng không thể tạo đúng schema, nó không phải fallback hợp lệ cho tác vụ đó.
+For example, every ticket classification model must return a `TicketClassification` containing category, urgency, and summary. After receiving the result, the backend validates enums, required fields, lengths, and business rules. If a fallback model cannot produce the exact schema, it is not a valid fallback for that task.
 
-Đừng để controller hoặc client phụ thuộc vào provider-specific metadata nếu không cần. Tách metadata dùng cho observability khỏi response nghiệp vụ công khai.
+Do not expose provider-specific metadata to controllers or clients unnecessarily. Separate observability metadata from the public business response.
 
-## 11. Advisor, memory và tool calling trong kiến trúc nhiều model
+## 11. Advisors, Memory, and Tool Calling in a Multi-Model Architecture
 
-Mỗi `ChatClient` có thể có default advisor, system message và options khác nhau. Khi nhiều client dùng các model khác nhau, cần xác định rõ:
+Each `ChatClient` can have different default advisors, system messages, and options. When multiple clients use different models, clarify:
 
-- Advisor nào áp dụng cho tác vụ nào.
-- Memory/conversation ID có được dùng chung hay phải tách riêng.
-- Tool callback nào được phép với từng model.
-- Tool có tương thích với provider/model đó không.
-- Structured output converter có hoạt động nhất quán không.
-- Streaming và metadata được xử lý thế nào.
+- Which advisors apply to which tasks.
+- Whether memory/conversation IDs are shared or must be isolated.
+- Which tool callbacks are permitted for each model.
+- Whether tools are compatible with that provider/model.
+- Whether structured output converters behave consistently.
+- How streaming and metadata are handled.
 
-Không chia sẻ memory giữa hai luồng chỉ vì chúng cùng thuộc một user. Nếu hai tác vụ cần chung lịch sử, hãy dùng cùng conversation store với quyền truy cập và schema rõ ràng; nếu khác mục đích, tách conversation hoặc context để tránh trộn dữ liệu.
+Do not share memory between two flows just because they belong to the same user. If two tasks need shared history, use the same conversation store with clear access controls and schema; if they serve different purposes, separate conversations or contexts to avoid mixing data.
 
-Với tool calling, model chỉ đề xuất lời gọi; backend vẫn xác thực tham số, quyền và side effect. Không cấp quyền rộng hơn cho model chỉ vì nó là model mạnh hơn hoặc dự phòng.
+With tool calling, the model only proposes tool calls; the backend still validates arguments, permissions, and side effects. Do not grant broader permissions to a model just because it is stronger or acting as a fallback.
 
-## 12. Observability cho nhiều ChatModel
+## 12. Observability for Multiple ChatModels
 
-Mỗi request nên truy vết được model/provider thực tế đã dùng. Các trường hữu ích:
+Every request should be traceable to the actual model/provider used. Useful fields include:
 
-- Task type và route/policy version.
+- Task type and route/policy version.
 - Bean/model/provider ID.
-- Prompt version và option profile.
-- Latency, time to first token và tổng thời gian.
-- Usage/token/cost khi provider trả metadata.
-- Retry, fallback, circuit breaker và lỗi cuối cùng.
-- Kết quả validation hoặc structured output parsing.
+- Prompt version and option profile.
+- Latency, time to first token, and total duration.
+- Usage/tokens/cost when metadata is returned by the provider.
+- Retries, fallback, circuit breaker state, and final error.
+- Validation or structured output parsing outcome.
 
-Không log prompt/response chứa dữ liệu nhạy cảm nếu không cần. Tránh dùng conversation ID hoặc user ID duy nhất làm metric label có cardinality cao. Khi fallback xảy ra, ghi nhận cả model chính đã thất bại và model dự phòng đã tạo kết quả, nhưng không để lộ credential hoặc endpoint riêng tư.
+Do not log prompts/responses containing sensitive data unless necessary. Avoid using unique conversation IDs or user IDs as high-cardinality metric labels. When fallback occurs, record both the primary model that failed and the fallback model that produced the result, without leaking credentials or private endpoints.
 
-## 13. Kiểm thử cấu hình và định tuyến
+## 13. Testing Configuration and Routing
 
-Nên có các nhóm kiểm thử:
+Recommended test groups:
 
-1. **Spring context test:** xác minh các bean `ChatModel` và `ChatClient` được tạo, qualifier trỏ đúng model.
-2. **Router unit test:** từng task chọn đúng client; input không hợp lệ bị từ chối trước khi gọi model.
-3. **Options/config test:** model ID, provider options và profile được bind đúng.
-4. **Capability test:** model được chọn hỗ trợ các tính năng mà tác vụ yêu cầu.
-5. **Fallback test:** chỉ lỗi tạm thời phù hợp mới kích hoạt fallback; lỗi policy/validation không chuyển model.
-6. **Contract test:** các model trả kết quả có thể ánh xạ và validate theo DTO chung.
-7. **Integration test:** gọi provider thật có kiểm soát để xác minh endpoint, credential và metadata.
-8. **Evaluation test:** so sánh chất lượng, latency và chi phí theo bộ dữ liệu đại diện.
+1. **Spring context test:** verify `ChatModel` and `ChatClient` beans are created and qualifiers point to the intended models.
+2. **Router unit test:** each task selects the right client; invalid inputs are rejected before calling a model.
+3. **Options/config test:** model IDs, provider options, and profiles bind correctly.
+4. **Capability test:** the selected model supports the features required by the task.
+5. **Fallback test:** only eligible transient errors trigger fallback; policy/validation errors do not switch models.
+6. **Contract test:** models return results that map to and validate against the shared DTO.
+7. **Integration test:** make controlled calls to real providers to verify endpoints, credentials, and metadata.
+8. **Evaluation test:** compare quality, latency, and cost across a representative dataset.
 
-Unit test có thể mock `ChatModel`/`ChatClient` và không cần API key hoặc mạng. Integration test nên chạy trong profile riêng với quota giới hạn. Không gọi mọi provider trong mỗi lần build mặc định.
+Unit tests can mock `ChatModel`/`ChatClient` without API keys or network access. Integration tests should run under a separate profile with bounded quotas. Do not call all providers on every default build.
 
-## 14. Bảo mật và kiểm soát chi phí
+## 14. Security and Cost Control
 
-Nhiều model làm tăng số credential, endpoint, quota và chính sách dữ liệu cần quản lý. Hãy:
+Multiple models increase the number of credentials, endpoints, quotas, and data policies to manage. You should:
 
-- Lưu credential trong secret manager hoặc environment.
-- Tách quyền theo provider/deployment nếu có thể.
-- Dùng allowlist model và route do backend quản lý.
-- Kiểm tra tenant, loại dữ liệu và region trước khi chọn model.
-- Giới hạn token, thời gian, concurrency và số lần fallback.
-- Đặt ngân sách theo user/tenant/task.
-- Không cho client gửi provider URL hoặc option tùy ý.
-- Theo dõi model nào nhận dữ liệu nào và lưu audit metadata cần thiết.
+- Store credentials in a secret manager or environment variables.
+- Isolate permissions per provider/deployment whenever possible.
+- Use backend-managed model allowlists and routes.
+- Check tenant, data class, and region before selecting a model.
+- Bound tokens, duration, concurrency, and fallback count.
+- Set budgets per user/tenant/task.
+- Never allow clients to supply arbitrary provider URLs or options.
+- Track which model receives which data and retain necessary audit metadata.
 
-Nếu model chính và model dự phòng có chính sách lưu trữ khác nhau, fallback có thể làm dữ liệu đi đến nơi không được phép. Router phải kiểm tra policy trước khi chuyển backend, kể cả khi fallback chỉ nhằm tăng độ sẵn sàng.
+If the primary model and fallback model have different data retention policies, fallback could send data to an unapproved destination. The router must enforce policy before switching backends, even when fallback is only intended to improve availability.
 
-## 15. Bài thực hành: định tuyến hai ChatModel theo tác vụ
+## 15. Hands-On Exercise: Routing Two ChatModels by Task
 
-Xây dựng service Spring Boot có hai model:
+Build a Spring Boot service with two models:
 
-1. Cấu hình `fastChatModel` cho tác vụ phân loại ngắn.
-2. Cấu hình `reasoningChatModel` cho tác vụ phân tích dài.
-3. Tạo `fastChatClient` và `reasoningChatClient` bằng đúng bean model qua `@Qualifier`.
-4. Tạo enum `AiTask` và service router ánh xạ task sang client.
-5. Với `CLASSIFICATION`, yêu cầu output theo DTO có enum category.
-6. Với `LONG_FORM_ANALYSIS`, dùng prompt và giới hạn output phù hợp.
-7. Thêm validation để không cho request chọn model ID hoặc endpoint tùy ý.
-8. Mô phỏng timeout của model chính và chỉ fallback với lỗi tạm thời được cho phép.
-9. Ghi nhận model/provider, latency, usage và route trong log/metric đã làm sạch.
-10. Chạy bộ đánh giá chung để so sánh chất lượng, chi phí và độ trễ của hai model.
+1. Configure `fastChatModel` for short classification tasks.
+2. Configure `reasoningChatModel` for long-form analysis tasks.
+3. Create `fastChatClient` and `reasoningChatClient` using the corresponding model bean via `@Qualifier`.
+4. Create an `AiTask` enum and a router service mapping tasks to clients.
+5. For `CLASSIFICATION`, require output matching a DTO with a category enum.
+6. For `LONG_FORM_ANALYSIS`, use an appropriate prompt and output limit.
+7. Add validation to prevent requests from specifying arbitrary model IDs or endpoints.
+8. Simulate a primary model timeout and fall back only on permitted transient errors.
+9. Record model/provider, latency, usage, and route in sanitized logs/metrics.
+10. Run a shared evaluation suite to compare quality, cost, and latency between the two models.
 
-Bài thực hành hoàn thành khi mỗi tác vụ được định tuyến đến đúng model, các bean không bị nhầm lẫn, output giữ hợp đồng nghiệp vụ và fallback tuân thủ capability cùng policy dữ liệu.
+The exercise is complete when each task routes to the right model, beans are never mixed up, outputs uphold the business contract, and fallback complies with both capabilities and data policies.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-- [ ] Tôi giải thích được khi nào một `ChatModel` là đủ và khi nào cần nhiều model.
-- [ ] Tôi phân biệt nhiều `ChatClient` dùng chung một model với nhiều `ChatModel` độc lập.
-- [ ] Tôi xác định lý do dùng nhiều model bằng capability, chất lượng, latency, chi phí hoặc policy dữ liệu.
-- [ ] Tôi đăng ký và inject nhiều bean bằng tên/`@Qualifier` rõ ràng.
-- [ ] Tôi hiểu `@Primary` chỉ chọn bean mặc định, không thực hiện routing.
-- [ ] Tôi tạo `ChatClient` gắn với đúng `ChatModel`.
-- [ ] Tôi định tuyến theo task/capability/policy ở backend, không theo tên model tùy ý từ client.
-- [ ] Tôi thiết kế fallback có điều kiện và không retry lỗi policy hoặc validation.
-- [ ] Tôi giữ output contract ổn định và validate kết quả của mọi model.
-- [ ] Tôi kiểm tra advisor, memory, tool calling và structured output theo từng model.
-- [ ] Tôi quan sát model/provider thực tế, chi phí, latency, retry và fallback.
-- [ ] Tôi có test cấu hình, routing, fallback, contract và evaluation.
+- [ ] I can explain when one `ChatModel` is enough and when multiple models are needed.
+- [ ] I distinguish multiple `ChatClient` instances sharing one model from multiple independent `ChatModel` beans.
+- [ ] I justify multiple models based on capability, quality, latency, cost, or data policy.
+- [ ] I register and inject multiple beans using explicit names/`@Qualifier`.
+- [ ] I understand that `@Primary` only selects a default bean and does not perform routing.
+- [ ] I create each `ChatClient` bound to the right `ChatModel`.
+- [ ] I route by task/capability/policy on the backend, not by arbitrary model names from the client.
+- [ ] I design conditional fallback and do not retry policy or validation errors.
+- [ ] I keep output contracts stable and validate outputs from every model.
+- [ ] I verify advisors, memory, tool calling, and structured output per model.
+- [ ] I observe the actual model/provider, cost, latency, retries, and fallback.
+- [ ] I have tests for configuration, routing, fallback, contracts, and evaluation.
 
-Khi hoàn thành checklist, người học có thể quyết định có cần nhiều `ChatModel` hay không, cấu hình nhiều backend trong Spring Boot, định tuyến tác vụ có kiểm soát và vận hành chúng theo tiêu chí chất lượng, chi phí, độ tin cậy cùng chính sách dữ liệu.
+Upon completing the checklist, learners can decide whether multiple `ChatModel` beans are warranted, configure multiple backends in Spring Boot, route tasks in a controlled manner, and operate them according to quality, cost, reliability, and data policy criteria.

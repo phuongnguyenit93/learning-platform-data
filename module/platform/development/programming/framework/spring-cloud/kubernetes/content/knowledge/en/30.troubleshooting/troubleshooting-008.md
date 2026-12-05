@@ -1,66 +1,66 @@
-# Secret không được đọc do cấu hình, mount hoặc quyền
+# Secret Is Not Read Due to Configuration, Mount, or Permissions
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn tìm nguyên nhân khi ứng dụng Spring thiếu thông tin xác thực, Pod không khởi động được hoặc vẫn dùng Secret cũ sau khi cập nhật.
+In the **Troubleshooting** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through finding why a Spring application lacks credentials, a Pod fails to start, or the application keeps using an old Secret after an update.
 
-Mục tiêu là xác định dữ liệu bị gián đoạn ở đâu: đối tượng Secret, cấu hình Pod, tệp hoặc biến môi trường trong container, Kubernetes API, hay quá trình nạp thuộc tính của Spring. Sau bài học, bạn có thể sửa đúng lớp lỗi, kiểm chứng kết quả và lựa chọn phần Spring Cloud Kubernetes thực sự cần.
+The goal is to pinpoint where data delivery breaks down: the Secret object, Pod configuration, files or environment variables inside the container, the Kubernetes API, or Spring property loading. After this lesson, you can fix the right failing layer, verify the result, and choose only the parts of Spring Cloud Kubernetes you actually need.
 
-Ví dụ dùng namespace `learning`, ứng dụng `orders-api`, Secret `orders-db` và hai thuộc tính `db.username`, `db.password`. Phần tích hợp API lấy **Spring Cloud Kubernetes 3.3.x với Fabric8** làm mốc; quản lý dependency bằng Spring Cloud BOM tương thích với Spring Boot của dự án. Với phiên bản khác, tra tài liệu đúng nhánh trước khi áp dụng tên thuộc tính hoặc giá trị mặc định. [Danh sách thuộc tính 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html)
+Examples use the `learning` namespace, the `orders-api` application, the `orders-db` Secret, and two properties `db.username` and `db.password`. API integration uses **Spring Cloud Kubernetes 3.3.x with Fabric8** as the baseline; manage dependencies with a Spring Cloud BOM compatible with your Spring Boot version. For other versions, consult documentation for that exact branch before applying property names or defaults. [3.3 Properties list](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html)
 
-## 1. Xác định đường đi của Secret trước khi sửa
+## 1. Identify the Secret Delivery Path Before Making Changes
 
-Một Secret tồn tại trong cluster chưa chứng minh ứng dụng đã nhận được nó. Có ba đường đi phổ biến:
+A Secret existing in the cluster does not prove the application received it. There are three common delivery paths:
 
-| Cách nhận | Thành phần đưa dữ liệu vào ứng dụng | Cách Spring sử dụng | ServiceAccount ứng dụng cần quyền API đọc Secret? |
+| Delivery method | Component placing data into the app | How Spring consumes it | Does app ServiceAccount need API read permission for Secrets? |
 | --- | --- | --- | --- |
-| Volume Secret | Kubelet chiếu Secret thành tệp trong container | Đọc tệp hoặc import `configtree:` | Không, nếu ứng dụng chỉ đọc volume |
-| `secretKeyRef` trong `env` | Kubernetes thiết lập biến môi trường khi container khởi động | Spring đọc biến môi trường | Không, nếu ứng dụng chỉ đọc biến môi trường |
-| Spring Cloud Kubernetes gọi API | Kubernetes client trong JVM | Secret trở thành `PropertySource` | Có |
+| Secret volume | Kubelet projects the Secret as files inside the container | Reads files or imports `configtree:` | No, if the app only reads the volume |
+| `secretKeyRef` in `env` | Kubernetes sets environment variables when the container starts | Spring reads environment variables | No, if the app only reads environment variables |
+| Spring Cloud Kubernetes calls API | Kubernetes client inside the JVM | Secret becomes a `PropertySource` | Yes |
 
-Hai hàng đầu vẫn phụ thuộc quyền và khả năng truy cập của hạ tầng Kubernetes, nhưng không dùng danh tính API của JVM để tải Secret. Cấp thêm Role cho ứng dụng không sửa được đường dẫn mount sai. Ngược lại, mount thành công không chứng minh client trong JVM có quyền gọi API.
+The first two rows still depend on Kubernetes infrastructure permissions and accessibility, but do not use the JVM's API identity to fetch the Secret. Granting an extra Role to the application will not fix a wrong mount path. Conversely, a successful mount does not prove the JVM client has API permissions.
 
 ```mermaid
 flowchart TD
-    S["Secret trong namespace đích"] --> K["Kubelet"]
-    K --> F["Tệp trong container"]
-    K --> E["Biến môi trường của container"]
-    F --> C["Spring Boot configtree hoặc mã đọc tệp"]
+    S["Secret in target namespace"] --> K["Kubelet"]
+    K --> F["Files in container"]
+    K --> E["Container environment variables"]
+    F --> C["Spring Boot configtree or file-reading code"]
     E --> P["Spring Environment"]
     C --> P
     S --> A["Kubernetes API"]
-    A --> J["Client trong JVM: danh tính và RBAC"]
+    A --> J["Client in JVM: identity and RBAC"]
     J --> P
-    P --> B["Bean hoặc client sử dụng thông tin xác thực"]
+    P --> B["Bean or client using credentials"]
 ```
 
-Hãy ghi lại đường đi dự kiến của từng thuộc tính. Nếu `db.password` đồng thời đến từ volume, biến môi trường và API, việc xác định nguồn đang có hiệu lực sẽ khó hơn.
+Document the intended path for each property. If `db.password` arrives simultaneously from a volume, an environment variable, and the API, identifying which source takes effect becomes harder.
 
-## 2. Phân loại triệu chứng bằng bằng chứng
+## 2. Classify Symptoms Using Evidence
 
-| Bằng chứng quan sát được | Lớp nên kiểm tra trước | Hành động tiếp theo |
+| Observed evidence | Layer to check first | Next action |
 | --- | --- | --- |
-| Event `FailedMount`, thông báo không tìm thấy Secret | Secret hoặc cấu hình volume | So sánh namespace, `secretName`, `items[].key` |
-| `CreateContainerConfigError`, thiếu key được tham chiếu | Cấu hình container | Kiểm tra `secretKeyRef.name`, `key` và Secret đích |
-| Tệp tồn tại nhưng `Permission denied` | Quyền hệ điều hành | Kiểm tra UID, GID, mode và quyền đi qua thư mục |
-| Client JVM nhận HTTP 403 `Forbidden` | Phân quyền API | Đọc danh tính, verb, resource và namespace trong lỗi |
-| Client JVM nhận HTTP 401 `Unauthorized` | Xác thực API | Kiểm tra nguồn token, thời hạn, audience và cấu hình client |
-| `Could not resolve placeholder` | Spring chưa có thuộc tính | Kiểm tra import, profile, tên key và nguồn thuộc tính |
-| Ứng dụng chạy nhưng đăng nhập cơ sở dữ liệu thất bại | Giá trị có hiệu lực hoặc hệ thống đích | Kiểm tra nguồn ghi đè, dữ liệu có ký tự thừa và tài khoản phía cơ sở dữ liệu |
-| Đã đổi Secret nhưng ứng dụng vẫn dùng giá trị cũ | Chuỗi cập nhật | Phân biệt cập nhật tệp, Spring Environment và tài nguyên đang mở |
+| `FailedMount` event, message that Secret is not found | Secret or volume configuration | Compare namespace, `secretName`, `items[].key` |
+| `CreateContainerConfigError`, missing referenced key | Container configuration | Check `secretKeyRef.name`, `key`, and target Secret |
+| File exists, yet `Permission denied` | OS permissions | Check UID, GID, mode, and directory traversal permissions |
+| JVM client receives HTTP 403 `Forbidden` | API authorization | Read identity, verb, resource, and namespace in the error |
+| JVM client receives HTTP 401 `Unauthorized` | API authentication | Check token source, expiration, audience, and client config |
+| `Could not resolve placeholder` | Spring lacks the property | Check imports, profiles, key names, and property sources |
+| Application starts, yet database login fails | Effective value or target system | Check overriding sources, trailing characters, and DB-side account |
+| Secret updated, yet app still uses old value | Update chain | Distinguish file updates, Spring Environment, and open resources |
 
-Bảng giúp chọn điểm bắt đầu; một triệu chứng có thể có nhiều nguyên nhân. Đọc thông báo cụ thể trước khi thay đổi cấu hình. Kubernetes ghi Event khi không lấy được Secret bắt buộc; Secret hoặc key bắt buộc bị thiếu có thể ngăn container khởi động. [Ràng buộc sử dụng Secret](https://kubernetes.io/docs/concepts/configuration/secret/#using-a-secret)
+This table helps choose a starting point; a single symptom can have multiple causes. Read the exact message before changing configuration. Kubernetes records an Event when a required Secret cannot be fetched; a missing required Secret or key can prevent container startup. [Constraints on using Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#using-a-secret)
 
-## 3. Thu thập thông tin mà không in giá trị bí mật
+## 3. Collect Information Without Printing Secret Values
 
-Các lệnh `bash` trong bài dùng Bash, chẳng hạn WSL hoặc máy quản trị Linux; lệnh chạy trong container giả định container Linux có công cụ tương ứng.
+The `bash` commands in this lesson use Bash, such as WSL or a Linux admin machine; commands run inside containers assume a Linux container with appropriate tools.
 
-### 3.1. Xác nhận cluster, namespace và Pod đang lỗi
+### 3.1. Confirm the Failing Cluster, Namespace, and Pod
 
 ```bash
 kubectl config current-context
 kubectl get pods -n learning -l app=orders-api
 ```
 
-Chọn đúng Pod từ kết quả, rồi thay tên mẫu dưới đây:
+Pick the right Pod from the output, then substitute the placeholder name below:
 
 ```bash
 POD=orders-api-xxxxxxxxxx-yyyyy
@@ -70,9 +70,9 @@ kubectl logs "$POD" -n learning -c app --tail=100
 kubectl logs "$POD" -n learning -c app --previous --tail=100
 ```
 
-`--previous` chỉ có ích khi container đã chạy rồi thoát. Nếu lỗi xảy ra trước khi tiến trình Java được tạo, Event thường có giá trị hơn log ứng dụng. Khi chia sẻ bằng chứng, lọc thông tin nhạy cảm trong log hoặc phần biến môi trường khai báo trực tiếp.
+`--previous` is only useful when a container ran and exited earlier. If the error occurred before the Java process started, Events are usually more informative than application logs. When sharing evidence, scrub sensitive details from logs or inline environment variables.
 
-### 3.2. Kiểm tra Secret mà không xuất trường data
+### 3.2. Inspect the Secret Without Outputting the `data` Field
 
 ```bash
 kubectl get secret orders-db -n learning -o custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,TYPE:.type,VERSION:.metadata.resourceVersion
@@ -80,11 +80,11 @@ kubectl get secret orders-db -n learning -o custom-columns=NAME:.metadata.name,N
 kubectl get secret orders-db -n learning -o go-template='{{range $key, $value := .data}}{{printf "%s\n" $key}}{{end}}'
 ```
 
-Lệnh thứ hai chỉ in tên key; mong đợi có `db.username` và `db.password`. Kết quả cho biết đối tượng và key tồn tại, chưa chứng minh giá trị đúng hoặc ứng dụng đọc được.
+The second command prints only key names; expect `db.username` and `db.password`. This shows the object and keys exist; it does not prove the values are right or that the app can read them.
 
-Không dùng `kubectl get secret ... -o yaml`, `cat` tệp Secret hoặc `printenv` toàn bộ để đưa bằng chứng vào ticket. Base64 trong `data` có thể giải mã; đó không phải cơ chế che giấu an toàn. [Thực hành bảo vệ Secret](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
+Never use `kubectl get secret ... -o yaml`, `cat` on a Secret file, or a full `printenv` to paste evidence into tickets. Base64 in `data` can be decoded; it is not a security boundary. [Secrets Good Practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
 
-### 3.3. Kiểm tra Pod thực tế
+### 3.3. Inspect the Live Pod
 
 ```bash
 kubectl get pod "$POD" -n learning -o jsonpath='{.metadata.namespace}{"\n"}{.spec.serviceAccountName}{"\n"}'
@@ -92,13 +92,13 @@ kubectl get pod "$POD" -n learning -o jsonpath='{.metadata.namespace}{"\n"}{.spe
 kubectl get pod "$POD" -n learning -o jsonpath='{range .spec.containers[*]}{.name}{" => "}{range .volumeMounts[*]}{.name}{": "}{.mountPath}{"; "}{end}{"\n"}{end}'
 ```
 
-Đối chiếu với container `app`, không chỉ với một sidecar. Pod cũ có thể chưa nhận mẫu Deployment mới; admission controller cũng có thể bổ sung cấu hình. Ghi lại tên Pod và thời điểm khởi động để không kiểm tra nhầm phiên bản.
+Inspect the `app` container specifically, not just a sidecar. An older Pod may not reflect the latest Deployment template; an admission controller may also inject configuration. Record the Pod name and start time so you do not inspect the wrong revision.
 
-## 4. Nhánh mount: kiểm tra từ Secret đến tệp và Spring
+## 4. Mount Branch: Trace from Secret to File and Spring
 
-### 4.1. Mẫu dữ liệu dùng trong bài thực hành
+### 4.1. Sample Data Used in the Lab
 
-Các giá trị dưới đây là dữ liệu giả cho môi trường học. Giả định namespace `learning` đã tồn tại.
+The values below are synthetic data for a learning environment. Assume namespace `learning` already exists.
 
 ```yaml
 apiVersion: v1
@@ -112,11 +112,11 @@ stringData:
   db.password: lesson-password-v1
 ```
 
-`stringData` nhận chuỗi và được API server chuyển thành dữ liệu Secret; nếu dùng `data`, giá trị phải có định dạng Base64. Tránh mã hóa hai lần hoặc tạo tệp nguồn có newline ngoài ý muốn. Hai trường hợp đó có thể tạo ra dữ liệu hợp lệ về định dạng nhưng sai thông tin xác thực.
+`stringData` accepts strings and the API server converts them into Secret data; if using `data`, values must be Base64-encoded. Avoid double-encoding or creating source files with unintended trailing newlines. Either mistake can produce format-valid data that still holds the wrong credentials.
 
-### 4.2. Deployment đọc volume bằng configtree
+### 4.2. Deployment Reading the Volume via `configtree`
 
-Ví dụ sau là một phương án độc lập với phương án gọi API ở mục 6. Thay image mẫu bằng image ứng dụng của bạn. Image phải có Spring Boot hỗ trợ Config Data và mã sử dụng hai thuộc tính `db.*`.
+The example below is an independent alternative to the API-calling approach in section 6. Replace the sample image with your application image. The image must have Spring Boot supporting Config Data and code consuming both `db.*` properties.
 
 ```yaml
 apiVersion: v1
@@ -176,13 +176,13 @@ spec:
                 path: db.password
 ```
 
-Trong phương án này, Spring Boot nạp `configtree:`; Secret PropertySource của Spring Cloud Kubernetes được tắt. Với ứng dụng chỉ cần volume, dependency Spring Cloud Kubernetes cũng có thể không cần thiết.
+In this approach, Spring Boot loads `configtree:`; Spring Cloud Kubernetes's Secret PropertySource is disabled. For an application needing only volumes, the Spring Cloud Kubernetes dependency itself may not even be necessary.
 
-Mỗi tệp dưới thư mục import trở thành một thuộc tính: tệp `db.password` cung cấp `db.password`. Nếu dùng `items[].path: password`, tên thuộc tính tương ứng sẽ là `password`. File chứa cả tài liệu YAML cần cơ chế import file, không mặc nhiên trở thành nhiều thuộc tính chỉ vì dùng `configtree:`. [Configuration trees của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtree)
+Each file under the import directory becomes one property: file `db.password` supplies `db.password`. If `items[].path: password` is used, the resulting property name is `password`. A file containing an entire YAML document needs file import mechanisms; it does not automatically become multiple properties just from using `configtree:`. [Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config.files.configtree)
 
-Không thêm `optional:` để che lỗi thiếu cấu hình bắt buộc. Việc một thư mục import tồn tại cũng chưa chứng minh mọi key nghiệp vụ đều có mặt; ứng dụng vẫn cần kiểm tra đầu vào.
+Do not add `optional:` to hide missing mandatory configuration. An existing import directory also does not prove every business key is present; the application must still validate inputs.
 
-### 4.3. Kiểm tra quyền và khả năng đọc trong container
+### 4.3. Check Permissions and Readability Inside the Container
 
 ```bash
 kubectl exec "$POD" -n learning -c app -- id
@@ -190,22 +190,22 @@ kubectl exec "$POD" -n learning -c app -- id
 kubectl exec "$POD" -n learning -c app -- sh -c 'for key in db.username db.password; do if [ -r "/etc/orders-secrets/$key" ] && [ -s "/etc/orders-secrets/$key" ]; then printf "%s: READABLE_NONEMPTY\n" "$key"; else printf "%s: MISSING_UNREADABLE_OR_EMPTY\n" "$key"; fi; done'
 ```
 
-Kết quả mong đợi là hai dòng `READABLE_NONEMPTY`. Nếu image không có shell, dùng phương tiện kiểm tra được hỗ trợ hoặc kiểm tra từ mã ứng dụng; thiếu `sh` không phải bằng chứng mount thất bại.
+Expected output is two `READABLE_NONEMPTY` lines. If the image lacks a shell, use a supported inspection mechanism or verify from application code; lacking `sh` is not proof that the mount failed.
 
-Khi lỗi quyền xuất hiện:
+When permission errors occur:
 
-- Xác nhận UID/GID của tiến trình Java và nhóm có thể đọc tệp.
-- Đối chiếu `defaultMode`, quyền trên tệp đích và quyền đi qua các thư mục cha.
-- Với volume Secret chuẩn, dùng Pod `fsGroup` phù hợp khi cần cấp quyền đọc theo nhóm; với CSI, kiểm tra khả năng của driver.
-- Không dùng chạy root hay `chmod 777` làm cách sửa mặc định.
+- Verify the Java process UID/GID and which group can read the files.
+- Check `defaultMode`, target file permissions, and traversal permissions on parent directories.
+- For standard Secret volumes, use Pod `fsGroup` when group read access is needed; for CSI, verify driver capabilities.
+- Never use running as root or `chmod 777` as a default fix.
 
-`0440` trong YAML là biểu diễn bát phân, tương đương số thập phân `288` khi viết JSON. [Quyền truy cập tệp Secret](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#set-posix-permissions-for-secret-keys)
+`0440` in YAML is octal notation, equivalent to decimal `288` in JSON. [Secret file permissions](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#set-posix-permissions-for-secret-keys)
 
-`fsGroup` được cấu hình ở cấp Pod. Riêng `fsGroupChangePolicy` không có tác dụng đối với volume `secret`, `configMap` và `emptyDir`; không dùng thuộc tính đó để chữa lỗi quyền của Secret chuẩn. [Security context và quyền volume](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods)
+`fsGroup` is configured at the Pod level. Note that `fsGroupChangePolicy` has no effect on `secret`, `configMap`, and `emptyDir` volumes; do not rely on that field to fix permission issues on standard Secrets. [Security context and volume permissions](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#configure-volume-permission-and-ownership-change-policy-for-pods)
 
-## 5. Nhánh biến môi trường: key đúng nhưng ánh xạ sai
+## 5. Environment Variable Branch: Right Key, Wrong Mapping
 
-Nếu chọn biến môi trường, ánh xạ rõ từng key thay vì giả định tên key trong Secret tự trở thành tên thuộc tính Spring mong đợi. Đoạn sau nằm trong container `app`:
+If using environment variables, map each key explicitly instead of assuming a Secret key name automatically becomes the expected Spring property name. The snippet below goes inside the `app` container:
 
 ```yaml
 env:
@@ -223,17 +223,17 @@ env:
         optional: false
 ```
 
-Spring có thể tra `db.username` và `db.password` từ các biến tương ứng. Nếu ứng dụng dùng `spring.datasource.password`, bạn cần ánh xạ sang `SPRING_DATASOURCE_PASSWORD` hoặc khai báo quan hệ thuộc tính phù hợp.
+Spring can resolve `db.username` and `db.password` from the matching variables. If the application uses `spring.datasource.password`, map to `SPRING_DATASOURCE_PASSWORD` or declare the corresponding property mapping.
 
-Các điểm thường bị bỏ sót là `secretKeyRef` đặt trong nhầm container, sai namespace của Pod, hoặc sử dụng một tên biến mà ứng dụng không đọc. Khi đổi sang phương án này, bỏ import `configtree:` nếu không còn volume.
+Commonly overlooked issues include placing `secretKeyRef` in the wrong container, the Pod being in the wrong namespace, or using a variable name the app does not read. When switching to this method, remove the `configtree:` import if the volume is no longer used.
 
-Biến môi trường lấy từ Secret được thiết lập khi container khởi động; sửa Secret không thay thế biến môi trường của tiến trình đang chạy. Cần tạo lại container/Pod bằng quy trình rollout phù hợp. [Secret trong biến môi trường](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#define-container-environment-variables-using-secret-data)
+Environment variables sourced from Secrets are populated when the container starts; editing the Secret does not update environment variables in a running process. Recreate the container/Pod through an appropriate rollout process. [Secrets in environment variables](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/#define-container-environment-variables-using-secret-data)
 
-## 6. Nhánh API: cấu hình Spring Cloud Kubernetes
+## 6. API Branch: Configure Spring Cloud Kubernetes
 
-### 6.1. Đủ dependency và kích hoạt nạp thuộc tính
+### 6.1. Include Dependencies and Enable Property Loading
 
-Với ví dụ Fabric8 3.3.x, sử dụng starter cấu hình được BOM của dự án quản lý:
+For the Fabric8 3.3.x example, use the config starter managed by the project BOM:
 
 ```xml
 <dependency>
@@ -242,9 +242,9 @@ Với ví dụ Fabric8 3.3.x, sử dụng starter cấu hình được BOM của
 </dependency>
 ```
 
-Starter DiscoveryClient không thay thế starter cấu hình. Chọn một họ client; không trộn starter Fabric8 và Kubernetes Java Client trong cùng ứng dụng. [Các starter của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html)
+A DiscoveryClient starter does not replace a config starter. Pick one client family; never mix Fabric8 and Kubernetes Java Client starters in the same application. [Spring Cloud Kubernetes starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html)
 
-Đặt cấu hình khởi động sau trong `application.yaml` của ứng dụng dùng API:
+Place the following startup config in `application.yaml` of the API-using app:
 
 ```yaml
 spring:
@@ -268,42 +268,42 @@ spring:
           enabled: false
 ```
 
-Mẫu chỉ bật nguồn Secret để thu hẹp phạm vi chẩn đoán; ConfigMap và DiscoveryClient được tắt. Không cần bật Spring Cloud LoadBalancer để đọc Secret.
+This snippet enables only Secret sources to narrow troubleshooting scope; ConfigMap and DiscoveryClient are disabled. Spring Cloud LoadBalancer does not need to be enabled to read Secrets.
 
-`spring.config.import: "kubernetes:"` dùng cơ chế Config Data. Với nhánh này, không kết hợp thêm legacy bootstrap bằng `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled=true`. Cấu hình chọn nguồn phải có sẵn trước khi đọc nguồn, không thể chỉ nằm trong chính Secret đang cần tìm. [Kubernetes PropertySource và bootstrap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
+`spring.config.import: "kubernetes:"` uses the Config Data mechanism. With this branch, do not combine legacy bootstrap via `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true`. Source-selection settings must exist before reading the source; they cannot live solely inside the very Secret being looked up. [Kubernetes PropertySource and bootstrap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html)
 
-### 6.2. Kiểm tra từng điều kiện của Secret PropertySource
+### 6.2. Check Every Secret PropertySource Condition
 
-| Cấu hình trong ví dụ 3.3.x | Điều cần xác nhận |
+| Setting in 3.3.x example | What to verify |
 | --- | --- |
-| `secrets.enabled: true` | Secret PropertySource được bật |
-| `secrets.enable-api: true` | Cho phép lấy Secret qua API; trong 3.3.x mặc định này là `false` |
-| `secrets.name: orders-db` | Tên Secret khác tên ứng dụng nên được khai báo rõ |
-| `secrets.namespace: learning` | Đúng namespace lưu Secret |
-| `secrets.sources`, nếu có | Không có mục cấu hình cũ trỏ sang nguồn khác |
-| `secrets.fail-fast: true` | Lỗi tải nguồn được đưa ra sớm |
-| `secrets.retry.enabled: false` | Tắt retry trong ví dụ để quan sát lỗi trực tiếp |
+| `secrets.enabled: true` | Secret PropertySource is enabled |
+| `secrets.enable-api: true` | Allows reading Secrets via API; in 3.3.x this defaults to `false` |
+| `secrets.name: orders-db` | Secret name differs from app name, so it is explicitly declared |
+| `secrets.namespace: learning` | Exact namespace storing the Secret |
+| `secrets.sources`, if present | No stale entries pointing to a different source |
+| `secrets.fail-fast: true` | Source-loading errors surface early |
+| `secrets.retry.enabled: false` | Retries disabled in example to observe errors directly |
 
-Khi không đặt tên riêng, cơ chế chọn Secret có thể dùng `spring.application.name`; đừng suy ra `orders-api` sẽ tự tìm `orders-db`. `fail-fast` xử lý lỗi tải nguồn, không thay thế kiểm tra mọi key bắt buộc hoặc kiểm tra đăng nhập hệ thống đích. Các thuộc tính legacy như `secrets.paths` phải được đối chiếu đúng phiên bản; ví dụ mount của bài dùng `configtree:`. [Secret PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html)
+When no custom name is specified, Secret resolution can fall back to `spring.application.name`; do not assume `orders-api` will automatically find `orders-db`. `fail-fast` handles source-loading failures and does not replace validating every required key or testing target-system login. Legacy properties such as `secrets.paths` must be checked against your exact version; the mount example in this lesson uses `configtree:`. [Secret PropertySource 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html)
 
-Khai báo namespace tường minh giúp loại bỏ một biến số. Nếu không khai báo, Spring Cloud Kubernetes có quá trình phân giải qua cấu hình client và thông tin namespace của ServiceAccount; không nên mặc định rằng kết quả luôn là namespace đang chọn trong terminal. [Phân giải namespace](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html)
+Declaring the namespace explicitly eliminates one variable. When omitted, Spring Cloud Kubernetes resolves it via client configuration and ServiceAccount namespace files; do not assume the result is always the namespace currently selected in your terminal. [Namespace resolution](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html)
 
-### 6.3. Bảo đảm Pod không còn cấu hình của phương án mount
+### 6.3. Ensure the Pod No Longer Retains Mount-Method Config
 
-Khi chuyển từ mục 4 sang API, thay cấu hình mẫu Pod tương ứng:
+When switching from section 4 to API mode, update the Pod template accordingly:
 
-- Dùng `serviceAccountName: orders-api` và cho phép mount token, chẳng hạn `automountServiceAccountToken: true`.
-- Bỏ `SPRING_CONFIG_IMPORT=configtree:...` để cấu hình `kubernetes:` trong ứng dụng có hiệu lực.
-- Bỏ biến `SPRING_CLOUD_KUBERNETES_SECRETS_ENABLED=false` của phương án mount.
-- Bỏ volume và volumeMount không còn sử dụng, rồi rollout để có Pod mới.
+- Use `serviceAccountName: orders-api` and allow token mounting, such as `automountServiceAccountToken: true`.
+- Remove `SPRING_CONFIG_IMPORT=configtree:...` so the application's `kubernetes:` setting takes effect.
+- Remove the mount approach's `SPRING_CLOUD_KUBERNETES_SECRETS_ENABLED=false` variable.
+- Remove unused volumes and volumeMounts, then roll out to get a new Pod.
 
-Nếu token tự động bị tắt, cần một cơ chế xác thực khác được cấu hình rõ. Không chép token quản trị từ máy cá nhân vào image. Cấu hình in-cluster thường dùng token ServiceAccount được chiếu vào Pod; danh tính người chạy `kubectl` trên máy cá nhân là một danh tính khác. [ServiceAccount trong Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/)
+If automatic token mounting is disabled, another authentication mechanism must be explicitly configured. Never copy an admin token from a personal laptop into an image. In-cluster setups typically use the ServiceAccount token projected into the Pod; the identity running `kubectl` on a personal machine is a different identity. [ServiceAccounts in Kubernetes](https://kubernetes.io/docs/concepts/security/service-accounts/)
 
-## 7. Kiểm tra RBAC theo danh tính thực của ứng dụng
+## 7. Check RBAC Using the Application's Real Identity
 
-### 7.1. Kiểm tra get và list độc lập
+### 7.1. Check `get` and `list` Independently
 
-Giả sử Pod thực tế chạy với ServiceAccount `orders-api` trong namespace `learning`:
+Suppose the live Pod runs with ServiceAccount `orders-api` in namespace `learning`:
 
 ```bash
 kubectl auth can-i get secrets/orders-db -n learning --as=system:serviceaccount:learning:orders-api
@@ -311,13 +311,13 @@ kubectl auth can-i get secrets/orders-db -n learning --as=system:serviceaccount:
 kubectl auth can-i list secrets -n learning --as=system:serviceaccount:learning:orders-api
 ```
 
-Người chạy lệnh cần quyền impersonation để dùng `--as`. Nếu chính thao tác giả danh bị từ chối, kết quả chưa nói lên quyền đọc Secret của ứng dụng. Trong hệ thống cấp quyền qua nhóm ServiceAccount, cần kiểm tra thêm ngữ cảnh nhóm tương ứng hoặc nhờ quản trị viên xác minh đầy đủ. [Lệnh kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+The caller needs impersonation permissions to use `--as`. If impersonation itself is denied, the output says nothing about the application's Secret read permissions. In systems granting permissions via ServiceAccount groups, also test with the corresponding group context or ask an administrator for full verification. [kubectl auth can-i command](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
 
-Một lần `get` trả `yes` không chứng minh `list` được phép. Dựa vào verb xuất hiện trong lỗi và hành vi client đúng phiên bản. Chỉ kiểm tra `watch` nếu thành phần thực sự theo dõi thay đổi; không gán lỗi của Configuration Watcher cho quyền của JVM ứng dụng.
+A `get` returning `yes` does not prove `list` is permitted. Rely on the verb shown in errors and your version's client behavior. Only check `watch` if the component actually watches changes; do not confuse Configuration Watcher errors with the app JVM's permissions.
 
-### 7.2. Ví dụ quyền theo namespace cho phương án API
+### 7.2. Namespace-Scoped Permission Example for the API Approach
 
-ServiceAccount ở mục 4 có thể dùng lại. Ví dụ Role sau cho phép đọc Secret theo `get` và `list`, phù hợp một client có thực hiện cả hai thao tác trong namespace thực hành:
+The ServiceAccount from section 4 can be reused. The example Role below permits reading Secrets with `get` and `list`, suitable for a client performing both operations in the lab namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -345,26 +345,26 @@ roleRef:
   name: orders-secret-reader
 ```
 
-Đây là quyền đọc Secret trong **toàn namespace**, không chỉ `orders-db`. `list` có thể trả dữ liệu Secret; bộ lọc label của ứng dụng không phải ranh giới bảo mật.
+This grants Secret read access across the **entire namespace**, not just `orders-db`. `list` can return Secret payloads; application-side label filtering is not a security boundary.
 
-Nếu client chỉ dùng named `get`, có thể giới hạn bằng `resourceNames: ["orders-db"]` và chỉ giữ `get`. Không áp dụng máy móc cho client còn gọi `list` hoặc `watch`: quy tắc `resourceNames` có yêu cầu riêng đối với truy vấn đó. RoleBinding cần nằm trong namespace chứa tài nguyên đích; danh tính ServiceAccount trong `subjects` phải đúng namespace của tài khoản. [Ngữ nghĩa RBAC và resourceNames](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
+If the client only performs named `get` calls, you can restrict it with `resourceNames: ["orders-db"]` and keep only `get`. Do not apply that blindly to a client that also calls `list` or `watch`: `resourceNames` imposes specific requirements on those queries. RoleBindings must reside in the target resource's namespace; the ServiceAccount subject must carry that account's own namespace. [RBAC semantics and resourceNames](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
 
-Không cấp `cluster-admin` để xử lý một lỗi đọc cấu hình. Nếu cấu trúc client buộc phải đọc rộng hơn mức tổ chức cho phép, cân nhắc dùng volume thay cho API. Quyền cho ConfigMap, Secret và tài nguyên DiscoveryClient phụ thuộc các tính năng thực sự bật. [Quyền theo thành phần Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html)
+Never grant `cluster-admin` to solve a config-reading error. If a client's pattern forces broader reads than your organization allows, consider using volumes instead of the API. Permissions for ConfigMaps, Secrets, and DiscoveryClient resources depend on which features are actually enabled. [Permissions per Spring Cloud Kubernetes component](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/security-service-accounts.html)
 
-### 7.3. Không nhầm lỗi xác thực với lỗi kết nối
+### 7.3. Do Not Confuse Authentication Errors with Connection Errors
 
-Với 401, kiểm tra nguồn credential và cấu hình client. Với 403, lấy danh tính và verb trong phản hồi để kiểm tra phân quyền. Với timeout, DNS hoặc TLS, kiểm tra đường mạng đến API server và CA trước khi sửa Role.
+For 401, inspect credential sources and client configuration. For 403, take the identity and verb from the response to check authorization. For timeouts, DNS, or TLS errors, check the network path to the API server and CA before modifying Roles.
 
-`kubectl auth can-i` chạy trên máy quản trị chỉ xác minh một điều kiện phân quyền; nó không kiểm chứng đường mạng, token hoặc truststore mà JVM trong Pod đang dùng. Tương tự, cấu hình client trỏ sai cluster có thể khiến ứng dụng tìm sai Secret dù namespace và tên giống nhau.
+`kubectl auth can-i` run on an admin workstation verifies only one authorization rule; it does not validate the network path, token, or truststore used by the JVM inside the Pod. Similarly, a client configured to hit the wrong cluster can look up the wrong Secret even when namespace and name match.
 
-## 8. Tệp hoặc API đã đúng nhưng Spring vẫn thiếu thuộc tính
+## 8. Files or API Are Right, Yet Spring Still Lacks the Property
 
-### 8.1. So sánh hợp đồng tên thuộc tính
+### 8.1. Compare the Property Naming Contract
 
-Viết ra một dòng đối chiếu cho mỗi thuộc tính:
+Write out a trace line for each property:
 
 ```text
-Ứng dụng cần: db.password
+Application needs: db.password
 
 Volume:
 Secret key db.password
@@ -380,19 +380,19 @@ Secret orders-db / namespace learning
   -> Spring property db.password
 ```
 
-Nếu mã đọc `spring.datasource.password` nhưng nguồn chỉ cung cấp `db.password`, cần khai báo ánh xạ rõ. Đừng sửa mật khẩu để giải quyết một lỗi tên thuộc tính.
+If code reads `spring.datasource.password` while the source provides `db.password`, declare an explicit mapping. Do not alter the password value to fix a property-name mismatch.
 
-### 8.2. Tìm nguồn ghi đè
+### 8.2. Look for Overriding Sources
 
-Trong Config Data, một biến môi trường, Java system property hoặc đối số dòng lệnh có thể ghi đè giá trị từ nguồn import. Kiểm tra đặc biệt các biến `DB_PASSWORD`, `SPRING_CONFIG_IMPORT`, cấu hình theo profile và đối số khởi động.
+In Config Data, an environment variable, Java system property, or CLI argument can override imported sources. Check especially `DB_PASSWORD`, `SPRING_CONFIG_IMPORT`, profile-specific configs, and startup arguments.
 
-Ví dụ: Secret API đã tải thành công, nhưng Pod còn `DB_PASSWORD` từ lần triển khai trước. Khi đó sửa Secret vẫn không thay đổi nguồn đang thắng. Hãy xác định **tên nguồn và tên key**, không in giá trị để so sánh. [Thứ tự PropertySource của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config)
+For example: the Secret API loaded fine, yet the Pod still carries `DB_PASSWORD` from a prior deployment. Editing the Secret will not change which source wins. Identify **source name and key name** rather than printing values to compare. [Spring Boot PropertySource order](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#features.external-config)
 
-Nếu dùng Actuator để tra nguồn, giới hạn truy cập và giữ giá trị được che. Không công khai `env`, `configprops` hoặc bật hiển thị toàn bộ giá trị chỉ để gỡ lỗi. [Actuator và dữ liệu nhạy cảm](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.sanitization)
+If using Actuator to inspect sources, restrict access and keep values sanitized. Never expose `env` or `configprops` publicly or enable full raw value display just to debug. [Actuator and sensitive data](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.sanitization)
 
-### 8.3. Kiểm tra thuộc tính bắt buộc mà không log nội dung
+### 8.3. Validate Required Properties Without Logging Contents
 
-Có thể thêm kiểm tra khởi động vào lớp cấu hình Spring hiện có. Đoạn minh họa sau chỉ báo tên key thiếu, áp dụng được cho cả ba đường nhận dữ liệu:
+You can add a startup check to an existing Spring configuration class. The snippet below reports only missing key names and works for all three delivery paths:
 
 ```java
 import org.springframework.boot.ApplicationRunner;
@@ -406,7 +406,7 @@ ApplicationRunner requireDatabaseCredentials(Environment environment) {
         for (String key : new String[] {"db.username", "db.password"}) {
             if (!StringUtils.hasText(environment.getProperty(key))) {
                 throw new IllegalStateException(
-                    "Thiếu thuộc tính bắt buộc: " + key
+                    "Missing required property: " + key
                 );
             }
         }
@@ -414,23 +414,23 @@ ApplicationRunner requireDatabaseCredentials(Environment environment) {
 }
 ```
 
-Đặt bean trong một lớp `@Configuration` hoặc lớp ứng dụng được Spring quét. Kiểm tra này phát hiện thiếu/rỗng khi khởi động; nó không kiểm tra mật khẩu có đăng nhập được và không tự chạy lại sau mỗi lần refresh.
+Place the bean in a `@Configuration` class or application class scanned by Spring. This check catches missing/blank properties at startup; it does not test whether the password logs in and does not automatically re-run after every refresh.
 
-Với cấu hình bind có validation, cần xem xét thông báo lỗi để tránh log cả giá trị bị từ chối. Khi cần xác nhận nguồn, chỉ xuất tên PropertySource, trạng thái có/không và mã phiên bản không nhạy cảm.
+For validated `@ConfigurationProperties` bindings, review error messages to avoid logging rejected values. When confirming a source, emit only the PropertySource name, present/absent status, and non-sensitive revision markers.
 
-## 9. Secret đã cập nhật nhưng ứng dụng vẫn dùng dữ liệu cũ
+## 9. Secret Updated, but Application Still Uses Old Data
 
-Phân biệt ba mốc:
+Separate three milestones:
 
-1. Secret trên API server có phiên bản mới.
-2. Dữ liệu mà tiến trình nhìn thấy đã đổi.
-3. Bean, connection pool hoặc client đã chuyển sang dùng dữ liệu mới.
+1. The Secret on the API server has a new revision.
+2. Data visible to the process has changed.
+3. Beans, connection pools, or clients have switched to the new data.
 
-`resourceVersion` thay đổi chỉ xác nhận mốc đầu tiên. Volume Secret chuẩn được cập nhật theo cơ chế nhất quán cuối cùng; cần chờ lan truyền. Mount bằng `subPath` không nhận cập nhật tự động của Secret. [Cập nhật volume Secret](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)
+A changed `resourceVersion` confirms only the first milestone. Standard Secret volumes update under eventual consistency; allow propagation time. Mounts using `subPath` do not receive automatic Secret updates. [Secret volume updates](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)
 
-Không suy ra Spring Boot sẽ tự bind lại bean chỉ vì tệp dưới `configtree:` đã đổi. Connection pool cũng có thể giữ credential hoặc kết nối cũ sau khi Environment đổi.
+Do not assume Spring Boot will re-bind beans automatically just because files under `configtree:` changed. Connection pools can also hold old credentials or existing connections after `Environment` updates.
 
-Trong bài thực hành, lựa chọn dễ kiểm chứng là rollout sau khi cập nhật Secret:
+In the lab, an easy-to-verify option is a rollout after updating the Secret:
 
 ```bash
 kubectl rollout restart deployment/orders-api -n learning
@@ -438,42 +438,42 @@ kubectl rollout status deployment/orders-api -n learning
 kubectl get pods -n learning -l app=orders-api
 ```
 
-Sau đó kiểm tra Pod mới, thuộc tính bắt buộc và một thao tác xác thực nghiệp vụ. Trong production, thiết kế thời gian chồng lấn giữa credential cũ và mới để tránh thu hồi sớm khi còn Pod hoặc kết nối cũ.
+Then inspect the new Pod, required properties, and a real authentication operation. In production, plan overlap windows between old and new credentials to avoid premature revocation while old Pods or connections remain active.
 
-### Khi có Configuration Watcher
+### When Configuration Watcher Is Present
 
-Chẩn đoán Watcher như một thành phần riêng: namespace theo dõi, ServiceAccount của Watcher, quyền đọc/theo dõi và đường gửi thông báo đến ứng dụng.
+Troubleshoot Watcher as a separate component: watched namespaces, Watcher's ServiceAccount, read/watch permissions, and the notification path to the application.
 
-Với nhánh 3.3, kiểm tra label `spring.cloud.kubernetes.secret: "true"`. Nếu Secret tên `orders-db` nhưng ứng dụng tên `orders-api`, kiểm tra annotation ánh xạ ứng dụng, chẳng hạn `spring.cloud.kubernetes.secret.apps: "orders-api"`. Xác nhận đích HTTP refresh hoặc Spring Cloud Bus thực sự nhận sự kiện. Với volume, thời điểm refresh phải tính đến độ trễ chiếu dữ liệu. [Cấu hình và định tuyến của Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
+On the 3.3 branch, check the `spring.cloud.kubernetes.secret: "true"` label. If the Secret is named `orders-db` while the application is `orders-api`, check target-mapping annotations such as `spring.cloud.kubernetes.secret.apps: "orders-api"`. Verify the HTTP refresh target or Spring Cloud Bus actually receives events. With volumes, refresh timing must also account for projection latency. [Configuration Watcher settings and routing](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html)
 
-Nhận thông báo refresh vẫn chưa chứng minh bean hay pool có thể thay credential an toàn. Cơ chế `spring.cloud.kubernetes.reload.*` chạy trong ứng dụng đã deprecated; tránh dùng nó làm mặc định cho thiết kế mới. [Trạng thái PropertySource Reload](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html)
+Receiving a refresh notification still does not prove beans or pools can swap credentials safely. The in-app `spring.cloud.kubernetes.reload.*` mechanism is deprecated; avoid using it as a default for new designs. [PropertySource Reload status](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html)
 
-## 10. Bài thực hành: gây từng lỗi và ghi bằng chứng
+## 10. Hands-On Exercise: Induce Each Fault and Record Evidence
 
-Dùng dữ liệu giả trong namespace học tập. Chọn phương án mount hoặc API, xác nhận chạy được trước, rồi chỉ thay một điều kiện mỗi lần. Các tình huống dưới đây là bài tập dự kiến, không phải kết quả đã chạy sẵn.
+Use dummy data in the learning namespace. Pick either the mount or API approach, verify a working baseline first, and change only one condition per run. The scenarios below are planned exercises, not pre-run outputs.
 
-| Lần thử | Thay đổi có chủ đích | Bằng chứng mong đợi | Cách khôi phục |
+| Trial | Intentional change | Expected evidence | Recovery step |
 | --- | --- | --- | --- |
-| 1 | Trong volume, đổi `secretName` thành tên không tồn tại | Event mount thất bại, chưa có log Java hữu ích | Trả đúng tên Secret |
-| 2 | Đổi `items[].key` thành key không tồn tại | Event chỉ ra key bắt buộc bị thiếu | Trả đúng key |
-| 3 | Mount đúng nhưng bỏ import `configtree:` | Tệp đọc được, kiểm tra thuộc tính báo thiếu | Khôi phục import |
-| 4 | Với API 3.3.x, đặt `enable-api: false` | Không có thuộc tính từ Secret API | Bật lại đọc API |
-| 5 | Với API, bỏ RoleBinding của bài | Log 403 có danh tính và thao tác bị từ chối | Khôi phục RoleBinding |
-| 6 | Thêm `DB_PASSWORD` chứa dữ liệu giả khác | Nguồn có hiệu lực là môi trường | Bỏ nguồn ghi đè |
-| 7 | Đổi Secret khi dùng biến môi trường | Pod cũ chưa nhận biến mới | Rollout và kiểm tra Pod mới |
+| 1 | In volume, change `secretName` to a nonexistent name | Mount failure event; no useful Java logs yet | Restore exact Secret name |
+| 2 | Change `items[].key` to a nonexistent key | Event indicates missing required key | Restore exact key |
+| 3 | Mount valid, remove `configtree:` import | File readable; property check reports missing | Restore import |
+| 4 | With 3.3.x API, set `enable-api: false` | No properties loaded from Secret API | Re-enable API reading |
+| 5 | With API, remove the lesson's RoleBinding | 403 log naming identity and denied operation | Restore RoleBinding |
+| 6 | Add `DB_PASSWORD` with other dummy data | Effective source is environment | Remove overriding source |
+| 7 | Update Secret when using env vars | Existing Pod does not pick up new variable | Roll out and check new Pod |
 
-Sau mỗi lần, ghi: triệu chứng, giả thuyết, bằng chứng trước sửa, thay đổi đã thực hiện và bằng chứng sau sửa. Không ghi giá trị Secret. Nếu đã sửa nhiều lớp cùng lúc, khôi phục trạng thái chạy được rồi thử lại từng thay đổi để xác định quan hệ nhân quả.
+After each run, record: symptom, hypothesis, pre-fix evidence, change made, and post-fix evidence. Never record Secret values. If multiple layers were edited together, restore the working state and re-test one change at a time to establish causality.
 
-## 11. Điều kiện xác nhận đã xử lý xong
+## 11. Criteria to Confirm Resolution
 
-Một lần `kubectl get secret` thành công chưa đủ để đóng sự cố. Chỉ xác nhận hoàn tất khi:
+A single successful `kubectl get secret` is not enough to close the incident. Confirm completion only when:
 
-- Đã xác định đường nhận Secret và đúng Pod/container đang kiểm tra.
-- Secret, namespace và các key khớp với cấu hình sử dụng.
-- Với mount: tiến trình ứng dụng đọc được tệp; với API: đúng danh tính, quyền và kết nối.
-- Spring có đủ thuộc tính cần dùng, không bị nguồn ngoài dự kiến ghi đè.
-- Ứng dụng thực hiện được thao tác cần thông tin xác thực; readiness phản ánh khả năng phục vụ theo thiết kế.
-- Quy trình cập nhật đã được kiểm chứng trên Pod mới hoặc cơ chế refresh thực tế.
-- Đã loại bỏ cấu hình debug tạm và các quyền không còn cần thiết.
+- The Secret delivery path and exact Pod/container under inspection are identified.
+- Secret, namespace, and keys match consuming configuration.
+- For mounts: the app process reads the files; for API: identity, permissions, and connectivity are right.
+- Spring has all required properties with no unintended overrides.
+- The application executes the credential-dependent operation; readiness reflects serving capability per design.
+- The update workflow is verified on new Pods or the real refresh mechanism.
+- Temporary debug settings and unneeded permissions are removed.
 
-Ghi nguyên nhân gốc theo chuỗi cụ thể, chẳng hạn: “Deployment đặt import configtree nhưng `items.path` tạo tệp `password`; mã ứng dụng cần `db.password`; sửa tên tệp và rollout giúp kiểm tra khởi động cùng thao tác đăng nhập thành công.” Cách ghi này giúp người sau tái hiện được lỗi và biết chính xác bằng chứng nào xác nhận bản sửa.
+Document the root cause along a concrete chain, for example: "Deployment configured configtree import, but `items.path` created file `password`; application code requires `db.password`; fixing the filename and rolling out verified startup and successful login." This helps future responders reproduce the issue and know exact verification criteria.

@@ -1,47 +1,47 @@
-# Vai trò của Config Server, Config Client và kho cấu hình
+# Roles of Config Server, Config Client, and Configuration Repository
 
-Trong một hệ thống gồm nhiều ứng dụng Spring Boot, mỗi ứng dụng thường cần cấu hình riêng theo môi trường như `dev`, `test`, `staging` hoặc `prod`. Nếu cấu hình được chép thủ công vào từng ứng dụng, việc cập nhật dễ thiếu nhất quán, khó truy vết và khó khôi phục khi có sự cố. Spring Cloud Config giải quyết vấn đề này bằng cách tách cấu hình khỏi từng ứng dụng, tập trung việc lưu trữ và phân phối qua Config Server.
+In a system consisting of multiple Spring Boot applications, each application typically needs environment-specific configuration such as `dev`, `test`, `staging`, or `prod`. If configuration is copied manually into each application, updates easily become inconsistent, hard to trace, and difficult to roll back when an incident occurs. Spring Cloud Config solves this problem by separating configuration from individual applications, centralizing storage and distribution through Config Server.
 
-Kiến trúc có ba thành phần chính: **kho cấu hình** lưu các phiên bản cấu hình, **Config Server** đọc và cung cấp cấu hình qua HTTP, còn **Config Client** yêu cầu và đưa cấu hình vào Spring `Environment` của ứng dụng. Client thường lấy cấu hình khi khởi động; khi cần cập nhật trong lúc chạy, hệ thống có thể yêu cầu refresh hoặc phát sự kiện qua Spring Cloud Bus. Vì vậy, hiểu đúng trách nhiệm và ranh giới của từng thành phần là nền tảng để quản trị cấu hình tập trung an toàn và nhất quán.
+The architecture has three main components: the **configuration repository** stores configuration versions, the **Config Server** reads and serves configuration over HTTP, and the **Config Client** requests and loads configuration into the application's Spring `Environment`. Clients typically fetch configuration at startup; when runtime updates are needed, the system can trigger a refresh or broadcast events via Spring Cloud Bus. Therefore, understanding the exact responsibilities and boundaries of each component is foundational to managing centralized configuration safely and consistently.
 
-## 1. Bức tranh kiến trúc tổng thể
+## 1. Overall Architecture Overview
 
 ```mermaid
 flowchart LR
-    Dev[Nhóm phát triển / vận hành] -->|Commit, review, merge| Git[(Kho cấu hình Git)]
-    Git -->|Đọc cấu hình| CS[Spring Cloud Config Server]
+    Dev[Development / Operations Team] -->|Commit, review, merge| Git[(Git Configuration Repository)]
+    Git -->|Read configuration| CS[Spring Cloud Config Server]
     App1[Config Client: order-service] -->|HTTP: application, profile, label| CS
     App2[Config Client: catalog-service] -->|HTTP: application, profile, label| CS
     App3[Config Client: payment-service] -->|HTTP: application, profile, label| CS
-    CS -->|Environment và PropertySources| App1
-    CS -->|Environment và PropertySources| App2
-    CS -->|Environment và PropertySources| App3
-    Bus[Spring Cloud Bus / Message Broker] -. Sự kiện refresh .-> App1
-    Bus -. Sự kiện refresh .-> App2
-    Bus -. Sự kiện refresh .-> App3
+    CS -->|Environment and PropertySources| App1
+    CS -->|Environment and PropertySources| App2
+    CS -->|Environment and PropertySources| App3
+    Bus[Spring Cloud Bus / Message Broker] -. Refresh event .-> App1
+    Bus -. Refresh event .-> App2
+    Bus -. Refresh event .-> App3
 ```
 
-Mỗi thành phần có một trách nhiệm rõ ràng:
+Each component has a clear responsibility:
 
-| Thành phần | Trách nhiệm | Điều cần quản lý |
+| Component | Responsibility | What Needs to Be Managed |
 |---|---|---|
-| Kho cấu hình | Lưu tệp cấu hình và lịch sử thay đổi | Quyền truy cập, nhánh/tag, review, kiểm soát bí mật và rollback |
-| Config Server | Tìm, kết hợp và cung cấp cấu hình theo ứng dụng, profile, label | Kết nối kho, xác thực client, tính sẵn sàng, cache/refresh và bảo vệ endpoint |
-| Config Client | Yêu cầu cấu hình và nạp các property vào Spring `Environment` | Tên ứng dụng, profile, label, thời điểm lấy cấu hình và cách áp dụng thay đổi |
-| Spring Cloud Bus (tùy chọn) | Phân phối sự kiện như refresh đến các instance tham gia bus | Message broker, quyền phát/nhận sự kiện và theo dõi kết quả ở client |
+| Configuration repository | Store configuration files and change history | Access permissions, branches/tags, reviews, secret control, and rollbacks |
+| Config Server | Locate, merge, and serve configuration by application, profile, and label | Repository connections, client authentication, high availability, caching/refresh, and endpoint protection |
+| Config Client | Request configuration and load properties into the Spring `Environment` | Application name, profiles, label, timing of configuration retrieval, and how changes are applied |
+| Spring Cloud Bus (optional) | Distribute events such as refresh to participating instances on the bus | Message broker, event publish/subscribe permissions, and tracking outcomes on clients |
 
-Config Server không tự đẩy mọi thay đổi trong Git đến tất cả ứng dụng. Mặc định, client đọc cấu hình khi khởi động; việc cập nhật trong lúc chạy cần một lần đọc lại hoặc cơ chế refresh. Bus giúp phân phối sự kiện refresh, nhưng mỗi client vẫn phải truy xuất được cấu hình và có bean hỗ trợ nhận giá trị mới.
+Config Server does not automatically push every change in Git to all applications. By default, clients read configuration at startup; runtime updates require a re-read or a refresh mechanism. Bus helps distribute refresh events, but each client must still be able to retrieve the configuration and have beans that support receiving new values.
 
-## 2. Kho cấu hình: nơi lưu phiên bản và tổ chức dữ liệu
+## 2. Configuration Repository: Storing Versions and Organizing Data
 
-Spring Cloud Config hỗ trợ nhiều kiểu backend thông qua các `EnvironmentRepository`. Các lựa chọn thường gặp gồm:
+Spring Cloud Config supports multiple backend types through `EnvironmentRepository` implementations. Common options include:
 
-- **Git:** phù hợp khi cần quản lý phiên bản, review thay đổi, lịch sử commit, nhánh và tag. Đây là lựa chọn phổ biến cho cấu hình không bí mật.
-- **Vault:** phù hợp khi cần quản lý bí mật, chính sách truy cập và vòng đời credential tập trung.
-- **JDBC:** lưu cấu hình trong cơ sở dữ liệu khi tổ chức có nhu cầu quản lý dữ liệu theo mô hình này.
-- **Native:** đọc tệp từ filesystem hoặc classpath, thường hữu ích cho môi trường phát triển hoặc triển khai đơn giản.
+- **Git:** suitable when version control, change reviews, commit history, branches, and tags are needed. This is a common choice for non-secret configuration.
+- **Vault:** suitable when centralized secret management, access policies, and credential lifecycle management are required.
+- **JDBC:** stores configuration in a database when the organization needs to manage data under that model.
+- **Native:** reads files from the filesystem or classpath, often useful for development environments or simple deployments.
 
-Trong ví dụ dưới đây, Git là nguồn chính. Một repository có thể tổ chức theo cấu hình dùng chung và cấu hình riêng của từng ứng dụng:
+In the example below, Git is the primary source. A repository can be organized into shared configuration and application-specific configuration:
 
 ```text
 config-repo/
@@ -54,18 +54,18 @@ config-repo/
 └── payment-service-prod.yml
 ```
 
-Ý nghĩa các tên tệp:
+Meaning of the filenames:
 
-- `application.yml` chứa giá trị dùng chung cho các ứng dụng.
-- `application-prod.yml` chứa giá trị dùng chung cho profile `prod`.
-- `order-service.yml` chứa giá trị riêng của `order-service`, áp dụng cho các profile nếu không bị cấu hình cụ thể hơn thay thế.
-- `order-service-prod.yml` chứa giá trị dành riêng cho `order-service` trong profile `prod`.
+- `application.yml` contains values shared across applications.
+- `application-prod.yml` contains shared values for the `prod` profile.
+- `order-service.yml` contains values specific to `order-service`, applied across profiles unless overridden by more specific configuration.
+- `order-service-prod.yml` contains values specific to `order-service` in the `prod` profile.
 
-Có thể dùng `search-paths` để tổ chức tệp trong các thư mục con, chẳng hạn tách theo nhóm dịch vụ hoặc môi trường. Dù tổ chức theo cách nào, tên tệp và quy ước profile phải nhất quán để người vận hành xác định được ứng dụng nào nhận cấu hình nào.
+`search-paths` can be used to organize files into subdirectories, such as separating by service group or environment. Regardless of how files are organized, filenames and profile conventions must remain consistent so operators can determine which application receives which configuration.
 
-### 2.1. Cấu hình dùng chung và cấu hình riêng
+### 2.1. Shared Configuration and Application-Specific Configuration
 
-Giả sử nhiều ứng dụng cùng cần thời gian timeout mặc định, nhưng `payment-service` cần một timeout riêng. Có thể đặt giá trị mặc định trong `application.yml` và giá trị riêng trong `payment-service.yml`:
+Suppose multiple applications share a default timeout, while `payment-service` needs a custom timeout. You can put the default value in `application.yml` and the specific value in `payment-service.yml`:
 
 ```yaml
 # application.yml
@@ -80,23 +80,23 @@ http-client:
   read-timeout-ms: 5000
 ```
 
-Ứng dụng có thể kế thừa giá trị dùng chung và nhận giá trị riêng theo cơ chế kết hợp property source của Config Server. Khi có nhiều tệp cùng định nghĩa một key, thứ tự property source quyết định giá trị hiệu lực. Không nên phỏng đoán thứ tự trong một repository phức tạp; hãy xem response của Config Server để biết các nguồn được trả về và kiểm tra giá trị thực tế tại client.
+An application can inherit shared values and receive specific values through Config Server's property source merging mechanism. When multiple files define the same key, the order of property sources determines the effective value. Do not guess the order in a complex repository; inspect the Config Server response to see which sources are returned and verify the actual value at the client.
 
-### 2.2. Git label xác định phiên bản cấu hình
+### 2.2. Git Labels Identify Configuration Versions
 
-Label cho biết Config Server cần đọc cấu hình từ Git ref nào. Tùy cách tổ chức, ref đó có thể là branch, tag hoặc commit. Ví dụ:
+A label tells Config Server which Git ref to read configuration from. Depending on how it is organized, that ref can be a branch, a tag, or a commit. For example:
 
-- `main`: nhánh cấu hình đang được tích hợp.
-- `release-2026.11`: tag hoặc nhánh gắn với một đợt phát hành.
-- Một commit ID: ghim ứng dụng vào một phiên bản cấu hình cụ thể nếu quy trình triển khai yêu cầu tính bất biến.
+- `main`: the integration configuration branch.
+- `release-2026.11`: a tag or branch associated with a release.
+- A commit ID: pins an application to a specific configuration version if the deployment process requires immutability.
 
-Label giúp các môi trường hoặc nhóm ứng dụng chọn đúng phiên bản cấu hình. Ví dụ, môi trường thử nghiệm có thể theo dõi nhánh tích hợp, còn môi trường production chỉ sử dụng tag đã được review. Cần thống nhất cách tạo và di chuyển label để tránh việc một ứng dụng vô tình lấy cấu hình từ nhánh không phù hợp.
+Labels help environments or application groups select the right configuration version. For instance, a test environment might track an integration branch, while production only uses reviewed tags. Teams must agree on how labels are created and moved to avoid an application accidentally reading configuration from an unintended branch.
 
-## 3. Config Server: đọc kho và cung cấp cấu hình
+## 3. Config Server: Reading the Repository and Serving Configuration
 
-Config Server là một ứng dụng Spring Boot được bật chức năng server bằng `@EnableConfigServer`. Nó nhận yêu cầu HTTP từ client, sử dụng backend tương ứng để lấy dữ liệu và trả về một `Environment` gồm các `PropertySource`.
+Config Server is a Spring Boot application with server functionality enabled via `@EnableConfigServer`. It receives HTTP requests from clients, uses the configured backend to retrieve data, and returns an `Environment` containing `PropertySource` entries.
 
-Ví dụ lớp khởi động:
+Example startup class:
 
 ```java
 @SpringBootApplication
@@ -109,7 +109,7 @@ public class ConfigServerApplication {
 }
 ```
 
-Khai báo backend Git trong `application.yml` của Config Server:
+Declaring a Git backend in Config Server's `application.yml`:
 
 ```yaml
 server:
@@ -125,58 +125,58 @@ spring:
           clone-on-start: true
 ```
 
-Đây là cấu hình minh họa; repository thực tế phải tồn tại và Config Server cần có quyền đọc. Nếu repository riêng tư, cung cấp credential thông qua secret manager hoặc cơ chế bảo mật của môi trường triển khai. Không ghi token truy cập trực tiếp vào tệp cấu hình được commit.
+This is an illustrative configuration; the actual repository must exist and Config Server must have read access. If the repository is private, provide credentials via a secret manager or the deployment environment's security mechanism. Never write plaintext access tokens directly into committed configuration files.
 
-Một số thuộc tính quan trọng:
+Some important properties:
 
-- `uri`: địa chỉ repository Git.
-- `default-label`: label mặc định khi client không chỉ định label.
-- `clone-on-start`: yêu cầu server clone repository khi khởi động để phát hiện sớm lỗi truy cập hoặc cấu hình repository.
-- `search-paths`: các thư mục Config Server tìm kiếm tệp cấu hình.
+- `uri`: the Git repository address.
+- `default-label`: the default label when the client does not specify one.
+- `clone-on-start`: instructs the server to clone the repository on startup so access or repository configuration errors are detected early.
+- `search-paths`: directories where Config Server searches for configuration files.
 
-### 3.1. Giao diện HTTP của Config Server
+### 3.1. Config Server HTTP Interface
 
-Một endpoint phổ biến có dạng:
+A common endpoint format is:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Trong đó:
+Where:
 
-- `application` thường lấy từ `spring.application.name` của client.
-- `profile` là một hoặc nhiều profile mà client đang sử dụng, ví dụ `prod`.
-- `label` là Git ref cần đọc, ví dụ `main` hoặc `release-2026.11`.
+- `application` is usually taken from the client's `spring.application.name`.
+- `profile` is one or more profiles active on the client, for example `prod`.
+- `label` is the Git ref to read, for example `main` or `release-2026.11`.
 
-Ví dụ truy vấn cấu hình cho `order-service`, profile `prod`, label `main`:
+Example query for `order-service`, profile `prod`, label `main`:
 
 ```bash
 curl http://localhost:8888/order-service/prod/main
 ```
 
-Config Server trả về dữ liệu dạng Environment, bao gồm tên ứng dụng, profile, label và danh sách property source. Có thể dùng endpoint này để kiểm tra server đang trả về những nguồn nào trước khi điều tra phía client.
+Config Server returns Environment-structured data, including the application name, profiles, label, and list of property sources. You can use this endpoint to inspect which sources the server returns before investigating on the client side.
 
-Config Server cũng cung cấp biểu diễn theo định dạng tệp, ví dụ:
+Config Server also provides file-format representations, for example:
 
 ```text
 http://localhost:8888/order-service-prod.yml
 ```
 
-Các endpoint này là công cụ chẩn đoán hữu ích, nhưng cần bảo vệ vì response có thể chứa cấu hình nội bộ hoặc dữ liệu nhạy cảm. Không nên mở chúng cho người dùng hoặc mạng công cộng.
+These endpoints are useful diagnostic tools, but they must be protected because responses may contain internal configuration or sensitive data. Do not expose them to end users or public networks.
 
-### 3.2. Config Server trong môi trường nhiều instance
+### 3.2. Config Server in a Multi-Instance Environment
 
-Trong production, Config Server nên được triển khai có tính sẵn sàng cao nếu nhiều ứng dụng phụ thuộc vào nó khi khởi động. Có thể chạy nhiều instance phía sau load balancer. Mỗi instance cần có quyền đọc cùng nguồn cấu hình, trust chain TLS phù hợp và chính sách xác thực nhất quán.
+In production, Config Server should be deployed with high availability if multiple applications depend on it at startup. You can run multiple instances behind a load balancer. Each instance needs read access to the same configuration source, an appropriate TLS trust chain, and consistent authentication policies.
 
-Với backend Git, mỗi Config Server có thể duy trì bản clone làm việc của repository. Cần kiểm tra cách đồng bộ bản clone, thời gian cập nhật và hành vi khi Git tạm thời không truy cập được. Một instance trả cấu hình cũ trong khi instance khác đã cập nhật có thể tạo ra trạng thái không đồng nhất; vì vậy cần có quy trình quan sát và xác minh phiên bản cấu hình được phục vụ.
+With a Git backend, each Config Server instance may maintain a working clone of the repository. You need to verify how clones are synchronized, update timing, and behavior when Git is temporarily unreachable. One instance serving stale configuration while another has updated can create an inconsistent state; therefore, observability and verification of the served configuration version are required.
 
-Nếu ứng dụng không thể khởi động khi Config Server không sẵn sàng, hãy thiết kế dự phòng và triển khai server phù hợp với mức độ quan trọng của dịch vụ. Cấu hình `optional:configserver:` ở client cho phép tiếp tục khởi động khi không lấy được cấu hình từ xa, nhưng chỉ an toàn khi ứng dụng có giá trị mặc định hoặc nguồn dự phòng đầy đủ. Với cấu hình bắt buộc, nên để lỗi được phát hiện sớm thay vì chạy với cấu hình thiếu.
+If applications cannot start when Config Server is unavailable, design redundancy and deploy the server appropriately for the criticality of the services. Configuring `optional:configserver:` on the client allows startup to continue when remote configuration cannot be fetched, but this is only safe when the application has complete default values or fallback sources. For mandatory configuration, fail fast rather than running with missing settings.
 
-## 4. Config Client: nhận và nạp cấu hình vào Spring
+## 4. Config Client: Receiving and Loading Configuration into Spring
 
-Config Client là phần tích hợp trong từng ứng dụng Spring Boot. Client gửi tên ứng dụng, profile và label đến Config Server, sau đó đưa các property nhận được vào `Environment`. Các bean có thể đọc giá trị thông qua `@Value`, `@ConfigurationProperties` hoặc các cơ chế cấu hình của Spring.
+Config Client is the integration inside each Spring Boot application. The client sends the application name, profiles, and label to Config Server, then loads the received properties into the `Environment`. Beans can read these values via `@Value`, `@ConfigurationProperties`, or other Spring configuration mechanisms.
 
-Với Spring Boot 2.4 trở lên, Config Data API là cách khai báo phổ biến. Ví dụ `application.yml` của `order-service`:
+With Spring Boot 2.4 and later, the Config Data API is the standard way to declare this. Example `application.yml` for `order-service`:
 
 ```yaml
 spring:
@@ -191,7 +191,7 @@ spring:
       label: release-2026.11
 ```
 
-Nếu Config Server không bắt buộc trong môi trường đang chạy, có thể dùng:
+If Config Server is optional in the running environment, you can use:
 
 ```yaml
 spring:
@@ -199,103 +199,103 @@ spring:
     import: "optional:configserver:http://config-server:8888"
 ```
 
-`optional:` cho phép ứng dụng tiếp tục nạp cấu hình khi Config Server không sẵn sàng. Hãy bảo đảm các giá trị dự phòng đủ để ứng dụng hoạt động an toàn. Nếu không có cấu hình dự phòng, bỏ `optional:` để ứng dụng dừng khởi động khi không lấy được cấu hình bắt buộc.
+`optional:` allows the application to continue loading configuration when Config Server is unavailable. Ensure that fallback values are sufficient for the application to operate safely. If no fallback configuration exists, omit `optional:` so the application stops starting when mandatory configuration cannot be retrieved.
 
-Các dự án Spring Cloud Config cũ có thể sử dụng bootstrap context với `bootstrap.yml` và bootstrap starter. Không nên trộn lẫn hai cách cấu hình theo ví dụ rời rạc; hãy chọn cơ chế phù hợp với phiên bản Spring Boot và Spring Cloud mà dự án đang quản lý.
+Older Spring Cloud Config projects may use the bootstrap context with `bootstrap.yml` and the bootstrap starter. Do not mix the two configuration styles from scattered examples; choose the mechanism appropriate for the Spring Boot and Spring Cloud versions managed by your project.
 
-### 4.1. Ba thông tin định tuyến cấu hình
+### 4.1. Three Configuration Routing Attributes
 
-Client cần xác định chính xác ba thông tin:
+The client must accurately specify three pieces of information:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 |---|---|---|
-| Application | `order-service` | Chọn cấu hình chung và cấu hình riêng của ứng dụng |
-| Profile | `prod` | Chọn các giá trị theo môi trường hoặc nhóm hành vi |
-| Label | `release-2026.11` | Chọn phiên bản trong kho cấu hình |
+| Application | `order-service` | Selects shared configuration and application-specific configuration |
+| Profile | `prod` | Selects values by environment or behavior group |
+| Label | `release-2026.11` | Selects the version in the configuration repository |
 
-Nếu `spring.application.name` bị sai, client có thể nhận cấu hình của một ứng dụng khác hoặc chỉ nhận cấu hình dùng chung. Nếu profile không đúng, các giá trị môi trường có thể bị thiếu. Nếu label không đúng, client có thể đọc một phiên bản cấu hình cũ hoặc chưa được phê duyệt.
+If `spring.application.name` is wrong, the client may receive another application's configuration or only shared configuration. If the profile is incorrect, environment-specific values may be missing. If the label is wrong, the client may read an outdated or unapproved configuration version.
 
-Khi một ứng dụng sử dụng nhiều profile, Config Client gửi danh sách profile đang hoạt động. Config Server có thể kết hợp cấu hình cho các profile đó; thứ tự và giá trị hiệu lực cần được kiểm tra trên response Environment và tại ứng dụng.
+When an application uses multiple profiles, Config Client sends the list of active profiles. Config Server can combine configuration for those profiles; the precedence order and effective values should be checked in the Environment response and inside the application.
 
-## 5. Thứ tự ưu tiên và giá trị hiệu lực
+## 5. Precedence Order and Effective Values
 
-Config Server có thể trả về nhiều `PropertySource`: cấu hình chung, cấu hình theo profile, cấu hình theo ứng dụng và cấu hình theo profile riêng của ứng dụng. Phía client đưa các nguồn này vào Spring `Environment`, nơi thứ tự property source quyết định giá trị cuối cùng khi nhiều nguồn cùng khai báo một key.
+Config Server can return multiple `PropertySource` entries: shared configuration, profile-specific shared configuration, application configuration, and application-profile-specific configuration. On the client side, these sources are added to the Spring `Environment`, where property source order determines the final value when multiple sources declare the same key.
 
-Ví dụ một key `feature.checkout-enabled` có thể xuất hiện ở nhiều nơi:
+For example, a key `feature.checkout-enabled` might appear in multiple places:
 
 ```yaml
-# application.yml trong Config Repository
+# application.yml in the Config Repository
 feature:
   checkout-enabled: false
 ```
 
 ```yaml
-# order-service-prod.yml trong Config Repository
+# order-service-prod.yml in the Config Repository
 feature:
   checkout-enabled: true
 ```
 
 ```yaml
-# application.yml cục bộ của client
+# client's local application.yml
 feature:
   checkout-enabled: false
 ```
 
-Không nên chỉ nhìn một tệp rồi kết luận giá trị ứng dụng đang sử dụng. Cần kiểm tra các `PropertySource` mà Config Server trả về, thứ tự ưu tiên trong `Environment` của client và các nguồn cấu hình khác như biến môi trường, JVM system property, tham số dòng lệnh hoặc giá trị mặc định trong mã.
+Do not look at a single file and assume it is the value the application is using. Inspect the `PropertySource` list returned by Config Server, the precedence order in the client's `Environment`, and other configuration sources such as environment variables, JVM system properties, command-line arguments, or default values in code.
 
-Theo mặc định, property từ Config Server có mức ưu tiên cao và không phải mọi giá trị cục bộ đều có thể ghi đè chúng. Nếu tổ chức muốn cho phép cấu hình cục bộ ghi đè remote property, cần cấu hình chính sách override phù hợp từ phía nguồn cấu hình từ xa. Các thuộc tính thường gặp gồm:
+By default, properties from Config Server have high precedence and not every local value can override them. If an organization wants to allow local configuration to override remote properties, the appropriate override policy must be configured in the remote configuration source. Common properties include:
 
-- `spring.cloud.config.allowOverride=true`: cho phép áp dụng chính sách override đối với property từ xa.
-- `spring.cloud.config.overrideNone=true`: cho phép các property source cục bộ ghi đè cấu hình từ xa.
-- `spring.cloud.config.overrideSystemProperties=false`: giới hạn việc ghi đè từ xa để system property, biến môi trường và tham số dòng lệnh có thể ghi đè, trong khi các tệp cấu hình cục bộ không tự động được ưu tiên.
+- `spring.cloud.config.allowOverride=true`: enables applying the override policy to remote properties.
+- `spring.cloud.config.overrideNone=true`: allows local property sources to override remote configuration.
+- `spring.cloud.config.overrideSystemProperties=false`: restricts remote overrides so that system properties, environment variables, and command-line arguments can override them, while local configuration files do not automatically take precedence.
 
-Các thuộc tính kiểm soát override phải được đặt trong cấu hình từ xa theo hướng dẫn của phiên bản Spring Cloud Config đang dùng; đặt chúng ở client có thể không tạo ra hiệu lực mong muốn. Không bật override tùy tiện: một biến môi trường vô tình có giá trị cũ có thể khiến các instance chạy khác nhau dù cùng đọc một Git label.
+Override control properties must be placed in the remote configuration according to the documentation of the Spring Cloud Config version in use; placing them on the client may not produce the intended effect. Do not enable overrides indiscriminately: an environment variable inadvertently holding a stale value can cause instances to behave differently even when reading the same Git label.
 
-## 6. Vòng đời cấu hình: khởi động, refresh và Bus
+## 6. Configuration Lifecycle: Startup, Refresh, and Bus
 
-Kiến trúc Config Client/Server phân phối dữ liệu cấu hình, còn thời điểm áp dụng phụ thuộc vào vòng đời của ứng dụng.
+The Config Client/Server architecture distributes configuration data, while the timing of when changes take effect depends on the application's lifecycle.
 
-**Khi khởi động:** client đọc cấu hình từ Config Server, xây dựng `Environment`, rồi Spring tạo và bind các bean. Đây là cơ chế cơ bản và thường phù hợp với cấu hình hạ tầng được đọc một lần.
+**At startup:** the client reads configuration from Config Server, builds the `Environment`, and Spring instantiates and binds beans. This is the baseline mechanism and is usually appropriate for infrastructure settings read once.
 
-**Khi refresh một client:** client đọc lại cấu hình và cập nhật `Environment`. Bean được quản lý bằng `@RefreshScope` có thể được tạo lại khi sử dụng; các bean cấu hình phù hợp có thể được rebind. Một singleton thông thường giữ giá trị đã inject không tự đổi chỉ vì `Environment` thay đổi. Các tài nguyên như server socket, connection pool hoặc client thư viện có thể cần khởi động lại hoặc tái cấu hình riêng.
+**When refreshing a single client:** the client re-reads configuration and updates the `Environment`. Beans managed with `@RefreshScope` can be recreated on next use; eligible configuration beans can be rebound. A regular singleton holding injected values does not automatically change just because the `Environment` changed. Resources such as server sockets, connection pools, or library clients may require a restart or dedicated reconfiguration.
 
-**Khi dùng Spring Cloud Bus:** một sự kiện refresh được phát qua message broker để nhiều instance cùng nhận. Bus giúp đồng bộ tín hiệu refresh ở quy mô nhiều ứng dụng, nhưng không bảo đảm mọi bean đều hỗ trợ cập nhật nóng. Cần theo dõi client nào đã nhận sự kiện và kiểm tra hành vi sau refresh.
+**When using Spring Cloud Bus:** a refresh event is broadcast through a message broker so multiple instances receive it together. Bus helps synchronize refresh signals across many applications, but it does not guarantee every bean supports hot updates. Monitor which clients received the event and verify behavior after refresh.
 
-Ví dụ endpoint refresh thường được cung cấp qua Spring Boot Actuator và Spring Cloud Context. Endpoint `refresh` phục vụ một client; endpoint `busrefresh` phát sự kiện cho các client tham gia Bus. Chỉ expose các endpoint cần thiết và bảo vệ bằng xác thực, phân quyền, giới hạn mạng. Với thay đổi chỉ đọc lúc khởi động hoặc thay đổi mã nguồn, cần restart hoặc redeploy theo đúng vòng đời thành phần.
+For example, refresh endpoints are typically exposed via Spring Boot Actuator and Spring Cloud Context. The `refresh` endpoint targets a single client; the `busrefresh` endpoint broadcasts an event to clients participating on the Bus. Expose only necessary endpoints and protect them with authentication, authorization, and network restrictions. For changes read only at startup or code changes, restart or redeploy according to the component's lifecycle.
 
-## 7. Bảo vệ Config Server và bí mật cấu hình
+## 7. Securing Config Server and Configuration Secrets
 
-Config Server trở thành điểm truy cập tập trung đến nhiều cấu hình nội bộ. Nếu bảo vệ không tốt, một người có quyền truy cập server có thể đọc endpoint của nhiều ứng dụng và môi trường. Cần áp dụng các lớp bảo vệ sau:
+Config Server becomes a centralized access point to many internal configurations. If poorly protected, someone with access to the server could read endpoints for multiple applications and environments. Apply the following layers of defense:
 
-1. **Bảo vệ đường truyền:** dùng HTTPS/TLS giữa client và Config Server; xác minh chứng chỉ và cấu hình trust phù hợp.
-2. **Xác thực và phân quyền:** giới hạn ai được đọc cấu hình, ai được quản trị server và ai được gọi endpoint Actuator. Không để endpoint quản trị công khai.
-3. **Bảo vệ kho Git:** cấp quyền đọc tối thiểu cho Config Server, quản lý credential ngoài repository và bật review cho thay đổi cấu hình production.
-4. **Quản lý secret:** không commit mật khẩu, token, private key hoặc credential dạng rõ. Dùng Vault hoặc secret manager phù hợp; nếu sử dụng mã hóa của Spring Cloud Config, phải bảo vệ khóa mã hóa và quy trình giải mã.
-5. **Kiểm soát log và chẩn đoán:** tránh ghi giá trị bí mật vào log, response hoặc dashboard; chỉ cung cấp thông tin cần thiết cho người vận hành.
+1. **Transport security:** use HTTPS/TLS between clients and Config Server; verify certificates and configure proper trust settings.
+2. **Authentication and authorization:** restrict who can read configuration, who can administer the server, and who can invoke Actuator endpoints. Never leave management endpoints publicly exposed.
+3. **Securing the Git repository:** grant Config Server least-privilege read access, manage credentials outside the repository, and require reviews for production configuration changes.
+4. **Secret management:** never commit plaintext passwords, tokens, private keys, or credentials. Use Vault or an appropriate secret manager; if using Spring Cloud Config encryption, protect the encryption keys and decryption workflow.
+5. **Logging and diagnostics control:** avoid writing secret values into logs, responses, or dashboards; expose only information operators need.
 
-Tách cấu hình thông thường khỏi bí mật giúp repository Git có thể được review và version control mà không làm lộ thông tin xác thực. Config Server cũng cần được xem là một thành phần bảo mật quan trọng, vì nó có thể truy cập dữ liệu cấu hình của toàn hệ thống.
+Separating regular configuration from secrets allows the Git repository to be reviewed and version-controlled without exposing credentials. Config Server itself must also be treated as a critical security component, as it has access to configuration data across the entire system.
 
-## 8. Quy trình thay đổi cấu hình có kiểm soát
+## 8. Controlled Configuration Change Workflow
 
-Một thay đổi cấu hình nên đi qua quy trình có thể truy vết:
+A configuration change should go through a traceable workflow:
 
-1. **Xác định phạm vi:** chọn ứng dụng, profile và label cần thay đổi; xác định instance nào sẽ nhận cấu hình.
-2. **Sửa đúng nguồn:** cập nhật tệp dùng chung hoặc tệp ứng dụng trong repository; tránh sao chép cùng một giá trị vào nhiều nơi khi có thể kế thừa cấu hình chung.
-3. **Review và kiểm tra:** kiểm tra cú pháp YAML/properties, key trùng, giá trị nhạy cảm, tác động tới các ứng dụng dùng chung và chính sách override.
-4. **Phát hành phiên bản:** merge vào nhánh hoặc tạo tag đã được phê duyệt; ghi nhận commit/label dùng cho từng môi trường.
-5. **Phân phối và áp dụng:** Config Server đọc phiên bản mới; client lấy lại cấu hình khi khởi động hoặc nhận refresh event. Nếu thay đổi yêu cầu restart/redeploy, thực hiện theo chiến lược triển khai phù hợp.
-6. **Xác minh:** kiểm tra endpoint Environment, trạng thái client, log refresh và hành vi nghiệp vụ. Không chỉ dựa vào việc commit đã thành công.
-7. **Rollback:** quay lại commit hoặc label đã biết là tốt, sau đó yêu cầu client đọc lại cấu hình hoặc khởi động lại theo loại thay đổi.
+1. **Identify scope:** select the application, profile, and label to change; identify which instances will receive the configuration.
+2. **Edit the right source:** update the shared file or application file in the repository; avoid duplicating the same value across multiple places when shared configuration inheritance can be used.
+3. **Review and validate:** check YAML/properties syntax, duplicate keys, sensitive values, impact on shared applications, and override policies.
+4. **Release a version:** merge into an approved branch or create an approved tag; record the commit/label used for each environment.
+5. **Distribute and apply:** Config Server reads the new version; clients fetch updated configuration on startup or upon receiving a refresh event. If the change requires a restart/redeploy, execute it using an appropriate deployment strategy.
+6. **Verify:** inspect the Environment endpoint, client status, refresh logs, and business behavior. Do not rely solely on the commit succeeding.
+7. **Rollback:** revert to a known-good commit or label, then trigger clients to reload configuration or restart depending on the type of change.
 
-Đối với cấu hình production, nên dùng nhánh hoặc tag có quy trình phê duyệt rõ ràng, giới hạn quyền ghi và lưu dấu người thay đổi. Việc ghim một lần triển khai vào label cụ thể giúp truy vết chính xác phiên bản cấu hình đã được sử dụng khi xảy ra sự cố.
+For production configuration, use branches or tags with a clear approval workflow, restrict write permissions, and keep an audit trail of who made changes. Pinning a deployment to a specific label makes it possible to trace the exact configuration version in use during an incident.
 
-## 9. Ví dụ luồng hoạt động từ đầu đến cuối
+## 9. End-to-End Flow Example
 
-Giả sử có hai ứng dụng `order-service` và `catalog-service`. Cả hai dùng cấu hình chung cho log và tracing, nhưng mỗi ứng dụng có endpoint dịch vụ bên ngoài riêng. Môi trường production dùng profile `prod` và label `release-2026.11`.
+Suppose there are two applications, `order-service` and `catalog-service`. Both use shared configuration for logging and tracing, while each application has its own external service endpoint. The production environment uses profile `prod` and label `release-2026.11`.
 
-Trong Git, nhóm vận hành lưu cấu hình chung ở `application.yml`, cấu hình theo môi trường ở `application-prod.yml`, và cấu hình riêng ở `order-service-prod.yml` hoặc `catalog-service-prod.yml`. Config Server được cấu hình đọc repository và phục vụ tại cổng `8888`.
+In Git, the operations team stores shared configuration in `application.yml`, environment configuration in `application-prod.yml`, and service-specific configuration in `order-service-prod.yml` or `catalog-service-prod.yml`. Config Server is configured to read the repository and serve on port `8888`.
 
-Khi `order-service` khởi động, client gửi yêu cầu tương đương:
+When `order-service` starts up, the client sends a request equivalent to:
 
 ```text
 application = order-service
@@ -303,20 +303,20 @@ profile     = prod
 label       = release-2026.11
 ```
 
-Config Server tìm các property source tương ứng, kết hợp cấu hình dùng chung và riêng, rồi trả về Environment. Client nạp các property vào Spring `Environment`; bean cấu hình đọc các giá trị phù hợp với ứng dụng.
+Config Server locates the matching property sources, combines shared and specific configuration, and returns an Environment. The client loads the properties into the Spring `Environment`; configuration beans read the values appropriate for the application.
 
-Sau đó, nhóm vận hành cần đổi endpoint của một dịch vụ bên ngoài. Họ cập nhật đúng tệp, review thay đổi và tạo label mới. Nếu bean sử dụng endpoint hỗ trợ refresh an toàn, client có thể đọc lại cấu hình sau refresh. Nếu endpoint được dùng để khởi tạo một HTTP client không hỗ trợ thay đổi, cần tái tạo client hoặc restart ứng dụng. Các instance khác không tự nhận giá trị mới chỉ vì Git đã có commit; chúng cần đọc lại cấu hình theo cơ chế đã triển khai.
+Later, the operations team needs to change an external service endpoint. They update the appropriate file, review the change, and create a new label. If the bean using the endpoint supports safe refresh, the client can reload configuration after a refresh. If the endpoint was used to initialize an HTTP client that does not support dynamic changes, the client must be recreated or the application restarted. Other instances do not automatically pick up the new value just because Git has a new commit; they must reload configuration according to the deployed mechanism.
 
-Nếu thay đổi gây lỗi, nhóm vận hành chuyển về label trước đó và yêu cầu client nạp lại cấu hình. Vì Git lưu lịch sử thay đổi và label xác định phiên bản, việc tìm lại cấu hình đã hoạt động tốt sẽ dễ kiểm soát hơn so với sửa trực tiếp từng instance.
+If the change causes an error, the operations team switches back to the previous label and triggers clients to reload configuration. Because Git stores change history and labels identify versions, recovering a known-working configuration is much more controllable than editing individual instances directly.
 
-## 10. Những vấn đề thường gặp khi thiết kế kiến trúc
+## 10. Common Pitfalls When Designing the Architecture
 
-- **Client nhận sai cấu hình:** kiểm tra `spring.application.name`, profile đang hoạt động, label và cấu trúc tệp trong repository.
-- **Config Server không đọc được Git:** kiểm tra URI, credential, quyền repository, TLS, DNS và khả năng truy cập từ mạng của server.
-- **Các Config Server trả dữ liệu khác nhau:** kiểm tra thời điểm cập nhật bản clone, cache, label và kết nối Git của từng instance.
-- **Giá trị hiệu lực không giống tệp Git:** kiểm tra thứ tự property source, chính sách override, biến môi trường, JVM property và tham số dòng lệnh.
-- **Commit cấu hình nhưng ứng dụng không đổi:** xác nhận client đã khởi động lại hoặc nhận refresh; kiểm tra bean có hỗ trợ rebind/tạo lại không.
-- **Một client ảnh hưởng nhiều ứng dụng:** xem lại việc đặt key trong `application.yml`; chỉ đưa vào cấu hình dùng chung những giá trị thực sự có cùng ý nghĩa và vòng đời.
-- **Lộ bí mật qua endpoint hoặc repository:** rà soát quyền truy cập, log, response, credential Git và quy trình sử dụng secret manager.
+- **Client receives wrong configuration:** check `spring.application.name`, active profiles, label, and file structure in the repository.
+- **Config Server cannot read Git:** check URI, credentials, repository permissions, TLS, DNS, and network reachability from the server.
+- **Config Server instances return different data:** check clone update timing, caching, labels, and Git connectivity on each instance.
+- **Effective value differs from the Git file:** check property source precedence, override policies, environment variables, JVM properties, and command-line arguments.
+- **Configuration committed but application does not change:** confirm the client restarted or received a refresh; check whether the bean supports rebinding/recreation.
+- **One client affects multiple applications:** review keys placed in `application.yml`; only put values in shared configuration that truly share the same meaning and lifecycle.
+- **Secret exposure via endpoints or repository:** review access permissions, logs, responses, Git credentials, and secret manager usage.
 
-Một kiến trúc Config tốt cần bảo đảm ba điều: nguồn cấu hình có lịch sử và quy trình thay đổi rõ ràng, Config Server phân phối đúng bộ cấu hình theo ứng dụng/profile/label, và Config Client áp dụng giá trị theo vòng đời phù hợp. Khi kết hợp với refresh có kiểm soát, Spring Cloud Bus khi cần đồng bộ nhiều instance, cùng cơ chế bảo vệ bí mật, hệ thống có thể quản trị cấu hình tập trung mà vẫn truy vết và khôi phục được khi có sự cố.
+A solid Config architecture ensures three things: a configuration source with clear history and change workflow, a Config Server that distributes the right configuration set by application/profile/label, and a Config Client that applies values according to an appropriate lifecycle. Combined with controlled refresh, Spring Cloud Bus when multi-instance synchronization is needed, and secret protection mechanisms, the system can manage configuration centrally while remaining traceable and recoverable during incidents.

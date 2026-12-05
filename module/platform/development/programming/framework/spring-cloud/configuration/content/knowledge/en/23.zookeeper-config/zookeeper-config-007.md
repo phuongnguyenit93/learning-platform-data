@@ -1,30 +1,30 @@
-# ACL, xác thực và ranh giới với Zookeeper Service Discovery
+# ACLs, Authentication, and Boundaries with Zookeeper Service Discovery
 
-Spring Cloud Zookeeper có thể dùng cùng một cụm ZooKeeper để lưu cấu hình và đăng ký dịch vụ. Hai chức năng này phục vụ mục đích khác nhau: Config đọc các znode chứa property của ứng dụng, còn Service Discovery đọc và đăng ký thông tin instance như tên dịch vụ, địa chỉ, port và trạng thái.
+Spring Cloud Zookeeper can use the same ZooKeeper cluster for configuration storage and service registration. These two functions serve different purposes: Config reads znodes containing application properties, whereas Service Discovery reads and registers instance information such as service name, address, port, and status.
 
-Dùng chung một cụm không có nghĩa hai vùng dữ liệu tự được cách ly. ZooKeeper kiểm soát quyền ở từng znode bằng **Access Control List (ACL)**. Ứng dụng cần xác thực để ZooKeeper gắn danh tính vào kết nối, sau đó ACL quyết định danh tính đó được đọc, ghi, tạo, xóa hoặc thay đổi quyền trên từng node hay không.
+Sharing a cluster does not mean the two data regions are automatically isolated. ZooKeeper enforces per-znode permissions through an **Access Control List (ACL)**. Applications must authenticate so ZooKeeper attaches an identity to the connection, and ACLs then determine whether that identity can read, write, create, delete, or change permissions on each node.
 
-Bài học này trình bày mô hình ACL của ZooKeeper, các cơ chế xác thực, cách Spring Cloud Zookeeper cấu hình Curator client và cách tách quyền giữa cây **/config** và **/services**. Trọng tâm là giới hạn quyền theo workload, bảo vệ secrets và tránh để quyền Service Discovery mở đường truy cập cấu hình của ứng dụng khác.
+This lesson covers ZooKeeper's ACL model, authentication mechanisms, how Spring Cloud Zookeeper configures the Curator client, and how to separate permissions between the **/config** and **/services** trees. The focus is on scoping permissions per workload, protecting secrets, and preventing Service Discovery permissions from opening access to another application's configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt authentication, authorization và TLS trong kết nối ZooKeeper.
-- Giải thích năm quyền ACL và vì sao ACL không kế thừa xuống znode con.
-- Chọn digest, SASL/Kerberos, x509 hoặc IP ACL theo yêu cầu triển khai.
-- Cấu hình danh tính cho Curator client trong Spring Cloud Zookeeper.
-- Phân tách quyền đọc cấu hình khỏi quyền đăng ký và khám phá dịch vụ.
-- Thiết kế ACL riêng cho từng application, profile và vùng Service Discovery.
-- Di chuyển ACL của znode hiện có mà không khóa nhầm quyền quản trị.
-- Kiểm thử quyền được phép và bị từ chối trong môi trường staging.
+- Distinguish authentication, authorization, and TLS in ZooKeeper connections.
+- Explain the five ACL permissions and why ACLs are not inherited by child znodes.
+- Choose digest, SASL/Kerberos, x509, or IP ACLs based on deployment requirements.
+- Configure an identity for the Curator client in Spring Cloud Zookeeper.
+- Separate configuration read permissions from service registration and discovery permissions.
+- Design dedicated ACLs per application, profile, and Service Discovery region.
+- Migrate ACLs on existing znodes without accidentally locking out admin access.
+- Test allowed and denied operations in a staging environment.
 
-## 1. Hai chức năng, hai vùng dữ liệu
+## 1. Two Functions, Two Data Regions
 
-Spring Cloud Zookeeper cung cấp hai integration độc lập:
+Spring Cloud Zookeeper provides two independent integrations:
 
-- **Distributed Configuration:** đọc property từ cây cấu hình trong ZooKeeper và đưa chúng vào Spring Environment.
-- **Service Discovery:** đăng ký thông tin instance và tìm các instance của dịch vụ khác.
+- **Distributed Configuration:** reads properties from the configuration tree in ZooKeeper and adds them to the Spring Environment.
+- **Service Discovery:** registers instance information and discovers instances of other services.
 
-Với cấu hình mặc định, Spring Cloud Zookeeper Config lưu dữ liệu dưới root **/config**. Service Discovery dùng root **/services**. Các root này là quy ước namespace, không tự tạo ranh giới bảo mật. Ranh giới chỉ có hiệu lực khi ACL trên các znode được cấu hình đúng.
+With default settings, Spring Cloud Zookeeper Config stores data under the **/config** root. Service Discovery uses the **/services** root. These roots are namespace conventions; they do not create security boundaries on their own. Boundaries only take effect when ACLs on znodes are configured properly.
 
 ~~~mermaid
 flowchart TD
@@ -39,151 +39,151 @@ flowchart TD
     S --> E["order-service"]
     S --> F["payment-service"]
 
-    A --> G["Cấu hình dùng chung"]
-    B --> H["Cấu hình riêng order-service"]
-    D --> I["Cấu hình riêng payment-service"]
+    A --> G["Shared configuration"]
+    B --> H["order-service specific configuration"]
+    D --> I["payment-service specific configuration"]
 
     E --> J["Instance ID / host / port"]
     F --> K["Instance ID / host / port"]
 ~~~
 
-Cây cấu hình thường có các context theo application và profile. Ví dụ ứng dụng order-service chạy profile prod có thể đọc các property source theo thứ tự cụ thể đến tổng quát:
+The configuration tree typically contains contexts by application and profile. For example, `order-service` running with the `prod` profile can read property sources from most specific to most general:
 
 1. config/order-service,prod
 2. config/order-service
 3. config/application,prod
 4. config/application
 
-Property source cụ thể hơn đứng trước. config/application có thể được nhiều ứng dụng đọc, vì vậy không đặt password hoặc token riêng của một service tại context dùng chung.
+More specific property sources come first. `config/application` can be read by multiple applications, so do not place service-specific passwords or tokens in the shared context.
 
-Service Discovery lưu metadata để client tìm dịch vụ. Metadata có thể gồm hostname, port, instance ID và thông tin bổ sung. Không đưa password, API key, private key hoặc dữ liệu bí mật vào metadata vì các client có quyền đọc service registry có thể nhìn thấy chúng.
+Service Discovery stores metadata so clients can locate services. Metadata can include hostname, port, instance ID, and additional details. Never put passwords, API keys, private keys, or confidential data in metadata because clients with permission to read the service registry can see them.
 
-Hai root riêng giúp tổ chức dữ liệu và thiết kế ACL theo chức năng. Tuy nhiên, nếu tất cả workload dùng cùng một danh tính ZooKeeper có quyền đọc cả hai root, việc tách path không ngăn workload đó đọc chéo dữ liệu.
+Two separate roots help organize data and design ACLs by function. However, if all workloads share the same ZooKeeper identity with read permission on both roots, separating paths will not stop a workload from reading data across regions.
 
-## 2. Authentication, ACL và TLS
+## 2. Authentication, ACLs, and TLS
 
-Ba cơ chế giải quyết ba câu hỏi khác nhau:
+Three mechanisms answer three different questions:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question Answered | Examples |
 |---|---|---|
-| **Authentication** | Client là ai? | Digest user, Kerberos principal, X.509 certificate |
-| **ACL / Authorization** | Danh tính đó được làm gì trên znode nào? | Được đọc config/order-service, không được ghi config/payment-service |
-| **TLS** | Dữ liệu truyền qua mạng có được mã hóa và xác minh đầu bên kia không? | TLS client-server, mTLS |
+| **Authentication** | Who is the client? | Digest user, Kerberos principal, X.509 certificate |
+| **ACL / Authorization** | What can that identity do on which znode? | Allowed to read `config/order-service`, denied writing `config/payment-service` |
+| **TLS** | Is network traffic encrypted and the peer verified? | Client-server TLS, mTLS |
 
-Khi client xác thực thành công, ZooKeeper gắn các identity tương ứng với kết nối. Khi client thao tác trên znode, server so các identity đó với ACL của znode.
+When a client authenticates successfully, ZooKeeper associates the corresponding identities with the connection. When the client operates on a znode, the server compares those identities against the znode's ACLs.
 
-Gọi addAuthInfo hoặc authorization chỉ thêm thông tin xác thực vào kết nối. Thao tác này không tự thay ACL của node đã tồn tại và cũng không tự đặt ACL hạn chế cho node mới. Nếu znode vẫn có ACL mở, người không xác thực vẫn có thể truy cập theo quyền mà ACL mở cấp.
+Calling `addAuthInfo` or `authorization` only attaches authentication credentials to the connection. That call does not automatically change ACLs on existing nodes, nor does it automatically set restrictive ACLs on newly created nodes. If a znode still has an open ACL, unauthenticated clients can still access it according to what that open ACL grants.
 
-Một cài đặt ZooKeeper mới có thể khởi chạy mà chưa bật TLS, authentication hoặc ACL hạn chế. Apache ZooKeeper yêu cầu operator chủ động bật các kiểm soát này và khuyến nghị đặt ensemble trong mạng tin cậy, sau firewall. Không công khai cổng client của ZooKeeper ra Internet. Xem [Apache ZooKeeper Security](https://zookeeper.apache.org/security/).
+A fresh ZooKeeper installation may start without TLS, authentication, or restrictive ACLs enabled. Apache ZooKeeper requires operators to actively enable these controls and recommends placing the ensemble on a trusted network behind a firewall. Never expose ZooKeeper's client port to the public Internet. See [Apache ZooKeeper Security](https://zookeeper.apache.org/security/).
 
-## 3. Năm quyền ACL của ZooKeeper
+## 3. ZooKeeper's Five ACL Permissions
 
-ACL gắn với một znode gồm danh tính theo scheme và tập quyền được cấp cho danh tính đó.
+An ACL attached to a znode consists of a scheme-based identity and the set of permissions granted to that identity.
 
-| Quyền | Tác dụng |
+| Permission | Effect |
 |---|---|
-| **READ** | Đọc dữ liệu của znode và liệt kê các znode con |
-| **WRITE** | Thay đổi dữ liệu của chính znode |
-| **CREATE** | Tạo znode con bên dưới znode hiện tại |
-| **DELETE** | Xóa znode con bên dưới znode hiện tại |
-| **ADMIN** | Đọc hoặc thay đổi ACL của znode |
+| **READ** | Read the znode's data and list its child znodes |
+| **WRITE** | Modify the data of the znode itself |
+| **CREATE** | Create a child znode beneath the current znode |
+| **DELETE** | Delete a child znode beneath the current znode |
+| **ADMIN** | Read or modify the znode's ACL |
 
-CREATE và DELETE được tách riêng khỏi WRITE để cấp quyền chi tiết hơn. Ví dụ, một client có thể được phép cập nhật giá trị của znode hiện tại mà không được tạo hoặc xóa node con.
+`CREATE` and `DELETE` are separated from `WRITE` to enable finer-grained access control. For example, a client can be allowed to update an existing znode's value without being allowed to create or delete child nodes.
 
-Cần chú ý phạm vi của CREATE và DELETE:
+Pay attention to the scope of `CREATE` and `DELETE`:
 
-- Muốn tạo config/order-service, client cần CREATE trên node cha config.
-- Muốn xóa config/order-service, client cần DELETE trên node cha config.
-- Muốn sửa dữ liệu bên trong config/order-service, client cần WRITE trên chính node đó.
-- Muốn liệt kê các ứng dụng con dưới config, client cần READ trên node config.
-- Muốn thay ACL của config/order-service, client cần ADMIN trên chính node đó.
+- To create `config/order-service`, the client needs `CREATE` on the parent node `config`.
+- To delete `config/order-service`, the client needs `DELETE` on the parent node `config`.
+- To modify data inside `config/order-service`, the client needs `WRITE` on that node itself.
+- To list child applications under `config`, the client needs `READ` on the `config` node.
+- To change the ACL of `config/order-service`, the client needs `ADMIN` on that node itself.
 
-Một ứng dụng đọc cấu hình thường chỉ cần READ trên các node cấu hình và các node cha cần thiết để đi qua cây. Không cấp CREATE, DELETE hoặc ADMIN cho Config Client chỉ để ứng dụng có thể tải property.
+An application reading configuration typically only needs `READ` on configuration nodes and any parent nodes required to traverse the tree. Do not grant `CREATE`, `DELETE`, or `ADMIN` to a Config Client just so the application can load properties.
 
-## 4. ACL không kế thừa xuống znode con
+## 4. ACLs Are Not Inherited by Child Znodes
 
-Đây là quy tắc quan trọng nhất khi thiết kế quyền ZooKeeper: **ACL chỉ áp dụng cho đúng znode được gắn ACL đó**. ACL trên config không tự bảo vệ config/order-service, config/payment-service hoặc các node sâu hơn.
+This is the most important rule when designing ZooKeeper permissions: **an ACL applies only to the exact znode it is attached to**. An ACL on `config` does not automatically protect `config/order-service`, `config/payment-service`, or deeper nodes.
 
-Ví dụ:
+Example:
 
 ~~~text
-/config                       ACL: chỉ config-admin được CREATE
-/config/application           ACL: READ cho các ứng dụng được phép
-/config/order-service         ACL: READ cho order-service, WRITE cho config-admin
-/config/payment-service       ACL: READ cho payment-service, WRITE cho config-admin
+/config                       ACL: only config-admin has CREATE
+/config/application           ACL: READ for authorized applications
+/config/order-service         ACL: READ for order-service, WRITE for config-admin
+/config/payment-service       ACL: READ for payment-service, WRITE for config-admin
 ~~~
 
-Nếu config có ACL hạn chế nhưng config/order-service vẫn dùng ACL world:anyone, bất kỳ client nào có thể kết nối tới ZooKeeper đều có thể đọc node con đó. Quyền ở parent không tự che chắn child.
+If `config` has a restrictive ACL but `config/order-service` still uses `world:anyone`, any client able to connect to ZooKeeper can read that child node. Permissions on a parent do not automatically shield children.
 
-Ngược lại, nếu ACL của config không cho READ, client có thể không liệt kê được child dù biết chính xác đường dẫn. Vì vậy phải cấp đúng quyền trên cả node cha lẫn node chứa dữ liệu.
+Conversely, if the ACL on `config` denies `READ`, a client may not be able to list children even if it knows the exact path. Therefore, assign appropriate permissions on both parent nodes and data-bearing nodes.
 
-ACL cũng cần được đặt cho các node trung gian và node lá. Khi ứng dụng tạo cấu hình theo nhiều profile, mỗi znode phát sinh phải nhận policy phù hợp. Không chỉ kiểm tra ACL ở root rồi kết luận toàn cây đã an toàn.
+ACLs must also be placed on intermediate and leaf nodes. When applications have configuration across multiple profiles, each generated znode must receive an appropriate policy. Never inspect only the root ACL and assume the entire tree is secure.
 
-## 5. Các scheme xác thực có sẵn
+## 5. Available Authentication Schemes
 
-ZooKeeper hỗ trợ nhiều scheme cho identity. Scheme xác định cách danh tính được biểu diễn và đối chiếu trong ACL.
+ZooKeeper supports multiple identity schemes. A scheme determines how identities are represented and matched in ACLs.
 
-| Scheme | Identity | Khi phù hợp |
+| Scheme | Identity | When Appropriate |
 |---|---|---|
-| **world** | world:anyone | Dữ liệu thực sự công khai; tránh dùng cho cấu hình nội bộ |
-| **auth** | Danh tính đã xác thực trên kết nối | Dùng ACL gắn quyền cho identity đã xác thực, thường là creator |
-| **digest** | Username/password | Môi trường nội bộ cần triển khai đơn giản; phải bảo vệ bằng TLS |
-| **sasl** | Principal được xác thực qua SASL, thường là Kerberos | Hệ thống có hạ tầng Kerberos và danh tính workload |
-| **x509** | X.500 principal từ client certificate | Kết nối TLS/mTLS với certificate riêng |
-| **ip** | Địa chỉ IP nguồn | Lớp hạn chế mạng bổ sung, không nên là danh tính duy nhất |
+| **world** | `world:anyone` | Truly public data; avoid for internal configuration |
+| **auth** | Authenticated identities on the connection | Attaching ACL permissions to the authenticated identity, typically the creator |
+| **digest** | Username/password | Internal environments needing simple setup; must be protected by TLS |
+| **sasl** | Principal authenticated via SASL, typically Kerberos | Systems with Kerberos infrastructure and workload identities |
+| **x509** | X.500 principal from client certificate | TLS/mTLS connections with per-client certificates |
+| **ip** | Source IP address | Additional network restriction layer; should not be the sole identity |
 
 ### Digest
 
-Digest dùng chuỗi username/password để xác thực client. Khi tạo ACL, identity được biểu diễn bằng digest tương ứng thay vì lưu password trực tiếp trong ACL.
+Digest uses a `username:password` string to authenticate the client. When creating an ACL, the identity is represented by the corresponding digest rather than storing the password directly in the ACL.
 
-Tuy nhiên, quá trình digest authentication truyền thông tin username/password trong dữ liệu xác thực. Digest không thay thế mã hóa đường truyền. Nếu dùng digest, bật TLS cho kết nối client-server và quản lý password như secret: cấp riêng cho từng workload, lưu trong secret manager, giới hạn quyền và rotation định kỳ.
+However, digest authentication transmits username/password information in the authentication payload. Digest does not replace transport encryption. When using digest, enable TLS for client-server connections and manage passwords as secrets: provision per workload, store in a secret manager, scope permissions, and rotate periodically.
 
 ### SASL/Kerberos
 
-SASL cho phép ZooKeeper xác thực principal thông qua cơ chế SASL, thường là Kerberos/GSSAPI. Cách này phù hợp với hệ thống có Kerberos KDC, keytab và quy trình quản lý principal. Server và client phải cấu hình JAAS/SASL tương thích; ACL dùng scheme sasl với principal được xác thực.
+SASL enables ZooKeeper to authenticate principals via a SASL mechanism, typically Kerberos/GSSAPI. This suits environments with a Kerberos KDC, keytabs, and principal management processes. Server and client must configure compatible JAAS/SASL settings; ACLs use the `sasl` scheme with the authenticated principal.
 
-Không chỉ bật SASL ở client rồi cho rằng server đã xác thực. Cần cấu hình provider và chính sách xác thực phía server, sau đó kiểm thử principal thực tế xuất hiện trong identity của session.
+Do not merely enable SASL on the client and assume the server is authenticating. Configure the server-side authentication provider and policies, then verify the actual principal attached to the session identity.
 
 ### X.509
 
-Khi dùng secure client port với TLS client authentication, ZooKeeper có thể xác thực client certificate và tạo identity theo X.500 principal. ACL scheme x509 có thể giới hạn quyền theo đúng principal của certificate.
+When using a secure client port with TLS client authentication, ZooKeeper can verify client certificates and derive an identity from the X.500 principal. The `x509` ACL scheme can restrict permissions to the exact certificate principal.
 
-Certificate phải được cấp bởi CA đáng tin cậy, có thời hạn, được rotation và thu hồi theo quy trình. Cấu hình truststore/keystore và hostname verification phải được kiểm tra; TLS encryption mà không xác minh danh tính máy chủ vẫn có thể kết nối nhầm endpoint.
+Certificates must be issued by a trusted CA, have finite lifetimes, and follow rotation and revocation workflows. Truststore/keystore settings and hostname verification must be tested; TLS encryption without verifying server identity can still connect to the wrong endpoint.
 
 ### IP ACL
 
-IP ACL so địa chỉ nguồn của client với địa chỉ hoặc dải được khai báo. Nó hữu ích như một lớp giới hạn bổ sung trong mạng đã kiểm soát. Apache ZooKeeper cảnh báo IP ACL có thể bị giả mạo nếu mạng không ngăn source IP spoofing. Không dùng IP ACL thay thế authentication mạnh.
+IP ACL matches the client's source IP against configured addresses or ranges. It is useful as an extra restriction layer inside controlled networks. Apache ZooKeeper warns that IP ACLs can be spoofed if the network does not prevent source IP spoofing. Do not use IP ACLs as a substitute for strong authentication.
 
-## 6. Scheme auth và quyền của creator
+## 6. The `auth` Scheme and Creator Permissions
 
-Scheme auth là cách thuận tiện để gắn ACL với danh tính đã xác thực trên kết nối hiện tại. Ví dụ, một client xác thực bằng digest rồi tạo node có ACL auth. ZooKeeper gắn ACL đó với identity đã xác thực thay vì lưu lại password dạng rõ.
+The `auth` scheme is a convenient way to bind an ACL to the identities already authenticated on the current connection. For example, a client authenticates via digest and creates a node with the `auth` ACL. ZooKeeper attaches the ACL to the authenticated identity without storing plaintext passwords.
 
-Mô hình này hữu ích khi mỗi workload tự tạo znode riêng. Tuy nhiên, nếu một client có nhiều identity trên cùng session, cần hiểu identity nào được gắn với ACL và kiểm thử bằng đúng phiên bản ZooKeeper.
+This pattern works well when each workload creates its own znodes. However, if a client holds multiple identities on the same session, understand which identities get bound to the ACL and test against your exact ZooKeeper version.
 
-ZooKeeper cũng cung cấp ACL CREATOR_ALL_ACL, thường cấp toàn bộ quyền cho identity đã xác thực của creator. Cách này thuận tiện cho một node riêng của workload nhưng có thể quá rộng nếu creator không nên thay ACL hoặc xóa dữ liệu. Trong hệ thống cấu hình, thường nên cấp quyền writer rõ ràng và giữ ADMIN cho danh tính quản trị ACL.
+ZooKeeper also provides `CREATOR_ALL_ACL`, which typically grants all permissions to the creator's authenticated identity. This is convenient for a workload's private node, but can be overly broad if the creator should not change ACLs or delete data. In configuration systems, it is usually better to grant explicit writer permissions and reserve `ADMIN` for an ACL management identity.
 
-Không dùng OPEN_ACL_UNSAFE trong production cho node cấu hình hoặc registry. ACL này cho world:anyone toàn bộ quyền trên node và có thể cho phép client không xác thực đọc, sửa, tạo hoặc xóa dữ liệu.
+Never use `OPEN_ACL_UNSAFE` in production for configuration or registry nodes. This ACL grants `world:anyone` full permissions on the node and can allow unauthenticated clients to read, modify, create, or delete data.
 
-## 7. Cấu trúc quyền cho Config và Service Discovery
+## 7. Permission Layout for Config and Service Discovery
 
-Hai chức năng cần các quyền khác nhau.
+The two functions require different permissions.
 
-| Vai trò | /config | /services |
+| Role | `/config` | `/services` |
 |---|---|---|
-| Config Client của order-service | READ trên context dùng chung và context order-service được phép | Không cần quyền đăng ký dịch vụ nếu ứng dụng không dùng Discovery |
-| Config Client của payment-service | READ trên context dùng chung và context payment-service được phép | Không cần quyền đăng ký dịch vụ nếu ứng dụng không dùng Discovery |
-| Config publisher | CREATE/WRITE/DELETE theo quy trình phát hành; ADMIN ACL nếu được giao quản trị | Không cần quyền ghi registry |
-| Service Discovery reader | Không cần đọc cấu hình | READ để liệt kê dịch vụ và instance |
-| Service registrar | Không cần ghi cấu hình | CREATE/DELETE trên vùng đăng ký được giao; WRITE trên node instance do mình quản lý |
-| ZooKeeper ACL administrator | ADMIN trên các znode thuộc phạm vi quản trị | ADMIN trên các znode thuộc phạm vi quản trị |
+| `order-service` Config Client | `READ` on shared context and permitted `order-service` contexts | No service registration permissions needed if not using Discovery |
+| `payment-service` Config Client | `READ` on shared context and permitted `payment-service` contexts | No service registration permissions needed if not using Discovery |
+| Config publisher | `CREATE`/`WRITE`/`DELETE` per release workflow; `ADMIN` if managing ACLs | No registry write permissions needed |
+| Service Discovery reader | No config read permissions needed | `READ` to list services and instances |
+| Service registrar | No config write permissions needed | `CREATE`/`DELETE` on assigned registration region; `WRITE` on owned instance nodes |
+| ZooKeeper ACL administrator | `ADMIN` on znodes within admin scope | `ADMIN` on znodes within admin scope |
 
-Một Config Client không nên được cấp quyền ghi /services chỉ vì ứng dụng có dependency Config. Một service registrar không cần quyền đọc /config/payment-service chỉ vì nó cần đăng ký hostname và port.
+A Config Client should not be granted write access to `/services` merely because the application depends on Config. A service registrar does not need read access to `/config/payment-service` just because it registers hostnames and ports.
 
-Service Discovery thường đăng ký thông tin instance bằng các znode ephemeral. Khi session client kết thúc, ZooKeeper tự loại ephemeral node. Client đăng ký cần quyền tạo node con dưới service path và quyền cập nhật/xóa theo cách Curator quản lý instance; client chỉ khám phá dịch vụ cần quyền đọc. Không cho một service registrar sửa hoặc xóa node của service khác nếu không có yêu cầu vận hành rõ ràng.
+Service Discovery typically registers instance information using ephemeral znodes. When the client session ends, ZooKeeper automatically removes ephemeral nodes. Registering clients need permission to create child nodes under the service path and update/delete them as Curator manages instances; discovery-only clients only need read access. Do not allow one service registrar to modify or delete another service's nodes unless explicitly required by operations.
 
-## 8. Cấu hình Spring Cloud Zookeeper Config và Discovery
+## 8. Configuring Spring Cloud Zookeeper Config and Discovery
 
-Hai starter được dùng cho hai tính năng:
+Two starters correspond to the two features:
 
 ~~~xml
 <dependency>
@@ -196,9 +196,9 @@ Hai starter được dùng cho hai tính năng:
 </dependency>
 ~~~
 
-Dùng Spring Cloud BOM tương thích với Spring Boot để quản lý phiên bản. Nếu ứng dụng chỉ cần cấu hình tập trung, chỉ thêm Config starter; nếu cần đăng ký và khám phá service, thêm Discovery starter.
+Use the Spring Cloud BOM compatible with Spring Boot to manage versions. If an application only needs centralized configuration, add only the Config starter; if it needs service registration and discovery, add the Discovery starter.
 
-Ví dụ Config Data import cùng hai root tách biệt:
+Example Config Data import alongside two separate roots:
 
 ~~~yaml
 spring:
@@ -218,17 +218,17 @@ spring:
         root: /services
 ~~~
 
-Không có tiền tố optional: nghĩa là ứng dụng yêu cầu Zookeeper Config trong quá trình import; nếu không kết nối được, quá trình nạp cấu hình có thể thất bại. Nếu dùng optional:zookeeper:, ứng dụng cho phép bỏ qua nguồn này khi không khả dụng. Chọn chế độ theo yêu cầu an toàn: ứng dụng không thể chạy đúng nếu thiếu cấu hình bắt buộc thì nên fail fast.
+Omitting the `optional:` prefix means the application requires Zookeeper Config during import; if it cannot connect, configuration loading can fail. If using `optional:zookeeper:`, the application allows skipping this source when unavailable. Choose the mode based on safety requirements: applications that cannot operate safely without mandatory configuration should fail fast.
 
-Spring Boot Config Data sử dụng spring.config.import; không cần bootstrap.yml cho cách import này. Nếu dự án vẫn bật legacy bootstrap (spring-cloud-starter-bootstrap hoặc spring.cloud.bootstrap.enabled=true), cấu hình và customizer cần được đăng ký trong bootstrap phase theo tài liệu của release train đang dùng.
+Spring Boot Config Data uses `spring.config.import`; `bootstrap.yml` is not needed for this import method. If a project still enables legacy bootstrap (`spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true`), configuration and customizers must be registered during the bootstrap phase per the documentation of your release train.
 
-spring.cloud.zookeeper.config.root xác định root cấu hình; spring.cloud.zookeeper.config.default-context là context dùng chung. spring.cloud.zookeeper.discovery.root xác định root đăng ký dịch vụ. Thay root giúp tổ chức namespace nhưng không tự tạo ACL hoặc phân quyền.
+`spring.cloud.zookeeper.config.root` defines the configuration root; `spring.cloud.zookeeper.config.default-context` is the shared context. `spring.cloud.zookeeper.discovery.root` defines the service registration root. Changing roots organizes namespaces but does not automatically create ACLs or enforce authorization.
 
-## 9. Thêm authentication cho Curator client
+## 9. Adding Authentication to the Curator Client
 
-Spring Cloud Zookeeper sử dụng Apache Curator để kết nối ZooKeeper. Với các phiên bản có **CuratorFrameworkCustomizer**, hãy tùy biến builder trước khi Curator client được tạo. Không thay thế bean CuratorFramework tự cấu hình chỉ để thêm credentials; điều đó có thể khiến auto-configuration lùi lại và làm mất cấu hình retry, connection hoặc namespace mặc định.
+Spring Cloud Zookeeper uses Apache Curator to connect to ZooKeeper. In versions providing **CuratorFrameworkCustomizer**, customize the builder before the Curator client is constructed. Do not replace the auto-configured `CuratorFramework` bean just to add credentials; doing so can back off auto-configuration and lose default retry, connection, or namespace settings.
 
-Ví dụ digest authentication:
+Digest authentication example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -257,26 +257,26 @@ public class ZookeeperAuthenticationConfiguration {
 }
 ~~~
 
-Username/password phải được cấp từ secret manager hoặc secret mount. Không commit password vào repository cấu hình dùng chung, không ghi credentials vào log và không dùng cùng một user cho tất cả workload nếu cần phân quyền theo ứng dụng.
+Username and password must come from a secret manager or secret mount. Never commit passwords to a shared configuration repository, never write credentials to logs, and do not share one user across all workloads when per-application authorization is needed.
 
-authorization("digest", ...) chỉ thêm auth info vào Curator client. ACL trên znode vẫn phải được tạo hoặc cập nhật riêng. Với SASL/Kerberos hoặc X.509, cấu hình JAAS, certificate và secure client port theo tài liệu Apache ZooKeeper; không thay các cơ chế đó bằng một chuỗi digest.
+`authorization("digest", ...)` only attaches auth info to the Curator client. ACLs on znodes must still be created or updated separately. For SASL/Kerberos or X.509, configure JAAS, certificates, and the secure client port according to Apache ZooKeeper documentation; do not replace those mechanisms with a digest string.
 
-### Khác biệt theo phiên bản Spring Cloud Zookeeper
+### Differences Across Spring Cloud Zookeeper Versions
 
-Tài liệu nhánh 5.1 preview/snapshot hướng dẫn dùng **CuratorFrameworkCustomizer** để gọi CuratorFrameworkFactory.Builder.authorization(...). Tài liệu stable 5.0.2 vẫn trình bày ví dụ cũ dùng addAuthInfo trong bootstrap phase. API và bootstrap mechanism khác nhau theo phiên bản; hãy đối chiếu đúng release train của dự án và ưu tiên customizer nếu phiên bản đang dùng cung cấp API đó.
+The 5.1 preview/snapshot branch documentation guides using **CuratorFrameworkCustomizer** to call `CuratorFrameworkFactory.Builder.authorization(...)`. The stable 5.0.2 documentation still shows the older example using `addAuthInfo` in the bootstrap phase. APIs and bootstrap mechanisms vary across versions; consult your project's exact release train and prefer the customizer if your version provides that API.
 
-Nếu dùng legacy bootstrap, đăng ký customizer trong @BootstrapConfiguration được liệt kê trong META-INF/spring.factories để customizer tồn tại trước khi Curator client được tạo. Với Config Data import hiện đại, không thêm bootstrap chỉ để làm theo một ví dụ cũ nếu release hiện tại không yêu cầu.
+If using legacy bootstrap, register the customizer in `@BootstrapConfiguration` listed in `META-INF/spring.factories` so the customizer exists before the Curator client is built. With modern Config Data import, do not add bootstrap solely to follow an old example if your current release does not require it.
 
-## 10. Authentication không tự đặt ACL cho znode mới
+## 10. Authentication Does Not Automatically Set ACLs on New Znodes
 
-Khi tạo znode, Curator cần một ACL provider để quyết định ACL gắn lên node. ACLProvider có hai phương thức chính:
+When creating znodes, Curator requires an `ACLProvider` to decide which ACLs to attach to new nodes. `ACLProvider` has two main methods:
 
-- getDefaultAcl(): ACL mặc định cho path không có quy tắc riêng.
-- getAclForPath(path): ACL áp dụng cho path cụ thể.
+- `getDefaultAcl()`: default ACL for paths without a specific rule.
+- `getAclForPath(path)`: ACL applied to a specific path.
 
-Nếu không cấu hình ACL provider phù hợp, Curator có thể sử dụng OPEN_ACL_UNSAFE làm ACL mặc định. Vì vậy, thêm digest credentials vào Curator client chưa đủ để bảo vệ các node do ứng dụng tạo.
+Without an appropriate ACL provider configured, Curator may use `OPEN_ACL_UNSAFE` as the default ACL. Therefore, adding digest credentials to the Curator client is not enough to protect nodes created by the application.
 
-Với Spring Cloud Zookeeper phiên bản hỗ trợ CuratorFrameworkCustomizer, có thể cấu hình ACL provider trên builder:
+In Spring Cloud Zookeeper versions supporting `CuratorFrameworkCustomizer`, you can configure the ACL provider on the builder:
 
 ~~~java
 @Bean
@@ -285,9 +285,9 @@ CuratorFrameworkCustomizer aclProviderCustomizer(ACLProvider pathAwareAclProvide
 }
 ~~~
 
-pathAwareAclProvider là bean do ứng dụng triển khai theo chính sách của mình. Nó nên trả ACL khác nhau cho /config/**, /services/** và các path quản trị; không trả một danh sách ALL chung cho mọi znode.
+`pathAwareAclProvider` is a bean implemented by the application according to its policy. It should return different ACLs for `/config/**`, `/services/**`, and admin paths; never return a single `ALL` list for every znode.
 
-Ví dụ skeleton cho provider theo path:
+Skeleton example for a path-aware provider:
 
 ~~~java
 public final class PathAwareAclProvider implements ACLProvider {
@@ -314,163 +314,163 @@ public final class PathAwareAclProvider implements ACLProvider {
         return restrictedDefaultAcl();
     }
 
-    // Các phương thức dưới đây xây ACL theo principal và policy
-    // đã được provision cho từng môi trường.
+    // The methods below construct ACLs based on the principal and policy
+    // provisioned for each environment.
 }
 ~~~
 
-Đây là skeleton minh họa cách phân nhánh path; cần triển khai các hàm ACL theo identity thực tế, gồm digest ID đã được tạo đúng định dạng hoặc SASL/X.509 principal. Không trả OPEN_ACL_UNSAFE làm giá trị mặc định.
+This skeleton illustrates path branching; implement the ACL methods using actual identities, including properly formatted digest IDs or SASL/X.509 principals. Never return `OPEN_ACL_UNSAFE` as the default value.
 
-ACL provider chỉ ảnh hưởng các thao tác tạo znode đi qua Curator client có provider đó. Nó không tự sửa ACL của các znode đã tồn tại. Những node được tạo bởi CLI, công cụ quản trị hoặc client khác cũng cần được quản lý theo chính sách tương ứng.
+An `ACLProvider` only affects znode creation operations performed through the Curator client configured with that provider. It does not automatically modify ACLs on existing znodes. Nodes created via CLI, admin tools, or other clients must also be managed under the corresponding policy.
 
-## 11. Thiết kế ACL theo path và principal
+## 11. Designing ACLs by Path and Principal
 
-Một mô hình mẫu có thể dùng các principal sau:
+An example model might use the following principals:
 
-- config-admin: quản lý ACL và thay đổi cấu hình.
-- config-reader-order: chỉ đọc context dùng chung và context order-service.
-- config-reader-payment: chỉ đọc context dùng chung và context payment-service.
-- discovery-reader: đọc danh sách dịch vụ.
-- discovery-order: đăng ký và cập nhật instance order-service.
-- discovery-payment: đăng ký và cập nhật instance payment-service.
+- `config-admin`: manages ACLs and modifies configuration.
+- `config-reader-order`: reads only the shared context and `order-service` contexts.
+- `config-reader-payment`: reads only the shared context and `payment-service` contexts.
+- `discovery-reader`: reads the service list.
+- `discovery-order`: registers and updates `order-service` instances.
+- `discovery-payment`: registers and updates `payment-service` instances.
 
-Bảng quyền minh họa:
+Illustrative permission table:
 
-| Path | Principal | Quyền |
+| Path | Principal | Permissions |
 |---|---|---|
-| /config | config-admin | ALL |
-| /config | Config readers được phép | READ |
-| /config/application | Config readers được phép | READ |
-| /config/order-service | config-reader-order | READ |
-| /config/order-service | config-admin | WRITE, CREATE, DELETE, ADMIN |
-| /config/payment-service | config-reader-payment | READ |
-| /config/payment-service | config-admin | WRITE, CREATE, DELETE, ADMIN |
-| /services | discovery-reader | READ |
-| /services/order-service | discovery-order | CREATE, DELETE, READ |
-| /services/payment-service | discovery-payment | CREATE, DELETE, READ |
-| Node instance do order-service sở hữu | discovery-order | READ, WRITE |
-| Node instance do payment-service sở hữu | discovery-payment | READ, WRITE |
-| Các node trong phạm vi quản trị | config-admin hoặc ACL admin riêng | ADMIN |
+| `/config` | `config-admin` | `ALL` |
+| `/config` | Authorized config readers | `READ` |
+| `/config/application` | Authorized config readers | `READ` |
+| `/config/order-service` | `config-reader-order` | `READ` |
+| `/config/order-service` | `config-admin` | `WRITE`, `CREATE`, `DELETE`, `ADMIN` |
+| `/config/payment-service` | `config-reader-payment` | `READ` |
+| `/config/payment-service` | `config-admin` | `WRITE`, `CREATE`, `DELETE`, `ADMIN` |
+| `/services` | `discovery-reader` | `READ` |
+| `/services/order-service` | `discovery-order` | `CREATE`, `DELETE`, `READ` |
+| `/services/payment-service` | `discovery-payment` | `CREATE`, `DELETE`, `READ` |
+| Instance nodes owned by `order-service` | `discovery-order` | `READ`, `WRITE` |
+| Instance nodes owned by `payment-service` | `discovery-payment` | `READ`, `WRITE` |
+| Nodes within admin scope | `config-admin` or dedicated ACL admin | `ADMIN` |
 
-Bảng chỉ là ví dụ. Khi tạo znode con, quyền CREATE nằm trên parent; khi xóa child, quyền DELETE nằm trên parent. Để cập nhật dữ liệu, quyền WRITE nằm trên chính znode. Hãy áp dụng ACL phù hợp trên cả parent và child.
+This table is only an example. When creating child znodes, `CREATE` is required on the parent; when deleting a child, `DELETE` is required on the parent. To update data, `WRITE` is required on the znode itself. Apply appropriate ACLs on both parents and children.
 
-Một client có thể cần đọc config/application và config/order-service nhưng không được đọc config/payment-service. ACL phải phản ánh đúng tập path đó. Nếu ứng dụng bật nhiều profile, kiểm tra thêm các znode profile cụ thể và profile separator mà phiên bản Spring Cloud Zookeeper đang dùng.
+A client may need to read `config/application` and `config/order-service` while being denied `config/payment-service`. ACLs must reflect that exact set of paths. If the application enables multiple profiles, also check profile-specific znodes and the profile separator used by your Spring Cloud Zookeeper version.
 
-## 12. Chia sẻ Curator client giữa Config và Discovery
+## 12. Sharing the Curator Client Between Config and Discovery
 
-Khi một ứng dụng có cả Config và Discovery starter, các integration có thể sử dụng Curator client được auto-configure chung. Nếu cùng một connection có nhiều identity, quyền hiệu lực là tổng các identity được xác thực và ACL tương ứng trên từng path.
+When an application includes both the Config and Discovery starters, both integrations may share the auto-configured Curator client. If the same connection holds multiple identities, effective permissions are the union of authenticated identities and the corresponding ACLs on each path.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. Một workload cần đọc cấu hình và đăng ký dịch vụ phải có cả quyền READ trên config context được cấp và quyền đăng ký trong service path của nó.
-2. Một workload chỉ cần Config không nên nhận thêm identity Discovery registrar; tương tự, một service registrar không nên nhận identity đọc cấu hình của các service khác.
+1. A workload that reads configuration and registers a service must hold both `READ` permissions on its granted config contexts and registration permissions on its service path.
+2. A Config-only workload should not receive a Discovery registrar identity; likewise, a service registrar should not receive an identity that can read other services' configurations.
 
-Nếu cần ranh giới mạnh giữa hai chức năng, cân nhắc tách Curator client, danh tính hoặc cụm ZooKeeper theo khả năng integration và kiến trúc triển khai. Đừng giả định hai starter tự tạo hai security principal độc lập chỉ vì chúng có hai root path.
+If strong boundaries are required between the two functions, consider separating Curator clients, identities, or ZooKeeper clusters based on integration capabilities and deployment architecture. Do not assume the two starters create two independent security principals simply because they use two different root paths.
 
-Trong một session ZooKeeper, các identity đã được xác thực có thể cùng được gắn với kết nối. Khi dùng nhiều credentials, phải kiểm tra chính xác ACL được đánh giá với những identity nào; một identity registrar có quyền ghi rộng có thể làm giảm hiệu quả của identity config-reader bị giới hạn.
+Within a single ZooKeeper session, authenticated identities can accumulate on the connection. When using multiple credentials, verify exactly which identities ACLs evaluate against; a registrar identity with broad write rights could undermine a restricted `config-reader` identity.
 
-## 13. Bảo vệ digest credentials và TLS
+## 13. Protecting Digest Credentials and TLS
 
-Digest authentication không mã hóa lưu lượng. Apache ZooKeeper ghi rõ thông tin xác thực digest được truyền dưới dạng rõ trong bước authentication, còn ACL identity dùng digest password không salt. Vì vậy:
+Digest authentication does not encrypt traffic. Apache ZooKeeper explicitly documents that digest credentials are sent in the clear during authentication, and ACL identities use unsalted password digests. Therefore:
 
-- Bật TLS client-server khi dùng digest.
-- Xác minh certificate và hostname của ZooKeeper server.
-- Lưu password trong secret manager hoặc secret mount.
-- Dùng credential riêng theo workload và có rotation.
-- Không đưa password vào command history hoặc log.
-- Không dùng digest làm cơ chế duy nhất khi hệ thống yêu cầu mức bảo vệ danh tính cao.
+- Enable client-server TLS when using digest.
+- Verify the ZooKeeper server's certificate and hostname.
+- Store passwords in a secret manager or secret mount.
+- Use per-workload credentials and rotate them.
+- Never put passwords into command history or logs.
+- Do not use digest as the sole mechanism when high-assurance identity protection is required.
 
-Nếu hạ tầng có Kerberos, SASL/GSSAPI thường phù hợp hơn cho xác thực principal. Nếu tổ chức quản lý PKI tốt, mTLS với X.509 có thể xác thực client bằng certificate. Dù dùng scheme nào, vẫn phải thiết kế ACL trên từng znode.
+If the infrastructure has Kerberos, SASL/GSSAPI is generally better suited for principal authentication. If the organization manages PKI well, mTLS with X.509 can authenticate clients via certificates. Regardless of scheme, still design ACLs on every znode.
 
-TLS client-server và TLS quorum là hai phạm vi khác nhau. Bảo vệ traffic giữa các node trong ensemble không tự bảo vệ traffic giữa ứng dụng và client port. Cấu hình secure client port, truststore/keystore và hostname verification theo hướng dẫn phiên bản ZooKeeper đang chạy.
+Client-server TLS and quorum TLS are two separate scopes. Protecting traffic between ensemble nodes does not automatically protect traffic between applications and the client port. Configure the secure client port, truststore/keystore, and hostname verification per your running ZooKeeper version's guide.
 
-## 14. Bảo vệ cây Service Discovery
+## 14. Protecting the Service Discovery Tree
 
-Service Discovery lưu dữ liệu mà nhiều ứng dụng có thể đọc để tìm địa chỉ và port của nhau. Các giá trị đó không phải secrets nhưng vẫn là metadata nội bộ.
+Service Discovery stores data that multiple applications read to find one another's addresses and ports. Those values are not secrets, yet they remain internal metadata.
 
-Một policy thường gặp:
+A common policy:
 
-- Client discovery có READ trên /services và các service path được phép.
-- Registrar có CREATE trên parent path của service mình đăng ký.
-- Registrar có WRITE trên node instance do nó quản lý nếu cần cập nhật trạng thái.
-- Registrar có DELETE trên parent để xóa node con theo vòng đời đăng ký.
-- Registrar của order-service không có quyền ghi/xóa node của payment-service.
-- Chỉ ACL administrator mới có ADMIN nếu workload không cần tự quản lý ACL.
+- Discovery clients have `READ` on `/services` and permitted service paths.
+- Registrars have `CREATE` on the parent path of the service they register.
+- Registrars have `WRITE` on instance nodes they manage if status updates are needed.
+- Registrars have `DELETE` on the parent to remove child nodes per registration lifecycle.
+- `order-service` registrars have no write/delete rights on `payment-service` nodes.
+- Only ACL administrators have `ADMIN` if workloads do not need to manage ACLs themselves.
 
-Không cấp WRITE/CREATE/DELETE cho tất cả client chỉ vì chúng cần gọi DiscoveryClient. Một client chỉ tra cứu dịch vụ cần READ.
+Do not grant `WRITE`/`CREATE`/`DELETE` to all clients merely because they invoke `DiscoveryClient`. A client that only looks up services needs `READ`.
 
-Nếu dùng dependency watcher hoặc presence checker, đây là tính năng quan sát trạng thái phụ thuộc; nó không thay thế ACL và không tự phân quyền service registry. Một listener nhận trạng thái UP/DOWN không có nghĩa ứng dụng được phép ghi vào mọi service path.
+If using a dependency watcher or presence checker, that is a feature for observing dependency states; it does not replace ACLs and does not grant service registry permissions. A listener receiving `UP`/`DOWN` states does not imply the application is permitted to write to every service path.
 
-## 15. Bảo vệ cây cấu hình và secrets
+## 15. Protecting the Configuration Tree and Secrets
 
-Cấu hình thường chứa thông tin nhạy cảm như endpoint nội bộ, username, password hoặc API token. ZooKeeper Config đưa property vào Spring Environment, nhưng ACL chỉ bảo vệ quyền truy cập znode. Nó không tự mã hóa giá trị khi ứng dụng đã đọc được.
+Configuration often contains sensitive details such as internal endpoints, usernames, passwords, or API tokens. ZooKeeper Config loads properties into the Spring Environment, but ACLs only protect znode access. They do not automatically encrypt values once the application has read them.
 
-Các nguyên tắc nên áp dụng:
+Recommended principles:
 
-- Đặt cấu hình dùng chung không nhạy cảm tại context application.
-- Đặt property riêng theo service ở context của application.
-- Không lưu secret dùng chung trong context mà mọi Config Client đều có READ.
-- Tạo principal riêng cho từng application hoặc nhóm workload.
-- Chỉ cấp READ trên context cần thiết.
-- Giới hạn ai được WRITE, CREATE, DELETE và ADMIN.
-- Bật TLS cho traffic và giới hạn mạng truy cập client port.
-- Dùng secret manager cho password/key nếu có thể; hạn chế lưu secret dài hạn trực tiếp trong ZooKeeper.
+- Place non-sensitive shared configuration in the `application` context.
+- Place service-specific properties in the application's own context.
+- Never store shared secrets in a context where every Config Client has `READ`.
+- Create dedicated principals per application or workload group.
+- Grant `READ` only on required contexts.
+- Restrict who gets `WRITE`, `CREATE`, `DELETE`, and `ADMIN`.
+- Enable TLS for traffic and restrict network access to the client port.
+- Use a secret manager for passwords/keys when possible; avoid storing long-lived secrets directly in ZooKeeper.
 
-Ví dụ, config/application có thể chứa timeout hoặc feature flag chung. Password database của order-service nên nằm trong secret store riêng hoặc path chỉ config-reader-order đọc được. Không dựa vào việc client không biết path để bảo vệ node.
+For instance, `config/application` can hold shared timeouts or feature flags. `order-service`'s database password should live in a dedicated secret store or a path readable only by `config-reader-order`. Never rely on security through obscurity—clients not knowing a path—to protect a node.
 
-## 16. Provision và migration ACL an toàn
+## 16. Safe ACL Provisioning and Migration
 
-ACL không tự áp dụng hồi tố cho toàn cây. Khi chuyển một cluster từ ACL mở sang ACL hạn chế, cần có quy trình migration:
+ACLs do not apply retroactively across the tree. When migrating a cluster from open ACLs to restrictive ACLs, follow a migration workflow:
 
-1. **Kiểm kê cây znode:** liệt kê /config, /services và các path con hiện có.
-2. **Xác định owner:** ghi nhận ứng dụng hoặc quy trình nào tạo, đọc và cập nhật từng nhánh.
-3. **Tạo danh tính:** cấp digest/SASL/X.509 principal cho Config Client, config publisher, discovery reader và registrar.
-4. **Thiết kế ACL:** xác định quyền cần có ở parent và child; giữ principal quản trị khẩn cấp riêng.
-5. **Kiểm thử trên staging:** tạo node mới và xác nhận ACL đúng cho từng path.
-6. **Áp dụng cho node hiện có:** dùng tài khoản quản trị gọi setACL trên từng znode; xử lý cả node cha và node con.
-7. **Cấu hình Curator:** thêm authentication và ACLProvider trước khi ứng dụng bắt đầu tạo node.
-8. **Chuyển workload:** cấp credential mới, restart/rollout theo thứ tự và xác nhận request hợp lệ.
-9. **Thu hồi credential cũ:** chỉ sau khi toàn bộ workload đã dùng danh tính mới và kiểm thử thành công.
+1. **Inventory the znode tree:** list `/config`, `/services`, and existing child paths.
+2. **Identify owners:** record which applications or workflows create, read, and update each branch.
+3. **Create identities:** provision digest/SASL/X.509 principals for Config Clients, config publishers, discovery readers, and registrars.
+4. **Design ACLs:** determine required permissions on parents and children; keep a separate emergency admin principal.
+5. **Test in staging:** create new nodes and verify ACLs on each path.
+6. **Apply to existing nodes:** use an admin account to invoke `setACL` on each znode; cover both parent and child nodes.
+7. **Configure Curator:** add authentication and `ACLProvider` before applications start creating nodes.
+8. **Roll over workloads:** issue new credentials, restart/roll out in order, and verify valid requests.
+9. **Revoke old credentials:** only after all workloads use the new identities and tests succeed.
 
-Không chạy migration chỉ thay ACL trên /config rồi cho rằng các node con đã được bảo vệ. ZooKeeper ACL không đệ quy. Cũng không thu hồi quyền quản trị cũ trước khi xác minh principal quản trị mới có thể đọc, cập nhật và sửa ACL.
+Do not run a migration that changes ACLs only on `/config` and assume child nodes are protected. ZooKeeper ACLs are not recursive. Also do not revoke legacy admin access before verifying the new admin principal can read, update, and modify ACLs.
 
-Nếu migration sai, ứng dụng có thể mất quyền đọc config hoặc không xóa được ephemeral service node khi session thay đổi. Hãy có kế hoạch rollback, lưu lại ACL ban đầu và thực hiện theo từng nhánh.
+If a migration goes wrong, applications may lose permission to read config or fail to delete ephemeral service nodes when sessions change. Keep a rollback plan, back up original ACLs, and execute branch by branch.
 
-## 17. Refresh cấu hình không thay thế authorization
+## 17. Configuration Refresh Does Not Replace Authorization
 
-Spring Cloud Zookeeper Config tải property vào Spring Environment khi khởi động. Có thể gửi HTTP POST tới endpoint /refresh để yêu cầu nạp lại cấu hình. Chi tiết hỗ trợ watch namespace phụ thuộc phiên bản Spring Cloud Zookeeper; kiểm tra tài liệu release train đang dùng.
+Spring Cloud Zookeeper Config loads properties into the Spring Environment at startup. You can send an HTTP POST to the `/refresh` endpoint to request reloading configuration. Namespace watch support details depend on the Spring Cloud Zookeeper version; check the documentation for your release train.
 
-Dù refresh được kích hoạt bằng HTTP endpoint hay cơ chế watch, Curator client vẫn phải có quyền READ trên các znode cấu hình cần tải. Nếu ACL thay đổi giữa lúc ứng dụng chạy, lần refresh tiếp theo có thể thất bại dù lần khởi động trước thành công.
+Whether refresh is triggered via HTTP endpoint or watch mechanism, the Curator client still needs `READ` permission on the configuration znodes to be loaded. If ACLs change while the application is running, the next refresh can fail even though initial startup succeeded.
 
-Phân biệt:
+Distinguish:
 
-- /refresh làm mới property source của ứng dụng.
-- Service Discovery theo dõi thông tin đăng ký và trạng thái instance.
-- Dependency Watcher quan sát trạng thái phụ thuộc UP/DOWN.
-- ACL quyết định các thao tác ZooKeeper có được phép hay không.
+- `/refresh` reloads the application's property sources.
+- Service Discovery tracks instance registration and state.
+- Dependency Watcher observes dependency `UP`/`DOWN` status.
+- ACLs decide whether ZooKeeper operations are permitted.
 
-Không dùng việc một service xuất hiện trong registry làm bằng chứng rằng service đó có quyền đọc config. Không dùng việc refresh thành công làm bằng chứng rằng ACL cho các path khác cũng đúng.
+Do not treat a service appearing in the registry as proof that it has permission to read config. Do not treat a successful refresh as proof that ACLs for other paths are also correct.
 
-## 18. Kiểm thử quyền đọc và ghi
+## 18. Testing Read and Write Permissions
 
-Kiểm thử phải dùng đúng principal của từng workload. Một bài test chạy bằng tài khoản admin có thể đọc và ghi mọi thứ, vì vậy không chứng minh quyền ứng dụng đã được giới hạn.
+Testing must use each workload's exact principal. A test running with an admin account can read and write everything, so it does not prove application permissions are restricted.
 
-| Principal / thao tác | Kết quả mong đợi |
+| Principal / Operation | Expected Result |
 |---|---|
-| order-service đọc /config/application | Thành công nếu được cấp config dùng chung |
-| order-service đọc /config/order-service | Thành công |
-| order-service đọc /config/payment-service | Bị từ chối |
-| payment-service đọc /config/payment-service | Thành công |
-| Config Client ghi /config/order-service | Bị từ chối |
-| Config publisher cập nhật /config/order-service | Thành công theo policy |
-| discovery-reader liệt kê /services | Thành công |
-| discovery-reader tạo node con trong /services/order-service | Bị từ chối |
-| discovery-order đăng ký instance dưới /services/order-service | Thành công |
-| discovery-order xóa node của payment-service | Bị từ chối |
-| Workload thường gọi setACL | Bị từ chối nếu không có ADMIN |
-| Client không xác thực đọc node cấu hình riêng tư | Bị từ chối |
+| `order-service` reads `/config/application` | Succeeds if granted shared config |
+| `order-service` reads `/config/order-service` | Succeeds |
+| `order-service` reads `/config/payment-service` | Denied |
+| `payment-service` reads `/config/payment-service` | Succeeds |
+| Config Client writes `/config/order-service` | Denied |
+| Config publisher updates `/config/order-service` | Succeeds per policy |
+| `discovery-reader` lists `/services` | Succeeds |
+| `discovery-reader` creates child node in `/services/order-service` | Denied |
+| `discovery-order` registers instance under `/services/order-service` | Succeeds |
+| `discovery-order` deletes `payment-service` node | Denied |
+| Regular workload calls `setACL` | Denied without `ADMIN` |
+| Unauthenticated client reads private config node | Denied |
 
-Có thể dùng ZooKeeper CLI hoặc Curator integration test để kiểm tra:
+You can use the ZooKeeper CLI or Curator integration tests to verify:
 
 ~~~text
 getAcl /config
@@ -479,62 +479,62 @@ getAcl /services
 getAcl /services/order-service
 ~~~
 
-Chỉ tài khoản có quyền phù hợp mới xem hoặc thay ACL được. Thực hiện test với tài khoản quản trị để kiểm tra cấu hình, sau đó chạy lại các thao tác đọc/ghi bằng từng workload principal để xác nhận kết quả thực tế.
+Only accounts with appropriate permissions can view or modify ACLs. Run checks with an admin account to inspect configuration, then re-run read/write operations using each workload principal to confirm actual behavior.
 
-Với digest CLI, lệnh addauth cần credentials của môi trường test. Không ghi password thật vào tài liệu, script dùng chung hoặc shell history. Nếu kiểm thử qua Java, tạo Curator client với đúng authorization và thử getData, getChildren, setData, create, delete trên các path tương ứng.
+With the digest CLI, `addauth` requires test environment credentials. Never write real passwords into docs, shared scripts, or shell history. When testing via Java, create a Curator client with the proper authorization and exercise `getData`, `getChildren`, `setData`, `create`, and `delete` on the corresponding paths.
 
-## 19. Lỗi thường gặp
+## 19. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Curator kết nối được nhưng đọc config bị NOAUTH | Client chưa gửi auth info hoặc auth scheme không khớp ACL | Kiểm tra customizer, server auth provider và principal |
-| Đã gọi authorization nhưng node vẫn đọc công khai | ACL node vẫn là OPEN_ACL_UNSAFE | Kiểm tra getAcl và đặt ACL cho node hiện có |
-| Đã khóa /config nhưng child vẫn đọc được | ACL không kế thừa xuống child | Cập nhật ACL trên từng znode con |
-| Config Client đọc được config service khác | Principal dùng chung hoặc ACL READ quá rộng | Tách principal và cấp ACL theo application/profile |
-| Service registrar không tạo được ephemeral node | Thiếu CREATE trên parent hoặc quyền phù hợp trên node | Kiểm tra ACL ở service root và child path |
-| Service Discovery không liệt kê được instance | Thiếu READ trên parent hoặc child | Cấp READ đúng phạm vi registry |
-| Ứng dụng vừa thêm Discovery starter thì mất quyền Config | Curator identity/ACL policy chỉ cho một nhánh | Cấp cả hai quyền cần thiết hoặc tách client/identity |
-| setACL bị NOAUTH | Principal không có ADMIN | Dùng ACL administrator riêng |
-| Client digest xác thực lỗi khi bật TLS | Truststore, certificate hoặc secure port sai | Kiểm tra certificate chain, hostname và port |
-| Ứng dụng cũ vẫn đọc node sau khi migration | ACL cũ chưa áp dụng cho mọi path hoặc session có identity cũ | Kiểm tra toàn cây, reconnect client và thu hồi credential cũ |
-| Node mới lại có ACL mở | ACLProvider chưa được áp dụng cho Curator client tạo node | Kiểm tra customizer chạy trước client build và getAclForPath |
+| Curator connects but reading config fails with `NOAUTH` | Client did not send auth info or auth scheme mismatches ACL | Check customizer, server auth provider, and principal |
+| Called `authorization` yet node remains publicly readable | Node ACL is still `OPEN_ACL_UNSAFE` | Check `getAcl` and set ACLs on existing nodes |
+| Locked down `/config` yet child remains readable | ACLs do not inherit to children | Update ACLs on every child znode |
+| Config Client can read another service's config | Shared principal or overly broad `READ` ACL | Separate principals and scope ACLs by application/profile |
+| Service registrar cannot create ephemeral node | Missing `CREATE` on parent or proper permission on node | Check ACLs on service root and child paths |
+| Service Discovery cannot list instances | Missing `READ` on parent or children | Grant `READ` for the proper registry scope |
+| Adding Discovery starter breaks Config permissions | Curator identity/ACL policy covers only one branch | Grant both required permissions or separate clients/identities |
+| `setACL` fails with `NOAUTH` | Principal lacks `ADMIN` | Use a dedicated ACL administrator |
+| Digest client auth fails when TLS is enabled | Wrong truststore, certificate, or secure port | Check certificate chain, hostname, and port |
+| Old apps still read node after migration | New ACLs not applied to all paths or sessions hold old identity | Check entire tree, reconnect clients, and revoke old credentials |
+| New nodes get open ACLs | `ACLProvider` not applied to the Curator client creating nodes | Verify customizer runs before client build and check `getAclForPath` |
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- Cấu hình root Config và Discovery riêng; mặc định là /config và /services.
-- Dùng principal riêng cho config reader, config publisher, discovery reader và registrar.
-- Không để mọi ứng dụng dùng chung một credential có quyền rộng.
-- Bật authentication và TLS cho client-server connection.
-- Bảo vệ quorum traffic và admin interface theo hướng dẫn ZooKeeper.
-- Không dùng OPEN_ACL_UNSAFE cho cấu hình hoặc registry nội bộ.
-- Cấp READ/WRITE/CREATE/DELETE/ADMIN đúng trên từng znode.
-- Nhớ ACL không kế thừa; đặt ACL trên mọi parent, child và leaf cần bảo vệ.
-- Dùng CuratorFrameworkCustomizer theo API của phiên bản đang chạy.
-- Cấu hình ACLProvider để znode mới nhận ACL theo path.
-- Migration ACL hiện có bằng tài khoản admin và kiểm tra từng nhánh.
-- Không lưu secret trong context dùng chung hoặc service metadata.
-- Kiểm thử từ chối đọc config service khác và từ chối ghi registry service khác.
-- Theo dõi NOAUTH, session reconnect và lỗi ACL.
-- Có quy trình rotation credentials và rollback ACL.
+- Configure separate Config and Discovery roots; defaults are `/config` and `/services`.
+- Use dedicated principals for config reader, config publisher, discovery reader, and registrar.
+- Never let all applications share one broadly privileged credential.
+- Enable authentication and TLS for client-server connections.
+- Protect quorum traffic and admin interfaces per ZooKeeper guidelines.
+- Never use `OPEN_ACL_UNSAFE` for internal configuration or registry nodes.
+- Grant exact `READ`/`WRITE`/`CREATE`/`DELETE`/`ADMIN` per znode.
+- Remember ACLs do not inherit; set ACLs on every parent, child, and leaf needing protection.
+- Use `CuratorFrameworkCustomizer` per your running version's API.
+- Configure `ACLProvider` so new znodes receive path-based ACLs.
+- Migrate existing ACLs with an admin account and inspect every branch.
+- Do not store secrets in shared contexts or service metadata.
+- Test denial of reading other services' config and denial of writing other services' registry entries.
+- Monitor `NOAUTH`, session reconnects, and ACL errors.
+- Maintain credential rotation and ACL rollback procedures.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Authentication khác ACL ở điểm nào?
-2. Vì sao gọi addAuthInfo không tự bảo vệ znode?
-3. READ, WRITE, CREATE, DELETE và ADMIN kiểm soát những thao tác nào?
-4. Vì sao ACL trên /config không bảo vệ tự động /config/order-service?
-5. Một Config Client cần quyền nào để đọc context dùng chung và context riêng?
-6. Service registrar cần quyền nào trên parent path và ephemeral instance node?
-7. Vì sao một workload có cả Config và Discovery cần được xem xét về danh tính Curator dùng chung?
-8. Digest authentication có hạn chế gì về bảo mật đường truyền?
-9. Khi nào SASL/Kerberos hoặc X.509 phù hợp hơn digest?
-10. Vì sao IP ACL không nên là cơ chế xác thực duy nhất?
-11. Cần làm gì để các znode đã tồn tại nhận ACL mới?
-12. Làm thế nào chứng minh order-service không thể đọc cấu hình của payment-service?
+1. How does authentication differ from ACLs?
+2. Why does calling `addAuthInfo` not automatically protect a znode?
+3. Which operations do `READ`, `WRITE`, `CREATE`, `DELETE`, and `ADMIN` control?
+4. Why does an ACL on `/config` not automatically protect `/config/order-service`?
+5. Which permissions does a Config Client need to read shared and dedicated contexts?
+6. Which permissions does a service registrar need on the parent path and ephemeral instance nodes?
+7. Why must a workload using both Config and Discovery be reviewed for shared Curator identity?
+8. What transport security limitation does digest authentication have?
+9. When are SASL/Kerberos or X.509 more suitable than digest?
+10. Why should IP ACLs not be the sole authentication mechanism?
+11. What is required for existing znodes to receive new ACLs?
+12. How can you prove `order-service` cannot read `payment-service`'s configuration?
 
-Hãy dựng một ZooKeeper ensemble staging với hai Spring Boot application là order-service và payment-service. Bật Spring Cloud Zookeeper Config cho cả hai; bật Service Discovery cho ít nhất một ứng dụng. Tạo danh tính riêng, đặt ACL cho /config/application, /config/order-service, /config/payment-service và /services. Kiểm thử order-service đọc cấu hình của nó nhưng bị từ chối khi đọc payment-service; kiểm thử discovery-reader đọc registry nhưng không được tạo hoặc xóa service node. Sau đó tạo một znode mới để xác minh ACLProvider áp dụng đúng policy, restart một client để kiểm tra authentication và cuối cùng kiểm tra lại ACL của các node cha lẫn node con.
+Set up a staging ZooKeeper ensemble with two Spring Boot applications: `order-service` and `payment-service`. Enable Spring Cloud Zookeeper Config for both; enable Service Discovery for at least one application. Create dedicated identities and set ACLs for `/config/application`, `/config/order-service`, `/config/payment-service`, and `/services`. Test that `order-service` reads its own configuration while being denied reading `payment-service`; test that `discovery-reader` reads the registry but cannot create or delete service nodes. Next, create a new znode to confirm `ACLProvider` applies the expected policy, restart a client to verify authentication, and finally re-inspect ACLs on both parent and child nodes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Zookeeper — Distributed Configuration and ACLs](https://docs.spring.io/spring-cloud-zookeeper/reference/config.html)
 - [Spring Cloud Zookeeper — Service Discovery](https://docs.spring.io/spring-cloud-zookeeper/reference/discovery.html)
@@ -543,4 +543,3 @@ Hãy dựng một ZooKeeper ensemble staging với hai Spring Boot application l
 - [Apache ZooKeeper — Programmer's Guide and ACLs](https://zookeeper.apache.org/doc/r3.10.0/developer/programmers-guide/access-control-using-acls/)
 - [Apache Curator — ACLProvider API](https://curator.apache.org/apidocs/org/apache/curator/framework/api/ACLProvider.html)
 - [Spring Cloud Zookeeper 5.1 preview/snapshot — CuratorFrameworkCustomizer](https://docs.spring.io/spring-cloud-zookeeper/reference/5.1-SNAPSHOT/config.html)
-

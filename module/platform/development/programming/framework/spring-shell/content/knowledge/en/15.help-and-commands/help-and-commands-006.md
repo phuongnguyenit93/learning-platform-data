@@ -1,21 +1,21 @@
-# Lệnh `clear`, `exit` và `version` trong từng môi trường chạy
+# The `clear`, `exit`, and `version` Commands Across Runtime Environments
 
-Spring Shell cung cấp một số lệnh có sẵn để người dùng điều khiển phiên làm việc và kiểm tra thông tin runtime. Ba lệnh thường gặp là `clear`, `exit` và `version`. Chúng có mục đích khác nhau: `clear` làm sạch màn hình terminal, `exit` kết thúc vòng lặp shell tương tác, còn `version` hiển thị phiên bản Spring Shell đang dùng.
+Spring Shell provides several built-in commands for users to control a session and inspect runtime information. Three common ones are `clear`, `exit`, and `version`. They serve distinct purposes: `clear` clears the terminal screen, `exit` terminates the interactive shell loop, and `version` displays the Spring Shell version in use.
 
-Khi xây dựng CLI, cần hiểu môi trường đang chạy là interactive hay non-interactive. Một lệnh hữu ích tại prompt có thể không có ý nghĩa khi chạy một command duy nhất từ script hoặc CI. Bài viết hướng dẫn cách sử dụng ba lệnh, cấu hình bật/tắt, phân biệt lệnh Spring Shell với lệnh của hệ điều hành và kiểm tra hành vi trong từng môi trường.
+When building a CLI, you must understand whether the runtime environment is interactive or non-interactive. A command that is useful at a prompt may make no sense when running a single command from a script or CI. This article explains how to use these three commands, configure enabling/disabling, distinguish Spring Shell commands from OS commands, and verify behavior in each environment.
 
-## 1. Ba lệnh có sẵn và mục đích của chúng
+## 1. The Three Built-In Commands and Their Purposes
 
-| Lệnh Spring Shell | Tác dụng | Ngữ cảnh phù hợp |
+| Spring Shell Command | Effect | Suitable context |
 |---|---|---|
-| `clear` | Xóa nội dung màn hình terminal và đưa prompt về góc trên bên trái | Phiên interactive có terminal |
-| `exit` | Alias của `quit`, kết thúc vòng lặp shell tương tác | Khi người dùng muốn rời REPL |
-| `quit` | Yêu cầu shell kết thúc vòng lặp tương tác | Tương đương `exit` |
-| `version` | Hiển thị phiên bản Spring Shell hiện tại | Interactive hoặc non-interactive |
+| `clear` | Clears the terminal screen and moves the prompt to the top-left corner | Interactive session with a terminal |
+| `exit` | Alias of `quit`, terminates the interactive shell loop | When the user wants to leave the REPL |
+| `quit` | Requests the shell to terminate the interactive loop | Equivalent to `exit` |
+| `version` | Displays the current Spring Shell version | Interactive or non-interactive |
 
-Các lệnh này thuộc nhóm built-in commands của Spring Shell. Khi ứng dụng dùng cấu hình standard commands, người dùng có thể xem chúng bằng lệnh `help` và xem mô tả chi tiết bằng `help clear`, `help quit` hoặc `help version`.
+These commands belong to Spring Shell's built-in commands group. When the application uses standard commands configuration, users can inspect them with `help` and view detailed descriptions with `help clear`, `help quit`, or `help version`.
 
-Ví dụ:
+Example:
 
 ```text
 shell:>help
@@ -27,18 +27,18 @@ Built-In Commands
     version: Show version info
 ```
 
-Danh sách thực tế phụ thuộc phiên bản, dependency và cấu hình của ứng dụng. Có thể có thêm `script`, `history`, `stacktrace` hoặc các built-in command khác.
+The actual list depends on the version, dependencies, and application configuration. Additional commands such as `script`, `history`, `stacktrace`, or other built-in commands may also appear.
 
-## 2. Phân biệt interactive và non-interactive mode
+## 2. Distinguishing Interactive and Non-Interactive Modes
 
-Spring Shell có hai cách chạy chính:
+Spring Shell has two main execution modes:
 
-- **Interactive mode:** ứng dụng mở một phiên REPL (Read-Eval-Print Loop). Người dùng nhập nhiều command tại prompt cho đến khi kết thúc phiên.
-- **Non-interactive mode:** ứng dụng nhận một command từ process arguments, thực thi command đó rồi hoàn tất lượt chạy. Cách này phù hợp với script, automation và CI.
+- **Interactive mode:** the application opens a REPL (Read-Eval-Print Loop) session. Users enter multiple commands at the prompt until the session ends.
+- **Non-interactive mode:** the application receives one command from process arguments, executes that command, and finishes the run. This mode suits scripts, automation, and CI.
 
-Trong Spring Shell 4.x, interactive mode được bật mặc định, kể cả khi tiến trình được khởi chạy với command-line arguments. Để thực thi command từ các process arguments, cần đặt `spring.shell.interactive.enabled=false`.
+In Spring Shell 4.x, interactive mode is enabled by default, even when the process is launched with command-line arguments. To execute a command from process arguments, set `spring.shell.interactive.enabled=false`.
 
-Ví dụ cấu hình non-interactive trong `application.yml`:
+Example non-interactive configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -47,29 +47,29 @@ spring:
       enabled: false
 ```
 
-Sau đó có thể gọi command từ terminal:
+You can then invoke a command from the terminal:
 
 ```bash
 java -jar catalog-cli.jar version
 ```
 
-Nếu không tắt interactive mode, việc truyền `version` sau tên JAR không tự động bảo đảm command được thực thi ngay; ứng dụng có thể mở prompt tương tác theo cấu hình mặc định.
+If interactive mode is not disabled, passing `version` after the JAR name does not guarantee the command executes immediately; the application may open the interactive prompt under default configuration.
 
-### Ý nghĩa của ba lệnh theo từng mode
+### Meaning of the Three Commands in Each Mode
 
-| Lệnh | Interactive | Non-interactive |
+| Command | Interactive | Non-interactive |
 |---|---|---|
-| `clear` | Hữu ích để làm sạch màn hình giữa các thao tác | Thường không có ý nghĩa với output được chuyển hướng hoặc chạy một lần |
-| `exit` / `quit` | Kết thúc vòng lặp shell để người dùng rời prompt | Không cần thiết vì runner đã hoàn tất sau command |
-| `version` | Hiển thị thông tin phiên bản ngay trong phiên | Có thể chạy như một command độc lập và trả output cho script |
+| `clear` | Useful for cleaning the screen between operations | Usually meaningless when output is redirected or run once |
+| `exit` / `quit` | Ends the shell loop so the user leaves the prompt | Unnecessary because the runner completes after the command |
+| `version` | Shows version info directly inside the session | Can run as a standalone command and return output to scripts |
 
-Không nên dùng `exit` làm bước cuối của mọi script. Trong non-interactive mode, tiến trình được điều khiển bởi runner và vòng đời ứng dụng; hãy để command hoàn tất theo cơ chế đó.
+Do not use `exit` as the final step in every script. In non-interactive mode, the process is governed by the runner and application lifecycle; let the command finish through that mechanism.
 
-## 3. Dùng `clear` để xóa màn hình terminal
+## 3. Using `clear` to Clear the Terminal Screen
 
-Lệnh `clear` của Spring Shell xóa màn hình và đưa vị trí prompt về góc trên bên trái. Nó giúp người dùng bắt đầu một thao tác mới với màn hình gọn hơn, đặc biệt khi vừa xem một bảng dữ liệu hoặc output dài.
+Spring Shell's `clear` command clears the screen and places the prompt at the top-left corner. It helps users start a new operation with a cleaner screen, especially after viewing a large table or long output.
 
-Ví dụ trong phiên interactive:
+Example in an interactive session:
 
 ```text
 shell:>report-list
@@ -81,51 +81,51 @@ ID       NAME                 STATUS
 shell:>clear
 ```
 
-Sau khi chạy `clear`, nội dung hiển thị trước đó được xóa khỏi màn hình terminal và prompt xuất hiện ở vị trí đầu màn hình.
+After running `clear`, the previously displayed content is cleared from the terminal screen and the prompt appears at the top of the screen.
 
-### Phân biệt `clear` của Spring Shell và lệnh hệ điều hành
+### Distinguishing Spring Shell's `clear` from OS Commands
 
-Cùng một từ có thể được hiểu bởi các lớp khác nhau:
+The same word can be interpreted by different layers:
 
-| Nơi nhập | Lệnh thường gặp | Thành phần xử lý |
+| Where entered | Common command | Handling component |
 |---|---|---|
-| Prompt Spring Shell | `clear` | Built-in command của Spring Shell |
-| Bash hoặc shell POSIX | `clear` | Lệnh/tiện ích của môi trường terminal hệ điều hành |
-| PowerShell | `Clear-Host` hoặc alias `clear` | Cmdlet của PowerShell |
-| Windows `cmd.exe` | `cls` | Lệnh nội bộ của `cmd.exe` |
+| Spring Shell prompt | `clear` | Spring Shell built-in command |
+| Bash or POSIX shell | `clear` | OS terminal environment command/utility |
+| PowerShell | `Clear-Host` or alias `clear` | PowerShell cmdlet |
+| Windows `cmd.exe` | `cls` | Built-in `cmd.exe` command |
 
-Khi đang ở prompt Spring Shell, `clear` được gửi tới command registry của Spring Shell. Khi đã thoát về terminal hệ điều hành, cùng chuỗi ký tự có thể được xử lý bởi shell hệ điều hành.
+While at the Spring Shell prompt, `clear` is dispatched to Spring Shell's command registry. Once you have exited back to the OS terminal, the same character string may be handled by the OS shell.
 
-### Khi nào `clear` không phù hợp?
+### When Is `clear` Inappropriate?
 
-Trong non-interactive mode, output thường được ghi vào stdout, file log hoặc pipeline. Xóa màn hình không giúp ích cho người đọc file output và có thể làm mất nội dung mà script cần lưu lại. Vì vậy, command tự động hóa nên in kết quả có cấu trúc và giữ stdout ổn định thay vì gọi `clear` giữa luồng dữ liệu.
+In non-interactive mode, output is typically written to stdout, log files, or pipelines. Clearing the screen does not help readers of an output file and may discard content a script needs to capture. Therefore, automation commands should print structured results and keep stdout predictable instead of invoking `clear` mid-stream.
 
-Nếu terminal không hỗ trợ thao tác điều khiển màn hình như mong đợi, hãy kiểm tra loại terminal, terminal emulator và cấu hình JLine. Không nên giả định `clear` sẽ xóa được nội dung của mọi cửa sổ console hoặc file đã redirect.
+If a terminal does not support screen control sequences as expected, check the terminal type, terminal emulator, and JLine configuration. Do not assume `clear` can clear every console window or redirected output file.
 
-## 4. Dùng `exit` hoặc `quit` để kết thúc phiên tương tác
+## 4. Using `exit` or `quit` to End an Interactive Session
 
-Trong Spring Shell, `quit` là built-in command yêu cầu interactive shell loop kết thúc. `exit` là alias của `quit`, vì vậy hai cách gọi có cùng mục đích:
+In Spring Shell, `quit` is the built-in command that asks the interactive shell loop to terminate. `exit` is an alias of `quit`, so both invocations serve the same purpose:
 
 ```text
 shell:>quit
 ```
 
-hoặc:
+or:
 
 ```text
 shell:>exit
 ```
 
-Khi người dùng gọi một trong hai lệnh, Spring Shell rời vòng lặp interactive. Nếu không còn thành phần nào giữ tiến trình sống, ứng dụng sẽ kết thúc theo vòng đời runtime bình thường.
+When the user invokes either command, Spring Shell exits the interactive loop. If no other component keeps the process alive, the application terminates following its normal runtime lifecycle.
 
-### Kết thúc shell loop và đóng Spring ApplicationContext
+### Ending the Shell Loop vs. Closing the Spring ApplicationContext
 
-Hai việc này có liên quan nhưng cần phân biệt:
+These two actions are related but distinct:
 
-- `quit` / `exit` kết thúc vòng lặp shell tương tác.
-- `spring.shell.context.close=true` yêu cầu Spring Shell đóng `ApplicationContext` sau khi shell hoàn tất phần thực thi.
+- `quit` / `exit` terminates the interactive shell loop.
+- `spring.shell.context.close=true` instructs Spring Shell to close the `ApplicationContext` after the shell finishes executing.
 
-`spring.shell.context.close` mặc định không bật. Có thể cấu hình:
+`spring.shell.context.close` is not enabled by default. It can be configured as:
 
 ```yaml
 spring:
@@ -134,11 +134,11 @@ spring:
       close: true
 ```
 
-Thiết lập này hữu ích khi ứng dụng có background thread hoặc scheduler khiến JVM vẫn còn sống sau khi shell loop kết thúc. Nếu ứng dụng có chủ đích duy trì các tác vụ nền sau phiên shell, cần xem xét vòng đời đó trước khi bật tự động đóng context.
+This setting is useful when the application has background threads or schedulers that keep the JVM alive after the shell loop terminates. If the application intentionally keeps background tasks running after a shell session, evaluate that lifecycle before enabling automatic context closing.
 
-### `quit.enabled` trong non-interactive mode
+### `quit.enabled` in Non-Interactive Mode
 
-Trong non-interactive mode, có thể loại lệnh `quit` khỏi command registry và phần trợ giúp bằng cấu hình:
+In non-interactive mode, you can exclude the `quit` command from the command registry and help with the configuration:
 
 ```yaml
 spring:
@@ -148,38 +148,38 @@ spring:
         enabled: false
 ```
 
-Thuộc tính này chỉ có tác dụng với non-interactive mode. Trong interactive mode, gõ `quit` hoặc `exit` vẫn kết thúc shell loop; lệnh vẫn được giữ trong phần trợ giúp để người dùng luôn có cách rời phiên.
+This property only takes effect in non-interactive mode. In interactive mode, typing `quit` or `exit` still ends the shell loop; the command remains in help so users always have a way to leave the session.
 
-## 5. Dùng `version` để kiểm tra phiên bản Spring Shell
+## 5. Using `version` to Check the Spring Shell Version
 
-Lệnh built-in `version` hiển thị phiên bản Spring Shell hiện tại mà ứng dụng đang sử dụng.
+The built-in `version` command shows the current Spring Shell version used by the application.
 
-Trong interactive mode:
+In interactive mode:
 
 ```text
 shell:>version
 Spring Shell 4.0.4
 ```
 
-Trong non-interactive mode:
+In non-interactive mode:
 
 ```bash
 java -jar catalog-cli.jar version
 ```
 
-Output cụ thể tùy phiên bản thư viện và metadata có trong artifact. Lệnh `version` không đồng nghĩa với lệnh hiển thị phiên bản Java hoặc phiên bản Spring Boot. Nếu cần chẩn đoán toàn bộ runtime, hãy bổ sung command thông tin môi trường riêng của ứng dụng.
+Exact output depends on the library version and metadata present in the artifact. The `version` command is not equivalent to a command showing the Java version or Spring Boot version. If full runtime diagnostics are needed, add an application-specific environment info command.
 
-### Build metadata và Git metadata
+### Build Metadata and Git Metadata
 
-Spring Shell có thể nhận `BuildProperties` và `GitProperties` do Spring Boot cung cấp. Khi các bean metadata này tồn tại và các trường tương ứng được bật, lệnh version có thể hiển thị thêm thông tin build hoặc Git như:
+Spring Shell can pick up `BuildProperties` and `GitProperties` provided by Spring Boot. When these metadata beans exist and the corresponding fields are enabled, the version command can also show build or Git information such as:
 
-- Tên artifact, group hoặc build name.
-- Phiên bản build và thời điểm build.
+- Artifact name, group, or build name.
+- Build version and build timestamp.
 - Git branch.
-- Git commit ID hoặc short commit ID.
-- Thời điểm commit.
+- Git commit ID or short commit ID.
+- Commit timestamp.
 
-Ví dụ cấu hình chọn một số trường metadata:
+Example configuration selecting several metadata fields:
 
 ```yaml
 spring:
@@ -193,17 +193,17 @@ spring:
         show-git-short-commit-id: true
 ```
 
-Các thuộc tính này chỉ có dữ liệu khi ứng dụng cung cấp metadata tương ứng. Nếu `BuildProperties` hoặc `GitProperties` không tồn tại, bật cờ hiển thị không tự tạo ra thông tin build/Git.
+These properties only produce data when the application supplies the corresponding metadata. If `BuildProperties` or `GitProperties` does not exist, enabling the display flags will not synthesize build/Git info.
 
-### Nếu cần phiên bản sản phẩm của chính ứng dụng
+### If You Need the Application's Own Product Version
 
-Không nên giả định built-in `version` là phiên bản nghiệp vụ hoặc phiên bản phát hành của CLI. Nếu muốn hiển thị một phiên bản sản phẩm ổn định, có thể:
+Do not assume built-in `version` is the CLI's business or release version. If you want to display a stable product version, you can:
 
-1. Sinh build metadata trong pipeline đóng gói và cung cấp `BuildProperties`.
-2. Định nghĩa property riêng như `app.version` từ build configuration.
-3. Tạo command riêng, ví dụ `app-version` hoặc `about`, để hiển thị phiên bản ứng dụng cùng thông tin runtime đã chọn.
+1. Generate build metadata in the packaging pipeline and provide `BuildProperties`.
+2. Define a custom property such as `app.version` from the build configuration.
+3. Create a custom command, such as `app-version` or `about`, to display the application version alongside selected runtime details.
 
-Ví dụ command đơn giản đọc phiên bản ứng dụng từ cấu hình:
+Example simple command reading the application version from configuration:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -227,20 +227,20 @@ public class ApplicationInfoCommands {
 }
 ```
 
-Property có thể được đặt trong `application.yml` hoặc được inject từ build pipeline:
+The property can be placed in `application.yml` or injected by the build pipeline:
 
 ```yaml
 app:
   version: 1.4.2
 ```
 
-Trong hệ thống thực tế, nên lấy phiên bản từ một nguồn build duy nhất để output của `app-version`, manifest và artifact không lệch nhau.
+In production systems, source the version from a single build origin so the output of `app-version`, the manifest, and the artifact never drift apart.
 
-## 6. Bật hoặc tắt các built-in command
+## 6. Enabling or Disabling Built-In Commands
 
-Các standard command `clear` và `version` có thể được điều khiển bằng property tương ứng. Theo auto-configuration của Spring Shell 4.x, chúng được bật khi property bị bỏ qua; có thể tắt rõ ràng trong `application.yml`.
+The standard commands `clear` and `version` can be controlled via their respective properties. Under Spring Shell 4.x auto-configuration, they are enabled when the property is omitted; they can be explicitly disabled in `application.yml`.
 
-Ví dụ tắt `clear` và `version`:
+Example disabling `clear` and `version`:
 
 ```yaml
 spring:
@@ -252,23 +252,23 @@ spring:
         enabled: false
 ```
 
-Các property thường dùng:
+Commonly used properties:
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.shell.command.clear.enabled` | Bật/tắt built-in `clear` |
-| `spring.shell.command.version.enabled` | Bật/tắt built-in `version` |
-| `spring.shell.command.quit.enabled` | Có thể loại `quit` khỏi registry trong non-interactive mode; không vô hiệu hóa `exit`/`quit` ở interactive mode |
-| `spring.shell.interactive.enabled` | Chọn interactive hoặc non-interactive runner |
-| `spring.shell.context.close` | Yêu cầu đóng ApplicationContext sau khi shell hoàn tất |
+| `spring.shell.command.clear.enabled` | Enables/disables built-in `clear` |
+| `spring.shell.command.version.enabled` | Enables/disables built-in `version` |
+| `spring.shell.command.quit.enabled` | Can exclude `quit` from the registry in non-interactive mode; does not disable `exit`/`quit` in interactive mode |
+| `spring.shell.interactive.enabled` | Selects interactive or non-interactive runner |
+| `spring.shell.context.close` | Requests closing ApplicationContext after the shell completes |
 
-Không nên tắt một command chỉ vì tên của nó trùng với một lệnh hệ điều hành. Trước khi đổi cấu hình, hãy xác định người dùng đang nhập ở prompt Spring Shell hay ở terminal hệ điều hành.
+Do not disable a command solely because its name matches an OS command. Before changing configuration, determine whether users are typing at the Spring Shell prompt or in the OS terminal.
 
-## 7. Ví dụ cấu hình theo môi trường
+## 7. Environment-Specific Configuration Examples
 
-### Môi trường phát triển tương tác
+### Interactive Development Environment
 
-Mục tiêu là cho người phát triển sử dụng prompt, xóa màn hình, xem phiên bản và thoát phiên dễ dàng:
+The goal is to let developers use the prompt, clear the screen, check the version, and exit the session easily:
 
 ```yaml
 spring:
@@ -282,13 +282,13 @@ spring:
         enabled: true
 ```
 
-Khởi chạy:
+Launch:
 
 ```bash
 java -jar catalog-cli.jar
 ```
 
-Sau đó thử:
+Then try:
 
 ```text
 shell:>version
@@ -296,9 +296,9 @@ shell:>clear
 shell:>quit
 ```
 
-### Môi trường script hoặc CI
+### Script or CI Environment
 
-Mục tiêu là chạy command một lần, lấy output và để process kết thúc:
+The goal is to run a command once, capture its output, and let the process exit:
 
 ```yaml
 spring:
@@ -314,67 +314,67 @@ spring:
         enabled: false
 ```
 
-Gọi command:
+Invoke the command:
 
 ```bash
 java -jar catalog-cli.jar version
 ```
 
-Trong môi trường này, `version` hữu ích để kiểm tra artifact đang được triển khai. `clear` thường không cần thiết vì output có thể được redirect vào log hoặc pipeline; `quit` không cần thiết để kết thúc một command non-interactive.
+In this environment, `version` is useful for verifying which artifact is deployed. `clear` is usually unnecessary because output may be redirected to logs or pipelines; `quit` is unnecessary to terminate a non-interactive command.
 
-## 8. Kiểm tra hành vi khi triển khai
+## 8. Verifying Behavior Upon Deployment
 
-Không nên chỉ kiểm tra command xuất hiện trong `help`. Hãy xác nhận command hoạt động trong đúng mode và đúng terminal mà ứng dụng sẽ sử dụng.
+Do not only check that commands appear in `help`. Confirm that commands work in the exact mode and terminal the application will use.
 
-| Kiểm tra | Cách thực hiện | Kết quả cần xác nhận |
+| Check | How to perform | Expected verification |
 |---|---|---|
-| Built-in commands được đăng ký | Chạy `help` | Có `clear`, `quit`/`exit`, `version` theo cấu hình |
-| Chi tiết command | Chạy `help clear`, `help quit`, `help version` | Mô tả phù hợp với hành vi hiện tại |
-| Clear trong terminal | Chạy `clear` ở prompt interactive | Màn hình được làm sạch và prompt được đặt lại |
-| Alias thoát | Chạy lần lượt `quit` và `exit` trong các phiên thử | Cả hai đều kết thúc interactive loop |
-| Context close | Bật `spring.shell.context.close=true`, kết thúc shell | ApplicationContext được yêu cầu đóng sau khi shell hoàn tất |
-| Version | Chạy `version` | Hiển thị đúng phiên bản Spring Shell |
-| Build/Git metadata | Bật các trường `show-*` và đóng gói metadata | Chỉ các trường có metadata mới được hiển thị |
-| Non-interactive | Đặt `interactive.enabled=false`, chạy `version` từ process args | Command được thực thi một lần và runner hoàn tất |
-| Tắt built-in | Đặt `clear.enabled=false` hoặc `version.enabled=false` | Command tương ứng không còn trong registry/help |
+| Built-in commands registered | Run `help` | `clear`, `quit`/`exit`, and `version` appear per configuration |
+| Command details | Run `help clear`, `help quit`, `help version` | Descriptions match current behavior |
+| Clear in terminal | Run `clear` at the interactive prompt | Screen is cleared and prompt resets |
+| Exit alias | Run `quit` and `exit` in separate test sessions | Both terminate the interactive loop |
+| Context close | Enable `spring.shell.context.close=true`, exit shell | ApplicationContext is requested to close after the shell completes |
+| Version | Run `version` | Displays the expected Spring Shell version |
+| Build/Git metadata | Enable `show-*` fields and package metadata | Only fields with available metadata are displayed |
+| Non-interactive | Set `interactive.enabled=false`, run `version` from process args | Command executes once and the runner completes |
+| Disable built-ins | Set `clear.enabled=false` or `version.enabled=false` | Corresponding command is no longer in registry/help |
 
-Nếu `version` không hiển thị build metadata, kiểm tra artifact có tạo `BuildProperties` hoặc `GitProperties` hay không và các thuộc tính `show-*` đã bật đúng chưa. Nếu `exit` vẫn hoạt động dù `quit.enabled=false`, hãy xác nhận ứng dụng có đang ở interactive mode không; thuộc tính này không tắt khả năng thoát khỏi interactive shell.
+If `version` does not display build metadata, check whether the artifact generates `BuildProperties` or `GitProperties` and whether `show-*` properties are properly enabled. If `exit` still works despite `quit.enabled=false`, confirm whether the application is running in interactive mode; that property does not disable exiting the interactive shell.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Nhập `clear` ở terminal ngoài ứng dụng nhưng không chạy built-in Spring Shell | Lệnh được gửi tới shell hệ điều hành | Khởi chạy ứng dụng và nhập tại prompt Spring Shell |
-| Chạy `java -jar app.jar version` nhưng ứng dụng mở prompt | Interactive mode vẫn bật mặc định | Đặt `spring.shell.interactive.enabled=false` |
-| Dùng `exit` trong script nhưng command không có ý nghĩa | `exit` được thiết kế để rời interactive loop | Để non-interactive runner hoàn tất command và process |
-| `quit.enabled=false` nhưng vẫn thoát được bằng `exit` | Đang chạy interactive mode | Đây là hành vi được thiết kế; property chỉ tác động registry non-interactive |
-| Sau `exit`, JVM vẫn còn chạy | Background thread hoặc scheduler vẫn giữ process sống | Xem xét `spring.shell.context.close=true` và vòng đời các tác vụ nền |
-| `version` chỉ hiển thị phiên bản Spring Shell | Chưa có build/Git metadata hoặc trường chưa được bật | Tạo `BuildProperties`/`GitProperties` và cấu hình `show-*` |
-| Nhầm phiên bản Shell với phiên bản ứng dụng | Built-in `version` không mặc định là app release command | Tạo property `app.version` hoặc command `app-version` riêng |
-| `clear` không làm sạch màn hình như mong đợi | Terminal emulator hoặc môi trường không hỗ trợ thao tác màn hình | Kiểm tra terminal/JLine và tránh dùng clear trong output redirect |
+| Typing `clear` in a terminal outside the app does not run Spring Shell's built-in command | Command is sent to the OS shell | Launch the application and enter it at the Spring Shell prompt |
+| Running `java -jar app.jar version` opens the prompt instead | Interactive mode is still enabled by default | Set `spring.shell.interactive.enabled=false` |
+| Using `exit` in a script has no meaningful effect | `exit` is designed to leave the interactive loop | Let the non-interactive runner finish the command and process |
+| `quit.enabled=false` yet `exit` still exits | Running in interactive mode | This is intended behavior; the property only affects the non-interactive registry |
+| After `exit`, JVM keeps running | Background threads or schedulers keep the process alive | Review `spring.shell.context.close=true` and background task lifecycles |
+| `version` only shows the Spring Shell version | Missing build/Git metadata or fields not enabled | Generate `BuildProperties`/`GitProperties` and configure `show-*` |
+| Confusing Shell version with application version | Built-in `version` is not an app release command by default | Create an `app.version` property or a custom `app-version` command |
+| `clear` does not clear the screen as expected | Terminal emulator or environment lacks screen control support | Check terminal/JLine and avoid using clear in redirected output |
 
-## 10. Checklist sử dụng `clear`, `exit` và `version`
+## 10. Checklist for Using `clear`, `exit`, and `version`
 
-- [ ] Đã xác định ứng dụng chạy interactive hay non-interactive.
-- [ ] Dùng `clear` tại prompt interactive khi cần làm sạch màn hình.
-- [ ] Phân biệt `clear` của Spring Shell với `clear`, `Clear-Host` hoặc `cls` của hệ điều hành.
-- [ ] Dùng `quit` hoặc alias `exit` để kết thúc interactive shell loop.
-- [ ] Chỉ bật `spring.shell.context.close=true` khi vòng đời ứng dụng cần đóng context sau shell.
-- [ ] Không dùng `exit` làm bước điều khiển luồng trong script non-interactive.
-- [ ] Dùng `version` để kiểm tra phiên bản Spring Shell.
-- [ ] Có `BuildProperties`/`GitProperties` nếu muốn hiển thị metadata build và Git.
-- [ ] Tạo command riêng nếu cần hiển thị phiên bản sản phẩm của ứng dụng.
-- [ ] Kiểm tra các property enable/disable trong đúng profile triển khai.
-- [ ] Đã thử `help` và các built-in command trên terminal thực tế.
+- [ ] Determined whether the application runs interactively or non-interactively.
+- [ ] Use `clear` at the interactive prompt when the screen needs to be cleaned.
+- [ ] Distinguish Spring Shell's `clear` from the OS's `clear`, `Clear-Host`, or `cls`.
+- [ ] Use `quit` or its alias `exit` to terminate the interactive shell loop.
+- [ ] Only enable `spring.shell.context.close=true` when the application lifecycle needs the context closed after the shell.
+- [ ] Do not use `exit` for control flow in non-interactive scripts.
+- [ ] Use `version` to verify the Spring Shell version.
+- [ ] Provide `BuildProperties`/`GitProperties` if build and Git metadata should be displayed.
+- [ ] Create a dedicated command if the application's own product version must be displayed.
+- [ ] Check enable/disable properties in the right deployment profile.
+- [ ] Tested `help` and built-in commands in a real terminal.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Built-In Commands](https://docs.spring.io/spring-shell/reference/commands/builtin/index.html) – danh sách các command có sẵn.
-2. [Spring Shell 4 – Clear](https://docs.spring.io/spring-shell/reference/commands/builtin/clear.html) – hành vi xóa màn hình terminal.
-3. [Spring Shell 4 – Exit](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html) – `quit`, alias `exit`, cấu hình trong non-interactive mode.
-4. [Spring Shell 4 – Version](https://docs.spring.io/spring-shell/reference/commands/builtin/version.html) – phiên bản Spring Shell được sử dụng.
-5. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive mode và `ShellRunner`.
-6. [Spring Shell 4 – Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html) – cấu hình `spring.shell.context.close`.
-7. [Spring Shell 4 – `StandardCommandsAutoConfiguration` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/StandardCommandsAutoConfiguration.html) – auto-configuration và các property bật/tắt standard commands.
+1. [Spring Shell 4 – Built-In Commands](https://docs.spring.io/spring-shell/reference/commands/builtin/index.html) – list of built-in commands.
+2. [Spring Shell 4 – Clear](https://docs.spring.io/spring-shell/reference/commands/builtin/clear.html) – terminal screen clearing behavior.
+3. [Spring Shell 4 – Exit](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html) – `quit`, alias `exit`, configuration in non-interactive mode.
+4. [Spring Shell 4 – Version](https://docs.spring.io/spring-shell/reference/commands/builtin/version.html) – Spring Shell version in use.
+5. [Spring Shell 4 – Execution](https://docs.spring.io/spring-shell/reference/execution.html) – interactive/non-interactive modes and `ShellRunner`.
+6. [Spring Shell 4 – Context Close](https://docs.spring.io/spring-shell/reference/customization/contextclose.html) – `spring.shell.context.close` configuration.
+7. [Spring Shell 4 – `StandardCommandsAutoConfiguration` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/StandardCommandsAutoConfiguration.html) – auto-configuration and properties to enable/disable standard commands.
 
-Hãy chọn command theo môi trường chạy: `clear` hỗ trợ phiên terminal tương tác, `exit`/`quit` kết thúc REPL, còn `version` cung cấp thông tin phiên bản để kiểm tra artifact. Khi chuyển CLI sang script hoặc CI, hãy xác định rõ runner và vòng đời ApplicationContext để hành vi kết thúc tiến trình luôn dự đoán được.
+Choose commands based on the execution environment: `clear` supports interactive terminal sessions, `exit`/`quit` terminates the REPL, and `version` provides version details to verify artifacts. When moving a CLI to scripts or CI, clearly define the runner and ApplicationContext lifecycle so process termination behavior stays predictable.

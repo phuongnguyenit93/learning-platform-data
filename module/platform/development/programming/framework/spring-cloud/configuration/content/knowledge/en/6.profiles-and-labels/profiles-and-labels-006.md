@@ -1,48 +1,48 @@
-# Xử lý label chứa dấu gạch chéo trong API của Config Server
+# Handling Labels Containing Slashes in the Config Server API
 
-Trong Spring Cloud Config, tham số label thường đại diện cho một Git branch, tag hoặc commit dùng để chọn phiên bản cấu hình. Endpoint môi trường của Config Server có dạng /{application}/{profile}/{label}. Nếu tên branch hoặc tag chứa dấu gạch chéo /, chẳng hạn feature/checkout, đưa nguyên tên đó vào URL sẽ tạo thêm một đoạn path. Spring MVC và các proxy phía trước có thể hiểu dấu gạch chéo đó là ranh giới giữa các tham số URL, khiến Config Server không nhận được label như mong muốn.
+In Spring Cloud Config, the label parameter typically represents a Git branch, tag, or commit used to select a configuration version. Config Server's environment endpoint has the form /{application}/{profile}/{label}. If a branch or tag name contains a slash /, such as feature/checkout, placing that name directly into the URL creates an extra path segment. Spring MVC and upstream proxies can interpret that slash as a delimiter between URL parameters, preventing Config Server from receiving the intended label.
 
-Với Git backend mặc định, Spring Cloud Config quy định một cách biểu diễn an toàn: thay mỗi dấu / trong label bằng chuỗi đặc biệt (_). Vì vậy, Git ref feature/checkout được gọi qua API bằng feature(_)checkout. Config Server chuyển ký hiệu này trở lại dấu gạch chéo khi tìm Git ref.
+With the default Git backend, Spring Cloud Config defines a safe representation: replace each / in the label with the special sequence (_). Thus, the Git ref feature/checkout is called via the API as feature(_)checkout. Config Server converts this marker back into a slash when looking up the Git ref.
 
-Bài học này giải thích vì sao cần quy ước đó, cách gọi endpoint trực tiếp, cách cấu hình Config Client và cách chẩn đoán khi API không tìm thấy branch. Nội dung áp dụng cho Git backend mặc định của Spring Cloud Config; backend khác có thể định nghĩa ý nghĩa label khác.
+This lesson explains why that convention is needed, how to call the endpoint directly, how to configure Config Client, and how to diagnose cases where the API cannot find a branch. This applies to Spring Cloud Config's default Git backend; other backends may define label semantics differently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích xung đột giữa dấu / trong Git ref và cấu trúc path của HTTP endpoint.
-- Chuyển label có một hoặc nhiều dấu gạch chéo sang dạng (_) khi gọi API trực tiếp.
-- Phân biệt cách truyền label cho REST API với cấu hình spring.cloud.config.label ở Config Client.
-- Kiểm tra request, response và Git ref để tìm nguyên nhân lỗi.
-- Thiết kế kiểm thử để tránh lỗi khi branch hoặc tag có tên phân cấp.
+- Explain the conflict between `/` in Git refs and the path structure of HTTP endpoints.
+- Convert labels with one or more slashes to `(_)` form when calling the API directly.
+- Distinguish how labels are passed to the REST API versus configuring spring.cloud.config.label on Config Client.
+- Inspect requests, responses, and Git refs to trace the cause of failures.
+- Design tests to prevent failures when branches or tags have hierarchical names.
 
-## 1. Endpoint của Config Server và vai trò của label
+## 1. Config Server Endpoint and the Role of Label
 
-Config Server cung cấp cấu hình theo ba tham số chính:
+Config Server serves configuration based on three primary parameters:
 
-| Tham số | Ý nghĩa | Ví dụ |
+| Parameter | Meaning | Example |
 |---|---|---|
-| application | Tên ứng dụng cần lấy cấu hình | order-service |
-| profile | Profile hoặc danh sách profile | prod |
-| label | Phiên bản cấu hình trong Git backend | main, release-2026-11, feature/checkout |
+| application | Name of the application requesting configuration | order-service |
+| profile | Profile or list of profiles | prod |
+| label | Configuration version in the Git backend | main, release-2026-11, feature/checkout |
 
-Endpoint môi trường dạng JSON thường có cấu trúc:
+The JSON environment endpoint typically has the structure:
 
 ~~~text
 GET /{application}/{profile}/{label}
 ~~~
 
-Ví dụ với branch đơn giản:
+Example with a simple branch:
 
 ~~~text
 GET http://localhost:8888/order-service/prod/main
 ~~~
 
-Ở đây, main không chứa dấu gạch chéo nên có thể đứng nguyên trong một path segment.
+Here, main contains no slashes so it fits cleanly inside a single path segment.
 
-Label là tham số định tuyến đến phiên bản cấu hình. Nó không phải profile và cũng không phải tên file cấu hình. Profile chọn tập thuộc tính phù hợp với môi trường hoặc mục đích chạy; label chọn revision của repository Git mà Config Server đọc. Ví dụ prod là profile, còn release-2026-11 có thể là tag Git.
+Label is a routing parameter for the configuration version. It is neither a profile nor a configuration filename. A profile selects the property set suited to an environment or runtime purpose; a label selects the revision of the Git repository that Config Server reads. For example, prod is a profile, while release-2026-11 can be a Git tag.
 
-## 2. Vì sao dấu gạch chéo gây lỗi?
+## 2. Why Do Slashes Cause Errors?
 
-Git cho phép tên branch và tag có dấu gạch chéo để nhóm các nhánh theo quy ước. Ví dụ:
+Git allows branch and tag names with slashes to group branches by convention. For example:
 
 ~~~text
 feature/checkout
@@ -51,21 +51,21 @@ release/2026/11
 hotfix/order-timeout
 ~~~
 
-Trong khi đó, URL dùng dấu / để phân chia các đoạn path. Nếu ghép nguyên branch feature/checkout vào endpoint, request trở thành:
+Meanwhile, URLs use `/` to separate path segments. If you place the raw branch feature/checkout into the endpoint, the request becomes:
 
 ~~~text
 GET http://localhost:8888/order-service/prod/feature/checkout
 ~~~
 
-URL này có thêm một đoạn checkout. Endpoint môi trường cần ba tham số application, profile và label; dấu gạch chéo trong Git ref đã làm thay đổi cấu trúc đường dẫn. Tùy phiên bản Spring MVC, servlet container, reverse proxy hoặc API gateway, request có thể không khớp route, bị từ chối hoặc bị diễn giải thành một đường dẫn khác.
+This URL has an extra checkout segment. The environment endpoint expects three parameters—application, profile, and label; the slash in the Git ref changed the path structure. Depending on the version of Spring MVC, servlet container, reverse proxy, or API gateway, the request may fail to match a route, be rejected, or be interpreted as a different path.
 
-Không nên phụ thuộc vào việc mã hóa slash thành %2F. Một số proxy hoặc container giải mã ký tự này trước khi định tuyến, một số cấu hình chặn encoded slash, và kết quả có thể khác nhau giữa các môi trường. Spring Cloud Config cung cấp token riêng để biểu diễn dấu gạch chéo trong path.
+Do not rely on encoding slashes as %2F. Some proxies or containers decode that character before routing, some configurations block encoded slashes, and behavior can differ across environments. Spring Cloud Config provides its own token to represent slashes in the path.
 
-## 3. Quy tắc thay slash bằng ký hiệu (_)
+## 3. Rule for Replacing Slashes with the (_) Token
 
-Với Git backend mặc định, mỗi dấu / trong branch hoặc tag phải được thay bằng chuỗi (_) khi đưa label vào HTTP URL.
+With the default Git backend, every `/` in a branch or tag must be replaced by the string (_) when placing the label into an HTTP URL.
 
-| Git label thật | Label đặt trong HTTP path |
+| Actual Git label | Label placed in HTTP path |
 |---|---|
 | feature/checkout | feature(_)checkout |
 | feature/payment-v2 | feature(_)payment-v2 |
@@ -73,39 +73,39 @@ Với Git backend mặc định, mỗi dấu / trong branch hoặc tag phải đ
 | hotfix/order/timeout | hotfix(_)order(_)timeout |
 | main | main |
 
-Ví dụ, Git ref feature/checkout được gọi như sau:
+For example, the Git ref feature/checkout is called as follows:
 
 ~~~text
 GET /order-service/prod/feature(_)checkout
 ~~~
 
-Đối với label có nhiều dấu gạch chéo, thay tất cả các dấu đó. Không chỉ thay dấu đầu tiên hoặc cuối cùng.
+For labels with multiple slashes, replace every single slash. Do not replace only the first or last one.
 
-(_) là ký hiệu dành cho việc biểu diễn path của Config Server. Nó không đổi tên branch trong Git. Repository vẫn có branch thật là feature/checkout; người quản trị Git vẫn checkout, merge và xóa branch bằng tên thật đó.
+`(_)` is a marker solely for Config Server path representation. It does not rename the branch in Git. The repository still holds the real branch feature/checkout; Git administrators still check out, merge, and delete the branch using that real name.
 
-## 4. Gọi REST API trực tiếp
+## 4. Calling the REST API Directly
 
-Khi kiểm tra Config Server bằng trình duyệt, curl hoặc HTTP client tự viết, hãy dùng label đã thay slash bằng (_).
+When testing Config Server from a browser, curl, or a custom HTTP client, use the label with slashes replaced by (_).
 
-Ví dụ với branch feature/checkout:
+Example with branch feature/checkout:
 
 ~~~bash
 curl --fail --show-error 'http://localhost:8888/order-service/prod/feature(_)checkout'
 ~~~
 
-Ví dụ với branch release/2026/11:
+Example with branch release/2026/11:
 
 ~~~bash
 curl --fail --show-error 'http://localhost:8888/order-service/prod/release(_)2026(_)11'
 ~~~
 
-Nên đặt toàn bộ URL trong dấu nháy đơn khi dùng command line. Dấu ngoặc trong token có thể được shell xử lý như cú pháp riêng; quote URL giúp giữ nguyên chuỗi gửi đi. Tài liệu Spring Cloud Config cũng lưu ý cần escape token khi gọi bằng công cụ dòng lệnh như curl.
+Wrap the entire URL in single quotes when using the command line. Parentheses in the token can be interpreted by shells as special syntax; quoting the URL preserves the exact string sent. Spring Cloud Config documentation also notes that the token needs escaping when invoked from command-line tools like curl.
 
-Khi request thành công, response JSON biểu diễn một Environment với thông tin ứng dụng, profile, label, version/state và danh sách property sources. Kiểm tra các trường này để xác nhận Config Server đã trả về đúng ứng dụng, profile và Git ref mong muốn. Không chia sẻ response đầy đủ nếu nó có thể chứa thông tin cấu hình nhạy cảm.
+When the request succeeds, the JSON response represents an Environment with application name, profiles, label, version/state, and a list of property sources. Inspect these fields to confirm Config Server returned the expected application, profile, and Git ref. Do not share the full response if it could contain sensitive configuration details.
 
-## 5. Cấu hình label trong Spring Cloud Config Client
+## 5. Configuring the Label in Spring Cloud Config Client
 
-Config Client cũng có thể yêu cầu một label cụ thể qua spring.cloud.config.label. Ví dụ:
+Config Client can also request a specific label via spring.cloud.config.label. For example:
 
 ~~~yaml
 spring:
@@ -118,104 +118,103 @@ spring:
       label: feature/checkout
 ~~~
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-- **Cấu hình Config Client:** thuộc tính spring.cloud.config.label mô tả Git label mà ứng dụng muốn lấy. Trong Config Client hiện hành, loader chuyển label có slash sang dạng path-safe trước khi tạo request đến Config Server. Vì vậy, có thể khai báo Git ref thật feature/checkout trong cấu hình client.
-- **Gọi REST API trực tiếp:** người gọi tự xây dựng URL nên phải thay slash bằng (_), ví dụ feature(_)checkout.
+- **Config Client configuration:** the spring.cloud.config.label property describes the Git label the application wants to fetch. In current Config Client implementations, the loader converts labels containing slashes into path-safe form before building the request to Config Server. Therefore, you can declare the real Git ref feature/checkout in client configuration.
+- **Calling the REST API directly:** the caller constructs the URL manually and therefore must replace slashes with (_), such as feature(_)checkout.
 
-Nếu đang dùng phiên bản Config Client cũ, chế độ bootstrap cũ hoặc một HTTP client tự viết, hãy kiểm tra request thực tế và tài liệu đúng phiên bản trước khi quyết định dạng giá trị cần cấu hình. Một client tùy biến có thể không thực hiện bước chuyển đổi này. Không thay slash bằng %2F theo suy đoán và không encode token hai lần.
+If you are using an older Config Client version, legacy bootstrap mode, or a custom HTTP client, check the actual outgoing request and the exact documentation for that version before deciding which format to configure. A custom client might not perform this conversion step. Do not guess by replacing slashes with %2F and do not double-encode the token.
 
-Ví dụ với client dùng label release/2026/11, request path an toàn mà server cần nhận tương đương:
+For example, with a client using label release/2026/11, the safe request path the server should receive corresponds to:
 
 ~~~text
 /order-service/prod/release(_)2026(_)11
 ~~~
 
-Trong log của client, có thể kiểm tra URL request và response status. Không bật log chứa credentials, token hoặc toàn bộ nội dung cấu hình ở production chỉ để xác minh label.
+In client logs, you can inspect the request URL and response status. Do not enable logging that prints credentials, tokens, or full configuration contents in production just to verify a label.
 
-## 6. Token cũng có thể dùng cho application
+## 6. The Token Can Also Be Used for Application
 
-Tài liệu Git backend của Spring Cloud Config cho biết ký hiệu (_) cũng có thể được áp dụng cho tham số application nếu giá trị tham số đó chứa dấu gạch chéo. Điều này có thể hữu ích trong một số cách tổ chức tên ứng dụng hoặc tổ chức/repository.
+Spring Cloud Config's Git backend documentation notes that the (_) marker can also be applied to the application parameter if that parameter value contains slashes. This can be useful in certain application naming or organization/repository layouts.
 
-Ví dụ, khi tham số application được biểu diễn bởi team-a/order-service, dạng path-safe là:
+For example, when the application parameter is represented as team-a/order-service, the path-safe form is:
 
 ~~~text
 team-a(_)order-service
 ~~~
 
-Đây là quy tắc dành cho tham số path của Config Server. Không tự áp dụng token vào profile hoặc các giá trị cấu hình khác nếu tài liệu của endpoint không yêu cầu.
+This is a rule for Config Server path parameters. Do not arbitrarily apply the token to profiles or other configuration values unless endpoint documentation calls for it.
 
-## 7. Quy trình kiểm tra khi API không tìm thấy label
+## 7. Checklist When the API Cannot Find a Label
 
-Khi request trả về lỗi hoặc Config Server trả về cấu hình không đúng, hãy kiểm tra theo thứ tự:
+When a request returns an error or Config Server returns the wrong configuration, check in order:
 
-1. **Xác nhận Git ref tồn tại:** kiểm tra branch hoặc tag chính xác trong remote repository. Chú ý chữ hoa/chữ thường, dấu gạch ngang và tên đầy đủ.
-2. **Kiểm tra URL path:** nếu Git ref có slash, thay tất cả slash bằng (_) trong request trực tiếp.
-3. **Kiểm tra shell và proxy:** quote URL khi dùng curl; kiểm tra gateway có rewrite, decode hoặc chặn path hay không.
-4. **Xác nhận application và profile:** kiểm tra spring.application.name, profile và thứ tự profile client gửi.
-5. **Xác nhận Config Server đọc đúng repository:** kiểm tra Git URI, quyền truy cập, label được fetch và cấu hình refresh/cache của backend.
-6. **Đọc response:** xác nhận status code, tên application, profiles, label và property sources. Một response thành công vẫn cần được kiểm tra để bảo đảm đúng revision.
-7. **So sánh với request của Config Client:** nếu gọi trực tiếp thành công nhưng client thất bại, kiểm tra phiên bản client và đường dẫn client thực sự gửi.
+1. **Verify the Git ref exists:** check the exact branch or tag in the remote repository. Pay attention to letter casing, hyphens, and the full name.
+2. **Check the URL path:** if the Git ref contains slashes, replace all slashes with (_) in direct requests.
+3. **Check shell and proxy:** quote the URL when using curl; check whether a gateway rewrites, decodes, or blocks paths.
+4. **Confirm application and profile:** check spring.application.name, profiles, and the profile order sent by the client.
+5. **Confirm Config Server reads the right repository:** check Git URI, access permissions, fetched labels, and backend refresh/cache settings.
+6. **Inspect the response:** verify status code, application name, profiles, label, and property sources. Even a successful response should be checked to ensure the right revision.
+7. **Compare with Config Client's request:** if direct calls succeed while the client fails, inspect the client version and the exact path the client sends.
 
-Một số dấu hiệu thường gặp:
+Common symptoms:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Request có thêm đoạn path sau label và trả 404 | Slash trong label chưa được thay | Dùng (_) cho từng slash |
-| Request bị proxy từ chối | Proxy chặn encoded slash hoặc ký tự path | Dùng token (_) theo quy ước Config Server và kiểm tra rule gateway |
-| API trả lỗi không tìm thấy branch | Git ref sai, chưa được fetch hoặc label gửi sai | Kiểm tra branch/tag trên remote và Git backend |
-| API trả cấu hình của branch khác | Nhầm label, fallback hoặc cấu hình client không như dự kiến | Đối chiếu label trong request và response |
-| Gọi API trực tiếp được nhưng Config Client lỗi | Khác biệt phiên bản hoặc client tự dựng URL không chuyển slash | Kiểm tra URL client gửi và cách xử lý label của phiên bản đó |
-| Branch có nhiều slash vẫn lỗi | Chỉ thay một slash | Thay mọi slash bằng (_) |
+| Request has extra path segments after label and returns 404 | Slashes in label were not replaced | Use (_) for every slash |
+| Request is rejected by proxy | Proxy blocks encoded slashes or path characters | Use the (_) token per Config Server convention and check gateway rules |
+| API returns branch not found error | Wrong Git ref, not yet fetched, or wrong label sent | Check branch/tag on remote and Git backend |
+| API returns configuration from another branch | Wrong label, fallback, or unexpected client configuration | Compare label in request and response |
+| Direct API call works but Config Client fails | Version difference or custom URL builder does not convert slashes | Inspect the URL sent by the client and how that version handles labels |
+| Branch with multiple slashes still fails | Only one slash was replaced | Replace every slash with (_) |
 
-## 8. Kiểm thử tự động cho label có slash
+## 8. Automated Testing for Labels with Slashes
 
-Nên có kiểm thử tích hợp cho ít nhất một branch hoặc tag có slash. Mục tiêu là xác minh cả API trực tiếp lẫn Config Client chọn được đúng revision.
+Have integration tests covering at least one branch or tag containing slashes. The goal is to verify that both direct API calls and Config Client select the right revision.
 
-Ví dụ kiểm tra thủ công trong môi trường test:
+Example manual check in a test environment:
 
 ~~~bash
-# Git ref thật: feature/checkout
+# Actual Git ref: feature/checkout
 curl --fail --show-error 'http://localhost:8888/order-service/test/feature(_)checkout'
 ~~~
 
-Nếu có thể tạo fixture Git cho kiểm thử, hãy đặt một giá trị dễ nhận biết trong từng label:
+If you can create a Git fixture for testing, place an easily recognizable value in each label:
 
 ~~~yaml
 config:
   revision-marker: feature-checkout
 ~~~
 
-Sau đó kiểm tra response có config.revision-marker=feature-checkout. Tạo thêm một label khác với marker khác để phát hiện trường hợp server vô tình trả cấu hình từ branch mặc định.
+Then verify the response contains config.revision-marker=feature-checkout. Create another label with a different marker to catch cases where the server accidentally returns configuration from the default branch.
 
-Với Config Client, khởi động context kiểm thử bằng spring.cloud.config.label=feature/checkout, rồi xác nhận giá trị được nạp đúng. Kiểm thử nên chạy cùng phiên bản Spring Cloud Config Client và Server mà hệ thống triển khai; không nên suy ra hành vi của một phiên bản chỉ từ kết quả của phiên bản khác.
+With Config Client, start a test context with spring.cloud.config.label=feature/checkout, then verify the expected value is loaded. Tests should run with the same Spring Cloud Config Client and Server versions deployed in production; do not infer the behavior of one version solely from results on another version.
 
-## 9. Quy ước vận hành cho Git label
+## 9. Operational Conventions for Git Labels
 
-Để giảm lỗi khi phát triển nhiều nhánh cấu hình, nhóm có thể thống nhất:
+To reduce errors when developing across multiple configuration branches, the team can standardize on:
 
-- Dùng tên branch có cấu trúc rõ ràng như feature/..., release/... hoặc hotfix/....
-- Ghi nhận Git ref thật trong tài liệu triển khai và pull request.
-- Khi gọi Config Server REST API trực tiếp, luôn chuyển slash thành (_).
-- Khi dùng Config Client, cấu hình Git label theo cách mà phiên bản client hỗ trợ; kiểm tra request khi nâng cấp hoặc đổi chế độ bootstrap.
-- Tránh tạo Git ref chứa nguyên chuỗi đặc biệt (_), vì nó được dùng làm ký hiệu thay slash trong path và có thể gây mơ hồ khi ánh xạ.
-- Ghi nhận label và commit SHA thực tế khi triển khai để có thể tái lập hoặc rollback.
-- Bảo vệ Config Server endpoint bằng xác thực, phân quyền và TLS; không để endpoint cấu hình mở công khai nếu không có kiểm soát.
+- Use clearly structured branch names such as feature/..., release/..., or hotfix/....
+- Record the real Git ref in deployment docs and pull requests.
+- When calling the Config Server REST API directly, always convert slashes to (_).
+- When using Config Client, configure the Git label in the way supported by the client version; test requests when upgrading or changing bootstrap mode.
+- Avoid creating Git refs containing the literal special sequence (_), as it is used as the path slash-replacement marker and can cause ambiguity during mapping.
+- Record the actual label and commit SHA on deployment to enable reproduction or rollback.
+- Protect Config Server endpoints with authentication, authorization, and TLS; do not leave configuration endpoints publicly open without controls.
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Vì sao branch feature/checkout không nên được đặt nguyên vào đoạn label của URL /{application}/{profile}/{label}?
-2. Với Git label release/2026/11, URL path phải dùng chuỗi nào?
-3. Token (_) có đổi tên branch trong Git hay chỉ thay đổi cách biểu diễn trong HTTP path?
-4. Khi nào bạn cần tự thay slash bằng (_) và khi nào Config Client có thể thực hiện bước chuyển đổi?
-5. Nếu request dùng đúng token nhưng vẫn không tìm thấy branch, cần kiểm tra những thành phần nào?
-6. Vì sao không nên mặc định dùng %2F để thay thế quy ước (_)?
+1. Why shouldn't the feature/checkout branch be placed raw into the label segment of the URL /{application}/{profile}/{label}?
+2. For Git label release/2026/11, what string must be used in the URL path?
+3. Does the (_) token rename the branch in Git or only change its HTTP path representation?
+4. When do you need to replace slashes with (_) manually, and when can Config Client perform that conversion?
+5. If a request uses the right token yet still cannot find the branch, which components should you inspect?
+6. Why shouldn't you default to using %2F instead of the (_) convention?
 
-Hãy tạo một branch thử nghiệm có tên feature/config-label-demo, thêm một thuộc tính nhận diện vào cấu hình, rồi gọi Config Server bằng URL chứa feature(_)config-label-demo. Sau đó khởi động Config Client với label tương ứng, kiểm tra giá trị nhận được và đối chiếu label/version trong response để xác nhận cả hai đường đi cùng trỏ đến một Git ref.
+Create a test branch named feature/config-label-demo, add an identifying property to the configuration, and call Config Server using a URL containing feature(_)config-label-demo. Then start Config Client with the corresponding label, verify the received value, and compare label/version in the response to confirm both paths point to the same Git ref.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config — Client: Locating Remote Configuration Resources](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [ConfigServerConfigDataLoader.java — Spring Cloud Config source](https://github.com/spring-cloud/spring-cloud-config/blob/main/spring-cloud-config-client/src/main/java/org/springframework/cloud/config/client/ConfigServerConfigDataLoader.java)
-

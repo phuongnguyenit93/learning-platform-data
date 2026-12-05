@@ -1,10 +1,10 @@
-# Tạo dữ liệu trước đúng thời điểm `@WithUserDetails` được xử lý
+# Seeding Data Before `@WithUserDetails` Is Processed
 
-## 1. Tình huống: tạo người dùng trong `@BeforeEach` nhưng test vẫn báo không tìm thấy
+## 1. Scenario: Creating the User in `@BeforeEach`, Yet the Test Still Reports Not Found
 
-Trong Spring Security Test, `@WithUserDetails` giúp viết một test chạy với **người dùng đã được tải từ `UserDetailsService`**, thay vì tự tạo principal có username và quyền bằng `@WithMockUser`.
+In Spring Security Test, `@WithUserDetails` lets you run a test with a **user loaded from `UserDetailsService`**, instead of fabricating a principal with a username and permissions via `@WithMockUser`.
 
-Một ca thường gặp là:
+A common case looks like this:
 
 ~~~java
 @BeforeEach
@@ -23,59 +23,59 @@ void canReadAuditLog() {
 }
 ~~~
 
-Mặc dù `@BeforeEach` đã có logic tạo `alice`, test có thể thất bại **trước khi chạy đến phương thức `setUp()`**. Nguyên nhân: thời điểm mặc định của `@WithUserDetails` là `TestExecutionEvent.TEST_METHOD`, nghĩa là `WithSecurityContextTestExecutionListener` dựng `SecurityContext` **trước callback `@BeforeEach` của JUnit Jupiter**.
+Even though `@BeforeEach` contains the logic to create `alice`, the test can fail **before `setUp()` even runs**. The reason: the default timing for `@WithUserDetails` is `TestExecutionEvent.TEST_METHOD`, meaning `WithSecurityContextTestExecutionListener` builds the `SecurityContext` **before JUnit Jupiter's `@BeforeEach` callback**.
 
-Đây là chủ đề trọng tâm của chương **Dữ liệu và cô lập** trong module `SPRING_SECURITY_TESTING`: kiểm thử xác thực, phân quyền và bảo vệ HTTP thực tế với Spring Security Test trên Servlet và Reactive. Muốn test ổn định, cần biết **ai tạo dữ liệu, khi nào tạo, ai đọc dữ liệu và khi nào dọn dữ liệu**.
+This is a core topic of the **Data and Isolation** chapter in the `SPRING_SECURITY_TESTING` module: testing real authentication, authorization, and HTTP protection with Spring Security Test on Servlet and Reactive applications. For reliable tests, you need to know **who creates the data, when it is created, who reads it, and when it is cleaned up**.
 
-Sau bài này, người học sẽ có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chính xác vòng đời `@WithUserDetails`, `@BeforeEach` và các callback của Spring Test.
-2. Dùng `setupBefore = TestExecutionEvent.TEST_EXECUTION` để cho phép fixture được tạo trong `@BeforeEach` trước khi Spring Security tải người dùng.
-3. Viết test với `InMemoryUserDetailsManager` và `StepVerifier`/`MockMvc` phù hợp mục tiêu.
-4. Lựa chọn giữa tạo dữ liệu tại `@BeforeEach`, `@BeforeAll`, `@Sql` hoặc fixture có sẵn.
-5. Tránh dữ liệu rò rỉ giữa các test, ảnh hưởng do transaction và lỗi khi chạy song song.
-6. Phân biệt **tải `UserDetails`** với **xác minh mật khẩu, JWT/OAuth2/OIDC hay một request HTTP thật**.
+1. Describe the exact lifecycle of `@WithUserDetails`, `@BeforeEach`, and Spring Test callbacks.
+2. Use `setupBefore = TestExecutionEvent.TEST_EXECUTION` to allow fixtures to be created in `@BeforeEach` before Spring Security loads the user.
+3. Write tests with `InMemoryUserDetailsManager` and `StepVerifier`/`MockMvc` tailored to the test objective.
+4. Choose between creating data in `@BeforeEach`, `@BeforeAll`, `@Sql`, or pre-existing fixtures.
+5. Prevent data leakage across tests, transaction side effects, and parallel execution failures.
+6. Distinguish **loading `UserDetails`** from **verifying passwords, JWT/OAuth2/OIDC, or a real HTTP request**.
 
-## 2. `@WithMockUser` khác `@WithUserDetails` thế nào?
+## 2. How Does `@WithMockUser` Differ from `@WithUserDetails`?
 
-| Cơ chế | Principal được tạo từ đâu? | Có gọi `UserDetailsService`? | Kiểm tra password thật? |
+| Mechanism | Where Is the Principal Created From? | Calls `UserDetailsService`? | Checks Real Password? |
 | --- | --- | --- | --- |
-| `@WithMockUser(username = "alice", roles = "AUDITOR")` | Spring Security Test tạo authentication giả theo annotation | Không | Không |
-| `@WithUserDetails("alice")` | Spring Security Test gọi `UserDetailsService.loadUserByUsername("alice")` rồi dựng authentication | **Có** | Không |
-| `MockMvc` gửi form login thật | Các authentication filters, manager và provider đã cấu hình | Có thể có, tùy cơ chế | Có, nếu thực sự dùng password authentication |
-| `WebTestClient` gửi HTTP Basic/Bearer thật | Security filter chain và authentication manager/decoder | Tùy cơ chế, có thể dùng reactive service | Có với Basic; JWT thì xác minh theo decoder/validator |
+| `@WithMockUser(username = "alice", roles = "AUDITOR")` | Spring Security Test builds a mock authentication from the annotation | No | No |
+| `@WithUserDetails("alice")` | Spring Security Test calls `UserDetailsService.loadUserByUsername("alice")` then builds authentication | **Yes** | No |
+| `MockMvc` submitting a real form login | Configured authentication filters, manager, and provider | Possibly, depending on mechanism | Yes, if actually using password authentication |
+| `WebTestClient` sending real HTTP Basic/Bearer | Security filter chain and authentication manager/decoder | Depends on mechanism; may use reactive service | Yes for Basic; JWT verifies via decoder/validator |
 
-`@WithUserDetails` hữu ích khi cần:
+`@WithUserDetails` is useful when you need to:
 
-- Kiểm tra quyền mà ứng dụng **thực sự cấp từ `UserDetailsService`**.
-- Sử dụng `UserDetails` tùy biến chứa ID, tenant, trạng thái tài khoản hoặc các thuộc tính nội bộ.
-- Tránh viết lại `roles`/`authorities` thủ công cho từng test.
+- Verify the authorities the application **actually grants from `UserDetailsService`**.
+- Use a custom `UserDetails` containing an ID, tenant, account status, or internal attributes.
+- Avoid manually repeating `roles`/`authorities` in every test.
 
-Tuy nhiên, `@WithUserDetails` **không nhập mật khẩu rồi đi qua cơ chế xác thực**. Nó gọi `loadUserByUsername` để lấy người dùng và đặt authentication cho test. Vì vậy, không dùng test thành công với `@WithUserDetails` để kết luận mật khẩu được hash đúng, tài khoản khóa bị từ chối lúc login, token JWT còn hạn hoặc OAuth2/OIDC đã xác minh IdP.
+However, `@WithUserDetails` **does not submit a password through the authentication mechanism**. It calls `loadUserByUsername` to fetch the user and sets the authentication for the test. Therefore, do not use a passing `@WithUserDetails` test to conclude that passwords are hashed properly, locked accounts are rejected at login, JWTs are unexpired, or OAuth2/OIDC verified the IdP.
 
-## 3. Vòng đời thực tế: sự khác nhau giữa `TEST_METHOD` và `TEST_EXECUTION`
+## 3. Actual Lifecycle: The Difference Between `TEST_METHOD` and `TEST_EXECUTION`
 
-Spring TestContext có các callback riêng. Với JUnit Jupiter và Spring Security Test listener mặc định, trình tự quan trọng là:
+Spring TestContext has its own callbacks. With JUnit Jupiter and the default Spring Security Test listener, the key sequence is:
 
 ~~~mermaid
 flowchart TD
-    A["Spring TestContext chuẩn bị test instance"] --> B["beforeTestMethod của TestExecutionListener"]
+    A["Spring TestContext prepares test instance"] --> B["TestExecutionListener beforeTestMethod"]
     B --> C["JUnit @BeforeEach"]
-    C --> D["beforeTestExecution của TestExecutionListener"]
-    D --> E["JUnit @Test: gọi method / HTTP assertions"]
+    C --> D["TestExecutionListener beforeTestExecution"]
+    D --> E["JUnit @Test: invoke method / HTTP assertions"]
     E --> F["afterTestExecution"]
     F --> G["JUnit @AfterEach"]
-    G --> H["afterTestMethod; Spring Security dọn context"]
+    G --> H["afterTestMethod; Spring Security clears context"]
 ~~~
 
-`WithSecurityContextTestExecutionListener` có thể tạo `SecurityContext` ở hai thời điểm:
+`WithSecurityContextTestExecutionListener` can create the `SecurityContext` at two points:
 
-| `@WithUserDetails.setupBefore` | Thời điểm Spring Security tải người dùng | Fixture nào có thể đã tồn tại? |
+| `@WithUserDetails.setupBefore` | When Spring Security Loads the User | Which Fixtures Can Already Exist? |
 | --- | --- | --- |
-| **`TestExecutionEvent.TEST_METHOD`** (mặc định) | Trong `beforeTestMethod` | Dữ liệu khởi tạo trước test, `@BeforeAll` hoặc một fixture được chuẩn bị sớm hơn listener |
-| **`TestExecutionEvent.TEST_EXECUTION`** | Trong `beforeTestExecution`, sau `@BeforeEach` | Bao gồm dữ liệu vừa tạo bởi `@BeforeEach` của test hiện tại |
+| **`TestExecutionEvent.TEST_METHOD`** (default) | During `beforeTestMethod` | Data initialized before the test, `@BeforeAll`, or a fixture prepared earlier than the listener |
+| **`TestExecutionEvent.TEST_EXECUTION`** | During `beforeTestExecution`, after `@BeforeEach` | Includes data just created by the current test's `@BeforeEach` |
 
-Với fixture được tạo trong `@BeforeEach`, giải pháp rõ ràng là:
+For fixtures created in `@BeforeEach`, the clear solution is:
 
 ~~~java
 import org.springframework.security.test.context.support.WithUserDetails;
@@ -86,36 +86,36 @@ import org.springframework.security.test.context.support.TestExecutionEvent;
     value = "alice",
     setupBefore = TestExecutionEvent.TEST_EXECUTION)
 void canReadAuditLog() {
-    // @BeforeEach đã tạo alice trước khi listener tải UserDetails.
+    // @BeforeEach already created alice before the listener loads UserDetails.
 }
 ~~~
 
-**Tại sao không chỉ di chuyển `@BeforeEach` lên phía trên annotation trong file?** Thứ tự **các dòng mã nguồn** không quyết định thứ tự callback. Spring Test và JUnit kích hoạt callback dựa trên vòng đời, không dựa trên vị trí khai báo phương thức.
+**Why not just move `@BeforeEach` above the annotation in the file?** The order of **lines in source code** does not determine callback order. Spring Test and JUnit trigger callbacks based on lifecycle, not method declaration position.
 
-### 3.1. Điều gì xảy ra khi test chạy?
+### 3.1. What Happens When the Test Runs?
 
-Giả sử `UserDetailsService.loadUserByUsername("alice")` chỉ trả về người dùng nếu dữ liệu đã được tạo. Với cấu hình mặc định:
+Suppose `UserDetailsService.loadUserByUsername("alice")` only returns a user if the data has been created. With the default configuration:
 
-1. Spring Security Test listener cố tải `alice` tại `beforeTestMethod`.
-2. Vì `@BeforeEach` chưa chạy, repository chưa có `alice`.
-3. `loadUserByUsername` ném `UsernameNotFoundException` hoặc service trả lỗi tương ứng.
-4. Test thất bại trước khi thực hiện assertion nghiệp vụ.
+1. Spring Security Test listener attempts to load `alice` at `beforeTestMethod`.
+2. Because `@BeforeEach` has not run yet, the repository does not contain `alice`.
+3. `loadUserByUsername` throws `UsernameNotFoundException` or the service returns the corresponding error.
+4. The test fails before executing business assertions.
 
-Khi đổi sang `TEST_EXECUTION`:
+When switched to `TEST_EXECUTION`:
 
-1. Spring gọi `beforeTestMethod` nhưng listener chưa tải user.
-2. JUnit chạy `@BeforeEach`: tạo `alice` trong store.
-3. Spring gọi `beforeTestExecution`: listener đọc `alice` từ `UserDetailsService`.
-4. Test chạy với `SecurityContext` chứa authentication của `alice`.
-5. Cuối test, Spring Security Test dọn context; việc xóa **dữ liệu fixture** vẫn là trách nhiệm riêng của test.
+1. Spring invokes `beforeTestMethod`, but the listener does not load the user yet.
+2. JUnit runs `@BeforeEach`: creates `alice` in the store.
+3. Spring invokes `beforeTestExecution`: the listener reads `alice` from `UserDetailsService`.
+4. The test executes with a `SecurityContext` holding `alice`'s authentication.
+5. At the end of the test, Spring Security Test clears the context; removing **fixture data** remains the test's own responsibility.
 
-**Điểm tinh tế:** `@WithUserDetails` tải một snapshot `UserDetails` ở thời điểm setup. Nếu sửa quyền hoặc xóa user **sau khi** authentication đã được tạo, `SecurityContext` trong test không tự động được tải lại từ repository.
+**Subtle point:** `@WithUserDetails` loads a `UserDetails` snapshot at setup time. If you modify authorities or delete the user **after** the authentication is built, the `SecurityContext` in the test is not automatically reloaded from the repository.
 
-## 4. Ví dụ tự chứa: `InMemoryUserDetailsManager` và method security
+## 4. Self-Contained Example: `InMemoryUserDetailsManager` and Method Security
 
-Đây là ví dụ phù hợp để hiểu thời điểm setup mà không cần database hay HTTP server.
+This is an ideal example to understand setup timing without needing a database or HTTP server.
 
-### 4.1. Cấu hình `UserDetailsService` và service cần phân quyền
+### 4.1. Configuring `UserDetailsService` and the Secured Service
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -130,7 +130,7 @@ class FixtureSecurityConfig {
 
     @Bean("userDetailsService")
     InMemoryUserDetailsManager userDetailsService() {
-        // Cố tình để rỗng: test sẽ tạo user trong @BeforeEach.
+        // Intentionally empty: tests will create users in @BeforeEach.
         return new InMemoryUserDetailsManager();
     }
 
@@ -141,7 +141,7 @@ class FixtureSecurityConfig {
 }
 ~~~
 
-Service dùng authority `AUDIT_READ` và đọc principal hiện tại:
+The service requires the `AUDIT_READ` authority and reads the current principal:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -159,9 +159,9 @@ class AuditService {
 }
 ~~~
 
-`@EnableMethodSecurity` giúp Spring đăng ký các advisor/proxy áp dụng `@PreAuthorize`. Test phải **inject bean `AuditService` từ Spring**, không tự gọi `new AuditService()` rồi kỳ vọng method security được thực thi.
+`@EnableMethodSecurity` instructs Spring to register the advisors/proxies that enforce `@PreAuthorize`. Tests must **inject the `AuditService` bean from Spring**, rather than calling `new AuditService()` and expecting method security to run.
 
-### 4.2. Test có fixture được tạo đúng lúc
+### 4.2. Test with Fixtures Created at the Right Time
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -188,7 +188,7 @@ class WithUserDetailsTimingTests {
 
     @BeforeEach
     void createFixtureUsers() {
-        // Chủ động làm sạch nếu test context tái sử dụng store.
+        // Proactively clean up in case the test context reuses the store.
         deleteIfPresent("alice");
         deleteIfPresent("bob");
 
@@ -234,16 +234,16 @@ class WithUserDetailsTimingTests {
 }
 ~~~
 
-Hai test kiểm tra những điều riêng biệt:
+The two tests verify distinct behaviors:
 
-- `alice` tồn tại ở thời điểm listener tải user, có `AUDIT_READ` nên được phép gọi service.
-- `bob` cũng tồn tại và được tải thành công, nhưng chỉ có `PROFILE_READ` nên **bị từ chối bởi method security**, không phải do thiếu dữ liệu.
+- `alice` exists when the listener loads the user and has `AUDIT_READ`, so she is allowed to call the service.
+- `bob` also exists and is loaded successfully, but only holds `PROFILE_READ`, so he is **denied by method security**, not because of missing data.
 
-Việc có một **ca tải thành công nhưng thiếu quyền** giúp phân biệt lỗi setup fixture với lỗi authorization. Nếu chỉ có test user không tồn tại, bạn không biết policy có thực sự được chạy hay chưa.
+Having a **case where loading succeeds but permission is lacking** helps separate fixture setup bugs from authorization bugs. If you only test a non-existent user, you cannot tell whether the policy actually ran.
 
-### 4.3. Vì sao phải chỉ định `userDetailsServiceBeanName`?
+### 4.3. Why Specify `userDetailsServiceBeanName`?
 
-`@WithUserDetails` có thể tìm `UserDetailsService` theo cấu hình mặc định. Khi application có nhiều `UserDetailsService`, việc chỉ rõ bean name làm test bớt mơ hồ:
+`@WithUserDetails` can look up `UserDetailsService` by default configuration. When an application defines multiple `UserDetailsService` beans, specifying the bean name removes ambiguity:
 
 ~~~java
 @WithUserDetails(
@@ -252,11 +252,11 @@ Việc có một **ca tải thành công nhưng thiếu quyền** giúp phân bi
     setupBefore = TestExecutionEvent.TEST_EXECUTION)
 ~~~
 
-Nếu test có nhiều data source, tenant hoặc user-detail services, đừng để test tình cờ đọc sai store. Cần kiểm tra đúng bean mà luồng authorization liên quan thực tế sử dụng.
+If tests involve multiple data sources, tenants, or user-detail services, do not let a test accidentally read from the wrong store. Make sure it queries the exact bean used by the relevant authorization flow.
 
-## 5. Ví dụ sai để nhận diện lỗi thời điểm
+## 5. Failing Example to Recognize Timing Bugs
 
-Trong cùng lớp test và fixture tạo trong `@BeforeEach`, đoạn sau là **anti-pattern**:
+In the same test class with fixtures created in `@BeforeEach`, the following snippet is an **anti-pattern**:
 
 ~~~java
 @Test
@@ -268,25 +268,25 @@ void flakyOrFailingSetup() {
 }
 ~~~
 
-Vì không chỉ định `setupBefore`, Spring Security Test dùng `TEST_METHOD`. Nếu store đang rỗng khi `beforeTestMethod` chạy, user chưa tồn tại và test thất bại; nếu một test trước đó tình cờ để lại `alice`, test có thể xanh, tạo **thất bại phụ thuộc thứ tự**.
+Because `setupBefore` is omitted, Spring Security Test defaults to `TEST_METHOD`. If the store is empty when `beforeTestMethod` runs, the user does not exist yet and the test fails; if an earlier test happened to leave `alice` behind, the test might pass, creating an **order-dependent failure**.
 
-Đừng chữa bằng cách bắt `UsernameNotFoundException` rồi bỏ qua assertion. Đây không phải lỗi cần được lờ đi; test phải bảo đảm dữ liệu tồn tại **trước thời điểm listener tải**.
+Do not work around this by catching `UsernameNotFoundException` and skipping the assertion. That is not an error to ignore; the test must ensure the data exists **before the listener loads it**.
 
-### 5.1. Không phải mọi dữ liệu đều nên tạo ở `@BeforeEach`
+### 5.1. Not All Data Should Be Created in `@BeforeEach`
 
-Giữ `setupBefore = TEST_METHOD` vẫn đúng nếu người dùng đã tồn tại trước `beforeTestMethod`, chẳng hạn:
+Keeping `setupBefore = TEST_METHOD` is still right if the user already exists before `beforeTestMethod`, such as:
 
-- Fixture được nạp khi tạo Spring test context, trước mỗi test.
-- Người dùng có sẵn từ test dataset độc lập, ổn định.
-- Dữ liệu được tạo bằng một callback sớm hơn `beforeTestMethod` và không phụ thuộc test khác.
+- Fixtures populated when creating the Spring test context, prior to each test.
+- Users already present from an independent, stable test dataset.
+- Data created by a callback earlier than `beforeTestMethod` with no dependency on other tests.
 
-Không bắt buộc mọi test đổi sang `TEST_EXECUTION`. Quyết định phụ thuộc vòng đời tạo fixture và loại dữ liệu cần kiểm thử.
+You do not have to switch every test to `TEST_EXECUTION`. The choice depends on the fixture lifecycle and the kind of data under test.
 
-## 6. Khi dùng cơ sở dữ liệu thay vì store trong bộ nhớ
+## 6. When Using a Database Instead of an In-Memory Store
 
-Ở ứng dụng thật, `UserDetailsService` thường truy vấn database, LDAP, hoặc tích hợp kho danh tính riêng. Với Spring Security JDBC user store thông thường, bạn có thể có các bảng `users` và `authorities`; một `JdbcUserDetailsManager` hoặc `JdbcDaoImpl` đọc các hàng đó.
+In real applications, `UserDetailsService` typically queries a database, LDAP, or a dedicated identity store. With the standard Spring Security JDBC user store, you might have `users` and `authorities` tables; a `JdbcUserDetailsManager` or `JdbcDaoImpl` reads those rows.
 
-Trong môi trường test có schema chuẩn và `JdbcUserDetailsManager` được cấu hình, fixture có thể được tạo bằng `JdbcTemplate` ở `@BeforeEach`:
+In a test environment with the standard schema and a configured `JdbcUserDetailsManager`, fixtures can be created via `JdbcTemplate` in `@BeforeEach`:
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -325,9 +325,9 @@ class JdbcUserFixture {
 }
 ~~~
 
-Đoạn code **giả định schema Spring Security JDBC tương ứng đã tồn tại** và application đã đăng ký `UserDetailsService` đọc từ các bảng đó. Đây là một lựa chọn fixture, không phải yêu cầu tạo thêm schema/file mới cho bài học.
+This snippet **assumes the corresponding Spring Security JDBC schema already exists** and the application registered a `UserDetailsService` reading from those tables. It is a fixture option, not a requirement to create additional schemas/files for this lesson.
 
-Test sử dụng cùng database cần chỉ rõ service:
+Tests using the same database should explicitly reference the service:
 
 ~~~java
 @Test
@@ -336,23 +336,23 @@ Test sử dụng cùng database cần chỉ rõ service:
     userDetailsServiceBeanName = "databaseUserDetailsService",
     setupBefore = TestExecutionEvent.TEST_EXECUTION)
 void loadsDatabaseUserCreatedInBeforeEach() {
-    // Gọi bean hoặc HTTP endpoint được bảo vệ bằng AUDIT_READ.
+    // Call a bean or HTTP endpoint protected by AUDIT_READ.
 }
 ~~~
 
-Tên `databaseUserDetailsService` phải khớp **bean thật** trong dự án; đừng sao chép tên minh họa rồi giả định Spring Boot tự tạo bean ấy.
+The name `databaseUserDetailsService` must match a **real bean** in the project; do not copy the illustrative name assuming Spring Boot creates that bean automatically.
 
-Nếu repository dùng JPA, MongoDB hoặc một user-details adapter tùy biến, ý tưởng không đổi: tạo và flush dữ liệu đúng lúc, xác nhận service nhìn thấy nó, rồi mới để listener tải `UserDetails`.
+If the repository uses JPA, MongoDB, or a custom user-details adapter, the idea is identical: create and flush the data at the right time, confirm the service sees it, and only then let the listener load `UserDetails`.
 
-### 6.1. Tạo dữ liệu nhưng quên flush
+### 6.1. Creating Data but Forgetting to Flush
 
-Với ORM/JPA, gọi `repository.save(...)` chưa luôn đồng nghĩa mọi truy vấn qua transaction/connection khác sẽ nhìn thấy thay đổi. Trong test dùng cùng transaction, ORM có thể flush trước truy vấn; trong test khác transaction hoặc qua HTTP server thật, cần quan tâm cả flush **và commit**.
+With ORM/JPA, calling `repository.save(...)` does not always guarantee that queries in another transaction/connection will see the change. In tests sharing the same transaction, the ORM may flush before querying; in cross-transaction tests or over a real HTTP server, you must consider both flush **and commit**.
 
-Đừng cố giải quyết mọi lỗi bằng `flush()`: **flush không tương đương commit**. Nếu request chạy ở transaction khác thì dữ liệu chưa commit vẫn có thể vô hình, bất kể đã flush trong test.
+Do not try to fix every bug with `flush()`: **flush is not the same as commit**. If the request runs in a different transaction, uncommitted data remains invisible regardless of flushing in the test.
 
-## 7. `@Sql` và thứ tự Spring Test listeners
+## 7. `@Sql` and Spring Test Listener Ordering
 
-Spring Test có `@Sql` để chuẩn bị/thu hồi dữ liệu SQL theo phase. Ví dụ khi dự án **đã có sẵn** script fixture:
+Spring Test provides `@Sql` to prepare/clean up SQL data by phase. Example when a project **already has** a fixture script:
 
 ~~~java
 @Sql(
@@ -367,24 +367,24 @@ void usesSqlSeededUser() {
 }
 ~~~
 
-Đoạn này có tính minh họa: cần có script thật trong classpath, schema tương ứng và `UserDetailsService` trỏ đến database đó. Bài học hiện tại **không tạo hoặc đọc một SQL fixture bổ sung**.
+This snippet is illustrative: it requires a real script on the classpath, the matching schema, and a `UserDetailsService` pointing to that database. This lesson **does not create or read an extra SQL fixture**.
 
-`SqlScriptsTestExecutionListener` thường xử lý `@Sql` ở phase `BEFORE_TEST_METHOD`. Với `@WithUserDetails(setupBefore = TEST_EXECUTION)`, thời điểm tải user rõ ràng nằm **sau `@BeforeEach`** và sau các thao tác `BEFORE_TEST_METHOD` đã hoàn tất.
+`SqlScriptsTestExecutionListener` normally processes `@Sql` in the `BEFORE_TEST_METHOD` phase. With `@WithUserDetails(setupBefore = TEST_EXECUTION)`, the user-loading time clearly falls **after `@BeforeEach`** and after `BEFORE_TEST_METHOD` operations have completed.
 
-Trong một số cấu hình phổ biến, `@Sql(BEFORE_TEST_METHOD)` cũng chạy trước `@WithUserDetails` mặc định nhờ thứ tự listeners. Tuy nhiên không nên dựa một cách vô điều kiện vào kết quả đó nếu test có:
+In several common configurations, `@Sql(BEFORE_TEST_METHOD)` also runs before the default `@WithUserDetails` thanks to listener ordering. However, do not rely unconditionally on that outcome if tests use:
 
-- `@TestExecutionListeners` tùy biến hoặc thay thế listeners mặc định.
-- `@SqlConfig` riêng với transaction manager khác.
-- Script SQL phụ thuộc lifecycle của application hoặc context.
-- Nhiều data sources có transaction và schema khác nhau.
+- Custom `@TestExecutionListeners` or replacing the default listeners.
+- A dedicated `@SqlConfig` with a different transaction manager.
+- SQL scripts tied to the application or context lifecycle.
+- Multiple data sources with different transactions and schemas.
 
-**Quy tắc dễ hiểu và ổn định:** nếu dữ liệu phải được tạo bằng `@BeforeEach`, chọn `TEST_EXECUTION`. Nếu muốn dùng `@Sql`, xác nhận chính xác phase chạy script, schema, transaction và listener đang kích hoạt trong dự án.
+**Clear and reliable rule:** if data must be created in `@BeforeEach`, choose `TEST_EXECUTION`. If you want to use `@Sql`, verify the exact script execution phase, schema, transaction, and active listeners in the project.
 
-### 7.1. Đừng vô tình tắt listener của Spring Security
+### 7.1. Do Not Accidentally Disable Spring Security's Listener
 
-Khi tự khai báo `@TestExecutionListeners`, chế độ thay thế danh sách mặc định có thể làm mất `WithSecurityContextTestExecutionListener`. Khi đó `@WithUserDetails` không được xử lý như mong đợi, hoặc context không được thiết lập/thu hồi đúng.
+When declaring `@TestExecutionListeners` yourself, the mode that replaces the default list can drop `WithSecurityContextTestExecutionListener`. Then `@WithUserDetails` will not be processed as expected, or the context will not be set up/cleared properly.
 
-Nếu cần thêm listener tùy biến, ưu tiên merge với defaults:
+If you need to add a custom listener, prefer merging with defaults:
 
 ~~~java
 @TestExecutionListeners(
@@ -392,24 +392,24 @@ Nếu cần thêm listener tùy biến, ưu tiên merge với defaults:
     mergeMode = TestExecutionListeners.MergeMode.MERGE_WITH_DEFAULTS)
 ~~~
 
-Trong ví dụ trên, `CustomFixtureListener` là một listener **do dự án tự định nghĩa**; chỉ dùng annotation này khi thật sự cần. Không thêm listener chỉ để vượt qua vấn đề có thể giải bằng `setupBefore = TEST_EXECUTION`.
+In the example above, `CustomFixtureListener` is a **project-defined** listener; only use this annotation when genuinely needed. Do not add a listener merely to work around an issue solvable with `setupBefore = TEST_EXECUTION`.
 
-## 8. Test transaction, rollback và giới hạn dữ liệu nhìn thấy
+## 8. Test Transactions, Rollback, and Data Visibility Limits
 
-`@Transactional` trong Spring Test thường mở một **test-managed transaction** cho từng phương thức test. Các thao tác trong `@BeforeEach` có thể tham gia transaction đó, và sau test dữ liệu có thể được rollback.
+`@Transactional` in Spring Test normally opens a **test-managed transaction** for each test method. Operations in `@BeforeEach` can join that transaction, and after the test the data can be rolled back.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish the following:
 
-| Bối cảnh | Dữ liệu mới tạo trong `@BeforeEach` có thể thấy? | Cách cô lập |
+| Context | Is Data Newly Created in `@BeforeEach` Visible? | Isolation Approach |
 | --- | --- | --- |
-| `@WithUserDetails(TEST_EXECUTION)` tải user cùng test thread/transaction | Thường có, nếu cùng datasource và transaction phù hợp | Rollback hoặc cleanup |
-| Gọi bean Spring trực tiếp trong test | Thường có, với transaction tương ứng | Rollback, fixture riêng |
-| `MockMvc` qua mock Servlet request trong cùng luồng thực thi test | Có thể cùng transaction của test trong cấu hình thông thường | Xác nhận transaction boundary |
-| `@SpringBootTest(RANDOM_PORT)` gửi HTTP thật | Server xử lý ở thread/transaction khác; **không thấy dữ liệu chưa commit** theo isolation thông thường | Commit fixture trước request; cleanup độc lập |
-| Reactive WebFlux xử lý bất đồng bộ | Ngữ cảnh transaction và thread phụ thuộc Reactive transaction manager/pipeline | Kiểm soát transaction, fixture đã commit |
-| User store nằm ở dịch vụ ngoài | Phụ thuộc kết nối và state của dịch vụ | Fixture có namespace riêng và cleanup đáng tin |
+| `@WithUserDetails(TEST_EXECUTION)` loading user on the same test thread/transaction | Usually yes, if using the same datasource and matching transaction | Rollback or cleanup |
+| Calling a Spring bean directly in the test | Usually yes, with matching transaction | Rollback, dedicated fixtures |
+| `MockMvc` via mock Servlet request on the same test execution thread | Can share the test's transaction in standard setups | Verify transaction boundaries |
+| `@SpringBootTest(RANDOM_PORT)` sending real HTTP | Server runs on a different thread/transaction; **cannot see uncommitted data** under standard isolation | Commit fixture before request; independent cleanup |
+| Reactive WebFlux asynchronous processing | Transaction context and threads depend on Reactive transaction manager/pipeline | Control transactions, committed fixtures |
+| User store in an external service | Depends on service connection and state | Namespaced fixtures and reliable cleanup |
 
-Một lỗi dễ gặp:
+A common pitfall:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -417,62 +417,62 @@ Một lỗi dễ gặp:
 class RealHttpUserTests {
     @BeforeEach
     void createUser() {
-        // Ghi user trong transaction của thread test, chưa commit.
+        // Writes user in test thread's transaction, not yet committed.
     }
 
     @Test
     void loginOverHttp() {
-        // HTTP server có transaction khác, có thể không thấy user.
+        // HTTP server has a different transaction and may not see the user.
     }
 }
 ~~~
 
-**Nguyên tắc:** rollback của test không tự động áp dụng cho các giao dịch do server HTTP thật thực hiện ở thread khác. Khi test cần đi qua network boundary, hãy chuẩn bị fixture **đã commit** (bằng transaction setup tách biệt phù hợp), sau đó dọn bằng lệnh/tài khoản fixture tương ứng. Đừng gắn `@Commit` tràn lan để chữa test chập chờn mà không có kế hoạch cleanup.
+**Principle:** test rollback does not automatically apply to transactions executed by a real HTTP server on another thread. When a test crosses a network boundary, prepare **committed** fixtures (using a separate setup transaction as appropriate), then clean up using the corresponding command/fixture account. Do not sprinkle `@Commit` everywhere to patch flaky tests without a cleanup plan.
 
-### 8.1. Chú ý dữ liệu bên ngoài transaction
+### 8.1. Watch Out for Data Outside Transactions
 
-Việc tạo user trong `InMemoryUserDetailsManager`, Redis, cache, một mock identity service hoặc hệ thống LDAP thử nghiệm **không được rollback bởi transaction của JDBC/JPA**. Phải tự dọn dữ liệu, thay thế instance, hoặc dùng fixture có vòng đời được quản lý rõ ràng.
+Creating users in `InMemoryUserDetailsManager`, Redis, caches, a mock identity service, or a test LDAP server **is not rolled back by JDBC/JPA transactions**. You must clean up data manually, replace the instance, or use fixtures with an explicitly managed lifecycle.
 
-Ngược lại, xóa user khỏi database sau test không đồng nghĩa principal đã được xóa khỏi các session đang tồn tại; những session/authentication test cần được xử lý riêng.
+Conversely, deleting a user from the database after a test does not mean the principal has been removed from active sessions; session/authentication tests must be handled separately.
 
-## 9. Cô lập dữ liệu để không có test phụ thuộc thứ tự
+## 9. Isolating Data So Tests Have No Order Dependencies
 
-Spring TestContext thường **cache application context** để giảm thời gian khởi động. Các bean in-memory, cache và datasource được nạp trong context ấy có thể được tái sử dụng giữa nhiều test methods hoặc test classes.
+Spring TestContext normally **caches the application context** to cut startup time. In-memory beans, caches, and datasources loaded in that context may be reused across multiple test methods or test classes.
 
-Nếu test A tạo `alice` mà không dọn, test B dùng `@WithUserDetails("alice")` mặc định có thể xanh dù không hề tự tạo fixture. Khi chạy riêng test B, nó lại thất bại. Đây là lỗi **order-dependence** đặc trưng của dữ liệu test.
+If test A creates `alice` without cleaning up, test B using default `@WithUserDetails("alice")` might pass despite never creating its own fixture. When test B runs in isolation, it fails. This is a classic test-data **order-dependence** bug.
 
-Các nguyên tắc áp dụng:
+Applicable principles:
 
-1. Mỗi test tự chuẩn bị dữ liệu cần thiết, hoặc khai báo rõ fixture chung bất biến.
-2. Dùng username/ID chuyên biệt cho fixture (`alice-security-case-01`) để tránh va chạm với dữ liệu khác.
-3. Dọn dữ liệu theo thứ tự an toàn (authorities/quan hệ phụ thuộc trước users nếu schema yêu cầu).
-4. Không dựa vào test chạy trước để tạo user hoặc authority.
-5. Tách kiểm thử dữ liệu và kiểm thử phân quyền: thêm ca user tồn tại nhưng thiếu authority.
-6. Giữ quyền tối thiểu trong fixture; đừng cấp `ROLE_ADMIN` cho mọi test để “dễ xanh”.
-7. Kiểm soát session, cache và authentication của test; dọn database không tự xóa `SecurityContext` đã được đặt.
+1. Each test prepares its own required data, or explicitly declares shared immutable fixtures.
+2. Use dedicated fixture usernames/IDs (`alice-security-case-01`) to avoid collisions with other data.
+3. Clean up data in a safe order (authorities/dependent relations before users if the schema requires it).
+4. Never rely on a prior test to create users or authorities.
+5. Separate data tests from authorization tests: include a case where the user exists but lacks the authority.
+6. Grant least privilege in fixtures; do not assign `ROLE_ADMIN` to every test just to "make it pass easily".
+7. Control test sessions, caches, and authentication; cleaning the database does not automatically clear an already-populated `SecurityContext`.
 
-### 9.1. Test chạy song song cần chiến lược rõ ràng
+### 9.1. Parallel Tests Need an Explicit Strategy
 
-`@BeforeEach`/`@AfterEach` không phải cơ chế đồng bộ nếu hai test chạy đồng thời và cùng sửa `users["alice"]`:
+`@BeforeEach`/`@AfterEach` is not a synchronization mechanism if two tests run concurrently and both modify `users["alice"]`:
 
 ~~~text
-Test A: tạo alice có AUDIT_READ
-Test B: xóa alice, tạo alice có PROFILE_READ
-Test A: listener tải alice → có quyền của B hoặc không còn user
+Test A: creates alice with AUDIT_READ
+Test B: deletes alice, creates alice with PROFILE_READ
+Test A: listener loads alice → gets B's authorities or user is gone
 ~~~
 
-Vì `@WithUserDetails` dùng username tĩnh trong annotation, tạo một username động hoàn toàn ngẫu nhiên **cho mỗi lần chạy** không thuận tiện. Các lựa chọn hợp lý:
+Because `@WithUserDetails` takes a static username in the annotation, generating a completely random dynamic username **per run** is inconvenient. Practical options include:
 
-- Dùng một username **riêng cho từng test method** đã biết trước.
-- Dùng một test database/schema hoặc in-memory service instance riêng cho lớp test cần cô lập cao.
-- Tắt thực thi song song **cho nhóm test dùng chung mutable fixture**, hoặc khóa tài nguyên test dùng chung theo quy định của JUnit.
-- Dùng `@DirtiesContext` khi thật sự cần dựng lại context, chấp nhận chi phí khởi tạo lớn; đây không nên là giải pháp đầu tiên cho dữ liệu không được dọn.
+- Use a known **unique username per test method**.
+- Use a dedicated test database/schema or in-memory service instance for test classes needing strict isolation.
+- Disable parallel execution **for the test group sharing mutable fixtures**, or lock shared test resources using JUnit's resource locks.
+- Use `@DirtiesContext` when rebuilding the context is genuinely required, accepting the heavy startup cost; this should not be the first resort for uncleaned data.
 
-Chỉ dùng `@BeforeEach` xóa rồi tạo lại cùng user chưa đủ bảo đảm an toàn trong **parallel execution**. Test ổn định khi chạy tuần tự vẫn có thể race khi chạy song song.
+Merely deleting and recreating the same user in `@BeforeEach` does not guarantee safety under **parallel execution**. Tests that are stable sequentially can still race when run in parallel.
 
-## 10. `@WithUserDetails` có ý nghĩa gì với `MockMvc`?
+## 10. What Does `@WithUserDetails` Mean with `MockMvc`?
 
-Đối với ứng dụng Servlet, `MockMvc` có thể kiểm tra HTTP security cùng với `@WithUserDetails`. Giả sử có controller:
+For Servlet applications, `MockMvc` can verify HTTP security alongside `@WithUserDetails`. Suppose we have a controller:
 
 ~~~java
 @RestController
@@ -491,7 +491,7 @@ class AuditController {
 }
 ~~~
 
-Một test Spring Boot với MockMvc, đã nạp controller, security filters và `UserDetailsService`:
+A Spring Boot test with MockMvc loading the controller, security filters, and `UserDetailsService`:
 
 ~~~java
 @SpringBootTest
@@ -534,19 +534,19 @@ class AuditHttpSecurityTests {
 }
 ~~~
 
-Ví dụ sử dụng `@AutoConfigureMockMvc` để tích hợp filter chain của ứng dụng. Với `MockMvcBuilders.webAppContextSetup(...)` thủ công, cần áp dụng `springSecurity()` và hỗ trợ test security context phù hợp. Thêm imports của JUnit, Spring Boot Test, `MockMvcRequestBuilders.get` và `MockMvcResultMatchers` tương ứng.
+This example uses `@AutoConfigureMockMvc` to integrate the application's filter chain. With manual `MockMvcBuilders.webAppContextSetup(...)`, you must apply `springSecurity()` and enable the appropriate test security context support. Add the corresponding imports for JUnit, Spring Boot Test, `MockMvcRequestBuilders.get`, and `MockMvcResultMatchers`.
 
-Ở ca này, authentication được **listener đặt sẵn** cho MockMvc request; test không chứng minh form login hay HTTP Basic đã kiểm tra password. Nó chứng minh Spring MVC/security filters và quyền ứng dụng chấp nhận một principal được tải từ `UserDetailsService`.
+In this case, authentication is **pre-populated by the listener** for the MockMvc request; the test does not prove that form login or HTTP Basic checked the password. It proves that Spring MVC/security filters and application permissions accept a principal loaded from `UserDetailsService`.
 
-Nếu ứng dụng dùng form login và muốn kiểm tra **mật khẩu hoặc session login thật**, cần một test riêng gửi form credentials và CSRF token qua `MockMvc`, không dựa vào `@WithUserDetails` để coi như đã login thật.
+If the application uses form login and you want to test **real passwords or session login**, write a separate test submitting form credentials and a CSRF token via `MockMvc`, rather than treating `@WithUserDetails` as a real login.
 
-## 11. Điều gì thay đổi với WebFlux và `WebTestClient`?
+## 11. What Changes with WebFlux and `WebTestClient`?
 
-Trong Reactive, Spring Security truyền authentication qua **Reactor Context**. Spring Security Test hỗ trợ `@WithMockUser` và các test mutators như `mockUser()`, `mockJwt()` và `mockOidcLogin()` cho `WebTestClient` gắn mock WebFlux context.
+In Reactive applications, Spring Security propagates authentication through the **Reactor Context**. Spring Security Test supports `@WithMockUser` and test mutators like `mockUser()`, `mockJwt()`, and `mockOidcLogin()` for `WebTestClient` to attach a mock WebFlux context.
 
-`@WithUserDetails` được thiết kế để gọi một **`UserDetailsService` đồng bộ**. Đừng mặc định nó tự gọi `ReactiveUserDetailsService.findByUsername(...)` của ứng dụng WebFlux: đó là interface khác. Nếu ứng dụng chỉ có `ReactiveUserDetailsService`, cần chọn một chiến lược test phù hợp với cơ chế Reactive đang dùng.
+`@WithUserDetails` is designed to call a **synchronous `UserDetailsService`**. Do not assume it automatically calls a WebFlux application's `ReactiveUserDetailsService.findByUsername(...)`: that is a different interface. If the application only provides a `ReactiveUserDetailsService`, pick a testing strategy suited to the Reactive mechanism in use.
 
-Ví dụ kiểm tra **policy** Reactive bằng danh tính giả:
+Example verifying a Reactive **policy** with a mock identity:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -560,9 +560,9 @@ webTestClient.mutateWith(mockUser("alice")
     .expectStatus().isOk();
 ~~~
 
-Ví dụ trên chỉ đúng khi test đang có WebFlux route và `SecurityWebFilterChain` tương ứng, và WebTestClient đã được tích hợp Spring Security Test (chẳng hạn thông qua `bindToApplicationContext(...).apply(springSecurity())`). Nó **không** chứng minh người dùng được tìm thấy trong `ReactiveUserDetailsService`.
+This example only holds when the test has the matching WebFlux route and `SecurityWebFilterChain`, and `WebTestClient` is integrated with Spring Security Test (for example via `bindToApplicationContext(...).apply(springSecurity())`). It does **not** prove the user was found in `ReactiveUserDetailsService`.
 
-Muốn kiểm tra Reactive authentication thực tế, cấu hình `ReactiveUserDetailsService`/`ReactiveAuthenticationManager` thật rồi gửi HTTP Basic credentials đến endpoint:
+To test real Reactive authentication, configure a real `ReactiveUserDetailsService`/`ReactiveAuthenticationManager` and send HTTP Basic credentials to the endpoint:
 
 ~~~java
 webTestClient.get()
@@ -573,95 +573,95 @@ webTestClient.get()
     .expectStatus().isOk();
 ~~~
 
-Thêm ca password sai mong đợi `401` theo HTTP Basic entry point. Test đó mới kiểm tra luồng xác thực Reactive đang dùng `ReactiveUserDetailsService`, thay vì dùng annotation tạo sẵn authentication.
+Add a wrong-password case expecting `401` per the HTTP Basic entry point. Only that test exercises the Reactive authentication flow using `ReactiveUserDetailsService`, rather than using an annotation to pre-build authentication.
 
-Khi test `WebTestClient.bindToServer()` qua `RANDOM_PORT`, `@WithUserDetails` trong thread JUnit cũng không thể **tự chuyển authentication qua network**. Phải gửi headers, cookies hoặc bearer token thật theo cơ chế của server.
+When testing `WebTestClient.bindToServer()` over `RANDOM_PORT`, `@WithUserDetails` on the JUnit thread also cannot **transmit authentication across the network**. You must send real headers, cookies, or bearer tokens matching the server's mechanism.
 
-## 12. Các tình huống lỗi và cách khoanh vùng
+## 12. Failure Scenarios and Triage
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `UsernameNotFoundException` dù `@BeforeEach` có createUser | `@WithUserDetails` được xử lý ở `TEST_METHOD`, trước `@BeforeEach` | Đặt `setupBefore = TEST_EXECUTION` |
-| Test chỉ xanh khi chạy cả lớp, chạy riêng thất bại | Dựa vào user do test trước tạo | Fixture độc lập và cleanup |
-| Test chạy song song lúc xanh lúc đỏ | Hai test dùng chung username/store mutable | Username riêng, context/database tách hoặc quản lý parallel |
-| `@WithUserDetails` tìm sai `UserDetailsService` | Có nhiều beans hoặc bean name chưa đúng | Đặt `userDetailsServiceBeanName` chính xác |
-| User được tải nhưng vẫn nhận `403` | Authorities không đủ, `@PreAuthorize` từ chối | Kiểm tra quyền thực trả từ service |
-| Test load user được nhưng login thật vẫn lỗi | Annotation bỏ qua password authentication | Thêm test login đúng/sai mật khẩu |
-| `@Transactional` đã save, HTTP thật vẫn không thấy user | Test transaction chưa commit, server dùng transaction khác | Seed và commit fixture trước HTTP request |
-| `save()` JPA không giúp test khác thấy user | Flush/commit chưa phù hợp | Xác nhận transaction boundaries; đừng nhầm flush với commit |
-| `@Sql` đã chạy nhưng listener vẫn không thấy dữ liệu | Sai data source, phase, listener order hoặc transaction | Kiểm tra `@Sql` setup và chọn thời điểm setup tường minh |
-| Test context không áp dụng `@WithUserDetails` | Spring Security listener bị loại khi tùy biến `@TestExecutionListeners` | Merge với default listeners |
-| User bị xóa ở `@AfterEach` nhưng test khác vẫn thấy | Cache, session hoặc fixture khác còn tồn tại | Dọn đúng store/cache và cô lập test |
-| `@WithUserDetails` dùng trong Reactive không tải được user | Ứng dụng chỉ cung cấp `ReactiveUserDetailsService` | Test bằng `mockUser()` cho policy hoặc HTTP Basic thật cho reactive lookup |
-| `MockMvc` controller không thấy test principal | Spring Security test context chưa được tích hợp đúng | Dùng `@AutoConfigureMockMvc` hoặc `springSecurity()` đúng |
-| Test thiếu quyền trả 200 | Method security chưa bật, service không đi qua proxy | Bật `@EnableMethodSecurity` và test ca âm |
+| `UsernameNotFoundException` even though `@BeforeEach` has `createUser` | `@WithUserDetails` runs at `TEST_METHOD`, before `@BeforeEach` | Set `setupBefore = TEST_EXECUTION` |
+| Test passes only when running the full class, fails alone | Relies on a user created by a previous test | Independent fixtures and cleanup |
+| Parallel tests flake between pass and fail | Two tests share a mutable username/store | Unique usernames, isolated context/database, or manage parallelism |
+| `@WithUserDetails` picks the wrong `UserDetailsService` | Multiple beans exist or bean name is inaccurate | Set `userDetailsServiceBeanName` explicitly |
+| User loads yet still receives `403` | Insufficient authorities, denied by `@PreAuthorize` | Inspect actual authorities returned by the service |
+| Test loads user fine, yet real login fails | Annotation skips password authentication | Add real login tests with valid/invalid passwords |
+| `@Transactional` saved user, real HTTP still cannot see it | Test transaction uncommitted, server uses another transaction | Seed and commit fixture before HTTP request |
+| JPA `save()` does not make user visible to other tests | Improper flush/commit | Verify transaction boundaries; do not confuse flush with commit |
+| `@Sql` ran yet listener still does not see data | Wrong data source, phase, listener order, or transaction | Check `@Sql` setup and set explicit setup timing |
+| Test context ignores `@WithUserDetails` | Spring Security listener dropped when customizing `@TestExecutionListeners` | Merge with default listeners |
+| User deleted in `@AfterEach` yet still visible in another test | Remaining cache, session, or other fixture | Clean the right store/cache and isolate tests |
+| `@WithUserDetails` in Reactive fails to load user | App only provides `ReactiveUserDetailsService` | Use `mockUser()` for policy or real HTTP Basic for reactive lookup |
+| `MockMvc` controller does not see test principal | Spring Security test context not properly integrated | Use `@AutoConfigureMockMvc` or `springSecurity()` properly |
+| Missing-authority test returns `200` | Method security not enabled, service bypasses proxy | Enable `@EnableMethodSecurity` and write negative tests |
 
-## 13. Ma trận kiểm thử tối thiểu
+## 13. Minimum Test Matrix
 
-| Ca | Dữ liệu trước khi listener xử lý | Setup event | Kỳ vọng |
+| Case | Data Before Listener Runs | Setup Event | Expected |
 | --- | --- | --- | --- |
-| A | `alice` chỉ được tạo ở `@BeforeEach` | `TEST_METHOD` | Có thể fail do user chưa tồn tại |
-| B | `alice` được tạo ở `@BeforeEach` | `TEST_EXECUTION` | Tải đúng user, đủ quyền |
-| C | `bob` được tạo ở `@BeforeEach`, thiếu `AUDIT_READ` | `TEST_EXECUTION` | Tải user thành công, từ chối quyền |
-| D | User có sẵn từ fixture sớm | `TEST_METHOD` | Có thể tải thành công |
-| E | Dữ liệu JPA chưa commit, server HTTP thật ở thread khác | Bất kỳ | Có thể không nhìn thấy user |
-| F | Đã commit fixture, server xử lý HTTP credentials thật | Không dùng `@WithUserDetails` | Kiểm tra authentication thực |
-| G | `@WithMockUser` có quyền | Không tải user từ store | Kiểm tra policy, không kiểm tra lookup |
-| H | Test song song cùng sửa `alice` | Bất kỳ | Có nguy cơ race, cần cô lập |
+| A | `alice` created only in `@BeforeEach` | `TEST_METHOD` | Likely fails because user does not exist yet |
+| B | `alice` created in `@BeforeEach` | `TEST_EXECUTION` | Loads right user with sufficient authorities |
+| C | `bob` created in `@BeforeEach`, missing `AUDIT_READ` | `TEST_EXECUTION` | Loads user successfully, denies permission |
+| D | User already exists from early fixture | `TEST_METHOD` | Loads successfully |
+| E | Uncommitted JPA data, real HTTP server on another thread | Any | May not see the user |
+| F | Committed fixture, server handles real HTTP credentials | Do not use `@WithUserDetails` | Tests real authentication |
+| G | `@WithMockUser` with authority | Does not load user from store | Tests policy, not lookup |
+| H | Parallel tests both mutating `alice` | Any | Race hazard, requires isolation |
 
-Ma trận này nhấn mạnh hai trục khác nhau: **thời điểm dữ liệu tồn tại** và **thành phần xác thực nào được chạy**. Một test đã giải quyết đúng thời điểm `@WithUserDetails` vẫn chưa phải là end-to-end test của login.
+This matrix highlights two distinct axes: **when data exists** and **which authentication component is actually executed**. A test that fixes `@WithUserDetails` timing is still not an end-to-end login test.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1: sửa lỗi “user not found”
+### Exercise 1: Fix the "User Not Found" Error
 
-Cho lớp test dùng `InMemoryUserDetailsManager`, tạo `alice` trong `@BeforeEach`, còn test dùng `@WithUserDetails("alice")`. Phân tích thứ tự callback rồi sửa test với `setupBefore = TestExecutionEvent.TEST_EXECUTION`. Viết ca khẳng định `alice` được tải đúng.
+Given a test class using `InMemoryUserDetailsManager` that creates `alice` in `@BeforeEach`, while the test uses `@WithUserDetails("alice")`. Analyze the callback order, then fix the test with `setupBefore = TestExecutionEvent.TEST_EXECUTION`. Write an assertion confirming `alice` is loaded properly.
 
-### Bài 2: phân biệt thiếu dữ liệu và thiếu authority
+### Exercise 2: Distinguish Missing Data from Missing Authority
 
-Tạo `alice` có `AUDIT_READ` và `bob` chỉ có `PROFILE_READ`. Dùng `@WithUserDetails` tải lần lượt hai user, kiểm tra `alice` đọc audit thành công còn `bob` gặp `AccessDeniedException`. Giải thích vì sao lỗi của `bob` **không** phải `UsernameNotFoundException`.
+Create `alice` with `AUDIT_READ` and `bob` with only `PROFILE_READ`. Use `@WithUserDetails` to load each user in turn, verifying `alice` reads the audit log successfully while `bob` hits `AccessDeniedException`. Explain why `bob`'s error is **not** `UsernameNotFoundException`.
 
-### Bài 3: tìm lỗi phụ thuộc thứ tự
+### Exercise 3: Spot Order-Dependent Bugs
 
-Viết hai test dùng cùng username và cùng `InMemoryUserDetailsManager` nhưng không cleanup. Chạy từng test riêng và toàn bộ lớp, quan sát nguy cơ kết quả khác nhau. Bổ sung cleanup và username riêng để không còn phụ thuộc thứ tự; không giữ lại fixture bẩn trong code cuối.
+Write two tests using the same username and the same `InMemoryUserDetailsManager` without cleanup. Run each test individually and the whole class together, observing the risk of differing outcomes. Add cleanup and distinct usernames to eliminate order dependency; do not leave dirty fixtures in the final code.
 
-### Bài 4: transaction và HTTP thật
+### Exercise 4: Transactions and Real HTTP
 
-Dùng `@SpringBootTest(RANDOM_PORT)`, seed một user trong test-managed transaction rồi gửi Basic credentials qua WebTestClient. Xác định vì sao server có thể không thấy dữ liệu chưa commit. Đề xuất cách seed trong transaction đã commit và cleanup sau test theo môi trường.
+Using `@SpringBootTest(RANDOM_PORT)`, seed a user inside a test-managed transaction, then send Basic credentials via `WebTestClient`. Identify why the server may not see uncommitted data. Propose how to seed in a committed transaction and clean up after the test according to the environment.
 
-### Bài 5: Servlet và Reactive dùng chiến lược khác nhau
+### Exercise 5: Servlet and Reactive Use Different Strategies
 
-Với Servlet, viết một ca MockMvc dùng `@WithUserDetails` để xác nhận authorities được load từ `UserDetailsService`. Với WebFlux, viết một ca `mockUser()` kiểm tra policy và một ca HTTP Basic dùng `ReactiveUserDetailsService` thật. Giải thích mỗi ca đã kiểm tra được thành phần nào.
+For Servlet, write a `MockMvc` case using `@WithUserDetails` to verify authorities are loaded from `UserDetailsService`. For WebFlux, write a `mockUser()` case checking policy and an HTTP Basic case using a real `ReactiveUserDetailsService`. Explain which component each case actually verifies.
 
-### Bài 6: lúc nào `@Sql` đủ?
+### Exercise 6: When Is `@Sql` Enough?
 
-Giả sử một test có script `@Sql(BEFORE_TEST_METHOD)` tạo user. Kiểm tra Spring Test listeners/transaction và phân tích khi nào `TEST_METHOD` có thể tải user, khi nào nên chọn `TEST_EXECUTION` để thời điểm rõ ràng hơn. Không suy luận chỉ từ tên annotation.
+Suppose a test has an `@Sql(BEFORE_TEST_METHOD)` script creating a user. Inspect Spring Test listeners/transactions and analyze when `TEST_METHOD` can load the user versus when `TEST_EXECUTION` should be chosen for clearer timing. Do not infer solely from the annotation name.
 
-## 15. Checklist trước khi kết luận test ổn định
+## 15. Checklist Before Concluding Tests Are Stable
 
-- [ ] `@WithUserDetails` trỏ đúng `UserDetailsService` và username fixture.
-- [ ] Fixture tồn tại **trước thời điểm `setupBefore` đã chọn**.
-- [ ] Nếu tạo trong `@BeforeEach`, dùng `TEST_EXECUTION`.
-- [ ] Có cả ca user đủ quyền và user có thật nhưng thiếu quyền.
-- [ ] Không phụ thuộc dữ liệu của test chạy trước; có cleanup hoặc rollback phù hợp.
-- [ ] Không dùng chung mutable username/store một cách không kiểm soát khi test song song.
-- [ ] Nếu có database, đã kiểm tra flush/commit/transaction boundary.
-- [ ] Với `RANDOM_PORT`, fixture phải hiển thị cho server thread và test không dựa vào authentication local của JUnit.
-- [ ] `@WithUserDetails` được hiểu là **tải principal**, không phải xác minh password.
-- [ ] Với JWT/OAuth2/OIDC hoặc Reactive, kiểm thử riêng các cơ chế authentication thực cần được chứng minh.
+- [ ] `@WithUserDetails` targets the right `UserDetailsService` and fixture username.
+- [ ] Fixtures exist **before the chosen `setupBefore` event**.
+- [ ] If created in `@BeforeEach`, `TEST_EXECUTION` is used.
+- [ ] Both authorized-user cases and real-user-lacking-authority cases are covered.
+- [ ] No reliance on data from prior tests; proper cleanup or rollback is in place.
+- [ ] No uncontrolled sharing of mutable usernames/stores during parallel tests.
+- [ ] If using a database, flush/commit/transaction boundaries have been verified.
+- [ ] With `RANDOM_PORT`, fixtures are visible to server threads and tests do not rely on JUnit-local authentication.
+- [ ] `@WithUserDetails` is understood as **loading a principal**, not verifying passwords.
+- [ ] For JWT/OAuth2/OIDC or Reactive, real authentication mechanisms requiring proof are tested separately.
 
-## 16. Kết luận
+## 16. Conclusion
 
-`@WithUserDetails` tạo security context bằng cách **tải người dùng từ `UserDetailsService`**. Với mặc định `setupBefore = TEST_METHOD`, listener tải user trước `@BeforeEach`, nên dữ liệu tạo trong `@BeforeEach` chưa kịp sẵn sàng. Dùng **`setupBefore = TestExecutionEvent.TEST_EXECUTION`** sẽ dời bước tải user đến sau `@BeforeEach` — đây là giải pháp đúng khi fixture được tạo ở callback đó.
+`@WithUserDetails` constructs the security context by **loading the user from `UserDetailsService`**. With the default `setupBefore = TEST_METHOD`, the listener loads the user before `@BeforeEach`, so data created in `@BeforeEach` is not ready yet. Using **`setupBefore = TestExecutionEvent.TEST_EXECUTION`** defers loading the user until after `@BeforeEach` — which is the right solution when fixtures are created in that callback.
 
-Song song với việc sửa thời điểm, cần quản lý **isolation**: dọn dữ liệu, hạn chế shared state, hiểu transaction/commit và phân biệt principal giả với authentication thực. Một test chỉ bền vững khi tự có đủ dữ liệu, chạy độc lập với thứ tự test và kết luận đúng những gì request hoặc listener thực sự đã kiểm tra.
+Alongside fixing timing, manage **isolation**: clean up data, limit shared state, understand transactions/commits, and separate mock principals from real authentication. A test is only reliable when it supplies its own data, runs independently of test order, and draws accurate conclusions about what the request or listener actually verified.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `@WithUserDetails` và `setupBefore`.
-- [Spring Security — WithUserDetails API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/context/support/WithUserDetails.html): user details service bean, username và `TestExecutionEvent`.
-- [Spring Security — Spring Test integration](https://docs.spring.io/spring-security/reference/servlet/test/index.html): security test listeners và tích hợp TestContext.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): vòng đời callback Spring Test và JUnit.
-- [Spring Framework — Transaction Management for Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test-managed transactions và rollback.
-- [Spring Framework — Executing SQL Scripts](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html): `@Sql`, phase và cấu hình transaction.
-- [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): test mutators và reactive security context với WebTestClient.
+- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser`, `@WithUserDetails`, and `setupBefore`.
+- [Spring Security — WithUserDetails API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/context/support/WithUserDetails.html): user details service bean, username, and `TestExecutionEvent`.
+- [Spring Security — Spring Test integration](https://docs.spring.io/spring-security/reference/servlet/test/index.html): security test listeners and TestContext integration.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): Spring Test and JUnit callback lifecycle.
+- [Spring Framework — Transaction Management for Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html): test-managed transactions and rollback.
+- [Spring Framework — Executing SQL Scripts](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/executing-sql.html): `@Sql`, phases, and transaction configuration.
+- [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): test mutators and reactive security context with WebTestClient.

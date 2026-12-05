@@ -1,14 +1,14 @@
-# Projection interface đóng và projection mở
+# Closed and Open Interface Projections
 
-Trong Spring Data Neo4j (SDN), projection interface cho phép trả về một góc nhìn được chọn lọc từ entity, thay vì luôn tải và đưa toàn bộ aggregate root cho tầng gọi. Interface projection được SDN hiện thực bằng proxy tại runtime; các getter của interface truy cập property trên entity đích.
+In Spring Data Neo4j (SDN), an interface projection allows returning a selected view from an entity, rather than always loading and passing the entire aggregate root to the caller. Interface projections are implemented by SDN as runtime proxies; the interface's getters access properties on the target entity.
 
-Có hai dạng cần phân biệt. **Closed projection** chỉ khai báo các accessor tương ứng với property đã biết của entity. Vì SDN biết trước tập dữ liệu mà projection cần, framework có thể tối ưu truy vấn và giới hạn property hoặc relationship được tải. **Open projection** dùng `@Value` cùng SpEL để tính property mới từ đối tượng đích. Biểu thức có thể truy cập bất kỳ property nào, nên SDN không thể dựa vào danh sách getter để thu hẹp dữ liệu an toàn như với closed projection.
+There are two forms to distinguish. A **closed projection** only declares accessors corresponding to known properties of the entity. Because SDN knows in advance the dataset the projection needs, the framework can optimize the query and restrict the properties or relationships loaded. An **open projection** uses `@Value` along with SpEL to compute new properties from the target object. Because the expression can access any property, SDN cannot safely rely on the getter list to narrow down data the way it does with a closed projection.
 
-## 1. Projection interface dùng để làm gì?
+## 1. What are interface projections used for?
 
-Giả sử entity `Person` có nhiều dữ liệu: mã định danh, tên, email, số điện thoại, địa chỉ và các relationship khác. Một màn hình danh sách chỉ cần tên và email. Nếu repository luôn trả `Person`, tầng ứng dụng nhận cả entity cùng graph được ánh xạ theo query và mapping metadata, dù màn hình chỉ dùng hai field.
+Suppose a `Person` entity has many pieces of data: identifier, name, email, phone number, address, and various relationships. A list screen only needs the name and email. If the repository always returns `Person`, the application layer receives the full entity along with the graph mapped according to the query and mapping metadata, even though the screen only uses two fields.
 
-Projection mô tả đúng góc nhìn mà use case cần:
+A projection describes the exact view the use case needs:
 
 ```java
 import java.util.Optional;
@@ -23,7 +23,7 @@ public interface PersonContact {
 }
 ```
 
-Repository có thể trả về projection thay vì entity:
+The repository can return the projection instead of the entity:
 
 ```java
 import java.util.List;
@@ -36,11 +36,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Khi gọi `findByLastName`, Spring Data tạo proxy `PersonContact` cho mỗi kết quả. Lời gọi `getFirstName()` được chuyển tới property `firstName` của entity đích; `getEmail()` đọc property `email`. Interface projection là kiểu trả về mô tả dữ liệu cần đọc, không phải một node entity mới trong Neo4j.
+When calling `findByLastName`, Spring Data creates a `PersonContact` proxy for each result. Calls to `getFirstName()` are forwarded to the `firstName` property of the target entity; `getEmail()` reads the `email` property. An interface projection is a return type describing the data to read, not a new node entity in Neo4j.
 
-## 2. Closed projection: accessor khớp property của entity
+## 2. Closed projection: accessors match entity properties
 
-Một interface là closed projection khi tất cả accessor của nó khớp với property có trong domain type. Ví dụ:
+An interface is a closed projection when all of its accessors match properties present in the domain type. For example:
 
 ```java
 public interface PersonName {
@@ -51,9 +51,9 @@ public interface PersonName {
 }
 ```
 
-Các getter chỉ tham chiếu hai property đã biết của `Person`. SDN có thể xác định trước projection cần gì và tối ưu query execution. Trong SDN, projection ảnh hưởng trực tiếp đến những property và relationship được truyền từ database về ứng dụng; lợi ích này đặc biệt rõ khi entity có nhiều property hoặc graph có nhiều nhánh relationship mà use case hiện tại không cần.
+The getters only reference two known properties of `Person`. SDN can determine in advance what the projection needs and optimize query execution. In SDN, projections directly influence which properties and relationships are transferred from the database to the application; this benefit is especially noticeable when an entity has many properties or the graph has many relationship branches that the current use case does not need.
 
-Ví dụ domain entity:
+Example domain entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -86,24 +86,24 @@ public class Person {
 }
 ```
 
-Trong ví dụ nested projection bên dưới, `Address` là node được nối với `Person` qua relationship `HAS_ADDRESS` và có các property `city`, `country`.
+In the nested projection example below, `Address` is a node connected to `Person` via the `HAS_ADDRESS` relationship and has the properties `city` and `country`.
 
-Projection vẫn dùng tên property Java (`getFirstName`, `getLastName`), dù tên lưu trong Neo4j lần lượt là `first_name` và `last_name`. SDN dùng metadata `@Property` của entity để ánh xạ đúng tên property database. Không đặt tên getter theo tên key trong Cypher nếu tên đó khác persistent property của domain type.
+The projection still uses Java property names (`getFirstName`, `getLastName`), even though the names stored in Neo4j are `first_name` and `last_name` respectively. SDN uses the entity's `@Property` metadata to map the database property names accurately. Do not name getters after Cypher key names if those names differ from the domain type's persistent properties.
 
-### Tại sao closed projection có thể nhanh hơn?
+### Why can closed projections be faster?
 
-Khi chỉ cần hai property, việc giới hạn dữ liệu đọc có thể giảm:
+When only two properties are needed, restricting the data read can reduce:
 
-- Số property phải lấy và chuyển đổi từ Neo4j.
-- Số relationship cần mở rộng hoặc ánh xạ nếu projection không yêu cầu chúng.
-- Lượng object được tạo và dữ liệu truyền qua driver.
-- Bộ nhớ cần dùng ở tầng ứng dụng khi xử lý danh sách lớn.
+- The number of properties fetched and converted from Neo4j.
+- The number of relationships that need to be expanded or mapped if the projection does not request them.
+- The amount of objects created and data transferred over the driver.
+- Memory required in the application layer when processing large lists.
 
-Mức cải thiện thực tế phụ thuộc cấu trúc graph, query và phiên bản SDN. Projection không thay thế index, giới hạn kết quả hoặc việc thiết kế truy vấn tốt; nó giúp mô tả chính xác dữ liệu mà use case cần.
+The actual improvement depends on the graph structure, the query, and the SDN version. Projections do not replace indexes, result limits, or good query design; they help describe the exact data a use case needs.
 
-## 3. Nested closed projection: chọn dữ liệu ở nhiều cấp
+## 3. Nested closed projections: selecting data across multiple levels
 
-Closed projection có thể lồng nhau để chỉ lấy một phần thông tin từ property phức hợp hoặc relationship. Ví dụ màn hình hồ sơ chỉ cần tên người và thành phố của địa chỉ:
+Closed projections can be nested to fetch only part of the information from complex properties or relationships. For example, a profile screen only needs the person's name and the city of the address:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -121,7 +121,7 @@ public class Address {
 }
 ```
 
-Projection nhiều cấp:
+Multi-level projection:
 
 ```java
 public interface PersonProfile {
@@ -139,15 +139,15 @@ public interface PersonProfile {
 }
 ```
 
-Khi gọi `getAddress()`, projection trả về một proxy lồng nhau cho property `address`; các getter của `AddressSummary` chỉ đọc `city` và `country`. Cách này giúp giữ cấu trúc kết quả gần với domain graph nhưng vẫn giới hạn phần dữ liệu được phơi bày.
+When `getAddress()` is called, the projection returns a nested proxy for the `address` property; the getters of `AddressSummary` only read `city` and `country`. This keeps the result structure close to the domain graph while still limiting the exposed data.
 
-Với relationship, nguyên tắc tương tự áp dụng: projection lồng nhau phải trỏ tới property/relationship có trong domain type, và chỉ khai báo các getter thực sự cần. SDN hỗ trợ projection nhiều cấp; các relationship properties cũng được tính đến trong quá trình áp dụng projection.
+For relationships, the same principle applies: nested projections must point to properties/relationships present in the domain type, and declare only the getters truly needed. SDN supports multi-level projections; relationship properties are also taken into account when applying projections.
 
-Không nên tạo projection lồng nhau quá sâu hoặc đi vòng qua những quan hệ có chu trình trong graph. SDN giới hạn việc tạo query để tránh đi theo vòng lặp projection vô hạn, nhưng thiết kế projection quá rộng vẫn có thể tạo query phức tạp và tải nhiều dữ liệu.
+Avoid creating overly deep nested projections or traversing cyclic relationships in the graph. SDN limits query generation to avoid infinite projection loops, but an overly broad projection design can still produce complex queries and load a lot of data.
 
-## 4. Open projection: tính property bằng `@Value` và SpEL
+## 4. Open projection: computing properties with `@Value` and SpEL
 
-Open projection cho phép khai báo một accessor không tương ứng trực tiếp với property lưu trong entity. Dùng `@Value` để tính giá trị từ đối tượng đích (`target`):
+An open projection allows declaring an accessor that does not directly correspond to a property stored on the entity. Use `@Value` to compute a value from the target object (`target`):
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -163,13 +163,13 @@ public interface PersonDisplayFromAccessors {
 }
 ```
 
-`getFullName()` không yêu cầu entity có property `fullName`. Spring đánh giá biểu thức SpEL khi accessor được gọi; `target` là entity đích của projection. Đây là open projection vì expression có thể tham chiếu bất kỳ property nào của target, kể cả những property không xuất hiện dưới dạng getter trong interface.
+`getFullName()` does not require the entity to have a `fullName` property. Spring evaluates the SpEL expression when the accessor is invoked; `target` is the projection's target entity. This is an open projection because the expression can reference any property of `target`, including properties that do not appear as getters in the interface.
 
-Open projection phù hợp với phép biến đổi nhỏ, ví dụ ghép tên hoặc định dạng một giá trị hiển thị. Tuy nhiên, vì SpEL có thể truy cập toàn bộ target, SDN không thể dựa vào các accessor đã khai báo để giới hạn query như closed projection. Nếu mục tiêu chính là giảm dữ liệu đọc, ưu tiên closed projection.
+Open projections are suitable for small transformations, such as concatenating names or formatting a display value. However, because SpEL can access the entire `target`, SDN cannot rely on the declared accessors to restrict the query like a closed projection. If the main goal is to reduce read data, prefer a closed projection.
 
-## 5. Dùng default method khi chỉ cần kết hợp accessor có sẵn
+## 5. Using default methods when only combining existing accessors
 
-Không phải phép tính nào cũng cần `@Value`. Nếu giá trị mới chỉ được tạo từ các accessor đã khai báo, có thể dùng default method:
+Not every computation requires `@Value`. If a new value is formed solely from already declared accessors, you can use a default method:
 
 ```java
 public interface PersonDisplay {
@@ -184,20 +184,20 @@ public interface PersonDisplay {
 }
 ```
 
-Các accessor dữ liệu vẫn là `getFirstName()` và `getLastName()`. `getFullName()` gọi lại chính các accessor này để tính kết quả, không cần truy cập thêm property khác trên target. Vì vậy, projection có thể giữ đặc tính closed và vẫn hưởng khả năng tối ưu dựa trên tập property đã biết.
+The data accessors remain `getFirstName()` and `getLastName()`. `getFullName()` delegates to those accessors to compute the result, without needing to access any other properties on `target`. Therefore, the projection retains its closed nature and still benefits from optimization based on the known property set.
 
-Hãy chọn cách đơn giản nhất:
+Choose the simplest approach:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Chỉ lấy property có sẵn | Closed projection |
-| Tính giá trị từ các accessor đã có | Default method trong closed projection |
-| Dùng SpEL để truy cập target hoặc gọi logic ngoài interface | Open projection với `@Value` |
-| Logic nghiệp vụ dài hoặc cần tái sử dụng | Service hoặc Spring bean chuyên trách |
+| Only retrieve existing properties | Closed projection |
+| Compute a value from existing accessors | Default method in a closed projection |
+| Use SpEL to access `target` or invoke logic outside the interface | Open projection with `@Value` |
+| Long or reusable business logic | Dedicated service or Spring bean |
 
-## 6. Dùng Spring bean trong open projection
+## 6. Using Spring beans in open projections
 
-Khi biểu thức trở nên phức tạp, không nên viết toàn bộ logic trong chuỗi SpEL. Có thể chuyển xử lý sang Spring bean và gọi bean từ `@Value`:
+When an expression becomes complex, avoid writing all the logic inside a SpEL string. You can move the processing to a Spring bean and invoke the bean from `@Value`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -221,9 +221,9 @@ public interface PersonDisplay {
 }
 ```
 
-SpEL gọi bean `personFormatter` và truyền entity đích qua biến `target`. Cách này giúp logic Java dễ kiểm thử và dễ tái sử dụng hơn. Tuy nhiên, projection vẫn là open projection: bean có thể đọc bất kỳ property nào trên entity, vì vậy không nên kỳ vọng SDN chỉ tải các property được khai báo bằng getter.
+SpEL invokes the `personFormatter` bean and passes the target entity via the `target` variable. This makes the Java logic easier to test and reuse. However, the projection is still an open projection: the bean can read any property on the entity, so do not expect SDN to load only the properties declared via getters.
 
-Method của open projection cũng có thể nhận tham số. Các tham số đó có thể được truy cập qua mảng `args` trong SpEL:
+Methods of an open projection can also accept parameters. Those parameters can be accessed via the `args` array in SpEL:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -235,11 +235,11 @@ public interface PersonGreeting {
 }
 ```
 
-Trong ví dụ, `args[0]` là giá trị `prefix` truyền vào `getGreeting`. Hãy giữ expression ngắn và dễ đọc; nếu logic có nhiều nhánh hoặc phụ thuộc nghiệp vụ, chuyển nó sang bean hoặc service.
+In the example, `args[0]` is the `prefix` value passed into `getGreeting`. Keep expressions short and readable; if the logic has many branches or business dependencies, move it to a bean or service.
 
-## 7. Xử lý property có thể null
+## 7. Handling nullable properties
 
-Getter của projection interface có thể dùng wrapper nullable để biểu diễn dữ liệu không có:
+Projection interface getters can use nullable wrappers to represent missing data:
 
 ```java
 import java.util.Optional;
@@ -252,56 +252,56 @@ public interface PersonContactNullable {
 }
 ```
 
-Nếu property `email` có giá trị, getter trả về `Optional` có dữ liệu; nếu property không tồn tại hoặc null, getter trả `Optional.empty()`. Tài liệu Spring Data cũng liệt kê một số wrapper khác như Guava `Optional`, Scala `Option` và Vavr `Option`; hãy kiểm tra dependency và phiên bản đang sử dụng trước khi chọn chúng.
+If the `email` property has a value, the getter returns an `Optional` containing the data; if the property does not exist or is null, the getter returns `Optional.empty()`. Spring Data documentation also lists other wrappers such as Guava `Optional`, Scala `Option`, and Vavr `Option`; check your dependencies and version before choosing them.
 
-Dùng wrapper giúp người gọi nhận biết rõ property là tùy chọn. Với dữ liệu bắt buộc, vẫn nên xác thực ở tầng nghiệp vụ và bảo vệ tính toàn vẹn dữ liệu trong database khi có thể.
+Using a wrapper makes it clear to callers that the property is optional. For required data, still validate in the business layer and protect data integrity in the database whenever possible.
 
-## 8. Những giới hạn cần hiểu trước khi dùng projection
+## 8. Limitations to understand before using projections
 
-**Projection phải nằm ngoài type hierarchy của entity.** Theo quy tắc Spring Data, nếu một phương thức repository trả về superclass hoặc interface mà entity đã triển khai, kết quả là entity được materialize đầy đủ, không phải projection. Muốn tạo projection, hãy khai báo một interface riêng chỉ mô tả các accessor cần đọc.
+**A projection must be outside the entity's type hierarchy.** According to Spring Data rules, if a repository method returns a superclass or an interface implemented by the entity, the result is the fully materialized entity, not a projection. To create a projection, declare a separate interface describing only the accessors to read.
 
-**Accessor phải khớp property của domain type.** Với closed projection, `getFirstName()` tương ứng property Java `firstName`. Nếu property trong Neo4j có alias qua `@Property`, mapping metadata của entity sẽ xử lý tên database. Projection không thể tự tạo property tùy ý bằng cách đặt getter mới; getter tính toán cần default method hoặc `@Value`.
+**Accessors must match domain type properties.** For closed projections, `getFirstName()` corresponds to the Java property `firstName`. If a property in Neo4j is aliased via `@Property`, the entity's mapping metadata handles the database name. A projection cannot invent arbitrary properties simply by adding a new getter; computed getters require a default method or `@Value`.
 
-**Không dùng projection interface như entity để cập nhật trực tiếp.** Interface projection là proxy đọc từ entity đích. Nếu cần thay đổi dữ liệu, hãy tải entity phù hợp, cập nhật entity rồi lưu qua repository/template. SDN có cơ chế lưu projection thông qua `Neo4jTemplate`, nhưng cần hiểu projection được dùng như blueprint cho những field/relationship nào được ghi và phải tải đủ dữ liệu cần giữ để tránh loại bỏ relationship ngoài ý muốn.
+**Do not use a projection interface as an entity for direct updates.** An interface projection is a read proxy backed by the target entity. If you need to modify data, load the appropriate entity, update the entity, and save it via the repository/template. SDN has a mechanism to save projections via `Neo4jTemplate`, but you must understand that the projection acts as a blueprint for which fields/relationships are written and you must load all data that needs to be preserved to avoid unintentionally removing relationships.
 
-**Không tùy tiện override CRUD method để đổi kiểu trả về.** Các method kế thừa như `findById` có thể tiếp tục gọi implementation cơ sở thay vì trở thành query method projection chỉ vì thay return type. Hãy tạo query method riêng với tên phù hợp hoặc dùng `@Query` theo quy tắc của SDN.
+**Do not arbitrarily override CRUD methods to change the return type.** Inherited methods like `findById` may continue calling the base implementation instead of becoming projection query methods just by changing the return type. Create a separate query method with an appropriate name or use `@Query` according to SDN rules.
 
-**Open projection có chi phí và rủi ro phụ thuộc dữ liệu rộng hơn.** SpEL có thể truy cập property ngoài interface. Giữ expression ngắn, tránh side effect và không đặt truy vấn bổ sung trong getter. Nếu cần logic phức tạp, dùng service/bean chuyên trách.
+**Open projections carry broader data dependency costs and risks.** SpEL can access properties outside the interface. Keep expressions short, avoid side effects, and do not issue additional queries inside getters. If complex logic is needed, use a dedicated service or bean.
 
-## 9. Chọn closed hay open projection?
+## 9. Choosing closed or open projection?
 
-| Tiêu chí | Closed projection | Open projection |
+| Criterion | Closed projection | Open projection |
 | --- | --- | --- |
-| Cách khai báo | Getter khớp property domain type | Getter có thể tính bằng `@Value`/SpEL |
-| Biết trước tập property cần dùng | Có | Không chắc, vì expression có thể truy cập target rộng hơn |
-| Tối ưu query theo property được chọn | Có thể | Không thể áp dụng tối ưu tương tự một cách an toàn |
-| Logic tính toán | Default method dựa trên accessor đã khai báo | SpEL, method arguments hoặc Spring bean |
-| Phù hợp | API đọc danh sách, màn hình chi tiết gọn, response ổn định | Giá trị hiển thị tính nhanh từ entity hoặc tích hợp formatter nhỏ |
+| Declaration style | Getters matching domain type properties | Getters can compute via `@Value`/SpEL |
+| Required property set known in advance | Yes | Uncertain, since expressions can access `target` more broadly |
+| Query optimization for selected properties | Possible | Cannot safely apply the same optimization |
+| Computation logic | Default methods based on declared accessors | SpEL, method arguments, or Spring beans |
+| Best suited for | List read APIs, lean detail screens, stable responses | Quickly computed display values from an entity or small formatter integration |
 
-Ví dụ quyết định:
+Decision examples:
 
-- Màn hình danh sách chỉ cần tên và email: dùng `PersonContact` closed projection.
-- Cần ghép `firstName` và `lastName`: thêm default method vào closed projection.
-- Cần gọi formatter để tạo nhãn hiển thị từ nhiều field của target: dùng open projection hoặc chuyển formatter sang service.
-- Cần truy vấn thống kê, aggregate hoặc DTO có field không thuộc entity: cân nhắc DTO projection hoặc custom query thay vì ép logic vào interface projection.
+- List screen only needs name and email: use the `PersonContact` closed projection.
+- Need to concatenate `firstName` and `lastName`: add a default method to the closed projection.
+- Need to call a formatter to build a display label from multiple `target` fields: use an open projection or move the formatter to a service.
+- Need statistics queries, aggregates, or a DTO with fields not belonging to the entity: consider a DTO projection or custom query instead of forcing logic into an interface projection.
 
-## 10. Kiểm tra projection trong ứng dụng
+## 10. Verifying projections in an application
 
-Khi thêm projection, hãy kiểm tra cả nội dung lẫn query được thực thi:
+When adding a projection, check both its contents and the executed query:
 
-1. Getter của closed projection khớp persistent property trong domain type.
-2. Getter nested trỏ tới property hoặc relationship thực sự có trong mapping.
-3. Property tùy chọn được khai báo bằng kiểu nullable phù hợp như `Optional<T>`.
-4. Open projection chỉ chứa biểu thức ngắn, không có side effect hoặc truy vấn ẩn.
-5. Method repository không vô tình override CRUD method với kỳ vọng đổi return type.
-6. Integration test xác nhận kết quả projection đúng và không đọc thiếu relationship cần thiết.
-7. Với truy vấn lớn, kiểm tra query/execution plan và so sánh dữ liệu được tải giữa entity đầy đủ và closed projection.
+1. Closed projection getters match persistent properties in the domain type.
+2. Nested getters point to properties or relationships actually present in the mapping.
+3. Optional properties are declared with an appropriate nullable type such as `Optional<T>`.
+4. Open projections contain only short expressions, with no side effects or hidden queries.
+5. Repository methods do not accidentally override CRUD methods expecting to change the return type.
+6. Integration tests verify that projection results are accurate and do not omit needed relationships.
+7. For large queries, inspect the query/execution plan and compare loaded data between the full entity and the closed projection.
 
-## Kết luận
+## Conclusion
 
-Closed projection là lựa chọn ưu tiên khi cần một tập property xác định: các getter khớp property của domain type và SDN có thể tối ưu truy vấn theo tập dữ liệu đó. Open projection dùng `@Value`/SpEL để tính property mới từ `target`, nhưng vì expression có thể truy cập bất kỳ property nào nên không có cùng khả năng tối ưu. Nếu chỉ cần tính giá trị từ accessor đã khai báo, dùng default method để giữ projection đóng; nếu logic phức tạp, chuyển sang Spring bean hoặc service. Chọn đúng loại projection giúp API rõ ràng, hạn chế dữ liệu không cần thiết và giữ mapping Neo4j dễ bảo trì.
+Closed projections are the preferred choice when you need a well-defined set of properties: getters match domain type properties and SDN can optimize queries for that dataset. Open projections use `@Value`/SpEL to compute new properties from `target`, but because expressions can access any property, they do not share the same optimization capability. If you only need to compute values from declared accessors, use a default method to keep the projection closed; if the logic is complex, move it to a Spring bean or service. Choosing the right projection type keeps APIs clear, limits unnecessary data, and keeps Neo4j mappings maintainable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2.0 — Projections](https://docs.spring.io/spring-data/neo4j/reference/repositories/projections.html)
 - [Spring Data Neo4j 8.2.0 — Projection mapping specifics](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)

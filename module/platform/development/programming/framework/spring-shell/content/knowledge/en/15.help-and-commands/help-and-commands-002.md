@@ -1,26 +1,26 @@
-# Trợ giúp một lệnh với cú pháp, tham số và ví dụ
+# Single-Command Help with Syntax, Parameters, and Examples
 
-Một CLI dễ sử dụng cần tự giải thích cách gọi từng command. Người dùng phải biết tên lệnh, argument nào cần truyền, option nào bắt buộc, giá trị mặc định là gì và một ví dụ chạy thành công. Spring Shell cung cấp command `help` để liệt kê lệnh và xem hướng dẫn chi tiết; mỗi command cũng có thể khai báo mô tả và phần trợ giúp riêng.
+An easy-to-use CLI needs to explain how each command is invoked. Users must know the command name, which arguments to pass, which options are required, what default values apply, and a working invocation example. Spring Shell provides the `help` command to list commands and view detailed instructions; each command can also declare its own description and help text.
 
-Trong Spring Shell 4.x, có ba cách khám phá thông tin:
+In Spring Shell 4.x, there are three ways to discover this information:
 
-- Gõ `help` để xem danh sách command và mô tả ngắn.
-- Gõ `help <command>` để xem cú pháp, tham số và metadata của command.
-- Gõ `<command> --help` hoặc `<command> -h` để xem phần trợ giúp ngắn được khai báo cho command.
+- Type `help` to see the list of commands and short descriptions.
+- Type `help <command>` to see the command's syntax, parameters, and metadata.
+- Type `<command> --help` or `<command> -h` to view the short help text declared for the command.
 
-Bài học này hướng dẫn viết trợ giúp rõ ràng, khai báo metadata cho argument và option, thêm ví dụ sử dụng và kiểm tra kết quả ngay trong shell.
+This lesson walks through writing clear help text, declaring metadata for arguments and options, adding usage examples, and verifying the output directly in the shell.
 
-## 1. Ba mức trợ giúp trong Spring Shell
+## 1. Three Levels of Help in Spring Shell
 
-Mỗi mức trợ giúp trả lời một câu hỏi khác nhau:
+Each level of help answers a different question:
 
-| Cách gọi | Nội dung | Khi nên dùng |
+| Invocation | Content | When to use |
 |---|---|---|
-| `help` | Danh sách command, nhóm lệnh và mô tả ngắn | Khi người dùng chưa biết ứng dụng hỗ trợ những gì |
-| `help user create` | Tên command, synopsis, argument, option, kiểu dữ liệu, trạng thái bắt buộc và mô tả tham số | Khi người dùng biết lệnh nhưng chưa rõ cách truyền dữ liệu |
-| `user create --help` hoặc `user create -h` | Chuỗi trợ giúp ngắn của command | Khi người dùng muốn xem nhanh hướng dẫn ngay tại lệnh đang định chạy |
+| `help` | List of commands, command groups, and short descriptions | When the user does not yet know what the application supports |
+| `help user create` | Command name, synopsis, arguments, options, data types, required status, and parameter descriptions | When the user knows the command but is unsure how to pass inputs |
+| `user create --help` or `user create -h` | The command's short help string | When the user wants quick instructions right on the command they plan to run |
 
-Ví dụ kết quả danh sách:
+Example list output:
 
 ~~~text
 shell:> help
@@ -36,7 +36,7 @@ Built-In Commands
     version: Show version information
 ~~~
 
-Ví dụ xem chi tiết một lệnh:
+Example of viewing details for a single command:
 
 ~~~text
 shell:> help user create
@@ -57,16 +57,16 @@ OPTIONS
         [Optional, default = reader]
 ~~~
 
-Nội dung thực tế phụ thuộc metadata command và phiên bản Spring Shell. Hãy xem ví dụ trên là hình dạng minh họa để hiểu cấu trúc, không phải output cố định của mọi ứng dụng.
+Actual output depends on command metadata and the Spring Shell version. Treat the example above as an illustrative shape to understand the structure, not a fixed output across every application.
 
-## 2. Khai báo mô tả ngắn và trợ giúp riêng bằng @Command
+## 2. Declaring Short Descriptions and Custom Help with @Command
 
-Với command khai báo bằng annotation, hai thuộc tính quan trọng là:
+For commands declared via annotations, two key attributes are:
 
-- `description`: mô tả ngắn dùng trong danh sách command.
-- `help`: nội dung hướng dẫn ngắn riêng của command, hiển thị khi gọi `<command> --help` hoặc `<command> -h`.
+- `description`: short description used in the command list.
+- `help`: short custom instructions for the command, displayed when calling `<command> --help` or `<command> -h`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -81,34 +81,34 @@ class UserCommands {
             help = "List user accounts. Example: user list --status=active"
     )
     public String list() {
-        return "Danh sách tài khoản";
+        return "User accounts list";
     }
 }
 ~~~
 
-Khi gõ `help`, người dùng nhìn thấy mô tả `List user accounts`. Khi gõ `user list --help`, Spring Shell hiển thị chuỗi trợ giúp đã khai báo.
+When typing `help`, the user sees the description `List user accounts`. When typing `user list --help`, Spring Shell displays the declared help string.
 
-Hãy viết `description` như một câu ngắn nêu hành động và đối tượng. Phần `help` nên nói rõ cách dùng, các lưu ý quan trọng và một hoặc hai ví dụ có thể sao chép. Không lặp lại một đoạn dài ở cả hai thuộc tính.
+Write `description` as a short sentence stating the action and target. The `help` section should clarify usage, important notes, and one or two copyable examples. Do not repeat the same long paragraph in both attributes.
 
-## 3. Khai báo mô tả cho từng argument và option
+## 3. Declaring Descriptions for Each Argument and Option
 
-`help <command>` có thể trình bày cú pháp và metadata tham số vì Spring Shell đọc thông tin từ annotation của method.
+`help <command>` can present syntax and parameter metadata because Spring Shell reads information from the method's annotations.
 
-Với argument, dùng `@Argument`:
+For arguments, use `@Argument`:
 
-- `index` xác định vị trí, bắt đầu từ 0.
-- `description` giải thích ý nghĩa của giá trị.
-- `defaultValue` mô tả giá trị mặc định nếu người dùng bỏ qua argument.
+- `index` specifies the position, starting at 0.
+- `description` explains the meaning of the value.
+- `defaultValue` describes the default value if the user omits the argument.
 
-Với option, dùng `@Option`:
+For options, use `@Option`:
 
-- `longName` là tên dài, không gồm tiền tố `--`.
-- `shortName` là ký tự tên ngắn, không gồm tiền tố `-`.
-- `description` giải thích mục đích option.
-- `required` đánh dấu option bắt buộc.
-- `defaultValue` khai báo giá trị dùng khi người dùng không truyền option.
+- `longName` is the long name, without the `--` prefix.
+- `shortName` is the short-name character, without the `-` prefix.
+- `description` explains the option's purpose.
+- `required` marks an option as mandatory.
+- `defaultValue` declares the value used when the user does not pass the option.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Command(name = "user create", description = "Create a user account")
@@ -135,17 +135,17 @@ public String create(
 }
 ~~~
 
-Khi người dùng gọi `help user create`, Spring Shell có thể lấy các mô tả này để hiển thị argument và option. Nếu tham số không có description, trợ giúp sẽ ít hữu ích hơn; hãy mô tả bằng ngôn ngữ của người dùng CLI thay vì tên biến Java.
+When the user runs `help user create`, Spring Shell can pull these descriptions to display arguments and options. If parameters lack descriptions, help becomes much less useful; describe them in terms familiar to CLI users rather than Java variable names.
 
-## 4. Ví dụ hoàn chỉnh: command tạo người dùng
+## 4. Complete Example: User Creation Command
 
-Một command thực tế nên cung cấp đủ metadata để người dùng biết:
+A real-world command should provide enough metadata for users to know:
 
-- Tên command và mục đích.
-- Argument nào xác định tài khoản cần tạo.
-- Option nào bắt buộc và option nào có mặc định.
-- Cú pháp truyền giá trị.
-- Một ví dụ đơn giản và một ví dụ có dùng option tùy chọn.
+- The command name and purpose.
+- Which argument identifies the account to create.
+- Which options are required and which have defaults.
+- The syntax for passing values.
+- One simple example and one example using an optional option.
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -194,7 +194,7 @@ class UserCommands {
 }
 ~~~
 
-Các cách gọi hợp lệ:
+Valid invocations:
 
 ~~~text
 user create linh --email=linh@example.com
@@ -202,50 +202,50 @@ user create minh --email=minh@example.com --role=admin
 user create minh --email=minh@example.com -r=admin
 ~~~
 
-Nếu bỏ `--role`, command dùng `reader`. Nếu bỏ `--email`, Spring Shell từ chối lời gọi vì option được đánh dấu bắt buộc. Phần trợ giúp nên phản ánh chính xác các quy tắc này.
+If `--role` is omitted, the command uses `reader`. If `--email` is omitted, Spring Shell rejects the call because the option is marked as required. The help text should accurately reflect these rules.
 
-## 5. Viết cú pháp Usage dễ đọc
+## 5. Writing Readable Usage Syntax
 
-Một dòng Usage thường kết hợp tên command, argument theo vị trí và option có tên. Có thể dùng quy ước ký hiệu sau trong phần trợ giúp:
+A Usage line typically combines the command name, positional arguments, and named options. You can use the following notation conventions in help text:
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 |---|---|
-| `<username>` | Giá trị bắt buộc theo vị trí |
-| `[--role=<role>]` | Option tùy chọn |
-| `--email=<email>` | Option bắt buộc |
-| `<source> <destination>` | Hai argument theo thứ tự |
-| `--format=<csv\|json>` | Option nhận một trong các giá trị được liệt kê |
+| `<username>` | Required positional value |
+| `[--role=<role>]` | Optional option |
+| `--email=<email>` | Required option |
+| `<source> <destination>` | Two arguments in order |
+| `--format=<csv\|json>` | Option accepting one of the listed values |
 
-Ví dụ:
+Example:
 
 ~~~text
 Usage: report export <period> --output=<file> [--format=<csv|json>]
 ~~~
 
-Đọc cú pháp như sau:
+Read the syntax as follows:
 
-- Người dùng phải gọi command `report export`.
-- Phải truyền argument `period`.
-- Phải truyền option `--output`.
-- Có thể bỏ qua `--format`; nếu không truyền, ứng dụng sẽ dùng mặc định đã khai báo.
+- The user must invoke the `report export` command.
+- The `period` argument must be passed.
+- The `--output` option must be passed.
+- `--format` may be omitted; if omitted, the application uses the declared default.
 
-Khi viết Usage thủ công trong thuộc tính `help`, hãy giữ nó đồng nhất với metadata `@Argument` và `@Option`. Nếu tên option hoặc trạng thái required thay đổi trong code, hãy cập nhật phần hướng dẫn và ví dụ cùng lúc.
+When writing Usage manually inside the `help` attribute, keep it consistent with `@Argument` and `@Option` metadata. If option names or required flags change in code, update the help text and examples at the same time.
 
-## 6. Phân biệt description, help và metadata tham số
+## 6. Distinguishing description, help, and Parameter Metadata
 
-Ba nguồn thông tin bổ sung cho nhau:
+These three sources of information complement each other:
 
-| Nơi khai báo | Mục tiêu | Nội dung nên đặt |
+| Where declared | Goal | What to put there |
 |---|---|---|
-| `@Command(description = ...)` | Giúp nhận diện command trong danh sách | Một câu ngắn mô tả hành động |
-| `@Command(help = ...)` | Hướng dẫn ngắn khi gọi `-h` hoặc `--help` | Usage, lưu ý và ví dụ |
-| `@Argument` / `@Option` | Mô tả cú pháp và từng tham số trong chi tiết command help | Ý nghĩa, kiểu, bắt buộc, mặc định |
+| `@Command(description = ...)` | Help identify the command in lists | One short sentence describing the action |
+| `@Command(help = ...)` | Short guidance when calling `-h` or `--help` | Usage, caveats, and examples |
+| `@Argument` / `@Option` | Describe syntax and each parameter in detailed command help | Meaning, type, required status, default |
 
-Không dùng `description` để chứa toàn bộ tài liệu dài. Ngược lại, không nên để `help` chỉ lặp lại đúng một câu description mà không có cú pháp hay ví dụ.
+Do not use `description` to hold full-length documentation. Conversely, avoid making `help` merely repeat the exact same `description` sentence without syntax or examples.
 
-## 7. Nhóm command để danh sách trợ giúp dễ tìm
+## 7. Grouping Commands to Make Help Lists Easy to Scan
 
-Khi ứng dụng có nhiều command, đặt chúng vào nhóm chức năng giúp danh sách `help` dễ quét hơn. Với annotation, dùng thuộc tính `group`:
+When an application has many commands, placing them into functional groups makes the `help` list easier to scan. With annotations, use the `group` attribute:
 
 ~~~java
 @Command(
@@ -259,7 +259,7 @@ public String disable(
 }
 ~~~
 
-Với command lập trình bằng code, có thể đặt nhóm qua `Command.Builder.group(String)`:
+With programmatic commands, you can set the group via `Command.Builder.group(String)`:
 
 ~~~java
 @Bean
@@ -274,11 +274,11 @@ Command healthCommand() {
 }
 ~~~
 
-Những command liên quan nên có tên nhóm nhất quán, ví dụ `User Management`, `System Operations` hoặc `Report Management`. Tránh tạo quá nhiều nhóm chỉ có một command nếu chúng không giúp người dùng định hướng.
+Related commands should share consistent group names, such as `User Management`, `System Operations`, or `Report Management`. Avoid creating too many single-command groups if they do not help users orient themselves.
 
-## 8. Alias và command ẩn
+## 8. Aliases and Hidden Commands
 
-`alias` cho phép cung cấp tên gọi thay thế. Alias nên ngắn, dễ nhớ và không làm thay đổi ý nghĩa của command:
+`alias` lets you provide alternative names. Aliases should be short, memorable, and must not alter the meaning of the command:
 
 ~~~java
 @Command(
@@ -287,17 +287,17 @@ Những command liên quan nên có tên nhóm nhất quán, ví dụ `User Mana
         description = "List user accounts"
 )
 public String list() {
-    return "Danh sách tài khoản";
+    return "User accounts list";
 }
 ~~~
 
-Khi dùng alias, hãy ghi chúng trong tài liệu hướng dẫn nếu người dùng cần biết. Tên command chính vẫn nên xuất hiện rõ trong Usage.
+When using aliases, document them in help if users need to know about them. The primary command name should still appear clearly in Usage.
 
-Thuộc tính `hidden = true` loại command khỏi danh sách trợ giúp thông thường. Dùng nó cho lệnh nội bộ hoặc lệnh hỗ trợ vận hành mà người dùng phổ thông không cần khám phá. Command ẩn không phải cơ chế bảo mật; nếu người dùng biết tên và có quyền gọi, ứng dụng vẫn phải kiểm tra authorization trong service.
+The `hidden = true` attribute removes a command from the regular help listing. Use it for internal commands or operational support commands that general users do not need to discover. A hidden command is not a security mechanism; if a user knows the name and can invoke it, the application must still enforce authorization in the service layer.
 
-## 9. Trợ giúp cho command lập trình bằng Command.Builder
+## 9. Help for Programmatic Commands Built with Command.Builder
 
-Nếu command được đăng ký bằng bean `Command`, có thể cung cấp mô tả, nhóm và help string bằng builder:
+If a command is registered as a `Command` bean, you can provide its description, group, and help string via the builder:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -324,22 +324,22 @@ class SystemCommands {
 }
 ~~~
 
-Ở mô hình lập trình, `.description(...)` và `.help(...)` đóng vai trò tương ứng với thuộc tính cùng tên của `@Command`. Nếu command có tham số, hãy khai báo cả metadata argument và option trong builder để chi tiết help có thể mô tả cú pháp.
+In the programmatic model, `.description(...)` and `.help(...)` play the same roles as the corresponding attributes on `@Command`. If the command has parameters, also declare argument and option metadata in the builder so detailed help can describe the syntax.
 
-## 10. Quy trình kiểm tra trợ giúp trước khi phát hành
+## 10. Pre-Release Help Verification Checklist
 
-Với mỗi command, kiểm tra lần lượt:
+For each command, verify in sequence:
 
-1. Gõ `help` và xác nhận command xuất hiện trong nhóm phù hợp.
-2. Kiểm tra description ngắn có giải thích đúng hành động không.
-3. Gõ `help <command>` và xác nhận synopsis phản ánh argument, option và thứ tự.
-4. Kiểm tra từng tham số có mô tả, kiểu, trạng thái required và default value chính xác.
-5. Gõ `<command> --help` và `<command> -h` để xem nội dung help ngắn.
-6. Sao chép từng ví dụ trong help và chạy thử với dữ liệu hợp lệ.
-7. Thử bỏ option bắt buộc và bỏ option có mặc định để kiểm tra hướng dẫn khớp hành vi.
-8. Kiểm tra alias và trạng thái hidden nếu command sử dụng các thuộc tính này.
+1. Type `help` and confirm the command appears in the appropriate group.
+2. Check that the short description accurately explains the action.
+3. Type `help <command>` and confirm the synopsis reflects arguments, options, and order.
+4. Check that each parameter has the right description, type, required status, and default value.
+5. Type `<command> --help` and `<command> -h` to inspect the short help text.
+6. Copy each example from help and run it with valid inputs.
+7. Test omitting a required option and omitting an option with a default to verify that error messages match the documentation.
+8. Check aliases and hidden status if the command uses those attributes.
 
-Ví dụ với command tạo người dùng:
+Example for the user creation command:
 
 ~~~text
 help user create
@@ -348,9 +348,9 @@ user create -h
 user create linh --email=linh@example.com
 ~~~
 
-Khi kiểm thử tự động, dùng `ShellTestClient` để gửi các command trợ giúp và xác nhận những phần quan trọng của output. Có thể kiểm tra tên command, option bắt buộc, mô tả và ví dụ. Nên kiểm tra nội dung có ý nghĩa thay vì so sánh toàn bộ output nếu template hoặc căn lề có thể thay đổi.
+In automated tests, use `ShellTestClient` to send help commands and assert key parts of the output. You can assert the command name, required options, descriptions, and examples. Assert meaningful content rather than comparing the entire output string if templates or spacing may change.
 
-Ví dụ kiểm thử hai mức trợ giúp của command `user create`:
+Example testing both help levels of the `user create` command:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -390,33 +390,33 @@ class UserCommandsHelpTests {
 }
 ~~~
 
-Hai test xác nhận cả metadata tham số do Spring Shell dựng và nội dung ví dụ do ứng dụng cung cấp. Nếu ứng dụng dùng template trợ giúp riêng, hãy kiểm tra các phần thông tin quan trọng thay vì phụ thuộc vào khoảng trắng hoặc căn lề.
+Both tests verify both the parameter metadata generated by Spring Shell and the example content supplied by the application. If the application uses a custom help template, assert key informational sections rather than relying on exact whitespace or alignment.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| Command có trong ứng dụng nhưng không thấy trong `help` | Command bị đánh dấu hidden hoặc chưa được đăng ký | Kiểm tra `hidden` và cấu hình đăng ký command |
-| Danh sách chỉ có tên command, thiếu mô tả | Chưa khai báo `description` | Thêm mô tả ngắn vào `@Command` hoặc builder |
-| `help <command>` thiếu thông tin tham số | Thiếu metadata hoặc description trên argument/option | Khai báo `@Argument`, `@Option` và mô tả rõ ràng |
-| Usage không khớp cách gọi thực tế | Chuỗi help được viết thủ công và chưa cập nhật sau khi đổi tham số | Đối chiếu Usage với metadata command |
-| Ví dụ trong help chạy lỗi | Ví dụ dùng option sai tên, thiếu giá trị hoặc thiếu argument | Chạy thử từng ví dụ trước khi phát hành |
-| `--help` không hiển thị nội dung mong muốn | Thuộc tính `help` rỗng hoặc command tùy biến xử lý help riêng | Khai báo help string và kiểm tra mô hình đăng ký |
-| Danh sách command quá dài | Chưa nhóm command theo chức năng | Dùng thuộc tính `group` và đặt tên nhóm nhất quán |
-| Người dùng hiểu command ẩn là command được bảo vệ | Nhầm hidden với authorization | Kiểm tra quyền thực thi trong tầng service |
+| Command exists in the app but is missing from `help` | Command is marked hidden or not registered | Check `hidden` and command registration configuration |
+| List shows only command names without descriptions | `description` is not declared | Add a short description to `@Command` or the builder |
+| `help <command>` is missing parameter details | Missing metadata or descriptions on arguments/options | Declare `@Argument`, `@Option`, and clear descriptions |
+| Usage does not match actual invocation syntax | Help string was written manually and not updated after changing parameters | Reconcile Usage with command metadata |
+| Examples in help fail when run | Example uses a wrong option name, missing value, or missing argument | Run every example before releasing |
+| `--help` does not display expected content | `help` attribute is empty or the command customizes help handling | Declare the help string and check the registration model |
+| Command list is too long | Commands are not grouped by functionality | Use the `group` attribute with consistent group names |
+| Users assume hidden commands are protected | Confusing hidden with authorization | Enforce execution permissions in the service layer |
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercise
 
-Tạo command `report export` với yêu cầu:
+Create a `report export` command with these requirements:
 
-- Argument index 0: kỳ báo cáo, ví dụ `monthly` hoặc `quarterly`.
-- Option `--output`, bắt buộc: đường dẫn file đầu ra.
-- Option `--format`, tên ngắn `-f`, mặc định `csv`; chỉ nhận `csv` hoặc `json`.
-- Nhóm command: `Report Management`.
-- Description: một câu ngắn mô tả chức năng xuất báo cáo.
-- Help string: có Usage, giải thích format và ít nhất hai ví dụ.
+- Argument index 0: reporting period, for example `monthly` or `quarterly`.
+- Option `--output`, required: output file path.
+- Option `--format`, short name `-f`, default `csv`; accepts only `csv` or `json`.
+- Command group: `Report Management`.
+- Description: one short sentence describing the report export feature.
+- Help string: includes Usage, an explanation of format, and at least two examples.
 
-Thử các lệnh:
+Try these commands:
 
 ~~~text
 help
@@ -426,15 +426,15 @@ report export quarterly --output=reports/q2.csv
 report export monthly --output=reports/month.json --format=json
 ~~~
 
-Sau khi hoàn thành, tự kiểm tra:
+After completing, self-check:
 
-1. Command xuất hiện trong nhóm đúng chưa?
-2. Synopsis có hiển thị kỳ báo cáo và option output không?
-3. Help có cho biết format mặc định là csv không?
-4. Các ví dụ có thể sao chép và chạy được không?
-5. Khi thiếu output, thông báo lỗi có nhất quán với nội dung trợ giúp không?
+1. Does the command appear in the right group?
+2. Does the synopsis display the reporting period and the output option?
+3. Does help indicate that the default format is csv?
+4. Can the examples be copied and executed cleanly?
+5. When output is missing, is the error message consistent with the help documentation?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell – Built-in Help](https://docs.spring.io/spring-shell/reference/commands/builtin/help.html)
 - [Spring Shell – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

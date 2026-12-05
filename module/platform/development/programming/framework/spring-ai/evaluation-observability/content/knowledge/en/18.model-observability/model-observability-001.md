@@ -1,29 +1,29 @@
-# Quan sát mô hình: Phép quan sát thao tác ChatModel theo nhà cung cấp
+# Model Observability: Observing ChatModel Operations by Provider
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Spring AI có thể dùng OpenAI để tạo câu trả lời, Anthropic làm mô hình đối chiếu, Ollama để thử nghiệm tại chỗ hoặc một provider khác để chạy tác vụ chuyên biệt. Khi người dùng phản ánh rằng ứng dụng chậm, chi phí tăng hoặc chất lượng suy giảm, cần biết **lượt gọi ChatModel nào chậm hoặc lỗi, nó đi tới nhà cung cấp nào và tiêu thụ bao nhiêu tài nguyên**.
+A Spring AI application may use OpenAI to generate answers, Anthropic as a reference model, Ollama for local testing, or another provider to run specialized tasks. When users report that the application is slow, costs are rising, or quality has degraded, you need to know **which ChatModel calls are slow or failing, which provider they are routed to, and how many resources they consume**.
 
-Spring AI dựa trên Micrometer Observation để theo dõi các thao tác AI. Ở tầng mô hình chat, các implementation có hỗ trợ instrumentation tạo observation mang tên `gen_ai.client.operation` khi thực hiện `ChatModel.call(...)` hoặc `ChatModel.stream(...)`. Observation có thể sinh **metrics** để tổng hợp thời gian, lưu lượng, token và **traces** để xem trình tự các bước của một request.
+Spring AI relies on Micrometer Observation to track AI operations. At the chat model layer, implementations that support instrumentation create an observation named `gen_ai.client.operation` when executing `ChatModel.call(...)` or `ChatModel.stream(...)`. Observations can produce **metrics** to aggregate duration, throughput, and tokens, and **traces** to inspect the sequence of steps in a request.
 
-Bài này nằm trong chương **Quan sát mô hình** của module `SPRING_AI_EVALUATION_OBSERVABILITY`, nơi việc đo metrics, traces, chi phí và độ trễ được kết hợp với dataset, đánh giá relevance, fact checking và kiểm thử RAG/tool calling. Mục tiêu không chỉ là xem biểu đồ provider mà còn là **dùng quan sát để truy nguyên các thay đổi giữa phiên bản prompt, model và pipeline**.
+This lesson is part of the **Model Observability** chapter in the `SPRING_AI_EVALUATION_OBSERVABILITY` module, where measuring metrics, traces, cost, and latency is combined with datasets, relevance evaluation, fact checking, and RAG/tool-calling testing. The goal is not only to look at provider charts, but also to **use observations to trace changes across prompt, model, and pipeline versions**.
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt quan sát ở tầng `ChatClient`, `ChatModel`, advisor, tool và HTTP.
-2. Hiểu các thuộc tính provider/model, operation, latency, lỗi và token usage.
-3. Bật Micrometer/Actuator/Prometheus/tracing trong Spring Boot và thực hiện lời gọi `ChatModel` có instrument.
-4. So sánh hoạt động của nhiều nhà cung cấp mà không nhầm metadata thiếu với số 0.
-5. Đọc truy vấn PromQL và trace để phân tích các nguyên nhân latency/chi phí.
-6. Kết hợp observability với bộ đánh giá chất lượng RAG và giữ an toàn dữ liệu nội dung.
+1. Distinguish observations across the `ChatClient`, `ChatModel`, advisor, tool, and HTTP layers.
+2. Understand provider/model, operation, latency, error, and token usage attributes.
+3. Enable Micrometer/Actuator/Prometheus/tracing in Spring Boot and execute an instrumented `ChatModel` call.
+4. Compare behavior across multiple providers without mistaking missing metadata for zero.
+5. Read PromQL queries and traces to analyze latency and cost root causes.
+6. Combine observability with RAG quality evaluation while keeping content data safe.
 
-## 2. Tầng ChatModel nằm ở đâu trong luồng xử lý?
+## 2. Where Does the ChatModel Layer Sit in the Processing Flow?
 
-`ChatClient` là API tiện lợi để dựng prompt và điều phối advisor; `ChatModel` là API phía dưới để tương tác với model của provider. Một request có thể được quan sát ở nhiều tầng:
+`ChatClient` is a convenient API for building prompts and orchestrating advisors; `ChatModel` is the lower-level API for interacting with the provider's model. A request can be observed at multiple layers:
 
 ~~~mermaid
 flowchart TD
-    U["User request hoặc một case đánh giá"] --> C["ChatClient: spring.ai.chat.client"]
+    U["User request or an evaluation case"] --> C["ChatClient: spring.ai.chat.client"]
     C --> AD["Advisor / RAG / tool"]
     AD --> CM["ChatModel: gen_ai.client.operation"]
     CM --> SDK["Provider SDK / transport"]
@@ -32,33 +32,33 @@ flowchart TD
     AD --> OBS
     CM --> OBS
     OBS --> MET["MeterRegistry: metrics"]
-    OBS --> TR["Tracer: spans và trace"]
+    OBS --> TR["Tracer: spans and trace"]
     MET --> PROM["Prometheus / dashboard"]
     TR --> BACK["OTLP / trace backend"]
 ~~~
 
-Sơ đồ biểu diễn một **luồng điển hình**, không bắt buộc tất cả thành phần luôn tồn tại. Khi gọi thẳng `ChatModel.call(...)` sẽ không có span `ChatClient`. Với tool calling, mô hình có thể được gọi nhiều lượt; với RAG, vector store và advisor cũng phát sinh observation. Một số SDK/provider không tạo span HTTP ở cùng vị trí.
+The diagram illustrates a **typical flow**; not every component is guaranteed to be present in every case. Calling `ChatModel.call(...)` directly will not produce a `ChatClient` span. With tool calling, the model may be invoked across multiple turns; with RAG, the vector store and advisors also emit observations. Some SDKs/providers do not emit HTTP spans at the same location.
 
-| Tầng | Observation thường gặp | Vấn đề được đo |
+| Layer | Common Observation | What Is Measured |
 | --- | --- | --- |
-| `ChatClient` | `spring.ai.chat.client` | Độ trễ lời gọi client, bao gồm các bước xử lý liên quan |
-| `ChatModel` | `gen_ai.client.operation` | Độ trễ thực thi model theo provider/model, request và response metadata |
-| Advisor | `spring.ai.advisor` | Thời gian và cấu hình advisor như retrieval hoặc memory |
-| Tool calling | `spring.ai.tool` | Thời gian xử lý và tình trạng thao tác công cụ |
-| Vector store | `db.vector.client.operation` | Thao tác query/add/delete với kho vector |
-| HTTP/SDK | Ví dụ `okhttp.requests` khi provider hỗ trợ | Trạng thái giao tiếp HTTP, network hoặc request tới gateway |
+| `ChatClient` | `spring.ai.chat.client` | Client call latency, including related processing steps |
+| `ChatModel` | `gen_ai.client.operation` | Model execution latency by provider/model, request, and response metadata |
+| Advisor | `spring.ai.advisor` | Duration and configuration of advisors such as retrieval or memory |
+| Tool calling | `spring.ai.tool` | Processing time and status of tool operations |
+| Vector store | `db.vector.client.operation` | Query/add/delete operations against the vector store |
+| HTTP/SDK | E.g. `okhttp.requests` when supported by the provider | HTTP communication status, network, or requests to a gateway |
 
-**Không cộng tất cả duration trong một trace** để ra tổng thời gian trả lời: các span thường lồng nhau, nên cộng sẽ bị đếm trùng. Nếu muốn so sánh tốc độ **lượt gọi mô hình**, hãy dùng duration của `gen_ai.client.operation`; nếu muốn đo thời gian phản hồi **mà người dùng thấy**, phải đo ở tầng request/client bao trùm toàn bộ pipeline.
+**Do not sum all durations in a trace** to get the total response time: spans are typically nested, so summing them double-counts time. If you want to compare the speed of **a model call**, use the duration of `gen_ai.client.operation`; if you want to measure the response time **perceived by the user**, measure at the request/client layer wrapping the entire pipeline.
 
-### 2.1. Hai ý nghĩa khác nhau của gen_ai.system
+### 2.1. Two Different Meanings of gen_ai.system
 
-Trong Spring AI 2.1.0, ở `spring.ai.chat.client`, khóa `gen_ai.system` mang giá trị `spring_ai`: đây là **framework client**.
+In Spring AI 2.1.0, on `spring.ai.chat.client`, the `gen_ai.system` key has the value `spring_ai`: this represents the **client framework**.
 
-Ở `gen_ai.client.operation`, `gen_ai.system` mang tên **provider do implementation xác định**. Vì thế, khi xem độ trễ “theo nhà cung cấp”, chọn metric/span của `ChatModel`, không nhóm nhãn `gen_ai.system=spring_ai` từ tầng `ChatClient` rồi kết luận tất cả model thuộc cùng provider.
+On `gen_ai.client.operation`, `gen_ai.system` carries the **provider name determined by the implementation**. Therefore, when viewing latency "by provider," select the `ChatModel` metric/span rather than grouping by `gen_ai.system=spring_ai` from the `ChatClient` layer and concluding that all models belong to the same provider.
 
-## 3. Nội dung của một ChatModel observation
+## 3. Contents of a ChatModel Observation
 
-Theo tài liệu observability của Spring AI 2.1.0, observation `gen_ai.client.operation` được ghi khi gọi `call(...)` hoặc `stream(...)` của `ChatModel` và đo khoảng thời gian thao tác hoàn tất.
+According to the Spring AI 2.1.0 observability documentation, the `gen_ai.client.operation` observation is recorded when calling `ChatModel.call(...)` or `stream(...)` and measures the time until the operation completes.
 
 ~~~text
 ChatModel.call(prompt)
@@ -70,89 +70,89 @@ ChatModel.call(prompt)
          |
          +-- Provider execution
          |    gen_ai.response.model = <reported-model>
-         |    gen_ai.response.id = <nếu có>
-         |    gen_ai.usage.*_tokens = <nếu có>
+         |    gen_ai.response.id = <if available>
+         |    gen_ai.usage.*_tokens = <if available>
          |
          +-- Duration + error / trace context
 ~~~
 
-Đây là **sơ đồ thuộc tính**, không phải log được tạo nguyên văn. Thuộc tính có thực sự xuất hiện hay không phụ thuộc model implementation, provider API và đường xuất telemetry.
+This is an **attribute diagram**, not a verbatim generated log. Whether an attribute actually appears depends on the model implementation, provider API, and telemetry export path.
 
-### 3.1. Low-cardinality key: dùng cho metrics và traces
+### 3.1. Low-Cardinality Keys: Used for Metrics and Traces
 
-| Khóa observation | Ý nghĩa | Sử dụng |
+| Observation Key | Meaning | Usage |
 | --- | --- | --- |
-| `gen_ai.operation.name` | Loại thao tác, với model chat thường là `chat` | Lọc riêng chat, không lẫn embedding/image |
-| `gen_ai.system` | Provider do model instrumentation báo cáo | So sánh operation/latency/token giữa provider |
-| `gen_ai.request.model` | Model được yêu cầu | Phân tích theo cấu hình model |
-| `gen_ai.response.model` | Model được báo trong phản hồi | Nhận diện alias, gateway hoặc model thực tế |
+| `gen_ai.operation.name` | Operation type; for chat models this is typically `chat` | Filter chat separately from embedding/image |
+| `gen_ai.system` | Provider reported by the model instrumentation | Compare operations/latency/tokens across providers |
+| `gen_ai.request.model` | Requested model | Analyze by model configuration |
+| `gen_ai.response.model` | Model reported in the response | Identify aliases, gateways, or the actual model used |
 
-Tên model trong request và response **có thể khác** nếu sử dụng alias hoặc routing. Một số provider không báo đủ metadata; không nên tự điền giá trị theo suy đoán.
+The model names in the request and response **can differ** when using aliases or routing. Some providers do not report complete metadata; do not fill in missing values by guessing.
 
-Các low-cardinality key có thể thành **nhãn metrics**. Do đó tránh đưa request ID, order ID, email, user ID hay nguyên prompt vào đây: giá trị quá đa dạng gây bùng nổ số chuỗi thời gian trong Prometheus và có thể lộ thông tin nhạy cảm.
+Low-cardinality keys can become **metric labels**. Therefore, avoid putting request IDs, order IDs, emails, user IDs, or raw prompts into them: overly diverse values cause time-series explosion in Prometheus and may leak sensitive information.
 
-### 3.2. High-cardinality key: thông tin chi tiết trong traces
+### 3.2. High-Cardinality Keys: Detailed Information in Traces
 
-Các thuộc tính sau được Spring AI Reference liệt kê cho `ChatModel`:
+The following attributes are listed in the Spring AI Reference for `ChatModel`:
 
-| Nhóm | Ví dụ thuộc tính |
+| Group | Example Attributes |
 | --- | --- |
-| Tham số model | `gen_ai.request.temperature`, `gen_ai.request.top_p`, `gen_ai.request.max_tokens`, `gen_ai.request.top_k` |
-| Stream | `gen_ai.request.stream`, khi có |
-| Kết quả | `gen_ai.response.id`, `gen_ai.response.finish_reasons` |
-| Token | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` |
+| Model parameters | `gen_ai.request.temperature`, `gen_ai.request.top_p`, `gen_ai.request.max_tokens`, `gen_ai.request.top_k` |
+| Stream | `gen_ai.request.stream`, when present |
+| Result | `gen_ai.response.id`, `gen_ai.response.finish_reasons` |
+| Tokens | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` |
 | Provider cache | `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens` |
 | Tool definitions | `spring.ai.model.request.tool.names` |
 
-Không phải provider nào cũng hỗ trợ tất cả tham số hay metadata. `top_k` có thể không tồn tại với một model; token cache có thể không được trả cho từng request; một phản hồi lỗi có thể không chứa usage.
+Not every provider supports all parameters or metadata. `top_k` may not exist for a given model; cache tokens may not be returned for every request; an error response may contain no usage.
 
-Trong Micrometer, thuộc tính high-cardinality chủ yếu dùng **traces**, không mặc nhiên thành nhãn của timer. Nếu muốn tổng hợp số token trong Prometheus, hãy dùng **metric token usage chuyên dụng** thay vì mong rằng `gen_ai.usage.input_tokens` là một label của timer.
+In Micrometer, high-cardinality attributes are primarily used in **traces**, not added as timer labels by default. If you want to aggregate token counts in Prometheus, use the **dedicated token usage metric** instead of expecting `gen_ai.usage.input_tokens` to be a timer label.
 
-### 3.3. Duration và lỗi nói gì?
+### 3.3. What Do Duration and Errors Tell Us?
 
-- Operation duration cho biết **mất bao lâu ở tầng gọi model**, không phải toàn bộ thời gian truy xuất RAG.
-- Nếu model call ném exception, quan sát có thể gắn error/exception theo Micrometer instrumentation.
-- Một phản hồi HTTP thành công vẫn có thể **hallucinate** hoặc trượt tiêu chí relevance.
-- `RelevancyEvaluator.isPass() == false` là kết quả đánh giá nội dung, **không đồng nghĩa** provider call lỗi.
+- Operation duration indicates **how long the model call layer took**, not the entire RAG retrieval time.
+- If a model call throws an exception, the observation may attach an error/exception according to Micrometer instrumentation.
+- A successful HTTP response can still **hallucinate** or fail relevance criteria.
+- `RelevancyEvaluator.isPass() == false` is a content evaluation outcome, **not equivalent** to a provider call failure.
 
-Cần có hai nhóm số liệu độc lập: **operational health** và **answer quality**.
+You need two independent sets of metrics: **operational health** and **answer quality**.
 
-## 4. Quan sát theo nhà cung cấp: điểm chung và khác biệt
+## 4. Provider-Specific Observation: Commonalities and Differences
 
-Provider là đối tượng được gắn vào `gen_ai.system` của một `ChatModel` đã instrument. Nhưng cùng quy ước observation không đảm bảo mọi provider có cùng các trường usage, HTTP span hoặc chế độ stream.
+The provider is the value attached to `gen_ai.system` on an instrumented `ChatModel`. However, sharing the same observation convention does not guarantee that every provider exposes the same usage fields, HTTP spans, or streaming behavior.
 
-| Provider | Điều nên quan sát | Những điều cần xác minh |
+| Provider | What to Observe | What to Verify |
 | --- | --- | --- |
-| **OpenAI** | Model operation, duration, request/response model, usage khi báo cáo | HTTP-layer `okhttp.requests`, async stream, token cache, các lỗi HTTP |
-| **Anthropic** | Model operation, token/response metadata khi có | Cách provider tính cache tokens và việc sử dụng async client tùy chỉnh |
-| **Ollama** | Lượt gọi model chạy local, request model và độ trễ | Cold start, model loading, mức độ có sẵn usage, cấu hình local server |
-| **Azure OpenAI** | Model operation của implementation tương ứng | Deployment alias, model phản hồi, region, quota, endpoint |
-| **Custom/other provider** | Tùy mức tích hợp của lớp `ChatModel` | Có `ObservationRegistry`, convention, handlers và tracing hay không |
+| **OpenAI** | Model operation, duration, request/response model, reported usage | HTTP-layer `okhttp.requests`, async stream, token cache, HTTP errors |
+| **Anthropic** | Model operation, token/response metadata when available | How the provider counts cache tokens and custom async client usage |
+| **Ollama** | Local model calls, request model, and latency | Cold start, model loading, usage availability, local server configuration |
+| **Azure OpenAI** | Model operation of the corresponding implementation | Deployment alias, response model, region, quota, endpoint |
+| **Custom/other provider** | Depends on the integration level of the `ChatModel` class | Whether `ObservationRegistry`, conventions, handlers, and tracing are wired |
 
-Đây là **danh sách kiểm tra**, không phải cam kết rằng mọi phiên bản SDK/provider hỗ trợ đầy đủ mọi thuộc tính. Khi triển khai, kiểm tra phiên bản Spring AI, starter và metadata trả về của chính model đang dùng.
+This is a **checklist**, not a guarantee that every SDK/provider version supports every attribute. When implementing, check your Spring AI version, starter, and the actual metadata returned by the model you are using.
 
-### 4.1. HTTP spans theo provider có thể khác
+### 4.1. HTTP Spans May Differ by Provider
 
-Tài liệu Spring AI 2.1.0 nêu OpenAI và Anthropic còn có HTTP-layer observations `okhttp.requests`. Với gọi đồng bộ, có thể thấy HTTP span dưới `gen_ai.client.operation`; riêng **OpenAI streaming** có hạn chế quan hệ cha-con vì đường gọi async chuyển thread. Một số cách cấu hình Anthropic async client cũng có ngoại lệ.
+The Spring AI 2.1.0 documentation notes that OpenAI and Anthropic also have HTTP-layer observations `okhttp.requests`. For synchronous calls, you may see an HTTP span nested under `gen_ai.client.operation`; specifically, **OpenAI streaming** has parent-child relationship limitations because the async path switches threads. Certain ways of configuring the Anthropic async client also have exceptions.
 
-Vì vậy:
+Therefore:
 
-- **Có model span nhưng thiếu HTTP child span** không nhất thiết chứng minh request không gửi đi.
-- HTTP status, retry và trace context cần được xác minh với SDK/provider được cấu hình.
-- Không trộn duration của HTTP attempt với duration của operation nếu chúng lồng nhau.
-- Đối với provider tự viết hoặc không dùng OkHttp, tên/khả năng xuất HTTP span có thể khác hoàn toàn.
+- **Having a model span without an HTTP child span** does not necessarily prove the request was never sent.
+- HTTP status, retries, and trace context need to be verified against the configured SDK/provider.
+- Do not mix HTTP attempt duration with operation duration when they are nested.
+- For custom providers or providers not using OkHttp, HTTP span names and availability may differ completely.
 
-### 4.2. Provider metadata chưa chắc tương đương nhau
+### 4.2. Provider Metadata Is Not Necessarily Equivalent
 
-Hai provider có thể khác về cách đếm input/output, cached tokens, thinking tokens, cách hoàn tất stream và response model name. Lượt gọi lỗi hoặc stream bị hủy có thể không có usage.
+Two providers may differ in how they count input/output tokens, cached tokens, thinking tokens, stream completion, and response model names. Failed calls or canceled streams may have no usage at all.
 
-Vì thế, khi so sánh “chi phí token giữa provider A và B”, phải ghi rõ phần dữ liệu **có được báo cáo** và phần **không có**. Không biến “usage missing” thành 0 để rồi kết luận model tiết kiệm hơn.
+Thus, when comparing "token cost between provider A and B," explicitly record which data was **reported** and which was **missing**. Do not turn "missing usage" into 0 and conclude that a model is cheaper.
 
-## 5. Bật Micrometer Observation trong ứng dụng Spring Boot
+## 5. Enabling Micrometer Observation in a Spring Boot Application
 
-Trong ứng dụng Spring Boot, Spring AI phối hợp với `ObservationRegistry`, Micrometer và Actuator. Muốn xem metrics hoặc traces, ứng dụng cần đúng starter và exporter.
+In a Spring Boot application, Spring AI integrates with `ObservationRegistry`, Micrometer, and Actuator. To view metrics or traces, the application needs the right starters and exporters.
 
-Ví dụ dependencies Gradle cho **Spring Boot 4.x / Spring AI 2.1.x**:
+Example Gradle dependencies for **Spring Boot 4.x / Spring AI 2.1.x**:
 
 ~~~groovy
 dependencies {
@@ -160,14 +160,14 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
-    // Nếu muốn xuất traces bằng OpenTelemetry/OTLP trên Boot 4.x.
+    // If you want to export traces with OpenTelemetry/OTLP on Boot 4.x.
     implementation 'org.springframework.boot:spring-boot-starter-opentelemetry'
 }
 ~~~
 
-Đoạn trên **giả định** dự án đã dùng BOM quản lý phiên bản tương thích. Nếu chạy Spring Boot 3.x hoặc phiên bản khác, phải dùng dependencies tracing/OTLP tương ứng của phiên bản đó; không áp dụng một cách máy móc cấu hình của Boot 4.
+The snippet above **assumes** the project already uses a BOM managing compatible versions. If running Spring Boot 3.x or another version, use the tracing/OTLP dependencies corresponding to that version; do not blindly apply Boot 4 configuration.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -191,25 +191,25 @@ management:
       probability: 1.0
 ~~~
 
-Ở đây `example-model-id` là **placeholder phải đổi thành model hợp lệ**. Khóa API được cung cấp an toàn qua biến môi trường `SPRING_AI_OPENAI_API_KEY` hoặc secret management phù hợp, không đưa khóa thật vào ví dụ hay repository. Tỷ lệ sampling `1.0` chỉ thuận tiện cho **môi trường học/thử nghiệm**; production thường cần sampling thấp hơn hoặc chiến lược phù hợp lưu lượng.
+Here `example-model-id` is a **placeholder that must be replaced with a valid model**. The API key is provided securely via the `SPRING_AI_OPENAI_API_KEY` environment variable or appropriate secret management—never put real keys into examples or repositories. A sampling probability of `1.0` is only convenient for **learning/testing environments**; production typically requires lower sampling or a traffic-appropriate strategy.
 
-Cấu hình trên không tự tạo Prometheus server, Grafana hay trace backend. Trên Boot 4.x, xem nhóm cấu hình `management.opentelemetry.tracing.export.otlp.*` của tài liệu chính thức để kết nối exporter OTLP với nơi nhận traces.
+The configuration above does not automatically create a Prometheus server, Grafana, or a trace backend. On Boot 4.x, refer to the `management.opentelemetry.tracing.export.otlp.*` configuration group in the official documentation to connect the OTLP exporter to your trace receiver.
 
-### 5.1. Ba điều kiện để thấy telemetry
+### 5.1. Three Conditions to See Telemetry
 
-1. **Instrumentation thật sự chạy:** gọi `ChatModel` của provider đã được tích hợp observation. Mock/stub không được instrument có thể không có model span.
-2. **Registry/exporter:** metrics cần meter registry; tracing cần tracer/bridge và nơi nhận.
-3. **Endpoint hoặc backend có thể truy cập:** Prometheus cần scrape ứng dụng, trace collector phải nhận dữ liệu.
+1. **Instrumentation actually runs:** call a `ChatModel` from a provider with observation support integrated. Uninstrumented mocks/stubs may not emit model spans.
+2. **Registry/exporter:** metrics require a meter registry; tracing requires a tracer/bridge and a destination.
+3. **Accessible endpoint or backend:** Prometheus needs to scrape the application, and the trace collector must receive data.
 
-Chỉ thêm `spring-boot-starter-actuator` không tự bảo đảm dashboard ngoài ứng dụng đã có dữ liệu. Đặc biệt với `ChatModel` được tạo thủ công ngoài Spring Boot auto-configuration, cần xác minh `ObservationRegistry` có được truyền vào builder hoặc được liên kết đúng chưa.
+Simply adding `spring-boot-starter-actuator` does not guarantee external dashboards have data. In particular, for a `ChatModel` constructed manually outside Spring Boot auto-configuration, verify that `ObservationRegistry` has been passed to the builder or wired properly.
 
-### 5.2. Lưu ý khi bật Actuator
+### 5.2. Notes When Enabling Actuator
 
-Không nên mở mọi endpoint actuator công khai. `/actuator/prometheus` có thể chứa thông tin công nghệ nội bộ, tên model và provider; chỉ cho hệ thống giám sát được phép truy cập. Quản lý khóa provider bằng environment hoặc secret manager; không ghi trực tiếp trong file bài học, log hoặc code ví dụ.
+Do not expose all actuator endpoints publicly. `/actuator/prometheus` can reveal internal technology stack details, model names, and providers; restrict access to authorized monitoring systems only. Manage provider keys through environment variables or a secret manager; never hardcode them in lesson files, logs, or sample code.
 
-## 6. Ví dụ Java: gọi ChatModel và xem Usage
+## 6. Java Example: Calling ChatModel and Inspecting Usage
 
-Khi muốn xem rõ vòng đời một model operation, có thể inject `ChatModel` và gọi trực tiếp:
+When you want to observe the lifecycle of a model operation clearly, you can inject `ChatModel` and call it directly:
 
 ~~~java
 import org.springframework.ai.chat.model.ChatModel;
@@ -233,7 +233,7 @@ public class ObservedChatService {
         if (response == null
                 || response.getResult() == null
                 || response.getResult().getOutput() == null) {
-            throw new IllegalStateException("ChatModel không trả phản hồi");
+            throw new IllegalStateException("ChatModel returned no response");
         }
 
         if (response.getMetadata() != null) {
@@ -243,8 +243,8 @@ public class ObservedChatService {
                 Integer output = usage.getCompletionTokens();
                 Integer total = usage.getTotalTokens();
 
-                // Có thể dùng cho báo cáo chi phí của ứng dụng.
-                // KHÔNG tự tăng lại token counter đã được Spring AI ghi.
+                // Can be used for application-level cost reporting.
+                // DO NOT re-increment token counters already recorded by Spring AI.
                 inspectUsage(input, output, total);
             }
         }
@@ -254,16 +254,16 @@ public class ObservedChatService {
 
     private void inspectUsage(
             Integer input, Integer output, Integer total) {
-        // Đây là vị trí minh họa để xử lý metadata an toàn.
+        // Placeholder illustrating safe metadata handling.
     }
 }
 ~~~
 
-Spring AI có `ChatResponseMetadata.getUsage()` và các getter `getPromptTokens()`, `getCompletionTokens()`, `getTotalTokens()`. Nếu provider không trả dữ liệu, không được diễn giải giá trị thiếu là “0 token”.
+Spring AI provides `ChatResponseMetadata.getUsage()` and the getters `getPromptTokens()`, `getCompletionTokens()`, and `getTotalTokens()`. If the provider does not return usage data, do not interpret missing values as "0 tokens."
 
-Khi model bean được instrument, lời gọi `chatModel.call(...)` là đường tạo `gen_ai.client.operation`. Mã `inspectUsage(...)` không có tác dụng đo tự động: Spring AI đã có metric token usage riêng cho những provider báo cáo usage. Nếu tự tăng lần nữa trong cùng registry, số liệu có thể bị **đếm trùng**.
+When the model bean is instrumented, calling `chatModel.call(...)` is what creates `gen_ai.client.operation`. The `inspectUsage(...)` method does not perform automatic measurement: Spring AI already has a dedicated token usage metric for providers that report usage. Incrementing again in the same registry can cause metrics to be **double-counted**.
 
-### 6.1. Khi dùng ChatClient thay vì ChatModel trực tiếp
+### 6.1. When Using ChatClient Instead of ChatModel Directly
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -286,18 +286,18 @@ public class ObservedChatClientService {
                 .chatResponse();
 
         if (response == null || response.getResult() == null) {
-            throw new IllegalStateException("Không có ChatResponse");
+            throw new IllegalStateException("No ChatResponse returned");
         }
         return response.getResult().getOutput().getText();
     }
 }
 ~~~
 
-Ở cấu hình phù hợp, lời gọi này có **ChatClient observation** và **ChatModel observation**. Thêm advisor, tool và vector store có thể xuất thêm span. Vì các span lồng nhau, cần dùng đúng tầng để đo latency và tránh cộng trùng.
+With proper configuration, this call produces both a **ChatClient observation** and a **ChatModel observation**. Adding advisors, tools, and a vector store can emit additional spans. Because spans are nested, use the right layer for measuring latency and avoid double-counting.
 
-### 6.2. Nhiều provider trong cùng ứng dụng
+### 6.2. Multiple Providers in the Same Application
 
-Nếu có nhiều bean `ChatModel`, hãy phân biệt rõ vai trò:
+If there are multiple `ChatModel` beans, clearly distinguish their roles:
 
 ~~~java
 import org.springframework.ai.chat.model.ChatModel;
@@ -320,11 +320,11 @@ public class AnswerAndJudgeModels {
 }
 ~~~
 
-Ví dụ **giả định bean đã được khai báo** ở chỗ khác. `gen_ai.system` chỉ phân biệt provider chứ không tự nói một lượt gọi đang đóng vai trò **answer** hay **judge**. Nếu cả hai gọi cùng provider, cần liên kết qua workflow span hoặc một chiều metadata ở tầng ứng dụng.
+The example **assumes the beans are declared** elsewhere. `gen_ai.system` only distinguishes the provider and does not automatically indicate whether a call plays the **answer** or **judge** role. If both call the same provider, correlate them via a workflow span or an application-layer metadata dimension.
 
-## 7. Tạo observation nghiệp vụ bao quanh evaluator
+## 7. Creating a Business Observation Around an Evaluator
 
-Spring AI đã instrument `ChatModel`, nhưng không tự biết lượt gọi nào thuộc **đánh giá relevance** của bộ dữ liệu. Có thể tạo observation riêng ở tầng nghiệp vụ:
+Spring AI already instruments `ChatModel`, but it does not automatically know which calls belong to **relevance evaluation** of a dataset. You can create a custom business-layer observation:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -355,15 +355,15 @@ public final class ObservedRelevanceService {
 }
 ~~~
 
-`quality.evaluation` là **observation do ứng dụng tự đặt tên**, không phải tên có sẵn của Spring AI. Tùy trace context, span model của judge có thể xuất hiện bên dưới observation này, giúp phân biệt lượt chấm với lượt sinh câu trả lời.
+`quality.evaluation` is an **application-defined observation name**, not a built-in Spring AI name. Depending on trace context, the judge's model span can appear underneath this observation, helping distinguish scoring calls from answer-generation calls.
 
-Không gắn `caseId`, user ID hoặc prompt làm **low-cardinality label** vì dễ gây bùng nổ số series và rò rỉ dữ liệu. `evaluation.kind=relevancy` chỉ có ít giá trị và phù hợp hơn. Nếu cần đánh dấu phiên bản dataset, dùng tập giá trị kiểm soát được, không tạo một nhãn riêng cho mọi case.
+Do not attach `caseId`, user ID, or prompts as **low-cardinality labels**, as this easily causes series explosion and data leakage. `evaluation.kind=relevancy` has few values and is much more appropriate. If you need to tag the dataset version, use a controlled set of values rather than creating a separate label for every case.
 
-**Lưu ý:** đoạn code không tự tạo metric `relevance_pass_rate`; ứng dụng vẫn phải thu thập kết quả `EvaluationResponse.isPass()` và trạng thái lỗi judge qua phép đo chất lượng riêng.
+**Note:** this code does not automatically create a `relevance_pass_rate` metric; the application must still collect `EvaluationResponse.isPass()` outcomes and judge failure states through dedicated quality measurements.
 
-## 8. Kiểm tra metric và traces bằng Actuator
+## 8. Checking Metrics and Traces with Actuator
 
-Sau khi ứng dụng đã chạy và có ít nhất một lời gọi model, kiểm tra:
+Once the application is running and has made at least one model call, verify:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics
@@ -371,25 +371,25 @@ curl -s http://localhost:8080/actuator/metrics/gen_ai.client.operation
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Đây là **lệnh hướng dẫn tự thực hiện**, không phải kết quả đã chạy. Với Windows có thể dùng `curl.exe` hoặc `Invoke-RestMethod`. Endpoint chỉ truy cập được khi Actuator và registry đã cấu hình, có quyền truy cập phù hợp.
+These are **commands to run yourself**, not executed output. On Windows, you can use `curl.exe` or `Invoke-RestMethod`. The endpoints are only reachable when Actuator and the registry are configured and appropriate access permissions are in place.
 
-### 8.1. Các Prometheus series liên quan ChatModel
+### 8.1. Prometheus Series Related to ChatModel
 
-Theo Spring AI Reference 2.1.0:
+According to the Spring AI Reference 2.1.0:
 
-| Tên series / loại | Ý nghĩa |
+| Series Name / Type | Meaning |
 | --- | --- |
-| `gen_ai_client_operation_seconds_count` | Số thao tác model hoàn tất |
-| `gen_ai_client_operation_seconds_sum` | Tổng duration của model calls (giây) |
-| `gen_ai_client_operation_seconds_max` | Duration lớn nhất được ghi trong cửa sổ quan sát |
-| `gen_ai_client_token_usage_total` | Token counter theo loại input/output/total |
-| `gen_ai_client_operation_active_*` | Thao tác đang chạy, tùy registry/version có suffix khác nhau |
+| `gen_ai_client_operation_seconds_count` | Number of completed model operations |
+| `gen_ai_client_operation_seconds_sum` | Total duration of model calls (seconds) |
+| `gen_ai_client_operation_seconds_max` | Maximum duration recorded in the observation window |
+| `gen_ai_client_token_usage_total` | Token counter by input/output/total type |
+| `gen_ai_client_operation_active_*` | In-flight operations; suffixes vary by registry/version |
 
-`gen_ai.client.operation` là **tên observation/meter cơ sở**; Prometheus biến dấu chấm thành gạch dưới và thêm hậu tố. Đối với long task timer, tài liệu các phiên bản có khác biệt ở cách trình bày tên series `active`; tốt nhất xem output `/actuator/prometheus` thực tế rồi mới viết query.
+`gen_ai.client.operation` is the **base observation/meter name**; Prometheus converts dots to underscores and appends suffixes. For long task timers, documentation across versions differs in how `active` series names are presented; it is best to inspect the actual `/actuator/prometheus` output before writing queries.
 
-### 8.2. Các nhãn metric
+### 8.2. Metric Labels
 
-Khi xuất Prometheus, tên nhãn có thể như:
+When exported to Prometheus, label names may look like:
 
 ~~~text
 gen_ai_operation_name
@@ -400,7 +400,7 @@ gen_ai_token_type
 error
 ~~~
 
-Nhãn `error` và cách chuẩn hóa tên phụ thuộc convention/registry; cần kiểm chứng từ thực tế. Ví dụ minh họa:
+The `error` label and name normalization depend on the convention/registry; verify against actual output. Illustrative example:
 
 ~~~text
 gen_ai_client_operation_seconds_count{
@@ -412,13 +412,13 @@ gen_ai_client_operation_seconds_count{
 } 12
 ~~~
 
-**Không phải dữ liệu đã đo:** số `12` và model name chỉ thể hiện cách đọc. Đặc biệt, số model calls thường khác số request người dùng vì tool calling, retries, RAG orchestration và judge tạo các lượt gọi bổ sung.
+**Not measured data:** the number `12` and the model name only illustrate how to read the format. In particular, the number of model calls often differs from the number of user requests because tool calling, retries, RAG orchestration, and judges generate additional calls.
 
-## 9. PromQL: so sánh mô hình theo nhà cung cấp
+## 9. PromQL: Comparing Models by Provider
 
-Dưới đây là các query mẫu dành cho Prometheus khi đã xác nhận tên series và label như tài liệu Spring AI 2.1.x.
+Below are sample Prometheus queries once you have confirmed the series and label names as documented in Spring AI 2.1.x.
 
-**Lượt gọi ChatModel mỗi giây theo provider:**
+**ChatModel calls per second by provider:**
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -428,7 +428,7 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-**Độ trễ trung bình (giây) theo provider:**
+**Average latency (seconds) by provider:**
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -444,7 +444,7 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-**Số token đầu vào/đầu ra mỗi giây theo model:**
+**Input/output tokens per second by model:**
 
 ~~~promql
 sum by (gen_ai_system, gen_ai_request_model, gen_ai_token_type) (
@@ -455,7 +455,7 @@ sum by (gen_ai_system, gen_ai_request_model, gen_ai_token_type) (
 )
 ~~~
 
-**Tỷ lệ exception của model call** khi timer có nhãn `error`:
+**Model call exception rate** when the timer has an `error` label:
 
 ~~~promql
 sum by (gen_ai_system) (
@@ -472,26 +472,26 @@ sum by (gen_ai_system) (
 )
 ~~~
 
-Các truy vấn chỉ phù hợp nếu dữ liệu đã có các label đó. `error!="none"` không đo sai nội dung, mà chỉ nhóm thao tác có nhãn lỗi ở tầng model. Một phản hồi hallucination vẫn có thể có `error="none"`.
+These queries are only valid if your data actually contains those labels. `error!="none"` does not measure incorrect content; it only groups operations tagged with an error at the model layer. A hallucinated response can still have `error="none"`.
 
-### 9.1. Không cộng input + output + total
+### 9.1. Do Not Sum input + output + total
 
-Metric `gen_ai_client_token_usage_total` có thể có các giá trị `gen_ai_token_type=input`, `output` và `total`. Vì `total` thường đã là tổng input và output, **không cộng cả ba**. Chọn một trong hai cách:
+The `gen_ai_client_token_usage_total` metric may contain `gen_ai_token_type=input`, `output`, and `total`. Because `total` is typically already the sum of input and output, **do not add all three together**. Choose one of two approaches:
 
-- Cộng `input` và `output`.
-- Chỉ dùng `total`, nếu provider báo đầy đủ và định nghĩa tổng nhất quán.
+- Sum `input` and `output`.
+- Use only `total`, if the provider reports it completely and defines the total consistently.
 
-Nếu một provider không báo usage, counter không tăng cho lượt đó; điều này không chứng minh lời gọi không dùng token. Trong dashboard, nên có cờ hoặc báo cáo **missing usage** để tránh so sánh sai.
+If a provider does not report usage, the counter does not increment for that call; this does not prove the call used zero tokens. In dashboards, include a flag or report for **missing usage** to avoid misleading comparisons.
 
-### 9.2. P95 cần histogram
+### 9.2. P95 Requires a Histogram
 
-`seconds_sum / seconds_count` chỉ cho **trung bình**, không phải P95. Spring Boot không luôn bật histogram buckets mặc định cho timer. Tài liệu metrics Spring AI 2.1-SNAPSHOT hướng dẫn cấu hình:
+`seconds_sum / seconds_count` only gives the **average**, not P95. Spring Boot does not always enable histogram buckets by default for timers. The Spring AI 2.1-SNAPSHOT metrics documentation recommends configuring:
 
 ~~~properties
 management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=true
 ~~~
 
-Khi exporter thật sự có series `gen_ai_client_operation_seconds_bucket`, truy vấn:
+When the exporter actually emits the `gen_ai_client_operation_seconds_bucket` series, query:
 
 ~~~promql
 histogram_quantile(
@@ -504,13 +504,13 @@ histogram_quantile(
 )
 ~~~
 
-Nếu không có `_bucket`, query P95 trên không hoạt động; kiểm tra registry, cấu hình histogram và cách đặt tên thực tế trước khi triển khai dashboard. Với provider ít traffic, P95 ngắn hạn có thể biến động mạnh do kích thước mẫu nhỏ.
+If `_bucket` is absent, the P95 query above will not work; check the registry, histogram configuration, and actual naming before deploying dashboards. For low-traffic providers, short-window P95 can fluctuate heavily due to small sample sizes.
 
-## 10. Phân tích trace để xác định latency
+## 10. Analyzing Traces to Pinpoint Latency
 
-Metrics nói “provider nào chậm?”, traces giúp trả lời “**request cụ thể này** chậm ở bước nào?”.
+Metrics answer "which provider is slow?", while traces help answer "**which step in this specific request** was slow?".
 
-Ví dụ trace giả lập:
+Simulated trace example:
 
 ~~~text
 POST /api/ask                                  1.85 s
@@ -519,31 +519,31 @@ POST /api/ask                                  1.85 s
       db.vector.client.operation               0.25 s
     gen_ai.client.operation (chat/openai)      1.24 s
       okhttp.requests                          1.17 s
-    spring.ai.tool (nếu có)                    0.07 s
+    spring.ai.tool (if any)                    0.07 s
 ~~~
 
-Không coi sơ đồ số liệu này là một trace đã chạy; quan hệ cha-con tùy luồng thực tế, tool có thể gọi sau một lần chạy model khác, và HTTP span không phải lúc nào cũng nested trong streaming.
+Do not treat these sample numbers as an actually executed trace; parent-child relationships depend on the real flow, a tool may run before another model turn, and HTTP spans are not always nested during streaming.
 
-Để phân tích một span model:
+To analyze a model span:
 
-1. Xem `gen_ai.system` và model trong request/response.
-2. Xem duration và exception; đối chiếu với latency end-to-end.
-3. Xem usage input/output/total nếu có.
-4. Kiểm tra tool calls, advisor và vector store trong cùng trace.
-5. Kiểm tra HTTP-layer spans khi SDK/provider hỗ trợ.
-6. Đối chiếu cấu hình prompt/model và kích thước context của case đang chậm.
+1. Check `gen_ai.system` and the request/response model.
+2. Check duration and exception; compare against end-to-end latency.
+3. Check input/output/total usage if present.
+4. Inspect tool calls, advisors, and the vector store in the same trace.
+5. Inspect HTTP-layer spans when supported by the SDK/provider.
+6. Cross-check prompt/model configuration and context size for the slow case.
 
-Nếu **ChatClient chậm nhưng model nhanh**, kiểm tra retrieval hoặc tool. Nếu **model chậm và số input tokens tăng**, kiểm tra context RAG, chat memory và tool schema. Nếu **provider HTTP lỗi hoặc retry**, xem quota, network và backoff. Không kết luận nguyên nhân chỉ từ một số trung bình.
+If **ChatClient is slow while the model is fast**, check retrieval or tools. If **the model is slow and input tokens increased**, check RAG context, chat memory, and tool schemas. If **provider HTTP errors or retries occur**, inspect quota, network, and backoff. Do not conclude root causes from a single average alone.
 
-### 10.1. Streaming và time to first token
+### 10.1. Streaming and Time to First Token
 
-Độ trễ operation của `stream(...)` có thể phản ánh thời gian hoàn tất stream, không đồng nhất với **time to first token (TTFT)**. Muốn đo TTFT, cần instrument thời điểm subscription, chunk đầu tiên và chunk cuối ở tầng ứng dụng.
+Operation latency for `stream(...)` can reflect the time to stream completion, which is not the same as **time to first token (TTFT)**. To measure TTFT, instrument the subscription timestamp, first chunk, and final chunk at the application layer.
 
-Spring AI 2.1.0 cũng nêu một hạn chế về HTTP span của **OpenAI streaming** do chuyển thread. Thiếu quan hệ cha-con HTTP/model không đủ chứng minh có sự cố mạng hay provider chưa được gọi.
+Spring AI 2.1.0 also notes an HTTP span limitation for **OpenAI streaming** due to thread switching. A missing HTTP/model parent-child link is not enough to prove a network issue or that the provider was never called.
 
-## 11. Token usage, chi phí và giới hạn đối chiếu
+## 11. Token Usage, Cost, and Comparison Caveats
 
-Spring AI mô tả `ChatResponseMetadata.getUsage()` với:
+Spring AI describes `ChatResponseMetadata.getUsage()` with:
 
 ~~~java
 Integer promptTokens = usage.getPromptTokens();
@@ -551,9 +551,9 @@ Integer completionTokens = usage.getCompletionTokens();
 Integer totalTokens = usage.getTotalTokens();
 ~~~
 
-Đây là usage provider **báo cáo**, không phải độ dài ký tự hay số từ trong prompt.
+This is the usage **reported** by the provider, not the character length or word count of the prompt.
 
-Công thức ước lượng giá đơn giản cho model tính phí theo token:
+Simple cost estimation formula for token-billed models:
 
 ~~~text
 estimated_cost =
@@ -561,92 +561,92 @@ estimated_cost =
   + output_tokens / 1_000_000 * output_price_per_million
 ~~~
 
-Công thức chỉ là **khung minh họa**, không phải bảng giá của một nhà cung cấp. Provider có thể tính khác theo cached input, reasoning tokens, request type, khu vực, model version, gateway hoặc gói dịch vụ.
+This formula is only an **illustrative framework**, not any provider's pricing table. Providers may charge differently for cached input, reasoning tokens, request types, regions, model versions, gateways, or service tiers.
 
-Khi so sánh chi phí giữa provider, lưu:
+When comparing costs across providers, record:
 
-| Dữ liệu | Tại sao cần |
+| Data | Why It Is Needed |
 | --- | --- |
-| Provider, model request và model response | Có thể dùng alias hoặc router |
-| Input/output/total usage | Xác định tài nguyên được báo cáo |
-| Cache read/write usage | Có thể có giá khác input bình thường |
-| Giá tại thời điểm đo | Bảng giá thay đổi qua thời gian |
-| Số lần retry và model calls | Một user request có thể gọi nhiều lần |
-| Missing usage | Tránh coi thiếu dữ liệu là chi phí bằng 0 |
-| Vai trò answer/judge | Tách chi phí sản phẩm và chi phí evaluation |
+| Provider, request model, and response model | Aliases or routers may be in use |
+| Input/output/total usage | Identifies reported resource consumption |
+| Cache read/write usage | May be priced differently from standard input |
+| Pricing at the time of measurement | Pricing tables change over time |
+| Retry count and model call count | A single user request can trigger multiple calls |
+| Missing usage | Avoids treating missing data as zero cost |
+| Answer/judge role | Separates product cost from evaluation cost |
 
-### 11.1. Một user request có thể tạo nhiều model operations
+### 11.1. One User Request Can Trigger Multiple Model Operations
 
 ~~~text
-Một yêu cầu RAG cần truy vấn và chấm:
-  - Một lượt tạo embedding cho query
-  - Một lượt tra vector store
-  - Một lượt ChatModel sinh câu trả lời
-  - Có thể thêm tool calling và lượt ChatModel thứ hai
-  - Một lượt ChatModel cho RelevancyEvaluator
-  - Có thể thêm lượt ChatModel cho FactCheckingEvaluator
+A RAG request requiring retrieval and scoring:
+  - One embedding generation call for the query
+  - One vector store lookup
+  - One ChatModel call to generate the answer
+  - Possibly tool calling and a second ChatModel call
+  - One ChatModel call for RelevancyEvaluator
+  - Possibly another ChatModel call for FactCheckingEvaluator
 ~~~
 
-Đây là kịch bản minh họa, không phải pipeline mặc định của mọi ứng dụng. Vì vậy **số model operations khác số user requests**. Cùng provider có thể phục vụ answer và judge; nhãn provider không tự phân biệt vai trò.
+This is an illustrative scenario, not a default pipeline for every application. Therefore, **the number of model operations differs from the number of user requests**. The same provider may serve both the answer and the judge; the provider label alone does not distinguish roles.
 
-## 12. Liên hệ observability với chất lượng RAG và đánh giá
+## 12. Connecting Observability to RAG Quality and Evaluation
 
-Khi đổi prompt, model hoặc provider, muốn kết luận “chất lượng tăng nhưng chi phí chấp nhận được”, hãy đo riêng:
+When changing prompts, models, or providers, to conclude that "quality improved at an acceptable cost," measure separately:
 
-- **Chất lượng:** Relevancy pass rate, groundedness, fact checking, nhãn chuyên gia.
-- **Tính vận hành:** model call error rate, duration, token usage, retry.
-- **Pipeline:** retrieval latency, source coverage, tool-call latency và end-to-end latency.
-- **Chi phí:** token và bảng giá theo phiên bản; tách answer/embedding/judge.
-- **Khả năng tái hiện:** dataset version, answer prompt version, judge prompt version, model/provider và retriever config.
+- **Quality:** Relevancy pass rate, groundedness, fact checking, expert labels.
+- **Operations:** model call error rate, duration, token usage, retries.
+- **Pipeline:** retrieval latency, source coverage, tool-call latency, and end-to-end latency.
+- **Cost:** tokens and pricing by version; separate answer/embedding/judge.
+- **Reproducibility:** dataset version, answer prompt version, judge prompt version, model/provider, and retriever config.
 
-Một bảng kết quả giả lập:
+A simulated results table:
 
-| Chỉ số | Pipeline A | Pipeline B |
+| Metric | Pipeline A | Pipeline B |
 | --- | ---: | ---: |
-| Relevance pass trên 100 case | 82 | 87 |
-| Mean model-call latency | 0,72 s | 0,58 s |
-| Model calls trung bình mỗi case | 1,0 | 1,6 |
-| Input tokens trung bình mỗi case | 1.100 | 1.900 |
-| Output tokens trung bình mỗi case | 130 | 230 |
-| Lỗi kỹ thuật ở tầng model | 0,5% | 2,0% |
+| Relevance pass out of 100 cases | 82 | 87 |
+| Mean model-call latency | 0.72 s | 0.58 s |
+| Average model calls per case | 1.0 | 1.6 |
+| Average input tokens per case | 1,100 | 1,900 |
+| Average output tokens per case | 130 | 230 |
+| Technical errors at model layer | 0.5% | 2.0% |
 
-Dữ liệu chỉ để minh họa. B có pass rate cao và mean latency **mỗi call** thấp hơn, nhưng **nhiều calls, tokens và lỗi** hơn. Không thể suy ra end-to-end latency hoặc tổng chi phí thấp hơn chỉ từ mean latency của model.
+Data is for illustration only. B has a higher pass rate and lower mean latency **per call**, but **more calls, tokens, and errors**. You cannot infer lower end-to-end latency or lower total cost from per-call mean model latency alone.
 
-Để so sánh **answer model/provider**, giữ judge model/rubric và dataset cố định. Nếu cùng lúc đổi judge, sự thay đổi pass rate có thể là do **thước đo đã thay đổi**.
+To compare **answer models/providers**, keep the judge model/rubric and dataset fixed. If you change the judge at the same time, a shift in pass rate might simply mean **the yardstick changed**.
 
-### 12.1. Cách điều tra khi sau khi đổi model thì độ trễ tăng
+### 12.1. How to Investigate When Latency Increases After a Model Change
 
-1. Xác nhận dataset và số case không đổi.
-2. Kiểm tra `gen_ai.system`, `request.model` và `response.model` của từng call.
-3. So số model calls/request, có tool call hoặc retry phát sinh không.
-4. So distribution của duration, không chỉ trung bình.
-5. So input/output tokens và cache usage.
-6. Dùng trace để xem retrieval, generation, tool hay HTTP/network chậm.
-7. Đối chiếu quality label để tránh tối ưu latency làm giảm độ đúng.
-8. Ghi chính xác các thay đổi về prompt, pipeline, model và provider.
+1. Confirm the dataset and number of cases remained unchanged.
+2. Check `gen_ai.system`, `request.model`, and `response.model` for each call.
+3. Compare model calls per request to see if extra tool calls or retries occurred.
+4. Compare the duration distribution, not just the mean.
+5. Compare input/output tokens and cache usage.
+6. Use traces to see whether retrieval, generation, tools, or HTTP/network slowed down.
+7. Cross-check quality labels so optimizing latency does not degrade accuracy.
+8. Record the exact changes made to prompts, pipelines, models, and providers.
 
-## 13. Sampling, cardinality và bảo vệ dữ liệu
+## 13. Sampling, Cardinality, and Data Protection
 
-### 13.1. Trace sampling
+### 13.1. Trace Sampling
 
-Tài liệu Spring Boot nêu tracing có sampling để hạn chế chi phí; bật xác suất `1.0` cho demo giúp dễ nhìn toàn bộ trace, nhưng production cần cấu hình theo tải và chính sách dữ liệu. Metrics tổng hợp và traces được sample có thể khác về độ bao phủ; đừng lấy một vài trace làm mẫu số chính để kết luận tỷ lệ lỗi toàn hệ thống.
+Spring Boot documentation notes that tracing uses sampling to limit overhead; setting probability `1.0` for demos makes all traces visible, while production requires configuring it based on load and data policies. Aggregated metrics and sampled traces can differ in coverage; do not use a few traces as the denominator to infer system-wide error rates.
 
 ### 13.2. Cardinality
 
-Nhãn metrics nên dùng tập giá trị có giới hạn như:
+Metric labels should use bounded sets of values such as:
 
 ~~~text
 gen_ai_system = openai | anthropic | ollama
 gen_ai_operation_name = chat
 evaluation_kind = relevance | fact_checking
-model_version = một tập phiên bản được kiểm soát
+model_version = a controlled set of versions
 ~~~
 
-Tuyệt đối tránh low-cardinality tag chứa raw prompt, response, request ID duy nhất, số điện thoại, email hay mã đơn hàng. Chúng gây bùng nổ series và có thể rò rỉ dữ liệu.
+Strictly avoid low-cardinality tags containing raw prompts, responses, unique request IDs, phone numbers, emails, or order IDs. They cause series explosion and can leak data.
 
-### 13.3. Logging prompt và completion
+### 13.3. Logging Prompts and Completions
 
-Spring AI 2.1.0 **không xuất nội dung chat prompt/completion mặc định**. Những cờ được tài liệu mô tả gồm:
+Spring AI 2.1.0 **does not log chat prompt/completion content by default**. Documented flags include:
 
 ~~~properties
 spring.ai.chat.observations.log-prompt=false
@@ -657,63 +657,63 @@ spring.ai.chat.client.observations.log-prompt=false
 spring.ai.chat.client.observations.log-completion=false
 ~~~
 
-Chỉ bật ghi nội dung trong môi trường được phê duyệt, có redaction và quy tắc phân quyền/lưu giữ. Việc có trace ID không làm cho dữ liệu prompt trở nên an toàn để xuất tự do.
+Only enable content logging in approved environments with redaction and access/retention policies. Having a trace ID does not make prompt data safe to export freely.
 
-## 14. Những vấn đề thường gặp
+## 14. Common Issues
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không thấy `gen_ai.client.operation` | Chưa gọi model thật, mock model, hoặc không có instrumentation | Kiểm tra bean `ChatModel`, starter, registry và một lời gọi thực |
-| Có model metric nhưng không có trace | Thiếu tracer/exporter/backend hoặc sampling | Kiểm tra OTLP, sampling và log exporter |
-| Có `spring.ai.chat.client` nhưng thiếu model span | Luồng chưa gọi model, model custom không instrument | Kiểm tra code path và provider |
-| Thiếu token counter | Provider không báo usage hoặc mapping khác | Xem `ChatResponseMetadata.getUsage()` |
-| `request.model` khác `response.model` | Alias, deployment hoặc routing | Đối chiếu model config và provider response |
-| Provider local rất chậm lần đầu | Cold start / model loading | Xem lần đầu so với warmed-up |
-| Có model span nhưng không có HTTP child | SDK khác hoặc giới hạn streaming | Xem tài liệu provider và context propagation |
-| P95 query không có kết quả | Không có histogram buckets | Bật histogram và kiểm tra `_bucket` |
-| Số calls lớn hơn số user requests | Tool, judge, retry, fan-out | Xem trace tree và workflow |
-| Chi phí dashboard lệch hóa đơn | Missing usage, double count, cache, retries | Kiểm tra usage và bảng giá thực tế |
-| Relevance giảm nhưng model error = 0 | Trả lời hợp lệ về mặt API nhưng sai nội dung | Điều tra context, prompt, output và judge |
+| `gen_ai.client.operation` not visible | Real model not called, mock model, or no instrumentation | Check `ChatModel` bean, starter, registry, and a real call |
+| Model metrics exist but no traces | Missing tracer/exporter/backend or sampling | Check OTLP, sampling, and exporter logs |
+| `spring.ai.chat.client` exists but no model span | Flow did not call the model, or custom uninstrumented model | Inspect code path and provider |
+| Missing token counter | Provider does not report usage or different mapping | Inspect `ChatResponseMetadata.getUsage()` |
+| `request.model` differs from `response.model` | Alias, deployment, or routing | Compare model config and provider response |
+| Local provider very slow on first call | Cold start / model loading | Compare first call vs. warmed-up calls |
+| Model span exists without HTTP child | Different SDK or streaming limitation | Check provider docs and context propagation |
+| P95 query returns no results | No histogram buckets | Enable histogram and check for `_bucket` |
+| Call count exceeds user requests | Tools, judge, retries, fan-out | Inspect trace tree and workflow |
+| Dashboard cost diverges from invoice | Missing usage, double counting, cache, retries | Audit usage and actual pricing |
+| Relevance drops while model error = 0 | API-valid response with incorrect content | Investigate context, prompt, output, and judge |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài 1. Nhận diện span của provider
+### Exercise 1. Identify Provider Spans
 
-Bật observability với một provider được hỗ trợ. Gửi một request ngắn và một request dài qua `ChatModel.call(...)`. Xác định `gen_ai.client.operation`, `gen_ai.system`, request/response model, duration và usage. Ghi những thuộc tính provider không cung cấp.
+Enable observability with a supported provider. Send one short request and one long request via `ChatModel.call(...)`. Identify `gen_ai.client.operation`, `gen_ai.system`, request/response model, duration, and usage. Note which attributes the provider does not supply.
 
-### Bài 2. So sánh hai provider
+### Exercise 2. Compare Two Providers
 
-Chạy cùng 20 case qua hai provider/model. Ghi mean/P95 latency, token usage, error rate và verdict relevance. Giữ bộ chấm cố định và đánh giá cả các case sai, không chỉ tổng pass rate.
+Run the same 20 cases through two providers/models. Record mean/P95 latency, token usage, error rate, and relevance verdicts. Keep the evaluator fixed and inspect the failing cases, not just the overall pass rate.
 
-### Bài 3. Phân biệt ChatClient và ChatModel
+### Exercise 3. Distinguish ChatClient and ChatModel
 
-Thêm một advisor truy vấn vector store. Đọc trace và xác định span ChatClient, advisor, vector store và ChatModel. Giải thích vì sao không thể cộng duration của tất cả span để thành thời gian request.
+Add an advisor that queries a vector store. Read the trace and identify the ChatClient, advisor, vector store, and ChatModel spans. Explain why you cannot sum the durations of all spans to obtain the total request time.
 
-### Bài 4. Tách chi phí model trả lời và model chấm
+### Exercise 4. Separate Answer Model and Judge Model Costs
 
-Bọc `RelevancyEvaluator.evaluate(...)` bằng `quality.evaluation`. Trên cùng một dataset, phân tích số call và token của answer model so với judge model. Cho biết tại sao `gen_ai.system` không đủ để phân biệt khi dùng cùng provider.
+Wrap `RelevancyEvaluator.evaluate(...)` with `quality.evaluation`. On the same dataset, analyze call counts and tokens for the answer model versus the judge model. Explain why `gen_ai.system` alone is insufficient to distinguish them when using the same provider.
 
-### Bài 5. Xây dashboard Prometheus
+### Exercise 5. Build a Prometheus Dashboard
 
-Tạo panel số lần gọi/giây theo provider, độ trễ trung bình, P95 (khi có histogram), token usage và error rate. Ghi đúng series/label quan sát được từ ứng dụng; không đoán tên các nhãn chưa tồn tại.
+Create panels for calls/second by provider, average latency, P95 (when histograms are available), token usage, and error rate. Use the exact series/label names observed from the application; do not guess non-existent label names.
 
-### Bài 6. Thử khả năng bảo mật
+### Exercise 6. Test Security Controls
 
-Kiểm tra prompt/completion logging mặc định tắt. Viết chính sách nội bộ cho lần bật tạm thời trong môi trường test: dữ liệu giả, redaction, phân quyền, thời hạn lưu và thao tác tắt lại.
+Verify that prompt/completion logging is disabled by default. Draft an internal policy for temporarily enabling it in a test environment: synthetic data, redaction, access control, retention period, and turning it back off.
 
-## 16. Tổng kết
+## 16. Summary
 
-Ở Spring AI, các thao tác `ChatModel.call(...)` hoặc `stream(...)` của implementation được hỗ trợ được quan sát bằng `gen_ai.client.operation`. Những tín hiệu như `gen_ai.system`, tên model yêu cầu/phản hồi, duration, error và token usage (khi có) giúp phân tích hành vi theo **nhà cung cấp**.
+In Spring AI, `ChatModel.call(...)` or `stream(...)` operations of supported implementations are observed via `gen_ai.client.operation`. Signals such as `gen_ai.system`, requested/reported model names, duration, errors, and token usage (when available) enable behavior analysis by **provider**.
 
-Điểm quan trọng là chọn đúng tầng đo: `ChatClient` đo workflow, còn `ChatModel` đo model provider execution. Không phải mọi provider đều báo token/HTTP trace giống nhau; streaming có những giới hạn riêng, và **observability không tự thay thế việc kiểm thử chất lượng**.
+The key is choosing the right measurement layer: `ChatClient` measures the workflow, whereas `ChatModel` measures model provider execution. Not all providers report tokens or HTTP traces identically; streaming has specific limitations, and **observability does not replace quality testing**.
 
-Khi đối chiếu traces/metrics với dataset, prompt/model version, RAG context và kết quả `RelevancyEvaluator` hoặc fact checking, bạn có thể phát hiện suy giảm từ **retrieval, generation, model provider, judge** hay **hạ tầng**. Hãy giữ phép đo minh bạch, tránh đếm trùng và không xuất dữ liệu nhạy cảm ngoài phạm vi cho phép.
+When you correlate traces and metrics with datasets, prompt/model versions, RAG context, and `RelevancyEvaluator` or fact-checking results, you can isolate regressions coming from **retrieval, generation, the model provider, the judge**, or **infrastructure**. Keep measurements transparent, avoid double-counting, and never export sensitive data beyond authorized boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, keys, token usage và giới hạn provider/streaming.
-- [Spring AI — Chat Response Metadata / Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata` và API `Usage`.
-- [Spring AI — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): model-layer/HTTP-layer observations.
-- [Spring AI — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): instrumentation của provider và client.
-- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus names, PromQL, token labels, histogram.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling và OTLP.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, keys, token usage, and provider/streaming limitations.
+- [Spring AI — Chat Response Metadata / Usage](https://docs.spring.io/spring-ai/reference/api/usage-handling.html): `ChatResponseMetadata` and `Usage` API.
+- [Spring AI — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): model-layer and HTTP-layer observations.
+- [Spring AI — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): provider and client instrumentation.
+- [Spring AI 2.1-SNAPSHOT — Metrics Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html): Prometheus names, PromQL, token labels, histograms.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, and OTLP.

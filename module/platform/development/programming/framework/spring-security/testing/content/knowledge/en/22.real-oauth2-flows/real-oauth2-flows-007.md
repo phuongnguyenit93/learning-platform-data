@@ -1,14 +1,14 @@
-# OIDC `nonce`, `issuer` và kiểm tra ID token theo cấu hình thật
+# OIDC `nonce`, `issuer`, and Validating ID Tokens Under Real Configuration
 
-Trong chương **Luồng OAuth2 thực** của module **SPRING_SECURITY_TESTING**, mục tiêu không dừng ở việc tạo một `OidcUser` giả để kiểm tra phân quyền. Khi ứng dụng sử dụng **OpenID Connect (OIDC) Login**, nó phải đảm bảo ID token được nhận từ đúng nhà cung cấp danh tính, dành cho đúng OAuth2 client, còn hiệu lực và gắn với **đúng lượt đăng nhập đã khởi tạo**. Ba phần đặc biệt quan trọng là `nonce`, `iss` (*issuer*) và quá trình xác minh ID token bằng cấu hình của chính ứng dụng.
+In the **Real OAuth2 Flows** chapter of the **SPRING_SECURITY_TESTING** module, the goal does not stop at creating a mock `OidcUser` to test authorization. When an application uses **OpenID Connect (OIDC) Login**, it must ensure the ID token comes from the right identity provider, is intended for the right OAuth2 client, is still valid, and is bound to the **exact initiated login attempt**. Three parts are particularly critical: `nonce`, `iss` (*issuer*), and ID token validation using the application's own configuration.
 
-Ở đây, “luồng thực” nghĩa là kiểm thử đi qua các thành phần OAuth2/OIDC Login của Spring Security: tạo authorization request, lưu `state`/`nonce`, nhận callback, trao đổi authorization code, giải mã và kiểm tra ID token, tạo `OidcUser` và đưa xác thực vào `SecurityContext`. Ta vẫn sử dụng **nhà cung cấp OIDC giả lập trong test** với endpoint HTTP, khóa ký và tài khoản test riêng, thay vì sử dụng token hoặc client secret của môi trường triển khai.
+Here, "real flow" means testing through Spring Security's OAuth2/OIDC Login components: creating the authorization request, saving `state`/`nonce`, receiving the callback, exchanging the authorization code, decoding and validating the ID token, constructing `OidcUser`, and storing authentication in `SecurityContext`. We still use a **simulated OIDC provider in tests** with dedicated test HTTP endpoints, signing keys, and test accounts, rather than production tokens or client secrets.
 
-Nội dung áp dụng cho Spring Security trên cả **Servlet với MockMvc** và **Reactive với WebTestClient**. Các tiện ích `@WithMockUser`, `oidcLogin()`, `mockOidcLogin()` và `mockJwt()` vẫn rất hữu ích cho các bài kiểm thử quyền, nhưng chúng không tự xác minh được các bước bảo mật của một lượt OIDC Login thật.
+This applies to Spring Security on both **Servlet with MockMvc** and **Reactive with WebTestClient**. Utilities like `@WithMockUser`, `oidcLogin()`, `mockOidcLogin()`, and `mockJwt()` remain very helpful for permission tests, but they do not on their own verify the security checks of a real OIDC Login attempt.
 
-## 1. Điều gì được kiểm tra trong OIDC Authorization Code flow?
+## 1. What Is Verified in the OIDC Authorization Code Flow?
 
-Luồng thông thường có thể hình dung như sau:
+The typical flow can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -16,42 +16,42 @@ sequenceDiagram
     participant A as Spring Security OAuth2 Client
     participant P as OIDC Provider (test stub)
     B->>A: GET /oauth2/authorization/oidc-fixture
-    A->>A: Tạo, lưu state và nonce theo phiên
-    A-->>B: 302 tới /authorize?state=...&nonce=...
+    A->>A: Generate, store state and nonce per session
+    A-->>B: 302 to /authorize?state=...&nonce=...
     B->>P: Authorization request
-    P-->>B: Redirect về callback?code=...&state=...
+    P-->>B: Redirect to callback?code=...&state=...
     B->>A: GET /login/oauth2/code/oidc-fixture
-    A->>A: Kiểm tra state và phiên đã lưu
+    A->>A: Validate state and saved session
     A->>P: POST /token, authorization code
-    P-->>A: access_token và id_token ký bằng khóa test
-    A->>P: GET /jwks (khi cần tải khóa công khai)
-    P-->>A: JWKS tương ứng với khóa đã ký
-    A->>A: Xác minh ID token và nonce
-    A->>A: Xây OidcUser, lưu Authentication
-    A-->>B: Chuyển hướng sau đăng nhập thành công
+    P-->>A: access_token and id_token signed with test key
+    A->>P: GET /jwks (when fetching public keys)
+    P-->>A: JWKS matching the signing key
+    A->>A: Validate ID token and nonce
+    A->>A: Build OidcUser, store Authentication
+    A-->>B: Redirect after successful login
 ```
 
-Đây là sơ đồ logic: bước tải JWKS có thể xảy ra trước callback, được cache hoặc dùng cấu hình sẵn; UserInfo chỉ được gọi khi cấu hình/điều kiện yêu cầu. Một bài test hoàn chỉnh không nhất thiết cần dựng trang đăng nhập và trình duyệt thật của provider; có thể cho HTTP stub mô phỏng authorization code, token response, discovery và JWKS, còn ứng dụng vẫn chạy **bộ lọc, client và validator thật**.
+This is a logical diagram: JWKS retrieval may happen before the callback, be cached, or use preconfigured settings; UserInfo is only called when configuration/conditions require it. A complete test does not necessarily need a real provider login page and browser; an HTTP stub can simulate the authorization code, token response, discovery, and JWKS while the application still runs its **real filters, client, and validators**.
 
-| Thành phần | Vai trò | Test phải chứng minh gì? |
+| Component | Role | What Must the Test Prove? |
 | --- | --- | --- |
-| `state` | Liên kết authorization response với request/phiên đã khởi tạo, bảo vệ callback khỏi CSRF | Callback với `state` sai, thiếu hoặc không khớp phiên bị từ chối |
-| `nonce` | Gắn ID token với lượt xác thực OIDC đã khởi tạo, giảm nguy cơ phát lại/nhầm ID token | ID token mang `nonce` không phù hợp bị từ chối khi client đã phát nonce |
-| `iss` | Danh tính chính xác của OpenID Provider phát hành ID token | Giá trị issuer trong token phải khớp provider đã cấu hình |
-| `aud` | Định danh audience của ID token, thường gồm OAuth2 `client_id` | ID token dành cho client khác không được chấp nhận |
-| `exp`, `iat` | Giới hạn thời gian hợp lệ và thời điểm phát hành | Token hết hạn hoặc vi phạm chính sách thời gian bị từ chối |
-| JWS signature, `kid`, JWKS | Bảo đảm ID token được ký bằng khóa tin cậy tương ứng | Chữ ký sai, khóa không tin cậy hoặc thuật toán không được chấp nhận bị từ chối |
-| `azp` và claim bổ sung | Các điều kiện OIDC/ứng dụng tùy ngữ cảnh | Bổ sung validator khi contract/provider yêu cầu; không mặc định mọi thư viện có cùng chính sách |
+| `state` | Binds the authorization response to the initiated request/session, protecting the callback from CSRF | Callbacks with wrong, missing, or session-mismatched `state` are rejected |
+| `nonce` | Binds the ID token to the initiated OIDC authentication attempt, mitigating ID token replay/mix-up | An ID token carrying a mismatched `nonce` is rejected when the client emitted a nonce |
+| `iss` | Exact identity of the OpenID Provider issuing the ID token | The issuer value in the token must match the configured provider |
+| `aud` | Audience identifier of the ID token, typically including OAuth2 `client_id` | An ID token intended for another client is not accepted |
+| `exp`, `iat` | Validity window and issuance timestamp | Expired tokens or tokens violating time policy are rejected |
+| JWS signature, `kid`, JWKS | Ensures the ID token was signed with the corresponding trusted key | Invalid signatures, untrusted keys, or disallowed algorithms are rejected |
+| `azp` and extra claims | Context-dependent OIDC/application conditions | Add validators when required by contract/provider; do not assume every library enforces the exact same policy |
 
-**`state` và `nonce` không thay thế nhau.** `state` chủ yếu xác nhận callback thuộc authorization request trước đó; `nonce` là giá trị ràng buộc nằm trong ID token, được kiểm tra khi client xử lý ID token. Một luồng có `state` hợp lệ vẫn có thể phải bị từ chối vì ID token mang sai `nonce`.
+**`state` and `nonce` do not replace each other.** `state` primarily confirms that the callback belongs to the prior authorization request; `nonce` is a binding value inside the ID token, checked when the client processes the ID token. A flow with a valid `state` must still be rejected if the ID token carries the wrong `nonce`.
 
-## 2. `nonce`: ràng buộc ID token với đúng lần đăng nhập
+## 2. `nonce`: Binding the ID Token to the Exact Login Attempt
 
-Khi dùng OIDC Login, client đưa `nonce` vào authorization request và giữ thông tin cần thiết để kiểm tra sau callback. Nhà cung cấp OIDC đưa giá trị `nonce` tương ứng vào claim của **ID token**. Mục tiêu là ngăn một ID token lấy từ lượt xác thực khác được dùng như kết quả của lượt hiện tại.
+When using OIDC Login, the client puts `nonce` into the authorization request and keeps the information needed to check it after the callback. The OIDC provider places the corresponding `nonce` value into the **ID token** claims. The goal is to prevent an ID token obtained from another authentication attempt from being accepted as the result of the current attempt.
 
-Trong Spring Security, cách tạo, lưu và đối chiếu `nonce` có thể bao gồm các bước xử lý hoặc băm giá trị nội bộ tùy phiên bản/cấu hình. Khi viết test, **lấy giá trị `nonce` mà ứng dụng thực sự gửi trong authorization URL**, rồi yêu cầu provider stub tạo ID token với claim `nonce` phù hợp theo hợp đồng. Không tự suy đoán rằng một chuỗi tùy ý trong session sẽ được so sánh trực tiếp với cùng chuỗi trong token.
+In Spring Security, generating, storing, and matching `nonce` may involve internal processing or hashing depending on version/configuration. When writing tests, **extract the `nonce` value the application actually sends in the authorization URL**, then have the provider stub generate an ID token with the appropriate `nonce` claim per contract. Do not assume an arbitrary string in the session is compared verbatim against the same string in the token.
 
-Ví dụ authorization request minh họa:
+Illustrative authorization request:
 
 ```text
 GET /authorize?
@@ -63,7 +63,7 @@ GET /authorize?
   nonce=nonce-sent-for-this-login
 ```
 
-Một ID token hợp lệ trong *chính lượt test đó* chứa:
+A valid ID token in *that exact test run* contains:
 
 ```json
 {
@@ -76,24 +76,24 @@ Một ID token hợp lệ trong *chính lượt test đó* chứa:
 }
 ```
 
-Địa chỉ, epoch và chuỗi trên chỉ minh họa cấu trúc. Trong test thực tế, `iss` phải khớp **chính xác** issuer của stub đang chạy, thời gian phải được tạo theo `Instant.now(clock)` và `nonce` phải lấy từ authorization request của lần kiểm thử hiện tại.
+The address, epochs, and strings above illustrate structure only. In actual tests, `iss` must match the running stub's issuer **exactly**, timestamps should be generated from `Instant.now(clock)`, and `nonce` must come from the current test run's authorization request.
 
-### Các ca âm tính về `nonce`
+### Negative Cases for `nonce`
 
-- **Nonce đúng:** authorization request chứa `nonce=N1`, ID token phản hồi mang nonce hợp lệ tương ứng với `N1` → có thể đăng nhập thành công nếu mọi kiểm tra khác cũng đạt.
-- **Nonce sai:** request dùng `N1`, provider trả ID token có `nonce=N2` → đăng nhập phải thất bại; không tạo phiên đã xác thực.
-- **Nonce thiếu:** client đã yêu cầu nonce nhưng ID token không có claim phù hợp → phải xác minh Spring Security từ chối theo hợp đồng OIDC và cấu hình đang chạy.
-- **Tái sử dụng ID token:** lấy ID token có nonce của lần đăng nhập A đưa vào token response cho lần B → lần B phải bị từ chối, ngay cả khi chữ ký, issuer và audience hợp lệ.
+- **Matching nonce:** authorization request contains `nonce=N1`, returned ID token carries a valid nonce matching `N1` → login can succeed if all other checks pass.
+- **Wrong nonce:** request uses `N1`, provider returns an ID token with `nonce=N2` → login must fail; no authenticated session is created.
+- **Missing nonce:** client requested a nonce, yet the ID token lacks the matching claim → verify Spring Security rejects it per the OIDC contract and active configuration.
+- **Reused ID token:** take an ID token with the nonce from login attempt A and put it in the token response for attempt B → attempt B must be rejected, even when signature, issuer, and audience are valid.
 
-Để cô lập nguyên nhân, giữ nguyên `iss`, `aud`, khóa ký, thời hạn và subject ở các ca trên; chỉ thay `nonce`. Nếu vừa đổi nonce vừa ký bằng khóa sai thì lỗi chữ ký có thể che khuất việc kiểm tra nonce.
+To isolate the cause, keep `iss`, `aud`, signing key, lifetimes, and subject constant across these cases; change only `nonce`. Changing both the nonce and signing with a wrong key causes signature errors to mask nonce validation.
 
-## 3. `issuer`: cấu hình tin cậy và claim `iss` phải khớp
+## 3. `issuer`: Trust Configuration and `iss` Claim Must Match
 
-Trong OIDC, `iss` xác định **nhà cung cấp danh tính phát hành token**. Nó không phải là host bất kỳ trên Internet mà ứng dụng có thể chấp nhận. Ứng dụng có một `ClientRegistration` chỉ tới issuer/provider đã đăng ký; ID token phải thuộc issuer đó.
+In OIDC, `iss` identifies the **identity provider that issued the token**. It is not an arbitrary Internet host that the application can accept. The application has a `ClientRegistration` pointing to a registered issuer/provider; the ID token must belong to that issuer.
 
-Với cấu hình dựa trên discovery, client có thể đọc metadata ở endpoint dạng `/.well-known/openid-configuration` để tìm authorization endpoint, token endpoint, `jwks_uri` và các khả năng của provider. Metadata cũng có trường `issuer`; tất cả phải nhất quán với issuer đã được tin cậy trong cấu hình. Một số hệ thống dùng URI/JWKS cấu hình trực tiếp thay cho discovery; nguyên tắc kiểm tra issuer của ID token vẫn giữ nguyên.
+With discovery-based configuration, the client can fetch metadata at an endpoint like `/.well-known/openid-configuration` to discover the authorization endpoint, token endpoint, `jwks_uri`, and provider capabilities. The metadata also includes an `issuer` field; everything must match the trusted issuer in configuration. Some systems configure URIs/JWKS directly instead of discovery; the principle of validating the ID token's issuer remains the same.
 
-Ví dụ khai báo **chỉ dành cho profile test** trong Spring Boot:
+Example declaration **solely for a test profile** in Spring Boot:
 
 ```yaml
 spring:
@@ -113,37 +113,37 @@ spring:
             issuer-uri: "${OIDC_TEST_ISSUER}"
 ```
 
-`OIDC_TEST_ISSUER` phải được gán thành URI của **OIDC stub cô lập**, không trỏ tới IdP của môi trường triển khai. Ví dụ nếu stub chạy tại `http://127.0.0.1:12345`, metadata sẽ công bố cùng giá trị issuer; ID token do stub ký cũng dùng chính issuer này. Với provider yêu cầu HTTPS, test có thể dùng TLS local/CA test tương ứng.
+`OIDC_TEST_ISSUER` must be set to the URI of an **isolated OIDC stub**, never pointing to a deployment-environment IdP. For instance, if the stub runs at `http://127.0.0.1:12345`, the metadata publishes that same issuer value, and ID tokens signed by the stub use that same issuer. For providers requiring HTTPS, tests can use local TLS/test CAs accordingly.
 
-Những điểm dễ sai:
+Common pitfalls:
 
-1. `iss = https://id.example.test/realm-a` khác `https://id.example.test/realm-b` và có thể khác cả biến thể thêm/bỏ dấu `/` cuối theo quy tắc so sánh của thư viện. **Không normalize bằng cách bỏ tùy tiện phần path.**
-2. Một token của provider đáng tin khác chưa chắc hợp lệ cho registration hiện tại: issuer phải đúng registration được dùng trong luồng login này.
-3. `issuer-uri` phục vụ discovery không đồng nghĩa ID token đã qua xác minh. Test cần cho callback nhận ID token do stub ký và để decoder/validator của Spring Security chạy.
-4. Nếu test dùng một `OidcUser` giả đưa thẳng vào `SecurityContext`, nó sẽ **không kiểm tra** issuer dù map claim có trường `iss`.
-5. Khi cấu hình `ClientRegistration` trực tiếp không có metadata discovery, vẫn phải bảo đảm nguồn khóa JWK và chính sách issuer được thiết lập đầy đủ, không vô tình vô hiệu hóa validator.
+1. `iss = https://id.example.test/realm-a` differs from `https://id.example.test/realm-b` and may even differ by a trailing `/` according to the library's comparison rules. **Do not normalize by arbitrarily stripping path segments.**
+2. A token from another trusted provider is not necessarily valid for the current registration: the issuer must match the registration used in this login flow.
+3. Having `issuer-uri` for discovery does not mean the ID token has been validated. Tests must pass a stub-signed ID token into the callback and let Spring Security's decoder/validator run.
+4. If a test injects a mocked `OidcUser` directly into `SecurityContext`, it **does not validate** the issuer even if the claims map contains an `iss` field.
+5. When configuring `ClientRegistration` directly without discovery metadata, still ensure the JWK key source and issuer policy are fully configured, never accidentally disabling validators.
 
-## 4. Các kiểm tra ID token phải diễn ra trên token đã ký
+## 4. ID Token Checks Must Execute on a Signed Token
 
-**ID token** thường là JWS/JWT do OIDC Provider phát hành cho OAuth2 client. Spring Security cần kiểm tra chữ ký và các claim theo registration/provider trước khi biến dữ liệu thành `OidcUser`.
+An **ID token** is typically a JWS/JWT issued by the OIDC Provider for the OAuth2 client. Spring Security must verify the signature and claims per registration/provider before turning the data into an `OidcUser`.
 
-| Kiểm tra | Dữ liệu test hợp lệ | Dữ liệu test bị từ chối |
+| Check | Valid Test Data | Rejected Test Data |
 | --- | --- | --- |
-| Chữ ký | JWT ký bằng private key của stub; JWKS chứa public key tương ứng | Ký bằng khóa lạ, sửa payload sau khi ký hoặc `kid` không trỏ tới khóa tin cậy |
-| Thuật toán | JWS `alg` thuộc danh sách được cấu hình chấp nhận | Thuật toán bị cấm, đổi thuật toán không khớp chính sách |
-| Issuer `iss` | Bằng issuer của OIDC Provider test | Issuer khác registration hiện tại |
-| Audience `aud` | Có `client_id` của registration | Chỉ dành cho client khác |
-| Thời gian `exp`/`iat` | Thời gian phù hợp chính sách và độ lệch đồng hồ đã cấu hình | Hết hạn hoặc vi phạm chính sách thời gian |
-| Nonce | Khớp với lần đăng nhập đã khởi tạo | Thiếu, sai hoặc lấy từ lượt đăng nhập khác |
-| Subject `sub` | Danh tính test được phát hành bởi issuer | Thiếu subject bắt buộc hoặc vi phạm contract provider |
+| Signature | JWT signed with the stub's private key; JWKS holds the matching public key | Signed with an unknown key, payload tampered after signing, or `kid` does not point to a trusted key |
+| Algorithm | JWS `alg` is in the configured accepted list | Disallowed algorithm, algorithm swap violating policy |
+| Issuer `iss` | Equals the test OIDC Provider's issuer | Issuer differs from current registration |
+| Audience `aud` | Contains the registration's `client_id` | Intended solely for another client |
+| Timestamps `exp`/`iat` | Within configured policy and clock skew | Expired or violating time policy |
+| Nonce | Matches the initiated login attempt | Missing, wrong, or taken from another login attempt |
+| Subject `sub` | Test identity issued by the issuer | Missing required subject or violating provider contract |
 
-`azp` (*authorized party*) cần được xét theo ngữ cảnh OIDC, chẳng hạn ID token có nhiều audience. **Không mặc định `azp` luôn được Spring Security kiểm tra theo mọi yêu cầu nghiệp vụ**; nếu ứng dụng có điều kiện riêng, cấu hình validator và test riêng cho điều kiện đó.
+`azp` (*authorized party*) should be considered in the OIDC context, such as an ID token with multiple audiences. **Do not assume `azp` is always checked by Spring Security for every business rule**; if the application has specific rules, configure a validator and test that rule explicitly.
 
-Không dùng access token thay ID token. Access token dành cho resource server, có thể là opaque token hoặc JWT với audience khác. Một `JwtDecoder` cho **OAuth2 Resource Server** và decoder dùng trong **OAuth2/OIDC Login** là hai vị trí xử lý khác nhau. Test `jwt()`/`mockJwt()` thường gắn `JwtAuthenticationToken` đã xác thực, trong khi OIDC Login xây `OAuth2AuthenticationToken` với principal `OidcUser`.
+Do not use an access token in place of an ID token. Access tokens are intended for resource servers and may be opaque tokens or JWTs with a different audience. A `JwtDecoder` for an **OAuth2 Resource Server** and the decoder used in **OAuth2/OIDC Login** live in different processing paths. `jwt()`/`mockJwt()` tests usually attach an already-authenticated `JwtAuthenticationToken`, whereas OIDC Login constructs an `OAuth2AuthenticationToken` with an `OidcUser` principal.
 
-### Tạo ID token ký bằng khóa test
+### Generating an ID Token Signed with a Test Key
 
-Với thư viện Nimbus JOSE + JWT, có thể tạo cặp khóa RSA dùng riêng trong test và xuất public JWK cho endpoint JWKS:
+With the Nimbus JOSE + JWT library, you can generate a test-only RSA key pair and export the public JWK for the JWKS endpoint:
 
 ```java
 RSAKey rsaKey = new RSAKeyGenerator(2048)
@@ -173,25 +173,25 @@ idToken.sign(new RSASSASigner(rsaKey.toPrivateKey()));
 String compactIdToken = idToken.serialize();
 ```
 
-Đây là **đoạn fixture**, không phải lớp Java hoàn chỉnh. Các kiểu chính đến từ `com.nimbusds.jose.*`, `com.nimbusds.jose.jwk.*`, `com.nimbusds.jose.jwk.gen.RSAKeyGenerator`, `com.nimbusds.jwt.*`, `java.time.*` và `java.util.Date`. Phương thức ký có thể khai báo `JOSEException`; hãy xử lý trong test. Dùng cùng cặp khóa cho chữ ký và JWKS **trong từng ca test**, tránh rò rỉ hay giữ khóa triển khai trong repository.
+This is a **fixture snippet**, not a complete Java class. Key types come from `com.nimbusds.jose.*`, `com.nimbusds.jose.jwk.*`, `com.nimbusds.jose.jwk.gen.RSAKeyGenerator`, `com.nimbusds.jwt.*`, `java.time.*`, and `java.util.Date`. Signing methods may declare `JOSEException`; handle it in tests. Use the same key pair for signing and JWKS **within each test case**, avoiding leaking or storing deployment keys in the repository.
 
-Đặt `nonceFromAuthorizationRequest` bằng giá trị ứng dụng đã gửi qua authorization redirect trong **cùng lần đăng nhập**. Vì test tạo JWT thật, khác với `OidcIdToken` giả trong `oidcLogin()`, kết quả callback sẽ chạy qua các lớp giải mã/validator cần kiểm chứng.
+Set `nonceFromAuthorizationRequest` to the value the application sent via the authorization redirect during **that same login attempt**. Because the test generates a real JWT—unlike the fake `OidcIdToken` in `oidcLogin()`—the callback passes through the decoder/validator layers under test.
 
-Để thử các trường hợp âm tính, mỗi test chỉ thay một yếu tố: `issuer("https://other-issuer.test.invalid")`, audience khác `fixture-client`, `nonce` sai, expiration time trong quá khứ, hoặc ký bằng private key khác public key JWKS đã công bố. **Không cần token của người dùng hay IdP thật.**
+To test negative cases, vary only one factor per test: `issuer("https://other-issuer.test.invalid")`, an audience other than `fixture-client`, wrong `nonce`, expiration time in the past, or signing with a private key different from the public key published in JWKS. **No real user or IdP tokens are needed.**
 
-## 5. Dựng OIDC Provider stub đúng hợp đồng
+## 5. Standing Up a Contract-Compliant OIDC Provider Stub
 
-Provider stub có thể dùng WireMock, MockWebServer hoặc một HTTP server test cục bộ. Các endpoint tối thiểu cần mô phỏng khi client sử dụng discovery:
+The provider stub can use WireMock, MockWebServer, or a local test HTTP server. Minimum endpoints to simulate when the client uses discovery:
 
-| Endpoint | Phản hồi fixture | Mục đích |
+| Endpoint | Fixture Response | Purpose |
 | --- | --- | --- |
-| `GET /.well-known/openid-configuration` | JSON discovery với `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, thuật toán và response types | Cung cấp metadata cho `ClientRegistration`/OIDC client |
-| `GET /jwks` | JWK Set chứa RSA public key từ cặp khóa test | Cho decoder kiểm tra chữ ký ID token |
-| `POST /token` | Token response có `access_token`, `token_type`, `expires_in`, `id_token` | Cho client trao authorization code lấy ID token đã ký |
-| `GET /userinfo` (nếu dùng) | JSON user profile giả với `sub` nhất quán | Kiểm thử logic lấy UserInfo khi client được cấu hình yêu cầu |
-| `GET /authorize` (tùy phạm vi) | Redirect về callback với `code` và `state` gốc | Mô phỏng giao diện/authorization server khi muốn đi qua bước redirect ngoài ứng dụng |
+| `GET /.well-known/openid-configuration` | Discovery JSON with `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, algorithms, and response types | Supplies metadata for `ClientRegistration`/OIDC client |
+| `GET /jwks` | JWK Set containing the RSA public key from the test key pair | Lets the decoder verify ID token signatures |
+| `POST /token` | Token response with `access_token`, `token_type`, `expires_in`, `id_token` | Lets the client exchange the authorization code for a signed ID token |
+| `GET /userinfo` (if used) | Mock user profile JSON with consistent `sub` | Tests UserInfo retrieval logic when required by client config |
+| `GET /authorize` (depending on scope) | Redirects back to callback with `code` and original `state` | Simulates authorization server UI/flow when traversing redirects outside the app |
 
-Ví dụ discovery response, thay tất cả URI bằng **địa chỉ thực của stub hiện tại**:
+Example discovery response—replace every URI with the **actual address of the running stub**:
 
 ```json
 {
@@ -205,7 +205,7 @@ Ví dụ discovery response, thay tất cả URI bằng **địa chỉ thực c�
 }
 ```
 
-Ví dụ response `/token`:
+Example `/token` response:
 
 ```json
 {
@@ -217,39 +217,39 @@ Ví dụ response `/token`:
 }
 ```
 
-Trong code test thực tế, đặt chuỗi `compactIdToken` đã tạo ở mục 4 vào field `id_token`; chuỗi trong dấu `<...>` chỉ là chỗ giữ chỗ và **không phải JWS hợp lệ**. Stub phải trả `Content-Type: application/json`. Nếu test có `UserInfo`, trả subject đồng nhất với `sub` của ID token; tùy implementation, client có thể kiểm tra việc hai subject trùng nhau.
+In real test code, place the `compactIdToken` created in section 4 into the `id_token` field; the string in `<...>` is only a placeholder and is **not a valid JWS**. The stub must return `Content-Type: application/json`. If the test includes `UserInfo`, return a subject matching the ID token's `sub`; depending on the implementation, the client may verify that the two subjects match.
 
-Để kiểm chứng luồng Authorization Code chính xác hơn, HTTP stub nên kiểm tra request `/token` dùng `grant_type=authorization_code`, đúng `code`, `redirect_uri`, xác thực client theo cách registration đã cấu hình và `code_verifier` nếu bật PKCE. **PKCE và `state` cũng là bảo vệ quan trọng**, dù bài này tập trung vào `nonce`, `issuer` và ID token.
+To verify the Authorization Code flow more thoroughly, the HTTP stub should validate that the `/token` request uses `grant_type=authorization_code`, the right `code`, `redirect_uri`, client authentication matching the registration, and `code_verifier` if PKCE is enabled. **PKCE and `state` are also critical safeguards**, even though this lesson focuses on `nonce`, `issuer`, and the ID token.
 
-### Vòng đời stub và cấu hình động
+### Stub Lifecycle and Dynamic Configuration
 
-Đừng cố định port `12345` trong test chạy song song. Hãy cho stub bind tới một cổng trống, rồi truyền issuer URI đó vào `ClientRegistration` bằng cơ chế test của Spring Boot (chẳng hạn property động) hoặc cấu hình bean test. Nếu dùng `issuer-uri`, discovery **có thể diễn ra khi ApplicationContext được tạo**, nên stub phải khởi động và công bố metadata trước khi context/client registration được khởi tạo. Điều này giúp test không vô tình gọi URL của provider môi trường triển khai.
+Do not hardcode port `12345` in parallel tests. Bind the stub to an ephemeral free port, then pass that issuer URI into `ClientRegistration` via Spring Boot's test mechanism (such as dynamic properties) or test bean configuration. When using `issuer-uri`, discovery **may happen when the ApplicationContext is created**, so the stub must be started and serving metadata before the context/client registration is initialized. This prevents tests from accidentally calling a deployment-environment provider URL.
 
-Nếu dùng `@SpringBootTest`, `@DynamicPropertySource` hoặc initializer, hãy kiểm tra kỹ thứ tự tạo stub và đăng ký property. Trong test context được cache, không đổi issuer/port sau khi Spring đã tạo `ClientRegistrationRepository` trừ khi bạn thực sự tạo context mới.
+When using `@SpringBootTest`, `@DynamicPropertySource`, or an initializer, check the order of stub startup and property registration carefully. With a cached test context, do not change the issuer/port after Spring has built `ClientRegistrationRepository` unless you actually create a new context.
 
-## 6. Servlet/MockMvc: đi qua authorization redirect và callback thật
+## 6. Servlet/MockMvc: Stepping Through Real Authorization Redirect and Callback
 
-Đối với một ứng dụng Servlet dùng `SecurityFilterChain` với `oauth2Login()`, entry point mặc định cho registration thường là:
+For a Servlet application using `SecurityFilterChain` with `oauth2Login()`, the default initiation entry point for a registration is typically:
 
 ```text
 GET /oauth2/authorization/{registrationId}
 ```
 
-Callback mặc định thường ở:
+The default callback is typically at:
 
 ```text
 GET /login/oauth2/code/{registrationId}?code=...&state=...
 ```
 
-Phần `registrationId` trong ví dụ là `oidc-fixture`. Một test tích hợp có thể chạy theo các bước sau:
+In the example, `registrationId` is `oidc-fixture`. An integration test can proceed through these steps:
 
-1. Dùng `MockMvc` gọi `/oauth2/authorization/oidc-fixture`, xác minh `302` và đọc header `Location` để lấy `state`, `nonce`, `client_id`, `redirect_uri`, `scope` mà **ứng dụng thật đã sinh**.
-2. Giữ nguyên `MockHttpSession` được tạo ở bước 1. Nếu làm mất session, `state` lưu trong `OAuth2AuthorizationRequestRepository` sẽ không khớp dù giá trị query đúng.
-3. Dùng provider stub chuẩn bị response `/token` chứa ID token ký bằng khóa test, có `iss`, `aud`, thời hạn và nonce phù hợp với authorization request ở bước 1.
-4. Gọi callback `/login/oauth2/code/oidc-fixture` với cùng session, `code` giả và `state` ban đầu. Spring Security phải thực hiện đổi code qua HTTP client thật tới stub, tải/đọc khóa public và kiểm tra ID token.
-5. Với login hợp lệ, giữ session sau callback và gọi một endpoint yêu cầu đăng nhập OIDC, xác minh principal/claim và quyền. Với login thất bại, xác minh **không có phiên đã xác thực** và endpoint bảo vệ vẫn bị chặn.
+1. Use `MockMvc` to call `/oauth2/authorization/oidc-fixture`, verify `302`, and read the `Location` header to extract `state`, `nonce`, `client_id`, `redirect_uri`, and `scope` that **the real application generated**.
+2. Keep the `MockHttpSession` created in step 1. Losing the session will cause `state` stored in `OAuth2AuthorizationRequestRepository` not to match even when the query value is right.
+3. Have the provider stub prepare a `/token` response containing an ID token signed with the test key, with `iss`, `aud`, lifetimes, and nonce matching the authorization request from step 1.
+4. Call the `/login/oauth2/code/oidc-fixture` callback with the same session, a test `code`, and the initial `state`. Spring Security must exchange the code via its real HTTP client to the stub, fetch/read the public key, and validate the ID token.
+5. For valid logins, keep the post-callback session and call an endpoint requiring OIDC login, verifying principal/claims and permissions. For failed logins, verify **there is no authenticated session** and protected endpoints remain blocked.
 
-Khung test minh họa dưới đây cho thấy **cách giữ `state` và session**. Hai hàm `prepareTokenResponse(...)` và `assertOidcLoginOutcome(...)` là helper mà bộ test phải cài đặt để cấu hình HTTP stub và kiểm tra hành vi ứng dụng; chúng không phải API Spring Security:
+The illustrative test skeleton below shows **how to preserve `state` and session**. `prepareTokenResponse(...)` and `assertOidcLoginOutcome(...)` are helpers the test suite must implement to configure the HTTP stub and assert application behavior; they are not Spring Security APIs:
 
 ```java
 MvcResult authorization = mockMvc.perform(
@@ -271,7 +271,7 @@ assertNotNull(session);
 assertNotNull(state);
 assertNotNull(nonce);
 
-prepareTokenResponse(nonce); // Stub trả id_token ký bằng khóa test.
+prepareTokenResponse(nonce); // Stub returns id_token signed with test key.
 
 MvcResult callback = mockMvc.perform(
         get("/login/oauth2/code/oidc-fixture")
@@ -283,34 +283,34 @@ MvcResult callback = mockMvc.perform(
 assertOidcLoginOutcome(callback, session);
 ```
 
-`MockMvc` không phải trình duyệt hoàn chỉnh: nó không tự theo chuyển hướng sang IdP. Bài test ở trên **cố ý mô phỏng phần provider cấp authorization code**, sau đó đưa callback về ứng dụng; các bước tạo request, xác nhận `state`, trao code, kiểm tra ID token và lưu authentication vẫn chạy bằng Spring Security. Nếu mục tiêu bao gồm toàn bộ hành vi `/authorize` hoặc UI đăng nhập của provider, cần thêm stub/bộ kiểm thử trình duyệt phù hợp.
+`MockMvc` is not a full browser: it does not automatically follow redirects to the IdP. The test above **deliberately simulates the provider issuing an authorization code**, then feeds the callback back to the application; request creation, `state` verification, code exchange, ID token validation, and authentication storage still run through Spring Security. If the scope includes full `/authorize` behavior or the provider's login UI, add appropriate stubs/browser tests.
 
-Với callback thành công, có thể gọi `GET /api/me` dùng cùng session và kiểm tra `OidcUser.getSubject()` trong endpoint; tránh đọc `SecurityContextHolder` sau khi `mvc.perform(...)` hoàn tất rồi kết luận không có authentication, vì filter chain có thể đã dọn thread-local context. Kết quả callback thành công thường là redirect, **không phải HTTP 200 trực tiếp từ endpoint callback**.
+After a successful callback, you can call `GET /api/me` with the same session and inspect `OidcUser.getSubject()` in the endpoint; avoid reading `SecurityContextHolder` after `mvc.perform(...)` finishes and concluding there is no authentication, because the filter chain may have cleared the thread-local context. A successful callback usually returns a redirect, **not a direct HTTP 200 from the callback endpoint**.
 
-### Kiểm thử thất bại OIDC trong MockMvc
+### Testing OIDC Failures in MockMvc
 
-Sử dụng cùng fixture hợp lệ làm baseline, rồi thay đúng một yếu tố trong ID token của stub cho từng ca:
+Use the same valid fixture as a baseline, then change exactly one element in the stub's ID token per test case:
 
-| Ca kiểm thử | Thay đổi duy nhất | Điều cần khẳng định |
+| Test Case | Single Change | What to Assert |
 | --- | --- | --- |
-| Happy path | `nonce`, `iss`, `aud`, chữ ký, thời gian đều hợp lệ | Callback đăng nhập thành công; request sau đăng nhập có `OidcUser` đúng subject |
-| Nonce mismatch | Claim `nonce` khác giá trị ở authorization request | Callback thất bại; không có phiên xác thực mới |
-| Nonce missing | Bỏ `nonce` khi request đã phát nonce | Callback thất bại theo cơ chế xác thực đang cấu hình |
-| Issuer mismatch | `iss` thay bằng URI khác | ID token bị từ chối |
-| Wrong audience | `aud` không chứa `fixture-client` | ID token bị từ chối |
-| Expired ID token | `exp` ở quá khứ vượt clock skew cho phép | ID token bị từ chối |
-| Invalid signature | Ký bằng khóa không nằm trong JWKS tin cậy | ID token bị từ chối |
-| Unknown `kid` | Header JWT trỏ tới khóa không được tin cậy | Không giải mã/xác minh được ID token |
-| State mismatch | Callback dùng `state` khác giá trị đã lưu | Từ chối callback trước khi chấp nhận authorization response |
-| Session mismatch | Callback không có session chứa authorization request | Từ chối callback; không tự ghép state vào session mới |
+| Happy path | `nonce`, `iss`, `aud`, signature, timestamps all valid | Callback login succeeds; post-login request has `OidcUser` with right subject |
+| Nonce mismatch | `nonce` claim differs from value in authorization request | Callback fails; no new authenticated session |
+| Nonce missing | Omit `nonce` when request emitted a nonce | Callback fails per configured authentication rules |
+| Issuer mismatch | Replace `iss` with another URI | ID token is rejected |
+| Wrong audience | `aud` does not contain `fixture-client` | ID token is rejected |
+| Expired ID token | `exp` in the past beyond allowed clock skew | ID token is rejected |
+| Invalid signature | Signed with a key not in trusted JWKS | ID token is rejected |
+| Unknown `kid` | JWT header points to an untrusted key | Cannot decode/verify ID token |
+| State mismatch | Callback uses `state` different from stored value | Callback rejected before accepting authorization response |
+| Session mismatch | Callback lacks session containing authorization request | Callback rejected; state is not automatically paired with a new session |
 
-Đối với thất bại OAuth2 Login, Spring Security thường xử lý qua **authentication failure handler** và chuyển hướng tới trang báo lỗi, chẳng hạn `/login?error`. Mã HTTP/cấu trúc redirect chính xác có thể khác nếu ứng dụng tùy biến handler. **Đừng mặc định mọi lỗi login phải trả 401 trực tiếp ở callback** như một Bearer resource server. Khẳng định đáng tin nhất là *không tạo authentication thành công*, phiên không được nâng quyền và endpoint bảo vệ không thể truy cập.
+For OAuth2 Login failures, Spring Security typically delegates to an **authentication failure handler** and redirects to an error page such as `/login?error`. Exact HTTP status/redirect structure may differ if the application customizes the handler. **Do not assume every login error returns 401 directly from the callback** like a Bearer resource server. The most reliable assertions are *no successful authentication created*, the session is not elevated, and protected endpoints cannot be accessed.
 
-## 7. Reactive/WebTestClient: cùng nguyên tắc nhưng dùng WebFlux security
+## 7. Reactive/WebTestClient: Same Principles Using WebFlux Security
 
-Ở WebFlux, Spring Security sử dụng `SecurityWebFilterChain`, reactive OAuth2 client và cơ chế lưu authorization request/security context phù hợp với web session. Test cần giữ cookie phiên giữa các request; mất cookie có thể làm callback bị từ chối trước khi kiểm tra nonce hoặc chữ ký.
+In WebFlux, Spring Security uses `SecurityWebFilterChain`, the reactive OAuth2 client, and web-session-aware storage for authorization requests/security context. Tests must preserve session cookies across requests; losing cookies can cause the callback to be rejected before checking nonce or signature.
 
-Để kiểm thử **luồng OIDC thực**, dùng `@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)` với `WebTestClient` gắn với server đang chạy hoặc một cấu hình tích hợp thực sự gọi reactive security filter và HTTP client tới provider stub:
+To test the **real OIDC flow**, use `@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)` with a `WebTestClient` bound to the running server or an integration setup that actually invokes reactive security filters and the HTTP client against the provider stub:
 
 ```java
 WebTestClient.ResponseSpec begin = webTestClient.get()
@@ -321,9 +321,9 @@ begin.expectStatus().is3xxRedirection();
 begin.expectHeader().exists("Location");
 ```
 
-Tiếp tục lấy header `Location`, các cookie phiên và `state`/`nonce` từ authorization request; cấu hình token endpoint/JWKS của stub rồi gửi callback với đúng cookie và `state`. Sau callback, gửi request tới endpoint yêu cầu `OidcUser` với cookie đã xác thực. Với ca âm tính, khẳng định phiên không có quyền truy cập. Trên WebFlux không dùng `ThreadLocal SecurityContextHolder` để xác minh security context đang chạy trong pipeline reactive; kiểm tra qua endpoint hoặc `ReactiveSecurityContextHolder` trong luồng xử lý thực tế.
+Continue by extracting the `Location` header, session cookies, and `state`/`nonce` from the authorization request; configure the stub's token endpoint/JWKS, then send the callback with the exact cookie and `state`. After the callback, send a request to an endpoint requiring `OidcUser` using the authenticated cookie. For negative cases, assert the session has no access. On WebFlux, do not use `ThreadLocal SecurityContextHolder` to inspect the security context running in a reactive pipeline; verify via endpoints or `ReactiveSecurityContextHolder` inside the real execution flow.
 
-`mockOidcLogin()` hữu ích khi kiểm tra authorization và claim **sau** OIDC login; nó không phát sinh request `/token`, không kiểm tra JWKS, `iss`, `aud` hay `nonce` của callback. `mockJwt()` cũng chỉ giả lập JWT principal của resource server. Vì vậy một test như sau **không chứng minh** ID token được xác minh:
+`mockOidcLogin()` is useful when testing authorization and claims **after** OIDC login; it does not trigger `/token` requests, check JWKS, `iss`, `aud`, or callback `nonce`. `mockJwt()` likewise only mocks a resource server JWT principal. Therefore a test like the following **does not prove** ID token validation:
 
 ```java
 webTestClient.mutateWith(mockOidcLogin()
@@ -332,70 +332,70 @@ webTestClient.mutateWith(mockOidcLogin()
             .claim("nonce", "wrong-nonce")))
     .get().uri("/api/me")
     .exchange()
-    .expectStatus().isOk(); // Có thể 200 vì đã gắn principal giả.
+    .expectStatus().isOk(); // May return 200 because a mocked principal is attached.
 ```
 
-Để test issuer/nonce thật, phải bỏ `.mutateWith(mockOidcLogin())` ở request callback và để client thực đi qua validation. Nếu test vừa tự gắn principal vừa gửi bearer/header OIDC khác, kết quả có thể phản ánh mock được ưu tiên, không phải decoder mà mình muốn kiểm tra.
+To test real issuer/nonce validation, remove `.mutateWith(mockOidcLogin())` from the callback request and let the real client execute validation. If a test both attaches a mocked principal and sends another OIDC bearer/header, the result may reflect the mock taking precedence rather than the decoder you meant to test.
 
-## 8. Phân biệt lỗi xác thực, phân quyền và cấu hình OIDC
+## 8. Distinguishing Authentication, Authorization, and OIDC Configuration Errors
 
-Ba loại sai sót dễ bị nhầm lẫn:
+Three error categories are easily confused:
 
-**Thất bại xác thực OIDC:** callback mang ID token sai chữ ký, sai issuer/audience/nonce, hết hạn, hoặc `state` không khớp. Không tạo đăng nhập thành công. Kết quả thường đi qua `failureHandler`/redirect hoặc error entry point của OAuth2 Login.
+**OIDC authentication failure:** callback carries an ID token with an invalid signature, wrong issuer/audience/nonce, expired timestamp, or mismatched `state`. No successful login is created. Outcomes typically flow through `failureHandler`/redirect or the OAuth2 Login error entry point.
 
-**Thất bại phân quyền:** người dùng đã đăng nhập OIDC hợp lệ, nhưng không có quyền `ROLE_ADMIN`, scope/authority yêu cầu hoặc không thuộc đúng tenant. Request tới tài nguyên bảo vệ thường bị 403 (hoặc mã khác theo contract ứng dụng), dù đăng nhập OIDC thành công.
+**Authorization failure:** the user completed a valid OIDC login, but lacks `ROLE_ADMIN`, required scopes/authorities, or belongs to the wrong tenant. Requests to protected resources typically receive 403 (or another code per application contract), even though OIDC login succeeded.
 
-**Lỗi phụ thuộc/cấu hình:** discovery endpoint không truy cập được, token endpoint trả 500, JWKS URI sai, provider stub trả JSON không hợp lệ, client secret không đúng hoặc URI redirect sai. Những lỗi này không chứng minh `nonce` hoặc chữ ký được kiểm tra đúng. Hãy có test baseline thành công và thay duy nhất một trường hợp âm tính; chẩn đoán log đã che thông tin nhạy cảm.
+**Dependency/configuration errors:** discovery endpoint unreachable, token endpoint returns 500, wrong JWKS URI, provider stub returns invalid JSON, wrong client secret, or wrong redirect URI. These errors do not prove `nonce` or signatures are validated properly. Keep a passing baseline test and vary only one negative condition at a time; inspect logs with sensitive data masked.
 
-Ma trận kiểm thử nên có cả các ca:
+The test matrix should include all of these cases:
 
-- Bắt đầu một lượt login hợp lệ, dùng đúng `state` và `nonce`: thành công; endpoint đọc `OidcUser` nhận đúng `sub`.
-- Callback có `state` sai: bị từ chối, không có token exchange được chấp nhận.
-- `state` đúng nhưng `nonce` ID token sai: không xác thực thành công.
-- `nonce` đúng nhưng `iss` khác issuer cấu hình: không xác thực thành công.
-- `iss` đúng nhưng audience hoặc chữ ký sai: không xác thực thành công.
-- Token hợp lệ nhưng principal thiếu authority: đăng nhập thành công, truy cập tài nguyên cần role bị từ chối.
-- Chỉ dùng `oidcLogin()` hoặc `mockOidcLogin()` cho ca kiểm tra claim/role: test không tuyên bố đã xác minh callback, `nonce`, `iss`, chữ ký.
+- Start a valid login attempt, use matching `state` and `nonce`: succeeds; endpoint reading `OidcUser` receives the right `sub`.
+- Callback with wrong `state`: rejected, no token exchange accepted.
+- Matching `state` but wrong ID token `nonce`: authentication fails.
+- Matching `nonce` but `iss` differs from configured issuer: authentication fails.
+- Matching `iss` but wrong audience or signature: authentication fails.
+- Valid token but principal lacks authority: login succeeds, access to role-protected resource is denied.
+- Use `oidcLogin()` or `mockOidcLogin()` solely for claim/role checks: test does not claim to have verified callback, `nonce`, `iss`, or signature.
 
-Nếu dự án dùng `OidcUserService`, `GrantedAuthoritiesMapper` hoặc `OidcIdTokenDecoderFactory` tùy biến, cần kiểm tra cả logic tùy biến. Không vô tình thay thế validator mặc định chỉ để làm fixture dễ hơn, đặc biệt khi cấu hình riêng `issuer`, audience hoặc thuật toán ký. Với nhiều issuer/registration, mỗi test phải chọn đúng registration và kiểm chứng token của issuer khác không thể được chấp nhận chéo.
+If the project uses a custom `OidcUserService`, `GrantedAuthoritiesMapper`, or `OidcIdTokenDecoderFactory`, test the custom logic too. Never accidentally replace default validators just to make fixtures easier, especially when configuring custom `issuer`, audience, or signing algorithms. With multiple issuers/registrations, each test must select the right registration and verify that tokens from another issuer are never accepted cross-registration.
 
-## 9. Giữ test độc lập, có thể tái lập và an toàn
+## 9. Keeping Tests Independent, Repeatable, and Safe
 
-Một test OAuth2/OIDC thực vẫn phải không phụ thuộc thông tin xác thực của môi trường triển khai:
+A real OAuth2/OIDC test must still have zero dependency on deployment-environment credentials:
 
-1. Dùng issuer/JWKS/token endpoint ở localhost hoặc sandbox cô lập; không đưa client secret, access token, ID token hay session cookie thật vào source code hoặc log.
-2. Sinh khóa ký test (RSA/EC theo chính sách) và token test trong từng lần chạy hoặc theo fixture cô lập. Private key chỉ phục vụ test; JWKS chỉ công khai public key tương ứng.
-3. Dùng thời gian tham chiếu rõ ràng. Test ID token hết hạn nên để `exp` đủ xa quá khứ so với clock skew, tránh flakiness gần ranh giới; nếu cần kiểm tra clock skew chính xác, dùng test validator với `Clock.fixed` ở lớp thích hợp.
-4. Đảm bảo stub sẵn sàng trước khi Spring đọc metadata hoặc khởi tạo decoder. Đừng vô tình dùng `issuer-uri` của environment khác do profile/config override.
-5. Với MockMvc, giữ cùng session authorization request và callback. Với WebTestClient, giữ cookie phiên. Đừng “sửa” lỗi `state` bằng cách bỏ bước lưu session.
-6. Xác minh request `/token`, `/jwks` đi đến stub, không ra Internet. Nếu môi trường CI có thể truy cập mạng ngoài, cân nhắc giới hạn egress để phát hiện dependency không mong muốn.
-7. Không log nguyên giá trị `code`, `state`, `nonce`, access token, ID token, client secret hoặc `Authorization` trong báo cáo test. Khi cần chẩn đoán, ghi loại lỗi, endpoint test và giá trị đã che.
+1. Use localhost or isolated sandbox issuer/JWKS/token endpoints; never put real client secrets, access tokens, ID tokens, or session cookies in source code or logs.
+2. Generate test signing keys (RSA/EC per policy) and test tokens per run or per isolated fixture. Private keys serve tests only; JWKS exposes only the corresponding public keys.
+3. Use explicit reference times. Expired ID token tests should set `exp` far enough in the past relative to clock skew to avoid flakiness near boundaries; if you need to test exact clock skew, use a test validator with `Clock.fixed` at the appropriate layer.
+4. Ensure the stub is ready before Spring reads metadata or initializes decoders. Do not accidentally pick up another environment's `issuer-uri` via profile/config overrides.
+5. With MockMvc, preserve the same session between authorization request and callback. With WebTestClient, preserve session cookies. Never "fix" `state` errors by skipping session preservation.
+6. Verify `/token` and `/jwks` requests go to the stub, not out to the Internet. If the CI environment has external network access, consider egress restrictions to catch unwanted dependencies.
+7. Never log raw `code`, `state`, `nonce`, access tokens, ID tokens, client secrets, or `Authorization` headers in test reports. When diagnosing, log error type, test endpoint, and masked values.
 
-## 10. Bài thực hành: bắt lỗi khi kiểm tra ID token bị bỏ qua
+## 10. Practice Exercise: Catching Skipped ID Token Validation
 
-Cho một ứng dụng có `registrationId=oidc-fixture`, API `GET /api/me` chỉ trả thông tin khi người dùng đã đăng nhập OIDC và API `GET /api/admin/audit` yêu cầu `ROLE_ADMIN`.
+Given an application with `registrationId=oidc-fixture`, API `GET /api/me` only returns data when the user is logged in via OIDC, and API `GET /api/admin/audit` requires `ROLE_ADMIN`.
 
-**Bước 1 — baseline:** Dựng OIDC Provider stub công bố metadata, token endpoint và JWKS. Chạy một lượt authorization redirect rồi callback bằng `MockMvc`; ID token ký bằng khóa test có `iss` và `aud` đúng, `nonce` lấy từ authorization request. Kiểm tra phiên sau đăng nhập đọc được `OidcUser.getSubject()`.
+**Step 1 — baseline:** Stand up an OIDC Provider stub publishing metadata, token endpoint, and JWKS. Run an authorization redirect then callback via `MockMvc`; sign the ID token with the test key using the right `iss` and `aud`, and `nonce` extracted from the authorization request. Verify the post-login session can read `OidcUser.getSubject()`.
 
-**Bước 2 — ba thay đổi độc lập:** Giữ nguyên baseline, lần lượt (a) đổi `nonce`, (b) đổi `iss`, (c) ký ID token bằng khóa không có trong JWKS. Mỗi test phải chứng minh callback thất bại **và** `/api/me` không truy cập được như người dùng đã đăng nhập.
+**Step 2 — three independent mutations:** Keeping the baseline intact, separately (a) change `nonce`, (b) change `iss`, and (c) sign the ID token with a key absent from JWKS. Each test must prove the callback fails **and** `/api/me` cannot be accessed as an authenticated user.
 
-**Bước 3 — ranh giới giữa xác thực và quyền:** Với một ID token hoàn toàn hợp lệ nhưng principal thiếu `ROLE_ADMIN`, xác nhận đăng nhập OIDC thành công rồi truy cập `/api/admin/audit` bị từ chối. Đây là test authorization sau khi authentication thành công.
+**Step 3 — boundary between authentication and authorization:** With a completely valid ID token whose principal lacks `ROLE_ADMIN`, confirm OIDC login succeeds and then accessing `/api/admin/audit` is denied. This is post-authentication authorization testing.
 
-**Bước 4 — Reactive:** Lặp lại các ca baseline, nonce mismatch và issuer mismatch bằng `WebTestClient` cùng WebFlux security và provider stub; bảo toàn web session cookie qua redirect/callback.
+**Step 4 — Reactive:** Repeat the baseline, nonce mismatch, and issuer mismatch cases using `WebTestClient` with WebFlux security and the provider stub; preserve the web session cookie across redirect/callback.
 
-**Bước 5 — giải thích giới hạn:** Viết riêng test dùng `oidcLogin()`/`mockOidcLogin()` để xác nhận giá trị claim/role ở controller, rồi giải thích tại sao test đó có thể thành công ngay cả với `iss`/`nonce` giả sai.
+**Step 5 — explain limitations:** Write a separate test using `oidcLogin()`/`mockOidcLogin()` to verify claim/role values in the controller, then explain why that test can succeed even with a bogus wrong `iss`/`nonce`.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required Evidence |
 | --- | --- |
-| Đăng nhập OIDC hợp lệ | Request khởi tạo, callback, token exchange và xác thực ID token hoàn tất bằng Spring Security |
-| Chống nhầm lượt đăng nhập | `state` và `nonce` sai bị từ chối theo đúng vị trí kiểm tra |
-| Tin cậy đúng issuer/client | `iss` và `aud` sai bị từ chối dù token ký hợp lệ |
-| Xác minh chữ ký | Token ký bằng private key test tương ứng JWKS được chấp nhận; token ký sai bị từ chối |
-| Phân quyền tách biệt | OIDC Login hợp lệ nhưng thiếu role vẫn không vào endpoint quản trị |
-| Test có thể chạy trên CI | Không cần bí mật hay endpoint OIDC của môi trường triển khai, không lộ dữ liệu nhạy cảm |
+| Valid OIDC login | Initiation request, callback, token exchange, and ID token validation complete via Spring Security |
+| Prevent login-attempt mix-up | Wrong `state` and `nonce` are rejected at their respective verification points |
+| Trust right issuer/client | Wrong `iss` and `aud` are rejected even when the token is validly signed |
+| Signature verification | Tokens signed with the test private key matching JWKS are accepted; wrongly signed tokens are rejected |
+| Separate authorization | Valid OIDC Login lacking roles still cannot access admin endpoints |
+| Tests runnable on CI | No secrets or deployment OIDC endpoints required, no sensitive data leaked |
 
-## Ghi nhớ
+## Key Takeaways
 
-`nonce` ràng buộc **ID token với lượt đăng nhập OIDC**, `state` ràng buộc **callback với authorization request**, còn `iss` cùng `aud` và chữ ký xác định **đúng nhà phát hành, đúng client và khóa tin cậy**. Muốn kiểm chứng những bảo vệ này trong **SPRING_SECURITY_TESTING**, phải chạy OAuth2/OIDC Login thực của Spring Security với provider stub và ID token ký bằng khóa test; `@WithMockUser`, `oidcLogin()` và `mockOidcLogin()` chỉ tạo trạng thái bảo mật giả lập phù hợp cho các test quyền và logic sau đăng nhập. Khi một trường kiểm tra không hợp lệ, hệ thống không được tạo phiên xác thực thành công.
+`nonce` binds an **ID token to an OIDC login attempt**, `state` binds the **callback to the authorization request**, and `iss` together with `aud` and signature establish the **right issuer, right client, and trusted key**. To verify these safeguards in **SPRING_SECURITY_TESTING**, you must run Spring Security's real OAuth2/OIDC Login with a provider stub and test-key-signed ID tokens; `@WithMockUser`, `oidcLogin()`, and `mockOidcLogin()` only create mocked security states suitable for permission and post-login logic tests. Whenever a validation check fails, the system must never establish an authenticated session.

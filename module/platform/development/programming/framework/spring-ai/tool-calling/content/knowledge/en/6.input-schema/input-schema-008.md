@@ -1,54 +1,54 @@
-# Tùy chỉnh schema bằng annotation Spring AI, Jackson hoặc Swagger
+# Customizing Schemas with Spring AI, Jackson, or Swagger Annotations
 
-Khi Spring AI công bố một method thành tool, framework tạo JSON Schema từ các tham số của method. Schema này được gửi cùng định nghĩa tool để mô hình biết tên trường, kiểu dữ liệu, ý nghĩa và trường nào bắt buộc phải có. Một chữ ký Java đúng cú pháp vẫn có thể tạo ra schema khó hiểu nếu tên tham số mơ hồ, mô tả thiếu định dạng hoặc đánh dấu sai trạng thái bắt buộc.
+When Spring AI exposes a method as a tool, the framework generates a JSON Schema from the method's parameters. This schema is sent alongside the tool definition so the model knows field names, data types, semantics, and which fields are required. Even a syntactically valid Java signature can produce a confusing schema if parameter names are vague, descriptions omit formats, or requiredness is marked incorrectly.
 
-Spring AI hỗ trợ ba nhóm annotation để bổ sung thông tin cho schema: annotation riêng của Spring AI, annotation Jackson và annotation Swagger. Có thể dùng chúng trực tiếp trên tham số method hoặc trên các thuộc tính của kiểu dữ liệu lồng nhau. Bài học này tập trung vào hai thông tin được hỗ trợ rõ ràng trong quá trình sinh schema: mô tả và trạng thái required/optional.
+Spring AI supports three annotation groups to enrich schemas: Spring AI's own annotations, Jackson annotations, and Swagger annotations. You can use them directly on method parameters or on properties of nested data types. This lesson focuses on the two pieces of metadata explicitly supported during schema generation: descriptions and required/optional status.
 
-## Sau bài học, bạn có thể
+## After This Lesson, You Will Be Able To
 
-- Giải thích cách Spring AI sinh JSON Schema từ tham số của method hoặc function.
-- Dùng `@ToolParam` để mô tả tham số và xác định tham số bắt buộc.
-- Dùng `@JsonClassDescription`, `@JsonPropertyDescription` và `@JsonProperty` của Jackson.
-- Dùng `@Schema` của Swagger để bổ sung mô tả và trạng thái optional.
-- Hiểu thứ tự ưu tiên khi nhiều annotation cùng khai báo required/optional.
-- Tùy chỉnh schema cho DTO hoặc record lồng nhau.
-- Kiểm tra schema thực tế và xác thực dữ liệu ở phía ứng dụng trước khi thực thi nghiệp vụ.
+- Explain how Spring AI generates JSON Schema from method or function parameters.
+- Use `@ToolParam` to describe parameters and specify requiredness.
+- Use Jackson's `@JsonClassDescription`, `@JsonPropertyDescription`, and `@JsonProperty`.
+- Use Swagger's `@Schema` to supply descriptions and optional status.
+- Understand precedence order when multiple annotations declare required/optional status.
+- Customize schemas for nested DTOs or records.
+- Inspect the generated schema and validate data on the application side before executing business logic.
 
-## Schema đầu vào là hợp đồng giữa model và ứng dụng
+## Input Schema Is the Contract Between Model and Application
 
-Một tool có ba thông tin mô tả chính:
+A tool has three primary descriptive elements:
 
-- **Tên tool:** định danh mà model dùng khi yêu cầu gọi công cụ.
-- **Mô tả tool:** giải thích tool làm gì và khi nào nên dùng.
-- **Input schema:** mô tả cấu trúc JSON mà model phải tạo để gọi tool.
+- **Tool name:** the identifier the model uses when requesting a tool invocation.
+- **Tool description:** explains what the tool does and when it should be used.
+- **Input schema:** describes the JSON structure the model must produce to call the tool.
 
-Ví dụ người dùng yêu cầu: “Tìm laptop màu đen, giá tối đa 25 triệu, chỉ lấy 5 sản phẩm”. Ứng dụng có thể cung cấp tool `searchProducts` với các tham số `keyword`, `color`, `maxPrice` và `limit`. Schema giúp model hiểu rằng `keyword` là chuỗi, `maxPrice` là số, `limit` là số nguyên và một số tham số có thể được bỏ qua.
+For example, suppose a user asks: "Find black laptops, max price 25 million, return only 5 products." The application might provide a `searchProducts` tool with parameters `keyword`, `color`, `maxPrice`, and `limit`. The schema tells the model that `keyword` is a string, `maxPrice` is a number, `limit` is an integer, and certain parameters may be omitted.
 
-Luồng xử lý có thể hình dung như sau:
+The flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Method Java và annotation] --> B[Spring AI JsonSchemaGenerator]
+    A[Java method and annotations] --> B[Spring AI JsonSchemaGenerator]
     B --> C[ToolDefinition: name, description, inputSchema]
-    C --> D[Đưa định nghĩa tool vào request]
-    D --> E[Model tạo tên tool và đối số JSON]
-    E --> F[Ứng dụng ánh xạ và kiểm tra đầu vào]
-    F --> G[ToolCallback gọi dịch vụ nghiệp vụ]
-    G --> H[Kết quả được trả về theo luồng tool calling]
+    C --> D[Attach tool definition to request]
+    D --> E[Model generates tool name and JSON arguments]
+    E --> F[Application maps and validates inputs]
+    F --> G[ToolCallback invokes business service]
+    G --> H[Result returns through tool calling flow]
 ~~~
 
-Schema không phải mã thực thi và cũng không phải lớp bảo mật. Nó hướng dẫn model tạo đầu vào theo một cấu trúc mà ứng dụng mong đợi. Ứng dụng vẫn phải kiểm tra dữ liệu, xác thực người dùng và phân quyền trước khi gọi dịch vụ.
+The schema is neither executable code nor a security layer. It guides the model to produce inputs in a structure the application expects. The application must still validate data, authenticate users, and enforce authorization before calling services.
 
-Spring AI dùng `JsonSchemaGenerator` để sinh schema cho method-based tool và function-based tool. Với cách khai báo `@Tool`, thông thường không cần tự viết JSON Schema. Framework suy ra schema từ chữ ký method, sau đó đọc các annotation được hỗ trợ để bổ sung mô tả và trạng thái required.
+Spring AI uses `JsonSchemaGenerator` to generate schemas for method-based tools and function-based tools. With `@Tool` declarations, you normally do not need to write JSON Schema manually. The framework infers the schema from the method signature, then reads supported annotations to add descriptions and requiredness.
 
-## Tùy chỉnh bằng @ToolParam của Spring AI
+## Customizing with Spring AI's @ToolParam
 
-`@ToolParam` là lựa chọn trực tiếp và rõ ràng nhất khi đang viết tool bằng Spring AI. Annotation có hai thuộc tính quan trọng:
+`@ToolParam` is the most direct and explicit option when authoring tools in Spring AI. The annotation has two key attributes:
 
-- `description`: giải thích tham số, định dạng, đơn vị, miền giá trị hoặc cách diễn giải.
-- `required`: xác định tham số bắt buộc hay tùy chọn. Mặc định là `true`.
+- `description`: explains the parameter, format, unit, value range, or interpretation rules.
+- `required`: determines whether the parameter is required or optional. Defaults to `true`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
@@ -60,14 +60,14 @@ public class ProductTools {
         this.productSearchService = productSearchService;
     }
 
-    @Tool(description = "Tìm sản phẩm theo từ khóa và bộ lọc. Dùng khi người dùng muốn tra cứu danh sách sản phẩm.")
+    @Tool(description = "Search products by keyword and filters. Use when the user wants to look up a list of products.")
     public List<ProductSummary> searchProducts(
-            @ToolParam(description = "Từ khóa tên hoặc mã sản phẩm cần tìm") String keyword,
-            @ToolParam(description = "Màu sản phẩm, ví dụ black, white hoặc silver", required = false)
+            @ToolParam(description = "Keyword for product name or SKU to search") String keyword,
+            @ToolParam(description = "Product color, e.g. black, white, or silver", required = false)
             String color,
-            @ToolParam(description = "Giá tối đa, tính bằng VND", required = false)
+            @ToolParam(description = "Maximum price, in VND", required = false)
             BigDecimal maxPrice,
-            @ToolParam(description = "Số kết quả cần trả về, từ 1 đến 20", required = false)
+            @ToolParam(description = "Number of results to return, from 1 to 20", required = false)
             Integer limit) {
 
         return productSearchService.search(keyword, color, maxPrice, limit);
@@ -75,14 +75,14 @@ public class ProductTools {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `keyword` mặc định bắt buộc; annotation làm rõ ý nghĩa trường.
-- `color`, `maxPrice` và `limit` là tùy chọn.
-- Mô tả `maxPrice` ghi rõ đơn vị VND để model không nhầm giữa đồng, nghìn đồng hoặc USD.
-- Mô tả `limit` ghi miền giá trị mong muốn. Ứng dụng vẫn phải kiểm tra giới hạn đó khi thực thi.
+- `keyword` is required by default; the annotation clarifies the field's meaning.
+- `color`, `maxPrice`, and `limit` are optional.
+- The `maxPrice` description states the VND unit so the model does not confuse dong, thousands of dong, or USD.
+- The `limit` description states the intended range. The application must still enforce that limit at execution time.
 
-Schema được sinh có hình dạng tương tự:
+The generated schema has a shape similar to:
 
 ~~~json
 {
@@ -90,121 +90,121 @@ Schema được sinh có hình dạng tương tự:
   "properties": {
     "keyword": {
       "type": "string",
-      "description": "Từ khóa tên hoặc mã sản phẩm cần tìm"
+      "description": "Keyword for product name or SKU to search"
     },
     "color": {
       "type": "string",
-      "description": "Màu sản phẩm, ví dụ black, white hoặc silver"
+      "description": "Product color, e.g. black, white, or silver"
     },
     "maxPrice": {
       "type": "number",
-      "description": "Giá tối đa, tính bằng VND"
+      "description": "Maximum price, in VND"
     },
     "limit": {
       "type": "integer",
-      "description": "Số kết quả cần trả về, từ 1 đến 20"
+      "description": "Number of results to return, from 1 to 20"
     }
   },
   "required": ["keyword"]
 }
 ~~~
 
-Đây là minh họa cấu trúc schema, không phải bản dump được lấy từ một lần chạy cụ thể. Tên property và kiểu JSON thực tế phụ thuộc vào chữ ký Java, cấu hình sinh schema và phiên bản Spring AI.
+This is a structural illustration, not a dump captured from a specific run. Exact property names and JSON types depend on the Java signature, schema generation configuration, and Spring AI version.
 
-### Khi nào dùng @ToolParam?
+### When Should You Use @ToolParam?
 
-Dùng `@ToolParam` khi muốn annotation gần với method tool và muốn thể hiện rõ ý định dành cho tool calling. Nó đặc biệt hữu ích khi tham số cần mô tả chuyên biệt cho model, khác với cách mô tả trường đó trong API hoặc tài liệu dữ liệu thông thường.
+Use `@ToolParam` when you want annotations close to the tool method and want to express tool-calling intent clearly. It is especially helpful when a parameter needs a description tailored for the model, distinct from how that field is documented in a standard API or data doc.
 
-Một mô tả tốt nên trả lời được các câu hỏi:
+A good description should answer:
 
-- Model cần truyền giá trị gì?
-- Giá trị dùng định dạng nào?
-- Đơn vị là gì?
-- Có những giá trị hợp lệ nào?
-- Nếu không biết giá trị thì có thể bỏ qua không?
+- What value does the model need to pass?
+- What format does the value use?
+- What is the unit?
+- What are the valid values?
+- If the value is unknown, can it be omitted?
 
-Ví dụ, “Ngày bắt đầu” quá chung chung. “Ngày bắt đầu theo ISO-8601, dạng yyyy-MM-dd, tính theo múi giờ của tài khoản” giúp model tạo đầu vào rõ hơn.
+For example, "Start date" is too vague. "Start date in ISO-8601 format `yyyy-MM-dd`, in the account's timezone" helps the model produce much cleaner inputs.
 
-## Tùy chỉnh bằng annotation Jackson
+## Customizing with Jackson Annotations
 
-Spring AI hỗ trợ các annotation mô tả của Jackson khi sinh schema:
+Spring AI supports Jackson description annotations during schema generation:
 
-- `@JsonClassDescription`: mô tả một kiểu dữ liệu, thường dùng cho DTO hoặc nested object.
-- `@JsonPropertyDescription`: mô tả một thuộc tính hoặc tham số.
-- `@JsonProperty(required = false)`: đánh dấu thuộc tính là không bắt buộc trong schema được sinh.
+- `@JsonClassDescription`: describes a data type, typically used on DTOs or nested objects.
+- `@JsonPropertyDescription`: describes a property or parameter.
+- `@JsonProperty(required = false)`: marks a property as optional in the generated schema.
 
-Ví dụ DTO dùng làm điều kiện tìm kiếm:
+Example DTO used as search criteria:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonClassDescription;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
-@JsonClassDescription("Bộ lọc dùng để tìm sản phẩm trong danh mục")
+@JsonClassDescription("Filter used to search products in the catalog")
 public record ProductFilter(
 
-        @JsonPropertyDescription("Từ khóa tên, mã SKU hoặc một phần mô tả sản phẩm")
+        @JsonPropertyDescription("Keyword for product name, SKU code, or partial description")
         String keyword,
 
-        @JsonPropertyDescription("Thương hiệu cần lọc, ví dụ Acme hoặc Contoso")
+        @JsonPropertyDescription("Brand to filter by, e.g. Acme or Contoso")
         @JsonProperty(required = false)
         String brand,
 
-        @JsonPropertyDescription("Mã danh mục sản phẩm")
+        @JsonPropertyDescription("Product category code")
         @JsonProperty(required = false)
         String categoryId
 ) {
 }
 ~~~
 
-Có thể dùng kiểu dữ liệu này làm tham số của tool:
+This data type can be used as a tool parameter:
 
 ~~~java
-@Tool(description = "Tìm sản phẩm theo bộ lọc được cung cấp")
+@Tool(description = "Search products using the provided filter")
 public List<ProductSummary> searchProducts(ProductFilter filter) {
     return productSearchService.search(filter);
 }
 ~~~
 
-Spring AI có thể áp dụng việc đọc mô tả cho các kiểu lồng nhau theo cách đệ quy. Vì vậy, mô tả ở cấp lớp và cấp thuộc tính giúp model hiểu đối tượng phức hợp mà không phải dồn toàn bộ hướng dẫn vào mô tả của method.
+Spring AI can apply description extraction recursively to nested types. Class-level and property-level descriptions help the model understand composite objects without cramming every instruction into the method's description.
 
-`@JsonProperty(required = false)` có ý nghĩa đối với schema đầu vào được Spring AI tạo ra. Không nên suy luận rằng mọi cấu hình Jackson hoặc mọi annotation của Jackson đều được chuyển thành ràng buộc JSON Schema. Chỉ sử dụng những annotation mà Spring AI tài liệu hóa cho mục đích sinh schema.
+`@JsonProperty(required = false)` affects the input schema generated by Spring AI. Do not infer that every Jackson setting or every Jackson annotation automatically translates into a JSON Schema constraint. Use only annotations documented by Spring AI for schema generation.
 
-### Phân biệt các annotation Jackson
+### Comparing Jackson Annotations
 
-| Annotation | Vị trí thường dùng | Mục đích trong schema |
+| Annotation | Typical Placement | Purpose in Schema |
 |---|---|---|
-| `@JsonClassDescription` | Class hoặc record | Mô tả ý nghĩa của object |
-| `@JsonPropertyDescription` | Field, getter hoặc tham số | Mô tả một property |
-| `@JsonProperty(required = false)` | Property hoặc tham số phù hợp | Đánh dấu property không bắt buộc |
+| `@JsonClassDescription` | Class or record | Describes the meaning of an object |
+| `@JsonPropertyDescription` | Field, getter, or parameter | Describes a property |
+| `@JsonProperty(required = false)` | Property or applicable parameter | Marks a property as optional |
 
-Jackson được dùng rộng rãi trong Spring Boot nên các annotation này thường đã có trong dependency của ứng dụng. Nếu dự án tối giản không có `jackson-annotations`, cần bổ sung dependency tương ứng theo dependency management của dự án.
+Jackson is widely used in Spring Boot, so these annotations are usually already in your application's dependencies. If a minimal project lacks `jackson-annotations`, add the corresponding dependency under your project's dependency management.
 
-## Tùy chỉnh bằng annotation Swagger @Schema
+## Customizing with Swagger @Schema Annotation
 
-Nếu dự án đã sử dụng Swagger/OpenAPI, có thể tận dụng `@Schema` từ package `io.swagger.v3.oas.annotations.media` để mô tả tham số và xác định trạng thái required.
+If your project already uses Swagger/OpenAPI, you can leverage `@Schema` from `io.swagger.v3.oas.annotations.media` to describe parameters and specify requiredness.
 
-Ví dụ:
+Example:
 
 ~~~java
 import io.swagger.v3.oas.annotations.media.Schema;
 
-@Tool(description = "Tìm đơn hàng theo trạng thái và khoảng thời gian")
+@Tool(description = "Search orders by status and date range")
 public List<OrderSummary> searchOrders(
         @Schema(
-                description = "Trạng thái đơn hàng: PENDING, PROCESSING, SHIPPED hoặc DELIVERED",
+                description = "Order status: PENDING, PROCESSING, SHIPPED, or DELIVERED",
                 required = true
         )
         OrderStatus status,
 
         @Schema(
-                description = "Ngày bắt đầu theo ISO-8601, dạng yyyy-MM-dd",
+                description = "Start date in ISO-8601 format, yyyy-MM-dd",
                 required = false
         )
         LocalDate startDate,
 
         @Schema(
-                description = "Ngày kết thúc theo ISO-8601, dạng yyyy-MM-dd",
+                description = "End date in ISO-8601 format, yyyy-MM-dd",
                 required = false
         )
         LocalDate endDate) {
@@ -213,74 +213,74 @@ public List<OrderSummary> searchOrders(
 }
 ~~~
 
-Ở đây, `status` là bắt buộc, còn hai mốc thời gian có thể được bỏ qua. Mô tả cũng cho biết các giá trị trạng thái hợp lệ và định dạng ngày mong đợi.
+Here, `status` is required while the two date bounds may be omitted. The descriptions also clarify valid status values and expected date formats.
 
-Để biên dịch mã có `@Schema`, dự án cần có artifact `swagger-annotations` tương thích với bộ dependency đang sử dụng. Nếu ứng dụng đã dùng springdoc hoặc OpenAPI starter, annotation này có thể đã được kéo vào gián tiếp; hãy kiểm tra dependency tree thay vì thêm một phiên bản trùng lặp.
+To compile code using `@Schema`, the project needs a `swagger-annotations` artifact compatible with your active dependency set. If the application already uses springdoc or an OpenAPI starter, this annotation may already be pulled in transitively; inspect the dependency tree instead of adding a conflicting duplicate version.
 
-### Không phải mọi thuộc tính OpenAPI đều trở thành ràng buộc tool schema
+### Not All OpenAPI Attributes Become Tool Schema Constraints
 
-`@Schema` là annotation có nhiều thuộc tính phục vụ tài liệu OpenAPI. Tuy nhiên, Spring AI chỉ đọc các metadata mà bộ sinh JSON Schema hỗ trợ. Tài liệu Spring AI nêu rõ việc lấy mô tả và required/optional từ `@Schema`; không nên giả định rằng các thuộc tính như `example`, `implementation`, `accessMode`, `deprecated` hoặc toàn bộ validation metadata của OpenAPI sẽ tự động xuất hiện trong schema gửi tới model.
+`@Schema` is an annotation with many attributes designed for OpenAPI documentation. However, Spring AI only reads metadata supported by its JSON Schema generator. Spring AI's documentation explicitly describes extracting descriptions and required/optional status from `@Schema`; do not assume that attributes like `example`, `implementation`, `accessMode`, `deprecated`, or full OpenAPI validation metadata will automatically appear in the schema sent to the model.
 
-Nếu model cần biết miền giá trị, hãy ghi miền đó trong description hoặc dùng kiểu dữ liệu có tập giá trị hữu hạn như enum khi phù hợp. Nếu cần cấu trúc JSON Schema phức tạp hơn những metadata annotation hỗ trợ, hãy xem xét tạo `ToolDefinition` tùy chỉnh với `inputSchema` tường minh.
+If the model needs to know a value range, put that range in the description or use a finite type such as an enum where appropriate. If you need JSON Schema constructs beyond what annotation metadata supports, consider building a custom `ToolDefinition` with an explicit `inputSchema`.
 
-## Thứ tự ưu tiên khi xác định required và optional
+## Precedence Order for Determining Required and Optional
 
-Mặc định, các tham số đầu vào được coi là bắt buộc. Spring AI hỗ trợ đánh dấu tham số tùy chọn qua các annotation sau, theo thứ tự ưu tiên từ cao xuống thấp:
+By default, input parameters are treated as required. Spring AI supports marking parameters optional via the following annotations, from highest to lowest precedence:
 
-1. `@ToolParam(required = false)` — annotation của Spring AI.
-2. `@JsonProperty(required = false)` — annotation của Jackson.
-3. `@Schema(required = false)` — annotation của Swagger.
-4. `@Nullable` — annotation nullability của Spring Framework.
+1. `@ToolParam(required = false)` — Spring AI annotation.
+2. `@JsonProperty(required = false)` — Jackson annotation.
+3. `@Schema(required = false)` — Swagger annotation.
+4. `@Nullable` — Spring Framework nullability annotation.
 
-Nếu nhiều annotation xung đột, khai báo có mức ưu tiên cao hơn quyết định trạng thái required/optional theo cơ chế sinh schema. Ví dụ, `@ToolParam(required = true)` thể hiện rõ rằng tham số vẫn bắt buộc dù có annotation nullability ở vị trí khác.
+When multiple annotations conflict, the higher-precedence declaration determines required/optional status in the schema generator. For example, `@ToolParam(required = true)` explicitly indicates the parameter remains required even if a nullability annotation appears elsewhere.
 
-Ví dụ:
+Example:
 
 ~~~java
-@Tool(description = "Tra cứu thông tin khách hàng")
+@Tool(description = "Look up customer details")
 public CustomerSummary getCustomer(
-        @ToolParam(description = "Mã khách hàng", required = true)
+        @ToolParam(description = "Customer ID", required = true)
         String customerId,
 
         @JsonProperty(required = false)
-        @JsonPropertyDescription("Địa chỉ email nếu người gọi biết")
+        @JsonPropertyDescription("Email address if known to the caller")
         String email,
 
-        @Schema(description = "Mã phân khúc bổ sung", required = false)
+        @Schema(description = "Additional segment code", required = false)
         String segment) {
 
     return customerService.find(customerId, email, segment);
 }
 ~~~
 
-Không nên gắn nhiều annotation cùng khai báo một metadata nếu không cần thiết. Nếu một tham số vừa mang `@ToolParam`, vừa mang `@JsonProperty`, vừa mang `@Schema`, người bảo trì sẽ khó biết annotation nào đang quyết định schema. Hãy chọn một nguồn mô tả chính và chỉ phối hợp annotation khi có lý do rõ ràng.
+Avoid stacking multiple annotations declaring the same metadata unnecessarily. If a single parameter carries `@ToolParam`, `@JsonProperty`, and `@Schema`, maintainers will struggle to tell which annotation actually governs the schema. Pick one primary source of metadata and combine annotations only when there is a clear reason.
 
-### Required không đồng nghĩa với dữ liệu hợp lệ
+### Required Does Not Guarantee Valid Data
 
-Nếu tham số được đánh dấu required, model phải cung cấp giá trị cho trường đó khi gọi tool. Nếu đánh dấu optional, model được phép bỏ trường đó. Trạng thái này không chứng minh giá trị có hợp lệ về nghiệp vụ hay không.
+If a parameter is marked required, the model must supply a value for that field when calling the tool. If marked optional, the model may omit that field. This status does not prove whether a value is valid under business rules.
 
-Ví dụ:
+For example:
 
-- `limit` có thể optional nhưng nếu được truyền thì chỉ được nằm trong khoảng 1 đến 20.
-- `startDate` và `endDate` có thể optional nhưng nếu cùng có mặt thì ngày bắt đầu phải trước hoặc bằng ngày kết thúc.
-- `email` có thể optional nhưng nếu được truyền thì phải đúng định dạng mà ứng dụng chấp nhận.
-- `status` có thể required nhưng vẫn phải nằm trong tập trạng thái mà nghiệp vụ cho phép.
+- `limit` may be optional, yet when provided it must be between 1 and 20.
+- `startDate` and `endDate` may be optional, yet if both are present, start date must be on or before end date.
+- `email` may be optional, yet if provided it must match a format accepted by the application.
+- `status` may be required, yet it must still belong to the status values permitted by business logic.
 
-Model có thể tạo một chuỗi đúng kiểu JSON nhưng sai định dạng, sai phạm vi hoặc không có quyền sử dụng. Callback hoặc dịch vụ nghiệp vụ phải kiểm tra các điều kiện này trước khi thực hiện truy vấn hay thay đổi dữ liệu.
+A model can produce a JSON-type-valid string that has the wrong format, falls outside bounds, or references unauthorized data. The callback or business service must check these conditions before executing queries or mutating state.
 
-## Optional, null và trường bị bỏ qua
+## Optional, Null, and Omitted Fields
 
-Ba trạng thái thường bị nhầm lẫn:
+Three states are frequently confused:
 
-- **Required:** model phải gửi trường.
-- **Optional:** model có thể bỏ trường.
-- **Nullable:** trường có thể nhận giá trị null theo hợp đồng dữ liệu.
+- **Required:** the model must send the field.
+- **Optional:** the model may omit the field.
+- **Nullable:** the field may hold `null` according to the data contract.
 
-Đánh dấu optional không nhất thiết có nghĩa là model phải gửi `null` khi không biết giá trị. Thông thường, nó có thể bỏ hẳn property khỏi JSON. Code ứng dụng cần xử lý trường hợp tham số không có giá trị.
+Marking a field optional does not necessarily mean the model must send `null` when it does not know the value. Typically, it can omit the property from the JSON altogether. Application code must handle missing values.
 
-Với tham số optional, nên dùng kiểu boxed như `Integer`, `Long`, `Boolean` thay cho primitive `int`, `long`, `boolean` nếu cần phân biệt giá trị bị thiếu với giá trị mặc định. Ví dụ `Integer limit` có thể là `null` khi không được cung cấp; `int limit` không thể biểu diễn trạng thái null.
+For optional parameters, prefer boxed types such as `Integer`, `Long`, or `Boolean` over primitives `int`, `long`, `boolean` when you need to distinguish a missing value from a default. For example, `Integer limit` can be `null` when omitted; `int limit` cannot represent a missing state.
 
-Ví dụ xử lý optional:
+Example of handling an optional parameter:
 
 ~~~java
 private int normalizeLimit(Integer requestedLimit) {
@@ -289,40 +289,40 @@ private int normalizeLimit(Integer requestedLimit) {
     }
 
     if (requestedLimit < 1 || requestedLimit > 20) {
-        throw new IllegalArgumentException("limit phải nằm trong khoảng 1 đến 20");
+        throw new IllegalArgumentException("limit must be between 1 and 20");
     }
 
     return requestedLimit;
 }
 ~~~
 
-Giá trị mặc định trong ứng dụng là quy tắc nghiệp vụ do nhà phát triển quyết định. Không nên đánh dấu một trường optional rồi ngầm cho model quyền lựa chọn một mặc định không an toàn.
+Application defaults are business rules decided by developers. Never mark a field optional and implicitly let the model choose an unsafe default.
 
-## Kết hợp annotation trên tham số và DTO lồng nhau
+## Combining Annotations on Parameters and Nested DTOs
 
-Khi tool có nhiều bộ lọc, thay vì tạo method với hàng loạt tham số rời rạc, có thể gom chúng vào một record hoặc POJO. Spring AI hỗ trợ sinh schema cho các kiểu dữ liệu thông dụng và đọc annotation mô tả đệ quy cho nested type.
+When a tool has many filters, rather than creating a method with a long list of flat parameters, you can group them into a record or POJO. Spring AI supports schema generation for common data types and reads description annotations recursively on nested types.
 
-Ví dụ:
+Example:
 
 ~~~java
-@JsonClassDescription("Điều kiện lọc sản phẩm")
+@JsonClassDescription("Product filtering criteria")
 public record ProductSearchCriteria(
 
-        @ToolParam(description = "Từ khóa tên hoặc mã sản phẩm")
+        @ToolParam(description = "Keyword for product name or SKU")
         String keyword,
 
-        @JsonPropertyDescription("Mã thương hiệu cần lọc")
+        @JsonPropertyDescription("Brand ID to filter by")
         @JsonProperty(required = false)
         String brandId,
 
         @Schema(
-                description = "Giá tối đa tính bằng VND",
+                description = "Maximum price in VND",
                 required = false
         )
         BigDecimal maxPrice,
 
         @Schema(
-                description = "Số kết quả tối đa, từ 1 đến 20",
+                description = "Maximum number of results, from 1 to 20",
                 required = false
         )
         Integer limit
@@ -330,50 +330,50 @@ public record ProductSearchCriteria(
 }
 ~~~
 
-Method tool nhận object:
+The tool method receives the object:
 
 ~~~java
-@Tool(description = "Tìm sản phẩm theo điều kiện lọc")
+@Tool(description = "Search products by filter criteria")
 public List<ProductSummary> search(
-        @ToolParam(description = "Các điều kiện tìm kiếm sản phẩm")
+        @ToolParam(description = "Product search filter criteria")
         ProductSearchCriteria criteria) {
 
     return productSearchService.search(criteria);
 }
 ~~~
 
-Mô hình cần tạo object JSON có các trường tương ứng. Mô tả ở cấp class giải thích ý nghĩa tổng thể của bộ lọc; mô tả từng property giải thích cách cung cấp giá trị. Trạng thái required của các thuộc tính được xác định theo annotation trên từng property.
+The model needs to produce a JSON object with matching fields. The class-level description explains the overall purpose of the filter; each property description explains how to supply that value. Requiredness of each property is determined by the annotations on that property.
 
-Không gom object chỉ để giảm số tham số nếu nó làm schema khó hiểu. Cấu trúc nested nên phản ánh nhóm dữ liệu có ý nghĩa với nghiệp vụ. Tên property nên ổn định và mô tả đúng dữ liệu mà service cần.
+Do not group fields into an object solely to shrink the parameter count if doing so makes the schema harder to understand. Nested structures should reflect meaningful business groupings. Property names should remain stable and accurately describe what the service needs.
 
-## Chọn annotation nào?
+## Which Annotation Should You Choose?
 
-| Tình huống | Annotation nên ưu tiên | Lý do |
+| Scenario | Preferred Annotation | Reason |
 |---|---|---|
-| Chỉ cần metadata cho tool calling | `@ToolParam` | Rõ ràng, thuộc Spring AI và có ưu tiên cao |
-| DTO đã dùng Jackson | `@JsonClassDescription`, `@JsonPropertyDescription`, `@JsonProperty` | Tái sử dụng mô tả trên kiểu và property |
-| Dự án đã chuẩn hóa OpenAPI | `@Schema` | Dùng cùng metadata mô tả API và tool ở phạm vi được Spring AI hỗ trợ |
-| Cần schema vượt quá mô tả/required | `ToolDefinition.inputSchema` | Kiểm soát JSON Schema trực tiếp |
+| Metadata needed only for tool calling | `@ToolParam` | Clear, Spring AI-native, and highest precedence |
+| DTO already uses Jackson | `@JsonClassDescription`, `@JsonPropertyDescription`, `@JsonProperty` | Reuses descriptions across types and properties |
+| Project standardized on OpenAPI | `@Schema` | Shares API and tool descriptions within Spring AI's supported scope |
+| Schema needs more than descriptions/requiredness | `ToolDefinition.inputSchema` | Direct control over JSON Schema |
 
-Một quy tắc thực tế là chọn annotation theo nguồn sở hữu metadata. Nếu schema chỉ phục vụ tool, dùng `@ToolParam`. Nếu kiểu dữ liệu dùng chung trong nhiều lớp và đã được mô tả bằng Jackson, có thể đặt metadata trên DTO. Nếu dự án quản lý API bằng OpenAPI, có thể dùng `@Schema` cho những trường cần chia sẻ mô tả.
+A practical rule of thumb is to pick annotations based on metadata ownership. If the schema serves only tools, use `@ToolParam`. If a data type is shared across layers and already documented with Jackson, place metadata on the DTO. If the project manages APIs with OpenAPI, use `@Schema` for fields whose descriptions should be shared.
 
-Không cần lặp lại cùng một mô tả ở ba annotation. Khi nhiều hệ thống cùng đọc một DTO, hãy xác định metadata nào là mô tả chung của dữ liệu và metadata nào là hướng dẫn riêng cho model.
+There is no need to repeat the exact same description across three annotations. When multiple systems inspect a DTO, clarify which metadata serves as general data documentation and which serves as model-specific instructions.
 
-## Khi annotation không đủ: khai báo inputSchema tường minh
+## When Annotations Aren't Enough: Declaring inputSchema Explicitly
 
-Annotation phù hợp với phần lớn method-based tool. Nếu cần một JSON Schema cụ thể mà các annotation hiện có không biểu đạt được, có thể tạo `ToolDefinition` và cung cấp `inputSchema` trực tiếp.
+Annotations work well for most method-based tools. When you need specific JSON Schema constructs that existing annotations cannot express, you can build a `ToolDefinition` and supply `inputSchema` directly.
 
 ~~~java
 ToolDefinition definition = ToolDefinition.builder()
         .name("searchProducts")
-        .description("Tìm sản phẩm theo điều kiện đã cung cấp")
+        .description("Search products using the provided criteria")
         .inputSchema("""
                 {
                   "type": "object",
                   "properties": {
                     "keyword": {
                       "type": "string",
-                      "description": "Từ khóa tên hoặc mã sản phẩm"
+                      "description": "Keyword for product name or SKU"
                     },
                     "limit": {
                       "type": "integer",
@@ -388,23 +388,23 @@ ToolDefinition definition = ToolDefinition.builder()
         .build();
 ~~~
 
-Đây là định nghĩa schema minh họa. Khi dùng callback tùy chỉnh, cần bảo đảm schema và logic thực thi khớp nhau: tên trường, kiểu dữ liệu, required status và các ràng buộc đều phải được kiểm tra ở ứng dụng. Việc khai báo `minimum`, `maximum` hoặc `additionalProperties` trong schema không thay thế validation ở phía server.
+This is an illustrative schema definition. When using a custom callback, ensure the schema and execution logic stay aligned: field names, data types, required status, and constraints must all be verified in the application. Declaring `minimum`, `maximum`, or `additionalProperties` in the schema does not replace server-side validation.
 
-Dùng schema tường minh khi thật sự cần kiểm soát cấu trúc JSON. Với tool method thông thường, annotation giúp schema gắn liền với chữ ký Java và giảm nguy cơ khai báo lệch giữa method và JSON.
+Use an explicit schema only when you truly need direct control over JSON structure. For typical tool methods, annotations keep the schema tied to the Java signature and reduce the risk of drift between method and JSON.
 
-## Kiểm tra schema thực tế
+## Inspecting the Actual Schema
 
-Đừng chỉ đọc annotation rồi giả định schema được sinh đúng. Hãy kiểm tra `ToolDefinition.inputSchema()` của callback mà ứng dụng thực sự đăng ký.
+Do not just read annotations and assume the generated schema is right. Inspect `ToolDefinition.inputSchema()` on the callback actually registered by the application.
 
-Một quy trình kiểm tra:
+An inspection workflow:
 
-1. Tạo callback từ tool object bằng cơ chế Spring AI đang dùng.
-2. Lấy `ToolDefinition` từ callback.
-3. Đọc `inputSchema()` và parse JSON.
-4. Kiểm tra `properties`, `description`, kiểu dữ liệu và mảng `required`.
-5. So sánh schema với hợp đồng mà service mong đợi.
+1. Create callbacks from the tool object using Spring AI's active mechanism.
+2. Retrieve `ToolDefinition` from the callback.
+3. Read `inputSchema()` and parse the JSON.
+4. Verify `properties`, `description`, data types, and the `required` array.
+5. Compare the schema against the contract expected by the service.
 
-Ví dụ khung kiểm tra:
+Example inspection skeleton:
 
 ~~~java
 ToolCallback[] callbacks = ToolCallbacks.from(productTools);
@@ -412,26 +412,26 @@ ToolCallback[] callbacks = ToolCallbacks.from(productTools);
 ToolDefinition definition = callbacks[0].getToolDefinition();
 String schemaJson = definition.inputSchema();
 
-// Parse schemaJson bằng Jackson JsonNode trong test.
-// Kiểm tra properties.keyword, properties.limit và required.
+// Parse schemaJson with Jackson JsonNode in tests.
+// Verify properties.keyword, properties.limit, and required.
 ~~~
 
-Tên và thứ tự callback trong mảng không nên được dùng như một định danh cố định nếu tool set có thể thay đổi. Trong test thực tế, hãy tìm callback theo `ToolDefinition.name()`, sau đó kiểm tra schema của tool đó.
+Callback names and array order should not be relied upon as fixed identifiers if the tool set can change. In real tests, look up the callback by `ToolDefinition.name()`, then inspect that tool's schema.
 
-Nếu có thay đổi annotation, hãy so sánh schema trước và sau thay đổi như một thay đổi hợp đồng. Một trường chuyển từ required sang optional có thể làm thay đổi hành vi model và cách callback xử lý đầu vào.
+Whenever you change annotations, compare the schema before and after as a contract change. Switching a field from required to optional can alter model behavior and how the callback processes inputs.
 
-## Validation vẫn thuộc về ứng dụng
+## Validation Still Belongs to the Application
 
-JSON Schema giúp model tạo đầu vào theo cấu trúc mong muốn. Nó không bảo đảm:
+JSON Schema helps the model generate inputs in the expected shape. It does not guarantee that:
 
-- chuỗi ngày tháng tồn tại trong lịch;
-- mã khách hàng thuộc về người dùng hiện tại;
-- giá trị nằm trong giới hạn nghiệp vụ;
-- người dùng có quyền truy cập dữ liệu;
-- trạng thái đơn hàng cho phép thao tác;
-- dữ liệu không chứa nội dung độc hại hoặc vượt giới hạn hệ thống.
+- a date string represents a valid calendar date;
+- a customer ID belongs to the current user;
+- a value lies within business limits;
+- the user is authorized to access the data;
+- the order state permits the operation;
+- inputs are free of malicious payloads or within system resource limits.
 
-Ví dụ, dù mô tả `limit` ghi “từ 1 đến 20”, service vẫn phải kiểm tra:
+For example, even when the `limit` description says "from 1 to 20", the service must still validate:
 
 ~~~java
 public List<ProductSummary> search(
@@ -439,55 +439,54 @@ public List<ProductSummary> search(
         Integer limit) {
 
     if (keyword == null || keyword.isBlank()) {
-        throw new IllegalArgumentException("keyword không được để trống");
+        throw new IllegalArgumentException("keyword must not be blank");
     }
 
     int safeLimit = limit == null ? 10 : limit;
 
     if (safeLimit < 1 || safeLimit > 20) {
-        throw new IllegalArgumentException("limit phải từ 1 đến 20");
+        throw new IllegalArgumentException("limit must be from 1 to 20");
     }
 
     return productRepository.search(keyword, safeLimit);
 }
 ~~~
 
-Với dữ liệu nhạy cảm, không đưa user ID, tenant ID hoặc quyền truy cập thành tham số mà model tự tạo. Lấy danh tính từ principal đã xác thực hoặc `ToolContext` do ứng dụng thiết lập, rồi kiểm tra quyền trong dịch vụ nghiệp vụ.
+For sensitive data, never expose user ID, tenant ID, or access permissions as model-populated parameters. Obtain identity from the authenticated principal or application-supplied `ToolContext`, then enforce authorization inside the business service.
 
-## Những lỗi thường gặp khi tùy chỉnh schema
+## Common Mistakes When Customizing Schemas
 
-- **Mô tả quá chung chung:** model không biết định dạng, đơn vị hoặc miền giá trị. Viết mô tả cụ thể và có ví dụ hợp lệ.
-- **Đánh dấu mọi trường là required:** model có thể tự tạo dữ liệu cho trường mà người dùng chưa cung cấp. Chỉ đánh dấu required khi thật sự cần.
-- **Đánh dấu trường bắt buộc thành optional:** callback có thể nhận null hoặc thiếu dữ liệu rồi thất bại. Kiểm tra lại hợp đồng service.
-- **Dùng annotation OpenAPI với kỳ vọng mọi thuộc tính đều vào tool schema:** Spring AI chỉ đọc metadata được hỗ trợ. Kiểm tra JSON Schema thực tế.
-- **Khai báo nhiều annotation xung đột:** người bảo trì khó biết giá trị nào có hiệu lực. Chọn một annotation chính và kiểm tra thứ tự ưu tiên.
-- **Nhầm optional với null:** model có thể bỏ property thay vì gửi null. Xử lý cả trường hợp vắng mặt.
-- **Tin schema thay cho validation:** schema không cấp quyền và không thực thi quy tắc nghiệp vụ. Validate ở backend.
-- **Không kiểm tra schema sau khi đổi DTO:** thay đổi field hoặc annotation có thể làm thay đổi hợp đồng tool mà không có lỗi biên dịch.
+- **Overly vague descriptions:** the model cannot tell formats, units, or value ranges. Write specific descriptions with valid examples.
+- **Marking every field required:** the model may fabricate data for fields the user never supplied. Mark fields required only when truly necessary.
+- **Marking required fields optional:** the callback may receive null or missing data and fail. Double-check the service contract.
+- **Expecting all OpenAPI `@Schema` attributes to appear in tool schemas:** Spring AI reads only supported metadata. Inspect the actual JSON Schema.
+- **Declaring conflicting annotations:** maintainers cannot tell which value takes effect. Choose one primary annotation and verify precedence.
+- **Confusing optional with null:** the model may omit a property instead of sending null. Handle missing fields explicitly.
+- **Trusting the schema instead of validating:** schemas do not grant permissions or enforce business rules. Validate on the backend.
+- **Skipping schema checks after editing DTOs:** changing fields or annotations can silently alter the tool contract without compile errors.
 
-## Checklist thiết kế schema đầu vào
+## Input Schema Design Checklist
 
-- [ ] Tên tool và mô tả tool nói rõ hành động, phạm vi và điều kiện sử dụng.
-- [ ] Mỗi tham số có tên rõ nghĩa và mô tả đủ định dạng, đơn vị hoặc miền giá trị.
-- [ ] Chỉ trường thật sự cần thiết mới được đánh dấu required.
-- [ ] Trường optional dùng kiểu Java có thể biểu diễn việc không có giá trị.
-- [ ] Annotation được chọn theo metadata sở hữu: Spring AI, Jackson hoặc Swagger.
-- [ ] Không có annotation xung đột hoặc lặp mô tả không cần thiết.
-- [ ] DTO lồng nhau có mô tả cấp object và cấp property.
-- [ ] Schema được sinh thực tế đã được kiểm tra trong test.
-- [ ] Backend vẫn validate đầu vào và phân quyền trước khi gọi service.
-- [ ] Không đưa bí mật hoặc dữ liệu quyền truy cập vào tham số do model tạo.
+- [ ] Tool name and description clearly state the action, scope, and usage conditions.
+- [ ] Every parameter has a meaningful name and description specifying format, unit, or value range.
+- [ ] Only genuinely necessary fields are marked required.
+- [ ] Optional fields use Java types capable of representing absent values.
+- [ ] Annotations are chosen based on metadata ownership: Spring AI, Jackson, or Swagger.
+- [ ] No conflicting annotations or redundant duplicated descriptions exist.
+- [ ] Nested DTOs carry both object-level and property-level descriptions.
+- [ ] The actual generated schema is verified in tests.
+- [ ] The backend validates inputs and enforces authorization before invoking services.
+- [ ] No secrets or access-control data are exposed as model-generated parameters.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-Spring AI tự sinh JSON Schema từ chữ ký method hoặc function. `@ToolParam` là cách trực tiếp để mô tả tham số và đặt trạng thái required/optional; Jackson cung cấp annotation mô tả class/property và required; Swagger cung cấp `@Schema` cho mô tả và trạng thái optional trong phạm vi Spring AI hỗ trợ.
+Spring AI automatically generates JSON Schema from method or function signatures. `@ToolParam` is the most direct way to describe parameters and set required/optional status; Jackson provides annotations for class/property descriptions and requiredness; Swagger provides `@Schema` for descriptions and optional status within Spring AI's supported scope.
 
-Mặc định tham số là bắt buộc. Khi cần đánh dấu optional, thứ tự ưu tiên là `@ToolParam(required = false)`, `@JsonProperty(required = false)`, `@Schema(required = false)`, rồi đến `@Nullable`. Hãy kiểm tra schema thực tế, xử lý giá trị bị thiếu và luôn xác thực đầu vào ở phía ứng dụng trước khi thực thi nghiệp vụ.
+Parameters are required by default. When marking parameters optional, the precedence order is `@ToolParam(required = false)`, `@JsonProperty(required = false)`, `@Schema(required = false)`, and then `@Nullable`. Inspect the actual generated schema, handle missing values, and always validate inputs on the application side before executing business logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 1.0 Reference — Tool Calling và JSON Schema](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
-- [Spring AI Reference — Tool Calling và JSON Schema](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 1.0 Reference — Tool Calling and JSON Schema](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
+- [Spring AI Reference — Tool Calling and JSON Schema](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Jackson Annotations](https://github.com/FasterXML/jackson-annotations)
 - [Swagger Core — @Schema](https://docs.swagger.io/swagger-core/v2.2.30/apidocs/io/swagger/v3/oas/annotations/media/Schema.html)
-

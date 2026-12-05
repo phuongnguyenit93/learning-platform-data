@@ -1,47 +1,47 @@
-# Chọn một module có ranh giới dễ kiểm chứng
+# Choosing a Module with Easily Verifiable Boundaries
 
-Trong giai đoạn **Refactoring an existing app**, việc tách một monolith lâu năm thành các application module thường thất bại khi nhóm bắt đầu từ phần nghiệp vụ lớn nhất hoặc có nhiều phụ thuộc nhất. Một cách thực tế hơn là **chọn trước một module đủ nhỏ, có trách nhiệm rõ và có hành vi quan sát được**. Module đầu tiên này trở thành mẫu để nhóm áp dụng cùng cách thiết kế, xác minh và kiểm thử cho các phần khó hơn.
+During **Refactoring an existing app**, breaking a long-lived monolith into application modules often stalls when teams start with the largest or most entangled business area. A more practical approach is **picking a module first that is small enough, has a clear responsibility, and produces observable behavior**. That first module becomes the template for applying the same design, verification, and testing approach to harder areas.
 
-Bài học thuộc **SPRING_MODULITH_VERIFICATION_TESTING**, với mục tiêu rèn kỹ năng kiểm chứng ranh giới Spring Modulith bằng `ApplicationModules` và các quy tắc phụ thuộc giữa module; kiểm thử module bằng `@ApplicationModuleTest`; đối chiếu kết quả qua sự kiện, cơ sở dữ liệu và tích hợp; cuối cùng đặt quality gate trong CI để tránh phụ thuộc sai hoặc hồi quy.
+This lesson belongs to **SPRING_MODULITH_VERIFICATION_TESTING**, aiming to build skills in verifying Spring Modulith boundaries with `ApplicationModules` and inter-module dependency rules; testing modules with `@ApplicationModuleTest`; cross-checking results via events, databases, and integration; and establishing CI quality gates to prevent invalid dependencies or regressions.
 
-**Đầu ra mong đợi:** bạn chọn được **một module cụ thể** với lý do kiểm chứng được, định nghĩa API và phần triển khai nội bộ, viết Java/JUnit minh họa, chứng minh ranh giới của module qua bài test và có checklist để quyết định khi nào mở rộng refactor.
+**Expected outcome:** you select **one concrete module** with verifiable reasoning, define its API and internal implementation, write illustrative Java/JUnit tests, prove the module's boundaries through tests, and have a checklist to decide when to expand the refactoring.
 
-## 1. “Dễ kiểm chứng” nghĩa là gì trong ứng dụng cũ?
+## 1. What does "easily verifiable" mean in a legacy application?
 
-Một module dễ kiểm chứng không nhất thiết là module chỉ có vài lớp. Điều quan trọng là có thể diễn đạt và kiểm tra các bất biến của ranh giới đó:
+An easily verifiable module is not necessarily a module with only a handful of classes. What matters is whether its boundary invariants can be stated and tested:
 
-1. **Một trách nhiệm nghiệp vụ rõ:** có thể mô tả module bằng một câu, chẳng hạn “quản lý thông tin sản phẩm được bán”.
-2. **API công khai nhỏ:** module khác dùng các thao tác hoặc dữ liệu có ý nghĩa nghiệp vụ, không truy cập repository/entity nội bộ.
-3. **Ít phụ thuộc đi ra ngoài:** module không cần biết nhiều module khác để thực hiện phần việc cốt lõi.
-4. **Dữ liệu có chủ sở hữu:** các bảng hoặc bản ghi của module có quy tắc cập nhật rõ; không bị truy cập ghi trực tiếp từ nhiều nơi.
-5. **Kết quả quan sát được:** test có thể xác nhận giá trị trả về, thay đổi dữ liệu hoặc sự kiện xuất bản.
-6. **Fixture dựng được:** test cần ít dịch vụ bên ngoài, ít dữ liệu lớn và ít cấu hình không liên quan.
+1. **One clear business responsibility:** you can describe the module in a single sentence, such as "manages product information available for sale."
+2. **Small public API:** other modules use meaningful business operations or DTOs rather than accessing internal repositories/entities.
+3. **Few outgoing dependencies:** the module does not need to know many other modules to perform its core job.
+4. **Owned data:** the module's tables or records have clear update rules and are not mutated directly from scattered places.
+5. **Observable outcomes:** tests can assert return values, data changes, or published events.
+6. **Buildable fixtures:** tests require few external services, modest datasets, and minimal unrelated configuration.
 
-Đừng nhầm **phụ thuộc vào module** (*incoming dependency*) với **phụ thuộc từ module đi ra** (*outgoing dependency*). Một module có nhiều nơi gọi đến vẫn có thể là ứng viên tốt nếu cung cấp API ổn định và bản thân nó ít phụ thuộc ngược vào những nơi gọi đó.
+Do not confuse **incoming dependencies** into a module with **outgoing dependencies** from a module. A module called by many consumers can still be an ideal first candidate if it exposes a stable API and rarely depends back on those callers.
 
-Ví dụ: nhiều luồng đặt hàng sử dụng `catalog` để tra cứu sản phẩm, nhưng `catalog` không cần biết `orders`, `billing` hoặc `inventory`. Đó là một hướng phụ thuộc dễ giải thích và dễ kiểm chứng.
+For example, many order flows use `catalog` to look up products, yet `catalog` has no need to know `orders`, `billing`, or `inventory`. That dependency direction is easy to explain and easy to verify.
 
-## 2. Lập tiêu chí chọn module trước khi đổi package
+## 2. Establish module selection criteria before moving packages
 
-Để tránh chọn theo cảm tính, dùng thang điểm **0–2** cho từng tiêu chí. Đây là rubric thực hành của bài học, **không phải quy tắc chấm điểm của Spring Modulith**.
+To avoid choosing by gut feeling, score each criterion on a **0–2** scale. This is a practical rubric for this lesson, **not an official Spring Modulith scoring rule**.
 
-| Tiêu chí | 0 điểm: khó | 1 điểm: trung bình | 2 điểm: dễ |
+| Criterion | 0 points: hard | 1 point: medium | 2 points: easy |
 | --- | --- | --- | --- |
-| Quyền sở hữu nghiệp vụ | Trách nhiệm trộn nhiều domain | Phần lớn rõ, còn ngoại lệ | Một domain rõ ràng |
-| Phụ thuộc đi ra | Nhiều module và cycle | Một vài module cần thiết | Không có hoặc rất ít |
-| API và mã nội bộ | Khó phân tách | Có thể tách bằng refactor nhỏ | Hợp đồng công khai nhỏ, ổn định |
-| Dữ liệu và giao dịch | Nhiều module cùng ghi, giao dịch dài | Có một vài giao dịch chéo | Dữ liệu sở hữu rõ và test được |
-| Độ khó dựng test | Nhiều hệ thống ngoài, fixture phức tạp | Có một số mock/container | Test tại chỗ với ít fixture |
+| Business ownership | Responsibilities span multiple domains | Mostly clear with exceptions | One clear domain |
+| Outgoing dependencies | Many modules and cycles | A few necessary modules | None or very few |
+| API and internal code | Hard to separate | Separable via small refactoring | Small, stable public contract |
+| Data and transactions | Multi-module writes, long transactions | A few cross-module transactions | Clear data ownership and testable |
+| Test fixture difficulty | Many external systems, complex fixtures | Some mocks/containers needed | Local tests with minimal fixtures |
 
-Tổng điểm tối đa là **10**. Có thể dùng `8–10` làm ưu tiên thử trước, `5–7` để xem xét refactor bổ sung và `0–4` để trì hoãn; đây chỉ là **ngưỡng gợi ý nội bộ** nhằm thảo luận, không phải điều kiện pass/fail chính thức.
+The maximum score is **10**. You can use `8–10` as priority to try first, `5–7` for candidates needing extra refactoring, and `0–4` to defer; these are only **internal discussion thresholds**, not official pass/fail rules.
 
-Khi chấm điểm, cần ghi **bằng chứng** bên cạnh con số: import nào tạo phụ thuộc, bảng nào bị module khác ghi, service ngoài nào phải chạy và API nào được dùng. Nếu chưa có bằng chứng, đánh dấu “chưa biết” thay vì tự cho điểm cao.
+When scoring, record **evidence** beside each number: which imports create dependencies, which tables other modules write, which external services must run, and which APIs are used. Without evidence, mark "unknown" instead of awarding high scores.
 
-Một module có điểm tốt vẫn cần phù hợp với mục tiêu kinh doanh: nếu thay đổi gây rủi ro vận hành không chấp nhận được, có thể chọn một module khác dễ triển khai hơn.
+A high-scoring module must still fit business priorities: if changing it carries unacceptable operational risk, pick another candidate that is safer to roll out.
 
-## 3. Lập bản đồ phụ thuộc hiện tại, giữ nguyên bằng chứng
+## 3. Map current dependencies while preserving evidence
 
-Giả sử `ShopApplication` nằm tại `com.acme.shop`, với các package cấp một:
+Suppose `ShopApplication` resides in `com.acme.shop`, with top-level packages:
 
 ```text
 com.acme.shop
@@ -52,9 +52,9 @@ com.acme.shop
 └── billing
 ```
 
-Theo cách phát hiện mặc định của Spring Modulith, các package trực tiếp dưới package gốc ứng dụng có thể được mô hình hóa thành application module. Nếu dự án tùy chỉnh cách phát hiện module thì phải kiểm tra theo cấu hình thực tế.
+Under Spring Modulith's default detection, direct packages below the application root package are modeled as application modules. If the project customizes module detection, verify against the actual configuration.
 
-Hãy phác họa quan hệ bằng hướng **module sử dụng → module cung cấp**:
+Sketch relationships in the direction **consumer module → provider module**:
 
 ```mermaid
 flowchart LR
@@ -65,39 +65,39 @@ flowchart LR
     B --> O
 ```
 
-Đồ thị ví dụ này cho thấy:
+This example graph shows:
 
-- `orders → catalog` là cách `orders` tra cứu sản phẩm qua `catalog`.
-- `catalog` hiện **không có cạnh đi ra** nên có thể kiểm tra độc lập dễ hơn.
-- `orders → billing → orders` là cycle của một vùng khác trong hệ thống, cần xử lý sau.
+- `orders → catalog` is how `orders` looks up products via `catalog`.
+- `catalog` currently has **no outgoing edges**, making independent testing easier.
+- `orders → billing → orders` is a cycle elsewhere in the system to tackle later.
 
-**Không được suy ra đồ thị thật chỉ từ sơ đồ package.** Cần lần theo các phụ thuộc tĩnh trong mã: kiểu ở method signature, field, constructor, kế thừa, annotation và lời gọi. Đối với liên kết ở cấp dữ liệu hoặc HTTP, cần kiểm tra thêm luồng runtime vì không phải phụ thuộc nào cũng hiện ra trong đồ thị kiểu Java.
+**Never infer the true graph solely from a package diagram.** Trace static dependencies in code: types in method signatures, fields, constructors, inheritance, annotations, and calls. For data-level or HTTP links, inspect runtime flows too, since not every dependency appears in the Java type graph.
 
-Một nguyên tắc khi chọn ứng viên: **đừng buộc cả hệ thống phải sạch rồi mới kiểm tra hành vi của module đầu tiên**. Có thể bắt đầu với một module test độc lập, đồng thời ghi nhận các vi phạm kiến trúc toàn cục như backlog cần xử lý. Bài kiểm thử `ApplicationModules.verify()` vẫn phải phản ánh trung thực tình trạng của toàn ứng dụng.
+A guiding rule when selecting candidates: **do not wait for the entire system to be spotless before testing the first module's behavior**. Start with an isolated module test while logging global architectural violations as backlog items. The `ApplicationModules.verify()` test must still honestly reflect the state of the whole application.
 
-## 4. So sánh các ứng viên và quyết định chọn `catalog`
+## 4. Compare candidates and choose `catalog`
 
-Bảng dưới đây là **đánh giá giả định cho ứng dụng minh họa**, dùng để chỉ cách lập luận; điểm thực tế phải được xác minh bằng mã và dữ liệu của dự án:
+The table below is a **hypothetical assessment for the illustrative app**, showing how to reason; real scores must be verified against your project's code and data:
 
-| Ứng viên | Quan sát giả định | Đánh giá | Quyết định |
+| Candidate | Hypothetical observation | Assessment | Decision |
 | --- | --- | --- | --- |
-| `catalog` | API tra cứu nhỏ, dữ liệu riêng, không gọi module nghiệp vụ khác | Dễ kiểm chứng | **Chọn làm module đầu tiên** |
-| `orders` | Điều phối nhiều luồng, gọi kho/thanh toán, đang tham gia cycle | Rủi ro cao | Để sau khi có mẫu refactor |
-| `inventory` | Có giữ hàng, đồng thời và transaction quan trọng | Phức tạp vừa/cao | Cần thêm test đồng thời, rollback |
-| `billing` | Tích hợp provider thanh toán, xử lý lỗi và retry | Phức tạp cao | Cần môi trường tích hợp riêng |
-| `common` | Chứa tiện ích lẫn kiểu nghiệp vụ của nhiều nơi | Quyền sở hữu không rõ | **Không coi là module nghiệp vụ mẫu** |
+| `catalog` | Small lookup API, dedicated data, calls no other business modules | Easily verifiable | **Select as first module** |
+| `orders` | Orchestrates multiple flows, calls inventory/billing, participates in cycle | High risk | Defer until refactoring pattern is proven |
+| `inventory` | Manages stock holds, concurrency, and critical transactions | Medium/high complexity | Needs additional concurrency and rollback tests |
+| `billing` | Payment provider integrations, error handling, retries | High complexity | Needs dedicated integration environment |
+| `common` | Mixes utilities with business types from many places | Unclear ownership | **Do not treat as a template business module** |
 
-`catalog` được chọn vì có thể phát biểu ranh giới ngắn gọn:
+`catalog` is chosen because its boundary can be stated concisely:
 
-> Module `catalog` sở hữu thông tin sản phẩm. Module khác chỉ đọc và yêu cầu thay đổi sản phẩm thông qua API công khai; không module khác truy cập trực tiếp entity hoặc repository của `catalog`.
+> The `catalog` module owns product information. Other modules only read and request product changes through its public API; no other module directly accesses `catalog`'s entities or repositories.
 
-Quyết định trên cần được xác nhận bằng ba phép thử: **API có giới hạn được không**, **test trong phạm vi module có chạy được không**, và **kiểm chứng kiến trúc có phát hiện được khi ai đó vượt ranh giới không**.
+This decision must be confirmed by three tests: **can the API be constrained**, **do module-scoped tests run**, and **does architectural verification catch boundary violations**.
 
-Độ dễ kiểm chứng là một đặc tính có thể kiểm tra. Không thể kết luận chỉ vì package tên đẹp hoặc ít file.
+Verifiability is a testable property—it cannot be assumed just because a package has a clean name or few files.
 
-## 5. Thiết kế API bên ngoài và implementation bên trong
+## 5. Design the external API and internal implementation
 
-Đặt các kiểu cần công khai ở package gốc `catalog`; đặt persistence và nghiệp vụ triển khai trong `catalog.internal`.
+Place public types in the `catalog` root package; put persistence and internal business logic in `catalog.internal`.
 
 ```text
 src/main/java/com/acme/shop/
@@ -115,7 +115,7 @@ src/main/java/com/acme/shop/
 └── billing/
 ```
 
-API của `catalog` chỉ bộc lộ dữ liệu mà module khác cần:
+`catalog`'s API exposes only what other modules need:
 
 **`catalog/ProductCatalog.java`**
 
@@ -154,15 +154,15 @@ public record ProductDeactivated(String sku) {
 }
 ```
 
-`ProductCatalog` là contract nghiệp vụ, `ProductView` là DTO bất biến và `ProductDeactivated` là event công khai khi sản phẩm bị vô hiệu hóa. Ba kiểu này đều nằm ở package gốc của module; chúng không bộc lộ `JpaRepository` hoặc entity JPA.
+`ProductCatalog` is the business contract, `ProductView` is an immutable DTO, and `ProductDeactivated` is the public event emitted when a product is deactivated. All three sit in the module's root package; none expose `JpaRepository` or JPA entities.
 
-Trong bố cục mặc định của Spring Modulith, package gốc của một module là API mặc định, còn các gói con như `internal` không tự động được coi là API cho module khác. Nếu dự án có named interfaces, hãy kiểm tra chúng riêng; **không chuyển toàn bộ `internal` thành API chỉ để test qua**.
+In Spring Modulith's default layout, a module's root package is its default API, while sub-packages like `internal` are not automatically exposed to other modules. If your project uses named interfaces, verify them explicitly; **never turn all of `internal` into API just to make tests pass**.
 
-Module `orders` có thể gọi `ProductCatalog.findBySku(...)`. Nó không nên import `com.acme.shop.catalog.internal.ProductRepository` hay `ProductEntity`. Quy tắc này là một ranh giới cụ thể để `ApplicationModules.verify()` phát hiện vi phạm.
+`orders` can call `ProductCatalog.findBySku(...)`. It should never import `com.acme.shop.catalog.internal.ProductRepository` or `ProductEntity`. This rule forms a concrete boundary so `ApplicationModules.verify()` catches violations.
 
-## 6. Hiện thực phần nội bộ đủ nhỏ để có thể kiểm thử
+## 6. Implement internals minimal enough to test
 
-Ví dụ dưới đây dùng Spring Data JPA và application events. Các file ở package `catalog.internal` chỉ phục vụ module `catalog`.
+The example below uses Spring Data JPA and application events. Files in `catalog.internal` serve only the `catalog` module.
 
 **`catalog/internal/ProductEntity.java`**
 
@@ -276,13 +276,13 @@ class JpaProductCatalog implements ProductCatalog {
 }
 ```
 
-Mã này cố ý giữ ứng viên đơn giản: một repository sở hữu một bảng, một service triển khai một interface công khai, sự kiện được phát trong giao dịch. Trong sản phẩm thực tế cần định nghĩa rõ chính sách khi `deactivate` được gọi lặp, kiểm tra quyền và xác nhận nghiệp vụ có thực sự cần event hay không. Không phải module nào cũng cần phát sự kiện.
+This code deliberately keeps the candidate simple: one repository owning one table, one service implementing one public interface, and an event published within the transaction. Real production code needs explicit idempotency rules if `deactivate` is called repeatedly, authorization checks, and confirmation of whether business requirements actually call for an event. Not every module needs to emit events.
 
-**Điều kiện chạy ví dụ:** dự án đã có Spring Boot, Spring Data JPA, Jakarta Persistence, cấu hình database/schema cho bảng `catalog_product` và dependency Spring Modulith thích hợp. Nếu dùng migration Flyway/Liquibase, hãy quản lý schema qua migration; ví dụ này không giả định JPA tự tạo bảng ở production.
+**Prerequisites to run the example:** the project includes Spring Boot, Spring Data JPA, Jakarta Persistence, database/schema configuration for `catalog_product`, and the appropriate Spring Modulith dependency. If using Flyway/Liquibase migrations, manage schema via migrations; this example does not assume JPA auto-creates tables in production.
 
-## 7. Đặt kiểm thử kiến trúc bằng `ApplicationModules`
+## 7. Add architectural verification with `ApplicationModules`
 
-Tạo kiểm thử JUnit 5 ở package gốc ứng dụng:
+Create a JUnit 5 test in the application's root package:
 
 **`src/test/java/com/acme/shop/ArchitectureVerificationTests.java`**
 
@@ -301,25 +301,25 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp có `@SpringBootApplication` trong `com.acme.shop`. `verify()` phân tích mô hình application module và kiểm tra các ràng buộc Spring Modulith hỗ trợ, đặc biệt là **không có dependency cycle**, **không truy cập sai qua API module** và **không vượt giới hạn phụ thuộc đã khai báo**.
+`ShopApplication` is the `@SpringBootApplication` class in `com.acme.shop`. `verify()` analyzes the application modules model and verifies constraints supported by Spring Modulith, notably **no dependency cycles**, **no illegal access past module APIs**, and **no violations of declared dependency restrictions**.
 
-Lưu ý quan trọng: **`verify()` kiểm tra kiến trúc của tập module được phát hiện, không phải chỉ module `catalog`.** Nếu `orders` và `billing` vẫn còn cycle, test toàn cục có thể đỏ ngay cả khi `catalog` có ranh giới rất tốt. Không nên diễn giải lỗi toàn cục đó thành “`catalog` không thể kiểm thử được”.
+Important note: **`verify()` checks the architecture of all detected modules, not only `catalog`.** If `orders` and `billing` still have a cycle, the global test can fail even when `catalog` has spotless boundaries. Do not misread that global failure as "`catalog` cannot be tested."
 
-Cách triển khai cho legacy app:
+Rollout approach for legacy apps:
 
-1. Chạy `verify()` để lưu **baseline** về các vi phạm hiện có.
-2. Đánh dấu những vi phạm liên quan trực tiếp đến `catalog` và những vi phạm ở module khác.
-3. Xóa các import từ `catalog` sang module khác nếu không có lý do nghiệp vụ; di chuyển những hợp đồng được phép dùng về API đúng chủ sở hữu.
-4. Viết test `catalog` ở phạm vi module và làm nó xanh.
-5. Tiếp tục xử lý các cycle còn lại để `verify()` có thể trở thành gate xanh và bắt buộc cho toàn bộ ứng dụng.
+1. Run `verify()` to record a **baseline** of existing violations.
+2. Separate violations directly involving `catalog` from violations in other modules.
+3. Remove imports from `catalog` to other modules lacking business justification; move legitimate contracts to their proper owners' APIs.
+4. Write `catalog` tests at module scope and make them pass.
+5. Continue resolving remaining cycles so `verify()` can become a green, mandatory gate for the whole application.
 
-Không nên tắt hẳn `verify()`, đưa mọi kiểu ra package gốc, hoặc thêm `allowedDependencies` tùy tiện để che vi phạm. `@ApplicationModule(allowedDependencies = …)` chỉ bổ sung quy tắc về **phụ thuộc được cho phép**, không tự cắt cycle.
+Never disable `verify()` outright, dump all types into root packages, or arbitrarily add `allowedDependencies` to hide violations. `@ApplicationModule(allowedDependencies = …)` adds rules about **permitted dependencies**; it does not break cycles automatically.
 
-## 8. Kiểm thử chính module được chọn bằng `@ApplicationModuleTest`
+## 8. Test the chosen module itself with `@ApplicationModuleTest`
 
-Một bài kiểm thử `@ApplicationModuleTest` đặt trong package `com.acme.shop.catalog` giúp bootstrap phạm vi module theo cách Spring Modulith hỗ trợ. Nó là bước xác nhận thực dụng rằng phần lõi `catalog` có thể chạy với các thành phần của chính mình mà không cần dựng toàn bộ các module khác.
+An `@ApplicationModuleTest` placed in package `com.acme.shop.catalog` bootstraps module scope as supported by Spring Modulith. It practically confirms `catalog`'s core can run with its own components without standing up all other modules.
 
-Ví dụ dưới đây kiểm tra **cơ sở dữ liệu**, **hợp đồng API** và **event được xuất bản**:
+The example below checks **database**, **API contract**, and **published events**:
 
 **`src/test/java/com/acme/shop/catalog/CatalogModuleTests.java`**
 
@@ -344,22 +344,22 @@ class CatalogModuleTests {
 
     @Test
     void returnsProductThroughItsPublicApi() {
-        insertProduct("SKU-101", "Sổ tay", true);
+        insertProduct("SKU-101", "Notebook", true);
 
         assertThat(catalog.findBySku("SKU-101"))
-                .contains(new ProductView("SKU-101", "Sổ tay", true));
+                .contains(new ProductView("SKU-101", "Notebook", true));
     }
 
     @Test
     void publishesEventWhenProductIsDeactivated(
             PublishedEvents publishedEvents
     ) {
-        insertProduct("SKU-202", "Bút mực", true);
+        insertProduct("SKU-202", "Fountain pen", true);
 
         catalog.deactivate("SKU-202");
 
         assertThat(catalog.findBySku("SKU-202"))
-                .contains(new ProductView("SKU-202", "Bút mực", false));
+                .contains(new ProductView("SKU-202", "Fountain pen", false));
 
         assertThat(publishedEvents.ofType(ProductDeactivated.class))
                 .anySatisfy(event ->
@@ -379,11 +379,11 @@ class CatalogModuleTests {
 }
 ```
 
-Vì các test có `@Transactional`, dữ liệu được ghi trong giao dịch test và thông thường rollback sau mỗi test. Chạy chúng trên **database test riêng** có schema tương thích với entity; cấu hình bằng H2, Testcontainers hoặc môi trường test của dự án. Không dùng database production. Nếu schema được tạo bởi migration, migration phải chạy trong test context.
+Because these tests carry `@Transactional`, data written inside the test transaction normally rolls back after each test. Run them against a **dedicated test database** with an entity-compatible schema—configured via H2, Testcontainers, or the project's test environment. Never run against production databases. If schemas come from migrations, migrations must run in the test context.
 
-`PublishedEvents` xác minh rằng event `ProductDeactivated` đã được publish cùng dữ liệu đúng. **Nó không chứng minh một listener chạy bất đồng bộ sau commit đã xử lý thành công.** Thậm chí rollback của test giao dịch có thể ngăn listener phụ thuộc vào after-commit được chạy. Kiểm tra listener phải được thiết kế riêng trong integration test.
+`PublishedEvents` verifies that `ProductDeactivated` was published with the right payload. **It does not prove an async after-commit listener succeeded.** In fact, test transaction rollback can prevent after-commit listeners from running at all. Listener verification belongs in dedicated integration tests.
 
-Khi module cần các module mà nó trực tiếp phụ thuộc, Spring Modulith cho phép mở rộng phạm vi test bằng:
+When a module requires modules it directly depends on, Spring Modulith lets you widen test scope with:
 
 ```java
 @ApplicationModuleTest(
@@ -391,28 +391,28 @@ Khi module cần các module mà nó trực tiếp phụ thuộc, Spring Modulit
 )
 ```
 
-Với `catalog` không có phụ thuộc đi ra, hãy ưu tiên cấu hình mặc định để giữ test gọn. Việc tăng bootstrap mode chỉ có lý do nếu tình huống kiểm thử cần thêm module; nó không sửa kiến trúc sai.
+Since `catalog` has no outgoing dependencies, stick with the default configuration to keep tests lean. Raising bootstrap mode makes sense only when a test scenario requires extra modules; it never fixes broken architecture.
 
-## 9. Phân biệt ba lớp bằng chứng: ranh giới, dữ liệu, tích hợp
+## 9. Distinguish three layers of evidence: boundaries, data, integration
 
-Một module “dễ kiểm chứng” cần có **bằng chứng tương ứng với từng cam kết**:
+An "easily verifiable" module needs **evidence matched to each claim**:
 
-| Câu hỏi | Công cụ kiểm chứng | Kết luận có thể đưa ra |
+| Question | Verification tool | Valid conclusion |
 | --- | --- | --- |
-| Có cycle và truy cập API không hợp lệ không? | `ApplicationModules.of(...).verify()` | Phụ thuộc tĩnh ở cấp module hợp lệ theo quy tắc được áp dụng |
-| Module có tự bootstrap và trả đúng API không? | `@ApplicationModuleTest` + JUnit | Contract của module chạy đúng trong phạm vi đã thiết lập |
-| Thao tác có ghi/đọc đúng bảng không? | Module test với DB thực cho test | Mapping, truy vấn và transaction cục bộ đáp ứng kỳ vọng |
-| Event đã được publish đúng payload chưa? | `PublishedEvents` | Publisher phát event mong đợi |
-| Listener sau commit và module khác có xử lý thành công không? | Integration test có commit thật + quan sát kết quả | Luồng phối hợp runtime đạt trạng thái cuối cùng mong đợi |
+| Are there cycles or invalid API accesses? | `ApplicationModules.of(...).verify()` | Static module-level dependencies satisfy active rules |
+| Does the module bootstrap itself and honor its API? | `@ApplicationModuleTest` + JUnit | Module contracts execute properly within configured scope |
+| Do operations read/write the right tables? | Module test with real test DB | Mappings, queries, and local transactions meet expectations |
+| Was the event published with the right payload? | `PublishedEvents` | Producer emitted the expected event |
+| Did after-commit listeners and other modules process it? | Integration test with real commit + outcome observation | Runtime collaboration reaches the expected final state |
 
-Nếu `ProductDeactivated` được một module khác tiêu thụ qua `@ApplicationModuleListener`, cần một integration test với **giao dịch thực sự commit**, phần nhận event đã được bootstrap và kiểm tra thay đổi observable trong database hoặc API của consumer. Với xử lý bất đồng bộ, đợi một điều kiện kết thúc trong khoảng thời gian có giới hạn, chẳng hạn bằng Awaitility; tránh `Thread.sleep(...)` cố định.
+If `ProductDeactivated` is consumed by another module via `@ApplicationModuleListener`, you need an integration test with **an actually committed transaction**, the consumer bootstrapped, and observable state checked in the consumer's database or API. For asynchronous handling, await a completion condition within a bounded timeout, such as with Awaitility; avoid fixed `Thread.sleep(...)` calls.
 
-Một mẫu JUnit **định hướng tích hợp**, chỉ áp dụng khi dự án đã có `SearchIndexProbe` và fixture sản phẩm phù hợp:
+An **integration-oriented** JUnit pattern, applicable only once the project has `SearchIndexProbe` and matching fixtures:
 
 ```java
 @Test
 void consumerEventuallyObservesDeactivation() {
-    // Fixture phải được lưu/commit trước khi thao tác cần kiểm tra.
+    // Fixtures must be saved/committed before the operation under test.
     transactions.executeWithoutResult(status ->
             catalog.deactivate("SKU-303"));
 
@@ -423,63 +423,62 @@ void consumerEventuallyObservesDeactivation() {
 }
 ```
 
-Ở đây `transactions` là `TransactionTemplate`, `searchIndex` là API quan sát kết quả của consumer và `await()` từ thư viện Awaitility; **đây là khung test cần gắn với implementation thật**, không phải test có thể chạy độc lập chỉ bằng copy. Dùng `@SpringBootTest` hoặc cấu hình tích hợp phù hợp để bảo đảm consumer thật được khởi động.
+Here `transactions` is `TransactionTemplate`, `searchIndex` is an API observing consumer state, and `await()` comes from Awaitility; **this is a skeleton requiring real implementations**, not a copy-paste standalone test. Use `@SpringBootTest` or an integration setup ensuring the real consumer boots.
 
-Ngay cả khi static architecture test xanh, các phụ thuộc ẩn qua truy vấn trực tiếp vào bảng `catalog_product` từ module khác, HTTP, message broker hoặc truy cập qua reflection có thể cần kiểm tra bổ sung. Spring Modulith không thay thế việc đánh giá quyền sở hữu dữ liệu và giao tiếp runtime.
+Even when static architecture tests are green, hidden dependencies via direct queries against `catalog_product` from other modules, HTTP calls, message brokers, or reflection still need extra checks. Spring Modulith does not replace evaluating data ownership and runtime communication.
 
-## 10. Gặp lỗi ở đâu thì sửa ở đúng ranh giới đó
+## 10. Fix failures at the exact boundary where they occur
 
-Sau khi chọn `catalog`, những kết quả sau đều cung cấp thông tin hữu ích:
+After picking `catalog`, all of these outcomes provide actionable feedback:
 
-| Kết quả kiểm tra | Khả năng nguyên nhân | Cách xử lý |
+| Test result | Likely cause | How to handle |
 | --- | --- | --- |
-| `verify()` báo `orders` truy cập `catalog.internal` | Module ngoài dùng entity/repository nội bộ | Chuyển consumer sang `ProductCatalog`/`ProductView` |
-| `verify()` báo cycle không liên quan `catalog` | Vòng cũ ở vùng nghiệp vụ khác | Ghi baseline và refactor đúng các cạnh của vòng; không đổ lỗi cho `catalog` |
-| `@ApplicationModuleTest` không tạo được bean | Service yêu cầu phụ thuộc ngoài phạm vi hoặc auto-config thiếu | Kiểm tra constructor, API, datasource và mode test; không mở rộng context theo quán tính |
-| Test DB đỏ | Schema/fixture không khớp hoặc sai mapping | Chạy migration test, kiểm tra transaction và dữ liệu đầu vào |
-| `PublishedEvents` xanh nhưng consumer không cập nhật | Listener chưa được tải, after-commit chưa xảy ra, lỗi async/retry | Viết integration test có commit và quan sát trạng thái cuối |
-| Test module chỉ chạy khi bootstrap cả app | Ranh giới còn mờ hoặc test setup gắn quá chặt | Đọc phụ thuộc cụ thể và đưa hợp đồng đúng chỗ |
+| `verify()` reports `orders` accessing `catalog.internal` | External module uses internal entity/repository | Switch consumer to `ProductCatalog`/`ProductView` |
+| `verify()` reports cycle unrelated to `catalog` | Legacy cycle in another business area | Record baseline and fix cycle edges; do not blame `catalog` |
+| `@ApplicationModuleTest` fails to create beans | Service needs out-of-scope dependency or missing auto-config | Inspect constructors, APIs, datasource, and test mode; do not widen context blindly |
+| DB test turns red | Schema/fixture mismatch or bad mapping | Run test migrations, verify transaction and seed data |
+| `PublishedEvents` green yet consumer never updates | Listener not loaded, commit did not happen, async/retry error | Write integration test with real commit and assert final state |
+| Module test passes only when booting entire app | Unclear boundaries or tightly coupled test setup | Trace specific dependencies and put contracts in the right place |
 
-Khi refactor, nên ghi lại **trước → sau** của từng thay đổi có chủ đích. Ví dụ:
+During refactoring, record **before → after** for each deliberate change. For example:
 
-- Trước: `orders` import `catalog.internal.ProductEntity` và đọc field.
-- Sau: `orders` gọi `ProductCatalog.findBySku`, nhận `ProductView`.
-- Bằng chứng: `CatalogModuleTests` xanh; kiểm tra kiến trúc không còn vi phạm truy cập API ở cạnh này; test nghiệp vụ `orders` vẫn xác nhận hành vi tra cứu.
+- Before: `orders` imported `catalog.internal.ProductEntity` and read its fields.
+- After: `orders` calls `ProductCatalog.findBySku` and receives `ProductView`.
+- Evidence: `CatalogModuleTests` passes; architectural checks show zero API access violations on this edge; `orders` business tests still verify lookup behavior.
 
-Không phải mọi cảnh báo đều giải quyết bằng cách thêm abstraction. Chỉ tạo interface, event hoặc module điều phối khi chúng diễn đạt một hợp đồng nghiệp vụ có chủ sở hữu và làm giảm coupling thực sự.
+Not every warning is solved by adding abstractions. Create interfaces, events, or orchestration modules only when they express an owned business contract and genuinely reduce coupling.
 
-## 11. Checklist bàn giao module đầu tiên và quality gate CI
+## 11. Handover checklist for the first module and CI quality gates
 
-Đánh dấu các mục dưới đây khi đưa module `catalog` vào pull request:
+Check off these items when submitting the `catalog` module in a pull request:
 
-- [ ] Có một câu mô tả trách nhiệm module và danh sách chức năng **ngoài phạm vi** của nó.
-- [ ] Có bảng chấm điểm ứng viên dựa trên bằng chứng import, API, database và fixture; lựa chọn được thống nhất.
-- [ ] Package gốc ứng dụng và cách Spring Modulith phát hiện module đã được xác minh.
-- [ ] API ở package `catalog` nhỏ, chỉ công khai contract cần thiết; entity/repository ở `internal`.
-- [ ] Không có import trực tiếp từ module khác vào `catalog.internal` và không có phụ thuộc ngược vô cớ từ `catalog`.
-- [ ] Có `ApplicationModules.verify()` và đã hiểu vi phạm toàn cục nào còn tồn tại.
-- [ ] Có `@ApplicationModuleTest` chạy được với fixture nhỏ, kiểm tra cả giá trị trả về và dữ liệu.
-- [ ] Nếu có event, `PublishedEvents` kiểm tra payload; consumer sau commit có integration test riêng khi cần.
-- [ ] Có kiểm thử nhánh lỗi quan trọng: SKU không tồn tại, gọi lặp, constraint database, lỗi cập nhật.
-- [ ] CI chạy architecture test và test module/integration theo cấp độ phù hợp; mọi bước gate đều có tiêu chí đạt rõ ràng.
+- [ ] One-sentence module responsibility description and explicit list of **out-of-scope** functions.
+- [ ] Candidate scoring table backed by import, API, database, and fixture evidence; selection agreed upon.
+- [ ] Application root package and Spring Modulith module detection behavior verified.
+- [ ] Small API in package `catalog` exposing only required contracts; entities/repositories in `internal`.
+- [ ] Zero direct imports from other modules into `catalog.internal` and zero unjustified reverse dependencies from `catalog`.
+- [ ] `ApplicationModules.verify()` exists and any remaining global violations are understood.
+- [ ] `@ApplicationModuleTest` runs with small fixtures, asserting both return values and persisted data.
+- [ ] If events exist, `PublishedEvents` checks payloads; post-commit consumers have separate integration tests where needed.
+- [ ] Critical failure paths tested: missing SKU, duplicate calls, DB constraints, update errors.
+- [ ] CI runs architecture tests and module/integration tests at appropriate levels; every gate has explicit pass criteria.
 
-Ví dụ lệnh cho dự án dùng Maven Wrapper:
+Example commands for a Maven Wrapper project:
 
 ```bash
 ./mvnw -B -Dtest=CatalogModuleTests test
 ./mvnw -B -Dtest=ArchitectureVerificationTests test
 ```
 
-Với dự án dùng Gradle:
+For a Gradle project:
 
 ```bash
 ./gradlew test --tests "*CatalogModuleTests"
 ./gradlew test --tests "*ArchitectureVerificationTests"
 ```
 
-Khi hệ thống **đang còn vi phạm kiến trúc toàn cục**, lệnh thứ hai dự kiến vẫn có thể đỏ. Nhóm cần ghi nhận và xử lý baseline để đưa nó thành quality gate bắt buộc; không tuyên bố kiến trúc toàn ứng dụng đã sạch chỉ vì test riêng `catalog` xanh. Nếu CI đã đòi gate toàn cục xanh, phải xử lý những cycle hiện tại trước khi kích hoạt điều kiện chặn merge.
+While the system **still has global architectural violations**, the second command is expected to stay red. The team must track and resolve the baseline to promote it to a mandatory quality gate; never declare the whole app clean simply because `catalog`'s isolated tests pass. If CI already requires a green global gate, resolve existing cycles before enabling merge blocking.
 
-**Bài thực hành 45–60 phút:** Chọn một module nhỏ trong ứng dụng hiện có, lập bảng điểm theo mục 2 và vẽ đồ thị phụ thuộc của nó. Tách ít nhất một API công khai khỏi implementation nội bộ, viết một test `@ApplicationModuleTest` có kiểm tra database hoặc kết quả nghiệp vụ, rồi cố tình tạo một import từ module khác vào package `internal` để xác nhận `verify()` bắt được vi phạm. Sau khi bỏ import trái phép, chạy lại test và ghi nhận kết quả.
+**45–60 minute exercise:** Pick one small module in an existing application, build the scoring table from section 2, and draw its dependency graph. Separate at least one public API from its internal implementation, write an `@ApplicationModuleTest` checking database or business results, then intentionally add an import from another module into `internal` to confirm `verify()` catches the violation. After removing the illegal import, re-run tests and record the results.
 
-**Tiêu chí hoàn thành:** bạn có **một module được chọn với bằng chứng**, ranh giới API/internal rõ ràng, test module chạy độc lập ở phạm vi hợp lý, hiểu chính xác phạm vi của `ApplicationModules.verify()` và có đường đi cụ thể để đưa kiểm tra vào CI. Như vậy việc chọn module đầu tiên trở thành một quyết định kỹ thuật kiểm chứng được, thay vì một cuộc đổi package mang tính hình thức.
-
+**Completion criteria:** you have **one evidence-backed module selection**, clear API/internal boundaries, isolated module tests at the right scope, an accurate grasp of `ApplicationModules.verify()`'s scope, and a concrete path into CI checks. Thus selecting the first module becomes a verifiable engineering decision rather than cosmetic package shuffling.

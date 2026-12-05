@@ -1,26 +1,26 @@
-# Kiểm thử TTL, độ bền và độ trễ cập nhật chỉ mục trong Spring Data Couchbase
+# Testing TTL, Durability, and Index Update Lag in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **TTL/expiry của document**, **durability của mutation** và **độ trễ đồng bộ secondary index**: đây là ba thuộc tính độc lập, không thể kiểm chứng bằng cùng một assertion.
-2. Viết integration test TTL bằng Couchbase Java SDK với `InsertOptions.expiry(Duration)`, kiểm tra metadata expiry và **poll đến khi document thực sự không còn truy cập được bằng KV**.
-3. Kiểm tra chính sách TTL khi `replace`, `touch`, `getAndTouch`, `preserveExpiry` và khi bucket/collection có maxTTL; tránh nhầm “đọc document” với “gia hạn tuổi thọ”.
-4. Biết cách áp dụng `@Document(expiry = ...)` hoặc `expiryExpression` trong Spring Data Couchbase và phân biệt test mapping với test TTL server.
-5. Phân biệt regular writes với synchronous durable writes ở các mức `MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY`, gắn yêu cầu vào replica topology và bucket type.
-6. Thiết kế test xác minh **durable write đã được server acknowledge**, không ngộ nhận một container một node chứng minh failover hoặc bảo vệ dữ liệu nhiều replica.
-7. Đo **KV-to-index visibility lag** và kiểm thử SQL++ với `NOT_BOUNDED`, `REQUEST_PLUS`, và `consistentWith(MutationState)` khi có mutation token.
-8. Thiết kế assertion đúng cho cập nhật, xóa, expiry, index ONLINE, query scan consistency và test timeout/ambiguous outcomes.
-9. Quản lý Testcontainers, scope/collection/index, dữ liệu riêng cho từng test, cleanup, CI metrics, SLO và bài tập thực hành.
+1. Distinguish **document TTL/expiry**, **mutation durability**, and **secondary index synchronization lag**: three independent properties that cannot be verified by a single assertion.
+2. Write TTL integration tests using the Couchbase Java SDK with `InsertOptions.expiry(Duration)`, inspect expiry metadata, and **poll until the document is genuinely no longer accessible via KV**.
+3. Test TTL policies across `replace`, `touch`, `getAndTouch`, `preserveExpiry`, and bucket/collection `maxTTL`; avoid confusing “reading a document” with “extending its lifetime”.
+4. Apply `@Document(expiry = ...)` or `expiryExpression` in Spring Data Couchbase and separate mapping tests from server TTL tests.
+5. Contrast regular writes with synchronous durable writes (`MAJORITY`, `MAJORITY_AND_PERSIST_TO_ACTIVE`, `PERSIST_TO_MAJORITY`), tying requirements to replica topology and bucket type.
+6. Design tests proving a **durable write was acknowledged by the server**, without mistaking a single-node container for multi-replica failover or data protection.
+7. Measure **KV-to-index visibility lag** and test SQL++ with `NOT_BOUNDED`, `REQUEST_PLUS`, and `consistentWith(MutationState)` when mutation tokens are available.
+8. Design accurate assertions for updates, deletes, expiry, index ONLINE status, query scan consistency, and timeout/ambiguous outcomes.
+9. Manage Testcontainers, scopes/collections/indexes, isolated per-test data, cleanup, CI metrics, SLOs, and a hands-on exercise.
 
-Bài nằm trong chương **Kiểm thử** của module **SPRING_DATA_COUCHBASE**, tập trung xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; đồng thời thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive bảo đảm hiệu năng, nhất quán, khả năng vận hành.
+This lesson belongs to the **Testing** chapter of the **SPRING_DATA_COUCHBASE** module, focusing on building the Couchbase data access layer with Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries, alongside buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-> **Hợp đồng cốt lõi:** `KV get` nhìn thấy mutation ngay sau khi được ghi **không chứng minh** secondary index đã cập nhật; `REQUEST_PLUS` chờ index **không biến một ghi thường thành durable write**; và một durable write thành công **không làm document miễn nhiễm với TTL**.
+> **Core contract:** `KV get` seeing a mutation right after write **does not prove** secondary indexes updated; `REQUEST_PLUS` waiting for indexes **does not turn a regular write into a durable write**; and a successful durable write **does not make a document immune to TTL**.
 
-## 1. Ba trục không được đánh đồng
+## 1. Three Axes That Must Never Be Conflated
 
-Giả sử ứng dụng bán hàng lưu document giỏ hàng trong Couchbase:
+Suppose a retail app stores cart documents in Couchbase:
 
 ~~~json
 {
@@ -31,17 +31,17 @@ Giả sử ứng dụng bán hàng lưu document giỏ hàng trong Couchbase:
 }
 ~~~
 
-Document được đặt TTL, mutation có yêu cầu durability và có secondary index theo `customer_id`, `state` để tìm giỏ hàng đang hoạt động.
+The document carries a TTL, mutations request durability, and a secondary index on `customer_id`, `state` finds active carts.
 
-| Cơ chế | Câu hỏi nó trả lời | Nó **không** bảo đảm |
+| Mechanism | Question It Answers | What It **Does Not** Guarantee |
 | --- | --- | --- |
-| **TTL/expiry** | Document còn hợp lệ trong bao lâu theo đồng hồ Server? | Dữ liệu được ghi tới replica hoặc query index đồng bộ |
-| **Durability** | Server phải xác nhận mức sao chép/lưu bền nào trước khi báo ghi thành công? | Document tồn tại vĩnh viễn hay query index đã bắt kịp |
-| **Index freshness** | SQL++/Index Service đã phản ánh mutation KV nào? | Durability của ghi, deadline TTL hoặc giao dịch đa document |
-| **CAS** | Mutation có được ghi dựa trên đúng version document không? | Replica durability, query scan consistency |
-| **Transaction** | Nhiều mutation có cùng commit/abort đúng protocol không? | HTTP/Kafka side effects hay TTL vô hạn |
+| **TTL/expiry** | How long is the document valid on the Server clock? | Data replicated or query indexes synchronized |
+| **Durability** | What replication/persistence level must the Server acknowledge before reporting success? | Document lives forever or query indexes caught up |
+| **Index freshness** | Which KV mutations has SQL++/Index Service reflected? | Write durability, TTL deadline, or multi-doc transactions |
+| **CAS** | Was the mutation written against the right document version? | Replica durability or query scan consistency |
+| **Transactions** | Did multiple mutations commit/abort per protocol? | HTTP/Kafka side effects or infinite TTL |
 
-Một request ghi giỏ hàng có thể được acknowledge bền vững, sau đó document vẫn **hết hạn đúng TTL**; `findById` có thể thấy update mới trong khi `findByState` (SQL++) với consistency mặc định vẫn dùng index state cũ.
+A cart write can be durably acknowledged and still **expire right on TTL**; `findById` may see an update while `findByState` (SQL++) under default consistency still reads stale index state.
 
 ~~~mermaid
 flowchart LR
@@ -54,16 +54,16 @@ flowchart LR
     G --> E
 ~~~
 
-**Couchbase physical cleanup có thể bất đồng bộ**: một document hết hạn có thể không đọc được bằng KV trước khi công việc dọn vật lý/đồng bộ index hoàn tất. Đừng viết test dựa vào thời điểm compaction dọn bytes khỏi disk.
+**Couchbase physical cleanup can be asynchronous**: an expired document can become unreadable via KV before physical cleanup/index sync finishes. Never base tests on when compaction reclaims bytes from disk.
 
-## 2. Dựng môi trường tích hợp có thể tái lập
+## 2. Building a Reproducible Integration Environment
 
-Các ví dụ Java chính dùng **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x và Couchbase Java SDK 3.x**. Khi dự án nâng lên Spring Boot 4.x/Testcontainers 2.x, cần chọn đúng artifacts/imports theo release và dùng BOM thống nhất.
+Primary Java examples use **Java 17+, Spring Boot 3.5.x, Testcontainers 1.x, and Couchbase Java SDK 3.x**. When upgrading to Spring Boot 4.x/Testcontainers 2.x, select matching release artifacts/imports and align via a single BOM.
 
-| Thành phần | Spring Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
+| Component | Spring Boot 3.x / Testcontainers 1.x | Boot 4.x / Testcontainers 2.x |
 | --- | --- | --- |
-| Data starter | `spring-boot-starter-data-couchbase` | Starter data Couchbase tương ứng |
-| Boot test | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` hoặc module test tương ứng |
+| Data starter | `spring-boot-starter-data-couchbase` | Corresponding Couchbase data starter |
+| Boot test | `spring-boot-starter-test` | `spring-boot-starter-data-couchbase-test` or matching test module |
 | Boot Testcontainers | `spring-boot-testcontainers` | `spring-boot-testcontainers` |
 | Testcontainers Couchbase | `org.testcontainers:couchbase` | `org.testcontainers:testcontainers-couchbase` |
 | Testcontainers JUnit | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
@@ -82,16 +82,16 @@ dependencies {
 }
 ~~~
 
-Hãy pin Server image theo compatibility matrix của dự án. Ví dụ:
+Pin the Server image per your project's compatibility matrix. Example:
 
 ~~~java
 DockerImageName image =
     DockerImageName.parse("couchbase/server:community-7.2.5");
 ~~~
 
-Tag này chỉ là **minh họa phiên bản cố định**, không phải phiên bản bắt buộc hoặc mới nhất. Không dùng `latest` cho regression suite cần tái lập.
+This tag is only a **pinned illustrative version**, not mandatory or the latest release. Never use `latest` for reproducible regression suites.
 
-### 2.1. Resource model của ví dụ
+### 2.1. Example Resource Model
 
 ~~~text
 Bucket:       shop_it
@@ -99,15 +99,15 @@ Scope:        commerce
 Collection:   carts
 Index:        ix_carts_run_state
 Index fields: test_run_id, state, customer_id
-Document key: it::<runId>::cart::active-a
+Document keys: it::<runId>::cart::active-a
               it::<runId>::cart::active-b
               it::<runId>::cart::expired-c
               it::<runId>::cart::durable-d
 ~~~
 
-Dùng bucket riêng `shop_it`; các keys và `test_run_id` mang `runId` của mỗi testcase, tránh query đếm lẫn dữ liệu của test khác chạy song song.
+Use a dedicated bucket `shop_it`; keys and `test_run_id` carry each test case's `runId`, preventing queries from counting data from concurrent tests.
 
-### 2.2. Container có KV, Query và Index Services
+### 2.2. Container with KV, Query, and Index Services
 
 ~~~java
 import org.testcontainers.couchbase.BucketDefinition;
@@ -127,15 +127,15 @@ static final CouchbaseContainer COUCHBASE =
 
 | Test | KV | QUERY | INDEX |
 | --- | :---: | :---: | :---: |
-| TTL bằng `get/exists` | Có | Không bắt buộc | Không bắt buộc |
-| Durability trên `insert/replace` | Có | Không bắt buộc | Không bắt buộc |
-| SQL++ theo JSON field | Có | Có | Có |
-| Index build/wait | Có thể cần | Có | Có |
-| Derived repository query | Có | Có | Có |
+| TTL via `get/exists` | Yes | Not required | Not required |
+| Durability on `insert/replace` | Yes | Not required | Not required |
+| SQL++ on JSON fields | Yes | Yes | Yes |
+| Index build/wait | May be needed | Yes | Yes |
+| Derived repository query | Yes | Yes | Yes |
 
-`withBucket` không tự tạo `commerce.carts` hoặc secondary index. Không bật Query/Index nếu suite chỉ cần KV, nhưng cũng không bỏ chúng trong test query latency.
+`withBucket` does not create `commerce.carts` or secondary indexes. Do not enable Query/Index if a suite only needs KV, and do not omit them when testing query latency.
 
-### 2.3. Spring Boot test slice cấp connection details
+### 2.3. Spring Boot Test Slice Providing Connection Details
 
 ~~~java
 import org.springframework.boot.test.autoconfigure.data.couchbase.DataCouchbaseTest;
@@ -162,17 +162,17 @@ class CartLifetimeIT {
     @Autowired com.couchbase.client.java.Cluster cluster;
 
     // @Autowired CartRepository / CouchbaseTemplate...
-    // Resource fixture cần tạo commerce.carts trước test I/O.
+    // Resource fixture must create commerce.carts before test I/O.
 }
 ~~~
 
-`@ServiceConnection` cấu hình endpoint và credentials từ container; **bucket name vẫn cần được khai báo**. Với `@DynamicPropertySource` thay thế, đăng ký `spring.couchbase.connection-string`, `username`, `password`, `spring.data.couchbase.bucket-name` qua suppliers từ **chính container này**; không cần khai báo trùng cả hai cơ chế.
+`@ServiceConnection` configures endpoints and credentials from the container; **the bucket name must still be declared**. With `@DynamicPropertySource` instead, register `spring.couchbase.connection-string`, `username`, `password`, and `spring.data.couchbase.bucket-name` via suppliers from **this exact container**; never duplicate both mechanisms.
 
-`@DataCouchbaseTest` không tự chạy Server hay provision index. Nếu application có startup bean truy cập collection trong lúc load context, setup ở `@BeforeAll` có thể quá muộn; chọn fixture/initializer thực thi trước khi bean đó cần I/O.
+`@DataCouchbaseTest` does not start a Server or provision indexes. If the app has a startup bean accessing a collection during context load, `@BeforeAll` runs too late; use a fixture/initializer executing before that bean performs I/O.
 
-## 3. Provision scope, collection và index đúng keyspace
+## 3. Provisioning Scope, Collection, and Index in the Right Keyspace
 
-Ví dụ dùng Couchbase Java SDK 3.x:
+Example using Couchbase Java SDK 3.x:
 
 ~~~java
 import com.couchbase.client.core.error.ScopeExistsException;
@@ -188,22 +188,22 @@ var collections = bucket.collections();
 try {
     collections.createScope("commerce");
 } catch (ScopeExistsException alreadyExists) {
-    // Setup idempotent.
+    // Idempotent setup.
 }
 
 try {
     collections.createCollection(
         CollectionSpec.create("carts", "commerce"));
 } catch (CollectionExistsException alreadyExists) {
-    // Collection đã tồn tại.
+    // Collection already exists.
 }
 ~~~
 
-Sau `createCollection`, SDK có thể chưa nhận được collection manifest mới ngay. Dùng KV probe có deadline (ví dụ `collection.exists("it::readiness::probe")`) để biết collection usable. **Không nuốt mọi RuntimeException**; permission/quota/sai bucket phải fail fast, chỉ lỗi propagation tạm thời mới có thể retry.
+After `createCollection`, the SDK may not immediately see the new collection manifest. Use a deadline-bounded KV probe (e.g., `collection.exists("it::readiness::probe")`) until the collection is usable. **Never swallow all `RuntimeException`s**; permission/quota/wrong-bucket errors must fail fast, retrying only transient propagation errors.
 
-### 3.1. Chỉ tạo index khi test SQL++ cần
+### 3.1. Create Indexes Only When Needed by SQL++ Tests
 
-SQL++ query dự kiến:
+Expected SQL++ query:
 
 ~~~sql
 SELECT META(c).id AS documentKey,
@@ -213,7 +213,7 @@ WHERE c.test_run_id = $runId
   AND c.state = $state;
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX ix_carts_run_state
@@ -251,60 +251,60 @@ indexes.watchIndexes(
 );
 ~~~
 
-`watchIndexes` chỉ đợi index đã tạo đạt ONLINE, không tạo index. `ignoreIfExists(true)` chỉ bỏ qua tên trùng, **không xác minh index hiện hữu có đúng fields và order**. Với environment dùng chung, đối chiếu metadata qua `getAllIndexes` / `system:indexes` và `EXPLAIN` khi cần. Tránh tạo primary index để che lỗi thiếu secondary index.
+`watchIndexes` only waits for an already-created index to reach ONLINE; it does not create indexes. `ignoreIfExists(true)` only ignores name collisions, **without verifying the existing index has matching fields and order**. In shared environments, verify metadata via `getAllIndexes` / `system:indexes` and `EXPLAIN` when needed. Avoid creating a primary index to mask missing secondary indexes.
 
-### 3.2. Không nhầm index ONLINE với dữ liệu đã bắt kịp
+### 3.2. Do Not Confuse Index ONLINE with Index Freshness
 
 ~~~text
-T0: CREATE INDEX hoàn thành
+T0: CREATE INDEX completes
 T1: watchIndexes ONLINE
 T2: KV insert document
-T3: Query NOT_BOUNDED ngay sau insert
+T3: NOT_BOUNDED query right after insert
 
-Tại T3:
-  Index có thể ONLINE nhưng chưa phản ánh mutation T2.
+At T3:
+  Index may be ONLINE yet not yet reflect mutation T2.
 ~~~
 
-Index readiness là điều kiện **infrastructure**. Index freshness là điều kiện **data-consistency cho một request**. Cần test riêng cho cả hai.
+Index readiness is an **infrastructure** condition. Index freshness is a **per-request data-consistency** condition. Test both separately.
 
-## 4. TTL là expiry metadata của document
+## 4. TTL Is Document Expiry Metadata
 
-TTL (time to live) nói khi nào một document bị coi là hết hạn. Couchbase có thể đặt expiry:
+TTL (time to live) defines when a document expires. Couchbase supports setting expiry:
 
-- Theo từng `insert`, `upsert`, `replace` hoặc mutation hỗ trợ expiry options.
-- Theo bucket/collection maxTTL, nếu resource được cấu hình.
-- Qua Spring Data Couchbase `@Document(expiry=...)` hoặc `expiryExpression`.
-- Qua các thao tác đổi expiry như `touch`, `getAndTouch`.
+- Per `insert`, `upsert`, `replace`, or mutation supporting expiry options.
+- Per bucket/collection `maxTTL`, if configured on the resource.
+- Via Spring Data Couchbase `@Document(expiry=...)` or `expiryExpression`.
+- Via expiry-updating operations such as `touch` and `getAndTouch`.
 
-TTL thuộc **toàn document**, không tự biến một phần tử trong một array thành document riêng có expiry độc lập.
+TTL applies to the **entire document**, never automatically giving individual array elements independent expirations.
 
-### 4.1. Thời điểm hết hạn và độ chính xác
+### 4.1. Expiration Timing and Precision
 
-Khi SDK nhận `Duration.ofSeconds(6)`, nó truyền chính sách expiry cho Server. **Không** giả định document biến mất chính xác sau 6.000 ms trên đồng hồ máy test:
+When the SDK receives `Duration.ofSeconds(6)`, it passes that expiry policy to the Server. **Never** assume the document disappears at exactly 6,000 ms on the test runner's clock:
 
-- Phải tính network/clock skew và thời điểm Server nhận mutation.
-- Couchbase có thể làm tròn theo đơn vị/độ phân giải của expiry.
-- Khi hết hạn, đường KV có thể báo not-found trong khi dọn vật lý/secondary index diễn ra sau.
-- Batch cleanup và compaction không phải điều kiện test cần đồng bộ.
-- Clock giả của Java/Reactor **không tua nhanh đồng hồ Couchbase Server**.
+- Account for network/clock skew and when the Server received the mutation.
+- Couchbase may round according to expiry resolution units.
+- Upon expiry, KV reads can return not-found while physical cleanup/secondary index removal occurs asynchronously afterward.
+- Batch cleanup and compaction are not conditions tests should synchronize on.
+- Java/Reactor fake clocks **do not fast-forward the Couchbase Server clock**.
 
-Sử dụng `System.nanoTime()` để đo khoảng trễ từ lúc SDK trả về (monotonic clock) và poll có deadline; không dùng `LocalDateTime.now()` để chứng minh millisecond precision.
+Use `System.nanoTime()` to measure elapsed time from SDK acknowledgment (monotonic clock) and poll with a deadline; never use `LocalDateTime.now()` to assert millisecond precision.
 
-### 4.2. TTL khác CAS và độ bền
+### 4.2. TTL Differs from CAS and Durability
 
-Document có TTL 6 giây và durable write MAJORITY có thể:
+A document with a 6-second TTL and `MAJORITY` durable write can:
 
-1. Được ghi bền vững theo cấu hình quorum.
-2. Đọc lại bằng KV ngay sau khi ghi.
-3. Hết hạn hợp lệ khi TTL tới.
-4. Biến mất khỏi kết quả SQL++ sau khi Index Service tiếp nhận expiry.
+1. Be acknowledged durably per quorum settings.
+2. Be read back via KV immediately afterward.
+3. Expire properly when TTL elapses.
+4. Disappear from SQL++ results once Index Service processes the expiration.
 
 
-## 5. Kiểm thử TTL thực bằng Couchbase Java SDK
+## 5. Testing Real TTL with the Couchbase Java SDK
 
-Couchbase Java SDK cho phép khai báo expiry trên `insert`/`upsert` và các mutations hỗ trợ expiry.
+The Couchbase Java SDK accepts expiry on `insert`/`upsert` and expiry-capable mutations.
 
-### 5.1. Tạo document có TTL và đọc expiry metadata
+### 5.1. Creating a Document with TTL and Reading Expiry Metadata
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -337,14 +337,14 @@ assertTrue(result.expiryTime().isPresent());
 
 Instant serverExpiry = result.expiryTime().orElseThrow();
 
-// Kiểm tra khoảng hợp lý, không suy ra expiry chính xác
-// bằng thời gian hiện tại của máy test + đúng 8 giây.
+// Assert a reasonable range rather than expecting exact
+// test-machine current time + 8 seconds.
 assertTrue(serverExpiry.isAfter(Instant.now().minusSeconds(2)));
 ~~~
 
-`GetOptions.withExpiry(true)` mới yêu cầu lấy expiry metadata; GET bình thường không cần kèm expiry. `GetResult.expiryTime()` là `Optional<Instant>`. Một JSON field như `expires_at` của ứng dụng **không phải** expiry metadata do Server áp dụng.
+Only `GetOptions.withExpiry(true)` requests expiry metadata; regular GETs omit it. `GetResult.expiryTime()` returns `Optional<Instant>`. An application JSON field like `expires_at` **is not** server-enforced expiry metadata.
 
-### 5.2. Đợi hết hạn bằng điều kiện thật, không sleep cố định
+### 5.2. Wait for Expiration via Real Condition Polling, Not Fixed Sleeps
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -357,9 +357,9 @@ await()
 assertFalse(collection.exists(key).exists());
 ~~~
 
-Một test tốt dùng TTL đủ dài để document còn tồn tại ngay sau create, rồi dùng deadline dài hơn TTL cho việc quan sát. `Thread.sleep(8000)` rồi assert một lần có thể flaky khi CI bị chậm; `Clock.fixed`/Reactor virtual time không tua nhanh server clock.
+A sound test picks a TTL long enough for the document to exist immediately after creation, paired with an observation deadline generously longer than the TTL. `Thread.sleep(8000)` followed by a single assert flakes under slow CI; `Clock.fixed`/Reactor virtual time does not accelerate the server clock.
 
-### 5.3. Test hoàn chỉnh với cleanup
+### 5.3. Complete Test with Cleanup
 
 ~~~java
 @Test
@@ -390,17 +390,17 @@ void expiresDocumentAccordingToServerTtl() {
 }
 ~~~
 
-Nếu document hết hạn giữa `exists` và `remove`, `DocumentNotFoundException` có thể xảy ra. Cleanup fixture nên xử lý trường hợp not-found dự kiến và vẫn báo các lỗi thực (authorization/network). Không gọi `deleteAll()` trong collection được nhiều tests chia sẻ.
+If the document expires between `exists` and `remove`, `DocumentNotFoundException` can occur. Cleanup fixtures should tolerate expected not-found while still surfacing real errors (authorization/network). Never call `deleteAll()` on collections shared across tests.
 
-### 5.4. Không chờ physical compaction
+### 5.4. Do Not Wait for Physical Compaction
 
-Khi KV `exists(key)` trả `false` sau expiry, test đã xác minh document **không còn truy cập được theo KV contract**. Không cần kiểm tra file trên disk hoặc tombstone/metadata đã bị dọn tức thì. Nếu cần kiểm tra kết quả SQL++ không chứa expired document, đó là **test index visibility riêng**.
+Once KV `exists(key)` returns `false` after expiry, the test has verified the document is **no longer accessible under the KV contract**. There is no need to inspect disk files or immediate tombstone cleanup. Verifying SQL++ no longer returns an expired document is a **separate index visibility test**.
 
-## 6. Kiểm thử TTL khi cập nhật hoặc gia hạn document
+## 6. Testing TTL on Document Updates or Extensions
 
-Lỗi phổ biến là một application dùng `replace` để sửa trạng thái session, vô tình thay đổi expiry deadline. Hoặc handler gọi `getAndTouch` dù nghiệp vụ cần fixed deadline.
+A common bug happens when an app calls `replace` to update session state and accidentally alters the expiry deadline—or when a handler calls `getAndTouch` where business rules require a fixed deadline.
 
-### 6.1. Giữ expiry gốc bằng preserveExpiry
+### 6.1. Preserving Original Expiry with preserveExpiry
 
 ~~~java
 import static com.couchbase.client.java.kv.GetOptions.getOptions;
@@ -436,47 +436,47 @@ try {
 }
 ~~~
 
-`preserveExpiry(true)` yêu cầu Server **giữ expiry hiện tại**, không gia hạn deadline. So thời điểm trước/sau trong một khoảng sai số phù hợp, không lấy `get` của SDK rồi giả định đọc sẽ tự gia hạn thời gian sống.
+`preserveExpiry(true)` instructs the Server to **keep the current expiry** rather than resetting or extending the deadline. Compare timestamps before and after within a reasonable tolerance, and never assume SDK `get` automatically extends lifetime.
 
-### 6.2. Sliding expiration cần getAndTouch hoặc touch
+### 6.2. Sliding Expiration Requires getAndTouch or touch
 
 ~~~java
 var touched = collection.getAndTouch(
     key, Duration.ofSeconds(30));
 ~~~
 
-`getAndTouch` đồng thời lấy body và thay đổi thời hạn sống. Với session có **sliding expiration**, đây có thể là hành vi đúng. Với OTP hoặc đường link mời có **fixed deadline**, đây có thể là lỗi security/domain vì mỗi lần kiểm tra lại kéo dài hiệu lực.
+`getAndTouch` reads the body and updates the expiration time in one operation. For **sliding expiration** sessions, that may be the intended behavior. For OTPs or invitation links requiring a **fixed deadline**, it would be a security/domain bug because every check extends validity.
 
-### 6.3. Ma trận thay đổi TTL
+### 6.3. TTL Mutation Matrix
 
-| Thao tác | Mục tiêu | Điều test cần kiểm chứng |
+| Operation | Purpose | What the Test Must Verify |
 | --- | --- | --- |
-| Insert với `expiry` | Đặt deadline lần đầu | Metadata có expiry; KV cuối cùng not-found |
-| GET thường | Chỉ đọc | Không tự kéo dài deadline |
-| Replace + `preserveExpiry(true)` | Sửa body, giữ deadline | Expiry trước/sau tương đương |
-| Replace không preserve | Theo policy/options, có thể reset expiry | Test chính đường code production |
-| `getAndTouch` / `touch` | Gia hạn TTL | Deadline mới muộn hơn |
-| Remove | Xóa chủ động | Key không còn |
-| maxTTL của resource | Ràng buộc TTL hiệu lực | Deadline tuân resource policy |
+| Insert with `expiry` | Set initial deadline | Metadata holds expiry; KV eventually returns not-found |
+| Plain GET | Read only | Does not extend deadline automatically |
+| Replace + `preserveExpiry(true)` | Update body, keep deadline | Before/after expiry remains equivalent |
+| Replace without preserve | Per policy/options, may reset expiry | Test the exact production code path |
+| `getAndTouch` / `touch` | Extend TTL | New deadline is later |
+| Remove | Explicit delete | Key is gone |
+| Resource `maxTTL` | Caps effective TTL | Deadline obeys resource policy |
 
-**Một TTL test chỉ kiểm tra expiration sau insert chưa bắt được bug update làm reset TTL.** Hãy có test riêng cho mỗi đường ghi quan trọng.
+**A TTL test checking only expiration after insert will not catch an update bug that resets TTL.** Write dedicated tests for every critical write path.
 
-## 7. Bucket/collection maxTTL và thời gian tương đối/tuyệt đối
+## 7. Bucket/Collection maxTTL and Relative vs Absolute Expiry
 
-Bucket và collection có thể có **maxTTL**. Nếu Server có giới hạn này, expiry SDK truyền vào **không được tự coi là effective TTL**. Ví dụ ứng dụng muốn 30 phút nhưng collection giới hạn 10 phút, test phải đối chiếu **metadata thực** với policy của resource.
+Buckets and collections can configure **`maxTTL`**. When enforced by the Server, the SDK-supplied expiry **cannot automatically be assumed to be the effective TTL**. For instance, if the app requests 30 minutes while the collection caps `maxTTL` at 10 minutes, tests must verify **actual metadata** against the resource policy.
 
-### 7.1. Kiểm tra policy thực thay vì đoán
+### 7.1. Verify Actual Policy Instead of Guessing
 
-1. Provision bucket/collection với TTL settings dự kiến.
-2. Kiểm tra cấu hình tài nguyên nếu test dựa vào maxTTL.
-3. Insert document với expiry.
-4. Dùng `withExpiry(true)` đọc expiry metadata.
-5. Assert deadline hiệu lực theo resource policy.
-6. Poll KV tới lúc document không còn tồn tại.
+1. Provision bucket/collection with expected TTL settings.
+2. Inspect resource configuration if the test depends on `maxTTL`.
+3. Insert a document with expiry.
+4. Read expiry metadata via `withExpiry(true)`.
+5. Assert the effective deadline matches the resource policy.
+6. Poll KV until the document disappears.
 
-Tránh dùng cluster staging/production sẵn có với maxTTL khác nhau để tạo “fixture chuẩn”. Một test PASS trên machine A có thể FAIL trên CI nếu resource settings không đồng nhất.
+Avoid reusing shared staging/production clusters with differing `maxTTL` settings as a “standard fixture”. A test passing on machine A can fail in CI if resource settings diverge.
 
-### 7.2. Duration và Instant
+### 7.2. Duration and Instant
 
 ~~~java
 // Relative expiry:
@@ -486,16 +486,16 @@ insertOptions().expiry(Duration.ofMinutes(10));
 insertOptions().expiry(Instant.now().plusSeconds(600));
 ~~~
 
-SDK hiện đại hỗ trợ `Duration` trong giới hạn được tài liệu hóa (thường dưới 50 năm) và `Instant` cho một thời điểm tuyệt đối. Không tự dùng quy tắc legacy “trên 30 ngày là Unix timestamp” để chuyển đổi số nguyên nếu SDK đang nhận `Duration` và `Instant`.
+Modern SDKs support `Duration` within documented bounds (typically under 50 years) and `Instant` for an absolute timestamp. Never manually apply the legacy “over 30 days equals Unix timestamp” integer rule when the SDK accepts `Duration` and `Instant`.
 
-### 7.3. Server clock và độ chính xác
+### 7.3. Server Clock and Precision
 
-Đoạn `Duration.ofSeconds(8)` mô tả thời hạn do Server quản lý. Thời điểm quan sát thay đổi vì network, scheduler, độ phân giải expiry và thời gian gọi test. `System.nanoTime()` phù hợp đo elapsed time trong JVM; không dùng `LocalDateTime.now()` làm mốc chính xác millisecond cho Server TTL.
+`Duration.ofSeconds(8)` specifies a Server-managed duration. Observed timing shifts due to network, scheduler, expiry granularity, and test call duration. `System.nanoTime()` fits JVM elapsed measurements; never use `LocalDateTime.now()` as a millisecond-exact benchmark for Server TTL.
 
 
-## 8. TTL với Spring Data Couchbase entity
+## 8. TTL with Spring Data Couchbase Entities
 
-Spring Data Couchbase hỗ trợ expiry thông qua mapping metadata của `@Document`. Đây là **tầng cấu hình application**, khác với trực tiếp truyền `InsertOptions.expiry` trong Java SDK.
+Spring Data Couchbase supports expiry through `@Document` mapping metadata. This is an **application mapping layer**, distinct from directly passing `InsertOptions.expiry` in the Java SDK.
 
 ### 8.1. @Document(expiry = N)
 
@@ -540,9 +540,9 @@ public class TemporaryCart {
 }
 ~~~
 
-`@Document(expiry = 10)` khai báo thời hạn sống 10 giây theo Spring Data mapping. `@Version Long` thể hiện CAS metadata; không đồng nhất CAS với TTL hay `schema_version`.
+`@Document(expiry = 10)` configures a 10-second lifetime in Spring Data mapping. `@Version Long` maps CAS metadata; never equate CAS with TTL or `schema_version`.
 
-### 8.2. Repository test: ghi qua Spring Data, đọc expiry bằng SDK
+### 8.2. Repository Test: Write via Spring Data, Inspect Expiry via SDK
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -581,9 +581,9 @@ void springDataDocumentExpiryReachesTheServer() {
 }
 ~~~
 
-Đây là integration test **mapping Spring Data → Couchbase Server**. Nó không tự chứng minh `Repository.findByCustomerId` SQL++ đã xóa index entry sau expiry; cần test query index riêng.
+This is an integration test of **Spring Data mapping → Couchbase Server**. It does not prove SQL++ `Repository.findByCustomerId` already removed the index entry upon expiry; test query index removal separately.
 
-### 8.3. expiryExpression đến từ Spring properties
+### 8.3. expiryExpression from Spring Properties
 
 ~~~java
 @Document(expiryExpression = "${shop.cart.expiry-seconds}")
@@ -595,21 +595,21 @@ public class ConfiguredCart {
 }
 ~~~
 
-Ví dụ property cấu hình test:
+Example test property configuration:
 
 ~~~properties
 shop.cart.expiry-seconds=10
 ~~~
 
-`expiryExpression` dùng placeholder property sources; cần đọc theo Spring Data version mà dự án đang dùng. Nếu thay giá trị test giữa hai contexts, không tự giả định một `ApplicationContext` đang cache sẽ hot-reload mọi mapping metadata. Hãy dùng context riêng hoặc cách inject TTL runtime minh bạch.
+`expiryExpression` resolves property-source placeholders; check behavior on your project's Spring Data version. When changing values between contexts, never assume a cached `ApplicationContext` hot-reloads all mapping metadata. Use a separate context or explicit runtime TTL injection.
 
-### 8.4. Expiry lúc save/update cần test theo đường thực
+### 8.4. Expiry on Save/Update Must Follow the Real Path
 
-Nếu repository save lại entity `TemporaryCart`, Spring Data có thể áp dụng expiry mapping cho mutation mới. Với **fixed original deadline**, cần xác minh ứng dụng không làm reset TTL khi cập nhật giỏ hàng. Test `@Document(expiry=10)` và SDK `replaceOptions().preserveExpiry(true)` là hai hợp đồng khác nhau; không thay thế nhau.
+If the repository re-saves a `TemporaryCart` entity, Spring Data may re-apply the expiry mapping on the new mutation. For a **fixed original deadline**, verify the application does not reset TTL when updating carts. Testing `@Document(expiry=10)` and SDK `replaceOptions().preserveExpiry(true)` covers two distinct contracts; neither substitutes for the other.
 
-### 8.5. @Document durabilityLevel là cấu hình khác
+### 8.5. @Document durabilityLevel Is a Separate Setting
 
-Trong Spring Data Couchbase release hỗ trợ, `@Document` còn có `durabilityLevel`/`durabilityExpression`. Ví dụ:
+In supporting Spring Data Couchbase releases, `@Document` also offers `durabilityLevel`/`durabilityExpression`. Example:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -625,56 +625,56 @@ public class DurableTemporaryCart {
 }
 ~~~
 
-Nhưng test annotation này phải kiểm tra **effective durability và topology**, không chỉ đọc lại JSON qua repository. TTL vẫn khiến document hết hạn theo deadline ngay cả khi write yêu cầu mức durability mạnh.
+However, testing this annotation must check **effective durability and topology**, not merely reading JSON back via the repository. TTL still expires the document on deadline even when the write requested a strong durability level.
 
-## 9. Durable writes: điều gì phải được acknowledge trước khi báo success?
+## 9. Durable Writes: What Must Be Acknowledged Before Reporting Success?
 
-Một regular KV write thường được acknowledge khi active node nhận và giữ mutation trong memory; từ đó Couchbase tiếp tục replicate/persist không đồng bộ. Synchronous durable write yêu cầu Server đạt một **durability level** cụ thể trước khi acknowledge.
+A regular KV write is normally acknowledged once the active node accepts the mutation in memory; from there, Couchbase replicates and persists asynchronously. A synchronous durable write requires the Server to satisfy a specific **durability level** before acknowledging.
 
-| Level | Điều kiện chính | Đánh đổi |
+| Level | Primary Condition | Trade-off |
 | --- | --- | --- |
-| Regular / không yêu cầu durability | Active node đã nhận mutation | Latency thấp nhưng không có quorum guarantee |
-| `MAJORITY` | Phần lớn copies theo bucket replica topology đã nhận vào memory | Thường tăng latency so với regular |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority memory + active node đã flush đồng bộ xuống disk | Latency disk của active |
-| `PERSIST_TO_MAJORITY` | Majority đã persist/sync xuống disk | Điều kiện mạnh nhất trong ba mức |
+| Regular / no durability requested | Active node received mutation in memory | Low latency, no quorum guarantee |
+| `MAJORITY` | Majority of copies per bucket replica topology received it in memory | Typically higher latency than regular |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority in memory + active node flushed to disk | Active disk flush latency |
+| `PERSIST_TO_MAJORITY` | Majority persisted/synced to disk | Strongest guarantee of the three |
  
-`MAJORITY_AND_PERSIST_TO_ACTIVE` và `PERSIST_TO_MAJORITY` yêu cầu bucket hỗ trợ disk persistence (không dùng cho Ephemeral bucket không có disk persistence). Nếu bucket-level min durability và SDK option khác nhau, Server áp dụng mức **mạnh hơn**, không nhất thiết mức caller truyền vào là effective requirement.
+`MAJORITY_AND_PERSIST_TO_ACTIVE` and `PERSIST_TO_MAJORITY` require disk-backed buckets (unavailable on Ephemeral buckets lacking disk persistence). When bucket-level minimum durability and SDK options differ, the Server enforces the **stronger requirement**, not automatically the caller-supplied one.
 
-### 9.1. Replica count quyết định majority
+### 9.1. Replica Count Determines Majority
 
-| Bucket replicas | Number of copies | Majority cần |
+| Bucket Replicas | Number of Copies | Majority Requires |
 | --- | ---: | ---: |
 | 0 | 1 active | 1 Data node |
 | 1 | 1 active + 1 replica | 2 Data nodes |
 | 2 | 1 active + 2 replicas | 2 Data nodes |
-| 3+ | Không hỗ trợ synchronous durability với cấu hình này | — |
+| 3+ | Synchronous durability unsupported in this config | — |
 
-Với Testcontainers **một Data node**, bucket `numReplicas=0` mới có thể đáp ứng Majority trên chính node đó. Nếu để 1 replica mà không có node thứ hai, durable writes có thể gặp `DurabilityImpossibleException`.
+With a **single-Data-node** Testcontainers setup, a bucket must have `numReplicas=0` for `MAJORITY` to succeed on that single node. With 1 replica and no second node, durable writes fail with `DurabilityImpossibleException`.
 
-**Quan trọng:** Majority trên một node/zero replicas **không chứng minh** mutation được replicate sang node khác. Nó chỉ chứng minh Server đã acknowledge theo điều kiện mà topology đơn node cho phép.
+**Important:** `MAJORITY` on one node with zero replicas **does not prove** mutations replicate across nodes. It only proves the Server acknowledged under the conditions permitted by a single-node topology.
 
-### 9.2. Đọc lại bucket settings trước khi test
+### 9.2. Read Bucket Settings Before Running Tests
 
 ~~~java
 int replicas = cluster.buckets()
     .getBucket("shop_it").numReplicas();
 
 assertEquals(0, replicas,
-    "Single-node test bucket phải có 0 replicas " +
-    "để kiểm thử durable write khả thi");
+    "Single-node test bucket must have 0 replicas " +
+    "so durable writes are feasible");
 ~~~
 
-Đây là một guard trong **single-node fixture**, không phải quy tắc cho production. Production có 1–2 replicas và đủ Data nodes để đạt quorum; muốn test failover/persistence thực cần mô hình nhiều nodes.
+This is a **single-node fixture guard**, not a production rule. Production runs 1–2 replicas with enough Data nodes for quorum; testing real multi-node failover/persistence requires a multi-node cluster.
 
-### 9.3. Durability không thay CAS hoặc multi-document transaction
+### 9.3. Durability Does Not Replace CAS or Multi-Document Transactions
 
-Một mutation có `DurabilityLevel.MAJORITY` không tự so expected CAS. Nếu hai writers đọc cùng một document rồi `upsert` dựa trên stale data, durability chỉ xác nhận **mỗi write** đạt mức yêu cầu, không ngăn lost update.
+A mutation with `DurabilityLevel.MAJORITY` does not check expected CAS automatically. If two writers read the same document and both `upsert` stale data, durability only confirms **each write** met its replication requirement—it does not stop lost updates.
 
-Tương tự, hai durable writes trên hai keys được gọi lần lượt **không biến thành một transaction atomic**. Với workflow phải commit/abort nhiều document, dùng Couchbase Transactions hoặc cơ chế đồng nhất khác và test riêng.
+Similarly, two sequential durable writes on two keys **do not become an atomic transaction**. For workflows committing/aborting multiple documents together, use Couchbase Transactions or an appropriate consistency pattern and test it separately.
 
-## 10. Ghi durable bằng SDK và kiểm chứng kết quả
+## 10. Durable Writes with the SDK and Verifying Outcomes
 
-SDK Java hỗ trợ durability trên mutation options:
+The Java SDK supports durability on mutation options:
 
 ~~~java
 import static com.couchbase.client.java.kv.InsertOptions.insertOptions;
@@ -693,9 +693,9 @@ MutationResult inserted = collection.insert(
 assertNotEquals(0L, inserted.cas());
 ~~~
 
-Thực tế nên dùng key `UUID` và cleanup, không hardcode key trên collection chia sẻ. `MutationResult.cas()` là CAS token phản ánh version mới, **không phải bằng chứng số copies đã được ghi**. Server acknowledge thành công theo durability requirements của mutation/bucket mới là bằng chứng một durable write request đã hoàn thành.
+In real tests, use `UUID` keys with cleanup rather than hardcoding keys on shared collections. `MutationResult.cas()` is the CAS token of the new version, **not proof of how many copies were written**. Server acknowledgment under the configured mutation/bucket durability requirement is the proof a durable write completed.
 
-### 10.1. Integration test độc lập cho Majority
+### 10.1. Standalone Integration Test for Majority
 
 ~~~java
 @Test
@@ -721,7 +721,7 @@ void acknowledgesMajorityDurableWrite() {
 
         assertNotEquals(0L, result.cas());
 
-        // KV read xác minh body/mutation thực.
+        // KV read verifies the actual written body/mutation.
         var stored = collection.get(key).contentAsObject();
         assertEquals("CONFIRMED", stored.getString("state"));
         assertEquals(500000L, stored.getLong("amount_vnd"));
@@ -733,9 +733,9 @@ void acknowledgesMajorityDurableWrite() {
 }
 ~~~
 
-Test này chứng minh **durable insert với Majority đã được Server của fixture chấp nhận**, và body được ghi đúng. Test **không** chứng minh sẽ sống sót nếu node này bị mất và cả disk không thể phục hồi.
+This proves a **durable insert with `MAJORITY` was accepted by the fixture Server** and the body was persisted properly. It **does not** prove survival if this single node dies with unrecoverable disk loss.
 
-### 10.2. Thử từng durability level theo bucket type
+### 10.2. Exercising Each Durability Level by Bucket Type
 
 ~~~java
 var regular = collection.upsert(
@@ -756,51 +756,51 @@ var persistedMajority = collection.upsert(
         DurabilityLevel.PERSIST_TO_MAJORITY));
 ~~~
 
-Đây là **minh họa**: test phải tự tạo 4 keys có namespace riêng, bảo đảm Couchbase (non-Ephemeral) bucket và topology đủ điều kiện, cleanup sau khi đã xác minh. Nếu resource là Ephemeral bucket, không chạy các mức đòi persistence to disk.
+This is an **illustration**: tests must allocate 4 namespaced keys, ensure a Couchbase (non-Ephemeral) bucket and eligible topology, and clean up afterward. If the bucket is Ephemeral, do not run disk-persistence durability levels.
 
-### 10.3. Không assert mọi lần ghi bền vững đều chậm hơn regular
+### 10.3. Do Not Assert Every Durable Write Is Slower Than Every Regular Write
 
-Durable writes thường tốn thêm latency cho replication/persistence, nhưng một lần chạy riêng lẻ có thể bị nhiễu bởi network, disk/cache và scheduler. Không nên:
+Durable writes generally add replication/persistence latency, yet an individual sample can be skewed by network jitter, disk caching, or OS scheduling. Never write:
 
 ~~~java
 assertTrue(durableLatencyNanos > regularLatencyNanos);
 ~~~
 
-cho từng cặp mutations độc lập. Muốn đo throughput hoặc p95/p99, cần warmup, nhiều lần lặp, data isolation, cùng workload và cluster topology đại diện; xem phần đo ở cuối bài.
+on single mutation pairs. Measuring throughput or p95/p99 requires warmup, many iterations, isolated data, and representative workloads and cluster topology; see the measurement section near the end of this lesson.
 
-## 11. Failure và ambiguous outcome của durable mutation
+## 11. Failures and Ambiguous Outcomes of Durable Mutations
 
-Durable write có thể gặp:
+Durable writes can encounter:
 
-- **Durability impossible**: cấu hình replica/topology không thể đạt quorum.
-- **Sync write in progress**: document đang có pending synchronous write; mutation cạnh tranh phải được xử lý theo SDK retry/error policy.
-- **Timeout/ambiguous outcome**: client không có đủ bằng chứng write đã commit hay chưa.
-- **Authentication/RBAC hoặc bucket lỗi**: vấn đề cấu hình, không phải contention.
-- **CAS mismatch**: khi mutation dùng CAS condition; đây là một loại lỗi khác durability.
+- **Durability impossible**: replica/topology config cannot reach quorum.
+- **Sync write in progress**: document currently has a pending synchronous write; competing mutations must follow SDK retry/error policies.
+- **Timeout / ambiguous outcome**: client lacks sufficient proof whether the write committed.
+- **Authentication/RBAC or bucket error**: configuration issue, not contention.
+- **CAS mismatch**: when the mutation carries a CAS condition; this is distinct from durability errors.
 
-### 11.1. Tại sao không retry mù khi ambiguous?
+### 11.1. Why Blind Retry on Ambiguous Outcome Is Dangerous
 
 ~~~text
-Client gửi INSERT/UPSERT yêu cầu Majority.
-Server có thể đã commit mutation.
-Response bị mất hoặc timeout ở client.
-Client không biết mutation đã commit hay chưa.
+Client sends INSERT/UPSERT with Majority.
+Server may have committed the mutation.
+Response is lost or times out at the client.
+Client does not know whether the mutation committed.
 ~~~
 
-Nếu request mang nghiệp vụ như trừ tồn kho, tự phát lệnh lần nữa có thể tạo duplicate side effect. Dùng **idempotency key**, đọc/reconcile state và phân loại outcome theo SDK exception. Với `insert` có document key cố định theo operation ID, duplicate key có thể giúp nhận biết khả năng đã ghi; nhưng vẫn phải kiểm tra **payload và trạng thái** để không coi một key trùng ngẫu nhiên là success.
+If the request carries business effects like decrementing inventory, re-issuing it blindly risks duplicate side effects. Use an **idempotency key**, read/reconcile state, and classify outcomes by SDK exception. With `insert` using a deterministic document key tied to an operation ID, a duplicate key error can signal the write may already exist; still inspect **payload and state** rather than mistaking an unrelated key collision for success.
 
-### 11.2. Test âm tính durability cần môi trường riêng
+### 11.2. Negative Durability Tests Need a Separate Environment
 
-Nếu cố tình provision single-node bucket có một replica để test `DurabilityImpossible`, đó là một **negative topology test**, không dùng chung với các test cần durable writes thành công. Hãy chạy ở fixture riêng rồi assert đúng exception class/cause và kiểm tra state theo outcome được SDK xác nhận.
+If you intentionally provision a single-node bucket with 1 replica to test `DurabilityImpossible`, keep it in a **negative topology test** separate from tests expecting durable writes to succeed. Run it in its own fixture, assert the exact exception class/cause, and check state per SDK guarantees.
 
-**Đừng chủ động stop container giữa mutation rồi assert “dữ liệu chắc chắn rollback”**: khi network đứt, kết quả có thể ambiguous; test sẽ không xác định được điều kiện đúng nếu không có fault-injection harness, operation marker và quá trình reconcile.
+**Never forcibly stop the container mid-mutation and assert “data definitely rolled back”**: on network drop, outcomes can be ambiguous; without a fault-injection harness, operation markers, and reconciliation, the test cannot assert a deterministic post-state.
 
-### 11.3. Không xem read-back là bằng chứng durability độc lập
+### 11.3. Never Treat Read-Back as Independent Proof of Durability
 
 
-## 12. Vì sao secondary index có thể chậm hơn KV?
+## 12. Why Can Secondary Indexes Lag Behind KV?
 
-Couchbase KV xác nhận mutation ở Data Service, còn secondary index cho SQL++ được cập nhật thông qua pipeline ingestion của Index Service. Khi KV ghi thành công, index **có thể chưa chứa phiên bản mới**.
+Couchbase KV acknowledges mutations in Data Service, while secondary indexes for SQL++ update asynchronously via Index Service ingestion pipelines. Once KV succeeds, the index **might not yet contain the new version**.
 
 ~~~mermaid
 sequenceDiagram
@@ -809,33 +809,33 @@ sequenceDiagram
     participant IX as Index Service
     participant Q as Query Service
     T->>KV: INSERT state=ACTIVE
-    KV-->>T: success + CAS + mutation token (nếu có)
-    Note over KV,IX: Index ingestion bất đồng bộ
+    KV-->>T: success + CAS + mutation token (if enabled)
+    Note over KV,IX: Asynchronous index ingestion
     T->>Q: Query NOT_BOUNDED
-    Q->>IX: Scan index hiện có
-    IX-->>Q: Có thể chưa thấy mutation
+    Q->>IX: Scan current index
+    IX-->>Q: May not see mutation yet
     T->>Q: Query REQUEST_PLUS / consistentWith
-    Q->>IX: Chờ index bắt kịp theo yêu cầu
-    Q-->>T: Kết quả theo consistency đã chọn
+    Q->>IX: Wait for index to catch up per request
+    Q-->>T: Results per chosen consistency
 ~~~
 
-Index lag không có hằng số cố định; nó chịu tác động từ load, nhiều partitions/vBuckets, kích thước dữ liệu, disk/network, Index Service CPU, index build và truy vấn đồng thời.
+Index lag has no fixed constant; it varies with load, vBucket/partition counts, document sizes, disk/network I/O, Index Service CPU, index builds, and concurrent queries.
 
-### 12.1. Ba cách đọc chỉ mục
+### 12.1. Three Index Scan Consistency Modes
 
-| Cơ chế | Ngữ nghĩa | Khi nên kiểm thử |
+| Mode | Semantics | When to Test |
 | --- | --- | --- |
-| `NOT_BOUNDED` (mặc định) | Dùng index state hiện có, không đợi mutation mới | Eventual visibility, benchmark lag |
-| `REQUEST_PLUS` | Chờ index bắt kịp mức scan consistency của request | Read-after-write trên SQL++ |
-| `consistentWith(MutationState)` | Chờ những mutation tokens cụ thể | Read-your-own-writes cho request vừa ghi |
+| `NOT_BOUNDED` (default) | Uses current index state without waiting for new mutations | Eventual visibility, lag measurement |
+| `REQUEST_PLUS` | Waits for index to catch up to the request's scan consistency | Read-after-write on SQL++ |
+| `consistentWith(MutationState)` | Waits for specific mutation tokens | Read-your-own-writes for recent writes |
 
-`REQUEST_PLUS` và `consistentWith` có thể tăng query latency, nhưng **không** làm mutation durable hơn hay tăng TTL.
+`REQUEST_PLUS` and `consistentWith` can increase query latency, and **neither** makes mutations more durable or extends TTL.
 
-### 12.2. Index ONLINE khác index freshness
+### 12.2. Index ONLINE Differs from Index Freshness
 
-`watchIndexes` xác nhận index đã được build và ONLINE. Sau đó mỗi KV mutation mới vẫn có thể chưa kịp ingest. Test cần xác minh **hai điều kiện**: index sẵn sàng trước khi chạy và index theo kịp những mutation mà query đòi hỏi.
+`watchIndexes` confirms an index is built and ONLINE. Afterward, each new KV mutation still takes non-zero time to ingest. Tests must verify **both conditions**: index readiness before running tests, and scan consistency catching up to required mutations.
 
-### 12.3. Query mẫu có parameters
+### 12.3. Parameterized Sample Query
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -860,9 +860,9 @@ var result = cluster.query(
 );
 ~~~
 
-`test_run_id` chứa giá trị chỉ thuộc testcase này; không đếm toàn collection rồi nhận nhầm document còn sót từ test khác. Query dùng tên JSON fields thực, không dùng Java camelCase nếu đang viết SQL++ raw.
+`test_run_id` isolates documents to this specific test case; never scan the entire collection and pick up leftovers from other runs. Queries reference physical JSON field names rather than Java camelCase in raw SQL++.
 
-## 13. Test REQUEST_PLUS đọc mutation vừa tạo
+## 13. Testing REQUEST_PLUS to Read Newly Inserted Mutations
 
 ~~~java
 @Test
@@ -899,13 +899,13 @@ void requestPlusReturnsJustInsertedKey() {
 }
 ~~~
 
-Đây là test **SQL++ consistency**. Điều kiện cần có: Query/Index Services bật, index phù hợp được tạo và ONLINE. Nếu query báo `No index available`, sửa index/provisioning thay vì tăng thời gian sleep.
+This tests **SQL++ consistency**. Prerequisites: Query/Index Services enabled, matching index created and ONLINE. If the query fails with `No index available`, fix index provisioning rather than extending sleeps.
 
-Nếu query được viết qua derived Spring Data repository, có thể dùng `@ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)` trên method đó. Tuy nhiên entity query có thể thêm type filter `_class`; seed raw SDK JSON thiếu type metadata có thể không trả cùng kết quả như repository. Hãy seed bằng repository khi đang test chính derived method, và dùng SDK raw query khi đang đo index ingestion.
+When querying through a derived Spring Data repository method, annotate it with `@ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)`. Note that entity queries may inject a `_class` type filter, so raw SDK seeds lacking type metadata might not match repository queries. Seed via the repository when testing derived methods, and use raw SDK queries when measuring index ingestion directly.
 
-## 14. AT_PLUS: chỉ đợi mutations đã biết
+## 14. AT_PLUS: Waiting Only for Known Mutations
 
-Với read-your-own-writes theo một mutation cụ thể, SDK hỗ trợ `QueryOptions.consistentWith(MutationState)`.
+For read-your-own-writes tied to a specific mutation, the SDK supports `QueryOptions.consistentWith(MutationState)`.
 
 ~~~java
 import com.couchbase.client.java.query.MutationState;
@@ -919,7 +919,7 @@ MutationResult write = collection.upsert(
 
 var token = write.mutationToken().orElseThrow(
     () -> new IllegalStateException(
-        "Mutation token không khả dụng với fixture này"));
+        "Mutation token unavailable in this fixture"));
 
 MutationState state = MutationState.from(token);
 
@@ -936,23 +936,23 @@ assertEquals(1, rows.size());
 assertEquals(key, rows.get(0).getString("documentKey"));
 ~~~
 
-Mutation token là metadata SDK/Server trả về khi hỗ trợ. Không âm thầm dùng `NOT_BOUNDED` nếu token vắng mà testcase đang yêu cầu consistency cụ thể. Với nhiều mutations thuộc các vBuckets khác nhau, phải tổng hợp **tất cả tokens liên quan** bằng API `MutationState` đúng version.
+Mutation tokens are metadata returned by the SDK/Server when enabled. Never silently fall back to `NOT_BOUNDED` if a token is missing when the test requires explicit consistency. Across multiple mutations on different vBuckets, aggregate **all relevant tokens** using your version's `MutationState` API.
 
-**Không truyền mâu thuẫn cả `scanConsistency(REQUEST_PLUS)` và `consistentWith(state)` vào cùng một query.** Chọn một chiến lược cho từng testcase; chúng có phạm vi chờ khác nhau.
+**Never pass conflicting `scanConsistency(REQUEST_PLUS)` and `consistentWith(state)` on the same query.** Pick one strategy per test case, as they wait on different scopes.
 
-## 15. Đo index visibility lag không áp đặt rằng lần query đầu phải thiếu
+## 15. Measuring Index Visibility Lag Without Forcing the First Query to Miss
 
-Nếu muốn biết sau bao lâu NOT_BOUNDED query nhìn thấy mutation:
+To measure how long until a `NOT_BOUNDED` query sees a mutation:
 
 ~~~text
-tWriteAck = nanoTime ngay sau khi KV INSERT thành công
-tVisible = nanoTime tại lần đầu NOT_BOUNDED query chứa key
+tWriteAck = nanoTime immediately after KV INSERT succeeds
+tVisible  = nanoTime on first NOT_BOUNDED query containing the key
 Observed lag = tVisible - tWriteAck
 ~~~
 
-Thời gian quan sát còn gồm chi phí query/network và khoảng cách polling, không phải chỉ thời gian xử lý nội bộ Index Service.
+Observed time includes query/network overhead and polling intervals, not solely internal Index Service processing.
 
-### 15.1. Poll tới khi NOT_BOUNDED nhìn thấy key
+### 15.1. Poll Until NOT_BOUNDED Sees the Key
 
 ~~~java
 @Test
@@ -999,24 +999,24 @@ void eventuallyIndexesWriteWithoutRequestPlus() {
 }
 ~~~
 
-**Không assert query `NOT_BOUNDED` đầu tiên phải trả rỗng.** Khi Server ít tải, Index Service có thể bắt kịp trước lần query đầu. Cả hai kết quả “thấy ngay” và “thấy sau” đều phù hợp eventual consistency. Test nên dùng deadline hữu hạn, ghi measurement và phân tích lúc vượt SLO.
+**Never assert that the first `NOT_BOUNDED` query must return empty.** Under light server load, Index Service can catch up before the first query fires. Both “seen immediately” and “seen later” satisfy eventual consistency. Use a finite deadline, record measurements, and investigate when exceeding SLOs.
 
-### 15.2. Vì sao số đo chỉ là xấp xỉ?
+### 15.2. Why Measurements Are Only Approximations
 
-Nếu poll mỗi 200ms, latency quan sát có độ phân giải thô; query latency, JVM scheduler và network cũng cộng vào. Muốn đo phân vị:
+Polling every 200 ms gives coarse granularity; query latency, JVM scheduling, and network RTT add to the measurement. To measure percentiles properly:
 
-- Warm up SDK/query path và tránh tính index creation vào lag.
-- Seed hàng trăm mutations có keys/runIds riêng.
-- Đo từng KV ack → first query visibility với monotonic clock.
-- Ghi N, min/p50/p95/p99/max, interval và concurrency.
-- Tránh test suite khác ghi vào cùng keyspace khi benchmark.
-- Theo dõi CPU/RAM/disk/index backlog và DCP ingestion.
-- Tách `request_plus_query_latency` khỏi `not_bounded_first_visibility`.
-- Đừng áp một ngưỡng millisecond cứng cho laptop/CI có tài nguyên không ổn định.
+- Warm up the SDK/query path and exclude index creation from lag measurements.
+- Seed hundreds of mutations with isolated keys/`runId`s.
+- Measure KV ack → first query visibility per sample using a monotonic clock.
+- Report N, min/p50/p95/p99/max, polling interval, and concurrency.
+- Prevent other suites from writing to the same keyspace during benchmarks.
+- Monitor CPU/RAM/disk/index backlog and DCP ingestion.
+- Keep `request_plus_query_latency` separate from `not_bounded_first_visibility`.
+- Never enforce a rigid millisecond threshold on shared/unstable laptops or CI runners.
 
-`REQUEST_PLUS` có thể phản hồi chậm vì query phải chờ index và thực thi plan. Độ trễ của một REQUEST_PLUS query không bằng chính xác index lag.
+`REQUEST_PLUS` can respond slowly because the query waits for index catch-up plus plan execution. The latency of a `REQUEST_PLUS` query does not equal pure index lag.
 
-## 16. Test UPDATE và DELETE phải kiểm tra cả entry cũ và entry mới
+## 16. Testing UPDATE and DELETE Must Check Both Old and New Entries
 
 ### 16.1. UPDATE ACTIVE → CHECKED_OUT
 
@@ -1065,9 +1065,9 @@ void requestPlusReflectsIndexedFieldChange() {
 }
 ~~~
 
-**Kiểm tra cả status cũ không còn và status mới xuất hiện**. Không kết luận update-index correctness chỉ vì repository `findById` theo key trả body mới.
+**Verify both that the old status disappears and the new status appears.** Never conclude index-update correctness just because `findById` by key returns the updated body.
 
-### 16.2. DELETE và index removal
+### 16.2. DELETE and Index Removal
 
 ~~~java
 collection.remove(key);
@@ -1086,40 +1086,40 @@ await()
     ).rowsAsObject().isEmpty());
 ~~~
 
-Đây là test **secondary index removal latency** sau KV delete; query vẫn cần runId cô lập. Đừng nhầm kết quả rỗng trước khi đã seed/verify key có trong index với việc index thật sự xử lý delete; nên kiểm tra baseline index visibility **trước remove**.
+This tests **secondary index removal latency** after KV delete; the query still requires an isolated `runId`. Do not mistake an empty result before the key was ever indexed for proof that deletion worked; verify baseline index visibility **before removing**.
 
-### 16.3. TTL expiry và index removal có hai mốc riêng
+### 16.3. TTL Expiry and Index Removal Have Two Separate Milestones
 
 ~~~text
-T0: Insert với TTL 8 giây
+T0: Insert with 8-second TTL
 T1: KV exists(key) == true
-T2: TTL đến hạn, KV exists(key) == false
-T3: Index Service nhận xử lý expiry/removal
-T4: NOT_BOUNDED query không trả key nữa
+T2: TTL expires, KV exists(key) == false
+T3: Index Service processes expiry/removal
+T4: NOT_BOUNDED query stops returning the key
 ~~~
 
 
-## 17. Ma trận kiểm thử kết hợp ba cơ chế
+## 17. Combined Test Matrix for All Three Mechanisms
 
-TTL, durability và index consistency nên có **test chuyên biệt** trước khi ghép thành end-to-end scenario.
+TTL, durability, and index consistency should each have **dedicated tests** before combining them into end-to-end scenarios.
 
-| Case | Ghi KV | TTL | SQL++ | Điều assert |
+| Case | KV Write | TTL | SQL++ | What to Assert |
 | --- | --- | --- | --- | --- |
-| A. TTL cơ bản | Insert thường | 8s | Không cần | Exists true ngay sau ghi, sau đó false trong deadline |
-| B. Giữ expiry | Replace + preserveExpiry | 20s ban đầu | Không cần | Expiry deadline không bị reset |
-| C. Sliding TTL | getAndTouch | Gia hạn | Không cần | Expiry mới sau thao tác |
-| D. Majority | Insert durable | 0 hoặc theo policy | Không cần | Durable write acknowledged; body đúng |
-| E. Index eventual | Insert thường | Không | NOT_BOUNDED | Cuối cùng trả đúng key trong deadline |
-| F. Read-after-write | Insert thường | Không | REQUEST_PLUS | Trả đúng key ngay trong consistent query |
-| G. AT_PLUS | Insert trả mutation token | Không | consistentWith | Query chứa mutation cụ thể |
-| H. Field update | Upsert | Không | REQUEST_PLUS | Old filter vắng, new filter xuất hiện |
-| I. Delete | KV remove | Không | NOT_BOUNDED polling | Cuối cùng không còn key trong kết quả |
-| J. TTL + SQL++ | Insert có TTL | 8s | Query | KV hết hạn và query sau cùng không trả key |
-| K. TTL + durable | Insert durable | 8s | Không cần | Acknowledged durable write vẫn có thể expire |
+| A. Basic TTL | Regular insert | 8s | Not needed | `exists` true right after write, then false within deadline |
+| B. Preserve expiry | Replace + `preserveExpiry` | 20s initial | Not needed | Expiry deadline not reset |
+| C. Sliding TTL | `getAndTouch` | Extended | Not needed | Newer expiry after operation |
+| D. Majority | Durable insert | 0 or per policy | Not needed | Durable write acknowledged; body accurate |
+| E. Eventual index | Regular insert | None | `NOT_BOUNDED` | Eventually returns key within deadline |
+| F. Read-after-write | Regular insert | None | `REQUEST_PLUS` | Returns key immediately in consistent query |
+| G. AT_PLUS | Insert returning mutation token | None | `consistentWith` | Query includes specific mutation |
+| H. Field update | Upsert | None | `REQUEST_PLUS` | Old filter empty, new filter matches |
+| I. Delete | KV remove | None | `NOT_BOUNDED` polling | Key eventually absent from results |
+| J. TTL + SQL++ | Insert with TTL | 8s | Query | KV expires and query eventually omits key |
+| K. TTL + durable | Durable insert | 8s | Not needed | Acknowledged durable write still expires |
 
-**Tách test case A–I thành các phép thử độc lập** để chẩn đoán rõ. Case J/K dùng integration scenario kết hợp nhưng không được thay thế A–I: nếu J FAIL, cần biết lỗi nằm ở clock/TTL, index hay durability.
+**Keep cases A–I as separate independent tests** for clear root-cause diagnosis. Cases J and K serve as combined integration scenarios without replacing A–I: if J fails, you want to know whether the fault lies in clock/TTL, indexing, or durability.
 
-### 17.1. Một kịch bản end-to-end có TTL và durability
+### 17.1. End-to-End Scenario Combining TTL and Durability
 
 ~~~java
 @Test
@@ -1170,79 +1170,79 @@ void durableCartStillExpiresAndIsQueryableBeforeExpiry() {
 }
 ~~~
 
-**Điều test chứng minh:**
+**What this test proves:**
 
-- SDK đã yêu cầu Majority durability; fixture topology phải hỗ trợ.
-- Server acknowledge mutation và lưu document có TTL.
-- SQL++ REQUEST_PLUS trả đúng document trước expiry (khi query kịp chạy).
-- Document hết hạn và không còn được KV truy cập.
+- The SDK requested `MAJORITY` durability; the fixture topology must support it.
+- The Server acknowledged the mutation and stored the document with TTL.
+- SQL++ `REQUEST_PLUS` returns the document prior to expiry (assuming the query finishes in time).
+- The document expires and becomes inaccessible via KV.
 
-**Điều test chưa chứng minh:** replica failover; disk persistence trên hai nodes; độ trễ ingestion p99; physical deletion của index entry; outbox/transaction consistency. Nếu CI rất chậm, TTL 15s có thể hết trước query, vì vậy test kết hợp cần thời gian expiry đủ rộng hoặc tách khẳng định từng trục để tránh false failure.
+**What this test does not prove:** replica failover; disk persistence across two nodes; p99 ingestion lag; physical deletion of index entries; or outbox/transaction consistency. On very slow CI runners, a 15-second TTL might expire before the query runs, so combined tests need generous expiry windows or separate per-axis assertions to avoid false failures.
 
-### 17.2. Phân biệt contract “document không còn trong query”
+### 17.2. Distinguish the Contract “Document Absent from Query”
 
-Một query không trả expired document **không tự chứng minh index entry đã được dọn vật lý**: Query Service có thể fetch/filter dữ liệu và không trả body đã expire dù quá trình index cleanup còn pending. Cần metric/diagnostics Index Service nếu muốn đo **nội bộ index tombstone processing latency**.
+A query omitting an expired document **does not prove the index entry was physically purged**: Query Service may fetch/filter and suppress expired documents even while index cleanup is still pending. Use Index Service metrics/diagnostics to measure **internal index tombstone processing latency**.
 
-Do đó:
+Therefore:
 
-- Test API: “KV expired và SQL++ cuối cùng không trả document” là một hợp đồng hữu ích.
-- Đo `index ingestion/removal latency` thực sự: dùng công cụ Index Service/telemetry phù hợp, không chỉ quan sát rows rỗng.
-- Không suy từ `REQUEST_PLUS` rằng expiration lifecycle/physical cleanup đã hoàn tất ở một mốc millisecond chính xác.
+- API contract test: “KV expired and SQL++ eventually omits the document” is a useful guarantee.
+- Measuring true `index ingestion/removal latency`: use proper Index Service tools/telemetry rather than merely observing empty rows.
+- Never infer from `REQUEST_PLUS` that expiration lifecycle or physical cleanup completed at a millisecond-exact instant.
 
-## 18. Các lỗi thường gặp và cách phân loại
+## 18. Common Errors and How to Classify Them
 
-| Triệu chứng | Lớp lỗi khả dĩ | Cách kiểm tra |
+| Symptom | Likely Error Class | How to Investigate |
 | --- | --- | --- |
-| Document hết hạn ngay sau insert | TTL quá ngắn, maxTTL hoặc sai thời gian tuyệt đối | `withExpiry(true)` và policy |
-| Document không hết hạn | TTL không được set, update reset expiry, maxTTL/config sai | SDK metadata và mutation path |
-| TTL test lúc PASS lúc FAIL | Sleep cố định, timeout sát deadline | Poll có điều kiện và dư thời gian |
-| GET success nhưng SQL++ thiếu document | Index lag, type filter, sai keyspace | REQUEST_PLUS, `EXPLAIN` |
-| SQL++ luôn lỗi no index | Chưa tạo index/Index Service tắt | Provision/watchIndexes |
-| Query NOT_BOUNDED luôn thấy ngay | Index Service bắt kịp nhanh | Đây là kết quả hợp lệ, không ép miss |
-| Index name có nhưng query scan sai | Index definition drift | Metadata + `EXPLAIN` |
-| Durable write trên one-node fail | Bucket replica count 1, quorum impossible | Kiểm tra numReplicas |
-| MAJORITY success nhưng không có replica | Single-node, zero replica | Không coi là HA test |
-| PersistToMajority fail với Ephemeral | Không có disk persistence | Dùng Couchbase bucket phù hợp |
-| Durable operation timeout | Quorum, disk, network, ambiguous outcome | Phân loại SDK exception và reconcile |
-| KV write mới đã đọc được nhưng query cũ | Index consistency | REQUEST_PLUS hoặc AT_PLUS |
-| Update index query thấy cả old/new state | Index lag, scan consistency sai | Test REQUEST_PLUS, kiểm tra query |
-| Count trong SQL++ lớn hơn dự kiến | Dữ liệu run khác | Filter test_run_id |
-| Test class kế tiếp nối port đã dừng | Spring context cache/container lifecycle | Đồng bộ lifecycle |
-| Reactive test không ghi document | Mono/Flux chưa subscribe | StepVerifier |
-| Expired doc bị fetch thành NotFound | TTL đã áp dụng | Phân biệt với lỗi network |
+| Document expires right after insert | TTL too short, `maxTTL`, or wrong absolute time | `withExpiry(true)` and resource policy |
+| Document never expires | TTL not set, update reset expiry, wrong `maxTTL`/config | SDK metadata and mutation paths |
+| TTL test flips PASS/FAIL | Fixed sleep or tight deadline | Conditional polling with generous margin |
+| GET succeeds, SQL++ misses document | Index lag, type filter, wrong keyspace | `REQUEST_PLUS`, `EXPLAIN` |
+| SQL++ always errors “no index” | Index missing / Index Service off | Provisioning / `watchIndexes` |
+| `NOT_BOUNDED` query always sees write immediately | Index Service catches up quickly | Valid outcome; never force a miss |
+| Index name exists, wrong query scan | Index definition drift | Metadata + `EXPLAIN` |
+| Durable write on one node fails | Bucket replica count 1, quorum impossible | Check `numReplicas` |
+| `MAJORITY` succeeds with zero replicas | Single-node, zero replicas | Do not treat as HA proof |
+| `PERSIST_TO_MAJORITY` fails on Ephemeral | No disk persistence | Use a Couchbase bucket |
+| Durable operation times out | Quorum, disk, network, ambiguous outcome | Classify SDK exception and reconcile |
+| New KV write readable, query returns old state | Index consistency | `REQUEST_PLUS` or `AT_PLUS` |
+| Update index query sees both old and new states | Index lag, wrong scan consistency | Test `REQUEST_PLUS`, inspect query |
+| SQL++ count larger than expected | Data from another test run | Filter by `test_run_id` |
+| Next test class connects to stopped port | Spring context cache / container lifecycle | Synchronize lifecycles |
+| Reactive test writes no document | Unsubscribed `Mono`/`Flux` | `StepVerifier` |
+| Fetch on expired doc returns NotFound | TTL took effect | Distinguish from network errors |
 
-### 18.1. Đừng gộp tất cả thành retryable error
+### 18.1. Do Not Lump Everything into “Retryable Error”
 
-- `DocumentNotFoundException` do TTL: có thể là hành vi nghiệp vụ hợp lệ.
-- `CasMismatchException`: xử lý optimistic conflict, đọc lại state.
-- `DurabilityImpossibleException`: sửa topology/quorum, không retry mù.
-- `AmbiguousTimeoutException`/durability ambiguous: không biết mutation đã commit hay chưa, reconcile/idempotency.
-- `No index available`: sai index setup hoặc query plan; không sửa bằng sleep.
-- `AuthorizationFailureException`: sai quyền, fail fast.
-- `TimeoutException` query: có thể do Index Service backlog/scan wait/SLO, cần chẩn đoán.
+- `DocumentNotFoundException` from TTL: can be valid expected business behavior.
+- `CasMismatchException`: handle optimistic conflict, reload state.
+- `DurabilityImpossibleException`: fix topology/quorum; never blindly retry.
+- `AmbiguousTimeoutException` / ambiguous durability: unknown whether committed; reconcile/idempotency.
+- `No index available`: broken index setup or query plan; never fix with sleeps.
+- `AuthorizationFailureException`: wrong permissions; fail fast.
+- Query `TimeoutException`: could be Index Service backlog, scan wait, or SLO breach; diagnose.
 
-Khi test một nhánh lỗi, **assert đúng exception/cause và trạng thái server liên quan**, không dùng `assertThrows(Exception.class)` để cho một lỗi Docker cũng được tính PASS.
+When testing an error branch, **assert the exact exception/cause and relevant server state**; never use `assertThrows(Exception.class)` and let a Docker failure pass the test.
 
-### 18.2. Đồng hồ và timeout nên được tách riêng
+### 18.2. Keep Clocks and Timeouts Separate
 
-| Bước | Timeout minh họa | Điều kiện kết thúc |
+| Step | Sample Timeout | Completion Condition |
 | --- | --- | --- |
-| Docker/container startup | Theo resources/image | Server initialization |
-| SDK cluster/bucket ready | 60 giây | Service/data sockets usable |
-| Scope/collection propagation | 30 giây | KV probe thành công |
-| Index build/watch | 90 giây | Index ONLINE |
-| TTL 8s | 30 giây | KV exists false |
-| Eventual index visibility | 30 giây | NOT_BOUNDED query thấy key |
-| Durable mutation | Theo SDK/service SLO | Write ack hoặc exception được phân loại |
-| REQUEST_PLUS query | Theo request SLO/scanWait | Result phù hợp consistency |
+| Docker/container startup | Per resources/image | Server initialization |
+| SDK cluster/bucket ready | 60 seconds | Services/data sockets usable |
+| Scope/collection propagation | 30 seconds | KV probe succeeds |
+| Index build/watch | 90 seconds | Index ONLINE |
+| 8s TTL | 30 seconds | KV `exists` false |
+| Eventual index visibility | 30 seconds | `NOT_BOUNDED` query finds key |
+| Durable mutation | Per SDK/service SLO | Write ack or classified exception |
+| `REQUEST_PLUS` query | Per request SLO/`scanWait` | Results matching consistency |
 
-Các số trên **không phải default SLA của Couchbase**. Chúng là gợi ý để một test không đợi vô hạn và báo được giai đoạn hỏng.
+These values are **not Couchbase default SLAs**. They are practical guidelines so tests never hang forever and clearly report which phase failed.
 
-## 19. Reactive API: expiry/durability vẫn cần subscribe
+## 19. Reactive API: Expiry and Durability Still Require Subscribing
 
-Nếu hệ thống dùng reactive Spring Data hoặc reactive SDK, publisher `Mono`/`Flux` phải được subscribe mới có thể xác nhận I/O.
+When using reactive Spring Data or the reactive SDK, `Mono`/`Flux` publishers must be subscribed before I/O can be verified.
 
-### 19.1. SDK reactive insert có durability và expiry
+### 19.1. Reactive SDK Insert with Durability and Expiry
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -1261,7 +1261,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Sau subscription, dùng `StepVerifier` trên `get` hoặc SDK KV blocking trong teardown để xác minh body và expiry. Cleanup reactive cũng phải subscribe:
+Afterward use `StepVerifier` on `get` or blocking SDK KV in teardown to inspect body and expiry. Reactive cleanup must also subscribe:
 
 ~~~java
 StepVerifier.create(collection.reactive().remove(key))
@@ -1269,56 +1269,56 @@ StepVerifier.create(collection.reactive().remove(key))
     .verifyComplete();
 ~~~
 
-Đoạn cleanup này chỉ áp dụng khi key **chưa hết hạn**. Nếu TTL đã hết, reactive remove có thể báo not-found; test nên xử lý đúng trường hợp đó mà không che lỗi khác.
+This cleanup applies only while the key **has not expired yet**. If TTL already elapsed, reactive remove may emit not-found; tests should handle that cleanly without masking other failures.
 
-### 19.2. Reactive queries cần cùng consistency policy
+### 19.2. Reactive Queries Need the Same Consistency Policy
 
-SDK reactive query vẫn có lựa chọn scan consistency tương ứng. Khi sử dụng Spring Data reactive repository, một derived query có thể dựa vào `@ScanConsistency`/template options theo phiên bản. Test:
+The reactive SDK query API exposes matching scan consistency options. In Spring Data reactive repositories, derived queries honor `@ScanConsistency`/template options depending on version. Test sequence:
 
-1. Subscribe mutation publisher và đợi terminal success.
-2. Subscribe query publisher với consistency mong muốn.
-3. Assert đúng rows/keys/terminal signals.
-4. Cleanup publisher và verify completion.
+1. Subscribe to the mutation publisher and wait for terminal success.
+2. Subscribe to the query publisher with the target consistency.
+3. Assert exact rows, keys, and terminal signals.
+4. Subscribe to cleanup and verify completion.
 
-**Không dùng `StepVerifier.withVirtualTime` để tua nhanh Couchbase TTL hoặc index ingestion**. Virtual time chỉ chi phối các scheduler trong Reactor pipeline mà test kiểm soát, không đổi Server clock.
+**Never use `StepVerifier.withVirtualTime` to fast-forward Couchbase TTL or index ingestion.** Virtual time only drives Reactor schedulers controlled by the test, not the Server clock.
 
-## 20. Quan sát vận hành và SLO
+## 20. Operational Observability and SLOs
 
-Ba nhóm metrics cần được theo dõi riêng:
+Track three metric groups separately:
 
-| Nhóm | Metric gợi ý | Ý nghĩa |
+| Group | Suggested Metric | Meaning |
 | --- | --- | --- |
-| TTL | `couchbase_document_expiry_observed_ms` | Chênh lệch thời gian quan sát expiry |
-| TTL | `couchbase_ttl_update_reset_total` | Số lần update reset TTL ngoài chủ đích |
-| Durability | `couchbase_durable_write_latency_ms` | Latency theo mức durability |
+| TTL | `couchbase_document_expiry_observed_ms` | Variance in observed expiry timing |
+| TTL | `couchbase_ttl_update_reset_total` | Unintended TTL resets on update |
+| Durability | `couchbase_durable_write_latency_ms` | Latency per durability level |
 | Durability | `couchbase_durability_impossible_total` | Quorum configuration failures |
-| Durability | `couchbase_ambiguous_write_total` | Kết quả mutation không rõ |
-| Index | `couchbase_index_first_visibility_ms` | Thời gian từ KV ack tới first NOT_BOUNDED match |
-| Index | `couchbase_request_plus_latency_ms` | Query latency khi chờ consistency |
-| Index | `couchbase_index_watch_timeout_total` | Index build không ONLINE đúng hạn |
-| Index | `couchbase_query_no_index_total` | Query thiếu index có thể dùng |
+| Durability | `couchbase_ambiguous_write_total` | Ambiguous mutation outcomes |
+| Index | `couchbase_index_first_visibility_ms` | Time from KV ack to first `NOT_BOUNDED` match |
+| Index | `couchbase_request_plus_latency_ms` | Query latency while waiting for consistency |
+| Index | `couchbase_index_watch_timeout_total` | Index builds failing to go ONLINE in time |
+| Index | `couchbase_query_no_index_total` | Queries lacking a usable index |
 | Cross-cutting | `couchbase_test_resource_setup_failures_total` | Fixture setup failures |
 
-Đây là **tên metrics gợi ý**, không phải metrics Couchbase/Spring Data chắc chắn xuất mặc định. Dùng OpenTelemetry/Micrometer/SDK diagnostics để bổ sung context phù hợp, tránh đưa key/customer PII vào metric labels vì cardinality và rò rỉ dữ liệu.
+These are **suggested metric names**, not metrics guaranteed to be exported automatically by Couchbase or Spring Data. Use OpenTelemetry/Micrometer/SDK diagnostics for context, and never place document keys or customer PII in metric labels due to cardinality and data-leak risks.
 
-### 20.1. Đo độ trễ với monotonic clock và workload đại diện
+### 20.1. Measuring Latency with a Monotonic Clock and Representative Workloads
 
-- Dùng `System.nanoTime()` cho elapsed times, không dùng wall clock để so nanoseconds.
-- Tách setup phase/index build khỏi measurement.
-- Kiểm tra event-loop/network, CI host load và Server quotas.
-- Báo median/p95/p99 trên N đủ lớn, không chỉ một lần.
-- Ghi replica count, durability level, bucket type, index definition, scan consistency.
-- Không so hai biến thể khi một bên có Query Service/index khác.
-- Không giả định regular write luôn nhanh hơn durable trong **mỗi** sample.
-- Đặt SLO theo use case và môi trường có tài nguyên đại diện.
+- Use `System.nanoTime()` for elapsed durations, never wall-clock time for nanosecond diffs.
+- Separate setup/index builds from measurement runs.
+- Account for event-loop/network, CI host load, and Server quotas.
+- Report median/p95/p99 over a sufficiently large N, not a single run.
+- Record replica count, durability level, bucket type, index definition, and scan consistency.
+- Never compare two variants when one has a different Query Service or index setup.
+- Never assume regular writes beat durable writes on **every** individual sample.
+- Set SLOs based on use cases and representative hardware/resource environments.
 
-### 20.2. Test nhanh và test hiệu năng cần tách
+### 20.2. Separate Fast Regression Tests from Performance Tests
 
-Một bộ regression CI có thể dùng TTL 8–15 giây, deadline 30–40 giây, vài mutations, ít queries. Benchmark index lag và durability under load cần dataset lớn, warmup, load-control và máy riêng. Đừng biến toàn bộ pull-request tests thành benchmark nặng có độ dao động lớn.
+A CI regression suite can use 8–15s TTLs, 30–40s deadlines, a handful of mutations, and focused queries. Benchmarking index lag and durability under load requires large datasets, warmup, load generators, and dedicated hosts. Never turn every pull-request test into a noisy heavy benchmark.
 
-## 21. Bài thực hành: giỏ hàng giữ chỗ với TTL và chỉ mục
+## 21. Practice Exercise: Reservation Cart with TTL and Indexes
 
-**Bối cảnh:** ứng dụng đặt hàng muốn giữ một reservation giỏ hàng trong 20 giây, ghi reservation theo Majority durability, và tìm `ACTIVE` reservations bằng SQL++.
+**Context:** an ordering app wants to hold a cart reservation for 20 seconds, write reservations with `MAJORITY` durability, and query `ACTIVE` reservations using SQL++.
 
 ~~~json
 {
@@ -1330,32 +1330,32 @@ Một bộ regression CI có thể dùng TTL 8–15 giây, deadline 30–40 giâ
 }
 ~~~
 
-Resource:
+Resources:
 
 ~~~text
 shop_it.commerce.reservations
 index ix_reservations_run_state(test_run_id, state, created_at)
 key it::<runId>::reservation::<logicalId>
-TTL 20s (ví dụ)
-Durability MAJORITY (nếu topology cho phép)
+TTL 20s (example)
+Durability MAJORITY (if topology permits)
 ~~~
 
-### 21.1. Các yêu cầu kiểm thử
+### 21.1. Test Requirements
 
-1. Khởi tạo CouchbaseContainer với KV/QUERY/INDEX và bucket test độc lập production.
-2. Kiểm tra replica topology để Majority có thể đạt trên environment đó.
-3. Provision `commerce.reservations` và secondary index, chờ ONLINE.
-4. Seed reservation với key riêng và `test_run_id`.
-5. Kiểm tra `InsertOptions.expiry(Duration.ofSeconds(20))` được Server lưu vào expiry metadata.
-6. Kiểm tra `DurabilityLevel.MAJORITY` write được acknowledge và JSON body đúng.
-7. Dùng `REQUEST_PLUS` query reservation ngay sau insert, xác minh đúng key.
-8. Dùng `NOT_BOUNDED` polling để đo thời gian xuất hiện của document trên index.
-9. Dùng `replaceOptions().preserveExpiry(true)` để sửa state mà vẫn giữ deadline cố định.
-10. Dùng `getAndTouch` trên một document khác để kiểm tra sliding expiry, không trộn với fixed deadline.
-11. Chờ document hết hạn bằng KV, sau đó kiểm tra query không còn trả key bằng polling.
-12. Cleanup keys đã tạo; không `deleteAll` shared collection.
+1. Start `CouchbaseContainer` with KV/QUERY/INDEX and a test bucket isolated from production.
+2. Check replica topology so `MAJORITY` can succeed in that environment.
+3. Provision `commerce.reservations` and secondary index, waiting until ONLINE.
+4. Seed a reservation with a dedicated key and `test_run_id`.
+5. Verify `InsertOptions.expiry(Duration.ofSeconds(20))` is stored by the Server in expiry metadata.
+6. Verify `DurabilityLevel.MAJORITY` write is acknowledged and the JSON body is accurate.
+7. Query the reservation with `REQUEST_PLUS` right after insert, verifying the key matches.
+8. Poll with `NOT_BOUNDED` to measure index visibility timing.
+9. Use `replaceOptions().preserveExpiry(true)` to update state while keeping the fixed deadline.
+10. Use `getAndTouch` on a separate document to test sliding expiry without mixing it with fixed deadlines.
+11. Wait for KV expiration, then poll the query until the key is no longer returned.
+12. Clean up created keys; never call `deleteAll` on shared collections.
 
-### 21.2. Sơ đồ kiểm thử
+### 21.2. Test Flow Diagram
 
 ~~~mermaid
 flowchart TD
@@ -1370,75 +1370,71 @@ flowchart TD
     I --> J["Cleanup + report"]
 ~~~
 
-### 21.3. Câu hỏi tự kiểm tra
+### 21.3. Self-Check Questions
 
-1. **TTL có phải JSON field không?** Không; Couchbase document expiry là metadata Server.
-2. **Java `Clock.fixed` có làm document Server hết hạn sớm không?** Không.
-3. **`GetResult.expiryTime()` có mặc định luôn có dữ liệu không?** Cần `getOptions().withExpiry(true)` và document có expiry.
-4. **`preserveExpiry(true)` làm gì?** Giữ expiry deadline khi replace.
-5. **`getAndTouch` khác GET thường thế nào?** Gia hạn/thay expiry.
-6. **Durability MAJORITY trên bucket replicas=0 có bảo vệ replica khác không?** Không, majority chỉ là một node.
-7. **Có thể dùng PERSIST_TO_MAJORITY trên Ephemeral bucket không?** Không, vì cần disk persistence.
-8. **CAS và durability có giống nhau không?** Không, một cái kiểm version, một cái yêu cầu ack/quorum.
-9. **Index ONLINE có bảo đảm index thấy mutation mới ngay không?** Không.
-10. **NOT_BOUNDED query đầu tiên phải thiếu document mới?** Không, có thể bắt kịp ngay.
-11. **REQUEST_PLUS có tạo index không?** Không.
-12. **consistentWith(MutationState) làm gì?** Chờ các mutation tokens đã cung cấp.
-13. **Mutation token thiếu mà test AT_PLUS yêu cầu thì xử lý thế nào?** Fail rõ, không fallback âm thầm.
-14. **Durable write ack có nghĩa document không bao giờ expire?** Không.
-15. **Query không trả expired key có chứng minh index entry dọn vật lý chưa?** Không nhất thiết.
-16. **Read-back KV có chứng minh disk/replica durability?** Không.
-17. **Tại sao dùng runId trong document và query?** Cô lập dữ liệu giữa tests.
-18. **Benchmark index lag có nên dùng một mutation làm p99 không?** Không.
-19. **Thấy timeout durable write có nên retry ngay?** Không nếu outcome ambiguous; cần reconcile.
-20. **CI thiếu Docker có thể báo integration PASS không?** Không.
+1. **Is TTL a JSON field?** No; Couchbase document expiry is Server metadata.
+2. **Does Java `Clock.fixed` make Server documents expire sooner?** No.
+3. **Is `GetResult.expiryTime()` populated by default?** It requires `getOptions().withExpiry(true)` and an expiry on the document.
+4. **What does `preserveExpiry(true)` do?** Preserves the existing expiry deadline during `replace`.
+5. **How does `getAndTouch` differ from plain GET?** It extends/updates the expiry.
+6. **Does `MAJORITY` durability with `replicas=0` protect another replica?** No, majority is just that single node.
+7. **Can `PERSIST_TO_MAJORITY` be used on an Ephemeral bucket?** No, because it requires disk persistence.
+8. **Are CAS and durability the same thing?** No; one checks version conflicts, the other requires replication/persistence acknowledgment.
+9. **Does an ONLINE index guarantee immediate visibility of new mutations?** No.
+10. **Must the first `NOT_BOUNDED` query miss a newly written document?** No, it may catch up immediately.
+11. **Does `REQUEST_PLUS` create missing indexes?** No.
+12. **What does `consistentWith(MutationState)` do?** Waits for the supplied mutation tokens.
+13. **What if a mutation token is missing when an `AT_PLUS` test requires it?** Fail explicitly rather than falling back silently.
+14. **Does a durable write ack mean the document can never expire?** No.
+15. **Does a query omitting an expired key prove the index entry was physically purged?** Not necessarily.
+16. **Does KV read-back prove disk/replica durability?** No.
+17. **Why include `runId` in documents and queries?** To isolate data across tests.
+18. **Should an index-lag benchmark report p99 from a single mutation?** No.
+19. **Should you retry immediately on a durable write timeout?** No if the outcome is ambiguous; reconcile first.
+20. **Can CI without Docker report an integration PASS?** No.
 
-## 22. Checklist triển khai
+## 22. Implementation Checklist
 
-- [ ] Pin Server/SDK/Spring Boot/Testcontainers versions phù hợp.
-- [ ] Cấp cluster/bucket test riêng; không dùng credentials production.
-- [ ] KV, Query và Index Services được bật theo loại test.
-- [ ] Scope/collection/index đúng keyspace và index ONLINE trước khi query.
-- [ ] Tạo fixture keys/runIds độc lập, cleanup chỉ những keys thuộc sở hữu.
-- [ ] TTL dùng Server expiry, không tin Java clock giả.
-- [ ] `withExpiry(true)` được dùng để kiểm tra metadata, không suy từ body.
-- [ ] TTL test polling có deadline và có khoảng dư.
-- [ ] Test giữ expiry qua update với `preserveExpiry`.
-- [ ] Test sliding TTL bằng `getAndTouch` riêng.
-- [ ] Kiểm tra bucket/collection maxTTL/effective expiry policy.
-- [ ] Test Spring Data `@Document(expiry)` qua SDK raw metadata.
-- [ ] Durability test phân biệt regular, MAJORITY, persistence levels.
-- [ ] Kiểm tra bucket replica count/topology và bucket type trước khi test.
-- [ ] Không suy multi-node failover từ successful one-node MAJORITY.
-- [ ] Xử lý durability/timeout ambiguous khác CAS conflict.
-- [ ] Không coi `get(key)` thành công là bằng chứng replica persisted.
-- [ ] SQL++ REQUEST_PLUS test đọc được key vừa ghi.
-- [ ] AT_PLUS/consistentWith test giữ mutation token đúng.
-- [ ] NOT_BOUNDED eventual test không ép lần query đầu phải thiếu.
-- [ ] Index lag đo bằng monotonic clock và report sampling method.
-- [ ] Update index test kiểm tra old value vắng + new value xuất hiện.
-- [ ] Delete/expiry test hiểu khác biệt end-to-end query absence và physical index cleanup.
-- [ ] Reactive publisher được subscribe và cleanup chạy thật.
-- [ ] CI có timeout rõ cho từng tầng; không skip im lặng.
-- [ ] SLO/metrics riêng cho TTL, durable write, index visibility và consistency latency.
+- [ ] Pin compatible Server/SDK/Spring Boot/Testcontainers versions.
+- [ ] Use an isolated test cluster/bucket; never use production credentials.
+- [ ] Enable KV, Query, and Index Services per test type.
+- [ ] Align scopes/collections/indexes with the keyspace and wait until ONLINE before querying.
+- [ ] Generate isolated fixture keys/`runId`s and clean up only owned keys.
+- [ ] Test TTL with Server expiry, never fake Java clocks.
+- [ ] Use `withExpiry(true)` to inspect metadata rather than inferring from body fields.
+- [ ] Use deadline-bounded TTL polling with comfortable headroom.
+- [ ] Test preserving expiry across updates with `preserveExpiry`.
+- [ ] Test sliding TTL separately with `getAndTouch`.
+- [ ] Verify bucket/collection `maxTTL` and effective expiry policies.
+- [ ] Test Spring Data `@Document(expiry)` via raw SDK metadata.
+- [ ] Distinguish regular, `MAJORITY`, and persistence durability levels in tests.
+- [ ] Check bucket replica count/topology and bucket type before running durability tests.
+- [ ] Never infer multi-node failover from a passing single-node `MAJORITY` write.
+- [ ] Handle durability/ambiguous timeouts differently from CAS conflicts.
+- [ ] Never treat a successful `get(key)` as proof of replica persistence.
+- [ ] Verify SQL++ `REQUEST_PLUS` reads newly written keys.
+- [ ] Preserve exact mutation tokens in `AT_PLUS`/`consistentWith` tests.
+- [ ] Never force the first `NOT_BOUNDED` eventual query to miss.
+- [ ] Measure index lag with a monotonic clock and report the sampling method.
+- [ ] Verify update-index tests show the old value absent and the new value present.
+- [ ] Understand the difference between end-to-end query absence and physical index cleanup in delete/expiry tests.
+- [ ] Ensure reactive publishers are subscribed and cleanup actually executes.
+- [ ] Configure clear per-layer timeouts in CI; never skip silently.
+- [ ] Track separate SLOs/metrics for TTL, durable writes, index visibility, and consistency latency.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Couchbase Java SDK — KV Operations, Durability and Expiration](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `expiry(Duration/Instant)`, `withExpiry`, `preserveExpiry`, `getAndTouch`, `durability`.
-- [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): quorum, levels, replica topology và ambiguous outcomes.
-- [Couchbase Java SDK — Data Durability and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): regular vs durable mutation và trade-offs.
+- [Couchbase Server — Durability](https://docs.couchbase.com/server/current/learn/data/durability.html): quorum, levels, replica topology, and ambiguous outcomes.
+- [Couchbase Java SDK — Data Durability and Consistency](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): regular vs durable mutations and trade-offs.
 - [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `NOT_BOUNDED`, `REQUEST_PLUS`, `consistentWith`.
-- [Couchbase Java SDK — MutationState API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/MutationState.html): mutation tokens và AT_PLUS.
-- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): create scope/collection/index và `watchIndexes`.
-- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): composite/secondary index.
-- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document(expiry)`, `@Version` và mapping.
-- [Spring Data Couchbase — Document API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/Document.html): expiry, expiryExpression và durabilityLevel.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, derived SQL++ queries và scan consistency.
-- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` và auto-configuration.
-- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` và `BucketDefinition`.
+- [Couchbase Java SDK — MutationState API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/query/MutationState.html): mutation tokens and `AT_PLUS`.
+- [Couchbase Java SDK — Provisioning Cluster Resources](https://docs.couchbase.com/java-sdk/current/howtos/provisioning-cluster-resources.html): creating scopes/collections/indexes and `watchIndexes`.
+- [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): composite/secondary indexes.
+- [Spring Data Couchbase — Entity Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document(expiry)`, `@Version`, and mapping.
+- [Spring Data Couchbase — Document API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/mapping/Document.html): `expiry`, `expiryExpression`, and `durabilityLevel`.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, derived SQL++ queries, and scan consistency.
+- [Spring Boot — Testcontainers Support](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection` and auto-configuration.
+- [Testcontainers Java — Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/): `CouchbaseContainer` and `BucketDefinition`.
 - [Testcontainers Java — JUnit Jupiter](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Testcontainers`/`@Container` lifecycle.
 - [Project Reactor — StepVerifier](https://projectreactor.io/docs/test/release/reference/): reactive test publisher assertions.
-
-
-
-

@@ -1,28 +1,28 @@
-# Clone khi khởi động hay khi nhận yêu cầu đầu tiên
+# Cloning on Startup vs. on First Request
 
-Trong Spring Cloud Config Server dùng Git backend, server cần có bản sao cục bộ của kho Git trước khi đọc các tệp như `application.yml`, `billing-api.yml` hay `billing-api-prod.yml`. Câu hỏi quan trọng là **thời điểm lấy bản sao đó**: ngay khi Config Server khởi động hay chỉ khi có yêu cầu đọc cấu hình đầu tiên. Thuộc tính `spring.cloud.config.server.git.clone-on-start` điều khiển hành vi này.
+In Spring Cloud Config Server with a Git backend, the server needs a local copy of the Git repository before reading files such as `application.yml`, `billing-api.yml`, or `billing-api-prod.yml`. A key question is **when that copy is obtained**: immediately when Config Server starts up or only when the first configuration read request arrives. The `spring.cloud.config.server.git.clone-on-start` property controls this behavior.
 
-Quyết định về thời điểm clone ảnh hưởng trực tiếp đến thời gian khởi động, khả năng phát hiện lỗi Git, độ trễ của yêu cầu đầu tiên và cách đánh giá một Config Server đã thực sự sẵn sàng phục vụ các ứng dụng Spring Boot khác hay chưa.
+The decision about when to clone directly affects startup time, Git error detection capability, first-request latency, and how you evaluate whether a Config Server instance is genuinely ready to serve other Spring Boot applications.
 
-## 1. Hiểu đúng thao tác clone của Git backend
+## 1. Understanding the Git backend clone operation
 
-Khi Config Server dùng một Git repository từ xa, backend Git thường duy trì **working copy cục bộ** để truy xuất nội dung. Trong tình huống thư mục làm việc chưa có repository, server cần clone để lấy dữ liệu lần đầu. Sau đó, các lần truy vấn có thể sử dụng bản sao đã có và đồng bộ thay đổi từ remote theo cơ chế cập nhật được cấu hình.
+When Config Server uses a remote Git repository, the Git backend typically maintains a **local working copy** to retrieve content. When the working directory does not yet contain a repository, the server must clone to fetch the data initially. Afterward, subsequent queries can use the existing copy and synchronize changes from the remote according to the configured update policy.
 
-Phân biệt ba thao tác:
+Distinguish three operations:
 
-| Thao tác | Ý nghĩa | Khi nào liên quan? |
+| Operation | Meaning | When relevant? |
 | --- | --- | --- |
-| **Clone** | Tạo bản sao Git cục bộ từ remote khi chưa có repository | Lần truy cập đầu tiên hoặc giai đoạn khởi động, tùy `clone-on-start` |
-| **Fetch/refresh** | Kiểm tra và tải những thay đổi mới từ remote vào repository đã có | Những lần truy vấn sau, phụ thuộc chính sách đồng bộ |
-| **Checkout/chọn label** | Đọc cấu hình tại branch, tag hoặc revision được yêu cầu | Khi xử lý yêu cầu theo application, profile và label |
+| **Clone** | Creates a local Git copy from the remote when no repository exists yet | On first access or during startup, depending on `clone-on-start` |
+| **Fetch/refresh** | Checks and downloads new changes from the remote into an existing repository | Subsequent queries, depending on the sync policy |
+| **Checkout/label selection** | Reads configuration at the requested branch, tag, or revision | When serving requests by application, profile, and label |
 
-`clone-on-start` chỉ kiểm soát thời điểm **khởi tạo bản sao Git**. Nó không phải công tắc tự động push/pull mọi lần, cũng không tự gửi cấu hình mới đến các Config Client đang chạy. Để hiểu việc cập nhật nội dung sau khi clone, cần xem thêm chính sách fetch của server và cơ chế refresh của client.
+`clone-on-start` only controls when **the Git copy is initialized**. It is not an automatic push/pull switch on every call, nor does it push new configuration to running Config Clients on its own. To understand content updates after cloning, also review the server's fetch policy and client refresh mechanisms.
 
-## 2. Chế độ mặc định: clone khi có yêu cầu đầu tiên
+## 2. Default mode: clone on first request
 
-Nếu không khai báo `clone-on-start`, Git backend thông thường dùng giá trị mặc định `false`. Server khởi động và tạo các thành phần phục vụ API, nhưng **chưa cần clone ngay** repository chưa có bản sao cục bộ. Việc truy cập Git đầu tiên xảy ra khi có lời gọi yêu cầu cấu hình, hoặc khi một thành phần kiểm tra như health indicator chủ động truy cập repository.
+If `clone-on-start` is not declared, the Git backend typically defaults to `false`. The server starts and sets up API-serving components, yet **does not immediately clone** a repository that lacks a local copy. The first Git access occurs when a configuration request arrives, or when an inspection component such as a health indicator actively accesses the repository.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 server:
@@ -40,21 +40,21 @@ spring:
           clone-on-start: false
 ```
 
-Với repository chưa được clone, luồng điển hình là:
+With an uncloned repository, the typical flow is:
 
-1. Config Server khởi động, cấu hình web endpoint và repository backend.
-2. Server có thể bắt đầu nhận HTTP request trước khi tự truy cập Git để lấy cấu hình.
-3. Khi client gọi `/billing-api/prod/main`, Git backend thực hiện clone nếu cần.
-4. Server đọc các tệp ứng với `billing-api`, profile `prod` và label `main`, rồi trả về `Environment` với các `propertySources`.
-5. Các request sau sử dụng repository cục bộ đã có; việc đồng bộ từ remote tuân theo cài đặt refresh.
+1. Config Server starts, configuring web endpoints and the repository backend.
+2. The server can begin accepting HTTP requests before it accesses Git itself to fetch configuration.
+3. When a client calls `/billing-api/prod/main`, the Git backend performs the clone if needed.
+4. The server reads the files corresponding to `billing-api`, profile `prod`, and label `main`, and returns an `Environment` with `propertySources`.
+5. Subsequent requests use the existing local repository; syncing from the remote follows refresh settings.
 
-Lợi ích là thời gian khởi động có thể ngắn hơn và quá trình tạo ứng dụng không nhất thiết phụ thuộc ngay vào kết nối Git. Tuy nhiên, yêu cầu đầu tiên có thể chậm hơn vì phải tải repository, và lỗi mạng, xác thực, URL hoặc quyền truy cập có thể chỉ lộ ra khi một client thực sự yêu cầu cấu hình.
+The benefit is potentially shorter startup times, and application creation does not necessarily depend immediately on Git connectivity. However, the first request may be slower due to downloading the repository, and network, authentication, URL, or permission errors may only surface when a client actually requests configuration.
 
-Điều này đặc biệt đáng chú ý khi Config Client cần Config Server để khởi động. Một Config Server vừa mở cổng HTTP chưa chắc đã kiểm chứng được khả năng lấy cấu hình; client khởi động ngay sau đó vẫn có thể thất bại nếu Git backend không truy cập được.
+This is especially important when Config Clients require Config Server to start up. A Config Server that has just opened its HTTP port has not necessarily verified its ability to retrieve configuration; clients starting immediately afterward can still fail if the Git backend is unreachable.
 
-## 3. Chế độ chủ động: clone ngay khi khởi động
+## 3. Proactive mode: clone immediately on startup
 
-Đặt `clone-on-start: true` để yêu cầu Git backend khởi tạo repository khi Config Server bắt đầu chạy:
+Set `clone-on-start: true` to instruct the Git backend to initialize the repository when Config Server starts running:
 
 ```yaml
 server:
@@ -72,58 +72,58 @@ spring:
           clone-on-start: true
 ```
 
-Với repository chưa có bản sao cục bộ, server thử clone trong quá trình khởi tạo. Nếu URI không hợp lệ, credential bị từ chối hoặc Git không truy cập được, vấn đề thường được phát hiện trước khi ứng dụng báo khởi động thành công. Vì vậy, `clone-on-start: true` giúp thực hiện nguyên tắc *fail fast*: bộc lộ sự cố backend sớm, ngay khi triển khai Config Server.
+For a repository without a local copy, the server attempts to clone during initialization. If the URI is invalid, credentials are rejected, or Git is unreachable, the problem is typically detected before the application reports startup success. Therefore, `clone-on-start: true` supports the *fail-fast* principle: exposing backend failures early, right when deploying Config Server.
 
-Đổi lại, thời gian khởi động phụ thuộc vào mạng và kích thước repository. Kho Git lớn, kết nối chậm hoặc Git server tạm thời mất kết nối có thể khiến lần khởi động chậm hơn hoặc thất bại. Nếu nhiều Config Server instance đồng loạt khởi động, các yêu cầu clone cùng lúc còn có thể tạo tải đột biến lên Git server.
+In exchange, startup time depends on the network and repository size. A large Git repository, slow connection, or temporary Git server outage can slow down or fail startup. If many Config Server instances start simultaneously, concurrent clone requests can also create a load spike on the Git server.
 
-Việc clone thành công lúc khởi động **không bảo đảm mọi label, profile và tệp ứng dụng đều hợp lệ**. Ví dụ, repository có nhánh `main` nhưng không có tag `release-2026`, nên yêu cầu dùng tag đó vẫn có thể lỗi về sau. Cần kiểm tra riêng các truy vấn đại diện cho workload thực tế.
+A successful clone at startup **does not guarantee all labels, profiles, and application files are valid**. For example, the repository might have branch `main` but lack tag `release-2026`, so requests using that tag can still fail later. You still need to test queries representative of actual workloads separately.
 
-## 4. So sánh hai lựa chọn
+## 4. Comparing the two options
 
-| Tiêu chí | `clone-on-start: false` | `clone-on-start: true` |
+| Criterion | `clone-on-start: false` | `clone-on-start: true` |
 | --- | --- | --- |
-| Thời điểm tạo bản sao Git khi chưa có cache | Lúc repository được truy cập lần đầu | Trong quá trình khởi động Config Server |
-| Thời gian khởi động | Thường ngắn hơn | Có thể tăng theo thời gian clone |
-| Độ trễ yêu cầu cấu hình đầu tiên | Có thể cao do phải clone | Thường thấp hơn khi clone đã hoàn thành |
-| Lỗi URI, network hoặc credential | Có thể xuất hiện khi request hoặc health check truy cập Git | Thường xuất hiện ngay lúc khởi động |
-| Khả năng nhận HTTP sau startup | Chưa chứng minh Git đọc được | Có cơ sở tốt hơn nếu clone đã thành công |
-| Trường hợp phù hợp | Thử nghiệm nhanh, nhu cầu đọc cấu hình không bắt buộc ngay | Config Server phục vụ nhiều client, cần phát hiện lỗi sớm trước rollout |
+| When Git copy is created if uncached | When the repository is first accessed | During Config Server startup |
+| Startup time | Usually shorter | May increase with clone duration |
+| First config request latency | Potentially high due to cloning | Usually lower once clone has finished |
+| URI, network, or credential errors | May surface when a request or health check accesses Git | Usually surface immediately at startup |
+| Ability to accept HTTP after startup | Does not yet prove Git is readable | Better grounded if the clone succeeded |
+| Suitable cases | Quick experiments, config reading not immediately critical | Config Server serving many clients, needing early error detection before rollout |
 
-Đây là xu hướng vận hành, không phải cam kết tuyệt đối. Khi thư mục Git cục bộ đã tồn tại, server không nhất thiết phải clone lại. Lúc đó, độ trễ và lỗi kết nối còn phụ thuộc trạng thái working copy, cài đặt fetch/refresh và phiên bản Spring Cloud Config đang dùng.
+These are operational tendencies, not absolute guarantees. When the local Git directory already exists, the server does not necessarily have to re-clone. In that case, latency and connection errors also depend on the working copy state, fetch/refresh settings, and the Spring Cloud Config version in use.
 
-## 5. Luồng xử lý khi khởi động và nhận request
+## 5. Flow on startup and request handling
 
 ```mermaid
 flowchart TD
-    A[Khởi động Config Server] --> B{clone-on-start?}
-    B -->|true| C[Khởi tạo hoặc kiểm tra Git repository]
-    C --> D{Git truy cập được?}
-    D -->|Không| E[Khởi động có thể thất bại]
-    D -->|Có| F[Server nhận request]
+    A[Start Config Server] --> B{clone-on-start?}
+    B -->|true| C[Initialize or check Git repository]
+    C --> D{Git accessible?}
+    D -->|No| E[Startup may fail]
+    D -->|Yes| F[Server accepts requests]
     B -->|false| F
-    F --> G[Yêu cầu application/profile/label]
-    G --> H{Repository cục bộ đã sẵn sàng?}
-    H -->|Chưa| I[Clone khi được truy cập]
-    H -->|Rồi| J[Kiểm tra/đồng bộ theo chính sách]
-    I --> K[Đọc tệp cấu hình theo label]
+    F --> G[Request application/profile/label]
+    G --> H{Local repository ready?}
+    H -->|No| I[Clone when accessed]
+    H -->|Yes| J[Check/sync per policy]
+    I --> K[Read config files by label]
     J --> K
-    K --> L[Trả về Environment và propertySources]
+    K --> L[Return Environment and propertySources]
 ```
 
-Sơ đồ thể hiện cơ chế tổng quát. Một health check hoặc thao tác chẩn đoán có thể gọi backend Git trước request của client, vì vậy “yêu cầu đầu tiên” nên hiểu là **lần đầu repository thực sự bị truy cập**, không nhất thiết là request đầu tiên tới REST endpoint cấu hình.
+The diagram shows the general mechanism. A health check or diagnostic action might call the Git backend before a client request arrives, so "first request" should be understood as **the first time the repository is actually accessed**, not necessarily the first HTTP request to the config REST endpoint.
 
-## 6. Ví dụ thực nghiệm hai chế độ
+## 6. Hands-on experiment with both modes
 
-Giả sử đã có một Config Server chứa dependency `spring-cloud-config-server`, annotation `@EnableConfigServer` và một repository Git thử nghiệm có tệp `billing-api.yml` trên nhánh `main`:
+Suppose you have a Config Server containing the `spring-cloud-config-server` dependency, `@EnableConfigServer`, and a test Git repository with `billing-api.yml` on the `main` branch:
 
 ```yaml
-# billing-api.yml trong repository cấu hình
+# billing-api.yml in the configuration repository
 acme:
   billing:
     connect-timeout: 3s
 ```
 
-Để thử cả hai chế độ mà không sửa mã, có thể lấy giá trị `clone-on-start` từ biến môi trường:
+To test both modes without changing code, you can source `clone-on-start` from an environment variable:
 
 ```yaml
 server:
@@ -140,18 +140,18 @@ spring:
           basedir: ${CONFIG_GIT_BASEDIR}
 ```
 
-`CONFIG_GIT_URI` trỏ tới một repository thử nghiệm mà tiến trình có quyền đọc. `CONFIG_GIT_BASEDIR` là thư mục working copy cục bộ mà Config Server có quyền ghi. Thư mục này phải là **thư mục dành riêng cho backend Git của thí nghiệm**, không dùng thư mục mã nguồn hoặc thư mục dữ liệu khác.
+`CONFIG_GIT_URI` points to a test repository that the process has read access to. `CONFIG_GIT_BASEDIR` is a local working copy directory where Config Server has write access. This directory must be a **dedicated directory for the experiment's Git backend**, not a source code directory or other data directory.
 
-Thực hiện lần lượt với hai lần chạy độc lập:
+Run two independent attempts in sequence:
 
-1. Chọn một `CONFIG_GIT_BASEDIR` mới, rỗng cho lần thử thứ nhất và đặt `CONFIG_GIT_CLONE_ON_START=false`.
-2. Khởi động Config Server; ghi thời điểm server hoàn tất khởi động và quan sát log Git.
-3. Gửi `GET http://localhost:8888/billing-api/default/main`; ghi HTTP status, thời gian phản hồi và tên các `propertySources`.
-4. Dừng server. Chọn một `CONFIG_GIT_BASEDIR` mới, rỗng cho lần thử thứ hai và đặt `CONFIG_GIT_CLONE_ON_START=true`.
-5. Khởi động lại; so sánh thời gian startup, thời điểm xuất hiện thao tác clone và thời gian phản hồi request cấu hình đầu tiên.
-6. Thử lỗi có kiểm soát bằng một Git URI sai hoặc credential thử nghiệm không hợp lệ; ghi xem lỗi xuất hiện ở startup hay ở request đầu tiên.
+1. Choose a fresh, empty `CONFIG_GIT_BASEDIR` for the first run and set `CONFIG_GIT_CLONE_ON_START=false`.
+2. Start Config Server; note when the server finishes starting and observe Git logs.
+3. Send `GET http://localhost:8888/billing-api/default/main`; record HTTP status, response time, and `propertySources` names.
+4. Stop the server. Choose a fresh, empty `CONFIG_GIT_BASEDIR` for the second run and set `CONFIG_GIT_CLONE_ON_START=true`.
+5. Restart; compare startup duration, when the clone operation appears, and response time of the first config request.
+6. Test a controlled failure using an invalid Git URI or invalid test credentials; note whether the error appears at startup or on the first request.
 
-Có thể đo thời gian phản hồi request bằng `curl`:
+You can measure request response time with `curl`:
 
 ```bash
 curl -sS -o /dev/null \
@@ -159,13 +159,13 @@ curl -sS -o /dev/null \
   'http://localhost:8888/billing-api/default/main'
 ```
 
-Trên PowerShell, có thể dùng `curl.exe` với cùng tham số nếu muốn gọi chương trình curl thực sự. Kết quả sẽ khác nhau theo tốc độ mạng, kích thước repository, DNS và cache của hệ thống; hãy ghi lại các điều kiện này trước khi so sánh.
+On PowerShell, you can use `curl.exe` with the same arguments if you want to invoke the actual curl executable. Results will vary based on network speed, repository size, DNS, and system caching; record these conditions before comparing.
 
-Để kiểm thử sạch, tạo các thư mục backend Git riêng thay vì xóa thư mục đang được server khác sử dụng. Nếu thư mục cũ còn working copy hợp lệ, kết quả có thể không còn đại diện cho lần clone đầu tiên.
+For clean testing, create separate Git backend directories rather than deleting a directory in use by another server. If an old directory still contains a valid working copy, results may no longer represent an initial clone.
 
-## 7. `refresh-rate` là vấn đề khác với `clone-on-start`
+## 7. `refresh-rate` is a different concern from `clone-on-start`
 
-Sau lần clone đầu tiên, repository có thể thay đổi trên Git remote. Spring Cloud Config Git backend có thuộc tính `spring.cloud.config.server.git.refresh-rate` để điều tiết khoảng thời gian tối thiểu giữa các lần cập nhật Git theo đơn vị giây. Ví dụ:
+After the initial clone, the repository may change on the Git remote. Spring Cloud Config's Git backend provides `spring.cloud.config.server.git.refresh-rate` to throttle the minimum interval between Git updates in seconds. Example:
 
 ```yaml
 spring:
@@ -178,36 +178,36 @@ spring:
           refresh-rate: 30
 ```
 
-Ví dụ này không có nghĩa server tự cập nhật sau mỗi 30 giây. Nó giới hạn tần suất kiểm tra/đồng bộ remote **khi repository được truy cập**; nếu không có request, không nên mặc định sẽ có một tác vụ fetch định kỳ độc lập. Giá trị mặc định thường là `0`, nghĩa là không đặt khoảng chờ tối thiểu giữa các lần refresh theo cơ chế này.
+This example does not mean the server automatically updates every 30 seconds. It limits the frequency of checking/syncing the remote **when the repository is accessed**; if there are no requests, do not assume there is an independent periodic fetch task. The default value is typically `0`, meaning no minimum wait interval between refreshes under this mechanism.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `clone-on-start`: quyết định **khi nào tạo bản sao Git ban đầu**.
-- `refresh-rate`: kiểm soát **tần suất thử cập nhật bản sao Git đã có**.
-- `spring.cloud.config.label` ở client: chọn **revision/nhánh/tag** cần đọc.
-- Refresh của Config Client hoặc Spring Cloud Bus: quyết định **khi nào ứng dụng đang chạy nạp lại cấu hình**.
+- `clone-on-start`: decides **when to create the initial Git copy**.
+- `refresh-rate`: controls **how often to attempt updating an existing Git copy**.
+- `spring.cloud.config.label` on the client: selects **which revision/branch/tag** to read.
+- Config Client refresh or Spring Cloud Bus: decides **when a running application reloads configuration**.
 
-Vì vậy, đổi `clone-on-start` không làm Config Client tự động cập nhật thuộc tính khi Git có commit mới. Một hệ thống muốn cập nhật động còn phải có cơ chế refresh, giới hạn quyền truy cập và kiểm soát những bean nào có thể nhận giá trị mới mà không restart.
+Therefore, changing `clone-on-start` does not cause Config Clients to automatically update properties when Git receives new commits. A system wanting dynamic updates also needs a refresh mechanism, access restrictions, and control over which beans can receive new values without restarting.
 
-## 8. Clone-on-start và readiness/health check
+## 8. Clone-on-start and readiness/health checks
 
-Với Config Server là phụ thuộc bắt buộc của nhiều ứng dụng, chỉ kiểm tra tiến trình Java còn chạy hoặc cổng `8888` đã mở là chưa đủ. Một server có thể phản hồi HTTP nhưng không đọc được repository do Git URI, quyền truy cập hoặc network gặp sự cố.
+When Config Server is a mandatory dependency for many applications, simply checking that the Java process is running or port `8888` is open is insufficient. A server might respond over HTTP yet fail to read the repository due to a Git URI, permission, or network issue.
 
-Khi dùng `clone-on-start: true`, lỗi ban đầu dễ lộ ra trước khi ứng dụng sẵn sàng phục vụ. Đây là một tín hiệu tốt hơn, nhưng vẫn cần **smoke test truy vấn cấu hình cụ thể** bằng API `/{application}/{profile}/{label}`. Một nhánh hoặc tệp có thể thiếu dù clone mặc định đã thành công.
+When using `clone-on-start: true`, initial errors surface more easily before the application is ready to serve. This is a stronger signal, though you still need a **smoke test querying concrete configuration** via `/{application}/{profile}/{label}`. A branch or file may still be missing even if the default clone succeeded.
 
-Khi dùng `clone-on-start: false`, health indicator của Config Server, nếu được bật và có truy cập `EnvironmentRepository`, có thể kích hoạt clone trước cả request của Config Client. Điều này khiến độ trễ, lỗi và log thực tế khác với thí nghiệm chỉ quan sát HTTP endpoint. Cần ghi nhận cấu hình Actuator và loại probe đã chạy để diễn giải đúng kết quả.
+When using `clone-on-start: false`, Config Server's health indicator, if enabled and accessing `EnvironmentRepository`, may trigger a clone even before a Config Client request arrives. This makes actual latency, errors, and logs differ from an experiment that only observes the config HTTP endpoint. Record Actuator configuration and which probes ran to interpret results accurately.
 
-Khi vận hành với Kubernetes hoặc hệ thống có readiness probe, nên phân biệt:
+When operating with Kubernetes or systems with readiness probes, distinguish:
 
-- **Liveness**: tiến trình có còn hoạt động để cần restart hay không.
-- **Readiness**: instance có đủ điều kiện nhận lưu lượng cấu hình lúc này hay không.
-- **Kiểm tra tích hợp**: một truy vấn application/profile/label đại diện có thực sự trả về thuộc tính mong đợi hay không.
+- **Liveness**: whether the process is still healthy or needs a restart.
+- **Readiness**: whether the instance is currently eligible to receive configuration traffic.
+- **Integration check**: whether a representative application/profile/label query actually returns the expected properties.
 
-Không nên cấu hình liveness phụ thuộc trực tiếp vào một mạng Git có thể gián đoạn ngắn, vì có thể gây vòng lặp restart không cần thiết. Ngược lại, readiness và kiểm tra tích hợp nên phản ánh khả năng Config Server phục vụ cấu hình theo yêu cầu vận hành. Cần thiết kế probe theo backend, cache và chính sách cho phép phục vụ cấu hình cũ của hệ thống.
+Avoid configuring liveness to depend directly on a Git network that can have brief interruptions, as that can trigger unnecessary restart loops. Conversely, readiness and integration checks should reflect Config Server's ability to serve configuration according to operational requirements. Design probes around your backend, caching, and policy for serving stale configuration.
 
-## 9. Nhiều Git repository và cấu hình `clone-on-start`
+## 9. Multiple Git repositories and `clone-on-start` configuration
 
-Config Server có thể định tuyến ứng dụng tới nhiều repository khác nhau. Chẳng hạn repository mặc định phục vụ cấu hình chung, còn một repository riêng phục vụ nhóm ứng dụng `billing-*`:
+Config Server can route applications to multiple different repositories. For example, a default repository serves shared configuration, while a dedicated repository serves the `billing-*` application group:
 
 ```yaml
 spring:
@@ -224,43 +224,43 @@ spring:
               clone-on-start: true
 ```
 
-Khi khai báo nhiều repository, cần xem xét tùy chọn clone của **từng repository**. Không nên suy luận rằng thiết lập clone của repository mặc định sẽ luôn áp dụng giống nhau cho mọi repository bổ sung. Một repository chỉ được dùng bởi ít ứng dụng vẫn có thể bị cấu hình clone chủ động nếu muốn kiểm tra quyền truy cập từ lúc startup.
+When declaring multiple repositories, examine the clone option for **each repository**. Do not assume the default repository's clone setting automatically applies identically to all additional repositories. A repository used by only a few applications can still be configured for proactive cloning if you want to verify access permissions at startup.
 
-Đánh đổi ở đây là thời gian khởi động và số kết nối tới Git có thể tăng khi nhiều kho cùng clone. Với các kho có quyền truy cập và vòng đời khác nhau, nên quyết định theo mức độ quan trọng của chúng: kho bắt buộc để phục vụ request chính cần được kiểm tra sớm; kho ít dùng có thể cho phép nạp khi cần, nếu việc phát hiện lỗi muộn được chấp nhận.
+The trade-off here is that startup time and the number of connections to Git can increase when many repositories clone at once. For repositories with different access patterns and lifecycles, decide based on criticality: mandatory repositories serving primary traffic should be verified early; rarely used ones can load on demand if late error detection is acceptable.
 
-## 10. Sự cố thường gặp và cách chẩn đoán
+## 10. Common issues and diagnostics
 
-| Hiện tượng | Giải thích có thể xảy ra | Kiểm tra |
+| Symptom | Possible explanation | Check |
 | --- | --- | --- |
-| Server khởi động thất bại với `clone-on-start: true` | Git remote không truy cập được, URI sai, credential lỗi hoặc working directory không ghi được | Log clone, quyền Git, DNS/TLS, `basedir` |
-| Server khởi động tốt nhưng request đầu tiên chậm | Đang clone lần đầu hoặc đồng bộ dữ liệu Git | Thời gian clone, kích thước kho, network, log Git |
-| Startup tốt nhưng request đầu tiên trả lỗi | Lỗi Git chỉ xuất hiện khi lazy clone, hoặc label/profile không tồn tại | `clone-on-start`, URI, label, API response |
-| Bật `clone-on-start: true` nhưng request với tag khác vẫn lỗi | Clone ban đầu không bảo đảm mọi nhánh/tag hợp lệ | Label yêu cầu, quyền đọc Git, Git revision |
-| Kết quả lần thử thứ hai nhanh bất thường | Working copy từ lần chạy trước vẫn tồn tại | `basedir`, trạng thái cache và cách cô lập lần thử |
-| Client không thấy cấu hình Git mới | Backend chưa fetch thay đổi hoặc client chưa refresh | `refresh-rate`, Git revision phản hồi, cơ chế refresh phía client |
+| Server fails to start with `clone-on-start: true` | Git remote unreachable, wrong URI, bad credentials, or working directory not writable | Clone logs, Git permissions, DNS/TLS, `basedir` |
+| Server starts fine but first request is slow | Performing initial clone or syncing Git data | Clone duration, repo size, network, Git logs |
+| Startup succeeds but first request returns an error | Git error only surfaces on lazy clone, or label/profile does not exist | `clone-on-start`, URI, label, API response |
+| `clone-on-start: true` is enabled but requests with another tag still fail | Initial clone does not guarantee all branches/tags are valid | Requested label, Git read permissions, Git revision |
+| Second test run is unusually fast | Working copy from previous run still exists | `basedir`, cache state, and test isolation |
+| Client does not see new Git configuration | Backend has not fetched changes or client has not refreshed | `refresh-rate`, returned Git revision, client-side refresh mechanism |
 
-Quy trình chẩn đoán nên đi từ **backend Git của Config Server** tới **phản hồi Config Server**, sau đó mới kiểm tra **Spring Environment của Config Client**. Ví dụ, nếu `version` trong phản hồi vẫn là commit cũ, hãy kiểm tra cập nhật repository ở server. Nếu `version` và `propertySources` đã đúng nhưng ứng dụng vẫn dùng giá trị cũ, hãy kiểm tra thứ tự nguồn cấu hình hoặc refresh ở client.
+Troubleshooting should progress from **Config Server's Git backend** to **Config Server's response**, and only then to **Config Client's Spring Environment**. For example, if `version` in the response is still an old commit, check repository updates on the server. If `version` and `propertySources` are already correct but the application still uses old values, check property source precedence or client refresh.
 
-## 11. Lựa chọn cho các môi trường
+## 11. Choices across environments
 
-Một nguyên tắc thực tế:
+A practical guideline:
 
-1. **Môi trường phát triển cá nhân:** `clone-on-start: false` có thể chấp nhận được để khởi động nhanh; bảo đảm kiểm tra ít nhất một request cấu hình trước khi kết luận hệ thống chạy đúng.
-2. **Môi trường tích hợp/CI:** thường ưu tiên `clone-on-start: true` để phát hiện sớm lỗi Git URI, credential và khả năng truy cập; tiếp tục kiểm thử các application/profile/label thực tế.
-3. **Môi trường production:** ưu tiên cơ chế xác thực backend sớm, readiness phù hợp, Git revision có thể truy vết và kế hoạch xử lý khi Git tạm thời không khả dụng. `clone-on-start: true` thường là lựa chọn có lợi nếu Config Server là phụ thuộc bắt buộc của nhiều client.
-4. **Triển khai nhiều instance:** chú ý tải đồng thời lên Git, thời gian rollout, working directory riêng cho từng instance và việc bảo vệ credential; không chia sẻ một thư mục làm việc Git giữa các tiến trình nếu chưa có thiết kế đồng bộ an toàn.
+1. **Personal development environment:** `clone-on-start: false` may be acceptable for fast startup; ensure at least one configuration request is tested before concluding the system works properly.
+2. **Integration/CI environment:** `clone-on-start: true` is typically preferred to detect Git URI, credential, and reachability errors early; continue testing actual application/profile/label combinations.
+3. **Production environment:** prioritize early backend verification, proper readiness, traceable Git revisions, and a plan for temporary Git unavailability. `clone-on-start: true` is usually advantageous when Config Server is a mandatory dependency for many clients.
+4. **Multi-instance deployment:** account for concurrent load on Git, rollout timing, separate working directories per instance, and credential protection; do not share a single Git working directory across processes without a safe synchronization design.
 
-Trong cả hai chế độ, phải bảo vệ repository và thông tin xác thực. Dùng Git credential chỉ có quyền đọc, TLS/SSH an toàn, secret manager và quyền ghi tối thiểu cho thư mục cục bộ. Không lưu token trong `application.yml` được commit vào Git, và không bật log chứa credential ở môi trường dùng chung.
+In either mode, protect both the repository and credentials. Use read-only Git credentials, secure TLS/SSH, a secret manager, and minimal write permissions on the local directory. Never store tokens in `application.yml` committed to Git, and do not enable logging containing credentials in shared environments.
 
-## 12. Checklist trước khi đưa Config Server vào sử dụng
+## 12. Pre-launch Config Server checklist
 
-- Xác định Git repository, `default-label`, đường dẫn cấu hình và quyền đọc của Config Server.
-- Chọn rõ `clone-on-start` theo yêu cầu startup, readiness và thời điểm chấp nhận phát hiện lỗi.
-- Đảm bảo thư mục Git cục bộ có quyền ghi và được quản lý theo vòng đời container/host.
-- Ghi nhận `refresh-rate` và cách backend cập nhật thay đổi sau lần clone đầu.
-- Kiểm thử khi Git hoạt động bình thường, khi Git không truy cập được và khi label không tồn tại.
-- Gọi API một application/profile/label đại diện sau khi server khởi động.
-- Ghi lại revision `version` của Config Server và kiểm tra quá trình nạp cấu hình của Config Client.
-- Chuẩn bị cơ chế refresh hoặc restart để phân phối thay đổi tới các ứng dụng đang chạy.
+- Identify the Git repository, `default-label`, configuration paths, and Config Server's read permissions.
+- Explicitly choose `clone-on-start` according to startup, readiness, and acceptable error-detection timing requirements.
+- Ensure the local Git directory is writable and managed according to the container/host lifecycle.
+- Document `refresh-rate` and how the backend fetches updates after the initial clone.
+- Test when Git works normally, when Git is unreachable, and when a label does not exist.
+- Call the API for a representative application/profile/label after the server starts.
+- Record Config Server's revision `version` and verify Config Client configuration loading.
+- Prepare a refresh or restart mechanism to distribute changes to running applications.
 
-**Điểm cốt lõi:** `clone-on-start: true` đưa bước khởi tạo Git vào quá trình khởi động Config Server; `false` trì hoãn thao tác đó đến khi Git repository thực sự được truy cập. Lựa chọn này không làm thay đổi cách chọn application, profile hoặc label, nhưng ảnh hưởng mạnh đến lúc phát hiện lỗi và độ tin cậy cảm nhận được của dịch vụ cấu hình tập trung. Hãy quyết định dựa trên thời điểm cần phát hiện sự cố, khả năng phục vụ request đầu tiên và quy trình kiểm thử của hệ thống.
+**Key takeaway:** `clone-on-start: true` moves Git initialization into Config Server startup; `false` defers that operation until the Git repository is actually accessed. This choice does not change how applications, profiles, or labels are selected, but strongly impacts when errors are detected and the perceived reliability of the centralized configuration service. Decide based on when failures must be caught, first-request serving requirements, and your system's testing workflow.

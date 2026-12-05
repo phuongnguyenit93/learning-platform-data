@@ -1,60 +1,60 @@
-# Cô lập ngữ cảnh giữa các hội thoại và yêu cầu đồng thời
+# Isolating Context Across Concurrent Conversations and Requests
 
-Ứng dụng Spring AI thường dùng chung một `ChatClient`, một `ToolCallback` bean và các service singleton cho nhiều người dùng. Điều đó an toàn khi các thành phần dùng chung chỉ giữ cấu hình bất biến, còn dữ liệu của từng người gọi được truyền theo từng request. Nếu lưu `tenantId`, `userId`, `conversationId` hoặc `ToolContext` vào field có thể thay đổi, hai request đồng thời có thể ghi đè dữ liệu của nhau và dẫn đến rò rỉ thông tin giữa người dùng hoặc tenant.
+Spring AI applications typically share a single `ChatClient`, a `ToolCallback` bean, and singleton services across many users. This is safe when shared components hold only immutable configuration, while per-caller data is passed per request. Storing `tenantId`, `userId`, `conversationId`, or `ToolContext` in a mutable field allows concurrent requests to overwrite each other's data and leak information across users or tenants.
 
-Bài học này tập trung vào việc cô lập context khi nhiều hội thoại và nhiều yêu cầu chạy cùng lúc. Ta sẽ tách danh tính người gọi, tenant, conversation ID và request ID; truyền context rõ ràng qua mỗi lần gọi; giữ callback không có trạng thái theo request; và kiểm thử để phát hiện việc trộn context.
+This lesson focuses on isolating context when multiple conversations and multiple requests run simultaneously. We will separate caller identity, tenant, conversation ID, and request ID; pass context explicitly on each invocation; keep callbacks stateless per request; and test to detect context mixing.
 
-## 1. Vì sao context có thể bị trộn?
+## 1. Why Can Context Get Mixed Up?
 
-Giả sử `CustomerLookupCallback` là một Spring singleton. Hai request đến gần như cùng lúc:
+Suppose `CustomerLookupCallback` is a Spring singleton. Two requests arrive nearly simultaneously:
 
-- Request A thuộc `user-17`, tenant `tenant-A`, hội thoại `conv-A`.
-- Request B thuộc `user-29`, tenant `tenant-B`, hội thoại `conv-B`.
+- Request A belongs to `user-17`, tenant `tenant-A`, conversation `conv-A`.
+- Request B belongs to `user-29`, tenant `tenant-B`, conversation `conv-B`.
 
-Nếu callback lưu tenant vào field trước khi gọi service, thứ tự thực thi có thể xảy ra như sau:
+If the callback stores the tenant in a field before calling the service, the execution order might proceed as follows:
 
-1. Request A ghi `currentTenant = tenant-A`.
-2. Request B ghi đè `currentTenant = tenant-B`.
-3. Request A tiếp tục truy vấn nhưng dùng `tenant-B`.
+1. Request A writes `currentTenant = tenant-A`.
+2. Request B overwrites `currentTenant = tenant-B`.
+3. Request A continues querying but uses `tenant-B`.
 
-Đây là race condition. Một request có thể đọc dữ liệu của tenant khác dù cả hai người dùng đều đã xác thực đúng. Lỗi tương tự xảy ra nếu ứng dụng lưu caller trong biến static, mutable singleton, cache không có khóa tenant hoặc `ThreadLocal` không được dọn dẹp.
+This is a race condition. One request can read another tenant's data even though both users authenticated properly. Similar bugs occur if the application stores the caller in a static variable, mutable singleton, cache without a tenant key, or an uncleaned `ThreadLocal`.
 
-Nguyên tắc thiết kế là: **đối tượng dùng chung giữ cấu hình; mỗi lần gọi mang dữ liệu riêng trong tham số của chính lần gọi đó**.
+The design principle is: **shared objects hold configuration; each call carries its own data in that call's parameters**.
 
-## 2. Phân biệt các định danh và vòng đời
+## 2. Distinguishing Identifiers and Lifecycles
 
-Không nên gộp mọi thông tin vào một chuỗi session hoặc một object không rõ mục đích. Mỗi định danh có phạm vi riêng:
+Do not lump everything into a single session string or a poorly defined object. Each identifier has its own scope:
 
-| Giá trị | Phạm vi | Nguồn tạo | Dùng để |
+| Value | Scope | Origin | Used for |
 | --- | --- | --- | --- |
-| `subjectId` | Danh tính người dùng | Principal/session đã xác thực | Xác định ai đang gọi |
-| `tenantId` | Ranh giới dữ liệu | Tenant resolver đã kiểm tra quyền | Cô lập dữ liệu giữa tổ chức |
-| `conversationId` | Một cuộc hội thoại nhiều lượt | Ứng dụng tạo hoặc xác minh | Lấy đúng lịch sử hội thoại |
-| `requestId` | Một HTTP/API request | Gateway hoặc ứng dụng | Correlation log và trace |
-| `tool_call_id` | Một lần tool call của mô hình | Provider/model response | Ghép tool call với kết quả tương ứng |
+| `subjectId` | User identity | Authenticated principal/session | Identifying who is calling |
+| `tenantId` | Data boundary | Permission-verified tenant resolver | Isolating data across organizations |
+| `conversationId` | A multi-turn conversation | Created or verified by the application | Fetching the right conversation history |
+| `requestId` | A single HTTP/API request | Gateway or application | Correlating logs and traces |
+| `tool_call_id` | A single model tool call | Provider/model response | Matching a tool call with its corresponding result |
 
-`conversationId` có thể tồn tại qua nhiều request để duy trì lịch sử. `requestId` thay đổi theo từng request. `tool_call_id` có phạm vi nhỏ hơn nữa và không dùng để xác định người dùng hoặc hội thoại. `tenantId` và `subjectId` phải đến từ nguồn tin cậy của ứng dụng.
+`conversationId` may span multiple requests to maintain history. `requestId` changes with each request. `tool_call_id` has an even narrower scope and must not be used to identify users or conversations. `tenantId` and `subjectId` must come from trusted application sources.
 
-Luồng dữ liệu nên có ranh giới rõ ràng:
+The data flow should have clear boundaries:
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["Xác thực principal"]
-    B --> C["Kiểm tra tenant và quyền truy cập conversation"]
-    C --> D["Tạo immutable ExecutionContext"]
+    A["HTTP request"] --> B["Authenticate principal"]
+    B --> C["Verify tenant and conversation access rights"]
+    C --> D["Create immutable ExecutionContext"]
     D --> E["ChatClient prompt"]
-    E --> F["ToolContext của request"]
+    E --> F["Request ToolContext"]
     F --> G["ToolCallback call(...)"]
     G --> H["Validate + authorization"]
-    H --> I["Service nghiệp vụ với tenant rõ ràng"]
-    I --> J["Kết quả tool tối thiểu"]
+    H --> I["Business service with explicit tenant"]
+    I --> J["Minimal tool result"]
 ```
 
-`ToolContext` mang dữ liệu của lần gọi chat đến callback. Nó không thay thế `ChatMemory`: context phục vụ thực thi công cụ, còn memory lưu các message của hội thoại.
+`ToolContext` carries a chat invocation's data to the callback. It does not replace `ChatMemory`: context serves tool execution, whereas memory stores conversation messages.
 
-## 3. Tạo ExecutionContext bất biến cho từng request
+## 3. Creating an Immutable ExecutionContext per Request
 
-Gom các giá trị cần thiết vào một record. Chỉ đưa vào những trường mà tool thực sự cần:
+Group the required values into a record. Include only the fields that the tool actually needs:
 
 ```java
 public record ToolExecutionContext(
@@ -80,9 +80,9 @@ public record ToolExecutionContext(
 }
 ```
 
-Record có các field final và không có setter. Tránh thêm `Map` mutable, `HttpServletRequest`, `Authentication`, `EntityManager`, transaction hoặc object request-scoped vào record. Nếu cần thêm metadata dạng collection, dùng bản sao bất biến như `Set.copyOf(...)` hoặc `Map.copyOf(...)` và bảo đảm các phần tử bên trong cũng không bị thay đổi.
+Records have final fields and no setters. Avoid adding a mutable `Map`, `HttpServletRequest`, `Authentication`, `EntityManager`, transaction, or request-scoped object to the record. If you need collection metadata, use immutable copies such as `Set.copyOf(...)` or `Map.copyOf(...)` and ensure elements inside them cannot be mutated either.
 
-Ứng dụng tạo context sau khi xác thực và kiểm tra tenant:
+The application builds the context after authenticating and verifying the tenant:
 
 ```java
 ToolExecutionContext executionContext = new ToolExecutionContext(
@@ -93,11 +93,11 @@ ToolExecutionContext executionContext = new ToolExecutionContext(
         requestId);
 ```
 
-Không tin `requestedTenantId` hoặc `requestedConversationId` chỉ vì chúng đến từ URL/header. `tenantResolver` và `conversationService` phải xác minh người dùng hiện tại có quyền dùng những định danh đó.
+Do not trust `requestedTenantId` or `requestedConversationId` just because they arrive in a URL/header. `tenantResolver` and `conversationService` must verify that the current user is permitted to use those identifiers.
 
-## 4. Truyền context ở cấp request của ChatClient
+## 4. Passing Context at the ChatClient Request Level
 
-`ChatClient` có thể được tạo một lần và dùng chung. Dữ liệu thay đổi theo người dùng nên được truyền ở prompt cụ thể qua `.toolContext(...)`:
+`ChatClient` can be created once and shared. Data that varies per user must be passed on the specific prompt via `.toolContext(...)`:
 
 ```java
 import java.util.Map;
@@ -131,13 +131,13 @@ public class CustomerAssistant {
 }
 ```
 
-`executionContext` là biến cục bộ của lần gọi `answer`. Hai thread gọi `answer` với hai context khác nhau sẽ truyền hai map riêng vào hai prompt. `ChatClient` và `CustomerTools` có thể được dùng chung nếu chúng không giữ trạng thái request có thể thay đổi.
+`executionContext` is a local variable of the `answer` call. Two threads calling `answer` with different contexts pass two separate maps to two separate prompts. `ChatClient` and `CustomerTools` can be shared safely if they hold no mutable per-request state.
 
-Với dữ liệu bảo mật như tenant, subject hoặc conversation ID, ưu tiên truyền context rõ ràng ở request. Không đặt caller hiện tại vào `defaultToolContext` dùng chung trên builder hoặc client, vì default đó có thể áp dụng cho nhiều request. Default context chỉ phù hợp với metadata cấu hình chung, bất biến và không nhạy cảm.
+For security-sensitive data like tenant, subject, or conversation ID, prefer passing context explicitly on the request. Never put the current caller into a shared `defaultToolContext` on the builder or client, because defaults can apply across many requests. Default context is only suitable for general, immutable, non-sensitive configuration metadata.
 
-## 5. Đọc context trong @Tool mà không lưu vào field
+## 5. Reading Context in @Tool Without Storing It in a Field
 
-Spring AI hỗ trợ tham số đặc biệt `ToolContext` trong phương thức `@Tool`. Tham số nghiệp vụ do mô hình sinh vẫn được khai báo riêng trong method signature:
+Spring AI supports the special `ToolContext` parameter in `@Tool` methods. Model-generated business parameters are still declared separately in the method signature:
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -159,9 +159,9 @@ public class CustomerTools {
         this.authorization = authorization;
     }
 
-    @Tool(description = "Tra cứu khách hàng trong tenant của người gọi.")
+    @Tool(description = "Look up customer in the caller's tenant.")
     public CustomerSummary getCustomer(
-            @ToolParam(description = "ID khách hàng cần tra cứu") Long customerId,
+            @ToolParam(description = "Customer ID to look up") Long customerId,
             ToolContext toolContext) {
 
         ToolExecutionContext execution = requireExecutionContext(toolContext);
@@ -191,11 +191,11 @@ public class CustomerTools {
 }
 ```
 
-`customerId` là tool argument do mô hình tạo. `subjectId` và `tenantId` đến từ context của request. Method lấy context vào biến cục bộ, kiểm tra quyền rồi gọi service với tenant rõ ràng. Không gán `execution` vào field như `this.currentExecution`.
+`customerId` is a model-generated tool argument. `subjectId` and `tenantId` come from the request context. The method reads context into a local variable, checks permissions, and invokes the service with an explicit tenant. Never assign `execution` to a field such as `this.currentExecution`.
 
-## 6. Custom ToolCallback phải stateless
+## 6. Custom ToolCallbacks Must Be Stateless
 
-Khi triển khai `ToolCallback` tùy chỉnh, hãy giữ các field chỉ gồm cấu hình bất biến và dependency thread-safe. Dữ liệu theo request luôn lấy từ tham số `ToolContext` của từng lần gọi:
+When implementing a custom `ToolCallback`, keep fields strictly to immutable configuration and thread-safe dependencies. Per-request data is always read from the `ToolContext` parameter of each call:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -280,18 +280,18 @@ public class CustomerLookupCallback implements ToolCallback {
 }
 ```
 
-Đây là khung minh họa; trong ứng dụng thật cần phân loại lỗi và chuyển thông điệp an toàn, không gửi nguyên exception hoặc stack trace cho mô hình. `ObjectMapper` sau khi cấu hình xong có thể dùng chung; không thay đổi cấu hình của nó sau khi callback bắt đầu phục vụ request.
+This is an illustrative skeleton; in a real application, classify errors and emit safe messages without sending raw exceptions or stack traces to the model. Once configured, `ObjectMapper` can be shared; do not mutate its configuration after the callback starts serving requests.
 
-## 7. Cô lập ChatMemory theo hội thoại
+## 7. Isolating ChatMemory per Conversation
 
-`ToolContext` và `ChatMemory` giải quyết hai bài toán khác nhau:
+`ToolContext` and `ChatMemory` solve two different problems:
 
-- `ToolContext` cung cấp dữ liệu thực thi cho tool trong một request chat.
-- `ChatMemory` lưu message để mô hình tiếp tục một hội thoại qua nhiều request.
+- `ToolContext` provides execution data for tools within a single chat request.
+- `ChatMemory` stores messages so the model can continue a conversation across multiple requests.
 
-Đừng dùng `ToolContext` như nơi lưu lịch sử hội thoại. Cũng đừng giả định `conversationId` tự động xác thực người dùng. Ứng dụng phải kiểm tra người dùng có quyền truy cập hội thoại đó trước khi đọc hoặc ghi memory.
+Do not use `ToolContext` as a place to store conversation history. Also do not assume `conversationId` automatically authenticates the user. The application must verify that the user has permission to access that conversation before reading or writing memory.
 
-Với `MessageChatMemoryAdvisor`, có thể cung cấp conversation ID ở mỗi lần gọi bằng advisor parameter:
+With `MessageChatMemoryAdvisor`, you can supply the conversation ID on each call via an advisor parameter:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -313,18 +313,18 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`conversationId` ở đây được tạo hoặc xác minh bởi ứng dụng. Nếu memory store chỉ dùng một ID toàn cục mà không phân vùng tenant/user, hãy tạo key có namespace, chẳng hạn `tenantId:userId:conversationId`, hoặc cấu hình store để áp dụng tenant scope riêng. Không nối chuỗi một cách tùy tiện nếu các thành phần ID có thể chứa dấu phân cách; dùng một hàm encode/compose ổn định.
+`conversationId` here is generated or verified by the application. If the memory store uses a single global ID without tenant/user partitioning, build a namespaced key such as `tenantId:userId:conversationId`, or configure the store to enforce a separate tenant scope. Do not concatenate strings naively if ID components can contain delimiters; use a deterministic encode/compose function.
 
-Mỗi hội thoại cần memory key riêng. Nếu hai người dùng dùng cùng `conversationId` nhưng không có tenant/user namespace, lịch sử có thể bị trộn dù ToolContext của mỗi request vẫn riêng.
+Every conversation needs its own memory key. If two users use the same `conversationId` without a tenant/user namespace, histories can get mixed up even when each request's ToolContext remains separate.
 
-## 8. Nhiều request và nhiều tool call đồng thời
+## 8. Concurrent Requests and Concurrent Tool Calls
 
-Có hai dạng đồng thời cần tính đến:
+Two forms of concurrency must be accounted for:
 
-1. Nhiều request chat độc lập chạy cùng lúc, có context và conversation ID khác nhau.
-2. Một response của mô hình yêu cầu nhiều tool call; callback có thể được điều phối song song tùy model, provider và cấu hình.
+1. Multiple independent chat requests running simultaneously with different contexts and conversation IDs.
+2. One model response requesting multiple tool calls; callbacks may be dispatched in parallel depending on the model, provider, and configuration.
 
-Không dựa vào thứ tự callback hoàn tất. Mỗi invocation phải dùng context được truyền cùng invocation đó, không đọc một biến dùng chung. Nếu hai tool call có quan hệ phụ thuộc, hãy điều phối tuần tự hoặc tạo một tool nghiệp vụ cấp cao thực hiện toàn bộ quy trình trong một transaction.
+Do not rely on callback completion order. Each invocation must use the context passed with that invocation, never reading a shared variable. If two tool calls have a dependency relationship, orchestrate them sequentially or create a higher-level business tool that executes the entire workflow in a single transaction.
 
 ```mermaid
 sequenceDiagram
@@ -345,22 +345,22 @@ sequenceDiagram
     T-->>B: Response B
 ```
 
-Các dependency dùng chung cũng cần an toàn với đồng thời. Service singleton nên stateless; repository và client nên được dùng theo hợp đồng thread-safety của framework. Không chia sẻ `EntityManager`, mutable DTO, transaction state hoặc `List` đang được ghi giữa các request.
+Shared dependencies must also be concurrency-safe. Singleton services should be stateless; repositories and clients should be used according to the framework's thread-safety contracts. Never share an `EntityManager`, mutable DTOs, transaction state, or a `List` being mutated across requests.
 
-Với thao tác ghi dữ liệu, mỗi lần thực thi cần transaction và idempotency phù hợp. Tool call ID có thể dùng để correlation nhưng không thay thế idempotency key nghiệp vụ, vì một lần retry của mô hình có thể tạo tool call ID mới.
+For data write operations, each execution needs appropriate transactions and idempotency. The tool call ID can be used for correlation but does not replace a business idempotency key, because a model retry can generate a new tool call ID.
 
-## 9. ThreadLocal, async và reactive execution
+## 9. ThreadLocal, Async, and Reactive Execution
 
-Không nên dùng `ThreadLocal` để lưu tenant hoặc caller cho tool invocation. Request có thể đổi thread khi chạy async, executor hoặc reactive pipeline. Thread pool tái sử dụng thread nên giá trị cũ có thể còn lại nếu không được xóa đúng cách.
+Do not use `ThreadLocal` to store tenant or caller for tool invocations. A request can switch threads when running asynchronously, on an executor, or in a reactive pipeline. Thread pools reuse threads, so stale values can linger if not cleared properly.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Lấy `SecurityContextHolder` trong callback nhưng tool thực thi trên thread không có security context.
-- Gán tenant vào `ThreadLocal` rồi quên `remove()` trong `finally`.
-- Đưa request-scoped bean vào callback singleton rồi sử dụng sau khi request kết thúc.
-- Chuyển sang `CompletableFuture` hoặc executor riêng nhưng không truyền execution context.
+- Reading `SecurityContextHolder` inside a callback when the tool executes on a thread without a security context.
+- Setting the tenant in a `ThreadLocal` and forgetting `remove()` in `finally`.
+- Injecting a request-scoped bean into a singleton callback and using it after the request ends.
+- Offloading to `CompletableFuture` or a custom executor without passing the execution context.
 
-Ưu tiên truyền `ToolExecutionContext` rõ ràng vào method/service. Nếu một tác vụ async cần context, đưa immutable context vào tham số tác vụ:
+Prefer passing `ToolExecutionContext` explicitly to methods/services. If an async task needs context, pass the immutable context as a task parameter:
 
 ```java
 CompletableFuture<CustomerSummary> future = CompletableFuture.supplyAsync(
@@ -371,38 +371,38 @@ CompletableFuture<CustomerSummary> future = CompletableFuture.supplyAsync(
         customerExecutor);
 ```
 
-Không dựa vào việc `ThreadLocal` tự đi theo `CompletableFuture`. Nếu service bắt buộc dùng Spring Security context trong thread khác, cấu hình cơ chế propagation chuyên biệt như `DelegatingSecurityContextExecutor` hoặc `TaskDecorator`, đồng thời kiểm thử việc context được khôi phục và dọn dẹp. Với Reactor, truyền dữ liệu qua Reactor Context hoặc tham số rõ ràng thay vì giả định thread cố định.
+Do not assume `ThreadLocal` automatically follows `CompletableFuture`. If a service strictly requires Spring Security context on another thread, configure a dedicated propagation mechanism such as `DelegatingSecurityContextExecutor` or `TaskDecorator`, and test both context restoration and cleanup. With Reactor, pass data through Reactor Context or explicit parameters rather than assuming thread affinity.
 
-## 10. Tránh context mặc định bị chia sẻ
+## 10. Avoiding Shared Default Context
 
-`defaultToolContext` có thể hữu ích cho metadata cố định của ứng dụng, nhưng không nên chứa thông tin người dùng hiện tại trong một ChatClient singleton. Nếu builder tạo một context mặc định chứa `tenant-A`, tất cả request sử dụng client đó có thể nhận cùng giá trị.
+`defaultToolContext` can be helpful for static application metadata, but should not hold current user info on a singleton ChatClient. If a builder sets a default context containing `tenant-A`, every request using that client may receive that same value.
 
-Đối với dữ liệu nhạy cảm theo request:
+For per-request sensitive data:
 
-- Tạo context sau khi xác thực từng request.
-- Truyền bằng `.toolContext(...)` trên prompt đó.
-- Không sửa map sau khi truyền.
-- Không tái sử dụng một `Map` mutable giữa các request.
-- Nếu có default context, không đặt `subjectId`, `tenantId`, quyền hoặc conversation ID vào đó.
+- Create the context after authenticating each request.
+- Pass it via `.toolContext(...)` on that prompt.
+- Do not modify the map after passing it.
+- Do not reuse a mutable `Map` across requests.
+- If a default context exists, never put `subjectId`, `tenantId`, permissions, or conversation ID in it.
 
-Khi kết hợp default context với request context, kiểm tra quy tắc hợp nhất và ưu tiên của phiên bản Spring AI đang dùng. Không dựa vào việc một khóa bảo mật “chắc chắn sẽ bị ghi đè” nếu chưa có test xác nhận.
+When combining default context with request context, verify the merge and precedence rules of your Spring AI version. Never assume a security-critical key "will definitely be overwritten" without tests confirming it.
 
-## 11. Kiểm thử cách ly context
+## 11. Testing Context Isolation
 
-Unit test tuần tự thường không phát hiện race condition. Cần kiểm thử nhiều invocation cùng lúc với caller và tenant khác nhau, đồng thời xác minh service nhận đúng context cho từng request.
+Sequential unit tests often miss race conditions. Test multiple simultaneous invocations with different callers and tenants, and verify that the service receives the exact context for each request.
 
-| Kiểm thử | Điều cần chứng minh |
+| Test | What to prove |
 | --- | --- |
-| Hai request khác tenant | Mỗi invocation dùng đúng tenant riêng |
-| Hai conversation cùng user | Memory history không bị trộn giữa hai conversation ID |
-| Hai user cùng conversation ID đầu vào | Server-side ownership check ngăn truy cập lịch sử của người khác |
-| Callback singleton | Không có field mutable chứa caller/context hiện tại |
-| Tool call song song | Kết quả không phụ thuộc thứ tự hoàn tất |
-| Async execution | Context được truyền rõ ràng; không dựa vào ThreadLocal ngầm |
-| Context thiếu hoặc sai kiểu | Fail closed trước khi gọi service |
-| Service bị lỗi | Context không rò sang request tiếp theo |
+| Two requests, different tenants | Each invocation uses its own tenant |
+| Two conversations, same user | Memory history does not mix between the two conversation IDs |
+| Two users, same input conversation ID | Server-side ownership check prevents accessing another user's history |
+| Singleton callback | No mutable fields hold current caller/context |
+| Parallel tool calls | Results do not depend on completion order |
+| Async execution | Context is passed explicitly; does not rely on implicit ThreadLocal |
+| Missing or wrong-type context | Fails closed before calling service |
+| Service error | Context does not leak into the subsequent request |
 
-Ví dụ kiểm thử đồng thời bằng `CountDownLatch` để ép hai request chồng lấn:
+Example concurrency test using `CountDownLatch` to force two requests to overlap:
 
 ```java
 @Test
@@ -431,57 +431,57 @@ void shouldKeepTenantContextIsolatedAcrossConcurrentCalls() throws Exception {
 }
 ```
 
-Đây là khung test: `invokeTool` cần tạo `ToolContext` mới cho mỗi invocation, gọi cùng một callback singleton và trả kết quả của callback. Cần shutdown executor trong teardown và dùng timeout hữu hạn để test không bị treo khi assertion thất bại.
+This is a test skeleton: `invokeTool` must create a fresh `ToolContext` per invocation, call the same singleton callback, and return the callback result. Shut down the executor in teardown and use finite timeouts so the test does not hang when assertions fail.
 
-Để kiểm tra ChatMemory, tạo hai conversation ID khác nhau, gửi message riêng cho từng hội thoại rồi xác minh mỗi lần đọc chỉ trả về lịch sử thuộc đúng key. Bổ sung test ownership: user B không thể đọc conversation của user A chỉ bằng cách gửi lại ID của A.
+To test ChatMemory, create two distinct conversation IDs, send separate messages to each conversation, and verify that each read returns only history belonging to the right key. Add an ownership test: user B cannot read user A's conversation merely by submitting A's ID.
 
-## 12. Audit và xử lý vòng đời
+## 12. Auditing and Lifecycle Cleanup
 
-Gắn `requestId`, `conversationId`, `subjectId`, `tenantId` và tool name vào log/tracing ở dạng metadata đã kiểm soát. Dùng cùng correlation ID xuyên suốt prompt, callback và service để điều tra sự cố. Không log toàn bộ arguments/result nếu có PII hoặc dữ liệu bí mật.
+Attach `requestId`, `conversationId`, `subjectId`, `tenantId`, and tool name to logs/traces as controlled metadata. Use the same correlation ID across prompt, callback, and service for incident investigation. Do not log full arguments/results if they contain PII or secret data.
 
-Khi request kết thúc hoặc bị hủy:
+When a request finishes or is canceled:
 
-- Không giữ reference đến request, context hoặc authentication trong singleton.
-- Hủy tác vụ phụ thuộc nếu framework/service hỗ trợ cancellation.
-- Đảm bảo transaction rollback khi thao tác chưa hoàn tất.
-- Dọn ThreadLocal nếu có cơ chế legacy bắt buộc sử dụng.
-- Không ghi kết quả muộn vào conversation memory nếu request đã hết quyền hoặc bị hủy; kiểm tra semantics của memory store và workflow.
+- Do not retain references to the request, context, or authentication inside singletons.
+- Cancel dependent tasks if the framework/service supports cancellation.
+- Ensure transactions roll back when operations do not complete.
+- Clean up ThreadLocal if a legacy mechanism requires its use.
+- Do not write late results into conversation memory if the request has lost permission or been canceled; verify memory store and workflow semantics.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Lưu `currentTenant` trong callback field | Request khác có thể ghi đè tenant | Truyền context qua từng lần `call` |
-| Dùng một context mutable toàn cục | Dữ liệu request bị trộn | Tạo map và record mới cho mỗi request |
-| Dùng `conversationId` làm bằng chứng xác thực | Người dùng có thể đoán hoặc gửi ID của người khác | Kiểm tra ownership theo subject/tenant |
-| Chỉ phân vùng memory theo conversation ID | Hai user có thể trùng ID và dùng chung lịch sử | Namespace memory key theo tenant/user/conversation |
-| Dựa vào ThreadLocal khi async | Context có thể mất hoặc rò giữa thread pool | Truyền context tường minh hoặc cấu hình propagation |
-| Giả định tool call luôn chạy tuần tự | Race condition khi callback được gọi song song | Thiết kế callback stateless và service thread-safe |
-| Dùng tool_call_id làm idempotency key | Retry có thể tạo thao tác trùng | Dùng idempotency key nghiệp vụ ổn định |
-| Đưa Authentication hoặc request object vào context | Giữ reference nặng và phụ thuộc vòng đời request | Chuyển thành DTO bất biến tối thiểu |
+| Storing `currentTenant` in a callback field | Another request can overwrite the tenant | Pass context per `call` |
+| Using a global mutable context | Request data gets mixed | Create a fresh map and record for each request |
+| Using `conversationId` as proof of authentication | Users can guess or submit another user's ID | Check ownership by subject/tenant |
+| Partitioning memory solely by conversation ID | Two users might collide on IDs and share history | Namespace memory keys by tenant/user/conversation |
+| Relying on ThreadLocal during async execution | Context can be lost or leak across thread pool | Pass context explicitly or configure propagation |
+| Assuming tool calls always run sequentially | Race conditions when callbacks run in parallel | Design stateless callbacks and thread-safe services |
+| Using tool_call_id as an idempotency key | Retries can trigger duplicate operations | Use a stable business idempotency key |
+| Putting Authentication or request objects in context | Holds heavy references tied to request lifecycle | Convert to a minimal immutable DTO |
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Tạo `ToolExecutionContext` mới cho từng request.
-- [ ] Lấy subject và tenant từ nguồn xác thực, kiểm tra quyền trước khi tạo context.
-- [ ] Xác minh quyền truy cập conversation trước khi đọc/ghi ChatMemory.
-- [ ] Phân vùng memory key theo tenant, user và conversation.
-- [ ] Truyền context ở cấp request bằng `.toolContext(...)`.
-- [ ] Giữ ChatClient và callback singleton stateless; chỉ có field cấu hình bất biến.
-- [ ] Không dùng static mutable state hoặc ThreadLocal cho context request.
-- [ ] Không chia sẻ request-scoped object, EntityManager hoặc transaction qua context.
-- [ ] Xử lý async/reactive bằng cách truyền context rõ ràng hoặc cấu hình propagation có kiểm thử.
-- [ ] Thiết kế tool call song song không phụ thuộc thứ tự hoàn tất.
-- [ ] Dùng idempotency key nghiệp vụ cho side effect và retry.
-- [ ] Có test concurrency, cross-tenant, cross-conversation và context thiếu.
-- [ ] Log correlation metadata có kiểm soát và dọn state khi request kết thúc.
+- [ ] Create a new `ToolExecutionContext` for each request.
+- [ ] Obtain subject and tenant from authentication sources and check permissions before building context.
+- [ ] Verify conversation access rights before reading/writing ChatMemory.
+- [ ] Partition memory keys by tenant, user, and conversation.
+- [ ] Pass context at the request level using `.toolContext(...)`.
+- [ ] Keep ChatClient and callback singletons stateless; allow only immutable configuration fields.
+- [ ] Never use static mutable state or ThreadLocal for request context.
+- [ ] Never share request-scoped objects, EntityManager, or transactions via context.
+- [ ] Handle async/reactive execution by passing context explicitly or configuring tested propagation.
+- [ ] Design parallel tool calls to be independent of completion order.
+- [ ] Use business idempotency keys for side effects and retries.
+- [ ] Include tests for concurrency, cross-tenant isolation, cross-conversation isolation, and missing context.
+- [ ] Log controlled correlation metadata and clean up state when requests end.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Specification Reference: Tool Context](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html) (bản SNAPSHOT; tài liệu ghi bản ổn định là 2.1.0)
+- [Spring AI 2.1 — Tool Specification Reference: Tool Context](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html) (SNAPSHOT version; documentation notes stable version is 2.1.0)
 - [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/api/chat-memory.html)
 - [Spring AI 2.1 — MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.html)
 - [Spring AI 1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring Security — Concurrency Support](https://docs.spring.io/spring-security/reference/servlet/integrations/concurrency.html)
 
-Muốn cô lập đúng giữa các hội thoại và request đồng thời, hãy để dữ liệu theo request đi theo chính lần gọi đó: tạo context bất biến sau khi xác thực, truyền qua `ToolContext`, kiểm tra ownership của conversation memory và giữ callback không có state mutable. Các thành phần dùng chung có thể phục vụ nhiều người dùng an toàn khi chúng không lưu danh tính hoặc trạng thái của một request vào field dùng chung.
+To properly isolate concurrent conversations and requests, keep per-request data attached to that specific invocation: create an immutable context after authentication, pass it through `ToolContext`, verify conversation memory ownership, and keep callbacks free of mutable state. Shared components can serve multiple users safely when they never store a single request's identity or state in shared fields.

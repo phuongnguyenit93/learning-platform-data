@@ -1,69 +1,69 @@
-# Đăng ký broker với nền tảng OSB và chạy toàn bộ vòng đời dịch vụ
+# Registering a Broker with an OSB Platform and Running the Full Service Lifecycle
 
-## Mục tiêu capstone
+## Capstone Objectives
 
-Trong bài thực hành tổng hợp này, bạn sẽ xây dựng và triển khai một service broker bằng Spring Cloud Open Service Broker, đăng ký broker với một platform hỗ trợ Open Service Broker API (OSB API), sau đó chạy trọn vòng đời từ catalog đến provision, binding, update, unbinding và deprovision.
+In this comprehensive hands-on exercise, you will build and deploy a service broker using Spring Cloud Open Service Broker, register the broker with a platform supporting the Open Service Broker API (OSB API), and then execute the full lifecycle from catalog to provisioning, binding, updating, unbinding, and deprovisioning.
 
-Tình huống thực hành: xây dựng broker cung cấp PostgreSQL được quản lý. Broker công bố một service offering với các plan như basic và standard. Developer tạo một service instance cho ứng dụng đơn hàng, bind ứng dụng để nhận thông tin kết nối, cập nhật plan khi nhu cầu tăng, sau đó thu hồi binding và deprovision instance khi không còn sử dụng.
+Practice scenario: build a broker providing managed PostgreSQL. The broker publishes a service offering with plans such as basic and standard. A developer creates a service instance for the orders application, binds the application to receive connection info, updates the plan when demand grows, and then revokes the binding and deprovisions the instance when it is no longer needed.
 
-Capstone kết hợp các năng lực chính của module Spring Cloud Service Broker:
+The capstone combines the core capabilities of the Spring Cloud Service Broker module:
 
-- Thiết kế catalog và service plan theo OSB API.
-- Xây dựng handler provision, update, deprovision, bind và unbind.
-- Lưu trạng thái instance, binding và operation bền vững.
-- Xử lý bất đồng bộ với worker, operation token và polling.
-- Bảo đảm idempotency khi platform retry request.
-- Xác thực platform, kiểm tra tenant ownership và bảo vệ credentials.
-- Tích hợp Cloud Foundry; hiểu cách kết nối Kubernetes thông qua controller hoặc adapter được duy trì.
-- Kiểm thử contract, lifecycle, lỗi provider và phục hồi sau restart.
+- Designing catalogs and service plans according to the OSB API.
+- Building provision, update, deprovision, bind, and unbind handlers.
+- Persisting instance, binding, and operation states durably.
+- Handling asynchronous execution with workers, operation tokens, and polling.
+- Guaranteeing idempotency when the platform retries requests.
+- Authenticating the platform, checking tenant ownership, and protecting credentials.
+- Integrating Cloud Foundry; understanding how to connect Kubernetes via a maintained controller or adapter.
+- Testing contracts, lifecycles, provider failures, and restart recovery.
 
-Kết quả cuối cùng là một broker có thể được platform đăng ký, hiển thị trong marketplace hoặc catalog, tạo và quản lý service instance, cấp binding credentials và thu hồi tài nguyên đúng cách.
+The end result is a broker that can be registered by a platform, displayed in a marketplace or catalog, create and manage service instances, issue binding credentials, and properly reclaim resources.
 
-## 1. Kịch bản và tiêu chí hoàn thành
+## 1. Scenario and Completion Criteria
 
-### 1.1. Kịch bản nghiệp vụ
+### 1.1. Business Scenario
 
-Giả sử một nhóm phát triển có ứng dụng orders-api. Nhóm cần một PostgreSQL database được broker quản lý.
+Suppose a development team has an orders-api application. The team needs a PostgreSQL database managed by the broker.
 
-Broker công bố:
+The broker advertises:
 
-| Service | Plan | Dung lượng ví dụ | Khả năng |
+| Service | Plan | Example Capacity | Capabilities |
 |---|---|---:|---|
 | managed-postgresql | basic | 10 GB | Provision, bind, deprovision |
 | managed-postgresql | standard | 100 GB | Provision, bind, update, deprovision |
 
-Các giá trị chỉ là thông số của bài thực hành. Trong triển khai thật, plan phải được ánh xạ tới quota và cấu hình mà provider thực sự cung cấp.
+These values are only exercise parameters. In a real deployment, plans must map to quotas and configurations actually supplied by the provider.
 
-Luồng người dùng:
+User flow:
 
-1. Operator triển khai broker và đăng ký với platform.
-2. Platform đọc catalog và công bố service/plan.
-3. Developer tạo instance orders-db.
-4. Broker yêu cầu provider tạo PostgreSQL database.
-5. Developer bind orders-api vào orders-db.
-6. Broker cấp credentials riêng cho binding.
-7. Ứng dụng nhận credentials qua cơ chế binding của platform.
-8. Developer nâng plan từ basic lên standard nếu broker và provider hỗ trợ update.
-9. Developer unbind ứng dụng và deprovision instance khi kết thúc.
+1. The operator deploys the broker and registers it with the platform.
+2. The platform reads the catalog and publishes the service/plans.
+3. A developer creates the orders-db instance.
+4. The broker instructs the provider to create a PostgreSQL database.
+5. The developer binds orders-api to orders-db.
+6. The broker issues dedicated credentials for the binding.
+7. The application receives credentials through the platform's binding mechanism.
+8. The developer upgrades the plan from basic to standard if the broker and provider support updates.
+9. The developer unbinds the application and deprovisions the instance when finished.
 
-### 1.2. Tiêu chí hoàn thành
+### 1.2. Completion Criteria
 
-Capstone được xem là hoàn tất về mặt kỹ thuật khi:
+The capstone is considered technically complete when:
 
-- Catalog trả service ID và plan ID ổn định.
-- Platform đăng ký và xác thực được broker.
-- Provision tạo đúng một backend resource dù request được gửi lại.
-- Async operation có thể tiếp tục sau khi broker restart.
-- last_operation trả trạng thái chính xác.
-- Binding tạo credentials riêng và unbind revoke được quyền cũ.
-- Update kiểm tra plan, parameters, quota và trạng thái instance.
-- Deprovision không xóa nhầm resource của tenant khác.
-- Log, audit và response không làm lộ secret.
-- Test xác nhận cả success path và failure/recovery path.
+- The catalog returns stable service IDs and plan IDs.
+- The platform can register and authenticate the broker.
+- Provisioning creates exactly one backend resource even if requests are resent.
+- Async operations can resume after a broker restart.
+- last_operation returns accurate status.
+- Binding creates dedicated credentials and unbinding revokes the old access.
+- Updates validate plan, parameters, quota, and instance state.
+- Deprovisioning never deletes another tenant's resources by mistake.
+- Logs, audits, and responses do not expose secrets.
+- Tests verify both the success path and failure/recovery paths.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
-Broker là lớp điều phối giữa platform và provider. Platform chỉ biết OSB API; broker chịu trách nhiệm ánh xạ yêu cầu đó sang API của PostgreSQL provider hoặc hệ thống backend khác.
+The broker is the orchestration layer between the platform and the provider. The platform knows only the OSB API; the broker is responsible for mapping those requests to the PostgreSQL provider API or another backend system.
 
 ~~~mermaid
 flowchart TD
@@ -83,40 +83,40 @@ flowchart TD
     W --> OBS
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB API layer | Nhận request catalog và lifecycle từ platform |
-| Security layer | Xác thực platform và áp dụng authorization |
-| Catalog service | Công bố service offering, plan, schema và capability |
-| Lifecycle services | Điều phối provision, update, deprovision, bind và unbind |
-| Broker database | Lưu instance, binding, operation và external resource reference |
-| Outbox/queue | Giao việc bất đồng bộ một cách bền vững |
-| Worker | Thực hiện tác vụ provider và cập nhật operation |
-| Provider adapter | Đóng gói HTTP/SDK call tới PostgreSQL provider |
-| Observability | Log, metrics, trace và audit |
+| OSB API layer | Receives catalog and lifecycle requests from the platform |
+| Security layer | Authenticates the platform and enforces authorization |
+| Catalog service | Publishes service offerings, plans, schemas, and capabilities |
+| Lifecycle services | Orchestrates provision, update, deprovision, bind, and unbind |
+| Broker database | Stores instances, bindings, operations, and external resource references |
+| Outbox/queue | Dispatches asynchronous work durably |
+| Worker | Executes provider tasks and updates operations |
+| Provider adapter | Encapsulates HTTP/SDK calls to the PostgreSQL provider |
+| Observability | Logging, metrics, tracing, and auditing |
 
-Một request OSB có thể kết thúc trước khi provider hoàn tất công việc. Vì vậy broker phải lưu operation trước khi trả response async; không thể chỉ giữ trạng thái trong memory của một pod.
+An OSB request may complete before the provider finishes its work. Therefore, the broker must persist the operation before returning an async response; it cannot rely solely on in-memory state inside a single pod.
 
-## 3. Chuẩn bị project và môi trường
+## 3. Preparing the Project and Environment
 
-### 3.1. Thành phần cần có
+### 3.1. Prerequisites
 
-Môi trường thực hành nên gồm:
+The hands-on environment should include:
 
-- JDK và Spring Boot version tương thích với phiên bản Spring Cloud Open Service Broker được chọn.
+- A JDK and Spring Boot version compatible with the chosen Spring Cloud Open Service Broker version.
 - Spring Cloud Open Service Broker dependency.
-- Spring WebFlux hoặc stack HTTP mà phiên bản framework yêu cầu.
-- Database quan hệ để lưu broker state.
-- Queue hoặc transactional outbox cho worker.
-- PostgreSQL provider thật hoặc provider stub trong môi trường test.
-- Cloud Foundry foundation thử nghiệm hoặc một OSB client tương thích.
-- TLS certificate và secret store cho credentials.
+- Spring WebFlux or the HTTP stack required by the framework version.
+- A relational database to persist broker state.
+- A queue or transactional outbox for workers.
+- A real PostgreSQL provider or a provider stub in the test environment.
+- A test Cloud Foundry foundation or a compatible OSB client.
+- TLS certificates and a secret store for credentials.
 
-Không trộn các major version của Spring Boot, Spring Cloud và Spring Cloud Open Service Broker. Chọn release train tương thích rồi khóa dependency bằng dependency management của project.
+Do not mix major versions of Spring Boot, Spring Cloud, and Spring Cloud Open Service Broker. Pick a compatible release train and pin dependencies via the project's dependency management.
 
-### 3.2. Cấu trúc module gợi ý
+### 3.2. Suggested Module Structure
 
 ~~~text
 service-broker/
@@ -156,11 +156,11 @@ service-broker/
     support/
 ~~~
 
-Đây là cấu trúc tham khảo. Hãy theo convention của project và API thực tế của Spring Cloud Open Service Broker version đã chọn.
+This is a reference structure. Follow your project conventions and the actual API of the chosen Spring Cloud Open Service Broker version.
 
-### 3.3. Cấu hình môi trường
+### 3.3. Environment Configuration
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~yaml
 server:
@@ -181,13 +181,13 @@ provider:
     credential-reference: postgres-provider-secret
 ~~~
 
-Tên property là do ứng dụng định nghĩa, không phải toàn bộ đều là property mặc định của Spring. Credentials thật phải được cấp qua secret store hoặc environment injection an toàn; không commit password, token hoặc private key vào source control.
+These property names are application-defined; not all are built-in Spring properties. Real credentials must be supplied via a secret store or secure environment injection; never commit passwords, tokens, or private keys into source control.
 
-## 4. Thiết kế catalog và plan
+## 4. Designing the Catalog and Plans
 
-Catalog là hợp đồng đầu tiên mà platform đọc từ broker. Service ID và plan ID phải ổn định qua các lần deploy.
+The catalog is the first contract the platform reads from the broker. Service IDs and plan IDs must remain stable across deployments.
 
-Catalog minh họa:
+Illustrative catalog:
 
 ~~~json
 {
@@ -215,32 +215,32 @@ Catalog minh họa:
 }
 ~~~
 
-Catalog phải phản ánh đúng backend capability:
+The catalog must accurately reflect backend capabilities:
 
-- bindable=true chỉ khi broker có thể bind và unbind an toàn.
-- plan_updateable=true chỉ khi broker hỗ trợ update theo contract và provider có thể thực thi.
-- Không công bố plan chưa có backend mapping.
-- Không tạo service/plan ID mới mỗi lần ứng dụng khởi động.
-- Không đưa provider credentials hoặc dữ liệu nhạy cảm vào catalog.
+- bindable=true only when the broker can bind and unbind safely.
+- plan_updateable=true only when the broker supports updates per contract and the provider can execute them.
+- Never publish a plan without a backend mapping.
+- Never generate new service/plan IDs on each application startup.
+- Never include provider credentials or sensitive data in the catalog.
 
-Nếu plan có parameters, hãy công bố schema theo OSB API version và framework hỗ trợ. Broker vẫn phải validate parameters ở server vì client có thể gửi payload cũ hoặc bỏ qua schema.
+If a plan accepts parameters, publish schemas according to what the OSB API version and framework support. The broker must still validate parameters server-side because clients may send legacy payloads or bypass schemas.
 
-### 4.1. Ánh xạ plan sang provider configuration
+### 4.1. Mapping Plans to Provider Configurations
 
-| Plan ID | Provider tier | Storage quota | Feature |
+| Plan ID | Provider Tier | Storage Quota | Features |
 |---|---|---:|---|
-| plan-basic | small | 10 GB | Backup cơ bản |
-| plan-standard | medium | 100 GB | Backup và monitoring nâng cao |
+| plan-basic | small | 10 GB | Basic backup |
+| plan-standard | medium | 100 GB | Advanced backup and monitoring |
 
-Ánh xạ này nên nằm trong cấu hình được quản lý hoặc catalog model, không rải string literal trong nhiều handler. Khi thay đổi provider tier, cần kiểm tra ảnh hưởng tới instance đã provision.
+This mapping should live in managed configuration or the catalog model rather than being scattered as string literals across multiple handlers. When modifying a provider tier, assess the impact on already-provisioned instances.
 
-## 5. Thiết kế dữ liệu và state machine
+## 5. Data Design and State Machines
 
-Broker cần lưu đủ thông tin để tiếp tục operation sau restart và nhận diện request retry.
+The broker must store enough information to resume operations after restarts and recognize retry requests.
 
-### 5.1. Các bảng cốt lõi
+### 5.1. Core Tables
 
-Schema gợi ý:
+Suggested schema:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -283,11 +283,11 @@ CREATE TABLE broker_operation (
 );
 ~~~
 
-Đây là schema minh họa. Có thể bổ sung unique constraint, foreign key, tenant index, optimistic locking và mã hóa dữ liệu nhạy cảm theo yêu cầu hệ thống. Không lưu password binding dạng plaintext trong bảng; lưu secret reference hoặc dùng cơ chế mã hóa phù hợp.
+This is an illustrative schema. Add unique constraints, foreign keys, tenant indexes, optimistic locking, and encryption for sensitive fields as required by your system. Never store plaintext binding passwords in the table; store secret references or use appropriate encryption.
 
-### 5.2. Trạng thái service instance
+### 5.2. Service Instance States
 
-Ví dụ state machine:
+State machine example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -303,84 +303,84 @@ stateDiagram-v2
     DEPROVISIONING --> FAILED
 ~~~
 
-Không phải mọi transition đều hợp lệ trong mọi hệ thống. Ví dụ update chỉ được chấp nhận khi instance READY; deprovision có thể được phép từ READY hoặc FAILED nếu broker có thể xác định và thu hồi resource.
+Not every transition is valid in every system. For example, updates are only accepted when the instance is READY; deprovisioning may be allowed from READY or FAILED if the broker can locate and reclaim the resource.
 
-Mỗi transition cần kiểm tra trạng thái hiện tại trong transaction. Không chỉ dựa vào trạng thái mà client gửi.
+Every transition must check the current state inside a transaction. Never rely solely on state sent by the client.
 
-### 5.3. Trạng thái binding
+### 5.3. Binding States
 
-Binding có vòng đời riêng:
+Bindings have their own lifecycle:
 
-- CREATING: đang tạo backend principal/credential.
-- READY: credentials đã cấp và có thể dùng.
-- REVOKING: đang thu hồi quyền.
-- REVOKED: quyền đã thu hồi.
-- FAILED: thao tác thất bại và cần xử lý/reconcile.
+- CREATING: creating the backend principal/credential.
+- READY: credentials issued and usable.
+- REVOKING: revoking permissions.
+- REVOKED: permissions revoked.
+- FAILED: operation failed and requires handling/reconciliation.
 
-Không đánh dấu binding REVOKED chỉ vì đã xóa Kubernetes Secret hoặc metadata broker. Cần xác minh backend principal hoặc grant đã bị thu hồi.
+Never mark a binding REVOKED simply because a Kubernetes Secret or broker metadata was deleted. You must verify that the backend principal or grant has been revoked.
 
-## 6. Xây dựng OSB API handlers
+## 6. Building OSB API Handlers
 
-Spring Cloud Open Service Broker cung cấp abstraction để triển khai catalog và lifecycle services. Tên interface, kiểu trả về và registration API thay đổi theo version; hãy sử dụng contract của dependency đã khóa trong project.
+Spring Cloud Open Service Broker provides abstractions to implement catalog and lifecycle services. Interface names, return types, and registration APIs vary by version; use the contract of the dependency pinned in your project.
 
-Ở mức nghiệp vụ, broker cần xử lý các operation sau:
+At the business level, the broker must handle the following operations:
 
-| OSB operation | HTTP method và resource | Hành vi |
+| OSB Operation | HTTP Method and Resource | Behavior |
 |---|---|---|
-| Catalog | GET /v2/catalog | Trả service và plan |
-| Provision | PUT /v2/service_instances/{instance_id} | Tạo instance |
-| Last operation | GET /v2/service_instances/{instance_id}/last_operation | Trả trạng thái async |
-| Update | PATCH /v2/service_instances/{instance_id} | Thay đổi plan/parameters |
-| Deprovision | DELETE /v2/service_instances/{instance_id} | Thu hồi instance |
-| Bind | PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Tạo binding |
-| Unbind | DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Thu hồi binding |
+| Catalog | GET /v2/catalog | Return services and plans |
+| Provision | PUT /v2/service_instances/{instance_id} | Create instance |
+| Last operation | GET /v2/service_instances/{instance_id}/last_operation | Return async status |
+| Update | PATCH /v2/service_instances/{instance_id} | Modify plan/parameters |
+| Deprovision | DELETE /v2/service_instances/{instance_id} | Reclaim instance |
+| Bind | PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Create binding |
+| Unbind | DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id} | Revoke binding |
 
-Các query parameters và response phụ thuộc OSB API version. Provision/update có thể dùng accepts_incomplete=true khi platform chấp nhận async. Deprovision cũng có thể cần async theo capability và contract. Binding/unbinding trong OSB API chuẩn là synchronous operations.
+Query parameters and responses depend on the OSB API version. Provision/update can use accepts_incomplete=true when the platform accepts async. Deprovision may also require async depending on capabilities and contract. Binding/unbinding in the standard OSB API are synchronous operations.
 
-### 6.1. Catalog handler
+### 6.1. Catalog Handler
 
-Catalog handler trả catalog đã được cấu hình và kiểm tra. Nó không nên gọi provider để tạo resource. Có thể cache catalog nếu nội dung ổn định và cache được invalidated khi catalog revision thay đổi.
+The catalog handler returns the configured and validated catalog. It must never call the provider to create resources. The catalog may be cached if content is stable and the cache is invalidated when the catalog revision changes.
 
-### 6.2. Provision handler
+### 6.2. Provision Handler
 
-Provision handler cần:
+The provision handler must:
 
-1. Xác thực platform.
-2. Kiểm tra service ID và plan ID.
-3. Validate parameters và quota.
-4. Kiểm tra instance ID đã tồn tại chưa.
-5. Kiểm tra idempotency và ownership.
-6. Tạo instance record cùng operation/outbox nếu async.
-7. Gọi provider hoặc giao việc cho worker.
-8. Trả response theo chế độ sync/async được chấp nhận.
+1. Authenticate the platform.
+2. Validate the service ID and plan ID.
+3. Validate parameters and quota.
+4. Check if the instance ID already exists.
+5. Check idempotency and ownership.
+6. Create the instance record along with operation/outbox if async.
+7. Call the provider or dispatch the work to a worker.
+8. Return the response according to the accepted sync/async mode.
 
-Nếu instance ID đã được provision với cùng owner và cùng request identity, request retry phải trả kết quả phù hợp theo OSB contract thay vì tạo database mới.
+If the instance ID was already provisioned by the same owner with the same request identity, retry requests must return the appropriate result per the OSB contract instead of creating a new database.
 
-### 6.3. Update handler
+### 6.3. Update Handler
 
-Update cần kiểm tra:
+Updates must validate:
 
-- Service ID có đúng instance không.
-- Plan ID đích có thuộc service không.
-- Plan update có được catalog công bố không.
-- Parameters thay đổi có hợp lệ không.
-- Provider có hỗ trợ thay đổi tương ứng không.
-- Instance có đang ở operation xung đột không.
-- Caller có quyền trên instance không.
+- Whether the service ID matches the instance.
+- Whether the target plan ID belongs to the service.
+- Whether plan updates are advertised by the catalog.
+- Whether parameter changes are valid.
+- Whether the provider supports the requested change.
+- Whether the instance has no conflicting in-flight operation.
+- Whether the caller has permissions on the instance.
 
-Nếu update cần async, lưu operation và sử dụng worker như provision. Không cập nhật plan_id trong database thành công trước khi provider transition đã được xác nhận hoặc có trạng thái trung gian rõ ràng.
+If an update requires async, persist the operation and use a worker just like provisioning. Never update plan_id in the database as succeeded before the provider transition is confirmed or clearly represented via an intermediate state.
 
-### 6.4. Deprovision handler
+### 6.4. Deprovision Handler
 
-Deprovision cần tìm đúng instance trong phạm vi platform/tenant, xác định external resource ID và xử lý cleanup. Nếu instance không tồn tại, response cần tuân theo idempotency semantics của OSB API và broker policy.
+Deprovisioning must locate the right instance within platform/tenant scope, resolve the external resource ID, and execute cleanup. If the instance does not exist, the response must follow OSB API idempotency semantics and broker policy.
 
-Không xóa metadata trước khi lưu đủ thông tin để retry deprovision. Một request delete có thể timeout sau khi provider đã xóa resource; lần retry cần lookup hoặc xác nhận absence thay vì giả định backend vẫn còn.
+Never delete metadata before retaining enough information to retry deprovision. A delete request may time out after the provider has deleted the resource; retries must look up or confirm absence rather than assuming the backend still exists.
 
-## 7. Provision bất đồng bộ và transactional outbox
+## 7. Asynchronous Provisioning and Transactional Outbox
 
-Tạo database có thể mất nhiều giây hoặc lâu hơn. Nếu broker không thể hoàn tất trong request, platform phải chấp nhận incomplete operation.
+Creating a database can take several seconds or longer. If the broker cannot finish within the request, the platform must accept incomplete operations.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -401,50 +401,50 @@ sequenceDiagram
     B-->>P: succeeded
 ~~~
 
-### 7.1. Ghi operation trước response 202
+### 7.1. Persisting the Operation Before Returning 202
 
-Trong một transaction database:
+Inside a single database transaction:
 
-- Tạo hoặc cập nhật service instance sang PROVISIONING.
-- Tạo operation với token/idempotency key ổn định.
-- Ghi outbox event.
-- Commit transaction.
+- Create or update the service instance to PROVISIONING.
+- Create the operation with a stable token/idempotency key.
+- Write the outbox event.
+- Commit the transaction.
 
-Chỉ sau commit mới trả 202. Nếu broker crash ngay sau khi trả 202, outbox publisher hoặc worker vẫn có thể tiếp tục.
+Only after committing should 202 be returned. If the broker crashes right after returning 202, the outbox publisher or worker can still resume.
 
-### 7.2. Worker và retry
+### 7.2. Workers and Retries
 
-Worker cần:
+Workers must:
 
-- Claim operation bằng lock/lease hoặc cơ chế cạnh tranh an toàn.
-- Đọc operation và external resource reference.
-- Gọi provider với idempotency key ổn định.
-- Lưu kết quả provider trước khi đánh dấu operation thành công.
-- Phân loại lỗi permanent và transient.
-- Retry có backoff, jitter và giới hạn.
-- Đưa operation quá hạn vào reconciliation/dead-letter workflow.
+- Claim operations using a lock/lease or safe concurrency mechanism.
+- Read the operation and external resource reference.
+- Call the provider with a stable idempotency key.
+- Persist provider results before marking the operation succeeded.
+- Classify permanent and transient errors.
+- Retry with backoff, jitter, and a cap.
+- Route overdue operations to a reconciliation/dead-letter workflow.
 
-Không để hai worker đồng thời thực hiện side effect cho cùng operation nếu provider không hỗ trợ idempotency.
+Never let two workers concurrently execute side effects for the same operation if the provider does not support idempotency.
 
-### 7.3. Last operation
+### 7.3. Last Operation
 
-Endpoint last_operation đọc trạng thái từ database bền vững. Response thường có state như in progress, succeeded hoặc failed, cùng description an toàn khi cần.
+The last_operation endpoint reads state from the persistent database. Responses typically contain a state such as in progress, succeeded, or failed, along with a safe description when appropriate.
 
-Không suy ra trạng thái chỉ từ việc worker còn chạy. Operation phải phản ánh kết quả đã được commit. Nếu provider đã tạo resource nhưng broker chưa lưu external ID do crash, operation cần ở trạng thái reconciliation/unknown thay vì báo thành công hoặc tạo lại resource một cách mù quáng.
+Never infer state merely from whether a worker is still running. Operations must reflect committed outcomes. If the provider created a resource but the broker crashed before persisting the external ID, the operation must remain in a reconciliation/unknown state instead of reporting success or blindly recreating the resource.
 
-## 8. Idempotency và xử lý request retry
+## 8. Idempotency and Retry Handling
 
-Platform có thể retry khi network timeout hoặc không nhận được response. Broker cần bảo đảm cùng một request logic không tạo nhiều backend resources.
+The platform may retry on network timeouts or lost responses. The broker must ensure a single logical request does not create multiple backend resources.
 
-Một khóa idempotency có thể được suy ra từ:
+An idempotency key can be derived from:
 
 - Platform identity.
 - Operation type.
-- Instance ID hoặc binding ID.
+- Instance ID or binding ID.
 - Request identity/fingerprint.
-- Operation generation nếu cùng instance có nhiều lần update hợp lệ.
+- Operation generation if the same instance undergoes multiple valid updates.
 
-Ví dụ logic:
+Logic example:
 
 ~~~java
 public Mono<ProvisionResult> provision(ProvisionCommand command) {
@@ -457,23 +457,23 @@ public Mono<ProvisionResult> provision(ProvisionCommand command) {
 }
 ~~~
 
-Đây là pseudocode. Cần bảo đảm insert và unique constraint là atomic; mẫu find-then-insert đơn thuần có thể gặp race khi hai request đồng thời.
+This is pseudocode. Ensure inserts and unique constraints are atomic; a naive find-then-insert pattern can race when two requests arrive simultaneously.
 
-### 8.1. Cùng ID nhưng payload khác
+### 8.1. Same ID with Different Payload
 
-Nếu platform gửi lại cùng instance ID nhưng parameters hoặc plan khác, broker không được coi đó là retry giống hệt. Hãy so sánh request identity và trả conflict theo contract/policy nếu instance đã được tạo bằng yêu cầu khác.
+If the platform resends the same instance ID with different parameters or plan, the broker must not treat it as an identical retry. Compare request identities and return a conflict per contract/policy if the instance was created with a different request.
 
-### 8.2. Timeout sau side effect
+### 8.2. Timeout After Side Effect
 
-Provider có thể tạo database nhưng response bị mất. Broker phải tra cứu theo idempotency key, deterministic resource name hoặc metadata tag trước khi gửi create lần nữa.
+The provider may create a database while the response is lost. The broker must look up by idempotency key, deterministic resource name, or metadata tags before sending create again.
 
-Nếu provider không hỗ trợ idempotency hay lookup, broker cần một quy trình reconciliation đủ tin cậy. Không thể đảm bảo exactly-once chỉ bằng retry ở HTTP client.
+If the provider supports neither idempotency nor lookup, the broker requires a reliable reconciliation workflow. Exactly-once cannot be guaranteed solely by HTTP client retries.
 
-## 9. Binding và credentials cho workload
+## 9. Bindings and Credentials for Workloads
 
-Khi ứng dụng bind vào instance orders-db, broker tạo một principal hoặc credential riêng cho binding. Cách này giúp revoke từng consumer mà không ảnh hưởng các consumer khác.
+When an application binds to the orders-db instance, the broker creates a dedicated principal or credential for that binding. This enables revoking individual consumers without disrupting other consumers.
 
-Binding response minh họa:
+Illustrative binding response:
 
 ~~~json
 {
@@ -485,65 +485,65 @@ Binding response minh họa:
 }
 ~~~
 
-Trong môi trường thật, credentials phải được tạo từ provider hoặc secret manager và trả về theo response contract. Không dùng secret cố định trong source code.
+In a real environment, credentials must be generated by the provider or secret manager and returned per the response contract. Never hardcode secrets in source code.
 
 ### 9.1. Bind
 
-- Xác thực platform và kiểm tra ownership instance.
-- Xác minh instance READY và plan cho phép binding.
-- Kiểm tra binding ID đã tồn tại chưa.
-- Tạo principal/credential riêng ở provider.
-- Lưu external binding ID và secret reference.
-- Trả binding credentials theo OSB API.
+- Authenticate the platform and verify instance ownership.
+- Verify the instance is READY and the plan permits binding.
+- Check whether the binding ID already exists.
+- Create a dedicated principal/credential at the provider.
+- Save the external binding ID and secret reference.
+- Return binding credentials per the OSB API.
 
 ### 9.2. Unbind
 
-- Kiểm tra binding thuộc đúng instance và platform.
-- Chuyển binding sang REVOKING.
-- Gọi provider revoke user/grant.
-- Xác nhận quyền cũ không còn hiệu lực.
-- Đánh dấu REVOKED rồi dọn secret reference theo policy.
+- Verify the binding belongs to the right instance and platform.
+- Transition the binding to REVOKING.
+- Call the provider to revoke the user/grants.
+- Confirm the old access is no longer valid.
+- Mark REVOKED and clean up the secret reference per policy.
 
-Nếu provider revoke timeout, không xóa metadata cần để retry. Một credential chưa revoke vẫn có thể truy cập backend dù platform đã bỏ binding.
+If provider revocation times out, do not delete metadata needed for retries. An unrevoked credential can still access the backend even after the platform removes the binding.
 
-## 10. Bảo mật và multi-tenancy
+## 10. Security and Multi-Tenancy
 
-Broker là điểm trung gian có quyền tạo và thu hồi tài nguyên. Cần bảo vệ cả platform-to-broker và broker-to-provider.
+The broker is an intermediary empowered to create and destroy resources. Both platform-to-broker and broker-to-provider paths must be protected.
 
-### 10.1. Platform authentication
+### 10.1. Platform Authentication
 
-- Dùng HTTPS.
-- Xác thực credentials mà platform dùng khi gọi broker.
-- Không ghi Authorization header vào log.
-- Rotate credentials có overlap và xác nhận.
-- Giới hạn endpoint management theo network và role.
+- Enforce HTTPS.
+- Authenticate credentials used by the platform when calling the broker.
+- Never write Authorization headers to logs.
+- Rotate credentials with overlap and verification.
+- Restrict management endpoints by network and role.
 
-### 10.2. Authorization và ownership
+### 10.2. Authorization and Ownership
 
-Mỗi instance và binding cần lưu platform/tenant owner. Trước update, bind, unbind hoặc deprovision, kiểm tra caller có quyền trên resource đó.
+Every instance and binding must store its platform/tenant owner. Before updating, binding, unbinding, or deprovisioning, verify the caller has permissions on that resource.
 
-Không dùng instance ID hoặc tenant ID từ request làm bằng chứng ownership. Có thể trả 404 thay vì 403 nếu policy cần che existence của tài nguyên tenant khác, nhưng audit nội bộ vẫn phân biệt hai trường hợp.
+Never use the request's instance ID or tenant ID as proof of ownership. You may return 404 instead of 403 if policy requires hiding the existence of another tenant's resources, while internal audits still distinguish the two cases.
 
-### 10.3. Provider credentials và binding secrets
+### 10.3. Provider Credentials and Binding Secrets
 
-- Provider API token lưu trong secret store.
-- Broker database chỉ lưu secret reference hoặc dữ liệu đã mã hóa.
-- Binding credentials không dùng chung nếu cần revoke riêng.
-- Response error không chứa provider token hoặc stack trace.
-- Log và trace che parameters nhạy cảm.
-- Quyền backend service account theo least privilege.
+- Store provider API tokens in a secret store.
+- Broker databases store only secret references or encrypted data.
+- Never share binding credentials if individual revocation is required.
+- Error responses must not contain provider tokens or stack traces.
+- Logs and traces must mask sensitive parameters.
+- Backend service accounts follow least privilege.
 
-## 11. Đăng ký broker với Cloud Foundry
+## 11. Registering the Broker with Cloud Foundry
 
-Cloud Foundry là platform thực hành chính cho luồng OSB trong capstone. Broker cần được deploy với route HTTPS mà Cloud Controller có thể truy cập.
+Cloud Foundry is the primary hands-on platform for the OSB flow in this capstone. The broker must be deployed with an HTTPS route reachable by the Cloud Controller.
 
-### 11.1. Kiểm tra catalog trước khi đăng ký
+### 11.1. Verifying the Catalog Before Registration
 
-Gọi GET /v2/catalog bằng credentials test và header version tương thích. Xác minh service/plan IDs, bindable, plan_updateable và schema.
+Call GET /v2/catalog with test credentials and a compatible version header. Verify service/plan IDs, bindable, plan_updateable, and schemas.
 
-### 11.2. Đăng nhập và đăng ký
+### 11.2. Logging In and Registering
 
-Ví dụ:
+Example:
 
 ~~~bash
 cf api https://api.example-cf.test
@@ -554,20 +554,20 @@ cf create-service-broker spring-cloud-broker broker-cf-user "<broker-password>" 
 cf service-brokers
 ~~~
 
-Tài khoản CLI cần quyền quản trị foundation phù hợp. cf create-service-broker lưu broker registration để Cloud Controller gọi broker. Tên đăng ký này khác tên service offering trong catalog.
+The CLI account requires appropriate foundation admin permissions. cf create-service-broker saves the broker registration so the Cloud Controller can call the broker. This registration name differs from the service offering name in the catalog.
 
-### 11.3. Cấp quyền service access và kiểm tra marketplace
+### 11.3. Enabling Service Access and Checking the Marketplace
 
 ~~~bash
 cf enable-service-access managed-postgresql --org product-team
 cf marketplace
 ~~~
 
-Cú pháp tùy chọn có thể khác theo phiên bản CF CLI; kiểm tra cf help enable-service-access trong môi trường mục tiêu.
+Option syntax may vary by CF CLI version; check cf help enable-service-access in your target environment.
 
-Nếu broker đã đăng ký nhưng service không xuất hiện trong marketplace, kiểm tra catalog và service access trước khi sửa lifecycle handler.
+If the broker is registered but the service does not appear in the marketplace, check the catalog and service access before modifying lifecycle handlers.
 
-### 11.4. Chạy lifecycle từ Cloud Foundry CLI
+### 11.4. Running the Lifecycle from the Cloud Foundry CLI
 
 ~~~bash
 cf create-service managed-postgresql basic orders-db
@@ -582,24 +582,24 @@ cf unbind-service orders-api orders-db
 cf delete-service orders-db
 ~~~
 
-Lệnh update minh họa yêu cầu platform và service plan hỗ trợ plan update; xác minh cú pháp CF CLI của phiên bản đang dùng. Không chạy các lệnh destructive trên dữ liệu production.
+The illustrative update command requires the platform and service plan to support plan updates; verify the CF CLI syntax for your version. Never run destructive commands against production data.
 
-Theo dõi operation bằng cf service và broker logs. Khi async operation vẫn đang chạy, không gửi lại create hoặc delete chỉ vì CLI chưa hiển thị trạng thái cuối.
+Monitor operations with cf service and broker logs. While an async operation is still running, do not re-send create or delete simply because the CLI has not yet displayed the final status.
 
-## 12. Tích hợp Kubernetes
+## 12. Kubernetes Integration
 
-Kubernetes core không cung cấp sẵn một OSB marketplace tương đương Cloud Foundry. Dự án Kubernetes Service Catalog cũ đã trở thành legacy và không nên được mặc định chọn cho cluster mới.
+Core Kubernetes does not ship with an OSB marketplace equivalent to Cloud Foundry. The old Kubernetes Service Catalog project is legacy and should not be chosen by default for new clusters.
 
-Nếu cần tích hợp broker OSB với Kubernetes, có thể xây một controller/operator được duy trì:
+If integrating an OSB broker with Kubernetes, you can build a maintained controller/operator:
 
-- CRD đại diện service instance và binding.
-- Controller gọi OSB API.
-- Status conditions phản ánh operation.
-- Secret được tạo trong namespace được phép.
-- Finalizer bảo đảm unbind/deprovision trước khi xóa object.
-- Retry, idempotency và reconciliation được lưu bền vững.
+- CRDs representing service instances and bindings.
+- Controller calling the OSB API.
+- Status conditions reflecting operations.
+- Secrets created in authorized namespaces.
+- Finalizers ensuring unbind/deprovision before deleting objects.
+- Retries, idempotency, and reconciliation persisted durably.
 
-Ví dụ CRD do tổ chức tự định nghĩa:
+Example organization-defined CRD:
 
 ~~~yaml
 apiVersion: platform.example.io/v1alpha1
@@ -618,118 +618,118 @@ status:
   operationId: provision-001
 ~~~
 
-Đây là API minh họa, không phải resource Kubernetes built-in. Controller cần bảo vệ broker credentials, xác minh tenant scope, lưu operation ID và tiếp tục reconcile sau restart.
+This is an illustrative API, not a built-in Kubernetes resource. The controller must protect broker credentials, verify tenant scope, persist operation IDs, and resume reconciliation after restarts.
 
-Một phương án khác là dùng Crossplane/provider hoặc operator chuyên biệt nếu chúng phù hợp backend. Service Binding Specification có thể giúp đưa binding data tới workload nhưng bản thân nó không thay thế provisioning/deprovisioning. Hãy phân biệt rõ controller nào sở hữu lifecycle và controller nào chỉ phân phối credentials.
+Another option is using Crossplane/providers or specialized operators if they fit the backend. The Service Binding Specification can help project binding data into workloads, though by itself it does not replace provisioning/deprovisioning. Clearly distinguish which controller owns lifecycle and which only distributes credentials.
 
-## 13. Kiểm thử toàn bộ capstone
+## 13. Testing the Entire Capstone
 
-### 13.1. Unit và contract tests
+### 13.1. Unit and Contract Tests
 
-- Catalog có ID ổn định và metadata đúng.
-- Plan validation từ chối plan không thuộc service.
-- Parameters validation từ chối dữ liệu sai.
-- Version negotiation từ chối OSB version không hỗ trợ.
-- Security trả 401 khi credentials sai.
-- Authorization từ chối tenant không sở hữu instance.
-- Provider adapter serialize/deserialize đúng contract.
+- Catalog has stable IDs and accurate metadata.
+- Plan validation rejects plans not belonging to the service.
+- Parameter validation rejects invalid data.
+- Version negotiation rejects unsupported OSB versions.
+- Security returns 401 on invalid credentials.
+- Authorization rejects tenants that do not own the instance.
+- Provider adapter serializes/deserializes per contract.
 
-### 13.2. Lifecycle integration tests
+### 13.2. Lifecycle Integration Tests
 
-| Test | Kết quả cần xác nhận |
+| Test | Outcome to Verify |
 |---|---|
-| Provision thành công | Một instance và một provider resource |
-| Provision gửi lại cùng request | Không tạo resource thứ hai |
-| Cùng instance ID nhưng payload khác | Conflict theo policy |
-| Provider timeout trước khi gửi request | Operation retry có giới hạn |
-| Provider tạo resource nhưng response mất | Lookup/reconciliation không tạo duplicate |
-| Async provision | 202, operation bền vững và last_operation đúng |
-| Worker restart | Operation tiếp tục sau restart |
-| Binding thành công | Credentials riêng được cấp |
-| Bind gửi lại | Không tạo principal trùng |
-| Unbind | Credential cũ bị revoke |
-| Update plan | Plan và backend configuration nhất quán |
-| Deprovision | Resource được thu hồi đúng một lần |
-| Caller sai tenant | Không có provider side effect |
+| Provision succeeds | One instance and one provider resource |
+| Resent identical provision | No second resource created |
+| Same instance ID with different payload | Conflict per policy |
+| Provider timeout before sending request | Bounded operation retries |
+| Provider creates resource but response lost | Lookup/reconciliation creates no duplicate |
+| Async provision | 202, durable operation, and accurate last_operation |
+| Worker restart | Operation resumes after restart |
+| Binding succeeds | Dedicated credentials issued |
+| Resent bind | No duplicate principal created |
+| Unbind | Old credentials revoked |
+| Plan update | Plan and backend configuration stay consistent |
+| Deprovision | Resource reclaimed exactly once |
+| Wrong-tenant caller | Zero provider side effects |
 
-### 13.3. End-to-end test trên platform
+### 13.3. End-to-End Platform Testing
 
-Trong foundation thử nghiệm:
+In a test foundation:
 
-1. Đăng ký broker.
-2. Kiểm tra catalog và marketplace.
-3. Tạo instance.
-4. Theo dõi operation.
-5. Bind application.
-6. Xác nhận application nhận credentials.
-7. Thử update plan.
-8. Unbind và xác nhận credential cũ không còn dùng được.
-9. Deprovision và xác nhận provider resource đã bị xóa.
-10. Kiểm tra audit, logs và metrics.
+1. Register the broker.
+2. Check the catalog and marketplace.
+3. Create an instance.
+4. Monitor the operation.
+5. Bind an application.
+6. Verify the application receives credentials.
+7. Test a plan update.
+8. Unbind and verify old credentials no longer work.
+9. Deprovision and verify the provider resource was deleted.
+10. Inspect audits, logs, and metrics.
 
-Test end-to-end cần dùng resource và dữ liệu riêng. Có thể dùng provider sandbox hoặc fake provider có state để không ảnh hưởng dịch vụ thật.
+End-to-end tests must use isolated resources and data. Use a provider sandbox or stateful fake provider so real services remain untouched.
 
-## 14. Quan sát và vận hành
+## 14. Observability and Operations
 
-Một broker có thể trả đúng HTTP response nhưng vẫn có operation mắc kẹt hoặc backend resource mồ côi. Cần theo dõi cả API và lifecycle.
+A broker can return valid HTTP responses while still leaving stuck operations or orphaned backend resources. Monitor both the API and the lifecycle.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| broker_osb_requests_total | Request OSB theo endpoint/status |
-| broker_provision_duration_seconds | Thời gian provision |
-| broker_operation_age_seconds | Tuổi operation chưa hoàn tất |
-| broker_operation_failed_total | Operation thất bại |
-| broker_provider_requests_total | Request provider theo status |
-| broker_provider_timeout_total | Timeout provider |
-| broker_binding_revoke_failure_total | Lỗi thu hồi binding |
-| broker_orphan_resource_total | Resource backend không còn mapping hợp lệ |
+| broker_osb_requests_total | OSB requests by endpoint/status |
+| broker_provision_duration_seconds | Provision duration |
+| broker_operation_age_seconds | Age of incomplete operations |
+| broker_operation_failed_total | Failed operations |
+| broker_provider_requests_total | Provider requests by status |
+| broker_provider_timeout_total | Provider timeouts |
+| broker_binding_revoke_failure_total | Binding revocation failures |
+| broker_orphan_resource_total | Backend resources lacking valid mappings |
 
-Log nên chứa correlation ID, operation ID, instance ID đã được kiểm soát, platform ID và error category. Không dùng credentials, password hoặc tenant ID không giới hạn làm metric label.
+Logs should contain correlation ID, operation ID, controlled instance ID, platform ID, and error category. Never use credentials, passwords, or unbounded tenant IDs as metric labels.
 
-Thiết lập cảnh báo cho operation quá hạn, tỷ lệ provider timeout tăng, lỗi 401/403/412 bất thường và binding revoke thất bại.
+Set up alerts for overdue operations, rising provider timeout rates, anomalous 401/403/412 errors, and binding revocation failures.
 
-## 15. Triển khai và nâng cấp an toàn
+## 15. Safe Deployment and Upgrades
 
-Khi phát hành phiên bản broker mới:
+When releasing a new broker version:
 
-- Giữ service ID và plan ID ổn định.
-- Không đổi schema theo cách làm request cũ mất hiệu lực nếu chưa có migration.
-- Đảm bảo worker và API server cùng hiểu operation record version.
-- Rollout code và cấu hình capability nhất quán giữa replica.
-- Giữ handler deprovision/unbind cho tài nguyên đã tạo từ release cũ.
-- Không tắt provider adapter cũ khi còn instance phụ thuộc.
-- Có backup database và quy trình restore.
-- Kiểm tra catalog từ platform sau rollout.
+- Keep service IDs and plan IDs stable.
+- Do not break schema compatibility for older requests without migrations.
+- Ensure workers and API servers understand the same operation record version.
+- Roll out code and capability configuration consistently across replicas.
+- Keep deprovision/unbind handlers working for resources created by earlier releases.
+- Never turn off an old provider adapter while instances still depend on it.
+- Maintain database backups and restore procedures.
+- Verify the catalog from the platform after rollout.
 
-Nếu feature mới chưa sẵn sàng trên mọi replica, giữ feature flag tắt cho đến khi handler, provider và worker đều được triển khai. Không để một replica quảng bá capability mà replica khác từ chối.
+If a new feature is not yet ready across all replicas, keep its feature flag disabled until handlers, providers, and workers are all deployed. Never let one replica advertise a capability that another replica rejects.
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance Checklist
 
-- [ ] Broker khởi động và health check hoạt động.
-- [ ] TLS và platform authentication được cấu hình.
-- [ ] Catalog trả service/plan IDs ổn định.
-- [ ] Catalog metadata phản ánh capability thực tế.
-- [ ] Cloud Foundry đăng ký được broker.
-- [ ] Service access và marketplace hoạt động.
-- [ ] Provision tạo đúng một backend resource.
-- [ ] Async operation được lưu bền vững.
-- [ ] Worker tiếp tục operation sau restart.
-- [ ] Last operation trả trạng thái chính xác.
-- [ ] Idempotency ngăn duplicate khi retry.
-- [ ] Binding tạo credential riêng.
-- [ ] Unbind revoke credential cũ.
-- [ ] Update kiểm tra plan và quota.
-- [ ] Deprovision thu hồi resource đúng owner.
-- [ ] Request trái quyền không tạo side effect.
-- [ ] Error response không làm lộ secret.
-- [ ] Logs, metrics và audit hỗ trợ điều tra.
-- [ ] Test provider timeout, 429/5xx, connection reset và unknown outcome.
-- [ ] Có quy trình backup, rollback và nâng cấp.
+- [ ] Broker boots and health checks pass.
+- [ ] TLS and platform authentication are configured.
+- [ ] Catalog returns stable service/plan IDs.
+- [ ] Catalog metadata reflects actual capabilities.
+- [ ] Cloud Foundry can register the broker.
+- [ ] Service access and marketplace work.
+- [ ] Provisioning creates exactly one backend resource.
+- [ ] Async operations are durably persisted.
+- [ ] Workers resume operations after restarts.
+- [ ] Last operation returns accurate status.
+- [ ] Idempotency prevents duplicates on retries.
+- [ ] Binding creates dedicated credentials.
+- [ ] Unbinding revokes old credentials.
+- [ ] Updates validate plans and quotas.
+- [ ] Deprovisioning reclaims owner-verified resources.
+- [ ] Unauthorized requests trigger zero side effects.
+- [ ] Error responses leak no secrets.
+- [ ] Logs, metrics, and audits support investigations.
+- [ ] Tests cover provider timeouts, 429/5xx, connection resets, and unknown outcomes.
+- [ ] Backup, rollback, and upgrade procedures exist.
 
-## Kết luận
+## Conclusion
 
-Capstone đưa toàn bộ kiến thức Spring Cloud Service Broker vào một quy trình có thể triển khai: thiết kế catalog, đăng ký broker với platform, provision service instance, theo dõi async operation, bind workload, update plan, unbind và deprovision. Broker phải lưu trạng thái bền vững, dùng idempotency để chịu được retry, xác minh platform/tenant ownership và bảo vệ credentials trên cả hai đường platform-to-broker và broker-to-provider.
+This capstone brings all Spring Cloud Service Broker knowledge into a deployable workflow: designing a catalog, registering the broker with a platform, provisioning service instances, tracking async operations, binding workloads, updating plans, unbinding, and deprovisioning. The broker must persist state durably, use idempotency to withstand retries, verify platform/tenant ownership, and protect credentials across both platform-to-broker and broker-to-provider paths.
 
-Cloud Foundry cung cấp luồng đăng ký và marketplace phù hợp để kiểm thử OSB API end-to-end. Với Kubernetes, hãy dùng controller/operator hoặc provider integration được duy trì để quản lý lifecycle và binding; không phụ thuộc mặc định vào Kubernetes Service Catalog legacy. Khi mọi operation có state rõ ràng, side effect có thể phục hồi và lifecycle được kiểm thử trên platform thật, service broker mới sẵn sàng cho môi trường vận hành.
+Cloud Foundry provides a natural registration and marketplace flow for testing the OSB API end-to-end. For Kubernetes, use a maintained controller/operator or provider integration to manage lifecycles and bindings rather than defaulting to the legacy Kubernetes Service Catalog. Only when every operation has explicit state, recoverable side effects, and lifecycle testing on a real platform is a service broker ready for operations.

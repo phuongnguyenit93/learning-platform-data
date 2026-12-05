@@ -1,58 +1,58 @@
-# Phân biệt imperative, asynchronous và reactive API của driver
+# Distinguishing Driver Imperative, Asynchronous, and Reactive APIs
 
-Khi ứng dụng truy cập Neo4j, cách gọi database ảnh hưởng trực tiếp đến cách luồng xử lý chờ kết quả, tiêu thụ record và quản lý tài nguyên. Neo4j Java Driver cung cấp API đồng bộ (imperative), API bất đồng bộ (asynchronous) và API reactive. Spring Data Neo4j (SDN) xây dựng hai mô hình truy cập ở cấp Spring: imperative và reactive.
+When an application accesses Neo4j, how it invokes the database directly affects how the processing thread waits for results, consumes records, and manages resources. The Neo4j Java Driver provides a synchronous (imperative) API, an asynchronous API, and a reactive API. Spring Data Neo4j (SDN) builds two access models at the Spring level: imperative and reactive.
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa:
+These three concepts are related, not synonymous:
 
-- **Imperative** gọi thao tác và chờ kết quả ngay trên luồng hiện tại. API trả về entity, danh sách hoặc kết quả thông thường.
-- **Asynchronous** khởi chạy thao tác không chặn và biểu diễn kết quả tương lai bằng CompletionStage hoặc CompletableFuture. Mã ứng dụng kết hợp các callback hoặc stage để xử lý khi thao tác hoàn tất.
-- **Reactive** mô tả một chuỗi xử lý bằng Publisher. Consumer yêu cầu dữ liệu theo nhu cầu; driver điều tiết việc lấy record để hỗ trợ backpressure.
+- **Imperative** invokes an operation and waits for the result immediately on the current thread. The API returns entities, lists, or regular values.
+- **Asynchronous** starts a non-blocking operation and represents the future result with `CompletionStage` or `CompletableFuture`. Application code composes callbacks or stages to handle completion.
+- **Reactive** describes a processing pipeline using a `Publisher`. The consumer requests data on demand; the driver regulates record fetching to support backpressure.
 
-Trong SDN, mô hình reactive dùng Project Reactor với Mono và Flux, cùng ReactiveNeo4jRepository, ReactiveNeo4jTemplate và ReactiveNeo4jClient. API asynchronous của Driver không có một bộ repository Spring Data riêng tương đương. Vì vậy, khi nói đến truy cập reactive trong SDN, trọng tâm là Reactive Streams và Reactor.
+In SDN, the reactive model uses Project Reactor with `Mono` and `Flux`, alongside `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate`, and `ReactiveNeo4jClient`. The Driver's asynchronous API does not have an equivalent dedicated set of Spring Data repositories. Therefore, when talking about reactive access in SDN, the focus is on Reactive Streams and Reactor.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thao tác đồng bộ, bất đồng bộ và reactive.
-- Chọn Session, AsyncSession hoặc ReactiveSession của Neo4j Java Driver.
-- Nhận biết CompletionStage, Mono, Flux và Publisher.
-- Khai báo reactive repository và xử lý kết quả theo chuỗi Reactor.
-- Dùng ReactiveNeo4jTemplate và ReactiveNeo4jClient cho truy vấn tùy chỉnh.
-- Cấu hình ReactiveNeo4jTransactionManager và phối hợp nhiều thao tác trong transaction reactive.
-- Tránh block, subscribe thủ công và rò rỉ session trong pipeline reactive.
+- Distinguish between synchronous, asynchronous, and reactive operations.
+- Choose between `Session`, `AsyncSession`, or `ReactiveSession` of the Neo4j Java Driver.
+- Recognize `CompletionStage`, `Mono`, `Flux`, and `Publisher`.
+- Declare reactive repositories and process results using Reactor pipelines.
+- Use `ReactiveNeo4jTemplate` and `ReactiveNeo4jClient` for custom queries.
+- Configure `ReactiveNeo4jTransactionManager` and coordinate multiple operations in a reactive transaction.
+- Avoid blocking, manual subscribing, and session leaks in reactive pipelines.
 
-## 1. Ba mô hình xử lý kết quả
+## 1. Three Result-Processing Models
 
-Giả sử ứng dụng cần tìm tất cả người dùng ở một thành phố. Cả ba mô hình đều có thể gửi cùng một câu Cypher, nhưng cách nhận kết quả khác nhau:
+Suppose an application needs to find all people in a city. All three models can send the same Cypher query, but how they receive the results differs:
 
 ~~~mermaid
 flowchart TD
-    Q["MATCH Person theo city"] --> I["Imperative"]
+    Q["MATCH Person by city"] --> I["Imperative"]
     Q --> A["Asynchronous"]
     Q --> R["Reactive"]
-    I --> I1["Chờ kết quả trên luồng gọi"]
+    I --> I1["Wait for result on calling thread"]
     I1 --> I2["List<Person>"]
-    A --> A1["Tiếp tục công việc khác"]
+    A --> A1["Continue other work"]
     A1 --> A2["CompletionStage / CompletableFuture"]
-    R --> R1["Publisher chờ subscriber"]
+    R --> R1["Publisher awaits subscriber"]
     R1 --> R2["Flux<Person>"]
-    R2 --> R3["Consumer yêu cầu record theo nhu cầu"]
+    R2 --> R3["Consumer requests records on demand"]
 ~~~
 
-| Tiêu chí | Imperative | Asynchronous | Reactive |
+| Criterion | Imperative | Asynchronous | Reactive |
 |---|---|---|---|
-| Kiểu API Driver | Session | AsyncSession | ReactiveSession |
-| Kiểu kết quả phổ biến | Giá trị trực tiếp, List, Record | CompletionStage, CompletableFuture | Publisher, Mono, Flux |
-| Cách xử lý | Gọi rồi chờ | Kết hợp stage/callback | Khai báo chuỗi operator |
-| Luồng gọi có bị chờ I/O? | Có | Không cần chờ tại lời gọi | Không cần chờ tại lời gọi |
-| Điều tiết tốc độ nhận record | Driver quản lý việc lấy và buffer theo API đồng bộ | Xử lý cursor bất đồng bộ | Consumer điều khiển demand; driver hỗ trợ backpressure |
-| Tích hợp SDN | Neo4jRepository, Neo4jTemplate, Neo4jClient | Không có bộ async repository riêng trong SDN | ReactiveNeo4jRepository, ReactiveNeo4jTemplate, ReactiveNeo4jClient |
-| Phù hợp khi | Ứng dụng Spring MVC hoặc luồng xử lý tuần tự | Cần phối hợp các tác vụ không chặn qua CompletionStage | Ứng dụng dùng Reactive Streams từ đầu đến cuối |
+| Driver API type | Session | AsyncSession | ReactiveSession |
+| Common result types | Direct value, List, Record | CompletionStage, CompletableFuture | Publisher, Mono, Flux |
+| Processing style | Call and wait | Compose stages/callbacks | Declare operator chains |
+| Does the calling thread block on I/O? | Yes | Does not block at the call site | Does not block at the call site |
+| Record delivery rate control | Driver manages fetching and buffering via sync API | Async cursor handling | Consumer controls demand; driver supports backpressure |
+| SDN integration | Neo4jRepository, Neo4jTemplate, Neo4jClient | No separate async repository suite in SDN | ReactiveNeo4jRepository, ReactiveNeo4jTemplate, ReactiveNeo4jClient |
+| Best suited when | Spring MVC apps or sequential processing flows | Coordinating non-blocking tasks via CompletionStage | End-to-end Reactive Streams applications |
 
-API reactive không mặc nhiên làm một câu Cypher chạy nhanh hơn. Nó thay đổi cách ứng dụng sử dụng tài nguyên khi chờ I/O và tiêu thụ kết quả. Tốc độ thực tế vẫn phụ thuộc vào kế hoạch Cypher, index, số lượng record, độ trễ mạng và công việc xử lý sau truy vấn.
+The reactive API does not inherently make a single Cypher query execute faster. It changes how the application utilizes resources while waiting for I/O and consuming results. Actual throughput still depends on the Cypher execution plan, indexes, record count, network latency, and post-query processing work.
 
-## 2. Imperative: gọi và nhận kết quả trực tiếp
+## 2. Imperative: Calling and Receiving Results Directly
 
-API đồng bộ của Java Driver sử dụng Session. Khi gọi query và đọc kết quả, luồng hiện tại chờ cho đến khi driver nhận được dữ liệu cần thiết.
+The Java Driver's synchronous API uses `Session`. When executing a query and reading results, the current thread waits until the driver receives the required data.
 
 ~~~java
 import java.util.List;
@@ -78,15 +78,15 @@ public List<String> findPersonNames(Driver driver, String city) {
 }
 ~~~
 
-Ví dụ dùng managed read transaction của Driver. Session được đóng bằng try-with-resources sau khi công việc hoàn tất. Giá trị trả về là List<String>; phương thức chỉ trả quyền điều khiển cho caller sau khi thao tác đọc đã xong.
+This example uses the Driver's managed read transaction. The session is closed with try-with-resources once the work finishes. The return value is `List<String>`; the method returns control to the caller only after the read operation completes.
 
-Ở cấp SDN, mô hình imperative thường dùng:
+At the SDN level, the imperative model typically uses:
 
-- Neo4jRepository với các phương thức trả entity, Optional hoặc collection.
-- Neo4jTemplate với các phương thức trả entity hoặc List.
-- Neo4jClient với kết quả được lấy theo API đồng bộ.
+- `Neo4jRepository` with methods returning entities, `Optional`, or collections.
+- `Neo4jTemplate` with methods returning entities or `List`.
+- `Neo4jClient` with results retrieved via the synchronous API.
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 import java.util.List;
@@ -103,13 +103,13 @@ public interface PersonRepository
 }
 ~~~
 
-Mô hình imperative đơn giản để đọc và gỡ lỗi. Điểm cần cân nhắc là mỗi thao tác I/O sẽ giữ luồng gọi trong thời gian chờ kết quả. Trong ứng dụng có nhiều request đồng thời, số luồng chờ database là một yếu tố cần quản lý.
+The imperative model is straightforward to read and debug. The trade-off is that each I/O operation holds the calling thread while waiting for results. In applications with high concurrency, the number of threads waiting on the database becomes a resource factor to manage.
 
-## 3. Asynchronous: dùng CompletionStage với AsyncSession
+## 3. Asynchronous: Using CompletionStage with AsyncSession
 
-API asynchronous của Neo4j Java Driver sử dụng AsyncSession. Các thao tác như chạy truy vấn hoặc thực thi transaction trả về CompletionStage. Mã gọi có thể tiếp tục công việc khác và kết hợp các stage bằng thenApply, thenCompose hoặc whenComplete.
+The Neo4j Java Driver's asynchronous API uses `AsyncSession`. Operations such as running a query or executing a transaction return a `CompletionStage`. Calling code can proceed with other work and compose stages using `thenApply`, `thenCompose`, or `whenComplete`.
 
-Ví dụ dưới đây chạy một truy vấn đọc và xử lý record khi cursor sẵn sàng:
+The example below runs a read query and processes records as the cursor becomes ready:
 
 ~~~java
 import java.util.ArrayList;
@@ -151,42 +151,42 @@ public CompletionStage<List<String>> findPeople(Driver driver, String city) {
 }
 ~~~
 
-Các điểm cần chú ý:
+Key points to note:
 
-- AsyncSession được tạo bằng Driver với kiểu session AsyncSession.
-- executeReadAsync chạy transaction đọc được quản lý bởi Driver.
-- runAsync trả về CompletionStage chứa cursor kết quả.
-- forEachAsync xử lý record khi cursor cung cấp dữ liệu; ví dụ gom tên vào một danh sách cục bộ để trả về sau transaction.
-- Session cần được đóng bằng closeAsync khi chuỗi công việc hoàn tất, kể cả khi có lỗi; ví dụ chờ luôn stage đóng session trước khi trả kết quả.
+- `AsyncSession` is created from `Driver` with the `AsyncSession` session type.
+- `executeReadAsync` runs a Driver-managed read transaction.
+- `runAsync` returns a `CompletionStage` containing the result cursor.
+- `forEachAsync` processes records as the cursor supplies data; the example collects names into a local list to return after the transaction.
+- The session must be closed via `closeAsync` when the work chain finishes, even on error; the example awaits the session-closing stage before returning the result.
 
-Không gọi get() hoặc join() trên CompletableFuture ngay trong luồng xử lý nếu mục tiêu là tránh chờ đồng bộ; các lời gọi đó sẽ biến thao tác asynchronous thành chờ blocking. Hãy kết hợp stage bằng thenApply, thenCompose, exceptionally hoặc whenComplete.
+Do not call `get()` or `join()` on a `CompletableFuture` on the processing thread if your goal is to avoid synchronous waiting; those calls turn an asynchronous operation into a blocking wait. Compose stages using `thenApply`, `thenCompose`, `exceptionally`, or `whenComplete` instead.
 
-Asynchronous không đồng nghĩa với reactive. CompletionStage biểu diễn một kết quả tương lai, nhưng không cung cấp hợp đồng demand theo Reactive Streams để consumer yêu cầu từng lượng record. Driver có API cursor bất đồng bộ để xử lý kết quả theo từng record; tuy vậy, kiểu composition vẫn là CompletionStage và callback.
+Asynchronous does not mean reactive. `CompletionStage` represents a future result, but does not provide a Reactive Streams demand contract allowing consumers to request specific numbers of records. The Driver provides an asynchronous cursor API for per-record processing; however, the composition model remains `CompletionStage` and callbacks.
 
-Trong Java 21 trở lên, tài liệu Neo4j cũng đề cập async API như một lựa chọn phù hợp với virtual threads. Khi chọn mô hình, hãy cân nhắc cả cấu trúc ứng dụng và khả năng vận hành thay vì chỉ dựa vào nhãn non-blocking.
+In Java 21 and later, Neo4j documentation also notes the async API as a fitting option alongside virtual threads. When choosing a model, consider both application architecture and operational characteristics rather than relying solely on the non-blocking label.
 
-Các transaction function được quản lý như **executeReadAsync** và **executeWriteAsync** có thể được Driver chạy lại khi gặp lỗi tạm thời. Vì vậy, tránh thực hiện side effect bên ngoài database bên trong callback, chẳng hạn gửi email hoặc phát message không có cơ chế chống trùng. Hãy thực hiện sau khi transaction hoàn tất hoặc thiết kế thao tác có tính idempotent.
+Managed transaction functions like **executeReadAsync** and **executeWriteAsync** may be retried by the Driver upon transient errors. Therefore, avoid performing side effects outside the database inside callbacks, such as sending emails or publishing messages without deduplication. Perform them after the transaction completes or design the operations to be idempotent.
 
-## 4. Reactive: mô tả luồng dữ liệu bằng Publisher
+## 4. Reactive: Describing Data Streams with Publisher
 
-Reactive API của Neo4j Java Driver sử dụng ReactiveSession và trả về Publisher theo Reactive Streams. Trong hệ sinh thái Spring, Project Reactor cung cấp hai kiểu thường dùng:
+The Neo4j Java Driver's Reactive API uses `ReactiveSession` and returns a Reactive Streams `Publisher`. In the Spring ecosystem, Project Reactor provides two commonly used types:
 
-Driver có hai biến thể reactive: package **org.neo4j.driver.reactivestreams** triển khai Reactive Streams và tích hợp với Reactor; package **org.neo4j.driver.reactive** dùng Java Flow API như **Flow.Publisher**. SDN sử dụng mô hình Reactive Streams/Project Reactor trong các API reactive của Spring.
+The Driver has two reactive variants: the **org.neo4j.driver.reactivestreams** package implements Reactive Streams and integrates with Reactor; the **org.neo4j.driver.reactive** package uses the Java Flow API such as **Flow.Publisher**. SDN uses the Reactive Streams/Project Reactor model in its Spring reactive APIs.
 
-| Kiểu | Số phần tử | Ý nghĩa |
+| Type | Element Count | Meaning |
 |---|---:|---|
-| Mono<T> | 0 hoặc 1 | Một kết quả hoặc không có kết quả |
-| Flux<T> | 0 đến nhiều | Một luồng kết quả có thể gồm nhiều phần tử |
+| Mono<T> | 0 or 1 | A single result or no result |
+| Flux<T> | 0 to many | A stream of results that may contain multiple elements |
 
-Ví dụ, một người theo email phù hợp với Mono<Person>; danh sách người theo thành phố phù hợp với Flux<Person>.
+For example, finding a person by email fits `Mono<Person>`; a list of people by city fits `Flux<Person>`.
 
-Một Publisher chỉ mô tả công việc cần thực hiện. Query reactive chỉ bắt đầu khi có subscriber đăng ký. Trong WebFlux, framework thường subscribe cho ứng dụng khi xử lý request. Trong test, StepVerifier có thể subscribe và kiểm tra tín hiệu.
+A `Publisher` only describes the work to be done. A reactive query only begins executing when a subscriber subscribes. In WebFlux, the framework typically subscribes on the application's behalf when handling requests. In tests, `StepVerifier` can subscribe and assert signals.
 
-Reactive Streams có cơ chế backpressure. Consumer phát tín hiệu demand để cho biết nó sẵn sàng nhận bao nhiêu phần tử; driver điều tiết việc yêu cầu record từ server theo tốc độ tiêu thụ. Điều này hữu ích khi kết quả lớn hoặc xử lý từng record mất thời gian, vì ứng dụng không phải nhận và giữ trước toàn bộ kết quả.
+Reactive Streams includes a backpressure mechanism. The consumer emits demand signals indicating how many elements it is ready to receive; the driver throttles record requests from the server to match the consumption rate. This is useful when result sets are large or per-record processing takes time, because the application does not have to receive and buffer the entire result set upfront.
 
-## 5. Dùng ReactiveNeo4jRepository
+## 5. Using ReactiveNeo4jRepository
 
-SDN cung cấp ReactiveNeo4jRepository cho mô hình reactive. Interface này kế thừa các hợp đồng reactive của Spring Data, bao gồm ReactiveCrudRepository, ReactiveSortingRepository và ReactiveQueryByExampleExecutor.
+SDN provides `ReactiveNeo4jRepository` for the reactive model. This interface extends Spring Data's reactive contracts, including `ReactiveCrudRepository`, `ReactiveSortingRepository`, and `ReactiveQueryByExampleExecutor`.
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -203,16 +203,16 @@ public interface ReactivePersonRepository
 }
 ~~~
 
-Các phương thức kế thừa cũng trả về kiểu reactive:
+Inherited methods also return reactive types:
 
-- findById(id) trả Mono<Person>.
-- findAll() trả Flux<Person>.
-- save(person) trả Mono<Person>.
-- saveAll(entities) trả Flux<Person>.
-- deleteById(id) trả Mono<Void>.
-- count() trả Mono<Long>.
+- `findById(id)` returns `Mono<Person>`.
+- `findAll()` returns `Flux<Person>`.
+- `save(person)` returns `Mono<Person>`.
+- `saveAll(entities)` returns `Flux<Person>`.
+- `deleteById(id)` returns `Mono<Void>`.
+- `count()` returns `Mono<Long>`.
 
-Ví dụ service tìm kiếm theo thành phố:
+Service example searching by city:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -239,13 +239,13 @@ public class PersonQueryService {
 }
 ~~~
 
-Phương thức trả Flux cho caller. Không cần gọi subscribe() trong service và không cần chuyển kết quả thành List chỉ để trả cho controller. Nếu controller WebFlux trả Flux<PersonSummary>, framework có thể tiêu thụ luồng dữ liệu theo mô hình reactive.
+The method returns a `Flux` to the caller. There is no need to call `subscribe()` inside the service, and no need to collect the result into a `List` just to return it to a controller. When a WebFlux controller returns `Flux<PersonSummary>`, the framework can consume the stream reactively.
 
-## 6. Kết hợp nhiều thao tác bằng Reactor
+## 6. Combining Multiple Operations with Reactor
 
-Trong mô hình imperative, mã thường gọi repository, nhận entity rồi tiếp tục gọi thao tác tiếp theo. Trong reactive, hãy nối các Publisher bằng operator như flatMap, map, then, zip hoặc switchIfEmpty.
+In the imperative model, code typically calls a repository, receives an entity, and then proceeds to the next call. In reactive code, chain `Publisher`s using operators such as `flatMap`, `map`, `then`, `zip`, or `switchIfEmpty`.
 
-Ví dụ tạo hồ sơ rồi ghi một sự kiện bằng ReactiveNeo4jClient:
+Example creating a profile and then recording an event using `ReactiveNeo4jClient`:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -286,22 +286,22 @@ public class PersonRegistrationService {
 }
 ~~~
 
-Luồng này có các bước:
+This flow has the following steps:
 
-1. save(person) phát ra Mono<Person>.
-2. flatMap nhận entity đã lưu và tạo Publisher cho truy vấn ghi sự kiện.
-3. run() trả Mono<ResultSummary>; thao tác ghi chỉ chạy khi có subscriber.
-4. thenReturn(saved) đợi truy vấn sự kiện hoàn tất rồi phát lại entity.
+1. `save(person)` emits `Mono<Person>`.
+2. `flatMap` receives the saved entity and constructs a `Publisher` for the event-writing query.
+3. `run()` returns `Mono<ResultSummary>`; the write operation only runs when subscribed.
+4. `thenReturn(saved)` waits for the event query to finish and then re-emits the entity.
 
-Vì phương thức được đánh dấu Transactional và trả về Mono, Spring có thể quản lý transaction reactive bao quanh toàn bộ chuỗi. Nếu thao tác ghi sự kiện lỗi và lỗi thoát ra khỏi chuỗi, transaction có thể rollback cả node Person vừa lưu.
+Because the method is annotated with `@Transactional` and returns a `Mono`, Spring can manage a reactive transaction wrapping the entire chain. If the event-writing operation fails and the error propagates out of the chain, the transaction can roll back the saved `Person` node as well.
 
-Không gọi subscribe() bên trong register(). Nếu tự subscribe, chuỗi ghi sự kiện sẽ tách khỏi Publisher mà Spring đang quản lý; transaction có thể hoàn tất trước khi công việc tách rời kết thúc và lỗi không được truyền về caller.
+Do not call `subscribe()` inside `register()`. Manually subscribing detaches the event-writing chain from the `Publisher` managed by Spring; the transaction might complete before the detached work finishes, and errors would not propagate back to the caller.
 
-## 7. Dùng ReactiveNeo4jTemplate cho truy vấn entity
+## 7. Using ReactiveNeo4jTemplate for Entity Queries
 
-ReactiveNeo4jTemplate là phiên bản reactive của template SDN. Nó cung cấp thao tác với entity đã ánh xạ mà không bắt buộc phải khai báo repository riêng cho từng loại node.
+`ReactiveNeo4jTemplate` is the reactive counterpart of SDN's template. It provides operations on mapped entities without requiring a separate repository declaration for every node type.
 
-Ví dụ tìm tất cả người trong một thành phố bằng Cypher:
+Example finding all people in a city using Cypher:
 
 ~~~java
 import java.util.Map;
@@ -335,9 +335,9 @@ public class PersonTemplateService {
 }
 ~~~
 
-Một số kiểu kết quả thường gặp của template:
+Common template return types:
 
-| Phương thức | Kiểu trả về |
+| Method | Return Type |
 |---|---|
 | findById(id, Person.class) | Mono<Person> |
 | findAll(Person.class) | Flux<Person> |
@@ -347,11 +347,11 @@ Một số kiểu kết quả thường gặp của template:
 | count(Person.class) | Mono<Long> |
 | deleteById(id, Person.class) | Mono<Void> |
 
-Các thao tác đều trả Publisher. Đừng giả định rằng chỉ cần gọi phương thức là truy vấn đã được gửi tới Neo4j.
+All operations return a `Publisher`. Do not assume that merely invoking the method sends the query to Neo4j.
 
-## 8. Kiểm thử Publisher với StepVerifier
+## 8. Testing Publishers with StepVerifier
 
-Không cần gọi block() để kiểm tra kết quả trong unit test. Reactor Test cung cấp StepVerifier để subscribe, phát tín hiệu demand và xác minh các phần tử cũng như trạng thái hoàn tất:
+You do not need to call `block()` to verify results in unit tests. Reactor Test provides `StepVerifier` to subscribe, signal demand, and assert emitted elements as well as completion states:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -378,11 +378,11 @@ class ReactivePersonRepositoryTests {
 }
 ~~~
 
-Ví dụ giả định dữ liệu test có đúng hai người ở thành phố Đà Nẵng. Trong test thực tế, hãy chuẩn bị dữ liệu xác định trước khi xác minh số phần tử. StepVerifier cũng hỗ trợ kiểm tra lỗi bằng **expectError** hoặc **expectErrorMatches**.
+This example assumes the test data contains exactly two people in Da Nang. In real tests, prepare deterministic fixture data before asserting element counts. `StepVerifier` also supports error verification via **expectError** or **expectErrorMatches**.
 
-## 9. Dùng ReactiveNeo4jClient cho kết quả tùy chỉnh
+## 9. Using ReactiveNeo4jClient for Custom Results
 
-ReactiveNeo4jClient phù hợp khi truy vấn trả về scalar, map hoặc DTO thay vì entity graph. Ví dụ, đọc tên người theo thành phố:
+`ReactiveNeo4jClient` is suitable when a query returns scalars, maps, or DTOs instead of entity graphs. For example, reading person names by city:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -416,13 +416,13 @@ public class PersonReadClient {
 }
 ~~~
 
-all() trả Flux với tất cả record. first() trả Mono chứa record đầu tiên nếu có. one() yêu cầu chính xác một record và phát lỗi nếu có nhiều hơn một. Với lệnh ghi không cần đọc record, dùng run() để nhận Mono<ResultSummary>.
+`all()` returns a `Flux` of all records. `first()` returns a `Mono` containing the first record if present. `one()` requires exactly one record and emits an error if more than one is returned. For write statements that do not read records, use `run()` to obtain `Mono<ResultSummary>`.
 
-ReactiveNeo4jClient chỉ thực thi truy vấn khi Publisher được subscribe. Vì vậy, có thể tạo Publisher trong service, kết hợp nó với thao tác khác và trả về caller mà không chặn luồng.
+`ReactiveNeo4jClient` only executes the query when the `Publisher` is subscribed to. Therefore, you can build a `Publisher` in a service, compose it with other operations, and return it to the caller without blocking the thread.
 
-## 10. Cấu hình reactive transaction manager
+## 10. Configuring the Reactive Transaction Manager
 
-Spring Boot tự cấu hình truy cập Neo4j reactive khi Project Reactor có trên classpath. Tuy nhiên, tài liệu Spring Boot hiện hành lưu ý ReactiveTransactionManager không được tự cấu hình trong ứng dụng reactive. Nếu cần dùng transaction annotation hoặc reactive transaction template, hãy khai báo ReactiveNeo4jTransactionManager.
+Spring Boot auto-configures reactive Neo4j access when Project Reactor is on the classpath. However, current Spring Boot documentation notes that `ReactiveTransactionManager` is not auto-configured in reactive applications. If you need transaction annotations or a reactive transaction template, declare a `ReactiveNeo4jTransactionManager`.
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -450,9 +450,9 @@ public class ReactiveNeo4jTransactionConfiguration {
 }
 ~~~
 
-Trong cấu hình này, transaction manager sử dụng Driver và database selection provider do Spring quản lý. Reactive repository mặc định tìm bean transaction manager tên reactiveTransactionManager; có thể chỉ định tên bean khác bằng transactionManagerRef trong EnableReactiveNeo4jRepositories.
+In this configuration, the transaction manager uses the Spring-managed `Driver` and database selection provider. Reactive repositories look for a transaction manager bean named `reactiveTransactionManager` by default; you can specify a different bean name using `transactionManagerRef` in `EnableReactiveNeo4jRepositories`.
 
-Nếu không dùng Spring Boot, SDN cung cấp AbstractReactiveNeo4jConfig để thiết lập reactive infrastructure. Có thể kế thừa lớp này, cung cấp Driver, bật EnableReactiveNeo4jRepositories và EnableTransactionManagement. Cấu hình trừu tượng tạo các bean reactive cần thiết như ReactiveNeo4jClient, ReactiveNeo4jTemplate và ReactiveNeo4jTransactionManager theo Driver được cung cấp.
+If you are not using Spring Boot, SDN provides `AbstractReactiveNeo4jConfig` to set up the reactive infrastructure. You can extend this class, provide a `Driver`, and enable `EnableReactiveNeo4jRepositories` and `EnableTransactionManagement`. The abstract configuration creates the required reactive beans such as `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate`, and `ReactiveNeo4jTransactionManager` based on the provided `Driver`.
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -481,13 +481,13 @@ public class Neo4jReactiveConfiguration extends AbstractReactiveNeo4jConfig {
 }
 ~~~
 
-Không tạo thêm Driver hoặc ReactiveNeo4jClient riêng nếu không có nhu cầu cấu hình khác biệt. Repository, template, client và transaction manager cần dùng chung hạ tầng Driver phù hợp để tham gia đúng transaction.
+Do not create extra standalone `Driver` or `ReactiveNeo4jClient` instances unless you have distinct configuration needs. Repositories, templates, clients, and the transaction manager must share the appropriate `Driver` infrastructure to participate in the same transactions properly.
 
-## 11. Transaction reactive hoạt động theo Reactor Context
+## 11. Reactive Transactions Propagate via Reactor Context
 
-Transaction imperative của Spring thường gắn với thread thực thi. Transaction reactive được truyền qua Reactor Context. Vì vậy, một chuỗi Publisher có thể chuyển qua scheduler mà vẫn giữ ngữ cảnh transaction nếu tiếp tục nằm trong cùng pipeline Reactor.
+Spring's imperative transactions are typically bound to the executing thread. Reactive transactions are propagated through the Reactor `Context`. Consequently, a `Publisher` chain can switch across schedulers while preserving the transaction context as long as it remains within the same Reactor pipeline.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -500,18 +500,18 @@ public Mono<PurchaseOrder> createOrder(PurchaseOrder order) {
 }
 ~~~
 
-Ranh giới transaction tồn tại trong quá trình subscribe và hoàn tất chuỗi Publisher. Các thao tác database bên trong chuỗi sẽ tham gia cùng transaction reactive được Spring quản lý.
+The transaction boundary spans the subscription and completion of the `Publisher` chain. Database operations inside the chain participate in the same Spring-managed reactive transaction.
 
-Các nguyên tắc cần nhớ:
+Rules to remember:
 
-- Phương thức transactional reactive nên trả về Mono hoặc Flux để Spring quản lý vòng đời transaction.
-- Trả Publisher ra ngoài thay vì tự subscribe trong service.
-- Không gọi block() trong pipeline của ứng dụng reactive.
-- Dùng cùng reactive transaction manager và Driver được cấu hình cho SDN.
-- Nếu dùng ReactiveNeo4jClient hoặc ReactiveNeo4jTemplate, hãy để chúng tham gia transaction thông qua hạ tầng Spring.
-- Không mở transaction Driver riêng bên trong pipeline nếu muốn thao tác đó rollback cùng transaction Spring.
+- Reactive transactional methods should return `Mono` or `Flux` so Spring can manage the transaction lifecycle.
+- Return the `Publisher` instead of subscribing manually inside the service.
+- Do not call `block()` inside a reactive application pipeline.
+- Use the same reactive transaction manager and `Driver` configured for SDN.
+- When using `ReactiveNeo4jClient` or `ReactiveNeo4jTemplate`, let them participate in transactions through Spring's infrastructure.
+- Do not open a separate Driver transaction inside the pipeline if you want that operation to roll back together with the Spring transaction.
 
-Có thể dùng TransactionalOperator khi muốn điều khiển ranh giới transaction bằng mã:
+You can use `TransactionalOperator` when you want programmatic control over transaction boundaries:
 
 ~~~java
 import org.springframework.transaction.reactive.TransactionalOperator;
@@ -526,13 +526,13 @@ public Mono<Person> registerWithOperator(Person person) {
 }
 ~~~
 
-TransactionalOperator nhận ReactiveTransactionManager đã được cấu hình và bao chuỗi Publisher trong một transaction. Cách này hữu ích khi transaction cần áp dụng cho một đoạn pipeline cụ thể thay vì toàn bộ phương thức.
+`TransactionalOperator` takes the configured `ReactiveTransactionManager` and wraps the `Publisher` chain in a transaction. This approach is useful when a transaction should apply to a specific segment of a pipeline rather than the entire method.
 
-## 12. Backpressure và quản lý bộ nhớ
+## 12. Backpressure and Memory Management
 
-Reactive Streams cho phép consumer điều khiển tốc độ nhận record. Khi consumer xử lý chậm, nó không yêu cầu thêm record cho đến khi sẵn sàng. Driver có thể điều tiết việc lấy kết quả từ Neo4j theo nhu cầu này.
+Reactive Streams enables the consumer to control the rate at which records are received. When a consumer processes slowly, it does not request additional records until it is ready. The Driver can throttle fetching results from Neo4j according to this demand.
 
-Ví dụ, stream dữ liệu qua Flux:
+For example, streaming data via `Flux`:
 
 ~~~java
 public Flux<PersonSummary> streamPeople(String city) {
@@ -541,26 +541,26 @@ public Flux<PersonSummary> streamPeople(String city) {
 }
 ~~~
 
-Không gom toàn bộ kết quả vào List nếu use case cần stream:
+Do not collect the entire result into a `List` if the use case calls for streaming:
 
 ~~~java
-// Cách này tiêu thụ toàn bộ kết quả vào bộ nhớ trước khi phát ra một List.
+// This loads all results into memory before emitting a List.
 public Mono<List<Person>> loadAllPeople() {
     return personRepository.findAll().collectList();
 }
 ~~~
 
-collectList() phù hợp khi tập dữ liệu có giới hạn và caller thật sự cần một collection hoàn chỉnh. Với tập dữ liệu lớn, hãy giữ Flux và xử lý từng phần tử hoặc phân trang ở tầng truy vấn.
+`collectList()` is appropriate when the dataset is bounded and the caller genuinely needs a complete collection. For large datasets, keep the `Flux` and process element-by-element or paginate at the query layer.
 
-Backpressure không giới hạn độ lớn của dữ liệu được tạo bởi một phần tử. Nếu một record chứa object graph rất lớn hoặc ứng dụng tự giữ tất cả phần tử trong cache, bộ nhớ vẫn có thể tăng cao. Hãy giới hạn dữ liệu ở Cypher, chỉ nạp relationship cần thiết và kiểm soát các operator có khả năng buffer.
+Backpressure does not bound the size of data produced by a single element. If a single record contains a huge object graph or the application caches all elements itself, memory usage can still grow high. Limit data in Cypher, load only necessary relationships, and watch out for operators that buffer elements.
 
-## 13. Quản lý session và subscription
+## 13. Session and Subscription Management
 
-Khi sử dụng SDN ReactiveNeo4jRepository, ReactiveNeo4jTemplate hoặc ReactiveNeo4jClient, hãy ưu tiên bean do Spring cấu hình để SDN quản lý session, transaction và mapping.
+When using SDN's `ReactiveNeo4jRepository`, `ReactiveNeo4jTemplate`, or `ReactiveNeo4jClient`, prefer Spring-configured beans so SDN manages sessions, transactions, and mapping.
 
-Nếu dùng trực tiếp ReactiveSession của Driver, session phải được tạo và đóng bên trong pipeline. Publisher chỉ chạy khi có subscriber; tạo session trước rồi để Publisher chờ có thể giữ session mở mà chưa thực hiện query.
+If you use the Driver's `ReactiveSession` directly, the session must be created and closed inside the pipeline. A `Publisher` only runs when subscribed to; creating a session ahead of time and leaving the `Publisher` unsubscribed can keep a session open before any query executes.
 
-Driver minh họa cách quản lý tài nguyên reactive bằng usingWhen:
+The Driver demonstrates reactive resource management using `usingWhen`:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -572,7 +572,7 @@ import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.reactivestreams.ReactiveResult;
 import org.neo4j.driver.reactivestreams.ReactiveSession;
 
-// driver được inject từ Spring.
+// driver is injected by Spring.
 Flux<Record> records = Flux.usingWhen(
     Mono.fromSupplier(() -> driver.session(
         ReactiveSession.class,
@@ -585,60 +585,60 @@ Flux<Record> records = Flux.usingWhen(
 );
 ~~~
 
-usingWhen gắn việc tạo session, thực thi query và đóng session vào cùng vòng đời Publisher. Khi kết thúc, có lỗi hoặc bị hủy, cleanup được thực hiện theo các callback tài nguyên tương ứng. Với ứng dụng SDN thông thường, không cần tự quản lý session theo cách này vì ReactiveNeo4jClient và ReactiveNeo4jTemplate đã đảm nhiệm phần đó.
+`usingWhen` ties session creation, query execution, and session closing to the same `Publisher` lifecycle. On completion, error, or cancellation, cleanup runs via the corresponding resource callbacks. For typical SDN applications, you do not need to manage sessions manually like this because `ReactiveNeo4jClient` and `ReactiveNeo4jTemplate` handle it for you.
 
-## 14. Chọn mô hình phù hợp
+## 14. Choosing the Right Model
 
-| Bối cảnh ứng dụng | Gợi ý |
+| Application Context | Recommendation |
 |---|---|
-| Spring MVC, CRUD tuần tự, đội ngũ quen mã đồng bộ | Imperative repository và Neo4jTemplate |
-| Ứng dụng cần phối hợp tác vụ bất đồng bộ bằng CompletionStage | Neo4j Java Driver AsyncSession |
-| Spring WebFlux và pipeline Reactor từ HTTP đến database | ReactiveNeo4jRepository, ReactiveNeo4jTemplate và ReactiveNeo4jClient |
-| Kết quả lớn cần được tiêu thụ dần theo tốc độ consumer | Reactive API với Flux và backpressure |
-| Ứng dụng imperative chạy trên Java 21+ và muốn đánh giá virtual threads | So sánh sync/async API với tải thực tế |
+| Spring MVC, sequential CRUD, team familiar with sync code | Imperative repositories and Neo4jTemplate |
+| Application coordinating async tasks via CompletionStage | Neo4j Java Driver AsyncSession |
+| Spring WebFlux and end-to-end Reactor pipeline from HTTP to database | ReactiveNeo4jRepository, ReactiveNeo4jTemplate, and ReactiveNeo4jClient |
+| Large result sets consumed incrementally at the consumer's pace | Reactive API with Flux and backpressure |
+| Imperative application on Java 21+ evaluating virtual threads | Benchmark sync/async APIs under realistic load |
 
-Tài liệu Neo4j khuyến nghị reactive API cho ứng dụng đã xây dựng theo phong cách reactive và có nhu cầu của reactive workflow. Với các trường hợp còn lại, sync hoặc async API thường là lựa chọn phù hợp; async cũng được nhắc đến như một lựa chọn tốt khi dùng virtual threads trên Java 21 trở lên.
+Neo4j documentation recommends the reactive API for applications already built in a reactive style with reactive workflow requirements. For other cases, the sync or async API is usually appropriate; async is also highlighted as a good fit when using virtual threads on Java 21 or later.
 
-Không nên chuyển sang reactive chỉ vì cho rằng mọi ứng dụng sẽ nhanh hơn. Nếu toàn bộ stack đang imperative, thêm một số Mono hoặc Flux vào giữa không tự động làm các lời gọi blocking trở thành non-blocking. Hãy chọn một mô hình nhất quán từ tầng web, service đến data access.
+Do not switch to reactive merely assuming every application will become faster. If the entire stack is imperative, adding a few `Mono` or `Flux` wrappers in the middle does not automatically turn blocking calls into non-blocking ones. Choose a consistent model across the web, service, and data access layers.
 
-Spring Data Neo4j không khuyến nghị trộn imperative và reactive database access trong cùng một ứng dụng. Khi có nhu cầu chuyển đổi từ hệ thống cũ, hãy giữ ranh giới rõ ràng và tránh gọi imperative repository từ reactive event loop.
+Spring Data Neo4j discourages mixing imperative and reactive database access within the same application. When migrating from a legacy system, keep boundaries clear and avoid calling imperative repositories from a reactive event loop.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-**Nhầm asynchronous với reactive.** CompletionStage biểu diễn kết quả tương lai; Reactive Streams bổ sung Publisher và demand/backpressure. Hai mô hình có cách composition khác nhau.
+**Confusing asynchronous with reactive.** `CompletionStage` represents a future result; Reactive Streams adds `Publisher` and demand/backpressure. The two models have different composition patterns.
 
-**Dùng imperative repository trong WebFlux.** Repository đồng bộ sẽ chặn luồng đang xử lý request. Hãy dùng ReactiveNeo4jRepository trong pipeline reactive.
+**Using imperative repositories in WebFlux.** Synchronous repositories block the request-handling thread. Use `ReactiveNeo4jRepository` in reactive pipelines.
 
-**Gọi block() trong request pipeline.** block() chờ kết quả và làm mất lợi ích non-blocking. Hãy trả Mono hoặc Flux cho framework.
+**Calling block() in a request pipeline.** `block()` waits for the result and defeats the non-blocking benefits. Return `Mono` or `Flux` to the framework.
 
-**Gọi subscribe() trong service.** Việc này tạo một subscription tách rời khỏi luồng mà caller đang quản lý. Hãy trả Publisher để caller quyết định thời điểm thực thi.
+**Calling subscribe() in a service.** This creates a detached subscription outside the stream managed by the caller. Return the `Publisher` so the caller controls execution timing.
 
-**Tạo reactive session trước khi Publisher được subscribe.** Session có thể bị giữ mà chưa có query chạy. Hãy để session được tạo và đóng trong pipeline hoặc dùng SDN client/template.
+**Creating a reactive session before the Publisher is subscribed to.** The session may remain held open with no query running. Create and close the session inside the pipeline or use SDN's client/template.
 
-**Gom Flux thành List quá sớm.** collectList() giữ toàn bộ kết quả trong bộ nhớ. Dùng Flux khi cần stream và xử lý từng record.
+**Collecting Flux into a List too early.** `collectList()` buffers the entire result in memory. Keep `Flux` when you need streaming and per-record processing.
 
-**Thiếu ReactiveNeo4jTransactionManager.** Spring Boot có thể cấu hình reactive access khi Reactor có trên classpath, nhưng reactive transaction manager cần được khai báo rõ theo cấu hình hiện hành.
+**Missing ReactiveNeo4jTransactionManager.** Spring Boot can auto-configure reactive access when Reactor is on the classpath, but the reactive transaction manager must be declared explicitly per current configuration behavior.
 
-**Gọi Driver trực tiếp ngoài transaction SDN.** Một session reactive hoặc async tự mở không tự động tham gia transaction Spring đang quản lý. Dùng ReactiveNeo4jClient hoặc query runner được gắn với transaction hiện tại.
+**Calling Driver directly outside an SDN transaction.** A manually opened reactive or async session does not automatically join a Spring-managed transaction. Use `ReactiveNeo4jClient` or a query runner bound to the current transaction.
 
-**Trộn hai mô hình truy cập trong cùng đường xử lý.** Gọi blocking repository từ reactive pipeline có thể chiếm event loop. Hãy dùng reactive API xuyên suốt hoặc giữ phần imperative ở ranh giới riêng có kiểm soát.
+**Mixing both access models in the same execution path.** Calling a blocking repository from a reactive pipeline can occupy the event loop. Use the reactive API end-to-end or isolate the imperative part behind a controlled boundary.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Imperative, asynchronous và reactive khác nhau ở cách biểu diễn kết quả như thế nào?
-2. AsyncSession trả về kiểu dữ liệu nào cho các thao tác bất đồng bộ?
-3. Mono và Flux khác nhau về số phần tử ra sao?
-4. Backpressure giúp kiểm soát luồng record từ Neo4j đến consumer như thế nào?
-5. Vì sao SDN có ReactiveNeo4jRepository nhưng không có bộ AsyncNeo4jRepository tương đương?
-6. Khi nào nên dùng ReactiveNeo4jTemplate hoặc ReactiveNeo4jClient thay cho repository?
-7. Vì sao ReactiveNeo4jTransactionManager cần được cấu hình riêng trong Spring Boot?
-8. Vì sao không nên gọi block() hoặc subscribe() trong service reactive?
-9. Vì sao cần tạo và đóng ReactiveSession trong cùng vòng đời Publisher?
-10. Khi nào async API với CompletionStage có thể phù hợp hơn reactive API?
+1. How do imperative, asynchronous, and reactive differ in how they represent results?
+2. What data type does `AsyncSession` return for asynchronous operations?
+3. How do `Mono` and `Flux` differ in element cardinality?
+4. How does backpressure help control the flow of records from Neo4j to the consumer?
+5. Why does SDN have `ReactiveNeo4jRepository` but no equivalent `AsyncNeo4jRepository` suite?
+6. When should you use `ReactiveNeo4jTemplate` or `ReactiveNeo4jClient` instead of a repository?
+7. Why does `ReactiveNeo4jTransactionManager` need to be configured explicitly in Spring Boot?
+8. Why should you avoid calling `block()` or `subscribe()` inside a reactive service?
+9. Why must `ReactiveSession` be created and closed within the same `Publisher` lifecycle?
+10. When might the async API with `CompletionStage` be more suitable than the reactive API?
 
-**Bài tập thực hành:** Xây dựng ứng dụng quản lý Person với ba phiên bản truy cập. Phiên bản thứ nhất dùng Neo4jRepository và trả List<Person>. Phiên bản thứ hai dùng AsyncSession và CompletionStage để xử lý kết quả sau khi query hoàn tất. Phiên bản thứ ba dùng ReactiveNeo4jRepository để trả Flux<Person> theo thành phố và Mono<Person> theo email. Mở rộng phiên bản reactive bằng ReactiveNeo4jClient để ghi một event trong cùng phương thức @Transactional. Dùng StepVerifier kiểm tra kết quả, trường hợp không tìm thấy, lỗi truy vấn và xác minh transaction rollback khi bước ghi event thất bại. Cuối cùng, so sánh cách quản lý luồng record, session và bộ nhớ giữa ba phiên bản.
+**Hands-on Exercise:** Build a Person management application with three access variants. The first variant uses `Neo4jRepository` and returns `List<Person>`. The second variant uses `AsyncSession` and `CompletionStage` to process results after the query completes. The third variant uses `ReactiveNeo4jRepository` to return `Flux<Person>` by city and `Mono<Person>` by email. Extend the reactive variant with `ReactiveNeo4jClient` to record an event within the same `@Transactional` method. Use `StepVerifier` to assert results, not-found cases, query errors, and verify transaction rollback when the event-writing step fails. Finally, compare how record flow, sessions, and memory are managed across the three variants.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Getting Started: imperative and reactive models](https://docs.spring.io/spring-data/neo4j/reference/getting-started.html)
 - [Spring Data Neo4j API — ReactiveNeo4jRepository](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/ReactiveNeo4jRepository.html)

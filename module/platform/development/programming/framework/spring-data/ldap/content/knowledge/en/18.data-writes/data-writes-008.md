@@ -1,41 +1,41 @@
-# Xóa entry bằng unbind
+# Deleting an Entry with `unbind`
 
-Trong Spring Data LDAP, một entry được xóa khỏi directory bằng thao tác **unbind** của `LdapTemplate` hoặc repository. Ví dụ:
+In Spring Data LDAP, an entry is deleted from the directory using the **unbind** operation of `LdapTemplate` or a repository. Example:
 
 ~~~java
 ldapTemplate.unbind(dn);
 ~~~
 
-Tên method dễ gây nhầm: `unbind(dn)` ở `LdapOperations` có nghĩa **xóa entry có DN đó khỏi cây LDAP**. Nó không phải thao tác đăng xuất hay đóng kết nối. Ở mức giao thức, LDAP còn có một `UnbindRequest` riêng để kết thúc phiên làm việc; trong JNDI, `Context.close()` đóng context/kết nối, còn `Context.unbind(name)` xóa tên/entry khỏi namespace.
+The method name can be misleading: `unbind(dn)` on `LdapOperations` means **delete the entry at that DN from the LDAP tree**. It is not a logout or connection-close operation. At the protocol level, LDAP also has a separate `UnbindRequest` to terminate a session; in JNDI, `Context.close()` closes a context/connection, whereas `Context.unbind(name)` removes a name/entry from the namespace.
 
-Theo RFC 4511, một LDAP DeleteRequest thông thường chỉ xóa được **entry lá** (entry không có entry con). Spring LDAP cung cấp thêm overload `unbind(dn, true)` để xóa đệ quy các entry con trước khi xóa entry gốc. Đây là một quy trình gồm nhiều thao tác xóa; nó không biến cả cây thành một giao dịch nguyên tử.
+Under RFC 4511, a standard LDAP `DeleteRequest` can only delete a **leaf entry** (an entry with no subordinate entries). Spring LDAP provides an additional overload `unbind(dn, true)` to recursively delete child entries before deleting the parent entry. That is a multi-delete sequence; it does not turn the entire tree deletion into an atomic transaction.
 
-Bài thuộc chương **Ghi dữ liệu** của mô-đun `SPRING_DATA_LDAP`. Chúng ta sẽ học cách xây DN an toàn, dùng `LdapTemplate.unbind`, JNDI `DirContext.unbind` và `LdapRepository.deleteById`, xử lý entry không phải lá, kiểm soát quyền xóa, xử lý tham chiếu nhóm và kiểm thử trên directory thật.
+This lesson belongs to the **Data Writes** chapter of the `SPRING_DATA_LDAP` module. We will learn how to safely build DNs, use `LdapTemplate.unbind`, JNDI `DirContext.unbind`, and `LdapRepository.deleteById`, handle non-leaf entries, enforce deletion permissions, manage group references, and test against a real directory.
 
-> **Quy tắc quan trọng:** xác định đúng entry và phạm vi trước khi xóa. Dùng xóa một entry lá cho thao tác thông thường; chỉ dùng xóa đệ quy khi nghiệp vụ đã xác nhận rõ toàn bộ subtree được phép loại bỏ.
+> **Key rule:** verify the exact entry and scope before deleting. Use single-leaf deletion for normal operations; only use recursive deletion when business logic explicitly confirms the entire subtree may be removed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `unbind` trong Spring LDAP có nghĩa là xóa entry.
-2. Phân biệt xóa entry với LDAP protocol `UnbindRequest` và đóng `DirContext`.
-3. Hiểu LDAP DeleteRequest chỉ áp dụng cho entry lá theo RFC 4511.
-4. Dùng `LdapTemplate.unbind(Name)` và `unbind(Name, boolean)` đúng ngữ nghĩa.
-5. Xây DN bằng `LdapNameBuilder`, tránh ghép chuỗi từ input không tin cậy.
-6. Xóa entry bằng JNDI `DirContext.unbind` và quản lý vòng đời context.
-7. Xóa theo ID bằng `LdapRepository.deleteById(Name)` mà không nhầm với xóa subtree.
-8. Phân biệt lỗi không tìm thấy, entry còn con, thiếu quyền và lỗi kết nối.
-9. Thiết kế authorization và LDAP ACL riêng cho thao tác Delete.
-10. Nhận diện các tham chiếu DN trong `groupOfNames.member` và các thuộc tính khác có thể còn sót sau khi xóa.
-11. Hiểu giới hạn transaction, xóa đệ quy, retry và khả năng khôi phục.
-12. Viết integration test xác minh entry đã bị xóa và các entry không liên quan vẫn tồn tại.
+1. Explain that `unbind` in Spring LDAP means deleting an entry.
+2. Distinguish entry deletion from the LDAP protocol `UnbindRequest` and closing a `DirContext`.
+3. Understand why LDAP `DeleteRequest` applies only to leaf entries under RFC 4511.
+4. Use `LdapTemplate.unbind(Name)` and `unbind(Name, boolean)` with the right semantics.
+5. Build DNs with `LdapNameBuilder`, avoiding string concatenation from untrusted input.
+6. Delete entries with JNDI `DirContext.unbind` and manage context lifecycles.
+7. Delete by ID via `LdapRepository.deleteById(Name)` without confusing it with subtree deletion.
+8. Distinguish not-found, non-leaf, insufficient-permission, and connection errors.
+9. Design authorization and LDAP ACLs specifically for Delete operations.
+10. Identify DN references in `groupOfNames.member` and other attributes that may remain after deletion.
+11. Understand transaction limits, recursive deletion, retries, and recovery capabilities.
+12. Write integration tests confirming the target entry was deleted while unrelated entries remain.
 
-## 2. Entry LDAP và DN được dùng khi xóa
+## 2. LDAP Entries and DNs Used for Deletion
 
-LDAP lưu dữ liệu dưới dạng các entry trong Directory Information Tree (DIT). Mỗi entry có một **Distinguished Name (DN)** duy nhất trong phạm vi directory.
+LDAP stores data as entries in a Directory Information Tree (DIT). Each entry has a **Distinguished Name (DN)** unique within the directory scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 dc=example,dc=org
@@ -45,7 +45,7 @@ dc=example,dc=org
     └── uid=mai
 ~~~
 
-Entry của Lan:
+Lan's entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -59,78 +59,78 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-Trong ví dụ, DN đầy đủ là:
+In the example, the full DN is:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Nếu `ContextSource` đã cấu hình `base=dc=example,dc=org`, các thao tác Spring LDAP thông thường có thể nhận DN tương đối với base:
+If `ContextSource` is configured with `base=dc=example,dc=org`, standard Spring LDAP operations accept a DN relative to that base:
 
 ~~~text
 uid=lan,ou=people
 ~~~
 
-Cần giữ đúng quy ước DN trong ứng dụng:
+Maintain consistent DN conventions in the application:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Naming context/base | `dc=example,dc=org` | Gốc tương đối mà ContextSource đã cấu hình. |
-| DN tương đối | `uid=lan,ou=people` | Tên entry truyền cho LdapTemplate khi đã cấu hình base. |
-| DN đầy đủ | `uid=lan,ou=people,dc=example,dc=org` | Định danh entry trên toàn directory, hữu ích cho log/audit và tham chiếu. |
-| RDN | `uid=lan` | Thành phần định danh ngay tại entry. |
+| Naming context/base | `dc=example,dc=org` | Relative root configured on `ContextSource`. |
+| Relative DN | `uid=lan,ou=people` | Entry name passed to `LdapTemplate` when base is configured. |
+| Full DN | `uid=lan,ou=people,dc=example,dc=org` | Directory-wide entry identifier, useful for logs/audits and references. |
+| RDN | `uid=lan` | Immediate naming component of the entry. |
 
-Xóa nhầm DN có thể làm mất dữ liệu của người khác hoặc xóa một OU có nhiều entry con. Vì vậy, API chỉ nên nhận định danh nghiệp vụ như `uid`, sau đó service tự xây DN trong nhánh đã được phép.
+Deleting the wrong DN can wipe out someone else's data or remove an OU containing many child entries. Therefore, APIs should accept only a business identifier such as `uid`, and the service should construct the DN within an authorized branch.
 
-## 3. Phân biệt ba thao tác có tên gần giống
+## 3. Distinguishing Three Similarly Named Operations
 
-Đây là điểm quan trọng nhất khi học `unbind`.
+This is the most important distinction when learning `unbind`.
 
-| API | Ý nghĩa | Có xóa entry LDAP không? |
+| API | Meaning | Deletes LDAP Entry? |
 | --- | --- | :---: |
-| `LdapTemplate.unbind(dn)` | Xóa entry có DN được chỉ định. | **Có** |
-| `DirContext.unbind(name)` | JNDI xóa binding/entry trong namespace. | **Có** |
-| LDAP protocol `UnbindRequest` | Kết thúc phiên LDAP hiện tại. | **Không** |
-| `DirContext.close()` | Đóng context và giải phóng tài nguyên. | **Không** |
-| `LdapUtils.closeContext(ctx)` | Đóng context theo tiện ích Spring LDAP. | **Không** |
+| `LdapTemplate.unbind(dn)` | Deletes the entry at the specified DN. | **Yes** |
+| `DirContext.unbind(name)` | JNDI removes the binding/entry from the namespace. | **Yes** |
+| LDAP protocol `UnbindRequest` | Terminates the current LDAP session. | **No** |
+| `DirContext.close()` | Closes the context and releases resources. | **No** |
+| `LdapUtils.closeContext(ctx)` | Closes the context via Spring LDAP utility. | **No** |
 
-### 3.1. JNDI Context.unbind(name)
+### 3.1. JNDI `Context.unbind(name)`
 
-JNDI định nghĩa `Context.unbind(name)` để loại bỏ binding có tên đó khỏi namespace. Khi dùng JNDI LDAP provider, thao tác này được ánh xạ sang LDAP Delete operation.
+JNDI defines `Context.unbind(name)` to remove a named binding from the namespace. With the JNDI LDAP provider, this maps to the LDAP Delete operation.
 
 ~~~java
 ctx.unbind("uid=lan,ou=people");
 ~~~
 
-Lệnh trên xóa entry Lan nếu context đang dùng naming base phù hợp và LDAP server chấp nhận Delete.
+This command deletes Lan's entry if the context uses the matching naming base and the LDAP server permits the Delete.
 
-### 3.2. LDAP protocol UnbindRequest
+### 3.2. LDAP protocol `UnbindRequest`
 
-LDAPv3 có một operation tên `UnbindRequest`. Theo RFC 4511, nó báo cho server rằng client kết thúc LDAP session. Operation này không có response tương ứng và không xóa entry.
+LDAPv3 defines an operation named `UnbindRequest`. Under RFC 4511, it notifies the server that the client is terminating the LDAP session. This operation has no response and does not delete any entry.
 
-Trong Java, đóng context:
+In Java, closing the context:
 
 ~~~java
 ctx.close();
 ~~~
 
-sẽ giải phóng context; với LDAP provider, phiên LDAP tương ứng được kết thúc theo cơ chế của provider.
+releases the context; with an LDAP provider, the corresponding LDAP session is closed according to provider mechanics.
 
-### 3.3. Spring LDAP LdapOperations.unbind
+### 3.3. Spring LDAP `LdapOperations.unbind`
 
-Spring LDAP đặt tên method theo API JNDI:
+Spring LDAP names the method after the JNDI API:
 
 ~~~java
 ldapTemplate.unbind(dn);
 ~~~
 
-Method này gọi thao tác xóa entry và quản lý plumbing như lấy context, dịch lỗi JNDI sang exception Spring LDAP và đóng context. **Đừng dùng method này để logout** và cũng đừng nhầm với `LdapUtils.closeContext`.
+This method invokes entry deletion and manages plumbing such as obtaining the context, translating JNDI errors to Spring LDAP exceptions, and closing the context. **Never use this method to log out**, and do not confuse it with `LdapUtils.closeContext`.
 
-## 4. LDAP DeleteRequest chỉ xóa entry lá
+## 4. LDAP `DeleteRequest` Deletes Only Leaf Entries
 
-RFC 4511 `4.8 quy định Delete operation chỉ xóa được **leaf entry**, tức entry không có subordinate entries.
+RFC 4511 Section 4.8 specifies that the Delete operation can only delete a **leaf entry**, meaning an entry with no subordinate entries.
 
-Ví dụ cây:
+Example tree:
 
 ~~~text
 ou=people,dc=example,dc=org
@@ -139,31 +139,31 @@ ou=people,dc=example,dc=org
 └── uid=minh
 ~~~
 
-- Xóa `uid=lan,...` bằng DeleteRequest thông thường sẽ thất bại vì Lan còn entry con `cn=addresses`.
-- Xóa `cn=addresses,...` trước thì Lan có thể trở thành entry lá.
-- `uid=minh,...` có thể xóa trực tiếp nếu không có entry con và ACL cho phép.
+- Deleting `uid=lan,...` with a standard `DeleteRequest` fails because Lan still has child entry `cn=addresses`.
+- Deleting `cn=addresses,...` first allows Lan to become a leaf entry.
+- `uid=minh,...` can be deleted directly if it has no children and ACLs permit.
 
-Nếu server từ chối xóa entry không phải lá, LDAP result code thường là `notAllowedOnNonLeaf (66)`. JNDI provider có thể ánh xạ thành `ContextNotEmptyException`; Spring LDAP có `org.springframework.ldap.ContextNotEmptyException`.
+When a server refuses to delete a non-leaf entry, the LDAP result code is typically `notAllowedOnNonLeaf (66)`. JNDI providers may map this to `ContextNotEmptyException`; Spring LDAP provides `org.springframework.ldap.ContextNotEmptyException`.
 
-### Sơ đồ thứ tự xóa
+### Deletion order diagram
 
 ~~~mermaid
 flowchart TD
     A["ou=people"] --> B["uid=lan"]
     B --> C["cn=addresses"]
     A --> D["uid=minh"]
-    C --> E["Xóa entry lá trước"]
-    E --> F["Xóa uid=lan sau khi đã rỗng"]
-    D --> G["Xóa uid=minh trực tiếp nếu không có con"]
+    C --> E["Delete leaf entry first"]
+    E --> F["Delete uid=lan once empty"]
+    D --> G["Delete uid=minh directly if childless"]
 ~~~
 
-**Không được giả định xóa parent sẽ tự động xóa children** khi gửi một DeleteRequest LDAP thông thường.
+**Never assume deleting a parent automatically deletes children** when sending a standard LDAP `DeleteRequest`.
 
-## 5. Dùng LdapTemplate.unbind để xóa một entry
+## 5. Using `LdapTemplate.unbind` to Delete an Entry
 
-Với ứng dụng Spring LDAP, `LdapTemplate` là lựa chọn rõ ràng cho thao tác xóa.
+For Spring LDAP applications, `LdapTemplate` is the clean choice for deletion.
 
-### 5.1. Tạo DN bằng LdapNameBuilder
+### 5.1. Building DNs with `LdapNameBuilder`
 
 ~~~java
 import javax.naming.Name;
@@ -176,23 +176,23 @@ Name personDn = LdapNameBuilder
         .build();
 ~~~
 
-Nếu `ContextSource.base=dc=example,dc=org`, DN được tạo là:
+If `ContextSource.base=dc=example,dc=org`, the constructed DN is:
 
 ~~~text
 uid=lan,ou=people
 ~~~
 
-`LdapNameBuilder` xây DN theo cấu trúc và xử lý việc biểu diễn giá trị RDN. Không nên ghép chuỗi thủ công:
+`LdapNameBuilder` constructs structured DNs and handles RDN value encoding. Avoid manual string concatenation:
 
 ~~~java
-// Không an toàn khi uid lấy trực tiếp từ HTTP.
+// Unsafe when uid comes directly from HTTP.
 String dn = "uid=" + uidFromRequest + ",ou=people";
 ldapTemplate.unbind(dn);
 ~~~
 
-Một giá trị UID chứa dấu phẩy, dấu cộng, dấu bằng hoặc ký tự đặc biệt có thể làm thay đổi cách parse DN nếu không được escape đúng. DN escaping theo RFC 4514 khác với LDAP filter escaping theo RFC 4515.
+A UID containing commas, plus signs, equals signs, or special characters can alter DN parsing if unescaped. DN escaping under RFC 4514 differs from LDAP filter escaping under RFC 4515.
 
-### 5.2. Xóa bằng Name
+### 5.2. Deleting with `Name`
 
 ~~~java
 import javax.naming.Name;
@@ -218,28 +218,28 @@ public class PersonDeletionExample {
 }
 ~~~
 
-`unbind(Name)` xóa **một entry**. Entry phải là entry lá. Nếu DN không tồn tại, thao tác có thể ném Spring LDAP `NameNotFoundException`. Nếu entry có children, thao tác có thể ném `ContextNotEmptyException` hoặc exception tương ứng từ provider.
+`unbind(Name)` deletes **one entry**. The entry must be a leaf. If the DN does not exist, it may throw Spring LDAP `NameNotFoundException`. If the entry has children, it may throw `ContextNotEmptyException` or the provider's corresponding exception.
 
-### 5.3. Xóa bằng String
+### 5.3. Deleting with `String`
 
-Có thể truyền DN dưới dạng chuỗi:
+You can pass the DN as a string:
 
 ~~~java
 ldapTemplate.unbind("uid=lan,ou=people");
 ~~~
 
-Dùng `Name` thường giúp biểu diễn DN có cấu trúc rõ ràng hơn, đặc biệt khi RDN được xây từ input. Chuỗi DN chỉ nên dùng khi nó đã được tạo/kiểm tra an toàn.
+Using `Name` generally expresses DN structure more clearly, especially when RDNs are built from input. String DNs should only be used when already safely constructed/validated.
 
-## 6. Service xóa người dùng có validation và authorization
+## 6. User Deletion Service with Validation and Authorization
 
-Trong ứng dụng thật, không nên để controller gọi trực tiếp `ldapTemplate.unbind` với DN do client cung cấp. Tách một service chịu trách nhiệm:
+In real applications, controllers should not call `ldapTemplate.unbind` directly with a client-supplied DN. Separate out a service responsible for:
 
-- Validate UID theo quy tắc định danh.
-- Xây DN trong OU cho phép.
-- Dùng template được cấu hình bằng service account có quyền Delete giới hạn.
-- Kiểm tra quyền của người gọi HTTP.
-- Chuyển lỗi LDAP sang lỗi nghiệp vụ.
-- Ghi audit sau khi directory xác nhận thao tác thành công.
+- Validating the UID against identifier rules.
+- Constructing the DN inside an allowed OU.
+- Using a template configured with a service account that has scoped Delete permissions.
+- Checking the HTTP caller's authorization.
+- Translating LDAP errors to business errors.
+- Recording an audit log after the directory confirms success.
 
 ### 6.1. Service
 
@@ -276,7 +276,7 @@ public class PersonDeletionService {
                 .build();
 
         try {
-            // Chỉ xóa entry lá. Không tự động xóa subtree.
+            // Delete leaf entry only. Do not auto-delete subtree.
             writerTemplate.unbind(dn);
         } catch (NameNotFoundException missing) {
             throw new PersonNotFoundException(
@@ -296,11 +296,11 @@ public class PersonDeletionService {
 }
 ~~~
 
-`PersonNotFoundException` và `PersonHasChildrenException` là domain exception do ứng dụng định nghĩa.
+`PersonNotFoundException` and `PersonHasChildrenException` are application-defined domain exceptions.
 
-### 6.2. Vì sao không Search exists trước rồi mới xóa?
+### 6.2. Why not search for existence first and then delete?
 
-Một cách thường gặp là:
+A common pattern is:
 
 ~~~java
 if (repository.existsById(dn)) {
@@ -308,23 +308,23 @@ if (repository.existsById(dn)) {
 }
 ~~~
 
-Đây là hai request riêng. Entry có thể bị xóa hoặc thay đổi giữa lần kiểm tra và lần Delete (race condition). Nếu cần kết quả chính xác, hãy thực hiện Delete và xử lý response của chính thao tác Delete.
+These are two separate requests. The entry can be deleted or altered between the check and the Delete (race condition). If you need an authoritative outcome, execute the Delete and handle the response of the Delete itself.
 
-Pre-check chỉ hữu ích nếu nghiệp vụ cần hiển thị thông tin hoặc thực hiện workflow khác, nhưng nó **không thay thế** kiểm tra của server và không tạo ra một giao dịch nguyên tử.
+A pre-check is only helpful if business logic needs to display details or branch into another workflow, yet it **does not replace** server checks and does not create an atomic transaction.
 
-### 6.3. Không cho client chọn DN tùy ý
+### 6.3. Do not let clients pick arbitrary DNs
 
-API nhận `uid` rồi service cố định base `ou=people`. Không xây endpoint kiểu:
+The API accepts `uid` and the service fixes the base `ou=people`. Never build endpoints like:
 
 ~~~text
 DELETE /api/v1/ldap?dn=dc=example,dc=org
 ~~~
 
-hoặc nhận `recursive=true` mà không có policy riêng. Client không nên quyết định có thể xóa OU, group, service account hay naming context gốc.
+or accept `recursive=true` without a dedicated policy. Clients must never decide to delete an OU, group, service account, or root naming context.
 
-## 7. REST API cho thao tác Delete
+## 7. REST API for Delete Operations
 
-Ví dụ controller:
+Example controller:
 
 ~~~java
 package com.example.directory.web;
@@ -363,90 +363,90 @@ Request:
 DELETE /api/v1/people/lan
 ~~~
 
-Nếu xóa thành công, API trả `204 No Content`.
+When deletion succeeds, the API returns `204 No Content`.
 
 ### HTTP authorization
 
-`@PreAuthorize("hasAuthority('DIRECTORY_PERSON_DELETE')")` cần được bật bằng `@EnableMethodSecurity`. Controller cũng có thể được bảo vệ qua `SecurityFilterChain`. Không dựa vào việc frontend ẩn nút Delete.
+`@PreAuthorize("hasAuthority('DIRECTORY_PERSON_DELETE')")` requires enabling `@EnableMethodSecurity`. The controller can also be secured via `SecurityFilterChain`. Never rely on the frontend hiding a Delete button.
 
-Quyền người gọi HTTP và quyền LDAP service account là hai lớp độc lập:
+HTTP caller permissions and LDAP service account permissions are two independent layers:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Spring Security | Người dùng đang gọi API có được phép yêu cầu xóa người này không? |
-| LDAP Bind identity | Ứng dụng đang dùng Bind DN nào để thực hiện Delete? |
-| LDAP ACL | Bind DN đó có quyền xóa entry mục tiêu và đáp ứng các điều kiện của server không? |
+| Spring Security | Is the user calling the API allowed to request deleting this person? |
+| LDAP Bind identity | Which Bind DN is the application using to execute the Delete? |
+| LDAP ACL | Does that Bind DN have permission to delete the target entry and meet server constraints? |
 
-Ngay cả khi người gọi có authority, LDAP server vẫn có thể từ chối vì service account không có ACL Delete. Ngược lại, service account có quyền Delete không có nghĩa mọi người dùng HTTP đều được gọi endpoint.
+Even when the caller holds the authority, the LDAP server can still reject the operation if the service account lacks Delete ACLs. Conversely, the service account having Delete permission does not mean any HTTP user may call the endpoint.
 
-## 8. Xử lý lỗi Delete
+## 8. Handling Delete Errors
 
-Một số lỗi thường gặp:
+Common errors:
 
-| Lỗi Spring LDAP | Ý nghĩa | Hướng xử lý |
+| Spring LDAP Error | Meaning | Resolution |
 | --- | --- | --- |
-| `NameNotFoundException` | DN mục tiêu không tồn tại. | Trả 404 hoặc kết quả idempotent theo hợp đồng API. |
-| `ContextNotEmptyException` | Entry còn subordinate entries. | Giữ nguyên entry; yêu cầu xử lý children hoặc workflow subtree riêng. |
-| `NoPermissionException` | LDAP ACL từ chối. | Kiểm tra Bind DN và ACL; không retry bằng admin. |
-| `CommunicationException` | Kết nối/network lỗi. | Ghi nhận trạng thái không chắc chắn, đối soát trước retry. |
-| `ServiceUnavailableException` | Directory không sẵn sàng. | Trả lỗi dịch vụ tạm thời. |
-| `InvalidNameException` | DN không hợp lệ. | Kiểm tra cách xây DN; không lộ raw DN. |
-| `UncategorizedLdapException` | Provider không ánh xạ được lỗi cụ thể. | Giữ cause để điều tra nội bộ. |
+| `NameNotFoundException` | Target DN does not exist. | Return 404 or an idempotent response per API contract. |
+| `ContextNotEmptyException` | Entry still has subordinate entries. | Keep entry intact; require handling children or a dedicated subtree workflow. |
+| `NoPermissionException` | LDAP ACL denied. | Inspect Bind DN and ACLs; do not retry as admin. |
+| `CommunicationException` | Connection/network failure. | Record unknown state; reconcile before retrying. |
+| `ServiceUnavailableException` | Directory unavailable. | Return temporary service error. |
+| `InvalidNameException` | Invalid DN. | Check DN construction; do not leak raw DNs. |
+| `UncategorizedLdapException` | Provider could not map a specific error. | Preserve cause for internal investigation. |
 
-### 8.1. Missing entry và tính idempotent của DELETE
+### 8.1. Missing entry and DELETE idempotency
 
-HTTP DELETE thường được thiết kế idempotent: gọi lại nhiều lần không làm thay đổi trạng thái cuối sau lần đầu. Tuy nhiên LDAP Delete một DN đã bị xóa có thể trả `noSuchObject`, được JNDI ánh xạ thành `NameNotFoundException`.
+HTTP DELETE is often designed to be idempotent: calling it multiple times does not change the final state after the first call. However, LDAP Delete on an already-deleted DN can return `noSuchObject`, mapped by JNDI to `NameNotFoundException`.
 
-Ứng dụng cần chọn một chính sách rõ ràng:
+The application must choose an explicit policy:
 
-- **Strict:** lần đầu thành công trả 204; lần tiếp theo không tìm thấy trả 404.
-- **Idempotent response:** nếu mục tiêu đã không tồn tại, coi trạng thái cuối đã đạt và trả 204.
-- **Audit-oriented:** ghi nhận riêng sự kiện “đã xóa” và “đã không tồn tại”, dù response có thể cùng 204.
+- **Strict:** first success returns 204; subsequent not-found returns 404.
+- **Idempotent response:** if the target already does not exist, treat the final state as achieved and return 204.
+- **Audit-oriented:** log "deleted" and "already absent" distinctly, even if both return 204.
 
-Không bắt mọi `NamingException` rồi trả 204; lỗi ACL, TLS hoặc server unavailable không phải trạng thái đã xóa.
+Never catch every `NamingException` and return 204; ACL, TLS, or server-unavailable errors do not mean the entry is deleted.
 
-### 8.2. Không retry mù khi kết nối mất sau Delete
+### 8.2. Do not retry blindly when the connection drops after Delete
 
-Nếu client gửi Delete nhưng mất kết nối trước khi nhận response, client có thể không biết server đã xóa entry hay chưa. Trước khi retry, hãy đối soát trạng thái bằng một lần đọc được kiểm soát.
+If the client sends Delete and loses the connection before receiving a response, the client does not know whether the server deleted the entry. Before retrying, reconcile state with a controlled read.
 
-Không biến lỗi mạng thành “xóa thất bại chắc chắn” hoặc “xóa thành công chắc chắn” nếu chưa có response xác nhận.
+Do not treat a network error as "definitely failed" or "definitely deleted" without a confirming response.
 
-## 9. Xóa entry có children: overload recursive
+## 9. Deleting Entries with Children: Recursive Overload
 
-Spring LDAP có overload:
+Spring LDAP provides the overload:
 
 ~~~java
 ldapTemplate.unbind(dn, true);
 ~~~
 
-Javadoc `LdapOperations` mô tả `unbind(Name, boolean recursive)` là xóa entry, có thể xóa cả descendants. Nếu `recursive=false` và entry có children, thao tác thất bại.
+The `LdapOperations` Javadoc describes `unbind(Name, boolean recursive)` as removing the entry and optionally all descendants. If `recursive=false` and the entry has children, the operation fails.
 
-### 9.1. So sánh hai overload
+### 9.1. Comparing the two overloads
 
-| Lời gọi | Ý nghĩa |
+| Call | Meaning |
 | --- | --- |
-| `unbind(dn)` | Xóa một entry lá. |
-| `unbind(dn, false)` | Xóa một entry lá; nếu có children thì thất bại. |
-| `unbind(dn, true)` | Spring LDAP xóa các descendants rồi xóa entry gốc. |
+| `unbind(dn)` | Deletes a single leaf entry. |
+| `unbind(dn, false)` | Deletes a single leaf entry; fails if it has children. |
+| `unbind(dn, true)` | Spring LDAP deletes descendants and then deletes the root entry. |
 
-Đối với thao tác thông thường, ưu tiên `unbind(dn)`. Chỉ dùng `recursive=true` cho use case có quyền và xác nhận riêng.
+For ordinary operations, prefer `unbind(dn)`. Use `recursive=true` only for separately authorized and confirmed use cases.
 
-### 9.2. Recursive unbind không phải DeleteRequest subtree nguyên tử
+### 9.2. Recursive `unbind` is not an atomic subtree `DeleteRequest`
 
-LDAP DeleteRequest chuẩn chỉ xóa leaf entry. Overload recursive của Spring LDAP là tiện ích phía client: framework duyệt các context con và xóa theo thứ tự phù hợp, sau đó xóa entry gốc.
+Standard LDAP `DeleteRequest` deletes only a leaf entry. Spring LDAP's recursive overload is a client-side utility: the framework traverses child contexts, deletes them in order, and then deletes the root entry.
 
-Hệ quả:
+Consequences:
 
-- Có thể phát sinh nhiều request Delete tới server.
-- Nếu một child bị từ chối, một phần subtree có thể đã bị xóa trước khi lỗi xuất hiện.
-- Không có rollback tự động cho những entry đã xóa thành công.
-- Có thể thất bại khi một entry con được thêm đồng thời trong lúc duyệt.
-- Cần quyền đọc/list các descendants và quyền Delete phù hợp trên từng entry.
-- Referral hoặc server khác có thể khiến quá trình không hoàn tất như dự kiến.
+- Multiple Delete requests may be sent to the server.
+- If one child is rejected, part of the subtree may already be deleted before the error occurs.
+- There is no automatic rollback for entries already deleted.
+- It can fail if a child entry is added concurrently during traversal.
+- Requires list/read permissions on descendants and Delete permissions on each entry.
+- Referrals or server differences may prevent completion as expected.
 
-Không đưa `recursive` thành cờ tùy ý trong API công khai. Hãy tạo method nghiệp vụ riêng, ví dụ `deleteDepartmentSubtree`, giới hạn DN trong một OU cụ thể, xác minh số lượng entry và ghi audit.
+Never expose `recursive` as an arbitrary flag in a public API. Create a dedicated business method, such as `deleteDepartmentSubtree`, restrict the DN to a specific OU, verify entry counts, and write audit logs.
 
-### 9.3. Ví dụ xóa subtree đã được xác định
+### 9.3. Example of deleting a confirmed subtree
 
 ~~~java
 public void deleteTestOrganizationalUnit(String validatedOuName) {
@@ -460,16 +460,16 @@ public void deleteTestOrganizationalUnit(String validatedOuName) {
             .add("ou", validatedOuName)
             .build();
 
-    // Chỉ gọi trong workflow đã xác nhận toàn bộ subtree.
+    // Only invoke in a workflow where the entire subtree is confirmed.
     ldapTemplate.unbind(subtreeDn, true);
 }
 ~~~
 
-Đoạn code minh họa phải nằm sau kiểm tra quyền quản trị OU, kiểm tra phạm vi và quy trình xác nhận. Không lấy `validatedOuName` từ DN thô của client và không dùng base rộng như `dc=example,dc=org` làm target recursive.
+This illustrative code must sit behind OU admin authorization checks, scope validation, and a confirmation workflow. Never take `validatedOuName` from a raw client DN and never use a broad base like `dc=example,dc=org` as a recursive target.
 
-## 10. Xóa bằng JNDI DirContext.unbind
+## 10. Deleting via JNDI `DirContext.unbind`
 
-Khi cần gọi JNDI trực tiếp, có thể lấy context từ `ContextSource` rồi gọi `DirContext.unbind`.
+When direct JNDI calls are required, obtain a context from `ContextSource` and call `DirContext.unbind`.
 
 ~~~java
 package com.example.directory.adapter;
@@ -493,7 +493,7 @@ public class RawJndiDeleteAdapter {
         try {
             ctx = contextSource.getReadWriteContext();
 
-            // DN tương đối với ContextSource.base.
+            // DN relative to ContextSource.base.
             ctx.unbind(relativeDn);
         } catch (NamingException ex) {
             throw LdapUtils.convertLdapException(ex);
@@ -504,21 +504,21 @@ public class RawJndiDeleteAdapter {
 }
 ~~~
 
-Điểm cần nhớ:
+Key points:
 
-1. `getReadWriteContext()` lấy context theo credential mặc định của `ContextSource`.
-2. `ctx.unbind(relativeDn)` là thao tác xóa entry.
-3. JNDI có thể ném checked `javax.naming.NamingException`.
-4. `LdapUtils.convertLdapException` chuyển lỗi JNDI sang hierarchy unchecked của Spring LDAP.
-5. `LdapUtils.closeContext(ctx)` đóng context dù thao tác thành công hay thất bại.
+1. `getReadWriteContext()` obtains a context using `ContextSource`'s default credentials.
+2. `ctx.unbind(relativeDn)` performs entry deletion.
+3. JNDI may throw checked `javax.naming.NamingException`.
+4. `LdapUtils.convertLdapException` translates JNDI errors into Spring LDAP's unchecked hierarchy.
+5. `LdapUtils.closeContext(ctx)` closes the context whether the operation succeeds or fails.
 
-Nếu chỉ dùng `LdapTemplate.unbind` thì không cần tự quản lý context và converter; template đã xử lý các phần này.
+If using `LdapTemplate.unbind`, you do not need to manage contexts or exception conversion manually; the template handles both.
 
-**Không sửa `ContextSource.setUserDn`/`setPassword` trên bean singleton theo từng request.** Dùng một writer service account được cấu hình riêng, hoặc một cơ chế identity có kiểm soát nếu thật sự cần.
+**Never mutate `ContextSource.setUserDn`/`setPassword` on a singleton bean per request.** Use a separately configured writer service account, or a controlled identity mechanism if genuinely needed.
 
-## 11. Xóa qua Spring Data LDAP repository
+## 11. Deleting via Spring Data LDAP Repository
 
-`LdapRepository` mở rộng `ListCrudRepository`/`CrudRepository` và có các method kế thừa:
+`LdapRepository` extends `ListCrudRepository`/`CrudRepository` and inherits:
 
 - `delete(entity)`
 - `deleteById(Name id)`
@@ -526,7 +526,7 @@ Nếu chỉ dùng `LdapTemplate.unbind` thì không cần tự quản lý contex
 - `deleteAllById(Iterable)`
 - `deleteAll()`
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import javax.naming.Name;
@@ -555,7 +555,7 @@ public class DirectoryPerson {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructor/getter/setter trong ứng dụng thực tế.
+    // Constructors/getters/setters in a real application.
 }
 ~~~
 
@@ -569,7 +569,7 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Xóa theo ID:
+Delete by ID:
 
 ~~~java
 Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -579,7 +579,7 @@ Name dn = LdapNameBuilder.newInstance("ou=people")
 personRepository.deleteById(dn);
 ~~~
 
-Xóa entity:
+Delete entity:
 
 ~~~java
 DirectoryPerson person = personRepository.findById(dn)
@@ -588,58 +588,58 @@ DirectoryPerson person = personRepository.findById(dn)
 personRepository.delete(person);
 ~~~
 
-### Repository delete có xóa đệ quy không?
+### Does repository delete work recursively?
 
-Không nên giả định các method CRUD repository sẽ tự xóa subtree. `deleteById` xóa entry tương ứng với ID theo implementation repository; nó không phải API để yêu cầu xóa tất cả descendants.
+Do not assume CRUD repository methods automatically delete subtrees. `deleteById` deletes the entry matching the ID per repository implementation; it is not an API for deleting all descendants.
 
-Nếu entry có children, server có thể từ chối Delete như với `LdapTemplate.unbind(dn)`. Nếu cần recursive delete, dùng một workflow được thiết kế rõ ràng và kiểm thử riêng.
+If the entry has children, the server can reject the Delete just like `LdapTemplate.unbind(dn)`. If recursive deletion is needed, use an explicitly designed and separately tested workflow.
 
-### Cẩn trọng với deleteAll
+### Be careful with `deleteAll`
 
-`repository.deleteAll()` có thể xóa mọi entity mà repository quản lý. Không gọi nó trong endpoint người dùng thông thường hoặc khi chưa giới hạn repository/base/filter. Với batch delete, dùng danh sách ID đã được kiểm tra và audit; giới hạn kích thước batch để tránh tải lớn và partial failure khó xử lý.
+`repository.deleteAll()` can delete every entity managed by the repository. Never call it from normal user endpoints or without bounding repository/base/filters. For batch deletes, use a validated, audited list of IDs and limit batch sizes to avoid heavy load and hard-to-handle partial failures.
 
-## 12. ACL: quyền xóa nằm ở LDAP server
+## 12. ACLs: Deletion Permissions Live on the LDAP Server
 
-Phân quyền ở Java là cần thiết nhưng không thay thế ACL trên directory.
+Java authorization is necessary, yet it does not replace directory ACLs.
 
-### 12.1. OpenLDAP: entry và children
+### 12.1. OpenLDAP: `entry` and `children`
 
-Trong OpenLDAP, ACL có hai pseudo-attribute quan trọng:
+In OpenLDAP, ACLs have two important pseudo-attributes:
 
-- `entry`: kiểm soát quyền trên entry đích.
-- `children`: kiểm soát quyền đối với tập entry con trực tiếp của một entry.
+- `entry`: controls permissions on the target entry itself.
+- `children`: controls permissions on the set of direct child entries of an entry.
 
-Theo tài liệu OpenLDAP, để Delete một entry, requester cần `write` trên `entry` của entry đích **và** `write` trên `children` của parent entry.
+According to OpenLDAP documentation, to Delete an entry, the requester needs `write` on `entry` of the target entry **and** `write` on `children` of the parent entry.
 
-Ví dụ minh họa chính sách (không phải cấu hình production hoàn chỉnh):
+Illustrative policy example (not a complete production configuration):
 
 ~~~text
-# Cho phép service deleter thao tác trên entry trong OU people.
+# Allow service deleter to operate on entries in OU people.
 access to dn.subtree="ou=people,dc=example,dc=org" attrs=entry
     by dn.exact="cn=svc-person-deleter,ou=service,dc=example,dc=org" write
     by * none
 
-# Cho phép xóa entry con trực tiếp từ parent trong phạm vi people.
+# Allow deleting direct child entries from parent within people scope.
 access to dn.subtree="ou=people,dc=example,dc=org" attrs=children
     by dn.exact="cn=svc-person-deleter,ou=service,dc=example,dc=org" write
     by * none
 ~~~
 
-Đây chỉ là **minh họa hai quyền cần có**. Phải rà soát thứ tự ACL, các rule hiện có, parent của entry, quyền Search/Read phục vụ workflow và chính sách ở database cụ thể. Không dán hai rule này vào production mà chưa review toàn bộ cấu hình.
+This only **illustrates the two required permissions**. You must review ACL ordering, existing rules, parent entries, Search/Read permissions needed by the workflow, and policies for the specific database. Never paste these two rules into production without reviewing the full configuration.
 
-### 12.2. Active Directory và directory khác
+### 12.2. Active Directory and other directories
 
-Active Directory có access control entry và extended rights riêng; không dùng cú pháp OpenLDAP `olcAccess` cho AD. Một Delete có thể cần quyền Delete trên object hoặc quyền Delete Child tại parent, tùy loại đối tượng và policy. Kiểm thử bằng đúng account dịch vụ và OU thực tế.
+Active Directory has its own access control entries and extended rights; do not use OpenLDAP `olcAccess` syntax for AD. Deleting may require Delete permission on the object or Delete Child permission on the parent, depending on object type and policy. Test with the exact service account and live OU.
 
-### 12.3. Không dùng rootdn/admin toàn quyền cho ứng dụng
+### 12.3. Do not use `rootdn`/full admin for applications
 
-Không dùng OpenLDAP `rootdn` hoặc Domain Admin làm credential chạy endpoint xóa thông thường. Root/admin có thể vượt qua các hạn chế ACL thông thường và khiến test không phản ánh quyền thật của ứng dụng.
+Never use OpenLDAP `rootdn` or Domain Admin as credentials for a standard deletion endpoint. Root/admin bypasses normal ACL restrictions and prevents tests from reflecting the application's real permissions.
 
-Tạo service account có quyền Delete đúng subtree cần thiết. Nếu ứng dụng có chức năng chỉ đọc và chức năng xóa, tách Bind DN/credential để tránh một lỗi ở reader API trở thành quyền xóa toàn directory.
+Create a service account scoped to Delete within the required subtree. If an application has both read-only and delete features, separate Bind DNs/credentials so a bug in a reader API cannot turn into directory-wide deletion rights.
 
-## 13. Xóa entry có tham chiếu từ group hoặc entry khác
+## 13. Deleting Entries Referenced by Groups or Other Entries
 
-Một entry người dùng có thể được tham chiếu bằng DN trong nhiều thuộc tính:
+A user entry can be referenced by DN across multiple attributes:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -650,58 +650,58 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: uid=minh,ou=people,dc=example,dc=org
 ~~~
 
-Nếu xóa Lan, thuộc tính `member` trong group có thể vẫn chứa DN của Lan, tùy server và cơ chế referential integrity được cấu hình.
+If Lan is deleted, the `member` attribute on the group may still hold Lan's DN, depending on the server and configured referential integrity mechanisms.
 
-### 13.1. LDAP không có cascade delete phổ quát
+### 13.1. LDAP has no universal cascade delete
 
-LDAP DeleteRequest xóa entry mục tiêu. Giao thức không định nghĩa quy tắc chung rằng mọi attribute DN ở các entry khác phải tự động bị xóa theo.
+An LDAP `DeleteRequest` deletes the target entry. The protocol defines no universal rule that DN attributes in other entries are automatically cleaned up.
 
-Vì vậy, đừng mặc định xóa `uid=lan` sẽ tự động:
-- Xóa Lan khỏi tất cả group.
-- Cập nhật mọi `manager`, `owner`, `seeAlso` hoặc custom DN-valued attribute.
-- Xóa các quan hệ ở ứng dụng khác.
-- Thu hồi session/token đã được cấp trước đó.
+Therefore, never assume deleting `uid=lan` will automatically:
+- Remove Lan from all groups.
+- Update every `manager`, `owner`, `seeAlso`, or custom DN-valued attribute.
+- Remove relationships in other applications.
+- Revoke previously issued sessions/tokens.
 
-Một số server có tính năng riêng. Ví dụ OpenLDAP có overlay `slapo-refint` có thể duy trì tham chiếu trên các attribute được cấu hình. Các linked attribute trong AD cũng có semantics riêng. Hành vi cụ thể phải được kiểm tra theo server, schema và cấu hình; không coi đó là bảo đảm chung của `unbind`.
+Some servers have dedicated features. For instance, OpenLDAP provides the `slapo-refint` overlay to maintain references across configured attributes. Linked attributes in AD also have their own semantics. Specific behavior must be verified per server, schema, and configuration; never treat it as a universal guarantee of `unbind`.
 
-### 13.2. groupOfNames yêu cầu member
+### 13.2. `groupOfNames` requires `member`
 
-Theo schema ứng dụng LDAP trong RFC 4519, `groupOfNames` yêu cầu thuộc tính `member`. Nếu quy trình xóa user loại bỏ DN của user khỏi group và đó là thành viên cuối cùng, group có thể không còn đáp ứng schema.
+Under the LDAP user applications schema in RFC 4519, `groupOfNames` requires the `member` attribute. If a user-deletion workflow removes the user's DN from a group and that was the last member, the group may no longer satisfy the schema.
 
-Nghiệp vụ cần quyết định rõ:
-- Xóa group nếu group không còn thành viên và group đó không còn cần thiết.
-- Chuyển sang mô hình nhóm/schema cho phép group rỗng nếu chính sách cho phép.
-- Thay thế member bằng một entry hợp lệ theo thiết kế.
-- Giữ user ở trạng thái disabled/tombstone trong một thời gian thay vì xóa ngay.
+Business rules must explicitly decide:
+- Delete the group if it has no remaining members and is no longer needed.
+- Switch to a group model/schema that allows empty groups if policy permits.
+- Replace the member with another valid entry per design.
+- Keep the user in a disabled/tombstone state for a retention period instead of deleting immediately.
 
-Không để một job dọn membership tự động xóa giá trị cuối cùng rồi giả định entry group vẫn hợp lệ.
+Never let a membership-cleanup job automatically delete the last value and assume the group entry remains valid.
 
-### 13.3. Workflow xóa user có quản lý membership
+### 13.3. User deletion workflow with membership management
 
-Một quy trình nghiệp vụ có thể gồm:
+A business workflow might consist of:
 
-1. Xác thực actor có quyền xóa user.
-2. Tìm các nhóm/tham chiếu liên quan trong phạm vi được phép.
-3. Kiểm tra các ràng buộc nghiệp vụ và chính sách retention.
-4. Xóa hoặc cập nhật membership theo schema của server.
-5. Xác minh group còn hợp lệ.
-6. Xóa entry người dùng bằng `unbind`.
-7. Ghi audit và đối soát nếu bất kỳ bước nào thất bại.
+1. Verify the actor is authorized to delete the user.
+2. Locate related groups/references within the permitted scope.
+3. Check business constraints and retention policies.
+4. Remove or update memberships in compliance with the server schema.
+5. Verify groups remain valid.
+6. Delete the user entry via `unbind`.
+7. Write audit logs and reconcile if any step fails.
 
-Đây là **nhiều operation LDAP**, không phải một Delete nguyên tử. Nếu bước 5 hoặc 6 lỗi sau khi bước 4 đã thành công, cần có workflow phục hồi/đối soát.
+These are **multiple LDAP operations**, not a single atomic Delete. If step 5 or 6 fails after step 4 succeeds, a recovery/reconciliation workflow is needed.
 
-## 14. Xóa thật hay soft delete?
+## 14. Hard Delete vs. Soft Delete?
 
-LDAP không cung cấp một cờ soft delete thống nhất cho mọi directory. Có hai chiến lược thường gặp:
+LDAP does not provide a uniform soft-delete flag across all directories. Two common strategies exist:
 
-| Chiến lược | Cách làm | Khi phù hợp |
+| Strategy | Implementation | When Appropriate |
 | --- | --- | --- |
-| Hard delete | Dùng `unbind(dn)` để xóa entry thật. | Chính sách retention cho phép xóa vật lý và các tham chiếu đã được xử lý. |
-| Soft delete/tombstone | Đánh dấu trạng thái như `accountStatus=disabled` hoặc thuộc tính nghiệp vụ đã định nghĩa. | Cần giữ lịch sử, khôi phục hoặc trì hoãn việc xóa vật lý. |
+| Hard delete | Use `unbind(dn)` to physically delete the entry. | Retention policy permits physical deletion and references are handled. |
+| Soft delete/tombstone | Mark status such as `accountStatus=disabled` or a defined business attribute. | Need to keep history, support recovery, or defer physical deletion. |
 
-Tên attribute và semantics phụ thuộc schema/directory. Không tự thêm `deleted=true` nếu schema chưa cho phép hoặc các ứng dụng khác không hiểu thuộc tính đó.
+Attribute names and semantics depend on schema/directory. Never add `deleted=true` unless the schema permits it and all consuming applications understand that attribute.
 
-### Ví dụ soft delete bằng modify
+### Soft delete example using modify
 
 ~~~java
 ModificationItem disable = new ModificationItem(
@@ -713,58 +713,58 @@ ldapTemplate.modifyAttributes(
         new ModificationItem[] { disable });
 ~~~
 
-Đoạn code chỉ minh họa nếu schema và ứng dụng thực tế đã định nghĩa `accountStatus`. Trong Active Directory, trạng thái disabled thường được biểu diễn theo schema/thuộc tính riêng của AD; không dùng ví dụ generic này như một cấu hình AD.
+This snippet is illustrative only if the actual schema and applications define `accountStatus`. In Active Directory, disabled state is represented via AD's specific schema/attributes; never use this generic example as an AD configuration.
 
-Soft delete cũng phải được áp ACL, kiểm tra authentication và cập nhật quyền truy cập. Một entry bị đánh dấu disabled nhưng vẫn được các ứng dụng khác coi là hoạt động là một lỗi tích hợp.
+Soft delete must also enforce ACLs, authentication checks, and access revocation. An entry marked disabled that other applications still treat as active is an integration bug.
 
-## 15. Transaction, tính nhất quán và khả năng phục hồi
+## 15. Transactions, Consistency, and Recoverability
 
-Một lệnh `LdapTemplate.unbind(dn)` cho một entry là một thao tác Delete đơn lẻ. Nhưng một workflow gồm nhiều bước (xóa group references, xóa user, xóa OU) không tự trở thành transaction nguyên tử.
+A single `LdapTemplate.unbind(dn)` call for one entry is a single Delete operation. However, a multi-step workflow (removing group references, deleting a user, deleting an OU) does not automatically become an atomic transaction.
 
-### 15.1. Không mặc định @Transactional sẽ hoàn tác Delete
+### 15.1. Do not assume `@Transactional` undoes Delete
 
-Có thể có transaction extension hoặc cơ chế compensating transaction tùy cấu hình, nhưng không nên giả định một `@Transactional` chung sẽ rollback mọi thao tác LDAP.
+Transaction extensions or compensating transaction mechanisms may exist depending on configuration, yet never assume a generic `@Transactional` will roll back all LDAP operations.
 
-Khi đã nhận Delete success, entry đã bị directory loại bỏ. Nếu request tiếp theo thất bại, Spring không thể tự khôi phục entry cùng tất cả attributes nếu không có dữ liệu snapshot/backup và workflow phục hồi.
+Once a Delete succeeds, the directory has removed the entry. If a later request fails, Spring cannot automatically restore the entry and all its attributes without snapshot/backup data and a recovery workflow.
 
-### 15.2. Recursive delete có thể partial
+### 15.2. Recursive delete can be partial
 
-`unbind(dn, true)` có thể thực hiện nhiều lần list/delete. Nếu một child bị từ chối hoặc server ngắt kết nối giữa chừng, một số entry đã bị xóa và một số entry còn lại.
+`unbind(dn, true)` may issue multiple list/delete calls. If one child is rejected or the server disconnects midway, some entries are deleted while others remain.
 
-Hãy thiết kế kết quả batch với trạng thái như:
-- `COMPLETED`: toàn bộ mục tiêu đã được xóa và đối soát.
-- `PARTIAL`: một phần descendants đã bị xóa; cần tiếp tục/khôi phục có kiểm soát.
-- `FAILED`: không hoàn thành; cần xác định trạng thái thực trước retry.
+Design batch outcomes with statuses such as:
+- `COMPLETED`: entire target deleted and reconciled.
+- `PARTIAL`: some descendants deleted; controlled continuation/recovery required.
+- `FAILED`: incomplete; determine actual state before retrying.
 
-Không trả HTTP 204 cho một workflow recursive chưa hoàn tất chỉ vì một số child đã biến mất.
+Never return HTTP 204 for an incomplete recursive workflow simply because some children disappeared.
 
-### 15.3. Backup, tombstone và audit
+### 15.3. Backup, tombstone, and audit
 
-Trước khi xóa dữ liệu có giá trị cao, chính sách vận hành có thể yêu cầu:
-- Snapshot/export entry cần xóa theo quyền phù hợp.
-- Lưu DN, loại đối tượng, actor, request ID và thời điểm.
-- Không log mật khẩu hoặc toàn bộ dữ liệu cá nhân không cần thiết.
-- Có backup/restore hoặc quy trình tạo lại entry.
-- Ghi rõ trạng thái thực tế sau lỗi network không xác định kết quả.
+Before deleting high-value data, operational policies may require:
+- Snapshotting/exporting the entry to be deleted with appropriate permissions.
+- Recording DN, object type, actor, request ID, and timestamp.
+- Not logging passwords or unnecessary personal data.
+- Having backup/restore or entry recreation procedures.
+- Explicitly recording actual status after network errors with unknown outcomes.
 
-Audit phải phản ánh **server đã xác nhận xóa**, không chỉ việc ứng dụng đã gửi request.
+The audit record must reflect **the server confirmed deletion**, not merely that the application sent the request.
 
-## 16. Phân loại lỗi và ánh xạ sang HTTP
+## 16. Error Classification and HTTP Mapping
 
-Một số LDAP result code quan trọng:
+Important LDAP result codes:
 
-| LDAP result code | Tên | Ý nghĩa |
+| LDAP Result Code | Name | Meaning |
 | ---: | --- | --- |
-| 0 | `success` | Delete thành công. |
-| 32 | `noSuchObject` | DN mục tiêu không tồn tại. |
-| 34 | `invalidDNSyntax` | DN không hợp lệ. |
-| 50 | `insufficientAccessRights` | Bind DN không đủ quyền. |
-| 51 | `busy` | Server bận. |
-| 52 | `unavailable` | Server hoặc subsystem không khả dụng. |
-| 53 | `unwillingToPerform` | Server từ chối thực hiện theo policy/điều kiện. |
-| 66 | `notAllowedOnNonLeaf` | Entry còn subordinate entries. |
+| 0 | `success` | Delete succeeded. |
+| 32 | `noSuchObject` | Target DN does not exist. |
+| 34 | `invalidDNSyntax` | Invalid DN. |
+| 50 | `insufficientAccessRights` | Bind DN lacks sufficient permissions. |
+| 51 | `busy` | Server busy. |
+| 52 | `unavailable` | Server or subsystem unavailable. |
+| 53 | `unwillingToPerform` | Server refuses due to policy/conditions. |
+| 66 | `notAllowedOnNonLeaf` | Entry still has subordinate entries. |
 
-Spring LDAP thường dịch JNDI exception sang runtime exception riêng, ví dụ:
+Spring LDAP typically translates JNDI exceptions into its own runtime exceptions, such as:
 - `NameNotFoundException`.
 - `ContextNotEmptyException`.
 - `NoPermissionException`.
@@ -772,24 +772,24 @@ Spring LDAP thường dịch JNDI exception sang runtime exception riêng, ví d
 - `ServiceUnavailableException`.
 - `InvalidNameException`.
 
-Mapping chính xác phụ thuộc JNDI provider và server. Không parse `getMessage()` để đoán result code; giữ cause để chẩn đoán nội bộ.
+Exact mapping depends on the JNDI provider and server. Never parse `getMessage()` to guess result codes; preserve `cause` for internal diagnostics.
 
-### HTTP status gợi ý
+### Suggested HTTP status codes
 
-| Trạng thái nghiệp vụ | HTTP có thể dùng |
+| Business State | Possible HTTP Status |
 | --- | ---: |
-| Xóa thành công | 204 |
-| DN không tồn tại theo strict policy | 404 |
-| Entry còn children, không cho xóa recursive | 409 |
-| Caller không có quyền API | 403 |
+| Deletion succeeded | 204 |
+| DN does not exist under strict policy | 404 |
+| Entry has children, recursive delete disallowed | 409 |
+| Caller lacks API permission | 403 |
 | Directory service unavailable | 503 |
-| Timeout gateway | 504 |
-| Input UID/DN sai | 400 |
-| ACL của service account bị cấu hình thiếu | 500 hoặc 503 theo hợp đồng nội bộ, không trả raw diagnostic |
+| Gateway timeout | 504 |
+| Invalid UID/DN input | 400 |
+| Misconfigured service account ACL | 500 or 503 per internal contract, without raw diagnostics |
 
-Đây là lựa chọn hợp đồng ứng dụng, không phải quy tắc chuyển mã LDAP sang HTTP bắt buộc.
+These are application contract choices, not a mandatory LDAP-to-HTTP code mapping rule.
 
-### Ví dụ domain error handler
+### Domain error handler example
 
 ~~~java
 @RestControllerAdvice
@@ -815,15 +815,15 @@ public class PersonDeleteErrorHandler {
 }
 ~~~
 
-Không trả `exception.getMessage()` hoặc `getExplanation()` ra client. Những chuỗi này có thể tiết lộ DN, server, cấu hình ACL hoặc dữ liệu nội bộ.
+Never return `exception.getMessage()` or `getExplanation()` to the client. Those strings can expose DNs, servers, ACL setups, or internal data.
 
-## 17. Kiểm thử bằng JUnit và LDAP server
+## 17. Testing with JUnit and an LDAP Server
 
-Xóa dữ liệu phải được kiểm thử với directory dành riêng. Không chạy test Delete trên LDAP production hoặc dữ liệu người dùng thật.
+Deletion must be tested against a dedicated directory. Never run Delete tests against production LDAP or real user data.
 
-### 17.1. Fixture LDIF
+### 17.1. LDIF Fixtures
 
-Tạo một user lá:
+Create a leaf user:
 
 ~~~ldif
 dn: uid=delete-me,ou=people,dc=example,dc=org
@@ -836,7 +836,7 @@ cn: Delete Me
 sn: Me
 ~~~
 
-Và một cây có child:
+And a tree with a child:
 
 ~~~ldif
 dn: uid=parent-test,ou=people,dc=example,dc=org
@@ -854,9 +854,9 @@ objectClass: organizationalUnit
 ou: addresses
 ~~~
 
-Fixture thứ hai dùng để xác minh xóa một entry có child sẽ bị từ chối nếu không dùng recursive overload. Schema test cần hỗ trợ objectClass và naming context tương ứng.
+The second fixture verifies that deleting an entry with a child is rejected unless the recursive overload is used. The test schema must support the corresponding `objectClass` and naming context.
 
-### 17.2. Xóa một entry lá
+### 17.2. Deleting a leaf entry
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -892,9 +892,9 @@ class PersonUnbindIntegrationTest {
 }
 ~~~
 
-Test phải được chạy sau khi fixture đã được nạp. Nếu test chạy nhiều lần, tạo lại fixture trước mỗi lần hoặc dùng dữ liệu có tên duy nhất.
+The test must run after fixtures are loaded. If the test runs multiple times, recreate fixtures beforehand or use uniquely named entries.
 
-### 17.3. Entry còn child phải bị từ chối
+### 17.3. Entry with children must be rejected
 
 ~~~java
 @Test
@@ -908,14 +908,14 @@ void refusesToDeleteNonLeafEntry() {
             () -> ldapTemplate.unbind(parentDn)
     );
 
-    // Parent vẫn còn vì DeleteRequest không xóa non-leaf.
+    // Parent remains because DeleteRequest does not delete non-leaf entries.
     assertDoesNotThrow(() -> ldapTemplate.lookup(parentDn));
 }
 ~~~
 
-Nếu server/provider ánh xạ lỗi khác, kiểm tra cause/result code thực tế và điều chỉnh test theo directory được hỗ trợ. Không làm test pass bằng cách bỏ kiểm tra entry còn tồn tại.
+If the server/provider maps the error differently, inspect the actual cause/result code and adjust the test for the supported directory. Never make a test pass by removing the assertion that the entry still exists.
 
-### 17.4. Recursive delete trong fixture test
+### 17.4. Recursive delete in a test fixture
 
 ~~~java
 @Test
@@ -933,32 +933,32 @@ void recursiveUnbindDeletesChildrenAndParent() {
 }
 ~~~
 
-Trong một integration suite thực tế, cần kiểm tra thêm DN child `cn=addresses` không còn. Không dùng recursive delete để dọn một base OU dùng chung cho nhiều test.
+In a real integration suite, also assert that the child DN `cn=addresses` is gone. Never use recursive delete to clean up a base OU shared across multiple tests.
 
-### 17.5. Ma trận kiểm thử
+### 17.5. Test matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Xóa DN lá có tồn tại | Thành công. |
-| Xóa lại DN đã mất | `NameNotFoundException` hoặc kết quả idempotent theo service policy. |
-| Xóa DN còn children với unbind mặc định | Bị từ chối. |
-| Recursive delete subtree test | Xóa descendants rồi xóa root nếu mọi bước thành công. |
-| Reader Bind DN cố Delete | LDAP từ chối theo ACL. |
-| Writer Bind DN xóa đúng OU được cấp | Thành công. |
-| Writer xóa entry ngoài OU | Bị ACL từ chối. |
-| DN input có ký tự đặc biệt | DN builder tạo DN đúng, không xóa nhầm entry. |
-| UID không hợp lệ | Bị validation chặn trước LDAP. |
-| Caller thiếu authority | HTTP 403, LDAP không được gọi. |
-| Entry bị xóa đồng thời bởi request khác | Một request thành công, request còn lại xử lý not found theo policy. |
-| Server ngắt kết nối sau khi gửi Delete | Đối soát trạng thái trước khi retry. |
-| Parent có child được thêm đồng thời | Delete parent có thể bị từ chối; không báo thành công giả. |
-| Group còn tham chiếu DN user | Workflow tham chiếu xử lý theo policy; không giả định cascade. |
-| TLS certificate sai | Kết nối thất bại, không fallback plaintext. |
-| Recursive delete gặp ACL lỗi ở một child | Ghi nhận partial failure, không tuyên bố subtree đã xóa hết. |
+| Delete an existing leaf DN | Succeeds. |
+| Re-delete an already absent DN | `NameNotFoundException` or idempotent result per service policy. |
+| Delete a DN with children using default `unbind` | Rejected. |
+| Recursive delete on test subtree | Deletes descendants and then root if all steps succeed. |
+| Reader Bind DN attempts Delete | Rejected by LDAP per ACL. |
+| Writer Bind DN deletes within granted OU | Succeeds. |
+| Writer deletes entry outside granted OU | Rejected by ACL. |
+| DN input with special characters | DN builder constructs exact DN without deleting wrong entry. |
+| Invalid UID | Blocked by validation before LDAP. |
+| Caller lacks authority | HTTP 403, LDAP is not called. |
+| Entry deleted concurrently by another request | One request succeeds; the other handles not-found per policy. |
+| Server disconnects after Delete sent | Reconcile state before retrying. |
+| Child added to parent concurrently | Parent Delete may fail; do not report false success. |
+| Group still references user DN | Reference workflow handles per policy; do not assume cascade. |
+| Invalid TLS certificate | Connection fails; no plaintext fallback. |
+| Recursive delete hits ACL error on one child | Record partial failure; do not claim full subtree was deleted. |
 
-### 17.6. Test authorization HTTP
+### 17.6. Testing HTTP authorization
 
-Với Spring Security Test, kiểm tra caller không có authority không thể gọi service xóa. Ví dụ:
+With Spring Security Test, verify that a caller lacking authority cannot invoke the deletion service. Example:
 
 ~~~java
 @Test
@@ -970,11 +970,11 @@ void readerCannotDeletePerson() throws Exception {
 }
 ~~~
 
-Ví dụ giả định endpoint đã cấu hình CSRF phù hợp và dùng Spring Security method/request authorization. Cần xác minh service không được gọi khi caller thiếu quyền; một HTTP 403 do CSRF không chứng minh authorization role đã đúng.
+This example assumes the endpoint has CSRF configured properly and uses Spring Security method/request authorization. Verify that the service is not invoked when the caller lacks permission; an HTTP 403 caused by CSRF does not prove role authorization works.
 
-## 18. Thực hành bằng ldapdelete
+## 18. Practicing with `ldapdelete`
 
-Trong môi trường OpenLDAP test, có thể dùng `ldapdelete` để xác minh Delete operation:
+In a test OpenLDAP environment, you can use `ldapdelete` to verify the Delete operation:
 
 ~~~bash
 ldapdelete -x \
@@ -983,113 +983,113 @@ ldapdelete -x \
   "uid=delete-me,ou=people,dc=example,dc=org"
 ~~~
 
-- `-H` chọn endpoint LDAPS.
-- `-D` là Bind DN có quyền Delete trong phạm vi được cấp.
-- `-W` yêu cầu nhập mật khẩu qua prompt.
-- Tham số cuối là DN đầy đủ của entry cần xóa.
+- `-H` selects the LDAPS endpoint.
+- `-D` is the Bind DN with Delete rights in the granted scope.
+- `-W` prompts for the password interactively.
+- The final argument is the full DN of the entry to delete.
 
-Nếu entry còn children, lệnh có thể thất bại với `notAllowedOnNonLeaf`. `ldapdelete` thông thường không tự xóa toàn bộ subtree.
+If the entry still has children, the command fails with `notAllowedOnNonLeaf`. Standard `ldapdelete` does not automatically delete an entire subtree.
 
-**Không** truyền password trực tiếp qua command line hoặc chạy lệnh này trên DN production khi chưa có change approval và backup theo chính sách vận hành.
+**Never** pass passwords directly on the command line or run this command against a production DN without change approval and backups per operational policy.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ `LdapTemplate.unbind` là logout | Xóa nhầm entry người dùng. | Đóng context/session bằng API close phù hợp. |
-| Nghĩ LDAP Delete tự cascade | Parent còn child nên Delete thất bại. | Xóa leaf trước hoặc workflow recursive được kiểm soát. |
-| Nhận DN tùy ý từ HTTP | Có thể xóa ngoài subtree được phép. | Nhận UID/business ID và xây DN cố định. |
-| Ghép DN bằng chuỗi | RDN đặc biệt có thể bị parse sai. | Dùng `LdapNameBuilder`. |
-| Dùng `unbind(dn, true)` mặc định | Có thể xóa cả cây ngoài ý muốn. | Chỉ dùng trong workflow riêng, scope hẹp. |
-| Nghĩ recursive delete là một LDAP request nguyên tử | Có thể partial delete khi lỗi giữa chừng. | Audit, đối soát và phục hồi. |
-| Search exists rồi mới Delete và tin kết quả | Race condition giữa hai request. | Thực hiện Delete trực tiếp và xử lý response. |
-| Bắt mọi exception rồi trả 204 | Che lỗi ACL/network và báo thành công giả. | Chỉ áp policy idempotent cho NameNotFound. |
-| Cho service account reader quyền Delete | Lỗi ở API đọc có thể xóa dữ liệu. | Tách Bind DN và ACL theo chức năng. |
-| Dùng rootdn/Domain Admin | Bỏ qua ranh giới quyền tối thiểu. | Service account giới hạn OU/operation. |
-| Không xử lý group references | Có thể để lại DN tham chiếu không còn tồn tại. | Referential integrity/workflow riêng. |
-| Dùng repository.deleteAll() tùy tiện | Xóa nhiều entry ngoài ý muốn. | Dùng ID cụ thể và batch được giới hạn. |
-| Cho rằng @Transactional tự khôi phục LDAP Delete | Dữ liệu đã xóa không tự quay lại. | Snapshot, compensation và reconciliation. |
-| Retry ngay khi network timeout | Có thể che kết quả Delete đã thành công hoặc phát sinh lỗi khác. | Đọc đối soát trước khi retry. |
-| Không test bằng ACL thật | Mã có thể chạy với admin nhưng thất bại ở production. | Test đúng Bind DN và server policy. |
+| Thinking `LdapTemplate.unbind` is logout | Accidentally deletes user entry. | Close contexts/sessions with the proper close API. |
+| Thinking LDAP Delete cascades automatically | Parent still has children, so Delete fails. | Delete leaves first or use a controlled recursive workflow. |
+| Accepting arbitrary DNs from HTTP | Can delete outside the permitted subtree. | Accept UID/business ID and build a fixed-base DN. |
+| Concatenating DNs as strings | Special RDNs can parse incorrectly. | Use `LdapNameBuilder`. |
+| Using `unbind(dn, true)` by default | Can wipe out an entire tree unintentionally. | Use only in dedicated, narrow-scoped workflows. |
+| Thinking recursive delete is one atomic LDAP request | Can partially delete on mid-way failure. | Audit, reconcile, and recover. |
+| Searching existence then deleting and trusting result | Race condition between the two requests. | Execute Delete directly and handle its response. |
+| Catching all exceptions and returning 204 | Hides ACL/network errors and reports false success. | Apply idempotent policy only to `NameNotFound`. |
+| Granting reader service account Delete rights | A bug in a read API can delete data. | Separate Bind DNs and ACLs by function. |
+| Using `rootdn`/Domain Admin | Bypasses least-privilege boundaries. | Use service accounts scoped to OU/operation. |
+| Ignoring group references | Leaves dangling DNs referencing deleted entries. | Handle referential integrity / dedicated workflows. |
+| Calling `repository.deleteAll()` carelessly | Deletes unintended entries. | Use explicit IDs and bounded batches. |
+| Assuming `@Transactional` restores LDAP Delete | Deleted data does not come back automatically. | Use snapshots, compensation, and reconciliation. |
+| Retrying immediately on network timeout | May mask a completed Delete or trigger new errors. | Read to reconcile before retrying. |
+| Not testing with real ACLs | Code passes as admin yet fails in production. | Test with the real Bind DN and server policy. |
 
-## 20. Checklist trước khi đưa Delete vào production
+## 20. Pre-Production Checklist for Delete
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Acceptance Criterion |
 | --- | --- |
-| DN | Xây từ business ID đã validate, base cố định. |
-| Scope | Chỉ cho phép xóa trong subtree đã phê duyệt. |
-| Entry children | Mặc định chỉ xóa leaf; recursive có workflow riêng. |
-| Authorization | Caller có authority Delete phù hợp. |
-| LDAP ACL | Service Bind DN có đúng quyền entry/parent children hoặc quyền server tương ứng. |
-| Credentials | Không dùng rootdn/Domain Admin cho API thông thường. |
-| References | Xác định group membership và DN references trước khi xóa user. |
-| Schema | Kiểm tra ràng buộc objectClass, ví dụ groupOfNames.member. |
-| Transaction | Không giả định nhiều Delete là nguyên tử. |
-| Recovery | Có backup/retention/tombstone hoặc quy trình phục hồi phù hợp. |
-| Idempotency | Quy định rõ response khi DN không tồn tại. |
-| Audit | Ghi actor, target ID, request ID, kết quả và thời điểm. |
-| Security | TLS, secret manager, không log credential/entry nhạy cảm. |
-| Testing | Có test leaf, non-leaf, recursive, ACL, concurrency và failure. |
-| Operations | Có đối soát sau lỗi mạng hoặc partial recursive delete. |
+| DN | Built from validated business ID with fixed base. |
+| Scope | Deletion permitted only inside approved subtree. |
+| Child entries | Leaf-only by default; recursive has a dedicated workflow. |
+| Authorization | Caller holds appropriate Delete authority. |
+| LDAP ACL | Service Bind DN has exact entry/parent children rights or equivalent server rights. |
+| Credentials | Never use `rootdn`/Domain Admin for standard APIs. |
+| References | Identify group memberships and DN references before deleting user. |
+| Schema | Check `objectClass` constraints, e.g., `groupOfNames.member`. |
+| Transactions | Do not assume multiple Deletes are atomic. |
+| Recovery | Have backup/retention/tombstone or appropriate restore procedures. |
+| Idempotency | Define response clearly when DN does not exist. |
+| Audit | Log actor, target ID, request ID, outcome, and timestamp. |
+| Security | TLS, secret manager, no logging of credentials/sensitive entries. |
+| Testing | Tests cover leaf, non-leaf, recursive, ACLs, concurrency, and failures. |
+| Operations | Reconcile after network errors or partial recursive deletes. |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1 — Xóa entry lá.** Tạo `uid=delete-me` dưới `ou=people`. Xây DN bằng `LdapNameBuilder` và xóa bằng `LdapTemplate.unbind(Name)`. Lookup lại để xác minh entry không còn.
+**Exercise 1 — Deleting a leaf entry.** Create `uid=delete-me` under `ou=people`. Build the DN with `LdapNameBuilder` and delete it with `LdapTemplate.unbind(Name)`. Look it up afterward to verify the entry is gone.
 
-**Bài 2 — Entry còn children.** Tạo `uid=parent-test` với entry con `cn=addresses`. Gọi `unbind(parentDn)` và quan sát lỗi. Giải thích vì sao RFC 4511 chỉ cho Delete entry lá.
+**Exercise 2 — Entry with children.** Create `uid=parent-test` with child entry `cn=addresses`. Call `unbind(parentDn)` and observe the error. Explain why RFC 4511 restricts Delete to leaf entries.
 
-**Bài 3 — Recursive unbind.** Trên fixture riêng, gọi `unbind(parentDn, true)`. Xác minh child và parent đều biến mất. Mô tả các request/partial failure có thể xảy ra nếu một child bị ACL từ chối.
+**Exercise 3 — Recursive unbind.** On a dedicated fixture, call `unbind(parentDn, true)`. Verify both child and parent disappear. Describe the requests and partial failure that can occur if one child is denied by ACLs.
 
-**Bài 4 — DN an toàn.** Thử UID có dấu phẩy hoặc dấu cộng trong fixture. So sánh ghép chuỗi với `LdapNameBuilder` và chứng minh DN đúng được tạo.
+**Exercise 4 — Safe DN construction.** Test a UID containing a comma or plus sign in a fixture. Compare string concatenation against `LdapNameBuilder` and prove the valid DN is constructed.
 
-**Bài 5 — Repository delete.** Viết `LdapRepository` cho `DirectoryPerson` và xóa bằng `deleteById(Name)`. So sánh với `LdapTemplate.unbind`; kiểm tra rằng repository delete không tự xóa subtree.
+**Exercise 5 — Repository delete.** Write an `LdapRepository` for `DirectoryPerson` and delete with `deleteById(Name)`. Compare with `LdapTemplate.unbind`; verify that repository delete does not automatically delete a subtree.
 
-**Bài 6 — ACL.** Dùng reader Bind DN thử Delete fixture; server phải từ chối. Dùng deleter account có quyền đúng trong OU test để xóa cùng fixture.
+**Exercise 6 — ACLs.** Attempt to delete a fixture with a reader Bind DN; the server must reject it. Use a deleter account with proper permissions in the test OU to delete the same fixture.
 
-**Bài 7 — Group membership.** Tạo group `groupOfNames` có hai member. Xóa một user và kiểm tra referential integrity theo server. Sau đó thử group còn một member, đánh giá quy tắc schema khi loại bỏ member cuối cùng.
+**Exercise 7 — Group membership.** Create a `groupOfNames` group with two members. Delete one user and inspect referential integrity per server configuration. Then test a single-member group and evaluate schema rules when removing the last member.
 
-**Bài 8 — Idempotency.** Gọi DELETE hai lần cùng UID. Thiết kế hợp đồng 204/404 và bảo đảm lỗi ACL/network không bị coi là đã xóa.
+**Exercise 8 — Idempotency.** Call DELETE twice for the same UID. Design a 204/404 contract and ensure ACL/network errors are never treated as "already deleted".
 
-**Bài 9 — Concurrency.** Hai request đồng thời xóa cùng một DN. Xác định response của request thứ hai và cách audit không ghi hai sự kiện thành công giả.
+**Exercise 9 — Concurrency.** Two concurrent requests delete the same DN. Determine the second request's response and how auditing avoids recording two false success events.
 
-**Bài 10 — Partial subtree.** Cố ý để một child bị ACL từ chối trong recursive delete ở directory test. Xác minh một số entry có thể đã bị xóa và đề xuất quy trình reconciliation.
+**Exercise 10 — Partial subtree.** Intentionally deny one child via ACL during a recursive delete in a test directory. Verify that some entries may already be deleted and propose a reconciliation procedure.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. `LdapTemplate.unbind(dn)` xóa entry hay đóng phiên LDAP?
-2. LDAP protocol `UnbindRequest` khác JNDI `Context.unbind(name)` thế nào?
-3. Vì sao LDAP DeleteRequest chỉ xóa entry lá?
-4. `notAllowedOnNonLeaf (66)` báo tình huống gì?
-5. DN tương đối được dùng thế nào khi `ContextSource` có base?
-6. Vì sao nên xây DN bằng `LdapNameBuilder`?
-7. `unbind(Name)` và `unbind(Name, true)` khác nhau ra sao?
-8. Vì sao recursive unbind có thể tạo partial delete?
-9. `LdapRepository.deleteById(Name)` có tự xóa tất cả descendants không?
-10. Vì sao không nên nhận arbitrary DN từ HTTP client?
-11. OpenLDAP cần quyền gì trên entry và parent để Delete?
-12. Vì sao ACL server vẫn cần dù service có `@PreAuthorize`?
-13. LDAP có cascade delete cho mọi DN-valued reference không?
-14. `groupOfNames` có thể tồn tại hợp lệ mà không có `member` không?
-15. Vì sao việc xóa user có thể cần cập nhật group membership trước?
-16. Khi network timeout sau Delete, vì sao cần đối soát trước retry?
-17. `@Transactional` có tự khôi phục entry LDAP đã xóa không?
-18. Khi nào nên dùng soft delete/tombstone thay cho unbind?
-19. Làm sao kiểm thử một service account không thể xóa ngoài OU?
-20. Những trường hợp nào cần dùng recursive delete thay vì xóa entry lá?
+1. Does `LdapTemplate.unbind(dn)` delete an entry or close an LDAP session?
+2. How does the LDAP protocol `UnbindRequest` differ from JNDI `Context.unbind(name)`?
+3. Why does LDAP `DeleteRequest` delete only leaf entries?
+4. What condition does `notAllowedOnNonLeaf (66)` indicate?
+5. How is a relative DN used when `ContextSource` has a base?
+6. Why should DNs be constructed with `LdapNameBuilder`?
+7. How do `unbind(Name)` and `unbind(Name, true)` differ?
+8. Why can recursive `unbind` cause partial deletes?
+9. Does `LdapRepository.deleteById(Name)` automatically delete all descendants?
+10. Why should you not accept arbitrary DNs from HTTP clients?
+11. What permissions does OpenLDAP require on the entry and parent to Delete?
+12. Why are server ACLs still required even if the service has `@PreAuthorize`?
+13. Does LDAP provide cascade delete for all DN-valued references?
+14. Can `groupOfNames` exist validly without any `member`?
+15. Why might deleting a user require updating group memberships beforehand?
+16. On a network timeout after Delete, why must you reconcile before retrying?
+17. Does `@Transactional` automatically restore a deleted LDAP entry?
+18. When should soft delete/tombstone be used instead of `unbind`?
+19. How do you test that a service account cannot delete outside its OU?
+20. In what cases should recursive delete be used instead of leaf entry deletion?
 
-**Ghi nhớ:** `unbind(dn)` trong Spring LDAP có nghĩa **xóa entry khỏi directory**. LDAP DeleteRequest chuẩn chỉ xóa entry lá; `unbind(dn, true)` là tiện ích xóa descendants đệ quy của Spring LDAP và có thể partial khi một bước thất bại. Hãy xây DN an toàn, giới hạn subtree, kiểm tra authorization và ACL, xử lý tham chiếu nhóm, giữ audit và không coi Delete nhiều bước là transaction nguyên tử.
+**Key takeaway:** `unbind(dn)` in Spring LDAP means **delete the entry from the directory**. Standard LDAP `DeleteRequest` deletes only leaf entries; `unbind(dn, true)` is a Spring LDAP recursive descendant-deletion utility that can leave partial results if any step fails. Build DNs safely, restrict subtrees, enforce authorization and ACLs, handle group references, maintain audits, and never treat multi-step deletions as an atomic transaction.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html): `unbind(Name)`, `unbind(Name, boolean)`, `delete(Object)` và ngữ nghĩa xóa entry.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): implementation `unbind` và recursive deletion.
-- [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html): repository kế thừa `delete`/`deleteById`.
-- [Spring Data LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): cấu hình repository và yêu cầu ODM.
-- [RFC 4511 — LDAP: The Protocol, Section 4.3 and 4.8](https://www.rfc-editor.org/rfc/rfc4511): Unbind operation kết thúc session; Delete operation chỉ áp dụng cho leaf entry và result code.
-- [Java SE — Context API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/Context.html): `unbind(name)` và `close()` trong JNDI.
-- [Java SE — DirContext API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): thao tác directory và exception JNDI.
-- [OpenLDAP 2.6 Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html): quyền `entry` và `children` cần thiết cho Add/Delete, ACL theo DN và thứ tự rule.
-- [OpenLDAP — Referential Integrity Overlay (slapo-refint)](https://www.openldap.org/software/man.cgi?query=slapo-refint): cơ chế duy trì một số tham chiếu DN khi entry bị xóa hoặc rename.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): schema `groupOfNames` và thuộc tính `member`.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn và escaping DN.
-- [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): xây DN theo cấu trúc.
+- [Spring LDAP — LdapOperations API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html): `unbind(Name)`, `unbind(Name, boolean)`, `delete(Object)`, and entry deletion semantics.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `unbind` implementation and recursive deletion.
+- [Spring Data LDAP — LdapRepository API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/LdapRepository.html): repository inherited `delete`/`deleteById`.
+- [Spring Data LDAP — Repositories](https://docs.spring.io/spring-ldap/reference/repositories.html): repository configuration and ODM requirements.
+- [RFC 4511 — LDAP: The Protocol, Section 4.3 and 4.8](https://www.rfc-editor.org/rfc/rfc4511): Unbind operation terminating session; Delete operation applying only to leaf entries and result codes.
+- [Java SE — Context API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/Context.html): `unbind(name)` and `close()` in JNDI.
+- [Java SE — DirContext API](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): directory operations and JNDI exceptions.
+- [OpenLDAP 2.6 Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html): `entry` and `children` permissions required for Add/Delete, DN-based ACLs, and rule ordering.
+- [OpenLDAP — Referential Integrity Overlay (slapo-refint)](https://www.openldap.org/software/man.cgi?query=slapo-refint): mechanism for maintaining certain DN references when an entry is deleted or renamed.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `groupOfNames` schema and `member` attribute.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [Spring LDAP — LdapNameBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): structured DN construction.

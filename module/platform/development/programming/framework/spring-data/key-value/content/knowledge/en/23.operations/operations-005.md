@@ -1,43 +1,43 @@
-# Kiểm soát quyền truy cập và xác thực tại ranh giới ứng dụng
+# Access Control and Authentication at the Application Boundary
 
-Trong module **SPRING_DATA_KEY_VALUE**, ứng dụng lưu entity theo keyspace và ID thông qua `KeyValueTemplate`, repository và adapter. Spring Data KeyValue cung cấp abstraction truy cập dữ liệu; nó không tự xác thực người dùng hoặc quyết định người dùng nào được đọc, sửa hay xóa một entity. Những quyết định đó thuộc ranh giới bảo mật của ứng dụng và cần được thực hiện trước khi dữ liệu được trả về hoặc thay đổi.
+In the **SPRING_DATA_KEY_VALUE** module, an application stores entities by keyspace and ID through `KeyValueTemplate`, repositories, and adapters. Spring Data KeyValue provides a data-access abstraction; it does not authenticate users on its own or decide which user may read, modify, or delete an entity. Those decisions belong to the application's security boundary and must be enforced before data is returned or changed.
 
-Một thiết kế an toàn cần xác minh danh tính người gọi (authentication), kiểm tra quyền thực hiện hành động (authorization) và kiểm tra quyền sở hữu/tenant của từng tài nguyên. Chỉ bảo vệ URL hoặc dùng ID khó đoán là chưa đủ: người dùng đã đăng nhập vẫn có thể truy cập dữ liệu của người khác nếu service chỉ gọi `findById(id)` rồi trả kết quả mà không kiểm tra quyền.
+A secure design must verify the caller's identity (authentication), check permission to perform an action (authorization), and verify ownership/tenant membership for each resource. Simply protecting URLs or using hard-to-guess IDs is not enough: a logged-in user can still access someone else's data if a service only calls `findById(id)` and returns the result without checking permissions.
 
-## 1. Authentication và Authorization là hai việc khác nhau
+## 1. Authentication and Authorization Are Two Different Things
 
-Hai khái niệm này thường đi cùng nhau nhưng có mục đích riêng:
+These two concepts often go together but serve distinct purposes:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication (xác thực) | Người gọi là ai? | Token hợp lệ đại diện cho user `u-100` |
-| Authorization (phân quyền) | Người gọi được phép làm gì? | User có authority `customer:read` |
-| Ownership/tenant check | Người gọi được truy cập bản ghi cụ thể nào? | User thuộc tenant `t-01` chỉ đọc customer của `t-01` |
+| Authentication | Who is the caller? | A valid token representing user `u-100` |
+| Authorization | What is the caller allowed to do? | The user has authority `customer:read` |
+| Ownership/tenant check | Which specific records may the caller access? | A user belonging to tenant `t-01` may only read customers of `t-01` |
 
-Authentication thành công không có nghĩa mọi thao tác đều được phép. Một người dùng có thể đăng nhập hợp lệ nhưng không có quyền xóa dữ liệu, hoặc chỉ được đọc các entity thuộc tenant của mình.
+Successful authentication does not mean every operation is permitted. A user may log in validly yet lack permission to delete data, or only be allowed to read entities belonging to their own tenant.
 
-Luồng xử lý nên có các bước:
+The processing flow should include these steps:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Authentication filter]
-    B -->|Không hợp lệ| X[401 Unauthorized]
-    B -->|Đã xác thực| C[Authorization rule]
-    C -->|Thiếu quyền| Y[403 Forbidden]
-    C -->|Có quyền hành động| D[Controller / Service]
-    D --> E[Kiểm tra tenant và ownership]
-    E -->|Không được truy cập| Z[404 hoặc 403 theo chính sách]
-    E -->|Được phép| F[Repository / KeyValueTemplate]
+    B -->|Invalid| X[401 Unauthorized]
+    B -->|Authenticated| C[Authorization rule]
+    C -->|Missing permission| Y[403 Forbidden]
+    C -->|Authorized for action| D[Controller / Service]
+    D --> E[Check tenant and ownership]
+    E -->|Access denied| Z[404 or 403 per policy]
+    E -->|Allowed| F[Repository / KeyValueTemplate]
     F --> G[Response]
 ```
 
-Với REST API, thường dùng `401` khi chưa xác thực hoặc thông tin xác thực không hợp lệ, `403` khi đã xác thực nhưng thiếu quyền. Trường hợp tài nguyên thuộc tenant khác có thể trả `404` để không tiết lộ sự tồn tại của ID; hãy chọn một chính sách nhất quán.
+For REST APIs, `401` is typically returned when unauthenticated or credentials are invalid, and `403` when authenticated but lacking permission. When a resource belongs to another tenant, `404` may be returned so the existence of the ID is not leaked; choose a consistent policy.
 
-## 2. Keyspace và repository không phải ranh giới phân quyền
+## 2. Keyspaces and Repositories Are Not Authorization Boundaries
 
-`@KeySpace("customers")` xác định namespace logic cho entity. Nó giúp Spring Data tổ chức dữ liệu, nhưng không tự giới hạn người dùng nào được truy cập keyspace đó.
+`@KeySpace("customers")` defines a logical namespace for an entity. It helps Spring Data organize data, but it does not automatically restrict which users may access that keyspace.
 
-Ví dụ:
+Example:
 
 ```java
 @KeySpace("customers")
@@ -52,37 +52,37 @@ public class Customer {
 }
 ```
 
-`CustomerRepository.findById(id)` chỉ diễn đạt việc tìm entity theo ID. Nó không biết user hiện tại thuộc tenant nào. Nếu controller trả trực tiếp kết quả từ repository, một người dùng có thể thử ID của tenant khác và gặp lỗi truy cập kiểu IDOR/BOLA (Insecure Direct Object Reference / Broken Object Level Authorization).
+`CustomerRepository.findById(id)` only expresses looking up an entity by ID. It does not know which tenant the current user belongs to. If a controller returns the repository result directly, a user can probe IDs from another tenant and trigger IDOR/BOLA (Insecure Direct Object Reference / Broken Object Level Authorization) access vulnerabilities.
 
-Không coi các biện pháp sau là phân quyền:
+Do not treat the following as authorization:
 
-- ID là UUID khó đoán.
-- Tên keyspace không xuất hiện trong URL.
-- Repository interface chỉ được inject trong một số service.
-- Frontend ẩn nút sửa/xóa.
-- Client gửi `tenantId` và tự cam kết giá trị đó là đúng.
+- IDs being hard-to-guess UUIDs.
+- Keyspace names not appearing in URLs.
+- Repository interfaces being injected only in certain services.
+- The frontend hiding edit/delete buttons.
+- The client sending `tenantId` and asserting that value is correct.
 
-Quyền phải được kiểm tra ở server dựa trên danh tính đã xác thực và chính sách nghiệp vụ.
+Permissions must be checked on the server based on authenticated identity and business rules.
 
-## 3. Đặt ranh giới bảo mật ở HTTP và Service
+## 3. Placing Security Boundaries at HTTP and Service Layers
 
-Spring Security thường bảo vệ HTTP request tại `SecurityFilterChain`. Đây là lớp phù hợp để yêu cầu người gọi đăng nhập và giới hạn endpoint theo scope/role.
+Spring Security commonly protects HTTP requests in `SecurityFilterChain`. This is the right layer to require callers to authenticate and restrict endpoints by scope/role.
 
-Tuy nhiên, service có thể được gọi từ controller khác, scheduler, message consumer hoặc một bean nội bộ. Vì vậy, các quy tắc phân quyền quan trọng nên được bảo vệ thêm tại service method hoặc trong một authorization component dùng chung.
+However, a service can be invoked from another controller, a scheduler, a message consumer, or an internal bean. Therefore, critical authorization rules should also be guarded at the service method or in a shared authorization component.
 
-Một cách phân chia trách nhiệm:
+A clean division of responsibilities:
 
-- **Security filter:** xác thực credential và áp dụng quy tắc truy cập endpoint.
-- **Controller:** nhận request, lấy principal đã xác thực và chuyển dữ liệu cần thiết vào service.
-- **Service:** kiểm tra quyền theo hành động, tenant và ownership; điều phối nghiệp vụ.
-- **Repository/Template:** truy cập dữ liệu sau khi service đã quyết định phạm vi hợp lệ.
-- **Adapter:** thực hiện lưu trữ; không nên được coi là nơi duy nhất thực thi quyền người dùng.
+- **Security filter:** authenticates credentials and enforces endpoint access rules.
+- **Controller:** receives the request, extracts the authenticated principal, and passes required data to the service.
+- **Service:** checks action permissions, tenant, and ownership; orchestrates business logic.
+- **Repository/Template:** accesses data after the service has determined the valid scope.
+- **Adapter:** performs storage operations; should not be treated as the sole place enforcing user permissions.
 
-Nếu ứng dụng cho phép nhiều module gọi thẳng repository, cần quy ước kiến trúc để các đường truy cập không bỏ qua service có kiểm tra quyền. Có thể giới hạn visibility của repository package, expose application port hoặc kiểm soát method ở tầng service.
+If an application allows multiple modules to call repositories directly, establish architectural conventions so access paths do not bypass permission-checking services. You can restrict repository package visibility, expose application ports, or enforce method security at the service layer.
 
-## 4. Cấu hình Spring Security cho API dùng bearer token
+## 4. Configuring Spring Security for Bearer-Token APIs
 
-Ví dụ sau giả định ứng dụng đóng vai trò OAuth2 Resource Server, nhận JWT do một identity provider đáng tin cậy phát hành. Spring Security xác minh chữ ký, issuer và các điều kiện token theo cấu hình trước khi tạo `Authentication`.
+The following example assumes the application acts as an OAuth2 Resource Server accepting JWTs issued by a trusted identity provider. Spring Security verifies the signature, issuer, and token conditions per configuration before creating an `Authentication`.
 
 ```java
 @Configuration
@@ -110,23 +110,23 @@ public class SecurityConfiguration {
 }
 ```
 
-Với cấu hình mặc định của resource server, scope trong JWT thường được ánh xạ thành authority có tiền tố `SCOPE_`, ví dụ `customer.read` thành `SCOPE_customer.read`. Nếu identity provider dùng claim hoặc quy ước khác, cần cấu hình `JwtAuthenticationConverter` phù hợp.
+With the default resource server configuration, scopes in a JWT are typically mapped to authorities prefixed with `SCOPE_`, such as `customer.read` becoming `SCOPE_customer.read`. If the identity provider uses different claims or conventions, configure an appropriate `JwtAuthenticationConverter`.
 
-Đây là ví dụ phân quyền theo HTTP method và endpoint. Trong ứng dụng thực tế, cần xác định endpoint nào công khai, endpoint nào cần đăng nhập và scope nào được phép thực hiện từng thao tác. Không dùng `permitAll()` cho endpoint chứa dữ liệu nghiệp vụ chỉ để frontend dễ gọi.
+This example shows authorization by HTTP method and endpoint. In a real application, determine which endpoints are public, which require authentication, and which scopes are allowed for each operation. Do not use `permitAll()` on business-data endpoints just to make frontend calls easier.
 
-## 5. CSRF, CORS và session cần được cấu hình theo kiểu client
+## 5. CSRF, CORS, and Sessions Must Match the Client Model
 
-Không tắt CSRF một cách máy móc chỉ vì ứng dụng có REST API:
+Do not disable CSRF mechanically simply because the application has a REST API:
 
-- Nếu API dùng bearer token trong `Authorization` header và không dựa vào cookie trình duyệt để tự gửi credential, có thể thiết kế stateless và cấu hình CSRF phù hợp với mô hình đó.
-- Nếu authentication dựa trên session cookie hoặc cookie tự động được trình duyệt gửi, CSRF vẫn là vấn đề cần xử lý.
-- CORS chỉ quy định browser origin nào được phép gọi API; CORS không xác thực người dùng và không thay thế authorization.
+- If the API uses a bearer token in the `Authorization` header and does not rely on browser cookies automatically sending credentials, you can design it as stateless and configure CSRF accordingly.
+- If authentication relies on a session cookie or cookies automatically sent by the browser, CSRF remains a concern to address.
+- CORS only defines which browser origins are allowed to call the API; CORS does not authenticate users and does not replace authorization.
 
-Với API stateless dùng bearer token, cấu hình có thể bổ sung `SessionCreationPolicy.STATELESS`. Chỉ tắt CSRF sau khi xác nhận credential không được browser gửi tự động qua cookie và đã hiểu rõ các luồng xác thực của ứng dụng.
+For stateless APIs using bearer tokens, configuration can add `SessionCreationPolicy.STATELESS`. Only disable CSRF after confirming credentials are never sent automatically by browsers via cookies and the application's authentication flows are fully understood.
 
-## 6. Lấy danh tính từ principal đã xác thực
+## 6. Extracting Identity from the Authenticated Principal
 
-Khi dùng JWT resource server, controller có thể nhận `Jwt` đã được Spring Security xác thực:
+When using a JWT resource server, a controller can receive the `Jwt` verified by Spring Security:
 
 ```java
 @RestController
@@ -151,13 +151,13 @@ public class CustomerController {
 }
 ```
 
-`tenant_id` ở đây là claim ví dụ do identity provider phát hành và ký trong JWT. Ứng dụng phải xác minh issuer, audience, chữ ký và thời hạn token; không tự tin claim chỉ vì nó có mặt trong request.
+`tenant_id` here is an example claim issued and signed in the JWT by the identity provider. The application must verify issuer, audience, signature, and token expiration; do not trust a claim merely because it is present in the request.
 
-Không lấy tenant đáng tin cậy từ query parameter, request body hoặc header tùy ý do client gửi. Nếu API nhận tenant ID để admin thao tác thay mặt tenant khác, cần một quyền quản trị rõ ràng và audit đầy đủ.
+Do not take a trusted tenant from query parameters, request bodies, or arbitrary client-supplied headers. If an API accepts a tenant ID for an admin to act on behalf of another tenant, require an explicit administrative permission and full auditing.
 
-## 7. Kiểm tra ownership trong Service
+## 7. Checking Ownership in the Service
 
-Service cần đối chiếu tenant từ principal với tenant được lưu trên entity trước khi trả dữ liệu hoặc cập nhật:
+The service must compare the tenant from the principal against the tenant stored on the entity before returning or updating data:
 
 ```java
 @Service
@@ -178,7 +178,7 @@ public class CustomerService {
                 .orElseThrow(() -> new CustomerNotFoundException(id));
 
         if (!tenantId.equals(customer.getTenantId())) {
-            // Có thể dùng cùng phản hồi not-found để tránh lộ ID tenant khác.
+            // Can use the same not-found response to avoid leaking another tenant's ID.
             throw new CustomerNotFoundException(id);
         }
 
@@ -187,15 +187,15 @@ public class CustomerService {
 }
 ```
 
-Ví dụ này kiểm tra ownership sau khi tìm entity. Với backend lớn, nên ưu tiên truy vấn có điều kiện tenant ngay tại query nếu adapter hỗ trợ, để không đọc dữ liệu ngoài phạm vi cần thiết. Dù chọn cách nào, server phải tự xác định tenant từ principal đã xác thực.
+This example checks ownership after loading the entity. For large backends, prefer filtering by tenant directly in the query if the adapter supports it, so out-of-scope data is not read unnecessarily. Whichever approach is chosen, the server must determine the tenant from the authenticated principal.
 
-Nếu cần kiểm tra quyền cập nhật, hãy thực hiện ownership check trước khi thay đổi entity và trước khi gọi `save`. Không dựa vào việc ID có thể đoán được hay không.
+When checking permission to update, perform the ownership check before mutating the entity and before calling `save`. Do not rely on whether an ID is guessable.
 
-## 8. Giới hạn truy vấn danh sách theo tenant
+## 8. Scoping List Queries by Tenant
 
-Kiểm tra ownership một bản ghi là chưa đủ. Các thao tác liệt kê, đếm, tìm kiếm, export và phân trang cũng phải giới hạn theo tenant.
+Checking ownership on a single record is not enough. Listing, counting, searching, exporting, and pagination operations must also be scoped by tenant.
 
-Repository có thể khai báo method theo thuộc tính tenant:
+The repository can declare methods on the tenant property:
 
 ```java
 public interface CustomerRepository
@@ -208,7 +208,7 @@ public interface CustomerRepository
 }
 ```
 
-Service chỉ nhận tenant từ principal:
+The service accepts the tenant only from the principal:
 
 ```java
 public Iterable<Customer> listForTenant(String tenantId) {
@@ -216,21 +216,21 @@ public Iterable<Customer> listForTenant(String tenantId) {
 }
 ```
 
-Controller lấy tenant từ JWT như ví dụ trước, rồi gọi service. Với KeyValue Map adapter, truy vấn theo thuộc tính có thể cần duyệt keyspace; điều đó ảnh hưởng hiệu năng nhưng không phải lý do để bỏ điều kiện tenant.
+The controller extracts the tenant from the JWT as in the earlier example, then calls the service. With the KeyValue Map adapter, querying by property may require scanning the keyspace; that impacts performance, but it is not a reason to drop the tenant filter.
 
-Áp dụng cùng nguyên tắc cho:
+Apply the same principle to:
 
-- `count` và thống kê theo tenant.
-- `findBy...` và mọi derived query.
-- `Sort`, `Pageable` và truy vấn export.
-- `existsById`, cập nhật và xóa.
-- Bulk update hoặc `deleteAll`.
+- `count` and per-tenant statistics.
+- `findBy...` and all derived queries.
+- `Sort`, `Pageable`, and export queries.
+- `existsById`, updates, and deletes.
+- Bulk updates or `deleteAll`.
 
-Không lấy một trang toàn cục rồi lọc tenant ở phía client hoặc sau khi phân trang. Cách đó có thể làm rò rỉ dữ liệu, tạo tổng số phần tử sai và làm trang bị thiếu bản ghi.
+Never fetch a global page and filter by tenant on the client or after pagination. Doing so can leak data, produce incorrect total counts, and yield pages missing records.
 
-## 9. Bảo vệ service method bằng @PreAuthorize
+## 9. Protecting Service Methods with @PreAuthorize
 
-Có thể bật method security để kiểm tra authority ngay trên service:
+You can enable method security to check authorities directly on services:
 
 ```java
 @Configuration
@@ -239,7 +239,7 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Sau đó dùng annotation trên method:
+Then annotate methods:
 
 ```java
 @Service
@@ -247,45 +247,45 @@ public class CustomerService {
 
     @PreAuthorize("hasAuthority('SCOPE_customer.read')")
     public Customer getForTenant(String id, String tenantId) {
-        // Tìm entity và kiểm tra tenant ownership
+        // Find entity and verify tenant ownership
     }
 
     @PreAuthorize("hasAuthority('SCOPE_customer.write')")
     public Customer updateForTenant(
             String id, String tenantId, UpdateCustomerCommand command) {
-        // Kiểm tra ownership, validation và cập nhật
+        // Check ownership, validate, and update
     }
 
     @PreAuthorize("hasAuthority('SCOPE_customer.delete')")
     public void deleteForTenant(String id, String tenantId) {
-        // Kiểm tra ownership trước khi xóa
+        // Check ownership before deleting
     }
 }
 ```
 
-`@PreAuthorize` kiểm tra quyền hành động; nó không tự kiểm tra entity thuộc tenant nào. Ownership vẫn phải được kiểm tra trong method hoặc một authorization component được gọi từ method.
+`@PreAuthorize` checks action permission; it does not automatically verify which tenant an entity belongs to. Ownership must still be verified inside the method or by an authorization component invoked from the method.
 
-Method security hoạt động qua Spring AOP proxy. Lời gọi nội bộ trong cùng object (self-invocation) có thể bỏ qua proxy và do đó không kích hoạt interceptor như mong đợi. Hãy tổ chức các method bảo mật thành bean được gọi qua proxy, hoặc thực hiện kiểm tra quyền tường minh trong luồng nghiệp vụ.
+Method security works via Spring AOP proxies. Internal calls within the same object (self-invocation) can bypass the proxy and thus fail to trigger the interceptor as expected. Structure secured methods in beans invoked through proxies, or perform explicit permission checks in the business flow.
 
-## 10. Phân biệt role và authority/scope
+## 10. Distinguishing Role and Authority/Scope
 
-Role thường nhóm người dùng theo vai trò tổng quát; authority hoặc scope biểu diễn quyền cụ thể hơn.
+Roles typically group users by broad responsibilities; authorities or scopes express more granular permissions.
 
-| Ví dụ | Ý nghĩa |
+| Example | Meaning |
 |---|---|
-| `ROLE_ADMIN` | Vai trò quản trị |
-| `ROLE_SUPPORT` | Vai trò hỗ trợ |
-| `SCOPE_customer.read` | Được đọc customer |
-| `SCOPE_customer.write` | Được tạo/cập nhật customer |
-| `SCOPE_customer.delete` | Được xóa customer |
+| `ROLE_ADMIN` | Administrative role |
+| `ROLE_SUPPORT` | Support role |
+| `SCOPE_customer.read` | Allowed to read customers |
+| `SCOPE_customer.write` | Allowed to create/update customers |
+| `SCOPE_customer.delete` | Allowed to delete customers |
 
-Không nên cấp quyền quản trị chỉ để một service method chạy được. Áp dụng least privilege: mỗi principal chỉ nhận quyền cần thiết cho công việc. Với thao tác nhạy cảm, có thể yêu cầu thêm quyền tenant-specific hoặc policy theo thuộc tính tài nguyên.
+Do not grant admin permissions just to make a service method work. Apply least privilege: each principal receives only the permissions needed for its task. For sensitive operations, you may require additional tenant-specific permissions or resource-attribute policies.
 
-## 11. Kiểm tra quyền trước khi ghi và xóa
+## 11. Checking Permissions Before Writing and Deleting
 
-Mọi thao tác thay đổi dữ liệu cần kiểm tra cả quyền hành động và quyền trên entity cụ thể.
+Every data-mutating operation must verify both action permission and permission on the specific entity.
 
-Ví dụ cập nhật:
+Update example:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_customer.write')")
@@ -304,7 +304,7 @@ public Customer updateForTenant(
 }
 ```
 
-Ví dụ xóa:
+Delete example:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_customer.delete')")
@@ -320,67 +320,67 @@ public void deleteForTenant(String id, String tenantId) {
 }
 ```
 
-Không nhận `tenantId` từ body của lệnh cập nhật để quyết định ownership. Nếu command cho phép thay đổi tenant, đó phải là một thao tác quản trị riêng, được kiểm soát và audit chặt chẽ.
+Do not take `tenantId` from the update command body to decide ownership. If a command allows changing the tenant, that must be a separate administrative operation, strictly controlled and audited.
 
-## 12. Tránh mass assignment và cập nhật field nhạy cảm
+## 12. Avoiding Mass Assignment and Sensitive Field Updates
 
-Không bind trực tiếp request body vào entity rồi lưu:
+Never bind a request body directly into an entity and save it:
 
 ```java
-// Không nên: client có thể gửi cả tenantId, role hoặc field nội bộ
+// Avoid: client can also send tenantId, role, or internal fields
 Customer customer = objectMapper.readValue(body, Customer.class);
 repository.save(customer);
 ```
 
-Hãy dùng DTO/command chỉ chứa các field mà người gọi được phép thay đổi:
+Use a DTO/command containing only the fields the caller is permitted to change:
 
 ```java
 public record UpdateCustomerCommand(String name, String email) {
 }
 ```
 
-Service tải entity hiện tại, kiểm tra ownership, sau đó chỉ cập nhật các field được cho phép. Các field như `id`, `tenantId`, `createdBy`, quyền, trạng thái kiểm duyệt hoặc audit metadata phải được quản lý ở server theo quy tắc nghiệp vụ.
+The service loads the existing entity, checks ownership, and then updates only the allowed fields. Fields such as `id`, `tenantId`, `createdBy`, permissions, moderation state, or audit metadata must be managed on the server according to business rules.
 
-## 13. Bảo vệ dữ liệu khi dùng KeyValueTemplate trực tiếp
+## 13. Protecting Data When Using KeyValueTemplate Directly
 
-`KeyValueTemplate` cho phép thao tác trực tiếp với entity/keyspace. Việc dùng template không tự áp dụng các quy tắc phân quyền mà service đã viết ở nơi khác.
+`KeyValueTemplate` allows direct operations on entities/keyspaces. Using the template does not automatically apply authorization rules written elsewhere in services.
 
-Nếu một service gọi trực tiếp:
+If a service calls directly:
 
 ```java
 Customer customer = keyValueTemplate.findById(
         id, Customer.class);
 ```
 
-thì caller phải bảo đảm đã xác thực và kiểm tra tenant/ownership trước khi trả hoặc thay đổi kết quả. Không để controller hoặc component nghiệp vụ tùy ý inject `KeyValueTemplate` rồi truy cập mọi keyspace nếu có thể tránh.
+then the caller must ensure authentication and tenant/ownership checks are performed before returning or modifying the result. Avoid letting controllers or arbitrary business components inject `KeyValueTemplate` and access any keyspace when avoidable.
 
-Một cấu trúc tốt là giữ template/repository trong persistence adapter hoặc package hạ tầng, expose application service/port có kiểm soát cho các use case. Tuy nhiên, package visibility chỉ là biện pháp tổ chức mã; nó không thay thế kiểm tra bảo mật runtime.
+A good structure keeps templates/repositories inside persistence adapters or infrastructure packages and exposes controlled application services/ports for use cases. However, package visibility is only a code-organization measure; it does not replace runtime security checks.
 
-## 14. Keyspace, tenant và chiến lược phân vùng
+## 14. Keyspaces, Tenants, and Partitioning Strategies
 
-Một keyspace thường đại diện cho loại entity, ví dụ `customers` hoặc `orders`. Trong ứng dụng multi-tenant, có thể lưu `tenantId` như thuộc tính của entity và buộc mọi query nghiệp vụ áp dụng điều kiện tenant.
+A keyspace typically represents an entity type, such as `customers` or `orders`. In multi-tenant applications, you can store `tenantId` as an entity property and enforce tenant filtering on every business query.
 
-Không mặc định rằng `@KeySpace` có thể thay đổi động theo tenant hoặc rằng mỗi tenant tự động có một Map riêng. Cách ánh xạ keyspace phụ thuộc metadata và adapter. Nếu thiết kế namespace vật lý theo tenant, cần bảo đảm adapter có hỗ trợ, khóa vật lý không va chạm và mọi thao tác đều dùng namespace đã được server xác định.
+Do not assume `@KeySpace` can change dynamically per tenant or that each tenant automatically gets its own separate Map. How keyspaces map depends on metadata and the adapter. If designing physical namespaces per tenant, ensure the adapter supports it, physical keys do not collide, and every operation uses a server-determined namespace.
 
-Với Map adapter, dữ liệu nằm trong cùng tiến trình và keyspace không phải ranh giới bảo mật. Người dùng không nên có quyền chọn tên keyspace để đọc dữ liệu tùy ý. Keyspace phải được xác định từ entity type và mapping do ứng dụng kiểm soát.
+With the Map adapter, data resides in the same process and keyspaces are not security boundaries. Users must never be allowed to choose arbitrary keyspace names to read data. Keyspaces must be determined from entity types and application-controlled mappings.
 
-## 15. Bảo vệ thao tác quản trị và actuator
+## 15. Protecting Administrative Operations and Actuator
 
-Các endpoint quản trị có thể tác động rộng đến dữ liệu:
+Administrative endpoints can broadly affect data:
 
-- Xóa toàn bộ keyspace.
-- Import hoặc seed dữ liệu.
-- Export dữ liệu tenant.
-- Thay đổi cấu hình adapter.
-- Xem health, metrics hoặc thông tin hệ thống.
+- Clearing an entire keyspace.
+- Importing or seeding data.
+- Exporting tenant data.
+- Changing adapter configuration.
+- Viewing health, metrics, or system information.
 
-Không công khai các endpoint này chỉ vì chúng không nằm trong API chính. Hãy giới hạn bằng role/authority riêng, network policy và quyền vận hành phù hợp. Chỉ expose các actuator endpoint thực sự cần thiết; health check công khai nên tiết lộ ít thông tin, còn `env`, `beans`, `configprops`, `heapdump` và các endpoint nhạy cảm cần được bảo vệ nghiêm ngặt hoặc không expose.
+Do not leave these endpoints public simply because they are outside the main API. Restrict them using dedicated roles/authorities, network policies, and appropriate operational permissions. Expose only the actuator endpoints truly needed; public health checks should reveal minimal information, while `env`, `beans`, `configprops`, `heapdump`, and sensitive endpoints should be strictly protected or disabled.
 
-Seeder chạy tự động khi khởi động cũng cần được giới hạn theo profile/property; không biến endpoint quản trị thành cách gọi seeder không kiểm soát. Các thao tác import/delete hàng loạt nên có audit và xác nhận nghiệp vụ phù hợp.
+Seeders running automatically on startup must also be restricted by profile/property; do not turn admin endpoints into uncontrolled ways to trigger seeders. Bulk import/delete operations should have auditing and appropriate business confirmation.
 
-## 16. Quản lý credential, password và secret
+## 16. Managing Credentials, Passwords, and Secrets
 
-Nếu ứng dụng tự quản lý mật khẩu, không lưu plaintext trong entity KeyValue. Dùng `PasswordEncoder` phù hợp để lưu hash một chiều:
+If the application manages passwords itself, never store plaintext in KeyValue entities. Use an appropriate `PasswordEncoder` to store a one-way hash:
 
 ```java
 @Bean
@@ -389,64 +389,64 @@ PasswordEncoder passwordEncoder() {
 }
 ```
 
-Ví dụ khi tạo credential:
+Example when creating credentials:
 
 ```java
 String passwordHash = passwordEncoder.encode(rawPassword);
 userRepository.save(new UserAccount(userId, passwordHash));
 ```
 
-Không log mật khẩu, access token, refresh token hoặc secret. Nếu ứng dụng dùng identity provider ngoài, ưu tiên lưu định danh và metadata cần thiết thay vì sao chép password của người dùng vào KeyValue store.
+Do not log passwords, access tokens, refresh tokens, or secrets. If the application uses an external identity provider, prefer storing identifiers and necessary metadata rather than copying user passwords into the KeyValue store.
 
-Credential backend, JWT signing key và connection secret phải được cung cấp qua secret manager hoặc cấu hình môi trường được bảo vệ. Không hardcode secret vào source code, file seed hoặc log.
+Backend credentials, JWT signing keys, and connection secrets must be supplied via a secret manager or protected environment configuration. Never hardcode secrets in source code, seed files, or logs.
 
-## 17. Bảo vệ dữ liệu nhạy cảm và log
+## 17. Protecting Sensitive Data and Logs
 
-Authorization quyết định ai được truy cập; nó không thay thế bảo vệ dữ liệu khi lưu trữ hoặc truyền tải.
+Authorization determines who can access data; it does not replace protecting data at rest or in transit.
 
-- Dùng TLS cho kết nối client và backend khi phù hợp.
-- Đánh giá encryption at rest của backend; Map trong heap không tự mã hóa entity.
-- Chỉ trả field cần thiết qua response DTO, tránh serialize toàn bộ entity.
-- Không log payload chứa email, số điện thoại, token hoặc thông tin bí mật nếu không có lý do và biện pháp bảo vệ.
-- Hạn chế quyền đọc dump heap, log file và backup vì chúng có thể chứa dữ liệu trong bộ nhớ.
-- Có chính sách retention và xóa dữ liệu theo yêu cầu nghiệp vụ.
+- Use TLS for client and backend connections where appropriate.
+- Evaluate backend encryption at rest; an in-heap Map does not automatically encrypt entities.
+- Return only necessary fields through response DTOs; avoid serializing full entities.
+- Do not log payloads containing emails, phone numbers, tokens, or confidential information without justification and safeguards.
+- Restrict read permissions on heap dumps, log files, and backups because they may contain in-memory data.
+- Maintain data retention and deletion policies according to business requirements.
 
-Nếu dùng Map adapter, dữ liệu nằm trong heap nên có thể xuất hiện trong heap dump hoặc crash dump. Hãy giới hạn quyền truy cập các artifact vận hành này.
+If using the Map adapter, data resides in the heap and can appear in heap dumps or crash dumps. Restrict access to these operational artifacts.
 
-## 18. Xử lý truy cập bất đồng bộ
+## 18. Handling Asynchronous Access
 
-Spring Security thường lưu `SecurityContext` gắn với luồng thực thi. Khi chuyển công việc sang executor hoặc `@Async`, không giả định context sẽ tự được truyền theo mọi cách cấu hình.
+Spring Security typically stores `SecurityContext` bound to the executing thread. When offloading work to an executor or `@Async`, do not assume the context propagates automatically under every configuration.
 
-Với tác vụ nền, hãy cân nhắc:
+For background tasks, consider:
 
-1. Truyền rõ actor ID, tenant ID và correlation ID như dữ liệu đầu vào của tác vụ.
-2. Xác định tác vụ chạy với quyền của người dùng ban đầu hay service account.
-3. Nếu cần truyền `SecurityContext`, dùng cơ chế executor/context propagation phù hợp của Spring Security.
-4. Không lưu token thô vào hàng đợi hoặc log.
-5. Kiểm tra lại quyền nếu tác vụ được trì hoãn và quyền có thể đã thay đổi.
+1. Explicitly passing actor ID, tenant ID, and correlation ID as task inputs.
+2. Defining whether the task runs under the originating user's permissions or a service account.
+3. If `SecurityContext` propagation is needed, using Spring Security's appropriate executor/context propagation mechanisms.
+4. Never storing raw tokens in queues or logs.
+5. Re-checking permissions if the task is delayed and permissions may have changed.
 
-Một tác vụ hệ thống không nên giả làm người dùng có quyền cao. Hãy dùng service identity có quyền tối thiểu và audit nguồn khởi tạo tác vụ.
+A system task should not impersonate a high-privilege user. Use a least-privilege service identity and audit the task's originating source.
 
-## 19. Kiểm thử authentication và authorization
+## 19. Testing Authentication and Authorization
 
-Kiểm thử bảo mật cần xác minh cả người dùng hợp lệ lẫn các trường hợp truy cập trái phép:
+Security testing must verify both valid users and unauthorized access cases:
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Expected outcome |
 |---|---|
-| Không có credential | API yêu cầu xác thực trả 401 |
-| Token không hợp lệ/hết hạn | Không gọi service nghiệp vụ |
-| Đã xác thực nhưng thiếu scope | Trả 403 |
-| Có scope đọc, đúng tenant | Đọc được entity thuộc tenant |
-| Có scope đọc, khác tenant | Không nhận được dữ liệu tenant khác |
-| Có scope ghi nhưng khác tenant | Không cập nhật entity ngoài phạm vi |
-| Có scope xóa nhưng khác tenant | Không xóa entity ngoài phạm vi |
-| Cố sửa `tenantId` trong request | Giá trị tenant không bị thay đổi ngoài ý muốn |
-| Truy vấn list/count/page | Chỉ chứa dữ liệu của tenant hiện tại |
-| Gọi service từ đường nội bộ | Method security và ownership vẫn được áp dụng |
+| No credentials | Protected API returns 401 |
+| Invalid/expired token | Business service is not invoked |
+| Authenticated but missing scope | Returns 403 |
+| Has read scope, matching tenant | Can read entity belonging to tenant |
+| Has read scope, different tenant | Does not receive another tenant's data |
+| Has write scope, different tenant | Cannot update out-of-scope entity |
+| Has delete scope, different tenant | Cannot delete out-of-scope entity |
+| Attempts to modify `tenantId` in request | Tenant value is not altered unexpectedly |
+| List/count/page queries | Contain only current tenant's data |
+| Service called from internal path | Method security and ownership are still enforced |
 
-Với service test, truyền tenant ID đã xác định và xác minh repository không bị gọi khi thiếu quyền/ownership không hợp lệ. Với web integration test, dùng `spring-security-test` để giả lập user hoặc JWT có authority và claim tenant phù hợp.
+In service tests, pass an explicit tenant ID and verify the repository is not called when permissions are missing or ownership is invalid. In web integration tests, use `spring-security-test` to simulate a user or JWT with the appropriate authorities and tenant claim.
 
-Ví dụ dùng MockMvc với JWT test support:
+Example using MockMvc with JWT test support:
 
 ```java
 mockMvc.perform(get("/api/customers/c-01")
@@ -456,44 +456,44 @@ mockMvc.perform(get("/api/customers/c-01")
     .andExpect(status().isOk());
 ```
 
-Thêm test cùng ID nhưng claim `tenant_id` là `tenant-b` để xác nhận dữ liệu của `tenant-a` không được trả về. Test này đặc biệt quan trọng để phát hiện IDOR/BOLA.
+Add a test with the same ID but `tenant_id` claim set to `tenant-b` to confirm `tenant-a`'s data is not returned. This test is especially important for detecting IDOR/BOLA.
 
-Không chỉ test controller. Cần test service method security, query scope, thao tác bulk và các đường truy cập dùng `KeyValueTemplate` trực tiếp.
+Do not test only controllers. Test service method security, query scoping, bulk operations, and access paths using `KeyValueTemplate` directly.
 
-## 20. Lỗi thiết kế bảo mật thường gặp
+## 20. Common Security Design Mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Chỉ kiểm tra đã đăng nhập | User có thể thực hiện hành động vượt quyền | Kiểm tra authority/scope theo hành động |
-| Chỉ ẩn nút trên frontend | API vẫn có thể bị gọi trực tiếp | Enforce ở server |
-| Tìm theo ID rồi trả ngay | IDOR/BOLA | Kiểm tra tenant/ownership trước khi trả |
-| Tin `tenantId` từ request | Client giả mạo tenant | Lấy từ principal/claim đã xác thực |
-| Chỉ lọc tenant ở trang hiện tại | Rò rỉ count hoặc dữ liệu trang khác | Scope query trước sort/pagination/count |
-| Dùng keyspace làm ranh giới bảo mật | Keyspace không kiểm tra principal | Authorization ở service/API |
-| Inject template ở mọi nơi | Có thể bỏ qua policy của service | Giữ persistence API trong adapter/hạ tầng |
-| Bind request trực tiếp vào entity | Mass assignment field nhạy cảm | DTO allowlist và cập nhật có kiểm soát |
-| Dùng role admin cho mọi service | Quyền quá rộng | Least privilege theo scope/authority |
-| Tắt CSRF không phân tích | Request dùng cookie có thể bị giả mạo | Cấu hình theo mô hình credential |
-| Cho phép actuator không giới hạn | Lộ cấu hình, bean hoặc dữ liệu vận hành | Giới hạn endpoint, network và authority |
-| Không test tenant chéo | Lỗi phân quyền lọt vào production | Integration test IDOR/BOLA và list/count/page |
+| Checking only that user is logged in | Users can perform actions beyond their authority | Check action-level authority/scope |
+| Only hiding buttons in the frontend | API can still be called directly | Enforce on the server |
+| Finding by ID and returning immediately | IDOR/BOLA | Check tenant/ownership before returning |
+| Trusting `tenantId` from request | Client spoofs tenant | Read from authenticated principal/claim |
+| Filtering tenant only on current page | Leaks counts or other pages' data | Scope query before sort/pagination/count |
+| Treating keyspace as a security boundary | Keyspaces do not check principals | Enforce authorization at service/API |
+| Injecting template everywhere | Can bypass service policies | Keep persistence APIs in adapters/infrastructure |
+| Binding requests directly to entities | Mass assignment of sensitive fields | Use DTO allowlists and controlled updates |
+| Using admin role for all services | Over-broad permissions | Least privilege by scope/authority |
+| Disabling CSRF without analysis | Cookie-authenticated requests can be forged | Configure according to credential model |
+| Leaving actuator unrestricted | Exposes config, beans, or operational data | Restrict endpoints, network, and authorities |
+| Not testing cross-tenant access | Authorization bugs reach production | Integration test IDOR/BOLA and list/count/page |
 
-## 21. Checklist bảo vệ ứng dụng Spring Data KeyValue
+## 21. Checklist for Securing Spring Data KeyValue Applications
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to verify |
 |---|---|
-| Credential được xác thực ở đâu? | Security filter/resource server hoặc identity integration rõ ràng |
-| Token có được kiểm tra đầy đủ? | Signature, issuer, audience, expiry và authority mapping |
-| Endpoint có scope phù hợp? | GET/POST/PUT/DELETE được phân quyền riêng |
-| Service có bảo vệ method nhạy cảm? | Method security hoặc authorization component |
-| Tenant lấy từ đâu? | Principal/claim đáng tin cậy, không phải request tùy ý |
-| Entity có ownership check? | Trước khi đọc/trả, cập nhật hoặc xóa |
-| List/count/page có tenant scope? | Lọc tại query/service trước pagination |
-| Có đường truy cập trực tiếp template? | Không bỏ qua service policy |
-| DTO có allowlist field? | Không mass assignment `tenantId`, role hoặc audit field |
-| Admin/actuator có được bảo vệ? | Least privilege và network restriction |
-| Secret/password có an toàn? | Hash password, secret manager, không log token |
-| Dữ liệu nhạy cảm có được bảo vệ? | TLS, encryption backend, response DTO và log policy |
-| Async task giữ đúng actor? | Context propagation hoặc service identity tường minh |
-| Có test IDOR/BOLA? | Cùng ID khác tenant bị từ chối |
+| Where are credentials authenticated? | Clear security filter/resource server or identity integration |
+| Are tokens fully validated? | Signature, issuer, audience, expiry, and authority mapping |
+| Do endpoints have proper scopes? | GET/POST/PUT/DELETE authorized individually |
+| Does the service protect sensitive methods? | Method security or authorization component |
+| Where does tenant come from? | Trusted principal/claim, not arbitrary request input |
+| Do entities have ownership checks? | Before reading/returning, updating, or deleting |
+| Are list/count/page tenant-scoped? | Filtered at query/service before pagination |
+| Are there direct template access paths? | Do not bypass service policies |
+| Do DTOs have field allowlists? | No mass assignment of `tenantId`, role, or audit fields |
+| Are admin/actuator endpoints protected? | Least privilege and network restrictions |
+| Are secrets/passwords safe? | Hashed passwords, secret manager, no token logging |
+| Is sensitive data protected? | TLS, backend encryption, response DTOs, and log policies |
+| Do async tasks preserve the right actor? | Context propagation or explicit service identity |
+| Are there IDOR/BOLA tests? | Same ID across different tenant is rejected |
 
-Spring Data KeyValue cung cấp cách truy cập dữ liệu theo entity, keyspace và ID; nó không thay thế authentication hoặc authorization. Hãy xác thực người gọi ở security boundary, kiểm tra authority theo hành động và kiểm tra tenant/ownership ở service trước khi trả hoặc thay đổi entity. Keyspace, UUID và giao diện frontend không phải cơ chế phân quyền. Với Map adapter, cần nhớ rằng dữ liệu nằm trong heap của tiến trình và adapter không tự cô lập tenant; mọi truy vấn, count, pagination, update và delete phải được giới hạn theo principal đã xác thực. Kiểm thử các trường hợp truy cập chéo tenant là điều kiện quan trọng trước khi đưa ứng dụng vào vận hành.
+Spring Data KeyValue provides data access by entity, keyspace, and ID; it does not replace authentication or authorization. Authenticate callers at the security boundary, check action authorities, and verify tenant/ownership in services before returning or modifying entities. Keyspaces, UUIDs, and frontend UI are not authorization mechanisms. With the Map adapter, remember that data lives in the process heap and the adapter does not isolate tenants automatically; every query, count, pagination, update, and delete must be scoped to the authenticated principal. Testing cross-tenant access cases is essential before putting the application into operation.

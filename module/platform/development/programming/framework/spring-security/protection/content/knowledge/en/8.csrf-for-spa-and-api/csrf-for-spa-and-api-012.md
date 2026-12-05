@@ -1,34 +1,34 @@
-# Mobile client cùng backend phục vụ trình duyệt
+# Mobile Clients Sharing a Backend That Serves Browsers
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **CSRF cho SPA và API** của module **SPRING_SECURITY_HTTP_PROTECTION**, cùng một backend Spring Security có thể phục vụ **website/SPA trong trình duyệt**, **ứng dụng mobile native (Android/iOS)** và đôi khi **WebView** trong ứng dụng di động. Ba môi trường này không nhất thiết dùng cùng một loại credential hoặc có cùng nguy cơ Cross-Site Request Forgery (CSRF).
+In the **CSRF for SPA and API** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, a single Spring Security backend may serve **browser websites/SPAs**, **native mobile apps (Android/iOS)**, and sometimes **WebViews** embedded inside mobile apps. These three environments do not necessarily use the same credential types or face the same Cross-Site Request Forgery (CSRF) risk.
 
-Một quyết định thường gặp nhưng sai là “mobile không cần CSRF nên tắt CSRF trên toàn bộ REST API”. Điều đó có thể khiến các endpoint **đăng nhập bằng cookie, cập nhật tài khoản, thanh toán, logout hoặc refresh session trong trình duyệt** mất lớp bảo vệ trước request giả mạo. Ngược lại, áp CSRF token dựa trên cookie phiên cho một mobile native client chỉ gửi **Authorization: Bearer** cũng có thể tạo lỗi 403 không cần thiết.
+A common but flawed decision is "mobile doesn't need CSRF, so disable CSRF across the entire REST API." That can leave endpoints for **cookie-based login, account updates, payments, logout, or browser session refresh** exposed to forged requests. Conversely, enforcing session-cookie CSRF tokens on a native mobile client that only sends **Authorization: Bearer** can trigger unnecessary 403 errors.
 
-Mục tiêu là xác định **cơ chế xác thực được server chấp nhận ở từng đường request**, rồi tổ chức SecurityFilterChain, CSRF, CORS, session và thử nghiệm phù hợp. Bài đi qua cả **Servlet** và **Reactive/WebFlux**, liên hệ với security headers, CSP, HSTS, HTTP firewall và bảo vệ session.
+The goal is to identify **which authentication mechanism the server accepts on each request path**, then organize SecurityFilterChains, CSRF, CORS, sessions, and tests accordingly. This lesson covers both **Servlet** and **Reactive/WebFlux**, connecting with security headers, CSP, HSTS, the HTTP firewall, and session protection.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **mobile native**, **mobile browser**, **WebView** và **SPA web**, không suy luận an toàn chỉ từ tên thiết bị.
-2. Giải thích vì sao cookie/browser-managed authentication tạo điều kiện cho CSRF, còn API **Bearer-only** do client chủ động thêm token có mô hình khác.
-3. Tách **mobile Bearer API** và **browser cookie API** bằng security chain/routing có quy tắc rõ ràng, vẫn tái sử dụng business service backend.
-4. Dùng **OAuth 2.0 Authorization Code + PKCE** cho native app khi có hệ thống ủy quyền phù hợp; lưu token bằng kho bí mật của hệ điều hành thay vì hardcode.
-5. Thiết kế GET bootstrap CSRF cho browser và xử lý token khi login/logout hoặc session thay đổi.
-6. Cấu hình **HttpSecurity** trên Servlet và **ServerHttpSecurity** trên WebFlux mà không áp dụng nhầm class hai stack.
-7. Kiểm thử mobile POST không yêu cầu CSRF khi Bearer hợp lệ, trong khi browser POST thiếu CSRF vẫn bị từ chối.
-8. Đánh giá trường hợp **WebView, cookie jar trong thư viện HTTP, CORS, session fallback và endpoint refresh/logout** là các ngoại lệ cần chính sách riêng.
+1. Distinguish **native mobile**, **mobile browser**, **WebView**, and **web SPA** without inferring safety solely from device labels.
+2. Explain why cookie/browser-managed authentication enables CSRF, while **Bearer-only** APIs where clients explicitly attach tokens follow a different model.
+3. Separate **mobile Bearer APIs** and **browser cookie APIs** with clear security chains/routing while reusing backend business services.
+4. Use **OAuth 2.0 Authorization Code + PKCE** for native apps when an appropriate authorization server is present; store tokens in OS secure storage rather than hardcoding secrets.
+5. Design a CSRF bootstrap GET for browsers and handle tokens across login/logout or session changes.
+6. Configure **HttpSecurity** on Servlet and **ServerHttpSecurity** on WebFlux without mixing classes across stacks.
+7. Test that mobile POSTs need no CSRF when Bearer is valid, while browser POSTs lacking CSRF are still rejected.
+8. Evaluate **WebViews, HTTP library cookie jars, CORS, session fallbacks, and refresh/logout endpoints** as exceptions needing dedicated policies.
 
-## 1. Bài toán kiến trúc: một backend, nhiều môi trường client
+## 1. Architectural Problem: One Backend, Multiple Client Environments
 
-Giả sử một hệ thống thương mại điện tử có:
+Suppose an e-commerce system has:
 
-- **Web SPA** tại https://shop.example.com, đăng nhập qua cookie session **JSESSIONID** và gọi https://api.example.com.
-- **Ứng dụng mobile native** trên iOS/Android, lấy access token từ nhà cung cấp OAuth/OIDC và gửi **Authorization: Bearer** tới https://api.example.com.
-- **Backend Spring Security** với business service dùng chung cho tài khoản, giỏ hàng, đơn hàng và thanh toán.
-- **WebView** đôi khi mở trang thanh toán hoặc trang hỗ trợ; nội dung HTML trong WebView có thể có cookie/session, không được mặc nhiên coi là “native”.
+- **Web SPA** at https://shop.example.com, logging in via **JSESSIONID** session cookie and calling https://api.example.com.
+- **Native mobile app** on iOS/Android, obtaining access tokens from an OAuth/OIDC provider and sending **Authorization: Bearer** to https://api.example.com.
+- **Spring Security backend** with shared business services for accounts, carts, orders, and payments.
+- **WebView** occasionally opening a checkout or support page; HTML inside a WebView can carry cookies/sessions and must never be assumed "native."
 
-Hai request có thể cùng tạo đơn hàng nhưng mang credential khác nhau:
+Two requests may both create an order while carrying different credentials:
 
 ~~~http
 POST /api/mobile/orders HTTP/1.1
@@ -50,97 +50,97 @@ Content-Type: application/json
 {"sku":"P100","quantity":1}
 ~~~
 
-Hai endpoint có thể gọi cùng một **OrderApplicationService.placeOrder(...)**. Điều cần tách là **lớp HTTP security boundary**, không phải nhất thiết nhân đôi logic nghiệp vụ.
+Both endpoints can invoke the same **OrderApplicationService.placeOrder(...)**. What needs separation is the **HTTP security boundary**, not necessarily duplicating business logic.
 
 ~~~mermaid
 flowchart TD
-    W["Web SPA trong browser"] -->|Cookie session + CSRF header| WB["/api/web/**"]
+    W["Web SPA in browser"] -->|Session cookie + CSRF header| WB["/api/web/**"]
     M["Mobile native HTTP client"] -->|Authorization Bearer| MB["/api/mobile/**"]
-    V["Mobile WebView hoặc browser"] -->|Cookie và hành vi trình duyệt| WB
+    V["Mobile WebView or browser"] -->|Cookies and browser behavior| WB
     WB --> WC["Browser SecurityFilterChain: CSRF + CORS + session"]
     MB --> MC["Mobile SecurityFilterChain: Bearer-only + stateless"]
-    WC --> S["Application services dùng chung"]
+    WC --> S["Shared application services"]
     MC --> S
-    S --> D["Repository và dữ liệu nghiệp vụ"]
+    S --> D["Repositories and business data"]
 ~~~
 
-Đây là **một phương án phân tuyến rõ ràng**, không phải yêu cầu mọi ứng dụng bắt buộc tạo hai URL cho cùng nghiệp vụ. Với hệ thống muốn một URL duy nhất, phải thiết kế cẩn thận cách lựa chọn authentication mechanism và policy trước khi bỏ kiểm tra CSRF. Đường URL tách biệt thường dễ kiểm tra, audit và hạn chế nhầm lẫn hơn.
+This is **one clear routing pattern**, not a requirement that every application create two URLs for every business action. If a system insists on a single URL, it must carefully design authentication selection and policies before skipping CSRF checks. Separate URL paths are usually easier to verify, audit, and keep mistake-free.
 
-### 1.1. Bảng xác định CSRF theo cách gửi credential
+### 1.1. Table for Determining CSRF by Credential Delivery
 
-| Client thực tế | Credential mà API chấp nhận | Browser có tự gắn credential không? | Đánh giá CSRF |
+| Actual Client | Credential Accepted by API | Does Browser Auto-Attach Credential? | CSRF Assessment |
 | --- | --- | --- | --- |
-| Desktop/mobile browser, SPA cookie session | Cookie session | Có trong request phù hợp | **Cần CSRF** cho thao tác không an toàn |
-| Browser dùng JWT trong HttpOnly cookie | JWT cookie | Có | **Cần đánh giá CSRF**, dù server stateless |
-| Native iOS/Android qua HTTP library, chỉ Bearer | Authorization do ứng dụng gắn | Không có trình duyệt tự gửi token theo request của website khác | **Thường không cần synchronizer CSRF token** trên Bearer-only API |
-| Native HTTP library tự quản lý session cookie | Cookie jar tự gửi trong request phù hợp | Có thể tự gửi ở tầng library; không đồng nghĩa browser có thể điều khiển library | Đánh giá threat model thực tế, nhất là WebView và deep links |
-| WebView đăng nhập bằng cookie | Cookie trong WebView | Có thể do môi trường web tự gửi | **Bảo vệ như website** |
-| Native app dùng system browser cho đăng nhập OAuth | Cookie của trang authorization server trong browser | Có trong trang web authorization | Authorization server vẫn cần cơ chế CSRF/state; client native sử dụng PKCE/state đúng luồng |
-| Mobile app mở website qua trình duyệt hệ thống | Cookie browser | Có | Website đích giữ CSRF bình thường |
-| SPA chỉ gửi Bearer do JavaScript chủ động thêm, backend tuyệt đối không nhận cookie fallback | Authorization Bearer | Không tự xuất hiện trong HTML form cross-site | CSRF truyền thống thường không áp dụng cho route ấy; **XSS vẫn nguy hiểm** |
+| Desktop/mobile browser, cookie-session SPA | Session cookie | Yes on matching requests | **Requires CSRF** for unsafe operations |
+| Browser using JWT in an HttpOnly cookie | JWT cookie | Yes | **Requires CSRF evaluation**, even if server is stateless |
+| Native iOS/Android via HTTP library, Bearer only | App-attached Authorization | No browser auto-attaching token for another site's requests | **Usually no synchronizer CSRF token needed** on Bearer-only API |
+| Native HTTP library managing session cookies | Cookie jar auto-sends on matching requests | Library-level auto-sending; does not mean arbitrary websites control the library | Evaluate actual threat model, especially WebViews and deep links |
+| Cookie-logged-in WebView | Cookies inside WebView | Can be auto-sent by web engine | **Protect like a website** |
+| Native app using system browser for OAuth login | Authorization server cookies in browser | Yes on authorization web pages | Authorization server still needs CSRF/state; native client follows PKCE/state |
+| Mobile app opens website in system browser | Browser cookies | Yes | Target website keeps normal CSRF |
+| SPA sends JS-attached Bearer only, backend strictly rejects cookie fallback | Authorization Bearer | Not auto-attached in cross-site HTML forms | Traditional CSRF generally inapplicable to that route; **XSS remains dangerous** |
 
-**Không dựa vào User-Agent, tên app, header X-Mobile-App hoặc Origin vắng mặt để quyết định bỏ CSRF.** Tất cả có thể bị giả mạo bởi HTTP client; một website độc hại có thể gửi các request đơn giản và browser có thể gửi cookie. Ranh giới bảo vệ nên đến từ **routing + authentication contract** mà server thực sự xác minh.
+**Never rely on User-Agent, app name, X-Mobile-App headers, or absent Origin to drop CSRF.** Any of those can be spoofed by HTTP clients; malicious websites can send simple requests and browsers can attach cookies. The protection boundary should come from **routing + authentication contracts** that the server truly enforces.
 
-## 2. CSRF thuộc về cơ chế credential, không thuộc về loại thiết bị
+## 2. CSRF Belongs to the Credential Mechanism, Not the Device Type
 
-CSRF xuất hiện khi một website tấn công có thể khiến browser của nạn nhân gửi request đến website đích và **browser tự đính kèm credential được server chấp nhận**. Kẻ tấn công không cần biết giá trị session cookie để tạo một HTML form POST; việc browser có gửi cookie hay không còn tùy SameSite và request context.
+CSRF occurs when an attacking site can make a victim's browser send a request to a target site and **the browser automatically attaches server-accepted credentials**. The attacker does not need to know the session cookie value to submit an HTML form POST; whether the browser sends the cookie depends on SameSite and request context.
 
-### 2.1. Browser cookie session
+### 2.1. Browser Cookie Sessions
 
-Ví dụ, người dùng đang đăng nhập shop.example.com. Một trang khác có thể cố tạo form POST đến API của shop. Nếu endpoint dựa vào cookie phiên và không kiểm tra CSRF, browser có thể gửi credential hợp lệ trong một số ngữ cảnh. **CORS không thay thế CSRF**, vì request form đơn giản có thể tới server ngay cả khi JavaScript không đọc được response.
+For example, a user is logged into shop.example.com. Another site can attempt a form POST to the shop's API. If the endpoint relies on session cookies without CSRF checks, the browser may send valid credentials in certain contexts. **CORS does not replace CSRF**, because simple form requests reach the server even when JavaScript cannot read the response.
 
-Các lớp bảo vệ nên phối hợp:
+Defense layers should work together:
 
-- Cookie phiên **HttpOnly, Secure, SameSite** theo deployment.
-- **CsrfFilter** (Servlet) hoặc **CsrfWebFilter** (Reactive) cho phương thức thay đổi trạng thái.
-- **Authentication và authorization** độc lập với token CSRF.
-- **CORS allowlist** khi SPA chạy khác origin và cần cookie.
-- **CSP/encoding chống XSS**, bởi XSS cùng origin có thể sử dụng CSRF token.
-- **HTTPS/HSTS**, kiểm tra Origin/Fetch Metadata nếu có chính sách bổ sung, và HTTP firewall để giảm request bất thường.
+- **HttpOnly, Secure, SameSite** session cookies per deployment.
+- **CsrfFilter** (Servlet) or **CsrfWebFilter** (Reactive) for state-changing methods.
+- **Authentication and authorization** independent of CSRF tokens.
+- **CORS allowlists** when SPAs run cross-origin and need cookies.
+- **CSP/encoding against XSS**, since same-origin XSS can leverage CSRF tokens.
+- **HTTPS/HSTS**, Origin/Fetch Metadata checks if adding supplementary policies, and an HTTP firewall to drop anomalous requests.
 
-### 2.2. Mobile Bearer-only
+### 2.2. Mobile Bearer-Only
 
-Trên native app, request thông thường được tạo bởi HTTP library, không do trang web tùy ý có thể buộc library của ứng dụng thêm access token. Nếu resource server **chỉ** chấp nhận Bearer token trong Authorization header, một HTML form tấn công trong browser không tự biết Bearer token của mobile.
+On a native app, normal requests are constructed by an HTTP library; arbitrary web pages cannot force the app's library to attach its access token. If the resource server **only** accepts Bearer tokens in the Authorization header, an attack HTML form in a browser does not automatically know the mobile Bearer token.
 
-Vì vậy **không bắt mobile native gửi CSRF cookie + header chỉ để gọi một Bearer-only API**. Thay vào đó, mobile API cần:
+Therefore, **do not force native mobile apps to send CSRF cookies + headers just to call a Bearer-only API**. Instead, the mobile API needs:
 
-- Xác minh chữ ký, issuer, audience, thời hạn và scope của token tùy kiểu token/JWT hay opaque token.
-- Giới hạn quyền theo user và nghiệp vụ; token Bearer đúng không đồng nghĩa được sửa mọi đơn hàng.
-- TLS và certificate validation chuẩn; không vô hiệu hóa kiểm tra chứng chỉ production.
-- Bảo vệ token khỏi lộ trên thiết bị, log, screenshot, analytics và URL.
-- Refresh/revocation và token lifecycle theo hệ thống phát token.
+- Verification of token signature, issuer, audience, expiration, and scopes per JWT or opaque token type.
+- Per-user and business-level authorization; a valid Bearer token does not authorize modifying every order.
+- Standard TLS and certificate validation; never disable certificate checks in production.
+- Protecting tokens from leaking on devices, logs, screenshots, analytics, and URLs.
+- Refresh/revocation and token lifecycles aligned with the token issuer.
 
-**Bearer-only là điều kiện bắt buộc của quyết định này.** Nếu cùng route còn nhận **cookie session** hoặc HTTP Basic làm fallback, việc nhìn thấy Authorization header không đủ để bỏ CSRF: browser vẫn có thể xác thực request theo đường khác.
+**Bearer-only is a mandatory condition for this decision.** If the same route also accepts **session cookies** or HTTP Basic as fallback, seeing an Authorization header is insufficient to drop CSRF: a browser could still authenticate requests via the fallback path.
 
-### 2.3. WebView và trình duyệt trên mobile không phải native HTTP
+### 2.3. WebViews and Mobile Browsers Are Not Native HTTP
 
-**Android WebView**, **WKWebView**, browser tab và HTML page dùng browser engine nên mang nhiều đặc tính web:
+**Android WebView**, **WKWebView**, browser tabs, and HTML pages run inside a browser engine and share web characteristics:
 
-- Có cookie jar, navigation, same-origin/CORS và khả năng gửi form hoặc fetch theo chính sách browser.
-- Khi API nhận cookie của WebView, **CSRF vẫn có ý nghĩa**.
-- Một màn hình HTML nằm trong app không tự trở thành “trusted native request”.
-- JavaScript bridge nếu có cần kiểm soát origin/content, không phát token/native credential cho trang không tin cậy.
-- Việc chia sẻ cookie giữa WebView, system browser và native HTTP client **phụ thuộc nền tảng và API**; không mặc định mọi kho cookie được chia sẻ.
+- Cookie jars, navigation, same-origin/CORS, and form or fetch submission under browser rules.
+- When an API accepts WebView cookies, **CSRF still applies**.
+- An HTML screen inside an app does not automatically become a "trusted native request."
+- JavaScript bridges, if present, must enforce origin/content checks and never expose tokens/native credentials to untrusted pages.
+- Cookie sharing between WebView, system browser, and native HTTP clients **depends on platform and APIs**; never assume cookie stores are shared.
 
-Đăng nhập OAuth cho native app nên ưu tiên **external user-agent/system browser** theo hướng dẫn ứng dụng native thay vì thu thập mật khẩu trong WebView nhúng. Nhưng nếu sau đó một website được mở, website vẫn phải giữ các lớp phòng vệ riêng.
+OAuth logins for native apps should prefer **external user-agents / system browsers** per native app guidelines rather than collecting passwords inside an embedded WebView. And if a website is later opened, that website must keep its own defenses.
 
-## 3. Thiết kế hai hợp đồng API trên cùng backend
+## 3. Designing Two API Contracts on the Same Backend
 
-Một hướng có tính kiểm thử cao là tách tuyến browser và mobile:
+A highly testable approach is separating browser and mobile routes:
 
-| Nhóm endpoint | Authentication | CSRF | CORS | Session |
+| Endpoint Group | Authentication | CSRF | CORS | Session |
 | --- | --- | --- | --- | --- |
-| **/api/mobile/** | Resource server Bearer-only | Không yêu cầu token CSRF truyền thống **nếu bảo đảm không nhận cookie** | Native HTTP không cần CORS; browser gọi nhóm này cần đánh giá riêng | Stateless |
-| **/api/web/** | Cookie session | Bật CSRF cho request không an toàn | Allowlist origin SPA, có credentials | Session browser |
-| **GET /api/csrf** | Cho anonymous hoặc authenticated tùy hợp đồng | Là GET cấp token | Chỉ origin tin cậy được đọc JSON token | Gắn với session |
-| **POST /login và POST /logout** | Form/session browser | Thường cần CSRF | CORS nếu SPA gọi cross-origin | Cookie auth lifecycle |
-| **/oauth2/** hoặc endpoint auth server | Theo OAuth/OIDC | Các cơ chế state/PKCE/CSRF riêng của luồng | Không coi cùng chính sách với business API | Theo authorization server |
+| **/api/mobile/** | Bearer-only resource server | No traditional CSRF token required **if guaranteed no cookie acceptance** | Native HTTP needs no CORS; browsers calling this group need separate assessment | Stateless |
+| **/api/web/** | Cookie session | Enable CSRF for unsafe requests | SPA origin allowlist with credentials | Browser session |
+| **GET /api/csrf** | Anonymous or authenticated per contract | Token-issuing GET | Only trusted origins may read JSON token | Bound to session |
+| **POST /login and POST /logout** | Browser form/session | Typically requires CSRF | CORS if SPA calls cross-origin | Cookie auth lifecycle |
+| **/oauth2/** or auth server endpoints | Per OAuth/OIDC | Flow-specific state/PKCE/CSRF defenses | Do not assume identical policy to business APIs | Per authorization server |
 
-**Nếu dùng /api/mobile/** để tắt CSRF mà chính endpoint đó vẫn tự động nhận cookie session, thiết kế đã phá điều kiện Bearer-only. Cần chặn cookie fallback ở authentication chain và kiểm thử rõ ràng. Không coi URL prefix tự nó là bằng chứng an toàn.
+**If you use /api/mobile/** to disable CSRF while that endpoint still automatically accepts session cookies, the design violates the Bearer-only condition. Block cookie fallback in the authentication chain and test it explicitly. Never treat a URL prefix alone as proof of safety.
 
-### 3.1. Điểm chung nên giữ trong application service
+### 3.1. Shared Logic Belongs in Application Services
 
-Ví dụ cấu trúc ứng dụng:
+Example application structure:
 
 ~~~text
 HTTP /api/web/orders
@@ -153,33 +153,33 @@ HTTP /api/mobile/orders
     -> MobileOrderController
     -> OrderApplicationService.placeOrder(currentUser, request)
 
-Cả hai luồng:
-    -> Domain validation, ownership checks, transaction, audit, rate limits
+Both flows:
+    -> Domain validation, ownership checks, transactions, audit, rate limits
 ~~~
 
-Controller hoặc adapter phải lấy **principal của request đã xác thực**, không tin userId do client tự gửi trong JSON. Cùng một service phải áp dụng invariant nghiệp vụ và object-level authorization, bất kể caller là website hay mobile.
+Controllers or adapters must read the **authenticated request principal**, never trusting a client-supplied userId in JSON. The same service must enforce business invariants and object-level authorization regardless of whether the caller is web or mobile.
 
-### 3.2. Không tắt CSRF theo User-Agent hoặc header tự khai báo
+### 3.2. Never Disable CSRF by User-Agent or Self-Declared Headers
 
-Một anti-pattern nguy hiểm:
+A dangerous anti-pattern:
 
 ~~~java
-// KHÔNG DÙNG: User-Agent/Header có thể bị giả mạo.
-// Nếu backend vẫn nhận cookie, rule này làm thủng CSRF.
+// DO NOT USE: User-Agent/Headers can be spoofed.
+// If the backend still accepts cookies, this rule punches a hole in CSRF.
 .csrf(csrf -> csrf.ignoringRequestMatchers(request ->
     "mobile".equals(request.getHeader("X-Client-Type"))
 ))
 ~~~
 
-Tương tự, không bỏ CSRF chỉ vì request có **Authorization header**, nếu chain đó có thể xác thực bằng cookie khi Authorization rỗng, sai hoặc bị xử lý bởi authentication provider khác.
+Likewise, never bypass CSRF simply because a request carries an **Authorization header** if that chain can still authenticate via cookies when Authorization is empty, wrong, or handled by another authentication provider.
 
-Điều cần chứng minh bằng test là **mỗi route chỉ có authentication mechanism đúng với CSRF policy của nó**.
+What tests must prove is that **each route allows only the authentication mechanism matching its CSRF policy**.
 
-## 4. Client native: token và vòng đời đăng nhập an toàn
+## 4. Native Clients: Tokens and Secure Login Lifecycles
 
-Một native app là **public OAuth client**: mã chạy trên thiết bị người dùng không thể giữ client secret tĩnh như một backend server. Khi có nhà cung cấp OAuth/OIDC, lựa chọn thông dụng là **Authorization Code Flow với Proof Key for Code Exchange (PKCE)** và system browser.
+A native app is a **public OAuth client**: code running on a user's device cannot hold a static client secret like a backend server. When using an OAuth/OIDC provider, the standard choice is **Authorization Code Flow with Proof Key for Code Exchange (PKCE)** and the system browser.
 
-### 4.1. Luồng minh họa OAuth2 Authorization Code + PKCE
+### 4.1. Illustrative OAuth2 Authorization Code + PKCE Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -187,38 +187,38 @@ sequenceDiagram
     participant App as Native app
     participant Browser as System browser
     participant AS as Authorization server
-    participant API as Resource server Spring
-    App->>App: Sinh code_verifier, code_challenge và state
-    App->>Browser: Mở authorization request + challenge + state
-    Browser->>AS: Đăng nhập và phê duyệt
-    AS-->>App: Redirect URI được đăng ký, code và state
-    App->>App: Xác minh state và redirect URI
-    App->>AS: Đổi code + code_verifier lấy token
-    AS-->>App: Access token; refresh token nếu được cấp
+    participant API as Spring Resource Server
+    App->>App: Generate code_verifier, code_challenge, and state
+    App->>Browser: Open authorization request + challenge + state
+    Browser->>AS: Sign in and consent
+    AS-->>App: Registered redirect URI, code, and state
+    App->>App: Verify state and redirect URI
+    App->>AS: Exchange code + code_verifier for tokens
+    AS-->>App: Access token; refresh token if issued
     App->>API: Authorization Bearer access_token
-    API->>API: Xác minh token, scope, quyền
-    API-->>App: Dữ liệu được phép
+    API->>API: Validate token, scope, permissions
+    API-->>App: Authorized data
 ~~~
 
-Ở đây:
+Here:
 
-- **PKCE** liên kết authorization code với thiết bị/client đã bắt đầu giao dịch, giảm rủi ro đánh cắp code.
-- **state** giúp liên kết response với request và phòng ngừa authorization response injection/CSRF trong luồng OAuth.
-- Dùng **redirect URI** được đăng ký đúng loại native app (app-claimed HTTPS link/universal link/app link hoặc custom scheme có biện pháp bảo vệ phù hợp).
-- **OIDC nonce** khi dùng ID token cần xử lý theo giao thức tương ứng; đừng dùng ID token thay access token để gọi API nếu API không thiết kế như vậy.
-- Browser authorization server có cookie và lớp phòng vệ web riêng; native resource API Bearer-only không vì thế cần XSRF cookie.
+- **PKCE** binds the authorization code to the device/client that initiated the transaction, mitigating code interception.
+- **state** binds responses to requests and prevents authorization response injection/CSRF in the OAuth flow.
+- Use a **redirect URI** properly registered for native apps (app-claimed HTTPS link/universal link/app link or protected custom scheme).
+- **OIDC nonce** when using ID tokens must follow the spec; never use an ID token instead of an access token to call APIs unless explicitly designed that way.
+- The authorization server's browser pages have their own cookies and web defenses; a Bearer-only native resource API does not need XSRF cookies because of that.
 
-**Không nhúng client secret cố định vào file APK/IPA** với kỳ vọng nó được bảo mật. Không tự phát JWT từ ứng dụng; access token phải được cấp và xác minh bởi hệ thống tin cậy.
+**Never embed a static client secret inside an APK/IPA** expecting it to stay secret. Never mint JWTs inside the client app; access tokens must be issued and verified by trusted authorities.
 
-### 4.2. Lưu credential trong native app
+### 4.2. Storing Credentials in Native Apps
 
-Nên dùng **iOS Keychain** hoặc **Android Keystore kết hợp cơ chế lưu trữ credential an toàn** theo nền tảng/thư viện được hỗ trợ. Tránh lưu refresh token thô trong SharedPreferences thông thường, localStorage của WebView, logcat hoặc crash reports.
+Use **iOS Keychain** or **Android Keystore paired with platform-supported secure credential storage**. Avoid storing raw refresh tokens in plain SharedPreferences, WebView localStorage, logcat, or crash reports.
 
-Token nên có scope tối thiểu, access token ngắn hạn phù hợp, refresh token rotation/revocation theo chính sách của authorization server. Khi logout trên mobile, xóa credential cục bộ **và** gọi endpoint thu hồi token hoặc sign-out tương ứng nếu kiến trúc cung cấp; xóa UI state không tự làm token đã cấp vô hiệu.
+Tokens should carry least-privilege scopes, appropriately short access token lifetimes, and refresh token rotation/revocation per authorization server policy. On mobile logout, clear local credentials **and** call token revocation or sign-out endpoints if supported; clearing UI state does not invalidate issued tokens.
 
-### 4.3. Native HTTP request chỉ gắn credential có chủ đích
+### 4.3. Native HTTP Requests Attach Credentials Explicitly
 
-Ví dụ Retrofit/OkHttp hoặc URLSession trên native tạo request HTTPS và tự thêm Authorization từ một token manager:
+For example, Retrofit/OkHttp or URLSession on native creates HTTPS requests and explicitly attaches Authorization from a token manager:
 
 ~~~http
 PATCH /api/mobile/profile HTTP/1.1
@@ -229,13 +229,13 @@ Content-Type: application/json
 {"displayName":"Nguyen A"}
 ~~~
 
-Một native HTTP client thông thường **không bị browser CORS chặn**. Không nên thêm Access-Control-Allow-Origin: * hoặc cho credentials=true chỉ để “hỗ trợ mobile”; CORS là cơ chế browser, không cấp quyền API.
+A normal native HTTP client **is not blocked by browser CORS**. Never add Access-Control-Allow-Origin: * or enable credentials=true just to "support mobile"; CORS is a browser mechanism, not API authorization.
 
-Tuy nhiên native app phải bảo vệ credential, xác minh TLS và xử lý lỗi **401** khi token hết hạn. Request trả **403** có thể do thiếu scope/role, không mặc định là thiếu CSRF.
+However, native apps must protect credentials, verify TLS, and handle **401** errors when tokens expire. A **403** response may indicate missing scopes/roles rather than missing CSRF.
 
-## 5. Browser: cookie tự gửi và vòng đời CSRF token
+## 5. Browsers: Auto-Sent Cookies and CSRF Token Lifecycle
 
-Với browser app dùng session cookie, trình duyệt có thể tự đính kèm cookie cho các request phù hợp. CSRF token được lấy từ response HTML/JSON hoặc cookie JS-readable theo repository và request handler đã chọn.
+For browser apps using session cookies, the browser can automatically attach cookies on matching requests. CSRF tokens are obtained from HTML/JSON responses or JS-readable cookies depending on the chosen repository and request handler.
 
 ~~~http
 GET /api/csrf HTTP/1.1
@@ -254,7 +254,7 @@ Content-Type: application/json
 {"headerName":"X-CSRF-TOKEN","token":"masked-or-raw-per-handler"}
 ~~~
 
-Khi POST:
+On POST:
 
 ~~~http
 POST /api/web/orders HTTP/1.1
@@ -267,29 +267,29 @@ Content-Type: application/json
 {"sku":"P100","quantity":1}
 ~~~
 
-**HeaderName và token phải khớp request handler đang sử dụng.** Ở Spring Security 6 Servlet, request attribute có thể xuất token XOR-masked để giảm BREACH. Nếu frontend GET token JSON, hãy gửi nguyên giá trị JSON qua handler biết giải masked header; không ghép với handler giả định mọi header là raw token lấy từ XSRF cookie.
+**HeaderName and token must match the active request handler.** In Spring Security 6 Servlet, request attributes can emit XOR-masked tokens to mitigate BREACH. If the frontend GETs a JSON token, send back the exact JSON value to a handler that decodes masked headers; do not pair it with a handler assuming every header is a raw token from an XSRF cookie.
 
-### 5.1. Login/logout trong browser có thể xóa CSRF token
+### 5.1. Browser Login/Logout Can Clear CSRF Tokens
 
-Trên Servlet, **CsrfAuthenticationStrategy** và **CsrfLogoutHandler** có thể xóa token CSRF cũ khi authentication hoặc logout thành công. Token mới có thể được materialize ở GET tiếp theo do deferred loading.
+In Servlet, **CsrfAuthenticationStrategy** and **CsrfLogoutHandler** may clear old CSRF tokens when authentication or logout succeeds. A new token may be materialized on the next GET due to deferred loading.
 
-Chu trình nên là:
+Recommended cycle:
 
 ~~~text
-GET /api/csrf lúc anonymous -> token A
-POST /login với A và cookie phiên anonymous
-Login thành công -> session có thể đổi, A có thể bị xóa
-GET /api/csrf với cookie hiện tại -> token B
-POST /api/web/orders với B
-POST /logout với token B hiện hành
-Logout thành công -> lấy token C cho anonymous nếu cần
+GET /api/csrf while anonymous -> token A
+POST /login with A and anonymous session cookie
+Login succeeds -> session may rotate, A may be cleared
+GET /api/csrf with current cookie -> token B
+POST /api/web/orders with B
+POST /logout with current token B
+Logout succeeds -> fetch token C for anonymous state if needed
 ~~~
 
-**Đừng xóa CSRF token phía frontend trước khi gửi POST logout.** Logout cookie-based có thể được CSRF bảo vệ; xóa token trước khiến chính request logout bị chặn.
+**Never clear the frontend CSRF token before sending POST logout.** Cookie-based logout can be CSRF-protected; clearing the token beforehand causes the logout request itself to be blocked.
 
-### 5.2. SPA khác origin phải phối hợp credentials và CORS
+### 5.2. Cross-Origin SPAs Must Coordinate Credentials and CORS
 
-Nếu SPA ở **https://shop.example.com**, API ở **https://api.example.com**, chúng khác origin dù có thể cùng site. Với cookie-based API:
+If the SPA is at **https://shop.example.com** and the API is at **https://api.example.com**, they are cross-origin even if same-site. For cookie-based APIs:
 
 ~~~javascript
 const API = "https://api.example.com";
@@ -324,38 +324,38 @@ async function createOrder(order) {
 }
 ~~~
 
-**credentials include không cho JavaScript đọc cookie host-only thuộc api.example.com** qua document.cookie ở shop.example.com. Vì vậy endpoint JSON cấp token có CORS allowlist thường phù hợp hơn việc mở rộng Domain cookie XSRF chỉ để frontend đọc.
+**credentials: include does not let JavaScript read host-only cookies belonging to api.example.com** via document.cookie on shop.example.com. Therefore, a JSON token-issuing endpoint with a CORS allowlist is usually better than widening the XSRF cookie Domain just so the frontend can read it.
 
-GET token và POST phải dùng cùng session/cookie. CORS response cần **Access-Control-Allow-Origin: https://shop.example.com** (không wildcard) và **Access-Control-Allow-Credentials: true**. Preflight OPTIONS thường không mang session cookie nên phải được CORS xử lý trước authentication.
+Token GET and POST must share the same session/cookie. CORS responses need **Access-Control-Allow-Origin: https://shop.example.com** (no wildcard) and **Access-Control-Allow-Credentials: true**. OPTIONS preflight typically carries no session cookie and must be handled by CORS before authentication.
 
-## 6. Ma trận quyết định trước khi viết cấu hình
+## 6. Decision Matrix Before Writing Configuration
 
-Trước khi quyết định tắt CSRF cho một nhóm API, trả lời đủ:
+Before disabling CSRF for an API group, answer every question:
 
-| Câu hỏi | Nếu có | Hành động |
+| Question | If Yes | Action |
 | --- | --- | --- |
-| Browser có thể gửi credential được server chấp nhận mà không cần biết bí mật? | Cookie/session/Basic | CSRF cần được đánh giá/bật cho unsafe methods |
-| Route chỉ nhận Bearer được client chủ động thêm, không có fallback cookie? | Bearer-only | Có thể tắt CSRF trên chain giới hạn route đó, vẫn giữ authz/token validation |
-| Native app dùng WebView/embedded HTML đăng nhập bằng cookie? | Web credential | Đối xử với route theo chính sách browser |
-| Mobile HTTP client có cookie jar nhưng không có browser-origin interaction? | Cookie riêng native | Phân tích threat model, đừng suy luận từ chữ mobile |
-| Refresh/logout dùng cookie? | Browser-managed refresh | Bảo vệ endpoint đó theo policy cookie, kể cả khi access API dùng Bearer |
-| API dùng cùng path cho cookie và Bearer? | Mixed credential | Cần thiết kế tách/ràng buộc cơ chế; không chỉ bỏ CSRF theo header |
-| SPA khác origin gọi API cookie-auth? | Cross-origin browser | Credentials include + exact CORS allowlist + CSRF |
-| App yêu cầu chức năng offline/deep link? | External input vào native app | Validate link/intent và hành động, không tự gửi request nhạy cảm dựa trên link |
+| Can a browser send server-accepted credentials without knowing a secret? | Cookie/session/Basic | CSRF must be evaluated/enabled for unsafe methods |
+| Does the route accept only client-attached Bearer with zero cookie fallback? | Bearer-only | Can disable CSRF on a chain restricted to that route, keeping authz/token validation |
+| Does the native app use WebView/embedded HTML logging in with cookies? | Web credential | Treat routes under browser policy |
+| Does a mobile HTTP library have a cookie jar without browser-origin interaction? | Native-only cookies | Analyze threat model rather than inferring from the word "mobile" |
+| Do refresh/logout use cookies? | Browser-managed refresh | Protect those endpoints per cookie policy, even when business APIs use Bearer |
+| Does the API accept both cookies and Bearer on the same path? | Mixed credentials | Design explicit separation/constraints; never drop CSRF just by header presence |
+| Does a cross-origin SPA call a cookie-auth API? | Cross-origin browser | credentials include + exact CORS allowlist + CSRF |
+| Does the app support offline/deep-link flows? | External input into native app | Validate links/intents and actions; never auto-fire sensitive requests from links |
 
-Bài học tiếp theo triển khai chính sách này bằng **hai SecurityFilterChain** trong Servlet và **hai SecurityWebFilterChain** trong WebFlux. Logic nghiệp vụ vẫn được dùng chung.
+The next sections implement this policy using **two SecurityFilterChains** in Servlet and **two SecurityWebFilterChains** in WebFlux, sharing business logic.
 
-## 7. Servlet: hai SecurityFilterChain với authentication policy khác nhau
+## 7. Servlet: Two SecurityFilterChains with Different Auth Policies
 
-Đây là phương án tham khảo cho **Spring Boot 3, Spring Security 6.x và Java 17+**. Giả định:
+Reference approach for **Spring Boot 3, Spring Security 6.x, and Java 17+**. Assumptions:
 
-- **/api/mobile/** là API chỉ chấp nhận JWT Bearer access token.
-- **/api/web/** là API nhận session cookie browser và bật CSRF.
-- GET **/api/csrf** cấp token cho browser.
-- Web formLogin/logout mặc định xử lý tại **/login** và **/logout** theo cấu hình demo.
-- Chức năng nghiệp vụ có thể do một service dùng chung thực hiện.
+- **/api/mobile/** accepts only JWT Bearer access tokens.
+- **/api/web/** accepts browser session cookies and keeps CSRF enabled.
+- GET **/api/csrf** issues tokens for browsers.
+- Web formLogin/logout default to **/login** and **/logout** in this demo config.
+- Business actions are handled by a shared service.
 
-### 7.1. Filter chain ưu tiên cho mobile Bearer-only
+### 7.1. Higher-Priority Filter Chain for Mobile Bearer-Only
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -397,8 +397,8 @@ class MultiClientSecurityConfiguration {
     SecurityFilterChain browserSecurity(HttpSecurity http)
             throws Exception {
         return http
-            // Chain này catch-all: cả /api/web/**, /api/csrf,
-            // /login và /logout đều được nó xử lý.
+            // Catch-all chain: handles /api/web/**, /api/csrf,
+            // /login, and /logout.
             .cors(Customizer.withDefaults())
             .csrf(Customizer.withDefaults())
             .authorizeHttpRequests(auth -> auth
@@ -412,35 +412,35 @@ class MultiClientSecurityConfiguration {
 }
 ~~~
 
-**Tại sao hai filter chain?**
+**Why two filter chains?**
 
-1. Spring Security chọn **chain đầu tiên có securityMatcher phù hợp**. Vì thế **@Order(1)** bắt mobile path trước chain browser catch-all.
-2. Mobile chain chỉ cấu hình **JWT resource server**, tắt formLogin và HTTP Basic, dùng stateless session policy và không tạo CSRF yêu cầu trên chính nhóm Bearer-only.
-3. Browser chain giữ CSRF mặc định cho unsafe methods, đồng thời hỗ trợ session login và logout.
-4. Browser chain **không** có securityMatcher giới hạn /api/web/**, vì trong ví dụ cần bảo vệ cả **POST /login** và **POST /logout** ở path mặc định. Nếu giới hạn chain không đúng, login/logout có thể rơi ngoài security filter chain dự định.
-5. Mobile scope **SCOPE_orders.write** được kiểm tra cho POST tạo đơn; scope đơn thuần chưa đủ để bỏ kiểm tra ownership và business authorization trong service.
-6. Chỉ phần mobile chain có **csrf.disable()**. Không diễn giải đoạn này thành “REST API luôn tắt CSRF”.
+1. Spring Security selects **the first chain with a matching securityMatcher**. Thus **@Order(1)** captures mobile paths before the catch-all browser chain.
+2. The mobile chain configures only **JWT resource server**, disables formLogin and HTTP Basic, sets stateless session policy, and imposes no CSRF requirement on the Bearer-only group.
+3. The browser chain retains default CSRF for unsafe methods alongside session login and logout.
+4. The browser chain does **not** restrict its securityMatcher to /api/web/**, because in this example it must also protect **POST /login** and **POST /logout** at their default paths. Narrowing the chain improperly could leave login/logout outside the intended chain.
+5. Mobile scope **SCOPE_orders.write** is enforced on POST order creation; scopes alone do not replace ownership and business authorization in services.
+6. Only the mobile chain has **csrf.disable()**. Never interpret this as "REST APIs always disable CSRF."
 
-**Giới hạn bắt buộc của thiết kế:** Resource server phải được cấu hình **issuer-uri**, **jwk-set-uri** hoặc decoder/introspection phù hợp để xác minh access token, và phải kiểm tra issuer/audience/scope theo hệ thống. Đoạn Java trên **không tự cấp access token**. Không dùng ID token làm API access token.
+**Mandatory design constraint:** The resource server must be configured with **issuer-uri**, **jwk-set-uri**, or a matching decoder/introspection setup to validate access tokens, verifying issuer/audience/scope per system rules. The Java snippet above **does not issue access tokens itself**. Never use an ID token as an API access token.
 
-### 7.2. Tại sao không tắt CSRF theo Authorization header?
+### 7.2. Why Not Disable CSRF by Authorization Header?
 
 Anti-pattern:
 
 ~~~java
-// KHÔNG DÙNG khi cùng chain còn chấp nhận cookie session.
+// DO NOT USE when the same chain also accepts session cookies.
 .csrf(csrf -> csrf.ignoringRequestMatchers(request ->
     request.getHeader("Authorization") != null
 ))
 ~~~
 
-Một request có header Authorization không chứng minh backend cuối cùng xác thực **bằng Bearer**. Nếu có cookie fallback hoặc nhiều authentication provider, có thể tồn tại đường đi khác vẫn chấp nhận cookie. **User-Agent**, Origin rỗng hay header X-Client-Type cũng không phải tín hiệu bảo mật đáng tin.
+A request containing an Authorization header does not prove the backend ultimately authenticates **via Bearer**. If cookie fallback or multiple authentication providers exist, another path may still accept cookies. **User-Agent**, empty Origin, or X-Client-Type headers are likewise untrustworthy security signals.
 
-Trong mẫu tách path, mobile chain được giới hạn route và cơ chế nhận credential. Điều này giúp code review, kiểm thử và giới hạn tác động của thay đổi.
+In the split-path pattern, the mobile chain is strictly bounded by route and credential mechanism, making code review, testing, and blast-radius control clear.
 
-### 7.3. CORS nguồn browser, không phải quyền mobile
+### 7.3. CORS for Browser Origins, Not Mobile Authorization
 
-Nếu browser SPA tại https://shop.example.com gọi API tại https://api.example.com bằng cookie, cần CORS cho browser chain. Native HTTP client không chịu CORS browser; không có lý do cho phép mọi Origin chỉ để mobile chạy.
+If a browser SPA at https://shop.example.com calls the API at https://api.example.com with cookies, configure CORS for the browser chain. Native HTTP clients are not governed by browser CORS; there is no reason to allow every Origin just so mobile works.
 
 ~~~java
 import java.util.List;
@@ -469,13 +469,13 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ~~~
 
-**CORS phải bao phủ đường login/logout nếu SPA gọi chúng khác origin**, không chỉ các business API. Preflight OPTIONS thường không mang JSESSIONID, vì vậy CORS processor phải xử lý nó trước bước authentication.
+**CORS must cover login/logout paths if the SPA calls them cross-origin**, not just business APIs. OPTIONS preflight usually lacks JSESSIONID, so the CORS processor must run before authentication.
 
-Không dùng **allowedOrigins("*")** cùng credentials, không phản chiếu tùy tiện mọi Origin. Nếu mobile API không dành cho JavaScript browser, không tự mở CORS cho /api/mobile/**.
+Never combine **allowedOrigins("*")** with credentials, and never arbitrarily reflect every Origin. If the mobile API is not meant for browser JavaScript, do not open CORS on /api/mobile/** unnecessarily.
 
-### 7.4. Browser CSRF bootstrap controller Servlet
+### 7.4. Servlet Browser CSRF Bootstrap Controller
 
-Với HttpSessionCsrfTokenRepository và request handler mặc định của Servlet 6.x, browser có thể GET token JSON:
+With HttpSessionCsrfTokenRepository and Servlet 6.x's default request handler, browsers can GET a JSON token:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -500,7 +500,7 @@ class BrowserCsrfBootstrapController {
                 "Browser CSRF filter is not active");
         }
 
-        // Deferred token được materialize tại đây.
+        // Deferred token is materialized here.
         return ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
             .body(new CsrfPayload(
@@ -509,11 +509,11 @@ class BrowserCsrfBootstrapController {
 }
 ~~~
 
-Với **Spring Security 6**, request attribute có thể chứa token **XOR-masked** để giảm BREACH. JavaScript gửi nguyên token JSON trong đúng header; handler tương ứng phải giải giá trị đó. Không ghép response JSON masked với handler chỉ nhận raw token từ cookie.
+With **Spring Security 6**, the request attribute may contain an **XOR-masked** token to mitigate BREACH. JavaScript echoes the exact JSON token in the returned header; the matching handler decodes it. Never pair a masked JSON response with a handler that only expects raw cookie tokens.
 
-### 7.5. Cùng business service, hai HTTP adapters
+### 7.5. Same Business Service, Two HTTP Adapters
 
-Hai controller sau là **khung tích hợp**, cần OrderService và DTO thực của dự án:
+The two controllers below are an **integration skeleton**, requiring your project's real OrderService and DTOs:
 
 ~~~java
 import java.security.Principal;
@@ -548,28 +548,28 @@ class OrderEndpoints {
 }
 ~~~
 
-**OrderApplicationService là interface/service ứng dụng cần triển khai**, không phải class của Spring Security. Dùng cùng logic không có nghĩa chỉ cần check principal có mặt. Service phải kiểm tra ownership, tồn kho, idempotency, rate limit và các quy tắc nghiệp vụ; không tin userId tùy ý trong request body.
+**OrderApplicationService is an application interface/service you must implement**, not a Spring Security class. Sharing logic does not mean merely checking that a principal exists. The service must enforce ownership, inventory, idempotency, rate limits, and business rules; never trust an arbitrary userId in the request body.
 
-### 7.6. Lỗi thường gặp với thứ tự filter chain
+### 7.6. Common Filter Chain Ordering Mistakes
 
-| Lỗi | Nguyên nhân khả dĩ |
+| Error | Likely Cause |
 | --- | --- |
-| Mobile POST có Bearer đúng nhưng bị yêu cầu CSRF | Request mobile rơi vào browser chain hoặc có rule CSRF khác |
-| Browser POST thiếu CSRF vẫn thành công | Browser path vô tình khớp chain mobile đã disable CSRF |
-| Form login không hoạt động | Browser chain chỉ match /api/web/** nhưng /login nằm ngoài |
-| Mobile token được chấp nhận qua cookie | Có cấu hình authentication fallback ngoài dự kiến |
-| OPTIONS nhận 401 | CORS bị xử lý sau authentication hoặc path không có CORS policy |
-| Browser có token nhưng POST 403 | Session cookie lệch, token raw/XOR sai hoặc thiếu quyền |
+| Mobile POST with valid Bearer demands CSRF | Mobile request fell into the browser chain or another CSRF rule matched |
+| Browser POST missing CSRF still succeeds | Browser path accidentally matched the CSRF-disabled mobile chain |
+| Form login stops working | Browser chain only matched /api/web/** while /login sits outside |
+| Mobile token accepted via cookie | Unexpected fallback authentication configuration exists |
+| OPTIONS receives 401 | CORS runs after authentication or path lacks a CORS policy |
+| Browser has token yet POST gets 403 | Session cookie mismatch, raw/XOR handler mismatch, or insufficient permissions |
 
-**Không khắc phục sai chain bằng cách disable CSRF trên cả hai.** Sửa matcher, thứ tự, auth mechanism và regression test.
+**Never fix chain misordering by disabling CSRF on both chains.** Fix matchers, ordering, authentication mechanisms, and add regression tests.
 
-## 8. Reactive/WebFlux: tách SecurityWebFilterChain tương đương
+## 8. Reactive/WebFlux: Equivalent SecurityWebFilterChain Separation
 
-Ứng dụng **WebFlux** dùng **ServerHttpSecurity**, **SecurityWebFilterChain**, **CsrfWebFilter**, **ServerWebExchange**, **WebSession**, không copy nguyên HttpSecurity hoặc HttpServletRequest từ Servlet.
+**WebFlux** apps use **ServerHttpSecurity**, **SecurityWebFilterChain**, **CsrfWebFilter**, **ServerWebExchange**, and **WebSession**—never copy HttpSecurity or HttpServletRequest verbatim from Servlet.
 
-### 8.1. Mobile resource server Reactive
+### 8.1. Reactive Mobile Resource Server
 
-Ví dụ Spring Security 6.x WebFlux:
+Spring Security 6.x WebFlux example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -603,9 +603,9 @@ SecurityWebFilterChain mobileReactiveSecurity(
 }
 ~~~
 
-Ở đây không dùng WebSession để lưu principal cho mobile. Cấu hình JWT decoder/issuer/audience và business authorization vẫn cần tồn tại. Không tự coi prefix /api/mobile là đủ an toàn nếu chain hoặc custom authentication vẫn chấp nhận cookie.
+Here WebSession is not used to store mobile principals. JWT decoder/issuer/audience config and business authorization are still required. Never assume the `/api/mobile` prefix alone is safe if the chain or a custom authenticator still accepts cookies.
 
-### 8.2. Browser chain Reactive
+### 8.2. Reactive Browser Chain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -634,9 +634,9 @@ SecurityWebFilterChain browserReactiveSecurity(
 }
 ~~~
 
-Cũng như Servlet, browser chain ở đây **catch-all sau mobile chain**, giúp login/logout mặc định đi qua chính chain có CSRF và session. **CorsConfigurationSource phải thuộc package reactive**, và policy chỉ cấp credentialed response cho origin browser tin cậy.
+Just like Servlet, this browser chain acts as a **catch-all after the mobile chain**, letting default login/logout pass through the chain with CSRF and sessions. **CorsConfigurationSource must come from the reactive package**, and policy must expose credentialed responses only to trusted browser origins.
 
-### 8.3. CORS source Reactive
+### 8.3. Reactive CORS Source
 
 ~~~java
 import java.util.List;
@@ -664,9 +664,9 @@ UrlBasedCorsConfigurationSource browserCorsSource() {
 }
 ~~~
 
-Không import nhầm **org.springframework.web.cors.UrlBasedCorsConfigurationSource** của Servlet. Hạn chế cấu hình hai CORS filter chồng nhau, đặc biệt khi đã có gateway hoặc CorsWebFilter riêng.
+Do not mistakenly import Servlet's **org.springframework.web.cors.UrlBasedCorsConfigurationSource**. Avoid stacking two overlapping CORS filters, especially behind a gateway or separate CorsWebFilter.
 
-### 8.4. GET CSRF token Reactive
+### 8.4. Reactive CSRF Token GET
 
 ~~~java
 import java.util.Map;
@@ -702,69 +702,69 @@ class BrowserReactiveCsrfController {
 }
 ~~~
 
-Token được nạp trong **Mono pipeline**; không gọi block() trong reactive controller. Với WebSessionServerCsrfTokenRepository và XOR handler của WebFlux 6.x, token JSON cần được client gửi theo hợp đồng với handler thực tế.
+The token loads inside the **Mono pipeline**; never call `block()` in a reactive controller. With WebFlux 6.x's WebSessionServerCsrfTokenRepository and XOR handler, clients must submit JSON tokens per the active handler contract.
 
-### 8.5. Phân biệt Reactive và Servlet khi tổ chức routes
+### 8.5. Distinguishing Reactive and Servlet When Organizing Routes
 
-| Tác vụ | Servlet | WebFlux |
+| Task | Servlet | WebFlux |
 | --- | --- | --- |
-| Tách chain ưu tiên | SecurityFilterChain, securityMatcher, @Order | SecurityWebFilterChain, securityMatcher, @Order |
+| Separate priority chains | SecurityFilterChain, securityMatcher, @Order | SecurityWebFilterChain, securityMatcher, @Order |
 | JWT bearer resource server | HttpSecurity.oauth2ResourceServer | ServerHttpSecurity.oauth2ResourceServer |
-| CSRF browser | CsrfFilter + HttpSession/Cookie repo | CsrfWebFilter + WebSession/Cookie repo |
-| Đọc CSRF token | HttpServletRequest attribute | ServerWebExchange attribute Mono |
-| CORS | CorsConfigurationSource Servlet | CorsConfigurationSource Reactive |
-| Test bảo mật | MockMvc | WebTestClient |
+| Browser CSRF | CsrfFilter + HttpSession/Cookie repo | CsrfWebFilter + WebSession/Cookie repo |
+| Read CSRF token | HttpServletRequest attribute | ServerWebExchange Mono attribute |
+| CORS | Servlet CorsConfigurationSource | Reactive CorsConfigurationSource |
+| Security testing | MockMvc | WebTestClient |
 
-Không cố sử dụng **CsrfAuthenticationStrategy** hoặc **CsrfLogoutHandler** Servlet trong WebFlux; authentication và logout Reactive có implementation riêng. Tình huống cần chứng minh là **token/session nào thực sự còn hiệu lực sau auth transition**.
+Never try using Servlet's **CsrfAuthenticationStrategy** or **CsrfLogoutHandler** in WebFlux; Reactive auth and logout have separate implementations. What tests must prove is **which token/session actually remains valid after an auth transition**.
 
-## 9. Endpoint dùng chung URL: có thể làm, nhưng không đơn giản
+## 9. Shared-URL Endpoints: Possible, Yet Non-Trivial
 
-Một số hệ thống muốn cùng POST **/api/orders** cho mobile và browser. Khi đó việc gắn CSRF policy vào một route chung phức tạp hơn:
+Some systems want a single POST **/api/orders** for both mobile and browsers. Attaching a CSRF policy to a shared route is more complex:
 
-- Nếu cho phép cả **Bearer và cookie session** trên cùng route, không được bỏ CSRF chỉ vì request có header Authorization.
-- CsrfFilter chạy tại một vị trí trong filter chain; một matcher dựa vào “đã authentication thành công bằng cơ chế nào” cần được thiết kế theo thứ tự và implementation thực tế, không suy đoán từ tên header.
-- Nếu áp CSRF cho mọi POST, native Bearer-only client có thể cần đáp ứng token không cần thiết; điều này thường thúc đẩy việc chia rõ ranh giới API thay vì bypass không an toàn.
-- Nếu backend đặt một **gateway/BFF** giữa client và service, nên giữ policy ở browser-facing boundary; service nội bộ có thể dùng token service-to-service và authorization riêng.
-- Nếu hai loại client thực sự có auth policy giống nhau, không cần tách theo loại thiết bị. **Tách theo cơ chế credential**, không tách chỉ để đặt tên.
+- If both **Bearer and session cookies** are allowed on the same route, never skip CSRF simply because an Authorization header is present.
+- CsrfFilter runs at a fixed position in the filter chain; any matcher based on "which mechanism authenticated the request" must be designed around real filter ordering and implementations, never guessed from header names.
+- If CSRF applies to all POSTs, Bearer-only native clients may be forced into unneeded token dances—which usually motivates splitting API boundaries rather than introducing unsafe bypasses.
+- If a **gateway/BFF** sits between clients and services, enforce cookie/CSRF policies at the browser-facing boundary; internal services can use service-to-service tokens and dedicated authorization.
+- If two client types genuinely share the exact same auth policy, no device-based split is needed. **Split by credential mechanism**, not merely by client name.
 
-**Cách an toàn dễ chứng minh nhất cho bài học là hai route/chain riêng nhưng dùng chung service.** Chỉ thay đổi khi có bài toán kỹ thuật thực sự và có integration test cho mọi tổ hợp credential.
+**The safest, most verifiable approach for this lesson is two separate routes/chains sharing a service.** Only deviate when real technical constraints demand it and integration tests cover every credential combination.
 
-## 10. Refresh token, logout và các ngoại lệ bảo mật
+## 10. Refresh Tokens, Logout, and Security Exceptions
 
-### 10.1. Mobile refresh token
+### 10.1. Mobile Refresh Tokens
 
-Native app dùng refresh token do OAuth/OIDC authorization server cấp có thể gọi token endpoint theo protocol thích hợp. Refresh token cần lưu an toàn, rotation và revocation nếu supported; không đưa token vào URL, deep link hoặc web analytics. Token endpoint của authorization server có cơ chế phòng vệ riêng, không phải GET /api/csrf của web session.
+Native apps using refresh tokens issued by an OAuth/OIDC authorization server call the token endpoint per protocol. Store refresh tokens securely, apply rotation and revocation where supported, and never put tokens in URLs, deep links, or web analytics. The authorization server's token endpoint has its own protocol defenses, not web sessions' GET /api/csrf.
 
-Một **resource server Bearer-only** không bắt buộc nhận cookie XSRF khi mobile refresh được thực hiện theo OAuth protocol độc lập. Nhưng nếu backend tự viết refresh endpoint đọc cookie HttpOnly do browser tự gửi, endpoint đó cần **đánh giá CSRF** như một browser cookie action.
+A **Bearer-only resource server** does not need XSRF cookies when mobile refresh runs through a standalone OAuth flow. Yet if your backend implements a custom refresh endpoint reading a browser-auto-sent HttpOnly cookie, that endpoint requires **CSRF evaluation** like any browser cookie action.
 
-### 10.2. Browser refresh token trong cookie
+### 10.2. Browser Refresh Tokens in Cookies
 
-Một SPA có thể giữ access token ngắn hạn trong memory nhưng dùng **refresh cookie HttpOnly** ở /auth/refresh. Dù các business API sử dụng Bearer header, **POST refresh** vẫn nhận browser-managed credential, nên phải xem xét CSRF, Origin/Fetch Metadata, SameSite và CORS chính xác.
+An SPA may hold short-lived access tokens in memory while keeping an **HttpOnly refresh cookie** for /auth/refresh. Even if business APIs use Bearer headers, **POST refresh** still accepts a browser-managed credential and must undergo exact CSRF, Origin/Fetch Metadata, SameSite, and CORS scrutiny.
 
-Không suy luận “vì business API dùng Bearer nên mọi endpoint ở /auth đều bỏ CSRF”. Cần policy riêng cho refresh và logout sử dụng cookie.
+Never conclude "since business APIs use Bearer, all /auth endpoints can skip CSRF." Define dedicated policies for cookie-based refresh and logout.
 
-### 10.3. Logout phải phù hợp cơ chế thực tế
+### 10.3. Logout Must Match the Real Mechanism
 
-| Loại client | Logout thường bao gồm | Điều không nên giả định |
+| Client Type | Logout Typically Involves | What Not to Assume |
 | --- | --- | --- |
-| Browser session | POST logout có CSRF + xóa session/SecurityContext/cookie | Không cần token CSRF vì đây là API JSON |
-| Mobile Bearer-only | Xóa token trên device, revoke refresh/token hoặc phiên server nếu hệ thống hỗ trợ | Xóa UI đồng nghĩa access token lập tức bị revoke |
-| WebView cookie session | Logout qua browser/web security flow | WebView tự được miễn CSRF vì nằm trong native app |
-| BFF | Logout session browser ở BFF và xử lý token server-side | Token của backend có thể được gửi trực tiếp cho JS/mobile |
+| Browser session | POST logout with CSRF + clear session/SecurityContext/cookie | No CSRF needed because it is a JSON API |
+| Mobile Bearer-only | Delete device tokens, revoke refresh/token or server session if supported | Clearing UI immediately revokes access tokens |
+| WebView cookie session | Logout via browser/web security flow | WebView is exempt from CSRF because it sits inside a native app |
+| BFF | Log out browser session at BFF and handle server-side tokens | Backend tokens can be handed straight to JS/mobile |
 
-### 10.4. Deep link, callback và WebView
+### 10.4. Deep Links, Callbacks, and WebViews
 
-Một URI callback OAuth hoặc deep link vào native app là **dữ liệu đầu vào từ bên ngoài**. App phải xác minh state, redirect target và parameter, không tự động tạo giao dịch nhạy cảm chỉ vì một deep link có vẻ hợp lệ.
+An OAuth callback URI or deep link entering a native app is **external untrusted input**. The app must validate state, redirect targets, and parameters rather than triggering sensitive transactions merely because a deep link looks valid.
 
-Không truyền access token/refresh token qua URL cho một WebView không tin cậy. Nếu native app mở trang HTML có authentication cookie, trang đó vẫn cần bảo vệ CSRF như browser và chống XSS, kiểm soát JavaScript bridge và navigation.
+Never pass access/refresh tokens via URLs into an untrusted WebView. If the native app opens HTML pages with authentication cookies, those pages still need web CSRF protection, XSS defense, and JavaScript bridge/navigation controls.
 
-## 11. Kiểm thử Servlet: tách đúng mobile Bearer và browser CSRF
+## 11. Testing Servlet: Cleanly Separating Mobile Bearer and Browser CSRF
 
-Đừng chỉ kiểm tra mobile gọi API thành công. Cần chứng minh mobile route **chỉ nhận Bearer**, không dùng cookie browser làm authentication fallback; browser route phải **từ chối POST thiếu CSRF**, dù đã đăng nhập.
+Do not merely test that mobile calls succeed. Prove that mobile routes **accept only Bearer** with zero browser cookie fallback, while browser routes **reject POSTs missing CSRF** even when logged in.
 
-### 11.1. Mobile POST có JWT mock, không cần token CSRF
+### 11.1. Mobile POST with Mock JWT Needs No CSRF Token
 
-Ví dụ dưới đây dùng **spring-security-test**, giả định endpoint /api/mobile/orders có thật và trả 2xx khi dữ liệu hợp lệ:
+The example below uses **spring-security-test**, assuming /api/mobile/orders exists and returns 2xx for valid inputs:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -805,9 +805,9 @@ class MobileBearerOnlyTests {
 }
 ~~~
 
-**Giới hạn:** Helper **jwt()** mô phỏng Authentication đã thành công, **không kiểm chứng JWT signature, issuer, audience, JWKS hoặc hết hạn**. Cần test resource server với token phát từ một authorization server kiểm thử. Status 401/403 tùy entry point và scope, nhưng phải bảo đảm không có side effect khi request không hợp lệ.
+**Limitations:** The **jwt()** helper mocks an already-succeeded Authentication and **does not verify JWT signatures, issuer, audience, JWKS, or expiration**. Test resource servers with real tokens from a test authorization server. Exact 401/403 codes depend on entry points and scopes, yet invalid requests must produce zero side effects.
 
-### 11.2. Browser POST thiếu CSRF vẫn bị chặn
+### 11.2. Browser POST Missing CSRF Remains Blocked
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -849,9 +849,9 @@ class BrowserCsrfIsolationTests {
 }
 ~~~
 
-Helper **user()** và **csrf()** chỉ giả lập principal/CSRF trong test, không mô phỏng browser cookie và login thật. Tách kiểm thử chain khỏi kiểm thử cookie jar và login/logout end-to-end.
+**user()** and **csrf()** only mock principal/CSRF in tests, without simulating real browser cookies or login. Keep chain tests distinct from end-to-end cookie-jar and login/logout tests.
 
-### 11.3. Browser GET token JSON rồi POST cùng session
+### 11.3. Browser JSON Token GET Then POST in the Same Session
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -909,31 +909,31 @@ class BrowserSessionTokenTests {
 }
 ~~~
 
-Với **HttpSessionCsrfTokenRepository**, GET có thể tạo session để lưu token anonymous. Cần assert dữ liệu **không thay đổi** ở request 403. Mẫu trên giả định controller POST thật có tồn tại và dữ liệu hợp lệ.
+With **HttpSessionCsrfTokenRepository**, GET can create a session to store the anonymous token. Assert **unchanged data** on the 403 request. The sample assumes a real POST controller exists and payload is valid.
 
-### 11.4. Integration test bắt buộc: cookie browser không xác thực mobile
+### 11.4. Mandatory Integration Test: Browser Cookies Must Not Authenticate Mobile
 
-Không dùng mock helper cho test này:
+Do not use mock helpers for this test:
 
-1. Thực hiện login browser thật, lấy JSESSIONID hợp lệ.
-2. POST /api/mobile/orders **chỉ với cookie JSESSIONID**, không có Authorization Bearer.
-3. Xác minh bị từ chối và không tạo đơn hàng.
-4. POST mobile route với Bearer JWT hợp lệ và scope đủ, **không** có CSRF header; được xử lý.
-5. POST browser route có cookie nhưng không CSRF header; phải bị từ chối.
-6. Thử gửi cookie vào mobile route cùng một Bearer JWT bị hết hạn; cookie không được khiến request được chấp nhận.
-7. Nếu dùng custom authentication, HTTP Basic hoặc remember-me, kiểm tra chúng không vô tình trở thành credential fallback trên mobile route.
+1. Perform a real browser login and capture a valid JSESSIONID.
+2. POST /api/mobile/orders **with only the JSESSIONID cookie**, no Authorization Bearer.
+3. Verify it is rejected and no order is created.
+4. POST the mobile route with a valid Bearer JWT and sufficient scope, **without** a CSRF header; verify it is processed.
+5. POST the browser route with the cookie but no CSRF header; verify it is rejected.
+6. Send the cookie to the mobile route alongside an expired Bearer JWT; the cookie must not make the request succeed.
+7. If using custom auth, HTTP Basic, or remember-me, verify none accidentally act as a credential fallback on the mobile route.
 
-Mục đích là kiểm tra giả định **Bearer-only** bằng hành vi, không chỉ đọc cấu hình.
+The goal is verifying the **Bearer-only** assumption through behavior rather than just reading config.
 
-## 12. WebTestClient: kiểm thử hai SecurityWebFilterChain
+## 12. WebTestClient: Testing Two SecurityWebFilterChains
 
-### 12.1. Mobile với mockJwt không gửi CSRF
+### 12.1. Mobile with mockJwt Sends No CSRF
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockJwt;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
-// Đoạn thân test với WebTestClient và endpoint thật.
+// Test body snippet with WebTestClient and real endpoint.
 webTestClient.mutateWith(mockJwt().authorities(
         new SimpleGrantedAuthority("SCOPE_orders.write")))
     .post().uri("/api/mobile/orders")
@@ -942,15 +942,15 @@ webTestClient.mutateWith(mockJwt().authorities(
     .expectStatus().is2xxSuccessful();
 ~~~
 
-Cần import **java.util.Map** và spring-security-test. **mockJwt()** không xác minh token thực; test JWT decoder và authorization server integration riêng.
+Import **java.util.Map** and spring-security-test. **mockJwt()** does not validate real tokens; test JWT decoders and authorization server integration separately.
 
-### 12.2. Browser với mockUser phải có CSRF
+### 12.2. Browser with mockUser Must Supply CSRF
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 
-// Đoạn thân test; cần browser route thực tế.
+// Test body snippet; requires real browser route.
 webTestClient.mutateWith(mockUser("alice"))
     .post().uri("/api/web/orders")
     .bodyValue(Map.of("sku", "P100", "quantity", 1))
@@ -964,148 +964,148 @@ webTestClient.mutateWith(mockUser("alice")).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ~~~
 
-Test helper không chứng minh WebSession cookie đã được browser lưu hay JSON token được cấp đúng. Với Reactive, cần integration test **GET /api/csrf → giữ WebSession cookie → POST thiếu/sai/đúng token → login/logout → GET token mới**.
+Test helpers do not prove WebSession cookies were stored by browsers or that JSON tokens are issued properly. In Reactive, run integration tests: **GET /api/csrf → preserve WebSession cookie → POST missing/invalid/valid token → real login/logout → fresh token GET**.
 
-Một hệ thống có cả gateway WebFlux và service Servlet phải xác định **lớp browser-facing**. BFF/gateway xử lý cookie và CSRF; service-to-service có thể dùng JWT/mtls/authorization riêng, không tự copy CSRF policy của browser vào mọi request nội bộ.
+A system combining a WebFlux gateway and Servlet services must identify its **browser-facing boundary**. The BFF/gateway handles cookies and CSRF; service-to-service calls can use dedicated JWT/mTLS/authorization without copying browser CSRF policies onto internal calls.
 
-## 13. Ma trận kiểm thử end-to-end theo client và credential
+## 13. End-to-End Test Matrix by Client and Credential
 
-| Kịch bản | Kết quả bảo mật phải chứng minh |
+| Scenario | Security Outcome to Prove |
 | --- | --- |
-| Native POST /api/mobile/orders với JWT đúng và scope đủ | Được xử lý, không yêu cầu CSRF token |
-| Native POST không Bearer | Bị từ chối, không có side effect |
-| Native POST với JWT hết hạn/sai chữ ký/issuer/audience | Resource server từ chối |
-| Native POST có JWT hợp lệ nhưng thiếu scope | Authorization từ chối |
-| Native POST chỉ mang JSESSIONID của browser | **Không được xác thực trên mobile route** |
-| Native POST mang cookie hợp lệ và Bearer sai | Cookie không được dùng để vượt Bearer verification |
-| Browser POST /api/web/orders có session nhưng không CSRF | CSRF filter từ chối, dữ liệu không thay đổi |
-| Browser POST có token đúng nhưng chưa đăng nhập | Không được quyền thao tác |
-| Browser POST có CSRF đúng nhưng user thiếu quyền | Authorization từ chối |
-| Browser GET /api/csrf và POST dùng cùng session | Token JSON được chấp nhận theo handler thực tế |
-| Browser GET token session A, POST session B | Không được dùng token của session cũ |
-| Browser login/logout làm CSRF token cũ mất hiệu lực | Lấy token mới khi chuyển trạng thái |
-| OPTIONS preflight từ origin được phép nhưng không cookie | CORS xử lý trước authentication |
-| CORS request từ origin ngoài allowlist | Không được cấp quyền đọc response credentialed |
-| WebView gửi cookie/session | Được bảo vệ CSRF như browser |
-| WebView cố POST mobile route chỉ bằng cookie | Không được nhận diện là mobile Bearer |
-| Native library có cookie jar | Không tự coi là browser; kiểm tra đúng auth mechanism được backend chấp nhận |
-| Mobile refresh token bị revoke | Authorization server/resource server áp dụng revocation theo thiết kế |
-| Browser refresh token bằng cookie HttpOnly | Có policy CSRF/Origin/CORS riêng |
-| Callback OAuth/deep link | Kiểm tra state, PKCE, redirect URI và dữ liệu đầu vào |
-| Nhiều tab browser thay đổi login/logout | Token cũ không tự động được tái sử dụng |
-| Gateway chuyển identity qua header | Downstream chỉ tin header từ kênh tin cậy, không từ client tùy ý |
-| XSS trên trang web/WebView | CSRF không thay CSP, output encoding và giới hạn bridge |
+| Native POST /api/mobile/orders with valid JWT and sufficient scope | Processed, no CSRF token required |
+| Native POST without Bearer | Rejected, zero side effects |
+| Native POST with expired / bad signature / wrong issuer or audience JWT | Rejected by resource server |
+| Native POST with valid JWT yet missing scope | Rejected by authorization |
+| Native POST carrying only browser JSESSIONID | **Must not authenticate on the mobile route** |
+| Native POST carrying valid cookie and invalid Bearer | Cookie must never bypass Bearer verification |
+| Browser POST /api/web/orders with session yet no CSRF | Rejected by CSRF filter, data unchanged |
+| Browser POST with valid token yet unauthenticated | Action not authorized |
+| Browser POST with valid CSRF yet user lacks permission | Rejected by authorization |
+| Browser GET /api/csrf and POST sharing session | JSON token accepted per active handler |
+| Browser GET token in session A, POST in session B | Old session token must not be accepted |
+| Browser login/logout invalidates old CSRF token | Fresh token fetched on state transition |
+| OPTIONS preflight from allowed origin without cookies | CORS handles before authentication |
+| CORS request from origin outside allowlist | Not permitted to read credentialed response |
+| WebView sending cookies/session | Protected with CSRF just like a browser |
+| WebView trying to POST mobile route using cookies only | Must not be recognized as mobile Bearer |
+| Native library with cookie jar | Do not blindly treat as browser; check backend-accepted auth mechanisms |
+| Mobile refresh token revoked | Authorization/resource server enforces revocation per design |
+| Browser refresh token in HttpOnly cookie | Has dedicated CSRF/Origin/CORS policy |
+| OAuth callback / deep link | Validate state, PKCE, redirect URI, and input data |
+| Multiple browser tabs changing login/logout | Old token not automatically reused |
+| Gateway forwarding identity via headers | Downstream trusts headers only from trusted channel, never arbitrary clients |
+| XSS on web page / WebView | CSRF does not replace CSP, output encoding, and bridge restrictions |
 
-**Đừng kết luận từ status code một mình.** Với request bị từ chối, kiểm tra audit trail và dữ liệu không đổi; với thao tác nhạy cảm, kiểm tra cả authorization theo đối tượng (order ownership) và transaction.
+**Never conclude from status codes alone.** For rejected requests, check audit trails and unchanged data; for sensitive actions, also check object-level authorization (order ownership) and transactions.
 
-### 13.1. Kiểm thử trình duyệt thực để phát hiện lỗi bị MockMvc che khuất
+### 13.1. Real Browser Testing to Catch Bugs Hidden by MockMvc
 
-Mở DevTools ở SPA hoặc WebView được phép thử:
+Open DevTools in an authorized SPA or WebView test environment:
 
-1. Xác minh GET /api/csrf dùng **credentials: include** nếu khác origin, được CORS allowlist và có Cache-Control: no-store.
-2. Kiểm tra **OPTIONS preflight** cho JSON + custom CSRF header không bị yêu cầu JSESSIONID.
-3. Kiểm tra Cookie session thuộc API vẫn HttpOnly; JavaScript không cần đọc nó để browser gửi request.
-4. Kiểm tra POST /api/web/orders chủ động gắn CSRF header đúng format, session cookie đúng scope.
-5. Cố ý bỏ header CSRF: server phải chặn và không tạo đơn.
-6. Kiểm tra mobile native thực: request chỉ có Authorization Bearer; không cần cookies XSRF hoặc browser CORS response.
-7. Khi WebView gọi API, xác định origin, cookie jar và trang HTML thực thay vì gán nhãn tất cả là mobile.
-8. Xác minh login/logout, timeout, nhiều tab và refresh token không mở đường cookie-auth bypass trên mobile route.
+1. Verify GET /api/csrf uses **credentials: include** if cross-origin, is CORS-allowlisted, and carries Cache-Control: no-store.
+2. Verify **OPTIONS preflight** for JSON + custom CSRF headers does not demand JSESSIONID.
+3. Verify the API's session Cookie stays HttpOnly; JavaScript does not need to read it for browsers to send it.
+4. Verify POST /api/web/orders actively attaches the right-format CSRF header and properly scoped session cookie.
+5. Intentionally omit the CSRF header: the server must block it and create no order.
+6. Test real native mobile: requests carry only Authorization Bearer; no XSRF cookies or browser CORS responses are needed.
+7. When a WebView calls the API, check its actual origin, cookie jar, and HTML page instead of labeling everything "mobile."
+8. Verify login/logout, timeouts, multiple tabs, and refresh tokens never open a cookie-auth bypass on the mobile route.
 
-Browser có thể báo CORS error dù server đã xử lý một simple request trước khi chặn response. **CSRF filter phải hoạt động độc lập với CORS**.
+Browsers may report a CORS error even after the server already processed a simple request before blocking the response. **CsrfFilter must operate independently of CORS.**
 
-## 14. Chẩn đoán lỗi triển khai nhiều client
+## 14. Diagnosing Multi-Client Deployment Errors
 
-### “Mobile POST trả 403 MissingCsrfTokenException”
+### “Mobile POST returns 403 MissingCsrfTokenException”
 
-Request rất có thể đã đi qua **browser chain**, route mapping không khớp hoặc gateway rewrite URL khiến matcher không còn đúng. Kiểm tra SecurityFilterChain thực tế, @Order, URL sau proxy và rule csrf. **Không disable CSRF trên toàn backend** chỉ để mobile hết lỗi.
+The request likely hit the **browser chain**, route mappings mismatched, or a gateway rewrote URLs so the matcher missed. Check the actual SecurityFilterChain, `@Order`, post-proxy URLs, and csrf rules. **Never disable CSRF across the entire backend** just to silence mobile errors.
 
-### “Browser POST không có CSRF vẫn tạo được đơn hàng”
+### “Browser POST without CSRF still creates an order”
 
-Đây là rủi ro cần xử lý trước triển khai. Browser route có thể bị bắt bởi chain mobile đã tắt CSRF, hoặc có **ignoringRequestMatchers** quá rộng. Xác minh path, filter chain và tất cả các route cũ có cùng side effect. Viết regression test chứng minh dữ liệu không đổi khi request thiếu token.
+This is a critical pre-release risk. The browser route may have matched the CSRF-disabled mobile chain, or an overly broad **ignoringRequestMatchers** exists. Audit paths, filter chains, and any legacy routes sharing the same side effect. Write regression tests proving data stays unchanged when tokens are missing.
 
-### “Mobile gửi Bearer token nhưng bị 401”
+### “Mobile sends a Bearer token yet receives 401”
 
-Đây thường là **authentication failure**, không phải CSRF. Kiểm tra JWT decoder, issuer, audience, chữ ký, thời hạn, authorization server, gateway có loại bỏ Authorization header hay không và ứng dụng có dùng ID token thay access token không.
+This is usually an **authentication failure**, not CSRF. Check the JWT decoder, issuer, audience, signature, expiration, authorization server, whether a gateway strips Authorization headers, and whether the app sent an ID token instead of an access token.
 
-### “Mobile được phép gọi API bằng cookie JSESSIONID thay vì Bearer”
+### “Mobile is allowed to call the API with JSESSIONID cookie instead of Bearer”
 
-Chain mobile không thực sự **Bearer-only**, hoặc browser chain xử lý nhầm URL. Kiểm tra SecurityContext repository, remember-me, Basic, formLogin và custom filter. **Nếu cookie vẫn là credential hợp lệ cho unsafe request**, quyết định bỏ CSRF theo mobile path cần được xem lại ngay.
+The mobile chain is not truly **Bearer-only**, or the browser chain matched the URL by mistake. Check SecurityContext repositories, remember-me, Basic, formLogin, and custom filters. **If cookies remain valid credentials for unsafe requests**, immediately revisit the decision to omit CSRF on the mobile path.
 
-### “WebView bị 403 CSRF nhưng cùng thao tác qua native HTTP thành công”
+### “WebView gets 403 CSRF while the same action succeeds over native HTTP”
 
-Đây có thể là đúng chính sách: WebView là môi trường browser có cookie, còn native Bearer-only không tự gửi cookie cho website khác. Cấp CSRF token cho WebView qua HTML/JSON và bảo vệ như web; không tắt CSRF chỉ vì WebView nằm trong app.
+This may be correct policy: WebView is a browser environment with cookies, whereas Bearer-only native does not auto-send cookies for external websites. Deliver CSRF tokens to the WebView via HTML/JSON and protect it like a web app; never turn off CSRF simply because WebView lives inside an app.
 
-### “Mobile cần Access-Control-Allow-Origin: * mới gọi được API”
+### “Mobile needs Access-Control-Allow-Origin: * to call the API”
 
-HTTP client native như URLSession/OkHttp **không thực thi browser CORS**. Lỗi có thể đến từ WebView hoặc website gọi API, không phải native network stack. Giữ CORS exact allowlist cho browser, không cấp credentialed CORS wildcard.
+Native HTTP clients like URLSession/OkHttp **do not enforce browser CORS**. The error likely comes from a WebView or website calling the API rather than the native network stack. Keep an exact CORS allowlist for browsers and never issue credentialed CORS wildcards.
 
-### “Đăng nhập trong system browser nhưng API mobile đòi CSRF”
+### “Logged in via system browser, yet the mobile API demands CSRF”
 
-Trang **authorization server** có cookie và các cơ chế state/PKCE của OAuth. Sau khi app native nhận access token và gọi **resource server Bearer-only**, route đó không cần đồng bộ token CSRF web. Phân biệt đúng hai bên của giao thức.
+The **authorization server** pages have cookies and OAuth state/PKCE checks. Once the native app obtains an access token and calls the **Bearer-only resource server**, that route needs no web CSRF synchronization. Distinguish both sides of the protocol clearly.
 
-### “Browser business API dùng Bearer, tại sao /auth/refresh vẫn cần CSRF?”
+### “Browser business APIs use Bearer, why does /auth/refresh still need CSRF?”
 
-Nếu **refresh endpoint đọc cookie HttpOnly**, browser tự gửi credential ấy. Dù business API không dùng cookie, refresh vẫn cần đánh giá CSRF/Origin/CORS và chính sách session phù hợp. Có thể chia filter chain theo nhóm endpoint, không đưa tất cả vào một whitelist.
+If the **refresh endpoint reads an HttpOnly cookie**, the browser automatically sends that credential. Even when business APIs do not use cookies, refresh still needs CSRF/Origin/CORS evaluation and proper session policies. Split filter chains by endpoint group rather than putting everything in one allowlist.
 
-### “Android/iOS đã login mà trang mở trong WebView vẫn anonymous”
+### “Android/iOS is logged in, yet pages opened in WebView remain anonymous”
 
-Cookie store của native HTTP library, system browser và WebView có thể **không chia sẻ** theo nền tảng/thiết lập. Không copy refresh token vào WebView như cách sửa nhanh. Nếu thật sự cần SSO giữa các môi trường, thiết kế token exchange/handshake được bảo vệ riêng.
+Cookie stores of native HTTP libraries, system browsers, and WebViews may **not be shared** depending on OS/configuration. Never copy refresh tokens into a WebView as a shortcut. If SSO across environments is genuinely required, design a dedicated protected token exchange/handshake.
 
-### “Deep link từ bên ngoài khiến mobile gửi giao dịch nhạy cảm”
+### “External deep link causes mobile to submit sensitive transactions”
 
-Đó là vấn đề **untrusted intent/deep-link input và confused-deputy**, không được giải thích đơn giản là CSRF web. Xác minh source, state, thông tin giao dịch và sự chấp thuận của user trước thao tác nhạy cảm; không để một URI tự kích hoạt chuyển tiền hoặc thay đổi mật khẩu.
+That is an **untrusted intent/deep-link input and confused-deputy** issue, not simply web CSRF. Validate source, state, transaction details, and user confirmation before sensitive actions; never let a URI automatically trigger money transfers or password changes.
 
-### “Access token mobile xuất hiện trong log”
+### “Mobile access token appears in logs”
 
-Đây là sự cố rò rỉ credential. Không log Authorization header, JWT, refresh token, CSRF token hoặc session ID. Dùng correlation ID, loại lỗi và metadata không nhạy cảm khi chẩn đoán; thu hồi token nếu bị lộ theo khả năng hệ thống.
+This is a credential leak incident. Never log Authorization headers, JWTs, refresh tokens, CSRF tokens, or session IDs. Use correlation IDs, error types, and non-sensitive metadata when troubleshooting, and revoke leaked tokens where supported.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài tập A — Threat model:** Vẽ mobile native, Web SPA và WebView gọi cùng backend. Với từng request, ghi rõ credential nào được server chấp nhận, trình duyệt có tự đính kèm credential không, và server có yêu cầu CSRF token không.
+**Exercise A — Threat model:** Diagram native mobile, Web SPA, and WebView calling the same backend. For each request, note which credential the server accepts, whether a browser auto-attaches credentials, and whether the server requires a CSRF token.
 
-**Bài tập B — Hai chain Servlet:** Triển khai mobile Bearer-only và browser cookie/CSRF theo phần 7. Chứng minh mobile Bearer đúng không cần CSRF nhưng browser cookie thiếu CSRF luôn bị từ chối.
+**Exercise B — Two Servlet chains:** Implement mobile Bearer-only and browser cookie/CSRF chains per section 7. Prove valid mobile Bearer needs no CSRF while cookie-based browser requests missing CSRF are always rejected.
 
-**Bài tập C — Sai thứ tự chain:** Cố ý thay @Order hoặc matcher trong môi trường test để gây lỗi. Sửa bằng scope rõ ràng, không bằng cách tắt CSRF ở mọi route.
+**Exercise C — Misordered chains:** Intentionally alter `@Order` or matchers in a test environment to trigger failures. Fix using explicit scopes rather than disabling CSRF across all routes.
 
-**Bài tập D — Test cookie fallback:** Đăng nhập browser thật, gửi cookie JSESSIONID tới mobile route không Authorization. Xác minh bị từ chối và không tạo đơn hàng.
+**Exercise D — Testing cookie fallback:** Perform a real browser login and send the JSESSIONID cookie to the mobile route without Authorization. Verify it is rejected and no order is created.
 
-**Bài tập E — Native OAuth:** Mô tả Authorization Code + PKCE, state, redirect URI, Keychain/Keystore, rotation và revocation; giải thích tại sao native app không thể giữ client secret tĩnh an toàn.
+**Exercise E — Native OAuth:** Outline Authorization Code + PKCE, state, redirect URI, Keychain/Keystore, rotation, and revocation; explain why native apps cannot safely hold static client secrets.
 
-**Bài tập F — WebView:** Mở một trang HTML dùng cookie trong WebView và thử POST thiếu/có CSRF token. So sánh với URLSession/OkHttp gọi mobile route bằng Bearer; xem cookie jar và CORS khi trang khác origin.
+**Exercise F — WebView:** Open a cookie-using HTML page inside a WebView and test POSTs with and without CSRF tokens. Contrast with URLSession/OkHttp calling the mobile route with Bearer; check cookie jars and CORS when cross-origin.
 
-**Bài tập G — WebFlux:** Tạo hai SecurityWebFilterChain, MockJwt cho mobile và WebTestClient mockUser/csrf cho browser. Thêm integration test WebSession thật.
+**Exercise G — WebFlux:** Build two SecurityWebFilterChains using mockJwt for mobile and WebTestClient mockUser/csrf for browsers. Add real WebSession integration tests.
 
-**Bài tập H — Cookie refresh:** Giả lập browser business API dùng Bearer nhưng refresh qua HttpOnly cookie. Thiết kế security policy riêng cho refresh/logout, test CSRF và SameSite.
+**Exercise H — Cookie refresh:** Simulate a browser business API using Bearer while refreshing via an HttpOnly cookie. Design a dedicated security policy for refresh/logout, testing CSRF and SameSite.
 
-**Bài tập I — BFF/gateway:** Cho gateway nhận browser cookie và chuyển service token xuống backend. Xác định nơi phải có CSRF, nơi phải xác minh service identity và cách ngăn client tự giả mạo identity header.
+**Exercise I — BFF/gateway:** Have a gateway receive browser cookies and pass service tokens downstream to the backend. Identify where CSRF applies, where service identity is verified, and how to stop clients from forging identity headers.
 
-## 16. Nguyên tắc cần nhớ
+## 16. Principles to Remember
 
-1. **CSRF phụ thuộc vào authentication mechanism mà server chấp nhận**, không phụ thuộc nhãn mobile, REST, SPA hoặc stateless.
-2. **Native Bearer-only API thường không cần token CSRF truyền thống**, nhưng phải kiểm tra token, scope, issuer/audience, quyền và bảo vệ credential trên thiết bị.
-3. **Browser và WebView sử dụng cookie vẫn cần CSRF**, kể cả dùng chung một backend với native app.
-4. **Tách chain theo route và credential contract** giúp giới hạn phạm vi csrf.disable(); không bỏ CSRF bằng User-Agent hoặc header tự khai báo.
-5. **Có thể dùng chung application/domain service** nhưng HTTP authentication, token lifecycle và CORS/CSRF policy có thể khác nhau.
-6. **Native OAuth sử dụng Authorization Code + PKCE**, state, system browser và secure storage; không hardcode client secret.
-7. **CORS phục vụ browser và WebView**, không phải cơ chế cấp quyền cho native HTTP client.
-8. **Refresh/login/logout dùng cookie** cần được đánh giá CSRF riêng dù một số business API dùng Bearer.
-9. **WebFlux dùng ServerHttpSecurity/WebSession/Mono riêng**, không copy class Servlet vào Reactive.
-10. **Kiểm thử cả trường hợp thành công và bypass**: browser cookie không thể truy cập mobile route, browser thiếu CSRF không tạo side effect, mobile Bearer cần scope và authz đúng.
+1. **CSRF depends on the authentication mechanisms accepted by the server**, not labels like mobile, REST, SPA, or stateless.
+2. **Native Bearer-only APIs usually do not need traditional CSRF tokens**, yet must enforce token validation, scopes, issuer/audience, permissions, and on-device credential protection.
+3. **Cookie-using browsers and WebViews still need CSRF**, even when sharing a backend with native apps.
+4. **Splitting chains by route and credential contract** bounds `csrf.disable()` safely; never skip CSRF based on User-Agent or self-declared headers.
+5. **Application/domain services can be shared** while HTTP authentication, token lifecycles, and CORS/CSRF policies remain distinct.
+6. **Native OAuth uses Authorization Code + PKCE**, state, system browsers, and secure storage—never hardcoded client secrets.
+7. **CORS serves browsers and WebViews**, not authorization for native HTTP clients.
+8. **Cookie-based refresh/login/logout** must be evaluated for CSRF independently even if business APIs use Bearer.
+9. **WebFlux uses dedicated ServerHttpSecurity/WebSession/Mono APIs**; never copy Servlet classes into Reactive.
+10. **Test both success and bypass cases**: browser cookies cannot access mobile routes, browser requests lacking CSRF cause zero side effects, and mobile Bearer requires proper scopes and authz.
 
-**Kết luận:** Khi một backend phục vụ cả mobile native và trình duyệt, không cần áp một chính sách CSRF máy móc cho mọi request. Hãy **xác định credential được server tin ở từng ranh giới**, giữ Bearer-only và stateless cho tuyến native phù hợp, đồng thời duy trì CSRF, CORS, session và cookie protection cho browser/WebView. Đặt test bảo mật vào từng tuyến giúp tránh “sửa lỗi mobile” bằng cách vô tình làm yếu website.
+**Conclusion:** When one backend serves both native mobile and browsers, do not force a single rigid CSRF policy onto every request. **Identify which credentials the server trusts at each boundary**, keep Bearer-only and stateless guarantees on appropriate native routes, and maintain CSRF, CORS, session, and cookie protections for browsers/WebViews. Placing targeted security tests on each route prevents "fixing mobile" by accidentally weakening the website.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Security 6.5 — Servlet CSRF và SPA](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
+- [Spring Security 6.5 — Servlet CSRF and SPAs](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
 - [Spring Security 6.5 — Servlet OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html)
-- [Spring Security 6.5 — CORS Servlet](https://docs.spring.io/spring-security/reference/6.5/servlet/integrations/cors.html)
-- [Spring Security 6.5 — CSRF Reactive/WebFlux](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/csrf.html)
+- [Spring Security 6.5 — Servlet CORS](https://docs.spring.io/spring-security/reference/6.5/servlet/integrations/cors.html)
+- [Spring Security 6.5 — Reactive/WebFlux CSRF](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/csrf.html)
 - [Spring Security 6.5 — Reactive JWT Resource Server](https://docs.spring.io/spring-security/reference/6.5/reactive/oauth2/resource-server/jwt.html)
-- [Spring Security 6.5 — CORS WebFlux](https://docs.spring.io/spring-security/reference/6.5/reactive/integrations/cors.html)
+- [Spring Security 6.5 — WebFlux CORS](https://docs.spring.io/spring-security/reference/6.5/reactive/integrations/cors.html)
 - [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252.html)
 - [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636.html)
 - [MDN — Fetch credentials](https://developer.mozilla.org/en-US/docs/Web/API/Request/credentials)
 - [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
-- [MDN — Set-Cookie và SameSite](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
+- [MDN — Set-Cookie and SameSite](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 
 

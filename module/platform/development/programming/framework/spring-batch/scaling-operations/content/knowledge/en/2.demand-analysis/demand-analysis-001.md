@@ -1,64 +1,64 @@
-# Xác định bottleneck của Job trong Spring Batch
+# Identifying Job Bottlenecks in Spring Batch
 
-## 1. Vì sao phải tìm bottleneck trước khi mở rộng?
+## 1. Why Identify Bottlenecks Before Scaling?
 
-Trong Spring Batch, một **Job** có thể gồm nhiều **Step**; mỗi Step có thể đọc dữ liệu, xử lý, ghi kết quả, giao tiếp với dịch vụ ngoài và quản lý transaction. Với workload lớn, thời gian chạy Job thường bị chi phối bởi một vài tài nguyên hoặc công đoạn có năng lực phục vụ thấp nhất, gọi là **bottleneck (nút thắt cổ chai)**.
+In Spring Batch, a **Job** can consist of multiple **Steps**; each Step may read data, process it, write results, communicate with external services, and manage transactions. For large workloads, Job execution time is typically dominated by a few resources or stages with the lowest serving capacity, known as a **bottleneck**.
 
-Ví dụ, Job nhập 10 triệu giao dịch chạy 4 giờ. Tăng số luồng từ 2 lên 8 không bảo đảm rút thời gian xuống còn 1 giờ: nếu tất cả luồng cùng chờ database ghi dữ liệu, việc tăng concurrency có thể làm tranh chấp khóa và thời gian chờ connection cao hơn. Mục tiêu của phân tích nhu cầu là **xác định giới hạn thực tế bằng phép đo**, rồi mới chọn cách mở rộng: multi-threaded step, parallel steps, partitioning hay xử lý phân tán.
+For example, a Job importing 10 million transactions takes 4 hours. Increasing the thread count from 2 to 8 does not guarantee cutting the time to 1 hour: if all threads wait on the database to write data, increasing concurrency can lead to lock contention and longer connection wait times. The goal of demand analysis is to **determine the actual limits through measurement** first, and only then choose a scaling approach: multi-threaded steps, parallel steps, partitioning, or distributed processing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt Job chậm với nguyên nhân khiến Job chậm; phân tích bottleneck ở cấp Job, Step, chunk và hạ tầng.
-- Đo thời gian chạy, throughput, độ trễ, độ chờ, lỗi và mức sử dụng tài nguyên bằng số liệu có thể đối chiếu.
-- Tìm dấu hiệu nghẽn tại reader, processor, writer, transaction, connection pool, database, JVM và hệ thống ngoài.
-- Thiết kế thí nghiệm thay đổi một biến, xác nhận giả thuyết và ước lượng khả năng scale an toàn.
-- Lập báo cáo kết luận có bằng chứng, lưu ý thread safety, restart và tính đúng đắn dữ liệu.
+- Distinguish a slow Job from the cause of why the Job is slow; analyze bottlenecks at the Job, Step, chunk, and infrastructure levels.
+- Measure execution time, throughput, latency, wait time, errors, and resource utilization using comparable metrics.
+- Identify signs of contention at the reader, processor, writer, transaction, connection pool, database, JVM, and external systems.
+- Design single-variable experiments, validate hypotheses, and estimate safe scaling capacity.
+- Produce an evidence-based conclusion report, accounting for thread safety, restartability, and data correctness.
 
-## 2. Hiểu đúng bottleneck và phạm vi đo
+## 2. Understanding Bottlenecks and Measurement Scope
 
-**Bottleneck** là công đoạn hoặc tài nguyên đang hạn chế tốc độ hoàn thành công việc trong điều kiện tải hiện tại. Bottleneck có thể dịch chuyển: tối ưu SQL đọc xong, CPU xử lý có thể trở thành giới hạn mới; tăng số worker xong, connection pool hoặc tốc độ commit có thể thành giới hạn.
+A **bottleneck** is the stage or resource limiting the rate at which work completes under the current load conditions. Bottlenecks can shift: after optimizing the read SQL, processing CPU may become the new limit; after increasing the number of workers, the connection pool or commit speed may become the limit.
 
-Không thể kết luận chỉ từ triệu chứng “CPU thấp”, “Step lâu”, hoặc “có nhiều thread”. Cần trả lời đồng thời ba câu hỏi:
+You cannot draw conclusions solely from symptoms like "low CPU", "slow Step", or "many threads". Three questions must be answered simultaneously:
 
-1. **Job đang chậm ở đâu?** Ví dụ: Step đọc nguồn chiếm 70% thời gian Job, hoặc 95% chunk tốn trên 2 giây.
-2. **Tại sao công đoạn đó chậm?** Ví dụ: truy vấn phải quét toàn bảng, chờ connection, tranh chấp khóa hoặc gọi API có độ trễ cao.
-3. **Thay đổi gì làm số liệu tốt hơn?** Ví dụ: thêm chỉ mục làm p95 truy vấn giảm, và throughput toàn Job tăng khi cùng lượng dữ liệu.
+1. **Where is the Job slow?** For example: the source-reading Step accounts for 70% of Job time, or 95% of chunks take over 2 seconds.
+2. **Why is that stage slow?** For example: the query performs a full table scan, waits for a connection, experiences lock contention, or calls a high-latency API.
+3. **What change improves the metrics?** For example: adding an index reduces query p95 latency, and overall Job throughput increases for the same data volume.
 
-### 2.1. Bốn lớp quan sát
+### 2.1. Four Layers of Observation
 
-| Lớp | Câu hỏi cần trả lời | Dữ liệu đáng đo |
+| Layer | Question to Answer | Metrics Worth Measuring |
 |---|---|---|
-| Job | Toàn Job mất bao lâu; có chờ scheduler hay khởi tạo không? | Job start/end, trạng thái, tổng bản ghi hợp lệ, SLA |
-| Step | Step nào quyết định thời gian kết thúc Job? | Step start/end, read/write/filter/skip/commit/rollback count |
-| Chunk và thao tác | Thời gian nằm ở đọc, xử lý, ghi hay commit? | p50/p95/p99 thời gian read/process/write/chunk, kích thước batch, transaction latency |
-| Tài nguyên | Công đoạn chậm vì CPU, I/O, database, mạng hay contention? | CPU, GC, heap, disk, network, query plan, lock waits, connection pool, thread pool |
+| Job | How long does the entire Job take; is it waiting on a scheduler or initialization? | Job start/end, status, total valid records, SLA |
+| Step | Which Step determines the Job completion time? | Step start/end, read/write/filter/skip/commit/rollback count |
+| Chunk and operations | Is the time spent in reading, processing, writing, or committing? | p50/p95/p99 read/process/write/chunk duration, batch size, transaction latency |
+| Resources | Is the stage slow due to CPU, I/O, database, network, or contention? | CPU, GC, heap, disk, network, query plan, lock waits, connection pool, thread pool |
 
-Ở Step dạng chunk, luồng logic thường là:
+In a chunk-oriented Step, the logical flow is typically:
 
 ~~~text
-Nguồn dữ liệu -> ItemReader -> ItemProcessor -> ItemWriter -> Commit
-                      |              |              |
-                 Query / file     CPU / API        SQL / I/O
-                             [Lặp theo từng chunk]
+Data source -> ItemReader -> ItemProcessor -> ItemWriter -> Commit
+                   |              |              |
+              Query / file     CPU / API        SQL / I/O
+                          [Repeated per chunk]
 ~~~
 
-Reader, processor và writer không nhất thiết tốn cùng một lượng thời gian. Ngoài các bước nghiệp vụ, còn có thời gian tạo bean, mở reader, lấy transaction, checkpoint, cập nhật JobRepository, flush và commit. Nếu một Step dùng nhiều luồng, thời gian của các thành phần có thể **chồng lấp**; vì vậy không tự cộng mọi bộ đếm thời gian của từng luồng để suy ra wall-clock duration.
+The reader, processor, and writer do not necessarily consume the same amount of time. Beyond business logic steps, there is also bean creation, opening the reader, acquiring transactions, checkpointing, updating the JobRepository, flushing, and committing. If a Step uses multiple threads, component timings can **overlap**; therefore, do not simply sum all per-thread timers to infer wall-clock duration.
 
-### 2.2. Wall-clock, thời gian phục vụ và thời gian chờ
+### 2.2. Wall-Clock Time, Service Time, and Wait Time
 
-- **Wall-clock duration**: thời gian từ bắt đầu tới kết thúc thực tế; chỉ số chính khi so với SLA.
-- **Service time**: thời gian tài nguyên trực tiếp xử lý một yêu cầu, ví dụ CPU chạy processor hoặc database thực thi câu SQL.
-- **Wait time**: thời gian chờ tài nguyên, connection, lock, queue, phản hồi API hoặc I/O.
-- **Throughput**: số bản ghi xử lý thành công trên một giây (hoặc số byte/giây, số chunk/giây); phải nêu rõ định nghĩa bản ghi.
-- **Latency**: thời gian hoàn thành một item/chunk/request; nên xem phân vị p95/p99 cùng mức trung bình vì đuôi chậm có thể quyết định SLA.
+- **Wall-clock duration**: the actual elapsed time from start to finish; the primary metric when comparing against the SLA.
+- **Service time**: the time a resource spends directly processing a request, such as the CPU running the processor or the database executing an SQL statement.
+- **Wait time**: the time spent waiting for resources, connections, locks, queues, API responses, or I/O.
+- **Throughput**: the number of records successfully processed per second (or bytes/second, chunks/second); the definition of a record must be stated clearly.
+- **Latency**: the time to complete one item/chunk/request; p95/p99 percentiles should be examined alongside the average because the slow tail can determine the SLA.
 
-Giả sử một chunk có 500 bản ghi, mất 800 ms chủ yếu để ghi và commit. Năng lực gần đúng của **một đường ghi tuần tự** là 500 / 0,8 = **625 bản ghi/giây**, chưa tính thời gian đọc và xử lý. Tăng CPU không giải quyết được giới hạn này nếu database vẫn chỉ hoàn thành chừng ấy công việc.
+Suppose a chunk has 500 records and takes 800 ms, mostly for writing and committing. The approximate capacity of **a single sequential write path** is 500 / 0.8 = **625 records/second**, excluding read and processing time. Adding CPU will not resolve this limit if the database can still only complete that amount of work.
 
-## 3. Các chỉ số để định vị bottleneck
+## 3. Metrics for Locating Bottlenecks
 
-### 3.1. Công thức nền tảng
+### 3.1. Foundational Formulas
 
-Với cùng một tập dữ liệu và điều kiện đo:
+With the same dataset and measurement conditions:
 
 ~~~text
 job_duration_s   = job_end - job_start
@@ -68,72 +68,72 @@ speedup(p)       = T(1 worker) / T(p workers)
 efficiency(p)    = speedup(p) / p
 ~~~
 
-Ở đây, **read_count** không bắt buộc bằng **write_count** vì processor có thể lọc bản ghi (trả về null) hoặc cơ chế skip bỏ qua item lỗi. Cần ghi nhận thêm **filter_count**, **read_skip_count**, **process_skip_count**, **write_skip_count**. Dùng số bản ghi ghi thành công hoặc số bản ghi nghiệp vụ hoàn tất để đánh giá throughput đầu ra; không gọi một Job “nhanh hơn” nếu Job chỉ ghi ít dữ liệu hơn vì bị filter/skip ngoài dự kiến.
+Here, **read_count** does not necessarily equal **write_count** because the processor can filter records (by returning null) or the skip mechanism can bypass failed items. It is also necessary to record **filter_count**, **read_skip_count**, **process_skip_count**, and **write_skip_count**. Use the number of successfully written records or completed business records to evaluate output throughput; do not call a Job "faster" if it simply writes fewer records due to unexpected filtering or skipping.
 
-Với các Step tuần tự, thời gian Job gần bằng tổng thời gian các Step cộng overhead. Với các Step chạy song song, **đường găng (critical path)** mới quyết định thời điểm Job kết thúc:
+For sequential Steps, Job duration is approximately the sum of Step durations plus overhead. For parallel Steps, the **critical path** determines when the Job finishes:
 
 ~~~mermaid
 flowchart LR
-  A[Job bắt đầu] --> B[Step chuẩn bị]
-  B --> C[Step kiểm tra nguồn: 4 phút]
-  B --> D[Step chuyển đổi: 12 phút]
-  C --> E[Step kết sổ: 2 phút]
+  A[Job start] --> B[Preparation Step]
+  B --> C[Source validation Step: 4 min]
+  B --> D[Transformation Step: 12 min]
+  C --> E[Closing Step: 2 min]
   D --> E
-  E --> F[Job kết thúc]
+  E --> F[Job end]
 ~~~
 
-Ở hình trên, hai Step giữa chạy song song. Nếu thời gian Step chuẩn bị có thể bỏ qua thì thời gian Job gần đúng là **max(4, 12) + 2 = 14 phút**, không phải 4 + 12 + 2 = 18 phút. Nếu Step chuẩn bị mất thêm t phút thì cộng t vào kết quả. Khi báo cáo, nên dùng timestamp thực tế từ JobRepository để dựng timeline, tránh cộng trùng thời gian.
+In the diagram above, the two middle Steps run in parallel. If the preparation Step duration is negligible, the approximate Job duration is **max(4, 12) + 2 = 14 minutes**, not 4 + 12 + 2 = 18 minutes. If the preparation Step takes an additional t minutes, add t to the result. When reporting, use actual timestamps from the JobRepository to construct the timeline and avoid double-counting overlapping durations.
 
-Nếu tỷ lệ công việc buộc phải tuần tự là **s**, còn phần có thể song song chạy trên **p** worker, giới hạn lý tưởng theo định luật Amdahl:
+If the fraction of work that must remain sequential is **s**, and the parallelizable portion runs across **p** workers, the ideal limit according to Amdahl's Law is:
 
 ~~~text
-speedup_tối_đa(p) = 1 / (s + (1 - s) / p)
+max_speedup(p) = 1 / (s + (1 - s) / p)
 ~~~
 
-Nếu s = 20%, dù có vô hạn worker thì speedup lý tưởng tối đa là 5 lần. Trong thực tế, chi phí đồng bộ, phân phối dữ liệu, kết nối, database và mất cân bằng partition còn làm giới hạn thấp hơn.
+If s = 20%, even with infinite workers the ideal maximum speedup is 5x. In practice, synchronization overhead, data distribution, connections, the database, and partition imbalance push the limit even lower.
 
-### 3.2. Nhóm dấu hiệu thực tế
+### 3.2. Practical Symptom Patterns
 
-| Dấu hiệu quan sát | Giả thuyết ưu tiên | Kiểm chứng trực tiếp |
+| Observed Symptom | Priority Hypothesis | Direct Verification |
 |---|---|---|
-| CPU của tiến trình cao liên tục, nhiều thread RUNNABLE | Processor, chuyển đổi dữ liệu hoặc serialization nặng CPU | Java Flight Recorder (JFR), CPU profiler, thời gian process/item |
-| CPU ứng dụng thấp nhưng Step chậm, SQL đọc lâu | Reader/DB đọc/I/O là giới hạn | Slow query, EXPLAIN ANALYZE trên môi trường kiểm thử, scan và I/O database |
-| p95 của write/chunk tăng mạnh khi thêm worker | Writer/commit, khóa hoặc transaction log đang nghẽn | DB lock waits, thời gian commit, batch size, throughput ghi |
-| Active connections đạt max, pending requests tăng | Connection pool giới hạn | HikariCP active/idle/pending/timeout và cấu hình max pool |
-| Thời gian chạy tăng kèm GC pause, heap tiến sát giới hạn | Phân bổ đối tượng, chunk quá lớn hoặc giữ dữ liệu lâu | GC logs/JFR, allocation profile, heap, live set |
-| Nhiều thread WAITING/BLOCKED hoặc queue ngày càng dài | Lock, mutex, rate limit, executor hoặc downstream nghẽn | Thread dump, executor active/queue, lock contention |
-| Nhiều lần retry/rollback, throughput đầu ra thấp | Lỗi dữ liệu, API, timeout hoặc transaction conflict | Retry count, rollback count, exception, p95 dependency |
-| Một partition chạy lâu hơn nhiều partition còn lại | Data skew, hot key hoặc phân phối không cân | Throughput, thời gian, số bản ghi theo partition |
-| Ghi JobRepository tăng chậm khi có rất nhiều Step | Metadata DB/JobRepository thành điểm tranh chấp | SQL và lock waits của bảng metadata, commit count, tần suất cập nhật |
+| Process CPU is continuously high, many RUNNABLE threads | CPU-heavy processor, data transformation, or serialization | Java Flight Recorder (JFR), CPU profiler, process/item duration |
+| Application CPU is low yet Step is slow, SQL reads take long | Reader/DB read/I/O is the bottleneck | Slow query logs, EXPLAIN ANALYZE in a test environment, database scans and I/O |
+| Write/chunk p95 rises sharply when adding workers | Writer/commit, locks, or transaction log is congested | DB lock waits, commit duration, batch size, write throughput |
+| Active connections hit max, pending requests increase | Connection pool is the limit | HikariCP active/idle/pending/timeout and max pool configuration |
+| Execution time grows alongside GC pauses, heap approaches limit | Object allocation, overly large chunks, or retaining data too long | GC logs/JFR, allocation profile, heap, live set |
+| Many WAITING/BLOCKED threads or queues growing longer | Locks, mutexes, rate limits, executor, or downstream bottleneck | Thread dumps, executor active/queue metrics, lock contention |
+| High retry/rollback counts, low output throughput | Data errors, API failures, timeouts, or transaction conflicts | Retry count, rollback count, exceptions, dependency p95 |
+| One partition runs much longer than the other partitions | Data skew, hot keys, or uneven distribution | Throughput, duration, and record count per partition |
+| JobRepository writes slow down when there are very many Steps | Metadata DB/JobRepository has become a point of contention | SQL and lock waits on metadata tables, commit count, update frequency |
 
-Mỗi dấu hiệu mới chỉ là **giả thuyết**. Ví dụ CPU JVM thấp có thể do đang chờ database, nhưng cũng có thể do scheduler chưa cấp tài nguyên hoặc số thread cấu hình quá ít; phải kiểm chứng bằng chỉ số chờ và mức sử dụng của thành phần liên quan.
+Each symptom is only a **hypothesis**. For example, low JVM CPU may be caused by waiting on the database, or it may be caused by the scheduler not allocating resources yet or configuring too few threads; it must be verified against the wait metrics and utilization of the relevant component.
 
-## 4. Thu thập baseline có thể so sánh
+## 4. Collecting a Comparable Baseline
 
-Không tối ưu khi chưa có **baseline**. Baseline tối thiểu cần:
+Do not optimize without a **baseline**. At a minimum, a baseline requires:
 
-1. **Mô tả workload**: số bản ghi, kích thước trung bình, phân bố dữ liệu, tỷ lệ filter/skip, số bản ghi trùng, đích ghi, thứ tự xử lý và số partition.
-2. **Chụp cấu hình**: phiên bản Spring Batch/JDK, reader/writer, chunk size, fetch size, số worker, connection pool, giới hạn API, số CPU và dung lượng heap.
-3. **Giữ điều kiện tải nhất quán**: cùng snapshot hoặc bộ dữ liệu tương đương, cùng index, cùng cạnh tranh từ workload khác; đánh dấu lần chạy đầu khi cache/JIT còn lạnh.
-4. **Chạy một mốc đối chứng**, đo wall-clock Job/Step, throughput đầu ra, tỉ lệ lỗi, số lần commit/rollback, p50/p95/p99 và CPU/GC/DB.
-5. **Lặp nhiều lần khi khả thi**; so sánh median và độ phân tán, ghi lại run ID, thời điểm và điều kiện để giải thích ngoại lệ.
+1. **Workload description**: record count, average size, data distribution, filter/skip ratio, duplicate records, write target, processing order, and partition count.
+2. **Configuration snapshot**: Spring Batch/JDK version, reader/writer, chunk size, fetch size, worker count, connection pool, API limits, CPU count, and heap capacity.
+3. **Consistent load conditions**: the same snapshot or an equivalent dataset, the same indexes, and the same contention from other workloads; flag the first run when caches/JIT are still cold.
+4. **A reference benchmark run**, measuring Job/Step wall-clock duration, output throughput, error rate, commit/rollback counts, p50/p95/p99, and CPU/GC/DB.
+5. **Multiple runs when feasible**; compare the median and variance, and record the run ID, timestamp, and conditions to explain outliers.
 
-Chỉ số đọc sau khi Job hoàn thành giúp biết Step nào chậm; để hiểu **vì sao** chậm cần quan sát khi Job đang chạy. Có thể lấy mẫu mỗi 5–15 giây ở môi trường kiểm thử, hoặc dùng sampling phù hợp trên production để hạn chế overhead. Đánh dấu thời điểm database maintenance, backup, network event, GC pause và thay đổi tải bên ngoài.
+Metrics read after a Job finishes show which Step was slow; understanding **why** it was slow requires observing the Job while it is running. You can sample every 5–15 seconds in a test environment, or use appropriate sampling in production to limit overhead. Mark timestamps of database maintenance, backups, network events, GC pauses, and external load changes.
 
-**Định nghĩa phép đo trước khi chạy:** một giao dịch được coi là hoàn thành khi dữ liệu đã được ghi và commit thành công; tránh trộn “số bản ghi đọc” với “số bản ghi ghi”. Khi xử lý remote hoặc retry, còn cần tách số lần thử khỏi số nghiệp vụ hoàn thành.
+**Define measurements before running:** a transaction is considered complete once data is written and successfully committed; avoid mixing "records read" with "records written". With remote processing or retries, also separate attempt counts from completed business items.
 
-## 5. Dùng Spring Batch để tìm Step chậm
+## 5. Using Spring Batch to Find Slow Steps
 
-### 5.1. JobRepository và StepExecution
+### 5.1. JobRepository and StepExecution
 
-Spring Batch ghi metadata thực thi vào JobRepository. **JobExecution** ghi nhận trạng thái và thời gian của Job; **StepExecution** cung cấp các trường phù hợp để phân tích như:
+Spring Batch records execution metadata in the JobRepository. **JobExecution** records the status and timing of the Job; **StepExecution** provides fields suited for analysis such as:
 
 - start/end time, status, exit status;
 - read count, write count, filter count;
 - read/process/write skip count;
-- commit count và rollback count.
+- commit count and rollback count.
 
-Ví dụ truy vấn **PostgreSQL**, với schema metadata mặc định Spring Batch và một JobExecution đã kết thúc:
+Example **PostgreSQL** query, assuming the default Spring Batch metadata schema and a finished JobExecution:
 
 ~~~sql
 SELECT
@@ -163,23 +163,23 @@ WHERE s.JOB_EXECUTION_ID = :job_execution_id
 ORDER BY s.START_TIME, s.STEP_EXECUTION_ID;
 ~~~
 
-Thay tham số **:job_execution_id** bằng execution cần điều tra. Schema/prefix bảng hoặc kiểu dữ liệu timestamp có thể khác tùy cấu hình và database; cần điều chỉnh cú pháp tương ứng. Nếu Step chưa kết thúc, **END_TIME** có thể rỗng; dùng timestamp lấy mẫu hiện tại để tính tốc độ tạm thời, đồng thời ghi rõ đó là ước lượng.
+Replace the **:job_execution_id** parameter with the execution under investigation. Table schemas/prefixes or timestamp data types may differ depending on configuration and database; adjust the syntax accordingly. If a Step has not finished yet, **END_TIME** may be null; use the current sampling timestamp to calculate a provisional rate, and clearly note that it is an estimate.
 
-**Cách diễn giải:**
+**How to interpret:**
 
-- Step có wall-clock lớn trên **đường găng** là ứng viên điều tra đầu tiên.
-- **READ_COUNT** lớn nhưng **WRITE_COUNT** nhỏ cần phân tích FILTER/SKIP trước khi kết luận writer chậm.
-- **ROLLBACK_COUNT** bất thường có thể phản ánh retry/transaction conflict; đọc log nguyên nhân lỗi.
-- **COMMIT_COUNT** quá cao so với khối lượng ghi có thể cho thấy chunk quá nhỏ, nhưng không tự động chứng minh việc tăng chunk sẽ cải thiện.
-- Nếu sử dụng partitioning, tổng thời gian của các worker Step không phải tổng wall-clock của manager Step; cần đối chiếu từng partition và thời điểm bắt đầu/kết thúc.
+- A Step with a large wall-clock duration on the **critical path** is the first candidate for investigation.
+- High **READ_COUNT** but low **WRITE_COUNT** warrants analyzing FILTER/SKIP counts before concluding the writer is slow.
+- Abnormal **ROLLBACK_COUNT** may reflect retries/transaction conflicts; inspect logs for the root error cause.
+- An overly high **COMMIT_COUNT** relative to write volume may indicate the chunk size is too small, though it does not automatically prove that increasing chunk size will improve performance.
+- When using partitioning, the sum of worker Step durations is not the wall-clock duration of the manager Step; compare individual partitions and their start/end timestamps.
 
-Lưu ý: StepExecution cho biết **kết quả tổng hợp của Step**, không tự cung cấp thời gian tách riêng reader, processor, writer hoặc SQL. Muốn kết luận nguyên nhân phải kết hợp instrumentation và metric bên dưới.
+Note: StepExecution reports **aggregate Step results** and does not separately provide timings for the reader, processor, writer, or SQL. Drawing root-cause conclusions requires combining it with the instrumentation and metrics below.
 
-### 5.2. Micrometer, Actuator và log có ngữ cảnh
+### 5.2. Micrometer, Actuator, and Contextual Logging
 
-Trong các phiên bản Spring Batch hiện đại có tích hợp Micrometer, có thể theo dõi timer/counter thực thi Job, Step, đọc item, xử lý item và ghi chunk. Khi dùng Spring Boot, Actuator và hệ thống quan sát như Prometheus/Grafana giúp kiểm tra phân vị, xu hướng và tương quan theo thời gian. Tên metric, tag và cách xuất metric cần kiểm tra theo **phiên bản Spring Batch/Spring Boot** của dự án; không mặc định một dashboard mẫu luôn trùng khớp.
+In modern Spring Batch versions with Micrometer integration, you can track timers/counters for Job execution, Step execution, item reads, item processing, and chunk writes. When using Spring Boot, Actuator and observability systems like Prometheus/Grafana help inspect percentiles, trends, and correlations over time. Exact metric names, tags, and export setup must be verified against your project's **Spring Batch/Spring Boot version**; do not assume a sample dashboard always matches.
 
-Khi các chỉ số mặc định chưa thể tách thời gian chunk, bổ sung **ChunkListener**. Ví dụ dưới đây đo wall-clock của chunk giữa callback trước chunk và callback sau chunk, dùng thời gian đơn điệu để tránh ảnh hưởng của thay đổi đồng hồ hệ thống:
+When default metrics do not isolate chunk timings, add a **ChunkListener**. The example below measures chunk wall-clock duration between the pre-chunk and post-chunk callbacks, using a monotonic clock to avoid effects from system clock adjustments:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -233,163 +233,163 @@ public class ChunkTimingListener implements ChunkListener {
 }
 ~~~
 
-Đăng ký listener vào Step bằng **.listener(chunkTimingListener)** trong cấu hình Step hiện có. **ThreadLocal** giữ mốc thời gian riêng cho từng thread; **remove()** sau mỗi chunk tránh giữ dữ liệu trong thread pool. Timer trên đo thời gian ở ranh giới callback chunk, có thể bao gồm đọc/xử lý/ghi và transaction; nó **không phân tách** các thành phần này. Để tách chi tiết, đo thêm quanh reader, processor, writer hoặc JDBC instrumentation. Với listener dùng chung giữa nhiều Step, chỉ dùng tag có số lượng giá trị hữu hạn như tên Step và outcome; không dùng transaction ID, item ID hoặc jobExecutionId làm tag metric vì gây bùng nổ cardinality.
+Register the listener on the Step using **.listener(chunkTimingListener)** in the existing Step configuration. **ThreadLocal** keeps separate timestamps per thread; calling **remove()** after each chunk prevents retaining data in the thread pool. This timer measures duration across chunk callback boundaries, which may include reading/processing/writing and transactions; it **does not separate** those components. To separate them in detail, add measurements around the reader, processor, writer, or use JDBC instrumentation. For a listener shared across multiple Steps, only use bounded-cardinality tags such as Step name and outcome; do not use transaction ID, item ID, or jobExecutionId as metric tags because they cause cardinality explosion.
 
-Nếu cần xem p95/p99, phải cấu hình phân phối histogram hoặc percentile phù hợp trong Micrometer/Prometheus; timer đơn lẻ không mặc nhiên cung cấp mọi phân vị ở backend quan sát.
+If you need p95/p99 views, configure appropriate histogram distributions or percentiles in Micrometer/Prometheus; a standalone timer does not automatically expose all percentiles in the observability backend.
 
-### 5.3. Đối chiếu với hệ thống bên dưới
+### 5.3. Cross-Referencing with Underlying Systems
 
-- **Ứng dụng/JVM**: CPU theo core, phân bố CPU theo thread, JFR, allocation rate, heap, GC pause và thread dump. Thread RUNNABLE không mặc nhiên là đang chiếm CPU, cần đối chiếu sampling/profiler.
-- **Database**: số query/giây, p95 duration, index scan/seq scan, buffer/cache hit, I/O, lock wait, deadlock, thời gian commit và transaction log. Quan sát cả nguồn đọc lẫn đích ghi.
-- **Connection pool**: active, idle, pending, max size, timeout; lượng pending tăng cùng việc active chạm max gợi ý chờ connection.
-- **Executor/worker**: active thread, queue depth, wait time, số task hoàn thành và phần trăm thời gian nhàn rỗi.
-- **Mạng/API/queue**: request rate, timeout, retry, latency, rate limiting, message lag, throughput và độ trễ acknowledge.
-- **Host/container**: CPU throttling, memory pressure, disk IOPS/throughput, network bandwidth; container đạt quota CPU dù host còn tài nguyên vẫn có thể nghẽn.
+- **Application/JVM**: per-core CPU, per-thread CPU distribution, JFR, allocation rate, heap, GC pauses, and thread dumps. A RUNNABLE thread does not automatically mean it is consuming CPU; cross-check with sampling/profilers.
+- **Database**: queries/second, p95 duration, index scan/seq scan, buffer/cache hit ratio, I/O, lock waits, deadlocks, commit duration, and transaction logs. Observe both the read source and the write target.
+- **Connection pool**: active, idle, pending, max size, timeouts; rising pending counts while active hits max indicate connection waiting.
+- **Executor/worker**: active threads, queue depth, wait time, completed task count, and idle time percentage.
+- **Network/API/queue**: request rate, timeouts, retries, latency, rate limiting, message lag, throughput, and acknowledgment latency.
+- **Host/container**: CPU throttling, memory pressure, disk IOPS/throughput, network bandwidth; a container hitting its CPU quota can still be throttled even if the host has spare capacity.
 
-Tương quan là mấu chốt: nếu p95 chunk tăng đúng lúc connection-pending tăng, kiểm tra pool và thời gian query; nếu pending vẫn bằng 0 nhưng write p95 tăng, chuyển sang khóa, I/O và commit trong database.
+Correlation is key: if chunk p95 increases at the exact same time connection-pending increases, check the pool and query duration; if pending stays at 0 while write p95 increases, shift focus to locks, I/O, and commits in the database.
 
-## 6. Quy trình điều tra bottleneck theo từng bước
+## 6. Step-by-Step Bottleneck Investigation Workflow
 
-### Bước 1 — Chọn một JobExecution và dựng timeline
+### Step 1 — Select a JobExecution and Build a Timeline
 
-Xác định SLA (ví dụ hoàn thành nhập dữ liệu trước 06:00), volume đã xử lý và thời điểm Job bị chậm. Ghi thời gian Job, từng Step, các nhánh song song, retry và thời gian cuối cùng. Đánh dấu đường găng. Đừng tập trung vào Step dùng 90% CPU nhưng chạy song song và hoàn tất sớm hơn nhánh khác.
+Identify the SLA (for example, completing data import before 06:00), processed volume, and when the Job became slow. Record timings for the Job, each Step, parallel branches, retries, and final completion time. Mark the critical path. Do not focus on a Step consuming 90% CPU if it runs in parallel and finishes earlier than another branch.
 
-### Bước 2 — Khoanh vùng Step và pha chậm
+### Step 2 — Narrow Down the Slow Step and Phase
 
-Đối chiếu write throughput, read throughput, chunk p95, thời gian read/process/write, commit count và rollback count. Với chunk-based Step, đặt các câu hỏi cụ thể:
+Compare write throughput, read throughput, chunk p95, read/process/write durations, commit count, and rollback count. For a chunk-based Step, ask targeted questions:
 
-- Reader đang chờ SQL, file, object store hay chưa cấp dữ liệu đủ nhanh?
-- Processor tiêu tốn CPU, tạo quá nhiều object hay phải gọi API đồng bộ?
-- Writer dùng JDBC batch thực sự hay đang ghi từng row? Có chờ khóa, flush, transaction log hay mạng không?
-- Chunk quá nhỏ gây nhiều commit, hay chunk quá lớn kéo dài lock/rollback và tăng bộ nhớ?
+- Is the reader waiting on SQL, files, or object storage, or not supplying data fast enough?
+- Is the processor CPU-intensive, allocating too many objects, or making synchronous API calls?
+- Is the writer actually using JDBC batching or writing row by row? Is it waiting on locks, flushes, the transaction log, or the network?
+- Are chunks too small causing excessive commits, or too large prolonging locks/rollbacks and increasing memory usage?
 
-Nếu một Step chủ yếu chạy tasklet, truy vấn tổng hợp hoặc lệnh gọi hệ thống ngoài, hãy đặt instrumentation đúng quanh hoạt động đó; không áp đặt mô hình reader–processor–writer cho mọi Step.
+If a Step mainly runs a tasklet, an aggregation query, or an external system command, place instrumentation directly around that operation; do not force the reader–processor–writer model onto every Step.
 
-### Bước 3 — Tìm giới hạn tài nguyên có thể kiểm chứng
+### Step 3 — Find a Verifiable Resource Limit
 
-Đặt chỉ số ứng dụng cạnh metric hạ tầng trên cùng cửa sổ thời gian. Ví dụ:
+Place application metrics alongside infrastructure metrics over the same time window. For example:
 
-- CPU app 95% trên số core được cấp, processor p95 cao, database vẫn nhàn → ưu tiên profile processor.
-- CPU app 20%, worker chờ SQL, database disk I/O bão hòa → ưu tiên dữ liệu đọc, plan/index hoặc I/O.
-- Active pool 20/20, pending 50, DB CPU 40% → có khả năng pool nhỏ hoặc connection bị giữ quá lâu; đo thời gian giữ connection trước khi tăng pool.
-- DB CPU 95%, transaction/lock wait tăng mạnh khi thêm worker → database là giới hạn đang hoạt động; tăng pool/worker có thể làm tệ hơn.
+- App CPU at 95% of allocated cores, high processor p95, database still idle → prioritize profiling the processor.
+- App CPU at 20%, workers waiting on SQL, database disk I/O saturated → prioritize read data, query plans/indexes, or I/O.
+- Active pool 20/20, pending 50, DB CPU 40% → likely a small pool or connections held too long; measure connection hold time before enlarging the pool.
+- DB CPU 95%, transaction/lock waits rising sharply when adding workers → the database is the active limit; increasing the pool/workers may make things worse.
 
-Không dùng một ngưỡng CPU duy nhất cho mọi hệ thống: 80% CPU có thể bình thường, nhưng 80% CPU đi kèm latency p99 tăng và queue dài là tín hiệu cần điều tra.
+Do not apply a single CPU threshold to every system: 80% CPU can be normal, whereas 80% CPU accompanied by rising p99 latency and growing queues is a signal to investigate.
 
-### Bước 4 — Thử một thay đổi và đo lại
+### Step 4 — Test One Change and Re-Measure
 
-Xây dựng giả thuyết có thể bác bỏ, ví dụ: “Thời gian ghi tăng vì từng item phát một INSERT; gom 500 bản ghi/batch sẽ giảm round-trip và tăng throughput mà không đổi số bản ghi đúng”. Chạy A/B với cùng tập dữ liệu, cùng cấu hình khác, đo ít nhất wall-clock, throughput, p95, lỗi, commit/rollback, CPU/DB/GC và độ đúng dữ liệu.
+Formulate a falsifiable hypothesis, for example: "Write duration is high because each item issues a separate INSERT; batching 500 records per batch will reduce round-trips and raise throughput without changing the valid record count." Run an A/B test with the same dataset and all other settings unchanged, measuring at least wall-clock duration, throughput, p95, errors, commits/rollbacks, CPU/DB/GC, and data correctness.
 
-Một thứ tự thử thường hữu ích:
+A generally useful testing order is:
 
-1. Sửa truy vấn thiếu index, N+1 query, xử lý dư thừa, gọi API không cần thiết.
-2. Cân chỉnh fetch size, JDBC batching và chunk size theo dữ liệu thực, đánh giá bộ nhớ và thời gian giữ transaction.
-3. Xử lý lock contention, cơ chế kết nối và hạn mức downstream.
-4. Sau khi một luồng/partition đã hiệu quả, tăng concurrency hoặc phân vùng từng nấc có kiểm soát.
+1. Fix queries missing indexes, N+1 queries, redundant processing, and unnecessary API calls.
+2. Tune fetch size, JDBC batching, and chunk size against real data, evaluating memory and transaction hold time.
+3. Address lock contention, connection handling, and downstream quotas.
+4. Once a single thread/partition is efficient, increase concurrency or partition counts in controlled steps.
 
-### Bước 5 — Xác nhận nút thắt thực sự đã dịch chuyển
+### Step 5 — Confirm the Bottleneck Has Actually Shifted
 
-Một thay đổi chỉ được xem là có ích nếu **thời gian Job giảm hoặc throughput đầu ra tăng** trên workload tương đương, độ đúng dữ liệu và đặc tính restart vẫn giữ nguyên. Nếu throughput ổn định mà thêm worker làm DB wait tăng, bạn đã chạm giới hạn chia sẻ; cần thay đổi kiến trúc/nguồn lực thay vì tiếp tục tăng worker.
+A change is only considered beneficial if **Job duration decreases or output throughput increases** on an equivalent workload, while data correctness and restart behavior remain intact. If throughput plateaus while adding workers increases DB wait times, you have hit a shared resource limit; adjust the architecture or capacity rather than continuing to add workers.
 
-## 7. Ví dụ: tăng worker nhưng Job không nhanh hơn
+## 7. Example: Adding Workers Does Not Make the Job Faster
 
-Giả sử Job nhập 500.000 đơn hàng từ database nguồn sang database đích. Reader đã được phân vùng theo khóa chính, mỗi partition đọc phạm vi không trùng nhau, writer dùng JDBC batch và mỗi worker xử lý chunk riêng. Nhóm đo cùng snapshot dữ liệu qua các cấu hình:
+Suppose a Job imports 500,000 orders from a source database to a target database. The reader is already partitioned by primary key so each partition reads a non-overlapping range, the writer uses JDBC batching, and each worker processes its own chunks. The team measures the same data snapshot across configurations:
 
-| Số worker | Throughput đầu ra | CPU database đích | p95 chờ connection | Nhận xét |
+| Workers | Output Throughput | Target DB CPU | p95 Connection Wait | Observation |
 |---:|---:|---:|---:|---|
-| 1 | 520 đơn/s | 35% | 0 ms | Mốc đối chứng |
-| 2 | 890 đơn/s | 60% | 10 ms | Tăng tốt |
-| 4 | 1.030 đơn/s | 88% | 65 ms | Bắt đầu bão hòa |
-| 8 | 1.010 đơn/s | 95% | 240 ms | Không còn hiệu quả |
+| 1 | 520 orders/s | 35% | 0 ms | Baseline reference |
+| 2 | 890 orders/s | 60% | 10 ms | Good scaling |
+| 4 | 1,030 orders/s | 88% | 65 ms | Starting to saturate |
+| 8 | 1,010 orders/s | 95% | 240 ms | No longer effective |
 
-*Các số liệu trên là ví dụ minh họa, không phải benchmark chung của Spring Batch.*
+*The figures above are illustrative examples, not a general Spring Batch benchmark.*
 
-Với 1 worker, speedup là 1. Với 4 worker, speedup khoảng 1.030 / 520 = **1,98**, efficiency chỉ khoảng 1,98 / 4 = **49,5%**. Với 8 worker, throughput còn giảm nhẹ; thời gian chờ connection tăng cùng CPU database.
+With 1 worker, speedup is 1. With 4 workers, speedup is about 1,030 / 520 = **1.98**, so efficiency is only around 1.98 / 4 = **49.5%**. With 8 workers, throughput even drops slightly; connection wait time climbs alongside database CPU.
 
-**Giả thuyết:** database đích hoặc đường ghi của nó là giới hạn hiện tại. Cần kiểm tra thêm p95 INSERT/batch, lock waits, commit latency, pool utilization và transaction log để phân biệt database thực sự quá tải với pool quá nhỏ hoặc query ghi kém hiệu quả. Không đủ bằng chứng để kết luận chỉ từ CPU database 95%.
+**Hypothesis:** the target database or its write path is the current limit. Additional checks are needed on INSERT/batch p95, lock waits, commit latency, pool utilization, and transaction logs to distinguish a genuinely overloaded database from an undersized pool or inefficient write query. Database CPU at 95% alone is insufficient evidence to conclude.
 
-**Thí nghiệm tiếp theo:** giữ 4 worker, so sánh batch insert hiện tại với cách ghi tối ưu (nếu writer chưa batching), hoặc kiểm tra index/trigger/khóa tại bảng đích. Nếu throughput tăng và p95 write giảm với cùng độ đúng dữ liệu, giả thuyết được củng cố. Nếu database vẫn bão hòa, đánh giá lại cách phân vùng theo bảng, cửa sổ xử lý, giới hạn write capacity hoặc kiến trúc ingest.
+**Next experiment:** keep 4 workers, compare the current batch insert against an optimized write strategy (if the writer is not batching yet), or inspect indexes/triggers/locks on the target table. If throughput rises and write p95 drops with identical data accuracy, the hypothesis is supported. If the database remains saturated, re-evaluate table partitioning, processing windows, write capacity limits, or ingestion architecture.
 
-Lưu ý trong ví dụ, việc chia phạm vi khóa chính là điều kiện để các worker không đọc trùng. Không áp dụng ngay 8 thread vào reader kiểu cursor có trạng thái dùng chung khi chưa xác nhận thread safety.
+Note that in this example, splitting primary key ranges prevents workers from reading duplicate records. Do not blindly apply 8 threads to a stateful cursor reader with shared state before confirming thread safety.
 
-## 8. Từ kết quả đo sang lựa chọn phương án scaling
+## 8. Moving from Measurement Results to a Scaling Strategy
 
-| Điều kiện đã chứng minh | Hướng xử lý phù hợp | Điểm cần đánh giá |
+| Proven Condition | Suitable Approach | Aspects to Evaluate |
 |---|---|---|
-| Processor nặng CPU, có thể xử lý item độc lập, nguồn/đích còn dư năng lực | Multi-threaded step hoặc partitioning | Thread safety của reader/writer, số core thực, thứ tự, restart |
-| Nhiều Step độc lập cùng nằm trên đường găng | Parallel steps | Phụ thuộc dữ liệu, transaction và tài nguyên dùng chung |
-| Tập dữ liệu chia được thành các miền khóa không giao nhau, có data skew | Partitioning, thiết kế partitioner cân bằng | Idempotency, checkpoint, phân bố tải, xử lý straggler |
-| Một máy hết CPU/RAM nhưng database và mạng còn sức chứa | Remote partitioning hoặc remote chunking | Messaging, phân phối/khôi phục task, failure mode, JobRepository |
-| Database hay API là điểm nghẽn dùng chung | Tối ưu SQL/batch, nâng năng lực downstream hoặc giới hạn tốc độ | Lock, connection pool, quota, retry storm, consistency |
-| Thời gian bị chi phối bởi retry/rollback/GC | Sửa lỗi, memory profile, chiến lược retry/skip và transaction | Tính đúng đắn, timeout, giới hạn lần thử, restart |
+| CPU-heavy processor, items can be processed independently, source/target have spare capacity | Multi-threaded step or partitioning | Reader/writer thread safety, actual core count, ordering, restart |
+| Multiple independent Steps lie on the critical path | Parallel steps | Data dependencies, transactions, and shared resources |
+| Dataset can be split into disjoint key ranges, data skew exists | Partitioning, design a balanced partitioner | Idempotency, checkpoints, load distribution, straggler handling |
+| Single machine runs out of CPU/RAM while database and network still have capacity | Remote partitioning or remote chunking | Messaging, task distribution/recovery, failure modes, JobRepository |
+| Database or API is the shared bottleneck | Optimize SQL/batching, scale downstream capacity, or rate-limit | Locks, connection pool, quotas, retry storms, consistency |
+| Duration is dominated by retries/rollbacks/GC | Fix errors, profile memory, tune retry/skip and transaction strategies | Correctness, timeouts, retry limits, restart |
 
-Spring Batch có thể tăng throughput bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán; nhưng **scaling chỉ có giá trị nếu tài nguyên thực tế còn headroom**. Khi cân nhắc phương án, phải tính cả:
+Spring Batch can increase throughput through multi-threaded steps, parallel steps, partitioning, and distributed models; however, **scaling is only worthwhile if underlying resources actually have headroom**. When evaluating an approach, also account for:
 
-- **Thread safety**: không mặc định ItemReader/ItemWriter có trạng thái dùng chung an toàn; dùng thiết kế thread-safe hoặc reader riêng theo partition, kiểm thử đồng thời.
-- **Restart/checkpoint**: sau khi process chết giữa chunk, Job có thể tiếp tục mà không bỏ sót hoặc xử lý trùng sai nghiệp vụ không? Kiểm tra ExecutionContext và ranh giới commit.
-- **Idempotency và phân vùng không chồng lấp**: xử lý lại cùng đơn hàng không tạo duplicate hay ghi đè sai; mỗi partition có khóa phạm vi rõ ràng.
-- **Đường đi của dữ liệu và tài nguyên dùng chung**: các worker có thể vẫn tranh cùng một DB, connection pool, hàng đợi, file hoặc API quota.
-- **Thứ tự**: tăng concurrency có thể thay đổi thứ tự đọc và ghi; nếu nghiệp vụ yêu cầu ordering, xác định phạm vi bảo đảm trước khi triển khai.
-- **Failure/retry**: retry đồng loạt có thể khuếch đại tải; thiết lập giới hạn, backoff và quan sát retry rate.
+- **Thread safety**: never assume a stateful ItemReader/ItemWriter is safe for shared access; use thread-safe designs or per-partition readers, and test under concurrency.
+- **Restart/checkpoint**: if a process crashes mid-chunk, can the Job resume without missing records or misprocessing duplicates? Verify ExecutionContext and commit boundaries.
+- **Idempotency and non-overlapping partitions**: reprocessing the same order must not create duplicates or invalid overwrites; each partition must have clear range boundaries.
+- **Data paths and shared resources**: workers may still contend over the same DB, connection pool, queue, file, or API quota.
+- **Ordering**: increasing concurrency can alter read and write order; if business rules require ordering, define the guarantee scope before implementation.
+- **Failure/retry**: concurrent retries can amplify load; configure limits, backoff, and monitor retry rates.
 
-Một phương án mở rộng tốt là phương án tối ưu **toàn Job** trong giới hạn CPU, RAM, I/O, connection, độ đúng dữ liệu và điều kiện vận hành thực tế, không phải phương án có nhiều thread nhất.
+A good scaling design optimizes the **entire Job** within the limits of CPU, RAM, I/O, connections, data accuracy, and real-world operational constraints—not simply the design with the most threads.
 
-## 9. Những sai lầm chẩn đoán thường gặp
+## 9. Common Diagnostic Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ nhìn tổng thời gian Job | Bỏ lỡ Step, chunk hoặc nhánh trên đường găng | Dựng timeline Job/Step và phân tích wall-clock |
-| Gọi read count là số record hoàn tất | Throughput bị thổi phồng khi filter/skip/retry | Dùng write count cùng bộ đếm filter/skip và invariant nghiệp vụ |
-| Cộng tổng thời gian các partition song song | Báo cáo thời gian lớn hơn thời gian thực | So timestamp, tìm đường găng và straggler |
-| Chỉ tăng task executor/worker | Tăng queue, connection wait, lock hoặc CPU throttling | Đo headroom hạ tầng, thử nấc concurrency |
-| Tăng chunk size vô hạn | Giữ transaction lâu, tăng heap, chi phí rollback cao | Thử nhiều chunk size và đo p95/GC/rollback |
-| Chỉ xem trung bình | Bỏ qua các chunk/query rất chậm | Xem phân vị và phân bố dữ liệu |
-| Benchmark trên dữ liệu quá nhỏ hoặc cache nóng | Kết quả không đại diện production | Dùng workload gần thực tế, nhiều lần chạy và ghi điều kiện |
-| Chỉ nhìn CPU của ứng dụng | Bỏ qua database, network, I/O và connection pool | Ghép metric toàn bộ đường xử lý |
-| Tối ưu từng Step mà không kiểm tra Job | Step nhanh hơn nhưng đường găng không đổi | Kiểm chứng thời gian kết thúc Job và SLA |
-| Không kiểm tra kết quả sau scaling | Nguy cơ mất, lặp hoặc sai thứ tự dữ liệu | So count, checksum/invariant, restart và failover test |
+| Looking only at total Job duration | Misses the critical-path Step, chunk, or branch | Build a Job/Step timeline and analyze wall-clock durations |
+| Treating read count as completed records | Throughput appears inflated when filters/skips/retries occur | Use write count alongside filter/skip counters and business invariants |
+| Summing durations of parallel partitions | Reports higher duration than actual elapsed time | Compare timestamps, identify the critical path and stragglers |
+| Blindly increasing task executor/workers | Increases queuing, connection waits, locks, or CPU throttling | Measure infrastructure headroom and step up concurrency gradually |
+| Increasing chunk size without bounds | Holds transactions open longer, increases heap usage, raises rollback cost | Test multiple chunk sizes and measure p95/GC/rollbacks |
+| Looking only at averages | Misses very slow chunks/queries | Inspect percentiles and data distributions |
+| Benchmarking on tiny datasets or warm caches | Results do not represent production | Use realistic workloads, run multiple trials, and document conditions |
+| Looking only at application CPU | Overlooks database, network, I/O, and connection pool | Correlate metrics across the entire processing pipeline |
+| Optimizing individual Steps without checking the Job | Step becomes faster while the critical path stays unchanged | Verify overall Job completion time and SLA |
+| Skipping result verification after scaling | Risk of lost, duplicated, or misordered data | Verify counts, checksums/invariants, restarts, and failover tests |
 
-## 10. Bài thực hành: lập hồ sơ và xác minh bottleneck
+## 10. Hands-On Exercise: Profiling and Verifying a Bottleneck
 
-**Bối cảnh:** Job đồng bộ 2 triệu bản ghi mỗi đêm qua một Step chunk-oriented đang vượt SLA 45 phút. Có quyền đọc metadata Spring Batch và metric ứng dụng/database.
+**Scenario:** A nightly Job syncing 2 million records via a chunk-oriented Step is exceeding its 45-minute SLA. You have read access to Spring Batch metadata and application/database metrics.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Trích xuất JobExecution gần nhất cùng StepExecution; lập bảng thời gian chạy, read/write/filter/skip, commit/rollback và throughput đầu ra.
-2. Instrument chunk p50/p95/p99, tách thời gian đọc, xử lý, ghi khi có thể; đối chiếu CPU, memory/GC, database query/lock và HikariCP.
-3. Viết một giả thuyết chỉ rõ **công đoạn**, **tài nguyên**, **bằng chứng**, **kết quả mong đợi** và **điều kiện bác bỏ**.
-4. Giữ nguyên workload, thay một cấu hình hoặc tối ưu một truy vấn; chạy lại, so sánh wall-clock, throughput, p95, lỗi và tính đúng đắn.
-5. Nếu kết quả tốt, thử 1 → 2 → 4 worker hoặc số partition phù hợp; dừng tăng khi throughput không còn tăng tương xứng hoặc tài nguyên chia sẻ quá tải.
-6. Đánh giá restart khi một chunk/worker thất bại; bảo đảm dữ liệu được commit đúng và không có bản ghi nghiệp vụ bị xử lý sai.
+1. Extract the latest JobExecution along with its StepExecutions; tabulate duration, read/write/filter/skip counts, commit/rollback counts, and output throughput.
+2. Instrument chunk p50/p95/p99 and separate read, process, and write timings where possible; cross-reference with CPU, memory/GC, database queries/locks, and HikariCP.
+3. Write a hypothesis specifying the **stage**, **resource**, **evidence**, **expected outcome**, and **falsification condition**.
+4. Keep the workload constant, change one configuration or optimize one query; re-run and compare wall-clock duration, throughput, p95, errors, and correctness.
+5. If results improve, test 1 → 2 → 4 workers or an appropriate partition count; stop scaling up when throughput stops rising proportionally or shared resources saturate.
+6. Test restart behavior when a chunk/worker fails; ensure data is committed properly and no business records are misprocessed.
 
-Mẫu kết luận ngắn có thể dùng trong báo cáo:
+Short conclusion template you can use in your report:
 
 ~~~text
-Workload           : 2.000.000 bản ghi; snapshot dữ liệu ngày ...
-Baseline           : 52 phút; 641 bản ghi hoàn tất/giây; 0 skip bất thường
-Step đường găng    : loadOrders (47 phút)
-Giả thuyết         : writer chờ commit vì tranh chấp khóa bảng đích
-Bằng chứng         : p95 chunk 2,1 giây; p95 commit 1,8 giây;
-                     DB lock wait tăng cùng write latency
-Can thiệp          : đổi chiến lược ghi / phân vùng khóa trên cùng workload
-Sau can thiệp      : 37 phút; 901 bản ghi hoàn tất/giây;
-                     p95 chunk 0,9 giây; count/checksum khớp
-Giới hạn còn lại   : database I/O khi > 4 worker; cần theo dõi khi volume tăng
-Restart validation : chạy lỗi giữa chunk và tiếp tục thành công, không duplicate
+Workload           : 2,000,000 records; data snapshot dated ...
+Baseline           : 52 minutes; 641 completed records/second; 0 unexpected skips
+Critical-path Step : loadOrders (47 minutes)
+Hypothesis         : writer waits on commit due to target table lock contention
+Evidence           : chunk p95 2.1s; commit p95 1.8s;
+                     DB lock waits increase alongside write latency
+Intervention       : changed write strategy / key-range partitioning on the same workload
+After intervention : 37 minutes; 901 completed records/second;
+                     chunk p95 0.9s; counts/checksums match
+Remaining limit    : database I/O when > 4 workers; monitor as volume grows
+Restart validation : simulated mid-chunk failure and resumed successfully, no duplicates
 ~~~
 
-Các giá trị trong mẫu là minh họa. Khi thực hành, cần thay toàn bộ bằng số liệu đo thực tế và nêu phạm vi thử nghiệm.
+The values in this template are illustrative. In practice, replace everything with actual measured metrics and state the test scope.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Chỉ xem là đã **xác định được bottleneck** khi có đủ: (1) chỉ số mô tả tác động lên Job/SLA, (2) vị trí Step/pha, (3) bằng chứng tài nguyên giới hạn, (4) thí nghiệm thay đổi có đối chứng, và (5) dữ liệu đầu ra cùng hành vi restart vẫn chính xác. Nếu mới biết Step nào chậm mà chưa giải thích và kiểm chứng được nguyên nhân, kết luận vẫn đang ở mức **khoanh vùng**, chưa phải root cause.
+A bottleneck is considered **identified** only when you have all of the following: (1) metrics describing the impact on the Job/SLA, (2) the Step/phase location, (3) evidence of the limiting resource, (4) a controlled change experiment, and (5) intact output data accuracy and restart behavior. If you only know which Step is slow without having explained and verified the cause, the conclusion is still at the **isolation** stage, not yet a root cause.
 
-## 11. Tóm tắt kiến thức cần ghi nhớ
+## 11. Key Takeaways to Remember
 
-- Bottleneck của Job là giới hạn tốc độ **tại điều kiện tải cụ thể** và có thể dịch chuyển sau mỗi tối ưu.
-- Dùng JobExecution/StepExecution để tìm đường găng, đo thời gian và xác minh số bản ghi; dùng Micrometer, listener, profiler và database metrics để tìm nguyên nhân sâu hơn.
-- Phân biệt wall-clock, service time, wait time, throughput và p95/p99; dữ liệu chạy song song không được cộng thời gian tùy tiện.
-- Tăng concurrency chỉ hợp lý khi reader/processor/writer, database và tài nguyên chia sẻ có đủ headroom; luôn kiểm chứng thread safety và restartability.
-- Quy trình chuẩn là **đo baseline → dựng timeline → nêu giả thuyết → thử một thay đổi → đo lại toàn Job → xác minh tính đúng đắn**.
+- A Job bottleneck is a speed limit **under specific load conditions** and can shift after each optimization.
+- Use JobExecution/StepExecution to locate the critical path, measure duration, and verify record counts; use Micrometer, listeners, profilers, and database metrics to uncover deeper causes.
+- Distinguish wall-clock duration, service time, wait time, throughput, and p95/p99; parallel execution durations must not be summed arbitrarily.
+- Increasing concurrency only makes sense when the reader/processor/writer, database, and shared resources have sufficient headroom; always verify thread safety and restartability.
+- The standard workflow is **measure baseline → build timeline → form hypothesis → test one change → re-measure entire Job → verify correctness**.
 
-**Tài liệu nên tham khảo khi triển khai:** Spring Batch Reference Documentation (JobRepository, StepExecution, monitoring/metrics, scaling and parallel processing), Spring Boot Actuator/Micrometer documentation, hướng dẫn tối ưu truy vấn và connection pool của hệ quản trị database đang sử dụng. Đối chiếu API, metric và metadata schema với đúng phiên bản Spring Batch trong dự án.
+**Recommended references for implementation:** Spring Batch Reference Documentation (JobRepository, StepExecution, monitoring/metrics, scaling and parallel processing), Spring Boot Actuator/Micrometer documentation, and the query-tuning and connection-pool guides for your database engine. Always verify APIs, metric names, and metadata schemas against the exact Spring Batch version used in your project.

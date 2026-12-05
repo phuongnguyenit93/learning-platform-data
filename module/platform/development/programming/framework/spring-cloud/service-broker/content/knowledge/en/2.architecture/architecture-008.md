@@ -1,47 +1,47 @@
-# Thiết kế broker phục vụ nhiều nền tảng và nhiều khách hàng
+# Designing a Multi-Platform and Multi-Tenant Broker
 
-## Bài toán kiến trúc
+## Architectural Problem
 
-Một service broker thường bắt đầu bằng một kịch bản đơn giản: một nền tảng gọi một broker để cấp phát một loại dịch vụ cho ứng dụng. Khi mở rộng, cùng một broker có thể phải phục vụ nhiều nền tảng như các cụm Cloud Foundry khác nhau hoặc các hệ thống tích hợp OSB API trong môi trường Kubernetes. Mỗi nền tảng lại có nhiều tổ chức, không gian triển khai, namespace hoặc khách hàng sử dụng dịch vụ.
+A service broker often starts with a simple scenario: one platform calls one broker to provision one type of service for an application. As it scales, the same broker may need to serve multiple platforms such as different Cloud Foundry foundations or OSB API integration systems in Kubernetes environments. Each platform in turn contains multiple organizations, deployment spaces, namespaces, or service-consuming customers.
 
-Module `SPRING_CLOUD_SERVICE_BROKER` xây dựng service broker theo **Open Service Broker API (OSB API)** bằng Spring Cloud. Vì vậy, kiến trúc cần giữ được hợp đồng giao tiếp thống nhất, đồng thời xử lý được khác biệt về danh tính nền tảng, ranh giới khách hàng, quyền sử dụng service plan và hệ thống hạ tầng phía sau.
+The `SPRING_CLOUD_SERVICE_BROKER` module builds service brokers conforming to the **Open Service Broker API (OSB API)** with Spring Cloud. Consequently, the architecture must preserve a unified communication contract while handling differences in platform identity, customer boundaries, service plan permissions, and downstream infrastructure systems.
 
-Hai chiều mở rộng cần được phân biệt:
+Two scaling dimensions must be distinguished:
 
-- **Multi-platform:** một broker phục vụ nhiều nền tảng tiêu thụ dịch vụ. Mỗi nền tảng có thể có cách xác thực, định danh tổ chức và khả năng tích hợp khác nhau.
-- **Multi-tenant:** một broker phục vụ nhiều khách hàng độc lập. Mỗi khách hàng có dữ liệu, tài nguyên, giới hạn sử dụng và quyền truy cập riêng.
+- **Multi-platform:** one broker serving multiple service-consuming platforms. Each platform may have different authentication mechanisms, organizational identifiers, and integration capabilities.
+- **Multi-tenant:** one broker serving multiple independent customers. Each customer has its own data, resources, usage limits, and access permissions.
 
-Một nền tảng có thể chứa nhiều tenant. Một tenant cũng có thể sử dụng dịch vụ qua nhiều nền tảng. Vì thế, không nên mặc định `platform`, `organization`, `namespace` và `tenant` là cùng một khái niệm. Kiến trúc cần một mô hình định danh nội bộ rõ ràng để tránh tạo nhầm tài nguyên hoặc để lộ dữ liệu giữa các khách hàng.
+One platform can host many tenants. One tenant may also consume services across multiple platforms. Therefore, do not assume `platform`, `organization`, `namespace`, and `tenant` are the same concept. The architecture requires a clear internal identification model to avoid misallocating resources or leaking data across customers.
 
-## Mục tiêu và nguyên tắc thiết kế
+## Goals and Design Principles
 
-Một broker phục vụ nhiều nền tảng và khách hàng cần đạt các mục tiêu sau:
+A broker serving multiple platforms and tenants should achieve the following goals:
 
-1. Tiếp nhận yêu cầu OSB API từ nhiều nền tảng bằng một hợp đồng ổn định.
-2. Xác định được nền tảng gọi và tenant sở hữu yêu cầu dựa trên danh tính đã xác thực.
-3. Cô lập service instance, binding, thao tác, cấu hình và bí mật giữa các tenant.
-4. Cho phép áp dụng catalog, service plan, quota và chính sách khác nhau theo nền tảng hoặc tenant.
-5. Duy trì idempotency và trạng thái nhất quán khi nền tảng retry hoặc khi broker chạy nhiều bản sao.
-6. Tích hợp nhiều loại hạ tầng phía sau mà không để chi tiết nhà cung cấp lan vào lớp giao thức.
-7. Có thể mở rộng tải, giám sát, xử lý sự cố và thay đổi chính sách mà không làm ảnh hưởng tenant khác.
+1. Accept OSB API requests from multiple platforms through one stable contract.
+2. Identify the calling platform and the owning tenant of the request based on authenticated identity.
+3. Isolate service instances, bindings, operations, configuration, and secrets across tenants.
+4. Enable applying different catalogs, service plans, quotas, and policies by platform or tenant.
+5. Maintain idempotency and consistent state when platforms retry or when the broker runs multiple replicas.
+6. Integrate multiple downstream infrastructure types without letting provider details leak into the protocol layer.
+7. Scale load, monitor, troubleshoot, and update policies without impacting other tenants.
 
-Các nguyên tắc quan trọng là xác thực trước khi xác định tenant, kiểm tra quyền ở mọi thao tác vòng đời, gắn phạm vi sở hữu vào mọi bản ghi tài nguyên, và chỉ thực hiện retry đối với thao tác có cơ chế chống tạo trùng. Những nguyên tắc này cần được áp dụng xuyên suốt từ endpoint HTTP đến kho trạng thái và adapter gọi hạ tầng.
+Key principles include authenticating before resolving the tenant, enforcing authorization on every lifecycle operation, attaching ownership scope to every resource record, and retrying only operations guarded against duplicate creation. These principles must be applied end-to-end from HTTP endpoints through the state store and infrastructure adapters.
 
-## Phân biệt platform, tenant và tài nguyên OSB
+## Distinguishing Platform, Tenant, and OSB Resources
 
-OSB API cung cấp các định danh như service, plan, service instance và binding. Nền tảng cũng có thể truyền context chứa thông tin về môi trường hoặc đối tượng sở hữu. Broker cần chuyển những thông tin đó thành mô hình định danh nội bộ.
+The OSB API provides identifiers such as service, plan, service instance, and binding. The platform may also pass context containing environment or ownership details. The broker must translate that information into an internal identification model.
 
-| Khái niệm | Ý nghĩa trong kiến trúc | Ví dụ |
+| Concept | Meaning in the architecture | Example |
 |---|---|---|
-| Platform | Một hệ thống hoặc cụm nền tảng được cấp quyền gọi broker. | Cụm Cloud Foundry `cf-prod`; một bộ điều khiển tích hợp OSB trong Kubernetes. |
-| Tenant | Khách hàng hoặc phạm vi sở hữu dữ liệu và tài nguyên độc lập. | Công ty A, nhóm sản phẩm B hoặc một khách hàng SaaS. |
-| Platform scope | Không gian con do nền tảng định nghĩa và quản lý. | Organization/space trong Cloud Foundry; namespace hoặc project trong hệ thống tích hợp Kubernetes. |
-| Service | Loại dịch vụ broker công bố. | PostgreSQL, Redis hoặc Kafka. |
-| Plan | Gói cấu hình và giới hạn của một service. | PostgreSQL `small` hoặc `production`. |
-| Service instance | Một lần cấp phát dịch vụ thuộc tenant và platform scope xác định. | Database `orders-db` của tenant A. |
-| Binding | Thông tin truy cập hoặc liên kết cấp cho một consumer. | Tài khoản database riêng cho ứng dụng `orders-api`. |
+| Platform | A system or platform cluster authorized to call the broker. | Cloud Foundry cluster `cf-prod`; an OSB-integrating controller in Kubernetes. |
+| Tenant | Customer or independent ownership scope for data and resources. | Company A, product team B, or a SaaS customer. |
+| Platform scope | Sub-space defined and managed by the platform. | Organization/space in Cloud Foundry; namespace or project in a Kubernetes integration system. |
+| Service | Category of service published by the broker. | PostgreSQL, Redis, or Kafka. |
+| Plan | Configuration package and limits of a service. | PostgreSQL `small` or `production`. |
+| Service instance | A single service allocation belonging to a defined tenant and platform scope. | Database `orders-db` of tenant A. |
+| Binding | Access details or association issued to a consumer. | Dedicated database account for the `orders-api` application. |
 
-Một mô hình nội bộ có thể biểu diễn quan hệ như sau:
+An internal model can represent these relationships as follows:
 
 ```text
 Platform
@@ -53,34 +53,34 @@ Platform
               └── Entitlements / Quotas
 ```
 
-Quan hệ này là mô hình quản lý của broker. Nó không yêu cầu mọi nền tảng phải có cùng cấu trúc tổ chức. Adapter hoặc bộ phân giải context chịu trách nhiệm ánh xạ cấu trúc riêng của nền tảng sang `tenant_id` và `platform_scope_id` nội bộ.
+This relationship is the broker's management model. It does not require every platform to share the same organizational structure. Adapters or context resolvers are responsible for mapping each platform's specific structure to internal `tenant_id` and `platform_scope_id` values.
 
-## Kiến trúc thành phần
+## Component Architecture
 
-Một kiến trúc tham khảo có thể chia thành các lớp sau:
+A reference architecture can be divided into the following layers:
 
-- **Ingress và xác thực:** tiếp nhận HTTPS, xác thực thông tin đăng nhập của nền tảng, áp dụng giới hạn lưu lượng và chuyển danh tính đã xác thực vào xử lý nghiệp vụ.
-- **OSB API layer:** sử dụng Spring Cloud Open Service Broker để triển khai hợp đồng catalog, provision, update, deprovision, bind, unbind và truy vấn trạng thái thao tác.
-- **Platform identity resolver:** nhận diện platform từ thông tin xác thực; kiểm tra context của yêu cầu và ánh xạ platform scope sang tenant nội bộ.
-- **Catalog và policy service:** trả catalog phù hợp với quyền của platform/tenant; xác thực service plan, quota và các chính sách tại thời điểm thực hiện thao tác.
-- **Lifecycle orchestrator:** điều phối vòng đời tài nguyên, ghi nhận trạng thái, xử lý idempotency, tạo công việc bất đồng bộ và phối hợp bù trừ khi cần.
-- **State store:** lưu quan hệ platform, tenant, service instance, binding, operation và tham chiếu đến bí mật.
-- **Backend adapters:** chuyển yêu cầu nghiệp vụ thành lệnh gọi đến hệ thống cloud, database, message broker, Kubernetes operator hoặc dịch vụ nội bộ.
-- **Secret manager và observability:** bảo vệ thông tin xác thực; cung cấp log, metric, trace và audit theo phạm vi truy cập phù hợp.
+- **Ingress and authentication:** accepts HTTPS, authenticates platform credentials, enforces rate limits, and passes the authenticated identity to business processing.
+- **OSB API layer:** uses Spring Cloud Open Service Broker to implement the contract for catalog, provision, update, deprovision, bind, unbind, and operation status queries.
+- **Platform identity resolver:** identifies the platform from authentication credentials; inspects request context and maps platform scope to an internal tenant.
+- **Catalog and policy service:** returns catalogs tailored to platform/tenant entitlements; validates service plans, quotas, and policies at execution time.
+- **Lifecycle orchestrator:** orchestrates resource lifecycles, persists state, handles idempotency, creates asynchronous jobs, and coordinates compensation when needed.
+- **State store:** persists relationships among platforms, tenants, service instances, bindings, operations, and secret references.
+- **Backend adapters:** translate business requests into calls to cloud systems, databases, message brokers, Kubernetes operators, or internal services.
+- **Secret manager and observability:** protects credentials; provides logs, metrics, traces, and audits scoped appropriately.
 
 ```mermaid
 flowchart TB
-    subgraph Platforms["Các nền tảng tiêu thụ"]
+    subgraph Platforms["Consuming platforms"]
         CF["Cloud Foundry A"]
-        K8S["Nền tảng tích hợp OSB trên Kubernetes"]
+        K8S["OSB integration platform on Kubernetes"]
         OTHER["Platform B"]
     end
 
-    EDGE["Ingress HTTPS và xác thực platform"]
+    EDGE["HTTPS Ingress and platform auth"]
     OSB["OSB API layer\nSpring Cloud Open Service Broker"]
     ID["Platform identity resolver\nPlatform scope → Tenant"]
-    POLICY["Catalog, entitlement, quota và policy"]
-    ORCH["Lifecycle orchestrator\nIdempotency và async jobs"]
+    POLICY["Catalog, entitlement, quota, and policy"]
+    ORCH["Lifecycle orchestrator\nIdempotency and async jobs"]
     DB[("State store")]
     SECRET["Secret manager"]
 
@@ -90,10 +90,10 @@ flowchart TB
         A3["Cloud service adapter"]
     end
 
-    subgraph Backends["Dịch vụ phía sau"]
+    subgraph Backends["Downstream services"]
         B1["PostgreSQL / Redis"]
         B2["Kubernetes resources"]
-        B3["Dịch vụ cloud"]
+        B3["Cloud services"]
     end
 
     CF --> EDGE
@@ -107,123 +107,123 @@ flowchart TB
     ORCH --> A3 --> B3
 ```
 
-Spring Cloud Open Service Broker cung cấp lớp tích hợp giao thức OSB API trong ứng dụng Spring. Những thành phần như identity resolver, policy service, state store và adapter là trách nhiệm kiến trúc của ứng dụng broker; chúng có thể được triển khai thành các module trong cùng ứng dụng hoặc thành dịch vụ riêng tùy quy mô.
+Spring Cloud Open Service Broker provides the OSB API protocol integration layer within a Spring application. Components such as the identity resolver, policy service, state store, and adapters are architectural responsibilities of the broker application; they can be deployed as modules within the same application or as separate services depending on scale.
 
-## Nhận diện platform và tenant một cách tin cậy
+## Reliably Identifying Platforms and Tenants
 
-Đây là điểm quyết định tính an toàn của kiến trúc multi-tenant. Broker phải biết ai đang gọi trước khi quyết định yêu cầu thuộc tenant nào.
+This is the deciding factor for the security of a multi-tenant architecture. The broker must know who is calling before deciding which tenant owns the request.
 
-### Xác thực danh tính platform
+### Authenticating Platform Identity
 
-Mỗi platform registration nên có thông tin xác thực riêng, chẳng hạn cặp username/password riêng cho từng đăng ký broker, hoặc một cơ chế xác thực mạnh hơn được gateway hỗ trợ. Sau khi xác thực thành công, broker ánh xạ principal sang một bản ghi platform đã đăng ký:
+Each platform registration should have its own credentials, such as a distinct username/password pair per broker registration, or a stronger authentication mechanism supported by the gateway. After successful authentication, the broker maps the principal to a registered platform record:
 
 ```text
-Thông tin xác thực
+Credentials
        ↓
-Platform principal đã xác thực
+Authenticated platform principal
        ↓
 platform_id = cf-prod
        ↓
-Kiểm tra platform còn hoạt động và được phép gọi API
+Verify platform is active and authorized to call API
 ```
 
-Nếu nhiều platform dùng chung một credential thì broker không thể phân biệt chúng chỉ dựa trên credential đó. Khi phải dùng chung endpoint, cần một cơ chế tin cậy khác để xác định platform, ví dụ gateway xác thực từng client rồi truyền danh tính đã xác minh qua kênh nội bộ được bảo vệ. Không lấy một header tùy ý do client gửi như `X-Platform-Id` làm bằng chứng danh tính.
+If multiple platforms share a single credential, the broker cannot distinguish them based solely on that credential. When an endpoint must be shared, another trusted mechanism is needed to identify the platform—for example, a gateway authenticates each client and forwards the verified identity over a protected internal channel. Never treat an arbitrary client-sent header such as `X-Platform-Id` as proof of identity.
 
-### Ánh xạ context sang tenant
+### Mapping Context to Tenant
 
-Yêu cầu OSB có thể mang context do platform cung cấp. Broker có thể dùng các trường này làm dữ liệu đầu vào để tìm tenant, ví dụ organization/space hoặc namespace/project. Tuy nhiên, context chỉ là thông tin cần kiểm tra; nó không tự chứng minh caller có quyền sở hữu tenant đó.
+OSB requests may carry platform-provided context. The broker can use those fields as input to look up the tenant, such as organization/space or namespace/project. However, context is merely input to validate; it does not by itself prove the caller owns that tenant.
 
-Quy trình phân giải nên gồm các bước:
+The resolution workflow should include the following steps:
 
-1. Lấy `platform_id` từ principal đã xác thực.
-2. Đọc context theo định dạng mà platform đó hỗ trợ.
-3. Kiểm tra platform scope có thuộc platform đã xác thực và đang được phép sử dụng broker.
-4. Tra cứu ánh xạ đã được quản trị hoặc đăng ký để lấy `tenant_id` nội bộ.
-5. Kiểm tra tenant đang hoạt động, có entitlement và không vượt giới hạn áp dụng.
-6. Gắn `platform_id`, `platform_scope_id` và `tenant_id` vào execution context của request.
+1. Obtain `platform_id` from the authenticated principal.
+2. Read context in the format supported by that platform.
+3. Verify the platform scope belongs to the authenticated platform and is permitted to use the broker.
+4. Look up the governed or registered mapping to retrieve the internal `tenant_id`.
+5. Verify the tenant is active, holds the entitlement, and has not exceeded applicable limits.
+6. Attach `platform_id`, `platform_scope_id`, and `tenant_id` to the request's execution context.
 
-Nếu không thể xác định tenant duy nhất hoặc context không hợp lệ, broker phải từ chối yêu cầu. Không nên tự tạo tenant mới chỉ vì nhận được một giá trị organization hoặc namespace chưa từng thấy.
+If a unique tenant cannot be determined or context is invalid, the broker must reject the request. Do not automatically create a new tenant merely because an unseen organization or namespace value was received.
 
-### Một số trường hợp ánh xạ
+### Common Mapping Cases
 
-| Platform | Thông tin nguồn có thể gặp | Cách broker chuẩn hóa |
+| Platform | Possible source fields | How the broker normalizes |
 |---|---|---|
-| Cloud Foundry | Organization, space và thông tin context của request. | Ánh xạ cặp platform + organization/space đến tenant và platform scope. |
-| Kubernetes qua service catalog/controller tương thích | Namespace, cluster hoặc project do thành phần tích hợp cung cấp. | Ánh xạ cluster đã xác thực + namespace/project đến tenant. |
-| Platform nội bộ | Account, workspace hoặc project ID. | Dùng adapter riêng để chuẩn hóa thành tenant ID ổn định. |
+| Cloud Foundry | Organization, space, and request context fields. | Map the `(platform, organization/space)` tuple to tenant and platform scope. |
+| Kubernetes via compatible service catalog/controller | Namespace, cluster, or project supplied by the integration component. | Map `(authenticated cluster, namespace/project)` to tenant. |
+| Internal platform | Account, workspace, or project ID. | Use a dedicated adapter to normalize into a stable tenant ID. |
 
-Các trường cụ thể phụ thuộc phiên bản API và thành phần tích hợp của platform. Broker nên giữ phần ánh xạ trong adapter hoặc resolver riêng thay vì để logic Cloud Foundry hay Kubernetes rải rác trong từng handler nghiệp vụ.
+Specific fields depend on the API version and platform integration component. The broker should keep mapping logic inside dedicated adapters or resolvers instead of scattering Cloud Foundry or Kubernetes logic across individual business handlers.
 
-## Cô lập dữ liệu và định danh tài nguyên
+## Data Isolation and Resource Identification
 
-Mọi truy vấn và thay đổi trạng thái cần được giới hạn theo tenant cùng platform scope. Chỉ lưu `instance_id` hoặc `binding_id` là chưa đủ nếu cùng một endpoint phục vụ nhiều platform và các platform có thể tạo ra những ID trùng nhau.
+Every query and state mutation must be scoped by tenant alongside platform scope. Storing only `instance_id` or `binding_id` is insufficient when a single endpoint serves multiple platforms and platforms can generate colliding IDs.
 
-Một khóa định danh nội bộ có thể kết hợp:
+An internal identifier key can combine:
 
 ```text
 service_instance_key = (platform_id, tenant_id, instance_id)
 binding_key          = (platform_id, tenant_id, instance_id, binding_id)
 ```
 
-Nếu một tenant được dùng qua nhiều platform, `platform_id` vẫn giúp broker xác định nguồn yêu cầu và áp dụng chính sách riêng cho từng platform. Nếu kiến trúc quy định một instance có thể được quản lý xuyên platform, cần một mô hình ownership rõ ràng và quy tắc chuyển giao riêng; không nên ngầm coi hai bản ghi có cùng `instance_id` là một tài nguyên.
+If one tenant operates across multiple platforms, `platform_id` still helps the broker identify the request origin and enforce platform-specific policies. If the architecture specifies that an instance can be managed cross-platform, an explicit ownership model and transfer rules are required; never implicitly treat two records sharing `instance_id` as the same resource.
 
-### Mô hình dữ liệu tham khảo
+### Reference Data Model
 
-| Bảng hoặc aggregate | Trường quan trọng | Ràng buộc cần có |
+| Table or aggregate | Key fields | Required constraints |
 |---|---|---|
-| `platform` | `platform_id`, `credential_ref`, `status` | ID ổn định; credential được lưu hoặc tham chiếu an toàn. |
-| `tenant` | `tenant_id`, `status`, `policy_ref` | Tenant có vòng đời và chính sách riêng. |
-| `platform_tenant_mapping` | `platform_id`, `platform_scope_id`, `tenant_id` | Không ánh xạ một scope đang hoạt động sang nhiều tenant ngoài chủ đích. |
-| `service_instance` | `platform_id`, `tenant_id`, `instance_id`, `service_id`, `plan_id`, `backend_resource_id`, `state` | Unique theo phạm vi định danh đã chọn; mọi truy vấn đều có điều kiện ownership. |
-| `service_binding` | `platform_id`, `tenant_id`, `instance_id`, `binding_id`, `secret_ref`, `state` | Binding phải thuộc đúng instance và tenant. |
-| `operation` | `operation_id`, `platform_id`, `tenant_id`, `instance_id`, `type`, `state`, `request_hash` | Có khóa chống xử lý lặp và lịch sử trạng thái. |
-| `tenant_entitlement` | `tenant_id`, `service_id`, `plan_id`, `quota` | Kiểm tra quyền và hạn mức trước khi cấp phát. |
+| `platform` | `platform_id`, `credential_ref`, `status` | Stable ID; credentials stored or referenced securely. |
+| `tenant` | `tenant_id`, `status`, `policy_ref` | Tenant has its own lifecycle and policies. |
+| `platform_tenant_mapping` | `platform_id`, `platform_scope_id`, `tenant_id` | Never unintentionally map one active scope to multiple tenants. |
+| `service_instance` | `platform_id`, `tenant_id`, `instance_id`, `service_id`, `plan_id`, `backend_resource_id`, `state` | Unique within the chosen identifier scope; every query includes ownership predicates. |
+| `service_binding` | `platform_id`, `tenant_id`, `instance_id`, `binding_id`, `secret_ref`, `state` | Binding must belong to the right instance and tenant. |
+| `operation` | `operation_id`, `platform_id`, `tenant_id`, `instance_id`, `type`, `state`, `request_hash` | Guard key against duplicate processing and state history. |
+| `tenant_entitlement` | `tenant_id`, `service_id`, `plan_id`, `quota` | Validate entitlements and quotas before provisioning. |
 
-Các trường trên là mô hình khái niệm, không phải schema bắt buộc của Spring Cloud Open Service Broker. Khi triển khai bằng SQL, nên dùng khóa ngoại và unique constraint để bảo vệ các quan hệ quan trọng ở cấp dữ liệu. Những truy vấn đọc, cập nhật hoặc xóa phải luôn mang tenant scope; không lấy một ID từ URL rồi truy vấn toàn cục mà bỏ qua quyền sở hữu.
+The fields above are a conceptual model, not a mandatory schema of Spring Cloud Open Service Broker. When implementing in SQL, use foreign keys and unique constraints to protect critical relationships at the data layer. Read, update, or delete queries must always carry tenant scope; never take an ID from the URL and query globally while bypassing ownership checks.
 
-### Lựa chọn mức độ cô lập
+### Choosing an Isolation Level
 
-| Mô hình | Ưu điểm | Đánh đổi |
+| Model | Advantages | Trade-offs |
 |---|---|---|
-| Chung database, chung schema, có `tenant_id` | Chi phí vận hành thấp, dễ tổng hợp và mở rộng ứng dụng. | Cần kỷ luật tenant scoping ở mọi truy vấn; một lỗi lọc có thể ảnh hưởng nhiều khách hàng. |
-| Chung database, schema riêng hoặc nhóm schema | Tăng mức tách biệt dữ liệu và có thể hỗ trợ tùy biến theo khách hàng. | Migration, connection pool và vận hành phức tạp hơn. |
-| Database riêng cho từng tenant | Ranh giới dữ liệu rõ, dễ đáp ứng yêu cầu cô lập cao. | Chi phí, quản lý kết nối, backup và nâng cấp tăng theo số tenant. |
-| Broker/control plane riêng cho tenant hoặc platform | Có thể tách credential, tải và miền lỗi. | Nhiều deployment, cấu hình và phiên bản cần quản lý. |
+| Shared database, shared schema, with `tenant_id` | Low operational cost, easy aggregation and application scaling. | Requires strict tenant-scoping discipline in every query; one filtering bug can affect multiple customers. |
+| Shared database, separate schemas or schema groups | Increases data separation and can support per-customer customization. | Migrations, connection pools, and operations are more complex. |
+| Dedicated database per tenant | Clear data boundary, easier to satisfy strict isolation requirements. | Cost, connection management, backups, and upgrades scale with tenant count. |
+| Dedicated broker/control plane per tenant or platform | Isolates credentials, load, and failure domains. | Multiple deployments, configurations, and versions to manage. |
 
-Không có một mô hình phù hợp cho mọi hệ thống. Broker SaaS với nhiều tenant nhỏ thường bắt đầu từ database dùng chung và tenant ID bắt buộc, sau đó bổ sung schema hoặc database riêng cho nhóm khách hàng có yêu cầu cao. Những tenant có tải lớn hoặc yêu cầu tuân thủ đặc biệt có thể được chuyển sang worker pool hay deployment riêng.
+No single model fits every system. A SaaS broker with many small tenants often starts with a shared database and mandatory tenant ID, then adds separate schemas or dedicated databases for customer tiers with higher requirements. Tenants with heavy traffic or special compliance needs can be routed to dedicated worker pools or deployments.
 
-## Catalog, service plan và chính sách theo tenant
+## Catalog, Service Plans, and Per-Tenant Policies
 
-Catalog là hợp đồng mô tả những dịch vụ và plan mà broker công bố. Khi phục vụ nhiều platform, catalog cần nhất quán về định danh và ý nghĩa. `service_id` hoặc `plan_id` không nên thay đổi ngẫu nhiên giữa các lần trả catalog, vì platform có thể lưu lại và sử dụng các ID đó trong những request vòng đời sau.
+The catalog is the contract describing the services and plans advertised by the broker. When serving multiple platforms, the catalog must remain consistent in identifiers and semantics. `service_id` or `plan_id` should not change arbitrarily across catalog responses, because platforms may cache and reuse those IDs in subsequent lifecycle requests.
 
-Broker có thể áp dụng chính sách khác nhau theo platform hoặc tenant:
+The broker can enforce different policies by platform or tenant:
 
-- Platform A được phép dùng PostgreSQL và Redis; Platform B chỉ được phép dùng PostgreSQL.
-- Tenant có gói cơ bản chỉ được provision plan `small`.
-- Tenant doanh nghiệp có thể được cấp plan hiệu năng cao hoặc quota lớn hơn.
-- Một platform có thể không hỗ trợ một tính năng hoặc kiểu binding nhất định.
+- Platform A is allowed to use PostgreSQL and Redis; Platform B is allowed only PostgreSQL.
+- Tenants on a basic tier can provision only the `small` plan.
+- Enterprise tenants can be granted high-performance plans or higher quotas.
+- One platform might not support a particular feature or binding type.
 
-Có hai cách phổ biến để biểu diễn chính sách catalog:
+There are two common ways to represent catalog policies:
 
-1. **Catalog chung:** trả cùng danh sách service/plan cho các platform, sau đó kiểm tra entitlement và capability ở thời điểm provision. Cách này đơn giản và ổn định, nhưng người dùng có thể nhìn thấy plan mà tenant của họ không được phép chọn.
-2. **Catalog theo phạm vi:** lọc danh sách dựa trên platform hoặc tenant đã xác thực. Cách này phản ánh quyền sử dụng rõ hơn, nhưng cần quản lý cache của platform và bảo đảm cùng một ID luôn có ý nghĩa ổn định.
+1. **Shared catalog:** return the same service/plan list to platforms, then enforce entitlements and capabilities at provision time. This is simple and stable, though users might see plans their tenant is not allowed to select.
+2. **Scoped catalog:** filter the list based on the authenticated platform or tenant. This reflects usage permissions more clearly, but requires managing platform caching and guaranteeing the same ID always retains stable semantics.
 
-Dù chọn cách nào, catalog không thay thế kiểm tra quyền khi thực hiện thao tác. Một client có thể gửi trực tiếp `service_id` và `plan_id`; broker phải kiểm tra lại entitlement, trạng thái tenant, quota và khả năng của platform trước khi provision hoặc update.
+Whichever approach is chosen, the catalog never replaces authorization checks during operations. A client could send `service_id` and `plan_id` directly; the broker must re-verify entitlement, tenant status, quota, and platform capabilities before provisioning or updating.
 
-Không tái sử dụng một `plan_id` cho hai cấu hình có ý nghĩa khác nhau theo cách khiến tài nguyên cũ bị diễn giải sai. Khi cần thay đổi cấu hình, hãy xác định rõ cách versioning, migration và khả năng tương thích của plan.
+Do not reuse a single `plan_id` for two semantically different configurations in a way that causes existing resources to be misinterpreted. When configuration changes are needed, clearly define plan versioning, migration, and compatibility rules.
 
-## Luồng provision trong môi trường multi-platform, multi-tenant
+## Provisioning Flow in a Multi-Platform, Multi-Tenant Environment
 
-Giả sử Cloud Foundry A và một nền tảng Kubernetes có controller tương thích cùng gọi một broker. Cả hai có nhiều tenant và đều muốn cấp PostgreSQL. Luồng provision nên được tổ chức như sau:
+Suppose Cloud Foundry A and a Kubernetes platform with a compatible controller both call the same broker. Both host multiple tenants and both want to provision PostgreSQL. The provisioning flow should be structured as follows:
 
-1. Ingress xác thực credential và xác định platform caller.
-2. OSB API layer kiểm tra cấu trúc request theo hợp đồng.
-3. Identity resolver kiểm tra context, tìm platform scope và ánh xạ sang tenant.
-4. Policy service kiểm tra service, plan, entitlement, quota và khả năng của platform.
-5. Orchestrator tạo hoặc tra cứu operation theo khóa idempotency trong phạm vi platform/tenant/instance.
-6. State store ghi nhận yêu cầu và trạng thái ban đầu. Nếu xử lý bất đồng bộ, công việc được đưa vào hàng đợi bền vững hoặc outbox.
-7. Backend adapter gọi hệ thống quản lý PostgreSQL bằng thông tin xác thực có phạm vi quyền phù hợp.
-8. Broker lưu `backend_resource_id`, trạng thái và operation result; phản hồi đồng bộ hoặc `202 Accepted` theo kết quả thực tế.
+1. Ingress authenticates credentials and identifies the calling platform.
+2. The OSB API layer validates request structure against the contract.
+3. The identity resolver inspects context, locates the platform scope, and maps it to a tenant.
+4. The policy service validates the service, plan, entitlement, quota, and platform capabilities.
+5. The orchestrator creates or looks up an operation by idempotency key scoped to platform/tenant/instance.
+6. The state store records the request and initial state. If processed asynchronously, work is placed into a durable queue or outbox.
+7. The backend adapter calls the PostgreSQL management system using appropriately scoped credentials.
+8. The broker stores `backend_resource_id`, state, and operation outcome; it responds synchronously or returns `202 Accepted` according to actual progress.
 
 ```mermaid
 sequenceDiagram
@@ -236,30 +236,30 @@ sequenceDiagram
     participant B as Backend Service
 
     P->>G: PUT service_instances/{instance_id}
-    G->>G: Xác thực platform principal
+    G->>G: Authenticate platform principal
     G->>O: Request + authenticated platform identity
-    O->>T: Resolve context và kiểm tra plan/quota
+    O->>T: Resolve context and validate plan/quota
     T-->>O: platform_id, tenant_id, policy
-    O->>D: Tìm idempotency record / ghi operation pending
-    D-->>O: Operation được ghi nhận
+    O->>D: Find idempotency record / write pending operation
+    D-->>O: Operation recorded
     O-->>P: 202 Accepted + operation token
-    W->>D: Nhận operation cần xử lý
-    W->>B: Tạo tài nguyên bằng idempotency key
+    W->>D: Claim pending operation
+    W->>B: Create resource with idempotency key
     B-->>W: Backend resource ID
-    W->>D: Lưu resource ID và trạng thái succeeded
+    W->>D: Save resource ID and succeeded state
     P->>O: GET last_operation
-    O->>D: Đọc trạng thái trong đúng tenant scope
+    O->>D: Read state within right tenant scope
     D-->>O: succeeded
-    O-->>P: Trạng thái hoàn tất
+    O-->>P: Completion status
 ```
 
-Nếu thao tác hoàn tất ngay và nền tảng cho phép xử lý đồng bộ, broker có thể trả phản hồi đồng bộ phù hợp với OSB API. Nếu đã trả `202 Accepted`, broker cần duy trì trạng thái operation đủ lâu để platform truy vấn và không được báo thành công trước khi backend hoàn tất.
+If the operation completes immediately and the platform permits synchronous processing, the broker can return a synchronous response per the OSB API. If `202 Accepted` has been returned, the broker must retain operation state long enough for the platform to poll and must not report success before the backend finishes.
 
-## Idempotency, trạng thái và xử lý bất đồng bộ
+## Idempotency, State, and Asynchronous Processing
 
-Trong môi trường nhiều platform, retry có thể xuất phát từ timeout của platform, gateway, broker hoặc backend. Vì vậy, khóa chống lặp phải được xác định theo phạm vi tài nguyên và thao tác, không dùng một khóa toàn cục có thể va chạm giữa tenant.
+In a multi-platform environment, retries can stem from timeouts at the platform, gateway, broker, or backend. Therefore, deduplication keys must be scoped to the resource and operation rather than using a global key that could collide across tenants.
 
-Một khóa logic tham khảo:
+A reference logical key:
 
 ```text
 idempotency_key = hash(
@@ -272,118 +272,118 @@ idempotency_key = hash(
 )
 ```
 
-`request_fingerprint` giúp phân biệt việc gửi lại cùng yêu cầu với việc dùng lại cùng ID nhưng thay đổi nội dung. Nếu khóa đã tồn tại:
+`request_fingerprint` distinguishes resending the same request from reusing the same ID with altered content. If the key already exists:
 
-- Cùng fingerprint và thao tác đang chạy: trả thông tin operation hiện có theo quy tắc API.
-- Cùng fingerprint và thao tác đã hoàn tất: trả kết quả đã lưu, tránh tạo tài nguyên mới.
-- Cùng định danh nhưng fingerprint khác: xử lý như xung đột theo quy tắc broker/API; không âm thầm chạy thêm một thao tác tạo tài nguyên.
+- Same fingerprint and operation in progress: return the existing operation details per API rules.
+- Same fingerprint and operation completed: return the stored result, avoiding creating a new resource.
+- Same identifier but different fingerprint: handle as a conflict per broker/API rules; never silently trigger another resource creation.
 
-Đối với công việc bất đồng bộ, nên ghi trạng thái operation và thông điệp công việc theo cách tránh trường hợp database đã ghi `PENDING` nhưng message không bao giờ được gửi. Mẫu transactional outbox là một lựa chọn: transaction ghi operation và outbox event; publisher chuyển event sang queue; worker xử lý và cập nhật kết quả. Worker vẫn phải idempotent vì queue có thể giao lại message.
+For asynchronous work, persist operation state and job messages in a way that avoids cases where the database records `PENDING` yet the message is never sent. The transactional outbox pattern is one option: the transaction writes both the operation and outbox event; a publisher forwards the event to a queue; a worker processes it and updates the outcome. Workers must still be idempotent because queues can redeliver messages.
 
-Trạng thái có thể được mô hình hóa bằng các bước như `PENDING`, `IN_PROGRESS`, `SUCCEEDED` và `FAILED`. Chuyển trạng thái cần được kiểm soát bằng transaction hoặc optimistic locking để hai worker không cùng hoàn tất một operation theo cách gây sai lệch. Các lần retry cần có giới hạn, backoff và điều kiện dừng; không retry vô hạn những lỗi cấu hình hoặc lỗi quyền.
+States can be modeled through steps such as `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, and `FAILED`. State transitions must be guarded by transactions or optimistic locking so two workers cannot concurrently complete the same operation in conflicting ways. Retries need attempt limits, backoff, and stop conditions; never retry configuration or permission errors indefinitely.
 
-## Binding và bảo vệ bí mật theo tenant
+## Binding and Tenant-Scoped Secret Protection
 
-Binding thường phát hành thông tin để một consumer kết nối tới service instance. Với multi-tenant, mỗi binding phải gắn với platform, tenant, instance và consumer tương ứng. Nếu backend hỗ trợ credential riêng cho từng binding, broker nên ưu tiên cách này để có thể thu hồi một consumer mà không làm gián đoạn các consumer khác.
+Bindings typically issue details for a consumer to connect to a service instance. For multi-tenancy, each binding must be tied to the corresponding platform, tenant, instance, and consumer. If the backend supports distinct credentials per binding, the broker should prefer that approach so one consumer can be revoked without disrupting other consumers.
 
-Thông tin nhạy cảm như password, token, certificate hoặc private key cần được lưu trong secret manager hoặc kho mã hóa chuyên dụng. State store chỉ lưu `secret_ref` và metadata cần thiết. Broker chỉ trả bí mật cho caller đã xác thực và được quyền trên binding tương ứng; log, trace và audit không ghi giá trị bí mật.
+Sensitive data such as passwords, tokens, certificates, or private keys must be stored in a secret manager or dedicated encrypted store. The state store persists only `secret_ref` and required metadata. The broker returns secrets only to authenticated callers authorized for that binding; logs, traces, and audits must never record secret values.
 
-Khi unbind, broker thu hồi credential hoặc quyền của binding đó. Khi deprovision, broker kiểm tra vòng đời binding và chính sách thu hồi tài nguyên trước khi xóa backend resource. Mọi thao tác phải kiểm tra ownership để một tenant không thể dùng `binding_id` hoặc `instance_id` của tenant khác để truy xuất hay thu hồi dữ liệu.
+Upon unbind, the broker revokes that binding's credentials or permissions. Upon deprovision, the broker checks binding lifecycles and resource retention policies before deleting the backend resource. Every operation must enforce ownership checks so one tenant cannot use another tenant's `binding_id` or `instance_id` to retrieve or revoke data.
 
-## Update, deprovision và bù trừ lỗi
+## Update, Deprovision, and Error Compensation
 
-Update có thể thay đổi plan, tham số hoặc cấu hình tài nguyên. Broker cần xác thực lại quyền và quota của tenant, kiểm tra khả năng chuyển đổi giữa plan cũ và mới, rồi điều phối adapter thực hiện thay đổi. Không nên cập nhật metadata plan trong state store trước khi backend xác nhận thành công, trừ khi có mô hình trạng thái chuyển tiếp và cơ chế phục hồi rõ ràng.
+Updates may modify plans, parameters, or resource configurations. The broker must re-verify tenant permissions and quotas, validate transition eligibility between old and new plans, and coordinate the adapter to apply changes. Do not update plan metadata in the state store before the backend confirms success, unless a clear transitional state model and recovery mechanism are in place.
 
-Deprovision cần xác nhận tài nguyên thuộc đúng platform và tenant. Broker nên xử lý yêu cầu lặp an toàn, xác định trạng thái binding, áp dụng chính sách retention/backup nếu có và ghi nhận kết quả thu hồi. Nếu backend đã xóa tài nguyên nhưng broker bị mất kết nối trước khi lưu kết quả, lần retry sau phải đối soát được tài nguyên đã biến mất và hoàn tất trạng thái mà không tạo hành động phụ ngoài ý muốn.
+Deprovision must confirm the resource belongs to the right platform and tenant. The broker should handle repeated requests safely, check binding status, apply retention/backup policies if any, and record the reclamation outcome. If the backend already deleted the resource before the broker lost connection prior to saving the result, the next retry must reconcile that the resource is gone and finalize state without unintended side effects.
 
-Một workflow gồm nhiều hệ thống không thể luôn được bảo vệ bằng một transaction ACID duy nhất. Có thể dùng saga hoặc các bước bù trừ. Ví dụ, nếu tạo database thành công nhưng không thể tạo user binding, broker có thể retry bước tạo user; nếu chính sách yêu cầu hủy toàn bộ provision, broker thực hiện hành động bù để xóa database và ghi nhận kết quả. Quyết định bù trừ phải phù hợp với tính chất dữ liệu và hợp đồng dịch vụ.
+A workflow spanning multiple systems cannot always be protected by a single ACID transaction. Sagas or compensating steps can be used. For example, if creating a database succeeds but creating a binding user fails, the broker can retry user creation; if policy requires aborting the entire provision, the broker runs a compensating action to delete the database and records the outcome. Compensation decisions must match the nature of the data and service contract.
 
-## Tích hợp nhiều platform và nhiều backend
+## Integrating Multiple Platforms and Multiple Backends
 
-OSB API tạo một ranh giới giao tiếp chung, nhưng mỗi platform có thể có cách đăng ký broker, xác thực, cung cấp context và xử lý capability riêng. Broker nên đặt logic đặc thù vào các adapter hoặc resolver nhỏ, sau đó chuyển về mô hình nghiệp vụ chuẩn hóa.
+The OSB API establishes a common communication boundary, yet each platform may have its own way of registering brokers, authenticating, supplying context, and handling capabilities. The broker should place platform-specific logic into small adapters or resolvers, then convert into a normalized business model.
 
-Tương tự, backend adapter che giấu cách tạo tài nguyên ở từng nhà cung cấp. Lifecycle orchestrator chỉ làm việc với các thao tác nghiệp vụ như `provision`, `bind`, `update` và `deprovision`; adapter chịu trách nhiệm gọi API cụ thể, chuyển đổi lỗi và ánh xạ ID tài nguyên.
+Similarly, backend adapters hide how resources are created on each provider. The lifecycle orchestrator works only with business operations such as `provision`, `bind`, `update`, and `deprovision`; adapters take responsibility for calling specific APIs, translating errors, and mapping resource IDs.
 
-| Ranh giới | Trách nhiệm adapter | Điều không nên để rò rỉ vào lõi nghiệp vụ |
+| Boundary | Adapter responsibility | What must not leak into business core |
 |---|---|---|
-| Platform adapter/resolver | Xác thực hoặc diễn giải danh tính platform, chuẩn hóa context và capability. | Tên trường organization/namespace riêng của một platform. |
-| Backend adapter | Tạo, cập nhật, truy vấn và xóa tài nguyên; chuyển đổi lỗi nhà cung cấp. | URL API, payload và mã lỗi riêng của nhà cung cấp. |
-| Secret adapter | Tạo, đọc tham chiếu và thu hồi bí mật. | Cách gọi API của secret manager cụ thể. |
-| Queue adapter | Đưa operation vào hàng đợi và nhận kết quả xử lý. | Chi tiết giao thức của message broker. |
+| Platform adapter/resolver | Authenticate or interpret platform identity, normalize context and capabilities. | Platform-specific organization/namespace field names. |
+| Backend adapter | Create, update, query, and delete resources; translate provider errors. | Provider-specific API URLs, payloads, and error codes. |
+| Secret adapter | Create, read references, and revoke secrets. | Specific secret manager API calls. |
+| Queue adapter | Enqueue operations and receive processing outcomes. | Message broker protocol details. |
 
-Trong môi trường Kubernetes, một thành phần service catalog/controller hoặc adapter tương thích có thể đóng vai trò client OSB API. Kubernetes core không tự động cung cấp toàn bộ hành vi của một nền tảng OSB. Khi tích hợp, cần xác định thành phần nào gửi request, danh tính platform được xác thực ra sao và tenant scope được ánh xạ từ cluster/namespace/project như thế nào.
+In a Kubernetes environment, a compatible service catalog/controller or adapter component can act as the OSB API client. Kubernetes core does not automatically provide all behaviors of an OSB platform. When integrating, define which component sends requests, how platform identity is authenticated, and how tenant scope is mapped from cluster/namespace/project.
 
-## Các mô hình triển khai
+## Deployment Models
 
-Có thể chọn một trong ba hướng triển khai chính hoặc kết hợp chúng:
+One of three primary deployment patterns—or a combination of them—can be chosen:
 
-| Mô hình | Khi phù hợp | Lưu ý vận hành |
+| Model | When suitable | Operational notes |
 |---|---|---|
-| Một broker endpoint dùng chung | Nhiều platform và tenant có chính sách tương tự, số lượng request vừa phải. | Credential phải phân biệt được platform; tenant isolation cần được kiểm tra xuyên suốt. |
-| Một control plane chung, worker pool tách theo platform hoặc nhóm tenant | Có backend khác nhau, tải không đồng đều hoặc cần giới hạn ảnh hưởng khi một backend chậm. | Cần định tuyến job, quản lý queue và theo dõi trạng thái tập trung. |
-| Deployment broker riêng theo platform/nhóm tenant | Có yêu cầu mạng, credential, tuân thủ hoặc miền lỗi riêng. | Cần quản lý phiên bản, catalog và migration nhất quán giữa các deployment. |
+| Single shared broker endpoint | Multiple platforms and tenants share similar policies with moderate request volume. | Credentials must distinguish platforms; tenant isolation must be verified end-to-end. |
+| Shared control plane, worker pools split by platform or tenant group | Heterogeneous backends, uneven load, or need to contain blast radius when one backend is slow. | Requires job routing, queue management, and centralized state tracking. |
+| Dedicated broker deployment per platform/tenant group | Distinct networking, credential, compliance, or fault-domain requirements. | Requires consistent version, catalog, and migration management across deployments. |
 
-Một cách mở rộng thực tế là bắt đầu với một ứng dụng broker stateless chạy nhiều replica, một state store bền vững và worker bất đồng bộ. Khi tải tăng, tách worker theo backend hoặc platform để một nhà cung cấp chậm không làm nghẽn toàn bộ hệ thống. Những tenant có yêu cầu cô lập cao có thể được định tuyến sang worker pool hoặc deployment riêng nhưng vẫn dùng cùng mô hình nghiệp vụ và hợp đồng OSB API.
+A practical scaling path is starting with a stateless broker application running multiple replicas, a durable state store, and asynchronous workers. As load grows, split workers by backend or platform so one slow provider does not stall the entire system. Tenants with strict isolation requirements can be routed to dedicated worker pools or deployments while continuing to share the same business model and OSB API contract.
 
-## Bảo mật và kiểm soát vận hành
+## Security and Operational Controls
 
-Thiết kế multi-tenant làm tăng hậu quả của lỗi phân quyền. Vì vậy, kiểm soát bảo mật cần được đặt tại nhiều lớp:
+Multi-tenant design amplifies the impact of authorization bugs. Security controls must therefore be enforced across multiple layers:
 
-- **Xác thực platform:** dùng TLS, credential riêng hoặc cơ chế xác thực tương đương; có quy trình xoay vòng và thu hồi credential.
-- **Phân quyền tenant:** lấy tenant từ ánh xạ đã xác minh; kiểm tra ownership trên catalog, instance, binding và operation.
-- **Cô lập backend:** dùng tài khoản dịch vụ hoặc credential có quyền tối thiểu; nếu có thể, tách credential theo tenant hoặc theo nhóm tài nguyên.
-- **Bảo vệ bí mật:** lưu secret trong secret manager, mã hóa khi truyền và lưu, che dữ liệu trong log và trace.
-- **Quota và rate limit:** giới hạn theo platform, tenant và loại thao tác để một khách hàng không chiếm hết tài nguyên chung.
-- **Audit:** ghi lại caller, platform, tenant, resource ID, operation, thời điểm và kết quả; không ghi password hay token.
-- **Kiểm soát truy cập quản trị:** thao tác hỗ trợ tenant phải có phân quyền, lý do và dấu vết audit rõ ràng.
+- **Platform authentication:** use TLS, dedicated credentials, or equivalent authentication; maintain credential rotation and revocation workflows.
+- **Tenant authorization:** derive tenant from verified mappings; enforce ownership checks on catalogs, instances, bindings, and operations.
+- **Backend isolation:** use service accounts or credentials with least privilege; when possible, isolate credentials per tenant or resource group.
+- **Secret protection:** store secrets in a secret manager, encrypt in transit and at rest, and mask data in logs and traces.
+- **Quotas and rate limits:** enforce limits per platform, tenant, and operation type so one customer cannot exhaust shared capacity.
+- **Audit:** record caller, platform, tenant, resource ID, operation, timestamp, and outcome; never log passwords or tokens.
+- **Administrative access control:** tenant support operations must require explicit authorization, justification, and clear audit trails.
 
-Metric và trace nên gắn nhãn platform/tenant bằng ID nội bộ đã chuẩn hóa, đồng thời tránh đưa dữ liệu cá nhân hoặc bí mật vào nhãn có cardinality cao. Cần theo dõi số lượng operation đang chờ, thời gian provision/update/deprovision, tỷ lệ lỗi theo backend và tenant, số lần retry, quota gần chạm ngưỡng và độ trễ của state store.
+Metrics and traces should tag platform/tenant using normalized internal IDs while avoiding placing personal data or secrets into high-cardinality labels. Monitor pending operation counts, provision/update/deprovision durations, error rates by backend and tenant, retry counts, quotas nearing thresholds, and state store latency.
 
-## Ví dụ tổng hợp
+## End-to-End Example
 
-Giả sử broker phục vụ hai platform:
+Suppose a broker serves two platforms:
 
-- `cf-prod` có tenant `tenant-a` và `tenant-b`.
-- `k8s-prod` có namespace của `tenant-a` và `tenant-c`, được ánh xạ bằng một controller OSB tương thích.
+- `cf-prod` has tenants `tenant-a` and `tenant-b`.
+- `k8s-prod` has namespaces for `tenant-a` and `tenant-c`, mapped by a compatible OSB controller.
 
-Tenant A sử dụng PostgreSQL plan `standard` từ cả hai platform. Tenant B chỉ được phép dùng plan `small`. Tenant C được phép dùng Redis nhưng chưa có entitlement cho PostgreSQL.
+Tenant A uses PostgreSQL on the `standard` plan from both platforms. Tenant B is allowed only the `small` plan. Tenant C is allowed Redis but has no entitlement for PostgreSQL.
 
-Khi có request provision:
+When a provision request arrives:
 
-1. Request từ `cf-prod` được xác thực bằng credential của platform đó.
-2. Context organization/space được kiểm tra và ánh xạ thành `tenant-a`.
-3. Broker xác nhận tenant A được dùng PostgreSQL `standard`.
-4. Broker tạo instance record với phạm vi `cf-prod + tenant-a + instance_id`.
-5. Adapter tạo database trên backend và lưu `backend_resource_id`.
+1. A request from `cf-prod` is authenticated using that platform's credentials.
+2. The organization/space context is validated and mapped to `tenant-a`.
+3. The broker confirms tenant A is permitted to use PostgreSQL `standard`.
+4. The broker creates an instance record scoped to `cf-prod + tenant-a + instance_id`.
+5. The adapter creates the database on the backend and saves `backend_resource_id`.
 
-Khi controller từ `k8s-prod` gửi một request có cùng chuỗi `instance_id`, broker vẫn xử lý trong phạm vi `k8s-prod + tenant-a + instance_id`. Hai request không tự động trỏ đến cùng một tài nguyên. Nếu nghiệp vụ muốn chia sẻ một database giữa hai platform, cần một quy trình chia sẻ ownership và binding được thiết kế rõ ràng.
+When the controller from `k8s-prod` sends a request with the same `instance_id` string, the broker still processes it within the `k8s-prod + tenant-a + instance_id` scope. The two requests do not automatically point to the same resource. If the business requires sharing one database across two platforms, an explicit ownership-sharing and binding workflow must be designed.
 
-Nếu tenant B gửi plan `standard`, broker từ chối theo entitlement dù plan đó xuất hiện trong catalog chung. Nếu tenant C gửi request PostgreSQL, broker từ chối vì tenant chưa được cấp quyền. Các quyết định này được thực hiện sau khi xác thực platform và phân giải tenant, tránh để caller tự chọn tenant bằng cách thay đổi payload.
+If tenant B sends the `standard` plan, the broker rejects it per entitlements even though that plan appears in the shared catalog. If tenant C sends a PostgreSQL request, the broker rejects it because the tenant lacks entitlement. These decisions happen after platform authentication and tenant resolution, preventing callers from choosing a tenant by altering the payload.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Pitfalls
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 |---|---|---|
-| Dùng `instance_id` làm khóa toàn cục | Hai platform hoặc tenant có thể va chạm ID. | Dùng khóa theo platform/tenant scope và unique constraint tương ứng. |
-| Tin trực tiếp `tenant_id` trong request | Caller có thể giả mạo tenant khác. | Phân giải từ principal đã xác thực và mapping được quản trị. |
-| Chỉ lọc tenant ở catalog | Request provision trực tiếp có thể vượt quyền. | Kiểm tra entitlement ở mọi thao tác vòng đời. |
-| Lưu credential trong bảng instance hoặc log | Tăng nguy cơ lộ bí mật và khó xoay vòng. | Lưu secret riêng, state store chỉ giữ tham chiếu. |
-| Dùng chung credential cho mọi platform | Khó xác định nguồn gọi và thu hồi riêng. | Credential riêng hoặc gateway identity có xác thực. |
-| Retry lệnh tạo backend một cách mù quáng | Có thể tạo tài nguyên trùng hoặc tính phí lặp. | Idempotency key, đối soát và retry có điều kiện. |
-| Để logic platform/backend nằm trong handler | Khó thêm platform, khó kiểm thử và dễ sai khác hành vi. | Tách resolver và adapter với hợp đồng nội bộ ổn định. |
-| Dùng chung worker không giới hạn | Một tenant hoặc backend chậm gây nghẽn toàn hệ thống. | Quota, concurrency limit, queue và worker pool theo phạm vi. |
+| Using `instance_id` as a global key | Two platforms or tenants can collide on IDs. | Use keys scoped by platform/tenant and matching unique constraints. |
+| Trusting `tenant_id` directly in requests | Callers can impersonate another tenant. | Resolve from authenticated principal and governed mappings. |
+| Filtering tenants only in the catalog | Direct provision requests can bypass permissions. | Enforce entitlements on every lifecycle operation. |
+| Storing credentials in instance tables or logs | Increases secret leakage risk and complicates rotation. | Store secrets separately; state store holds only references. |
+| Sharing one credential across all platforms | Difficult to identify caller origin and revoke individually. | Per-platform credentials or authenticated gateway identity. |
+| Retrying backend creation commands blindly | Can create duplicate resources or double billing. | Idempotency keys, reconciliation, and conditional retries. |
+| Leaving platform/backend logic in handlers | Hard to add platforms, hard to test, prone to inconsistent behavior. | Separate resolvers and adapters behind stable internal contracts. |
+| Sharing unbounded worker pools | One slow tenant or backend stalls the entire system. | Scoped quotas, concurrency limits, queues, and worker pools. |
 
-## Checklist thiết kế trước khi triển khai
+## Pre-Deployment Design Checklist
 
-- [ ] Mỗi platform có danh tính xác thực và quy trình xoay vòng credential.
-- [ ] Có quy tắc ánh xạ platform scope sang tenant nội bộ và xử lý context không hợp lệ.
-- [ ] Mọi service instance, binding và operation đều có thông tin ownership.
-- [ ] Khóa định danh và unique constraint ngăn va chạm giữa platform/tenant.
-- [ ] Catalog, plan, entitlement và quota có định danh ổn định và được kiểm tra tại thời điểm thực thi.
-- [ ] Provision, update, bind, unbind và deprovision hỗ trợ retry an toàn.
-- [ ] Operation bất đồng bộ được lưu bền vững và có thể phục hồi sau khi worker khởi động lại.
-- [ ] Bí mật được lưu ngoài log và có cơ chế thu hồi theo binding/tenant.
-- [ ] Backend adapter có timeout, giới hạn retry và cách đối soát trạng thái.
-- [ ] Metric, trace, audit và cảnh báo có thể phân tích theo platform, tenant và backend.
+- [ ] Every platform has an authenticated identity and credential rotation workflow.
+- [ ] Rules exist to map platform scope to internal tenant and handle invalid context.
+- [ ] Every service instance, binding, and operation carries ownership metadata.
+- [ ] Identifier keys and unique constraints prevent collisions across platforms/tenants.
+- [ ] Catalog, plans, entitlements, and quotas have stable identifiers and are checked at execution time.
+- [ ] Provision, update, bind, unbind, and deprovision support safe retries.
+- [ ] Asynchronous operations are persisted durably and can recover after worker restarts.
+- [ ] Secrets are kept out of logs and support per-binding/per-tenant revocation.
+- [ ] Backend adapters implement timeouts, retry limits, and state reconciliation.
+- [ ] Metrics, traces, audits, and alerts can be sliced by platform, tenant, and backend.
 
-Thiết kế broker phục vụ nhiều nền tảng và nhiều khách hàng thành công khi mỗi request được gắn với một platform đã xác thực, một tenant đã phân giải và một phạm vi tài nguyên rõ ràng. Trên nền tảng đó, Spring Cloud Open Service Broker xử lý hợp đồng OSB API, còn các thành phần policy, state store, orchestrator và adapter đảm bảo vòng đời dịch vụ được thực hiện nhất quán, an toàn và có thể mở rộng.
+Designing a broker for multiple platforms and multiple customers succeeds when every request is bound to an authenticated platform, a resolved tenant, and an explicit resource scope. On that foundation, Spring Cloud Open Service Broker handles the OSB API contract, while policy, state store, orchestrator, and adapter components ensure service lifecycles execute consistently, securely, and scalably.

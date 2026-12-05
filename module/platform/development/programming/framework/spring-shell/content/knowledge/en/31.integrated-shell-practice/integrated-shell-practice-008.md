@@ -1,12 +1,12 @@
-# Cung cấp cả đầu ra cho người đọc và đầu ra cho script
+# Providing Both Human-Readable Output and Script-Friendly Output
 
-Một CLI tốt cần phục vụ hai cách sử dụng. Người vận hành muốn xem bảng gọn, dễ quét trên terminal; script hoặc pipeline cần dữ liệu có cấu trúc, ổn định và không chứa ký tự trang trí. Ta có thể đáp ứng cả hai bằng một command, miễn là tách dữ liệu khỏi cách trình bày và công bố rõ định dạng đầu ra.
+A good CLI should serve two distinct usage patterns. Operators want compact, easy-to-scan tables in the terminal; scripts and pipelines need structured, stable data free of decorative characters. You can support both from a single command as long as you separate data from presentation and declare a clear output format contract.
 
-Bài thực hành xây dựng command `catalog list` cho ứng dụng Spring Shell. Command đọc cùng một danh sách mặt hàng rồi trả về bảng terminal, JSON hoặc CSV theo option `--format`. Bài dùng Spring Shell 3.3.x, Spring Boot 3.x và JDK 17+; phần cuối nêu điểm cần đổi khi chuyển sang Spring Shell 4.
+This practice exercise builds the `catalog list` command for a Spring Shell application. The command reads a single list of items and returns a terminal table, JSON, or CSV based on the `--format` option. It uses Spring Shell 3.3.x, Spring Boot 3.x, and JDK 17+; the final section highlights what changes when migrating to Spring Shell 4.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcome
 
-Sau khi hoàn thành, người dùng có thể chạy command theo ba cách:
+Once finished, users can invoke the command in three ways:
 
 ```text
 catalog list
@@ -14,19 +14,19 @@ catalog list --format=json
 catalog list --format=csv
 ```
 
-Khi chạy trong REPL, định dạng mặc định là bảng:
+When running in the REPL, the default format is a table:
 
 ```text
-┌────┬───────────────┬──────────┬───────────┐
-│ ID │ Tên           │ Trạng thái│ Số lượng  │
-├────┼───────────────┼──────────┼───────────┤
-│ 42 │ Keyboard      │ ACTIVE   │ 18        │
-│ 57 │ Monitor       │ ACTIVE   │ 6         │
-│ 63 │ USB-C Hub     │ PAUSED   │ 0         │
-└────┴───────────────┴──────────┴───────────┘
+┌────┬───────────────┬──────────┬──────────┐
+│ ID │ Name          │ Status   │ Quantity │
+├────┼───────────────┼──────────┼──────────┤
+│ 42 │ Keyboard      │ ACTIVE   │ 18       │
+│ 57 │ Monitor       │ ACTIVE   │ 6        │
+│ 63 │ USB-C Hub     │ PAUSED   │ 0        │
+└────┴───────────────┴──────────┴──────────┘
 ```
 
-Khi chạy cho script, chọn JSON:
+When running for scripts, choose JSON:
 
 ```json
 [
@@ -51,7 +51,7 @@ Khi chạy cho script, chọn JSON:
 ]
 ```
 
-Hoặc CSV:
+Or CSV:
 
 ```csv
 id,name,status,quantity
@@ -60,28 +60,28 @@ id,name,status,quantity
 63,USB-C Hub,PAUSED,0
 ```
 
-Một nguồn dữ liệu, ba cách biểu diễn. Script không phải phân tích đường viền ASCII hoặc căn lề của bảng.
+One data source, three representations. Scripts never have to parse ASCII borders or table alignment.
 
-## 2. Phác thảo kiến trúc
+## 2. Architecture Outline
 
-Tách trách nhiệm thành các phần nhỏ:
+Separate responsibilities into small components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `CatalogService` | Lấy danh sách mặt hàng và áp dụng quy tắc nghiệp vụ |
-| `CatalogItem` | DTO có kiểu, làm hợp đồng dữ liệu đầu ra |
-| `CatalogOutputFormatter` | Chuyển DTO thành Table, JSON hoặc CSV |
-| `CatalogCommands` | Nhận option, chọn định dạng và trả kết quả cho Spring Shell |
-| Result handlers | Render kết quả command ra console |
-| Exception resolver | Chuyển lỗi định dạng thành thông báo và exit code |
+| `CatalogService` | Fetches the item list and applies business rules |
+| `CatalogItem` | Typed DTO acting as the output data contract |
+| `CatalogOutputFormatter` | Converts DTOs into Table, JSON, or CSV |
+| `CatalogCommands` | Reads options, selects format, and returns the result to Spring Shell |
+| Result handlers | Render command results to the console |
+| Exception resolver | Translates format errors into messages and exit codes |
 
-Command không tự truy vấn dữ liệu ba lần. Nó gọi service một lần, sau đó chọn formatter. Khi đổi kiểu bảng hoặc schema JSON, logic truy vấn vẫn giữ nguyên.
+The command does not query data three separate times. It calls the service once and then chooses a formatter. When changing the table layout or JSON schema, the querying logic stays intact.
 
-## 3. Dependency và phạm vi phiên bản
+## 3. Dependencies and Version Scope
 
-Ví dụ dùng Spring Shell 3.3.x. Ứng dụng cần starter Spring Shell, module bảng và Jackson. Quản lý phiên bản qua Spring Boot parent hoặc BOM để các thư viện Jackson tương thích với nhau.
+The example uses Spring Shell 3.3.x. The application needs the Spring Shell starter, the table module, and Jackson. Manage versions through the Spring Boot parent or BOM so Jackson libraries remain mutually compatible.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -107,13 +107,13 @@ Ví dụ Maven:
 </dependencies>
 ```
 
-`spring-shell-table` cung cấp API `TableModel` và `TableBuilder` của Spring Shell 3.3. `jackson-dataformat-csv` bổ sung serializer CSV; phiên bản Jackson cần được quản lý đồng bộ với dependency management của Spring Boot.
+`spring-shell-table` provides Spring Shell 3.3's `TableModel` and `TableBuilder` APIs. `jackson-dataformat-csv` adds the CSV serializer; Jackson versions should be managed in sync with Spring Boot's dependency management.
 
-Nếu chỉ cần JSON, có thể bỏ dependency CSV và nhánh `csv`. Không nên tự ghim một phiên bản Jackson khác với phiên bản mà BOM của ứng dụng đang quản lý.
+If you only need JSON, you can omit the CSV dependency and the `csv` branch. Avoid pinning a Jackson version that differs from the one managed by the application's BOM.
 
-## 4. Khai báo DTO và nguồn dữ liệu
+## 4. Declaring the DTO and Data Source
 
-Dùng một DTO có kiểu cho cả ba định dạng:
+Use a single typed DTO across all three formats:
 
 ```java
 public record CatalogItem(
@@ -125,7 +125,7 @@ public record CatalogItem(
 }
 ```
 
-Service trả về cùng danh sách cho mọi cách trình bày:
+The service returns the same list for every presentation format:
 
 ```java
 import java.util.List;
@@ -145,13 +145,13 @@ public class CatalogService {
 }
 ```
 
-Trong ứng dụng thực tế, `findAll()` có thể đọc từ database hoặc API. Service nên trả về dữ liệu đã được lọc và sắp xếp theo quy tắc nghiệp vụ; formatter chỉ quyết định cách hiển thị.
+In a real application, `findAll()` can read from a database or API. The service should return data already filtered and sorted according to business rules; the formatter only decides how to display it.
 
-Không đưa ký tự đường viền, mã màu ANSI hoặc khoảng trắng căn lề vào DTO. `quantity` vẫn là số nguyên để JSON giữ kiểu number; bảng có thể chuyển nó thành văn bản khi render.
+Do not place border characters, ANSI color codes, or padding whitespace into the DTO. `quantity` stays an integer so JSON preserves the number type; the table can convert it to text when rendering.
 
-## 5. Tạo formatter cho bảng terminal
+## 5. Creating the Terminal Table Formatter
 
-Spring Shell 3.3 có API bảng trong package `org.springframework.shell.table`. `TableModelBuilder` mô tả hàng và cột; `TableBuilder` tạo đối tượng `Table` để result handler render.
+Spring Shell 3.3 provides its table API in the `org.springframework.shell.table` package. `TableModelBuilder` describes rows and columns; `TableBuilder` creates the `Table` object for the result handler to render.
 
 ```java
 import java.util.List;
@@ -171,14 +171,14 @@ public class CatalogOutputFormatter {
 
         model.addRow()
             .addValue("ID")
-            .addValue("Tên")
-            .addValue("Trạng thái")
-            .addValue("Số lượng");
+            .addValue("Name")
+            .addValue("Status")
+            .addValue("Quantity");
 
         if (items.isEmpty()) {
             model.addRow()
                 .addValue("—")
-                .addValue("Không có dữ liệu")
+                .addValue("No data")
                 .addValue("—")
                 .addValue("0");
         }
@@ -199,15 +199,15 @@ public class CatalogOutputFormatter {
 }
 ```
 
-Hàng đầu tiên là tiêu đề; mỗi mặt hàng tạo thành một hàng tiếp theo. `addHeaderBorder(...)` tạo đường viền ngoài và đường phân cách phần tiêu đề.
+The first row is the header; each item forms a subsequent row. `addHeaderBorder(...)` draws the outer border and the header divider line.
 
-Khi command trả về `Table`, result handler tương ứng của Spring Shell có thể render theo chiều rộng terminal. Trong unit test, có thể gọi `table.render(80)` để cố định chiều rộng khi so sánh output.
+When the command returns a `Table`, Spring Shell's matching result handler can render it according to terminal width. In unit tests, you can call `table.render(80)` to fix the width when comparing output.
 
-Bảng được thiết kế để người đọc terminal quét nhanh. Không dùng nó làm định dạng dữ liệu cho chương trình khác.
+The table is designed for human terminal scanning. Do not use it as a data format for another program.
 
-## 6. Thêm bộ xuất JSON
+## 6. Adding the JSON Exporter
 
-Spring Boot cung cấp `ObjectMapper` đã được cấu hình theo dependency của ứng dụng. Inject mapper thay vì tạo một mapper mới ở mỗi lần chạy command:
+Spring Boot provides a preconfigured `ObjectMapper` tailored to the application's dependencies. Inject the mapper instead of creating a new one on every command invocation:
 
 ```java
 import java.util.List;
@@ -234,13 +234,13 @@ public class CatalogJsonFormatter {
 }
 ```
 
-Jackson tuần tự hóa danh sách DTO thành mảng JSON. Trường `quantity` giữ kiểu số; các trường chuỗi vẫn là chuỗi. Pretty printing chỉ thêm khoảng trắng và xuống dòng để người đọc dễ xem, không đổi cấu trúc JSON.
+Jackson serializes the DTO list into a JSON array. The `quantity` field retains its numeric type; string fields remain strings. Pretty printing only adds whitespace and newlines for human readability without altering the JSON structure.
 
-Trong pipeline cần tiết kiệm dung lượng, có thể dùng `objectMapper.writeValueAsString(items)` trực tiếp để tạo JSON một dòng. Không thêm dòng tiêu đề như `Kết quả:` trước JSON vì khi redirect, file đầu ra sẽ không còn là JSON hợp lệ.
+In pipelines that need compact output, you can call `objectMapper.writeValueAsString(items)` directly to produce single-line JSON. Do not prepend a heading line like `Results:` before the JSON because once redirected, the output file would no longer be valid JSON.
 
-## 7. Thêm bộ xuất CSV
+## 7. Adding the CSV Exporter
 
-CSV phù hợp với dữ liệu dạng hàng/cột phẳng. Dùng schema để cố định tên và thứ tự cột:
+CSV fits flat row/column data. Use a schema to lock column names and ordering:
 
 ```java
 import java.util.List;
@@ -274,15 +274,15 @@ public class CatalogCsvFormatter {
 }
 ```
 
-`withHeader()` yêu cầu ghi dòng tiêu đề. Jackson CSV xử lý quote và escape giá trị chứa dấu phẩy, dấu nháy kép hoặc ký tự xuống dòng.
+`withHeader()` instructs Jackson to emit the header row. Jackson CSV handles quoting and escaping values containing commas, double quotes, or newlines.
 
-Không tự nối chuỗi bằng dấu phẩy. Tên mặt hàng như `Keyboard, Wireless` phải được quote đúng theo quy tắc CSV. Nếu schema có trường lồng nhau, hãy quyết định rõ cách làm phẳng thành cột thay vì dựa vào `toString()` của object.
+Do not concatenate strings manually with commas. An item name such as `Keyboard, Wireless` must be quoted properly according to CSV rules. If the schema contains nested fields, explicitly decide how to flatten them into columns instead of relying on an object's `toString()`.
 
-Nếu muốn chia sẻ cấu hình CSV hoặc kiểm thử riêng, có thể đăng ký `CsvMapper` thành bean thay vì khởi tạo trong formatter. Ví dụ trên giữ mapper riêng cho thấy rõ phần serializer nào chịu trách nhiệm xuất CSV.
+If you want to share CSV configuration or test it independently, register `CsvMapper` as a bean instead of instantiating it inside the formatter. The example above keeps its own mapper to highlight which serializer handles CSV export.
 
-## 8. Chọn định dạng từ một command
+## 8. Selecting the Format from One Command
 
-Command truy vấn danh sách một lần rồi chọn formatter dựa trên `--format`:
+The command queries the list once and selects a formatter based on `--format`:
 
 ```java
 import java.util.List;
@@ -313,7 +313,7 @@ public class CatalogCommands {
 
     @ShellMethod(
         key = "catalog list",
-        value = "Liệt kê mặt hàng theo định dạng được chọn."
+        value = "List catalog items in the selected format."
     )
     public Object list(
             @ShellOption(
@@ -333,33 +333,33 @@ public class CatalogCommands {
 }
 ```
 
-Trong ví dụ, command dùng bộ annotation legacy của Spring Shell 3.3:
+In the example, the command uses Spring Shell 3.3's legacy annotations:
 
-- `@ShellComponent` đánh dấu bean chứa command.
-- `@ShellMethod` đăng ký command và mô tả ngắn.
-- `@ShellOption` bind option `--format`; nếu người dùng không truyền, mặc định là `table`.
+- `@ShellComponent` marks the bean containing commands.
+- `@ShellMethod` registers the command and its short description.
+- `@ShellOption` binds the `--format` option; if omitted by the user, it defaults to `table`.
 
-Command trả về `Table` cho định dạng bảng và `String` cho JSON/CSV. Spring Shell dùng result handler phù hợp với kiểu kết quả. Không gọi `System.out.println()` trong command để in thêm tiêu đề hoặc thông báo tiến độ, vì các dòng đó có thể làm hỏng dữ liệu mà script đang nhận.
+The command returns `Table` for table format and `String` for JSON/CSV. Spring Shell dispatches to the result handler matching the return type. Do not call `System.out.println()` inside the command to print extra headers or progress messages, as those lines can corrupt the data consumed by scripts.
 
-## 9. Báo lỗi định dạng và trả exit code
+## 9. Reporting Format Errors and Returning an Exit Code
 
-Định dạng sai là lỗi đầu vào command. Hãy báo giá trị được hỗ trợ và trả exit code khác 0 trong chế độ non-interactive.
+An invalid format is a command input error. Report the supported values and return a non-zero exit code in non-interactive mode.
 
-Exception riêng:
+Custom exception:
 
 ```java
 public class InvalidOutputFormatException extends RuntimeException {
 
     public InvalidOutputFormatException(String format) {
         super(
-            "Định dạng '" + format
-                + "' không hợp lệ. Chọn table, json hoặc csv."
+            "Format '" + format
+                + "' is invalid. Choose table, json, or csv."
         );
     }
 }
 ```
 
-Trong Spring Shell 3.3, class `@ShellComponent` có thể khai báo method `@ExceptionResolver` để xử lý exception từ command:
+In Spring Shell 3.3, a `@ShellComponent` class can declare an `@ExceptionResolver` method to handle exceptions thrown by commands:
 
 ```java
 import org.springframework.shell.command.CommandHandlingResult;
@@ -376,21 +376,21 @@ public CommandHandlingResult handleInvalidFormat(
 }
 ```
 
-Đặt method này trong class `CatalogCommands` ở phần trước. `CommandHandlingResult` chứa thông điệp hiển thị và exit code. Ví dụ quy ước code `2` cho input không hợp lệ.
+Place this method inside the `CatalogCommands` class from the previous section. `CommandHandlingResult` carries the displayed message and the exit code. The example uses code `2` by convention for invalid input.
 
-Exit code có ý nghĩa khi chạy non-interactive. Trong REPL, người dùng nhận thông báo lỗi rồi tiếp tục sử dụng shell; một lỗi ở command không nhất thiết kết thúc phiên shell. Thành công thường trả code `0`, còn lỗi không được xử lý có thể nhận code mặc định của Spring Shell.
+Exit codes matter when running non-interactively. In the REPL, the user sees the error message and continues using the shell; a command error does not necessarily terminate the shell session. Success typically returns code `0`, while unhandled errors may receive Spring Shell's default error code.
 
-Không dùng exit code để mã hóa toàn bộ nội dung lỗi. Hãy giữ thông báo dễ hiểu cho người đọc và mã ổn định cho script.
+Do not try to encode the entire error detail inside the exit code. Keep messages clear for human readers and codes stable for scripts.
 
-## 10. Cấu hình chế độ interactive, non-interactive và script
+## 10. Configuring Interactive, Non-Interactive, and Script Modes
 
-Spring Shell 3.3 có ba runner:
+Spring Shell 3.3 has three runners:
 
-- `InteractiveShellRunner`: mở REPL để người dùng nhập nhiều command.
-- `NonInteractiveShellRunner`: chạy command truyền từ command line rồi kết thúc.
-- `ScriptShellRunner`: chạy theo cơ chế script.
+- `InteractiveShellRunner`: opens a REPL so users can enter multiple commands.
+- `NonInteractiveShellRunner`: runs a command passed from the command line and exits.
+- `ScriptShellRunner`: executes commands via script mode.
 
-Từ Spring Shell 3.3, chỉ `NonInteractiveShellRunner` được bật mặc định. Nếu ứng dụng cần REPL hoặc script runner, hãy bật rõ trong cấu hình:
+Since Spring Shell 3.3, only `NonInteractiveShellRunner` is enabled by default. If your application needs the REPL or script runner, enable them explicitly in configuration:
 
 ```yaml
 spring:
@@ -405,27 +405,27 @@ spring:
     banner-mode: "off"
 ```
 
-Cấu hình trên cho phép ứng dụng hỗ trợ cả ba cách chạy. Khi khởi động không truyền command, người dùng có thể vào REPL; khi truyền command như `catalog list --format=json`, ứng dụng chạy command non-interactive.
+This configuration allows the application to support all three execution modes. When started without command arguments, users can enter the REPL; when passed a command such as `catalog list --format=json`, the application runs it non-interactively.
 
-Lưu ý rằng runner non-interactive và built-in command `script` là hai khái niệm liên quan nhưng không đồng nhất. Built-in `script` đọc một file chứa các command, mỗi dòng một command; có thể gọi trong REPL bằng:
+Note that the non-interactive runner and the built-in `script` command are related but distinct concepts. The built-in `script` command reads a file containing commands, one command per line; it can be invoked in the REPL via:
 
 ```text
 script --file /absolute/path/to/catalog-commands.txt
 ```
 
-Nội dung file script ví dụ:
+Sample script file contents:
 
 ```text
-// Xuất dữ liệu máy đọc
+// Export machine-readable data
 catalog list --format=json
 catalog list --format=csv
 ```
 
-Nếu script được dùng để chuẩn bị môi trường tương tác, built-in command rất tiện. Nếu mục tiêu là tạo một file JSON duy nhất cho pipeline, chạy trực tiếp command non-interactive và redirect stdout sẽ dễ kiểm soát hơn.
+If a script prepares an interactive environment, the built-in command is convenient. If the goal is producing a single JSON file for a pipeline, running the non-interactive command directly and redirecting stdout is easier to control.
 
-## 11. Chạy command và chuyển kết quả cho script
+## 11. Running the Command and Passing Output to Scripts
 
-Sau khi đóng gói thành executable JAR, chạy từng định dạng:
+After packaging as an executable JAR, run each format:
 
 ```bash
 java -jar catalog-cli.jar catalog list --format=table
@@ -433,45 +433,45 @@ java -jar catalog-cli.jar catalog list --format=json
 java -jar catalog-cli.jar catalog list --format=csv
 ```
 
-Redirect JSON vào file:
+Redirect JSON to a file:
 
 ```bash
 java -jar catalog-cli.jar catalog list --format=json > catalog.json
 ```
 
-Trong Bash, đọc exit code ngay sau lệnh:
+In Bash, check the exit code immediately after the command:
 
 ```bash
 java -jar catalog-cli.jar catalog list --format=json > catalog.json
 status=$?
 if [ "$status" -ne 0 ]; then
-  echo "Không thể xuất catalog, exit code: $status" >&2
+  echo "Failed to export catalog, exit code: $status" >&2
   exit "$status"
 fi
 ```
 
-Trong PowerShell, dùng `$LASTEXITCODE` sau tiến trình Java:
+In PowerShell, inspect `$LASTEXITCODE` after the Java process:
 
 ```powershell
 java -jar catalog-cli.jar catalog list --format=json > catalog.json
 if ($LASTEXITCODE -ne 0) {
-    throw "Không thể xuất catalog, exit code: $LASTEXITCODE"
+    throw "Failed to export catalog, exit code: $LASTEXITCODE"
 }
 ```
 
-Hãy truyền `--format=json` hoặc `--format=csv` một cách tường minh trong automation. Mặc định `table` được chọn để phục vụ người đang nhìn terminal; script nên khai báo rõ hợp đồng output mà nó cần.
+Pass `--format=json` or `--format=csv` explicitly in automation. The default `table` exists for humans looking at a terminal; scripts should state the output contract they require.
 
-## 12. Giữ stdout sạch và chuyển log sang stderr
+## 12. Keeping stdout Clean and Directing Logs to stderr
 
-Đây là điểm quan trọng nhất khi dùng command làm nguồn dữ liệu cho pipeline.
+This is the most critical rule when using a command as a data source in a pipeline:
 
-- **stdout** chứa đúng payload JSON hoặc CSV.
-- **stderr** chứa log, cảnh báo, thông báo tiến độ và lỗi vận hành.
-- Không in prompt, tiêu đề, màu ANSI hoặc dòng “Đang xử lý...” vào stdout khi xuất dữ liệu có cấu trúc.
+- **stdout** contains strictly the JSON or CSV payload.
+- **stderr** contains logs, warnings, progress messages, and operational errors.
+- Never print prompts, banners, ANSI colors, or "Processing..." lines to stdout when exporting structured data.
 
-Spring Boot mặc định ghi log ra console. Nếu script redirect stdout, log khởi động có thể bị ghi lẫn vào file dữ liệu tùy cấu hình logging. Chỉ giảm log level không bảo đảm stdout sạch. Với CLI có yêu cầu output machine-readable, cấu hình Logback chuyển console log sang stderr hoặc ghi log ra file.
+Spring Boot logs to the console by default. If a script redirects stdout, startup logs can leak into the data file depending on logging configuration. Merely lowering the log level does not guarantee clean stdout. For CLIs that require machine-readable output, configure Logback to send console logs to stderr or write logs to a file.
 
-Ví dụ `src/main/resources/logback-spring.xml`:
+Example `src/main/resources/logback-spring.xml`:
 
 ```xml
 <configuration>
@@ -489,43 +489,43 @@ Ví dụ `src/main/resources/logback-spring.xml`:
 </configuration>
 ```
 
-Kết hợp `banner-mode: "off"` để tắt banner Spring Boot. Nếu ứng dụng cần ghi log chi tiết, giữ chúng ở stderr hoặc file log. Không dùng `System.out` để ghi log.
+Combine this with `banner-mode: "off"` to disable the Spring Boot banner. If the application needs verbose logs, keep them on stderr or in a log file. Never use `System.out` for logging.
 
-Sau khi cấu hình, kiểm tra bằng cách redirect stdout rồi parse file bằng JSON parser. Nếu file bắt đầu bằng dòng log hoặc banner, hợp đồng output vẫn chưa sạch.
+After configuring, test by redirecting stdout and parsing the resulting file with a JSON parser. If the file starts with a log line or banner, the output contract is still not clean.
 
-## 13. Định nghĩa hợp đồng output ổn định
+## 13. Defining a Stable Output Contract
 
-Khi script tiêu thụ JSON/CSV, tên field và thứ tự cột trở thành một phần của hợp đồng CLI.
+When scripts consume JSON/CSV, field names and column order become part of the CLI contract.
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng tên field rõ ràng, nhất quán; không thay tên `quantity` thành `stock` mà không cập nhật caller.
-- Giữ kiểu JSON: số là number, trạng thái là string, giá trị thiếu có quy tắc rõ.
-- CSV phải có header ổn định và thứ tự cột được công bố.
-- Không đưa màu ANSI, đường viền hoặc thông báo trang trí vào JSON/CSV.
-- Không định dạng số theo locale của máy khi xuất dữ liệu cho chương trình khác.
-- Nếu schema thay đổi đáng kể, cân nhắc option version hoặc command version riêng.
-- Không tuần tự hóa trực tiếp domain entity nếu entity chứa field nội bộ không thuộc hợp đồng CLI.
+- Use clear, consistent field names; do not rename `quantity` to `stock` without updating callers.
+- Preserve JSON types: numbers stay numbers, statuses stay strings, and missing values follow clear rules.
+- CSV must have a stable header and documented column order.
+- Never include ANSI colors, borders, or decorative messages in JSON/CSV.
+- Never format numbers using the host machine's locale when exporting data for other programs.
+- If the schema changes significantly, consider a format version option or a versioned command.
+- Do not serialize domain entities directly if those entities contain internal fields outside the CLI contract.
 
-Bảng terminal có thể thay đổi độ rộng hoặc cách căn lề mà không làm script hỏng. JSON/CSV cần được xem như API công khai của ứng dụng.
+Terminal tables can change column widths or alignment without breaking scripts. JSON and CSV must be treated as a public API of the application.
 
-## 14. Kiểm thử cả người đọc lẫn script
+## 14. Testing Both Human and Script Output
 
-Kiểm thử formatter riêng và kiểm thử command ở cả hai cách chạy.
+Test formatters in isolation and test the command in both execution modes.
 
-| Trường hợp | Kiểm tra |
+| Test Case | What to Verify |
 |---|---|
-| `--format=table` | Có tiêu đề, đủ hàng và cột; không thiếu dữ liệu |
-| `--format=json` | Parse được thành JSON array; kiểu `quantity` là number |
-| `--format=csv` | Header và thứ tự cột đúng; giá trị có dấu phẩy được escape |
-| Không truyền format | Dùng mặc định `table` |
-| Format không hỗ trợ | Có thông báo rõ và exit code 2 khi non-interactive |
-| Danh sách rỗng | JSON là `[]`; CSV vẫn có header; bảng thể hiện trạng thái rỗng dễ hiểu |
-| Redirect stdout | File không có banner, log, prompt hoặc thông báo phụ |
-| Interactive REPL | Người dùng chạy được command nhiều lần và quay lại prompt |
-| Non-interactive | Process kết thúc sau command và trả exit code phù hợp |
+| `--format=table` | Contains headers, all rows and columns; no missing data |
+| `--format=json` | Parses as a JSON array; `quantity` has numeric type |
+| `--format=csv` | Header and column order are right; values with commas are escaped |
+| Format omitted | Defaults to `table` |
+| Unsupported format | Clear error message and exit code 2 in non-interactive mode |
+| Empty list | JSON is `[]`; CSV still emits header; table clearly indicates empty state |
+| Redirected stdout | File contains no banner, logs, prompt, or extra messages |
+| Interactive REPL | User can run commands repeatedly and return to the prompt |
+| Non-interactive | Process exits after the command and returns the expected exit code |
 
-Ví dụ unit test JSON:
+JSON unit test example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -558,35 +558,35 @@ class CatalogJsonFormatterTests {
 }
 ```
 
-Test trên xác minh dữ liệu có thể parse lại và giữ đúng kiểu. Với bảng, render ở chiều rộng cố định để kiểm tra header và nội dung. Với CSV, đọc ngược bằng `CsvMapper` hoặc parser CSV khác để xác minh escaping, thay vì chỉ so sánh chuỗi có dấu phẩy.
+This test verifies that the output can be parsed back and preserves types. For tables, render at a fixed width to assert headers and cell content. For CSV, parse the output back using `CsvMapper` or another CSV parser to verify escaping instead of just matching substrings containing commas.
 
-Ở tầng command, dùng `@ShellTest` và `ShellTestClient` để kiểm tra command được đăng ký, option được bind và nội dung trả về. Với chế độ non-interactive, bổ sung kiểm thử tiến trình thật để xác minh exit code và redirect stdout.
+At the command layer, use `@ShellTest` and `ShellTestClient` to verify command registration, option binding, and returned content. For non-interactive mode, add real-process tests to verify exit codes and stdout redirection.
 
-## 15. Những lỗi thường gặp
+## 15. Common Errors
 
-**Trả cùng một chuỗi cho mọi đối tượng sử dụng.** Bảng phù hợp với terminal nhưng khó parse. Thêm định dạng JSON/CSV có hợp đồng rõ ràng.
+**Returning the same string to every consumer.** Tables work for terminals but are hard to parse. Add JSON/CSV formats with explicit contracts.
 
-**Tạo dữ liệu riêng cho từng formatter.** Các output có thể không đồng nhất. Truy vấn một lần và dùng chung DTO.
+**Building separate datasets for each formatter.** Outputs can diverge. Query once and share a common DTO.
 
-**In JSON bằng `System.out.println()` rồi trả thêm kết quả command.** Output có thể bị lặp hoặc lẫn nội dung. Trả payload từ command và để Spring Shell result handler xử lý.
+**Printing JSON with `System.out.println()` and also returning a command result.** Output can duplicate or interleave. Return the payload from the command and let Spring Shell's result handler render it.
 
-**Ghi log vào stdout.** File redirect sẽ không còn là JSON/CSV hợp lệ. Chuyển log sang stderr hoặc file.
+**Writing logs to stdout.** Redirected files will no longer be valid JSON/CSV. Route logs to stderr or a file.
 
-**Mặc định dùng bảng trong script.** Script phải truyền `--format=json` hoặc `--format=csv`.
+**Relying on table output as default in scripts.** Scripts should explicitly pass `--format=json` or `--format=csv`.
 
-**Không công bố exit code.** Caller không thể phân biệt thành công và thất bại. Định nghĩa mã ổn định và kiểm tra ở Bash/PowerShell.
+**Not documenting exit codes.** Callers cannot distinguish success from failure. Define stable exit codes and verify them in Bash/PowerShell.
 
-**Cho rằng bật interactive runner là đủ.** Spring Shell 3.3 chỉ bật non-interactive runner theo mặc định. Cấu hình runner phù hợp với cách ứng dụng được sử dụng.
+**Assuming enabling the interactive runner is enough.** Spring Shell 3.3 enables only the non-interactive runner by default. Configure runners according to how the application is invoked.
 
-**Tự ghép CSV.** Dấu phẩy, dấu nháy kép và xuống dòng có thể làm sai cột. Dùng thư viện CSV.
+**Concatenating CSV manually.** Commas, double quotes, and newlines break columns. Use a CSV library.
 
-**Thay schema mà không cập nhật script.** Đổi tên field hoặc cột có thể phá caller. Xem output machine-readable như một hợp đồng API.
+**Changing schemas without updating scripts.** Renaming fields or columns breaks callers. Treat machine-readable output as an API contract.
 
-**Dùng màu terminal trong dữ liệu máy đọc.** ANSI escape code khiến parser hoặc file dữ liệu có ký tự lạ. Chỉ dùng màu ở lớp trình bày terminal.
+**Including terminal colors in machine-readable data.** ANSI escape codes inject stray characters into parsers and files. Use colors only in the terminal presentation layer.
 
-## 16. Ghi chú khi chuyển sang Spring Shell 4
+## 16. Notes on Migrating to Spring Shell 4
 
-Code command trong bài dùng bộ annotation legacy của Spring Shell 3.3:
+Command code in this lesson uses Spring Shell 3.3's legacy annotations:
 
 ```java
 @ShellComponent
@@ -594,37 +594,36 @@ Code command trong bài dùng bộ annotation legacy của Spring Shell 3.3:
 @ShellOption
 ```
 
-Bộ annotation legacy này đã bị loại bỏ trong Spring Shell 4. Khi nâng cấp, chuyển command sang mô hình annotation mới trong package `org.springframework.shell.core.command.annotation`, dùng `@Component` cho bean, `@Command` cho method và `@Option` cho tham số. Phần service, DTO, formatter JSON/CSV và hợp đồng output có thể giữ nguyên.
+This legacy annotation set was removed in Spring Shell 4. When upgrading, migrate commands to the new annotation model in `org.springframework.shell.core.command.annotation`, using `@Component` for beans, `@Command` for methods, and `@Option` for parameters. The service, DTO, JSON/CSV formatters, and output contract can remain unchanged.
 
-Spring Shell 4 cũng thay đổi runner và việc tích hợp JLine. Đọc migration guide theo phiên bản đích, rồi kiểm tra lại cấu hình interactive/non-interactive và test command. Không chỉ thay import mà giữ nguyên toàn bộ cấu hình runner 3.3.
+Spring Shell 4 also changes runners and JLine integration. Read the migration guide for your target version, then re-verify interactive/non-interactive configuration and command tests. Do not simply swap imports while keeping the entire 3.3 runner configuration unchanged.
 
-## 17. Checklist hoàn tất bài thực hành
+## 17. Practice Completion Checklist
 
-- [ ] Một service cung cấp dữ liệu có kiểu cho mọi định dạng.
-- [ ] DTO không chứa chi tiết trình bày terminal.
-- [ ] Command `catalog list` có option `--format`.
-- [ ] `table` trả về `Table` để người đọc terminal xem.
-- [ ] `json` trả về JSON parse được.
-- [ ] `csv` trả về CSV có header và escaping đúng.
-- [ ] Format không hợp lệ có thông báo và exit code phù hợp.
-- [ ] Interactive runner được bật nếu ứng dụng cần REPL.
-- [ ] Non-interactive command chạy được từ script hoặc CI.
-- [ ] Script luôn chọn định dạng machine-readable rõ ràng.
-- [ ] stdout chỉ chứa payload khi redirect dữ liệu.
-- [ ] Log và thông báo vận hành được chuyển sang stderr hoặc file.
-- [ ] Đã kiểm thử cả formatter, command và process exit code.
-- [ ] Schema JSON/CSV được xem là hợp đồng ổn định với caller.
+- [ ] A single service supplies typed data for all formats.
+- [ ] The DTO contains no terminal presentation details.
+- [ ] The `catalog list` command accepts the `--format` option.
+- [ ] `table` returns a `Table` for human terminal readers.
+- [ ] `json` returns parseable JSON.
+- [ ] `csv` returns CSV with a header and proper escaping.
+- [ ] Invalid formats produce a clear message and appropriate exit code.
+- [ ] The interactive runner is enabled if the application needs a REPL.
+- [ ] Non-interactive commands run cleanly from scripts or CI.
+- [ ] Scripts always specify a machine-readable format explicitly.
+- [ ] stdout contains only the payload when output is redirected.
+- [ ] Logs and operational messages go to stderr or a log file.
+- [ ] Formatters, commands, and process exit codes are all tested.
+- [ ] JSON/CSV schemas are treated as a stable contract with callers.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Spring Shell 3.3 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive và script runners; trạng thái mặc định từ 3.3.
-- [Spring Shell 3.3 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): tạo ứng dụng, khai báo command và chạy shell.
-- [Spring Shell 3.3 — Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): `@ShellComponent`, `@ShellMethod` và `@ShellOption`.
-- [Spring Shell 3.3 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html) và [Exception Resolving](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/resolving.html): thông báo lỗi và exit code.
-- [Spring Shell 3.3 API — Result Handlers](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/result/package-summary.html): result handlers, handler cho `TerminalSizeAware` và xử lý kết quả.
-- [Spring Shell 3.3 — Built-in Script Command](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/script.html): chạy nhiều command từ file.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): console logging, file logging và tùy chỉnh Logback.
-- [Jackson Dataformats — CSV](https://github.com/FasterXML/jackson-dataformats-text/tree/2.x/csv): schema và tuần tự hóa CSV.
+- [Spring Shell 3.3 — Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): interactive, non-interactive, and script runners; default states since 3.3.
+- [Spring Shell 3.3 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): creating applications, declaring commands, and running the shell.
+- [Spring Shell 3.3 — Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): `@ShellComponent`, `@ShellMethod`, and `@ShellOption`.
+- [Spring Shell 3.3 — Exception Handling](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/index.html) and [Exception Resolving](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/resolving.html): error messages and exit codes.
+- [Spring Shell 3.3 API — Result Handlers](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/result/package-summary.html): result handlers, handlers for `TerminalSizeAware`, and result processing.
+- [Spring Shell 3.3 — Built-in Script Command](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/script.html): executing multiple commands from a file.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): console logging, file logging, and Logback customization.
+- [Jackson Dataformats — CSV](https://github.com/FasterXML/jackson-dataformats-text/tree/2.x/csv): CSV schemas and serialization.
 
-Bài thực hành hoàn tất khi cùng một command có thể phục vụ người vận hành bằng bảng dễ đọc và phục vụ script bằng JSON/CSV ổn định. Giữ dữ liệu ở dạng có kiểu, chọn formatter ở biên CLI, tách stdout khỏi log và công bố exit code để cả người dùng lẫn automation đều có thể sử dụng ứng dụng một cách dự đoán được.
-
+The practice exercise is complete when a single command can serve operators with an easy-to-read table and serve scripts with stable JSON/CSV. Keep data typed, choose the formatter at the CLI boundary, separate stdout from logs, and document exit codes so both users and automation can rely on the application predictably.

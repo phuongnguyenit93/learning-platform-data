@@ -1,32 +1,32 @@
-# #n1ql.selectEntity, #n1ql.fields và metadata cần cho ánh xạ
+# #n1ql.selectEntity, #n1ql.fields, and Metadata Needed for Mapping
 
-> **Mục tiêu học tập:** Phân biệt `#{#n1ql.selectEntity}` và `#{#n1ql.fields}` trong `@Query`; lý giải vì sao ánh xạ một **Spring Data Couchbase entity** cần document body, ID, CAS và thông tin loại document; nhận diện các lỗi khi tự thay `SELECT` bằng phép chiếu thiếu metadata; chọn đúng truy vấn cho entity, projection và báo cáo.
+> **Learning Goal:** Distinguish `#{#n1ql.selectEntity}` from `#{#n1ql.fields}` in `@Query`; explain why mapping a **Spring Data Couchbase entity** requires the document body, ID, CAS, and document type info; recognize errors caused by manually replacing `SELECT` with a metadata-missing projection; and choose the right query for entities, projections, and reports.
 
-Trong module **SPRING_DATA_COUCHBASE**, Spring Data hỗ trợ xây dựng tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate` và truy vấn **SQL++**. Mỗi document thuộc một bucket/scope/collection, có **body JSON** và **metadata** được Couchbase quản lý. Khi đã biết ID, ứng dụng thường đọc qua Key/Value; khi tìm theo thuộc tính, Repository có thể dùng SQL++ qua Query Service.
+In the **SPRING_DATA_COUCHBASE** module, Spring Data helps build the Couchbase data access layer with document mapping, Repositories, `CouchbaseTemplate`, and **SQL++** queries. Each document belongs to a bucket/scope/collection and has a **JSON body** plus **metadata** managed by Couchbase. When the ID is known, applications usually read via Key/Value; when searching by attributes, Repositories can use SQL++ through the Query Service.
 
-SQL++ từng được gọi là **N1QL**. Tên `n1ql` vẫn xuất hiện trong các biểu thức **Spring Expression Language (SpEL)** của Spring Data, chẳng hạn `#{#n1ql.selectEntity}`. Tên lịch sử này không có nghĩa đang dùng một ngôn ngữ khác.
+SQL++ was formerly called **N1QL**. The `n1ql` name still appears in Spring Data's **Spring Expression Language (SpEL)** expressions, such as `#{#n1ql.selectEntity}`. This historical name does not mean a different language is being used.
 
-**Vấn đề trung tâm:** Truy vấn SQL++ có thể hợp lệ và trả về JSON, nhưng JSON ấy **chưa chắc có hình dạng phù hợp để Spring Data dựng lại entity**. Spring Data cần biết document ID để ánh xạ `@Id`, CAS để hỗ trợ `@Version`/optimistic locking, dữ liệu body cho các field Java và đôi khi cần discriminator để chỉ chọn đúng loại entity.
+**Central problem:** A SQL++ query may be valid and return JSON, yet that JSON **may not have the right shape for Spring Data to reconstruct an entity**. Spring Data needs the document ID to populate `@Id`, CAS to support `@Version`/optimistic locking, body data for Java fields, and sometimes a discriminator to select only the right entity type.
 
-| Thành phần | Vai trò chính | Được dùng ở đâu? |
+| Component | Primary Role | Where Is It Used? |
 | --- | --- | --- |
-| `#{#n1ql.selectEntity}` | Sinh phần **`SELECT ... FROM ...`** tương thích với ánh xạ entity | Đầu câu `@Query` trả về full entity |
-| `#{#n1ql.fields}` | Sinh **danh sách biểu thức `SELECT`** cần để dựng entity | Sau từ khóa `SELECT` khi tự viết `FROM` |
-| `#{#n1ql.filter}` | Sinh điều kiện lọc theo loại entity | Bên trong `WHERE` |
-| `META(p).id` | Đọc ID document do Couchbase quản lý | SQL++ thuần |
-| `META(p).cas` | Đọc CAS của document | SQL++ thuần |
-| `$1`, `$category` | Placeholder **giá trị** được binding từ Java | Điều kiện nghiệp vụ `WHERE` |
+| `#{#n1ql.selectEntity}` | Generates the **`SELECT ... FROM ...`** portion compatible with entity mapping | Start of a `@Query` returning full entities |
+| `#{#n1ql.fields}` | Generates the **`SELECT` expression list** needed to build the entity | After `SELECT` when writing `FROM` manually |
+| `#{#n1ql.filter}` | Generates the entity type filter condition | Inside `WHERE` |
+| `META(p).id` | Reads the Couchbase-managed document ID | Pure SQL++ |
+| `META(p).cas` | Reads the document's CAS | Pure SQL++ |
+| `$1`, `$category` | **Value** placeholders bound from Java | `WHERE` business predicates |
 
-## 1. Mô hình document: body khác metadata
+## 1. Document Model: Body Differs From Metadata
 
-Giả sử ứng dụng quản lý sản phẩm dùng bucket `catalog`, scope `commerce` và collection `products`. Có ba document mẫu:
+Suppose a product management app uses bucket `catalog`, scope `commerce`, and collection `products`. Three sample documents:
 
 **Document ID: `product::KB-100`**
 
 ```json
 {
   "sku": "KB-100",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "category": "keyboard",
   "price": 1500000,
   "active": true,
@@ -42,7 +42,7 @@ Giả sử ứng dụng quản lý sản phẩm dùng bucket `catalog`, scope `c
 ```json
 {
   "sku": "KB-200",
-  "name": "Bàn phím không dây",
+  "name": "Wireless Keyboard",
   "category": "keyboard",
   "price": 1900000,
   "active": true,
@@ -58,7 +58,7 @@ Giả sử ứng dụng quản lý sản phẩm dùng bucket `catalog`, scope `c
 ```json
 {
   "sku": "MS-100",
-  "name": "Chuột văn phòng",
+  "name": "Office Mouse",
   "category": "mouse",
   "price": 450000,
   "active": false,
@@ -68,19 +68,19 @@ Giả sử ứng dụng quản lý sản phẩm dùng bucket `catalog`, scope `c
 }
 ```
 
-Đây là **body nghiệp vụ** của các document. ID `product::KB-100` không bắt buộc nằm dưới một khóa JSON tên `id`. CAS cũng không bắt buộc nằm trong JSON body. Ngoài ra, khi lưu entity bằng Spring Data, converter có thể ghi thêm **trường phân biệt kiểu** (thường là `_class`) vào JSON; các body rút gọn trên chưa mô tả trường đó.
+These are the **business bodies** of the documents. The ID `product::KB-100` does not have to sit under a JSON key named `id`. CAS does not have to appear inside the JSON body either. Additionally, when saving an entity via Spring Data, the converter may add a **type discriminator field** (usually `_class`) into the JSON; the condensed bodies above do not show that field yet.
 
-| Dữ liệu | Nguồn | Ví dụ | Vai trò khi đọc vào Java |
+| Data | Source | Example | Role When Read Into Java |
 | --- | --- | --- | --- |
-| Document ID | Metadata của Couchbase | `product::KB-100` | Ánh xạ tới trường có `@Id` |
-| CAS | Metadata của Couchbase | Một giá trị phiên bản opaque | Có thể ánh xạ vào trường `@Version` |
-| Document body | JSON được lưu | `sku`, `price`, `specs` | Ánh xạ các thuộc tính của entity |
-| Type discriminator | Trường do Spring Data mapping quản lý | Thường là `_class` | Phân biệt các loại entity |
-| Expiration/TTL | Metadata quản lý vòng đời document | Thời điểm hết hạn | Quyết định document còn tồn tại hay không |
+| Document ID | Couchbase metadata | `product::KB-100` | Mapped to the `@Id` field |
+| CAS | Couchbase metadata | An opaque version value | Can be mapped to a `@Version` field |
+| Document body | Stored JSON | `sku`, `price`, `specs` | Maps entity properties |
+| Type discriminator | Field managed by Spring Data mapping | Usually `_class` | Distinguishes entity types |
+| Expiration/TTL | Document lifecycle metadata | Expiration timestamp | Determines whether the document still exists |
 
-**Không đồng nhất “metadata Couchbase” và trường `_class`.** `META(...)` là hàm SQL++ để đọc metadata document của Couchbase. Discriminator `_class` thường là **trường JSON body được Spring Data dùng cho type mapping**, không phải `META().id` hay `META().cas`.
+**Do not equate "Couchbase metadata" with the `_class` field.** `META(...)` is a SQL++ function for reading Couchbase document metadata. The `_class` discriminator is normally a **JSON body field used by Spring Data for type mapping**, not `META().id` or `META().cas`.
 
-### Entity ví dụ có `@Id` và `@Version`
+### Example Entity With `@Id` and `@Version`
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -114,21 +114,21 @@ public class Product {
         public Specs() {}
     }
 
-    // Thêm constructor, getter/setter theo convention của dự án.
+    // Add constructors and getters/setters per project convention.
 }
 ```
 
-Với cấu hình chọn bucket `catalog`, annotation `@Scope("commerce")` và `@Collection("products")` đưa entity đến đúng collection. Khi một document được đọc bằng mapping phù hợp:
+With configuration selecting bucket `catalog`, `@Scope("commerce")` and `@Collection("products")` route the entity to the right collection. When a document is read using matching mapping:
 
-- `Product.id` đại diện cho **document key**, không phải một trường JSON `id` bắt buộc.
-- `Product.version` gắn với **CAS** khi dùng cơ chế optimistic locking của Spring Data; không nên tự sửa trường phiên bản trong mã nghiệp vụ.
-- `sku`, `price`, `active`, `specs` đến từ JSON body.
+- `Product.id` represents the **document key**, not a required `id` JSON field.
+- `Product.version` ties into **CAS** when using Spring Data's optimistic locking; do not manually mutate the version field in business logic.
+- `sku`, `price`, `active`, and `specs` come from the JSON body.
 
-Chính vì thế, **có đủ JSON field nghiệp vụ vẫn chưa bảo đảm đủ thông tin để dựng một entity có khả năng ghi lại an toàn**.
+For this reason, **having all business JSON fields still does not guarantee enough information to build an entity that can be safely saved back**.
 
-## 2. SQL++ thuần: quan sát `META().id` và `META().cas`
+## 2. Pure SQL++: Observing `META().id` and `META().cas`
 
-Để truy vấn trực tiếp từ Couchbase Query Workbench:
+To query directly from Couchbase Query Workbench:
 
 ```sql
 SELECT META(p).id AS documentId,
@@ -141,11 +141,11 @@ WHERE p.category = "keyboard"
 ORDER BY p.sku;
 ```
 
-Truy vấn trả hai document KB-100 và KB-200. Mỗi hàng có trường `documentId`, `documentCas` và các thuộc tính được chỉ định trong phép chiếu. **Giá trị CAS thật phụ thuộc trạng thái hiện tại của document**, nên không nên hardcode số CAS minh họa rồi coi là giá trị cố định.
+The query returns the two documents KB-100 and KB-200. Each row contains `documentId`, `documentCas`, and the properties specified in the projection. **Actual CAS values depend on the document's current state**, so never hardcode an illustrative CAS number as a fixed constant.
 
-### `META(p).id` khác `p.id`
+### `META(p).id` Differs From `p.id`
 
-`META(p).id` lấy ID document từ metadata Couchbase. Trong khi đó, `p.id` đọc một **trường tên `id` trong JSON body** nếu body có trường đó. Với các document mẫu, body không có `id`, nhưng `META(p).id` vẫn có giá trị.
+`META(p).id` reads the document ID from Couchbase metadata. By contrast, `p.id` reads a **field named `id` inside the JSON body** if one exists. For the sample documents, the body lacks `id`, yet `META(p).id` still has a value.
 
 ```sql
 SELECT META(p).id AS documentId,
@@ -154,11 +154,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.sku = "KB-100";
 ```
 
-`bodyId` ở ví dụ này là `MISSING`, nên khóa `bodyId` có thể không xuất hiện trong kết quả JSON. `documentId` vẫn là `product::KB-100`.
+In this example `bodyId` evaluates to `MISSING`, so the `bodyId` key may be omitted from the JSON result. `documentId` remains `product::KB-100`.
 
-### `META(p).cas` khác một trường `version` trong body
+### `META(p).cas` Differs From a `version` Field in the Body
 
-`META(p).cas` là giá trị **Compare-And-Swap (CAS)**, phản ánh phiên bản hiện tại của document ở Couchbase. Nó không đồng nghĩa với một trường JSON tùy ý như `"version": 12`.
+`META(p).cas` is the **Compare-And-Swap (CAS)** value, reflecting the document's current version in Couchbase. It is not synonymous with an arbitrary JSON field like `"version": 12`.
 
 ```sql
 SELECT META(p).id AS documentId,
@@ -167,11 +167,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.sku = "KB-100";
 ```
 
-CAS thay đổi khi document được sửa đổi và là một giá trị **opaque**: không nên lấy CAS trừ đi CAS cũ để tính số lượt cập nhật, hoặc xem nó như timestamp dành cho giao diện. Vai trò chính của CAS là giúp phát hiện thao tác ghi dựa trên phiên bản đã cũ.
+CAS changes whenever the document is modified and is an **opaque** value: never subtract an old CAS from a new CAS to count updates, or treat it as a UI timestamp. Its main role is detecting writes based on a stale version.
 
-### Metadata về expiration
+### Expiration Metadata
 
-Couchbase còn có metadata liên quan đến **TTL/expiration**:
+Couchbase also maintains metadata for **TTL/expiration**:
 
 ```sql
 SELECT META(p).id AS documentId,
@@ -180,11 +180,11 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.sku = "KB-100";
 ```
 
-Expiration giúp phân tích thời gian sống document, nhưng **không đồng nghĩa dữ liệu hết hạn sẽ được ánh xạ tự động vào một trường Java `@Version`**. CAS và TTL giải quyết hai mối quan tâm khác nhau: kiểm soát cập nhật đồng thời và vòng đời document.
+Expiration helps inspect document lifetime, but **does not mean expiration data is automatically mapped into a Java `@Version` field**. CAS and TTL address two distinct concerns: concurrent update control and document lifecycle.
 
-## 3. Vì sao `SELECT *` không đủ cho entity mapping?
+## 3. Why Is `SELECT *` Not Enough for Entity Mapping?
 
-Người mới học SQL++ thường thử:
+Beginners in SQL++ often try:
 
 ```sql
 SELECT *
@@ -192,13 +192,13 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-Với alias `p`, một hàng có thể mang dạng object được bọc theo keyspace:
+With alias `p`, a row can come back as an object wrapped under the keyspace alias:
 
 ```json
 {
   "p": {
     "sku": "KB-100",
-    "name": "Bàn phím cơ TKL",
+    "name": "TKL Mechanical Keyboard",
     "category": "keyboard",
     "price": 1500000,
     "active": true
@@ -206,9 +206,9 @@ Với alias `p`, một hàng có thể mang dạng object được bọc theo ke
 }
 ```
 
-Ví dụ JSON trên rút gọn, bỏ bớt `specs` và các trường khác để làm rõ **cấu trúc bọc**. `SELECT *` không mặc định trả metadata ID/CAS dưới dạng field mà Spring Data mapper đang chờ.
+The JSON snippet above is abbreviated, omitting `specs` and other fields to highlight **the wrapper structure**. `SELECT *` does not automatically return ID/CAS metadata in the fields Spring Data's mapper expects.
 
-Nếu đổi thành:
+Changing it to:
 
 ```sql
 SELECT p.*
@@ -216,23 +216,23 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-thì các field của `p` được trải ra cấp cao nhất của mỗi hàng. Đây là cách chiếu body rõ hơn nhưng **vẫn không tự tạo các alias metadata cho ID/CAS theo hợp đồng của Spring Data**.
+flattens `p`'s fields to the top level of each row. That is a cleaner body projection, yet it **still does not generate the ID/CAS metadata aliases required by Spring Data's contract**.
 
-| Cách chiếu | Hình dạng đầu ra | Có đủ để dựng full entity Spring Data? |
+| Projection | Output Shape | Sufficient to Hydrate a Full Spring Data Entity? |
 | --- | --- | --- |
-| `SELECT *` | Thường bọc document dưới khóa alias `p` | **Không bảo đảm** |
-| `SELECT p.*` | Trải các trường JSON body ra cấp cao nhất | **Không bảo đảm** có ID/CAS |
-| `SELECT p.sku, p.price` | Chỉ hai trường nghiệp vụ | Không đủ full entity |
-| `SELECT META(p).id AS documentId, p.sku` | ID đặt tên tùy chọn và `sku` | Không mặc nhiên khớp alias mapper |
-| `#{#n1ql.selectEntity}` | Phép chiếu và keyspace do Spring Data tạo | **Mẫu phù hợp** cho full entity |
+| `SELECT *` | Usually wraps document under alias key `p` | **Not guaranteed** |
+| `SELECT p.*` | Flattens JSON body fields to top level | **Not guaranteed** to include ID/CAS |
+| `SELECT p.sku, p.price` | Only two business fields | Insufficient for full entity |
+| `SELECT META(p).id AS documentId, p.sku` | Custom-named ID and `sku` | Does not automatically match mapper aliases |
+| `#{#n1ql.selectEntity}` | Projection and keyspace generated by Spring Data | **Recommended pattern** for full entities |
 
-Nguyên tắc quan trọng: **SQL++ hợp lệ** không đồng nghĩa **kết quả ánh xạ đúng**. Với phương thức Repository trả `Product`, `List<Product>` hoặc `Optional<Product>`, hãy ưu tiên mẫu được Spring Data cung cấp.
+Key principle: **valid SQL++** does not mean **valid mapping output**. For Repository methods returning `Product`, `List<Product>`, or `Optional<Product>`, prefer the pattern provided by Spring Data.
 
-## 4. `#{#n1ql.selectEntity}`: tạo cả phần `SELECT` và `FROM`
+## 4. `#{#n1ql.selectEntity}`: Generating Both `SELECT` and `FROM`
 
-Theo tài liệu Spring Data Couchbase, `#n1ql.selectEntity` cung cấp phần `SELECT ... FROM ...` cần thiết để truy vấn trả về entity của Repository, bao gồm các trường và metadata phục vụ việc dựng entity (đặc biệt **document ID** và **CAS**).
+According to Spring Data Couchbase documentation, `#n1ql.selectEntity` supplies the `SELECT ... FROM ...` clause needed for a query returning the Repository's entity, including fields and metadata for constructing the entity (especially **document ID** and **CAS**).
 
-Repository minh họa:
+Illustrative Repository:
 
 ```java
 import java.util.List;
@@ -252,34 +252,34 @@ public interface ProductRepository
 }
 ```
 
-Gọi:
+Call:
 
 ```java
 List<Product> result =
     repository.findByCategoryAndPriceLimit("keyboard", 1600000L);
 ```
 
-Nếu các document được lưu với discriminator Spring Data phù hợp, kết quả nghiệp vụ chỉ có KB-100. KB-200 vượt giới hạn, còn MS-100 không thuộc danh mục keyboard.
+If documents were saved with a matching Spring Data discriminator, the business result is only KB-100. KB-200 exceeds the limit, and MS-100 is not in the keyboard category.
 
-### Chia cấu trúc câu truy vấn thành từng phần
+### Breaking the Query Structure Into Parts
 
 ```text
 #{#n1ql.selectEntity}  WHERE  #{#n1ql.filter}  AND  category = $category
 |___________________|         |____________|       |__________________|
-    SELECT + FROM           type discriminator      điều kiện nghiệp vụ
-                                                    (giá trị binding)
+    SELECT + FROM           type discriminator     business condition
+                                                     (bound value)
 ```
 
-- `#{#n1ql.selectEntity}` là **SpEL**, Spring Data thay bằng cú pháp SQL++ thích hợp cho entity mapping và keyspace.
-- `WHERE` là từ khóa SQL++ người viết khai báo một lần.
-- `#{#n1ql.filter}` là **SpEL**, Spring Data thay bằng điều kiện phân biệt kiểu entity.
-- `category = $category` là điều kiện trên trường JSON và một **placeholder SQL++**; `@Param` truyền giá trị.
+- `#{#n1ql.selectEntity}` is **SpEL**; Spring Data replaces it with SQL++ syntax matching entity mapping and keyspace.
+- `WHERE` is the SQL++ keyword written once by the developer.
+- `#{#n1ql.filter}` is **SpEL**; Spring Data replaces it with the entity type discrimination predicate.
+- `category = $category` is a condition on a JSON field with a **SQL++ placeholder**; `@Param` passes the value.
 
-**Không đặt thêm `SELECT` trước `#{#n1ql.selectEntity}`**, vì biểu thức này đã tạo phần `SELECT/FROM`. Tương tự, không đặt thêm `FROM` ngay sau biểu thức rồi mong có hai nguồn độc lập. Đây là nguyên nhân phổ biến của câu SQL++ không hợp lệ.
+**Do not prepend `SELECT` before `#{#n1ql.selectEntity}`**, since that expression already generates `SELECT/FROM`. Likewise, do not add another `FROM` right after the expression expecting two independent sources. That is a common cause of invalid SQL++.
 
-### Khi nào `selectEntity` là lựa chọn mặc định?
+### When Is `selectEntity` the Default Choice?
 
-Khi phương thức cần **full entity**:
+Whenever a method needs **full entities**:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -287,67 +287,67 @@ Khi phương thức cần **full entity**:
 List<Product> findActive();
 ```
 
-Trong trường hợp này, Spring Data có cơ sở để khôi phục `@Id`, `@Version` và các field JSON, thay vì nhận một phép chiếu hai trường có cấu trúc tùy tiện.
+In this case, Spring Data can populate `@Id`, `@Version`, and JSON fields, rather than receiving an arbitrary two-field projection.
 
-Đừng tự dự đoán chính xác tên alias metadata trong SQL++ mà `selectEntity` sinh ra: tên alias, cách quote định danh, cách resolve keyspace và chi tiết mapping có thể phụ thuộc phiên bản Spring Data và cấu hình entity. **Hãy dùng macro đúng mục đích thay vì hardcode một phiên bản chuỗi SQL++ do thư viện từng sinh ra.**
+Do not try to guess or hardcode the exact metadata alias names generated by `selectEntity`: alias names, identifier quoting, keyspace resolution, and mapping details can depend on the Spring Data version and entity configuration. **Use the macro for its intended purpose instead of hardcoding a previously observed SQL++ string.**
 
-## 5. `#{#n1ql.fields}`: danh sách trường cho `SELECT`, không có `FROM`
+## 5. `#{#n1ql.fields}`: Field List for `SELECT`, Without `FROM`
 
-`#n1ql.fields` có phạm vi **hẹp hơn** `#n1ql.selectEntity`. Theo tài liệu Spring Data Couchbase, `fields` tạo danh sách biểu thức cần thiết để dựng entity trong **mệnh đề `SELECT`**; chính người viết truy vấn phải cung cấp `SELECT`, `FROM` và các phần khác.
+`#n1ql.fields` has a **narrower** scope than `#n1ql.selectEntity`. Per Spring Data Couchbase documentation, `fields` generates the expression list needed to hydrate an entity in **the `SELECT` clause**; the query author must supply `SELECT`, `FROM`, and the remaining clauses.
 
-So sánh:
+Comparison:
 
 ```java
-// Cách 1: sinh trọn phần SELECT/FROM cho entity.
+// Option 1: generates full SELECT/FROM for the entity.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $1")
 List<Product> findWithSelectEntity(String category);
 ```
 
 ```java
-// Cách 2: tự viết SELECT/FROM; fields chỉ tạo danh sách phép chiếu.
+// Option 2: write SELECT/FROM manually; fields only generates the projection list.
 @Query("SELECT #{#n1ql.fields} "
      + "FROM #{#n1ql.collection} "
      + "WHERE #{#n1ql.filter} AND category = $1")
 List<Product> findWithFields(String category);
 ```
 
-**Tài liệu Spring Data Couchbase mô tả hai dạng trên là tương đương trong ngữ cảnh Repository và keyspace tương ứng.** Với phiên bản và cấu hình sử dụng bucket/scope/collection cụ thể, tên collection rút gọn có thể phụ thuộc **query context**; cách đơn giản nhất để tránh sai keyspace là dùng `selectEntity`.
+**Spring Data Couchbase documentation describes both forms above as equivalent within the corresponding Repository and keyspace context.** Depending on version and specific bucket/scope/collection configuration, shortened collection names may depend on **query context**; the simplest way to avoid keyspace mismatches is to use `selectEntity`.
 
-### Ba cách viết dễ bị nhầm
+### Three Easily Confused Patterns
 
-| Cách viết | Ý nghĩa | Đánh giá |
+| Syntax | Meaning | Evaluation |
 | --- | --- | --- |
-| `#{#n1ql.selectEntity} WHERE ...` | Sinh đầy đủ `SELECT/FROM` | **Đúng** cho entity |
-| `SELECT #{#n1ql.fields} FROM ... WHERE ...` | `fields` chỉ sinh danh sách phép chiếu | **Đúng** nếu `FROM`/keyspace hợp lệ |
-| `SELECT #{#n1ql.selectEntity} FROM ...` | Chồng thêm `SELECT/FROM` lên macro đã tạo chúng | **Sai cấu trúc** |
-| `#{#n1ql.fields} WHERE ...` | Thiếu từ khóa `SELECT` và nguồn `FROM` | **Sai cấu trúc** |
-| `SELECT * FROM ... WHERE ...` | Cú pháp SQL++ có thể hợp lệ, nhưng shape không bảo đảm mapping | **Không nên dùng** cho full entity |
+| `#{#n1ql.selectEntity} WHERE ...` | Generates full `SELECT/FROM` | **Correct** for entities |
+| `SELECT #{#n1ql.fields} FROM ... WHERE ...` | `fields` generates only the projection list | **Correct** if `FROM`/keyspace is valid |
+| `SELECT #{#n1ql.selectEntity} FROM ...` | Layers extra `SELECT/FROM` around a macro that already produces them | **Invalid structure** |
+| `#{#n1ql.fields} WHERE ...` | Missing `SELECT` keyword and `FROM` source | **Invalid structure** |
+| `SELECT * FROM ... WHERE ...` | SQL++ may be valid, yet output shape does not guarantee mapping | **Avoid** for full entities |
 
-Một cách nhớ nhanh:
+A quick mnemonic:
 
 ```text
 selectEntity = [SELECT + fields + FROM + keyspace]
-fields       = [các biểu thức được chọn, gồm dữ liệu cần cho mapping]
+fields       = [selected expressions, including data needed for mapping]
 
 SELECT #{#n1ql.fields} FROM ... WHERE ...
         └───────────┘
-          chỉ chiếu
+        projection only
 ```
 
-Đây là **sơ đồ khái niệm**, không phải định nghĩa nội bộ hay một cam kết về chuỗi SQL++ chính xác của mọi phiên bản. Spring Data có thể tạo alias và biểu thức khác nhau để ánh xạ entity, ID/CAS hoặc projection.
+This is a **conceptual diagram**, not an internal definition or promise of exact SQL++ output across every version. Spring Data may emit different aliases and expressions to map entities, ID/CAS, or projections.
 
-### `#n1ql.bucket`, `scope` và `collection`
+### `#n1ql.bucket`, `scope`, and `collection`
 
-Ngoài hai biểu thức trên, Spring Data còn cung cấp các giá trị SpEL về keyspace:
+Beyond those two expressions, Spring Data provides SpEL variables for keyspaces:
 
-| Biến | Dữ liệu thu được | Ghi chú |
+| Variable | Resolved Output | Notes |
 | --- | --- | --- |
-| `#{#n1ql.bucket}` | Tên bucket được escape bằng backtick | Bucket không nhất thiết đủ để chỉ ra collection đích |
-| `#{#n1ql.scope}` | Tên scope được escape | Dùng trong ngữ cảnh bucket tương ứng |
-| `#{#n1ql.collection}` | Tên collection được escape | Có thể được phân giải theo query context |
+| `#{#n1ql.bucket}` | Bucket name escaped with backticks | Bucket alone is not necessarily enough to pinpoint target collection |
+| `#{#n1ql.scope}` | Escaped scope name | Used in the corresponding bucket context |
+| `#{#n1ql.collection}` | Escaped collection name | May resolve relative to query context |
 
-SQL++ thuần với đường dẫn đầy đủ:
+Pure SQL++ with full path:
 
 ```sql
 SELECT p.sku, p.price
@@ -355,17 +355,17 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-Khi viết lại bằng SpEL, cần bảo đảm cách phân giải bucket/scope/collection của **phiên bản ứng dụng** thực sự nhắm tới cùng keyspace. **Không mặc định `#n1ql.bucket` tự đại diện cho đường dẫn ba cấp** và không dùng tên người dùng nhập vào để thay thế định danh mà không kiểm soát.
+When rewriting with SpEL, confirm how **your application's version** resolves bucket/scope/collection so it actually targets the same keyspace. **Never assume `#n1ql.bucket` by itself represents the three-level path**, and never substitute user-supplied names into identifiers without validation.
 
-### Có nên dùng `fields` thay vì `selectEntity` mọi lúc?
+### Should You Use `fields` Instead of `selectEntity` Everywhere?
 
-Không. Với một câu `@Query` đơn giản trả entity, `selectEntity` ngắn hơn và ít rủi ro quên `FROM`. `fields` chỉ có lợi khi **cần tự bố trí một phần câu `SELECT/FROM` có kiểm soát**, chẳng hạn tích hợp vào một truy vấn tùy chỉnh mà vẫn giữ phép chiếu cần cho entity.
+No. For a standard entity-returning `@Query`, `selectEntity` is shorter and avoids forgetting `FROM`. `fields` is only advantageous when **you need to control part of `SELECT/FROM` manually**, such as integrating into a custom query while still preserving the entity projection.
 
-Nếu kết quả dự kiến là **DTO chỉ có `sku` và `price`**, không tự động chọn `fields` chỉ vì nó có tên “fields”: biểu thức này phục vụ **khôi phục entity** chứ không phải chỉ hai trường của DTO. Hãy thiết kế phép chiếu riêng phù hợp kiểu trả về và kiểm chứng khả năng mapping của phiên bản Spring Data đang dùng.
+If the expected output is a **DTO containing only `sku` and `price`**, do not pick `fields` just because it has "fields" in its name: that expression is for **hydrating full entities**, not just two DTO properties. Design an explicit projection matching your return type and verify mapping support in your active Spring Data version.
 
-## 6. `#{#n1ql.filter}` và discriminator: metadata loại entity
+## 6. `#{#n1ql.filter}` and Discriminator: Entity Type Metadata
 
-Khi Spring Data lưu nhiều kiểu entity vào cùng một collection, converter có thể ghi thông tin kiểu đối tượng trong JSON, thường với khóa `_class`. Ví dụ đây là cấu trúc **minh họa**, không phải cam kết giá trị discriminator thực của một project:
+When Spring Data stores multiple entity types in a single collection, the converter may write object type information into JSON, typically under the `_class` key. This example shows an **illustrative** structure, not a guarantee of the exact discriminator value in any given project:
 
 ```json
 {
@@ -376,7 +376,7 @@ Khi Spring Data lưu nhiều kiểu entity vào cùng một collection, converte
 }
 ```
 
-Khi áp dụng `#{#n1ql.filter}`, Spring Data thêm điều kiện dựa trên thông tin loại entity mà mapping biết. Điều này giúp tránh đọc nhầm các document thuộc kiểu Java khác trong cùng collection.
+When `#{#n1ql.filter}` is used, Spring Data adds a predicate based on the entity type metadata known to the mapper. This prevents accidentally reading documents belonging to other Java classes in the same collection.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -384,16 +384,16 @@ Khi áp dụng `#{#n1ql.filter}`, Spring Data thêm điều kiện dựa trên t
 List<Product> findByCategory(String category);
 ```
 
-Điều kiện được chia thành:
+The conditions split into:
 
-- **Discriminator:** `#{#n1ql.filter}` — xác nhận document thuộc loại entity mà Repository quản lý theo quy tắc mapping.
-- **Nghiệp vụ:** `category = $1` — chọn danh mục sản phẩm do caller cung cấp.
+- **Discriminator:** `#{#n1ql.filter}` — ensures the document belongs to the entity type managed by the Repository per mapping rules.
+- **Business condition:** `category = $1` — filters by the product category supplied by the caller.
 
-**Không coi `#n1ql.filter` là cơ chế phân quyền người dùng.** Nó không tự kiểm tra tenant, role hay quyền truy cập bản ghi. Nếu hệ thống nhiều tenant dùng chung collection, phải bổ sung điều kiện tenant tin cậy và kiểm soát quyền ở tầng thích hợp.
+**Do not treat `#n1ql.filter` as a user authorization mechanism.** It does not check tenant, role, or record-level access permissions. In multi-tenant systems sharing a collection, add trusted tenant predicates and enforce authorization at the proper layer.
 
-### Workbench thấy document nhưng Repository không thấy
+### Workbench Finds Documents, Yet Repository Returns Empty
 
-Giả sử tự chèn ba JSON mẫu bằng SDK hoặc Workbench mà **không** có discriminator. Câu SQL++:
+Suppose you manually insert the three sample JSON documents via SDK or Workbench **without** a discriminator. The SQL++ statement:
 
 ```sql
 SELECT p.sku
@@ -401,17 +401,17 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-có thể thấy hai keyboard. Nhưng Repository có `#{#n1ql.filter}` có thể trả rỗng vì dữ liệu không phù hợp với thông tin kiểu mà Spring Data mong đợi.
+finds two keyboards. Yet a Repository using `#{#n1ql.filter}` may return empty because the documents lack the type metadata Spring Data expects.
 
-Để thử nghiệm đúng, hãy lưu qua **cùng Spring Data converter** hoặc dùng dữ liệu test có discriminator tương thích với cấu hình; không tự đoán tên class, alias hay trường type trong môi trường thực tế.
+To test properly, save test records via **the same Spring Data converter** or include a discriminator compatible with configuration; never guess class names, aliases, or type fields in production environments.
 
-### Khi nào có thể không dùng `filter`?
+### When Can You Omit `filter`?
 
-Một số truy vấn **không trả entity**, ví dụ phép đếm/thống kê trên toàn collection, có thể tự viết câu SQL++ không dùng `#n1ql.filter` nếu nghiệp vụ cố ý tính tất cả document. Tuy nhiên, với Repository trả `Product`, nên giữ điều kiện discriminator để tránh ánh xạ nhầm. Việc bỏ filter phải có lý do dữ liệu rõ ràng và được kiểm chứng bằng test.
+Some queries that **do not return entities**, such as collection-wide counts or statistics, can write SQL++ without `#n1ql.filter` if the business intent is explicitly to aggregate across all documents. However, for Repositories returning `Product`, keep the discriminator condition to prevent mis-mapping. Any decision to omit the filter must have a clear data reason and test coverage.
 
-## 7. CAS và `@Version`: metadata đi vào optimistic locking
+## 7. CAS and `@Version`: Metadata Feeding Optimistic Locking
 
-Spring Data Couchbase có thể dùng **CAS** của Couchbase cho optimistic locking thông qua `@Version`:
+Spring Data Couchbase can use Couchbase **CAS** for optimistic locking via `@Version`:
 
 ```java
 @Document
@@ -432,45 +432,45 @@ public class Product {
 }
 ```
 
-Khi đọc document bằng Repository/Template với phép chiếu phù hợp, Spring Data có thể nạp giá trị CAS hiện tại vào `version`. Sau đó khi lưu lại, cơ chế optimistic locking so sánh CAS để tránh ghi đè thay đổi của người khác.
+When reading documents via Repository/Template with an appropriate projection, Spring Data can load the current CAS into `version`. Later upon saving, optimistic locking compares CAS to avoid overwriting someone else's changes.
 
-### Mô phỏng hai người sửa cùng document
+### Simulating Two Users Editing the Same Document
 
 ```mermaid
 sequenceDiagram
-    participant A as Người A
-    participant B as Người B
+    participant A as User A
+    participant B as User B
     participant C as Couchbase
-    A->>C: Đọc Product, CAS=C1
-    B->>C: Đọc Product, CAS=C1
-    A->>C: Lưu thay đổi với CAS=C1
-    C-->>A: Thành công, CAS thành C2
-    B->>C: Lưu thay đổi với CAS=C1
-    C-->>B: Xung đột CAS / optimistic locking
+    A->>C: Read Product, CAS=C1
+    B->>C: Read Product, CAS=C1
+    A->>C: Save changes with CAS=C1
+    C-->>A: Success, CAS becomes C2
+    B->>C: Save changes with CAS=C1
+    C-->>B: CAS conflict / optimistic locking
 ```
 
-Đây là mô hình khái niệm: `C1` và `C2` chỉ là ký hiệu của hai giá trị CAS khác nhau. Không dùng phép so sánh số lớn/nhỏ của CAS làm logic nghiệp vụ.
+This is a conceptual diagram: `C1` and `C2` are merely symbols for two distinct CAS values. Never compare CAS numbers with greater-than/less-than in business logic.
 
-Một service có thể thao tác:
+A service might run:
 
 ```java
 Product product = repository.findById("product::KB-100")
     .orElseThrow();
 
-// Cập nhật thuộc tính thông qua phương thức domain/getter-setter.
+// Update property through domain/getter-setter method.
 product.setPrice(1600000L);
 repository.save(product);
 ```
 
-Đoạn minh họa giả định entity có phương thức `setPrice`. Nếu document bị thay đổi bởi luồng khác kể từ khi được đọc, lưu có thể báo `OptimisticLockingFailureException` theo cơ chế Spring Data. Khi đó, tùy nghiệp vụ, cần nạp lại dữ liệu và thử lại **toàn bộ** thao tác đọc-sửa-ghi hoặc trả lỗi xung đột cho caller. Không tự chỉnh `version` hay bỏ điều kiện CAS để “cho qua” xung đột.
+This snippet assumes the entity has a `setPrice` method. If the document was modified by another thread after being read, saving can throw `OptimisticLockingFailureException` per Spring Data behavior. Depending on business rules, reload the data and retry the **entire** read-modify-write cycle or return a conflict error to the caller. Never manually overwrite `version` or bypass CAS checks to "force through" a conflict.
 
-**Giới hạn:** `#n1ql.selectEntity` giúp phép chiếu có metadata phục vụ mapping, nhưng **bản thân một truy vấn `SELECT` không khóa document**. Concurrency control thực sự diễn ra ở thao tác ghi có kiểm tra phiên bản/CAS.
+**Limitation:** `#n1ql.selectEntity` ensures the projection carries mapping metadata, yet **a `SELECT` query itself does not lock documents**. Actual concurrency control occurs during writes that verify version/CAS.
 
-## 8. Ánh xạ tên trường JSON và nested object
+## 8. Mapping JSON Field Names and Nested Objects
 
-Document body không nhất thiết dùng đúng tên thuộc tính Java. Spring Data Couchbase hỗ trợ ánh xạ tên trường thông qua annotation `@Field`, vì vậy câu SQL++ tự viết phải quan tâm **tên field lưu thực tế trong JSON**, không chỉ tên Java.
+Document bodies do not have to use exact Java property names. Spring Data Couchbase supports field name mapping via `@Field`, so hand-written SQL++ must reference **the actual JSON field names stored on the server**, not just Java identifiers.
 
-Giả sử document có dữ liệu:
+Suppose a document holds:
 
 ```json
 {
@@ -482,7 +482,7 @@ Giả sử document có dữ liệu:
 }
 ```
 
-Entity Java tương ứng:
+Corresponding Java entity:
 
 ```java
 import org.springframework.data.couchbase.core.mapping.Document;
@@ -506,9 +506,9 @@ public class ProductWithMappedFields {
 }
 ```
 
-Đây là entity minh họa về **đổi tên field**; khi dùng trong ứng dụng thật cần bổ sung ID/mapping keyspace như các ví dụ `Product` trước đó.
+This entity illustrates **field renaming**; in a real app, add ID and keyspace mapping as in earlier `Product` examples.
 
-Trong SQL++ thuần:
+In pure SQL++:
 
 ```sql
 SELECT p.sku, p.unit_price
@@ -517,9 +517,9 @@ WHERE p.unit_price <= 1600000
   AND p.specs.connection_type = "wired";
 ```
 
-`p.unit_price` và `p.specs.connection_type` là **đường dẫn JSON lưu trên server**. Nếu người viết `@Query` tự khai báo điều kiện, đừng giả định tên Java `unitPrice`/`connectionType` tự được thay thành tên field lưu dưới mọi cơ chế parser.
+`p.unit_price` and `p.specs.connection_type` are **the JSON paths stored on the server**. When writing conditions manually in `@Query`, do not assume Java names `unitPrice`/`connectionType` will automatically be translated into stored field names under every parser path.
 
-Mẫu phép chiếu entity:
+Entity projection pattern:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -527,22 +527,22 @@ Mẫu phép chiếu entity:
 List<ProductWithMappedFields> findWithMappedPrice(long maximum);
 ```
 
-Ở ví dụ này, để method thực sự hoạt động cần Repository quản lý `ProductWithMappedFields` và mapping scope/collection tương ứng. **`#n1ql.selectEntity` hỗ trợ phép chiếu entity, còn điều kiện `unit_price <= $1` do người viết khai báo theo field JSON**.
+In this example, for the method to work, the Repository must manage `ProductWithMappedFields` with matching scope/collection mapping. **`#n1ql.selectEntity` handles the entity projection, while `unit_price <= $1` is written by the developer using the JSON field name.**
 
-### Những sai sót liên quan đến tên field
+### Mistakes Related to Field Names
 
-- **Field JSON không tồn tại:** SQL++ có thể trả về `MISSING`, khiến `WHERE` không chọn document mà không báo “cột không tồn tại” như SQL quan hệ.
-- **Tên có ký tự đặc biệt:** cần quote định danh bằng backtick; ví dụ đường dẫn tới trường JSON `width-mm` phải trích dẫn riêng tên trường trong câu SQL++. Không được nhầm tên chứa dấu chấm với đường dẫn nested.
-- **Trường Java bị đổi tên:** code Java có thể compile, nhưng `@Query` viết chuỗi tĩnh cần được cập nhật nếu field lưu trong JSON thay đổi.
-- **Tên alias kết quả:** `SELECT p.unit_price AS price` tạo trường kết quả `price`, không làm đổi tên field trong document gốc.
+- **Non-existent JSON field:** SQL++ may return `MISSING`, causing `WHERE` to skip documents silently instead of raising a "column does not exist" error like relational SQL.
+- **Names with special characters:** quote identifiers with backticks; for instance, a path to JSON field `width-mm` must quote that field name in SQL++. Do not confuse a field name containing a dot with a nested path.
+- **Renamed Java field:** Java code may compile, yet static `@Query` strings must still be updated if the stored JSON field name changes.
+- **Result aliases:** `SELECT p.unit_price AS price` creates a result field `price` without renaming the field in the stored document.
 
-Khi cần các phép chiếu đặc thù, nên kiểm tra JSON result thực tế cùng converter của phiên bản Spring Data đang chạy để tránh các lỗi mapping im lặng.
+For custom projections, inspect actual JSON output alongside your active Spring Data version's converters to avoid silent mapping mistakes.
 
-## 9. Full entity khác projection, scalar và aggregate
+## 9. Full Entities vs. Projections, Scalars, and Aggregates
 
-`#n1ql.fields` có chữ “fields” nhưng **không có nghĩa nó là cách chọn tùy ý hai trường cho một DTO**. Nó sinh danh sách biểu thức cần thiết để **dựng entity** mà Repository quản lý. Nếu chỉ cần vài trường, nên thiết kế loại kết quả và phép chiếu có chủ đích.
+`#n1ql.fields` has "fields" in its name, yet **that does not mean it is a way to pick an arbitrary pair of fields for a DTO**. It generates the expression list needed to **hydrate the entity** managed by the Repository. When you only need a few fields, design your return type and projection deliberately.
 
-### Trả về full entity
+### Returning Full Entities
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -550,11 +550,11 @@ Khi cần các phép chiếu đặc thù, nên kiểm tra JSON result thực t�
 List<Product> findAllProductsOfCategory(String category);
 ```
 
-Hàng kết quả có mục tiêu chứa dữ liệu để dựng `Product`, bao gồm ID/CAS; phù hợp khi caller cần thao tác tiếp với entity.
+Result rows aim to carry all data needed to build `Product`, including ID/CAS; suited for flows where callers will further manipulate or save entities.
 
-### Trả về một số field để hiển thị
+### Returning a Subset of Fields for Display
 
-SQL++ thuần cho trang danh sách:
+Pure SQL++ for a catalog list view:
 
 ```sql
 SELECT p.sku AS sku,
@@ -565,15 +565,15 @@ WHERE p.active = true
 ORDER BY p.sku;
 ```
 
-Mỗi hàng có ba trường nghiệp vụ. Có thể khai báo DTO riêng:
+Each row has three business fields. You might define a dedicated DTO:
 
 ```java
 public record ProductListItem(String sku, String name, Long price) {}
 ```
 
-Tuy nhiên, **không giả định mọi phiên bản `@Query` tự động ánh xạ mọi câu `SELECT` tùy chỉnh vào record/DTO**. Tài liệu Repository nhấn mạnh hỗ trợ phép chiếu một giá trị đơn (ví dụ `COUNT`) trong các truy vấn chuỗi; ánh xạ một DTO nhiều trường phụ thuộc API/converter cụ thể. Khi cần chắc chắn, dùng Couchbase Java SDK đọc `JsonObject` rồi xây DTO, hoặc chọn projection API đã được phiên bản dự án hỗ trợ và kiểm thử tích hợp.
+However, **do not assume every version of `@Query` automatically maps every custom `SELECT` into a record/DTO**. Repository documentation highlights support for single-value scalar projections (such as `COUNT`) in string queries; mapping a multi-field DTO depends on the specific API/converters. When certainty is required, use the Couchbase Java SDK to read `JsonObject` rows and build DTOs manually, or use a projection API verified and integration-tested for your project version.
 
-Một ví dụ thực thi qua SDK:
+An example executing via the SDK:
 
 ```java
 import java.util.ArrayList;
@@ -619,9 +619,9 @@ public class ProductListService {
 }
 ```
 
-Đây là ví dụ Java 17+ vì dùng text block và `record`; `Cluster` cần được cấu hình/quản lý và tái sử dụng trong ứng dụng. Truy vấn trực tiếp SDK **không tự dùng SpEL `#n1ql`**, do đó phải khai báo keyspace, tham số và phép chiếu đúng ý nghĩa.
+This is a Java 17+ example using text blocks and `record`; `Cluster` must be configured/managed and reused across the application. Direct SDK queries **do not process `#n1ql` SpEL**, so keyspace, parameters, and projections must be declared explicitly.
 
-### Phép tổng hợp không có document ID riêng của một sản phẩm
+### Aggregations Have No Single Product Document ID
 
 ```sql
 SELECT p.category AS category,
@@ -631,9 +631,9 @@ FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category;
 ```
 
-Mỗi hàng là **thống kê cả nhóm**, không phải một document `Product`. Không thể mong `#n1ql.selectEntity` tự gắn document ID/CAS của “nhóm keyboard”: nhóm không có document key/CAS của một sản phẩm duy nhất.
+Each row represents **group statistics**, not a `Product` document. You cannot expect `#n1ql.selectEntity` to attach a document ID/CAS for "the keyboard group": a group does not have a single product's document key or CAS.
 
-Với một phép đếm đơn giản, Repository có thể trả kiểu scalar phù hợp nếu API/phiên bản hỗ trợ:
+For a simple count, a Repository can return an appropriate scalar type where supported by the API/version:
 
 ```java
 @Query("SELECT RAW COUNT(*) "
@@ -642,24 +642,24 @@ Với một phép đếm đơn giản, Repository có thể trả kiểu scalar 
 long countByCategoryRaw(String category);
 ```
 
-**Lưu ý:** Đây là ví dụ minh họa về ý tưởng scalar `COUNT`. Cần kiểm tra dạng `SELECT`/`RAW` được phiên bản Spring Data hỗ trợ và cách keyspace được resolve trong ứng dụng. Trong thực tế, phương thức derived `countByCategory(...)` thường ngắn và ít rủi ro hơn nếu chỉ cần đếm theo một field.
+**Note:** This illustrates the scalar `COUNT` concept. Verify the `SELECT`/`RAW` forms supported by your Spring Data version and how keyspaces resolve in your application. In practice, a derived `countByCategory(...)` method is often shorter and lower risk when counting by a single field.
 
-### Lựa chọn API theo hình dạng kết quả
+### Choosing an API by Result Shape
 
-| Mục tiêu | Kết quả mong muốn | Gợi ý |
+| Goal | Desired Result | Suggestion |
 | --- | --- | --- |
-| Đọc document đầy đủ, có ID/CAS | `Product` | Repository + `#n1ql.selectEntity` |
-| Chỉ đọc document đã biết ID | `Optional<Product>` | `findById(id)` qua Key/Value |
-| Hiển thị vài field | DTO/projection | Chọn API projection đã kiểm chứng hoặc SDK map JSON row |
-| Đếm bản ghi | Một số | Derived `countBy...`, scalar query phù hợp |
-| Tổng hợp theo nhóm | Nhiều hàng báo cáo | SQL++ chuyên biệt + DTO/SDK |
-| Cần điều kiện động phức tạp | Entity hoặc DTO | Cân nhắc `CouchbaseTemplate` hay SDK với tham số hóa |
+| Read full document with ID/CAS | `Product` | Repository + `#n1ql.selectEntity` |
+| Read single document by known ID | `Optional<Product>` | `findById(id)` via Key/Value |
+| Display a few fields | DTO/projection | Verified projection API or SDK mapping JSON rows |
+| Count records | A number | Derived `countBy...` or suitable scalar query |
+| Group aggregations | Multiple summary rows | Dedicated SQL++ + DTO/SDK |
+| Complex dynamic conditions | Entity or DTO | Consider `CouchbaseTemplate` or parameterized SDK queries |
 
-Không cố gắng ép mọi truy vấn chạy qua một kiểu trả về `Product`; **shape của kết quả là một phần của hợp đồng dữ liệu**.
+Do not force every query through a `Product` return type; **result shape is part of the data contract**.
 
-## 10. Metadata và chỉ mục: phép chiếu đủ không đồng nghĩa truy vấn nhanh
+## 10. Metadata and Indexes: Complete Projection Does Not Mean Fast Query
 
-Spring Data giúp sinh phép chiếu đúng cho entity, nhưng **Query Service vẫn cần index phù hợp để xác định document cần trả**. Ví dụ phương thức:
+Spring Data generates the right projection for entities, yet **the Query Service still needs suitable indexes to locate matching documents**. For example, the method:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -667,14 +667,14 @@ Spring Data giúp sinh phép chiếu đúng cho entity, nhưng **Query Service v
 List<Product> findByCriteria(String category, long maxPrice);
 ```
 
-có thể cân nhắc secondary index dựa trên hai trường JSON:
+might evaluate a secondary index on the two JSON fields:
 
 ```sql
 CREATE INDEX idx_products_category_price
 ON `catalog`.`commerce`.`products`(category, price);
 ```
 
-Để khảo sát, chạy `EXPLAIN` cho câu SQL++ thuần tương đương về điều kiện:
+To inspect, run `EXPLAIN` on pure SQL++ with matching predicates:
 
 ```sql
 EXPLAIN
@@ -684,61 +684,61 @@ WHERE p.category = "keyboard"
   AND p.price <= 1600000;
 ```
 
-Đây chỉ là bước khảo sát sơ bộ. Truy vấn Spring Data thực tế có thể khác vì:
+This is only an initial check. The actual Spring Data query can differ because:
 
-- `#n1ql.filter` thêm điều kiện discriminator theo loại entity.
-- `#n1ql.selectEntity` có phép chiếu rộng hơn, gồm metadata ID/CAS và body.
-- `@Field` có thể khiến đường dẫn JSON thực tế khác tên thuộc tính Java.
-- `ORDER BY`, `LIMIT`, các biểu thức `ANY` và trạng thái index cũng làm thay đổi kế hoạch thực thi.
+- `#n1ql.filter` adds an entity-type discriminator predicate.
+- `#n1ql.selectEntity` has a broader projection, including ID/CAS metadata and body.
+- `@Field` can cause actual JSON paths to differ from Java property names.
+- `ORDER BY`, `LIMIT`, `ANY` expressions, and index state also alter the execution plan.
 
-**Một index có thể đủ cho điều kiện `WHERE` nhưng chưa đủ covering cho phép chiếu toàn entity.** Nếu `SELECT` cần toàn bộ JSON body, Query Service có thể phải Fetch document. Vì vậy không nên đánh giá query entity chỉ bằng `EXPLAIN SELECT p.sku` rồi kỳ vọng hiệu năng giống hệt khi chiếu cả body/metadata.
+**An index can satisfy `WHERE` without being covering for a full-entity projection.** If `SELECT` needs the entire JSON body, the Query Service may have to `Fetch` documents. Therefore, do not judge an entity query solely by `EXPLAIN SELECT p.sku` and expect identical performance when projecting the full body and metadata.
 
-### Chỉ mục trên metadata
+### Indexing Metadata
 
-Couchbase cho phép truy vấn và trong những trường hợp được hỗ trợ, lập chỉ mục trên biểu thức metadata như `META().id` hoặc `META().cas`. Tuy nhiên, **không có nghĩa mọi Repository entity query cần tạo index trên ID và CAS**.
+Couchbase lets you query and, in supported cases, index metadata expressions like `META().id` or `META().cas`. However, **that does not mean every Repository entity query needs indexes on ID and CAS**.
 
-Nếu đã biết ID của một document, truy cập Key/Value thường trực tiếp và phù hợp hơn. Nếu tìm theo `category`, `price` hay thuộc tính mảng, hãy thiết kế secondary index theo **bộ lọc** thay vì tạo index trên `META().cas` chỉ vì entity chứa `@Version`.
+If a document's ID is already known, Key/Value access is more direct and suitable. When searching by `category`, `price`, or array attributes, design secondary indexes around **filter predicates** rather than indexing `META().cas` simply because the entity uses `@Version`.
 
-### Giá trị CAS và dữ liệu nhạy cảm
+### CAS Values and Sensitive Data
 
-CAS không phải bí mật xác thực, nhưng vẫn nên tránh đưa metadata nội bộ không cần thiết ra API công khai. ID document có thể chứa quy ước nội bộ, mã khách hàng hay khóa nghiệp vụ. Dùng DTO để xác định rõ field nào được đưa ra response, thay vì trả nguyên object entity có metadata mà giao diện không cần.
+CAS is not an authentication secret, yet you should avoid leaking unnecessary internal metadata in public APIs. Document IDs may embed internal conventions, customer codes, or business keys. Use DTOs to specify explicitly which fields appear in responses instead of exposing raw entity objects carrying metadata the UI does not need.
 
-## 11. Độ nhất quán: metadata đúng nhưng truy vấn chưa thấy ghi mới
+## 11. Consistency: Metadata Is Right, Yet Query Misses Recent Writes
 
-Couchbase có **Key/Value Service** và **Query/Index Service** với đặc tính cập nhật chỉ mục riêng. Sau khi `repository.save(product)` thành công, dữ liệu có thể đã đọc được theo ID, nhưng một truy vấn SQL++ tìm theo thuộc tính chưa chắc lập tức thấy ghi mới nếu chỉ mục vẫn đang cập nhật.
+Couchbase separates **Key/Value Service** and **Query/Index Service** with distinct index-update characteristics. After `repository.save(product)` succeeds, data is readable by ID, while a SQL++ attribute query may not see the new write immediately if the index is still catching up.
 
 ```java
 Product saved = repository.save(product);
 
-// Thường sử dụng KV khi có ID.
+// Usually uses KV when ID is known.
 repository.findById(saved.getId());
 
-// Sử dụng Query/Index Service để tìm theo category.
+// Uses Query/Index Service to search by category.
 repository.findByCategoryAndPriceLimit("keyboard", 2000000L);
 ```
 
-Đoạn này giả định entity có `getId()`. Với Query Service:
+This snippet assumes the entity has `getId()`. For the Query Service:
 
-| Scan consistency | Ý nghĩa khái quát | Đánh đổi |
+| Scan Consistency | General Meaning | Tradeoff |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Có thể đọc theo index hiện có mà không đợi toàn bộ ghi mới | Thường giảm độ trễ nhưng có thể chưa thấy thay đổi gần nhất |
-| `REQUEST_PLUS` | Chờ index bắt kịp các thay đổi trước thời điểm bắt đầu query | Có thể tăng thời gian đáp ứng |
+| `NOT_BOUNDED` | Can read from current index state without waiting for all recent writes | Typically lower latency, but may miss the latest changes |
+| `REQUEST_PLUS` | Waits for the index to catch up to changes prior to query start | Can increase response time |
 
-**Không nhầm hai loại “đúng”:**
+**Do not confuse two kinds of "correct":**
 
-1. **Ánh xạ đúng:** hàng kết quả có những trường và metadata mà Spring Data cần; `selectEntity` giúp giải quyết bài toán này.
-2. **Độ mới đúng:** chỉ mục đã cập nhật tới mức nghiệp vụ yêu cầu; cần lựa chọn scan consistency, không do `selectEntity` tự bảo đảm.
+1. **Correct mapping:** result rows contain the fields and metadata Spring Data needs; `selectEntity` solves this.
+2. **Correct freshness:** the index has caught up to the level business logic requires; this requires choosing scan consistency and is not guaranteed by `selectEntity`.
 
-Nếu ứng dụng cần đọc ngay chính document vừa lưu và đã biết ID, hãy dùng Key/Value. Nếu ứng dụng cần tìm bằng điều kiện SQL++ với yêu cầu độ mới chặt chẽ, cấu hình consistency phù hợp và kiểm tra latency trong thực tế.
+If the application needs to read back the exact document just saved and knows its ID, use Key/Value. If it must search by SQL++ predicates with strict freshness requirements, configure appropriate consistency and benchmark real latency.
 
-### TTL, transaction và reactive API không thay vai trò metadata
+### TTL, Transactions, and Reactive APIs Do Not Replace Metadata
 
-- **TTL:** thời hạn sống của document. Tài liệu hết hạn có thể không còn xuất hiện trong Query Service sau khi thay đổi được phản ánh.
-- **CAS:** hỗ trợ phát hiện ghi đồng thời dựa trên phiên bản; liên quan trực tiếp tới `@Version`.
-- **Transaction:** quản lý nhóm thao tác cần tính nguyên tử/nhất quán; không được tạo ra chỉ bằng một `SELECT`.
-- **Reactive API:** thay cách phát/tiêu thụ kết quả (ví dụ `Flux<Product>`), nhưng ánh xạ entity và SQL++ metadata vẫn phải đúng.
+- **TTL:** document expiration lifetime. Expired documents stop appearing in the Query Service once changes propagate.
+- **CAS:** supports version-based concurrent write detection; ties directly to `@Version`.
+- **Transactions:** manage groups of operations needing atomicity/consistency; not created merely by a `SELECT`.
+- **Reactive API:** changes how results are emitted/consumed (such as `Flux<Product>`), yet entity mapping and SQL++ metadata must still be accurate.
 
-Ví dụ Repository reactive:
+Reactive Repository example:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -754,47 +754,47 @@ public interface ReactiveProductRepository
 }
 ```
 
-`Flux<Product>` không làm phép chiếu `SELECT *` trở nên đủ ID/CAS. Khi trả về full entity trong reactive repository, vẫn dùng cách sinh phép chiếu phù hợp và đánh giá chỉ mục/scan consistency như API đồng bộ.
+`Flux<Product>` does not make a `SELECT *` projection carry ID/CAS. When returning full entities in a reactive repository, continue generating the proper projection and evaluating indexes/scan consistency just as with synchronous APIs.
 
-## 12. Chẩn đoán lỗi từ triệu chứng
+## 12. Diagnosing Errors From Symptoms
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `SELECT *` chạy trong Workbench nhưng Repository không map được `Product` | Dạng hàng được bọc theo alias hoặc thiếu metadata ID/CAS | Dùng `#n1ql.selectEntity` |
-| `SELECT p.*` có đủ body nhưng `id` rỗng | Document ID không nằm trong body | Đọc `META(p).id` khi truy vấn thuần; dùng macro entity khi dùng Repository |
-| `@Version` không được nạp đúng khi query | Phép chiếu/metadata CAS không phù hợp mapping | Kiểm tra `#n1ql.fields`/`selectEntity` và converter |
-| `SELECT #{#n1ql.selectEntity} FROM ...` báo lỗi | Macro đã tạo `SELECT/FROM` | Chỉ dùng macro ở đầu truy vấn |
-| `#{#n1ql.fields} WHERE ...` báo lỗi | `fields` không tạo từ khóa `SELECT` hay `FROM` | Viết `SELECT #{#n1ql.fields} FROM ... WHERE ...` |
-| `#n1ql.collection` bị resolve sai nguồn | Query context không phù hợp hoặc mapping sai scope/collection | Kiểm tra keyspace, ưu tiên `selectEntity` khi trả entity |
-| Workbench có dữ liệu nhưng Repository trả rỗng | Thiếu discriminator `_class` hoặc điều kiện `#n1ql.filter` không khớp | Tạo dữ liệu test bằng cùng Spring Data mapping |
-| Query trả nhầm loại document | Không có filter kiểu entity trong collection dùng chung | Dùng `#n1ql.filter` và thiết kế phân loại document |
-| Trường `@Field("unit_price")` đọc sai giá | SQL++ tự viết đang dùng `unitPrice` thay vì tên JSON `unit_price` | Kiểm tra field lưu và mapping |
-| Truy vấn báo cáo `GROUP BY` bị ép về `Product` | Kết quả không còn là một document đơn lẻ | Dùng DTO/projection phù hợp hoặc SDK map row |
-| Query chậm dù không lỗi mapping | Thiếu index, điều kiện không chọn lọc, Fetch toàn body | Phân tích `EXPLAIN` trên câu query thực tế |
-| Đọc theo ID có dữ liệu nhưng query chưa thấy | Chỉ mục chưa cập nhật theo scan consistency | Cân nhắc `REQUEST_PLUS` hoặc đường KV |
-| Ghi lại entity bị optimistic locking exception | CAS đã thay đổi do luồng khác ghi | Nạp lại và giải quyết xung đột theo nghiệp vụ |
-| API lộ thêm ID/CAS không cần thiết | Trả nguyên entity thay vì DTO giới hạn field | Thiết kế response DTO chỉ chứa dữ liệu cần công khai |
+| `SELECT *` runs in Workbench but Repository fails to map `Product` | Rows wrapped under alias or missing ID/CAS metadata | Use `#n1ql.selectEntity` |
+| `SELECT p.*` has the body but `id` is null | Document ID is not inside the JSON body | Read `META(p).id` in pure SQL++; use entity macros in Repositories |
+| `@Version` is not populated properly on query | Projection/CAS metadata does not match mapping | Check `#n1ql.fields`/`selectEntity` and converters |
+| `SELECT #{#n1ql.selectEntity} FROM ...` errors out | Macro already generates `SELECT/FROM` | Use the macro alone at the start of the query |
+| `#{#n1ql.fields} WHERE ...` errors out | `fields` does not generate `SELECT` or `FROM` | Write `SELECT #{#n1ql.fields} FROM ... WHERE ...` |
+| `#n1ql.collection` resolves to wrong source | Mismatched query context or scope/collection mapping | Check keyspace; prefer `selectEntity` when returning entities |
+| Workbench shows data, Repository returns empty | Missing `_class` discriminator or `#n1ql.filter` mismatch | Create test data using the same Spring Data mapping |
+| Query returns wrong document type | Missing entity type filter in shared collection | Use `#n1ql.filter` and design document classification |
+| `@Field("unit_price")` reads wrong/missing values | Hand-written SQL++ uses `unitPrice` instead of JSON name `unit_price` | Check stored field names and mapping |
+| `GROUP BY` report query forced into `Product` | Results are no longer individual product documents | Use a matching DTO/projection or SDK row mapping |
+| Query is slow even without mapping errors | Missing index, low selectivity, full body Fetch | Analyze `EXPLAIN` on the actual query |
+| Read by ID succeeds, query misses document | Index not yet synced per scan consistency | Evaluate `REQUEST_PLUS` or KV path |
+| Saving entity throws optimistic locking exception | CAS changed due to concurrent write | Reload and resolve conflict per business logic |
+| API leaks unnecessary ID/CAS | Returning raw entity instead of field-limited DTO | Design response DTO containing only public fields |
 
-### Checklist kiểm tra trước khi kết luận một lỗi
+### Pre-Conclusion Checklist
 
-1. Xác nhận **Repository đang quản lý đúng entity** và scope/collection/bucket.
-2. Xác nhận `@Query` dùng **`#n1ql.selectEntity` cho full entity** hoặc `SELECT #{#n1ql.fields} FROM ...` với keyspace hợp lệ.
-3. Xác nhận `WHERE #{#n1ql.filter}` đang có trong câu truy vấn nếu cần lọc kiểu document.
-4. Kiểm tra sự khác nhau giữa `META().id`/`META().cas` và field JSON `id`/`version`.
-5. Kiểm tra tên field thực tế khi dùng `@Field`.
-6. Kiểm tra dữ liệu đã được ghi bằng converter tương ứng để có discriminator.
-7. Kiểm tra kiểu trả về: entity, scalar, DTO hay kết quả aggregate.
-8. Kiểm tra index, `EXPLAIN` và scan consistency nếu kết quả chậm hoặc chưa thấy ghi mới.
+1. Confirm the **Repository manages the right entity** and scope/collection/bucket.
+2. Confirm `@Query` uses **`#n1ql.selectEntity` for full entities** or `SELECT #{#n1ql.fields} FROM ...` with a valid keyspace.
+3. Confirm `WHERE #{#n1ql.filter}` is present when document type filtering is required.
+4. Check the difference between `META().id`/`META().cas` and JSON body fields `id`/`version`.
+5. Verify actual stored field names when using `@Field`.
+6. Verify test data was saved with matching converters so the discriminator exists.
+7. Verify return type: entity, scalar, DTO, or aggregate results.
+8. Inspect indexes, `EXPLAIN`, and scan consistency if results are slow or stale.
 
-Khi debug, chỉ log metadata, SQL++ và tham số theo chính sách bảo mật của hệ thống. Không ghi nguyên toàn bộ document có dữ liệu riêng tư ra log chỉ để kiểm chứng ID/CAS.
+When debugging, log only metadata, SQL++, and parameters allowed by your system's security policy. Never dump entire documents containing private data into logs just to verify ID/CAS.
 
-## 13. Bài thực hành có đáp án
+## 13. Practice Exercises With Answers
 
-Các bài sau giả định ba document `KB-100`, `KB-200` và `MS-100` đã được lưu bằng **Spring Data Couchbase mapping** cho entity `Product`, có discriminator tương thích và collection có chỉ mục cần thiết.
+The following exercises assume the three documents `KB-100`, `KB-200`, and `MS-100` were saved via **Spring Data Couchbase mapping** for the `Product` entity, with compatible discriminators and required collection indexes.
 
-### Bài 1 — Chọn macro đúng cho Repository trả full entity
+### Exercise 1 — Choose the Right Macro for a Full-Entity Repository
 
-**Yêu cầu:** Viết một method trả về mọi sản phẩm thuộc danh mục `keyboard`, giữ khả năng ánh xạ `@Id` và `@Version`.
+**Requirement:** Write a method returning all products in category `keyboard`, preserving `@Id` and `@Version` mapping.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -802,13 +802,13 @@ Các bài sau giả định ba document `KB-100`, `KB-200` và `MS-100` đã đ�
 List<Product> findFullKeyboardEntities(String category);
 ```
 
-**Đáp án:** Gọi `findFullKeyboardEntities("keyboard")` sẽ tìm KB-100 và KB-200. `selectEntity` phù hợp để dựng entity; `filter` giới hạn loại document; `$1` binding danh mục truyền vào.
+**Answer:** Calling `findFullKeyboardEntities("keyboard")` finds KB-100 and KB-200. `selectEntity` hydrates entities; `filter` restricts document type; `$1` binds the passed category.
 
-Tên method chỉ để minh họa; trong ứng dụng thực tế nên chọn tên phản ánh tham số, ví dụ `findByCategoryWithQuery(...)`, để người đọc không nhầm danh mục được cố định là keyboard.
+The method name is illustrative only; in real applications pick a name reflecting the parameter, such as `findByCategoryWithQuery(...)`, so readers do not mistake the category as hardcoded to keyboard.
 
-### Bài 2 — Viết lại bằng `#n1ql.fields`
+### Exercise 2 — Rewrite Using `#n1ql.fields`
 
-**Yêu cầu:** Viết dạng tương đương về cách tạo phép chiếu, nhưng khai báo tường minh `SELECT` và `FROM`.
+**Requirement:** Write an equivalent projection form while declaring `SELECT` and `FROM` explicitly.
 
 ```java
 @Query("SELECT #{#n1ql.fields} "
@@ -817,11 +817,11 @@ Tên method chỉ để minh họa; trong ứng dụng thực tế nên chọn t
 List<Product> findWithExplicitSelect(String category);
 ```
 
-**Đáp án:** `#n1ql.fields` chỉ cung cấp **danh sách trường**; người viết vẫn phải có `SELECT` và `FROM`. Dạng này dựa trên cách dùng được tài liệu Spring Data Couchbase mô tả. Trong dự án thật, xác nhận tên collection có được resolve đúng theo query context; nếu không cần tự kiểm soát `FROM`, chọn `selectEntity`.
+**Answer:** `#n1ql.fields` only supplies **the field list**; you must still provide `SELECT` and `FROM`. This follows usage described in Spring Data Couchbase docs. In real projects, confirm collection names resolve accurately in your query context; if you do not need custom `FROM` control, prefer `selectEntity`.
 
-### Bài 3 — Dự đoán kết quả của `META(p).id` và `p.id`
+### Exercise 3 — Predict the Output of `META(p).id` and `p.id`
 
-Giả sử document KB-100 chỉ có JSON body ở phần 1, không có trường `id` bên trong. Chạy:
+Suppose document KB-100 only has the JSON body from Section 1, with no `id` field inside. Run:
 
 ```sql
 SELECT META(p).id AS documentId,
@@ -830,23 +830,23 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.sku = "KB-100";
 ```
 
-**Đáp án:** `documentId = "product::KB-100"`; `bodyId` là `MISSING`, nên khóa `bodyId` có thể bị lược khỏi JSON output. Kết quả này giải thích vì sao `@Id` không nhất thiết đến từ trường JSON `id`.
+**Answer:** `documentId = "product::KB-100"`; `bodyId` is `MISSING`, so the `bodyId` key may be omitted from JSON output. This explains why `@Id` does not have to come from an `id` JSON field.
 
-### Bài 4 — Giải thích một exception optimistic locking
+### Exercise 4 — Explain an Optimistic Locking Exception
 
-Hai request đọc cùng `Product` khi CAS là `C1`. Request A sửa giá và lưu trước, khiến CAS chuyển thành `C2`. Request B vẫn cố lưu bản cũ dựa trên `C1`.
+Two requests read the same `Product` when CAS is `C1`. Request A updates the price and saves first, advancing CAS to `C2`. Request B still tries to save its stale copy based on `C1`.
 
-**Đáp án:** Nếu entity sử dụng `@Version` và cơ chế optimistic locking đúng, thao tác B có thể thất bại vì CAS của B không còn khớp CAS hiện tại. Cần xử lý xung đột theo nghiệp vụ: nạp lại và thực hiện lại chu trình đọc-sửa-ghi hoặc trả phản hồi xung đột; không tự gán version mới để ghi đè.
+**Answer:** When the entity uses `@Version` and optimistic locking is active, Request B's save fails because its CAS no longer matches the current CAS. Handle the conflict per business rules: reload and repeat the read-modify-write cycle or return a conflict response; never manually assign a new version to force an overwrite.
 
-### Bài 5 — Chọn đúng phép chiếu cho bảng danh sách
+### Exercise 5 — Pick the Right Projection for a List Table
 
-**Yêu cầu:** API chỉ cần `sku`, `name` và `price`, không có thao tác ghi ngược entity. Có nên mặc định trả `List<Product>` và dùng `#n1ql.selectEntity`?
+**Requirement:** An API only needs `sku`, `name`, and `price`, with no entity write-back. Should it default to returning `List<Product>` with `#n1ql.selectEntity`?
 
-**Đáp án tham khảo:** Không bắt buộc. Với dữ liệu chỉ để hiển thị, phép chiếu SQL++ ba trường và DTO/projection phù hợp có thể giảm dữ liệu truyền. Cần kiểm tra khả năng ánh xạ DTO của phiên bản Spring Data/SDK đang dùng, không tự giả định query trả ba trường sẽ dựng được `Product`. Khi cần sửa và lưu lại entity có optimistic locking, hãy dùng đường đọc có đầy đủ ID/CAS.
+**Reference Answer:** Not necessarily. For display-only data, a three-field SQL++ projection and a matching DTO/projection can reduce payload transfer. Verify DTO mapping capabilities in your active Spring Data/SDK version rather than assuming a three-field query can hydrate `Product`. Whenever you need to edit and save entities with optimistic locking, read with full ID/CAS.
 
-### Bài 6 — Tại sao câu SQL++ hợp lệ nhưng Repository trả rỗng?
+### Exercise 6 — Why Does Valid SQL++ Work While Repository Returns Empty?
 
-Truy vấn Workbench:
+Workbench query:
 
 ```sql
 SELECT p.sku
@@ -854,7 +854,7 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-trả về hai document. Repository:
+returns two documents. Repository:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -862,54 +862,54 @@ trả về hai document. Repository:
 List<Product> findKeyboard(String category);
 ```
 
-lại không trả kết quả.
+returns nothing.
 
-**Đáp án:** Một khả năng phổ biến là dữ liệu Workbench được chèn không có **discriminator** tương ứng với mapping của `Product`, nên điều kiện `#n1ql.filter` không khớp. Các nguyên nhân khác gồm sai bucket/scope/collection hoặc tham số. Cần kiểm tra metadata loại entity và cách ghi dữ liệu, không bỏ filter theo phản xạ.
+**Answer:** A common reason is that the documents inserted via Workbench lack a **discriminator** matching `Product`'s mapping, so `#n1ql.filter` does not match them. Other causes include wrong bucket/scope/collection or parameter mismatches. Check entity type metadata and how data was inserted rather than reflexively removing the filter.
 
-### Bài 7 — Tối ưu truy vấn có `#n1ql.selectEntity`
+### Exercise 7 — Optimizing a Query Using `#n1ql.selectEntity`
 
-**Yêu cầu:** Truy vấn lọc `category` và `price` bị chậm. Có nên bỏ `#n1ql.selectEntity` để chỉ lấy `sku` trong khi vẫn trả về `Product`?
+**Requirement:** A query filtering by `category` and `price` is slow. Should you remove `#n1ql.selectEntity` and select only `sku` while still returning `Product`?
 
-**Đáp án:** Không nên đánh đổi mapping đúng để giảm số trường mà vẫn dùng full entity. Hãy xem `EXPLAIN`, index, phân bố dữ liệu, điều kiện discriminator và có hay không Fetch. Nếu nghiệp vụ chỉ cần `sku`, hãy **chuyển hợp đồng kiểu trả về sang DTO/projection thích hợp**; nếu cần full entity, giữ phép chiếu đúng và tối ưu truy vấn/index trên cơ sở đó.
+**Answer:** Do not sacrifice valid mapping to trim fields while still returning full entities. Inspect `EXPLAIN`, indexes, data distribution, discriminator predicates, and whether `Fetch` occurs. If business logic only needs `sku`, **change the return type contract to a suitable DTO/projection**; if full entities are required, keep the proper projection and optimize queries/indexes on that basis.
 
-### Bài 8 — Kiểm tra trước khi phát hành
+### Exercise 8 — Pre-Release Verification
 
-Thực hiện trên môi trường thử nghiệm (cần Couchbase Server hoặc Capella và cấu hình Spring Data):
+Perform on a test environment (requires Couchbase Server or Capella and Spring Data configuration):
 
-1. Tạo collection đúng bucket/scope, chèn ba document bằng Spring Data Repository.
-2. Đọc KB-100 theo ID và ghi nhận `id`, `version` của entity.
-3. Truy vấn bằng `#n1ql.selectEntity` và xác nhận `id`/`version` được nạp hợp lệ.
-4. Thử dạng `SELECT #{#n1ql.fields} FROM #{#n1ql.collection} ...` với query context phù hợp; so sánh hành vi ánh xạ.
-5. Thử `SELECT p.*` thuần và quan sát khác biệt với kết quả macro của Spring Data.
-6. Sửa document và kiểm tra cơ chế CAS/`@Version` dưới tình huống hai luồng cập nhật cùng phiên bản cũ.
-7. Chạy `EXPLAIN` với điều kiện nghiệp vụ thật; so sánh phép chiếu full entity và DTO.
-8. Ghi một document mới rồi so sánh đọc qua KV với SQL++ theo mức scan consistency hiện dùng.
+1. Create the collection in the right bucket/scope and insert three documents via a Spring Data Repository.
+2. Read KB-100 by ID and observe the entity's `id` and `version`.
+3. Query using `#n1ql.selectEntity` and confirm `id`/`version` are populated properly.
+4. Try `SELECT #{#n1ql.fields} FROM #{#n1ql.collection} ...` with the proper query context; compare mapping behavior.
+5. Try pure `SELECT p.*` and observe differences compared to Spring Data's macro output.
+6. Update a document and test CAS/`@Version` when two threads attempt to update from the same stale version.
+7. Run `EXPLAIN` with real business predicates; compare full-entity and DTO projections.
+8. Save a new document and compare KV reads against SQL++ queries under your current scan consistency setting.
 
-Đây là **quy trình thực hành đề xuất**, chưa phải những bài kiểm thử đã được chạy trong tài liệu này. Khi viết test, dùng dữ liệu độc lập, không phụ thuộc CAS số cụ thể và không giả định thứ tự query khi thiếu `ORDER BY`.
+This is a **recommended practice workflow**, not test runs executed inside this document. When writing tests, use isolated data, never hardcode specific CAS numbers, and never assume result order without `ORDER BY`.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-1. **`#n1ql.selectEntity` tạo phần nào của SQL++?** Phần `SELECT/FROM` theo phép chiếu cần thiết để dựng entity.
-2. **`#n1ql.fields` có tự tạo `FROM` không?** Không. Nó chỉ tạo danh sách biểu thức `SELECT`.
-3. **Vì sao `SELECT p.*` chưa chắc đủ cho `List<Product>`?** Vì có thể thiếu metadata ID/CAS và alias theo hợp đồng mapper.
-4. **`META(p).id` lấy dữ liệu ở đâu?** Metadata document của Couchbase, không phải một field body `p.id`.
-5. **`META(p).cas` dùng cho việc gì?** Để nhận biết phiên bản hiện tại, hỗ trợ kiểm tra cập nhật đồng thời.
-6. **`@Version` liên quan tới `#n1ql.fields` thế nào?** Phép chiếu cho entity cần metadata CAS phù hợp để mapper có thể nạp trường phiên bản và hỗ trợ optimistic locking.
-7. **`#n1ql.filter` có thay `category = $1` không?** Không; filter kiểm tra loại entity, còn category là điều kiện nghiệp vụ.
-8. **Discriminator `_class` có phải `META().cas` không?** Không; discriminator thường là dữ liệu JSON do Spring Data mapping quản lý.
-9. **Có nên dùng `#n1ql.selectEntity` cho `GROUP BY COUNT(*)`?** Không; kết quả aggregate là hàng báo cáo, không phải một document entity.
-10. **Vì sao macro đúng chưa chắc query nhanh?** Vì hiệu năng còn phụ thuộc index, điều kiện, phép chiếu, Fetch, sắp xếp và quy mô dữ liệu.
-11. **Vì sao query theo category có thể chưa thấy document vừa lưu?** Chỉ mục Query Service có thể cập nhật bất đồng bộ theo scan consistency.
-12. **Khi đã biết document ID, nên ưu tiên gì?** Thường là Key/Value API, ví dụ `findById(id)`.
+1. **What part of SQL++ does `#n1ql.selectEntity` generate?** The `SELECT/FROM` portion with projections required to hydrate the entity.
+2. **Does `#n1ql.fields` generate `FROM` automatically?** No. It only generates the `SELECT` expression list.
+3. **Why isn't `SELECT p.*` guaranteed sufficient for `List<Product>`?** It may lack ID/CAS metadata and aliases expected by the mapper contract.
+4. **Where does `META(p).id` read its data from?** Couchbase document metadata, not a body field `p.id`.
+5. **What is `META(p).cas` used for?** Identifying the current document version to support concurrent update detection.
+6. **How does `@Version` relate to `#n1ql.fields`?** Entity projections must include matching CAS metadata so the mapper can populate the version field and support optimistic locking.
+7. **Does `#n1ql.filter` replace `category = $1`?** No; `filter` checks entity type, while `category` is a business filter.
+8. **Is the `_class` discriminator the same as `META().cas`?** No; the discriminator is typically JSON body data managed by Spring Data mapping.
+9. **Should `#n1ql.selectEntity` be used for `GROUP BY COUNT(*)`?** No; aggregate results are summary rows, not individual entity documents.
+10. **Why doesn't a valid macro guarantee a fast query?** Performance also depends on indexes, predicates, projections, `Fetch`, sorting, and data volume.
+11. **Why might a category query miss a newly saved document?** Query Service indexes can update asynchronously depending on scan consistency.
+12. **When the document ID is already known, what should be preferred?** Usually the Key/Value API, such as `findById(id)`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `#n1ql.selectEntity`, `#n1ql.fields`, `#n1ql.filter`, phép chiếu và các truy vấn `@Query`.
-- [Spring Data Couchbase — StringBasedN1qlQueryParser API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/query/StringBasedN1qlQueryParser.html): mô tả vai trò riêng của `SPEL_SELECT_FROM_CLAUSE` và `SPEL_ENTITY`.
-- [Spring Data Couchbase — N1qlUtils API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/query/support/N1qlUtils.html): tạo phép chiếu entity có nội dung document, ID và CAS.
-- [Spring Data Couchbase — Optimistic Locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): ánh xạ entity và `@Version` theo cơ chế CAS.
-- [Couchbase SQL++ — META()](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/metafun.html): đọc metadata như ID, CAS và expiration.
-- [Couchbase SQL++ — Indexing Metadata](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-meta-info.html): khả năng lập chỉ mục một số biểu thức metadata.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): thực thi SQL++ và ánh xạ kết quả ở mức SDK.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): `#n1ql.selectEntity`, `#n1ql.fields`, `#n1ql.filter`, projections, and `@Query` queries.
+- [Spring Data Couchbase — StringBasedN1qlQueryParser API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/query/StringBasedN1qlQueryParser.html): distinct roles of `SPEL_SELECT_FROM_CLAUSE` and `SPEL_ENTITY`.
+- [Spring Data Couchbase — N1qlUtils API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/query/support/N1qlUtils.html): generating entity projections with document content, ID, and CAS.
+- [Spring Data Couchbase — Optimistic Locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): entity mapping and `@Version` using CAS.
+- [Couchbase SQL++ — META()](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/metafun.html): reading metadata such as ID, CAS, and expiration.
+- [Couchbase SQL++ — Indexing Metadata](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing-meta-info.html): indexing capabilities on selected metadata expressions.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): executing SQL++ and mapping results at the SDK level.
 
-**Ghi nhớ:** **`#{#n1ql.selectEntity}` tạo `SELECT/FROM`**, còn **`#{#n1ql.fields}` chỉ tạo danh sách biểu thức trong `SELECT`**. Cả hai phục vụ ánh xạ **full entity**, đặc biệt là JSON body, document ID và CAS. Kết hợp với **`WHERE #{#n1ql.filter}`** để giới hạn loại document, và sử dụng `$1`/`$name` để binding điều kiện nghiệp vụ. Không đánh đồng kết quả SQL++ hợp lệ với entity có đủ metadata, cũng không nhầm mapping đúng với hiệu năng hoặc consistency đúng.
+**Remember:** **`#{#n1ql.selectEntity}` generates `SELECT/FROM`**, whereas **`#{#n1ql.fields}` generates only the `SELECT` expression list**. Both exist to support **full-entity** mapping—specifically JSON body, document ID, and CAS. Combine them with **`WHERE #{#n1ql.filter}`** to restrict document types, and use `$1`/`$name` to bind business conditions. Never equate valid SQL++ results with metadata-complete entities, nor confuse valid mapping with optimal performance or freshness.

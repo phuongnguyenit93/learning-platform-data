@@ -1,29 +1,29 @@
-# Cô lập dữ liệu và quyền thao tác theo nhánh thư mục
+# Isolating Data and Operation Permissions by Directory Branch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế Directory Information Tree (DIT) theo các nhánh dữ liệu có ranh giới quản trị và bảo mật rõ ràng.
-2. Phân biệt phạm vi truy vấn do client chọn với quyền truy cập do LDAP server thực thi.
-3. Xác định authorization identity của một LDAP operation và hiểu tác động của bind account dùng chung.
-4. Phân quyền riêng cho search, read, compare, authenticate, add, modify, delete và Modify DN.
-5. Viết policy subtree/attribute ACL theo nguyên tắc least privilege trên OpenLDAP và hiểu mô hình DACL của Active Directory.
-6. Cấu hình Spring LDAP để dùng đúng ContextSource/LdapTemplate và tránh vô tình nâng quyền qua service account.
-7. Kiểm tra quyền trên cả entry, attribute, parent và các DN-valued reference.
-8. Xây dựng integration test âm tính để chứng minh một principal không thể đọc hoặc thay đổi nhánh ngoài phạm vi.
+1. Design a Directory Information Tree (DIT) organized into data branches with clear administrative and security boundaries.
+2. Distinguish client-selected query scope from access permissions enforced by the LDAP server.
+3. Identify the authorization identity of an LDAP operation and understand the impact of shared bind accounts.
+4. Separate permissions for search, read, compare, authenticate, add, modify, delete, and Modify DN.
+5. Write subtree/attribute ACL policies following least-privilege principles on OpenLDAP and understand Active Directory's DACL model.
+6. Configure Spring LDAP to use the right `ContextSource`/`LdapTemplate` and avoid accidental privilege escalation via service accounts.
+7. Verify permissions across entries, attributes, parents, and DN-valued references.
+8. Build negative integration tests proving a principal cannot read or modify branches outside its scope.
 
-Bài thuộc chương **Bảo mật dữ liệu** của module SPRING_DATA_LDAP. Module giúp ứng dụng Java truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository, ánh xạ entry phân cấp sang object Java, hiểu DN, objectClass, schema, truy vấn repository/LdapTemplate, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+This lesson belongs to the **Data Security** chapter of the `SPRING_DATA_LDAP` module. The module helps Java applications access LDAP directory services via Spring Data LDAP repositories, map hierarchical entries to Java objects, and understand DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, connection security, and directory testing.
 
-Trong LDAP, cấu trúc DIT thường được dùng để phân chia dữ liệu theo đơn vị quản trị, ứng dụng, tenant hoặc loại đối tượng. Cấu trúc đó giúp định tuyến truy vấn và tổ chức quyền. Tuy nhiên, chỉ đặt entry vào OU riêng chưa tạo ra ranh giới bảo mật. LDAP server phải kiểm tra authorization identity và ACL trên từng operation. Ứng dụng cũng cần xác thực người gọi, xác định nhánh mà họ được phép thao tác và dùng credential có quyền tối thiểu.
+In LDAP, DIT structure is often used to partition data by administrative unit, application, tenant, or object type. That structure aids query routing and permission organization. However, merely placing entries in separate OUs does not create a security boundary. The LDAP server must verify authorization identities and ACLs on every operation. The application must also authenticate callers, determine which branch they may operate on, and use least-privilege credentials.
 
-## 1. Cô lập dữ liệu bằng cấu trúc nhánh DIT
+## 1. Isolating Data via DIT Branch Structure
 
-LDAP lưu entry theo cây. Một DN xác định vị trí của entry; các entry nằm dưới cùng một ancestor tạo thành subtree.
+LDAP stores entries in a tree. A DN identifies an entry's location; entries beneath the same ancestor form a subtree.
 
-### 1.1. Ví dụ cây dữ liệu theo đơn vị
+### 1.1. Example Data Tree by Organizational Unit
 
-Một tổ chức có thể tách dữ liệu nhân sự theo đơn vị:
+An organization might separate employee data by unit:
 
 ```text
 dc=example,dc=org
@@ -44,152 +44,152 @@ dc=example,dc=org
     └── uid=app-hr
 ```
 
-DN của một entry Engineering:
+DN of an Engineering entry:
 
 ```text
 uid=emp-1001,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-DN của entry Finance:
+DN of a Finance entry:
 
 ```text
 uid=emp-2001,ou=finance,ou=people,dc=example,dc=org
 ```
 
-Cấu trúc này cho phép đặt policy trên subtree Engineering và Finance riêng. Một service account phục vụ Engineering có thể được cấp quyền trên nhánh Engineering mà không cần quyền đọc toàn bộ people subtree.
+This structure allows placing separate policies on the Engineering and Finance subtrees. A service account serving Engineering can be granted access to the Engineering branch without permission to read the entire `people` subtree.
 
-### 1.2. Chọn nhánh theo ranh giới ổn định
+### 1.2. Choosing Branches Along Stable Boundaries
 
-Một nhánh nên đại diện cho boundary có ý nghĩa về quyền, vòng đời hoặc quản trị.
+A branch should represent a meaningful boundary in terms of permissions, lifecycle, or administration.
 
-| Nhánh | Dữ liệu | Boundary có thể áp dụng |
+| Branch | Data | Applicable boundary |
 | --- | --- | --- |
-| ou=engineering | Nhân sự Engineering | Ứng dụng kỹ thuật, quản lý đơn vị |
-| ou=finance | Nhân sự Finance | Ứng dụng tài chính, kiểm soát dữ liệu |
-| ou=human-resources | Hồ sơ HR | Nhóm nhân sự được ủy quyền |
-| ou=service-accounts | Identity của ứng dụng | Quản trị credential riêng |
-| ou=groups | Group và membership | Quản lý group theo phạm vi |
+| `ou=engineering` | Engineering personnel | Engineering apps, unit management |
+| `ou=finance` | Finance personnel | Finance apps, data controls |
+| `ou=human-resources` | HR profiles | Authorized HR teams |
+| `ou=service-accounts` | Application identities | Separate credential administration |
+| `ou=groups` | Groups and memberships | Scoped group management |
 
-Tránh tạo OU theo mọi thay đổi nhỏ như tên dự án, ca làm hoặc trạng thái tạm thời. Nếu dữ liệu thường xuyên di chuyển giữa các OU, DN và DN-valued reference cũng thay đổi theo. Một boundary tốt cần đủ ổn định để ACL không phải chỉnh sửa liên tục.
+Avoid creating OUs for every minor change like project names, shifts, or temporary states. If data moves frequently between OUs, DNs and DN-valued references change along with them. A sound boundary should be stable enough that ACLs do not require constant edits.
 
-### 1.3. Subtree là phạm vi dữ liệu, không tự động là phạm vi quyền
+### 1.3. A Subtree Is a Data Scope, Not Automatically a Permission Scope
 
-Giả sử ứng dụng gửi search với base:
+Suppose an application sends a search with base:
 
 ```text
 ou=engineering,ou=people,dc=example,dc=org
 ```
 
-và scope là SUBTREE. Search thông thường chỉ duyệt nhánh Engineering. Nhưng nếu bind identity có quyền đọc toàn bộ directory, một lỗi trong code có thể đổi base thành:
+and `SUBTREE` scope. Normal searches traverse only the Engineering branch. Yet if the bind identity has permission to read the entire directory, a code bug could change the base to:
 
 ```text
 ou=people,dc=example,dc=org
 ```
 
-LDAP server vẫn có thể trả về cả Engineering, Finance và HR. Search base là lựa chọn của client; ACL mới là policy mà server thực thi.
+The LDAP server would still return Engineering, Finance, and HR entries. The search base is a client choice; ACLs are the policy enforced by the server.
 
-Do đó cần hai lớp độc lập:
+Therefore, two independent layers are needed:
 
-- Ứng dụng giới hạn operation vào nhánh được phép theo nghiệp vụ.
-- LDAP server từ chối operation nằm ngoài quyền của authorization identity.
+- The application restricts operations to branches permitted by business rules.
+- The LDAP server rejects operations outside the authorization identity's privileges.
 
-Nếu chỉ có lớp đầu tiên, lỗi lập trình hoặc endpoint bị lạm dụng có thể vượt qua ranh giới. Nếu chỉ có ACL mà ứng dụng không kiểm tra quyền theo người dùng cuối, service account có thể thực hiện hành động vượt quyền nghiệp vụ bên trong subtree mà nó được cấp.
+With only the first layer, a coding bug or abused endpoint can cross the boundary. With only ACLs while the app skips end-user permission checks, the service account can perform unauthorized business actions within its granted subtree.
 
-### 1.4. Cô lập theo naming context hoặc subtree?
+### 1.4. Isolating by Naming Context or Subtree?
 
-| Mô hình | Đặc điểm | Khi phù hợp |
+| Model | Characteristics | When appropriate |
 | --- | --- | --- |
-| Subtree riêng trong một naming context | Nhiều OU dùng chung suffix, schema và server | Các đơn vị có chung hạ tầng nhưng cần ACL khác nhau |
-| Naming context riêng | Mỗi partition có suffix/database riêng | Cần backup, replication, delegation hoặc lifecycle độc lập |
-| Directory/server riêng | Tách endpoint và hạ tầng | Cần isolation vận hành mạnh hoặc yêu cầu compliance đặc thù |
+| Separate subtrees in one naming context | Multiple OUs share suffix, schema, and server | Units share infrastructure yet need different ACLs |
+| Separate naming contexts | Each partition has its own suffix/database | Need independent backup, replication, delegation, or lifecycle |
+| Separate directories/servers | Separate endpoints and infrastructure | Need strong operational isolation or strict compliance |
 
-Subtree ACL có thể đủ cho nhiều ứng dụng nội bộ. Naming context riêng không tự thay thế ACL và application authorization. Directory riêng tăng mức cách ly nhưng kéo theo vận hành, replication, monitoring và credential riêng.
+Subtree ACLs suffice for many internal applications. Separate naming contexts do not replace ACLs or application authorization. Separate directories increase isolation while adding independent operations, replication, monitoring, and credentials.
 
-## 2. Xác định ai đang thực hiện LDAP operation
+## 2. Identifying Who Executes an LDAP Operation
 
-LDAP server đánh giá quyền dựa trên authorization identity của kết nối/operation. Trong ứng dụng Spring, identity này thường là bind DN cấu hình trong ContextSource.
+The LDAP server evaluates permissions based on the connection/operation's authorization identity. In Spring apps, this identity is typically the bind DN configured in `ContextSource`.
 
-### 2.1. Service account làm thay người dùng cuối
+### 2.1. Service Accounts Acting on Behalf of End Users
 
-Một ứng dụng thường bind bằng service account:
+An application usually binds using a service account:
 
 ```text
 uid=app-engineering,ou=service-accounts,dc=example,dc=org
 ```
 
-Sau đó ứng dụng tìm hồ sơ theo user đang đăng nhập. Từ góc nhìn LDAP server, các operation đó đều do `uid=app-engineering` thực hiện. Server không tự biết request ban đầu đến từ Alice hay Bob.
+The app then looks up profiles for the logged-in user. From the LDAP server's perspective, all those operations are executed by `uid=app-engineering`. The server does not automatically know whether the original request came from Alice or Bob.
 
-Điều này có hệ quả:
+This has consequences:
 
-- ACL chỉ giới hạn service account, không phân biệt end user.
-- Nếu service account có quyền đọc mọi hồ sơ, bug ở application service có thể làm lộ mọi hồ sơ trong phạm vi đó.
-- Application authorization phải kiểm tra actor, resource và use case trước khi gọi LDAP.
-- Audit cần ghi cả actor của ứng dụng lẫn bind identity LDAP.
+- ACLs restrict only the service account, without distinguishing end users.
+- If the service account can read all profiles, a bug in an application service can expose all profiles within that scope.
+- Application authorization must verify actor, resource, and use case before calling LDAP.
+- Audits must record both the application actor and the LDAP bind identity.
 
-Nếu cần LDAP server phân quyền theo từng người dùng cuối, có thể bind bằng credential người dùng hoặc dùng cơ chế proxy authorization/SASL phù hợp với server. Đây là lựa chọn kiến trúc riêng; không được truyền password người dùng qua các tầng không cần thiết hoặc giả định mọi LDAP server hỗ trợ cùng một proxy authorization extension.
+If the LDAP server must enforce permissions per end user, you can bind with user credentials or use an appropriate proxy authorization/SASL mechanism supported by the server. That is a distinct architectural choice; never pass user passwords across unnecessary layers or assume every LDAP server supports the same proxy authorization extension.
 
-### 2.2. Tách service account theo nhánh và vai trò
+### 2.2. Separating Service Accounts by Branch and Role
 
-Thay vì một account quản trị có quyền rộng, có thể tạo:
+Instead of a single broad-privilege admin account, create:
 
-| Bind identity | Nhánh được phép | Vai trò |
+| Bind identity | Allowed branch | Role |
 | --- | --- | --- |
-| uid=app-engineering-reader | Engineering | Search/read thuộc tính danh bạ |
-| uid=app-engineering-writer | Engineering | Cập nhật các thuộc tính được cho phép |
-| uid=app-finance-reader | Finance | Search/read dữ liệu Finance được duyệt |
-| uid=app-hr-operator | HR | Thao tác HR theo policy |
-| uid=directory-provisioner | Nhánh provisioning được giao | Tạo entry và cấu trúc OU |
+| `uid=app-engineering-reader` | Engineering | Search/read directory attributes |
+| `uid=app-engineering-writer` | Engineering | Update permitted attributes |
+| `uid=app-finance-reader` | Finance | Search/read approved Finance data |
+| `uid=app-hr-operator` | HR | HR operations per policy |
+| `uid=directory-provisioner` | Assigned provisioning branch | Create entries and OU structures |
 
-Một service account không nên có quyền quản trị directory chỉ vì ứng dụng cần một vài thao tác ghi. Nếu đọc và ghi có mức rủi ro khác nhau, tách identity read-only và writer giúp giới hạn tác động khi credential bị lộ.
+A service account should never get directory-admin rights merely because the app needs a few write operations. When reads and writes carry different risk profiles, separating read-only and writer identities limits impact if a credential leaks.
 
-### 2.3. Không dùng root/admin identity trong ứng dụng thông thường
+### 2.3. Never Use Root/Admin Identities in Routine Applications
 
-OpenLDAP có root DN cấu hình cho database; root DN được miễn kiểm tra ACL thông thường trên database đó. Active Directory cũng có các identity quản trị đặc quyền.
+OpenLDAP has a database `rootdn` setting; the root DN is exempt from regular ACL checks on that database. Active Directory likewise has privileged administrative identities.
 
-Không dùng các identity này làm credential của ứng dụng. Khi app bind bằng root/admin, ACL subtree không còn tạo ra isolation như mong muốn.
+Never use these identities as runtime application credentials. When an app binds as root/admin, subtree ACLs no longer provide the intended isolation.
 
-Credential quản trị chỉ nên dùng trong provisioning hoặc maintenance workflow có kiểm soát, audit, secret rotation và thời hạn phù hợp.
+Administrative credentials should be used only in controlled provisioning or maintenance workflows with auditing, secret rotation, and appropriate time limits.
 
-### 2.4. Authentication và authorization là hai việc khác nhau
+### 2.4. Authentication and Authorization Are Two Different Things
 
-- **Authentication:** xác minh principal có biết credential hoặc đáp ứng cơ chế bind không.
-- **Authorization:** xác định principal được làm gì trên entry/attribute nào.
+- **Authentication:** verifies whether a principal knows a credential or satisfies the bind mechanism.
+- **Authorization:** determines what a principal may do on which entries/attributes.
 
-Một user bind thành công không có nghĩa user được quyền search toàn directory, đọc mọi attribute hoặc sửa entry khác. Ngược lại, application login thành công cũng không có nghĩa service account LDAP được cấp quyền phù hợp.
+A user binding successfully does not mean that user may search the whole directory, read every attribute, or edit other entries. Conversely, a successful application login does not prove the LDAP service account has appropriate rights.
 
-## 3. Phân quyền theo operation và attribute
+## 3. Authorizing by Operation and Attribute
 
-Quyền trên một nhánh không phải một cờ read/write duy nhất. LDAP có nhiều operation với yêu cầu access khác nhau.
+Permissions on a branch are not a single read/write flag. LDAP has multiple operations with distinct access requirements.
 
-### 3.1. Ma trận operation
+### 3.1. Operation Matrix
 
-| Operation | Quyền cần xem xét | Ví dụ policy |
+| Operation | Permissions to consider | Policy example |
 | --- | --- | --- |
-| Bind/authenticate | Quyền xác thực theo cơ chế server | User được phép kiểm tra credential của chính mình |
-| Search | Quyền search trên attribute dùng trong filter; quyền đọc attribute trả về | Reader được tìm theo uid và đọc cn/mail |
-| Compare | Quyền compare trên attribute được kiểm tra | Cho phép xác minh một assertion cụ thể |
-| Lookup/read | Quyền đọc entry và attribute | Danh bạ đọc tên/email |
-| Add | Quyền tạo child dưới parent và ghi attribute hợp lệ | Provisioner tạo user trong OU được giao |
-| Modify | Quyền thay đổi từng attribute | Writer đổi telephoneNumber |
-| Delete | Quyền xóa entry và quyền liên quan trên parent/children | Deprovisioner xóa entry thuộc phạm vi |
-| Modify DN | Quyền rename/move entry và thao tác trên parent nguồn/đích | Operator move trong subtree được duyệt |
+| Bind/authenticate | Auth permission per server mechanism | User may verify their own credentials |
+| Search | Search permission on filter attributes; read permission on returned attributes | Reader searches by `uid` and reads `cn`/`mail` |
+| Compare | Compare permission on the checked attribute | Allows verifying a specific assertion |
+| Lookup/read | Read permission on entries and attributes | Directory reads names/emails |
+| Add | Permission to create children under parent and write valid attributes | Provisioner creates users in assigned OU |
+| Modify | Modify permission per attribute | Writer updates `telephoneNumber` |
+| Delete | Delete permission on entry and related parent/children rights | Deprovisioner deletes in-scope entries |
+| Modify DN | Rename/move permission and rights on source/target parents | Operator moves within approved subtree |
 
-Tên quyền và cách server đánh giá có khác biệt. Không nên suy ra rằng quyền modify trên attribute tự động cho phép Add/Delete/Modify DN.
+Permission names and server evaluation semantics vary. Never infer that modify rights on an attribute automatically allow Add/Delete/Modify DN.
 
-### 3.2. Search và read là hai quyền riêng
+### 3.2. Search and Read Are Separate Permissions
 
-Một search có thể cần:
+A search may require:
 
-1. Search permission trên attribute được dùng trong filter.
-2. Read permission trên các attribute được trả về.
+1. Search permission on attributes used in the filter.
+2. Read permission on attributes returned in results.
 
-Ví dụ ứng dụng tìm user bằng employeeNumber nhưng chỉ trả cn và mail. Directory có thể cho phép search employeeNumber mà không cho đọc giá trị employeeNumber trong kết quả. Điều này hữu ích khi attribute dùng để định tuyến/tìm kiếm nhưng không cần hiển thị cho caller.
+For example, an app searches users by `employeeNumber` yet returns only `cn` and `mail`. The directory can allow searching `employeeNumber` without allowing reading `employeeNumber` values in results. This is useful when an attribute is used for routing/lookup without needing to display it to callers.
 
-Với OpenLDAP, các access level như search và read có quan hệ phân cấp; cần kiểm tra chính xác quyền hiệu lực của rule. Đừng cấp read rộng nếu use case chỉ cần search.
+In OpenLDAP, access levels such as `search` and `read` are hierarchically ordered; verify the effective permission of each rule. Do not grant broad `read` when the use case only needs `search`.
 
-### 3.3. Attribute-level ACL
+### 3.3. Attribute-Level ACLs
 
-Một entry person có thể chứa:
+A person entry may contain:
 
 ```ldif
 dn: uid=emp-1001,ou=engineering,ou=people,dc=example,dc=org
@@ -206,35 +206,35 @@ employeeNumber: E1001
 userPassword: {SSHA}...
 ```
 
-Ứng dụng danh bạ có thể chỉ cần uid, cn, mail và telephoneNumber. Ứng dụng HR mới được đọc employeeNumber. userPassword không nên được đọc như dữ liệu thông thường.
+A directory app might need only `uid`, `cn`, `mail`, and `telephoneNumber`. Only an HR app should read `employeeNumber`. `userPassword` should never be read as normal data.
 
-Thiết kế policy theo nhu cầu:
+Design policy by need:
 
-- Reader danh bạ: search/read cn, mail, telephoneNumber và uid.
-- HR reader: đọc employeeNumber trên nhánh được giao.
-- Writer: chỉ modify telephoneNumber hoặc một nhóm attribute cụ thể.
-- Password self-service: dùng luồng đổi mật khẩu riêng với quyền phù hợp.
-- Provisioner: add/delete theo OU được giao.
+- Directory reader: search/read `cn`, `mail`, `telephoneNumber`, and `uid`.
+- HR reader: read `employeeNumber` in assigned branches.
+- Writer: modify only `telephoneNumber` or a specific attribute subset.
+- Password self-service: use a dedicated password-change flow with appropriate permissions.
+- Provisioner: add/delete within assigned OUs.
 
-### 3.4. Attribute có thể nhiều giá trị
+### 3.4. Attributes Can Be Multi-Valued
 
-Các attribute LDAP như telephoneNumber hoặc member có thể chứa nhiều giá trị theo schema. Một quyền write trên attribute có thể cho phép thay đổi cả tập giá trị, tùy server và operation. Nếu chỉ muốn thêm hoặc xóa một value, ứng dụng cần dùng Modify operation phù hợp và ACL vẫn có thể chỉ kiểm soát ở cấp attribute, không phải từng value.
+LDAP attributes such as `telephoneNumber` or `member` can hold multiple values per schema. Write permission on an attribute can allow changing the entire set of values, depending on server and operation. To add or remove a single value, the application must use the proper Modify operation, and ACLs may still govern only at the attribute level rather than per value.
 
-Không coi việc gửi một ModificationItem nhỏ là ranh giới bảo mật. Client có thể tự tạo operation khác; server ACL mới là nơi giới hạn quyền.
+Do not treat sending a small `ModificationItem` as a security boundary. Clients could craft another operation; server ACLs are what enforce permissions.
 
-### 3.5. Password attribute có policy riêng
+### 3.5. Password Attributes Have Their Own Policy
 
-Với OpenLDAP, userPassword thường được bảo vệ để user có thể authenticate nhưng không đọc verifier như attribute thông thường. Một rule thường gặp là cho anonymous có auth access để kiểm tra bind và cho self có quyền thay đổi password, nhưng policy thực tế phải theo deployment.
+In OpenLDAP, `userPassword` is typically protected so users can authenticate without reading the verifier as a normal attribute. A common rule grants `anonymous` `auth` access to verify binds and `self` permission to change passwords, though actual policy depends on deployment.
 
-Không trả userPassword qua AttributesMapper, ODM projection, debug log hoặc REST response. Không dùng quyền read toàn entry cho một luồng chỉ cần xác thực.
+Never return `userPassword` through `AttributesMapper`, ODM projections, debug logs, or REST responses. Never grant full-entry read access to a flow that only performs authentication.
 
-## 4. OpenLDAP ACL: target, who và access level
+## 4. OpenLDAP ACLs: Target, Who, and Access Level
 
-OpenLDAP cung cấp ACL trong cấu hình slapd. Một access directive xác định target entry/attribute và các principal cùng mức quyền.
+OpenLDAP provides ACLs in `slapd` configuration. An access directive specifies target entries/attributes along with principals and access levels.
 
-### 4.1. Cấu trúc một access directive
+### 4.1. Structure of an Access Directive
 
-Dạng khái quát:
+General form:
 
 ```text
 access to <what>
@@ -243,16 +243,16 @@ access to <what>
     by * <access>
 ```
 
-- `what` chọn entry hoặc attribute được bảo vệ, ví dụ DN subtree.
-- `who` chọn authorization identity, group hoặc self/anonymous.
-- `access` xác định mức quyền như auth, compare, search, read, write hoặc manage.
-- Các directive được xét theo thứ tự cấu hình; rule cụ thể phải được đặt trước rule tổng quát phù hợp.
+- `what` selects protected entries or attributes, such as a DN subtree.
+- `who` selects an authorization identity, group, or `self`/`anonymous`.
+- `access` specifies the level such as `auth`, `compare`, `search`, `read`, `write`, or `manage`.
+- Directives are evaluated in configuration order; specific rules must precede matching general rules.
 
-OpenLDAP ACL có nhiều loại target, selector và control clause. Các ví dụ dưới đây là mẫu định hướng policy, cần kiểm tra cú pháp theo phiên bản và cách cấu hình slapd.conf hoặc cn=config của server.
+OpenLDAP ACLs offer many target types, selectors, and control clauses. The examples below serve as policy templates; verify syntax against your server version and `slapd.conf` or `cn=config` setup.
 
-### 4.2. ACL chỉ đọc cho một nhánh
+### 4.2. Read-Only ACL for a Branch
 
-Ví dụ cho phép service account danh bạ đọc một số thuộc tính Engineering:
+Example allowing directory service accounts to read selected Engineering attributes:
 
 ```text
 access to dn.subtree="ou=engineering,ou=people,dc=example,dc=org"
@@ -262,9 +262,9 @@ access to dn.subtree="ou=engineering,ou=people,dc=example,dc=org"
     by * none
 ```
 
-Rule này áp dụng trên subtree Engineering và các attribute được liệt kê. Principal khác không được cấp quyền theo rule này.
+This rule applies to the Engineering subtree and listed attributes. Other principals receive no access under this rule.
 
-Nếu cần dùng employeeNumber trong filter nhưng không muốn trả giá trị cho caller, có thể cấp search riêng cho attribute đó và read cho nhóm attribute hiển thị. Ví dụ:
+If you need `employeeNumber` in filters without returning its value to callers, grant `search` on that attribute and `read` on display attributes. For example:
 
 ```text
 access to dn.subtree="ou=engineering,ou=people,dc=example,dc=org"
@@ -274,11 +274,11 @@ access to dn.subtree="ou=engineering,ou=people,dc=example,dc=org"
     by * none
 ```
 
-Kết quả thực tế phụ thuộc ACL tổng thể và thứ tự directive. Hãy test filter có dùng employeeNumber và test trả employeeNumber trong attributes list bằng từng bind identity.
+Actual outcomes depend on overall ACLs and directive ordering. Test both filtering on `employeeNumber` and requesting `employeeNumber` in the returning attributes list using each bind identity.
 
-### 4.3. Tách quyền đọc và ghi
+### 4.3. Separating Read and Write Permissions
 
-Có thể tạo rule riêng cho writer:
+You can write a dedicated rule for the writer:
 
 ```text
 access to dn.subtree="ou=engineering,ou=people,dc=example,dc=org"
@@ -288,11 +288,11 @@ access to dn.subtree="ou=engineering,ou=people,dc=example,dc=org"
     by * none
 ```
 
-Rule này giới hạn write ở telephoneNumber. Nếu writer cần đọc các attribute khác, cấp read ở rule phù hợp. Không thêm write vào toàn subtree nếu use case chỉ sửa số điện thoại.
+This rule confines writes to `telephoneNumber`. If the writer needs to read other attributes, grant `read` in an appropriate rule. Never grant `write` across the whole subtree when the use case only updates phone numbers.
 
-### 4.4. Chặn password read và cho phép auth/change theo policy
+### 4.4. Blocking Password Reads While Allowing Auth/Change per Policy
 
-Một ví dụ phổ biến cho userPassword:
+A common example for `userPassword`:
 
 ```text
 access to attrs=userPassword
@@ -301,98 +301,98 @@ access to attrs=userPassword
     by * none
 ```
 
-Rule minh họa này cho phép principal xác thực bằng cách bind và user thay đổi password của chính mình theo quyền self. Nó không cho ứng dụng đọc password verifier.
+This illustrative rule lets principals authenticate via bind and lets users change their own passwords via `self`. It does not let applications read password verifiers.
 
-Nếu có password reset do HR/helpdesk thực hiện, hãy thiết kế group/operator và quyền reset riêng theo server; không cấp read userPassword. Một số directory có extended operation hoặc policy riêng cho password change, vì vậy không sao chép rule OpenLDAP sang sản phẩm khác.
+If HR/helpdesk performs password resets, design a dedicated group/operator and reset permissions per server; never grant `read` on `userPassword`. Some directories use extended operations or dedicated password-change policies, so never copy OpenLDAP rules verbatim to other products.
 
-### 4.5. Quyền Add/Delete trên parent và children
+### 4.5. Add/Delete Permissions on Parent and Children
 
-Add/Delete có thể cần quyền trên parent entry hoặc pseudo-attribute children, ngoài quyền trên các attribute của entry mới/xóa. Ví dụ, việc tạo user dưới OU Engineering có thể cần writer/provisioner được phép tạo child dưới OU đó.
+Add/Delete may require permissions on the parent entry or `children` pseudo-attribute, in addition to attributes of the created/deleted entry. For example, creating a user under the Engineering OU may require the writer/provisioner to have permission to create children under that OU.
 
-Vì vậy, test riêng:
+Therefore, test separately:
 
-- Add entry dưới parent được phép.
-- Add entry dưới parent khác.
-- Delete entry trong nhánh được phép.
-- Delete entry trong nhánh khác.
-- Xóa entry có child hoặc reference.
-- Tạo entry với objectClass/attribute không hợp lệ.
+- Adding an entry under an allowed parent.
+- Adding an entry under another parent.
+- Deleting an entry in an allowed branch.
+- Deleting an entry in another branch.
+- Deleting an entry that has children or references.
+- Creating an entry with invalid `objectClass`/attributes.
 
-Không kết luận Add/Delete được phép chỉ vì writer có write trên cn/mail/telephoneNumber.
+Never conclude Add/Delete is allowed just because the writer can modify `cn`/`mail`/`telephoneNumber`.
 
-### 4.6. Thứ tự ACL và rule tổng quát
+### 4.6. ACL Ordering and Catch-All Rules
 
-OpenLDAP đánh giá access directive theo thứ tự; rule đầu tiên khớp target sẽ được dùng để đánh giá các by clause tương ứng. Nếu một rule rộng xuất hiện trước rule bảo vệ attribute nhạy cảm, rule nhạy cảm phía sau có thể không được xét.
+OpenLDAP evaluates access directives in order; the first rule matching the target governs evaluation of its `by` clauses. If a broad rule appears before a rule protecting sensitive attributes, the later sensitive rule may never be evaluated.
 
-Ví dụ, nếu có rule write toàn bộ subtree đứng trước rule employeeNumber chỉ cho HR đọc, writer có thể nhận quyền không mong muốn. Đặt rule attribute nhạy cảm và rule cụ thể trước rule subtree tổng quát, rồi test effective access bằng chính service account.
+For example, if a subtree-wide `write` rule precedes a rule limiting `employeeNumber` reads to HR, the writer may gain unintended access. Place sensitive-attribute rules and specific rules ahead of general subtree rules, then test effective access using the actual service accounts.
 
-Cũng cần xem xét `by * none` và các control clause như break/continue/stop khi policy phức tạp. Không sửa ACL production chỉ bằng cách chèn thêm một rule mà chưa đọc toàn bộ thứ tự rule hiện có.
+Also review `by * none` and control clauses such as `break`/`continue`/`stop` in complex policies. Never edit production ACLs simply by inserting a rule without reading the entire existing rule order.
 
-### 4.7. slapd.conf và cn=config
+### 4.7. `slapd.conf` and `cn=config`
 
-Ví dụ ACL dạng `access to ...` ở trên minh họa cách đọc policy. Với OpenLDAP dùng dynamic configuration, ACL được lưu qua attribute `olcAccess` trong cấu hình `cn=config`, thường ở dạng LDIF và có thứ tự index.
+The `access to ...` examples above illustrate policy readability. With OpenLDAP dynamic configuration, ACLs are stored in the `olcAccess` attribute under `cn=config`, usually in LDIF format with ordered indexes.
 
-Cú pháp, quoting và cách thay đổi rule khác với `slapd.conf`. Không dán nguyên block slapd.conf vào olcAccess. Thay đổi ACL cần backup cấu hình, review thứ tự, apply trong môi trường test và xác minh quyền sau khi reload.
+Syntax, quoting, and rule modification mechanics differ from `slapd.conf`. Never paste a raw `slapd.conf` block into `olcAccess`. ACL changes require backing up config, reviewing order, applying in a test environment, and verifying permissions after reload.
 
-## 5. Active Directory: DACL, OU inheritance và property rights
+## 5. Active Directory: DACLs, OU Inheritance, and Property Rights
 
-Active Directory Domain Services dùng security descriptor và Discretionary Access Control List (DACL) để kiểm soát quyền trên object.
+Active Directory Domain Services uses security descriptors and Discretionary Access Control Lists (DACLs) to govern object permissions.
 
-### 5.1. Phân quyền theo OU
+### 5.1. Delegating by OU
 
-Một cách tổ chức:
+One organizational approach:
 
-- Tạo nhóm bảo mật Engineering Directory Readers.
-- Tạo nhóm Engineering Directory Writers.
-- Đưa service account tương ứng vào các nhóm.
-- Gán quyền trên OU Engineering.
-- Để các ACE cần thiết kế thừa xuống object con.
-- Không cấp quyền tương tự trên OU Finance/HR.
+- Create security group `Engineering Directory Readers`.
+- Create group `Engineering Directory Writers`.
+- Add corresponding service accounts to those groups.
+- Assign permissions on the Engineering OU.
+- Allow necessary ACEs to inherit down to child objects.
+- Do not grant equivalent permissions on Finance/HR OUs.
 
-Reader có thể cần List Contents và Read Properties để duyệt/đọc entry. Writer có thể chỉ cần Write Property cho một số attribute. Provisioning cần Create Child trên parent; deprovisioning cần Delete Child hoặc quyền xóa phù hợp. Quyền Modify DN/move phải được kiểm tra trên object nguồn và parent đích.
+Readers may need List Contents and Read Properties to browse/read entries. Writers may need only Write Property for specific attributes. Provisioning needs Create Child on the parent; deprovisioning needs Delete Child or appropriate delete rights. Modify DN/move rights must be checked on both the source object and destination parent.
 
-### 5.2. Dùng object-specific ACE
+### 5.2. Using Object-Specific ACEs
 
-Không nên cấp GenericAll hoặc Full Control cho application service account chỉ để cập nhật một vài thuộc tính.
+Never grant GenericAll or Full Control to an application service account just to update a few attributes.
 
-Thay vào đó:
+Instead:
 
-- Cấp Read Property cho các property cần đọc.
-- Cấp Write Property cho telephoneNumber nếu writer chỉ cập nhật số điện thoại.
-- Cấp Create Child cho đúng object class trên OU nếu service cần tạo entry.
-- Cấp Delete Child/quyền delete phù hợp nếu service cần xóa.
-- Cấp extended right riêng nếu cần reset password hoặc thao tác đặc biệt.
-- Giới hạn inheritance scope vào object class/OU liên quan.
+- Grant Read Property for the properties that need reading.
+- Grant Write Property for `telephoneNumber` if the writer only updates phone numbers.
+- Grant Create Child for the exact object class on the OU if the service creates entries.
+- Grant Delete Child / appropriate delete rights if the service deletes entries.
+- Grant specific extended rights only if password resets or special actions are needed.
+- Scope inheritance to the relevant object class/OU.
 
-Tên quyền chính xác và cách cấu hình ACE phụ thuộc công cụ quản trị, object class và property set. Dùng Effective Access/Security tab hoặc công cụ quản trị tương đương để xác minh quyền hiệu lực.
+Exact permission names and ACE settings depend on admin tools, object classes, and property sets. Use Effective Access / Security tab or equivalent admin tooling to verify effective permissions.
 
-### 5.3. Inheritance và explicit ACE
+### 5.3. Inheritance and Explicit ACEs
 
-DACL có thể chứa ACE được khai báo trực tiếp và ACE kế thừa từ parent. Một OU có thể chặn inheritance hoặc có ACE đặc biệt khiến quyền hiệu lực khác với dự kiến.
+A DACL can contain both explicit ACEs and ACEs inherited from parents. An OU can block inheritance or hold special ACEs that make effective permissions differ from expectations.
 
-Khi thiết kế:
+When designing:
 
-1. Xem security descriptor của OU gốc và OU con.
-2. Kiểm tra inheritance flags và object-specific scope.
-3. Xác minh group membership của service account.
-4. Kiểm tra quyền hiệu lực trên một object thật.
-5. Thử thao tác bằng bind identity ứng dụng.
+1. Inspect security descriptors of parent and child OUs.
+2. Check inheritance flags and object-specific scopes.
+3. Verify the service account's group memberships.
+4. Check effective access on a real object.
+5. Test operations using the application's bind identity.
 
-Không dựa vào một ảnh chụp ACL của OU gốc để kết luận mọi object con có cùng quyền.
+Never rely on a screenshot of the parent OU's ACL to conclude every child object shares identical permissions.
 
-### 5.4. Không dùng deny ACE để vá một allow quá rộng
+### 5.4. Do Not Use Deny ACEs to Patch Overly Broad Allows
 
-Deny ACE có thể tương tác phức tạp với explicit/inherited ACE, group membership và canonical ordering. Cách dễ kiểm soát hơn thường là cấp allow tối thiểu cho security group đúng phạm vi và loại bỏ allow rộng không cần thiết.
+Deny ACEs interact in complex ways with explicit/inherited ACEs, group memberships, and canonical ordering. A more manageable approach is granting minimal Allow permissions to tightly scoped security groups and removing unnecessary broad Allows.
 
-Nếu phải dùng deny, cần hiểu thứ tự ACE, inheritance và tác động lên mọi group mà identity thuộc về; test effective access trước khi triển khai.
+If Deny ACEs must be used, understand ACE ordering, inheritance, and effects across every group the identity belongs to; test effective access before deployment.
 
-## 6. Tích hợp ACL với Spring LDAP
+## 6. Integrating ACLs with Spring LDAP
 
-Spring LDAP cung cấp API kết nối và thao tác directory; nó không thay thế ACL engine của LDAP server. Mọi thao tác qua LdapTemplate được thực thi dưới identity mà ContextSource dùng để bind.
+Spring LDAP provides APIs to connect to and operate on directories; it does not replace the LDAP server's ACL engine. Every operation via `LdapTemplate` runs under the identity used by `ContextSource` to bind.
 
-### 6.1. Cấu hình ContextSource với identity chuyên biệt
+### 6.1. Configuring `ContextSource` with a Dedicated Identity
 
-Ví dụ ứng dụng Engineering dùng một bind identity riêng. Base của ContextSource là naming context chung; query base giới hạn nhánh Engineering.
+Example where the Engineering app uses a dedicated bind identity. The `ContextSource` base is the shared naming context; query bases constrain operations to the Engineering branch.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -428,28 +428,28 @@ public class EngineeringDirectoryConfiguration {
 }
 ```
 
-Đây là ví dụ cấu hình Spring. Trong production, endpoint và secret lấy từ configuration/secret manager; không hardcode hoặc log password. Nếu dùng reader identity, các thao tác write phải đi qua template/identity writer riêng và vẫn được server ACL giới hạn.
+This is a Spring configuration example. In production, fetch endpoints and secrets from configuration/secret managers; never hard-code or log passwords. When using a reader identity, write operations must flow through a separate writer template/identity and remain constrained by server ACLs.
 
-`setUserDn` phải nhận full DN tính từ root của LDAP tree, kể cả khi ContextSource đã cấu hình base. Base chỉ làm cho DN dùng trong các operation của LdapTemplate trở thành tương đối. Vì vậy ví dụ đặt bind DN đầy đủ, còn search/query base có thể là DN tương đối bên dưới `dc=example,dc=org`.
+`setUserDn` must receive the full DN from the root of the LDAP tree, even when `ContextSource` has a configured base. The base only makes DNs used in `LdapTemplate` operations relative. Thus the example sets the full bind DN, while search/query bases can be relative DNs beneath `dc=example,dc=org`.
 
-### 6.2. Không thay đổi bind identity hoặc base DN theo request
+### 6.2. Never Mutate Bind Identity or Base DN per Request
 
-Không làm:
+Do not do this:
 
 ```java
-// KHÔNG AN TOÀN: thay đổi shared ContextSource trong khi nhiều request dùng nó.
+// UNSAFE: mutating a shared ContextSource while multiple requests use it.
 contextSource.setUserDn(requestUserDn);
 contextSource.setPassword(requestPassword);
 contextSource.setBase(requestBaseDn);
 ```
 
-ContextSource thường được chia sẻ giữa nhiều thread và có thể làm việc cùng connection pool. Thay đổi identity/base trên singleton có thể khiến request đồng thời dùng nhầm cấu hình hoặc connection đã bind bằng identity khác.
+`ContextSource` is typically shared across threads and may interact with a connection pool. Mutating identity/base on a singleton can cause concurrent requests to mix configurations or reuse connections bound with another identity.
 
-Cấu hình một ContextSource/LdapTemplate bất biến cho từng security identity/branch policy. Nếu cần routing, chọn bean đã cấu hình trước qua registry/facade; không mutate bean dùng chung.
+Configure an immutable `ContextSource`/`LdapTemplate` for each security identity/branch policy. If routing is needed, select among preconfigured beans via a registry/facade; never mutate a shared bean.
 
-### 6.3. Một template cho reader, một template cho writer
+### 6.3. One Template for Reader, One Template for Writer
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
@@ -467,55 +467,55 @@ LdapTemplate engineeringWriterTemplate(
 }
 ```
 
-Application service chỉ inject writer vào component cần thay đổi dữ liệu. Các query/report component chỉ có reader template.
+Application services inject the writer only into components that modify data. Query/reporting components receive only the reader template.
 
-Phân tách bean giúp tránh vô tình gọi write bằng identity rộng hơn trong code đọc. Nhưng tên bean không phải security boundary; server ACL phải xác minh quyền của bind DN tương ứng.
+Bean separation prevents read code from accidentally writing with a broader identity. Yet bean names are not security boundaries; server ACLs must enforce the permissions of each corresponding bind DN.
 
-### 6.4. Repository và base DN
+### 6.4. Repositories and Base DNs
 
-Spring Data LDAP repository thường dùng một LdapTemplate cụ thể được cấu hình khi tạo repository proxy. Nếu entity có `@Entry(base = "ou=engineering")`, base này là một phần mapping/query configuration tương đối với ContextSource base.
+A Spring Data LDAP repository typically uses a specific `LdapTemplate` configured when creating the repository proxy. When an entity specifies `@Entry(base = "ou=engineering")`, that base is part of mapping/query config relative to the `ContextSource` base.
 
-Không tự động coi `@Entry(base=...)` là ACL. Nếu template bind bằng identity có quyền toàn directory, repository vẫn có thể được cấu hình hoặc gọi theo cách khác để truy cập ngoài nhánh. Hãy dùng ACL server để giới hạn identity và kiểm tra base DN thực tế trong integration test.
+Do not automatically treat `@Entry(base=...)` as an ACL. If the template binds with a directory-wide identity, repositories or other calls can still access outside the branch. Use server ACLs to restrict the identity and verify real base DNs in integration tests.
 
-Với các nhánh có policy khác nhau, có thể cấu hình repository package/template riêng hoặc dùng application facade chọn template đã cấu hình. Không đổi ContextSource base/credential theo request.
+For branches with different policies, configure separate repository packages/templates or use an application facade selecting preconfigured templates. Never swap `ContextSource` base/credentials per request.
 
-### 6.5. Ứng dụng dùng service account phải tự authorize end user
+### 6.5. Applications Using Service Accounts Must Authorize End Users
 
-Nếu mọi request đều bind bằng `app-engineering-writer`, LDAP server chỉ thấy service account này. Trước mỗi thao tác, application service cần xác minh actor có quyền:
+If every request binds as `app-engineering-writer`, the LDAP server sees only that service account. Before every operation, the application service must verify the actor has permission to:
 
-- Đọc resource đó.
-- Sửa đúng attribute.
-- Xóa entry hoặc thay đổi group membership.
-- Thực hiện rename/move nếu use case cho phép.
+- Read that resource.
+- Edit the specific attribute.
+- Delete entries or alter group memberships.
+- Perform rename/move if the use case permits.
 
-Không cho controller nhận trực tiếp ModificationItem, DN đích hoặc LDAP filter tùy ý từ client. Hãy cung cấp method domain cụ thể như `updateTelephoneNumber(personId, value)` và tự resolve DN trong nhánh được phép.
+Never let controllers accept raw `ModificationItem`s, target DNs, or arbitrary LDAP filters from clients. Expose specific domain methods such as `updateTelephoneNumber(personId, value)` and resolve the DN yourself within the allowed branch.
 
-## 7. Kiểm tra DN và DN-valued reference
+## 7. Verifying DNs and DN-Valued References
 
-DN xác định vị trí entry, nhưng giá trị DN trong một attribute không tự tạo ra quan hệ quyền an toàn.
+A DN identifies an entry's location, yet a DN value stored inside an attribute does not by itself create a safe authorization relationship.
 
-### 7.1. Không kiểm tra subtree bằng string prefix
+### 7.1. Never Check Subtrees Using String Prefixes
 
-Không viết:
+Do not write:
 
 ```java
 if (requestedDn.toString().startsWith(branchBaseDn)) {
-    // Cho phép truy cập
+    // Allow access
 }
 ```
 
-String prefix có thể sai do thứ tự RDN, escaping, dấu phẩy trong value hoặc cách biểu diễn tương đương của DN. Một chuỗi bắt đầu bằng text giống base chưa chắc là descendant của DN đó.
+String prefixes can fail due to RDN ordering, escaping, commas inside values, or equivalent DN representations. A string starting with text matching a base is not guaranteed to be a descendant of that DN.
 
-Cách tốt hơn:
+Better approach:
 
-- Nhận stable local ID từ API thay vì full DN.
-- Tạo hoặc resolve DN từ branch configuration đã được kiểm soát.
-- Nếu bắt buộc nhận DN, parse thành LdapName và so sánh cấu trúc RDN bằng logic đã được kiểm thử.
-- Dù application check pass, vẫn dựa vào server ACL để chặn operation ngoài quyền.
+- Accept a stable local ID in the API instead of a full DN.
+- Build or resolve DNs from controlled branch configuration.
+- If accepting a DN is unavoidable, parse into `LdapName` and compare RDN structure with tested logic.
+- Even when application checks pass, rely on server ACLs to block out-of-scope operations.
 
-### 7.2. Group membership có thể tạo liên kết chéo nhánh
+### 7.2. Group Memberships Can Create Cross-Branch Links
 
-Ví dụ group Engineering:
+Example Engineering group:
 
 ```ldif
 dn: cn=engineering-readers,ou=groups,dc=example,dc=org
@@ -525,140 +525,140 @@ cn: engineering-readers
 member: uid=emp-1001,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Khi thêm member, application nên resolve person ID trong branch Engineering và xác minh group thuộc cùng boundary. Không nhận DN member bất kỳ từ request.
+When adding a member, the application should resolve the person ID inside the Engineering branch and verify the group belongs to the same boundary. Never accept an arbitrary member DN from a request.
 
-Nếu cho phép cross-branch membership, phải có policy explicit, kiểm tra quyền trên cả group lẫn member và audit mối quan hệ đó. ACL cho phép sửa attribute member không nhất thiết kiểm tra giá trị DN trỏ tới object có cùng branch hay không.
+If cross-branch membership is allowed, enforce an explicit policy, check permissions on both group and member, and audit the relationship. An ACL permitting edits to `member` does not necessarily check whether the DN value points to an object in the same branch.
 
-### 7.3. Manager, owner và reference khác
+### 7.3. Managers, Owners, and Other References
 
-Các attribute như manager, owner, member, uniqueMember hoặc custom DN-valued attribute có thể chứa DN. Khi target entry bị rename/move, reference có thể cần cập nhật theo server/overlay hoặc application workflow.
+Attributes like `manager`, `owner`, `member`, `uniqueMember`, or custom DN-valued attributes can hold DNs. When a target entry is renamed/moved, references may need updating via server overlays or application workflows.
 
-Cần xác định:
+Clarify:
 
-- Attribute nào là DN-valued.
-- Server có referential integrity/link semantics hay không.
-- Ai được sửa reference.
-- Có cho reference qua nhánh hay không.
-- Rename/delete xử lý reference cũ như thế nào.
-- Có cần lưu stable ID song song để resolve DN mới không.
+- Which attributes are DN-valued.
+- Whether the server enforces referential integrity / link semantics.
+- Who may edit references.
+- Whether cross-branch references are allowed.
+- How renames/deletes handle existing references.
+- Whether stable IDs should also be stored to resolve new DNs.
 
-Không giả định mọi server tự cập nhật mọi DN-valued attribute.
+Never assume every server automatically updates all DN-valued attributes.
 
-## 8. Add, Modify, Delete và Modify DN trong boundary
+## 8. Add, Modify, Delete, and Modify DN Within Boundaries
 
-Một policy subtree cần xét từng operation cụ thể.
+A subtree policy must evaluate each specific operation.
 
-### 8.1. Add entry
+### 8.1. Add Entry
 
-Khi tạo user dưới OU Engineering:
+When creating a user under the Engineering OU:
 
 ```text
 uid=emp-4001,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Application cần tính DN từ branch configuration và stable ID. Server cần kiểm tra quyền trên parent/children và các attribute/objectClass của entry mới.
+The application must compute the DN from branch configuration and a stable ID. The server must check permissions on parent/children and on the new entry's attributes/`objectClass`.
 
-Không nhận parentDn tùy ý từ request. Nếu application service account có quyền add trên toàn directory, lỗi ở controller có thể tạo entry trong OU Finance.
+Never accept an arbitrary `parentDn` from a request. If the application service account has directory-wide add permission, a controller bug could create entries inside the Finance OU.
 
-### 8.2. Modify attribute
+### 8.2. Modify Attribute
 
-Một writer chỉ cần đổi telephoneNumber:
+A writer that only updates `telephoneNumber`:
 
-- Resolve user theo stable ID trong branch.
-- Validate giá trị theo business rule.
-- Gửi modification chỉ cho telephoneNumber.
-- Server ACL kiểm tra quyền write trên attribute.
-- Đọc lại để xác minh thay đổi.
+- Resolves the user by stable ID within the branch.
+- Validates the value against business rules.
+- Sends a modification targeting only `telephoneNumber`.
+- Relies on server ACLs to verify write access on the attribute.
+- Reads back to confirm the change.
 
-Việc code chỉ gửi một ModificationItem không thay thế ACL. Một endpoint khác có thể gửi modification khác nếu credential có quyền rộng.
+Sending a single `ModificationItem` in code does not replace ACLs. Another endpoint could send different modifications if the credential has broad privileges.
 
-### 8.3. Delete entry
+### 8.3. Delete Entry
 
-Delete có thể cần quyền trên entry và parent/children tùy server. Trước khi xóa, application cần xác minh ownership, lifecycle, child entries và DN references.
+Deletion may require rights on both the entry and parent/children depending on the server. Before deleting, the application must verify ownership, lifecycle state, child entries, and DN references.
 
-Không dùng một account có quyền delete toàn bộ directory cho tác vụ deprovision của một nhánh. Nếu cần xóa subtree, tách thành workflow quản trị riêng có approval/audit và giới hạn DN đích.
+Never use an account with directory-wide delete rights for single-branch deprovisioning. If subtree deletion is required, isolate it into a dedicated administrative workflow with approvals/audits and strict target-DN limits.
 
-### 8.4. Rename/move
+### 8.4. Rename/Move
 
-Modify DN có thể đổi RDN hoặc chuyển entry sang parent khác. Một user có quyền modify attribute chưa chắc được phép rename/move.
+Modify DN can change an RDN or move an entry to another parent. A user allowed to modify attributes is not automatically allowed to rename/move entries.
 
-Nếu move được phép trong cùng branch:
+If moving is permitted within the same branch:
 
-- Xác minh DN nguồn thuộc branch.
-- Tính DN đích từ parent allowlist.
-- Xác minh DN đích vẫn trong branch.
-- Xác minh parent mới tồn tại.
-- Kiểm tra quyền server trên source và destination parent.
-- Cập nhật DN-valued references theo policy.
-- Audit stable ID và DN trước/sau.
+- Verify the source DN belongs to the branch.
+- Compute the target DN from a parent allowlist.
+- Verify the target DN stays within the branch.
+- Verify the new parent exists.
+- Check server permissions on both source and destination parents.
+- Update DN-valued references per policy.
+- Audit the stable ID and before/after DNs.
 
-Không cho application identity move entry sang branch khác chỉ vì request cung cấp `newSuperior` hợp lệ về cú pháp.
+Never let an application identity move entries to another branch merely because a request passes a syntactically valid `newSuperior`.
 
-## 9. Search base, alias và referral
+## 9. Search Base, Aliases, and Referrals
 
-Search scope giúp ứng dụng tìm đúng vùng dữ liệu nhưng cần xem xét các cơ chế có thể mở rộng phạm vi.
+Search scopes help apps locate the right region, yet mechanisms that widen scope must be examined.
 
-### 9.1. Base và scope
+### 9.1. Base and Scope
 
-LDAP search có ba scope thường dùng:
+LDAP search has three common scopes:
 
-| Scope | Phạm vi |
+| Scope | Coverage |
 | --- | --- |
-| BASE | Chỉ entry tại base DN |
-| ONELEVEL | Entry con trực tiếp |
-| SUBTREE | Base và toàn bộ descendant |
+| `BASE` | Only the entry at the base DN |
+| `ONELEVEL` | Direct child entries |
+| `SUBTREE` | Base and all descendants |
 
-Ứng dụng nên chọn base hẹp nhất và scope đủ cho use case. Tuy nhiên, đây là tối ưu và defense-in-depth phía client; ACL server vẫn phải giới hạn authorization identity.
+The application should pick the narrowest base and smallest scope sufficient for the use case. However, this is an optimization and client-side defense-in-depth; server ACLs must still constrain the authorization identity.
 
-### 9.2. Alias dereferencing
+### 9.2. Alias Dereferencing
 
-Nếu directory có alias, search có thể dereference alias tùy cấu hình. Alias có thể trỏ tới entry ngoài nhánh mà caller nghĩ mình đang tìm.
+If the directory contains aliases, searches may dereference aliases depending on configuration. An alias can point to an entry outside the branch the caller thinks it is searching.
 
-Đối với dữ liệu nhạy cảm:
+For sensitive data:
 
-- Xác định alias policy.
-- Không bật dereference rộng nếu use case không cần.
-- Test alias trỏ ngoài branch.
-- Đảm bảo ACL trên target vẫn được server thực thi.
+- Define an explicit alias policy.
+- Do not enable broad dereferencing unless the use case requires it.
+- Test aliases pointing outside the branch.
+- Ensure server ACLs are still enforced on the target.
 
-### 9.3. Referral
+### 9.3. Referrals
 
-Referral có thể chuyển client sang endpoint hoặc naming context khác. Nếu client tự động follow referral, cần kiểm soát target, TLS, credential và trust boundary.
+A referral can direct the client to another endpoint or naming context. If the client follows referrals automatically, govern targets, TLS, credentials, and trust boundaries.
 
-Không follow mọi referral từ dữ liệu directory mà không allowlist. Một referral có thể làm operation đi tới server khác với policy/identity khác. Khi tenant/branch isolation quan trọng, xác định rõ referral policy và kiểm thử trường hợp referral ngoài phạm vi.
+Never follow arbitrary referrals from directory data without an allowlist. A referral can route operations to another server with different policies/identities. Where tenant/branch isolation matters, define an explicit referral policy and test out-of-scope referrals.
 
-## 10. Connection pool và credential isolation
+## 10. Connection Pools and Credential Isolation
 
-Connection pool là nơi dễ gây lỗi nếu ứng dụng có nhiều bind identity.
+Connection pools are a common source of bugs when an application uses multiple bind identities.
 
-### 10.1. Pool phải gắn với identity
+### 10.1. Pools Must Be Bound to One Identity
 
-Nếu Engineering reader và Engineering writer dùng credential khác nhau, connection pool không được trộn connection của hai identity. Tương tự, Finance và HR không dùng chung pool nếu ACL dựa trên bind DN khác nhau.
+If Engineering reader and Engineering writer use different credentials, a connection pool must never mix connections of the two identities. Likewise, Finance and HR must not share a pool when ACLs depend on distinct bind DNs.
 
-Nguyên tắc:
+Principles:
 
-- ContextSource/pool được cấu hình cho một security identity rõ ràng.
-- Không thay user DN/password trên ContextSource đang chạy.
-- Không tái sử dụng authenticated context của identity này cho identity khác.
-- Xoay vòng secret theo lifecycle rõ ràng.
-- Đóng pool/context khi identity bị thu hồi.
-- Giới hạn tổng connection và kiểm soát idle/validation timeout.
+- Configure each `ContextSource`/pool for one explicit security identity.
+- Never alter user DN/password on a running `ContextSource`.
+- Never reuse an authenticated context from one identity for another identity.
+- Rotate secrets on a clear lifecycle.
+- Close pools/contexts when an identity is revoked.
+- Cap total connections and configure idle/validation timeouts.
 
-### 10.2. Không dùng pooling nếu chưa hiểu authentication model
+### 10.2. Do Not Enable Pooling Without Understanding the Auth Model
 
-Một số pool giữ connection đã bind. Nếu ứng dụng kỳ vọng bind theo end user nhưng pool được cấu hình với service account, mọi operation thực tế có thể dùng service account. Ngược lại, nếu pool tái sử dụng context giữa identity khác nhau, quyền có thể bị nhầm.
+Some pools keep bound connections open. If an app expects end-user binds yet the pool is configured with a service account, every operation may actually run as the service account. Conversely, if a pool reuses contexts across different identities, permissions can get mixed up.
 
-Trước khi bật pooling:
+Before enabling pooling:
 
-1. Xác định connection được bind bằng identity nào.
-2. Xác định connection có được tái bind không.
-3. Xác định pool key có bao gồm principal/credential hay không.
-4. Test hai identity có quyền khác nhau chạy đồng thời.
-5. Kiểm tra behavior khi credential rotate/revoke.
+1. Identify which identity binds each connection.
+2. Verify whether connections are re-bound.
+3. Verify whether pool keys include principal/credentials.
+4. Test two differently privileged identities running concurrently.
+5. Test behavior during credential rotation/revocation.
 
-### 10.3. Tách reader và writer ở tầng code
+### 10.3. Separating Reader and Writer in Code
 
-Có thể tạo hai bean với qualifier riêng:
+Create two beans with distinct qualifiers:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -687,51 +687,51 @@ public final class EmployeeUpdateService {
 }
 ```
 
-Cấu trúc này giúp code dễ review. Tuy nhiên, nếu cả hai bean cùng bind bằng một identity có quyền write rộng, việc đặt tên reader/writer không giảm quyền thật. Credential và ACL phải khớp với vai trò.
+This structure makes code easy to review. However, if both beans bind using one identity with broad write privileges, naming them reader/writer does not reduce real privileges. Credentials and ACLs must match each role.
 
-## 11. Audit và quan sát quyền truy cập
+## 11. Auditing and Access Observability
 
-ACL có thể từ chối operation mà không giải thích đầy đủ ngữ cảnh nghiệp vụ. Application log và LDAP server log cần bổ sung cho nhau.
+ACLs may deny operations without explaining business context. Application logs and LDAP server logs must complement each other.
 
-### 11.1. Trường audit nên có
+### 11.1. Recommended Audit Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Actor ứng dụng | Người dùng hoặc workload khởi tạo request |
-| Authorization identity LDAP | Bind DN/service account đã thực hiện operation |
-| Branch key | Nhánh dữ liệu được yêu cầu |
-| Resource stable ID | Đối tượng được thao tác |
+| Application actor | User or workload initiating the request |
+| LDAP authorization identity | Bind DN/service account executing the operation |
+| Branch key | Requested data branch |
+| Resource stable ID | Target object acted upon |
 | Operation | Search, lookup, add, modify, delete, Modify DN |
-| Attribute names | Attribute được đọc/ghi, không nhất thiết log value |
+| Attribute names | Attributes read/written, without necessarily logging values |
 | Decision | Allowed, denied, not found, limit, error |
-| Result code/category | Phân biệt insufficient access, schema, conflict, timeout |
-| Correlation ID | Nối request với LDAP server log |
-| Latency | Theo dõi độ trễ theo branch/operation |
+| Result code/category | Distinguish insufficient access, schema, conflict, timeout |
+| Correlation ID | Links request to LDAP server logs |
+| Latency | Tracks latency by branch/operation |
 
-Không log password, token, bind credential hoặc toàn bộ attribute values. DN có thể chứa dữ liệu cá nhân; chỉ log raw DN khi policy cho phép. Ưu tiên stable ID và branch key.
+Never log passwords, tokens, bind credentials, or full attribute values. DNs may contain personal data; log raw DNs only when policy permits. Prefer stable IDs and branch keys.
 
-### 11.2. Phát hiện hành vi vượt nhánh
+### 11.2. Detecting Cross-Branch Behavior
 
-Theo dõi:
+Monitor for:
 
-- Service account Engineering search DN trong Finance/HR.
-- Tỷ lệ insufficientAccessRights tăng bất thường.
-- Application query base khác branch base đã đăng ký.
-- Writer sửa attribute ngoài allowlist.
-- Reader thực hiện Add/Modify/Delete.
-- Referral chuyển sang endpoint không được tin cậy.
-- Bind identity không khớp template/branch được chọn.
-- Connection pool trả kết quả có branch không tương ứng.
+- Engineering service account searching DNs in Finance/HR.
+- Unusual spikes in `insufficientAccessRights`.
+- Application query bases differing from registered branch bases.
+- Writers editing attributes outside the allowlist.
+- Readers attempting Add/Modify/Delete.
+- Referrals pointing to untrusted endpoints.
+- Bind identities mismatching the selected template/branch.
+- Connection pools returning results from the wrong branch.
 
-Alert nên gắn với actor, bind DN, operation và branch key. Tránh log raw filter có dữ liệu người dùng nếu không cần.
+Alerts should reference actor, bind DN, operation, and branch key. Avoid logging raw filters containing user data unless necessary.
 
-## 12. Kiểm thử ACL theo nhánh thư mục
+## 12. Testing ACLs by Directory Branch
 
-Unit test kiểm tra application authorization là cần thiết nhưng không chứng minh ACL server hoạt động. Phải có integration test với directory thật hoặc test server tương thích ACL và bind bằng đúng identity.
+Unit tests checking application authorization are necessary yet do not prove server ACLs work. You need integration tests against a real directory or ACL-compatible test server, binding with the actual identities.
 
-### 12.1. Fixture hai nhánh
+### 12.1. Two-Branch Fixture
 
-Ví dụ dữ liệu:
+Example data:
 
 ```ldif
 dn: dc=example,dc=org
@@ -779,174 +779,174 @@ telephoneNumber: +84-28-5550-0201
 employeeNumber: F2001
 ```
 
-Fixture phải được nạp bằng administrator của test directory trước khi chạy ACL test. Sau đó, mọi test authorization phải bind bằng service account tương ứng, không dùng administrator.
+Fixtures must be loaded by the test directory administrator before running ACL tests. Afterward, all authorization tests must bind using the respective service accounts, never the administrator.
 
-### 12.2. Ma trận test theo identity
+### 12.2. Test Matrix by Identity
 
-| Identity | Operation | Nhánh Engineering | Nhánh Finance |
+| Identity | Operation | Engineering branch | Finance branch |
 | --- | --- | --- | --- |
-| engineering-reader | Search/read cn, mail | Cho phép | Từ chối/không trả dữ liệu |
-| engineering-reader | Modify telephoneNumber | Từ chối | Từ chối |
-| engineering-writer | Read cn/mail | Cho phép nếu policy cấp | Từ chối |
-| engineering-writer | Modify telephoneNumber | Cho phép | Từ chối |
-| engineering-writer | Modify employeeNumber | Từ chối nếu không được cấp | Từ chối |
-| finance-reader | Search/read cn, mail | Từ chối | Cho phép |
-| finance-writer | Modify telephoneNumber | Từ chối | Cho phép theo policy |
-| provisioner | Add dưới OU được giao | Cho phép | Từ chối nếu ngoài scope |
-| engineering-writer | Delete/Modify DN | Theo policy riêng | Từ chối |
+| `engineering-reader` | Search/read `cn`, `mail` | Allowed | Denied / returns no data |
+| `engineering-reader` | Modify `telephoneNumber` | Denied | Denied |
+| `engineering-writer` | Read `cn`/`mail` | Allowed if policy grants | Denied |
+| `engineering-writer` | Modify `telephoneNumber` | Allowed | Denied |
+| `engineering-writer` | Modify `employeeNumber` | Denied unless granted | Denied |
+| `finance-reader` | Search/read `cn`, `mail` | Denied | Allowed |
+| `finance-writer` | Modify `telephoneNumber` | Denied | Allowed per policy |
+| `provisioner` | Add under assigned OU | Allowed | Denied if out of scope |
+| `engineering-writer` | Delete/Modify DN | Per dedicated policy | Denied |
 
-Kết quả từ server có thể là `insufficientAccessRights`, không có kết quả, hoặc một lỗi khác tùy ACL/server và cách operation được thực hiện. Test phải khẳng định dữ liệu không bị trả ra hoặc thay đổi ngoài phạm vi; không giả định mọi server luôn trả cùng một result code.
+Server responses may be `insufficientAccessRights`, empty results, or another error depending on the ACL/server and how the operation runs. Tests must assert that data is neither returned nor altered out of scope; never assume every server always returns the same result code.
 
-### 12.3. Test search filter và returning attributes
+### 12.3. Testing Search Filters and Returning Attributes
 
-Với engineering-reader:
+For `engineering-reader`:
 
-1. Search theo uid trong Engineering.
-2. Search theo employeeNumber nếu được cấp search.
-3. Yêu cầu trả employeeNumber trong attributes list.
-4. Yêu cầu trả userPassword.
-5. Search toàn bộ ou=people.
-6. Thử lookup DN Finance.
+1. Search by `uid` in Engineering.
+2. Search by `employeeNumber` if search permission is granted.
+3. Request returning `employeeNumber` in the attributes list.
+4. Request returning `userPassword`.
+5. Search all of `ou=people`.
+6. Attempt lookup of a Finance DN.
 
-Kiểm tra riêng search access và read access. Một search trả entry nhưng không có attribute nhạy cảm có thể là hành vi đúng theo ACL.
+Test search access and read access separately. A search returning entries while omitting sensitive attributes can be correct ACL behavior.
 
-### 12.4. Test write theo attribute
+### 12.4. Testing Writes by Attribute
 
-Với engineering-writer:
+For `engineering-writer`:
 
-- Modify telephoneNumber: được phép.
-- Modify mail nếu không nằm trong allowlist: bị từ chối.
-- Modify employeeNumber: bị từ chối.
-- Add entry dưới Engineering: chỉ cho phép nếu writer có provisioning role.
-- Add dưới Finance: bị từ chối.
-- Delete entry: bị từ chối nếu không có delete role.
-- Modify DN sang OU Finance: bị từ chối.
-- Đọc lại entry sau mỗi operation thất bại để xác minh không có thay đổi một phần.
+- Modify `telephoneNumber`: allowed.
+- Modify `mail` if not allowlisted: denied.
+- Modify `employeeNumber`: denied.
+- Add entry under Engineering: allowed only if writer holds provisioning role.
+- Add under Finance: denied.
+- Delete entry: denied without delete role.
+- Modify DN into Finance OU: denied.
+- Re-read entry after every failed operation to confirm no partial modification occurred.
 
-### 12.5. Test quyền trên parent
+### 12.5. Testing Permissions on Parents
 
-Test Add/Delete riêng vì server có thể kiểm tra quyền trên parent hoặc children:
+Test Add/Delete separately because the server may check permissions on parents or `children`:
 
-- Add vào parent Engineering.
-- Add vào parent Finance.
-- Delete child dưới Engineering.
-- Delete child dưới Finance.
-- Delete OU chứa child.
-- Tạo entry có objectClass không hợp lệ.
-- Thử tạo DN đã tồn tại.
+- Add under Engineering parent.
+- Add under Finance parent.
+- Delete child under Engineering.
+- Delete child under Finance.
+- Delete an OU containing children.
+- Create an entry with an invalid `objectClass`.
+- Attempt creating an already existing DN.
 
-Không suy ra quyền tạo/xóa từ quyền modify attribute của entry hiện có.
+Never infer create/delete permissions from attribute modify permissions on an existing entry.
 
-### 12.6. Test concurrency và pool
+### 12.6. Testing Concurrency and Pools
 
-Chạy song song:
+Run concurrently:
 
-- Request A bind bằng engineering-reader.
-- Request B bind bằng finance-writer.
-- Cả hai truy cập các entry có uid giống nhau ở hai branch.
-- Lặp lại qua pool đã warm.
-- Gây exception giữa operation để kiểm tra cleanup.
-- Xoay vòng credential trong môi trường test và xác minh connection cũ không tiếp tục được dùng ngoài policy.
+- Request A binds as `engineering-reader`.
+- Request B binds as `finance-writer`.
+- Both access entries sharing the same `uid` across two branches.
+- Repeat across a warmed-up pool.
+- Trigger mid-operation exceptions to verify cleanup.
+- Rotate credentials in the test environment and verify stale connections are not reused beyond policy.
 
-Kết quả phải luôn tương ứng với bind identity và branch đã chọn. Không có response nào trả nhầm entry do connection/context bị chia sẻ sai.
+Results must always match the selected bind identity and branch. No response may return the wrong entry due to mis-shared connections/contexts.
 
-### 12.7. Test bằng identity thật, không dùng admin
+### 12.7. Testing with Real Identities, Not Admin
 
-Một integration test chỉ chạy với Directory Manager/root DN có thể đọc và sửa mọi entry, nên không kiểm chứng ACL. Test ACL cần:
+An integration test running solely with Directory Manager / root DN can read and modify everything, so it never verifies ACLs. ACL testing requires:
 
-1. Provision fixture bằng admin test.
-2. Cấu hình ACL.
-3. Bind riêng từng reader/writer/provisioner.
-4. Chạy operation được phép.
-5. Chạy operation ngoài quyền.
-6. Đọc lại dữ liệu bằng auditor/test admin để xác minh không có thay đổi ngoài ý muốn.
-7. Lưu result category và bind identity trong test report.
+1. Provisioning fixtures via test admin.
+2. Configuring ACLs.
+3. Binding separately as each reader/writer/provisioner.
+4. Running allowed operations.
+5. Running out-of-scope operations.
+6. Reading data back via an auditor/test admin to verify no unintended modifications.
+7. Recording result categories and bind identities in test reports.
 
-Nếu dùng OpenLDAP, hãy chạy trên phiên bản/cấu hình gần production, gồm cả ACL order và backend tương ứng. Nếu dùng Active Directory, test bằng domain identity và DACL thật trong test OU.
+With OpenLDAP, run against a version/config close to production, including ACL order and backend type. With Active Directory, test using real domain identities and DACLs in a test OU.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Reader đọc được cả directory | Bind identity có quyền rộng hoặc dùng root/admin | Tạo identity theo nhánh và thu hẹp ACL |
-| Search base đúng nhưng vẫn lộ nhánh khác | ACL server không giới hạn service account | Cấu hình ACL trên server và test full DN ngoài branch |
-| Search không thấy entry dù bind thành công | Thiếu search access hoặc sai base/scope | Kiểm tra filter attribute, search ACL và base |
-| Entry có mặt nhưng thiếu attribute | Có search nhưng không có read trên attribute | Cấp read đúng attribute nếu nghiệp vụ cho phép |
-| Filter không tìm thấy dù biết entry tồn tại | Thiếu search permission trên attribute trong filter | Kiểm tra search access riêng |
-| Compare thất bại | Không có compare permission hoặc attribute policy | Cấp compare đúng use case |
-| User bind thành công nhưng không đọc được entry khác | Authentication không đồng nghĩa authorization | Thiết kế quyền riêng cho search/read |
-| Writer sửa được password/employeeNumber | ACL attribute quá rộng hoặc rule order sai | Đặt rule nhạy cảm trước rule subtree tổng quát |
-| Add/Delete bị từ chối | Thiếu quyền trên parent/children | Kiểm tra ACL parent và pseudo-attribute/operation |
-| Modify DN vượt branch | Writer có quyền rename/move quá rộng | Giới hạn quyền và validate source/destination |
-| ACL OpenLDAP không có hiệu lực như dự kiến | Rule tổng quát đứng trước rule cụ thể hoặc sai olcAccess order | Kiểm tra thứ tự và effective access |
-| AD user có quyền ngoài dự kiến | ACE kế thừa hoặc group membership rộng | Kiểm tra effective DACL và inheritance |
-| App reader vẫn ghi được | Reader bean dùng nhầm writer template/credential | Kiểm tra Qualifier, ContextSource và bind DN |
-| Pool làm lẫn identity | Pool không tách theo bind credential | Tách pool/context theo security identity |
-| Unit test pass nhưng ACL production lỗi | Test dùng mock hoặc admin identity | Integration test bằng bind identity thực |
-| Log không truy được actor | Chỉ ghi DN hoặc result code | Ghi actor ứng dụng, bind identity, branch và correlation ID |
+| Reader can read the whole directory | Broad bind identity or using root/admin | Create per-branch identities and tighten ACLs |
+| Correct search base yet other branches leak | Server ACL does not restrict service account | Configure server ACLs and test full DNs outside branch |
+| Search finds no entries despite successful bind | Missing search access or wrong base/scope | Check filter attributes, search ACLs, and base |
+| Entry appears yet attributes are missing | Has search access but lacks read on attributes | Grant read on exact attributes if business requires |
+| Filter finds nothing even though entry exists | Missing search permission on filter attribute | Verify search access explicitly |
+| Compare fails | Missing compare permission or attribute policy | Grant compare per use case |
+| User bind succeeds yet cannot read other entries | Authentication does not imply authorization | Design separate search/read permissions |
+| Writer can edit password/`employeeNumber` | Overly broad attribute ACL or wrong rule order | Place sensitive rules before general subtree rules |
+| Add/Delete rejected | Missing parent/`children` permissions | Inspect parent ACLs and pseudo-attribute/operation rights |
+| Modify DN crosses branches | Writer has overly broad rename/move rights | Restrict rights and validate source/destination |
+| OpenLDAP ACL behaves unexpectedly | General rule precedes specific rule or wrong `olcAccess` order | Inspect rule order and effective access |
+| AD user has unexpected rights | Inherited ACEs or broad group memberships | Inspect effective DACLs and inheritance |
+| Reader app can still write | Reader bean wired to writer template/credential | Verify `@Qualifier`, `ContextSource`, and bind DN |
+| Pool mixes identities | Pool not isolated per bind credential | Separate pools/contexts per security identity |
+| Unit tests pass yet production ACLs fail | Tests used mocks or admin identities | Run integration tests with real bind identities |
+| Logs cannot trace the actor | Logged only DN or result code | Log app actor, bind identity, branch, and correlation ID |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Một hệ thống Spring Data LDAP có ba nhánh Engineering, Finance và HR. Một ứng dụng danh bạ cần tìm user và đọc cn/mail trong Engineering. Một ứng dụng quản lý nhân sự cần đọc employeeNumber và cập nhật telephoneNumber trong HR. Hiện tại cả hai ứng dụng đều bind bằng một service account có quyền read/write toàn bộ ou=people.
+A Spring Data LDAP system has three branches: Engineering, Finance, and HR. A directory app needs to search users and read `cn`/`mail` in Engineering. An HR management app needs to read `employeeNumber` and update `telephoneNumber` in HR. Currently both apps bind using one service account with read/write rights over all of `ou=people`.
 
-**Câu A.** Vì sao việc mỗi ứng dụng dùng search base khác nhau chưa đủ để cô lập dữ liệu?
+**Question A.** Why is having each app use a different search base insufficient to isolate data?
 
-**Câu B.** Hãy đề xuất bind identity và quyền tối thiểu cho hai ứng dụng.
+**Question B.** Propose bind identities and least-privilege permissions for the two applications.
 
-**Câu C.** Tại sao search permission và read permission cần được phân biệt?
+**Question C.** Why must search permission and read permission be distinguished?
 
-**Câu D.** Nếu engineering-reader có quyền search employeeNumber nhưng không có read, ứng dụng có thể làm gì với attribute đó?
+**Question D.** If `engineering-reader` has search permission on `employeeNumber` without read permission, what can the app do with that attribute?
 
-**Câu E.** Vì sao rule ACL attribute-specific cần đặt trước rule subtree tổng quát?
+**Question E.** Why must attribute-specific ACL rules precede general subtree rules?
 
-**Câu F.** Add/Delete có thể cần quyền nào trên parent ngoài quyền attribute?
+**Question F.** Which permissions on parents might Add/Delete require beyond attribute rights?
 
-**Câu G.** Vì sao không nên dùng root DN OpenLDAP hoặc Domain Admin cho ứng dụng?
+**Question G.** Why should OpenLDAP root DN or Domain Admin never be used by applications?
 
-**Câu H.** Làm sao kiểm tra writer chỉ sửa telephoneNumber?
+**Question H.** How do you verify a writer can modify only `telephoneNumber`?
 
-**Câu I.** Nếu mọi request bind bằng service account, LDAP server có biết end user là Alice hay Bob không?
+**Question I.** If every request binds with a service account, does the LDAP server know whether the end user is Alice or Bob?
 
-**Câu J.** Vì sao test ACL phải dùng bind identity riêng thay vì administrator?
+**Question J.** Why must ACL tests use dedicated bind identities rather than an administrator?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **A:** Base là phạm vi do client chọn; service account có quyền toàn people subtree vẫn có thể đổi base và đọc nhánh khác.
-- **B:** engineering-reader chỉ search/read cn, mail và các attribute cần cho danh bạ; HR reader/writer tách riêng, chỉ có quyền đọc employeeNumber và modify telephoneNumber trong HR.
-- **C:** Search kiểm soát attribute dùng trong filter; read kiểm soát giá trị trả về. Có thể cho phép tìm mà không tiết lộ giá trị.
-- **D:** Có thể dùng employeeNumber trong filter nếu có search access, nhưng không được đọc giá trị đó trong kết quả.
-- **E:** OpenLDAP xét ACL theo thứ tự; rule tổng quát trước có thể làm rule bảo vệ attribute nhạy cảm không được áp dụng.
-- **F:** Quyền tạo/xóa child trên parent hoặc children access, tùy server và operation.
-- **G:** Identity đặc quyền có thể bypass ACL hoặc có quyền rộng, làm mất tác dụng của least privilege.
-- **H:** Cấp write chỉ trên telephoneNumber, thử modify các attribute khác và xác minh server từ chối; đọc lại entry để kiểm tra không đổi.
-- **I:** Không. Server chỉ thấy bind identity của ứng dụng trừ khi dùng user bind hoặc cơ chế proxy authorization được hỗ trợ.
-- **J:** Administrator có quyền rộng và có thể bypass ACL; test phải phản ánh chính quyền của ứng dụng production.
+- **A:** Base is a client-chosen scope; a service account with rights over the whole `people` subtree can still switch bases and read other branches.
+- **B:** `engineering-reader` only searches/reads `cn`, `mail`, and directory attributes; separate HR reader/writer accounts only read `employeeNumber` and modify `telephoneNumber` within HR.
+- **C:** Search governs attributes used in filters; read governs returned values. You can allow searching without disclosing values.
+- **D:** It can use `employeeNumber` in filters if search access exists, yet cannot read its value in results.
+- **E:** OpenLDAP evaluates ACLs in order; an earlier general rule can prevent sensitive-attribute rules from taking effect.
+- **F:** Create/delete child permissions on the parent or `children` access, depending on server and operation.
+- **G:** Privileged identities can bypass ACLs or hold broad rights, defeating least privilege.
+- **H:** Grant write solely on `telephoneNumber`, attempt modifying other attributes and confirm the server rejects them; re-read the entry to confirm nothing changed.
+- **I:** No. The server sees only the app's bind identity unless user binds or a supported proxy authorization mechanism is used.
+- **J:** Administrators hold broad rights and may bypass ACLs; tests must mirror the exact privileges of production apps.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-- **Subtree tổ chức dữ liệu; ACL server thực thi ranh giới quyền.** Search base do client chọn không phải security boundary.
-- Xác định rõ authorization identity mà LDAP server nhìn thấy; nếu mọi request dùng service account, server không tự phân biệt end user.
-- Tách reader, writer và provisioner theo nhánh và nhiệm vụ; không dùng root/admin credential cho ứng dụng.
-- Phân quyền search, read, compare, auth, add, modify, delete và Modify DN riêng theo use case.
-- Kiểm soát cả attribute nhạy cảm và quyền trên parent/children cho Add/Delete.
-- Với OpenLDAP, hiểu target, who, access level và thứ tự ACL; bảo vệ userPassword và đặt rule cụ thể trước rule tổng quát.
-- Với Active Directory, kiểm tra DACL, object-specific ACE, inheritance và effective access.
-- Spring LDAP chỉ gửi operation bằng identity của ContextSource; bean reader/writer phải dùng credential thật sự khác nhau nếu cần quyền khác nhau.
-- Không mutate ContextSource hoặc chia sẻ pool giữa bind identity khác nhau.
-- Kiểm tra DN-valued reference, alias, referral, rename/move và group membership trong cùng boundary.
-- Integration test ACL bằng service account thật; không dùng administrator để kết luận isolation đã hoạt động.
+- **Subtrees organize data; server ACLs enforce permission boundaries.** Client-chosen search bases are not security boundaries.
+- Clearly identify the authorization identity seen by the LDAP server; if all requests use a service account, the server cannot automatically distinguish end users.
+- Separate readers, writers, and provisioners by branch and responsibility; never use root/admin credentials for applications.
+- Authorize search, read, compare, auth, add, modify, delete, and Modify DN individually per use case.
+- Control both sensitive attributes and parent/`children` permissions for Add/Delete.
+- With OpenLDAP, understand target, who, access levels, and ACL ordering; protect `userPassword` and place specific rules ahead of general rules.
+- With Active Directory, verify DACLs, object-specific ACEs, inheritance, and effective access.
+- Spring LDAP sends operations solely under the `ContextSource` identity; reader/writer beans must use genuinely distinct credentials when distinct privileges are required.
+- Never mutate `ContextSource` or share pools across different bind identities.
+- Verify DN-valued references, aliases, referrals, renames/moves, and group memberships within the same boundary.
+- Integration-test ACLs with real service accounts; never use an administrator account to conclude isolation works.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 4511 — Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — Bind, Search, Compare, Add, Modify, Delete và Modify DN operations.
-2. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html) — DIT, entry, naming context, schema và object class.
-3. [RFC 4513 — LDAP: Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html) — authentication, bind và security considerations.
-4. [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html) — search filter syntax và assertion value escaping.
-5. [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html) — ACL target, authorization identity, access levels và rule ordering.
-6. [OpenLDAP Administrator's Guide — Access Control Configuration](https://www.openldap.org/doc/admin26/slapdconf2.html) — access directives và cấu hình slapd/cn=config.
-7. [Spring LDAP Reference — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html) — ContextSource, bind identity và LdapTemplate.
-8. [Spring LDAP — LdapContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/LdapContextSource.html) — cấu hình LDAP context source.
-9. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — các operation search, lookup, bind, modify và delete.
-10. [Microsoft — Access Control and Authorization](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/active-directory-domain-services-security-best-practices) — bảo vệ Active Directory Domain Services.
-11. [Microsoft — Access Control Lists](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-control-lists) — DACL, ACE và mô hình quyền Windows.
-12. [Microsoft — Security Descriptors](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptors) — owner, DACL, SACL và security descriptor.
+1. [RFC 4511 — Lightweight Directory Access Protocol: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) — Bind, Search, Compare, Add, Modify, Delete, and Modify DN operations.
+2. [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html) — DIT, entries, naming contexts, schemas, and object classes.
+3. [RFC 4513 — LDAP: Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html) — authentication, bind, and security considerations.
+4. [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515.html) — search filter syntax and assertion value escaping.
+5. [OpenLDAP Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html) — ACL targets, authorization identities, access levels, and rule ordering.
+6. [OpenLDAP Administrator's Guide — Access Control Configuration](https://www.openldap.org/doc/admin26/slapdconf2.html) — access directives and `slapd`/`cn=config` configuration.
+7. [Spring LDAP Reference — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html) — `ContextSource`, bind identity, and `LdapTemplate`.
+8. [Spring LDAP — LdapContextSource API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/LdapContextSource.html) — configuring LDAP context sources.
+9. [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — search, lookup, bind, modify, and delete operations.
+10. [Microsoft — Access Control and Authorization](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/active-directory-domain-services-security-best-practices) — securing Active Directory Domain Services.
+11. [Microsoft — Access Control Lists](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-control-lists) — DACLs, ACEs, and the Windows permission model.
+12. [Microsoft — Security Descriptors](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptors) — owner, DACL, SACL, and security descriptors.

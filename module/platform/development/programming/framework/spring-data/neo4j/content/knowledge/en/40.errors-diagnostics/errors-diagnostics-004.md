@@ -1,49 +1,49 @@
-# Entity thiếu ID, relationship thiếu định danh hoặc metadata không hợp lệ
+# Entity Missing ID, Relationship Missing Identity, or Invalid Metadata
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết vì sao một node entity cần trường định danh được SDN nhận diện.
-- Chọn đúng giữa ID sinh tự động, UUID do ứng dụng sinh và business ID.
-- Hiểu vai trò của @Version khi entity dùng business ID được gán trước.
-- Phân biệt ID của node với ID nội bộ của relationship.
-- Khai báo đúng @RelationshipProperties, @RelationshipId và @TargetNode.
-- Phát hiện metadata mapping sai như import nhầm @Id, thiếu target node hoặc khai báo relationship sai hướng.
-- Dùng Cypher để tìm dữ liệu cũ thiếu ID, trùng khóa hoặc sai property cần thiết.
-- Xây dựng checklist kiểm tra mapping trước khi lưu entity và relationship.
+- Recognize why a node entity requires an identifier field recognized by SDN.
+- Choose appropriately between auto-generated IDs, application-generated UUIDs, and business IDs.
+- Understand the role of @Version when an entity uses a pre-assigned business ID.
+- Distinguish node IDs from internal relationship IDs.
+- Properly declare @RelationshipProperties, @RelationshipId, and @TargetNode.
+- Spot invalid mapping metadata such as importing the wrong @Id, missing target nodes, or declaring the wrong relationship direction.
+- Use Cypher to find legacy data missing IDs, having duplicate keys, or missing required properties.
+- Build a mapping verification checklist before saving entities and relationships.
 
-## 1. Vì sao định danh quan trọng trong Spring Data Neo4j?
+## 1. Why Identity Matters in Spring Data Neo4j
 
-Spring Data Neo4j (SDN) ánh xạ object Java thành node, relationship và property trong Neo4j. Để cập nhật đúng một node khi ứng dụng gọi repository.save(entity), SDN phải biết object đó đại diện cho node nào.
+Spring Data Neo4j (SDN) maps Java objects to nodes, relationships, and properties in Neo4j. To update the right node when the application calls repository.save(entity), SDN must know which node that object represents.
 
-Trường định danh là cầu nối giữa object và node. SDN dùng nó để:
+The identifier field is the bridge between the object and the node. SDN uses it to:
 
-- Xác định node tương ứng khi đọc dữ liệu.
-- Nhận biết entity mới hoặc entity đã tồn tại.
-- Tạo hoặc cập nhật node khi lưu.
-- Theo dõi trạng thái optimistic locking nếu entity có @Version.
-- Giữ các relationship hiện có khi ghi lại graph được ánh xạ.
+- Identify the corresponding node when reading data.
+- Detect whether an entity is new or already exists.
+- Create or update the node upon saving.
+- Track optimistic locking state if the entity has @Version.
+- Preserve existing relationships when writing back the mapped graph.
 
-Một entity thiếu ID hoặc có ID nhưng SDN không nhận diện được có thể khiến thao tác lưu thất bại, tạo node mới ngoài dự kiến hoặc cập nhật không đúng node.
+An entity missing an ID or having an ID that SDN does not recognize can cause save operations to fail, unexpectedly create new nodes, or update the wrong node.
 
-Relationship có thêm một lớp metadata. Với relationship được ánh xạ thành class có thuộc tính, SDN cần biết relationship instance nào đã tồn tại để có thể cập nhật an toàn mà không vô tình thay thế relationship khác hoặc làm mất property. Vì vậy, lớp @RelationshipProperties có yêu cầu riêng về @RelationshipId và @TargetNode.
+Relationships add another layer of metadata. For a relationship mapped to a class with properties, SDN needs to know which relationship instance already exists so it can update safely without accidentally replacing another relationship or losing properties. Therefore, a @RelationshipProperties class has specific requirements for @RelationshipId and @TargetNode.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Node ID | Định danh một entity Java tương ứng với một node |
-| Relationship ID | Định danh nội bộ của một relationship mà SDN dùng để theo dõi quan hệ |
-| Business ID | Khóa nghiệp vụ ổn định như mã khách hàng, SKU hoặc mã nhóm |
+| Node ID | Identifies a Java entity corresponding to a node |
+| Relationship ID | Internal identifier of a relationship used by SDN to track the link |
+| Business ID | Stable domain key such as customer code, SKU, or team code |
 
-Business ID có thể là node ID mà ứng dụng chọn. Relationship ID do SDN quản lý không phải business ID của quan hệ và không nên được dùng làm mã nghiệp vụ.
+A Business ID can be the node ID chosen by the application. The Relationship ID managed by SDN is not a domain business ID for the link and should not be used as a business code.
 
-## 2. Khai báo ID cho node entity
+## 2. Declaring an ID for a Node Entity
 
-Một class được ánh xạ thành node cần có một trường định danh được SDN nhận diện bằng annotation @Id.
+A class mapped to a node must have an identifier field recognized by SDN via the @Id annotation.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -79,40 +79,40 @@ public class Customer {
 }
 ~~~
 
-Trong ví dụ này, customerCode là business ID. Ứng dụng phải cung cấp giá trị không null khi tạo Customer. Nếu gọi save với customerCode chưa được gán, SDN không có khóa để định danh node.
+In this example, customerCode is the business ID. The application must provide a non-null value when creating a Customer. Calling save with an unassigned customerCode leaves SDN without a key to identify the node.
 
-Không nên chỉ đặt tên một field là id rồi cho rằng SDN tự hiểu đó là khóa. Hãy khai báo @Id rõ ràng. Dùng annotation thuộc SDN hoặc Spring Data Commons; không dùng nhầm jakarta.persistence.Id hay javax.persistence.Id của JPA.
+Do not simply name a field id and assume SDN automatically treats it as the key. Declare @Id explicitly. Use the annotation from SDN or Spring Data Commons; do not mistakenly import JPA's jakarta.persistence.Id or javax.persistence.Id.
 
-Nếu nâng cấp từ Neo4j-OGM hoặc SDN đời cũ, hãy rà soát các annotation cũ như @GraphId, @NodeEntity và @RelationshipEntity. SDN hiện đại dùng @Id, @Node, @Relationship và @RelationshipProperties; không trộn hai hệ annotation trong cùng mapping model.
+If upgrading from Neo4j-OGM or older SDN versions, audit legacy annotations such as @GraphId, @NodeEntity, and @RelationshipEntity. Modern SDN uses @Id, @Node, @Relationship, and @RelationshipProperties; do not mix the two annotation systems in the same mapping model.
 
-Hai import hợp lệ thường dùng là:
+Two commonly used valid imports are:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 import org.springframework.data.annotation.Id;
 ~~~
 
-Annotation @Id của SDN được tích hợp với Spring Data Commons. Một annotation có cùng tên từ persistence framework khác không tự động có cùng ý nghĩa với SDN.
+SDN's @Id annotation integrates with Spring Data Commons. An annotation with the same name from another persistence framework does not automatically carry the same meaning for SDN.
 
-## 3. Chọn chiến lược ID phù hợp
+## 3. Choosing the Right ID Strategy
 
-SDN hỗ trợ các cách định danh phổ biến sau:
+SDN supports the following common identification strategies:
 
-| Chiến lược | Khai báo | Giá trị đến từ | Lưu ý |
+| Strategy | Declaration | Value comes from | Notes |
 |---|---|---|---|
-| Internal ID | @Id @GeneratedValue trên Long | Neo4j | ID nội bộ, không phải khóa nghiệp vụ |
-| Internal element ID | @Id @GeneratedValue trên String | Neo4j | Ánh xạ elementId của Neo4j 5 trở lên |
-| UUID do ứng dụng sinh | @Id @GeneratedValue(UUIDStringGenerator.class) trên String | Ứng dụng/SDN | Phù hợp khi cần khóa surrogate ổn định hơn |
-| Business ID | @Id trên field được ứng dụng gán | Ứng dụng | Cần ổn định, duy nhất và đi cùng @Version |
+| Internal ID | @Id @GeneratedValue on Long | Neo4j | Internal ID, not a business key |
+| Internal element ID | @Id @GeneratedValue on String | Neo4j | Maps Neo4j 5+ elementId |
+| Application-generated UUID | @Id @GeneratedValue(UUIDStringGenerator.class) on String | Application/SDN | Suitable when a more stable surrogate key is needed |
+| Business ID | @Id on an application-assigned field | Application | Must be stable, unique, and paired with @Version |
 
-@GeneratedValue phải được đặt cùng field có @Id. Không đặt @GeneratedValue trên một field khác rồi kỳ vọng SDN dùng nó làm khóa. Với custom ID type, hãy xác nhận kiểu đó được SDN hỗ trợ trực tiếp hoặc có converter phù hợp.
+@GeneratedValue must be placed on the same field as @Id. Do not place @GeneratedValue on a different field expecting SDN to use it as the key. For custom ID types, verify that the type is directly supported by SDN or has an appropriate converter.
 
-### Dùng ID nội bộ do Neo4j cấp
+### Using a Neo4j-Assigned Internal ID
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -141,11 +141,11 @@ public class Product {
 }
 ~~~
 
-Khi tạo Product mới, id để null. SDN dùng ID generator mặc định để nhận ID nội bộ từ Neo4j. Nên dùng Long thay vì long cho trường hợp này vì null biểu thị rõ entity chưa được cấp ID.
+When creating a new Product, leave id null. SDN uses the default ID generator to retrieve the internal ID from Neo4j. Prefer Long over long here because null clearly indicates the entity has not been assigned an ID yet.
 
-Không tự gán ID nội bộ vào field này. Cũng không nên dùng internal ID làm mã public trong API, file export hoặc hệ thống khác. ID nội bộ gắn với vòng đời database và không phải định danh nghiệp vụ bền vững.
+Do not manually assign an internal ID to this field. Also avoid using internal IDs as public codes in APIs, exported files, or external systems. Internal IDs are tied to the database lifecycle and are not durable business identifiers.
 
-### Dùng UUID do ứng dụng sinh
+### Using an Application-Generated UUID
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -175,13 +175,13 @@ public class Product {
 }
 ~~~
 
-UUIDStringGenerator tạo UUID dạng String ở phía ứng dụng. Đây là surrogate key do ứng dụng sinh, khác với String ID mặc định ánh xạ elementId của Neo4j.
+UUIDStringGenerator generates a String UUID on the application side. This is an application-generated surrogate key, distinct from the default String ID that maps Neo4j's elementId.
 
-Khi chạy nhiều application instance, generator tự viết phải có chiến lược tránh trùng ID trên toàn hệ thống. Một bộ đếm AtomicInteger trong bộ nhớ chỉ duy nhất trong một instance và có thể bắt đầu lại sau restart; không dùng nó làm ID phân tán nếu không có cơ chế cấp số dùng chung.
+When running multiple application instances, a custom generator must have a strategy to prevent ID collisions across the whole system. An in-memory AtomicInteger counter is only unique within one instance and resets on restart; do not use it for distributed IDs without a shared allocation mechanism.
 
-### Dùng business ID
+### Using a Business ID
 
-Nếu hệ thống đã có mã nghiệp vụ ổn định, có thể dùng mã đó làm ID:
+If the system already has a stable business code, it can serve as the ID:
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -217,13 +217,13 @@ public class Team {
 }
 ~~~
 
-Business ID được gán ngay khi object được tạo. Chỉ nhìn vào ID, SDN không thể biết object là entity mới hay entity đã được đọc từ database. Vì vậy, SDN yêu cầu field @Version khi dùng business ID. Version giúp phân biệt trạng thái mới/đã tồn tại và hỗ trợ optimistic locking.
+A business ID is assigned as soon as the object is constructed. Looking only at the ID, SDN cannot tell whether the object is a new entity or one already loaded from the database. Therefore, SDN requires a @Version field when using a business ID. Version distinguishes new vs. existing state and enables optimistic locking.
 
-SDN quản lý giá trị version và tăng nó khi cập nhật. Không tự đặt version mới trong code nghiệp vụ hoặc custom mapping. Nếu hai transaction cùng cập nhật một entity từ cùng version, lần cập nhật sau có thể nhận OptimisticLockingFailureException; hãy đọc lại entity với version mới rồi xử lý lại theo quy tắc ứng dụng.
+SDN manages the version value and increments it on updates. Do not set a new version manually in business code or custom mappings. If two transactions concurrently update the same entity starting from the same version, the later update may receive an OptimisticLockingFailureException; reload the entity with the new version and reprocess according to application rules.
 
-### Đảm bảo tính duy nhất trong database
+### Enforcing Uniqueness in the Database
 
-Annotation @Id mô tả identity cho SDN. Hãy bảo vệ business ID bằng uniqueness constraint ở Neo4j để các đường ghi khác như Cypher trực tiếp hoặc import cũng không tạo khóa trùng.
+The @Id annotation describes identity to SDN. Protect business IDs with a uniqueness constraint in Neo4j so other write paths such as direct Cypher or imports cannot create duplicate keys either.
 
 ~~~cypher
 CREATE CONSTRAINT team_code_unique IF NOT EXISTS
@@ -231,13 +231,13 @@ FOR (t:Team)
 REQUIRE t.teamCode IS UNIQUE
 ~~~
 
-Trước khi tạo constraint trên database đã có dữ liệu, cần kiểm tra và xử lý các node thiếu hoặc trùng teamCode. Việc tạo constraint sẽ thất bại nếu dữ liệu hiện tại vi phạm điều kiện.
+Before creating a constraint on a database that already contains data, check and clean up nodes missing teamCode or having duplicate values. Constraint creation fails if existing data violates the condition.
 
-## 4. Entity bất biến và ID được sinh tự động
+## 4. Immutable Entities and Auto-Generated IDs
 
-Với entity mutable, SDN có thể gán ID sinh tự động vào field. Với entity immutable có field ID final, ứng dụng phải cho phép SDN tạo instance mới mang ID sau khi lưu, thường thông qua một wither.
+For mutable entities, SDN can write the generated ID back into the field. For immutable entities with a final ID field, the application must allow SDN to create a new instance carrying the ID after saving, typically via a wither method.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -280,13 +280,13 @@ public class Article {
 }
 ~~~
 
-Nếu immutable entity thiếu setter hoặc wither phù hợp cho ID được sinh tự động, SDN không có cách cập nhật instance với ID mới theo mô hình object đó. Khi chẩn đoán lỗi, kiểm tra cả constructor, persistence creator và khả năng tạo instance mới.
+If an immutable entity lacks an appropriate setter or wither for an auto-generated ID, SDN has no way to return an updated instance with the new ID under that object model. When diagnosing failures, check the constructor, persistence creator, and ability to instantiate a new instance.
 
-Với business ID bất biến, constructor phải nhận business ID hợp lệ. Không cần wither sinh ID nếu ứng dụng đã cung cấp khóa trước khi lưu.
+With an immutable business ID, the constructor must accept a valid business ID. No ID-generating wither is needed when the application already supplies the key before saving.
 
-## 5. Relationship thông thường không cần class ID riêng
+## 5. Plain Relationships Do Not Need a Separate ID Class
 
-Nếu relationship không có property nghiệp vụ, hãy ánh xạ trực tiếp node ở hai đầu:
+If a relationship has no domain properties, map the nodes at both ends directly:
 
 ~~~java
 import java.util.List;
@@ -313,21 +313,21 @@ public class Team {
 }
 ~~~
 
-Ở đây, mỗi phần tử Person là node ở đầu kia của relationship. Không cần tạo class relationship properties chỉ để thêm một ID vào quan hệ.
+Here, each Person element is the node at the other end of the relationship. There is no need to create a relationship properties class just to attach an ID to the link.
 
-Neo4j tự quản lý identity nội bộ của relationship. Ứng dụng không cần tạo field business ID riêng nếu quan hệ chỉ biểu diễn liên kết đơn giản.
+Neo4j manages internal relationship identity automatically. The application does not need a separate business ID field if the relationship merely represents a simple link.
 
-## 6. Relationship có thuộc tính cần metadata riêng
+## 6. Relationships with Properties Require Dedicated Metadata
 
-Khi relationship có dữ liệu như role, joinedAt, weight hoặc createdBy, dùng class được đánh dấu @RelationshipProperties.
+When a relationship carries data such as role, joinedAt, weight, or createdBy, use a class annotated with @RelationshipProperties.
 
-Trong class này, SDN cần:
+In this class, SDN requires:
 
-- Một field @RelationshipId để theo dõi internal ID của relationship.
-- Chính xác một field @TargetNode để chỉ node ở đầu kia.
-- Các field còn lại biểu diễn relationship properties của ứng dụng.
+- One @RelationshipId field to track the relationship's internal ID.
+- Exactly one @TargetNode field pointing to the node at the other end.
+- Remaining fields representing the application's relationship properties.
 
-Node ở đầu kia cũng cần định danh riêng. Ví dụ Person dùng UUID do ứng dụng sinh:
+The node at the other end also needs its own identity. For example, Person using an application-generated UUID:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -353,7 +353,7 @@ public class Person {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -398,7 +398,7 @@ public class Membership {
 }
 ~~~
 
-Entity Team khai báo quan hệ:
+The Team entity declares the relationship:
 
 ~~~java
 import java.util.ArrayList;
@@ -437,37 +437,37 @@ public class Team {
 }
 ~~~
 
-Relationship được mô hình hóa theo hướng Team → Person. Field person có @TargetNode để SDN biết endpoint đích. Field relationshipId có @RelationshipId để SDN theo dõi quan hệ hiện hữu khi lưu aggregate.
+The relationship is modeled in the Team → Person direction. The person field has @TargetNode so SDN knows the target endpoint. The relationshipId field has @RelationshipId so SDN tracks existing links when saving the aggregate.
 
-Không tự gán relationshipId. Đây là metadata nội bộ do SDN/Neo4j quản lý, không phải mã thành viên, mã hợp đồng hoặc mã nghiệp vụ. Nếu ứng dụng cần mã nghiệp vụ cho quan hệ, hãy tạo property riêng, ví dụ membershipCode, và thiết kế constraint phù hợp với phiên bản Neo4j đang dùng.
+Do not manually assign relationshipId. It is internal metadata managed by SDN/Neo4j, not a membership code, contract code, or business key. If the application needs a business code for the link, create a separate property such as membershipCode, and design constraints suitable for your Neo4j version.
 
-Nếu lớp @RelationshipProperties không có field @RelationshipId, SDN không có metadata cần thiết để phân biệt các relationship khi ghi và có thể báo lỗi ngay trong giai đoạn khởi tạo mapping. Nếu thiếu @TargetNode hoặc khai báo nhiều field @TargetNode, metadata relationship không đáp ứng hợp đồng ánh xạ.
+If a @RelationshipProperties class lacks a @RelationshipId field, SDN lacks the metadata required to distinguish relationships when writing and may fail immediately during mapping initialization. If @TargetNode is missing or multiple @TargetNode fields are declared, the relationship metadata violates the mapping contract.
 
-## 7. Phân biệt @Id và @RelationshipId
+## 7. Distinguishing @Id and @RelationshipId
 
-Hai annotation này có mục đích khác nhau:
+These two annotations serve different purposes:
 
-| Annotation | Đặt ở đâu | Đại diện cho | Có tự gán giá trị không? |
+| Annotation | Placed on | Represents | Manually assigned? |
 |---|---|---|---|
-| @Id | Node entity | Identity của entity/node | Tùy chiến lược: ứng dụng gán hoặc SDN/Neo4j sinh |
-| @RelationshipId | Class @RelationshipProperties | Internal identity của relationship | Do SDN/Neo4j quản lý |
-| @TargetNode | Class @RelationshipProperties | Node ở đầu kia của relationship | Được ánh xạ từ object graph |
+| @Id | Node entity | Identity of the entity/node | Depends on strategy: app-assigned or SDN/Neo4j-generated |
+| @RelationshipId | @RelationshipProperties class | Internal identity of the relationship | Managed by SDN/Neo4j |
+| @TargetNode | @RelationshipProperties class | Node at the other end of the relationship | Mapped from the object graph |
 
-Không thay @RelationshipId bằng @Id trong class relationship properties. Cũng không dùng @RelationshipId cho node entity.
+Do not replace @RelationshipId with @Id inside a relationship properties class. Likewise, do not use @RelationshipId on a node entity.
 
-Một relationship thuần được khai báo bằng @Relationship tới node entity không cần class có @RelationshipId. Chỉ khi dùng @RelationshipProperties mới cần metadata relationship tương ứng.
+A plain relationship declared with @Relationship pointing directly to a node entity does not need a class with @RelationshipId. Only when using @RelationshipProperties is the corresponding relationship metadata required.
 
-## 8. Metadata relationship sai hướng hoặc sai kiểu
+## 8. Wrong Relationship Direction or Type in Metadata
 
-Ngay cả khi class có đủ ID, SDN vẫn có thể không đọc hoặc ghi đúng relationship nếu type và direction không khớp với graph.
+Even when classes have proper IDs, SDN may still fail to read or write relationships correctly if type and direction do not match the graph.
 
-Ví dụ graph thực tế:
+Actual graph example:
 
 ~~~cypher
 (:Person)-[:MEMBER_OF]->(:Team)
 ~~~
 
-Nếu field trong Team khai báo relationship mặc định OUTGOING, SDN sẽ tìm quan hệ từ Team đi ra Person. Nhưng graph đang lưu theo hướng Person → Team. Cần khai báo INCOMING từ góc nhìn Team:
+If the field in Team uses the default OUTGOING relationship direction, SDN searches for links going out from Team to Person. However, the graph stores them as Person → Team. Declare INCOMING from Team's perspective:
 
 ~~~java
 @Relationship(
@@ -477,41 +477,41 @@ Nếu field trong Team khai báo relationship mặc định OUTGOING, SDN sẽ t
 private List<Membership> members;
 ~~~
 
-Mặc định direction của @Relationship là OUTGOING. Luôn so sánh hướng từ góc nhìn class đang chứa field relationship với hướng thực tế trong database.
+The default direction of @Relationship is OUTGOING. Always compare the direction from the perspective of the class holding the relationship field against the actual direction in the database.
 
-Ngoài ra, cần kiểm tra:
+Additionally, verify:
 
-- Type trong @Relationship có trùng chính xác với relationship type trong graph không.
-- @TargetNode có trỏ đến đúng loại node cần ánh xạ không.
-- Node ở đầu kia có label phù hợp với class đích không.
-- Field relationship có kiểu node entity hoặc relationship properties class phù hợp không.
-- Relationship properties có đúng một @TargetNode.
-- Không khai báo hai field @TargetNode cho cùng một relationship properties class.
+- Does the type in @Relationship match the relationship type in the graph exactly?
+- Does @TargetNode point to the right node class to be mapped?
+- Does the node at the other end carry the label expected by the target class?
+- Does the relationship field have the right node entity or relationship properties class type?
+- Does the relationship properties class have exactly one @TargetNode?
+- Are two @TargetNode fields accidentally declared on the same relationship properties class?
 
-## 9. Những nguyên nhân thường gặp và cách sửa
+## 9. Common Causes and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Lưu entity mới thất bại vì thiếu identifier | Field @Id không tồn tại hoặc giá trị business ID đang null | Khai báo @Id và gán ID hoặc dùng @GeneratedValue |
-| Có field id nhưng SDN vẫn báo thiếu ID | Import nhầm JPA Id hoặc annotation không được SDN nhận diện | Dùng SDN Id hoặc Spring Data Id |
-| ID không được sinh | Có @Id nhưng thiếu @GeneratedValue, hoặc generator không hợp lệ | Chọn một chiến lược ID rõ ràng |
-| Business ID được gán nhưng save tạo node mới | Không có @Version để SDN nhận biết entity đã tồn tại | Thêm field @Version kiểu Long |
-| Hai node có cùng business ID | Database chưa có uniqueness constraint hoặc dữ liệu cũ đã trùng | Dọn dữ liệu rồi tạo constraint |
-| ID immutable vẫn null sau save | Thiếu setter, wither hoặc cơ chế tạo instance mới | Bổ sung wither/constructor phù hợp |
-| Ứng dụng lỗi khi khởi động mapping context | Class @RelationshipProperties thiếu @RelationshipId | Thêm field Long có @RelationshipId |
-| Relationship properties không tìm được endpoint | Thiếu @TargetNode hoặc khai báo sai class | Khai báo đúng một target node |
-| Relationship không được đọc | Sai relationship type hoặc direction | Đối chiếu graph và @Relationship |
-| Lưu lại relationship làm mất property hoặc tạo quan hệ bất thường | Thiếu relationship identity hoặc mapping graph không nhất quán | Bổ sung @RelationshipId và kiểm tra aggregate graph |
-| Dùng @RelationshipId như mã nghiệp vụ | Nhầm internal ID với business key | Tạo property nghiệp vụ riêng |
-| Custom ID class không được mapping | Kiểu ID không phải simple type được hỗ trợ | Dùng kiểu đơn giản hoặc cấu hình converter phù hợp |
+| Saving a new entity fails due to missing identifier | @Id field does not exist or business ID value is null | Declare @Id and assign ID or use @GeneratedValue |
+| Field named id exists but SDN reports missing ID | Wrongly imported JPA Id or annotation not recognized by SDN | Use SDN Id or Spring Data Id |
+| ID is not generated | @Id present without @GeneratedValue, or invalid generator | Choose one clear ID strategy |
+| Business ID assigned but save creates a new node | Missing @Version for SDN to recognize existing entity | Add a Long @Version field |
+| Two nodes share the same business ID | Database lacks uniqueness constraint or legacy data has duplicates | Clean up data then create constraint |
+| Immutable ID remains null after save | Missing setter, wither, or mechanism to create new instance | Add appropriate wither/constructor |
+| Application fails on mapping context startup | @RelationshipProperties class missing @RelationshipId | Add a Long field with @RelationshipId |
+| Relationship properties cannot locate endpoint | Missing @TargetNode or wrong class declared | Declare exactly one target node |
+| Relationship is not read | Wrong relationship type or direction | Cross-check graph and @Relationship |
+| Saving relationship loses properties or creates unexpected links | Missing relationship identity or inconsistent graph mapping | Add @RelationshipId and inspect aggregate graph |
+| Using @RelationshipId as a business code | Confusing internal ID with business key | Create a dedicated business property |
+| Custom ID class fails mapping | ID type is not a supported simple type | Use a simple type or configure an appropriate converter |
 
-## 10. Dùng Cypher để tìm dữ liệu có định danh không hợp lệ
+## 10. Using Cypher to Find Data with Invalid Identities
 
-Khi entity được ánh xạ từ dữ liệu đã tồn tại, vấn đề có thể nằm trong graph chứ không phải Java class. Hãy truy vấn dữ liệu trước khi thay đổi schema hoặc thêm constraint.
+When entities are mapped from existing data, the problem may reside in the graph rather than the Java classes. Query the data before altering schemas or adding constraints.
 
-### Tìm node thiếu business ID
+### Finding Nodes Missing a Business ID
 
-Ví dụ Team dùng teamCode làm business ID:
+Example where Team uses teamCode as its business ID:
 
 ~~~cypher
 MATCH (t:Team)
@@ -521,9 +521,9 @@ RETURN elementId(t) AS nodeRef,
        t.teamCode AS teamCode
 ~~~
 
-elementId chỉ dùng để xác định node trong phiên chẩn đoán. Không lưu giá trị này làm business ID lâu dài.
+elementId is only for identifying the node during diagnostics. Do not store this value as a long-term business ID.
 
-### Tìm business ID trùng lặp
+### Finding Duplicate Business IDs
 
 ~~~cypher
 MATCH (t:Team)
@@ -534,9 +534,9 @@ WHERE size(nodeRefs) > 1
 RETURN teamCode, nodeRefs
 ~~~
 
-Hãy quyết định node nào là bản ghi chính, hợp nhất quan hệ và xử lý node trùng trước khi tạo uniqueness constraint.
+Decide which node is the primary record, merge relationships, and clean up duplicates before creating a uniqueness constraint.
 
-### Tìm relationship thiếu property bắt buộc
+### Finding Relationships Missing Required Properties
 
 ~~~cypher
 MATCH (t:Team)-[r:HAS_MEMBER]->(p:Person)
@@ -548,9 +548,9 @@ RETURN t.teamCode AS teamCode,
        properties(r) AS relationshipProperties
 ~~~
 
-Query này kiểm tra property nghiệp vụ của relationship. Nó không kiểm tra @RelationshipId, vì relationship ID nội bộ không phải property Cypher thông thường.
+This query inspects business properties on the relationship. It does not check @RelationshipId, since the internal relationship ID is not a regular Cypher property.
 
-### Tìm relationship trỏ tới node có label không đúng
+### Finding Relationships Pointing to Nodes with the Wrong Label
 
 ~~~cypher
 MATCH (t:Team)-[r:HAS_MEMBER]->(target)
@@ -560,11 +560,11 @@ RETURN t.teamCode AS teamCode,
        labels(target) AS targetLabels
 ~~~
 
-Kết quả giúp phát hiện graph có relationship type đúng nhưng endpoint không mang label mà class đích mong đợi.
+The results reveal graph edges that have the right relationship type, but whose endpoint lacks the label expected by the target class.
 
-### Tìm relationship trùng theo cặp endpoint
+### Finding Duplicate Relationships Between the Same Endpoint Pair
 
-Nếu nghiệp vụ chỉ cho phép một quan hệ HAS_MEMBER giữa một Team và một Person:
+If business rules allow only one HAS_MEMBER relationship between a given Team and Person:
 
 ~~~cypher
 MATCH (t:Team)-[r:HAS_MEMBER]->(p:Person)
@@ -575,100 +575,100 @@ RETURN t.teamCode AS teamCode,
        [r IN relationships | elementId(r)] AS relationshipRefs
 ~~~
 
-Neo4j cho phép nhiều relationship cùng type giữa cùng hai node. Nếu nghiệp vụ không cho phép điều đó, ứng dụng phải có quy tắc upsert và kiểm soát cạnh tranh phù hợp. Không dựa vào @RelationshipId để tự ngăn quan hệ trùng.
+Neo4j permits multiple relationships of the same type between the same two nodes. If business rules forbid this, the application must enforce upsert rules and appropriate concurrency control. Do not rely on @RelationshipId to prevent duplicate links automatically.
 
-## 11. Quy trình chẩn đoán theo thứ tự
+## 11. Step-by-Step Diagnostic Order
 
-Khi gặp lỗi ID hoặc relationship metadata, hãy kiểm tra theo trình tự:
+When encountering ID or relationship metadata errors, check in order:
 
-1. **Định danh node:** class có @Id được SDN nhận diện chưa? Annotation có import đúng package không?
-2. **Chiến lược cấp ID:** field được ứng dụng gán hay sinh tự động? Có đang trộn business ID và generated ID không?
-3. **Kiểu dữ liệu:** generated ID có dùng kiểu được hỗ trợ? Với internal ID, ưu tiên Long thay vì long để biểu diễn trạng thái chưa lưu.
-4. **Newness detection:** nếu ID được gán trước, entity đã có @Version chưa?
-5. **Khả năng cập nhật ID:** entity immutable có setter/wither hoặc constructor phù hợp không?
-6. **Relationship properties:** class có @RelationshipProperties, đúng một @TargetNode và field @RelationshipId chưa?
-7. **Relationship metadata:** type, direction và target node có khớp graph thực tế không?
-8. **Dữ liệu cũ:** có node thiếu ID, ID trùng hoặc relationship thiếu property nghiệp vụ không?
-9. **Database constraints:** uniqueness constraint đã bảo vệ business key chưa?
-10. **Kiểm thử:** thử tạo mới, đọc lại và cập nhật entity cùng relationship trên Neo4j test database.
+1. **Node identity:** Does the class have an @Id recognized by SDN? Is the annotation imported from the right package?
+2. **ID generation strategy:** Is the field application-assigned or auto-generated? Are business ID and generated ID being mixed?
+3. **Data type:** Does the generated ID use a supported type? For internal IDs, prefer Long over long to represent unsaved state.
+4. **Newness detection:** If the ID is pre-assigned, does the entity have @Version?
+5. **ID update capability:** Does an immutable entity have an appropriate setter/wither or constructor?
+6. **Relationship properties:** Does the class have @RelationshipProperties, exactly one @TargetNode, and a @RelationshipId field?
+7. **Relationship metadata:** Do type, direction, and target node match the actual graph?
+8. **Legacy data:** Are there nodes missing IDs, duplicate IDs, or relationships missing business properties?
+9. **Database constraints:** Does a uniqueness constraint protect the business key?
+10. **Testing:** Test creating, reading back, and updating entities with relationships on a Neo4j test database.
 
-Đọc root cause của exception và xác định lỗi xảy ra ở giai đoạn nào: Spring khởi tạo mapping context, SDN chuyển entity thành dữ liệu ghi, Neo4j thực thi query hay database constraint từ chối dữ liệu. Các giai đoạn khác nhau cần cách sửa khác nhau.
+Read the exception's root cause and pinpoint which phase failed: Spring initializing the mapping context, SDN converting the entity to write data, Neo4j executing the query, or a database constraint rejecting the data. Different phases require different fixes.
 
-## 12. Kiểm thử để ngăn lỗi định danh quay lại
+## 12. Testing to Prevent Identity Regressions
 
-Một bộ test persistence nên có các tình huống:
+A persistence test suite should include these scenarios:
 
-| Test case | Điều cần xác nhận |
+| Test case | What to verify |
 |---|---|
-| Tạo node mới với generated ID | ID được cấp sau khi save |
-| Tạo node mới với business ID | ID được lưu đúng và version được khởi tạo |
-| Lưu lại entity đã đọc | Cập nhật node hiện hữu, không tạo node trùng |
-| Cập nhật hai transaction cạnh tranh | Optimistic locking phát hiện version cũ |
-| Tạo relationship properties | Relationship được ghi cùng property và target node |
-| Lưu lại relationship đã đọc | SDN nhận diện relationship cũ bằng @RelationshipId |
-| Đọc relationship theo direction | Kết quả khớp hướng được khai báo |
-| Thiếu @RelationshipId | Mapping metadata bị phát hiện sớm |
-| Thiếu hoặc khai báo sai @TargetNode | Mapping metadata bị phát hiện |
-| Trùng business ID | Uniqueness constraint từ chối ghi trùng |
+| Create new node with generated ID | ID is populated after save |
+| Create new node with business ID | ID is saved properly and version is initialized |
+| Save a previously loaded entity | Updates the existing node rather than creating a duplicate |
+| Concurrent update from two transactions | Optimistic locking detects the stale version |
+| Create relationship properties | Relationship is written with properties and target node |
+| Save a previously loaded relationship | SDN recognizes existing relationship via @RelationshipId |
+| Read relationship by direction | Results match the declared direction |
+| Missing @RelationshipId | Mapping metadata issue is caught early |
+| Missing or misdeclared @TargetNode | Mapping metadata issue is caught |
+| Duplicate business ID | Uniqueness constraint rejects duplicate write |
 
-Unit test có thể kiểm tra logic tạo ID, quy tắc business key và cách domain object thay đổi. Nhưng unit test không thể xác nhận SDN mapping metadata được diễn giải đúng hoặc database constraint hoạt động. Dùng integration test với Neo4j thật hoặc Neo4j Test Harness cho các hành vi đó.
+Unit tests can verify ID generation logic, business key rules, and domain object mutations. However, unit tests cannot confirm SDN mapping metadata interpretation or database constraints. Use integration tests with real Neo4j or Neo4j Test Harness for those behaviors.
 
-## 13. Những điều nên tránh
+## 13. Things to Avoid
 
-- Không dùng một field tự đặt tên id mà thiếu @Id.
-- Không import jakarta.persistence.Id hoặc javax.persistence.Id thay cho annotation Spring Data.
-- Không dùng cùng lúc nhiều chiến lược ID trên cùng một entity.
-- Không tự gán ID nội bộ do Neo4j quản lý.
-- Không dùng internal node ID hoặc relationship ID làm mã nghiệp vụ.
-- Không bỏ @Version khi dùng business ID được gán trước.
-- Không tự tăng hoặc đặt giá trị @Version trong code nghiệp vụ.
-- Không khai báo @RelationshipProperties mà thiếu @RelationshipId.
-- Không bỏ @TargetNode hoặc khai báo nhiều target node trong cùng class relationship properties.
-- Không thêm @RelationshipId cho quan hệ đơn giản không dùng relationship properties.
-- Không đoán direction; hãy đối chiếu với graph thực tế.
-- Không tạo uniqueness constraint trước khi kiểm tra dữ liệu trùng hiện có.
+- Do not rely on a field simply named id without @Id.
+- Do not import jakarta.persistence.Id or javax.persistence.Id instead of Spring Data annotations.
+- Do not combine multiple ID strategies on the same entity.
+- Do not manually assign Neo4j-managed internal IDs.
+- Do not use internal node IDs or relationship IDs as business codes.
+- Do not omit @Version when using pre-assigned business IDs.
+- Do not manually increment or set @Version values in business code.
+- Do not declare @RelationshipProperties without @RelationshipId.
+- Do not omit @TargetNode or declare multiple target nodes in the same relationship properties class.
+- Do not add @RelationshipId to plain relationships that do not use relationship properties.
+- Do not guess direction; verify against the actual graph.
+- Do not create a uniqueness constraint before checking for existing duplicate data.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-Xây dựng mô hình Team và Person, trong đó một Team có nhiều Person thông qua quan hệ HAS_MEMBER. Relationship lưu role và joinedAt.
+Model Team and Person, where a Team has multiple Persons via the HAS_MEMBER relationship. The relationship stores role and joinedAt.
 
-Thực hiện:
+Tasks:
 
-1. Tạo Person dùng UUIDStringGenerator.
-2. Tạo Team dùng business ID teamCode và @Version.
-3. Khai báo Membership bằng @RelationshipProperties.
-4. Bổ sung @RelationshipId và đúng một @TargetNode.
-5. Khai báo relationship HAS_MEMBER theo hướng Team đi tới Person.
-6. Lưu Team cùng hai Membership.
-7. Đọc lại Team và kiểm tra role, joinedAt.
-8. Thay đổi role rồi lưu lại để xác nhận relationship được cập nhật đúng.
-9. Viết Cypher tìm node Team thiếu teamCode.
-10. Viết Cypher tìm teamCode trùng.
-11. Tạo uniqueness constraint cho Team.teamCode.
-12. Thử lưu hai Team cùng teamCode và quan sát lỗi.
-13. Thử bỏ @RelationshipId trong môi trường test để quan sát lỗi metadata.
-14. Đổi hướng relationship trong annotation rồi so sánh kết quả đọc với graph thực tế.
+1. Create Person using UUIDStringGenerator.
+2. Create Team using business ID teamCode and @Version.
+3. Declare Membership with @RelationshipProperties.
+4. Add @RelationshipId and exactly one @TargetNode.
+5. Declare the HAS_MEMBER relationship from Team to Person.
+6. Save a Team with two Memberships.
+7. Read back the Team and verify role and joinedAt.
+8. Change a role and save again to confirm the relationship updates properly.
+9. Write Cypher to find Team nodes missing teamCode.
+10. Write Cypher to find duplicate teamCode values.
+11. Create a uniqueness constraint on Team.teamCode.
+12. Try saving two Teams with the same teamCode and observe the error.
+13. Try removing @RelationshipId in a test environment to observe the metadata error.
+14. Flip the relationship direction in the annotation and compare read results with the actual graph.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao mỗi node entity cần @Id?
-- @GeneratedValue khác business ID ở điểm nào?
-- Vì sao nên dùng Long thay vì long cho internal generated ID?
-- Khi dùng business ID, @Version giải quyết vấn đề gì?
-- Vì sao immutable entity có generated ID cần wither hoặc cơ chế tương đương?
-- @RelationshipId khác @Id ra sao?
-- Vì sao @RelationshipProperties cần đúng một @TargetNode?
-- Quan hệ đơn giản không có properties có cần @RelationshipId không?
-- Vì sao relationship direction sai có thể khiến SDN không đọc được dữ liệu mong muốn?
-- Làm thế nào tìm node có ID null hoặc business ID trùng bằng Cypher?
+- Why does every node entity require @Id?
+- How does @GeneratedValue differ from a business ID?
+- Why should Long be preferred over long for internal generated IDs?
+- When using a business ID, what problem does @Version solve?
+- Why does an immutable entity with a generated ID need a wither or equivalent mechanism?
+- How does @RelationshipId differ from @Id?
+- Why does @RelationshipProperties need exactly one @TargetNode?
+- Does a plain relationship without properties need @RelationshipId?
+- Why can the wrong relationship direction cause SDN to miss expected data?
+- How can Cypher find nodes with null IDs or duplicate business IDs?
 
-## Kết luận
+## Conclusion
 
-Lỗi định danh trong Spring Data Neo4j thường xuất phát từ việc thiếu @Id, chọn sai chiến lược ID, import nhầm annotation hoặc dùng business ID mà không có @Version. Với relationship có thuộc tính, SDN cần @RelationshipId để theo dõi quan hệ và đúng một @TargetNode để xác định endpoint còn lại. Type và direction của @Relationship cũng phải khớp với cấu trúc graph.
+Identity errors in Spring Data Neo4j usually stem from a missing @Id, choosing the wrong ID strategy, importing the wrong annotation, or using a business ID without @Version. For relationships with properties, SDN needs @RelationshipId to track links and exactly one @TargetNode to identify the other endpoint. The type and direction of @Relationship must also match the graph structure.
 
-Hãy chọn một chiến lược ID rõ ràng cho mỗi node, bảo vệ business key bằng uniqueness constraint và để SDN quản lý generated ID cùng version. Với relationship properties, phân biệt internal relationship ID với property nghiệp vụ. Kết hợp kiểm tra metadata, truy vấn Cypher dữ liệu cũ và integration test tạo/đọc/cập nhật để tìm đúng nguyên nhân thay vì sửa ngẫu nhiên annotation.
+Choose one clear ID strategy per node, guard business keys with uniqueness constraints, and let SDN manage generated IDs and versions. For relationship properties, separate internal relationship IDs from business properties. Combine metadata inspection, Cypher queries on legacy data, and create/read/update integration tests to find the exact cause rather than changing annotations at random.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2: Metadata-based Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j 8.2: Handling and provisioning of unique IDs](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)

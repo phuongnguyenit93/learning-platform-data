@@ -1,12 +1,12 @@
-# Cấu trúc tên phương thức và chiến lược tìm truy vấn
+# Method Name Structure and Query Lookup Strategy
 
-Spring Data Neo4j (SDN) cho phép khai báo truy vấn ngay trong tên phương thức repository. Cơ chế này thường được gọi là derived query hoặc query derivation: Spring Data phân tích tên phương thức, đối chiếu các thuộc tính trong mô hình entity rồi tạo truy vấn Cypher tương ứng. Với những thao tác lọc, sắp xếp và đếm phổ biến, derived query giúp repository ngắn gọn và thể hiện ý định truy vấn ngay trong chữ ký phương thức.
+Spring Data Neo4j (SDN) lets you declare queries directly in repository method names. This mechanism is commonly called a derived query or query derivation: Spring Data parses the method name, resolves the properties in the entity model, and generates the corresponding Cypher query. For common filtering, sorting, and counting operations, derived queries keep repositories concise and express the query intent right in the method signature.
 
-Để dùng hiệu quả, cần hiểu cấu trúc tên phương thức, các từ khóa điều kiện, cách parser đi qua property path và cách Spring Data quyết định dùng truy vấn suy diễn hay truy vấn đã khai báo. Tên phương thức là một phần của hợp đồng kỹ thuật: chỉ cần viết sai tên thuộc tính hoặc ghép từ khóa không đúng vị trí, repository có thể không khởi tạo được hoặc tạo truy vấn khác với ý định.
+To use them effectively, you need to understand the method name structure, condition keywords, how the parser traverses property paths, and how Spring Data decides whether to use a derived query or a declared query. A method name is part of a technical contract: even a misspelled property name or a misplaced keyword can prevent the repository from initializing or produce a query different from what you intended.
 
-## Derived query hoạt động như thế nào?
+## How do derived queries work?
 
-Giả sử ứng dụng quản lý nhân viên và phòng ban. Entity Java có các thuộc tính đơn giản và một relationship tới **Department**:
+Suppose an application manages employees and departments. The Java entities have simple properties and a relationship to **Department**:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -51,7 +51,7 @@ public class Person {
 }
 ~~~
 
-Repository khai báo các phương thức truy vấn theo tên thuộc tính Java:
+The repository declares query methods using Java property names:
 
 ~~~java
 import java.util.List;
@@ -70,19 +70,19 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Khi Spring tạo repository proxy, framework phân tích tên từng phương thức chưa có truy vấn khai báo. Ví dụ **findByLastNameAndActiveTrue** được tách thành:
+When Spring creates the repository proxy, the framework parses the name of each method that does not have a declared query. For example, **findByLastNameAndActiveTrue** is split into:
 
-- **find**: loại thao tác đọc.
-- **By**: điểm bắt đầu phần điều kiện.
-- **LastName**: property **lastName**.
-- **And**: nối điều kiện.
-- **ActiveTrue**: property **active** phải có giá trị true.
+- **find**: the read operation kind.
+- **By**: the start of the condition clause.
+- **LastName**: the **lastName** property.
+- **And**: connects conditions.
+- **ActiveTrue**: the **active** property must have the value true.
 
-SDN dùng metadata của entity để tạo Cypher và ánh xạ kết quả về kiểu trả về. Developer không phải viết **MATCH** hoặc **WHERE** cho những điều kiện đơn giản này.
+SDN uses the entity metadata to generate Cypher and map the results to the return type. Developers do not have to write **MATCH** or **WHERE** for these simple conditions.
 
-## Cấu trúc tên phương thức
+## Method name structure
 
-Một tên derived query phổ biến có thể đọc theo cấu trúc:
+A typical derived query name can be read according to the following structure:
 
 ~~~text
 find [Distinct] [TopN | FirstN] By <PropertyPath> <Operator>
@@ -90,42 +90,42 @@ find [Distinct] [TopN | FirstN] By <PropertyPath> <Operator>
     [OrderBy <PropertyPath> [Asc | Desc]]
 ~~~
 
-Các phần có ý nghĩa như sau:
+Each part has the following meaning:
 
-| Phần tên | Vai trò | Ví dụ |
+| Name part | Role | Example |
 |---|---|---|
-| Subject/prefix | Chọn loại thao tác | **find**, **exists**, **count**, **delete** |
-| **Distinct** | Yêu cầu kết quả không trùng | **findDistinctByLastName** |
-| **Top** hoặc **First** | Giới hạn số kết quả | **findTop10ByActiveTrue** |
-| **By** | Phân cách subject và predicate | **findByEmail** |
-| Property path | Xác định thuộc tính cần kiểm tra | **LastName**, **DepartmentName** |
-| Operator | Xác định phép so sánh | **Containing**, **GreaterThan** |
-| **And**, **Or** | Kết hợp nhiều điều kiện | **findByLastNameAndActiveTrue** |
-| **OrderBy** | Sắp xếp kết quả | **findByActiveTrueOrderByLastNameAsc** |
+| Subject/prefix | Chooses the operation kind | **find**, **exists**, **count**, **delete** |
+| **Distinct** | Requests non-duplicate results | **findDistinctByLastName** |
+| **Top** or **First** | Limits the number of results | **findTop10ByActiveTrue** |
+| **By** | Separates the subject and predicate | **findByEmail** |
+| Property path | Identifies the property to check | **LastName**, **DepartmentName** |
+| Operator | Specifies the comparison | **Containing**, **GreaterThan** |
+| **And**, **Or** | Combines multiple conditions | **findByLastNameAndActiveTrue** |
+| **OrderBy** | Sorts the results | **findByActiveTrueOrderByLastNameAsc** |
 
-Tên property viết theo camel case của Java. **lastName** trở thành **LastName**, **employeeCode** trở thành **EmployeeCode**. Không dùng label Neo4j (**Person**) hoặc tên relationship (**WORKS_IN**) thay cho property path.
+Property names follow Java camel case. **lastName** becomes **LastName**, and **employeeCode** becomes **EmployeeCode**. Do not use the Neo4j label (**Person**) or the relationship name (**WORKS_IN**) in place of the property path.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Person> findByLastNameAndAgeGreaterThanEqual(String lastName, Integer age);
 ~~~
 
-Phương thức này tìm người có **lastName** bằng giá trị tham số và **age** lớn hơn hoặc bằng tham số thứ hai. Thứ tự tham số phải tương ứng với thứ tự điều kiện trong tên phương thức.
+This method finds people whose **lastName** equals the first parameter value and whose **age** is greater than or equal to the second parameter. The parameter order must match the order of conditions in the method name.
 
-## Prefix và kiểu thao tác
+## Prefixes and operation kinds
 
-Các prefix thông dụng xác định mục tiêu của phương thức:
+Common prefixes define the goal of a method:
 
-| Prefix | Mục đích | Ví dụ |
+| Prefix | Purpose | Example |
 |---|---|---|
-| **find…By** | Đọc entity hoặc projection phù hợp | **findByEmail** |
-| **read…By**, **get…By**, **query…By** | Các biến thể tên cho thao tác đọc | **readByActiveTrue** |
-| **exists…By** | Kiểm tra có bản ghi phù hợp | **existsByEmail** |
-| **count…By** | Đếm số entity phù hợp | **countByActiveTrue** |
-| **delete…By**, **remove…By** | Xóa entity phù hợp | **deleteByEmployeeCode** |
+| **find…By** | Reads matching entities or projections | **findByEmail** |
+| **read…By**, **get…By**, **query…By** | Naming variants for read operations | **readByActiveTrue** |
+| **exists…By** | Checks whether a matching record exists | **existsByEmail** |
+| **count…By** | Counts matching entities | **countByActiveTrue** |
+| **delete…By**, **remove…By** | Deletes matching entities | **deleteByEmployeeCode** |
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -138,31 +138,31 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Chọn kiểu trả về phù hợp với mục đích: **boolean** cho kiểm tra tồn tại, **long** cho số lượng và **void** hoặc kiểu kết quả được hỗ trợ cho thao tác xóa. Hành vi xóa entity có relationship cần được kiểm tra theo mô hình và phiên bản SDN của dự án; xóa node có thể liên quan đến các relationship đang nối với node đó. Với thao tác có tác động lớn, cân nhắc viết Cypher tường minh để kiểm soát chính xác node và cạnh cần xóa.
+Choose a return type that fits the intent: **boolean** for existence checks, **long** for counts, and **void** or a supported result type for delete operations. The behavior of deleting an entity that has relationships should be verified against your project's model and SDN version; deleting a node may involve relationships connected to that node. For high-impact operations, consider writing explicit Cypher to control exactly which nodes and edges are deleted.
 
-## Predicate và các toán tử thường dùng
+## Predicates and common operators
 
-Phần predicate bắt đầu sau **By**. Spring Data Commons định nghĩa nhiều từ khóa truy vấn; SDN chuyển những biểu thức được hỗ trợ thành Cypher. Bảng dưới đây mô tả nhóm toán tử thường gặp. Hãy đối chiếu danh sách hỗ trợ với phiên bản SDN đang dùng, đặc biệt khi truy vấn có kiểu dữ liệu hoặc cấu trúc quan hệ phức tạp.
+The predicate starts after **By**. Spring Data Commons defines many query keywords; SDN translates supported expressions into Cypher. The table below describes commonly used operators. Verify the supported list against the SDN version you use, especially when queries involve complex data types or relationship structures.
 
-| Từ khóa | Ý nghĩa | Ví dụ |
+| Keyword | Meaning | Example |
 |---|---|---|
-| Không ghi toán tử | So sánh bằng | **findByLastName(value)** |
-| **Is**, **Equals** | So sánh bằng tường minh | **findByEmailIs(value)** |
-| **Not** | Khác giá trị | **findByStatusNot(status)** |
-| **GreaterThan**, **After** | Lớn hơn | **findByAgeGreaterThan(age)** |
-| **GreaterThanEqual** | Lớn hơn hoặc bằng | **findByAgeGreaterThanEqual(age)** |
-| **LessThan**, **Before** | Nhỏ hơn | **findByAgeLessThan(age)** |
-| **LessThanEqual** | Nhỏ hơn hoặc bằng | **findByAgeLessThanEqual(age)** |
-| **Between** | Nằm trong khoảng | **findByAgeBetween(min, max)** |
-| **In**, **NotIn** | Thuộc hoặc không thuộc tập giá trị | **findByStatusIn(statuses)** |
-| **IsNull**, **IsNotNull** | Property không có hoặc có giá trị | **findByEmailIsNotNull()** |
-| **True**, **False** | Boolean đúng hoặc sai | **findByActiveTrue()** |
-| **Containing** | Chuỗi chứa đoạn con | **findByLastNameContaining(fragment)** |
-| **StartingWith**, **EndingWith** | Chuỗi bắt đầu/kết thúc bằng giá trị | **findByEmailStartingWith(prefix)** |
-| **Like**, **NotLike** | So khớp theo mẫu | **findByLastNameLike(pattern)** |
-| **IgnoreCase** | So sánh chuỗi không phân biệt hoa thường | **findByEmailIgnoreCase(email)** |
+| No operator | Equality comparison | **findByLastName(value)** |
+| **Is**, **Equals** | Explicit equality comparison | **findByEmailIs(value)** |
+| **Not** | Not equal to value | **findByStatusNot(status)** |
+| **GreaterThan**, **After** | Greater than | **findByAgeGreaterThan(age)** |
+| **GreaterThanEqual** | Greater than or equal to | **findByAgeGreaterThanEqual(age)** |
+| **LessThan**, **Before** | Less than | **findByAgeLessThan(age)** |
+| **LessThanEqual** | Less than or equal to | **findByAgeLessThanEqual(age)** |
+| **Between** | Within a range | **findByAgeBetween(min, max)** |
+| **In**, **NotIn** | In or not in a set of values | **findByStatusIn(statuses)** |
+| **IsNull**, **IsNotNull** | Property has no value or has a value | **findByEmailIsNotNull()** |
+| **True**, **False** | Boolean true or false | **findByActiveTrue()** |
+| **Containing** | String contains a substring | **findByLastNameContaining(fragment)** |
+| **StartingWith**, **EndingWith** | String starts/ends with a value | **findByEmailStartingWith(prefix)** |
+| **Like**, **NotLike** | Pattern matching | **findByLastNameLike(pattern)** |
+| **IgnoreCase** | Case-insensitive string comparison | **findByEmailIgnoreCase(email)** |
 
-Ví dụ lọc theo khoảng tuổi và tập trạng thái:
+Example filtering by an age range and a set of statuses:
 
 ~~~java
 import java.util.Collection;
@@ -172,13 +172,13 @@ List<Person> findByAgeBetween(Integer minimum, Integer maximum);
 List<Person> findByStatusIn(Collection<String> statuses);
 ~~~
 
-Với **Between**, hai đầu mút thường được tính vào khoảng. Khi nghiệp vụ cần khoảng nửa mở như **age >= min AND age < max**, hãy biểu đạt rõ bằng hai điều kiện hoặc dùng **@Query** nếu tên phương thức trở nên khó đọc.
+With **Between**, both endpoints are typically inclusive. When business logic requires a half-open interval such as **age >= min AND age < max**, express it explicitly with two conditions or use **@Query** if the method name becomes hard to read.
 
-Các từ khóa như **Containing**, **Like**, **IgnoreCase** có ý nghĩa riêng với chuỗi. Không dùng chúng cho một thuộc tính số hoặc boolean. Với kiểu dữ liệu đặc thù, collection property, temporal hoặc spatial, hãy xác nhận hỗ trợ của phiên bản SDN trước khi dựa vào derived query.
+Keywords such as **Containing**, **Like**, and **IgnoreCase** are specific to strings. Do not use them on numeric or boolean properties. For specialized data types, collection properties, temporal types, or spatial types, confirm support in your SDN version before relying on derived queries.
 
-### Kết hợp And và Or
+### Combining And and Or
 
-Có thể ghép nhiều điều kiện:
+You can chain multiple conditions:
 
 ~~~java
 List<Person> findByLastNameAndActiveTrue(String lastName);
@@ -186,13 +186,13 @@ List<Person> findByLastNameAndActiveTrue(String lastName);
 List<Person> findByFirstNameOrLastName(String firstName, String lastName);
 ~~~
 
-**And** yêu cầu cả hai điều kiện đúng; **Or** cho phép một trong các điều kiện đúng. Với biểu thức có nhiều nhóm ngoặc hoặc logic phức tạp, tên phương thức không thể hiện trực quan cấu trúc như một câu Cypher. Khi đó nên dùng **@Query** để viết rõ **WHERE**, dấu ngoặc và thứ tự đánh giá điều kiện.
+**And** requires both conditions to be true; **Or** allows either condition to be true. For expressions with multiple parenthesized groups or complex logic, a method name does not show the structure as clearly as a Cypher query. In those cases, use **@Query** to write **WHERE**, parentheses, and evaluation order explicitly.
 
-Không nên đặt tên phương thức quá dài chỉ để mã hóa một biểu thức nghiệp vụ phức tạp. Tên dài khó rà soát, khó phát hiện lỗi parser và khiến thay đổi domain kéo theo nhiều thay đổi tên method.
+Avoid creating overly long method names just to encode complex business expressions. Long names are hard to review, make parser errors harder to spot, and cause domain changes to ripple into many method renames.
 
-## Giới hạn kết quả và sắp xếp
+## Limiting results and sorting
 
-Có thể yêu cầu lấy một số lượng kết quả giới hạn bằng **Top** hoặc **First**:
+You can request a limited number of results using **Top** or **First**:
 
 ~~~java
 List<Person> findTop10ByActiveTrueOrderByLastNameAsc();
@@ -200,39 +200,39 @@ List<Person> findTop10ByActiveTrueOrderByLastNameAsc();
 Optional<Person> findFirstByEmailIgnoreCase(String email);
 ~~~
 
-**Top10** giới hạn kết quả tối đa mười phần tử. **First** tương đương giới hạn một phần tử đầu tiên theo thứ tự truy vấn. Nếu không chỉ định **OrderBy**, thứ tự trả về không được bảo đảm; đừng dùng **First** như thể nó luôn chọn bản ghi mới nhất hoặc nhỏ nhất.
+**Top10** limits the results to at most ten items. **First** is equivalent to limiting to the first item in query order. If you do not specify **OrderBy**, the returned order is not guaranteed; do not use **First** as if it always selects the newest or smallest record.
 
-Sắp xếp được mô tả bằng **OrderBy** và tên property:
+Sorting is described with **OrderBy** and property names:
 
 ~~~java
 List<Person> findByActiveTrueOrderByLastNameAscFirstNameAsc();
 ~~~
 
-Ví dụ trên sắp xếp theo **lastName** tăng dần, sau đó **firstName** tăng dần. Có thể dùng **Desc** để sắp xếp giảm dần:
+The example above sorts by **lastName** ascending, then **firstName** ascending. You can use **Desc** to sort descending:
 
 ~~~java
 List<Person> findByActiveTrueOrderByAgeDescLastNameAsc();
 ~~~
 
-Nếu nghiệp vụ cần chọn một kết quả theo tiêu chí cụ thể, hãy chỉ rõ property và thứ tự, ví dụ **findTop1ByDepartmentNameOrderByLastNameAsc**. Một thứ tự ổn định nên có thêm tiêu chí phụ khi nhiều bản ghi có cùng giá trị sắp xếp.
+If business logic requires picking one result according to specific criteria, specify both the property and direction explicitly, such as **findTop1ByDepartmentNameOrderByLastNameAsc**. A stable ordering should include a secondary tie-breaker when multiple records share the same sort value.
 
-## Property path qua relationship
+## Property paths across relationships
 
-Derived query có thể biểu đạt việc lọc theo thuộc tính của entity liên quan nếu property path đó được SDN hỗ trợ. Ví dụ **Person** có relationship **department**, còn **Department** có property **name**. Có thể khai báo:
+Derived queries can express filtering on properties of related entities when SDN supports that property path. For example, **Person** has the **department** relationship, and **Department** has the **name** property. You can declare:
 
 ~~~java
 List<Person> findByDepartmentName(String departmentName);
 ~~~
 
-Tên được phân tích thành đường dẫn **department.name**. Khi cần làm rõ ranh giới giữa hai property, dùng dấu gạch dưới:
+The name is parsed as the **department.name** path. When you need to disambiguate the boundary between two properties, use an underscore:
 
 ~~~java
 List<Person> findByDepartment_Name(String departmentName);
 ~~~
 
-Dấu gạch dưới biểu thị điểm tách property path, không phải tên property trong Neo4j. Tên phải khớp với mô hình Java: **department** là thuộc tính relationship trong **Person**, **name** là thuộc tính của **Department**.
+The underscore indicates a property path separator, not a property name in Neo4j. Names must match the Java model: **department** is the relationship property in **Person**, and **name** is the property on **Department**.
 
-Ví dụ Cypher tương đương về ý nghĩa:
+Conceptually equivalent Cypher example:
 
 ~~~cypher
 MATCH (p:Person)-[:WORKS_IN]->(d:Department)
@@ -240,25 +240,25 @@ WHERE d.name = $departmentName
 RETURN p;
 ~~~
 
-Đây là cách hiểu về đường truy vấn, không phải cam kết rằng SDN sẽ sinh đúng nguyên văn Cypher này. Hướng relationship, mapping, alias và phiên bản thư viện có thể làm câu lệnh sinh ra khác nhau. Hãy xác minh bằng integration test nếu truy vấn qua relationship là một phần quan trọng của nghiệp vụ.
+This illustrates the query traversal path, not a guarantee that SDN will generate this exact Cypher verbatim. Relationship direction, mapping, aliases, and library version can cause the generated statement to differ. Verify with integration tests when querying across relationships is an important part of business logic.
 
-Nếu đường dẫn property trở nên mơ hồ hoặc có nhiều nhánh, hãy viết **@Query** với pattern Cypher tường minh. Điều này đặc biệt hữu ích khi cần lọc nhiều cấp relationship, kiểm tra sự tồn tại của một nhánh hoặc kết hợp các điều kiện có logic phức tạp.
+If a property path becomes ambiguous or branches into multiple paths, write **@Query** with an explicit Cypher pattern. This is especially useful when you need to filter across multiple relationship levels, check whether a branch exists, or combine conditions with complex logic.
 
-## Kiểu trả về và số lượng kết quả
+## Return types and result cardinality
 
-Kiểu trả về nên phản ánh số lượng kết quả mà nghiệp vụ mong đợi:
+The return type should reflect the number of results expected by the business logic:
 
-| Kiểu trả về | Ý nghĩa |
+| Return type | Meaning |
 |---|---|
-| **Person** | Mong đợi một kết quả; trường hợp không tìm thấy hoặc nhiều kết quả cần xử lý theo contract của phương thức |
-| **Optional<Person>** | Có thể không tìm thấy hoặc tìm thấy một entity |
-| **List<Person>** | Có thể có nhiều kết quả |
-| **Collection<Person>** | Tập kết quả nhiều phần tử |
-| **boolean** | Thường dùng cho **exists…By** |
-| **long** | Thường dùng cho **count…By** hoặc số lượng bị tác động nếu phương thức xóa hỗ trợ |
-| Projection/DTO | Chỉ trả về các trường được chọn |
+| **Person** | Expects one result; missing or multiple results must be handled per the method contract |
+| **Optional<Person>** | May find zero or one entity |
+| **List<Person>** | May return multiple results |
+| **Collection<Person>** | A multi-element result collection |
+| **boolean** | Commonly used for **exists…By** |
+| **long** | Commonly used for **count…By** or affected count if supported by delete methods |
+| Projection/DTO | Returns only selected fields |
 
-Ví dụ:
+Example:
 
 ~~~java
 Optional<Person> findByEmail(String email);
@@ -270,15 +270,15 @@ boolean existsByEmployeeCode(String employeeCode);
 long countByActiveTrue();
 ~~~
 
-Nếu điều kiện không bảo đảm duy nhất, tránh trả trực tiếp một entity đơn. Ví dụ nhiều người có thể cùng họ, do đó **findByLastName** nên trả **List<Person>**. Nếu email được bảo đảm duy nhất bằng constraint, **Optional<Person>** thể hiện đúng hơn kỳ vọng của ứng dụng.
+If a condition is not guaranteed to be unique, avoid returning a single entity directly. For example, many people can share the same last name, so **findByLastName** should return **List<Person>**. If **email** is guaranteed unique by a constraint, **Optional<Person>** better expresses the application's expectation.
 
-Kiểu trả về không tự tạo uniqueness constraint. Nếu một property phải duy nhất, hãy bảo vệ quy tắc đó bằng constraint trong Neo4j và xử lý lỗi khi ghi đồng thời.
+The return type does not create a uniqueness constraint by itself. If a property must be unique, enforce that rule with a constraint in Neo4j and handle errors during concurrent writes.
 
-## Phương thức repository dành riêng và quy tắc findById
+## Reserved repository methods and the findById rule
 
-**Neo4jRepository** kế thừa các phương thức như **findById**, **existsById** và **deleteById**. Đây là các phương thức repository dành riêng để thao tác theo thuộc tính được đánh dấu **@Id**, không phải lúc nào cũng là query method tìm property tên **id**.
+**Neo4jRepository** inherits methods such as **findById**, **existsById**, and **deleteById**. These are reserved repository methods that operate on the property annotated with **@Id**, not necessarily query methods searching a property named **id**.
 
-Ví dụ entity có **employeeCode** là ID:
+For example, an entity with **employeeCode** as its ID:
 
 ~~~java
 @Node("Person")
@@ -291,31 +291,31 @@ public class Person {
 }
 ~~~
 
-Khi đó:
+Then:
 
 ~~~java
 Optional<Person> person = people.findById("EMP-1042");
 ~~~
 
-**findById** tìm theo thuộc tính **employeeCode** được đánh dấu **@Id**. Nó không có nghĩa là tìm theo bất kỳ property nào tên **id** hoặc theo mã khác.
+**findById** looks up by the **employeeCode** property annotated with **@Id**. It does not mean looking up by any property named **id** or by another code.
 
-Nếu entity có property nghiệp vụ tên **id** nhưng property đó không phải thuộc tính **@Id**, tên phương thức **findById** có thể bị hiểu là phương thức dành riêng của repository. Hãy dùng descriptive token để parser nhận ra đây là query method theo property, ví dụ **findPersonById(String id)**, và kiểm tra tên thuộc tính ID thực tế của entity.
+If an entity has a business property named **id** that is not the **@Id** property, a method named **findById** may be interpreted as the reserved repository method. Use a descriptive token so the parser recognizes it as a property query method, such as **findPersonById(String id)**, and check the entity's actual ID property name.
 
-## Chiến lược tìm truy vấn (Query Lookup Strategy)
+## Query Lookup Strategy
 
-Khi Spring Data khởi tạo repository, framework phải quyết định lấy truy vấn từ đâu. Cơ chế này được cấu hình bằng **QueryLookupStrategy**.
+When Spring Data initializes a repository, the framework must decide where to obtain queries from. This mechanism is configured with **QueryLookupStrategy**.
 
-Có ba chiến lược chính:
+There are three main strategies:
 
-| Chiến lược | Cách hoạt động | Khi phù hợp |
+| Strategy | How it works | When appropriate |
 |---|---|---|
-| **CREATE** | Luôn tạo truy vấn từ tên phương thức | Muốn repository chủ yếu dùng derived query |
-| **USE_DECLARED_QUERY** | Yêu cầu phương thức có truy vấn đã khai báo; không tự suy diễn nếu thiếu | Muốn kiểm soát mọi truy vấn bằng **@Query** hoặc khai báo tường minh |
-| **CREATE_IF_NOT_FOUND** | Tìm truy vấn đã khai báo trước; nếu không có thì suy diễn từ tên phương thức | Muốn kết hợp **@Query** cho truy vấn phức tạp và derived query cho truy vấn đơn giản |
+| **CREATE** | Always creates a query from the method name | You want repositories to primarily use derived queries |
+| **USE_DECLARED_QUERY** | Requires methods to have a declared query; does not derive if missing | You want full control over all queries via **@Query** or explicit declarations |
+| **CREATE_IF_NOT_FOUND** | Looks for a declared query first; if none exists, derives from the method name | You want to combine **@Query** for complex queries and derived queries for simple ones |
 
-**CREATE_IF_NOT_FOUND** là lựa chọn mặc định phổ biến của Spring Data. Vì vậy, một phương thức có **@Query** sẽ dùng truy vấn được khai báo; phương thức không có khai báo sẽ được phân tích tên nếu có thể.
+**CREATE_IF_NOT_FOUND** is the common default in Spring Data. Therefore, a method with **@Query** uses the declared query, while a method without a declaration has its name parsed if possible.
 
-Có thể cấu hình rõ chiến lược khi bật repository:
+You can configure the strategy explicitly when enabling repositories:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -330,11 +330,11 @@ public class Neo4jRepositoryConfiguration {
 }
 ~~~
 
-Thông thường không cần thêm cấu hình này nếu mặc định đã phù hợp. Chỉ tùy chỉnh khi dự án có chính sách rõ ràng về nguồn truy vấn. Với **USE_DECLARED_QUERY**, một phương thức chỉ có tên **findByEmail** mà không có truy vấn khai báo sẽ không được tự động suy diễn và có thể khiến repository không khởi tạo thành công.
+Usually you do not need to add this configuration if the default already fits. Customize it only when your project has an explicit policy on query sources. With **USE_DECLARED_QUERY**, a method that only has the name **findByEmail** without a declared query will not be automatically derived and may prevent the repository from starting up.
 
-### Kết hợp derived query với @Query
+### Combining derived queries with @Query
 
-Derived query phù hợp với điều kiện ngắn và rõ ràng. Khi cần traversal nhiều cấp, projection đặc thù, aggregation, subquery hoặc logic Cypher khó biểu đạt bằng tên phương thức, hãy khai báo **@Query**. Ví dụ repository có truy vấn khai báo:
+Derived queries fit short, clear conditions. When you need multi-hop traversals, specialized projections, aggregations, subqueries, or Cypher logic that is hard to express in a method name, declare **@Query**. Example repository with a declared query:
 
 ~~~java
 import java.util.List;
@@ -357,55 +357,54 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Truy vấn khai báo làm rõ pattern graph, điều kiện và thứ tự. Hãy dùng bind parameter thay vì ghép dữ liệu đầu vào vào chuỗi Cypher. Đặt tên method mô tả nghiệp vụ dù query không được suy diễn từ tên.
+A declared query makes the graph pattern, conditions, and ordering explicit. Use bind parameters instead of concatenating input data into Cypher strings. Give the method a business-descriptive name even though the query is not derived from the name.
 
-## Chọn derived query hay @Query?
+## Choosing between derived queries and @Query
 
-| Nhu cầu | Lựa chọn gợi ý | Lý do |
+| Need | Recommended choice | Reason |
 |---|---|---|
-| Tìm theo một property | Derived query | Ngắn, dễ đọc và ít mã |
-| Ghép một vài điều kiện đơn giản | Derived query | Tên thể hiện trực tiếp predicate |
-| Kiểm tra tồn tại hoặc đếm | **exists…By**, **count…By** | Kiểu trả về sát với mục tiêu |
-| Giới hạn kết quả và sắp xếp đơn giản | **Top**/**First** và **OrderBy** | Không cần viết Cypher riêng |
-| Truy vấn qua một property path đơn giản | Derived query nếu SDN hỗ trợ | Tận dụng metadata entity |
-| Nhiều nhánh relationship hoặc điều kiện phức tạp | **@Query** | Chủ động kiểm soát pattern và logic |
-| Aggregation, path, subquery hoặc projection đặc thù | **@Query** | Tên phương thức không đủ biểu đạt |
-| Cần Cypher tối ưu hoặc tính năng đặc thù của Neo4j | **@Query** hoặc **Neo4jClient** | Viết rõ câu lệnh và tham số |
+| Find by a single property | Derived query | Short, readable, and minimal code |
+| Combine a few simple conditions | Derived query | Name directly expresses the predicate |
+| Check existence or count | **exists…By**, **count…By** | Return type matches the goal directly |
+| Simple result limit and sorting | **Top**/**First** and **OrderBy** | No need to write custom Cypher |
+| Query across a simple property path | Derived query if supported by SDN | Leverages entity metadata |
+| Multiple relationship branches or complex conditions | **@Query** | Full control over pattern and logic |
+| Aggregations, paths, subqueries, or specialized projections | **@Query** | Method name is not expressive enough |
+| Need optimized Cypher or Neo4j-specific features | **@Query** or **Neo4jClient** | Explicit statement and parameters |
 
-Đừng chuyển mọi truy vấn thành **@Query**: điều đó làm mất lợi ích của query derivation cho trường hợp đơn giản. Ngược lại, đừng cố nhồi một truy vấn phức tạp vào một tên method dài. Hãy chọn cách thể hiện mà người bảo trì có thể hiểu và kiểm tra nhanh.
+Do not convert every query into **@Query**: doing so loses the benefits of query derivation for simple cases. Conversely, do not cram a complex query into a long method name. Choose the representation that maintainers can understand and verify quickly.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to handle |
 |---|---|---|
-| **No property ... found** | Tên property trong method không tồn tại trong entity | Kiểm tra camel case và property path Java |
-| Repository không khởi tạo được | Parser không hiểu tên hoặc chiến lược yêu cầu declared query | Rà tên method, annotation **@Query** và query lookup strategy |
-| **findById** trả về kết quả theo khóa khác mong đợi | Đây là phương thức dành riêng dùng thuộc tính **@Id** | Dùng tên query có descriptive token để truy vấn property nghiệp vụ |
-| Dùng **First** nhưng kết quả không ổn định | Không khai báo thứ tự | Thêm **OrderBy** theo tiêu chí rõ ràng |
-| Tên method quá dài và khó đọc | Nhồi nhiều điều kiện hoặc nhiều nhánh logic | Chuyển sang **@Query** |
-| Property path qua relationship không hoạt động | Sai tên relationship property, hướng hoặc mapping | Kiểm tra entity và thử truy vấn Cypher tường minh |
-| **Optional<T>** gặp nhiều kết quả | Điều kiện không duy nhất | Dùng **List<T>** hoặc tạo constraint nếu domain yêu cầu duy nhất |
-| Dùng toán tử không phù hợp kiểu dữ liệu | Predicate không tương thích property | Chọn toán tử đúng kiểu và xác nhận hỗ trợ của SDN version |
-| Dùng derived delete mà không hiểu ảnh hưởng graph | Node có thể còn relationship hoặc có quy tắc xóa riêng | Xác minh semantics và dùng Cypher tường minh khi cần kiểm soát |
+| **No property ... found** | Property name in the method does not exist on the entity | Check camel case and the Java property path |
+| Repository fails to initialize | Parser does not understand the name or strategy requires a declared query | Review method name, **@Query** annotation, and query lookup strategy |
+| **findById** queries by an unexpected key | It is a reserved method using the **@Id** property | Use a query name with a descriptive token to query the business property |
+| **First** returns unstable results | No ordering declared | Add **OrderBy** with explicit criteria |
+| Method name is too long and hard to read | Cramming too many conditions or logic branches | Switch to **@Query** |
+| Property path across a relationship does not work | Wrong relationship property name, direction, or mapping | Check the entity and test with an explicit Cypher query |
+| **Optional<T>** encounters multiple results | Condition is not unique | Use **List<T>** or create a constraint if the domain requires uniqueness |
+| Using an operator incompatible with the data type | Predicate does not match the property type | Choose an operator matching the type and confirm SDN version support |
+| Using derived delete without understanding graph impact | Node may still have relationships or specific delete rules | Verify semantics and use explicit Cypher when fine control is needed |
 
-Khi một derived query không chạy như mong đợi, hãy kiểm tra theo thứ tự: tên property trong entity, ranh giới **By**, toán tử, kiểu tham số, kiểu trả về và chiến lược lookup. Với truy vấn qua relationship, kiểm tra cả mapping và hướng cạnh. Nếu vẫn chưa rõ, viết một truy vấn Cypher tương đương để xác nhận logic graph trước khi đưa lại vào repository.
+When a derived query does not behave as expected, check in this order: property names in the entity, the **By** boundary, operators, parameter types, return type, and lookup strategy. For queries across relationships, check both the mapping and edge direction. If it is still unclear, write an equivalent Cypher query to verify the graph logic before putting it back into the repository.
 
-## Bài tập thực hành
+## Hands-on exercises
 
-Với hai entity **Person** và **Department** ở đầu bài, hãy khai báo repository và thử các yêu cầu:
+Using the **Person** and **Department** entities from the beginning of this lesson, declare a repository and try the following requirements:
 
-1. Tìm một người theo email, trả **Optional<Person>**.
-2. Tìm tất cả người theo họ.
-3. Tìm người đang hoạt động theo họ, dùng **And** và **True**.
-4. Tìm người có tuổi lớn hơn hoặc bằng một ngưỡng.
-5. Đếm số người đang hoạt động.
-6. Lấy tối đa mười người đang hoạt động, sắp xếp theo họ rồi tên.
-7. Tìm người theo tên phòng ban qua property path **department.name**.
-8. Viết một truy vấn **@Query** để tìm người đang hoạt động thuộc phòng ban có tên cho trước.
-9. Thử cấu hình **CREATE_IF_NOT_FOUND**, sau đó quan sát khác biệt khi dùng **USE_DECLARED_QUERY** với một method không có **@Query**.
-10. Tạo một property nghiệp vụ có tên **id** không phải **@Id**, rồi kiểm tra cách đặt tên descriptive token để tránh trùng với phương thức dành riêng **findById**.
+1. Find a person by email, returning **Optional<Person>**.
+2. Find all people by last name.
+3. Find active people by last name using **And** and **True**.
+4. Find people whose age is greater than or equal to a threshold.
+5. Count the number of active people.
+6. Retrieve at most ten active people, sorted by last name then first name.
+7. Find people by department name via the **department.name** property path.
+8. Write a **@Query** method to find active people belonging to a department with a given name.
+9. Try configuring **CREATE_IF_NOT_FOUND**, then observe the difference when using **USE_DECLARED_QUERY** with a method that lacks **@Query**.
+10. Add a business property named **id** that is not **@Id**, then test naming with a descriptive token to avoid colliding with the reserved **findById** method.
 
-Khi hoàn thành, hãy giải thích được parser tách subject và predicate như thế nào, vì sao tên property phải khớp entity, khi nào dùng property path qua relationship, và cách **QueryLookupStrategy** chọn giữa truy vấn khai báo với truy vấn suy diễn.
+Once finished, you should be able to explain how the parser splits subject and predicate, why property names must match the entity, when to use property paths across relationships, and how **QueryLookupStrategy** chooses between declared and derived queries.
 
-Derived query là cách viết repository ngắn gọn cho các truy vấn có cấu trúc quen thuộc. Hiểu rõ tên method và query lookup strategy giúp ứng dụng Spring Data Neo4j giữ được repository dễ đọc, tránh nhầm lẫn giữa ID và property thông thường, đồng thời chuyển sang Cypher tường minh đúng lúc khi yêu cầu truy vấn vượt quá khả năng biểu đạt của tên phương thức.
-
+Derived queries provide a concise way to write repositories for queries with familiar structures. Understanding method names and query lookup strategies helps Spring Data Neo4j applications keep repositories readable, avoid confusion between IDs and regular properties, and switch to explicit Cypher at the right time when query requirements exceed what a method name can express.

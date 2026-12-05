@@ -1,45 +1,45 @@
-# Kiểm tra thứ tự và duplicate message trong Spring Modulith
+# Testing Message Ordering and Duplicates in Spring Modulith
 
-## 1. Vì sao message đúng nội dung vẫn có thể gây sai nghiệp vụ?
+## 1. Why Can Valid-Content Messages Still Cause Business Bugs?
 
-Trong hệ thống Spring Modulith, module `ordering` phát yêu cầu **giữ hàng** sau khi đơn được xác nhận. Một sự kiện **hủy giữ hàng** có thể được phát sau đó. Cả hai được externalize qua Kafka và consumer của module `inventory` xử lý.
+In a Spring Modulith system, the `ordering` module publishes a **reserve inventory** request once an order is confirmed. A **cancel reservation** event may be emitted later. Both are externalized via Kafka and processed by the `inventory` module's consumer.
 
-Giả sử hai message của cùng một đơn được phát theo thứ tự:
+Suppose two messages for the same order are emitted in order:
 
-1. `RESERVE(orderId, sequence=1)` — giữ hàng.
-2. `CANCEL(orderId, sequence=2)` — hủy giữ hàng.
+1. `RESERVE(orderId, sequence=1)` — reserve stock.
+2. `CANCEL(orderId, sequence=2)` — cancel reservation.
 
-Nếu consumer áp dụng **CANCEL trước RESERVE**, trạng thái cuối có thể sai. Nếu message `RESERVE` bị xử lý hai lần, tồn kho có thể bị trừ hai lần. Những lỗi này thường không xuất hiện trong bài test chỉ kiểm tra một message hợp lệ.
+If the consumer applies **CANCEL before RESERVE**, the final state can be corrupted. If the `RESERVE` message is processed twice, inventory can be decremented twice. These bugs rarely appear in tests that only check a single valid message.
 
-**Kiểm tra thứ tự và duplicate message** nghĩa là xác minh **luồng xử lý bảo toàn những bất biến nghiệp vụ nào** khi record đến đúng thứ tự, đến sai thứ tự hoặc được giao lại. Đây là chủ đề của chương **Messaging testing** trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Bên cạnh kiểm chứng ranh giới tĩnh bằng `ApplicationModules.verify()`, học phần còn sử dụng `@ApplicationModuleTest`, kiểm thử sự kiện, database/tích hợp và quality gate CI để ngăn phụ thuộc sai và hồi quy.
+**Testing message ordering and duplicates** means verifying **which business invariants the processing flow preserves** when records arrive in order, out of order, or redelivered. This is a topic in the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course. Alongside static boundary verification with `ApplicationModules.verify()`, the course uses `@ApplicationModuleTest`, event tests, database/integration tests, and CI quality gates to prevent invalid dependencies and regressions.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Nêu chính xác **phạm vi bảo đảm thứ tự của Kafka** và các giới hạn qua partition, topic, consumer, executor.
-- Thiết kế message có `eventId`, `orderId` và `sequence` với vai trò riêng.
-- Viết unit test cho quy tắc **áp dụng đúng thứ tự**, **bỏ qua duplicate** và **từ chối out-of-order**.
-- Hiểu duplicate do retry, restart, offset/ack và replay.
-- Xây dựng integration test producer/consumer với broker và database khi cần.
-- Phân biệt **delivery exactly-once ở một số phạm vi Kafka** với **business effect exactly-once**.
-- Tổ chức các phép kiểm chứng ở nhiều tầng trong CI.
+- Accurately state **Kafka's ordering guarantee scope** and its limits across partitions, topics, consumers, and executors.
+- Design messages with `eventId`, `orderId`, and `sequence` serving distinct roles.
+- Write unit tests for **in-order application**, **duplicate skipping**, and **out-of-order rejection** rules.
+- Understand duplicates caused by retries, restarts, offsets/acks, and replays.
+- Build producer/consumer integration tests with a broker and database when needed.
+- Distinguish **exactly-once delivery in certain Kafka scopes** from **exactly-once business effects**.
+- Organize multi-layer checks in CI.
 
-## 2. Ba khái niệm khác nhau: order, duplicate và idempotency
+## 2. Three Distinct Concepts: Order, Duplicates, and Idempotency
 
-| Khái niệm | Ý nghĩa | Ví dụ cần kiểm chứng |
+| Concept | Meaning | Example to Verify |
 | --- | --- | --- |
-| **Message ordering** | Thứ tự record hoặc thứ tự tác động được áp dụng | `RESERVE(1)` phải được áp dụng trước `CANCEL(2)` cho cùng đơn |
-| **Duplicate delivery** | Cùng một event/record được consumer nhìn thấy hoặc xử lý lại | `RESERVE(eventId=A)` đến hai lần |
-| **Idempotency** | Xử lý lặp cùng yêu cầu không làm thay đổi kết quả quá một lần hữu hiệu | Chỉ một reservation được tạo/trừ tồn kho cho `eventId=A` |
+| **Message ordering** | Order of records or order in which effects are applied | `RESERVE(1)` must apply before `CANCEL(2)` for the same order |
+| **Duplicate delivery** | The same event/record is observed or processed again by a consumer | `RESERVE(eventId=A)` arrives twice |
+| **Idempotency** | Repeatedly processing the same request changes outcomes at most once effectively | Only one reservation is created/inventory decremented for `eventId=A` |
 
-**Thứ tự record không đồng nghĩa với thứ tự hoàn tất nghiệp vụ.** Kafka có thể cung cấp record theo offset, nhưng consumer đưa từng record vào các worker thread khác nhau khiến tác động hoàn tất đảo thứ tự.
+**Record order does not equal business completion order.** Kafka can deliver records in offset order, yet a consumer dispatching records across worker threads can finish effects out of order.
 
-**Duplicate không chỉ là hai message có payload giống nhau.** Trong phạm vi kiểm thử, thường dùng **cùng `eventId`** để mô phỏng *cùng event được redeliver*. Hai event có hai `eventId` khác nhau nhưng cùng `orderId` có thể là **hai hành động nghiệp vụ hợp lệ**, hoặc có thể là duplicate ở cấp nghiệp vụ nếu hệ thống phát sai hai yêu cầu.
+**A duplicate is not merely two messages with identical payloads.** In testing, the **same `eventId`** is normally used to simulate *redelivering the same event*. Two events with different `eventId`s for the same `orderId` may be **two valid business actions**, or a business-level duplicate if the system erroneously emitted two requests.
 
-**Idempotency không bắt buộc Kafka chỉ giao một record.** Consumer có thể nhận hai lần nhưng áp dụng tác động hữu hiệu đúng một lần. Đó là bất biến quan trọng hơn trong nghiệp vụ tồn kho, thanh toán và vận chuyển.
+**Idempotency does not require Kafka to deliver a record only once.** A consumer can receive a record twice yet apply the effective outcome exactly once. That is the more important invariant in inventory, payment, and shipping domains.
 
-## 3. Một event flow có thứ tự theo từng đơn hàng
+## 3. An Ordered Event Flow per Order
 
-Giả sử ứng dụng có ba application module:
+Suppose the application has three application modules:
 
 ```text
 com.acme.shop
@@ -56,58 +56,58 @@ com.acme.shop
         └── StockCommandProjector.java
 ```
 
-Trong ví dụ này, **module `messaging` sở hữu hợp đồng `StockCommand` và outbound adapter `StockCommandPublisher`**, còn **module `inventory` sở hữu consumer và trạng thái nghiệp vụ**. Các adapter và class triển khai vẫn nằm ở package `internal` của module tương ứng, không cần công bố làm API để kiểm thử.
+In this example, **the `messaging` module owns the `StockCommand` contract and the `StockCommandPublisher` outbound adapter**, while **the `inventory` module owns the consumer and business state**. Adapters and implementation classes stay inside their respective `internal` packages without needing to be exposed as APIs for testing.
 
 ```mermaid
 sequenceDiagram
     participant O as ordering
     participant P as Producer
-    participant K as Kafka partition theo orderId
+    participant K as Kafka partition by orderId
     participant C as inventory consumer
     participant DB as Business state
     O->>P: RESERVE(orderId, seq=1)
     P->>K: Record offset 100
     O->>P: CANCEL(orderId, seq=2)
     P->>K: Record offset 101
-    K->>C: Đọc offset 100
-    C->>DB: Áp dụng RESERVE
-    K->>C: Đọc offset 101
-    C->>DB: Áp dụng CANCEL
-    Note over C,DB: Khi redelivery, cùng eventId không được áp dụng lần hai
+    K->>C: Read offset 100
+    C->>DB: Apply RESERVE
+    K->>C: Read offset 101
+    C->>DB: Apply CANCEL
+    Note over C,DB: On redelivery, same eventId must not be applied twice
 ```
 
-Sơ đồ mô tả **kịch bản lý tưởng với consumer xử lý tuần tự trong một partition**. Không nên suy ra Kafka cung cấp thứ tự chung giữa mọi partition, topic, process hoặc mọi lần xử lý async.
+The diagram depicts an **idealized scenario with a sequential consumer on one partition**. Do not assume Kafka provides global ordering across all partitions, topics, processes, or async executions.
 
-## 4. Kafka bảo đảm thứ tự đến mức nào?
+## 4. How Far Does Kafka's Ordering Guarantee Go?
 
-Kafka lưu message thành log theo **offset tăng dần trong mỗi partition**. Một consumer đọc log của partition đó theo thứ tự offset. Tuy nhiên, bài kiểm thử phải hiểu **phạm vi** của bảo đảm này.
+Kafka stores messages as a log with **monotonically increasing offsets per partition**. A consumer reads that partition's log in offset order. However, tests must understand the **scope** of this guarantee.
 
-| Phạm vi | Điều có thể dựa vào | Điều không nên suy ra |
+| Scope | What You Can Rely On | What Not to Infer |
 | --- | --- | --- |
-| **Cùng partition, cùng topic** | Record có thứ tự offset xác định | Side effect của nhiều worker async luôn hoàn tất theo offset |
-| **Hai partition khác nhau** | Mỗi partition có log riêng | Có một thứ tự toàn cục giữa hai partition |
-| **Hai topic khác nhau** | Mỗi topic/partition có offset riêng | Message trên topic A luôn xử lý trước topic B |
-| **Cùng key với partitioner nhất quán** | Thường được gán vào cùng partition khi số partition/cấu hình ổn định | Không cần kiểm tra key, không bao giờ remap khi partition count thay đổi |
-| **Nhiều consumer trong cùng group** | Một partition thường do một member sở hữu tại một thời điểm | Mọi message của cả topic được một consumer duy nhất xử lý |
-| **Retry hoặc async dispatch** | Record có offset rõ ràng để theo dõi | Thứ tự hoàn tất business transaction luôn giống offset |
+| **Same partition, same topic** | Records have deterministic offset order | Side effects across multiple async workers always finish in offset order |
+| **Two different partitions** | Each partition has its own log | Global ordering across partitions |
+| **Two different topics** | Each topic/partition has independent offsets | Messages on topic A always process before topic B |
+| **Same key with consistent partitioner** | Typically assigned to the same partition when partition count/config is stable | No need to verify keys, or remapping never happens when partition counts change |
+| **Multiple consumers in same group** | One partition is typically owned by one member at a time | Every message in the whole topic goes to a single consumer |
+| **Retries or async dispatch** | Records have clear offsets to track | Business transaction completion order always matches offset order |
 
-Ví dụ publisher:
+Publisher example:
 
 ```java
 kafka.send(
         "stock.commands.v1",
-        orderId.toString(), // key: đưa event của cùng đơn vào một nhóm partition
+        orderId.toString(), // key: routes same-order events to one partition group
         command
 );
 ```
 
-Nếu **một producer gửi các record cùng orderId theo thứ tự** và key được partitioner gán nhất quán vào cùng partition, broker có thể lưu chúng theo thứ tự tương ứng theo cấu hình producer/transport. Nhưng khi có **nhiều producer**, retry producer, thay partitioner hoặc thay số partition, cần đánh giá lại giả định về thứ tự. Dự án cần chọn cấu hình Kafka phù hợp với yêu cầu ordering và test trên configuration thực tế, không chỉ quan sát một lần local thành công.
+If **a single producer sends records for the same `orderId` in order** and the key maps consistently to the same partition, the broker can store them in matching order per producer/transport configuration. However, with **multiple producers**, producer retries, partitioner changes, or partition count changes, ordering assumptions must be re-evaluated. Projects must pick Kafka settings matching ordering requirements and test under real configuration, not just observe one local success.
 
-**Không dùng duy nhất Kafka partition key làm bảo đảm nghiệp vụ.** Bổ sung `sequence` hoặc version theo aggregate khi thứ tự ảnh hưởng trạng thái quan trọng.
+**Never rely solely on a Kafka partition key as a business guarantee.** Add an aggregate `sequence` or version whenever order affects critical state.
 
-## 5. Thiết kế message với ba định danh riêng biệt
+## 5. Designing Messages with Three Distinct Identifiers
 
-Ví dụ transport contract công khai thuộc module `messaging`:
+Example public transport contract in the `messaging` module:
 
 ```java
 // src/main/java/com/acme/shop/messaging/StockCommand.java
@@ -130,61 +130,61 @@ public record StockCommand(
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `eventId`: định danh của **một event cụ thể**. Khi retry/replay cùng event, **giữ nguyên** `eventId`.
-- `orderId`: aggregate/business key. Các event của cùng đơn có thể dùng làm Kafka key để ưu tiên chung partition.
-- `sequence`: số thứ tự **tăng theo từng orderId** do bên sở hữu trạng thái phát hành. Ví dụ `1` rồi `2`.
-- `action`: ý định nghiệp vụ; ở ví dụ này `RESERVE` và `CANCEL`.
-- `sku`, `quantity`: dữ liệu cần thiết để áp dụng action.
+- `eventId`: identifier of **one specific event**. When retrying/replaying the same event, **preserve** `eventId`.
+- `orderId`: aggregate/business key. Events for the same order can use it as the Kafka key to favor a shared partition.
+- `sequence`: monotonically **increasing number per `orderId`** issued by the state owner. E.g., `1` then `2`.
+- `action`: business intent; here `RESERVE` and `CANCEL`.
+- `sku`, `quantity`: payload needed to apply the action.
 
-**Không đánh đồng `sequence` với Kafka offset.** Offset thuộc log của một partition; sequence thuộc **domain/aggregate** và phải được tạo theo chính sách nhất quán khi có nhiều producer hoặc transaction cạnh tranh.
+**Do not equate `sequence` with Kafka offset.** Offsets belong to a partition's log; sequences belong to the **domain/aggregate** and must be assigned consistently across competing producers or transactions.
 
-Ví dụ một dãy:
+Example sequence:
 
 | Record | `eventId` | `orderId` | `sequence` | Action |
 | --- | --- | --- | --- | --- |
 | A | `a1` | `O-42` | 1 | `RESERVE` |
 | B | `b1` | `O-42` | 2 | `CANCEL` |
-| C | `a1` | `O-42` | 1 | `RESERVE` — duplicate của A |
-| D | `d1` | `O-99` | 1 | `RESERVE` — đơn hàng khác |
+| C | `a1` | `O-42` | 1 | `RESERVE` — duplicate of A |
+| D | `d1` | `O-99` | 1 | `RESERVE` — different order |
 
-Các ký hiệu `a1`, `b1`, `O-42` trong bảng là **nhãn minh họa**; khi dùng kiểu `UUID` trong Java, cần giá trị UUID thực.
+The symbols `a1`, `b1`, `O-42` in the table are **illustrative labels**; when using `UUID` in Java, supply actual UUID values.
 
-Nếu A được áp dụng rồi B được áp dụng, việc nhận C sau đó **không được mở lại reservation**, dù C có sequence nhỏ hơn trạng thái hiện tại. Cần kiểm tra duplicate theo `eventId` trước khi xử lý logic thứ tự.
+If A was applied and then B was applied, receiving C afterward **must not reopen the reservation**, even though C has a sequence lower than the current state. Check duplicates by `eventId` before applying ordering logic.
 
-## 6. Hai nhóm lỗi thứ tự: đảo thứ tự và thiếu sequence
+## 6. Two Ordering Failure Categories: Out-of-Order and Missing Sequence
 
-**Đảo thứ tự:** message `sequence=2` đến khi chưa thấy `sequence=1`. Nếu consumer xử lý ngay `CANCEL`, có thể tạo trạng thái không hợp lệ.
+**Out-of-order:** message `sequence=2` arrives before `sequence=1` has been seen. If the consumer processes `CANCEL` immediately, it can produce invalid state.
 
-**Thiếu sequence:** consumer đã áp dụng sequence 4 nhưng nhận sequence 6, không thấy sequence 5. Nếu cứ tăng last sequence lên 6, một tác động quan trọng có thể bị bỏ qua.
+**Missing sequence:** the consumer already applied sequence 4 and receives sequence 6, without seeing sequence 5. If it simply bumps last sequence to 6, a critical effect can be skipped.
 
-Một chính sách **strict sequencing** đơn giản:
+A simple **strict sequencing** policy:
 
 ```text
-Nếu eventId đã xử lý:
-    bỏ qua như duplicate
-Ngược lại:
+If eventId was already processed:
+    ignore as duplicate
+Else:
     expected = lastAppliedSequence(orderId) + 1
-    Nếu sequence != expected:
-        từ chối hoặc đưa vào cơ chế xử lý out-of-order
-    Nếu sequence == expected:
-        áp dụng action và ghi dấu eventId + last sequence
+    If sequence != expected:
+        reject or route to out-of-order handling
+    If sequence == expected:
+        apply action and record eventId + last sequence
 ```
 
-Đó là **một lựa chọn chính sách**, không phải hành vi có sẵn của Kafka/Spring Modulith.
+That is **a policy choice**, not built-in behavior from Kafka or Spring Modulith.
 
-Có ít nhất ba cách thiết kế khi out-of-order:
+There are at least three design strategies for out-of-order messages:
 
-1. **Reject/quarantine:** ghi nhận sai thứ tự và đưa message sang kênh lỗi/DLT để điều tra, reconciliation.
-2. **Durable reorder buffer:** lưu message chờ tới khi thiếu event trước đó đến; cần TTL, giới hạn bộ nhớ/dung lượng và cơ chế replay.
-3. **State reconciliation/version check:** đọc nguồn trạng thái có thẩm quyền hoặc chỉ chấp nhận trạng thái mới nhất theo version khi business semantics cho phép.
+1. **Reject/quarantine:** record the ordering mismatch and route the message to an error channel/DLT for investigation and reconciliation.
+2. **Durable reorder buffer:** store the waiting message until missing earlier events arrive; requires TTL, storage/memory bounds, and replay logic.
+3. **State reconciliation/version check:** read an authoritative state source or accept only the newest state by version when business semantics allow.
 
-**Cảnh báo deadlock logic:** nếu message sequence 2 nằm **trước** sequence 1 trong **cùng partition**, consumer chặn ở record 2 và retry mãi tại head, record 1 nằm phía sau sẽ không được đọc. Vì vậy, “cứ retry đến khi thấy sequence 1” có thể **không bao giờ thành công**. Cần xác định nơi sequence 1 có thể xuất hiện và chính sách quarantine/reorder đúng.
+**Logic deadlock warning:** if message sequence 2 sits **ahead of** sequence 1 in the **same partition**, and the consumer blocks on record 2 retrying endlessly at the head, record 1 behind it will never be read. Thus, “just keep retrying until sequence 1 shows up” can **never succeed**. Determine where sequence 1 can appear and choose an appropriate quarantine/reorder policy.
 
-## 7. Một state machine nhỏ để unit test nguyên tắc
+## 7. A Small State Machine to Unit Test the Principles
 
-Để minh họa dễ kiểm thử, ta dùng một class **in-memory** có trạng thái theo `orderId`. Nó không phải giải pháp production cho nhiều instance; phần transaction/database sẽ được bàn sau.
+To keep testing clear, we use an **in-memory** class holding state per `orderId`. It is not a multi-instance production solution; transactions/databases are covered later.
 
 ```java
 // src/main/java/com/acme/shop/inventory/internal/StockCommandProjector.java
@@ -245,19 +245,19 @@ class StockCommandProjector {
 }
 ```
 
-Một số đặc điểm chủ ý:
+Intentional characteristics:
 
-- `synchronized` giữ thứ tự cập nhật và khả năng nhìn thấy trạng thái giữa các thread **trong một instance JVM** của ví dụ.
-- `processedIds` giúp bỏ qua **đúng cùng eventId**, kể cả sau khi sequence đã tiến.
-- `lastSequence` bảo vệ thứ tự event trên từng đơn.
-- Một event sai thứ tự ném exception, để tầng tiếp nhận có chính sách retry/quarantine.
-- `State` chỉ diễn tả kết quả đơn giản, chưa kiểm tra tồn kho thực tế hoặc transaction.
+- `synchronized` preserves update order and state visibility across threads **within one JVM instance** in this example.
+- `processedIds` skips the **exact same `eventId`**, even after sequence has advanced.
+- `lastSequence` protects event ordering per order.
+- An out-of-order event throws an exception so the receiving layer can apply retry/quarantine policies.
+- `State` only models simplified outcomes, without checking real stock counts or transactions.
 
-Trong production, **map/set in-memory không bền vững**, không chia sẻ giữa nhiều instance và không bảo vệ chống crash. Cần đưa invariant vào database hoặc một state store có cơ chế transaction/concurrency phù hợp.
+In production, **in-memory maps/sets are non-durable**, not shared across instances, and do not survive crashes. Move invariants into a database or state store with appropriate transaction/concurrency controls.
 
-## 8. Unit test: đúng thứ tự phải cho đúng trạng thái cuối
+## 8. Unit Test: In-Order Events Must Produce the Right Final State
 
-JUnit test đặt cùng package `inventory.internal` để truy cập class package-private:
+JUnit test placed in the same `inventory.internal` package to access the package-private class:
 
 ```java
 // src/test/java/com/acme/shop/inventory/internal/
@@ -298,13 +298,13 @@ class StockCommandProjectorTests {
 }
 ```
 
-**Bảo đảm của test:** state machine áp dụng hai action theo đúng thứ tự, trạng thái cuối đúng, sequence không bị mất.
+**What the test guarantees:** the state machine applies both actions in order, the final state is right, and no sequence is lost.
 
-**Chưa bảo đảm:** Kafka gửi hai record cùng partition theo thứ tự, listener có được đăng ký không, hoặc database có commit. Unit test này tập trung vào **quy tắc nghiệp vụ sau khi đã có message hợp lệ**.
+**What it does not guarantee:** that Kafka delivers two records on the same partition in order, that the listener is registered, or that a database commits. This unit test focuses on **business rules once valid messages arrive**.
 
-## 9. Unit test: duplicate không được áp dụng lần thứ hai
+## 9. Unit Test: Duplicates Must Not Be Applied a Second Time
 
-Một test riêng mô phỏng **cùng eventId và payload** được giao lại:
+A separate test simulates **the same `eventId` and payload** being redelivered:
 
 ```java
 @Test
@@ -330,11 +330,11 @@ void duplicateEventDoesNotReapplyReservation() {
 }
 ```
 
-Bài test xác nhận duplicate không khiến state machine tiến thêm. Trong hệ thống thật, cần assert **số lượng tồn kho, reservation row hoặc số lần gọi payment gateway**, vì state sequence đúng **chưa tự chứng minh không có một side effect khác bị nhân đôi**.
+The test confirms duplicates do not advance the state machine again. In a real system, assert **inventory counts, reservation rows, or payment gateway call counts**, because a correct sequence number **does not by itself prove another side effect was not duplicated**.
 
-### Duplicate đến sau event mới hơn
+### Duplicate Arriving After Newer Events
 
-Trường hợp đáng kiểm tra:
+A case worth testing:
 
 ```text
 RESERVE(seq=1, eventId=A) -> APPLIED
@@ -343,11 +343,11 @@ RESERVE(seq=1, eventId=A) -> DUPLICATE
 Final status             -> CANCELLED
 ```
 
-Nếu consumer chỉ so sánh `sequence < lastSequence` rồi bỏ qua, kết quả trông có vẻ đúng trong một số tình huống, nhưng **không phân biệt event được xử lý thật với event chưa từng được xử lý**. Một chính sách chấp nhận sequence cũ có thể cần audit/alert khi eventId lạ xuất hiện. Vì vậy, lưu `eventId` đã xử lý và sequence/domain version là hai biện pháp **bổ trợ**, không hoàn toàn thay nhau.
+If a consumer merely compares `sequence < lastSequence` and ignores it, outcomes look right in some cases, yet **fail to distinguish a genuinely processed event from one never processed**. A policy ignoring old sequences may need audits/alerts when an unknown `eventId` appears. Thus, storing processed `eventId`s and tracking sequence/domain versions are **complementary** safeguards, not full substitutes for one another.
 
-## 10. Unit test: sai thứ tự không được sửa state
+## 10. Unit Test: Out-of-Order Events Must Not Corrupt State
 
-Dùng `assertThrows` để xác nhận `CANCEL(seq=2)` không thể chạy trước `RESERVE(seq=1)`:
+Use `assertThrows` to verify `CANCEL(seq=2)` cannot run before `RESERVE(seq=1)`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -370,13 +370,13 @@ void cancelBeforeReserveIsRejected() {
 }
 ```
 
-Ca tiếp theo: đã nhận `RESERVE(seq=1)` nhưng nhận `CANCEL(seq=3)`, thiếu sequence 2. Kỳ vọng phải **từ chối sequence 3** chứ không tăng trạng thái từ 1 lên 3. Trong hệ thống thật, cần chọn nguyên nhân và chính sách rõ: gap có thể do thiếu publication, hai producer không nhất quán, sai key, message bị chuyển sang DLT hoặc một nghiệp vụ cố tình bỏ qua bước.
+Next case: `RESERVE(seq=1)` was received, then `CANCEL(seq=3)` arrives, skipping sequence 2. The expectation must be **rejecting sequence 3** rather than jumping state from 1 to 3. In real systems, identify the cause and policy clearly: gaps may stem from missing publications, inconsistent producers, wrong keys, messages routed to a DLT, or intentional business skips.
 
-**Không nên dùng `Thread.sleep` để “đợi sequence trước đó” trong unit test.** State machine phải cho kết quả xác định dựa trên input đang có.
+**Never use `Thread.sleep` to “wait for the earlier sequence” in a unit test.** A state machine must return deterministic results based on current input.
 
-## 11. Producer test: xác nhận key và trình tự phát được yêu cầu
+## 11. Producer Test: Verify Keys and Desired Emission Order
 
-Một outbound adapter có thể nằm trong `messaging.internal`:
+An outbound adapter can live in `messaging.internal`:
 
 ```java
 // src/main/java/com/acme/shop/messaging/internal/StockCommandPublisher.java
@@ -403,7 +403,7 @@ class StockCommandPublisher {
 }
 ```
 
-Một test Mockito xác nhận **hai lời gọi được phát theo thứ tự** và cùng key:
+A Mockito test confirming **two calls are emitted in order** with the same key:
 
 ```java
 @Test
@@ -430,17 +430,17 @@ void sendsEventsForSameOrderWithSameKeyAndExpectedCallOrder() {
 }
 ```
 
-Imports trong test gồm `org.mockito.InOrder`, `static org.mockito.Mockito.inOrder` và `static org.mockito.Mockito.mock`; class test nên đặt trong `com.acme.shop.messaging.internal` vì adapter package-private.
+Test imports include `org.mockito.InOrder`, `static org.mockito.Mockito.inOrder`, and `static org.mockito.Mockito.mock`; place the test class in `com.acme.shop.messaging.internal` since the adapter is package-private.
 
-**Đây chỉ là test thứ tự lời gọi Java**, không phải test Kafka đã lưu record theo offset. `KafkaTemplate.send` trả future bất đồng bộ, và việc gọi hai lần không tự chứng minh toàn bộ hành vi network, retry, partitioning hoặc consumer-side processing.
+**This only tests Java call order**, not whether Kafka stored records in offset order. `KafkaTemplate.send` returns an asynchronous future, and two invocations do not prove network, retry, partitioning, or consumer-side behavior.
 
-### Event được tạo bởi nhiều producer
+### Events Produced by Multiple Producers
 
-Nếu hai service instance đều có thể xuất bản command của cùng `orderId`, cần một cơ chế **cấp sequence nhất quán** (transaction/version tại nguồn, outbox có thứ tự hoặc serialization theo aggregate). Kafka key **không tự sửa** race khi sequence được cấp sai ở nguồn.
+If two service instances can publish commands for the same `orderId`, you need a mechanism to **assign sequences consistently** (source transactions/versions, ordered outboxes, or per-aggregate serialization). A Kafka key **cannot fix** races caused by inconsistent sequence assignment at the source.
 
-## 12. Consumer Kafka và sự khác nhau giữa nhận record với áp dụng trạng thái
+## 12. Kafka Consumers and the Difference Between Receiving Records and Applying State
 
-Một inbound adapter đơn giản:
+A simple inbound adapter:
 
 ```java
 // src/main/java/com/acme/shop/inventory/internal/
@@ -470,11 +470,11 @@ class StockCommandKafkaListener {
 }
 ```
 
-Để ví dụ có thể khởi tạo trong Spring context, `StockCommandProjector` ở mục 7 cần được đăng ký như một bean, chẳng hạn đặt `@Component` cho class hoặc khai báo `@Bean` trong module `inventory`. Phần minh họa này vẫn **chỉ dùng state in-memory**, phù hợp để học hành vi ordering/duplicate nhưng không đủ cho môi trường nhiều instance.
+For the example to wire inside a Spring context, `StockCommandProjector` from section 7 must be registered as a bean, e.g., via `@Component` on the class or a `@Bean` declaration inside `inventory`. This illustration still **uses only in-memory state**, suitable for learning ordering/duplicate behavior but insufficient for multi-instance deployments.
 
-### Cẩn thận với xử lý song song bên trong consumer
+### Be Careful with Parallel Processing Inside Consumers
 
-Kafka có thể phân phối record của một partition cho listener theo thứ tự offset, nhưng nếu `on(...)` đưa từng command vào executor rồi return ngay:
+Kafka can deliver a partition's records to a listener in offset order, yet if `on(...)` submits each command to an executor and returns immediately:
 
 ```java
 void on(StockCommand command) {
@@ -482,45 +482,45 @@ void on(StockCommand command) {
 }
 ```
 
-thì completion của sequence 2 có thể xảy ra **trước** sequence 1. Ngoài ra, container có thể xem listener đã trả về trong khi tác động nghiệp vụ chưa commit, tùy ack mode và async handling. Đừng thêm async dispatch như trên rồi vẫn giả định ack/ordering là an toàn.
+then completion of sequence 2 can happen **before** sequence 1. Furthermore, the container may consider the listener returned while the business effect has not committed, depending on ack mode and async handling. Never add async dispatch like this and still assume acks/ordering are safe.
 
-Nếu cần concurrency, chia theo aggregate key, sử dụng sequencer/actor/mailbox theo key, hoặc cho state store từ chối sai thứ tự và có cơ chế recovery phù hợp. Khi dùng `@KafkaListener(concurrency = ...)`, phải kiểm tra partition assignment và việc xử lý tuần tự trong từng partition theo cách listener được cấu hình.
+If concurrency is needed, shard by aggregate key, use a per-key sequencer/actor/mailbox, or let the state store reject out-of-order updates with proper recovery. When using `@KafkaListener(concurrency = ...)`, verify partition assignment and sequential processing within each partition under your listener configuration.
 
-## 13. Vì sao duplicate có thể xuất hiện dù producer không gửi hai lần?
+## 13. Why Can Duplicates Appear Even If the Producer Never Sent Twice?
 
-Một kịch bản điển hình:
+A classic scenario:
 
 ```mermaid
 sequenceDiagram
     participant K as Kafka broker
     participant C as Consumer
     participant DB as Database
-    K->>C: Giao record eventId=A
-    C->>DB: Áp dụng reservation, commit thành công
-    Note over C: Process crash trước khi offset được commit
-    K->>C: Redelivery eventId=A sau restart
-    C->>DB: Kiểm tra eventId đã xử lý
-    DB-->>C: A đã có: bỏ qua business effect
-    C-->>K: Commit offset/ack theo chính sách
+    K->>C: Deliver record eventId=A
+    C->>DB: Apply reservation, commit succeeds
+    Note over C: Process crashes before offset commits
+    K->>C: Redeliver eventId=A after restart
+    C->>DB: Check if eventId was processed
+    DB-->>C: A already exists: skip business effect
+    C-->>K: Commit offset/ack per policy
 ```
 
-Consumer xử lý xong database nhưng chưa commit offset có thể nhìn thấy cùng record lần nữa khi khởi động lại, rebalance hoặc retry. Đây là một tình huống phổ biến của **at-least-once processing**.
+A consumer that finished its database write before committing offsets may see the same record again after restarts, rebalances, or retries. This is a common situation in **at-least-once processing**.
 
-Một số nguồn duplicate khác:
+Other sources of duplicates:
 
-- Producer timeout sau khi broker đã nhận, ứng dụng thử gửi lại **cùng event**.
-- Outbox/publication registry khôi phục và externalize lại một event chưa được đánh dấu hoàn tất.
-- Error handler retry khi listener ném lỗi sau một phần side effect.
-- Operator replay từ DLT/DLQ hoặc topic lưu trữ.
-- Thay đổi deploy/rebalance gây redelivery khi offset chưa được xác nhận.
+- Producer timeouts after the broker already accepted the record, and the app retries sending the **same event**.
+- Outbox/publication registry recovery re-externalizing an event not yet marked completed.
+- Error handler retries when a listener throws after partial side effects.
+- Operator replays from a DLT/DLQ or archive topic.
+- Deployments/rebalances causing redelivery when offsets remain uncommitted.
 
-**Không dùng sự kiện có `UUID.randomUUID()` mới cho mỗi lần retry cùng một logical event.** Nếu mỗi lần gửi lại sinh eventId mới, cơ chế dedup theo eventId sẽ không nhận ra đó là cùng event.
+**Never generate a fresh `UUID.randomUUID()` on each retry of the same logical event.** If each resend creates a new `eventId`, `eventId`-based deduplication will fail to recognize it as the same event.
 
-## 14. Thiết kế idempotency bền vững bằng database
+## 14. Designing Durable Idempotency with a Database
 
-Trong production, cần kiểm tra duplicate qua nhiều JVM, restart và nhiều consumer instance. Một `HashSet<UUID>` trong bộ nhớ không đủ.
+In production, duplicate checks must hold across multiple JVMs, restarts, and consumer instances. An in-memory `HashSet<UUID>` is not enough.
 
-Một mô hình bảng đơn giản:
+A simple table model:
 
 ```sql
 CREATE TABLE processed_message (
@@ -536,45 +536,45 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Đây là DDL **minh họa**, cú pháp cụ thể và kiểu timestamp tùy RDBMS. Nếu cần xử lý sequence/stock quantity/multi-SKU thật, schema và unique constraints phải phản ánh đúng aggregate và transactional boundaries.
+This is **illustrative DDL**; exact syntax and timestamp types depend on the RDBMS. If handling real sequences, stock quantities, and multi-SKUs, schemas and unique constraints must reflect actual aggregates and transactional boundaries.
 
-Quy trình áp dụng message trong **một database transaction**:
+Applying a message inside **one database transaction**:
 
 ```text
 BEGIN TRANSACTION
 
-1. Kiểm tra/đánh dấu eventId với UNIQUE(event_id).
-2. Nếu eventId đã tồn tại:
-      không áp dụng lại business effect;
-      hoàn tất theo chính sách duplicate.
-3. Nếu chưa tồn tại:
-      lấy trạng thái orderId với lock/version phù hợp.
+1. Check/mark eventId with UNIQUE(event_id).
+2. If eventId already exists:
+      do not re-apply business effect;
+      complete per duplicate policy.
+3. If not yet present:
+      fetch orderId state with appropriate lock/version.
       expected = last_sequence + 1.
-      nếu sequence sai -> rollback, đưa vào cơ chế xử lý out-of-order.
-      nếu sequence đúng -> cập nhật reservation/stock và last_sequence.
-4. Commit cả dấu vết eventId và business effect.
+      if sequence is wrong -> rollback, route to out-of-order handling.
+      if sequence matches -> update reservation/stock and last_sequence.
+4. Commit both eventId marker and business effect.
 
 COMMIT
 ```
 
-**Điểm tinh tế:** marker `processed_message` không được commit **trước** rồi business effect thất bại; nếu không, retry sẽ thấy marker và bỏ qua một message chưa từng được áp dụng thành công. Dấu vết và tác động cần được commit cùng đơn vị công việc khi khả thi.
+**Subtle detail:** the `processed_message` marker must never commit **first** while the business effect fails; otherwise, retries see the marker and skip a message that was never successfully applied. Marker and effect must commit in the same unit of work whenever possible.
 
-Dưới concurrency, hai transaction có thể cùng nhận `eventId=A`. **Unique constraint ở DB**, locking/version và cách xử lý xung đột là yếu tố bảo vệ; chỉ làm `if (!exists(A)) insert(A)` mà không có constraint là race condition.
+Under concurrency, two transactions may receive `eventId=A` simultaneously. **Database unique constraints**, locking/versioning, and conflict handling are what protect you; doing only `if (!exists(A)) insert(A)` without a constraint creates a race condition.
 
-### Nếu cùng eventId nhưng payload khác nhau?
+### What If the Same `eventId` Arrives with a Different Payload?
 
-Một thông điệp `eventId=A, quantity=2` và thông điệp sau `eventId=A, quantity=99` không nên mặc nhiên coi là duplicate hợp lệ. Có thể lưu **payload hash/schema version** hoặc thông tin nghiệp vụ quan trọng cùng event ID để nhận diện **reuse ID sai hợp đồng** và cảnh báo.
+A message `eventId=A, quantity=2` followed by `eventId=A, quantity=99` should not automatically be treated as a benign duplicate. You can store a **payload hash/schema version** or key business attributes alongside the event ID to detect **contract-violating ID reuse** and alert.
 
-### Duplicate theo event và duplicate theo ý định nghiệp vụ
+### Event-Level Duplicates vs. Business-Intent Duplicates
 
-- **Event-level duplicate:** cùng eventId gửi lại.
-- **Business-level duplicate:** eventId khác nhưng hai request cùng ý định (ví dụ hai lần cùng xác nhận một payment). Cần **business idempotency key** và invariant riêng, không chỉ `processed_message(event_id)`.
+- **Event-level duplicate:** the same `eventId` sent again.
+- **Business-level duplicate:** different `eventId`s carrying the same intent (e.g., two attempts confirming one payment). Requires a **business idempotency key** and dedicated invariants, not just `processed_message(event_id)`.
 
-## 15. Test database: duplicate không được làm thay đổi tồn kho lần hai
+## 15. Database Test: Duplicates Must Not Change Inventory Twice
 
-Mục tiêu của database integration test là kiểm chứng **tác động bền vững**, không chỉ việc method được gọi.
+The goal of database integration tests is verifying **durable effects**, not merely method invocations.
 
-Ví dụ thân bài test (các API `stockService`/`stockQuery` là domain minh họa, cần implementation và transaction thật):
+Example test body (`stockService`/`stockQuery` are illustrative domain APIs requiring real implementation and transactions):
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -587,7 +587,7 @@ var reserve = new StockCommand(
 int before = stockQuery.availableQuantity("SKU-01");
 
 stockService.apply(reserve);
-stockService.apply(reserve); // mô phỏng redelivery cùng event
+stockService.apply(reserve); // simulate redelivery of the same event
 
 int after = stockQuery.availableQuantity("SKU-01");
 
@@ -596,29 +596,29 @@ assertThat(stockQuery.reservationCount(orderId)).isEqualTo(1);
 assertThat(stockQuery.lastSequence(orderId)).isEqualTo(1L);
 ```
 
-Ở đây **không dùng mock service**; test phải dùng database đủ gần cơ chế production để kiểm tra unique constraint, locking, transaction và isolation.
+Here **no mock service is used**; the test must run against a database close enough to production to verify unique constraints, locking, transactions, and isolation.
 
-Các ca nên bổ sung:
+Additional cases to include:
 
-1. Hai thread cùng gửi `eventId=A` gần đồng thời.
-2. Process khởi động lại rồi nhận lại `eventId=A`.
-3. `CANCEL(seq=2)` sau `RESERVE(seq=1)` rồi duplicate RESERVE tới.
-4. Lỗi xảy ra sau khi insert marker nhưng trước business effect; rollback phải bảo vệ.
-5. Hai eventId khác nhau nhưng cùng ý định business cần được giới hạn bằng một invariant nếu nghiệp vụ yêu cầu.
+1. Two threads concurrently submit `eventId=A`.
+2. Process restarts and receives `eventId=A` again.
+3. `CANCEL(seq=2)` after `RESERVE(seq=1)`, followed by a duplicate RESERVE arriving.
+4. Error occurs after inserting the marker but before the business effect; rollback must protect consistency.
+5. Two different `eventId`s with the same business intent constrained by an invariant if business rules demand it.
 
-**Kết quả mong muốn:** bản ghi/số lượng tồn kho phản ánh mỗi tác động hợp lệ đúng một lần hữu hiệu, bất kể số lần delivery.
+**Expected outcome:** inventory records/quantities reflect each valid effect exactly once effectively, regardless of delivery count.
 
-## 16. Broker integration test: xác minh cùng key và offset tăng
+## 16. Broker Integration Test: Verifying Same Key and Increasing Offsets
 
-Để kiểm tra Kafka thật, dùng Testcontainers hoặc broker test phù hợp. Một bài **producer-to-broker** nên có consumer observer riêng:
+To test real Kafka, use Testcontainers or an appropriate test broker. A **producer-to-broker** test should have a dedicated observer consumer:
 
-1. Khởi động Kafka test broker và topic `stock.commands.v1`.
-2. Subscribe một **test consumer group riêng**, đợi assignment hoặc cấu hình offset thích hợp.
-3. Publish hai command của cùng `orderId` theo thứ tự `sequence=1` rồi `sequence=2`.
-4. Poll đủ hai record và lọc đúng `orderId`/`eventId`.
-5. Assert **cùng topic, cùng partition, offset của record 1 nhỏ hơn offset record 2**, payload/key đúng.
+1. Start the Kafka test broker and `stock.commands.v1` topic.
+2. Subscribe a **dedicated test consumer group**, waiting for assignment or setting offsets appropriately.
+3. Publish two commands for the same `orderId` in order: `sequence=1`, then `sequence=2`.
+4. Poll both records and filter by `orderId`/`eventId`.
+5. Assert **same topic, same partition, offset of record 1 less than offset of record 2**, and right payload/keys.
 
-Ví dụ assertion sau khi helper test đã lấy hai `ConsumerRecord` tương ứng:
+Example assertions after the test helper retrieves the two `ConsumerRecord`s:
 
 ```java
 assertThat(first.topic()).isEqualTo("stock.commands.v1");
@@ -634,17 +634,17 @@ assertThat(first.value().sequence()).isEqualTo(1L);
 assertThat(second.value().sequence()).isEqualTo(2L);
 ```
 
-**Đây là phần assertion minh họa, không phải một test class có đủ setup**. Các biến `first` và `second` phải đến từ **record thực đã đọc qua Kafka**, không phải hai object Java được tạo trong test trước khi gửi.
+**This is an illustrative assertion snippet, not a full test class with setup.** `first` and `second` must come from **real records read back from Kafka**, not two Java objects constructed in the test before sending.
 
-Để test có ý nghĩa, đừng tự gọi `kafka.send` hai lần rồi xác nhận lời gọi Mockito; cần xác nhận record thực từ broker. Đồng thời, **test broker record order không tự chứng minh thứ tự business effects** nếu consumer dispatch bất đồng bộ.
+For the test to be meaningful, do not just call `kafka.send` twice and verify Mockito calls; inspect actual records from the broker. At the same time, **testing broker record order does not prove business effect order** if the consumer dispatches asynchronously.
 
-### Tránh kết luận quá mức từ một lần thử
+### Avoid Overgeneralizing from One Passing Run
 
-Một test Kafka thành công chứng minh **kịch bản cấu hình đang test**. Nó không đảm bảo ứng dụng luôn đúng khi tăng partition count, có hai producer cùng aggregate, thay client config hoặc consumer xử lý song song. Những tình huống ảnh hưởng ordering phải có test riêng hoặc ràng buộc thiết kế rõ.
+A passing Kafka test proves **the tested configuration scenario**. It does not guarantee correctness when partition counts increase, two producers emit for the same aggregate, client configs change, or consumers process concurrently. Ordering-sensitive scenarios need dedicated tests or explicit design constraints.
 
-## 17. Broker-to-consumer test: xác nhận business state cuối
+## 17. Broker-to-Consumer Test: Verifying Final Business State
 
-Một consumer integration test có thể gửi message **qua broker thật** và chờ state từ module `inventory`:
+A consumer integration test can send messages **through a real broker** and wait for state from the `inventory` module:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -668,15 +668,15 @@ await()
         });
 ```
 
-Đây là **thân bài integration test**; giả định đã có Kafka/Testcontainers, JSON serde, topic, consumer, database và `stockQuery` đủ để đọc trạng thái commit. `StockCommand` dùng đúng record ở mục 5.
+This is an **integration test body**; it assumes Kafka/Testcontainers, JSON serde, topics, consumers, databases, and `stockQuery` are configured to read committed state. `StockCommand` uses the record from section 5.
 
-Bài này kiểm tra **thứ tự tác động cuối** khi mọi thứ vận hành qua transport. Cần cô lập data với `orderId` mới, dùng điều kiện có deadline thay cho `Thread.sleep`, và xem logs/consumer errors khi timeout.
+This test checks **final effect order** when everything runs over transport. Isolate data with a fresh `orderId`, use deadline-bound conditions instead of `Thread.sleep`, and inspect logs/consumer errors on timeout.
 
-Với trạng thái hủy, nếu chỉ kiểm tra `CANCELLED` mà không kiểm tra `lastSequence` hoặc audit, một consumer sai có thể tình cờ tạo trạng thái cuối đúng dù bỏ qua bước reserve. Khi nghiệp vụ yêu cầu bước reserve thực sự xảy ra, bổ sung kiểm tra event log/transaction history tương ứng.
+For cancelled state, if you only assert `CANCELLED` without checking `lastSequence` or audit history, a buggy consumer could accidentally end up `CANCELLED` while skipping the reserve step. When business rules require proof that the reserve step actually ran, verify the corresponding event log or transaction history.
 
-## 18. Test duplicate qua broker: gửi cùng event hai lần
+## 18. Testing Duplicates Across a Broker: Sending the Same Event Twice
 
-Một bài khác gửi **cùng một message với cùng `eventId`** hai lần qua Kafka:
+Another test sends **the same message with the same `eventId`** twice through Kafka:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -702,58 +702,58 @@ await()
         });
 ```
 
-**Cần chú ý:** nếu assertion này được kiểm tra ngay sau khi **lần gửi thứ nhất** hoàn tất, bài test có thể xanh trước khi consumer nhìn thấy bản sao thứ hai. Để chứng minh duplicate đã được xử lý hoặc bỏ qua, nên có **tín hiệu quan sát rõ việc consumer đã đọc cả hai bản ghi**, ví dụ audit nhận message, metric có correlation ID, test probe hoặc ranh giới offset có thể xác nhận.
+**Watch out:** if this assertion runs right after the **first send** finishes, the test can pass before the consumer even sees the second copy. To prove the duplicate was actually processed or skipped, have an **explicit signal showing the consumer read both records**, such as a message-received audit, correlation-tagged metric, test probe, or verifiable offset boundary.
 
-Chỉ việc `reservationCount == 1` trong một lần poll **không đủ** để bảo đảm không có tác động thứ hai xảy ra ngay sau khi test kết thúc. Khi dùng state cuối và cần kiểm tra tính ổn định, có thể chờ **mốc hoàn tất/reconciliation** rồi assert, hoặc dùng invariant/unique constraint trong database làm cơ chế bảo đảm lâu dài.
+Merely seeing `reservationCount == 1` in one poll **is not enough** to guarantee a second effect will not happen right after the test ends. When checking final state and needing stability verification, wait for a **completion/reconciliation milestone** before asserting, or rely on database invariants/unique constraints as the long-term safeguard.
 
-### Thử redelivery không chỉ là gửi hai record
+### Testing Redelivery Is More Than Sending Two Records
 
-Gửi hai record giống nhau là phép kiểm tra duplicate hữu ích. Nhưng **không hoàn toàn mô phỏng** một consumer crash sau DB commit trước offset commit. Muốn kiểm tra chính sách redelivery thực tế, cần fault test chủ động điều khiển transaction, acknowledgment và restart/rebalance consumer, sau đó xác nhận một business effect hữu hiệu.
+Sending two identical records is a useful duplicate check. Yet it **does not fully simulate** a consumer crashing after DB commit before offset commit. To test real redelivery policies, write fault tests that actively control transactions, acknowledgments, and consumer restarts/rebalances, then confirm a single effective business outcome.
 
-## 19. Out-of-order qua broker: chọn chính sách và test đúng kịch bản
+## 19. Out-of-Order Across a Broker: Pick the Policy and Test the Right Scenario
 
-Trong test, có thể cố ý gửi:
+In tests, you can intentionally send:
 
 ```text
 StockCommand(orderId=O, sequence=2, action=CANCEL)
 StockCommand(orderId=O, sequence=1, action=RESERVE)
 ```
 
-**Kết quả mong muốn phụ thuộc policy**, không có một đáp án chung:
+**Expected outcomes depend on policy**, with no single universal answer:
 
-| Chính sách | Kỳ vọng khi seq=2 đến trước seq=1 | Test cần assert |
+| Policy | Expectation When seq=2 Arrives Before seq=1 | What Tests Must Assert |
 | --- | --- | --- |
-| Strict reject/quarantine | Không áp dụng seq=2; ghi lỗi/DLT để xử lý sau | State không bị cập nhật sai, record có trace |
-| Durable reorder buffer | Lưu seq=2 vào buffer; xử lý sau seq=1 | Buffer bền vững, không leak, trạng thái cuối đúng |
-| Reconcile theo version | Tìm trạng thái nguồn/đích hợp lệ rồi cập nhật | Không bỏ qua business invariant; version monotonic |
-| Bỏ qua stale event có kiểm soát | Nếu event thực sự cũ so với state và có lý do được phép | Có audit/metric để phát hiện eventId lạ |
+| Strict reject/quarantine | Do not apply seq=2; record error/DLT for later handling | State not corrupted, record has trace |
+| Durable reorder buffer | Store seq=2 in buffer; process after seq=1 | Buffer durable, no leaks, final state right |
+| Version reconciliation | Look up valid source/target state and update | Business invariants preserved; monotonic versions |
+| Controlled stale-event skip | Only when event is genuinely older than state and allowed by reason | Audit/metric detects unknown `eventId` |
 
-Nếu sử dụng **retry tại head của cùng partition** cho seq=2, seq=1 đang đứng phía sau có thể không được đọc. Một test timeout trong trường hợp này **không tự chứng minh Kafka sai**: có thể chính error/retry policy đang gây deadlock logic.
+If using **head-of-partition retries** for seq=2, seq=1 sitting behind it may never be read. A test timing out in this case **does not prove Kafka is broken**: the error/retry policy itself may be causing a logical deadlock.
 
-**Tuyệt đối không đổi policy thành “cứ áp dụng message mới nhất”** nếu nghiệp vụ bắt buộc các bước được thực hiện theo thứ tự. Ví dụ, không thể đơn giản áp dụng CANCEL rồi RESERVE trong mô hình cần ghi nhận trừ/trả tồn kho tương ứng.
+**Never weaken the policy to “just apply the latest message”** when business rules require steps to execute in order. For instance, you cannot simply apply CANCEL and then RESERVE in a model that decrements and restores inventory accordingly.
 
-## 20. Ordering với event-driven Spring Modulith và `@ApplicationModuleTest`
+## 20. Ordering with Event-Driven Spring Modulith and `@ApplicationModuleTest`
 
-Không phải mọi luồng messaging đều đi qua Kafka. Một số module giao tiếp bằng **Spring application event** trong cùng process.
+Not every messaging flow travels over Kafka. Some modules communicate via **Spring application events** inside the same process.
 
-Ví dụ:
+Example:
 
-- `ordering` phát `OrderConfirmed`.
-- Listener của `inventory` hoặc một module liên quan nhận event và xử lý.
-- `Scenario.publish(...)` kích hoạt consumer trong bài test `@ApplicationModuleTest`.
-- `Scenario.stimulate(...)` gọi hành vi đặt hàng thật và chờ event phát ra.
+- `ordering` emits `OrderConfirmed`.
+- A listener in `inventory` or a related module receives and processes the event.
+- `Scenario.publish(...)` triggers the consumer in an `@ApplicationModuleTest`.
+- `Scenario.stimulate(...)` calls real ordering behavior and waits for emitted events.
 
-Một test module có thể xác nhận listener nhận đúng `orderId` và phát event kết quả, nhưng nó **không tự tái hiện** Kafka partition, offset, rebalance hoặc broker redelivery.
+A module test can verify that the listener receives the right `orderId` and emits outcome events, yet it **does not reproduce** Kafka partitions, offsets, rebalances, or broker redeliveries.
 
-Dùng `Scenario` khi muốn kiểm thử **hành vi application event ở ranh giới module**, dùng broker integration test khi muốn kiểm thử **transport ordering/duplicate**. Nếu message được externalize qua Spring Modulith, kiểm tra cả **đường externalization** theo cấu hình tương ứng; không mặc định Spring application event và Kafka message là cùng một bảo đảm giao hàng.
+Use `Scenario` to test **application event behavior at module boundaries**, and broker integration tests to test **transport ordering/duplicates**. If messages are externalized via Spring Modulith, test the **externalization path** under its configuration as well; never assume Spring application events and Kafka messages share identical delivery guarantees.
 
-### Không kiểm tra “thứ tự” bằng một bài test phát một event
+### Do Not Test “Ordering” with a Single-Event Test
 
-Một test chỉ gửi `RESERVE(1)` và assert reservation tồn tại chưa bao phủ ordering. Cần có **tối thiểu hai event có quan hệ thứ tự** và một assertion có thể phát hiện khi đảo thứ tự hoặc thiếu event.
+A test sending only `RESERVE(1)` and asserting a reservation exists does not cover ordering. You need **at least two ordered events** and an assertion that catches reversed order or missing events.
 
-## 21. Spring Modulith `verify()` vẫn cần, nhưng kiểm tra một câu hỏi khác
+## 21. Spring Modulith `verify()` Is Still Needed, Answering a Different Question
 
-Đây là test kiến trúc tĩnh:
+Here is the static architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -771,77 +771,77 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` giúp chặn:
+`ApplicationModules.verify()` prevents:
 
-- Tham chiếu tới package nội bộ của module khác.
-- Vòng phụ thuộc giữa application module.
-- Phụ thuộc ngoài `allowedDependencies` nếu có khai báo.
+- References to internal packages of other modules.
+- Dependency cycles across application modules.
+- Dependencies outside `allowedDependencies` if declared.
 
-Trong ví dụ, `inventory.internal.StockCommandKafkaListener` tham chiếu kiểu `messaging.StockCommand`, nên có cạnh phụ thuộc tĩnh **`inventory → messaging`**. Cạnh phải tuân thủ API module và luật phụ thuộc đã thiết kế.
+In the example, `inventory.internal.StockCommandKafkaListener` references `messaging.StockCommand`, creating a static dependency edge **`inventory → messaging`**. That edge must comply with module APIs and designed dependency rules.
 
-**`verify()` không kiểm tra record Kafka có cùng partition, consumer có xử lý duplicate hay transaction có commit hai lần.** Ngược lại, một broker integration test đạt cũng không chứng minh module không có vòng phụ thuộc tĩnh. Hai lớp test phải bổ sung cho nhau.
+**`verify()` does not check whether Kafka records share a partition, consumers deduplicate, or transactions commit twice.** Conversely, a passing broker integration test does not prove modules lack static dependency cycles. Both test layers complement each other.
 
-## 22. Kafka “exactly-once” không thay thế idempotency nghiệp vụ
+## 22. Kafka “Exactly-Once” Does Not Replace Business Idempotency
 
-Kafka có các cơ chế producer idempotence và transaction/exactly-once semantics **trong một số phạm vi Kafka-to-Kafka được cấu hình phù hợp**. Nhưng một consumer ứng dụng ghi vào RDBMS, gọi payment gateway hoặc cập nhật một API ngoài Kafka **không tự có exactly-once business effect** chỉ vì broker/producer được cấu hình transactional.
+Kafka has producer idempotence and transaction/exactly-once semantics **within certain properly configured Kafka-to-Kafka scopes**. However, an application consumer writing to an RDBMS, calling a payment gateway, or updating an external non-Kafka API **does not gain exactly-once business effects** merely because the broker/producer is configured transactionally.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Phạm vi | Điều có thể được bảo vệ | Điều còn phải thiết kế |
+| Scope | What Can Be Protected | What Still Must Be Designed |
 | --- | --- | --- |
-| Producer idempotence | Giảm rủi ro duplicate append từ retry của producer theo cơ chế Kafka | Event bị ứng dụng phát hai lần với logical ID khác |
-| Kafka transaction | Atomically xử lý một số thao tác Kafka theo cơ chế được hỗ trợ | Tác động ở RDBMS hoặc API ngoài Kafka |
-| Consumer offset commit | Ghi nhận tiến độ đọc partition | Tính nhất quán giữa offset và DB transaction |
-| Unique `processed_message(event_id)` | Chống áp dụng lại cùng event ID ở database | Business duplicate với event ID khác |
-| `last_sequence`/version | Chặn stale hoặc out-of-order theo aggregate | Cách khôi phục khi thiếu event và reordering |
+| Producer idempotence | Reduces duplicate appends from producer retries per Kafka mechanics | Application emitting the same event twice with different logical IDs |
+| Kafka transactions | Atomically processes supported Kafka operations | Effects in RDBMS or external non-Kafka APIs |
+| Consumer offset commits | Records partition reading progress | Consistency between offsets and DB transactions |
+| Unique `processed_message(event_id)` | Prevents re-applying the same event ID in the database | Business duplicates with different event IDs |
+| `last_sequence`/version | Blocks stale or out-of-order updates per aggregate | Recovery on missing events and reordering |
 
-**Không tuyên bố “exactly once” nếu chưa xác định phạm vi**: exactly-once record processing, database state transition, hay payment gateway charge là những bài toán khác nhau.
+**Never claim “exactly once” without defining scope**: exactly-once record processing, database state transitions, and payment gateway charges are different problems.
 
-Đối với luồng quan trọng, test **crash after commit, redelivery, concurrent consumers và replay** thường cung cấp bằng chứng sát nghiệp vụ hơn so với chỉ đếm Kafka records.
+For critical flows, testing **crash after commit, redelivery, concurrent consumers, and replay** provides evidence much closer to business reality than counting Kafka records alone.
 
-## 23. Các lỗi phổ biến khiến test xanh giả
+## 23. Common Mistakes That Cause False-Green Tests
 
-| Lỗi thiết kế test | Vì sao nguy hiểm | Cách sửa |
+| Test Design Flaw | Why Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra producer `send` được gọi hai lần | Không chứng minh offset/partition | Dùng consumer observer đọc broker thật |
-| Chỉ assert trạng thái cuối mà không biết hai message đã xử lý | Test có thể kết thúc trước duplicate | Có completion/audit signal và DB invariant |
-| Dùng `Thread.sleep(500)` sau gửi | Không chứng minh consumer đã hoàn tất | Awaitility/chờ điều kiện có deadline |
-| Dùng cùng `orderId` cho mọi test | Dữ liệu cũ hoặc test song song lẫn nhau | UUID mới, fixture cô lập |
-| Dùng consumer observer cùng group với app | Các consumer chia partition, có thể nhận nhầm | Group riêng cho observer |
-| Đếm `verify(mock).apply(times(2))` rồi coi đã idempotent | Mock không chứng minh DB chỉ áp dụng một lần | Dùng service thật và DB integration |
-| Dùng `Set` in-memory làm dedup production | Restart/multi-instance mất dấu vết | Database/store bền vững + unique constraint |
-| Bỏ qua cùng sequence nhưng eventId mới | Có thể che missing/corrupt message | Phân biệt stale, duplicate và contract violation |
-| Chờ retry seq=2 trong cùng partition khi seq=1 đứng sau | Có thể kẹt mãi | Quarantine/reorder/reconcile rõ ràng |
-| Dùng `@Disabled` hoặc skip broker tests ở CI | Mất quality gate | Bắt buộc chạy và xem báo cáo test |
-| Bắt exception rồi chỉ log | Offset/ack có thể được coi như xử lý thành công | Error handling theo policy, không nuốt lỗi |
+| Checking only that producer `send` was called twice | Proves nothing about offsets/partitions | Use observer consumer reading real broker |
+| Asserting final state without knowing both messages processed | Test may finish before duplicate arrives | Add completion/audit signals and DB invariants |
+| Using `Thread.sleep(500)` after send | Does not prove consumer finished | Awaitility / conditional waiting with deadline |
+| Reusing the same `orderId` across tests | Old data or parallel tests collide | Fresh UUIDs, isolated fixtures |
+| Sharing consumer group between observer and app | Consumers split partitions and steal records | Dedicated group for observer |
+| Counting `verify(mock).apply(times(2))` as proof of idempotency | Mock does not prove DB applied once | Real service and DB integration |
+| Using an in-memory `Set` for production deduplication | Restarts/multi-instance lose state | Durable database/store + unique constraint |
+| Ignoring same sequence with a new `eventId` | Can hide missing/corrupted messages | Distinguish stale, duplicate, and contract violations |
+| Retrying seq=2 forever in same partition when seq=1 is behind | Can deadlock indefinitely | Explicit quarantine/reorder/reconcile |
+| Marking `@Disabled` or skipping broker tests in CI | Loses quality gate | Enforce execution and inspect test reports |
+| Catching exceptions and only logging | Offsets/acks treat failed work as done | Policy-driven error handling, never swallow errors |
 
-**Một test đáng tin phải kiểm tra thứ mà một implementation sai thực sự làm test thất bại.** Nếu đổi consumer thành “áp dụng duplicate hai lần” mà test vẫn xanh, assertion chưa bảo vệ đúng invariant.
+**A reliable test must verify something a broken implementation actually breaks.** If you change the consumer to “apply duplicates twice” and the test stays green, your assertions do not protect the invariant.
 
-## 24. Test matrix cho ordering và duplicate
+## 24. Test Matrix for Ordering and Duplicates
 
-| Kịch bản | Loại test tốt nhất | Observable bắt buộc |
+| Scenario | Best Test Type | Mandatory Observable |
 | --- | --- | --- |
-| `RESERVE(1) → CANCEL(2)` đúng thứ tự | Unit state machine + DB integration | Trạng thái và sequence cuối đúng |
-| `CANCEL(2)` đến trước `RESERVE(1)` | Unit + error-path integration | Không có state sai; quarantine/reorder theo policy |
-| Thiếu sequence 2, nhận sequence 3 | Unit + recovery test | Gap được phát hiện, không âm thầm nhảy version |
-| Cùng eventId hai lần | Unit + DB integration | Một business effect hữu hiệu |
-| Duplicate sau khi sequence đã tiến | Unit + DB integration | Event cũ không đảo trạng thái mới |
-| Hai eventId cùng business intent | Domain integration | Unique business operation theo contract |
-| Cùng key qua Kafka | Broker producer test | Same partition, offset tăng theo kịch bản |
-| Consumer restart trước offset commit | Fault/rebalance test | Không nhân đôi tác động sau redelivery |
-| Hai consumer instance cạnh tranh | DB concurrency test | Unique constraint/version bảo vệ |
-| Producer đổi topic/partition strategy | Contract + broker integration | Giả định ordering vẫn đúng hoặc được cập nhật |
-| Event type liên module | `ApplicationModules.verify()` | Không vi phạm ranh giới package/module |
-| Pull request | CI required checks | Bài test quan trọng thật sự chạy và fail khi sai |
+| `RESERVE(1) → CANCEL(2)` in order | State machine unit + DB integration | Final state and sequence accurate |
+| `CANCEL(2)` arrives before `RESERVE(1)` | Unit + error-path integration | No invalid state; quarantine/reorder per policy |
+| Missing sequence 2, sequence 3 arrives | Unit + recovery test | Gap detected, version never silently jumps |
+| Same `eventId` twice | Unit + DB integration | One effective business change |
+| Duplicate after sequence advanced | Unit + DB integration | Old event does not revert newer state |
+| Two `eventId`s with same business intent | Domain integration | Unique business operation per contract |
+| Same key across Kafka | Broker producer test | Same partition, increasing offsets per scenario |
+| Consumer restarts before offset commit | Fault/rebalance test | No duplicated effect after redelivery |
+| Two competing consumer instances | DB concurrency test | Unique constraint/version protects consistency |
+| Producer changes topic/partition strategy | Contract + broker integration | Ordering assumptions still hold or updated |
+| Cross-module event types | `ApplicationModules.verify()` | No package/module boundary violations |
+| Pull request | CI required checks | Critical tests truly run and fail when wrong |
 
-Không nhất thiết mọi kịch bản phải dùng broker thật ở mỗi lần chạy. Unit test kiểm tra logic nhanh; integration test dùng Kafka/Testcontainers và database kiểm tra giả định hạ tầng. Những trường hợp crash/rebalance có thể được thực hiện ở một job integration chuyên sâu tùy mức độ rủi ro.
+Not every scenario requires a real broker on every run. Unit tests check logic fast; integration tests with Kafka/Testcontainers and databases verify infrastructure assumptions. Crash/rebalance scenarios can run in an intensive integration job depending on risk.
 
-## 25. Một pipeline CI bảo vệ cả kiến trúc lẫn message semantics
+## 25. A CI Pipeline Protecting Both Architecture and Message Semantics
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check thất bại"]
+    ARCH -->|"Fail"| BLOCK["Required check failed"]
     ARCH -->|"Pass"| UNIT["Unit tests: ordering + duplicate rules"]
     UNIT -->|"Fail"| BLOCK
     UNIT -->|"Pass"| CONTRACT["Event/schema contract tests"]
@@ -850,10 +850,10 @@ flowchart TD
     BROKER -->|"Fail"| BLOCK
     BROKER -->|"Pass"| DB["DB idempotency + recovery tests"]
     DB -->|"Fail"| BLOCK
-    DB -->|"Pass"| READY["Các required checks đạt"]
+    DB -->|"Pass"| READY["Required checks passed"]
 ```
 
-Lệnh build thông dụng:
+Common build commands:
 
 ```bash
 # Maven
@@ -865,115 +865,115 @@ Lệnh build thông dụng:
 ./gradlew check
 ```
 
-**Không nhầm `mvn verify` với `ApplicationModules.verify()`.** Phương thức Java chỉ chạy khi có bài JUnit hoặc bước build gọi nó; các integration test có hậu tố `*IT` có thể cần Maven Failsafe hoặc task Gradle riêng. CI phải kiểm tra **test report** để biết unit, architecture và broker/database tests thực sự được thực thi.
+**Do not confuse `mvn verify` with `ApplicationModules.verify()`.** The Java method only runs when a JUnit test or build step invokes it; integration tests suffixed `*IT` may require Maven Failsafe or a dedicated Gradle task. CI must check **test reports** to confirm unit, architecture, and broker/database tests actually executed.
 
-Broker integration cần Docker/Testcontainers hoặc broker test thích hợp, topic và group cô lập, readiness/assignment, serializer tương thích, Awaitility hoặc tín hiệu hoàn tất. Không nên để `@Disabled`, `skipTests`, `-x test`, `continue-on-error` hoặc ngoại lệ bị nuốt biến check đỏ thành xanh.
+Broker integration requires Docker/Testcontainers or an appropriate test broker, isolated topics and groups, readiness/assignment, compatible serializers, and Awaitility or completion signals. Never allow `@Disabled`, `skipTests`, `-x test`, `continue-on-error`, or swallowed exceptions to turn a red check green.
 
-### Kiểm tra trực tiếp hiệu lực quality gate
+### Directly Verifying Quality Gate Effectiveness
 
-Trong nhánh thử nghiệm, có thể cố tình:
+On a scratch test branch, you can intentionally:
 
-1. Sửa projector để **áp dụng lại duplicate**.
-2. Bỏ kiểm tra `expected sequence`.
-3. Sửa publisher dùng key ngẫu nhiên cho cùng `orderId`.
-4. Vô hiệu hóa xử lý một message theo thứ tự cần có.
+1. Modify the projector to **re-apply duplicates**.
+2. Remove the `expected sequence` check.
+3. Change the publisher to use random keys for the same `orderId`.
+4. Disable processing of one required ordered message.
 
-Mỗi thay đổi phải khiến **bài test tương ứng đỏ**. Hoàn nguyên các thay đổi thử nghiệm sau khi xác nhận. Đây là cách kiểm chứng rằng pipeline không chỉ chạy test mà còn phát hiện những lỗi nó được thiết kế để chặn.
+Each change must turn **the corresponding test red**. Revert the experimental changes once verified. That confirms the pipeline not only runs tests, but catches the bugs it was designed to block.
 
-## 26. Quy trình chẩn đoán khi trạng thái sai thứ tự
+## 26. Diagnostic Workflow When State Is Out of Order
 
-Khi một reservation bị mở lại sau khi hủy hoặc tồn kho bị trừ hai lần, truy vết theo các bước:
+When a reservation is reopened after cancellation or stock is decremented twice, trace step by step:
 
-1. **Event ở nguồn:** `eventId` và `sequence` có được cấp nhất quán theo `orderId` không?
-2. **Producer:** các event được gọi `send` theo thứ tự nào, key và topic có giống nhau không?
-3. **Broker:** chúng có nằm cùng partition không, offsets được lưu theo thứ tự nào?
-4. **Consumer:** listener có xử lý đồng bộ trong partition hay dispatch async ngoài thứ tự?
-5. **Retry/redelivery:** record có được nhận lại sau commit/ack failure hoặc restart không?
-6. **Database:** marker `processed_message` và business effect có cùng transaction không?
-7. **Version guard:** `lastSequence` có được kiểm tra với locking/optimistic version dưới concurrency không?
-8. **Error policy:** out-of-order bị reject, buffered hay replay? Có vòng retry gây kẹt không?
-9. **Test:** assertion có đợi đủ message và kiểm tra đúng `orderId`/`eventId` không?
-10. **CI:** test ordering/duplicate có thực sự chạy và thuộc required check không?
+1. **Source events:** are `eventId` and `sequence` assigned consistently per `orderId`?
+2. **Producer:** in what order were `send` calls made, and do keys and topics match?
+3. **Broker:** did they land on the same partition, and in what order were offsets stored?
+4. **Consumer:** does the listener process synchronously per partition or dispatch async out of order?
+5. **Retry/redelivery:** was a record redelivered after commit/ack failure or restart?
+6. **Database:** do the `processed_message` marker and business effect share the same transaction?
+7. **Version guard:** is `lastSequence` checked with locking/optimistic versioning under concurrency?
+8. **Error policy:** are out-of-order messages rejected, buffered, or replayed? Is a retry loop stuck?
+9. **Tests:** do assertions wait for enough messages and match the exact `orderId`/`eventId`?
+10. **CI:** do ordering/duplicate tests actually run and belong to required checks?
 
 ```mermaid
 flowchart TD
-    WRONG["Sai trạng thái / duplicate effect"] --> SOURCE{"Sequence và eventId ở nguồn đúng?"}
-    SOURCE -->|"Không"| FIXPUB["Sửa producer/outbox/version allocation"]
-    SOURCE -->|"Có"| PART{"Cùng Kafka partition và offset đúng?"}
-    PART -->|"Không"| KEY["Kiểm tra key, topic, partitions, multi-producer"]
-    PART -->|"Có"| APPLY{"Side effects được áp dụng đúng thứ tự?"}
-    APPLY -->|"Không"| EXEC["Kiểm tra async executor, transaction và sequence guard"]
-    APPLY -->|"Có"| DEDUP{"Duplicate có qua unique/idempotency?"}
-    DEDUP -->|"Không"| DB["Sửa processed_event + business transaction"]
-    DEDUP -->|"Có"| ASSERT["Kiểm tra test isolation, correlation và observable"]
+    WRONG["Wrong state / duplicate effect"] --> SOURCE{"Source sequence and eventId right?"}
+    SOURCE -->|"No"| FIXPUB["Fix producer/outbox/version allocation"]
+    SOURCE -->|"Yes"| PART{"Same Kafka partition and right offsets?"}
+    PART -->|"No"| KEY["Check key, topic, partitions, multi-producer"]
+    PART -->|"Yes"| APPLY{"Side effects applied in right order?"}
+    APPLY -->|"No"| EXEC["Check async executor, transaction, and sequence guard"]
+    APPLY -->|"Yes"| DEDUP{"Did duplicate pass unique/idempotency?"}
+    DEDUP -->|"No"| DB["Fix processed_event + business transaction"]
+    DEDUP -->|"Yes"| ASSERT["Check test isolation, correlation, and observable"]
 ```
 
-Không nên chỉ tăng timeout khi lỗi là **thiếu sequence** hoặc **unique constraint không bảo vệ**. Đợi lâu hơn không biến một transaction sai thành transaction đúng.
+Never just raise timeouts when the bug is a **missing sequence** or an **unprotected unique constraint**. Waiting longer does not turn a broken transaction into a valid one.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-**Câu 1.** Kafka lưu `RESERVE(1)` và `CANCEL(2)` trong cùng partition với offset lần lượt 100 và 101. Listener dispatch vào hai thread, CANCEL hoàn tất trước. Kafka đã vi phạm ordering chưa?
+**Question 1.** Kafka stores `RESERVE(1)` and `CANCEL(2)` in the same partition at offsets 100 and 101. The listener dispatches to two threads, and CANCEL finishes first. Did Kafka violate ordering?
 
-**Đáp án:** Không nhất thiết. Kafka giữ thứ tự record trong partition; ứng dụng đã tạo thứ tự hoàn tất khác bằng async processing. Cần sequence guard hoặc cơ chế xử lý tuần tự theo key.
+**Answer:** Not necessarily. Kafka preserved record order inside the partition; the application created a different completion order via async processing. A sequence guard or per-key sequential processing is needed.
 
-**Câu 2.** Cùng một `eventId` được giao lại sau khi DB commit nhưng trước khi consumer commit offset. Chỉ dựa vào Kafka đã bảo đảm không trừ tồn kho lần hai chưa?
+**Question 2.** The same `eventId` is redelivered after DB commit but before the consumer commits offsets. Does relying on Kafka alone prevent decrementing stock twice?
 
-**Đáp án:** Chưa. Consumer cần idempotency bền vững, ví dụ marker `eventId` và business effect trong cùng DB transaction với unique constraint.
+**Answer:** No. Consumers need durable idempotency, such as an `eventId` marker and business effect in the same DB transaction with a unique constraint.
 
-**Câu 3.** Hai event có cùng `orderId` nhưng `eventId` khác nhau. Có thể tự động coi chúng là duplicate không?
+**Question 3.** Two events share the same `orderId` but have different `eventId`s. Can they automatically be treated as duplicates?
 
-**Đáp án:** Không. Có thể là hai hành động hợp lệ (reserve/cancel). Phải dùng `sequence`/`action` và business idempotency rule để phân biệt.
+**Answer:** No. They may be two valid actions (reserve/cancel). Use `sequence`/`action` and business idempotency rules to distinguish them.
 
-**Câu 4.** `RESERVE(seq=1)` đã được xử lý; `CANCEL(seq=3)` tới. Nếu policy strict, nên làm gì?
+**Question 4.** `RESERVE(seq=1)` was processed; `CANCEL(seq=3)` arrives. Under a strict policy, what should happen?
 
-**Đáp án:** Phát hiện thiếu `sequence=2`, không âm thầm tăng version lên 3. Quarantine/reorder/reconcile theo chính sách đã xác định và có test.
+**Answer:** Detect missing `sequence=2` instead of silently jumping version to 3. Quarantine/reorder/reconcile per a defined and tested policy.
 
-**Câu 5.** Consumer retry mãi `CANCEL(seq=2)` trong khi `RESERVE(seq=1)` đứng phía sau cùng partition. Vì sao có thể kẹt?
+**Question 5.** A consumer endlessly retries `CANCEL(seq=2)` while `RESERVE(seq=1)` sits behind it in the same partition. Why can it get stuck?
 
-**Đáp án:** Consumer bị giữ tại record lỗi ở head nên không tiến tới record seq=1. Cần cơ chế quarantine/reorder không chặn vô hạn.
+**Answer:** The consumer is blocked at the failing record at the head and never advances to `seq=1`. A quarantine/reorder mechanism that does not block forever is needed.
 
-**Câu 6.** Unit test dùng `Mockito.verify(kafka).send(...)` đúng key. Đã chứng minh hai record được Kafka lưu đúng offset chưa?
+**Question 6.** A unit test uses `Mockito.verify(kafka).send(...)` with the right key. Has it proven two records were stored by Kafka at the right offsets?
 
-**Đáp án:** Chưa. Cần test producer-to-broker thật với consumer observer đọc cùng partition/offset.
+**Answer:** No. A real producer-to-broker test with a consumer observer reading partition/offsets is needed.
 
-**Câu 7.** Test gửi duplicate hai lần nhưng ngay lập tức thấy `reservationCount == 1` nên xanh. Điều gì còn thiếu?
+**Question 7.** A test sends a duplicate twice and passes immediately because `reservationCount == 1`. What is missing?
 
-**Đáp án:** Cần chứng minh consumer đã có cơ hội xử lý **cả hai lần**, hoặc dựa trên invariant/unique constraint và mốc hoàn tất quan sát được. Assert quá sớm có thể xanh giả.
+**Answer:** Proof that the consumer actually had a chance to process **both deliveries**, or durable invariants/unique constraints and observable completion milestones. Asserting too early can yield a false green.
 
-**Câu 8.** `processed_message` đánh dấu đã xử lý rồi commit trước khi stock update. Khi stock update lỗi, retry bỏ qua. Sai ở đâu?
+**Question 8.** `processed_message` marks processed and commits before the stock update runs. When the stock update fails, retries skip it. Where is the bug?
 
-**Đáp án:** Marker và business effect không atomic. Chúng cần cùng transaction hoặc cơ chế consistency phù hợp để không đánh dấu event hoàn tất khi tác động chưa thành công.
+**Answer:** Marker and business effect are not atomic. They need the same transaction or an appropriate consistency mechanism so an event is never marked complete before its effect succeeds.
 
-**Câu 9.** `ApplicationModules.verify()` đạt nhưng duplicate tạo hai payment charges. Có mâu thuẫn không?
+**Question 9.** `ApplicationModules.verify()` passes, yet duplicates cause two payment charges. Is there a contradiction?
 
-**Đáp án:** Không. `verify()` chỉ kiểm chứng phụ thuộc tĩnh, không kiểm tra delivery/idempotency hoặc external side effect.
+**Answer:** No. `verify()` checks static dependencies, not delivery/idempotency or external side effects.
 
-**Câu 10.** Consumer group có nhiều partition. Có thứ tự toàn cục giữa event của hai orderId khác nhau không?
+**Question 10.** A consumer group reads multiple partitions. Is there global ordering across events of two different `orderId`s?
 
-**Đáp án:** Không. Có thứ tự offset trong từng partition, không mặc nhiên có thứ tự toàn cục trên toàn bộ topic.
+**Answer:** No. Offset ordering exists within each partition, not globally across the entire topic by default.
 
-**Câu 11.** Cùng `eventId` xuất hiện với hai payload khác nhau. Có nên âm thầm bỏ message thứ hai?
+**Question 11.** The same `eventId` arrives with two different payloads. Should the second message silently be dropped?
 
-**Đáp án:** Không nên mặc định như vậy. Đây có thể là lỗi contract hoặc reuse ID; cần policy xác minh payload hash/đối chiếu và cảnh báo.
+**Answer:** Do not assume so. It may be a contract bug or ID reuse; define a policy verifying payload hashes/comparisons and alerting.
 
-**Câu 12.** Project có tên test `StockKafkaIT` nhưng `mvn test` vẫn xanh dù không thấy report. Có nên kết luận broker test đã qua?
+**Question 12.** A project has a test named `StockKafkaIT`, and `mvn test` passes with no report for it. Should you conclude the broker test passed?
 
-**Đáp án:** Không. Kiểm tra Maven Failsafe/Surefire hoặc cấu hình runner; test `*IT` có thể không thuộc mẫu Surefire mặc định.
+**Answer:** No. Check Maven Failsafe/Surefire or runner configuration; `*IT` tests may not match Surefire's default pattern.
 
-## 28. Checklist trước khi merge thay đổi liên quan ordering/duplicate
+## 28. Pre-Merge Checklist for Ordering/Duplicate Changes
 
-- **Ordering domain:** mọi aggregate quan trọng có cơ chế cấp `sequence`/version nhất quán.
-- **Transport:** key/topic/partitioner và consumer concurrency phản ánh giả định về thứ tự.
-- **Out-of-order:** xác định policy reject, buffer hoặc reconcile; tránh retry kẹt head của partition.
-- **Duplicate:** cùng `eventId` được nhận diện dù redelivery, restart hoặc replay.
-- **Business idempotency:** không chỉ dedup event ID mà còn bảo vệ invariant nghiệp vụ cần thiết.
-- **Atomicity:** marker đã xử lý và business effect có transaction/locking phù hợp.
-- **Source contract:** phân biệt `eventId`, `orderId`, `sequence`; không tái sinh eventId khi retry cùng event.
-- **Unit tests:** ca đúng thứ tự, đảo thứ tự, gap, duplicate trước/sau event mới.
-- **Broker tests:** kiểm tra same key/partition/offset, listener delivery và async state.
-- **Database tests:** duplicate/restart/concurrent consumers không tạo side effect lặp.
-- **Kiến trúc:** `ApplicationModules.verify()` bảo vệ ranh giới API và dependency.
-- **Module tests:** `@ApplicationModuleTest` và `Scenario` bảo vệ interaction trong Spring context.
-- **CI:** test quan trọng thực sự chạy, báo lỗi rõ và thuộc required checks.
+- **Domain ordering:** every critical aggregate has consistent `sequence`/version assignment.
+- **Transport:** keys/topics/partitioners and consumer concurrency reflect ordering assumptions.
+- **Out-of-order:** reject, buffer, or reconcile policies are explicit; avoid head-of-partition retry deadlocks.
+- **Duplicates:** the same `eventId` is recognized across redeliveries, restarts, and replays.
+- **Business idempotency:** beyond `eventId` deduplication, critical business invariants are protected.
+- **Atomicity:** processed markers and business effects use appropriate transactions/locking.
+- **Source contract:** distinguish `eventId`, `orderId`, `sequence`; never regenerate `eventId` when retrying the same event.
+- **Unit tests:** cover in-order, out-of-order, gaps, and duplicates before/after newer events.
+- **Broker tests:** check same key/partition/offset, listener delivery, and async state.
+- **Database tests:** duplicates/restarts/concurrent consumers produce no repeated side effects.
+- **Architecture:** `ApplicationModules.verify()` protects API boundaries and dependencies.
+- **Module tests:** `@ApplicationModuleTest` and `Scenario` protect interactions inside the Spring context.
+- **CI:** critical tests genuinely execute, report failures clearly, and belong to required checks.
 
-**Ghi nhớ:** Kafka có thứ tự record **trong từng partition**, không bảo đảm toàn bộ tác động nghiệp vụ luôn đúng thứ tự hoặc không bị xử lý lại. Hãy thiết kế **key theo aggregate, sequence cho phiên bản hành động, eventId cho dedup và invariant bền vững tại database/use case**. Kiểm chứng ở nhiều tầng—unit, `@ApplicationModuleTest`, broker/database integration và `ApplicationModules.verify()`—để giữ cả ranh giới Spring Modulith lẫn ý nghĩa nghiệp vụ của mỗi message trong CI.
+**Key takeaway:** Kafka orders records **within each partition**, without guaranteeing all business effects complete in order or without redelivery. Design **per-aggregate keys, action-version sequences, `eventId`s for deduplication, and durable database/use-case invariants**. Verify across layers—unit tests, `@ApplicationModuleTest`, broker/database integration, and `ApplicationModules.verify()`—to preserve both Spring Modulith boundaries and the business semantics of every message in CI.

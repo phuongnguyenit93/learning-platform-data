@@ -1,120 +1,120 @@
-# Login CSRF và ràng buộc hành động đăng nhập
+# Login CSRF and Binding the Login Action
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi nhắc đến **Cross-Site Request Forgery (CSRF)**, ví dụ thường gặp là một trang ngoài cố khiến browser của người dùng đã đăng nhập thực hiện thao tác chuyển tiền hoặc đổi mật khẩu. Tuy nhiên, **đăng nhập cũng là hành động thay đổi trạng thái xác thực**. Ngay cả trước khi người dùng được xác thực, một yêu cầu **POST /login** thiếu ràng buộc có thể tạo ra phiên **không phải phiên mà người dùng chủ ý chọn**. Đây là tình huống **login CSRF**.
+When mentioning **Cross-Site Request Forgery (CSRF)**, a common example is an external site trying to trick an already logged-in user's browser into transferring funds or changing a password. However, **logging in is also an action that changes authentication state**. Even before a user is authenticated, an unbound **POST /login** request can create a session **that is not the session the user intended to choose**. This is the **login CSRF** scenario.
 
-Bài thuộc chương **Đăng nhập và đăng xuất** của module **SPRING_SECURITY_HTTP_PROTECTION**: áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security — từ CSRF, CORS, security headers, CSP, HSTS, HTTP firewall đến session protection — trên cả **Servlet/Spring MVC** và **Reactive/Spring WebFlux**.
+This lesson belongs to the **Login and Logout** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module: applying HTTP and browser defense layers in Spring Security — from CSRF, CORS, security headers, CSP, HSTS, HTTP firewall to session protection — across both **Servlet/Spring MVC** and **Reactive/Spring WebFlux**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **login CSRF** là gì, vì sao nó khác với CSRF trên một request nghiệp vụ đã đăng nhập và khác với **session fixation**.
-2. Mô tả một kịch bản browser bị đưa vào **tài khoản mà attacker kiểm soát** và hậu quả về quyền riêng tư, ghi dữ liệu, nhầm danh tính.
-3. Thiết kế luồng **GET trang đăng nhập → cấp CSRF token trước xác thực → POST /login kèm token → xác thực → tạo/đổi session → redirect an toàn**.
-4. Hiểu rõ **permitAll không đồng nghĩa bỏ CSRF**, **SameSite/CORS không thay thế CSRF** và những giới hạn của **Origin/Referer/Fetch Metadata**.
-5. Cấu hình **Spring Security 6.x** với **HttpSecurity** và **ServerHttpSecurity**, bảo vệ form login, custom login và SPA login.
-6. Ràng buộc đăng nhập liên kết **OAuth2/OIDC** bằng **state, PKCE, nonce, redirect URI và kiểm tra issuer/audience** theo đúng vai trò từng cơ chế.
-7. Kiểm thử request thiếu/sai token, login thành công, session fixation, logout, OAuth callback lỗi và lỗi proxy/cookie trong môi trường thực tế.
+1. Explain what **login CSRF** is, why it differs from CSRF on an already-authenticated business request, and how it differs from **session fixation**.
+2. Describe a scenario where a browser is logged into an **attacker-controlled account** and its consequences for privacy, data writing, and identity confusion.
+3. Design the flow **GET login page → issue pre-authentication CSRF token → POST /login with token → authenticate → create/rotate session → safe redirect**.
+4. Understand clearly that **permitAll does not mean disabling CSRF**, **SameSite/CORS do not replace CSRF**, and recognize the limitations of **Origin/Referer/Fetch Metadata**.
+5. Configure **Spring Security 6.x** with **HttpSecurity** and **ServerHttpSecurity**, protecting form login, custom login, and SPA login.
+6. Bind **OAuth2/OIDC** federated login using **state, PKCE, nonce, redirect URI, and issuer/audience validation** according to each mechanism's role.
+7. Test missing/invalid token requests, successful login, session fixation, logout, OAuth callback errors, and proxy/cookie issues in real environments.
 
-## 1. Login CSRF là gì?
+## 1. What Is Login CSRF?
 
-**Login CSRF** là một dạng CSRF nhằm **tạo hoặc thay đổi trạng thái đăng nhập của browser** mà người dùng không chủ ý phê chuẩn. Khác với các ví dụ CSRF truyền thống, nạn nhân **không nhất thiết phải đăng nhập trước**.
+**Login CSRF** is a form of CSRF aimed at **creating or changing a browser's login state** without the user's intentional approval. Unlike traditional CSRF examples, the victim **does not necessarily need to be logged in beforehand**.
 
-Ví dụ điển hình: kẻ tấn công có một tài khoản hợp lệ tại ứng dụng và tìm cách khiến browser của nạn nhân gửi yêu cầu đăng nhập **bằng tài khoản của chính kẻ tấn công**. Nếu ứng dụng chấp nhận POST login từ trang ngoài mà không có cơ chế chống CSRF thích hợp, browser nạn nhân có thể kết thúc với session thuộc về tài khoản attacker.
+Typical example: an attacker has a valid account on the application and tries to trick the victim's browser into sending a login request **using the attacker's own account**. If the application accepts a POST login from an external site without an appropriate CSRF defense mechanism, the victim's browser may end up with a session belonging to the attacker's account.
 
-### 1.1. Kịch bản có thể xảy ra
+### 1.1. A Possible Scenario
 
-Giả sử:
+Suppose:
 
 ~~~text
-Ứng dụng:          https://shop.example.com
-Website ngoài:     https://outside.test
-Tài khoản attacker: attacker-account
-Tài khoản nạn nhân: victim-account (hoặc nạn nhân chưa đăng nhập)
+Application:      https://shop.example.com
+External website: https://outside.test
+Attacker account: attacker-account
+Victim account:   victim-account (or victim is not logged in)
 ~~~
 
-Một chuỗi diễn biến:
+A sequence of events:
 
-1. Attacker có credential hợp lệ của **attacker-account** tại shop.example.com.
-2. Nạn nhân truy cập website outside.test.
-3. Website ngoài kích hoạt một biểu mẫu **POST /login** chứa credential của attacker-account.
-4. Nếu endpoint không kiểm tra nguồn/CSRF và browser tiếp nhận cookie phiên được trả về, trạng thái đăng nhập ở shop.example.com có thể đổi sang **attacker-account**.
-5. Nạn nhân quay lại shop.example.com, thấy giao diện đang đăng nhập nhưng **không nhận ra tài khoản không phải của mình**.
-6. Nạn nhân thực hiện hành động như thêm địa chỉ, lưu số điện thoại, tải lên tài liệu, ghi nội dung nháp hoặc lưu thông tin giao dịch **vào tài khoản attacker-account**.
-7. Attacker đăng nhập lại bằng tài khoản của mình và có thể đọc những dữ liệu đã bị ghi vào tài khoản đó, tùy chức năng và phân quyền ứng dụng.
+1. The attacker has valid credentials for **attacker-account** on shop.example.com.
+2. The victim visits the website outside.test.
+3. The external website triggers a **POST /login** form containing the credentials for attacker-account.
+4. If the endpoint does not validate origin/CSRF and the browser accepts the returned session cookie, the login state on shop.example.com may switch to **attacker-account**.
+5. The victim returns to shop.example.com, sees the UI showing as logged in, and **does not realize the account is not theirs**.
+6. The victim performs actions such as adding an address, saving a phone number, uploading documents, writing draft content, or saving transaction details **into attacker-account**.
+7. The attacker logs back into their own account and can read the data written into that account, depending on application features and permissions.
 
-Đây là **một kịch bản minh họa để phân tích phòng vệ**. Khả năng thành công phụ thuộc vào endpoint, session/cookie policy, bối cảnh browser và các lớp kiểm tra khác. Không phải mọi browser và ứng dụng có cùng hành vi Set-Cookie/điều hướng.
+This is **an illustrative scenario for defense analysis**. Feasibility depends on the endpoint, session/cookie policy, browser context, and other validation layers. Not all browsers and applications behave identically regarding Set-Cookie/navigation.
 
-### 1.2. Điều gì khiến tình huống này nguy hiểm?
+### 1.2. What Makes This Situation Dangerous?
 
-Attacker **không cần biết mật khẩu của nạn nhân**. Mục tiêu có thể là:
+The attacker **does not need to know the victim's password**. The goal may be:
 
-- Gây **nhầm lẫn danh tính**: người dùng tưởng đang làm việc trong tài khoản của mình.
-- Khiến người dùng vô tình nhập dữ liệu riêng tư vào **tài khoản attacker kiểm soát**.
-- Trộn dữ liệu hoặc trạng thái ứng dụng như lịch sử tìm kiếm, cấu hình, giỏ hàng, địa chỉ, tệp tải lên.
-- Gây vấn đề liên kết tài khoản, đăng nhập liên kết hoặc liên kết một định danh bên ngoài vào tài khoản không mong muốn nếu flow thiếu ràng buộc.
-- Làm hỏng các giả định về **ý định của user**: “browser đã có session” không chứng minh người dùng đã chọn danh tính trong session đó.
+- Causing **identity confusion**: the user believes they are working inside their own account.
+- Tricking the user into inadvertently entering private data into an **attacker-controlled account**.
+- Mixing data or application state such as search history, settings, shopping cart, addresses, or uploaded files.
+- Causing account-linking, federated login, or binding an external identity to an unintended account if the flow lacks proper binding.
+- Breaking assumptions about **user intent**: "the browser already has a session" does not prove the user chose the identity in that session.
 
-Đây không đơn thuần là lỗi giao diện hiển thị tên sai; đó là việc **trạng thái bảo mật được thay đổi qua một yêu cầu không được ràng buộc với luồng hợp lệ**.
+This is not merely a UI bug displaying the wrong name; it is a **security state transition performed through a request not bound to a valid flow**.
 
-### 1.3. Sơ đồ sequence
+### 1.3. Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Attacker tại outside.test
-    participant B as Browser nạn nhân
-    participant S as Ứng dụng shop.example.com
-    A->>B: Trang ngoài dẫn tới form POST /login
-    B->>S: POST /login với credential của attacker
-    Note over B,S: Chỉ thành công nếu thiếu các kiểm tra cần thiết
-    S->>S: Xác thực attacker-account
-    S-->>B: Set-Cookie/session cho attacker-account
-    B->>S: User mở trang và nhập dữ liệu riêng tư
-    S->>S: Lưu dữ liệu vào attacker-account
-    Note over A,S: Attacker có thể xem dữ liệu của tài khoản mình
+    participant A as Attacker at outside.test
+    participant B as Victim Browser
+    participant S as Application shop.example.com
+    A->>B: External page leads to form POST /login
+    B->>S: POST /login with attacker credentials
+    Note over B,S: Only succeeds if required checks are missing
+    S->>S: Authenticate attacker-account
+    S-->>B: Set-Cookie/session for attacker-account
+    B->>S: User opens site and enters private data
+    S->>S: Save data to attacker-account
+    Note over A,S: Attacker can view data in their own account
 ~~~
 
-Điểm cần bảo vệ là **liên kết giữa browser, luồng đăng nhập đã được khởi tạo hợp lệ và danh tính kết quả**.
+What needs to be protected is **the binding between the browser, a legitimately initiated login flow, and the resulting identity**.
 
-## 2. Phân biệt login CSRF với các lỗi gần giống
+## 2. Distinguishing Login CSRF from Similar Vulnerabilities
 
-| Mối nguy | Attacker kiểm soát hoặc tác động gì? | Hậu quả đặc trưng | Phòng vệ chính |
+| Threat | What does the attacker control or influence? | Typical consequence | Primary defenses |
 | --- | --- | --- | --- |
-| **Login CSRF** | Browser bị kích hoạt login không chủ ý; có thể dùng credential của attacker. | Nạn nhân nhận session của tài khoản không mong muốn. | CSRF token trước login; ràng buộc flow; kiểm tra nguồn bổ sung; OAuth state. |
-| **CSRF nghiệp vụ** | Browser đã có session, attacker kích hoạt POST/PUT/PATCH/DELETE. | Thao tác trái ý user trên tài khoản đang xác thực. | CSRF token, phân quyền, SameSite bổ trợ, đúng HTTP method. |
-| **Session fixation** | Attacker khiến browser sử dụng session ID đã biết hoặc được lựa chọn trước, rồi nạn nhân đăng nhập. | Attacker có thể lợi dụng ID còn hiệu lực sau khi user xác thực. | Rotate/change session ID khi auth, bảo vệ cookie/session store. |
-| **Session hijacking** | Attacker đánh cắp session ID/token hợp lệ của nạn nhân. | Sử dụng trực tiếp phiên của nạn nhân. | HTTPS, Secure/HttpOnly, session revocation, giảm XSS, phát hiện rủi ro. |
-| **Credential stuffing** | Attacker thử username/password đã lộ trên login endpoint. | Đăng nhập trực tiếp bằng credential của user. | Rate limiting, MFA, bảo vệ credential và phát hiện abuse. |
-| **Login phishing** | User bị dẫn đến trang đăng nhập giả. | Lộ mật khẩu/token hoặc bị lừa xác nhận đăng nhập. | Kiểm soát origin, UX tin cậy, phishing-resistant MFA. |
-| **OAuth login CSRF** | Authorization response/callback bị tráo hoặc không khớp request của browser. | Liên kết hoặc đăng nhập sai tài khoản. | state được ràng buộc với authorization request; kiểm tra callback; PKCE/nonce phù hợp. |
-| **Open redirect sau login** | Attacker điều khiển URL chuyển hướng sau login. | Phishing hoặc làm lộ dữ liệu qua URL, mất kiểm soát luồng. | Allowlist redirect, chỉ dùng path nội bộ đã kiểm tra. |
+| **Login CSRF** | Browser is triggered into an unintended login; may use attacker's credentials. | Victim receives a session for an unintended account. | Pre-login CSRF token; flow binding; additional origin checks; OAuth state. |
+| **Business CSRF** | Browser already has a session; attacker triggers POST/PUT/PATCH/DELETE. | Unintended operation on the authenticated account. | CSRF token, authorization, SameSite as defense-in-depth, proper HTTP methods. |
+| **Session fixation** | Attacker forces browser to use a known or pre-selected session ID, then victim logs in. | Attacker can leverage the still-valid ID after the user authenticates. | Rotate/change session ID upon auth, protect cookie/session store. |
+| **Session hijacking** | Attacker steals the victim's valid session ID/token. | Direct use of the victim's session. | HTTPS, Secure/HttpOnly, session revocation, XSS mitigation, risk detection. |
+| **Credential stuffing** | Attacker tries leaked username/password pairs against the login endpoint. | Direct login using the user's credentials. | Rate limiting, MFA, credential protection, and abuse detection. |
+| **Login phishing** | User is lured to a fake login page. | Exposed password/token or tricked into confirming login. | Origin checks, trusted UX, phishing-resistant MFA. |
+| **OAuth login CSRF** | Authorization response/callback is swapped or does not match the browser's request. | Linking or logging into the wrong account. | state bound to authorization request; callback validation; appropriate PKCE/nonce. |
+| **Post-login open redirect** | Attacker controls the redirect URL after login. | Phishing or data leakage via URL, loss of flow control. | Redirect allowlist, only use validated internal paths. |
 
-Các lỗi có thể **xuất hiện đồng thời**, nhưng một giải pháp cho lỗi này không nhất thiết chặn lỗi khác. Ví dụ **đổi session ID sau login** giúp chống fixation nhưng không tự phát hiện việc browser đăng nhập vào tài khoản của attacker.
+These issues can **occur simultaneously**, and fixing one does not automatically block the others. For example, **rotating the session ID after login** prevents fixation but does not detect that the browser logged into the attacker's account.
 
-### 2.1. Login CSRF không cần “đánh cắp cookie”
+### 2.1. Login CSRF Does Not Need to "Steal Cookies"
 
-Ở login CSRF, attacker thường muốn **browser của nạn nhân tự nhận session cho tài khoản attacker**, thay vì lấy session ID hiện tại của nạn nhân. Vì vậy chỉ thêm HttpOnly vào cookie không giải quyết nguyên nhân.
+In login CSRF, the attacker typically wants **the victim's browser to receive a session for the attacker's account**, rather than stealing the victim's current session ID. Therefore, simply adding HttpOnly to the cookie does not solve the root cause.
 
-### 2.2. Session fixation không phải login CSRF
+### 2.2. Session Fixation Is Not Login CSRF
 
-Một ứng dụng có thể đổi session ID khi đăng nhập nhưng vẫn xử lý một POST /login không có CSRF token. Khi đó:
+An application may rotate the session ID upon login while still processing a POST /login without a CSRF token. In that case:
 
 ~~~text
-Browser bị ép POST /login bằng credential của attacker
-   → server xác thực attacker-account
-   → server tạo/đổi session ID rất an toàn
-   → browser vẫn đăng nhập sai tài khoản
+Browser is forced to POST /login with attacker's credentials
+   → server authenticates attacker-account
+   → server creates/rotates session ID very securely
+   → browser is still logged into the wrong account
 ~~~
 
-Session ID đã được bảo vệ trước fixation, nhưng **ý định chọn danh tính vẫn không được xác minh**.
+The session ID is protected against fixation, yet **the user's intent in choosing the identity remains unverified**.
 
-Ngược lại, CSRF token hợp lệ ở login không bảo đảm server đã rotate session ID. Phải thiết kế **cả hai**.
+Conversely, a valid CSRF token at login does not guarantee the server rotated the session ID. **Both** must be designed properly.
 
-## 3. Vì sao một form HTML bên ngoài có thể gửi login request?
+## 3. Why Can an External HTML Form Send a Login Request?
 
-**Same-Origin Policy (SOP)** hạn chế JavaScript của một origin đọc DOM/response của origin khác. Nhưng SOP không ngăn mọi **điều hướng, biểu mẫu HTML và tài nguyên nhúng** tạo request cross-origin.
+The **Same-Origin Policy (SOP)** restricts JavaScript from one origin from reading the DOM/response of another origin. However, SOP does not prevent all **navigations, HTML forms, and embedded resources** from making cross-origin requests.
 
-Ví dụ cấu trúc biểu mẫu sau minh họa một **mẫu request có rủi ro** nếu login endpoint không có CSRF protection:
+The following form structure illustrates a **risky request pattern** if the login endpoint lacks CSRF protection:
 
 ~~~html
 <form action="https://shop.example.com/login" method="post">
@@ -124,37 +124,37 @@ Ví dụ cấu trúc biểu mẫu sau minh họa một **mẫu request có rủi
 </form>
 ~~~
 
-Một form POST thông thường có thể dùng **application/x-www-form-urlencoded**, thuộc các loại request có thể được gửi mà **không cần CORS preflight**. Trình duyệt có thể đưa response vào một lần điều hướng. Website ngoài không cần được CORS cho phép đọc response để một hành động server-side đã xảy ra.
+A standard POST form can use **application/x-www-form-urlencoded**, which belongs to the class of requests that can be sent **without a CORS preflight**. The browser can send the response to a navigation. The external website does not need CORS permission to read the response for a server-side action to have already occurred.
 
-Trong môi trường thực tế, attacker không nhất thiết kiểm soát mật khẩu nạn nhân: họ có thể sử dụng credential của **tài khoản họ sở hữu** khi đánh giá login CSRF.
+In real-world scenarios, the attacker does not necessarily control the victim's password: they can use credentials of **an account they own** when exploiting login CSRF.
 
-### 3.1. CORS không phải cơ chế bảo vệ login
+### 3.1. CORS Is Not a Login Protection Mechanism
 
-CORS trả lời: **mã JavaScript thuộc origin nào được browser cho phép đọc response cross-origin và thực hiện các request thuộc phạm vi CORS?**
+CORS answers: **JavaScript from which origin is allowed by the browser to read cross-origin responses and make CORS-scoped requests?**
 
-Nó **không** trả lời: “Đây có phải login mà user chủ ý thực hiện không?”
+It does **not** answer: "Is this a login intentionally initiated by the user?"
 
-Một browser có thể gửi một form không preflight, server có thể nhận và xử lý POST, rồi website ngoài vẫn không đọc được response vì SOP/CORS. **Hành động thay đổi trạng thái đã có thể hoàn tất trước bước quyết định quyền đọc**.
+A browser can submit a non-preflighted form, the server can receive and process the POST, and the external website still cannot read the response due to SOP/CORS. **The state-changing action may already be complete before the read-permission decision occurs**.
 
-Không khắc phục login CSRF chỉ bằng:
+Login CSRF is not fixed simply by returning:
 
 ~~~http
 Access-Control-Allow-Origin: https://shop.example.com
 ~~~
 
-Header trên có thể là một phần chính sách CORS, nhưng **không ràng buộc yêu cầu login với một session/luồng đã được trang login chính thức khởi tạo**.
+The header above may be part of a CORS policy, but it **does not bind the login request to a session/flow initiated by the official login page**.
 
-### 3.2. SameSite và cookie ở giai đoạn login
+### 3.2. SameSite and Cookies During the Login Phase
 
-Cookie SameSite=Strict/Lax có thể làm giảm việc **cookie hiện có** được gửi trong nhiều request cross-site. Tuy nhiên login CSRF có điểm đặc biệt: request login **có thể dẫn tới việc server tạo hoặc thay đổi cookie phiên mới**, nên không thể dùng câu “cookie phiên cũ không được gửi” để kết luận an toàn.
+SameSite=Strict/Lax cookies can reduce whether **existing cookies** are sent on many cross-site requests. However, login CSRF has a distinct trait: the login request **can cause the server to create or replace a new session cookie**, so you cannot conclude safety just by saying "the old session cookie is not sent."
 
-Tùy loại điều hướng, xử lý Set-Cookie, chính sách third-party cookies và browser, kết quả có thể khác nhau. Với callback đăng nhập qua IdP, **top-level navigation GET** còn có thể mang cookie SameSite=Lax. Các chính sách cookie cũng thay đổi theo phiên bản browser.
+Depending on the navigation type, Set-Cookie handling, third-party cookie policies, and browser behavior, outcomes can vary. For IdP login callbacks, a **top-level navigation GET** may still carry SameSite=Lax cookies. Cookie policies also change across browser versions.
 
-**Kết luận thiết kế:** SameSite là lớp bổ trợ, không thay **CSRF token/state và kiểm tra luồng**.
+**Design takeaway:** SameSite is a defense-in-depth layer, not a replacement for **CSRF token/state and flow verification**.
 
-### 3.3. Request Content-Type và custom header
+### 3.3. Request Content-Type and Custom Headers
 
-Với một SPA login tự xây dựng, mã frontend có thể dùng JSON:
+For a custom-built SPA login, frontend code might use JSON:
 
 ~~~javascript
 await fetch("https://shop.example.com/login", {
@@ -169,138 +169,138 @@ await fetch("https://shop.example.com/login", {
 });
 ~~~
 
-**Cảnh báo:** Bộ lọc form login mặc định của Spring Security thường mong đợi **form parameters username/password**, không tự đọc JSON body theo mẫu trên. Nếu muốn JSON login, ứng dụng phải xây dựng cơ chế authentication thích hợp và giữ CSRF/điều kiện session tương ứng.
+**Warning:** Spring Security's default form login filter expects **username/password form parameters**, and does not automatically parse a JSON body as shown above. If you want JSON login, the application must build an appropriate authentication mechanism and preserve corresponding CSRF/session constraints.
 
-Việc application/json thường kích hoạt **CORS preflight** khi fetch cross-origin không phải bằng chứng login đã được ràng buộc. Các endpoint có thể vẫn chấp nhận form POST, hoặc có những request không phải Fetch/XHR.
+The fact that application/json typically triggers a **CORS preflight** on cross-origin fetch is not proof that login is bound. Endpoints might still accept form POSTs, or there may be non-Fetch/XHR requests.
 
-## 4. Nguyên tắc đúng: login là một chuyển đổi trạng thái nhạy cảm
+## 4. The Right Principle: Login Is a Sensitive State Transition
 
-Một luồng form login dùng cookie/session nên được xem là **state transition**:
+A cookie/session-based form login flow should be treated as a **state transition**:
 
 ~~~text
-Trước login:
+Before login:
   Anonymous session / request context
   ↓
 GET /login:
-  Hiển thị form hợp lệ, browser nhận CSRF token do server cấp
+  Display valid form, browser receives server-issued CSRF token
   ↓
 POST /login:
-  Browser gửi credential + CSRF token của luồng hợp lệ
+  Browser submits credentials + CSRF token from the valid flow
   ↓
 Spring Security:
-  Validate CSRF → xác thực credential → xử lý session fixation
+  Validate CSRF → authenticate credentials → handle session fixation
   ↓
-Sau login:
-  Session gắn với principal đúng; CSRF token thay đổi/tái cấp khi phù hợp
+After login:
+  Session bound to the right principal; CSRF token rotated/re-issued as appropriate
   ↓
 Browser:
-  Kiểm tra user hiện tại và tiếp tục tới đích được kiểm soát
+  Verify current user and proceed to controlled destination
 ~~~
 
-Điều quan trọng là **CSRF token cần sẵn sàng trước khi người dùng đăng nhập**. Cơ chế cấp CSRF token không nên yêu cầu người dùng đã xác thực, bởi mục đích của nó là bảo vệ chính yêu cầu đăng nhập ban đầu.
+Crucially, **the CSRF token must be available before the user logs in**. The mechanism for issuing the CSRF token must not require an already-authenticated user, because its purpose is to protect the initial login request itself.
 
-### 4.1. GET /login và POST /login có nhiệm vụ khác nhau
+### 4.1. GET /login and POST /login Have Different Responsibilities
 
-| Endpoint | Mục đích | Phòng vệ quan trọng |
+| Endpoint | Purpose | Critical defenses |
 | --- | --- | --- |
-| **GET /login** | Hiển thị form/login UI, nhận token hoặc điều hướng bắt đầu flow. | Response an toàn, CSP, anti-clickjacking, HTTPS, không để dữ liệu nhạy cảm trong URL. |
-| **POST /login** | Xác thực credential và thay đổi session/principal. | **CSRF token**, kiểm tra credential, session fixation protection, rate limiting, redirect hợp lệ. |
-| **GET /login?error** | Hiển thị trạng thái lỗi an toàn. | Không phản chiếu input chưa escape, không lộ dữ liệu nhạy cảm. |
-| **POST /logout** | Vô hiệu hóa session/credential theo chính sách. | CSRF token, invalidate session, xóa cookie đúng phạm vi. |
-| **OAuth2 authorization callback** | Kết thúc flow đăng nhập liên kết. | **state** và các kiểm tra giao thức, không suy ra chỉ từ HTTP method. |
+| **GET /login** | Display login form/UI, obtain token or initiate flow navigation. | Secure response, CSP, anti-clickjacking, HTTPS, no sensitive data in URL. |
+| **POST /login** | Authenticate credentials and change session/principal. | **CSRF token**, credential verification, session fixation protection, rate limiting, valid redirect. |
+| **GET /login?error** | Display safe error state. | No unescaped input reflection, no sensitive data leakage. |
+| **POST /logout** | Invalidate session/credentials per policy. | CSRF token, invalidate session, clear cookies with matching scope. |
+| **OAuth2 authorization callback** | Complete federated login flow. | **state** and protocol checks, do not infer safety solely from HTTP method. |
 
-Một số giao thức đăng nhập liên kết sử dụng callback **GET** và vẫn tạo session. Đây là **ranh giới riêng được bảo vệ bằng state và kiểm tra OAuth2/OIDC**, không nên mở một GET endpoint tùy ý để đăng nhập user chỉ vì GET không cần CSRF token theo matcher mặc định.
+Some federated login protocols use a **GET** callback and still establish a session. That is a **dedicated boundary protected by state and OAuth2/OIDC checks**; you must not open an arbitrary GET endpoint to log users in just because GET does not require a CSRF token under the default matcher.
 
-### 4.2. Login phải xác nhận danh tính kết quả
+### 4.2. Login Must Confirm the Resulting Identity
 
-Sau khi xác thực thành công, ứng dụng nên hiển thị **danh tính và ngữ cảnh đang hoạt động**, nhất là khi có nhiều tài khoản hoặc nhiều tenant:
+After successful authentication, the application should display **the active identity and context**, especially when multiple accounts or tenants exist:
 
-- Tên/định danh account đã đăng nhập, tổ chức hoặc workspace.
-- Cảnh báo khi user chuyển sang một account không mong đợi nếu UX có nhiều danh tính.
-- Bước xác nhận lại hoặc **step-up authentication** đối với hành động đặc biệt nhạy cảm.
-- Luồng đổi tài khoản rõ ràng, không tự động ghi dữ liệu riêng tư vào một account vừa thay đổi ngoài ý định.
+- Logged-in account name/identifier, organization, or workspace.
+- Warning when the user switches to an unexpected account if the UX supports multiple identities.
+- Re-confirmation or **step-up authentication** for particularly sensitive actions.
+- Clear account-switching flow without automatically writing private data into an unintentionally switched account.
 
-Các biện pháp UX là **phòng vệ bổ sung**, không thay kiểm tra CSRF trước login hoặc authorization ở server.
+UX measures are **supplementary defenses**, not replacements for pre-login CSRF checks or server-side authorization.
 
-## 5. Thiết kế CSRF token cho giai đoạn chưa đăng nhập
+## 5. Designing CSRF Tokens for the Pre-Authentication Phase
 
-### 5.1. CSRF token không phải một password khác
+### 5.1. A CSRF Token Is Not Another Password
 
-CSRF token là giá trị bảo mật được ứng dụng cấp/kiểm tra để phân biệt một request đi qua luồng hợp lệ với request được website ngoài tự dựng. Nó không chứng minh tài khoản có quyền, không thay MFA và không cho phép bỏ kiểm tra mật khẩu.
+A CSRF token is a security value issued and verified by the application to distinguish a request going through a legitimate flow from a request crafted by an external website. It does not prove an account has permissions, does not replace MFA, and does not allow skipping password verification.
 
-Trong ứng dụng Servlet session-based, Spring Security thường sử dụng cơ chế liên kết token với session/repository. Khi login hoàn thành, session có thể được đổi ID và CSRF token có thể được làm mới theo chiến lược bảo vệ.
+In a Servlet session-based application, Spring Security typically uses a mechanism binding the token to a session/repository. When login completes, the session ID can be rotated and the CSRF token can be refreshed according to the protection strategy.
 
-### 5.2. Token phải được lấy từ trang hoặc endpoint hợp lệ
+### 5.2. The Token Must Come from a Valid Page or Endpoint
 
-Với form HTML do chính ứng dụng phục vụ:
+For an HTML form served by the application itself:
 
 ~~~html
 <form method="post" action="/login">
-  <label for="username">Tài khoản</label>
+  <label for="username">Username</label>
   <input id="username" name="username" autocomplete="username">
 
-  <label for="password">Mật khẩu</label>
+  <label for="password">Password</label>
   <input id="password" name="password" type="password"
          autocomplete="current-password">
 
   <input type="hidden" name="_csrf"
-         value="TOKEN_DO_SPRING_SECURITY_CAP">
-  <button type="submit">Đăng nhập</button>
+         value="TOKEN_ISSUED_BY_SPRING_SECURITY">
+  <button type="submit">Sign in</button>
 </form>
 ~~~
 
-Giá trị TOKEN_DO_SPRING_SECURITY_CAP **chỉ là placeholder** trong tài liệu. Server phải tạo và kiểm tra token thực, không hard-code một chuỗi cố định trong mã HTML đã phát hành.
+The value TOKEN_ISSUED_BY_SPRING_SECURITY **is only a placeholder** in this documentation. The server must generate and validate a real token, never hard-coding a static string in published HTML.
 
-Các template engine tích hợp Spring MVC/Spring Security có thể tự chèn hidden field cho form POST; cần xác minh output HTML thực để tránh vừa thiếu vừa chèn trùng token.
+Template engines integrated with Spring MVC/Spring Security can automatically insert the hidden field for POST forms; inspect the actual rendered HTML output to avoid either missing or duplicating the token.
 
-### 5.3. Token trước login có thể tạo session ẩn danh
+### 5.3. Pre-Login Tokens May Create an Anonymous Session
 
-Một browser chưa đăng nhập có thể nhận cookie session ẩn danh khi GET /login tạo/ghi CSRF token. Điều này **không có nghĩa người dùng đã được xác thực**.
+An unauthenticated browser may receive an anonymous session cookie when GET /login creates/saves a CSRF token. This **does not mean the user is authenticated**.
 
 ~~~text
 GET /login
-  → CSRF repository phát hoặc lưu token
-  → browser có thể nhận session cookie của trạng thái ẩn danh
+  → CSRF repository generates or stores token
+  → browser may receive an anonymous-state session cookie
 
 POST /login + token
-  → CSRF filter kiểm tra token
-  → Authentication filter kiểm tra mật khẩu
-  → Session được thay đổi/định danh lại theo chính sách
+  → CSRF filter validates token
+  → Authentication filter verifies password
+  → Session is rotated/re-identified according to policy
 ~~~
 
-Với Spring Security hiện đại, token có thể được tạo theo cơ chế **deferred/lazy**. Nếu frontend dùng trang login tùy chỉnh, phải bảo đảm token được **truy xuất/render** hoặc endpoint cấp token thực sự kích hoạt tạo token cần thiết. Không suy ra token luôn đã nằm trong session chỉ vì middleware CSRF đang bật.
+In modern Spring Security, tokens may be generated using a **deferred/lazy** mechanism. If the frontend uses a custom login page, ensure the token is **accessed/rendered** or the token-issuing endpoint actually triggers the needed token generation. Do not assume a token is always already inside the session simply because CSRF middleware is enabled.
 
-### 5.4. Token phải gắn với ngữ cảnh phù hợp
+### 5.4. The Token Must Be Bound to the Appropriate Context
 
-Các yêu cầu thiết kế quan trọng:
+Key design requirements:
 
-1. **Khó đoán** và được tạo bằng cơ chế đáng tin của framework.
-2. **Có phạm vi/quan hệ với phiên hoặc cơ chế repository** theo mô hình bảo vệ.
-3. **Được kiểm tra ở server** khi xử lý POST /login; không chỉ kiểm tra tên field hiện diện.
-4. **Không để lộ** qua URL, access log, analytics, Referer hoặc gửi đến website không đáng tin.
-5. **Được tái cấp/điều chỉnh sau login/logout** nếu session/token lifecycle yêu cầu.
-6. **Không dùng token của một phiên** cho một phiên mới rồi coi đó là lỗi CORS; phải điều tra token repository và session đúng.
-7. **Không cache công khai** phản hồi chứa token cá nhân của người dùng.
+1. **Unpredictable** and generated using a trusted framework mechanism.
+2. **Scoped/associated with a session or repository mechanism** matching the protection model.
+3. **Verified on the server** when handling POST /login; do not just check that the field name is present.
+4. **Not leaked** via URLs, access logs, analytics, Referer, or sent to untrusted websites.
+5. **Re-issued/adjusted after login/logout** if the session/token lifecycle requires it.
+6. **Do not reuse a token from one session** in a new session and misdiagnose it as a CORS error; investigate the token repository and session properly.
+7. **Do not publicly cache** responses containing a user-specific token.
 
-Lưu ý Spring Security 6 sử dụng xử lý token có thể **mask token trả cho browser** để giảm rủi ro BREACH; đừng tự so khớp hai chuỗi token trong JavaScript rồi suy ra server đúng/sai. Luồng token phải tương thích với repository và handler được cấu hình.
+Note that Spring Security 6 uses token processing that can **mask the token returned to the browser** to mitigate BREACH risks; do not manually compare two raw token strings in JavaScript and assume the server is right or wrong. The token flow must be compatible with the configured repository and handler.
 
-### 5.5. CSRF token và password reset/MFA khác nhau
+### 5.5. CSRF Tokens Differ from Password Reset/MFA Tokens
 
-- CSRF token nhằm bảo vệ **request/state transition** khỏi bị khởi tạo ngoài luồng.
-- Password reset token nhằm chứng minh quyền truy cập **kênh khôi phục** theo hợp đồng, thường có lifetime và one-time use riêng.
-- OTP/MFA/WebAuthn giúp tăng bảo đảm về **danh tính hoặc xác thực**.
-- OAuth2 state gắn **authorization response** với một login flow.
-- OIDC nonce giúp liên kết **ID token** với authorization request theo những trường hợp yêu cầu.
+- A CSRF token protects a **request/state transition** from being initiated out-of-flow.
+- A password reset token proves access to a **recovery channel** per contract, usually with its own lifetime and one-time use.
+- OTP/MFA/WebAuthn increase assurance of **identity or authentication**.
+- OAuth2 state binds an **authorization response** to a login flow.
+- OIDC nonce binds an **ID token** to an authorization request in required cases.
 
-Không dùng một loại token thay thế bừa bãi cho loại còn lại.
+Do not indiscriminately substitute one token type for another.
 
-## 6. Spring Security Servlet: bảo vệ form login mặc định
+## 6. Spring Security Servlet: Protecting Default Form Login
 
-Trong **Spring Security 6.x, Spring MVC/Servlet**, CSRF protection được bật theo cấu hình mặc định trừ khi bạn đã thay đổi. Mặc định Spring Security thường yêu cầu token cho các method unsafe như **POST/PUT/PATCH/DELETE** và không yêu cầu CSRF token cho **GET/HEAD/TRACE/OPTIONS**.
+In **Spring Security 6.x, Spring MVC/Servlet**, CSRF protection is enabled by default unless you changed it. By default, Spring Security requires a token for unsafe methods like **POST/PUT/PATCH/DELETE** and does not require a CSRF token for **GET/HEAD/TRACE/OPTIONS**.
 
-Vì đăng nhập bằng form dùng **POST /login**, nó thuộc nhóm request cần CSRF token. Điều này đúng **ngay cả khi user chưa đăng nhập**.
+Because form-based login uses **POST /login**, it belongs to the group of requests requiring a CSRF token. This holds **even when the user is not yet logged in**.
 
-### 6.1. Cấu hình SecurityFilterChain cơ bản
+### 6.1. Basic SecurityFilterChain Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -330,19 +330,19 @@ class FormLoginSecurityConfig {
 }
 ~~~
 
-Giải thích từng thành phần:
+Explanation of each component:
 
-- **formLogin(Customizer.withDefaults())** dùng form login của Spring Security, bao gồm đường dẫn xử lý login theo cấu hình mặc định. Nếu chưa cấu hình custom login page, Spring Security có thể cung cấp trang login mặc định.
-- **csrf(Customizer.withDefaults())** giữ CSRF protection, bao gồm POST /login; không phải một lệnh “bỏ qua login”.
-- **sessionFixation(changeSessionId())** làm rõ ý định đổi session ID khi login thành công trong Servlet container hỗ trợ, chống fixation.
-- **logout(invalidateHttpSession(true))** yêu cầu vô hiệu hóa HttpSession theo cơ chế logout, không chỉ sửa trạng thái UI.
-- **authorizeHttpRequests** quản lý quyền truy cập tài nguyên; việc GET /login được phép với anonymous không đồng nghĩa POST /login được bỏ CSRF.
+- **formLogin(Customizer.withDefaults())** uses Spring Security's form login, including the default login processing path. If no custom login page is configured, Spring Security can provide a default login page.
+- **csrf(Customizer.withDefaults())** keeps CSRF protection active, including for POST /login; it is not an instruction to "skip login."
+- **sessionFixation(changeSessionId())** explicitly states the intent to rotate the session ID upon successful login in supporting Servlet containers, preventing fixation.
+- **logout(invalidateHttpSession(true))** requires invalidating the HttpSession on logout, rather than only changing UI state.
+- **authorizeHttpRequests** manages resource access permissions; allowing anonymous access to GET /login does not mean CSRF is skipped on POST /login.
 
-Bật CSRF không đủ nếu trang login tùy chỉnh **không gửi token**, hoặc nếu ứng dụng đã thêm filter chain khác bỏ CSRF cho /login. Cần kiểm tra thực tế filter chain áp dụng cho endpoint.
+Enabling CSRF is not enough if a custom login page **fails to send the token**, or if the application adds another filter chain that disables CSRF for /login. Verify the actual filter chain applied to the endpoint.
 
-### 6.2. permitAll chỉ xử lý authorization
+### 6.2. permitAll Only Handles Authorization
 
-Giả sử có cấu hình:
+Suppose you have this configuration:
 
 ~~~java
 .formLogin(form -> form
@@ -351,27 +351,27 @@ Giả sử có cấu hình:
         .permitAll())
 ~~~
 
-**permitAll()** cho phép browser chưa được xác thực truy cập login page và xử lý login theo quyền được thiết lập; **nó không làm CsrfFilter bỏ kiểm tra POST /login**.
+**permitAll()** allows unauthenticated browsers to access the login page and process login according to configured permissions; **it does not cause CsrfFilter to skip checking POST /login**.
 
-Đây là khác biệt quan trọng:
+This is an important distinction:
 
 ~~~text
 POST /login
     ↓
-CSRF filter: token có hợp lệ không?
+CSRF filter: is the token valid?
     ↓
-Authentication filter: username/password có đúng không?
+Authentication filter: are username/password correct?
     ↓
-Session strategy: đổi/thiết lập phiên theo cấu hình
+Session strategy: rotate/establish session per configuration
     ↓
-Success/failure handler: phản hồi hoặc redirect hợp lệ
+Success/failure handler: respond or perform valid redirect
 ~~~
 
-Thứ tự tổng thể trong từng filter chain có thể bao gồm thêm filter khác; sơ đồ nhấn mạnh **CSRF là một điều kiện tách biệt với quyền anonymous và xác thực mật khẩu**.
+The overall order in a given filter chain may include additional filters; the diagram highlights that **CSRF is a check separate from anonymous authorization and password authentication**.
 
-### 6.3. Trang login tùy chỉnh với Thymeleaf
+### 6.3. Custom Login Page with Thymeleaf
 
-Nếu chọn custom page, ví dụ Spring MVC controller:
+If using a custom page, e.g., a Spring MVC controller:
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -387,60 +387,60 @@ class LoginPageController {
 }
 ~~~
 
-Và template **login.html** dùng Thymeleaf tích hợp Spring MVC:
+And the **login.html** template using Thymeleaf integrated with Spring MVC:
 
 ~~~html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
-  <title>Đăng nhập</title>
+  <title>Sign in</title>
 </head>
 <body>
   <form th:action="@{/login}" method="post">
-    <label for="username">Tài khoản</label>
+    <label for="username">Username</label>
     <input id="username" name="username" autocomplete="username">
 
-    <label for="password">Mật khẩu</label>
+    <label for="password">Password</label>
     <input id="password" name="password" type="password"
            autocomplete="current-password">
 
-    <button type="submit">Đăng nhập</button>
+    <button type="submit">Sign in</button>
   </form>
 </body>
 </html>
 ~~~
 
-Với **Thymeleaf/Spring MVC integration**, form có **th:action** và method POST thường được Spring Security/Spring MVC hỗ trợ chèn hidden CSRF parameter qua **RequestDataValueProcessor**. **Cần xem HTML được render thật** và bảo đảm hidden field xuất hiện đúng tên/giá trị. Không vừa dựa vào auto-insert vừa chèn thêm trường thủ công mà không biết có trùng lặp hay không.
+With **Thymeleaf/Spring MVC integration**, a form with **th:action** and method POST usually has Spring Security/Spring MVC automatically insert the hidden CSRF parameter via **RequestDataValueProcessor**. **Inspect the actual rendered HTML** and ensure the hidden field appears with the right name and value. Do not rely on auto-insertion while also manually inserting the field without checking for duplicates.
 
-Nếu tự render HTML không qua integration này, bạn có thể phải cấp token từ CSRF request attribute và thêm hidden field phù hợp:
+If rendering HTML manually without this integration, you may need to supply the token from the CSRF request attribute and add the appropriate hidden field:
 
 ~~~html
-<!-- Phương án minh họa khi tự quản lý CSRF field. -->
+<!-- Illustrative approach when managing the CSRF field manually. -->
 <input type="hidden"
        name="_csrf"
-       value="TOKEN_DO_SERVER_CAP">
+       value="TOKEN_ISSUED_BY_SERVER">
 ~~~
 
-Giá trị trong ví dụ chỉ là placeholder, không dùng trong production. Với form HTML có content type thông thường, Spring Security mặc định có thể lấy token từ **request parameter** hoặc header theo cấu hình.
+The value in the example is only a placeholder; never use it in production. For HTML forms with standard content types, Spring Security can by default read the token from a **request parameter** or header depending on configuration.
 
-### 6.4. Trường hợp login bị 403 trước khi kiểm tra mật khẩu
+### 6.4. When Login Returns 403 Before Checking the Password
 
-Nếu trang hiển thị bình thường nhưng POST /login bị **403**, đừng kết luận mật khẩu sai. Kiểm tra:
+If the page renders normally but POST /login returns **403**, do not assume the password is wrong. Check:
 
-1. Form có trường **_csrf** hoặc header CSRF đúng với cấu hình không?
-2. Trường đó chứa token được server cấp cho **đúng browser/session** không?
-3. Cookie session dùng để lưu/đọc token có được gửi ở POST không?
-4. Token có hết hiệu lực do login/logout/session rotation hoặc server restart không?
-5. Có **load balancer** chuyển request giữa hai session store không đồng bộ không?
-6. Request POST có vào đúng SecurityFilterChain đang bật CSRF không?
-7. Lỗi thực có do **CSRF** hay một bộ lọc khác trả 403? Xem log để xác minh.
+1. Does the form have the **_csrf** field or CSRF header matching the configuration?
+2. Does that field contain a token issued by the server for the **same browser/session**?
+3. Was the session cookie used to store/read the token sent on the POST?
+4. Did the token become invalid due to login/logout/session rotation or server restart?
+5. Is a **load balancer** routing requests across two unsynchronized session stores?
+6. Did the POST request hit the expected SecurityFilterChain with CSRF enabled?
+7. Was the actual error caused by **CSRF** or another filter returning 403? Check logs to verify.
 
-Nếu không có token, Spring Security có thể từ chối trước khi UsernamePasswordAuthenticationFilter kiểm tra mật khẩu; điều này là **đúng mục đích bảo vệ login CSRF**.
+If the token is missing, Spring Security may reject the request before UsernamePasswordAuthenticationFilter checks the password; this is **the intended login CSRF protection**.
 
-### 6.5. Session cookie production
+### 6.5. Production Session Cookie
 
-Ví dụ thuộc tính Spring Boot 3.x cho Servlet session trong môi trường HTTPS:
+Example Spring Boot 3.x properties for Servlet sessions in an HTTPS environment:
 
 ~~~yaml
 server:
@@ -455,40 +455,40 @@ server:
         same-site: lax
 ~~~
 
-**__Host-** yêu cầu Secure, Path=/ và không có Domain khi cookie được tạo. Cookie này phải được kiểm chứng qua DevTools ở môi trường triển khai thực. Giá trị **30m** là idle timeout ví dụ, không phải thời hạn tuyệt đối hoặc chính sách cố định.
+**__Host-** requires Secure, Path=/, and no Domain when the cookie is set. Verify this cookie in DevTools in the actual deployment environment. The **30m** value is an example idle timeout, not an absolute lifetime or fixed policy.
 
-Secure/HttpOnly/SameSite là những lớp bảo vệ session quan trọng. Nhưng **không thuộc tính nào tự chứng minh người dùng chủ ý chọn tài khoản khi login**. CSRF token và các kiểm tra flow vẫn cần thiết.
+Secure/HttpOnly/SameSite are important session defense layers. Yet **none of those attributes alone prove the user intentionally chose the account during login**. CSRF tokens and flow checks remain essential.
 
-## 7. SPA login khác origin: token trước login, cookies và CORS
+## 7. Cross-Origin SPA Login: Pre-Login Tokens, Cookies, and CORS
 
-Nếu frontend HTML ở **https://app.example.com**, còn login backend ở **https://api.example.com**, bạn có ít nhất hai origin. CORS, cookie và CSRF cần thiết kế **ngay tại giai đoạn anonymous**.
+If the HTML frontend is at **https://app.example.com** and the login backend is at **https://api.example.com**, you have at least two origins. CORS, cookies, and CSRF must be designed **from the anonymous stage**.
 
-### 7.1. Đường đi tổng quan
+### 7.1. Overall Flow
 
 ~~~mermaid
 sequenceDiagram
     participant SPA as SPA app.example.com
     participant B as Browser
     participant API as Spring API api.example.com
-    SPA->>B: Khởi tạo trang login
+    SPA->>B: Initialize login page
     B->>API: GET /csrf (credentials include)
-    API-->>B: CSRF token + session cookie nếu cần
-    B-->>SPA: Token nếu actual response có CORS đúng
-    SPA->>B: User gửi username/password
-    B->>API: OPTIONS preflight (nếu có custom header)
-    API-->>B: CORS policy hợp lệ
+    API-->>B: CSRF token + session cookie if needed
+    B-->>SPA: Token if actual response has valid CORS
+    SPA->>B: User submits username/password
+    B->>API: OPTIONS preflight (if custom header present)
+    API-->>B: Valid CORS policy
     B->>API: POST /login + form fields + CSRF token + cookie
-    API->>API: Kiểm tra CSRF, xác thực, session fixation
-    API-->>B: Thành công/thất bại theo hợp đồng, Set-Cookie nếu phù hợp
-    B->>API: GET /api/me bằng cookie mới
-    API-->>SPA: User identity nếu CORS, auth, quyền hợp lệ
+    API->>API: Validate CSRF, authenticate, session fixation
+    API-->>B: Success/failure per contract, Set-Cookie if appropriate
+    B->>API: GET /api/me using new cookie
+    API-->>SPA: User identity if CORS, auth, permissions valid
 ~~~
 
-Trong sơ đồ, GET /csrf không đòi user đã login, nhưng có thể cần cookie phiên **anonymous** cho repository. **CORS phải cho phép GET /csrf và POST /login**, không chỉ /api/**.
+In this diagram, GET /csrf does not require the user to be logged in, though it may require an **anonymous** session cookie for the repository. **CORS must allow GET /csrf and POST /login**, not only /api/**.
 
-### 7.2. Expose token trong Spring MVC
+### 7.2. Exposing the Token in Spring MVC
 
-Một ví dụ endpoint sử dụng CsrfToken do Spring Security cung cấp:
+An example endpoint using CsrfToken provided by Spring Security:
 
 ~~~java
 import java.util.Map;
@@ -510,13 +510,13 @@ class PreLoginCsrfController {
 }
 ~~~
 
-Với repository/handler phù hợp, việc truy cập **getToken()** làm rõ nhu cầu lấy giá trị token được server cấp. Phải đánh giá cơ chế **deferred token**, biểu diễn token để giảm BREACH và token rotation theo phiên bản Spring Security đang dùng.
+With the appropriate repository/handler, calling **getToken()** materializes the need to retrieve the server-issued token value. Evaluate the **deferred token** mechanism, token representation for BREACH mitigation, and token rotation for your Spring Security version.
 
-**Endpoint này cần được gọi từ một frontend đã được CORS cho phép**. Không mở đọc response token cho mọi origin với credentials. Phản hồi token cần tránh cache công khai; không log token và không đưa token vào URL.
+**This endpoint should only be callable from a frontend allowed by CORS**. Do not open reading the token response to all origins with credentials. Token responses should avoid public caching; never log tokens or put tokens in URLs.
 
-### 7.3. Cấu hình Servlet cho SPA login
+### 7.3. Servlet Configuration for SPA Login
 
-Một cấu hình minh họa với Spring Security 6.x:
+An illustrative configuration with Spring Security 6.x:
 
 ~~~java
 import java.util.List;
@@ -578,27 +578,27 @@ class SpaLoginSecurityConfig {
 }
 ~~~
 
-Ở đây response **204 No Content** sau login thành công là **hợp đồng minh họa do ứng dụng đặt**, không phải mặc định formLogin. Response **401** cho credential sai cũng là lựa chọn minh họa; hệ thống thực tế cần xử lý lỗi tránh tiết lộ thông tin.
+Here, returning **204 No Content** after successful login is an **illustrative application-defined contract**, not the formLogin default. Returning **401** for invalid credentials is also illustrative; real systems must handle errors without leaking information.
 
-Vì formLogin mặc định dùng **form parameters** cho username/password, frontend phải gửi dữ liệu theo định dạng tương thích hoặc bạn phải tự xây dựng authentication filter/handler hỗ trợ JSON. Không nhầm việc thêm application/json vào headers với khả năng parser mặc định đọc JSON.
+Because default formLogin uses **form parameters** for username/password, the frontend must send data in a compatible format or you must build an authentication filter/handler supporting JSON. Do not confuse adding application/json to headers with the default parser being able to read JSON.
 
-**Lưu ý quan trọng về mã Java:** Cấu hình Servlet cơ bản ở mục 6 và cấu hình SPA ở đây là **hai phương án minh họa cho hai ứng dụng/chiến lược khác nhau**. Không đưa hai bean SecurityFilterChain trùng matcher vào cùng ứng dụng rồi kỳ vọng chúng tự hợp nhất. Chọn và hoàn chỉnh theo kiến trúc thực tế.
+**Important note on Java code:** The basic Servlet configuration in section 6 and the SPA configuration here are **two illustrative options for two different applications/strategies**. Do not put two SecurityFilterChain beans with overlapping matchers into the same application expecting them to merge automatically. Choose and refine one to fit your actual architecture.
 
-### 7.4. Frontend gửi form parameters và CSRF token
+### 7.4. Frontend Sending Form Parameters and CSRF Token
 
-Một ví dụ SPA:
+An SPA example:
 
 ~~~javascript
 const apiBase = "https://api.example.com";
 
 async function login(username, password) {
-  // Nhận token khi chưa xác thực, nhưng vẫn dùng cùng browser cookie jar.
+  // Fetch token while unauthenticated, still sharing the same browser cookie jar.
   const csrfResponse = await fetch(apiBase + "/csrf", {
     credentials: "include",
     cache: "no-store"
   });
   if (!csrfResponse.ok) {
-    throw new Error("Không khởi tạo được phiên login");
+    throw new Error("Failed to initialize login session");
   }
 
   const csrf = await csrfResponse.json();
@@ -616,57 +616,57 @@ async function login(username, password) {
   });
 
   if (!loginResponse.ok) {
-    throw new Error("Đăng nhập không thành công");
+    throw new Error("Login failed");
   }
 
-  // Không suy ra user identity chỉ từ status của POST.
+  // Do not infer user identity solely from POST status.
   const meResponse = await fetch(apiBase + "/api/me", {
     credentials: "include",
     cache: "no-store"
   });
   if (!meResponse.ok) {
-    throw new Error("Không xác minh được phiên sau login");
+    throw new Error("Failed to verify session after login");
   }
 
   return meResponse.json();
 }
 ~~~
 
-Ví dụ giả định backend áp dụng **204 cho login thành công**, endpoint **GET /api/me** đã được triển khai và trả dữ liệu danh tính của phiên. Nếu backend dùng redirect 302 mặc định của formLogin, fetch sẽ xử lý redirect theo quy tắc Fetch, nhưng **không tự điều hướng document như form browser**; không dùng response.redirected hoặc một 200 từ HTML login page để kết luận user đã xác thực.
+This example assumes the backend returns **204 on login success** and implements **GET /api/me** returning the session's identity data. If the backend uses formLogin's default 302 redirect, fetch follows redirects per Fetch rules, but **does not navigate the document like a browser form**; do not use response.redirected or a 200 from an HTML login page to conclude the user is authenticated.
 
-**Không log username/password/CSRF token** trong production telemetry, không lưu password trong localStorage và không đưa credential vào URL query.
+**Do not log username/password/CSRF token** in production telemetry, do not store passwords in localStorage, and do not put credentials in URL queries.
 
-### 7.5. Một số lỗi SPA đặc trưng
+### 7.5. Common SPA Login Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| GET /csrf trả 401. | Endpoint cấp token bị yêu cầu đã đăng nhập. | Cho phép anonymous đúng endpoint, giữ CSRF ở POST /login. |
-| GET /csrf không lưu cookie phù hợp. | Secure, Domain, Path, SameSite, credentials hoặc third-party cookie policy. | DevTools Storage/Network và cookie blocked reasons. |
-| POST /login trả 403. | CSRF token thiếu/sai, không cùng phiên hoặc request vào chain khác. | Log CsrfFilter, Cookie, header token và repository. |
-| OPTIONS /login 401/403. | Preflight bị authentication/gateway chặn trước CORS. | CORS filter/allowed Origin/method/header, thứ tự proxy. |
-| POST /login trả 200 nhưng vẫn chưa login. | Request có thể bị redirect tới trang login HTML hoặc handler tùy chỉnh. | Kiểm tra redirect chain và gọi GET /api/me. |
-| POST thành công nhưng JS không đọc response. | Actual response thiếu CORS phù hợp. | Xem response thực cả 204/401/403; không mở wildcard. |
-| Một request sau login bị 403 CSRF. | Token đã được rotate/xóa khi authentication thành công. | Lấy CSRF token mới sau login, dùng cùng session hiện tại. |
-| Cookie sau login không ổn định giữa nhiều máy chủ. | Session repository chưa chia sẻ hoặc proxy/cookie config sai. | Redis/Spring Session, routing và session TTL. |
+| GET /csrf returns 401. | Token-issuing endpoint requires authentication. | Allow anonymous access to the specific endpoint, keep CSRF on POST /login. |
+| GET /csrf does not store the expected cookie. | Secure, Domain, Path, SameSite, credentials, or third-party cookie policy. | DevTools Storage/Network and cookie blocked reasons. |
+| POST /login returns 403. | Missing/wrong CSRF token, mismatched session, or request routed to a different chain. | CsrfFilter logs, Cookie, token header, and repository. |
+| OPTIONS /login returns 401/403. | Preflight blocked by authentication/gateway before CORS. | CORS filter/allowed Origin/method/header, proxy ordering. |
+| POST /login returns 200 but user is still not logged in. | Request may have redirected to HTML login page or custom handler. | Inspect redirect chain and call GET /api/me. |
+| POST succeeds but JS cannot read response. | Actual response lacks proper CORS headers. | Inspect actual 204/401/403 response; never open wildcard. |
+| A post-login request fails with 403 CSRF. | Token was rotated/cleared on successful authentication. | Fetch fresh CSRF token after login using the current session. |
+| Post-login cookie unstable across multiple servers. | Session repository not shared or proxy/cookie config wrong. | Redis/Spring Session, routing, and session TTL. |
 
-### 7.6. Không dùng CORS làm allowlist danh tính user
+### 7.6. Do Not Use CORS as a User Identity Allowlist
 
-Ngay cả khi API trả:
+Even if the API returns:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 Access-Control-Allow-Credentials: true
 ~~~
 
-một script XSS chạy ngay trong app.example.com cũng có thể gọi API qua browser nếu các điều kiện tương ứng phù hợp. **CORS không chống XSS ở origin được tin**. Đồng thời, một HTTP client ngoài browser không chịu SOP/CORS như JavaScript.
+an XSS script running inside app.example.com itself can call the API via the browser if conditions align. **CORS does not protect against XSS on a trusted origin**. Furthermore, non-browser HTTP clients are not bound by SOP/CORS like JavaScript.
 
-API cần kiểm tra session, quyền tài nguyên, CSRF token và dữ liệu request bất kể Origin có nằm trong allowlist hay không.
+The API must validate session, resource permissions, CSRF token, and request data regardless of whether Origin is in the allowlist.
 
-## 8. Reactive/WebFlux: login CSRF với ServerHttpSecurity
+## 8. Reactive/WebFlux: Login CSRF with ServerHttpSecurity
 
-**Spring Security WebFlux** sử dụng **SecurityWebFilterChain** và **ServerHttpSecurity**, không dùng HttpSecurity/HttpSession của Servlet. Tuy nhiên mô hình browser **vẫn giống nhau**: login bằng cookie/WebSession là một state transition cần được bảo vệ.
+**Spring Security WebFlux** uses **SecurityWebFilterChain** and **ServerHttpSecurity**, not Servlet's HttpSecurity/HttpSession. However, the browser model **remains the same**: cookie/WebSession login is a state transition that must be protected.
 
-### 8.1. Cấu hình WebFlux form login
+### 8.1. WebFlux Form Login Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -693,36 +693,36 @@ class ReactiveLoginSecurityConfig {
 }
 ~~~
 
-Các điểm cốt lõi:
+Core points:
 
-- Form login mặc định xử lý credential theo cơ chế của Spring Security WebFlux.
-- **CSRF không bị tắt**: login POST vẫn cần token theo matcher mặc định.
-- WebFlux dùng **WebSession** và reactive CSRF repository, không phải HttpSessionCsrfTokenRepository của Servlet.
-- Trang login hoặc endpoint cấp token **phải hỗ trợ người dùng chưa xác thực** nếu frontend tùy chỉnh yêu cầu.
-- Phải kiểm tra token có được đưa vào HTML/form/SPA và gửi lại đúng cách.
-- Việc thực thi login thành công phải tạo/duy trì trạng thái xác thực theo session strategy của WebFlux; không suy ra thiết lập session fixation Servlet tự áp dụng y hệt ở WebFlux.
+- Default form login handles credentials via Spring Security WebFlux's mechanism.
+- **CSRF is not disabled**: login POST still requires a token under the default matcher.
+- WebFlux uses **WebSession** and reactive CSRF repositories, not Servlet's HttpSessionCsrfTokenRepository.
+- The login page or token-issuing endpoint **must support unauthenticated users** if required by a custom frontend.
+- Verify the token is included in HTML/form/SPA and submitted properly.
+- Successful login execution must establish/maintain authentication state per WebFlux's session strategy; do not assume Servlet session fixation settings automatically apply identically in WebFlux.
 
-### 8.2. Trang login tùy chỉnh trong WebFlux
+### 8.2. Custom Login Page in WebFlux
 
-Khi tự thiết kế trang login WebFlux, cần chú ý CSRF token có thể được lưu/đặt trong **ServerWebExchange** dưới dạng **Mono<CsrfToken>**. Template/rendering cần thực sự resolve giá trị này để tạo trường hidden trong form.
+When designing a custom WebFlux login page, note that the CSRF token may be stored/placed in **ServerWebExchange** as a **Mono<CsrfToken>**. Template/rendering logic must actually resolve this value to generate the hidden form field.
 
-Một form minh họa:
+An illustrative form:
 
 ~~~html
 <form method="post" action="/login">
-  <label for="username">Tài khoản</label>
+  <label for="username">Username</label>
   <input id="username" name="username">
-  <label for="password">Mật khẩu</label>
+  <label for="password">Password</label>
   <input id="password" name="password" type="password">
   <input type="hidden" name="_csrf"
-         value="TOKEN_LAY_TU_REACTIVE_CSRF_REPOSITORY">
-  <button type="submit">Đăng nhập</button>
+         value="TOKEN_FROM_REACTIVE_CSRF_REPOSITORY">
+  <button type="submit">Sign in</button>
 </form>
 ~~~
 
-Đây **không phải template production hoàn chỉnh**. Token phải lấy từ cơ chế CSRF hiện hành, không được cố định như placeholder. Nếu dùng Thymeleaf/WebFlux hoặc thư viện khác, kiểm tra integration để render token reactive chính xác.
+This **is not a complete production template**. The token must come from the active CSRF mechanism, never hardcoded as a placeholder. If using Thymeleaf/WebFlux or another library, verify integration to render the reactive token properly.
 
-### 8.3. WebFlux CORS khi SPA ở origin khác
+### 8.3. WebFlux CORS When SPA Is on Another Origin
 
 ~~~java
 import java.util.List;
@@ -753,20 +753,20 @@ class ReactiveLoginCorsConfig {
 }
 ~~~
 
-Khi dùng cấu hình CORS nguồn này, **SecurityWebFilterChain** phải tích hợp nó qua cấu hình CORS thích hợp, ví dụ:
+When using this CORS source configuration, **SecurityWebFilterChain** must integrate it via appropriate CORS configuration, for example:
 
 ~~~java
-// Bổ sung bên trong cấu hình ServerHttpSecurity cho SPA/WebFlux:
+// Add inside ServerHttpSecurity configuration for SPA/WebFlux:
 http.cors(cors -> cors.configurationSource(corsConfigurationSource()));
 ~~~
 
-**Không trộn** lớp Servlet UrlBasedCorsConfigurationSource với gói **org.springframework.web.cors.reactive**. Phải xác định cách tạo WebSession cookie, CSRF repository và cách trao token trong stack reactive tương ứng.
+**Do not mix** Servlet's UrlBasedCorsConfigurationSource with the **org.springframework.web.cors.reactive** package. Determine how the WebSession cookie, CSRF repository, and token exchange work in the reactive stack.
 
-CORS preflight OPTIONS thường không mang session cookie, nên phải được xử lý trước những bước authentication có thể chặn vì thiếu phiên. **POST /login thực** vẫn cần CSRF token.
+CORS preflight OPTIONS requests usually do not carry session cookies, so they must be handled before authentication steps that could block for missing sessions. **The actual POST /login** still requires a CSRF token.
 
-### 8.4. Session cookie của WebFlux
+### 8.4. WebFlux Session Cookie
 
-Trong hệ thống HTTPS, có thể đặt thuộc tính cookie của WebSession:
+In an HTTPS system, you can configure WebSession cookie attributes:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -793,123 +793,123 @@ class ReactiveSessionCookieConfig {
 }
 ~~~
 
-Với **__Host-**, không đặt Domain. Nếu WebSessionIdResolver đã được Spring Session hoặc cấu hình khác đăng ký, phải lựa chọn một chủ sở hữu cấu hình để tránh bean trùng. WebFlux không dùng **server.servlet.session.*** như Servlet.
+With **__Host-**, do not set Domain. If WebSessionIdResolver is already registered by Spring Session or another configuration, pick a single configuration owner to avoid duplicate beans. WebFlux does not use **server.servlet.session.*** like Servlet.
 
-### 8.5. Bảo vệ login như một flow, không như một kết quả 302 đơn lẻ
+### 8.5. Protect Login as a Flow, Not a Single 302 Result
 
-Cả Servlet và WebFlux cần kiểm thử:
+Both Servlet and WebFlux must test:
 
-1. Anonymous GET /login hoặc /csrf nhận form/token hợp lệ theo thiết kế.
-2. POST /login thiếu token bị từ chối.
-3. POST /login sai token bị từ chối.
-4. POST /login đúng token nhưng sai mật khẩu bị từ chối.
-5. POST /login đúng token và đúng mật khẩu tạo đúng session/principal.
-6. Session không bị cố định vào ID attacker đã biết.
-7. Sau logout, session cũ không được chấp nhận.
-8. User không thể gửi một custom header để tự đổi danh tính hoặc tenant.
+1. Anonymous GET /login or /csrf receives a valid form/token per design.
+2. POST /login missing a token is rejected.
+3. POST /login with an invalid token is rejected.
+4. POST /login with a valid token but wrong password is rejected.
+5. POST /login with a valid token and valid password establishes the expected session/principal.
+6. Session is not fixed to an attacker-known ID.
+7. After logout, the old session is no longer accepted.
+8. A user cannot send a custom header to switch identity or tenant on their own.
 
-## 9. OAuth2/OIDC login CSRF: ràng buộc authorization response với request ban đầu
+## 9. OAuth2/OIDC Login CSRF: Binding the Authorization Response to the Initial Request
 
-Một ứng dụng không dùng form username/password trực tiếp có thể đăng nhập qua **OAuth2 Authorization Code Flow** hoặc **OpenID Connect (OIDC)**. Khi đó, browser chuyển qua **Identity Provider (IdP)** rồi quay lại **callback** của ứng dụng. Rủi ro login CSRF vẫn tồn tại nếu một authorization response **không được liên kết đúng với flow do browser này bắt đầu**.
+An application that does not use a direct username/password form may authenticate via **OAuth2 Authorization Code Flow** or **OpenID Connect (OIDC)**. In that case, the browser redirects through an **Identity Provider (IdP)** and returns to the application's **callback**. Login CSRF risks still exist if an authorization response **is not properly bound to the flow initiated by this browser**.
 
-### 9.1. Ranh giới tin cậy của login liên kết
+### 9.1. Trust Boundary of Federated Login
 
-Giả sử:
+Suppose:
 
 ~~~text
-Ứng dụng:  https://app.example.com
-IdP:       https://identity.partner.test
-Callback:  https://app.example.com/login/oauth2/code/partner
+Application: https://app.example.com
+IdP:         https://identity.partner.test
+Callback:    https://app.example.com/login/oauth2/code/partner
 ~~~
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~mermaid
 sequenceDiagram
     participant B as Browser
     participant A as Spring OAuth2 Client
     participant I as Identity Provider
-    B->>A: Bắt đầu đăng nhập với IdP
-    A->>A: Tạo request state, PKCE; lưu ngữ cảnh flow
-    A-->>B: Redirect tới authorization endpoint
+    B->>A: Start login with IdP
+    A->>A: Generate state, PKCE; store flow context
+    A-->>B: Redirect to authorization endpoint
     B->>I: Authorization request
-    I->>I: Xác thực user, consent nếu cần
-    I-->>B: Redirect về callback với code và state
+    I->>I: Authenticate user, consent if needed
+    I-->>B: Redirect back to callback with code and state
     B->>A: GET /login/oauth2/code/partner?code=...&state=...
-    A->>A: Kiểm tra state và request gốc của browser
+    A->>A: Verify state and browser's original request
     A->>I: Back-channel code exchange + PKCE verifier
     I-->>A: Token response
-    A->>A: Xác minh issuer/audience/signature/nonce nếu OIDC
-    A-->>B: Tạo hoặc cập nhật session ứng dụng
+    A->>A: Verify issuer/audience/signature/nonce if OIDC
+    A-->>B: Create or update application session
 ~~~
 
-**Browser là kênh vận chuyển front-channel**, không phải bằng chứng cho thấy bất kỳ callback nào cũng hợp lệ. Attacker có thể thử đưa browser đến một callback chứa code/state từ flow khác. Nếu app xử lý callback mà không kiểm tra sự ràng buộc, có nguy cơ **đăng nhập/liên kết sai tài khoản**.
+**The browser is a front-channel transport**, not proof that any callback is valid. An attacker might try directing the browser to a callback containing a code/state from another flow. If the app processes the callback without verifying the binding, there is a risk of **logging into or linking the wrong account**.
 
-### 9.2. State dùng để làm gì?
+### 9.2. What Is State For?
 
-**state** là giá trị có đủ tính khó đoán do OAuth2 client tạo khi bắt đầu authorization request, được liên kết với ngữ cảnh login mà client lưu. Khi nhận callback, client phải xác minh **state nhận được trùng với request đang chờ** và xử lý đúng một flow hợp lệ.
+**state** is a sufficiently unpredictable value generated by the OAuth2 client when starting the authorization request, linked to the login context stored by the client. Upon receiving the callback, the client must verify **the received state matches the pending request** and process exactly one valid flow.
 
-Nguyên tắc:
+Principles:
 
-- State được tạo mới theo request/flow và khó đoán.
-- State được lưu hoặc ràng buộc với browser/session bằng repository thích hợp.
-- State phải được kiểm tra trước khi chấp nhận authorization response.
-- Không dùng một hằng số state cố định cho tất cả người dùng.
-- Không chấp nhận callback không có request khởi tạo tương ứng.
-- Quản lý vòng đời request/state để chống dùng lại và nhầm lẫn giữa nhiều flow.
-- Không đưa state chứa dữ liệu nhạy cảm dạng plain text không cần thiết vào URL.
+- State is freshly generated per request/flow and unpredictable.
+- State is stored or bound to the browser/session using an appropriate repository.
+- State must be verified before accepting the authorization response.
+- Never use a fixed constant state for all users.
+- Never accept a callback without a corresponding initiated request.
+- Manage request/state lifecycle to prevent replay and confusion across concurrent flows.
+- Do not embed unnecessary plain-text sensitive data inside state in URLs.
 
-Trong Spring Security Servlet, authorization request mặc định thường được lưu qua repository gắn với HttpSession khi dùng các cấu hình OAuth2 client tiêu chuẩn. Nếu tùy chỉnh **AuthorizationRequestRepository**, phải giữ cơ chế ràng buộc an toàn; không chuyển sang một cookie tùy ý không bảo vệ toàn vẹn rồi bỏ kiểm tra state.
+In Spring Security Servlet, authorization requests are by default stored via a repository tied to HttpSession when using standard OAuth2 client configurations. If customizing **AuthorizationRequestRepository**, preserve secure binding; do not switch to an arbitrary integrity-unprotected cookie and skip state validation.
 
-### 9.3. PKCE không thay state
+### 9.3. PKCE Does Not Replace State
 
-**Proof Key for Code Exchange (PKCE)** ràng buộc authorization code với **code verifier** mà client đã tạo lúc bắt đầu flow. Nó đặc biệt quan trọng để hạn chế **authorization code interception/injection** và là cơ chế bảo vệ được khuyến nghị cho authorization code flow hiện đại.
+**Proof Key for Code Exchange (PKCE)** binds the authorization code to the **code verifier** created by the client at the start of the flow. It is especially important to mitigate **authorization code interception/injection** and is the recommended defense for modern authorization code flows.
 
-Nhưng:
+However:
 
-- PKCE không phải một allowlist redirect URI.
-- PKCE không tự xác nhận user được phép truy cập tài nguyên.
-- PKCE không cho phép bỏ qua kiểm tra state/correlation theo kiến trúc login.
-- PKCE không thay các điều kiện OIDC ID token validation.
+- PKCE is not a redirect URI allowlist.
+- PKCE does not confirm the user is authorized to access a resource.
+- PKCE does not allow skipping state/correlation checks in the login architecture.
+- PKCE does not replace OIDC ID token validation requirements.
 
-**State và PKCE có thể hỗ trợ nhau**, nhưng bảo vệ những thuộc tính khác nhau của luồng.
+**State and PKCE complement each other**, protecting different properties of the flow.
 
-### 9.4. OIDC nonce và ID token
+### 9.4. OIDC Nonce and ID Token
 
-Nếu dùng OIDC, một số flow cần hoặc sử dụng **nonce** để liên kết ID token với authorization request và hạn chế replay/substitution theo quy tắc giao thức. Khi xác minh ID token, kiểm tra:
+When using OIDC, some flows need or use **nonce** to bind the ID token to the authorization request and mitigate replay/substitution per protocol rules. When validating an ID token, verify:
 
-- Chữ ký và thuật toán được cho phép.
-- **iss** đúng IdP tin cậy.
-- **aud** đúng client ID, cùng các điều kiện liên quan nếu có nhiều audience.
-- **exp**, iat và các điều kiện thời gian áp dụng.
-- **nonce** nếu được gửi/yêu cầu theo flow.
-- Các điều kiện OIDC khác như azp khi liên quan và cách xử lý issuer/provider mix-up.
+- Signature and allowed algorithms.
+- **iss** matches the trusted IdP.
+- **aud** matches the client ID, along with related rules if multiple audiences exist.
+- **exp**, iat, and applicable timing checks.
+- **nonce** if sent/required by the flow.
+- Other OIDC claims like azp when applicable, and issuer/provider mix-up handling.
 
-**ID token chứng minh danh tính cho OIDC client theo điều kiện giao thức**, không phải access token có quyền gọi mọi API. Đừng lấy chỉ một giá trị sub trong token rồi bỏ qua issuer, audience hoặc chữ ký.
+**An ID token proves identity to the OIDC client under protocol rules**, not an access token granting access to every API. Do not extract only a sub claim from a token while ignoring issuer, audience, or signature.
 
-### 9.5. Redirect URI và mix-up
+### 9.5. Redirect URI and Mix-Up
 
-Callback hợp lệ phải đến đường dẫn đã được cấu hình cho client/IdP:
+A valid callback must arrive at the path configured for the client/IdP:
 
 ~~~text
 https://app.example.com/login/oauth2/code/partner
 ~~~
 
-Không chấp nhận một tham số redirect_uri hoặc next bất kỳ từ browser để thay thế callback đã được đăng ký. Cũng không dùng chính sách “URL chứa example.com” để cho phép redirect, vì chuỗi đó có thể xuất hiện trong hostname của attacker.
+Do not accept an arbitrary redirect_uri or next parameter from the browser to override the registered callback. Nor should you use a policy like "URL contains example.com" to allow redirects, because that string can appear inside an attacker's hostname.
 
-Hệ thống kết nối nhiều IdP cần phân biệt **provider/issuer nào phát hành response** và không nhầm authorization response của IdP A với request dành cho IdP B. Việc issuer mix-up có thể dẫn tới quyết định tin sai token/endpoint dù callback trông hợp lệ.
+Systems connecting to multiple IdPs must distinguish **which provider/issuer issued the response** and avoid confusing an authorization response from IdP A with a request intended for IdP B. Issuer mix-up can lead to trusting the wrong token/endpoint even though the callback looks valid.
 
-### 9.6. Callback GET không được bảo vệ bằng CSRF matcher mặc định như POST /login
+### 9.6. GET Callbacks Are Not Protected by Default CSRF Matchers Like POST /login
 
-Một callback OAuth2/OIDC thường sử dụng **GET** và có thể làm thay đổi session sau khi xác thực. Spring Security mặc định không yêu cầu **CSRF form token** cho GET, do đó không thể chỉ dựa vào CsrfFilter để bảo vệ callback.
+An OAuth2/OIDC callback typically uses **GET** and can modify the session after authentication. By default, Spring Security does not require a **CSRF form token** on GET, so you cannot rely solely on CsrfFilter to protect the callback.
 
-Ranh giới này cần được bảo vệ bằng **state, PKCE, redirect URI, token validation và ngữ cảnh authorization request**. Đây là lý do không được suy luận “GET callback không có CSRF token nên hoàn toàn không có cơ chế chống login CSRF”.
+This boundary must be protected by **state, PKCE, redirect URI, token validation, and authorization request context**. That is why you must never conclude "GET callbacks have no CSRF token so there is no protection against login CSRF."
 
-Trong một số tích hợp, **response_mode=form_post** khiến IdP POST callback qua browser. Khi đó cần đánh giá riêng **SameSite cookie, state correlation, matcher CSRF và endpoint callback**. Nếu cần ngoại lệ CSRF cho đúng callback giao thức, nó phải **rất hẹp** và được thay bằng đầy đủ validation của flow; không tắt CSRF toàn ứng dụng.
+In some integrations, **response_mode=form_post** causes the IdP to POST the callback via the browser. In that case, evaluate **SameSite cookies, state correlation, CSRF matchers, and the callback endpoint** specifically. If a CSRF exception is needed for that exact protocol callback, it must be **very narrow** and paired with full flow validation; never disable CSRF application-wide.
 
-### 9.7. Cấu hình Spring Security OAuth2 login
+### 9.7. Spring Security OAuth2 Login Configuration
 
-Với Spring MVC/Servlet, cấu hình đăng nhập liên kết có thể bắt đầu bằng:
+In Spring MVC/Servlet, federated login configuration can start with:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -935,11 +935,11 @@ class OidcLoginSecurityConfig {
 }
 ~~~
 
-Cấu hình trên còn cần **spring-security-oauth2-client**, client registration và provider metadata, redirect URI đã đăng ký, các scope phù hợp. Khi sử dụng OIDC còn cần cấu hình/validator đúng để thực hiện OpenID Connect login.
+This configuration also requires **spring-security-oauth2-client**, client registration and provider metadata, registered redirect URIs, and appropriate scopes. When using OIDC, proper configuration/validators are also needed to perform OpenID Connect login.
 
-**Đây là phương án thay thế cho formLogin password-based ở các ví dụ trước**, không phải một yêu cầu phải bật cả hai để login CSRF được bảo vệ. Một ứng dụng hỗ trợ nhiều phương thức đăng nhập cần thiết kế UX và ranh giới của từng flow.
+**This is an alternative to password-based formLogin in the previous examples**, not a requirement to enable both for login CSRF protection. An application supporting multiple login methods must design the UX and boundaries of each flow.
 
-Với WebFlux, cấu trúc tương đương về mặt ý tưởng:
+In WebFlux, the conceptually equivalent structure is:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -966,124 +966,124 @@ class ReactiveOidcLoginSecurityConfig {
 }
 ~~~
 
-Cả hai đoạn đều giữ CSRF cho những thao tác khác dùng session/cookie. Không suy ra chỉ vì đăng nhập qua OAuth2 mà toàn bộ POST của ứng dụng không cần CSRF.
+Both snippets keep CSRF enabled for other session/cookie-based operations. Do not assume that just because login happens via OAuth2, all POST requests in the application no longer need CSRF protection.
 
-## 10. Ràng buộc login với đúng browser, account và session
+## 10. Binding Login to the Right Browser, Account, and Session
 
-Một triển khai an toàn cần nhìn **toàn bộ vòng đời** thay vì chỉ endpoint /login.
+A secure implementation must look at the **entire lifecycle** rather than just the /login endpoint.
 
-### 10.1. Trước đăng nhập: anonymous context
+### 10.1. Before Login: Anonymous Context
 
-Trang login có thể cần tạo CSRF token trước authentication. Anonymous session tồn tại ở server nếu repository yêu cầu, nhưng chưa có principal đã đăng nhập.
+The login page may need to create a CSRF token before authentication. An anonymous session exists on the server if required by the repository, but there is no authenticated principal yet.
 
-Cần hạn chế **session fixation** và không chấp nhận client tự chọn session ID rồi dùng nguyên ID ấy sau xác thực. Nếu có remember-me cookie hoặc một phương thức đăng nhập tự động khác, chính sách chuyển đổi trạng thái user cũng phải được xác định.
+Mitigate **session fixation** and never accept a client-chosen session ID and keep reusing that exact ID after authentication. If remember-me cookies or another automatic login method exist, the user state transition policy must also be defined.
 
-### 10.2. Khi đăng nhập thành công: session fixation strategy
+### 10.2. Upon Successful Login: Session Fixation Strategy
 
-Một session-based application nên sử dụng bảo vệ fixation thích hợp:
+A session-based application should use appropriate fixation protection:
 
 ~~~text
-Trước login:
+Before login:
   Session ID A (anonymous)
   ↓
-POST /login + CSRF token hợp lệ + credential đúng
+POST /login + valid CSRF token + correct credentials
   ↓
-Spring Security xác thực
+Spring Security authenticates
   ↓
 Session fixation protection
   ↓
-Sau login:
-  Session ID B (authenticated), theo strategy cấu hình
+After login:
+  Session ID B (authenticated), per configured strategy
 ~~~
 
-Trong Servlet container hiện đại, **changeSessionId** là một chiến lược có sẵn. Điều này **khác** với việc đòi CSRF token: cả hai bảo vệ những điều kiện khác nhau.
+In modern Servlet containers, **changeSessionId** is a built-in strategy. This **differs** from requiring a CSRF token: both protect against different conditions.
 
-Một lưu ý kỹ thuật: **CSRF token trước login có thể bị xóa/đổi sau khi auth thành công** theo CsrfAuthenticationStrategy hoặc repository/handler đã cấu hình. SPA không nên giữ một token trước login để gửi mãi cho mọi POST về sau; cần có cách lấy token mới sau khi đổi phiên khi cần.
+One technical note: **the pre-login CSRF token may be cleared/rotated after successful authentication** depending on CsrfAuthenticationStrategy or the configured repository/handler. An SPA should not cache one pre-login token forever for all subsequent POSTs; it needs a way to obtain a new token after session change when required.
 
-### 10.3. Khi người dùng có nhiều tài khoản
+### 10.3. When a User Has Multiple Accounts
 
-Nếu ứng dụng hỗ trợ switching accounts hoặc multiple tenants:
+If the application supports switching accounts or multiple tenants:
 
-- Hiển thị rõ **user/tenant hiện tại** trước thao tác nhạy cảm.
-- Không tự động nhập dữ liệu người dùng vào một tài khoản vừa bị đổi ngoài ý định.
-- Không dùng X-Account-Id/X-Tenant-Id do frontend tự đặt làm bằng chứng danh tính.
-- Không chấp nhận “tài khoản đã đăng nhập” là bằng chứng user được phép truy cập đơn của người khác.
-- Có bước xác nhận/reauthentication phù hợp khi liên kết tài khoản, đổi email, thêm phương thức thanh toán hoặc xác nhận hành động nhạy cảm.
-- Đánh giá ranh giới session và token khi user **đổi tài khoản trong cùng browser**.
+- Clearly display the **current user/tenant** before sensitive operations.
+- Never automatically submit user data into an account that was unexpectedly switched.
+- Never trust client-supplied X-Account-Id/X-Tenant-Id headers from the frontend as proof of identity.
+- Never treat "account is logged in" as proof that the user is authorized to access someone else's order.
+- Include confirmation/reauthentication steps when linking accounts, changing email, adding payment methods, or confirming sensitive actions.
+- Evaluate session and token boundaries when a user **switches accounts in the same browser**.
 
-### 10.4. Redirect sau login không được do attacker tùy ý chọn
+### 10.4. Post-Login Redirects Must Not Be Arbitrarily Chosen by Attackers
 
-Một tham số như:
+A parameter like:
 
 ~~~text
 /login?next=https://outside.test/collect
 ~~~
 
-nếu được server dùng thẳng cho redirect có thể tạo **open redirect** hoặc phishing. Khi dùng SavedRequest/RequestCache trong Spring Security, hãy hiểu cơ chế lưu yêu cầu ban đầu và nơi user được chuyển sau login.
+if used directly by the server for redirection can create an **open redirect** or phishing vector. When using SavedRequest/RequestCache in Spring Security, understand how the original request is saved and where the user is sent after login.
 
-Với redirect do ứng dụng tự thiết kế, ưu tiên **path nội bộ đã kiểm tra** hoặc allowlist origin/route. Không cho query string hoặc header tùy ý tạo redirect đến host của attacker.
+For custom-designed application redirects, prefer **validated internal paths** or an origin/route allowlist. Never allow arbitrary query strings or headers to redirect to an attacker's host.
 
-### 10.5. Login success handler không được lộ credential
+### 10.5. Login Success Handlers Must Not Leak Credentials
 
-Không đặt session ID, refresh token, access token hoặc CSRF token vào:
+Never put session IDs, refresh tokens, access tokens, or CSRF tokens into:
 
-- Query string của URL chuyển hướng.
-- Log hoặc analytics.
-- Tên tệp/đường dẫn tạo download.
-- Thông báo lỗi hiển thị cho mọi người.
-- postMessage đến targetOrigin "*" khi thông tin nhạy cảm.
-- Response dành cho một origin không được CORS allowlist phù hợp.
+- Redirect URL query strings.
+- Logs or analytics.
+- Generated download filenames/paths.
+- Publicly visible error messages.
+- postMessage with targetOrigin "*" when carrying sensitive data.
+- Responses sent to an origin without an appropriate CORS allowlist.
 
-Nếu dùng session cookie **Secure, HttpOnly**, frontend thường không cần đọc mã phiên trực tiếp; browser tự gửi theo các điều kiện cookie. Khi cần biết trạng thái login, frontend gọi một endpoint **/api/me** được bảo vệ để lấy danh tính theo quyền.
+When using **Secure, HttpOnly** session cookies, the frontend generally does not need to read the session ID directly; the browser sends it automatically per cookie rules. When needing to know login state, the frontend calls a protected **/api/me** endpoint to retrieve authorized identity details.
 
-## 11. Đăng xuất và đăng nhập lại: một chuỗi trạng thái liên quan
+## 11. Logout and Re-Login: A Connected Chain of States
 
-Login CSRF liên quan trực tiếp đến logout và tái xác thực:
+Login CSRF directly relates to logout and re-authentication:
 
 ~~~text
-Anonymous → Login thành công → Authenticated
+Anonymous → Login success → Authenticated
 Authenticated → Logout → Anonymous
-Anonymous → Login lại → Authenticated (có thể là account khác)
+Anonymous → Re-login → Authenticated (possibly a different account)
 ~~~
 
-Các chuyển đổi phải được bảo vệ đúng:
+Each transition must be properly protected:
 
-- **POST /login**: không bỏ CSRF chỉ vì chưa có principal.
-- **POST /logout**: là hành động làm thay đổi trạng thái xác thực; thường được CSRF bảo vệ khi bật mặc định.
-- **GET /logout**: không nên trở thành endpoint tự vô hiệu hóa session chỉ vì dễ tạo thẻ liên kết.
-- **OAuth callback**: ràng buộc authorization request/state thay cho việc coi callback GET tùy ý là an toàn.
-- **Remember-me hoặc IdP SSO**: sau logout, browser có thể còn credential giúp tái xác thực theo chính sách, nên phải xác định rõ mức độ “đăng xuất”.
+- **POST /login**: do not skip CSRF just because there is no principal yet.
+- **POST /logout**: is an authentication-state-changing action; typically protected by CSRF when enabled by default.
+- **GET /logout**: must not become an endpoint that automatically invalidates sessions just for the convenience of an anchor link.
+- **OAuth callback**: bind authorization request/state instead of treating arbitrary GET callbacks as safe.
+- **Remember-me or IdP SSO**: after logout, the browser may still hold credentials that re-authenticate per policy, so clearly define the scope of "logging out."
 
-### 11.1. Logout phải thu hồi session server-side
+### 11.1. Logout Must Revoke the Server-Side Session
 
-Ví dụ form logout trong ứng dụng server-rendered:
+Example logout form in a server-rendered application:
 
 ~~~html
 <form method="post" action="/logout">
   <input type="hidden" name="_csrf"
-         value="TOKEN_DO_SERVER_CAP">
-  <button type="submit">Đăng xuất</button>
+         value="TOKEN_ISSUED_BY_SERVER">
+  <button type="submit">Sign out</button>
 </form>
 ~~~
 
-Token là placeholder để minh họa. Framework/template integration có thể tự chèn CSRF field tương ứng.
+The token is an illustrative placeholder. Framework/template integrations can automatically insert the corresponding CSRF field.
 
-Không chỉ xóa cookie và ẩn UI. **Server phải invalidate session**; nếu có remember-me token, refresh token hoặc các session khác thuộc chính sách logout, cần xử lý chúng riêng.
+Do not merely delete cookies and hide the UI. **The server must invalidate the session**; if remember-me tokens, refresh tokens, or other sessions fall under the logout policy, handle them explicitly.
 
-### 11.2. Trạng thái login ở nhiều tab
+### 11.2. Login State Across Multiple Tabs
 
-Hai tab cùng origin có thể giữ UI state khác nhau, trong khi cookie jar được chia sẻ trong browser profile. Khi một tab login sang account khác:
+Two same-origin tabs can hold different UI states while sharing a single cookie jar in the browser profile. When one tab logs into another account:
 
-- Tab còn lại có thể tiếp tục hiển thị tên user cũ trong cache/UI.
-- Request mới có thể sử dụng cookie session mới, dẫn đến khác biệt giữa “user hiển thị” và “user server xác thực”.
-- SPA cần cơ chế **revalidate principal** khi tab được focus, sau login/logout hoặc khi nhận tín hiệu thay đổi auth state.
-- Với thao tác nhạy cảm, server phải kiểm tra quyền hiện tại thay vì tin danh tính cache ở frontend.
+- The other tab may keep displaying the old username in its cache/UI.
+- New requests will carry the new session cookie, causing a mismatch between "displayed user" and "server-authenticated user."
+- SPAs need a mechanism to **revalidate the principal** on tab focus, after login/logout, or upon receiving auth-state-change signals.
+- For sensitive actions, the server must check current authorization rather than trusting an identity cached in the frontend.
 
-Có thể dùng BroadcastChannel để đồng bộ UX giữa tab cùng origin, nhưng **BroadcastChannel không phải bằng chứng xác thực và không tự thu hồi session**.
+BroadcastChannel can synchronize UX across same-origin tabs, but **BroadcastChannel is not authentication proof and does not revoke sessions on its own**.
 
-### 11.3. CSP, frame policy và bảo vệ giao diện login
+### 11.3. CSP, Frame Policy, and Protecting the Login UI
 
-Trang đăng nhập chứa password fields và trạng thái xác thực nên được bảo vệ bằng các lớp phù hợp:
+Login pages containing password fields and authentication state should be protected with appropriate layers:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'
@@ -1092,31 +1092,31 @@ Referrer-Policy: strict-origin-when-cross-origin
 Cache-Control: no-store
 ~~~
 
-Chính sách chỉ minh họa cho **HTML login do ứng dụng phục vụ**. Một frontend khác origin cần chính sách CSP tại chính host phục vụ trang HTML. Nếu login qua IdP hoặc có các asset/redirect hợp lệ khác, phải kiểm thử và tinh chỉnh các directive.
+This policy illustrates **login HTML served by the application**. A cross-origin frontend needs CSP configured on the host serving the HTML page itself. If logging in via an IdP or using other legitimate assets/redirects, test and tune the directives.
 
-**frame-ancestors** giúp hạn chế clickjacking bằng cách ngăn trang login bị nhúng tùy ý. CSP không thay CSRF token, và TLS/HSTS bảo vệ kênh truyền chứ không xác nhận user chủ ý login.
+**frame-ancestors** helps mitigate clickjacking by preventing the login page from being embedded arbitrarily. CSP does not replace CSRF tokens, and TLS/HSTS protect the transport channel rather than proving user login intent.
 
-### 11.4. Bảo vệ credential stuffing và account enumeration
+### 11.4. Defending Against Credential Stuffing and Account Enumeration
 
-CSRF protection không chặn kẻ tấn công gửi hàng loạt request đăng nhập trực tiếp bằng HTTP client. Cần biện pháp độc lập như:
+CSRF protection does not stop attackers from sending bulk login requests directly via an HTTP client. Independent measures are required:
 
-- Rate limiting theo nhiều tín hiệu với chính sách chống gây khóa tài khoản hàng loạt.
-- Phát hiện password spraying và đăng nhập bất thường.
-- MFA/WebAuthn khi phù hợp.
-- Lưu mật khẩu an toàn bằng password hashing phù hợp, không log password.
-- Hạn chế tiết lộ account tồn tại qua message hoặc timing khi khả thi.
-- Chính sách khôi phục tài khoản và reset password an toàn.
-- Giới hạn truy cập trang admin và các điểm rủi ro cao theo cơ chế thích hợp.
+- Multi-signal rate limiting with safeguards against mass account lockouts.
+- Password spraying and anomalous login detection.
+- MFA/WebAuthn where appropriate.
+- Secure password storage using proper password hashing; never log passwords.
+- Avoid leaking account existence via error messages or timing where feasible.
+- Secure account recovery and password reset policies.
+- Restrict access to admin pages and high-risk endpoints appropriately.
 
-**Chống brute-force và login CSRF là hai mô hình đe dọa khác nhau**. Không giảm CSRF chỉ vì ứng dụng đã có CAPTCHA hoặc MFA.
+**Brute-force protection and login CSRF are two distinct threat models**. Do not weaken CSRF just because the application has CAPTCHA or MFA.
 
-## 12. Origin, Referer và Fetch Metadata: tín hiệu bổ sung cho login
+## 12. Origin, Referer, and Fetch Metadata: Supplementary Signals for Login
 
-Ngoài CSRF token/state, ứng dụng có thể xét những header do browser quản lý để đánh giá ngữ cảnh request. Tuy nhiên, chúng **không nên là bằng chứng xác thực duy nhất**.
+Beyond CSRF tokens/state, an application can inspect browser-managed headers to evaluate request context. However, they **must not serve as the sole authentication proof**.
 
 ### 12.1. Origin
 
-Ví dụ browser gửi:
+For example, a browser sends:
 
 ~~~http
 POST /login HTTP/1.1
@@ -1127,33 +1127,33 @@ Content-Type: application/x-www-form-urlencoded
 username=learner&password=...
 ~~~
 
-Với một login request đến từ trang cùng origin, Origin có thể phản ánh origin hợp lệ. Nếu request từ **outside.test**, browser có thể gửi Origin của outside.test theo những quy tắc áp dụng.
+For a login request coming from a same-origin page, Origin reflects the valid origin. If the request comes from **outside.test**, the browser may send outside.test's Origin per applicable rules.
 
-Để dùng Origin làm tín hiệu phụ:
+To use Origin as a secondary signal:
 
-- So sánh chính xác **scheme + host + port** với allowlist; không chỉ tìm chuỗi example.com.
-- Không mặc định **Origin: null** là tin cậy.
-- Có chính sách cho request thiếu Origin theo loại client/browser/flow.
-- Tách trường hợp cùng origin, khác origin nhưng cùng site, và cross-site.
-- Không dùng Origin để xác thực password, OAuth token hoặc quyền user.
+- Compare exact **scheme + host + port** against an allowlist; never just search for the substring example.com.
+- Do not trust **Origin: null** by default.
+- Define a policy for requests missing Origin based on client/browser/flow type.
+- Separate same-origin, different-origin same-site, and cross-site cases.
+- Never use Origin to verify passwords, OAuth tokens, or user permissions.
 
-Một HTTP client ngoài browser có thể tự đặt Origin, vì vậy Origin không được dùng thay authentication/authorization.
+A non-browser HTTP client can spoof Origin freely, so Origin must never replace authentication/authorization.
 
 ### 12.2. Referer
 
-Referer có thể chỉ ra URL nguồn:
+Referer can indicate the source URL:
 
 ~~~http
 Referer: https://shop.example.com/login
 ~~~
 
-Nhưng Referer có thể **vắng mặt hoặc bị rút gọn** bởi Referrer-Policy, quyền riêng tư hoặc loại request. Không dùng một phép so substring với URL, cũng không suy ra thiếu Referer chắc chắn là kẻ tấn công.
+However, Referer can be **absent or stripped** due to Referrer-Policy, privacy settings, or request type. Never rely on substring matching against URLs, nor conclude a missing Referer always means an attacker.
 
-Origin/Referer có thể giúp phát hiện flow không mong muốn khi CSRF token không hợp lệ, nhưng logic fallback cần được thiết kế và kiểm thử rõ ràng.
+Origin/Referer can help flag unexpected flows alongside CSRF checks, but fallback logic must be explicitly designed and tested.
 
-### 12.3. Sec-Fetch-Site và các header Fetch Metadata
+### 12.3. Sec-Fetch-Site and Fetch Metadata Headers
 
-Một browser hiện đại có thể gửi:
+Modern browsers can send:
 
 ~~~http
 Sec-Fetch-Site: same-origin
@@ -1161,53 +1161,53 @@ Sec-Fetch-Mode: navigate
 Sec-Fetch-Dest: document
 ~~~
 
-Các header có thể giúp server phân biệt điều hướng, request API, hoặc nguồn same-origin/same-site/cross-site.
+These headers help the server distinguish navigations, API requests, or same-origin/same-site/cross-site sources.
 
-Những giới hạn:
+Limitations:
 
-- **same-site khác same-origin**: một subdomain không đáng tin có thể cùng site với ứng dụng.
-- Một số request từ bookmark, thanh địa chỉ hoặc browser cũ có thể thiếu header hoặc có **Sec-Fetch-Site: none**.
-- OAuth2/OIDC callback thường xuất phát từ **IdP khác site**, nên nếu từ chối mù quáng mọi login-related cross-site navigation, ứng dụng có thể làm hỏng đăng nhập liên kết hợp lệ.
-- Header Fetch Metadata không phải bằng chứng mật mã; HTTP client ngoài browser có thể tự đặt chuỗi này.
+- **same-site is not same-origin**: an untrusted subdomain can be same-site with the application.
+- Some requests from bookmarks, the address bar, or older browsers may omit headers or carry **Sec-Fetch-Site: none**.
+- OAuth2/OIDC callbacks typically come from a **cross-site IdP**, so blindly rejecting all login-related cross-site navigations can break valid federated logins.
+- Fetch Metadata headers are not cryptographic proof; non-browser HTTP clients can set them arbitrarily.
 
-Hãy dùng Fetch Metadata như một **resource isolation policy bổ sung**, có ngoại lệ được xác định cho các flow thực sự cần thiết, và vẫn giữ CSRF token/state ở nơi cần.
+Use Fetch Metadata as a **supplementary resource isolation policy** with explicit exceptions for genuinely needed flows, while keeping CSRF tokens/state where required.
 
-### 12.4. CSP form-action và frame-ancestors
+### 12.4. CSP form-action and frame-ancestors
 
-Trên **HTML trang login**, một chính sách như:
+On **the login page HTML**, a policy like:
 
 ~~~http
 Content-Security-Policy: form-action 'self'; frame-ancestors 'none'
 ~~~
 
-giúp browser hạn chế điểm đến form và việc trang bị nhúng vào iframe. Đây là lớp giảm thiểu thao tác ngoài ý muốn/clickjacking đối với chính trang ứng dụng.
+helps the browser restrict form targets and iframe embedding of the page. This mitigates unintended submissions/clickjacking targeting the application's own page.
 
-Tuy nhiên, website ngoài có thể dựng **form của nó** với action trỏ đến ứng dụng; CSP của **trang login ở shop.example.com** không điều khiển form được tạo trong document outside.test. Vì vậy **form-action không thay CsrfFilter** trên POST /login.
+However, an external website can build **its own form** pointing its action at your application; the CSP of **shop.example.com's login page** does not control forms created inside outside.test's document. Therefore, **form-action does not replace CsrfFilter** on POST /login.
 
-## 13. Kiểm thử login CSRF và ràng buộc session
+## 13. Testing Login CSRF and Session Binding
 
-Các kịch bản dưới đây dành cho **môi trường test do bạn kiểm soát**. Không thử đăng nhập người khác hoặc tạo nhầm dữ liệu cá nhân trên production.
+The scenarios below are meant for **test environments you control**. Do not attempt to log into someone else's account or accidentally write personal data in production.
 
-### 13.1. Kết quả mong đợi theo trạng thái
+### 13.1. Expected Results by State
 
-| Kịch bản | Trạng thái trước request | Request | Kết quả mong đợi |
+| Scenario | Pre-request state | Request | Expected result |
 | --- | --- | --- | --- |
-| Mở trang login | Chưa xác thực | GET /login | Trang/token hợp lệ được cấp theo cấu hình. |
-| Thiếu CSRF token | Chưa xác thực | POST /login có credential đúng, không token | **Bị từ chối** do CSRF (thường 403) trước khi tạo authenticated session. |
-| CSRF token sai | Chưa xác thực | POST /login có token sai | Bị từ chối; không đổi principal. |
-| CSRF token đúng, password sai | Chưa xác thực | POST /login hợp lệ về CSRF | Authentication thất bại; không tạo authenticated principal. |
-| Token đúng, password đúng | Chưa xác thực | POST /login | Đăng nhập đúng user, xử lý session fixation và trả response theo hợp đồng. |
-| Login từ form ngoài không có token | Browser có thể có anonymous cookie | Cross-site POST /login | Không đổi sang tài khoản mà bên ngoài chọn. |
-| User đã login A, yêu cầu login B không CSRF | Đã xác thực A | POST /login do bên ngoài tạo | Không được đổi A thành B theo request thiếu token. |
-| Sau login | Vừa được xác thực | POST nghiệp vụ với CSRF token cũ đã bị invalidate | Có thể bị 403; frontend cần lấy token mới theo flow. |
-| OAuth callback sai state | Có request OAuth đang chờ | Callback có state không khớp | Từ chối callback; không tạo session user không mong muốn. |
-| OAuth callback không có request khởi tạo | Không có flow đang chờ | Callback chỉ có code/state từ nơi khác | Từ chối. |
-| Session fixation | Anonymous session ID đã có | Login hợp lệ | ID được rotate/đổi theo session strategy phù hợp. |
-| Logout | Đang xác thực | POST /logout hợp lệ | Session/credential theo chính sách bị vô hiệu hóa. |
+| Open login page | Unauthenticated | GET /login | Valid page/token issued per configuration. |
+| Missing CSRF token | Unauthenticated | POST /login with valid credentials, no token | **Rejected** due to CSRF (usually 403) before creating an authenticated session. |
+| Wrong CSRF token | Unauthenticated | POST /login with wrong token | Rejected; principal unchanged. |
+| Valid CSRF token, wrong password | Unauthenticated | CSRF-valid POST /login | Authentication fails; no authenticated principal created. |
+| Valid token, valid password | Unauthenticated | POST /login | Logs in the right user, applies session fixation handling, responds per contract. |
+| Login from external form without token | Browser may hold anonymous cookie | Cross-site POST /login | Does not switch to the externally chosen account. |
+| User logged in as A, non-CSRF login as B | Authenticated as A | Externally triggered POST /login | Does not switch A to B on a tokenless request. |
+| After login | Newly authenticated | Business POST with invalidated old CSRF token | May return 403; frontend must fetch fresh token per flow. |
+| OAuth callback wrong state | Pending OAuth request | Callback with mismatched state | Reject callback; do not create unwanted user session. |
+| OAuth callback without initiated request | No pending flow | Callback carrying code/state from elsewhere | Reject. |
+| Session fixation | Existing anonymous session ID | Valid login | ID is rotated/changed per appropriate session strategy. |
+| Logout | Authenticated | Valid POST /logout | Session/credentials invalidated per policy. |
 
-### 13.2. MockMvc: login thiếu hoặc sai token
+### 13.2. MockMvc: Login with Missing or Invalid Token
 
-Với **spring-security-test** và Spring MVC được cấu hình, có thể viết test:
+With **spring-security-test** and configured Spring MVC, you can write tests:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -1260,26 +1260,26 @@ class LoginCsrfMvcTest {
 }
 ~~~
 
-**Điều kiện của ví dụ:** Cấu hình test phải có một user **learner** với password kiểm thử **test-secret**, formLogin và CsrfFilter đang hoạt động. Không sử dụng password trên trong production. Nếu login success handler hoặc endpoint xử lý khác, điều chỉnh assertion phù hợp.
+**Conditions for this example:** The test configuration must have a user **learner** with test password **test-secret**, and formLogin plus CsrfFilter must be active. Do not use the password above in production. Adjust assertions if your login success handler or processing endpoint differs.
 
-Mục tiêu là kiểm tra **token CSRF là điều kiện bắt buộc ngay cả khi credential hợp lệ**. Test nên bổ sung xác minh **session không được gắn principal** sau request thiếu/sai token, không chỉ xem HTTP status.
+The goal is to verify that **the CSRF token is a mandatory requirement even when credentials are valid**. Tests should also verify **no principal is attached to the session** after missing/invalid token requests, not merely check the HTTP status.
 
-### 13.3. Kiểm thử đổi session ID
+### 13.3. Testing Session ID Rotation
 
-Trong Servlet test, cần kiểm tra luồng:
+In Servlet tests, verify this sequence:
 
-1. Browser truy cập GET /login và nhận anonymous session cookie nếu CSRF repository tạo session.
-2. Ghi nhận session ID bằng cơ chế test an toàn, không log bí mật đầy đủ.
-3. Gửi POST /login kèm token hợp lệ và credential test.
-4. Xác nhận session đã gắn đúng principal và **ID được thay đổi** theo session fixation strategy đang dùng.
-5. Dùng ID/session cũ đã không còn quyền như trước, xác nhận hành vi theo repository.
-6. Sau logout, xác minh session ID cũ không còn truy cập được tài nguyên được bảo vệ.
+1. Browser visits GET /login and receives an anonymous session cookie if the CSRF repository creates a session.
+2. Record the session ID using a safe test mechanism without logging full secrets.
+3. Submit POST /login with a valid token and test credentials.
+4. Confirm the session carries the right principal and **the ID has changed** per the active session fixation strategy.
+5. Verify the old ID/session no longer retains previous access, confirming repository behavior.
+6. After logout, verify the old session ID can no longer access protected resources.
 
-Không đồng nhất session fixation test với CSRF test: **cả hai phải có kịch bản riêng**.
+Do not conflate session fixation tests with CSRF tests: **both need dedicated test cases**.
 
-### 13.4. WebTestClient: login thiếu và có CSRF
+### 13.4. WebTestClient: Login Without and With CSRF
 
-Với WebFlux, ví dụ đoạn test sử dụng **spring-security-test**:
+For WebFlux, an illustrative test snippet using **spring-security-test**:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -1288,7 +1288,7 @@ import static org.springframework.security.test.web.reactive.server
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.BodyInserters;
 
-// webTestClient đã được bind tới ứng dụng/chain trong test.
+// webTestClient is already bound to the application/chain in the test.
 webTestClient
     .post()
     .uri("/login")
@@ -1309,49 +1309,49 @@ webTestClient
     .expectStatus().is3xxRedirection();
 ~~~
 
-Đây là **đoạn minh họa**, chưa phải lớp test hoàn chỉnh; giả định login thành công sẽ redirect theo formLogin mặc định và user test hợp lệ. Nếu ứng dụng có custom success handler trả 204, assertion cần đổi theo hợp đồng. Còn phải kiểm tra **principal sau login**, không chỉ redirect status.
+This is an **illustrative snippet**, not a complete test class; it assumes successful login redirects per default formLogin and the test user is valid. If the app uses a custom success handler returning 204, update the assertion per contract. Also verify the **principal after login**, not just the redirect status.
 
-### 13.5. Không dùng oauth2Login() mock thay cho protocol test
+### 13.5. Do Not Use oauth2Login() Mocks as a Substitute for Protocol Tests
 
-Spring Security Test có thể cung cấp request post-processors để mô phỏng user OIDC/OAuth2 đã xác thực. Chúng hữu ích cho **authorization tests**, nhưng **không tự chứng minh** authorization code flow, state, PKCE, nonce, issuer validation hoặc redirect URI được bảo vệ ở runtime.
+Spring Security Test provides request post-processors to simulate an authenticated OIDC/OAuth2 user. They are useful for **authorization tests**, but **do not prove** that authorization code flow, state, PKCE, nonce, issuer validation, or redirect URI are protected at runtime.
 
-Để kiểm tra **login CSRF trong OAuth2/OIDC**, cần các kịch bản tích hợp với test IdP hoặc môi trường mô phỏng giao thức thực:
+To test **login CSRF in OAuth2/OIDC**, write integration scenarios against a test IdP or a real protocol simulation environment:
 
-- Authorization response **không có state**.
-- State **không khớp** với authorization request browser đã khởi tạo.
-- Code được phát hành cho **client/redirect URI** khác.
-- Callback khi **không có request đang chờ**.
-- ID token từ **issuer không đáng tin** hoặc **audience sai**.
-- Nonce sai nếu flow yêu cầu nonce.
-- User bị đổi danh tính giữa các bước flow ngoài ý định.
-- Login/logout nhiều tab làm mất correlation session/state.
+- Authorization response **missing state**.
+- State **does not match** the authorization request initiated by the browser.
+- Code issued for a different **client/redirect URI**.
+- Callback arriving when **no request is pending**.
+- ID token from an **untrusted issuer** or **wrong audience**.
+- Wrong nonce if the flow requires nonce.
+- User identity unexpectedly switching between flow steps.
+- Multi-tab login/logout breaking session/state correlation.
 
-Phải xác minh server **không tạo authenticated session** từ những callback không hợp lệ.
+Verify the server **does not create an authenticated session** from invalid callbacks.
 
-### 13.6. Kiểm tra form login bằng DevTools
+### 13.6. Inspecting Form Login in DevTools
 
-Trong **DevTools → Network → Application/Storage**:
+In **DevTools → Network → Application/Storage**:
 
-1. Mở GET /login, tìm **CSRF hidden field** trong DOM/form đã render nếu dùng HTML form.
-2. Kiểm tra response có **Set-Cookie** và browser có lưu anonymous session cookie hay không.
-3. Thực hiện login test hợp lệ; xem POST /login có **Cookie** và CSRF parameter/header đúng không.
-4. Quan sát HTTP status, **Location redirect** (nếu có), session cookie sau auth và dữ liệu **/api/me**.
-5. Kiểm tra cookie có **Secure, HttpOnly, SameSite, Path, Domain** phù hợp.
-6. Nếu login từ SPA khác origin, xem OPTIONS preflight và actual response CORS.
-7. Kiểm tra JS/HTML không log password, token, session ID hoặc response chứa bí mật.
-8. Đăng xuất và thử lại API bằng cookie cũ trong môi trường test.
+1. Open GET /login and look for the **CSRF hidden field** in the rendered DOM/form if using an HTML form.
+2. Check whether the response includes **Set-Cookie** and whether the browser stores the anonymous session cookie.
+3. Perform a valid test login; verify POST /login carries the **Cookie** and correct CSRF parameter/header.
+4. Observe the HTTP status, **Location redirect** (if any), post-auth session cookie, and **/api/me** response.
+5. Verify cookies have appropriate **Secure, HttpOnly, SameSite, Path, Domain** attributes.
+6. If logging in from a cross-origin SPA, inspect OPTIONS preflight and actual response CORS headers.
+7. Confirm JS/HTML do not log passwords, tokens, session IDs, or responses containing secrets.
+8. Log out and retry the API with the old cookie in the test environment.
 
-Một **GET /login có Set-Cookie** không nhất thiết là lỗi: nó có thể chỉ phục vụ một anonymous session/CSRF token. Vấn đề là liệu **POST /login được kiểm tra token** và **trạng thái authenticated** có chỉ xuất hiện sau các điều kiện hợp lệ hay không.
+A **GET /login returning Set-Cookie** is not necessarily a bug: it may simply serve an anonymous session/CSRF token. What matters is whether **POST /login validates the token** and **authenticated state** appears only after valid checks.
 
-### 13.7. curl giúp đọc HTTP, nhưng không chứng minh behavior browser
+### 13.7. curl Helps Read HTTP, but Does Not Prove Browser Behavior
 
-Ví dụ trên endpoint thử nghiệm:
+Example against a test endpoint:
 
 ~~~bash
 curl -i "https://shop.example.com/login"
 ~~~
 
-Một POST giả lập thiếu CSRF token để xác minh server từ chối, chỉ sử dụng account test và endpoint được phép:
+A simulated POST missing a CSRF token to verify server rejection, using only test accounts and authorized endpoints:
 
 ~~~bash
 curl -i -X POST "https://shop.example.com/login" \
@@ -1360,271 +1360,271 @@ curl -i -X POST "https://shop.example.com/login" \
   --data-urlencode "password=test-secret"
 ~~~
 
-Kết quả có thể là 403 khi CSRF filter đang hoạt động, nhưng nếu thiếu cookie/session hoặc có security filter khác, mã lỗi có thể khác. **curl không thực thi SOP/CORS, SameSite hay cơ chế browser cookie giống browser thật**. Dùng curl để kiểm tra HTTP/headers, rồi dùng browser/DevTools để kiểm tra kịch bản login CSRF end-to-end.
+The result may be 403 when the CSRF filter is active, though without cookies/sessions or with other security filters, the status code may vary. **curl does not enforce SOP/CORS, SameSite, or real browser cookie mechanics**. Use curl to inspect HTTP/headers, then use a browser/DevTools to verify login CSRF scenarios end-to-end.
 
-Không đưa credential thật vào terminal history, script chia sẻ hoặc log production; ví dụ chỉ dùng dữ liệu giả trong môi trường kiểm thử.
+Never put real credentials in terminal history, shared scripts, or production logs; examples should only use dummy data in test environments.
 
-## 14. Chẩn đoán các lỗi hay bị nhầm với login CSRF
+## 14. Troubleshooting Issues Commonly Confused with Login CSRF
 
-| Triệu chứng | Khả năng cần kiểm tra | Phương pháp xác minh |
+| Symptom | Possibilities to check | Verification method |
 | --- | --- | --- |
-| POST /login trả 403 trước khi kiểm tra password. | Thiếu/sai CSRF token, session không khớp hoặc CsrfFilter từ chối. | Request token, Cookie, log Spring Security, CSRF repository. |
-| POST /login báo lỗi từ SPA, nhưng server đã xác thực. | Response redirect/CORS không phù hợp với fetch. | Kiểm tra actual response, cookies và GET /api/me. |
-| GET /csrf trả 401. | Endpoint cấp token bị bảo vệ như endpoint authenticated. | Cho anonymous đúng endpoint, không bỏ CSRF ở POST login. |
-| OPTIONS /login trả 401, không thấy POST. | CORS preflight bị authentication/gateway chặn. | Xem Origin/Access-Control-Request-* và cấu hình CORS trước auth. |
-| Browser không lưu cookie sau login. | Secure, SameSite, Domain/Path, prefix __Host-, third-party policy. | DevTools Cookies/Issues và Set-Cookie response. |
-| GET /login không thấy trường CSRF. | Custom template không render token hoặc integration không hoạt động. | Kiểm tra HTML đã render, Thymeleaf RequestDataValueProcessor. |
-| Token hợp lệ trước login, POST nghiệp vụ sau login bị 403. | CSRF token bị rotate sau authentication. | Lấy token mới, kiểm tra repository/handler. |
-| Request đến instance A login được, sang instance B mất session. | Session store không chia sẻ/sticky session không phù hợp. | Xem Session repository, load balancer, TTL, secret/config. |
-| OAuth callback báo invalid state. | Browser mất session cookie, flow đã hết hạn, callback từ tab khác hoặc state thực sự sai. | Authorization request repository, cookie, redirect chain, timeouts. |
-| OAuth login trở lại nhanh sau logout. | IdP còn SSO session, dù app session đã bị hủy. | Phân biệt cookie app và cookie IdP, logout policy. |
-| User bị đăng nhập vào account không mong muốn. | Login CSRF, account switch hoặc liên kết SSO không đúng flow. | Audit login intent, POST /login token, state/correlation và session principal. |
-| Login lỗi sau thay đổi proxy HTTPS. | Forwarded headers/host/scheme sai, cookie Secure bị bỏ hoặc redirect URI lệch. | TLS termination, trusted proxies, redirect URI và Set-Cookie. |
-| Link /login?next=... chuyển tới website lạ. | Open redirect/saved request không được kiểm soát. | Kiểm tra success handler, allowlist host/path. |
-| Login page CSP chặn script hoặc form submit. | CSP script-src/form-action quá chặt so với tính năng hợp lệ. | Console CSP violation của **HTML login document**. |
-| Một URL POST hoạt động với curl nhưng không hoạt động trong browser. | Browser policy: CORS, cookie SameSite/credentials, CSP hoặc Mixed Content. | DevTools, không quy tất cả thành CSRF. |
-| POST /login từ origin khác site không có cookie phiên cũ. | SameSite/cookie policy, nhưng request có thể vẫn tới login endpoint. | Không kết luận an toàn chỉ từ absence of Cookie. |
-| User có session nhưng sửa account khác được. | Lỗi authorization, không phải lỗi login CSRF duy nhất. | Kiểm tra principal và owner/tenant ở backend. |
+| POST /login returns 403 before checking password. | Missing/wrong CSRF token, session mismatch, or CsrfFilter rejection. | Request token, Cookie, Spring Security logs, CSRF repository. |
+| SPA reports error on POST /login, yet server authenticated. | Redirect/CORS response incompatible with fetch. | Inspect actual response, cookies, and GET /api/me. |
+| GET /csrf returns 401. | Token-issuing endpoint protected like an authenticated endpoint. | Allow anonymous on the specific endpoint, keep CSRF on POST login. |
+| OPTIONS /login returns 401, no POST seen. | CORS preflight blocked by authentication/gateway. | Check Origin/Access-Control-Request-* and CORS ordering before auth. |
+| Browser does not save cookie after login. | Secure, SameSite, Domain/Path, __Host- prefix, third-party policy. | DevTools Cookies/Issues and Set-Cookie response. |
+| GET /login missing CSRF field. | Custom template did not render token or integration broken. | Inspect rendered HTML, Thymeleaf RequestDataValueProcessor. |
+| Token valid pre-login, post-login business POST returns 403. | CSRF token rotated after authentication. | Fetch new token, check repository/handler. |
+| Request to instance A logs in, instance B loses session. | Unshared session store or misconfigured sticky sessions. | Check session repository, load balancer, TTL, secret/config. |
+| OAuth callback reports invalid state. | Browser lost session cookie, flow expired, callback from another tab, or state actually wrong. | Authorization request repository, cookie, redirect chain, timeouts. |
+| OAuth logs back in immediately after logout. | IdP still holds SSO session even though app session was destroyed. | Distinguish app cookie from IdP cookie, logout policy. |
+| User logged into unintended account. | Login CSRF, account switch, or misconfigured SSO linking flow. | Audit login intent, POST /login token, state/correlation, and session principal. |
+| Login fails after HTTPS proxy change. | Wrong forwarded headers/host/scheme, Secure cookie dropped, or redirect URI mismatch. | TLS termination, trusted proxies, redirect URI, and Set-Cookie. |
+| Link /login?next=... redirects to strange site. | Uncontrolled open redirect / saved request. | Inspect success handler, host/path allowlist. |
+| Login page CSP blocks script or form submission. | CSP script-src/form-action too strict for legitimate functionality. | Console CSP violations of the **HTML login document**. |
+| POST URL works with curl but fails in browser. | Browser policy: CORS, SameSite/credentials cookies, CSP, or Mixed Content. | DevTools; do not blame everything on CSRF. |
+| Cross-site POST /login lacks old session cookie. | SameSite/cookie policy, though the request may still reach the login endpoint. | Never conclude safety merely from absence of Cookie. |
+| User has session but can edit another account. | Authorization bug, not purely a login CSRF bug. | Check principal and owner/tenant checks on backend. |
 
-### 14.1. Điều tra đúng thứ tự
+### 14.1. Investigating in the Right Order
 
-Đối với login không thành công hoặc hành vi tài khoản bất thường:
+For failed logins or abnormal account behavior:
 
-1. Xác định **đúng endpoint, method và origin** đã khởi tạo login.
-2. Xem **request thật** đã được browser gửi chưa hay bị preflight/CSP chặn.
-3. Kiểm tra **CSRF token** trước login được cấp từ đâu, có về đúng session không.
-4. Nếu liên kết IdP, kiểm tra **state, correlation, redirect URI và issuer**, không chỉ một HTTP status callback.
-5. Xem **principal kết quả** ở server và session ID lifecycle.
-6. Kiểm tra **cookie và session repository**, không suy từ UI.
-7. Xem bước redirect/logout/account switch có bị input từ bên ngoài chi phối không.
-8. Xác định **tác dụng nghiệp vụ**: dữ liệu đã lưu vào account nào, có phát sinh truy cập trái quyền không.
-9. Chỉ thay đổi CORS/CSRF/security headers khi đã xác định nguyên nhân; không tắt các lớp bảo vệ để làm login “hết lỗi”.
+1. Identify the **exact endpoint, method, and origin** that initiated login.
+2. Check whether the **actual request** was sent by the browser or blocked by preflight/CSP.
+3. Check where the pre-login **CSRF token** was issued and whether it belongs to the right session.
+4. If federated with an IdP, inspect **state, correlation, redirect URI, and issuer**, not just a callback HTTP status.
+5. Inspect the **resulting principal** on the server and session ID lifecycle.
+6. Verify **cookies and session repository**, without inferring from UI.
+7. Check whether redirect/logout/account switch steps can be influenced by external input.
+8. Determine **business impact**: which account stored data, and whether unauthorized access occurred.
+9. Only adjust CORS/CSRF/security headers once the root cause is identified; never disable defense layers just to make login "stop erroring."
 
-### 14.2. Proxy, HSTS và Host header
+### 14.2. Proxy, HSTS, and Host Headers
 
-Trong môi trường production sau reverse proxy, browser có thể truy cập HTTPS còn backend thấy HTTP nội bộ. Server cần xác định đúng **public scheme/host** để sinh redirect URI, callback và cookie.
+In production behind a reverse proxy, browsers may connect over HTTPS while the backend sees internal HTTP. The server needs the accurate **public scheme/host** to generate redirect URIs, callbacks, and cookies.
 
-Những header như **Forwarded** hoặc **X-Forwarded-Proto/Host** chỉ nên được tin sau khi proxy đã **làm sạch header client có thể tự đặt** và chỉ backend kết nối qua proxy đáng tin. Không dùng bất cứ Host hoặc X-Forwarded-Host nào do HTTP client tùy ý gửi để sinh URL login/callback/reset password.
+Headers such as **Forwarded** or **X-Forwarded-Proto/Host** should only be trusted after the proxy has **sanitized client-supplied headers** and only when the backend receives traffic through trusted proxies. Never trust an arbitrary Host or X-Forwarded-Host sent by an HTTP client to construct login/callback/password-reset URLs.
 
-**HSTS** giúp browser ưu tiên HTTPS theo chính sách đã nhận, nhưng không giải quyết login CSRF hoặc state mismatch. CSP, CORS, cookie policy, TLS và CSRF là các lớp độc lập.
+**HSTS** tells browsers to prefer HTTPS per received policy, but it does not solve login CSRF or state mismatch. CSP, CORS, cookie policy, TLS, and CSRF are independent layers.
 
-## 15. Bài tập tình huống
+## 15. Case Studies
 
-### Tình huống A — Browser bị đăng nhập vào tài khoản của attacker
+### Scenario A — Browser Logged into the Attacker's Account
 
-Nạn nhân chưa đăng nhập shop. Website ngoài khiến browser gửi POST /login với username/password của attacker. Shop không kiểm tra CSRF và sau đó browser hiển thị tài khoản attacker. Nạn nhân lưu địa chỉ cá nhân vào hồ sơ tài khoản đó. Đây là loại lỗi gì?
+A victim is not logged into the shop. An external website causes the browser to send POST /login with the attacker's username/password. The shop does not check CSRF, and the browser subsequently displays the attacker's account. The victim saves their personal address into that account profile. What kind of vulnerability is this?
 
-**Đáp án:** **Login CSRF**. Attacker không cần biết mật khẩu nạn nhân; họ muốn nạn nhân ghi dữ liệu vào tài khoản attacker kiểm soát. Cần bảo vệ POST /login bằng CSRF token/flow hợp lệ và hiển thị danh tính kết quả rõ ràng.
+**Answer:** **Login CSRF**. The attacker does not need the victim's password; they want the victim to write data into an attacker-controlled account. POST /login must be protected with a valid CSRF token/flow, and the resulting identity must be clearly displayed.
 
-### Tình huống B — Anonymous request vẫn cần CSRF?
+### Scenario B — Do Anonymous Requests Still Need CSRF?
 
-Một developer cho rằng chỉ người dùng đã đăng nhập mới cần CSRF token; vì /login phải permitAll nên thêm ignoringRequestMatchers("/login"). Có phù hợp không?
+A developer argues that only logged-in users need CSRF tokens; since /login must be permitAll, they add ignoringRequestMatchers("/login"). Is that appropriate?
 
-**Đáp án:** Không. Login tự làm thay đổi trạng thái xác thực và có nguy cơ login CSRF khi chưa có principal. **permitAll là authorization**, không phải lý do bỏ CSRF trên POST /login.
+**Answer:** No. Login itself changes authentication state and carries login CSRF risk even without a principal. **permitAll is authorization**, not a reason to disable CSRF on POST /login.
 
-### Tình huống C — Đổi session ID có chống được login CSRF?
+### Scenario C — Does Rotating the Session ID Prevent Login CSRF?
 
-Ứng dụng luôn rotate session ID sau khi xác thực. Nhưng nó vẫn nhận POST /login từ trang ngoài không có CSRF token. Có còn rủi ro login CSRF không?
+An application always rotates the session ID after authentication. However, it still accepts POST /login from external pages without a CSRF token. Is there still a login CSRF risk?
 
-**Đáp án:** Có. Rotation chống session fixation; nó không chứng minh nạn nhân đã chọn account mà request đang đăng nhập.
+**Answer:** Yes. Rotation prevents session fixation; it does not prove the victim chose the account being logged into.
 
-### Tình huống D — Cookie HttpOnly và SameSite=Lax
+### Scenario D — HttpOnly and SameSite=Lax Cookies
 
-Team đặt Secure, HttpOnly, SameSite=Lax cho session cookie rồi tắt CSRF trên /login. Có thể coi đã loại hết login CSRF không?
+The team sets Secure, HttpOnly, SameSite=Lax on the session cookie and then disables CSRF on /login. Can login CSRF be considered completely eliminated?
 
-**Đáp án:** Không. Các cookie flags giảm bề mặt tấn công nhưng không ràng buộc login với CSRF token/session/authorization flow. POST login có thể tạo trạng thái xác thực mới; phải kiểm thử thực tế và giữ biện pháp chống login CSRF.
+**Answer:** No. Cookie flags reduce the attack surface but do not bind login to a CSRF token/session/authorization flow. A POST login can create a new authentication state; you must test in practice and keep login CSRF defenses enabled.
 
-### Tình huống E — CORS không cho website ngoài
+### Scenario E — CORS Disallows External Websites
 
-API chỉ trả Access-Control-Allow-Origin cho frontend chính thức. Website ngoài vẫn có thể kích hoạt form POST tới /login mà không đọc được response. Có phải CORS đã bảo vệ login hoàn toàn không?
+The API only returns Access-Control-Allow-Origin for the official frontend. An external website can still trigger a form POST to /login without reading the response. Has CORS completely protected login?
 
-**Đáp án:** Không. CORS hạn chế quyền đọc response cross-origin, không chặn mọi form POST hoặc hành động server-side. POST login cần CSRF token.
+**Answer:** No. CORS restricts cross-origin response reading, not all form POSTs or server-side actions. POST login requires a CSRF token.
 
-### Tình huống F — Form Spring Security tùy chỉnh thiếu _csrf
+### Scenario F — Custom Spring Security Form Missing _csrf
 
-GET /login hiển thị form đẹp, username/password đúng, nhưng POST /login luôn trả 403. Template dùng HTML form action thuần và không có hidden CSRF field. Nên sửa thế nào?
+GET /login renders a nice form, username/password are correct, but POST /login always returns 403. The template uses a plain HTML form action and lacks a hidden CSRF field. How should this be fixed?
 
-**Đáp án:** Bảo đảm trang login cung cấp CSRF token thực và form gửi đúng field/header. Nếu dùng Thymeleaf với th:action và integration Spring Security, kiểm tra hidden token được tự chèn; nếu tự render, cấp token từ repository và thêm field đúng.
+**Answer:** Ensure the login page supplies a real CSRF token and the form submits the matching field/header. If using Thymeleaf with th:action and Spring Security integration, verify the hidden token is auto-inserted; if rendering manually, obtain the token from the repository and add the proper field.
 
-### Tình huống G — Credential sai nhưng CSRF đúng
+### Scenario G — Wrong Credentials but Valid CSRF
 
-POST /login có CSRF token hợp lệ nhưng password sai. Có phải Spring Security bắt buộc tạo session xác thực vì token đúng không?
+POST /login carries a valid CSRF token, but the password is wrong. Does Spring Security have to create an authenticated session because the token is valid?
 
-**Đáp án:** Không. CSRF chỉ vượt qua một lớp kiểm tra. Authentication vẫn phải xác minh username/password, MFA nếu áp dụng và chính sách tài khoản. Credential sai không được tạo authenticated principal.
+**Answer:** No. CSRF only passes one check layer. Authentication still has to verify username/password, MFA if applicable, and account policies. Wrong credentials must not create an authenticated principal.
 
-### Tình huống H — SPA cần CSRF trước login nhưng GET /csrf trả 401
+### Scenario H — SPA Needs Pre-Login CSRF, but GET /csrf Returns 401
 
-SPA đặt login backend ở origin khác; nó chỉ lấy được CSRF token sau khi login nên rơi vào vòng lặp. Cần làm gì?
+An SPA has its login backend on another origin; it can only get a CSRF token after logging in, creating a catch-22 loop. What should be done?
 
-**Đáp án:** Cho phép anonymous truy cập đúng endpoint cấp CSRF token hoặc trang login hợp lệ, vẫn bảo vệ POST /login bằng token. Cấu hình CORS cho cả /csrf và /login, xác minh cookie/session phù hợp.
+**Answer:** Allow anonymous access to the specific CSRF-token-issuing endpoint or valid login page while keeping POST /login protected by the token. Configure CORS for both /csrf and /login, and verify matching cookies/sessions.
 
-### Tình huống I — SPA gửi JSON đến formLogin mặc định
+### Scenario I — SPA Sends JSON to Default formLogin
 
-Frontend POST application/json với trường username/password đến /login nhưng Spring Security không xác thực. Team cho rằng lỗi do CSRF. Có nguyên nhân nào khác?
+Frontend POSTs application/json with username/password fields to /login, but Spring Security does not authenticate. The team blames CSRF. Is there another cause?
 
-**Đáp án:** Form login mặc định thường mong **form parameters**, không tự parse JSON body. Cần gửi URL-encoded form theo hợp đồng hoặc triển khai authentication mechanism hỗ trợ JSON, song vẫn giữ CSRF nếu cookie/session có thể được tự gửi.
+**Answer:** Default form login expects **form parameters**, not automatically parsed JSON bodies. Send URL-encoded form data per contract or implement a JSON-capable authentication mechanism, while keeping CSRF if cookies/sessions can be automatically sent.
 
-### Tình huống J — OPTIONS /login không có cookie
+### Scenario J — OPTIONS /login Has No Cookie
 
-Khi SPA gọi API cross-origin với X-CSRF-TOKEN, browser gửi OPTIONS trước và nhận 401 do không có session cookie. Có nên tắt CSRF hoặc ép frontend thêm Cookie vào OPTIONS?
+When an SPA calls a cross-origin API with X-CSRF-TOKEN, the browser sends OPTIONS first and gets 401 due to a missing session cookie. Should you disable CSRF or force the frontend to attach Cookie to OPTIONS?
 
-**Đáp án:** Không. OPTIONS preflight thường không mang session cookie. Cấu hình CORS xử lý trước auth trên endpoint hợp lệ. POST thực vẫn phải kiểm tra session, CSRF và credential.
+**Answer:** No. OPTIONS preflights normally do not carry session cookies. Configure CORS to run before auth on valid endpoints. The actual POST must still verify session, CSRF, and credentials.
 
-### Tình huống K — Đăng nhập thành công nhưng POST tiếp theo 403
+### Scenario K — Login Succeeds, but Next POST Returns 403
 
-SPA dùng cùng một CSRF token trước login để gửi POST đổi hồ sơ sau login; request bị 403. Có thể vì sao?
+The SPA reuses the pre-login CSRF token to send a POST updating the profile after login; the request returns 403. Why might this happen?
 
-**Đáp án:** CSRF token có thể bị rotate/invalidate khi authentication thành công. Phải lấy token mới theo cơ chế của ứng dụng và bảo đảm session mới được browser gửi đúng.
+**Answer:** The CSRF token may be rotated/invalidated when authentication succeeds. Fetch a fresh token via the application's mechanism and ensure the new session is sent properly by the browser.
 
-### Tình huống L — State ở OAuth callback không khớp
+### Scenario L — State Mismatch at OAuth Callback
 
-Browser đang bắt đầu login với IdP; callback trả về code nhưng state khác request đã lưu. Có nên bỏ kiểm tra state vì code hợp lệ và PKCE đang bật?
+The browser starts logging in with an IdP; the callback returns a code, but state differs from the saved request. Should state verification be skipped because the code is valid and PKCE is enabled?
 
-**Đáp án:** Không. Phải ràng buộc authorization response với authorization request đang chờ của browser; state mismatch cần từ chối theo flow. PKCE là lớp ràng buộc code riêng, không được dùng như lý do chấp nhận mọi callback.
+**Answer:** No. You must bind the authorization response to the browser's pending authorization request; state mismatches must be rejected per flow. PKCE is a separate code-binding layer and must not be used as an excuse to accept arbitrary callbacks.
 
-### Tình huống M — ID token đã ký, nhưng audience khác
+### Scenario M — Signed ID Token, Different Audience
 
-IdP gửi ID token có chữ ký hợp lệ nhưng aud không phải client ID của ứng dụng. App có nên tạo session user vì chữ ký đúng?
+The IdP sends an ID token with a valid signature, but aud is not the application's client ID. Should the app create a user session because the signature is valid?
 
-**Đáp án:** Không. Phải kiểm tra issuer, audience, chữ ký, thời hạn và nonce/những điều kiện OIDC thích hợp. Chữ ký hợp lệ không bảo đảm token được phát hành cho client này.
+**Answer:** No. You must verify issuer, audience, signature, expiration, and nonce/applicable OIDC claims. A valid signature does not guarantee the token was issued for this client.
 
-### Tình huống N — OIDC callback GET tạo session
+### Scenario N — OIDC GET Callback Creates Session
 
-Đội ngũ cho rằng GET không bao giờ được tạo session, nên callback OAuth2/OIDC dùng GET chắc chắn không an toàn và phải đổi thành POST với CSRF form field. Nhận định có đầy đủ không?
+The team says GET must never create a session, so an OAuth2/OIDC callback using GET must be insecure and must be changed to POST with a CSRF form field. Is this assessment complete?
 
-**Đáp án:** Chưa đầy đủ. Callback front-channel của authorization code flow thường dùng GET và được bảo vệ bằng **state, PKCE, redirect URI và token validation**. Không thể tùy ý đổi method nếu IdP/giao thức không hỗ trợ; và không thể thay state bằng CSRF form field của ứng dụng.
+**Answer:** Incomplete. Front-channel callbacks in the authorization code flow normally use GET and are protected by **state, PKCE, redirect URI, and token validation**. You cannot arbitrarily change the method if the IdP/protocol does not support it; nor can you replace state with the application's CSRF form field.
 
-### Tình huống O — OAuth form_post và cookie SameSite
+### Scenario O — OAuth form_post and SameSite Cookies
 
-IdP gửi callback qua form_post từ site khác, trong khi cookie chứa authorization request của ứng dụng được đặt SameSite=Lax. Callback không tìm được flow cũ. Đây là lỗi gì cần xem?
+The IdP sends a callback via form_post from another site, while the app's cookie holding the authorization request is set to SameSite=Lax. The callback cannot find the old flow. What issue needs investigating?
 
-**Đáp án:** Cần kiểm tra cookie SameSite trên cross-site POST, cách lưu/correlate authorization request và response_mode thực tế. Không mở toàn bộ cookies/CSRF bừa bãi; thiết kế callback riêng tương thích và vẫn xác minh state/nonce/PKCE đúng giao thức.
+**Answer:** Examine cookie SameSite behavior on cross-site POSTs, how authorization requests are stored/correlated, and the actual response_mode. Do not loosen all cookies/CSRF globally; design a compatible callback flow while still validating state/nonce/PKCE per protocol.
 
-### Tình huống P — Open redirect sau login
+### Scenario P — Post-Login Open Redirect
 
-Ứng dụng lấy next từ query string rồi dùng làm URL chuyển hướng sau khi login thành công. Attacker cung cấp next=https://outside.test/phishing. Vấn đề gì?
+The application reads next from the query string and uses it as the redirect URL after successful login. An attacker supplies next=https://outside.test/phishing. What is the issue?
 
-**Đáp án:** **Open redirect** sau login, có thể hỗ trợ phishing hoặc rò dữ liệu URL. Chỉ cho phép path nội bộ hoặc origin/route được xác minh bằng allowlist, không tin URL tùy ý từ client.
+**Answer:** **Open redirect** after login, which can assist phishing or URL data leakage. Only allow internal paths or allowlist-verified origins/routes; never trust arbitrary client URLs.
 
-### Tình huống Q — Multiple tabs đang ở hai tài khoản
+### Scenario Q — Multiple Tabs on Two Accounts
 
-Tab A hiển thị user A. Tab B vừa login sang user B; browser profile chia sẻ cookie mới. Tab A tiếp tục cho phép cập nhật đơn của A dựa trên tên user A còn cache. Vấn đề ở đâu?
+Tab A displays user A. Tab B just logged into user B; the browser profile shares the new cookie. Tab A still allows updating A's orders based on the cached username A. Where is the issue?
 
-**Đáp án:** Client UI không đồng bộ với session/principal hiện tại. Trước thao tác nhạy cảm, server phải kiểm tra quyền của **principal thực ở request mới**, không dựa vào tên/tài khoản cache; frontend nên revalidate trạng thái khi có auth change.
+**Answer:** The client UI is out of sync with the active session/principal. Before sensitive actions, the server must check permissions of **the actual principal on the new request**, not rely on cached names/accounts; the frontend should revalidate state on auth changes.
 
-### Tình huống R — Login trên server A, tiếp tục trên server B
+### Scenario R — Login on Server A, Continue on Server B
 
-GET /login và CSRF token được tạo trên instance A; POST /login đến instance B dùng session store cục bộ nên token không tìm thấy. Có nên bỏ CSRF để fix không?
+GET /login and the CSRF token are created on instance A; POST /login hits instance B using a local session store, so the token is not found. Should CSRF be removed to fix it?
 
-**Đáp án:** Không. Đây có thể là lỗi **session repository/load balancing**. Dùng shared session store/chiến lược session nhất quán; bảo đảm POST gặp đúng token từ anonymous session, rồi kiểm tra rotation sau login.
+**Answer:** No. This is likely a **session repository/load balancing** issue. Use a shared session store or consistent session strategy; ensure POST reaches the matching token from the anonymous session, then verify post-login rotation.
 
-### Tình huống S — Đăng xuất qua GET link
+### Scenario S — Logout via GET Link
 
-Developer đổi /logout thành GET để người dùng chỉ cần bấm thẻ a; sau đó website khác có thể kích hoạt GET này. Có nguy cơ gì?
+A developer changes /logout to GET so users can click an `<a>` tag; later another site can trigger this GET. What is the risk?
 
-**Đáp án:** **Logout CSRF** và vi phạm ngữ nghĩa GET safe. Giữ logout là thao tác thay đổi trạng thái dùng POST với CSRF token khi session/cookie, invalidate phiên server-side.
+**Answer:** **Logout CSRF** and violation of safe GET semantics. Keep logout as a state-changing operation using POST with a CSRF token when session/cookie-based, invalidating the session server-side.
 
-### Tình huống T — OAuth login lại sau logout
+### Scenario T — OAuth Logs Back In Right After Logout
 
-User logout khỏi app nhưng vẫn còn SSO session tại IdP. Khi họ bấm login lại, IdP không yêu cầu nhập mật khẩu. Có chứng minh logout ứng dụng thất bại không?
+A user logs out of the app but still has an SSO session at the IdP. When they click login again, the IdP does not prompt for a password. Does this prove application logout failed?
 
-**Đáp án:** Không nhất thiết. App session và IdP session độc lập. Cần kiểm tra app đã invalidate session đúng chưa, sau đó xác định chính sách IdP logout/SSO mong muốn.
+**Answer:** Not necessarily. The app session and IdP session are independent. Verify that the app properly invalidated its own session, then determine the desired IdP logout/SSO policy.
 
-### Tình huống U — CSRF token hợp lệ nhưng account không có quyền
+### Scenario U — Valid CSRF Token, Unauthorized Account
 
-Một user đăng nhập hợp lệ, có CSRF token đúng rồi gửi POST thay đổi email của user khác. Có thể thực hiện vì đủ token không?
+A validly logged-in user holds a valid CSRF token and sends a POST changing another user's email. Can it succeed because the token is valid?
 
-**Đáp án:** Không. CSRF token không cấp quyền cho tài nguyên. Backend phải xác thực principal và authorization theo tài khoản/tenant, và cân nhắc xác thực lại cho hành động nhạy cảm.
+**Answer:** No. A CSRF token does not grant access to resources. The backend must verify the principal and authorization per account/tenant, and consider re-authentication for sensitive actions.
 
-### Tình huống V — Header Origin trông giống login page
+### Scenario V — Origin Header Looks Like Login Page
 
-Một HTTP client ngoài browser gửi Origin: https://shop.example.com trong POST /login, nhưng không có CSRF token. Có được cho qua vì Origin tin cậy không?
+A non-browser HTTP client sends Origin: https://shop.example.com in POST /login without a CSRF token. Should it be allowed through because Origin is trusted?
 
-**Đáp án:** Không nên. HTTP client ngoài browser có thể tự đặt Origin. Origin là tín hiệu bổ sung; với mô hình session/form login, vẫn cần CSRF token hoặc biện pháp ràng buộc tương đương theo thiết kế.
+**Answer:** No. Non-browser HTTP clients can spoof Origin. Origin is a supplementary signal; in a session/form login model, a CSRF token or equivalent design-level binding is still required.
 
-### Tình huống W — Trang login nhận CSP trên JSON API
+### Scenario W — Login Page Receives CSP on JSON API
 
-SPA HTML nằm ở app.example.com; API ở api.example.com đặt Content-Security-Policy: frame-ancestors 'none' trên JSON, rồi cho rằng HTML login đã được chống clickjacking. Đúng không?
+SPA HTML lives at app.example.com; the API at api.example.com sets Content-Security-Policy: frame-ancestors 'none' on JSON and assumes the HTML login is protected against clickjacking. Correct?
 
-**Đáp án:** Không. CSP bảo vệ document nhận policy; cần đặt CSP/frame-ancestors trên **response HTML của trang login/frontend**, không chỉ API JSON khác origin.
+**Answer:** No. CSP protects the document receiving the policy; CSP/frame-ancestors must be set on **the HTML response of the login/frontend page**, not only on a cross-origin JSON API.
 
-### Tình huống X — Form từ trang ngoài đăng nhập bằng tài khoản attacker
+### Scenario X — External Form Logs In with Attacker Account
 
-Tài khoản bị ép đăng nhập là tài khoản có quyền thấp, không có đặc quyền admin. Một đồng nghiệp kết luận login CSRF vô hại vì không làm nạn nhân thành admin. Đúng không?
+The forced-login account is low-privilege with no admin rights. A colleague concludes login CSRF is harmless because it does not make the victim an admin. Correct?
 
-**Đáp án:** Không. Nạn nhân vẫn có thể **đưa dữ liệu cá nhân, địa chỉ, tài liệu hoặc giao dịch** vào tài khoản attacker kiểm soát; quyền thấp không loại bỏ rủi ro nhầm danh tính và rò dữ liệu.
+**Answer:** No. The victim can still **enter personal data, addresses, documents, or transactions** into an attacker-controlled account; low privilege does not eliminate identity confusion and data leakage risks.
 
-## 16. Checklist triển khai an toàn
+## 16. Secure Implementation Checklist
 
-### 16.1. Trước login
+### 16.1. Before Login
 
-- [ ] Xác định luồng login là **state transition**, có thể bắt đầu từ user anonymous.
-- [ ] GET /login hoặc endpoint /csrf có cách **cấp CSRF token hợp lệ trước xác thực**.
-- [ ] Custom form có đúng field CSRF/token; kiểm tra HTML render, không hard-code token.
-- [ ] Login page dùng HTTPS, CSP phù hợp, anti-clickjacking và không đưa secret vào URL.
-- [ ] Không có endpoint GET tùy ý nhận username/password rồi tạo authenticated session.
-- [ ] CORS dành cho SPA chỉ cho origin cụ thể và hỗ trợ /csrf, /login nếu khác origin.
-- [ ] Session cookie có Secure, HttpOnly, SameSite, Path/Domain phù hợp; kiểm tra __Host- khi dùng.
-- [ ] Password manager/autocomplete và thông báo lỗi được thiết kế không làm lộ account/password.
+- [ ] Treat the login flow as a **state transition**, potentially starting from an anonymous user.
+- [ ] GET /login or /csrf endpoint can **issue a valid CSRF token pre-authentication**.
+- [ ] Custom forms include the right CSRF field/token; verify rendered HTML, never hard-code tokens.
+- [ ] Login page uses HTTPS, appropriate CSP, anti-clickjacking, and keeps secrets out of URLs.
+- [ ] No arbitrary GET endpoint accepts username/password to create an authenticated session.
+- [ ] CORS for SPAs only allows specific origins and supports /csrf, /login if cross-origin.
+- [ ] Session cookies have appropriate Secure, HttpOnly, SameSite, Path/Domain; verify __Host- if used.
+- [ ] Password manager/autocomplete and error messages are designed not to leak accounts/passwords.
 
 ### 16.2. POST /login
 
-- [ ] Không bỏ CSRF ở POST /login của session-based form login chỉ vì endpoint permitAll.
-- [ ] Token được **server xác minh**, không chỉ kiểm tra tên header/field.
-- [ ] Credential được kiểm tra bằng authentication provider tin cậy, password storage an toàn.
-- [ ] Có cơ chế rate limiting/anti-abuse độc lập với CSRF.
-- [ ] Login thành công áp dụng bảo vệ session fixation theo stack.
-- [ ] Login thất bại không tạo authenticated session và không lộ thông tin quá mức.
-- [ ] Redirect success/failure được kiểm soát, không chấp nhận URL ngoài tùy ý.
-- [ ] Frontend kiểm tra principal kết quả thay vì chỉ nhìn một response 200/302.
-- [ ] Không log password, session ID, CSRF token hoặc credential khác.
+- [ ] Do not disable CSRF on POST /login of session-based form login just because the endpoint is permitAll.
+- [ ] Token is **verified by the server**, not merely checked for header/field presence.
+- [ ] Credentials are verified by a trusted authentication provider with secure password storage.
+- [ ] Rate limiting/anti-abuse mechanisms exist independently of CSRF.
+- [ ] Successful login applies stack-appropriate session fixation protection.
+- [ ] Failed login creates no authenticated session and avoids excessive information disclosure.
+- [ ] Success/failure redirects are controlled, never accepting arbitrary external URLs.
+- [ ] Frontend verifies the resulting principal rather than relying solely on a 200/302 response.
+- [ ] Never log passwords, session IDs, CSRF tokens, or other credentials.
 
-### 16.3. OAuth2/OIDC login
+### 16.3. OAuth2/OIDC Login
 
-- [ ] Authorization request được liên kết với **state khó đoán và ngữ cảnh browser**.
-- [ ] Callback không có request đang chờ hoặc state không khớp **bị từ chối**.
-- [ ] PKCE được dùng và kiểm tra theo authorization code flow thích hợp.
-- [ ] OIDC ID token được kiểm tra issuer, audience, chữ ký, thời gian và nonce khi áp dụng.
-- [ ] Redirect URI được đăng ký/allowlist, không phụ thuộc query tùy ý.
-- [ ] Phân biệt user session của app với SSO session của IdP.
-- [ ] Test multiple IdPs, multiple tabs, flow expiry, issuer mix-up và state correlation.
-- [ ] Nếu sử dụng callback form_post, đánh giá cookie SameSite và CSRF matcher riêng, không tắt CSRF toàn site.
+- [ ] Authorization request is bound to an **unpredictable state and browser context**.
+- [ ] Callbacks with no pending request or mismatched state **are rejected**.
+- [ ] PKCE is used and verified for applicable authorization code flows.
+- [ ] OIDC ID tokens are checked for issuer, audience, signature, timing, and nonce where applicable.
+- [ ] Redirect URIs are registered/allowlisted, not dependent on arbitrary query parameters.
+- [ ] Distinguish app user sessions from IdP SSO sessions.
+- [ ] Test multiple IdPs, multiple tabs, flow expiry, issuer mix-up, and state correlation.
+- [ ] If using form_post callbacks, assess cookie SameSite and a narrow CSRF matcher instead of disabling CSRF site-wide.
 
-### 16.4. Sau login và logout
+### 16.4. After Login and Logout
 
-- [ ] Session mới có đúng principal và quyền, không dựa vào client-supplied account ID.
-- [ ] CSRF token được tái cấp sau auth/session rotation khi cần.
-- [ ] Nhiều tab/account switch không khiến UI dùng principal cache để cấp quyền.
-- [ ] POST /logout được bảo vệ thích hợp và invalidate server-side session.
-- [ ] Refresh/remember-me tokens được thu hồi theo chính sách riêng.
-- [ ] Token/session hết hạn được xử lý rõ ràng trong frontend, không lặp request nhạy cảm ngoài ý muốn.
-- [ ] Dữ liệu riêng tư của account cũ không còn bị render/cached như account mới.
-- [ ] Có log audit xác định account nào đã được login, thời điểm và nguồn sự kiện, nhưng tránh lưu secrets.
+- [ ] New session holds the exact right principal and permissions, not relying on client-supplied account IDs.
+- [ ] CSRF token is re-issued after auth/session rotation when needed.
+- [ ] Multiple tabs/account switching do not cause the UI to authorize using a cached principal.
+- [ ] POST /logout is appropriately protected and invalidates the server-side session.
+- [ ] Refresh/remember-me tokens are revoked per separate policy.
+- [ ] Expired tokens/sessions are handled cleanly in the frontend without unintentionally repeating sensitive requests.
+- [ ] Private data of the old account is no longer rendered/cached as the new account.
+- [ ] Audit logs record which account logged in, when, and from what event source, without storing secrets.
 
-### 16.5. Kiểm thử âm tính trước release
+### 16.5. Pre-Release Negative Testing
 
-- [ ] POST /login thiếu CSRF token không tạo authenticated session.
-- [ ] POST /login token sai không thay đổi trạng thái user.
-- [ ] Login hợp lệ phải yêu cầu **CSRF và credential đúng**.
-- [ ] User A không bị đổi thành B do request từ website ngoài không được ràng buộc.
-- [ ] OPTIONS /login không bị auth filter chặn trước khi CORS đánh giá.
-- [ ] OAuth callback với state sai/thiếu, issuer hoặc audience sai bị từ chối.
-- [ ] Session fixation strategy hoạt động như cấu hình.
-- [ ] Logout session cũ không còn truy cập được endpoint bảo vệ.
-- [ ] Không có open redirect từ login, login error hoặc saved request.
-- [ ] Trường hợp proxy HTTPS, nhiều instance, cookie policy và CSP vẫn hoạt động nhất quán.
-- [ ] QA kiểm tra server-state khi browser báo lỗi, không suy ra request thất bại chỉ từ CORS error.
+- [ ] POST /login missing CSRF token creates no authenticated session.
+- [ ] POST /login with invalid token does not alter user state.
+- [ ] Valid login requires **both valid CSRF and valid credentials**.
+- [ ] User A is not switched to B by an unbound external website request.
+- [ ] OPTIONS /login is not blocked by auth filters before CORS evaluation.
+- [ ] OAuth callbacks with missing/wrong state, issuer, or audience are rejected.
+- [ ] Session fixation strategy operates as configured.
+- [ ] After logout, the old session can no longer access protected endpoints.
+- [ ] No open redirects via login, login error, or saved requests.
+- [ ] HTTPS proxies, multiple instances, cookie policies, and CSP behave consistently.
+- [ ] QA verifies server state when the browser reports errors, never assuming failure solely from a CORS error.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-1. **Login CSRF là hành vi ép browser thay đổi trạng thái đăng nhập ngoài ý định**, thường bằng cách đưa nạn nhân vào tài khoản do attacker kiểm soát. Nó có thể gây **nhầm danh tính và rò dữ liệu** dù attacker không biết mật khẩu nạn nhân.
-2. **POST /login cũng cần CSRF protection trong ứng dụng session-based**, dù user chưa đăng nhập. **permitAll** chỉ nói về authorization, không loại bỏ CsrfFilter.
-3. Luồng form login đúng thường gồm **GET /login cấp token → POST /login gửi token + credential → xác thực → thay đổi session ID nếu phù hợp → kiểm tra account kết quả**.
-4. **SameSite, Secure, HttpOnly, SOP và CORS** là lớp bổ trợ; CORS không chặn mọi form cross-origin và cookie flags không chứng minh user đã chọn tài khoản.
-5. **Session fixation và login CSRF khác nhau**: đổi session ID không thay việc xác minh request login được khởi tạo hợp lệ.
-6. Với **Spring Security Servlet**, giữ CSRF, dùng HttpSecurity/formLogin và bảo vệ session. Với **WebFlux**, dùng ServerHttpSecurity/formLogin/WebSession và bảo đảm token được render/resolve phù hợp.
-7. Với **SPA login khác origin**, cho anonymous nhận CSRF token hợp lệ, cấu hình CORS cả token endpoint và login endpoint, gửi cookie theo chính sách browser, rồi xác minh principal sau login. **JSON login không phải mặc định của formLogin**.
-8. **OAuth2/OIDC login** ràng buộc callback bằng **state**, dùng PKCE cho code flow, nonce khi OIDC yêu cầu, kiểm tra redirect URI, issuer/audience và token. Không tự coi một callback GET là an toàn vì không có CSRF form token.
-9. **CSRF token không cấp quyền trên tài nguyên**. Backend vẫn phải xác thực, phân quyền theo account/tenant, kiểm tra dữ liệu nghiệp vụ và chống abuse.
-10. **Đăng xuất** cần vô hiệu hóa session/credential theo chính sách và không nên có tác dụng phụ qua GET. Sau login/logout cần xử lý token rotation, session lifecycle và nhiều tab.
-11. Khi điều tra sự cố, phân biệt **CSRF 403**, credential sai, cookie/session không khớp, CORS preflight, CSP, OAuth state mismatch và reverse proxy; đừng tắt cơ chế bảo vệ chỉ để che lỗi.
+1. **Login CSRF is the act of forcing a browser to change login state unintentionally**, typically placing the victim into an attacker-controlled account. It can cause **identity confusion and data leakage** even when the attacker does not know the victim's password.
+2. **POST /login also needs CSRF protection in session-based applications**, even before the user is logged in. **permitAll** only governs authorization; it does not bypass CsrfFilter.
+3. A proper form login flow generally follows **GET /login issues token → POST /login sends token + credentials → authenticate → rotate session ID if applicable → verify resulting account**.
+4. **SameSite, Secure, HttpOnly, SOP, and CORS** are defense-in-depth layers; CORS does not block all cross-origin forms, and cookie flags do not prove the user chose the account.
+5. **Session fixation and login CSRF are different**: rotating the session ID does not replace verifying that the login request was legitimately initiated.
+6. In **Spring Security Servlet**, keep CSRF enabled, use HttpSecurity/formLogin, and protect sessions. In **WebFlux**, use ServerHttpSecurity/formLogin/WebSession and ensure tokens are properly rendered/resolved.
+7. In **cross-origin SPA login**, allow anonymous access to fetch a valid CSRF token, configure CORS on both the token and login endpoints, send cookies per browser policy, and verify the principal post-login. **JSON login is not the default for formLogin**.
+8. **OAuth2/OIDC login** binds callbacks using **state**, uses PKCE for code flows, nonce when OIDC requires it, and validates redirect URIs, issuer/audience, and tokens. Never assume a GET callback is automatically safe simply because it lacks a CSRF form token.
+9. **A CSRF token does not grant resource permissions**. The backend must still authenticate, authorize per account/tenant, validate business inputs, and defend against abuse.
+10. **Logout** must invalidate sessions/credentials per policy and must not have side effects via GET. Handle token rotation, session lifecycle, and multiple tabs around login/logout.
+11. When troubleshooting incidents, distinguish **CSRF 403**, bad credentials, session/cookie mismatches, CORS preflight, CSP, OAuth state mismatches, and reverse proxies; never disable protection layers just to mask an error.

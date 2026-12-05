@@ -1,26 +1,26 @@
-# Hai bảng SPRING_SESSION, SPRING_SESSION_ATTRIBUTES và quan hệ giữa chúng
+# The Two Tables SPRING_SESSION and SPRING_SESSION_ATTRIBUTES and Their Relationship
 
-Khi ứng dụng Spring chạy trên nhiều instance, việc lưu `HttpSession` trong bộ nhớ của từng Servlet container làm phiên phụ thuộc vào instance nhận request. Spring Session giải quyết vấn đề này bằng cách thay cơ chế lưu phiên bằng một `SessionRepository` dùng chung. Với kho JDBC, dữ liệu thường được đặt trong hai bảng: `SPRING_SESSION` lưu thông tin vòng đời và định danh của từng phiên; `SPRING_SESSION_ATTRIBUTES` lưu các thuộc tính ứng dụng gắn với phiên đó.
+When a Spring application runs across multiple instances, storing `HttpSession` in each Servlet container's memory ties sessions to the instance receiving the request. Spring Session solves this by replacing the session storage mechanism with a shared `SessionRepository`. With a JDBC store, data is typically placed in two tables: `SPRING_SESSION` stores lifecycle and identity information for each session; `SPRING_SESSION_ATTRIBUTES` stores the application attributes attached to that session.
 
-Hai bảng tạo thành quan hệ **một-nhiều (1:N)**: một phiên có thể có không, một hoặc nhiều thuộc tính, còn mỗi bản ghi thuộc tính chỉ thuộc về một phiên. Hiểu quan hệ này giúp cấu hình schema, truy vấn lỗi mất phiên, thiết kế việc đăng xuất, xử lý TTL và theo dõi tải cơ sở dữ liệu khi nhiều instance cùng sử dụng Spring Session.
+The two tables form a **one-to-many (1:N)** relationship: one session can have zero, one, or many attributes, while each attribute record belongs to only one session. Understanding this relationship helps you configure schemas, debug session-loss issues, design logout flows, handle TTLs, and monitor database load when multiple instances share Spring Session.
 
-## 1. Tại sao Spring Session JDBC cần hai bảng?
+## 1. Why Does Spring Session JDBC Need Two Tables?
 
-Một `HttpSession` gồm hai nhóm dữ liệu có mục đích khác nhau:
+An `HttpSession` consists of two groups of data with distinct purposes:
 
-- **Metadata của phiên:** định danh, thời điểm tạo, lần truy cập gần nhất, thời gian không hoạt động tối đa và thời điểm hết hạn. Các trường này phục vụ tìm phiên theo ID và quyết định phiên còn hợp lệ.
-- **Thuộc tính của phiên:** các cặp tên/giá trị do ứng dụng đặt bằng `setAttribute`, ví dụ `locale`, `cartId`, `userContext` hoặc thông tin bảo mật được framework quản lý.
+- **Session metadata:** identifier, creation time, last access time, maximum inactivity interval, and expiration time. These fields serve session lookup by ID and determine whether the session is still valid.
+- **Session attributes:** name/value pairs set by the application using `setAttribute`, such as `locale`, `cartId`, `userContext`, or security details managed by the framework.
 
-Nếu dồn toàn bộ thuộc tính vào một cột của bảng metadata, việc cập nhật và lưu trữ sẽ khó quản lý ở mức từng thuộc tính. Spring Session JDBC dùng bảng con riêng để lưu mỗi thuộc tính thành một dòng. Cách thiết kế này cho phép session có số thuộc tính biến động mà không phải thêm cột cho từng thuộc tính nghiệp vụ.
+If all attributes were packed into a single column in the metadata table, updating and storing at the individual attribute level would be difficult to manage. Spring Session JDBC uses a separate child table to store each attribute as one row. This design allows a session to have a dynamic number of attributes without adding columns for each business attribute.
 
-| Bảng | Một dòng biểu diễn | Trách nhiệm chính |
+| Table | One row represents | Primary responsibility |
 |---|---|---|
-| `SPRING_SESSION` | Một session | Định danh, thời điểm, thời hạn, principal |
-| `SPRING_SESSION_ATTRIBUTES` | Một thuộc tính của session | Tên thuộc tính và giá trị đã được tuần tự hóa |
+| `SPRING_SESSION` | One session | Identifier, timestamps, expiration, principal |
+| `SPRING_SESSION_ATTRIBUTES` | One attribute of a session | Attribute name and serialized value |
 
-Một session vừa được tạo nhưng chưa có thuộc tính nghiệp vụ vẫn có thể có dòng trong `SPRING_SESSION` mà chưa có dòng tương ứng trong `SPRING_SESSION_ATTRIBUTES`. Ngược lại, một dòng thuộc tính không được phép tham chiếu đến một session không tồn tại nếu ràng buộc khóa ngoại được tạo đúng.
+A newly created session with no business attributes yet can still have a row in `SPRING_SESSION` without a corresponding row in `SPRING_SESSION_ATTRIBUTES`. Conversely, an attribute row must not reference a nonexistent session if the foreign key constraint is properly created.
 
-## 2. Sơ đồ quan hệ hai bảng
+## 2. Entity Relationship Diagram of the Two Tables
 
 ```mermaid
 erDiagram
@@ -41,16 +41,16 @@ erDiagram
     }
 ```
 
-Chú ý hai khóa dễ nhầm:
+Pay attention to two easily confused keys:
 
-- `SPRING_SESSION.PRIMARY_ID` là khóa chính nội bộ để các bản ghi thuộc tính liên kết với session.
-- `SPRING_SESSION.SESSION_ID` là mã định danh phiên mà Spring Session dùng để tìm phiên; mã này thường được truyền tới client qua cookie hoặc header theo cấu hình `HttpSessionIdResolver`.
+- `SPRING_SESSION.PRIMARY_ID` is the internal primary key for attribute records to link to the session.
+- `SPRING_SESSION.SESSION_ID` is the session identifier Spring Session uses to look up the session; this ID is normally passed to the client via a cookie or header according to the `HttpSessionIdResolver` configuration.
 
-Trong bảng con, `SESSION_PRIMARY_ID` tham chiếu tới **`PRIMARY_ID`**, không phải `SESSION_ID`. Điều này cho phép implementation duy trì quan hệ nội bộ khi mã phiên phía client thay đổi, chẳng hạn theo cơ chế chống session fixation. Không tự xây dựng truy vấn JOIN dựa trên `SESSION_ID = SESSION_PRIMARY_ID`.
+In the child table, `SESSION_PRIMARY_ID` references **`PRIMARY_ID`**, not `SESSION_ID`. This allows the implementation to preserve the internal relationship when the client-facing session ID changes, such as under session fixation protection. Do not write custom JOIN queries based on `SESSION_ID = SESSION_PRIMARY_ID`.
 
-## 3. Schema JDBC minh họa với PostgreSQL
+## 3. Illustrative JDBC Schema with PostgreSQL
 
-Dưới đây là cấu trúc tiêu biểu của Spring Session JDBC trên PostgreSQL. Đây là ví dụ giải thích các trường và ràng buộc; trong dự án thật phải dùng script schema đi cùng **phiên bản Spring Session và hệ quản trị cơ sở dữ liệu đang triển khai**, rồi quản lý bằng migration.
+Below is a typical Spring Session JDBC structure on PostgreSQL. This is an example explaining fields and constraints; in a real project, you must use the schema script bundled with **the exact Spring Session version and database management system being deployed**, and manage it with migrations.
 
 ```sql
 CREATE TABLE SPRING_SESSION (
@@ -84,42 +84,42 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ```
 
-Kiểu `BYTEA` ở đây là của PostgreSQL; các database khác có thể dùng `BLOB`, `VARBINARY` hoặc kiểu nhị phân tương đương. Cú pháp index, khóa ngoại, kiểu ký tự và script khởi tạo cũng có thể khác. Ví dụ này không hàm ý rằng ứng dụng nên tự sửa DDL nội bộ của Spring Session.
+The `BYTEA` type here is PostgreSQL-specific; other databases may use `BLOB`, `VARBINARY`, or an equivalent binary type. Index syntax, foreign keys, character types, and initialization scripts can also differ. This example does not imply that applications should modify Spring Session's internal DDL on their own.
 
-### 3.1. Các cột của SPRING_SESSION
+### 3.1. Columns of SPRING_SESSION
 
-| Cột | Vai trò | Ghi chú |
+| Column | Role | Notes |
 |---|---|---|
-| `PRIMARY_ID` | Khóa chính của dòng session | Khóa nội bộ được bảng thuộc tính tham chiếu |
-| `SESSION_ID` | Định danh session dùng khi lookup | Có unique index để tránh trùng và tăng tốc truy vấn |
-| `CREATION_TIME` | Thời điểm session được tạo | Thường lưu epoch milliseconds |
-| `LAST_ACCESS_TIME` | Lần session được truy cập gần nhất | Thường lưu epoch milliseconds |
-| `MAX_INACTIVE_INTERVAL` | Giới hạn không hoạt động | Đơn vị giây |
-| `EXPIRY_TIME` | Mốc hết hạn tính toán | Thường lưu epoch milliseconds |
-| `PRINCIPAL_NAME` | Tên principal khi repository xác định được | Có thể `NULL`; hỗ trợ tìm phiên theo người dùng |
+| `PRIMARY_ID` | Primary key of the session row | Internal key referenced by the attributes table |
+| `SESSION_ID` | Session identifier used during lookup | Has a unique index to prevent duplicates and speed up queries |
+| `CREATION_TIME` | Timestamp when the session was created | Usually stored as epoch milliseconds |
+| `LAST_ACCESS_TIME` | Most recent time the session was accessed | Usually stored as epoch milliseconds |
+| `MAX_INACTIVE_INTERVAL` | Inactivity limit | Measured in seconds |
+| `EXPIRY_TIME` | Computed expiration timestamp | Usually stored as epoch milliseconds |
+| `PRINCIPAL_NAME` | Principal name when resolved by the repository | Nullable; supports looking up sessions by user |
 
-Thông thường, với session có idle timeout dương, mốc hết hạn gần tương ứng:
+Normally, for a session with a positive idle timeout, the expiration timestamp roughly corresponds to:
 
 ```text
 EXPIRY_TIME =
     LAST_ACCESS_TIME + MAX_INACTIVE_INTERVAL * 1000
 ```
 
-Vì các trường thời gian thường dùng milliseconds còn timeout dùng seconds, cần nhân với 1.000 khi tính toán. Đây là quan hệ giải thích logic thông thường; repository vẫn là thành phần quyết định session hợp lệ theo implementation và chính sách timeout được cấu hình.
+Because timestamp fields usually use milliseconds while the timeout uses seconds, you multiply by 1,000 when calculating. This relationship illustrates the typical logic; the repository remains the component deciding session validity per its implementation and configured timeout policy.
 
-### 3.2. Các cột của SPRING_SESSION_ATTRIBUTES
+### 3.2. Columns of SPRING_SESSION_ATTRIBUTES
 
-| Cột | Vai trò | Ghi chú |
+| Column | Role | Notes |
 |---|---|---|
-| `SESSION_PRIMARY_ID` | Khóa ngoại đến phiên cha | Tham chiếu `SPRING_SESSION.PRIMARY_ID` |
-| `ATTRIBUTE_NAME` | Tên thuộc tính | Ví dụ `cartId`, `locale`, `SPRING_SECURITY_CONTEXT` |
-| `ATTRIBUTE_BYTES` | Biểu diễn nhị phân của giá trị thuộc tính | Được serializer/converter ghi và đọc |
+| `SESSION_PRIMARY_ID` | Foreign key to the parent session | References `SPRING_SESSION.PRIMARY_ID` |
+| `ATTRIBUTE_NAME` | Attribute name | E.g., `cartId`, `locale`, `SPRING_SECURITY_CONTEXT` |
+| `ATTRIBUTE_BYTES` | Binary representation of the attribute value | Written and read by the serializer/converter |
 
-Khóa chính kép `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` đảm bảo một session chỉ có tối đa một dòng cho mỗi tên thuộc tính. Nếu ứng dụng cập nhật `cartId`, repository cập nhật giá trị tương ứng thay vì tạo thêm một dòng `cartId` thứ hai cho cùng session.
+The composite primary key `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` ensures a session has at most one row per attribute name. If the application updates `cartId`, the repository updates the corresponding value instead of creating a second `cartId` row for the same session.
 
-## 4. Ví dụ một session có nhiều thuộc tính
+## 4. Example of a Session with Multiple Attributes
 
-Giả sử một người dùng có session ID `s-abc`, principal `linh` và ứng dụng đã lưu hai thuộc tính:
+Suppose a user has session ID `s-abc`, principal `linh`, and the application has saved two attributes:
 
 ```java
 HttpSession session = request.getSession();
@@ -127,7 +127,7 @@ session.setAttribute("locale", "vi-VN");
 session.setAttribute("cartId", "CART-908");
 ```
 
-Ở mức khái niệm, database chứa:
+Conceptually, the database contains:
 
 **SPRING_SESSION**
 
@@ -139,14 +139,14 @@ session.setAttribute("cartId", "CART-908");
 
 | SESSION_PRIMARY_ID | ATTRIBUTE_NAME | ATTRIBUTE_BYTES |
 |---|---|---|
-| `p-001` | `locale` | Dữ liệu nhị phân đã serialize từ `vi-VN` |
-| `p-001` | `cartId` | Dữ liệu nhị phân đã serialize từ `CART-908` |
+| `p-001` | `locale` | Serialized binary data from `vi-VN` |
+| `p-001` | `cartId` | Serialized binary data from `CART-908` |
 
-Các mã ngắn trong bảng chỉ dùng để minh họa quan hệ; schema thực tế ở trên dùng cột ký tự độ dài 36 cho định danh. `ATTRIBUTE_BYTES` không nhất thiết chứa chữ `vi-VN` ở dạng UTF-8 nguyên văn. Nội dung thực phụ thuộc serializer; với Java serialization, chúng là bytes theo định dạng object của Java.
+The short IDs in these tables are only for illustrating the relationship; the actual schema above uses 36-character columns for identifiers. `ATTRIBUTE_BYTES` does not necessarily contain the literal UTF-8 text `vi-VN`. The actual contents depend on the serializer; with Java serialization, they are bytes in Java's object serialization format.
 
-Khi request tiếp theo mang `SESSION_ID = s-abc` đến instance B, Spring Session JDBC tìm dòng phiên, dùng `PRIMARY_ID` để đọc các dòng thuộc tính, giải tuần tự hóa rồi cung cấp lại giá trị thông qua `HttpSession.getAttribute(...)`.
+When the next request carrying `SESSION_ID = s-abc` arrives at instance B, Spring Session JDBC finds the session row, uses `PRIMARY_ID` to read the attribute rows, deserializes them, and returns the values through `HttpSession.getAttribute(...)`.
 
-## 5. Trình tự đọc và ghi phiên qua JDBC
+## 5. Session Read and Write Sequence via JDBC
 
 ```mermaid
 sequenceDiagram
@@ -156,40 +156,40 @@ sequenceDiagram
     participant DB as Database
     C->>F: Request + session ID
     F->>J: findById(sessionId)
-    J->>DB: Tra SPRING_SESSION theo SESSION_ID
+    J->>DB: Query SPRING_SESSION by SESSION_ID
     DB-->>J: PRIMARY_ID + metadata
-    J->>DB: Đọc ATTRIBUTES theo SESSION_PRIMARY_ID
-    DB-->>J: Tên thuộc tính + bytes
-    J-->>F: Session với các thuộc tính đã khôi phục
-    F->>F: Ứng dụng đọc / sửa HttpSession
-    F->>J: Lưu session khi cần
-    J->>DB: Cập nhật metadata và thuộc tính thay đổi
+    J->>DB: Read ATTRIBUTES by SESSION_PRIMARY_ID
+    DB-->>J: Attribute names + bytes
+    J-->>F: Session with restored attributes
+    F->>F: Application reads / modifies HttpSession
+    F->>J: Save session when needed
+    J->>DB: Update metadata and changed attributes
     F-->>C: HTTP response
 ```
 
-Đây là luồng khái niệm. Thời điểm ghi SQL, số câu lệnh và cách tối ưu cập nhật phụ thuộc `SaveMode`, repository, phiên bản Spring Session và ranh giới giao dịch. Không suy ra rằng mỗi lần `getAttribute` đều lập tức thực hiện một câu `SELECT` mới, hay mỗi lần `setAttribute` đều lập tức ghi database.
+This is a conceptual flow. When SQL writes occur, the number of statements, and update optimizations depend on `SaveMode`, the repository, the Spring Session version, and transaction boundaries. Do not infer that every `getAttribute` immediately runs a new `SELECT` query, or that every `setAttribute` immediately writes to the database.
 
-### 5.1. Khởi tạo phiên
+### 5.1. Initializing a Session
 
-Khi `getSession()` tạo phiên mới và phiên được lưu thành công, repository cần có dòng metadata trong `SPRING_SESSION`. Nếu ứng dụng đặt thuộc tính, các giá trị tương ứng được ghi trong `SPRING_SESSION_ATTRIBUTES`.
+When `getSession()` creates a new session and the session is saved successfully, the repository must have a metadata row in `SPRING_SESSION`. If the application sets attributes, the corresponding values are written in `SPRING_SESSION_ATTRIBUTES`.
 
-### 5.2. Đọc phiên
+### 5.2. Reading a Session
 
-Repository tra cứu theo `SESSION_ID`, kiểm tra thời hạn và khôi phục các thuộc tính. Ứng dụng tiếp tục dùng API Servlet thông thường; controller không cần tự viết câu SQL đọc hai bảng.
+The repository looks up by `SESSION_ID`, checks expiration, and restores attributes. The application continues using the standard Servlet API; controllers do not need to write custom SQL to read the two tables.
 
-### 5.3. Cập nhật thuộc tính
+### 5.3. Updating Attributes
 
-Khi gọi `setAttribute("cartId", "CART-909")`, repository có thể ghi đè `ATTRIBUTE_BYTES` của dòng có cùng `SESSION_PRIMARY_ID` và `ATTRIBUTE_NAME`. Khi gọi `removeAttribute("cartId")`, repository loại bỏ thuộc tính tương ứng theo cơ chế lưu của nó.
+When calling `setAttribute("cartId", "CART-909")`, the repository can overwrite `ATTRIBUTE_BYTES` for the row with the same `SESSION_PRIMARY_ID` and `ATTRIBUTE_NAME`. When calling `removeAttribute("cartId")`, the repository removes the corresponding attribute according to its storage mechanism.
 
-### 5.4. Xóa session
+### 5.4. Deleting a Session
 
-Khi `invalidate()` hoặc repository xóa một session, dòng cha được loại khỏi `SPRING_SESSION`. Theo ràng buộc `ON DELETE CASCADE` trong schema ví dụ, database tự xóa các dòng con của session đó. Các session khác không bị ảnh hưởng.
+When `invalidate()` is called or the repository deletes a session, the parent row is removed from `SPRING_SESSION`. Under the `ON DELETE CASCADE` constraint in the example schema, the database automatically deletes that session's child rows. Other sessions are unaffected.
 
-## 6. Truy vấn quan sát hai bảng bằng SQL
+## 6. Observing Both Tables with SQL Queries
 
-Thông thường, nghiệp vụ nên sử dụng `HttpSession` hoặc API `SessionRepository`. Các câu SQL sau phù hợp cho kiểm tra vận hành và điều tra lỗi ở môi trường được kiểm soát. Dùng tham số truy vấn thay vì ghép session ID hoặc username vào chuỗi SQL.
+Normally, business logic should use `HttpSession` or the `SessionRepository` API. The following SQL queries are suitable for operational checks and debugging in controlled environments. Use query parameters rather than concatenating session IDs or usernames into SQL strings.
 
-### 6.1. Tra metadata theo session ID
+### 6.1. Looking Up Metadata by Session ID
 
 ```sql
 SELECT PRIMARY_ID,
@@ -203,9 +203,9 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = :sessionId;
 ```
 
-Nếu không có dòng, session ID không tồn tại trong bảng hiện tại. Nếu có dòng nhưng `EXPIRY_TIME` đã qua, session có thể đã hết hạn về mặt logic dù tác vụ cleanup chưa xóa dòng. Cần phân biệt với lỗi kết nối database, vì không truy vấn được bảng không có nghĩa session đã hết hạn.
+If no row is returned, the session ID does not exist in the current table. If a row exists but `EXPIRY_TIME` has passed, the session may be logically expired even though the cleanup task has not yet deleted the row. Distinguish this from a database connection error, because inability to query the table does not mean the session has expired.
 
-### 6.2. JOIN để xem tên thuộc tính
+### 6.2. JOIN to Inspect Attribute Names
 
 ```sql
 SELECT s.SESSION_ID,
@@ -217,9 +217,9 @@ WHERE s.SESSION_ID = :sessionId
 ORDER BY a.ATTRIBUTE_NAME;
 ```
 
-`LEFT JOIN` giúp thấy dòng session ngay cả khi session chưa có thuộc tính. Dùng `INNER JOIN` thì session không có thuộc tính sẽ không xuất hiện trong kết quả. Chỉ cần quan sát tên thuộc tính để điều tra thông thường; không nhất thiết truy xuất toàn bộ `ATTRIBUTE_BYTES` chứa dữ liệu nhạy cảm.
+`LEFT JOIN` lets you see the session row even when the session has no attributes yet. With `INNER JOIN`, a session with no attributes will not appear in the results. Observing only attribute names is sufficient for routine investigation; there is no need to retrieve full `ATTRIBUTE_BYTES` payloads that contain sensitive data.
 
-### 6.3. Đếm số thuộc tính của mỗi session
+### 6.3. Counting Attributes per Session
 
 ```sql
 SELECT s.SESSION_ID,
@@ -231,9 +231,9 @@ GROUP BY s.SESSION_ID
 ORDER BY ATTRIBUTE_COUNT DESC;
 ```
 
-Truy vấn này có thể tốn tài nguyên trên bảng lớn. Khi vận hành thực tế, đặt giới hạn phạm vi, dùng metric của repository hoặc chạy ngoài giờ cao điểm; không đưa truy vấn tổng hợp toàn bảng vào đường xử lý request.
+This query can be resource-intensive on large tables. In real operations, limit the scope, use repository metrics, or run it off-peak; never put a full-table aggregation query on the request processing path.
 
-### 6.4. Xem các session đã quá hạn
+### 6.4. Viewing Expired Sessions
 
 ```sql
 SELECT SESSION_ID, EXPIRY_TIME
@@ -242,52 +242,52 @@ WHERE EXPIRY_TIME < :nowEpochMillis
 ORDER BY EXPIRY_TIME;
 ```
 
-`:nowEpochMillis` phải là thời điểm hiện tại theo epoch milliseconds, cùng đơn vị với cột `EXPIRY_TIME`. Kết quả là những dòng có mốc hết hạn trong quá khứ mà cơ sở dữ liệu chưa dọn, không phải bằng chứng rằng Spring Session vẫn cho phép sử dụng chúng.
+`:nowEpochMillis` must be the current time in epoch milliseconds, matching the unit of `EXPIRY_TIME`. The result shows rows whose expiration timestamp is in the past and not yet cleaned up by the database, not evidence that Spring Session still allows using them.
 
-## 7. Khóa, chỉ mục và ràng buộc toàn vẹn
+## 7. Keys, Indexes, and Integrity Constraints
 
-Các chỉ mục trong schema JDBC không chỉ phục vụ tốc độ; chúng thể hiện những cách truy cập thường gặp:
+Indexes in the JDBC schema serve more than speed; they reflect common access patterns:
 
-| Ràng buộc/chỉ mục | Cột | Mục đích |
+| Constraint/index | Column(s) | Purpose |
 |---|---|---|
-| Primary key `SPRING_SESSION_PK` | `PRIMARY_ID` | Xác định duy nhất dòng session cha |
-| Unique index `SPRING_SESSION_IX1` | `SESSION_ID` | Tra cứu nhanh session ID và ngăn trùng định danh |
-| Index `SPRING_SESSION_IX2` | `EXPIRY_TIME` | Hỗ trợ tìm/dọn session hết hạn |
-| Index `SPRING_SESSION_IX3` | `PRINCIPAL_NAME` | Hỗ trợ tìm session theo principal |
-| Composite primary key bảng attributes | `SESSION_PRIMARY_ID, ATTRIBUTE_NAME` | Một tên thuộc tính xuất hiện tối đa một lần trong một session |
-| Foreign key `SPRING_SESSION_ATTRIBUTES_FK` | `SESSION_PRIMARY_ID → PRIMARY_ID` | Không cho thuộc tính trỏ đến phiên cha không tồn tại; hỗ trợ cascade delete |
+| Primary key `SPRING_SESSION_PK` | `PRIMARY_ID` | Uniquely identifies the parent session row |
+| Unique index `SPRING_SESSION_IX1` | `SESSION_ID` | Fast lookup by session ID and prevents duplicate identifiers |
+| Index `SPRING_SESSION_IX2` | `EXPIRY_TIME` | Supports finding/cleaning up expired sessions |
+| Index `SPRING_SESSION_IX3` | `PRINCIPAL_NAME` | Supports finding sessions by principal |
+| Composite primary key on attributes table | `SESSION_PRIMARY_ID, ATTRIBUTE_NAME` | An attribute name appears at most once per session |
+| Foreign key `SPRING_SESSION_ATTRIBUTES_FK` | `SESSION_PRIMARY_ID → PRIMARY_ID` | Prevents attributes from referencing a nonexistent parent session; supports cascade delete |
 
-Với key kép bắt đầu bằng `SESSION_PRIMARY_ID`, database thường có thể tìm các thuộc tính của một session hiệu quả mà không cần tạo thêm index trùng lặp trên chính cặp cột đó. Nếu thay đổi hoặc thêm index, phải đo bằng execution plan và tải thực tế.
+With a composite key starting with `SESSION_PRIMARY_ID`, the database can usually locate a session's attributes efficiently without needing a redundant index on that exact column pair. If altering or adding indexes, measure with execution plans and realistic load.
 
-Không tùy ý bỏ khóa ngoại hoặc unique index để tăng tốc ghi. Việc bỏ ràng buộc có thể tạo thuộc tính mồ côi, trùng `SESSION_ID` hoặc làm cleanup không còn đúng. Bất kỳ thay đổi schema nào cũng cần được kiểm chứng với câu SQL và phiên bản Spring Session đang dùng.
+Do not arbitrarily drop foreign keys or unique indexes to speed up writes. Dropping constraints can create orphaned attributes, duplicate `SESSION_ID` values, or break cleanup correctness. Any schema change must be validated against the SQL statements and Spring Session version in use.
 
-## 8. Hết hạn là trạng thái logic; cleanup là xóa vật lý
+## 8. Expiration Is Logical State; Cleanup Is Physical Deletion
 
-JDBC không có cơ chế TTL tự động như Redis key expiration. Spring Session JDBC lưu thời điểm hết hạn trong `EXPIRY_TIME` và sử dụng logic repository để không khôi phục phiên đã hết hạn. Một job cleanup chạy định kỳ có thể xóa các dòng phiên quá hạn.
+JDBC has no automatic TTL mechanism like Redis key expiration. Spring Session JDBC stores the expiration timestamp in `EXPIRY_TIME` and uses repository logic to refuse restoring expired sessions. A periodically running cleanup job deletes expired session rows.
 
-Ví dụ session có:
+For example, suppose a session has:
 
 - `LAST_ACCESS_TIME`: 10:00:00.
-- `MAX_INACTIVE_INTERVAL`: 1800 giây, tức 30 phút.
-- `EXPIRY_TIME`: tương ứng khoảng 10:30:00.
+- `MAX_INACTIVE_INTERVAL`: 1800 seconds, i.e., 30 minutes.
+- `EXPIRY_TIME`: approximately 10:30:00.
 
-Nếu người dùng không hoạt động tiếp, sau 10:30 session không còn được xem là hợp lệ. Tuy nhiên, đến lúc cleanup thực thi, dòng trong `SPRING_SESSION` có thể vẫn còn; những dòng thuộc tính trong bảng con cũng chưa bị xóa.
+If the user remains inactive, after 10:30 the session is no longer considered valid. However, until cleanup executes, the row in `SPRING_SESSION` may still remain; attribute rows in the child table have not been deleted yet either.
 
-Khi cleanup xóa dòng cha, `ON DELETE CASCADE` loại bỏ các dòng con. Vì thế, không nên cố kết luận số phiên hoạt động chỉ bằng `SELECT COUNT(*) FROM SPRING_SESSION`: kết quả có thể bao gồm phiên đã hết hạn nhưng chưa được dọn.
+When cleanup deletes the parent row, `ON DELETE CASCADE` removes the child rows. Therefore, do not try to infer active session count merely via `SELECT COUNT(*) FROM SPRING_SESSION`: the result may include expired sessions not yet cleaned up.
 
-Khi kiểm tra hiệu quả cleanup, quan sát cả số dòng hết hạn, tổng kích thước hai bảng, thời gian chạy job, độ trễ truy vấn và số lần khóa tranh chấp. Tránh chạy thêm tác vụ xóa thủ công song song với cleanup chuẩn khi chưa hiểu giao dịch và khóa được sử dụng.
+When evaluating cleanup effectiveness, monitor both expired row count, total size of both tables, job runtime, query latency, and lock contention counts. Avoid running additional manual delete tasks in parallel with standard cleanup without understanding the transactions and locks involved.
 
-## 9. PRINCIPAL_NAME và tra cứu phiên theo người dùng
+## 9. PRINCIPAL_NAME and Per-User Session Lookup
 
-`PRINCIPAL_NAME` là thông tin phục vụ tìm phiên theo principal; nó không phải khóa ngoại đến bảng người dùng của ứng dụng. Spring Session có thể xác định principal từ thông tin phiên theo cơ chế indexing mà phiên bản repository hỗ trợ.
+`PRINCIPAL_NAME` is information supporting session lookup by principal; it is not a foreign key to the application's users table. Spring Session can resolve the principal from session information using the indexing mechanism supported by the repository version.
 
-Một số trường hợp `PRINCIPAL_NAME` có thể là `NULL`:
+Cases where `PRINCIPAL_NAME` may be `NULL`:
 
-- Phiên ẩn danh vừa được tạo nhưng chưa gắn trạng thái xác thực.
-- Ứng dụng không đưa principal vào session theo quy tắc repository đang dùng.
-- Một phiên chứa dữ liệu tạm thời nhưng không đại diện cho một người dùng đã xác thực.
+- An anonymous session just created without authentication state attached.
+- The application does not place the principal into the session according to the repository's rules.
+- A session holds temporary data but does not represent an authenticated user.
 
-Một người dùng có thể có nhiều dòng `SPRING_SESSION` nếu đăng nhập trên nhiều thiết bị. Vì vậy, index trên `PRINCIPAL_NAME` **không unique**.
+A user can have multiple `SPRING_SESSION` rows when logged in across multiple devices. Therefore, the index on `PRINCIPAL_NAME` is **not unique**.
 
 ```sql
 SELECT SESSION_ID, LAST_ACCESS_TIME, EXPIRY_TIME
@@ -297,19 +297,19 @@ WHERE PRINCIPAL_NAME = :principalName
 ORDER BY LAST_ACCESS_TIME DESC;
 ```
 
-Đây là câu SQL quan sát. Nếu muốn quản lý và thu hồi phiên theo người dùng từ ứng dụng, hãy ưu tiên API `FindByIndexNameSessionRepository` hoặc chức năng Spring Security phù hợp. Kết quả tìm theo principal không tự cho biết quyền hiện hành: ứng dụng vẫn cần áp dụng chính sách bảo mật khi xử lý request.
+This is an observational SQL query. To manage and revoke sessions per user from the application, prefer the `FindByIndexNameSessionRepository` API or appropriate Spring Security features. Principal lookup results alone do not indicate current permissions: the application must still enforce security policies when handling requests.
 
-## 10. Định danh session, đổi ID và logout
+## 10. Session Identifiers, ID Rotation, and Logout
 
-### 10.1. SESSION_ID khác PRIMARY_ID
+### 10.1. SESSION_ID Differs from PRIMARY_ID
 
-`SESSION_ID` là khóa lookup mà client có thể mang qua cookie hoặc header. `PRIMARY_ID` là định danh nội bộ của bản ghi để lưu thuộc tính. Khi Spring Security đổi session ID nhằm chống session fixation, mã session gửi cho client có thể thay đổi; repository đảm nhiệm việc cập nhật và duy trì quan hệ với thuộc tính.
+`SESSION_ID` is the lookup key that the client may carry via cookie or header. `PRIMARY_ID` is the record's internal identifier for storing attributes. When Spring Security rotates the session ID to prevent session fixation, the session ID sent to the client may change; the repository handles updating and preserving the relationship with attributes.
 
-Không tự sửa `SESSION_ID` bằng câu `UPDATE` thủ công để mô phỏng rotation. Hãy dùng API của Servlet/Spring Security và để Spring Session xử lý các cập nhật liên quan.
+Do not manually edit `SESSION_ID` with an `UPDATE` statement to simulate rotation. Use Servlet/Spring Security APIs and let Spring Session handle the related updates.
 
-### 10.2. Logout và cascade
+### 10.2. Logout and Cascading
 
-Trong Servlet, ứng dụng có thể kết thúc phiên bằng:
+In Servlets, the application can terminate a session via:
 
 ```java
 HttpSession existing = request.getSession(false);
@@ -318,36 +318,36 @@ if (existing != null) {
 }
 ```
 
-Nếu Spring Security quản lý logout, nên dùng cơ chế logout của Security và kiểm tra việc invalidation đúng repository. Khi session bị xóa, database xử lý quan hệ cha-con theo foreign key. Client cũng cần nhận chỉ dẫn xóa cookie hoặc header session ID phù hợp.
+If Spring Security manages logout, use Security's logout mechanism and verify invalidation hits the intended repository. When a session is deleted, the database handles the parent-child relationship via the foreign key. The client must also receive instructions to clear the corresponding cookie or session ID header.
 
-Chỉ xóa cookie phía trình duyệt mà không invalidate session phía server sẽ để lại session còn hiệu lực cho đến khi hết hạn hoặc bị thu hồi. Đây là lý do không nên dùng thao tác xóa cookie làm phương tiện thu hồi phiên duy nhất.
+Deleting only the browser cookie without invalidating the server-side session leaves the session valid until it expires or is revoked. This is why cookie deletion must never be used as the sole means of session revocation.
 
-## 11. Tuần tự hóa ATTRIBUTE_BYTES
+## 11. Serializing ATTRIBUTE_BYTES
 
-Giá trị của `HttpSession.setAttribute` là object Java, còn cột `ATTRIBUTE_BYTES` lưu bytes. Spring Session JDBC sử dụng cơ chế chuyển đổi object thành mảng byte và giải tuần tự hóa khi đọc. Cấu hình mặc định thường dựa vào Java serialization thông qua các converter của Spring; có thể tùy chỉnh nếu phiên bản thư viện hỗ trợ.
+Values passed to `HttpSession.setAttribute` are Java objects, while `ATTRIBUTE_BYTES` stores bytes. Spring Session JDBC uses a mechanism to convert objects to byte arrays and deserialize them on read. The default configuration usually relies on Java serialization through Spring converters; it can be customized if your library version supports it.
 
-Ví dụ:
+Example:
 
 ```java
 session.setAttribute("userId", 42L);
 session.setAttribute("cartId", "CART-908");
 ```
 
-Database sẽ có các dòng thuộc tính mang tên `userId` và `cartId`, mỗi dòng lưu dữ liệu đã serialize. Không diễn giải `ATTRIBUTE_BYTES` là JSON hoặc UTF-8 trừ khi ứng dụng thật sự đã cấu hình serializer tương ứng.
+The database will contain attribute rows named `userId` and `cartId`, each storing serialized data. Do not interpret `ATTRIBUTE_BYTES` as JSON or UTF-8 unless the application has actually configured a corresponding serializer.
 
-Những quy tắc quan trọng:
+Important rules:
 
-- Các class chứa trong session phải tương thích với serializer và phiên bản code đang chạy.
-- Với Java serialization, object cần triển khai `Serializable` và object graph bên trong cũng phải serialize được.
-- Không lưu resource đang mở, ORM proxy phức tạp, bean ứng dụng hoặc graph dữ liệu quá lớn.
-- Khi đổi class/package, serializer hoặc dữ liệu DTO, cần kế hoạch tương thích với phiên còn trong database.
-- Không xem serialization như mã hóa: dữ liệu thuộc tính vẫn cần quyền truy cập database và bảo vệ transport/storage.
+- Classes stored in the session must be compatible with the serializer and the running code version.
+- With Java serialization, objects must implement `Serializable` and their internal object graphs must also be serializable.
+- Do not store open resources, complex ORM proxies, application beans, or excessively large object graphs.
+- When changing classes/packages, serializers, or DTO fields, plan for compatibility with existing sessions in the database.
+- Do not treat serialization as encryption: attribute data still requires database access controls and transport/storage protection.
 
-Nếu instance A ghi thuộc tính bằng một serializer mà instance B không hiểu, B có thể tìm được dòng `SPRING_SESSION` nhưng thất bại khi khôi phục `ATTRIBUTE_BYTES`. Lỗi này dễ xuất hiện trong rolling deployment khi hai phiên bản cấu hình khác nhau.
+If instance A writes an attribute using a serializer that instance B does not understand, B may locate the `SPRING_SESSION` row yet fail when restoring `ATTRIBUTE_BYTES`. This error easily surfaces during rolling deployments when two versions have different configurations.
 
-## 12. Tích hợp Spring Session JDBC trong ứng dụng
+## 12. Integrating Spring Session JDBC in an Application
 
-Một ứng dụng Spring Boot dùng Gradle Kotlin DSL có thể khai báo:
+A Spring Boot application using Gradle Kotlin DSL can declare:
 
 ```kotlin
 dependencies {
@@ -357,7 +357,7 @@ dependencies {
 }
 ```
 
-Khai báo kết nối trong cấu hình ứng dụng, ví dụ:
+Declare connection settings in application configuration, for example:
 
 ```yaml
 spring:
@@ -366,7 +366,7 @@ spring:
     username: app_user
 ```
 
-Mật khẩu phải được cung cấp từ môi trường hoặc secret manager. Nếu chọn cấu hình tường minh trên Servlet, ví dụ:
+The password must be supplied from the environment or a secret manager. If choosing explicit Servlet configuration, for example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -378,79 +378,79 @@ public class JdbcSessionConfiguration {
 }
 ```
 
-Nếu Spring Boot đã tự cấu hình Spring Session, cần kiểm tra cơ chế được dùng để tránh tạo repository/filter trùng lặp. Schema phải được tạo trước khi repository thực hiện thao tác. Trên production, nên quản lý bảng/index bằng migration theo script chính thức của Spring Session, thay vì giả định ứng dụng luôn tự tạo bảng lúc khởi động.
+If Spring Boot already auto-configures Spring Session, verify which mechanism is used to avoid creating duplicate repositories/filters. The schema must be created before the repository performs operations. In production, manage tables/indexes with migrations using Spring Session's official scripts rather than assuming the application will always create tables on startup.
 
-Tất cả instance phải dùng cùng database, schema/table prefix, serializer và chính sách session tương thích. Nếu instance A đọc bảng trong schema `app_a` còn B đọc bảng trong schema `app_b`, chúng không chia sẻ phiên dù cookie chứa cùng ID.
+All instances must use the same database, schema/table prefix, serializer, and compatible session policies. If instance A reads tables in schema `app_a` while B reads tables in schema `app_b`, they do not share sessions even if the cookie carries the same ID.
 
-## 13. Đồng thời, giao dịch và áp lực lên cơ sở dữ liệu
+## 13. Concurrency, Transactions, and Database Pressure
 
-Spring Session JDBC đưa trạng thái phiên về một nguồn dùng chung, nhưng hai request đồng thời vẫn có thể cùng sửa một session:
+Spring Session JDBC centralizes session state in a shared store, yet two concurrent requests can still modify the same session:
 
-1. Request A đọc `cartId` hoặc một thuộc tính khác.
-2. Request B đọc cùng session và thay đổi thuộc tính.
-3. Cả hai thực hiện lưu theo thời điểm riêng.
-4. Kết quả cuối phụ thuộc chính sách lưu, thứ tự cập nhật và mức cô lập giao dịch.
+1. Request A reads `cartId` or another attribute.
+2. Request B reads the same session and modifies the attribute.
+3. Both execute saves at their own times.
+4. The final outcome depends on save policy, update ordering, and transaction isolation level.
 
-Không coi toàn bộ vòng đời của `HttpSession` là một giao dịch nghiệp vụ nguyên tử. Với dữ liệu cần tránh mất cập nhật, dùng database nghiệp vụ cùng cơ chế versioning/locking phù hợp; session nên giữ tham chiếu nhỏ như `cartId`.
+Do not treat the entire `HttpSession` lifecycle as an atomic business transaction. For data where lost updates must be avoided, use the business database with appropriate versioning/locking mechanisms; sessions should keep small references like `cartId`.
 
-Việc lưu session qua JDBC tạo lưu lượng đọc/ghi bổ sung trên mỗi request liên quan. Các điểm nên theo dõi gồm độ trễ truy vấn tìm `SESSION_ID`, thời gian ghi thuộc tính, số session đang hoạt động, kích thước bảng thuộc tính, connection pool, lock contention và thời gian cleanup.
+Persisting sessions via JDBC generates additional read/write traffic on each relevant request. Areas to monitor include `SESSION_ID` lookup query latency, attribute write time, active session counts, attribute table size, connection pools, lock contention, and cleanup duration.
 
-Không nên thêm nhiều thuộc tính lớn chỉ vì JDBC cho phép lưu dạng bytes. Một session lớn làm tăng I/O, chi phí serialization và độ trễ khôi phục trên các instance.
+Do not add many large attributes just because JDBC supports storing bytes. Large sessions increase I/O, serialization overhead, and restoration latency across instances.
 
-## 14. Lỗi schema và dữ liệu thường gặp
+## 14. Common Schema and Data Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Lỗi `relation/table does not exist` | Chưa chạy schema migration hoặc ứng dụng kết nối sai schema | Kiểm tra connection string, search path và migration |
-| Lỗi foreign key khi ghi thuộc tính | Dòng cha chưa tồn tại hoặc thứ tự ghi/transaction không đúng | Kiểm tra `PRIMARY_ID` và `SESSION_PRIMARY_ID` |
-| Session tồn tại nhưng không đọc được thuộc tính | Serializer khác nhau hoặc bytes không còn tương thích | Kiểm tra log deserialization và phiên bản DTO |
-| Tìm session bằng cookie không ra | `SESSION_ID` không tồn tại, hết hạn hoặc instance trỏ sai DB | Tra cứu theo `SESSION_ID` và xác minh `EXPIRY_TIME` |
-| Sau logout vẫn còn dòng session | Logout chưa invalidate, cleanup chưa chạy hoặc truy vấn sai môi trường | Kiểm tra luồng logout và thời điểm dữ liệu bị xóa |
-| Bảng còn nhiều phiên quá hạn | Cleanup không chạy hoặc tải/xung đột khiến job chậm | Đếm dòng `EXPIRY_TIME` quá hạn, xem lịch và log cleanup |
-| Truy vấn người dùng thiếu session | `PRINCIPAL_NAME` `NULL` hoặc index/principal chưa được thiết lập | Kiểm tra quy tắc xác định principal |
-| Truy vấn chậm | Thiếu index chuẩn, bảng lớn, attributes nặng hoặc pool quá nhỏ | Xem execution plan, index, thống kê DB, metric |
-| Attribute mồ côi | Ràng buộc FK bị thiếu/bỏ hoặc thao tác sửa dữ liệu trực tiếp | Kiểm tra DDL và quan hệ `SESSION_PRIMARY_ID` |
+| `relation/table does not exist` error | Schema migration not run or application connected to wrong schema | Check connection string, search path, and migrations |
+| Foreign key error when writing attributes | Parent row does not exist yet or write/transaction ordering is wrong | Check `PRIMARY_ID` and `SESSION_PRIMARY_ID` |
+| Session exists but attributes cannot be read | Different serializers or bytes no longer compatible | Check deserialization logs and DTO versions |
+| Session lookup by cookie finds nothing | `SESSION_ID` missing, expired, or instance points to wrong DB | Query by `SESSION_ID` and verify `EXPIRY_TIME` |
+| Session row remains after logout | Logout did not invalidate, cleanup has not run, or querying wrong environment | Check logout flow and data deletion timing |
+| Table holds many expired sessions | Cleanup not running or load/contention slowing job | Count expired `EXPIRY_TIME` rows, inspect schedule and cleanup logs |
+| User lookup misses sessions | `PRINCIPAL_NAME` is `NULL` or index/principal not configured | Check principal resolution rules |
+| Slow queries | Missing standard indexes, large tables, heavy attributes, or small pool | Inspect execution plans, indexes, DB stats, and metrics |
+| Orphaned attributes | FK constraint missing/dropped or direct data edits | Check DDL and `SESSION_PRIMARY_ID` relationships |
 
-Không khắc phục bằng cách xóa toàn bộ hai bảng hoặc chạy `TRUNCATE ... CASCADE` trên production: thao tác đó có thể làm tất cả người dùng mất session. Chỉ thực hiện migration hoặc bảo trì dữ liệu theo phạm vi đã xác minh.
+Never fix issues by wiping both tables or running `TRUNCATE ... CASCADE` in production: that operation can log out all users. Only perform migrations or data maintenance within verified scopes.
 
-## 15. Kiểm thử quan hệ cha-con với repository thật
+## 15. Testing the Parent–Child Relationship Against a Real Repository
 
-Để chứng minh hai bảng hoạt động đúng, nên chạy integration test với database tương ứng thay vì chỉ mock `HttpSession`:
+To prove the two tables work properly, run integration tests against an actual matching database rather than mocking `HttpSession` alone:
 
-1. Khởi động ứng dụng có `spring-session-jdbc` và schema đúng phiên bản.
-2. Gửi request tạo session; lưu hai thuộc tính đơn giản.
-3. Kiểm tra một dòng trong `SPRING_SESSION` theo `SESSION_ID`.
-4. Dùng `PRIMARY_ID` để tìm chính xác hai dòng trong `SPRING_SESSION_ATTRIBUTES`.
-5. Gửi request mới với cùng cookie qua instance thứ hai, xác nhận hai thuộc tính được khôi phục.
-6. Cập nhật một thuộc tính, xác nhận dữ liệu mới được lưu mà không tạo hai dòng cùng tên.
-7. Xóa một thuộc tính, xác nhận thuộc tính còn lại vẫn tồn tại.
-8. Invalidate session rồi kiểm tra rằng dòng cha và các dòng con đều bị xóa.
-9. Tạo session timeout ngắn; xác minh session bị từ chối sau thời hạn và cleanup sau đó loại bỏ dữ liệu vật lý.
-10. Thử rolling deployment với hai phiên bản DTO/serializer để xác nhận cả hai đọc được dữ liệu đang tồn tại.
+1. Start the application with `spring-session-jdbc` and the version-matched schema.
+2. Send a request that creates a session; store two simple attributes.
+3. Verify one row exists in `SPRING_SESSION` by `SESSION_ID`.
+4. Use `PRIMARY_ID` to locate exactly two rows in `SPRING_SESSION_ATTRIBUTES`.
+5. Send a new request with the same cookie through a second instance and confirm both attributes are restored.
+6. Update one attribute and confirm the new value is saved without creating two rows with the same name.
+7. Remove one attribute and confirm the remaining attribute still exists.
+8. Invalidate the session and verify both the parent row and child rows are deleted.
+9. Create a short-timeout session; verify the session is rejected after expiration and cleanup subsequently removes physical data.
+10. Test a rolling deployment with two DTO/serializer versions to confirm both can read existing data.
 
-Ví dụ kiểm thử mức ứng dụng có thể sử dụng `MockMvc` hoặc HTTP client thực. Phần kiểm tra bảng nên dùng `JdbcTemplate` với tham số được bind; tránh nhúng session ID trực tiếp vào SQL. Với PostgreSQL, có thể dùng Testcontainers để tạo database thử nghiệm có cùng DDL với production.
+Application-level tests can use `MockMvc` or a real HTTP client. Table assertions should use `JdbcTemplate` with bound parameters; avoid embedding session IDs directly into SQL strings. With PostgreSQL, Testcontainers can spin up a test database with the exact same DDL as production.
 
-### 15.1. Các assertion quan trọng
+### 15.1. Key Assertions
 
-| Bước | Điều kiện kiểm chứng |
+| Step | Verification condition |
 |---|---|
-| Tạo session | `SPRING_SESSION.SESSION_ID` xuất hiện đúng một lần |
-| Ghi hai thuộc tính | Có hai dòng con trỏ tới `PRIMARY_ID` |
-| Cập nhật thuộc tính | Khóa kép `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` vẫn duy nhất |
-| Đọc qua instance B | Giá trị sau deserialize bằng giá trị đã ghi |
-| Logout/invalidate | Dòng cha không còn; dòng con bị cascade delete |
-| Quá hạn trước cleanup | Repository từ chối session dù dòng SQL có thể chưa bị dọn |
-| Cleanup | Số dòng quá hạn giảm mà không xóa phiên còn hợp lệ |
+| Create session | `SPRING_SESSION.SESSION_ID` appears exactly once |
+| Write two attributes | Two child rows point to `PRIMARY_ID` |
+| Update attribute | Composite key `(SESSION_PRIMARY_ID, ATTRIBUTE_NAME)` remains unique |
+| Read via instance B | Deserialized value equals written value |
+| Logout/invalidate | Parent row is gone; child rows are cascade deleted |
+| Expired before cleanup | Repository rejects session even if SQL row may not be cleaned yet |
+| Cleanup | Expired row count decreases without deleting valid sessions |
 
-## 16. Nguyên tắc ghi nhớ
+## 16. Principles to Remember
 
-- `SPRING_SESSION` lưu **một dòng cho một phiên**, gồm định danh và metadata vòng đời.
-- `SPRING_SESSION_ATTRIBUTES` lưu **một dòng cho một thuộc tính**, chứa tên và dữ liệu đã serialize.
-- Bảng con dùng `SESSION_PRIMARY_ID` tham chiếu `SPRING_SESSION.PRIMARY_ID`, không tham chiếu `SESSION_ID`.
-- Khóa chính kép ngăn hai thuộc tính cùng tên trong một phiên; foreign key cùng `ON DELETE CASCADE` hỗ trợ dọn dữ liệu con khi phiên bị xóa.
-- `EXPIRY_TIME` quyết định thời điểm hết hạn về mặt dữ liệu; cleanup vật lý có thể chạy muộn hơn.
-- `PRINCIPAL_NAME` là thông tin tra cứu, không phải bằng chứng độc lập rằng người dùng còn quyền truy cập.
-- Thay đổi serializer, schema hoặc cấu hình datasource phải tương thích giữa các instance.
-- Ưu tiên quản lý session qua Spring Session API; dùng SQL chủ yếu để quan sát và điều tra có kiểm soát.
+- `SPRING_SESSION` stores **one row per session**, containing identifiers and lifecycle metadata.
+- `SPRING_SESSION_ATTRIBUTES` stores **one row per attribute**, containing the name and serialized data.
+- The child table uses `SESSION_PRIMARY_ID` referencing `SPRING_SESSION.PRIMARY_ID`, not `SESSION_ID`.
+- The composite primary key prevents two attributes with the same name in one session; the foreign key with `ON DELETE CASCADE` supports cleaning up child data when a session is deleted.
+- `EXPIRY_TIME` determines expiration logically in data; physical cleanup may run later.
+- `PRINCIPAL_NAME` is lookup metadata, not standalone proof that a user still holds access rights.
+- Changes to serializers, schemas, or datasource configuration must remain compatible across instances.
+- Prefer managing sessions through the Spring Session API; use SQL primarily for controlled observation and investigation.
 
-Hai bảng JDBC tách trạng thái phiên thành metadata và thuộc tính nhị phân, giúp nhiều instance Spring cùng đọc và ghi một session từ cơ sở dữ liệu dùng chung. Khi hiểu khóa `PRIMARY_ID`, `SESSION_ID` và `SESSION_PRIMARY_ID`, cùng cơ chế serialization, expiration và cascade delete, người phát triển có thể theo dõi chính xác vòng đời session và tránh những lỗi dễ phát sinh khi triển khai hệ thống nhiều instance.
+The two JDBC tables split session state into metadata and binary attributes, allowing multiple Spring instances to read and write the same session from a shared database. By understanding the `PRIMARY_ID`, `SESSION_ID`, and `SESSION_PRIMARY_ID` keys, along with serialization, expiration, and cascade delete mechanics, developers can accurately trace the session lifecycle and avoid common pitfalls in multi-instance deployments.

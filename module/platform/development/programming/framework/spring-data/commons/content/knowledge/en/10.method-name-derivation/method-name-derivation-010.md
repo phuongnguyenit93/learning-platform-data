@@ -1,16 +1,16 @@
-# Phương thức dành riêng như findById luôn nhắm tới định danh
+# Reserved Methods Such as findById Always Target the Identifier
 
-Nếu entity có khóa chính tên `pk` và một thuộc tính thường tên `id`, lời gọi `repository.findById(value)` tìm theo thuộc tính nào? Với phương thức dành riêng theo hợp đồng CRUD của Spring Data, câu trả lời là **định danh của entity**, tức `pk` trong mô hình đó.
+If an entity has a primary key named `pk` and a regular property named `id`, which property does `repository.findById(value)` search by? For reserved methods in Spring Data's CRUD contract, the answer is **the entity's identifier**, namely `pk` in that model.
 
-Điểm dễ nhầm là một derived query như `findCustomerById(value)` lại có thể tìm theo thuộc tính thường `id`. Hai method chứa cùng đoạn `ById` nhưng thuộc hai cơ chế khác nhau.
+The easy trap is that a derived query such as `findCustomerById(value)` can instead query the regular property `id`. Both methods contain the substring `ById`, yet they belong to two different mechanisms.
 
-Trong chương **Suy diễn tên phương thức** của module `SPRING_DATA_COMMONS`, bài này giải thích ranh giới giữa phương thức CRUD dành riêng và query được suy diễn từ tên. Mục tiêu là chọn đúng method khi đọc, kiểm tra tồn tại hoặc xóa theo định danh, đồng thời tránh truy vấn nhầm một thuộc tính nghiệp vụ trùng tên `id`.
+In the **Method Name Derivation** chapter of module `SPRING_DATA_COMMONS`, this lesson explains the boundary between reserved CRUD methods and queries derived from method names. The goal is to pick the right method when reading, checking existence, or deleting by identifier, while avoiding accidentally querying a business property that happens to be named `id`.
 
-## 1. Định danh là khái niệm metadata, không phải một tên field cố định
+## 1. Identifier Is a Metadata Concept, Not a Fixed Field Name
 
-Định danh của entity được xác định theo metadata và quy tắc ánh xạ của module store. Một field mang tên `id` thường được dùng làm định danh, nhưng tên đó không phải điều kiện bắt buộc của mọi mô hình.
+An entity's identifier is determined by the store module's metadata and mapping rules. A field named `id` is commonly used as the identifier, yet that name is not a requirement of every model.
 
-Ví dụ riêng cho **Spring Data JPA**:
+**Spring Data JPA**-specific example:
 
 ```java
 import jakarta.persistence.Column;
@@ -54,22 +54,22 @@ class Customer {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `pk` | Định danh JPA do được đánh dấu `@Id` |
-| `id` | Thuộc tính nghiệp vụ thông thường |
-| `customer_pk` | Tên cột lưu `pk` |
-| `business_id` | Tên cột lưu `id` |
+| `pk` | JPA identifier because it is annotated with `@Id` |
+| `id` | Regular business property |
+| `customer_pk` | Column name storing `pk` |
+| `business_id` | Column name storing `id` |
 
-Đây là mô hình minh họa với khóa chính được gán bởi ứng dụng; chưa phải cấu hình JPA hoàn chỉnh. Việc hai thuộc tính cùng có kiểu `Long` là có chủ đích: truyền nhầm giá trị vẫn có thể biên dịch được.
+This is an illustrative model with application-assigned primary keys; it is not yet a complete JPA configuration. Having both properties share type `Long` is intentional: passing the wrong value still compiles.
 
-Annotation `jakarta.persistence.Id` trong ví dụ thuộc JPA. Các module khác có thể dùng annotation của Spring Data hoặc quy ước riêng; phải xác định định danh theo đúng store đang quản lý repository.
+`jakarta.persistence.Id` in the example belongs to JPA. Other modules may use Spring Data annotations or their own conventions; determine the identifier according to the specific store managing the repository.
 
-## 2. findById là phương thức dành riêng khi khớp hợp đồng repository cơ sở
+## 2. findById Is a Reserved Method When Matching the Base Repository Contract
 
-Khai báo:
+Declaration:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -78,86 +78,86 @@ interface CustomerRepository extends CrudRepository<Customer, Long> {
 }
 ```
 
-Hợp đồng `CrudRepository<T, ID>` đã cung cấp phương thức có dạng:
+The `CrudRepository<T, ID>` contract already provides a method of the form:
 
 ```java
 Optional<T> findById(ID id);
 ```
 
-Trong `CustomerRepository`, `T` là `Customer`, còn `ID` là `Long`. Đối số của `findById` là giá trị định danh, bất kể property định danh trong mô hình được đặt tên `pk`, `customerId` hay một tên khác.
+In `CustomerRepository`, `T` is `Customer`, and `ID` is `Long`. The argument to `findById` is the identifier value, regardless of whether the identifier property in the model is named `pk`, `customerId`, or something else.
 
-Với entity ở phần trước:
+With the entity from the previous section:
 
 ```java
 repository.findById(101L);
 ```
 
-có nghĩa là tìm `Customer` có **định danh `pk` bằng `101L`**. Không tự chuyển sang tìm thuộc tính nghiệp vụ `id` chỉ vì phần tên method là `ById`.
+means find the `Customer` whose **identifier `pk` equals `101L`**. It does not switch to searching the business property `id` merely because the method name contains `ById`.
 
-### 2.1. Vì sao không áp dụng suy diễn tên thông thường?
+### 2.1. Why Isn't Normal Name Derivation Applied?
 
-Có thể hình dung hai nhánh xử lý:
+You can picture two handling branches:
 
 ```mermaid
 flowchart TD
-    A["Method trên repository"] --> B{"Khớp phương thức CRUD dành riêng?"}
-    B -->|Có| C["Chuyển tới implementation repository cơ sở"]
-    C --> D["Thực hiện hợp đồng theo định danh của entity"]
-    B -->|Không| E["Xét fragment, default method hoặc nhánh query"]
-    E --> F["Nếu là derived query: phân tích tên và property path"]
+    A["Method on repository"] --> B{"Matches a reserved CRUD method?"}
+    B -->|Yes| C["Route to base repository implementation"]
+    C --> D["Execute contract by entity identifier"]
+    B -->|No| E["Check fragment, default method, or query branch"]
+    E --> F["If derived query: parse name and property path"]
 ```
 
-Sơ đồ thể hiện khác biệt trách nhiệm, không mô tả đầy đủ thứ tự mọi bước phân loại method nội bộ.
+The diagram shows the difference in responsibility, not a complete specification of every internal method classification step.
 
-`findById` theo hợp đồng CRUD thường do implementation cơ sở của module thực hiện. Hạ tầng không cần suy luận rằng chữ `Id` phải là tên một property thông thường để tạo derived query cho method đó.
+`findById` under the CRUD contract is normally handled by the module's base implementation. The infrastructure does not need to assume the word `Id` must be a regular property name in order to build a derived query for that method.
 
-### 2.2. Giới hạn của từ “luôn” trong tiêu đề
+### 2.2. Scope of the Word "Always" in the Title
 
-Quy tắc này nói về **phương thức dành riêng khớp hợp đồng repository cơ sở trong cách triển khai chuẩn**. Nó không biến mọi method Java tên `findById` trong service, helper hoặc một đối tượng tự viết thành thao tác CRUD của Spring Data.
+This rule refers to **reserved methods matching the base repository contract in standard configuration**. It does not turn every Java method named `findById` in a service, helper, or hand-written object into a Spring Data CRUD operation.
 
-Nếu chủ động thay implementation cơ sở hoặc cung cấp logic tùy biến cho method, cần kiểm tra đường thực thi thực tế. Tương tự, không suy rằng mọi overload có cùng tên nhưng tham số khác đều có cách phân loại giống phương thức CRUD chuẩn.
+If you explicitly replace the base implementation or supply custom logic for the method, verify the actual execution path. Similarly, do not assume every overload sharing the same name with different parameters is classified the same way as the standard CRUD method.
 
-Ý nghĩa hợp đồng vẫn là truy cập theo định danh. Tên field nghiệp vụ `id` không tự thay đổi ý nghĩa đó.
+The contract's meaning remains access by identifier. A business field named `id` does not alter that meaning on its own.
 
-## 3. Ví dụ dữ liệu làm rõ khác biệt
+## 3. Data Example Clarifying the Difference
 
-Giả sử dữ liệu ban đầu chỉ có hai khách hàng:
+Suppose the initial data contains only two customers:
 
-| Khách hàng | `pk` — định danh | `id` — thuộc tính nghiệp vụ | `active` |
+| Customer | `pk` — identifier | `id` — business property | `active` |
 | --- | --- | --- | --- |
 | A | `101` | `9001` | `false` |
 | B | `202` | `101` | `true` |
 
-Giá trị `101` xuất hiện ở hai vị trí khác nhau: là định danh của A và là `id` nghiệp vụ của B.
+The value `101` appears in two different roles: as A's identifier and as B's business `id`.
 
-Với repository CRUD:
+With the CRUD repository:
 
 ```java
 Optional<Customer> result = repository.findById(101L);
 ```
 
-kết quả mong đợi là **A**.
+the expected result is **A**.
 
-Nếu người viết truyền `9001L` vì đang cầm giá trị nghiệp vụ của A:
+If the author passes `9001L` because they are holding A's business value:
 
 ```java
 Optional<Customer> result = repository.findById(9001L);
 ```
 
-kết quả là `Optional.empty()` trong bộ dữ liệu này, vì không có entity nào có `pk = 9001`.
+the result is `Optional.empty()` in this dataset, because no entity has `pk = 9001`.
 
-Tên biến không thay đổi điều đó:
+Variable names do not change that:
 
 ```java
 Long businessId = 101L;
 repository.findById(businessId);
 ```
 
-Lời gọi trên vẫn tìm theo định danh. Tên biến `businessId` chỉ thể hiện ý định của lập trình viên; nó không định tuyến lại repository.
+The call above still queries by identifier. The variable name `businessId` merely shows the programmer's intent; it does not reroute the repository.
 
-## 4. Cách truy vấn thuộc tính thường cũng mang tên id
+## 4. How to Query a Regular Property Also Named id
 
-Có thể chèn một phần mô tả giữa prefix và `By`, tạo một query method khác với phương thức dành riêng:
+You can insert descriptive text between the prefix and `By`, creating a query method distinct from the reserved method:
 
 ```java
 import java.util.Optional;
@@ -172,79 +172,79 @@ interface CustomerRepository extends CrudRepository<Customer, Long> {
 }
 ```
 
-Trong `findCustomerById`:
+In `findCustomerById`:
 
 ```text
 findCustomerBy | Id
       │          │
-      │          └── predicate trên property id
-      └───────────── subject với phần mô tả Customer
+      │          └── predicate on property id
+      └───────────── subject with descriptive text Customer
 ```
 
-`Customer` ở đây là phần mô tả trong subject của derived query. Nó không yêu cầu một thuộc tính tên `customer`, cũng không đổi domain type đã được khai báo của repository.
+`Customer` here is descriptive text in the derived query's subject. It does not require a property named `customer`, nor does it change the repository's declared domain type.
 
-Với dữ liệu ở phần trước:
+With the dataset from the previous section:
 
-| Method | Cơ chế thông thường | Thuộc tính được nhắm tới | Kết quả khi truyền `101L` |
+| Method | Typical Mechanism | Targeted Property | Result When Passing `101L` |
 | --- | --- | --- | --- |
-| `findById` | Hợp đồng CRUD dành riêng | Định danh `pk` | A |
+| `findById` | Reserved CRUD contract | Identifier `pk` | A |
 | `findCustomerById` | Derived query | Property `id` | B |
 | `findByPk` | Derived query | Property `pk` | A |
 
-`findByPk` trong ví dụ cũng tìm cùng giá trị property với định danh, nhưng nó diễn đạt truy vấn thông qua tên property `pk`. Không nên coi hai method này mặc nhiên có cùng implementation nội bộ, cùng cách dùng persistence context hoặc cùng số lần truy cập store.
+`findByPk` in the example also queries the same property value as the identifier, yet it expresses the query via the property name `pk`. Do not assume these two methods necessarily share identical internal implementations, persistence context usage, or number of store round trips.
 
-### 4.1. Kiểu Optional cần phù hợp với dữ liệu
+### 4.1. Optional Must Fit the Data
 
-`Optional<Customer>` biểu diễn tối đa một kết quả. Nếu property nghiệp vụ `id` có thể trùng giữa nhiều entity, cần chọn hợp đồng như:
+`Optional<Customer>` represents at most one result. If the business property `id` can duplicate across multiple entities, choose a contract such as:
 
 ```java
 List<Customer> findCustomerById(Long businessId);
 ```
 
-Đây là một cách khai báo thay thế cho method trả `Optional`, không đặt hai method chỉ khác return type trong cùng interface.
+This is an alternative declaration replacing the `Optional`-returning method; do not declare two methods differing only in return type in the same interface.
 
-Nếu dùng `Optional` mà query thực tế trả nhiều kết quả, có thể phát sinh lỗi kích thước kết quả. Spring Data không tự coi property thường là duy nhất chỉ vì nó mang tên `id`.
+If `Optional` is used while the actual query returns multiple results, a result-size error can occur. Spring Data does not automatically treat a regular property as unique simply because it is named `id`.
 
-### 4.2. Không cần tạo một property tên id để findById hoạt động
+### 4.2. You Do Not Need an id Property for findById to Work
 
-Nếu bỏ property nghiệp vụ `id` khỏi entity và chỉ giữ `@Id Long pk`, phương thức CRUD `findById` vẫn phục vụ truy cập theo định danh.
+If you remove the business property `id` from the entity and keep only `@Id Long pk`, the CRUD method `findById` still handles access by identifier.
 
-Ngược lại, derived query `findCustomerById` cần property `id` mà nó mô tả. Khi property đó không tồn tại, việc phân giải query có thể thất bại; không có quy tắc tự chuyển `Id` trong mọi derived query thành `pk`.
+Conversely, the derived query `findCustomerById` requires the `id` property it describes. When that property does not exist, query resolution can fail; there is no rule automatically translating `Id` in arbitrary derived queries into `pk`.
 
-## 5. Nhóm phương thức dành riêng liên quan đến định danh
+## 5. Reserved Methods Related to Identifiers
 
-Các phương thức sau thuộc hợp đồng CRUD dùng chung. Bảng mô tả dạng đồng bộ của `CrudRepository`; những API khác có thể có kiểu wrapper hoặc kiểu collection khác.
+The following methods belong to the shared CRUD contract. The table describes synchronous forms on `CrudRepository`; other APIs may use different wrapper or collection types.
 
-| Method | Đối số có ý nghĩa gì? | Hợp đồng chính |
+| Method | What the Argument Means | Primary Contract |
 | --- | --- | --- |
-| `findById(ID)` | Một định danh | Tìm entity theo định danh |
-| `existsById(ID)` | Một định danh | Kiểm tra có entity với định danh đó không |
-| `findAllById(Iterable<ID>)` | Các định danh | Tìm các entity có định danh được cung cấp |
-| `deleteById(ID)` | Một định danh | Xóa entity theo định danh |
-| `deleteAllById(Iterable<? extends ID>)` | Các định danh | Xóa theo các định danh được cung cấp |
+| `findById(ID)` | One identifier | Find entity by identifier |
+| `existsById(ID)` | One identifier | Check whether an entity exists with that identifier |
+| `findAllById(Iterable<ID>)` | Identifiers | Find entities having the supplied identifiers |
+| `deleteById(ID)` | One identifier | Delete entity by identifier |
+| `deleteAllById(Iterable<? extends ID>)` | Identifiers | Delete by the supplied identifiers |
 
-Trong mô hình `Customer`, các đối số ở bảng đều là giá trị của **`pk`**, không phải property nghiệp vụ `id`.
+In the `Customer` model, all arguments in the table are values of **`pk`**, not the business property `id`.
 
-### 5.1. existsById không kiểm tra mã nghiệp vụ
+### 5.1. existsById Does Not Check Business Codes
 
-Với bộ dữ liệu A và B:
+With dataset A and B:
 
 ```java
-repository.existsById(101L);   // true: A có pk = 101
-repository.existsById(9001L);  // false: không có pk = 9001
+repository.existsById(101L);   // true: A has pk = 101
+repository.existsById(9001L);  // false: no pk = 9001
 ```
 
-Muốn kiểm tra property nghiệp vụ, có thể khai báo derived query khi store hỗ trợ:
+To check the business property, declare a derived query when supported by the store:
 
 ```java
 boolean existsCustomerById(Long businessId);
 ```
 
-Khi đó `existsCustomerById(9001L)` kiểm tra property `id` và tìm thấy A.
+Then `existsCustomerById(9001L)` checks property `id` and finds A.
 
-### 5.2. findAllById không phải find mọi entity có property id nằm trong danh sách
+### 5.2. findAllById Is Not Finding Every Entity Whose id Property Is in a List
 
-Ví dụ:
+Example:
 
 ```java
 Iterable<Customer> result = repository.findAllById(
@@ -252,37 +252,37 @@ Iterable<Customer> result = repository.findAllById(
 );
 ```
 
-Các phần tử đầu vào là các định danh. Với dữ liệu đã nêu, A và B được tìm thấy; không có entity tương ứng với `999` nên không có một kết quả thay thế bắt buộc cho định danh đó.
+The input elements are identifiers. With the stated data, A and B are found; no entity matches `999`, so there is no mandatory placeholder result for that identifier.
 
-Không dựa vào thứ tự trả về để ghép từng phần tử với danh sách đầu vào: hợp đồng CRUD không bảo đảm cùng thứ tự. Cũng không suy số phần tử trả về luôn bằng số định danh được cung cấp.
+Do not rely on returned order to pair each element with the input list: the CRUD contract does not guarantee identical order. Nor assume the returned element count always equals the number of supplied identifiers.
 
-Nếu cần query trên property nghiệp vụ bằng toán tử `In`, có thể dùng một method như:
+If you need to query the business property with the `In` operator, you can use a method like:
 
 ```java
 List<Customer> findCustomerByIdIn(Collection<Long> businessIds);
 ```
 
-Đây là derived query khác; cần store hỗ trợ và metadata property phù hợp. Nó không đổi ý nghĩa của `findAllById` kế thừa.
+This is a separate derived query; it requires store support and proper property metadata. It does not change the semantics of the inherited `findAllById`.
 
-### 5.3. deleteById và deleteAllById cần đúng loại giá trị
+### 5.3. deleteById and deleteAllById Require the Right Kind of Value
 
-Với dữ liệu ban đầu, `deleteById(101L)` nhắm tới A. Nó không nhắm tới B dù B có property nghiệp vụ `id = 101`.
+With the initial data, `deleteById(101L)` targets A. It does not target B even though B has business property `id = 101`.
 
-Một method derived delete như sau có thể được dùng trong module hỗ trợ:
+A derived delete method like this can be used in supporting modules:
 
 ```java
 long deleteCustomerById(Long businessId);
 ```
 
-Method này biểu diễn điều kiện trên property `id`, nên `deleteCustomerById(101L)` nhắm tới B trong bộ dữ liệu đó.
+This method expresses a condition on property `id`, so `deleteCustomerById(101L)` targets B in that dataset.
 
-Hai ví dụ xóa phải được xét độc lập trên dữ liệu ban đầu. Return type, cách thực hiện xóa, callback, transaction và khả năng tối ưu khác nhau theo API và store; không suy derived delete tương đương một bulk delete chỉ từ tên method.
+The two delete examples must be considered independently on the initial data. Return types, deletion execution, callbacks, transactions, and optimization capabilities vary by API and store; do not infer that a derived delete equals a bulk delete solely from the method name.
 
-## 6. Có chữ Id trong tên không có nghĩa là phương thức dành riêng
+## 6. Having Id in the Name Does Not Make a Method Reserved
 
-Điểm quyết định là phương thức có khớp hợp đồng dành riêng hay đang được xử lý như một query method khác. Không áp dụng quy tắc định danh bằng cách tìm chuỗi `Id` trong tên.
+What decides is whether the method matches a reserved contract or is processed as another query method. Do not apply the identifier rule simply by spotting the substring `Id` in the name.
 
-Giả sử khai báo thêm:
+Suppose you additionally declare:
 
 ```java
 Optional<Customer> findByIdAndActiveTrue(Long businessId);
@@ -290,42 +290,42 @@ Optional<Customer> findByIdAndActiveTrue(Long businessId);
 Optional<Customer> findCustomerByPkAndActiveTrue(Long pk);
 ```
 
-Với mô hình có `pk` là định danh và `id` là property thường:
+With the model where `pk` is the identifier and `id` is a regular property:
 
-| Method | Điều kiện theo derived query |
+| Method | Condition per Derived Query |
 | --- | --- |
-| `findByIdAndActiveTrue` | Property `id` bằng đối số và `active = true` |
-| `findCustomerByPkAndActiveTrue` | Property `pk` bằng đối số và `active = true` |
+| `findByIdAndActiveTrue` | Property `id` equals argument and `active = true` |
+| `findCustomerByPkAndActiveTrue` | Property `pk` equals argument and `active = true` |
 
-`findByIdAndActiveTrue` là một method khác với phương thức CRUD `findById`. Nó không tự kế thừa quy tắc “Id nghĩa là định danh” rồi gắn thêm điều kiện `active`.
+`findByIdAndActiveTrue` is a different method from the CRUD method `findById`. It does not automatically inherit the "Id means identifier" rule and tack on an `active` condition.
 
-Với dữ liệu A và B:
+With data A and B:
 
 ```text
 findById(101)                         -> A
 findByIdAndActiveTrue(101)            -> B
-findCustomerByPkAndActiveTrue(101)    -> không có kết quả
+findCustomerByPkAndActiveTrue(101)    -> no result
 ```
 
-Nếu entity chỉ có `pk` và không có property `id`, một derived query trên `IdAndActiveTrue` có thể thất bại do không tìm được property `id`. Nó không tự đổi thành `pk`.
+If an entity only has `pk` and no `id` property, a derived query on `IdAndActiveTrue` can fail because property `id` cannot be found. It does not automatically switch to `pk`.
 
-Tương tự, `findByIdIn(...)`, `findByIdIsNotNull(...)` hoặc một method có thêm phần sắp xếp là những khai báo phải được phân loại theo đầy đủ tên và chữ ký. Không coi tất cả là biến thể của phương thức dành riêng chỉ vì bắt đầu bằng `findById`.
+Similarly, `findByIdIn(...)`, `findByIdIsNotNull(...)`, or a method adding sorting are declarations that must be classified by their full name and signature. Do not treat them all as variants of the reserved method simply because they begin with `findById`.
 
-### 6.1. Tên dễ gây hiểu nhầm nên được làm rõ
+### 6.1. Misleading Names Should Be Clarified
 
-Nếu ý định là tìm theo khóa chính và điều kiện hoạt động, tên `findCustomerByPkAndActiveTrue` thể hiện đúng mô hình đang dùng. Nếu ý định là tìm theo mã nghiệp vụ, một tên thuộc tính như `customerNumber` có thể rõ hơn `id`:
+If the intent is to search by primary key plus active status, `findCustomerByPkAndActiveTrue` reflects the actual model. If the intent is to search by a business code, a property name like `customerNumber` can be clearer than `id`:
 
 ```java
 Optional<Customer> findByCustomerNumber(Long customerNumber);
 ```
 
-Đổi tên property là một thay đổi mô hình cần xử lý mapping và các nơi sử dụng tương ứng. Không cần đổi chỉ để phương thức CRUD hoạt động; đây là lựa chọn giúp người đọc phân biệt hai khái niệm.
+Renaming a property is a model change requiring updates to mappings and usages. You do not need to rename it just for CRUD methods to work; this is a choice to help readers distinguish the two concepts.
 
-## 7. Chỉ mở một số method vẫn có thể giữ ngữ nghĩa dành riêng
+## 7. Exposing Only Selected Methods Still Preserves Reserved Semantics
 
-Không bắt buộc phải kế thừa toàn bộ `CrudRepository` để công bố một method khớp hợp đồng cơ sở.
+You do not have to extend the full `CrudRepository` to expose a method matching a base contract.
 
-Ví dụ repository chỉ đọc:
+Read-only repository example:
 
 ```java
 import java.util.Optional;
@@ -340,197 +340,197 @@ interface CustomerLookupRepository extends Repository<Customer, Long> {
 }
 ```
 
-`Repository` là interface đánh dấu, không tự khai báo `findById`. Tuy nhiên, Spring Data có cơ chế công bố chọn lọc các method CRUD bằng cách khai báo những chữ ký khớp hợp đồng mà repository cơ sở hỗ trợ.
+`Repository` is a marker interface that does not declare `findById` itself. However, Spring Data provides selective exposure of CRUD methods by declaring signatures matching contracts supported by the base repository.
 
-Trong cách cấu hình chuẩn đó:
+In that standard configuration:
 
-- `findById` được nối với thao tác tìm theo định danh của implementation cơ sở.
-- `findCustomerById` là query method khác, có thể được suy diễn theo property `id`.
+- `findById` is wired to the base implementation's lookup-by-identifier operation.
+- `findCustomerById` is a separate query method, which can be derived against property `id`.
 
-Vì vậy, lập luận “interface này không extends CrudRepository nên findById chắc chắn derive theo field id” là không đúng.
+Therefore, the argument "this interface does not extend CrudRepository, so findById must derive against field id" is incorrect.
 
-### 7.1. Giữ đúng chữ ký thay vì dựa vào tên đơn lẻ
+### 7.1. Preserve Exact Signatures Instead of Relying on Name Alone
 
-Không thay tùy ý kiểu đối số hoặc kiểu trả về rồi mặc định method vẫn là phương thức CRUD tương ứng. Cơ chế đối chiếu còn liên quan đến metadata repository, generic type và module store.
+Do not arbitrarily alter argument types or return types assuming the method remains the corresponding CRUD method. Matching also involves repository metadata, generic types, and the store module.
 
-Nếu kế thừa `CrudRepository<Customer, Long>`, đổi return type của `findById(Long)` thành một kiểu không tương thích còn có thể bị Java từ chối ngay khi biên dịch. Đổi tên biến tham số từ `id` thành `pk` thì không tạo ra method khác.
+If extending `CrudRepository<Customer, Long>`, changing the return type of `findById(Long)` to an incompatible type can even be rejected by Java at compile time. Renaming the parameter variable from `id` to `pk` does not create a different method.
 
-Muốn query một property nghiệp vụ, cách diễn đạt rõ là dùng một method query riêng, thay vì dựa vào overload để né quy tắc dành riêng.
+To query a business property, the clear approach is using a separate query method rather than relying on overloads to dodge reserved rules.
 
-## 8. Vai trò của kiểu ID và định danh tổng hợp
+## 8. Role of the ID Type and Composite Identifiers
 
-Với:
+With:
 
 ```java
 CrudRepository<Customer, Long>
 ```
 
-`Long` mô tả kiểu giá trị định danh mà hợp đồng repository nhận. Generic type này cần phù hợp với metadata định danh của entity.
+`Long` describes the identifier value type accepted by the repository contract. This generic type must align with the entity's identifier metadata.
 
-Nó không có nghĩa “bất kỳ property Long nào trong Customer cũng là định danh”. Trong ví dụ ban đầu, `pk` và `id` đều là `Long`, nhưng chỉ `pk` được ánh xạ làm định danh JPA.
+It does not mean "any `Long` property in `Customer` is an identifier." In the initial example, `pk` and `id` are both `Long`, yet only `pk` is mapped as the JPA identifier.
 
-### 8.1. Kiểu dữ liệu khác nhau giúp phát hiện một số nhầm lẫn
+### 8.1. Different Data Types Help Catch Some Mistakes
 
-Nếu định danh là `Long` còn mã nghiệp vụ là `String`, truyền thẳng mã nghiệp vụ vào `findById` có thể bị phát hiện ở mức kiểu Java. Khi cả hai cùng kiểu, lỗi đó dễ đi qua compiler hơn.
+If the identifier is `Long` while the business code is `String`, passing the business code directly into `findById` can be caught at the Java type level. When both share the same type, that mistake slips past the compiler more easily.
 
-Dù kiểu giống hay khác, vẫn phải đặt tên biến và hợp đồng service rõ ràng. Tự chuyển một chuỗi mã nghiệp vụ thành `Long` không biến nó thành giá trị khóa chính.
+Whether types match or differ, keep variable names and service contracts explicit. Converting a business code string into `Long` does not turn it into a primary key value.
 
-### 8.2. Định danh tổng hợp vẫn là một giá trị định danh theo hợp đồng
+### 8.2. Composite Identifiers Remain One Identifier Value in the Contract
 
-Trong một biến thể JPA dùng định danh tổng hợp, giả sử entity có `@EmbeddedId CustomerKey pk`. Repository có thể mang kiểu:
+In a JPA variant using a composite identifier, suppose the entity has `@EmbeddedId CustomerKey pk`. The repository might carry the type:
 
 ```java
 CrudRepository<Customer, CustomerKey>
 ```
 
-Khi đó `findById` nhận một `CustomerKey` đại diện cho định danh tổng hợp, không phải một property thường tên `id`, cũng không phải tùy ý một thành phần của khóa.
+Then `findById` accepts a `CustomerKey` representing the composite identifier, not a regular property named `id`, and not an arbitrary single component of the key.
 
-Đây là biến thể của mô hình, không phải khai báo thứ hai cho cùng entity `Customer` đã dùng `Long` ở các phần trước. Cách định nghĩa, so sánh và ánh xạ composite identifier phải tuân theo store; không suy mọi module đều hỗ trợ composite identifier theo cách JPA hỗ trợ.
+This is a model variant, not a second declaration for the same `Customer` entity that used `Long` in earlier sections. How composite identifiers are defined, compared, and mapped must follow the store; do not assume every module supports composite identifiers the same way JPA does.
 
-Nếu cần lọc một thành phần của khóa, đó là yêu cầu truy vấn riêng. Cần dùng đúng tên và đường dẫn property của mô hình, cùng khả năng query của module tương ứng.
+If you need to filter on one component of the key, that is a separate query requirement. Use the model's exact property name and path along with the corresponding module's query capabilities.
 
-## 9. Ý nghĩa chung không đồng nhất với cách thực thi ở mọi store
+## 9. Shared Semantics Are Not Identical to Execution Across All Stores
 
-Spring Data Commons cung cấp các hợp đồng repository. Module store bổ sung metadata, implementation và cơ chế truy cập dữ liệu.
+Spring Data Commons provides repository contracts. Store modules add metadata, implementations, and data access mechanisms.
 
-| Điều có thể kết luận từ hợp đồng dành riêng | Điều chưa thể kết luận chỉ từ tên method |
+| What Can Be Concluded from the Reserved Contract | What Cannot Be Concluded from Method Name Alone |
 | --- | --- |
-| Đối số là định danh của entity | Tên cột hoặc trường lưu trữ cụ thể |
-| `findById` tìm theo định danh | Luôn phát ra một câu SQL mới |
-| `existsById` kiểm tra theo định danh | Luôn dùng cùng thuật toán với `findById` |
-| `deleteById` nhận định danh | Luôn thực hiện một bulk statement trực tiếp |
-| `findAllById` nhận tập định danh | Trả đúng thứ tự đầu vào hoặc cùng số phần tử |
+| Argument is the entity identifier | Specific column or storage field name |
+| `findById` searches by identifier | Always emits a fresh SQL statement |
+| `existsById` checks by identifier | Always uses the same algorithm as `findById` |
+| `deleteById` takes an identifier | Always executes a direct bulk statement |
+| `findAllById` takes a set of identifiers | Returns exact input order or equal element count |
 
-Trong JPA, implementation tìm theo định danh có thể làm việc với persistence context và các cơ chế của provider. Vì vậy, việc không thấy một query SQL mới không tự chứng minh `findById` không chạy.
+In JPA, the lookup-by-identifier implementation can interact with the persistence context and provider mechanisms. Thus, not seeing a new SQL query does not prove `findById` did not run.
 
-Ở store khác, định danh có thể ánh xạ tới cấu trúc khác. Ý nghĩa định danh vẫn cần được đọc từ metadata của đúng module, không phải suy từ tên field hoặc từ ví dụ JPA.
+In other stores, the identifier may map to a different structure. Identifier semantics must still be read from the exact module's metadata, not inferred from field names or JPA examples.
 
-### 9.1. API reactive có dạng kết quả khác
+### 9.1. Reactive APIs Have Different Result Shapes
 
-Hợp đồng reactive tương ứng có thể trả `Mono<Customer>` thay vì `Optional<Customer>`, và thời điểm thao tác thực sự chạy còn phụ thuộc subscription cùng hạ tầng reactive.
+The corresponding reactive contract might return `Mono<Customer>` instead of `Optional<Customer>`, and when the operation actually runs also depends on subscription and reactive infrastructure.
 
-Điều được giữ là ý nghĩa tìm theo định danh của phương thức dành riêng. Không sao chép nguyên kiểu trả về và giả định thời điểm thực thi của repository đồng bộ sang repository reactive.
+What is preserved is the reserved method's lookup-by-identifier meaning. Do not copy return types verbatim or carry execution-timing assumptions from synchronous repositories over to reactive repositories.
 
-### 9.2. Các API riêng của store cần được xét riêng
+### 9.2. Store-Specific APIs Must Be Examined Individually
 
-Một module có thể cung cấp các method truy cập theo khóa hoặc tạo reference với tên khác. Chúng không tự trở thành phần của danh sách method dành riêng trong Commons chỉ vì tên chứa `Id`.
+A module may provide methods to access by key or create references under different names. They do not automatically become part of Commons' reserved method list just because their name contains `Id`.
 
-Khi thấy một method ngoài hợp đồng đang học, hãy đọc hợp đồng của interface thực sự khai báo nó trong phiên bản sử dụng. Không suy cách tải dữ liệu, xử lý entity không tồn tại hoặc quản lý transaction bằng phép so tên.
+When encountering a method outside the contract studied here, read the contract of the interface actually declaring it in your version. Do not infer data-loading behavior, missing-entity handling, or transaction management by name comparison.
 
-## 10. Tùy biến tường minh và phạm vi của quy tắc chuẩn
+## 10. Explicit Customization and Scope of Standard Rules
 
-Các ví dụ của bài giả định method dành riêng được implementation repository chuẩn xử lý. Trong hệ thống có tùy biến, cần xác định route thực tế trước khi kết luận.
+The examples in this lesson assume reserved methods are handled by the standard repository implementation. In a system with customizations, identify the actual route before drawing conclusions.
 
-Các tình huống cần nhận diện gồm:
+Situations to recognize include:
 
-| Tình huống | Điều phải xác định |
+| Situation | What Must Be Determined |
 | --- | --- |
-| Custom fragment hoặc custom base implementation | Method có được cung cấp bởi implementation tùy biến không |
-| Query annotation trên method khai báo lại | Module có chọn method đó vào nhánh query theo annotation không |
-| Default method có thân trên interface | Thân method gọi tiếp thao tác nào |
-| Một lớp service tự đặt method tên `findById` | Logic do lớp đó viết là gì |
+| Custom fragment or custom base implementation | Is the method supplied by a custom implementation? |
+| Query annotation on a redeclared method | Does the module route that method to the annotation-based query branch? |
+| Default method with a body on the interface | Which operation does the method body delegate to? |
+| A service class defining its own method named `findById` | What logic did that class write? |
 
-Một số module cho phép query annotation làm một method khai báo lại được xử lý qua nhánh query. Đó là cấu hình tường minh cần xét theo module, khác với việc mặc định suy diễn chữ `Id` của phương thức CRUD chuẩn thành một property thường.
+Some modules allow a query annotation to make a redeclared method go through the query branch. That is an explicit per-module configuration, different from assuming the word `Id` in a standard CRUD method defaults to deriving against a regular property.
 
-Nếu muốn truy vấn theo mã nghiệp vụ, dùng method riêng rõ nghĩa giúp hợp đồng dễ đọc hơn việc đặt logic khác vào tên CRUD quen thuộc.
+If you want to query by business code, using a separate clearly named method keeps the contract easier to read than placing different logic behind a familiar CRUD name.
 
-### 10.1. Query lookup strategy không đổi metadata định danh
+### 10.1. Query Lookup Strategy Does Not Change Identifier Metadata
 
-Chọn chiến lược dùng query khai báo hoặc tạo query từ tên không tự biến property `id` thành khóa chính, cũng không đổi hợp đồng chuẩn của các method CRUD do implementation cơ sở xử lý.
+Choosing a strategy that uses declared queries or derives queries from names does not turn an `id` property into the primary key, nor change the standard contract of CRUD methods handled by the base implementation.
 
-Ví dụ, cấu hình yêu cầu query khai báo không có nghĩa mọi method CRUD kế thừa đều phải có một câu query annotation mới. Cần phân biệt method đi qua query lookup với method đã được implementation cơ sở cung cấp.
+For instance, configuring a requirement for declared queries does not mean every inherited CRUD method needs a new query annotation. Distinguish methods routed through query lookup from methods already supplied by the base implementation.
 
-### 10.2. Projection không tự thay đổi mục tiêu tìm kiếm
+### 10.2. Projections Do Not Automatically Change the Search Target
 
-Một projection thay đổi dạng dữ liệu trả về trong phạm vi hỗ trợ, không phải cơ chế tự chuyển đối số từ định danh sang property nghiệp vụ.
+A projection changes the returned data shape within supported limits, not a mechanism to switch an argument from identifier to business property.
 
-Nếu chủ động khai báo method query cho projection, cần xét đầy đủ tên, annotation và route của chính method đó. Không dùng việc đổi kiểu trả về để suy luận mục tiêu tìm kiếm của một phương thức CRUD dành riêng.
+If you explicitly declare a query method for a projection, examine the full name, annotations, and routing of that method itself. Do not use a return-type change to deduce the search target of a reserved CRUD method.
 
-## 11. Đọc mã và chẩn đoán một kết quả bất ngờ
+## 11. Reading Code and Diagnosing an Unexpected Result
 
-Giả sử màn hình gửi giá trị `101` và nhóm phát triển kỳ vọng nhận B, nhưng `findById(101L)` trả A.
+Suppose a screen sends the value `101` and the team expects B, yet `findById(101L)` returns A.
 
-### Bước 1: xác định repository và store
+### Step 1: Identify the repository and store
 
-Đọc kiểu repository mà lời gọi sử dụng: domain type, kiểu `ID`, interface cơ sở và các tùy biến đã cấu hình. Một tên method giống nhau trong hai repository không đảm bảo hai mô hình có cùng định danh.
+Read the repository type used by the call: domain type, `ID` type, base interfaces, and configured customizations. Identical method names in two repositories do not guarantee the two models share the same identifier.
 
-### Bước 2: xác định property định danh
+### Step 2: Identify the identifier property
 
-Đối chiếu metadata và annotation của đúng store. Trong ví dụ JPA, `@Id` nằm trên `pk`, nên giá trị `101` được hiểu là khóa chính của A.
+Check the metadata and annotations of the exact store. In the JPA example, `@Id` sits on `pk`, so `101` is interpreted as A's primary key.
 
-Không dùng tên cột `business_id` hoặc tên biến `customerId` trong service để thay cho bước này.
+Do not use column name `business_id` or variable name `customerId` in the service as a substitute for this step.
 
-### Bước 3: xác định lời gọi muốn loại giá trị nào
+### Step 3: Identify which kind of value the call intended
 
-Ghi rõ dữ liệu đi vào là:
+Write down the incoming data explicitly:
 
 ```text
-Giá trị định danh:        Customer.pk
-Giá trị nghiệp vụ:       Customer.id
+Identifier value:        Customer.pk
+Business value:          Customer.id
 ```
 
-Nếu controller nhận mã nghiệp vụ nhưng service gọi repository bằng hợp đồng định danh, lỗi nằm ở cách nối hai hợp đồng đó, không nhất thiết ở parser.
+If the controller accepts a business code while the service calls the repository using the identifier contract, the bug lies in how those two contracts are bridged, not necessarily in the parser.
 
-### Bước 4: kiểm tra method là dành riêng hay query khác
+### Step 4: Check whether the method is reserved or another query
 
-Đối chiếu `findById` với `findCustomerById` và `findByIdAndActiveTrue`. Không rút tên dài thành “cũng là findById” khi đọc log hoặc review code.
+Compare `findById` against `findCustomerById` and `findByIdAndActiveTrue`. Do not abbreviate longer names as "also findById" when reading logs or reviewing code.
 
-Nếu có fragment, query annotation hoặc base class tùy biến, cần xác định nhánh đang chạy thay vì áp dụng máy móc ví dụ mặc định.
+If fragments, query annotations, or custom base classes exist, determine which branch executes instead of mechanically applying the default example.
 
-### Bước 5: kiểm tra bằng dữ liệu có thể phân biệt hai loại ID
+### Step 5: Test with data that distinguishes the two ID kinds
 
-Dùng một giá trị xuất hiện ở khóa chính của entity này và ở property nghiệp vụ của entity khác, giống dữ liệu A và B. Nếu hai loại giá trị luôn bằng nhau trong dữ liệu thử, lỗi dùng nhầm contract dễ bị che.
+Use a value appearing in the primary key of one entity and in the business property of another entity, like data A and B. If both values are always identical in test data, misusing the contract is easily hidden.
 
-### Bước 6: tách vấn đề định danh khỏi vấn đề thực thi
+### Step 6: Separate identifier issues from execution issues
 
-Nếu method đã nhắm đúng định danh nhưng vẫn không có kết quả, mới tiếp tục xem tài nguyên store, transaction, bộ lọc hoặc dữ liệu hiện có. Không đổi annotation định danh chỉ để khiến một lời gọi đang truyền nhầm mã nghiệp vụ trả về dữ liệu.
+If the method already targets the right identifier yet still returns nothing, move on to inspect store resources, transactions, filters, or existing data. Do not move identifier annotations merely to make a call passing the wrong business code return data.
 
-Khi xem stack trace, các frame implementation cơ sở như `SimpleJpaRepository` và đường thực thi query có thể cung cấp dấu mốc khác nhau. Tên và cấu trúc nội bộ phụ thuộc phiên bản; chúng hỗ trợ xác định route, không thay thế hợp đồng public.
+When reading stack traces, base implementation frames like `SimpleJpaRepository` and query execution paths provide different landmarks. Internal names and structures depend on the version; they help locate the route without replacing the public contract.
 
-## 12. Kịch bản thực hành nhận diện đúng hợp đồng
+## 12. Practice Scenarios for Identifying the Right Contract
 
-Dùng lại bảng A và B. Mỗi dòng dưới là một kịch bản độc lập, bắt đầu từ dữ liệu ban đầu; không thực hiện các dòng xóa nối tiếp rồi dùng trạng thái đã đổi để so kết quả đọc.
+Reuse table A and B. Each row below is an independent scenario starting from initial data; do not execute delete rows sequentially and compare reads against altered state.
 
-| Lời gọi | Điều cần kiểm chứng |
+| Call | What to Verify |
 | --- | --- |
-| `findById(101L)` | Trả A theo `pk` |
-| `findCustomerById(101L)` | Trả B theo property nghiệp vụ `id` |
-| `findByPk(101L)` | Query theo property `pk`, trả A |
-| `existsById(9001L)` | `false` vì không có `pk = 9001` |
-| `existsCustomerById(9001L)` | `true` vì A có property `id = 9001` |
-| `findByIdAndActiveTrue(101L)` | Trả B theo `id` và điều kiện hoạt động |
-| `findCustomerByPkAndActiveTrue(101L)` | Không có kết quả vì A không hoạt động |
-| `findAllById(List.of(101L, 202L))` | Có A và B, không mặc định thứ tự |
-| `deleteById(101L)` | Nhắm tới A theo định danh |
-| `deleteCustomerById(101L)` | Nhắm tới B theo property nghiệp vụ, nếu store hỗ trợ method này |
+| `findById(101L)` | Returns A by `pk` |
+| `findCustomerById(101L)` | Returns B by business property `id` |
+| `findByPk(101L)` | Queries by property `pk`, returns A |
+| `existsById(9001L)` | `false` because no `pk = 9001` |
+| `existsCustomerById(9001L)` | `true` because A has property `id = 9001` |
+| `findByIdAndActiveTrue(101L)` | Returns B by `id` and active condition |
+| `findCustomerByPkAndActiveTrue(101L)` | No result because A is not active |
+| `findAllById(List.of(101L, 202L))` | Contains A and B, no guaranteed order |
+| `deleteById(101L)` | Targets A by identifier |
+| `deleteCustomerById(101L)` | Targets B by business property, if the store supports this method |
 
-Đây là kịch bản thiết kế thực hành, không phải kết quả của một bộ test đã được chạy trong bài. Khi triển khai, cần cấu hình store, dữ liệu, transaction và các method minh họa tương ứng.
+These are practice design scenarios, not results of a test suite executed in this lesson. When implementing, configure the store, data, transactions, and corresponding illustrative methods.
 
-Nếu kiểm tra query trả một kết quả, cần xác định tính duy nhất của property nghiệp vụ trong dữ liệu. Một giá trị `id` trùng giữa nhiều bản ghi làm `Optional` trở thành một hợp đồng khác với `List`.
+If testing a single-result query, establish the uniqueness of the business property in the data. A duplicate `id` value across multiple records turns `Optional` into a different contract from `List`.
 
-## 13. Các nhận định cần sửa
+## 13. Misconceptions to Correct
 
-| Nhận định dễ nhầm | Cách hiểu đúng |
+| Common Misconception | Accurate Understanding |
 | --- | --- |
-| Entity có field `id` nên `findById` chắc chắn tìm field đó | Phương thức CRUD dành riêng nhắm tới định danh do metadata xác định |
-| Khóa chính tên `pk` nên phải viết lại `findById` | Hợp đồng CRUD không yêu cầu property định danh phải tên `id` |
-| `findById` và `findCustomerById` chỉ khác tên cho dễ đọc | Một method là dành riêng; method kia có thể derive theo property thường |
-| Mọi tên bắt đầu bằng `findById` đều nhắm khóa chính | Xét đầy đủ method; thêm predicate có thể tạo derived query bình thường |
-| `existsById` xác minh được mọi mã có tên ID trong nghiệp vụ | Nó kiểm tra giá trị định danh của entity |
-| `findAllById` là query `In` trên property thường `id` | Nó nhận các định danh theo hợp đồng CRUD |
-| Đổi tên biến đối số thành `businessId` sẽ đổi ý nghĩa query | Tên biến không đổi hợp đồng của method được gọi |
-| Cùng kiểu `Long` nghĩa là có thể dùng hai loại ID thay nhau | Kiểu Java giống nhau không làm hai khái niệm dữ liệu đồng nhất |
-| Không extends `CrudRepository` thì method không thể là CRUD chọn lọc | Các chữ ký khớp cơ sở có thể được công bố qua `Repository` |
-| `findById` luôn phải tạo một câu SQL mới | Cách truy cập và cache thuộc implementation/store/provider |
+| The entity has field `id`, so `findById` definitely queries that field | Reserved CRUD methods target the identifier defined by metadata |
+| Primary key is named `pk`, so `findById` must be rewritten | CRUD contract does not require the identifier property to be named `id` |
+| `findById` and `findCustomerById` only differ for readability | One is reserved; the other can derive on a regular property |
+| Every name starting with `findById` targets the primary key | Examine the full method; extra predicates can form a regular derived query |
+| `existsById` validates any code named ID in the business domain | It checks the entity identifier value |
+| `findAllById` is an `In` query on regular property `id` | It accepts identifiers per the CRUD contract |
+| Renaming the argument variable to `businessId` changes query meaning | Variable names do not change the contract of the called method |
+| Sharing type `Long` means both ID kinds are interchangeable | Same Java type does not unify two distinct data concepts |
+| Not extending `CrudRepository` means a method cannot be selective CRUD | Base-matching signatures can be exposed via `Repository` |
+| `findById` must always generate a fresh SQL statement | Access mechanics and caching belong to implementation/store/provider |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Entity có `@Id Long pk` và `Long id`: `findById(10L)` nhắm tới property nào?
-2. `findCustomerById(10L)` cần property nào tồn tại nếu nó được xử lý như derived query?
-3. Vì sao `findByIdAndActiveTrue` không tự mang ý nghĩa khóa chính của phương thức CRUD `findById`?
-4. `findAllById` nhận danh sách mã nghiệp vụ hay định danh của entity?
-5. Có cần giữ một field tên `id` để phương thức dành riêng hoạt động không?
-6. Vì sao dữ liệu thử nên có giá trị khóa chính và mã nghiệp vụ khác nhau?
-7. Điều gì cần kiểm tra thêm khi có query annotation hoặc custom fragment cho method khai báo lại?
+1. An entity has `@Id Long pk` and `Long id`: which property does `findById(10L)` target?
+2. Which property must exist for `findCustomerById(10L)` if it is handled as a derived query?
+3. Why does `findByIdAndActiveTrue` not automatically carry the primary-key meaning of the CRUD method `findById`?
+4. Does `findAllById` accept a list of business codes or entity identifiers?
+5. Is it necessary to keep a field named `id` for reserved methods to work?
+6. Why should test data have distinct values for primary key and business code?
+7. What else must be checked when a query annotation or custom fragment exists on a redeclared method?
 
-Khi đọc một lời gọi repository, hãy xác định trước nó sử dụng **hợp đồng truy cập theo định danh** hay **query trên một property có tên cụ thể**. Sau đó mới đối chiếu giá trị được truyền vào với metadata entity. Việc phân biệt này đặc biệt hữu ích khi mô hình có nhiều loại mã, khi mở rộng repository và khi chuyển giữa các store có cách quản lý định danh khác nhau.
+When reading a repository call, determine first whether it uses **the access-by-identifier contract** or **a query on a specifically named property**. Only then match the passed value against entity metadata. Making this distinction is especially helpful when a model has multiple kinds of codes, when expanding repositories, and when moving between stores with different identifier management.

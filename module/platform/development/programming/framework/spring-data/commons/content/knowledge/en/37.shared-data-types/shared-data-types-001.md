@@ -1,42 +1,42 @@
-# Range, cận đóng/mở và khoảng không giới hạn
+# Range, inclusive/exclusive bounds, and unbounded ranges
 
-`org.springframework.data.domain.Range<T>` biểu diễn một khoảng giá trị bằng cận dưới và cận trên. Mỗi cận có thể nhận giá trị biên, loại giá trị biên hoặc không có giới hạn. Nhờ đó, điều kiện như “giá từ 100 đến dưới 500” được diễn tả rõ hơn một cặp biến mà người đọc phải tự đoán có lấy hai đầu hay không.
+`org.springframework.data.domain.Range<T>` represents a range of values using a lower bound and an upper bound. Each bound can be inclusive of the boundary value, exclusive of the boundary value, or unbounded. As a result, a condition such as "price from 100 to less than 500" is expressed more clearly than with a pair of variables where the reader has to guess whether the endpoints are included.
 
-Bài học thuộc chương **Kiểu dữ liệu dùng chung** của module **SPRING_DATA_COMMONS**. Trọng tâm là ngữ nghĩa của khoảng và cách chuyển nó thành điều kiện dữ liệu đúng. Commons cung cấp value object dùng chung; việc một repository, derived query hay store cụ thể nhận và thực thi `Range` vẫn phụ thuộc khả năng tích hợp của mô-đun đó.
+This lesson belongs to the **Shared Data Types** chapter of the **SPRING_DATA_COMMONS** module. The focus is on range semantics and how to translate a range into accurate data conditions. Commons provides the shared value object; whether a specific repository, derived query, or store accepts and executes `Range` still depends on that module's integration support.
 
-## 1. Một khoảng gồm hai cận có ý nghĩa độc lập
+## 1. A range consists of two bounds with independent meaning
 
-Với hai giá trị a và b, cần biết:
+Given two values a and b, we need to know:
 
-1. Cận dưới có tồn tại không?
-2. Nếu có, giá trị bằng a được nhận hay bị loại?
-3. Cận trên có tồn tại không?
-4. Nếu có, giá trị bằng b được nhận hay bị loại?
+1. Does a lower bound exist?
+2. If so, is a value equal to a included or excluded?
+3. Does an upper bound exist?
+4. If so, is a value equal to b included or excluded?
 
-Ký hiệu toán học thường dùng:
+Common mathematical notation:
 
-| Ký hiệu | Ý nghĩa |
+| Notation | Meaning |
 | --- | --- |
 | `[a, b]` | a ≤ x ≤ b |
 | `(a, b)` | a < x < b |
 | `(a, b]` | a < x ≤ b |
 | `[a, b)` | a ≤ x < b |
 
-Dấu ngoặc vuông nhận giá trị biên; dấu ngoặc tròn loại giá trị biên.
+Square brackets include the boundary value; parentheses exclude the boundary value.
 
-Ví dụ, khoảng giá `[100, 500)` nhận 100, 250 và 499.99 nhưng không nhận 500. Điều này khác `[100, 500]` ở đúng giá trị cận trên, một khác biệt nhỏ về ký hiệu nhưng có thể làm thay đổi kết quả truy vấn.
+For example, the price range `[100, 500)` includes 100, 250, and 499.99, but excludes 500. This differs from `[100, 500]` specifically at the upper boundary value, a small notational difference that can change query results.
 
-`Range` là value object biểu diễn các cận, không phải một collection chứa sẵn mọi giá trị ở giữa. Nó không tự sinh dãy số, tự tăng từng đơn vị hoặc truy cập database.
+`Range` is a value object representing the bounds, not a collection containing all intermediate values. It does not generate number sequences, increment by a step, or access the database.
 
-## 2. Tạo bốn loại khoảng hữu hạn
+## 2. Creating the four types of finite ranges
 
-Import đúng kiểu của Spring Data:
+Import the correct Spring Data type:
 
 ```java
 import org.springframework.data.domain.Range;
 ```
 
-Các factory method tương ứng trực tiếp với ngữ nghĩa:
+The factory methods correspond directly to the semantics:
 
 ```java
 Range<Integer> closed = Range.closed(5, 10);
@@ -45,18 +45,18 @@ Range<Integer> leftOpen = Range.leftOpen(5, 10);
 Range<Integer> rightOpen = Range.rightOpen(5, 10);
 ```
 
-| Biểu thức | Khoảng | Nhận 5? | Nhận 7? | Nhận 10? |
+| Expression | Range | Includes 5? | Includes 7? | Includes 10? |
 | --- | --- | --- | --- | --- |
-| `Range.closed(5, 10)` | `[5, 10]` | Có | Có | Có |
-| `Range.open(5, 10)` | `(5, 10)` | Không | Có | Không |
-| `Range.leftOpen(5, 10)` | `(5, 10]` | Không | Có | Có |
-| `Range.rightOpen(5, 10)` | `[5, 10)` | Có | Có | Không |
+| `Range.closed(5, 10)` | `[5, 10]` | Yes | Yes | Yes |
+| `Range.open(5, 10)` | `(5, 10)` | No | Yes | No |
+| `Range.leftOpen(5, 10)` | `(5, 10]` | No | Yes | Yes |
+| `Range.rightOpen(5, 10)` | `[5, 10)` | Yes | Yes | No |
 
-Trong tên `leftOpen`, “left” chỉ phía trái, tức cận dưới. Trong `rightOpen`, “right” chỉ phía phải, tức cận trên. Không đọc “open” thành “không giới hạn”: một cận mở vẫn có giá trị biên, chỉ không nhận chính giá trị đó.
+In the name `leftOpen`, "left" refers to the left side, i.e., the lower bound. In `rightOpen`, "right" refers to the right side, i.e., the upper bound. Do not misread "open" as "unbounded": an open bound still has a boundary value, it simply excludes that exact value.
 
-Các factory và overload kiểm tra thuộc khoảng được công bố trong [Range API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Range.html).
+The factory methods and containment-checking overloads are documented in the [Range API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Range.html).
 
-### 2.1. Khoảng chứa đúng một số nguyên
+### 2.1. A range containing a single integer
 
 ```java
 Range<Integer> exactlySeven = Range.just(7);
@@ -65,25 +65,25 @@ boolean containsSeven = exactlySeven.contains(7); // true
 boolean containsEight = exactlySeven.contains(8); // false
 ```
 
-Với trường hợp này, `just(7)` tương ứng `[7, 7]`. Hai cận bằng nhau không tự làm khoảng rỗng; còn phụ thuộc kiểu đóng hay mở.
+In this case, `just(7)` corresponds to `[7, 7]`. Two equal bounds do not automatically make a range empty; it also depends on whether the bounds are inclusive or exclusive.
 
-### 2.2. Không thể nhận biết mọi khoảng rỗng chỉ bằng cách so hai đầu
+### 2.2. Not every empty range can be detected just by comparing endpoints
 
-Với thứ tự thông thường:
+Under natural ordering:
 
 ```text
-[7, 7]  có giá trị 7
-(7, 7)  không có giá trị nào
-[7, 7)  không có giá trị nào
+[7, 7]  contains the value 7
+(7, 7)  contains no values
+[7, 7)  contains no values
 ```
 
-Ngoài ra, `(5, 6)` không chứa số nguyên nào nhưng có chứa số thập phân như 5.5 nếu miền giá trị là số thập phân.
+Additionally, `(5, 6)` contains no integers, yet it contains decimal numbers such as 5.5 if the value domain is decimal numbers.
 
-Một phép kiểm tra “khoảng có phần tử không?” phải xét cả miền dữ liệu, thứ tự và ngữ nghĩa cận. Không tự chuyển quy tắc của số nguyên sang tiền, ngày tháng hoặc một kiểu domain khác.
+A check for "does the range contain any elements?" must consider the data domain, ordering, and bound semantics. Do not blindly apply integer rules to money, dates, or another domain type.
 
-## 3. Range.Bound biểu diễn một cận
+## 3. Range.Bound represents a single bound
 
-Có thể tạo cận tường minh:
+Bounds can be created explicitly:
 
 ```java
 import org.springframework.data.domain.Range;
@@ -95,7 +95,7 @@ Bound<Integer> upper = Bound.exclusive(10);
 Range<Integer> range = Range.of(lower, upper);
 ```
 
-Khoảng trên là `[5, 10)`. Một cách viết bằng builder:
+The range above is `[5, 10)`. An alternative way using the builder:
 
 ```java
 Range<Integer> range = Range
@@ -103,9 +103,9 @@ Range<Integer> range = Range
         .to(Bound.exclusive(10));
 ```
 
-Hai cách giúp giữ riêng quyết định của mỗi cận, đặc biệt khi cận được tạo từ bộ lọc động.
+Both approaches keep each bound's decision separate, especially when bounds are built from dynamic filters.
 
-### 3.1. Đọc trạng thái cận
+### 3.1. Reading bound state
 
 ```java
 Range<Integer> range = Range.rightOpen(5, 10);
@@ -120,24 +120,24 @@ Integer lowerValue = lower.getValue().orElseThrow(); // 5
 boolean upperIncludes = upper.isInclusive(); // false
 ```
 
-`getValue()` trả `Optional<T>`. Cần xét cận có giới hạn hay không trước khi yêu cầu một giá trị bắt buộc.
+`getValue()` returns `Optional<T>`. Check whether the bound is bounded before requiring a mandatory value.
 
-Đối với cận không giới hạn, không diễn giải riêng cờ inclusive như thể đang có một giá trị biên thực sự. Cận không có giá trị là trạng thái khác với cận đóng hoặc mở tại một giá trị cụ thể. Các phương thức này thuộc [Range.Bound API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Range.Bound.html).
+For an unbounded bound, do not interpret the inclusive flag in isolation as if there were an actual boundary value. An unbounded bound without a value is a different state from an inclusive or exclusive bound at a specific value. These methods belong to the [Range.Bound API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Range.Bound.html).
 
-### 3.2. Không dùng null để tạo cận hữu hạn
+### 3.2. Do not use null to create a bounded endpoint
 
-Các lời gọi tạo cận có giá trị yêu cầu giá trị không null:
+Calls that create a valued bound require a non-null value:
 
 ```text
-Bound.inclusive(null) không biểu diễn “không có cận”.
-Range.closed(min, null) không phải khoảng chỉ có cận dưới.
+Bound.inclusive(null) does not represent "no bound".
+Range.closed(min, null) is not a range with only a lower bound.
 ```
 
-Muốn bỏ một cận, dùng factory không giới hạn tương ứng. Điều này làm ý định rõ ràng và tránh nhập nhằng giữa dữ liệu thiếu với một giá trị miền hợp lệ.
+To omit a bound, use the corresponding unbounded factory method. This makes the intent explicit and avoids ambiguity between missing data and a valid domain value.
 
-## 4. Khoảng không giới hạn một phía hoặc cả hai phía
+## 4. Ranges unbounded on one or both sides
 
-### 4.1. Không có cận dưới
+### 4.1. No lower bound
 
 ```java
 Range<Integer> atMostTen =
@@ -147,14 +147,14 @@ Range<Integer> lessThanTen =
         Range.leftUnbounded(Bound.exclusive(10));
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Biểu thức | Khoảng | Điều kiện |
+| Expression | Range | Condition |
 | --- | --- | --- |
 | `leftUnbounded(inclusive(10))` | `(-∞, 10]` | x ≤ 10 |
 | `leftUnbounded(exclusive(10))` | `(-∞, 10)` | x < 10 |
 
-### 4.2. Không có cận trên
+### 4.2. No upper bound
 
 ```java
 Range<Integer> atLeastFive =
@@ -164,14 +164,14 @@ Range<Integer> greaterThanFive =
         Range.rightUnbounded(Bound.exclusive(5));
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Biểu thức | Khoảng | Điều kiện |
+| Expression | Range | Condition |
 | --- | --- | --- |
 | `rightUnbounded(inclusive(5))` | `[5, +∞)` | x ≥ 5 |
 | `rightUnbounded(exclusive(5))` | `(5, +∞)` | x > 5 |
 
-### 4.3. Không giới hạn cả hai phía
+### 4.3. Unbounded on both sides
 
 ```java
 Range<Integer> allIntegers = Range.unbounded();
@@ -180,7 +180,7 @@ boolean containsNegative = allIntegers.contains(-100); // true
 boolean containsPositive = allIntegers.contains(100);  // true
 ```
 
-Cũng có thể tạo từ hai cận không giới hạn:
+It can also be created from two unbounded bounds:
 
 ```java
 Range<Integer> allIntegers = Range.of(
@@ -188,19 +188,19 @@ Range<Integer> allIntegers = Range.of(
         Bound.<Integer>unbounded());
 ```
 
-Các ký hiệu ∞ ở đây chỉ mang ý nghĩa toán học. Không cần và không nên thay chúng bằng một giá trị giả như `Integer.MIN_VALUE`, `Integer.MAX_VALUE` hay một ngày rất xa để biểu diễn “không có cận”.
+The ∞ symbols here carry mathematical meaning only. You do not need to—and should not—replace them with sentinel values such as `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, or a far-future date to represent "no bound".
 
-Một giá trị tối đa vẫn là giá trị hữu hạn của kiểu đó. Khi kiểu dữ liệu hoặc chính sách domain thay đổi, giá trị giả có thể không còn diễn đạt đúng ý định.
+A maximum value is still a finite value of that type. When the data type or domain policy changes, a sentinel value may no longer accurately express the intent.
 
-### 4.4. Không giới hạn không đồng nghĩa nhận null
+### 4.4. Unbounded does not mean accepting null
 
-`Range.unbounded()` không phải một yêu cầu rằng `contains(null)` phải trả true. API kiểm tra thuộc khoảng yêu cầu giá trị tham chiếu không null.
+`Range.unbounded()` is not a contract requiring `contains(null)` to return true. The containment API requires a non-null reference value.
 
-Nếu một cột database được phép null, ứng dụng phải định nghĩa riêng việc bộ lọc khoảng xử lý các bản ghi null ra sao. Bỏ điều kiện so sánh trong query và gọi `Range.contains` trong Java không tự tạo ra một hợp đồng null giống nhau.
+If a database column is nullable, the application must define separately how the range filter handles null records. Omitting comparison predicates in a query and calling `Range.contains` in Java do not automatically produce the same null contract.
 
-## 5. Kiểm tra một giá trị có thuộc khoảng không
+## 5. Checking whether a value falls within a range
 
-### 5.1. Kiểu có thứ tự tự nhiên phù hợp
+### 5.1. Types with a suitable natural ordering
 
 ```java
 Range<Integer> interval = Range.rightOpen(5, 10);
@@ -211,17 +211,17 @@ boolean c = interval.contains(9);  // true
 boolean d = interval.contains(10); // false
 ```
 
-Về ngữ nghĩa, giá trị phải thỏa cả hai phía:
+Semantically, the value must satisfy both sides:
 
 ```text
-Thỏa cận dưới AND thỏa cận trên
+Satisfies lower bound AND satisfies upper bound
 ```
 
-Nếu một phía không có giới hạn, phía đó không tạo thêm ràng buộc so sánh. Cách thực hiện được thể hiện trong [mã nguồn Range](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/domain/Range.java).
+If one side is unbounded, that side adds no comparison constraint. This implementation is shown in the [Range source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/domain/Range.java).
 
-### 5.2. Dùng Comparator khi cần chỉ rõ thứ tự
+### 5.2. Using a Comparator when ordering needs to be specified
 
-`Range<T>` không buộc T phải triển khai một giao diện Comparable cụ thể ngay tại khai báo lớp. Có thể cung cấp comparator khi kiểm tra:
+`Range<T>` does not force T to implement a specific Comparable interface at the class declaration level. You can supply a comparator when checking containment:
 
 ```java
 import java.util.Comparator;
@@ -233,9 +233,9 @@ boolean included = names.contains(
         String.CASE_INSENSITIVE_ORDER);
 ```
 
-Kết quả được quyết định theo comparator đã chọn, không theo một khái niệm thứ tự “đúng cho mọi ngôn ngữ”. Với văn bản có dấu hoặc yêu cầu collation riêng, cần xác định chính sách so sánh tương ứng.
+The result is determined by the chosen comparator, not by some notion of an ordering "correct for every language". For accented text or specific collation requirements, define the appropriate comparison policy.
 
-Một ví dụ với ngày:
+An example with dates:
 
 ```java
 import java.time.LocalDate;
@@ -250,23 +250,23 @@ boolean included = dates.contains(
         Comparator.naturalOrder());
 ```
 
-Overload tiện ích một tham số nhận `Comparable<T>`. Trong khi đó, `LocalDate` triển khai `Comparable<ChronoLocalDate>`, nên việc truyền comparator tường minh cũng tránh vướng khác biệt generic này. Hệ kiểu và ngữ nghĩa ngày không có múi giờ được mô tả trong [LocalDate API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/LocalDate.html).
+The single-parameter convenience overload accepts `Comparable<T>`. Meanwhile, `LocalDate` implements `Comparable<ChronoLocalDate>`, so passing a comparator explicitly also avoids running into this generic difference. The type hierarchy and semantics of timezone-less dates are described in the [LocalDate API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/LocalDate.html).
 
-Dùng cùng một quy tắc thứ tự khi xác minh cận và khi kiểm tra giá trị. Đổi comparator giữa hai bước có thể làm “cận dưới” không còn đứng trước “cận trên”.
+Use the same ordering rule when validating bounds and when checking values. Changing the comparator between the two steps can cause the "lower bound" to no longer precede the "upper bound".
 
-## 6. Tự kiểm tra tính hợp lệ của thứ tự cận
+## 6. Validating bound order yourself
 
-Không coi việc tạo được một `Range` là bằng chứng rằng cận dưới nhỏ hơn hoặc bằng cận trên.
+Do not treat the ability to construct a `Range` as proof that the lower bound is less than or equal to the upper bound.
 
-Ví dụ:
+For example:
 
 ```java
 Range<Integer> reversed = Range.closed(10, 5);
 ```
 
-Không dựa vào factory này để tự hoán đổi 10 và 5 hoặc tự phát sinh lỗi thứ tự cho ứng dụng. Trong implementation được dẫn, việc tạo khoảng tập trung vào hai đối tượng cận; chính sách kiểm tra thứ tự thuộc trách nhiệm sử dụng.
+Do not rely on this factory to automatically swap 10 and 5 or raise an ordering error for the application. In the referenced implementation, range creation focuses on holding the two bound objects; enforcing ordering policy is the caller's responsibility.
 
-Một helper xác minh thứ tự có thể viết:
+An ordering validation helper can be written as:
 
 ```java
 import java.util.Comparator;
@@ -297,15 +297,15 @@ static <T> void requireOrdered(
 }
 ```
 
-Đặt helper này trong một lớp của ứng dụng. Nó chỉ kiểm tra thứ tự hai giá trị hữu hạn, chưa khẳng định khoảng có phần tử.
+Place this helper in an application class. It only verifies the order of two finite values; it does not assert that the range contains elements.
 
-Nếu use case cấm khoảng rỗng, cần thêm chính sách tương ứng. Hai đầu bằng nhau mà có cận mở là một trường hợp có thể kiểm tra; khoảng nguyên `(5, 6)` còn cần hiểu miền số nguyên. Không gộp mọi quy tắc này vào một khẳng định chung rằng “lower ≤ upper là đủ”.
+If the use case forbids empty ranges, add the corresponding policy. Equal endpoints with an exclusive bound is one checkable case; an integer range `(5, 6)` also requires understanding the integer domain. Do not conflate all of these rules into a general claim that "lower ≤ upper is enough".
 
-Không tự sửa đầu vào đảo cận nếu hợp đồng API yêu cầu từ chối. Việc âm thầm đổi chỗ có thể làm một lỗi nhập liệu trở thành một truy vấn khác với ý định người dùng.
+Do not silently fix reversed-bound inputs if the API contract requires rejecting them. Silently swapping them can turn an input error into a query that differs from the user's intent.
 
-## 7. Ví dụ khoảng giá với BigDecimal
+## 7. Price range example with BigDecimal
 
-### 7.1. Dùng giá trị thập phân phù hợp
+### 7.1. Using an appropriate decimal type
 
 ```java
 import java.math.BigDecimal;
@@ -323,23 +323,23 @@ boolean atUpper = prices.contains(
         new BigDecimal("500.00")); // false
 ```
 
-Với tiền, cần chọn kiểu và chính sách làm tròn phù hợp thay vì vô tình đưa sai số biểu diễn nhị phân vào cận. Đồng tiền, đơn vị và scale được chấp nhận vẫn là quy tắc domain; `Range<BigDecimal>` không tự biết hai số đang dùng cùng một đơn vị tiền.
+For money, choose an appropriate type and rounding policy instead of accidentally introducing binary floating-point representation errors into bounds. Currency, unit, and accepted scale remain domain rules; `Range<BigDecimal>` does not automatically know whether two numbers use the same currency.
 
-`BigDecimal.compareTo` so sánh giá trị số, trong khi `equals` còn xét biểu diễn với scale. Vì vậy kiểm tra thuộc khoảng và so sánh bằng nhau của chính các value object không nên bị coi là cùng một phép toán. Xem [BigDecimal API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
+`BigDecimal.compareTo` compares numeric value, whereas `equals` also considers representation with scale. Therefore, range containment checks and value object equality comparisons should not be treated as the same operation. See the [BigDecimal API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
 
-### 7.2. Chuyển cận tùy chọn từ hợp đồng API
+### 7.2. Converting optional bounds from an API contract
 
-Giả sử một API có quy ước:
+Suppose an API has the following conventions:
 
 ```text
-minPrice có mặt -> cận dưới đóng
-maxPrice có mặt -> cận trên đóng
-Không có tham số tương ứng -> không giới hạn phía đó
-Giá hữu hạn phải không âm
-Nếu có cả hai -> minPrice không vượt maxPrice
+minPrice is present -> inclusive lower bound
+maxPrice is present -> inclusive upper bound
+Corresponding parameter is absent -> unbounded on that side
+Finite prices must be non-negative
+If both are present -> minPrice must not exceed maxPrice
 ```
 
-Có thể chuyển sang Range:
+This can be converted to a Range:
 
 ```java
 import java.math.BigDecimal;
@@ -378,28 +378,28 @@ static Range<BigDecimal> toPriceRange(
 }
 ```
 
-Null ở đây chỉ là cách biểu diễn tham số vắng mặt tại ranh giới chuyển đổi. Sau chuyển đổi, trạng thái không giới hạn được mô tả bằng `Bound.unbounded()`, không phải một cận hữu hạn có giá trị null.
+Null here is only a way to represent an absent parameter at the conversion boundary. After conversion, the unbounded state is represented by `Bound.unbounded()`, not a finite bound with a null value.
 
-Nếu API cho phép chọn đóng hay mở, cần bổ sung đầu vào và validation riêng. Không đổi ngầm `maxPrice` thành cận mở chỉ vì một endpoint khác đang dùng khoảng nửa mở.
+If the API allows choosing inclusive or exclusive bounds, add separate input parameters and validation. Do not silently turn `maxPrice` into an exclusive bound just because another endpoint uses a half-open range.
 
-## 8. Khoảng thời gian nửa mở để chia giai đoạn
+## 8. Half-open time intervals for partitioning periods
 
-Một cách biểu diễn hữu ích cho báo cáo theo giai đoạn là:
+A useful representation for period-based reporting is:
 
 ```text
 [start, nextStart)
 ```
 
-Ví dụ hai khoảng liên tiếp:
+For example, two consecutive intervals:
 
 ```text
 [2026-11-01, 2026-12-01)
 [2026-12-01, 2027-01-01)
 ```
 
-Một thời điểm đúng tại đầu tháng 12 chỉ thuộc khoảng thứ hai. Không phải trừ một nano giây khỏi mốc tháng sau để tránh trùng biên.
+An instant right at the start of December belongs only to the second interval. You do not need to subtract one nanosecond from the next month's boundary to avoid boundary overlap.
 
-Nếu dữ liệu lưu theo `Instant`, cần chuyển ngày địa phương bằng múi giờ nghiệp vụ:
+If data is stored as `Instant`, convert local dates using the business time zone:
 
 ```java
 import java.time.Instant;
@@ -422,13 +422,13 @@ Range<Instant> november =
         Range.rightOpen(start, endExclusive);
 ```
 
-Không mặc định ngày địa phương là một mốc UTC. Với vùng có chuyển đổi giờ theo mùa, cũng không nên thay ngày bắt đầu kế tiếp bằng cách cộng cứng số giờ của một ngày vào một instant rồi coi mọi ngày đều giống nhau.
+Do not assume a local date is a UTC timestamp. In regions with daylight saving time transitions, you should also not compute the next day's start by adding a fixed number of hours to an instant and assuming all days have the same length.
 
-Độ chính xác thời gian của database và driver vẫn phải được xét khi chuyển cận sang truy vấn. Khoảng nửa mở giúp tránh phụ thuộc vào việc đoán “thời điểm cuối cùng có thể lưu” của một ngày.
+Database and driver timestamp precision must still be considered when translating bounds into queries. Half-open intervals avoid depending on guessing the "last storable moment" of a day.
 
-## 9. Map chuyển giá trị cận, không tự chứng minh ngữ nghĩa mới
+## 9. Map transforms bound values without proving new semantics
 
-`Range.map` áp dụng hàm chuyển đổi lên các giá trị cận. Ví dụ:
+`Range.map` applies a conversion function to the bound values. For example:
 
 ```java
 Range<Integer> input = Range.rightOpen(10, 20);
@@ -436,67 +436,67 @@ Range<Integer> input = Range.rightOpen(10, 20);
 Range<Long> converted = input.map(Integer::longValue);
 ```
 
-Phép đổi này giữ thứ tự giá trị, nên khoảng mới có ý nghĩa tương ứng `[10L, 20L)`.
+This conversion preserves value order, so the new range has the corresponding meaning `[10L, 20L)`.
 
-Nhưng không phải hàm nào cũng giữ thứ tự:
+However, not every function preserves order:
 
 ```text
-[10, 20) rồi đổi mỗi cận bằng x -> -x
-    -> hai giá trị cận trở thành -10 và -20
+[10, 20) then transform each bound with x -> -x
+    -> the two bound values become -10 and -20
 ```
 
-Ảnh đúng của khoảng ban đầu qua phép đổi dấu là `(-20, -10]`. Map hai cận như trên không tự tạo ra kết quả đó. Phải xem lại cả vị trí cận và kiểu nhận/loại biên nếu thực sự muốn biến đổi tập giá trị.
+The true image of the original range under negation is `(-20, -10]`. Mapping both bounds as above does not automatically produce that result. You must re-evaluate both bound positions and inclusive/exclusive flags if you actually want to transform the value set.
 
-Cũng cần chú ý: nếu mapper trả null cho một giá trị cận, API chuyển cận tương ứng thành không giới hạn. Không dùng một hàm “parse lỗi thì trả null” để map cận rồi mặc định truy vấn vẫn giữ phạm vi ban đầu.
+Also note: if the mapper returns null for a bound value, the API converts that bound into an unbounded one. Do not use a "return null on parse error" function to map a bound and assume the query still keeps the original scope.
 
-`map` không kiểm tra tính đơn điệu, đơn vị hay quy tắc nghiệp vụ của hàm chuyển đổi. Các chi tiết map cận, bao gồm trường hợp trả null, được công bố trong [Range.Bound.map](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Range.Bound.html#map(java.util.function.Function)).
+`map` does not verify monotonicity, units, or business rules of the conversion function. Bound mapping details, including the null-return case, are documented in [Range.Bound.map](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Range.Bound.html#map(java.util.function.Function)).
 
-## 10. Chuyển khoảng sang truy vấn phải giữ nguyên ngữ nghĩa
+## 10. Translating ranges to queries must preserve semantics
 
-Đối với một property x:
+For a property x:
 
-| Cận | Điều kiện truy vấn tương ứng về ý nghĩa |
+| Bound | Semantically equivalent query condition |
 | --- | --- |
-| Cận dưới đóng a | x ≥ a |
-| Cận dưới mở a | x > a |
-| Cận trên đóng b | x ≤ b |
-| Cận trên mở b | x < b |
-| Cận không giới hạn | Không thêm điều kiện của phía đó |
+| Inclusive lower bound a | x ≥ a |
+| Exclusive lower bound a | x > a |
+| Inclusive upper bound b | x ≤ b |
+| Exclusive upper bound b | x < b |
+| Unbounded | Add no condition for that side |
 
-Hai phía được kết hợp bằng AND. Ví dụ `[100, 500)` phải giữ cận trên loại 500, không biến thành một phép so sánh nhận cả hai đầu chỉ vì tên truy vấn có chữ “between”.
+Both sides are combined with AND. For example, `[100, 500)` must keep the upper bound excluding 500 rather than turning into a comparison inclusive on both ends simply because the query method name contains "between".
 
-Không giả định mọi phương thức derived query tên `Between` ở mọi store đều hiểu đủ cận đóng/mở hoặc nhận trực tiếp `Range<T>`. Cần kiểm tra hợp đồng của mô-đun cụ thể. Nếu store không có đường tích hợp đó, ứng dụng phải chuyển các cận sang criteria, predicate hoặc cách truy vấn được hỗ trợ.
+Do not assume every `Between` derived query method across all stores understands inclusive/exclusive bounds or accepts `Range<T>` directly. Check the contract of the specific module. If the store lacks that integration, the application must translate the bounds into criteria, predicates, or another supported query mechanism.
 
-Một số giới hạn cần giữ rõ:
+Several limitations should be kept clear:
 
-- `Range` không tự đăng ký converter HTTP cho mọi kiểu T.
-- Một property có kiểu `Range` không tự trở thành kiểu khoảng native của database.
-- Query by Example không tự biến một field probe thành mọi loại điều kiện khoảng.
-- Projection đầu ra không thay đổi ngữ nghĩa cận của truy vấn.
-- Metadata auditing như thời điểm tạo chỉ lọc theo khoảng đúng khi dùng đúng kiểu thời gian, múi giờ và hỗ trợ truy vấn của store.
+- `Range` does not automatically register HTTP converters for arbitrary types T.
+- A property of type `Range` does not automatically become a native database range type.
+- Query by Example does not automatically turn a probe field into arbitrary range conditions.
+- Output projections do not alter the query's bound semantics.
+- Auditing metadata such as creation time only filters accurately by range when using the right temporal type, time zone, and store query support.
 
-Không tải toàn bộ dữ liệu rồi gọi `contains` trong Java như một cách mặc định thay thế truy vấn có giới hạn. Lọc sau khi phân trang còn có thể làm nội dung và tổng số phần tử mô tả hai tập kết quả khác nhau.
+Do not load all data and call `contains` in Java as a default substitute for a bounded query. Filtering after pagination can also cause the page content and total element count to describe two different result sets.
 
-Khoảng không giới hạn cũng không loại bỏ những điều kiện bắt buộc khác như tenant, quyền đọc hoặc phạm vi nghiệp vụ. Nó chỉ không đặt cận trên property đang xét.
+An unbounded range also does not remove other mandatory conditions such as tenant, read permissions, or business scope. It only places no bounds on the property under consideration.
 
-## 11. Những tình huống cần xác nhận
+## 11. Scenarios to verify
 
-Với một khoảng hữu hạn, các giá trị tại biên thường quan trọng hơn một giá trị nằm sâu bên trong:
+For a finite range, boundary values are usually more important than a value deep inside:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Giá trị ngay dưới cận dưới | Không được nhận theo thứ tự đã chọn |
-| Giá trị đúng cận dưới | Phụ thuộc cận đóng hay mở |
-| Giá trị bên trong | Thỏa cả hai cận |
-| Giá trị đúng cận trên | Phụ thuộc cận đóng hay mở |
-| Một phía không giới hạn | Không phát sinh điều kiện so sánh phía đó |
-| Hai phía không giới hạn | Không bị thay bằng các giá trị giả hữu hạn |
-| Hai cận bằng nhau | Phân biệt khoảng một điểm với khoảng rỗng |
-| Cận dưới vượt cận trên | Xử lý theo chính sách validation |
-| Khoảng giữa hai số nguyên liên tiếp | Xét miền dữ liệu khi kết luận rỗng |
-| Giá trị null | Có chính sách riêng, không coi là một điểm trong khoảng |
-| Chuyển kiểu hoặc map cận | Giữ đúng thứ tự, đơn vị và kiểu cận |
-| Chuyển xuống store | Ngữ nghĩa so sánh không bị đổi ở hai đầu |
-| Chia thời gian thành các kỳ liên tiếp | Không lặp hoặc bỏ sót dữ liệu tại mốc tiếp giáp |
+| Value immediately below lower bound | Not included under the chosen ordering |
+| Value equal to lower bound | Depends on inclusive or exclusive bound |
+| Interior value | Satisfies both bounds |
+| Value equal to upper bound | Depends on inclusive or exclusive bound |
+| One side unbounded | No comparison condition generated for that side |
+| Both sides unbounded | Not replaced by finite sentinel values |
+| Equal bounds | Distinguish a single-point range from an empty range |
+| Lower bound exceeds upper bound | Handled according to validation policy |
+| Range between two consecutive integers | Consider the data domain when concluding emptiness |
+| Null value | Has an explicit policy, not treated as a point in the range |
+| Type conversion or mapping bounds | Preserves order, units, and bound inclusivity |
+| Translation to store | Comparison semantics are not altered at either end |
+| Splitting time into consecutive periods | No duplicate or missing data at adjacent boundaries |
 
-Chọn đúng kiểu cận giúp biến một điều kiện mơ hồ thành một hợp đồng rõ ràng. Sau đó, ứng dụng vẫn phải kiểm tra đầu vào và bảo đảm repository thực thi đúng khoảng đã được biểu diễn.
+Choosing the right bound type turns a vague condition into a clear contract. Afterward, the application must still validate inputs and ensure the repository executes the exact range represented.

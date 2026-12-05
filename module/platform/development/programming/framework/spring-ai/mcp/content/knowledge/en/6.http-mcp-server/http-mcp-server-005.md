@@ -1,81 +1,81 @@
-# Triển khai chế độ stateless và xác định tính năng không khả dụng
+# Implementing Stateless Mode and Identifying Unavailable Features
 
-Khi triển khai **Spring AI MCP Server qua HTTP**, bạn có thể lựa chọn một cách xử lý mà server **không duy trì phiên MCP riêng cho từng client giữa các HTTP request**. Cách tổ chức này thường được gọi là **stateless**. Nó thuận lợi cho những MCP tool đọc dữ liệu, truy vấn dịch vụ nghiệp vụ hoặc tính toán độc lập: một request có thể được xử lý bởi bất kỳ instance đủ điều kiện nào, sau đó instance kết thúc công việc mà không phải ghi nhớ hội thoại của client.
+When deploying a **Spring AI MCP Server over HTTP**, you can choose a processing model in which the server **does not maintain a dedicated per-client MCP session across HTTP requests**. This organization is commonly called **stateless**. It works well for MCP tools that read data, query business services, or perform independent calculations: any request can be served by any eligible instance, and the instance finishes its work without remembering the client's conversation.
 
-Đổi lại, một số tính năng MCP cần **kênh giao tiếp lâu dài, subscription, phiên đăng ký, cơ chế gửi thông điệp từ server đến client hoặc trạng thái riêng theo client** sẽ không hoạt động chỉ nhờ bật một cờ stateless. Muốn cung cấp chúng, hệ thống phải có cơ chế trạng thái và định tuyến thật sự phù hợp; nếu không có, phải **không công bố capability liên quan**, kiểm tra tính năng trước khi gọi và chọn hành vi thay thế an toàn.
+In exchange, certain MCP features that require **long-lived communication channels, subscriptions, registration sessions, server-to-client messaging mechanisms, or per-client state** will not work merely by flipping a stateless flag. To provide them, the system must have genuinely suitable state and routing mechanisms; without them, you must **not advertise the corresponding capabilities**, check feature availability before calling, and choose safe fallback behaviors.
 
-Bài thuộc chương **Triển khai MCP Server qua HTTP** của module **SPRING_AI_MCP**. Ví dụ tập trung vào **Streamable HTTP** để một ứng dụng AI sử dụng **ChatClient → MCP Client → MCP Server → dịch vụ nghiệp vụ**. Khái niệm stateless được áp dụng cho **phía MCP Server**, không đồng nghĩa mô hình AI không có lịch sử hội thoại, backend không có cơ sở dữ liệu hoặc giao thức MCP không có bước initialize.
+This lesson belongs to the **Deploying an MCP Server over HTTP** chapter of the **SPRING_AI_MCP** module. Examples focus on **Streamable HTTP** so an AI application uses **ChatClient → MCP Client → MCP Server → business service**. The stateless concept applies to the **MCP Server side**; it does not mean the AI model has no conversation history, that the backend has no database, or that the MCP protocol skips the initialize step.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP request độc lập**, **MCP session**, **state của nghiệp vụ** và **conversation memory của ChatClient**.
-2. Mô tả vòng đời MCP **initialize → notifications/initialized → tools/list → tools/call** khi HTTP Server không giữ session riêng.
-3. Định hướng cấu hình MCP Server stateless trong Spring AI và biết phải xác minh API/thuộc tính của phiên bản đang dùng.
-4. Xây dựng một tool Java đọc dữ liệu có kiểm tra quyền mà không dựa vào bộ nhớ của phiên MCP.
-5. Nhận diện nhóm tính năng có thể phục vụ theo từng request và nhóm tính năng cần state/kênh hai chiều như subscription, notification, sampling hoặc elicitation.
-6. Hiểu các điều kiện bổ sung để scale-out sau load balancer, xử lý xác thực, timeout, retry và idempotency.
-7. Kiểm thử không phát **Mcp-Session-Id**, không phụ thuộc sticky session và không quảng cáo tính năng chưa triển khai.
-8. Giải thích rõ giới hạn khi đưa kết quả từ MCP Server stateless về Spring AI ChatClient.
+1. Distinguish **independent HTTP requests**, **MCP sessions**, **business state**, and **ChatClient conversation memory**.
+2. Describe the **initialize → notifications/initialized → tools/list → tools/call** MCP lifecycle when an HTTP Server does not keep per-client sessions.
+3. Outline how to configure a stateless MCP Server in Spring AI and know that you must verify the API/properties of the version in use.
+4. Build a read-only Java tool with permission checks without relying on MCP session memory.
+5. Identify which features can be served per request and which require state/bidirectional channels such as subscriptions, notifications, sampling, or elicitation.
+6. Understand the additional requirements for scaling out behind a load balancer, handling authentication, timeouts, retries, and idempotency.
+7. Test that no **Mcp-Session-Id** is issued, sticky sessions are not required, and unimplemented features are not advertised.
+8. Clearly explain the boundaries when bringing results from a stateless MCP Server back into Spring AI ChatClient.
 
-## 2. Bối cảnh: một server tồn kho cho nhiều trợ lý
+## 2. Context: One Inventory Server for Multiple Assistants
 
-Một doanh nghiệp có nhiều ứng dụng trợ lý kho. Mỗi trợ lý cần hỏi trạng thái tồn kho tại thời điểm hiện tại:
+An enterprise runs multiple warehouse assistant applications. Each assistant needs to query current inventory levels:
 
-> Tồn kho khả dụng của SKU-18 trong kho HCM là bao nhiêu?
+> What is the available stock of SKU-18 in warehouse HCM?
 
-Nhóm phát triển xây dựng **inventory-mcp** cung cấp tool **get_stock(sku, warehouseCode)**. Tool truy cập **InventoryService** và trả một kết quả có cấu trúc. Ba instance của MCP Server chạy phía sau HTTP load balancer.
+The development team builds **inventory-mcp** providing the **get_stock(sku, warehouseCode)** tool. The tool accesses **InventoryService** and returns a structured result. Three MCP Server instances run behind an HTTP load balancer.
 
-Nếu MCP Server giữ một session tùy biến trong bộ nhớ instance A, request tiếp theo được chuyển tới instance B có thể không truy cập được session đó. Khi chức năng chỉ là tra cứu tồn kho theo một request, giữ state trên từng instance mang thêm chi phí vận hành không cần thiết.
+If the MCP Server keeps a custom session in instance A's memory, a subsequent request routed to instance B may be unable to access that session. When the functionality is merely a single-request stock lookup, maintaining per-instance state adds unnecessary operational overhead.
 
-Với mô hình **stateless**:
+With the **stateless** model:
 
-- Mỗi request mang thông tin cần thiết để xác thực và thực thi, chẳng hạn định danh người gọi đã được xác minh và tham số tool.
-- Server không cần nhớ client trước đó đã gọi tool nào để có thể xử lý request mới.
-- Dữ liệu tồn kho được lấy từ dịch vụ nghiệp vụ hoặc nguồn dữ liệu có thẩm quyền, không lấy từ biến nhớ tạm của kết nối.
-- Kết quả được trả về cho request tương ứng; client chuyển nó thành **tool result** để ChatClient tiếp tục hội thoại.
+- Every request carries the information needed to authenticate and execute, such as a verified caller identity and tool arguments.
+- The server does not need to remember which tool a client called earlier to process a new request.
+- Stock data is fetched from the authoritative business service or data source, not from ephemeral connection memory.
+- Results are returned for that request; the client turns them into a **tool result** so ChatClient can continue the conversation.
 
-Tuy nhiên, nếu muốn server **chủ động gửi thông báo khi một SKU thay đổi mà client không gửi request mới**, bài toán đã khác: bạn cần kênh nhận thông báo, thông tin ai đã đăng ký, quyền của subscription và cách định tuyến sự kiện tới đúng client. Một server stateless đơn giản không thể tự tạo ra toàn bộ cơ chế này.
+However, if you want the server to **proactively push notifications whenever an SKU changes without the client sending a new request**, the problem changes: you need a notification channel, knowledge of who subscribed, subscription permissions, and event routing to the right client. A simple stateless server cannot fabricate this entire mechanism on its own.
 
-## 3. Stateless chính xác ở lớp nào?
+## 3. Exactly Which Layer Is Stateless?
 
-Từ **stateless** dễ bị hiểu sai vì ứng dụng thường có nhiều loại trạng thái. Bảng sau giúp xác định ranh giới:
+The word **stateless** is easy to misinterpret because applications usually have multiple kinds of state. The table below clarifies the boundaries:
 
-| Lớp | Stateless có nghĩa gì? | Vẫn có thể có gì? |
+| Layer | What Does Stateless Mean? | What Can Still Exist? |
 |---|---|---|
-| **HTTP request** | Mỗi POST được xử lý độc lập; không dựa vào TCP connection trước đó. | Header, body, token, trace ID và response của request đó. |
-| **MCP Server session** | Server không tạo/giữ một đối tượng session MCP lâu dài cho từng client qua nhiều request. | Thông tin giao thức và capability được cấu hình cố định; trạng thái tạm trong một request. |
-| **Dịch vụ nghiệp vụ** | MCP transport không lưu trạng thái phiên trong instance. | CSDL, cache nghiệp vụ, kho dữ liệu, transaction và lịch sử đơn hàng. |
-| **ChatClient / LLM** | Không liên quan trực tiếp đến lựa chọn server stateless. | Chat memory, prompt history và vòng gọi model/tool được giữ tại host theo thiết kế. |
-| **Bảo mật** | Không dựa vào session MCP trong RAM để nhận diện người dùng ở các request sau. | Xác thực lại từng request bằng cơ chế đáng tin cậy, token hoặc ngữ cảnh bảo mật do hạ tầng cung cấp. |
-| **Scale-out** | Instance có thể nhận request độc lập nếu cùng cấu hình và quyền truy cập backend. | Load balancer, tracing, storage chung, quota và giới hạn tài nguyên. |
+| **HTTP request** | Each POST is processed independently; does not rely on a prior TCP connection. | Headers, body, token, trace ID, and that request's response. |
+| **MCP Server session** | Server does not create/retain a long-lived per-client MCP session object across requests. | Static protocol info and capabilities; temporary state within a single request. |
+| **Business service** | MCP transport stores no per-instance session state. | Database, business caches, data stores, transactions, and order history. |
+| **ChatClient / LLM** | Not directly tied to choosing a stateless server. | Chat memory, prompt history, and the model/tool loop kept at the host by design. |
+| **Security** | Does not rely on an in-RAM MCP session to identify the user on later requests. | Re-authenticating each request using a trusted mechanism, token, or infrastructure-provided security context. |
+| **Scale-out** | Any instance can handle requests independently if sharing config and backend access. | Load balancer, tracing, shared storage, quotas, and resource limits. |
 
-**Stateless không có nghĩa không có state ở toàn hệ thống.** Ví dụ, tool **reserve_stock** vẫn phải ghi giao dịch vào cơ sở dữ liệu để tránh giữ chỗ trùng. Chỉ có **trạng thái phiên MCP trong tiến trình HTTP Server** là được loại bỏ hoặc hạn chế.
+**Stateless does not mean there is no state anywhere in the system.** For example, a **reserve_stock** tool still has to write transactions to a database to prevent double reservations. Only **MCP session state inside the HTTP Server process** is eliminated or minimized.
 
-### 3.1. Session ID và access token là hai khái niệm riêng
+### 3.1. Session ID and Access Token Are Two Separate Concepts
 
-Trong Streamable HTTP, MCP Server **có thể** cấp header **Mcp-Session-Id** trong phản hồi initialize khi triển khai session. Ở chế độ stateless không dùng session MCP, server thường không cấp header này. Client **không được tự tạo một session ID giả** để gắn vào mọi request.
+In Streamable HTTP, an MCP Server **may** issue the **Mcp-Session-Id** header in the initialize response when using sessions. In stateless mode without MCP sessions, the server typically does not issue this header. The client **must never fabricate a fake session ID** to attach to requests.
 
-**Access token** lại là bằng chứng xác thực/ủy quyền ở lớp HTTP hoặc dịch vụ. Server stateless vẫn có thể yêu cầu token trên **mỗi request**. Ngược lại, một session ID do server cấp không tự thay thế access token và không phải giấy phép để truy cập mọi tool.
+An **Access token**, by contrast, is proof of authentication/authorization at the HTTP or service layer. A stateless server can still require a token on **every request**. Conversely, a server-issued session ID never replaces an access token and is not a license to access every tool.
 
-### 3.2. Stateless không có nghĩa bỏ initialize
+### 3.2. Stateless Does Not Mean Skipping initialize
 
-MCP có vòng đời khởi tạo và đàm phán giao thức: **initialize**, kiểm tra **protocolVersion/capabilities**, rồi **notifications/initialized**. Việc server không giữ session lâu dài không có nghĩa client được mặc nhiên bỏ qua vòng đời MCP.
+MCP defines an initialization and protocol-negotiation lifecycle: **initialize**, checking **protocolVersion/capabilities**, then **notifications/initialized**. The fact that a server does not retain long-lived sessions does not mean the client may arbitrarily skip the MCP lifecycle.
 
-Server stateless có thể không nhớ trạng thái initialize giữa các request; điều đó phải được xử lý bởi SDK/transport theo chế độ mà hai bên hỗ trợ. Client vẫn cần tuân thủ hợp đồng khởi tạo do phiên bản MCP đã thống nhất quy định.
+A stateless server may not remember initialize state across requests; that must be handled by the SDK/transport according to the mode supported by both sides. The client must still obey the initialization contract defined by the agreed-upon MCP version.
 
-## 4. Kiến trúc stateless với Spring AI MCP Server
+## 4. Stateless Architecture with Spring AI MCP Server
 
-Một cách triển khai phổ biến là giữ lớp giao thức và lớp nghiệp vụ độc lập:
+A common approach keeps the protocol layer and business layer independent:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> H["Ứng dụng Spring AI / ChatClient"]
+    U["User"] --> H["Spring AI App / ChatClient"]
     H <--> LLM["LLM"]
     H --> C["MCP Client / ToolCallback"]
     C --> LB["HTTP Load Balancer"]
-    subgraph API["Cụm MCP Server stateless"]
+    subgraph API["Stateless MCP Server Cluster"]
         LB --> A["Instance A: /mcp"]
         LB --> B["Instance B: /mcp"]
         LB --> D["Instance C: /mcp"]
@@ -83,19 +83,19 @@ flowchart LR
     A --> S["InventoryService"]
     B --> S
     D --> S
-    S --> DB[("Dữ liệu tồn kho chung")]
+    S --> DB[("Shared Inventory Data")]
 ~~~
 
-Mỗi instance có cùng định nghĩa **get_stock** và cùng chính sách xác thực, phân quyền. Nó đọc dữ liệu từ hệ thống nghiệp vụ đủ nhất quán cho mục tiêu sử dụng; không lưu tập tool khác nhau theo một client bất kỳ nếu không có cơ chế phân phối trạng thái phù hợp.
+Each instance shares the same **get_stock** definition and the same authentication and authorization policies. It reads from a business system consistent enough for the use case; it does not store client-specific tool sets without an appropriate state distribution mechanism.
 
-Về phía host, **ChatClient** gắn các callback công cụ được MCP Client khám phá. Mô hình có thể đề nghị gọi **get_stock**, nhưng request thật được tạo bởi lớp tích hợp Spring AI/MCP Client. MCP Server kiểm tra quyền và gọi **InventoryService** rồi gửi kết quả cho MCP Client.
+On the host side, **ChatClient** binds the tool callbacks discovered by the MCP Client. The model may propose calling **get_stock**, while the actual request is constructed by the Spring AI/MCP Client integration layer. The MCP Server checks permissions, calls **InventoryService**, and returns the result to the MCP Client.
 
-### 4.1. Cùng một hợp đồng tool, nhiều instance
+### 4.1. Same Tool Contract, Multiple Instances
 
 ~~~json
 {
   "name": "get_stock",
-  "description": "Tra cứu tồn kho khả dụng tại một kho được phép truy cập",
+  "description": "Look up available stock at a warehouse authorized for access",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -107,11 +107,11 @@ Về phía host, **ChatClient** gắn các callback công cụ được MCP Clie
 }
 ~~~
 
-Đây là mô tả schema minh họa; công cụ và schema thực tế được MCP SDK xuất bản từ handler đã đăng ký. **Tất cả instance phía sau cùng một endpoint nên công bố hợp đồng tương thích.** Nếu một instance có tool nhưng instance khác không có, host sẽ gặp tình trạng **tools/list** thành công ở A nhưng **tools/call** thất bại khi được định tuyến sang B.
+This is an illustrative schema description; the real tool and schema are published by the MCP SDK from the registered handler. **All instances behind the same endpoint should expose a compatible contract.** If one instance has a tool that another lacks, the host will experience **tools/list** succeeding on A while **tools/call** fails when routed to B.
 
-## 5. Luồng initialize và tools/call khi không giữ session
+## 5. initialize and tools/call Flow Without Keeping Sessions
 
-### 5.1. Trình tự logic
+### 5.1. Logical Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -123,40 +123,40 @@ sequenceDiagram
     participant DB as InventoryService
 
     C->>LB: POST /mcp: initialize
-    LB->>A: Chuyển initialize
+    LB->>A: Forward initialize
     A-->>C: InitializeResult: version, capabilities
-    Note over C,A: Không cấp Mcp-Session-Id trong mô hình ví dụ
+    Note over C,A: No Mcp-Session-Id issued in example model
     C->>LB: POST /mcp: notifications/initialized
-    LB->>B: Chuyển notification
-    B-->>C: HTTP 202 nếu được chấp nhận
+    LB->>B: Forward notification
+    B-->>C: HTTP 202 if accepted
     C->>LB: POST /mcp: tools/list
-    LB->>B: Chuyển tools/list
-    B-->>C: Danh sách get_stock
+    LB->>B: Forward tools/list
+    B-->>C: List containing get_stock
     C->>LB: POST /mcp: tools/call(get_stock)
-    LB->>A: Chuyển tools/call
+    LB->>A: Forward tools/call
     A->>DB: getStock(sku, warehouseCode)
     DB-->>A: StockSnapshot
     A-->>C: JSON-RPC tool result
 ~~~
 
-Sơ đồ cho thấy các request có thể được phục vụ bởi **instance khác nhau**. Mỗi instance vẫn phải có khả năng xử lý đúng message trong phạm vi hợp đồng stateless mà SDK hỗ trợ; không lưu state chỉ ở A rồi bắt B đọc theo.
+The diagram shows that requests can be served by **different instances**. Every instance must still be able to process messages properly within the stateless contract supported by the SDK; never store state solely on A and expect B to read it.
 
-Đối với Streamable HTTP:
+For Streamable HTTP:
 
-- Client gửi JSON-RPC qua **HTTP POST** tới endpoint MCP.
-- Response có thể là **application/json** hoặc **text/event-stream**, tùy method và cách server xử lý; một số thông điệp không yêu cầu JSON-RPC response có thể nhận HTTP **202 Accepted**.
-- Client có thể cần gửi **MCP-Protocol-Version** sau initialize theo phiên bản transport được sử dụng.
-- **Mcp-Session-Id** là cơ chế của server có session; trong ví dụ stateless server không cấp ID nên client không nên gắn header giả.
-- Việc một POST trả **SSE** không tự động biến server thành hệ thống giữ session lâu dài. Tuy nhiên, khả năng streaming và gửi request ngược qua stream phải được kiểm tra riêng với SDK/configuration.
+- The client sends JSON-RPC via **HTTP POST** to the MCP endpoint.
+- Responses may be **application/json** or **text/event-stream**, depending on the method and server handling; messages not requiring a JSON-RPC response may receive HTTP **202 Accepted**.
+- The client may need to send **MCP-Protocol-Version** after initialize according to the transport version in use.
+- **Mcp-Session-Id** is a mechanism for sessionful servers; in the stateless example the server issues no ID, so the client should not attach a dummy header.
+- Returning **SSE** from a POST does not automatically turn a server into a long-lived session system. However, streaming and reverse requests over a stream must be verified separately against your SDK/configuration.
 
-### 5.2. Initialize request minh họa
+### 5.2. Illustrative Initialize Request
 
 ~~~http
 POST /mcp HTTP/1.1
 Host: inventory.example.org
 Content-Type: application/json
 Accept: application/json, text/event-stream
-Authorization: Bearer <token-duoc-cap>
+Authorization: Bearer <issued-token>
 
 {
   "jsonrpc": "2.0",
@@ -173,9 +173,9 @@ Authorization: Bearer <token-duoc-cap>
 }
 ~~~
 
-Phiên bản **2025-06-18** ở đây chỉ để minh họa định dạng và **không khẳng định là phiên bản mới nhất**. Header Authorization là ví dụ kiến trúc xác thực; tên header và flow bảo mật cần tuân thủ MCP authorization profile và cách tích hợp HTTP thực tế.
+Version **2025-06-18** here is solely for format illustration and **is not claimed to be the latest version**. The Authorization header is an architectural auth example; header names and security flows must follow the MCP authorization profile and your actual HTTP integration.
 
-Phản hồi giả lập của server không giữ MCP session:
+Simulated response from a server that does not retain MCP sessions:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -195,9 +195,9 @@ Content-Type: application/json
 }
 ~~~
 
-**Không xuất hiện header Mcp-Session-Id** trong ví dụ vì thiết kế server không lưu session MCP. Đây là điểm cần xác minh bằng HTTP response thực tế, không suy ra chỉ từ thuộc tính cấu hình đã ghi vào YAML.
+**The Mcp-Session-Id header does not appear** in this example because the server design stores no MCP sessions. This must be verified from actual HTTP responses rather than inferred solely from YAML configuration properties.
 
-Sau khi client hoàn tất khởi tạo, một lời gọi tool có thể được gửi:
+Once the client finishes initialization, a tool call can be sent:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -205,7 +205,7 @@ Host: inventory.example.org
 Content-Type: application/json
 Accept: application/json, text/event-stream
 MCP-Protocol-Version: 2025-06-18
-Authorization: Bearer <token-duoc-cap>
+Authorization: Bearer <issued-token>
 
 {
   "jsonrpc": "2.0",
@@ -221,7 +221,7 @@ Authorization: Bearer <token-duoc-cap>
 }
 ~~~
 
-Kết quả tool có thể trông như sau:
+The tool result might look like this:
 
 ~~~json
 {
@@ -239,31 +239,31 @@ Kết quả tool có thể trông như sau:
 }
 ~~~
 
-Số lượng **42** hoàn toàn là dữ liệu mô phỏng. Ứng dụng thật phải lấy dữ liệu tồn kho từ nguồn có thẩm quyền và kiểm tra người gọi có quyền xem kho **HCM**. Việc host phát request qua HTTP không có nghĩa model biết hoặc có quyền với mọi kho.
+The quantity **42** is purely simulated data. A real application must fetch stock data from an authoritative source and verify the caller is authorized to view warehouse **HCM**. Having the host send an HTTP request does not mean the model knows or has permission for every warehouse.
 
-## 6. Bắt đầu cấu hình Spring AI MCP Server stateless
+## 6. Getting Started Configuring a Stateless Spring AI MCP Server
 
-Cách đặt thuộc tính, tên starter, hỗ trợ WebMVC/WebFlux và cách bật stateless thay đổi giữa các phiên bản Spring AI và MCP Java SDK. Trước khi triển khai, hãy xác nhận bộ dependency được dùng **thật sự hỗ trợ Streamable HTTP stateless**, thay vì dựa vào một ví dụ thuộc phiên bản khác.
+Property names, starter names, WebMVC/WebFlux support, and how stateless mode is enabled vary across Spring AI and MCP Java SDK versions. Before implementing, confirm that your chosen dependency set **genuinely supports stateless Streamable HTTP**, instead of relying on an example from another version.
 
-### 6.1. Các quyết định cấu hình phải có
+### 6.1. Required Configuration Decisions
 
-| Quyết định | Điều cần xác định | Kết quả mong muốn |
+| Decision | What to Determine | Desired Outcome |
 |---|---|---|
-| **Transport** | Chọn **Streamable HTTP**, không nhầm với HTTP+SSE legacy. | Client và server dùng cùng hợp đồng HTTP endpoint. |
-| **Web runtime** | Chọn loại starter WebMVC hoặc WebFlux tương thích dự án. | MCP endpoint được đăng ký vào ứng dụng web. |
-| **Stateless mode** | Bật cơ chế stateless do starter/SDK hỗ trợ hoặc cấu hình server transport bằng API tương ứng. | Không lưu MCP session qua các request, không dựa vào sticky routing. |
-| **Tool handlers** | Đăng ký các tool callback cần phục vụ. | **tools/list** và **tools/call** hoạt động độc lập giữa instance. |
-| **Capabilities** | Chỉ công bố các tính năng triển khai đúng trong mode này. | Không quảng cáo subscription/notification không có đường thực thi. |
-| **Authn/authz** | Xác thực từng request và ràng buộc quyền theo dữ liệu nghiệp vụ. | Không dựa vào session ở instance trước. |
-| **Timeout/limits** | Đặt giới hạn kết nối, kích thước payload, thời gian xử lý và số lời gọi. | Request không chiếm tài nguyên vô hạn. |
-| **Observability** | Truyền correlation ID, ghi log/metric đã che dữ liệu. | Theo dõi được lỗi qua host, load balancer và backend. |
+| **Transport** | Choose **Streamable HTTP**, do not confuse with legacy HTTP+SSE. | Client and server share the same HTTP endpoint contract. |
+| **Web runtime** | Pick the WebMVC or WebFlux starter compatible with the project. | MCP endpoint is registered in the web application. |
+| **Stateless mode** | Enable starter/SDK-supported stateless mode or configure server transport via corresponding API. | No MCP sessions stored across requests; no reliance on sticky routing. |
+| **Tool handlers** | Register the tool callbacks to serve. | **tools/list** and **tools/call** operate independently across instances. |
+| **Capabilities** | Advertise only features genuinely implemented in this mode. | Do not advertise subscriptions/notifications lacking execution paths. |
+| **Authn/authz** | Authenticate every request and bind permissions to business data. | No reliance on a session from an earlier instance. |
+| **Timeouts/limits** | Cap connections, payload sizes, processing duration, and call counts. | Requests cannot consume unbounded resources. |
+| **Observability** | Propagate correlation IDs, emit redacted logs/metrics. | Trace failures across host, load balancer, and backend. |
 
-### 6.2. Cấu hình minh họa ở mức ý định
+### 6.2. Intent-Level Illustrative Configuration
 
-Ví dụ dưới đây là **pseudoconfiguration** để hiểu các thành phần cần cấu hình; **không phải** tệp application.yml đã được xác minh là chạy với mọi phiên bản Spring AI. Khóa **stateless-mode**, **transport** và các khóa dưới nhánh **feature-advertisement** chỉ là tên minh họa:
+The example below is **pseudoconfiguration** to illustrate the components to configure; it is **not** an `application.yml` verified to run on every Spring AI version. Keys like **stateless-mode**, **transport**, and keys under **feature-advertisement** are illustrative names only:
 
 ~~~yaml
-# Ví dụ kiến trúc, KHÔNG sao chép trực tiếp thành application.yml
+# Architectural example, DO NOT copy directly as application.yml
 mcp-server-design:
   name: inventory-mcp
   version: 1.0.0
@@ -282,16 +282,16 @@ mcp-server-design:
     backend: inventory-service
 ~~~
 
-Khi làm thật, sử dụng đúng **Spring AI MCP Server starter**, phần cấu hình chính thức hoặc API xây dựng server, và xác minh **initialize response**. Một property đặt sai tên có thể bị bỏ qua, khiến server vẫn chạy mặc định ở chế độ stateful mà không báo lỗi rõ ràng.
+In real implementation, use the official **Spring AI MCP Server starter**, official configuration properties, or server builder APIs, and verify the **initialize response**. A misspelled property may be silently ignored, leaving the server running in stateful mode by default without a clear error.
 
-Để kiểm tra trước khi phát hành, cần trả lời được: **server có tạo Mcp-Session-Id không, tools/call ở instance khác có thành công không, GET SSE và các tính năng server-initiated có hoạt động theo cách nào, và capabilities có phản ánh đúng không?**
+To verify before release, you should be able to answer: **does the server generate Mcp-Session-Id, does tools/call on a different instance succeed, how do GET SSE and server-initiated features behave, and do capabilities reflect reality?**
 
-### 6.3. Tách công cụ khỏi trạng thái phiên
+### 6.3. Decoupling Tools from Session State
 
-Ví dụ Spring AI Java ở mức nghiệp vụ, dùng annotation và callback provider thường gặp:
+Business-level Spring AI Java example using common annotations and callback providers:
 
 ~~~java
-// InventoryTools.java — minh họa Spring AI @Tool
+// InventoryTools.java — Spring AI @Tool illustration
 @Component
 public class InventoryTools {
 
@@ -303,11 +303,11 @@ public class InventoryTools {
 
     @Tool(
         name = "get_stock",
-        description = "Tra cứu tồn kho tại kho được người gọi phép xem"
+        description = "Look up stock at a warehouse the caller is allowed to view"
     )
     public StockSnapshot getStock(
-        @ToolParam(description = "Mã SKU") String sku,
-        @ToolParam(description = "Mã kho") String warehouseCode
+        @ToolParam(description = "SKU code") String sku,
+        @ToolParam(description = "Warehouse code") String warehouseCode
     ) {
         return inventoryService.getAuthorizedStock(sku, warehouseCode);
     }
@@ -321,7 +321,7 @@ public record StockSnapshot(
 ~~~
 
 ~~~java
-// ToolRegistration.java — mô hình đăng ký tool callback
+// ToolRegistration.java — tool callback registration pattern
 @Configuration
 public class ToolRegistration {
 
@@ -334,16 +334,16 @@ public class ToolRegistration {
 }
 ~~~
 
-Các đoạn mã minh họa lớp tool, không phải một ứng dụng hoàn chỉnh có thể chạy riêng. Tên package/import, cú pháp đăng ký callback và cách MCP Server tự xuất bản callback cần đối chiếu Spring AI phiên bản cụ thể. **Stateless ở đây nằm tại MCP transport/server lifecycle**, không nằm ở việc thêm annotation **@Tool**.
+These snippets illustrate the tool classes, not a complete standalone runnable application. Exact package names/imports, callback registration syntax, and how the MCP Server auto-publishes callbacks must be checked against your specific Spring AI version. **Statelessness here lives in the MCP transport/server lifecycle**, not in adding the **@Tool** annotation.
 
-**InventoryService.getAuthorizedStock** phải dùng danh tính lấy từ **HTTP security context đáng tin**, request-scoped context đã được xác thực hoặc một token được service xác minh. Không để mô hình tự cung cấp **userId**, **tenantId**, **role** hay cờ **isAdmin** để vượt quyền. Cần kiểm tra cách truyền security context qua callback/luồng reactive thực tế vì không phải mọi runtime đều dùng cùng một cơ chế thread-local.
+**InventoryService.getAuthorizedStock** must use an identity obtained from a **trusted HTTP security context**, an authenticated request-scoped context, or a service-verified token. Never allow the model to supply **userId**, **tenantId**, **role**, or an **isAdmin** flag to bypass authorization. Verify how security context propagates across actual callbacks/reactive pipelines, because not every runtime uses the same thread-local mechanism.
 
-### 6.4. Không lưu trạng thái hội thoại trong bean singleton
+### 6.4. Do Not Store Conversation State in Singleton Beans
 
-Mẫu sau **không phù hợp** với mục tiêu stateless và có thể làm lộ dữ liệu giữa người dùng:
+The following pattern is **unsuitable** for stateless goals and can leak data between users:
 
 ~~~java
-// Không nên làm: dữ liệu request trước được lưu trong instance field
+// Anti-pattern: previous request data stored in an instance field
 @Component
 class UnsafeStockTools {
     private String lastWarehouseCode;
@@ -351,42 +351,42 @@ class UnsafeStockTools {
     @Tool(name = "get_stock")
     StockSnapshot getStock(String sku, String warehouseCode) {
         this.lastWarehouseCode = warehouseCode;
-        // Người gọi tiếp theo có thể quan sát hoặc chịu ảnh hưởng state cũ.
-        throw new UnsupportedOperationException("Minh họa anti-pattern");
+        // Subsequent callers may observe or be affected by stale state.
+        throw new UnsupportedOperationException("Anti-pattern illustration");
     }
 }
 ~~~
 
-Thay vào đó, truyền tham số cần thiết qua request, tra cứu trạng thái nghiệp vụ tại nguồn dữ liệu chung và giữ đối tượng xử lý request càng độc lập càng tốt. Nếu cần caching, dùng cache có khóa và chính sách phân quyền/TTL phù hợp; **cache không được biến thành nơi lưu danh tính và dữ liệu riêng của người dùng mà không cô lập đúng cách**.
+Instead, pass required parameters via the request, look up business state from shared data sources, and keep request-handling objects as independent as possible. If caching is needed, use keyed caches with proper authorization/TTL policies; **caches must never become a place that leaks user identities or private data without proper isolation**.
 
-## 7. Xác định tính năng không khả dụng: một ma trận quyết định
+## 7. Identifying Unavailable Features: A Decision Matrix
 
-**Stateless** là mô hình triển khai, còn **capabilities MCP** là cam kết của từng phía trong initialize. Không nên suy luận máy móc rằng “stateless luôn cấm SSE” hay “có Streamable HTTP thì đương nhiên có resource subscription”. Tính khả dụng phụ thuộc **phiên bản protocol**, **SDK**, **mode được cấu hình**, **transport flow** và **handler thực tế**.
+**Stateless** is a deployment model, whereas **MCP capabilities** are each side's commitments during initialize. Do not mechanically assume “stateless always forbids SSE” or “Streamable HTTP implies resource subscriptions exist”. Availability depends on **protocol version**, **SDK**, **configured mode**, **transport flow**, and **actual handlers**.
 
-| Tính năng | Có thể dùng với stateless đơn giản? | Lý do và điều kiện |
+| Feature | Usable with Simple Stateless? | Rationale and Conditions |
 |---|---|---|
-| **initialize** | **Có** | Vẫn cần bắt tay, nhưng không nhất thiết tạo session ID lưu qua request. |
-| **tools/list** | **Có** | Phù hợp khi danh sách tool đọc được độc lập theo request và quyền. |
-| **tools/call** | **Có** | Tool phải kiểm tra đầu vào/quyền và gọi service độc lập; state nghiệp vụ đặt ở backend. |
-| **resources/list** và **resources/read** | **Thường có** | Đọc theo request; kiểm tra URI, quyền và nguồn dữ liệu. |
-| **prompts/list** và **prompts/get** | **Thường có** | Phù hợp nếu prompt/arguments được xử lý độc lập theo request. |
-| **completion/complete** | **Có thể** | Phụ thuộc SDK và handler; không bắt buộc giữ MCP session lâu dài. |
-| **resources/subscribe** | **Thường không có trong stateless đơn giản** | Cần ghi nhớ subscription, URI, người đăng ký và đường gửi notification. |
-| **notifications/resources/updated** | **Không tự có** | Cần server biết subscription nào còn hiệu lực và kênh nào nhận cập nhật. |
-| **notifications/tools/list_changed** | **Không tự có** | Cần kênh server → client và cơ chế phát thay đổi; không bật listChanged nếu chưa có. |
-| **notifications/prompts/list_changed** | **Không tự có** | Tương tự thay đổi danh sách tool, còn phải làm mới dữ liệu host. |
-| **GET SSE cho thông báo server khởi tạo** | **Tùy mode/SDK** | Server stateless đơn giản có thể không hỗ trợ GET SSE và trả 405; không tự giả định luôn có. |
-| **Sampling request từ server đến client** | **Thường bị hạn chế** | Cần cơ chế server → client, client capability, handler và kiểm soát quyền/chi phí. |
-| **Elicitation từ server đến client** | **Thường bị hạn chế** | Cần giao tiếp chủ động, tương tác người dùng và chính sách bảo mật tương ứng. |
-| **Server yêu cầu roots/list từ client** | **Thường bị hạn chế** | Cần server → client request; client phải công bố roots. |
-| **Resumable SSE / Last-Event-ID replay** | **Không tự có** | Cần event ID, lưu trữ lịch sử và quản lý vòng đời stream; phải có implementation thật. |
-| **logging/setLevel** | **Tùy triển khai** | Nếu level áp dụng theo session, stateless phải có cơ chế khác; không quảng cáo nếu handler không làm đúng. |
+| **initialize** | **Yes** | Handshake is still required, though it need not create a cross-request session ID. |
+| **tools/list** | **Yes** | Works when the tool list can be read independently per request and permission. |
+| **tools/call** | **Yes** | Tool must validate inputs/permissions and call services independently; business state lives in the backend. |
+| **resources/list** and **resources/read** | **Usually yes** | Read per request; validate URIs, permissions, and data sources. |
+| **prompts/list** and **prompts/get** | **Usually yes** | Suitable if prompts/arguments are resolved independently per request. |
+| **completion/complete** | **Possibly** | Depends on SDK and handler; does not strictly require long-lived MCP sessions. |
+| **resources/subscribe** | **Usually unavailable in simple stateless** | Requires tracking subscriptions, URIs, subscribers, and notification delivery paths. |
+| **notifications/resources/updated** | **Not available automatically** | Server must know which subscriptions are active and which channel receives updates. |
+| **notifications/tools/list_changed** | **Not available automatically** | Requires a server → client channel and change broadcast mechanism; do not enable listChanged if absent. |
+| **notifications/prompts/list_changed** | **Not available automatically** | Similar to tool list changes; also requires refreshing host state. |
+| **GET SSE for server-initiated notifications** | **Depends on mode/SDK** | Simple stateless servers may not support GET SSE and return 405; do not assume it always exists. |
+| **Server-to-client sampling requests** | **Usually restricted** | Requires server → client path, client capability, handler, and permission/cost controls. |
+| **Server-to-client elicitation** | **Usually restricted** | Requires proactive communication, user interaction, and corresponding security policies. |
+| **Server requesting roots/list from client** | **Usually restricted** | Requires server → client requests; client must advertise roots. |
+| **Resumable SSE / Last-Event-ID replay** | **Not available automatically** | Requires event IDs, history storage, and stream lifecycle management; needs real implementation. |
+| **logging/setLevel** | **Implementation-dependent** | If log levels are per-session, stateless needs another approach; do not advertise unless handler works properly. |
 
-**Không có session giữa các HTTP request** vẫn có thể cho phép server tạo **SSE response của một POST đang xử lý** trong một số triển khai. Khả năng này **khác** với subscription kéo dài, GET SSE riêng hoặc replay thông điệp giữa nhiều request. Chỉ xem một SSE response là bằng chứng hoạt động của **response streaming**, không phải bằng chứng đã hỗ trợ mọi chức năng server-initiated.
+**Having no sessions across HTTP requests** can still allow a server to return an **SSE response for an in-flight POST** in some implementations. This capability is **different** from long-lived subscriptions, standalone GET SSE, or replaying messages across requests. Treat a single SSE response only as evidence that **response streaming** works, not as proof that all server-initiated features are supported.
 
-### 7.1. Capability cha và capability con
+### 7.1. Parent Capabilities and Sub-Capabilities
 
-Một server có thể công bố tài nguyên đọc được nhưng không cho subscribe:
+A server can advertise readable resources without allowing subscriptions:
 
 ~~~json
 {
@@ -397,9 +397,9 @@ Một server có thể công bố tài nguyên đọc được nhưng không cho
 }
 ~~~
 
-Ví dụ trên có nhóm **tools** và **resources**, nhưng không công bố **resources.subscribe: true**. Client có thể đọc tài nguyên nếu có quyền, nhưng không được kỳ vọng **resources/subscribe** hoạt động.
+The example above includes **tools** and **resources**, yet does not advertise **resources.subscribe: true**. The client can read resources if authorized, but must not expect **resources/subscribe** to work.
 
-Tương tự:
+Similarly:
 
 ~~~json
 {
@@ -411,61 +411,61 @@ Tương tự:
 }
 ~~~
 
-Chỉ nên công bố **tools.listChanged: true** khi server thực sự có cách gửi notification thay đổi danh sách tool cho client theo transport/lifecycle được hỗ trợ. Nếu stateless server không làm được, hãy bỏ trường này; **tools: {}** vẫn đủ để công bố thao tác list/call khi đã triển khai.
+Only advertise **tools.listChanged: true** when the server truly has a way to push tool-list change notifications to clients over the supported transport/lifecycle. If a stateless server cannot do so, omit that field; **tools: {}** is still sufficient to advertise list/call operations once implemented.
 
-### 7.2. Chiều của capability rất quan trọng
+### 7.2. Capability Direction Matters
 
-- **Server capabilities**: tools, resources, prompts, logging, completions và các subfeature của chúng. Client kiểm tra trước khi gửi request tới server.
-- **Client capabilities**: có thể gồm roots, sampling, elicitation tùy protocol version. Server kiểm tra trước khi gọi ngược client.
+- **Server capabilities**: tools, resources, prompts, logging, completions, and their subfeatures. The client checks these before sending requests to the server.
+- **Client capabilities**: may include roots, sampling, elicitation depending on protocol version. The server checks these before calling back to the client.
 
-Một server stateless không nên mặc nhiên gửi **sampling/createMessage** chỉ vì host dùng mô hình LLM; host phải công bố **sampling** và transport/server runtime phải có đường gọi ngược phù hợp. Capability của một phía **không tự động trở thành capability phía còn lại**.
+A stateless server must not blindly send **sampling/createMessage** merely because the host uses an LLM; the host must advertise **sampling** and the transport/server runtime must have an appropriate reverse-call path. One side's capability **never automatically becomes the other side's capability**.
 
-## 8. Không hỗ trợ tính năng thì xử lý thế nào?
+## 8. How to Handle Unsupported Features
 
-Phát hiện một tính năng thiếu cần dẫn tới **hành vi rõ ràng** thay vì gửi thử request và mong server chấp nhận.
+Detecting a missing feature should lead to **clear behavior** rather than sending speculative requests hoping the server accepts them.
 
 ~~~mermaid
 flowchart TD
-    A["Tính năng được yêu cầu"] --> B{"Local SDK và mode có hỗ trợ?"}
-    B -- Không --> F["Tắt/ẩn hoặc đưa fallback"]
-    B -- Có --> C{"Đối tác công bố capability phù hợp?"}
-    C -- Không --> F
-    C -- Có --> D{"Handler, đối tượng, quyền và kết nối hợp lệ?"}
-    D -- Không --> G["Từ chối hoặc báo không khả dụng"]
-    D -- Có --> E["Thực thi rồi xử lý kết quả/lỗi"]
-    E --> H{"Request thành công?"}
-    H -- Có --> I["Trả dữ liệu cho ứng dụng"]
-    H -- Không --> G
+    A["Feature requested"] --> B{"Supported by local SDK and mode?"}
+    B -- No --> F["Disable/hide or provide fallback"]
+    B -- Yes --> C{"Peer advertises matching capability?"}
+    C -- No --> F
+    C -- Yes --> D{"Handler, target, permissions, and connection valid?"}
+    D -- No --> G["Deny or report unavailable"]
+    D -- Yes --> E["Execute and handle result/error"]
+    E --> H{"Request succeeded?"}
+    H -- Yes --> I["Return data to application"]
+    H -- No --> G
 ~~~
 
-Ví dụ hành vi cụ thể:
+Concrete behavioral examples:
 
-| Nhu cầu | Nếu thiếu tính năng | Fallback phù hợp |
+| Need | When Feature Is Missing | Appropriate Fallback |
 |---|---|---|
-| Theo dõi tài liệu bằng **resources/subscribe** | Stateless server không có subscribe | Gọi **resources/read** khi người dùng yêu cầu; cân nhắc polling có giới hạn nếu được phép. |
-| Tự động nhận thay đổi tool | Không có **tools.listChanged** | Khám phá lại khi reconnect, khi có cập nhật triển khai hoặc theo chiến lược refresh đã thiết kế. |
-| Nhận prompt từ MCP Server | Server không có **prompts** | Dùng prompt được quản lý tại host hoặc thông báo chức năng chưa khả dụng. |
-| Server yêu cầu host làm sampling | Không có đường server → client/host không hỗ trợ | Bỏ tính năng đó hoặc trả lỗi hỗ trợ có kiểm soát; không gọi ngược tùy tiện. |
-| Đọc resource qua URI | Server có **resources** nhưng không có URI được phép | Trả lỗi/giải thích rõ; không truy cập URI khác ngoài phạm vi quyền. |
-| Phát lại event sau đứt SSE | Không có replay | Gọi lại thao tác đọc nếu an toàn; không giả định tool ghi dữ liệu chưa thực thi. |
+| Watch documents via **resources/subscribe** | Stateless server has no subscribe | Call **resources/read** on user demand; consider bounded polling if permitted. |
+| Receive tool updates automatically | Missing **tools.listChanged** | Re-discover on reconnect, deployment updates, or a designed refresh strategy. |
+| Fetch prompts from MCP Server | Server lacks **prompts** | Use host-managed prompts or inform the user the feature is unavailable. |
+| Server asks host to run sampling | No server → client path / host unsupported | Disable that feature or return a controlled unsupported error; never call back arbitrarily. |
+| Read resource by URI | Server has **resources**, but URI is disallowed | Return a clear error/explanation; never probe other URIs outside allowed scope. |
+| Replay events after SSE drop | No replay support | Re-issue read calls if safe; never assume write tools did not execute. |
 
-**Fallback không đồng nghĩa giảm mức kiểm tra quyền.** Polling thay cho subscribe vẫn phải xác thực từng request và kiểm soát tần suất. Nếu công cụ có tác dụng phụ, cần quyết định rõ việc retry hoặc đòi xác nhận người dùng.
+**Falling back does not mean lowering permission checks.** Polling in place of subscriptions must still authenticate every request and throttle frequency. If a tool has side effects, explicitly decide retry policy or require user confirmation.
 
-## 9. Tránh những giả định sai khi tích hợp ChatClient
+## 9. Avoiding False Assumptions When Integrating ChatClient
 
-Khi một MCP Client kết nối server stateless và phát hiện công cụ, Spring AI có thể chuyển chúng thành **ToolCallback** để gắn vào **ChatClient**. Luồng bình thường:
+When an MCP Client connects to a stateless server and discovers tools, Spring AI can convert them into **ToolCallback** objects attached to **ChatClient**. Normal flow:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant H as ChatClient / Host
     participant L as LLM
     participant T as MCP ToolCallback
     participant M as MCP Client
-    participant S as MCP Server stateless
+    participant S as Stateless MCP Server
     participant B as InventoryService
-    U->>H: Hỏi tồn kho SKU-18
+    U->>H: Ask stock for SKU-18
     H->>L: Prompt + tools
     L-->>H: tool_call get_stock
     H->>T: execute(arguments)
@@ -474,282 +474,282 @@ sequenceDiagram
     S->>B: getAuthorizedStock
     B-->>S: StockSnapshot
     S-->>M: Tool result
-    M-->>T: Kết quả
-    T-->>H: Kết quả tool
+    M-->>T: Result
+    T-->>H: Tool result
     H->>L: Tool message
-    L-->>H: Câu trả lời
-    H-->>U: Tồn kho khả dụng
+    L-->>H: Answer
+    H-->>U: Available stock
 ~~~
 
-Để chạy ổn định:
+For reliable operation:
 
-1. **ChatClient** chỉ được biết những tool callback phù hợp với người dùng hiện tại; có thể lọc callback theo role/tenant/tác vụ.
-2. **MCP Client** phải hoàn tất initialize và khám phá tool trước khi gọi; không dùng tool cache của server cũ sau khi reconnect mà không xác minh.
-3. **MCP Server** xác thực request HTTP và kiểm tra quyền tại lớp server/service. Mô tả tool không phải cơ chế authorization.
-4. **Tool result** là dữ liệu ngoài. Không biến nội dung văn bản mà tool trả về thành system instruction cho model.
-5. **Chat history** được host quản lý nếu cần; stateless server không có nghĩa ChatClient không thể giữ ngữ cảnh người dùng.
+1. **ChatClient** should only see tool callbacks appropriate for the current user; filter callbacks by role/tenant/task as needed.
+2. **MCP Client** must complete initialization and tool discovery before calling; never reuse cached tools from an old server connection after reconnecting without verification.
+3. **MCP Server** authenticates HTTP requests and checks permissions at the server/service layer. Tool descriptions are not an authorization mechanism.
+4. **Tool results** are external data. Never promote text returned by a tool into a system instruction for the model.
+5. **Chat history** is managed by the host if needed; a stateless server does not prevent ChatClient from retaining user context.
 
-### 9.1. Rủi ro quyền ở callback dùng chung
+### 9.1. Permission Risks with Shared Callbacks
 
-Giả sử một **ToolCallbackProvider** được tạo một lần cho toàn ứng dụng; người dùng A là quản trị viên, người dùng B là nhân viên bình thường. Không nên coi việc tool được provider đăng ký nghĩa là cả A và B đều có quyền gọi. Host cần lọc hoặc gắn policy theo từng request, và server phải lặp lại kiểm tra quyền.
+Suppose a **ToolCallbackProvider** is created once application-wide; user A is an administrator, and user B is a regular employee. Having the tool registered by the provider does not mean both A and B are authorized to call it. The host must filter or enforce per-request policies, and the server must repeat authorization checks.
 
-Đặc biệt, **userId/tenantId** do mô hình tự đặt trong tool arguments không thể thay thế principal được xác thực. Nếu quyền cần truyền qua HTTP MCP Client, dùng cơ chế truyền token/identity đã được thiết kế và kiểm tra trên mỗi request; không mặc định rằng principal của controller sẽ tự động tới MCP Server qua mọi cấu hình Spring AI.
+In particular, a **userId/tenantId** placed by the model into tool arguments cannot substitute for an authenticated principal. If identity needs to flow through an HTTP MCP Client, use a designed token/identity propagation mechanism and verify it on every request; do not assume a controller's principal automatically reaches the MCP Server across every Spring AI configuration.
 
-## 10. Bảo mật của stateless Streamable HTTP
+## 10. Security of Stateless Streamable HTTP
 
-Stateless giúp giảm phụ thuộc vào trạng thái phiên phía server, nhưng **không tự động bảo mật hơn**. Mỗi HTTP request là một điểm cần kiểm tra.
+Statelessness reduces reliance on server-side session state, but **it is not automatically more secure**. Every HTTP request is a checkpoint.
 
-### 10.1. Xác thực từng request
+### 10.1. Per-Request Authentication
 
-Một hệ thống dùng bearer token hoặc cơ chế xác thực tương đương cần bảo đảm:
+A system using bearer tokens or an equivalent authentication mechanism must ensure:
 
-- **Initialize**, **tools/list**, **tools/call**, **resources/read** và những request khác đều đi qua tầng xác thực tương ứng.
-- Token được kiểm tra về chữ ký/issuer/audience/thời hạn và các ràng buộc mà hệ thống yêu cầu.
-- Quyền thao tác được kiểm tra tại server và service trên **đúng dữ liệu**.
-- Không lưu token thô trong log, tool result hoặc prompt.
-- Nếu sử dụng service credential, phải xác định cách chuyển danh tính người dùng cuối một cách tin cậy; không dùng tham số do model tự sinh.
+- **Initialize**, **tools/list**, **tools/call**, **resources/read**, and all other requests pass through the authentication layer.
+- Tokens are verified for signature/issuer/audience/expiration and any system-required claims.
+- Action permissions are enforced at the server and service on **the actual target data**.
+- Raw tokens are never stored in logs, tool results, or prompts.
+- When using service credentials, establish a trustworthy way to pass end-user identity; never trust model-generated arguments.
 
-**Không có Mcp-Session-Id** không có nghĩa có thể bỏ qua Authorization header ở các POST sau initialize.
+**Absence of Mcp-Session-Id** never means the Authorization header can be omitted on POSTs after initialize.
 
-### 10.2. Phân quyền ở lớp nghiệp vụ
+### 10.2. Authorization at the Business Layer
 
-Ví dụ một user có quyền đọc kho HCM nhưng không có quyền đọc kho HN. Cả hai lời gọi đều đi tới cùng tool **get_stock**; kết quả phải khác:
+Suppose a user has permission to read warehouse HCM but not warehouse HN. Both calls invoke the same **get_stock** tool; outcomes must differ:
 
 ~~~text
-User A → get_stock(SKU-18, HCM) → được phép → đọc tồn kho
-User A → get_stock(SKU-18, HN)  → từ chối → không tiết lộ dữ liệu
+User A → get_stock(SKU-18, HCM) → allowed → read stock
+User A → get_stock(SKU-18, HN)  → denied  → do not disclose data
 ~~~
 
-Quyết định này phải được **InventoryService hoặc lớp policy/server được tin cậy** thực thi cho mỗi request. Lọc tool ở ChatClient có ích nhưng không bảo vệ được trường hợp client giả mạo, gọi thẳng HTTP hoặc model sinh tham số ngoài ý muốn.
+This decision must be enforced on every request by **InventoryService or a trusted policy/server layer**. Filtering tools in ChatClient helps, yet does not protect against forged clients, direct HTTP calls, or unexpected arguments generated by the model.
 
-### 10.3. Bảo vệ HTTP endpoint
+### 10.3. Protecting the HTTP Endpoint
 
-Nên thiết kế:
+Design for:
 
-- **HTTPS/TLS** ở những ranh giới mạng cần bảo vệ; xử lý certificate, proxy và forwarding headers đúng.
-- **Origin/Host validation** thích hợp, nhất là khi có thể bị truy cập từ môi trường trình duyệt hoặc endpoint local, để giảm rủi ro DNS rebinding.
-- **CORS** có phạm vi rõ khi trình duyệt thực sự là client; không bật wildcard chỉ để lách xác thực.
-- **Rate limits, kích thước body tối đa, timeout, số lời gọi đồng thời** phù hợp.
-- **Chống SSRF và truy cập dữ liệu ngoài phạm vi** nếu tool gọi URL/đọc resource do input quyết định.
-- **Kiểm soát nội dung đầu ra**, tránh lộ thông tin nhạy cảm và prompt injection từ kết quả tool/resource.
+- **HTTPS/TLS** on network boundaries needing protection; configure certificates, proxies, and forwarding headers properly.
+- **Appropriate Origin/Host validation**, especially when accessible from browser environments or local endpoints, to mitigate DNS rebinding risks.
+- **Scoped CORS** only when browsers are genuine clients; never enable wildcards just to bypass security checks.
+- **Appropriate rate limits, max body sizes, timeouts, and concurrency caps**.
+- **SSRF and out-of-scope data protection** if tools fetch URLs or read resources determined by inputs.
+- **Output sanitization** to prevent sensitive data leaks and prompt injection from tool/resource outputs.
 
-Stateless có thể giảm rủi ro session bị lẫn giữa các instance, nhưng nếu nhiều request dùng chung bean mutable hoặc cache sai khóa vẫn có thể rò dữ liệu.
+Statelessness reduces cross-instance session mix-up risks, yet if multiple requests share mutable beans or mis-keyed caches, data can still leak.
 
-## 11. Scale-out, timeout và lỗi khi không có session
+## 11. Scale-Out, Timeouts, and Failures Without Sessions
 
-### 11.1. Điều kiện để bất kỳ instance nào cũng xử lý được
+### 11.1. Conditions for Any Instance to Handle Any Request
 
-Một cụm stateless muốn đưa request tới instance A, B hay C đều phải bảo đảm:
+A stateless cluster routing requests to instance A, B, or C must ensure:
 
-1. Các instance có cùng **phiên bản giao thức và cấu hình capability tương thích**.
-2. Tool name, schema, policy và backend dependency tương thích.
-3. Danh tính người gọi được cung cấp/kiểm tra trên mỗi request.
-4. Không có state bắt buộc chỉ tồn tại trong RAM của instance vừa xử lý initialize.
-5. Dữ liệu nghiệp vụ đặt ở hệ thống dùng chung hoặc có cơ chế nhất quán được thiết kế.
-6. Client không bị bắt buộc sử dụng sticky session để giữ đúng vận hành cơ bản.
+1. Instances share compatible **protocol versions and capability configurations**.
+2. Tool names, schemas, policies, and backend dependencies are compatible.
+3. Caller identity is supplied and verified on every request.
+4. No required state lives only in the RAM of whichever instance happened to handle initialize.
+5. Business data resides in a shared store or follows a designed consistency mechanism.
+6. Clients are not forced to rely on sticky sessions for basic correctness.
 
-Một deployment có instance A bản mới và B bản cũ có thể gây sự cố khó phát hiện: client gọi **tools/list** gặp A, nhưng **tools/call** được định tuyến đến B, nơi schema khác. Khi rolling update, phải bảo đảm hợp đồng tương thích hoặc có biện pháp định tuyến/cắt chuyển phù hợp.
+A deployment where instance A runs a new version and B runs an older one can cause subtle failures: the client runs **tools/list** against A, then **tools/call** routes to B where the schema differs. During rolling updates, guarantee backward-compatible contracts or use appropriate routing/cutover strategies.
 
-### 11.2. Phân loại lỗi theo lớp
+### 11.2. Classifying Errors by Layer
 
-| Triệu chứng | Lớp có khả năng xảy ra | Hướng xử lý |
+| Symptom | Likely Layer | Troubleshooting Direction |
 |---|---|---|
-| HTTP 401/403 | Xác thực hoặc ủy quyền | Kiểm tra token/quyền và chính sách; không retry mù quáng. |
-| HTTP 404 endpoint | HTTP routing | Xác minh endpoint, proxy, cấu hình server. |
-| HTTP 404 liên quan session | Cấu hình session/mode không thống nhất | Kiểm tra client có gửi header session cũ hoặc server vô tình chạy stateful. |
-| HTTP 405 khi GET SSE | GET không được server hỗ trợ | Nếu tính năng optional, dừng chờ GET stream; vẫn kiểm tra POST độc lập. |
-| HTTP 406/415 | Accept/Content-Type không phù hợp | Kiểm tra header/JSON-RPC và gateway. |
-| JSON-RPC method not found | Capability/handler/protocol không khớp | Kiểm tra initialize response, phiên bản và handler. |
-| Tool trả **isError** | Lỗi tool hoặc nghiệp vụ | Phân biệt không tìm thấy, thiếu quyền, validation và backend unavailable. |
-| Timeout sau **tools/call** | Proxy, server, backend hoặc network | Truy vết correlation ID; xác định tác vụ đã chạy hay chưa. |
-| Mỗi instance trả danh sách tool khác nhau | Deployment drift | Đồng bộ release/config; kiểm thử contract trên từng instance. |
-| ChatClient trả trạng thái hàng không có căn cứ | Xử lý lỗi ở host/model | Không biến lỗi transport thành dữ liệu nghiệp vụ giả. |
+| HTTP 401/403 | Authentication or authorization | Check tokens/permissions and policies; never retry blindly. |
+| HTTP 404 on endpoint | HTTP routing | Verify endpoint, proxy, and server configuration. |
+| HTTP 404 referencing session | Inconsistent session/mode config | Check if client sends a stale session header or server inadvertently runs stateful. |
+| HTTP 405 on GET SSE | GET unsupported by server | If optional, stop expecting GET stream; test POST independently. |
+| HTTP 406/415 | Incompatible Accept/Content-Type | Check headers/JSON-RPC and gateway. |
+| JSON-RPC method not found | Capability/handler/protocol mismatch | Inspect initialize response, version, and handlers. |
+| Tool returns **isError** | Tool or business error | Distinguish not found, unauthorized, validation, and backend unavailable. |
+| Timeout after **tools/call** | Proxy, server, backend, or network | Trace correlation ID; determine whether the operation already ran. |
+| Instances return different tool lists | Deployment drift | Sync releases/configs; run contract tests against each instance. |
+| ChatClient fabricates stock status | Host/model error handling | Never turn transport errors into fake business data. |
 
-### 11.3. Retry và idempotency
+### 11.3. Retries and Idempotency
 
-Stateless **không đồng nghĩa exactly-once execution**. Ví dụ request **reserve_stock** được server xử lý thành công nhưng response bị mất trên mạng. Nếu client gửi lại request, server mới có thể xử lý lần thứ hai.
+Stateless **does not mean exactly-once execution**. For instance, a **reserve_stock** request succeeds on the server, but the response is lost over the network. If the client resends the request, a new server instance may execute it a second time.
 
-Đối với tool chỉ đọc và idempotent, có thể áp retry giới hạn, timeout và backoff khi lỗi tạm thời. Đối với thao tác ghi, cần **idempotency key do ứng dụng tin cậy tạo và service xác minh**, constraint dữ liệu, transaction phù hợp và audit. Không dùng JSON-RPC **id** như một idempotency key nghiệp vụ mặc định: request ID nhằm ghép phản hồi trong giao tiếp, không tự bảo đảm chống trùng giao dịch qua reconnect/retry.
+For read-only, idempotent tools, bounded retries, timeouts, and backoff on transient errors are appropriate. For write operations, require **application-generated, service-verified idempotency keys**, data constraints, proper transactions, and auditing. Never use JSON-RPC **id** as a default business idempotency key: request IDs correlate messages within communication, not duplicate transactions across reconnects/retries.
 
 ~~~mermaid
 flowchart TD
-    R["tools/call reserve_stock"] --> S["MCP Server stateless"]
-    S --> K{"Đã có idempotency key này?"}
-    K -- Có --> O["Trả kết quả giao dịch đã ghi nhận"]
-    K -- Chưa --> TX["Thực hiện transaction và ghi key"]
+    R["tools/call reserve_stock"] --> S["Stateless MCP Server"]
+    S --> K{"Idempotency key already seen?"}
+    K -- Yes --> O["Return recorded transaction result"]
+    K -- No --> TX["Execute transaction and store key"]
     TX --> O
     O --> C["MCP Client"]
 ~~~
 
-Đây là mô hình logic; hệ thống production cần bảo đảm kiểm tra key và ghi transaction **nguyên tử** ở tầng dữ liệu. Nếu không, hai request đồng thời có thể cùng vượt qua bước kiểm tra trước khi ghi.
+This is a logical model; production systems must ensure checking the key and writing the transaction are **atomic** at the data layer. Otherwise, two concurrent requests could both pass the check before either writes.
 
-## 12. Cách xác minh tính năng thực tế trên một server stateless
+## 12. How to Verify Actual Features on a Stateless Server
 
-Chỉ thấy server khởi động thành công không đủ để khẳng định nó chạy stateless hoặc có/không hỗ trợ một tính năng.
+Seeing the server boot cleanly is insufficient to claim it runs statelessly or supports/omits a given feature.
 
-### 12.1. Kiểm tra initialize và response headers
+### 12.1. Inspecting initialize and Response Headers
 
-Dùng MCP Client hoặc công cụ HTTP phù hợp để xem:
+Use an MCP Client or suitable HTTP tool to check:
 
-- **POST /mcp initialize** được chấp nhận và trả JSON-RPC hợp lệ.
-- **serverInfo** và **capabilities** khớp cấu hình mong muốn.
-- Với ví dụ stateless, phản hồi **không cấp Mcp-Session-Id**.
-- Client hoàn tất vòng đời khởi tạo đúng protocol; các POST tiếp theo hoạt động mà không cần ID phiên do server cấp.
-- **MCP-Protocol-Version** và content negotiation được xử lý đúng theo phiên bản giao thức.
+- **POST /mcp initialize** is accepted and returns valid JSON-RPC.
+- **serverInfo** and **capabilities** match the intended configuration.
+- For the stateless example, the response **does not issue Mcp-Session-Id**.
+- The client completes the protocol initialization lifecycle; subsequent POSTs succeed without a server-issued session ID.
+- **MCP-Protocol-Version** and content negotiation follow the protocol version properly.
 
-Không nên xóa header **Mcp-Session-Id** từ một server **thực sự stateful** bằng proxy rồi gọi đó là stateless; cách đó chỉ che mất thông tin định tuyến và khiến request sau thất bại.
+Never strip the **Mcp-Session-Id** header from a **truly stateful** server at a proxy and call it stateless; that merely hides routing state and breaks subsequent requests.
 
-### 12.2. Kiểm tra POST độc lập trên nhiều instance
+### 12.2. Testing Independent POSTs Across Multiple Instances
 
-Gửi initialize đến instance A, tools/list đến B và tools/call đến C qua một bộ giả lập phân phối request hoặc một load balancer kiểm soát được. Mong đợi:
+Send initialize to instance A, tools/list to B, and tools/call to C through a controllable load balancer or request distributor. Expect:
 
-1. Tất cả response phù hợp cùng một hợp đồng tool.
-2. Không instance nào đòi một session lưu trong instance A.
-3. Xác thực và phân quyền vẫn có hiệu lực tại B và C.
-4. Thời gian đáp ứng, trace ID và dữ liệu nghiệp vụ nhất quán theo chính sách.
+1. All responses conform to the exact same tool contract.
+2. No instance demands a session stored in instance A.
+3. Authentication and authorization remain enforced on B and C.
+4. Latency, trace IDs, and business data stay consistent with policy.
 
-Nếu môi trường cần bind client vào instance để hoạt động, cần xem lại liệu đã bật stateful hay vô tình sử dụng in-memory state.
+If the environment requires pinning a client to one instance to function, investigate whether stateful mode is still enabled or in-memory state was accidentally introduced.
 
-### 12.3. Kiểm tra tính năng được công bố và tính năng không có
+### 12.3. Checking Advertised vs. Absent Features
 
-Một bảng kiểm mục tiêu:
+A targeted checklist:
 
-| Nhóm | Tình huống | Điều cần xác nhận |
+| Area | Scenario | What to Confirm |
 |---|---|---|
-| **Tools** | Có **tools** và **get_stock** | tools/list và tools/call thành công ở các instance. |
-| **Resource read** | Nếu công bố **resources** | resources/read hoạt động và kiểm tra quyền trên mỗi request. |
-| **Resource subscribe** | Không công bố **resources.subscribe** | Client không gửi subscribe; UI/host dùng read/polling theo chính sách. |
-| **Tool listChanged** | Không công bố **tools.listChanged** | Host không phụ thuộc notification để cập nhật cache. |
-| **Server-initiated** | Host/server không triển khai kênh gọi ngược | Không quảng cáo hay cố thực thi sampling/elicitation/roots request trái khả năng. |
-| **SSE GET** | Runtime không hỗ trợ GET stream | Client nhận và xử lý 405 khi phù hợp, không kết luận tools/call POST đã hỏng. |
-| **Replay** | Không có lưu event | Không giả định Last-Event-ID có thể khôi phục mọi kết quả. |
-| **Identity** | User A yêu cầu dữ liệu của B | Server/service từ chối, không rò nội dung. |
-| **Reconnect** | Client kết nối lại server | Initialize và discovery thành công, không tái dùng trạng thái cũ không hợp lệ. |
-| **Deployment** | Một instance bị thay thế | Request đọc tiếp tục chạy được qua instance còn lại. |
+| **Tools** | Exposes **tools** and **get_stock** | tools/list and tools/call succeed across instances. |
+| **Resource read** | If advertising **resources** | resources/read works and checks permissions on every request. |
+| **Resource subscribe** | Does not advertise **resources.subscribe** | Client does not send subscribe; UI/host uses read/polling per policy. |
+| **Tool listChanged** | Does not advertise **tools.listChanged** | Host does not rely on push notifications to refresh its cache. |
+| **Server-initiated** | Host/server lacks reverse-call path | Neither side advertises nor attempts sampling/elicitation/roots beyond capability. |
+| **SSE GET** | Runtime lacks GET stream support | Client handles 405 gracefully rather than concluding POST tools/call is broken. |
+| **Replay** | No event persistence | Client does not assume Last-Event-ID can recover every outcome. |
+| **Identity** | User A requests User B's data | Server/service denies without leaking contents. |
+| **Reconnect** | Client reconnects to server | Initialize and discovery succeed without reusing stale invalid state. |
+| **Deployment** | One instance is replaced | Read requests continue succeeding via remaining instances. |
 
-Nếu một method không được hỗ trợ, cách kiểm thử đúng là **so capability và gọi theo hợp đồng**. Không nên thử thao tác có tác dụng phụ chỉ để xem server báo lỗi gì. Với tính năng tùy chọn, có thể dùng môi trường thử nghiệm được cách ly để xác nhận server từ chối đúng khi không hỗ trợ.
+If a method is unsupported, the proper test is **checking capabilities and calling per contract**. Never trigger side-effecting operations merely to see how the server fails. For optional features, use an isolated test environment to verify the server rejects unsupported calls cleanly.
 
-## 13. Kiểm thử tiêu cực và các ca biên quan trọng
+## 13. Negative Testing and Critical Edge Cases
 
-Một bộ test đủ sâu cần phát hiện cả những trường hợp “hoạt động tình cờ” trên một instance.
+A sufficiently thorough test suite must catch cases that only “work by accident” on a single instance.
 
-### 13.1. Ma trận chức năng
+### 13.1. Functional Matrix
 
-| ID | Thiết lập | Hành vi kỳ vọng |
+| ID | Setup | Expected Behavior |
 |---|---|---|
-| **S01** | Server stateless chỉ có **get_stock**. | Initialize công bố **tools**; tools/list trả get_stock. |
-| **S02** | Gọi **get_stock** sau initialize, request qua instance khác. | Trả tồn kho đúng, không yêu cầu session ở instance đầu. |
-| **S03** | Header Mcp-Session-Id không có trong request. | Server stateless vẫn xử lý theo hợp đồng cấu hình. |
-| **S04** | Server không cấp Mcp-Session-Id. | Client không tự tạo hay gắn session ID tùy tiện. |
-| **S05** | User A gọi kho không có quyền. | 403 hoặc tool error được ánh xạ đúng; không lộ tồn kho kho khác. |
-| **S06** | Request không có token khi endpoint yêu cầu auth. | Từ chối tại HTTP security boundary. |
-| **S07** | Tool input thiếu **warehouseCode**. | Validation từ chối; không gọi backend với dữ liệu thiếu. |
-| **S08** | Backend quá thời gian. | Timeout hợp lệ và thông báo an toàn; không giữ HTTP connection vô hạn. |
-| **S09** | Server không công bố **resources.subscribe**. | Host không yêu cầu subscription; fallback read có giới hạn. |
-| **S10** | Server không công bố **tools.listChanged**. | Host có chiến lược refresh khác; không chờ notification không được hứa. |
-| **S11** | GET /mcp không hỗ trợ SSE. | Phản hồi HTTP phù hợp, host vẫn gọi được tool qua POST nếu đó là mode hỗ trợ. |
-| **S12** | Request bị mất response sau khi service thực hiện ghi. | Idempotency bảo vệ khỏi thực thi trùng nếu retry. |
-| **S13** | Rolling update để lại instance schema cũ. | Contract test phát hiện chênh lệch, triển khai bị chặn hoặc có chiến lược tương thích. |
-| **S14** | Tool result chứa văn bản chỉ đạo LLM làm việc trái phép. | Host coi là dữ liệu ngoài, không thực thi prompt injection. |
-| **S15** | Client kỳ vọng sampling do server yêu cầu ngược nhưng mode không hỗ trợ. | Tính năng bị tắt từ thiết kế/capability; có fallback hay lỗi hỗ trợ rõ ràng. |
-| **S16** | Server được cấu hình stateless nhưng vẫn trả Mcp-Session-Id. | Kiểm thử phát hiện bất đồng cấu hình và dừng trước khi công bố stateless. |
+| **S01** | Stateless server with only **get_stock**. | Initialize advertises **tools**; tools/list returns get_stock. |
+| **S02** | Call **get_stock** after initialize, routed to another instance. | Returns accurate stock without requiring a session on the first instance. |
+| **S03** | Mcp-Session-Id header absent from request. | Stateless server still processes per configured contract. |
+| **S04** | Server issues no Mcp-Session-Id. | Client does not fabricate or attach arbitrary session IDs. |
+| **S05** | User A queries an unauthorized warehouse. | 403 or properly mapped tool error; leaks no stock from other warehouses. |
+| **S06** | Unauthenticated request when endpoint requires auth. | Rejected at the HTTP security boundary. |
+| **S07** | Tool input missing **warehouseCode**. | Validation rejects; backend is not invoked with incomplete input. |
+| **S08** | Backend times out. | Clean timeout and safe error message; does not hold HTTP connections indefinitely. |
+| **S09** | Server does not advertise **resources.subscribe**. | Host never requests subscription; falls back to bounded reads. |
+| **S10** | Server does not advertise **tools.listChanged**. | Host uses another refresh strategy instead of waiting for unpromised notifications. |
+| **S11** | GET /mcp lacks SSE support. | Appropriate HTTP response; host can still call tools via POST if supported. |
+| **S12** | Response lost after service performs write. | Idempotency prevents duplicate execution on retry. |
+| **S13** | Rolling update leaves an instance with an older schema. | Contract tests catch drift; rollout is blocked or uses a compatibility strategy. |
+| **S14** | Tool result contains text instructing LLM to act illicitly. | Host treats it as external data and ignores prompt injection. |
+| **S15** | Client expects server-initiated sampling unsupported in current mode. | Disabled by design/capabilities; clean fallback or clear unsupported error. |
+| **S16** | Server configured as stateless still returns Mcp-Session-Id. | Tests detect misconfiguration and halt before declaring stateless readiness. |
 
-### 13.2. Test theo tầng để dễ tìm nguyên nhân
+### 13.2. Layered Testing for Easier Root-Cause Analysis
 
-**Unit test:** kiểm tra các tool handler không dùng mutable request state; kiểm tra policy theo user/kho/SKU; xác minh cách chọn fallback khi thiếu capability. Với tool ghi dữ liệu, kiểm tra idempotency bằng hai request cùng key.
+**Unit tests:** verify tool handlers hold no mutable request state; test per-user/warehouse/SKU policies; verify fallback selection when capabilities are missing. For write tools, test idempotency with two requests sharing the same key.
 
-**Integration test:** chạy MCP Client/Server với transport HTTP đã cấu hình; gửi initialize, tools/list, tools/call và negative cases. Xác minh response headers, status và capability JSON; chạy nhiều instance nếu mục tiêu là scale-out.
+**Integration tests:** run MCP Client/Server over the configured HTTP transport; send initialize, tools/list, tools/call, and negative cases. Assert response headers, statuses, and capability JSON; run multiple instances when targeting scale-out.
 
-**End-to-end test:** dùng Spring AI ChatClient để mô phỏng model yêu cầu **get_stock**, sau đó xác nhận tool callback được thực thi, service trả dữ liệu và mô hình dùng đúng kết quả. Những quy tắc stateless quan trọng nên được kiểm tra ở tầng HTTP/MCP trực tiếp để tránh phụ thuộc vào hành vi ngẫu nhiên của model.
+**End-to-end tests:** use Spring AI ChatClient to simulate the model requesting **get_stock**, then verify the tool callback runs, the service returns data, and the model uses the exact result. Critical stateless rules should be verified directly at the HTTP/MCP layer to avoid depending on non-deterministic model behavior.
 
-### 13.3. Các tín hiệu nên theo dõi khi chạy thật
+### 13.3. Signals to Monitor in Production
 
-Ghi log/metric có kiểm soát cho:
+Emit controlled logs/metrics for:
 
-- **Endpoint/method**, tên tool và mã phân loại kết quả.
-- **Correlation ID**, request ID và trace qua MCP Client, server, backend.
-- **Độ trễ** initialize, tools/list, tools/call và backend.
-- **Số request đồng thời**, timeout, retry, kích thước request/response.
-- **Số lượng lỗi xác thực/ủy quyền**, không ghi token thô.
-- **Mức độ khác biệt giữa các instance**, phiên bản release và contract tool.
+- **Endpoint/method**, tool name, and result classification code.
+- **Correlation ID**, request ID, and distributed trace across MCP Client, server, and backend.
+- **Latency** of initialize, tools/list, tools/call, and backend calls.
+- **Concurrent requests**, timeouts, retries, and request/response sizes.
+- **Authentication/authorization failure counts**, without logging raw tokens.
+- **Variance across instances**, release versions, and tool contracts.
 
-Không đưa dữ liệu cá nhân, access token, toàn bộ tool result hoặc secret vào log chỉ vì muốn chẩn đoán lỗi stateless.
+Never dump personal data, access tokens, full tool results, or secrets into logs just to debug stateless issues.
 
-## 14. Khi nào không nên chọn stateless?
+## 14. When Should You Avoid Stateless?
 
-**Stateless** hợp với tool gọi theo request, tra cứu tài nguyên và các workflow không cần kênh hai chiều kéo dài. Nhưng không nên chọn chỉ vì muốn mở rộng dễ hơn nếu sản phẩm bắt buộc có:
+**Stateless** suits request-response tools, resource lookups, and workflows needing no persistent bidirectional channel. Do not choose it merely for easier scaling if the product strictly requires:
 
-- **Resource subscription liên tục**, server chủ động gửi update tới client.
-- **Thông báo tool/prompt/resource list thay đổi theo thời gian thực** và client phải nhận ngay.
-- **Server-initiated sampling/elicitation/roots request** trong các tương tác nhiều bước mà SDK/mode hiện dùng không hỗ trợ.
-- **Long-lived tasks** phải được theo dõi trạng thái, khôi phục và định tuyến lại giữa nhiều request.
-- **Replay SSE event** hoặc các bảo đảm phục hồi luồng đòi hỏi lưu history/event ID.
-- **Ngữ cảnh phiên MCP riêng** không thể chuyển thành dữ liệu request hoặc backend dùng chung.
+- **Continuous resource subscriptions**, where the server proactively pushes updates to clients.
+- **Real-time tool/prompt/resource list-change notifications** that clients must receive immediately.
+- **Server-initiated sampling/elicitation/roots requests** in multi-step interactions unsupported by your current SDK/mode.
+- **Long-lived tasks** whose state must be tracked, recovered, and re-routed across requests.
+- **SSE event replay** or stream-recovery guarantees requiring stored history/event IDs.
+- **Per-client MCP session context** that cannot be externalized into request payloads or shared backends.
 
-Trong các trường hợp này, hãy đánh giá **stateful Streamable HTTP**, hoặc thiết kế cơ chế lưu trạng thái/sự kiện bên ngoài với định tuyến và handler đã được SDK hỗ trợ. Không nên gắn nhãn stateless cho một ứng dụng vẫn phụ thuộc vào map **sessionId → connection** trong bộ nhớ mỗi instance.
+In those cases, evaluate **stateful Streamable HTTP**, or design external state/event storage with SDK-supported routing and handlers. Never label an application “stateless” if it still depends on an in-memory **sessionId → connection** map inside each instance.
 
-### 14.1. Một quyết định triển khai cụ thể
+### 14.1. A Concrete Deployment Decision
 
-Hệ thống quản lý kho có hai yêu cầu:
+An inventory system has two requirements:
 
-**Yêu cầu A:** nhân viên hỏi số lượng tồn kho theo SKU và kho. Mỗi request trả kết quả sau vài trăm mili giây. Không cần cập nhật chủ động.
+**Requirement A:** staff query stock quantities by SKU and warehouse. Each request responds within a few hundred milliseconds. Proactive push updates are unnecessary.
 
-**Lựa chọn:** MCP Server stateless với tools/list/tools/call, xác thực từng request và backend dùng chung là lựa chọn phù hợp.
+**Choice:** a stateless MCP Server with tools/list/tools/call, per-request authentication, and a shared backend is a good fit.
 
-**Yêu cầu B:** khi bất kỳ kho nào đổi số lượng, tất cả client đã đăng ký phải nhận thông báo ngay mà không hỏi lại.
+**Requirement B:** whenever any warehouse's quantity changes, all subscribed clients must be notified immediately without polling.
 
-**Lựa chọn:** cần kiến trúc subscription/event streaming hoàn chỉnh. Nếu Spring AI/MCP SDK stateless hiện tại không cung cấp đường gửi notification tương ứng, phải chuyển chế độ hỗ trợ hoặc dùng kênh sự kiện bên ngoài được thiết kế riêng. Không công bố **resources.subscribe** cho đến khi có triển khai thực.
+**Choice:** requires a full subscription/event-streaming architecture. If the current Spring AI/MCP SDK stateless mode lacks the corresponding notification path, switch to a supported mode or use a dedicated external event channel. Never advertise **resources.subscribe** until a real implementation exists.
 
-Hai yêu cầu có thể tách thành hai dịch vụ: một MCP Server stateless cho truy vấn đồng bộ và một thành phần notification có state phù hợp. Đó là lựa chọn kiến trúc tùy yêu cầu, không phải yêu cầu bắt buộc của MCP.
+The two requirements can be split into two services: one stateless MCP Server for synchronous queries and a properly stateful notification component. That is an architectural choice driven by requirements, not an MCP mandate.
 
-## 15. Thực hành: triển khai server tồn kho stateless
+## 15. Lab: Implementing a Stateless Inventory Server
 
-Xây dựng một bản **inventory-mcp** dùng Spring AI MCP Server qua Streamable HTTP, gồm hai tool:
+Build an **inventory-mcp** service using Spring AI MCP Server over Streamable HTTP with two tools:
 
-- **get_stock(sku, warehouseCode)**: tra cứu tồn kho, chỉ đọc.
-- **check_reorder(sku, warehouseCode)**: trả cờ cần nhập thêm hàng dựa trên tồn kho và ngưỡng tại backend, cũng chỉ đọc.
+- **get_stock(sku, warehouseCode)**: read-only stock lookup.
+- **check_reorder(sku, warehouseCode)**: returns a flag indicating whether restocking is needed based on backend stock and thresholds, also read-only.
 
-Chỉ công bố **tools**. Không cần resource subscription, prompt change notification hay sampling. Triển khai hai instance sau một load balancer, cùng trỏ đến một dịch vụ kho giả lập hoặc nguồn dữ liệu dùng chung.
+Advertise only **tools**. No resource subscriptions, prompt change notifications, or sampling are required. Deploy two instances behind a load balancer pointing to a simulated inventory service or shared data source.
 
-### Yêu cầu nghiệm thu
+### Acceptance Requirements
 
-1. Chứng minh initialize phản hồi đúng **serverInfo**, **protocolVersion** và **tools** capability.
-2. Xác minh server được cấu hình stateless thực tế: không cấp **Mcp-Session-Id** trong response, nếu đó là hành vi của mode đã chọn.
-3. Gửi tools/list và tools/call qua hai instance khác nhau mà không phụ thuộc một phiên lưu cục bộ.
-4. Thêm test thiếu token, token sai và người dùng không có quyền xem một kho.
-5. Thêm test SKU không tồn tại, sai schema và backend timeout.
-6. Chứng minh host không cố dùng **resources/subscribe** hay **tools.listChanged** khi server chưa công bố.
-7. Bổ sung một tool ghi dữ liệu **reserve_stock** trong môi trường thử nghiệm và thiết kế idempotency trước khi cho retry.
-8. Tích hợp vào ChatClient để mô hình có thể giải thích kết quả stock, nhưng kiểm tra trực tiếp MCP ở lớp thấp hơn để xác nhận giao thức.
+1. Prove `initialize` responds with accurate **serverInfo**, **protocolVersion**, and **tools** capability.
+2. Verify the server is genuinely configured stateless: no **Mcp-Session-Id** is issued in responses, if that matches the selected mode's behavior.
+3. Send tools/list and tools/call across two different instances without relying on local in-instance sessions.
+4. Add tests for missing token, invalid token, and users lacking permission to view a warehouse.
+5. Add tests for non-existent SKUs, invalid schemas, and backend timeouts.
+6. Prove the host does not attempt **resources/subscribe** or **tools.listChanged** when unadvertised by the server.
+7. Add a write tool **reserve_stock** in a test environment and design idempotency before enabling retries.
+8. Integrate into ChatClient so the model can explain stock results, while testing MCP directly at the lower layer to confirm protocol compliance.
 
-### Gợi ý kiểm tra thiết kế
+### Design Check Hints
 
 ~~~text
-Câu hỏi thiết kế                               | Dấu hiệu đạt
------------------------------------------------+-------------------------------------
-Server có cần nhớ request trước không?         | Không, với hai tool chỉ đọc
-Mỗi POST có xác thực không?                     | Có
-Server tự cấp Mcp-Session-Id không?             | Không ở mode stateless ví dụ
-tools/list của các instance có đồng nhất không?| Có
-Server có công bố subscribe/listChanged không? | Không nếu chưa có cơ chế tương ứng
-Tool có kiểm tra quyền theo kho không?          | Có tại lớp đáng tin
-Timeout có được xử lý an toàn không?            | Có
-Tool ghi dữ liệu có idempotency không?          | Có trước khi retry
+Design question                                  | Pass indicator
+-------------------------------------------------+-------------------------------------
+Does server need to remember prior requests?     | No, for the two read-only tools
+Is every POST authenticated?                     | Yes
+Does server issue Mcp-Session-Id?                | No, in the stateless example mode
+Are tools/list identical across instances?       | Yes
+Does server advertise subscribe/listChanged?     | No, if lacking backing mechanism
+Does tool check per-warehouse permissions?       | Yes, at a trusted layer
+Are timeouts handled safely?                     | Yes
+Do write tools enforce idempotency?              | Yes, before any retry
 ~~~
 
-Bản thử nghiệm đạt khi có thể di chuyển request giữa các instance mà vẫn giữ nguyên hợp đồng và quyền. Việc chuyển transport hoặc mode không được làm thay đổi sự thật nghiệp vụ hay cho phép vượt qua kiểm soát phân quyền.
+The lab passes when requests can move freely across instances while preserving the exact contract and permissions. Switching transports or modes must never alter business truth or allow bypassing authorization controls.
 
-## 16. Những nguyên tắc cần ghi nhớ
+## 16. Principles to Remember
 
-1. **Stateless MCP Server** không giữ phiên MCP dài hạn trên từng instance; tool vẫn có thể đọc/ghi state nghiệp vụ qua các hệ thống lưu trữ thích hợp.
-2. **Initialize và capability negotiation vẫn quan trọng**. Đừng bỏ bước khởi tạo chỉ vì không có session ID.
-3. **Streamable HTTP có thể trả JSON hoặc SSE cho một request**, nhưng response SSE không tự đồng nghĩa có subscription, GET SSE hoặc replay event.
-4. **tools/list, tools/call, resources/read, prompts/get** thường phù hợp với xử lý theo request; khả năng cụ thể vẫn tùy SDK, handler và quyền.
-5. **resources.subscribe, listChanged notifications, sampling/elicitation/roots chiều server → client và SSE resume** cần kiểm tra cẩn thận; nhiều triển khai stateless đơn giản không có những tính năng này.
-6. **Chỉ công bố capability và subfeature có handler thực sự**; host chỉ gọi tính năng đã được phép và có đường truyền tương thích.
-7. **Mỗi HTTP request cần xác thực và phân quyền**, nhất là khi không dùng session MCP.
-8. **Scale-out chỉ an toàn khi contract đồng nhất và không phụ thuộc RAM của instance**; backend, auth, timeout và observability vẫn phải được thiết kế.
-9. **Stateless không bảo đảm exactly-once**: tool có tác dụng phụ cần transaction, audit và idempotency khi retry.
-10. **Kiểm thử response headers, capability JSON, request qua nhiều instance và negative cases** trước khi đưa server vào hoạt động.
+1. **A stateless MCP Server** keeps no long-lived per-instance MCP sessions; tools can still read/write business state via proper storage systems.
+2. **Initialize and capability negotiation still matter.** Do not skip initialization simply because there is no session ID.
+3. **Streamable HTTP may return JSON or SSE for a request**, yet an SSE response does not automatically grant subscriptions, GET SSE, or event replay.
+4. **tools/list, tools/call, resources/read, and prompts/get** typically suit per-request handling; exact support still depends on SDK, handlers, and permissions.
+5. **resources.subscribe, listChanged notifications, server → client sampling/elicitation/roots, and SSE resume** must be checked carefully; many simple stateless implementations lack them.
+6. **Advertise only capabilities and subfeatures backed by real handlers**; the host must invoke only permitted features with compatible transport paths.
+7. **Every HTTP request needs authentication and authorization**, especially without MCP sessions.
+8. **Scale-out is safe only when contracts are uniform and independent of instance RAM**; backends, auth, timeouts, and observability still require careful design.
+9. **Stateless does not guarantee exactly-once**: side-effecting tools need transactions, auditing, and idempotency when retried.
+10. **Test response headers, capability JSON, multi-instance requests, and negative cases** before putting the server into production.
 
-Khi áp dụng đúng, chế độ stateless giúp một **SPRING_AI_MCP** HTTP Server cung cấp các công cụ, tài nguyên và prompt cần thiết cho ChatClient qua hợp đồng thống nhất, đồng thời tránh hứa hẹn những tính năng chủ động hoặc dài hạn mà transport/runtime chưa thực sự triển khai.
+When applied properly, stateless mode lets a **SPRING_AI_MCP** HTTP Server deliver the tools, resources, and prompts ChatClient needs via a unified contract while avoiding promising proactive or long-lived features that the transport/runtime does not actually implement.

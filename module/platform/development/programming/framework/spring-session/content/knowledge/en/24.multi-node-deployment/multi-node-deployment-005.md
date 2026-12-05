@@ -1,35 +1,35 @@
-# Redis Sentinel, Redis Cluster và lựa chọn theo yêu cầu kho
+# Redis Sentinel, Redis Cluster, and Choosing Based on Store Requirements
 
-Khi nhiều instance Spring Session cùng lưu session vào Redis, Redis trở thành một thành phần hạ tầng quan trọng của đường xử lý request. Nếu Redis ngừng phục vụ, đổi primary, phân vùng mạng hoặc hết dung lượng, người dùng có thể không đọc hoặc lưu được session dù các instance Spring vẫn khỏe. Vì vậy, lựa chọn topology Redis phải dựa trên yêu cầu về tính sẵn sàng, dung lượng, thông lượng, thời gian phục hồi, khả năng mất dữ liệu chấp nhận được và cách Spring Session sử dụng key/notification.
+When multiple Spring Session instances store sessions in Redis, Redis becomes a critical infrastructure component on the request processing path. If Redis stops serving requests, switches primary, experiences a network partition, or runs out of capacity, users may be unable to read or save sessions even while all Spring instances remain healthy. Therefore, choosing a Redis topology must be based on requirements for availability, capacity, throughput, recovery time, acceptable data loss, and how Spring Session uses keys and notifications.
 
-Redis Sentinel và Redis Cluster giải quyết hai nhóm nhu cầu khác nhau. Sentinel giám sát một primary cùng các replica và điều phối failover để tăng tính sẵn sàng cho một Redis dataset không phân mảnh. Redis Cluster phân chia keyspace thành nhiều slot trên nhiều primary, đồng thời hỗ trợ replica/failover cho từng shard. Cluster cung cấp sharding ngang; Sentinel không cung cấp sharding. Không có lựa chọn nào tự bảo đảm mọi lần ghi session đều được lưu bền vững hoặc mọi request đang chạy đều không bị gián đoạn khi failover.
+Redis Sentinel and Redis Cluster address two different sets of needs. Sentinel monitors a single primary alongside its replicas and coordinates failover to increase availability for an unsharded Redis dataset. Redis Cluster partitions the keyspace into multiple slots across multiple primaries while also supporting replicas/failover for each shard. Cluster provides horizontal sharding; Sentinel does not provide sharding. Neither option automatically guarantees that every session write is durably persisted or that in-flight requests suffer zero disruption during failover.
 
-Trong `SPRING_SESSION`, repository Redis của Spring Session dùng Spring Data Redis để đọc/ghi session và các key liên quan. Ứng dụng phải cấu hình connection factory phù hợp, thống nhất namespace và serializer giữa các instance, kiểm thử expiration events và xử lý lỗi datastore như một lỗi hạ tầng riêng. Bài học này giúp chọn Sentinel, Cluster hoặc dịch vụ Redis được quản lý theo yêu cầu thực tế.
+In `SPRING_SESSION`, Spring Session's Redis repository uses Spring Data Redis to read and write sessions and related keys. The application must configure an appropriate connection factory, align namespaces and serializers across instances, test expiration events, and treat datastore errors as a distinct infrastructure failure. This lesson helps you choose Sentinel, Cluster, or a managed Redis service based on real operational requirements.
 
-## 1. Phân biệt Sentinel và Cluster
+## 1. Distinguishing Sentinel and Cluster
 
-| Tiêu chí | Redis Sentinel | Redis Cluster |
+| Criterion | Redis Sentinel | Redis Cluster |
 |---|---|---|
-| Mục tiêu chính | High availability cho một Redis primary và các replica | Sharding keyspace và high availability theo shard |
-| Phân phối dữ liệu | Một dataset logic trên primary; replica sao chép dữ liệu | Key được phân vào 16.384 hash slot trên nhiều primary |
-| Ghi dữ liệu | Client ghi vào primary hiện tại | Client định tuyến lệnh tới primary sở hữu slot của key |
-| Failover | Sentinel bầu/chọn replica để thăng cấp thành primary | Replica của shard có thể được thăng cấp khi primary shard lỗi |
-| Mở rộng dung lượng ghi | Chủ yếu tăng tài nguyên của một primary; replica không chia tải ghi | Thêm shard/primary để tăng dung lượng và phân phối tải |
-| Multi-key operation | Có thể thực hiện trên một Redis dataset theo giới hạn Redis thường | Các key trong một multi-key command/script thường phải cùng hash slot |
-| Client | Phải hiểu Sentinel để tìm primary mới | Phải hiểu cluster topology và xử lý `MOVED`/`ASK` redirect |
-| Độ phức tạp vận hành | Thấp hơn Cluster, nhưng vẫn cần quorum, replica và client reconnect | Cao hơn do slot, shard, topology, rebalancing và giới hạn cross-slot |
+| Primary goal | High availability for one Redis primary and its replicas | Keyspace sharding and per-shard high availability |
+| Data distribution | One logical dataset on the primary; replicas copy data | Keys distributed into 16,384 hash slots across multiple primaries |
+| Writes | Clients write to the current primary | Clients route commands to the primary owning the key's slot |
+| Failover | Sentinel elects/selects a replica to promote to primary | A shard's replica can be promoted when the shard primary fails |
+| Scaling write capacity | Mainly scaling up resources on one primary; replicas do not share write load | Add shards/primaries to increase capacity and distribute load |
+| Multi-key operations | Supported across one Redis dataset within standard Redis rules | Keys in a multi-key command/script generally must share the same hash slot |
+| Client | Must understand Sentinel to discover the new primary | Must understand cluster topology and handle `MOVED`/`ASK` redirects |
+| Operational complexity | Lower than Cluster, though still requires quorum, replicas, and client reconnects | Higher due to slots, shards, topology, rebalancing, and cross-slot constraints |
 
-Sentinel và Cluster đều có thể dùng replica và failover, nhưng chúng không thể thay thế nhau. Không thể bật Sentinel rồi mong dữ liệu tự được chia trên nhiều primary. Cũng không nên cấu hình Sentinel endpoints trong client cluster hoặc ngược lại.
+Both Sentinel and Cluster can use replicas and failover, yet they are not interchangeable. You cannot enable Sentinel and expect data to automatically shard across multiple primaries. Nor should you configure Sentinel endpoints in a cluster client or vice versa.
 
-## 2. Redis Sentinel hoạt động như thế nào?
+## 2. How Does Redis Sentinel Work?
 
-Một triển khai Sentinel thường có:
+A Sentinel deployment typically includes:
 
-- Một Redis primary nhận lệnh ghi.
-- Một hoặc nhiều Redis replica sao chép dữ liệu từ primary.
-- Nhiều tiến trình Sentinel giám sát primary/replica, trao đổi trạng thái và điều phối failover.
+- One Redis primary accepting write commands.
+- One or more Redis replicas replicating data from the primary.
+- Multiple Sentinel processes monitoring the primary/replicas, exchanging state, and coordinating failover.
 
-Ứng dụng kết nối tới các Sentinel node và hỏi primary hiện tại có tên logic, ví dụ `mymaster`. Khi primary bị coi là không khả dụng, Sentinel phối hợp theo quorum và majority để xác định failover, chọn một replica đủ điều kiện và quảng bá primary mới. Client có hỗ trợ Sentinel phát hiện thay đổi và kết nối lại tới primary mới.
+The application connects to Sentinel nodes and asks for the current primary by logical name, such as `mymaster`. When the primary is deemed unavailable, Sentinel coordinates using quorum and majority to confirm failover, pick an eligible replica, and promote the new primary. Sentinel-aware clients detect the change and reconnect to the new primary.
 
 ```mermaid
 flowchart TD
@@ -37,39 +37,39 @@ flowchart TD
     Sentinel --> Primary[Redis primary]
     Primary --> Replica1[Redis replica 1]
     Primary --> Replica2[Redis replica 2]
-    Primary -. primary lỗi .-> Failover[Sentinel phối hợp failover]
+    Primary -. primary fails .-> Failover[Sentinel coordinates failover]
     Failover --> Replica1
-    Replica1 --> NewPrimary[Primary mới]
+    Replica1 --> NewPrimary[New primary]
     App -. rediscover master .-> Sentinel
     App --> NewPrimary
 ```
 
-Sentinel không nằm trên đường chuyển tiếp mọi lệnh Redis. Nó cung cấp thông tin topology và điều phối failover; ứng dụng sau đó kết nối trực tiếp tới Redis primary/replica theo cấu hình client.
+Sentinel does not sit in the forwarding path of every Redis command. It provides topology discovery and coordinates failover; the application then connects directly to the Redis primary/replicas according to client configuration.
 
-### 2.1. Quorum và số lượng Sentinel
+### 2.1. Quorum and Sentinel Count
 
-Sentinel cần đủ tiến trình để phân biệt primary thực sự lỗi với lỗi kết nối cục bộ. Một Sentinel có thể tự đánh dấu trạng thái subjectively down (SDOWN); để xác nhận objectively down (ODOWN), cần số phiếu đạt quorum được cấu hình. Việc thực hiện failover còn phụ thuộc majority của các Sentinel được biết và khả năng bầu leader.
+Sentinel needs enough processes to distinguish a real primary failure from a local connectivity glitch. A single Sentinel can mark a node as subjectively down (SDOWN); confirming objectively down (ODOWN) requires votes meeting the configured quorum. Executing a failover also depends on a majority of known Sentinels and leader election.
 
-Trong production, thường triển khai ít nhất ba Sentinel ở các failure domain khác nhau để tránh một máy hoặc một zone duy nhất quyết định toàn bộ hệ thống. Quorum không phải số replica; đó là số Sentinel cần đồng thuận cho đánh giá down. Cấu hình quorum quá thấp có thể gây failover giả; quá cao có thể khiến failover không xảy ra khi một phần Sentinel mất kết nối.
+In production, at least three Sentinels are usually deployed across separate failure domains so a single host or zone cannot decide the entire system's fate. Quorum is not the replica count; it is the number of Sentinels that must agree on the down state. Setting quorum too low can trigger false failovers; setting it too high can prevent failover when some Sentinels lose connectivity.
 
-### 2.2. Replica và nguy cơ mất lần ghi gần nhất
+### 2.2. Replicas and Risk of Losing the Most Recent Writes
 
-Redis replication thông thường là bất đồng bộ. Primary có thể xác nhận một lệnh ghi trước khi replica nhận và áp dụng lệnh đó. Nếu primary hỏng ngay sau khi xác nhận, replica được thăng cấp có thể thiếu một số lần ghi gần nhất.
+Standard Redis replication is asynchronous. The primary can acknowledge a write before replicas receive and apply that command. If the primary fails right after acknowledging, the promoted replica may be missing some of the most recent writes.
 
-Với session store, hệ quả có thể là:
+For a session store, the consequences can include:
 
-- Session mới vừa tạo không còn sau failover.
-- Thuộc tính vừa cập nhật quay về giá trị trước đó.
-- Session vừa bị xóa có thể xuất hiện lại nếu replica chưa nhận thao tác xóa.
-- TTL hoặc metadata của một số key có thể khác trạng thái client vừa quan sát.
+- A newly created session disappears after failover.
+- A recently updated attribute reverts to its previous value.
+- A recently deleted session reappears if the replica had not yet received the deletion.
+- TTL or metadata on some keys differs from what the client just observed.
 
-Không coi Sentinel là cơ chế đồng bộ ghi tuyệt đối. `WAIT` hoặc các cấu hình durability có thể cải thiện một số thuộc tính xác nhận replication, nhưng không biến Redis replication thành transaction bền vững tuyệt đối và cần được đánh giá theo topology/client. Session nên được xem là trạng thái xác thực tạm thời; dữ liệu nghiệp vụ quan trọng phải nằm ở kho có durability phù hợp.
+Do not treat Sentinel as synchronous write durability. `WAIT` or durability settings can improve certain replication acknowledgment properties, but they do not turn Redis replication into strictly durable transactions and must be evaluated against your topology and client. Sessions should be viewed as temporary authentication state; critical business data must live in a store with appropriate durability.
 
-## 3. Redis Cluster hoạt động như thế nào?
+## 3. How Does Redis Cluster Work?
 
-Redis Cluster chia keyspace thành 16.384 hash slot. Mỗi key được ánh xạ tới một slot bằng CRC16; các primary node sở hữu những dải slot khác nhau. Mỗi primary có thể có một hoặc nhiều replica để hỗ trợ failover.
+Redis Cluster divides the keyspace into 16,384 hash slots. Each key maps to a slot via CRC16; different primary nodes own different slot ranges. Each primary can have one or more replicas for failover.
 
-Ví dụ một cluster ba primary:
+Example of a three-primary cluster:
 
 ```mermaid
 flowchart TB
@@ -82,34 +82,34 @@ flowchart TB
     P3 --> R3[Replica C]
 ```
 
-Các dải slot trong sơ đồ chỉ minh họa cách chia; phân bổ thật có thể khác. Client cluster-aware có thể nhận redirect `MOVED` khi slot thuộc node khác và `ASK` trong quá trình slot migration. Lettuce/Spring Data Redis quản lý topology và redirect theo cấu hình client.
+The slot ranges in the diagram only illustrate partitioning; actual allocation can differ. A cluster-aware client can receive `MOVED` redirects when a slot belongs to another node and `ASK` redirects during slot migration. Lettuce/Spring Data Redis manages topology and redirects according to client configuration.
 
-### 3.1. Sharding và failover
+### 3.1. Sharding and Failover
 
-Cluster phân phối key trên nhiều primary, nên có thể mở rộng dung lượng và throughput ghi bằng cách thêm shard. Khi một primary không khả dụng, replica phù hợp có thể được bầu lên làm primary mới cho các slot của shard đó.
+Cluster distributes keys across multiple primaries, allowing capacity and write throughput to scale by adding shards. When a primary becomes unavailable, an eligible replica can be elected as the new primary for that shard's slots.
 
-Failover của Cluster không có nghĩa toàn bộ cluster luôn phục vụ mọi lệnh trong mọi tình huống. Nếu một shard mất primary và không có replica đủ điều kiện, các slot thuộc shard đó có thể không khả dụng. Cluster cần đa số master có thể giao tiếp để duy trì trạng thái topology nhất quán theo điều kiện của Redis Cluster.
+Cluster failover does not mean the entire cluster serves all commands in every scenario. If a shard loses its primary and has no eligible replica, slots belonging to that shard can become unavailable. The cluster requires a majority of masters able to communicate to maintain consistent topology state under Redis Cluster rules.
 
-Trong production, không nên triển khai cluster chỉ với một primary hoặc bỏ replica rồi kỳ vọng high availability. Mô hình thường gặp là ít nhất ba primary trên các failure domain phù hợp, mỗi primary có replica ở node/zone khác. Số lượng và bố trí cụ thể phụ thuộc tải, cloud topology và SLA.
+In production, do not deploy a cluster with only one primary or omit replicas and expect high availability. A common layout is at least three primaries across suitable failure domains, each with a replica on another node/zone. Exact counts and placement depend on load, cloud topology, and SLAs.
 
-### 3.2. Multi-key và hash slot
+### 3.2. Multi-Key Operations and Hash Slots
 
-Redis Cluster yêu cầu các key của một số lệnh nhiều key, transaction hoặc Lua script phải nằm cùng hash slot. Nếu không, server trả lỗi `CROSSSLOT`. Redis hỗ trợ hash tag: phần nằm trong cặp `{...}` được dùng để tính slot, giúp các key liên quan có thể cùng slot.
+Redis Cluster requires keys in certain multi-key commands, transactions, or Lua scripts to reside in the same hash slot. Otherwise, the server returns a `CROSSSLOT` error. Redis supports hash tags: the substring inside `{...}` is hashed to compute the slot, allowing related keys to share a slot.
 
-Ví dụ:
+Example:
 
 ```text
 cart:{user-42}:items
 cart:{user-42}:metadata
 ```
 
-Hai key trên dùng cùng hash tag `user-42`, vì vậy được ánh xạ tới cùng slot. Hash tag hữu ích khi thiết kế keyspace riêng của ứng dụng. Không nên tự đổi key format nội bộ Spring Session hoặc ép mọi session vào một hash tag toàn cục nếu chưa hiểu repository; điều đó có thể dồn toàn bộ tải vào một shard và triệt tiêu lợi ích sharding.
+These two keys share the hash tag `user-42`, so both map to the same slot. Hash tags are useful when designing your application's own keyspace. Do not modify Spring Session's internal key format yourself or force every session into one global hash tag without understanding the repository; doing so can concentrate all load onto a single shard and negate sharding benefits.
 
-Spring Session có thể dùng nhiều key liên quan cho session, expiration và index. Mức độ tương thích Cluster phụ thuộc phiên bản Spring Session, repository, các thao tác Redis thực tế và cách key được tạo. Cần kiểm thử đúng phiên bản với cluster thật, đặc biệt các thao tác save, delete, expiration, principal index và event subscription. Không suy luận rằng mọi custom multi-key command sẽ hoạt động trên Cluster chỉ vì lệnh đọc/ghi một key thành công.
+Spring Session may use multiple related keys for sessions, expiration, and indexes. Cluster compatibility depends on the Spring Session version, repository implementation, actual Redis operations, and key generation. Test your exact version against a real cluster, especially save, delete, expiration, principal index, and event subscription operations. Do not assume custom multi-key commands work on Cluster merely because single-key reads and writes succeed.
 
-## 4. Cấu hình Spring Data Redis với Sentinel
+## 4. Configuring Spring Data Redis with Sentinel
 
-Spring Session sử dụng `RedisConnectionFactory` do Spring Data Redis cung cấp. Với Lettuce, có thể cấu hình Sentinel bằng Java:
+Spring Session uses the `RedisConnectionFactory` provided by Spring Data Redis. With Lettuce, Sentinel can be configured in Java:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -135,9 +135,9 @@ public class RedisSentinelConnectionConfiguration {
 }
 ```
 
-Tên master phải khớp với cấu hình Sentinel. Danh sách Sentinel cần có nhiều địa chỉ có thể truy cập từ mọi instance Spring. Nếu Redis/Sentinel yêu cầu username, password hoặc TLS, cấu hình credentials và SSL theo Spring Data Redis/Lettuce version đang dùng; không ghi secret vào source control.
+The master name must match the Sentinel configuration. The Sentinel list should include multiple addresses reachable from every Spring instance. If Redis/Sentinel requires username, password, or TLS, configure credentials and SSL according to your Spring Data Redis/Lettuce version; never commit secrets to source control.
 
-Với Spring Boot, có thể cấu hình bằng properties thay vì tự tạo factory. Ví dụ dạng phổ biến ở các phiên bản Boot mới:
+With Spring Boot, you can configure via properties instead of manually creating the factory. Common format in newer Boot versions:
 
 ```yaml
 spring:
@@ -151,11 +151,11 @@ spring:
           - sentinel-3.internal:26379
 ```
 
-Tên prefix cấu hình thay đổi theo phiên bản Spring Boot; một số bản cũ dùng `spring.redis.*`. Kiểm tra metadata cấu hình của đúng phiên bản dự án. Không khai báo đồng thời Sentinel và Cluster properties với kỳ vọng Spring Boot tự kết hợp hai topology.
+Configuration prefixes vary by Spring Boot version; older releases use `spring.redis.*`. Check the configuration metadata for your exact project version. Do not declare both Sentinel and Cluster properties expecting Spring Boot to combine the two topologies.
 
-### 4.1. Bật Spring Session trên Sentinel
+### 4.1. Enabling Spring Session on Sentinel
 
-Với ứng dụng Servlet, cấu hình Redis HTTP session dùng cùng `RedisConnectionFactory`:
+For Servlet applications, Redis HTTP session configuration uses the same `RedisConnectionFactory`:
 
 ```java
 @Configuration
@@ -166,13 +166,13 @@ public class SessionConfiguration {
 }
 ```
 
-Với WebFlux, dùng cấu hình Redis WebSession tương ứng, chẳng hạn `@EnableRedisWebSession`, cùng reactive connection factory được hỗ trợ. Không trộn Servlet `HttpSession` repository với WebFlux `WebSession` chỉ bằng cách thay connection factory.
+For WebFlux, use the corresponding Redis WebSession configuration, such as `@EnableRedisWebSession`, with a supported reactive connection factory. Do not mix Servlet `HttpSession` repositories with WebFlux `WebSession` just by swapping connection factories.
 
-Tất cả instance của cùng ứng dụng phải dùng cùng namespace, serializer, session timeout và Sentinel master name. Nếu một node kết nối tới Redis khác hoặc dùng namespace khác, session có thể biến mất khi load balancer chuyển request sang node đó.
+All instances of the same application must use the same namespace, serializer, session timeout, and Sentinel master name. If one node connects to a different Redis instance or uses a different namespace, sessions may appear to vanish when the load balancer routes requests to that node.
 
-## 5. Cấu hình Spring Data Redis với Cluster
+## 5. Configuring Spring Data Redis with Cluster
 
-Với Lettuce, có thể cung cấp danh sách seed nodes cho `RedisClusterConfiguration`:
+With Lettuce, you can supply a list of seed nodes to `RedisClusterConfiguration`:
 
 ```java
 import java.util.List;
@@ -198,9 +198,9 @@ public class RedisClusterConnectionConfiguration {
 }
 ```
 
-Seed nodes chỉ giúp client khám phá topology; chúng không nhất thiết là toàn bộ node của cluster. Client cần truy cập được các địa chỉ node mà cluster quảng bá. Nếu firewall hoặc NAT làm client không kết nối được địa chỉ quảng bá, kết nối ban đầu có thể thành công nhưng lệnh tới slot khác thất bại.
+Seed nodes only help the client discover the topology; they are not necessarily every node in the cluster. The client must be able to reach the node addresses advertised by the cluster. If a firewall or NAT prevents the client from reaching advertised addresses, the initial connection may succeed while commands for other slots fail.
 
-Với Spring Boot, cấu hình phổ biến:
+With Spring Boot, a common configuration is:
 
 ```yaml
 spring:
@@ -214,281 +214,281 @@ spring:
         max-redirects: 5
 ```
 
-Hãy kiểm tra prefix theo Spring Boot version. Cần cấu hình password/ACL và TLS phù hợp cho mọi node, không chỉ seed node.
+Check the prefix for your Spring Boot version. Configure appropriate passwords/ACLs and TLS across all nodes, not just seed nodes.
 
-### 5.1. Kết hợp với Spring Session
+### 5.1. Integrating with Spring Session
 
-Spring Session tiếp tục dùng Redis repository và namespace đã chọn. Repository không cần biết ứng dụng có ba hay sáu primary; Spring Data Redis/Lettuce cluster client định tuyến theo key slot.
+Spring Session continues using the chosen Redis repository and namespace. The repository does not need to know whether the application has three or six primaries; the Spring Data Redis/Lettuce cluster client routes commands by key slot.
 
-Tuy nhiên, cần xác minh các thao tác repository thực tế tương thích cluster. Đặc biệt kiểm thử:
+However, verify actual repository operations are cluster-compatible. Specifically test:
 
-- Tạo session và ghi nhiều attributes.
-- Đọc session trên request sau và từ instance khác.
-- Cập nhật hoặc xóa attribute.
-- Invalidate session.
-- Hết hạn key và dọn key phụ.
-- Principal index nếu dùng indexed repository.
-- Keyspace notifications và `SessionExpiredEvent` nếu ứng dụng phụ thuộc event.
+- Creating a session and writing multiple attributes.
+- Reading the session on a subsequent request and from another instance.
+- Updating or removing attributes.
+- Invalidating a session.
+- Key expiration and auxiliary key cleanup.
+- Principal index if using an indexed repository.
+- Keyspace notifications and `SessionExpiredEvent` if the application relies on events.
 
-Nếu custom repository hoặc custom Redis script thực hiện multi-key operation, bảo đảm các key liên quan cùng slot hoặc thiết kế lại thao tác. Khi gặp `CROSSSLOT`, không xử lý bằng cách retry vô hạn; phải sửa key placement hoặc command design.
+If a custom repository or custom Redis script runs multi-key operations, ensure related keys share a slot or redesign the operation. When encountering `CROSSSLOT`, do not handle it with infinite retries; fix key placement or command design.
 
-## 6. Sentinel hay Cluster cho Spring Session?
+## 6. Sentinel or Cluster for Spring Session?
 
-Lựa chọn phụ thuộc loại vấn đề cần giải quyết:
+The choice depends on the problem you need to solve:
 
-### 6.1. Chọn Sentinel khi cần HA cho một dataset vừa phải
+### 6.1. Choose Sentinel When You Need HA for a Moderate Dataset
 
-Sentinel phù hợp khi:
+Sentinel fits when:
 
-- Dung lượng session và throughput của một primary vẫn đủ.
-- Yêu cầu chính là tự động phát hiện primary lỗi và failover.
-- Muốn giữ mô hình keyspace Redis thông thường, ít ràng buộc cross-slot.
-- Hệ thống chưa cần sharding ngang.
-- Đội vận hành muốn topology đơn giản hơn Cluster.
+- Session volume and throughput fit comfortably on a single primary.
+- The main requirement is automatic primary failure detection and failover.
+- You want to keep the standard Redis keyspace model with minimal cross-slot constraints.
+- The system does not yet need horizontal sharding.
+- Operations prefers a simpler topology than Cluster.
 
-Sentinel không làm tăng dung lượng ghi bằng cách chia key sang nhiều primary. Replica chủ yếu phục vụ failover và có thể dùng cho một số read workload nếu ứng dụng chấp nhận eventual consistency; không nên đọc session từ replica lag nếu cần dữ liệu mới nhất ngay sau save.
+Sentinel does not increase write capacity by splitting keys across multiple primaries. Replicas primarily serve failover and may serve some read workloads if eventual consistency is acceptable; avoid reading sessions from a lagging replica when read-after-write freshness is required right after saving.
 
-### 6.2. Chọn Cluster khi cần sharding và tăng dung lượng
+### 6.2. Choose Cluster When You Need Sharding and Higher Capacity
 
-Cluster phù hợp khi:
+Cluster fits when:
 
-- Dataset hoặc throughput vượt khả năng hợp lý của một primary.
-- Cần phân phối keyspace và tải ghi trên nhiều primary.
-- Đội vận hành có thể quản lý slot, rebalancing, replica và cluster-aware clients.
-- Repository và mọi custom command đã được kiểm thử với ràng buộc multi-key/slot.
-- Có chiến lược quan sát key distribution, hot slots và failover từng shard.
+- Dataset size or throughput exceeds what one primary can reasonably handle.
+- You need to distribute keyspace and write load across multiple primaries.
+- Operations can manage slots, rebalancing, replicas, and cluster-aware clients.
+- The repository and all custom commands have been tested against multi-key/slot constraints.
+- You have monitoring for key distribution, hot slots, and per-shard failover.
 
-Cluster có chi phí vận hành cao hơn và không phải lúc nào cũng nhanh hơn cho một workload session nhỏ. Nếu chỉ cần failover cho một dataset vừa phải, Sentinel hoặc managed Redis HA có thể phù hợp hơn.
+Cluster carries higher operational cost and is not always faster for a small session workload. If you only need failover for a moderate dataset, Sentinel or managed Redis HA may be a better fit.
 
-### 6.3. Dịch vụ Redis được quản lý
+### 6.3. Managed Redis Services
 
-Một số cloud provider cung cấp endpoint primary/replica, Sentinel-compatible endpoint hoặc Redis Cluster-compatible endpoint với failover do dịch vụ điều phối. Khi dùng managed service, cần xác minh:
+Some cloud providers offer primary/replica endpoints, Sentinel-compatible endpoints, or Redis Cluster-compatible endpoints with provider-managed failover. When using a managed service, verify:
 
-- Endpoint có hỗ trợ giao thức Sentinel hay yêu cầu endpoint cấu hình riêng.
-- Endpoint cluster có quảng bá địa chỉ node mà ứng dụng truy cập được không.
-- ACL, TLS, subnet, security group và DNS failover hoạt động ra sao.
-- Keyspace notifications có được phép bật và có áp dụng trên mọi primary không.
-- Dịch vụ có giới hạn lệnh, connection, Pub/Sub hoặc script nào không.
-- SLA, backup, persistence và cơ chế phục hồi dữ liệu.
+- Whether the endpoint speaks the Sentinel protocol or requires a provider-specific endpoint configuration.
+- Whether a cluster endpoint advertises node addresses reachable from your application.
+- How ACLs, TLS, subnets, security groups, and DNS failover operate.
+- Whether keyspace notifications are permitted and enabled across all primaries.
+- Whether the service imposes command, connection, Pub/Sub, or script restrictions.
+- SLAs, backups, persistence, and data recovery mechanisms.
 
-Không giả định một endpoint tên “primary” có nghĩa là client cần cấu hình Sentinel; nhiều dịch vụ quản lý failover bằng DNS hoặc proxy riêng.
+Do not assume an endpoint named "primary" implies the client must configure Sentinel; many managed services orchestrate failover via DNS or a dedicated proxy.
 
-## 7. So sánh theo yêu cầu vận hành
+## 7. Comparison by Operational Requirements
 
-| Yêu cầu | Sentinel | Cluster |
+| Requirement | Sentinel | Cluster |
 |---|---|---|
-| Tự động chuyển primary khi lỗi | Có, qua Sentinel quorum/majority | Có, theo replica của từng shard |
-| Chia dung lượng trên nhiều primary | Không | Có |
-| Giữ mô hình một keyspace không shard | Có | Không; key được phân theo slot |
-| Độ phức tạp multi-key | Redis multi-key semantics thông thường | Phải cùng slot cho các lệnh yêu cầu co-location |
-| Mở rộng dung lượng ghi | Chủ yếu nâng cấp primary | Thêm primary/shard và rebalance slot |
-| Client cần biết topology | Sentinel-aware | Cluster-aware |
-| Rủi ro replica lag | Có | Có, theo từng shard |
-| Vận hành event/notifications | Theo primary hiện tại và listener | Cần xét key nằm trên mọi primary và behavior của phiên bản |
-| Phù hợp session store nhỏ/vừa | Thường phù hợp | Có thể quá phức tạp nếu không cần sharding |
-| Phù hợp session store rất lớn | Giới hạn bởi một primary | Có thể mở rộng ngang |
+| Automatic primary failover on failure | Yes, via Sentinel quorum/majority | Yes, via each shard's replicas |
+| Partition capacity across primaries | No | Yes |
+| Single unsharded keyspace model | Yes | No; keys are partitioned by slot |
+| Multi-key complexity | Standard Redis multi-key semantics | Requires same-slot co-location for multi-key commands |
+| Scaling write capacity | Mainly vertical scaling of primary | Add primaries/shards and rebalance slots |
+| Client topology awareness | Sentinel-aware | Cluster-aware |
+| Replica lag risk | Yes | Yes, per shard |
+| Event/notification operation | Follows active primary and listener | Must account for keys across all primaries and version behavior |
+| Fit for small/medium session stores | Usually suitable | Often overly complex if sharding is unneeded |
+| Fit for very large session stores | Bounded by one primary | Scales horizontally |
 
-Không chọn Cluster chỉ vì ứng dụng có nhiều instance Spring. Nhiều instance Spring có thể chia sẻ một Redis Sentinel primary; số lượng application nodes và số Redis shards là hai quyết định độc lập.
+Do not choose Cluster solely because your application runs many Spring instances. Many Spring instances can share a single Redis Sentinel primary; application node count and Redis shard count are independent decisions.
 
-## 8. Failover ảnh hưởng request và session như thế nào?
+## 8. How Does Failover Affect Requests and Sessions?
 
-Khi primary lỗi, có thể xuất hiện một khoảng thời gian client không ghi/đọc được. Với Sentinel, client cần phát hiện primary mới và tạo kết nối lại. Với Cluster, client cần cập nhật topology và xử lý redirect hoặc lỗi shard trong lúc failover.
+When a primary fails, there may be a window where clients cannot read or write. With Sentinel, clients must discover the new primary and reconnect. With Cluster, clients must refresh topology and handle redirects or shard errors during failover.
 
-Trong thời gian chuyển đổi:
+During the transition:
 
-- `findById` có thể timeout hoặc phát lỗi connection.
-- `save` có thể thất bại trước khi lệnh tới primary mới.
-- Client có thể timeout sau khi Redis đã nhận lệnh, khiến kết quả commit không xác định từ phía ứng dụng.
-- Một số lần ghi gần nhất có thể mất do replication bất đồng bộ.
-- Request tiếp theo có thể thấy session cũ hoặc không thấy session vừa tạo.
+- `findById` may time out or raise connection errors.
+- `save` may fail before reaching the new primary.
+- Clients may time out after Redis already received the command, leaving commit status ambiguous from the application's perspective.
+- Some of the most recent writes may be lost due to asynchronous replication.
+- Subsequent requests may see stale session data or miss a newly created session.
 
-Không chuyển lỗi kết nối Redis thành `Mono.empty()`, `null` hoặc “session không tồn tại”. Đó là lỗi hạ tầng, cần được phân biệt với session thực sự hết hạn. Nếu biến outage thành anonymous session, ứng dụng có thể làm người dùng bị logout hàng loạt và che giấu lỗi Redis.
+Never convert Redis connection errors into `Mono.empty()`, `null`, or "session does not exist." That is an infrastructure error and must be distinguished from a genuinely expired session. Turning an outage into an anonymous session can cause mass logouts and hide Redis failures.
 
-### 8.1. Retry có giới hạn và idempotency
+### 8.1. Bounded Retries and Idempotency
 
-Đối với thao tác đọc session, retry giới hạn với backoff có thể phù hợp cho một số lỗi kết nối tạm thời. Không retry lỗi authentication, ACL, serialization hoặc cấu hình sai.
+For session reads, bounded retries with backoff can be appropriate for transient connection errors. Do not retry authentication, ACL, serialization, or misconfiguration errors.
 
-Đối với thao tác ghi, timeout không cho biết lệnh đã commit hay chưa. Retry có thể ghi lại cùng dữ liệu hoặc lặp side effect nếu ứng dụng ghép session save với nghiệp vụ khác. Hãy:
+For write operations, a timeout does not tell you whether the command committed. Retrying might rewrite the same data or repeat side effects if the application couples session saving with other business actions. You should:
 
-- Dùng retry có giới hạn, backoff và jitter khi phù hợp.
-- Phân loại transient error thay vì bắt mọi exception.
-- Thiết kế nghiệp vụ quan trọng với idempotency key/transaction ở kho chính.
-- Đọc lại trạng thái sau failover nếu cần xác định kết quả.
-- Không retry vô hạn hoặc tạo retry storm từ mọi instance cùng lúc.
+- Use bounded retries, backoff, and jitter where appropriate.
+- Classify transient errors instead of catching every exception.
+- Design critical business logic with idempotency keys/transactions in the primary store.
+- Re-read state after failover when outcome verification is required.
+- Avoid infinite retries or triggering retry storms from every instance at once.
 
-### 8.2. Session không phải dữ liệu nghiệp vụ bền vững
+### 8.2. Sessions Are Not Durable Business Data
 
-Redis session store có thể mất một phần dữ liệu gần nhất trong failover hoặc khi eviction. Không lưu đơn hàng, số dư, giao dịch thanh toán hoặc trạng thái phê duyệt duy nhất trong session. Session nên giữ thông tin xác thực và tham chiếu ngắn hạn; dữ liệu chính nằm trong database nghiệp vụ có durability và transaction phù hợp.
+A Redis session store can lose recent writes during failover or eviction. Never store orders, balances, payment transactions, or sole approval states inside the session. Sessions should hold authentication state and short-lived references; authoritative data belongs in a business database with proper durability and transactions.
 
-## 9. Expiration events và keyspace notifications
+## 9. Expiration Events and Keyspace Notifications
 
-Spring Session Redis có thể dùng Redis keyspace notifications để nhận biết key hết hạn/xóa và phát các application events như `SessionExpiredEvent` hoặc `SessionDeletedEvent`, tùy repository và phiên bản. Redis Sentinel không tự phát event Spring; nó chỉ điều phối topology. Redis Cluster cũng không tự bảo đảm listener của ứng dụng nhận mọi event từ mọi shard.
+Spring Session Redis can use Redis keyspace notifications to detect key expiration/deletion and emit application events such as `SessionExpiredEvent` or `SessionDeletedEvent`, depending on the repository and version. Redis Sentinel does not emit Spring events itself; it only manages topology. Redis Cluster likewise does not automatically ensure an application listener receives all events from every shard.
 
-Một cấu hình notification thường gặp cho Spring Session Redis là `notify-keyspace-events Egx`, gồm keyevent notifications cho nhóm generic và expired. Giá trị chính xác cần theo tài liệu Spring Session của phiên bản đang dùng và các event repository cần nhận.
+A common notification setting for Spring Session Redis is `notify-keyspace-events Egx`, covering generic and expired keyevent notifications. Exact values should match the Spring Session documentation for your version and the events your repository expects.
 
-Với managed Redis không cho phép ứng dụng `CONFIG SET`, Spring Session có thể được cấu hình không cố thay đổi Redis server configuration, ví dụ dùng `ConfigureRedisAction.NO_OP`. Khi đó, quản trị viên phải bật keyspace notifications ở dịch vụ; `NO_OP` không tự bật notification.
+With managed Redis where applications cannot run `CONFIG SET`, Spring Session can be configured not to attempt modifying Redis server configuration, such as using `ConfigureRedisAction.NO_OP`. In that case, administrators must enable keyspace notifications on the managed service; `NO_OP` does not enable notifications on its own.
 
-### 9.1. Sentinel và notifications
+### 9.1. Sentinel and Notifications
 
-Khi Sentinel failover, listener cần theo dõi đúng Redis primary mới và kết nối lại theo cấu hình Sentinel. Nếu subscription còn gắn với node cũ hoặc listener container không phục hồi, session vẫn có thể hết TTL nhưng ứng dụng không nhận được expiration event.
+When Sentinel fails over, the listener must track the new Redis primary and reconnect according to Sentinel configuration. If subscriptions remain tied to the old node or the listener container fails to recover, sessions may still expire via TTL while the application receives no expiration events.
 
-Kiểm thử sau failover:
+Test after failover:
 
-1. Tạo session với timeout ngắn.
-2. Xác minh event expiration được nhận trước failover.
-3. Thực hiện failover trong môi trường test.
-4. Tạo session mới và chờ hết hạn.
-5. Xác minh listener đã kết nối tới primary mới và event được xử lý theo implementation.
+1. Create a session with a short timeout.
+2. Verify expiration events arrive before failover.
+3. Trigger failover in the test environment.
+4. Create a new session and wait for it to expire.
+5. Verify the listener connected to the new primary and events are processed per implementation.
 
-### 9.2. Cluster và notifications
+### 9.2. Cluster and Notifications
 
-Keyspace notifications trong Cluster cần được đánh giá theo node giữ key. Key được phân phối trên nhiều primary; một subscriber chỉ kết nối một node có thể không quan sát đầy đủ các event local của mọi node tùy cách Redis và listener được triển khai. Kiểm tra phiên bản Spring Session/Spring Data Redis có hỗ trợ subscribe theo cluster topology hay không và cấu hình listener tương ứng.
+Keyspace notifications in Cluster must be evaluated per node holding keys. Keys are spread across multiple primaries; a subscriber connected to only one node may miss local events from other nodes depending on how Redis and the listener are implemented. Check whether your Spring Session/Spring Data Redis version supports cluster-wide event subscriptions and configure the listener accordingly.
 
-Không dựa vào expiration event như cơ chế duy nhất để thu hồi quyền. Pub/Sub notification có thể bị bỏ lỡ khi subscriber dừng hoặc trong quá trình failover. Request vẫn phải xác minh session hợp lệ; tác vụ cleanup/reconciliation có thể cần thiết cho dữ liệu phụ.
+Do not rely on expiration events as the sole mechanism to revoke permissions. Pub/Sub notifications can be missed when a subscriber restarts or during failover. Requests must still validate active sessions; cleanup/reconciliation jobs may be needed for auxiliary data.
 
-## 10. Namespace, serializer và tất cả application instances
+## 10. Namespace, Serializer, and All Application Instances
 
-Dù dùng Sentinel hay Cluster, mọi instance của cùng ứng dụng phải thống nhất:
+Whether using Sentinel or Cluster, all instances of the same application must agree on:
 
 - `redisNamespace`/key prefix.
-- Serializer cho session attributes.
-- Tên và cấu trúc thuộc tính được lưu.
-- Session timeout và chính sách gia hạn.
-- Cấu hình principal index nếu dùng.
-- Redis ACL, TLS và credentials cần thiết.
-- Spring Session/Spring Data Redis version trong giai đoạn rolling deployment.
+- Serializer for session attributes.
+- Stored attribute names and structures.
+- Session timeout and renewal policy.
+- Principal index configuration if used.
+- Required Redis ACLs, TLS, and credentials.
+- Spring Session/Spring Data Redis versions during rolling deployments.
 
-Nếu một instance dùng serializer khác, session được ghi bởi node A có thể không đọc được bởi node B. Nếu namespace khác nhau, node B không tìm thấy session. Nếu node cấu hình Redis database hoặc cluster seed khác, request có thể đọc một kho khác dù cookie giống nhau.
+If one instance uses a different serializer, sessions written by node A may be unreadable by node B. If namespaces differ, node B will not find the session. If a node configures a different Redis database or cluster seed, requests may hit a completely different store despite sharing the same cookie.
 
-Không đổi namespace, serializer và topology cùng lúc nếu chưa có migration plan. Thay đổi serializer có thể cần dual-read hoặc hết hạn session cũ; thay đổi topology cần kiểm tra key placement và notifications.
+Do not change namespace, serializer, and topology simultaneously without a migration plan. Serializer changes may require dual-read or waiting for old sessions to expire; topology changes require verifying key placement and notifications.
 
-## 11. Connection pool, timeout và topology refresh
+## 11. Connection Pool, Timeouts, and Topology Refresh
 
-Failover chỉ hữu ích nếu ứng dụng có thể kết nối lại nhanh và an toàn. Cần cấu hình:
+Failover only helps if the application can reconnect quickly and safely. Configure:
 
-- Connection pool đủ cho concurrency thực tế nhưng không vượt giới hạn server.
-- Connect timeout và command timeout phù hợp với latency mạng.
-- Lettuce topology refresh/cluster refresh theo khả năng phiên bản khi dùng Cluster.
-- DNS/network route tới mọi node được quảng bá.
-- TLS và ACL đồng nhất trên primary, replica, Sentinel hoặc toàn bộ cluster nodes.
-- Shutdown/reconnect behavior để connection cũ được thay thế sau failover.
+- A connection pool sized for actual concurrency without exceeding server limits.
+- Connect timeouts and command timeouts matched to network latency.
+- Lettuce topology refresh/cluster refresh as supported by your version when using Cluster.
+- DNS/network routes to every advertised node.
+- Consistent TLS and ACLs across primary, replicas, Sentinels, or all cluster nodes.
+- Shutdown/reconnect behavior so stale connections are replaced after failover.
 
-Không đặt timeout quá ngắn khiến request bình thường thất bại khi mạng có jitter; cũng không đặt quá dài khiến thread/request bị giữ quá lâu trong outage. Đo p95/p99 latency, pool wait time và reconnect duration để điều chỉnh.
+Do not set timeouts so short that normal requests fail under minor network jitter; nor set them so long that threads/requests hang indefinitely during an outage. Measure p95/p99 latency, pool wait time, and reconnect duration to tune them.
 
-Với Cluster, `max-redirects` giới hạn số lần client theo redirect. Nếu quá thấp, topology migration có thể làm request thất bại; nếu quá cao, lỗi routing có thể kéo dài. Không tăng tùy tiện để che một cluster topology sai.
+With Cluster, `max-redirects` caps how many redirects a client follows. If too low, topology migrations can fail requests; if too high, routing loops persist longer. Do not raise it arbitrarily to mask a broken cluster topology.
 
-## 12. Dung lượng, eviction và persistence
+## 12. Capacity, Eviction, and Persistence
 
-Session store thường chứa nhiều key nhỏ nhưng có thể tăng nhanh theo số người dùng đồng thời, kích thước attributes và timeout. Sentinel không chia dung lượng; Cluster chia keyspace nhưng vẫn cần capacity planning theo từng shard.
+A session store usually holds many small keys, yet can grow rapidly with concurrent users, attribute sizes, and timeouts. Sentinel does not partition capacity; Cluster splits the keyspace, yet still requires per-shard capacity planning.
 
-Theo dõi:
+Monitor:
 
-- Memory used, fragmentation và headroom.
-- Số session, số key expiration và kích thước attribute trung bình.
-- Evicted keys và expired keys.
-- Replication lag, failover count và link status.
-- CPU, command latency và connection count theo node.
-- Cluster slot distribution và hot keys/hot slots.
+- Memory used, fragmentation, and headroom.
+- Session count, expired key counts, and average attribute size.
+- Evicted keys and expired keys.
+- Replication lag, failover count, and link status.
+- CPU, command latency, and connection counts per node.
+- Cluster slot distribution and hot keys/hot slots.
 
-Eviction policy cần được chọn có chủ đích. Nếu Redis evict active session keys khi thiếu bộ nhớ, người dùng có thể bị logout bất ngờ. Chính sách `noeviction` giúp tránh tự động loại bỏ key nhưng khi hết memory, write sẽ lỗi; ứng dụng phải cảnh báo và xử lý capacity trước khi tới ngưỡng. Không có một policy đúng cho mọi dịch vụ; session store nên có memory headroom và giới hạn payload.
+Choose an eviction policy intentionally. If Redis evicts active session keys under memory pressure, users can be logged out unexpectedly. `noeviction` avoids silently dropping keys, yet causes writes to fail once memory is full; applications must alert and handle capacity before hitting the limit. No single policy fits every service; session stores should maintain memory headroom and enforce payload limits.
 
-Redis RDB/AOF và replication có ảnh hưởng tới khả năng phục hồi sau restart/failover. Session thường là dữ liệu tạm có thể yêu cầu người dùng đăng nhập lại nếu mất; nếu yêu cầu giữ session lâu hơn, cần xác định durability và backup policy cụ thể. Không đánh đổi độ sẵn sàng của database nghiệp vụ để cố giữ một session cache.
+Redis RDB/AOF and replication affect recovery after restarts or failovers. Sessions are typically transient data where users can re-authenticate if lost; if longer session survival is required, define explicit durability and backup policies. Never trade away primary business database availability to over-engineer a session cache.
 
-## 13. Bảo mật kết nối Redis
+## 13. Securing Redis Connections
 
-Redis session store chứa session attributes và có thể chứa `SecurityContext`, principal, CSRF state hoặc dữ liệu xác thực khác. Bảo vệ kết nối và quyền truy cập:
+The Redis session store holds session attributes and may contain `SecurityContext`, principals, CSRF state, or other authentication data. Secure both connections and access rights:
 
-- Chỉ cho application nodes và operator cần thiết truy cập network Redis.
-- Dùng ACL username/password với quyền tối thiểu; tách credentials ứng dụng và quản trị.
-- Dùng TLS khi kết nối qua network không tin cậy hoặc theo yêu cầu nền tảng.
-- Không mở Redis/Sentinel/Cluster ports ra Internet công cộng.
-- Không ghi password, cookie, session ID hoặc serialized values vào log.
-- Tách môi trường và namespace; không dùng chung credentials staging/production.
-- Quản lý secret qua secret manager hoặc cơ chế triển khai an toàn.
+- Allow only application nodes and authorized operators network access to Redis.
+- Use ACL username/password with least privilege; separate application and admin credentials.
+- Use TLS over untrusted networks or whenever required by platform standards.
+- Never expose Redis/Sentinel/Cluster ports to the public Internet.
+- Never log passwords, cookies, session IDs, or serialized values.
+- Separate environments and namespaces; never share staging and production credentials.
+- Manage secrets via a secret manager or secure deployment mechanism.
 
-Trong Cluster, phải áp dụng ACL/TLS cho mọi node mà client có thể được redirect tới. Chỉ bảo vệ seed node nhưng để các node khác không thể truy cập hoặc không có credentials phù hợp sẽ tạo lỗi khó chẩn đoán.
+In Cluster, apply ACLs/TLS to every node a client may be redirected to. Securing only seed nodes while leaving other nodes unreachable or missing matching credentials causes hard-to-diagnose failures.
 
-## 14. Kiểm thử Sentinel failover
+## 14. Testing Sentinel Failover
 
-Kiểm thử cần mô phỏng lỗi primary trong môi trường không ảnh hưởng production:
+Tests should simulate primary failure in an environment isolated from production:
 
-1. Khởi chạy primary, ít nhất một replica và đủ Sentinel nodes theo cấu hình test.
-2. Khởi chạy ít nhất hai instance Spring Session cùng namespace/serializer.
-3. Đăng nhập và tạo session qua instance A.
-4. Đọc session qua instance B để xác minh shared store.
-5. Chặn/dừng primary trong test và chờ Sentinel failover.
-6. Xác minh Lettuce/Spring Data Redis phát hiện primary mới và kết nối lại.
-7. Tạo, đọc, cập nhật và xóa session sau failover.
-8. Kiểm tra request trong thời gian chuyển đổi nhận lỗi phù hợp, không bị coi như session rỗng một cách âm thầm.
-9. Kiểm tra keyspace notification và expiration event sau khi listener reconnect.
-10. Ghi nhận session nào mất hoặc quay về trạng thái cũ do replication lag.
+1. Start a primary, at least one replica, and enough Sentinel nodes matching test config.
+2. Start at least two Spring Session instances with the same namespace/serializer.
+3. Log in and create a session through instance A.
+4. Read the session through instance B to confirm the shared store works.
+5. Stop/block the primary in the test and wait for Sentinel failover.
+6. Verify Lettuce/Spring Data Redis discovers the new primary and reconnects.
+7. Create, read, update, and delete sessions after failover.
+8. Verify requests during the failover window receive appropriate errors rather than silently being treated as empty sessions.
+9. Verify keyspace notifications and expiration events after the listener reconnects.
+10. Observe which sessions were lost or reverted due to replication lag.
 
-Không chỉ kiểm tra `PING` tới Redis mới. Cần kiểm tra các thao tác repository thật và cookie qua hai instance.
+Do not merely test `PING` against the new Redis primary. Test real repository operations and cookies across two instances.
 
-## 15. Kiểm thử Redis Cluster
+## 15. Testing Redis Cluster
 
-Integration test cần dùng cluster có nhiều primary và replica nếu muốn kiểm tra failover thực:
+Integration tests should run a cluster with multiple primaries and replicas if testing real failover:
 
-1. Xác minh cluster state và slot coverage đầy đủ.
-2. Khởi chạy hai instance Spring Session dùng cùng cluster seed nodes.
-3. Tạo nhiều session với ID khác nhau để dữ liệu được phân bố trên các slot.
-4. Đọc session từ node ứng dụng khác và xác minh namespace/serializer đồng nhất.
-5. Thực hiện set/remove attributes, invalidate và expiration.
-6. Xác minh các custom multi-key commands/scripts không phát `CROSSSLOT`.
-7. Thực hiện slot migration/rebalance trong môi trường test và theo dõi `MOVED`/`ASK` redirect.
-8. Tắt một primary và xác minh replica được thăng cấp, client cập nhật topology.
-9. Kiểm tra listener nhận expiration events từ các shard theo cơ chế implementation.
-10. Xác minh các lỗi slot/node không khả dụng được phân loại là datastore error.
+1. Verify cluster state and complete slot coverage.
+2. Start two Spring Session instances pointing at the same cluster seed nodes.
+3. Create multiple sessions with varying IDs so data spreads across slots.
+4. Read sessions from the other application node and confirm uniform namespace/serializer behavior.
+5. Perform attribute sets/removals, invalidation, and expiration.
+6. Verify custom multi-key commands/scripts do not trigger `CROSSSLOT`.
+7. Perform slot migration/rebalancing in test and observe `MOVED`/`ASK` redirects.
+8. Shut down a primary, verify its replica is promoted, and verify the client refreshes topology.
+9. Verify listeners receive expiration events from shards according to implementation behavior.
+10. Verify unavailable slot/node errors are classified as datastore errors.
 
-Test đơn node hoặc mock connection factory không chứng minh Cluster compatibility. Dùng đúng Spring Session, Spring Data Redis, Lettuce và Redis Cluster versions của production.
+Single-node tests or mocked connection factories do not prove Cluster compatibility. Use the exact Spring Session, Spring Data Redis, Lettuce, and Redis Cluster versions targeted for production.
 
-## 16. Lựa chọn theo kịch bản
+## 16. Choosing by Scenario
 
-| Kịch bản | Lựa chọn ban đầu hợp lý | Lý do và điều kiện |
+| Scenario | Reasonable Starting Choice | Rationale and Conditions |
 |---|---|---|
-| Ứng dụng vừa, cần tự failover primary | Sentinel hoặc managed HA tương đương | Không cần sharding; giữ mô hình keyspace đơn giản |
-| Session store lớn, một primary không đủ throughput/memory | Redis Cluster | Có thể phân phối key và tải trên nhiều primary; phải test repository và multi-key behavior |
-| Dùng Redis managed service với endpoint failover riêng | Topology theo hợp đồng nhà cung cấp | Không tự giả định Sentinel/Cluster từ tên endpoint |
-| Session là cache tạm, chấp nhận login lại khi sự cố | Sentinel/Cluster theo capacity và SLA | Đặt trọng tâm availability/cost; không cần durability như database chính |
-| Có custom Lua script hoặc nhiều multi-key operations | Sentinel dễ hơn nếu chưa thiết kế slot | Cluster yêu cầu key cùng slot; phải thiết kế hash tags và test |
-| Cần scale đọc bằng replica | Xem xét read routing riêng | Session read-after-write có thể bị stale nếu đọc replica lag |
-| Đội vận hành chưa có năng lực Cluster | Sentinel/managed service | Tránh chi phí vận hành slot/rebalance trước khi thật sự cần |
+| Medium app needing automatic primary failover | Sentinel or equivalent managed HA | No sharding required; preserves simple keyspace model |
+| Large session store exceeding one primary's throughput/memory | Redis Cluster | Distributes keys and load across primaries; must test repository and multi-key behavior |
+| Managed Redis service with provider failover endpoint | Topology per provider contract | Do not assume Sentinel/Cluster purely from endpoint naming |
+| Sessions as transient cache, re-login acceptable on failure | Sentinel/Cluster sized for capacity and SLA | Optimize for availability/cost; primary DB handles durability |
+| Custom Lua scripts or heavy multi-key operations | Sentinel is simpler unless slot-designed | Cluster requires same-slot keys; must design hash tags and test |
+| Need read scaling via replicas | Evaluate dedicated read routing | Session read-after-write can go stale if reading from lagging replicas |
+| Operations lacks Cluster experience yet | Sentinel/managed service | Avoid slot/rebalancing overhead until genuinely needed |
 
-Đừng chỉ dựa vào số application instances để quyết định Cluster. Hãy đo session count, write rate, payload size, Redis memory/CPU, latency và growth forecast. Nếu một primary còn đủ headroom, sharding có thể làm tăng độ phức tạp mà không cải thiện trải nghiệm.
+Do not decide on Cluster solely from the number of application instances. Measure session count, write rate, payload size, Redis memory/CPU, latency, and growth projections. If one primary has ample headroom, sharding adds operational complexity without improving user experience.
 
-## 17. Lỗi thường gặp và cách khắc phục
+## 17. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Sentinel client không tìm thấy primary | Master name sai, Sentinel không đủ quorum hoặc network không truy cập | Kiểm tra master name, quorum, Sentinel addresses và ACL/network |
-| Failover xảy ra nhưng ứng dụng tiếp tục dùng primary cũ | Client chưa refresh topology hoặc connection không reconnect | Kiểm tra Lettuce/Spring Data Redis version, reconnect và Sentinel config |
-| Session vừa ghi biến mất sau failover | Replica chưa nhận lần ghi cuối trước khi primary hỏng | Đánh giá replication lag/durability; không coi session là business source of truth |
-| Cluster trả `MOVED`/`ASK` liên tục | Client không cluster-aware, topology sai hoặc node address không truy cập được | Dùng cluster connection factory và mở network tới mọi advertised nodes |
-| `CROSSSLOT` | Multi-key command/script chạm các slot khác nhau | Thiết kế key co-location/hash tags cho key do ứng dụng quản lý hoặc đổi thao tác |
-| Cluster state thiếu slot | Rebalance/failover chưa hoàn tất hoặc node hỏng | Khôi phục slot coverage và kiểm tra cluster health |
-| Chỉ một số session không đọc được | Namespace, key distribution, serializer hoặc node lỗi | Kiểm tra key slot, namespace, serializer và lỗi theo shard |
-| Expiration event thiếu sau failover | Listener chưa reconnect hoặc notifications chưa bật trên node mới | Kiểm tra listener container và `notify-keyspace-events` |
-| Cluster không phát đủ expiration event | Listener không theo dõi mọi primary hoặc behavior version-specific | Xác minh cluster event subscription, kiểm thử trên từng shard |
-| Redis write timeout bị coi là session mới | Exception bị đổi thành empty/null | Giữ lỗi datastore riêng với session-not-found/expired |
-| Người dùng logout hàng loạt khi Redis đầy | Active session bị eviction hoặc save thất bại | Theo dõi memory/eviction, đặt headroom và policy có chủ đích |
-| Seed node kết nối được nhưng lệnh thất bại | Cluster quảng bá địa chỉ node không thể truy cập từ ứng dụng | Sửa announce address, DNS, NAT, firewall và TLS/ACL trên mọi node |
+| Sentinel client cannot find primary | Wrong master name, insufficient Sentinel quorum, or unreachable network | Check master name, quorum, Sentinel addresses, and ACLs/network |
+| Failover occurs, yet app keeps hitting old primary | Client did not refresh topology or connections failed to reconnect | Check Lettuce/Spring Data Redis versions, reconnect settings, and Sentinel config |
+| Newly written session vanishes after failover | Replica missed the latest write before primary failed | Evaluate replication lag/durability; never use sessions as business source of truth |
+| Cluster returns repeated `MOVED`/`ASK` | Non-cluster-aware client, stale topology, or unreachable node address | Use a cluster connection factory and open networking to all advertised nodes |
+| `CROSSSLOT` | Multi-key command/script touches different slots | Design key co-location/hash tags for app-managed keys or redesign operations |
+| Cluster state missing slots | Incomplete rebalance/failover or dead node | Restore slot coverage and inspect cluster health |
+| Only certain sessions fail to read | Mismatched namespace, key distribution, serializer, or failing node | Check key slot, namespace, serializer, and per-shard errors |
+| Expiration events missing after failover | Listener failed to reconnect or notifications disabled on new node | Inspect listener container and `notify-keyspace-events` |
+| Cluster misses some expiration events | Listener does not subscribe to all primaries or version-specific behavior | Verify cluster event subscription and test across shards |
+| Redis write timeout treated as new session | Exception swallowed into empty/null | Keep datastore errors distinct from missing/expired sessions |
+| Mass user logouts when Redis fills up | Active sessions evicted or saves failing | Monitor memory/evictions, leave headroom, and set intentional eviction policy |
+| Seed nodes connect, yet commands fail | Cluster advertises node addresses unreachable by the app | Fix announce addresses, DNS, NAT, firewalls, and TLS/ACL across all nodes |
 
-## 18. Checklist triển khai production
+## 18. Production Deployment Checklist
 
-Trước khi chọn và triển khai topology Redis cho Spring Session:
+Before choosing and deploying a Redis topology for Spring Session:
 
-1. Đo session count, write rate, payload size, TTL, peak concurrency và memory growth.
-2. Xác định yêu cầu RTO/RPO, mức gián đoạn và mức mất session có thể chấp nhận.
-3. Chọn Sentinel nếu cần HA cho một dataset vừa đủ; chọn Cluster khi thực sự cần sharding ngang.
-4. Xác minh topology/endpoint của managed service theo tài liệu nhà cung cấp.
-5. Cấu hình `RedisConnectionFactory` đúng loại Sentinel hoặc Cluster; không trộn hai topology.
-6. Bảo đảm mọi application nodes có thể truy cập Sentinel/primary hoặc tất cả Cluster nodes được quảng bá.
-7. Đồng bộ namespace, serializer, timeout, ACL và TLS giữa mọi instance.
-8. Kiểm tra keyspace notifications và listener nếu ứng dụng phụ thuộc session lifecycle events.
-9. Kiểm thử create/read/update/delete/expire session trên đúng topology và đúng version.
-10. Kiểm thử failover, reconnect, replication lag, `MOVED`/`ASK`, `CROSSSLOT` và node offline.
-11. Cấu hình timeout, pool, topology refresh, retry giới hạn và observability.
-12. Theo dõi memory, eviction, replication lag, slot coverage, failover, latency và lỗi repository.
-13. Giữ dữ liệu nghiệp vụ quan trọng trong database có transaction/durability; chỉ dùng session cho trạng thái tạm và tham chiếu.
+1. Measure session count, write rate, payload size, TTL, peak concurrency, and memory growth.
+2. Define RTO/RPO targets, acceptable disruption, and acceptable session loss.
+3. Choose Sentinel for HA on a single dataset; choose Cluster when horizontal sharding is truly needed.
+4. Verify managed service topology/endpoints against provider documentation.
+5. Configure the exact `RedisConnectionFactory` type for Sentinel or Cluster; never mix both topologies.
+6. Ensure all application nodes can reach Sentinel/primary or all advertised Cluster nodes.
+7. Align namespaces, serializers, timeouts, ACLs, and TLS across every instance.
+8. Verify keyspace notifications and listeners if the application depends on session lifecycle events.
+9. Test session create/read/update/delete/expire on the exact production topology and versions.
+10. Test failover, reconnect, replication lag, `MOVED`/`ASK`, `CROSSSLOT`, and offline nodes.
+11. Configure timeouts, pooling, topology refresh, bounded retries, and observability.
+12. Monitor memory, evictions, replication lag, slot coverage, failovers, latency, and repository errors.
+13. Keep critical business data in a transactional/durable database; use sessions strictly for transient state and references.
 
-Sentinel phù hợp khi cần failover cho một Redis dataset không phân mảnh; Cluster phù hợp khi cần phân phối keyspace và tăng dung lượng trên nhiều primary. Với Spring Session, lựa chọn không chỉ dựa trên khả năng kết nối: cần xác minh key layout, multi-key constraints, TTL, expiration notifications, serializer và hành vi repository trong lúc failover. Khi topology, client và mọi instance Spring được cấu hình nhất quán, Redis có thể cung cấp session store chia sẻ đáng tin cậy hơn; các lỗi failover vẫn phải được xử lý như lỗi hạ tầng và không được làm mất tính toàn vẹn của dữ liệu nghiệp vụ.
+Sentinel fits when you need failover for an unsharded Redis dataset; Cluster fits when you need to partition the keyspace and scale capacity across multiple primaries. With Spring Session, choosing is not just about connectivity: verify key layout, multi-key constraints, TTLs, expiration notifications, serializers, and repository behavior during failover. When topology, clients, and all Spring instances are configured consistently, Redis provides a reliable shared session store; failover errors must still be handled as infrastructure failures without compromising business data integrity.

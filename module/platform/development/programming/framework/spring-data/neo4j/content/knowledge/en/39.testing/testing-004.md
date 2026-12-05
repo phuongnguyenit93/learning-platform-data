@@ -1,52 +1,52 @@
-# Testcontainers với Neo4j cùng phiên bản mục tiêu
+# Testcontainers with Neo4j Matching the Target Version
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Data Neo4j (SDN) ánh xạ entity, relationship và repository lên Neo4j. Unit test có thể kiểm tra logic service hoặc mock repository, nhưng không chứng minh được Cypher thực sự chạy đúng trên server, mapping có tạo đúng graph hay transaction có rollback như mong đợi.
+Spring Data Neo4j (SDN) maps entities, relationships, and repositories to Neo4j. Unit tests can check service logic or mock repositories, but they cannot prove that Cypher actually executes cleanly on the server, that mappings build the right graph, or that transactions roll back as expected.
 
-Testcontainers giúp khởi chạy một Neo4j server thật trong Docker khi chạy integration test. Điểm quan trọng của bài học này là chọn đúng image Neo4j tương ứng với môi trường mục tiêu. Nếu production dùng Neo4j 5.26.0 Community, integration test nên chạy cùng phiên bản và edition đó thay vì dùng tag chung như `neo4j:5` hoặc `latest`.
+Testcontainers launches a real Neo4j server inside Docker when integration tests run. The crucial point of this lesson is choosing the exact Neo4j image corresponding to your target environment. If production runs Neo4j 5.26.0 Community, integration tests should run that same version and edition rather than using a generic tag like `neo4j:5` or `latest`.
 
-Bài học hướng dẫn cách pin phiên bản image, khai báo dependency Testcontainers, kết nối Spring Boot với container, viết integration test cho repository và Cypher, chuẩn bị schema/fixture, xử lý lifecycle container, và xác định giới hạn của kiểm thử một node so với môi trường production.
+This lesson guides you through pinning the image version, declaring Testcontainers dependencies, connecting Spring Boot to the container, writing integration tests for repositories and Cypher, preparing schemas/fixtures, managing container lifecycle, and understanding the limits of single-node testing compared to a production environment.
 
-## 1. Vì sao cần Neo4j thật trong integration test?
+## 1. Why Is Real Neo4j Needed in Integration Tests?
 
-Mock repository hữu ích khi kiểm tra một service có gọi đúng collaborator hay không. Tuy nhiên, mock không thực thi Cypher và không chạy mapping của SDN. Một test có thể xanh dù query sai cú pháp, tên property không khớp, relationship direction bị đảo hoặc constraint chưa được tạo.
+Mocking repositories is helpful when verifying whether a service calls the right collaborators. However, mocks do not execute Cypher and do not run SDN's mapping engine. A test can pass even if a query has invalid syntax, property names mismatch, a relationship direction is inverted, or constraints have not been created.
 
-Integration test với Neo4j thật có thể xác minh:
+Integration tests with real Neo4j can verify:
 
-- SDN kết nối được bằng Neo4j Java Driver.
-- `@Node`, `@Id`, `@Relationship` và `@RelationshipProperties` được ánh xạ đúng.
-- Derived query và custom `@Query` thực thi đúng trên Cypher.
-- `Neo4jTemplate` và `Neo4jClient` thao tác trên graph thật.
-- Uniqueness constraint, index và migration hoạt động với phiên bản server mục tiêu.
-- Transaction commit/rollback theo cấu hình.
-- Các kiểu dữ liệu và conversion được Neo4j chấp nhận.
+- SDN connects using the Neo4j Java Driver.
+- `@Node`, `@Id`, `@Relationship`, and `@RelationshipProperties` are mapped properly.
+- Derived queries and custom `@Query` methods execute correctly in Cypher.
+- `Neo4jTemplate` and `Neo4jClient` operate on a real graph.
+- Uniqueness constraints, indexes, and migrations work with the target server version.
+- Transactions commit and roll back as configured.
+- Data types and conversions are accepted by Neo4j.
 
-Testcontainers không thay thế unit test. Nên giữ unit test nhanh cho logic thuần Java, sau đó dùng một tập integration test có chọn lọc để kiểm chứng hợp đồng giữa ứng dụng và Neo4j.
+Testcontainers does not replace unit tests. Keep fast unit tests for pure Java logic, and use a focused suite of integration tests to verify the contract between the application and Neo4j.
 
-## 2. Ba phiên bản cần phân biệt
+## 2. Three Versions to Distinguish
 
-Khi nói “dùng cùng phiên bản mục tiêu”, cần phân biệt ba thành phần:
+When saying "use the same target version", distinguish three components:
 
-| Thành phần | Ví dụ | Quyết định phiên bản |
+| Component | Example | Version Decision |
 |---|---|---|
-| Neo4j server image | `neo4j:5.26.0-community` | Nên khớp chính xác phiên bản và edition production |
-| Testcontainers Java | `2.0.5` hoặc release line đang dùng | Tương thích với Java, JUnit và Spring Boot của dự án |
-| Neo4j Java Driver | Được Spring Boot/SDN dependency management quản lý | Chọn phiên bản driver tương thích với SDN và server |
+| Neo4j server image | `neo4j:5.26.0-community` | Should match the exact production version and edition |
+| Testcontainers Java | `2.0.5` or current release line | Compatible with the project's Java, JUnit, and Spring Boot |
+| Neo4j Java Driver | Managed by Spring Boot/SDN dependency management | Choose a driver version compatible with SDN and the server |
 
-Phiên bản Testcontainers không phải phiên bản Neo4j server. Việc nâng Testcontainers từ 2.0.4 lên 2.0.5 không có nghĩa container tự chuyển Neo4j sang phiên bản mới. Neo4j server version được quyết định bởi Docker image tag.
+The Testcontainers version is not the Neo4j server version. Upgrading Testcontainers from 2.0.4 to 2.0.5 does not mean the container automatically moves Neo4j to a new version. The Neo4j server version is determined by the Docker image tag.
 
-Tương tự, không đặt version của Neo4j Java Driver bằng version của server. Driver và server có chu kỳ phát hành riêng; hãy dùng dependency management của Spring Boot hoặc Spring Data Neo4j để chọn driver tương thích.
+Similarly, do not set the Neo4j Java Driver version to match the server version. The driver and server have separate release cycles; let Spring Boot or Spring Data Neo4j dependency management pick a compatible driver.
 
-## 3. Pin chính xác Docker image của Neo4j
+## 3. Pinning the Exact Neo4j Docker Image
 
-Giả sử production đang chạy Neo4j 5.26.0 Community. Test nên dùng tag cụ thể:
+Suppose production is running Neo4j 5.26.0 Community. Tests should use the specific tag:
 
 ```text
 neo4j:5.26.0-community
 ```
 
-Tránh các tag thay đổi theo thời gian:
+Avoid tags that float over time:
 
 ```text
 neo4j:latest
@@ -54,23 +54,23 @@ neo4j:5
 neo4j:5-community
 ```
 
-Tag chỉ rõ major/minor nhưng không cố định patch. Khi image được cập nhật, cùng một test suite có thể chạy trên server version khác mà không có thay đổi source code.
+Tags specifying only major/minor do not pin the patch version. When the image updates, the same test suite could suddenly run against a different server version with no source code changes.
 
-Nếu production dùng Enterprise, hãy dùng image Enterprise tương ứng. Nếu production dùng plugin như APOC, cấu hình procedure, extension hoặc setting riêng, môi trường test cần cài và cấu hình cùng loại thành phần để kiểm tra hành vi liên quan.
+If production uses Enterprise, use the corresponding Enterprise image. If production uses plugins like APOC, custom procedures, extensions, or specific settings, the test environment needs the same components installed and configured to verify the relevant behavior.
 
-Có thể dùng biến build hoặc system property làm một nguồn cấu hình:
+You can use a build variable or system property as a single source of truth:
 
 ```text
 neo4j.test.image=neo4j:5.26.0-community
 ```
 
-Trong CI, truyền cùng giá trị image đã được khai báo trong cấu hình triển khai. Khi production nâng version, thay đổi image test trong cùng pull request hoặc cùng release change để test và môi trường mục tiêu không lệch nhau.
+In CI, pass the exact same image value declared in the deployment configuration. When production upgrades its version, update the test image in the same pull request or release change so tests and the target environment do not drift apart.
 
-Nếu yêu cầu tái lập tuyệt đối cả nội dung image, có thể pin image digest ngoài tag. Tag cụ thể giúp đọc được phiên bản; digest giúp cố định chính xác image artifact được kéo về.
+If strict reproducibility of image contents is required, you can pin the image digest in addition to the tag. The specific tag makes the version readable; the digest locks the exact image artifact pulled.
 
-## 4. Thêm dependency Testcontainers
+## 4. Adding Testcontainers Dependencies
 
-Với Gradle và Testcontainers 2.x, có thể khai báo các module test cần thiết:
+With Gradle and Testcontainers 2.x, declare the required test modules:
 
 ```groovy
 dependencies {
@@ -83,11 +83,11 @@ dependencies {
 }
 ```
 
-Nếu Spring Boot BOM của dự án đã quản lý phiên bản Testcontainers, ưu tiên dùng dependency management hiện có và không khai báo một BOM Testcontainers khác có version xung đột.
+If your project's Spring Boot BOM already manages the Testcontainers version, prefer the existing dependency management and do not declare another Testcontainers BOM with a conflicting version.
 
-Với Maven, cách khai báo tương ứng:
+With Maven, the corresponding configuration:
 
-Nếu không dùng Spring Boot dependency management để quản lý Testcontainers, import BOM của Testcontainers trong `dependencyManagement`:
+If not using Spring Boot dependency management to manage Testcontainers, import the Testcontainers BOM in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -129,7 +129,7 @@ Nếu không dùng Spring Boot dependency management để quản lý Testcontai
 </dependency>
 ```
 
-Các ví dụ trên dùng Testcontainers 2.x. Với dự án vẫn dùng Testcontainers 1.x, artifact và package Java khác:
+The examples above use Testcontainers 2.x. For projects still on Testcontainers 1.x, the artifact coordinates and Java packages differ:
 
 | Testcontainers 1.x | Testcontainers 2.x |
 |---|---|
@@ -137,11 +137,11 @@ Các ví dụ trên dùng Testcontainers 2.x. Với dự án vẫn dùng Testcon
 | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
 | `org.testcontainers.containers.Neo4jContainer` | `org.testcontainers.neo4j.Neo4jContainer` |
 
-Không trộn dependency 1.x với class package 2.x. Chọn một release line được Spring Boot và các dependency hiện tại hỗ trợ, sau đó dùng đúng tọa độ artifact và import của release line đó.
+Do not mix 1.x dependencies with 2.x class packages. Choose one release line supported by your Spring Boot version and current dependencies, then use the exact artifact coordinates and imports for that release line.
 
-## 5. Khởi chạy Neo4jContainer bằng JUnit Jupiter
+## 5. Starting Neo4jContainer with JUnit Jupiter
 
-Với Testcontainers 2.x, Neo4j module cung cấp `Neo4jContainer`. Ví dụ dùng một container tĩnh cho toàn bộ test class:
+With Testcontainers 2.x, the Neo4j module provides `Neo4jContainer`. Example using a static container for the entire test class:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -168,17 +168,17 @@ class Neo4jContainerSmokeTest {
 }
 ```
 
-`@Testcontainers` kích hoạt JUnit extension. `@Container` đánh dấu container được extension quản lý. Field `static` có vòng đời theo test class; field instance thường được khởi động và dừng theo từng test method.
+`@Testcontainers` activates the JUnit extension. `@Container` marks the container managed by the extension. A `static` field has class-level lifecycle; an instance field is typically started and stopped for each test method.
 
-Dùng password riêng cho test. Không tái sử dụng thông tin xác thực production hoặc đưa secret thật vào source code.
+Use a dedicated password for tests. Never reuse production credentials or put real secrets into source code.
 
-Neo4j Testcontainers module dựa trên official Docker image của Neo4j và hỗ trợ các image Neo4j 5.x. Container cung cấp Bolt URL để ứng dụng hoặc Driver kết nối sau khi server sẵn sàng.
+The Neo4j Testcontainers module is based on the official Neo4j Docker image and supports Neo4j 5.x images. The container provides a Bolt URL for the application or Driver to connect once the server is ready.
 
-## 6. Kết nối Spring Boot bằng @ServiceConnection
+## 6. Connecting Spring Boot Using @ServiceConnection
 
-Với phiên bản Spring Boot hỗ trợ service connection và Testcontainers Neo4j module tương ứng, `@ServiceConnection` giúp Spring Boot tự tạo `Neo4jConnectionDetails` từ container.
+With a Spring Boot version that supports service connections and the matching Testcontainers Neo4j module, `@ServiceConnection` lets Spring Boot automatically create `Neo4jConnectionDetails` from the container.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -197,17 +197,17 @@ class CustomerRepositoryIntegrationTest {
             new Neo4jContainer("neo4j:5.26.0-community")
                     .withAdminPassword("test-password");
 
-    // Autowire repository và thực hiện integration tests.
+    // Autowire repositories and execute integration tests.
 }
 ```
 
-Cần có dependency `spring-boot-testcontainers` trong test scope. Service connection cung cấp connection details cho auto-configuration của Spring Boot; các connection details này được ưu tiên hơn cấu hình connection tương ứng trong application properties.
+The `spring-boot-testcontainers` dependency is required in test scope. Service connection supplies connection details to Spring Boot auto-configuration; these connection details take precedence over corresponding connection settings in application properties.
 
-Đảm bảo version Spring Boot đang dùng có hỗ trợ Neo4j service connection và Testcontainers module version được chọn. Với phiên bản Boot cũ hoặc cấu hình không dùng service connection, có thể dùng `@DynamicPropertySource`.
+Verify that your Spring Boot version supports Neo4j service connections with the chosen Testcontainers module version. For older Boot versions or configurations not using service connections, `@DynamicPropertySource` can be used instead.
 
-## 7. Kết nối bằng @DynamicPropertySource
+## 7. Connecting with @DynamicPropertySource
 
-`@DynamicPropertySource` cho phép đưa Bolt URL và thông tin xác thực từ container vào Spring Environment:
+`@DynamicPropertySource` lets you pass the Bolt URL and credentials from the container into the Spring Environment:
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -236,15 +236,15 @@ class CustomerRepositoryIntegrationTest {
 }
 ```
 
-Các property này được Spring Boot Neo4j auto-configuration sử dụng để tạo Driver. Không ghi cứng Bolt port vì Testcontainers thường ánh xạ port ngẫu nhiên trên host; lấy URL trực tiếp từ container.
+These properties are used by Spring Boot Neo4j auto-configuration to build the Driver. Do not hardcode the Bolt port because Testcontainers typically maps to a random host port; fetch the URL directly from the container.
 
-Dùng một trong hai cách kết nối: `@ServiceConnection` hoặc `@DynamicPropertySource`. Không cần cấu hình trùng lặp nếu service connection đã cung cấp đủ connection details.
+Use one of the two connection mechanisms: `@ServiceConnection` or `@DynamicPropertySource`. There is no need to duplicate configuration if service connection already supplies full connection details.
 
-## 8. Quản lý container theo vòng đời Spring context
+## 8. Managing the Container Along the Spring Context Lifecycle
 
-JUnit extension dừng container sau khi test class kết thúc. Trong khi đó, Spring TestContext Framework có thể cache `ApplicationContext` và tái sử dụng cho test class khác. Nếu context còn giữ Driver kết nối tới container đã dừng, các test sau có thể lỗi kết nối.
+The JUnit extension stops the container when the test class finishes. Meanwhile, the Spring TestContext Framework can cache an `ApplicationContext` and reuse it for another test class. If a cached context still holds a Driver connected to a stopped container, subsequent tests will fail with connection errors.
 
-Với test Spring Boot có context được cache, có thể quản lý container như Spring bean để vòng đời container đi cùng context:
+For Spring Boot tests with cached contexts, you can manage the container as a Spring bean so the container lifecycle aligns with the context:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -264,25 +264,25 @@ class Neo4jTestContainerConfiguration {
 }
 ```
 
-Import cấu hình vào test:
+Import the configuration into the test:
 
 ```java
 @DataNeo4jTest
 @Import(Neo4jTestContainerConfiguration.class)
 class CustomerRepositoryTest {
-    // Repository được cấu hình bởi test slice.
+    // Repository is configured by the test slice.
 }
 ```
 
-Khi container là Spring bean, Spring khởi tạo và start container trước các bean phụ thuộc vào nó, sau đó dừng container khi context bị đóng. Điều này phù hợp với test suite sử dụng chung cached context.
+When the container is a Spring bean, Spring initializes and starts the container before the beans that depend on it, and stops it when the context closes. This works well for test suites sharing a cached context.
 
-`@DataNeo4jTest` cung cấp repository, client, template và transaction manager; test slice này cũng có transaction imperative mặc định cho mỗi test method. Vì vậy, test đọc lại dữ liệu trong cùng test có thể vẫn đang ở transaction của test. Khi cần xác nhận commit hoặc rollback của một service qua ranh giới transaction thật, hãy dùng `@SpringBootTest` không gắn transaction cho test method hoặc chủ động điều khiển transaction trong test.
+`@DataNeo4jTest` provides repositories, client, template, and transaction manager; this test slice also applies an imperative transaction by default to each test method. Therefore, reading data back inside the same test may still be inside the test's own transaction. When you need to verify commit or rollback of a service across real transaction boundaries, use `@SpringBootTest` without a test-method transaction or actively manage transactions in the test.
 
-Không nên bật reusable container toàn cục chỉ để tăng tốc mà không hiểu trạng thái dữ liệu còn sót lại. Reuse container có thể làm test phụ thuộc thứ tự chạy nếu fixture không được dọn dẹp.
+Do not enable globally reusable containers just to speed things up without understanding leftover data state. Reusing containers can introduce test order dependencies if fixtures are not cleaned up.
 
-## 9. Viết integration test cho repository SDN
+## 9. Writing Integration Tests for SDN Repositories
 
-Giả sử có entity Customer:
+Suppose we have a Customer entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -300,7 +300,7 @@ public class Customer {
 
     private String email;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
@@ -359,15 +359,15 @@ class CustomerRepositoryTest {
 }
 ```
 
-Ví dụ này kiểm tra mapping và derived query trên Neo4j thật. Trong test thực tế, bảo đảm entity constructor và accessors phù hợp với mapping model của dự án.
+This example verifies mapping and a derived query against a real Neo4j database. In actual tests, ensure entity constructors and accessors match your project's mapping model.
 
-`@DataNeo4jTest` phù hợp khi chỉ cần kiểm tra repository, mapping context và các thành phần data access. Dùng `@SpringBootTest` khi cần kiểm tra service, transaction boundary, security, configuration hoặc nhiều bean ứng dụng cùng hoạt động.
+`@DataNeo4jTest` is suitable when you only need to test repositories, the mapping context, and data access components. Use `@SpringBootTest` when you need to test services, transaction boundaries, security, configuration, or multiple application beans working together.
 
-## 10. Kiểm tra relationship mapping
+## 10. Verifying Relationship Mapping
 
-Với graph, chỉ xác nhận node được lưu là chưa đủ. Cần kiểm tra cả relationship type, direction, properties và dữ liệu node đích.
+In a graph, verifying that a node is saved is not enough. You must verify relationship type, direction, properties, and target node data.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -389,26 +389,26 @@ public class Movie {
     @Relationship(type = "ACTED_IN", direction = Relationship.Direction.INCOMING)
     private List<Person> actors;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Một test nên:
+A test should:
 
-1. Tạo Person và Movie.
-2. Lưu Movie với danh sách actors theo mapping.
-3. Đọc lại Movie từ repository.
-4. Xác nhận actor được hydrate.
-5. Dùng Cypher kiểm tra relationship type và hướng cạnh.
-6. Xác nhận không tạo cạnh trùng sau khi cập nhật entity.
+1. Create Person and Movie.
+2. Save Movie with the actors list according to the mapping.
+3. Load Movie back from the repository.
+4. Confirm the actor is hydrated.
+5. Use Cypher to inspect the relationship type and edge direction.
+6. Confirm no duplicate edges are created after updating the entity.
 
-Nếu dùng `@RelationshipProperties`, hãy kiểm tra các property trên relationship cũng được lưu và đọc đúng. Các lỗi direction hoặc relationship type thường không thể phát hiện bằng mock repository.
+If using `@RelationshipProperties`, verify that properties on the relationship are also saved and read properly. Errors in direction or relationship type usually cannot be caught by mocked repositories.
 
-## 11. Kiểm tra custom Cypher và Neo4jClient
+## 11. Testing Custom Cypher and Neo4jClient
 
-Custom query có thể chạy đúng cú pháp nhưng trả về projection hoặc graph shape không đúng với mapping mong đợi. Integration test cần thực thi query trên phiên bản Neo4j mục tiêu.
+A custom query may have valid syntax yet return a projection or graph shape that does not match the expected mapping. Integration tests must execute the query on the target Neo4j version.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import java.util.Optional;
@@ -427,15 +427,15 @@ public interface CustomerRepository
 }
 ```
 
-Test cần xác nhận:
+The test needs to confirm:
 
-- Query chạy thành công trên image Neo4j đã pin.
-- Parameter được bind đúng.
-- Result mapping trả đúng entity/projection.
-- Trường hợp không có kết quả được xử lý đúng.
-- Query có nhiều kết quả không bị ép vào kiểu trả về đơn ngoài ý muốn.
+- The query runs successfully on the pinned Neo4j image.
+- Parameters are bound properly.
+- Result mapping returns the right entity/projection.
+- The empty-result case is handled properly.
+- A query returning multiple results is not unintentionally forced into a single-value return type.
 
-Với `Neo4jClient`, có thể kiểm tra trực tiếp graph:
+With `Neo4jClient`, you can inspect the graph directly:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -453,43 +453,43 @@ long countCustomers() {
 }
 ```
 
-Dùng client trong test để xác minh trạng thái database thực tế, đặc biệt khi repository mapping che giấu một số chi tiết của graph.
+Use the client in tests to verify actual database state, especially when repository mappings abstract away certain graph details.
 
-## 12. Chuẩn bị schema và migration trong test
+## 12. Preparing Schema and Migrations in Tests
 
-Nếu ứng dụng cần uniqueness constraint, index hoặc schema migration, integration test nên tạo schema bằng cùng công cụ migration và cùng phiên bản Cypher được dùng khi triển khai.
+If the application requires uniqueness constraints, indexes, or schema migrations, integration tests should create the schema using the same migration tool and Cypher version used in deployment.
 
-Không chỉ tạo entity rồi kỳ vọng SDN tự tạo mọi constraint. SDN hiện đại không thay thế quy trình quản lý schema database bằng migration.
+Do not simply define entities and expect SDN to create every constraint automatically. Modern SDN does not replace database schema management via migrations.
 
-Một quy trình test có thể gồm:
+A test workflow might include:
 
-1. Khởi động Neo4j container với đúng image.
-2. Chạy migration schema.
-3. Kiểm tra constraint/index đã tồn tại.
-4. Nạp fixture.
-5. Thực thi repository/service test.
-6. Dọn dữ liệu test.
+1. Start the Neo4j container with the exact image.
+2. Run schema migrations.
+3. Verify constraints/indexes exist.
+4. Load fixtures.
+5. Execute repository/service tests.
+6. Clean up test data.
 
-Ví dụ kiểm tra constraint:
+Example checking constraints:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Nếu migration dùng cú pháp chỉ có trong một phiên bản Neo4j mới hơn, test chạy trên image cũ sẽ phát hiện khác biệt. Đây là lý do cần pin image đúng version mục tiêu.
+If a migration uses syntax available only in a newer Neo4j version, tests running on an older image will catch the discrepancy. This is why pinning the exact target version image is necessary.
 
-Giữ migration test tách biệt với test logic thông thường nếu chi phí khởi tạo schema lớn. Tuy nhiên, cần ít nhất một integration test chạy migration từ database trống để bảo đảm đường triển khai schema có thể tái lập.
+Keep migration tests separate from regular logic tests if schema initialization is expensive. Still, maintain at least one integration test running migrations from an empty database to ensure the schema deployment path is repeatable.
 
-## 13. Dữ liệu test và cách cô lập test
+## 13. Test Data and Test Isolation
 
-Các test không nên phụ thuộc dữ liệu do test khác tạo. Có thể cô lập bằng một trong các cách:
+Tests should not depend on data created by other tests. You can isolate tests using one of these strategies:
 
-- Dọn graph trước mỗi test và tạo fixture riêng.
-- Dùng database riêng cho test suite nếu server/edition hỗ trợ.
-- Dùng namespace hoặc test run ID trong khóa dữ liệu.
-- Tạo container riêng cho test class khi cần cấu hình khác biệt.
+- Clean the graph before each test and create dedicated fixtures.
+- Use a separate database for the test suite if supported by the server/edition.
+- Use a namespace or test run ID inside data keys.
+- Spin up a dedicated container for a test class when differing configuration is needed.
 
-Ví dụ dọn dữ liệu trong database test:
+Example cleaning up data in a test database:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -512,17 +512,17 @@ class CustomerGraphIntegrationTest {
 }
 ```
 
-Lệnh trên xóa tất cả node và relationship trong database đang được client chọn. Nó không xóa schema constraint và index. Chỉ dùng trên database test cô lập, không chạy với connection production hoặc database dùng chung.
+The command above deletes all nodes and relationships in the database currently selected by the client. It does not drop schema constraints and indexes. Only use it on an isolated test database, never on a production connection or shared database.
 
-Nếu test suite chạy song song, một test dọn toàn bộ graph có thể xóa dữ liệu của test khác. Khi chạy song song, hãy dùng database/container riêng hoặc xóa theo namespace mà test sở hữu.
+If a test suite runs in parallel, one test wiping the entire graph can delete another test's data. When running in parallel, use separate databases/containers or delete strictly by a namespace owned by that test.
 
-Không giả định mọi test tự rollback toàn bộ thao tác Neo4j. Hãy hiểu transaction semantics của test slice và xác minh dữ liệu được dọn đúng cách.
+Do not assume every test automatically rolls back all Neo4j operations. Understand the transaction semantics of the test slice and verify data cleanup properly.
 
-## 14. Test transaction rollback
+## 14. Testing Transaction Rollback
 
-Một integration test quan trọng là xác nhận các thay đổi graph được rollback khi service ném exception.
+An essential integration test is confirming that graph changes roll back when a service throws an exception.
 
-Ví dụ service:
+Service example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -581,24 +581,24 @@ class CustomerTransactionIntegrationTest {
 }
 ```
 
-Test cần gọi service qua Spring bean proxy, không tự tạo object bằng `new`. Đọc lại graph sau khi transaction kết thúc để xác nhận node không tồn tại.
+The test must call the service through its Spring bean proxy, not by instantiating the object with `new`. Query the graph again after the transaction ends to verify the node does not exist.
 
-Nếu test method hoặc test slice có transaction bao ngoài, cần chú ý transaction propagation và cách test framework quản lý transaction. Mục tiêu là kiểm tra rollback của service transaction thật, không chỉ quan sát trạng thái trong cùng transaction chưa commit.
+If the test method or test slice has an enclosing outer transaction, pay attention to transaction propagation and how the test framework manages transactions. The goal is to verify rollback of a real service transaction, not merely observe uncommitted state inside the same open transaction.
 
-## 15. Kiểm thử phiên bản và edition mục tiêu
+## 15. Matching the Target Version and Edition
 
-Dùng cùng version tag là bước đầu. Cần kiểm tra các thuộc tính môi trường có thể làm thay đổi hành vi:
+Using the same version tag is the first step. Check other environment attributes that can alter behavior:
 
-| Thuộc tính | Cần đồng bộ khi nào? |
+| Attribute | When Must It Match? |
 |---|---|
-| Neo4j major/minor/patch | Khi kiểm tra Cypher, index, constraint, driver compatibility và migration |
-| Community/Enterprise | Khi dùng tính năng chỉ có ở Enterprise |
-| APOC hoặc plugin khác | Khi query hoặc stored procedure phụ thuộc plugin |
-| Neo4j configuration | Khi test phụ thuộc setting về procedure, memory hoặc transaction |
-| Authentication/authorization | Khi test quyền truy cập, role hoặc database privilege |
-| Database topology | Khi test cluster, routing, failover hoặc causal consistency |
+| Neo4j major/minor/patch | When testing Cypher, indexes, constraints, driver compatibility, and migrations |
+| Community/Enterprise | When using Enterprise-only features |
+| APOC or other plugins | When queries or stored procedures depend on plugins |
+| Neo4j configuration | When tests rely on procedure, memory, or transaction settings |
+| Authentication/authorization | When testing access permissions, roles, or database privileges |
+| Database topology | When testing clustering, routing, failover, or causal consistency |
 
-Ví dụ dùng plugin APOC nếu production cần plugin này:
+Example enabling the APOC plugin if production requires it:
 
 ```java
 new Neo4jContainer("neo4j:5.26.0-community")
@@ -606,11 +606,11 @@ new Neo4jContainer("neo4j:5.26.0-community")
         .withPlugins("apoc");
 ```
 
-Plugin phải tương thích với phiên bản Neo4j trong image. Không thêm plugin vào test nếu production không có và query không cần plugin, vì điều đó có thể che giấu dependency triển khai bị thiếu.
+The plugin must be compatible with the Neo4j version in the image. Do not add a plugin in tests if production lacks it and queries do not need it, as doing so can mask a missing deployment dependency.
 
-Với Enterprise Neo4j 5.x, cần dùng image Enterprise phù hợp và chấp nhận điều khoản license theo hướng dẫn Neo4j. Không dùng Enterprise image trong CI nếu pipeline chưa có cơ chế license acceptance hợp lệ.
+For Enterprise Neo4j 5.x, use the appropriate Enterprise image and accept the license terms per Neo4j's instructions. Do not use Enterprise images in CI unless the pipeline has a valid license acceptance mechanism.
 
-Ví dụ container Enterprise 5.x cần cấu hình chấp nhận license theo hướng dẫn của Neo4j:
+Example of an Enterprise 5.x container requiring license acceptance configuration per Neo4j's guidelines:
 
 ```java
 new Neo4jContainer("neo4j:5.26.0-enterprise")
@@ -618,95 +618,95 @@ new Neo4jContainer("neo4j:5.26.0-enterprise")
         .withAdminPassword("test-password");
 ```
 
-## 16. Testcontainers không tự mô phỏng cluster production
+## 16. Testcontainers Does Not Automatically Simulate a Production Cluster
 
-Một `Neo4jContainer` thông thường chạy một Neo4j server instance. Nó rất phù hợp cho repository, Cypher, mapping, constraint, transaction cơ bản và migration test.
+A standard `Neo4jContainer` runs a single Neo4j server instance. It is well suited for repository, Cypher, mapping, constraint, basic transaction, and migration tests.
 
-Nó không tự mô phỏng đầy đủ:
+It does not automatically simulate:
 
-- Neo4j cluster nhiều member.
-- Routing và failover.
-- Replication lag hoặc network partition.
-- Causal consistency giữa các member.
-- Load balancing và topology changes.
-- Backup/restore hoặc vận hành production quy mô lớn.
+- A multi-member Neo4j cluster.
+- Routing and failover.
+- Replication lag or network partitions.
+- Causal consistency across members.
+- Load balancing and topology changes.
+- Backup/restore or large-scale production operations.
 
-Nếu ứng dụng phụ thuộc vào những đặc tính này, cần thêm một tầng kiểm thử với cluster hoặc môi trường staging tương ứng. Không kết luận cluster behavior đúng chỉ vì single-node Testcontainers test thành công.
+If the application depends on those characteristics, add a testing layer against a cluster or corresponding staging environment. Do not conclude cluster behavior is correct solely because a single-node Testcontainers test passed.
 
-## 17. Chạy trong CI
+## 17. Running in CI
 
-Testcontainers cần một container runtime tương thích, thường là Docker Engine hoặc môi trường Docker-compatible. Máy developer và CI runner phải có quyền truy cập Docker daemon.
+Testcontainers requires a compatible container runtime, typically Docker Engine or a Docker-compatible environment. Developer machines and CI runners must have access to the Docker daemon.
 
-Một pipeline cơ bản:
+A basic pipeline:
 
-1. Cài JDK và build tool theo dự án.
-2. Xác nhận Docker daemon sẵn sàng.
-3. Chạy unit test.
-4. Chạy integration test dùng Testcontainers.
-5. Thu thập log container khi test thất bại.
-6. Dọn container và volume theo lifecycle của Testcontainers.
+1. Install the JDK and build tool as specified by the project.
+2. Verify the Docker daemon is ready.
+3. Run unit tests.
+4. Run integration tests using Testcontainers.
+5. Collect container logs when tests fail.
+6. Clean up containers and volumes according to Testcontainers lifecycle.
 
-Không dùng một Neo4j container đang chạy sẵn ở máy developer làm mặc định cho CI; mục tiêu là test có thể tự tạo môi trường sạch và tái lập.
+Do not rely on a pre-running Neo4j container on a developer's machine as the CI default; the goal is for tests to spin up a clean, reproducible environment themselves.
 
-Nếu CI chạy Docker-in-Docker hoặc remote Docker daemon, kiểm tra cấu hình network và port mapping. Testcontainers cung cấp Bolt URL và mapped port; không giả định container luôn truy cập được qua `localhost:7687`.
+If CI uses Docker-in-Docker or a remote Docker daemon, verify network configuration and port mapping. Testcontainers provides the Bolt URL and mapped port; do not assume the container is always reachable at `localhost:7687`.
 
-Có thể tăng timeout startup khi CI chậm, nhưng nên xác định nguyên nhân nếu container thường xuyên khởi động lâu. Tránh thêm `Thread.sleep` cố định để chờ database; dùng wait strategy và readiness do Testcontainers module cung cấp.
+You can increase startup timeouts when CI is slow, though you should investigate the root cause if containers consistently take long to start. Avoid adding fixed `Thread.sleep` calls to wait for the database; use the wait strategies and readiness checks provided by the Testcontainers module.
 
-## 18. Chẩn đoán lỗi thường gặp
+## 18. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Docker daemon không khả dụng | Docker chưa chạy hoặc CI không cấp socket | Kiểm tra container runtime và quyền truy cập |
-| Neo4j container không khởi động | Sai tag, thiếu RAM, cấu hình không hợp lệ | Xem container logs và image |
-| Connection refused | App kết nối trước khi Neo4j sẵn sàng hoặc dùng sai URL | Dùng container Bolt URL và readiness |
-| Authentication failed | Username/password không khớp | Dùng thông tin từ container |
-| Test chạy trên version khác production | Dùng tag `neo4j:5` hoặc `latest` | Pin full version tag |
-| Service connection không được tạo | Thiếu `spring-boot-testcontainers` hoặc version không hỗ trợ | Kiểm tra Boot version và dependency |
-| Không tìm thấy Neo4jContainer class | Import không khớp Testcontainers major | Kiểm tra package/artifact 1.x hay 2.x |
-| Test sau thất bại do container đã dừng | JUnit extension dừng container trong khi context được cache | Quản lý container như Spring bean hoặc import container configuration |
-| Test phụ thuộc thứ tự | Dữ liệu graph còn từ test trước | Dọn fixture hoặc dùng database/container riêng |
-| Migration chạy được local nhưng lỗi trong CI | Image Neo4j local khác version CI | Dùng cùng image tag/digest |
-| APOC procedure không tồn tại | Plugin không được cài trong container | Cấu hình plugin tương thích |
-| Constraint test thất bại do dữ liệu cũ | Graph chưa được dọn hoặc fixture duplicate | Tạo database sạch và chuẩn hóa fixture |
+| Docker daemon unavailable | Docker not running or CI does not expose socket | Check container runtime and permissions |
+| Neo4j container fails to start | Wrong tag, insufficient RAM, invalid configuration | Inspect container logs and image |
+| Connection refused | App connects before Neo4j is ready or uses wrong URL | Use container Bolt URL and readiness wait |
+| Authentication failed | Username/password mismatch | Use credentials from container |
+| Tests run on different version than production | Using `neo4j:5` or `latest` tag | Pin full version tag |
+| Service connection not created | Missing `spring-boot-testcontainers` or unsupported version | Check Boot version and dependencies |
+| `Neo4jContainer` class not found | Import does not match Testcontainers major version | Verify 1.x vs 2.x package/artifact |
+| Subsequent tests fail because container stopped | JUnit extension stopped container while context was cached | Manage container as Spring bean or import container configuration |
+| Order-dependent tests | Graph data left over from previous test | Clean fixtures or use dedicated database/container |
+| Migration passes locally but fails in CI | Local Neo4j image differs from CI version | Use the same image tag/digest |
+| APOC procedure does not exist | Plugin not installed in container | Configure compatible plugin |
+| Constraint test fails due to old data | Graph not cleaned or fixture duplicates | Start with clean database and normalize fixtures |
 
-## 19. Quy trình thiết lập Testcontainers có thể tái lập
+## 19. Reproducible Testcontainers Setup Workflow
 
-Khi thêm Testcontainers vào module SDN:
+When adding Testcontainers to an SDN module:
 
-1. Xác định Neo4j version, edition và plugin đang dùng ở môi trường mục tiêu.
-2. Pin Docker image bằng full version tag hoặc digest.
-3. Chọn Testcontainers major tương thích với Spring Boot, JUnit và Java.
-4. Dùng đúng dependency artifact và package của major đã chọn.
-5. Khởi tạo `Neo4jContainer` bằng password test riêng.
-6. Kết nối Spring bằng `@ServiceConnection` hoặc `@DynamicPropertySource`.
-7. Chọn `@DataNeo4jTest` cho repository/mapping hoặc `@SpringBootTest` cho toàn application flow.
-8. Chạy migration schema trên database test sạch.
-9. Tạo fixture và kiểm thử repository, relationship, Cypher, transaction.
-10. Cô lập dữ liệu giữa các test.
-11. Thu thập log container khi thất bại.
-12. Chạy cùng image trong CI và cập nhật image test cùng lúc với thay đổi version production.
+1. Identify the Neo4j version, edition, and plugins used in the target environment.
+2. Pin the Docker image with a full version tag or digest.
+3. Choose a Testcontainers major version compatible with Spring Boot, JUnit, and Java.
+4. Use the exact dependency artifacts and packages for the chosen major version.
+5. Initialize `Neo4jContainer` with a dedicated test password.
+6. Connect Spring via `@ServiceConnection` or `@DynamicPropertySource`.
+7. Choose `@DataNeo4jTest` for repository/mapping tests or `@SpringBootTest` for full application flows.
+8. Run schema migrations on a clean test database.
+9. Create fixtures and test repositories, relationships, Cypher, and transactions.
+10. Isolate data across tests.
+11. Capture container logs on failure.
+12. Run the same image in CI and update the test image whenever production versions change.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Vì sao mock repository không thay thế integration test với Neo4j thật?
-2. Neo4j server image version khác Testcontainers library version như thế nào?
-3. Vì sao nên pin full version tag thay vì dùng `neo4j:5` hoặc `latest`?
-4. Vì sao không nên tự đặt Neo4j Java Driver version bằng server version?
-5. Testcontainers 1.x và 2.x khác nhau ở dependency artifact và package nào?
-6. `Neo4jContainer` cung cấp thông tin kết nối nào cho ứng dụng?
-7. `@ServiceConnection` giúp Spring Boot kết nối đến container ra sao?
-8. Khi nào dùng `@DynamicPropertySource`?
-9. Vì sao container managed bởi Spring bean có thể phù hợp hơn JUnit static container với cached context?
-10. Cần kiểm tra gì khi test relationship mapping?
-11. Vì sao migration nên được chạy trên Neo4j image cùng phiên bản mục tiêu?
-12. Làm thế nào cô lập dữ liệu giữa các integration test?
-13. Vì sao cần gọi service qua Spring proxy khi test transaction rollback?
-14. Testcontainers single-node không thể chứng minh những hành vi cluster nào?
-15. Cần chuẩn bị gì để chạy Testcontainers ổn định trong CI?
+1. Why do mocked repositories not replace integration tests with real Neo4j?
+2. How does the Neo4j server image version differ from the Testcontainers library version?
+3. Why should you pin a full version tag instead of using `neo4j:5` or `latest`?
+4. Why should you not manually set the Neo4j Java Driver version to match the server version?
+5. How do Testcontainers 1.x and 2.x differ in dependency artifacts and packages?
+6. What connection details does `Neo4jContainer` provide to the application?
+7. How does `@ServiceConnection` help Spring Boot connect to the container?
+8. When should `@DynamicPropertySource` be used?
+9. Why might a container managed as a Spring bean be better suited than a JUnit static container with cached contexts?
+10. What needs to be checked when testing relationship mapping?
+11. Why should migrations be run against a Neo4j image matching the target version?
+12. How do you isolate data across integration tests?
+13. Why must you call a service through a Spring proxy when testing transaction rollback?
+14. Which cluster behaviors can single-node Testcontainers not prove?
+15. What is needed to run Testcontainers reliably in CI?
 
-Hãy cấu hình Testcontainers với đúng image Neo4j mà môi trường triển khai đang dùng. Viết một repository integration test lưu và đọc node Customer, một test xác minh relationship direction, một test chạy custom Cypher và một test kiểm tra rollback. Sau đó chạy migration schema trên container sạch, chạy lại toàn bộ test hai lần để kiểm tra tính độc lập dữ liệu, rồi xác nhận CI dùng cùng image tag với môi trường mục tiêu.
+Configure Testcontainers with the exact Neo4j image your deployment environment uses. Write a repository integration test saving and reading a Customer node, a test verifying relationship direction, a test executing custom Cypher, and a test verifying rollback. Then run schema migrations on a clean container, run the full test suite twice to verify data independence, and confirm CI uses the exact same image tag as the target environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Testcontainers for Java — Neo4j Module](https://java.testcontainers.org/modules/databases/neo4j/)
 - [Testcontainers — Neo4j Module](https://testcontainers.com/modules/neo4j/)

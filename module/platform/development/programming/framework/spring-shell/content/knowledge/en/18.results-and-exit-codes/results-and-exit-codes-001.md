@@ -1,45 +1,45 @@
-# Phân biệt kết quả nghiệp vụ, nội dung hiển thị và mã thoát tiến trình
+# Distinguishing Business Results, Display Output, and Process Exit Codes
 
-## 1. Một command có nhiều loại kết quả
+## 1. A command has multiple kinds of results
 
-Khi một command chạy xong, người dùng có thể nhìn thấy một thông báo, ứng dụng có thể nhận được một đối tượng nghiệp vụ, shell có thể ghi nhận trạng thái thực thi và hệ điều hành có thể nhận mã thoát của tiến trình. Những giá trị này liên quan với nhau nhưng không đồng nghĩa.
+When a command finishes running, the user may see a message, the application may receive a business object, the shell may record an execution status, and the operating system may receive a process exit code. These values are related, but they are not synonymous.
 
-Ví dụ command `invoice show --id=42`:
+For example, consider the command `invoice show --id=42`:
 
-- **Kết quả nghiệp vụ:** hóa đơn có mã `42`, tổng tiền và trạng thái thanh toán.
-- **Nội dung hiển thị:** chuỗi hoặc JSON được in ra terminal để người dùng đọc hoặc script phân tích.
-- **Trạng thái command:** cho biết lần gọi command thành công hay thất bại theo hợp đồng Spring Shell.
-- **Mã thoát tiến trình:** giá trị tiến trình Java trả về cho terminal, scheduler hoặc CI khi ứng dụng kết thúc.
+- **Business result:** the invoice with ID `42`, its total amount, and its payment status.
+- **Display output:** the string or JSON printed to the terminal for a human to read or a script to parse.
+- **Command status:** indicates whether the command invocation succeeded or failed according to the Spring Shell contract.
+- **Process exit code:** the value the Java process returns to the terminal, scheduler, or CI when the application terminates.
 
-Trong Spring Shell 4.x, cần phân biệt rõ `ExitStatus` của command với mã thoát của JVM. Tài liệu Spring Shell nêu rõ `ExitStatusExceptionMapper` chỉ ánh xạ exception sang trạng thái command; cấu hình mapper này không tự cấu hình mã thoát tiến trình.
+In Spring Shell 4.x, it is important to clearly distinguish a command's `ExitStatus` from the JVM's exit code. The Spring Shell documentation explicitly states that `ExitStatusExceptionMapper` only maps exceptions to a command status; configuring this mapper does not automatically configure the process exit code.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four concepts to keep separate
 
-| Khái niệm | Đại diện cho điều gì? | Ví dụ |
+| Concept | What does it represent? | Examples |
 |---|---|---|
-| Kết quả nghiệp vụ | Dữ liệu hoặc quyết định do service tạo ra | `Invoice`, `TransferReceipt`, `ImportSummary` |
-| Output | Nội dung được ghi ra terminal hoặc stdout | `Đã tạo hóa đơn 42`, JSON, bảng kết quả |
-| `ExitStatus` | Kết quả thực thi một command trong Spring Shell | `ExitStatus.OK`, `ExitStatus.USAGE_ERROR` |
-| Process exit code | Mã tiến trình trả cho hệ điều hành khi kết thúc | `0`, `1`, `2`, `4` theo quy ước ứng dụng |
+| Business result | Data or decision produced by a service | `Invoice`, `TransferReceipt`, `ImportSummary` |
+| Output | Content written to the terminal or stdout | `Created invoice 42`, JSON, result table |
+| `ExitStatus` | Execution result of a single command in Spring Shell | `ExitStatus.OK`, `ExitStatus.USAGE_ERROR` |
+| Process exit code | Process code returned to the operating system on exit | `0`, `1`, `2`, `4` per application convention |
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Command nhận input]
-    B --> C[Service xử lý nghiệp vụ]
-    C --> D[Kết quả nghiệp vụ]
-    D --> E[Command định dạng output]
+    A[User invokes command] --> B[Command receives input]
+    B --> C[Service processes business logic]
+    C --> D[Business result]
+    D --> E[Command formats output]
     E --> F[Terminal / stdout]
-    C --> G[Command trả ExitStatus]
-    G --> H[Spring Shell xử lý trạng thái]
+    C --> G[Command returns ExitStatus]
+    G --> H[Spring Shell handles status]
     H --> I[Runner / application lifecycle]
-    I --> J[Process exit code khi tiến trình kết thúc]
+    I --> J[Process exit code when process exits]
 ~~~
 
-Sơ đồ mô tả luồng khái niệm. Ở chế độ interactive, tiến trình thường tiếp tục chạy sau mỗi command, nên không có process exit code mới cho từng lần gọi. Ở chế độ non-interactive, runner thực thi command rồi kết thúc tiến trình; khi đó mã thoát của tiến trình mới được bên gọi bên ngoài quan sát.
+The diagram illustrates the conceptual flow. In interactive mode, the process typically keeps running after each command, so there is no new process exit code for each individual invocation. In non-interactive mode, the runner executes the command and then terminates the process; only then is the process exit code observed by an external caller.
 
-## 3. Kết quả nghiệp vụ được tạo ở service
+## 3. Business results are created in the service
 
-Service nên trả dữ liệu có ý nghĩa với nghiệp vụ, không nên tự quyết định cách trình bày trên terminal. Ví dụ service tạo hóa đơn có thể trả về một record:
+A service should return data that is meaningful to the business, rather than deciding how it should be presented on the terminal. For example, an invoice-creation service can return a record:
 
 ~~~java
 package com.example.billing;
@@ -54,7 +54,7 @@ public record InvoiceReceipt(
 }
 ~~~
 
-Service thực hiện nghiệp vụ và trả kết quả:
+The service performs the business logic and returns the result:
 
 ~~~java
 package com.example.billing;
@@ -65,7 +65,7 @@ import org.springframework.stereotype.Service;
 public class InvoiceService {
 
     public InvoiceReceipt create(CreateInvoiceRequest request) {
-        // Kiểm tra nghiệp vụ, lưu hóa đơn và lấy ID được tạo.
+        // Validate business rules, persist the invoice, and retrieve the generated ID.
         return new InvoiceReceipt(
                 42L,
                 request.total(),
@@ -75,15 +75,15 @@ public class InvoiceService {
 }
 ~~~
 
-`CreateInvoiceRequest` là kiểu request thuộc ứng dụng ví dụ. Trong ứng dụng thực tế, service sẽ kiểm tra dữ liệu, lưu hóa đơn và trả lại thông tin thực tế từ hệ thống lưu trữ.
+`CreateInvoiceRequest` is a request type belonging to the example application. In a real application, the service validates the data, persists the invoice, and returns the actual information from the storage system.
 
-Command nhận kết quả đó rồi quyết định cách trình bày. Cùng một `InvoiceReceipt` có thể được hiển thị thành văn bản cho người vận hành hoặc JSON cho script. Việc thay đổi format không cần làm thay đổi nghiệp vụ tạo hóa đơn.
+The command receives that result and decides how to present it. The same `InvoiceReceipt` can be displayed as text for an operator or as JSON for a script. Changing the format does not require changing the invoice-creation business logic.
 
-## 4. Output: nội dung được hiển thị cho người dùng
+## 4. Output: content displayed to the user
 
-### Phương thức `@Command` trả về giá trị
+### `@Command` methods returning a value
 
-Trong mô hình annotation của Spring Shell 4.x, nếu phương thức command trả về một giá trị, giá trị đó được in ra output của shell. Ví dụ:
+In the Spring Shell 4.x annotation model, if a command method returns a value, that value is printed to the shell output. For example:
 
 ~~~java
 package com.example.billing;
@@ -101,7 +101,7 @@ public class InvoiceCommands {
         this.invoiceService = invoiceService;
     }
 
-    @Command(name = "invoice create", description = "Tạo hóa đơn")
+    @Command(name = "invoice create", description = "Create an invoice")
     public String create(
             @Option(longName = "total", required = true) java.math.BigDecimal total,
             @Option(longName = "currency", defaultValue = "VND") String currency) {
@@ -109,24 +109,24 @@ public class InvoiceCommands {
         InvoiceReceipt receipt = invoiceService.create(
                 new CreateInvoiceRequest(total, currency));
 
-        return "Đã tạo hóa đơn " + receipt.invoiceId()
-                + ", tổng tiền " + receipt.total() + " " + receipt.currency()
-                + ", trạng thái " + receipt.status();
+        return "Created invoice " + receipt.invoiceId()
+                + ", total " + receipt.total() + " " + receipt.currency()
+                + ", status " + receipt.status();
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `InvoiceReceipt` là kết quả nghiệp vụ.
-- Chuỗi được trả về từ `create(...)` là nội dung hiển thị.
-- Việc phương thức trả về `String` không có nghĩa `String` đó là mã trạng thái command.
+- `InvoiceReceipt` is the business result.
+- The string returned from `create(...)` is the display output.
+- The fact that the method returns a `String` does not mean that `String` is the command status code.
 
-Giữ thông báo ngắn gọn và có ý nghĩa. Nếu output cần được script đọc, hãy cung cấp format máy đọc riêng thay vì buộc script phân tích câu văn dành cho con người.
+Keep messages concise and meaningful. If output needs to be read by a script, provide a dedicated machine-readable format instead of forcing scripts to parse human-oriented sentences.
 
-### Ghi output qua `CommandContext`
+### Writing output via `CommandContext`
 
-Nếu command cần in nhiều dòng hoặc kiểm soát nội dung output, khai báo phương thức `void` và dùng `PrintWriter` từ `CommandContext`:
+If a command needs to print multiple lines or control the output content, declare a `void` method and use the `PrintWriter` from `CommandContext`:
 
 ~~~java
 import org.springframework.shell.core.command.CommandContext;
@@ -136,7 +136,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class SystemCommands {
 
-    @Command(name = "system status", description = "Hiển thị trạng thái hệ thống")
+    @Command(name = "system status", description = "Display system status")
     public void status(CommandContext context) {
         context.outputWriter().println("Service: billing");
         context.outputWriter().println("Status: UP");
@@ -146,14 +146,14 @@ public class SystemCommands {
 }
 ~~~
 
-Spring Shell khuyến nghị dùng `commandContext.outputWriter()` để ghi output của command. Cách này sử dụng writer mà shell cung cấp, phù hợp với terminal và giúp việc kiểm thử output dễ kiểm soát hơn. Không nên dùng `System.out.println()` tràn lan trong command vì output có thể đi thẳng vào system stream thay vì writer được shell quản lý.
+Spring Shell recommends using `commandContext.outputWriter()` to write command output. This approach uses the writer provided by the shell, works cleanly with the terminal, and makes testing output easier to control. Avoid scattering `System.out.println()` calls inside commands, because output may go directly to the system stream instead of the shell-managed writer.
 
-## 5. Chọn format output cho người và cho máy
+## 5. Choosing output formats for humans and machines
 
-Một command có thể cung cấp option `--format` để chọn kiểu hiển thị:
+A command can provide a `--format` option to select the display style:
 
 ~~~java
-@Command(name = "invoice show", description = "Hiển thị hóa đơn")
+@Command(name = "invoice show", description = "Display an invoice")
 public String show(
         @Option(longName = "id", required = true) long id,
         @Option(longName = "format", defaultValue = "plain") String format) {
@@ -161,52 +161,52 @@ public String show(
     InvoiceReceipt invoice = invoiceService.findReceipt(id);
 
     return switch (format.toLowerCase(java.util.Locale.ROOT)) {
-        case "plain" -> "Hóa đơn " + invoice.invoiceId()
+        case "plain" -> "Invoice " + invoice.invoiceId()
                 + " | " + invoice.total() + " " + invoice.currency()
                 + " | " + invoice.status();
         case "json" -> objectMapper.writeValueAsString(invoice);
         default -> throw new IllegalArgumentException(
-                "--format chỉ nhận plain hoặc json");
+                "--format only accepts plain or json");
     };
 }
 ~~~
 
-Ví dụ trên giả định command có `invoiceService` và `objectMapper` được inject qua constructor; `findReceipt(...)` là phương thức service thuộc ứng dụng mẫu.
+The example above assumes the command has `invoiceService` and `objectMapper` injected via constructor; `findReceipt(...)` is a service method belonging to the sample application.
 
-| Format | Người nhận | Đặc điểm |
+| Format | Recipient | Characteristics |
 |---|---|---|
-| `plain` | Người vận hành | Nhãn rõ ràng, dễ đọc trên terminal. |
-| `json` | Script hoặc công cụ tích hợp | Cấu trúc dữ liệu có thể parse bằng JSON parser. |
+| `plain` | Human operator | Clear labels, easy to read on the terminal. |
+| `json` | Script or integration tool | Data structure parseable by a JSON parser. |
 
-Khi cung cấp JSON cho script, hãy coi tên field, kiểu dữ liệu, đơn vị và ý nghĩa của `null` là một hợp đồng. Không trộn banner, log hoặc thông báo tiến trình vào cùng stdout đang chứa JSON. Dùng logging cho chẩn đoán và giữ payload output đúng format đã công bố.
+When providing JSON to scripts, treat field names, data types, units, and the meaning of `null` as a contract. Do not mix banners, logs, or progress messages into the same stdout stream that contains JSON. Use logging for diagnostics and keep the output payload strictly in the published format.
 
-## 6. `ExitStatus`: trạng thái của command trong Spring Shell 4.x
+## 6. `ExitStatus`: command status in Spring Shell 4.x
 
-Trong Spring Shell 4.x, `Command` là functional interface có phương thức:
+In Spring Shell 4.x, `Command` is a functional interface with the method:
 
 ~~~java
 ExitStatus execute(CommandContext commandContext) throws Exception;
 ~~~
 
-`ExitStatus` là record gồm hai thành phần:
+`ExitStatus` is a record consisting of two components:
 
-- `code`: mã trạng thái của lần thực thi command.
-- `description`: mô tả trạng thái.
+- `code`: the status code of the command execution.
+- `description`: the status description.
 
-Spring Shell cung cấp các trạng thái dựng sẵn:
+Spring Shell provides built-in statuses:
 
-| Hằng số | Ý nghĩa |
+| Constant | Meaning |
 |---|---|
-| `ExitStatus.OK` | Command hoàn tất thành công. |
-| `ExitStatus.USAGE_ERROR` | Đầu vào hoặc cách sử dụng command không hợp lệ. |
-| `ExitStatus.EXECUTION_ERROR` | Command gặp lỗi khi thực thi. |
-| `ExitStatus.AVAILABILITY_ERROR` | Command không khả dụng tại thời điểm được gọi. |
+| `ExitStatus.OK` | The command completed successfully. |
+| `ExitStatus.USAGE_ERROR` | The input or command usage is invalid. |
+| `ExitStatus.EXECUTION_ERROR` | The command encountered an error during execution. |
+| `ExitStatus.AVAILABILITY_ERROR` | The command is unavailable at the time it was invoked. |
 
-Không nên tự đoán giá trị số của các hằng số. Khi cần mã riêng theo nghiệp vụ, có thể tạo `new ExitStatus(code, description)` và công bố quy ước đó trong tài liệu CLI.
+Do not guess the numeric values of these constants. When you need business-specific codes, you can create `new ExitStatus(code, description)` and document that convention in the CLI documentation.
 
-### Trả ExitStatus bằng AbstractCommand
+### Returning ExitStatus with AbstractCommand
 
-Với command được tạo theo API programmatic, `AbstractCommand` giúp triển khai trạng thái một cách tường minh:
+For commands created with the programmatic API, `AbstractCommand` lets you implement the status explicitly:
 
 ~~~java
 import java.util.List;
@@ -222,7 +222,7 @@ import org.springframework.shell.core.command.ExitStatus;
 Command invoiceCheckCommand(InvoiceService invoiceService) {
     AbstractCommand command = new AbstractCommand(
             "invoice check",
-            "Kiểm tra trạng thái hóa đơn",
+            "Check invoice status",
             "Billing") {
 
         @Override
@@ -231,7 +231,7 @@ Command invoiceCheckCommand(InvoiceService invoiceService) {
                     context.getOptionByName("id").value());
             boolean exists = invoiceService.exists(id);
 
-            println(exists ? "Hóa đơn tồn tại" : "Không tìm thấy hóa đơn", context);
+            println(exists ? "Invoice exists" : "Invoice not found", context);
 
             return exists
                     ? ExitStatus.OK
@@ -242,7 +242,7 @@ Command invoiceCheckCommand(InvoiceService invoiceService) {
     command.setOptions(List.of(
             CommandOption.with()
                     .longName("id")
-                    .description("Mã hóa đơn")
+                    .description("Invoice ID")
                     .type(Long.class)
                     .required(true)
                     .build()));
@@ -251,15 +251,15 @@ Command invoiceCheckCommand(InvoiceService invoiceService) {
 }
 ~~~
 
-`InvoiceService.exists(...)` là phương thức service thuộc ứng dụng ví dụ. Option `id` được khai báo trong metadata để parser biết kiểu và yêu cầu đầu vào. Điểm chính là `doExecute(...)` trả `ExitStatus` riêng, độc lập với thông báo đã in.
+`InvoiceService.exists(...)` is a service method belonging to the example application. The `id` option is declared in metadata so the parser knows its type and input requirements. The key point is that `doExecute(...)` returns a dedicated `ExitStatus`, independent of the printed message.
 
-Một command có thể in thông báo dễ hiểu nhưng vẫn trả trạng thái thất bại. Ví dụ “Không tìm thấy hóa đơn” là output; mã `4` trong ví dụ là trạng thái command. Script không nên phân tích câu chữ để đoán thành công hay thất bại.
+A command can print a user-friendly message and still return a failure status. For example, "Invoice not found" is the output; code `4` in the example is the command status. Scripts should not parse prose text to guess success or failure.
 
-## 7. Ánh xạ exception thành ExitStatus
+## 7. Mapping exceptions to ExitStatus
 
-Trong nhiều command, lỗi được biểu diễn bằng exception có kiểu riêng. `ExitStatusExceptionMapper` chuyển exception phát sinh trong quá trình thực thi thành `ExitStatus` và mô tả phù hợp.
+In many commands, errors are represented by typed exceptions. `ExitStatusExceptionMapper` translates exceptions thrown during execution into an appropriate `ExitStatus` and description.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -285,74 +285,74 @@ public class BillingCommandConfiguration {
 }
 ~~~
 
-Gắn mapper vào command annotation bằng tên bean:
+Attach the mapper to an annotated command by bean name:
 
 ~~~java
 @Command(
         name = "invoice show",
-        description = "Hiển thị hóa đơn",
+        description = "Display an invoice",
         exitStatusExceptionMapper = "billingExitStatusMapper")
 public String show(@Option(longName = "id", required = true) long id) {
     InvoiceReceipt invoice = invoiceService.findReceipt(id);
-    return "Hóa đơn " + invoice.invoiceId();
+    return "Invoice " + invoice.invoiceId();
 }
 ~~~
 
-Với command tạo bằng `Command.Builder`, có thể cấu hình mapper qua `exitStatusExceptionMapper(...)`. Khi dùng annotation, mapper phải là Spring bean và tên được tham chiếu trong `@Command`.
+For commands created with `Command.Builder`, you can configure the mapper via `exitStatusExceptionMapper(...)`. When using annotations, the mapper must be a Spring bean and its name is referenced in `@Command`.
 
-Mapper giúp chuẩn hóa trạng thái command và mô tả lỗi. Nó không thay thế việc ghi log, không tự quyết định format output và cũng không tự thiết lập mã thoát của JVM.
+A mapper helps standardize command statuses and error descriptions. It does not replace logging, does not determine output formatting, and does not automatically set the JVM exit code.
 
-## 8. Mã thoát tiến trình là kết quả của ứng dụng khi kết thúc
+## 8. Process exit code is the application result upon termination
 
-Process exit code là số nguyên mà hệ điều hành nhận được khi tiến trình kết thúc. Đây là tín hiệu mà Bash, PowerShell, cron, CI/CD hoặc một chương trình gọi CLI dùng để quyết định bước tiếp theo.
+A process exit code is an integer received by the operating system when a process terminates. This is the signal that Bash, PowerShell, cron, CI/CD, or a parent program invoking the CLI uses to decide the next step.
 
-Quy ước phổ biến:
+Common convention:
 
-| Mã ví dụ | Ý nghĩa ứng dụng | Bên gọi thường làm gì? |
+| Example code | Application meaning | What does the caller typically do? |
 |---:|---|---|
-| `0` | Thành công | Tiếp tục pipeline. |
-| `1` | Lỗi thực thi không dự kiến | Dừng và ghi log. |
-| `2` | Cú pháp hoặc dữ liệu đầu vào không hợp lệ | Báo lỗi tham số. |
-| `4` | Không tìm thấy tài nguyên | Xử lý nhánh nghiệp vụ tương ứng. |
-| `10` | Xung đột trạng thái nghiệp vụ | Yêu cầu người vận hành kiểm tra hoặc thử lại. |
+| `0` | Success | Continue the pipeline. |
+| `1` | Unexpected execution error | Stop and log the failure. |
+| `2` | Invalid syntax or input data | Report parameter error. |
+| `4` | Resource not found | Handle the corresponding business branch. |
+| `10` | Business state conflict | Ask the operator to inspect or retry. |
 
-Đây là bảng quy ước minh họa của một ứng dụng. Không phải tất cả các mã trên đều là mã cố định của Spring Shell. Hãy công bố bảng mã thực tế và giữ ý nghĩa của mỗi mã ổn định qua các phiên bản.
+This is an illustrative convention table for an application. Not all of the codes above are fixed Spring Shell codes. Publish your actual code table and keep the meaning of each code stable across versions.
 
-### Interactive mode và non-interactive mode
+### Interactive mode vs. non-interactive mode
 
-Trong interactive mode, shell vẫn tiếp tục chờ lệnh sau khi một command hoàn tất. `ExitStatus` mô tả lần gọi command hiện tại; process exit code chỉ xuất hiện khi toàn bộ ứng dụng kết thúc.
+In interactive mode, the shell keeps waiting for commands after one command completes. `ExitStatus` describes the current command invocation; a process exit code only appears when the entire application terminates.
 
-Trong non-interactive mode, Spring Shell thực thi command được truyền qua đối số tiến trình rồi kết thúc. Đây là chế độ phù hợp với script và CI. Cấu hình:
+In non-interactive mode, Spring Shell executes the command passed via process arguments and then exits. This mode is suitable for scripts and CI. Configuration:
 
 ~~~properties
 spring.shell.interactive.enabled=false
 ~~~
 
-Sau đó có thể gọi:
+Then you can invoke:
 
 ~~~bash
 java -jar target/billing-cli.jar invoice show --id=42
 ~~~
 
-Khi kiểm tra trong shell hệ điều hành, dùng `$?` trên Bash hoặc `$LASTEXITCODE` trên PowerShell để đọc mã tiến trình vừa kết thúc. Không dùng nội dung output để thay thế kiểm tra mã thoát.
+When checking in an OS shell, use `$?` on Bash or `$LASTEXITCODE` on PowerShell to read the code of the process that just exited. Do not use output text as a substitute for checking the exit code.
 
-## 9. ExitStatus không tự động bằng JVM process exit code
+## 9. ExitStatus does not automatically equal the JVM process exit code
 
-Đây là điểm dễ nhầm nhất khi xây CLI cho tự động hóa.
+This is the easiest point to confuse when building a CLI for automation.
 
-- `ExitStatus` là trạng thái của command trong Spring Shell.
-- `ExitStatusExceptionMapper` ánh xạ exception sang `ExitStatus`.
-- Process exit code là kết quả ở ranh giới tiến trình, do runner và cơ chế kết thúc ứng dụng quyết định.
+- `ExitStatus` is the status of a command inside Spring Shell.
+- `ExitStatusExceptionMapper` maps exceptions to `ExitStatus`.
+- Process exit code is the result at the process boundary, determined by the runner and the application shutdown mechanism.
 
-Tài liệu Spring Shell 4.0.4 nói rõ việc cấu hình `ExitStatusExceptionMapper` không tự cấu hình mã thoát JVM. Ở tầng Spring Boot, ứng dụng có các cơ chế như `ExitCodeGenerator` và `ExitCodeExceptionMapper`; khi tự quản lý điểm kết thúc trong `main`, Spring Boot cũng cung cấp mẫu `System.exit(SpringApplication.exit(...))` để trả mã ứng dụng về hệ điều hành.
+The Spring Shell 4.0.4 documentation explicitly states that configuring `ExitStatusExceptionMapper` does not automatically configure the JVM exit code. At the Spring Boot layer, applications have mechanisms such as `ExitCodeGenerator` and `ExitCodeExceptionMapper`; when managing the termination point in `main`, Spring Boot also provides the `System.exit(SpringApplication.exit(...))` pattern to return the application code to the operating system.
 
-Vì cách runner non-interactive kết thúc ứng dụng phụ thuộc vào phiên bản Spring Shell và cách ứng dụng được khởi chạy, hãy kiểm thử process exit code bằng cách chạy JAR như một tiến trình con. Không kết luận mã tiến trình chỉ từ unit test của `ExitStatusExceptionMapper`.
+Because how the non-interactive runner terminates the application depends on the Spring Shell version and how the application is launched, test the process exit code by running the JAR as a child process. Do not infer the process exit code solely from unit tests of `ExitStatusExceptionMapper`.
 
-### Lưu ý phiên bản runner
+### Runner version notes
 
-Spring Shell 4.0.2 đã sửa lỗi khiến non-interactive runner luôn trả mã `0` trong một số tình huống thực thi lỗi. Tuy nhiên, tại thời điểm biên soạn bài này, issue #1391 vẫn được báo cáo mở cho Spring Shell 4.0.4: lỗi parse command trong `NonInteractiveShellRunner` có thể được ghi log rồi bỏ qua, khiến tiến trình trả mã `0`. Vì vậy, cần kiểm tra cả command hợp lệ, lỗi nghiệp vụ và lỗi parse trên đúng bản Spring Shell mà ứng dụng phân phối.
+Spring Shell 4.0.2 fixed a bug that caused the non-interactive runner to always return `0` in certain error execution scenarios. However, at the time of writing, issue #1391 is still reported open for Spring Shell 4.0.4: command parse errors in `NonInteractiveShellRunner` may be logged and ignored, causing the process to return `0`. Therefore, test valid commands, business errors, and parse errors on the exact Spring Shell version your application ships with.
 
-## 10. Dùng mã thoát trong script
+## 10. Using exit codes in scripts
 
 ### Bash
 
@@ -382,52 +382,52 @@ if ($status -eq 0) {
 }
 ~~~
 
-Trong cả hai ví dụ, script đọc mã của tiến trình Java ngay sau khi tiến trình kết thúc. Nếu cần giữ output JSON sạch, không ghi thêm thông báo tiến trình vào cùng stdout trước khi script parse JSON; có thể ghi thông báo chẩn đoán ra stderr.
+In both examples, the script reads the Java process exit code immediately after the process terminates. If you need to keep JSON output clean, do not write extra progress messages to the same stdout stream before the script parses JSON; diagnostic messages can be written to stderr.
 
-## 11. Kiểm thử riêng từng loại kết quả
+## 11. Testing each kind of result separately
 
-Một bộ kiểm thử command nên xác nhận từng lớp độc lập:
+A command test suite should verify each layer independently:
 
-1. **Kết quả nghiệp vụ:** service trả đúng đối tượng hoặc exception theo dữ liệu đầu vào.
-2. **Output:** command in đúng thông tin, format và schema đã công bố.
-3. **ExitStatus:** command trả `ExitStatus.OK` khi thành công và trạng thái phù hợp khi thất bại.
-4. **Process exit code:** ứng dụng non-interactive trả mã mà script/CI mong đợi khi JAR kết thúc.
+1. **Business result:** the service returns the expected object or throws the expected exception for the given input.
+2. **Output:** the command prints the expected information, format, and published schema.
+3. **ExitStatus:** the command returns `ExitStatus.OK` on success and the appropriate status on failure.
+4. **Process exit code:** the non-interactive application returns the code expected by scripts/CI when the JAR exits.
 
-### Kiểm thử output và command
+### Testing output and commands
 
-Spring Shell cung cấp `@ShellTest`, `ShellTestClient` và `ShellAssertions` để gửi command và kiểm tra nội dung terminal. Có thể dùng chúng để kiểm tra output của `invoice show`, thông báo lỗi và việc command không gọi service khi đầu vào không hợp lệ.
+Spring Shell provides `@ShellTest`, `ShellTestClient`, and `ShellAssertions` to send commands and assert terminal content. You can use them to verify the output of `invoice show`, error messages, and that the command does not invoke the service when input is invalid.
 
-### Kiểm thử process exit code
+### Testing process exit codes
 
-Process exit code cần được kiểm thử ở cấp tiến trình. Tạo tiến trình con chạy JAR với các trường hợp:
+Process exit codes should be tested at the process level. Spawn a child process running the JAR for these cases:
 
-| Ca kiểm thử | Lệnh | Điều cần xác nhận |
+| Test case | Command | What to verify |
 |---|---|---|
-| Thành công | `invoice show --id=42` với hóa đơn tồn tại | Output đúng và process code bằng `0`. |
-| Lỗi nghiệp vụ | ID không tồn tại | Thông báo đúng và process code khác `0` theo hợp đồng ứng dụng. |
-| Sai cú pháp | Thiếu option hoặc sai kiểu dữ liệu | Runner không được âm thầm coi là thành công. |
-| Command không tồn tại | Gõ sai tên command | Process code phản ánh lỗi gọi command. |
-| Output JSON | `--format=json` | stdout parse được và mã thoát vẫn chính xác. |
+| Success | `invoice show --id=42` with an existing invoice | Output is correct and process code equals `0`. |
+| Business error | Non-existent ID | Message is correct and process code is non-zero per the application contract. |
+| Invalid syntax | Missing option or wrong data type | Runner must not silently treat it as success. |
+| Unknown command | Typo in command name | Process code reflects the command invocation failure. |
+| JSON output | `--format=json` | stdout is parseable and the exit code remains accurate. |
 
-Với kiểm thử tiến trình, đọc `Process.exitValue()` sau khi `waitFor()` hoàn tất. Cũng nên thu stdout và stderr riêng để xác nhận output máy đọc không bị trộn với log.
+In process-level tests, read `Process.exitValue()` after `waitFor()` completes. Also capture stdout and stderr separately to confirm machine-readable output is not mixed with logs.
 
-## 12. Quy tắc thiết kế kết quả cho CLI
+## 12. Result design rules for CLIs
 
-- Để service trả kết quả nghiệp vụ có kiểu rõ ràng.
-- Để command quyết định cách trình bày kết quả cho người dùng.
-- Dùng `CommandContext.outputWriter()` khi cần chủ động ghi output.
-- Dùng `ExitStatus` để biểu diễn trạng thái thực thi của command.
-- Dùng `ExitStatusExceptionMapper` để ánh xạ exception dự kiến thành trạng thái và mô tả nhất quán.
-- Xác định riêng chính sách process exit code ở ranh giới ứng dụng.
-- Giữ stdout dành cho payload mà script cần parse; dùng logging/stderr cho chẩn đoán.
-- Kiểm thử cả command-level status và process-level exit code.
-- Duy trì bảng mã thoát ổn định và mô tả cách xử lý cho từng mã.
+- Have services return strongly typed business results.
+- Have commands decide how to present results to the user.
+- Use `CommandContext.outputWriter()` when you need to explicitly write output.
+- Use `ExitStatus` to represent the execution status of a command.
+- Use `ExitStatusExceptionMapper` to map expected exceptions to consistent statuses and descriptions.
+- Define the process exit code policy separately at the application boundary.
+- Keep stdout reserved for payloads that scripts parse; use logging/stderr for diagnostics.
+- Test both command-level status and process-level exit codes.
+- Maintain a stable exit code table and document how to handle each code.
 
-## Kết luận
+## Conclusion
 
-Kết quả nghiệp vụ, output, `ExitStatus` và process exit code phục vụ bốn mục đích khác nhau. Service tạo dữ liệu nghiệp vụ; command định dạng và ghi nội dung; Spring Shell dùng `ExitStatus` để biểu diễn kết quả thực thi; hệ điều hành nhận process exit code khi ứng dụng kết thúc. `ExitStatusExceptionMapper` giúp chuẩn hóa lỗi của command nhưng không tự cấu hình mã thoát JVM. Khi xây CLI cho script hoặc CI, hãy thiết kế từng lớp rõ ràng và kiểm thử tiến trình non-interactive như một ứng dụng thực tế.
+Business results, output, `ExitStatus`, and process exit codes serve four different purposes. The service produces business data; the command formats and writes content; Spring Shell uses `ExitStatus` to represent execution outcomes; and the operating system receives the process exit code when the application terminates. `ExitStatusExceptionMapper` helps standardize command errors, but it does not automatically configure the JVM exit code. When building a CLI for scripts or CI, design each layer clearly and test the non-interactive process as a real application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell 4.0.4 – Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html)

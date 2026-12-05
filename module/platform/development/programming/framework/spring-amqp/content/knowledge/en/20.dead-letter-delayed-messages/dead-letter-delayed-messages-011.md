@@ -1,20 +1,20 @@
-# Delayed retry tích hợp của broker theo loại queue và phiên bản hỗ trợ
+# Broker built-in delayed retry by queue type and supported version
 
-> **Phạm vi:** RabbitMQ kết hợp Spring AMQP (`RabbitTemplate`, `@RabbitListener`), tập trung vào khả năng trì hoãn **giao lại** (redelivery) do chính broker quản lý. Các mốc phiên bản dưới đây được đối chiếu với tài liệu RabbitMQ 4.3 và 4.4 (đến tháng 11/2026).
+> **Scope:** RabbitMQ paired with Spring AMQP (`RabbitTemplate`, `@RabbitListener`), focusing on **broker-managed delayed redelivery**. The version milestones below are cross-checked against RabbitMQ 4.3 and 4.4 documentation (as of November 2026).
 
-## 1. Vấn đề: vì sao phải trì hoãn retry?
+## 1. The problem: why delay retries?
 
-Giả sử ứng dụng xử lý đơn hàng nhận một message yêu cầu xác nhận thanh toán. Dịch vụ thanh toán trả lỗi HTTP 429 trong vài giây. Nếu consumer lập tức đưa message trở lại queue, nó có thể nhận lại chính message đó gần như ngay lập tức, tiếp tục thất bại và tạo thành **vòng lặp requeue nóng**:
+Suppose an order-processing app receives a message requesting payment confirmation. The payment service returns HTTP 429 for a few seconds. If the consumer immediately puts the message back onto the queue, it can receive the exact same message almost instantaneously, fail again, and create a **hot requeue loop**:
 
 ```text
-RabbitMQ queue → @RabbitListener → lỗi 429 → requeue ngay
-               ↑                           |
-               └───────────────────────────┘
+RabbitMQ queue → @RabbitListener → 429 error → immediate requeue
+               ↑                                     |
+               └─────────────────────────────────────┘
 ```
 
-Hệ quả là số lần xử lý tăng nhanh, làm tốn CPU, kết nối, log và tiếp tục gây áp lực lên hệ thống đang quá tải. `Thread.sleep()` trong listener không giải quyết triệt để: nó giữ luồng consumer bận và làm giảm thông lượng của các message khác.
+The consequence is rapid execution spikes, wasting CPU, connections, and logs while piling pressure onto an already overloaded downstream system. Calling `Thread.sleep()` inside the listener does not cleanly solve it: it blocks a consumer thread and reduces throughput for other messages.
 
-**Delayed retry do broker tích hợp** cho phép consumer trả message về queue; broker giữ message ở trạng thái chưa sẵn sàng cho đến khi hết khoảng trễ, rồi mới giao lại. Với RabbitMQ **4.3 trở lên, khả năng này có sẵn cho quorum queue**, không cần tạo chuỗi retry queue + TTL + dead-letter exchange (DLX) để chỉ thực hiện việc chờ.
+**Broker built-in delayed retry** allows a consumer to return a message to the queue; the broker holds it in an unready state until the delay elapses before redelivering. Starting in RabbitMQ **4.3+, this capability is built into quorum queues**, removing the need to create a chain of retry queues + TTL + dead-letter exchanges (DLX) just to wait.
 
 ```mermaid
 sequenceDiagram
@@ -24,102 +24,102 @@ sequenceDiagram
     P->>Q: Publish order-42
     Q->>C: Delivery order-42
     C->>Q: basic.reject(tag, requeue=true)
-    Note over Q: Giữ message nội bộ đến thời điểm retry
-    Q-->>C: Redelivery sau khoảng trễ
+    Note over Q: Hold message internally until retry time
+    Q-->>C: Redelivery after delay
     C->>Q: basic.ack(tag)
 ```
 
-Điểm cần phân biệt: cơ chế trên xử lý **message đã được giao nhưng xử lý thất bại**. Nó khác với **delayed message** (producer đặt thời điểm giao lần đầu), **deferred message** (consumer chủ động cất message và lấy lại theo token), và **dead-letter** (chuyển message sang đường xử lý lỗi).
+Distinction to keep clear: this mechanism handles **messages already delivered that failed processing**. It differs from **delayed messages** (producer specifies initial delivery time), **deferred messages** (consumer explicitly stashes a message and retrieves it via token), and **dead-lettering** (moving messages to an error path).
 
-## 2. Ma trận hỗ trợ theo phiên bản và queue type
+## 2. Support matrix by version and queue type
 
-| RabbitMQ | Classic queue | Quorum queue | Stream | Phương án cho delayed retry |
+| RabbitMQ | Classic queue | Quorum queue | Stream | Delayed retry approach |
 | --- | --- | --- | --- | --- |
-| 3.13 và 4.0–4.2 | Không có delayed retry nội bộ | Chưa có delayed retry nội bộ | Không có cùng cơ chế requeue của queue | Dùng TTL + DLX, tầng ứng dụng hoặc giải pháp lên lịch phù hợp |
-| **4.3** | **Không hỗ trợ** | **Có**, cấu hình theo queue/policy, linear backoff | Không áp dụng | Dùng native delayed retry nếu queue là quorum |
-| **4.4** | **Không hỗ trợ** | **Có**, kế thừa từ 4.3 | Không áp dụng | Native delayed retry; có thêm tính năng trì hoãn khác cho quorum |
+| 3.13 and 4.0–4.2 | No built-in delayed retry | No built-in delayed retry yet | Does not use queue requeue semantics | Use TTL + DLX, app-level retry, or a scheduling solution |
+| **4.3** | **Not supported** | **Supported**, configured per queue/policy, linear backoff | Not applicable | Use native delayed retry if the queue is quorum |
+| **4.4** | **Not supported** | **Supported**, inherited from 4.3 | Not applicable | Native delayed retry; adds more delay features for quorum queues |
 
-Từ RabbitMQ 4.4, quorum queue còn có:
+Starting in RabbitMQ 4.4, quorum queues also add:
 
-- **Delayed message:** producer đặt `x-opt-delivery-time` để chỉ định thời điểm giao lần đầu; có thể đặt message annotation qua AMQP 1.0 hoặc header kiểu `long` qua AMQP 0-9-1.
-- **Deferred message:** consumer AMQP 1.0 lưu tạm message bằng deferral token và sau đó yêu cầu lấy lại. Đây là cách chờ điều kiện nghiệp vụ chưa đủ, thay vì retry theo thời gian.
+- **Delayed messages:** producer sets `x-opt-delivery-time` to specify initial delivery time; set via AMQP 1.0 message annotation or an AMQP 0-9-1 `long` header.
+- **Deferred messages:** an AMQP 1.0 consumer temporarily stores a message with a deferral token and fetches it later. This handles unmet business preconditions rather than time-based error retries.
 
-**Không được suy diễn** rằng cứ dùng Spring AMQP hay phiên bản RabbitMQ mới là mọi queue đều có delayed retry. Phải kiểm tra đồng thời **phiên bản broker ≥ 4.3**, **`x-queue-type=quorum`**, và **cấu hình delayed retry đã bật**. Mặc định chế độ retry này là `disabled`.
+**Do not assume** every queue has delayed retry just because you use Spring AMQP or a new RabbitMQ version. You must verify all three: **broker version ≥ 4.3**, **`x-queue-type=quorum`**, and **delayed retry config enabled**. By default this mode is `disabled`.
 
-> `x-delayed-message` exchange của plugin `rabbitmq_delayed_message_exchange` là một lựa chọn khác để trì hoãn việc **publish/routing**. Nó không phải tính năng redelivery nội bộ trên quorum queue; nếu muốn dùng cho retry, ứng dụng thường phải tổ chức việc publish lại message.
+> The `x-delayed-message` exchange from the `rabbitmq_delayed_message_exchange` plugin is a separate option for delaying **initial publish/routing**. It is not native redelivery on quorum queues; using it for retries usually requires the application to republish the message.
 
-## 3. Broker giữ message và tính thời gian như thế nào?
+## 3. How does the broker hold messages and calculate wait times?
 
-Khi một delivery được **trả về queue** với khả năng requeue, RabbitMQ quyết định có trì hoãn không dựa trên cấu hình `delayed-retry-type`. Nếu có, quorum queue lưu message ở phần trì hoãn nội bộ theo thời điểm được phép giao tiếp; hết thời gian mới chuyển sang trạng thái có thể nhận. Message không phải đi vòng qua retry queue và không bị publish lại chỉ để chờ.
+When a delivery is **returned to the queue** with requeue enabled, RabbitMQ decides whether to delay based on `delayed-retry-type`. If enabled, the quorum queue keeps the message in an internal delayed state until its next eligible delivery time; only then does it become deliverable. The message never detours through a retry queue and is not republished just to wait.
 
-Quorum queue dùng **linear backoff**, với giới hạn trên:
+Quorum queues use **linear backoff** with an upper bound:
 
 ```text
 delay_ms = min(delayed_retry_min_ms × delivery_count, delayed_retry_max_ms)
 ```
 
-Ví dụ chọn `min=2_000 ms` và `max=10_000 ms`; với những lần xử lý thất bại **làm tăng `delivery-count`**, khoảng trễ tương ứng như sau:
+For example, with `min=2_000 ms` and `max=10_000 ms`, for failures that **increment `delivery-count`**, the delays are:
 
-| `delivery-count` | Cách tính | Thời gian chờ |
+| `delivery-count` | Calculation | Wait time |
 | ---: | ---: | ---: |
-| 1 | min(2 × 1, 10) giây | 2 giây |
-| 2 | min(2 × 2, 10) giây | 4 giây |
-| 3 | min(2 × 3, 10) giây | 6 giây |
-| 4 | min(2 × 4, 10) giây | 8 giây |
-| 5 trở lên | Chạm mức tối đa | 10 giây |
+| 1 | min(2 × 1, 10) seconds | 2 seconds |
+| 2 | min(2 × 2, 10) seconds | 4 seconds |
+| 3 | min(2 × 3, 10) seconds | 6 seconds |
+| 4 | min(2 × 4, 10) seconds | 8 seconds |
+| 5 or more | Hits maximum cap | 10 seconds |
 
-**Cảnh báo về công thức:** không phải cứ message được trả về một lần thì `delivery-count` cũng tăng. Trong RabbitMQ 4.3+, `basic.nack` không được coi là một lần xử lý thất bại, nên nhiều lần nack có thể chỉ chịu **mức trễ tối thiểu** thay vì tăng dần. Muốn mô hình “lỗi 1 lần → lỗi 2 lần → ... → đạt giới hạn → DLQ”, phải chọn đúng phương thức settlement ở consumer.
+**Formula warning:** returning a message does not always increment `delivery-count`. In RabbitMQ 4.3+, `basic.nack` is not treated as a failed delivery, so repeated nacks may only incur the **minimum delay** instead of ramping up. To get "1st failure → 2nd failure → ... → limit reached → DLQ," you must choose the right consumer settlement method.
 
-## 4. `basic.reject` và `basic.nack`: khác biệt quyết định hành vi
+## 4. `basic.reject` vs `basic.nack`: differences that determine behavior
 
-RabbitMQ 4.3 tách hai bộ đếm:
+RabbitMQ 4.3 separates two counters:
 
-- `x-acquired-count`: số lần broker gán message cho consumer (không khẳng định ứng dụng đã xử lý nó).
-- `x-delivery-count`: số lần broker ghi nhận **delivery bị thất bại**. `delivery-limit` của quorum queue 4.3+ dựa vào bộ đếm này.
+- `x-acquired-count`: how many times the broker handed the message to a consumer (does not assert the app processed it).
+- `x-delivery-count`: how many times the broker recorded a **failed delivery**. Quorum queue `delivery-limit` in 4.3+ relies on this counter.
 
-| Hành động ở consumer (AMQP 0-9-1) | Trả lại queue? | Tăng `delivery-count`? | Loại cấu hình có thể delay |
+| Consumer action (AMQP 0-9-1) | Returned to queue? | Increments `delivery-count`? | Config type that delays it |
 | --- | --- | --- | --- |
-| `basicAck(tag, false)` | Không, đã xử lý xong | Không | Không cần |
-| `basicReject(tag, true)` | Có | **Có** | `failed` hoặc `all` |
-| `basicNack(tag, false, true)` | Có | **Không** | `returned` hoặc `all` |
-| `basicReject(tag, false)` / `basicNack(tag, false, false)` | Không; loại bỏ hoặc dead-letter nếu có DLX | Không dùng để lên lịch retry | Không áp dụng |
-| Consumer/channel mất kết nối khi còn message chưa ack | Broker có thể giao lại | Có đối với delivery thất bại | `failed` hoặc `all` |
+| `basicAck(tag, false)` | No, completed | No | Not needed |
+| `basicReject(tag, true)` | Yes | **Yes** | `failed` or `all` |
+| `basicNack(tag, false, true)` | Yes | **No** | `returned` or `all` |
+| `basicReject(tag, false)` / `basicNack(tag, false, false)` | No; discarded or dead-lettered if DLX exists | Not used to schedule retry | Not applicable |
+| Consumer/channel disconnects while unacked | Broker may redeliver | Yes, as a failed delivery | `failed` or `all` |
 
-*Các quy tắc đếm ở bảng áp dụng cho RabbitMQ 4.3+. Ở 4.2 trở về trước, logic liên quan delivery limit khác; không mang giả định cũ sang 4.3.*
+*Counting rules in this table apply to RabbitMQ 4.3+. In 4.2 and earlier, delivery-limit logic differed; do not carry old assumptions into 4.3.*
 
-Giá trị của `delayed-retry-type`:
+Values of `delayed-retry-type`:
 
-| Giá trị | Ý nghĩa | Tình huống sử dụng |
+| Value | Meaning | Use case |
 | --- | --- | --- |
-| `disabled` | Không trì hoãn (mặc định) | Tắt tính năng |
-| `failed` | Chỉ trì hoãn những lần trả về được đánh dấu thất bại, ví dụ `basic.reject(..., true)` | **Phù hợp với retry lỗi tạm thời kèm delivery limit** |
-| `returned` | Chỉ trì hoãn những lần trả về không tăng `delivery-count`, ví dụ `basic.nack(..., true)` | Trả message về vì chưa muốn xử lý, không tính thất bại |
-| `all` | Trì hoãn cả hai nhóm | Muốn hạn chế requeue nóng bất kể loại return |
+| `disabled` | No delay (default) | Feature turned off |
+| `failed` | Delays only returns marked as failures, e.g., `basic.reject(..., true)` | **Fits transient-error retries combined with delivery limit** |
+| `returned` | Delays only returns that do not increment `delivery-count`, e.g., `basic.nack(..., true)` | Returning a message not ready to process yet without counting a failure |
+| `all` | Delays both groups | Suppresses hot requeues regardless of return type |
 
-Ví dụ quan trọng: chọn `delayed-retry-type=all` nhưng consumer cứ gọi `basicNack(tag, false, true)` sẽ **có delay**, song `delivery-count` không tăng, nên `delivery-limit` không tự chặn vòng lặp này. Khi yêu cầu retry hữu hạn rồi vào DLQ, dùng `basicReject(tag, true)` hoặc bảo đảm một cơ chế đếm và dừng rõ ràng khác.
+Important example: setting `delayed-retry-type=all` while the consumer keeps calling `basicNack(tag, false, true)` **will apply delay**, yet `delivery-count` will not increase, so `delivery-limit` will not stop the loop. When you need bounded retries ending in a DLQ, use `basicReject(tag, true)` or enforce another explicit counting and termination mechanism.
 
-## 5. Cấu hình broker: ưu tiên policy để dễ thay đổi
+## 5. Broker configuration: prefer policies for easy updates
 
-Với RabbitMQ 4.3+ và **quorum queue** tên `orders.jobs`, ta cấu hình chỉ trì hoãn những lần thất bại thật sự, từ 2 giây đến 10 giây, và giới hạn số lần xử lý lỗi:
+With RabbitMQ 4.3+ and a **quorum queue** named `orders.jobs`, we configure delays only for true failures from 2s to 10s and cap failed deliveries:
 
 ```bash
-# Chạy trong môi trường có rabbitmqctl (cú pháp shell kiểu Bash).
+# Run in an environment with rabbitmqctl (Bash-style shell syntax).
 rabbitmqctl set_policy orders-retry '^orders\.jobs$' \
   '{"delayed-retry-type":"failed","delayed-retry-min":2000,"delayed-retry-max":10000,"delivery-limit":5}' \
   --apply-to quorum_queues --priority 10
 ```
 
-Ba khóa delayed retry dùng trong **policy** là:
+The three delayed-retry keys used in a **policy** are:
 
-| Policy key | Queue argument tương ứng | Ý nghĩa |
+| Policy key | Equivalent queue argument | Meaning |
 | --- | --- | --- |
 | `delayed-retry-type` | `x-delayed-retry-type` | `disabled` / `all` / `failed` / `returned` |
-| `delayed-retry-min` | `x-delayed-retry-min` | Mức chờ tối thiểu, **mili giây**, bắt buộc khi bật |
-| `delayed-retry-max` | `x-delayed-retry-max` | Mức chờ tối đa, **mili giây**, không bắt buộc |
+| `delayed-retry-min` | `x-delayed-retry-min` | Minimum delay, **milliseconds**, required when enabled |
+| `delayed-retry-max` | `x-delayed-retry-max` | Maximum delay, **milliseconds**, optional |
 
-`delivery-limit` là policy key khác, giới hạn số lần delivery thất bại; phía khai báo queue dùng `x-delivery-limit`. Khi quá giới hạn, message có thể được dead-letter nếu queue có DLX, hoặc bị loại nếu không có. Từ RabbitMQ 4.0, quorum queue có delivery limit mặc định bằng 20; ví dụ phía trên đặt lại thành 5 để dễ quan sát. Đây **không phải** số lần retry chung cho mọi kiểu nack.
+`delivery-limit` is a separate policy key capping failed deliveries; queue declarations use `x-delivery-limit`. Once exceeded, the message may be dead-lettered if the queue has a DLX, or dropped otherwise. Since RabbitMQ 4.0, quorum queues default to a delivery limit of 20; the example above lowers it to 5 for easy observation. This is **not** a generic retry count across all nack types.
 
-Có thể cấu hình bằng queue arguments lúc khai báo, ví dụ:
+You can also configure via queue arguments at declaration time, for example:
 
 ```java
 Queue retryQueue = QueueBuilder.durable("orders.jobs")
@@ -131,15 +131,15 @@ Queue retryQueue = QueueBuilder.durable("orders.jobs")
     .build();
 ```
 
-**Chỉ chọn một nguồn cấu hình chủ đạo cho mỗi tham số.** Nếu tham số trùng nhau giữa khai báo và policy, queue arguments thường được ưu tiên; các `x-arguments` cố định thường buộc ứng dụng thay đổi/khai báo lại queue để cập nhật. Policy thuận tiện hơn khi điều chỉnh vận hành. Đặc biệt, không cố khai báo lại một queue đã tồn tại với các argument bất tương đương: broker có thể trả `PRECONDITION_FAILED`.
+**Pick one primary source of truth per parameter.** When declaration arguments and a policy define the same setting, queue arguments generally take precedence; fixed `x-arguments` typically force app changes or queue redeclaration to update. Policies are far more convenient operationally. Above all, never attempt to redeclare an existing queue with inequivalent arguments: the broker can return `PRECONDITION_FAILED`.
 
-## 6. Tích hợp Spring AMQP: topology, listener và đường vào DLQ
+## 6. Spring AMQP integration: topology, listener, and DLQ path
 
-Ví dụ một hệ thống xử lý tác vụ đơn hàng. `RabbitTemplate` gửi message vào queue `orders.jobs` thông qua default exchange; `@RabbitListener` xử lý và quyết định `ack/reject`. Queue lỗi `orders.failed` là nơi kiểm tra hoặc xử lý thủ công các message không thể hoàn tất.
+Consider an order-job processing system. `RabbitTemplate` sends messages to `orders.jobs` via the default exchange; `@RabbitListener` processes and decides `ack/reject`. The `orders.failed` error queue holds uncompletable messages for inspection or manual handling.
 
-### 6.1. Khai báo quorum queue và dead-letter route
+### 6.1. Declaring the quorum queue and dead-letter route
 
-Giả sử **policy delayed retry đã được áp dụng như mục 5**, cấu hình Java chỉ khai báo topology. Đoạn mã có thể dùng trong ứng dụng Spring Boot đã cấu hình kết nối RabbitMQ:
+Assuming the **delayed retry policy from section 5 is already applied**, the Java config only declares topology. This code runs in a Spring Boot app configured to connect to RabbitMQ:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -180,9 +180,9 @@ class RabbitTopology {
 }
 ```
 
-Ở đây `orders.jobs` là quorum queue; `orders.failed` là queue giữ message thất bại (có thể chọn loại queue khác tùy yêu cầu). Trong sản xuất, đảm bảo các tên bean và cấu hình DLX không xung đột với topology hiện hữu.
+Here `orders.jobs` is a quorum queue; `orders.failed` holds failed messages (choose queue type as required). In production, make sure bean names and DLX settings do not conflict with existing topology.
 
-### 6.2. Publish với `RabbitTemplate`
+### 6.2. Publishing with `RabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -197,15 +197,15 @@ class OrderPublisher {
     }
 
     void send(String orderId) {
-        // Default exchange ("") định tuyến theo tên queue.
+        // Default exchange ("") routes by queue name.
         rabbitTemplate.convertAndSend("", "orders.jobs", orderId);
     }
 }
 ```
 
-Producer gửi thông điệp **bình thường**, không cần gửi kèm TTL hay chọn retry exchange. Khi yêu cầu độ tin cậy cao, bật và xử lý **publisher confirms**; việc producer publish thành công không thay thế cho consumer acknowledgement.
+The producer sends **normally**, without attaching TTLs or picking a retry exchange. When high reliability is required, enable and handle **publisher confirms**; successful producer publishing does not replace consumer acknowledgement.
 
-### 6.3. Listener phân loại lỗi và settlement thủ công
+### 6.3. Listener classifying errors and manual settlement
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -230,90 +230,90 @@ class OrderConsumer {
             @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) throws IOException {
         try {
             orderService.process(orderId);
-            channel.basicAck(deliveryTag, false); // Xong việc.
+            channel.basicAck(deliveryTag, false); // Work complete.
         } catch (TemporaryProcessingException ex) {
-            // Lỗi tạm thời: broker giữ và retry với linear backoff.
-            // basic.reject có tăng delivery-count (RabbitMQ 4.3+).
+            // Transient error: broker holds and retries with linear backoff.
+            // basic.reject increments delivery-count (RabbitMQ 4.3+).
             channel.basicReject(deliveryTag, true);
         } catch (PermanentProcessingException ex) {
-            // Dữ liệu không hợp lệ: không retry, chuyển DLX nếu đã cấu hình.
+            // Invalid data: do not retry, move to DLX if configured.
             channel.basicReject(deliveryTag, false);
         }
     }
 }
 ```
 
-`OrderService`, `TemporaryProcessingException` và `PermanentProcessingException` là những kiểu nghiệp vụ ví dụ, do ứng dụng tự định nghĩa. Với `ackMode="MANUAL"`, mỗi message phải được **settle đúng một lần**; không tự ack thêm sau `basicReject`. Lỗi kết nối/channel có thể phát sinh trước khi settle và khiến broker giao lại message: xử lý nghiệp vụ nên **idempotent** (ví dụ kiểm tra mã đơn hàng đã thanh toán trước khi ghi thêm giao dịch).
+`OrderService`, `TemporaryProcessingException`, and `PermanentProcessingException` are illustrative application-defined business types. With `ackMode="MANUAL"`, each message must be **settled exactly once**; never ack again after `basicReject`. Connection/channel drops can occur before settlement and cause redelivery: business handling should be **idempotent** (e.g., check if the order was already paid before recording another transaction).
 
-Với ví dụ policy ở trên, khi API thanh toán bị giới hạn tạm thời: `basicReject(tag, true)` tăng `delivery-count` → message chờ 2, 4, 6... giây (tối đa 10 giây) → broker giao lại. Khi lỗi vĩnh viễn: `basicReject(tag, false)` sẽ dùng DLX ngay. Khi số lần thất bại vượt `delivery-limit`, broker cũng chuyển message qua DLX nếu đã cấu hình.
+With the policy above, when the payment API temporarily rate-limits: `basicReject(tag, true)` increments `delivery-count` → message waits 2, 4, 6... seconds (capped at 10s) → broker redelivers. On permanent errors: `basicReject(tag, false)` uses the DLX immediately. Once failures exceed `delivery-limit`, the broker likewise sends the message to the DLX if configured.
 
-**Lưu ý về phiên bản Spring AMQP:** hành vi settlement khi listener tự ném exception phụ thuộc phiên bản Spring AMQP, container, batch và chế độ ack. Tài liệu Spring AMQP ghi nhận thay đổi từ **4.0.6**: trong các trường hợp thích hợp, container chuyển sang reject từng message để broker đếm thất bại; trước đó hoặc với một số cấu hình, container có thể dùng `basic.nack` (kể cả nack nhiều delivery). Vì vậy, đừng mặc định rằng “ném exception” luôn làm tăng `x-delivery-count` trên RabbitMQ 4.3+. Ví dụ manual ở trên chọn `basicReject` một cách tường minh để thống nhất cách đếm.
+**Spring AMQP version note:** settlement behavior when a listener throws an exception depends on Spring AMQP version, container, batching, and ack mode. Spring AMQP documentation notes a change starting in **4.0.6**: where appropriate, the container switches to rejecting per message so the broker counts failures; earlier or under certain configs, the container may use `basic.nack` (including multi-delivery nacks). Therefore, never assume simply "throwing an exception" always increments `x-delivery-count` on RabbitMQ 4.3+. The manual example above explicitly uses `basicReject` for consistent counting.
 
-## 7. So sánh native delayed retry với TTL + DLX và ứng dụng tự retry
+## 7. Comparing native delayed retry vs TTL + DLX vs app-level retry
 
-| Phương án | Chỗ giữ message trong thời gian chờ | Ưu điểm | Hạn chế/cảnh báo |
+| Option | Where message waits during delay | Pros | Cons / warnings |
 | --- | --- | --- | --- |
-| **Native delayed retry** (quorum, RabbitMQ ≥ 4.3) | Ngay trong quorum queue gốc | Ít topology, không phải publish lại để chờ, broker thực hiện backoff | Chỉ hỗ trợ quorum; cần chọn đúng reject/nack và version |
-| **TTL + DLX cycle** | Retry queue có TTL, hết hạn rồi dead-letter về queue gốc | Dùng được với các hệ thống cũ và nhiều loại queue | Có thêm queue/binding, có bước dead-letter/re-publish, phải cân nhắc mất message/nhân bản và thứ tự |
-| **Retry ở Spring** (`RetryTemplate`/interceptor) | Trong tiến trình consumer | Dễ làm vài lần retry nhanh trong một lần delivery | Consumer bị giữ bận khi backoff; không thay thế delayed redelivery do broker |
-| **Republish qua scheduler hoặc delayed-message plugin** | Exchange/plugin/dịch vụ lập lịch | Hỗ trợ kiểu đặt lịch linh hoạt | Cần giải quyết thứ tự publish lại → ack và khả năng trùng/lỗi khi thao tác không nguyên tử |
+| **Native delayed retry** (quorum, RabbitMQ ≥ 4.3) | Inside the original quorum queue | Minimal topology, no republish needed to wait, broker handles backoff | Quorum-only; must use the right reject/nack and version |
+| **TTL + DLX cycle** | TTL retry queue, expires and dead-letters back to original queue | Works with older brokers and multiple queue types | Extra queues/bindings, dead-letter/republish hops, must manage loss/duplicates and ordering |
+| **Retry in Spring** (`RetryTemplate`/interceptor) | Inside the consumer process | Easy for a few rapid retries within one delivery | Keeps consumer busy during backoff; does not replace broker delayed redelivery |
+| **Republish via scheduler or delayed-message plugin** | Exchange/plugin/scheduling service | Supports flexible scheduling patterns | Must handle republish → ack ordering and potential duplicates/failures across non-atomic steps |
 
-Ví dụ quy trình cũ:
+Example of the legacy flow:
 
 ```mermaid
 flowchart LR
-    A[Queue gốc] --> B[Consumer]
+    A[Original queue] --> B[Consumer]
     B -->|Reject, requeue=false| C[DLX]
-    C --> D[Retry queue có TTL]
-    D -->|Hết TTL, dead-letter| A
+    C --> D[TTL retry queue]
+    D -->|TTL expired, dead-letter| A
 ```
 
-Quy trình này vẫn có giá trị khi phải hỗ trợ RabbitMQ trước 4.3 hoặc classic queue. Tuy nhiên, native delayed retry giảm số lần message phải đi qua đường dead-letter chỉ vì cần chờ. **Không nên dùng DLX như một nơi chờ nếu đã dùng cơ chế native cho cùng mục đích**, vì điều đó làm cấu hình khó kiểm soát.
+This flow remains useful when supporting RabbitMQ prior to 4.3 or classic queues. However, native delayed retry avoids pushing messages through dead-letter paths just to wait. **Do not use a DLX as a waiting loop if native delayed retry already serves the same goal**, as it makes configuration harder to reason about.
 
-Native delayed retry giảm rủi ro phát sinh từ việc **republish để retry**, nhưng **không tạo ra exactly-once processing**. Consumer vẫn có thể đã ghi DB xong rồi mất kết nối trước `basicAck`, dẫn đến redelivery. Idempotency, giám sát và xử lý message lỗi cuối cùng vẫn cần thiết.
+Native delayed retry reduces risks from **republishing to retry**, yet **does not create exactly-once processing**. A consumer can still write to the DB and lose connectivity before `basicAck`, causing redelivery. Idempotency, monitoring, and terminal error handling remain essential.
 
-## 8. Giới hạn và cách vận hành an toàn
+## 8. Limits and safe operations
 
-1. **Chọn đúng tình huống retry.** Lỗi tạm thời theo từng message (rate limit từng khách hàng, DB lock một bản ghi) phù hợp. Nếu toàn bộ cơ sở dữ liệu ngừng hoạt động, tạm dừng consumer có thể tốt hơn việc đưa mọi message vào vòng retry.
-2. **Có điểm kết thúc.** Đặt `delivery-limit` phù hợp, định tuyến DLX/DLQ và có quy trình xử lý message gây lỗi lặp lại. Với `basic.nack`, delivery limit của RabbitMQ 4.3+ không tự đóng vai trò giới hạn retry.
-3. **Theo dõi hàng đợi.** Kiểm tra effective policy, queue type, số message delayed, `x-delivery-count` và `x-acquired-count`, tỷ lệ xử lý thất bại, độ sâu DLQ, latency đến lúc hoàn tất. Management UI RabbitMQ 4.3+ hiển thị thông tin delayed retry/quorum queue.
-4. **Kiểm thử khi nâng phiên bản.** Migration từ 4.2 → 4.3 cần đặc biệt kiểm tra semantics `basic.nack`: hành vi tăng delivery count đã thay đổi. Tương tự, kiểm tra các container Spring AMQP đang phát ra reject hay nack.
-5. **Tính đến khả năng quá tải và thứ tự.** Message đang trì hoãn có thể được giao sau message khác; nếu từng khóa nghiệp vụ cần đúng thứ tự, phải thiết kế serialization, idempotency hoặc dùng tính năng phù hợp (chẳng hạn deferred message trên RabbitMQ 4.4 qua AMQP 1.0).
-6. **Hiểu giới hạn queue.** Quorum queue dùng lưu trữ bền vững và replication, nhưng có chi phí tài nguyên và không phải mọi mô hình workload đều thích hợp; chọn quorum vì yêu cầu độ tin cậy và tính năng cần dùng, không chỉ vì tên gọi “mới hơn”.
+1. **Choose the right retry scenarios.** Per-message transient errors (per-customer rate limits, single-row DB locks) fit well. If the entire database is down, pausing the consumer may be better than cycling every message through retries.
+2. **Enforce a termination point.** Set an appropriate `delivery-limit`, configure DLX/DLQ routing, and maintain a runbook for repeatedly failing messages. With `basic.nack`, RabbitMQ 4.3+ delivery limit does not automatically cap retries.
+3. **Monitor queues.** Check effective policy, queue type, delayed message counts, `x-delivery-count` and `x-acquired-count`, failure rates, DLQ depth, and time-to-completion latency. RabbitMQ 4.3+ Management UI surfaces quorum delayed retry metrics.
+4. **Test upgrades.** When migrating from 4.2 → 4.3, specifically verify `basic.nack` semantics: delivery-count increment rules changed. Also verify whether Spring AMQP containers emit reject or nack.
+5. **Account for overload and ordering.** Delayed messages may be delivered after newer ones; if strict per-business-key ordering is required, design serialization, idempotency, or appropriate features (such as RabbitMQ 4.4 deferred messages over AMQP 1.0).
+6. **Know queue costs.** Quorum queues provide durable storage and replication at higher resource cost and are not optimal for every workload; choose quorum for reliability and needed features, not merely because it sounds "newer."
 
-## 9. Bài thực hành kiểm chứng trên RabbitMQ 4.3+
+## 9. Verification lab on RabbitMQ 4.3+
 
-**Mục tiêu:** chứng minh broker tự trì hoãn message trên quorum queue và giải thích sự khác nhau giữa reject, nack và dead-letter.
+**Goal:** demonstrate broker-managed delays on a quorum queue and explain differences among reject, nack, and dead-lettering.
 
-**Chuẩn bị:** RabbitMQ 4.3 trở lên với Management UI; Spring Boot có `spring-boot-starter-amqp`; topology `orders.jobs`, `orders.dlx`, `orders.failed` như ví dụ; policy `orders-retry` ở mục 5. Không sử dụng retry interceptor trong bài này để quan sát trực tiếp retry do broker.
+**Setup:** RabbitMQ 4.3+ with Management UI; Spring Boot with `spring-boot-starter-amqp`; topology `orders.jobs`, `orders.dlx`, `orders.failed` as shown; `orders-retry` policy from section 5. Do not add a retry interceptor in this exercise so broker retries are observed directly.
 
-| Thử nghiệm | Hành động | Kỳ vọng cần kiểm tra |
+| Test | Action | Expected behavior to verify |
 | --- | --- | --- |
-| A — Thành công | `orderService.process` hoàn tất, listener `basicAck` | Message không xuất hiện lại |
-| B — Lỗi tạm thời | Cố ý ném `TemporaryProcessingException` hai lần rồi thành công | Retry có khoảng chờ tăng theo `delivery-count`; lần sau thành công được ack |
-| C — Lỗi vĩnh viễn | Ném `PermanentProcessingException` | Message tới `orders.failed` qua DLX, không tiếp tục retry |
-| D — Quá giới hạn | Luôn ném lỗi tạm thời, quan sát sau khi vượt `delivery-limit` | Message đi vào DLQ; queue gốc không chạy vô tận |
-| E — So sánh nack | Tạo listener kiểm thử tách biệt dùng `basicNack(tag, false, true)` | Với policy `failed` không áp dụng delay dạng failed; `delivery-count` không tăng |
-| F — Đổi chế độ | Chuyển policy sang `all`, lặp lại trường hợp nack | Message có delay, nhưng tăng dần theo số lần nack **không** được bảo đảm, delivery limit không tăng theo nack |
+| A — Success | `orderService.process` completes, listener calls `basicAck` | Message never reappears |
+| B — Transient error | Throw `TemporaryProcessingException` twice, then succeed | Retries wait increasingly by `delivery-count`; final success is acked |
+| C — Permanent error | Throw `PermanentProcessingException` | Message goes to `orders.failed` via DLX with no further retries |
+| D — Limit exceeded | Always throw transient error; observe after `delivery-limit` | Message enters DLQ; source queue does not loop forever |
+| E — Compare nack | Separate test listener calls `basicNack(tag, false, true)` | With `failed` policy, no failed-type delay applies; `delivery-count` does not rise |
+| F — Switch mode | Change policy to `all`, repeat nack case | Message gets delayed, yet ramping per nack count is **not** guaranteed and delivery limit does not advance on nack |
 
-Để đo thời gian, ghi log ở **mỗi lần nhận** gồm mã nghiệp vụ, timestamp, header `x-delivery-count`, `x-acquired-count` và cờ `redelivered`; so sánh chênh lệch thời gian với mức trễ được cấu hình. Đây là kiểm chứng hữu ích hơn việc chỉ quan sát thứ tự log. Khi thử nghiệm với queue đã có sẵn, đảm bảo policy thực sự áp dụng và tránh thay đổi cấu hình của queue sản xuất.
+To measure timing, log on **every receipt**: business key, timestamp, `x-delivery-count`, `x-acquired-count`, and `redelivered` flag; compare elapsed intervals against configured delays. That proves far more than log ordering alone. When testing on existing queues, verify the effective policy applies and avoid altering production queue configs.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. RabbitMQ 4.2 có quorum queue nhưng chưa có native delayed retry. Nếu muốn retry sau 5 giây, có những phương án nào?
-2. Vì sao `basicNack(tag, false, true)` có thể khiến message không bao giờ tới DLQ dù có `delivery-limit=5` trên RabbitMQ 4.3?
-3. Khi dùng policy `delayed-retry-type=failed`, consumer nên gọi gì để ghi nhận lỗi tạm thời và giao lại sau delay?
-4. Trong RabbitMQ 4.4, delayed message do producer lên lịch khác delayed retry ở thời điểm quyết định trì hoãn như thế nào?
-5. Vì sao vẫn phải triển khai idempotency khi broker hỗ trợ delayed retry?
+1. RabbitMQ 4.2 has quorum queues but no native delayed retry. What options exist for a 5-second retry delay?
+2. Why can `basicNack(tag, false, true)` prevent a message from ever reaching the DLQ even with `delivery-limit=5` on RabbitMQ 4.3?
+3. When using policy `delayed-retry-type=failed`, what should the consumer call to record a transient failure and schedule delayed redelivery?
+4. In RabbitMQ 4.4, how does a producer-scheduled delayed message differ from delayed retry in when the delay is decided?
+5. Why is idempotency still required even when the broker handles delayed retries?
 
-## 10. Nguồn tham khảo chính thức
+## 10. Official references
 
-- [RabbitMQ — Quorum Queues: Delayed Retry, Poison Message Handling và Policy Support](https://www.rabbitmq.com/docs/quorum-queues).
+- [RabbitMQ — Quorum Queues: Delayed Retry, Poison Message Handling, and Policy Support](https://www.rabbitmq.com/docs/quorum-queues).
 - [RabbitMQ 4.3 Highlights — Delayed Retries (23/04/2026)](https://www.rabbitmq.com/blog/2026/04/23/rabbitmq-4.3-release).
 - [RabbitMQ 4.4 Highlights — Delayed Messages, Delayed Retry, Deferred Messages (20/10/2026)](https://www.rabbitmq.com/blog/2026/10/20/rabbitmq-4.4-release).
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
 - [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack).
-- [Spring AMQP — Broker Delivery Limits và xử lý lỗi](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html).
-- [Spring AMQP — Cấu hình `@RabbitListener` và manual acknowledgement](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html).
+- [Spring AMQP — Broker Delivery Limits and Error Handling](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html).
+- [Spring AMQP — Configuring `@RabbitListener` and Manual Acknowledgement](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html).
 
-**Ghi nhớ:** native delayed retry là một **năng lực của quorum queue từ RabbitMQ 4.3**, cần bật bằng policy/argument; hành vi retry và giới hạn lỗi phụ thuộc cả cách consumer **reject/nack**. Trong Spring AMQP, hãy kiểm soát rõ settlement và thiết kế DLQ cho những message không thể xử lý.
+**Remember:** native delayed retry is a **quorum queue capability starting in RabbitMQ 4.3**, enabled via policy/arguments; retry behavior and failure limits also depend on how the consumer **rejects/nacks**. In Spring AMQP, manage settlement explicitly and design a DLQ for unprocessable messages.

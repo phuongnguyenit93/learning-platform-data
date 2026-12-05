@@ -1,36 +1,36 @@
-# Khác biệt về xác thực, vùng triển khai, hạn mức và quyền truy cập
+# Differences in Authentication, Deployment Regions, Quotas, and Access Permissions
 
-Khi tích hợp Spring AI, cùng một lời gọi `ChatClient` có thể được gửi đến nhiều nhà cung cấp mô hình khác nhau. Tuy nhiên, cách xác thực, vị trí xử lý dữ liệu, hạn mức sử dụng và quyền gọi model không giống nhau giữa OpenAI, Azure OpenAI, Amazon Bedrock, Google Vertex AI hay một dịch vụ tự vận hành như Ollama.
+When integrating Spring AI, the same `ChatClient` call can be sent to many different model providers. However, authentication mechanisms, data processing locations, usage quotas, and model access permissions differ across OpenAI, Azure OpenAI, Amazon Bedrock, Google Vertex AI, or self-hosted services like Ollama.
 
-Spring AI cung cấp các API chung như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`, giúp mã nghiệp vụ ít phụ thuộc vào giao thức riêng của từng provider. Lớp trừu tượng này không làm cho thông tin xác thực, region, quota hay chính sách truy cập trở nên giống nhau. Nhóm phát triển cần cấu hình đúng theo provider, kiểm tra quyền từ môi trường triển khai thực tế và xử lý hạn mức ở cả tầng provider lẫn ứng dụng.
+Spring AI provides shared APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`, keeping business code less coupled to each provider's proprietary protocol. This abstraction layer does not make credentials, regions, quotas, or access policies identical. Development teams must configure each provider properly, verify permissions from the actual deployment environment, and handle limits at both the provider and application layers.
 
-## 1. Bốn nhóm khác biệt cần kiểm tra
+## 1. Four categories of differences to verify
 
-| Nhóm | Câu hỏi cần trả lời | Hậu quả nếu cấu hình sai |
+| Category | Questions to answer | Consequences if misconfigured |
 |---|---|---|
-| Xác thực | Ứng dụng dùng API key, OAuth token, workload identity hay IAM role? Credential được cấp và xoay vòng ra sao? | Lỗi 401/403, lộ secret hoặc ứng dụng phụ thuộc vào credential cá nhân |
-| Vùng triển khai | Endpoint xử lý ở region nào? Model có sẵn tại đó không? Dữ liệu có bị chuyển sang vùng khác không? | Không gọi được model, độ trễ cao hoặc vi phạm yêu cầu lưu trú dữ liệu |
-| Hạn mức | Provider giới hạn request, token, concurrency hoặc chi phí theo phạm vi nào? | Lỗi 429, timeout, hàng đợi tăng hoặc chi phí vượt ngân sách |
-| Quyền truy cập | Tài khoản có quyền dùng project, deployment, model và tính năng cần thiết không? | Bị từ chối dù credential hợp lệ hoặc chỉ một số model hoạt động |
+| Authentication | Does the application use an API key, OAuth token, workload identity, or IAM role? How are credentials provisioned and rotated? | 401/403 errors, exposed secrets, or reliance on personal credentials |
+| Deployment region | In which region does the endpoint process requests? Is the model available there? Does data cross region boundaries? | Unable to invoke the model, high latency, or data residency violations |
+| Quotas and limits | At what scope does the provider cap requests, tokens, concurrency, or cost? | 429 errors, timeouts, growing queues, or budget overruns |
+| Access permissions | Does the account have permission to use the required project, deployment, model, and features? | Requests denied despite valid credentials, or only certain models work |
 
-Các nhóm này liên quan nhưng không thay thế cho nhau. Một API key hợp lệ không có nghĩa tài khoản được phép gọi mọi model. Một region hợp lệ không có nghĩa model đã được cấp quyền trong region đó. Một quota còn dư cũng không giúp ích nếu IAM policy chặn thao tác.
+These categories are related, yet not interchangeable. A valid API key does not mean the account is authorized to call every model. A valid region does not mean the model has been enabled in that region. Remaining quota does not help if an IAM policy blocks the operation.
 
-## 2. Xác thực theo nhà cung cấp
+## 2. Authentication by provider
 
-### 2.1. API key và bearer token
+### 2.1. API keys and bearer tokens
 
-Một số dịch vụ cung cấp API key gắn với project, organization hoặc workspace. Ứng dụng gửi key qua header xác thực để provider xác định danh tính và áp dụng quyền, quota, thanh toán. Một số tích hợp dùng bearer token ngắn hạn được lấy từ hệ thống cấp quyền.
+Some services issue API keys tied to a project, organization, or workspace. The application sends the key via an authorization header so the provider can identify the caller and enforce permissions, quotas, and billing. Other integrations use short-lived bearer tokens obtained from an identity provider.
 
-Với API key, cần xác định:
+For API keys, verify:
 
-- Key thuộc project hoặc workspace nào và có quyền gì.
-- Key có giới hạn theo IP, endpoint, model hoặc môi trường không.
-- Key có thời hạn, trạng thái thu hồi và quy trình xoay vòng không.
-- Key có bị dùng chung giữa local, CI và production không.
+- Which project or workspace the key belongs to and what permissions it holds.
+- Whether the key is restricted by IP, endpoint, model, or environment.
+- Whether the key has an expiration date, revocation status, and rotation procedure.
+- Whether keys are shared across local, CI, and production environments.
 
-Không đặt key trực tiếp trong mã Java, file cấu hình đã commit, image container hoặc tham số dòng lệnh có thể bị lưu trong lịch sử. Hãy đọc secret từ biến môi trường được bảo vệ hoặc secret manager. Khi xoay key, triển khai credential mới, xác nhận request thành công rồi mới thu hồi key cũ theo quy trình của tổ chức.
+Never embed keys directly in Java code, committed configuration files, container images, or command-line arguments that may persist in shell history. Read secrets from protected environment variables or a secret manager. When rotating keys, deploy the new credential, confirm requests succeed, and only then revoke the old key according to organizational procedures.
 
-Ví dụ cấu hình OpenAI trong `application.yml`:
+Example OpenAI configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -42,15 +42,15 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-Tên thuộc tính cần đối chiếu với starter và phiên bản Spring AI đang dùng. `OPENAI_API_KEY` phải được cấp cho tiến trình ứng dụng trong runtime. Không ghi giá trị thật vào repository.
+Property names must be checked against the starter and Spring AI version in use. `OPENAI_API_KEY` must be supplied to the application process at runtime. Never commit real values to the repository.
 
-### 2.2. Azure OpenAI: endpoint, deployment và danh tính Azure
+### 2.2. Azure OpenAI: endpoint, deployment, and Azure identity
 
-Với Azure OpenAI, cấu hình thường gắn với tài nguyên Azure cụ thể. Ứng dụng cần endpoint của tài nguyên, tên deployment đã tạo và cơ chế xác thực được bật cho tài nguyên. Tên deployment có thể khác tên model nền tảng; truyền nhầm tên model thay vì deployment có thể khiến yêu cầu không được định tuyến đúng.
+With Azure OpenAI, configuration is typically tied to a specific Azure resource. The application needs the resource endpoint, the created deployment name, and the authentication mechanism enabled on that resource. A deployment name may differ from the underlying model name; passing the model name instead of the deployment name can prevent requests from routing properly.
 
-Tùy cấu hình tổ chức và phiên bản tích hợp, xác thực có thể dùng key của tài nguyên hoặc Microsoft Entra ID thông qua danh tính ứng dụng/managed identity. Với workload chạy trên Azure, managed identity hoặc cơ chế workload identity giúp tránh lưu một credential dài hạn trong cấu hình ứng dụng.
+Depending on organizational setup and integration version, authentication can use a resource key or Microsoft Entra ID via an application identity / managed identity. For workloads running on Azure, managed identity or workload identity avoids storing long-lived credentials in application configuration.
 
-Minh họa các giá trị cần cung cấp bằng biến môi trường:
+Illustrating values supplied via environment variables:
 
 ```yaml
 spring:
@@ -64,15 +64,15 @@ spring:
             deployment-name: ${AZURE_OPENAI_DEPLOYMENT}
 ```
 
-Đây là ví dụ cấu trúc để nhận diện endpoint, key và deployment; thuộc tính chính xác phụ thuộc starter/release Spring AI và cơ chế xác thực được chọn. Nếu dùng Entra ID, hãy cấu hình credential chain hoặc token provider theo tài liệu tương ứng, không tự thêm API key giả để làm cho cấu hình khởi động.
+This is a structural example showing the endpoint, key, and deployment; exact properties depend on your Spring AI starter/release and chosen authentication method. If using Entra ID, configure the credential chain or token provider per the corresponding documentation rather than adding a dummy API key just to make configuration start.
 
-### 2.3. Amazon Bedrock: AWS credential chain và IAM
+### 2.3. Amazon Bedrock: AWS credential chain and IAM
 
-Amazon Bedrock thường dựa vào danh tính AWS thay vì API key riêng theo kiểu dịch vụ API key. Ứng dụng có thể lấy credential qua AWS SDK credential provider chain, chẳng hạn IAM role gắn với compute workload, instance/task role hoặc cơ chế xác thực liên kết danh tính. Ứng dụng chạy trên AWS nên ưu tiên role với quyền tối thiểu phù hợp, tránh nhúng access key và secret key dài hạn vào file cấu hình.
+Amazon Bedrock typically relies on AWS identity rather than standalone API keys in the style of API-key services. The application can obtain credentials through the AWS SDK credential provider chain, such as an IAM role attached to a compute workload, an instance/task role, or federated identity authentication. Workloads running on AWS should prefer least-privilege roles rather than embedding long-lived access keys and secret keys in config files.
 
-Region là một phần quan trọng của kết nối Bedrock. Model, tính năng và inference profile có thể khả dụng khác nhau theo region. Chính sách IAM cũng cần cho phép các hành động phù hợp với API và model được gọi. Khi dùng cross-region inference, phải hiểu dữ liệu có thể được xử lý theo phạm vi region mà inference profile cho phép và xác minh yêu cầu residency trước khi bật.
+Region is a critical part of a Bedrock connection. Models, features, and inference profiles can vary in availability by region. IAM policies must also permit the appropriate actions for the invoked APIs and models. When using cross-region inference, understand that data may be processed across the region scope allowed by the inference profile and verify residency requirements before enabling it.
 
-Ví dụ cấu hình region:
+Example region configuration:
 
 ```yaml
 spring:
@@ -82,15 +82,15 @@ spring:
         region: ${AWS_REGION}
 ```
 
-Tên prefix và thuộc tính thay đổi theo starter Bedrock và phiên bản Spring AI. Credential thường được SDK tìm từ môi trường runtime; không cần đưa secret key vào YAML nếu workload đã có role phù hợp.
+Prefixes and properties vary across Bedrock starters and Spring AI versions. Credentials are normally resolved by the SDK from the runtime environment; there is no need to place secret keys in YAML if the workload already has the right role.
 
-### 2.4. Google Vertex AI: project, region và Application Default Credentials
+### 2.4. Google Vertex AI: project, region, and Application Default Credentials
 
-Vertex AI thường yêu cầu xác định Google Cloud project, region và danh tính được phép gọi dịch vụ. Ứng dụng có thể dùng Application Default Credentials (ADC), service account hoặc Workload Identity tùy môi trường. Khi chạy trên Google Cloud, nên dùng danh tính workload được gắn quyền phù hợp thay vì tải file service account key dài hạn vào container.
+Vertex AI typically requires specifying a Google Cloud project, a region, and an identity authorized to invoke the service. The application can use Application Default Credentials (ADC), a service account, or Workload Identity depending on the environment. When running on Google Cloud, use an appropriately scoped workload identity instead of baking long-lived service account key files into containers.
 
-Region quyết định endpoint và khả năng truy cập model. Không phải model hoặc tính năng nào cũng có sẵn tại mọi region. Quota cũng có thể được tính theo project, region, model hoặc loại request. Vì vậy, cùng một credential có thể gọi được model ở project/region này nhưng bị từ chối hoặc hết quota ở nơi khác.
+The region determines the endpoint and model availability. Not every model or feature is available in every region. Quotas may also be scoped by project, region, model, or request type. Thus, the same credentials might succeed in one project/region yet be denied or out of quota in another.
 
-Ví dụ minh họa cấu hình project và location:
+Illustrative project and location configuration:
 
 ```yaml
 spring:
@@ -102,93 +102,93 @@ spring:
           location: ${GOOGLE_CLOUD_LOCATION}
 ```
 
-Hãy kiểm tra tên thuộc tính đúng với starter Vertex AI Gemini của release đang sử dụng. Cấp role tối thiểu cần thiết cho service account hoặc workload identity và xác nhận ADC hoạt động từ chính tiến trình ứng dụng.
+Check the exact property names for the Vertex AI Gemini starter in your release. Grant least-privilege roles to the service account or workload identity and confirm ADC works from within the application process itself.
 
-### 2.5. Ollama và dịch vụ tự vận hành
+### 2.5. Ollama and self-hosted services
 
-Ollama chạy local thường không yêu cầu API key khi dùng endpoint mặc định trên máy phát triển. Tuy nhiên, điều đó không có nghĩa endpoint an toàn để mở ra mạng công cộng. Nếu dịch vụ được truy cập qua mạng nội bộ, cần kiểm soát firewall, network policy, reverse proxy, TLS và xác thực ở lớp gateway nếu phù hợp.
+Local Ollama usually does not require an API key when using the default endpoint on a developer machine. However, that does not mean the endpoint is safe to expose on public networks. If the service is accessed over an internal network, enforce firewall rules, network policies, a reverse proxy, TLS, and gateway-level authentication where appropriate.
 
-Ứng dụng Spring AI có thể cấu hình `base-url` trỏ tới máy hoặc service Ollama. Trong Docker/Kubernetes, dùng hostname có thể phân giải trong network tương ứng; `localhost` thường chỉ container hiện tại. Nếu tự vận hành model ở nhiều region, nhóm vận hành cũng cần quản lý capacity, quyền truy cập, nhật ký, bản vá và dữ liệu lưu trên hạ tầng của mình.
+A Spring AI application can configure `base-url` pointing to the Ollama host or service. In Docker/Kubernetes, use a hostname resolvable within the corresponding network; `localhost` usually refers only to the current container. When self-hosting models across regions, the operations team must also manage capacity, access controls, logs, patches, and data stored on its own infrastructure.
 
-## 3. Region, endpoint và nơi dữ liệu được xử lý
+## 3. Regions, endpoints, and where data is processed
 
-Region là vị trí địa lý hoặc vùng hạ tầng mà provider cung cấp endpoint hay tài nguyên model. Một số provider có endpoint theo region; một số có endpoint toàn cục hoặc cơ chế định tuyến qua nhiều vùng. Không nên suy luận vị trí xử lý dữ liệu chỉ từ hostname hoặc vị trí máy chủ ứng dụng.
+A region is the geographic location or infrastructure zone where a provider serves an endpoint or model resource. Some providers offer regional endpoints; others offer global endpoints or multi-region routing mechanisms. Do not infer where data is processed merely from a hostname or the application server's location.
 
-Trước khi chọn region, cần kiểm tra:
+Before choosing a region, verify:
 
-1. Model và phiên bản model có được cung cấp tại region đó không.
-2. API hoặc tính năng cần dùng (chat, embedding, streaming, tool calling, multimodal) có sẵn không.
-3. Dữ liệu prompt, output và log được xử lý/lưu tại đâu; có chuyển vùng hoặc dùng cross-region inference không.
-4. Điều khoản, chính sách tổ chức và yêu cầu pháp lý có cho phép vị trí xử lý đó không.
-5. Endpoint có độ trễ và khả năng kết nối phù hợp từ nơi chạy ứng dụng không.
-6. Quota và giá áp dụng cho model tại region đó như thế nào.
+1. Whether the model and model version are offered in that region.
+2. Whether the required APIs or features (chat, embeddings, streaming, tool calling, multimodal) are available.
+3. Where prompt data, outputs, and logs are processed/stored, and whether cross-region transfer or cross-region inference occurs.
+4. Whether provider terms, organizational policies, and legal requirements allow processing in that location.
+5. Whether the endpoint offers acceptable latency and connectivity from where the application runs.
+6. What quotas and pricing apply to the model in that region.
 
-### 3.1. Region không chỉ là tối ưu độ trễ
+### 3.1. Regions are not just about latency optimization
 
-Chọn region gần ứng dụng có thể giảm thời gian mạng, nhưng region gần nhất không nhất thiết là region phù hợp. Model có thể chưa được hỗ trợ, quota có thể thấp hoặc tổ chức có yêu cầu lưu trú dữ liệu cụ thể. Với dữ liệu nhạy cảm, phải kiểm tra luồng dữ liệu và điều khoản xử lý trước khi ưu tiên độ trễ.
+Choosing a region close to the application can reduce network time, but the nearest region is not necessarily the right region. The model might not yet be supported there, quotas might be low, or the organization may have strict data residency requirements. For sensitive data, verify data flows and processing terms before optimizing for latency.
 
-### 3.2. Endpoint và model deployment
+### 3.2. Endpoints and model deployments
 
-Phân biệt các khái niệm:
+Distinguish these concepts:
 
-- **Provider endpoint:** địa chỉ API mà ứng dụng kết nối.
-- **Region/location:** vùng cung cấp tài nguyên hoặc xử lý request.
-- **Model ID:** định danh model mà API nhận diện.
-- **Deployment name:** tên deployment do người dùng hoặc tổ chức tạo trên một nền tảng, ví dụ một deployment Azure.
-- **Inference profile/route:** cấu hình định tuyến do provider quản lý, có thể ảnh hưởng region và quota.
+- **Provider endpoint:** the API address the application connects to.
+- **Region/location:** the zone provisioning resources or processing requests.
+- **Model ID:** the model identifier recognized by the API.
+- **Deployment name:** a deployment name created by a user or organization on a platform, such as an Azure deployment.
+- **Inference profile/route:** a provider-managed routing configuration that can affect regions and quotas.
 
-Không thay thế các giá trị này cho nhau. Một endpoint đúng nhưng deployment name sai vẫn có thể trả lỗi model không tồn tại. Một model ID hợp lệ nhưng chưa được bật quyền trong project hoặc region vẫn có thể bị từ chối.
+Do not substitute these values for one another. A valid endpoint with a wrong deployment name will still return a model-not-found error. A valid model ID that has not been enabled in the project or region can still be rejected.
 
-## 4. Hạn mức và quota của provider
+## 4. Provider limits and quotas
 
-Provider dùng hạn mức để bảo vệ năng lực dịch vụ, phân bổ tài nguyên và kiểm soát mức sử dụng. Tên và phạm vi quota khác nhau, nhưng thường gặp các dạng sau:
+Providers enforce limits to protect service capacity, allocate resources, and control usage. Limit names and scopes vary, though the following forms are common:
 
-| Loại hạn mức | Ý nghĩa | Biểu hiện khi chạm giới hạn |
+| Limit type | Meaning | Symptoms when hit |
 |---|---|---|
-| Requests per minute (RPM) | Số request tối đa trong một khoảng thời gian | Request mới bị từ chối hoặc phải chờ |
-| Tokens per minute (TPM) | Lượng token đầu vào/đầu ra được xử lý trong khoảng thời gian | Prompt dài hoặc nhiều request đồng thời bị throttling |
-| Requests per day (RPD) | Số request trong ngày hoặc chu kỳ quota | Dịch vụ có thể từ chối đến khi chu kỳ được làm mới hoặc quota được tăng |
-| Concurrent requests | Số request đang xử lý đồng thời | Request mới bị từ chối, xếp hàng hoặc timeout |
-| Context/output limit | Số token tối đa cho một request hoặc phần sinh | Request quá dài hoặc output vượt giới hạn bị từ chối/cắt |
-| Spending/budget limit | Ngân sách hoặc mức chi tiêu được cấu hình | Request có thể bị chặn khi đạt ngưỡng tài khoản/project |
+| Requests per minute (RPM) | Maximum number of requests within a time window | New requests are rejected or delayed |
+| Tokens per minute (TPM) | Input/output token volume processed within a time window | Long prompts or high concurrency get throttled |
+| Requests per day (RPD) | Request count per day or quota cycle | Service may reject requests until the cycle resets or quota is raised |
+| Concurrent requests | Number of requests processed simultaneously | New requests are rejected, queued, or time out |
+| Context/output limit | Maximum tokens for one request or generation | Overly long requests fail, or outputs exceeding limits get rejected/truncated |
+| Spending/budget limit | Configured budget or spend cap | Requests may be blocked once account/project thresholds are reached |
 
-Một request có thể bị giới hạn bởi nhiều quota cùng lúc. Ví dụ, ứng dụng chưa vượt RPM nhưng vẫn chạm TPM vì prompt chứa nhiều tài liệu. Quota có thể khác theo model, tier tài khoản, project, organization, region hoặc endpoint. Luôn đọc trang quota của đúng provider, tài khoản và model.
+A single request can hit multiple quotas simultaneously. For example, an application may stay under RPM yet hit TPM because prompts include large documents. Quotas can vary by model, account tier, project, organization, region, or endpoint. Always consult the quota page for the exact provider, account, and model.
 
-### 4.1. Phân biệt quota với giới hạn ngữ cảnh
+### 4.1. Distinguishing quotas from context limits
 
-Quota thường kiểm soát lượng sử dụng trong một khoảng thời gian hoặc số request đồng thời. Context window giới hạn lượng token trong một request. `max output tokens` giới hạn phần model được phép sinh. Ba loại giới hạn này có nguyên nhân và cách xử lý khác nhau:
+Quotas typically govern usage over a time window or concurrent request count. The context window caps the tokens in a single request. `max output tokens` caps what the model is allowed to generate. These three limits have different causes and remedies:
 
-- Nếu vượt context window, giảm nội dung prompt, lịch sử hoặc tài liệu được truy xuất.
-- Nếu vượt output limit, điều chỉnh độ dài yêu cầu hoặc cấu hình giới hạn đầu ra trong phạm vi model hỗ trợ.
-- Nếu vượt RPM/TPM/concurrency, điều tiết tốc độ gửi, giảm mức đồng thời, xếp hàng hoặc xin tăng quota.
+- If exceeding the context window, reduce prompt content, conversation history, or retrieved documents.
+- If exceeding the output limit, adjust requested length or configure the output limit within what the model supports.
+- If exceeding RPM/TPM/concurrency, pace request rates, lower concurrency, queue work, or request a quota increase.
 
-Tăng quota không giải quyết một prompt vượt context window; rút gọn prompt cũng không giải quyết triệt để việc hàng trăm request đồng thời vượt concurrency.
+Raising quota does not fix a prompt that exceeds the context window; shortening prompts does not fundamentally solve hundreds of concurrent requests exceeding concurrency caps.
 
-## 5. Quyền truy cập: credential hợp lệ chưa đủ
+## 5. Access permissions: valid credentials are not enough
 
-Quyền truy cập được quyết định bởi nhiều lớp:
+Access control is determined across multiple layers:
 
-- **Danh tính:** API key, service account, IAM role, managed identity hoặc OAuth principal có hợp lệ không.
-- **Project/account:** danh tính có thuộc đúng project, subscription, account hoặc organization không.
-- **Quyền model:** model đã được bật, chấp thuận điều khoản, cấp quyền hoặc tạo deployment chưa.
-- **Quyền API:** danh tính có được phép gọi hành động hoặc endpoint cụ thể không.
-- **Region:** policy và model có được phép ở region đang chọn không.
-- **Billing:** tài khoản/project có billing hợp lệ và không bị khóa do trạng thái thanh toán không.
-- **Network:** firewall, private endpoint, VPC, proxy hoặc allowlist có cho phép kết nối không.
+- **Identity:** whether the API key, service account, IAM role, managed identity, or OAuth principal is valid.
+- **Project/account:** whether the identity belongs to the right project, subscription, account, or organization.
+- **Model access:** whether the model is enabled, terms are accepted, permissions are granted, or a deployment is created.
+- **API permissions:** whether the identity is authorized to invoke the specific action or endpoint.
+- **Region:** whether policies and the model are permitted in the chosen region.
+- **Billing:** whether the account/project has valid billing and is not suspended due to payment status.
+- **Network:** whether firewalls, private endpoints, VPCs, proxies, or allowlists permit connectivity.
 
-Ví dụ, một IAM role có thể gọi API Bedrock nhưng không có quyền invoke một model cụ thể. Một Azure key có thể xác thực được với resource nhưng deployment name không tồn tại. Một Google service account có thể đăng nhập thành công nhưng thiếu role hoặc quota trong project. Vì vậy, khi gặp 403, hãy kiểm tra policy và quyền model thay vì chỉ xoay credential.
+For example, an IAM role might be allowed to call the Bedrock API yet lack permission to invoke a specific model. An Azure key might authenticate against the resource while the deployment name does not exist. A Google service account might sign in successfully yet lack a role or quota in the project. Therefore, when encountering 403 errors, inspect policies and model permissions rather than merely rotating credentials.
 
-### 5.1. Nguyên tắc quyền tối thiểu
+### 5.1. Principle of least privilege
 
-Cấp quyền theo đúng workload và hành động cần thiết. Một service chỉ gọi chat model không cần quyền quản trị toàn bộ tài khoản cloud. Tách credential theo môi trường và service, hạn chế thời hạn hoặc phạm vi khi provider hỗ trợ, lưu lại người phê duyệt và có quy trình thu hồi.
+Grant permissions tailored to the workload and required actions. A service that only calls a chat model does not need full cloud account administrator privileges. Separate credentials by environment and service, restrict lifetimes or scopes when supported by the provider, record approvers, and maintain a revocation process.
 
-Với IAM, ưu tiên role gắn với workload và policy chỉ cho phép các thao tác/model cần thiết. Với API key, dùng key riêng cho ứng dụng hoặc project phù hợp, giới hạn quyền nếu có thể và theo dõi hoạt động. Không chia sẻ credential cá nhân giữa các môi trường production.
+With IAM, prefer workload-bound roles and policies granting only the required actions and models. With API keys, use dedicated keys per application or appropriate project, scope permissions where possible, and monitor activity. Never share personal credentials across production environments.
 
-## 6. Cấu hình Spring AI theo môi trường
+## 6. Configuring Spring AI per environment
 
-Spring Boot hỗ trợ biến môi trường và Spring Profiles để tách cấu hình. Có thể giữ API key, endpoint, region và model bên ngoài mã nguồn.
+Spring Boot supports environment variables and Spring Profiles to separate configuration. You can keep API keys, endpoints, regions, and models outside source code.
 
-Ví dụ OpenAI cho môi trường production:
+OpenAI example for production:
 
 ```yaml
 # application-prod.yml
@@ -201,7 +201,7 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-Ví dụ Ollama cho môi trường phát triển:
+Ollama example for development:
 
 ```yaml
 # application-dev.yml
@@ -214,62 +214,62 @@ spring:
           model: ${OLLAMA_CHAT_MODEL}
 ```
 
-Kích hoạt profile bằng `SPRING_PROFILES_ACTIVE=prod` hoặc tham số `--spring.profiles.active=prod`. Cấu hình provider cụ thể phải theo đúng starter và release Spring AI; không sao chép nguyên thuộc tính OpenAI sang Azure, Bedrock hoặc Vertex AI vì cách xác thực và endpoint khác nhau.
+Activate a profile using `SPRING_PROFILES_ACTIVE=prod` or `--spring.profiles.active=prod`. Provider-specific configuration must match the Spring AI starter and release; do not copy OpenAI properties verbatim to Azure, Bedrock, or Vertex AI because authentication and endpoints differ.
 
-Nếu có nhiều provider trong cùng ứng dụng, cấu hình bean `ChatModel` tường minh và dùng `@Qualifier` khi tạo `ChatClient`. Profile không tự thay đổi dependency trên classpath và cũng không bảo đảm auto-configuration chỉ tạo đúng một model. Kiểm tra danh sách bean, điều kiện auto-configuration và đường định tuyến trước khi triển khai.
+If multiple providers exist in the same application, configure explicit `ChatModel` beans and use `@Qualifier` when building `ChatClient`. Profiles do not automatically alter dependencies on the classpath, nor do they guarantee auto-configuration creates only one model. Verify the bean list, auto-configuration conditions, and routing paths before deploying.
 
-### 6.1. Đừng đặt secret trong log hoặc prompt
+### 6.1. Do not put secrets in logs or prompts
 
-Không đưa API key, OAuth access token, AWS secret key hoặc service account key vào prompt. Không log HTTP Authorization header, biến môi trường đầy đủ hay đối tượng cấu hình chứa secret. Log các trường đủ để điều tra như provider, model, region, request ID, mã trạng thái và thời gian; che dữ liệu định danh khi cần.
+Never include API keys, OAuth access tokens, AWS secret keys, or service account keys in prompts. Never log HTTP Authorization headers, full environment variables, or configuration objects containing secrets. Log fields useful for troubleshooting such as provider, model, region, request ID, status code, and duration; mask identifying data when needed.
 
-Secret nên được cấp cho workload từ secret manager hoặc hệ thống quản lý credential của nền tảng. Khi phát hiện key bị lộ, thu hồi/rotate theo quy trình và rà soát log, repository, image và lịch sử build có thể đã chứa key.
+Secrets should be supplied to workloads from a secret manager or the platform's credential management system. When key exposure is detected, revoke/rotate per procedure and audit logs, repositories, container images, and build histories that may have captured the key.
 
-## 7. Xử lý rate limit và lỗi xác thực
+## 7. Handling rate limits and authentication errors
 
-### 7.1. Nhận diện mã lỗi
+### 7.1. Recognizing status codes
 
-Các mã HTTP thường gặp:
+Common HTTP status codes:
 
-| Mã | Ý nghĩa thường gặp | Hướng xử lý |
+| Code | Typical meaning | How to handle |
 |---|---|---|
-| 400 | Request sai định dạng, tham số không hỗ trợ hoặc vượt giới hạn request | Kiểm tra payload, model, tham số và context/output limit |
-| 401 | Thiếu hoặc credential không hợp lệ | Kiểm tra API key/token, nguồn cấp credential và thời hạn |
-| 403 | Danh tính được nhận diện nhưng không có quyền hoặc truy cập bị policy chặn | Kiểm tra IAM, model access, project, region, billing và network policy |
-| 404 | Endpoint, model, deployment hoặc resource không tồn tại | Kiểm tra base URL, model ID, deployment name và region |
-| 408/504 | Request hoặc gateway timeout | Kiểm tra timeout, tải provider, mạng và thời gian xử lý |
-| 429 | Rate limit/quota/throttling | Giảm tốc độ, giới hạn concurrency, tôn trọng Retry-After và backoff |
-| 5xx | Lỗi tạm thời ở provider hoặc gateway | Có thể retry có giới hạn với backoff; theo dõi trạng thái dịch vụ |
+| 400 | Malformed request, unsupported parameters, or exceeded request limits | Check payload, model, parameters, and context/output limits |
+| 401 | Missing or invalid credentials | Check API key/token, credential source, and expiration |
+| 403 | Identity recognized but unauthorized or blocked by policy | Check IAM, model access, project, region, billing, and network policies |
+| 404 | Endpoint, model, deployment, or resource does not exist | Check base URL, model ID, deployment name, and region |
+| 408/504 | Request or gateway timeout | Check timeouts, provider load, network, and processing time |
+| 429 | Rate limit / quota / throttling | Slow down, cap concurrency, respect `Retry-After`, and apply backoff |
+| 5xx | Temporary provider or gateway error | Bounded retries with backoff may apply; monitor service status |
 
-Mã và nội dung lỗi cụ thể có thể khác theo provider. Một số nhà cung cấp dùng 403 cho quota hoặc policy, trong khi nhà cung cấp khác dùng 429; hãy đọc error code và response body đã được lọc dữ liệu nhạy cảm, không chỉ dựa vào HTTP status.
+Specific error codes and bodies vary by provider. Some providers return 403 for quota or policy limits, while others return 429; inspect the error code and sanitized response body rather than relying solely on the HTTP status.
 
-### 7.2. Retry có kiểm soát
+### 7.2. Controlled retries
 
-Khi gặp 429 hoặc lỗi 5xx có thể tạm thời, ứng dụng có thể thử lại với exponential backoff và jitter. Nếu response có `Retry-After`, nên tôn trọng giá trị đó trong giới hạn timeout tổng của request.
+When encountering 429 or potentially transient 5xx errors, the application can retry using exponential backoff with jitter. If the response includes `Retry-After`, respect that value within the overall request timeout budget.
 
 ```text
 delay = min(maxDelay, baseDelay * 2^attempt) + randomJitter
 ```
 
-Thiết lập số lần retry tối đa, thời gian chờ tổng và giới hạn request đồng thời. Không retry vô hạn hoặc retry tức thì vì có thể làm tình trạng throttling nặng hơn. Không retry tự động lỗi 401/403 cho đến khi credential hoặc quyền được sửa; lặp lại cùng request với cùng credential không làm nó hợp lệ.
+Set a maximum retry count, total wait budget, and concurrency limit. Do not retry indefinitely or immediately, as that can worsen throttling. Do not automatically retry 401/403 errors until credentials or permissions are fixed; repeating the same request with the same invalid credential will not make it valid.
 
-Với request có side effect qua tool calling, cần kiểm soát idempotency trước khi retry. Việc gửi lại prompt có thể khiến model gọi lại công cụ hoặc lặp một hành động nghiệp vụ nếu hệ thống không có khóa idempotency và bước xác nhận phù hợp.
+For requests with side effects via tool calling, enforce idempotency before retrying. Re-sending a prompt could cause the model to invoke the tool again or repeat a business action if the system lacks an idempotency key and proper confirmation step.
 
-### 7.3. Điều tiết tải ở tầng ứng dụng
+### 7.3. Application-level load shedding and throttling
 
-Provider quota là giới hạn bên ngoài; ứng dụng nên có cơ chế bảo vệ riêng:
+Provider quotas are external limits; the application should maintain its own safeguards:
 
-- Rate limiter theo người dùng, tenant hoặc loại tác vụ.
-- Semaphore/bulkhead giới hạn số lời gọi đồng thời.
-- Hàng đợi cho công việc nền và xử lý theo tốc độ phù hợp.
-- Timeout và circuit breaker để tránh giữ tài nguyên khi provider mất khả năng phục vụ.
-- Ngân sách token theo request và giới hạn kích thước prompt.
-- Cơ chế phản hồi rõ khi quá tải, thay vì để request chờ vô hạn.
+- Per-user, per-tenant, or per-task-type rate limiters.
+- Semaphores/bulkheads capping concurrent calls.
+- Queues for background work processed at a controlled rate.
+- Timeouts and circuit breakers to avoid holding resources when a provider is unavailable.
+- Per-request token budgets and prompt size limits.
+- Clear overload responses instead of letting requests wait indefinitely.
 
-Các cơ chế này nên được cấu hình theo năng lực thật của provider và nhu cầu người dùng. Không giả định quota chia đều cho mọi ứng dụng dùng chung một project; các workload khác có thể tiêu thụ cùng quota.
+Configure these safeguards based on actual provider capacity and user demand. Do not assume quota is divided evenly across all applications sharing a project; other workloads may consume the same pool.
 
-## 8. Đo lường và giám sát theo provider
+## 8. Measuring and monitoring by provider
 
-Khi gọi model qua `ChatClient`, ứng dụng có thể thu thập thời gian, mã trạng thái và usage metadata nếu provider trả về. Ví dụ:
+When calling models via `ChatClient`, the application can collect latency, status codes, and usage metadata if returned by the provider. Example:
 
 ```java
 import org.slf4j.Logger;
@@ -311,61 +311,61 @@ public class ProviderCallService {
 }
 ```
 
-Đoạn mã giả định đã cấu hình provider và `ChatClient.Builder` theo phiên bản Spring AI đang dùng. Usage metadata có thể vắng mặt hoặc khác nhau theo provider. Trong ứng dụng thực tế, bổ sung provider/model/region đã chọn và request ID vào trace hoặc metric theo cách không tiết lộ secret. Đoạn mã trên đo thời gian lời gọi ở phía ứng dụng; để phân tích TTFT, retry, queue và thời gian mạng cần thêm instrumentation phù hợp.
+This snippet assumes the provider and `ChatClient.Builder` are configured per your Spring AI version. Usage metadata may be absent or vary by provider. In real applications, add the selected provider/model/region and request ID to traces or metrics without exposing secrets. The code above measures call duration on the application side; analyzing TTFT, retries, queue time, and network time requires additional instrumentation.
 
-Các chỉ số nên theo dõi:
+Metrics worth tracking:
 
-- Request count và tỷ lệ thành công theo provider, model, region.
-- Phân bố độ trễ p50/p95, timeout và số lần retry.
-- Tỷ lệ 401, 403, 404, 429 và 5xx.
-- Prompt/completion tokens, chi phí ước tính và mức sử dụng quota khi có dữ liệu.
-- Số request đồng thời, độ dài hàng đợi và tỷ lệ bị từ chối ở rate limiter nội bộ.
-- Sự kiện credential sắp hết hạn hoặc bị rotate nếu hệ thống danh tính hỗ trợ.
+- Request count and success rate by provider, model, and region.
+- p50/p95 latency distributions, timeouts, and retry counts.
+- Rates of 401, 403, 404, 429, and 5xx responses.
+- Prompt/completion tokens, estimated cost, and quota utilization when available.
+- Concurrent requests, queue depth, and rejection rates at internal rate limiters.
+- Upcoming credential expiration or rotation events if supported by the identity system.
 
-Đặt cảnh báo trước khi quota hoặc ngân sách chạm ngưỡng. Theo dõi theo từng model/region vì một model có thể gần hết quota trong khi model khác vẫn còn năng lực.
+Set alerts before quotas or budgets reach their thresholds. Monitor per model and region because one model may approach exhaustion while another still has capacity.
 
-## 9. Quy trình chẩn đoán theo thứ tự
+## 9. Ordered diagnostic workflow
 
-Khi ứng dụng không gọi được provider, kiểm tra lần lượt:
+When the application cannot call a provider, check in order:
 
-1. **Profile và cấu hình cuối cùng:** xác nhận profile active, endpoint, model/deployment và region được nạp đúng.
-2. **Credential:** xác nhận secret hoặc identity có sẵn trong tiến trình; kiểm tra thời hạn và nguồn cấp credential mà không in giá trị ra log.
-3. **Quyền:** kiểm tra project/account/subscription, quyền gọi model, deployment access, IAM policy và trạng thái billing.
-4. **Network:** kiểm tra DNS, TLS, proxy, firewall, private endpoint và allowlist từ đúng máy hoặc container chạy ứng dụng.
-5. **Quota:** xem RPM, TPM, concurrency, context limit và quota riêng của model/region.
-6. **Payload:** xác nhận model hỗ trợ tham số, modality, tool calling hoặc định dạng đầu ra được yêu cầu.
-7. **Provider status:** kiểm tra mã request, error code và trạng thái dịch vụ của nhà cung cấp.
+1. **Active profile and effective configuration:** confirm the active profile, endpoint, model/deployment, and region loaded properly.
+2. **Credentials:** confirm the secret or identity is available to the process; verify expiration and credential source without printing secret values to logs.
+3. **Permissions:** check project/account/subscription, model access, deployment access, IAM policies, and billing status.
+4. **Network:** check DNS, TLS, proxies, firewalls, private endpoints, and allowlists from the exact host or container running the app.
+5. **Quotas:** check RPM, TPM, concurrency, context limits, and model/region-specific quotas.
+6. **Payload:** confirm the model supports the requested parameters, modalities, tool calling, or output formats.
+7. **Provider status:** check request IDs, error codes, and provider service status.
 
-Thứ tự này giúp tách lỗi cấu hình, quyền và năng lực dịch vụ. Đừng xoay key liên tục khi nguyên nhân thực tế là thiếu quyền model hoặc region không hỗ trợ deployment.
+This sequence separates configuration, permission, and capacity failures. Do not keep rotating keys when the real root cause is missing model access or a region that does not support the deployment.
 
-## 10. Ví dụ tình huống thực tế
+## 10. Real-world scenario example
 
-Một ứng dụng Spring Boot chạy trên AWS gọi model Bedrock. Lúc phát triển trên máy cá nhân, nhóm dùng profile `dev` với một endpoint thử nghiệm. Khi triển khai production, ứng dụng nhận IAM role từ compute environment và gọi model ở region được phê duyệt.
+A Spring Boot application running on AWS calls a Bedrock model. During local development on laptops, the team uses the `dev` profile with a test endpoint. When deployed to production, the application receives an IAM role from its compute environment and invokes the model in an approved region.
 
-Sau khi triển khai, request trả lỗi AccessDenied. Nhóm nên kiểm tra:
+After deployment, requests return `AccessDenied`. The team should check:
 
-- Ứng dụng có đang chạy với IAM role production dự kiến không?
-- Role có policy cho phép gọi đúng API và model/inference profile không?
-- Model có được bật quyền trong account và region đó không?
-- Region trong cấu hình có khớp với model và inference profile không?
-- Nếu dùng cross-region inference, phạm vi region có đáp ứng chính sách dữ liệu không?
+- Is the application running with the expected production IAM role?
+- Does the role policy permit calling the exact API and model/inference profile?
+- Is model access enabled in that account and region?
+- Does the configured region match the model and inference profile?
+- If using cross-region inference, does the region scope satisfy data policies?
 
-Nếu request sau đó trả 429, nhóm kiểm tra quota và mức concurrency, rồi điều tiết request và thêm backoff có jitter. Tăng quyền IAM không giải quyết rate limit; tăng quota không sửa lỗi AccessDenied. Hai sự cố cần được xử lý ở đúng lớp.
+If requests later return 429, the team checks quotas and concurrency levels, then throttles requests and adds backoff with jitter. Expanding IAM permissions does not solve rate limits; raising quotas does not fix `AccessDenied`. The two issues must be resolved at their respective layers.
 
-## 11. Checklist trước khi đưa provider vào production
+## 11. Pre-production provider checklist
 
-- [ ] Đã xác định cơ chế xác thực của provider và cách cấp credential cho workload.
-- [ ] Đã dùng secret manager hoặc workload identity thay cho credential dài hạn viết cứng.
-- [ ] Đã xác nhận project/account/subscription và quyền truy cập model/deployment.
-- [ ] Đã xác minh model và tính năng cần dùng có sẵn tại region được chọn.
-- [ ] Đã kiểm tra vị trí xử lý dữ liệu, cross-region routing và yêu cầu residency.
-- [ ] Đã ghi nhận quota RPM, TPM, concurrency, context/output limit và ngân sách.
-- [ ] Đã cấu hình rate limiter, timeout, retry có giới hạn và backoff phù hợp.
-- [ ] Đã bảo đảm retry không lặp side effect từ tool calling.
-- [ ] Đã quan sát tỷ lệ lỗi, usage, latency và quota theo provider/model/region.
-- [ ] Đã kiểm tra log không chứa API key, token, prompt nhạy cảm hoặc dữ liệu cá nhân không cần thiết.
-- [ ] Đã thử quy trình rotate/revoke credential và xử lý provider không sẵn sàng.
+- [ ] Identified the provider's authentication mechanism and how credentials are provisioned to the workload.
+- [ ] Used a secret manager or workload identity instead of hardcoded long-lived credentials.
+- [ ] Confirmed project/account/subscription and model/deployment access permissions.
+- [ ] Verified the required model and features are available in the chosen region.
+- [ ] Verified data processing locations, cross-region routing, and residency requirements.
+- [ ] Documented RPM, TPM, concurrency, context/output limits, and budget.
+- [ ] Configured rate limiters, timeouts, bounded retries, and appropriate backoff.
+- [ ] Ensured retries do not duplicate side effects from tool calling.
+- [ ] Instrumented error rates, usage, latency, and quotas per provider/model/region.
+- [ ] Verified logs contain no API keys, tokens, sensitive prompts, or unnecessary personal data.
+- [ ] Tested credential rotation/revocation and provider unavailability handling.
 
-## Kết luận
+## Conclusion
 
-Spring AI thống nhất cách ứng dụng gọi model, nhưng mỗi provider có cách xác thực, region, quota và quyền truy cập riêng. Hãy xác minh danh tính và quyền model, chọn region đáp ứng cả khả năng cung cấp lẫn yêu cầu dữ liệu, hiểu quota theo request/token/concurrency, rồi bảo vệ ứng dụng bằng rate limiter và retry có kiểm soát. Khi vận hành, theo dõi lỗi và usage theo provider/model/region để phân biệt chính xác lỗi credential, policy, network và throttling.
+Spring AI unifies how applications invoke models, yet each provider has distinct authentication, regions, quotas, and access controls. Verify identity and model permissions, pick regions that meet both availability and data requirements, understand quotas across requests/tokens/concurrency, and protect the application with rate limiters and controlled retries. In operations, monitor errors and usage per provider/model/region so you can accurately distinguish credential, policy, network, and throttling failures.

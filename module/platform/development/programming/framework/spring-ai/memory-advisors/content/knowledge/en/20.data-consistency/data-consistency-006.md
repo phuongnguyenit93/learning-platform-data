@@ -1,45 +1,45 @@
-# Retry, timeout và nguy cơ tạo thông điệp trùng
+# Retries, Timeouts, and the Risk of Duplicate Messages
 
-> **Chương:** Nhất quán dữ liệu  
-> **Phạm vi:** Spring AI Memory Advisors — xử lý lỗi và yêu cầu gửi lại trong ứng dụng dùng `ChatClient`, `ChatMemory`, `ChatMemoryRepository` và các Advisor. Trọng tâm là xác định một lượt hội thoại đã **thực sự được xử lý/ghi hay chưa**, ngăn sinh thông điệp lặp, bảo vệ lịch sử giữa các conversation, và kiểm soát tính nhất quán khi có streaming, `VectorStore` hoặc tool gây tác dụng phụ.
+> **Chapter:** Data Consistency  
+> **Scope:** Spring AI Memory Advisors — handling errors and retries in applications using `ChatClient`, `ChatMemory`, `ChatMemoryRepository`, and Advisors. The focus is determining whether a conversation turn has **actually been processed/persisted**, preventing duplicate messages, protecting history across conversations, and controlling consistency with streaming, `VectorStore`, or tools with side effects.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Người dùng gửi “Hãy giải thích Redis memory”, chờ 20 giây rồi thấy thông báo timeout. Họ bấm **Thử lại**. Liệu đây là lần gọi model đầu tiên, hay lần thứ hai? Trước khi timeout, model có thể đã trả lời, Memory Advisor có thể đã ghi cặp user/assistant, còn HTTP response chỉ bị mất trên đường về.
+A user sends "Please explain Redis memory," waits 20 seconds, and sees a timeout error. They click **Retry**. Will this be the first model call, or the second? Before the timeout, the model may have already replied, the Memory Advisor may have written the user/assistant pair, and only the HTTP response was lost on the way back.
 
-Nếu không phân biệt những khả năng đó, thao tác retry dễ làm history chứa:
+Without distinguishing those possibilities, retries easily leave history containing:
 
 ```text
-USER:      Hãy giải thích Redis memory.
-ASSISTANT: Redis có thể lưu trạng thái...
-USER:      Hãy giải thích Redis memory.   <-- cùng một lượt nghiệp vụ bị chạy lại
-ASSISTANT: Redis thường được dùng...    <-- phản hồi mới, không phải bản cũ
+USER:      Please explain Redis memory.
+ASSISTANT: Redis can store state...
+USER:      Please explain Redis memory.   <-- the same business turn re-executed
+ASSISTANT: Redis is commonly used...      <-- a fresh reply, not the original one
 ```
 
-Trong học phần này, bạn sẽ:
+In this lesson, you will:
 
-1. Phân biệt **request HTTP**, **lượt hội thoại logic**, **model invocation** và **bản ghi trong repository**.
-2. Biết vì sao timeout không cho biết thao tác đã thành công hay thất bại ở hệ thống phía sau.
-3. Thiết kế khóa idempotency/`turnId` và trạng thái xử lý bền vững để phát hiện retry.
-4. Phân tích ba dạng trùng: bản ghi trong memory, nội dung chèn lặp vào prompt và tool/Vector Store side effect bị lặp.
-5. Chọn retry an toàn cho lỗi tạm thời với backoff/jitter, deadline và giới hạn số lần; không dùng `retryWhen` vô điều kiện quanh cả lời gọi LLM.
-6. Xử lý nhiều request cùng `conversationId`, hủy streaming và yêu cầu xóa dữ liệu đang chạy.
-7. Xây bài kiểm thử lỗi giả lập tại từng điểm: trước khi gọi model, sau khi model trả lời, trong lúc ghi memory và sau khi commit nhưng trước khi trả HTTP.
+1. Distinguish **HTTP requests**, **logical conversation turns**, **model invocations**, and **repository records**.
+2. Understand why a timeout does not tell you whether the backend succeeded or failed.
+3. Design idempotency keys / `turnId` and durable turn states to detect retries.
+4. Analyze three forms of duplication: repository records, duplicate prompt injection, and repeated tool / `VectorStore` side effects.
+5. Choose safe retries for transient errors using backoff/jitter, deadlines, and attempt limits—avoiding unconditional `retryWhen` around an entire LLM call.
+6. Handle concurrent requests on the same `conversationId`, stream cancellations, and in-flight deletion requests.
+7. Build fault-injection tests at every boundary: before calling the model, after the model responds, while writing memory, and after commit before the HTTP response.
 
-**Giới hạn kỹ thuật:** các ví dụ mô tả Spring AI với `MessageChatMemoryAdvisor` và `MessageWindowChatMemory` theo những phiên bản còn hỗ trợ API này. Hành vi ghi memory, streaming và bộ Advisor mặc định có thể thay đổi theo phiên bản. Các interface quản lý lượt như `TurnLedger`, `ConversationGate` là **hợp đồng do ứng dụng tự thiết kế**, không phải chức năng idempotency có sẵn của Spring AI.
+**Technical scope:** examples describe Spring AI with `MessageChatMemoryAdvisor` and `MessageWindowChatMemory` on versions supporting those APIs. Memory write behavior, streaming, and default Advisor sets may vary across versions. Turn-management interfaces such as `TurnLedger` and `ConversationGate` are **application-designed contracts**, not built-in idempotency features of Spring AI.
 
-## 1. Xác định “một lượt” trước khi nói về trùng
+## 1. Define "One Turn" Before Talking About Duplicates
 
-Trong một hệ thống chat, bốn đối tượng có thể mang các ID khác nhau:
+In a chat system, four entities can carry distinct IDs:
 
-| Đối tượng | ID minh họa | Ý nghĩa |
+| Entity | Example ID | Meaning |
 | --- | --- | --- |
-| Hội thoại | `conversationId = c-17` | Nơi chứa mạch lịch sử |
-| Lượt logic | `turnId = t-42` | Một hành động hỏi–đáp mà người dùng muốn thực hiện **một lần** |
-| Request truyền tải | `httpRequestId = req-003` | Một lần gửi qua HTTP; retry tạo request ID mới |
-| Lời gọi tới model | `modelAttemptId = ai-002` | Một lần gọi nhà cung cấp mô hình; một lượt có thể phát sinh nhiều attempts |
+| Conversation | `conversationId = c-17` | Holds the history thread |
+| Logical turn | `turnId = t-42` | One Q&A action the user intends to execute **once** |
+| Transport request | `httpRequestId = req-003` | One HTTP transmission; retries get new request IDs |
+| Model invocation | `modelAttemptId = ai-002` | One call to the model provider; one turn may produce multiple attempts |
 
-Ví dụ:
+Example:
 
 ```text
 conversationId: c-17
@@ -49,90 +49,90 @@ HTTP request #1: req-001
   model invocation: ai-001
   client timeout
 
-HTTP request #2: req-002      (retry cùng lượt)
-  turnId vẫn là t-42
-  KHÔNG tự động tạo model invocation ai-002
-  trước khi xác định trạng thái lượt t-42.
+HTTP request #2: req-002      (retry of the same turn)
+  turnId remains t-42
+  DO NOT automatically create model invocation ai-002
+  before determining the state of turn t-42.
 ```
 
-**Cùng nội dung text chưa chắc là lượt trùng.** Người dùng có thể hỏi “Tiếp tục” hai lần vào hai thời điểm, mỗi lần có `turnId` khác nhau và ý nghĩa khác nhau. Ngược lại, một request gửi lại có thể thay đổi khoảng trắng hoặc metadata nhưng vẫn là retry của một hành động logic; cần kiểm tra quy ước fingerprint thay vì chỉ dùng `String.equals(...)`.
+**Identical text does not automatically mean a duplicate turn.** A user can say "Continue" twice at two different moments, each with a different `turnId` and meaning. Conversely, a resent request may differ in whitespace or metadata while still retrying one logical action; define a clear fingerprinting rule rather than relying purely on `String.equals(...)`.
 
-### 1.1. Ba lớp nhất quán cần xem xét
+### 1.1. Three Consistency Layers to Consider
 
-| Lớp | Câu hỏi cần trả lời | Đơn vị kiểm soát |
+| Layer | Question to Answer | Unit of Control |
 | --- | --- | --- |
-| **Giao thức/API** | Client gửi lại có tạo thêm một lượt không? | `turnId`, idempotency key, request fingerprint |
-| **Ngữ cảnh và memory** | Câu hỏi/đáp có lưu hoặc chèn vào prompt nhiều lần không? | `ChatMemory`, `ChatMemoryRepository`, chính sách Advisor |
-| **Tác dụng phụ ngoài** | Tool, index vector, email, đơn hàng có chạy hai lần không? | Transaction/unique key/idempotency của từng hệ thống |
+| **Protocol / API** | Does a client retry create an extra turn? | `turnId`, idempotency key, request fingerprint |
+| **Context & Memory** | Are questions/answers saved or injected into prompts multiple times? | `ChatMemory`, `ChatMemoryRepository`, Advisor policy |
+| **External Side Effects** | Do tools, vector indexing, emails, or orders execute twice? | Each system's transaction / unique key / idempotency |
 
-Không có một khóa chung nào tự động làm ba lớp trở nên exactly-once. Cần xác định **nơi tạo bản ghi, thời điểm commit và cách retry** của mỗi lớp.
+No single blanket lock makes all three layers exactly-once automatically. Define **where records are created, when they commit, and how each layer retries**.
 
-## 2. Timeline: timeout có thể xảy ra ở nhiều vị trí
+## 2. Timeline: Timeouts Can Happen at Many Points
 
-Một lượt điển hình:
+A typical turn:
 
 ```mermaid
 sequenceDiagram
-    participant Client as Trình duyệt
+    participant Client as Browser
     participant API as Backend API
     participant Advisor as Memory Advisor
     participant Repo as ChatMemoryRepository
     participant Model as ChatModel / Provider
 
     Client->>API: POST /chat (conversationId, turnId)
-    API->>API: Xác thực + kiểm tra quyền + claim lượt
+    API->>API: AuthN + AuthZ + claim turn
     API->>Advisor: ChatClient request
-    Advisor->>Repo: Đọc history
+    Advisor->>Repo: Read history
     Repo-->>Advisor: History
-    Advisor->>Model: Gửi prompt
+    Advisor->>Model: Send prompt
     Model-->>Advisor: Assistant response
-    Advisor->>Repo: Cập nhật history theo implementation
+    Advisor->>Repo: Update history per implementation
     Repo-->>Advisor: Ack
-    Advisor-->>API: Kết quả
-    API->>API: Ghi trạng thái lượt COMPLETED
-    API-->>Client: Trả response
+    Advisor-->>API: Result
+    API->>API: Record turn state COMPLETED
+    API-->>Client: Return response
 ```
 
-Hãy đánh dấu các điểm lỗi:
+Mark the failure points:
 
-| Điểm lỗi | Điều đã chắc chắn? | Điều còn chưa chắc? |
+| Failure Point | What Is Certain? | What Remains Uncertain? |
 | --- | --- | --- |
-| A — trước khi backend nhận request | Có thể chưa làm gì | Request có tới server hay không nếu mạng lỗi mơ hồ |
-| B — sau khi claim `turnId`, trước model | Có bản ghi lượt đang chạy | Đã đọc memory/đã gửi model hay chưa |
-| C — request đã gửi provider nhưng client của provider timeout | Model có thể đang hoặc đã xử lý | Có sinh/thu phí/tạo response không |
-| D — model trả response, ghi memory gặp timeout | Model đã tạo output | Repository đã commit hay chưa |
-| E — memory đã commit, API ghi ledger hoặc trả HTTP lỗi | History có thể đã được lưu | Client có nhận kết quả và ledger đã cập nhật không |
-| F — client đã nhận một phần stream rồi ngắt | Một số chunk đã hiển thị | Provider còn chạy hay memory đã lưu phần nào |
+| A — before backend receives request | Likely nothing done | Whether request reached the server on ambiguous network errors |
+| B — after claiming `turnId`, before model | In-progress turn record exists | Whether memory was read or model was called |
+| C — request sent to provider, provider client times out | Model may be running or finished | Whether output was generated, billed, or returned |
+| D — model returns response, memory write times out | Model produced output | Whether repository committed or not |
+| E — memory committed, API fails writing ledger or returning HTTP | History may already be saved | Whether client received output and ledger updated |
+| F — client receives partial stream then disconnects | Some chunks displayed | Whether provider is still running or memory saved anything |
 
-**Kết luận cốt lõi:** timeout là sự kiện “bên chờ **không nhận được kết quả đúng hạn**”, không phải bằng chứng “bên thực hiện **chưa làm gì**”. Hệ thống muốn retry an toàn phải xử lý trạng thái **không xác định** (in-doubt/unknown outcome).
+**Core conclusion:** a timeout means "the caller **did not receive a result in time**," not proof that "the executor **did nothing**." A system aiming for safe retries must model an **indeterminate** (in-doubt/unknown) outcome state.
 
-### 2.1. Lỗi trước khi gửi khác lỗi sau khi gửi
+### 2.1. Pre-Dispatch Errors Differ from Post-Dispatch Errors
 
-Nếu biết chắc request bị từ chối **trước khi** gọi provider và trước mọi thay đổi bền vững, có thể thử lại lượt logic mà không nhân đôi model call. Nhưng lỗi ở ranh giới network khiến bạn **không biết chắc** provider có nhận lệnh hay chưa. Khi đó không được mặc định lỗi là “chưa thực hiện”.
+If you know for certain a request was rejected **before** calling the provider and before any durable mutation, retrying the logical turn does not duplicate a model call. However, network-boundary errors leave you **uncertain** whether the provider received the call. Never default to treating such failures as "never executed."
 
-Điều này tương tự gọi API thanh toán: việc client không nhận response không chứng minh giao dịch chưa được xử lý. LLM có thể không tạo side effect nghiệp vụ như thanh toán, nhưng **vẫn phát sinh chi phí**, các tool gọi trong vòng xử lý có thể tạo tác dụng phụ và Memory Advisor có thể ghi lại lượt.
+This resembles calling a payment API: a missing response does not prove the transaction wasn't processed. An LLM may not create a financial charge like a payment, yet it **still incurs token cost**, tool rounds may cause side effects, and the Memory Advisor may persist the turn.
 
-## 3. Ba dạng “trùng” trong Spring AI
+## 3. Three Forms of "Duplication" in Spring AI
 
-### 3.1. Trùng bản ghi tại repository
+### 3.1. Duplicate Records in the Repository
 
-Ứng dụng gọi `ChatMemory.add(...)` thủ công trước/sau khi dùng client có `MessageChatMemoryAdvisor`, hoặc xử lý lại cùng `turnId` sau timeout. Kết quả có thể có hai bản `UserMessage` hoặc `AssistantMessage` cho cùng lượt.
+An app manually calls `ChatMemory.add(...)` before/after using a client wired with `MessageChatMemoryAdvisor`, or re-processes the same `turnId` after a timeout. The repository ends up holding two `UserMessage` or `AssistantMessage` entries for one turn.
 
 ```text
-Kho memory:
+Memory store:
   U1, A1,
   U2, A2,
-  U2, A2       <-- do retry, import hoặc hai nơi ghi
+  U2, A2       <-- from retry, import, or two writers
 ```
 
-Nếu memory dùng cửa sổ theo số message, các bản trùng chiếm vị trí và đẩy context hữu ích cũ ra sớm. Lượt kế tiếp có thể đưa các bản trùng đó vào prompt, tăng token và gây nhiễu.
+If memory uses a message-count window, duplicates consume slots and evict older useful context early. Subsequent turns may also feed those duplicates into the prompt, inflating tokens and introducing noise.
 
-### 3.2. Trùng trong prompt nhưng repository không trùng
+### 3.2. Duplication in Prompts Without Repository Duplication
 
-Service tự gọi `chatMemory.get(id)` để truyền `.messages(history)` **và** dùng một `ChatClient` đã gắn `MessageChatMemoryAdvisor`. Advisor có thể chèn lại cùng lịch sử vào request.
+A service manually calls `chatMemory.get(id)` to pass `.messages(history)` **while also** calling a `ChatClient` wired with `MessageChatMemoryAdvisor`. The Advisor may inject the same history again into the request.
 
 ```java
-// MẪU CÓ NGUY CƠ NHÂN ĐÔI NGỮ CẢNH:
+// PATTERN AT RISK OF DOUBLING CONTEXT:
 List<Message> history = chatMemory.get(conversationId);
 
 String answer = advisedChatClient.prompt()
@@ -144,65 +144,65 @@ String answer = advisedChatClient.prompt()
     .content();
 ```
 
-Memory có thể vẫn chứa mỗi message một lần, nhưng prompt đến model chứa hai bản. **Đọc `ChatMemory.get(id)` thôi không thể loại trừ lỗi này**: cần quan sát message cuối được gửi tới model bằng test double/tracing có kiểm soát.
+Memory itself still holds each message once, yet the prompt sent to the model carries two copies. **Checking `ChatMemory.get(id)` alone cannot catch this bug**: inspect the final prompt sent to the model using a test double or controlled tracing.
 
-### 3.3. Trùng tác dụng phụ ngoài memory
+### 3.3. Duplicate Side Effects Outside Memory
 
-Lặp một `ChatClient` request có thể:
+Repeating a `ChatClient` request can:
 
-- Gọi model hai lần và bị tính phí hai lần.
-- Chạy tool như gửi email, tạo ticket hay cập nhật đơn hàng hai lần.
-- Ghi hai document có nội dung gần giống nhau vào `VectorStore`.
-- Phát hai response khác nhau về cùng một câu hỏi nếu model sinh không xác định.
-- Gửi thông báo, event hoặc metric “hoàn thành” nhiều lần.
+- Call the model twice and pay twice.
+- Run tools—sending emails, creating tickets, updating orders—twice.
+- Insert two nearly identical documents into `VectorStore`.
+- Produce two different replies for the same question when model sampling is non-deterministic.
+- Emit "completed" notifications, events, or metrics multiple times.
 
-Loại này không thể giải quyết bằng cách chỉ xóa message trùng trong `ChatMemoryRepository`. Phải áp dụng idempotency ở **từng nguồn tác dụng phụ**.
+This category cannot be fixed merely by deleting duplicate messages from `ChatMemoryRepository`. You must enforce idempotency at **each side-effect source**.
 
-## 4. Trạng thái bền vững của một lượt hội thoại
+## 4. Durable State of a Conversation Turn
 
-Muốn client retry mà không tạo lượt mới, backend cần một **turn ledger** riêng lưu trạng thái theo khóa nghiệp vụ.
+To let a client retry without creating a new turn, the backend needs a separate **turn ledger** tracking state per business key.
 
-| Trạng thái mẫu | Ý nghĩa | Phản ứng với request retry cùng key |
+| Sample State | Meaning | Response to Retry with Same Key |
 | --- | --- | --- |
-| `IN_PROGRESS` | Lượt đã được claim, chưa xác định kết quả cuối | Trả “đang xử lý”, chờ có giới hạn hoặc cung cấp URL theo dõi |
-| `COMPLETED` | Lượt đã hoàn thành theo định nghĩa commit của ứng dụng | Trả lại **kết quả đã lưu**, không gọi model lần nữa |
-| `FAILED_BEFORE_DISPATCH` | Đã xác minh chưa gửi provider/tool, chưa có side effect | Có thể tái xử lý qua bước claim mới có điều kiện |
-| `INDETERMINATE` | Có thể đã sinh output/ghi history nhưng chưa chứng minh kết quả | Đối soát; **không tự gọi lại model** |
-| `CANCELLED` | Người dùng đã yêu cầu dừng hoặc kết nối bị hủy | Xác minh upstream/commit thực tế trước khi cho retry |
+| `IN_PROGRESS` | Turn claimed; final outcome not yet settled | Return "in progress," wait boundedly, or provide status URL |
+| `COMPLETED` | Turn finished per application's commit definition | Return the **stored result**; do not call the model again |
+| `FAILED_BEFORE_DISPATCH` | Verified never sent to provider/tools; no side effects | Safe to reprocess via a new conditional claim |
+| `INDETERMINATE` | May have produced output or written history; outcome unproven | Reconcile; **never blindly re-call the model** |
+| `CANCELLED` | User requested stop or connection dropped | Verify actual upstream/commit state before allowing retry |
 
-Đây là các **trạng thái ứng dụng đề xuất**, không phải enum tích hợp sẵn trong Spring AI. Một số hệ thống có thể bổ sung `FAILED_FINAL`, `WAITING_FOR_TOOL`, `PARTIAL`, `EXPIRED` hoặc trạng thái giải quyết xung đột.
+These are **suggested application states**, not built-in Spring AI enums. Systems may add `FAILED_FINAL`, `WAITING_FOR_TOOL`, `PARTIAL`, `EXPIRED`, or conflict-resolution states.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> IN_PROGRESS: Claim turnId nguyên tử
-    IN_PROGRESS --> COMPLETED: Kết quả/commit đã xác minh
-    IN_PROGRESS --> FAILED_BEFORE_DISPATCH: Chắc chắn chưa gửi tới bên ngoài
-    IN_PROGRESS --> INDETERMINATE: Timeout/lỗi sau dispatch
-    IN_PROGRESS --> CANCELLED: Hủy, kết quả cần xác minh
-    FAILED_BEFORE_DISPATCH --> IN_PROGRESS: Retry hợp lệ, claim mới
-    INDETERMINATE --> COMPLETED: Đối soát thấy đã commit
-    INDETERMINATE --> IN_PROGRESS: Chỉ khi chứng minh an toàn + claim/fence mới
-    CANCELLED --> COMPLETED: Đối soát thấy đã hoàn tất
-    CANCELLED --> INDETERMINATE: Chưa rõ downstream
+    [*] --> IN_PROGRESS: Atomically claim turnId
+    IN_PROGRESS --> COMPLETED: Verified result/commit
+    IN_PROGRESS --> FAILED_BEFORE_DISPATCH: Confirmed never sent externally
+    IN_PROGRESS --> INDETERMINATE: Timeout/error post-dispatch
+    IN_PROGRESS --> CANCELLED: Cancelled, outcome needs verification
+    FAILED_BEFORE_DISPATCH --> IN_PROGRESS: Valid retry, new claim
+    INDETERMINATE --> COMPLETED: Reconciliation finds commit
+    INDETERMINATE --> IN_PROGRESS: Only when proven safe + new claim/fence
+    CANCELLED --> COMPLETED: Reconciliation finds completion
+    CANCELLED --> INDETERMINATE: Downstream unclear
 ```
 
-### 4.1. Điểm commit nào được gọi là COMPLETED?
+### 4.1. What Commit Point Counts as `COMPLETED`?
 
-Ứng dụng phải quyết định rõ. Ví dụ cam kết “lượt hoàn thành khi cả câu trả lời lẫn memory đã lưu” đòi hỏi:
+The application must decide explicitly. For example, committing "a turn is complete when both the answer and memory are saved" requires:
 
-1. Có câu trả lời assistant cuối cùng.
-2. Memory/repository đã xác nhận ghi theo chính sách.
-3. Turn ledger có thể trả lại kết quả cho retry.
+1. A final assistant answer exists.
+2. Memory/repository confirmed persistence per policy.
+3. The turn ledger can return the stored result to retries.
 
-Nếu ghi history thành công nhưng turn ledger chưa được cập nhật, trạng thái tạm thời vẫn có thể **không xác định**. Nếu ledger báo `COMPLETED` trước khi memory ghi thành công, retry có thể thấy câu trả lời nhưng lượt sau lại không có ngữ cảnh. Muốn tránh, cần thiết kế ranh giới commit/đối soát, không chỉ đổi thứ tự hai dòng code.
+If history succeeds while the turn ledger fails to update, the apparent state remains **indeterminate**. If the ledger marks `COMPLETED` before memory finishes writing, retries see the answer while the next turn lacks context. Avoiding this requires deliberate commit/reconciliation boundaries, not merely swapping two lines of code.
 
-**Không có giao dịch phân tán tự động** giữa HTTP client, ChatModel, ChatMemoryRepository, Vector Store và các tool. “Exactly once” ở quy mô toàn luồng cần nhiều điều kiện hơn một bảng turn_id.
+**There is no automatic distributed transaction** spanning HTTP clients, `ChatModel`, `ChatMemoryRepository`, `VectorStore`, and tools. End-to-end "exactly once" requires far more than a single `turn_id` table.
 
-## 5. Thiết kế khóa idempotency có phạm vi đúng
+## 5. Designing Properly Scoped Idempotency Keys
 
-### 5.1. Khóa của một lần hỏi logic
+### 5.1. Key for One Logical Question
 
-Một thiết kế thường dùng:
+A common design:
 
 ```text
 idempotencyScope = tenantId + ownerId + conversationId + turnId
@@ -215,14 +215,14 @@ requestFingerprint = hash(
 )
 ```
 
-`turnId` do phía client hoặc server tạo một lần cho **hành động logic** và giữ nguyên khi retry. Nếu người dùng chủ động đặt câu hỏi mới, dù text giống hệt, đó là `turnId` mới.
+`turnId` is generated once by the client or server for **one logical action** and kept constant across retries. If the user deliberately asks a new question—even with identical text—it gets a new `turnId`.
 
-`requestFingerprint` dùng phát hiện **tái sử dụng key với nội dung khác**, không dùng để tự quyết định “hai câu giống nhau là một lượt”. Chính sách normalize phải cẩn thận: cắt mất khoảng trắng hoặc media metadata có thể thay đổi ý nghĩa. Với ảnh/audio, fingerprint cần tính theo tham chiếu/định danh nội dung đã kiểm chứng, không chỉ text.
+`requestFingerprint` detects **key reuse with different content**, rather than deciding "two identical strings are the same turn." Normalize carefully: stripping whitespace or media metadata can alter meaning. For images/audio, compute fingerprints from verified content digests/references, not text alone.
 
-### 5.2. Một bảng turn ledger minh họa
+### 5.2. Illustrative Turn Ledger Table
 
 ```sql
--- DDL minh họa; điều chỉnh cú pháp/kiểu/index cho database thực tế.
+-- Illustrative DDL; adapt syntax/types/indexes for your database.
 CREATE TABLE chat_turn (
     tenant_id         VARCHAR(100) NOT NULL,
     owner_id          VARCHAR(100) NOT NULL,
@@ -240,31 +240,31 @@ CREATE TABLE chat_turn (
 );
 ```
 
-Điểm cốt lõi là **unique constraint ở tầng database**. Đoạn code `if (!exists) insert` trong hai câu lệnh tách rời không chống được hai request đến đồng thời. Một thao tác claim phải nguyên tử (insert có unique key, compare-and-set hoặc transaction tương đương).
+The crux is the **database-level unique constraint**. Two separate `if (!exists) insert` statements cannot prevent concurrent requests from racing. Claiming must be atomic (unique-key insert, compare-and-set, or equivalent transaction).
 
-Không bao giờ lấy `tenantId/ownerId` từ chuỗi client tự khai để cấp quyền. Backend lấy danh tính đã xác thực, kiểm tra owner của `conversationId`, rồi mới thực hiện claim.
+Never trust client-supplied `tenantId`/`ownerId` strings for authorization. Extract the authenticated identity on the backend, verify ownership of `conversationId`, and only then claim.
 
-### 5.3. Bốn kết quả của claim
+### 5.3. Four Claim Outcomes
 
-| Kết quả | Điều kiện | API nên làm |
+| Outcome | Condition | What the API Should Do |
 | --- | --- | --- |
-| `STARTED` | Chưa có key, claim thành công | Một worker được quyền bắt đầu xử lý lượt |
-| `RUNNING` | Key tồn tại và đang xử lý | Không tạo model invocation mới; cho client theo dõi |
-| `COMPLETED` | Key đã hoàn tất | Trả cached/result reference đã kiểm chứng |
-| `CONFLICT` | Cùng key nhưng fingerprint khác | Trả lỗi nghiệp vụ, chẳng hạn HTTP 409 |
+| `STARTED` | Key absent; claim succeeded | Exactly one worker earns the right to execute the turn |
+| `RUNNING` | Key exists and is in progress | Do not start another model call; let client poll/watch |
+| `COMPLETED` | Key already finished | Return verified cached/stored result reference |
+| `CONFLICT` | Same key, different fingerprint | Return business error, e.g., HTTP 409 |
 
-Với lượt `INDETERMINATE` cần thêm kết quả `REQUIRES_RECONCILIATION` thay vì đánh đồng với `STARTED`. Nếu turn đã `CANCELLED`, chính sách nghiệp vụ phải quyết định nó được tiếp tục, xem lại phần đã phát, hay khởi tạo một lượt mới.
+For `INDETERMINATE` turns, add a `REQUIRES_RECONCILIATION` outcome rather than conflating it with `STARTED`. If a turn is `CANCELLED`, business policy must define whether it resumes, shows partial output, or requires a new turn.
 
-**Dùng đúng thứ tự:** xác thực chủ sở hữu → kiểm tra conversation còn hoạt động → claim ID nguyên tử → kiểm soát xử lý cùng conversation → gọi Advisor/Model → đối soát commit → trả kết quả.
+**Use the right order:** authenticate owner → check conversation is active → atomically claim ID → coordinate per-conversation concurrency → invoke Advisor/Model → reconcile commit → return result.
 
-## 6. Ví dụ Java: chặn retry trước ChatClient
+## 6. Java Example: Blocking Retries Before ChatClient
 
-Ví dụ này tập trung vào điều phối ở tầng ứng dụng. Các kiểu như `TurnLedger`, `ConversationGate` và `ConversationAccess` **không thuộc Spring AI**, phải được triển khai bằng database/coordinator phù hợp.
+This example focuses on application-layer coordination. Types like `TurnLedger`, `ConversationGate`, and `ConversationAccess` **are not part of Spring AI** and must be backed by an appropriate database/coordinator.
 
-### 6.1. Contract claim rõ ràng
+### 6.1. Explicit Claim Contract
 
 ```java
-// Java 21: các record/sealed interface do ứng dụng định nghĩa.
+// Java 21: application-defined records and sealed interfaces.
 sealed interface TurnClaim
         permits Started, Running, Completed, Conflict, Unresolved {}
 
@@ -275,15 +275,15 @@ record Conflict() implements TurnClaim {}
 record Unresolved() implements TurnClaim {}
 
 interface TurnLedger {
-    // Nguyên tử theo (ownerId, conversationId, turnId) trong namespace tenant.
+    // Atomic per (ownerId, conversationId, turnId) within tenant namespace.
     TurnClaim claim(String ownerId, String conversationId,
                     String turnId, String requestHash);
 
-    // Ghi COMPLETED chỉ khi fence còn là chủ sở hữu hợp lệ.
+    // Record COMPLETED only if fence is still the valid owner.
     void completeIfOwned(String ownerId, String conversationId,
                          String turnId, long fence, String answer);
 
-    // KHÔNG ghi đè một lượt đã COMPLETED thành INDETERMINATE.
+    // NEVER overwrite a COMPLETED turn back to INDETERMINATE.
     void markIndeterminateIfOwned(String ownerId, String conversationId,
                                   String turnId, long fence);
 }
@@ -293,20 +293,20 @@ interface ConversationAccess {
 }
 
 interface ConversationGate {
-    // Scope đóng khi permit được giải phóng; phải hỗ trợ multi-instance nếu cần.
+    // Scope closes when permit releases; must support multi-instance if needed.
     AutoCloseable acquire(String conversationId);
 }
 ```
 
-Trong multi-tenant production, `tenantId` cũng phải là một phần của mỗi thao tác, không chỉ cột trong DB. Ví dụ rút gọn giả định `ownerId` đã được namespace toàn cục hóa và xác minh; cách tốt hơn là truyền đối tượng `AuthorizedConversation` mang cả tenant/owner/ID do backend xác thực.
+In multi-tenant production, `tenantId` must also be part of every operation, not just a DB column. The compact example assumes `ownerId` is already globally namespaced and verified; even better is passing an `AuthorizedConversation` holding server-verified tenant/owner/ID.
 
-### 6.2. Service điều phối một lượt
+### 6.2. Turn-Coordinating Service
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// Mẫu kiến trúc. Các method hỗ trợ thuộc ứng dụng tự triển khai.
+// Architectural pattern. Supporting collaborators are implemented by the application.
 final class IdempotentChatService {
 
     private final ChatClient chatClient;
@@ -341,20 +341,20 @@ final class IdempotentChatService {
         }
         if (claim instanceof Conflict) {
             throw new IllegalStateException(
-                "turnId đã dùng với nội dung request khác");
+                "turnId already used with different request content");
         }
         if (claim instanceof Running) {
             throw new IllegalStateException(
-                "Lượt đã được tiếp nhận, hãy truy vấn trạng thái");
+                "Turn already accepted, please query status");
         }
         if (claim instanceof Unresolved) {
             throw new IllegalStateException(
-                "Kết quả chưa rõ; phải đối soát trước khi retry");
+                "Outcome uncertain; must reconcile before retrying");
         }
 
         Started started = (Started) claim;
         try (AutoCloseable permit = gate.acquire(conversationId)) {
-            // Kiểm tra lần nữa sau khi chờ gate.
+            // Re-verify after waiting at the gate.
             access.requireWritableByOwner(
                 authenticatedOwnerId, conversationId);
 
@@ -365,13 +365,13 @@ final class IdempotentChatService {
                 .call()
                 .content();
 
-            // Phải phản ánh định nghĩa commit nghiệp vụ.
+            // Must reflect the business commit definition.
             ledger.completeIfOwned(
                 authenticatedOwnerId, conversationId,
                 turnId, started.fence(), answer);
             return answer;
         } catch (Exception problem) {
-            // Bảo thủ vì model/Advisor/repository có thể đã chạy.
+            // Conservative because model/Advisor/repository may have run.
             ledger.markIndeterminateIfOwned(
                 authenticatedOwnerId, conversationId,
                 turnId, started.fence());
@@ -381,56 +381,56 @@ final class IdempotentChatService {
 }
 ```
 
-**Điểm quan trọng của ví dụ:**
+**Key points of this example:**
 
-1. Hai HTTP request cùng `turnId` không được tự động chạy `ChatClient` hai lần, nhờ claim nguyên tử.
-2. `Completed` trả lời từ kết quả đã lưu, không gọi lại model.
-3. `Running/Unresolved` không giả định lần trước đã thất bại.
-4. `ConversationGate` bảo vệ thứ tự các lượt khác nhau cùng conversation.
-5. `fence` giúp ngăn một worker đã mất quyền ghi kết quả đè worker mới nếu triển khai thực sự kiểm tra token.
-6. `markIndeterminateIfOwned` phải là cập nhật có điều kiện, **không** làm trạng thái quay lùi từ `COMPLETED`.
+1. Two HTTP requests sharing `turnId` never invoke `ChatClient` twice thanks to atomic claiming.
+2. `Completed` serves the stored result without calling the model again.
+3. `Running`/`Unresolved` never assume the prior attempt failed.
+4. `ConversationGate` protects ordering across distinct turns in the same conversation.
+5. `fence` prevents an evicted worker from overwriting a newer worker if storage checks the token.
+6. `markIndeterminateIfOwned` must be conditional and **never** regress a `COMPLETED` turn.
 
-**Giới hạn cố ý của ví dụ:** `chatClient.prompt().call()` và `ledger.completeIfOwned(...)` không nằm trong một distributed transaction. Nếu Memory Advisor đã ghi rồi ledger ghi thất bại, trạng thái có thể `INDETERMINATE`. Service ở trên **chặn retry mù**, nhưng chưa chứng minh “exactly-once memory write”. Cần quy trình đối soát và có thể cần tái thiết kế đường ghi như mục 13. `requestHash` phải được server tính/kiểm tra một cách nhất quán; không dùng một giá trị giả do client tự khai.
+**Intentional limitation of this example:** `chatClient.prompt().call()` and `ledger.completeIfOwned(...)` do not share a distributed transaction. If the Memory Advisor persisted data and then the ledger write failed, the turn enters `INDETERMINATE`. The service above **blocks blind retries**, yet does not by itself prove "exactly-once memory writes." You still need reconciliation and potentially a redesigned write path as in Section 13. `requestHash` must be computed/verified consistently on the server rather than trusting a dummy value sent by the client.
 
-### 6.3. Controller và mã phản hồi
+### 6.3. Controllers and Response Status Codes
 
-Một API có thể nhận:
+An API might accept:
 
 ```json
 {
   "conversationId": "c-17",
   "turnId": "t-42",
-  "question": "Giải thích ChatMemoryRepository bằng ví dụ Java"
+  "question": "Explain ChatMemoryRepository with a Java example"
 }
 ```
 
-Người dùng được xác thực ở backend; không nhận owner/tenant từ request body làm cơ sở cấp quyền.
+Authenticate the user on the backend; never rely on owner/tenant values from the request body for authorization.
 
-Gợi ý hành vi:
+Suggested API behavior:
 
-| Tình trạng | Hướng trả API minh họa |
+| Status | Illustrative API Response |
 | --- | --- |
-| Claim mới và hoàn thành | HTTP 200 kèm câu trả lời + `turnId` |
-| Retry của `COMPLETED` | HTTP 200 cùng kết quả đã lưu |
-| Cùng key vẫn `IN_PROGRESS` | HTTP 202 + endpoint kiểm tra trạng thái hoặc HTTP 409 theo hợp đồng |
-| Cùng key, payload khác | HTTP 409 Conflict |
-| Chưa rõ có side effect | HTTP 202/409 kèm trạng thái “đang đối soát” |
-| Quá tải/rate limit | HTTP 429 hoặc 503, `Retry-After` nếu có thể xác định |
+| New claim and completed | HTTP 200 with answer + `turnId` |
+| Retry of `COMPLETED` | HTTP 200 with identical saved result |
+| Same key still `IN_PROGRESS` | HTTP 202 + status endpoint, or HTTP 409 per contract |
+| Same key, different payload | HTTP 409 Conflict |
+| Unclear side effects | HTTP 202/409 with "reconciling" status |
+| Overload / rate limit | HTTP 429 or 503, `Retry-After` if known |
 
-Đây là lựa chọn thiết kế API, không phải quy định cố định mà Spring AI áp dụng. Điều quan trọng là **không tuyên bố kết quả đã thất bại/chưa chạy** khi backend không có bằng chứng.
+These are API design choices, not fixed rules imposed by Spring AI. What matters is **never claiming a turn failed/never ran** when the backend lacks proof.
 
-## 7. Memory Advisor và sự khác biệt giữa ghi tự động/ghi thủ công
+## 7. Memory Advisors vs. Manual Persistence
 
-`MessageChatMemoryAdvisor` thường:
+`MessageChatMemoryAdvisor` typically:
 
-1. Đọc lịch sử theo `ChatMemory.CONVERSATION_ID` trước lời gọi.
-2. Bổ sung history vào prompt.
-3. Tương tác với `ChatMemory` để lưu thông điệp liên quan đến lượt xử lý, theo implementation.
+1. Reads history by `ChatMemory.CONVERSATION_ID` before the call.
+2. Appends history to the prompt.
+3. Interacts with `ChatMemory` to persist turn messages per its implementation.
 
-Nếu service đã có Advisor, **không tự thêm cùng một cặp message bằng `ChatMemory.add(...)`** trước và sau lời gọi chỉ vì muốn “chắc chắn đã lưu”:
+If the service already wires the Advisor, **do not manually add the same message pair with `ChatMemory.add(...)`** before and after the call just to "be sure it saved":
 
 ```java
-// MẪU DỄ TẠO DUPLICATE — không dùng như cách triển khai chuẩn.
+// PATTERN PRONE TO DUPLICATES — do not use as standard practice.
 chatMemory.add(conversationId, List.of(
     new UserMessage(question)));
 
@@ -445,32 +445,32 @@ chatMemory.add(conversationId, List.of(
     new AssistantMessage(answer)));
 ```
 
-Tùy version, Advisor có thể đã ghi các message ấy. Thêm một đường ghi nữa tạo nguy cơ trùng trong repository, cửa sổ memory hoặc prompt lượt sau.
+Depending on version, the Advisor may already write those messages. Adding a second write path risks duplicates in the repository, memory window, or subsequent prompts.
 
-### 7.1. Câu hỏi then chốt khi chẩn đoán
+### 7.1. Key Diagnostic Questions
 
-| Cần kiểm tra | Cách kiểm tra |
+| What to Check | How to Check |
 | --- | --- |
-| Ai sở hữu việc ghi user/assistant? | Liệt kê Advisor có hiệu lực và mọi chỗ gọi `ChatMemory.add` |
-| Lượt đã được ghi mấy lần? | Đọc lại history theo ID, quan sát role/thứ tự/turn metadata |
-| Prompt có trùng history không? | Quan sát request cuối trước model với dữ liệu giả |
-| Retry có tạo lời gọi model thứ hai? | Đếm invocation theo `turnId` trong tracing |
-| Repository đã nhận ghi hay chỉ request đã gửi? | Readback/ack theo contract của backend |
-| Cửa sổ memory có đẩy tin quan trọng quá sớm? | Kiểm tra số message và thứ tự sau nhiều lượt |
+| Who owns writing user/assistant messages? | List active Advisors and every `ChatMemory.add` call site |
+| How many times was the turn written? | Re-read history by ID; inspect roles, order, and turn metadata |
+| Does the prompt duplicate history? | Inspect the final request before the model using test doubles |
+| Did retry trigger a second model call? | Count invocations per `turnId` in tracing |
+| Did the repository persist or only accept the call? | Read back / verify ack per backend contract |
+| Did the memory window evict vital messages too soon? | Check message count and order across multiple turns |
 
-Sử dụng `MessageWindowChatMemory.maxMessages(10)` chỉ giới hạn số message theo chính sách memory, **không** khử trùng, không giới hạn token tuyệt đối và không tự sinh `turnId` nghiệp vụ.
+Using `MessageWindowChatMemory.maxMessages(10)` only bounds retained messages by policy; it **does not** deduplicate, enforce strict token caps, or generate business `turnId`s.
 
-### 7.2. ChatMemoryRepository không có idempotency key theo lượt mặc định
+### 7.2. ChatMemoryRepository Has No Built-In Per-Turn Idempotency Key
 
-Những API như `findByConversationId`, `saveAll` và `deleteByConversationId` phục vụ lưu/đọc snapshot message. Chúng không mang một `turnId` chuẩn xuyên mọi implementation để tự từ chối “user/assistant cùng lượt đã ghi”.
+APIs such as `findByConversationId`, `saveAll`, and `deleteByConversationId` read and write message snapshots. They do not carry a universal `turnId` across implementations to reject "user/assistant for this turn already written."
 
-Nếu cần exactly-once về **lượt nghiệp vụ**, phải bổ sung cơ chế turn ledger, transaction/gate hoặc message/event store có khóa duy nhất. Đừng dựa vào so sánh chuỗi text của hai `UserMessage` để xóa duplicate: người dùng có thể hợp lệ gửi cùng câu hỏi hai lần.
+If you need **business-turn** exactly-once semantics, add a turn ledger, transaction/gate, or uniquely keyed message/event store. Never rely on comparing `UserMessage` text strings to delete "duplicates": a user can legitimately ask the exact same question twice.
 
-## 8. saveAll, cửa sổ memory và nguy cơ lost update
+## 8. `saveAll`, Memory Windows, and Lost Update Risks
 
-Trong API Spring AI hỗ trợ `ChatMemoryRepository`, thao tác `saveAll(conversationId, messages)` thường được dùng theo nghĩa **lưu tập message hiện tại**, không phải append delta vô điều kiện.
+In Spring AI versions supporting `ChatMemoryRepository`, `saveAll(conversationId, messages)` normally means **saving the current retained list**, not unconditionally appending deltas.
 
-Giả sử memory window chỉ giữ 4 message:
+Suppose a memory window retains 4 messages:
 
 ```text
 saveAll(C1, [U1, A1])
@@ -478,11 +478,11 @@ saveAll(C1, [U1, A1, U2, A2])
 saveAll(C1, [U2, A2, U3, A3])
 ```
 
-Nếu backend custom mỗi lần append toàn bộ list, repository sẽ nhân đôi nhiều message và còn giữ những message đáng lẽ đã rời window. Khi retry `saveAll` sau timeout, lỗi append càng nguy hiểm.
+If a custom backend appends the entire list every time, it duplicates messages and keeps entries that should have left the window. Retrying `saveAll` after a timeout makes append bugs even more dangerous.
 
-### 8.1. Thay snapshot có giúp retry an toàn hoàn toàn không?
+### 8.1. Does Snapshot Replacement Make Retries Completely Safe?
 
-**Không.** Một thao tác replace cùng snapshot có thể dễ idempotent hơn append, nhưng khi hai request cùng conversation chạy:
+**No.** Replacing the same snapshot can be more idempotent than appending, yet when two requests run on the same conversation:
 
 ```text
 T1: read(C1) = [U1, A1]
@@ -491,53 +491,53 @@ T2: read(C1) = [U1, A1]
 T1: saveAll(C1, [U1, A1, U2, A2])
 T2: saveAll(C1, [U1, A1, U3, A3])
 
-=> Nếu T2 ghi cuối, U2/A2 có thể mất.
+=> If T2 writes last, U2/A2 can be lost.
 ```
 
-Đây là **lost update**, không phải duplicate. Backend có thể bảo đảm mỗi lần replace nguyên tử mà vẫn không bảo đảm toàn bộ chuỗi đọc–sửa–ghi là nguyên tử.
+This is a **lost update**, not a duplicate. A backend can guarantee each replacement is atomic yet still fail to make the overall read–modify–write cycle atomic.
 
-### 8.2. Biện pháp bảo vệ
+### 8.2. Safeguards
 
-- Một lượt in-flight cho mỗi `conversationId` nếu mạch hội thoại cần thứ tự tuyệt đối.
-- CAS/version hoặc transaction thích hợp ở tầng lưu trữ, nếu implementation và API điều phối hỗ trợ.
-- Fence/lease khi worker có thể mất quyền do crash/timeout.
-- Event log có `turnId` và sequence để đối soát, nếu yêu cầu khắt khe.
-- Đường đọc không bỏ qua lỗi backend bằng cách trả danh sách rỗng như thể chưa từng có memory.
+- At most one in-flight turn per `conversationId` if dialogue requires strict ordering.
+- Storage-level CAS/versioning or appropriate transactions where supported by implementation and coordination APIs.
+- Fencing/leases when a worker may lose ownership due to crashes or timeouts.
+- An event log with `turnId` and sequence numbers for reconciliation under strict requirements.
+- Never mask backend read errors by returning an empty list as if memory never existed.
 
-Không giữ một transaction database mở trong toàn bộ thời gian gọi LLM nếu có thể tránh; thay vào đó phân tách claim/commit, phiên bản và cơ chế phục hồi.
+Avoid holding a database transaction open for an entire tens-of-seconds LLM call whenever possible; separate claiming/committing, versioning, and recovery instead.
 
-## 9. Retry có điều kiện: lỗi nào nên thử lại?
+## 9. Conditional Retries: Which Failures Should Be Retried?
 
-Không phải mọi exception đều tương đương.
+Not all exceptions are equal.
 
-| Tình huống | Có nên retry tự động cả lượt LLM? | Lý do |
+| Scenario | Auto-Retry Entire LLM Turn? | Reason |
 | --- | --- | --- |
-| Request chưa được gửi ra ngoài và chưa có tác dụng phụ, có bằng chứng rõ | Có thể, trong hạn mức | Không có model/tool invocation trước |
-| HTTP 429 từ provider và biết request chưa được thực thi | Có thể theo chính sách/`Retry-After` | Tôn trọng quota và deadline |
-| 503/connection reset sau khi đã gửi body tới provider | **Không mặc định** | Không biết provider đã xử lý hay chưa |
-| Read-only metadata query gặp lỗi mạng | Thường có thể retry có giới hạn | Không thay đổi state, nhưng vẫn cần timeout/quota |
-| `ChatMemoryRepository.saveAll` timeout sau khi gửi | Cần xác minh backend, không append lại mù | Ghi có thể đã thành công |
-| Tool gửi email/tạo đơn timeout | Chỉ khi tool hỗ trợ idempotency hoặc có đối soát | Side effect có thể đã xảy ra |
-| Stream đã phát token rồi lỗi | Không retry toàn stream như thể mới bắt đầu | Client có thể thấy nội dung lặp, tool/model chạy lại |
-| 400/401/403 hoặc input/schema không hợp lệ | Không | Retry cùng dữ liệu không sửa được lỗi |
-| Conversation đã bị xóa/hết hạn | Không | Trái chính sách trạng thái dữ liệu |
+| Request never left process and caused no side effects, clearly verified | Allowed within limits | No prior model/tool invocation |
+| Provider HTTP 429 and request known unexecuted | Allowed per policy/`Retry-After` | Respects quotas and deadlines |
+| 503/connection reset after sending body to provider | **Not by default** | Unknown whether provider processed it |
+| Read-only metadata query hits network error | Usually safe for bounded retries | No state mutation, still bound timeouts/quotas |
+| `ChatMemoryRepository.saveAll` times out after send | Verify backend; never blindly re-append | Write may have succeeded |
+| Email/order tool times out | Only if tool is idempotent or reconciled | Side effect may already have happened |
+| Stream emitted tokens then failed | Do not retry full stream from scratch | User may see repeated text; model/tools re-run |
+| 400/401/403 or invalid input/schema | No | Retrying identical invalid data will not succeed |
+| Conversation deleted or expired | No | Violates data lifecycle policy |
 
-**Tiêu chuẩn:** trước khi retry, xác định **thao tác là read-only hay write**, có thể đã thực thi chưa, kết quả có thể quan sát/đối soát không, và key có được downstream tôn trọng hay không.
+**Rule of thumb:** before retrying, determine **whether the operation is read-only or a write**, whether it could have executed already, whether its outcome can be observed/reconciled, and whether downstream honors idempotency keys.
 
-### 9.1. Backoff, jitter và Retry-After
+### 9.1. Backoff, Jitter, and `Retry-After`
 
-Retry ngay lập tức trên hàng nghìn request có thể tạo **retry storm**. Một chính sách tốt thường có:
+Immediate retries across thousands of requests cause **retry storms**. A sound policy includes:
 
-- Số lần thử tối đa và deadline tổng.
-- Exponential backoff với jitter để tránh đồng bộ thành từng đợt.
-- Tôn trọng `Retry-After` khi provider/API trả về và nó phù hợp với deadline.
-- Giới hạn số kết nối/request đồng thời; không để retry vượt quota.
-- Phân loại exception; tránh retry lỗi xác thực, dữ liệu sai hoặc lỗi không rõ kết quả.
-- Một cơ chế circuit breaker/bulkhead cho dependency không ổn định.
+- Maximum attempt count and an overall deadline.
+- Exponential backoff with jitter to avoid synchronized waves.
+- Honoring `Retry-After` headers when compatible with the overall deadline.
+- Bounding concurrent connections/requests; never letting retries blow past quotas.
+- Exception classification; never retrying auth failures, bad inputs, or indeterminate outcomes blindly.
+- Circuit breakers/bulkheads for unstable dependencies.
 
-Không dùng “retry tối đa 10 lần” mặc định cho một lời gọi model có giá hoặc tool có tác dụng phụ. Số lần phải dựa trên rủi ro, SLO và quan sát thực tế.
+Never slap a default "retry up to 10 times" onto costly model calls or side-effecting tools. Base retry counts on risk, SLOs, and real telemetry.
 
-### 9.2. Reactor Retry: ví dụ an toàn cho thao tác đọc
+### 9.2. Reactor Retry: Safe Example for Read Operations
 
 ```java
 import java.time.Duration;
@@ -547,7 +547,7 @@ import reactor.util.retry.Retry;
 
 Mono<List<Message>> readHistory = Mono.fromCallable(
         () -> chatMemory.get(conversationId))
-    .subscribeOn(Schedulers.boundedElastic()) // nếu repository blocking
+    .subscribeOn(Schedulers.boundedElastic()) // if repository is blocking
     .retryWhen(
         Retry.backoff(2, Duration.ofMillis(200))
             .maxBackoff(Duration.ofSeconds(2))
@@ -556,14 +556,14 @@ Mono<List<Message>> readHistory = Mono.fromCallable(
     );
 ```
 
-`isTransientReadFailure` là phương thức **ứng dụng tự viết** để nhận diện lỗi đọc tạm thời phù hợp. Code này minh họa retry của một thao tác đọc, không phải gợi ý tự đọc history thủ công nếu `MessageChatMemoryAdvisor` đã tự quản lý memory trong cùng lượt.
+`isTransientReadFailure` is an **application-written method** matching appropriate transient read exceptions. This snippet illustrates retrying a read operation—not recommending manual history reads when `MessageChatMemoryAdvisor` already manages memory in the same turn.
 
-Trong hệ thống thực, việc đặt timeout/deadline và retry cũng phải phù hợp với HTTP thread, Scheduler, pool kết nối và giới hạn của backend. Đọc lại không nên tạo side effect; nếu nó có cập nhật trạng thái truy cập thì cần đánh giá riêng.
+In production, timeouts/deadlines and retries must align with HTTP threads, schedulers, connection pools, and backend limits. Reads should cause no side effects; if a read updates access timestamps, evaluate that separately.
 
-### 9.3. Mẫu retry nguy hiểm cho lời gọi có side effect
+### 9.3. Dangerous Retry Pattern for Calls with Side Effects
 
 ```java
-// CẦN TRÁNH: resubscribe toàn bộ pipeline có thể gọi model lại.
+// AVOID: resubscribing the entire pipeline can re-invoke the model.
 Flux<String> risky = advisedClient.prompt()
     .user(question)
     .advisors(a -> a.param(
@@ -573,24 +573,24 @@ Flux<String> risky = advisedClient.prompt()
     .retryWhen(Retry.backoff(3, Duration.ofMillis(300)));
 ```
 
-Nếu upstream đã gửi chunk hoặc đã gọi tool/ghi history, resubscribe có thể tái chạy side effects. Hãy retry **bước cụ thể đã chứng minh an toàn**, thay vì toàn bộ pipeline bất chấp trạng thái lượt.
+If upstream already emitted chunks, invoked tools, or wrote history, resubscribing replays side effects. Retry only **specific steps proven safe**, never the entire pipeline regardless of turn state.
 
-## 10. Timeout: cần nhiều giới hạn thời gian khác nhau
+## 10. Timeouts: Multiple Distinct Time Bounds Are Needed
 
-Một ứng dụng chat thường có:
+A chat application typically involves:
 
-| Timeout/deadline | Mục đích | Rủi ro khi hiểu sai |
+| Timeout / Deadline | Purpose | Risk If Misunderstood |
 | --- | --- | --- |
-| Client HTTP timeout | Không khiến người dùng chờ vô hạn | Backend có thể tiếp tục xử lý |
-| Proxy/load balancer idle timeout | Ngắt kết nối không có dữ liệu | Model vẫn có thể đang chạy |
-| Admission/queue deadline | Không chờ slot quá lâu | Request có thể đã được nhận nhưng chưa dispatch |
-| Model/provider connect timeout | Giới hạn thiết lập kết nối | Không suy từ lỗi network rằng provider chưa nhận body |
-| Time-to-first-token deadline | Hạn thời gian đợi chunk đầu | Không phải thời hạn tổng của cả stream |
-| Stream idle timeout | Phát hiện không có tín hiệu giữa các chunk | Stream vẫn có thể chạy rất lâu nếu cứ có chunk |
-| Total turn deadline | Giới hạn tài nguyên cho một lượt logic | Deadline có thể kết thúc trước khi side effect được xác nhận |
-| Repository operation timeout | Giới hạn I/O lưu/đọc | Timeout ghi không chứng minh dữ liệu chưa commit |
+| Client HTTP timeout | Prevents endless browser waits | Backend may keep running |
+| Proxy / load balancer idle timeout | Closes silent connections | Model may still be generating |
+| Admission / queue deadline | Caps time spent waiting for a slot | Request may be accepted yet undispatched |
+| Model / provider connect timeout | Caps TCP/TLS setup | Network errors do not guarantee body wasn't received |
+| Time-to-first-token deadline | Caps wait for initial chunk | Not the total duration of the whole stream |
+| Stream idle timeout | Detects stalls between chunks | Stream can still run very long if chunks trickle |
+| Total turn deadline | Caps total resource spend per turn | Deadline may expire before side effects are confirmed |
+| Repository operation timeout | Caps storage read/write I/O | Write timeout does not prove data failed to commit |
 
-### 10.1. timeout() trong Flux không nhất thiết là deadline tổng
+### 10.1. `timeout()` on a `Flux` Is Not Necessarily a Total Deadline
 
 ```java
 Flux<String> content = chatClient.prompt()
@@ -600,156 +600,156 @@ Flux<String> content = chatClient.prompt()
     .timeout(Duration.ofSeconds(30));
 ```
 
-Với `Flux.timeout(Duration)`, một stream phát chunk đều trong mỗi khoảng dưới 30 giây có thể **tiếp tục lâu hơn 30 giây**; operator này thường đặt deadline giữa các tín hiệu. Muốn giới hạn **tổng thời gian** từ lúc subscribe, cần một nguồn deadline/cancellation riêng hoặc điều phối ở tầng request.
+With `Flux.timeout(Duration)`, a stream emitting chunks every 29 seconds can **run far longer than 30 seconds**; this operator typically bounds the gap between signals. To enforce a **total wall-clock deadline** from subscription, apply an explicit overall deadline/cancellation source or request-level coordinator.
 
-Khi timeout/hủy, không tự đánh dấu `FAILED_BEFORE_DISPATCH` nếu đã gửi yêu cầu model/tool. Hãy chuyển trạng thái phù hợp với mức độ chắc chắn của bằng chứng.
+On timeout or cancellation, never mark `FAILED_BEFORE_DISPATCH` once the request left for the model/tools. Transition to a state matching the certainty of your evidence.
 
-### 10.2. Deadline không phải quyền được lặp vô hạn
+### 10.2. A Deadline Is Not a License to Retry Infinitely
 
-Một retry chỉ được phép nếu:
+A retry is permissible only when:
 
-1. Còn thời gian trong deadline.
-2. Chưa vượt retry budget và rate quota.
-3. Trạng thái lượt cho phép.
-4. Side effects của bước định retry an toàn/idempotent hoặc có cơ chế đối soát.
+1. Time remains within the overall deadline.
+2. Retry budgets and rate quotas are not exhausted.
+3. The turn's state permits retrying.
+4. Side effects of the retried step are safe/idempotent or reconciled.
 
-Ví dụ client đợi 10 giây, backend có deadline nghiệp vụ 45 giây. Client hết hạn không khiến backend tự động ngừng mọi hoạt động. Nếu client gửi lại sau 10 giây, backend phải nhận ra **cùng `turnId`** thay vì khởi tạo một lượt mới.
+For instance, a client waits 10 seconds while the backend enforces a 45-second business deadline. The client timing out does not automatically stop backend work. If the client resends after 10 seconds, the backend must recognize the **same `turnId`** instead of starting a new turn.
 
-## 11. Streaming: hiển thị từng chunk không đồng nghĩa đã commit
+## 11. Streaming: Displaying Chunks Does Not Mean Committed
 
-Trong `ChatClient.stream().content()`, client có thể đã thấy một phần assistant response khi kết nối bị ngắt. Tại thời điểm đó:
+With `ChatClient.stream().content()`, the client may already see part of the assistant response when the connection drops. At that moment:
 
-- Model có thể vẫn tiếp tục xử lý phía provider.
-- Một số tool có thể đã được gọi.
-- Memory Advisor có thể chưa lưu assistant hoặc đã lưu theo implementation.
-- Nếu backend retry từ đầu, các chunk đã hiển thị có thể xuất hiện **lần nữa**.
+- The model may still be running at the provider.
+- Tools may already have executed.
+- The Memory Advisor may not have saved the assistant message yet—or may have saved it depending on implementation.
+- If the backend retries from scratch, already-shown chunks may appear **a second time**.
 
 ```mermaid
 sequenceDiagram
-    participant UI as Trình duyệt
-    participant API as Backend SSE
+    participant UI as Browser
+    participant API as SSE Backend
     participant AI as Model/Tool
     participant Memory as Memory Repository
 
-    UI->>API: turnId=t-42, mở stream
-    API->>AI: Gọi model
+    UI->>API: turnId=t-42, open stream
+    API->>AI: Call model
     AI-->>API: chunk 1
-    API-->>UI: event token, seq=1
+    API-->>UI: token event, seq=1
     AI-->>API: chunk 2
-    API-->>UI: event token, seq=2
-    UI-xAPI: Mất kết nối
-    Note over API,AI: Không chắc upstream đã dừng ngay
-    AI-->>API: Có thể sinh tiếp hoặc kết thúc
-    API->>Memory: Có thể ghi tùy chính sách/Advisor
-    UI->>API: Retry cùng turnId
-    API-->>UI: Trạng thái hoặc replay các chunk đã lưu
+    API-->>UI: token event, seq=2
+    UI-xAPI: Connection lost
+    Note over API,AI: Unclear if upstream stopped immediately
+    AI-->>API: May keep generating or finish
+    API->>Memory: May write per policy/Advisor
+    UI->>API: Retry with same turnId
+    API-->>UI: Status or replay stored chunks
 ```
 
-### 11.1. Ba chính sách khi client ngắt
+### 11.1. Three Policies When the Client Disconnects
 
-| Chính sách | Cách vận hành | Điều phải bảo đảm |
+| Policy | How It Works | What Must Be Guaranteed |
 | --- | --- | --- |
-| **Hủy và không lưu partial như hoàn chỉnh** | Dừng downstream nếu có thể, đánh dấu `CANCELLED/INDETERMINATE` | Không ghi câu trả lời dở là assistant response hoàn chỉnh |
-| **Tiếp tục backend, cho client kiểm tra trạng thái** | Model vẫn chạy có kiểm soát, commit xong mới trả kết quả | Có ledger bền và deadline/resource quota |
-| **Resume/replay** | Lưu chunk theo `turnId + sequence` và phát phần thiếu | Có event log/chunk store, quyền truy cập, chống replay chồng lặp |
+| **Cancel and never save partial as complete** | Stop downstream if possible; mark `CANCELLED/INDETERMINATE` | Never store truncated text as a complete assistant response |
+| **Continue in backend; let client poll status** | Model finishes under control; client gets result post-commit | Durable ledger and deadline/resource quotas |
+| **Resume / replay** | Persist chunks by `turnId + sequence` and stream missing tail | Durable event/chunk store, access checks, anti-duplicate replay |
 
-Không phải provider nào cũng hỗ trợ tiếp tục sinh token chính xác từ chỗ ngắt. **Resume SSE** là bài toán giao thức/chunk log của ứng dụng, không phải cứ `retryWhen` là được.
+Not every provider supports resuming token generation from the exact cut point. **SSE resume** is an application protocol and chunk-log problem—not something `retryWhen` solves.
 
-### 11.2. Token/chunk trùng sau reconnect
+### 11.2. Duplicate Tokens/Chunks After Reconnect
 
-Một client hỗ trợ replay nên giữ:
+A replay-capable client should track:
 
 ```text
 turnId: t-42
 lastReceivedSequence: 12
 
 Reconnect -> GET /turns/t-42/events?after=12
-Server chỉ trả event sequence > 12 từ event log hợp lệ.
+Server returns only events with sequence > 12 from a valid event log.
 ```
 
-Không dùng text chunk làm ID (hai chunk có thể cùng nội dung). Nếu không có event log bền và quyền phù hợp, hãy thể hiện rõ “stream đã ngắt, không thể nối lại chính xác” thay vì tự phát lại cùng lượt như thể không có sự cố.
+Never use chunk text as an ID (two chunks can contain identical characters). Without a durable chunk log and proper authorization, clearly inform the user "stream interrupted; exact resume unavailable" rather than replaying the turn as if nothing happened.
 
-### 11.3. Memory có lưu partial không?
+### 11.3. Does Memory Save Partial Output?
 
-Tùy Advisor/version, memory có thể được cập nhật khi stream hoàn tất, khi nhận finish reason hoặc theo cơ chế tổng hợp response riêng. Do đó phải kiểm thử **complete/error/cancel** bằng fake model rồi đọc lại `ChatMemory.get(id)`. Không suy từ số token đã thấy trên màn hình.
+Depending on Advisor and version, memory may update when the stream completes, upon receiving a finish reason, or via dedicated response aggregation. Always test **complete/error/cancel** using a fake model and read back `ChatMemory.get(id)`. Never infer persistence from tokens visible on screen.
 
-Nếu ứng dụng yêu cầu lưu trạng thái `PARTIAL` riêng, nên đặt nó trong turn ledger/transcript nghiệp vụ, không biến mọi partial thành một `AssistantMessage` hoàn chỉnh mà không có metadata phù hợp.
+If the application must record `PARTIAL` state, store it in the business turn ledger/transcript rather than turning incomplete text into a complete `AssistantMessage` without metadata.
 
-## 12. Nhiều lượt cùng conversation: retry không phải lỗi duy nhất
+## 12. Multiple Turns on the Same Conversation: Retries Are Not the Only Bug
 
-Hai request **khác `turnId` nhưng cùng `conversationId`** cũng có thể gây mất ngữ cảnh:
+Two requests with **different `turnId`s on the same `conversationId`** can also drop context:
 
 ```text
-T1 gửi U2, đọc history [U1,A1].
-T2 gửi U3, cũng đọc history [U1,A1].
-T2 xong trước và lưu [U1,A1,U3,A3].
-T1 xong sau và ghi [U1,A1,U2,A2].
+T1 sends U2, reads history [U1,A1].
+T2 sends U3, also reads history [U1,A1].
+T2 finishes first and saves [U1,A1,U3,A3].
+T1 finishes later and writes [U1,A1,U2,A2].
 
-=> U3/A3 có thể bị mất khỏi snapshot cuối.
+=> U3/A3 can be lost from the final snapshot.
 ```
 
-Đây là lost update, không phải “client gửi lại”. Một idempotency key cho mỗi turn **không tự giải quyết** sự cạnh tranh giữa hai turn khác nhau.
+This is a lost update, not a "client retry." A per-turn idempotency key **does not resolve** contention between two distinct turns.
 
-### 12.1. Cơ chế xử lý
+### 12.1. Mitigations
 
-- **Một lượt in-flight per conversation:** từ chối hoặc xếp hàng lượt mới trong khi lượt trước đang chạy.
-- **Gate xuyên nhiều instance:** nếu service scale ngang, khóa cục bộ JVM không đủ.
-- **Version/fence:** ngăn worker cũ ghi sau khi quyền xử lý đã chuyển cho worker khác.
-- **Read-after-write/ordered commit:** yêu cầu lượt tiếp theo dùng history đã được xác nhận từ lượt trước.
-- **Bounded queue:** không giữ vô hạn các lượt xếp hàng, có deadline và hủy phù hợp.
+- **One in-flight turn per conversation:** reject or queue incoming turns while the prior turn runs.
+- **Multi-instance gate:** local JVM locks do not suffice when scaling horizontally.
+- **Version / fencing:** block a stale worker from writing after ownership moved to another worker.
+- **Read-after-write / ordered commit:** require the next turn to read history confirmed by the prior turn.
+- **Bounded queue:** cap queued turns with appropriate deadlines and cancellation.
 
-Không giữ một transaction database mở trong suốt lời gọi model nhiều chục giây để giải quyết tất cả: vừa chiếm connection, vừa tăng nguy cơ lock contention. Tầng điều phối nghiệp vụ có thể cấp quyền xử lý một lượt rồi commit snapshot với version phù hợp.
+Never hold a database transaction open across a multi-second model call just to solve everything: it exhausts connections and causes lock contention. The coordination layer can grant single-turn ownership and commit snapshots with version checks.
 
-### 12.2. Khi conversation đã bị xóa
+### 12.2. When the Conversation Has Been Deleted
 
-Một race nguy hiểm:
+A dangerous race:
 
 ```text
-T1 đã bắt đầu gọi ChatClient.
-T2 yêu cầu xóa C1, chuyển sang DELETING.
-T2 chatMemory.clear(C1) thành công.
-T1 model trả lời và Advisor ghi memory C1 lần nữa.
+T1 starts calling ChatClient.
+T2 requests deleting C1, transitions to DELETING.
+T2 runs chatMemory.clear(C1) successfully.
+T1 model replies and Advisor writes C1 memory again.
 ```
 
-Kết quả C1 xuất hiện lại. Để ngăn điều đó, cần chặn ghi khi `DELETING/DELETED`, drain/cancel các lượt in-flight hoặc phối hợp một cơ chế commit có kiểm tra trạng thái. Không chỉ chặn request mới ở controller rồi cho request cũ tiếp tục ghi vô điều kiện.
+C1 reappears. To prevent this, block writes when `DELETING`/`DELETED`, drain/cancel in-flight turns, or enforce state checks inside the commit path. Blocking only new requests at the controller while allowing old in-flight requests to write unconditionally is insufficient.
 
-## 13. Khi cần bảo đảm mạnh hơn: tách state nghiệp vụ và context AI
+## 13. When Stronger Guarantees Are Needed: Separate Business State from AI Context
 
-Với một ứng dụng chỉ cần trợ lý học tập đơn giản, idempotent API và gate per conversation có thể đủ để giảm phần lớn duplicate. Nhưng nếu lời gọi chat còn tạo ticket, email, transaction hoặc ký ức lâu dài trong `VectorStore`, nên tách các lớp trách nhiệm rõ hơn.
+For a simple learning assistant, an idempotent API and per-conversation gate may eliminate most duplicates. However, if chat turns also create tickets, send emails, trigger transactions, or persist long-term facts in `VectorStore`, separate responsibilities more cleanly.
 
-### 13.1. Kiến trúc tham khảo
+### 13.1. Reference Architecture
 
 ```mermaid
 flowchart TD
-    HTTP["HTTP / SSE: conversationId + turnId"] --> ACL["Xác thực owner + ACTIVE"]
+    HTTP["HTTP / SSE: conversationId + turnId"] --> ACL["Verify owner + ACTIVE"]
     ACL --> CLAIM["TurnLedger: atomic claim / fingerprint"]
-    CLAIM -->|COMPLETED| CACHE["Trả lại kết quả đã lưu"]
-    CLAIM -->|RUNNING/UNKNOWN| STATUS["Trả trạng thái, không gọi model mới"]
+    CLAIM -->|COMPLETED| CACHE["Return stored result"]
+    CLAIM -->|RUNNING/UNKNOWN| STATUS["Return status; do not re-call model"]
     CLAIM -->|STARTED| GATE["ConversationGate / quota"]
     GATE --> AI["ChatClient + Memory/Tool Advisors"]
-    AI --> RESULT["Staged result và side-effect outcomes"]
-    RESULT --> COMMIT["Commit theo policy + update ledger"]
-    COMMIT --> OUTBOX["Outbox/event để đồng bộ nguồn khác"]
+    AI --> RESULT["Staged result and side-effect outcomes"]
+    RESULT --> COMMIT["Commit per policy + update ledger"]
+    COMMIT --> OUTBOX["Outbox/event to sync other stores"]
     OUTBOX --> M[("ChatMemory / transcript")]
-    OUTBOX --> V[("VectorStore / các hệ thống ngoài")]
+    OUTBOX --> V[("VectorStore / external systems")]
     COMMIT --> CACHE
 ```
 
-Sơ đồ thể hiện **mục tiêu tách trách nhiệm**, không khẳng định mọi triển khai `MessageChatMemoryAdvisor` tự hỗ trợ staged commit. Nếu Advisor đã tự động ghi memory trước khi code application nhận response, bạn phải tính đường ghi đó vào thiết kế commit hoặc chọn một cách điều phối khác.
+This diagram shows a **target separation of concerns**, not a claim that every `MessageChatMemoryAdvisor` implementation supports staged commits natively. If the Advisor already writes memory automatically before application code receives the response, account for that write path in your commit design or pick another orchestration model.
 
-### 13.2. Ba mức cam kết nhất quán
+### 13.2. Three Levels of Consistency Guarantees
 
-| Mức | Bảo đảm thực tế | Ví dụ hướng triển khai |
+| Level | Practical Guarantee | Implementation Pattern |
 | --- | --- | --- |
-| **At-most-one active attempt** | Một worker xử lý một key tại một thời điểm | Unique claim, lease/fence, gate |
-| **Idempotent result API** | Retry sau hoàn thành nhận cùng kết quả | Lưu response theo turn và trả cached result |
-| **Bản ghi/side effect nhất quán** | Không mất/nhân đôi event theo contract từng kho | Transaction trong cùng DB, outbox, unique event ID, reconciler, idempotent consumer |
+| **At-most-one active attempt** | One worker processes a key at a time | Unique claim, lease/fence, gate |
+| **Idempotent result API** | Post-completion retries get identical output | Persist turn response and serve cached result |
+| **Consistent records / side effects** | No lost or duplicated events per store contract | Same-DB transactions, outbox, unique event IDs, reconciler, idempotent consumers |
 
-Một hệ thống vẫn có thể gọi provider hai lần do network/worker crash dù đảm bảo kết quả cuối cho người dùng xuất hiện một lần. Do đó **“exactly-once user-visible commit” khác “exactly-once model invocation”**. Nhà cung cấp model phải có contract idempotency riêng nếu muốn kiểm soát mạnh hơn số invocation của provider.
+A system may still call the provider twice after a network/worker crash while ensuring the user sees a single committed turn. Thus **"exactly-once user-visible commit" differs from "exactly-once model invocation."** The model provider must expose its own idempotency contract if you need tighter control over provider-side invocations.
 
-### 13.3. Transactional outbox giúp gì?
+### 13.3. How Does a Transactional Outbox Help?
 
-Nếu turn ledger và một event/outbox cùng nằm trong **một database có transaction**, có thể commit cả hai nguyên tử:
+If the turn ledger and an event/outbox live in the **same transactional database**, both commit atomically:
 
 ```text
 BEGIN TRANSACTION
@@ -757,262 +757,262 @@ BEGIN TRANSACTION
   INSERT INTO outbox_event(event_id, turn_id, type, payload_ref)
 COMMIT
 
-Worker sau đó:
-  đọc outbox
-  cập nhật transcript/vector/notification
-  đánh dấu event đã xử lý
+Worker afterward:
+  reads outbox
+  updates transcript/vector/notification
+  marks event processed
 ```
 
-Consumer có thể nhận event lặp; vì vậy nó cần unique event ID và cách xử lý idempotent. Outbox giúp tránh “ledger đã hoàn thành nhưng event gửi sang hệ ngoài bị mất”, **không biến giao dịch DB thành transaction với ChatModel hoặc Vector Store**.
+Consumers may receive duplicate events, so they still require unique event IDs and idempotent handling. An outbox prevents "ledger completed yet external sync event lost," **without turning a DB transaction into a distributed transaction with `ChatModel` or `VectorStore`**.
 
-### 13.4. Khi memory ghi tự động không phù hợp
+### 13.4. When Automatic Advisor Writes Do Not Fit
 
-Nếu nghiệp vụ yêu cầu user/assistant event phải commit cùng turn ledger trong **một transaction**, bạn có thể cần:
+If business rules demand that user/assistant events commit alongside the turn ledger in **one transaction**, you may need to:
 
-- Dùng `ChatClient` không có memory Advisor ghi tự động cho luồng quan trọng, rồi ghi transcript/memory qua một bộ điều phối có contract rõ.
-- Tạo repository/Advisor tùy biến hỗ trợ version, fencing và chính sách commit phù hợp.
-- Tách memory dùng để tạo prompt khỏi event log nghiệp vụ có khóa `turnId`.
+- Use `ChatClient` without auto-writing memory Advisors on critical flows, persisting transcripts/memory via an explicit coordinator.
+- Build a custom repository/Advisor supporting versions, fencing, and your commit policy.
+- Separate working prompt memory from the `turnId`-keyed business event log.
 
-Không trộn cơ chế tự ghi của Advisor với một đường `chatMemory.add(...)` khác cho cùng lượt mà không có phép kiểm tra để tránh duplicate.
+Never mix an Advisor's automatic writes with a separate `chatMemory.add(...)` path for the same turn without checks to prevent duplicates.
 
-## 14. Đối soát trạng thái không xác định sau timeout
+## 14. Reconciling Indeterminate States After Timeouts
 
-Không thể chỉ giữ lượt `INDETERMINATE` mãi mãi. Cần một reconciliation workflow có thể quan sát và có deadline riêng.
+A turn cannot stay `INDETERMINATE` forever. You need an observable reconciliation workflow with its own deadline.
 
-### 14.1. Các bước đối soát
+### 14.1. Reconciliation Steps
 
-1. Đọc turn ledger theo `turnId`: owner, trạng thái, fence, request fingerprint và thời điểm cuối.
-2. Kiểm tra worker/lease có còn hoạt động, có một lượt model/tool in-flight không.
-3. Đối chiếu kết quả đã lưu (nếu có), event/outbox và message/provenance theo lượt.
-4. Kiểm tra trạng thái của các tool có tác dụng phụ bằng idempotency key riêng.
-5. Chỉ khi có bằng chứng đã commit đầy đủ mới chuyển thành `COMPLETED`.
-6. Nếu chứng minh chưa thực hiện và an toàn, cho phép thử lại dưới claim/fence mới.
-7. Nếu không thể xác định, giữ trạng thái giải quyết theo chính sách và cung cấp thông báo rõ cho người dùng; không tự tạo lượt mới trùng.
+1. Read the turn ledger by `turnId`: owner, status, fence, request fingerprint, and last timestamp.
+2. Check whether the worker/lease is still alive or a model/tool call is in flight.
+3. Inspect stored outputs (if any), outbox events, and messages/provenance for that turn.
+4. Query external side-effecting tools by their dedicated idempotency keys.
+5. Transition to `COMPLETED` only when full commit evidence exists.
+6. If proven unexecuted and safe, permit retry under a fresh claim/fence.
+7. If still undeterminable, apply policy-defined resolution and inform the user clearly—never spawn a duplicate turn.
 
-**Cảnh báo:** `ChatMemoryRepository` mặc định có thể chỉ lưu role/text mà **không có `turnId` ổn định cho từng message**, nên đối soát “message này thuộc lượt nào” có thể không chắc chắn. Muốn đối soát đáng tin cậy, cần ID/provenance ở kho transcript/event hoặc repository tùy biến, không suy từ hai chuỗi text giống nhau.
+**Warning:** default `ChatMemoryRepository` implementations may store only role/text **without a stable per-message `turnId`**, making it ambiguous which turn wrote a message. Reliable reconciliation requires IDs/provenance in a transcript/event store or custom repository—never guess from matching strings.
 
-### 14.2. Vì sao không thể chỉ tìm câu trả lời giống nhau?
+### 14.2. Why Can't You Just Match Similar Answers?
 
-Model không xác định tuyệt đối: hai lời gọi cùng prompt có thể trả hai câu khác nhau. Đồng thời một câu trả lời ngắn giống nhau (“Đồng ý”) có thể hợp lệ cho nhiều lượt. Vì vậy, **ngữ nghĩa giống nhau không phải định danh duy nhất**.
+Models are non-deterministic: two calls with the same prompt can return different phrasing. Conversely, short answers ("Agreed") can legitimately recur across turns. Therefore, **similar text is not a unique identifier**.
 
-Để đối soát cần dùng correlation key đáng tin như `turnId`, `eventId`, `modelAttemptId` và version của snapshot, chứ không chỉ so sánh `Message.getText()`.
+Reconcile using reliable correlation keys like `turnId`, `eventId`, `modelAttemptId`, and snapshot versions—not by comparing `Message.getText()`.
 
-## 15. Vector Store và tool: mỗi kho có chính sách chống lặp riêng
+## 15. Vector Store and Tools: Each Store Needs Its Own Deduplication Policy
 
-### 15.1. Với VectorStoreChatMemoryAdvisor
+### 15.1. With `VectorStoreChatMemoryAdvisor`
 
-Một Advisor lưu ký ức ngữ nghĩa vào `VectorStore` có thể tạo document/embedding mới sau mỗi lần xử lý. Nếu retry chạy lại toàn bộ lượt, store có thể chứa hai bản gần giống, tăng kích thước index và khiến cùng ký ức xuất hiện nhiều lần khi truy xuất.
+An Advisor persisting semantic memories into `VectorStore` may create a new document/embedding on every run. If a retry replays the turn, the store can hold two near-duplicate records, bloating the index and repeating the same memory on retrieval.
 
-Biện pháp:
+Safeguards:
 
-- Gắn `conversationId` và quyền owner/tenant được backend xác nhận.
-- Có `turnId`/source ID riêng cho document nếu hệ thống yêu cầu idempotency.
-- Dùng deterministic document ID/upsert hoặc bảng ánh xạ ID có unique constraint **khi backend hỗ trợ**, và kiểm tra hành vi thực tế của adapter.
-- Không dựa vào filter similarity hoặc `topK` để tự nhận diện bản ghi trùng nghiệp vụ.
-- Khi xóa conversation, xử lý cả vector documents, không chỉ `ChatMemory.clear(id)`.
+- Attach `conversationId` and backend-verified owner/tenant metadata.
+- Attach a `turnId`/source ID per document if idempotency is required.
+- Use deterministic document IDs / upserts or a uniquely constrained ID-mapping table **when supported by the backend**, verifying actual adapter behavior.
+- Never rely on similarity filters or `topK` to deduplicate business records.
+- On conversation deletion, delete vector documents too—not just `ChatMemory.clear(id)`.
 
-`VectorStoreChatMemoryAdvisor` không nhất thiết dùng `ChatMemoryRepository` làm backend. Vì vậy, sửa duplicate trong repository không tự xóa duplicate đã vào vector index.
+`VectorStoreChatMemoryAdvisor` does not necessarily share a backend with `ChatMemoryRepository`. Fixing duplicates in the repository does not remove duplicates already indexed into vectors.
 
-### 15.2. Với tool gây tác dụng phụ
+### 15.2. With Side-Effecting Tools
 
-Ví dụ một tool gọi dịch vụ gửi email:
+Suppose a tool calls an email service:
 
 ```text
 turnId = t-42
 toolActionId = "send-email:t-42:notification-1"
 
-Lần gọi thứ nhất timeout sau khi email đã được gửi.
-Lần gọi lại cùng toolActionId:
-  backend email cần trả kết quả đã có hoặc đối soát,
-  KHÔNG gửi email lần thứ hai.
+First call times out after the email was actually sent.
+Retry with the same toolActionId:
+  email backend returns prior result or reconciles,
+  NEVER sends the email a second time.
 ```
 
-Một idempotency key ở HTTP ingress chỉ ngăn trùng nếu **chính lần xử lý ấy** không bị chạy lại. Tool cũng cần idempotency riêng vì một Advisor có thể retry model/tool bên trong hoặc một worker bị crash sau khi tool chạy.
+An HTTP-ingress idempotency key only prevents duplicates if **that turn execution itself** never reruns. Tools also need their own idempotency because an Advisor may retry model/tool rounds internally or a worker may crash right after the tool executes.
 
-Nếu dịch vụ đích không hỗ trợ idempotent operation, có thể cần cơ chế outbox, trạng thái yêu cầu hoặc quy trình xác nhận thủ công trước khi hành động có rủi ro. Không thể bảo đảm exactly-once một cách tuyệt đối chỉ bằng retry/backoff.
+If the target service lacks idempotency support, use an outbox, request-state tracking, or manual confirmation before risky actions. Retry/backoff alone never guarantees exactly-once execution.
 
-## 16. Quyền riêng tư, retention và chi phí
+## 16. Privacy, Retention, and Cost
 
-### 16.1. Quyền sở hữu conversation trước khi retry
+### 16.1. Verify Conversation Ownership Before Retrying
 
-Một retry có thể tới sau khi:
+A retry may arrive after:
 
-- Session đã đăng xuất.
-- Người dùng đã bị thu hồi quyền.
-- Conversation hết hạn retention.
-- Hội thoại đã chuyển sang `DELETING`.
+- The user logged out.
+- User permissions were revoked.
+- The conversation expired under retention rules.
+- The conversation moved to `DELETING`.
 
-Backend phải **kiểm tra quyền/trạng thái ở mỗi request mới**, kể cả request có idempotency key hợp lệ. Không cho phép một lượt cũ mở lại quyền truy cập data đã hết hạn hoặc đã bị xóa.
+The backend must **re-check permissions and state on every incoming request**, even with a valid idempotency key. Never allow an old turn retry to reopen access to expired or deleted data.
 
-Nếu trả cached response của `COMPLETED`, việc trả lại vẫn là **đọc dữ liệu**: cần phân quyền phù hợp. Cached answer có thể chứa dữ liệu nhạy cảm nên phải áp dụng retention và xóa theo conversation, không lưu vô hạn trong ledger.
+Serving a cached `COMPLETED` response is still a **data read**: enforce authorization. Cached answers may hold sensitive information, so apply conversation-aligned retention and deletion rather than storing them forever in the ledger.
 
-### 16.2. Chi phí do retry
+### 16.2. Costs Driven by Retries
 
-| Loại chi phí | Tăng khi retry làm gì? |
+| Cost Dimension | How Retries Increase It |
 | --- | --- |
-| Model input/output | Gọi lại provider, sinh token mới |
-| Embedding/vector query | Tính embedding và tìm kiếm lại |
-| Vector write/index | Lưu lại ký ức hoặc chunk trùng |
-| Database | Ghi/đọc snapshot message nhiều lần |
-| Tool/API ngoài | Lặp email, notification, request có phí |
-| Hạ tầng streaming | Giữ kết nối/queue/buffer lâu hơn |
-| Độ phức tạp vận hành | Reconciliation, retry workers và giám sát |
+| Model input/output | Re-invoking the provider generates new tokens |
+| Embeddings / vector queries | Re-computing embeddings and re-querying |
+| Vector writes / indexing | Storing duplicate memories or chunks |
+| Database | Repeatedly reading/writing message snapshots |
+| External tools / APIs | Duplicate emails, notifications, or paid calls |
+| Streaming infrastructure | Holding connections, queues, and buffers longer |
+| Operational complexity | Reconciliation jobs, retry workers, and monitoring |
 
-Một chính sách retry tốt nhằm tăng tỷ lệ thành công **mà không tăng tác dụng phụ và chi phí ngoài kiểm soát**. Đếm số lượt logic, số attempts và số model/tool invocations riêng biệt để không nhầm 100 request HTTP với 100 lượt người dùng.
+A good retry policy improves success rates **without runaway side effects and cost**. Count logical turns, execution attempts, and model/tool invocations separately so 100 HTTP requests are never confused with 100 user turns.
 
-### 16.3. TTL cho idempotency key
+### 16.3. Idempotency Key TTL
 
-Khóa idempotency không nhất thiết tồn tại vĩnh viễn, nhưng **không được xóa quá sớm** khi client vẫn còn khả năng retry hoặc tool còn kết quả chưa đối soát. Thời hạn lưu cần cân bằng:
+Idempotency keys need not live forever, yet **must not be purged prematurely** while clients might still retry or tools await reconciliation. Balance retention against:
 
-- Cửa sổ retry có thể xảy ra, kể cả client offline lâu.
-- Thời gian tối đa provider/tool và job reconciliation có thể chạy.
-- Retention của conversation và yêu cầu xóa dữ liệu.
-- Chi phí lưu ledger, cached response và log.
+- Possible retry windows, including prolonged offline clients.
+- Maximum duration for providers, tools, and reconciliation jobs.
+- Conversation retention and user deletion requests.
+- Storage cost for ledgers, cached responses, and logs.
 
-Nếu ledger đã hết hạn nhưng memory/tool còn tác dụng phụ, một request rất cũ có thể bị xử lý như lượt mới. Hãy định nghĩa chính sách cho key quá hạn và client retry muộn, thay vì chỉ để cache tự evict không có hợp đồng API.
+If the ledger expires while memory or tool effects persist, a very late retry could run as a brand-new turn. Define explicit behavior for expired keys and late retries rather than letting caches silently evict without an API contract.
 
-## 17. Quan sát sự cố mà không log dữ liệu nhạy cảm
+## 17. Observing Failures Without Logging Sensitive Data
 
-| Dấu hiệu | Metric/event nên ghi | Giúp phát hiện |
+| Signal | Metric / Event to Record | What It Helps Detect |
 | --- | --- | --- |
-| HTTP retry | Số request cùng `turnId` | Client gửi trùng |
-| Model re-invocation | Số `modelAttemptId` trên mỗi turn | Retry không an toàn |
-| Tool duplicate | Số lần dùng cùng `toolActionId` | Side effect trùng |
-| Claim conflict | `idempotency.conflicts` | Cùng key khác payload |
-| Unknown outcome | Số lượt `INDETERMINATE` và tuổi của chúng | Reconciliation backlog |
-| Memory mismatch | Số message theo ID/turn, role và version | Duplicate/lost update |
-| Streaming cancel | Tín hiệu `CANCEL` và trạng thái lượt | Partial/truncated response |
-| Provider 429/5xx | Mã lỗi, retry delay và tổng attempts | Rate limit/overload |
-| Conversation gate | Wait time, active per conversation | Tranh chấp cùng ID |
-| Chi phí | Token/embedding/tool calls theo nhóm quota | Retry storm |
+| HTTP retry | Requests sharing the same `turnId` | Client resubmissions |
+| Model re-invocation | `modelAttemptId` count per turn | Unsafe retries |
+| Tool duplicate | Reuse count per `toolActionId` | Duplicate side effects |
+| Claim conflict | `idempotency.conflicts` | Same key, altered payload |
+| Unknown outcome | `INDETERMINATE` turn count and age | Reconciliation backlog |
+| Memory mismatch | Message counts per ID/turn, role, and version | Duplicates / lost updates |
+| Streaming cancel | `CANCEL` signals and turn states | Partial / truncated replies |
+| Provider 429/5xx | Status codes, retry delays, total attempts | Rate limits / overload |
+| Conversation gate | Wait time, active count per conversation | Contention on same ID |
+| Cost | Tokens / embeddings / tool calls per quota group | Retry storms |
 
-Không log nguyên văn prompt, token bí mật, tool response hoặc memory text trong production. Nếu cần debug đúng nội dung, dùng synthetic fixtures, che thông tin nhạy cảm và giới hạn quyền/trữ lượng log. Với metric, tránh dùng `conversationId/turnId` thô làm nhãn có cardinality vô hạn; đưa correlation IDs vào trace/log đã kiểm soát thay vì metric tag không giới hạn.
+Never log verbatim prompts, secret tokens, tool responses, or memory text in production. Use synthetic fixtures for content debugging, redact sensitive fields, and restrict log access/retention. For metrics, avoid high-cardinality raw `conversationId`/`turnId` labels; keep correlation IDs in controlled traces/logs rather than unbounded metric tags.
 
-## 18. Ma trận fault-injection: phải thử lỗi tại đúng điểm
+## 18. Fault-Injection Matrix: Test Failures at the Exact Boundary
 
-| Kịch bản test | Cách mô phỏng | Kỳ vọng |
+| Test Scenario | How to Simulate | Expected Result |
 | --- | --- | --- |
-| Claim lần đầu | Hai request cùng key chạy đồng thời | Chỉ một `STARTED`, request còn lại `RUNNING` |
-| Cùng key, payload khác | Gửi lại với fingerprint khác | `CONFLICT`, không gọi model |
-| Retry sau hoàn thành | Mô phỏng mất HTTP response sau commit | Trả cùng cached result, số model calls không tăng |
-| Lỗi rõ trước dispatch | Fake provider chưa nhận request | Cho retry theo chính sách, không ghi trùng |
-| Timeout sau dispatch | Model xử lý nhưng client không có kết quả | `INDETERMINATE`, không gọi lại mù |
-| Repository save timeout **sau khi đã commit** | Store fake ghi xong rồi ném exception | Reconciliation nhận diện đã ghi; không append lại |
-| Repository save timeout **trước khi commit** | Store fake ném lỗi trước ghi | Không mất snapshot cũ; trạng thái phản ánh không chắc chắn phù hợp |
-| Hai lượt khác turnId cùng conversation | Điều khiển read/write xen kẽ | Có gate/version, không lost update |
-| Advisor + ghi tay cùng lượt | Thử `ChatMemory.add` ngoài Advisor | Test phát hiện duplicate trong memory |
-| `.messages(history)` + Advisor | Quan sát prompt cuối | Test phát hiện history lặp trong prompt |
-| Client hủy SSE | Hủy sau vài chunks | Trạng thái PARTIAL/CANCELLED đúng policy |
-| Retry toàn Flux | Cố tình dùng `retryWhen` không điều kiện | Test minh họa khả năng model/tool chạy lại |
-| Tool timeout sau side effect | Fake tool đã tạo sự kiện rồi timeout | Không tạo sự kiện thứ hai khi retry cùng action ID |
-| Vector memory retry | Hai lần ghi cùng source turn | Không nhân đôi khi có upsert/unique ID phù hợp |
-| Xóa conversation giữa lượt | Chuyển trạng thái `DELETING` khi model chạy | Không tái tạo history sau xóa |
-| Hai tenant dùng ID tương tự | User B thử ID của A | ACL từ chối trước retrieval; không rò memory |
-| Restart worker khi đang chạy | Crash sau model trước ledger commit | Chuyển đối soát, không coi key là mới |
+| Initial claim | Two requests with same key arrive concurrently | Only one gets `STARTED`; the other gets `RUNNING` |
+| Same key, different payload | Resend with altered fingerprint | `CONFLICT`; model not invoked |
+| Retry after completion | Simulate dropped HTTP response post-commit | Returns cached result; model call count unchanged |
+| Clear pre-dispatch failure | Fake provider never received request | Retries per policy; no duplicates written |
+| Post-dispatch timeout | Model executes yet client receives no result | `INDETERMINATE`; no blind retry |
+| Repository save timeout **after commit** | Fake store writes then throws exception | Reconciliation sees committed write; no re-append |
+| Repository save timeout **before commit** | Fake store throws before writing | Old snapshot intact; state reflects uncertainty cleanly |
+| Two distinct `turnId`s on same conversation | Interleave reads and writes | Gate/version prevents lost updates |
+| Advisor + manual write on same turn | Call `ChatMemory.add` alongside Advisor | Test catches duplicate messages in memory |
+| `.messages(history)` + Advisor | Inspect final prompt | Test catches duplicated history in prompt |
+| Client cancels SSE | Cancel after a few chunks | `PARTIAL`/`CANCELLED` state honors policy |
+| Retry entire Flux | Intentionally apply unconditional `retryWhen` | Test demonstrates risk of re-running model/tools |
+| Tool times out after side effect | Fake tool creates event then times out | Retry with same action ID creates no second event |
+| Vector memory retry | Two writes for same source turn | No duplication with proper upsert/unique ID |
+| Delete conversation mid-turn | Transition to `DELETING` while model runs | History is not resurrected after deletion |
+| Two tenants with similar IDs | User B tries A's ID | ACL blocks before retrieval; no memory leak |
+| Worker restarts mid-flight | Crash post-model before ledger commit | Moves to reconciliation; key not treated as new |
 
-### 18.1. Kiểm thử không phụ thuộc câu trả lời LLM thật
+### 18.1. Testing Without Depending on Real LLM Output
 
-Dùng fake `ChatModel` đếm số lần gọi và có thể trả cùng một câu xác định; dùng repository fake có **chế độ lỗi trước/sau commit**. Với API streaming, dùng `StepVerifier` để kiểm tra các tín hiệu complete/error/cancel, kết hợp đọc lại memory và ledger.
+Use a fake `ChatModel` that counts invocations and returns deterministic text, paired with a fake repository offering **pre-commit and post-commit failure modes**. For streaming APIs, use `StepVerifier` to check complete/error/cancel signals alongside memory and ledger readbacks.
 
-Không viết test chỉ assert rằng model “trả lời hợp lý”. Một câu trả lời đúng về mặt ngữ nghĩa vẫn có thể được sinh từ một prompt chứa history trùng hoặc từ lượt đã bị xử lý hai lần.
+Never write tests that merely assert the model "answered plausibly." A semantically reasonable answer can still come from a prompt containing duplicated history or a turn executed twice.
 
-### 18.2. Assert số lần model thực sự được gọi
+### 18.2. Asserting Actual Model Invocation Counts
 
 ```text
-GIVEN turnId=t-42 chưa tồn tại
-WHEN  hai request cùng key đến đồng thời
-THEN  chỉ một request được quyền dispatch model
-AND   request còn lại nhận RUNNING hoặc trạng thái tương đương
+GIVEN turnId=t-42 does not exist yet
+WHEN  two requests with the same key arrive concurrently
+THEN  only one request is allowed to dispatch the model
+AND   the other request receives RUNNING or equivalent status
 
-GIVEN turnId=t-42 đã COMPLETED và response có lưu
-WHEN  client retry cùng key, cùng fingerprint
-THEN  nhận kết quả cũ
-AND   modelInvocationCount(t-42) không tăng
-AND   số message của lượt t-42 không tăng
+GIVEN turnId=t-42 is already COMPLETED with saved response
+WHEN  client retries same key and fingerprint
+THEN  returns cached result
+AND   modelInvocationCount(t-42) does not increment
+AND   message count for turn t-42 does not increase
 ```
 
-Đây là đặc tả test hành vi, không phải source code JUnit biên dịch trực tiếp. Với một hệ thống thật, cần thêm test concurrent, unique constraint DB, retry qua process khác và kiểm tra các giới hạn của provider.
+This is a behavioral test specification, not directly compilable JUnit code. Real systems also need concurrency tests, DB unique-constraint verification, cross-process retries, and provider-limit tests.
 
-## 19. Năm bài thực hành
+## 19. Five Hands-On Exercises
 
-### Bài A — Tạo lại duplicate khi không có idempotency
+### Exercise A — Reproduce Duplicates Without Idempotency
 
-1. Cấu hình một `ChatClient` với `MessageChatMemoryAdvisor` và repository test.
-2. Gửi câu hỏi U1 với conversation C1 rồi giả lập client không nhận được HTTP response.
-3. Gửi lại cùng câu hỏi bằng một HTTP request mới **không có `turnId`**.
-4. Đọc history theo C1, đo số lần model được gọi và các message đã lưu.
-5. Thêm `turnId`/claim nguyên tử rồi chạy lại kịch bản.
+1. Configure a `ChatClient` with `MessageChatMemoryAdvisor` and a test repository.
+2. Send question U1 on conversation C1 and simulate the client missing the HTTP response.
+3. Resend the same question in a new HTTP request **without `turnId`**.
+4. Inspect C1 history, model call count, and stored messages.
+5. Add `turnId`/atomic claiming and rerun the scenario.
 
-**Tiêu chí đạt:** phân biệt được retry cùng lượt với hai lượt giống text, và chứng minh model không chạy lần hai khi lượt đã `COMPLETED`.
+**Pass criteria:** distinguishes a retry of the same turn from two identical-text turns, and proves the model does not run twice once `COMPLETED`.
 
-### Bài B — Mô phỏng timeout trước và sau commit
+### Exercise B — Simulate Pre-Commit and Post-Commit Timeouts
 
-1. Tạo fake storage có hai chế độ: ném lỗi **trước khi ghi** và **sau khi ghi thành công**.
-2. Dùng cùng `turnId` cho cả hai trường hợp, đọc turn ledger và memory sau lỗi.
-3. Thử retry mù bằng append để thấy khả năng nhân đôi.
-4. Thay bằng trạng thái `INDETERMINATE` và workflow đối soát.
-5. Xác minh không báo `COMPLETED` nếu chưa có bằng chứng về định nghĩa commit.
+1. Build a fake store with two failure modes: throw **before writing** and throw **after writing succeeds**.
+2. Reuse the same `turnId` in both cases; inspect the turn ledger and memory after failure.
+3. Try blindly retrying via append to observe duplication.
+4. Replace with `INDETERMINATE` status and a reconciliation workflow.
+5. Verify `COMPLETED` is never reported without proof matching your commit definition.
 
-**Tiêu chí đạt:** mô tả được vì sao một exception giống nhau có thể tương ứng hai trạng thái bền vững khác nhau.
+**Pass criteria:** explains how the exact same exception can correspond to two distinct durable states.
 
-### Bài C — Kiểm soát hai lượt đồng thời
+### Exercise C — Coordinate Two Concurrent Turns
 
-1. Tạo C1 có history `[U1,A1]`.
-2. Khởi chạy T2 và T3 đồng thời, mỗi lượt có turnId khác nhau.
-3. Điều khiển thứ tự để cả hai cùng đọc snapshot cũ; kiểm tra hậu quả lost update.
-4. Bổ sung per-conversation gate và kiểm thử T3 chỉ chạy sau T2 hoàn tất theo chính sách.
-5. Lặp với hai conversation C1/C2 để bảo đảm không khóa toàn bộ người dùng.
+1. Seed C1 with `[U1,A1]`.
+2. Launch T2 and T3 concurrently with distinct `turnId`s.
+3. Force both to read the old snapshot and inspect the lost update.
+4. Add a per-conversation gate and verify T3 runs only after T2 finishes per policy.
+5. Repeat with two conversations C1/C2 to confirm users do not block each other globally.
 
-**Tiêu chí đạt:** idempotency key bảo vệ cùng lượt, gate/version bảo vệ nhiều lượt cùng conversation; cả hai giải quyết những lỗi khác nhau.
+**Pass criteria:** idempotency keys guard the same turn while gates/versions guard multiple turns on the same conversation; the two solve different failure modes.
 
-### Bài D — Streaming, hủy và retry an toàn
+### Exercise D — Streaming, Cancellation, and Safe Retries
 
-1. Tạo fake model phát 5 chunks có sequence.
-2. Cho client nhận hai chunks rồi hủy.
-3. Quan sát `ChatMemory.get(id)` và trạng thái lượt; không suy đoán response đã hoàn thành.
-4. Thử `retryWhen` toàn bộ Flux trong môi trường test để đếm số model invocation.
-5. Thiết kế client theo dõi `turnId` và dùng endpoint status/replay có dữ liệu bền hoặc báo không hỗ trợ resume.
+1. Create a fake model emitting 5 sequenced chunks.
+2. Have the client receive two chunks and cancel.
+3. Inspect `ChatMemory.get(id)` and turn state without assuming the response finished.
+4. Test wrapping the whole Flux in `retryWhen` in a test harness to count model invocations.
+5. Design a client tracking `turnId` using a durable status/replay endpoint or clearly reporting lack of resume support.
 
-**Tiêu chí đạt:** không lặp chunk hoặc tool do retry vô điều kiện; trạng thái partial/completed rõ ràng.
+**Pass criteria:** no repeated chunks or tools from unconditional retries; partial vs. completed states stay unambiguous.
 
-### Bài E — Side effects, quyền riêng tư và chi phí
+### Exercise E — Side Effects, Privacy, and Cost
 
-1. Dùng tool giả tạo ticket với `toolActionId` duy nhất.
-2. Làm tool timeout sau khi đã tạo ticket; retry cùng ID không được tạo ticket thứ hai.
-3. Tạo hai user A/B, backend từ chối B dùng `conversationId` của A dù B biết `turnId`.
-4. Cho A xóa conversation trong lúc một lượt đang chạy; xác minh không tái tạo memory.
-5. Đo tổng model calls, embeddings, DB writes và chi phí trước/sau khi có idempotency.
+1. Create a mock ticket-creation tool accepting a unique `toolActionId`.
+2. Make the tool time out after creating the ticket; retrying with the same ID must not create a second ticket.
+3. Create users A/B; verify backend rejects B accessing A's `conversationId` even if B knows `turnId`.
+4. Have A delete the conversation while a turn is running; verify memory is never resurrected.
+5. Measure total model calls, embeddings, DB writes, and cost before/after adding idempotency.
 
-**Tiêu chí đạt:** side effects không lặp ngoài chính sách, dữ liệu không trộn tenant, có con số chứng minh giảm chi phí do retry.
+**Pass criteria:** no out-of-policy duplicate side effects, no cross-tenant leakage, and metrics proving retry cost savings.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. `turnId` khác `conversationId`, `httpRequestId` và `modelAttemptId` như thế nào?
-2. Vì sao hai request có cùng text không đủ để kết luận chúng là một lượt trùng?
-3. Timeout sau khi gửi request tới model có chứng minh provider chưa xử lý không?
-4. Bản trùng trong memory repository và bản trùng chỉ trong prompt khác nhau thế nào?
-5. Tại sao cần unique constraint ở DB thay vì `if (!exists) insert`?
-6. Retry cùng key nhưng fingerprint khác nên được xử lý ra sao?
-7. Tại sao `INDETERMINATE` không được tự động xem như `FAILED_BEFORE_DISPATCH`?
-8. Khi nào cached response của lượt `COMPLETED` có thể trả lại mà không gọi model lần nữa?
-9. Vì sao `ChatMemoryRepository.saveAll` không phải thao tác append delta?
-10. Thay snapshot nguyên tử có đủ ngăn lost update của hai lượt khác nhau không?
-11. Vì sao không được gọi `chatMemory.add(...)` thủ công cho cùng lượt mà Memory Advisor đã ghi?
-12. Khi nào đọc repository có thể retry với backoff, và khi nào ghi cần đối soát?
-13. Vì sao dùng `Flux.retryWhen(...)` quanh toàn bộ pipeline có nguy cơ gọi model/tool hai lần?
-14. Stream phát token đều có nhất thiết bị kết thúc sau 30 giây bởi `Flux.timeout(Duration.ofSeconds(30))` không?
-15. Vì sao việc client đóng kết nối không bảo đảm provider đã dừng tính phí?
-16. `turnId` ở HTTP ingress có đủ chống email gửi trùng nếu tool tự retry không?
-17. Transactional outbox giúp giải quyết vấn đề gì, và không giúp đảm bảo điều gì về ChatModel?
-18. Làm sao đối soát một lượt nếu `ChatMemoryRepository` không giữ message ID gắn với turn?
-19. Khi conversation đã `DELETING`, cần ngăn những đường ghi nào?
-20. Bạn sẽ đo những chỉ số nào để phân biệt request retry, model retry và tool retry?
+1. How does `turnId` differ from `conversationId`, `httpRequestId`, and `modelAttemptId`?
+2. Why is identical message text insufficient to conclude two requests are a duplicate turn?
+3. Does a timeout after sending a request to the model prove the provider never processed it?
+4. How do duplicates in the memory repository differ from duplicates appearing only in prompts?
+5. Why is a DB unique constraint needed instead of `if (!exists) insert`?
+6. How should a retry with the same key yet a different fingerprint be handled?
+7. Why must `INDETERMINATE` never automatically be treated as `FAILED_BEFORE_DISPATCH`?
+8. When can a cached response from a `COMPLETED` turn be returned without re-calling the model?
+9. Why is `ChatMemoryRepository.saveAll` not a delta-append operation?
+10. Is atomic snapshot replacement enough to prevent lost updates between two distinct turns?
+11. Why shouldn't you call `chatMemory.add(...)` manually for a turn already written by a Memory Advisor?
+12. When can repository reads retry with backoff, and when do writes require reconciliation?
+13. Why does wrapping an entire pipeline in `Flux.retryWhen(...)` risk calling models and tools twice?
+14. Will a steady token stream necessarily terminate after 30 seconds under `Flux.timeout(Duration.ofSeconds(30))`?
+15. Why does the client closing the connection not guarantee the provider stopped billing?
+16. Is `turnId` at HTTP ingress enough to stop duplicate emails if a tool retries internally?
+17. What does a transactional outbox solve, and what does it fail to guarantee regarding `ChatModel`?
+18. How do you reconcile a turn if `ChatMemoryRepository` does not attach turn IDs to messages?
+19. Once a conversation enters `DELETING`, which write paths must be blocked?
+20. Which metrics distinguish HTTP retries, model retries, and tool retries?
 
-**Ghi nhớ:** trong Spring AI Memory Advisors, **timeout không đồng nghĩa thất bại**, và **cùng text không đồng nghĩa cùng lượt**. Hãy cấp `turnId` cho một hành động logic, claim nguyên tử trước khi gọi model, lưu trạng thái bền vững và trả cached result cho retry sau hoàn thành. Với kết quả chưa xác định, **đối soát thay vì retry mù**. Phân biệt duplicate ở prompt, `ChatMemoryRepository` và các tool/`VectorStore`; kiểm soát nhiều lượt cùng `conversationId` bằng gate/version, bảo vệ complete/error/cancel trong streaming và kiểm tra quyền ở mỗi yêu cầu. Chỉ khi những ranh giới này rõ ràng mới có thể retry để tăng độ tin cậy mà không nhân đôi dữ liệu, tác dụng phụ và chi phí.
+**Takeaway:** in Spring AI Memory Advisors, **timeout does not mean failure**, and **identical text does not mean the same turn**. Issue a `turnId` per logical action, atomically claim before invoking the model, persist durable states, and serve cached results for retries after completion. For uncertain outcomes, **reconcile instead of blindly retrying**. Distinguish duplicates in prompts, `ChatMemoryRepository`, and tools/`VectorStore`; guard concurrent turns on the same `conversationId` with gates/versions, protect complete/error/cancel in streaming, and enforce authorization on every request. Only with these boundaries clear can retries boost reliability without multiplying data, side effects, and cost.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): khái niệm memory, repository và Advisor theo phiên bản.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): thứ tự, phạm vi request/response và các Advisor có hiệu lực.
-- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): retry, backoff và phân biệt tín hiệu lỗi của reactive chain.
-- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): mô hình xử lý reactive request, streaming và vòng đời HTTP.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): memory concepts, repositories, and Advisors by version.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): ordering, request/response scope, and active Advisors.
+- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): retries, backoff, and distinguishing reactive error signals.
+- [Spring Framework — WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html): reactive request handling, streaming, and HTTP lifecycles.
